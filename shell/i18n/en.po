@@ -7520,7 +7520,7 @@ msgid "ver.gBack"
 msgstr "Back to the guide"
 
 msgid "ver.gRest"
-msgstr "{k} more differences not described"
+msgstr "Undescribed changes ({k})"
 
 msgid "ver.gLine"
 msgstr "Line {n}"

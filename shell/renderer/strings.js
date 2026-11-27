@@ -2449,7 +2449,7 @@ const STRINGS = {
     "ver.gCode": "Code",
     "ver.gAll": "Show all code",
     "ver.gBack": "Back to the guide",
-    "ver.gRest": "{k} more differences not described",
+    "ver.gRest": "Undescribed changes ({k})",
     "ver.gLine": "Line {n}",
     "ver.rsTitle": "Restore {v}",
     "ver.rsB1": "The strategy file goes back to {v}’s code and {v} becomes the current version again — no new version number.",
