@@ -223,9 +223,9 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
       sec.all("details")[1].all("hk").map((h) => h.textContent).join() === "第 6 行,第 12 行" && !/@@/.test(sec.textContent));
     sec.all("details")[0].open = true; sec.all("details")[0].fire("toggle");
     const sw = sec.all("pf-act")[0]; sw.on.click[0]();
-    ok("展開一項 → vguide_expand;按〔看全部程式碼〕→ vguide_full、換成小標「程式碼差異(1 處)」與完整差異、鈕字換〔回到導讀〕、焦點在新鈕上",
+    ok("展開一項 → vguide_expand;按〔看全部程式碼〕→ vguide_full、換成小標「程式碼差異(1 處)」與完整差異(段頭也是「第 N 行」)、鈕字換〔回到導讀〕、焦點在新鈕上",
       tracked.join() === "vguide_shown,vguide_expand,vguide_full" && sec.all("vg-head")[0].className.includes("is-quiet")
-      && sec.all("h6")[0].textContent === "程式碼差異（1 處）" && /@@ −1,2 \+1,2 @@/.test(sec.textContent) && sec.all("pf-act")[0].textContent === "回到導讀"
+      && sec.all("h6")[0].textContent === "程式碼差異（1 處）" && sec.all("hk").map((h) => h.textContent).join() === "第 1 行" && !/@@/.test(sec.textContent) && sec.all("pf-act")[0].textContent === "回到導讀"
       && focused[focused.length - 1] === sec.all("pf-act")[0] && r.V.raw() === true, tracked.join());
     sec.all("pf-act")[0].on.click[0]();
     ok("按〔回到導讀〕→ 回到三項、不記 vguide_full", sec.all("vg-item").length === 3 && tracked.filter((x) => x === "vguide_full").length === 1);
@@ -246,11 +246,13 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
       grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" "));
 
     tracked.length = 0; r = render(null, "ATR 倍數 2.5");
-    ok("狀態 5:沒有導讀 → 現行畫面(小標＋@@ 完整差異),上面一行 B 版摘要(版號 mono＋摘要);沒有〔看全部程式碼〕、不記 vguide_shown",
-      r.out.all("vg-note")[0].textContent === "v7ATR 倍數 2.5" && r.out.all("mono")[0].textContent === "v7" && r.out.all("vc-sec")[0].textContent === "程式碼差異（1 處）"
+    ok("狀態 5:沒有導讀 → 現行畫面(小標＋完整差異,段頭「第 N 行」不寫 @@),上面一行 B 版摘要(版號 mono＋摘要);沒有〔看全部程式碼〕、不記 vguide_shown",
+      r.out.all("vg-note")[0].textContent === "v7ATR 倍數 2.5" && r.out.all("mono")[0].textContent === "v7" && r.out.all("vc-sec")[0].textContent === "程式碼差異（1 處）" && r.out.all("hk")[0].textContent === "第 1 行" && !/@@/.test(r.out.textContent)
       && r.out.all("pf-act").length === 0 && tracked.length === 0);
     r = render(null, "");
     ok("狀態 5:摘要空就不出那一行", r.out.all("vg-note").length === 0 && r.out.all("vc-sec").length === 1);
+    { const css = fs.readFileSync(path.join(R, "versions.css"), "utf8"), hk = (/\.vc-diff \.hk \{[^}]*\}/.exec(css) || [""])[0];
+      ok("段頭不畫底線、不鋪底,兩段之間一條線(導讀展開、看全部、沒有導讀三處同一條規則)", hk && !/border-bottom|background/.test(hk) && /\.vc-diff \.ln \+ \.hk \{ border-top: 1px solid var\(--border-hairline\); \}/.test(css), hk); }
     ok("每次開框回到導讀(vcOpen 把 vcRaw 歸零)", /vcSide = side; vcRaw = false;/.test(fnSrc(verSrc, "vcOpen")));
   }
 

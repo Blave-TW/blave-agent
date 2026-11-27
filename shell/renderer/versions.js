@@ -691,8 +691,8 @@ function vcRender(out, d) {
   out.appendChild(vcDiffBox(hunks, vcHk));
   if (d.truncated) out.appendChild(verEl("p", "vc-note", t("ver.cmpTruncated")));   // 顯示的不是整份差異時要說,不能讓人以為其餘相同
 }
-// 完整差異的段落標頭(現行)
-const vcHk = (h) => "@@ −" + h.a_start + "," + h.a_count + " +" + h.b_start + "," + h.b_count + " @@";
+// 段落標頭寫「第 N 行」、不寫 @@ 原文(canon agent-workspace/strategy-report.md 策略版本第 5 條);N = 新檔的行號
+const vcHk = (h) => t("ver.gLine", { n: String(h.b_start) });
 function vcDiffBox(hunks, head) {
   const box = verEl("div", "vc-diff");
   hunks.forEach((h) => {
@@ -753,7 +753,7 @@ function vgPaint(sec, g, hunks) {
   const code = (parts, open) => {
     const det = document.createElement("details"); det.className = "vg-code"; det.open = open;
     const sm = verEl("summary", "", t("ver.gCode")), cv = verEl("span", "cv7"); cv.setAttribute("aria-hidden", "true"); sm.appendChild(cv);
-    det.append(sm, vcDiffBox(parts, (x) => t("ver.gLine", { n: String(x.b_start) })));
+    det.append(sm, vcDiffBox(parts, vcHk));
     return det;
   };
   g.groups.forEach((x) => {

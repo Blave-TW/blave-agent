@@ -116,7 +116,7 @@
 .vc-tbl td.down { color: var(--color-redText); }
 .vc-sec { margin: var(--space-24) 0 var(--space-8); font-size: 12px; color: var(--ink-3); }
 .vc-diff { border: 1px solid var(--border-frame); border-radius: var(--radius-sm); overflow: hidden; font-size: 12px; line-height: 1.7; }
-.vc-diff .hk { padding: 2px var(--space-12); font-size: 11px; color: var(--ink-3); border-bottom: 1px solid var(--border-hairline); }
+.vc-diff .hk { padding: 2px var(--space-12); font-size: 11px; color: var(--ink-3); }   /* 標頭不畫底線,只在兩段之間留一條(下一條) */
 .vc-diff .ln + .hk { border-top: 1px solid var(--border-hairline); }
 .vc-diff .ln { padding: 0 var(--space-12); color: var(--ink-2); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .vc-diff .ln.add { background: var(--color-greenLight); color: var(--ink); }
@@ -156,7 +156,6 @@
 .vg-code > summary:hover { color: var(--ink); }
 .vg-code > summary .cv7 { width: 6px; height: 6px; }
 .vg-code .vc-diff { margin-top: var(--space-4); }
-.vg-code .vc-diff .hk { border-bottom: 0; }   /* 段落標頭不畫底線,只在兩段之間留一條(.ln + .hk) */
 
 /* ---- §7 守門框的三步(confirmBox 的 .del-body.lines 裡) ---- */
 .del-body.lines ol.vg-steps { margin: var(--space-8) 0 0; padding-left: 1.3em; }
