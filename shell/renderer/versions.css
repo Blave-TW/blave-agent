@@ -129,7 +129,8 @@
 .vg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 24px; margin-bottom: var(--space-12); }
 .vg-head h6 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink); }
 .vg-head.is-quiet h6 { font-size: 12px; font-weight: 400; color: var(--ink-3); }   /* 看全部程式碼 = 現行 .vc-sec */
-.vg-head .has-tip { cursor: help; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.vg-head .has-tip { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }   /* 同 .rp-status.has-tip */
+[data-theme="dark"] .vg-head .has-tip { text-decoration-color: var(--ink-3); }
 .vg-head .pf-act { position: relative; flex: none; }
 .vg-head .pf-act::before { content: ""; position: absolute; inset: -11px -1px; }   /* 外觀 24、熱區 44 */
 .vg-list { margin: 0; padding: 0; list-style: none; }
