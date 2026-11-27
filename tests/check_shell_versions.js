@@ -228,7 +228,13 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
       && sec.all("h6")[0].textContent === "程式碼差異（1 處）" && sec.all("hk").map((h) => h.textContent).join() === "第 1 行" && !/@@/.test(sec.textContent) && sec.all("pf-act")[0].textContent === "回到導讀"
       && focused[focused.length - 1] === sec.all("pf-act")[0] && r.V.raw() === true, tracked.join());
     sec.all("pf-act")[0].on.click[0]();
-    ok("按〔回到導讀〕→ 回到三項、不記 vguide_full", sec.all("vg-item").length === 3 && tracked.filter((x) => x === "vguide_full").length === 1);
+    ok("按〔回到導讀〕→ 回到三項、不記 vguide_full;導讀又畫出來 → 再記一次 vguide_shown", sec.all("vg-item").length === 3 && tracked.filter((x) => x === "vguide_full").length === 1
+      && tracked.join() === "vguide_shown,vguide_expand,vguide_full,vguide_shown", tracked.join());
+    { const V = mk(), out = new N("div"); tracked.length = 0;
+      const d = { a: { n: 6 }, b: { n: 7 }, hunks: full, truncated: false, guide: one };
+      V.vcRender(out, d); out.all("pf-act")[0].on.click[0](); tracked.length = 0;
+      const out2 = new N("div"); V.vcRender(out2, d);
+      ok("停在〔看全部程式碼〕時換版:畫完整差異、不送 vguide_shown(vcRaw 保留到下次開框)", tracked.length === 0 && out2.all("vg-head")[0].className.includes("is-quiet"), tracked.join()); }
     ok("表的最後一列不畫底線只在有導讀時(CSS 用 :has(> .vg) 收住)", /\.vc-out:has\(> \.vg\) \.vc-tbl tbody tr:last-child td \{ border-bottom: 0; \}/.test(fs.readFileSync(path.join(R, "versions.css"), "utf8")));
 
     tracked.length = 0; r = render(restG);

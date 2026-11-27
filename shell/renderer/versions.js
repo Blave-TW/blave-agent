@@ -683,7 +683,7 @@ function vcRender(out, d) {
   const hunks = Array.isArray(d.hunks) ? d.hunks : [];
   if (!hunks.length) { out.appendChild(verEl("p", "vc-sec", t("ver.cmpNoDiff"))); return; }
   const g = vgModel(d.guide);
-  if (g) { const sec = verEl("section", "vg"); out.appendChild(sec); vgPaint(sec, g, hunks); trackFeature("vguide_shown"); return; }
+  if (g) { const sec = verEl("section", "vg"); out.appendChild(sec); vgPaint(sec, g, hunks); return; }
   // 沒有導讀(舊版本、舊機器、agent 沒寫、串不起來):現行畫面,上面多一行 B 版的摘要;摘要空就不出
   const note = typeof B.note === "string" ? B.note.trim() : "";
   if (note) { const p = verEl("p", "vg-note"); p.append(verEl("span", "mono", "v" + B.n), note); out.appendChild(p); }
@@ -744,6 +744,7 @@ function vgPaint(sec, g, hunks) {
     sec.appendChild(vcDiffBox(hunks, vcHk));
     return sw;
   }
+  trackFeature("vguide_shown");   // 導讀真的畫出來才算:停在〔看全部程式碼〕時換版不送,按〔回到導讀〕才送
   const multi = g.groups.length > 1, k = g.groups.reduce((s, x) => s + x.items.length, 0);
   sec.classList.add(multi ? "is-chain" : "is-one");   // 串接時左欄放版號(三位數),一般放序號
   const tip = verEl("span", "has-tip", multi ? t("ver.gHeadChain", { a: String(g.groups[0].n), b: String(g.to), k: String(k) }) : t("ver.gHead", { n: String(g.to), k: String(k) }));
