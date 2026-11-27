@@ -2696,8 +2696,8 @@ function trGoView(state, r, pending, nowMs) {
 /* 按下 #tr-go／策略頁〔啟動下單〕:五道守門照順序,一道都不能少。回實際走的那一步("start" | "acct" | "stop" | "web" | null) */
 function trGoClick(b) {
   // 雲端停機時這顆是「加值」(外開瀏覽器):主機不在,送什麼都是 409
-  // 停機原因(planStopKind):扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期 → 網站恢復;自己停的 → 網站方案頁
-  if (TR.env === "cloud" && envCloudKind(TR.st) === "stopped") { const k = planStopKind(); if (k === "fail") planRepay(); else if (k === "hourly") bindGo("topup_cloud"); else planWebGo(); return "web"; }
+  // 停機原因(planStopKind):扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期、自己停的 → 雲端主機頁〔繼續主機〕
+  if (TR.env === "cloud" && envCloudKind(TR.st) === "stopped") { const k = planStopKind(); if (k === "fail") planRepay(); else if (k === "hourly") bindGo("topup_cloud"); else planHostGo(); return "web"; }
   if (trStartPending(TR.pending) || trHaltInFlight(TR.pending, Date.now())) return null;   // 啟動在途:主鈕講實話、不能按,暫停走旁邊那顆(#tr-go-stop);暫停在途:停用
   // 換金鑰後要回答「還是同一個帳戶嗎」:這顆就是「確認帳戶」(不給啟動下單——機器會回 held、HALT 照舊)
   if (envHeadState(TR.st, Date.now()) === "halted" && trAcctAsk(trReport())) { if (TR.pending) return null; trAskAccount(b); return "acct"; }

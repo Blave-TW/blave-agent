@@ -217,7 +217,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     // 設計稽核 desktop-one-step:扣款中「付款中…」;扣款還在確認「稍後再回來看」(電腦版沒有重新整理);partNoCharge 講清楚沒扣的是策略價;恢復方案用設定頁那顆
     && STR.zh["lib.bb.paying"] === "付款中…" && STR.zh["lib.bb.unsettled"] === "扣款還在確認，不會重複扣。稍後再回來看。" && !/重新整理/.test(STR.zh["lib.bb.unsettled"])
     && STR.zh["lib.bb.partNoCharge"] === "方案已開通，策略沒買成，策略價沒有扣。" && !("lib.bb.resume" in STR.zh) && !("lib.bb.resume" in STR.en)
-    && /case "planResume": row\.appendChild\(btn\("btn-fill", t\("plan\.resumeWeb"\), \(\) => planWebGo\(\)\)\);/.test(cutFn(src, "libPaintCta"))
+    && /case "planResume": row\.appendChild\(btn\("btn-fill", t\("plan\.resumeWeb"\), \(\) => planHostGo\(\)\)\);/.test(cutFn(src, "libPaintCta"))
     && /busy\.append\(sp, t\("lib\.bb\.paying"\)\)/.test(cutFn(src, "libCardGo")) && /ok: t\("lib\.bb\.paying"\), okDisabled: true/.test(cutFn(src, "libCardGo"))
     && ["srcCard", "srcCardAny", "srcWallet", "srcMixWc", "srcMixWcAny", "srcMixCw", "srcMixCwAny"].every((k) => / uses /.test(STR.en["lib.bb." + k])));
   ok("⑥ 開不了方案的原因只記到下一次進來:libOpen 與回前景(libRefresh)都清 planBlock(扣款確認完、恢復方案後主鈕回得來)",

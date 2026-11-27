@@ -1195,7 +1195,7 @@ function libPaintCta(s) {
     }
     // 名下有主機:方案在主機那邊,到網站恢復;句子只講原因(設計稽核 web-one-step #5)
     // 鈕會開瀏覽器離開 app:用設定頁同一顆〔到網站恢復方案〕(設計稽核 desktop-one-step #3)
-    case "planResume": row.appendChild(btn("btn-fill", t("plan.resumeWeb"), () => planWebGo())); note.textContent = t("lib.bb.hasServer"); break;
+    case "planResume": row.appendChild(btn("btn-fill", t("plan.resumeWeb"), () => planHostGo())); note.textContent = t("lib.bb.hasServer"); break;
     case "planWait": note.textContent = t("lib.bb.unsettled"); break;   // 上一筆方案扣款還在確認:叫人等,不給鈕
     case "stopped": case "stale": row.appendChild(dis(c.paid ? buyLabel() : t("lib.use"))); note.textContent = t(c.state === "stopped" ? "ho.gate.stopped" : "ho.gate.stale"); break;
     case "pending": row.appendChild(dis(t("lib.pending"))); break;   // 鈕本身說了進行中,鈕下不再補「進度在右邊的對話」(Wei 10-17)

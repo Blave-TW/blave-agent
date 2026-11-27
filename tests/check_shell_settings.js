@@ -68,6 +68,18 @@ eval(src.match(/^function upRefresh\(\) \{[^\n]*\}$/m)[0]);
 eval([/^\$\("up-pill"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("up-rail"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-up-btn"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-upc-btn"\)\.addEventListener\("click", [^\n]*$/m].map((re) => src.match(re)[0]).join("\n"));   // 入口的接線
 const stepWhere = (c) => (c && c.where) || "local";
 // 綁卡那格的扣款句(設定與雲端開通頁共用 pvCardFoot):真跑 planMo／pvK／trial 那幾支,字用真的 strings,方案制不能出舊制的按小時句
+// ── 恢復方案、繼續停著的主機:三處都外開雲端主機頁〔繼續主機〕(planHostGo,同 p3HasServerBox);換卡、到網站管理照舊 planWebGo(方案卡) ──
+{ const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), lib = fs.readFileSync(path.join(R, "library.js"), "utf8"), p3 = fs.readFileSync(path.join(R, "planv3.js"), "utf8");
+  ok("planHostGo 外開 planWebUrl()?from=desktop,跟 p3HasServerBox 同一個網址;planWebGo 照舊 planPayUrl",
+    /^function planHostGo\(\) \{ window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop"\); \}$/m.test(src)
+    && /onOk: \(\) => window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop"\)/.test(p3) && /^function planWebGo\(\) \{ window\.blave\.openExternal\(planPayUrl\(\)\); \}$/m.test(src));
+  ok("三處恢復走 planHostGo:設定 › 方案 ended〔到網站恢復方案〕、雲端停機主鈕(ended／self)、策略庫 planResume;都不再叫 planWebGo",
+    /acts: \[btn\("btn-fill", t\("plan\.resumeWeb"\), planHostGo\)\] \}/.test(src) && /else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planHostGo\(\); return "web"; \}/.test(tr)
+    && /case "planResume": row\.appendChild\(btn\("btn-fill", t\("plan\.resumeWeb"\), \(\) => planHostGo\(\)\)\);/.test(lib)
+    && ![src, tr, lib].some((x) => /t\("plan\.resumeWeb"\), (\(\) => )?planWebGo/.test(x)) && !/else planWebGo\(\); return "web"/.test(tr));
+  ok("換卡、到網站管理照舊 planWebGo(不跟著改)", /t\("plan\.changeCard"\), planWebGo\)\]/.test(src) && /t\("plan\.onWeb"\), planWebGo\)\]/.test(src)
+    && /t\("plan\.changeCard"\), planWebGo, "main"\)/.test(tr) && /t\("plan\.onWeb"\), planWebGo, "main"\)/.test(tr)); }
+
 { const src2 = fs.readFileSync(path.join(R, "trade.js"), "utf8");
   const one = (n) => src.match(new RegExp("^(?:const|function) " + n + "\\b[^\\n]*$", "m"))[0];
   const run = new Function("STR", "lang", "acctIn", "pubIn", `const t = (k, v) => { let s = STR[lang][k] || k; if (v) for (const x in v) s = s.split("{" + x + "}").join(v[x]); return s; };
@@ -898,7 +910,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
   eval(fnSrc("dataAccessOf")); for (const n of ["acctNoCard", "acctOffer"]) { const m = src.match(new RegExp("^const " + n + " = [^\\n]*$", "m")); if (m) eval(m[0].replace(/^const /, "var ")); } eval(fnSrc("planMo")); eval(src.match(/^const planPriceOk = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(src.match(/^const planFailing = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(src.match(/^const planPaidAhead = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(src.match(/^const planEnded = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(src.match(/^const planTierLabel = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(fnSrc("planStopKind"));
   eval(src.match(/^const planTrialOn = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(src.match(/^const planTrialCx = [^\n]*$/m)[0].replace(/^const /, "var "));
   eval(src.match(/^const pvK = [^\n]*$/m)[0].replace(/^const /, "var ")); const usageUrl = () => "usage", planWebGo = () => { seen.push("ext:" + planPayUrl()); };
-  eval(src.match(/^function cloudWebGo\(\) \{[^\n]*\}$/m)[0]); eval(fnSrc("planRunRule"));
+  eval(src.match(/^function cloudWebGo\(\) \{[^\n]*\}$/m)[0]); eval(src.match(/^function planHostGo\(\) \{[^\n]*\}$/m)[0]); eval(fnSrc("planRunRule"));
   const planPayUrl = () => "https://blave.org/agent/zh/usage?from=desktop#plan", planRepay = () => { seen.push("repay"); }, apiPlanGo = () => { seen.push("api"); };
   const envPlanChanged = undefined;
   hasToken = true; cur = "claude";
@@ -1148,6 +1160,9 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     const en = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, cancel_at_period_end: true, paid_until: PAST } });
     ok("已取消、到期停機:「方案已結束」、講哪天刪機;鈕〔到網站恢復方案〕;不講照常續約", /plan\.st\.ended/.test(en.st) && /^pv\.d\.ended\{/.test(en.lead)
       && JSON.stringify(en.acts.map((x) => x[1])) === JSON.stringify(["plan.resumeWeb"]) && !/stopped\.mOk|續約/.test(en.texts));
+    // 恢復走雲端主機頁〔繼續主機〕:usage?from=desktop 對沒卡、有主機的人是綁卡頁,帳戶頁方案卡也沒有開機鈕(fix/planwebgo-resume)
+    ok("…〔到網站恢復方案〕外開雲端主機頁 /agent/zh?from=desktop,不走 planPayUrl(usage?from=desktop)",
+      (seen.length = 0, en.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop"), seen.join());
     const sk = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, paid_until: AHEAD } });
     ok("方案制、方案有效、用戶自己停的:不講未付款、不給付款鈕,只有外開方案頁", /side\.stopped/.test(sk.st) && sk.lead === "pv.d.stopped.mOk"
       && JSON.stringify(sk.acts.map((x) => x[1])) === JSON.stringify(["plan.manageStopped"]) && !/plan\.(repay|addCredit|st\.stoppedPlan)/.test(sk.texts));

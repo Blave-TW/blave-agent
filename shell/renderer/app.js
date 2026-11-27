@@ -4801,8 +4801,10 @@ const usageUrl = () => "https://blave.org/agent/" + LANG + "/usage?from=desktop"
 // 網站定價頁的 API 卡(api ERR007 的 next_steps.api_plan 同一處):#api 讓手機直接落在 API 卡而不是排第二的 Pro;from=desktop 給定價頁事件分來源
 const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=desktop#api";
 function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
-// 換卡、改階、恢復這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
+// 換卡、改階這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
 function planWebGo() { window.blave.openExternal(planPayUrl()); }
+// 恢復方案、繼續停著的主機:外開雲端主機頁的〔繼續主機〕(同 p3HasServerBox)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
+function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
 // 開通頁的「其他方案與月價」:外開定價頁;from=desktop 給定價頁事件分來源
 function cloudPricingGo() { trackFeature("cloud_pricing"); window.blave.openExternal("https://blave.org/landing/" + LANG + "/pricing?from=desktop"); }
@@ -5464,7 +5466,7 @@ function planPaint() {
                      acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())), btn("btn-fill", t("plan.repay"), planRepay)] }
                  // 取消後到期被停:不會續約,寬限期滿刪機——講結束與刪機日,出口是網站恢復(api resume 會當場付一期)
                  : planStopKind() === "ended" ? { h: "pv.h.ended", lead: v.gu ? t("pv.d.ended", v) : t("pv.d.endedNoNum"),
-                     acts: [btn("btn-fill", t("plan.resumeWeb"), planWebGo)] }
+                     acts: [btn("btn-fill", t("plan.resumeWeb"), planHostGo)] }
                  // 試用中自己停機:「這一期已付、到期照常續約」對一毛都沒付的人是錯話,換成試用版的標題與說明;鈕上方那行照 planRunRule
                  : planStopKind() === "self" ? (tOn ? { h: "pv.h.stopped.mOkTrial", lead: t("pv.d.stopped.mOkTrial"), rule: planRunRule(v),
                                                         acts: [trialBtn(), btn("btn-out", t("plan.manageStopped"), ext(planPayUrl()))].filter(Boolean) }

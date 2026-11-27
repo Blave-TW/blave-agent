@@ -38,7 +38,7 @@ function paint(lang, kind, token, pv, o) {
     planView: () => pv, planVars: () => V, planSpec: (own) => { if (o.onSpec) o.onSpec.push(!!own); return o.pub === false ? null : { tier: o.tier || "linux_starter", label: "Starter", vcpu: 2, ram: 4 }; }, ENV: { sig: {}, askedAt: o.onAsk ? 0 : Date.now() }, planSince: o.slow ? 1 : 0, PLAN_SLOW_MS: o.slow ? 0 : 1e9, planErr: o.err || null,
     planLoginBusy: !!o.loginBusy, cur: "claude", window: { blave: { openExternal: (u) => seen().push("ext:" + u), cloudRefresh: () => seen().push("cloudRefresh") } }, trEl: (tag, cls, text) => { const n = new El(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; },
     planOpen() { seen().push("planOpen"); }, planLogin() {}, planRelogin() {}, planAsk() {}, acctUrl: () => "u", acctCheck() { seen().push("acctCheck"); }, pubLoad: async () => { if (o.onAsk) o.onAsk.push("pubLoad"); }, envPlanChanged() {}, trPollSoon() { seen().push("after"); }, hoBack() {}, hoStay() {},
-    p3TrialV3: () => !!o.p3trial, planMo: () => mo, planFailing: () => false, planRepay() {}, planPriceOk: (v) => (mo ? !!v.pr : !!(v.p && v.h)), bindGo: (n) => seen().push("bind:" + n), planWebGo() {}, trackFeature: (n) => seen().push("feature:" + n) };
+    p3TrialV3: () => !!o.p3trial, planMo: () => mo, planFailing: () => false, planRepay() {}, planPriceOk: (v) => (mo ? !!v.pr : !!(v.p && v.h)), bindGo: (n) => seen().push("bind:" + n), planWebGo() {}, planHostGo() {}, trackFeature: (n) => seen().push("feature:" + n) };
   env.cloudPricingGo = new Function("trackFeature", "window", "LANG", cut(app, "cloudPricingGo") + "\nreturn cloudPricingGo;")(env.trackFeature, env.window, lang);
   env.cloudWebGo = () => {};
   env.pvK = (k) => (mo ? k + ".m" : k); env.planTrialCx = () => false;
@@ -145,7 +145,7 @@ for (const lang of ["zh", "en"]) {
 // ── 停機的原因:雲端下單頁(主鈕、那段話)跟方案頁用同一支 planStopKind(扣款失敗 / 取消到期 / 自己停 / 切換前低餘額),不各判一套 ──
 { const verdict = cut(trade, "trPaintVerdict"), goBtn = cut(trade, "trGoClick");   // #tr-go 的 click 抽成 trGoClick(策略頁〔啟動下單〕共用)
   ok("雲端停機:主鈕與那段話都照 planStopKind 分流;取消到期講刪機日(tr.cloud.stoppedEnded)、不講照常續約",
-    /const k = planStopKind\(\); if \(k === "fail"\) planRepay\(\); else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planWebGo\(\);/.test(goBtn)
+    /const k = planStopKind\(\); if \(k === "fail"\) planRepay\(\); else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planHostGo\(\);/.test(goBtn)
     && /planStopKind\(\)/.test(verdict) && /k === "ended" \? gu\("tr\.cloud\.stoppedEnded"\)/.test(verdict) && /k === "self" \? t\("tr\.cloud\.stoppedPlanOk"\)/.test(verdict)
     && ["zh", "en"].every((l) => STR[l]["tr.cloud.stoppedEnded"] && STR[l]["tr.cloud.stoppedEndedNoNum"] && !/續約|renew/.test(STR[l]["tr.cloud.stoppedEnded"]))); }
 
