@@ -143,10 +143,10 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
   && (src.match(/run\((?:bin|alt), args, envPath, LOGIN_CHECK_MS\)/g) || []).length === 2
   && (src.match(/envPath, 5000/g) || []).length === 2);
 { const body = src.slice(at("async function detectAgentsRaw() {"), src.indexOf("\n}\n", at("async function detectAgentsRaw() {")));
-  t("detectAgents:每次寫一行紀錄到 BASE/state/detect.log;紀錄物件只經 runRec / binKind / loggedIn / token(ok／bad／unknown)填,沒有 path、email、stdout",
+  t("detectAgents:每次寫一行紀錄到 BASE/state/detect.log;紀錄物件只經 runRec / binKind / loggedIn 填,沒有 path、email、stdout",
     /detectLogWrite\(path\.join\(BASE, "state", "detect\.log"\), \{ ts: new Date\(\)\.toISOString\(\), os: process\.platform, \.\.\.rec \}\)/.test(body)
     && !/rec\.\w+\.(path|email|stdout|stderr)\b/.test(body)
-    && [...body.matchAll(/rec\.\w+\.(\w+) = /g)].map((m) => m[1]).every((k) => ["bin", "json", "loggedIn", "alt", "outside", "cred", "token"].includes(k))
+    && [...body.matchAll(/rec\.\w+\.(\w+) = /g)].map((m) => m[1]).every((k) => ["bin", "json", "loggedIn", "alt", "outside", "cred"].includes(k))
     && [...body.matchAll(/Object\.assign\(rec\.\w+, (\w+)\(/g)].every((m) => m[1] === "runRec")); }
 { const w = src.slice(src.indexOf("async function which(name, envPath, seen) {"), src.indexOf("async function codexBinNow()"));
   t("which / claudePath 往 seen 寫的只有 where(檔種清單)/ whereTimedOut / found(檔種)", [...w.matchAll(/seen\.(\w+) = /g)].map((m) => m[1]).every((k) => ["where", "whereTimedOut", "whereCode", "found"].includes(k))
@@ -174,12 +174,12 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
   { const da = src.match(/^async function detectAgentsRaw\(\) \{[\s\S]*?\n\}/m), dw = src.match(/^function detectWhy\(kind, r\) \{[\s\S]*?\n\}/m);
     if (!da || !dw) t("找得到 detectAgentsRaw / detectWhy", false);
     else { const runs = [], logged = [];
-      const mkDetect = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexBundled", "codexCredOk", "codexHome", "codexTokenCheck",
+      const mkDetect = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexBundled", "codexCredOk", "codexHome",
         crS[0] + "\nconst BAD_BIN = {}; let codexRan = null, lastDetected = null;\n" + dw[0] + "\n" + da[0] + "\nreturn detectAgentsRaw;");
       const slow = (v) => new Promise((r) => setTimeout(() => r(v), 300));
       const detect = mkDetect(async () => "/usr/bin", async () => "/opt/claude",
         (bin, args, envPath, ms, cwd, env) => { if (!env) runs.push([bin, ms, Date.now()]); return slow(bin.endsWith("claude") ? { code: 0, stdout: '{"loggedIn":true}', timedOut: false, ms: 300 } : { code: null, stdout: "", timedOut: true, ms: 300 }); },
-        binKind, runRec, (f, e) => logged.push(e), "/b", path, 20000, { platform: "darwin" }, () => "/opt/codex", () => false, () => "/h", async () => "unknown");
+        binKind, runRec, (f, e) => logged.push(e), "/b", path, 20000, { platform: "darwin" }, () => "/opt/codex", () => false, () => "/h");
       const t0 = Date.now(), d = await detect(), took = Date.now() - t0;
       t("detectAgents:claude 與 codex 的登入檢查同時開跑(兩條各 300ms,整次 < 500ms;依序會 ≥ 600)、各帶 20 秒上限", took < 500 && runs.length === 2 && Math.abs(runs[0][2] - runs[1][2]) < 100 && runs.every((r) => r[1] === 20000), { took, runs });
       t("…結果照舊組回去:claude 登入、codex 逾時 → why=codex_timeout;紀錄一行", d.claude.loggedIn === true && d.claude.why === null && d.codex.installed && d.codex.loggedIn === false && d.codex.why === "codex_timeout"
@@ -192,9 +192,9 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
   // claude auth status 跑不起來(退出碼非 0、沒有輸出)不是「回的不是 JSON」:只有退出碼 0 才記 json=false
   { const da = src.match(/^async function detectAgentsRaw\(\) \{[\s\S]*?\n\}/m), dw = src.match(/^function detectWhy\(kind, r\) \{[\s\S]*?\n\}/m);
     if (!da || !dw) { t("找得到 detectAgentsRaw / detectWhy", false); process.exit(1); }
-    const mk = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexBundled", "codexCredOk", "codexHome", "codexTokenCheck", crS[0] + "\nconst BAD_BIN = {}; let codexRan = null, lastDetected = null;\n" + dw[0] + "\n" + da[0] + "\nreturn detectAgentsRaw;");
+    const mk = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexBundled", "codexCredOk", "codexHome", crS[0] + "\nconst BAD_BIN = {}; let codexRan = null, lastDetected = null;\n" + dw[0] + "\n" + da[0] + "\nreturn detectAgentsRaw;");
     const once = async (claudeRes) => { const logged = [];
-      const d = await mk(async () => "/usr/bin", async () => "/opt/claude", async () => ({ timedOut: false, ms: 1, ...claudeRes }), binKind, runRec, (f, e) => logged.push(e), "/b", path, 20000, { platform: "darwin" }, () => null, () => false, () => "/h", async () => "unknown")();
+      const d = await mk(async () => "/usr/bin", async () => "/opt/claude", async () => ({ timedOut: false, ms: 1, ...claudeRes }), binKind, runRec, (f, e) => logged.push(e), "/b", path, 20000, { platform: "darwin" }, () => null, () => false, () => "/h")();
       return { why: d.claude.why, json: logged[0].claude.json }; };
     const dead = await once({ code: 1, stdout: "" }), old = await once({ code: 0, stdout: "usage: claude" }), sig = await once({ code: "ENOENT", stdout: "" });
     t("detectAgents:claude 退出碼非 0、stdout 空 → claude_nonzero,不記 json=false;開不起來(ENOENT)→ claude_cantrun(不是沒登入)", dead.why === "claude_nonzero" && dead.json === undefined && sig.why === "claude_cantrun" && sig.json === undefined, { dead, sig });
@@ -204,13 +204,13 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
     const cb = src.match(/^function codexBundled\(skipBad\) \{[\s\S]*?\n\}/m), cbn = src.match(/^async function codexBinNow\(\) \{.*\}$/m), bb = src.match(/^const BAD_BIN = .*$/m);
     if (!da || !dw || !cb || !cbn || !bb) { t("找得到 detectAgentsRaw／codexBundled／codexBinNow／BAD_BIN", false); process.exit(1); }
     const PKG_BIN = "/Users/u/Blave/codex/0.166.0/bin/codex";
-    const mkAll = (o) => { const calls = [], ran = [], logged = [], checked = [];
-      const api = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexpkg", "CODEX_PIN", "TRIPLE", "WIN", "fs", "codexCredOk", "codexHome", "codexTokenCheck",
+    const mkAll = (o) => { const calls = [], ran = [], logged = [];
+      const api = new Function("loginShellPath", "claudePath", "run", "binKind", "runRec", "detectLogWrite", "BASE", "path", "LOGIN_CHECK_MS", "process", "codexpkg", "CODEX_PIN", "TRIPLE", "WIN", "fs", "codexCredOk", "codexHome",
         crS[0] + "\n" + bb[0] + "\nlet codexRan = null, lastDetected = null;\n" + dw[0] + "\n" + cb[0] + "\n" + cbn[0] + "\n" + da[0] + "\nreturn { detectAgentsRaw, codexBinNow, codexBundled, BAD_BIN };")(
         async () => "/usr/bin", async () => null,
         async (bin, args) => { ran.push(bin); return { code: o.codes[bin] !== undefined ? o.codes[bin] : 0, stdout: "", timedOut: false, ms: 1 }; }, binKind, runRec, (f, e) => logged.push(e), "/b", path, 20000, { platform: "darwin" },
-        { installed: (base, pin, triple, win, fsx) => { calls.push([base, pin, triple, win, fsx === "FS"].join(",")); return o.pkg ? { path: o.pkg, version: pin, pinned: true } : null; } }, "0.166.0", "aarch64-apple-darwin", false, "FS", () => !!o.cred, () => "/h", async (bin) => { checked.push(bin); return o.token || "unknown"; });
-      api.calls = calls; api.ran = ran; api.logged = logged; api.codes = o.codes; api.checked = checked; return api; };
+        { installed: (base, pin, triple, win, fsx) => { calls.push([base, pin, triple, win, fsx === "FS"].join(",")); return o.pkg ? { path: o.pkg, version: pin, pinned: true } : null; } }, "0.166.0", "aarch64-apple-darwin", false, "FS", () => !!o.cred, () => "/h");
+      api.calls = calls; api.ran = ran; api.logged = logged; api.codes = o.codes; return api; };
     let m = mkAll({ pkg: PKG_BIN, codes: {} }), d = await m.detectAgentsRaw();
     t("隨包那顆在:偵測用它、via=pkg、detect.log bin=pkg;codexpkg.installed 帶 BASE／CODEX_PIN／TRIPLE／WIN／fs",
       d.codex.path === PKG_BIN && d.codex.via === "pkg" && d.codex.loggedIn && d.codex.why === null && m.logged[0].codex.bin === "pkg" && m.calls.includes("/b,0.166.0,aarch64-apple-darwin,false,true"), { d: d.codex, calls: m.calls });
@@ -231,15 +231,6 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
     t("憑證檔在、這次開 app 第一次偵測:照樣跑 login status(Windows 的 X_OK 只查存在,要真的跑起來過)", m.ran.includes(PKG_BIN) && d.codex.loggedIn && !m.logged[0].codex.cred, { ran: m.ran, rec: m.logged[0].codex });
     m.ran.length = 0; d = await m.detectAgentsRaw();
     t("…跑起來過之後才信憑證檔:已登入、why=null、via=pkg,完全不跑 CLI;detect.log cred=true、沒有 code", d.codex.loggedIn && d.codex.why === null && d.codex.via === "pkg" && d.codex.path === PKG_BIN && !m.ran.includes(PKG_BIN) && m.logged[1].codex.cred === true && !("code" in m.logged[1].codex), { d: d.codex, ran: m.ran, rec: m.logged[1].codex });
-    // uid 34832:憑證檔在、login status 回 0,token 已作廢。兩條路(第一次跑 login status、之後走憑證捷徑)都要驗 token
-    m = mkAll({ pkg: PKG_BIN, codes: { [PKG_BIN]: 0 }, cred: true, token: "bad" }); d = await m.detectAgentsRaw();
-    t("token 驗不過(login status 回 0):沒登入、why=codex_nonzero(列上出〔連結〕走登入)、不查對照組、detect.log token=bad", !d.codex.loggedIn && d.codex.why === "codex_nonzero" && d.codex.authOutside === false && m.checked[0] === PKG_BIN && m.logged[0].codex.token === "bad", { d: d.codex, rec: m.logged[0].codex });
-    m.ran.length = 0; d = await m.detectAgentsRaw();
-    t("…走憑證捷徑那次也驗:仍沒登入、why=codex_nonzero、不跑 login status", !d.codex.loggedIn && d.codex.why === "codex_nonzero" && !m.ran.includes(PKG_BIN) && m.checked.length === 2 && m.logged[1].codex.token === "bad", { d: d.codex, rec: m.logged[1].codex });
-    m = mkAll({ pkg: PKG_BIN, codes: { [PKG_BIN]: 0 }, cred: true, token: "unknown" }); d = await m.detectAgentsRaw(); m.ran.length = 0; const dk = await m.detectAgentsRaw();
-    t("token 驗不出來(逾時、離線):兩條路都照舊算已登入", d.codex.loggedIn && d.codex.why === null && dk.codex.loggedIn && dk.codex.why === null && m.logged[1].codex.token === "unknown", { d: d.codex, dk: dk.codex });
-    m = mkAll({ pkg: PKG_BIN, codes: { [PKG_BIN]: 1 }, token: "bad" }); d = await m.detectAgentsRaw();
-    t("login status 已說沒登入:不驗 token", !m.checked.length && d.codex.why === "codex_nonzero" && !("token" in m.logged[0].codex), m.logged[0].codex);
     m = mkAll({ pkg: PKG_BIN, codes: { [PKG_BIN]: "EPERM" }, cred: true }); d = await m.detectAgentsRaw(); const d2 = await m.detectAgentsRaw();
     t("憑證檔在、隨包被拒絕執行(EPERM):兩次偵測都是 codex_cantrun,不會畫成已登入;每一則訊息回 null(回合閘 BROKEN)", d.codex.why === "codex_cantrun" && d2.codex.why === "codex_cantrun" && !d2.codex.loggedIn && (await m.codexBinNow()) === null, { d: d.codex, d2: d2.codex });
     m = mkAll({ pkg: PKG_BIN, codes: { [PKG_BIN]: 1 } }); d = await m.detectAgentsRaw();
@@ -262,33 +253,6 @@ t("detectAgents:兩條登入檢查都帶 LOGIN_CHECK_MS(20 秒),run 預設仍 10
     t("…全程沒開檔:沒叫 read／open,原始碼只有 accessSync／statSync", opened.length === 0 && !/readFile|openSync|createReadStream/.test(cc[0]), opened);
     const hf = (env) => new Function("process", "path", "os", hm[0] + "\nreturn codexHome();")({ env }, path, { homedir: () => "/u" });
     t("codexHome:只看 ~/.codex,CODEX_HOME 不算(回合與 login status 的環境都拔掉它)", hf({ CODEX_HOME: "/c" }) === path.join("/u", ".codex") && hf({}) === path.join("/u", ".codex"));
-    fs.rmSync(H, { recursive: true, force: true }); }
-  // token 驗證(codexVerdict／codexCredSig／codexTokenCheck):只認 refresh 失敗與 401,其餘一律不知道
-  { const pieces = ["CODEX_TOKEN_CHECK_MS", "codexVerdict", "codexCredSig", "codexTokenSeen", "codexTokenCheck"].map((n) => { const i = src.search(new RegExp("^(?:const|let|function|async function) " + n + "\\b", "m")); return i < 0 ? null : src.slice(i, src.indexOf(/^(?:const|let)/.test(src.slice(i, i + 6)) ? "\n" : "\n}\n", i) + (/^(?:const|let)/.test(src.slice(i, i + 6)) ? 0 : 2)); });
-    if (pieces.some((x) => !x)) { t("找得到 codexVerdict／codexCredSig／codexTokenCheck", false); process.exit(1); }
-    const H = fs.mkdtempSync(path.join(os.tmpdir(), "blave-codextok-")), runs = [];
-    let next = { code: 0, stdout: "", stderr: "", timedOut: false };
-    const T = new Function("fs", "os", "path", "run", "cantRun", "codexHome", pieces.join("\n") + "\nreturn { codexVerdict, codexCredSig, codexTokenCheck, seen: () => codexTokenSeen };")(
-      fs, os, path, async (bin, args, envPath, ms, cwd) => { runs.push({ bin, args, ms, cwd, existed: fs.existsSync(cwd) }); return next; }, cantRun, () => H);
-    const V = T.codexVerdict;
-    const E401 = "Error: list_tasks failed: GET https://chatgpt.com/backend-api/wham/tasks/list?limit=1 failed: 401 Unauthorized; content-type=application/json; body={}";
-    t("codexVerdict:0 → ok;refresh 失敗句、invalid_jwt、401 → bad", V({ code: 0 }) === "ok" && V({ code: 1, stderr: E401 }) === "bad" && V({ code: 1, stderr: "Your access token could not be refreshed. Please log out and sign in again." }) === "bad" && V({ code: 1, stderr: "auth error code: invalid_jwt" }) === "bad");
-    t("…逾時、跑不起來、離線、403、API 金鑰模式的 Not signed in → unknown(不判沒登入)", V({ code: null, timedOut: true, stderr: E401 }) === "unknown" && V({ code: "ENOENT" }) === "unknown" && V({ code: 1, stderr: "Error: error sending request for url (https://chatgpt.com/backend-api/wham/tasks/list)" }) === "unknown"
-      && V({ code: 1, stderr: "failed: 403 Forbidden" }) === "unknown" && V({ code: 1, stderr: "Not signed in. Please run 'codex login' to sign in with ChatGPT, then re-run 'codex cloud'." }) === "unknown" && V(null) === "unknown");
-    t("codexCredSig:沒有檔 → none", T.codexCredSig(H) === "none");
-    fs.writeFileSync(path.join(H, "auth.json"), "{}"); const s1 = T.codexCredSig(H);
-    t("…auth.json 在 → 不是 none;內容沒讀(原始碼只 statSync)", s1 !== "none" && !/readFile|openSync|createReadStream/.test(pieces[2]));
-    next = { code: 0, stdout: "TITLE", stderr: "", timedOut: false };
-    t("codexTokenCheck:ok;跑的是 cloud list --json --limit 1、帶 15 秒上限、cwd 是當下存在的暫存夾、跑完刪掉", (await T.codexTokenCheck("/c", "/p")) === "ok" && runs.length === 1 && runs[0].args.join(" ") === "cloud list --json --limit 1" && runs[0].ms === 15000 && runs[0].existed && !fs.existsSync(runs[0].cwd) && runs[0].cwd.indexOf(os.tmpdir()) === 0, runs);
-    t("…憑證檔沒變:沿用 ok,不再跑", (await T.codexTokenCheck("/c", "/p")) === "ok" && runs.length === 1);
-    fs.writeFileSync(path.join(H, "auth.json"), "{ }");
-    next = { code: 1, stdout: "", stderr: E401, timedOut: false };
-    t("…憑證檔變了:重驗;這次 401 → bad,ok 的記錄清掉", (await T.codexTokenCheck("/c", "/p")) === "bad" && runs.length === 2 && T.seen() === null);
-    t("…bad 不記:下一次照樣重跑", (await T.codexTokenCheck("/c", "/p")) === "bad" && runs.length === 3);
-    next = { code: 0, stdout: "", stderr: "", timedOut: false }; await T.codexTokenCheck("/c", "/p");
-    next = { code: null, stdout: "", stderr: "", timedOut: true }; fs.writeFileSync(path.join(H, "auth.json"), "{  }");
-    t("…逾時 → unknown,不動上一次的記錄", (await T.codexTokenCheck("/c", "/p")) === "unknown" && T.seen() !== null);
-    t("回合回 needs_login 時清掉驗過的 ok", /c\.type === "error" && c\.code === "needs_login"\) codexTokenSeen = null/.test(src));
     fs.rmSync(H, { recursive: true, force: true }); }
   // ── 整次偵測的上限(codex-detect-gaps §3.4 D):任何一處 reject 或卡住,畫面都要拿到一份完整形狀、不再停在「偵測中…」 ──
   { const wrap = src.match(/^async function detectAgents\(ms = DETECT_TOTAL_MS\) \{[\s\S]*?\n\}/m), tot = src.match(/^const DETECT_TOTAL_MS = .*$/m);

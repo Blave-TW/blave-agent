@@ -189,7 +189,8 @@ assert not tr.no_credentials, "a 401 Codex may refresh by itself does not stop t
 REFRESH_FAIL = "Your access token could not be refreshed. Please log out and sign in again."
 REVOKED = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
 INVALID_JWT = "unexpected status 401 Unauthorized: {\"detail\":\"x\"}, url: https://chatgpt.com/backend-api/codex/models, auth error code: invalid_jwt"
-for msg in (REFRESH_FAIL, REVOKED, INVALID_JWT):
+MISMATCH = "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again."
+for msg in (REFRESH_FAIL, REVOKED, MISMATCH, INVALID_JWT):
     tr = codex_engine.CodexTranslator(types.SimpleNamespace())
     tr.feed({"type": "error", "message": msg})
     assert tr.no_credentials, msg
@@ -827,5 +828,25 @@ if os.name != "nt":
         raise SystemExit("FAIL  run() should raise on a refresh failure")
     except codex_engine.CodexTurnFailed as e:
         assert e.needs_login and e.api_error_status == 401, e
+    # Refresh fails while a tool is still open: run() must not kill Codex (the tool's pipes would
+    # break mid-script). It waits for the tool and the turn to end, then reports needs_login.
+    with open(retry, "w") as f:
+        f.write("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli 0.166.0\"; exit 0; fi\n"
+                "if [ \"$1\" = \"features\" ]; then exit 0; fi\ncat > /dev/null\n"
+                "echo '{\"type\":\"turn.started\"}'\n"
+                "echo '{\"type\":\"item.started\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"python run.py\"}}'\n"
+                "echo '{\"type\":\"error\",\"message\":\"%s\"}'\nsleep 1\n"
+                "echo '{\"type\":\"item.completed\",\"item\":{\"id\":\"i1\",\"type\":\"command_execution\",\"command\":\"python run.py\",\"exit_code\":0,\"aggregated_output\":\"done\"}}'\n"
+                "echo '{\"type\":\"turn.failed\",\"error\":{\"message\":\"%s\"}}'\nexit 1\n" % (REFRESH_FAIL, REFRESH_FAIL))
+    closed = []
+    sink = types.SimpleNamespace(on_tool=lambda *a: None, on_text=lambda *a: None,
+                                 on_tool_result=lambda r: closed.append(r.tool_use_id))
+    t0 = time.monotonic()
+    try:
+        asyncio.run(real_run(retry, "hi", _tmp, dict(os.environ), sink))
+        raise SystemExit("FAIL  run() should raise on a refresh failure")
+    except codex_engine.CodexTurnFailed as e:
+        assert e.needs_login and e.api_error_status == 401, e
+    assert closed == ["i1:0"] and time.monotonic() - t0 >= 1, ("open tool must finish before Codex is stopped", closed)
 
 print("OK check_codex_engine")

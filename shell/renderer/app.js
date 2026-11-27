@@ -6037,7 +6037,7 @@ function turnEventIn(c) {
     if (faultShown && (c.code === "not_started" || c.code === "no_credit")) { faultShown = false; return; }
     // runtime 認出 402(no_credit)而引擎那句沒以回覆的形式出來:畫同一張 402 卡;已經畫過就不重畫
     if (c.code === "no_credit" && cur === "blave") { if (!turnFaulted) { turnFaulted = true; turnFail = "402"; addFault({ flow: "credit" }); } return; }
-    // Codex 回 401(runtime needs_login):直接登入卡。偵測驗過一次 token(main.js codexTokenCheck),之後才失效的只有這裡知道
+    // Codex 回 401(runtime needs_login):直接登入卡。憑證檔在、token 失效時偵測看不出來,只有這裡知道
     if (c.code === "needs_login" && !turnFaulted) { turnFaulted = true; turnFail = "auth"; addFault(localAuthFault("codex")); return; }
     if (turnLimit && limitSwallow(c.code, turnChanged)) return;   // 用量到上限那張卡已經講完了
     const msg = c.message || "", line = () => t("turn.error", { msg });

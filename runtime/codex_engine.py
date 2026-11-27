@@ -518,15 +518,14 @@ _UPSTREAM_MARKERS = (
 # openai/codex#30514). Only the wordings below stop the turn early: other 401s may be a token
 # Codex is about to refresh itself, and those still end in turn.failed with status 401.
 # An auth.json Codex can read but holds no ChatGPT plan (`{}`) retries the same way with its
-# own wording, captured from 0.166.0. A refresh token that expired, was reused or revoked ends in
-# login/src/auth/manager.rs REFRESH_TOKEN_*_MESSAGE ("Your access token could not be refreshed…
-# Please log out and sign in again.", uid 34832 0.166.0); invalid_jwt is a 401 that survived
-# Codex's own unauthorized recovery (core/src/client.rs handle_unauthorized). The same marks
-# classify a turn.failed that carries no status code.
+# own wording, captured from 0.166.0. A refresh token that expired, was reused or revoked: all
+# five login/src/auth/manager.rs REFRESH_TOKEN_*_MESSAGE contain "access token could not be
+# refreshed" (uid 34832, 0.166.0). invalid_jwt is a 401 that survived Codex's own unauthorized
+# recovery (core/src/client.rs handle_unauthorized). The same marks classify a turn.failed that
+# carries no status code.
 _NO_CREDENTIALS = ("401 Unauthorized: Missing bearer or basic authentication",
                    "plan type is required for chatgpt authentication",
                    "access token could not be refreshed",
-                   "log out and sign in again",
                    "auth error code: invalid_jwt")
 
 
@@ -692,7 +691,9 @@ async def run(codex_bin, prompt, cwd, env, sink, on_tool_start=None, on_tool_don
                     continue  # turn_stop decides when Codex dies (a money script may write into its pipes): keep draining
                 break
             translator.feed(event)
-            if translator.no_credentials:
+            # A refresh can fail mid-turn: with a tool still open, killing Codex would cut that
+            # tool's pipes (a money script dies on its next print), so let the turn end by itself.
+            if translator.no_credentials and not translator._open:
                 raise CodexTurnFailed(translator.last_error, 401)
         if getattr(sink, "interrupted", False):
             return translator
