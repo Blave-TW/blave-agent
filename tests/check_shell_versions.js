@@ -34,8 +34,8 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
   fs.writeFileSync(path.join(vdir, "v2.json"), JSON.stringify(Object.assign({ v: 1, strategy: "momo", code: "a\nB\nc\n", daily_dates: [], daily_returns: [] }, e2)));
   fs.writeFileSync(path.join(vdir, "v3.json"), "{half");
   const { execFile } = cp;
-  const env = { fs, path, execFile, STRAT_DIR: () => path.join(ws, "strategies"), stratNames: () => ["momo"], VENV_PY: "/nonexistent", basePython: () => "python3", PY_ENV: {}, process };
-  const code = ["stratVersions", "libRestoreInPlace", "stratRerun", "loadVersion", "compareVersions"].map((n) => fnSrc(mainSrc, n)).join("\n")
+  const env = { fs, path, execFile, STRAT_DIR: () => path.join(ws, "strategies"), stratNames: () => ["momo"], VENV_PY: "/nonexistent", basePython: () => "python3", PY_ENV: {}, process, __dirname: S };
+  const code = ["stratVersions", "libRestoreInPlace", "stratRerun", "loadVersion", "versionGuide", "compareVersions"].map((n) => fnSrc(mainSrc, n)).join("\n")
     + "\n" + ["versionN", "VERSION_DIFF_PY", "VERSION_META_KEYS", "RERUN_ERRS", "libRestoreCache"].map((n) => constSrc(mainSrc, n)).join("\n");
   const M = new Function(...Object.keys(env), code + "\nreturn { stratVersions, loadVersion, compareVersions };")(...Object.values(env));
   const sv = M.stratVersions(dir);
@@ -70,6 +70,19 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
       h.length === 1 && h[0].a_start === 1 && h[0].a_count === 3 && h[0].b_start === 1 && h[0].b_count === 3
       && JSON.stringify(h[0].lines) === '[["ctx","a"],["del","b"],["add","B"],["ctx","c"]]');
     ok("比較:任一版讀不到 → ERROR", (await M.compareVersions("momo", 1, 3)).code === "ERROR");
+    ok("比較:沒有 base 的舊版本 → guide null(畫面走沒有導讀那一態)", r.data.guide === null);
+    // 導讀(canon §4 › 導讀):主行程跑 shell/version_guide.py,從 B 沿 base 讀 versions/ 裡的檔
+    const g4 = { title: "a 改 X", body: "一句。", lines: [[1, 1]] };
+    fs.writeFileSync(path.join(vdir, "v4.json"), JSON.stringify(Object.assign({ v: 1, strategy: "momo", code: "X\nB\nc\nd\n", base: 2, guide: [g4], daily_dates: [], daily_returns: [] }, e2, { n: 4, at: 1757000400 })));
+    fs.writeFileSync(path.join(vdir, "v5.json"), JSON.stringify(Object.assign({ v: 1, strategy: "momo", code: "X\nB\nC\nd\n", base: 4, guide: [{ title: "C 改大寫", lines: [[3, 3]] }], daily_dates: [], daily_returns: [] }, e2, { n: 5, at: 1757000500 })));
+    const r45 = await M.compareVersions("momo", 4, 5), r25 = await M.compareVersions("momo", 2, 5), r15 = await M.compareVersions("momo", 1, 5);
+    ok("比較:相鄰兩版 → guide 一組,項目帶認領的段(第 N 行從 b_start)",
+      r45.code === "OK" && JSON.stringify(r45.data.guide) === JSON.stringify({ from: 4, to: 5, groups: [{ n: 5, at: 1757000500, base: 4, items: [{ title: "C 改大寫", body: "", hunks: [{ b_start: 2, lines: [["ctx", "B"], ["del", "c"], ["add", "C"], ["ctx", "d"]] }] }], rest: [] }] }), JSON.stringify(r45.data.guide));
+    ok("比較:隔一版 → 沿 base 串起來,舊的在前;v4 新增的 d 沒人認領 → 那一組的 rest",
+      r25.code === "OK" && r25.data.guide && r25.data.guide.groups.map((x) => x.n).join() === "4,5" && r25.data.guide.groups[0].rest.length === 1
+      && r25.data.hunks.length === 1);
+    ok("比較:中間一版(v2→v1 那條)沒有導讀 → guide null,差異照舊", r15.code === "OK" && r15.data.guide === null && r15.data.hunks.length > 0);
+    ok("比較:A 比 B 新 → guide null、不起導讀那支 python", (await M.compareVersions("momo", 5, 4)).data.guide === null);
   }
   // 刪策略前先停還原的背景重跑(canon §8,稽核 spec 偏差 4):身分對上才殺,殺不到照刪
   {
@@ -164,6 +177,82 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
   const po = (lang) => { const txt = fs.readFileSync(path.join(S, "i18n", lang + ".po"), "utf8"), out = {};
     for (const m of txt.matchAll(/msgid "([^"]+)"\nmsgstr "((?:[^"\\]|\\.)*)"/g)) out[m[1]] = JSON.parse('"' + m[2] + '"'); return out; };
   const zh = po("zh"), en = po("en");
+  // ── ⑦ 比較框的導讀(spec version-guide-2026-11-26 版型 A):跑真的 vgModel / vgPaint / vcRender,DOM 是假的 ──
+  {
+    class N {
+      constructor(tag) { this.tagName = tag; this.kids = []; this.attrs = {}; this.on = {}; this.className = ""; this.open = false; this.id = ""; const c = this; this.classList = { add: (x) => { c.className += " " + x; } }; }
+      set textContent(v) { this.kids = v === "" || v == null ? [] : [String(v)]; }
+      get textContent() { return this.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }
+      append(...xs) { xs.forEach((x) => this.kids.push(x)); } appendChild(x) { this.kids.push(x); return x; }
+      setAttribute(k, v) { this.attrs[k] = String(v); }
+      addEventListener(ev, fn) { (this.on[ev] = this.on[ev] || []).push(fn); }
+      fire(ev) { (this.on[ev] || []).forEach((f) => f({})); }
+      focus() { focused.push(this); }
+      all(cls, out = []) { this.kids.forEach((k) => { if (typeof k !== "string") { if ((" " + k.className + " ").includes(" " + cls + " ") || k.tagName === cls) out.push(k); k.all(cls, out); } }); return out; }
+    }
+    const focused = [], tracked = [];
+    const zhT = (k, vars) => { let s = zh[k] || k; if (vars) for (const v in vars) s = s.split("{" + v + "}").join(vars[v]); return s; };
+    const names = ["verEl", "vcRender", "vcDiffBox", "vgHunks", "vgModel", "vgPaint"];
+    const mk = () => new Function("document", "t", "trackFeature", "VER", "verDate",
+      "let vcRaw = false;\n" + constSrc(verSrc, "vcHk") + names.map((n) => fnSrc(verSrc, n)).join("\n") + "\nreturn { " + names.join(", ") + ", raw: () => vcRaw };")(
+      { createElement: (tag) => new N(tag) }, zhT, (n) => tracked.push(n),
+      { fmt: (f, v) => String(v), delta: () => ({ text: "", tone: "" }), windowsDiffer: () => false }, () => "11/24 14:32");
+    const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "version_guide_cases.json"), "utf8")).cases;
+    const one = fx.find((c) => c.guide && c.guide.groups.length === 1 && c.guide.groups[0].items.length === 3).guide;
+    const restG = fx.find((c) => c.guide && c.guide.groups.length === 1 && c.guide.groups[0].rest.length).guide;
+    const chain = fx.find((c) => c.guide && c.guide.groups.length === 2).guide;
+    const full = [{ a_start: 1, a_count: 2, b_start: 1, b_count: 2, lines: [["del", "x"], ["add", "y"]] }];
+    const render = (guide, note) => { const V = mk(), out = new N("div"); V.vcRender(out, { a: { n: 6 }, b: { n: 7, note: note || "" }, hunks: full, truncated: false, guide }); return { V, out }; };
+
+    const V0 = mk();
+    ok("導讀 vgModel:fixture 每一份非 null 的 guide 都收(項目、段、rest 原樣)",
+      fx.filter((c) => c.guide).every((c) => { const m = V0.vgModel(c.guide); return m && m.groups.length === c.guide.groups.length && m.groups.every((x, i) => x.items.length === c.guide.groups[i].items.length && x.rest.length === c.guide.groups[i].rest.length); }));
+    ok("導讀 vgModel:null、沒有 groups、某組沒有能畫的項、項目標題不是字串 → null(退回現行的完整差異)",
+      [null, {}, { to: 7, groups: [] }, { to: 7, groups: [{ n: 7, items: [{ title: "x", hunks: [] }] }] }, { to: 7, groups: [{ n: 7, items: [{ title: 3, hunks: [{ b_start: 1, lines: [["add", "a"]] }] }] }] }, { groups: [{ n: 7, items: [] }] }].every((g) => V0.vgModel(g) === null));
+    ok("導讀 vgModel:段裡不認得的 tag、非字串的行丟掉,b_start 不是正整數的段丟掉",
+      JSON.stringify(V0.vgModel({ to: 7, groups: [{ n: 7, items: [{ title: "x", body: 5, hunks: [{ b_start: 0, lines: [["add", "a"]] }, { b_start: 2, lines: [["add", "a"], ["xx", "b"], ["ctx", 3], "z"] }] }] }] }))
+      === JSON.stringify({ to: 7, groups: [{ n: 7, at: null, items: [{ title: "x", body: "", hunks: [{ b_start: 2, lines: [["add", "a"]] }] }], rest: [] }] }));
+
+    let r = render(one);
+    const sec = r.out.all("vg")[0], items = sec ? sec.all("vg-item") : [];
+    ok("狀態 1:標題「v7 改了 3 件事」帶 tooltip;右邊〔看全部程式碼〕;三項依序 1 2 3,各一個收起的〈程式碼〉",
+      sec && sec.all("has-tip")[0].textContent === "v7 改了 3 件事" && sec.all("has-tip")[0].title === zh["ver.gTip"]
+      && sec.all("pf-act")[0].textContent === "看全部程式碼" && items.map((li) => li.all("vg-n")[0].textContent).join() === "1,2,3"
+      && sec.all("details").length === 3 && sec.all("details").every((d) => d.open === false) && tracked.join() === "vguide_shown", JSON.stringify(tracked));
+    ok("狀態 1:展開內容只放這一項的段,段落標頭寫「第 N 行」、不寫 @@",
+      sec.all("details")[1].all("hk").map((h) => h.textContent).join() === "第 6 行,第 12 行" && !/@@/.test(sec.textContent));
+    sec.all("details")[0].open = true; sec.all("details")[0].fire("toggle");
+    const sw = sec.all("pf-act")[0]; sw.on.click[0]();
+    ok("展開一項 → vguide_expand;按〔看全部程式碼〕→ vguide_full、換成小標「程式碼差異(1 處)」與完整差異、鈕字換〔回到導讀〕、焦點在新鈕上",
+      tracked.join() === "vguide_shown,vguide_expand,vguide_full" && sec.all("vg-head")[0].className.includes("is-quiet")
+      && sec.all("h6")[0].textContent === "程式碼差異（1 處）" && /@@ −1,2 \+1,2 @@/.test(sec.textContent) && sec.all("pf-act")[0].textContent === "回到導讀"
+      && focused[focused.length - 1] === sec.all("pf-act")[0] && r.V.raw() === true, tracked.join());
+    sec.all("pf-act")[0].on.click[0]();
+    ok("按〔回到導讀〕→ 回到三項、不記 vguide_full", sec.all("vg-item").length === 3 && tracked.filter((x) => x === "vguide_full").length === 1);
+    ok("表的最後一列不畫底線只在有導讀時(CSS 用 :has(> .vg) 收住)", /\.vc-out:has\(> \.vg\) \.vc-tbl tbody tr:last-child td \{ border-bottom: 0; \}/.test(fs.readFileSync(path.join(R, "versions.css"), "utf8")));
+
+    tracked.length = 0; r = render(restG);
+    const rli = r.out.all("vg-item"), last = rli[rli.length - 1];
+    ok("狀態 3:最後一列「另有 1 處差異沒有說明」、沒有序號、預設展開;展開那一列不記 vguide_expand",
+      last.all("is-rest")[0].textContent === "另有 1 處差異沒有說明" && last.all("vg-n")[0].textContent === "" && last.all("details")[0].open === true
+      && !(last.all("details")[0].on.toggle) && tracked.join() === "vguide_shown");
+
+    r = render(chain);
+    const grps = r.out.all("vg-grp");
+    ok("狀態 4:標題「v7 到 v8 改了 4 件事」、照版本分組,每組第一項左欄是版號、標題後接日期",
+      r.out.all("has-tip")[0].textContent === "v7 到 v8 改了 4 件事" && grps.length === 2
+      && grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" ") === "v7|| v8" && grps[0].all("when")[0].textContent === "11/24 14:32",
+      grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" "));
+
+    tracked.length = 0; r = render(null, "ATR 倍數 2.5");
+    ok("狀態 5:沒有導讀 → 現行畫面(小標＋@@ 完整差異),上面一行 B 版摘要(版號 mono＋摘要);沒有〔看全部程式碼〕、不記 vguide_shown",
+      r.out.all("vg-note")[0].textContent === "v7ATR 倍數 2.5" && r.out.all("mono")[0].textContent === "v7" && r.out.all("vc-sec")[0].textContent === "程式碼差異（1 處）"
+      && r.out.all("pf-act").length === 0 && tracked.length === 0);
+    r = render(null, "");
+    ok("狀態 5:摘要空就不出那一行", r.out.all("vg-note").length === 0 && r.out.all("vc-sec").length === 1);
+    ok("每次開框回到導讀(vcOpen 把 vcRaw 歸零)", /vcSide = side; vcRaw = false;/.test(fnSrc(verSrc, "vcOpen")));
+  }
+
   for (const k of ["ver.msgFork"])
     ok(k + ":zh / en 兩句逐字出現在 references/strategy-code.md", !!zh[k] && !!en[k] && ref.includes("「" + zh[k] + "」") && ref.includes('"' + en[k] + '"'));
   ok("還原不再送固定訊息:ver.msgRestore 兩語都刪了、versions.js 不再引用;分岔照舊送出成功才記 version_fork",

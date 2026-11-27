@@ -7501,6 +7501,30 @@ msgstr "Pick two different versions."
 msgid "ver.cmpSyncing"
 msgstr "{v} is still syncing — check back shortly."
 
+msgid "ver.gHead"
+msgstr "Changes in v{n} ({k})"
+
+msgid "ver.gHeadChain"
+msgstr "Changes from v{a} to v{b} ({k})"
+
+msgid "ver.gTip"
+msgstr "Written by the agent when it saved this version. The code is what counts."
+
+msgid "ver.gCode"
+msgstr "Code"
+
+msgid "ver.gAll"
+msgstr "Show all code"
+
+msgid "ver.gBack"
+msgstr "Back to the guide"
+
+msgid "ver.gRest"
+msgstr "{k} more differences not described"
+
+msgid "ver.gLine"
+msgstr "Line {n}"
+
 msgid "ver.rsTitle"
 msgstr "Restore {v}"
 

@@ -220,7 +220,9 @@ function interpretVersionCompare(res) {
   }
   const b = res && res.status === 200 ? res.body : null;
   if (!b || typeof b !== "object" || !b.a || typeof b.a !== "object" || !b.b || typeof b.b !== "object" || !Array.isArray(b.hunks)) return { code: "UNREACH" };
-  return { code: "OK", data: { a: b.a, b: b.b, hunks: b.hunks, truncated: b.truncated === true } };
+  // guide(canon §9,api 0.1.65 起):null 或物件,逐欄在 renderer/versions.js vgModel 驗;舊 api 沒有這個 key = null
+  const g = b.guide && typeof b.guide === "object" && !Array.isArray(b.guide) ? b.guide : null;
+  return { code: "OK", data: { a: b.a, b: b.b, hunks: b.hunks, truncated: b.truncated === true, guide: g } };
 }
 
 /* 權益曲線的回應 → { code, curve }(純函式)。同事件清單:讀不到與「還沒有紀錄」是兩件事——只有 200 + `overview.curve`

@@ -1,0 +1,1823 @@
+{
+ "_doc": "策略版本比較導讀的共用測資(canon strategy-versions §9 › guide)。api/tests/fixtures 與 blave-agent/tests/fixtures 逐字同一份;versions 是 v<N> blob 裡導讀要用到的欄位,guide 是 version_guide.build(load, a, b) 該回的值。",
+ "cases": [
+  {
+   "name": "三項落在同一段 difflib opcode,逐行分給各項",
+   "note": "ATR_PERIOD、VOL_MA、STOP_* 三處相隔不到三行,完整 diff 是同一段;各項只標自己的行,別項的新增行讀成未改、別項的刪除行不出",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "base": 6,
+     "guide": [
+      {
+       "title": "ATR 週期從 10 改成 14",
+       "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "進場加上成交量濾網",
+       "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+       "lines": [
+        [
+         7,
+         7
+        ],
+        [
+         13,
+         14
+        ]
+       ]
+      },
+      {
+       "title": "停損從固定 2% 改成 2 倍 ATR",
+       "body": "波動大時停損放寬，波動小時收緊。",
+       "lines": [
+        [
+         8,
+         8
+        ],
+        [
+         19,
+         20
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 6,
+   "b": 7,
+   "guide": {
+    "from": 6,
+    "to": 7,
+    "groups": [
+     {
+      "n": 7,
+      "at": 1763100000,
+      "base": 6,
+      "items": [
+       {
+        "title": "ATR 週期從 10 改成 14",
+        "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+        "hunks": [
+         {
+          "b_start": 4,
+          "lines": [
+           [
+            "ctx",
+            "TIMEFRAME = \"4h\""
+           ],
+           [
+            "del",
+            "ATR_PERIOD = 10"
+           ],
+           [
+            "add",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "ctx",
+            "ATR_MULT = 3.0"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "進場加上成交量濾網",
+        "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+        "hunks": [
+         {
+          "b_start": 6,
+          "lines": [
+           [
+            "ctx",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "VOL_MA = 20"
+           ],
+           [
+            "ctx",
+            "STOP_ATR = 2.0"
+           ]
+          ]
+         },
+         {
+          "b_start": 12,
+          "lines": [
+           [
+            "ctx",
+            "    st = supertrend(df, ATR_PERIOD, ATR_MULT)"
+           ],
+           [
+            "del",
+            "    long_entry = st.flip_up"
+           ],
+           [
+            "add",
+            "    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()"
+           ],
+           [
+            "add",
+            "    long_entry = st.flip_up & vol_ok"
+           ],
+           [
+            "ctx",
+            "    return long_entry"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "停損從固定 2% 改成 2 倍 ATR",
+        "body": "波動大時停損放寬，波動小時收緊。",
+        "hunks": [
+         {
+          "b_start": 7,
+          "lines": [
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ],
+           [
+            "del",
+            "STOP_PCT = 0.02"
+           ],
+           [
+            "add",
+            "STOP_ATR = 2.0"
+           ],
+           [
+            "ctx",
+            ""
+           ]
+          ]
+         },
+         {
+          "b_start": 18,
+          "lines": [
+           [
+            "ctx",
+            "def stop_price(df, entry_price):"
+           ],
+           [
+            "del",
+            "    stop = entry_price * (1 - STOP_PCT)"
+           ],
+           [
+            "add",
+            "    atr = df[\"atr\"].iloc[-1]"
+           ],
+           [
+            "add",
+            "    stop = entry_price - STOP_ATR * atr"
+           ],
+           [
+            "ctx",
+            "    return stop"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "只改一件",
+   "note": "VERSION_NOTE 那行不算沒有說明",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": {
+    "from": 7,
+    "to": 8,
+    "groups": [
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數從 3.0 改成 2.5",
+        "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "導讀沒講到的差異進 rest",
+   "note": "最後一行 round() 沒人認領",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return round(stop, 4)\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": {
+    "from": 7,
+    "to": 8,
+    "groups": [
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數從 3.0 改成 2.5",
+        "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": [
+       {
+        "b_start": 20,
+        "lines": [
+         [
+          "ctx",
+          "    stop = entry_price - STOP_ATR * atr"
+         ],
+         [
+          "del",
+          "    return stop"
+         ],
+         [
+          "add",
+          "    return round(stop, 4)"
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "隔了幾版:照版本分組、舊的在前",
+   "note": "",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "base": 6,
+     "guide": [
+      {
+       "title": "ATR 週期從 10 改成 14",
+       "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "進場加上成交量濾網",
+       "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+       "lines": [
+        [
+         7,
+         7
+        ],
+        [
+         13,
+         14
+        ]
+       ]
+      },
+      {
+       "title": "停損從固定 2% 改成 2 倍 ATR",
+       "body": "波動大時停損放寬，波動小時收緊。",
+       "lines": [
+        [
+         8,
+         8
+        ],
+        [
+         19,
+         20
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 6,
+   "b": 8,
+   "guide": {
+    "from": 6,
+    "to": 8,
+    "groups": [
+     {
+      "n": 7,
+      "at": 1763100000,
+      "base": 6,
+      "items": [
+       {
+        "title": "ATR 週期從 10 改成 14",
+        "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+        "hunks": [
+         {
+          "b_start": 4,
+          "lines": [
+           [
+            "ctx",
+            "TIMEFRAME = \"4h\""
+           ],
+           [
+            "del",
+            "ATR_PERIOD = 10"
+           ],
+           [
+            "add",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "ctx",
+            "ATR_MULT = 3.0"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "進場加上成交量濾網",
+        "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+        "hunks": [
+         {
+          "b_start": 6,
+          "lines": [
+           [
+            "ctx",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "VOL_MA = 20"
+           ],
+           [
+            "ctx",
+            "STOP_ATR = 2.0"
+           ]
+          ]
+         },
+         {
+          "b_start": 12,
+          "lines": [
+           [
+            "ctx",
+            "    st = supertrend(df, ATR_PERIOD, ATR_MULT)"
+           ],
+           [
+            "del",
+            "    long_entry = st.flip_up"
+           ],
+           [
+            "add",
+            "    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()"
+           ],
+           [
+            "add",
+            "    long_entry = st.flip_up & vol_ok"
+           ],
+           [
+            "ctx",
+            "    return long_entry"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "停損從固定 2% 改成 2 倍 ATR",
+        "body": "波動大時停損放寬，波動小時收緊。",
+        "hunks": [
+         {
+          "b_start": 7,
+          "lines": [
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ],
+           [
+            "del",
+            "STOP_PCT = 0.02"
+           ],
+           [
+            "add",
+            "STOP_ATR = 2.0"
+           ],
+           [
+            "ctx",
+            ""
+           ]
+          ]
+         },
+         {
+          "b_start": 18,
+          "lines": [
+           [
+            "ctx",
+            "def stop_price(df, entry_price):"
+           ],
+           [
+            "del",
+            "    stop = entry_price * (1 - STOP_PCT)"
+           ],
+           [
+            "add",
+            "    atr = df[\"atr\"].iloc[-1]"
+           ],
+           [
+            "add",
+            "    stop = entry_price - STOP_ATR * atr"
+           ],
+           [
+            "ctx",
+            "    return stop"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     },
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數從 3.0 改成 2.5",
+        "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "中間一版沒有導讀 → null",
+   "note": "",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "base": 6
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 6,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "還原後改出來的版不在同一條線上 → null",
+   "note": "v8 的 base 是 6,比 A=7 還舊",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "base": 6,
+     "guide": [
+      {
+       "title": "ATR 週期從 10 改成 14",
+       "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "進場加上成交量濾網",
+       "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+       "lines": [
+        [
+         7,
+         7
+        ],
+        [
+         13,
+         14
+        ]
+       ]
+      },
+      {
+       "title": "停損從固定 2% 改成 2 倍 ATR",
+       "body": "波動大時停損放寬，波動小時收緊。",
+       "lines": [
+        [
+         8,
+         8
+        ],
+        [
+         19,
+         20
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 6,
+     "guide": [
+      {
+       "title": "x",
+       "body": "",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "A 比 B 新 → null",
+   "note": "",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "base": 6,
+     "guide": [
+      {
+       "title": "ATR 週期從 10 改成 14",
+       "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "進場加上成交量濾網",
+       "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+       "lines": [
+        [
+         7,
+         7
+        ],
+        [
+         13,
+         14
+        ]
+       ]
+      },
+      {
+       "title": "停損從固定 2% 改成 2 倍 ATR",
+       "body": "波動大時停損放寬，波動小時收緊。",
+       "lines": [
+        [
+         8,
+         8
+        ],
+        [
+         19,
+         20
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 6,
+   "guide": null
+  },
+  {
+   "name": "中間那版的 blob 不在(被砍或還在同步)→ null",
+   "note": "",
+   "versions": {
+    "6": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 6,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "第一版沒有 base → null",
+   "note": "",
+   "versions": {
+    "1": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"停損改 2%\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 10\nATR_MULT = 3.0\nSTOP_PCT = 0.02\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    long_entry = st.flip_up\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    stop = entry_price * (1 - STOP_PCT)\n    return stop\n",
+     "at": 1763000000
+    },
+    "2": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000,
+     "guide": [
+      {
+       "title": "ATR 週期從 10 改成 14",
+       "body": "趨勢線看更長的波動，轉向訊號變少、反應慢一點。",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "進場加上成交量濾網",
+       "body": "成交量高於 20 根均量才進場。量縮時的假突破會被擋掉。",
+       "lines": [
+        [
+         7,
+         7
+        ],
+        [
+         13,
+         14
+        ]
+       ]
+      },
+      {
+       "title": "停損從固定 2% 改成 2 倍 ATR",
+       "body": "波動大時停損放寬，波動小時收緊。",
+       "lines": [
+        [
+         8,
+         8
+        ],
+        [
+         19,
+         20
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 1,
+   "b": 2,
+   "guide": null
+  },
+  {
+   "name": "每一項都對不到改動行 → 整份 null",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "講了沒改的事",
+       "body": "",
+       "lines": [
+        [
+         1,
+         2
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "對不到改動行的那一項丟掉,其餘照畫",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      },
+      {
+       "title": "講了沒改的事",
+       "body": "",
+       "lines": [
+        [
+         1,
+         2
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": {
+    "from": 7,
+    "to": 8,
+    "groups": [
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數從 3.0 改成 2.5",
+        "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "超過 6 項:截到 6 項,第 7 項的行進 rest",
+   "note": "",
+   "versions": {
+    "1": {
+     "code": "P1 = 1\nP2 = 2\nP3 = 3\nP4 = 4\nP5 = 5\nP6 = 6\nP7 = 7\n",
+     "at": 1763000000
+    },
+    "2": {
+     "code": "P1 = 10\nP2 = 20\nP3 = 30\nP4 = 40\nP5 = 50\nP6 = 60\nP7 = 70\n",
+     "at": 1763100000,
+     "base": 1,
+     "guide": [
+      {
+       "title": "P1",
+       "body": "",
+       "lines": [
+        [
+         1,
+         1
+        ]
+       ],
+       "old_lines": [
+        [
+         1,
+         1
+        ]
+       ]
+      },
+      {
+       "title": "P2",
+       "body": "",
+       "lines": [
+        [
+         2,
+         2
+        ]
+       ],
+       "old_lines": [
+        [
+         2,
+         2
+        ]
+       ]
+      },
+      {
+       "title": "P3",
+       "body": "",
+       "lines": [
+        [
+         3,
+         3
+        ]
+       ],
+       "old_lines": [
+        [
+         3,
+         3
+        ]
+       ]
+      },
+      {
+       "title": "P4",
+       "body": "",
+       "lines": [
+        [
+         4,
+         4
+        ]
+       ],
+       "old_lines": [
+        [
+         4,
+         4
+        ]
+       ]
+      },
+      {
+       "title": "P5",
+       "body": "",
+       "lines": [
+        [
+         5,
+         5
+        ]
+       ],
+       "old_lines": [
+        [
+         5,
+         5
+        ]
+       ]
+      },
+      {
+       "title": "P6",
+       "body": "",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ],
+       "old_lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      },
+      {
+       "title": "P7",
+       "body": "",
+       "lines": [
+        [
+         7,
+         7
+        ]
+       ],
+       "old_lines": [
+        [
+         7,
+         7
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 1,
+   "b": 2,
+   "guide": {
+    "from": 1,
+    "to": 2,
+    "groups": [
+     {
+      "n": 2,
+      "at": 1763100000,
+      "base": 1,
+      "items": [
+       {
+        "title": "P1",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 1,
+          "lines": [
+           [
+            "del",
+            "P1 = 1"
+           ],
+           [
+            "add",
+            "P1 = 10"
+           ],
+           [
+            "ctx",
+            "P2 = 20"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "P2",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 1,
+          "lines": [
+           [
+            "ctx",
+            "P1 = 10"
+           ],
+           [
+            "del",
+            "P2 = 2"
+           ],
+           [
+            "add",
+            "P2 = 20"
+           ],
+           [
+            "ctx",
+            "P3 = 30"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "P3",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 2,
+          "lines": [
+           [
+            "ctx",
+            "P2 = 20"
+           ],
+           [
+            "del",
+            "P3 = 3"
+           ],
+           [
+            "add",
+            "P3 = 30"
+           ],
+           [
+            "ctx",
+            "P4 = 40"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "P4",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 3,
+          "lines": [
+           [
+            "ctx",
+            "P3 = 30"
+           ],
+           [
+            "del",
+            "P4 = 4"
+           ],
+           [
+            "add",
+            "P4 = 40"
+           ],
+           [
+            "ctx",
+            "P5 = 50"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "P5",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 4,
+          "lines": [
+           [
+            "ctx",
+            "P4 = 40"
+           ],
+           [
+            "del",
+            "P5 = 5"
+           ],
+           [
+            "add",
+            "P5 = 50"
+           ],
+           [
+            "ctx",
+            "P6 = 60"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "P6",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "P5 = 50"
+           ],
+           [
+            "del",
+            "P6 = 6"
+           ],
+           [
+            "add",
+            "P6 = 60"
+           ],
+           [
+            "ctx",
+            "P7 = 70"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": [
+       {
+        "b_start": 6,
+        "lines": [
+         [
+          "ctx",
+          "P6 = 60"
+         ],
+         [
+          "del",
+          "P7 = 7"
+         ],
+         [
+          "add",
+          "P7 = 70"
+         ]
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "字:控制字元、雙向與零寬字元拿掉,換行收成空白,標題截 60、內文截 200",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      {
+       "title": "ATR‮ 倍數​\n改小長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長",
+       "body": "第一句。\n\t第二句字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": {
+    "from": 7,
+    "to": 8,
+    "groups": [
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數 改小長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長長",
+        "body": "第一句。 第二句字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字字",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "壞的行範圍只丟那一段;項目不是物件、標題空的丟掉",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": [
+      "junk",
+      {
+       "title": "  ",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      },
+      {
+       "title": "ATR 倍數",
+       "lines": [
+        [
+         0,
+         3
+        ],
+        [
+         6,
+         6
+        ],
+        [
+         9,
+         2
+        ],
+        [
+         true,
+         6
+        ],
+        [
+         6
+        ],
+        "x",
+        [
+         6,
+         999
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": {
+    "from": 7,
+    "to": 8,
+    "groups": [
+     {
+      "n": 8,
+      "at": 1763200000,
+      "base": 7,
+      "items": [
+       {
+        "title": "ATR 倍數",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 5,
+          "lines": [
+           [
+            "ctx",
+            "ATR_PERIOD = 14"
+           ],
+           [
+            "del",
+            "ATR_MULT = 3.0"
+           ],
+           [
+            "add",
+            "ATR_MULT = 2.5"
+           ],
+           [
+            "ctx",
+            "VOL_MA = 20"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "base 是 true、guide 不是 list → null",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": true,
+     "guide": [
+      {
+       "title": "ATR 倍數從 3.0 改成 2.5",
+       "body": "趨勢線貼價格更近，轉向更早、訊號變多。",
+       "lines": [
+        [
+         6,
+         6
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "guide 不是 list → null",
+   "note": "",
+   "versions": {
+    "7": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 14、加成交量濾網、停損改 ATR 倍數\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 3.0\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763100000
+    },
+    "8": {
+     "code": "DISPLAY_NAME = \"SOL Supertrend\"\nVERSION_NOTE = \"ATR 倍數 2.5\"\nSYMBOL = \"SOLUSDT\"\nTIMEFRAME = \"4h\"\nATR_PERIOD = 14\nATR_MULT = 2.5\nVOL_MA = 20\nSTOP_ATR = 2.0\n\n\ndef signals(df):\n    st = supertrend(df, ATR_PERIOD, ATR_MULT)\n    vol_ok = df[\"volume\"] > df[\"volume\"].rolling(VOL_MA).mean()\n    long_entry = st.flip_up & vol_ok\n    return long_entry\n\n\ndef stop_price(df, entry_price):\n    atr = df[\"atr\"].iloc[-1]\n    stop = entry_price - STOP_ATR * atr\n    return stop\n",
+     "at": 1763200000,
+     "base": 7,
+     "guide": {
+      "title": "x"
+     }
+    }
+   },
+   "a": 7,
+   "b": 8,
+   "guide": null
+  },
+  {
+   "name": "純刪除:old_lines 認領;同一段的刪除跟著該段唯一的新增行擁有者",
+   "note": "B 的刪除只有 old_lines 能認;D = 4 的刪除沒寫 old_lines,跟著同段唯一新增行 D = 40 的擁有者",
+   "versions": {
+    "1": {
+     "code": "A = 1\nB = 2\nC = 3\nD = 4\n",
+     "at": 1763000000
+    },
+    "2": {
+     "code": "A = 1\nC = 3\nD = 40\n",
+     "at": 1763100000,
+     "base": 1,
+     "guide": [
+      {
+       "title": "拿掉 B",
+       "body": "",
+       "old_lines": [
+        [
+         2,
+         2
+        ]
+       ]
+      },
+      {
+       "title": "D 改 40",
+       "body": "",
+       "lines": [
+        [
+         3,
+         3
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 1,
+   "b": 2,
+   "guide": {
+    "from": 1,
+    "to": 2,
+    "groups": [
+     {
+      "n": 2,
+      "at": 1763100000,
+      "base": 1,
+      "items": [
+       {
+        "title": "拿掉 B",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 1,
+          "lines": [
+           [
+            "ctx",
+            "A = 1"
+           ],
+           [
+            "del",
+            "B = 2"
+           ],
+           [
+            "ctx",
+            "C = 3"
+           ]
+          ]
+         }
+        ]
+       },
+       {
+        "title": "D 改 40",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 2,
+          "lines": [
+           [
+            "ctx",
+            "C = 3"
+           ],
+           [
+            "del",
+            "D = 4"
+           ],
+           [
+            "add",
+            "D = 40"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "同一項兩處相隔夠遠拆成兩段,夠近併成一段",
+   "note": "CONTEXT 1:L3 與 L5 中間只隔一行併成一段,L15 自成一段",
+   "versions": {
+    "1": {
+     "code": "L1 = 1\nL2 = 2\nL3 = 3\nL4 = 4\nL5 = 5\nL6 = 6\nL7 = 7\nL8 = 8\nL9 = 9\nL10 = 10\nL11 = 11\nL12 = 12\nL13 = 13\nL14 = 14\nL15 = 15\nL16 = 16\nL17 = 17\nL18 = 18\nL19 = 19\nL20 = 20\n",
+     "at": 1763000000
+    },
+    "2": {
+     "code": "L1 = 1\nL2 = 2\nL3 = 30\nL4 = 4\nL5 = 50\nL6 = 6\nL7 = 7\nL8 = 8\nL9 = 9\nL10 = 10\nL11 = 11\nL12 = 12\nL13 = 13\nL14 = 14\nL15 = 150\nL16 = 16\nL17 = 17\nL18 = 18\nL19 = 19\nL20 = 20\n",
+     "at": 1763100000,
+     "base": 1,
+     "guide": [
+      {
+       "title": "三個參數",
+       "body": "",
+       "lines": [
+        [
+         3,
+         3
+        ],
+        [
+         5,
+         5
+        ],
+        [
+         15,
+         15
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 1,
+   "b": 2,
+   "guide": {
+    "from": 1,
+    "to": 2,
+    "groups": [
+     {
+      "n": 2,
+      "at": 1763100000,
+      "base": 1,
+      "items": [
+       {
+        "title": "三個參數",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 2,
+          "lines": [
+           [
+            "ctx",
+            "L2 = 2"
+           ],
+           [
+            "del",
+            "L3 = 3"
+           ],
+           [
+            "add",
+            "L3 = 30"
+           ],
+           [
+            "ctx",
+            "L4 = 4"
+           ],
+           [
+            "del",
+            "L5 = 5"
+           ],
+           [
+            "add",
+            "L5 = 50"
+           ],
+           [
+            "ctx",
+            "L6 = 6"
+           ]
+          ]
+         },
+         {
+          "b_start": 14,
+          "lines": [
+           [
+            "ctx",
+            "L14 = 14"
+           ],
+           [
+            "del",
+            "L15 = 15"
+           ],
+           [
+            "add",
+            "L15 = 150"
+           ],
+           [
+            "ctx",
+            "L16 = 16"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  },
+  {
+   "name": "BOM 與 CRLF:splitlines 照 api 的 diff 切",
+   "note": "",
+   "versions": {
+    "1": {
+     "code": "﻿VERSION_NOTE = 'a'\r\nX = 1\r\n",
+     "at": 1763000000
+    },
+    "2": {
+     "code": "﻿VERSION_NOTE = 'b'\r\nX = 2\r\n",
+     "at": 1763100000,
+     "base": 1,
+     "guide": [
+      {
+       "title": "X",
+       "body": "",
+       "lines": [
+        [
+         2,
+         2
+        ]
+       ]
+      }
+     ]
+    }
+   },
+   "a": 1,
+   "b": 2,
+   "guide": {
+    "from": 1,
+    "to": 2,
+    "groups": [
+     {
+      "n": 2,
+      "at": 1763100000,
+      "base": 1,
+      "items": [
+       {
+        "title": "X",
+        "body": "",
+        "hunks": [
+         {
+          "b_start": 1,
+          "lines": [
+           [
+            "ctx",
+            "﻿VERSION_NOTE = 'b'"
+           ],
+           [
+            "del",
+            "X = 1"
+           ],
+           [
+            "add",
+            "X = 2"
+           ]
+          ]
+         }
+        ]
+       }
+      ],
+      "rest": []
+     }
+    ]
+   }
+  }
+ ]
+}

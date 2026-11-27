@@ -226,6 +226,9 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
       JSON.stringify(interpretVersionCompare({ status: 404, body: { missing: [3, "x", -1] } })) === '{"code":"SYNCING","missing":[3]}'
       && interpretVersionCompare({ status: 200, body: { a: {}, b: {}, hunks: [], truncated: true } }).data.truncated === true
       && interpretVersionCompare({ status: 200, body: { a: {}, hunks: [] } }).code === "UNREACH");
+    t("版本:比較的 guide(api 0.1.65 起)物件原樣帶給 renderer;舊 api 沒有這個 key、或不是物件 → null",
+      interpretVersionCompare({ status: 200, body: { a: {}, b: {}, hunks: [], guide: { to: 2, groups: [] } } }).data.guide.to === 2
+      && [undefined, null, [], "x"].every((g) => interpretVersionCompare({ status: 200, body: { a: {}, b: {}, hunks: [], guide: g } }).data.guide === null));
     const vCalls = [], hv = createCloudHost({ apiBase: "https://x", getCreds: () => ({ token: "acct-V", appSecret: "appsec-V" }), post: async (u, b) => { vCalls.push({ u, b }); return { status: 404, body: { missing: [2] } }; }, now: () => clock, setTimer: () => 0, clearTimer: () => {} });
     const bad = [{ name: "bad name", op: "get", n: 1 }, { name: "a".repeat(129), op: "get", n: 1 }, { name: "momo", op: "get", n: 0 }, { name: "momo", op: "get", n: "2" }, { name: "momo", op: "compare", a: 1 }, { name: "momo", op: "list" }, null];
     const outs = []; for (const q of bad) outs.push((await hv.version(q)).code);

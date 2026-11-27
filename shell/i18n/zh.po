@@ -7525,6 +7525,30 @@ msgstr "請選兩個不同的版本。"
 msgid "ver.cmpSyncing"
 msgstr "{v} 還在同步，稍後再看。"
 
+msgid "ver.gHead"
+msgstr "v{n} 改了 {k} 件事"
+
+msgid "ver.gHeadChain"
+msgstr "v{a} 到 v{b} 改了 {k} 件事"
+
+msgid "ver.gTip"
+msgstr "agent 存這一版時寫的說明，以程式碼為準。"
+
+msgid "ver.gCode"
+msgstr "程式碼"
+
+msgid "ver.gAll"
+msgstr "看全部程式碼"
+
+msgid "ver.gBack"
+msgstr "回到導讀"
+
+msgid "ver.gRest"
+msgstr "另有 {k} 處差異沒有說明"
+
+msgid "ver.gLine"
+msgstr "第 {n} 行"
+
 msgid "ver.rsTitle"
 msgstr "還原成 {v}"
 

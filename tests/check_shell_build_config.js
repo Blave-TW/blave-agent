@@ -36,7 +36,7 @@ for (const v of ["BLAVE_MAC_IDENTITY", "APPLE_API_KEY", "APPLE_API_KEY_ID", "APP
   const missing = mods.filter((m) => !filesLine.includes('"' + m + '"') && !(isDir(m) && filesLine.includes('"' + m.replace(/\.js$/, "") + '/**/*"')));
   const ok = mods.length >= 5 && missing.length === 0;
   console.log((ok ? "PASS  " : "FAIL  ") + "main.js require 的自家模組都在 files 裡" + (missing.length ? " → 缺 " + missing.join(", ") : "")); if (!ok) red++; }   // 不能用 exitCode:結尾的 process.exit(red ? 1 : 0) 會把它蓋回 0
-for (const [ok, what] of [[/files:\s*\[[^\]]*"cloud\.js"/.test(cfg) && /files:\s*\[[^\]]*"updater\.js"/.test(cfg), "files 含 cloud.js 與 updater.js(main.js require 它們)"], [/files:\s*\[[^\]]*"telemetry\.js"/.test(cfg), "files 含 telemetry.js(main.js require 它,漏了打包版一開就炸)"], [/files:\s*\[[^\]]*"assets\/\*\*\/\*"/.test(cfg), "files 含 assets/**/*"],
+for (const [ok, what] of [[/files:\s*\[[^\]]*"cloud\.js"/.test(cfg) && /files:\s*\[[^\]]*"updater\.js"/.test(cfg), "files 含 cloud.js 與 updater.js(main.js require 它們)"], [/files:\s*\[[^\]]*"telemetry\.js"/.test(cfg), "files 含 telemetry.js(main.js require 它,漏了打包版一開就炸)"], [/files:\s*\[[^\]]*"assets\/\*\*\/\*"/.test(cfg), "files 含 assets/**/*"], [/files:\s*\[[^\]]*"version_guide\.py"/.test(cfg), "files 含 version_guide.py(main.js versionGuide 讀它跑比較框的導讀;漏了打包版就永遠沒有導讀)"],
   ...["trayTemplate.png", "trayTemplate@2x.png"].map((f) => [fs.existsSync(path.join(SHELL, "assets", f)), "assets/" + f + " 在"])]) {
   console.log((ok ? "PASS  " : "FAIL  ") + what); if (!ok) red++;
 }

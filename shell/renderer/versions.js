@@ -624,7 +624,7 @@ function vcOpen() {
   if (!S.data || !VER || !VER.canCompare(S.data)) return;   // 一版時 items[1] 不存在
   // B = 目前版(current,還原後不一定是最大號);A = 正在看的舊版,不在時光機時取版號最大、不是目前的那一版(spec §8)
   const items = VER.entries(S.data), cur = S.data.current;
-  vcSide = side;
+  vcSide = side; vcRaw = false;
   vcFill($("vc-a"), S, S.open !== null ? S.open : (items.find((i) => i.n !== cur) || items[1]).n);
   vcFill($("vc-b"), S, cur);
   $("view-ws").inert = true;
@@ -682,11 +682,22 @@ function vcRender(out, d) {
   if (VER.windowsDiffer(A, B)) out.appendChild(verEl("p", "vc-note", t("ver.cmpWindow", { a: (A.start || "—") + "→" + (A.end || "—"), b: (B.start || "—") + "→" + (B.end || "—") })));
   const hunks = Array.isArray(d.hunks) ? d.hunks : [];
   if (!hunks.length) { out.appendChild(verEl("p", "vc-sec", t("ver.cmpNoDiff"))); return; }
+  const g = vgModel(d.guide);
+  if (g) { const sec = verEl("section", "vg"); out.appendChild(sec); vgPaint(sec, g, hunks); trackFeature("vguide_shown"); return; }
+  // 沒有導讀(舊版本、舊機器、agent 沒寫、串不起來):現行畫面,上面多一行 B 版的摘要;摘要空就不出
+  const note = typeof B.note === "string" ? B.note.trim() : "";
+  if (note) { const p = verEl("p", "vg-note"); p.append(verEl("span", "mono", "v" + B.n), note); out.appendChild(p); }
   out.appendChild(verEl("p", "vc-sec", t("ver.cmpCode", { n: String(hunks.length) })));
+  out.appendChild(vcDiffBox(hunks, vcHk));
+  if (d.truncated) out.appendChild(verEl("p", "vc-note", t("ver.cmpTruncated")));   // 顯示的不是整份差異時要說,不能讓人以為其餘相同
+}
+// 完整差異的段落標頭(現行)
+const vcHk = (h) => "@@ −" + h.a_start + "," + h.a_count + " +" + h.b_start + "," + h.b_count + " @@";
+function vcDiffBox(hunks, head) {
   const box = verEl("div", "vc-diff");
   hunks.forEach((h) => {
     if (!h || typeof h !== "object") return;
-    box.appendChild(verEl("div", "hk", "@@ −" + h.a_start + "," + h.a_count + " +" + h.b_start + "," + h.b_count + " @@"));
+    box.appendChild(verEl("div", "hk", head(h)));
     (Array.isArray(h.lines) ? h.lines : []).forEach((ln) => {
       if (!Array.isArray(ln)) return;
       const tag = ln[0] === "add" ? "add" : ln[0] === "del" ? "del" : "";
@@ -695,8 +706,76 @@ function vcRender(out, d) {
       box.appendChild(row);
     });
   });
-  out.appendChild(box);
-  if (d.truncated) out.appendChild(verEl("p", "vc-note", t("ver.cmpTruncated")));   // 顯示的不是整份差異時要說,不能讓人以為其餘相同
+  return box;
+}
+/* 導讀(spec version-guide-2026-11-26 版型 A;canon strategy-versions §4 › 導讀)。資料是 api 或主行程跑 version_guide.py 算的,
+   字是機器上的 agent 寫的:逐欄驗型別、一律 textContent;任何一組形狀不對就整份當沒有導讀,退回現行的完整差異 */
+function vgHunks(x) {
+  if (!Array.isArray(x)) return [];
+  return x.filter((h) => h && Number.isInteger(h.b_start) && h.b_start > 0 && Array.isArray(h.lines))
+    .map((h) => ({ b_start: h.b_start, lines: h.lines.filter((ln) => Array.isArray(ln) && ["ctx", "add", "del"].includes(ln[0]) && typeof ln[1] === "string") }))
+    .filter((h) => h.lines.length);
+}
+function vgModel(g) {
+  if (!g || typeof g !== "object" || !Array.isArray(g.groups) || !g.groups.length || !Number.isInteger(g.to)) return null;
+  const groups = [];
+  for (const x of g.groups) {
+    if (!x || typeof x !== "object" || !Number.isInteger(x.n) || !Array.isArray(x.items)) return null;
+    const items = x.items.filter((it) => it && typeof it.title === "string" && it.title)
+      .map((it) => ({ title: it.title, body: typeof it.body === "string" ? it.body : "", hunks: vgHunks(it.hunks) }))
+      .filter((it) => it.hunks.length);
+    if (!items.length) return null;
+    groups.push({ n: x.n, at: typeof x.at === "number" ? x.at : null, items, rest: vgHunks(x.rest) });
+  }
+  return { to: g.to, groups };
+}
+let vcRaw = false;   // 〔看全部程式碼〕;每次開框回到導讀
+function vgPaint(sec, g, hunks) {
+  sec.textContent = "";
+  const head = verEl("div", "vg-head"), h = verEl("h6"), sw = verEl("button", "pf-act", t(vcRaw ? "ver.gBack" : "ver.gAll"));
+  sw.type = "button";
+  sw.addEventListener("click", () => {
+    vcRaw = !vcRaw; if (vcRaw) trackFeature("vguide_full");
+    vgPaint(sec, g, hunks).focus();   // 換畫面後焦點留在同一位置的鈕上
+  });
+  head.append(h, sw); sec.appendChild(head);
+  if (vcRaw) {
+    head.classList.add("is-quiet"); h.textContent = t("ver.cmpCode", { n: String(hunks.length) });
+    sec.appendChild(vcDiffBox(hunks, vcHk));
+    return sw;
+  }
+  const multi = g.groups.length > 1, k = g.groups.reduce((s, x) => s + x.items.length, 0);
+  const tip = verEl("span", "has-tip", multi ? t("ver.gHeadChain", { a: String(g.groups[0].n), b: String(g.to), k: String(k) }) : t("ver.gHead", { n: String(g.to), k: String(k) }));
+  const why = verEl("span", "sr-only", t("ver.gTip")); why.id = "vg-tip";
+  tip.tabIndex = 0; tip.title = t("ver.gTip"); tip.setAttribute("aria-describedby", why.id);
+  h.append(tip, why);
+  const code = (parts, open) => {
+    const det = document.createElement("details"); det.className = "vg-code"; det.open = open;
+    const sm = verEl("summary", "", t("ver.gCode")), cv = verEl("span", "cv7"); cv.setAttribute("aria-hidden", "true"); sm.appendChild(cv);
+    det.append(sm, vcDiffBox(parts, (x) => t("ver.gLine", { n: String(x.b_start) })));
+    return det;
+  };
+  g.groups.forEach((x) => {
+    const ol = verEl("ol", "vg-list vg-grp");
+    x.items.forEach((it, i) => {
+      const li = verEl("li", "vg-item"), main = verEl("div"), tt = verEl("strong", "vg-t", it.title);
+      li.appendChild(verEl("span", "vg-n", multi ? (i === 0 ? "v" + x.n : "") : String(i + 1)));
+      if (multi && i === 0 && x.at) tt.appendChild(verEl("span", "when", verDate(x.at)));
+      main.appendChild(tt);
+      if (it.body) main.appendChild(verEl("p", "vg-b", it.body));
+      const det = code(it.hunks, false);
+      det.addEventListener("toggle", () => { if (det.open) trackFeature("vguide_expand"); });
+      main.appendChild(det); li.appendChild(main); ol.appendChild(li);
+    });
+    if (x.rest.length) {   // 導讀沒講到的差異:沒有字可讀,程式碼是唯一的資訊,預設展開
+      const li = verEl("li", "vg-item"), main = verEl("div");
+      li.appendChild(verEl("span", "vg-n", ""));
+      main.append(verEl("strong", "vg-t is-rest", t("ver.gRest", { k: String(x.rest.length) })), code(x.rest, true));
+      li.appendChild(main); ol.appendChild(li);
+    }
+    sec.appendChild(ol);
+  });
+  return sw;
 }
 $("vc-close").addEventListener("click", vcClose);
 $("vc-scrim").addEventListener("mousedown", (e) => { if (e.target === $("vc-scrim")) vcClose(); });

@@ -2068,13 +2068,32 @@ const VERSION_DIFF_PY = [
   "print(json.dumps({'hunks': out, 'truncated': bool(a_cut or b_cut or cut)}))",
 ].join("\n");
 const VERSION_META_KEYS = ["n", "at", "note", "code_hash", "ret", "sharpe", "sortino", "mdd", "trades", "mcpt_p", "start", "end"];
-// 回 { code: "OK", data: api compare 端點同形狀 { strategy, a, b, hunks, truncated } } | { code: "ERROR" }
+/* 比較框的導讀(canon strategy-versions §4 › 導讀):shell/version_guide.py 跟 api openclaw/version_guide.py 逐字同一份,
+   從 B 沿 base 走回 A、讀的是這支策略 versions/ 裡的 v<N>.json(資料夾由這裡拼,名字已過 stratNames)。
+   打包版這支檔在 app.asar 裡,python 讀不到,所以讀成字串走 -c。跑不出來就是沒有導讀(null),不影響差異本身 */
+function versionGuide(py, name, a, b) {
+  let src = "";
+  try { src = fs.readFileSync(path.join(__dirname, "version_guide.py"), "utf8"); } catch (_) { return Promise.resolve(null); }
+  return new Promise((resolve) => {
+    try {
+      const cp = execFile(py, ["-I", "-c", src], { timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, ...PY_ENV } }, (err, stdout) => {
+        let d = null;
+        try { d = err ? null : JSON.parse(String(stdout)); } catch (_) { d = null; }
+        resolve(d && d.guide && typeof d.guide === "object" && !Array.isArray(d.guide) ? d.guide : null);
+      });
+      cp.stdin.on("error", () => {});
+      cp.stdin.end(JSON.stringify({ dir: path.join(STRAT_DIR(), name, "versions"), a, b }));
+    } catch (_) { resolve(null); }
+  });
+}
+// 回 { code: "OK", data: api compare 端點同形狀 { strategy, a, b, hunks, truncated, guide } } | { code: "ERROR" }
 function compareVersions(name, a, b) {
   const A = loadVersion(name, a), B = loadVersion(name, b);
   if (A.code !== "OK" || B.code !== "OK") return Promise.resolve({ code: "ERROR" });
   const meta = (blob, n) => { const o = {}; VERSION_META_KEYS.forEach((k) => { o[k] = blob[k] === undefined ? null : blob[k]; }); o.n = n; return o; };
   const py = fs.existsSync(VENV_PY) ? VENV_PY : basePython();
-  return new Promise((resolve) => {
+  const guide = versionN(a) < versionN(b) && B.blob.base !== undefined ? versionGuide(py, name, versionN(a), versionN(b)) : Promise.resolve(null);
+  const diff = new Promise((resolve) => {
     try {
       const cp = execFile(py, ["-I", "-c", VERSION_DIFF_PY], { timeout: 15000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, ...PY_ENV } }, (err, stdout) => {
         let d = null;
@@ -2085,6 +2104,8 @@ function compareVersions(name, a, b) {
       cp.stdin.end(JSON.stringify({ a: A.blob.code, b: B.blob.code }));
     } catch (_) { resolve({ code: "ERROR" }); }
   });
+  // 截斷時沒有導讀(canon §9,同 api)
+  return Promise.all([diff, guide]).then(([r, g]) => (r.code === "OK" ? { code: "OK", data: { ...r.data, guide: r.data.truncated ? null : g } } : r));
 }
 /* 這支策略用到哪些自帶資料來源(`DATA_<來源>_<欄位>`)。掃的是資料夾內**所有 .py**,對齊 references/cloud-handoff.md §5 的
    `grep -oE "DATA_[A-Z0-9]+_" strategies/<name>/*.py` —— 只掃 strategy.py 的話,helper 檔用到的來源會被漏講(稽核 C1)。

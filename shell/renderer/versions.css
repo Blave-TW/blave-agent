@@ -123,8 +123,42 @@
 .vc-diff .ln.del { background: var(--color-redLight); color: var(--ink); }
 .vc-diff .ln .s { display: inline-block; width: 1.4em; color: var(--ink-3); }
 
+/* ---- §5b 比較框的導讀(spec version-guide-2026-11-26 版型 A;renderer/versions.js vgPaint) ---- */
+.vc-out:has(> .vg) .vc-tbl tbody tr:last-child td { border-bottom: 0; }   /* 表與導讀之間靠 24 的間距分,不畫線 */
+.vg { margin-top: var(--space-24); }
+.vg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-12); min-height: 24px; margin-bottom: var(--space-12); }
+.vg-head h6 { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.vg-head.is-quiet h6 { font-size: 12px; font-weight: 400; color: var(--ink-3); }   /* 看全部程式碼 = 現行 .vc-sec */
+.vg-head .has-tip { cursor: help; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.vg-head .pf-act { position: relative; flex: none; }
+.vg-head .pf-act::before { content: ""; position: absolute; inset: -11px -1px; }   /* 外觀 24、熱區 44 */
+.vg-list { margin: 0; padding: 0; list-style: none; }
+.vg-item { display: grid; grid-template-columns: 28px minmax(0, 1fr); font-size: 13px; }
+.vg-item + .vg-item { margin-top: var(--space-16); }   /* 項與項 16、組內 2–4,不畫線 */
+.vg-grp + .vg-grp { margin-top: var(--space-24); }
+.vg-n { font-family: var(--font-mono); font-size: 12px; line-height: 21px; color: var(--ink-3); }
+.vg-t { display: block; font-weight: 600; line-height: 21px; color: var(--ink); overflow-wrap: anywhere; }
+.vg-t.is-rest { font-weight: 500; color: var(--ink-2); }
+.vg-t .when { margin-left: var(--space-8); font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.vg-b { max-width: 60ch; margin: var(--space-2) 0 0; line-height: 1.7; color: var(--ink-2); overflow-wrap: anywhere; }
+.vg-note { margin: var(--space-24) 0 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }   /* 沒有導讀:B 版的摘要 */
+.vg-note .mono { margin-right: var(--space-8); font-weight: 500; color: var(--ink); }
+.vg-note + .vc-sec { margin-top: var(--space-12); }
+.vg-code { margin-top: var(--space-4); }
+.vg-code > summary {
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-6); height: 24px;
+  font-size: 12px; color: var(--ink-3); cursor: pointer; list-style: none; border-radius: var(--radius-xs);
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+.vg-code > summary::-webkit-details-marker { display: none; }
+.vg-code > summary::before { content: ""; position: absolute; inset: -10px -8px; }   /* 熱區 44 */
+.vg-code > summary:hover { color: var(--ink); }
+.vg-code > summary .cv7 { width: 6px; height: 6px; }
+.vg-code .vc-diff { margin-top: var(--space-4); }
+.vg-code .vc-diff .hk { border-bottom: 0; }   /* 段落標頭不畫底線,只在兩段之間留一條(.ln + .hk) */
+
 /* ---- §7 守門框的三步(confirmBox 的 .del-body.lines 裡) ---- */
 .del-body.lines ol.vg-steps { margin: var(--space-8) 0 0; padding-left: 1.3em; }
 .del-body.lines ol.vg-steps li { font-size: 13px; line-height: 1.7; color: var(--ink-2); }
 
-@media (prefers-reduced-motion: reduce) { .vmenu { animation: none; } .vtrig, .vmi { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .vmenu { animation: none; } .vtrig, .vmi, .vg-code > summary { transition: none; } }
