@@ -41,6 +41,17 @@ src = open(MOD, encoding="utf-8").read()
 
 print("1. the desktop's run of shell/version_guide.py")
 for c in cases:
+    if c.get("limits"):   # caps shrunk to fixture size: run in-process with the module's constants swapped
+        saved = {k: getattr(G, k) for k in c["limits"]}
+        for k, x in c["limits"].items():
+            setattr(G, k, x)
+        try:
+            got = G.build(lambda n: c["versions"].get(str(n)), c["a"], c["b"])
+        finally:
+            for k, x in saved.items():
+                setattr(G, k, x)
+        check(got == c["guide"], c["name"] + "(limits)", json.dumps(got)[:300])
+        continue
     d = tempfile.mkdtemp(prefix="vguide-")
     for n, blob in c["versions"].items():
         with open(os.path.join(d, f"v{n}.json"), "w", encoding="utf-8") as f:

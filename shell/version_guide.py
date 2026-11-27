@@ -25,12 +25,19 @@ CONTEXT = 1             # unchanged lines shown around each part
 CODE_MAX_LINES = 20000  # the compare's CODE_MAX_LINES: a file it would cut has no guide
 LINES_MAX = 5000        # the compare's DIFF_MAX_LINES, over all parts of all groups
 CHAIN_MAX = 30          # VERSIONS_KEEP: no walk can be longer than what is kept
+# Characters of code: a blob is the user's own upload (4MB gz / 32MB raw allowed), and parsing and
+# diffing thirty 1MB files takes the worker most of a minute. A real strategy file is tens of KB.
+CODE_MAX_CHARS = 256 * 1024     # one version; longer has no guide
+CHAIN_MAX_CHARS = 4 * 1024 * 1024   # every version the walk reads, together
 
 
 def _meta_lines(code):
-    """Line numbers of module-level VERSION_NOTE assignments — not a change to explain."""
+    """Line numbers of module-level VERSION_NOTE assignments — not a change to explain. A file
+    that never spells the name is not parsed (most of the cost of a walk is ast.parse)."""
+    if "VERSION_NOTE" not in code:
+        return set()
     try:
-        tree = ast.parse(code.lstrip("﻿"))
+        tree = ast.parse(code.lstrip("\ufeff"))
     except (SyntaxError, ValueError, RecursionError):
         return set()
     out = set()
@@ -106,7 +113,8 @@ def _parts(a, b, ops, dels, adds):
     line reads as unchanged — the new file with just this part's edits on it. Inside one opcode
     the deletions sit right before this part's first added line.
     [{b_start, lines: [[ctx|add|del, text], …]}]; b_start = new-file line of the first row
-    (for a row that is a deletion, the line it sits before)."""
+    (for a row that is a deletion, the line it sits before; the last line for a deletion at the
+    end of the file)."""
     rows = []
     for tag, i1, i2, j1, j2 in ops:
         if tag == "equal":
@@ -125,11 +133,12 @@ def _parts(a, b, ops, dels, adds):
             last = marked[k]
             k += 1
         lo, hi = max(0, first - CONTEXT), min(len(rows), last + CONTEXT + 1)
-        out.append({"b_start": rows[lo][2] + 1, "lines": [[t, s] for t, s, _ in rows[lo:hi]]})
+        out.append({"b_start": min(rows[lo][2] + 1, max(len(b), 1)),
+                    "lines": [[t, s] for t, s, _ in rows[lo:hi]]})
     return out
 
 
-def _group(old_code, new_code, raw_items):
+def _group(old_code, new_code, raw_items, old_meta, new_meta):
     """(items, rest) for one version against its base, or None when no item holds a changed line
     (an item that describes nothing in the diff is dropped — worse than no item)."""
     a, b = old_code.splitlines(), new_code.splitlines()
@@ -137,7 +146,7 @@ def _group(old_code, new_code, raw_items):
         return None
     items = _items(raw_items, len(b), len(a))
     ops = difflib.SequenceMatcher(None, a, b).get_opcodes()
-    per, rest = _claim(ops, _meta_lines(old_code), _meta_lines(new_code), items)
+    per, rest = _claim(ops, old_meta, new_meta, items)
     out = [{"title": it["title"], "body": it["body"], "hunks": _parts(a, b, ops, d, ad)}
            for it, (d, ad) in zip(items, per) if d or ad]
     if not out:
@@ -150,29 +159,29 @@ def build(load, a, b):
     one group per version on the way, oldest first —
     {from, to, groups: [{n, at, base, items: [{title, body, hunks}], rest: [hunks]}]}.
     None (the box shows the plain diff) when the walk misses a, a version on it has no usable
-    guide, a blob or its code is missing, a file is too long, or the parts run past LINES_MAX.
-    `load(n)` → that version's blob (dict) or None; each number is loaded at most once."""
+    guide, a blob or its code is missing, a file is too long (lines or CODE_MAX_CHARS), the walk
+    reads more than CHAIN_MAX_CHARS of code, or the parts run past LINES_MAX.
+    `load(n)` → that version's blob (dict) or None. Each number is loaded once, each file parsed
+    once, and only the two versions of the current step are held: the walk goes downward, so a
+    version is done with once its base has been compared against it."""
     if any(isinstance(x, bool) or not isinstance(x, int) for x in (a, b)) or b <= a:
         return None
-    seen = {}
-
-    def get(n):
-        if n not in seen:
-            seen[n] = load(n)
-        return seen[n] if isinstance(seen[n], dict) else None
-
-    groups, n, total = [], b, 0
+    blob, groups, n, total, chars, meta = load(b), [], b, 0, 0, None
     for _ in range(CHAIN_MAX):
-        blob = get(n)
-        base = blob.get("base") if blob else None
+        base = blob.get("base") if isinstance(blob, dict) else None
         if (isinstance(base, bool) or not isinstance(base, int) or not a <= base < n
                 or not isinstance(blob.get("guide"), list)):
             return None
-        prev = get(base)
-        new_code, old_code = blob.get("code"), prev.get("code") if prev else None
+        prev = load(base)
+        new_code, old_code = blob.get("code"), prev.get("code") if isinstance(prev, dict) else None
         if not isinstance(new_code, str) or not isinstance(old_code, str):
             return None
-        got = _group(old_code, new_code, blob["guide"])
+        chars += len(old_code) + (len(new_code) if meta is None else 0)
+        if max(len(old_code), len(new_code)) > CODE_MAX_CHARS or chars > CHAIN_MAX_CHARS:
+            return None
+        new_meta = _meta_lines(new_code) if meta is None else meta
+        meta = _meta_lines(old_code)   # the next step's new side
+        got = _group(old_code, new_code, blob["guide"], meta, new_meta)
         if got is None:
             return None
         items, rest = got
@@ -185,7 +194,7 @@ def build(load, a, b):
         groups.append({"n": n, "at": at, "base": base, "items": items, "rest": rest})
         if base == a:
             return {"from": a, "to": b, "groups": groups[::-1]}
-        n = base
+        blob, n = prev, base
     return None
 
 
