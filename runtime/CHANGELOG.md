@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **Codex refresh token 失效也算 `needs_login`(`codex_engine._NO_CREDENTIALS`、`_upstream_status`;uid 34832,desktop 0.1.65)**:舊版 Codex 留下的 `~/.codex/auth.json`、refresh token 被新版 Codex app 輪替掉,0.166.0 的 `codex exec --json` 送出 `error` 與 `turn.failed` 都是 `Your access token could not be refreshed. Please log out and sign in again.`(沒有狀態碼),原本退成 `not_started`「這一輪沒有跑起來」、沒有登入卡。現在串流裡的 `error` 認出 `access token could not be refreshed`、`log out and sign in again`、`auth error code: invalid_jwt` 就收掉子行程(同 Missing bearer 那條),`turn.failed` 帶這些字樣也回 401 → `needs_login`,電腦版畫〔登入 Codex〕卡。字樣來源 `login/src/auth/manager.rs` REFRESH_TOKEN_*_MESSAGE;invalid_jwt 是 Codex 自己 unauthorized recovery 做完還 401 的(`core/src/client.rs handle_unauthorized`)。本機用 0.166.0 真執行檔＋假 HOME 的過期假憑證實跑過:新碼 401／needs_login、舊碼 None。同版電腦版的連結偵測另外驗 token(`shell/main.js codexTokenCheck`)。測試 `tests/check_codex_engine.py`(舊碼紅)。
+
 ## 1.1.176 — 2026-11-27
 
 - **永豐憑證檔補進 Bash／PowerShell 守門(`agent_turn.CRED_BASH_DENY_RE`;第十二輪安全稽核 agent-core N1)**:原本只認群益、統一的檔名,聊天回合 `cat ../credentials/sinopac_vault.json`(雲端綁永豐時存 API key、secret、憑證密碼、身分證字號與 `live`)、`sinopac_pfx_key.json`、`cd ../credentials && base64 sinopac.pfx` 都不擋;Read／Edit 那層的 glob 本來就有蓋到。現在 `sinopac_vault.json`、`sinopac_pfx_key`、`sinopac.pfx` 跟另外兩家一樣以檔名拒絕。主要影響雲端機隊;電腦版不落 vault,但 `sinopac_service.store` 不論模式都把 `sinopac.pfx` 寫進 credentials/(密碼不落地,風險較低),隨下一版電腦版帶。測試 `tests/check_cred_guard.py` 加永豐的擋／放行案例,另掃 `runtime/`、`lib/` 原始碼裡所有 `<名字>_vault.json`／`<名字>.pfx`／`<名字>_pfx_key.json`,帶路徑與 cd 進去不帶路徑都要擋,下一家券商漏列就紅;Windows 8.3 短檔名(`type SINOPA~1.JSO`,三家同洞)列進 `KNOWN_GAPS`。

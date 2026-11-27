@@ -215,7 +215,7 @@ function codexBundled(skipBad) {
   const b = codexpkg.installed(BASE, CODEX_PIN, TRIPLE, WIN, fs);
   return b && !(skipBad && BAD_BIN.codex === b.path) ? b.path : null;
 }
-/* Codex 的登入看憑證檔在不在:login status 也只查本機、不驗 token,而它在某些機器會卡住。只 stat,絕不開檔。
+/* Codex 的登入看憑證檔在不在:login status 也只查本機、不驗 token(token 另由下面的 codexTokenCheck 驗),而它在某些機器會卡住。只 stat,絕不開檔。
    auth.json 是 file 模式、secrets/codex_auth.age 是 Windows keyring 後端;Mac keyring 模式沒有檔,所以沒檔不算沒登入,要往下跑 login status。
    只看 ~/.codex:回合與 login status 的環境都拔掉 CODEX_HOME(probeEnv、回合 env),這裡要跟它們看同一個地方。
    執行檔不能執行也回 false,但 X_OK 在 Windows 只查存在:所以這次開 app 這一顆要先跑起來過一次 login status(codexRan)才信憑證檔,
@@ -231,6 +231,33 @@ function timedOutPath(kind) {
 function codexCredOk(bin, home, fsx = fs) {
   try { fsx.accessSync(bin, fsx.constants.X_OK); } catch (_) { return false; }
   return [["auth.json"], ["secrets", "codex_auth.age"]].some((p) => { try { return fsx.statSync(path.join(home, ...p)).isFile(); } catch (_) { return false; } });
+}
+/* 憑證在、token 卻已作廢時 login status 照樣回 0(cli/src/login.rs run_login_status 只讀本機;uid 34832:舊版 Codex 留下的 auth.json,
+   refresh token 被新版 Codex app 輪替掉)。驗法是 `codex cloud list --json --limit 1`:Codex 自己的 auth 流程(該 refresh 就 refresh,跟回合同一套),
+   打一次 chatgpt.com 的唯讀任務列表,不碰模型、不扣額度。只認 refresh 失敗與 401 才算失效("bad");逾時、離線、403、API 金鑰模式
+   (它回 Not signed in)一律 "unknown",照舊當已登入。stdout(任務標題)與 stderr 都不留;它會往 cwd 寫 error.log,cwd 給一次性暫存夾、跑完刪 */
+const CODEX_TOKEN_CHECK_MS = 15000;
+function codexVerdict(r) {
+  if (!r || r.timedOut || cantRun(r)) return "unknown";
+  if (r.code === 0) return "ok";
+  return /could not be refreshed|sign in again|invalid_jwt|401 Unauthorized/i.test(String(r.stderr || "") + String(r.stdout || "")) ? "bad" : "unknown";
+}
+// 憑證檔的 stat 當鍵:檔沒變就沿用上一次的 ok。keyring 模式沒有檔、鍵恆為 "none";失效不記(他可能在別處登入好了,下一次偵測要重驗)。純函式(fsx 可換)
+function codexCredSig(home, fsx = fs) {
+  const parts = [["auth.json"], ["secrets", "codex_auth.age"]].map((p) => { try { const st = fsx.statSync(path.join(home, ...p)); return st.size + ":" + st.mtimeMs; } catch (_) { return "-"; } });
+  return parts.every((x) => x === "-") ? "none" : parts.join("|");
+}
+let codexTokenSeen = null;   // { bin, sig }:驗過是 ok 的那一份;回合回 needs_login 時清掉
+async function codexTokenCheck(bin, envPath) {
+  const sig = codexCredSig(codexHome());
+  if (codexTokenSeen && codexTokenSeen.bin === bin && codexTokenSeen.sig === sig) return "ok";
+  let dir;
+  try { dir = fs.mkdtempSync(path.join(os.tmpdir(), "blave-codexchk-")); } catch (_) { return "unknown"; }
+  const r = await run(bin, ["cloud", "list", "--json", "--limit", "1"], envPath, CODEX_TOKEN_CHECK_MS, dir);
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (_) { /* 暫存夾刪不掉不擋偵測 */ }
+  const v = codexVerdict(r);
+  codexTokenSeen = v === "ok" ? { bin, sig } : v === "bad" ? null : codexTokenSeen;
+  return v;
 }
 /* 這一輪要跑的 codex 執行檔。**只解路徑**,不跑 `login status`——每一則訊息都要用,detectAgents() 一次要開到四個子行程;
    連 Claude 的人一次都不必開(SDK 自己找 claude)。來源是隨包資料夾,不是連結紀錄裡那個 agent 寫得到的字(稽核 R4)。 */
@@ -293,7 +320,9 @@ async function detectAgentsRaw() {
     if (known && known === codexRan && codexCredOk(known, codexHome())) {
       BAD_BIN.codex = null;
       rec.codex.bin = "pkg"; rec.codex.cred = true;
-      out.codex.installed = true; out.codex.path = known; out.codex.via = "pkg"; out.codex.loggedIn = true;
+      out.codex.installed = true; out.codex.path = known; out.codex.via = "pkg";
+      rec.codex.token = await codexTokenCheck(known, envPath);
+      out.codex.loggedIn = rec.codex.token !== "bad";
       return;
     }
     // 官方契約:`codex login status` 登入=0、未登入=1(原始碼 cli/src/login.rs:443)
@@ -306,7 +335,8 @@ async function detectAgentsRaw() {
     if (!cantRun(r)) codexRan = codexBin;
     Object.assign(rec.codex, runRec(r));
     out.codex.loggedIn = r.code === 0;
-    if (!out.codex.loggedIn && !cantRun(r) && !r.timedOut) out.codex.authOutside = await outside(raw, (x) => x.code === 0);
+    if (out.codex.loggedIn) { rec.codex.token = await codexTokenCheck(codexBin, envPath); out.codex.loggedIn = rec.codex.token !== "bad"; }
+    if (!out.codex.loggedIn && !rec.codex.token && !cantRun(r) && !r.timedOut) out.codex.authOutside = await outside(raw, (x) => x.code === 0);
   })]);
   rec.claude.loggedIn = out.claude.loggedIn; rec.codex.loggedIn = out.codex.loggedIn;
   rec.claude.outside = out.claude.authOutside; rec.codex.outside = out.codex.authOutside;
@@ -383,6 +413,8 @@ async function agentLogin(kind, onSpawn) {
     const done = (code) => {
       if (settled) return; settled = true;
       clearTimeout(timer); const cancelled = !!child.__cancelled; loginChild = null;
+      // 剛登入完的那一份不再驗:驗法要是對某些帳號誤判 401,至少不會叫他無限重登
+      if (kind === "codex" && code === 0) codexTokenSeen = { bin, sig: codexCredSig(codexHome()) };
       resolve({ ok: code === 0, cancelled, code, cantRun: cantRun({ code }) });
     };
     child.on("error", (e) => done((e && e.code) || "ERROR"));
@@ -4240,6 +4272,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
           // 自動迭代收場(runtime iterate_turn_end;值已在 runtime 列舉過,telemetry 白名單再擋一次):只記埋點,不進畫面
           if (c && c.type === "auto_iter") { tm().track("auto_iter_done", { r: c.done }); tm().track("auto_iter_rounds", { n: c.rounds }); continue; }
           if (c && c.type === "export") { const rec = noteExport(c, sessionId); if (rec) { c.id = rec.id; turnXp.push(rec); } }   // 卡重開要畫回來:快照先落地,id 給卡的「下載…」
+          if (c && c.type === "error" && c.code === "needs_login") codexTokenSeen = null;   // 驗過的 ok 不算數了:登入卡收尾那次偵測要重驗
           if (c && c.type === "card") {
             if (dataAccess === "own") continue;   // 用戶自己的 API 方案 key:出路在網站 API 頁,不出資料卡(runtime 本來就不送,這裡再擋一次)
             if (c.code === "err005" || c.code === "err007") lastAcct = null;   // 帳號狀態在這 5 分鐘內變了:下一輪的 BLAVE_DATA_ACCESS 要重問

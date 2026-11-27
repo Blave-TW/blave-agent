@@ -25,7 +25,8 @@ t("字串:終端機那一句帶 {cmd} 佔位(兩語)", /\{cmd\}/.test(STR.zh["ro
 // ── 主行程:原文切出來,配假的 loginShellPath / BASE,子行程是真的 ──
 const POSIX = process.platform !== "win32";
 const PIECES = [constOf(src, "cmdWrap"), constOf(src, "WIN_ENV_DROP"), fnOf(src, "probeEnv"), fnOf(src, "run"), fnOf(src, "which"), "const LOGIN_CHECK_MS = 2000;", fnOf(src, "binKind"), constOf(src, "runRec"), constOf(src, "cantRun"),
-  fnOf(src, "detectWhy"), grab(src, /^const BAD_BIN = .*$/m, "BAD_BIN"), fnOf(src, "claudePath"), fnOf(src, "codexBundled"), constOf(src, "codexHome"), "let codexRan = null, lastDetected = null;", fnOf(src, "timedOutPath"), grab(src, /^function codexCredOk\(bin, home, fsx = fs\) \{[\s\S]*?\n\}/m, "codexCredOk"), fnOf(src, "detectAgentsRaw"), constOf(src, "DETECT_TOTAL_MS"), "let detectShared = null;", fnOf(src, "detectAgents"),
+  fnOf(src, "detectWhy"), grab(src, /^const BAD_BIN = .*$/m, "BAD_BIN"), fnOf(src, "claudePath"), fnOf(src, "codexBundled"), constOf(src, "codexHome"), "let codexRan = null, lastDetected = null;", fnOf(src, "timedOutPath"), grab(src, /^function codexCredOk\(bin, home, fsx = fs\) \{[\s\S]*?\n\}/m, "codexCredOk"),
+  constOf(src, "CODEX_TOKEN_CHECK_MS"), fnOf(src, "codexVerdict"), fnOf(src, "codexCredSig"), grab(src, /^let codexTokenSeen = .*$/m, "codexTokenSeen"), fnOf(src, "codexTokenCheck"), fnOf(src, "detectAgentsRaw"), constOf(src, "DETECT_TOTAL_MS"), "let detectShared = null;", fnOf(src, "detectAgents"),
   "let loginChild = null;", fnOf(src, "agentLogin"), fnOf(src, "cancelAgentLogin")].join("\n");
 // pkgBin = 隨包那顆(假的 codexpkg.installed 回它,codexBundled 跑原文);bundled = SDK 隨包的 claude
 // o.execFile／o.spawn／o.installed 換掉真的那支(同步 throw 的案例)
@@ -112,6 +113,26 @@ exit 2
       fs.rmSync(path.join(HOME, "signed"), { force: true });
       const p2 = m.agentLogin("codex"); await new Promise((res) => setTimeout(res, 200)); m.cancelAgentLogin(); const cx = await p2;
       t("…按「取消等待」→ cancelled=true、ok=false、不是 cantRun", cx.cancelled === true && cx.ok === false && cx.cantRun === false, cx); }
+    // 6. uid 34832:憑證在、login status 回 0,token 已作廢 → cloud list 回 401 → 算沒登入;替他登入完再偵測就是已登入
+    { const d = binDir("brevoked"), p = script(path.join(d, "codex"), `#!/bin/sh
+if [ "$1" = "login" ] && [ "$2" = "status" ]; then [ -f "$HOME/signed" ] && exit 0; exit 1; fi
+if [ "$1" = "cloud" ] && [ "$2" = "list" ]; then pwd > "$HOME/chk-cwd"; : > error.log
+  if [ -f "$HOME/revoked" ]; then echo "Error: list_tasks failed: GET https://chatgpt.com/backend-api/wham/tasks/list?limit=1 failed: 401 Unauthorized; content-type=application/json; body={}" >&2; exit 1; fi
+  echo '{"tasks":[]}'; exit 0; fi
+if [ "$1" = "login" ]; then : > "$HOME/signed"; rm -f "$HOME/revoked"; exit 0; fi
+exit 2
+`);
+      fs.writeFileSync(path.join(HOME, "signed"), ""); fs.writeFileSync(path.join(HOME, "revoked"), "");
+      const m = mkMain(PATH_OF(d), p, null), r = await m.detectAgents();
+      const cwd = fs.readFileSync(path.join(HOME, "chk-cwd"), "utf8").trim();
+      t("token 已作廢:login status 回 0、cloud list 401 → 沒登入、why=codex_nonzero(畫面〔連結〕走登入)、detect.log token=bad", r.codex.installed && !r.codex.loggedIn && r.codex.why === "codex_nonzero" && m.logged[0].codex.token === "bad", { c: r.codex, rec: m.logged[0].codex });
+      t("…cloud list 的 cwd 是暫存夾、跑完連它寫的 error.log 一起刪掉", !!cwd && !fs.existsSync(cwd) && !fs.existsSync(path.join(HOME, "error.log")), cwd);
+      const l = await m.agentLogin("codex"), r2 = await m.detectAgents();
+      t("…替他登入(codex login)→ 再偵測已登入", l.ok === true && r2.codex.loggedIn === true && r2.codex.why === null && m.logged[m.logged.length - 1].codex.token === "ok", { l, c: r2.codex });
+      fs.writeFileSync(path.join(HOME, "revoked"), ""); await m.agentLogin("codex"); fs.writeFileSync(path.join(HOME, "revoked"), ""); fs.rmSync(path.join(HOME, "chk-cwd"), { force: true });
+      const r3 = await m.detectAgents();
+      t("…剛登入完的那一份不再驗(驗法對某些帳號誤判 401 時不會叫他無限重登)", r3.codex.loggedIn === true && !fs.existsSync(path.join(HOME, "chk-cwd")), r3.codex);
+      for (const f of ["signed", "revoked", "chk-cwd"]) fs.rmSync(path.join(HOME, f), { force: true }); }
     // 7. 偵測途中按「取消等待」:spawn 之前也要算數(稽核 P2-3)——登入行程不起、回 cancelled;偵測中第二個登入回 busy
     { const d = binDir("bcancel"), p = script(path.join(d, "codex"), `#!/bin/sh
 if [ "$1" = "login" ] && [ "$2" = "status" ]; then sleep 1.5; exit 1; fi

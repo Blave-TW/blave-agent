@@ -184,6 +184,18 @@ tr = codex_engine.CodexTranslator(types.SimpleNamespace())
 tr.feed({"type": "error", "message": "Reconnecting... 1/5 (unexpected status 401 Unauthorized: token expired)"})
 tr.feed({"type": "error", "message": "Reconnecting... 2/5 (stream disconnected before completion)"})
 assert not tr.no_credentials, "a 401 Codex may refresh by itself does not stop the turn"
+# uid 34832 (0.166.0, refresh token revoked by the newer Codex app): REFRESH_TOKEN_UNKNOWN_MESSAGE,
+# and the models 401 that survived Codex's own recovery. Both stop the turn and read as needs_login.
+REFRESH_FAIL = "Your access token could not be refreshed. Please log out and sign in again."
+REVOKED = "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."
+INVALID_JWT = "unexpected status 401 Unauthorized: {\"detail\":\"x\"}, url: https://chatgpt.com/backend-api/codex/models, auth error code: invalid_jwt"
+for msg in (REFRESH_FAIL, REVOKED, INVALID_JWT):
+    tr = codex_engine.CodexTranslator(types.SimpleNamespace())
+    tr.feed({"type": "error", "message": msg})
+    assert tr.no_credentials, msg
+    assert codex_engine._upstream_status(msg) == 401, msg
+    assert at._fault_code(codex_engine.CodexTurnFailed(msg, codex_engine._upstream_status(msg)), 0) == at.FAULT_NEEDS_LOGIN, msg
+assert codex_engine._upstream_status("Reconnecting... 2/5 (stream disconnected before completion)") == 503
 assert codex_engine.CodexTurnFailed("x", 401).needs_login and not codex_engine.CodexTurnFailed("x", 503).needs_login
 assert at._fault_code(codex_engine.CodexTurnFailed("x", 401), 0) == at.FAULT_NEEDS_LOGIN
 assert at._fault_code(codex_engine.CodexTurnFailed("x", 401), 2) == at.FAULT_PARTIAL, "tools ran: the receipt matters more"
@@ -804,5 +816,16 @@ if os.name != "nt":
     except codex_engine.CodexTurnFailed as e:
         assert e.needs_login and e.api_error_status == 401, e
     assert time.monotonic() - t0 < 10, "run() must not wait for the retries"
+    # Refresh failure surfaced only on turn.failed (no error event first): still needs_login.
+    with open(retry, "w") as f:
+        f.write("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"codex-cli 0.166.0\"; exit 0; fi\n"
+                "if [ \"$1\" = \"features\" ]; then exit 0; fi\ncat > /dev/null\n"
+                "echo '{\"type\":\"turn.started\"}'\n"
+                "echo '{\"type\":\"turn.failed\",\"error\":{\"message\":\"%s\"}}'\nexit 1\n" % REFRESH_FAIL)
+    try:
+        asyncio.run(real_run(retry, "hi", _tmp, dict(os.environ), types.SimpleNamespace()))
+        raise SystemExit("FAIL  run() should raise on a refresh failure")
+    except codex_engine.CodexTurnFailed as e:
+        assert e.needs_login and e.api_error_status == 401, e
 
 print("OK check_codex_engine")

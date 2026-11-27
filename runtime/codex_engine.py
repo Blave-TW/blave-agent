@@ -515,13 +515,19 @@ _UPSTREAM_MARKERS = (
 
 # No credentials at all: codex 0.166.0 prints this on the first `error` event, then keeps
 # retrying for ~15 s over WebSocket and HTTPS before turn.failed (captured from a real run,
-# openai/codex#30514). Only this wording stops the turn early: other 401s may be a token Codex
-# is about to refresh itself, and those still end in turn.failed with status 401.
+# openai/codex#30514). Only the wordings below stop the turn early: other 401s may be a token
+# Codex is about to refresh itself, and those still end in turn.failed with status 401.
 # An auth.json Codex can read but holds no ChatGPT plan (`{}`) retries the same way with its
-# own wording, captured from 0.166.0. A token that expired or was revoked is not listed: its
-# wording is unverified, so it stays on the neutral fault.
+# own wording, captured from 0.166.0. A refresh token that expired, was reused or revoked ends in
+# login/src/auth/manager.rs REFRESH_TOKEN_*_MESSAGE ("Your access token could not be refreshed…
+# Please log out and sign in again.", uid 34832 0.166.0); invalid_jwt is a 401 that survived
+# Codex's own unauthorized recovery (core/src/client.rs handle_unauthorized). The same marks
+# classify a turn.failed that carries no status code.
 _NO_CREDENTIALS = ("401 Unauthorized: Missing bearer or basic authentication",
-                   "plan type is required for chatgpt authentication")
+                   "plan type is required for chatgpt authentication",
+                   "access token could not be refreshed",
+                   "log out and sign in again",
+                   "auth error code: invalid_jwt")
 
 
 def _upstream_status(message):
@@ -529,6 +535,8 @@ def _upstream_status(message):
     upstream failures report 503 so they read as "the model service did not answer";
     anything unrecognised stays None → the neutral not_started, which is the safe side."""
     text = message or ""
+    if any(mark in text for mark in _NO_CREDENTIALS):
+        return 401
     m = _STATUS_RE.search(text)
     if m:
         return int(m.group(1))
