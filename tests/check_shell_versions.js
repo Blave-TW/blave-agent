@@ -216,7 +216,7 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
     let r = render(one);
     const sec = r.out.all("vg")[0], items = sec ? sec.all("vg-item") : [];
     ok("狀態 1:標題「v7 改了 3 件事」帶 tooltip;右邊〔看全部程式碼〕;三項依序 1 2 3,各一個收起的〈程式碼〉",
-      sec && sec.all("has-tip")[0].textContent === "v7 改了 3 件事" && sec.all("has-tip")[0].title === zh["ver.gTip"]
+      sec && !sec.className.includes("is-chain") && sec.all("has-tip")[0].textContent === "v7 改了 3 件事" && sec.all("has-tip")[0].title === zh["ver.gTip"]
       && sec.all("pf-act")[0].textContent === "看全部程式碼" && items.map((li) => li.all("vg-n")[0].textContent).join() === "1,2,3"
       && sec.all("details").length === 3 && sec.all("details").every((d) => d.open === false) && tracked.join() === "vguide_shown", JSON.stringify(tracked));
     ok("狀態 1:展開內容只放這一項的段,段落標頭寫「第 N 行」、不寫 @@",
@@ -241,7 +241,8 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
     const grps = r.out.all("vg-grp");
     ok("狀態 4:標題「v7 到 v8 改了 4 件事」、照版本分組,每組第一項左欄是版號、標題後接日期",
       r.out.all("has-tip")[0].textContent === "v7 到 v8 改了 4 件事" && grps.length === 2
-      && grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" ") === "v7|| v8" && grps[0].all("when")[0].textContent === "11/24 14:32",
+      && grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" ") === "v7|| v8" && grps[0].all("when")[0].textContent === "11/24 14:32"
+      && r.out.all("vg")[0].className.includes("is-chain") && /\.vg\.is-chain \.vg-item \{ grid-template-columns: 40px/.test(fs.readFileSync(path.join(R, "versions.css"), "utf8")),
       grps.map((x) => x.all("vg-n").map((n) => n.textContent).join("|")).join(" "));
 
     tracked.length = 0; r = render(null, "ATR 倍數 2.5");

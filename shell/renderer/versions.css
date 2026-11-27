@@ -134,6 +134,7 @@
 .vg-head .pf-act::before { content: ""; position: absolute; inset: -11px -1px; }   /* 外觀 24、熱區 44 */
 .vg-list { margin: 0; padding: 0; list-style: none; }
 .vg-item { display: grid; grid-template-columns: 28px minmax(0, 1fr); font-size: 13px; }
+.vg.is-chain .vg-item { grid-template-columns: 40px minmax(0, 1fr); }   /* 左欄放版號,v123 放得下 */
 .vg-item + .vg-item { margin-top: var(--space-16); }   /* 項與項 16、組內 2–4,不畫線 */
 .vg-grp + .vg-grp { margin-top: var(--space-24); }
 .vg-n { font-family: var(--font-mono); font-size: 12px; line-height: 21px; color: var(--ink-3); }

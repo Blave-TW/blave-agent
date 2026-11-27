@@ -745,6 +745,7 @@ function vgPaint(sec, g, hunks) {
     return sw;
   }
   const multi = g.groups.length > 1, k = g.groups.reduce((s, x) => s + x.items.length, 0);
+  sec.classList.add(multi ? "is-chain" : "is-one");   // 串接時左欄放版號(三位數),一般放序號
   const tip = verEl("span", "has-tip", multi ? t("ver.gHeadChain", { a: String(g.groups[0].n), b: String(g.to), k: String(k) }) : t("ver.gHead", { n: String(g.to), k: String(k) }));
   const why = verEl("span", "sr-only", t("ver.gTip")); why.id = "vg-tip";
   tip.tabIndex = 0; tip.title = t("ver.gTip"); tip.setAttribute("aria-describedby", why.id);
