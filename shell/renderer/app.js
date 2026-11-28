@@ -5470,7 +5470,7 @@ function planPaint() {
                  // 試用中自己停機:「這一期已付、到期照常續約」對一毛都沒付的人是錯話,換成試用版的標題與說明;鈕上方那行照 planRunRule
                  : planStopKind() === "self" ? (tOn ? { h: "pv.h.stopped.mOkTrial", lead: t("pv.d.stopped.mOkTrial"), rule: planRunRule(v),
                                                         acts: [trialBtn(), btn("btn-out", t("plan.resumeHostWeb"), planHostGo)].filter(Boolean) }
-                                                    : { h: "pv.h.stopped.mOk", lead: t("pv.d.stopped.mOk"), acts: [btn("btn-out", t("plan.resumeHostWeb"), planHostGo)] })
+                                                    : { h: "pv.h.stopped.mOk", lead: t("pv.d.stopped.mOk"), acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planPayUrl())), btn("btn-out", t("plan.resumeHostWeb"), planHostGo)] })
                  : { h: "pv.h.stopped", lead: t("pv.d.stopped", v),
                      acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planWebUrl())), btn("btn-fill", t("plan.addCredit"), () => bindGo("topup_set"))] },
   }[view];

@@ -1165,9 +1165,10 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     ok("…〔到網站恢復方案〕外開雲端主機頁 /agent/zh?from=desktop#box_instance,不走 planPayUrl(usage?from=desktop)",
       (seen.length = 0, en.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop#box_instance"), seen.join());
     const sk = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, paid_until: AHEAD } });
-    ok("方案制、方案有效、用戶自己停的:不講未付款、不給付款鈕,只有〔到網站繼續主機〕外開雲端主機頁(同雲端停機主鈕)", /side\.stopped/.test(sk.st) && sk.lead === "pv.d.stopped.mOk"
-      && JSON.stringify(sk.acts.map((x) => x[1])) === JSON.stringify(["plan.resumeHostWeb"]) && !/plan\.(repay|addCredit|st\.stoppedPlan)/.test(sk.texts)
-      && (seen.length = 0, sk.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop#box_instance"), seen.join());
+    // 說明講「取消在網站操作」:雲端主機頁停機時沒有取消,取消留一顆安靜鈕去方案頁(usage)
+    ok("方案制、方案有效、用戶自己停的:不講未付款、不給付款鈕;〔前往網頁管理〕(quiet)去方案頁取消、〔到網站繼續主機〕(out)去雲端主機頁(同雲端停機主鈕)", /side\.stopped/.test(sk.st) && sk.lead === "pv.d.stopped.mOk"
+      && JSON.stringify(sk.acts.map((x) => x.slice(0, 2))) === JSON.stringify([["btn-quiet", "plan.manageStopped"], ["btn-out", "plan.resumeHostWeb"]]) && !/plan\.(repay|addCredit|st\.stoppedPlan)/.test(sk.texts)
+      && (seen.length = 0, sk.btns[0]._click(), sk.btns[1]._click(), seen.join() === "ext:" + planPayUrl() + ",ext:https://blave.org/agent/zh?from=desktop#box_instance"), seen.join());
     const lg = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", stop_below: 50 } });
     ok("切換後還沒建方案列的 legacy 停機(沒有 paid_until):照舊制那一格(加值),不講方案", /plan\.st\.stopped/.test(lg.st) && !/plan\.st\.stoppedPlan|plan\.st\.ended/.test(lg.st) && JSON.stringify(lg.acts.map((x) => x[1])) === JSON.stringify(["plan.manageStopped", "plan.addCredit"]));
     PV_U = "11 月 6 日";
