@@ -22,6 +22,7 @@ list with one entry per chat message.
 import asyncio
 import functools
 import json
+import ntpath
 import os
 import re
 import shlex
@@ -422,6 +423,41 @@ def _windows_sandbox_flags(env):
     return _WINDOWS_SANDBOX if _WINDOWS else ()
 
 
+def _env_get(env, name):
+    return next((v for k, v in env.items() if k.upper() == name.upper() and v), None)
+
+
+def _without_windows_apps(env):
+    """Windows only. Codex picks its shell with which("pwsh") over PATH before powershell.exe
+    (shell-command/src/shell_detect.rs get_powershell_shell, rust-v0.166.0), so the Store pwsh
+    alias in %LOCALAPPDATA%\\Microsoft\\WindowsApps wins and the unelevated restricted token
+    cannot launch it: every command fails "CreateProcessAsUserW failed: 5" (openai/codex
+    #35871, #60397). Codex's own Store-PowerShell fallback skips the restricted-token backend
+    (core/src/tools/runtimes/mod.rs, test leaves_legacy_restricted_token_backend_alone) and no
+    config key picks the shell. Without these entries it finds a non-Store pwsh or System32's
+    powershell.exe. The agent's shell inherits this PATH too (the Store python.exe stub goes)."""
+    local = _env_get(env, "LOCALAPPDATA")
+    if not local and _env_get(env, "USERPROFILE"):
+        local = ntpath.join(_env_get(env, "USERPROFILE"), "AppData", "Local")
+    pf = _env_get(env, "ProgramFiles")
+
+    def norm(p):
+        return ntpath.normcase(ntpath.normpath(p.strip().strip('"')))
+
+    alias = norm(ntpath.join(local, "Microsoft", "WindowsApps")) if local else None
+    packages = norm(ntpath.join(pf, "WindowsApps")) if pf else None
+
+    def store(entry):
+        if not entry.strip():
+            return False
+        p = norm(entry)
+        return p == alias or (packages is not None
+                              and (p == packages or p.startswith(packages + "\\")))
+
+    return {k: ";".join(e for e in v.split(";") if not store(e)) if k.upper() == "PATH" and v else v
+            for k, v in env.items()}
+
+
 def build_args(codex_bin, cwd, model=None, effort=None, mcp_url=None, browser_url=None,
                web_search_off=False, env=None):
     """model / effort are forwarded only when the user picked them in the shell (which
@@ -666,7 +702,7 @@ async def run(codex_bin, prompt, cwd, env, sink, on_tool_start=None, on_tool_don
         # legacy SandboxPolicy keeps it raw (protocol.rs), and codex 0.160 compares the two root
         # sets verbatim (sandboxing/src/windows.rs). TMPDIR is a POSIX name; the Windows sandbox
         # already makes TEMP / TMP writable on its own (windows-sandbox-rs/src/allow.rs).
-        env = {k: v for k, v in env.items() if k.upper() != "TMPDIR"}
+        env = _without_windows_apps({k: v for k, v in env.items() if k.upper() != "TMPDIR"})
     proc = await asyncio.create_subprocess_exec(
         *build_args(codex_bin, cwd, model, effort, mcp_url, browser_url, web_search_off, env),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
