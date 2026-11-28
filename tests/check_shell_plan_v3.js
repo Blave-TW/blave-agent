@@ -320,6 +320,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         plan3BindTrial: async (o) => { calls.push("bindTrial:" + J(o)); return { status: 200, opened: true }; },
         plan3BindResult: async () => { calls.push("result"); await null; return resultReply; },
         plan3BindDrop: () => calls.push("drop"), openExternal: (u) => calls.push("open:" + u), balance: async () => null } } };
+    // 繼續主機的網址用 app.js 的真函式(planHostGo,設定頁與雲端停機主鈕同一支)
+    C.planHostGo = new Function("window", "planWebUrl", app.match(/^function planHostGo\(\) \{[^\n]*\}$/m)[0] + "\nreturn planHostGo;")(C.window, C.planWebUrl);
     vm.createContext(C); vm.runInContext(src.replace(/^const /gm, "var "), C);
     const reset = () => { calls.length = 0; cards.length = 0; boxes.length = 0; C.P3.busy = false; C.P3.wait = null; };
     const nt = { eligible: false, active: false, gen: "v3", ends_at: null, cancel_at_end: false };
@@ -447,7 +449,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         await C.p3OpenAgent(null, null, "data");
         const b = boxes[0] || {};
         ok(`④ 名下有主機(${name})開方案框:不畫付款框,改一個框講到網站繼續主機(同網頁 bc_ps_has_server),主鈕開網站雲端主機頁`, boxes.length === 1 && J(b.lines) === '["p3.a.hasServer"]' && b.ok === "p3.a.goCloud" && !b.extra
-          && (b.onOk(), calls.includes("open:https://blave.org/agent/zh?from=desktop")) && !calls.some((c) => /^(start|bindPay):/.test(c)));
+          && (b.onOk(), calls.includes("open:https://blave.org/agent/zh?from=desktop#box_instance")) && !calls.some((c) => /^(start|bindPay):/.test(c)));
       }
       reset(); C.window.blave.plan3Quote = async () => { calls.push("quote"); return { status: 200, body: card }; };
       startReply = { status: 409, body: { error_code: "HAS_SERVER" } };

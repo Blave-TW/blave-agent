@@ -8947,10 +8947,10 @@ msgid "pv.h.stopped.mOk"
 msgstr "主機已停機，方案照常"
 
 msgid "pv.d.stopped.mOk"
-msgstr "停機不影響方案：這一期已付，到期照常續約。要開回來或取消，在網頁操作。"
+msgstr "停機不影響方案：這一期已付，到期照常續約。取消在網站操作。"
 
 msgid "tr.cloud.stoppedPlanOk"
-msgstr "主機已停機，部位留在交易所、沒人在管。方案照常續約，要開回來到網頁操作。"
+msgstr "主機已停機，部位留在交易所、沒人在管。方案照常續約。"
 
 msgid "plan.onWeb"
 msgstr "到網站操作"
@@ -8960,6 +8960,9 @@ msgstr "到網站換卡"
 
 msgid "plan.resumeWeb"
 msgstr "到網站恢復方案"
+
+msgid "plan.resumeHostWeb"
+msgstr "到網站繼續主機"
 
 msgid "plan.st.ended"
 msgstr "已停機 · 方案已結束"

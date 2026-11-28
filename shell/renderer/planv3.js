@@ -10,7 +10,7 @@
      409 一律用伺服器現價重開同一個框,頂上一句講為什麼又出現,不自動重送。
    用到 app.js 的 $ / t / LANG / acct / pub / pubLoad / hasToken / cur / RP / confirmBox / delClose / delOkBusy / delCtx / faultCard / sysLz /
    trackFeature / trackEvent / srSay / planDate / planOpen / planSignIn / acctCheck / planPaint / sidePaint / laiOpen / stratSelect /
-   planPayUrl / planCryptoUrl / planWebUrl / acctUrl / creditCards,library.js 的 libPlanPaid——都在呼叫時才取。 */
+   planPayUrl / planCryptoUrl / planWebUrl / planHostGo / acctUrl / creditCards,library.js 的 libPlanPaid——都在呼叫時才取。 */
 const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, bal: null, cycle: "annual" };
 const P3_SAID_KEY = "p3.said";          // 「只講一次」的那幾行:每一格(slot_start)各一次,登入送的 30 一次
 const P3_POLL_MS = 5000;                // bind_result 每分鐘 30 次上限,這裡 12 次
@@ -423,7 +423,7 @@ function p3CuBoxPaid(cu) {
   if (cu && typeof cu.onPaid === "function") cu.onPaid();
 }
 function p3HasServerBox(opener) {
-  confirmBox({ title: t("p3.a.title"), lines: [t("p3.a.hasServer")], ok: t("p3.a.goCloud"), opener, onOk: () => window.blave.openExternal(planWebUrl() + "?from=desktop") });
+  confirmBox({ title: t("p3.a.title"), lines: [t("p3.a.hasServer")], ok: t("p3.a.goCloud"), opener, onOk: planHostGo });
 }
 function p3ProCancel(go) {
   const u = { web: "https://blave.org/landing/" + LANG + "/setting?tab=billing&from=desktop", ios: "https://apps.apple.com/account/subscriptions", android: "https://play.google.com/store/account/subscriptions" }[go];

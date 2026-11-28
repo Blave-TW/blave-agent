@@ -4803,8 +4803,8 @@ const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=de
 function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
 // 換卡、改階這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
 function planWebGo() { window.blave.openExternal(planPayUrl()); }
-// 恢復方案、繼續停著的主機:外開雲端主機頁的〔繼續主機〕(同 p3HasServerBox)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
-function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop"); }
+// 停著的主機在雲端主機頁繼續或恢復方案(#box_instance 同 web 工作頁停機通知)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
+function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#box_instance"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
 // 開通頁的「其他方案與月價」:外開定價頁;from=desktop 給定價頁事件分來源
 function cloudPricingGo() { trackFeature("cloud_pricing"); window.blave.openExternal("https://blave.org/landing/" + LANG + "/pricing?from=desktop"); }
@@ -5469,8 +5469,8 @@ function planPaint() {
                      acts: [btn("btn-fill", t("plan.resumeWeb"), planHostGo)] }
                  // 試用中自己停機:「這一期已付、到期照常續約」對一毛都沒付的人是錯話,換成試用版的標題與說明;鈕上方那行照 planRunRule
                  : planStopKind() === "self" ? (tOn ? { h: "pv.h.stopped.mOkTrial", lead: t("pv.d.stopped.mOkTrial"), rule: planRunRule(v),
-                                                        acts: [trialBtn(), btn("btn-out", t("plan.manageStopped"), ext(planPayUrl()))].filter(Boolean) }
-                                                    : { h: "pv.h.stopped.mOk", lead: t("pv.d.stopped.mOk"), acts: [btn("btn-out", t("plan.manageStopped"), ext(planPayUrl()))] })
+                                                        acts: [trialBtn(), btn("btn-out", t("plan.resumeHostWeb"), planHostGo)].filter(Boolean) }
+                                                    : { h: "pv.h.stopped.mOk", lead: t("pv.d.stopped.mOk"), acts: [btn("btn-out", t("plan.resumeHostWeb"), planHostGo)] })
                  : { h: "pv.h.stopped", lead: t("pv.d.stopped", v),
                      acts: [btn("btn-quiet", t("plan.manageStopped"), ext(planWebUrl())), btn("btn-fill", t("plan.addCredit"), () => bindGo("topup_set"))] },
   }[view];

@@ -8921,10 +8921,10 @@ msgid "pv.h.stopped.mOk"
 msgstr "The machine is stopped; the plan continues"
 
 msgid "pv.d.stopped.mOk"
-msgstr "Stopping doesn’t change the plan: this period is paid and it renews as usual. Starting it again or cancelling is on the web."
+msgstr "Stopping doesn’t change the plan: this period is paid and it renews as usual. Cancel on the website."
 
 msgid "tr.cloud.stoppedPlanOk"
-msgstr "The machine is stopped; positions sit at the exchange, unmanaged. The plan renews as usual; restart it on the web."
+msgstr "The machine is stopped; positions sit at the exchange, unmanaged. The plan renews as usual."
 
 msgid "plan.onWeb"
 msgstr "Open on the Web"
@@ -8934,6 +8934,9 @@ msgstr "Change Card on the Web"
 
 msgid "plan.resumeWeb"
 msgstr "Resume on the Web"
+
+msgid "plan.resumeHostWeb"
+msgstr "Resume Server on the Web"
 
 msgid "plan.st.ended"
 msgstr "Stopped · plan ended"

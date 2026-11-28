@@ -2818,7 +2818,7 @@ function trPaintHead() {
     act.appendChild(b);
   }
   if (ro && stopped) {
-    b.textContent = t({ fail: "plan.repay", ended: "plan.resumeWeb", self: "plan.manageStopped" }[planStopKind()] || "plan.addCredit");
+    b.textContent = t({ fail: "plan.repay", ended: "plan.resumeWeb", self: "plan.resumeHostWeb" }[planStopKind()] || "plan.addCredit");
     b.disabled = false; b.title = ""; b.classList.remove("is-busy", "is-ro");
     b.setAttribute("aria-disabled", "false"); b.removeAttribute("aria-describedby");
     trPaintGoStop(false); trPaintGoRel(false); trPaintNoAmt(pend);

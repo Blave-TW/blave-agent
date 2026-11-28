@@ -268,7 +268,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       var LIB = { dlFail: null, buyRead: O.buyRead, bbRes: new Map(O.bb ? [[7, O.bb]] : []) }, libPlanMo = () => true, planVars = () => O.pv || { t: 14, pr: 1440 };
       var libCtx = () => O.ctx, libCtaOf = (s) => libCta(s, O.ctx), libGateBtn = () => new E("button", "btn-fill", "gate");
       var libSignInBtn = (k, c, label, direct) => { const b = new E("button", "btn-fill", label); b.on.click = () => calls.push("signin:" + direct); return b; };
-      var libPlanBuy = (s, b, x) => calls.push("plan:" + J(x)), libBindBuy = (s, b, x) => calls.push("bind:" + J(x)), libBuyBox = (s, st) => calls.push("buybox:" + st), libAsk = () => calls.push("ask");
+      var libPlanBuy = (s, b, x) => calls.push("plan:" + J(x)), libBindBuy = (s, b, x) => calls.push("bind:" + J(x)), libBuyBox = (s, st) => calls.push("buybox:" + st), libAsk = () => calls.push("ask"), planHostGo = () => calls.push("host");
       var J = (x) => (x === undefined ? "-" : JSON.stringify(x));
       ${/const libFx = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${/const libPriceText = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
@@ -301,7 +301,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       paidBound: paintRun({ s: { blave_data: "none", purchased: true }, ctx: has({}), bb: { kind: "ok", bound: true } }),
       paidBoundNoPub: paintRun({ s: { blave_data: "none", purchased: true }, ctx: has({}), bb: { kind: "ok", bound: true }, pub: null }),
       paidNotBound: paintRun({ s: { blave_data: "none", purchased: true }, ctx: has({}), bb: { kind: "ok" } }),
-      Dfailed: paintRun({ ctx: plan({}), bb: { kind: "failed" } }), DtrialFailed: paintRun({ ctx: trial({}), bb: { kind: "failed" } }) };
+      Dfailed: paintRun({ ctx: plan({}), bb: { kind: "failed" } }), host: paintRun({ ctx: plan({ planBlock: "HAS_SERVER" }) }), DtrialFailed: paintRun({ ctx: trial({}), bb: { kind: "failed" } }) };
     const want = {
       D: { btn: "開通並購買 2,040 TWD", lines: ["之後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'plan:{"direct":2040}' },
       B: { btn: "開通 每 30 天 1,440 TWD", lines: ["可隨時取消。"], top: [], click: 'plan:{"direct":1440}' },
@@ -317,6 +317,8 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       // 刷卡失敗:只出結果句(同網頁),續扣那一行收起來
       Dfailed: { btn: "開通並購買 2,040 TWD", lines: [], top: [], click: 'plan:{"direct":2040}', errs: 1 },
+      // 名下有主機(報價 409 HAS_SERVER):〔到網站恢復方案〕走 planHostGo(雲端主機頁),不走 planWebGo(usage 對沒卡的人是綁卡頁)
+      host: { btn: "到網站恢復方案", lines: ["你名下已有主機，不用另開方案。"], top: [], click: "host" },
       DtrialFailed: { btn: "購買並使用 600 TWD", lines: [], top: [], click: 'bind:{"direct":600,"trial":{"t":14,"p":1440}}', errs: 1 } };
     const bad = Object.keys(want).filter((k) => J({ btn: r[k].btn, lines: r[k].lines, top: r[k].top }) !== J({ btn: want[k].btn, lines: want[k].lines, top: want[k].top }) || (want[k].click && r[k].click !== want[k].click)
       || (want[k].errs !== undefined && r[k].errs !== want[k].errs));

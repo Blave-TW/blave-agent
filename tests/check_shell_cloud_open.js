@@ -149,6 +149,20 @@ for (const lang of ["zh", "en"]) {
     && /planStopKind\(\)/.test(verdict) && /k === "ended" \? gu\("tr\.cloud\.stoppedEnded"\)/.test(verdict) && /k === "self" \? t\("tr\.cloud\.stoppedPlanOk"\)/.test(verdict)
     && ["zh", "en"].every((l) => STR[l]["tr.cloud.stoppedEnded"] && STR[l]["tr.cloud.stoppedEndedNoNum"] && !/續約|renew/.test(STR[l]["tr.cloud.stoppedEnded"]))); }
 
+// ── 雲端停機主鈕實按:扣款失敗 → 重新付款;切換前低餘額 → 加值;取消到期、自己停 → 雲端主機頁(planHostGo 真函式);鈕字照停機原因 ──
+{ const go = (k) => { const seen = [], win = { blave: { openExternal: (u) => seen.push("ext:" + u) } };
+    const planHostGo = new Function("window", "planWebUrl", cut(app, "planHostGo") + "\nreturn planHostGo;")(win, () => "https://blave.org/agent/zh");
+    const r = new Function("TR", "envCloudKind", "planStopKind", "planRepay", "bindGo", "planHostGo", "planWebGo", cut(trade, "trGoClick") + "\nreturn trGoClick;")(
+      { env: "cloud", st: {} }, () => "stopped", () => k, () => seen.push("repay"), (n) => seen.push("bind:" + n), planHostGo, () => seen.push("webgo"))({});
+    return r + "|" + seen.join(); };
+  const H = "ext:https://blave.org/agent/zh?from=desktop#box_instance";
+  ok("雲端停機主鈕實按:ended／self 開雲端主機頁 #box_instance,fail 重新付款、hourly 加值;都不走 planWebGo(usage)",
+    go("ended") === "web|" + H && go("self") === "web|" + H && go("fail") === "web|repay" && go("hourly") === "web|bind:topup_cloud", ["ended", "self", "fail", "hourly"].map(go).join(" ; "));
+  ok("雲端停機主鈕字:fail 重新付款、ended 到網站恢復方案、self 到網站繼續主機(plan.resumeHostWeb;plan.manageStopped 是去方案頁的字)",
+    /b\.textContent = t\(\{ fail: "plan\.repay", ended: "plan\.resumeWeb", self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\] \|\| "plan\.addCredit"\);/.test(trade)
+    && STR.zh["plan.resumeHostWeb"] === "到網站繼續主機" && STR.en["plan.resumeHostWeb"] === "Resume Server on the Web"
+    && ["zh", "en"].every((l) => !/網頁操作|on the web/.test(STR[l]["tr.cloud.stoppedPlanOk"]))); }
+
 // ── 2. 字串:三條子彈退役、規則字串留給設定頁、確認框第三句 ──
 ok("env.open.1–3、env.empty.desc 從兩份 .po 與 strings.js 刪掉;env.open.lead 兩語都在", ["zh", "en"].every((l) => !/msgid "env\.open\.[123]"|msgid "env\.empty\.desc"/.test(PO[l]) && !("env.open.1" in STR[l]) && !("env.empty.desc" in STR[l]) && STR[l]["env.open.lead"] === W[l].note));
 ok("trade.js 不再讀 env.open.1–3、plan.rule;舊的 .cv-open／.cv-lead／.cv-above／.plan-price 一起拿掉", !/env\.open\.[123]|"plan\.rule"|cv-list|cv-rule|cv-open|cv-lead|cv-above/.test(trade) && !/\.cv-open|\.cv-lead|\.cv-above/.test(css) && !/plan-price|planPriceEl/.test(app + read(path.join(R, "app.css"))));

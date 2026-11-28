@@ -70,13 +70,14 @@ const stepWhere = (c) => (c && c.where) || "local";
 // 綁卡那格的扣款句(設定與雲端開通頁共用 pvCardFoot):真跑 planMo／pvK／trial 那幾支,字用真的 strings,方案制不能出舊制的按小時句
 // ── 恢復方案、繼續停著的主機:三處都外開雲端主機頁〔繼續主機〕(planHostGo,同 p3HasServerBox);換卡、到網站管理照舊 planWebGo(方案卡) ──
 { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), lib = fs.readFileSync(path.join(R, "library.js"), "utf8"), p3 = fs.readFileSync(path.join(R, "planv3.js"), "utf8");
-  ok("planHostGo 外開 planWebUrl()?from=desktop,跟 p3HasServerBox 同一個網址;planWebGo 照舊 planPayUrl",
-    /^function planHostGo\(\) \{ window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop"\); \}$/m.test(src)
-    && /onOk: \(\) => window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop"\)/.test(p3) && /^function planWebGo\(\) \{ window\.blave\.openExternal\(planPayUrl\(\)\); \}$/m.test(src));
-  ok("三處恢復走 planHostGo:設定 › 方案 ended〔到網站恢復方案〕、雲端停機主鈕(ended／self)、策略庫 planResume;都不再叫 planWebGo",
+  ok("planHostGo 外開 planWebUrl()?from=desktop#box_instance(同 web 工作頁停機通知的錨點),p3HasServerBox 直接用它;planWebGo 照舊 planPayUrl",
+    /^function planHostGo\(\) \{ window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop#box_instance"\); \}$/m.test(src)
+    && /onOk: planHostGo \}\);/.test(p3) && !/planWebUrl\(\) \+ "\?from=desktop/.test(p3) && /^function planWebGo\(\) \{ window\.blave\.openExternal\(planPayUrl\(\)\); \}$/m.test(src));
+  ok("恢復與繼續主機都走 planHostGo:設定 › 方案 ended 與 self 兩格、雲端停機主鈕(ended／self)、策略庫 planResume;都不再叫 planWebGo;self 主鈕字是 plan.resumeHostWeb",
     /acts: \[btn\("btn-fill", t\("plan\.resumeWeb"\), planHostGo\)\] \}/.test(src) && /else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planHostGo\(\); return "web"; \}/.test(tr)
     && /case "planResume": row\.appendChild\(btn\("btn-fill", t\("plan\.resumeWeb"\), \(\) => planHostGo\(\)\)\);/.test(lib)
-    && ![src, tr, lib].some((x) => /t\("plan\.resumeWeb"\), (\(\) => )?planWebGo/.test(x)) && !/else planWebGo\(\); return "web"/.test(tr));
+    && ![src, tr, lib].some((x) => /t\("plan\.resumeWeb"\), (\(\) => )?planWebGo/.test(x)) && !/else planWebGo\(\); return "web"/.test(tr)
+    && (src.match(/t\("plan\.resumeHostWeb"\), planHostGo\)/g) || []).length === 2 && /self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\]/.test(tr));
   ok("換卡、到網站管理照舊 planWebGo(不跟著改)", /t\("plan\.changeCard"\), planWebGo\)\]/.test(src) && /t\("plan\.onWeb"\), planWebGo\)\]/.test(src)
     && /t\("plan\.changeCard"\), planWebGo, "main"\)/.test(tr) && /t\("plan\.onWeb"\), planWebGo, "main"\)/.test(tr)); }
 
@@ -1160,12 +1161,13 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     const en = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, cancel_at_period_end: true, paid_until: PAST } });
     ok("已取消、到期停機:「方案已結束」、講哪天刪機;鈕〔到網站恢復方案〕;不講照常續約", /plan\.st\.ended/.test(en.st) && /^pv\.d\.ended\{/.test(en.lead)
       && JSON.stringify(en.acts.map((x) => x[1])) === JSON.stringify(["plan.resumeWeb"]) && !/stopped\.mOk|續約/.test(en.texts));
-    // 恢復走雲端主機頁〔繼續主機〕:usage?from=desktop 對沒卡、有主機的人是綁卡頁,帳戶頁方案卡也沒有開機鈕(fix/planwebgo-resume)
-    ok("…〔到網站恢復方案〕外開雲端主機頁 /agent/zh?from=desktop,不走 planPayUrl(usage?from=desktop)",
-      (seen.length = 0, en.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop"), seen.join());
+    // 恢復走雲端主機頁:usage?from=desktop 對沒卡、有主機的人是綁卡頁,帳戶頁方案卡也沒有開機鈕
+    ok("…〔到網站恢復方案〕外開雲端主機頁 /agent/zh?from=desktop#box_instance,不走 planPayUrl(usage?from=desktop)",
+      (seen.length = 0, en.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop#box_instance"), seen.join());
     const sk = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", failing: false, paid_until: AHEAD } });
-    ok("方案制、方案有效、用戶自己停的:不講未付款、不給付款鈕,只有外開方案頁", /side\.stopped/.test(sk.st) && sk.lead === "pv.d.stopped.mOk"
-      && JSON.stringify(sk.acts.map((x) => x[1])) === JSON.stringify(["plan.manageStopped"]) && !/plan\.(repay|addCredit|st\.stoppedPlan)/.test(sk.texts));
+    ok("方案制、方案有效、用戶自己停的:不講未付款、不給付款鈕,只有〔到網站繼續主機〕外開雲端主機頁(同雲端停機主鈕)", /side\.stopped/.test(sk.st) && sk.lead === "pv.d.stopped.mOk"
+      && JSON.stringify(sk.acts.map((x) => x[1])) === JSON.stringify(["plan.resumeHostWeb"]) && !/plan\.(repay|addCredit|st\.stoppedPlan)/.test(sk.texts)
+      && (seen.length = 0, sk.btns[0]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop#box_instance"), seen.join());
     const lg = paintOf({ ...MO, plan: { state: "stopped", tier: "linux_starter", stop_below: 50 } });
     ok("切換後還沒建方案列的 legacy 停機(沒有 paid_until):照舊制那一格(加值),不講方案", /plan\.st\.stopped/.test(lg.st) && !/plan\.st\.stoppedPlan|plan\.st\.ended/.test(lg.st) && JSON.stringify(lg.acts.map((x) => x[1])) === JSON.stringify(["plan.manageStopped", "plan.addCredit"]));
     PV_U = "11 月 6 日";
@@ -1198,12 +1200,13 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
         && [ra, rn, rf].every((x) => names(x) === JSON.stringify(["plan.manageStopped", "plan.switchCloud"]) && /plan\.st\.runningTrial/.test(x.st)), [ra, rn, rf].map((x) => x.rule + "|" + names(x)).join("\n"));
       ok("…no_auto_payment 不是試用戶時照舊 pv.f.running.m(那是方案制一般續扣,api 那時不會帶值)", (PV_N = 0, /^pv\.f\.running\.m\{/.test(tr("running", { no_auto_payment: "auto_topup_off" }).rule)) && ((PV_N = 5), true));
       const s1 = tr("stopped", {}), s2 = tr("stopped", { cancel_at_period_end: true }, { trial_cancel_at_end: true }), s3 = tr("stopped", { no_auto_payment: "no_card_wallet" });
-      ok("stopped(自己停)× 試用中:狀態「已停機 · 試用剩 {n} 天」(紅橫)、標題 pv.h.stopped.mOkTrial、說明 pv.d.stopped.mOkTrial(不講「這一期已付」)、底列 trial;鈕〔到網站取消試用〕(quiet)+〔前往網頁管理〕(out)",
+      ok("stopped(自己停)× 試用中:狀態「已停機 · 試用剩 {n} 天」(紅橫)、標題 pv.h.stopped.mOkTrial、說明 pv.d.stopped.mOkTrial(不講「這一期已付」)、底列 trial;鈕〔到網站取消試用〕(quiet)+〔到網站繼續主機〕(out,外開雲端主機頁)",
         /^plan-st bad:plan\.st\.stoppedTrial\{.*"n":5/.test(s1.st) && /pv\.h\.stopped\.mOkTrial/.test(s1.texts) && s1.lead === "pv.d.stopped.mOkTrial" && !/pv\.d\.stopped\.mOk\|/.test(s1.texts) && /^pv\.f\.running\.trial\{/.test(s1.rule)
-        && JSON.stringify(s1.acts.map((x) => x.slice(0, 2))) === JSON.stringify([["btn-quiet", "plan.trialCancel"], ["btn-out", "plan.manageStopped"]]), s1.texts);
-      ok("stopped × 試用已取消:狀態維持「已停機」、底列 trialCancel;鈕〔到網站恢復試用〕+〔前往網頁管理〕", /^plan-st bad:side\.stopped$/.test(s2.st) && /^pv\.f\.running\.trialCancel\{/.test(s2.rule)
-        && names(s2) === JSON.stringify(["plan.trialResume", "plan.manageStopped"]), s2.st + "|" + s2.rule);
-      ok("stopped × 試用中但不會自動扣:維持原本的一顆〔前往網頁管理〕,不出兩顆一樣的鈕;底列 trialNoAuto", names(s3) === JSON.stringify(["plan.manageStopped"]) && /^pv\.f\.running\.trialNoAuto\{/.test(s3.rule));
+        && JSON.stringify(s1.acts.map((x) => x.slice(0, 2))) === JSON.stringify([["btn-quiet", "plan.trialCancel"], ["btn-out", "plan.resumeHostWeb"]])
+        && (seen.length = 0, s1.btns[1]._click(), seen.join() === "ext:https://blave.org/agent/zh?from=desktop#box_instance"), s1.texts + "|" + seen.join());
+      ok("stopped × 試用已取消:狀態維持「已停機」、底列 trialCancel;鈕〔到網站恢復試用〕+〔到網站繼續主機〕", /^plan-st bad:side\.stopped$/.test(s2.st) && /^pv\.f\.running\.trialCancel\{/.test(s2.rule)
+        && names(s2) === JSON.stringify(["plan.trialResume", "plan.resumeHostWeb"]), s2.st + "|" + s2.rule);
+      ok("stopped × 試用中但不會自動扣:只有一顆〔到網站繼續主機〕,不出兩顆一樣的鈕;底列 trialNoAuto", names(s3) === JSON.stringify(["plan.resumeHostWeb"]) && /^pv\.f\.running\.trialNoAuto\{/.test(s3.rule));
       const st1 = tr("starting", {}), st2 = tr("starting", { cancel_at_period_end: true });
       ok("starting × 試用中／已取消:狀態列與鈕不動(啟動中、一顆停用鈕),只加底列那一行;不是試用就沒有那一行", /^plan-st busy:pv\.st\.starting$/.test(st1.st) && JSON.stringify(st1.acts) === JSON.stringify([["btn-fill", "plan.starting", true]])
         && /^pv\.f\.running\.trial\{/.test(st1.rule) && /^pv\.f\.running\.trialCancel\{/.test(st2.rule) && (PV_N = 0, tr("starting", {}).rule === "") && ((PV_N = 5), true), st1.rule + "|" + st2.rule);
@@ -1639,7 +1642,7 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
   ok("已取消試用的底列不再重講日期(狀態列已經講了)", ["zh", "en"].every((l) => !/\{d\}/.test(STR[l]["pv.f.trialCancelled"]) && !/\{d\}/.test(STR[l]["pv.f.trialCancelled.m"]))); }
 // 設計稽核(desktop-mplan-static-audit)的有條件項:分隔符、chip 與 h5 不重講、en 的「到網站」、鈕列折行保險、409 那句跟網站同字
 ok("分隔符同一面一種:zh 的 pv / plan / cf 那組字用「 · 」不用「・」;en 的「到網站」鈕字一律 on the Web", Object.keys(STR.zh).filter((k) => /^(pv|plan|cf)\./.test(k)).every((k) => !/・/.test(STR.zh[k]))
-  && ["plan.manageStopped", "plan.onWeb", "plan.changeCard", "plan.resumeWeb", "plan.trialCancel", "plan.trialResume", "plan.cloudWeb"].every((k) => /on the Web$/.test(STR.en[k])));
+  && ["plan.manageStopped", "plan.onWeb", "plan.changeCard", "plan.resumeWeb", "plan.resumeHostWeb", "plan.trialCancel", "plan.trialResume", "plan.cloudWeb"].every((k) => /on the Web$/.test(STR.en[k])));
 ok("chip 與 h5 不重講同一事實:方案已結束 → h5 講出口(恢復會當場付一期)、說明不再重講;扣款失敗停機 → h5 講出口(重新付款);chip 與說明都是「沒付款」",
   ["zh", "en"].every((l) => /恢復|Resum/.test(STR[l]["pv.h.ended"]) && !/恢復|Resum/.test(STR[l]["pv.d.ended"] + STR[l]["pv.d.endedNoNum"]) && /重新付款|Pay again/.test(STR[l]["pv.h.stopped.m"])) && /沒付款/.test(STR.zh["plan.st.stoppedPlan"]) && !/未付款/.test(STR.zh["plan.st.stoppedPlan"]));
 ok("版面保險:鈕列放不下就折行(.plan-act / .cv-act flex-wrap)", /\.plan-act\{[^}]*flex-wrap:wrap/.test(css) && /\.cv-act \{[^}]*flex-wrap: wrap/.test(trcss));
