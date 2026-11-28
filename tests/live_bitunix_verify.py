@@ -7,9 +7,11 @@ Bitunix app and run it again for the other one. Read-only by default; the order 
 BOTH --trade and --confirm <today's date, UTC>, refuse to start unless the account is bare (no
 position, open order or TP/SL — exit 3 with the list), print the cost bound and wait for "y".
 
-SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; every clientId this process
-mints starts with PREFIX and every order over MAX_ORDER_USDT (qty × mark) is refused before it is
-signed; cleanup closes legs only on the symbol it traded. The gate (account_bitunix
+SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; every order POST — through
+the lib or raw — must carry a clientId with PREFIX and qty × mark ≤ MAX_ORDER_USDT, checked in the
+transport before it is sent; cleanup closes every leg on the traded symbol by positionId (flash
+close, at most FLATTEN_TRIES rounds, re-reading each time), cancels this run's orders and every
+TP/SL left there, and the exit code is 5 when the END line is not flat. The gate (account_bitunix
 VERIFIED_MODES) is opened for this process only. Runs in a scratch directory (guard's state/ and
 audit land there). Key values never reach the console or the log.
 
@@ -37,15 +39,18 @@ READ
 ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
   T1  open the minimum long (place_market_order) → raw order detail: avgPrice present? fee?
   T2  resend T1's clientId raw — refused (30042?) or filled again (then closed)?
-  T3  over-close raw (held + one step, the lib's own side table) → refused / capped; a reverse
-      leg here means the side table is WRONG: stop
+  T3  over-close raw (held + one step, the lib's own side table) → refused / capped; a SHORT leg
+      or a bigger LONG here means the side table is WRONG: everything is flash-closed, exit 4
   T4  close through close_position_partial → flat
   T5  short leg: open the minimum short, close it
   T6  limit layer: GTC buy 10% under the bid → open list → get_order → cancel_order →
       get_order → cancel again; a post-only far from the book rests; a crossing post-only →
       what comes back (status, code) — closed if it filled
-  T7  TP/SL: open the minimum long → place_protective_orders 20% away → raw TP/SL list → close
-      through the lib → is the position TP/SL gone by itself (raw list)? sweep_orphan_stops
+  T7  TP/SL: open the minimum long → place_protective_orders 20% away → raw TP/SL list (any
+      subAccountId field?) → close through the lib → is the position TP/SL gone by itself (raw
+      list)? sweep_orphan_stops
+  T9  a remainder under the minimum: open minimum + one step, close the minimum, close the
+      one-step remainder — does Bitunix take a close under minTradeVolume? (the lib assumes yes)
   T8  chase / TWAP are run from the reconciler on the test machine, not here (venue-onboarding §3)
 """
 import argparse
@@ -67,6 +72,55 @@ ALLOWED_HOSTS = {"fapi.bitunix.com", "openapi.bitunix.com"}
 PREFIX = "bxv"
 MAX_ORDER_USDT = 30.0
 CANDIDATES = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT")
+
+
+FLASH_CLOSE = "/api/v1/futures/trade/flash_close_position"
+FLATTEN_TRIES = 3
+
+
+def order_refusal(path, body, mark_of):
+    """Why guarded_send refuses this order POST, or None: no clientId with PREFIX, or qty × mark
+    over MAX_ORDER_USDT — every order this process sends, the raw ones (T2 / T3) included."""
+    if not path.endswith("/trade/place_order"):
+        return None
+    if not str(body.get("clientId") or "").startswith(PREFIX):
+        return "an order without this script's clientId prefix"
+    try:
+        usdt = float(body["qty"]) * mark_of(str(body["symbol"]))
+    except Exception as e:
+        return f"its notional cannot be read ({e})"
+    if usdt > MAX_ORDER_USDT:
+        return f"{body['qty']} {body['symbol']} ≈ {usdt:.2f} USDT is over {MAX_ORDER_USDT}"
+    return None
+
+
+def t3_verdict(before_long, after_legs):
+    """After the over-close: the side table is wrong when a SHORT leg appeared or the LONG grew."""
+    long_after = sum(float(q or 0) for s, q, _ in after_legs if s == "LONG")
+    if any(s == "SHORT" for s, _, _ in after_legs):
+        return "a SHORT leg appeared"
+    if long_after > float(before_long) + 1e-12:
+        return f"the LONG grew ({before_long} → {long_after})"
+    return None
+
+
+def flatten(read_legs, flash_close, pause, tries=FLATTEN_TRIES):
+    """Close every leg by its positionId (flash close — no side table involved), re-reading the
+    legs after a pause each time, at most `tries` rounds. Returns the legs still open."""
+    legs = read_legs()
+    for _ in range(tries):
+        if not legs:
+            return []
+        for _side, _qty, pid in legs:
+            flash_close(pid)
+        pause()
+        legs = read_legs()
+    return legs
+
+
+def end_code(state):
+    """0 when the run ends flat with nothing resting, else 5 (the log's END line says what is left)."""
+    return 0 if not any(state.values()) else 5
 
 
 def load_env(path):
@@ -120,10 +174,11 @@ def main():
         host = urlsplit(req.url).hostname
         if host not in ALLOWED_HOSTS:
             raise RuntimeError(f"refused: request to {host}")
-        if req.method != "GET" and urlsplit(req.url).path.endswith("/trade/place_order"):
-            body = json.loads(req.body or b"{}")
-            if not str(body.get("clientId") or "").startswith(PREFIX):
-                raise RuntimeError("refused: an order without this script's clientId prefix")
+        if req.method != "GET":
+            why = order_refusal(urlsplit(req.url).path, json.loads(req.body or b"{}"),
+                                lambda s: order.get_mark_price(env, s))
+            if why:
+                raise RuntimeError(f"refused before sending: {why}")
         return real_send(self, req, **kw)
 
     requests.adapters.HTTPAdapter.send = guarded_send
@@ -226,6 +281,7 @@ def main():
     def legs():
         return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in acct.position_rows(env, sym)]
 
+    status = {"code": 0}
     try:
         if want("T1") or want("T2") or want("T3") or want("T4"):
             c1 = cid()
@@ -244,11 +300,14 @@ def main():
                 body = order.order_body(sym, "long", over, True, mode, pid)
                 body.update({"orderType": "MARKET", "clientId": cid()})
                 say("T3 over-close", raw("POST", "/api/v1/futures/trade/place_order", body))
+                time.sleep(1)
                 after = legs()
                 say("T3 legs after", after)
-                if any(s == "SHORT" for s, _, _ in after):
-                    say("STOP", "T3 opened a SHORT leg — the side table is wrong; closing it and stopping")
-                    order.close_position_partial(env, sym, "short", capped(qty * 2), client_order_id=cid())
+                wrong = t3_verdict(held, after)
+                if wrong:
+                    say("STOP", f"T3: {wrong} — the side table is wrong; everything is closed by positionId "
+                                f"(flash close) and the run stops")
+                    status["code"] = 4
                     return 4
             if want("T4"):
                 held = float(order._held(env, sym, "long"))
@@ -285,6 +344,20 @@ def main():
             if cross and cross.get("order_id"):
                 say("T6 crossing raw", raw("GET", "/api/v1/futures/trade/get_order_detail",
                                            {"orderId": cross["order_id"]}))
+        if want("T9"):
+            # a remainder under minTradeVolume (the minimum OPENING amount): does Bitunix take its close?
+            step = Decimal(rules["step"])
+            if Decimal(str(qty)) <= step:
+                say("T9", f"skipped: {sym}'s minimum {qty} is one step — no remainder under it can exist")
+            else:
+                attempt("T9 open min + step", lambda: order.place_market_order(
+                    env, sym, "long", capped(float(Decimal(str(qty)) + step)), client_order_id=cid()))
+                attempt("T9 close min", lambda: order.close_position_partial(env, sym, "long", capped(qty),
+                                                                             client_order_id=cid()))
+                say("T9 legs (the remainder)", legs())
+                attempt("T9 close the remainder", lambda: order.close_position_partial(
+                    env, sym, "long", float(step), client_order_id=cid()))
+                say("T9 legs after", legs())
         if want("T7"):
             attempt("T7 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
                                                                      client_order_id=cid()))
@@ -299,19 +372,24 @@ def main():
             say("T7 raw TP/SL after close", raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}))
             attempt("T7 sweep", lambda: order.sweep_orphan_stops(env))
     finally:
-        for d in ("long", "short"):
-            try:
-                held = float(order._held(env, sym, d))
-                while held > 0:
-                    order.close_position_partial(env, sym, d, capped(held), client_order_id=cid())
-                    held = float(order._held(env, sym, d))
-            except Exception as e:
-                say("CLEANUP", f"{d} leg not closed: {e} — close it in the app")
-        for o in order.get_open_orders(env, sym):
+        # the account was bare at the start: everything on the traded symbol is this run's
+        try:
+            left = flatten(legs, lambda pid: say("CLEANUP flash close", raw("POST", FLASH_CLOSE, {"positionId": pid})),
+                           lambda: time.sleep(2))
+            if left:
+                say("CLEANUP", f"legs still open after {FLATTEN_TRIES} rounds: {left} — close them in the app")
+        except Exception as e:
+            say("CLEANUP", f"legs not closed: {e} — close them in the app")
+        for o in attempt("CLEANUP open orders", lambda: order.get_open_orders(env, sym)) or []:
             if str(o.get("client_order_id") or "").startswith(PREFIX):
                 attempt("CLEANUP cancel", lambda o=o: order.cancel_order(env, sym, o["order_id"]))
-        say("END", {"legs": legs(), "open": order.get_open_orders(env, sym), "tpsl": order.get_open_algo_orders(env, sym)})
-    return 0
+        for o in attempt("CLEANUP TP/SL", lambda: order.get_open_algo_orders(env, sym)) or []:
+            attempt("CLEANUP cancel TP/SL", lambda o=o: order.cancel_algo_order(env, sym, o["order_id"]))
+        state = {"legs": legs(), "open": order.get_open_orders(env, sym), "tpsl": order.get_open_algo_orders(env, sym)}
+        say("END", state)
+        if status["code"] == 0:
+            status["code"] = end_code(state)
+    return status["code"]
 
 
 if __name__ == "__main__":

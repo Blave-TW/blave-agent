@@ -25,6 +25,7 @@ Run: cd blave-agent && .venv/bin/python tests/check_bitunix_lib.py
 """
 import hashlib
 import json
+from decimal import Decimal
 import os
 import sys
 import tempfile
@@ -140,6 +141,8 @@ def resign(c):
 
 
 # ── account ──────────────────────────────────────────────────────────────────
+MODE = {"m": "HEDGE"}
+route("GET", "/api/v1/futures/account/position_mode", lambda p: ok({"positionMode": MODE["m"]}))
 ACCOUNT_DOC = [{"marginCoin": "USDT", "available": "1000", "frozen": "0", "margin": "10", "transfer": "1000",
                 "positionMode": "HEDGE", "crossUnrealizedPNL": "2", "isolationUnrealizedPNL": "0", "bonus": "5"}]
 FUT = "/api/v1/futures/account"
@@ -230,6 +233,13 @@ try:
 except Exception:
     check(True, "a non-zero position with no mark price raises (never read as flat)")
 route("GET", "/api/v1/futures/market/tickers", lambda p: ok(TICKERS))
+route("GET", POS, lambda p: ok(None))
+try:
+    acct.get_positions(ENV)
+    check(False, "a positions reply with no data raises")
+except Exception:
+    check(True, "a positions reply with no data raises (never read as flat)")
+route("GET", POS, positions)
 
 # ── rules ────────────────────────────────────────────────────────────────────
 PAIR = {"symbol": "BTCUSDT", "base": "BTC", "quote": "USDT", "minTradeVolume": "0.0001", "minBuyPriceOffset": "-0.95",
@@ -240,8 +250,9 @@ PAIR = {"symbol": "BTCUSDT", "base": "BTC", "quote": "USDT", "minTradeVolume": "
 PAIRS = {"BTCUSDT": PAIR}
 route("GET", "/api/v1/futures/market/trading_pairs", lambda p: ok([PAIRS[p["symbols"]]] if p["symbols"] in PAIRS else []))
 r = order.get_contract_rules(ENV, "BTCUSDT")
-check(r == {"step": "0.0001", "min_qty": 0.0001, "min_notional": 0.0, "contract_value": 1.0, "tick": "0.1"},
-      "rules: step and tick from the precisions, min in base coin", r)
+check(r == {"step": "0.0001", "min_qty": 0.0001, "min_notional": 0.0, "contract_value": 1.0, "tick": "0.1",
+           "max_market_qty": 50000.0, "max_limit_qty": 100000.0, "price_protect": 0.02},
+      "rules: step and tick from the precisions, min in base coin, the per-order maxima and the price band", r)
 check(order.format_qty(ENV, "BTCUSDT", 0.12349) == "0.1234", "format_qty floors to the step")
 try:
     order.format_qty(ENV, "BTCUSDT", 0.00009)
@@ -261,8 +272,6 @@ check(order.venue_symbol("btc-usdt") == "BTCUSDT" and libdata.normalize_symbol("
       "symbols: Bitunix's name is the canonical one, lib.data.normalize_symbol leaves it")
 
 # ── THE SIDE TABLE ───────────────────────────────────────────────────────────
-MODE = {"m": "HEDGE"}
-route("GET", "/api/v1/futures/account/position_mode", lambda p: ok({"positionMode": MODE["m"]}))
 PLACE = "/api/v1/futures/trade/place_order"
 DETAIL = "/api/v1/futures/trade/get_order_detail"
 ORDERS = {}
@@ -351,7 +360,45 @@ try:
 except Exception as e:
     check(getattr(e, "code", None) == acct.UNVERIFIED and not posts(),
           "hedge not verified: the order is refused, nothing sent")
+for label, fn in (("get_equity", lambda: acct.get_equity(ENV)), ("get_positions", lambda: acct.get_positions(ENV))):
+    try:
+        fn()
+        check(False, f"hedge not verified: {label} refused")
+    except Exception as e:
+        check(getattr(e, "code", None) == acct.UNVERIFIED and acct.classify(e) == "unknown" and "雙向持倉" in str(e)
+              and "單向持倉" in str(e), f"hedge not verified: {label} refused on the read (UNKNOWN, says which mode)")
+TPSL_ROUTE_HITS = []
+route("GET", "/api/v1/futures/tpsl/get_pending_orders", lambda p: TPSL_ROUTE_HITS.append(1) or ok([]))
+del CALLS[:]
+try:
+    order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=1)
+    check(False, "hedge not verified: TP/SL refused")
+except order.ProtectionFailed:
+    check(not posts() and not TPSL_ROUTE_HITS, "hedge not verified: TP/SL refused before any TP/SL call")
+check(order.sweep_orphan_stops(ENV) == [] and not TPSL_ROUTE_HITS and not posts(),
+      "hedge not verified: the orphan sweep reads and cancels nothing")
 acct.VERIFIED_MODES = frozenset({acct.ONE_WAY, acct.HEDGE})
+
+# minTradeVolume binds entries only; the per-order maximum
+PAIRS["ETHUSDT"] = {**PAIR, "symbol": "ETHUSDT", "minTradeVolume": "0.001", "maxMarketOrderVolume": "2",
+                    "maxLimitOrderVolume": "3"}
+LEGS["rows"] = [{**LONG, "symbol": "ETHUSDT", "positionId": "E1", "qty": "0.0005"}]
+del CALLS[:]
+check(order.place_market_order(ENV, "ETHUSDT", "long", 0.0005) is False and not posts(),
+      "an entry under minTradeVolume: False, nothing sent")
+order.close_position_partial(ENV, "ETHUSDT", "long", 0.0005)
+check(side_fields(last_body()) == {"side": "BUY", "tradeSide": "CLOSE", "positionId": "E1", "qty": "0.0005"},
+      "a close under minTradeVolume still goes out (it is the minimum OPENING amount)", side_fields(last_body()))
+del CALLS[:]
+try:
+    order.place_market_order(ENV, "ETHUSDT", "long", 2.5)
+    check(False, "an entry over maxMarketOrderVolume raises")
+except Exception as e:
+    check("largest order" in str(e) and not posts(), "an entry over maxMarketOrderVolume: refused, nothing sent")
+LEGS["rows"] = [{**LONG, "symbol": "ETHUSDT", "positionId": "E1", "qty": "5"}]
+order.close_position_partial(ENV, "ETHUSDT", "long", 5)
+check(last_body()["qty"] == "2", "a close over maxMarketOrderVolume goes out at the maximum")
+LEGS["rows"] = [LONG]
 
 # ── fills ────────────────────────────────────────────────────────────────────
 TRADES = "/api/v1/futures/trade/get_history_trades"
@@ -474,6 +521,37 @@ route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: ok({"orderLis
 check(order.get_open_orders(ENV) == [{"order_id": "11111", "client_order_id": "rc2611280000001", "symbol": "BTCUSDT",
                                       "side": "BUY", "type": "LIMIT", "price": 60000.0, "reduce_only": False}],
       "get_open_orders carries order_id and client_order_id (the orphan sweep's fingerprint)")
+del CALLS[:]
+try:
+    order.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 60010 * 1.03)
+    check(False, "a buy above the price band raises")
+except Exception as e:
+    check("price band" in str(e) and not posts(PLACE), "a limit buy above mark × (1 + priceProtectScope): refused, not sent")
+lost = {"n": 0, "rest": False}
+
+
+def lost_limit(p):
+    lost["n"] += 1
+    if lost["rest"]:
+        RESTING.append({"orderId": "rest1", "clientId": p["clientId"], "symbol": p["symbol"], "status": "NEW"})
+    return requests.exceptions.ReadTimeout("read timed out")
+
+
+RESTING = []
+route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: ok({"orderList": [
+    r for r in RESTING if not p.get("clientId") or r["clientId"] == p["clientId"]], "total": len(RESTING)}))
+route("POST", PLACE, lost_limit)
+lost["rest"] = True
+got = order.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 59000, post_only=False, client_order_id="rcLost1")
+check(got["order_id"] == "rest1" and lost["n"] == 1,
+      "a limit POST whose answer was lost is found in the open orders by its clientId, sent once", got)
+lost.update(n=0, rest=False)
+try:
+    order.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 59000, client_order_id="rcLost2")
+    check(False, "an unfound lost limit POST raises")
+except order.OrderNotConfirmed as e:
+    check(lost["n"] == 1 and e.parkable() and e.client_order_id == "rcLost2" and e.venue_symbol == "BTCUSDT",
+          "not found: OrderNotConfirmed (the chase parks it, never posts over it), sent once")
 route("POST", PLACE, place)
 
 # ── position TP/SL ───────────────────────────────────────────────────────────
@@ -506,6 +584,15 @@ check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")]
 swept = order.sweep_orphan_stops(ENV)
 check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"new"},
       "orphan sweep cancels only a TP/SL whose position is gone", (swept, TPSL["rows"]))
+TPSL["rows"].append({"id": "mine-gone", "positionId": "GONE2", "symbol": "BTCUSDT", "slPrice": "1"})
+route("GET", POS, lambda p: ok(None))
+del CALLS[:]
+check(order.sweep_orphan_stops(ENV) == [] and not posts("/api/v1/futures/tpsl/cancel_order"),
+      "a positions reply with no data: the sweep cancels nothing")
+route("GET", POS, positions)
+TPSL["rows"] = [{"id": "sub", "positionId": "SUB1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": 77}]
+check(order.get_open_algo_orders(ENV) == [] and order.sweep_orphan_stops(ENV) == [],
+      "a sub-account's TP/SL is not listed and never swept")
 LEGS["rows"] = []
 try:
     order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=1)
@@ -581,17 +668,30 @@ check(all("startTime" not in p and p["interval"] == "1h" for p in KCALLS) and in
       "paged back from endTime (exclusive) with limit, never startTime", KCALLS[:3])
 check(any(int(p["endTime"]) == T0 + 31 * STEP and int(p["limit"]) == 2 for p in KCALLS),
       "the bar Bitunix skipped is asked for once more (endTime = the bar after the hole)")
-libdata._extend_cache_monthly = lambda prefix, params, fn, start, end, **kw: fn(start, end)
+CACHED = []
+
+
+def fake_cache(prefix, params, fn, start, end, **kw):
+    df = fn(start, end)  # the real cache writes what this returns
+    CACHED.append(len(df))
+    return df
+
+
+libdata._extend_cache_monthly = fake_cache
 del KCALLS[:]
 NEVER.add(T0 + 10 * STEP)
 try:
     libdata.fetch_bitunix_kline("BTCUSDT", "1h", "2025-11-28", "2025-11-30")
     check(False, "a hole that stays raises")
 except RuntimeError as e:
-    check("1 bar(s) missing" in str(e) and "allow_gaps" in str(e), "a hole that stays after the re-ask raises", e)
+    check("1 bar(s) missing" in str(e) and "allow_gaps" in str(e) and CACHED == [],
+          "a hole that stays after the re-ask raises before the cache writes anything", (e, CACHED))
 del KCALLS[:]
 got = libdata.fetch_bitunix_kline("BTCUSDT", "1h", "2025-11-28", "2025-11-30", allow_gaps=True)
-check(len(got) == 47, "allow_gaps=True returns the series with its hole")
+check(len(got) == 47 and CACHED == [], "allow_gaps=True returns the series with its hole and never caches it")
+NEVER.clear()
+check(len(libdata.fetch_bitunix_kline("BTCUSDT", "1h", "2025-11-28", "2025-11-30")) == 48 and CACHED == [48],
+      "once Bitunix has the bar, the strict call fills and caches the whole series")
 route("GET", "/api/v1/futures/market/kline", lambda p: AssertionError("data.py uses _retry_get"))
 try:
     libdata.fetch_bitunix_kline("BTCUSDT", "3min", "2025-11-28", "2025-11-30")
@@ -601,6 +701,45 @@ except ValueError:
 check(venue_traits.get("bitunix", "native_kline") == "fetch_bitunix_kline" and hasattr(libdata, "fetch_bitunix_kline"),
       "venue_traits names the fetcher lib.data ships")
 
+# ── the real-account script's own safety (tests/live_bitunix_verify.py) ──────
+import importlib.util  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("live_bitunix_verify", os.path.join(ROOT, "tests", "live_bitunix_verify.py"))
+live = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(live)
+mark = lambda s: 60000.0  # noqa: E731
+P = "/api/v1/futures/trade/place_order"
+check(live.order_refusal(P, {"clientId": "bxv1", "qty": "0.0004", "symbol": "BTCUSDT"}, mark) is None,
+      "live script: a prefixed order under the cap goes out")
+check("over" in (live.order_refusal(P, {"clientId": "bxv1", "qty": "0.001", "symbol": "BTCUSDT"}, mark) or ""),
+      "live script: 0.001 BTC ≈ 60 USDT is refused in the transport (raw T2 / T3 included)")
+check("prefix" in (live.order_refusal(P, {"clientId": "rc1", "qty": "0.0001", "symbol": "BTCUSDT"}, mark) or ""),
+      "live script: an order without the prefix is refused")
+check(live.order_refusal("/api/v1/futures/trade/flash_close_position", {"positionId": "1"}, mark) is None,
+      "live script: a flash close is not an order POST the cap reads")
+check(live.t3_verdict(Decimal("0.01"), [("LONG", "0.01", "L1")]) is None
+      and "SHORT" in live.t3_verdict(Decimal("0.01"), [("LONG", "0.01", "L1"), ("SHORT", "0.0001", "S1")])
+      and "grew" in live.t3_verdict(Decimal("0.01"), [("LONG", "0.0201", "L1")]),
+      "live script T3: a new SHORT leg or a bigger LONG both stop the run")
+reads = {"n": 0}
+flashed = []
+
+
+def stuck_legs():
+    reads["n"] += 1
+    return [("LONG", "0.00005", "L9")]
+
+
+left = live.flatten(stuck_legs, flashed.append, lambda: None)
+check(left == [("LONG", "0.00005", "L9")] and len(flashed) == live.FLATTEN_TRIES and reads["n"] == live.FLATTEN_TRIES + 1,
+      "live script cleanup: a leg that will not close stops after FLATTEN_TRIES rounds, re-read each time")
+seq = iter([[("LONG", "1", "L1"), ("SHORT", "1", "S1")], []])
+flashed.clear()
+check(live.flatten(lambda: next(seq), flashed.append, lambda: None) == [] and flashed == ["L1", "S1"],
+      "live script cleanup: every leg closed by its positionId (no side table)")
+check(live.end_code({"legs": [], "open": [], "tpsl": []}) == 0
+      and live.end_code({"legs": [], "open": [], "tpsl": [{"order_id": "x"}]}) == 5,
+      "live script: an END that is not flat (a TP/SL left too) exits 5")
 # ── desktop: the same gate opens the app's bind ──────────────────────────────
 import ast  # noqa: E402
 import types  # noqa: E402

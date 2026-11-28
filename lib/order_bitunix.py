@@ -38,8 +38,12 @@ Other facts this lib relies on (docs, unmeasured):
   counts as rejected when it ended CANCELED with nothing filled.
 - clientId is ours on every order; 30042 = a duplicate clientId. Whether a FILLED one still
   refuses a resend is not documented, so nothing relies on it: an order POST that may have
-  reached Bitunix is never sent again — it is looked up by clientId once, else raises
-  OrderNotConfirmed (lib/unconfirmed parks it, resolve_unknown_order settles it).
+  reached Bitunix is never sent again, market or limit — it is looked up by clientId (order
+  detail, then the open orders) once, else raises OrderNotConfirmed (lib/unconfirmed parks it,
+  resolve_unknown_order settles it; a chase parks a limit and posts nothing over it).
+- minTradeVolume is the minimum OPENING amount: closes are only floored to the step.
+  maxMarketOrderVolume / maxLimitOrderVolume cap one order (an entry over it is refused, a close
+  goes out at the cap) and priceProtectScope bounds a limit price around the mark.
 - order status INIT / NEW / PART_FILLED are open; FILLED, CANCELED, PART_FILLED_CANCELED and
   EXPIRED are terminal. The order reply's avgPrice is in the official SDK's class but not in the
   docs' examples: without it the fill price comes from the order's trade rows.
@@ -109,9 +113,9 @@ except ImportError:  # half-updated workspace: not parkable, reported as an orde
 class OrderNotConfirmed(_OutcomeUnknown):
     """An order Bitunix took, or may have taken, whose outcome is not known: the POST got no
     usable answer and its clientId could not be found right away, or no terminal state was
-    read before the confirm timeout. It may have filled — query it, never resubmit. Raised by
-    market orders, carrying venue / venue_symbol (canonical) / order_id or client_order_id so
-    lib/portfolio can park it."""
+    read before the confirm timeout. It may have filled (a limit: may be resting) — query it,
+    never resubmit. Raised by market and limit orders, carrying venue / venue_symbol (canonical) /
+    order_id or client_order_id so lib/portfolio can park it."""
 
 
 class _SendUnknown(Exception):
@@ -156,11 +160,6 @@ _AUDIT_KEYS = ("symbol", "side", "tradeSide", "orderType", "qty", "price", "effe
                "positionId", "clientId", "slPrice", "tpPrice")
 
 
-def _market_order(method, path, params):
-    return (method.upper() == "POST" and path == PLACE
-            and str((params or {}).get("orderType") or "").upper() == "MARKET")
-
-
 def _request(method, path, env, params=None, retries=3):
     """Signed request with the guard gate + audit on order-mutating calls."""
     intent = _order_intent(method, path, params)
@@ -179,15 +178,17 @@ def _request(method, path, env, params=None, retries=3):
             f"(guard.clear_halt)."
         )
     guard.audit("order_attempt", **fields)
-    market = _market_order(method, path, params)
+    # every order POST (market or limit): a limit whose answer was lost may be resting, so a
+    # chase must park it, never post a second one over it (lib.execute._park_post)
+    order_post = method.upper() == "POST" and path == PLACE
     try:
-        data = _send(method, path, env, params, retries, no_resend=market)
+        data = _send(method, path, env, params, retries, no_resend=order_post)
     except _SendUnknown as e:
         cid = (params or {}).get("clientId")
         guard.audit("order_unknown", error=str(e), client_order_id=cid, **fields)
         raise OrderNotConfirmed(
             f"bitunix order {cid} sent, no answer ({e}) and not found by its clientId yet — "
-            f"it may have filled; check the position, do not resubmit", venue="bitunix",
+            f"it may have filled or be resting; check the position and open orders, do not resubmit", venue="bitunix",
             venue_symbol=(params or {}).get("symbol"), client_order_id=cid) from e
     except Exception as e:
         guard.audit("order_error", error=str(e), **fields)
@@ -209,12 +210,12 @@ def _never_sent(e):
 
 
 def _send(method, path, env, params=None, retries=3, no_resend=False):
-    """data of a successful reply. no_resend (market order POSTs): once the request may have
+    """data of a successful reply. no_resend (every order POST): once the request may have
     reached Bitunix it is never sent again — a dropped connection, a read timeout, a 5xx, a
     non-JSON 2xx, 30042 or a SEND_UNKNOWN_CODES answer is looked up once by its clientId;
     found → that order, else _SendUnknown. Only a request that never left, 10011 (refused at
     authentication, re-signed), 10005 / 10006 (rate limited) and 10009 (busy, refused) go out
-    again. Other order POSTs are looked up the same way and raise their own error."""
+    again."""
     method = method.upper()
     params = dict(params or {})
     order_post = method == "POST" and path == PLACE
@@ -284,17 +285,24 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
 
 
 def _lookup_cid(env, params):
-    """{'orderId', 'clientId'} of the order a clientId already names, or None."""
+    """{'orderId', 'clientId'} of the order a clientId already names — order detail first, then the
+    open-order list (a resting limit the detail side has not caught up with) — or None."""
     cid = (params or {}).get("clientId")
     if not cid:
         return None
     try:
         row = _send("GET", "/api/v1/futures/trade/get_order_detail", env, {"clientId": cid}, retries=1)
+        if isinstance(row, dict) and row.get("orderId"):
+            return {"orderId": str(row["orderId"]), "clientId": cid}
+    except Exception:
+        pass
+    try:
+        rows = (_send("GET", "/api/v1/futures/trade/get_pending_orders", env,
+                      {"symbol": params.get("symbol"), "clientId": cid}, retries=1) or {}).get("orderList") or []
     except Exception:
         return None
-    if isinstance(row, dict) and row.get("orderId"):
-        return {"orderId": str(row["orderId"]), "clientId": cid}
-    return None
+    hit = next((r for r in rows if str(r.get("clientId") or "") == cid and r.get("orderId")), None)
+    return {"orderId": str(hit["orderId"]), "clientId": cid} if hit else None
 
 
 def _public(path, params=None):
@@ -334,9 +342,25 @@ def get_contract_rules(env, symbol):
         raise BitunixError(f"bitunix {vsym}: trading pair rules unreadable ({e}: {str(row)[:160]})")
     step = Decimal(1).scaleb(-base_dp)
     rules = {"step": format(step, "f"), "min_qty": float(min_qty), "min_notional": 0.0,
-             "contract_value": 1.0, "tick": format(Decimal(1).scaleb(-quote_dp), "f")}
+             "contract_value": 1.0, "tick": format(Decimal(1).scaleb(-quote_dp), "f"),
+             "max_market_qty": acct._opt(row.get("maxMarketOrderVolume"), positive=True),
+             "max_limit_qty": acct._opt(row.get("maxLimitOrderVolume"), positive=True),
+             "price_protect": acct._opt(row.get("priceProtectScope"), positive=True)}
     _rules_cache[vsym] = (time.time(), rules)
     return rules
+
+
+def _check_price_band(env, vsym, price, buy, rules):
+    """priceProtectScope (trading-pairs doc): a buy above mark × (1 + scope) or a sell below
+    mark × (1 − scope) is refused by Bitunix — refused here first, with the band in the message."""
+    scope = rules.get("price_protect")
+    if not scope:
+        return
+    mark = get_mark_price(None, vsym)
+    lo, hi = mark * (1 - scope), mark * (1 + scope)
+    if (buy and float(price) > hi) or (not buy and float(price) < lo):
+        raise BitunixError(f"bitunix {vsym}: limit {'buy' if buy else 'sell'} at {price} is outside Bitunix's "
+                           f"price band ({lo:g}–{hi:g} around mark {mark:g}) — refused before sending")
 
 
 def _floor(qty, step):
@@ -396,13 +420,7 @@ def get_bbo(env, symbol):
 
 def _mode(env):
     """The account's position mode, refused unless its real-account run passed."""
-    mode = acct.position_mode(env)
-    if mode not in acct.VERIFIED_MODES:
-        raise BitunixError(
-            f"Bitunix {'雙向持倉' if mode == acct.HEDGE else '單向持倉'}（{mode}）還沒有真帳驗證過，"
-            f"這個帳戶的下單先不送（verified: {sorted(acct.VERIFIED_MODES) or 'none'}）",
-            code=acct.UNVERIFIED)
-    return mode
+    return acct.require_mode(env)
 
 
 def get_position_mode(env):
@@ -465,7 +483,7 @@ def order_body(vsym, direction, qty_str, reduce_only, mode, position_id=None):
     return body
 
 
-def _sized(env, vsym, direction, qty, reduce_only, mode, rules):
+def _sized(env, vsym, direction, qty, reduce_only, mode, rules, max_qty=None):
     """(qty string, positionId) after the step floor and, for a close, the cap at the leg's
     size — or None when nothing can go out (below the minimum, no leg to close)."""
     q = _floor(qty, rules["step"])
@@ -477,8 +495,15 @@ def _sized(env, vsym, direction, qty, reduce_only, mode, rules):
         q = min(q, _floor(held, rules["step"]))
         if mode == acct.ONE_WAY:
             pid = None
-    if q <= 0 or q < Decimal(str(rules["min_qty"])):
+    # minTradeVolume is the minimum OPENING amount (trading-pairs doc): a close below it still
+    # goes out, or a remainder under the minimum could never be closed (live step T9 measures it)
+    if q <= 0 or (not reduce_only and q < Decimal(str(rules["min_qty"]))):
         return None
+    if max_qty and q > Decimal(str(max_qty)):
+        if not reduce_only:
+            raise BitunixError(f"bitunix {vsym}: {format(q.normalize(), 'f')} is over Bitunix's largest order "
+                               f"of this type ({max_qty}) — refused before sending")
+        q = _floor(max_qty, rules["step"])  # a close goes out in pieces; the rest next round
     return format(q.normalize(), "f"), pid
 
 
@@ -589,7 +614,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None, reduce
     vsym = venue_symbol(symbol)
     mode = _mode(env)  # first: an unverified venue or mode sends nothing, public reads included
     rules = get_contract_rules(env, symbol)
-    sized = _sized(env, vsym, direction, qty, reduce_only, mode, rules)
+    sized = _sized(env, vsym, direction, qty, reduce_only, mode, rules, rules.get("max_market_qty"))
     if sized is None:
         return False
     body = order_body(vsym, direction, sized[0], reduce_only, mode, sized[1])
@@ -714,7 +739,7 @@ def get_open_algo_orders(env, symbol=None):
         "stop_order_type": "TPSL",
         "sl_price": acct._num(o.get("slPrice")),
         "tp_price": acct._num(o.get("tpPrice")),
-    } for o in rows if isinstance(o, dict)]
+    } for o in rows if isinstance(o, dict) and not o.get("subAccountId")]
 
 
 def cancel_algo_order(env, symbol, order_id):
@@ -771,15 +796,21 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
     vsym = venue_symbol(symbol)
     mode = _mode(env)  # first: an unverified venue or mode sends nothing, public reads included
     rules = get_contract_rules(env, symbol)
-    sized = _sized(env, vsym, direction, qty, reduce_only, mode, rules)
+    sized = _sized(env, vsym, direction, qty, reduce_only, mode, rules, rules.get("max_limit_qty"))
     if sized is None:
         return False
     body = order_body(vsym, direction, sized[0], reduce_only, mode, sized[1])
     buy = (direction == "long") != bool(reduce_only)  # the order's economic direction, either mode
+    _check_price_band(env, vsym, price, buy, rules)
     body.update({"orderType": "LIMIT", "price": format_price(env, symbol, price, buy),
                  "effect": "POST_ONLY" if post_only else str(time_in_force or "GTC").upper(),
                  "clientId": _cid(client_order_id)})
-    placed = _request("POST", "/api/v1/futures/trade/place_order", env, body)
+    try:
+        placed = _request("POST", "/api/v1/futures/trade/place_order", env, body)
+    except OrderNotConfirmed as e:
+        e.venue_symbol = vsym
+        e.client_order_id = e.client_order_id or body["clientId"]
+        raise
     oid = (placed or {}).get("orderId")
     if not oid:
         raise BitunixError(f"bitunix {vsym}: limit order reply has no orderId ({str(placed)[:160]})")
@@ -810,6 +841,7 @@ def place_protective_orders(env, symbol, direction, sl_price=None, tp_price=None
         return {}
     placed = {}
     try:
+        _mode(env)
         pid, held = _leg(env, vsym, direction)
         if not pid:
             raise BitunixError(f"bitunix {vsym}: no {direction} position to protect")
@@ -859,9 +891,11 @@ def sweep_orphan_stops(env, positions=None):
     measured). Only an order whose positionId is absent from a fresh positions read is cancelled.
     Never raises. Returns the order ids swept."""
     try:
+        _mode(env)
         stops = get_open_algo_orders(env)
         if not stops:
             return []
+        # position_rows raises on a reply without data: an empty read never strips every TP/SL
         live = {str(p.get("positionId")) for p in acct.position_rows(env)}
     except Exception as e:
         logging.warning(f"bitunix: TP/SL sweep skipped ({e})")

@@ -1529,7 +1529,18 @@ def _kline_holes(times_ms, step_ms):
     return [(a, b) for a, b in zip(times_ms, times_ms[1:]) if b - a > step_ms]
 
 
-def _fetch_bitunix_kline_raw(symbol, interval, start, end):
+def _bitunix_hole_text(symbol, interval, times_ms, step_ms):
+    """None when the bars run without a hole, else the message naming the first one."""
+    holes = _kline_holes(times_ms, step_ms)
+    if not holes:
+        return None
+    first = pd.Timestamp(holes[0][0], unit='ms', tz='UTC')
+    missing = sum((b - a) // step_ms - 1 for a, b in holes)
+    return (f"Bitunix kline {symbol} {interval}: {missing} bar(s) missing in {len(holes)} hole(s), "
+            f"first after {first:%Y-%m-%d %H:%M} UTC (asked for again, still missing)")
+
+
+def _fetch_bitunix_kline_raw(symbol, interval, start, end, allow_gaps=False):
     bx_interval = _BITUNIX_INTERVALS.get(interval)
     if bx_interval is None:
         raise ValueError(f"fetch_bitunix_kline: unsupported interval {interval!r} "
@@ -1559,6 +1570,13 @@ def _fetch_bitunix_kline_raw(symbol, interval, start, end):
 
     cols = ['Open', 'High', 'Low', 'Close', 'Volume']
     rows = [bars[t] for t in sorted(bars) if start_ms <= t < end_ms]
+    # raised HERE, before the monthly cache writes anything: a hole kept in an immutable past
+    # month would raise forever, even after Bitunix fills it in
+    hole = _bitunix_hole_text(symbol, interval, [int(r['time']) for r in rows], step_ms)
+    if hole and not allow_gaps:
+        raise RuntimeError(hole + " — pass allow_gaps=True to use the series with its holes")
+    if hole:
+        logging.warning(hole)
     if not rows:
         return pd.DataFrame(columns=cols)
     # baseVol is the coin volume (docs: "Volume in base coin")
@@ -1578,26 +1596,17 @@ def fetch_bitunix_kline(symbol, interval, start, end, allow_gaps=False):
     history query skipped some until 2026-10-27; a maintenance window is a real hole) are asked
     for once more; still missing → RuntimeError naming the first hole, unless allow_gaps=True
     (then the holes are logged and left as they are — say so wherever the result is reported).
+    A series with a hole is never cached: allow_gaps=True reads Bitunix straight, every call.
     """
-    df = _extend_cache_monthly(
-        'bitunix_kline', {'symbol': symbol, 'period': interval},
-        lambda s, e: _fetch_bitunix_kline_raw(symbol, interval, s, e),
-        start, end,
-    )
-    df = _drop_forming_bar(_sanity_check_ohlc(df, f'{symbol} {interval} bitunix_kline'), interval)
-    if len(df) > 1 and interval in _BITUNIX_INTERVALS:
-        step_ms = int(pd.Timedelta(interval).total_seconds() * 1000)
-        times = [int(t.value // 1_000_000) for t in df.index]
-        holes = _kline_holes(times, step_ms)
-        if holes:
-            first = pd.Timestamp(holes[0][0], unit='ms', tz='UTC')
-            missing = sum((b - a) // step_ms - 1 for a, b in holes)
-            msg = (f"Bitunix kline {symbol} {interval}: {missing} bar(s) missing in {len(holes)} hole(s), "
-                   f"first after {first:%Y-%m-%d %H:%M} UTC (asked for again, still missing)")
-            if not allow_gaps:
-                raise RuntimeError(msg + " — pass allow_gaps=True to use the series with its holes")
-            logging.warning(msg)
-    return df
+    if allow_gaps:
+        df = _fetch_bitunix_kline_raw(symbol, interval, start, end, allow_gaps=True)
+    else:
+        df = _extend_cache_monthly(
+            'bitunix_kline', {'symbol': symbol, 'period': interval},
+            lambda s, e: _fetch_bitunix_kline_raw(symbol, interval, s, e),
+            start, end,
+        )
+    return _drop_forming_bar(_sanity_check_ohlc(df, f'{symbol} {interval} bitunix_kline'), interval)
 
 
 _OKX_CANDLES = 'https://www.okx.com/api/v5/market/history-candles'

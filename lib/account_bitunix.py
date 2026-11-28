@@ -97,7 +97,9 @@ REJECT_CODES = {"20003": reject_token.INSUFFICIENT_MARGIN, "20008": reject_token
                 "30018": reject_token.REDUCE_ONLY_REJECTED, "30019": reject_token.REDUCE_ONLY_REJECTED}
 _TRANSIENT = {"10001", "10005", "10006", "10009"}
 _CREDENTIAL = {"403", "10003", "10004", "10007"}
-_UNKNOWN = {TIMESTAMP_ERROR}
+# UNVERIFIED (the gate, or a position mode not verified) is UNKNOWN, as Bitget's: nothing was
+# sent or nothing may be traded, and a CREDENTIAL would HALT on the first read
+_UNKNOWN = {TIMESTAMP_ERROR, UNVERIFIED}
 _CREDENTIAL_HINT = {
     "10004": "the machine's IP is not on this key's IP whitelist",
     "10007": "signature rejected — the secret does not match the key",
@@ -278,6 +280,23 @@ def position_mode(env):
     return _MODE_WORDS[raw]
 
 
+_MODE_NAMES = {ONE_WAY: "單向持倉", HEDGE: "雙向持倉"}
+
+
+def require_mode(env):
+    """The account's position mode, refused unless its real-account run passed — on every read
+    as well as every order (Bitget's rule): an account in a mode no run verified is never read
+    into the portfolio, bound or traded on the other mode's measurements."""
+    mode = position_mode(env)
+    if mode not in VERIFIED_MODES:
+        ok = "、".join(_MODE_NAMES[m] for m in sorted(VERIFIED_MODES)) or "（還沒有）"
+        raise BitunixError(
+            f"這個 Bitunix 帳戶是{_MODE_NAMES[mode]}，Blave 還沒驗證過 Bitunix 的{_MODE_NAMES[mode]}"
+            f"（目前只支援{ok}）：請在 Bitunix App 把持倉模式改成{ok}後再連接", code=UNVERIFIED,
+            kind=reject_token.KEY_PERMISSION)
+    return mode
+
+
 def _wallet(row):
     """available + frozen (orders) + margin (positions): the USDT the account holds before PnL.
     bonus (a trading coupon) is not the user's money and is left out."""
@@ -292,6 +311,7 @@ def get_equity(env: dict) -> dict:
     crossUnrealizedPNL + isolationUnrealizedPNL. 'accounts' adds the spot wallet's USDT / USDC,
     best-effort (a key that cannot read spot keeps its futures number); spot coins are priced in
     get_holdings only — one public call per coin is too many for every equity read."""
+    require_mode(env)
     row = account_row(env)
     equity = _wallet(row) + (_num(row.get("crossUnrealizedPNL")) or 0.0) \
         + (_num(row.get("isolationUnrealizedPNL")) or 0.0)
@@ -305,13 +325,12 @@ def get_equity(env: dict) -> dict:
 
 
 def position_rows(env, symbol=None):
-    """This account's pending position rows (never a sub-account's), raw."""
+    """This account's pending position rows (never a sub-account's), raw. A reply with no data
+    raises: read as flat it would re-buy on top of a live position (or strip its TP/SL)."""
     params = {"includeSubAccounts": False}
     if symbol:
         params["symbol"] = symbol
     data = request(env, "GET", "/api/v1/futures/position/get_pending_positions", params)
-    if data is None:
-        return []
     if not isinstance(data, list):
         raise BitunixError(f"bitunix pending positions: expected a list, got {str(data)[:120]}")
     return [p for p in data if isinstance(p, dict) and not p.get("subAccountId")]
@@ -333,6 +352,7 @@ def get_positions(env: dict) -> list:
     """Open positions, one row per leg (hedge: a symbol can hold LONG and SHORT at once —
     lib.venue_wiring nets them). Symbols are already canonical (BTCUSDT); sizes base coin.
     mark_price comes from the public tickers (position rows carry none)."""
+    require_mode(env)
     rows = []
     for p in position_rows(env):
         qty = abs(_num(p.get("qty")) or 0.0)
