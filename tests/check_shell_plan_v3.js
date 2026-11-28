@@ -260,6 +260,16 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       { blave: { trackFeature: (n) => calls.push("t:" + n), openExternal: (u) => calls.push("o:" + u) } }, () => "U", () => live, () => calls.push("addon"), () => calls.push("agent")); return calls.join(); };
     ok("③ bindGo:v3 關著照舊外開綁卡頁;開著 bind_* 開框(bind_cloud 開加購框)、topup_* 照舊外開;都先記埋點",
       run(false, "bind_set") === "t:bind_set,o:U" && run(true, "bind_set") === "t:bind_set,agent" && run(true, "bind_cloud") === "t:bind_cloud,addon" && run(true, "topup_set") === "t:topup_set,o:U"); }
+  { // 預檢卡、402 卡的〔綁卡〕(acctAction):v3 開著改開同一個方案框(from acct,預設年繳);v3 關、儲值、查不到照舊外開網站(那頁一律月繳)
+    const aa = /function acctAction\(s, where\) \{[\s\S]*?\n\}/.exec(app)[0], route = /function p3Route\(name\) \{[\s\S]*?\n\}/.exec(src)[0];
+    const run = (live, s, where) => { const calls = []; new Function("window", "acctUrl", "t", "acctClicked", "p3Live", "p3OpenAddon", "p3OpenAgent", route + "\n" + aa + "\nconst a = acctAction(" + J(s) + ", " + J(where) + "); a.on(); return a.label;")(
+      { blave: { openExternal: (u) => calls.push("o:" + u) } }, () => "U", (k) => k, (w) => calls.push("click:" + w), () => live, () => calls.push("addon"), (o, n, from) => calls.push("agent:" + from)); return calls.join(); };
+    ok("③ acctAction:v3 開著、沒綁卡(預檢卡 pre、402 卡 turn)按〔綁卡〕記點擊後開方案框(from acct),不外開網站;v3 關、NO_CREDIT 儲值、查不到照舊外開",
+      run(true, { reason: "NO_CARD" }, "pre") === "click:pre,agent:acct" && run(true, { reason: "NO_CARD" }, "turn") === "click:turn,agent:acct"
+      && run(false, { reason: "NO_CARD" }, "pre") === "click:pre,o:U" && run(true, { reason: "NO_CREDIT" }, "turn") === "click:turn,o:U" && run(true, null, "turn") === "click:turn,o:U",
+      J([run(true, { reason: "NO_CARD" }, "pre"), run(false, { reason: "NO_CARD" }, "pre")]));
+    ok("③ acctAction 的呼叫點:預檢卡(acctPaint pre)與 402 卡 NO_CARD 都用它,v3 404 的舊路仍是 p3Legacy 外開綁卡頁", (app.match(/\.\.\.acctAction\(s, "pre"\)/g) || []).length === 1
+      && (app.match(/\.\.\.acctAction\(s, "turn"\)/g) || []).length === 2 && /function p3Legacy\(\) \{ window\.blave\.openExternal\(acctUrl\(\)\); \}/.test(src)); }
   ok("③ 方案頁「開通方案」(planAsk)、側欄「升級」、資料牆「看方案」、雲端「開雲端主機」(cloudWebGo):v3 開著才改走框,都先問 p3Live",
     /function planAsk\(e, repriced\) \{\n\s*if \(typeof p3Live === "function" && p3Live\(\)\) \{ p3OpenAgent\(e && e\.currentTarget, null, "set"\)/.test(app) && /trackFeature\("plan_side"\); if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(\$\("side-cv"\), null, "side"\)/.test(app)
     && /trackFeature\(ev \? "plan_event" : "plan_data"\); if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(null, null, "data"\); else planOpen\(\);/.test(app)
@@ -386,8 +396,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       ok("④ 試用綁卡回 wallet(舊 api 帶 888):講「這張卡用過試用」＋記號的 10,不出 888、不出付費那句、不出退款句",
         /^p3\.w\.trialCardUsed\{"v":"?10"?\}$/.test(tx) && !/888|p3\.w\.wallet|p3\.w\.refund/.test(tx), tx);
       ok("④ 試用綁卡 wallet:埋點記 trial_wallet(不跟付費單的 wallet 混);卡上一顆〔開通方案〕(同網頁 bc_plan_activate_btn)開 888 方案框(from retry),並記下這一行等回前景重查",
-        evs.includes('plan_bind_res:{"step":"trial_wallet"}') && !evs.includes('plan_bind_res:{"step":"wallet"}') && wt.last.label === "p3.w.cuPlan" && typeof wt.last.on === "function"
-        && /label: t\("p3\.w\.cuPlan"\), on: \(\) => p3OpenAgent\(w\.card\.b1, null, "retry"\)/.test(src) && C.P3.cu && C.P3.cu.card === wt
+        evs.includes('plan_bind_res:{"step":"trial_wallet","cycle":"monthly"}') && !evs.some((e) => e.startsWith('plan_bind_res:{"step":"wallet"')) && wt.last.label === "p3.w.cuPlan" && typeof wt.last.on === "function"
+        && /label: t\("p3\.w\.cuPlan"\), on: \(\) => p3OpenAgent\(w\.card\.b1, null, "retry", undefined, res\.cycle \|\| w\.cycle\)/.test(src) && C.P3.cu && C.P3.cu.card === wt
         && STR.zh["p3.w.cuPlan"] === "開通方案" && STR.en["p3.w.cuPlan"] === "Start Plan");
       ok("④ TRIAL_NOT_ELIGIBLE 那句不寫「再」(沒試用過、付過方案或有大主機的人也是這個碼)", /不符合試用資格/.test(STR.zh["p3.w.trialNoElig"]) && !/再/.test(STR.zh["p3.w.trialNoElig"] + STR.zh["p3.w.trialNoEligNoNum"])
         && /isn't eligible for a trial/.test(STR.en["p3.w.trialNoElig"]));
@@ -513,7 +523,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       const pm = C.p3AgentModel(proQ, PV); startReply = { status: 200, body: { state: "none" } };
       await C.p3AgentGo(pm, null, false);
       ok("④ P6:付完那一句接「Pro 訂閱仍會扣款」＋〔到 App Store 取消〕;付款框裡不放取消鈕(只留主墨那句事實)", /p3\.pro\.dupAfter/.test(cards[cards.length - 1].last.text) && cards[cards.length - 1].last.label === "p3.pro.ios"
-        && !/p3ProCancel/.test(/function p3AgentBox\(m, opener, note\) \{[\s\S]*?\n\}/.exec(src)[0])); }
+        && !/p3ProCancel/.test(/function p3AgentBox\(m, opener, note, focusAt\) \{[\s\S]*?\n\}/.exec(src)[0])); }
     ok("④ P4:接了群益 → 加購框預選 Windows 基本;用戶點過的、這期付過的、還沒開的那一階照樣優先", P.p3AddonModel(Q(), null, PV, true).tier === "windows_starter" && P.p3AddonModel(Q(), null, PV, false).tier === "linux_starter"
       && P.p3AddonModel(Q(), "linux_max", PV, true).tier === "linux_max");
 
@@ -596,12 +606,12 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
           km.kind === "trial" && km.trialDays === 30 && km.trialWas === 14 && km.aiBoost === true && J(cls) === '["trial-was num","big num","u","trial-tag","sr-only"]'
           && kids[0].textContent === "14" && kids[1].textContent === "30" && kids.slice(0, 4).every((n) => n.attrs["aria-hidden"] === "true")
           && kids[3].textContent === "trial.kol.tag" && kids[4].textContent === 'p3.a.trialWasSr{"s":14,"t":30,"tag":"trial.kol.tag"}'
-          && /p3\.tick\.aiTrialBoost/.test(txt(kb.extra)) && !/\b300\b/.test(txt(pr) + txt(walk(kb.extra, (n) => n.className === "p3-ticks")[0])) && kb.ok === "p3.a.okTrialNoNum", J(cls) + txt(kb.extra));
+          && /p3\.tick\.aiTrialBoostEvery\{"d":"30"\}/.test(txt(kb.extra)) && !/\b300\b/.test(txt(pr) + txt(walk(kb.extra, (n) => n.className === "p3-ticks")[0])) && kb.ok === "p3.a.okTrialNoNum", J(cls) + txt(kb.extra));
         const plain = (tr) => { const q = full(); Object.assign(q.trial, tr); Object.assign(q.agent_offer.monthly, { period_days: 30, ai_credit_twd: 300 }); reset(); const mm = C.p3AgentModel(q, PV); C.p3AgentBox(mm, null); const b = boxes[boxes.length - 1]; return { m: mm, cls: J(walk(b.extra, (n) => n.className === "p3-price")[0].children.map((n) => n.className)), tx: txt(b.extra) }; };
         const std = plain({ days: 14, days_standard: 14, ai_credit_boost: false }), old = plain({ days: 30 }), boostOnly = plain({ days: 14, days_standard: 14, ai_credit_boost: true });
         const viaPub = (() => { const q = full(); Object.assign(q.trial, { days: null, days_standard: 14 }); Object.assign(q.agent_offer.monthly, { period_days: 30, ai_credit_twd: 300 }); return C.p3AgentModel(q, Object.assign({}, PV, { trial: Object.assign({}, PV.trial, { days: 30 }) })); })();
         ok("一般用戶(days＝standard)、舊 api(沒有 days_standard)、天數退回公開價目:大字照舊兩顆、沒有刪除線與小標;勾副字只在 boost 時換",
-          [std, old, boostOnly].every((x) => x.cls === '["big num","u"]' && x.m.trialWas === null) && /p3\.tick\.aiTrial(?!Boost)/.test(std.tx) && /p3\.tick\.aiTrial(?!Boost)/.test(old.tx) && /p3\.tick\.aiTrialBoost/.test(boostOnly.tx)
+          [std, old, boostOnly].every((x) => x.cls === '["big num","u"]' && x.m.trialWas === null) && /p3\.tick\.aiTrialEvery\{"d":"30"\}/.test(std.tx) && /p3\.tick\.aiTrialEvery\{"d":"30"\}/.test(old.tx) && /p3\.tick\.aiTrialBoostEvery\{"d":"30"\}/.test(boostOnly.tx)
           && viaPub.trialDays === 30 && viaPub.trialWas === null
           && C.p3TrialWas(30, 14) === 14 && C.p3TrialWas(14, 14) === null && C.p3TrialWas(10, 14) === null && C.p3TrialWas(30, null) === null && C.p3TrialWas(30, 0) === null, J([std.cls, old.cls, boostOnly.cls]));
         ok("KOL 白名單:quote.trial 收 days_standard(整數)與 ai_credit_boost(只認 true);409 確認框收平鋪的 trial_days_standard／trial_ai_credit_boost(布林不走 amt);舊 api = null／false",
@@ -616,12 +626,12 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         C.acct = { v3_active: true };
         ok("KOL 聊天欄卡:標題「AI 額度加倍，加上 Blave 資料」、主鈕「綁卡試用 30 天」(不是公開價目的 14);一般用戶照舊",
           fk.h === "p3.c.trialHBoost" && fk.btn === 'p3.a.okTrial{"t":30}' && fs0.h === "p3.c.trialHNoNum" && fs0.btn === 'p3.a.okTrial{"t":14}', J([fk, fs0]));
-        ok("KOL 字串兩語都在、不帶額度數字;小標字面照設計「推薦碼加碼」", ["trial.kol.tag", "p3.a.trialWasSr", "p3.tick.aiTrialBoost", "p3.c.trialHBoost", "lib.bb.trialRowBoost", "lib.bb.trialRowSr", "lib.bb.trialRowBoostSr"].every((k) => STR.zh[k] && STR.en[k] && !/\b(150|300)\b/.test(STR.zh[k] + STR.en[k])) && !("lib.bb.trialRenewNoteSr" in STR.zh)
+        ok("KOL 字串兩語都在、不帶額度數字;小標字面照設計「推薦碼加碼」", ["trial.kol.tag", "p3.a.trialWasSr", "p3.tick.aiTrialBoostEvery", "p3.c.trialHBoost", "lib.bb.trialRowBoost", "lib.bb.trialRowSr", "lib.bb.trialRowBoostSr"].every((k) => STR.zh[k] && STR.en[k] && !/\b(150|300)\b/.test(STR.zh[k] + STR.en[k])) && !("lib.bb.trialRenewNoteSr" in STR.zh)
           && STR.zh["p3.a.trialWasSr"] === "{t} 天免費試用，原本 {s} 天，{tag}" && STR.en["p3.a.trialWasSr"] === "{t} days free, was {s} days, {tag}"
           && STR.zh["lib.bb.trialRowSr"] === "方案試用 {d} 天，原本 {s} 天，{tag}" && STR.zh["lib.bb.trialRowBoostSr"] === "方案試用 {d} 天，AI 額度加倍，原本 {s} 天，{tag}"
           && STR.en["lib.bb.trialRowSr"] === "Plan trial, {d} days, was {s} days, {tag}" && STR.en["lib.bb.trialRowBoostSr"] === "Plan trial, {d} days, double AI credit, was {s} days, {tag}"
-          && STR.en["trial.kol.tag"] === "Referral Bonus" && STR.en["p3.tick.aiTrialBoost"] === "Doubled in the trial, standard each period after"
-          && STR.zh["trial.kol.tag"] === "推薦碼加碼" && STR.zh["p3.tick.aiTrialBoost"] === "試用期加倍，之後每期都有" && STR.zh["p3.c.trialHBoost"] === "AI 額度加倍，加上 Blave 資料"); }
+          && STR.en["trial.kol.tag"] === "Referral Bonus" && STR.en["p3.tick.aiTrialBoostEvery"] === "Doubled in the trial, standard every {d} days after"
+          && STR.zh["trial.kol.tag"] === "推薦碼加碼" && STR.zh["p3.tick.aiTrialBoostEvery"] === "試用期加倍，之後每 {d} 天都有" && STR.zh["p3.c.trialHBoost"] === "AI 額度加倍，加上 Blave 資料"); }
       const pq = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: { today_twd: 888, today_is: "charge", first_charge_at: null, first_charge_twd: 888, source: "card", period_days: 30, ai_credit_twd: 300 } } });
       reset(); const mp = C.p3AgentModel(pq, null); C.p3AgentBox(mp, null); const pb = boxes[boxes.length - 1], pt = txt(pb.extra);
       // ── 設定 › 帳號與方案的 AI 額度列(spec agent-888-vague-ai-credit §3、設計 ai-credit-usage-bar §3–§6):用量條＋「已用 N%」,不印額度的 TWD 數字 ──
@@ -651,9 +661,14 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
           && txtAll(rowsOf({ aiGranted: 300, aiLeft: null, aiOver: null }, grant)).indexOf("p3.set.used") < 0 && walk(rowsOf({ aiGranted: 300, aiLeft: null, aiOver: null }, grant), (n) => n.className === "ai-track").length === 0 && txtAll(rowsOf({ aiGranted: 0, aiLeft: 0, aiOver: 0 }, grant)).indexOf("p3.set.used") < 0);
         ok("額度相關的字串(兩語)都不再帶額度數字的佔位:p3.c.planH／trialH／p3.set.aiV 拿掉;tick、up.next、low、lowReset、pv.offer.li.ai、pv.d.offer.blave、acct.sub 沒有 {n}／{q}／{g}",
           ["p3.c.planH", "p3.c.trialH", "p3.set.aiV"].every((k) => !(k in STR.zh) && !(k in STR.en))
-          && ["p3.tick.aiPeriod", "p3.tick.aiTrial", "p3.up.next", "p3.low", "p3.lowReset", "pv.offer.li.ai", "pv.d.offer.blave", "acct.sub", "p3.set.used", "p3.set.reset"].every((k) => STR.zh[k] && STR.en[k] && !/\{(n|q|g)\}|TWD/.test(STR.zh[k] + STR.en[k]))
+          && ["p3.tick.aiPeriod", "p3.tick.aiTrial", "p3.tick.aiTrialBoost"].every((k) => !(k in STR.zh) && !(k in STR.en))
+          && ["p3.tick.aiEvery", "p3.tick.aiTrialEvery", "p3.tick.aiTrialBoostEvery", "p3.up.next", "p3.low", "p3.lowReset", "pv.offer.li.ai", "pv.d.offer.blave", "acct.sub", "p3.set.used", "p3.set.reset"].every((k) => STR.zh[k] && STR.en[k] && !/\{(n|q|g)\}|TWD/.test(STR.zh[k] + STR.en[k]))
           && STR.zh["p3.set.used"] === "已用 {p}%" && STR.en["p3.set.used"] === "{p}% used" && STR.zh["p3.set.reset"] === "{at} 重置。" && STR.en["p3.set.reset"] === "Resets {at}."
-          && STR.zh["p3.low"] === "AI 額度快用完了。" && STR.zh["p3.up.next"] === "{at} 重置。" && STR.en["p3.tick.aiPeriod"] === "Included every period");
+          && STR.zh["p3.low"] === "AI 額度快用完了。" && STR.zh["p3.up.next"] === "{at} 重置。"
+          // 年繳一期一年、額度每 30 天發一格(pricing §2.4):勾的副字寫每幾天,不寫「每期」(spec desktop-trial-annual §3.3)
+          && STR.zh["p3.tick.aiEvery"] === "每 {d} 天都有" && STR.en["p3.tick.aiEvery"] === "Included every {d} days"
+          && STR.zh["p3.tick.aiTrialEvery"] === "試用期就有，之後每 {d} 天都有" && STR.en["p3.tick.aiTrialEvery"] === "Included in the trial and every {d} days after"
+          && ["p3.tick.aiEvery", "p3.tick.aiTrialEvery", "p3.tick.aiTrialBoostEvery"].every((k) => !/每期|period/.test(STR.zh[k] + STR.en[k])));
         C.acct = { v3_active: true }; C.P3.bal = null; }
       ok("④ A 已綁卡付款框:頭 888 TWD／30 天＋「自動續扣,可隨時取消,不退款」;鈕上一句「今天刷末四碼 4242」;主鈕付 888;框身沒有鈕",
         mp.kind === "pay" && /888\|p3\.a\.unit\{"d":"30"\}/.test(pt) && /p3\.a\.renewShort/.test(pt) && /p3\.a\.todayCard\{"l":"4242"\}/.test(pt) && pb.ok === 'p3.a.okPay{"p":"888"}' && walk(pb.extra, (n) => n.tag === "button").length === 0);
@@ -689,14 +704,131 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       ok("④ S1 報價與快取的公開價目都缺條件:先清掉快取重讀一次,讀到了就畫框(不直接出「稍後再試」)", pubLoads === 1 && boxes.length === 1 && boxes[0].ok === "p3.a.okTrialNoNum");
       C.pubLoad = async () => {}; }
 
+    { // 月繳｜年繳切換、預設年繳(spec desktop-trial-annual-2026-11-28;Wei 裁 Q1–Q4 都選 A)
+      const txt = (n) => [n.textContent || ""].concat((n.children || []).map(txt)).join("|");
+      const segOf = (b) => walk(b.extra, (n) => /\bp3-cyc\b/.test(n.className || ""))[0];
+      const pressed = (b) => { const g = segOf(b); return g ? g.children.filter((x) => x.attrs["aria-pressed"] === "true").map((x) => x.textContent) : null; };
+      const last = () => boxes[boxes.length - 1];
+      const cellA = (today, is, first, src) => ({ today_twd: today, today_is: is, first_charge_at: is === "verify" ? "2026-12-12T14:00:00+08:00" : null, first_charge_twd: first, source: src });
+      const payQY = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: cellA(888, "charge", 888, "card"), annual: cellA(8880, "charge", 8880, "card") } });
+      const bindQY = Q({ trial: nt, agent_offer: { kind: "bind_pay", monthly: cellA(888, "charge", 888, "card"), annual: cellA(8880, "charge", 8880, "card") } });
+      const acct0 = C.acct; C.acct = { v3_active: true, annual_pay_months: 10 };
+
+      // 1. 新開框預設年繳:扣款句換年繳那句、確認 8,880、送 cycle annual;切換鈕在框身第一塊、兩格、年繳格帶「付 10 個月」
+      reset(); evs.length = 0; quoteReply = { status: 200, body: Q() };
+      await C.p3OpenAgent(null, null, "set"); let b = last(), g = segOf(b);
+      ok("年繳 1 試用框預設年繳:切換鈕是框身第一塊(role group、aria-label 計費週期、兩格月繳／年繳、按下的是年繳),年繳格帶 p3.a.cycHint{m:10}",
+        !!g && b.extra.children[0] === g && /\bset-seg\b/.test(g.className) && g.attrs.role === "group" && g.attrs["aria-label"] === "cf.m.pick"
+        && J(g.children.map((x) => x.textContent)) === '["plan.cyc.monthly","plan.cyc.annual"]' && J(pressed(b)) === '["plan.cyc.annual"]'
+        && J(g.children[1].children.map((x) => [x.className, x.textContent])) === '[["c","p3.a.cycHint{\\"m\\":10}"]]' && g.children[0].children.length === 0, txt(b.extra));
+      ok("年繳 1 扣款句「{at} 起每年 8,880 TWD」(p3.a.trialSubY,不寫付 10 個月);主鈕照舊綁卡試用;AI 額度那格寫每 30 天",
+        /p3\.a\.trialSubY\{[^}]*"p":"8,880"/.test(txt(b.extra)) && !/p3\.a\.trialSub\{/.test(txt(b.extra)) && b.ok === "p3.a.okTrialNoNum"
+        && /p3\.tick\.aiTrialEvery\{"d":"30"\}/.test(txt(b.extra)) && STR.zh["p3.a.trialSubY"] === "{at} 起每年 {p} TWD，之前取消不扣。" && !/個月/.test(STR.zh["p3.a.trialSubY"]), txt(b.extra));
+      ok("年繳 1 框腳〔用加密貨幣轉帳〕帶 cycle=annual", (b.link.onClick(), calls.includes("open:https://blave.org/agent/zh?pay=crypto&plan=agent&cycle=annual")));
+      reset(); await b.onOk();
+      ok("年繳 1 按綁卡試用:送 cycle annual、確認 8,880、驗證 10;這張單記年繳;埋點 plan_box_res 帶 cycle annual",
+        calls.includes('bindTrial:{"cycle":"annual","confirm":8880,"pay":10,"lang":"zh"}') && C.P3.wait && C.P3.wait.cycle === "annual" && C.P3.wait.confirm === 8880
+        && evs.includes('plan_box_res:{"step":"trial_page","cycle":"annual"}'), calls.join());
+      { const w = C.P3.wait; reset(); C.P3.wait = w; C.p3Reopen(null); const rb = last(); await rb.onOk();
+        ok("年繳 1 〔重新打開付款頁〕開同一個週期(restart、年繳 8,880)", calls.includes('bindTrial:{"cycle":"annual","confirm":8880,"pay":10,"lang":"zh","restart":true}') && rb.ok === 'p3.w.reopenOk{"p":"10"}', calls.join()); }
+
+      // 2. 切到月繳:同一份報價重畫、不重拿報價;值真的變了才送 plan_cycle_toggle;送 888
+      reset(); evs.length = 0; quoteReply = { status: 200, body: Q() }; await C.p3OpenAgent(null, null, "set"); b = last();
+      segOf(b).children[1].click(); const sameN = boxes.length, sameE = evs.length;
+      segOf(b).children[0].click(); const b2 = last();
+      ok("年繳 2 點已選的年繳:不重畫、不送埋點;點月繳:用同一份報價重畫(不打 quote)、按下的是月繳、送 plan_cycle_toggle monthly",
+        sameN === 1 && sameE === evs.filter((e) => !/^plan_cycle_toggle/.test(e)).length && boxes.length === 2 && calls.filter((c) => c === "quote").length === 1
+        && J(pressed(b2)) === '["plan.cyc.monthly"]' && evs.includes('plan_cycle_toggle:{"cycle":"monthly"}') && evs.filter((e) => /^plan_cycle_toggle/.test(e)).length === 1, J(evs));
+      ok("年繳 2 月繳扣款句是現行那句(p3.a.trialSub、888)", /p3\.a\.trialSub\{[^}]*"p":"888"/.test(txt(b2.extra)) && !/trialSubY/.test(txt(b2.extra)));
+      reset(); await b2.onOk();
+      ok("年繳 2 月繳送 cycle monthly、確認 888", calls.includes('bindTrial:{"cycle":"monthly","confirm":888,"pay":10,"lang":"zh"}') && C.P3.wait.cycle === "monthly", calls.join());
+      reset(); quoteReply = { status: 200, body: Q() }; await C.p3OpenAgent(null, null, "set");
+      ok("年繳 2 關掉再開一次:又是年繳(新開框預設)", J(pressed(last())) === '["plan.cyc.annual"]');
+      reset(); quoteReply = { status: 200, body: Q() }; await C.p3OpenAgent(null, null, "set"); const busyB = last(); C.P3.busy = true; evs.length = 0;
+      segOf(busyB).children[0].click(); C.P3.busy = false;
+      ok("年繳 2 付款中(P3.busy)點切換:不重畫、不送埋點、週期不變", boxes.length === 1 && evs.length === 0 && C.P3.cycle === "annual");
+
+      // 3. 報價沒有年繳那格:切換整組不畫、送月繳
+      reset(); quoteReply = { status: 200, body: payQ }; await C.p3OpenAgent(null, null, "set"); b = last();
+      ok("年繳 3 報價沒有年繳那格:不畫切換、主鈕 888、大字單位是 30 天", !segOf(b) && b.ok === 'p3.a.okPay{"p":"888"}' && /p3\.a\.unit\{"d":"30"\}/.test(txt(b.extra)));
+      reset(); startReply = { status: 200, body: { state: "none" } }; await b.onOk();
+      ok("年繳 3 送 cycle monthly", calls.includes('start:{"cycle":"monthly","confirm":888,"source":"card","wallet":false}'), calls.join());
+
+      // 4. 已綁卡、沒試用資格(Q2 選 A):同一個框也有切換、預設年繳;409 重開保留剛選的週期
+      reset(); evs.length = 0; quoteReply = { status: 200, body: payQY }; await C.p3OpenAgent(null, null, "set"); b = last();
+      ok("年繳 4 已綁卡:預設年繳,大字 8,880 TWD／年、主鈕付 8,880、AI 額度每 30 天",
+        J(pressed(b)) === '["plan.cyc.annual"]' && /8,880\|p3\.a\.unitY/.test(txt(b.extra)) && b.ok === 'p3.a.okPay{"p":"8,880"}' && /p3\.tick\.aiEvery\{"d":"30"\}/.test(txt(b.extra)), txt(b.extra));
+      reset(); startReply = { status: 200, body: { state: "none" } }; await b.onOk();
+      ok("年繳 4 已綁卡年繳:送 cycle annual、確認 8,880(主行程換成 confirm_annual_twd)", calls.includes('start:{"cycle":"annual","confirm":8880,"source":"card","wallet":false}')
+        && evs.includes('plan_box_res:{"step":"paid_card","cycle":"annual"}'), calls.join());
+      reset(); quoteReply = { status: 200, body: payQY }; await C.p3OpenAgent(null, null, "set"); segOf(last()).children[0].click(); b = last();
+      reset(); startReply = { status: 409, body: { error_code: "PLAN_CONFIRM_REQUIRED", source: "card" } }; quoteReply = { status: 200, body: payQY };
+      await b.onOk(); await new Promise((r) => setImmediate(r));
+      ok("年繳 4 選月繳後撞 409:重開同一個框、頂上「價格剛更新」、週期還是月繳、不自動重送", calls.filter((c) => c.startsWith("start:")).length === 1 && calls.includes('start:{"cycle":"monthly","confirm":888,"source":"card","wallet":false}')
+        && boxes.length === 1 && J(pressed(boxes[0])) === '["plan.cyc.monthly"]' && boxes[0].ok === 'p3.a.okPay{"p":"888"}' && /p3\.repriced/.test(txt(boxes[0].extra)), calls.join());
+      reset(); evs.length = 0; quoteReply = { status: 200, body: bindQY }; await C.p3OpenAgent(null, null, "set"); b = last();
+      ok("年繳 4 沒試用資格、沒卡:主鈕綁卡並付 8,880", J(pressed(b)) === '["plan.cyc.annual"]' && b.ok === 'p3.a.okBindPay{"p":"8,880"}');
+      reset(); await b.onOk();
+      ok("年繳 4 綁卡並付:送 cycle annual、確認 8,880", calls.includes('bindPay:{"tier":"agent","cycle":"annual","confirm":8880,"lang":"zh"}') && evs.includes('plan_box_res:{"step":"pay_page","cycle":"annual"}'), calls.join());
+      { const lowBal = Q({ trial: nt, balance_twd: 900, agent_offer: { kind: "pay", monthly: cellA(888, "charge", 888, "wallet"), annual: cellA(8880, "charge", 8880, "card") } });
+        reset(); quoteReply = { status: 200, body: lowBal }; await C.p3OpenAgent(null, null, "set"); const yb = last(); segOf(yb).children[0].click(); const mb = last();
+        ok("年繳 4 錢包夠不夠看所選那一格:900 付不起年繳(框腳是加密轉帳)、付得起月繳(框腳換〔用錢包付 888〕)", yb.link.label === "p3.crypto" && mb.link.label === 'p3.a.walletPay{"p":"888"}'); }
+
+      // 5. 試用沒開成:策略庫那張單(月繳)與電腦版自己那張(照單上的週期)
+      reset(); quoteReply = { status: 200, body: bindQY }; await C.p3OpenAgent(null, null, "lib", { reason: "TRIAL_CARD_USED", onPaid: () => {} });
+      ok("年繳 5 策略庫試用沒開成的框:那張單沒帶週期 = 月繳,預選月繳", J(pressed(last())) === '["plan.cyc.monthly"]' && last().ok === 'p3.a.okBindPay{"p":"888"}');
+      C.P3.cuBox = null;
+      for (const [mc, rc, want] of [["annual", "annual", "plan.cyc.annual"], ["monthly", null, "plan.cyc.monthly"]]) {
+        reset(); evs.length = 0; C.P3.wait = null; C.P3.cu = null;
+        resultReply = { mark: { kind: "trial", tier: "agent", cycle: mc, at: Date.now(), pay: 10 }, res: Object.assign({ kind: "trial", status: "wallet", reason_code: "TRIAL_CARD_USED", amount_twd: 10 }, rc ? { cycle: rc } : {}) };
+        await C.p3Poll(); await new Promise((r) => setImmediate(r));
+        const wc = cards[cards.length - 1]; quoteReply = { status: 200, body: bindQY }; await wc.last.on();
+        ok("年繳 5 電腦版試用綁卡沒開成(單上 " + mc + "):埋點帶 cycle、〔開通方案〕開的框預選單上的週期", evs.includes('plan_bind_res:{"step":"trial_wallet","cycle":"' + mc + '"}') && J(pressed(last())) === J([want]), J(evs) + J(pressed(last())));
+        C.P3.cu = null;
+      }
+
+      // 6. 沒登入:同一組切換;登入後重開沿用剛選的週期
+      { const tok = C.hasToken, si = C.planSignIn; C.hasToken = false; let signed = 0;
+        reset(); await C.p3OpenAgent(null, null, "set"); b = last();
+        ok("年繳 6 沒登入:有切換、預設年繳、大字 8,880 TWD／年", J(pressed(b)) === '["plan.cyc.annual"]' && /8,880\|p3\.a\.unitY/.test(txt(b.extra)) && b.ok === "pv.signin", txt(b.extra));
+        segOf(b).children[0].click(); const mb = last();
+        ok("年繳 6 沒登入切月繳:888 TWD／30 天", J(pressed(mb)) === '["plan.cyc.monthly"]' && /888\|p3\.a\.unit\{"d":"30"\}/.test(txt(mb.extra)));
+        C.planSignIn = async () => { signed++; return { ok: true }; }; reset(); mb.onOk(); await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+        ok("年繳 6 登入後重開:沿用剛選的月繳", signed === 1 && boxes.length === 1 && J(pressed(last())) === '["plan.cyc.monthly"]');
+        C.hasToken = tok; C.planSignIn = si; }
+
+      // 7. 年繳格小字讀不到 annual_pay_months:不畫小字
+      C.acct = { v3_active: true }; reset(); quoteReply = { status: 200, body: Q() }; await C.p3OpenAgent(null, null, "set");
+      ok("年繳 7 讀不到 annual_pay_months:年繳格只有字、沒有小字", segOf(last()).children[1].children.length === 0);
+      C.acct = acct0; C.P3.wait = null;
+
+      // 8. 加購框試用中:照試用時選的週期(spec §3.4)
+      { const trQ = (cy) => Q({ has_card: true, card_last4: "4242", trial: { eligible: false, active: true, gen: "v3", ends_at: "2026-12-12T14:00:00+08:00", cancel_at_end: false },
+          plan: { state: "trial", paid_tier: "agent", cycle: cy, paid_until: null, remaining_days: null, unlaunched_tier: null },
+          addon_offer: { kind: "trial_convert", source: "card", tiers: rows((t, p) => cell(p, "full", "card")) } });
+        const ya = P.p3AddonModel(trQ("annual"), null, PV), mo = P.p3AddonModel(trQ("monthly"), null, PV);
+        ok("年繳 8 加購框試用中:試用選年繳 → 年繳那一格(8,880＋主機 12 個月),選月繳 → 月繳", ya.cycle === "annual" && ya.total === 888 * 10 + 552 * 12 && mo.cycle === "monthly" && mo.total === 888 + 552, J([ya.cycle, ya.total, mo.cycle, mo.total])); }
+
+      // 9. 樣式:框維持 440(不掛 .p3-hw)、切換依內容寬、年繳小字只降字重;字串兩語都在
+      const css = read(path.join(R, "planv3.css"));
+      ok("年繳 9 CSS:.p3-cyc align-self flex-start、小字 font-weight 400 左距 space-4;不用 .p3-hw(480 框)",
+        /\.del-body\.lines > \.p3-cyc \{ align-self: flex-start; \}/.test(css) && /\.p3-cyc button \.c \{ margin-left: var\(--space-4\); font-weight: 400; \}/.test(css) && !/p3-cyc[^"]*p3-hw|p3-hw[^"]*p3-cyc/.test(src));
+      { const sites = [...src.matchAll(/trackEvent\("(plan_box_res|plan_bind_res)", \{[^}]*\}\)/g)].map((x) => x[0]);
+        ok("年繳 9 plan_box_res／plan_bind_res 每個送出點都帶 cycle(外殼白名單要它,缺了整則不送)", sites.length > 0 && sites.length === (src.match(/trackEvent\("plan_(box|bind)_res"/g) || []).length && sites.every((x) => /, cycle: p3Cyc\([^)]*\) \}\)$/.test(x)), J(sites)); }
+      ok("年繳 9 新字串 zh／en 照 spec 3.3", STR.zh["p3.a.cycHint"] === "付 {m} 個月" && STR.en["p3.a.cycHint"] === "pay {m} mo" && STR.zh["p3.a.unitY"] === "TWD／年" && STR.en["p3.a.unitY"] === "TWD / year"
+        && STR.en["p3.a.trialSubY"] === "{p} TWD a year from {at}. Cancel before then to pay nothing." && STR.zh["p3.tick.aiTrialBoostEvery"] === "試用期加倍，之後每 {d} 天都有"
+        && STR.en["p3.tick.aiTrialEvery"] === "Included in the trial and every {d} days after");
+    }
+
     { // 稽核 pricing-v3-desktop-2026-11-19
       // 1. 埋點:十個 v3 事件都有送出點,而且 telemetry.js 收(畫面可送、每日去重、屬性值同 canon)
       const T = require(path.join(SHELL, "telemetry.js"));
       const TS = read(path.join(SHELL, "telemetry.js"));
       const TEN = { acct_card_alt: { alt: ["paper", "running", "none"] }, acct_card_alt_click: { card: ["pre_free", "turn_free"] }, free_low_shown: null,
-        ai_credit_line: { kind: ["low_trial", "low_period", "used_up", "topped"] }, plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib"] },
-        plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"] },
-        plan_bind_res: { step: ["trial_ok", "plan_ok", "failed", "wallet", "trial_wallet", "refund", "unsettled", "dropped", "expired"] },
+        ai_credit_line: { kind: ["low_trial", "low_period", "used_up", "topped"] }, plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib", "acct"] },
+        plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"], cycle: ["monthly", "annual"] },
+        plan_bind_res: { step: ["trial_ok", "plan_ok", "failed", "wallet", "trial_wallet", "refund", "unsettled", "dropped", "expired"], cycle: ["monthly", "annual"] },
+        plan_cycle_toggle: { cycle: ["monthly", "annual"] },
         addon_res: { step: ["ok_full", "ok_prorated", "ok_free", "ok_convert", "bind_page", "repriced", "src_changed", "capped", "cap_down", "paid_no_srv", "charge_fail", "wallet_short", "net"] },
         addon_pick: { tier: ["linux_starter", "linux_premium", "linux_max", "windows_starter", "windows_premium", "windows_max"] }, auto_resume: { r: ["sent", "skip_new", "skip_state"] } };
       const evBlock = TS.slice(TS.indexOf("const EVENTS = {"), TS.indexOf("\n};", TS.indexOf("const EVENTS = {")));
@@ -704,13 +836,15 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       const dl = TS.slice(TS.indexOf("const DAILY = ["), TS.indexOf("];", TS.indexOf("const DAILY = [")));
       ok("⑤ telemetry.js 收這十個:EVENTS 屬性值逐字同 canon、畫面可送(FROM_RENDERER)、每日去重(DAILY)", Object.keys(TEN).every((k) => {
         const line = (evBlock.match(new RegExp("\\n  " + k + ": ([^\\n]*),")) || [])[1];
-        const want = TEN[k] === null ? "null" : "{ " + Object.keys(TEN[k])[0] + ": [" + TEN[k][Object.keys(TEN[k])[0]].map((v) => '"' + v + '"').join(", ") + "] }";
+        const want = TEN[k] === null ? "null" : "{ " + Object.keys(TEN[k]).map((a) => a + ": [" + TEN[k][a].map((v) => '"' + v + '"').join(", ") + "]").join(", ") + " }";
         return line === want && fr.includes('"' + k + '"') && dl.includes('"' + k + '"');
       }));
       { const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
         if (fs.existsSync(apiPy) && /"auto_resume"/.test(read(apiPy))) { const api = read(apiPy);
           ok("⑤ 十個事件的屬性值逐字同 api 白名單", Object.keys(TEN).every((k) => { const m = api.match(new RegExp('"' + k + '": \\{"props": \\{([^}]*)\\}')); if (!m) return false;
-            if (TEN[k] === null) return m[1].trim() === ""; const a = Object.keys(TEN[k])[0]; return m[1].includes('"' + a + '": (' + TEN[k][a].map((v) => '"' + v + '"').join(", ") + ")"); })); }
+            if (TEN[k] === null) return m[1].trim() === ""; const a = Object.keys(TEN[k])[0]; return m[1].includes('"' + a + '": (' + TEN[k][a].map((v) => '"' + v + '"').join(", ") + ")"); }));
+          // 第二個屬性(cycle)api 放 EXTRA_PROPS(表只有一欄 prop,只進去重鍵):不在 api 就會被丟掉,外殼不能先出貨
+          ok("⑤ plan_box_res／plan_bind_res 的 cycle 在 api EXTRA_PROPS、值逐字同外殼", ["plan_box_res", "plan_bind_res"].every((k) => api.includes('"' + k + '": {"cycle": ("monthly", "annual")}'))); }
         else console.log("SKIP  api 白名單逐字比對(旁邊的 api 還沒有 v3 事件;設 BLAVE_API_DIR)"); }
       // 送出點實際觸發
       evs.length = 0; reset(); quoteReply = { status: 200, body: payQ }; startReply = { status: 200, body: { state: "none" } };
@@ -727,8 +861,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       const tl = C.p3TurnLines({ ai: { state: "low", kind: "trial", slot_start: "Z" }, free: null, topNew: { amount: 300 }, said: new Set(), hasCard: true, last4: "4242", low: 20, lo: 50, amt: 300 });
       tl.forEach((l) => C.p3TurnEvents(l, { kind: "trial" }).forEach(([e, pr]) => C.trackEvent(e, pr)));
       C.p3TurnEvents({ id: "free", keys: [["p3.low", {}]] }, null).forEach(([e, pr]) => C.trackEvent(e, pr));
-      const must = ['plan_box:{"from":"data"}', 'plan_box_res:{"step":"paid_card"}', 'plan_box_res:{"step":"src_changed"}', 'plan_box:{"from":"cloud"}', 'addon_pick:{"tier":"linux_max"}', 'addon_res:{"step":"ok_full"}',
-        'plan_bind_res:{"step":"refund"}', 'auto_resume:{"r":"sent"}', 'ai_credit_line:{"kind":"low_trial"}', 'ai_credit_line:{"kind":"topped"}', 'free_low_shown:{}'];
+      const must = ['plan_box:{"from":"data"}', 'plan_box_res:{"step":"paid_card","cycle":"monthly"}', 'plan_box_res:{"step":"src_changed","cycle":"monthly"}', 'plan_box:{"from":"cloud"}', 'addon_pick:{"tier":"linux_max"}', 'addon_res:{"step":"ok_full"}',
+        'plan_bind_res:{"step":"refund","cycle":"monthly"}', 'auto_resume:{"r":"sent"}', 'ai_credit_line:{"kind":"low_trial"}', 'ai_credit_line:{"kind":"topped"}', 'free_low_shown:{}'];
       ok("⑤ 送出點實際觸發:plan_box(from)、plan_box_res、addon_pick、addon_res、plan_bind_res、auto_resume、ai_credit_line、free_low_shown", must.every((x) => evs.includes(x)), must.filter((x) => !evs.includes(x)).join());
       ok("⑤ acct_card_alt／acct_card_alt_click 在 p3FreeCardPaint 送(每張卡一次;〔看我的策略〕記 card)", /if \(!card\._p3sent\) \{ card\._p3sent = true; trackEvent\("acct_card_alt", \{ alt: card\._p3 \}\); \}/.test(src) && /trackEvent\("acct_card_alt_click", \{ card: where === "pre" \? "pre_free" : "turn_free" \}\)/.test(src));
       ok("⑤ 結果對到值:p3BoxStep／p3AddonStep 每條路", C.p3BoxStep({ status: 200, body: {} }, true, "card") === "paid_wallet" && C.p3BoxStep({ status: 409, body: { error_code: "PLAN_ALREADY_ACTIVE" } }) === "active"
@@ -766,7 +900,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         agent_offer: { kind: "active", monthly: { today_twd: 0, today_is: "charge", first_charge_at: null, first_charge_twd: 1440, source: "card", period_days: 30, ai_credit_twd: 300 } } });
       const rm = C.p3AgentModel(runQ, null);
       ok("⑤ 進行中的試用(v2、quote 寫 150):不畫方案框(active)、aiTrial 不帶 quote 的 150;只有 eligible 那支把 aiTrial 放進框", rm.kind === "active" && rm.aiTrial === null
-        && /if \(q\.trial\.eligible && !q\.has_card\) \{[^}]*aiTrial \}\);/.test(src) && /const base = \{ days, aiPeriod, aiTrial: null,/.test(src)
+        && /if \(q\.trial\.eligible && !q\.has_card\) \{[^}]*aiTrial \}\);/.test(src) && /const base = \{ cycle: cyc, hasAnnual, days, aiPeriod, aiTrial: null,/.test(src)
         && !/quote|P3\.q/.test((src.match(/function p3PlanRows[\s\S]*?\n\}/) || [""])[0])); }
 
     { // 驗收 S1:雲端開通卡在 v3 試用中,旁邊〔開雲端主機〕會結束試用、今天扣;不能講「到期自動扣」

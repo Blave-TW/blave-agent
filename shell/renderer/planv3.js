@@ -11,7 +11,7 @@
    用到 app.js 的 $ / t / LANG / acct / pub / pubLoad / hasToken / cur / RP / confirmBox / delClose / delOkBusy / delCtx / faultCard / sysLz /
    trackFeature / trackEvent / srSay / planDate / planOpen / planSignIn / acctCheck / planPaint / sidePaint / laiOpen / stratSelect /
    planPayUrl / planCryptoUrl / planWebUrl / acctUrl / creditCards,library.js 的 libPlanPaid——都在呼叫時才取。 */
-const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, bal: null };
+const P3 = { from: "set", addonFrom: "cloud", qAt: 0, qBusy: false, focusBack: null, tipSeq: 0, resume: null, pollT: null, polling: false, okLabel: null, busy: false, q: null, sel: null, wait: null, cu: null, cuBox: null, unlSaid: false, topSeen: undefined, bal: null, cycle: "annual" };
 const P3_SAID_KEY = "p3.said";          // 「只講一次」的那幾行:每一格(slot_start)各一次,登入送的 30 一次
 const P3_POLL_MS = 5000;                // bind_result 每分鐘 30 次上限,這裡 12 次
 const P3_WAIT_MS = 30 * 60 * 1000;      // 付款頁效期(BIND_PLAN_OPEN_TTL);過了還沒結果就收掉那一行
@@ -23,16 +23,21 @@ const P3_HOST = ["linux_starter", "linux_premium", "linux_max", "windows_starter
 // 新框出不出:登入了看 account_status(舊 api 沒有 v3_active = 沒開),沒登入看公開價目
 function p3On(a, p) { return a ? a.v3_active === true : !!(p && p.plan && p.plan.v3_active === true); }
 function p3Num(n) { return Number(n).toLocaleString("en-US"); }
+// 週期只有兩個值;沒帶(舊記號、舊單)= 月繳
+function p3Cyc(c) { return c === "annual" ? "annual" : "monthly"; }
 /* Agent 方案框(設計 v3-plan-box-2026-11-19 A 版;mockup 第 13 步)。q = /plan/quote(shell/planv3.js quoteBody),null = 沒登入;pv = public_tiers.plan.v3。
    框上的條件數字(一期幾天、每期 AI 額度、試用天數、試用 AI 額度)先讀報價,報價沒帶才退公開價目 v3;**缺一個就不畫框**(spec §6:同意條件不完整的框不出),回 kind "incomplete"。
-   回 { kind: out | trial | bindPay | pay | active | none | incomplete, price, days, aiTrial, aiPeriod, trialDays, verify, firstAt, first, src, last4, wallet, pro } */
-function p3AgentModel(q, pv) {
-  const ag = (pv && pv.agent) || {}, tr = (pv && pv.trial) || {}, ao = q && q.agent_offer, m = ao && ao.monthly, qt = (q && q.trial) || {};
-  const days = (m && m.period_days) || ag.period_days || null, aiPeriod = (m && m.ai_credit_twd) || ag.ai_credit_per_period_twd || null;
+   cycle = 用戶選的週期(spec desktop-trial-annual §3.2);那一格沒有(報價沒給年繳、公開價目沒有年價)退月繳,hasAnnual 假時不畫切換。
+   一期幾天、每期額度只讀月繳那格(年繳一期 365 天,額度仍每 30 天發一格)。
+   回 { kind: out | trial | bindPay | pay | active | none | incomplete, cycle, hasAnnual, price, days, aiTrial, aiPeriod, trialDays, verify, firstAt, first, src, last4, wallet, pro } */
+function p3AgentModel(q, pv, cycle) {
+  const ag = (pv && pv.agent) || {}, tr = (pv && pv.trial) || {}, ao = q && q.agent_offer, mo = ao && ao.monthly, qt = (q && q.trial) || {};
+  const hasAnnual = q ? !!(mo && ao.annual) : !!ag.annual_twd, cyc = cycle === "annual" && hasAnnual ? "annual" : "monthly", m = cyc === "annual" ? ao && ao.annual : mo;
+  const days = (mo && mo.period_days) || ag.period_days || null, aiPeriod = (mo && mo.ai_credit_twd) || ag.ai_credit_per_period_twd || null;
   const trialDays = qt.days || tr.days || null, aiTrial = qt.ai_credit_twd || tr.ai_credit_twd || null;
   // 刪除線只認報價自己的天數對它自己的公開天數;退回公開價目 v3 的天數(匿名、永遠是公開值)不畫
-  const base = { days, aiPeriod, aiTrial: null, trialDays, trialWas: qt.days ? p3TrialWas(qt.days, qt.days_standard) : null, aiBoost: qt.ai_credit_boost === true, pro: null };
-  if (!q) return Object.assign(base, { kind: !ag.monthly_twd ? "none" : days && aiPeriod && trialDays ? "out" : "incomplete", price: ag.monthly_twd || null });
+  const base = { cycle: cyc, hasAnnual, days, aiPeriod, aiTrial: null, trialDays, trialWas: qt.days ? p3TrialWas(qt.days, qt.days_standard) : null, aiBoost: qt.ai_credit_boost === true, pro: null };
+  if (!q) return Object.assign(base, { kind: !ag.monthly_twd ? "none" : days && aiPeriod && trialDays ? "out" : "incomplete", price: (cyc === "annual" ? ag.annual_twd : ag.monthly_twd) || null });
   if (!m) return Object.assign(base, { kind: "none" });
   base.pro = p3ProLine(q.studio);
   if (ao.kind === "active") return Object.assign(base, { kind: "active" });
@@ -80,7 +85,8 @@ function p3ProLine(so) {
 function p3AddonModel(q, sel, pv, cap) {
   const ad = q && q.addon_offer;
   if (!ad || !ad.tiers.length) return null;
-  const live = q.plan.state === "active" || q.plan.state === "failing";
+  // 試用中也照試用時選的週期(spec desktop-trial-annual §3.4;同網頁 adoptTrialPlanCycle):api start_period 會照送出的週期改寫方案列
+  const live = q.plan.state === "active" || q.plan.state === "failing" || q.plan.state === "trial";
   const cycle = live && q.plan.cycle === "annual" ? "annual" : "monthly";
   const rows = ad.tiers.filter((r) => r[cycle]), avail = rows.map((r) => r.tier);
   if (!rows.length) return null;
@@ -216,7 +222,7 @@ function p3Card() { const c = faultCard(); c.el.classList.add("p3-line"); return
 function p3Route(name) {
   if (!/^bind_/.test(name) || !p3Live()) return false;
   // plan_box 的 from:哪一道牆(canon product-telemetry);名字之外的入口都算設定頁
-  const from = { bind_data: "data", bind_event: "data", bind_side: "side", bind_welcome: "welcome", bind_model: "model", bind_lib: "lib", bind_cloud: "cloud" }[name] || "set";
+  const from = { bind_data: "data", bind_event: "data", bind_side: "side", bind_welcome: "welcome", bind_model: "model", bind_lib: "lib", bind_cloud: "cloud", bind_acct: "acct" }[name] || "set";
   if (name === "bind_cloud") p3OpenAddon(null, undefined, undefined, from); else p3OpenAgent(null, null, from);
   return true;
 }
@@ -273,8 +279,8 @@ function p3Lock(on, label) {
   // 焦點最後還:要等框腳那顆解除停用才聚焦得到
   if (!on) { const b = P3.focusBack; P3.focusBack = null; if (b && b.isConnected && !b.disabled) b.focus(); else if (!document.activeElement || document.activeElement === document.body) $("del-ok").focus(); }
 }
-function p3Price(p, days) {
-  const d = p3El("div", "p3-price"); d.append(p3El("span", "big num", p3Num(p)), p3El("span", "u", p3T(days ? "p3.a.unit" : "p3.a.unitNoNum", { d: days }))); return d;
+function p3Price(p, days, year) {
+  const d = p3El("div", "p3-price"); d.append(p3El("span", "big num", p3Num(p)), p3El("span", "u", p3T(year ? "p3.a.unitY" : days ? "p3.a.unit" : "p3.a.unitNoNum", { d: days }))); return d;
 }
 /* 「AI 超額時自動儲值。」那一句(凡會綁卡的框講一次)。門檻放泡泡:用外殼的 tooltip 配方(.mp-tip 觸發鈕＋相鄰 .tip,hover 與鍵盤 focus 都出、
    Esc 收,app.js tipEsc)。觸發點自己不能叫 .tip——那是泡泡本體,預設 display:none(設計稽核 M2:整句在每個框都看不見)。數字讀不到就只有那句、沒有泡泡 */
@@ -292,14 +298,15 @@ function p3TopupLine(lead) {
 // v3 沒開(404)時退回各入口原本那條:外開網站綁卡頁(bindGo 的舊行為)
 function p3Legacy() { window.blave.openExternal(acctUrl()); }
 // from = 哪一道牆開的(plan_box 埋點);409 重問重開(note 有值)不算一次開框
-/* cu = { reason, onPaid }:策略庫綁卡即購買試用沒開成時開的框(標題講原因、頂上講策略買好了),付了叫 onPaid */
-async function p3OpenAgent(opener, note, from, cu) {
+/* cu = { reason, onPaid, cycle? }:策略庫綁卡即購買試用沒開成時開的框(標題講原因、頂上講策略買好了),付了叫 onPaid。
+   cycle = 預選的週期:新開框預設年繳;試用沒開成、重試、登入後重開帶那張單或剛才選的;cu 沒帶週期 = 那張單是月繳(同網頁 PlanView.missCycle) */
+async function p3OpenAgent(opener, note, from, cu, cycle) {
   if (P3.busy) return;
-  if (!note) { P3.resume = p3ResumeToken(); P3.from = from || "set"; P3.cuBox = cu || null; }   // 重問(409)那次不換:還是同一個被切斷的回合
-  else if (cu) P3.cuBox = cu;   // 「舊頁仍能付」框重問:全域參數已清,跟著那張單的 job.cu 放回來
+  if (!note) { P3.resume = p3ResumeToken(); P3.from = from || "set"; P3.cuBox = cu || null; P3.cycle = cycle ? p3Cyc(cycle) : cu ? p3Cyc(cu.cycle) : "annual"; }   // 重問(409)那次不換:還是同一個被切斷的回合
+  else { if (cu) P3.cuBox = cu; if (cycle) P3.cycle = p3Cyc(cycle); }   // 「舊頁仍能付」框重問:全域參數已清,跟著那張單的 job.cu 放回來;週期保留剛才選的
   if (!hasToken) {
     if (!pub) await pubLoad();
-    const m0 = p3AgentModel(null, p3Pv());
+    const m0 = p3AgentModel(null, p3Pv(), P3.cycle);
     if (m0.kind === "out") { p3AgentBox(m0, opener, note); if (!note) trackEvent("plan_box", { from: P3.from }); } else confirmBox({ title: t("p3.a.title"), lines: [t("p3.err.quote")], ok: t("cdel.gotIt"), single: true, opener, onOk: () => {} });
     return;
   }
@@ -309,9 +316,9 @@ async function p3OpenAgent(opener, note, from, cu) {
   if (r && r.status === 404) { P3.busy = false; p3Legacy(); return; }
   if (!r || r.status !== 200 || !r.body) { P3.busy = false; confirmBox({ title: t("p3.a.title"), lines: [t(r && r.status === 429 ? "plan.err.rate" : "p3.err.quote")], ok: t("cdel.gotIt"), single: true, opener, onOk: () => {} }); return; }
   P3.q = r.body;
-  let m = p3AgentModel(r.body, p3Pv());
+  let m = p3AgentModel(r.body, p3Pv(), P3.cycle);
   // 條件數字缺一個(一期幾天、AI 額度、試用天數):公開價目一小時快取可能是舊的,先重讀一次再判(重讀期間 busy 照留,再點不會開第二個框)
-  if (m.kind === "incomplete") { pubAt = 0; try { await pubLoad(); } catch (_) { } m = p3AgentModel(r.body, p3Pv()); }
+  if (m.kind === "incomplete") { pubAt = 0; try { await pubLoad(); } catch (_) { } m = p3AgentModel(r.body, p3Pv(), P3.cycle); }
   P3.busy = false;
   /* 已有方案或試用:看方案頁,不再賣一次。試用沒開成那一行還掛著(人在瀏覽器那頁付了):那一行改寫成開通了;
      是按那一行的鈕進來的,改寫就是回答,不另開方案頁 */
@@ -325,11 +332,12 @@ async function p3OpenAgent(opener, note, from, cu) {
 }
 /* 框身三塊(spec A):頭(大字＋單位＋一行續扣條件)→ 三個勾 → 主鈕正上方那一句(今天這張卡會發生什麼＋自動儲值);
    第二條路放框腳左邊的 del-link(加密轉帳,或錢包夠一期的〔用錢包付〕)。框身裡沒有鈕 */
-function p3AgentBox(m, opener, note) {
+function p3AgentBox(m, opener, note, focusAt) {
   if (P3.busy) return;   // 付款中不重畫框(重畫會換掉 onOk)
-  const x = document.createDocumentFragment(), d = m.days, cu = P3.cuBox && m.kind !== "out" && m.kind !== "trial" ? P3.cuBox : null;
+  const x = document.createDocumentFragment(), d = m.days, cu = P3.cuBox && m.kind !== "out" && m.kind !== "trial" ? P3.cuBox : null, Y = m.cycle === "annual";
   if (note) x.appendChild(p3El("p", "p3-t p3-ink", t(note)));
   if (cu) x.appendChild(p3El("p", "p3-t p3-ink", t("p3.cu.lib")));
+  if (m.hasAnnual) x.appendChild(p3CycleSeg(m, opener, note));
   const title = cu && cu.reason ? t(cu.reason === "TRIAL_NOT_ELIGIBLE" ? "p3.cu.tAcct" : "p3.cu.tCard") : t("p3.a.title");   // 沒原因碼(結果槽被佔、清單說沒方案):不猜是卡還是帳號
   const head = p3El("div", "p3-head");
   if (m.kind === "trial") {
@@ -340,19 +348,21 @@ function p3AgentBox(m, opener, note) {
       seen.push(p3KolTag(), p3El("span", "sr-only", t("p3.a.trialWasSr", { s: m.trialWas, t: m.trialDays, tag: t("trial.kol.tag") })));
     }
     pr.append(...seen); head.appendChild(pr);
-    head.appendChild(p3El("p", "p3-sub", p3T("p3.a.trialSub", { at: m.firstAt, d, p: m.first })));
+    head.appendChild(p3El("p", "p3-sub", p3T(Y ? "p3.a.trialSubY" : "p3.a.trialSub", { at: m.firstAt, d, p: m.first })));
   } else {
-    head.appendChild(p3Price(m.price, d));
+    head.appendChild(p3Price(m.price, d, Y));
     head.appendChild(p3El("p", "p3-sub", m.kind === "out" ? p3T("p3.a.out", { t: m.trialDays }) : t("p3.a.renewShort")));
   }
   x.appendChild(head);
   const ul = p3El("ul", "p3-ticks"), ai = p3El("li", "", t("p3.tick.ai"));
-  ai.appendChild(p3El("span", "", t(m.kind === "trial" ? (m.aiBoost ? "p3.tick.aiTrialBoost" : "p3.tick.aiTrial") : "p3.tick.aiPeriod")));   // 不寫額度的 TWD 數字(Wei 11-20)
+  // 不寫額度的 TWD 數字(Wei 11-20);寫每幾天發一格,不寫「每期」:年繳一期一年,額度仍每 30 天發(pricing §2.4)
+  ai.appendChild(p3El("span", "", p3T(m.kind === "trial" ? (m.aiBoost ? "p3.tick.aiTrialBoostEvery" : "p3.tick.aiTrialEvery") : "p3.tick.aiEvery", { d })));
   ul.append(p3El("li", "", t("p3.tick.data")), ai, p3El("li", "", t("p3.tick.pro")));
   x.appendChild(ul);
   if (m.kind === "out") {
-    const go = () => { delClose(false); planSignIn(null).then((res) => { if (res && res.ok) p3OpenAgent(opener, null, P3.from); }); };
+    const go = () => { delClose(false); const c = P3.cycle; planSignIn(null).then((res) => { if (res && res.ok) p3OpenAgent(opener, null, P3.from, undefined, c); }); };
     confirmBox({ title: t("p3.a.title"), lines: [], extra: x, ok: t("pv.signin"), opener, onOk: go });
+    p3CycleFocus(focusAt);
     return;
   }
   // 主鈕正上方那一句
@@ -373,12 +383,34 @@ function p3AgentBox(m, opener, note) {
   // 框腳左邊:錢包夠一整期的〔用錢包付〕(要留在框裡鎖住扣款:stay),否則〔用加密貨幣轉帳〕(外開網站,先關框)
   const link = m.kind === "bindPay" && m.wallet
     ? { label: p3T("p3.a.walletPay", { p: m.price }), stay: true, onClick: () => { if (!P3.busy) p3AgentGo(m, opener, true); } }
-    : { label: t("p3.crypto"), onClick: () => { if (!P3.busy) window.blave.openExternal(planCryptoUrl({ agent: true, cycle: "monthly" })); } };   // 這個框的單一律月繳(p3AgentGo)
+    : { label: t("p3.crypto"), onClick: () => { if (!P3.busy) window.blave.openExternal(planCryptoUrl({ agent: true, cycle: m.cycle })); } };   // 同框上選的週期(網頁讀 ?cycle=)
   /* 先不要／✕／Esc／框外:試用沒開成那組參數跟著收掉(之後別的流程付成功不會誤叫 onPaid)。重問(409)重畫時新框會先把舊框當成取消收掉,
      畫完把這個框的參數放回去;付成功那條在關框前就先拿走參數(p3AgentGo 的 cu0) */
   confirmBox({ title, lines: [], extra: x, ok, opener, stay: true, link, onOk: () => p3AgentGo(m, opener, false), onCancel: () => { if (P3.cuBox === cu) P3.cuBox = null; } });
   if (cu) P3.cuBox = cu;
+  p3CycleFocus(focusAt);
 }
+/* 月繳｜年繳(spec desktop-trial-annual §3.1):共用 segment 配方,年繳格帶「付 {m} 個月」(讀不到就不帶)。切換不重拿報價,用同一份報價的另一格重畫;
+   付款中框身 inert,另看 P3.busy 再擋一次 */
+function p3CycleSeg(m, opener, note) {
+  const s = p3El("div", "set-seg p3-seg p3-cyc"), k = Number((acct && acct.annual_pay_months) || (pub && pub.plan && pub.plan.annual_pay_months)) || null;
+  s.setAttribute("role", "group"); s.setAttribute("aria-label", t("cf.m.pick"));
+  ["monthly", "annual"].forEach((c, i) => {
+    const b = p3El("button", "", t("plan.cyc." + c)); b.type = "button"; b.setAttribute("aria-pressed", String(m.cycle === c));
+    if (c === "annual" && k) b.appendChild(p3El("span", "c", p3T("p3.a.cycHint", { m: k })));
+    b.addEventListener("click", () => {
+      if (P3.busy || c === m.cycle) return;
+      const m2 = p3AgentModel(m.kind === "out" ? null : P3.q, p3Pv(), c);
+      if (m2.kind !== m.kind || m2.cycle !== c) return;   // 那一格的條件不完整:不換成少了條件的框
+      P3.cycle = c; trackEvent("plan_cycle_toggle", { cycle: c });
+      p3AgentBox(m2, opener, note, i);
+    });
+    s.appendChild(b);
+  });
+  return s;
+}
+// 切換重畫整個框之後焦點回到剛按的那一格
+function p3CycleFocus(i) { if (typeof i !== "number") return; const g = document.querySelector("#del-body .p3-cyc"), b = g ? g.children[i] : null; if (b) b.focus(); }
 // 888 方案開了(框內付成功、付款頁回程 ok、已經開著):策略庫那幾支「要方案才能跑」的結果句收掉;從試用沒開成的框付的,另接著做那一支的下一步。
 // cu 沒給 = 目前框上那組(P3.cuBox);給 null = 只收結果句
 function p3CuBoxPaid(cu) {
@@ -401,14 +433,14 @@ async function p3AgentGo(m, opener, wallet) {
   p3Lock(true, t("p3.paying"));
   let r = null;
   try {
-    if (m.kind === "trial") r = await window.blave.plan3BindTrial({ cycle: "monthly", confirm: m.first, pay: m.verify, lang: LANG });
-    else if (m.kind === "bindPay" && !wallet) r = await window.blave.plan3BindPay({ tier: "agent", cycle: "monthly", confirm: m.price, lang: LANG });
-    else r = await window.blave.plan3AgentStart({ cycle: "monthly", confirm: m.price, source: wallet ? "wallet" : m.src, wallet });
+    if (m.kind === "trial") r = await window.blave.plan3BindTrial({ cycle: m.cycle, confirm: m.first, pay: m.verify, lang: LANG });
+    else if (m.kind === "bindPay" && !wallet) r = await window.blave.plan3BindPay({ tier: "agent", cycle: m.cycle, confirm: m.price, lang: LANG });
+    else r = await window.blave.plan3AgentStart({ cycle: m.cycle, confirm: m.price, source: wallet ? "wallet" : m.src, wallet });
   } catch (_) { r = null; }
   p3Lock(false); P3.busy = false;
   const b = (r && r.body) || {}, c = b.error_code;
   const job = Object.assign(p3AgentJob(m), { cu: cu0 || null });   // 付款頁回程 ok 時接著叫 onPaid(p3PollOnce)
-  { const step = r && r.status === 200 && r.opened ? (m.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, wallet, m.src); if (step) trackEvent("plan_box_res", { step }); }
+  { const step = r && r.status === 200 && r.opened ? (m.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, wallet, m.src); if (step) trackEvent("plan_box_res", { step: step, cycle: p3Cyc(m.cycle) }); }
   if (r && r.status === 200 && r.opened) { delClose(false); p3WaitStart(job); return; }
   if (r && r.status === 200) {
     delClose(false); trackFeature("plan_monthly"); P3.cu = null;
@@ -419,11 +451,11 @@ async function p3AgentGo(m, opener, wallet) {
     return;
   }
   // 重開(身分變了)也帶著試用沒開成那組參數:原因標題留著、付了照樣接 onPaid
-  p3After(r, c, () => p3OpenAgent(opener, c === "SOURCE_CHANGED" ? "p3.resourced" : "p3.repriced"), () => p3OpenAgent(opener, null, P3.from, cu0 || undefined), () => p3RestartAsk(job, opener), cu0 || null);
+  p3After(r, c, () => p3OpenAgent(opener, c === "SOURCE_CHANGED" ? "p3.resourced" : "p3.repriced"), () => p3OpenAgent(opener, null, P3.from, cu0 || undefined, m.cycle), () => p3RestartAsk(job, opener), cu0 || null);
 }
 // 一張藍新單要記的事:哪一種、哪一階、確認的金額(confirm)、藍新頁上的金額(pay;試用是驗證金)、Pro 那句
-function p3AgentJob(m) { return m.kind === "trial" ? { kind: "trial", tier: "agent", cycle: "monthly", confirm: m.first, pay: m.verify, pro: m.pro } : { kind: "plan", tier: "agent", cycle: "monthly", confirm: m.price, pay: m.price, pro: m.pro }; }
-function p3JobBox(job, opener, note) { if (job.tier && job.tier !== "agent") p3OpenAddon(opener, job.tier, note); else p3OpenAgent(opener, note, undefined, job.cu || undefined); }
+function p3AgentJob(m) { return m.kind === "trial" ? { kind: "trial", tier: "agent", cycle: p3Cyc(m.cycle), confirm: m.first, pay: m.verify, pro: m.pro } : { kind: "plan", tier: "agent", cycle: p3Cyc(m.cycle), confirm: m.price, pay: m.price, pro: m.pro }; }
+function p3JobBox(job, opener, note) { if (job.tier && job.tier !== "agent") p3OpenAddon(opener, job.tier, note); else p3OpenAgent(opener, note, undefined, job.cu || undefined, job.cycle); }
 /* 上一張付款頁還開著(409 BIND_PLAN_IN_PROGRESS,或等待那一行的〔重新打開付款頁〕):一個框講「舊頁仍能付、兩頁都付多的進錢包」(同策略庫 lib.bb.open),
    主鈕帶金額、按了就作廢舊頁開新單(restart)。設計稽核 M3:等待那一行直接到這個框,不再先重開整個方案框 */
 function p3RestartAsk(job, opener) {
@@ -437,7 +469,7 @@ function p3RestartAsk(job, opener) {
     try { r = job.kind === "trial" ? await window.blave.plan3BindTrial({ cycle: job.cycle, confirm: job.confirm, pay: job.pay, lang: LANG, restart: true })
       : await window.blave.plan3BindPay({ tier: job.tier, cycle: job.cycle, confirm: job.confirm, lang: LANG, restart: true }); } catch (_) { r = null; }
     p3Lock(false); P3.busy = false;
-    if (job.tier === "agent") { const step = r && r.status === 200 && r.opened ? (job.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, false, null); if (step) trackEvent("plan_box_res", { step }); }
+    if (job.tier === "agent") { const step = r && r.status === 200 && r.opened ? (job.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, false, null); if (step) trackEvent("plan_box_res", { step: step, cycle: p3Cyc(job.cycle) }); }
     else trackEvent("addon_res", { step: p3AddonStep(r, null) });
     if (r && r.status === 200 && r.opened) { delClose(false); p3WaitStart(job); return; }
     p3After(r, r && r.body && r.body.error_code, () => p3JobBox(job, opener, "p3.repriced"), () => p3JobBox(job, opener), null, job.cu || null);
@@ -588,7 +620,7 @@ function p3Unlaunched(tier, charged) {
 // job = p3AgentJob 那個形狀:{ kind, tier, cycle, confirm, pay, pro }
 function p3WaitCard(card) {
   card.set(sysLz(() => ({ calm: true, text: t("p3.w.wait"), label: t("p3.w.reopen"), quiet: true, on: () => p3Reopen(card.b1),
-    second: { label: t("p3.w.drop"), quiet: true, on: () => { trackEvent("plan_bind_res", { step: "dropped" }); p3WaitDrop(); } } })));
+    second: { label: t("p3.w.drop"), quiet: true, on: () => { trackEvent("plan_bind_res", { step: "dropped", cycle: p3Cyc(P3.wait && P3.wait.cycle) }); p3WaitDrop(); } } })));
 }
 function p3WaitStart(job) {
   if (P3.wait && P3.wait.card) P3.wait.card.el.remove();
@@ -613,24 +645,24 @@ async function p3PollOnce() {
   let o = null; try { o = await window.blave.plan3BindResult(); } catch (_) { o = null; }
   const mark = o && o.mark, res = o && o.res;
   if (!o) { if (P3.wait) p3PollSoon(); return; }   // 主行程沒回:下一拍再問
-  if (!mark) { if (P3.wait) { trackEvent("plan_bind_res", { step: "expired" }); p3WaitDrop(); } return; }   // 記號沒了(過了效期、或別處已收掉):那一行收掉
-  if (!P3.wait) { const card = p3Card(); P3.wait = { kind: mark.kind, tier: mark.tier, cycle: mark.cycle || "monthly", confirm: mark.confirm || null, pay: mark.pay || null, at: mark.at, card, pro: null };   // 重開 app 接著等
+  if (!mark) { if (P3.wait) { trackEvent("plan_bind_res", { step: "expired", cycle: p3Cyc(P3.wait.cycle) }); p3WaitDrop(); } return; }   // 記號沒了(過了效期、或別處已收掉):那一行收掉
+  if (!P3.wait) { const card = p3Card(); P3.wait = { kind: mark.kind, tier: mark.tier, cycle: p3Cyc(mark.cycle), confirm: mark.confirm || null, pay: mark.pay || null, at: mark.at, card, pro: null };   // 重開 app 接著等
     p3WaitCard(card); }
   const v = p3ResultView(res, mark.kind, mark.pay), w = P3.wait;
   if (!v || v.wait) {
-    if (v) { w.card.set(sysLz(() => ({ calm: true, text: t(v.key) }))); if (!w.unsettledSaid) { w.unsettledSaid = true; trackEvent("plan_bind_res", { step: "unsettled" }); } }
-    if (Date.now() - w.at < P3_WAIT_MS) p3PollSoon(); else { trackEvent("plan_bind_res", { step: "expired" }); p3WaitDrop(); }
+    if (v) { w.card.set(sysLz(() => ({ calm: true, text: t(v.key) }))); if (!w.unsettledSaid) { w.unsettledSaid = true; trackEvent("plan_bind_res", { step: "unsettled", cycle: p3Cyc(w.cycle) }); } }
+    if (Date.now() - w.at < P3_WAIT_MS) p3PollSoon(); else { trackEvent("plan_bind_res", { step: "expired", cycle: p3Cyc(w.cycle) }); p3WaitDrop(); }
     return;
   }
   P3.wait = null;
-  trackEvent("plan_bind_res", { step: res.status === "ok" ? (mark.kind === "trial" ? "trial_ok" : "plan_ok") : res.status === "wallet" ? (mark.kind === "trial" ? "trial_wallet" : v.refund ? "refund" : "wallet") : "failed" });
+  trackEvent("plan_bind_res", { step: res.status === "ok" ? (mark.kind === "trial" ? "trial_ok" : "plan_ok") : res.status === "wallet" ? (mark.kind === "trial" ? "trial_wallet" : v.refund ? "refund" : "wallet") : "failed", cycle: p3Cyc(w.cycle) });
   const text = () => p3T(v.key, v.vars) + (v.refund ? (LANG === "zh" ? "" : " ") + t("p3.w.refund") : "");
-  if (v.retry) w.card.set(sysLz(() => ({ calm: false, text: text(), label: t("p3.w.retry"), on: () => (w.tier && w.tier !== "agent" ? p3OpenAddon(w.card.b1, w.tier, undefined, "retry") : p3OpenAgent(w.card.b1, null, "retry")),
+  if (v.retry) w.card.set(sysLz(() => ({ calm: false, text: text(), label: t("p3.w.retry"), on: () => (w.tier && w.tier !== "agent" ? p3OpenAddon(w.card.b1, w.tier, undefined, "retry") : p3OpenAgent(w.card.b1, null, "retry", undefined, w.cycle)),
     second: { label: t("p3.crypto"), quiet: true, on: () => { window.blave.openExternal(planCryptoUrl({ agent: !(w.tier && w.tier !== "agent"), cycle: w.cycle })); } } })));
   else if (res.status === "ok") p3Done(w.card, v.key, w.pro);
   /* 試用沒開成但卡已綁上:鈕直接開 888 方案框(框裡照常確認金額,不自動扣;鈕字同網頁 bc_plan_activate_btn)。
      藍新回程那一頁(網頁電腦版綁卡頁)同時跳付第一期的框,人可能在瀏覽器就付了:記下這一行,回前景時重查方案 */
-  else if (v.plan) { w.card.set(sysLz(() => ({ calm: v.calm, text: text(), label: t("p3.w.cuPlan"), on: () => p3OpenAgent(w.card.b1, null, "retry") }))); P3.cu = { card: w.card, at: Date.now(), seen: 0, busy: false }; }
+  else if (v.plan) { w.card.set(sysLz(() => ({ calm: v.calm, text: text(), label: t("p3.w.cuPlan"), on: () => p3OpenAgent(w.card.b1, null, "retry", undefined, res.cycle || w.cycle) }))); P3.cu = { card: w.card, at: Date.now(), seen: 0, busy: false }; }
   else w.card.set(sysLz(() => ({ calm: v.calm, text: text() })));
   if (res.status !== "ok") acctCheck();
   if (typeof balLoad === "function") balLoad();

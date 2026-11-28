@@ -24,6 +24,9 @@
 .set-seg.p3-seg button { flex: none; }
 .set-seg.p3-seg button:disabled { color: var(--ink-disabled); cursor: default; }
 .del-body.lines p.p3-hw-spec { margin: 0; font-size: 12px; color: var(--ink-3); }
+/* Agent 方案框的月繳｜年繳(spec desktop-trial-annual §3.1):框身第一塊、依內容寬;年繳格小字跟格子同色(灰軌上的 ink-3 不到 AA),只降字重 */
+.del-body.lines > .p3-cyc { align-self: flex-start; }
+.p3-cyc button .c { margin-left: var(--space-4); font-weight: 400; }
 /* 自動儲值那一句:觸發字是 .mp-tip(外殼 tooltip 配方),泡泡是相鄰的 .tip;字級色跟著那一句 */
 .p3-tipw { position: relative; display: inline-block; }
 .p3-tipw .mp-tip { position: relative; font-size: inherit; color: inherit; }

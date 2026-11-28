@@ -11527,17 +11527,20 @@ msgstr "TWD / {d} days"
 msgid "p3.a.unitNoNum"
 msgstr "TWD"
 
+msgid "p3.a.unitY"
+msgstr "TWD / year"
+
 msgid "p3.tick.data"
 msgstr "Blave data in the desktop app"
 
 msgid "p3.tick.ai"
 msgstr "AI credit"
 
-msgid "p3.tick.aiPeriod"
-msgstr "Included every period"
+msgid "p3.tick.aiEvery"
+msgstr "Included every {d} days"
 
-msgid "p3.tick.aiTrial"
-msgstr "Included in the trial and every period"
+msgid "p3.tick.aiTrialEvery"
+msgstr "Included in the trial and every {d} days after"
 
 msgid "p3.tick.pro"
 msgstr "Data Studio Pro"
@@ -11904,6 +11907,14 @@ msgstr "days free"
 msgid "p3.a.trialSub"
 msgstr "{p} TWD every {d} days from {at}. Cancel before then to pay nothing."
 
+# 方案框選年繳時的扣款句(spec desktop-trial-annual §3.3);「付 {m} 個月」只寫在切換鈕上
+msgid "p3.a.trialSubY"
+msgstr "{p} TWD a year from {at}. Cancel before then to pay nothing."
+
+# 方案框月繳｜年繳切換的年繳格小字(同網頁 bc_plan_seg_y_hint)
+msgid "p3.a.cycHint"
+msgstr "pay {m} mo"
+
 msgid "p3.a.verifyLine"
 msgstr "Today: a {v} TWD card check, added to your balance."
 
@@ -11962,7 +11973,7 @@ msgid "pv.f.noTrial.v3NoNum"
 msgstr "Adding a card pays the first period, {p} TWD, then renews each period."
 
 msgid "priv.c.feat.10"
-msgstr "Opening the plan or machine box: where from, which size you picked and the result type"
+msgstr "Opening the plan or machine box: where from, which size or billing cycle you picked and the result type"
 
 msgid "priv.c.feat.11"
 msgstr "Auto-tuning a strategy: the credit tier, why it stopped and how many rounds, never the results"
@@ -12372,8 +12383,8 @@ msgstr "Referral Bonus"
 msgid "p3.a.trialWasSr"
 msgstr "{t} days free, was {s} days, {tag}"
 
-msgid "p3.tick.aiTrialBoost"
-msgstr "Doubled in the trial, standard each period after"
+msgid "p3.tick.aiTrialBoostEvery"
+msgstr "Doubled in the trial, standard every {d} days after"
 
 msgid "p3.c.trialHBoost"
 msgstr "Double AI credit, plus Blave data"

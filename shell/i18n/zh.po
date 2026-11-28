@@ -11572,17 +11572,20 @@ msgstr "TWD／{d} 天"
 msgid "p3.a.unitNoNum"
 msgstr "TWD"
 
+msgid "p3.a.unitY"
+msgstr "TWD／年"
+
 msgid "p3.tick.data"
 msgstr "電腦版的 Blave 資料"
 
 msgid "p3.tick.ai"
 msgstr "AI 額度"
 
-msgid "p3.tick.aiPeriod"
-msgstr "每期都有"
+msgid "p3.tick.aiEvery"
+msgstr "每 {d} 天都有"
 
-msgid "p3.tick.aiTrial"
-msgstr "試用期就有，之後每期都有"
+msgid "p3.tick.aiTrialEvery"
+msgstr "試用期就有，之後每 {d} 天都有"
 
 msgid "p3.tick.pro"
 msgstr "資料工作室 Pro"
@@ -11949,6 +11952,14 @@ msgstr "天免費試用"
 msgid "p3.a.trialSub"
 msgstr "{at} 起每 {d} 天 {p} TWD，之前取消不扣。"
 
+# 方案框選年繳時的扣款句(spec desktop-trial-annual §3.3);「付 {m} 個月」只寫在切換鈕上
+msgid "p3.a.trialSubY"
+msgstr "{at} 起每年 {p} TWD，之前取消不扣。"
+
+# 方案框月繳｜年繳切換的年繳格小字(同網頁 bc_plan_seg_y_hint)
+msgid "p3.a.cycHint"
+msgstr "付 {m} 個月"
+
 msgid "p3.a.verifyLine"
 msgstr "今天刷 {v} TWD 驗證，存進錢包。"
 
@@ -12007,7 +12018,7 @@ msgid "pv.f.noTrial.v3NoNum"
 msgstr "綁卡就付第一期 {p} TWD，之後按期續扣。"
 
 msgid "priv.c.feat.10"
-msgstr "開方案或主機的框時，記從哪開、選了哪一階與結果類別"
+msgstr "開方案或主機的框時，記從哪開、選了哪一階、週期與結果類別"
 
 msgid "priv.c.feat.11"
 msgstr "自動調整策略時，記額度類別、為何停下與輪數，不含績效"
@@ -12439,9 +12450,9 @@ msgstr "推薦碼加碼"
 msgid "p3.a.trialWasSr"
 msgstr "{t} 天免費試用，原本 {s} 天，{tag}"
 
-# 方案框 AI 額度那個勾的副字,api trial.ai_credit_boost 為真時取代 p3.tick.aiTrial;不寫額度數字
-msgid "p3.tick.aiTrialBoost"
-msgstr "試用期加倍，之後每期都有"
+# 方案框 AI 額度那個勾的副字,api trial.ai_credit_boost 為真時取代 p3.tick.aiTrialEvery;不寫額度數字
+msgid "p3.tick.aiTrialBoostEvery"
+msgstr "試用期加倍，之後每 {d} 天都有"
 
 # 聊天欄額度用完那張卡的標題,account_status trial_ai_credit_boost 為真時取代 p3.c.trialHNoNum
 msgid "p3.c.trialHBoost"

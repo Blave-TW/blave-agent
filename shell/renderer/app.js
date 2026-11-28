@@ -4872,7 +4872,8 @@ function acctSub(s) { return s && s.trial_eligible ? t("acct.sub", acctVars(s)) 
 function acctAction(s, where) {
   // 查不到(s 為 null)不猜:沿用「儲值」
   const noCard = !!s && s.reason === "NO_CARD";
-  return { label: t(noCard ? "acct.addCard" : "fault.noCreditBtn"), on: () => { acctClicked(where, s); window.blave.openExternal(acctUrl()); } };
+  // 綁卡走 v3 方案框(同一個預設年繳的框;v3 沒開或回 404 才照舊外開網站精簡綁卡頁,那頁一律月繳);儲值照舊外開
+  return { label: t(noCard ? "acct.addCard" : "fault.noCreditBtn"), on: () => { acctClicked(where, s); if (noCard && typeof p3Route === "function" && p3Route("bind_acct")) return; window.blave.openExternal(acctUrl()); } };
 }
 /* 綁卡漏斗(acct_card_shown → acct_card_click → acct_card_back;canon product-telemetry 登記表)。
    卡的種類跟著句子走(同 acctPaint):預檢卡 NO_CREDIT 講儲值、其餘講綁卡;402 卡 NO_CARD 講綁卡、其餘講儲值。
