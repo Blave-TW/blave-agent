@@ -689,7 +689,7 @@ finally:
     else:
         os.environ["TMPDIR"] = _tmpdir_was
 
-# Windows:PATH 拿掉 WindowsApps——Codex 用 which("pwsh") 找 shell,Store 版 pwsh 的別名排在前面就被選中,
+# Windows:PATH 拿掉含 pwsh.exe 的 WindowsApps 項——Codex 用 which("pwsh") 找 shell,Store 版 pwsh 的別名排在前面就被選中,
 # unelevated 沙盒的 restricted token 開不了它(CreateProcessAsUserW failed: 5,openai/codex #35871),每條指令都被拒
 WA_ENV = {"LOCALAPPDATA": r"C:\Users\Wei\AppData\Local", "ProgramFiles": r"C:\Program Files"}
 WA_KEEP = [r"C:\Users\Wei\Blave\venv\Scripts", r"C:\Windows\System32",
@@ -699,25 +699,47 @@ WA_KEEP = [r"C:\Users\Wei\Blave\venv\Scripts", r"C:\Windows\System32",
 WA_DROP = [r"C:\Users\Wei\AppData\Local\Microsoft\WindowsApps",
            r"c:\users\wei\appdata\local\microsoft\windowsapps\\", "C:/Users/Wei/AppData/Local/Microsoft/WindowsApps/",
            r'"C:\Users\Wei\AppData\Local\Microsoft\WindowsApps"',
+           r"C:\Users\Wei\AppData\Local\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe",  # 別名目錄的子目錄(#60397 實錄)
+           r"C:\Users\ADMINI~1\AppData\Local\Microsoft\WindowsApps",  # 8.3 短檔名:靠結尾比對
+           r"C:\Users\ADMINI~1\AppData\Local\Microsoft\WindowsApps\Microsoft.PowerShell_8wekyb3d8bbwe",
+           r"C:\Program Files\\WindowsApps",
            r"C:\Program Files\WindowsApps", r"C:\PROGRAM FILES\WINDOWSAPPS\Microsoft.PowerShell_7.6.4.0_x64__8wekyb3d8bbwe\\"]
 _mixed = ";".join(WA_DROP[:1] + WA_KEEP[:2] + WA_DROP[1:] + WA_KEEP[2:] + [""])
-for key in ("Path", "PATH"):
-    got = codex_engine._without_windows_apps({**WA_ENV, key: _mixed, "OTHER": _mixed})
-    assert got[key] == ";".join(WA_KEEP[:2] + WA_KEEP[2:] + [""]), (key, got[key])
-    assert got["OTHER"] == _mixed and set(got) == set(WA_ENV) | {key, "OTHER"}, "只動 PATH,其他鍵原樣"
-got = codex_engine._without_windows_apps({"USERPROFILE": r"C:\Users\Wei", "Path": _mixed})
-assert WA_DROP[0] not in got["Path"].split(";") and r"C:\Program Files\WindowsApps" in got["Path"].split(";"), \
-    "沒有 LOCALAPPDATA 時退回 USERPROFILE\\AppData\\Local;沒有 ProgramFiles 就不猜"
-assert codex_engine._without_windows_apps({"Path": _mixed}) == {"Path": _mixed}, "什麼都沒設:不動"
+_real_has_pwsh = codex_engine._has_pwsh
+codex_engine._has_pwsh = lambda entry: True  # 目錄裡都有 pwsh.exe:只看路徑分類
+try:
+    for key in ("Path", "PATH"):
+        got = codex_engine._without_windows_apps({**WA_ENV, key: _mixed, "OTHER": _mixed})
+        assert got[key] == ";".join(WA_KEEP[:2] + WA_KEEP[2:] + [""]), (key, got[key])
+        assert got["OTHER"] == _mixed and set(got) == set(WA_ENV) | {key, "OTHER"}, "只動 PATH,其他鍵原樣"
+    _odd = {"LOCALAPPDATA": r"D:\Local", "Path": r"D:\Local\Microsoft\WindowsApps;" + WA_KEEP[1]}
+    assert codex_engine._without_windows_apps(_odd)["Path"] == WA_KEEP[1], "非標準的 LOCALAPPDATA:照它本身比對"
+    _redirected = {"LOCALAPPDATA": r"\\fs\home\wei\Local", "Path": WA_DROP[0] + ";" + WA_KEEP[1]}
+    assert codex_engine._without_windows_apps(_redirected)["Path"] == WA_KEEP[1], \
+        "LOCALAPPDATA 被重導、PATH 仍是 %USERPROFILE% 那條:靠結尾比對照拿"
+    got = codex_engine._without_windows_apps({"Path": _mixed})
+    assert r"C:\Program Files\WindowsApps" in got["Path"].split(";") and WA_DROP[0] not in got["Path"].split(";"), \
+        "什麼變數都沒設:只剩結尾比對"
+    codex_engine._has_pwsh = lambda entry: False
+    assert codex_engine._without_windows_apps({**WA_ENV, "Path": _mixed}) == {**WA_ENV, "Path": _mixed}, \
+        "沒裝 Store pwsh:PATH 一字不動(用戶的 stdio MCP server 照吃別名)"
+finally:
+    codex_engine._has_pwsh = _real_has_pwsh
+# 真的查檔:別名目錄有 pwsh.exe 才拿掉
+_wa_dir = os.path.join(_tmp, "AppData", "Local", "Microsoft", "WindowsApps")
+os.makedirs(_wa_dir)
 _path_was, _la_was = os.environ.get("PATH"), os.environ.get("LOCALAPPDATA")
 _was_windows = codex_engine._WINDOWS
-os.environ["LOCALAPPDATA"] = WA_ENV["LOCALAPPDATA"]
-os.environ["PATH"] = _path_was + ";" + WA_DROP[0]  # POSIX 的 ':' 片段照留,fake codex 才找得到 env / cat
+os.environ["LOCALAPPDATA"] = os.path.join(_tmp, "AppData", "Local")
+os.environ["PATH"] = _path_was + ";" + _wa_dir  # POSIX 的 ':' 片段照留,fake codex 才找得到 env / cat
 try:
     codex_engine._WINDOWS = True
     run_local_turn(engine="codex", codex_bin=new_codex)
-    assert spawned()[1]["PATH"] == _path_was, "Windows:codex 拿到的 PATH 沒有 WindowsApps"
-    assert os.environ["PATH"].endswith(WA_DROP[0]), "只改給 codex 的那份,不動自己的環境"
+    assert spawned()[1]["PATH"] == os.environ["PATH"], "別名目錄沒有 pwsh.exe:不拿"
+    open(os.path.join(_wa_dir, "pwsh.exe"), "w").close()
+    run_local_turn(engine="codex", codex_bin=new_codex)
+    assert spawned()[1]["PATH"] == _path_was, "Windows:有 Store pwsh 時 codex 拿到的 PATH 沒有那一項"
+    assert os.environ["PATH"].endswith(_wa_dir), "只改給 codex 的那份,不動自己的環境"
     codex_engine._WINDOWS = False
     run_local_turn(engine="codex", codex_bin=new_codex)
     assert spawned()[1]["PATH"] == os.environ["PATH"], "macOS / Linux 照舊"

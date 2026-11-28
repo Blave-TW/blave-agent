@@ -427,32 +427,44 @@ def _env_get(env, name):
     return next((v for k, v in env.items() if k.upper() == name.upper() and v), None)
 
 
+_ALIAS_TAIL = "\\appdata\\local\\microsoft\\windowsapps"
+
+
+def _has_pwsh(entry):
+    # lexists: a Store alias is an AppExecLink reparse point that stat may not follow
+    return os.path.lexists(os.path.join(entry.strip().strip('"'), "pwsh.exe"))
+
+
 def _without_windows_apps(env):
     """Windows only. Codex picks its shell with which("pwsh") over PATH before powershell.exe
     (shell-command/src/shell_detect.rs get_powershell_shell, rust-v0.166.0), so the Store pwsh
     alias in %LOCALAPPDATA%\\Microsoft\\WindowsApps wins and the unelevated restricted token
     cannot launch it: every command fails "CreateProcessAsUserW failed: 5" (openai/codex
-    #35871, #60397). Codex's own Store-PowerShell fallback skips the restricted-token backend
+    #35871). Codex's own Store-PowerShell fallback skips the restricted-token backend
     (core/src/tools/runtimes/mod.rs, test leaves_legacy_restricted_token_backend_alone) and no
-    config key picks the shell. Without these entries it finds a non-Store pwsh or System32's
-    powershell.exe. The agent's shell inherits this PATH too (the Store python.exe stub goes)."""
+    config key picks the shell. Drops a WindowsApps entry (the alias dir, anything under it, or
+    under %ProgramFiles%\\WindowsApps) only when it holds a pwsh.exe, so codex falls through to a
+    non-Store pwsh or System32's powershell.exe; users without Store pwsh keep their PATH (their
+    stdio MCP servers and the agent's shell inherit it). The alias dir is also matched by its
+    tail
+    (8.3 short names; a redirected LOCALAPPDATA while PATH still says %USERPROFILE%). Remove once upstream's
+    prepare_powershell_command_for_windows_sandbox covers RestrictedToken (track #35871)."""
     local = _env_get(env, "LOCALAPPDATA")
-    if not local and _env_get(env, "USERPROFILE"):
-        local = ntpath.join(_env_get(env, "USERPROFILE"), "AppData", "Local")
     pf = _env_get(env, "ProgramFiles")
 
     def norm(p):
         return ntpath.normcase(ntpath.normpath(p.strip().strip('"')))
 
-    alias = norm(ntpath.join(local, "Microsoft", "WindowsApps")) if local else None
-    packages = norm(ntpath.join(pf, "WindowsApps")) if pf else None
+    roots = [norm(ntpath.join(local, "Microsoft", "WindowsApps")) if local else None,
+             norm(ntpath.join(pf, "WindowsApps")) if pf else None]
 
     def store(entry):
         if not entry.strip():
             return False
         p = norm(entry)
-        return p == alias or (packages is not None
-                              and (p == packages or p.startswith(packages + "\\")))
+        under = any(r and (p == r or p.startswith(r + "\\")) for r in roots) \
+            or p.endswith(_ALIAS_TAIL) or _ALIAS_TAIL + "\\" in p
+        return under and _has_pwsh(entry)
 
     return {k: ";".join(e for e in v.split(";") if not store(e)) if k.upper() == "PATH" and v else v
             for k, v in env.items()}
