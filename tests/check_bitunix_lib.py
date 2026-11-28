@@ -1,0 +1,629 @@
+"""lib/order_bitunix.py + lib/account_bitunix.py + lib.data.fetch_bitunix_kline against the
+venue's docs — no network.
+
+Replies are Bitunix's OpenAPI doc examples (bitunix.com/api-docs, read 2026-11-28) and, where
+the official SDK or the ccxt pull request's fixtures differ (account as an object, depth
+levels as strings), both forms; values ours. NONE of them is a reply a real key gave:
+tests/live_bitunix_verify.py measures those. requests is replaced for the whole run and any
+unmocked call fails the test.
+
+Asserts: the signature is the docs' two-step SHA-256 over nonce + timestamp + key + sorted
+query + body, recomputed from what was actually sent; the gate (empty verified_modes) sends
+nothing; a position mode outside verified_modes refuses orders; equity = available + frozen +
+margin + both unrealized PnLs, from the list and the object reply; sub-account rows are asked
+away and dropped; positions take the ticker's mark; rules, the min-size gate and closed
+contracts; THE SIDE TABLE for both modes, a hedge close carrying the positionId of the leg it
+closes and capped at its size, no leg = False and nothing sent; HALT; a dropped market POST is
+looked up by clientId and never resent; 30042; the fill price from trade rows when the order
+has no avgPrice; the best bid / ask from the depth, never the ticker; post-only read back;
+cancels read back; position TP/SL on the leg's positionId, the old one replaced, the orphan
+sweep; flows keep on-chain rows only and add the withdrawal fee; error classes and the
+timestamp retry; a parked order found in history; K lines paged back by endTime, a hole asked
+for again, a hole that stays raises (allow_gaps lets it through).
+
+Run: cd blave-agent && .venv/bin/python tests/check_bitunix_lib.py
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+import requests
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+os.chdir(tempfile.mkdtemp(prefix="bitunix-lib-"))  # guard's state/ lands here
+os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = os.getcwd()
+
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond or detail is None else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+class Resp:
+    def __init__(self, body, status=200, date="Sat, 28 Nov 2026 08:00:00 GMT"):
+        self.status_code = status
+        self.text = body if isinstance(body, str) else json.dumps(body)
+        self.headers = {"Date": date}
+
+    def json(self):
+        return json.loads(self.text)
+
+
+def ok(data):
+    return Resp({"code": 0, "data": data, "msg": "Success"})
+
+
+def err(code, msg="x"):
+    return Resp({"code": code, "msg": msg})
+
+
+CALLS = []
+ROUTES = []  # (method, path, responder(params) -> Resp | Exception)
+
+
+def route(method, path, fn):
+    ROUTES.insert(0, (method, path, fn))
+
+
+def fake_request(method, url, headers=None, data=None, timeout=None, params=None):
+    u = urlsplit(url)
+    q = {k: v for k, v in parse_qsl(u.query)}
+    q.update({k: str(v) for k, v in (params or {}).items()})
+    raw = data.decode() if isinstance(data, bytes) else (data or "")
+    body = json.loads(raw) if raw else {}
+    CALLS.append({"method": method.upper(), "host": u.netloc, "path": u.path, "query": q, "body": body,
+                  "raw_query": u.query, "raw_body": raw, "headers": headers or {}})
+    for m, path, fn in ROUTES:
+        if m == method.upper() and u.path == path:
+            out = fn({**q, **body})
+            if isinstance(out, Exception):
+                raise out
+            return out
+    raise AssertionError(f"unmocked {method} {u.netloc}{u.path}")
+
+
+requests.request = fake_request
+requests.get = lambda url, params=None, headers=None, timeout=None: fake_request("GET", url, headers, None, timeout, params)
+
+from lib import account_bitunix as acct, guard, order_bitunix as order, venue_traits  # noqa: E402
+from lib import data as libdata  # noqa: E402
+
+ENV = {"BITUNIX_API_KEY": "not-a-real-key", "BITUNIX_SECRET_KEY": "not-a-real-secret"}
+order.time.sleep = lambda s: None
+acct.time.sleep = lambda s: None
+
+
+def posts(path=None):
+    return [c for c in CALLS if c["method"] == "POST" and (path is None or c["path"] == path)]
+
+
+# ── the gate ─────────────────────────────────────────────────────────────────
+check(venue_traits.verified_modes("bitunix") == () and "bitunix" in venue_traits.unverified(),
+      "lib/venue_traits: bitunix ships with no verified position mode (unverified)")
+check(acct.VERIFIED_MODES == frozenset(), "account_bitunix.VERIFIED_MODES is empty with the row as shipped")
+for label, fn in (("get_equity", lambda: acct.get_equity(ENV)),
+                  ("place_market_order", lambda: order.place_market_order(ENV, "BTCUSDT", "long", 0.01))):
+    del CALLS[:]
+    try:
+        fn()
+        check(False, f"gate shut: {label} raises")
+    except Exception as e:
+        check(getattr(e, "code", None) == acct.UNVERIFIED and not [c for c in CALLS if c["headers"].get("sign")],
+              f"gate shut: {label} refused, nothing signed", (e, CALLS))
+
+acct.VERIFIED_MODES = frozenset({acct.ONE_WAY, acct.HEDGE})  # this process only
+
+# ── signature ────────────────────────────────────────────────────────────────
+doc_body = '{"uid":"2899","arr":[{"id":1,"name":"maple"},{"id":2,"name":"lily"}]}'
+want = hashlib.sha256((hashlib.sha256(("123456" + "20241120123045" + "yourApiKey" + "id1uid200" + doc_body)
+                                      .encode()).hexdigest() + "yourSecretKey").encode()).hexdigest()
+check(acct.sign("yourSecretKey", "123456", "20241120123045", "yourApiKey", "id1uid200", doc_body) == want,
+      "sign = SHA256(SHA256(nonce+timestamp+key+query+body) + secret) (docs' example inputs)")
+check(acct.query_string({"uid": 200, "id": 1}) == "id1uid200" and
+      acct.query_string({"includeSubAccounts": False, "symbol": "BTCUSDT"}) == "includeSubAccountsfalsesymbolBTCUSDT",
+      "query string: sorted by key, key then value, booleans lower-case")
+check(acct.body_string({"a": 1, "b": [1, 2]}) == '{"a":1,"b":[1,2]}', "body: compact JSON, no spaces")
+
+
+def resign(c):
+    """Recompute the signature from the request as it went out."""
+    h = c["headers"]
+    q = "".join(f"{k}{unquote(v)}" for k, v in sorted(parse_qsl(c["raw_query"])))
+    return acct.sign(ENV["BITUNIX_SECRET_KEY"], h["nonce"], h["timestamp"], h["api-key"], q, c["raw_body"])
+
+
+# ── account ──────────────────────────────────────────────────────────────────
+ACCOUNT_DOC = [{"marginCoin": "USDT", "available": "1000", "frozen": "0", "margin": "10", "transfer": "1000",
+                "positionMode": "HEDGE", "crossUnrealizedPNL": "2", "isolationUnrealizedPNL": "0", "bonus": "5"}]
+FUT = "/api/v1/futures/account"
+route("GET", FUT, lambda p: ok(ACCOUNT_DOC))
+route("GET", "/api/spot/v1/user/account", lambda p: ok([{"coin": "USDT", "balance": "20", "balanceLocked": "0"},
+                                                        {"coin": "ETH", "balance": "0.5", "balanceLocked": "0.5"},
+                                                        {"coin": "DEAD", "balance": "3", "balanceLocked": "0"}]))
+route("GET", "/api/spot/v1/market/last_price", lambda p: ok("2000") if p["symbol"] == "ETHUSDT" else err(2, "no pair"))
+del CALLS[:]
+eq = acct.get_equity(ENV)
+check(eq["equity"] == 1012.0 and eq["currency"] == "USDT",
+      "equity = available + frozen + margin + cross + isolated uPnL (bonus left out)", eq)
+check(eq["accounts"] == {"futures": 1012.0, "spot": 20.0} and not [c for c in CALLS if c["path"].endswith("last_price")],
+      "accounts: futures + the spot wallet's stablecoins, no per-coin price call on an equity read", eq)
+c = next(c for c in CALLS if c["path"] == FUT)
+check(c["host"] == "fapi.bitunix.com" and c["query"] == {"marginCoin": "USDT"} and c["headers"]["sign"] == resign(c)
+      and len(c["headers"]["nonce"]) == 32 and c["headers"]["api-key"] == ENV["BITUNIX_API_KEY"],
+      "a signed GET: what is signed is what is sent (query, nonce, key)")
+route("GET", FUT, lambda p: ok(ACCOUNT_DOC[0]))
+check(acct.get_equity(ENV)["equity"] == 1012.0, "the SDK's object form of the account reply reads the same")
+h = acct.get_holdings(ENV)
+check([(x["asset"], x["wallet"], x["usdt_value"]) for x in h] ==
+      [("ETH", "spot", 2000.0), ("USDT", "futures", 1010.0), ("USDT", "spot", 20.0), ("DEAD", "spot", None)],
+      "holdings: futures USDT + spot coins, an unpriceable coin listed with value None", h)
+
+# ── errors ───────────────────────────────────────────────────────────────────
+for code, kind in (("10004", "credential"), ("10007", "credential"), ("403", "credential"),
+                   ("10005", "transient"), ("10006", "transient"), ("10011", "unknown")):
+    route("GET", FUT, lambda p, code=code: err(int(code)))
+    try:
+        acct.account_row(ENV)
+        check(False, f"{code} raises")
+    except Exception as e:
+        check(acct.classify(e) == kind, f"{code} is {kind.upper()}", acct.classify(e))
+check(acct.classify(requests.exceptions.ConnectionError()) == "transient", "a connection error is TRANSIENT")
+skew = {"n": 0}
+
+
+def skewed(p):
+    skew["n"] += 1
+    return err(10011) if skew["n"] == 1 else ok(ACCOUNT_DOC)
+
+
+route("GET", FUT, skewed)
+check(acct.account_row(ENV)["available"] == "1000" and skew["n"] == 2,
+      "10011 re-reads the clock off the Date header and retries once")
+route("GET", FUT, lambda p: Resp({"code": 10007, "msg": f"bad sign for {ENV['BITUNIX_API_KEY']}"}))
+try:
+    acct.account_row(ENV)
+except Exception as e:
+    check(ENV["BITUNIX_API_KEY"] not in str(e) and "secret does not match" in str(e),
+          "an error message never carries the key, and says what the code means")
+route("GET", FUT, lambda p: ok(ACCOUNT_DOC))
+
+# ── positions ────────────────────────────────────────────────────────────────
+POS = "/api/v1/futures/position/get_pending_positions"
+POS_DOC = {"positionId": "12345678", "symbol": "BTCUSDT", "qty": "0.5", "entryValue": "30000", "side": "LONG",
+           "positionMode": "HEDGE", "marginMode": "ISOLATION", "leverage": 100, "fee": "0.1", "funding": "-0.2",
+           "realizedPNL": "102.9", "margin": "300", "unrealizedPNL": "1.5", "liqPrice": "22209",
+           "marginRate": "0.01", "avgOpenPrice": "60000", "ctime": 1691382137448, "mtime": 1691382137448}
+LEGS = {"rows": [POS_DOC]}
+
+
+def positions(p):
+    rows = [r for r in LEGS["rows"] if not p.get("symbol") or r["symbol"] == p["symbol"]]
+    return ok(rows)
+
+
+route("GET", POS, positions)
+TICKERS = [{"symbol": "BTCUSDT", "markPrice": "60010", "lastPrice": "60011", "open": "1", "last": "1",
+            "quoteVol": "0", "baseVol": "0", "high": "1", "low": "1"},
+           {"symbol": "ETHUSDT", "markPrice": "2000", "lastPrice": "2001", "open": "1", "last": "1",
+            "quoteVol": "0", "baseVol": "0", "high": "1", "low": "1"}]
+route("GET", "/api/v1/futures/market/tickers", lambda p: ok(TICKERS))
+LEGS["rows"] = [POS_DOC, {**POS_DOC, "positionId": "999", "symbol": "ETHUSDT", "subAccountId": 4242}]
+del CALLS[:]
+ps = acct.get_positions(ENV)
+check(ps == [{"symbol": "BTCUSDT", "side": "long", "size": 0.5, "mark_price": 60010.0, "entry_price": 60000.0,
+              "unrealized_pnl": 1.5, "margin": 300.0, "leverage": 100.0}],
+      "positions: base qty, canonical symbol, the ticker's mark; a sub-account's row dropped", ps)
+check(next(c for c in CALLS if c["path"] == POS)["query"].get("includeSubAccounts") == "false",
+      "positions are asked for without sub-accounts")
+TICKERS_NO_BTC = [TICKERS[1]]
+route("GET", "/api/v1/futures/market/tickers", lambda p: ok(TICKERS_NO_BTC))
+try:
+    acct.get_positions(ENV)
+    check(False, "a position with no mark raises")
+except Exception:
+    check(True, "a non-zero position with no mark price raises (never read as flat)")
+route("GET", "/api/v1/futures/market/tickers", lambda p: ok(TICKERS))
+
+# ── rules ────────────────────────────────────────────────────────────────────
+PAIR = {"symbol": "BTCUSDT", "base": "BTC", "quote": "USDT", "minTradeVolume": "0.0001", "minBuyPriceOffset": "-0.95",
+        "maxSellPriceOffset": "100", "maxLimitOrderVolume": "100000", "maxMarketOrderVolume": "50000",
+        "basePrecision": 4, "quotePrecision": 1, "minLeverage": 1, "maxLeverage": 125, "defaultLeverage": 20,
+        "defaultMarginMode": 1, "priceProtectScope": "0.02", "symbolStatus": "OPEN", "isApiSupported": True,
+        "maxFundingRate": "0.3", "minFundingRate": "-0.3"}
+PAIRS = {"BTCUSDT": PAIR}
+route("GET", "/api/v1/futures/market/trading_pairs", lambda p: ok([PAIRS[p["symbols"]]] if p["symbols"] in PAIRS else []))
+r = order.get_contract_rules(ENV, "BTCUSDT")
+check(r == {"step": "0.0001", "min_qty": 0.0001, "min_notional": 0.0, "contract_value": 1.0, "tick": "0.1"},
+      "rules: step and tick from the precisions, min in base coin", r)
+check(order.format_qty(ENV, "BTCUSDT", 0.12349) == "0.1234", "format_qty floors to the step")
+try:
+    order.format_qty(ENV, "BTCUSDT", 0.00009)
+    check(False, "below the minimum raises")
+except ValueError as e:
+    check("below_min_size" in str(e), "below minTradeVolume raises with the below-min token")
+for label, patch in (("isApiSupported false", {"isApiSupported": False}),
+                     ("symbolStatus CANCEL_ONLY", {"symbolStatus": "CANCEL_ONLY"})):
+    PAIRS["XUSDT"] = {**PAIR, "symbol": "XUSDT", **patch}
+    try:
+        order.get_contract_rules(ENV, "XUSDT")
+        check(False, f"{label} refused")
+    except Exception as e:
+        check("symbol_unavailable" in str(e), f"{label}: symbol_unavailable")
+    order._rules_cache.pop("XUSDT", None)
+check(order.venue_symbol("btc-usdt") == "BTCUSDT" and libdata.normalize_symbol("BTCUSDT") == "BTCUSDT",
+      "symbols: Bitunix's name is the canonical one, lib.data.normalize_symbol leaves it")
+
+# ── THE SIDE TABLE ───────────────────────────────────────────────────────────
+MODE = {"m": "HEDGE"}
+route("GET", "/api/v1/futures/account/position_mode", lambda p: ok({"positionMode": MODE["m"]}))
+PLACE = "/api/v1/futures/trade/place_order"
+DETAIL = "/api/v1/futures/trade/get_order_detail"
+ORDERS = {}
+placed_n = {"n": 0}
+
+
+def place(p):
+    placed_n["n"] += 1
+    oid = f"o{placed_n['n']}"
+    ORDERS[oid] = {"orderId": oid, "clientId": p.get("clientId"), "symbol": p["symbol"], "qty": p["qty"],
+                   "tradeQty": p["qty"], "status": "FILLED", "fee": "0.03", "avgPrice": "60000",
+                   "reduceOnly": bool(p.get("reduceOnly")), "side": p["side"]}
+    return ok({"orderId": oid, "clientId": p.get("clientId")})
+
+
+def detail(p):
+    if p.get("orderId") in ORDERS:
+        return ok(ORDERS[p["orderId"]])
+    hit = [o for o in ORDERS.values() if p.get("clientId") and o["clientId"] == p.get("clientId")]
+    return ok(hit[0]) if hit else err(20007, "Order not found")
+
+
+route("POST", PLACE, place)
+route("GET", DETAIL, detail)
+LONG = {**POS_DOC, "positionId": "L1", "qty": "0.5", "side": "LONG"}
+SHORT = {**POS_DOC, "positionId": "S1", "qty": "0.3", "side": "SHORT"}
+LEGS["rows"] = [LONG, SHORT]
+
+
+def last_body():
+    return posts(PLACE)[-1]["body"]
+
+
+def side_fields(b):
+    return {k: b[k] for k in ("side", "tradeSide", "positionId", "reduceOnly", "qty") if k in b}
+
+
+del CALLS[:]
+order.place_market_order(ENV, "BTCUSDT", "long", 0.01)
+check(side_fields(last_body()) == {"side": "BUY", "tradeSide": "OPEN", "qty": "0.01"}, "hedge open long: BUY + OPEN",
+      side_fields(last_body()))
+order.place_market_order(ENV, "BTCUSDT", "short", 0.01)
+check(side_fields(last_body()) == {"side": "SELL", "tradeSide": "OPEN", "qty": "0.01"}, "hedge open short: SELL + OPEN")
+order.close_position_partial(ENV, "BTCUSDT", "long", 0.2)
+check(side_fields(last_body()) == {"side": "BUY", "tradeSide": "CLOSE", "positionId": "L1", "qty": "0.2"},
+      "hedge close long: BUY + CLOSE + the LONG leg's positionId", side_fields(last_body()))
+order.close_position_partial(ENV, "BTCUSDT", "short", 5)
+check(side_fields(last_body()) == {"side": "SELL", "tradeSide": "CLOSE", "positionId": "S1", "qty": "0.3"},
+      "hedge close short: SELL + CLOSE + the SHORT leg's positionId, capped at the leg's 0.3",
+      side_fields(last_body()))
+check(all(c["headers"]["sign"] == resign(c) and c["raw_body"] == acct.body_string(c["body"]) for c in posts(PLACE)),
+      "a signed POST: the body signed is the body sent, compact")
+LEGS["rows"] = [SHORT]
+del CALLS[:]
+check(order.close_position_partial(ENV, "BTCUSDT", "long", 0.2) is False and not posts(),
+      "hedge close of a leg that is not there: False, nothing sent")
+LEGS["rows"] = [LONG, {**LONG, "positionId": "L2"}]
+try:
+    order.close_position_partial(ENV, "BTCUSDT", "long", 0.1)
+    check(False, "two rows for one leg refused")
+except Exception as e:
+    check("refusing to pick" in str(e) and not posts(), "two positions on one leg: refused, nothing sent")
+MODE["m"] = "ONE_WAY"
+LEGS["rows"] = [{**LONG, "positionMode": "ONE_WAY"}]
+order.close_position_partial(ENV, "BTCUSDT", "long", 0.2)
+check(side_fields(last_body()) == {"side": "SELL", "reduceOnly": True, "qty": "0.2"},
+      "one-way close long: SELL + reduceOnly, no tradeSide / positionId", side_fields(last_body()))
+order.place_market_order(ENV, "BTCUSDT", "short", 0.02)
+check(side_fields(last_body()) == {"side": "SELL", "qty": "0.02"}, "one-way open short: SELL, nothing else")
+LEGS["rows"] = [{**SHORT, "positionMode": "ONE_WAY"}]
+order.close_position_partial(ENV, "BTCUSDT", "short", 0.1)
+check(side_fields(last_body()) == {"side": "BUY", "reduceOnly": True, "qty": "0.1"}, "one-way close short: BUY + reduceOnly")
+check(order.get_position_mode(ENV) == "oneway", "get_position_mode: 'oneway' (venue_wiring's spelling)")
+for b, want in (({"tradeSide": "CLOSE"}, "reduce"), ({"reduceOnly": True}, "reduce"), ({"tradeSide": "OPEN"}, "entry"),
+                ({}, "entry")):
+    check(order._order_intent("POST", PLACE, b) == want, f"guard intent of {b or 'a bare order'}: {want}")
+
+# the position-mode gate: only verified modes trade
+acct.VERIFIED_MODES = frozenset({acct.ONE_WAY})
+MODE["m"] = "HEDGE"
+LEGS["rows"] = [LONG]
+del CALLS[:]
+try:
+    order.place_market_order(ENV, "BTCUSDT", "long", 0.01)
+    check(False, "an unverified position mode refuses orders")
+except Exception as e:
+    check(getattr(e, "code", None) == acct.UNVERIFIED and not posts(),
+          "hedge not verified: the order is refused, nothing sent")
+acct.VERIFIED_MODES = frozenset({acct.ONE_WAY, acct.HEDGE})
+
+# ── fills ────────────────────────────────────────────────────────────────────
+TRADES = "/api/v1/futures/trade/get_history_trades"
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01)
+check(res == {"avg_price": 60000.0, "executed_qty": 0.01, "commission": 0.03, "order_id": res["order_id"]},
+      "market order: what Bitunix reports (avgPrice, tradeQty, fee)", res)
+
+
+def place_no_avg(p):
+    out = place(p)
+    o = ORDERS[f"o{placed_n['n']}"]
+    o.pop("avgPrice")
+    o.pop("fee")
+    return out
+
+
+route("POST", PLACE, place_no_avg)
+route("GET", TRADES, lambda p: ok({"tradeList": [
+    {"tradeId": "1", "orderId": p["orderId"], "qty": "0.004", "price": "60000", "fee": "0.01"},
+    {"tradeId": "2", "orderId": p["orderId"], "qty": "0.006", "price": "60100", "fee": "0.02"}], "total": 2}))
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01)
+check(abs(res["avg_price"] - 60060.0) < 1e-6 and abs(res["commission"] - 0.03) < 1e-9,
+      "no avgPrice on the order (docs' examples): price and fee from its trade rows", res)
+route("POST", PLACE, place)
+
+# a dropped POST is looked up by clientId, never resent
+drop = {"n": 0}
+
+
+def dropped(p):
+    drop["n"] += 1
+    place(p)
+    return requests.exceptions.ReadTimeout("read timed out")
+
+
+route("POST", PLACE, dropped)
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rc1")
+check(drop["n"] == 1 and res["executed_qty"] == 0.01, "a POST whose answer was lost is found by its clientId, sent once")
+route("POST", PLACE, lambda p: (drop.__setitem__("n", drop["n"] + 1), requests.exceptions.ReadTimeout("t"))[1])
+drop["n"] = 0
+try:
+    order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rc2")
+    check(False, "an unfound dropped POST raises")
+except order.OrderNotConfirmed as e:
+    check(drop["n"] == 1 and e.parkable() and e.client_order_id == "rc2" and e.venue_symbol == "BTCUSDT",
+          "not found: OrderNotConfirmed, parkable, the POST sent once")
+route("POST", PLACE, lambda p: err(30042, "Client ID duplicate"))
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rc1")
+check(res["order_id"] == next(o for o in ORDERS.values() if o["clientId"] == "rc1")["orderId"],
+      "30042 (duplicate clientId) resolves to the order that id names")
+route("POST", PLACE, place)
+
+# HALT freeze
+guard.trip_halt("test", "user")
+del CALLS[:]
+for label, fn in (("an entry", lambda: order.place_market_order(ENV, "BTCUSDT", "long", 0.01)),
+                  ("a bare close", lambda: order.close_position_partial(ENV, "BTCUSDT", "long", 0.01))):
+    try:
+        fn()
+        check(False, f"HALT refuses {label}")
+    except guard.Halted:
+        check(not posts(), f"HALT refuses {label} before the transport")
+with guard.halt_close_pass("BTCUSDT", "test"):
+    order.close_position_partial(ENV, "BTCUSDT", "long", 0.01)
+check(bool(posts(PLACE)), "HALT lets the user's explicit close (halt_close_pass) through")
+guard.clear_halt("test")
+
+# ── best bid / ask from the depth ────────────────────────────────────────────
+DEPTH = {"b": {"asks": [[0.1001, 0.1], [0.1002, 10]], "bids": [[0.1, 1], [0.0999, 10.23]]}}
+route("GET", "/api/v1/futures/market/depth", lambda p: ok(DEPTH["b"]))
+del CALLS[:]
+bbo = order.get_bbo(ENV, "BTCUSDT")
+check(bbo == {"bid": 0.1, "ask": 0.1001} and not [c for c in CALLS if c["path"].endswith("/tickers")],
+      "get_bbo: the depth's top (docs' numbers), the ticker never read", bbo)
+DEPTH["b"] = {"asks": [["60100.5", "2.5"], ["60101", "1"]], "bids": [["60100", "3"], ["60099.5", "4"]]}
+check(order.get_bbo(ENV, "BTCUSDT") == {"bid": 60100.0, "ask": 60100.5}, "get_bbo: string levels (ccxt fixture) too")
+DEPTH["b"] = {"asks": [], "bids": [["60100", "3"]]}
+try:
+    order.get_bbo(ENV, "BTCUSDT")
+    check(False, "an empty side raises")
+except Exception:
+    check(True, "an empty book side raises — mark or last is never a stand-in")
+check(order.get_mark_price(ENV, "BTCUSDT") == 60010.0, "mark price = the ticker's markPrice")
+
+# ── limit layer ──────────────────────────────────────────────────────────────
+MODE["m"] = "HEDGE"
+LEGS["rows"] = [LONG]
+
+
+def place_resting(p, end="NEW"):
+    out = place(p)
+    o = ORDERS[f"o{placed_n['n']}"]
+    o.update({"status": end, "tradeQty": "0"})
+    return out
+
+
+route("POST", PLACE, place_resting)
+lo = order.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 59999.97, post_only=True, client_order_id="rcL1")
+b = last_body()
+check(lo["status"] == "open" and b["effect"] == "POST_ONLY" and b["orderType"] == "LIMIT" and b["price"] == "59999.9",
+      "post-only limit: effect POST_ONLY, a buy's price rounded down to the tick", (lo, b))
+route("POST", PLACE, lambda p: place_resting(p, "CANCELED"))
+check(order.place_limit_order(ENV, "BTCUSDT", "long", 0.01, 60200, post_only=True)["status"] == "post_only_rejected",
+      "a post-only Bitunix cancelled at once with nothing filled is post_only_rejected")
+CANCEL = "/api/v1/futures/trade/cancel_orders"
+route("POST", CANCEL, lambda p: ok({"successList": [{"orderId": p["orderList"][0].get("orderId")}], "failureList": []}))
+ORDERS[lo["order_id"]]["status"] = "CANCELED"
+check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "canceled",
+      "cancel: read back CANCELED → canceled")
+ORDERS[lo["order_id"]].update({"status": "FILLED", "tradeQty": "0.01"})
+check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "order_finished",
+      "cancel of a filled order: order_finished")
+check(order.cancel_order(ENV, "BTCUSDT", "nope")["status"] == "order_not_found", "cancel of an unknown order: order_not_found")
+ORDERS[lo["order_id"]].update({"status": "NEW", "tradeQty": "0"})
+check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "cancel_accepted",
+      "cancel taken but the order still reads open: cancel_accepted (the caller confirms)")
+route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: ok({"orderList": [
+    {"orderId": "11111", "qty": "1", "tradeQty": "0", "price": "60000", "symbol": "BTCUSDT", "status": "NEW",
+     "type": "LIMIT", "side": "BUY", "effect": "GTC", "reduceOnly": False, "clientId": "rc2611280000001"}], "total": 1}))
+check(order.get_open_orders(ENV) == [{"order_id": "11111", "client_order_id": "rc2611280000001", "symbol": "BTCUSDT",
+                                      "side": "BUY", "type": "LIMIT", "price": 60000.0, "reduce_only": False}],
+      "get_open_orders carries order_id and client_order_id (the orphan sweep's fingerprint)")
+route("POST", PLACE, place)
+
+# ── position TP/SL ───────────────────────────────────────────────────────────
+TPSL = {"rows": [{"id": "old", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1"},
+                 {"id": "ghost", "positionId": "GONE", "symbol": "BTCUSDT", "slPrice": "1"}]}
+route("GET", "/api/v1/futures/tpsl/get_pending_orders", lambda p: ok(list(TPSL["rows"])))
+
+
+def tpsl_cancel(p):
+    TPSL["rows"] = [r for r in TPSL["rows"] if r["id"] != p["orderId"]]
+    return ok({"orderId": p["orderId"]})
+
+
+def tpsl_place(p):
+    TPSL["rows"].append({"id": "new", "positionId": p["positionId"], "symbol": p["symbol"],
+                         "slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice")})
+    return ok({"orderId": "new"})
+
+
+route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
+route("POST", "/api/v1/futures/tpsl/position/place_order", tpsl_place)
+del CALLS[:]
+prot = order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000.04, tp_price=65000.06)
+b = posts("/api/v1/futures/tpsl/position/place_order")[-1]["body"]
+check(prot == {"sl": {"algoId": "new"}, "tp": {"algoId": "new"}} and b["positionId"] == "L1"
+      and b["slStopType"] == "MARK_PRICE" and b["tpStopType"] == "MARK_PRICE",
+      "TP/SL: one position TP/SL on the LONG leg's positionId, both on the mark price", b)
+check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")] == ["old"],
+      "the position's old TP/SL is cancelled first (one per position), nothing else")
+swept = order.sweep_orphan_stops(ENV)
+check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"new"},
+      "orphan sweep cancels only a TP/SL whose position is gone", (swept, TPSL["rows"]))
+LEGS["rows"] = []
+try:
+    order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=1)
+    check(False, "no position to protect raises")
+except order.ProtectionFailed:
+    check(True, "no leg to protect: ProtectionFailed")
+
+# ── flows ────────────────────────────────────────────────────────────────────
+DEPOSITS = [
+    {"id": "d1", "transactionHash": "0xaa", "coin": "USDT", "type": "deposit", "amount": "100", "status": "success",
+     "ctime": 1764300000000},
+    {"id": "d2", "transactionHash": None, "coin": "USDT", "type": "inside_transfer_in", "amount": "10",
+     "status": "success", "ctime": 1764300000000},
+    {"id": "d3", "transactionHash": "0xbb", "coin": "USDT", "type": "deposit", "amount": "5", "status": "pending",
+     "ctime": 1764300000000}]
+WITHDRAWS = [
+    {"id": "w1", "type": "withdraw", "coin": "USDT", "amount": "19", "fee": "1", "feeCoin": "USDT", "status": "success",
+     "ctime": 1764303600000, "transactionHash": "0xcc"},
+    {"id": "w2", "type": "inside_transfer_out", "coin": "USDT", "amount": "7", "status": "success",
+     "ctime": 1764303600000}]
+route("POST", "/api/spot/v1/deposit/page", lambda p: ok(DEPOSITS))
+route("POST", "/api/spot/v1/withdraw_transfer/page", lambda p: ok(WITHDRAWS))
+acct.time.time = lambda: 1764400000.0
+del CALLS[:]
+fl = acct.get_flows(ENV, 1764200000)
+check(fl == [{"ts": 1764300000, "direction": "in", "currency": "USDT", "amount": 100.0, "txid": "0xaa"},
+             {"ts": 1764303600, "direction": "out", "currency": "USDT", "amount": 20.0, "txid": "0xcc"}],
+      "flows: completed on-chain rows only (transfers to other users dropped), withdrawal + its fee", fl)
+check({c["body"]["type"] for c in posts()} == {"deposit", "withdraw"} and all(c["host"] == "openapi.bitunix.com"
+                                                                               for c in posts()),
+      "flows ask the spot host for type deposit / withdraw")
+route("GET", "/api/spot/v1/user/info", lambda p: Resp({"code": "0", "msg": "result.success", "data": {"uid": 681979174},
+                                                       "success": True}))
+check(acct.get_account_id(ENV) == "681979174", "account id = user/info uid (string code \"0\" is success)")
+
+# ── parked order ─────────────────────────────────────────────────────────────
+route("GET", "/api/v1/futures/trade/get_history_orders", lambda p: ok({"orderList": [
+    {"orderId": "h1", "clientId": "rcP", "qty": "0.01", "tradeQty": "0.01", "status": "FILLED", "avgPrice": "61000",
+     "symbol": "BTCUSDT"}], "total": 1}))
+check(order.resolve_unknown_order(ENV, "BTCUSDT", client_order_id="rcP", parked_at=1764300000) == (0.01, 61000.0),
+      "a parked order the detail endpoint no longer finds is read from history")
+check(order.resolve_unknown_order(ENV, "BTCUSDT", client_order_id="rcQ", parked_at=1764300000) is None,
+      "not in history either: still unknown (None), never released")
+
+# ── K lines: paged back by endTime, holes asked for again ────────────────────
+STEP = 3600_000
+T0 = 1764288000000  # 2025-11-28 00:00 UTC
+SERIES = {t: {"open": "1", "high": "2", "low": "0.5", "close": "1.5", "time": t, "quoteVol": "10", "baseVol": "7",
+              "type": "LAST_PRICE"} for t in range(T0, T0 + 48 * STEP, STEP)}
+SKIP_ONCE = {T0 + 30 * STEP}
+NEVER = set()
+KCALLS = []
+
+
+def kline_get(url, params=None, timeout=None, **kw):
+    KCALLS.append(dict(params))
+    end, limit = int(params["endTime"]), int(params["limit"])
+    rows = [SERIES[t] for t in sorted(SERIES, reverse=True) if t < end][:limit]
+    if len(KCALLS) == 1:
+        rows = [r for r in rows if r["time"] not in SKIP_ONCE]
+    rows = [r for r in rows if r["time"] not in NEVER]
+    return Resp({"code": 0, "data": rows, "msg": "Success"})
+
+
+libdata._retry_get = kline_get
+libdata._BITUNIX_PAGE = 20
+df = libdata._fetch_bitunix_kline_raw("BTCUSDT", "1h", "2025-11-28", "2025-11-30")
+check(len(df) == 48 and df.index[0].value // 1_000_000 == T0 and float(df["Volume"].iloc[0]) == 7.0,
+      "48 hourly bars, volume = baseVol", (len(df), df.index[:2]))
+check(all("startTime" not in p and p["interval"] == "1h" for p in KCALLS) and int(KCALLS[0]["endTime"]) == T0 + 48 * STEP
+      and int(KCALLS[1]["endTime"]) == min(int(r["time"]) for r in [SERIES[t] for t in SERIES
+                                                                     if T0 + 28 * STEP <= t < T0 + 48 * STEP]),
+      "paged back from endTime (exclusive) with limit, never startTime", KCALLS[:3])
+check(any(int(p["endTime"]) == T0 + 31 * STEP and int(p["limit"]) == 2 for p in KCALLS),
+      "the bar Bitunix skipped is asked for once more (endTime = the bar after the hole)")
+libdata._extend_cache_monthly = lambda prefix, params, fn, start, end, **kw: fn(start, end)
+del KCALLS[:]
+NEVER.add(T0 + 10 * STEP)
+try:
+    libdata.fetch_bitunix_kline("BTCUSDT", "1h", "2025-11-28", "2025-11-30")
+    check(False, "a hole that stays raises")
+except RuntimeError as e:
+    check("1 bar(s) missing" in str(e) and "allow_gaps" in str(e), "a hole that stays after the re-ask raises", e)
+del KCALLS[:]
+got = libdata.fetch_bitunix_kline("BTCUSDT", "1h", "2025-11-28", "2025-11-30", allow_gaps=True)
+check(len(got) == 47, "allow_gaps=True returns the series with its hole")
+route("GET", "/api/v1/futures/market/kline", lambda p: AssertionError("data.py uses _retry_get"))
+try:
+    libdata.fetch_bitunix_kline("BTCUSDT", "3min", "2025-11-28", "2025-11-30")
+    check(False, "3min refused")
+except ValueError:
+    check(True, "an interval Bitunix does not have (3min) is refused")
+check(venue_traits.get("bitunix", "native_kline") == "fetch_bitunix_kline" and hasattr(libdata, "fetch_bitunix_kline"),
+      "venue_traits names the fetcher lib.data ships")
+
+# ── desktop: the same gate opens the app's bind ──────────────────────────────
+import ast  # noqa: E402
+import types  # noqa: E402
+
+src = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
+stmt = next(n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Assign) and len(n.targets) == 1
+            and ast.unparse(n.targets[0]) == "cl.LOCAL_OPEN_VENUES")
+
+
+def open_list(modes):
+    stub = types.SimpleNamespace(LOCAL_OPEN_VENUES=frozenset({"PAPER"}), venue_traits=types.SimpleNamespace(
+        SINOPAC="sinopac", verified_modes=lambda v: tuple(modes) if v == "bitunix" else ()))
+    exec(ast.get_source_segment(src, stmt), {"cl": stub})
+    return stub.LOCAL_OPEN_VENUES
+
+
+check("BITUNIX" not in open_list(()) and "BITUNIX" in open_list(("one_way",)),
+      "runtime/local_daemon: an empty gate keeps BITUNIX off the desktop bind, one verified mode opens it")
+cl_src = ast.parse(open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read())
+checks = next(ast.literal_eval(n.value) for n in ast.walk(cl_src) if isinstance(n, ast.Assign)
+              and len(n.targets) == 1 and ast.unparse(n.targets[0]) == "_LOCAL_KEY_CHECKS")
+check(checks.get("BITUNIX") == ("BITUNIX_API_KEY", "BITUNIX_SECRET_KEY"),
+      "runtime/command_listener: the desktop bind checks the BITUNIX_* pair with a signed read")
+
+print("all passed" if not fails else f"FAILED: {fails}")
+sys.exit(1 if fails else 0)

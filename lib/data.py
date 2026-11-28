@@ -1496,6 +1496,110 @@ def fetch_bingx_kline(symbol, interval, start, end):
     return _drop_forming_bar(_sanity_check_ohlc(df, f'{symbol} {interval} bingx_kline'), interval)
 
 
+_BITUNIX_KLINE = 'https://fapi.bitunix.com/api/v1/futures/market/kline'
+
+# Bitunix spells minutes 'm' and has no 3-minute bar.
+_BITUNIX_INTERVALS = {
+    '1min': '1m', '5min': '5m', '15min': '15m', '30min': '30m',
+    '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '8h': '8h', '12h': '12h',
+    '1d': '1d', '3d': '3d', '1w': '1w',
+}
+
+# Docs (changelog 2026-10-27): at most 200 bars a page, paged back from endTime with limit (no
+# startTime), the bar opening AT endTime excluded, closed bars only; 10 requests/s per IP.
+# Until that date the history query could skip bars in the middle of a range, so every series
+# is checked for holes and a hole is asked for once more before anything is returned.
+_BITUNIX_PAGE = 200
+_BITUNIX_LIMITER = _RateLimiter(5, 1)
+
+
+def _bitunix_page(symbol, bx_interval, end_ms, limit):
+    _BITUNIX_LIMITER.acquire()
+    body = _retry_get(_BITUNIX_KLINE, params={
+        'symbol': symbol, 'interval': bx_interval, 'endTime': end_ms, 'limit': limit,
+    }, timeout=30).json()
+    # errors are HTTP 200 with a non-zero code: a short series must never pass for "no history"
+    if str(body.get('code')) != '0':
+        raise RuntimeError(f"Bitunix kline {symbol} {bx_interval}: code={body.get('code')} {body.get('msg')}")
+    return [r for r in body.get('data') or [] if isinstance(r, dict) and r.get('time') is not None]
+
+
+def _kline_holes(times_ms, step_ms):
+    """(after_ms, before_ms) for every pair of neighbouring bars further apart than one step."""
+    return [(a, b) for a, b in zip(times_ms, times_ms[1:]) if b - a > step_ms]
+
+
+def _fetch_bitunix_kline_raw(symbol, interval, start, end):
+    bx_interval = _BITUNIX_INTERVALS.get(interval)
+    if bx_interval is None:
+        raise ValueError(f"fetch_bitunix_kline: unsupported interval {interval!r} "
+                         f"(supported: {', '.join(_BITUNIX_INTERVALS)})")
+    step_ms = int(pd.Timedelta(interval).total_seconds() * 1000)
+    to_ms = lambda s: int((datetime.strptime(s, '%Y-%m-%d') - _EPOCH).total_seconds() * 1000)
+    start_ms = to_ms(start)
+    end_ms = to_ms(end) if end else int(
+        (datetime.now(timezone.utc).replace(tzinfo=None) - _EPOCH).total_seconds() * 1000)
+
+    bars, cursor_ms = {}, end_ms
+    while cursor_ms > start_ms:
+        page = _bitunix_page(symbol, bx_interval, cursor_ms, _BITUNIX_PAGE)
+        if not page:
+            break
+        for r in page:
+            bars[int(r['time'])] = r
+        oldest = min(int(r['time']) for r in page)
+        if oldest >= cursor_ms:
+            break            # no progress — stop instead of spinning forever
+        cursor_ms = oldest
+    times = sorted(t for t in bars if start_ms <= t < end_ms)
+    for after, before in _kline_holes(times, step_ms):
+        missing = (before - after) // step_ms - 1
+        for r in _bitunix_page(symbol, bx_interval, before, min(_BITUNIX_PAGE, missing + 1)):
+            bars.setdefault(int(r['time']), r)
+
+    cols = ['Open', 'High', 'Low', 'Close', 'Volume']
+    rows = [bars[t] for t in sorted(bars) if start_ms <= t < end_ms]
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    # baseVol is the coin volume (docs: "Volume in base coin")
+    df = pd.DataFrame([[r['time'], r['open'], r['high'], r['low'], r['close'], r.get('baseVol', 0)]
+                       for r in rows], columns=['time'] + cols)
+    df['time'] = pd.to_datetime(df['time'].astype('int64'), unit='ms', utc=True)
+    df = df.set_index('time').sort_index()
+    df = df[~df.index.duplicated(keep='first')]
+    return df[cols].astype(float)
+
+
+def fetch_bitunix_kline(symbol, interval, start, end, allow_gaps=False):
+    """OHLCV for a Bitunix USDT perpetual, straight from Bitunix's public API — no key needed.
+
+    `symbol` is the strategy's dashless SYMBOL ('BTCUSDT') — Bitunix names its contracts the
+    same way. Volume is in coins. No '3min'. Bars missing in the middle of the series (Bitunix's
+    history query skipped some until 2026-10-27; a maintenance window is a real hole) are asked
+    for once more; still missing → RuntimeError naming the first hole, unless allow_gaps=True
+    (then the holes are logged and left as they are — say so wherever the result is reported).
+    """
+    df = _extend_cache_monthly(
+        'bitunix_kline', {'symbol': symbol, 'period': interval},
+        lambda s, e: _fetch_bitunix_kline_raw(symbol, interval, s, e),
+        start, end,
+    )
+    df = _drop_forming_bar(_sanity_check_ohlc(df, f'{symbol} {interval} bitunix_kline'), interval)
+    if len(df) > 1 and interval in _BITUNIX_INTERVALS:
+        step_ms = int(pd.Timedelta(interval).total_seconds() * 1000)
+        times = [int(t.value // 1_000_000) for t in df.index]
+        holes = _kline_holes(times, step_ms)
+        if holes:
+            first = pd.Timestamp(holes[0][0], unit='ms', tz='UTC')
+            missing = sum((b - a) // step_ms - 1 for a, b in holes)
+            msg = (f"Bitunix kline {symbol} {interval}: {missing} bar(s) missing in {len(holes)} hole(s), "
+                   f"first after {first:%Y-%m-%d %H:%M} UTC (asked for again, still missing)")
+            if not allow_gaps:
+                raise RuntimeError(msg + " — pass allow_gaps=True to use the series with its holes")
+            logging.warning(msg)
+    return df
+
+
 _OKX_CANDLES = 'https://www.okx.com/api/v5/market/history-candles'
 
 # OKX's plain 6H/12H/1D/1W bars open at UTC+8; the `utc` spellings open at UTC like every
@@ -9593,7 +9697,7 @@ def join_tw_flow(df, kind, interval, start, end, headers, id=None, prefix=None):
 # one of the two — tests/check_price_fetchers.py fails on a new one left out.
 _PRICE_FETCHERS = {
     'fetch_kline': 'crypto', 'fetch_kline_batch': 'crypto', 'fetch_bingx_kline': 'crypto',
-    'fetch_okx_kline': 'crypto', 'fetch_binance_ticker_24h': 'crypto',
+    'fetch_okx_kline': 'crypto', 'fetch_bitunix_kline': 'crypto', 'fetch_binance_ticker_24h': 'crypto',
     'fetch_twstock_price': 'tw', 'fetch_twstock_price_adj': 'tw',
     'fetch_twstock_price_batch': 'tw', 'fetch_twstock_price_adj_batch': 'tw', 'fetch_twstock_wide': 'tw',
     'fetch_twstock_ohlcv': 'tw', 'fetch_twstock_quote': 'tw', 'fetch_twstock_quote_batch': 'tw',

@@ -35,7 +35,8 @@ account currency). Trait meanings:
   reference          the onboarding doc chat binding points to
   label              the broker's name in user-facing messages
   verified_modes     the account types whose real-account run passed (Bitget:
-                     "uta" / "classic"). Declared only by a venue whose libs ship
+                     "uta" / "classic"; Bitunix: the position modes "one_way" /
+                     "hedge"). Declared only by a venue whose libs ship
                      ahead of that run (venue-onboarding §3). Empty = unverified:
                      never auto-wired, never read by runtime/account_reader, not
                      bindable from chat, and the venue's own libs sign nothing.
@@ -136,6 +137,19 @@ TRAITS = {
         "instrument_class": "stock",
         # multiplied-coin names not in references/lib.md's table: unverified, not gated
         "binance_name_gate": False,
+    },
+    # USDT-M perps only, no spot. Libs written from the docs and the official SDK, no real-account
+    # run yet: verified_modes lists the POSITION modes (one_way / hedge) whose run passed. Empty =
+    # nothing signed, not wired, not bindable (venue-onboarding §3).
+    "bitunix": {
+        "verified_modes": (),
+        "reference": "references/exchange-connect.md",
+        "label": "Bitunix",
+        # its trading-pairs list has no class field (docs 2026-11-28): not compared
+        "instrument_class": None,
+        # multiplied-coin names not checked against Binance's: unverified, not gated
+        "binance_name_gate": False,
+        "native_kline": "fetch_bitunix_kline",
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP
     # is per coin where Binance has 1000PEPEUSDT (references/lib.md, multiplied contracts)

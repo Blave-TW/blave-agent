@@ -72,7 +72,8 @@ _BELOW_MIN_RE = re.compile(r"\[order_reject:below_min_size\]")   # lib/reject_to
 # libs whose get_open_orders already includes conditional orders
 _CONDITIONAL_IN_REGULAR = {"order_bingx"}
 # libs whose cancel_all_orders clears regular AND conditional orders
-_CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget"}
+_CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget",
+                                  "order_bitunix"}
 # code and config only — data dumps (.csv) and logs mention every symbol ever traded
 _SCAN_EXT = (".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".env", ".ini", ".cfg", ".conf")
 _MAX_SCAN_BYTES = 2_000_000

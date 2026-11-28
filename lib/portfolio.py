@@ -3518,7 +3518,8 @@ TARGET_STALE_WEEKEND_S = 2 * 86400
 _stale_targets_logged = set()
 
 
-_CRYPTO_FETCHERS = frozenset(('fetch_kline', 'fetch_kline_batch', 'fetch_bingx_kline', 'fetch_okx_kline'))
+_CRYPTO_FETCHERS = frozenset(('fetch_kline', 'fetch_kline_batch', 'fetch_bingx_kline', 'fetch_okx_kline',
+                              'fetch_bitunix_kline'))
 _FETCHER_RE = re.compile(r'\bfetch_[a-z0-9_]+\b')
 
 

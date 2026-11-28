@@ -1,0 +1,318 @@
+"""Live Bitunix verification — a REAL account, run by hand. Not part of tests/_run_all.py.
+
+What it measures is everything lib/order_bitunix.py and lib/account_bitunix.py take on faith
+from Bitunix's docs, the official SDK and the ccxt pull request (venue-onboarding.md §3). It
+verifies the account's CURRENT position mode only (R0 says which); switch the mode in the
+Bitunix app and run it again for the other one. Read-only by default; the order steps need
+BOTH --trade and --confirm <today's date, UTC>, refuse to start unless the account is bare (no
+position, open order or TP/SL — exit 3 with the list), print the cost bound and wait for "y".
+
+SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; every clientId this process
+mints starts with PREFIX and every order over MAX_ORDER_USDT (qty × mark) is refused before it is
+signed; cleanup closes legs only on the symbol it traded. The gate (account_bitunix
+VERIFIED_MODES) is opened for this process only. Runs in a scratch directory (guard's state/ and
+audit land there). Key values never reach the console or the log.
+
+    .venv/bin/python tests/live_bitunix_verify.py --env ~/bitunix.env               (R0–R8)
+    .venv/bin/python tests/live_bitunix_verify.py --env ... --noop-write            (+ R9)
+    .venv/bin/python tests/live_bitunix_verify.py --env ... --trade --confirm 2026-11-30 [--only T1,T4]
+
+The env file holds BITUNIX_API_KEY / BITUNIX_SECRET_KEY (read + trade, no withdrawal) and must
+be mode 0600. Linux test machine: run it as the service user (sudo -u blaveagent).
+
+READ
+  R0  position mode (position_mode endpoint + the account row's positionMode)
+  R1  clock: the reply's Date header vs ours (the 60 s window)
+  R2  equity: raw account row + get_equity — compare with the app (does `margin` include
+      isolated margin? is `bonus` shown in the app's equity?)
+  R3  positions: raw rows (includeSubAccounts false) + get_positions
+  R4  holdings: raw spot account + get_holdings
+  R5  flows: get_flows over 89 days + the raw deposit / withdrawal rows — check a withdrawal's
+      amount vs fee, the time (UTC), and that a transfer to another user is NOT listed
+  R6  open orders, open TP/SL, get_account_id
+  R7  contract rules for BTC / ETH / SOL and the minimum order's USDT
+  R8  a bad secret's reply: code, classify()
+  R9  (--noop-write) cancel a nonexistent order and a nonexistent TP/SL: proves the POST
+      signature and records the "gone" codes
+ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
+  T1  open the minimum long (place_market_order) → raw order detail: avgPrice present? fee?
+  T2  resend T1's clientId raw — refused (30042?) or filled again (then closed)?
+  T3  over-close raw (held + one step, the lib's own side table) → refused / capped; a reverse
+      leg here means the side table is WRONG: stop
+  T4  close through close_position_partial → flat
+  T5  short leg: open the minimum short, close it
+  T6  limit layer: GTC buy 10% under the bid → open list → get_order → cancel_order →
+      get_order → cancel again; a post-only far from the book rests; a crossing post-only →
+      what comes back (status, code) — closed if it filled
+  T7  TP/SL: open the minimum long → place_protective_orders 20% away → raw TP/SL list → close
+      through the lib → is the position TP/SL gone by itself (raw list)? sweep_orphan_stops
+  T8  chase / TWAP are run from the reconciler on the test machine, not here (venue-onboarding §3)
+"""
+import argparse
+import json
+import os
+import stat
+import sys
+import tempfile
+import time
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal
+from urllib.parse import urlsplit
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+ALLOWED_HOSTS = {"fapi.bitunix.com", "openapi.bitunix.com"}
+PREFIX = "bxv"
+MAX_ORDER_USDT = 30.0
+CANDIDATES = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT")
+
+
+def load_env(path):
+    if os.stat(path).st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        sys.exit(f"{path} is readable by others — chmod 600 it first")
+    env = {}
+    for line in open(path, encoding="utf-8"):
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("'\"")
+    if not env.get("BITUNIX_API_KEY") or not env.get("BITUNIX_SECRET_KEY"):
+        sys.exit("BITUNIX_API_KEY / BITUNIX_SECRET_KEY missing from the env file")
+    return env
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--env", required=True)
+    ap.add_argument("--trade", action="store_true")
+    ap.add_argument("--confirm", default="")
+    ap.add_argument("--only", default="")
+    ap.add_argument("--noop-write", action="store_true")
+    ap.add_argument("--log", default="")
+    a = ap.parse_args()
+    env = load_env(os.path.abspath(a.env))
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if a.trade and a.confirm != today:
+        sys.exit(f"--trade needs --confirm {today} (today, UTC) — and Wei's go-ahead")
+    only = {s.strip().upper() for s in a.only.split(",") if s.strip()}
+    secrets = (env["BITUNIX_API_KEY"], env["BITUNIX_SECRET_KEY"])
+    log_path = os.path.abspath(a.log or os.path.expanduser(
+        f"~/bitunix-verify-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.log"))
+    log = open(log_path, "a", encoding="utf-8")
+    print(f"log: {log_path}", flush=True)
+
+    def say(tag, x):
+        s = x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, default=str)
+        for v in secrets:
+            s = s.replace(v, "***")
+        line = f"[{tag}] {s}"
+        print(line, flush=True)
+        log.write(line + "\n")
+        log.flush()
+
+    os.chdir(tempfile.mkdtemp(prefix="bitunix-live-"))
+    import requests
+    real_send = requests.adapters.HTTPAdapter.send
+
+    def guarded_send(self, req, **kw):
+        host = urlsplit(req.url).hostname
+        if host not in ALLOWED_HOSTS:
+            raise RuntimeError(f"refused: request to {host}")
+        if req.method != "GET" and urlsplit(req.url).path.endswith("/trade/place_order"):
+            body = json.loads(req.body or b"{}")
+            if not str(body.get("clientId") or "").startswith(PREFIX):
+                raise RuntimeError("refused: an order without this script's clientId prefix")
+        return real_send(self, req, **kw)
+
+    requests.adapters.HTTPAdapter.send = guarded_send
+    from lib import account_bitunix as acct
+    acct.VERIFIED_MODES = frozenset({acct.ONE_WAY, acct.HEDGE})  # this process only, until R0 reads the mode
+    from lib import order_bitunix as order
+
+    def raw(method, path, params=None, host=acct.FUTURES_HOST):
+        try:
+            r = acct.send(env, method, path, params or {}, host=host)
+            return {"http": r.status_code, "body": r.json()}
+        except Exception as e:
+            return {"error": str(e), "code": getattr(e, "code", None)}
+
+    def want(step):
+        return not only or step in only
+
+    def attempt(tag, fn):
+        try:
+            out = fn()
+            say(tag, out)
+            return out
+        except Exception as e:
+            say(tag, {"error": str(e), "code": getattr(e, "code", None), "class": acct.classify(e)})
+            return None
+
+    mode = acct.position_mode(env)
+    acct.VERIFIED_MODES = frozenset({mode})
+    if want("R0"):
+        say("R0", {"mode": mode, "position_mode": raw("GET", "/api/v1/futures/account/position_mode"),
+                   "account": raw("GET", "/api/v1/futures/account", {"marginCoin": "USDT"})})
+    if want("R1"):
+        r = acct.send(env, "GET", "/api/v1/futures/account", {"marginCoin": "USDT"})
+        say("R1", {"date_header": r.headers.get("Date"), "ours_utc": datetime.now(timezone.utc).isoformat()})
+    if want("R2"):
+        attempt("R2 get_equity", lambda: acct.get_equity(env))
+    if want("R3"):
+        say("R3 raw", raw("GET", "/api/v1/futures/position/get_pending_positions", {"includeSubAccounts": False}))
+        attempt("R3 get_positions", lambda: acct.get_positions(env))
+    if want("R4"):
+        say("R4 raw", raw("GET", "/api/spot/v1/user/account", host=acct.SPOT_HOST))
+        attempt("R4 get_holdings", lambda: acct.get_holdings(env))
+    if want("R5"):
+        since = int(time.time()) - 89 * 86400
+        for path in ("/api/spot/v1/deposit/page", "/api/spot/v1/withdraw_transfer/page"):
+            say(f"R5 raw {path}", raw("POST", path, {"startTime": since * 1000, "limit": 100}, host=acct.SPOT_HOST))
+        attempt("R5 get_flows", lambda: acct.get_flows(env, since))
+    if want("R6"):
+        attempt("R6 open orders", lambda: order.get_open_orders(env))
+        attempt("R6 open TP/SL", lambda: order.get_open_algo_orders(env))
+        attempt("R6 account id", lambda: acct.get_account_id(env))
+    if want("R7"):
+        for s in CANDIDATES[:3]:
+            rules = attempt(f"R7 rules {s}", lambda s=s: order.get_contract_rules(env, s))
+            if rules:
+                attempt(f"R7 min order {s}", lambda s=s, rules=rules:
+                        {"usdt": rules["min_qty"] * order.get_mark_price(env, s)})
+    if want("R8"):
+        bad = dict(env, BITUNIX_SECRET_KEY="0" * len(env["BITUNIX_SECRET_KEY"]))
+        attempt("R8 bad secret", lambda: acct.account_row(bad))
+    if a.noop_write and want("R9"):
+        say("R9 cancel nonexistent order", raw("POST", "/api/v1/futures/trade/cancel_orders",
+                                               {"symbol": "BTCUSDT", "orderList": [{"orderId": "1"}]}))
+        say("R9 cancel nonexistent TP/SL", raw("POST", "/api/v1/futures/tpsl/cancel_order",
+                                               {"symbol": "BTCUSDT", "orderId": "1"}))
+    if not a.trade:
+        return 0
+
+    # ── orders ───────────────────────────────────────────────────────────────
+    busy = {"positions": acct.position_rows(env), "orders": order.get_open_orders(env),
+            "tpsl": order.get_open_algo_orders(env)}
+    if any(busy.values()):
+        say("STOP", {"account not bare": busy})
+        return 3
+    sym = rules = None
+    for s in CANDIDATES:
+        r = order.get_contract_rules(env, s)
+        # T2 may fill a second minimum: the close after it must still fit the cap
+        if r["min_qty"] * order.get_mark_price(env, s) * 3 <= MAX_ORDER_USDT:
+            sym, rules = s, r
+            break
+    if not sym:
+        say("STOP", f"no candidate's minimum fits {MAX_ORDER_USDT} USDT")
+        return 3
+    qty = rules["min_qty"]
+    mark = order.get_mark_price(env, sym)
+    say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark,
+                 "bound": f"≤ {MAX_ORDER_USDT} USDT per order, fees + slippage on ~12 orders"})
+    if input("type y to place real orders: ").strip() != "y":
+        return 0
+
+    def cid():
+        return PREFIX + uuid.uuid4().hex[:20]
+
+    def capped(q):
+        if q * order.get_mark_price(env, sym) > MAX_ORDER_USDT:
+            raise RuntimeError(f"refused: {q} {sym} is over {MAX_ORDER_USDT} USDT")
+        return q
+
+    def legs():
+        return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in acct.position_rows(env, sym)]
+
+    try:
+        if want("T1") or want("T2") or want("T3") or want("T4"):
+            c1 = cid()
+            t1 = attempt("T1 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
+                                                                          client_order_id=c1))
+            if t1:
+                say("T1 raw detail", raw("GET", "/api/v1/futures/trade/get_order_detail", {"orderId": t1["order_id"]}))
+            if want("T2") and t1:
+                body = order.order_body(sym, "long", order.format_qty(env, sym, qty), False, mode)
+                body.update({"orderType": "MARKET", "clientId": c1})
+                say("T2 resend clientId", raw("POST", "/api/v1/futures/trade/place_order", body))
+                say("T2 legs after", legs())
+            if want("T3") and t1:
+                pid, held = order._leg(env, sym, "long")
+                over = format(Decimal(str(held)) + Decimal(rules["step"]), "f")
+                body = order.order_body(sym, "long", over, True, mode, pid)
+                body.update({"orderType": "MARKET", "clientId": cid()})
+                say("T3 over-close", raw("POST", "/api/v1/futures/trade/place_order", body))
+                after = legs()
+                say("T3 legs after", after)
+                if any(s == "SHORT" for s, _, _ in after):
+                    say("STOP", "T3 opened a SHORT leg — the side table is wrong; closing it and stopping")
+                    order.close_position_partial(env, sym, "short", capped(qty * 2), client_order_id=cid())
+                    return 4
+            if want("T4"):
+                held = float(order._held(env, sym, "long"))
+                if held:
+                    attempt("T4 close", lambda: order.close_position_partial(env, sym, "long", capped(held),
+                                                                              client_order_id=cid()))
+                say("T4 legs after", legs())
+        if want("T5"):
+            attempt("T5 open short", lambda: order.place_market_order(env, sym, "short", capped(qty),
+                                                                      client_order_id=cid()))
+            say("T5 legs", legs())
+            attempt("T5 close short", lambda: order.close_position_partial(env, sym, "short", capped(qty),
+                                                                           client_order_id=cid()))
+            say("T5 legs after", legs())
+        if want("T6"):
+            bbo = order.get_bbo(env, sym)
+            say("T6 bbo", bbo)
+            lo = attempt("T6 GTC far", lambda: order.place_limit_order(env, sym, "long", capped(qty), bbo["bid"] * 0.9,
+                                                                       client_order_id=cid()))
+            if lo:
+                attempt("T6 open list", lambda: [o for o in order.get_open_orders(env, sym)
+                                                 if o["order_id"] == lo["order_id"]])
+                attempt("T6 get_order", lambda: order.get_order(env, sym, lo["order_id"]))
+                attempt("T6 cancel", lambda: order.cancel_order(env, sym, lo["order_id"]))
+                attempt("T6 get_order after", lambda: order.get_order(env, sym, lo["order_id"]))
+                say("T6 cancel again raw", raw("POST", "/api/v1/futures/trade/cancel_orders",
+                                               {"symbol": sym, "orderList": [{"orderId": lo["order_id"]}]}))
+            po = attempt("T6 post-only far", lambda: order.place_limit_order(
+                env, sym, "long", capped(qty), bbo["bid"] * 0.9, client_order_id=cid(), post_only=True))
+            if po and po.get("order_id"):
+                attempt("T6 cancel post-only", lambda: order.cancel_order(env, sym, po["order_id"]))
+            cross = attempt("T6 post-only crossing", lambda: order.place_limit_order(
+                env, sym, "long", capped(qty), bbo["ask"] * 1.002, client_order_id=cid(), post_only=True))
+            if cross and cross.get("order_id"):
+                say("T6 crossing raw", raw("GET", "/api/v1/futures/trade/get_order_detail",
+                                           {"orderId": cross["order_id"]}))
+        if want("T7"):
+            attempt("T7 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
+                                                                     client_order_id=cid()))
+            m = order.get_mark_price(env, sym)
+            attempt("T7 protect", lambda: order.place_protective_orders(env, sym, "long", sl_price=m * 0.8,
+                                                                        tp_price=m * 1.2))
+            say("T7 raw TP/SL", raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}))
+            attempt("T7 close", lambda: order.close_position_partial(env, sym, "long",
+                                                                     capped(float(order._held(env, sym, "long"))),
+                                                                     client_order_id=cid()))
+            time.sleep(2)
+            say("T7 raw TP/SL after close", raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}))
+            attempt("T7 sweep", lambda: order.sweep_orphan_stops(env))
+    finally:
+        for d in ("long", "short"):
+            try:
+                held = float(order._held(env, sym, d))
+                while held > 0:
+                    order.close_position_partial(env, sym, d, capped(held), client_order_id=cid())
+                    held = float(order._held(env, sym, d))
+            except Exception as e:
+                say("CLEANUP", f"{d} leg not closed: {e} — close it in the app")
+        for o in order.get_open_orders(env, sym):
+            if str(o.get("client_order_id") or "").startswith(PREFIX):
+                attempt("CLEANUP cancel", lambda o=o: order.cancel_order(env, sym, o["order_id"]))
+        say("END", {"legs": legs(), "open": order.get_open_orders(env, sym), "tpsl": order.get_open_algo_orders(env, sym)})
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
