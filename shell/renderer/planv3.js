@@ -19,6 +19,7 @@ const P3_CU_GAP_MS = 10000;             // 試用沒開成那一行:回前景重
 
 /* ── 純邏輯(tests/check_shell_plan_v3.js 從原文切出來跑;這一段不准碰 DOM)── */
 const P3_FREE_LOW_TWD = 10;   // 30 TWD 快用完的門檻(spec 3.3);api 沒有欄位
+const P3_ADDON_YEAR_MONTHS = 12;   // 年繳的主機加購照 12 個月收(pricing TL;DR #4;合計對不上報價就不拆行)
 const P3_HOST = ["linux_starter", "linux_premium", "linux_max", "windows_starter", "windows_premium", "windows_max"];
 // 新框出不出:登入了看 account_status(舊 api 沒有 v3_active = 沒開),沒登入看公開價目
 function p3On(a, p) { return a ? a.v3_active === true : !!(p && p.plan && p.plan.v3_active === true); }
@@ -92,8 +93,9 @@ function p3AddonModel(q, sel, pv, cap) {
   if (!rows.length) return null;
   const want = [sel, q.plan.unlaunched_tier, P3_HOST.includes(q.plan.paid_tier) ? q.plan.paid_tier : null, cap ? "windows_starter" : null, "linux_starter"].find((x) => x && avail.includes(x)) || avail[0];
   const cell = rows.find((r) => r.tier === want)[cycle];
-  const addons = (pv && pv.addons) || [], agentP = pv && pv.agent ? pv.agent.monthly_twd : null;
-  const addonP = (addons.find((a) => a.tier === want) || {}).addon_monthly_twd || null;
+  // 年繳:方案付 10 個月(公開價目 annual_twd)、加購不打折照 12 個月收,拆兩行時主機那一行寫明(pricing TL;DR #4、#6)
+  const Y = cycle === "annual", addons = (pv && pv.addons) || [], agentP = pv && pv.agent ? (Y ? pv.agent.annual_twd : pv.agent.monthly_twd) || null : null;
+  const addonM = (addons.find((a) => a.tier === want) || {}).addon_monthly_twd || null, addonP = addonM && Y ? addonM * P3_ADDON_YEAR_MONTHS : addonM;
   const paidHost = P3_HOST.includes(q.plan.paid_tier) ? q.plan.paid_tier : null;
   const src = cell.today_kind === "reopen_free" ? "free" : cell.source;
   // 沒卡、錢包不夠這一格:沒方案的人綁卡同時付(6.2);方案有效或試用中的人不能走 6.2,只能先儲值
@@ -109,7 +111,7 @@ function p3AddonModel(q, sel, pv, cap) {
     lines = [paidHost ? { key: hasLeft ? "p3.s.diff" : "p3.s.diffRest", vars: { tier: want, paid: paidHost, n: left }, twd: cell.today_twd }
       : { key: !hasLeft ? "p3.s.hostRest" : cycle === "annual" ? "p3.s.hostYear" : "p3.s.hostLeft", vars: { tier: want, n: left }, twd: cell.today_twd }];   // 年繳:加購一次付到這一期年底(canon「付到年底」)
   } else if (agentP && addonP && agentP + addonP === cell.today_twd) {
-    lines = [{ key: "p3.s.agent", twd: agentP, plain: true }, { key: "p3.s.host", vars: { tier: want }, twd: addonP, plus: true }];
+    lines = [{ key: "p3.s.agent", twd: agentP, plain: true }, { key: Y ? "p3.s.hostY" : "p3.s.host", vars: { tier: want, k: P3_ADDON_YEAR_MONTHS }, twd: addonP, plus: true }];
   } else lines = [{ key: "p3.s.hostPlan", vars: { tier: want }, twd: cell.today_twd }];   // 公開價目讀不到或對不上:不拆兩行,只寫一筆
   const where = [];
   if (ad.kind === "trial_convert") where.push({ key: "p3.h.trialEnd" });
@@ -322,7 +324,8 @@ async function p3OpenAgent(opener, note, from, cu, cycle) {
   P3.busy = false;
   /* 已有方案或試用:看方案頁,不再賣一次。試用沒開成那一行還掛著(人在瀏覽器那頁付了):那一行改寫成開通了;
      是按那一行的鈕進來的,改寫就是回答,不另開方案頁 */
-  if (m.kind === "active") { const cu = !!P3.cu, lib = !!P3.cuBox; if (cu) p3CuPaid(); p3CuBoxPaid(); if (!(cu && from === "retry") && !lib) planOpen(); return; }
+  /* 預檢卡／402 卡的〔綁卡〕(from acct):有方案、沒卡(加密付的)的人要的是綁卡,外開網站綁卡頁(同 v3 之前),不開方案頁 */
+  if (m.kind === "active") { const cu = !!P3.cu, lib = !!P3.cuBox; if (cu) p3CuPaid(); p3CuBoxPaid(); if (!(cu && from === "retry") && !lib) { if (P3.from === "acct") p3Legacy(); else planOpen(); } return; }
   if (p3HostBlocked(r.body, m)) { p3HasServerBox(opener); return; }
   if (m.kind === "none") { p3Legacy(); return; }
   // 還是缺:不畫少了條件的框,講讀不到價格(spec §6)
@@ -337,7 +340,7 @@ function p3AgentBox(m, opener, note, focusAt) {
   const x = document.createDocumentFragment(), d = m.days, cu = P3.cuBox && m.kind !== "out" && m.kind !== "trial" ? P3.cuBox : null, Y = m.cycle === "annual";
   if (note) x.appendChild(p3El("p", "p3-t p3-ink", t(note)));
   if (cu) x.appendChild(p3El("p", "p3-t p3-ink", t("p3.cu.lib")));
-  if (m.hasAnnual) x.appendChild(p3CycleSeg(m, opener, note));
+  if (m.hasAnnual) x.appendChild(p3CycleSeg(m, opener));
   const title = cu && cu.reason ? t(cu.reason === "TRIAL_NOT_ELIGIBLE" ? "p3.cu.tAcct" : "p3.cu.tCard") : t("p3.a.title");   // 沒原因碼(結果槽被佔、清單說沒方案):不猜是卡還是帳號
   const head = p3El("div", "p3-head");
   if (m.kind === "trial") {
@@ -392,7 +395,7 @@ function p3AgentBox(m, opener, note, focusAt) {
 }
 /* 月繳｜年繳(spec desktop-trial-annual §3.1):共用 segment 配方,年繳格帶「付 {m} 個月」(讀不到就不帶)。切換不重拿報價,用同一份報價的另一格重畫;
    付款中框身 inert,另看 P3.busy 再擋一次 */
-function p3CycleSeg(m, opener, note) {
+function p3CycleSeg(m, opener) {
   const s = p3El("div", "set-seg p3-seg p3-cyc"), k = Number((acct && acct.annual_pay_months) || (pub && pub.plan && pub.plan.annual_pay_months)) || null;
   s.setAttribute("role", "group"); s.setAttribute("aria-label", t("cf.m.pick"));
   ["monthly", "annual"].forEach((c, i) => {
@@ -403,7 +406,7 @@ function p3CycleSeg(m, opener, note) {
       const m2 = p3AgentModel(m.kind === "out" ? null : P3.q, p3Pv(), c);
       if (m2.kind !== m.kind || m2.cycle !== c) return;   // 那一格的條件不完整:不換成少了條件的框
       P3.cycle = c; trackEvent("plan_cycle_toggle", { cycle: c });
-      p3AgentBox(m2, opener, note, i);
+      p3AgentBox(m2, opener, null, i);   // 409 那句「價格剛更新」講的是剛才那一格,換了週期就收掉
     });
     s.appendChild(b);
   });

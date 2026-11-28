@@ -11711,6 +11711,10 @@ msgstr "Blave Agent 方案"
 msgid "p3.s.host"
 msgstr "{tier}主機"
 
+# 加購框年繳拆兩行時的主機那一行:加購不打折,照 {k} 個月收(pricing TL;DR #6)
+msgid "p3.s.hostY"
+msgstr "{tier}主機（照 {k} 個月收）"
+
 msgid "p3.s.hostPlan"
 msgstr "{tier}主機與方案"
 
