@@ -7,8 +7,8 @@ Bitunix app and run it again for the other one. Read-only by default; the order 
 BOTH --trade and --confirm <today's date, UTC>, refuse to start unless the account is bare (no
 position, open order or TP/SL — exit 3 with the list), print the cost bound and wait for "y".
 
-SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; every order POST — through
-the lib or raw — must carry a clientId with PREFIX and qty × mark ≤ MAX_ORDER_USDT, checked in the
+SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; a non-GET request outside
+ALLOWED_WRITES is refused, and every order POST — through the lib or raw — must carry a clientId with PREFIX and qty × mark ≤ MAX_ORDER_USDT, checked in the
 transport before it is sent; cleanup closes every leg on the traded symbol by positionId (flash
 close, at most FLATTEN_TRIES rounds, re-reading each time), cancels this run's orders and every
 TP/SL left there, and the exit code is 5 when the END line is not flat. The gate (account_bitunix
@@ -32,7 +32,8 @@ READ
   R5  flows: get_flows over 89 days + the raw deposit / withdrawal rows — check a withdrawal's
       amount vs fee, the time (UTC), and that a transfer to another user is NOT listed
   R6  open orders, open TP/SL, get_account_id
-  R7  contract rules for BTC / ETH / SOL and the minimum order's USDT
+  R7  contract rules for BTC / ETH / SOL (the raw trading-pairs row printed: priceProtectScope,
+      max order volumes, isApiSupported) and the minimum order's USDT
   R8  a bad secret's reply: code, classify()
   R9  (--noop-write) cancel a nonexistent order and a nonexistent TP/SL: proves the POST
       signature and records the "gone" codes
@@ -104,17 +105,61 @@ def t3_verdict(before_long, after_legs):
     return None
 
 
+# the only non-GET paths this process may send: orders, cancels, TP/SL, flash close, and the two
+# fund-history pages (reads Bitunix serves as POSTs)
+ALLOWED_WRITES = {
+    "/api/v1/futures/trade/place_order", "/api/v1/futures/trade/cancel_orders",
+    "/api/v1/futures/trade/cancel_all_orders", "/api/v1/futures/tpsl/position/place_order",
+    "/api/v1/futures/tpsl/cancel_order", FLASH_CLOSE,
+    "/api/spot/v1/deposit/page", "/api/spot/v1/withdraw_transfer/page",
+}
+
+
+def request_refusal(method, path, body, mark_of):
+    """Why the transport refuses this request, or None: a non-GET outside ALLOWED_WRITES (a
+    transfer, a withdrawal, a leverage or mode change…), or an order order_refusal rejects."""
+    if method == "GET":
+        return None
+    if path not in ALLOWED_WRITES:
+        return f"{method} {path} is not one this script sends"
+    return order_refusal(path, body, mark_of)
+
+
+def make_guarded_send(real_send, mark_of):
+    """requests' HTTPAdapter.send with the host allow-list and request_refusal in front."""
+    def guarded_send(self, req, **kw):
+        u = urlsplit(req.url)
+        if u.hostname not in ALLOWED_HOSTS:
+            raise RuntimeError(f"refused: request to {u.hostname}")
+        why = request_refusal(req.method, u.path, json.loads(req.body or b"{}") if req.method != "GET" else {},
+                              mark_of)
+        if why:
+            raise RuntimeError(f"refused before sending: {why}")
+        return real_send(self, req, **kw)
+    return guarded_send
+
+
+def settled_legs(read_legs, pause):
+    """The legs, read so a lagging position list cannot pass for flat: an empty read counts only
+    when a second read after `pause` is empty too."""
+    legs = read_legs()
+    if legs:
+        return legs
+    pause()
+    return read_legs()
+
+
 def flatten(read_legs, flash_close, pause, tries=FLATTEN_TRIES):
     """Close every leg by its positionId (flash close — no side table involved), re-reading the
-    legs after a pause each time, at most `tries` rounds. Returns the legs still open."""
-    legs = read_legs()
+    legs (settled_legs) after a pause each time, at most `tries` rounds. Returns the legs still open."""
+    legs = settled_legs(read_legs, pause)
     for _ in range(tries):
         if not legs:
             return []
         for _side, _qty, pid in legs:
             flash_close(pid)
         pause()
-        legs = read_legs()
+        legs = settled_legs(read_legs, pause)
     return legs
 
 
@@ -170,18 +215,7 @@ def main():
     import requests
     real_send = requests.adapters.HTTPAdapter.send
 
-    def guarded_send(self, req, **kw):
-        host = urlsplit(req.url).hostname
-        if host not in ALLOWED_HOSTS:
-            raise RuntimeError(f"refused: request to {host}")
-        if req.method != "GET":
-            why = order_refusal(urlsplit(req.url).path, json.loads(req.body or b"{}"),
-                                lambda s: order.get_mark_price(env, s))
-            if why:
-                raise RuntimeError(f"refused before sending: {why}")
-        return real_send(self, req, **kw)
-
-    requests.adapters.HTTPAdapter.send = guarded_send
+    requests.adapters.HTTPAdapter.send = make_guarded_send(real_send, lambda s: order.get_mark_price(env, s))
     from lib import account_bitunix as acct
     acct.VERIFIED_MODES = frozenset({acct.ONE_WAY, acct.HEDGE})  # this process only, until R0 reads the mode
     from lib import order_bitunix as order
@@ -232,6 +266,8 @@ def main():
         attempt("R6 account id", lambda: acct.get_account_id(env))
     if want("R7"):
         for s in CANDIDATES[:3]:
+            say(f"R7 raw pair {s} (priceProtectScope, maxMarketOrderVolume, isApiSupported…)",
+                attempt(f"R7 raw {s}", lambda s=s: order._pair(s)))
             rules = attempt(f"R7 rules {s}", lambda s=s: order.get_contract_rules(env, s))
             if rules:
                 attempt(f"R7 min order {s}", lambda s=s, rules=rules:
@@ -302,8 +338,10 @@ def main():
                 say("T3 over-close", raw("POST", "/api/v1/futures/trade/place_order", body))
                 time.sleep(1)
                 after = legs()
-                say("T3 legs after", after)
-                wrong = t3_verdict(held, after)
+                time.sleep(2)
+                again = legs()
+                say("T3 legs after (1 s, 3 s)", [after, again])
+                wrong = t3_verdict(held, after) or t3_verdict(held, again)
                 if wrong:
                     say("STOP", f"T3: {wrong} — the side table is wrong; everything is closed by positionId "
                                 f"(flash close) and the run stops")
@@ -385,7 +423,8 @@ def main():
                 attempt("CLEANUP cancel", lambda o=o: order.cancel_order(env, sym, o["order_id"]))
         for o in attempt("CLEANUP TP/SL", lambda: order.get_open_algo_orders(env, sym)) or []:
             attempt("CLEANUP cancel TP/SL", lambda o=o: order.cancel_algo_order(env, sym, o["order_id"]))
-        state = {"legs": legs(), "open": order.get_open_orders(env, sym), "tpsl": order.get_open_algo_orders(env, sym)}
+        state = {"legs": settled_legs(legs, lambda: time.sleep(2)), "open": order.get_open_orders(env, sym),
+                 "tpsl": order.get_open_algo_orders(env, sym)}
         say("END", state)
         if status["code"] == 0:
             status["code"] = end_code(state)

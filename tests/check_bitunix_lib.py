@@ -733,10 +733,50 @@ def stuck_legs():
 left = live.flatten(stuck_legs, flashed.append, lambda: None)
 check(left == [("LONG", "0.00005", "L9")] and len(flashed) == live.FLATTEN_TRIES and reads["n"] == live.FLATTEN_TRIES + 1,
       "live script cleanup: a leg that will not close stops after FLATTEN_TRIES rounds, re-read each time")
-seq = iter([[("LONG", "1", "L1"), ("SHORT", "1", "S1")], []])
+seq = iter([[("LONG", "1", "L1"), ("SHORT", "1", "S1")], [], []])
 flashed.clear()
 check(live.flatten(lambda: next(seq), flashed.append, lambda: None) == [] and flashed == ["L1", "S1"],
       "live script cleanup: every leg closed by its positionId (no side table)")
+pauses = []
+seq = iter([[], [("LONG", "0.01", "L7")], [], []])
+flashed.clear()
+check(live.flatten(lambda: next(seq), flashed.append, lambda: pauses.append(1)) == [] and flashed == ["L7"],
+      "live script cleanup: a first empty read with the leg showing on the second is still closed")
+seq = iter([[], [("LONG", "0.01", "L7")]])
+check(live.settled_legs(lambda: next(seq), lambda: None) == [("LONG", "0.01", "L7")],
+      "live script END: empty once then a leg → not flat (two reads apart must both be empty)")
+seq = iter([[], []])
+pauses.clear()
+check(live.settled_legs(lambda: next(seq), lambda: pauses.append(1)) == [] and pauses == [1],
+      "live script END: flat only after two empty reads with a pause between")
+sent = []
+
+
+class _Req:
+    def __init__(self, method, url, body=None):
+        self.method, self.url, self.body = method, url, json.dumps(body).encode() if body is not None else None
+
+
+gs = live.make_guarded_send(lambda self, req, **kw: sent.append(req.url) or "sent", mark)
+F = "https://fapi.bitunix.com"
+for label, req, ok_ in (
+        ("a prefixed small order", _Req("POST", F + P, {"clientId": "bxv1", "qty": "0.0001", "symbol": "BTCUSDT"}), True),
+        ("an order over the cap", _Req("POST", F + P, {"clientId": "bxv1", "qty": "0.01", "symbol": "BTCUSDT"}), False),
+        ("a leverage change", _Req("POST", F + "/api/v1/futures/account/change_leverage", {"leverage": 5}), False),
+        ("a spot↔futures transfer", _Req("POST", "https://openapi.bitunix.com/api/spot/v1/funds_transfer", {}), False),
+        ("a withdrawal", _Req("POST", "https://openapi.bitunix.com/api/spot/v1/withdraw", {}), False),
+        ("a flash close", _Req("POST", F + "/api/v1/futures/trade/flash_close_position", {"positionId": "1"}), True),
+        ("a deposit-history page", _Req("POST", "https://openapi.bitunix.com/api/spot/v1/deposit/page", {}), True),
+        ("a GET", _Req("GET", F + "/api/v1/futures/account?marginCoin=USDT"), True),
+        ("another host", _Req("GET", "https://api.binance.com/x"), False)):
+    del sent[:]
+    try:
+        gs(None, req)
+        passed = bool(sent)
+    except RuntimeError:
+        passed = False
+    check(passed == ok_ and (ok_ or not sent),
+          f"live script transport: {label} {'goes out' if ok_ else 'is refused before sending'}")
 check(live.end_code({"legs": [], "open": [], "tpsl": []}) == 0
       and live.end_code({"legs": [], "open": [], "tpsl": [{"order_id": "x"}]}) == 5,
       "live script: an END that is not flat (a TP/SL left too) exits 5")

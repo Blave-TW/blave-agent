@@ -259,7 +259,8 @@ def _opt(v, positive=False):
 # ── futures account ──────────────────────────────────────────────────────────
 
 def account_row(env):
-    """The USDT futures account row. The doc's example answers [row], the SDK reads row."""
+    """The USDT futures account row. The doc's example answers [row], the SDK reads row; a live
+    key answered the object (Wei's read-only run R0–R8, 2026-11-28) — both are taken."""
     data = request(env, "GET", "/api/v1/futures/account", {"marginCoin": MARGIN_COIN})
     rows = data if isinstance(data, list) else [data]
     row = next((r for r in rows if isinstance(r, dict)
@@ -325,8 +326,9 @@ def get_equity(env: dict) -> dict:
 
 
 def position_rows(env, symbol=None):
-    """This account's pending position rows (never a sub-account's), raw. A reply with no data
-    raises: read as flat it would re-buy on top of a live position (or strip its TP/SL)."""
+    """This account's pending position rows (never a sub-account's), raw. An empty account answers
+    [] (measured, R3 2026-11-28); a reply with no data raises: read as flat it would re-buy on top
+    of a live position (or strip its TP/SL)."""
     params = {"includeSubAccounts": False}
     if symbol:
         params["symbol"] = symbol
