@@ -161,7 +161,9 @@ for (const lang of ["zh", "en"]) {
   ok("雲端停機主鈕字:fail 重新付款、ended 到網站恢復方案、self 到網站繼續主機(plan.resumeHostWeb;plan.manageStopped 是去方案頁的字)",
     /b\.textContent = t\(\{ fail: "plan\.repay", ended: "plan\.resumeWeb", self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\] \|\| "plan\.addCredit"\);/.test(trade)
     && STR.zh["plan.resumeHostWeb"] === "到網站繼續主機" && STR.en["plan.resumeHostWeb"] === "Resume Server on the Web"
-    && ["zh", "en"].every((l) => !/網頁操作|on the web/.test(STR[l]["tr.cloud.stoppedPlanOk"]))); }
+    && ["zh", "en"].every((l) => !/網頁操作|on the web/.test(STR[l]["tr.cloud.stoppedPlanOk"]))
+    // 設定頁 self 兩格的說明不再講「開回來到網頁」:鈕字〔到網站繼續主機〕已講(copy 原則 1)
+    && ["zh", "en"].every((l) => ["pv.d.stopped.mOk", "pv.d.stopped.mOkTrial"].every((k) => STR[l][k] && !/開回來|Start(ing)? it again/.test(STR[l][k])))); }
 
 // ── 2. 字串:三條子彈退役、規則字串留給設定頁、確認框第三句 ──
 ok("env.open.1–3、env.empty.desc 從兩份 .po 與 strings.js 刪掉;env.open.lead 兩語都在", ["zh", "en"].every((l) => !/msgid "env\.open\.[123]"|msgid "env\.empty\.desc"/.test(PO[l]) && !("env.open.1" in STR[l]) && !("env.empty.desc" in STR[l]) && STR[l]["env.open.lead"] === W[l].note));

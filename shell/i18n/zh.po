@@ -9142,7 +9142,7 @@ msgid "pv.h.stopped.mOkTrial"
 msgstr "主機已停機，試用照常"
 
 msgid "pv.d.stopped.mOkTrial"
-msgstr "停機不影響試用。要開回來，在網頁操作。"
+msgstr "停機不影響試用。"
 
 msgid "pv.f.running.trialNoAuto"
 msgstr "試用到 {u}。自動扣款沒有開，到期不會扣第一期，主機當天停機。要繼續，到期後到網站開通"

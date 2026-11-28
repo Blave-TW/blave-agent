@@ -9116,7 +9116,7 @@ msgid "pv.h.stopped.mOkTrial"
 msgstr "The machine is stopped; your trial continues"
 
 msgid "pv.d.stopped.mOkTrial"
-msgstr "Stopping the machine doesn’t affect the trial. Start it again on the web."
+msgstr "Stopping the machine doesn’t affect the trial."
 
 msgid "pv.f.running.trialNoAuto"
 msgstr "Trial runs until {u}. Automatic payment is off, so the first period won’t be charged and the machine stops that day. To continue, start the plan on the website after that"
