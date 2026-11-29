@@ -6249,11 +6249,14 @@ function trEventText(type, d, strat) {
   if (type === "reconciler_hang_restarted") return out(t("tr.ov.evHangRestarted"), null);
   if (type === "reconciler_hang_halted") return out(t("tr.ov.evHangHalted"));   // 0.1.62 Wei:暫停類事件只留標題,說明在頁首原因行
   if (type === "machine_woke") return out(t("tr.ov.evWoke"), t(d.held === true ? "tr.ov.evWokeNoteHeld" : "tr.ov.evWokeNote", { d: trSleepText(d.minutes) }));
-  // 停損固定張數的交易所(StockCoin):部位改了數量,停損沒能照新數量重掛(failed)或只蓋部分部位、沒動(partial)。side／reason 不認得只留標題(同網頁)
+  /* 停損固定張數的交易所(StockCoin):部位改了數量,停損停利沒能照新數量重掛(failed,附註照 change 選)或只蓋部分部位、沒動(partial)。
+     版型同 venue_stops_missing:標題、交易所、代號(mono)、多空、附註;side／reason 不認得只留標題(同網頁) */
   if (type === "protect_not_resized") {
-    const side = d.side === "long" ? "Long" : d.side === "short" ? "Short" : "", why = d.reason === "failed" ? "Failed" : d.reason === "partial" ? "Partial" : "";
-    const key = { FailedLong: "tr.ov.evProtectFailedLong", FailedShort: "tr.ov.evProtectFailedShort", PartialLong: "tr.ov.evProtectPartialLong", PartialShort: "tr.ov.evProtectPartialShort" }[why + side];
-    return out(t("tr.ov.evProtectNotResized"), key ? trEvNote(key, { symbol: str(d.symbol).replace(/@spot$/, "").slice(0, 40) }) : null);
+    const side = d.side === "long" ? "tr.rel.long" : d.side === "short" ? "tr.rel.short" : null;
+    if (!side || (d.reason !== "failed" && d.reason !== "partial")) return out(t("tr.ov.evProtectNotResized"), null);
+    const note = d.reason === "partial" ? "tr.ov.evProtectPartial" : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
+    const o = out(t("tr.ov.evProtectNotResized"), t(note), null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
+    o[7] = v.venue || null; return o;
   }
   // kind 只有 overdue/abandoned;認不得的照樣是通用句(同網頁)
   if (type === "execution_stuck") return d.kind === "abandoned" ? out(t("tr.ov.evExecAbandoned"), t("tr.ov.evExecAbandonedNote"))
@@ -6353,10 +6356,11 @@ function trStratSpan(st) {
   return box;
 }
 // 一列事件的內容:標題(級別色)→ ×N → 策略(名稱一般字、代號 .mono)→ 代號(.mono)→ 代號後的補充 → 「— 說明」(說明的 tooltip 掛 title)
-function trEvBody(body, head, note, lv, tip, count, code, tail, strat) {
+function trEvBody(body, head, note, lv, tip, count, code, tail, strat, pre) {
   body.appendChild(trEvHead(head, trEvClass(lv)));
   trEvCount(body, count);
   if (strat) body.append(" ", trStratSpan(strat));
+  if (pre) body.append(" ", trEl("span", "", pre));   // 代號前的一般字(交易所名)
   // 中文標題以全形冒號收尾(後面接清單)時不再補空格
   if (code) body.append(typeof head === "string" && /：$/.test(head) ? "" : " ", trEl("span", "mono", code));
   if (tail) body.append(" ", trEl("span", "", tail));
@@ -6402,7 +6406,7 @@ function trOvEvents(r, z) {
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
     if (ev.type === "halt" && hangDup(d.source, ev.ts * 1000)) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
-    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null;
+    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null;
     // 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);這台電腦記的那一筆沒有 source = 人按的
     // halt 的字照 source(trEvLevel);顏色在 push 那裡讓 api 的 level 蓋過
     if (ev.type === "halt" && d.unexplained === true) { head = t("tr.ov.evHaltUnexplained"); lv = 1; code = trUnxSym(d) || null; note = t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(d) }); tip = typeof d.reason === "string" && d.reason ? d.reason : null; unxSeen.add(String(d.park_id || "")); }
@@ -6414,9 +6418,9 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)); if (txt) [head, note, lv, tip, code, tail, strat] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
-    push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat));
+    push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre));
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at);
@@ -6476,7 +6480,7 @@ function trOvEvents(r, z) {
     const evd = trEvPayload(ev);
     const txt = trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label));
     if (!txt) return;
-    push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6]); if (ev === gateEv) trEvDataGate(body); });
+    push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]); if (ev === gateEv) trEvDataGate(body); });
   });
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */

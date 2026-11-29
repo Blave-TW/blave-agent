@@ -1264,17 +1264,22 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       trEventText("machine_woke", { minutes: 45 })[1] === 'tr.ov.evWokeNote{"d":"tr.ov.durMin{\\"m\\":45}"}'
       && trEventText("machine_woke", { minutes: 120, held: true })[1] === 'tr.ov.evWokeNoteHeld{"d":"tr.ov.durHour{\\"h\\":2}"}'
       && trEventText("machine_woke", { minutes: 125 })[1] === 'tr.ov.evWokeNote{"d":"tr.ov.durHourMin{\\"h\\":2,\\"m\\":5}"}');
-    { // 停損沒跟著部位改數量(protect_not_resized,P2):標題同一個,附註照 reason × side 選四句之一、代入標的;認不得只留標題(同網頁)
-      const pf = trEventText("protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", reason: "failed", change: "up", error: "x" }),
-        pp = trEventText("protect_not_resized", { venue: "stockcoin", symbol: "ETHUSDT@spot", side: "short", reason: "partial", change: "down" });
-      ok("protect_not_resized:P2 強調字、failed／partial × 多／空選句、標的代入;side 或 reason 認不得只留標題",
-        J((pf || []).slice(0, 3)) === J(["tr.ov.evProtectNotResized", 'tr.ov.evProtectFailedLong{"symbol":"BTCUSDT"}', 2])
-        && J((pp || []).slice(0, 3)) === J(["tr.ov.evProtectNotResized", 'tr.ov.evProtectPartialShort{"symbol":"ETHUSDT"}', 2])
-        && (trEventText("protect_not_resized", { symbol: "BTCUSDT", side: "short", reason: "failed" }) || [])[1] === 'tr.ov.evProtectFailedShort{"symbol":"BTCUSDT"}'
-        && trEventText("protect_not_resized", { symbol: "BTCUSDT", side: "long", reason: "partial" })[1] === 'tr.ov.evProtectPartialLong{"symbol":"BTCUSDT"}'
-        && trEventText("protect_not_resized", { symbol: "BTCUSDT", side: "up", reason: "failed" })[1] === null
-        && trEventText("protect_not_resized", { symbol: "BTCUSDT", side: "long", reason: "oops" })[1] === null
-        && trEvLevel("protect_not_resized", {}) === 2); }
+    { // 停損停利沒跟上部位數量(protect_not_resized,P2):版型同 venue_stops_missing——標題、交易所(一般字)、代號(mono)、多空、附註;
+      // failed 附註照 change 選(讀不到用只講重試那句),partial 一句;side／reason 認不得只留標題(同網頁)
+      const pe = (d) => trEventText("protect_not_resized", d) || [];
+      const up = pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "long", reason: "failed", change: "up", error: "x" });
+      ok("protect_not_resized:P2、標題中性;交易所在代號前、多空在代號後;failed 照 change 選句、partial 一句;認不得只留標題",
+        J([up[0], up[1], up[2], up[4], up[5], up[7]]) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectFailedUp", 2, "BTCUSDT", "tr.rel.long", "stockcoin"])
+        && pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "short", reason: "failed", change: "down" })[1] === "tr.ov.evProtectFailedDown"
+        && pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "short", reason: "failed" })[1] === "tr.ov.evProtectFailedRetry"
+        && J(pe({ venue: "stockcoin", symbol: "ETHUSDT@spot", side: "short", reason: "partial", change: "up" }).slice(0, 6))
+          === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectPartial", 2, null, "ETHUSDT", "tr.rel.short"])
+        && J(pe({ symbol: "BTCUSDT", side: "up", reason: "failed" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
+        && J(pe({ symbol: "BTCUSDT", side: "long", reason: "oops" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
+        && pe({ symbol: "BTCUSDT", side: "long", reason: "failed" })[7] === null
+        && trEvLevel("protect_not_resized", {}) === 2
+        && /if \(pre\) body\.append\(" ", trEl\("span", "", pre\)\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(code\)/.test(src)
+        && /ev\.count, txt\[4\], txt\[5\], txt\[6\], txt\[7\]\)/.test(src) && /\[head, note, lv, tip, code, tail, strat, pre\] = txt;/.test(src)); }
     ok("0.1.58 hang_watch 的暫停(P3):事件列寫自動暫停、附註反覆卡住,不寫成用戶按的;暫停原因句照 source 選字",
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)

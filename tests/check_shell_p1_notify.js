@@ -264,14 +264,15 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     /const variant = hang \? "_hang" : held \? "_held" :/.test(src) && /if \(P2_NOTIFY_TYPES\.indexOf\(e\.type\) < 0\) p1Badge\+\+;/.test(src)
     && /if \(show\.some\(\(e\) => P2_NOTIFY_TYPES\.indexOf\(e\.type\) < 0\) && app\.dock\)/.test(src)
     && /ev_execution_interrupted_hang: "Trading auto-paused"/.test(src) && /ev_machine_woke_held_n: /.test(src)); }
-{ // 停損沒跟著部位改數量(protect_not_resized,P2;Wei 11-29 定事件列＋本機推播):發通知、不亮紅點;內文照 reason／change 選、代入標的、多空、交易所
+{ // 停損停利沒跟上部位數量(protect_not_resized,P2;Wei 11-29 定事件列＋本機推播):發通知、不亮紅點;內文照 reason／change 選、代入標的、多空、交易所
   o = p1Pick([ev(950, "protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", reason: "failed", change: "up" })], 949, NOW);
   t("protect_not_resized 發本機通知(P2_NOTIFY_TYPES)", types(o) === "protect_not_resized:950" && P2_NOTIFY_TYPES.indexOf("protect_not_resized") >= 0);
   var tmLabels = { side_long: "多單", side_short: "空單" };
-  t("內文 {symbol}／{side}／{venue} 代入(交易所兩處都換、@spot 拿掉);side 認不得留空",
-    p1Fill("{venue} 上 {symbol} {side}的部位大小變了。到 {venue} App 調整。", { symbol: "BTCUSDT@spot", side: "short" }, "StockCoin")
-      === "StockCoin 上 BTCUSDT 空單的部位大小變了。到 StockCoin App 調整。"
-    && p1Fill("{symbol} {side}", { symbol: "ETHUSDT", side: "x" }, "") === "ETHUSDT ");
+  t("內文 {symbol}／{side}／{venue} 代入(交易所兩處都換、@spot 拿掉);side 認不得連後面的空格一起拿掉",
+    p1Fill("{venue} 上 {symbol} {side}部位大小變了。到 {venue} App 調整。", { symbol: "BTCUSDT@spot", side: "short" }, "StockCoin")
+      === "StockCoin 上 BTCUSDT 空單部位大小變了。到 StockCoin App 調整。"
+    && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT", side: "x" }, "OKX") === "Your ETHUSDT on OKX."
+    && p1Fill("{symbol} {side}部位", { symbol: "ETHUSDT" }, "") === "ETHUSDT 部位");
   t("接線:protect 變體照 reason／change 選(partial 先看、down 次之、其餘 up),交易所名傳給 p1Fill",
     /const protect = e\.type === "protect_not_resized" && e\.payload \? \(e\.payload\.reason === "partial" \? "_partial" : e\.payload\.change === "down" \? "_down" : "_up"\) : "";/.test(src)
     && /p1Fill\(tmLabels\["ev_" \+ e\.type \+ \(variant \|\| protect\) \+ "_n"\] \|\| tmLabels\["ev_" \+ e\.type \+ "_n"\], e\.payload, protect && venueName\(e\.payload\.venue\)\)/.test(src));
@@ -282,21 +283,35 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   t("主行程預設字與畫面交過來的 key 同一組(畫面只蓋得掉預設表裡有的 key),每句 ≤400 字",
     keys.every((k) => typeof lab(k) === "string" && lab(k).length <= 400 && pushed(k)));
   const S = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "; return STRINGS;")();
-  const fill = (lang, keys) => keys.map((k) => String(S[lang][k] || "\u0000")).join(lang === "zh" ? "" : " ")
-    .split("{venue}").join("StockCoin").split("{symbol}").join("BTCUSDT").split("{side}").join(S[lang]["tm.sideLong"]);
-  t("通知內文一句一個 key、畫面照 reason／change 接起來,接出來跟 api notify.py 推播句同字(三種 × 兩語)",
-    fill("zh", ["tm.evProtectLead", "tm.evProtectGapUp", "tm.evProtectRetry"])
-      === "StockCoin 上 BTCUSDT 多單的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。多出來的部分沒有交易所停損。下單照常，Blave 每輪會自動再試。急的話可以到 StockCoin App 自己調整止損數量。"
-    && fill("zh", ["tm.evProtectLead", "tm.evProtectGapDown", "tm.evProtectRetry"])
-      === "StockCoin 上 BTCUSDT 多單的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。這張單的數量比現在的部位多，觸發時可能被交易所拒絕。下單照常，Blave 每輪會自動再試。急的話可以到 StockCoin App 自己調整止損數量。"
-    && fill("zh", ["tm.evProtectPartial", "tm.evProtectPartialFix"])
-      === "StockCoin 上 BTCUSDT 多單的部位大小變了。有一張止損／止盈單只蓋住部分部位，Blave 沒有改它的數量。要它跟著新部位，請到 StockCoin App 自己調整。"
-    && fill("en", ["tm.evProtectLead", "tm.evProtectGapDown", "tm.evProtectRetry"])
-      === "Your BTCUSDT long on StockCoin changed size, but its stop-loss / take-profit couldn't be re-placed for the new size and still covers the old one. The stop is now larger than the position and the exchange may refuse it when it triggers. Trading continues and Blave retries every round. To fix it now, adjust the stop size in the StockCoin app."
-    && fill("en", ["tm.evProtectPartial", "tm.evProtectPartialFix"])
-      === "Your BTCUSDT long on StockCoin changed size. One stop-loss / take-profit covers only part of the position, so Blave left its size as it was. To have it follow the new size, adjust it in the StockCoin app."
-    && /ev_protect_not_resized_up_n: pn\(\[t\("tm\.evProtectLead", PN\), t\("tm\.evProtectGapUp"\), t\("tm\.evProtectRetry", PN\)\]\),/.test(trSrc)
+  const VAL = { venue: "StockCoin", symbol: "BTCUSDT" }, SIDE = { zh: S.zh["tm.sideLong"], en: S.en["tm.sideLong"] };
+  const fill = (lang, ks) => ks.map((k) => String(S[lang][k] || "\u0000")).join(lang === "zh" ? "" : " ")
+    .split("{venue}").join(VAL.venue).split("{symbol}").join(VAL.symbol).split("{side}").join(SIDE[lang]);
+  const CASES = { up: ["tm.evProtectLead", "tm.evProtectGapUp", "tm.evProtectRetry"], down: ["tm.evProtectLead", "tm.evProtectGapDown", "tm.evProtectRetry"],
+    partial: ["tm.evProtectPartial", "tm.evProtectPartialFix"] };
+  t("畫面交過來的三種內文用這幾個 key 接(pn 照語言接句)",
+    /ev_protect_not_resized_up_n: pn\(\[t\("tm\.evProtectLead", PN\), t\("tm\.evProtectGapUp"\), t\("tm\.evProtectRetry", PN\)\]\),/.test(trSrc)
     && /ev_protect_not_resized_down_n: pn\(\[t\("tm\.evProtectLead", PN\), t\("tm\.evProtectGapDown"\), t\("tm\.evProtectRetry", PN\)\]\),/.test(trSrc)
     && /ev_protect_not_resized_partial_n: pn\(\[t\("tm\.evProtectPartial", PN\), t\("tm\.evProtectPartialFix", PN\)\]\),/.test(trSrc)
-    && /pn = \(parts\) => parts\.join\(LANG === "zh" \? "" : " "\);/.test(trSrc)); }
+    && /pn = \(parts\) => parts\.join\(LANG === "zh" \? "" : " "\);/.test(trSrc));
+  // 主行程的英文預設字(畫面交字之前用)跟 en 接出來的句子同一份
+  t("main.js 英文預設三句 = en 接出來的句子(代入前)", ["up", "down", "partial"].every((c) =>
+    lab("ev_protect_not_resized_" + c + "_n") === CASES[c].map((k) => S.en[k]).join(" ")));
+  // 跟 api 推播句逐字同:讀 api openclaw/notify.py 原檔(api 改了字這裡就紅);去掉 ⚠️ 前綴(本機推播不帶 emoji)
+  const apiNotify = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py");
+  if (!fs.existsSync(apiNotify)) console.log("SKIP  api notify.py 推播句比對(需要 monorepo 版面或 BLAVE_API_DIR)");
+  else {
+    const py = fs.readFileSync(apiNotify, "utf8");
+    const tuple = (re) => { const b = (py.match(re) || [])[1] || "", parts = []; let cur = "", m; const lit = /"((?:[^"\\]|\\.)*)"\s*(,?)/g;
+      while ((m = lit.exec(b))) { cur += m[1]; if (m[2]) { parts.push(cur); cur = ""; } } if (cur) parts.push(cur); return parts; };
+    const API = { up: tuple(/\n    "protect_not_resized": \(([\s\S]*?)\n    \),/), down: tuple(/\n_PROTECT_SHRUNK = \(([\s\S]*?)\n\)/), partial: tuple(/\n_PROTECT_PARTIAL = \(([\s\S]*?)\n\)/) };
+    const apiText = (c, i, lang) => (API[c][i] || "").replace(/^⚠️ /, "").split("{venue_" + lang + "}").join(VAL.venue).split("{symbol}").join(VAL.symbol)
+      .split("{side_" + lang + "}").join(SIDE[lang]);
+    const bad = [];
+    for (const c of ["up", "down", "partial"]) for (const [i, lang] of [[0, "en"], [1, "zh"]]) {
+      const a = apiText(c, i, lang), d = fill(lang, CASES[c]);
+      if (!API[c][i] || a !== d) bad.push(c + " " + lang + ":api「" + a + "」 電腦版「" + d + "」");
+    }
+    t("本機推播三種 × 兩語跟 api notify.py 推播句逐字同(讀 api 原檔)", bad.length === 0);
+    if (bad.length) console.log("      " + bad.join("\n      "));
+  } }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

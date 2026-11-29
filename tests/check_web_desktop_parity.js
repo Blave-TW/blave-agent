@@ -125,12 +125,12 @@ const EV_PAIRS = {
   evWoke: "woke",
   evWokeNote: "woke_note",
   evWokeNoteHeld: "woke_note_held",
-  // 停損沒跟著部位改數量(protect_not_resized,P2)
+  // 停損停利沒跟上部位數量(protect_not_resized,P2;設計 protect-not-resized-copy 定稿):failed 照 change 選、change 讀不到那句、partial
   evProtectNotResized: "protect_not_resized",
-  evProtectFailedLong: "protect_failed_long",
-  evProtectFailedShort: "protect_failed_short",
-  evProtectPartialLong: "protect_partial_long",
-  evProtectPartialShort: "protect_partial_short" };
+  evProtectFailedUp: "protect_failed_up",
+  evProtectFailedDown: "protect_failed_down",
+  evProtectFailedRetry: "protect_failed_retry",
+  evProtectPartial: "protect_partial" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

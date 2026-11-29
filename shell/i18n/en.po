@@ -10692,19 +10692,19 @@ msgid "tr.ov.evWokeNoteHeld"
 msgstr "slept {d}; entries and adds wait up to 3 min"
 
 msgid "tr.ov.evProtectNotResized"
-msgstr "Stop not re-sized"
+msgstr "Stop-loss / take-profit not resized"
 
-msgid "tr.ov.evProtectFailedLong"
-msgstr "{symbol} long: the stop couldn't be re-placed for the new size. Blave will retry."
+msgid "tr.ov.evProtectPartial"
+msgstr "This one covers only part of the position by design, so Blave leaves it. To change it, use the exchange app."
 
-msgid "tr.ov.evProtectFailedShort"
-msgstr "{symbol} short: the stop couldn't be re-placed for the new size. Blave will retry."
+msgid "tr.ov.evProtectFailedRetry"
+msgstr "Blave retries every round."
 
-msgid "tr.ov.evProtectPartialLong"
-msgstr "{symbol} long: a stop covering part of the position was left as it is."
+msgid "tr.ov.evProtectFailedDown"
+msgstr "The stop is now larger than the position, so the exchange may reject it. Blave retries every round."
 
-msgid "tr.ov.evProtectPartialShort"
-msgstr "{symbol} short: a stop covering part of the position was left as it is."
+msgid "tr.ov.evProtectFailedUp"
+msgstr "The added part has no exchange stop. Blave retries every round."
 
 msgid "tr.ov.durMin"
 msgstr "{m} min"
@@ -10734,19 +10734,19 @@ msgid "tm.sideShort"
 msgstr "short"
 
 msgid "tm.evProtectLead"
-msgstr "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit couldn't be re-placed for the new size and still covers the old one."
+msgstr "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size."
 
 msgid "tm.evProtectGapUp"
 msgstr "The added part has no exchange stop."
 
 msgid "tm.evProtectGapDown"
-msgstr "The stop is now larger than the position and the exchange may refuse it when it triggers."
+msgstr "The stop is now larger than the position, so the exchange may reject it when it triggers."
 
 msgid "tm.evProtectRetry"
-msgstr "Trading continues and Blave retries every round. To fix it now, adjust the stop size in the {venue} app."
+msgstr "Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app."
 
 msgid "tm.evProtectPartial"
-msgstr "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of the position, so Blave left its size as it was."
+msgstr "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it."
 
 msgid "tm.evProtectPartialFix"
 msgstr "To have it follow the new size, adjust it in the {venue} app."
