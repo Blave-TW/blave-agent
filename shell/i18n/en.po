@@ -1236,24 +1236,6 @@ msgstr "Turn off on the web"
 msgid "plan.manageStopped"
 msgstr "Manage on the Web"
 
-msgid "cf.title"
-msgstr "Start the Blave Agent Cloud Plan?"
-
-msgid "cf.body1"
-msgstr "This opens a cloud machine for this account, usually in about a minute. Blave data is available as soon as you start."
-
-msgid "cf.body2"
-msgstr "Once it’s up, {h} TWD comes out of your balance every hour ({p} TWD a month, 30 days)."
-
-msgid "cf.body2Trial"
-msgstr "No machine fee until {d}. After that, {h} TWD comes out of your balance every hour."
-
-msgid "cf.body3"
-msgstr "It bills even when idle or stopped. To stop the charges, delete the machine on the web."
-
-msgid "cf.ok"
-msgstr "Start"
-
 msgid "plan.err.credit"
 msgstr "Not started: the balance is too low."
 
@@ -1308,12 +1290,6 @@ msgstr "Stopped"
 
 msgid "data.ready"
 msgstr "Blave data is now available."
-
-msgid "data.readyBilled"
-msgstr "Your balance covers it now. If you send again, the hour that uses data costs one server & data fee of {r} TWD."
-
-msgid "data.readyBilledNoNum"
-msgstr "Your balance covers it now. If you send again, the hour that uses data costs one server & data fee."
 
 msgid "data.noBalance"
 msgstr "Using Blave data this hour costs a server & data fee of {r} TWD, and your balance can’t cover it."
@@ -1373,14 +1349,8 @@ msgstr "Plus AI credit. When a strategy has to run around the clock, the cloud m
 msgid "pv.d.noTrial"
 msgstr "This account has no first-card trial. Add a card and top up to get data, billed per clock hour of use, with no machine needed."
 
-msgid "pv.d.noTrial.old"
-msgstr "The Blave Agent Cloud Plan, {p} TWD a month. This account has no first-card trial: add a card, then start the plan here to get data."
-
 msgid "pv.d.trial"
 msgstr "Until {d}, data is free. After that it’s billed per clock hour of use, once per hour, with no plan to start."
-
-msgid "pv.d.trial.old"
-msgstr "Until {d}, there’s no need to start the plan. After that, data comes with the Blave Agent Cloud Plan: {p} TWD a month."
 
 msgid "pv.d.plan"
 msgstr "The Blave Agent Cloud Plan, {p} TWD a month. Strategies run on schedule and place orders on this machine. The desktop app works without it, just without Blave data."
@@ -1421,23 +1391,14 @@ msgstr "A stopped machine still bills {h} TWD an hour. At a balance of 0 the mac
 msgid "pv.d.noPrice"
 msgstr "Your AI setup stays as it is. After the trial, data is billed per clock hour of use."
 
-msgid "pv.d.noPrice.old"
-msgstr "Your AI setup stays as it is. After the trial, data comes with the Blave Agent Cloud Plan, if you start it."
-
 msgid "pv.d.unknown"
 msgstr "This may be a network problem. Checking again costs nothing."
 
 msgid "pv.f.out"
 msgstr "After {t} days, data is billed per clock hour of use, once per hour."
 
-msgid "pv.f.out.old"
-msgstr "After {t} days, data comes with the cloud plan ({p} TWD a month), if you start it."
-
 msgid "pv.f.offer"
 msgstr "A {v} TWD card check goes to your balance, and auto top-up turns on. After {t} days, data is billed per clock hour of use, once per hour."
-
-msgid "pv.f.offer.old"
-msgstr "A {v} TWD card check goes to your balance, and auto top-up turns on. After {t} days, data comes with the cloud plan ({p} TWD a month), if you start it."
 
 msgid "pv.f.noTrial"
 msgstr "Adding the card tops up at least {b} TWD, all of it added to your balance, and turns on auto top-up."
@@ -1463,9 +1424,6 @@ msgstr "Signing in costs nothing."
 
 msgid "pv.w.noTrial"
 msgstr "Once the card is added, data works. No plan to start."
-
-msgid "pv.w.noTrial.old"
-msgstr "Next: come back and start the plan."
 
 msgid "pv.w.waiting"
 msgstr "Your browser is open. Press Allow there."
@@ -1505,9 +1463,6 @@ msgstr "This computer can’t reach Blave data yet. It comes with the Blave Agen
 
 msgid "pv.e.sub"
 msgstr "After that, data is billed per clock hour of use."
-
-msgid "pv.e.sub.old"
-msgstr "After that, data comes with the Blave Agent Cloud Plan at {p} TWD a month."
 
 msgid "pv.e.unknown"
 msgstr "This computer can’t reach Blave data yet. The account status couldn’t be checked. Check again under Settings › Account & plan."

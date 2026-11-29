@@ -961,8 +961,8 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
         /^pv\.h\.offer\{/.test(d.h) && /^pv\.d\.offer\.cli\{/.test(d.lead) && d.li === null && /^pv\.f\.out\{/.test(d.rule) && d.wait === "pv.w.out" && !/\.old/.test(d.texts), JSON.stringify(d));
       pub = null; PV_T = ""; PV_P = ""; PV_Q = ""; d = D();
       ok("公開價目拿不到(離線):退化句照現行 — NoNum 標題、說明 pv.d.noPrice(本名,不是 .old)、底列不出", /^pv\.h\.offerNoNum\{/.test(d.h) && d.lead === "pv.d.noPrice" && d.rule === "" && d.li === null && !/\.old/.test(d.texts), JSON.stringify(d));
-      ok("pvK:未登入(acct 為 null)→ 本名;方案制 → .m;舊 api(沒有 data_access)→ .old;新 api → 本名", (acct = null, pub = null, pvK("pv.f.out")) === "pv.f.out" && ((pub = { plan: { monthly_billing_active: true } }), pvK("pv.f.out")) === "pv.f.out.m"
-        && ((pub = null), (acct = { data_included: false }), pvK("pv.f.out")) === "pv.f.out.old" && ((acct = { data_access: "none" }), pvK("pv.f.out")) === "pv.f.out");
+      ok("pvK:未登入(acct 為 null)→ 本名;方案制 → .m;切換前不論帶不帶 data_access → 本名(.old 那一版已刪:現行 api 一律帶 data_access)", (acct = null, pub = null, pvK("pv.f.out")) === "pv.f.out" && ((pub = { plan: { monthly_billing_active: true } }), pvK("pv.f.out")) === "pv.f.out.m"
+        && ((pub = null), (acct = { data_included: false }), pvK("pv.f.out")) === "pv.f.out" && ((acct = { data_access: "none" }), pvK("pv.f.out")) === "pv.f.out");
       acct = null; pub = null; planLastView = null; }
     hasToken = true; acct = { plan: { state: "none" }, data_access: "included", can_run: true }; balLast = balNum(1234.4); planPaint(); A = page();
     ok("已登入:帳號列「已登入」＋文字鈕「登出」(不是描邊鈕、沒有綠點),下面一列 Blave 餘額;順序 帳號列 → 訊息格 → 餘額列", A.first && A.rows === 2 && A.who.v === "acct.signedIn" && A.who.vCls === "v"
@@ -1064,16 +1064,14 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
       && /^pv\.f\.plan/.test(bRule({ data_access: "included", data_included: true })));
     PV_H = "";
     ok("…沒有主機時價:billed 不出底列", bRule({ data_access: "billed", data_hourly: 2 }) === "");
-    // Delta 3 #2:新句子(資料按小時計費)只在 api 帶著 data_access 時講;舊 api 用 .old 那一版(那時資料真的只在方案裡)
+    // Delta 3 #2:切換前的 offer / noTrial / 試用那幾格只有一版字(按小時計費);舊 api 的 .old 那一版已刪
     const lead = (a) => paintOf(a).lead, texts = (a) => paintOf(a).texts;
     PV_T = "14";
-    ok("Delta 3 #2:offer / noTrial 在新 api 用新句、在舊 api(沒有 data_access)用 .old;noTrial 標題也跟著",
-      /pv\.f\.offer\{/.test(texts({ data_access: "none", reason: "NO_CARD", trial_eligible: true })) && /pv\.f\.offer\.old/.test(texts({ data_included: false, reason: "NO_CARD", trial_eligible: true }))
-      && /^pv\.d\.noTrial\{/.test(lead({ data_access: "none", reason: "NO_CARD", trial_eligible: false })) && /^pv\.d\.noTrial\.old/.test(lead({ data_included: false, reason: "NO_CARD", trial_eligible: false }))
-      && /pv\.h\.billed/.test(texts({ data_access: "none", reason: "NO_CARD", trial_eligible: false })) && /pv\.h\.plan/.test(texts({ data_included: false, reason: "NO_CARD", trial_eligible: false }))
-      && /pv\.w\.noTrial\.old/.test(texts({ data_included: false, reason: "NO_CARD", trial_eligible: false })));
+    ok("Delta 3 #2:offer / noTrial 帶不帶 data_access 都用同一句、沒有 .old;noTrial 標題 pv.h.billed",
+      [{ data_access: "none" }, { data_included: false }].every((a) => /pv\.f\.offer\{/.test(texts({ ...a, reason: "NO_CARD", trial_eligible: true })) && /^pv\.d\.noTrial\{/.test(lead({ ...a, reason: "NO_CARD", trial_eligible: false }))
+        && /pv\.h\.billed/.test(texts({ ...a, reason: "NO_CARD", trial_eligible: false })) && !/\.old/.test(texts({ ...a, reason: "NO_CARD", trial_eligible: false }) + texts({ ...a, reason: "NO_CARD", trial_eligible: true }))));
     PV_N = 5;
-    ok("Delta 3 #2:試用中那一格也一樣(pv.d.trial / pv.d.trial.old)", /^pv\.d\.trial\{/.test(lead({ data_access: "included", data_included: true })) && /^pv\.d\.trial\.old/.test(lead({ data_included: true })));
+    ok("Delta 3 #2:試用中那一格也一樣(pv.d.trial,沒有 .old)", /^pv\.d\.trial\{/.test(lead({ data_access: "included", data_included: true })) && /^pv\.d\.trial\{/.test(lead({ data_included: true })));
     PV_N = 0;
     PV_R = "2";
     // included 這一格一個字都不准動(設計 §1:有主機 / 方案的人不該多看到任何費用字樣):組成照改之前那樣(改前的 app.js 對照過逐字相同)
@@ -1283,12 +1281,13 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     { const zh = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "zh.po"), "utf8"), enp = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "en.po"), "utf8");
       const str = (po, k) => (new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^"]*)"').exec(po) || [])[1];
       const MK = Object.keys(STR.zh).filter((k) => /\.m(NoNum|NoServer|NoServerNoNum)?$|NoServer(NoNum)?$/.test(k)).concat(["data.noPlan", "wd.note.noplan", "lib.grp.plan", "lib.grp.gate.noPlan", "lib.why.noPlan", "cf.m.title", "cf.m.body1"]);
-      ok("方案制的字(稽核 N1–N3):試用／綁卡／沒登入那幾句揭露「試用結束扣第一期、試用期間取消就不扣」;沒方案那幾句只講「開通 Blave Agent 方案」(Wei 10-12:API 方案不寫);方案制那一組不再有「雲端方案」/ cloud plan、不講按小時;切換前的本名與 .old 版逐字留著",
+      ok("方案制的字(稽核 N1–N3):試用／綁卡／沒登入那幾句揭露「試用結束扣第一期、試用期間取消就不扣」;沒方案那幾句只講「開通 Blave Agent 方案」(Wei 10-12:API 方案不寫);方案制那一組不再有「雲端方案」/ cloud plan、不講按小時;切換前的本名逐字留著(.old、data.readyBilled 已刪)",
         ["pv.d.trial.m", "pv.d.trial.mNoNum", "pv.f.offer.m", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /第一期/.test(str(zh, k)) && /first (plan )?period|charged automatically/.test(str(enp, k)))
         && ["pv.f.trial.m", "pv.f.offer.m", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /取消/.test(str(zh, k)) && /[Cc]ancel/.test(str(enp, k)))
         && ["pv.d.noTrial.m", "pv.e.noTrial.m", "data.noPlan", "pv.d.plan.m", "wd.note.noplan", "lib.grp.gate.noPlan", "lib.why.noPlan"].every((k) => /Blave Agent 方案/.test(str(zh, k)) && !/API 方案/.test(str(zh, k)) && /Blave Agent plan/.test(str(enp, k)) && !/API plan/.test(str(enp, k)))
         && MK.length > 25 && MK.every((k) => STR.zh[k] && STR.en[k] && !/雲端方案|整點小時/.test(STR.zh[k]) && !/cloud plan/i.test(STR.en[k]))
-        && ["pv.d.trial", "pv.d.trial.old", "pv.f.offer", "pv.f.offer.old", "pv.d.billed", "data.readyBilled", "lib.note.billed", "wd.note.billed"].every((k) => !!str(zh, k) && !!str(enp, k)));
+        && ["pv.d.trial", "pv.f.offer", "pv.d.billed", "lib.note.billed", "wd.note.billed"].every((k) => !!str(zh, k) && !!str(enp, k))
+        && ["pv.d.trial.old", "pv.f.offer.old", "data.readyBilled", "cf.body2"].every((k) => !str(zh, k) && !str(enp, k)));
       // D 版(設計師 desktop-signedout-plan 2026-10-10):未登入底列只留價格事實 +「自動」(扣第一期／取消留給綁卡那步的 pv.f.offer.m);標題「免費試用」不用「送」,
       // en 的 {t}‑day 用 U+2011(h5 的 text-wrap: balance 會把一般連字號折在「14-」後);三條各講結果、不碰績效、不講 AI 判斷;聊天卡 pv.e.out / pv.e.card* 同口徑
       ok("D 版的字:pv.f.out.m 只講「試用結束後自動開始計費,每 {pd} 天 {p} TWD」;pv.h.offer.m「首次綁卡,免費試用 {t} 天」(en 連字號 U+2011);三條列式兩語都在、AI 那條不寫額度數字(Wei 11-20);聊天卡不再「送 {t} 天」",
@@ -1452,11 +1451,11 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
   acct = A({ data_included: false });
   ok("舊 api(沒有 data_access)照舊:描邊的「資料與雲端方案」+「它在雲端方案裡」;月價副句拿掉了", dataCardState().label === "pv.e.btn" && dataCardState().out === true && dataCardState().text === "pv.e.noTrial" && dataCardState().sub == null);
   acct = A({ data_included: false, reason: "NO_CARD", trial_eligible: true });
-  ok("舊 api、沒綁卡有試用:副句是舊的那句(之後資料在方案裡)——那時它是真話;新 api 那句只在有 data_access 時講", dataCardState().sub === "pv.e.sub.old" + JSON.stringify(V));
+  ok("舊 api、沒綁卡有試用:副句跟新 api 同一句(.old 那一版已刪)", dataCardState().sub === "pv.e.sub" + JSON.stringify(V));
   // 復原:從 none 變成拿得到
   { const card = mkCard(); dataCard = card; acct = A({ data_access: "billed", data_hourly: 2 }); acctPaint();
-    ok("none → billed(儲值回來):那張卡講「餘額夠了,有用到資料的那個小時會收」+〔再送一次〕,不是「資料可以用了」",
-      card.last.text === "data.readyBilled" + JSON.stringify(V) && card.last.label === "fault.resend");
+    ok("none → billed(儲值回來):那張卡講「資料可以用了」+〔再送一次〕(按小時那句 data.readyBilled 已刪)",
+      card.last.text === "data.ready" && card.last.label === "fault.resend");
     const n = card.states.length; acctPaint();
     ok("同一句不重設(role=status 不重唸)", card.states.length === n);
     acct = A({ data_access: "none", reason: "NO_CREDIT", data_hourly: 2 }); acctPaint();
@@ -1471,7 +1470,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     ok("還是 none:卡留著、跟著換成儲值那一句,不給〔再送一次〕", dataCard === card && card.last.label === "fault.noCreditBtn"); }
   // 卡出來的那一刻帳號已經付得起(狀態比 agent 那一輪新):直接給〔再送一次〕
   dataCard = null; turnCards = ["data-access"]; sessionId = "s2"; acct = A({ data_access: "billed", data_hourly: 2 }); maybeDataCard();
-  ok("卡出來時已經 billed:直接是「餘額夠了…會收」+〔再送一次〕", dataCard && /^data\.readyBilled/.test(dataCard.last.text) && dataCardSessions.has("s2:plan"));
+  ok("卡出來時已經 billed:直接是「資料可以用了」+〔再送一次〕", dataCard && dataCard.last.text === "data.ready" && dataCardSessions.has("s2:plan"));
   /* spec login-upgrade-buttons-0150 §1.1／§5 第 6 條:runtime 的 card chunk(turnDataCode)與模型記號、err005／err007、一段對話每類一次 */
   const fresh = (sid) => { dataCard = null; turnCards = []; turnDataCode = null; sessionId = sid; went.length = 0; REVOKED = false; hasToken = true; };
   fresh("c1"); turnDataCode = "denied"; turnCards = ["data-access"]; acct = A({ data_access: "plan_required" }); maybeDataCard(); const first = dataCard; maybeDataCard();
@@ -1627,9 +1626,8 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
     RES = { error: "PLAN_CHARGE_FAILED" }; await planGo("monthly", 1440);
     ok("刷卡被拒 → plan.err.charge;錢包不夠又沒卡(方案制的 NO_CARD)→ plan.err.nocard.m;上一筆還在確認 → plan.err.busy(平靜)", planErr.key === "plan.err.charge"
       && ((RES = { error: "NO_CARD" }), await planGo("monthly", 1440), planErr.key === "plan.err.nocard.m") && ((RES = { error: "PLAN_BUSY" }), await planGo("monthly", 1440), planErr.key === "plan.err.busy" && planErr.calm === true));
-    acct = { plan: { state: "none", hourly: 2, monthly: 1440 } }; V = { p: "1,440", h: "2", d: "" }; planAsk(null); bx = boxes2.pop();
-    ok("切換前(沒有 plan.tier / data_paths):確認框照舊三句(時價),按下去不帶週期與金額", bx && !bx.choices && bx.lines.join("|") === ["cf.body1", "cf.body2" + JSON.stringify(V), "cf.body3"].join("|")
-      && (RES = { state: "starting" }, await bx.onOk(), starts.pop() === undefined)); }
+    acct = { plan: { state: "none", hourly: 2, monthly: 1440 } }; V = { p: "1,440", h: "2", d: "" }; const s0 = starts.length, b0 = boxes2.length; planAsk(null); bx = boxes2.length > b0 ? boxes2.pop() : undefined;
+    ok("切換前(沒有 plan.tier / data_paths):不開時價確認框、不送開通(那個框已刪:現行 api 一律是方案制)", bx === undefined && starts.length === s0, String(starts.length - s0)); }
 }
 // 方案的寫入端點外殼只打一支:/oauth/desktop/plan/start。重新付款(/plan/retry 要帶 due 確認金額)、恢復(/openclaw/resume)、
 // 取消／恢復取消、改週期、升級、換卡都外開網站方案頁——列舉全部外殼原始碼,有人在 app 內直接打這些就紅

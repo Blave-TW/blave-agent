@@ -1,6 +1,5 @@
 // 雲端視角的開通頁(trade.js envPaintEmpty／envOpenCard;mockup-cloud-empty-2026-11-01 方向 A,Wei 選定):一個標題、一張卡,18 個狀態只換卡裡一格;狀態頁不留招攬字。
 //   價格印在規格列、不貼在鈕上,主鈕字不帶金額;「其他方案與月價」外開定價頁;數字走 planVars／planSpec,拿不到不畫;不預告登入送的額度。
-//   扣款規則三件事(存在就扣、停機照扣、刪除才停)由啟動確認框(app.js planAsk)講:cf.body2 只講扣多少,cf.body3 一句講完。
 //   pv.w.out.cli 是這一頁與設定 › 帳號與方案(未登入)共用的鈕下一行。
 // 不開 Electron:把原文切出來,配假 DOM 跑。跑法:node tests/check_shell_cloud_open.js
 const fs = require("fs"), path = require("path"), vm = require("vm");
@@ -52,11 +51,9 @@ function paint(lang, kind, token, pv, o) {
 // ── 1. 開通頁方向 A(mockup-cloud-empty-2026-11-01):18 態,卡與狀態頁 ──
 const W = {
   zh: { h: "關上電腦，策略照跑", note: "含 Blave 行情與籌碼資料。", cli: "登入不花錢，也不會換掉你用的 AI。",
-    body3: "沒在用、停機都照扣。要停止收費，需到網頁刪除主機。",
-    body2: "開好後每個整點從餘額扣 2 TWD（每月 1,440 TWD，以 30 天計）。", price: "1,440 TWD／30 天", yearly: "14,400 TWD／365 天" },
+    price: "1,440 TWD／30 天", yearly: "14,400 TWD／365 天" },
   en: { h: "Close the laptop, the strategy keeps running", note: "Blave market and positioning data included.", cli: "Signing in costs nothing and keeps your AI.",
-    body3: "It bills even when idle or stopped. To stop the charges, delete the machine on the web.",
-    body2: "Once it’s up, 2 TWD comes out of your balance every hour (1,440 TWD a month, 30 days).", price: "1,440 TWD / 30 days", yearly: "14,400 TWD / 365 days" },
+    price: "1,440 TWD / 30 days", yearly: "14,400 TWD / 365 days" },
 };
 const walk = (n, out = []) => { out.push(n); n.kids.forEach((k) => typeof k === "object" && walk(k, out)); return out; };
 const one = (r, cls) => walk(r.page).find((n) => (" " + n.className + " ").includes(" " + cls + " "));
@@ -172,15 +169,10 @@ ok("trade.js 不再讀 env.open.1–3、plan.rule;舊的 .cv-open／.cv-lead／.
 for (const lang of ["zh", "en"]) { const OLD = /整點小時|per clock hour|照上面的價格|price above/;
   const o = paint(lang, "none", true, "offer", { mo: true }).text, tr = paint(lang, "none", true, "trial", { mo: true, v: { d: "10/10", n: 9 } }).text;
   ok(lang + " 方案制綁卡與試用:沒有舊制句", !OLD.test(o) && !OLD.test(tr) && tr.includes("1,440"), o + " | " + tr); }
-ok("plan.rule / plan.rule.running 隨設定頁展開區一起退役:兩語都沒有、app.js 不再讀;同一條規則在確認框 cf.body3 與底列 pv.f.*", ["zh", "en"].every((l) => !("plan.rule" in STR[l]) && !("plan.rule.running" in STR[l]) && typeof STR[l]["cf.body3"] === "string") && !/"plan\.rule(\.running)?"/.test(app));
-for (const lang of ["zh", "en"]) {
-  const boxes = [], tbl = STR[lang], t = (k, vars) => { let s = tbl[k]; if (vars) for (const x in vars) s = s.split("{" + x + "}").join(vars[x]); return s; };
-  new Function("t", "planVars", "confirmBox", "planGo", "planMo", cut(app, "planAsk") + "\nreturn planAsk;")(t, () => ({ p: "1,440", h: "2" }), (o) => boxes.push(o), () => {}, () => false)();
-  ok(lang + " 啟動確認框:三句直接顯示;第二句只講扣多少(不再重講存在就扣),第三句一句講完沒在用 / 停機照扣、刪除才停", boxes.length === 1 && boxes[0].lines.length === 3
-    && boxes[0].lines[1] === W[lang].body2 && boxes[0].lines[2] === W[lang].body3, JSON.stringify(boxes[0] && boxes[0].lines));
-  const trial = []; new Function("t", "planVars", "confirmBox", "planGo", "planMo", cut(app, "planAsk") + "\nreturn planAsk;")(t, () => ({ p: "1,440", h: "2", d: "10/10" }), (o) => trial.push(o), () => {}, () => false)();
-  ok(lang + " 啟動確認框(試用):第二句同樣刪掉句尾那段重複", trial[0].lines[1] === (lang === "zh" ? "10/10前免主機費。之後每個整點從餘額扣 2 TWD。" : "No machine fee until 10/10. After that, 2 TWD comes out of your balance every hour."), trial[0].lines[1]);
-}
+ok("plan.rule / plan.rule.running 隨設定頁展開區一起退役:兩語都沒有、app.js 不再讀;切換前的時價確認框(cf.body*)也已刪", ["zh", "en"].every((l) => !("plan.rule" in STR[l]) && !("plan.rule.running" in STR[l]) && !("cf.body3" in STR[l]) && !("cf.body2" in STR[l])) && !/"plan\.rule(\.running)?"|"cf\.body/.test(app));
+{ const boxes = [];
+  new Function("t", "planVars", "confirmBox", "planGo", "planMo", cut(app, "planAsk") + "\nreturn planAsk;")((k) => k, () => ({ p: "1,440", h: "2" }), (o) => boxes.push(o), () => {}, () => false)();
+  ok("切換前(planMo 為假、不是 409 重開):planAsk 不開框(時價確認框已刪,現行 api 一律是方案制)", boxes.length === 0, JSON.stringify(boxes)); }
 ok("鈕旁:設定 › 帳號與方案(未登入)切換前讀 pv.w.out(lead 已講 AI 照用,只留登入不花錢)、方案制 D 版沒有 lead → 自帶 AI 讀 pv.w.out.cli、Blave AI 讀 pv.w.out;開通頁讀 pv.w.out.cli",
   /wait: planLoginBusy \? t\("pv\.w\.waiting"\) : t\(mo && cur !== "blave" \? "pv\.w\.out\.cli" : "pv\.w\.out"\),/.test(app) && /side = trEl\("span", "wait", planLoginBusy \? t\("pv\.w\.waiting"\) : t\("pv\.w\.out\.cli"\)\)/.test(trade)
   && STR.zh["pv.w.out"] === "登入不花錢。" && STR.en["pv.w.out"] === "Signing in costs nothing.");

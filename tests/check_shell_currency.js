@@ -32,11 +32,8 @@ const L = {
   "plan.st.stopped": "stop_below", "tr.cloud.stoppedBody": "hourly", "tr.cloud.stoppedBody2": "hourly", "tr.cloud.means.3": "hourly", "pv.d.stopped": "hourly",
   // 切換前(planMo() 為假):現行 api 給登入者一律帶 data_paths,沒登入的公開價目一律 monthly_billing_active
   "plan.month": "pre-switch", "pv.d.plan": "pre-switch", "pv.d.included": "pre-switch", "pv.f.plan": "pre-switch", "pv.f.running": "pre-switch",
-  "pv.f.offer": "pre-switch", "pv.f.noTrial": "pre-switch", "cf.body2": "pre-switch", "cf.body2Trial": "pre-switch",
-  "pv.d.billed": "data_access billed", "pv.f.billed": "data_access billed", "data.readyBilled": "data_access billed", "pv.d.none": "data_access none",
+  "pv.f.offer": "pre-switch", "pv.f.noTrial": "pre-switch",  "pv.d.billed": "data_access billed", "pv.f.billed": "data_access billed", "pv.d.none": "data_access none",
   "data.noBalance": "data_access none", "wd.note.billed": "data_access billed",
-  // .old:api 不帶 data_access 的舊 api
-  "pv.d.noTrial.old": "old api", "pv.d.trial.old": "old api", "pv.f.out.old": "old api", "pv.f.offer.old": "old api", "pv.e.sub.old": "old api",
   // v3 前的方案制(p3Live() 為假):v3_active 自 2026-11-20 起對所有人為真;雲端開通頁 v3 下不寫價(trade.js)
   "env.open.price": "pre-v3", "pv.f.offer.m": "pre-v3", "cf.m.mo.d": "pre-v3", "cf.m.mo.dNoNum": "pre-v3", "cf.m.yr.d": "pre-v3", "cf.m.yr.dNoNum": "pre-v3",
   "cf.m.ok": "pre-v3", "cf.m.okTrial": "pre-v3",

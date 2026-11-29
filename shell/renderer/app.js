@@ -4862,10 +4862,8 @@ function planMo() {
   if (acct) return !!((acct.plan && typeof acct.plan.tier === "string") || (acct.data_paths && typeof acct.data_paths === "object"));
   return !!(pub && pub.plan && pub.plan.monthly_billing_active === true);
 }
-/* 同一個 key 三版字:方案制 → `.m`(雲端方案或 API 方案);切換前、api 帶著 data_access → 本名(按有用到的整點小時收,
-   那段時間是真話);舊 api(沒有 data_access)→ `.old`(那時沒有主機的人真的拿不到資料)。還沒登入(acct 為 null)講本名:
-   .old 的「資料要啟動雲端方案才有」在 data_access 上線後已是假話,未登入的人沒有舊 api 可退。切換前兩版逐字同 origin/main */
-const pvK = (k) => (planMo() ? k + ".m" : !acct || typeof acct.data_access === "string" ? k : k + ".old");
+// 同一個 key 兩版字:方案制 → `.m`;切換前 → 本名(按有用到的整點小時收,那段時間是真話)
+const pvK = (k) => (planMo() ? k + ".m" : k);
 /* 綁卡那一格的扣款句:設定 › 方案頁與雲端開通頁共用,方案制／切換前／舊 api 的選字只有 pvK 這一處。
    數字拿不到就不出(t 會把空值接成「扣第一期  TWD」) */
 function pvCardFoot(pv, v) {
@@ -4887,10 +4885,9 @@ function planTrialLine(v) {
   const pl = (acct && acct.plan) || {}, off = planTrialCx(v) || pl.no_auto_payment || pl.next_charge_source === "free" || pl.next_charge_source === "none", amt = v.x || v.p;
   return !off && amt ? t("env.open.trial", { p: amt, fx: (v.x ? v.fxx : v.fx) || "" }) : "";
 }
-// 拿到資料之後那張卡的話:切換前按小時付的那條要講「會收錢」(剛因為沒錢被擋過,不能只說「可以用了」);免費那條照舊
-function dataReadyText(s) {
-  if (dataAccessOf(s) !== "billed") return t("data.ready");
-  const v = planVars(); return v.r ? t("data.readyBilled", v) : t("data.readyBilledNoNum");
+// 拿到資料之後那張卡的話
+function dataReadyText() {
+  return t("data.ready");
 }
 /* 服務條款 / 隱私權政策(法遵稽核:app 裡本來一個入口都沒有)。網址帶目前的介面語言,zh 的人不會落到英文頁
    (web 的路由是 /disclaimer/<lang>/…)。外開走既有的 openExternal(主行程的 externalUrl 已經認得 blave.org) */
@@ -5642,10 +5639,6 @@ function planAsk(e, repriced) {
     confirmBox({ title: t("cf.m.title"), ok: (pick === "annual" ? yrc : mo).ok, opener, lines, choices: [mo, yrc], choicesLabel: t("cf.m.pick") });
     return;
   }
-  const v = planVars();
-  if (!(v.p && v.h)) return;
-  confirmBox({ title: t("cf.title"), ok: t("cf.ok"), opener, onOk: () => planGo(),
-    lines: [t("cf.body1"), t(v.d ? "cf.body2Trial" : "cf.body2", v), t("cf.body3")] });
 }
 /* 送出開通。方案制(帶 cycle)= 只開方案、不建主機(server: false,方案 = 資料權限,主機到網站開);
    切換前不帶任何參數,照舊開一台 Starter。只開方案時不進「啟動中」(沒有主機要等) */

@@ -1251,24 +1251,6 @@ msgstr "前往網頁停用"
 msgid "plan.manageStopped"
 msgstr "前往網頁管理"
 
-msgid "cf.title"
-msgstr "啟動 Blave Agent 雲端方案？"
-
-msgid "cf.body1"
-msgstr "會替這個帳號開一台雲端主機，通常 1 分鐘左右。Blave 的資料一啟動就能用。"
-
-msgid "cf.body2"
-msgstr "開好後每個整點從餘額扣 {h} TWD（每月 {p} TWD，以 30 天計）。"
-
-msgid "cf.body2Trial"
-msgstr "{d}前免主機費。之後每個整點從餘額扣 {h} TWD。"
-
-msgid "cf.body3"
-msgstr "沒在用、停機都照扣。要停止收費，需到網頁刪除主機。"
-
-msgid "cf.ok"
-msgstr "啟動"
-
 msgid "plan.err.credit"
 msgstr "餘額不足，沒有啟動。"
 
@@ -1323,12 +1305,6 @@ msgstr "已停機"
 
 msgid "data.ready"
 msgstr "Blave 的資料可以用了。"
-
-msgid "data.readyBilled"
-msgstr "餘額夠了。再送一次的話，有用到資料的那個小時會收一次主機與資料費 {r} TWD。"
-
-msgid "data.readyBilledNoNum"
-msgstr "餘額夠了。再送一次的話，有用到資料的那個小時會收一次主機與資料費。"
 
 msgid "data.noBalance"
 msgstr "這小時用 Blave 的資料要收主機與資料費 {r} TWD，餘額不夠付。"
@@ -1388,14 +1364,8 @@ msgstr "另有 AI 額度。想讓策略全天候自動執行，這 {t} 天開雲
 msgid "pv.d.noTrial"
 msgstr "這個帳號沒有首次綁卡的試用。綁卡並儲值後就拿得到資料，按有用到的整點小時計費，不必開主機。"
 
-msgid "pv.d.noTrial.old"
-msgstr "Blave Agent 雲端方案：{p} TWD／月。這個帳號沒有首次綁卡的試用，綁卡後要回來啟動方案才有資料。"
-
 msgid "pv.d.trial"
 msgstr "到 {d}為止，資料免費。之後按有用到的整點小時計費，同一小時只收一次，不必啟動方案。"
-
-msgid "pv.d.trial.old"
-msgstr "到 {d}為止，不用啟動方案。之後，資料在 Blave Agent 雲端方案裡：{p} TWD／月。"
 
 msgid "pv.d.plan"
 msgstr "Blave Agent 雲端方案：{p} TWD／月。策略在這台主機上照排程執行、自動下單。電腦版不啟動也能用，只是沒有 Blave 的資料。"
@@ -1436,23 +1406,14 @@ msgstr "停機期間仍每小時扣 {h} TWD。餘額歸零時主機會刪除，�
 msgid "pv.d.noPrice"
 msgstr "AI 照用你現在的設定。試用結束後，資料按有用到的整點小時計費。"
 
-msgid "pv.d.noPrice.old"
-msgstr "AI 照用你現在的設定。試用結束後要資料，再啟動 Blave Agent 雲端方案。"
-
 msgid "pv.d.unknown"
 msgstr "可能是網路問題。重新查看不會花錢。"
 
 msgid "pv.f.out"
 msgstr "{t} 天後，資料按有用到的整點小時計費，同一小時只收一次。"
 
-msgid "pv.f.out.old"
-msgstr "{t} 天後要資料，再啟動雲端方案（{p} TWD／月）。"
-
 msgid "pv.f.offer"
 msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。{t} 天後，資料按有用到的整點小時計費，同一小時只收一次。"
-
-msgid "pv.f.offer.old"
-msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。{t} 天後要資料，再啟動雲端方案（{p} TWD／月）。"
 
 msgid "pv.f.noTrial"
 msgstr "綁卡時最少儲值 {b} TWD，全額進你的餘額，並開啟自動儲值。"
@@ -1478,9 +1439,6 @@ msgstr "登入不花錢。"
 
 msgid "pv.w.noTrial"
 msgstr "綁好卡就能用，不必回來啟動方案。"
-
-msgid "pv.w.noTrial.old"
-msgstr "下一步：回來啟動方案。"
 
 msgid "pv.w.waiting"
 msgstr "瀏覽器已開啟，請在那邊按「允許」。"
@@ -1520,9 +1478,6 @@ msgstr "這台還拿不到 Blave 的資料：它在 Blave Agent 雲端方案裡�
 
 msgid "pv.e.sub"
 msgstr "之後資料按有用到的整點小時計費。"
-
-msgid "pv.e.sub.old"
-msgstr "之後資料在每月 {p} TWD 的 Blave Agent 雲端方案裡。"
 
 msgid "pv.e.unknown"
 msgstr "這台還拿不到 Blave 的資料。現在查不到帳號狀態，到「帳號與方案」重新查看。"
