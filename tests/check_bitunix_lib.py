@@ -957,6 +957,18 @@ check(live.legs_match([], {}) is None and live.legs_match([("BUY", "0.003", "p")
 check(live.tpsl_qty({"code": 0, "data": [{"tpQty": "0.0001", "slQty": "0.0001"}]}) == [("0.0001", "0.0001")]
       and live.tpsl_qty({"code": 0, "data": {"orderList": [{"tpQty": "0.0002", "slQty": None}]}}) == [("0.0002", None)],
       "live script T12: tpQty / slQty read off either TP/SL list shape")
+state_b = {"reads": [[("SELL", "0.0001", "S1")], [], []], "flashed": [], "cancelled": 0}
+left_b = live.between_steps(lambda: state_b["reads"].pop(0) if state_b["reads"] else [],
+                            state_b["flashed"].append,
+                            lambda: state_b.__setitem__("cancelled", state_b["cancelled"] + 1), lambda: None)
+check(left_b == [] and state_b["flashed"] == ["S1"] and state_b["cancelled"] == 1,
+      "live script between steps: the leftover short (T11's) is flash-closed and what rests cancelled")
+stuck_b = live.between_steps(lambda: [("SELL", "0.0001", "S1")], lambda pid: None, lambda: None, lambda: None)
+check(stuck_b == [("SELL", "0.0001", "S1")], "live script between steps: a leg that will not go is returned (stop 5)")
+_tree_live = ast.parse(src)
+_main_src = ast.unparse(next(n for n in _tree_live.body if isinstance(n, ast.FunctionDef) and n.name == "main"))
+check(all(f"between('before {t}')" in _main_src for t in ("T5", "T6", "T9", "T11", "T12", "T7")),
+      "live script: every step after the first starts from a flat, re-read account")
 check("T11" in src and "T12" in src and "pick_symbols(a.symbol)" in src and "if mode != acct.ONE_WAY" in src,
       "live script: T11 runs only on a one-way account, T12 everywhere, the symbol comes from --symbol")
 check("position_side" not in src, "live script: never imports the lib's side reading (the lib is what it verifies)")

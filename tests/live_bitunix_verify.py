@@ -63,7 +63,9 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
       expect flat), the same again (expect a minimum short); raw legs and get_positions checked
       after each step, anything else is exit 4
   T12 open the minimum long, place a position TP/SL, add the minimum again: do tpQty / slQty
-      follow the position (recorded before / after), then close
+      follow the position (recorded before / after), then close; runs alone with --only T12
+  Between every two steps the account is flattened by positionId and the raw position list over
+  every symbol must read empty twice, or the run stops (exit 5).
   T9  a remainder under the minimum: open minimum + one step, close the minimum, close the
       one-step remainder — does Bitunix take a close under minTradeVolume? (the lib assumes yes)
   T8  chase / TWAP are run from the reconciler on the test machine, not here (venue-onboarding §3)
@@ -309,6 +311,16 @@ def tpsl_qty(body):
     return [(r.get("tpQty"), r.get("slQty")) for r in raw_list(body, "orderList") if isinstance(r, dict)]
 
 
+def between_steps(read_all_legs, flash_close, cancel_rest, pause):
+    """Between two test steps: close every leg by positionId (flatten), cancel what rests, then the
+    raw position list over every symbol must read empty twice (settled_legs). Returns the legs left
+    ([] = the next step may start). One step's leftover leg once netted the next step's entry away
+    (T11 → T12, 2026-11-29)."""
+    left = flatten(read_all_legs, flash_close, pause)
+    cancel_rest()
+    return left or settled_legs(read_all_legs, pause)
+
+
 def end_code(state):
     """0 when the run ends flat with nothing resting, else 5 (the log's END line says what is left)."""
     return 0 if not any(state.values()) else 5
@@ -498,6 +510,27 @@ def main():
 
     status = {"code": 0}
 
+    def all_legs():
+        return raw_legs((raw("GET", POSITIONS, {"includeSubAccounts": False}) or {}).get("body"))
+
+    def cancel_rest():
+        for o in attempt("cancel own open orders", lambda: order.get_open_orders(env, sym)) or []:
+            if str(o.get("client_order_id") or "").startswith(PREFIX):
+                attempt("cancel", lambda o=o: order.cancel_order(env, sym, o["order_id"]))
+        for o in attempt("cancel TP/SL", lambda: order.get_open_algo_orders(env, sym)) or []:
+            attempt("cancel TP/SL", lambda o=o: order.cancel_algo_order(env, sym, o["order_id"]))
+
+    def between(label):
+        """True = stop the run (code 5): the account is not flat before the next step."""
+        left = between_steps(all_legs, lambda pid: say(f"{label}: flash close", raw("POST", FLASH_CLOSE,
+                                                                                  {"positionId": pid})),
+                             cancel_rest, lambda: time.sleep(2))
+        if left:
+            say("STOP", f"{label}: the account is not flat ({left}) — the next step would net against it")
+            status["code"] = 5
+            return True
+        return False
+
     def _signal(signum, _frame):
         raise KeyboardInterrupt(f"signal {signum}")
 
@@ -561,6 +594,8 @@ def main():
                     say("STOP", f"T4: {wrong} — everything is closed by positionId (flash close) and the run stops")
                     status["code"] = 4
                     return 4
+        if between("before T5"):
+            return status["code"]
         if want("T5"):
             attempt("T5 open short", lambda: order.place_market_order(env, sym, "short", capped(qty),
                                                                       client_order_id=cid()))
@@ -576,6 +611,8 @@ def main():
             attempt("T5 close short", lambda: order.close_position_partial(env, sym, "short", capped(qty),
                                                                            client_order_id=cid()))
             say("T5 legs after", legs())
+        if between("before T6"):
+            return status["code"]
         if want("T6"):
             bbo = order.get_bbo(env, sym)
             say("T6 bbo", bbo)
@@ -608,6 +645,8 @@ def main():
                     time.sleep(wait)
                     say(f"T6 crossing raw (+{wait}s)", raw("GET", "/api/v1/futures/trade/get_order_detail",
                                                           {"orderId": cross["order_id"]}))
+        if between("before T9"):
+            return status["code"]
         if want("T9"):
             # a remainder under minTradeVolume (the minimum OPENING amount): does Bitunix take its close?
             step = Decimal(rules["step"])
@@ -622,6 +661,8 @@ def main():
                 attempt("T9 close the remainder", lambda: order.close_position_partial(
                     env, sym, "long", float(step), client_order_id=cid()))
                 say("T9 legs after", legs())
+        if between("before T11"):
+            return status["code"]
         if want("T11"):
             # one-way only: does a plain SELL (no reduceOnly) net the long away, then open a short?
             if mode != acct.ONE_WAY:
@@ -651,6 +692,8 @@ def main():
                         say("STOP", f"{label}: {wrong}")
                         status["code"] = 4
                         return 4
+        if between("before T12"):
+            return status["code"]
         if want("T12"):
             # does a position TP/SL follow the position's size? (docs: it closes the whole position)
             attempt("T12 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
@@ -669,6 +712,8 @@ def main():
             if held12:
                 attempt("T12 close", lambda: order.close_position_partial(env, sym, "long", capped(held12),
                                                                           client_order_id=cid()))
+        if between("before T7"):
+            return status["code"]
         if want("T7"):
             attempt("T7 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
                                                                      client_order_id=cid()))

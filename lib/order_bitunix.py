@@ -25,6 +25,10 @@ THE SIDE TABLE (the one place a mistake opens the opposite position). On a HEDGE
   close long      BUY  + tradeSide CLOSE + positionId    SELL + reduceOnly
   open short      SELL + tradeSide OPEN                  SELL
   close short     SELL + tradeSide CLOSE + positionId    BUY  + reduceOnly
+Measured on a live one-way account (T11, 2026-11-29): a plain SELL (no reduceOnly) nets a long of
+the same size away to flat, and the next SELL opens a short — one net position per symbol, as
+lib.venue_wiring's netted-room handling expects; this lib still sends every one-way close
+reduce-only. Position rows on both modes say side BUY / SELL (account_bitunix.position_side).
 A hedge close names the position it closes (positionId, required): it is read from the
 pending positions right before the order, capped at that leg's size, and a leg that is not
 there is nothing to close (False, nothing sent).
@@ -35,7 +39,10 @@ Other facts this lib relies on (docs, unmeasured):
   = the contract takes no API order (symbol_unavailable).
 - market order = orderType MARKET; limit = LIMIT + price + effect (GTC / IOC / FOK /
   POST_ONLY). No post-only error code is documented: a crossing POST_ONLY is read back and
-  counts as rejected when it ended CANCELED with nothing filled.
+  counts as rejected when it ended CANCELED with nothing filled. Measured (T6, 2026-11-29): a
+  post-only far from the book rests (status NEW_, in the open orders); one priced through the ask
+  ended CANCELED with nothing filled (its detail showed effect IOC). The read right after placing
+  may still see NEW_ — the chase then cancels it itself.
 - clientId is ours on every order, but Bitunix does NOT refuse a reused one: T2 (2026-11-29) sent a
   filled order's clientId again and got a second fill under a new orderId (30042 never came). So
   no retry here rests on the clientId: an order POST refused before it was taken (timestamp, rate
