@@ -1422,14 +1422,15 @@ PROTECT_ALERT_EVERY_S = 6 * 3600
 
 
 def _protect_words(vid, sym, side, reason, change):
-    leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單'}"
+    """The machine's own Telegram line (a runtime without the events channel): the api push copy, zh."""
+    leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單' if side == 'short' else ''}"
     if reason == "partial":
-        return (f"ℹ️ {leg}的部位大小變了。有一張止損／止盈單只蓋住部分部位，Blave 沒有改它的數量。"
-                f"要它跟著新部位，請到 {_label(vid)} App 自己調整。")
+        return (f"{leg}部位大小變了。有一張停損停利單本來就只蓋部分部位，Blave 不改它的數量。"
+                f"要它跟著新部位，請到 {_label(vid)} App 調整。")
     gap = ("多出來的部分沒有交易所停損。" if change == "up"
-           else "這張單的數量比現在的部位多，觸發時可能被交易所拒絕。")
-    return (f"⚠️ {leg}的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。{gap}"
-            f"下單照常，Blave 每輪會自動再試。急的話可以到 {_label(vid)} App 自己調整止損數量。")
+           else "停損單數量比部位多，觸發時可能被交易所拒絕。")
+    return (f"⚠️ {leg}部位大小變了，停損停利單還是舊數量。{gap}"
+            f"Blave 每輪會自動重試，下單照常。要馬上處理，可到 {_label(vid)} App 調整停損數量。")
 
 
 def _protect_alert(vid, sym, side, reason, change, err=None):
@@ -1467,13 +1468,16 @@ def _save_protect_legs(state):
 def resize_protection(on_each=None):
     """The reconciler, after each completed round: on a venue whose stops close a fixed
     quantity (venue_traits fixed_qty_stops), a leg whose size changed since the last pass
-    gets its whole-leg stops (those at the size last recorded) re-placed by its order lib for
-    the new size (resize_protective_orders); a leg with no stop is left alone, a stop covering
-    part of the leg is left as it is and told once. A leg seen for the first time, or one gone
-    flat, is only recorded. Nothing runs while orders are held (HALT, the restart stop, an
-    account hold): the old size stays recorded, so the change is taken up after 啟動下單. A
-    failure keeps the old size too (retried next pass). Each leg is told at most once per
-    PROTECT_ALERT_EVERY_S. Returns the legs re-placed; a position read that fails raises."""
+    gets its whole-leg stops re-placed by its order lib for the new size
+    (resize_protective_orders). Whole-leg = at the size the stops were last aligned to
+    ('aligned': what the re-placed ones got — available, so less than the position while a LIMIT
+    close locks some — else the position when first seen). A leg with no stop is left alone; a
+    stop covering part of the leg is left as it is and told once per order id. A leg seen for the
+    first time, or one gone flat, is only recorded. Nothing runs while orders are held (HALT, the
+    restart stop, an account hold): the old size stays recorded, so the change is taken up after
+    啟動下單. A failure keeps the old size too (retried next pass), told at most once per leg per
+    PROTECT_ALERT_EVERY_S. Then the replaced-stop record is pruned (only here). Returns the legs
+    re-placed; a position read that fails raises."""
     tick = on_each if callable(on_each) else (lambda: None)
     env = read_env()
     vid = detect_venue(env)
@@ -1501,7 +1505,9 @@ def resize_protection(on_each=None):
     if not isinstance(state, dict) or state.get("venue") != vid:
         state = {}
     prev, alerted = state.get("legs") or {}, state.get("alerted") or {}
+    was_aligned, told = state.get("aligned") or {}, state.get("partial_told") or {}
     legs, done = dict(now), []
+    aligned = {k: was_aligned.get(k, prev[k] if k in prev else v) for k, v in now.items()}
 
     def tell(key, sym, side, reason, change, err=None):
         stamp = f"{key}|{reason}"
@@ -1517,20 +1523,32 @@ def resize_protection(on_each=None):
         change = "up" if size > was else "down"
         tick()
         try:
-            res = resize(env, sym, side, was_qty=was, on_each=tick)
+            res = resize(env, sym, side, was_qty=aligned[key], on_each=tick)
         except Exception as e:
             legs[key] = was
             logging.error(f"[venue_wiring] {vid} {key}: stops not re-sized for {size} ({e})")
             tell(key, sym, side, "failed", change, e)
             continue
         alerted.pop(f"{key}|failed", None)
+        aligned[key] = res["aligned"] if res and res.get("aligned") else size
         if res and res.get("replaced"):
             done.append(key)
             logging.info(f"[venue_wiring] {vid} {key}: stops re-placed for {size} ({res})")
-        if res and res.get("partial"):
-            logging.info(f"[venue_wiring] {vid} {key}: stop(s) {res['partial']} cover part of the leg — left")
-            tell(key, sym, side, "partial", change)
-    _save_protect_legs({"venue": vid, "legs": legs,
+        partial = [str(x) for x in (res or {}).get("partial") or []]
+        if partial:
+            logging.info(f"[venue_wiring] {vid} {key}: stop(s) {partial} cover part of the leg — left")
+            if set(partial) - set(told.get(key) or []):
+                _protect_alert(vid, sym, side, "partial", change)
+        told[key] = partial
+    prune = getattr(order, "prune_successors", None)
+    if prune is not None:
+        tick()
+        try:
+            prune(env)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid}: replaced-stop record not pruned ({e})")
+    _save_protect_legs({"venue": vid, "legs": legs, "aligned": {k: v for k, v in aligned.items() if k in legs},
+                        "partial_told": {k: v for k, v in told.items() if k in legs and v},
                         "alerted": {k: v for k, v in alerted.items() if k.rsplit("|", 1)[0] in legs}})
     return done
 

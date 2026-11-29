@@ -32,6 +32,7 @@ import importlib
 import importlib.util
 import itertools
 import json
+import math
 import os
 import sys
 import tempfile
@@ -336,7 +337,14 @@ out = order.cancel_algo_order(ENV, "NVDAUSDT", "A")
 check(out["status"] == "order_not_found" and not legs_of("SELL_CLOSE")
       and [x["order_id"] for x in out["successors"]] == [b, c[0]],
       "cancel_algo_order(A) after two resizes cancels the stop standing in for it", (out, STOPS))
-check(order._successors() == {}, "the followed chain is dropped from the record", order._successors())
+check(order._successors().get("A") == b, "cancel_algo_order only reads the record (the reconciler alone writes it)",
+      order._successors())
+check(order.prune_successors(ENV) == 2 and order._successors() == {},
+      "prune_successors: a chain whose last stop is gone is dropped", order._successors())
+stop("Z", "150", 1)
+order._note_successor("Y", "Z")
+check(order.prune_successors(ENV) == 0 and order._successors() == {"Y": "Z"},
+      "prune_successors: a chain ending in an open stop is kept", order._successors())
 
 reset(long=2)
 stop("A", "170", 1)
@@ -454,7 +462,7 @@ with open(venue_wiring.PROTECT_LEGS_PATH, "w") as f:
 LANDED[0] = False
 venue_wiring.resize_protection()
 check(len(EVENTS) == 2 and len(TG) == 1 and "StockCoin" in TG[0] and "NVDAUSDT 多單" in TG[0]
-      and "多出來的部分沒有交易所停損" in TG[0] and "比現在的部位多" not in TG[0],
+      and "多出來的部分沒有交易所停損" in TG[0] and "比部位多" not in TG[0] and "停損停利單還是舊數量" in TG[0],
       "6 h on, told again; an event that did not land goes out on Telegram, the grown-leg sentence", TG)
 LANDED[0] = True
 FAULT.clear()
@@ -469,7 +477,7 @@ LANDED[0] = False
 venue_wiring.resize_protection()
 LANDED[0] = True
 FAULT.clear()
-check(EVENTS and EVENTS[0][1].get("change") == "down" and TG and "比現在的部位多" in TG[0]
+check(EVENTS and EVENTS[0][1].get("change") == "down" and TG and "停損單數量比部位多" in TG[0]
       and "多出來的部分" not in TG[0], "a reduced leg: change down, the shrunk-leg sentence", (EVENTS, TG))
 
 fresh(4, ("whole", "170", 4), ("half", "260", 2))
@@ -479,12 +487,49 @@ venue_wiring.resize_protection()
 LANDED[0] = True
 check(legs_of("SELL_CLOSE") == [("170.00", "6"), ("260", "2")] and len(EVENTS) == 1
       and EVENTS[0][1].get("reason") == "partial" and not EVENTS[0][1].get("error")
-      and TG and "只蓋住部分部位" in TG[0] and saved()["legs"] == {"NVDAUSDT|long": 0.0006},
+      and TG and "本來就只蓋部分部位" in TG[0] and not TG[0].startswith(("ℹ", "⚠")) and saved()["legs"] == {"NVDAUSDT|long": 0.0006},
       "a part-covering stop: the whole-leg one re-sized, the partial left, one reason=partial notice", (STOPS, EVENTS, TG))
 LEG[(VS, "LONG")] = 7
 venue_wiring.resize_protection()
 check(len(EVENTS) == 1 and legs_of("SELL_CLOSE") == [("170.00", "7"), ("260", "2")],
       "the next change inside 6 h: re-sized again, the partial notice not repeated")
+st = saved()
+st["alerted"] = {k: v - 7 * 86400 for k, v in st.get("alerted", {}).items()}
+with open(venue_wiring.PROTECT_LEGS_PATH, "w") as f:
+    json.dump(st, f)
+LEG[(VS, "LONG")] = 8
+venue_wiring.resize_protection()
+check(len(EVENTS) == 1 and legs_of("SELL_CLOSE") == [("170.00", "8"), ("260", "2")],
+      "days later, the same part-covering stop: still not told again (once per order id)", EVENTS)
+stop("third", "300", 3)
+LEG[(VS, "LONG")] = 9
+venue_wiring.resize_protection()
+check(len(EVENTS) == 2 and EVENTS[1][1].get("reason") == "partial" and saved()["partial_told"] == {"NVDAUSDT|long": ["half", "third"]},
+      "a new part-covering stop on the leg: told once", (EVENTS, saved()))
+
+# the leg shrinks below a part-covering stop (Wei 11-30): that one is re-placed for the leg (it would close
+# the whole leg anyway), a part-covering stop still under the leg is left
+fresh(5, ("whole", "170", 5), ("big", "260", 3), ("small", "250", 1))
+LEG[(VS, "LONG")] = 2
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "2"), ("250", "1"), ("260.00", "2")]
+      and len(EVENTS) == 1 and EVENTS[0][1].get("reason") == "partial" and "big" not in STOPS and "small" in STOPS,
+      "shrunk to 2: the 3-contract part stop is re-placed for 2, the 1-contract one left and told", (STOPS, EVENTS))
+
+# a LIMIT close locks some contracts when the stop is re-placed: it gets the available count, and that
+# count (not the position) is what the next change matches — the stop is re-sized again, never "partial"
+fresh(2, ("sl", "170", 2))
+LEG[(VS, "LONG")] = 4
+AVAIL[(VS, "LONG")] = 3
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "3")] and saved()["legs"] == {"NVDAUSDT|long": 0.0004}
+      and math.isclose(saved()["aligned"]["NVDAUSDT|long"], 0.0003),
+      "locked at re-size: the stop gets the 3 available, 3 recorded as aligned, 4 as the size", (STOPS, saved()))
+AVAIL.clear()
+LEG[(VS, "LONG")] = 5
+res_legs = venue_wiring.resize_protection()
+check(res_legs == ["NVDAUSDT|long"] and legs_of("SELL_CLOSE") == [("170.00", "5")] and not EVENTS,
+      "the next change: that stop is re-sized for 5, not told as part-covering", (STOPS, EVENTS))
 
 # ── 3b. the live script's transport gate (tests/live_stockcoin_protect_verify.py) ──
 spec = importlib.util.spec_from_file_location("live_pv", os.path.join(ROOT, "tests", "live_stockcoin_protect_verify.py"))
@@ -504,6 +549,14 @@ check(all(live.order_refusal(*args) for args in (
     ("POST", U, {"symbol": "BTC-PERP-USDT", "quantity": "1"}, VS, px, C),
     ("POST", "https://api.stockcoin.ai/openapi/v1/futures/leverage", {}, VS, px, C))),
       "live gate: another host, over the contract or USDT cap, another symbol, a non-order write are refused")
+
+check(live.held_rows([{"position": "0", "available": "0"}, {"position": "2"}, {"position": "0.0"}]) == [{"position": "2"}]
+      and live.held_rows([]) == [] and live.held_rows({"error": "x"}) == {"error": "x"},
+      "the live script's bare / END checks skip zero-contract position rows, pass an error through")
+src_live = open(os.path.join(ROOT, "tests", "live_stockcoin_protect_verify.py"), encoding="utf-8").read()
+check(src_live.count("held_rows(raw(\"GET\", \"/futures/positions\"))") == 2 and "no running Blave machine" in src_live
+      and "available with the 2-contract STOP open" in src_live,
+      "the live script: both account checks filter zero rows, the key-not-bound warning, Q1 prints available")
 
 # ── 4. the reconciler ────────────────────────────────────────────────────────
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()

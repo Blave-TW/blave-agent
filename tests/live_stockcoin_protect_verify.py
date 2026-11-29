@@ -10,10 +10,18 @@ Three things the re-size takes from the venue doc and has not read off a live ke
       read back at the new count
   Q3  a STOP for more contracts than the leg's `available` (a resting LIMIT close locks one):
       placement accepted? when it fires — filled in full, capped at available, or refused?
+  Q1 also prints the leg's `available` while its 2-contract STOP is open: the re-size places for
+      `available`, so a STOP counted as locking contracts (available 0, not 2) would make every
+      re-size of a leg with a stop-loss and a take-profit fail.
+
+BEFORE RUNNING: this key must not be bound to any running Blave machine (cloud or desktop), and no
+reconciler of yours may trade it. The bare-account check only covers the start; a reconciler running
+during the few minutes of the test may close the test position as an extra one or place orders into it.
 
 Read-only by default (R: positions + open LIMIT / STOP lists, raw). The order steps need BOTH
 --trade and --confirm <today's date, UTC>, refuse to start unless the account is bare (no
-position, no open LIMIT / STOP — exit 3 with the list), print the cost bound and wait for "y".
+position, no open LIMIT / STOP — exit 3 with the list; zero-contract position rows are not
+positions), print the cost bound and wait for "y".
 
 SAFETY: only api.stockcoin.ai is reachable; a write other than POST / DELETE /futures/order is
 refused; every order POST (market, limit, STOP — through the lib or raw) is checked in the
@@ -23,7 +31,9 @@ legs (at most FLATTEN_TRIES rounds, re-reading each time); END reads the raw pos
 lists for every symbol, and the exit code is 5 when anything is left. Any exception (a crash,
 Ctrl-C, SIGTERM / SIGHUP) is written as CRASH, still runs the cleanup and END, and exits 6. The last
 line is always EXIT <code>. Runs in a scratch directory (guard's state/, the audit and the lib's
-successor record land there). Key values never reach the console.
+successor record land there). Key values never reach the console. The cleanup's closes are under the
+same 3-contract cap (the test never holds more: 2 + 1); a second Ctrl-C during the cleanup stops it,
+and END / exit 5 then says what is left.
 
     .venv/bin/python tests/live_stockcoin_protect_verify.py --env ~/stockcoin.env
     .venv/bin/python tests/live_stockcoin_protect_verify.py --env ... --trade --confirm 2026-11-30 [--app-stop] [--symbol NVDAUSDT]
@@ -67,6 +77,22 @@ def load_env(path):
     if not env.get("STOCKCOIN_API_KEY") or not env.get("STOCKCOIN_SECRET_KEY"):
         sys.exit("STOCKCOIN_API_KEY / STOCKCOIN_SECRET_KEY missing from the env file")
     return env
+
+
+def held_rows(rows):
+    """Position rows that hold something: the venue may answer a leg with position 0
+    (account_stockcoin.get_positions skips those too). Anything not a list passes through (an error)."""
+    if not isinstance(rows, list):
+        return rows
+    out = []
+    for r in rows:
+        try:
+            if isinstance(r, dict) and Decimal(str(r.get("position") or 0)) == 0:
+                continue
+        except ArithmeticError:
+            pass
+        out.append(r)
+    return out
 
 
 def order_refusal(method, url, body, vsym, last_of, mult):
@@ -150,7 +176,7 @@ def main():
         say("EXIT", 0)
         return 0
 
-    bare = {"positions": raw("GET", "/futures/positions"),
+    bare = {"positions": held_rows(raw("GET", "/futures/positions")),
             "limit": raw("GET", "/futures/orders/open", {"orderType": "LIMIT"}),
             "stop": raw("GET", "/futures/orders/open", {"orderType": "STOP"})}
     if any(bare[k] for k in bare) or any(isinstance(v, dict) and v.get("error") for v in bare.values()):
@@ -159,7 +185,7 @@ def main():
         return 3
     say("BOUND", {"symbol": sym, "last": last_of(), "per_order": f"≤ {MAX_CONTRACTS} contracts, ≤ {MAX_ORDER_USDT} USDT",
                   "orders": "≈ 10 (3 market, 1 limit, ≤ 5 STOP)"})
-    if input("type y to place real orders: ").strip() != "y":
+    if input("this key is on no running Blave machine and no reconciler trades it — type y to place real orders: ").strip() != "y":
         say("EXIT", 0)
         return 0
 
@@ -179,6 +205,10 @@ def main():
         say("Q1 raw open STOP", rows)
         mine = [r for r in rows if isinstance(r, dict) and str(r.get("orderId")) == prot["sl"]["algoId"]]
         r0 = mine[0] if mine else {}
+        avail = [{"position": p.get("position"), "available": p.get("available")}
+                 for p in raw("GET", "/futures/positions", {"symbol": vsym, "side": "LONG"}) or [] if isinstance(p, dict)]
+        say("Q1 VERDICT available with the 2-contract STOP open (want 2; 0 = a STOP locks contracts, the re-size "
+            "must then place for position minus LIMIT locks, not available)", avail)
         say("Q1 VERDICT fields", {"clientOrderId present": "clientOrderId" in r0, "origQty present": "origQty" in r0,
                                   "origQty": r0.get("origQty"), "want origQty": "2",
                                   "lib cid matches OWN_CID_RE": bool(guard.OWN_CID_RE.fullmatch(str(r0.get("clientOrderId") or "")))})
@@ -253,7 +283,7 @@ def main():
             except Exception as e:
                 say("CLEANUP error", str(e))
             time.sleep(2)
-            left = {"positions": raw("GET", "/futures/positions"),
+            left = {"positions": held_rows(raw("GET", "/futures/positions")),
                     "limit": raw("GET", "/futures/orders/open", {"orderType": "LIMIT"}),
                     "stop": raw("GET", "/futures/orders/open", {"orderType": "STOP"})}
             if not any(left.values()):

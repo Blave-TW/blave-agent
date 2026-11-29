@@ -980,7 +980,9 @@ def _cancel_stop(env, symbol, order_id):
 
 # resize_protective_orders replaces a stop with one under a new orderId; a strategy or monitor
 # holding the old id cancels it to move its stop. {old id: new id}, so that cancel takes the stop
-# that stands in for it too (and its own successor, after a second resize).
+# that stands in for it too (and its own successor, after a second resize). Only the reconciler
+# writes it (_note_successor, prune_successors): a strategy process only reads, so two writers
+# never overwrite each other's update.
 SUCCESSORS_PATH = "state/stockcoin_stop_successors.json"
 SUCCESSORS_MAX = 500
 
@@ -1013,19 +1015,36 @@ def _note_successor(old_id, new_id):
     _save_successors(succ)
 
 
-def cancel_algo_order(env, symbol, order_id):
-    """Cancel one STOP order, and the stops resize_protective_orders put in its place (each
-    under 'successors')."""
-    out = _cancel_stop(env, symbol, order_id)
-    succ, chain, cur = _successors(), [], str(order_id)
+def _chain(succ, order_id):
+    chain, cur = [], str(order_id)
     while cur in succ and len(chain) < 20:
         cur = succ[cur]
         chain.append(cur)
+    return chain
+
+
+def cancel_algo_order(env, symbol, order_id):
+    """Cancel one STOP order, and the stops resize_protective_orders put in its place (each
+    under 'successors'). Reads the record only; prune_successors drops the chain later."""
+    out = _cancel_stop(env, symbol, order_id)
+    chain = _chain(_successors(), order_id)
     if chain:
         out["successors"] = [_cancel_stop(env, symbol, oid) for oid in chain]
-        old = {str(order_id), *chain[:-1]}
-        _save_successors({k: v for k, v in succ.items() if k not in old})
     return out
+
+
+def prune_successors(env):
+    """The reconciler, once a pass: drop every chain whose last stop is no longer open (cancelled
+    or fired) — following it can cancel nothing. A read that fails leaves the record as it is."""
+    succ = _successors()
+    if not succ:
+        return 0
+    live = {o["order_id"] for o in get_open_algo_orders(env)}
+    ends = {k: (_chain(succ, k) or [k])[-1] for k in succ}
+    keep = {k: v for k, v in succ.items() if ends[k] in live}
+    if len(keep) != len(succ):
+        _save_successors(keep)
+    return len(succ) - len(keep)
 
 
 def cancel_protective_orders(env, symbol):
@@ -1204,10 +1223,13 @@ def resize_protective_orders(env, symbol, direction, was_qty=None, on_each=None)
     (cancel_algo_order follows it), then the old one is cancelled; a *_CLOSE side only closes
     this leg, so the two resting together cannot open the other one, and a failed placement
     leaves the old stop standing. Gone before that cancel (cancelled by its owner, or fired):
-    the new one is cancelled too. A stop already at the count is kept. Any other own stop
-    covers part of the leg on purpose and is left as it is (returned under 'partial').
+    the new one is cancelled too. A stop already at the count is kept. A stop for more contracts
+    than the leg now holds (a part-covering one the leg shrank under) closes the whole leg when it
+    fires, so it is re-placed like a whole-leg one. Any other own stop covers part of the leg on
+    purpose and is left as it is (returned under 'partial').
     None = nothing to do (no own stop, or the leg is flat: sweep_orphan_stops). Else
-    {'contracts', 'replaced': [(old id, new id)], 'partial': [ids]}, read back;
+    {'contracts', 'aligned' (the contracts in BASE units — the was_qty of the next call),
+    'replaced': [(old id, new id)], 'partial': [ids]}, read back;
     ProtectionFailed when a step fails or a re-placed trigger is not at the count afterwards.
     on_each() runs before every venue call (the reconciler's progress stamp)."""
     tick = on_each if callable(on_each) else (lambda: None)
@@ -1220,7 +1242,8 @@ def resize_protective_orders(env, symbol, direction, was_qty=None, on_each=None)
         if not stops:
             return None
         tick()
-        if _leg_held(env, vsym, direction) < 1:
+        held = _leg_held(env, vsym, direction)
+        if held < 1:
             return None
         tick()
         n = _available(env, vsym, direction)
@@ -1232,7 +1255,7 @@ def resize_protective_orders(env, symbol, direction, was_qty=None, on_each=None)
             qty = Decimal(str(o.get("origQty") or 0))
             if qty == n:
                 want[str(o["orderId"])] = Decimal(str(o.get("triggerPrice")))
-            elif was is None or qty == was:
+            elif was is None or qty == was or qty > held:   # more than the leg holds now: closes it whole
                 want[str(o["orderId"])] = None
             else:
                 partial.append(str(o["orderId"]))
@@ -1280,7 +1303,7 @@ def resize_protective_orders(env, symbol, direction, was_qty=None, on_each=None)
                                f"{left} still open, trigger(s) {wrong} not at {n}")
     if replaced:
         guard.audit("stops_resized", symbol=vsym, direction=direction, contracts=n, replaced=replaced)
-    return {"contracts": n, "replaced": replaced, "partial": partial}
+    return {"contracts": n, "aligned": float(Decimal(n) * multiplier(vsym)), "replaced": replaced, "partial": partial}
 
 
 def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None,
