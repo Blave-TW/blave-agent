@@ -11,7 +11,9 @@ SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; a non-GET req
 ALLOWED_WRITES is refused, and every order POST — through the lib or raw — must carry a clientId with PREFIX and qty × mark ≤ MAX_ORDER_USDT, checked in the
 transport before it is sent; cleanup closes every leg on the traded symbol by positionId (flash
 close, at most FLATTEN_TRIES rounds, re-reading each time), cancels this run's orders and every
-TP/SL left there, and the exit code is 5 when the END line is not flat — END also reads the raw
+TP/SL left there, and the exit code is 5 when the END line is not flat. Any exception in the steps
+(a crash, Ctrl-C, SIGTERM / SIGHUP) is written as CRASH, still runs the cleanup and END, and exits 6;
+the last line is always EXIT <code> — END also reads the raw
 position list for every symbol, unfiltered. The start needs the account's ACTUAL leverage read
 (get_leverage_margin_mode) and enough available margin for three minimum legs at it. The gate (account_bitunix
 VERIFIED_MODES) is opened for this process only. Runs in a scratch directory (guard's state/ and
@@ -64,6 +66,7 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
 import argparse
 import json
 import os
+import signal
 import stat
 import sys
 import tempfile
@@ -270,6 +273,9 @@ def margin_check(notional, leverage, available, legs_at_once=3):
     return None if float(available) >= need * 1.5 else f"needs ~{need * 1.5:.2f} USDT available at {lev:g}×, has {available}"
 
 
+CRASH_CODE = 6  # the steps ended on an exception (the log's CRASH line); cleanup and END still ran
+
+
 def end_code(state):
     """0 when the run ends flat with nothing resting, else 5 (the log's END line says what is left)."""
     return 0 if not any(state.values()) else 5
@@ -314,9 +320,12 @@ def main():
         for v in secrets:
             s = s.replace(v, "***")
         line = f"[{tag}] {s}"
-        print(line, flush=True)
-        log.write(line + "\n")
+        log.write(line + "\n")  # the log first: a dead terminal must not stop the cleanup's lines
         log.flush()
+        try:
+            print(line, flush=True)
+        except (BrokenPipeError, OSError):
+            pass
 
     os.chdir(tempfile.mkdtemp(prefix="bitunix-live-"))
     import requests
@@ -454,6 +463,13 @@ def main():
         return raw_legs((raw("GET", POSITIONS, {"symbol": sym, "includeSubAccounts": False}) or {}).get("body"))
 
     status = {"code": 0}
+
+    def _signal(signum, _frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    for sig in (signal.SIGTERM, getattr(signal, "SIGHUP", None)):
+        if sig is not None:
+            signal.signal(sig, _signal)
     try:
         if want("T1") or want("T2") or want("T3") or want("T4"):
             c1 = cid()
@@ -575,6 +591,10 @@ def main():
             time.sleep(2)
             say("T7 raw TP/SL after close", raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}))
             attempt("T7 sweep", lambda: order.sweep_orphan_stops(env))
+    except BaseException as e:  # noqa: B036 — a crash, Ctrl-C, SIGTERM / SIGHUP: written down, then cleanup
+        say("CRASH", {"error": f"{type(e).__name__}: {e}"})
+        if status["code"] == 0:
+            status["code"] = CRASH_CODE
     finally:
         # the account was bare at the start: everything on the traded symbol is this run's
         try:
@@ -604,6 +624,7 @@ def main():
         say("END", state)
         if status["code"] == 0:
             status["code"] = end_code(state)
+        say("EXIT", status["code"])
     return status["code"]
 
 

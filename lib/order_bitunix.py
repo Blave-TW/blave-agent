@@ -46,7 +46,7 @@ Other facts this lib relies on (docs, unmeasured):
 - minTradeVolume is the minimum OPENING amount: closes are only floored to the step.
   maxMarketOrderVolume / maxLimitOrderVolume cap one order (an entry over it is refused, a close
   goes out at the cap) and priceProtectScope bounds a limit price around the mark.
-- order status INIT / NEW / PART_FILLED are open; FILLED, CANCELED, PART_FILLED_CANCELED and
+- order status INIT / NEW / NEW_ (measured on a resting limit) / PART_FILLED are open; FILLED, CANCELED, PART_FILLED_CANCELED and
   EXPIRED are terminal. The order reply's avgPrice is in the official SDK's class but a live FILLED
   market order answered avgPrice null (T1 2026-11-29; `price` held another number): the fill price
   comes from the order's trade rows whenever avgPrice is missing.
@@ -99,7 +99,10 @@ BUSY = "10009"  # "another order operation is in progress, please try again shor
 SEND_UNKNOWN_CODES = {"10001"}
 
 _rules_cache = {}
-_OPEN = {"INIT", "NEW", "PART_FILLED"}
+# "NEW_" is what a live resting limit answered (T6 2026-11-29); neither the docs (detail / pending /
+# history pages) nor the SDK's OrderStatus enum list any underscored value, so only the measured
+# one is added — any other status still raises rather than being read as open or done
+_OPEN = {"INIT", "NEW", "NEW_", "PART_FILLED"}
 _FILLED = {"FILLED"}
 _GONE = {"CANCELED", "CANCELLED", "PART_FILLED_CANCELED", "EXPIRED"}
 _CID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")

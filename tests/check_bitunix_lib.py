@@ -23,6 +23,7 @@ for again, a hole that stays raises (allow_gaps lets it through).
 
 Run: cd blave-agent && .venv/bin/python tests/check_bitunix_lib.py
 """
+import ast
 import hashlib
 import json
 from decimal import Decimal
@@ -822,6 +823,17 @@ except ValueError:
 check(venue_traits.get("bitunix", "native_kline") == "fetch_bitunix_kline" and hasattr(libdata, "fetch_bitunix_kline"),
       "venue_traits names the fetcher lib.data ships")
 
+# ── order status words ───────────────────────────────────────────────────────
+# measured T6 2026-11-29: a resting limit's detail answered status "NEW_"
+check(order._norm({"orderId": "1", "status": "NEW_", "qty": "0.0001", "tradeQty": "0"})["status"] == "open",
+      "status NEW_ (a live resting limit) reads as open")
+for bad in ("NEW__", "PENDING", "PART_FILLED_"):
+    try:
+        order._norm({"orderId": "1", "status": bad, "qty": "1", "tradeQty": "0"})
+        check(False, f"status {bad} raises")
+    except acct.BitunixError:
+        check(True, f"status {bad!r} still raises (only measured / documented words are read)")
+
 # ── the real-account script's own safety (tests/live_bitunix_verify.py) ──────
 import importlib.util  # noqa: E402
 
@@ -919,6 +931,16 @@ check(live.plan_leverage({"leverage": 50, "longLeverage": 50, "shortLeverage": 2
       and live.plan_leverage({"leverage": 10}) == 10 and live.plan_leverage({}) is None,
       "live script: the margin check uses the smaller of long / short leverage (measured 50 / 20)")
 src = open(os.path.join(ROOT, "tests", "live_bitunix_verify.py"), encoding="utf-8").read()
+_main = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "main")
+_steps = [n for n in ast.walk(_main) if isinstance(n, ast.Try) and n.finalbody
+          and "T1 open long" in ast.unparse(n.body)]
+_crash = [h for t in _steps for h in t.handlers
+          if isinstance(h.type, ast.Name) and h.type.id == "BaseException" and "CRASH" in ast.unparse(h)]
+_fin = ast.unparse(_steps[0].finalbody) if _steps else ""
+check(len(_steps) == 1 and _crash and "say('END'" in _fin and "say('EXIT'" in _fin and "flatten(" in _fin,
+      "live script: the order steps sit in one try whose except BaseException writes CRASH and whose finally "
+      "flattens and writes END and EXIT (a crash mid-run still cleans up)")
+check(live.CRASH_CODE not in (0, 3, 4, 5), "live script: a crash has its own exit code")
 check("position_side" not in src, "live script: never imports the lib's side reading (the lib is what it verifies)")
 for bad in ({"code": 0, "data": None}, {"code": 10005, "msg": "x"}, None):
     try:
@@ -1006,7 +1028,6 @@ check(order.cancel_all_orders(ENV, "BTCUSDT")["orders_left"] == ["stuck"],
       "an order still resting after both read-backs is reported in orders_left")
 
 # ── desktop: the same gate opens the app's bind ──────────────────────────────
-import ast  # noqa: E402
 import types  # noqa: E402
 
 src = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
