@@ -4450,12 +4450,13 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
       if (r.started || r.queued) { trackFeature("chat_sent"); for (const k of attachKinds(attachments)) trackFeature(ATTACH_FEATURE[k]); if (attachments.length > 1) trackFeature("attach_multi"); }
       if (r.started) { busyStart(); return true; }
       if (r.queued) { tabsQueued(T, true); return true; }   // 排隊行＋〔取消排隊〕;輪到時主行程送 started 才亮指示器
+      turnSeen = false;   // 這一句沒開跑(busy = 主行程說這條還有一輪在跑):那一輪這個畫面沒有從頭看到
       if (r.blocked === "UPDATE_REQUIRED") {
         // 不是「上一輪還在跑」:這個版本被停用了,要更新才能繼續。鈕帶去 設定 › 一般 最下面的「關於」(那裡有更新鈕)
         faultCard().set(sysLz(() => ({ text: t("minv.chat"), label: t("minv.btn"), out: true, on: () => setOpen().then(() => { setCat("display"); $("set-up-btn").hidden ? null : $("set-up-btn").focus(); }) })));
         unsend(); unlock(); return false;
       }
-      unsend(); addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; turnSeen = false; unlock(); return false;   // turnSeen:主行程說這條還有一輪在跑,這個畫面沒有從頭看到它
+      unsend(); addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; unlock(); return false;
     });
   } catch (e) {
     return fail(e);
