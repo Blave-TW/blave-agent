@@ -42,4 +42,4 @@ function fxParen(usd) { return fxShown(usd) ? t("p3.fxParen", { x: fxUsd(usd) })
 // 合計列底下那一行「about 30 USD」;zh 或沒有外幣數字回 ""
 function fxLine(usd) { return fxShown(usd) ? t("p3.s.fx", { x: fxUsd(usd) }) : ""; }
 function fxShown(usd) { return fxOn() && typeof usd === "number" && isFinite(usd) && Math.round(usd * 10) > 0; }
-function fxUsd(usd) { return (Math.round(usd * 10) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 }) + " " + t("lib.currency"); }
+function fxUsd(usd) { return (Math.round(usd * 10) / 10).toLocaleString("en-US", { maximumFractionDigits: 1 }) + "\u00a0" + t("lib.currency"); }   // 不斷行空白:括號裡不從中間斷開(同 web money.js)

@@ -5928,10 +5928,10 @@ msgstr "USD"
 
 # 外語面幣別(canon pricing §2.2):刷卡那一筆的換算。p3.s.fx 是合計列底下那一行,p3.fxParen 接在句中金額後面;zh 不顯示
 msgid "p3.s.fx"
-msgstr "about {x}"
+msgstr "about {x}"
 
 msgid "p3.fxParen"
-msgstr " (about {x})"
+msgstr " (about {x})"
 
 msgid "lib.note.billed"
 msgstr "If the backtest uses Blave data, the data fee is charged per clock hour of use."
@@ -9038,7 +9038,7 @@ msgid "pv.f.running.free"
 msgstr "No plan fee on this account"
 
 msgid "pv.f.running.trialDue"
-msgstr "The trial has ended. The first period ({c} {x} TWD{fxx}) is being charged"
+msgstr "The first period, {c} {x} TWD{fxx}, is being charged."
 
 msgid "pv.f.running.due"
 msgstr "{c} {x} TWD{fxx} · payment in progress"

@@ -4833,7 +4833,6 @@ const usageUrl = () => "https://blave.org/agent/" + LANG + "/usage?from=desktop"
 // 網站定價頁的 API 卡(api ERR007 的 next_steps.api_plan 同一處):#api 讓手機直接落在 API 卡而不是排第二的 Pro;from=desktop 給定價頁事件分來源
 const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=desktop#api";
 function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
-// 換卡、改階這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
 // 停著的主機在雲端主機頁繼續或恢復方案(#box_instance 同 web 工作頁停機通知)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
 function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#box_instance"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
@@ -5232,9 +5231,8 @@ function maybeDataCard() {
 
 /* ── 設定 › 雲端方案(設計師定稿)──────────────────────────
    一頁講完:狀態 → 「不啟動也能用」→ 內含三條 → 計費 → 底列常駐「存在就扣」+ 鈕。
-   數字全部來自 account_status(plan.hourly / monthly / stop_below / trial_free_until、自動儲值門檻),
-   這裡不寫死。啟動 = 主行程用只存在 Keychain 的 app_secret 打 api,後端直接開一台固定的 Linux
-   Starter(冪等);停用 / 刪除主機是破壞性的,留在網頁,這裡只給連結。 */
+   數字全部來自 account_status 與報價(trial_free_until、next_charge_twd、自動儲值門檻),這裡不寫死。
+   開通走改價 v3 的付款框(planv3.js,動錢的 IPC 只有 plan3-*);停用 / 刪除主機是破壞性的,留在網頁,這裡只給連結。 */
 const PLAN_POLL_MS = 20000, PLAN_SLOW_MS = 15 * 60 * 1000;
 let planSlowSaid = false;
 let planErr = null, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;

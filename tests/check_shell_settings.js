@@ -68,7 +68,7 @@ eval(src.match(/^function upRefresh\(\) \{[^\n]*\}$/m)[0]);
 eval([/^\$\("up-pill"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("up-rail"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-up-btn"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-upc-btn"\)\.addEventListener\("click", [^\n]*$/m].map((re) => src.match(re)[0]).join("\n"));   // 入口的接線
 const stepWhere = (c) => (c && c.where) || "local";
 // 綁卡那格的扣款句(設定與雲端開通頁共用 pvCardFoot):真跑 planMo／pvK／trial 那幾支,字用真的 strings,方案制不能出舊制的按小時句
-// ── 恢復方案、繼續停著的主機:三處都外開雲端主機頁〔繼續主機〕(planHostGo,同 p3HasServerBox);換卡、到網站管理照舊 planWebGo(方案卡) ──
+// ── 恢復方案、繼續停著的主機:三處都外開雲端主機頁〔繼續主機〕(planHostGo,同 p3HasServerBox);planWebGo 與換卡／到網站管理那兩顆錯誤列鈕已刪 ──
 { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), lib = fs.readFileSync(path.join(R, "library.js"), "utf8"), p3 = fs.readFileSync(path.join(R, "planv3.js"), "utf8");
   ok("planHostGo 外開 planWebUrl()?from=desktop#box_instance(同 web 工作頁停機通知的錨點),p3HasServerBox 直接用它;planWebGo 已沒有呼叫點、一起刪了",
     /^function planHostGo\(\) \{ window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop#box_instance"\); \}$/m.test(src)
