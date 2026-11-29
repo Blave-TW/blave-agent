@@ -941,6 +941,24 @@ check(len(_steps) == 1 and _crash and "say('END'" in _fin and "say('EXIT'" in _f
       "live script: the order steps sit in one try whose except BaseException writes CRASH and whose finally "
       "flattens and writes END and EXIT (a crash mid-run still cleans up)")
 check(live.CRASH_CODE not in (0, 3, 4, 5), "live script: a crash has its own exit code")
+check(live.pick_symbols("") == ["BTCUSDT", "ETHUSDT", "SOLUSDT"] and live.pick_symbols("ethusdt") == ["ETHUSDT"],
+      "live script --symbol: one of the candidates, any case; none = all in order")
+try:
+    live.pick_symbols("DOGEUSDT")
+    check(False, "--symbol outside the candidates exits")
+except SystemExit:
+    check(True, "live script --symbol: anything outside BTC / ETH / SOL is refused")
+check(live.legs_match([], {}) is None and live.legs_match([("BUY", "0.003", "p")], {"LONG": 0.003}) is None
+      and live.legs_match([("SELL", "0.003", "p")], {"SHORT": 0.003}) is None
+      and live.legs_match([("BUY", "0.003", "p")], {}) is not None
+      and live.legs_match([("SELL", "0.003", "p")], {"LONG": 0.003}) is not None
+      and "unknown side" in (live.legs_match([("X", "1", "p")], {}) or ""),
+      "live script T11: each step's raw legs against what it expects (flat, a short), unknown side fails")
+check(live.tpsl_qty({"code": 0, "data": [{"tpQty": "0.0001", "slQty": "0.0001"}]}) == [("0.0001", "0.0001")]
+      and live.tpsl_qty({"code": 0, "data": {"orderList": [{"tpQty": "0.0002", "slQty": None}]}}) == [("0.0002", None)],
+      "live script T12: tpQty / slQty read off either TP/SL list shape")
+check("T11" in src and "T12" in src and "pick_symbols(a.symbol)" in src and "if mode != acct.ONE_WAY" in src,
+      "live script: T11 runs only on a one-way account, T12 everywhere, the symbol comes from --symbol")
 check("position_side" not in src, "live script: never imports the lib's side reading (the lib is what it verifies)")
 for bad in ({"code": 0, "data": None}, {"code": 10005, "msg": "x"}, None):
     try:

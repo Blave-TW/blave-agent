@@ -21,7 +21,7 @@ audit land there). Key values never reach the console or the log.
 
     .venv/bin/python tests/live_bitunix_verify.py --env ~/bitunix.env               (R0–R8)
     .venv/bin/python tests/live_bitunix_verify.py --env ... --noop-write            (+ R9)
-    .venv/bin/python tests/live_bitunix_verify.py --env ... --trade --confirm 2026-11-30 [--only T1,T4]
+    .venv/bin/python tests/live_bitunix_verify.py --env ... --trade --confirm 2026-11-30 [--only T1,T4] [--symbol ETHUSDT]
 
 The env file holds BITUNIX_API_KEY / BITUNIX_SECRET_KEY (read + trade, no withdrawal) and must
 be mode 0600. Linux test machine: run it as the service user (sudo -u blaveagent).
@@ -59,6 +59,11 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
   T7  TP/SL: open the minimum long → place_protective_orders 20% away → raw TP/SL list (any
       subAccountId field?) → close through the lib → is the position TP/SL gone by itself (raw
       list)? sweep_orphan_stops
+  T11 (one-way accounts only) open the minimum long, a plain SELL of the minimum (no reduceOnly:
+      expect flat), the same again (expect a minimum short); raw legs and get_positions checked
+      after each step, anything else is exit 4
+  T12 open the minimum long, place a position TP/SL, add the minimum again: do tpQty / slQty
+      follow the position (recorded before / after), then close
   T9  a remainder under the minimum: open minimum + one step, close the minimum, close the
       one-step remainder — does Bitunix take a close under minTradeVolume? (the lib assumes yes)
   T8  chase / TWAP are run from the reconciler on the test machine, not here (venue-onboarding §3)
@@ -82,7 +87,7 @@ sys.path.insert(0, ROOT)
 ALLOWED_HOSTS = {"fapi.bitunix.com", "openapi.bitunix.com"}
 PREFIX = "bxv"
 MAX_ORDER_USDT = 30.0
-CANDIDATES = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT", "DOGEUSDT")
+CANDIDATES = ("BTCUSDT", "ETHUSDT", "SOLUSDT")
 
 
 FLASH_CLOSE = "/api/v1/futures/trade/flash_close_position"
@@ -276,6 +281,34 @@ def margin_check(notional, leverage, available, legs_at_once=3):
 CRASH_CODE = 6  # the steps ended on an exception (the log's CRASH line); cleanup and END still ran
 
 
+def pick_symbols(arg):
+    """--symbol: one of CANDIDATES (else exit); none given = CANDIDATES in order."""
+    if not arg:
+        return list(CANDIDATES)
+    s = str(arg).strip().upper()
+    if s not in CANDIDATES:
+        raise SystemExit(f"--symbol must be one of {', '.join(CANDIDATES)}")
+    return [s]
+
+
+def legs_match(legs, want):
+    """None when the raw legs are exactly `want` ({'LONG': qty, 'SHORT': qty}, {} = flat), read with
+    this script's own side table; else what differs (an unknown side always differs)."""
+    got = {}
+    for s, q, _ in legs:
+        side = norm_side(s)
+        if side is None:
+            return f"a leg with an unknown side {s!r}"
+        got[side] = round(got.get(side, 0.0) + float(q or 0), 12)
+    want = {k: round(float(v), 12) for k, v in want.items()}
+    return None if got == want else f"legs {got} vs expected {want}"
+
+
+def tpsl_qty(body):
+    """[(tpQty, slQty)] of the raw TP/SL list (a list or {orderList})."""
+    return [(r.get("tpQty"), r.get("slQty")) for r in raw_list(body, "orderList") if isinstance(r, dict)]
+
+
 def end_code(state):
     """0 when the run ends flat with nothing resting, else 5 (the log's END line says what is left)."""
     return 0 if not any(state.values()) else 5
@@ -303,6 +336,7 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--noop-write", action="store_true")
     ap.add_argument("--log", default="")
+    ap.add_argument("--symbol", default="", help="one of " + ", ".join(CANDIDATES) + " (default: the first that fits)")
     a = ap.parse_args()
     env = load_env(os.path.abspath(a.env))
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
@@ -421,14 +455,14 @@ def main():
         say("STOP", {"account not bare (raw, every symbol)": busy})
         return 3
     sym = rules = None
-    for s in CANDIDATES:
+    for s in pick_symbols(a.symbol):
         r = order.get_contract_rules(env, s)
         # T2 may fill a second minimum: the close after it must still fit the cap
         if r["min_qty"] * order.get_mark_price(env, s) * 3 <= MAX_ORDER_USDT:
             sym, rules = s, r
             break
     if not sym:
-        say("STOP", f"no candidate's minimum fits {MAX_ORDER_USDT} USDT")
+        say("STOP", f"no candidate's minimum fits {MAX_ORDER_USDT} USDT (×3) — {a.symbol or 'any'}")
         return 3
     qty = rules["min_qty"]
     mark = order.get_mark_price(env, sym)
@@ -558,12 +592,22 @@ def main():
             po = attempt("T6 post-only far", lambda: order.place_limit_order(
                 env, sym, "long", capped(qty), bbo["bid"] * 0.9, client_order_id=cid(), post_only=True))
             if po and po.get("order_id"):
+                # read back twice and find it in the open orders: far from the book it must rest
+                for wait in (0.5, 2):
+                    time.sleep(wait)
+                    attempt(f"T6 post-only far get_order (+{wait}s)", lambda: order.get_order(env, sym, po["order_id"]))
+                rests = attempt("T6 post-only far in open orders", lambda: [
+                    o for o in order.get_open_orders(env, sym) if o["order_id"] == po["order_id"]])
+                if not rests:
+                    say("T6 post-only far", "NOT resting in the open orders — a far post-only should rest")
                 attempt("T6 cancel post-only", lambda: order.cancel_order(env, sym, po["order_id"]))
             cross = attempt("T6 post-only crossing", lambda: order.place_limit_order(
                 env, sym, "long", capped(qty), bbo["ask"] * 1.002, client_order_id=cid(), post_only=True))
             if cross and cross.get("order_id"):
-                say("T6 crossing raw", raw("GET", "/api/v1/futures/trade/get_order_detail",
-                                           {"orderId": cross["order_id"]}))
+                for wait in (0.5, 2):
+                    time.sleep(wait)
+                    say(f"T6 crossing raw (+{wait}s)", raw("GET", "/api/v1/futures/trade/get_order_detail",
+                                                          {"orderId": cross["order_id"]}))
         if want("T9"):
             # a remainder under minTradeVolume (the minimum OPENING amount): does Bitunix take its close?
             step = Decimal(rules["step"])
@@ -578,6 +622,53 @@ def main():
                 attempt("T9 close the remainder", lambda: order.close_position_partial(
                     env, sym, "long", float(step), client_order_id=cid()))
                 say("T9 legs after", legs())
+        if want("T11"):
+            # one-way only: does a plain SELL (no reduceOnly) net the long away, then open a short?
+            if mode != acct.ONE_WAY:
+                say("T11", f"skipped: the account is {mode}; T11 runs on a one-way account")
+            else:
+                def step11(label, fn, want_legs):
+                    attempt(label, fn)
+                    time.sleep(1)
+                    got = legs()
+                    lib_rows = attempt(f"{label} get_positions",
+                                       lambda: [p for p in acct.get_positions(env) if p["symbol"] == sym])
+                    say(f"{label} legs (raw)", got)
+                    return legs_match(got, want_legs) or positions_disagree(got, lib_rows or [])
+
+                def sell_plain():
+                    body = order.order_body(sym, "short", order.format_qty(env, sym, qty), False, mode)
+                    body.update({"orderType": "MARKET", "clientId": cid()})
+                    return raw("POST", "/api/v1/futures/trade/place_order", body)
+
+                for label, fn, want_legs in (
+                        ("T11 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
+                                                                            client_order_id=cid()), {"LONG": qty}),
+                        ("T11 plain SELL (expect flat)", sell_plain, {}),
+                        ("T11 plain SELL again (expect a short)", sell_plain, {"SHORT": qty})):
+                    wrong = step11(label, fn, want_legs)
+                    if wrong:
+                        say("STOP", f"{label}: {wrong}")
+                        status["code"] = 4
+                        return 4
+        if want("T12"):
+            # does a position TP/SL follow the position's size? (docs: it closes the whole position)
+            attempt("T12 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
+                                                                      client_order_id=cid()))
+            m12 = order.get_mark_price(env, sym)
+            attempt("T12 protect", lambda: order.place_protective_orders(env, sym, "long", sl_price=m12 * 0.8,
+                                                                         tp_price=m12 * 1.2))
+            before = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
+            attempt("T12 add to the long", lambda: order.place_market_order(env, sym, "long", capped(qty),
+                                                                            client_order_id=cid()))
+            time.sleep(1)
+            after = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
+            say("T12 TP/SL (tpQty, slQty) before / after the add", attempt("T12 qty", lambda: {
+                "before": tpsl_qty(before), "after": tpsl_qty(after), "legs": legs()}))
+            held12 = float(order._held(env, sym, "long"))
+            if held12:
+                attempt("T12 close", lambda: order.close_position_partial(env, sym, "long", capped(held12),
+                                                                          client_order_id=cid()))
         if want("T7"):
             attempt("T7 open long", lambda: order.place_market_order(env, sym, "long", capped(qty),
                                                                      client_order_id=cid()))
