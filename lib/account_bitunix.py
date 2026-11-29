@@ -28,8 +28,8 @@ Bitunix facts this lib relies on (docs):
   it in a list, the SDK reads an object — both are taken.
 - pending positions come back in BASE coin (qty), one row per leg (LONG / SHORT), each with
   its positionId. Without includeSubAccounts=false a main-account key also gets its
-  sub-accounts' positions — this lib asks for false AND keeps only rows whose subAccountId is
-  empty or this key's own uid (user/info). Measured 2026-11-29 (Wei's main account, hedge): the
+  sub-accounts' positions — this lib asks for false AND accepts only rows whose subAccountId is
+  empty or this key's own uid (user/info); any other id raises (never dropped). Measured 2026-11-29 (Wei's main account, hedge): the
   main account's OWN position rows carry subAccountId = its uid, not null — a "drop any
   subAccountId" filter read every position as flat.
 - spot wallet and fund history live on the spot host. Deposit and withdrawal history mix
@@ -353,14 +353,22 @@ def own_uid(env):
 
 
 def own_rows(env, rows):
-    """The rows that are this account's: subAccountId empty, or this key's own uid (the main
-    account's own rows carry it — measured). A row naming another id is a sub-account's. The uid
-    is read only when some row names one; unreadable → raise (never guess which rows are ours)."""
+    """The rows, checked to be this account's: subAccountId empty, or this key's own uid (the main
+    account's own rows carry it — measured). A row naming any other id RAISES, never dropped: the
+    request asked for no sub-accounts, so a foreign id means the reply is not what this lib
+    understands (a sub-account key's own rows may carry its own id while user/info answers the
+    master's) — dropping it once read a live position as flat. The uid is read only when some
+    row names one; unreadable → raise."""
     rows = [r for r in rows if isinstance(r, dict)]
     if not any(r.get("subAccountId") not in (None, "", 0, "0") for r in rows):
         return rows
     uid = own_uid(env)
-    return [r for r in rows if r.get("subAccountId") in (None, "", 0, "0") or str(r.get("subAccountId")) == uid]
+    foreign = sorted({str(r.get("subAccountId")) for r in rows
+                      if r.get("subAccountId") not in (None, "", 0, "0") and str(r.get("subAccountId")) != uid})
+    if foreign:
+        raise BitunixError(f"bitunix: rows of account(s) {foreign} in a reply for uid {uid} (sub-accounts were not "
+                           f"asked for) — not read; a sub-account key is not supported yet")
+    return rows
 
 
 def mark_prices(symbols=None):

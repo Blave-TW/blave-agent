@@ -231,11 +231,17 @@ lp = acct.get_positions(ENV)
 check([(p["symbol"], p["side"], p["size"], p["leverage"]) for p in lp] == [("BTCUSDT", "long", 0.0002, 50.0)],
       "the main account's own row (subAccountId = its uid, measured) is read — not dropped as a sub-account's", lp)
 LEGS["rows"] = [POS_DOC, {**POS_DOC, "positionId": "999", "symbol": "ETHUSDT", "subAccountId": 4242}]
+try:
+    acct.get_positions(ENV)
+    check(False, "a row of another account raises")
+except acct.BitunixError as e:
+    check("4242" in str(e), "a row naming another account's id raises — never dropped (dropping once read a live leg as flat)")
+LEGS["rows"] = [POS_DOC]
 del CALLS[:]
 ps = acct.get_positions(ENV)
 check(ps == [{"symbol": "BTCUSDT", "side": "long", "size": 0.5, "mark_price": 60010.0, "entry_price": 60000.0,
               "unrealized_pnl": 1.5, "margin": 300.0, "leverage": 100.0}],
-      "positions: base qty, canonical symbol, the ticker's mark; a sub-account's row dropped", ps)
+      "positions: base qty, canonical symbol, the ticker's mark", ps)
 check(next(c for c in CALLS if c["path"] == POS)["query"].get("includeSubAccounts") == "false",
       "positions are asked for without sub-accounts")
 TICKERS_NO_BTC = [TICKERS[1]]
@@ -491,6 +497,39 @@ route("POST", PLACE, limited_but_landed)
 res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rcR2")
 check(SENT_CIDS == ["rcR2"] and res["executed_qty"] == 0.01,
       "an order the lookup finds after a refusal is not sent again", SENT_CIDS)
+# a POST refused twice whose FIRST clientId lands late: the second lookup asks every clientId used
+SENT_CIDS.clear()
+late = {"n": 0, "first": None}
+
+
+def lands_late(p):
+    SENT_CIDS.append(p["clientId"])
+    late["n"] += 1
+    if late["n"] == 1:
+        late["first"] = p
+    elif late["n"] == 2:
+        place(late["first"])  # the first one shows up only now
+    return err(10005, "Too many requests")
+
+
+route("POST", PLACE, lands_late)
+try:
+    res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rcLate")
+except Exception as e:
+    res = {"error": str(e)}
+check(len(SENT_CIDS) == 2 and res.get("executed_qty") == 0.01,
+      "before a third send every clientId already used is looked up — the late first order is found, nothing more sent",
+      SENT_CIDS)
+# 10009 on an order: looked up and parked, never resent
+busy_n = {"n": 0}
+route("POST", PLACE, lambda p: (busy_n.__setitem__("n", busy_n["n"] + 1), err(10009, "Another order operation"))[1])
+try:
+    order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rcBusy")
+    check(False, "10009 raises")
+except order.OrderNotConfirmed as e:
+    check(busy_n["n"] == 1 and e.parkable(), "10009 on an order POST: looked up, parked, sent once")
+except Exception as e:
+    check(False, "10009 on an order POST: looked up, parked, sent once", (busy_n, e))
 route("POST", PLACE, lambda p: err(30042, "Client ID duplicate"))
 res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rc1")
 check(res["order_id"] == next(o for o in ORDERS.values() if o["clientId"] == "rc1")["orderId"],
@@ -655,8 +694,12 @@ check(order.sweep_orphan_stops(ENV) == [] and not posts("/api/v1/futures/tpsl/ca
       "a positions reply with no data: the sweep cancels nothing")
 route("GET", POS, positions)
 TPSL["rows"] = [{"id": "sub", "positionId": "SUB1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": 77}]
-check(order.get_open_algo_orders(ENV) == [] and order.sweep_orphan_stops(ENV) == [],
-      "a sub-account's TP/SL is not listed and never swept")
+try:
+    order.get_open_algo_orders(ENV)
+    check(False, "a TP/SL of another account raises")
+except acct.BitunixError:
+    check(order.sweep_orphan_stops(ENV) == [] and not posts("/api/v1/futures/tpsl/cancel_order"),
+          "a TP/SL naming another account raises, and the sweep then cancels nothing")
 TPSL["rows"] = [{"id": "own", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": OWN_UID}]
 check([o["order_id"] for o in order.get_open_algo_orders(ENV)] == ["own"],
       "a TP/SL carrying this account's own uid is listed (same rule as the positions)")
@@ -863,9 +906,34 @@ check(live.margin_check(6.0, 50, 5.29) is None and live.margin_check(6.0, 2, 5.2
       "live script: margin read at the account's actual leverage (50× fits 5.29 USDT, 2× does not, unread refuses)")
 check(live.end_code({"legs": [], "open": [], "tpsl": [], "raw_all_symbols": [("LONG", "0.0002", "x")]}) == 5,
       "live script: END exits 5 when the unfiltered raw list still holds a leg")
+EMPTY = {"code": 0, "data": [], "msg": "Success"}
+check(live.not_bare(EMPTY, {"code": 0, "data": {"orderList": [], "total": 0}}, EMPTY) == {},
+      "live script start: bare = the raw position, open-order and TP/SL lists all empty")
+check(set(live.not_bare(LIVE_BODY, {"code": 0, "data": {"orderList": [{"orderId": "1"}]}},
+                        {"code": 0, "data": [{"id": "t"}]})) == {"positions", "orders", "tpsl"},
+      "live script start: a raw row in any list (the main account's own leg included) stops the run")
+try:
+    live.not_bare({"code": 10005}, EMPTY, EMPTY)
+    check(False, "an unreadable list stops the run")
+except RuntimeError:
+    check(True, "live script start: an unreadable list is not 'bare'")
 check(live.end_code({"legs": [], "open": [], "tpsl": []}) == 0
       and live.end_code({"legs": [], "open": [], "tpsl": [{"order_id": "x"}]}) == 5,
       "live script: an END that is not flat (a TP/SL left too) exits 5")
+# ── close_symbol believes what still rests, not the cancel-all reply ─────────
+from manager import close_symbol  # noqa: E402
+
+_real_cancel_all = order.cancel_all_orders
+order.cancel_all_orders = lambda env, sym: {"orders": {"successList": [{"orderId": "x"}]}, "orders_left": ["x"]}
+try:
+    close_symbol._cancel(order, ENV, "BTCUSDT", [], [])
+    check(False, "close_symbol: orders left after cancel-all raises")
+except RuntimeError as e:
+    check("still open" in str(e), "close_symbol: orders still resting after cancel-all is an error, not a success")
+order.cancel_all_orders = lambda env, sym: {"orders": {}, "orders_left": []}
+check(close_symbol._cancel(order, ENV, "BTCUSDT", [], []) is True, "close_symbol: nothing left → cancelled")
+order.cancel_all_orders = _real_cancel_all
+
 # ── desktop: the same gate opens the app's bind ──────────────────────────────
 import ast  # noqa: E402
 import types  # noqa: E402

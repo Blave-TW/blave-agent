@@ -39,6 +39,8 @@ READ
   R8  a bad secret's reply: code, classify()
   R9  (--noop-write) cancel a nonexistent order and a nonexistent TP/SL: proves the POST
       signature and records the "gone" codes
+  R10 the public kline endpoint for the last 3 days of BTC 1h through lib.data's fetcher (no
+      cache): bar count, first / last open time, the last close; a hole raises and is printed
 ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
   T1  open the minimum long (place_market_order) → raw order detail: avgPrice present? fee?
   T2  resend T1's clientId raw — KNOWN (2026-11-29): Bitunix fills it again under a new orderId;
@@ -65,7 +67,7 @@ import sys
 import tempfile
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from urllib.parse import urlsplit
 
@@ -177,6 +179,26 @@ def raw_legs(body):
         raise RuntimeError(f"positions reply unreadable: {str(body)[:160]}")
     return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in body["data"]
             if isinstance(p, dict) and float(p.get("qty") or 0) != 0]
+
+
+def raw_list(body, key=None):
+    """The rows of a raw reply (data, or data[key]); not a successful reply → raise."""
+    if not isinstance(body, dict) or str(body.get("code")) != "0":
+        raise RuntimeError(f"reply unreadable: {str(body)[:160]}")
+    data = body.get("data")
+    if key and isinstance(data, dict):
+        data = data.get(key)
+    if not isinstance(data, list):
+        raise RuntimeError(f"reply has no list: {str(body)[:160]}")
+    return data
+
+
+def not_bare(positions_body, orders_body, tpsl_body):
+    """{kind: rows} of whatever the account holds, read raw over every symbol — the same reads as
+    END, no lib filter. Empty dict = bare."""
+    found = {"positions": raw_legs(positions_body), "orders": raw_list(orders_body, "orderList"),
+             "tpsl": raw_list(tpsl_body)}
+    return {k: v for k, v in found.items() if v}
 
 
 def positions_disagree(raw, lib_rows):
@@ -317,14 +339,29 @@ def main():
                                                {"symbol": "BTCUSDT", "orderList": [{"orderId": "1"}]}))
         say("R9 cancel nonexistent TP/SL", raw("POST", "/api/v1/futures/tpsl/cancel_order",
                                                {"symbol": "BTCUSDT", "orderId": "1"}))
+    if want("R10"):
+        # the public kline endpoint, no cache: page shape, open-time labels, holes (lib/data)
+        from lib import data as D
+        try:
+            start = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%Y-%m-%d")
+            df = D._fetch_bitunix_kline_raw("BTCUSDT", "1h", start, None)
+            say("R10 klines", {"bars": len(df), "first": str(df.index[0]) if len(df) else None,
+                               "last": str(df.index[-1]) if len(df) else None,
+                               "last_close": float(df["Close"].iloc[-1]) if len(df) else None})
+        except Exception as e:
+            say("R10 klines", {"error": str(e)})
     if not a.trade:
         return 0
 
     # ── orders ───────────────────────────────────────────────────────────────
-    busy = {"positions": acct.position_rows(env), "orders": order.get_open_orders(env),
-            "tpsl": order.get_open_algo_orders(env)}
-    if any(busy.values()):
-        say("STOP", {"account not bare": busy})
+    try:
+        busy = not_bare((raw("GET", POSITIONS, {"includeSubAccounts": False}) or {}).get("body"),
+                        (raw("GET", "/api/v1/futures/trade/get_pending_orders", {"limit": 100}) or {}).get("body"),
+                        (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"limit": 100}) or {}).get("body"))
+    except Exception as e:
+        busy = {"unreadable": str(e)}
+    if busy:
+        say("STOP", {"account not bare (raw, every symbol)": busy})
         return 3
     sym = rules = None
     for s in CANDIDATES:
@@ -347,7 +384,8 @@ def main():
     available = acct.account_row(env).get("available")
     say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark, "leverage": leverage,
                  "available": available,
-                 "bound": f"≤ {MAX_ORDER_USDT} USDT notional per order, fees + slippage on ~14 orders"})
+                 "bound": f"≤ {MAX_ORDER_USDT} USDT notional per order, fees + slippage on ~14 orders",
+                 "worst_case": f"CROSS margin: a liquidation can take the whole futures wallet, ~{available} USDT"})
     why = margin_check(qty * mark, leverage, available)
     if why:
         say("STOP", why)
@@ -365,7 +403,7 @@ def main():
 
     def legs():
         # straight off the venue, no lib filter: the account was bare at the start
-        return raw_legs((raw("GET", POSITIONS, {"symbol": sym}) or {}).get("body"))
+        return raw_legs((raw("GET", POSITIONS, {"symbol": sym, "includeSubAccounts": False}) or {}).get("body"))
 
     status = {"code": 0}
     try:
@@ -492,7 +530,7 @@ def main():
             except Exception as e:
                 state[k] = [f"unreadable: {e}"]  # not proof of flat: exit 5
         try:
-            state["raw_all_symbols"] = raw_legs((raw("GET", POSITIONS) or {}).get("body"))
+            state["raw_all_symbols"] = raw_legs((raw("GET", POSITIONS, {"includeSubAccounts": False}) or {}).get("body"))
         except Exception as e:
             state["raw_all_symbols"] = [f"unreadable: {e}"]
         say("END", state)

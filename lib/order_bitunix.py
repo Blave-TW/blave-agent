@@ -39,8 +39,8 @@ Other facts this lib relies on (docs, unmeasured):
 - clientId is ours on every order, but Bitunix does NOT refuse a reused one: T2 (2026-11-29) sent a
   filled order's clientId again and got a second fill under a new orderId (30042 never came). So
   no retry here rests on the clientId: an order POST refused before it was taken (timestamp, rate
-  limit, busy, a connect that never opened) is looked up by its clientId first and resent only
-  under a NEW one; an order POST that may have reached Bitunix is never sent again, market or limit — it is looked up by clientId (order
+  limit 429 / 10005 / 10006, a connect that never opened) is looked up under every clientId it has
+  gone out with and resent only under a NEW one; 10009 (busy) on an order is looked up and parked; an order POST that may have reached Bitunix is never sent again, market or limit — it is looked up by clientId (order
   detail, then the open orders) once, else raises OrderNotConfirmed (lib/unconfirmed parks it,
   resolve_unknown_order settles it; a chase parks a limit and posts nothing over it).
 - minTradeVolume is the minimum OPENING amount: closes are only floored to the step.
@@ -227,6 +227,7 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
     order_post = method == "POST" and path == PLACE
     resynced = False
     last_err = None
+    used_cids = [params.get("clientId")] if order_post else []
 
     def before_resend():
         """An order POST goes out again only after its clientId is looked up and not found, and
@@ -234,16 +235,19 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
         the same clientId filled a second time). Returns the order when the first one landed."""
         if not order_post:
             return None
-        found = _lookup_cid(env, params)
-        if found:
-            return found
-        params["clientId"] = _retry_cid(params.get("clientId"), attempt)
+        for used in used_cids:  # every clientId this POST has gone out under
+            found = _lookup_cid(env, {**params, "clientId": used})
+            if found:
+                return found
+        params["clientId"] = _retry_cid(used_cids[0], attempt)
+        used_cids.append(params["clientId"])
         return None
 
     def landed_or(err):
-        found = _lookup_cid(env, params) if order_post else None
-        if found:
-            return found
+        for used in used_cids:
+            found = _lookup_cid(env, {**params, "clientId": used})
+            if found:
+                return found
         if no_resend:
             raise _SendUnknown(str(err)[:200]) from (err if isinstance(err, BaseException) else None)
         if isinstance(err, BaseException):
@@ -302,6 +306,10 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
             if found:
                 return found
             continue
+        # 10009 "another order operation is in progress": a refusal by its words, but not one this
+        # lib may resend an order on — an order POST is looked up and parked (landed_or); a read retries
+        if err.code == BUSY and order_post:
+            return landed_or(err)
         if (err.code in RATE_LIMITED or err.code == BUSY) and attempt < retries - 1:
             time.sleep(1 + attempt * 2)
             last_err = err
