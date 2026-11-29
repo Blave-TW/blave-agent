@@ -36,17 +36,22 @@ Other facts this lib relies on (docs, unmeasured):
 - market order = orderType MARKET; limit = LIMIT + price + effect (GTC / IOC / FOK /
   POST_ONLY). No post-only error code is documented: a crossing POST_ONLY is read back and
   counts as rejected when it ended CANCELED with nothing filled.
-- clientId is ours on every order; 30042 = a duplicate clientId. Whether a FILLED one still
-  refuses a resend is not documented, so nothing relies on it: an order POST that may have
-  reached Bitunix is never sent again, market or limit — it is looked up by clientId (order
+- clientId is ours on every order, but Bitunix does NOT refuse a reused one: T2 (2026-11-29) sent a
+  filled order's clientId again and got a second fill under a new orderId (30042 never came). So
+  no retry here rests on the clientId: an order POST refused before it was taken (timestamp, rate
+  limit, busy, a connect that never opened) is looked up by its clientId first and resent only
+  under a NEW one; an order POST that may have reached Bitunix is never sent again, market or limit — it is looked up by clientId (order
   detail, then the open orders) once, else raises OrderNotConfirmed (lib/unconfirmed parks it,
   resolve_unknown_order settles it; a chase parks a limit and posts nothing over it).
 - minTradeVolume is the minimum OPENING amount: closes are only floored to the step.
   maxMarketOrderVolume / maxLimitOrderVolume cap one order (an entry over it is refused, a close
   goes out at the cap) and priceProtectScope bounds a limit price around the mark.
 - order status INIT / NEW / PART_FILLED are open; FILLED, CANCELED, PART_FILLED_CANCELED and
-  EXPIRED are terminal. The order reply's avgPrice is in the official SDK's class but not in the
-  docs' examples: without it the fill price comes from the order's trade rows.
+  EXPIRED are terminal. The order reply's avgPrice is in the official SDK's class but a live FILLED
+  market order answered avgPrice null (T1 2026-11-29; `price` held another number): the fill price
+  comes from the order's trade rows whenever avgPrice is missing.
+- leverage is the account's own setting (T1 read 50×, not the pair's defaultLeverage 10): this lib
+  never sets it and sizes nothing off it — quantities are base coin.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
 - stop-loss / take-profit = one position TP/SL order (tpsl/position/place_order) on the leg's
   positionId, triggered on MARK_PRICE; it closes whatever that position holds when it fires,
@@ -217,10 +222,23 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
     authentication, re-signed), 10005 / 10006 (rate limited) and 10009 (busy, refused) go out
     again."""
     method = method.upper()
-    params = dict(params or {})
+    # the caller's own dict: a resend's new clientId (before_resend) must reach the caller's park
+    params = params if isinstance(params, dict) else {}
     order_post = method == "POST" and path == PLACE
     resynced = False
     last_err = None
+
+    def before_resend():
+        """An order POST goes out again only after its clientId is looked up and not found, and
+        then under a NEW clientId: Bitunix does not refuse a reused one (measured T2 2026-11-29 —
+        the same clientId filled a second time). Returns the order when the first one landed."""
+        if not order_post:
+            return None
+        found = _lookup_cid(env, params)
+        if found:
+            return found
+        params["clientId"] = _retry_cid(params.get("clientId"), attempt)
+        return None
 
     def landed_or(err):
         found = _lookup_cid(env, params) if order_post else None
@@ -250,6 +268,10 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
             if attempt == retries - 1:
                 raise
             time.sleep(1 + attempt)
+            if method == "POST":
+                found = before_resend()
+                if found:
+                    return found
             continue
         err = acct.error_of(env, r, path)
         if err is None:
@@ -261,6 +283,9 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
             if r.status_code == 429 and attempt < retries - 1:
                 time.sleep(1 + attempt * 2)
                 last_err = err
+                found = before_resend()
+                if found:
+                    return found
                 continue
             if order_post and (r.status_code >= 500 or r.status_code == 408 or r.status_code < 400):
                 return landed_or(err)
@@ -273,15 +298,28 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
             resynced = True
             acct._sync_from(r)
             last_err = err
+            found = before_resend()
+            if found:
+                return found
             continue
         if (err.code in RATE_LIMITED or err.code == BUSY) and attempt < retries - 1:
             time.sleep(1 + attempt * 2)
             last_err = err
+            found = before_resend()
+            if found:
+                return found
             continue
         if order_post and (err.code == DUPLICATE_CID or (no_resend and err.code in SEND_UNKNOWN_CODES)):
             return landed_or(err)
         raise err
     raise last_err
+
+
+def _retry_cid(cid, attempt):
+    """A fresh clientId for a resend (Bitunix fills a reused one again): the original's stem plus
+    the attempt, kept under 32 characters and in the venue's alphabet."""
+    stem = str(cid or _cid())[:28]
+    return f"{stem}r{attempt + 1}"
 
 
 def _lookup_cid(env, params):
@@ -351,8 +389,11 @@ def get_contract_rules(env, symbol):
 
 
 def _check_price_band(env, vsym, price, buy, rules):
-    """priceProtectScope (trading-pairs doc): a buy above mark × (1 + scope) or a sell below
-    mark × (1 − scope) is refused by Bitunix — refused here first, with the band in the message."""
+    """priceProtectScope is a fraction of the mark (trading-pairs doc: 0.02 → buys up to mark ×
+    1.02, sells down to mark × 0.98; a live key read "0.01" for BTC / ETH / SOL, R7 2026-11-29 = 1%).
+    A buy above mark × (1 + scope) or a sell below mark × (1 − scope) is refused by Bitunix —
+    refused here first, with the band in the message. Whether the band is measured against the mark
+    or the last price on the venue's side is T6's to see."""
     scope = rules.get("price_protect")
     if not scope:
         return
@@ -700,9 +741,12 @@ def _from_history(env, symbol, order_id, client_order_id, parked_at):
 # ── cancels ──────────────────────────────────────────────────────────────────
 
 def cancel_order(env, symbol, order_id=None, client_order_id=None):
-    """Cancel one LIMIT order. A success line only says Bitunix took the request (docs), so the
-    order is read back: 'canceled' / 'order_finished' when it is terminal, else
-    'cancel_accepted' (the caller confirms with get_order). Unknown → 'order_not_found'."""
+    """Cancel one LIMIT order. The cancel reply proves nothing: a success line only says Bitunix
+    took the request (docs), and an order that never existed is answered code 0 with its id in
+    successList (measured R9 2026-11-29). So the order is read back: 'canceled' /
+    'order_finished' when it is terminal; 'order_not_found' only when the order detail does not
+    know it AND it is not in the open orders (a just-placed order the detail side has not caught
+    up with still rests); anything else 'cancel_accepted' (the caller confirms with get_order)."""
     vsym = venue_symbol(symbol)
     ident = {"orderId": str(order_id)} if order_id else {"clientId": client_order_id} if client_order_id else None
     if ident is None:
@@ -714,7 +758,13 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
         o = get_order(env, vsym, order_id, client_order_id)
     except BitunixError as e:
         if e.code == NOT_FOUND:
-            return {"status": "order_not_found", "order_id": order_id}
+            try:
+                resting = [r for r in get_open_orders(env, vsym)
+                           if (order_id and r["order_id"] == str(order_id))
+                           or (client_order_id and r["client_order_id"] == client_order_id)]
+            except Exception:
+                return {"status": "cancel_accepted", "order_id": order_id}
+            return {"status": "cancel_accepted" if resting else "order_not_found", "order_id": order_id}
         if failed:
             raise BitunixError(f"bitunix cancel {ident}: {failed[0].get('errorCode')} "
                                f"{failed[0].get('errorMsg')}", code=failed[0].get("errorCode"))
@@ -739,11 +789,12 @@ def get_open_algo_orders(env, symbol=None):
         "stop_order_type": "TPSL",
         "sl_price": acct._num(o.get("slPrice")),
         "tp_price": acct._num(o.get("tpPrice")),
-    } for o in rows if isinstance(o, dict) and not o.get("subAccountId")]
+    } for o in acct.own_rows(env, rows)]
 
 
 def cancel_algo_order(env, symbol, order_id):
-    """Cancel one TP/SL order; read the pending list back to say whether it is gone."""
+    """Cancel one TP/SL order; read the pending list back to say whether it is gone (the cancel's
+    success says nothing). 20007 = already gone (measured R9 2026-11-29): idempotent."""
     vsym = venue_symbol(symbol)
     try:
         _request("POST", "/api/v1/futures/tpsl/cancel_order", env, {"symbol": vsym, "orderId": str(order_id)})
@@ -782,7 +833,9 @@ def cancel_all_orders(env, symbol):
     being closed too)."""
     vsym = venue_symbol(symbol)
     res = _request("POST", "/api/v1/futures/trade/cancel_all_orders", env, {"symbol": vsym}) or {}
-    return {"orders": res, "algo_orders": cancel_protective_orders(env, vsym)}
+    # the reply's successList is not proof (cancel_order): what still rests is read back
+    return {"orders": res, "orders_left": [o["order_id"] for o in get_open_orders(env, vsym)],
+            "algo_orders": cancel_protective_orders(env, vsym)}
 
 
 # ── limit layer ──────────────────────────────────────────────────────────────
@@ -904,8 +957,8 @@ def sweep_orphan_stops(env, positions=None):
     for o in stops:
         if o["position_id"] and o["position_id"] not in live:
             try:
-                cancel_algo_order(env, o["symbol"], o["order_id"])
-                swept.append(o["order_id"])
+                if cancel_algo_order(env, o["symbol"], o["order_id"])["status"] in ("canceled", "order_not_found"):
+                    swept.append(o["order_id"])
             except Exception as e:
                 logging.warning(f"bitunix {o['symbol']}: orphan TP/SL {o['order_id']} not cancelled ({e})")
     if swept:

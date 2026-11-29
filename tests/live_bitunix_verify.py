@@ -11,7 +11,9 @@ SAFETY: only fapi.bitunix.com / openapi.bitunix.com are reachable; a non-GET req
 ALLOWED_WRITES is refused, and every order POST — through the lib or raw — must carry a clientId with PREFIX and qty × mark ≤ MAX_ORDER_USDT, checked in the
 transport before it is sent; cleanup closes every leg on the traded symbol by positionId (flash
 close, at most FLATTEN_TRIES rounds, re-reading each time), cancels this run's orders and every
-TP/SL left there, and the exit code is 5 when the END line is not flat. The gate (account_bitunix
+TP/SL left there, and the exit code is 5 when the END line is not flat — END also reads the raw
+position list for every symbol, unfiltered. The start needs the account's ACTUAL leverage read
+(get_leverage_margin_mode) and enough available margin for three minimum legs at it. The gate (account_bitunix
 VERIFIED_MODES) is opened for this process only. Runs in a scratch directory (guard's state/ and
 audit land there). Key values never reach the console or the log.
 
@@ -39,7 +41,8 @@ READ
       signature and records the "gone" codes
 ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
   T1  open the minimum long (place_market_order) → raw order detail: avgPrice present? fee?
-  T2  resend T1's clientId raw — refused (30042?) or filled again (then closed)?
+  T2  resend T1's clientId raw — KNOWN (2026-11-29): Bitunix fills it again under a new orderId;
+      then the raw position read and get_positions must agree (else exit 5)
   T3  over-close raw (held + one step, the lib's own side table) → refused / capped; a SHORT leg
       or a bigger LONG here means the side table is WRONG: everything is flash-closed, exit 4
   T4  close through close_position_partial → flat
@@ -161,6 +164,40 @@ def flatten(read_legs, flash_close, pause, tries=FLATTEN_TRIES):
         pause()
         legs = settled_legs(read_legs, pause)
     return legs
+
+
+POSITIONS = "/api/v1/futures/position/get_pending_positions"
+
+
+def raw_legs(body):
+    """(side, qty, positionId) of every non-zero row in a raw pending-positions reply — no filter
+    of any kind (a lib filter once dropped the main account's own rows, 2026-11-29). A reply
+    that is not a successful list raises: it cannot prove flat."""
+    if not isinstance(body, dict) or str(body.get("code")) != "0" or not isinstance(body.get("data"), list):
+        raise RuntimeError(f"positions reply unreadable: {str(body)[:160]}")
+    return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in body["data"]
+            if isinstance(p, dict) and float(p.get("qty") or 0) != 0]
+
+
+def positions_disagree(raw, lib_rows):
+    """Why get_positions does not match the raw legs, or None: every raw leg must be in the lib's
+    rows with the same size (side LONG/SHORT ↔ long/short)."""
+    want = sorted((str(s).lower(), round(float(q), 12)) for s, q, _ in raw)
+    got = sorted((r["side"], round(float(r["size"]), 12)) for r in lib_rows)
+    return None if want == got else f"raw legs {want} vs get_positions {got}"
+
+
+def margin_check(notional, leverage, available, legs_at_once=3):
+    """Why the run cannot start, or None: `legs_at_once` minimum orders open together need
+    notional / leverage each, at the account's ACTUAL leverage (never a default)."""
+    try:
+        lev = float(leverage)
+    except (TypeError, ValueError):
+        return f"leverage unreadable ({leverage!r})"
+    if lev <= 0:
+        return f"leverage unreadable ({leverage!r})"
+    need = notional * legs_at_once / lev
+    return None if float(available) >= need * 1.5 else f"needs ~{need * 1.5:.2f} USDT available at {lev:g}×, has {available}"
 
 
 def end_code(state):
@@ -301,8 +338,20 @@ def main():
         return 3
     qty = rules["min_qty"]
     mark = order.get_mark_price(env, sym)
-    say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark,
-                 "bound": f"≤ {MAX_ORDER_USDT} USDT per order, fees + slippage on ~12 orders"})
+    lev_reply = raw("GET", "/api/v1/futures/account/get_leverage_margin_mode", {"symbol": sym, "marginCoin": "USDT"})
+    say("PLAN leverage (raw)", lev_reply)
+    data = ((lev_reply.get("body") or {}).get("data") or {}) if isinstance(lev_reply, dict) else {}
+    if isinstance(data, list):
+        data = data[0] if data else {}
+    leverage = data.get("leverage")
+    available = acct.account_row(env).get("available")
+    say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark, "leverage": leverage,
+                 "available": available,
+                 "bound": f"≤ {MAX_ORDER_USDT} USDT notional per order, fees + slippage on ~14 orders"})
+    why = margin_check(qty * mark, leverage, available)
+    if why:
+        say("STOP", why)
+        return 3
     if input("type y to place real orders: ").strip() != "y":
         return 0
 
@@ -315,7 +364,8 @@ def main():
         return q
 
     def legs():
-        return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in acct.position_rows(env, sym)]
+        # straight off the venue, no lib filter: the account was bare at the start
+        return raw_legs((raw("GET", POSITIONS, {"symbol": sym}) or {}).get("body"))
 
     status = {"code": 0}
     try:
@@ -328,8 +378,18 @@ def main():
             if want("T2") and t1:
                 body = order.order_body(sym, "long", order.format_qty(env, sym, qty), False, mode)
                 body.update({"orderType": "MARKET", "clientId": c1})
-                say("T2 resend clientId", raw("POST", "/api/v1/futures/trade/place_order", body))
-                say("T2 legs after", legs())
+                # known fact (2026-11-29): Bitunix does NOT refuse a reused clientId — this fills a
+                # second minimum under a new orderId; recorded, the lib never relies on the clientId
+                say("T2 resend clientId (expected: filled again)", raw("POST", "/api/v1/futures/trade/place_order", body))
+                time.sleep(1)
+                t2_raw = legs()
+                t2_lib = attempt("T2 get_positions", lambda: [p for p in acct.get_positions(env) if p["symbol"] == sym])
+                say("T2 legs after (raw)", t2_raw)
+                wrong = positions_disagree(t2_raw, t2_lib or [])
+                if wrong:
+                    say("STOP", f"T2: get_positions does not match the venue — {wrong}")
+                    status["code"] = 5
+                    return 5
             if want("T3") and t1:
                 pid, held = order._leg(env, sym, "long")
                 over = format(Decimal(str(held)) + Decimal(rules["step"]), "f")
@@ -423,8 +483,18 @@ def main():
                 attempt("CLEANUP cancel", lambda o=o: order.cancel_order(env, sym, o["order_id"]))
         for o in attempt("CLEANUP TP/SL", lambda: order.get_open_algo_orders(env, sym)) or []:
             attempt("CLEANUP cancel TP/SL", lambda o=o: order.cancel_algo_order(env, sym, o["order_id"]))
-        state = {"legs": settled_legs(legs, lambda: time.sleep(2)), "open": order.get_open_orders(env, sym),
-                 "tpsl": order.get_open_algo_orders(env, sym)}
+        state = {}
+        for k, read in (("legs", lambda: settled_legs(legs, lambda: time.sleep(2))),
+                        ("open", lambda: order.get_open_orders(env, sym)),
+                        ("tpsl", lambda: order.get_open_algo_orders(env, sym))):
+            try:
+                state[k] = read()
+            except Exception as e:
+                state[k] = [f"unreadable: {e}"]  # not proof of flat: exit 5
+        try:
+            state["raw_all_symbols"] = raw_legs((raw("GET", POSITIONS) or {}).get("body"))
+        except Exception as e:
+            state["raw_all_symbols"] = [f"unreadable: {e}"]
         say("END", state)
         if status["code"] == 0:
             status["code"] = end_code(state)

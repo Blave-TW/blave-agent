@@ -217,6 +217,19 @@ TICKERS = [{"symbol": "BTCUSDT", "markPrice": "60010", "lastPrice": "60011", "op
            {"symbol": "ETHUSDT", "markPrice": "2000", "lastPrice": "2001", "open": "1", "last": "1",
             "quoteVol": "0", "baseVol": "0", "high": "1", "low": "1"}]
 route("GET", "/api/v1/futures/market/tickers", lambda p: ok(TICKERS))
+OWN_UID = "545613171"
+route("GET", "/api/spot/v1/user/info", lambda p: Resp({"code": "0", "msg": "result.success", "data": {"uid": int(OWN_UID)},
+                                                       "success": True}))
+# a live main-account key's own position row (Wei's run, 2026-11-29): subAccountId = its own uid
+LIVE_ROW = {"positionId": "5544198495029867633", "symbol": "BTCUSDT", "qty": "0.0002", "entryValue": "11.86736",
+            "side": "LONG", "positionMode": "HEDGE", "marginMode": "CROSS", "leverage": 50, "fee": "0.007",
+            "funding": "0", "realizedPNL": "0", "margin": "0.2373", "unrealizedPNL": "0.001", "liqPrice": "0",
+            "marginRate": "0", "avgOpenPrice": "59336.8", "ctime": 1795921048557, "mtime": 1795921049000,
+            "subAccountId": OWN_UID}
+LEGS["rows"] = [LIVE_ROW]
+lp = acct.get_positions(ENV)
+check([(p["symbol"], p["side"], p["size"], p["leverage"]) for p in lp] == [("BTCUSDT", "long", 0.0002, 50.0)],
+      "the main account's own row (subAccountId = its uid, measured) is read — not dropped as a sub-account's", lp)
 LEGS["rows"] = [POS_DOC, {**POS_DOC, "positionId": "999", "symbol": "ETHUSDT", "subAccountId": 4242}]
 del CALLS[:]
 ps = acct.get_positions(ENV)
@@ -445,6 +458,39 @@ try:
 except order.OrderNotConfirmed as e:
     check(drop["n"] == 1 and e.parkable() and e.client_order_id == "rc2" and e.venue_symbol == "BTCUSDT",
           "not found: OrderNotConfirmed, parkable, the POST sent once")
+# a refused POST is resent only after its clientId is looked up, and under a NEW clientId: Bitunix
+# fills a reused clientId again (measured T2 2026-11-29)
+first = {"n": 0}
+SENT_CIDS = []
+
+
+def limited_once(p):
+    SENT_CIDS.append(p["clientId"])
+    first["n"] += 1
+    return err(10005, "Too many requests") if first["n"] == 1 else place(p)
+
+
+route("POST", PLACE, limited_once)
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rcR1")
+check(len(SENT_CIDS) == 2 and SENT_CIDS[0] == "rcR1" and SENT_CIDS[1] != "rcR1" and res["executed_qty"] == 0.01,
+      "a rate-limited order POST is resent under a new clientId, after looking the first one up", SENT_CIDS)
+del SENT_CIDS[:]
+first["n"] = 0
+
+
+def limited_but_landed(p):
+    SENT_CIDS.append(p["clientId"])
+    first["n"] += 1
+    if first["n"] == 1:
+        place(p)  # Bitunix took it although it answered 10005
+        return err(10005, "Too many requests")
+    return place(p)
+
+
+route("POST", PLACE, limited_but_landed)
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rcR2")
+check(SENT_CIDS == ["rcR2"] and res["executed_qty"] == 0.01,
+      "an order the lookup finds after a refusal is not sent again", SENT_CIDS)
 route("POST", PLACE, lambda p: err(30042, "Client ID duplicate"))
 res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01, client_order_id="rc1")
 check(res["order_id"] == next(o for o in ORDERS.values() if o["clientId"] == "rc1")["orderId"],
@@ -511,7 +557,15 @@ check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "canceled"
 ORDERS[lo["order_id"]].update({"status": "FILLED", "tradeQty": "0.01"})
 check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "order_finished",
       "cancel of a filled order: order_finished")
-check(order.cancel_order(ENV, "BTCUSDT", "nope")["status"] == "order_not_found", "cancel of an unknown order: order_not_found")
+PENDING_ROWS = []
+route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: ok({"orderList": list(PENDING_ROWS), "total": 0}))
+# measured R9 2026-11-29: cancelling an order that never existed answers code 0, its id in successList
+check(order.cancel_order(ENV, "BTCUSDT", "nope")["status"] == "order_not_found",
+      "cancel of an unknown order (Bitunix still says success): not in the detail nor the open orders → order_not_found")
+PENDING_ROWS.append({"orderId": "lagging", "clientId": "rcLag", "symbol": "BTCUSDT", "status": "NEW"})
+check(order.cancel_order(ENV, "BTCUSDT", "lagging")["status"] == "cancel_accepted",
+      "the detail does not know it yet but it rests in the open orders → cancel_accepted, never 'gone'")
+del PENDING_ROWS[:]
 ORDERS[lo["order_id"]].update({"status": "NEW", "tradeQty": "0"})
 check(order.cancel_order(ENV, "BTCUSDT", lo["order_id"])["status"] == "cancel_accepted",
       "cancel taken but the order still reads open: cancel_accepted (the caller confirms)")
@@ -584,6 +638,16 @@ check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")]
 swept = order.sweep_orphan_stops(ENV)
 check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"new"},
       "orphan sweep cancels only a TP/SL whose position is gone", (swept, TPSL["rows"]))
+# measured R9 2026-11-29: cancelling a TP/SL that does not exist answers 20007
+route("POST", "/api/v1/futures/tpsl/cancel_order", lambda p: err(20007, "Order not found. It may have been filled or canceled"))
+check(order.cancel_algo_order(ENV, "BTCUSDT", "missing") == {"status": "order_not_found", "order_id": "missing"},
+      "cancelling a TP/SL Bitunix no longer has (20007): order_not_found, no error")
+TPSL["rows"].append({"id": "sticky", "positionId": "GONE3", "symbol": "BTCUSDT", "slPrice": "1"})
+route("POST", "/api/v1/futures/tpsl/cancel_order", lambda p: ok({"orderId": p["orderId"]}))  # success, but it stays
+check(order.sweep_orphan_stops(ENV) == [] and any(r["id"] == "sticky" for r in TPSL["rows"]),
+      "a TP/SL cancel answered success but still listed is not counted as swept")
+TPSL["rows"] = [r for r in TPSL["rows"] if r["id"] != "sticky"]
+route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
 TPSL["rows"].append({"id": "mine-gone", "positionId": "GONE2", "symbol": "BTCUSDT", "slPrice": "1"})
 route("GET", POS, lambda p: ok(None))
 del CALLS[:]
@@ -593,6 +657,9 @@ route("GET", POS, positions)
 TPSL["rows"] = [{"id": "sub", "positionId": "SUB1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": 77}]
 check(order.get_open_algo_orders(ENV) == [] and order.sweep_orphan_stops(ENV) == [],
       "a sub-account's TP/SL is not listed and never swept")
+TPSL["rows"] = [{"id": "own", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": OWN_UID}]
+check([o["order_id"] for o in order.get_open_algo_orders(ENV)] == ["own"],
+      "a TP/SL carrying this account's own uid is listed (same rule as the positions)")
 LEGS["rows"] = []
 try:
     order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=1)
@@ -777,6 +844,25 @@ for label, req, ok_ in (
         passed = False
     check(passed == ok_ and (ok_ or not sent),
           f"live script transport: {label} {'goes out' if ok_ else 'is refused before sending'}")
+LIVE_BODY = {"code": 0, "data": [{"positionId": "5544198495029867633", "symbol": "BTCUSDT", "qty": "0.0002",
+                                  "side": "LONG", "subAccountId": "545613171"}], "msg": "Success"}
+check(live.raw_legs(LIVE_BODY) == [("LONG", "0.0002", "5544198495029867633")] and live.raw_legs(
+      {"code": 0, "data": [], "msg": "Success"}) == [],
+      "live script: raw legs straight off the reply, no subAccountId filter (the live row is kept)")
+for bad in ({"code": 0, "data": None}, {"code": 10005, "msg": "x"}, None):
+    try:
+        live.raw_legs(bad)
+        check(False, f"live script: {bad} cannot prove flat")
+    except RuntimeError:
+        check(True, f"live script: a positions reply {str(bad)[:30]} raises (cannot prove flat)")
+check(live.positions_disagree(live.raw_legs(LIVE_BODY), []) is not None
+      and live.positions_disagree(live.raw_legs(LIVE_BODY), [{"side": "long", "size": 0.0002}]) is None,
+      "live script T2: raw 0.0002 LONG vs get_positions [] is a disagreement (the run that left a leg)")
+check(live.margin_check(6.0, 50, 5.29) is None and live.margin_check(6.0, 2, 5.29) is not None
+      and live.margin_check(6.0, None, 5.29) is not None,
+      "live script: margin read at the account's actual leverage (50× fits 5.29 USDT, 2× does not, unread refuses)")
+check(live.end_code({"legs": [], "open": [], "tpsl": [], "raw_all_symbols": [("LONG", "0.0002", "x")]}) == 5,
+      "live script: END exits 5 when the unfiltered raw list still holds a leg")
 check(live.end_code({"legs": [], "open": [], "tpsl": []}) == 0
       and live.end_code({"legs": [], "open": [], "tpsl": [{"order_id": "x"}]}) == 5,
       "live script: an END that is not flat (a TP/SL left too) exits 5")

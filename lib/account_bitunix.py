@@ -28,7 +28,10 @@ Bitunix facts this lib relies on (docs):
   it in a list, the SDK reads an object — both are taken.
 - pending positions come back in BASE coin (qty), one row per leg (LONG / SHORT), each with
   its positionId. Without includeSubAccounts=false a main-account key also gets its
-  sub-accounts' positions — this lib asks for false AND drops any row naming a subAccountId.
+  sub-accounts' positions — this lib asks for false AND keeps only rows whose subAccountId is
+  empty or this key's own uid (user/info). Measured 2026-11-29 (Wei's main account, hedge): the
+  main account's OWN position rows carry subAccountId = its uid, not null — a "drop any
+  subAccountId" filter read every position as flat.
 - spot wallet and fund history live on the spot host. Deposit and withdrawal history mix
   on-chain moves with transfers to another Bitunix user (inside_transfer_in / _out); only
   type deposit / withdraw are flows (venue-onboarding §3 ⑥). A withdrawal's amount is what
@@ -335,7 +338,29 @@ def position_rows(env, symbol=None):
     data = request(env, "GET", "/api/v1/futures/position/get_pending_positions", params)
     if not isinstance(data, list):
         raise BitunixError(f"bitunix pending positions: expected a list, got {str(data)[:120]}")
-    return [p for p in data if isinstance(p, dict) and not p.get("subAccountId")]
+    return own_rows(env, data)
+
+
+_uid_cache = {}
+
+
+def own_uid(env):
+    """This key's uid (user/info), once per process per key."""
+    key = env.get("BITUNIX_API_KEY") or ""
+    if key not in _uid_cache:
+        _uid_cache[key] = get_account_id(env)
+    return _uid_cache[key]
+
+
+def own_rows(env, rows):
+    """The rows that are this account's: subAccountId empty, or this key's own uid (the main
+    account's own rows carry it — measured). A row naming another id is a sub-account's. The uid
+    is read only when some row names one; unreadable → raise (never guess which rows are ours)."""
+    rows = [r for r in rows if isinstance(r, dict)]
+    if not any(r.get("subAccountId") not in (None, "", 0, "0") for r in rows):
+        return rows
+    uid = own_uid(env)
+    return [r for r in rows if r.get("subAccountId") in (None, "", 0, "0") or str(r.get("subAccountId")) == uid]
 
 
 def mark_prices(symbols=None):
