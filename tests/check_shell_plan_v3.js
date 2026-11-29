@@ -254,8 +254,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       && STR.zh["pv.d.included.v3"] === "策略要全天候自動執行，才需要雲端主機。" && !!STR.en["pv.d.included.v3"]); }
   ok("③ IPC:六支都走 handle(只收自家畫面),preload 只露出這幾支", ["plan3-quote", "plan3-bind-trial", "plan3-bind-pay", "plan3-addon", "plan3-agent-start", "plan3-bind-result", "plan3-bind-drop", "strategy-data-need"].every((c) => new RegExp('handle\\("' + c + '"').test(mainSrc) && pre.includes('"' + c + '"')));
   ok("③ 付款頁沿用策略庫那條(libPayForm 驗網域 / libPayOpen 本機一次性頁),主行程不另寫一份", /payForm: libPayForm, payOpen: libPayOpen/.test(mainSrc));
-  ok("③ /plan/start 新外殼:付款框送 plan_tier agent;舊的 planStartBody 不帶(v3 關著時行為照舊)", /plan_tier: "agent"/.test(read(path.join(SHELL, "planv3.js"))) && !/plan_tier/.test(mainSrc.slice(mainSrc.indexOf("function planStartBody"), mainSrc.indexOf("function planStartResult"))));
-  ok("③ 舊外殼 409 TRIAL_NO_SERVER:planStartResult 回錯誤、不自動重送(不在 PLAN_ERR 表上 → SERVER)", (() => { const s = mainSrc.slice(mainSrc.indexOf("const PLAN_CYCLES"), mainSrc.indexOf("async function planStart(")); const f = new Function(s + "\nreturn planStartResult;")(); return J(f({ status: 409, body: { error_code: "TRIAL_NO_SERVER" } })) === '{"error":"SERVER"}'; })());
+  ok("③ /plan/start 只剩付款框這一條:送 plan_tier agent;舊的 plan-start IPC(planStart／planStartBody／planStartResult、preload planStart)已刪", /plan_tier: "agent"/.test(read(path.join(SHELL, "planv3.js")))
+    && !/"plan-start"|function planStart\b|planStartBody|planStartResult/.test(mainSrc) && !/planStart:/.test(pre));
   { // bindGo:v3 關 → 照舊外開;開 → 框(雲端那顆開加購框);topup_* 永遠外開
     const bg = /function bindGo\(name\) \{[^\n]*\}/.exec(app)[0], route = /function p3Route\(name\) \{[\s\S]*?\n\}/.exec(src)[0];
     const run = (live, name) => { const calls = []; new Function("window", "acctUrl", "p3Live", "p3OpenAddon", "p3OpenAgent", route + "\n" + bg + "\nbindGo(" + J(name) + ");")(
@@ -283,7 +283,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
     && !/p3TopupLine|auto_topup/.test((src.match(/function p3PlanRows[\s\S]*?\n\}/) || [""])[0]) && /autoTopup: acct \? acct\.auto_topup : undefined/.test(src));
   ok("③ 自動儲值告知:第一次讀只記基準,at 變了、30 分鐘內才講", /const topNew = seen !== undefined && top && top\.at !== seen && Date\.now\(\) - Date\.parse\(top\.at\) < 30 \* 60 \* 1000 \? top : null;/.test(src));
   ok("③ 一鍵扣款時框鎖住(不能關框重按)、送出的來源是那一格的", /sc\.dataset\.lock = "1"/.test(src) && /plan3Addon\(\{ tier: m\.tier, cycle: m\.cycle, confirm: m\.total, source: m\.src \}\)/.test(src));
-  ok("③ 扣了錢主機沒開成:不講付款失敗,講已扣與這期重開不另收費", /if \(b\.charged_twd > 0\) \{[^\n]*p3Unlaunched\(null, b\.charged_twd\)/.test(src));
+  ok("③ 扣了錢主機沒開成:不講付款失敗,講已扣與這期重開不另收費", /if \(b\.charged_twd > 0\) \{[^\n]*p3Unlaunched\(null, b\.charged_twd, prorated\)/.test(src));
   ok("③ 付款框文案不寫卡別、不叫人關自動儲值", Object.keys(STR.zh).filter((k) => /^p3\./.test(k)).every((k) => !/Visa|Master|JCB|關閉|關掉/.test(STR.zh[k]) && !/Visa|turn off/i.test(STR.en[k])));
   ok("③ 每個 p3.* 字串兩語都有", Object.keys(STR.zh).filter((k) => /^p3\./.test(k)).every((k) => typeof STR.en[k] === "string" && STR.en[k]) && Object.keys(STR.en).filter((k) => /^p3\./.test(k)).every((k) => k in STR.zh));
   { const dyn = ["p3.tier.linux_starter", "p3.tier.windows_max", "p3.h.starter", "p3.h.premium", "p3.h.max", "p3.pro.web", "p3.pro.ios", "p3.pro.android", "p3.toppedNoCard"];
@@ -841,7 +841,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       { const sites = [...src.matchAll(/trackEvent\("(plan_box_res|plan_bind_res)", \{[^}]*\}\)/g)].map((x) => x[0]);
         ok("年繳 9 plan_box_res／plan_bind_res 每個送出點都帶 cycle(外殼白名單要它,缺了整則不送)", sites.length > 0 && sites.length === (src.match(/trackEvent\("plan_(box|bind)_res"/g) || []).length && sites.every((x) => /, cycle: p3Cyc\([^)]*\) \}\)$/.test(x)), J(sites)); }
       ok("年繳 9 新字串 zh／en 照 spec 3.3", STR.zh["p3.a.cycHint"] === "付 {m} 個月" && STR.en["p3.a.cycHint"] === "pay {m} mo" && STR.zh["p3.a.unitY"] === "TWD／年" && STR.en["p3.a.unitY"] === "{ccy} / year"
-        && STR.en["p3.a.trialSubY"] === "{p} TWD a year{fx} from {at}. Cancel before then to pay nothing." && STR.zh["p3.tick.aiTrialBoostEvery"] === "試用期加倍，之後每 {d} 天都有"
+        && STR.en["p3.a.trialSubY"] === "{p} TWD{fx} a year from {at}. Cancel before then to pay nothing." && STR.zh["p3.tick.aiTrialBoostEvery"] === "試用期加倍，之後每 {d} 天都有"
         && STR.en["p3.tick.aiTrialEvery"] === "Included in the trial and every {d} days after");
     }
 

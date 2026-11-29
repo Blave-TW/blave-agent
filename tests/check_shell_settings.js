@@ -70,16 +70,15 @@ const stepWhere = (c) => (c && c.where) || "local";
 // 綁卡那格的扣款句(設定與雲端開通頁共用 pvCardFoot):真跑 planMo／pvK／trial 那幾支,字用真的 strings,方案制不能出舊制的按小時句
 // ── 恢復方案、繼續停著的主機:三處都外開雲端主機頁〔繼續主機〕(planHostGo,同 p3HasServerBox);換卡、到網站管理照舊 planWebGo(方案卡) ──
 { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), lib = fs.readFileSync(path.join(R, "library.js"), "utf8"), p3 = fs.readFileSync(path.join(R, "planv3.js"), "utf8");
-  ok("planHostGo 外開 planWebUrl()?from=desktop#box_instance(同 web 工作頁停機通知的錨點),p3HasServerBox 直接用它;planWebGo 照舊 planPayUrl",
+  ok("planHostGo 外開 planWebUrl()?from=desktop#box_instance(同 web 工作頁停機通知的錨點),p3HasServerBox 直接用它;planWebGo 已沒有呼叫點、一起刪了",
     /^function planHostGo\(\) \{ window\.blave\.openExternal\(planWebUrl\(\) \+ "\?from=desktop#box_instance"\); \}$/m.test(src)
-    && /onOk: planHostGo \}\);/.test(p3) && !/planWebUrl\(\) \+ "\?from=desktop/.test(p3) && /^function planWebGo\(\) \{ window\.blave\.openExternal\(planPayUrl\(\)\); \}$/m.test(src));
+    && /onOk: planHostGo \}\);/.test(p3) && !/planWebUrl\(\) \+ "\?from=desktop/.test(p3) && !/function planWebGo\(/.test(src));
   ok("恢復與繼續主機都走 planHostGo:設定 › 方案 ended 與 self 兩格、雲端停機主鈕(ended／self)、策略庫 planResume;都不再叫 planWebGo;self 主鈕字是 plan.resumeHostWeb",
     /acts: \[btn\("btn-fill", t\("plan\.resumeWeb"\), planHostGo\)\] \}/.test(src) && /else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planHostGo\(\); return "web"; \}/.test(tr)
     && /case "planResume": row\.appendChild\(btn\("btn-fill", t\("plan\.resumeWeb"\), \(\) => planHostGo\(\)\)\);/.test(lib)
     && ![src, tr, lib].some((x) => /t\("plan\.resumeWeb"\), (\(\) => )?planWebGo/.test(x)) && !/else planWebGo\(\); return "web"/.test(tr)
     && (src.match(/t\("plan\.resumeHostWeb"\), planHostGo\)/g) || []).length === 2 && /self: "plan\.resumeHostWeb" \}\[planStopKind\(\)\]/.test(tr));
-  ok("換卡、到網站管理照舊 planWebGo(不跟著改)", /t\("plan\.changeCard"\), planWebGo\)\]/.test(src) && /t\("plan\.onWeb"\), planWebGo\)\]/.test(src)
-    && /t\("plan\.changeCard"\), planWebGo, "main"\)/.test(tr) && /t\("plan\.onWeb"\), planWebGo, "main"\)/.test(tr)); }
+  ok("換卡、到網站管理那兩顆錯誤列鈕隨 planGo 刪了(planErr 不再帶 charge／web):planWebGo、plan.changeCard、plan.onWeb 都不在", ![src, tr, lib].some((x) => /planWebGo|"plan\.(changeCard|onWeb)"/.test(x))); }
 
 { const src2 = fs.readFileSync(path.join(R, "trade.js"), "utf8");
   const one = (n) => src.match(new RegExp("^(?:const|function) " + n + "\\b[^\\n]*$", "m"))[0];
@@ -903,7 +902,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
   const seen = [];
   window.blave.openExternal = (u) => { seen.push("ext:" + u); };
   const setClose = () => { seen.push("close"); }, envSwitchGuarded = (e) => { seen.push("env:" + e); return true; };
-  let acct = { plan: { state: "running" } }, acctPending = 0, planBusy = false, planBusyPlan = false, planSince = 0, planSlowSaid = false, planErr = null, planLastView = null;
+  let acct = { plan: { state: "running" } }, acctPending = 0, planSince = 0, planSlowSaid = false, planErr = null, planLastView = null;
   const PLAN_SLOW_MS = 1e9, srSay = () => {}, planAsk = () => {}, planLogin = () => {}, acctCheck = () => {}, acctUrl = () => "acct", planWebUrl = () => "https://blave.org/agent/zh", apiPlanUrl = () => "https://blave.org/landing/zh/pricing", planState = () => (acct && acct.plan && acct.plan.state) || "none";   // 同 app.js(未登入 acct 為 null 也會走到展開區)
   let PV_P = "", PV_R = "", PV_N = 0, PV_H = "", PV_PR = null, PV_U = "", PV_GU = "", PV_X = "", PV_PD = "30", PV_T = "", PV_Q = "", PV_D = "", PV_TIER = "", PV_A = "", PV_TOP = "", PV_YD = "", pub = null;
   const planVars = () => ({ p: PV_P, h: PV_H, m: "", a: PV_A, b: "300", v: "10", t: PV_T, q: PV_Q, top: PV_TOP, d: PV_D, n: PV_N, name: "Claude Code", r: PV_R, pr: PV_PR, yr: null, y: "", k: "", yd: PV_YD, g: "", c: "", x: PV_X, u: PV_U, gu: PV_GU, pd: PV_PD, tier: PV_TIER });
@@ -1127,10 +1126,9 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
       const pre = paintOf({ data_access: "none", reason: "NO_CARD", trial_eligible: true });
       ok("切換前的 offer 照舊:標題 pv.h.offer、說明 pv.d.offer.cli、沒有列式", /pv\.h\.offer\{/.test(pre.texts) && /^pv\.d\.offer\.cli\{/.test(pre.lead) && !/pv\.offer\.li/.test(pre.texts)); }
     PV_T = ""; PV_Q = "";
-    planBusy = true; planBusyPlan = true;
     const bz = paintOf({ ...MO, data_access: "plan_required" });
-    ok("開通在途(只開方案,不進「啟動中」):還是沒有方案那一格,主鈕停用、字是「開通中…」;回應回來就恢復可按", /pv\.st\.noPlan/.test(bz.st) && JSON.stringify(bz.acts[1]) === JSON.stringify(["btn-fill", "plan.startingM", true])
-      && (planBusy = false, planBusyPlan = false, JSON.stringify(paintOf({ ...MO, data_access: "plan_required" }).acts[1]) === JSON.stringify(["btn-fill", "plan.startM", false])));
+    ok("沒有方案那一格:主鈕〔開通方案〕可按(開通在途那一態隨 planGo 刪了,付款中的鎖在付款框裡);planBusy、plan.startingM 都不在", /pv\.st\.noPlan/.test(bz.st) && JSON.stringify(bz.acts[1]) === JSON.stringify(["btn-fill", "plan.startM", false])
+      && !/\bplanBusy\b|planBusyPlan|plan\.startingM/.test(src) && !("plan.startingM" in STR.en));
     seen.length = 0; np.btns[0]._click();
     ok("…〔API 方案〕走 apiPlanGo(記 api_plan_open、外開網站定價頁)", seen.join() === "api");
     PV_PR = null;
@@ -1290,7 +1288,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
       // D 版(設計師 desktop-signedout-plan 2026-10-10):未登入底列只留價格事實 +「自動」(扣第一期／取消留給綁卡那步的 pv.f.offer.m);標題「免費試用」不用「送」,
       // en 的 {t}‑day 用 U+2011(h5 的 text-wrap: balance 會把一般連字號折在「14-」後);三條各講結果、不碰績效、不講 AI 判斷;聊天卡 pv.e.out / pv.e.card* 同口徑
       ok("D 版的字:pv.f.out.m 只講「試用結束後自動開始計費,每 {pd} 天 {p} TWD」;pv.h.offer.m「首次綁卡,免費試用 {t} 天」(en 連字號 U+2011);三條列式兩語都在、AI 那條不寫額度數字(Wei 11-20);聊天卡不再「送 {t} 天」",
-        str(zh, "pv.f.out.m") === "試用結束後自動開始計費，每 {pd} 天 {p} TWD。" && str(enp, "pv.f.out.m") === "After the trial, billing starts automatically at {p} TWD every {pd} days{fx}."
+        str(zh, "pv.f.out.m") === "試用結束後自動開始計費，每 {pd} 天 {p} TWD。" && str(enp, "pv.f.out.m") === "After the trial, billing starts automatically at {p} TWD{fx} every {pd} days."
         && str(zh, "pv.h.offer.m") === "首次綁卡免費試用 {t} 天" && str(enp, "pv.h.offer.m") === "Your first card starts a {t}\u2011day free trial" && str(zh, "pv.h.offerNoNum.m") === "首次綁卡免費試用一段時間" && !!str(enp, "pv.h.offerNoNum.m")
         && ["pv.offer.li.data", "pv.offer.li.server", "pv.offer.li.ai"].every((k) => !!str(zh, k) && !!str(enp, k)) && str(zh, "pv.offer.li.ai") === "加送 Blave AI 額度" && str(enp, "pv.offer.li.ai") === "Plus Blave AI credit" && /排程/.test(str(zh, "pv.offer.li.server")) && /on schedule/.test(str(enp, "pv.offer.li.server"))
         && ["pv.e.out", "pv.e.card", "pv.e.card.cli"].every((k) => /免費試用 \{t\} 天/.test(str(zh, k)) && !/送 \{t\}/.test(str(zh, k)) && /\{t\}\u2011day free trial/.test(str(enp, k))) && /免費試用一段時間/.test(str(zh, "pv.e.outNoNum")) && /free trial/.test(str(enp, "pv.e.outNoNum"))); }
@@ -1541,27 +1539,11 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
   hasToken = false; fetched = 0; await dataTurnEnd();
   ok("沒登入:不讀、卡照舊檢查", fetched === 0 && cardCalls === 4);
   ok("接線:回合正常結束走 dataTurnEnd(卡在裡面)", /if \(!loggedOut && r\.code === 0\) dataTurnEnd\(\);/.test(src)); }
-// 方案制的開通(api 切換之後):送出去的欄位、409 重新確認、確認框的兩個週期。真的跑 main.js 的 planStartBody / planStartResult / publicPricing
+// 方案制的開通:真的跑 main.js 的 publicPricing;舊的 planStart 那一套已刪
 // 與 app.js 的 planAsk / planGo;api 那一端的契約見 api account/agent_plan.py require_confirm / confirm_field
 { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
   const mFn = (name) => { const i = mainSrc.search(new RegExp("(async )?function " + name + "\\(")); if (i < 0) throw new Error("找不到 main " + name); return mainSrc.slice(i, mainSrc.indexOf("\n}", i) + 2); };
-  eval(mainSrc.match(/^const PLAN_CYCLES = [^\n]*$/m)[0].replace(/^const /, "var ")); eval(mainSrc.match(/^const planInt = [^\n]*$/m)[0].replace(/^const /, "var ")); { const i = mainSrc.indexOf("const PLAN_ERR = {"); eval(mainSrc.slice(i, mainSrc.indexOf("};", i) + 2).replace(/^const /, "var ")); }
-  eval(mFn("planStartBody")); eval(mFn("planStartResult"));
-  ok("planStartBody:月繳帶 cycle + confirm_monthly_twd、年繳帶 confirm_annual_twd;週期或金額不對(非正整數)就只送憑證(切換前的 api 本來就不看)",
-    JSON.stringify(planStartBody("T", "S", { cycle: "monthly", confirm: 1440 })) === '{"token":"T","app_secret":"S","cycle":"monthly","confirm_monthly_twd":1440}'
-    && JSON.stringify(planStartBody("T", "S", { cycle: "monthly", confirm: 1440, server: false })) === '{"token":"T","app_secret":"S","cycle":"monthly","confirm_monthly_twd":1440,"server":false}'
-    && JSON.stringify(planStartBody("T", "S", { cycle: "monthly", confirm: 1440, server: 0 })) === '{"token":"T","app_secret":"S","cycle":"monthly","confirm_monthly_twd":1440}'
-    && JSON.stringify(planStartBody("T", "S", { server: false })) === '{"token":"T","app_secret":"S"}'
-    && JSON.stringify(planStartBody("T", "S", { cycle: "annual", confirm: 14400 })) === '{"token":"T","app_secret":"S","cycle":"annual","confirm_annual_twd":14400}'
-    && [undefined, {}, { cycle: "weekly", confirm: 1 }, { cycle: "monthly", confirm: 14.5 }, { cycle: "monthly", confirm: "1440" }, { cycle: "monthly", confirm: 0 }].every((o) => JSON.stringify(planStartBody("T", "S", o)) === '{"token":"T","app_secret":"S"}'));
-  const R = (status, body) => planStartResult({ status, body });
-  const q = R(409, { error_code: "PLAN_CONFIRM_REQUIRED", cycle: "annual", price_twd: 14400, monthly_twd: 1440, annual_twd: 14400, confirm_field: "confirm_annual_twd" });
-  ok("planStartResult:200 → state;409 PLAN_CONFIRM_REQUIRED → 帶 api 現價的 quote;PLAN_CHARGE_UNCONFIRMED 當 PLAN_BUSY;刷卡被拒照名;認不得 → SERVER;429 → RATE_LIMITED",
-    R(200, { state: "starting" }).state === "starting" && q.error === "PLAN_CONFIRM_REQUIRED" && JSON.stringify(q.quote) === '{"cycle":"annual","monthly":1440,"annual":14400}'
-    && R(409, { error_code: "PLAN_CHARGE_UNCONFIRMED" }).error === "PLAN_BUSY" && R(409, { error_code: "PLAN_BUSY" }).error === "PLAN_BUSY" && R(402, { error_code: "PLAN_CHARGE_FAILED" }).error === "PLAN_CHARGE_FAILED"
-    && R(403, { error_code: "NO_CARD" }).error === "NO_CARD" && R(409, { error_code: "HAS_SERVER" }).error === "SERVER" && R(429, {}).error === "RATE_LIMITED"
-    && ["CHEAPER_PLAN_NEXT_PERIOD", "OS_CHANGE_NEEDS_NEW_SERVER", "RELAUNCH_REQUIRED", "PLAN_CANCELLED"].every((c) => R(409, { error_code: c }).error === "PLAN_ON_WEB") && R(400, { error_code: "DOWNGRADE_UNSUPPORTED" }).error === "SERVER" && R(400, { error_code: "toString" }).error === "SERVER"
-    && JSON.stringify(R(409, { error_code: "PLAN_CONFIRM_REQUIRED", monthly_twd: "x" }).quote) === '{"cycle":null,"monthly":null,"annual":null}');
+  ok("main.js 的 plan-start(planStart／planStartBody／planStartResult、PLAN_CYCLES／PLAN_ERR)隨 planGo 刪了:開通只走付款框的 plan3-*", !/function planStart\b|planStartBody|planStartResult|const PLAN_CYCLES|const PLAN_ERR\b|"plan-start"/.test(mainSrc));
   { let tiers = null; const publicTiers = async () => tiers, planV3Mod = require(path.join(__dirname, "..", "shell", "planv3.js")); eval("var publicPricing = async " + mFn("publicPricing").replace(/^async /, ""));
     tiers = { trial: { days: 14 }, linux: [{ label: "Starter", twd_per_hour: null, monthly_twd: 1440, annual_twd: 14400 }], plan: { monthly_billing_active: true, annual_pay_months: 10, annual_period_days: 365, period_days: 30, grace_days: 7 } };
     const a = await publicPricing();
@@ -1574,15 +1556,16 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
   ok("planAsk 只開 888 階付款框(p3OpenAgent);v3 前的週期確認框與 planGo 都刪了(cf.m.* 字串一起)", /function planAsk\(e\) \{\n  if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(e && e\.currentTarget, null, "set"\);\n\}/.test(src)
     && !/function planGo\(/.test(src) && !Object.keys(STR.en).some((k) => /^cf\.m\./.test(k) && k !== "cf.m.pick"));
 }
-// 方案的寫入端點外殼只打一支:/oauth/desktop/plan/start。重新付款(/plan/retry 要帶 due 確認金額)、恢復(/openclaw/resume)、
+// 方案的寫入端點只走付款框(shell/planv3.js 的 EP:quote／bind_trial／bind_pay／addon／bind_result／start;main.js 自己不打)。重新付款(/plan/retry 要帶 due 確認金額)、恢復(/openclaw/resume)、
 // 取消／恢復取消、改週期、升級、換卡都外開網站方案頁——列舉全部外殼原始碼,有人在 app 內直接打這些就紅
 { const SHELL = path.join(__dirname, "..", "shell"), hits = [];
   const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).forEach((e) => { if (["node_modules", "dist", "vendor"].includes(e.name)) return; const f = path.join(d, e.name);
     if (e.isDirectory()) walk(f); else if (/\.js$/.test(e.name) && e.name !== "strings.js") { const src = fs.readFileSync(f, "utf8");
       for (const m of src.matchAll(/plan\/(retry|uncancel|cancel|cycle|change|subscribe)|openclaw\/(resume|upgrade|terminate)|account\/bind_card/g)) hits.push(path.relative(SHELL, f) + ":" + m[0]); } });
   walk(SHELL);
-  ok("外殼沒有直接打方案的寫入端點(重新付款 / 恢復 / 改週期 / 升級 / 換卡都外開方案頁);只有 /oauth/desktop/plan/start", hits.length === 0
-    && (fs.readFileSync(path.join(SHELL, "main.js"), "utf8").match(/oauth\/desktop\/plan\//g) || []).length === 1);
+  ok("外殼沒有直接打方案的寫入端點(重新付款 / 恢復 / 改週期 / 升級 / 換卡都外開方案頁);main.js 不再自己打 /oauth/desktop/plan/(舊 planStart 已刪),只有付款框那六支", hits.length === 0
+    && (fs.readFileSync(path.join(SHELL, "main.js"), "utf8").match(/oauth\/desktop\/plan\//g) || []).length === 0
+    && (fs.readFileSync(path.join(SHELL, "planv3.js"), "utf8").match(/"\/oauth\/desktop\/plan\/[a-z_]+"/g) || []).length === 6);
   if (hits.length) console.log("      " + hits.join(", ")); }
 // 視窗回到前景:設定 › 帳號與方案開著就重查 account_status(10 秒內查過不再查)——到網站取消／恢復試用、重新付款後回來,那一格才會換
 { const i = src.indexOf('window.addEventListener("focus", () => {'), body = i < 0 ? "" : src.slice(i, src.indexOf("\n});", i));
@@ -1591,7 +1574,7 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
   ok("已取消試用的底列不再重講日期(狀態列已經講了)", ["zh", "en"].every((l) => !/\{d\}/.test(STR[l]["pv.f.trialCancelled"]) && !/\{d\}/.test(STR[l]["pv.f.trialCancelled.m"]))); }
 // 設計稽核(desktop-mplan-static-audit)的有條件項:分隔符、chip 與 h5 不重講、en 的「到網站」、鈕列折行保險、409 那句跟網站同字
 ok("分隔符同一面一種:zh 的 pv / plan / cf 那組字用「 · 」不用「・」;en 的「到網站」鈕字一律 on the Web", Object.keys(STR.zh).filter((k) => /^(pv|plan|cf)\./.test(k)).every((k) => !/・/.test(STR.zh[k]))
-  && ["plan.manageStopped", "plan.onWeb", "plan.changeCard", "plan.resumeWeb", "plan.resumeHostWeb", "plan.trialCancel", "plan.trialResume", "plan.cloudWeb"].every((k) => /on the Web$/.test(STR.en[k])));
+  && ["plan.manageStopped", "plan.resumeWeb", "plan.resumeHostWeb", "plan.trialCancel", "plan.trialResume", "plan.cloudWeb"].every((k) => /on the Web$/.test(STR.en[k])));
 ok("chip 與 h5 不重講同一事實:方案已結束 → h5 講出口(恢復會當場付一期)、說明不再重講;扣款失敗停機 → h5 講出口(重新付款);chip 與說明都是「沒付款」",
   ["zh", "en"].every((l) => /恢復|Resum/.test(STR[l]["pv.h.ended"]) && !/恢復|Resum/.test(STR[l]["pv.d.ended"] + STR[l]["pv.d.endedNoNum"]) && /重新付款|Pay again/.test(STR[l]["pv.h.stopped.m"])) && /沒付款/.test(STR.zh["plan.st.stoppedPlan"]) && !/未付款/.test(STR.zh["plan.st.stoppedPlan"]));
 ok("版面保險:鈕列放不下就折行(.plan-act / .cv-act flex-wrap)", /\.plan-act\{[^}]*flex-wrap:wrap/.test(css) && /\.cv-act \{[^}]*flex-wrap: wrap/.test(trcss));

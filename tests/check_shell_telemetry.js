@@ -261,12 +261,10 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
         && /: t\("plan\.addCard"\), \(\) => bindGo\("bind_set"\)\)\] \},/.test(app),
       "app 方案頁 none 儲值": /btn\("btn-fill", t\("fault\.noCreditBtn"\), \(\) => bindGo\("topup_set"\)\)\] \}/.test(app),
       "app 方案頁 stopped 加值(切換前)": /btn\("btn-quiet", t\("plan\.manageStopped"\), ext\(planWebUrl\(\)\)\), btn\("btn-fill", t\("plan\.addCredit"\), \(\) => bindGo\("topup_set"\)\)\] \}/.test(app),
-      "app 方案頁錯誤列 nocard / credit / charge(含方案制的 nocard.m)": /err\.key === "plan\.err\.nocard" \|\| err\.key === "plan\.err\.nocard\.m"\)\) acts = \[btn\("btn-fill", t\("plan\.addCard"\), \(\) => bindGo\("bind_set"\)\)\];/.test(app)
-        && /err\.key === "plan\.err\.credit"\) acts = \[btn\("btn-fill", t\("plan\.addCredit"\), \(\) => bindGo\("topup_set"\)\)\];/.test(app)
-        && /err\.key === "plan\.err\.charge"\) acts = \[btn\("btn-quiet", t\("plan\.addCredit"\), \(\) => bindGo\("topup_set"\)\), btn\("btn-fill", t\("plan\.changeCard"\), planWebGo\)\];/.test(app),
+      // 方案頁與開通頁的 nocard／credit／charge／web 錯誤列隨 planGo 一起刪(planErr 只剩 slow／server,不帶鈕)
+      "app 方案頁錯誤列已刪": !/plan\.err\.(nocard|credit|charge|web)/.test(app) && /V\.acts\.forEach\(\(b, i\) => \{ b\.dataset\.k = view/.test(app),
       "trade 雲端停機主鈕加值(切換前;方案制依停機原因)": /envCloudKind\(TR\.st\) === "stopped"\) \{ const k = planStopKind\(\); if \(k === "fail"\) planRepay\(\); else if \(k === "hourly"\) bindGo\("topup_cloud"\); else planHostGo\(\); return "web"; \}/.test(tr),
-      "trade 開通頁錯誤列 nocard / credit": /err\.key === "plan\.err\.nocard" \|\| err\.key === "plan\.err\.nocard\.m"\)\) main = btn\("btn-fill", t\("plan\.addCard"\), \(\) => bindGo\("bind_cloud"\), "main"\);\n\s*else if \(err && err\.key === "plan\.err\.credit"\) main = btn\("btn-fill", t\("plan\.addCredit"\), \(\) => bindGo\("topup_cloud"\), "main"\);/.test(tr)
-        && /err\.key === "plan\.err\.charge"\) \{ main = btn\("btn-fill", t\("plan\.changeCard"\), planWebGo, "main"\); side = btn\("btn-quiet", t\("plan\.addCredit"\), \(\) => bindGo\("topup_cloud"\), "more"\); \}/.test(tr),
+      "trade 開通頁錯誤列已刪": !/plan\.err\.(nocard|credit|charge|web|relogin)/.test(tr),
       "trade 開通頁 card 綁卡": /view === "card"\) main = btn\("btn-fill", t\(planMo\(\) && pv === "offer" \? "env\.open\.bind" : "plan\.addCard"\), \(\) => bindGo\("bind_cloud"\), "main"\);/.test(tr),
       "library 閘門鈕(unknown 不記)": /function libGateBtn\(why\) \{[\s\S]*?b\.addEventListener\("click", \(\) => \{ if \(why !== "unknown"\) libTrack\(why === "no_balance" \? "topup_lib" : "bind_lib"\); planOpen\(\); \}\);\n\s*return b;\n\}/.test(lib),
       // paywall-redesign-2026-10-21 §2.2 / §4:方案制、有試用資格又沒卡的三個入口直接開綁卡頁(bindGo),旁邊的「看方案」記 plan_lib / plan_data
@@ -282,7 +280,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       "library 買策略沒卡那一框": /t\("lib\.buy\.noCard"\)\], ok: t\("acct\.addCard"\), opener, onOk: \(\) => \{ libTrack\("bind_lib"\); planOpen\(\); \} \}\);/.test(lib),
     };
     const miss = Object.keys(sites).filter((k) => !sites[k]);
-    t("綁卡／儲值入口全部有送:acctUrl 只在 acctAction、bindGo 與 v3 退路 p3Legacy 三處、十五個入口各送對的 bind_* / topup_*、十三個名字都有送出點(0.1.28 +bind_welcome、0.1.33 +bind_model、0.1.50 +bind_event / topup_event、0.1.54 +bind_side)", BIND.length === 13 && acctUses.length === 3 && !stray.length && !miss.length && BIND.every((n) => used.has(n)));
+    t("綁卡／儲值入口全部有送:acctUrl 只在 acctAction、bindGo 與 v3 退路 p3Legacy 三處、十三個入口各送對的 bind_* / topup_*(錯誤列兩組已刪)、十三個名字都有送出點(0.1.28 +bind_welcome、0.1.33 +bind_model、0.1.50 +bind_event / topup_event、0.1.54 +bind_side)", BIND.length === 13 && acctUses.length === 3 && !stray.length && !miss.length && BIND.every((n) => used.has(n)));
     if (stray.length) console.log("      沒記的 acctUrl:" + stray.map((u) => u.slice(0, 90)).join(" | "));
     if (miss.length) console.log("      入口對不上:" + miss.join(", "));
     // bindGo 本身:先記再外開,記失敗不擋外開
@@ -456,11 +454,12 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     t("接線:preload trackEvent → send(\"track-event\");主行程 fromOurPage 且在 FROM_RENDERER 才 tm().track",
       /trackEvent: \(ev, props\) => ipcRenderer\.send\("track-event", ev, props\),/.test(pre9)
       && /ipcMain\.on\("track-event", \(e, ev, props\) => \{ if \(fromOurPage\(e\) && require\("\.\/telemetry"\)\.FROM_RENDERER\.includes\(ev\)\) tm\(\)\.track\(ev, props\); \}\);/.test(main9));
-    const pm = /tm\(\)\.track\("plan_start_res", \{ result: ([^\n]*) \}\);/.exec(main9), map = pm ? new Function("r", "return " + pm[1]) : null;
-    t("plan_start_res:{state} → ok、NO_CARD / NO_CREDIT 照名、方案扣款被拒 → no_credit、價格要重新確認(409)→ confirm、其餘(舊登入、限速、上一筆還在確認、伺服器)→ error",
-      !!map && map({ state: "starting" }) === "ok" && map({ error: "NO_CARD" }) === "no_card" && map({ error: "NO_CREDIT" }) === "no_credit" && map({ error: "PLAN_CHARGE_FAILED" }) === "no_credit"
-      && map({ error: "PLAN_CONFIRM_REQUIRED" }) === "confirm" && ["APP_SECRET_REQUIRED", "RATE_LIMITED", "INVALID_CREDENTIALS", "PLAN_BUSY", "SERVER"].every((c) => map({ error: c }) === "error")
-      && /ipcMain\.handle\("plan-start", \(e, opts\) => \(fromOurPage\(e\) \? planStart\(opts\)\.then\(\(r\) => \{/.test(main9));
+    // 舊的 plan-start IPC(planGo 用的,只開方案)已刪:plan_start_res 只剩 v3 方案框那一支在送(c = body.error_code)
+    const pm = /tm\(\)\.track\("plan_start_res", \{ result: ([^\n]*) \}\);/.exec(main9), map = pm ? new Function("r", "const c = r.body && r.body.error_code; return " + pm[1]) : null;
+    t("plan_start_res(v3 方案框):200 → ok、NO_CARD → no_card、錢包不夠或刷卡被拒 → no_credit、價格或來源要重新確認(409)→ confirm、其餘 → error;舊 plan-start IPC 與 preload planStart 都不在",
+      !!map && map({ status: 200, body: {} }) === "ok" && map({ status: 402, body: { error_code: "NO_CARD" } }) === "no_card" && ["WALLET_SHORT", "PLAN_CHARGE_FAILED"].every((c) => map({ status: 402, body: { error_code: c } }) === "no_credit")
+      && ["PLAN_CONFIRM_REQUIRED", "SOURCE_CHANGED"].every((c) => map({ status: 409, body: { error_code: c } }) === "confirm") && ["PLAN_BUSY", "SERVER"].every((c) => map({ status: 500, body: { error_code: c } }) === "error")
+      && /handle\("plan3-agent-start"/.test(main9) && !/"plan-start"|function planStart\b|planStartBody|planStartResult/.test(main9) && !/planStart:/.test(pre9));
     t("updater 接到 update_failed", /onFail: \(stage\) => tm\(\)\.track\("update_failed", \{ stage \}\),/.test(main9));
     const { createUpdater } = require("../shell/updater.js"), stages = [];
     const mkAu = (rejectCheck) => { const h = {}; return { h, on: (ev, fn) => { h[ev] = fn; }, setFeedURL: () => {}, checkForUpdates: () => (rejectCheck ? Promise.reject(new Error("offline")) : Promise.resolve()), quitAndInstall: () => {} }; };

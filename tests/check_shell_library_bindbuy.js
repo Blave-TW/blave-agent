@@ -88,7 +88,8 @@ ok("② 有卡購買:400 already purchased 帶 amount_twd 是 charged(不再當�
   && P.libBuyBranch(500, { error: "purchase failed", amount_twd: 1500 }) === "charged" && P.libBuyBranch(400, { error: "already purchased" }) === "ok"
   && P.libBuyBranch(402, { needs_topup: true, has_card: false }) === "noCard" && P.libBuyBranch(402, { needs_topup: true, has_card: true, amount_twd: null }) === "topup");
 { const c = P.libBbCharged({ amount_twd: 1500.0, reason: "already_purchased" });
-  ok("② charged 的句子跟綁卡即購買同一套、金額取整", keys(c) === "lib.bb.owned:1500" && keys(P.libBbCharged({ amount_twd: 1499.6, reason: "insufficient" })) === "lib.bb.wallet:1500"); }
+  ok("② charged 的句子跟綁卡即購買同一套、金額照實刷的原值(非整數售價不四捨五入,要跟錢包那筆對得上)", keys(c) === "lib.bb.owned:1500" && keys(P.libBbCharged({ amount_twd: 1499.6, reason: "insufficient" })) === "lib.bb.wallet:1499.6"
+  && keys(P.libBbCharged({ amount_twd: null, reason: "insufficient" })) === "lib.bb.walletNoAmt"); }
 
 // ── ③ CTA ──
 const S = (o) => Object.assign({ id: 7, price: 1600, purchased: false, is_owner: false, blave_data: "required" }, o);
@@ -108,7 +109,7 @@ ok("③ 付款頁開著:這支是等待態,別支不受影響", P.libCta(S(), C(
   const run = (lang, q) => { const K = { STR, E, LANG: lang, Q: q }; vm.createContext(K);
     vm.runInContext(`var Node = E, document = { createElement: (t) => new E(t), createDocumentFragment: () => new E("#frag") };
       var t = (k, v) => String(STR[LANG][k] === undefined ? "?" + k : STR[LANG][k]).replace(/\\{(\\w+)\\}/g, (m, n) => (v && v[n] != null ? v[n] : m));
-      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine"].map((n) => cutFn(src, n)).join("\n")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
       var out = libTrialRow(Q);`, K); return K.out; };
   const flat = (x) => (x && x.kids ? x.kids.flatMap((k) => (k && k.tag === "#frag" ? flat(k) : [k])) : []);
   const kol = run("zh", { trialDays: 30, trialWas: 14, boost: true }), [seen, tag, sr] = flat(kol);
@@ -272,7 +273,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       var J = (x) => (x === undefined ? "-" : JSON.stringify(x));
       ${/const libFx = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${/const libPriceText = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
-      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine"].map((n) => cutFn(src, n)).join("\n")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}
       ${cutFn(src, "libTwd")}
       ${cutFn(src, "libBbText")}
       ${cutFn(src, "libTrialTerms")}

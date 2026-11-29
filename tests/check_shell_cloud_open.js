@@ -95,8 +95,10 @@ for (const lang of ["zh", "en"]) {
   const rp = paint(lang, "none", true, "payFail", { mo: true, v: { gu: "12/08", x: "14,400", cy: "annual" } }), rp0 = paint(lang, "none", true, "payFail", { mo: true });
   ok(lang + " 扣款失敗:標題換掉、主鈕重新付款、補「資料已暫停」;右上不擺價格;日期拿不到退不帶日期那句", rp.page.kids[0].textContent === S["env.open.failH"] && mainBtn(rp).textContent === S["plan.repay"] && !one(rp, "cv-pr")
     && one(rp, "cv-slot").textContent === sub("env.open.repay", { gu: "12/08" }) && one(rp0, "cv-slot").textContent === S["env.open.repayNoNum"] && !one(rp, "ln-arrow"), rp.text);
-  const er = paint(lang, "none", true, "plan", { mo: true, err: { key: "plan.err.charge" } });
-  ok(lang + " 操作失敗:訊息格讓給錯誤句、不招攬;主鈕換卡、鈕下一行留前往儲值", one(er, "plan-err").textContent === S["plan.err.charge"] && !one(er, "cv-slot") && !one(er, "cv-note") && !one(er, "ln-arrow") && mainBtn(er).textContent === S["plan.changeCard"] && one(er, "cv-foot").textContent === S["plan.addCredit"], er.text);
+  // 現行 api 下開通頁的錯誤只剩 plan.err.server(planWatch:啟動中掉回 none);換卡／儲值那幾種隨 planGo 刪了
+  const er = paint(lang, "none", true, "plan", { mo: true, err: { key: "plan.err.server" } }), er0 = paint(lang, "none", true, "plan", { mo: true });
+  ok(lang + " 操作失敗:訊息格讓給錯誤句、不招攬;主鈕照這一格原本那顆,不另換成換卡／儲值", one(er, "plan-err").textContent === S["plan.err.server"] && !one(er, "cv-slot") && !one(er, "cv-note") && !one(er, "ln-arrow")
+    && mainBtn(er).textContent === mainBtn(er0).textContent && !("plan.changeCard" in S) && !("plan.err.charge" in S), er.text);
   const rl = paint(lang, "none", true, "revoked", { mo: true });
   ok(lang + " 登入失效:狀態頁,一句＋重新登入,不留招攬字", noPitch(rl) && rl.text.includes(S["env.empty.relogin"]) && mainBtn(rl).textContent === S["plan.relogin"], rl.text);
   const go = paint(lang, "starting", true, "plan", { mo: true }), slow = paint(lang, "starting", true, "plan", { mo: true, slow: true });
@@ -113,7 +115,7 @@ for (const lang of ["zh", "en"]) {
   // 列舉 18 態:都畫得出來、沒有露 {key}、沒有寫死的 undefined
   const ALL = [["out", ["none", false, "out", { mo: true }]], ["handoff", ["none", false, "out", { mo: true, pid: "a" }]], ["zero", ["none", false, "out", { mo: true }]], ["waiting", ["none", false, "out", { mo: true, loginBusy: true }]], ["offer", ["none", true, "offer", { mo: true }]],
     ["plan", ["none", true, "plan", { mo: true }]], ["included", ["none", true, "included", { mo: true }]], ["trial", ["none", true, "trial", { mo: true, v: { d: "11/14", n: 13 } }]], ["planOn", ["none", true, "planOn", { mo: true, v: { u: "12/01" } }]], ["repay", ["none", true, "payFail", { mo: true }]],
-    ["err", ["none", true, "plan", { mo: true, err: { key: "plan.err.charge" } }]], ["relogin", ["none", true, "revoked", { mo: true }]], ["starting", ["starting", true, "plan", { mo: true }]], ["slow", ["starting", true, "plan", { mo: true, slow: true }]], ["ready", ["running", true, "plan", { mo: true, pid: "a" }]],
+    ["err", ["none", true, "plan", { mo: true, err: { key: "plan.err.server" } }]], ["relogin", ["none", true, "revoked", { mo: true }]], ["starting", ["starting", true, "plan", { mo: true }]], ["slow", ["starting", true, "plan", { mo: true, slow: true }]], ["ready", ["running", true, "plan", { mo: true, pid: "a" }]],
     ["unknown", ["none", true, "unknown", { mo: true }]], ["unreach", ["unreach", true, "plan", { mo: true }]], ["loading", ["loading", false, "out", { mo: true }]]];
   const bad = ALL.filter(([, a]) => /\{|undefined|\bnull\b|env\.|plan\.|pv\./.test(paint(lang, ...a).text)).map((x) => x[0]);
   ok(lang + " 18 態列舉:全部畫得出來,沒有露出 key 或空值", ALL.length === 18 && bad.length === 0, bad.join());
@@ -168,9 +170,8 @@ for (const lang of ["zh", "en"]) { const OLD = /整點小時|per clock hour|照�
   const o = paint(lang, "none", true, "offer", { mo: true }).text, tr = paint(lang, "none", true, "trial", { mo: true, v: { d: "10/10", n: 9 } }).text;
   ok(lang + " 方案制綁卡與試用:沒有舊制句", !OLD.test(o) && !OLD.test(tr) && tr.includes("1,440"), o + " | " + tr); }
 ok("plan.rule / plan.rule.running 隨設定頁展開區一起退役:兩語都沒有、app.js 不再讀;切換前的時價確認框(cf.body*)也已刪", ["zh", "en"].every((l) => !("plan.rule" in STR[l]) && !("plan.rule.running" in STR[l]) && !("cf.body3" in STR[l]) && !("cf.body2" in STR[l])) && !/"plan\.rule(\.running)?"|"cf\.body/.test(app));
-{ const boxes = [];
-  new Function("t", "planVars", "confirmBox", "planGo", "planMo", cut(app, "planAsk") + "\nreturn planAsk;")((k) => k, () => ({ p: "1,440", h: "2" }), (o) => boxes.push(o), () => {}, () => false)();
-  ok("切換前(planMo 為假、不是 409 重開):planAsk 不開框(時價確認框已刪,現行 api 一律是方案制)", boxes.length === 0, JSON.stringify(boxes)); }
+ok("開通只走付款框:planAsk 只叫 p3OpenAgent,沒有自己的確認框;planGo 與 window.blave.planStart 都已刪", /^function planAsk\(e\) \{\n  if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(e && e\.currentTarget, null, "set"\);\n\}$/.test(cut(app, "planAsk"))
+  && !/function planGo\(|confirmBox\(/.test(cut(app, "planAsk")) && !/function planGo\(|blave\.planStart\(/.test(app));
 ok("鈕旁:設定 › 帳號與方案(未登入)切換前讀 pv.w.out(lead 已講 AI 照用,只留登入不花錢)、方案制 D 版沒有 lead → 自帶 AI 讀 pv.w.out.cli、Blave AI 讀 pv.w.out;開通頁讀 pv.w.out.cli",
   /wait: planLoginBusy \? t\("pv\.w\.waiting"\) : t\(mo && cur !== "blave" \? "pv\.w\.out\.cli" : "pv\.w\.out"\),/.test(app) && /side = trEl\("span", "wait", planLoginBusy \? t\("pv\.w\.waiting"\) : t\("pv\.w\.out\.cli"\)\)/.test(trade)
   && STR.zh["pv.w.out"] === "登入不花錢。" && STR.en["pv.w.out"] === "Signing in costs nothing.");

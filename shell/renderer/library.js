@@ -275,6 +275,7 @@ function libBbRes(res, sid) {
   const out = { kind: res.status, code: res.status === "ok" || res.status === "pending" ? null : code, amount: amt, trialUntil: res.trial_until || null };
   // 方案單(0.1.50):留在錢包的是 wallet_twd(amount_twd 是刷的總額);B 型(策略價 0)的 ok 沒有買策略
   if (res.plan === true) Object.assign(out, { plan: true, planStatus: res.plan_status || null, planReason: res.plan_reason || null, free: res.price_twd === 0,
+    planTwd: typeof res.plan_twd === "number" && res.plan_twd > 0 ? res.plan_twd : null, priceTwd: typeof res.price_twd === "number" && res.price_twd >= 0 ? res.price_twd : null,
     wallet: typeof res.wallet_twd === "number" && isFinite(res.wallet_twd) && res.wallet_twd > 0 ? Math.round(res.wallet_twd) : null });
   /* 方案付款期間在別處開了(plan_status active):api 的 status 是 wallet(方案那筆留在錢包),reason 卻是空的或 already_purchased——策略其實買到了
      (marketplace._settle_plan_order 1478–1489)。這時是成功:不能講「策略沒買成」、不能留會失敗的購買鈕(web 稽核 B1) */
@@ -286,7 +287,8 @@ function libBbRes(res, sid) {
 // 有卡的 /purchase 刷了卡卻沒買成(libBuyBranch 的 charged):跟綁卡即購買的 wallet 同一套句子
 function libBbCharged(body) {
   const b = body || {};
-  return { kind: "wallet", code: b.reason_code || b.reason || null, amount: Math.round(b.amount_twd), trialUntil: null };
+  const a = typeof b.amount_twd === "number" && isFinite(b.amount_twd) && b.amount_twd > 0 ? b.amount_twd : null;   // 照實刷的原值(非整數售價不四捨五入,libTwd 寫到 2 位小數)
+  return { kind: "wallet", code: b.reason_code || b.reason || null, amount: a, trialUntil: null };
 }
 /* 主鈕下方那幾句(原型態 6／7 + §9):[{ key, p?(金額 TWD), d?(MM/DD) }]。下架與已買過用原型那兩句,其餘講「已刷 N,錢在錢包,策略沒買成」;
    開了試用的人錢進錢包時多講到期日。ok 沒有句子(主鈕已經換成安裝並回測) */
@@ -298,11 +300,12 @@ function libBbLines(r) {
   // 方案單:都成沒有句子;方案別處已開才講方案那筆在錢包。wallet_twd 是 null(分不出來)就不寫數字
   if (r.plan && (r.kind === "ok" || r.kind === "wallet")) {
     const p = r.wallet;
-    if (r.kind === "ok") return r.planStatus === "active" && p ? [{ key: "lib.bb.planActive", p }] : r.code === "already_purchased" && p ? [{ key: "lib.bb.owned", p }] : [];
+    const mix = { plan: r.planTwd, price: r.priceTwd };   // 換算要拆:方案那一期讀手訂價、策略 ÷ 匯率(libBbFx)
+    if (r.kind === "ok") return r.planStatus === "active" && p ? [{ key: "lib.bb.planActive", p, ...mix }] : r.code === "already_purchased" && p ? [{ key: "lib.bb.owned", p, ...mix }] : [];
     // 方案沒成而原因在帳號層級:結果句後接原因句,同一個槽兩句(設計稽核 desktop-one-step 三)
     const why = r.planReason === "HAS_SERVER" ? [{ key: "lib.bb.hasServer" }] : r.planReason === "PLAN_CHARGE_UNCONFIRMED" ? [{ key: "lib.bb.unsettled" }] : [];
-    if (r.planStatus === "failed") return [p ? { key: "lib.bb.planFail", p } : { key: "lib.bb.planFailNoAmt" }, ...why];
-    return [p ? { key: "lib.bb.planPart", p } : { key: "lib.bb.planPartNoAmt" }];
+    if (r.planStatus === "failed") return [p ? { key: "lib.bb.planFail", p, ...mix } : { key: "lib.bb.planFailNoAmt" }, ...why];
+    return [p ? { key: "lib.bb.planPart", p, ...mix } : { key: "lib.bb.planPartNoAmt" }];
   }
   if (r.kind === "ok" && r.trialMiss) return [{ key: "lib.bb.cuNeedPlan" }];   // 付第一期框按了先不要／關掉:那支要方案才能跑
   if (r.kind !== "wallet") return [];
@@ -1523,8 +1526,17 @@ function libWalletPrice(n) { return fxWallet(n, true) + " " + t("lib.currency");
 // 外語面:從錢包付的那筆是錢包類(÷ 匯率、外幣);其餘是刷卡那一筆(TWD＋{fx}),含方案那一期的讀手訂價
 function libBbText(l) {
   const n = l.p, wal = l.key === "lib.pb.doneWallet" && libFx();
-  const fx = n == null || wal ? "" : ["lib.bb.planPart", "lib.bb.planFail", "lib.bb.planActive"].includes(l.key) ? libFxPlan(n) : libFxRate(n);   // 這三句的金額含方案那一期:只認手訂價
+  const fx = n == null || wal ? "" : libBbFx(n, l.plan, l.price);
   return t(l.key, { p: n == null ? "" : wal ? libWalletPrice(n) : libTwd(n), fx, d: l.d || "" });
+}
+/* 方案單結果句那一筆(錢包裡留下的):是策略那筆 → ÷ 匯率;是方案那一期 → 手訂價(表上沒有不出);方案＋策略 → 兩段相加(同 libPlanBox);
+   拆不出來(金額對不上、沒帶 plan_twd)就當一般刷卡 ÷ 匯率 */
+function libBbFx(n, plan, price) {
+  if (!plan) return libFxRate(n);
+  const ph = typeof p3Hand === "function" ? p3Hand(plan) : null, sp = typeof price === "number" ? price : 0;
+  if (n === plan) return libFxPlan(n);
+  if (n === plan + sp) return ph ? (typeof fxParen === "function" ? fxParen(ph + (libByRate(sp) || 0)) : "") : "";
+  return libFxRate(n);
 }
 // 外語面幣別的 helper 在 i18n.js／planv3.js;zh 都回空字串
 function libByRate(n) { return typeof fxByRate === "function" ? fxByRate(n) : null; }

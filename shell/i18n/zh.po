@@ -1245,12 +1245,6 @@ msgstr "前往網頁停用"
 msgid "plan.manageStopped"
 msgstr "前往網頁管理"
 
-msgid "plan.err.credit"
-msgstr "餘額不足，沒有啟動。"
-
-msgid "plan.err.nocard"
-msgstr "這個帳號還沒綁卡，沒有啟動。"
-
 msgid "plan.err.relogin"
 msgstr "啟動方案前要重新登入一次。聊天與策略不受影響。"
 
@@ -8858,12 +8852,6 @@ msgstr "一直沒付款會刪除主機，策略、資料與金鑰一併清除。
 msgid "cf.m.pick"
 msgstr "計費週期"
 
-msgid "plan.err.charge"
-msgstr "沒開成：刷卡沒成功。"
-
-msgid "plan.err.nocard.m"
-msgstr "沒開成：錢包不夠付這一期，帳號也沒有綁卡。"
-
 msgid "data.noPlan"
 msgstr "這個帳號沒有含資料的方案，拿不到 Blave 資料。開通 Blave Agent 方案（不必開雲端主機）就能用。"
 
@@ -8915,12 +8903,6 @@ msgstr "停機不影響方案：這一期已付，到期照常續約。取消在
 msgid "tr.cloud.stoppedPlanOk"
 msgstr "主機已停機，部位留在交易所、沒人在管。方案照常續約。"
 
-msgid "plan.onWeb"
-msgstr "到網站操作"
-
-msgid "plan.changeCard"
-msgstr "到網站換卡"
-
 msgid "plan.resumeWeb"
 msgstr "到網站恢復方案"
 
@@ -8950,9 +8932,6 @@ msgstr "方案已結束，主機已停機。下單已停，部位留在交易所
 
 msgid "tr.cloud.stoppedEnded2NoNum"
 msgstr "主機即將刪除，策略、資料與金鑰一併清除。"
-
-msgid "plan.err.web"
-msgstr "這一步要到網站做：你的方案是別的階，或主機要在網站重開。"
 
 # 帳號選單「帳號與方案」列尾:試用已取消的短字(spec sidebar-row-0160 §2.1);完整那句 pv.st.trialCancelled 進 title
 msgid "am.st.ends"
@@ -9002,9 +8981,6 @@ msgstr "下次扣款 {u}：錢包不夠、也沒有綁卡，到時扣不到 Blav
 
 msgid "pv.f.running.failNoServer"
 msgstr "扣款失敗，每天重試，{gu}方案結束"
-
-msgid "plan.startingM"
-msgstr "開通中…"
 
 msgid "perf.btn"
 msgstr "更新績效"
@@ -11937,9 +11913,6 @@ msgstr "今天從錢包扣。"
 # 外語面才出(zh 的大字就是 TWD):綁卡並付那個框,鈕上方寫實刷的那一筆;zh 不顯示
 msgid "p3.a.bindPayLine"
 msgstr "綁卡今天刷 {p} TWD。"
-
-msgid "p3.a.bindPayLineWallet"
-msgstr "綁卡今天刷 {p} TWD，也可以用錢包付。"
 
 msgid "p3.a.todayCardAny"
 msgstr "今天刷綁定的卡。"

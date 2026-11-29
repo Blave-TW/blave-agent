@@ -620,7 +620,7 @@ async function acctSignOut() {
   if (!hasToken || oauthPending || planLoginBusy || acctOutBusy) return;
   acctOutBusy = true;
   const r = await window.blave.signOutBlave().finally(() => { acctOutBusy = false; });
-  hasToken = false; acct = null; balLast = null; planErr = null; planBusy = false;
+  hasToken = false; acct = null; balLast = null; planErr = null;
   if (typeof wdPaint === "function") wdPaint();   // 歡迎頁的資料清單退回沒登入那一版
   MP.freeOnly = false; if (mpFreeSync()) mpPaint();   // 綁卡前額度的鎖跟著帳號走:登出才清(讀不到狀態不清)
   RPC_CACHE.clear();   // 上一個帳號的雲端報告不能在下一個帳號點同名策略時先畫出來
@@ -4834,7 +4834,6 @@ const usageUrl = () => "https://blave.org/agent/" + LANG + "/usage?from=desktop"
 const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=desktop#api";
 function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
 // 換卡、改階這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
-function planWebGo() { window.blave.openExternal(planPayUrl()); }
 // 停著的主機在雲端主機頁繼續或恢復方案(#box_instance 同 web 工作頁停機通知)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
 function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#box_instance"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
@@ -5238,8 +5237,7 @@ function maybeDataCard() {
    Starter(冪等);停用 / 刪除主機是破壞性的,留在網頁,這裡只給連結。 */
 const PLAN_POLL_MS = 20000, PLAN_SLOW_MS = 15 * 60 * 1000;
 let planSlowSaid = false;
-let planBusyPlan = false;   // planBusy 的那一筆是「只開方案」(沒有主機,不畫啟動中)
-let planErr = null, planBusy = false, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;
+let planErr = null, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;
 const planState = () => (acct && acct.plan && acct.plan.state) || "none";
 const planWebUrl = () => "https://blave.org/agent/" + LANG;
 function planDate(iso) {
@@ -5338,7 +5336,7 @@ function planView() {
   if (!hasToken) return "out";
   if (typeof authRevoked === "function" && authRevoked()) return "revoked";
   if (!acct) return "unknown";
-  const st = planBusy && !planBusyPlan ? "starting" : planState();
+  const st = planState();
   if (st !== "none") return st;                                   // starting / running / stopped
   const da = dataAccessOf(acct);
   if (planMo()) {
@@ -5476,9 +5474,8 @@ function planPaint() {
                           acts: [btn("btn-quiet", t("plan.trialResume"), () => { trackFeature("trial_resume_web"); window.blave.openExternal(planPayUrl()); }), mo ? btn("btn-out", t((typeof p3Live === "function" && p3Live()) ? "p3.h.title" : "plan.cloudWeb"), cloudWebGo) : btn("btn-out", t("plan.start"), planAsk, !planPriceOk(v))] }
                       : { h: "pv.h.ready", lead: trialLead(), rule: t((typeof p3TrialV3 === "function" && p3TrialV3()) ? "p3.f.trial" : mo ? "pv.f.trial.m" : "pv.f.trial", v),
                           acts: [btn("btn-quiet", t("plan.trialCancel"), () => { trackFeature("trial_cancel_web"); window.blave.openExternal(planPayUrl()); }), mo ? btn("btn-out", t((typeof p3Live === "function" && p3Live()) ? "p3.h.title" : "plan.cloudWeb"), cloudWebGo) : btn("btn-out", t("plan.start"), planAsk, !planPriceOk(v))] },
-    // 只開方案不進「啟動中」那格(planBusyPlan):在途時主鈕停用、字換進行式,連點不會再開一次確認框
     plan:     mo ? { h: "pv.h.plan.m", lead: pvPriced("pv.d.plan.m", v) ? t("pv.d.plan.m", v) : "", rule: t("pv.f.plan.m", v),
-                     acts: [btn("btn-quiet", t("pv.apiPlan"), apiPlanGo), btn("btn-fill", t(planBusy ? "plan.startingM" : "plan.startM"), planAsk, !planPriceOk(v) || planBusy)] }
+                     acts: [btn("btn-quiet", t("pv.apiPlan"), apiPlanGo), btn("btn-fill", t("plan.startM"), planAsk, !planPriceOk(v))] }
                  : { h: "pv.h.plan", lead: t("pv.d.plan", v), rule: t("pv.f.plan", v), acts: [btn("btn-fill", t("plan.start"), planAsk, !planPriceOk(v))] },
     // 方案制的 included 是 API 方案或 legacy 機器戶:資料已含,要雲端主機到網站開
     // v3(設計 v3-included-state-2026-11-19):資料已含的人只剩「要不要全天候跑」這個決定;有試用資格多一顆安靜的〔綁卡試用 14 天〕開 Agent 方案框
@@ -5528,14 +5525,7 @@ function planPaint() {
   (V.rules || []).forEach((x) => foot.append(el("p", "plan-rule", x)));
   const act = el("div", "plan-act");
   if (V.wait) act.append(el("span", "wait", V.wait));
-  let acts = V.acts;
-  if (err && err.key === "plan.err.relogin") acts = [btn("btn-fill", t("plan.relogin"), planRelogin)];
-  else if (err && (err.key === "plan.err.nocard" || err.key === "plan.err.nocard.m")) acts = [btn("btn-fill", t("plan.addCard"), () => bindGo("bind_set"))];
-  else if (err && err.key === "plan.err.credit") acts = [btn("btn-fill", t("plan.addCredit"), () => bindGo("topup_set"))];
-  // 卡被拒:同一張卡儲值多半也不會過,主鈕是去網站換卡,儲值降成第二顆
-  else if (err && err.key === "plan.err.charge") acts = [btn("btn-quiet", t("plan.addCredit"), () => bindGo("topup_set")), btn("btn-fill", t("plan.changeCard"), planWebGo)];
-  else if (err && err.key === "plan.err.web") acts = [btn("btn-fill", t("plan.onWeb"), planWebGo)];
-  acts.forEach((b, i) => { b.dataset.k = view + ":" + i; act.append(b); });
+  V.acts.forEach((b, i) => { b.dataset.k = view + ":" + i; act.append(b); });
   foot.append(act); box.append(sc, foot);
   // 重畫前焦點在這一頁的鈕上 → 還給同一顆(或現在的主鈕);那顆是 disabled 就退到左側的分類鈕——焦點掉到
   // BODY 的話 Esc 關不掉設定

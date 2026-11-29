@@ -21,7 +21,7 @@ const WC = ["plan.topupShort", "lib.bb.topup", "p3.topupTip", "p3.set.topupTip",
 const C = ["env.open.trial", "pv.d.trial.m", "pv.d.trial.mNoNum", "pv.f.out.m", "pv.e.sub.m", "pv.f.running.m", "pv.f.running.trial", "pv.f.running.trialDue",
   "pv.f.running.due", "pv.f.offer.v3", "pv.f.offer.v3NoNum", "pv.f.noTrial.v3", "pv.f.noTrial.v3NoNum", "p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet",
   "p3.err.paidNoServer", "p3.topped", "p3.toppedNoCard", "p3.a.trialSub", "p3.a.verifyLine", "p3.w.trialCardUsed", "p3.w.trialNoElig", "p3.f.trialConvert", "p3.set.firstV",
-  "p3.a.trialSubY", "p3.a.todayCard", "p3.a.todayCardAny", "p3.a.todayWallet", "p3.a.bindPayLine", "p3.a.bindPayLineWallet"];
+  "p3.a.trialSubY", "p3.a.todayCard", "p3.a.todayCardAny", "p3.a.todayWallet", "p3.a.bindPayLine"];
 // 金額由 library.js 的 libTwd 帶進 {p}(含 TWD),字串本身不寫幣別
 const C_LIB = ["lib.buy.topup", "lib.bb.plain", "lib.bb.needPlan", "lib.bb.due", "lib.bb.gone", "lib.bb.owned", "lib.bb.wallet", "lib.bb.planPart", "lib.bb.planFail",
   "lib.bb.planActive", "lib.bb.renewNote", "lib.bb.trialRenewNote", "lib.pb.doneCard"];
@@ -75,6 +75,9 @@ const pBad = P.filter((k) => has(k) && (/TWD/.test(en[k]) || !/\{ccy\}/.test(en[
 ok("方案價:不寫死 TWD,幣別走 {ccy}(手訂價讀得到寫 USD、讀不到寫 TWD)", pBad.length === 0, pBad.join(", "));
 
 const zhLeak = Object.keys(zh).filter((k) => /\{(fx[xv]?|ccy|ph)\}/.test(zh[k]) && !["tr.amountAria", "tr.cf.capChanges", "tr.cf.capChangesOne"].includes(k));
+// 換算括號放哪(設計 AUDIT §5):週期是片語(every 30 days、a year、each period)時,括號緊接在 TWD 金額後;週期是單位(/year)時接在單位後
+const fxPos = Object.keys(en).filter((k) => /\{fx[xv]?\}/.test(en[k]) && /(every [^.,]*|a year|each period|a month)\{fx[xv]?\}/.test(en[k]));
+ok("換算括號接在 TWD 金額後(週期是片語時不放在週期後面)", fxPos.length === 0, fxPos.join(", "));
 ok("zh 不帶 {fx*}／{ccy}／{ph}(zh 畫面不變)", zhLeak.length === 0, zhLeak.join(", "));
 ok("lib.fxNote 拿掉了(錢包付時不刷卡,那句不對)", !("lib.fxNote" in en) && !("lib.fxNote" in zh));
 
