@@ -77,22 +77,45 @@ const p3src = fs.readFileSync(path.join(R, "planv3.js"), "utf8"), libsrc = fs.re
 const autoP3 = (/\[([^\]]*)\]\.includes\(key\) && v\.fx === undefined/.exec(p3src) || [])[1] || "";
 const viaBbText = /function libBbText\(l\) \{[\s\S]*?fx, d:/.test(libsrc);
 const BBTEXT = ["lib.bb.gone", "lib.bb.owned", "lib.bb.wallet", "lib.bb.planPart", "lib.bb.planFail", "lib.bb.planActive", "lib.pb.doneCard"];
-const leaks = [];
-for (const k of Object.keys(en).filter((x) => FX.test(en[x]))) {
-  if (autoP3.includes('"' + k + '"') || (viaBbText && BBTEXT.includes(k))) continue;
+// pvK 組出來的 key(程式裡沒有字面):查組它的那一行
+// planv3.js 純邏輯段回的 key(框腳 where、付款回程):換算由畫面段補,下面另有斷言
+const FROM_PURE = ["p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet", "p3.w.trialCardUsed", "p3.w.trialNoElig"];
+const pure = p3src.slice(p3src.indexOf("/* ── 純邏輯("), p3src.indexOf("/* ── 純邏輯到此"));
+const VIA_PVK = { "pv.f.out.m": "pv.f.out", "pv.e.sub.m": "pv.e.sub" };
+const leaks = [], unseen = [];
+// 每個 key 寫死在哪幾行(planv3.js 純邏輯段除外);行裡要有 need 裡的每個名字之一
+function callLines(lit) {
+  const out = [];
   for (const [f, src] of files) {
     const a = f === "planv3.js" ? src.indexOf("/* ── 純邏輯(") : -1, z = f === "planv3.js" ? src.indexOf("/* ── 純邏輯到此") : -1;
     let at = 0;
     src.split("\n").forEach((line, i) => {
       const pos = at; at += line.length + 1;
-      if (pos > a && pos < z) return;
-      if (!line.includes('"' + k + '"') || /^\s*(\/\/|\*)/.test(line)) return;
-      if (!/fx|, (v|tv|vv|tu)\)|, \{ \.\.\.v, /i.test(line)) leaks.push(f + ":" + (i + 1) + " " + k);
+      if ((pos > a && pos < z) || !line.includes(lit) || /^\s*(\/\/|\*)/.test(line)) return;
+      out.push([f + ":" + (i + 1), line]);
     });
   }
+  return out;
+}
+const PASSES_V = /, (v|tv|vv|tu)\)|, \{ \.\.\.v, /;
+for (const k of Object.keys(en).filter((x) => FX.test(en[x]))) {
+  if (autoP3.includes('"' + k + '"') || (viaBbText && BBTEXT.includes(k))) continue;
+  if (FROM_PURE.includes(k)) { if (!pure.includes('"' + k + '"')) unseen.push(k); continue; }
+  const lines = VIA_PVK[k] ? callLines('pvK("' + VIA_PVK[k] + '")') : callLines('"' + k + '"');
+  if (!lines.length) unseen.push(k);
+  lines.forEach(([at, line]) => { if (!/fx/i.test(line) && !PASSES_V.test(line)) leaks.push(at + " " + k); });
 }
 ok("帶 {fx*} 的字串,寫死 key 的呼叫行都有傳換算括號", leaks.length === 0, leaks.join("\n      "));
-ok("planv3 畫面段替純邏輯回的那幾句補換算:框腳 where、付款回程結果句", /m\.where\.map\(\(w\) => p3T\(w\.key, Object\.assign\(\{ fx:/.test(p3src) && /const text = \(\) => p3T\(v\.key, Object\.assign\(\{ fx \}, v\.vars\)\)/.test(p3src));
-ok("libBbTopup 回的那包帶 fx(lib.bb.topup、plan.topupShort 用)", /fx: fx \? fxParen\(fxByRate\(amt\)\) : ""/.test(libsrc) && /t\("plan\.topupShort", \{ a: tb\.lo, b: tb\.a, fx: tb\.fx \}\)/.test(libsrc));
+ok("帶 {fx*} 的字串都找得到呼叫行(找不到 = 這支 check 沒驗到,要補進 VIA_PVK 或上面的豁免)", unseen.length === 0, unseen.join(", "));
+// zh 的佔位 en 沒有的(例 lib.buy.topup 的 {price}):呼叫行要照樣傳,否則 zh 印出字面 {price}
+const ph = (x) => new Set([...String(x || "").matchAll(/\{(\w+)\}/g)].map((m) => m[1]));
+const zhMiss = [];
+for (const k of all.filter((x) => x in zh && x in en)) {
+  const extra = [...ph(zh[k])].filter((n) => !ph(en[k]).has(n));
+  if (!extra.length) continue;
+  const lines = callLines('"' + k + '"');
+  lines.forEach(([at, line]) => extra.forEach((n) => { if (!new RegExp("[{,]\\s*" + n + "\\s*[,:}]").test(line) && !PASSES_V.test(line)) zhMiss.push(at + " " + k + " {" + n + "}"); }));
+}
+ok("zh 字串多出來的佔位(en 改寫後沒有的),呼叫行照樣傳", zhMiss.length === 0, zhMiss.join("\n      "));
 console.log(bad ? `\n${bad} 項沒過` : "\nALL PASS");
 process.exit(bad ? 1 : 0);

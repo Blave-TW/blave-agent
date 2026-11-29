@@ -31,7 +31,7 @@ function fxOn() { return fxRate() !== 1; }
 function fxWallet(twd, ceil) {
   if (typeof twd !== "number" || !isFinite(twd)) return "";
   if (!fxOn()) return Math.round(twd).toLocaleString("en-US");
-  const raw = twd / fxRate(), v = ceil ? Math.ceil(raw * 10 - 1e-9) / 10 : Math.round(raw * 10) / 10;
+  const raw = twd / fxRate(), v = (ceil ? Math.ceil(raw * 10 - 1e-9) / 10 : Math.round(raw * 10) / 10) || 0;   // || 0:不印「-0.0」
   return v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 }
 // 沒有手訂價的刷卡金額(驗證金、補差額、儲值、策略售價)換成外幣;zh 回 null

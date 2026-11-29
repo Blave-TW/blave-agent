@@ -1369,7 +1369,7 @@ function libBuyBox(s, stage, opener, o) {
     if (o.failed) { const e = libEl("p", "plan-err is-calm"), m = libEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); e.setAttribute("role", "status"); e.append(m, libEl("span", "", t("lib.buy.failed"))); extra.appendChild(e); }
     confirmBox({ title, lines, extra, ok: t("lib.buy.ok"), opener, onOk: () => libPurchase(s, o.confirmTopup === true) });
   } else if (stage === "topup") {
-    confirmBox({ title, lines: [t("lib.buy.topup", { balance: libBalanceText(o.balance), p: libTwd(s.price), fx: libFxRate(s.price) })], ok: t("lib.buy.charge"), opener, onOk: () => libPurchase(s, true) });
+    confirmBox({ title, lines: [t("lib.buy.topup", { balance: libBalanceText(o.balance), price, p: libTwd(s.price), fx: libFxRate(s.price) })], ok: t("lib.buy.charge"), opener, onOk: () => libPurchase(s, true) });
   } else if (stage === "noCard") {
     confirmBox({ title, lines: [t("lib.buy.noCard")], ok: t("acct.addCard"), opener, onOk: () => { libTrack("bind_lib"); planOpen(); } });
   } else {
