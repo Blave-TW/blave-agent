@@ -31,7 +31,7 @@ import re
 import time
 from datetime import datetime
 
-from lib import venue_traits
+from lib import guard, venue_traits
 from lib.portfolio import load_portfolio_config, market_key, split_key, spot_scope
 try:
     from lib.winreplace import load_json, read_retry
@@ -1371,10 +1371,6 @@ def _norm_order(row):
     }
 
 
-# Our resting-order fingerprint: _cid() mints "rc" + a UTC microsecond
-# timestamp. A user's own manual order will not carry it, so the sweep can
-# cancel on match without touching anything the user placed themselves.
-_RC_CID_RE = re.compile(r"rc\d{12,}")
 
 
 def sweep_orphan_orders(on_each=None):
@@ -1405,7 +1401,8 @@ def sweep_orphan_orders(on_each=None):
             logging.warning(f"[venue_wiring] orphan sweep read failed: {e}")
             continue
         for row in rows:
-            if not _RC_CID_RE.search(str(row.get("client_order_id") or "")):
+            # ours only (guard.OWN_CID_RE): a user's own manual order never carries it
+            if not guard.OWN_CID_RE.search(str(row.get("client_order_id") or "")):
                 continue
             sym, oid = row.get("symbol"), row.get("order_id")
             if not sym or not oid:
@@ -1424,26 +1421,35 @@ PROTECT_LEGS_PATH = "state/protect_legs.json"
 PROTECT_ALERT_EVERY_S = 6 * 3600
 
 
-def _protect_alert(vid, sym, side, err):
-    """protect_resize_failed (P2): the event, else (a runtime without the events channel)
-    the machine's own Telegram. Never raises."""
+def _protect_words(vid, sym, side, reason, change):
+    leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單'}"
+    if reason == "partial":
+        return (f"ℹ️ {leg}的部位大小變了。有一張止損／止盈單只蓋住部分部位，Blave 沒有改它的數量。"
+                f"要它跟著新部位，請到 {_label(vid)} App 自己調整。")
+    gap = ("多出來的部分沒有交易所停損。" if change == "up"
+           else "這張單的數量比現在的部位多，觸發時可能被交易所拒絕。")
+    return (f"⚠️ {leg}的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。{gap}"
+            f"下單照常，Blave 每輪會自動再試。急的話可以到 {_label(vid)} App 自己調整止損數量。")
+
+
+def _protect_alert(vid, sym, side, reason, change, err=None):
+    """protect_not_resized (P2): reason 'failed' (retried every round) or 'partial' (a stop
+    covering part of the leg, left as it is); change 'up' | 'down'. The event, else (a runtime
+    without the events channel) the machine's own Telegram. Never raises."""
     landed = None
     try:
         from lib.events import emit
-        landed = emit("protect_resize_failed", venue=vid, symbol=str(sym)[:40], side=side,
-                      error=str(err)[:200])
+        landed = emit("protect_not_resized", venue=vid, symbol=str(sym)[:40], side=side,
+                      reason=reason, change=change, error=str(err)[:200] if err else None)
     except Exception:
         pass
     if landed:
         return
     try:
         from lib.notify import send_text
-        leg = "多單" if side == "long" else "空單"
-        send_text(f"⚠️ {_label(vid)} 上 {sym} {leg}的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。"
-                  f"部位變大時，多出來的部分沒有交易所停損。下單照常，Blave 每輪會自動再試。"
-                  f"急的話可以到 {_label(vid)} App 自己調整止損數量。")
+        send_text(_protect_words(vid, sym, side, reason, change))
     except Exception as e:
-        logging.warning(f"[venue_wiring] protect_resize_failed notice dropped ({e})")
+        logging.warning(f"[venue_wiring] protect_not_resized notice dropped ({e})")
 
 
 def _save_protect_legs(state):
@@ -1461,24 +1467,24 @@ def _save_protect_legs(state):
 def resize_protection(on_each=None):
     """The reconciler, after each completed round: on a venue whose stops close a fixed
     quantity (venue_traits fixed_qty_stops), a leg whose size changed since the last pass
-    gets the stops its order lib placed re-placed for the new size
-    (resize_protective_orders; a leg with none is left alone). A leg seen for the first
-    time, or one gone flat, is only recorded. Nothing runs while orders are held (HALT,
-    the restart stop, an account hold): the old size stays recorded, so the change is
-    taken up after 啟動下單. A failure keeps the old size too (retried next pass) and is
-    told once per PROTECT_ALERT_EVERY_S per leg. Returns the legs re-placed; a position
-    read that fails raises."""
+    gets its whole-leg stops (those at the size last recorded) re-placed by its order lib for
+    the new size (resize_protective_orders); a leg with no stop is left alone, a stop covering
+    part of the leg is left as it is and told once. A leg seen for the first time, or one gone
+    flat, is only recorded. Nothing runs while orders are held (HALT, the restart stop, an
+    account hold): the old size stays recorded, so the change is taken up after 啟動下單. A
+    failure keeps the old size too (retried next pass). Each leg is told at most once per
+    PROTECT_ALERT_EVERY_S. Returns the legs re-placed; a position read that fails raises."""
     tick = on_each if callable(on_each) else (lambda: None)
     env = read_env()
     vid = detect_venue(env)
     if vid is None or not venue_traits.has(vid, "fixed_qty_stops"):
         return []
     order = importlib.import_module(f"lib.order_{vid}")
-    if not hasattr(order, "resize_protective_orders"):
+    resize = getattr(order, "resize_protective_orders", None)
+    if resize is None:
         logging.warning(f"[venue_wiring] {vid} declares fixed_qty_stops but lib.order_{vid} "
                         f"has no resize_protective_orders — stops not re-sized")
         return []
-    from lib import guard
     if guard.halted() or guard.restart_stopped() or guard.account_held(vid):
         return []
     tick()
@@ -1496,27 +1502,36 @@ def resize_protection(on_each=None):
         state = {}
     prev, alerted = state.get("legs") or {}, state.get("alerted") or {}
     legs, done = dict(now), []
+
+    def tell(key, sym, side, reason, change, err=None):
+        stamp = f"{key}|{reason}"
+        if time.time() - float(alerted.get(stamp) or 0) >= PROTECT_ALERT_EVERY_S:
+            alerted[stamp] = time.time()
+            _protect_alert(vid, sym, side, reason, change, err)
+
     for key, size in sorted(now.items()):
         was = prev.get(key)
         if not was or math.isclose(was, size, rel_tol=1e-9, abs_tol=1e-12):
             continue
         sym, side = key.rsplit("|", 1)
+        change = "up" if size > was else "down"
         tick()
         try:
-            res = order.resize_protective_orders(env, sym, side)
+            res = resize(env, sym, side, was_qty=was, on_each=tick)
         except Exception as e:
             legs[key] = was
             logging.error(f"[venue_wiring] {vid} {key}: stops not re-sized for {size} ({e})")
-            if time.time() - float(alerted.get(key) or 0) >= PROTECT_ALERT_EVERY_S:
-                alerted[key] = time.time()
-                _protect_alert(vid, sym, side, e)
+            tell(key, sym, side, "failed", change, e)
             continue
-        alerted.pop(key, None)
-        if res:
+        alerted.pop(f"{key}|failed", None)
+        if res and res.get("replaced"):
             done.append(key)
             logging.info(f"[venue_wiring] {vid} {key}: stops re-placed for {size} ({res})")
+        if res and res.get("partial"):
+            logging.info(f"[venue_wiring] {vid} {key}: stop(s) {res['partial']} cover part of the leg — left")
+            tell(key, sym, side, "partial", change)
     _save_protect_legs({"venue": vid, "legs": legs,
-                        "alerted": {k: v for k, v in alerted.items() if k in legs}})
+                        "alerted": {k: v for k, v in alerted.items() if k.rsplit("|", 1)[0] in legs}})
     return done
 
 

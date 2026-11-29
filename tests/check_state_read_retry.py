@@ -98,6 +98,8 @@ EXEMPT = [
     ('lib/allocator.py', 'uses_window', 'path', 'code', 'allocator module source'),
     ('lib/tw_clock.py', 'load_json', 'path',
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
+    ('lib/order_stockcoin.py', 'load_json', 'path',
+     'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/capital_vault.py', '_read_text', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/capital_vault.py', 'load_json', 'path',

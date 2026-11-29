@@ -62,10 +62,12 @@ venue with a lib/order_<id>.py declares the two gate cells explicitly
 Protective orders, read by lib.venue_wiring.resize_protection:
   fixed_qty_stops    a stop-loss / take-profit closes the quantity it was placed for,
                      not the position: after the reconciler sees a leg's size change it
-                     re-places the stops lib/order_<id> placed there for the size held
-                     (its resize_protective_orders). The venues that close the whole
-                     position (closePosition, closeFraction, close / auto_size, Full)
-                     leave it out
+                     calls lib/order_<id>.resize_protective_orders(env, symbol, direction,
+                     was_qty=, on_each=) — re-place its own whole-leg stops (at was_qty)
+                     for the size held, leave a part-covering one ('partial'), never add a
+                     stop, tick on_each before each venue call, raise on failure. The
+                     venues that close the whole position (closePosition, closeFraction,
+                     close / auto_size, Full) leave it out
 """
 
 import os

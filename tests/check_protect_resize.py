@@ -2,27 +2,35 @@
 
 lib/order_stockcoin.resize_protective_orders, lib/venue_wiring.resize_protection and the
 reconciler's call after a completed round, against an in-memory StockCoin (requests is replaced
-for the whole run; open STOP rows carry clientOrderId and origQty as measured live in T8).
+for the whole run; open STOP rows carry clientOrderId and origQty, venue doc §4.6).
 
 Asserts:
 1. Every venue_traits venue with fixed_qty_stops ships lib/order_<id>.resize_protective_orders;
-   StockCoin is one of them.
-2. The lib: each stop it placed on the leg ('rc…') is re-placed at its trigger for the
-   contracts held, new before the old one is cancelled; a user's stop and the other leg's are not
-   touched; no own stop, a flat leg, or stops already at size → nothing sent; a failed placement
-   leaves the old stop and the next pass finishes without a duplicate; an old stop still listed
-   after its cancel, or a re-placed one listed at another size, is ProtectionFailed; HALT sends
-   nothing and cancels nothing.
+   StockCoin is one of them. guard.OWN_CID_RE: Blave's "rc" + 18 digits, a broker prefix in
+   front allowed for search (the orphan sweep), nothing else.
+2. The lib: each whole-leg stop it placed (origQty = the leg's last recorded size) is re-placed at
+   its trigger (through format_price) for the leg's AVAILABLE contracts, new before the old one is
+   cancelled; a stop covering part of the leg, a user's stop and the other leg's are not touched;
+   no own stop, a flat leg, or stops already at size → nothing sent; every contract locked →
+   ProtectionFailed; a failed placement leaves the old stop and the next pass finishes without a
+   duplicate; an old stop still listed after its cancel, or a re-placed one listed at another
+   size, is ProtectionFailed; HALT sends nothing and cancels nothing; a tick before every venue
+   call. Replaced ids: cancel_algo_order(old id) cancels its successor too, across two resizes;
+   an old stop gone before its cancel takes the new one with it.
 3. venue_wiring: a leg seen the first time or unchanged is only recorded; a changed one is
-   re-sized; a leg with no stop never gets one; a venue without the trait is not read; HALT and
-   the restart stop keep the old size until they clear; a failure keeps the old size, sends one
-   protect_resize_failed (P2) per leg per 6 h — Telegram only when the event did not land.
+   re-sized; a leg with no stop never gets one; a venue without the trait is not read; HALT, the
+   restart stop and an account hold keep the old size until they clear, nobody told; a failure
+   keeps the old size, sends one protect_not_resized (reason failed, change up|down) per leg per
+   6 h; a part-covering stop sends one (reason partial); Telegram only when the event did not
+   land, its words matching the change.
 4. The reconciler calls it after a completed round, and its failure stays out of the round's.
 
 Run: cd blave-agent && .venv/bin/python tests/check_protect_resize.py
 """
 import ast
 import importlib
+import importlib.util
+import itertools
 import json
 import os
 import sys
@@ -34,7 +42,7 @@ import requests
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-os.chdir(tempfile.mkdtemp(prefix="protect-resize-"))  # guard's and venue_wiring's state/ land here
+os.chdir(tempfile.mkdtemp(prefix="protect-resize-"))  # guard's, the lib's and venue_wiring's state/ land here
 os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = os.getcwd()
 
 fails = 0
@@ -57,13 +65,16 @@ class Resp:
 
 VS = "NVDA-PERP-USDT"
 LEG = {}      # (vsym, "LONG"|"SHORT") -> contracts
+AVAIL = {}    # same key -> available contracts, when a LIMIT close locks some
 STOPS = {}    # orderId -> row as the open list answers it
-POSTS, DELETES = [], []
-FAULT = {}    # "post": Resp to answer the next STOP POSTs with; "keep": cancels that leave the row; "qty": listed qty
+POSTS, DELETES, SEQ = [], [], []
+FAULT = {}    # "post": Resp for STOP POSTs; "keep": cancels leave the row; "qty": listed qty
+_ids = itertools.count(1)
 
 
 def _leg_rows(q):
-    return [{"symbol": s, "side": sd, "position": str(n), "available": str(n), "lastPrice": "200"}
+    return [{"symbol": s, "side": sd, "position": str(n), "available": str(AVAIL.get((s, sd), n)),
+             "lastPrice": "200"}
             for (s, sd), n in LEG.items() if n and (not q.get("side") or q["side"] == sd)
             and (not q.get("symbol") or q["symbol"] == s)]
 
@@ -74,8 +85,11 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
     q.update(params or {})
     q.update(dict(parse_qsl(data)) if data else {})
     method = method.upper()
+    SEQ.append("http")
     if u.path.endswith("/time"):
         return Resp({"serverTime": int(time.time() * 1000)})
+    if u.path.endswith("/contract/depth"):
+        return Resp({"bids": [["199.99", "5"]], "asks": [["200.01", "5"]]})
     if u.path.endswith("/futures/positions"):
         return Resp(_leg_rows(q))
     if u.path.endswith("/futures/orders/open"):
@@ -86,7 +100,7 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
         POSTS.append(q)
         if "post" in FAULT:
             return FAULT["post"]
-        oid = f"n{len(POSTS)}"
+        oid = f"n{next(_ids)}"
         STOPS[oid] = {"orderId": oid, "clientOrderId": q["clientOrderId"], "symbol": q["symbol"],
                       "side": q["side"], "orderType": "STOP", "status": "ORDER_NEW",
                       "triggerPrice": q["triggerPrice"], "origQty": FAULT.get("qty", q["quantity"])}
@@ -94,7 +108,9 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
     if u.path.endswith("/futures/order") and method == "DELETE":
         DELETES.append(q["orderId"])
         row = STOPS.get(q["orderId"]) if FAULT.get("keep") else STOPS.pop(q["orderId"], None)
-        return Resp({**(row or {"orderId": q["orderId"]}), "status": "ORDER_NEW" if FAULT.get("keep") else "ORDER_CANCELED"})
+        if row is None:
+            return Resp({"code": -2013, "msg": "Order does not exist."}, status=400)
+        return Resp({**row, "status": "ORDER_NEW" if FAULT.get("keep") else "ORDER_CANCELED"})
     raise AssertionError(f"unmocked {method} {u.path}")
 
 
@@ -106,27 +122,37 @@ from lib import order_stockcoin as order  # noqa: E402
 
 order.time.sleep = lambda s: None
 ENV = {"STOCKCOIN_API_KEY": "not-a-real-key", "STOCKCOIN_SECRET_KEY": "not-a-real-secret"}
+C = 0.0001   # base per contract
 
 
 def stop(oid, trigger, qty, side="SELL_CLOSE", cid=None, sym=VS):
-    STOPS[oid] = {"orderId": oid, "clientOrderId": cid or f"rc26112900000{oid}", "symbol": sym, "side": side,
-                  "orderType": "STOP", "status": "ORDER_NEW", "triggerPrice": trigger, "origQty": str(qty)}
+    STOPS[oid] = {"orderId": oid, "clientOrderId": cid or f"rc261129031500{next(_ids):06d}", "symbol": sym,
+                  "side": side, "orderType": "STOP", "status": "ORDER_NEW", "triggerPrice": trigger,
+                  "origQty": str(qty)}
 
 
 def reset(long=0, short=0):
     LEG.clear()
     LEG.update({(VS, "LONG"): long, (VS, "SHORT"): short})
+    AVAIL.clear()
     STOPS.clear()
     FAULT.clear()
-    del POSTS[:], DELETES[:]
+    del POSTS[:], DELETES[:], SEQ[:]
+    for p in (order.SUCCESSORS_PATH,):
+        if os.path.exists(p):
+            os.remove(p)
 
 
 def legs_of(side):
     return sorted((v["triggerPrice"], v["origQty"]) for v in STOPS.values() if v["side"] == side
-                  and v["clientOrderId"].startswith("rc"))
+                  and guard.OWN_CID_RE.fullmatch(v["clientOrderId"]))
 
 
-# ── 1. the trait and the interface it promises ───────────────────────────────
+def resize(was, direction="long", **kw):
+    return order.resize_protective_orders(ENV, "NVDAUSDT", direction, was_qty=was * C, **kw)
+
+
+# ── 1. the trait, the interface it promises, the id ──────────────────────────
 fixed = venue_traits.venues("fixed_qty_stops")
 check("stockcoin" in fixed, "StockCoin declares fixed_qty_stops", sorted(fixed))
 for vid in sorted(fixed):
@@ -135,63 +161,100 @@ for vid in sorted(fixed):
           f"{vid}: fixed_qty_stops ships lib/order_{vid}.resize_protective_orders")
 check(not venue_traits.has("binance", "fixed_qty_stops") and not venue_traits.has("okx", "fixed_qty_stops"),
       "a venue that closes the whole position does not declare it")
+R = guard.OWN_CID_RE
+check(R.fullmatch(order._cid()) and R.search("rc261129031500123456") and R.search("x-52DDFAFNrc261129031500123456")
+      and R.search("t-rc261129031500123456"),
+      "OWN_CID_RE: the lib's own cid whole; behind a broker prefix for search")
+check(not any(R.fullmatch(c) for c in ("rc12345", "rc73cfc0461a2d4fd8", "web_rc261129031500123456",
+                                        "rc2611290315001234567", "x-52DDFAFNrc261129031500123456"))
+      and not R.search("rc261129031500123456x"),
+      "OWN_CID_RE: a short, hex, prefixed (whole match) or trailing id is not ours")
 
 # ── 2. the lib ───────────────────────────────────────────────────────────────
 reset(long=2, short=3)
+order._sync_time(ENV)
 stop("sl", "170.5", 1)
 stop("tp", "260.33", 1)
 stop("app", "150", 1, cid="web_8812")                        # the user's own, from the StockCoin app
 stop("sh", "250", 3, side="BUY_CLOSE")
-res = order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-check(legs_of("SELL_CLOSE") == [("170.5", "2"), ("260.33", "2")] and "sl" not in STOPS and "tp" not in STOPS,
-      "added to 2 contracts: SL and TP re-placed at their triggers for 2, the old ones cancelled", STOPS)
+res = resize(1)
+check(legs_of("SELL_CLOSE") == [("170.50", "2"), ("260.33", "2")] and "sl" not in STOPS and "tp" not in STOPS,
+      "added to 2 contracts: SL and TP re-placed at their triggers (format_price) for 2, old ones cancelled", STOPS)
 check(STOPS.get("app", {}).get("origQty") == "1" and STOPS.get("sh", {}).get("origQty") == "3",
       "the user's stop and the short leg's stop are not touched")
 check(all(p["orderType"] == "STOP" and p["side"] == "SELL_CLOSE" and p["priceType"] == "MARKET"
-          and p["clientOrderId"].startswith("rc") for p in POSTS) and len(POSTS) == 2,
-      "re-placed as STOP SELL_CLOSE at market with an rc clientOrderId", POSTS)
-check(res["contracts"] == 2 and sorted(a for a, _ in res["replaced"]) == ["sl", "tp"], "returns what it replaced", res)
+          and R.fullmatch(p["clientOrderId"]) for p in POSTS) and len(POSTS) == 2,
+      "re-placed as STOP SELL_CLOSE at market with the lib's own clientOrderId", POSTS)
+check(res["contracts"] == 2 and sorted(a for a, _ in res["replaced"]) == ["sl", "tp"] and res["partial"] == [],
+      "returns what it replaced", res)
 
-DEL_BEFORE = []
-_orig_cancel = order.cancel_algo_order
-
-
-def cancel_seen(env, symbol, oid):
-    DEL_BEFORE.append((oid, len(POSTS)))
-    return _orig_cancel(env, symbol, oid)
-
+reset(long=2)
+stop("sl", "170.500000000", 1)
+resize(1)
+check([p["triggerPrice"] for p in POSTS] == ["170.50"] and legs_of("SELL_CLOSE") == [("170.50", "2")],
+      "a trigger listed with trailing zeros is sent at the book's decimals and reads back", POSTS)
 
 reset(long=3)
 stop("sl", "170", 2)
-order.cancel_algo_order = cancel_seen
-order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-order.cancel_algo_order = _orig_cancel
-check(DEL_BEFORE == [("sl", 1)], "the new stop is placed before the old one is cancelled", DEL_BEFORE)
+order_seq = []
+_cs = order._cancel_stop
+order._cancel_stop = lambda env, symbol, oid: (order_seq.append((oid, len(POSTS))), _cs(env, symbol, oid))[1]
+resize(2)
+order._cancel_stop = _cs
+check(order_seq == [("sl", 1)], "the new stop is placed before the old one is cancelled", order_seq)
 
 reset(long=1)
 stop("sl", "170", 2)
-order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-check(legs_of("SELL_CLOSE") == [("170", "1")], "reduced to 1 contract: the stop re-placed for 1", STOPS)
+resize(2)
+check(legs_of("SELL_CLOSE") == [("170.00", "1")], "reduced to 1 contract: the stop re-placed for 1", STOPS)
+
+reset(long=3)
+AVAIL[(VS, "LONG")] = 2
+stop("sl", "170", 1)
+resize(1)
+check(legs_of("SELL_CLOSE") == [("170.00", "2")],
+      "a LIMIT close locks one of 3: re-placed for the 2 available (place_protective_orders' count)", STOPS)
+reset(long=3)
+AVAIL[(VS, "LONG")] = 0
+stop("sl", "170", 1)
+try:
+    resize(1)
+    check(False, "every contract locked raises")
+except order.ProtectionFailed as e:
+    check("locked" in str(e) and not POSTS and "sl" in STOPS, "every contract locked: ProtectionFailed, nothing sent")
+
+reset(long=4)
+stop("whole", "170", 2)
+stop("half", "260", 1)
+res = resize(2)
+check(legs_of("SELL_CLOSE") == [("170.00", "4"), ("260", "1")] and res["partial"] == ["half"]
+      and [a for a, _ in res["replaced"]] == ["whole"],
+      "a stop covering part of the leg (1 of 2) is left as it is and returned under partial", (STOPS, res))
+reset(long=4)
+stop("half", "260", 1)
+res = resize(2)
+check(not POSTS and not DELETES and res["partial"] == ["half"] and res["replaced"] == [],
+      "only a part-covering stop: nothing sent")
 
 reset(long=2)
 stop("app", "150", 1, cid="web_8812")
-check(order.resize_protective_orders(ENV, "NVDAUSDT", "long") is None and not POSTS and not DELETES,
-      "no stop of its own on the leg: None, nothing placed (a user's stop does not count)")
+stop("hex", "160", 1, cid="rc73cfc0461a2d4fd8")
+check(resize(1) is None and not POSTS and not DELETES,
+      "no stop of its own on the leg: None, nothing placed (a user's or an unknown-format id does not count)")
 
 reset(long=0)
 stop("sl", "170", 1)
-check(order.resize_protective_orders(ENV, "NVDAUSDT", "long") is None and not POSTS and not DELETES,
-      "a flat leg: None, nothing sent (the orphan sweep cancels its stops)")
+check(resize(1) is None and not POSTS and not DELETES, "a flat leg: None, nothing sent (the orphan sweep cancels its stops)")
 
 reset(long=2)
 stop("sl", "170", 2)
-res = order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-check(res == {"contracts": 2, "replaced": []} and not POSTS and not DELETES, "stops already at size: kept", res)
+res = resize(1)
+check(res["replaced"] == [] and not POSTS and not DELETES, "stops already at size: kept", res)
 
 reset(long=2)
 stop("a_sl", "170", 1)
 stop("b_tp", "260", 1)
-_orig_post = order._request
+_orig_req = order._request
 n_post = []
 
 
@@ -200,41 +263,41 @@ def fail_second(method, path, env, params=None, retries=3):
         n_post.append(1)
         if len(n_post) == 2:
             raise order.StockcoinError("stockcoin: -1131 Balance insufficient", code="-1131")
-    return _orig_post(method, path, env, params, retries)
+    return _orig_req(method, path, env, params, retries)
 
 
 order._request = fail_second
 try:
-    order.resize_protective_orders(ENV, "NVDAUSDT", "long")
+    resize(1)
     check(False, "a failed placement raises")
 except order.ProtectionFailed as e:
     check("after 1 done" in str(e) and "b_tp" in STOPS and "a_sl" not in STOPS,
           "a failed placement: ProtectionFailed, the first re-placed, the old TP still standing", (str(e), STOPS))
-order._request = _orig_post
+order._request = _orig_req
 n_posts = len(POSTS)
-order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-check(legs_of("SELL_CLOSE") == [("170", "2"), ("260", "2")] and len(POSTS) == n_posts + 1,
+resize(1)
+check(legs_of("SELL_CLOSE") == [("170.00", "2"), ("260.00", "2")] and len(POSTS) == n_posts + 1,
       "the next pass re-places only the TP: no second SL", (STOPS, POSTS[n_posts:]))
 
 reset(long=2)
 stop("sl", "170", 1)
 FAULT["keep"] = True
 try:
-    order.resize_protective_orders(ENV, "NVDAUSDT", "long")
+    resize(1)
     check(False, "an old stop still listed after its cancel raises")
 except order.ProtectionFailed as e:
     check("still open" in str(e) and "sl" in STOPS, "an old stop still listed after its cancel: ProtectionFailed", str(e))
 FAULT.clear()
 n_posts = len(POSTS)
-order.resize_protective_orders(ENV, "NVDAUSDT", "long")
-check(len(POSTS) == n_posts and legs_of("SELL_CLOSE") == [("170", "2")],
+resize(1)
+check(len(POSTS) == n_posts and legs_of("SELL_CLOSE") == [("170.00", "2")],
       "the next pass only cancels the old one: the new one is not placed twice", STOPS)
 
 reset(long=2)
 stop("sl", "170", 1)
 FAULT["qty"] = "1"
 try:
-    order.resize_protective_orders(ENV, "NVDAUSDT", "long")
+    resize(1)
     check(False, "a re-placed stop listed at another size raises")
 except order.ProtectionFailed as e:
     check("not at 2" in str(e), "read back: a re-placed stop listed at another size is ProtectionFailed", str(e))
@@ -243,12 +306,55 @@ reset(long=2)
 stop("sl", "170", 1)
 guard.trip_halt("test", "user")
 try:
-    order.resize_protective_orders(ENV, "NVDAUSDT", "long")
+    resize(1)
     check(False, "HALT refuses the re-size")
 except order.ProtectionFailed as e:
     check(isinstance(e.__cause__, guard.Halted) and not POSTS and not DELETES and "sl" in STOPS,
           "HALT: ProtectionFailed caused by Halted, nothing placed and the old stop not cancelled")
 guard.clear_halt("test")
+
+reset(long=2)
+stop("sl", "170", 1)
+stop("tp", "260", 1)
+del SEQ[:]
+resize(1, on_each=lambda: SEQ.append("tick"))
+pairs = list(zip(SEQ, SEQ[1:]))
+check(SEQ and SEQ[0] == "tick" and ("http", "http") not in pairs,
+      "a tick before every venue call (hang watch)", SEQ)
+
+# replaced ids: a monitor holding the old id still moves its stop
+reset(long=2)
+stop("A", "170", 1)
+resize(1)
+(_, b), = [r for r in order._successors().items()]
+LEG[(VS, "LONG")] = 3
+resize(2)
+c = [k for k, v in STOPS.items() if v["triggerPrice"] == "170.00"]
+check(order._successors().get("A") == b and order._successors().get(b) == c[0],
+      "two resizes: A → B → C noted", order._successors())
+out = order.cancel_algo_order(ENV, "NVDAUSDT", "A")
+check(out["status"] == "order_not_found" and not legs_of("SELL_CLOSE")
+      and [x["order_id"] for x in out["successors"]] == [b, c[0]],
+      "cancel_algo_order(A) after two resizes cancels the stop standing in for it", (out, STOPS))
+check(order._successors() == {}, "the followed chain is dropped from the record", order._successors())
+
+reset(long=2)
+stop("A", "170", 1)
+_cs = order._cancel_stop
+gone = []
+
+
+def cancelled_by_owner(env, symbol, oid):
+    if oid == "A" and not gone:
+        gone.append(STOPS.pop("A"))       # the monitor cancelled A between the read and our cancel
+    return _cs(env, symbol, oid)
+
+
+order._cancel_stop = cancelled_by_owner
+res = resize(1)
+order._cancel_stop = _cs
+check(not legs_of("SELL_CLOSE") and res["replaced"] == [],
+      "an old stop gone before its cancel (its owner moved it): the new one is cancelled too", (STOPS, res))
 
 # ── 3. venue_wiring.resize_protection ────────────────────────────────────────
 VID = ["stockcoin"]
@@ -266,26 +372,30 @@ def saved():
         return json.load(f)
 
 
-reset(long=2)
-stop("sl", "170", 2)
-check(venue_wiring.resize_protection() == [] and not POSTS and saved()["legs"] == {"NVDAUSDT|long": 0.0002},
-      "first pass: the leg is recorded, nothing sent", saved())
+def fresh(long, *stops):
+    reset(long=long)
+    for s in stops:
+        stop(*s)
+    if os.path.exists(venue_wiring.PROTECT_LEGS_PATH):
+        os.remove(venue_wiring.PROTECT_LEGS_PATH)
+    venue_wiring.resize_protection()
+    del EVENTS[:], TG[:]
+
+
+fresh(2, ("sl", "170", 2))
+check(not POSTS and saved()["legs"] == {"NVDAUSDT|long": 0.0002}, "first pass: the leg is recorded, nothing sent", saved())
 check(venue_wiring.resize_protection() == [] and not POSTS, "unchanged: nothing sent")
 LEG[(VS, "LONG")] = 3
-check(venue_wiring.resize_protection() == ["NVDAUSDT|long"] and legs_of("SELL_CLOSE") == [("170", "3")]
+check(venue_wiring.resize_protection() == ["NVDAUSDT|long"] and legs_of("SELL_CLOSE") == [("170.00", "3")]
       and saved()["legs"] == {"NVDAUSDT|long": 0.0003}, "added to 3: the stop re-placed for 3, size recorded", STOPS)
+check(not EVENTS and not TG, "a clean re-size tells nobody")
 
-reset(long=2)
-os.remove(venue_wiring.PROTECT_LEGS_PATH)
-venue_wiring.resize_protection()
+fresh(2)
 LEG[(VS, "LONG")] = 5
 check(venue_wiring.resize_protection() == [] and not POSTS and not STOPS,
       "a leg with no stop changes size: no protective order is placed on it")
 
-reset(long=2)
-stop("sl", "170", 2)
-os.remove(venue_wiring.PROTECT_LEGS_PATH)
-venue_wiring.resize_protection()
+fresh(2, ("sl", "170", 2))
 LEG[(VS, "LONG")] = 0
 venue_wiring.resize_protection()
 check(not POSTS and saved()["legs"] == {}, "a leg gone flat is dropped, nothing re-placed")
@@ -301,13 +411,9 @@ check(venue_wiring.resize_protection() == [] and not touched, "a venue without t
 venue_wiring.importlib.import_module = _imp
 VID[0] = "stockcoin"
 
-reset(long=2)
-stop("sl", "170", 2)
-os.remove(venue_wiring.PROTECT_LEGS_PATH)
-venue_wiring.resize_protection()
+fresh(2, ("sl", "170", 2))
 LEG[(VS, "LONG")] = 3
 guard.trip_halt("test", "user")
-del EVENTS[:], TG[:]
 venue_wiring.resize_protection()
 check(not POSTS and not DELETES and saved()["legs"] == {"NVDAUSDT|long": 0.0002} and not EVENTS and not TG,
       "HALT: nothing sent, the old size kept, nobody told (the pass waits, it did not fail)")
@@ -326,37 +432,78 @@ check(not POSTS and saved()["legs"] == {"NVDAUSDT|long": 0.0002} and not EVENTS,
       "account hold on the venue: nothing sent, the old size kept, nobody told")
 os.remove(guard.ACCOUNT_GUARD_PATH)
 venue_wiring.resize_protection()
-check(legs_of("SELL_CLOSE") == [("170", "3")], "after 啟動下單 the change is taken up", STOPS)
+check(legs_of("SELL_CLOSE") == [("170.00", "3")], "after 啟動下單 the change is taken up", STOPS)
 
-reset(long=2)
-stop("sl", "170", 2)
-os.remove(venue_wiring.PROTECT_LEGS_PATH)
-venue_wiring.resize_protection()
+fresh(2, ("sl", "170", 2))
 LEG[(VS, "LONG")] = 3
 FAULT["post"] = Resp({"code": -1131, "msg": "Balance insufficient"}, status=400)
-del EVENTS[:], TG[:]
 venue_wiring.resize_protection()
-check(len(EVENTS) == 1 and EVENTS[0][0] == "protect_resize_failed"
-      and EVENTS[0][1].get("venue") == "stockcoin" and EVENTS[0][1].get("symbol") == "NVDAUSDT"
-      and EVENTS[0][1].get("side") == "long" and EVENTS[0][1].get("error") and not TG,
-      "a failure: one protect_resize_failed event (venue, symbol, side, error), no machine Telegram", EVENTS)
+ev = EVENTS[0][1] if EVENTS else {}
+check(len(EVENTS) == 1 and EVENTS[0][0] == "protect_not_resized" and ev.get("venue") == "stockcoin"
+      and ev.get("symbol") == "NVDAUSDT" and ev.get("side") == "long" and ev.get("reason") == "failed"
+      and ev.get("change") == "up" and ev.get("error") and not TG,
+      "a failure: one protect_not_resized (venue, symbol, side, reason failed, change up, error), no Telegram", EVENTS)
 check(saved()["legs"] == {"NVDAUSDT|long": 0.0002} and "sl" in STOPS, "a failure keeps the old size and the old stop")
 n_posts = len(POSTS)
 venue_wiring.resize_protection()
 check(len(EVENTS) == 1 and len(POSTS) == n_posts + 1, "still failing: retried, not told again inside 6 h")
 st = saved()
-st["alerted"]["NVDAUSDT|long"] -= venue_wiring.PROTECT_ALERT_EVERY_S + 1
+st["alerted"]["NVDAUSDT|long|failed"] -= venue_wiring.PROTECT_ALERT_EVERY_S + 1
 with open(venue_wiring.PROTECT_LEGS_PATH, "w") as f:
     json.dump(st, f)
 LANDED[0] = False
 venue_wiring.resize_protection()
-check(len(EVENTS) == 2 and len(TG) == 1 and "StockCoin" in TG[0] and "NVDAUSDT" in TG[0],
-      "6 h on, told again; an event that did not land goes out on the machine's Telegram", TG)
+check(len(EVENTS) == 2 and len(TG) == 1 and "StockCoin" in TG[0] and "NVDAUSDT 多單" in TG[0]
+      and "多出來的部分沒有交易所停損" in TG[0] and "比現在的部位多" not in TG[0],
+      "6 h on, told again; an event that did not land goes out on Telegram, the grown-leg sentence", TG)
 LANDED[0] = True
 FAULT.clear()
 venue_wiring.resize_protection()
-check(legs_of("SELL_CLOSE") == [("170", "3")] and saved()["alerted"] == {} and len(EVENTS) == 2,
+check(legs_of("SELL_CLOSE") == [("170.00", "3")] and saved()["alerted"] == {} and len(EVENTS) == 2,
       "recovered: re-placed, the alert stamp cleared, nothing more sent")
+
+fresh(3, ("sl", "170", 3))
+LEG[(VS, "LONG")] = 2
+FAULT["post"] = Resp({"code": -1131, "msg": "Balance insufficient"}, status=400)
+LANDED[0] = False
+venue_wiring.resize_protection()
+LANDED[0] = True
+FAULT.clear()
+check(EVENTS and EVENTS[0][1].get("change") == "down" and TG and "比現在的部位多" in TG[0]
+      and "多出來的部分" not in TG[0], "a reduced leg: change down, the shrunk-leg sentence", (EVENTS, TG))
+
+fresh(4, ("whole", "170", 4), ("half", "260", 2))
+LEG[(VS, "LONG")] = 6
+LANDED[0] = False
+venue_wiring.resize_protection()
+LANDED[0] = True
+check(legs_of("SELL_CLOSE") == [("170.00", "6"), ("260", "2")] and len(EVENTS) == 1
+      and EVENTS[0][1].get("reason") == "partial" and not EVENTS[0][1].get("error")
+      and TG and "只蓋住部分部位" in TG[0] and saved()["legs"] == {"NVDAUSDT|long": 0.0006},
+      "a part-covering stop: the whole-leg one re-sized, the partial left, one reason=partial notice", (STOPS, EVENTS, TG))
+LEG[(VS, "LONG")] = 7
+venue_wiring.resize_protection()
+check(len(EVENTS) == 1 and legs_of("SELL_CLOSE") == [("170.00", "7"), ("260", "2")],
+      "the next change inside 6 h: re-sized again, the partial notice not repeated")
+
+# ── 3b. the live script's transport gate (tests/live_stockcoin_protect_verify.py) ──
+spec = importlib.util.spec_from_file_location("live_pv", os.path.join(ROOT, "tests", "live_stockcoin_protect_verify.py"))
+live = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(live)
+U = "https://api.stockcoin.ai/openapi/v1/futures/order"
+px = lambda: 200.0
+ok_body = {"symbol": VS, "quantity": "3"}
+check(live.order_refusal("POST", U, ok_body, VS, px, C) is None
+      and live.order_refusal("DELETE", U, {}, VS, px, C) is None
+      and live.order_refusal("GET", "https://api.stockcoin.ai/openapi/v1/futures/positions", {}, VS, px, C) is None,
+      "live gate: a 3-contract order on the run's symbol, a cancel and a read pass")
+check(all(live.order_refusal(*args) for args in (
+    ("GET", "https://evil.example/x", {}, VS, px, C),
+    ("POST", U, {"symbol": VS, "quantity": "4"}, VS, px, C),
+    ("POST", U, {"symbol": VS, "quantity": "3"}, VS, lambda: 1e5, C),
+    ("POST", U, {"symbol": "BTC-PERP-USDT", "quantity": "1"}, VS, px, C),
+    ("POST", "https://api.stockcoin.ai/openapi/v1/futures/leverage", {}, VS, px, C))),
+      "live gate: another host, over the contract or USDT cap, another symbol, a non-order write are refused")
 
 # ── 4. the reconciler ────────────────────────────────────────────────────────
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
@@ -365,7 +512,8 @@ main = next(n for n in tree.body if isinstance(n, ast.If) and ast.unparse(n.test
 rounds = [t for t in ast.walk(main) if isinstance(t, ast.Try)
           and any("reconcile(" in ast.unparse(s) for s in t.body)]
 calls = [ast.unparse(s) for t in rounds for s in t.body]
-check(rounds and calls.index("_resize_protection()") > next(i for i, c in enumerate(calls) if "reconcile(" in c),
+check(rounds and "_resize_protection()" in calls
+      and calls.index("_resize_protection()") > next(i for i, c in enumerate(calls) if "reconcile(" in c),
       "the main loop re-sizes after reconcile() returned, inside the completed-round branch", calls)
 from manager import reconciler as rec  # noqa: E402
 rec._hand_wired_routed = lambda: None

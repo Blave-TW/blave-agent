@@ -189,7 +189,7 @@ check(time.monotonic() - t0 < 0.05, "no bot paired: logged only, nothing queued"
 calls, ticks = [], []
 order = types.ModuleType("lib.order_fake")
 order.get_open_orders = lambda env: (calls.append("fetch"), [
-    {"client_order_id": f"rc{100000000000 + i}", "symbol": "BTCUSDT", "order_id": str(i)} for i in range(3)])[1]
+    {"client_order_id": f"rc261129031500{123450 + i}", "symbol": "BTCUSDT", "order_id": str(i)} for i in range(3)])[1]
 order.cancel_order = lambda env, s, order_id=None: calls.append("cancel")
 sys.modules["lib.order_fake"] = order
 real_env, real_detect = venue_wiring.read_env, venue_wiring.detect_venue

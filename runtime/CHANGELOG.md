@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **`venue_traits` 的 `fixed_qty_stops` 說明補上 `resize_protective_orders` 的介面(`was_qty`、`on_each`、partial)**:只有說明字,兩份同改,runtime 沒有程式讀它。
 - **`venue_traits` 加 `fixed_qty_stops`(StockCoin;lib 與 runtime 兩份同改)**:標記「停損／止盈照掛單當時的數量、不跟倉位」的交易所,給 workspace 的 `lib.venue_wiring.resize_protection` 讀(倉位大小變了就把 lib 掛的停損照新數量重掛)。runtime 這邊沒有任何程式讀它,只為維持兩份逐位元相同(`tests/check_venue_traits.py`);隨下一版 runtime 帶,不必單獨發。
 
 ## 1.1.176 — 2026-11-27
