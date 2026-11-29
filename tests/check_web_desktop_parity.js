@@ -124,7 +124,13 @@ const EV_PAIRS = {
   evHaltHangNote: "halt_hang_note",
   evWoke: "woke",
   evWokeNote: "woke_note",
-  evWokeNoteHeld: "woke_note_held" };
+  evWokeNoteHeld: "woke_note_held",
+  // 停損沒跟著部位改數量(protect_not_resized,P2)
+  evProtectNotResized: "protect_not_resized",
+  evProtectFailedLong: "protect_failed_long",
+  evProtectFailedShort: "protect_failed_short",
+  evProtectPartialLong: "protect_partial_long",
+  evProtectPartialShort: "protect_partial_short" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

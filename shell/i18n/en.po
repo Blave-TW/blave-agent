@@ -10691,6 +10691,21 @@ msgstr "slept {d}"
 msgid "tr.ov.evWokeNoteHeld"
 msgstr "slept {d}; entries and adds wait up to 3 min"
 
+msgid "tr.ov.evProtectNotResized"
+msgstr "Stop not re-sized"
+
+msgid "tr.ov.evProtectFailedLong"
+msgstr "{symbol} long: the stop couldn't be re-placed for the new size. Blave will retry."
+
+msgid "tr.ov.evProtectFailedShort"
+msgstr "{symbol} short: the stop couldn't be re-placed for the new size. Blave will retry."
+
+msgid "tr.ov.evProtectPartialLong"
+msgstr "{symbol} long: a stop covering part of the position was left as it is."
+
+msgid "tr.ov.evProtectPartialShort"
+msgstr "{symbol} short: a stop covering part of the position was left as it is."
+
 msgid "tr.ov.durMin"
 msgstr "{m} min"
 
@@ -10711,6 +10726,30 @@ msgstr "Your computer slept for {d} and placed no orders meanwhile. Trading now 
 
 msgid "tm.evWokeNoteHeld"
 msgstr "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes."
+
+msgid "tm.sideLong"
+msgstr "long"
+
+msgid "tm.sideShort"
+msgstr "short"
+
+msgid "tm.evProtectLead"
+msgstr "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit couldn't be re-placed for the new size and still covers the old one."
+
+msgid "tm.evProtectGapUp"
+msgstr "The added part has no exchange stop."
+
+msgid "tm.evProtectGapDown"
+msgstr "The stop is now larger than the position and the exchange may refuse it when it triggers."
+
+msgid "tm.evProtectRetry"
+msgstr "Trading continues and Blave retries every round. To fix it now, adjust the stop size in the {venue} app."
+
+msgid "tm.evProtectPartial"
+msgstr "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of the position, so Blave left its size as it was."
+
+msgid "tm.evProtectPartialFix"
+msgstr "To have it follow the new size, adjust it in the {venue} app."
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."

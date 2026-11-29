@@ -5063,6 +5063,10 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_machine_woke: "Computer woke; trading resumed", ev_machine_woke_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals.",
   ev_machine_woke_held_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes.",
   dur_min: "{m} min", dur_hour: "{h} h", dur_hour_min: "{h} h {m} min",
+  ev_protect_not_resized: "Stop not re-sized", side_long: "long", side_short: "short",
+  ev_protect_not_resized_up_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit couldn't be re-placed for the new size and still covers the old one. The added part has no exchange stop. Trading continues and Blave retries every round. To fix it now, adjust the stop size in the {venue} app.",
+  ev_protect_not_resized_down_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit couldn't be re-placed for the new size and still covers the old one. The stop is now larger than the position and the exchange may refuse it when it triggers. Trading continues and Blave retries every round. To fix it now, adjust the stop size in the {venue} app.",
+  ev_protect_not_resized_partial_n: "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of the position, so Blave left its size as it was. To have it follow the new size, adjust it in the {venue} app.",
   ev_execution_fallback_market: "Switched to a market order", ev_execution_fallback_market_n: "The configured order style could not run; the fill price may differ.",
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
   ev_machine_restart_stopped: "Machine restarted — trading paused", ev_machine_restart_stopped_n: "No orders are going out — nothing is managing your positions, and exits and stops won't run. Press Start Trading to resume.",
@@ -5663,17 +5667,19 @@ const P1_UNREACH_MIN = 150;
 const P1_UNREACH_VENUES = ["capital", "sinopac"];
 const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload && P1_UNREACH_VENUES.indexOf(ev.payload.venue) >= 0
   && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
-// 電腦睡醒(P2):主 session 11-17 依 Wei『只推播＋事件列』定：電腦版推播＝本機系統通知;不亮紅點
-const P2_NOTIFY_TYPES = ["machine_woke"];
+// 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
+const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
-// 內文的 {keys}(記號名換成標的)與 {d}(睡了多久),同 renderer trHangKeys / trSleepText
-function p1Fill(note, p) {
+// 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}、{venue}(交易所名由呼叫端給)
+function p1Fill(note, p, venue) {
   if (typeof note !== "string" || !p) return note;
   const keys = [];
   for (const k of String(p.keys || "").split(/,\s*/)) { const x = k.replace(/\(.*$/, "").split("#")[0].replace(/@spot$/, "").trim(); if (x && keys.indexOf(x) < 0) keys.push(x); }
   const m = typeof p.minutes === "number" && isFinite(p.minutes) && p.minutes >= 0 ? Math.floor(p.minutes) : 0, h = Math.floor(m / 60);
   const d = String((h ? (m % 60 ? tmLabels.dur_hour_min : tmLabels.dur_hour) : tmLabels.dur_min) || "").replace("{h}", String(h)).replace("{m}", String(h ? m % 60 : m));
-  return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d);
+  const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : "") || "";
+  return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
+    .replace(/\{symbol\}/g, () => sym).replace(/\{side\}/g, () => side).replace(/\{venue\}/g, () => venue || "");
 }
 const HALT_AUTO_SOURCES = ["reconciler", "portfolio"];   // 同 api openclaw/agent_events._HALT_AUTO_SOURCES
 const notifiedPath = () => path.join(app.getPath("userData"), "p1-notified.json");
@@ -5811,6 +5817,8 @@ function p1Sync() {
     const clock = e.type === "tw_clock_unchecked" && e.payload ? e.payload.clock : null;   // 只選內文;標題同一個(沒有 ev_tw_clock_unchecked_<clock>)
     const hang = e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
+    // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
+    const protect = e.type === "protect_not_resized" && e.payload ? (e.payload.reason === "partial" ? "_partial" : e.payload.change === "down" ? "_down" : "_up") : "";
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
@@ -5824,7 +5832,7 @@ function p1Sync() {
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))
         : tmLabels.ev_manual_close_required_queued_soon_n)
-      : p1Fill(tmLabels["ev_" + e.type + variant + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload);
+      : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
     const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
