@@ -57,8 +57,9 @@ function spRunning(sc, sent, now) {
   if (s("worker", "running")) return "start";
   if (s("sim", "running")) return "sim_test";
   // 審核中的每一次查簽署(runtime run_sim_test 每 SIM_CHECK_EVERY_S 登入一次)不是第 ② 列的登入:舊版 runtime 會把它標成 probe running,
-  // 照畫會每 3 分鐘閃一下「登入中…」——審核中就維持 s-review(spcView 往下接)
-  if (s("probe", "running") && spSec(sc, "sim").status !== "review") return "probe";
+  // 照畫會每 3 分鐘閃一下「登入中…」——審核那一步佔著 busy(雲端 sinopac_sim_test、本機 sinopac_local:sim_test)時維持 s-review。
+  // 雲端機隊全換到含 run_probe(review=True) 的 runtime(CHANGELOG Unreleased 那一版)以後這個條件可以拿掉;本機 runtime 隨包,不受影響
+  if (s("probe", "running") && !(spSec(sc, "sim").status === "review" && /sim_test$/.test(sc.busy || ""))) return "probe";
   if (s("setup", "running")) return "setup";
   // 換金鑰的接回在等再試一次(TIMEOUT／451):登入那一列照失敗那一態畫(451 帶時間),鈕由 spBusy 鎖住
   if (spBusy(sc, now) && sc.busy === "sinopac_local:resume" && s("probe", "failed")) return sent ? sent.step : null;
@@ -207,7 +208,8 @@ async function spPick() {
 // 表單送出:本機打開憑證(不登入永豐)→ 過了就進清單;錯掛在欄位下,框不關
 async function spcGo() {
   if (SP.busy || spDown() || !spFormReady(SP, SP.info)) return;
-  const kc0 = SP.kc;
+  // 等回應的時候關框(spForget 換掉 SP)再開:結果屬於上一個框,不寫進新開的(同網頁 sinoGen)
+  const me = SP, kc0 = SP.kc;
   if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):Enter 也不能用空欄位重送
   SP.busy = true; SP.msg = null; spPaint();
   const a = SP.fix === "cert" ? { apiKey: null, secret: null, personId: null } : { apiKey: SP.apiKey.trim(), secret: SP.secret.trim(), personId: SP.fix === "key" ? null : SP.id.trim().toUpperCase() };
@@ -220,9 +222,11 @@ async function spcGo() {
   try {
     if (spCloud()) {
       r = await up(kc0 && kc0.code);
+      if (SP !== me) return;
       if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await up(null); }
     } else r = await window.blave.sinopacBind(a);
   } catch (_) { }
+  if (SP !== me) return;
   const sent = !!r && (r.code === "OK" || r.code === "SENT");
   if ($("cx-scrim").hidden) { SP.busy = false; return; }   // 等的時候關了框:結果不上畫面(雲端收下的那一包,下一份回報照樣帶出來)
   // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(那一包已經進佇列)
@@ -241,7 +245,7 @@ async function spcGo() {
     spTrack("form");
     SP.apiKey = ""; SP.secret = ""; SP.caPw = ""; SP.id = ""; SP.fix = null; SP.phase = "flow"; SP.relogin = false; SP.rekey = false;
     SP.setupSent = false; SP.probeSent = false; SP.startSent = false;
-    if (!spCloud()) { try { SP.info = await window.blave.sinopacInfo(); } catch (_) { } }
+    if (!spCloud()) { let info = null; try { info = await window.blave.sinopacInfo(); } catch (_) { } if (SP !== me) return; SP.info = info; }
     spBurst();
   } else {
     SP.msg = { code: (r && r.code) || "FAILED", notAfter: r && r.notAfter };
@@ -487,7 +491,7 @@ function spFoot(view) {
   const label = SP.kc ? t("cx.kc.ok") : view === "f" ? (SP.busy ? t("cx.connecting") : SP.rekey ? t("cx.changeKey") : t("cx.connect")) : view === "done" ? t("pres.done.ok") : null;
   // 換金鑰路徑:送出鈕正上方講下單會先停(copy.md #4,同群益 capFoot 的 .foot-msg);首次開通、登入失敗回來的表單不出
   let msg = $("sp-foot-msg");
-  if (view === "f" && SP.rekey) { if (!msg) { msg = trEl("span", "foot-msg"); msg.id = "sp-foot-msg"; go.parentNode.insertBefore(msg, go.parentNode.firstChild); } msg.textContent = t("sp.rekeyNote"); }
+  if (view === "f" && SP.rekey && !SP.kc) { if (!msg) { msg = trEl("span", "foot-msg"); msg.id = "sp-foot-msg"; go.parentNode.insertBefore(msg, go.parentNode.firstChild); } msg.textContent = t("sp.rekeyNote"); }
   else if (msg) msg.remove();
   go.hidden = !label;
   if (label && (go.textContent.trim() !== label || !!go.querySelector(".spin16") !== (view === "f" && SP.busy))) {

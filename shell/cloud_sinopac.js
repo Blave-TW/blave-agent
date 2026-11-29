@@ -73,7 +73,6 @@ function createSinopacCloud(opts) {
       if (u.code === "KEY_EXPIRED" && attempt === 0) continue;
       return Object.assign(u, { fromPfx: true });   // 這一趟到過 api 的改金鑰關卡(拿公鑰那一步的失敗沒有)
     }
-    return { code: "KEY_EXPIRED" };
   }
   async function step(name) {
     if (!Object.prototype.hasOwnProperty.call(STEPS, name)) return { code: "BAD_ARGS" };

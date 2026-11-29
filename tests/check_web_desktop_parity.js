@@ -265,7 +265,7 @@ for (const lang of ["zh", "en"]) {
   ok(`連接框案一的字 ${lang} 兩邊逐字一致(${Object.keys(CX_PLAN1_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
 // 永豐期貨開通精靈(web 工作頁雲端開通,spec sinopac-web-connect §9 表面表第二列;參照面電腦版 renderer/sinopac.js 雲端視角):
-// web 每一個 workspace_sino_* 要嘛在 SINO_PAIRS 跟電腦版逐字同(zh / en,佔位兩邊都是 {x}),要嘛在 SINO_WEB_ONLY 附理由,否則紅
+// 兩邊都列舉:web 每一個 workspace_sino_*、電腦版 renderer/sinopac.js 每一個 sp.*,要嘛在 SINO_PAIRS 跟電腦版逐字同(zh / en,佔位兩邊都是 {x}),要嘛在 SINO_WEB_ONLY／SINO_DESKTOP_ONLY 附理由,否則紅
 const SINO_PAIRS = { "sp.title": "workspace_sino_title", "sp.keyPage": "workspace_sino_key_page", "sp.permCloud": "workspace_sino_perm_cloud",
   "sp.pfx": "workspace_sino_pfx", "sp.pfxPick": "workspace_sino_pfx_pick", "sp.pfxHint": "workspace_sino_pfx_hint", "sp.pfxPicked": "workspace_sino_pfx_picked",
   "sp.pfxOther": "workspace_sino_pfx_other", "sp.id": "workspace_sino_id", "sp.idHint": "workspace_sino_id_hint", "sp.pwOther": "workspace_sino_pw_other",
@@ -284,10 +284,27 @@ const SINO_PAIRS = { "sp.title": "workspace_sino_title", "sp.keyPage": "workspac
   "sp.sim.notYetHint": "workspace_sino_sim_not_yet_hint", "sp.sim.rej": "workspace_sino_sim_rej", "sp.sim.again": "workspace_sino_sim_again", "sp.done.lead": "workspace_sino_done_lead",
   "sp.ub.x0": "workspace_sino_ub_x0", "sp.head.stopped": "workspace_sino_head_stopped", "sp.err.notSigned": "workspace_sino_err_not_signed",
   "sp.ev.unreachMin": "workspace_sino_ev_unreach_min", "sp.ev.unreachHour": "workspace_sino_ev_unreach_hour", "sp.ev.unreachNote": "workspace_sino_ev_unreach_note",
-  "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long" };
+  "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long",
+  // 網頁用通用 key 的那幾句
+  "sp.fixKey": "workspace_pf_change_key", "sp.s.setupRun": "workspace_cap_s_setup_run", "sp.posPending": "workspace_pf_sp_pos_pending", "sp.venue": "trust_venue_sinopac" };
 const SINO_WEB_ONLY = {
   workspace_sino_err_host_old: "引的是各表面自己的更新鈕(網頁「立即更新」、電腦版 sp.err.hostOld「更新雲端主機」),同 evRestartStopFailedNote",
   workspace_sino_key_retry: "網頁主機金鑰過期自動重送前的那一句;電腦版 0.1.65 由 cloud_sinopac 帶碼重試、撞到用掉的碼改走驗證碼重寄(cx.kc.resent),字待裁" };
+// 電腦版那一邊:renderer/sinopac.js 用到的每一個 sp.* 要嘛在 SINO_PAIRS,要嘛在這裡附理由
+const SINO_DESKTOP_ONLY = {
+  "sp.err.hostOld": "引的是各表面自己的更新鈕(同 SINO_WEB_ONLY.workspace_sino_err_host_old)",
+  "sp.perm": "本機視角:權限句寫「不設 IP」;雲端是 sp.permCloud", "sp.store": "本機視角的存放句;雲端是 sp.storeCloud", "sp.storeTip": "本機視角;雲端是 sp.storeTipCloud",
+  "sp.sim.closed": "本機視角 08:00–20:00;雲端是 sp.sim.closedCloud", "sp.sim.twIp": "本機才有 s-twip(18:00 後只收台灣網路),網頁單主機沒有",
+  "sp.err.clock": "「這台電腦的時間」只在本機;雲端落 r-unknown", "sp.err.clockHint": "同 sp.err.clock",
+  "sp.err.noSeal": "這台電腦的加密儲存(本機 safeStorage)", "sp.err.rebound": "這台電腦存的那組對不上(本機 sinopac_local)",
+  "sp.rekeyNote": "設定列〔換金鑰〕只在本機視角", "sp.done.n1": "完成頁「關機就不下單」只在本機(雲端 done 沒有 n1)", "sp.acct.down": "本機:講重開 Blave",
+  "sp.acct.downCloud": "電腦版雲端視角帳戶列的 worker 沒回應句;網頁帳戶列沒有對應句(0.1.65 稽核列為已知缺口,待比對)",
+  "sp.acct.readFail": "電腦版帳戶列的讀帳失敗句;網頁帳戶列沒有對應句(同上,待比對)" };
+{ const rsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sinopac.js"), "utf8");
+  const used = [...new Set([...rsrc.matchAll(/"(sp\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]))];
+  const loose = used.filter((k) => !SINO_PAIRS[k] && !SINO_DESKTOP_ONLY[k]), gone = Object.keys(SINO_DESKTOP_ONLY).filter((k) => used.indexOf(k) < 0);
+  ok(`永豐開通精靈:電腦版 renderer/sinopac.js 每一個 sp.* 都在配對表或豁免表(${used.length} 個),豁免表沒有電腦版已拿掉的`, used.length >= 70 && loose.length === 0 && gone.length === 0,
+    "沒配對:" + loose.join(", ") + (gone.length ? ";豁免表多出:" + gone.join(", ") : "")); }
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(SINO_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);

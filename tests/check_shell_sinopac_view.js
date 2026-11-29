@@ -35,10 +35,11 @@ ok("setup running → r-setup;busy probe → r-login;sim running → s-run;sim r
   && view(sc({ worker: { status: "running", at: S - 2 } })) === "w-run");
 // 審核中每 3 分鐘查一次簽署:舊版 runtime 把那一次登入標成 probe running(雲端 busy = sinopac_sim_test、本機 busy = sinopac_local:sim_test)→ 維持 s-review,不閃 r-login
 { const rv = (busy) => sc({ busy, probe: { status: "running", at: S - 2 }, sim: { status: "review", at: S - 200, checks: 1 } });
-  ok("審核中查簽署那一次登入(probe running)→ 仍是 s-review(雲端、本機都是);審核外的 probe running 照舊 r-login",
+  ok("審核中查簽署那一次登入(probe running、busy 是審核那一步)→ 仍是 s-review(雲端、本機都是);審核外、或 busy 不是 sim_test 的 probe running 照舊 r-login",
     view(rv("sinopac_sim_test"), ui(), NOW) === "s-review" && spView(rv("sinopac_sim_test"), ui(), { now: NOW, cloud: true }) === "s-review"
     && view(rv("sinopac_local:sim_test")) === "s-review" && view(sc({ probe: { status: "running", at: S - 2 } })) === "r-login"
-    && view(sc({ probe: { status: "running", at: S - 2 }, sim: { status: "ask", at: S - 300 } })) === "r-login"); }
+    && view(sc({ probe: { status: "running", at: S - 2 }, sim: { status: "ask", at: S - 300 } })) === "r-login"
+    && view(rv("sinopac_probe")) === "r-login" && view(rv("sinopac_local:probe")) === "r-login" && view(rv(null)) === "r-login"); }
 ok("卡在 running 超過 25 分鐘不算在跑", spRunning(sc({ updated_at: S - 3600, probe: { status: "running", at: S - 3600 } }), null, NOW) === null);
 ok("剛送、回報還沒動 → 那一步在跑", view(sc(), ui({ sent: { step: "probe", at: NOW } })) === "r-login");
 // 登入失敗:每一類
@@ -221,8 +222,8 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   ok("完成頁沒有〔換金鑰〕(剛驗過的金鑰;入口只留設定列)", !/sp-fix-key|sp\.fixKey|spFix|rekey/.test(body("spDoneBody")));
   // 鈕上方那一句(Wei 11-24):只在換金鑰路徑;放在腳的 .foot-msg(送出鈕正上方),不在表單中段
   const foot = body("spFoot");
-  ok("換金鑰路徑:腳裡送出鈕上方一句 sp.rekeyNote(.foot-msg),主鈕叫 cx.changeKey;表單本體沒有那句",
-    /let msg = \$\("sp-foot-msg"\);\n  if \(view === "f" && SP\.rekey\) \{ if \(!msg\) \{ msg = trEl\("span", "foot-msg"\); msg\.id = "sp-foot-msg"; go\.parentNode\.insertBefore\(msg, go\.parentNode\.firstChild\); \} msg\.textContent = t\("sp\.rekeyNote"\); \}\n  else if \(msg\) msg\.remove\(\);/.test(foot)
+  ok("換金鑰路徑:腳裡送出鈕上方一句 sp.rekeyNote(.foot-msg),驗證碼那一步收掉(同 capFoot 的 !CAP.kc),主鈕叫 cx.changeKey;表單本體沒有那句",
+    /let msg = \$\("sp-foot-msg"\);\n  if \(view === "f" && SP\.rekey && !SP\.kc\) \{ if \(!msg\) \{ msg = trEl\("span", "foot-msg"\); msg\.id = "sp-foot-msg"; go\.parentNode\.insertBefore\(msg, go\.parentNode\.firstChild\); \} msg\.textContent = t\("sp\.rekeyNote"\); \}\n  else if \(msg\) msg\.remove\(\);/.test(foot)
     && /SP\.busy \? t\("cx\.connecting"\) : SP\.rekey \? t\("cx\.changeKey"\) : t\("cx\.connect"\)/.test(foot)
     && !/rekeyNote/.test(body("spFormBody")) && (src.match(/sp\.rekeyNote/g) || []).length === 1);
   ok("換金鑰路徑的表單標題是 cx.changeKey(換金鑰／Replace Key);驗證碼那一步是 cx.kc.title;首次開通與其他態照舊 sp.title",

@@ -328,7 +328,7 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     t("關卡:sinopac_pfx 形狀不對的碼、不認得的語言不送", !("key_change_code" in w4.posts[0].b) && !("lang" in w4.posts[0].b));
     const spH = (/handle\("sinopac-cloud-upload", \(_e, a\) => \{[\s\S]*?\n    \}, spDenied\);/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) || [""])[0];
     t("主行程 sinopac-cloud-upload:碼先過 KEY_CHANGE_CODE_RE 才往下交,lang 原樣給 cloudcmd 再驗",
-      /const code = require\("\.\/cloudcmd"\)\.KEY_CHANGE_CODE_RE\.test\(s\("keyChangeCode"\)\) \? s\("keyChangeCode"\) : null;/.test(spH)
+      /const CC = require\("\.\/cloudcmd"\);/.test(spH) && /const code = CC\.KEY_CHANGE_CODE_RE\.test\(s\("keyChangeCode"\)\) \? s\("keyChangeCode"\) : null;/.test(spH)
       && /keyChangeCode: code, lang: s\("lang"\) \}\)/.test(spH));
     const CCap = require("../shell/cloud_capital.js");
     const cap = CCap.createCapital({ send: async () => r1 });
@@ -417,7 +417,19 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
       SP.kc = { code: "555555", view: K.kcView({ code: "KEY_CHANGE_VERIFY", detail: { sent: true } }) }; SP.msg = null;
       q2.push({ code: "KEY_CHANGE_CODE_INVALID", detail: {}, fromPfx: true });
       const pend = spcGo(); SP.kc = null; await pend;
-      t("spcGo:送碼途中退回表單,關卡回應不重開這一步", SP.kc === null && SP.msg === null && SP.busy === false); } }
+      t("spcGo:送碼途中退回表單,關卡回應不重開這一步", SP.kc === null && SP.msg === null && SP.busy === false);
+      // 等回應的時候關框再開(spForget 換掉整個 SP):上一個框的關卡回應不寫進新開的框,過期也不替新框重送
+      const fresh = () => ({ kc: null, busy: false, msg: null, apiKey: "", secret: "", id: "", caPw: "", capw: false, fix: null, info: {}, awaitCert: null });
+      Object.assign(SP, { kc: null, busy: false, msg: null, awaitCert: null }); ev.length = 0; up.length = 0;
+      q2.push({ code: "KEY_CHANGE_VERIFY", detail: { sent: true }, fromPfx: true });
+      const p1 = spcGo(); SP = fresh(); await p1; const reopened = SP;
+      SP = Object.assign(fresh(), { apiKey: "AK", secret: "SK", id: "A123456789", kc: { code: "666666", view: K.kcView({ code: "KEY_CHANGE_VERIFY", detail: { sent: true } }) } });
+      q2.push({ code: "KEY_CHANGE_CODE_EXPIRED", detail: {}, fromPfx: true }, { code: "KEY_CHANGE_VERIFY", detail: { sent: true }, fromPfx: true });
+      const p2 = spcGo(); SP = fresh(); await p2;
+      t("spcGo:等回應時關框再開,新框不跳驗證碼那一步、不轉圈、不記 shown;過期那一趟不替新框重送",
+        reopened.kc === null && reopened.busy === false && reopened.awaitCert === null && SP.kc === null && SP.busy === false
+        && ev.length === 0 && JSON.stringify(up) === JSON.stringify([null, "666666"]));
+      q2.length = 0; } }
 
   // ── 原文:不 require electron、不 log、不落地 ──
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "cloudcmd.js"), "utf8");
