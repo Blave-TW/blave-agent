@@ -67,5 +67,18 @@ ok("② 策略庫結果句:錢包付寫外幣、刷卡寫 TWD＋換算;含方案
   && en("libBbText({ key: 'lib.bb.planFail', p: 888 })") === "The plan didn't start. 888 TWD (about 30 USD) is in your balance."
   && zh("libBbText({ key: 'lib.pb.doneWallet', p: 50 })") === zh("t('lib.pb.doneWallet', { p: '50 TWD' })"), en("libBbText({ key: 'lib.pb.doneWallet', p: 50 })"));
 ok("② 一鍵購買框刷卡那一列下的換算行;zh 不出", en("libFxLine(libByRate(300)).textContent") === "about 10 USD" && zh("libFxLine(libByRate(300))") === null);
+// ③ 設定 › 帳號與方案那幾句吃 planVars 那一包(fx／fxx／fxv 換算括號、ph／ccy 方案價)
+vm.runInContext(["planVars", "planMo", "planDate", "p3Prices", "p3On", "p3Live"].map((n) => cutFn(n === "p3Prices" || n === "p3On" || n === "p3Live" ? p3 : app, n)).join("\n")
+  + "\nvar planTierLabel = () => 'Linux Basic', cur = 'blave', MP = {}, P3 = { q: null }, hasToken = true;", ctx);
+const PUB = { trial: { days: 14, verify_amount: 10 }, plan: { v3_active: true, period_days: 30, annual_period_days: 365, v3: PV } };
+const pvRun = (lang, acct, code) => { ctx.acct = acct; ctx.pub = PUB; return run(lang, "var v = planVars(); " + code); };
+const AC = { v3_active: true, data_paths: {}, plan: { state: "running", tier: "agent", next_charge_twd: 888, paid_until: "2026-12-29T00:00:00+08:00", cycle: "monthly" }, verify_amount: 10, trial_days: 14 };
+ok("③ planVars en:方案價讀手訂價(ph／ccy)、刷卡那一筆帶括號(fx／fxx／fxv)",
+  pvRun("en", AC, "t('pv.d.plan.m', v)") === "Blave data comes with a Blave Agent plan (from 30 USD every 30 days). Without one, this app runs on public data only."
+  && pvRun("en", AC, "t('pv.f.offer.v3', { ...v, v: v.vf })") === "Adding a card charges 10 TWD (about 0.3 USD) to verify it, added to your balance. The trial lasts 14 days. Then the first period is 888 TWD (about 30 USD), renewing every 30 days. Cancel during the trial and nothing is charged."
+  && pvRun("en", AC, "t('pv.f.running.m', v)") === "Monthly 888 TWD (about 30 USD) · next payment " + pvRun("en", AC, "v.u"), pvRun("en", AC, "t('pv.f.running.m', v)"));
+ok("③ planVars zh:同幾句照舊(不帶括號、方案價寫 TWD)",
+  pvRun("zh", AC, "t('pv.d.plan.m', v)") === pvRun("zh", AC, "t('pv.d.plan.m', { ...v, fx: undefined, ph: undefined, ccy: undefined })")
+  && !/約|USD/.test(pvRun("zh", AC, "t('pv.f.offer.v3', { ...v, v: v.vf }) + t('pv.f.running.m', v) + t('pv.d.plan.m', v)")));
 console.log(bad ? `\n${bad} 項沒過` : "\nALL PASS");
 process.exit(bad ? 1 : 0);

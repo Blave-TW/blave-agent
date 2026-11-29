@@ -845,6 +845,8 @@ function applyLangChoice(v) {
   // 存不了就只換這一次
   try { localStorage.setItem("ws_lang", v); } catch (_) { /* noop */ }
   setLang(v);
+  // 餘額字照語言格式化(外語面是外幣):用上一次讀到的原值重排,不等下一次 balLoad
+  if (balLast !== null && typeof P3 !== "undefined" && P3.bal && typeof P3.bal.balance === "number") balLast = balNum(P3.bal.balance);
   syncLangControls();
   applyStatic();
   mpPaint(); csRenderHead(); if (!$("cs-list").hidden) csRenderList();
