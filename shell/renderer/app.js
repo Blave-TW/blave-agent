@@ -3123,7 +3123,7 @@ async function csOpen(id, o) {
   const T = tabMake(id, { title: (csItems.find((m) => m && m.id === id) || {}).title || "" });
   // 主行程那邊這一條已經在跑(手機來的、重載前就開跑的):先記成回合中,再畫歷史(即時那一段接在歷史後面)
   const ph = CS.main.get(id);
-  if (ph) withTab(T, () => { running = true; turnSeq++; turnSeqMine = turnSeq; turnViewCloud = true; turnUiSync(); if (ph !== "queued") busyStart(); });
+  if (ph) withTab(T, () => { running = true; turnSeq++; turnSeqMine = turnSeq; turnViewCloud = true; turnUiSync(); turnBlind = ph !== "queued"; if (ph !== "queued") busyStart(); });   // 已經在跑才接上:之前的 chunk 不會補播,這一輪跑過什麼步驟畫面沒看到(turnBlind)
   if (ph === "queued") tabsQueued(T, true);
   tabsAdd(T);
   if (!(o && o.focus === false)) tabShow(T);
@@ -4343,7 +4343,7 @@ async function sendDraft() {
 function turnFresh(bubble) {
   liveBubble = null; faultShown = false; turnLimit = false; turnChanged = false; pendingErr = []; turnAiBubbles = []; turnFaultEl = null;
   turnModel = MP.model; turnGotReply = false; turnErrored = false; turnFaulted = false; turnCap = false; turnCards = []; turnDataCode = null; turnBubble = bubble; turnHadTool = false;
-  turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null; turnEnv = "local"; turnFromKf = null; turnRec = recNew();
+  turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null; turnEnv = "local"; turnFromKf = null; turnRec = recNew(); turnBlind = false;
   if (!bubble && typeof ansSettle === "function") ansSettle(null);   // 畫面外開跑的一輪(手機、別的裝置):答案鈕收掉(renderer/answers.js)
 }
 /* 真的送出一句話。回傳這一輪有沒有跑起來(「再送一次」要知道)。不碰輸入框的字;這一句帶的檔送出去了就把 chip 清掉。 */
@@ -5963,12 +5963,16 @@ function faultPick(i) {
   if (/^(?:Failed to authenticate\. )?API Error: (?:5\d\d|429)\b|^API Error: Request timed out/.test(raw)) return { card: "up", src: "text" };
   return failed || signal ? { card: "ns", src } : null;                                                // 11
 }
-/* 「錯誤訊息」摺疊的原文:不認得的碼的 message、引擎原文整段、非 0 結束的 exit N 加 stderr 最後 300 字;認得碼的那句不放(卡上已經講了)。
+/* 「錯誤訊息」摺疊的原文,順序固定:引擎原文 → 不認得的碼的 message → 非 0 結束的 exit N 加 stderr 最後 300 字;認得碼的那句不放(卡上已經講了)。
+   行程被訊號收掉時結束碼是 null,寫 exit signal。前兩段各自截到 KF_RAW_MAX:主行程只收前 8192 字,太長會把最後的結束碼與 stderr 切掉。
    空字串 = 不出摺疊。這是遮蔽之前的字,只交給主行程遮,不直接上畫面 */
+const KF_RAW_MAX = 3000;
 function kfRawText(errs, raw, code, errTail) {
-  const parts = errs.filter((e) => e.msg && !KF_CODE[e.code]).map((e) => e.msg);
-  if (raw) parts.push(raw);
-  if (code !== 0) parts.push("exit " + code + (errTail ? "\n" + String(errTail).slice(-300) : ""));
+  const cap = (x) => (x.length > KF_RAW_MAX ? x.slice(0, KF_RAW_MAX) + "…" : x), parts = [];
+  if (raw) parts.push(cap(raw));
+  const msgs = errs.filter((e) => e.msg && !KF_CODE[e.code]).map((e) => e.msg).join("\n\n");
+  if (msgs) parts.push(cap(msgs));
+  if (code !== 0) parts.push("exit " + (code == null ? "signal" : code) + (errTail ? "\n" + String(errTail).slice(-300) : ""));
   return parts.join("\n\n");
 }
 function kfShow(pick, rec, raw) {
@@ -6183,6 +6187,7 @@ let turnLimit = false, turnChanged = false;   // 這一輪畫過用量上限卡 
 let turnCap = false;   // 這一輪轉送口回報過每輪用量上限(自帶 API 金鑰;main.js 在 429 寫回之前送 llm_cap)
 // 回合失敗卡要的每輪狀態(faultPick 的輸入):收到 done、引擎當回覆吐的錯誤原文、收到表單／答案鈕／搬策略卡、畫過哪種既有專屬卡("cap" | "card")
 let turnDone = false, turnRaw = "", turnAsk = false, turnOwn = null;
+let turnBlind = false;   // 這一輪是已經在跑才接成分頁的(csOpen):接上之前的工具沒看到,出卡時一律當成做過會改東西的步驟,不能講「什麼都沒動」
 let turnEnv = "local";   // 這一輪的操作對象,挑本機或雲端那份句子用。不用 turnViewCloud:手機來的、重載後接上的回合它一律是 true
 let turnRec = recNew();   // 這一輪的記錄:卡拿著它,重送照它送
 let turnFromKf = null;   // 這一輪是從哪一張回合失敗卡的〔再送一次〕送出的(fault_again)
@@ -6258,7 +6263,7 @@ function turnEndPost(r, pre, d) {
   else if (exitLine) { sysLine(exitLine); scrollChat(true); }
   // 回合結束才畫的卡(登入、每輪上限)在上,回合失敗卡接在後面。這張卡不設 turnFaulted:turn_fail_why 上面已經算完,資料卡(dataTurnEnd)也還要看它
   const ec = pendingErr.find((e) => KF_CODE[e.code]) || pendingErr[0] || null;
-  const pick = faultPick({ stopped, code: ec ? ec.code : null, errChunk: turnErrored, raw: turnRaw, own: turnOwn || (exitLine ? "card" : null), changed: turnChanged, hadTool: turnHadTool,
+  const pick = faultPick({ stopped, code: ec ? ec.code : null, errChunk: turnErrored, raw: turnRaw, own: turnOwn || (exitLine ? "card" : null), changed: turnChanged || turnBlind, hadTool: turnHadTool || turnBlind,
     done: turnDone, gotReply: turnGotReply, ask: turnAsk, exit: r.code, errTail: r.errTail, faulted });
   if (pick) kfShow(pick, turnRec, kfRawText(pendingErr, turnRaw, r.code, r.errTail));
   else if (!stopped) { if (!faulted && tabKf) trackEvent("fault_recover", { kind: tabKf }); tabKf = null; }

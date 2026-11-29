@@ -21,6 +21,7 @@ const PIECES = [oneLine(app, "localAuthFault"), oneLine(app, "sysLz"), fnOf(app,
   const card = { el: {}, cur: null, set(o) { this.cur = o; } };
   const env = new Function("window", "t", "cmdLine", "resendState", "trackEvent", "trackFeature", "faultCard",
     "let loginPending = null, oauthPending = false, loginSpawned = null, turnFaultEl = null, turnFaulted = false, turnFail = null;\n" +
+    "let turnOwn = null, turnRec = { cards: [] };\n" +   // addFault 把卡綁這一輪的記錄、記下畫過既有專屬卡(spec desktop-turn-failed §4.1)
     "const LOCAL_FAULTS = [], LOGIN_OPENED_MS = 1;\nconst blaveLoginFlow = () => {}, creditFlow = () => {};\n" + PIECES +
     "\nreturn { onEvent: (c) => { " + NEEDS + " }, state: () => ({ turnFaulted, turnFail, loginPending, faults: LOCAL_FAULTS.length }) };")(
     { blave: { agentLogin: (kind) => { calls.push(kind); return Promise.resolve(loginResult); }, cancelAgentLogin: () => true } },

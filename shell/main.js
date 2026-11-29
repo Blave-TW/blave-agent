@@ -4884,7 +4884,9 @@ app.whenReady().then(() => {
   handle("err-report-mode", () => errReport().mode(), "ask");
   handle("err-report-mode-set", (_e, m) => errReport().setMode(m), null);
   // 回合失敗卡的「錯誤訊息」(renderer/app.js kfShow):引擎原文與 stderr 上畫面之前過同一套遮蔽。已知值同手機同步那一份加帳號 token;失敗回空字串 = 不出摺疊
-  handle("redact-text", (_e, text) => { const tk = loadToken(); return require("./redact").redact(String(text == null ? "" : text).slice(0, 8192), tk ? [...relayKnown(), tk] : relayKnown()); }, "");
+  // 整則被換成遮罩記號(認到私鑰、助記詞,或只剩記號)時回空字串:展開只看得到一個記號不如不出
+  handle("redact-text", (_e, text) => { const tk = loadToken(), R = require("./redact"); const out = R.redact(String(text == null ? "" : text).slice(0, 8192), tk ? [...relayKnown(), tk] : relayKnown());
+    return out.split(R.EXCLUDED).join("").split(R.MASK).join("").trim() ? out : ""; }, "");
   handle("reopen-oauth", () => reopenOAuth(), false);
   handle("slot-first-reply", () => slotFirstReplySet(), null);
   handle("welcome-prefs", () => onbPrefsGet(), { done: false, cloudDone: false });

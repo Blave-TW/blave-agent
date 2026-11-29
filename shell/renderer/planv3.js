@@ -608,6 +608,8 @@ async function p3Resume() {
   if (!k) return;
   await acctCheck();
   k.run(() => {
+    // 記號是開付款框那一刻拿的,那時回合可能還沒收尾:回合結束才知道有沒有出「中途斷了」或「步驟超限」,送出前再看一次(同 p3ResumeToken,不送事件)
+    if (typeof turnRec !== "undefined" && turnRec && turnRec.kf) return;
     if (lastUserText !== k.text || turnSeqMine !== k.seq || !canResend()) { trackEvent("auto_resume", { r: "skip_new" }); return; }   // 那條之後送過別句、正在跑、或沒有可重送的
     if (k.why === "credit" ? !(acct && acct.can_run) : !hasData(acct)) { trackEvent("auto_resume", { r: "skip_state" }); return; }
     trackEvent("auto_resume", { r: "sent" });

@@ -227,7 +227,8 @@ eapp.whenReady().then(async () => {
 
   // B. 回合卡(切回 Blave AI、402)→ Codex 已裝沒登入〔登入〕→ 等瀏覽器 → 成功直接換過去 → 卡換成〔再送一次〕、焦點在它上面
   await js(`(async () => { window.__S.detectAgents = { claude: { installed: false }, codex: { installed: true, loggedIn: false, via: "cli", path: "/x/codex" } }; await window.blave.saveConnection({ kind: "blave" }); enterWorkspace("blave", {}); })()`); await wait(500);
-  await js(`lastUserText = "hi"; detectAt = 0; addFault({ flow: "credit" })`); await wait(600);
+  // 卡上的〔再送一次〕綁那一輪的記錄(spec desktop-turn-failed §4):補一份「這個畫面送出 hi」的記錄,等同真的送過一句
+  await js(`lastUserText = "hi"; turnRec = { ...recNew(), mine: true, text: "hi", viewing: { env: "local" } }; detectAt = 0; addFault({ flow: "credit" })`); await wait(600);
   const tc = await card(`[...document.querySelectorAll("#chat-scroll .msg.fault")].pop()`);
   ok("⑥ B 回合卡:「額度用完」那組、〔再送一次〕讓位給〔改用 Claude Code 或 Codex〕", tc && JSON.stringify(tc.btns) === JSON.stringify(["btn-fill:前往綁卡", "btn-quiet:改用 Claude Code 或 Codex", "btn-quiet:用加密貨幣轉帳儲值"]), tc);
   await js(`[...document.querySelectorAll("#chat-scroll .msg.fault")].pop().querySelector(".fault-act button:nth-child(2)").click()`); await wait(500);
