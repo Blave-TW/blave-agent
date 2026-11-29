@@ -907,6 +907,16 @@ check(live.margin_check(6.0, 50, 5.29) is None and live.margin_check(6.0, 2, 5.2
 check(live.end_code({"legs": [], "open": [], "tpsl": [], "raw_all_symbols": [("LONG", "0.0002", "x")]}) == 5,
       "live script: END exits 5 when the unfiltered raw list still holds a leg")
 EMPTY = {"code": 0, "data": [], "msg": "Success"}
+check(live.not_bare(EMPTY, {"code": 0, "data": {"orderList": []}}, {"code": 0, "data": {"orderList": []}}) == {}
+      and set(live.not_bare(EMPTY, {"code": 0, "data": {"orderList": []}},
+                            {"code": 0, "data": {"orderList": [{"id": "t"}]}})) == {"tpsl"},
+      "live script start: the TP/SL list read as a list or as {orderList} (the lib takes both)")
+check(live.reject_code({"http": 200, "body": {"code": 30018, "msg": "x"}}) == "30018"
+      and live.reject_code({"http": 200, "body": {"code": 0, "data": {}}}) is None
+      and live.reject_code({"error": "timeout"}) == "timeout",
+      "live script T3: a refusal's code is read off the raw reply (and written down)")
+check(live.t4_verdict([]) is None and live.t4_verdict([("LONG", "0.0001", "L1")]) is not None,
+      "live script T4: a leg left after the close stops the run (exit 4)")
 check(live.not_bare(EMPTY, {"code": 0, "data": {"orderList": [], "total": 0}}, EMPTY) == {},
       "live script start: bare = the raw position, open-order and TP/SL lists all empty")
 check(set(live.not_bare(LIVE_BODY, {"code": 0, "data": {"orderList": [{"orderId": "1"}]}},
@@ -932,7 +942,40 @@ except RuntimeError as e:
     check("still open" in str(e), "close_symbol: orders still resting after cancel-all is an error, not a success")
 order.cancel_all_orders = lambda env, sym: {"orders": {}, "orders_left": []}
 check(close_symbol._cancel(order, ENV, "BTCUSDT", [], []) is True, "close_symbol: nothing left → cancelled")
+order.cancel_all_orders = lambda env, sym: {"orders": {}, "orders_left": None}
+try:
+    close_symbol._cancel(order, ENV, "BTCUSDT", [], [])
+    check(False, "close_symbol: an unread orders_left raises")
+except RuntimeError as e:
+    check("could not be read" in str(e), "close_symbol: orders_left None (read-back failed) is an error too")
 order.cancel_all_orders = _real_cancel_all
+
+# cancel_all_orders: TP/SL first, then the book, then the open orders read back (twice at most)
+TPSL["rows"] = [{"id": "ca1", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1"}]
+route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
+route("POST", "/api/v1/futures/trade/cancel_all_orders", lambda p: ok({"successList": [], "failureList": []}))
+reads_ca = {"n": 0}
+
+
+def pending_then_empty(p):
+    reads_ca["n"] += 1
+    return ok({"orderList": [{"orderId": "slow", "clientId": "c"}] if reads_ca["n"] == 1 else [], "total": 0})
+
+
+route("GET", "/api/v1/futures/trade/get_pending_orders", pending_then_empty)
+del CALLS[:]
+ca = order.cancel_all_orders(ENV, "BTCUSDT")
+paths = [c["path"] for c in posts()]
+check(paths.index("/api/v1/futures/tpsl/cancel_order") < paths.index("/api/v1/futures/trade/cancel_all_orders"),
+      "cancel_all_orders cancels the TP/SL before the book", paths)
+check(ca["orders_left"] == [] and reads_ca["n"] == 2,
+      "an order still listed on the first read-back is read again and found gone", (ca, reads_ca))
+route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: err(10005, "Too many requests"))
+check(order.cancel_all_orders(ENV, "BTCUSDT")["orders_left"] is None,
+      "open orders unreadable after cancel-all: orders_left None (not [])")
+route("GET", "/api/v1/futures/trade/get_pending_orders", lambda p: ok({"orderList": [{"orderId": "stuck"}], "total": 1}))
+check(order.cancel_all_orders(ENV, "BTCUSDT")["orders_left"] == ["stuck"],
+      "an order still resting after both read-backs is reported in orders_left")
 
 # ── desktop: the same gate opens the app's bind ──────────────────────────────
 import ast  # noqa: E402

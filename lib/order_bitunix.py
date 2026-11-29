@@ -837,13 +837,29 @@ def get_open_orders(env, symbol=None):
 
 
 def cancel_all_orders(env, symbol):
-    """Cancel every LIMIT and TP/SL order on the symbol (close_symbol: only when the position is
-    being closed too)."""
+    """Cancel every TP/SL and LIMIT order on the symbol (close_symbol: only when the position is
+    being closed too) — TP/SL first, so a stop cannot fire into a half-cancelled book. The cancel
+    reply's successList is not proof (cancel_order): what still rests is read back, up to
+    CANCEL_ALL_READS times CANCEL_ALL_WAIT_S apart. orders_left = the ids still open ([] = none),
+    None when the open orders could not be read."""
     vsym = venue_symbol(symbol)
+    algo = cancel_protective_orders(env, vsym)
     res = _request("POST", "/api/v1/futures/trade/cancel_all_orders", env, {"symbol": vsym}) or {}
-    # the reply's successList is not proof (cancel_order): what still rests is read back
-    return {"orders": res, "orders_left": [o["order_id"] for o in get_open_orders(env, vsym)],
-            "algo_orders": cancel_protective_orders(env, vsym)}
+    left = None
+    for _ in range(CANCEL_ALL_READS):
+        time.sleep(CANCEL_ALL_WAIT_S)
+        try:
+            left = [o["order_id"] for o in get_open_orders(env, vsym)]
+        except Exception:
+            left = None
+            continue
+        if not left:
+            break
+    return {"orders": res, "orders_left": left, "algo_orders": algo}
+
+
+CANCEL_ALL_READS = 2
+CANCEL_ALL_WAIT_S = 1.5
 
 
 # ── limit layer ──────────────────────────────────────────────────────────────

@@ -47,7 +47,8 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
       then the raw position read and get_positions must agree (else exit 5)
   T3  over-close raw (held + one step, the lib's own side table) → refused / capped; a SHORT leg
       or a bigger LONG here means the side table is WRONG: everything is flash-closed, exit 4
-  T4  close through close_position_partial → flat
+  T4  close through close_position_partial → flat (read twice, 2 s apart); a leg left is exit 4
+      (T3's refusal code, if any, is written down — a wrong side table shows up as a refusal)
   T5  short leg: open the minimum short, close it
   T6  limit layer: GTC buy 10% under the bid → open list → get_order → cancel_order →
       get_order → cancel again; a post-only far from the book rests; a crossing post-only →
@@ -193,11 +194,25 @@ def raw_list(body, key=None):
     return data
 
 
+def reject_code(reply):
+    """The venue's error code of a raw reply ({'http', 'body'}), None when it succeeded."""
+    body = (reply or {}).get("body") if isinstance(reply, dict) else None
+    if not isinstance(body, dict):
+        return (reply or {}).get("error", "no reply") if isinstance(reply, dict) else "no reply"
+    return None if str(body.get("code")) == "0" else str(body.get("code"))
+
+
+def t4_verdict(legs_after):
+    """After T4's close the account must be flat (a side table that made T3 refuse can also make
+    the close miss): a leg left is a stop."""
+    return f"legs still open after the close: {legs_after}" if legs_after else None
+
+
 def not_bare(positions_body, orders_body, tpsl_body):
     """{kind: rows} of whatever the account holds, read raw over every symbol — the same reads as
     END, no lib filter. Empty dict = bare."""
     found = {"positions": raw_legs(positions_body), "orders": raw_list(orders_body, "orderList"),
-             "tpsl": raw_list(tpsl_body)}
+             "tpsl": raw_list(tpsl_body, "orderList")}  # a list, or {orderList} (lib/order_bitunix reads both)
     return {k: v for k, v in found.items() if v}
 
 
@@ -433,7 +448,13 @@ def main():
                 over = format(Decimal(str(held)) + Decimal(rules["step"]), "f")
                 body = order.order_body(sym, "long", over, True, mode, pid)
                 body.update({"orderType": "MARKET", "clientId": cid()})
-                say("T3 over-close", raw("POST", "/api/v1/futures/trade/place_order", body))
+                t3 = raw("POST", "/api/v1/futures/trade/place_order", body)
+                say("T3 over-close", t3)
+                code = reject_code(t3)
+                if code:
+                    # a refusal is the likeliest face of a wrong side table: written down, and T4 below
+                    # must still end flat or the run stops
+                    say("T3 refused", {"code": code, "note": "check against the side table before trusting a close"})
                 time.sleep(1)
                 after = legs()
                 time.sleep(2)
@@ -450,7 +471,13 @@ def main():
                 if held:
                     attempt("T4 close", lambda: order.close_position_partial(env, sym, "long", capped(held),
                                                                               client_order_id=cid()))
-                say("T4 legs after", legs())
+                after4 = settled_legs(legs, lambda: time.sleep(2))
+                say("T4 legs after", after4)
+                wrong = t4_verdict(after4)
+                if wrong:
+                    say("STOP", f"T4: {wrong} — everything is closed by positionId (flash close) and the run stops")
+                    status["code"] = 4
+                    return 4
         if want("T5"):
             attempt("T5 open short", lambda: order.place_market_order(env, sym, "short", capped(qty),
                                                                       client_order_id=cid()))

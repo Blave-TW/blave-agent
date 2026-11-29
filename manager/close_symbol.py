@@ -465,10 +465,14 @@ def _cancel(order, env, sym, regular, algo):
     name = order.__name__.split(".")[-1]
     if name in _CANCEL_ALL_COVERS_CONDITIONAL:
         res = order.cancel_all_orders(env, sym)
-        # a lib that reads back what still rests (orders_left) is believed over the cancel's reply
-        left = res.get("orders_left") if isinstance(res, dict) else None
-        if left:
-            raise RuntimeError(f"orders still open after cancel-all: {left} — cancel them on the exchange")
+        # a lib that reads back what still rests (orders_left) is believed over the cancel's reply;
+        # None from it = the read-back failed, which proves nothing either
+        if isinstance(res, dict) and "orders_left" in res:
+            left = res["orders_left"]
+            if left is None:
+                raise RuntimeError("cancel-all sent but the open orders could not be read back — check them on the exchange")
+            if left:
+                raise RuntimeError(f"orders still open after cancel-all: {left} — cancel them on the exchange")
         return True
     for o in regular:
         order.cancel_order(env, sym, _oid(o))
