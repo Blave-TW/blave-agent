@@ -354,7 +354,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
   ok("6 中途斷了、步驟超限、連不上:兩份同一句", ["part", "max", "net"].every((k) => sentence(k, "local") === sentence(k, "cloud") && sentence(k, "local") === STR.zh["kf." + k]));
   // 操作對象那個每輪狀態:初值本機、turnFresh 歸回本機、送出時在 turnFresh 之後才寫;手機來的那一輪(started → turnFresh(null))與重載後接上的(新分頁狀態的初值)都是本機
   { const tf = fnOf(app, "turnFresh"), sm = fnOf(app, "submitMessage");
-    ok("6 turnFresh 把操作對象歸回本機、記錄換成「不是這個畫面送出的」", /turnEnv = "local";/.test(tf) && /turnRec = recNew\(\);/.test(tf) && /turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null;/.test(tf) && /turnFromKf = null;/.test(tf) && /turnSeen = true;/.test(tf) && (app.match(/turnSeen = true/g) || []).length === 1 && /if \(CS\.main\.get\(sessionId\)\) turnSeen = false;/.test(sm) && !/tabKf/.test(tf));
+    ok("6 turnFresh 把操作對象歸回本機、記錄換成「不是這個畫面送出的」", /turnEnv = "local";/.test(tf) && /turnRec = recNew\(\);/.test(tf) && /turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null;/.test(tf) && /turnFromKf = null;/.test(tf) && /turnSeen = true;/.test(tf) && (app.match(/turnSeen = true/g) || []).length === 1 && /if \(CS\.main && CS\.main\.get\(sessionId\)\) turnSeen = false;/.test(sm) && !/tabKf/.test(tf));
     ok("6 送出時:viewing 先存區域變數,turnFresh 跑完才寫進狀態(雲端 → cloud,其餘 local),同一處建這一輪的記錄",
       /turnFresh\(bubble\);\n\s*turnRec = \{ \.\.\.recNew\(\), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!\(opts && opts\.handoff\) \};\n\s*turnEnv = viewing && viewing\.env === "cloud" \? "cloud" : "local";\n\s*turnFromKf = \(opts && opts\.fromKf\) \|\| null;/.test(sm)
       && sm.indexOf("const viewing = ") < sm.indexOf("turnFresh(bubble)") && (sm.match(/turnEnv = /g) || []).length === 1);

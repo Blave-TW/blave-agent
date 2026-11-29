@@ -4426,7 +4426,7 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
       turnFromKf = (opts && opts.fromKf) || null;
       // 主行程那邊這條對話有一輪還在跑、而這個分頁沒看到它開跑(重開視窗後建回來的分頁,畫面以為是閒的):這一句會被回 busy,
       // 原本那一輪結束時不能因為這次送出就被當成從頭看到
-      if (CS.main.get(sessionId)) turnSeen = false;
+      if (CS.main && CS.main.get(sessionId)) turnSeen = false;
       return true;
     });
     if (!step2) return false;
@@ -4455,8 +4455,7 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
         faultCard().set(sysLz(() => ({ text: t("minv.chat"), label: t("minv.btn"), out: true, on: () => setOpen().then(() => { setCat("display"); $("set-up-btn").hidden ? null : $("set-up-btn").focus(); }) })));
         unsend(); unlock(); return false;
       }
-      turnSeen = false;   // 主行程說這條還有一輪在跑:這個畫面沒有從頭看到它
-      unsend(); addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; unlock(); return false;
+      unsend(); addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; turnSeen = false; unlock(); return false;   // turnSeen:主行程說這條還有一輪在跑,這個畫面沒有從頭看到它
     });
   } catch (e) {
     return fail(e);
