@@ -6651,7 +6651,7 @@ function cxChkTextCloud(r) {
     : c === "UNDELIVERED" ? (trSendError({ error: d.error, kind: d.kind || "undelivered", machineState: d.machineState }, "connect", "cloud") || t("side.stopped"))
     : t("cx.chk.unknown");
 }
-/* 改金鑰驗證碼(api key_change_gate:帳號 24 小時內配對過新手機)。關卡擋下時連接框換成驗證碼那一步,雲端連接與雲端群益共用;
+/* 改金鑰驗證碼(api key_change_gate:帳號 24 小時內配對過新手機)。關卡擋下時連接框換成驗證碼那一步,雲端連接、雲端群益與雲端永豐共用;
    狀態與字串照網頁 js/key_verify.js 的 view／statusText。until = 這道關自己消失的時間,不是鎖的時間 */
 const KC_GATE = { KEY_CHANGE_VERIFY: 1, KEY_CHANGE_CODE_INVALID: 1, VERIFY_LOCKED: 1 };
 const KC_REASON = { cooldown: "cooldown", limited: "limited", send_failed: "failed" };
@@ -6691,7 +6691,7 @@ function kcNext(kc, r) {
   else { if (kc && c !== "UNDELIVERED" && c !== "UNKNOWN") kcTrack("ok"); return null; }
   return { code: "", view: kcView(r, kc && kc.view) };
 }
-/* 驗證碼那一步的內容(框標題與主鈕由呼叫端換):原因、寄送狀態、欄位、紅字、時間句。碼只在 holder.code(CXF.kc / CAP.kc),
+/* 驗證碼那一步的內容(框標題與主鈕由呼叫端換):原因、寄送狀態、欄位、紅字、時間句。碼只在 holder.code(CXF.kc / CAP.kc / SP.kc),
    退回表單、框關掉、通過就丟。sync = 打字時只改主鈕能不能按,不重畫 */
 function kcStep(holder, busy, ok, sync) {
   const v = holder.view, w = trEl("div", "cx-kc-step");
@@ -6716,6 +6716,7 @@ function kcFocus(kc) { const f = kc && kc.view.dead ? $("cx-cancel") : $("cx-kc"
 // 取消／✕／Esc:驗證碼那一步開著 → 退回表單(用戶剛填的金鑰還在),焦點回送出鈕;沒開 → 關框
 function cxDismiss() {
   if (CXF.env === "cloud" && CXF.venue === CAPITAL && typeof CAP !== "undefined" && CAP.kc) return capKcBack();
+  if (CXF.env === "cloud" && CXF.venue === "sinopac" && typeof SP !== "undefined" && SP.kc) return spKcBack();
   if (!CXF.kc) return cxModalClose(false);
   CXF.kc = null; CXF.res = null; cxBag().sig.cxm = null; cxModalPaint();
   const go = $("cx-go");

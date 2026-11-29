@@ -146,7 +146,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
     const spki = publicKey.export({ type: "spki", format: "der" }).toString("base64"), KID = "0123456789abcdef0123456789abcdef";
     const cs = [], replies = [];
-    const C = CS.createSinopacCloud({ send: async (cmd, args) => { cs.push({ cmd, args }); return replies.shift() || { ok: true, result: {} }; },
+    const C = CS.createSinopacCloud({ send: async (cmd, args, secrets, o) => { cs.push({ cmd, args, o }); return replies.shift() || { ok: true, result: {} }; },
       pick: async () => "/x/A123456789.pfx", stat: () => ({ size: 5 }), readFile: () => Buffer.from("PFXv1") });
     const openEnv = (e) => { const aes = crypto.privateDecrypt({ key: privateKey, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, Buffer.from(e.ek, "base64"));
       const ct = Buffer.from(e.ct, "base64"), d = crypto.createDecipheriv("aes-256-gcm", aes, Buffer.from(e.iv, "base64")); d.setAAD(Buffer.from(KID)); d.setAuthTag(ct.subarray(ct.length - 16));
@@ -163,6 +163,26 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     replies.push({ ok: true, result: { key_id: KID, alg: "RSA-OAEP-256+A256GCM", spki } }, { ok: false, kind: "rejected", error: "ValueError: KEY_EXPIRED: request a new key" },
       { ok: true, result: { key_id: KID, alg: "RSA-OAEP-256+A256GCM", spki } }, { ok: true, result: { cert: {} } });
     ok("6 KEY_EXPIRED:重要一把、只重試一次", (await C.upload(F)).code === "OK" && cs.map((x) => x.cmd).join() === "sinopac_pfx_key,sinopac_pfx,sinopac_pfx_key,sinopac_pfx");
+    cs.length = 0;
+    // 改金鑰驗證碼(api 關卡擋 sinopac_pfx):碼與語言只隨 sinopac_pfx 那一趟交給 cloudcmd;帶碼那趟過了關卡、主機回 KEY_EXPIRED,
+    // 重試照帶同一組 → api 回 KEY_CHANGE_CODE_EXPIRED,原樣交回畫面(renderer 不帶碼整包再送,同 capital.js capSaveCreds)
+    const KR = () => ({ ok: true, result: { key_id: KID, alg: "RSA-OAEP-256+A256GCM", spki } });
+    replies.push(KR(), { ok: false, kind: "undelivered", error: "KEY_CHANGE_VERIFY", gate: { until: null, sent: true } });
+    const g1 = await C.upload(Object.assign({}, F, { keyChangeCode: "123456", lang: "zh" }));
+    ok("6 驗證碼:只隨 sinopac_pfx(sinopac_pfx_key 不帶);關卡代號原樣、明細給畫面、標 fromPfx",
+      g1.code === "KEY_CHANGE_VERIFY" && g1.detail.sent === true && g1.fromPfx === true && cs[0].cmd === "sinopac_pfx_key" && !cs[0].o
+      && cs[1].cmd === "sinopac_pfx" && cs[1].o.keyChangeCode === "123456" && cs[1].o.lang === "zh");
+    cs.length = 0;
+    replies.push(KR(), { ok: false, kind: "rejected", error: "ValueError: KEY_EXPIRED: request a new key" },
+      KR(), { ok: false, kind: "undelivered", error: "KEY_CHANGE_CODE_EXPIRED", gate: { until: null } });
+    const g2 = await C.upload(Object.assign({}, F, { keyChangeCode: "123456", lang: "zh" }));
+    ok("6 驗證碼＋KEY_EXPIRED:重試帶同一組碼、回 KEY_CHANGE_CODE_EXPIRED 交回畫面(不自己吞掉)",
+      g2.code === "KEY_CHANGE_CODE_EXPIRED" && g2.fromPfx === true && cs.map((x) => x.cmd).join() === "sinopac_pfx_key,sinopac_pfx,sinopac_pfx_key,sinopac_pfx"
+      && cs[1].o.keyChangeCode === "123456" && cs[3].o.keyChangeCode === "123456");
+    cs.length = 0;
+    replies.push({ ok: false, kind: "undelivered", error: "OFFLINE" });
+    const g3 = await C.upload(Object.assign({}, F, { keyChangeCode: "123456" }));
+    ok("6 驗證碼:拿公鑰那一步就失敗 = 沒到關卡(不標 fromPfx,畫面不記 ok)", g3.code === "UNDELIVERED" && !g3.fromPfx && cs.length === 1);
     cs.length = 0;
     ok("6 步驟對到 sinopac_* 指令,不帶參數", (await C.step("start")).code === "OK" && cs[0].cmd === "sinopac_finish" && JSON.stringify(cs[0].args) === "{}" && (await C.step("bind")).code === "BAD_ARGS");
     C.forget();

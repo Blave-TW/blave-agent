@@ -502,6 +502,42 @@ answers.append(None)
 sc.run_probe()
 check(sc.read_status()["sim"]["status"] == "passed" and sc.read_status()["probe"]["state"] == "ok",
       "8 a later login that reads signed passes the signing step")
+# the signing review's checks are not a login on row ②: probe is never marked running for them (the page
+# flashed 登入中… every SIM_CHECK_EVERY_S), each check still lands as a fresh probe section; a plain probe
+# is still marked running and pushed
+seen, pushed = [], []
+
+
+def _fake_review(flag, timeout, local):
+    if flag == "--sim-test":
+        with open(sc._paths()["sim"], "w") as f:
+            json.dump({"ok": True, "read_at": time.time()}, f)
+        return 0
+    seen.append(sc.read_status()["probe"].get("status"))
+    return _fake_run(flag, timeout, local)
+
+
+def _push():
+    st = sc.read_status()
+    pushed.append((st["probe"].get("status"), st["sim"].get("status")))
+
+
+sc._run_worker = _fake_review
+_every, sc.SIM_CHECK_EVERY_S = sc.SIM_CHECK_EVERY_S, 0
+sc._update("probe", reset=True, status="failed", state="not_signed", retry_at=1)
+sc._update("sim", reset=True, status="ask")
+answers.extend(["NOT_SIGNED", "TIMEOUT", None])
+_rv = sc.run_sim_test(push=_push)
+_pr = sc.read_status()["probe"]
+check(_rv == {"sim": "passed"} and seen == ["failed", "failed", "failed"] and "running" not in [p for p, _ in pushed]
+      and [s for _, s in pushed] == ["running", "review"] and _pr["status"] == "ok" and "retry_at" not in _pr,
+      "8 the signing review's checks never mark probe running (no 登入中… flash); each check resets the section",
+      (seen, pushed, _pr))
+pushed.clear()
+answers.append("KEY")
+sc.run_probe(push=_push)
+check(pushed == [("running", "passed")], "8 a plain probe (確認登入／再查一次) is still marked running and pushed", pushed)
+sc.SIM_CHECK_EVERY_S = _every
 sc._run_worker = _real_run
 # the simulation window: weekdays 08:00–18:00 Taipei cloud, –20:00 desktop
 _mon = 1763337600 - 8 * 3600  # 2025-11-17 00:00 Taipei, a Monday

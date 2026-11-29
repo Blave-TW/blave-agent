@@ -264,6 +264,39 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(CX_PLAN1_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d].trim() !== wp[w].trim());
   ok(`連接框案一的字 ${lang} 兩邊逐字一致(${Object.keys(CX_PLAN1_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// 永豐期貨開通精靈(web 工作頁雲端開通,spec sinopac-web-connect §9 表面表第二列;參照面電腦版 renderer/sinopac.js 雲端視角):
+// web 每一個 workspace_sino_* 要嘛在 SINO_PAIRS 跟電腦版逐字同(zh / en,佔位兩邊都是 {x}),要嘛在 SINO_WEB_ONLY 附理由,否則紅
+const SINO_PAIRS = { "sp.title": "workspace_sino_title", "sp.keyPage": "workspace_sino_key_page", "sp.permCloud": "workspace_sino_perm_cloud",
+  "sp.pfx": "workspace_sino_pfx", "sp.pfxPick": "workspace_sino_pfx_pick", "sp.pfxHint": "workspace_sino_pfx_hint", "sp.pfxPicked": "workspace_sino_pfx_picked",
+  "sp.pfxOther": "workspace_sino_pfx_other", "sp.id": "workspace_sino_id", "sp.idHint": "workspace_sino_id_hint", "sp.pwOther": "workspace_sino_pw_other",
+  "sp.caPw": "workspace_sino_ca_pw", "sp.caPwHint": "workspace_sino_ca_pw_hint", "sp.storeCloud": "workspace_sino_store_cloud", "sp.storeTipCloud": "workspace_sino_store_tip_cloud",
+  "cx.chk.keyFormatV": "workspace_sino_err_key_fmt", "sp.err.idFmt": "workspace_sino_err_id_fmt", "sp.err.pfxFile": "workspace_sino_err_pfx_file",
+  "sp.err.pfxOpen": "workspace_sino_err_pfx_open", "sp.err.caPw": "workspace_sino_err_ca_pw", "sp.err.pfxExp": "workspace_sino_err_pfx_exp",
+  "sp.s.setup": "workspace_sino_s_setup", "sp.s.setupFail": "workspace_sino_setup_fail", "sp.s.login": "workspace_sino_s_login", "sp.s.loginRun": "workspace_sino_s_login_run",
+  "sp.s.loginDone": "workspace_sino_s_login_done", "sp.s.sim": "workspace_sino_s_sim", "sp.s.simRun": "workspace_sino_s_sim_run", "sp.s.simWait": "workspace_sino_s_sim_wait",
+  "sp.s.simDone": "workspace_sino_s_sim_done", "sp.s.worker": "workspace_sino_s_worker", "sp.s.workerRun": "workspace_sino_s_worker_run", "sp.s.workerFail": "workspace_sino_s_worker_fail",
+  "sp.confirm": "workspace_sino_confirm", "sp.err.key": "workspace_sino_err_key", "sp.err.noFut": "workspace_sino_err_no_fut", "sp.err.cert": "workspace_sino_err_cert",
+  "sp.fixCert": "workspace_sino_fix_cert", "sp.err.full": "workspace_sino_err_full", "sp.err.fullHint": "workspace_sino_err_full_hint", "sp.err.net": "workspace_sino_err_net",
+  "sp.err.unknown": "workspace_sino_err_unknown", "sp.err.version": "workspace_sino_err_version", "sp.err.notOpen": "workspace_sino_err_not_open",
+  "sp.err.workerOn": "workspace_sino_err_worker_on", "sp.err.notBound": "workspace_sino_err_not_bound", "sp.err.sendAgain": "workspace_sino_err_send_again",
+  "sp.sim.do": "workspace_sino_sim_do", "sp.sim.hint": "workspace_sino_sim_hint", "sp.signPage": "workspace_sino_sign_page", "sp.sim.go": "workspace_sino_sim_go",
+  "sp.sim.closedCloud": "workspace_sino_sim_closed_cloud", "sp.sim.wait": "workspace_sino_sim_wait", "sp.sim.notYet": "workspace_sino_sim_not_yet",
+  "sp.sim.notYetHint": "workspace_sino_sim_not_yet_hint", "sp.sim.rej": "workspace_sino_sim_rej", "sp.sim.again": "workspace_sino_sim_again", "sp.done.lead": "workspace_sino_done_lead",
+  "sp.ub.x0": "workspace_sino_ub_x0", "sp.head.stopped": "workspace_sino_head_stopped", "sp.err.notSigned": "workspace_sino_err_not_signed",
+  "sp.ev.unreachMin": "workspace_sino_ev_unreach_min", "sp.ev.unreachHour": "workspace_sino_ev_unreach_hour", "sp.ev.unreachNote": "workspace_sino_ev_unreach_note",
+  "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long" };
+const SINO_WEB_ONLY = {
+  workspace_sino_err_host_old: "引的是各表面自己的更新鈕(網頁「立即更新」、電腦版 sp.err.hostOld「更新雲端主機」),同 evRestartStopFailedNote",
+  workspace_sino_key_retry: "網頁主機金鑰過期自動重送前的那一句;電腦版 0.1.65 由 cloud_sinopac 帶碼重試、撞到用掉的碼改走驗證碼重寄(cx.kc.resent),字待裁" };
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  const bad = Object.entries(SINO_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
+  ok(`永豐開通精靈 ${lang} 兩邊逐字一致(${Object.keys(SINO_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+  const paired = new Set(Object.values(SINO_PAIRS)), webKeys = Object.keys(wp).filter((k) => k.indexOf("workspace_sino_") === 0);
+  const loose = webKeys.filter((k) => !paired.has(k) && !SINO_WEB_ONLY[k]), gone = Object.keys(SINO_WEB_ONLY).filter((k) => typeof wp[k] !== "string");
+  ok(`永豐開通精靈 ${lang}:網頁每一個 workspace_sino_* 都在配對表或豁免表(${webKeys.length} 個),豁免表沒有網頁已拿掉的`, webKeys.length >= 67 && loose.length === 0 && gone.length === 0,
+    "沒配對:" + loose.join(", ") + (gone.length ? ";豁免表多出:" + gone.join(", ") : ""));
+}
 // Bitget 換帳戶類型:對不上的暫停句與清單(halt.mismatch)、事件列兩型(venue_mode_switched／venue_stops_missing)——zh / en 逐字一致,
 // 任一邊找不到這個 key 也算紅(稽核 v033-integ 第二輪 R2-P3-3)
 const BITGET_PAIRS = {

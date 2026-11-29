@@ -282,14 +282,17 @@ def probe_state(obj, rc):
     return st
 
 
-def run_probe(local=False, push=None):
-    _update("probe", status="running", reset=True)
-    if push:
-        push()
+def run_probe(local=False, push=None, review=False):
+    """review: one of the signing review's checks. Row ② is not marked running for it — the page
+    stays on s-review instead of flashing 登入中… every SIM_CHECK_EVERY_S."""
+    if not review:
+        _update("probe", status="running", reset=True)
+        if push:
+            push()
     started = time.time() - 1
     rc = _run_worker("--once", PROBE_TIMEOUT_S, local)
     st = probe_state(_read_since(_paths()["probe"], started), rc)
-    _update("probe", status="ok" if st["state"] == "ok" else "failed", **st)
+    _update("probe", reset=review, status="ok" if st["state"] == "ok" else "failed", **st)
     if st["state"] == "not_signed":
         sim = (read_status() or {}).get("sim") or {}
         if sim.get("status") not in ("sent", "review"):
@@ -346,7 +349,7 @@ def run_sim_test(local=False, push=None):
         push()
     for n in range(1, SIM_CHECKS + 1):
         time.sleep(SIM_CHECK_EVERY_S)
-        st = run_probe(local, push)
+        st = run_probe(local, push, review=True)
         _update("sim", status="review", checks=n)
         if st["state"] == "ok":
             _update("sim", status="passed")

@@ -4707,7 +4707,9 @@ app.whenReady().then(() => {
     handle("sinopac-cloud-pick", () => spCloud().pick(), spDenied);
     handle("sinopac-cloud-upload", (_e, a) => {
       const s = (k) => (a && typeof a[k] === "string" ? a[k] : "");
-      return spCloud().upload({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword") });
+      // 改金鑰驗證碼:同 cloud-connect,形狀不對的碼不帶(cloudcmd 再驗一次、每趟鑄新的 request_id)
+      const code = require("./cloudcmd").KEY_CHANGE_CODE_RE.test(s("keyChangeCode")) ? s("keyChangeCode") : null;
+      return spCloud().upload({ apiKey: s("apiKey"), secret: s("secret"), personId: s("personId"), caPassword: s("caPassword"), keyChangeCode: code, lang: s("lang") });
     }, spDenied);
     handle("sinopac-cloud-step", (_e, name) => spCloud().step(String(name || "")), spDenied);
   }

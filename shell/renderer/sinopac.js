@@ -6,7 +6,8 @@
    - 簽署那一列(③)只在登入讀到 NOT_SIGNED 才出現(Wei 11-17);已簽的人一輩子看不到它。
    - 登入失敗不自動再登(永豐 451 會越試越久):每次都要用戶按。
    用到 capital.js 的 capSec / capRow / capBtn / capActs / capErr / capDo / capFrag / capDate、trade.js 的 $ / t / trEl / CXF / TR_BAGS /
-   cxModalClose / cxVenueField / cxStep / cxIcon / trBurstBump / trTwd、app.js 的 trackFeature / srSay——都在呼叫時才取。 */
+   cxModalClose / cxVenueField / cxStep / cxIcon / trBurstBump / trTwd / kcNext / kcStep / kcGo / kcSay / kcFocus / kcReady、
+   app.js 的 trackFeature / srSay——都在呼叫時才取。 */
 const SINOPAC = "sinopac";
 const SP_KEY_URL = "https://www.sinotrade.com.tw/newweb/PythonAPIKey/";   // spec §11:建金鑰頁(reference Step 1)
 // 永豐簽署中心(取自 Shioaji 官方文件;待 Wei 確認後才算定案,spec §11)。旗標關著時整個框都不出
@@ -38,10 +39,11 @@ const SP_REFILL = ["REBOUND", "NO_SECRETS", "SECRETS_STALE", "NO_CREDS", "NOT_BO
 const SP_FEATURE = { form: "sinf_form_saved", sign: "sinf_sign_open", sim: "sinf_sim_sent", signed: "sinf_signed", ready: "sinf_ready", relogin: "sinf_relogin" };
 
 /* phase:"form"(表單)/"flow"(清單)。fix:從登入失敗回表單時只清哪一類("key" | "cert" | null)。
-   capw:第五格「憑證密碼」展開了沒有。relogin:從〔重新登入〕進來(主鈕是〔確認登入〕) */
+   capw:第五格「憑證密碼」展開了沒有。relogin:從〔重新登入〕進來(主鈕是〔確認登入〕)。
+   kc:雲端改金鑰驗證碼那一步(trade.js kcNext);碼只在這裡,退回表單、關框、通過就丟,表單的五個值照舊留著 */
 const spBlank = () => ({ phase: "form", fix: null, apiKey: "", secret: "", id: "", caPw: "", capw: false, idBad: false, picked: false,
   busy: false, rekey: false, msg: null, sent: null, info: null, seen: {}, sig: null, started: false, relogin: false, reloginAt: null,
-  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, timer: null });
+  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, timer: null, kc: null });
 let SP = spBlank();
 
 /* ── 純邏輯(tests/check_shell_sinopac_view.js 從原文切出來跑;這一段不准碰 DOM)── */
@@ -54,7 +56,9 @@ function spRunning(sc, sent, now) {
   const s = (k, v) => spSec(sc, k).status === v && fresh(spSec(sc, k));
   if (s("worker", "running")) return "start";
   if (s("sim", "running")) return "sim_test";
-  if (s("probe", "running")) return "probe";
+  // 審核中的每一次查簽署(runtime run_sim_test 每 SIM_CHECK_EVERY_S 登入一次)不是第 ② 列的登入:舊版 runtime 會把它標成 probe running,
+  // 照畫會每 3 分鐘閃一下「登入中…」——審核中就維持 s-review(spcView 往下接)
+  if (s("probe", "running") && spSec(sc, "sim").status !== "review") return "probe";
   if (s("setup", "running")) return "setup";
   // 換金鑰的接回在等再試一次(TIMEOUT／451):登入那一列照失敗那一態畫(451 帶時間),鈕由 spBusy 鎖住
   if (spBusy(sc, now) && sc.busy === "sinopac_local:resume" && s("probe", "failed")) return sent ? sent.step : null;
@@ -203,20 +207,36 @@ async function spPick() {
 // 表單送出:本機打開憑證(不登入永豐)→ 過了就進清單;錯掛在欄位下,框不關
 async function spcGo() {
   if (SP.busy || spDown() || !spFormReady(SP, SP.info)) return;
+  const kc0 = SP.kc;
+  if (kc0 && !kcReady(kc0)) return;   // 碼沒滿 6 位(或沒有碼可輸):Enter 也不能用空欄位重送
   SP.busy = true; SP.msg = null; spPaint();
   const a = SP.fix === "cert" ? { apiKey: null, secret: null, personId: null } : { apiKey: SP.apiKey.trim(), secret: SP.secret.trim(), personId: SP.fix === "key" ? null : SP.id.trim().toUpperCase() };
   // 一格(Wei 11-17):沒展開第五格 = 憑證密碼就是身分證字號(""),改金鑰時沿用存著的那個
   a.caPassword = SP.capw ? SP.caPw : SP.fix ? null : "";
-  let r = null;
+  let r = null, expired = false;
+  // 雲端每一包都要整組(主機那一端不沿用):改金鑰時身分證、憑證密碼要重填,檔案在同一個框裡留著。
+  // 改金鑰驗證碼(同 capital.js capSaveCreds):每趟都是新的 request_id;碼過期 = 不帶碼整包再送一次,讓 api 寄新的一組
+  const up = (code) => window.blave.sinopacCloudUpload({ apiKey: SP.apiKey, secret: SP.secret, personId: SP.id, caPassword: SP.capw ? SP.caPw : "", keyChangeCode: code || undefined, lang: LANG });
   try {
-    // 雲端每一包都要整組(主機那一端不沿用):改金鑰時身分證、憑證密碼要重填,檔案在同一個框裡留著
-    if (spCloud()) r = await window.blave.sinopacCloudUpload({ apiKey: SP.apiKey, secret: SP.secret, personId: SP.id, caPassword: SP.capw ? SP.caPw : "" });
-    else r = await window.blave.sinopacBind(a);
+    if (spCloud()) {
+      r = await up(kc0 && kc0.code);
+      if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await up(null); }
+    } else r = await window.blave.sinopacBind(a);
   } catch (_) { }
+  const sent = !!r && (r.code === "OK" || r.code === "SENT");
+  if ($("cx-scrim").hidden) { SP.busy = false; return; }   // 等的時候關了框:結果不上畫面(雲端收下的那一包,下一份回報照樣帶出來)
+  // 送碼途中退回了表單:沒過的結果不上畫面;過了照走(那一包已經進佇列)
+  if (kc0 && SP.kc !== kc0 && !sent) { SP.busy = false; SP.sig = null; spPaint(); return; }
+  if (spCloud()) {
+    // 關卡擋下 → 框換成驗證碼那一步,主鈕〔確認〕用同一組欄位重新封、重新送。只有 sinopac_pfx 那一趟的回覆算關卡的結果(fromPfx):
+    // 拿公鑰那一步失敗時碼沒用到,不記 ok
+    const kc = kcNext(kc0, sent ? { code: "OK" } : r && r.fromPfx ? Object.assign({}, r, { expired }) : { code: "UNDELIVERED" });
+    SP.kc = kc;
+    if (kc) { SP.busy = false; SP.sig = null; spPaint(); srSay(kcSay(kc.view)); kcFocus(kc); return; }
+  }
   // 雲端:sinopac_pfx 是主機的長步驟,收下了(OK／SENT)也還不知道憑證打不打得開——表單留著、主鈕轉圈,等回報的 cert(spAdvance)
-  if (spCloud() && r && (r.code === "OK" || r.code === "SENT")) { SP.awaitCert = { at: Date.now() / 1000 - 5 }; spBurst(); SP.sig = null; spPaint(); return; }
+  if (spCloud() && sent) { SP.awaitCert = { at: Date.now() / 1000 - 5 }; spBurst(); SP.sig = null; spPaint(); return; }
   SP.busy = false;
-  if ($("cx-scrim").hidden) return;
   if (r && r.code === "OK") {
     spTrack("form");
     SP.apiKey = ""; SP.secret = ""; SP.caPw = ""; SP.id = ""; SP.fix = null; SP.phase = "flow"; SP.relogin = false; SP.rekey = false;
@@ -463,13 +483,14 @@ function spFoot(view) {
   // 雲端的表單:鈕上方講目的地「雲端 · 真錢 · 永豐期貨」(同其他交易所的雲端連接框)
   const dest = spCloud() && view === "f";
   where.hidden = !dest; where.textContent = dest ? t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText("real"), venue: t("sp.venue") }) : "";
-  const label = view === "f" ? (SP.busy ? t("cx.connecting") : SP.rekey ? t("cx.changeKey") : t("cx.connect")) : view === "done" ? t("pres.done.ok") : null;
+  // 驗證碼那一步:主鈕〔確認〕、取消退回表單(同 capital.js capFoot)
+  const label = SP.kc ? t("cx.kc.ok") : view === "f" ? (SP.busy ? t("cx.connecting") : SP.rekey ? t("cx.changeKey") : t("cx.connect")) : view === "done" ? t("pres.done.ok") : null;
   // 換金鑰路徑:送出鈕正上方講下單會先停(copy.md #4,同群益 capFoot 的 .foot-msg);首次開通、登入失敗回來的表單不出
   let msg = $("sp-foot-msg");
   if (view === "f" && SP.rekey) { if (!msg) { msg = trEl("span", "foot-msg"); msg.id = "sp-foot-msg"; go.parentNode.insertBefore(msg, go.parentNode.firstChild); } msg.textContent = t("sp.rekeyNote"); }
   else if (msg) msg.remove();
   go.hidden = !label;
-  if (label && go.textContent.trim() !== label) {
+  if (label && (go.textContent.trim() !== label || !!go.querySelector(".spin16") !== (view === "f" && SP.busy))) {
     go.textContent = "";
     if (view === "f" && SP.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
     go.append(label);
@@ -482,11 +503,14 @@ function spFoot(view) {
 // 表單的主鈕在該填的格填滿、身分證格式對之前真 disabled(同 cxKeysBlank)
 function spSyncGo(view) {
   const v = view || SP.view, go = $("cx-go");
+  if (SP.kc) { go.disabled = false; return kcGo(go, SP.kc, spDown() || SP.busy); }
+  go.classList.remove("is-lock");
   const off = spDown() || SP.busy || (v === "f" && !spFormReady(SP, SP.info));
   go.disabled = v === "f" && !SP.busy && !spFormReady(SP, SP.info);
   go.setAttribute("aria-disabled", off ? "true" : "false");
 }
 function spPrimary() {
+  if (SP.kc) { if (kcReady(SP.kc) && !SP.busy && !spDown()) spcGo(); return; }
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   if (SP.view === "f") return spcGo();
   if (SP.view === "done") { cxModalClose(true); if (!(TR.open && TR.view === "tr")) trOpen(); }
@@ -501,7 +525,7 @@ function spPaint() {
   view = spcView(sc, SP, ctx);
   SP.view = view;
   const box = $("cx-body");
-  $("cx-title").textContent = t(view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事
+  $("cx-title").textContent = t(SP.kc ? "cx.kc.title" : view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事
   $("cx-modal").querySelector(".modal-head").classList.toggle("cloud", spCloud());
   $("cx-env").hidden = false; $("cx-env").textContent = t(spCloud() ? "env.cloud" : "env.local");
   spFoot(view);
@@ -511,13 +535,14 @@ function spPaint() {
   if (SP.timer) { clearTimeout(SP.timer); SP.timer = null; }
   const due = view === "r-451" ? (spSec(sc, "probe").retry_at || 0) * 1000 : view === "s-closed" || view === "s-twip" ? spNextOpen(sc, Date.now()) : null;
   if (due && due > Date.now()) SP.timer = setTimeout(() => { SP.sig = null; SP.simClosed = false; spPaint(); }, Math.min(due - Date.now() + 500, 2 ** 31 - 1));
-  const sig = LANG + "|" + JSON.stringify([view, sc, SP.busy, SP.msg, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
+  const sig = LANG + "|" + JSON.stringify([view, sc, SP.busy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);
   if (SP.sig === sig && box.firstChild) return;
   SP.sig = sig;
   const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
-  if (view === "f") box.appendChild(spFormBody());
+  if (SP.kc) box.appendChild(kcStep(SP.kc, SP.busy, spPrimary, () => spSyncGo()));
+  else if (view === "f") box.appendChild(spFormBody());
   else if (view === "done") box.appendChild(spDoneBody(sc));
   else box.appendChild(spRows(view, sc));
   const slot = trEl("div", ""); slot.setAttribute("role", "status"); box.appendChild(slot);
@@ -527,6 +552,12 @@ function spPaint() {
   spSyncGo(view);
   const back = hadId && $(hadId);
   if (back && !back.disabled) back.focus();
+}
+// 驗證碼那一步按取消／✕／Esc(trade.js cxDismiss):退回表單(五個值留著),焦點回〔連接帳戶〕
+function spKcBack() {
+  SP.kc = null; SP.msg = null; SP.sig = null; spPaint();
+  const go = $("cx-go"), f = go && !go.hidden && go.getAttribute("aria-disabled") !== "true" ? go : $("cx-body").querySelector("input:not([disabled]), button:not([disabled])");
+  if (f) f.focus();
 }
 function spFootRestore() { const go = $("cx-go"); go.classList.remove("is-busy"); const msg = $("sp-foot-msg"); if (msg) msg.remove(); }
 

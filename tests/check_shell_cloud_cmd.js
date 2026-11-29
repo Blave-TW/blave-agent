@@ -312,9 +312,24 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     const w2 = world({ ackRes: ackDone() });
     await w2.cmd.send("halt", {}, null, { keyChangeCode: "123456", lang: "zh" });
     await w2.cmd.send("credentials", {}, sec, { keyChangeCode: "12345x", lang: "fr" });
-    t("關卡:碼與 lang 只隨 credentials;形狀不對的碼、不認得的語言不送",
+    t("關卡:碼與 lang 只隨 credentials／sinopac_pfx;形狀不對的碼、不認得的語言不送",
       !("key_change_code" in w2.posts[0].b) && !("lang" in w2.posts[0].b)
       && !("key_change_code" in w2.posts[2].b) && !("lang" in w2.posts[2].b));
+    // 永豐的金鑰封在 sinopac_pfx 裡(api agent_command.KEY_BIND_COMMANDS):碼與 lang 隨它;拿公鑰的 sinopac_pfx_key、其他永豐指令不帶
+    const w3 = world({ ackRes: ackDone() }), o3 = { keyChangeCode: "123456", lang: "en" };
+    for (const c of ["sinopac_pfx", "sinopac_pfx_key", "sinopac_probe", "capital_pfx"]) await w3.cmd.send(c, {}, null, o3);
+    const b3 = w3.posts.filter((p) => p.u.indexOf("/ack") < 0).map((p) => p.b);
+    t("關卡:sinopac_pfx 帶碼與 lang(碼一樣要 6 碼);sinopac_pfx_key／sinopac_probe／capital_pfx 不帶;KEY_GATE_CMDS = api KEY_BIND_COMMANDS",
+      b3.length === 4 && b3[0].cmd === "sinopac_pfx" && b3[0].key_change_code === "123456" && b3[0].lang === "en"
+      && b3.slice(1).every((b) => !("key_change_code" in b) && !("lang" in b))
+      && JSON.stringify(M.KEY_GATE_CMDS) === JSON.stringify(["credentials", "sinopac_pfx"]));
+    const w4 = world({ ackRes: ackDone() });
+    await w4.cmd.send("sinopac_pfx", {}, null, { keyChangeCode: "12345x", lang: "fr" });
+    t("關卡:sinopac_pfx 形狀不對的碼、不認得的語言不送", !("key_change_code" in w4.posts[0].b) && !("lang" in w4.posts[0].b));
+    const spH = (/handle\("sinopac-cloud-upload", \(_e, a\) => \{[\s\S]*?\n    \}, spDenied\);/.exec(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")) || [""])[0];
+    t("主行程 sinopac-cloud-upload:碼先過 KEY_CHANGE_CODE_RE 才往下交,lang 原樣給 cloudcmd 再驗",
+      /const code = require\("\.\/cloudcmd"\)\.KEY_CHANGE_CODE_RE\.test\(s\("keyChangeCode"\)\) \? s\("keyChangeCode"\) : null;/.test(spH)
+      && /keyChangeCode: code, lang: s\("lang"\) \}\)/.test(spH));
     const CCap = require("../shell/cloud_capital.js");
     const cap = CCap.createCapital({ send: async () => r1 });
     const sc = await cap.saveCreds({ id: "A123456789", pw: "pw1234" });
@@ -374,7 +389,35 @@ const ackCalls = (w) => w.posts.filter((p) => p.u.indexOf("/ack") >= 0).length;
     // 送碼途中按了取消(CAP.kc 被清掉):沒過的結果不上畫面、不重開這一步
     CAP.kc = { code: "444444", view: sent }; q.push({ code: "KEY_CHANGE_CODE_INVALID", detail: {} });
     const pend = capSaveCreds(then); CAP.kc = null; await pend;
-    t("capSaveCreds:送碼途中退回表單,關卡回應不重開這一步", CAP.kc === null && CAP.msg === null); }
+    t("capSaveCreds:送碼途中退回表單,關卡回應不重開這一步", CAP.kc === null && CAP.msg === null);
+    // 雲端永豐 spcGo(renderer/sinopac.js):同 capSaveCreds 的關卡流程——擋下換驗證碼那一步(表單五格照舊留著)、錯碼留在這一步、
+    // 碼過期(含帶碼那趟主機回 KEY_EXPIRED、重試撞到用掉的碼)不帶碼整包再送一次、通過收起並送 ok、等回報的 cert;拿公鑰失敗不記 ok
+    { const q2 = [], up = [], said2 = [];
+      let SP = { kc: null, busy: false, msg: null, apiKey: "AK", secret: "SK", id: "A123456789", caPw: "", capw: false, fix: null, info: {}, awaitCert: null };
+      const window = { blave: { sinopacCloudUpload: async (a) => { up.push(a.keyChangeCode || null); if (a.lang !== "zh" || a.apiKey !== "AK" || a.personId !== "A123456789") up.push("BAD"); return q2.shift(); } } };   // eslint-disable-line no-unused-vars
+      const spDown = () => false, spFormReady = () => true, spPaint = () => {}, spCloud = () => true, spBurst = () => {}, spTrack = () => {}, spMsgPlace = () => "frame";   // eslint-disable-line no-unused-vars
+      const kcFocus = () => {}, srSay = (x) => said2.push(x), kcSay = (v) => v.status || v.err, LANG = "zh", kcNext = K.kcNext, kcReady = K.kcReady;   // eslint-disable-line no-unused-vars
+      const $ = (id) => (id === "cx-scrim" ? { hidden: false } : null);   // eslint-disable-line no-unused-vars
+      const spcGo = eval("(" + fn(rd("sinopac.js"), "spcGo") + ")"), code = (c) => { if (SP.kc) SP.kc.code = c; };
+      ev.length = 0;
+      q2.push({ code: "KEY_CHANGE_VERIFY", detail: { sent: true }, fromPfx: true }); await spcGo();
+      const gated = !!SP.kc && SP.kc.view.status === "sent" && !SP.busy && SP.msg === null && SP.apiKey === "AK" && SP.id === "A123456789" && ev.join() === "shown";
+      code("12"); await spcGo(); const short = up.length === 1;
+      q2.push({ code: "KEY_CHANGE_CODE_INVALID", detail: {}, fromPfx: true }); code("111111"); await spcGo();
+      const inval = !!SP.kc && SP.kc.code === "" && SP.kc.view.err === "invalid";
+      q2.push({ code: "KEY_CHANGE_CODE_EXPIRED", detail: {}, fromPfx: true }, { code: "KEY_CHANGE_VERIFY", detail: { sent: true }, fromPfx: true }); code("222222"); await spcGo();
+      const resent = !!SP.kc && SP.kc.view.status === "resent";
+      q2.push({ code: "SENT", fromPfx: true }); code("333333"); await spcGo();
+      t("spcGo(雲端永豐):關卡擋下換驗證碼那一步且表單留著、碼沒滿 6 位不送、錯碼留在這一步、過期不帶碼整包再送、通過收起送 ok 並等回報的 cert",
+        gated && short && inval && resent && SP.kc === null && !!SP.awaitCert && SP.busy === true && SP.apiKey === "AK"
+        && JSON.stringify(up) === JSON.stringify([null, "111111", "222222", null, "333333"]) && ev.join() === "shown,ok");
+      SP = Object.assign(SP, { kc: { code: "444444", view: K.kcView({ code: "KEY_CHANGE_VERIFY", detail: { sent: true } }) }, busy: false, awaitCert: null });
+      ev.length = 0; q2.push({ code: "UNDELIVERED", error: "OFFLINE" }); await spcGo();
+      t("spcGo:拿公鑰那一步就失敗(沒 fromPfx)= 碼沒用到,退回表單講錯、不記 ok", SP.kc === null && SP.msg && SP.msg.code === "UNDELIVERED" && ev.length === 0);
+      SP.kc = { code: "555555", view: K.kcView({ code: "KEY_CHANGE_VERIFY", detail: { sent: true } }) }; SP.msg = null;
+      q2.push({ code: "KEY_CHANGE_CODE_INVALID", detail: {}, fromPfx: true });
+      const pend = spcGo(); SP.kc = null; await pend;
+      t("spcGo:送碼途中退回表單,關卡回應不重開這一步", SP.kc === null && SP.msg === null && SP.busy === false); } }
 
   // ── 原文:不 require electron、不 log、不落地 ──
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "cloudcmd.js"), "utf8");
