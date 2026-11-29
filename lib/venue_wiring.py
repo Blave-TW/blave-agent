@@ -1420,6 +1420,106 @@ def sweep_orphan_orders(on_each=None):
     return n
 
 
+PROTECT_LEGS_PATH = "state/protect_legs.json"
+PROTECT_ALERT_EVERY_S = 6 * 3600
+
+
+def _protect_alert(vid, sym, side, err):
+    """protect_resize_failed (P2): the event, else (a runtime without the events channel)
+    the machine's own Telegram. Never raises."""
+    landed = None
+    try:
+        from lib.events import emit
+        landed = emit("protect_resize_failed", venue=vid, symbol=str(sym)[:40], side=side,
+                      error=str(err)[:200])
+    except Exception:
+        pass
+    if landed:
+        return
+    try:
+        from lib.notify import send_text
+        leg = "多單" if side == "long" else "空單"
+        send_text(f"⚠️ {_label(vid)} 上 {sym} {leg}的部位大小變了，止損／止盈單沒能照新數量重掛，還是原本的數量。"
+                  f"部位變大時，多出來的部分沒有交易所停損。下單照常，Blave 每輪會自動再試。"
+                  f"急的話可以到 {_label(vid)} App 自己調整止損數量。")
+    except Exception as e:
+        logging.warning(f"[venue_wiring] protect_resize_failed notice dropped ({e})")
+
+
+def _save_protect_legs(state):
+    try:
+        from lib.winreplace import atomic_replace
+    except ImportError:  # half-updated workspace
+        atomic_replace = os.replace
+    os.makedirs(os.path.dirname(PROTECT_LEGS_PATH), exist_ok=True)
+    tmp = f"{PROTECT_LEGS_PATH}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    atomic_replace(tmp, PROTECT_LEGS_PATH)
+
+
+def resize_protection(on_each=None):
+    """The reconciler, after each completed round: on a venue whose stops close a fixed
+    quantity (venue_traits fixed_qty_stops), a leg whose size changed since the last pass
+    gets the stops its order lib placed re-placed for the new size
+    (resize_protective_orders; a leg with none is left alone). A leg seen for the first
+    time, or one gone flat, is only recorded. Nothing runs while orders are held (HALT,
+    the restart stop, an account hold): the old size stays recorded, so the change is
+    taken up after 啟動下單. A failure keeps the old size too (retried next pass) and is
+    told once per PROTECT_ALERT_EVERY_S per leg. Returns the legs re-placed; a position
+    read that fails raises."""
+    tick = on_each if callable(on_each) else (lambda: None)
+    env = read_env()
+    vid = detect_venue(env)
+    if vid is None or not venue_traits.has(vid, "fixed_qty_stops"):
+        return []
+    order = importlib.import_module(f"lib.order_{vid}")
+    if not hasattr(order, "resize_protective_orders"):
+        logging.warning(f"[venue_wiring] {vid} declares fixed_qty_stops but lib.order_{vid} "
+                        f"has no resize_protective_orders — stops not re-sized")
+        return []
+    from lib import guard
+    if guard.halted() or guard.restart_stopped() or guard.account_held(vid):
+        return []
+    tick()
+    acct = importlib.import_module(f"lib.account_{vid}")
+    now = {f"{p['symbol']}|{p['side']}": float(p.get("size") or 0)
+           for p in acct.get_positions(env) if float(p.get("size") or 0) > 0}
+    try:
+        state = load_json(PROTECT_LEGS_PATH)
+    except FileNotFoundError:
+        state = {}
+    except (OSError, ValueError) as e:
+        logging.warning(f"[venue_wiring] {PROTECT_LEGS_PATH} unreadable ({e}) — sizes recorded afresh")
+        state = {}
+    if not isinstance(state, dict) or state.get("venue") != vid:
+        state = {}
+    prev, alerted = state.get("legs") or {}, state.get("alerted") or {}
+    legs, done = dict(now), []
+    for key, size in sorted(now.items()):
+        was = prev.get(key)
+        if not was or math.isclose(was, size, rel_tol=1e-9, abs_tol=1e-12):
+            continue
+        sym, side = key.rsplit("|", 1)
+        tick()
+        try:
+            res = order.resize_protective_orders(env, sym, side)
+        except Exception as e:
+            legs[key] = was
+            logging.error(f"[venue_wiring] {vid} {key}: stops not re-sized for {size} ({e})")
+            if time.time() - float(alerted.get(key) or 0) >= PROTECT_ALERT_EVERY_S:
+                alerted[key] = time.time()
+                _protect_alert(vid, sym, side, e)
+            continue
+        alerted.pop(key, None)
+        if res:
+            done.append(key)
+            logging.info(f"[venue_wiring] {vid} {key}: stops re-placed for {size} ({res})")
+    _save_protect_legs({"venue": vid, "legs": legs,
+                        "alerted": {k: v for k, v in alerted.items() if k in legs}})
+    return done
+
+
 def _paper_contract_row(env, sym):
     """The paper account's position row for `sym` when it is held in
     contracts (unit "contracts", size in lots, contract_value), else None."""

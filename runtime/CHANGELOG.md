@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **`venue_traits` 加 `fixed_qty_stops`(StockCoin;lib 與 runtime 兩份同改)**:標記「停損／止盈照掛單當時的數量、不跟倉位」的交易所,給 workspace 的 `lib.venue_wiring.resize_protection` 讀(倉位大小變了就把 lib 掛的停損照新數量重掛)。runtime 這邊沒有任何程式讀它,只為維持兩份逐位元相同(`tests/check_venue_traits.py`);隨下一版 runtime 帶,不必單獨發。
+
 ## 1.1.176 — 2026-11-27
 
 - **永豐憑證檔補進 Bash／PowerShell 守門(`agent_turn.CRED_BASH_DENY_RE`;第十二輪安全稽核 agent-core N1)**:原本只認群益、統一的檔名,聊天回合 `cat ../credentials/sinopac_vault.json`(雲端綁永豐時存 API key、secret、憑證密碼、身分證字號與 `live`)、`sinopac_pfx_key.json`、`cd ../credentials && base64 sinopac.pfx` 都不擋;Read／Edit 那層的 glob 本來就有蓋到。現在 `sinopac_vault.json`、`sinopac_pfx_key`、`sinopac.pfx` 跟另外兩家一樣以檔名拒絕。主要影響雲端機隊;電腦版不落 vault,但 `sinopac_service.store` 不論模式都把 `sinopac.pfx` 寫進 credentials/(密碼不落地,風險較低),隨下一版電腦版帶。測試 `tests/check_cred_guard.py` 加永豐的擋／放行案例,另掃 `runtime/`、`lib/` 原始碼裡所有 `<名字>_vault.json`／`<名字>.pfx`／`<名字>_pfx_key.json`,帶路徑與 cd 進去不帶路徑都要擋,下一家券商漏列就紅;Windows 8.3 短檔名(`type SINOPA~1.JSO`,三家同洞)列進 `KNOWN_GAPS`。

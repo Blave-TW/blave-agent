@@ -58,6 +58,14 @@ venue with a lib/order_<id>.py declares the two gate cells explicitly
                      where Binance's bars are per 1000 (1000PEPEUSDT)
   native_kline       the lib.data fetcher that reads this venue's own contract (a
                      strategy only on it is not compared with Binance)
+
+Protective orders, read by lib.venue_wiring.resize_protection:
+  fixed_qty_stops    a stop-loss / take-profit closes the quantity it was placed for,
+                     not the position: after the reconciler sees a leg's size change it
+                     re-places the stops lib/order_<id> placed there for the size held
+                     (its resize_protective_orders). The venues that close the whole
+                     position (closePosition, closeFraction, close / auto_size, Full)
+                     leave it out
 """
 
 import os
@@ -146,7 +154,9 @@ TRAITS = {
               "instrument_class": None, "binance_name_gate": False},
     # no class field read by its libs or documented (references/stockcoin-skill.md):
     # unverified, not compared
-    "stockcoin": {"label": "StockCoin", "instrument_class": None, "binance_name_gate": False},
+    "stockcoin": {"label": "StockCoin", "instrument_class": None, "binance_name_gate": False,
+                  # no close-the-whole-position flag: a STOP closes its own contracts
+                  "fixed_qty_stops": True},
     # the data source itself
     "binance": {"label": "Binance", "instrument_class": None, "binance_name_gate": False},
     # the simulator: no venue contract to compare with

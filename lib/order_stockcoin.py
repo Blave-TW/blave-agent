@@ -60,8 +60,10 @@ StockCoin facts:
   stop would close the next position on that leg. This lib cancels them: a
   close that leaves the leg at zero (get_order on the closing order), and every
   reconcile round for a leg holding nothing (sweep_orphan_stops — also a
-  take-profit left behind after its stop-loss fired). A partial close leaves
-  them at their placed size.
+  take-profit left behind after its stop-loss fired). A size change leaves
+  them at their placed size: resize_protective_orders re-places this lib's
+  own, run by the reconciler after a round (lib.venue_wiring.resize_protection,
+  venue_traits fixed_qty_stops).
 """
 
 import hashlib
@@ -1116,6 +1118,73 @@ def place_protective_orders(env, symbol, direction, qty=None, sl_price=None,
             raise ProtectionFailed(f"{symbol} {direction}: protective order(s) {missing} accepted "
                                    f"but NOT in the open STOP list — position may be naked")
     return placed
+
+
+def _own_stops(env, vsym, side):
+    """Open STOP rows this lib placed on the leg (clientOrderId 'rc…'; measured T8: the
+    open list carries clientOrderId and origQty in contracts). A stop the user placed
+    in the app is not among them."""
+    return [o for o in _open_rows(env, vsym, "STOP")
+            if o.get("symbol") == vsym and str(o.get("side") or "").upper() == side
+            and str(o.get("clientOrderId") or "").startswith("rc")]
+
+
+def _at(o, trigger, n):
+    return Decimal(str(o.get("triggerPrice"))) == trigger and Decimal(str(o.get("origQty") or 0)) == n
+
+
+def resize_protective_orders(env, symbol, direction):
+    """lib.venue_wiring.resize_protection, after the leg's size changed: each stop this
+    lib placed on the leg is re-placed at its trigger for the contracts held now. The
+    new one goes first, then the old one is cancelled: a *_CLOSE side only closes this
+    leg, so the two resting together cannot open the other one, and a failed placement
+    leaves the old stop standing. A stop already at the held size is kept (the next pass
+    after a partial failure, or a strategy that re-placed it itself).
+    None = nothing to do (no own stop, or the leg is flat: sweep_orphan_stops). Else
+    {'contracts', 'replaced': [(old id, new id)]}, read back; ProtectionFailed when a
+    step fails or a trigger is not at the held size afterwards."""
+    vsym = venue_symbol(symbol)
+    side = _side(direction, True)
+    n, replaced = None, []
+    try:
+        stops = _own_stops(env, vsym, side)
+        if not stops:
+            return None
+        n = int(_leg_held(env, vsym, direction))
+        if n < 1:
+            return None
+        triggers = {Decimal(str(o.get("triggerPrice"))) for o in stops}
+        for o in stops:
+            trigger = Decimal(str(o.get("triggerPrice")))
+            if _at(o, trigger, n):
+                continue
+            have = [x for x in _own_stops(env, vsym, side) if _at(x, trigger, n)]
+            if have:
+                new_id = str(have[0]["orderId"])
+            else:
+                placed = _request("POST", "/futures/order", env, {
+                    "symbol": vsym, "side": side, "orderType": "STOP", "priceType": "MARKET",
+                    "price": "0", "triggerPrice": str(o.get("triggerPrice")),
+                    "quantity": str(n), "clientOrderId": _cid()})
+                if not (placed or {}).get("orderId"):
+                    raise StockcoinError(f"stockcoin {vsym}: STOP reply has no orderId ({str(placed)[:160]})")
+                new_id = str(placed["orderId"])
+            cancel_algo_order(env, symbol, str(o["orderId"]))
+            replaced.append((str(o["orderId"]), new_id))
+        after = _own_stops(env, vsym, side)
+    except guard.Halted as e:
+        raise ProtectionFailed(f"{symbol} {direction}: re-sizing its stops was refused ({e})") from e
+    except Exception as e:
+        raise ProtectionFailed(f"{symbol} {direction}: re-sizing its stops to {n} contracts failed "
+                               f"after {len(replaced)} done: {e}") from e
+    old = {a for a, _ in replaced}
+    left = [str(x["orderId"]) for x in after if str(x["orderId"]) in old]
+    wrong = [str(t) for t in triggers if not any(_at(x, t, n) for x in after)]
+    if left or wrong:
+        raise ProtectionFailed(f"{symbol} {direction}: after re-sizing to {n} contracts, old stop(s) "
+                               f"{left} still open, trigger(s) {wrong} not at {n}")
+    guard.audit("stops_resized", symbol=vsym, direction=direction, contracts=n, replaced=replaced)
+    return {"contracts": n, "replaced": replaced}
 
 
 def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None,
