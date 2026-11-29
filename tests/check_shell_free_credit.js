@@ -99,7 +99,7 @@ const line = (re) => { const m = app.match(re); if (!m) throw new Error("找不�
     ok("③ 能跑:原字(可以開始了 / 額度到了)", run({ can_run: true, free_ai_credit_used_up: true }, "30") === "acct.ready / acct.creditIn");
     ok("③ 主鈕與小字不動:兩張卡仍走 acctAction(前往綁卡)+ acctSub;第二顆額度用完時是〔改用 Claude Code 或 Codex〕(0.1.36,check_shell_local_ai_card.js 驗),其餘 402 卡仍是「再送一次」",
       /acctBuiltText\(RP\.list\.length\) \+ acctFreeUpText\("pre"\) : t\(s\.reason === "NO_CREDIT" \? "acct\.noCredit" : "acct\.noCard"\), sub: acctSub\(s\), \.\.\.acctAction\(s, "pre"\), second: free \? laiSecond\(acctCard\) : null/.test(app)
-      && /acctFreeUpText\("turn"\) : t\("fault\.needCard"\), sub: acctSub\(s\), \.\.\.acctAction\(s, "turn"\), second: free \? laiSecond\(card\) : resendSecond\(card\)/.test(app));
+      && /acctFreeUpText\("turn"\) : t\(card\.rec && card\.rec\.kf \? "fault\.needCardPart" : "fault\.needCard"\), sub: acctSub\(s\), \.\.\.acctAction\(s, "turn"\), second: free \? laiSecond\(card\) : resendSecond\(card\)/.test(app));
     // 字串:zh / en 都有、zh 逐字
     const KEYS = ["cn.h.free", "cn.blave.descFree", "cn.blave.descFreeNoNum", "acct.freeUpNoNum", "fault.freeUpNoNum"];   // Wei 11-20:descFree 也不寫額度數字,併進「不帶數字」這組
     ok("字串:五個 key zh / en 都有;帶數字的 acct.freeUp / fault.freeUp 已拿掉", KEYS.every((k) => zh[k] && en[k]) && ["acct.freeUp", "fault.freeUp"].every((k) => !(k in zh) && !(k in en)));

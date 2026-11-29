@@ -60,7 +60,7 @@ const TAB_KEYS = [
   ["turnRec", () => turnRec, (v) => { turnRec = v; }, () => recNew()],
   ["turnFromKf", () => turnFromKf, (v) => { turnFromKf = v; }, () => null],
   ["tabKf", () => tabKf, (v) => { tabKf = v; }, () => null],
-  ["turnBlind", () => turnBlind, (v) => { turnBlind = v; }, () => false],
+  ["turnSeen", () => turnSeen, (v) => { turnSeen = v; }, () => false],
   ["UPD.turnCloud", () => UPD.turnCloud, (v) => { UPD.turnCloud = v; }, () => false],
   ["SUG", () => SUG, (v) => { SUG = v; }, () => ({ pending: null, timer: null, text: null, kind: null, shownOnce: false, used: false, gone: false, files: 0, filledText: null, inflight: null, direct: false, shownAt: 0, undoable: null })],
   ["FORM", () => FORM, (v) => { FORM = v; }, () => ({ pending: null, live: null, filled: null, shown: false, inflight: null, shownAt: 0, undoable: null })],

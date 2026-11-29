@@ -1960,6 +1960,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .msg.fault.is-kf .eng-err summary { position: relative; line-height: 1.6; }
 .msg.fault.is-kf .eng-err summary::before { content: ""; position: absolute; left: 0; right: 0; top: -6px; height: 44px; }   /* 往上只擴 6:上面那顆鈕自己的熱區往下也擴 6,兩塊剛好相接;其餘往下擴 */
 .msg.fault.is-kf .fault-act { position: relative; z-index: 1; }
+.msg.fault.is-kf .eng-err[open] pre { position: relative; }   /* 展開後內文框疊在熱區上面:點第一行上緣是選字,不是收合 */
 .fault-body { min-width: 0; overflow-wrap: anywhere; }
 .fault-act { margin-top: var(--space-8); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
 /* 只有鈕、沒有句子(資料卡的試用態):不放記號,鈕跟上面那段回覆左緣對齊;旁邊是文字鈕,拉開一階才看得出是兩件事 */

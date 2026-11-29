@@ -405,11 +405,17 @@ msgstr "The Codex engine won’t start. Open Connect and press Try Again"
 msgid "fault.authInvalid"
 msgstr "This computer’s Blave sign-in is no longer valid, so this turn didn’t run."
 
+msgid "fault.authInvalidPart"
+msgstr "This computer’s Blave sign-in is no longer valid, so this turn didn’t finish."
+
 msgid "fault.authBtn"
 msgstr "Sign In to Blave Again"
 
 msgid "fault.noCredit"
 msgstr "Your Blave balance is empty, so this turn didn’t run."
+
+msgid "fault.noCreditPart"
+msgstr "Your Blave balance is empty, so this turn didn’t finish."
 
 msgid "fault.noCreditBtn"
 msgstr "Add Credit"
@@ -989,6 +995,9 @@ msgstr "{name} sign-in didn’t finish."
 msgid "fault.localAuth"
 msgstr "{name} isn’t signed in, so this turn didn’t run."
 
+msgid "fault.localAuthPart"
+msgstr "{name} isn’t signed in, so this turn didn’t finish."
+
 msgid "fault.localAuthBtn"
 msgstr "Sign In to {name}"
 
@@ -1084,6 +1093,9 @@ msgstr "This turn never started, so your last message did not run. Nothing on th
 msgid "kf.part"
 msgstr "This turn broke off midway, so your request may be only partly done. The steps above ran before it stopped."
 
+msgid "kf.partBare"
+msgstr "This turn broke off midway, so your request may be only partly done."
+
 msgid "kf.max"
 msgstr "This turn hit the step limit and stopped partway. The steps above took effect — ask again in a smaller step."
 
@@ -1163,6 +1175,9 @@ msgstr "Credit is in. You can send again."
 
 msgid "fault.needCard"
 msgstr "Blave AI needs a card on file or a top-up, so this turn didn’t run."
+
+msgid "fault.needCardPart"
+msgstr "Blave AI needs a card on file or a top-up, so this turn didn’t finish."
 
 msgid "acct.freeUpNoNum"
 msgstr "Your AI credit is used up."

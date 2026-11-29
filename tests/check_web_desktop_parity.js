@@ -236,6 +236,11 @@ const KF_EXEMPT = {
   "kf.msgCheck": "同上(送給 agent 的固定句)",
   "kf.net": "連不上:本機網路是用戶修得了的;雲端主機的網路不是,網頁沒有這一張",
   "kf.cloudGated": "卡上對象是雲端、雲端主機不能接指令:網頁單主機,主機不能接指令時輸入框本身就停用",
+  "kf.partBare": "中途斷了的短句:畫面上這一輪沒有步驟收據可指(接上的回合、零工具寫到一半就斷)。網頁收到 chunk 當下出卡、沒有接上去的回合",
+  "fault.noCreditPart": "既有卡與「中途斷了」／「步驟超限」並存時把「沒有跑」換成「沒有跑完」:網頁的 402 卡與失敗卡是同一個 chunk 二選一,不會並存",
+  "fault.needCardPart": "同上",
+  "fault.authInvalidPart": "同上(網頁沒有本機登入失效這張卡)",
+  "fault.localAuthPart": "同上(網頁沒有本機 AI 登入這張卡)",
 };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));

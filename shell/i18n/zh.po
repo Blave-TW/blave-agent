@@ -419,11 +419,17 @@ msgstr "Codex 引擎無法啟動，到連結畫面按〔再試一次〕"
 msgid "fault.authInvalid"
 msgstr "這台電腦的 Blave 登入已失效，這一輪沒有跑。"
 
+msgid "fault.authInvalidPart"
+msgstr "這台電腦的 Blave 登入已失效，這一輪沒有跑完。"
+
 msgid "fault.authBtn"
 msgstr "重新登入 Blave"
 
 msgid "fault.noCredit"
 msgstr "Blave 餘額用完了，這一輪沒有跑。"
+
+msgid "fault.noCreditPart"
+msgstr "Blave 餘額用完了，這一輪沒有跑完。"
 
 msgid "fault.noCreditBtn"
 msgstr "前往儲值"
@@ -1004,6 +1010,9 @@ msgstr "{name} 登入沒有完成。"
 msgid "fault.localAuth"
 msgstr "{name} 目前沒有登入，這一輪沒有跑。"
 
+msgid "fault.localAuthPart"
+msgstr "{name} 目前沒有登入，這一輪沒有跑完。"
+
 msgid "fault.localAuthBtn"
 msgstr "登入 {name}"
 
@@ -1098,6 +1107,9 @@ msgstr "這一輪沒有跑起來，你剛才那句沒有被執行。主機上什
 msgid "kf.part"
 msgstr "這一輪中途斷了，你剛才的要求可能只做完一部分。上面是斷掉前已經執行的步驟。"
 
+msgid "kf.partBare"
+msgstr "這一輪中途斷了，你剛才的要求可能只做完一部分。"
+
 msgid "kf.max"
 msgstr "這一輪步驟超過上限，停在半路。上面已經執行的步驟都生效了，把要求拆小一點再問一次。"
 
@@ -1177,6 +1189,9 @@ msgstr "額度到了，可以再送了。"
 
 msgid "fault.needCard"
 msgstr "用 Blave AI 要先綁卡或儲值，這一輪沒有跑。"
+
+msgid "fault.needCardPart"
+msgstr "用 Blave AI 要先綁卡或儲值，這一輪沒有跑完。"
 
 # 綁卡前的 AI 額度用完、還沒綁卡(account_status free_ai_credit_used_up):預檢卡與 402 卡換這組字,鈕照舊「前往綁卡」;不帶數字(那筆額度事先沒預告)
 msgid "acct.freeUpNoNum"

@@ -596,11 +596,12 @@ function p3Done(card, key, pro) {
 function p3Capital() { try { return typeof trVenueIds === "function" && trVenueIds(TR_BAGS.local.st && TR_BAGS.local.st.report).indexOf("capital") >= 0; } catch (_) { return false; } }
 /* P7:被付費牆切斷的那一輪(這條分頁上有 402 的額度卡、或這一輪出了資料卡)。記下哪一條、最後那句、第幾輪;付好了只重跑一次,
    而且那條分頁之後沒有再送別句(最後那句與輪次都沒變)、現在沒在跑。要的是:Blave AI 擋的(402)→ 帳號能跑了;資料擋的 → 拿得到資料了 */
+function p3TurnDirty() { return (typeof turnChanged !== "undefined" && turnChanged === true) || (typeof turnRec !== "undefined" && !!turnRec && !!turnRec.kf); }
 function p3ResumeToken() {
   const credit = typeof creditCards !== "undefined" && creditCards.length > 0, data = typeof dataCard !== "undefined" && !!dataCard && !dataCard._relogin;
   if (!credit && !data) return null;
-  // 那一輪出了「中途斷了」或「步驟超限」:東西可能做了一半,付完款不自動再跑,出路是那張卡的鈕
-  if (typeof turnRec !== "undefined" && turnRec && turnRec.kf) return null;
+  // 那一輪做過會改東西的步驟(含正常跑完只是資料要付費、按了停止的),或出了「中途斷了」「步驟超限」:付完款不自動再跑,重跑會把那些步驟再做一次
+  if (p3TurnDirty()) return null;
   return { why: credit ? "credit" : "data", text: lastUserText, seq: turnSeqMine, run: typeof tabBound === "function" ? tabBound((fn) => fn()) : (fn) => fn() };
 }
 async function p3Resume() {
@@ -609,7 +610,7 @@ async function p3Resume() {
   await acctCheck();
   k.run(() => {
     // 記號是開付款框那一刻拿的,那時回合可能還沒收尾:回合結束才知道有沒有出「中途斷了」或「步驟超限」,送出前再看一次(同 p3ResumeToken,不送事件)
-    if (typeof turnRec !== "undefined" && turnRec && turnRec.kf) return;
+    if (p3TurnDirty()) return;
     if (lastUserText !== k.text || turnSeqMine !== k.seq || !canResend()) { trackEvent("auto_resume", { r: "skip_new" }); return; }   // 那條之後送過別句、正在跑、或沒有可重送的
     if (k.why === "credit" ? !(acct && acct.can_run) : !hasData(acct)) { trackEvent("auto_resume", { r: "skip_state" }); return; }
     trackEvent("auto_resume", { r: "sent" });
