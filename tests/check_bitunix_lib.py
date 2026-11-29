@@ -222,14 +222,25 @@ route("GET", "/api/spot/v1/user/info", lambda p: Resp({"code": "0", "msg": "resu
                                                        "success": True}))
 # a live main-account key's own position row (Wei's run, 2026-11-29): subAccountId = its own uid
 LIVE_ROW = {"positionId": "5544198495029867633", "symbol": "BTCUSDT", "qty": "0.0002", "entryValue": "11.86736",
-            "side": "LONG", "positionMode": "HEDGE", "marginMode": "CROSS", "leverage": 50, "fee": "0.007",
+            "side": "BUY", "positionMode": "HEDGE", "marginMode": "CROSS", "leverage": 50, "fee": "0.007",
             "funding": "0", "realizedPNL": "0", "margin": "0.2373", "unrealizedPNL": "0.001", "liqPrice": "0",
             "marginRate": "0", "avgOpenPrice": "59336.8", "ctime": 1795921048557, "mtime": 1795921049000,
             "subAccountId": OWN_UID}
 LEGS["rows"] = [LIVE_ROW]
 lp = acct.get_positions(ENV)
 check([(p["symbol"], p["side"], p["size"], p["leverage"]) for p in lp] == [("BTCUSDT", "long", 0.0002, 50.0)],
-      "the main account's own row (subAccountId = its uid, measured) is read — not dropped as a sub-account's", lp)
+      "the main account's own row (subAccountId = its uid, side BUY — both measured) is read as a long", lp)
+for raw_side, want in (("BUY", "long"), ("SELL", "short"), ("Long", "long"), ("short", "short")):
+    check(acct.position_side({"side": raw_side}) == want, f"position side {raw_side!r} → {want}")
+for bad in ("OPEN", "", None):
+    try:
+        acct.position_side({"side": bad, "symbol": "BTCUSDT"})
+        check(False, f"position side {bad!r} raises")
+    except acct.BitunixError:
+        check(True, f"position side {bad!r} raises (never guessed)")
+LEGS["rows"] = [LIVE_ROW, {**LIVE_ROW, "positionId": "S77", "side": "SELL", "qty": "0.0003"}]
+check(order._leg(ENV, "BTCUSDT", "long")[0] == "5544198495029867633" and order._leg(ENV, "BTCUSDT", "short")[0] == "S77",
+      "a hedge close finds its leg's positionId on a BUY / SELL row (the live shape)")
 LEGS["rows"] = [POS_DOC, {**POS_DOC, "positionId": "999", "symbol": "ETHUSDT", "subAccountId": 4242}]
 try:
     acct.get_positions(ENV)
@@ -888,10 +899,10 @@ for label, req, ok_ in (
     check(passed == ok_ and (ok_ or not sent),
           f"live script transport: {label} {'goes out' if ok_ else 'is refused before sending'}")
 LIVE_BODY = {"code": 0, "data": [{"positionId": "5544198495029867633", "symbol": "BTCUSDT", "qty": "0.0002",
-                                  "side": "LONG", "subAccountId": "545613171"}], "msg": "Success"}
+                                  "side": "BUY", "subAccountId": "545613171"}], "msg": "Success"}
 check(live.raw_legs(LIVE_BODY) == [("LONG", "0.0002", "5544198495029867633")] and live.raw_legs(
       {"code": 0, "data": [], "msg": "Success"}) == [],
-      "live script: raw legs straight off the reply, no subAccountId filter (the live row is kept)")
+      "live script: raw legs straight off the reply, no subAccountId filter, side BUY read as LONG (the live row)")
 for bad in ({"code": 0, "data": None}, {"code": 10005, "msg": "x"}, None):
     try:
         live.raw_legs(bad)

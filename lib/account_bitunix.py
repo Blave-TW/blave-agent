@@ -26,8 +26,9 @@ Bitunix facts this lib relies on (docs):
 - the futures account answers one USDT row: available / frozen (open orders) / margin
   (positions) / crossUnrealizedPNL / isolationUnrealizedPNL / bonus. The doc's example wraps
   it in a list, the SDK reads an object — both are taken.
-- pending positions come back in BASE coin (qty), one row per leg (LONG / SHORT), each with
-  its positionId. Without includeSubAccounts=false a main-account key also gets its
+- pending positions come back in BASE coin (qty), one row per leg, each with its positionId; the
+  leg's side is LONG / SHORT in the docs and BUY / SELL on a live hedge account (measured) —
+  position_side reads both. Without includeSubAccounts=false a main-account key also gets its
   sub-accounts' positions — this lib asks for false AND accepts only rows whose subAccountId is
   empty or this key's own uid (user/info); any other id raises (never dropped). Measured 2026-11-29 (Wei's main account, hedge): the
   main account's OWN position rows carry subAccountId = its uid, not null — a "drop any
@@ -371,6 +372,20 @@ def own_rows(env, rows):
     return rows
 
 
+# a pending position's `side`: the docs say LONG / SHORT, a live hedge long answered "BUY"
+# (2026-11-29) — the leg's direction either way. This is the POSITION's side only: an order's or
+# a fill's `side` is the trade direction (a hedge close of a long is BUY too) and never goes here.
+_POSITION_SIDES = {"LONG": "long", "BUY": "long", "SHORT": "short", "SELL": "short"}
+
+
+def position_side(p):
+    """'long' | 'short' of one pending-position row; any other value raises."""
+    side = _POSITION_SIDES.get(str(p.get("side") or "").strip().upper())
+    if side is None:
+        raise BitunixError(f"bitunix position {p.get('symbol')}: unknown side {p.get('side')!r}")
+    return side
+
+
 def mark_prices(symbols=None):
     """{symbol: markPrice} off the public tickers (one call)."""
     params = {"symbols": ",".join(sorted(symbols))} if symbols else None
@@ -393,10 +408,7 @@ def get_positions(env: dict) -> list:
         qty = abs(_num(p.get("qty")) or 0.0)
         if qty == 0:
             continue
-        side = str(p.get("side") or "").upper()
-        if side not in ("LONG", "SHORT"):
-            raise BitunixError(f"bitunix position {p.get('symbol')}: unknown side {side!r}")
-        rows.append((p, qty, side))
+        rows.append((p, qty, position_side(p)))
     if not rows:
         return []
     marks = mark_prices({str(p.get("symbol") or "").upper() for p, _, _ in rows})
@@ -410,7 +422,7 @@ def get_positions(env: dict) -> list:
             raise BitunixError(f"bitunix position {sym}: no mark price on a non-zero position")
         out.append({
             "symbol": sym,
-            "side": "long" if side == "LONG" else "short",
+            "side": side,
             "size": qty,
             "mark_price": mark,
             "entry_price": _opt(p.get("avgOpenPrice"), positive=True),

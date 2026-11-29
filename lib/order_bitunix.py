@@ -50,8 +50,11 @@ Other facts this lib relies on (docs, unmeasured):
   EXPIRED are terminal. The order reply's avgPrice is in the official SDK's class but a live FILLED
   market order answered avgPrice null (T1 2026-11-29; `price` held another number): the fill price
   comes from the order's trade rows whenever avgPrice is missing.
-- leverage is the account's own setting (T1 read 50×, not the pair's defaultLeverage 10): this lib
+- leverage is the account's own setting (T1 read 50×, not the pair's defaultLeverage 10) and may
+  differ by side (get_leverage_margin_mode answered longLeverage 50 / shortLeverage 20): this lib
   never sets it and sizes nothing off it — quantities are base coin.
+- an order's `price` on a MARKET order is Bitunix's protection price (T1: mark × 1.01), never the
+  fill price.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
 - stop-loss / take-profit = one position TP/SL order (tpsl/position/place_order) on the leg's
   positionId, triggered on MARK_PRICE; it closes whatever that position holds when it fires,
@@ -480,10 +483,10 @@ def get_position_mode(env):
 def _leg(env, vsym, direction):
     """(positionId, base qty) of the `direction` leg on vsym, (None, 0) when there is none.
     Two rows for one leg is not a state this lib knows how to close: raise."""
-    want = "LONG" if direction == "long" else "SHORT"
+    want = direction
     rows = [p for p in acct.position_rows(env, vsym)
-            if str(p.get("symbol") or "").upper() == vsym and str(p.get("side") or "").upper() == want
-            and abs(acct._num(p.get("qty")) or 0) > 0]
+            if str(p.get("symbol") or "").upper() == vsym and abs(acct._num(p.get("qty")) or 0) > 0
+            and acct.position_side(p) == want]
     if not rows:
         return None, Decimal(0)
     if len(rows) > 1:

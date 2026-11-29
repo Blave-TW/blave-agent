@@ -178,7 +178,10 @@ def raw_legs(body):
     that is not a successful list raises: it cannot prove flat."""
     if not isinstance(body, dict) or str(body.get("code")) != "0" or not isinstance(body.get("data"), list):
         raise RuntimeError(f"positions reply unreadable: {str(body)[:160]}")
-    return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in body["data"]
+    # side normalized to LONG / SHORT: a live hedge long answers "BUY" (2026-11-29); an unknown
+    # value raises (lib/account_bitunix.position_side) — it cannot be checked against anything
+    from lib.account_bitunix import position_side
+    return [(position_side(p).upper(), p.get("qty"), p.get("positionId")) for p in body["data"]
             if isinstance(p, dict) and float(p.get("qty") or 0) != 0]
 
 
