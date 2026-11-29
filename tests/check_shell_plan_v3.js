@@ -9,6 +9,8 @@ const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "rendere
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d === undefined ? "" : "  ← " + String(d).slice(0, 800))); if (!c) red++; };
 const read = (f) => fs.readFileSync(f, "utf8"), J = (x) => JSON.stringify(x);
 const M = require(path.join(SHELL, "planv3.js"));
+// 外語面幣別的 helper(i18n.js 檔尾那一段;真的 app 先載 i18n.js)
+const fxSrc = (() => { const i = read(path.join(R, "i18n.js")); return i.slice(i.indexOf("/* 外語面幣別")); })();
 const src = read(path.join(R, "planv3.js")), app = read(path.join(R, "app.js")), mainSrc = read(path.join(SHELL, "main.js")), pre = read(path.join(SHELL, "preload.js"));
 const P = {}; vm.createContext(P);
 vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), P);
@@ -322,7 +324,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         plan3BindDrop: () => calls.push("drop"), openExternal: (u) => calls.push("open:" + u), balance: async () => null } } };
     // 繼續主機的網址用 app.js 的真函式(planHostGo,設定頁與雲端停機主鈕同一支)
     C.planHostGo = new Function("window", "planWebUrl", app.match(/^function planHostGo\(\) \{[^\n]*\}$/m)[0] + "\nreturn planHostGo;")(C.window, C.planWebUrl);
-    vm.createContext(C); vm.runInContext(src.replace(/^const /gm, "var "), C);
+    vm.createContext(C); vm.runInContext(fxSrc + "\n" + src.replace(/^const /gm, "var "), C);
     const reset = () => { calls.length = 0; cards.length = 0; boxes.length = 0; C.P3.busy = false; C.P3.wait = null; };
     const nt = { eligible: false, active: false, gen: "v3", ends_at: null, cancel_at_end: false };
     const payQ = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: { today_twd: 888, today_is: "charge", first_charge_at: null, first_charge_twd: 888, source: "card" } } });
@@ -396,7 +398,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       await C.p3Poll(); await new Promise((r) => setImmediate(r));
       const tx = (wt.last && wt.last.text) || "";
       ok("④ 試用綁卡回 wallet(舊 api 帶 888):講「這張卡用過試用」＋記號的 10,不出 888、不出付費那句、不出退款句",
-        /^p3\.w\.trialCardUsed\{"v":"?10"?\}$/.test(tx) && !/888|p3\.w\.wallet|p3\.w\.refund/.test(tx), tx);
+        /^p3\.w\.trialCardUsed\{"fx":"","v":"?10"?\}$/.test(tx) && !/888|p3\.w\.wallet|p3\.w\.refund/.test(tx), tx);
       ok("④ 試用綁卡 wallet:埋點記 trial_wallet(不跟付費單的 wallet 混);卡上一顆〔開通方案〕(同網頁 bc_plan_activate_btn)開 888 方案框(from retry),並記下這一行等回前景重查",
         evs.includes('plan_bind_res:{"step":"trial_wallet","cycle":"monthly"}') && !evs.some((e) => e.startsWith('plan_bind_res:{"step":"wallet"')) && wt.last.label === "p3.w.cuPlan" && typeof wt.last.on === "function"
         && /label: t\("p3\.w\.cuPlan"\), on: \(\) => p3OpenAgent\(w\.card\.b1, null, "retry", undefined, res\.cycle \|\| w\.cycle\)/.test(src) && C.P3.cu && C.P3.cu.card === wt
@@ -598,8 +600,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       const fq = full(); fq.agent_offer.monthly.period_days = 30; fq.agent_offer.monthly.ai_credit_twd = 300;
       reset(); const mt = C.p3AgentModel(fq, null); C.p3AgentBox(mt, null); const tb = boxes[boxes.length - 1], tt = txt(tb.extra);
       ok("④ A 試用框、報價帶齊(公開價目讀不到也照畫):頭「14 天免費試用」＋「11/30 起每 30 天 888 TWD,之前取消不扣」;勾不寫額度數字(Wei 11-20,api 照給 150／300 也不印);鈕上一句驗證 10＋自動儲值;主鈕〔綁卡試用〕不帶天數;框腳〔用加密貨幣轉帳〕",
-        mt.kind === "trial" && /14\|p3\.a\.trialUnit/.test(tt) && /p3\.a\.trialSub\{"at":"11\/30","d":"30","p":"888"\}/.test(tt) && /p3\.tick\.aiTrial(?!\{)/.test(tt) && !/p3\.tick\.ai(Trial|Period)\{/.test(tt)
-        && /p3\.a\.oncePerCard\|p3\.a\.verifyLine\{"v":"10"\}/.test(tt) && /p3\.topup/.test(tt) && tb.ok === "p3.a.okTrialNoNum" && tb.link.label === "p3.crypto" && !tb.link.stay && !/p3\.tl\.|p3\.a\.cancelBy/.test(tt));
+        mt.kind === "trial" && /14\|p3\.a\.trialUnit/.test(tt) && /p3\.a\.trialSub\{"at":"11\/30","d":"30","p":"888","fx":""\}/.test(tt) && /p3\.tick\.aiTrial(?!\{)/.test(tt) && !/p3\.tick\.ai(Trial|Period)\{/.test(tt)
+        && /p3\.a\.oncePerCard\|p3\.a\.verifyLine\{"v":"10","fx":""\}/.test(tt) && /p3\.topup/.test(tt) && tb.ok === "p3.a.okTrialNoNum" && tb.link.label === "p3.crypto" && !tb.link.stay && !/p3\.tl\.|p3\.a\.cancelBy/.test(tt));
       { // KOL 推薦碼試用(spec kol-referral-trial §7;設計 kol-trial-2026-11-23 v2 方向 D):報價自己的 days > days_standard 才畫「14 30」＋小標,勾副字只看 ai_credit_boost
         const kq = full(); Object.assign(kq.trial, { days: 30, days_standard: 14, ai_credit_boost: true }); Object.assign(kq.agent_offer.monthly, { period_days: 30, ai_credit_twd: 300 });
         reset(); const km = C.p3AgentModel(kq, PV); C.p3AgentBox(km, null); const kb = boxes[boxes.length - 1], pr = walk(kb.extra, (n) => n.className === "p3-price")[0];
@@ -673,7 +675,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
           && ["p3.tick.aiEvery", "p3.tick.aiTrialEvery", "p3.tick.aiTrialBoostEvery"].every((k) => !/每期|period/.test(STR.zh[k] + STR.en[k])));
         C.acct = { v3_active: true }; C.P3.bal = null; }
       ok("④ A 已綁卡付款框:頭 888 TWD／30 天＋「自動續扣,可隨時取消,不退款」;鈕上一句「今天刷末四碼 4242」;主鈕付 888;框身沒有鈕",
-        mp.kind === "pay" && /888\|p3\.a\.unit\{"d":"30"\}/.test(pt) && /p3\.a\.renewShort/.test(pt) && /p3\.a\.todayCard\{"l":"4242"\}/.test(pt) && pb.ok === 'p3.a.okPay{"p":"888"}' && walk(pb.extra, (n) => n.tag === "button").length === 0);
+        mp.kind === "pay" && /888\|p3\.a\.unit\{"d":"30","ccy":"TWD"\}/.test(pt) && /p3\.a\.renewShort/.test(pt) && /p3\.a\.todayCard\{"l":"4242"\}/.test(pt) && pb.ok === 'p3.a.okPay{"p":"888"}' && walk(pb.extra, (n) => n.tag === "button").length === 0);
       const bq = Q({ trial: nt, balance_twd: 900, agent_offer: { kind: "pay", monthly: { today_twd: 888, today_is: "charge", first_charge_at: null, first_charge_twd: 888, source: "wallet", period_days: 30, ai_credit_twd: 300 } } });
       reset(); C.p3AgentBox(C.p3AgentModel(bq, null), null); const bb = boxes[boxes.length - 1];
       ok("④ A 沒卡、錢包夠一期:主鈕綁卡並付 888,框腳只有〔用錢包付 888 TWD〕(stay,留在框裡扣)", bb.ok === 'p3.a.okBindPay{"p":"888"}' && /^p3\.a\.walletPay/.test(bb.link.label) && bb.link.stay === true);

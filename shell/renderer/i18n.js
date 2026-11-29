@@ -22,3 +22,25 @@ function t(key, vars) {
 function pickLang(locale) {
   return /^zh\b|^zh-/i.test(locale || "") ? "zh" : "en";
 }
+
+/* 外語面幣別(canon pricing §2.2「外語面幣別」;格式同 web billing.js 的 MONEY_FMT／FX_FMT)。
+ * lib.fxRate 是 1 的語系(zh)照寫 TWD:這幾支回原本的整數字與空字串,畫面逐字不變。 */
+function fxRate() { const r = Number(t("lib.fxRate")); return r > 0 ? r : 1; }
+function fxOn() { return fxRate() !== 1; }
+// 錢包類(餘額、門檻、AI 超額、還差多少):外語面 TWD ÷ 匯率、固定 1 位小數;ceil = 還差多少(照這個數補一定夠)
+function fxWallet(twd, ceil) {
+  if (typeof twd !== "number" || !isFinite(twd)) return "";
+  if (!fxOn()) return Math.round(twd).toLocaleString("en-US");
+  const raw = twd / fxRate(), v = ceil ? Math.ceil(raw * 10 - 1e-9) / 10 : Math.round(raw * 10) / 10;
+  return v.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+}
+// 沒有手訂價的刷卡金額(驗證金、補差額、儲值、策略售價)換成外幣;zh 回 null
+function fxByRate(twd) { return fxOn() && typeof twd === "number" && isFinite(twd) && twd > 0 ? twd / fxRate() : null; }
+// 刷卡那一筆後面的換算括號「 (about 30 USD)」;zh 或沒有外幣數字回 ""
+function fxParen(usd) {
+  if (!fxOn() || typeof usd !== "number" || !isFinite(usd) || usd <= 0) return "";
+  return t("p3.fxParen", { x: fxUsd(usd) });
+}
+// 合計列底下那一行「about 30 USD」;zh 或沒有外幣數字回 ""
+function fxLine(usd) { return fxOn() && typeof usd === "number" && isFinite(usd) && usd > 0 ? t("p3.s.fx", { x: fxUsd(usd) }) : ""; }
+function fxUsd(usd) { return usd.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " " + t("lib.currency"); }

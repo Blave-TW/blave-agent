@@ -82,6 +82,21 @@ function quoteBody(b) {
     paid_launch_left_today: amt(b.paid_launch_left_today), expected_source: pick(b.expected_source, SRC),
   };
 }
+/* plan.v3.fx 手訂外幣價(canon pricing §2.2「外語面幣別」):{ USD: { agent: { monthly, annual }, addons: { <tier>: { monthly, annual } } } }。
+   只留三碼幣別、認得的階、正數;缺格就是沒有手訂價 */
+function fxTable(v) {
+  v = obj(v); if (!v) return null;
+  const pos = (x) => (typeof x === "number" && isFinite(x) && x > 0 ? x : null);
+  const cell = (c) => { c = obj(c); return c ? { monthly: pos(c.monthly), annual: pos(c.annual) } : null; };
+  const out = {};
+  for (const k of Object.keys(v).slice(0, 8)) {
+    const c = obj(v[k]); if (!/^[A-Z]{3}$/.test(k) || !c) continue;
+    const ad = obj(c.addons) || {}, addons = {};
+    HOST_TIERS.forEach((t) => { const x = cell(ad[t]); if (x) addons[t] = x; });
+    out[k] = { agent: cell(c.agent), addons };
+  }
+  return Object.keys(out).length ? out : null;
+}
 /* public_tiers.plan.v3(契約 §3.2):沒登入的框與加購框的規格、額度門檻。缺的數字是 null,畫面就不畫那一句 */
 function publicV3(v) {
   v = obj(v); if (!v) return null;
@@ -90,7 +105,9 @@ function publicV3(v) {
   return {
     agent: { monthly_twd: pos(ag.monthly_twd), annual_twd: pos(ag.annual_twd), period_days: pos(ag.period_days), ai_credit_per_period_twd: pos(ag.ai_credit_per_period_twd) },
     addons: (Array.isArray(v.addons) ? v.addons : []).map((r) => (obj(r) && pick(r.tier, HOST_TIERS) ? { tier: r.tier, vcpu: pos(r.vcpu), ram_gb: pos(r.ram_gb),
-      addon_monthly_twd: pos(r.addon_monthly_twd), total_monthly_twd: pos(r.total_monthly_twd) } : null)).filter(Boolean),
+      addon_monthly_twd: pos(r.addon_monthly_twd), total_monthly_twd: pos(r.total_monthly_twd),
+      addon_annual_twd: pos(r.addon_annual_twd), total_annual_twd: pos(r.total_annual_twd) } : null)).filter(Boolean),
+    fx: fxTable(v.fx),
     trial: { days: pos(tr.days), ai_credit_twd: pos(tr.ai_credit_twd), verify_twd: pos(tr.verify_twd), first_charge_monthly_twd: pos(tr.first_charge_monthly_twd) },
     ai_credit: { low_threshold_twd: pos(ac.low_threshold_twd), auto_topup_min: pos(ac.auto_topup_min), auto_topup_amount: pos(ac.auto_topup_amount) },
     daily_paid_launch_limit: pos(v.daily_paid_launch_limit),

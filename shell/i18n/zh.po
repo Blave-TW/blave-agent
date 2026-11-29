@@ -6011,8 +6011,12 @@ msgstr "1"
 msgid "lib.currency"
 msgstr "TWD"
 
-msgid "lib.fxNote"
-msgstr "金額以 TWD 計價。"
+# 外語面幣別(canon pricing §2.2):刷卡那一筆的換算。p3.s.fx 是合計列底下那一行,p3.fxParen 接在句中金額後面;zh 不顯示
+msgid "p3.s.fx"
+msgstr "約 {x}"
+
+msgid "p3.fxParen"
+msgstr "（約 {x}）"
 
 msgid "lib.note.billed"
 msgstr "回測若用到 Blave 資料，按有用到的整點小時計資料費。"

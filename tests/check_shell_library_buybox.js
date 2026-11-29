@@ -70,7 +70,7 @@ function world(o) {
   vm.createContext(sb);
   sb.libBalLoad = async () => { const r = await sb.window.blave.balance(); sb.LIB.bal = r && typeof r.balance === "number" ? r.balance : null; sb.LIB.last4 = r && typeof r.last4 === "string" ? r.last4 : null; };
   // 舊兩段流程只記一筆,不真的跑(這支只驗一鍵框;舊流程在 check_shell_library ④)
-  vm.runInContext(/const LIB_PB_MSG = [^\n]*/.exec(src)[0].replace(/^const/, "var") + "\n" + ["libEl", "libBuyBranch", "libBuyResult", "libTwd", "libHasCard", "libBuyOneOpen", "libBuyOneBox", "libBuyOneGo", "libBuyBox"].map((n) => (src.includes("async function " + n + "(") ? "async " : "") + cutFn(src, n)).join("\n"), sb);
+  vm.runInContext(/const LIB_PB_MSG = [^\n]*/.exec(src)[0].replace(/^const/, "var") + "\n" + ["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBuyBranch", "libBuyResult", "libTwd", "libHasCard", "libBuyOneOpen", "libBuyOneBox", "libBuyOneGo", "libBuyBox"].map((n) => (src.includes("async function " + n + "(") ? "async " : "") + cutFn(src, n)).join("\n"), sb);
   const realBuyBox = sb.libBuyBox;
   sb.libBuyBox = (s, stage, opener, x) => { if (x && (x.legacy || x.failed)) { log.legacy.push(stage); return; } realBuyBox(s, stage, opener, x); };
   return { sb, ids, log, ok: () => { const c = ctx, go = c && c.onOk; if (!go) return; if (!c.stay) sb.delClose(false); go(); }, cur: () => log.boxes[log.boxes.length - 1] };
@@ -250,7 +250,7 @@ const shown = (w) => !w.ids["del-scrim"].hidden;
   // ── 字串:zh／en 都齊(web 同一個框逐字同,清單見回報) ──
   const KEYS = ["lib.pb.negative", "lib.pb.title", "lib.pb.price", "lib.pb.pay", "lib.pb.wallet", "lib.pb.card", "lib.pb.cardAny", "lib.pb.once", "lib.pb.changed", "lib.pb.doneWallet", "lib.pb.doneCard"];
   ok("新字串 zh／en 都有;設計稿那幾句逐字", KEYS.every((k) => typeof STR.zh[k] === "string" && typeof STR.en[k] === "string")
-    && STR.zh["lib.pb.title"] === "確認購買" && STR.en["lib.pb.title"] === "Confirm Purchase" && STR.zh["lib.pb.once"] === "一次付清，不續扣。" && STR.en["lib.pb.once"] === "One-time payment in TWD. No renewals."
+    && STR.zh["lib.pb.title"] === "確認購買" && STR.en["lib.pb.title"] === "Confirm Purchase" && STR.zh["lib.pb.once"] === "一次付清，不續扣。" && STR.en["lib.pb.once"] === "One-time payment. No renewals."
     && STR.zh["lib.pb.card"] === "卡 {l}" && STR.en["lib.pb.card"] === "Card {l}" && STR.en["lib.pb.pay"] === "Pay with" && STR.en["lib.pb.wallet"] === "Balance"
     && STR.zh["lib.pb.negative"] === "錢包是負的，先儲值才能刷卡購買。" && STR.en["lib.pb.negative"] === "Your balance is negative. Add credit before paying by card." && STR.zh["plan.addCredit"] === "前往儲值");
   // ── 0.1.53 結果埋點 lib_buy_result:值同網頁 library_purchase_result(already_purchased → already_owned),每按一次付款送一則、只帶 result ──

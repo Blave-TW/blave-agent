@@ -523,7 +523,7 @@ const PO2 = ["zh", "en"].map((l) => fs.readFileSync(path.join(__dirname, "..", "
     "src.empty1": ["還沒有自帶金鑰的資料來源。", "No data sources with your own key yet."],
     "br.set.lead": ["不開交易所後台、券商與銀行。登入、送出、付款由你按。", "It never opens exchange account pages, brokers or banks. You sign in, submit and pay."],
     "src.cloudLead": ["雲端主機上的資料來源，唯讀。", "Data sources on the cloud machine. Read-only."],
-    "plan.topupShort": ["低於 {a} TWD 時從卡自動儲值 {b} TWD。", "Under {a} TWD, your card tops up {b} TWD."] };
+    "plan.topupShort": ["低於 {a} TWD 時從卡自動儲值 {b} TWD。", "Under {a} USD, your card tops up {b} TWD{fx}."] };
   const S2 = eval(fs.readFileSync(path.join(R, "strings.js"), "utf8") + ";STRINGS");
   const off = Object.keys(want).filter((k) => S2.zh[k] !== want[k][0] || S2.en[k] !== want[k][1]);
   ok("方案 B 定稿字串 zh / en 逐字(" + Object.keys(want).length + " 個 key);刪掉的 shl.title、pv.d.running、rules.emptyHow、src.empty2 兩語都不在", off.length === 0 && ["shl.title", "pv.d.running", "rules.emptyHow", "src.empty2"].every((k) => !(k in S2.zh) && !(k in S2.en)), off.join(",")); }
@@ -541,13 +541,13 @@ const shape = (o) => [o.kind, o.isCur, o.st && o.st.key, String(o.act)].join("|"
 let M = mdlOptions(D, "claude", true);
 // e2e 0.1.8 #100 #101:電腦版看得到 Blave 餘額、切到 Blave AI 之後講明會從餘額扣款(設計師第五批 c)。餘額怎麼讀、怎麼取整、讀不到畫什麼在 tests/check_shell_balance.js
 { const cut = (n) => { const i = src.indexOf("function " + n + "("); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("no " + n); };
-  ok("① 帳號與方案:Blave 餘額在最上面那一組裡(狀態點之前);沒登入整列不出;讀不到畫「—」、title 與 aria-label 用 plan.balNa", /if \(hasToken\) \{\s*const n = balNow\(\), row = el\("div", "plan-bal"\), val = el\("span", "v" \+ \(n \? "" : " na"\), n \? n \+ " TWD" : "—"\);\s*if \(!n\) \{ val\.title = t\("plan\.balNa"\); val\.setAttribute\("aria-label", t\("plan\.balNa"\)\); \}\s*row\.append\(typeof p3Live === "function" && p3Live\(\) \? p3BalLabel\(\) : el\("span", "l", t\("plan\.bal"\)\), val\); id\.append\(row\);\s*\}/.test(src)
+  ok("① 帳號與方案:Blave 餘額在最上面那一組裡(狀態點之前);沒登入整列不出;讀不到畫「—」、title 與 aria-label 用 plan.balNa", /if \(hasToken\) \{\s*const n = balNow\(\), row = el\("div", "plan-bal"\), val = el\("span", "v" \+ \(n \? "" : " na"\), n \? n \+ " " \+ \(typeof fxOn === "function" && fxOn\(\) \? t\("lib\.currency"\) : "TWD"\) : "—"\);\s*if \(!n\) \{ val\.title = t\("plan\.balNa"\); val\.setAttribute\("aria-label", t\("plan\.balNa"\)\); \}\s*row\.append\(typeof p3Live === "function" && p3Live\(\) \? p3BalLabel\(\) : el\("span", "l", t\("plan\.bal"\)\), val\); id\.append\(row\);\s*\}/.test(src)
     && src.indexOf('row = el("div", "plan-bal")') < src.indexOf('if (S) { const stEl = el("span", "plan-st "') && /\.plan-bal \.v \{ font-size: 13px; color: var\(--ink\); font-variant-numeric: tabular-nums; \}/.test(css) && !/plan-bal[^}]*mono/.test(css));
   ok("② 模型選單底部:引擎是 Blave AI 才出(連同分隔線);讀不到餘額只出規則那半句;打開選單與回合結束重讀", /const on = cur === "blave", n = on \? balNow\(\) : null;\s*\$\("mp-bill-div"\)\.hidden = !on; \$\("mp-bill"\)\.hidden = !on;/.test(src) && /\$\("mp-bill-sep"\)\.hidden = !n; \$\("mp-bill-bal"\)\.hidden = !n;/.test(src)
     && /<p class="mp-note" id="mp-note" aria-live="polite"><\/p>\s*<!--[^>]*-->\s*<div class="mp-div" id="mp-bill-div" hidden><\/div>\s*<p class="mp-note mp-bill" id="mp-bill" hidden>/.test(html)
     && /if \(cur === "blave" && hasToken\) balLoad\(\);/.test(cut("mpOpen")) && /\n  if \(cur === "blave" && hasToken\) balLoad\(\);/.test(src) && /\.mp-bill \.b \{ white-space: nowrap;/.test(css));
   ok("③ 模型接入:Blave AI 那一列登入後只講怎麼收錢(descSetNoNum)、沒登入講登入就送額度(descSet,不寫數字);連結畫面那張卡是另一組字(cn.blave.desc 只給本機已登入 CLI 的人,預設掛 descFreeNoNum)", M[0].desc === "cn.blave.descSetNoNum" && mdlOptions(D, "claude", false)[0].desc === "cn.blave.descSet" && mdlOptions(D, null, false, { oauth: true })[0].desc === "cn.blave.descSet"
-    && /data-i18n="cn\.blave\.descFreeNoNum"/.test(html) && /msgid "cn\.blave\.desc"\nmsgstr "登入就能用，按用量計費"/.test(PO2[0]) && /msgid "mp\.billBal"\nmsgstr "Balance \{n\} TWD"/.test(PO2[1]));
+    && /data-i18n="cn\.blave\.descFreeNoNum"/.test(html) && /msgid "cn\.blave\.desc"\nmsgstr "登入就能用，按用量計費"/.test(PO2[0]) && /msgid "mp\.billBal"\nmsgstr "Balance \{n\} USD"/.test(PO2[1]));
   ok("③ 兩句各一行、句尾不加句號(寬度預算:zh ≤ 346px、en ≤ 302px,設計師量的)", /msgid "cn\.blave\.descSet"\nmsgstr "登入就送 AI 額度，用完才綁卡"\n/.test(PO2[0]) && /msgid "cn\.blave\.descSetNoNum"\nmsgstr "按用量扣餘額"\n/.test(PO2[0])
     && /msgid "cn\.blave\.descSet"\nmsgstr "AI credit on sign-in, card only when it runs out"\n/.test(PO2[1]) && /msgid "cn\.blave\.descSetNoNum"\nmsgstr "Pay per use from balance"\n/.test(PO2[1])
     && /\.mdl-row \.m\{[^}]*white-space:nowrap;overflow:hidden;text-overflow:ellipsis\}/.test(css)); }
@@ -1292,7 +1292,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
       // D 版(設計師 desktop-signedout-plan 2026-10-10):未登入底列只留價格事實 +「自動」(扣第一期／取消留給綁卡那步的 pv.f.offer.m);標題「免費試用」不用「送」,
       // en 的 {t}‑day 用 U+2011(h5 的 text-wrap: balance 會把一般連字號折在「14-」後);三條各講結果、不碰績效、不講 AI 判斷;聊天卡 pv.e.out / pv.e.card* 同口徑
       ok("D 版的字:pv.f.out.m 只講「試用結束後自動開始計費,每 {pd} 天 {p} TWD」;pv.h.offer.m「首次綁卡,免費試用 {t} 天」(en 連字號 U+2011);三條列式兩語都在、AI 那條不寫額度數字(Wei 11-20);聊天卡不再「送 {t} 天」",
-        str(zh, "pv.f.out.m") === "試用結束後自動開始計費，每 {pd} 天 {p} TWD。" && str(enp, "pv.f.out.m") === "After the trial, billing starts automatically at {p} TWD every {pd} days."
+        str(zh, "pv.f.out.m") === "試用結束後自動開始計費，每 {pd} 天 {p} TWD。" && str(enp, "pv.f.out.m") === "After the trial, billing starts automatically at {p} TWD every {pd} days{fx}."
         && str(zh, "pv.h.offer.m") === "首次綁卡免費試用 {t} 天" && str(enp, "pv.h.offer.m") === "Your first card starts a {t}\u2011day free trial" && str(zh, "pv.h.offerNoNum.m") === "首次綁卡免費試用一段時間" && !!str(enp, "pv.h.offerNoNum.m")
         && ["pv.offer.li.data", "pv.offer.li.server", "pv.offer.li.ai"].every((k) => !!str(zh, k) && !!str(enp, k)) && str(zh, "pv.offer.li.ai") === "加送 Blave AI 額度" && str(enp, "pv.offer.li.ai") === "Plus Blave AI credit" && /排程/.test(str(zh, "pv.offer.li.server")) && /on schedule/.test(str(enp, "pv.offer.li.server"))
         && ["pv.e.out", "pv.e.card", "pv.e.card.cli"].every((k) => /免費試用 \{t\} 天/.test(str(zh, k)) && !/送 \{t\}/.test(str(zh, k)) && /\{t\}\u2011day free trial/.test(str(enp, k))) && /免費試用一段時間/.test(str(zh, "pv.e.outNoNum")) && /free trial/.test(str(enp, "pv.e.outNoNum"))); }
@@ -1304,11 +1304,13 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
       { let V3 = true, GEN = "v3", PV_Y = "";
         const PUBV3 = { ai_credit: { auto_topup_min: 50, auto_topup_amount: 300 } }, P3 = { tipSeq: 0, bal: null };
         const P3_HOST = ["linux_starter", "linux_premium", "linux_max", "windows_starter", "windows_premium", "windows_max"];
+        const i18nSrc = fs.readFileSync(path.join(R, "i18n.js"), "utf8"); eval(i18nSrc.slice(i18nSrc.indexOf("/* 外語面幣別")));   // 外語面幣別的 helper(p3T 用)
         const planVars = () => { const pl = (acct && acct.plan) || {}, cy = ["monthly", "annual"].includes(pl.next_cycle || pl.cycle) ? pl.next_cycle || pl.cycle : "";
           return { ...pv0(), y: PV_Y, cy, c: cy === "annual" ? "plan.cyc.annual" : "plan.cyc.monthly" }; };
         const p3Live = () => V3, p3TrialV3 = () => V3 && !!acct && acct.trial_gen === GEN, p3Pv = () => PUBV3, p3Num = (n) => Number(n).toLocaleString("en-US");
         const p3El = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
         const p3Tier = (x) => "p3.tier." + x, p3OpenAddon = (...a) => { seen.push("addon:" + a[3]); };
+        const p3Hand = eval(p3Fn("p3Hand")), p3FxHand = eval(p3Fn("p3FxHand"));
         const p3T = eval(p3Fn("p3T")), p3Md = eval(p3Fn("p3Md")), p3UsedPct = eval(p3Fn("p3UsedPct")), p3PlanRows = eval(p3Fn("p3PlanRows")), p3BalLabel = eval(p3Fn("p3BalLabel")), p3TrialHead = eval(p3Fn("p3TrialHead"));
         const cloudWebGo = eval(X(src.match(/^function cloudWebGo\(\) \{[^\n]*\}$/m)[0])), paint3 = eval(X(fnSrc("planPaint")));
         const tierLabel = eval(X(src.match(/^const planTierLabel = (.*);$/m)[1]));
@@ -1326,13 +1328,13 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
             fine: all.filter((n) => n.className === "plan-fine").map((n) => n.textContent).join(), texts: all.map((n) => n.textContent).join("|") }; };
         const TU = AHEAD, md = (() => { const d = new Date(TU); return String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); })();
         const TRIAL = { data_access: "included", has_card: true, trial_gen: "v3", plan: { state: "none", tier: "agent", cycle: "monthly", trial_free_until: TU, next_charge_twd: 888 } };
-        const TIP = 'l p3-tipw>mp-tip:plan.bal|tip:p3.set.balTipp3.set.topupTip{"lo":"50","a":"300"}', TIP1 = "l p3-tipw>mp-tip:plan.bal|tip:p3.set.balTip";
+        const TIP = 'l p3-tipw>mp-tip:plan.bal|tip:p3.set.balTipp3.set.topupTip{"lo":"50","a":"300","fx":""}', TIP1 = "l p3-tipw>mp-tip:plan.bal|tip:p3.set.balTip";
         PV_N = 5; PV_PD = "30"; PV_YD = "365"; PV_X = "888"; PV_P = "888"; PV_Y = "8,880"; PV_D = "12 月 4 日";
         let r = D(TRIAL);
         ok("v3 試用中(月繳):標題「Blave Agent 方案 · 月繳」＋徽章「試用中 · 剩 n 天」、不出狀態列;下一列左標右值「試用結束扣第一期｜MM/DD · 888 TWD」(金額讀 api 的下一期);鈕上方只一行「開雲端主機會結束試用」(Wei 11-23 Q1:續扣與今天付多少交給加購框);〔到網站取消試用〕緊接在倒數徽章後面(設計稽核 D1),鈕列只剩〔開雲端主機〕、照預設靠右",
           r.st === "" && r.kids.join() === "plan-id,plan-ttl,plan-bal plan-kv" && r.ttl === '[h6:p3.a.title · plan.cyc.monthly|plan-badge:pv.st.trial' + JSON.stringify(planVars()) + "]|btn-quiet:plan.trialCancel"
           && r.head.length === 1 && r.head[0].dataset.k === "trial:head"
-          && r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"888"}' && JSON.stringify(r.rules) === JSON.stringify(["p3.f.trialEnds"]) && !/p3\.f\.renew|TWD/.test(r.rules.join())
+          && r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"888","fx":""}' && JSON.stringify(r.rules) === JSON.stringify(["p3.f.trialEnds"]) && !/p3\.f\.renew|TWD/.test(r.rules.join())
           && r.actCls === "plan-act" && JSON.stringify(r.acts) === JSON.stringify(["btn-out:p3.h.title"]) && !/pv\.h\.ready|pv\.d\.trial|p3\.f\.trial\b|p3\.f\.trial\{/.test(r.texts)
           && !/is-tight/.test(css + src) && !/\.plan-ttl[^{]*\.btn-quiet\{[^}]*margin/.test(css) && /\.plan-ttl\{[^}]*column-gap:var\(--space-16\);row-gap:var\(--space-4\)/.test(css) && /\.plan-ttl-h\{display:inline-flex;flex-wrap:wrap;align-items:center;gap:var\(--space-8\)\}/.test(css)
           && /:is\([^)]*\.plan-ttl\) \.btn-quiet::before[^{]*\{[^}]*height: 44px/.test(fs.readFileSync(path.join(R, "planv3.css"), "utf8")), JSON.stringify(r));
@@ -1343,10 +1345,10 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
           r.lbl === TIP && r.tipOk && !/p3\.topup\b|p3\.topup"|plan\.topupShort/.test(r.texts) && r.fine === "", r.lbl + "|" + r.fine);
         PV_X = "8,880";
         r = D({ ...TRIAL, plan: { ...TRIAL.plan, next_cycle: "annual" } });
-        ok("v3 試用中、已排年繳:標題「· 年繳」、扣款列 8,880;鈕上方照舊只一行", r.ttl.startsWith("[h6:p3.a.title · plan.cyc.annual|") && r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"8,880"}' && JSON.stringify(r.rules) === JSON.stringify(["p3.f.trialEnds"]), JSON.stringify(r));
+        ok("v3 試用中、已排年繳:標題「· 年繳」、扣款列 8,880;鈕上方照舊只一行", r.ttl.startsWith("[h6:p3.a.title · plan.cyc.annual|") && r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"8,880","fx":""}' && JSON.stringify(r.rules) === JSON.stringify(["p3.f.trialEnds"]), JSON.stringify(r));
         PV_X = "";
         r = D({ ...TRIAL, plan: { ...TRIAL.plan, next_cycle: "annual" } });
-        ok("…api 沒給下一期金額:年繳退報價的年價(不退月價 888)", r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"8,880"}', r.kv);
+        ok("…api 沒給下一期金額:年繳退報價的年價(不退月價 888)", r.kv === 'p3.set.firstL|p3.set.firstV{"d":"' + md + '","p":"8,880","fx":""}', r.kv);
         PV_P = ""; PV_Y = ""; PV_PD = "";
         r = D(TRIAL);
         ok("…金額與一期天數都讀不到:扣款列右邊只放日期;不印空的 TWD", r.kv === "p3.set.firstL|" + md && JSON.stringify(r.rules) === JSON.stringify(["p3.f.trialEnds"]) && !/TWD/.test(r.texts.replace(/p3\.set\.\w+|p3\.f\.\w+/g, "")), JSON.stringify(r));

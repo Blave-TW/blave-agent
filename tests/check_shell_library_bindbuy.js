@@ -56,7 +56,7 @@ ok("① 欠費那句:plan_due_twd 是正數才出(四捨五入成整數);0、nul
     // 重開 app 後接著等的方案單(記號沒有合計):重報價、重出框 ③,按 OK 才帶 restart
     && /const requote = w\.q\.plan === true && !w\.q\.total;/.test(ask) && /requote \? \(\) => \{ LIB\.bbRestart\.add\(s\.id\); libPlanBuy\(s, libCtaMain\(\)\); \}/.test(ask)); }
 
-ok("① 自動儲值那句:數字讀 public_tiers 的 trial(同網頁)、兩個都是正數才講,讀不到就退回舊框;字面同網頁 bc_risk_note", J(P.libBbTopup({ auto_topup_min: 50, auto_topup_amount: 300 })) === '{"lo":"50","a":"300"}'
+ok("① 自動儲值那句:數字讀 public_tiers 的 trial(同網頁)、兩個都是正數才講,讀不到就退回舊框;字面同網頁 bc_risk_note", J(P.libBbTopup({ auto_topup_min: 50, auto_topup_amount: 300 })) === '{"lo":"50","a":"300","fx":""}'
   && P.libBbTopup(null) === null && P.libBbTopup({ auto_topup_min: 50 }) === null && P.libBbTopup({ auto_topup_min: 0, auto_topup_amount: 300 }) === null
   && STR.zh["lib.bb.topup"] === "綁卡後自動儲值是開著的：餘額低於 {lo} TWD 會自動儲值 {a} TWD。" && !/關閉|turn it off/.test(STR.zh["lib.bb.topup"] + STR.en["lib.bb.topup"]) && /tu = libBbTopup\(typeof pub !== "undefined" && pub \? pub\.trial : null\)/.test(cutFn(src, "libBindBuyBox"))
   && /\(q\.kind === "trial" \|\| q\.kind === "plain"\) && !tu\) \{ libBuyBox\(s, "noCard", opener, \{\}\); return;/.test(cutFn(src, "libBindBuyBox"))
@@ -108,7 +108,7 @@ ok("③ 付款頁開著:這支是等待態,別支不受影響", P.libCta(S(), C(
   const run = (lang, q) => { const K = { STR, E, LANG: lang, Q: q }; vm.createContext(K);
     vm.runInContext(`var Node = E, document = { createElement: (t) => new E(t), createDocumentFragment: () => new E("#frag") };
       var t = (k, v) => String(STR[LANG][k] === undefined ? "?" + k : STR[LANG][k]).replace(/\\{(\\w+)\\}/g, (m, n) => (v && v[n] != null ? v[n] : m));
-      ${cutFn(src, "libEl")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine"].map((n) => cutFn(src, n)).join("\n")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
       var out = libTrialRow(Q);`, K); return K.out; };
   const flat = (x) => (x && x.kids ? x.kids.flatMap((k) => (k && k.tag === "#frag" ? flat(k) : [k])) : []);
   const kol = run("zh", { trialDays: 30, trialWas: 14, boost: true }), [seen, tag, sr] = flat(kol);
@@ -272,7 +272,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       var J = (x) => (x === undefined ? "-" : JSON.stringify(x));
       ${/const libFx = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${/const libPriceText = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
-      ${cutFn(src, "libEl")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine"].map((n) => cutFn(src, n)).join("\n")}
       ${cutFn(src, "libTwd")}
       ${cutFn(src, "libBbText")}
       ${cutFn(src, "libTrialTerms")}
@@ -312,7 +312,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       Cen: { btn: "Buy & Use · 20 USD", lines: [], top: [], click: "bind:-" },
       guestC: { btn: "登入並購買 600 TWD", lines: [], top: [], click: "signin:600" },
       // 換算幣(en)訪客 C 不帶 direct:登入後照舊出框(同網頁、同已登入那條)
-      guestCen: { btn: "Sign In & Buy · 600 TWD", lines: [], top: [], click: "signin:undefined" },
+      guestCen: { btn: "Sign In & Buy · 20 USD", lines: [], top: [], click: "signin:undefined" },
       paidBound: { btn: "安裝並回測", lines: [], top: ["低於 50 TWD 時從卡自動儲值 300 TWD。"], click: "ask" },
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       // 刷卡失敗:只出結果句(同網頁),續扣那一行收起來

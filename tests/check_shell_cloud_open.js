@@ -89,7 +89,7 @@ for (const lang of ["zh", "en"]) {
   ok(lang + " 到期等續扣(有方案列、落在 included):不出 API 方案那句", !one(due, "cv-slot") && !due.text.includes(S["env.open.included"]) && !!one(due, "cv-note"), due.text);
   const trial = paint(lang, "none", true, "trial", { mo: true, v: { d: "11/14", n: 13 } }), yr = paint(lang, "none", true, "trial", { mo: true, v: { d: "11/14", n: 13, x: "14,400" } });
   ok(lang + " 試用中:右上換日期、不擺價格、沒有招攬;回答開機要不要加錢;金額跟著 plan(年繳 14,400)", one(trial, "cv-pr").textContent === sub("env.open.tagTrial", { d: "11/14" }) && one(trial, "cv-pr").className.includes("is-tag") && !one(trial, "ln-arrow") && one(trial, "cv-note").textContent === S["env.open.trialOff"]
-    && one(trial, "cv-slot").textContent === sub("env.open.trial", { p: "1,440" }) && one(yr, "cv-slot").textContent === sub("env.open.trial", { p: "14,400" }), trial.text);
+    && one(trial, "cv-slot").textContent === sub("env.open.trial", { p: "1,440", fx: "" }) && one(yr, "cv-slot").textContent === sub("env.open.trial", { p: "14,400", fx: "" }), trial.text);
   // v3 代試用:訊息格講開主機就結束試用,右上不掛「試用到」(也不換成價格);改價前的試用照舊有那顆標籤(上一條)
   const v3t = paint(lang, "none", true, "trial", { mo: true, v: { d: "11/14", n: 13 }, p3trial: true });
   ok(lang + " v3 代試用中:右上沒有「試用到」標籤、也不補價格", !one(v3t, "cv-pr") && !v3t.text.includes(sub("env.open.tagTrial", { d: "11/14" })) && !v3t.text.includes("11/14"), v3t.text);

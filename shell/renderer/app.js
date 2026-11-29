@@ -4800,7 +4800,8 @@ let acct = null, acctCard = null, acctAt = 0, acctRetry = 0;
    回 "1,234" 或 null(讀不到:非 200、舊登入、api 還沒部署……一律畫「—」/ 只出規則那半句,不把讀不到畫成 0)。
    什麼時候讀:打開「帳號與方案」、打開模型選單(引擎是 Blave AI)、Blave AI 的回合結束、登入回來。不輪詢 */
 let balLast = null, balSeq = 0;
-function balNum(v) { return typeof v === "number" && isFinite(v) ? (Math.round(v) || 0).toLocaleString("en-US") : null; }
+// 外語面是錢包類金額(canon pricing §2.2「外語面幣別」):÷ 顯示匯率、1 位小數;zh 照舊整數 TWD
+function balNum(v) { return typeof v === "number" && isFinite(v) ? (typeof fxOn === "function" && fxOn() ? fxWallet(v) : (Math.round(v) || 0).toLocaleString("en-US")) : null; }
 // 還在讀沿用上一個數字,讀到才換;登入 / 登出 / 換帳號由呼叫端把 balLast 清掉
 function balNow() { return hasToken ? balLast : null; }
 async function balLoad() {
@@ -4884,7 +4885,7 @@ function planTrialLine(v) {
   if (typeof p3TrialV3 === "function" && p3TrialV3()) return p3TrialConvertLine();
   if (!planMo()) return t("plan.trialFree", v);
   const pl = (acct && acct.plan) || {}, off = planTrialCx(v) || pl.no_auto_payment || pl.next_charge_source === "free" || pl.next_charge_source === "none", amt = v.x || v.p;
-  return !off && amt ? t("env.open.trial", { p: amt }) : "";
+  return !off && amt ? t("env.open.trial", { p: amt, fx: (v.x ? v.fxx : v.fx) || "" }) : "";
 }
 // 拿到資料之後那張卡的話:切換前按小時付的那條要講「會收錢」(剛因為沒錢被擋過,不能只說「可以用了」);免費那條照舊
 function dataReadyText(s) {
@@ -5280,7 +5281,12 @@ function planVars() {
   const cyc = cy === "annual" ? "annual" : "monthly";
   // v3:下一期只認伺服器照 next_tier 算好的 next_charge_twd(plan.monthly／annual 是方案列舊階的價);讀不到不寫(下一期可能含主機,不能退回 888;稽核 B7)
   const x = pl.next_charge_source === "free" ? "" : v3 ? num(pl.next_charge_twd) : num(pl.next_charge_twd) || num(cyc === "annual" ? pl.annual : pl.monthly);
-  return { p: num(pr), h: num(pl.hourly || (pub && pub.starter_hourly)), m: num(pl.stop_below),
+  /* 外語面幣別(canon pricing §2.2):{fx} 跟著 {p}、{fxx} 跟著 {x}、{fxv} 跟著驗證金,是刷卡那一筆的換算括號;{ph} {ccy} 是方案價(手訂外幣價,表上沒有照寫 TWD)。
+     zh 的字串不帶這幾個佔位,畫面不變 */
+  const xRaw = x ? Number(String(x).replace(/,/g, "")) : null, hand = typeof p3Hand === "function" ? p3Hand(pr) : null;
+  const fx = (n) => (typeof p3FxHand === "function" ? p3FxHand(n) : "");
+  const vRaw = raw(v3 ? v3.verify || s.verify_amount : s.verify_amount || tr.verify_amount);
+  return { p: num(pr), fx: fx(pr), fxx: fx(xRaw), fxv: typeof fxParen === "function" ? fxParen(fxByRate(vRaw)) : "", ph: hand ? String(hand) : num(pr), ccy: hand ? t("lib.currency") : "TWD", h: num(pl.hourly || (pub && pub.starter_hourly)), m: num(pl.stop_below),
     a: num(s.auto_topup_min || tr.auto_topup_min), b: num(s.bind_min_topup || s.min_topup),
     v: num(s.verify_amount || tr.verify_amount), t: s.trial_days || tr.days || "", q: num(s.trial_ai_credit || tr.ai_credit),
     top: num(s.auto_topup_amount || tr.auto_topup_amount), r: num(s.data_hourly),
@@ -5415,13 +5421,13 @@ function planPaint() {
     hintFill(hint);
     id.append(who, hint);
     if (hasToken) {
-      const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " TWD" : "—");
+      const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " " + (typeof fxOn === "function" && fxOn() ? t("lib.currency") : "TWD") : "—");
       if (!n) { val.title = t("plan.balNa"); val.setAttribute("aria-label", t("plan.balNa")); }
       row.append(typeof p3Live === "function" && p3Live() ? p3BalLabel() : el("span", "l", t("plan.bal")), val); id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講
     // 改價 v3:本期 AI 額度與超額;自動儲值收進餘額標籤的 tooltip(p3BalLabel)
-    if (!(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", { a: v.a, b: v.top })));
+    if (!(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", typeof fxOn === "function" && fxOn() ? { a: fxWallet(Number(acct.auto_topup_min || ((pub && pub.trial) || {}).auto_topup_min)), b: v.top, fx: fxParen(fxByRate(Number(acct.auto_topup_amount || ((pub && pub.trial) || {}).auto_topup_amount))) } : { a: v.a, b: v.top })));
     sc.append(id); }
   const ext = (u) => () => window.blave.openExternal(u);
   const slow = view === "starting" && planSince && Date.now() - planSince > PLAN_SLOW_MS;
@@ -5437,7 +5443,7 @@ function planPaint() {
   const offerList = () => [t("pv.offer.li.data")].concat((typeof p3Live === "function" && p3Live()) ? [] : [t("pv.offer.li.server")]).concat(v.q ? [t("pv.offer.li.ai", v)] : []);
   const tOn = planTrialOn(v), tCx = planTrialCx(v), pl = (acct && acct.plan) || {};
   // 試用結束扣的是下一期的金額與週期(next_cycle / next_charge_twd):試用中改成年繳的人不能印 Starter 月價＋每 30 天
-  const tv = { ...v, p: v.x || v.p, pd: (pl.next_cycle || pl.cycle) === "annual" ? v.yd : v.pd };
+  const tv = { ...v, p: v.x || v.p, fx: (v.x ? v.fxx : v.fx) || "", pd: (pl.next_cycle || pl.cycle) === "annual" ? v.yd : v.pd };
   // 已取消的方案制試用不扣第一期:扣款那句不能出(QA 0158 P1-2);結束日在狀態列、不收第一期在鈕上方那行
   const trialLead = () => (mo ? (trialCx ? "" : t(tv.pd ? "pv.d.trial.m" : "pv.d.trial.mNoNum", tv)) : t(pvK("pv.d.trial"), v));
   /* 有主機的試用戶(spec desktop-trial-with-machine §3–4):主機格照舊是主機格,試用加在狀態列與鈕上方那行;鈕不增加,第一顆(安靜)換成
