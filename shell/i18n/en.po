@@ -9038,7 +9038,7 @@ msgid "pv.f.running.free"
 msgstr "No plan fee on this account"
 
 msgid "pv.f.running.trialDue"
-msgstr "The first period, {c} {x} TWD{fxx}, is being charged."
+msgstr "The trial has ended. The first period, {c} {x} TWD{fxx}, is being charged."
 
 msgid "pv.f.running.due"
 msgstr "{c} {x} TWD{fxx} · payment in progress"

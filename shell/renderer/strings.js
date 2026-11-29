@@ -2938,7 +2938,7 @@ const STRINGS = {
     "pv.f.running.trialCancelNoNum": "Trial cancelled · runs until {u} with no charge; the machine is deleted after that",
     "pv.f.running.trialFree": "Trial runs until {u} · no plan fee on this account",
     "pv.f.running.free": "No plan fee on this account",
-    "pv.f.running.trialDue": "The first period, {c} {x} TWD{fxx}, is being charged.",
+    "pv.f.running.trialDue": "The trial has ended. The first period, {c} {x} TWD{fxx}, is being charged.",
     "pv.f.running.due": "{c} {x} TWD{fxx} · payment in progress",
     "pv.h.stopped.mOkTrial": "The machine is stopped; your trial continues",
     "pv.d.stopped.mOkTrial": "Stopping the machine doesn’t affect the trial.",
