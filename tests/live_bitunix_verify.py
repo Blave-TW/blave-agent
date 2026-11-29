@@ -65,6 +65,8 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
   T12 open the minimum long, place a position TP/SL, add the minimum again: do tpQty / slQty
       follow the position (recorded before / after; measured: they do not), then place_protective_orders
       again and read the quantity back (must equal the position), then close; runs alone with --only T12
+  T13 open 2 × the minimum, place a position TP/SL, close one minimum reduce-only: does tpQty /
+      slQty shrink with the position (recorded — the TP/SL is never triggered, the cleanup cancels it)
   Between every two steps the account is flattened by positionId and the raw position list over
   every symbol must read empty twice, or the run stops (exit 5).
   T9  a remainder under the minimum: open minimum + one step, close the minimum, close the
@@ -320,6 +322,22 @@ def between_steps(read_all_legs, flash_close, cancel_rest, pause):
     left = flatten(read_all_legs, flash_close, pause)
     cancel_rest()
     return left or settled_legs(read_all_legs, pause)
+
+
+def tpsl_follows(tpsl, legs):
+    """T13's record: 'shrank' when every TP/SL quantity equals the held size, 'stayed larger' when
+    one is bigger (a stop sized for more than is held), 'no TP/SL' / 'flat' otherwise."""
+    held = round(sum(float(q or 0) for _, q, _ in legs), 12)
+    if not tpsl:
+        return "no TP/SL"
+    if not held:
+        return "flat"
+    qtys = [round(float(q), 12) for pair in tpsl for q in pair if q not in (None, "")]
+    if qtys and all(q == held for q in qtys):
+        return "shrank"
+    if any(q > held for q in qtys):
+        return "stayed larger"
+    return f"other {qtys} vs {held}"
 
 
 def end_code(state):
@@ -719,6 +737,25 @@ def main():
             if held12:
                 attempt("T12 close", lambda: order.close_position_partial(env, sym, "long", capped(held12),
                                                                           client_order_id=cid()))
+        if between("before T13"):
+            return status["code"]
+        if want("T13"):
+            # does a position TP/SL shrink when part of the position is closed? Recorded only: the
+            # TP/SL is never triggered (no waiting for the price) and is cancelled by the cleanup
+            two = float(Decimal(str(qty)) * 2)
+            attempt("T13 open 2 × minimum", lambda: order.place_market_order(env, sym, "long", capped(two),
+                                                                             client_order_id=cid()))
+            m13 = order.get_mark_price(env, sym)
+            attempt("T13 protect", lambda: order.place_protective_orders(env, sym, "long", sl_price=m13 * 0.8,
+                                                                         tp_price=m13 * 1.2))
+            b13 = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
+            attempt("T13 reduce-only close of one minimum", lambda: order.close_position_partial(
+                env, sym, "long", capped(qty), client_order_id=cid()))
+            time.sleep(1)
+            a13 = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
+            say("T13 TP/SL (tpQty, slQty) before / after the partial close", attempt("T13 qty", lambda: {
+                "before": tpsl_qty(b13), "after": tpsl_qty(a13), "legs": legs(),
+                "verdict": tpsl_follows(tpsl_qty(a13), legs())}))
         if between("before T7"):
             return status["code"]
         if want("T7"):

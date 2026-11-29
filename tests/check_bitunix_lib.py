@@ -997,6 +997,13 @@ _tree_live = ast.parse(src)
 _main_src = ast.unparse(next(n for n in _tree_live.body if isinstance(n, ast.FunctionDef) and n.name == "main"))
 check(all(f"between('before {t}')" in _main_src for t in ("T5", "T6", "T9", "T11", "T12", "T7")),
       "live script: every step after the first starts from a flat, re-read account")
+check(live.tpsl_follows([("0.0001", "0.0001")], [("BUY", "0.0001", "p")]) == "shrank"
+      and live.tpsl_follows([("0.0002", "0.0002")], [("BUY", "0.0001", "p")]) == "stayed larger"
+      and live.tpsl_follows([], [("BUY", "0.0001", "p")]) == "no TP/SL"
+      and live.tpsl_follows([("0.0002", "0.0002")], []) == "flat",
+      "live script T13: whether the TP/SL quantity followed a partial close is recorded, never triggered")
+check("between('before T13')" in _main_src and "if want('T13')" in _main_src,
+      "live script: T13 runs alone with --only and starts from a flat account")
 check("T11" in src and "T12" in src and "pick_symbols(a.symbol)" in src and "if mode != acct.ONE_WAY" in src,
       "live script: T11 runs only on a one-way account, T12 everywhere, the symbol comes from --symbol")
 check("position_side" not in src, "live script: never imports the lib's side reading (the lib is what it verifies)")
