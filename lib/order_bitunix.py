@@ -70,8 +70,12 @@ Other facts this lib relies on (docs, unmeasured):
   list shows), so the added size has no stop. The modify endpoint (tpsl/position/modify_order)
   takes prices only, no quantity. So place_protective_orders cancels the position's existing TP/SL
   and places a new one sized to the position NOW, then reads it back and raises ProtectionFailed
-  unless tpQty / slQty equal the held size; after any change of size it must be called again —
-  nothing in the reconciler re-places stops (they are a strategy's own call, on every venue).
+  unless tpQty / slQty equal the held size. Measured both ways (2026-11-29, hedge): after an add
+  the re-place read back 0.0002 = the position (T12); after a reduce-only close of half, the TP/SL
+  still read 0.0002 on a 0.0001 position (T13) — it does not shrink either. So after ANY change of
+  size, up or down, it must be called again. What Bitunix does when an oversized TP/SL fires is
+  not measured — never wait for one to find out. Nothing in the reconciler re-places stops today
+  (they are a strategy's own call, on every venue).
   Bitunix allows one per position: placing again replaces nothing, hence the cancel first.
 - cancels answer successList / failureList; success "is not necessarily the success of the
   operation" (docs), so a cancel reads the order back before calling it gone.
@@ -930,7 +934,9 @@ def place_protective_orders(env, symbol, direction, sl_price=None, tp_price=None
     """Stop-loss / take-profit for an EXISTING leg: one position TP/SL order on its positionId,
     both triggers on the mark price, sized by Bitunix to the position as it is NOW (fixed after —
     measured T12). An existing TP/SL on the same position is cancelled first (one per position),
-    so calling this again after the position grew or shrank re-sizes the protection. Verified in
+    so calling this again after the position grew or shrank re-sizes the protection — needed both
+    ways: an add leaves the extra size unprotected (T12), a reduce leaves the stop bigger than the
+    position (T13). Verified in
     the pending TP/SL list: the order present AND its tpQty / slQty equal to the held size;
     ProtectionFailed otherwise. Returns {'sl'|'tp': {'algoId'}}.
     On a one-way account the position is the netted one, so a TP/SL the user set on it by hand is
