@@ -1194,9 +1194,6 @@ msgstr "Account & plan"
 msgid "plan.st.running"
 msgstr "Active · machine running"
 
-msgid "plan.st.stopped"
-msgstr "Stopped · balance under {m} TWD"
-
 msgid "plan.st.stoppedNoAmt"
 msgstr "Stopped · balance too low"
 
@@ -1205,9 +1202,6 @@ msgstr "Blave balance"
 
 msgid "plan.balNa"
 msgstr "Balance unavailable right now"
-
-msgid "plan.month"
-msgstr "{p} TWD / month"
 
 msgid "plan.trialFree"
 msgstr "No machine fee until {d}. After that, the price above applies."
@@ -1399,9 +1393,6 @@ msgstr "After {t} days, data is billed per clock hour of use, once per hour."
 
 msgid "pv.f.offer"
 msgstr "A {v} TWD card check goes to your balance, and auto top-up turns on. After {t} days, data is billed per clock hour of use, once per hour."
-
-msgid "pv.f.noTrial"
-msgstr "Adding the card tops up at least {b} TWD, all of it added to your balance, and turns on auto top-up."
 
 msgid "pv.f.trial"
 msgstr "When a strategy has to run around the clock, you can start now: no machine fee until {d}, then billed while the machine exists. Only deleting it ends the charges."
@@ -3150,9 +3141,6 @@ msgstr "Blave market and positioning data included."
 
 msgid "env.open.more"
 msgstr "Other Plans and Prices"
-
-msgid "env.open.price"
-msgstr "{p} TWD / {n} days"
 
 msgid "env.open.tagTrial"
 msgstr "Trial until {d}"
@@ -8766,9 +8754,6 @@ msgstr "Your first card starts a free trial"
 msgid "pv.f.out.m"
 msgstr "After the trial, billing starts automatically at {p} TWD every {pd} days{fx}."
 
-msgid "pv.f.offer.m"
-msgstr "A {v} TWD card check goes to your balance, and auto top-up turns on. The trial runs {t} days, then the first period ({p} TWD every {pd} days) is charged automatically, from your balance if it covers it all, otherwise all on this card. Cancel during the trial and nothing is charged."
-
 msgid "pv.e.sub.m"
 msgstr "When the trial ends, the first period is charged automatically: {p} TWD every {pd} days{fx}. Cancel during the trial and nothing is charged."
 
@@ -8844,47 +8829,14 @@ msgstr "The plan is unpaid; the machine stopped. Trading halted; positions sit a
 msgid "tr.cloud.stoppedPlan2NoNum"
 msgstr "Left unpaid, the machine is deleted, with its strategies, data and keys."
 
-msgid "cf.m.body1"
-msgstr "The plan (Linux Basic) includes Blave data, in this app right away. It doesn’t start a cloud machine; starting a Linux Basic machine on the website later costs nothing extra."
-
-msgid "cf.m.body2"
-msgstr "The first period is paid now, from your balance if it covers it all, otherwise all on your card."
-
-msgid "cf.m.body2Trial"
-msgstr "Nothing is charged until {d}. Then the first period of the cycle you pick is paid, from your balance if it covers it all, otherwise all on your card. Cancel on the website before then and nothing is charged."
-
-msgid "cf.m.body3"
-msgstr "It renews each period. If a payment fails, Blave data pauses and it’s retried daily; after {g} days unpaid the plan ends. Cancelling keeps it to the end of the period, with no refund."
-
-msgid "cf.m.body3NoNum"
-msgstr "It renews each period. If a payment fails, Blave data pauses and it’s retried daily; left unpaid, the plan ends. Cancelling keeps it to the end of the period, with no refund."
-
 msgid "cf.m.pick"
 msgstr "Billing cycle"
-
-msgid "cf.m.mo.d"
-msgstr "{p} TWD every {pd} days"
-
-msgid "cf.m.yr.d"
-msgstr "{y} TWD every {yd} days, you pay for {k} months"
-
-msgid "cf.m.yr.dNoNum"
-msgstr "{y} TWD a year"
-
-msgid "cf.m.ok"
-msgstr "Pay {x} TWD to Start Plan"
-
-msgid "cf.m.repriced"
-msgstr "The amount was updated. Please confirm again."
 
 msgid "plan.err.charge"
 msgstr "Not started: the card payment didn’t go through."
 
 msgid "plan.err.nocard.m"
 msgstr "Not started: the wallet can’t cover this period and there’s no card on file."
-
-msgid "plan.err.busy"
-msgstr "A payment is still being confirmed. Try again later; you won’t be charged twice."
 
 msgid "data.noPlan"
 msgstr "This account has no plan that includes Blave data. Start a Blave Agent plan (no cloud machine needed)."
@@ -8976,9 +8928,6 @@ msgstr "The machine will be deleted soon, with its strategies, data and keys."
 msgid "plan.err.web"
 msgstr "This one is done on the website: your plan is a different tier, or the machine has to be started again there."
 
-msgid "cf.m.okTrial"
-msgstr "Start Now, Pay {x} TWD on {d}"
-
 # 帳號選單「帳號與方案」列尾:試用已取消的短字(spec sidebar-row-0160 §2.1);完整那句 pv.st.trialCancelled 進 title
 msgid "am.st.ends"
 msgstr "Ends {d}"
@@ -9013,8 +8962,6 @@ msgstr "Start a Cloud Machine on the Web"
 msgid "plan.startM"
 msgstr "Start Plan"
 
-msgid "cf.m.title"
-msgstr "Start the Blave Agent Plan?"
 msgid "pv.d.trial.mNoNum"
 msgstr "Data is free until {d}. When the trial ends, the first period {p} TWD{fx} is charged, then it renews each period. From your balance if it covers it all, otherwise all on your card."
 
@@ -9029,9 +8976,6 @@ msgstr "Next payment {u}: the wallet can’t cover it and there’s no card on f
 
 msgid "pv.f.running.failNoServer"
 msgstr "Payment failed · retried daily; the plan ends on {gu}"
-
-msgid "cf.m.mo.dNoNum"
-msgstr "{p} TWD each period"
 
 msgid "plan.startingM"
 msgstr "Starting Plan…"
@@ -11542,7 +11486,7 @@ msgid "p3.a.unitNoNum"
 msgstr "{ccy}"
 
 msgid "p3.a.unitY"
-msgstr "TWD / year"
+msgstr "{ccy} / year"
 
 msgid "p3.tick.data"
 msgstr "Blave data in the desktop app"
@@ -11927,7 +11871,7 @@ msgstr "{p} TWD every {d} days{fx} from {at}. Cancel before then to pay nothing.
 
 # 方案框選年繳時的扣款句(spec desktop-trial-annual §3.3);「付 {m} 個月」只寫在切換鈕上
 msgid "p3.a.trialSubY"
-msgstr "{p} TWD a year from {at}. Cancel before then to pay nothing."
+msgstr "{p} TWD a year{fx} from {at}. Cancel before then to pay nothing."
 
 # 方案框月繳｜年繳切換的年繳格小字(同網頁 bc_plan_seg_y_hint)
 msgid "p3.a.cycHint"
@@ -11940,13 +11884,20 @@ msgid "p3.a.renewShort"
 msgstr "Renews automatically. Cancel anytime. No refunds."
 
 msgid "p3.a.todayCard"
-msgstr "Charged today to the card ending {l}."
+msgstr "{p} TWD{fx} is charged today to the card ending {l}."
 
 msgid "p3.a.todayWallet"
-msgstr "Paid from your balance today."
+msgstr "{p} TWD{fx} is paid from your balance today."
+
+# 外語面才出(zh 的大字就是 TWD):綁卡並付那個框,鈕上方寫實刷的那一筆
+msgid "p3.a.bindPayLine"
+msgstr "Adding your card charges {p} TWD{fx} today."
+
+msgid "p3.a.bindPayLineWallet"
+msgstr "Adding your card charges {p} TWD{fx} today, or pay it from your balance."
 
 msgid "p3.a.todayCardAny"
-msgstr "Charged today to your card on file."
+msgstr "{p} TWD{fx} is charged today to your card on file."
 
 msgid "p3.w.walletNoNum"
 msgstr "Your card was charged but the plan didn't start. The money is in your balance."

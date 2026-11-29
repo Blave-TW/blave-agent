@@ -20,7 +20,8 @@ const W = ["mp.billBal", "p3.set.over"];
 const WC = ["plan.topupShort", "lib.bb.topup", "p3.topupTip", "p3.set.topupTip", "p3.low.then"];
 const C = ["env.open.trial", "pv.d.trial.m", "pv.d.trial.mNoNum", "pv.f.out.m", "pv.e.sub.m", "pv.f.running.m", "pv.f.running.trial", "pv.f.running.trialDue",
   "pv.f.running.due", "pv.f.offer.v3", "pv.f.offer.v3NoNum", "pv.f.noTrial.v3", "pv.f.noTrial.v3NoNum", "p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet",
-  "p3.err.paidNoServer", "p3.topped", "p3.toppedNoCard", "p3.a.trialSub", "p3.a.verifyLine", "p3.w.trialCardUsed", "p3.w.trialNoElig", "p3.f.trialConvert", "p3.set.firstV"];
+  "p3.err.paidNoServer", "p3.topped", "p3.toppedNoCard", "p3.a.trialSub", "p3.a.verifyLine", "p3.w.trialCardUsed", "p3.w.trialNoElig", "p3.f.trialConvert", "p3.set.firstV",
+  "p3.a.trialSubY", "p3.a.todayCard", "p3.a.todayCardAny", "p3.a.todayWallet", "p3.a.bindPayLine", "p3.a.bindPayLineWallet"];
 // 金額由 library.js 的 libTwd 帶進 {p}(含 TWD),字串本身不寫幣別
 const C_LIB = ["lib.buy.topup", "lib.bb.plain", "lib.bb.needPlan", "lib.bb.due", "lib.bb.gone", "lib.bb.owned", "lib.bb.wallet", "lib.bb.planPart", "lib.bb.planFail",
   "lib.bb.planActive", "lib.bb.renewNote", "lib.bb.trialRenewNote", "lib.pb.doneCard"];
@@ -30,21 +31,19 @@ const P_LIB = ["lib.price", "lib.buy.price", "lib.bb.loginBuy"];                
 const W_LIB = ["lib.pb.doneWallet"];                                              // 從錢包付完那句(外語面 libAmount)
 const ROW_LIB = ["lib.bb.planToday"];                                             // 合計列的左標(方案 + 策略兩個整數),金額在右邊那格寫 TWD
 const B = ["p3.a.okBindPay", "p3.a.okPay", "p3.s.tot", "p3.h.okPay", "p3.h.okDiff", "p3.h.okBind", "p3.w.reopenOk"];
-const P = ["pv.d.noTrial.m", "pv.d.plan.m", "p3.a.unit", "p3.a.unitNoNum"];
+const P = ["pv.d.noTrial.m", "pv.d.plan.m", "p3.a.unit", "p3.a.unitNoNum", "p3.a.unitY"];
 const M = ["tr.cfPaperCashOver", "tr.cfPaperCashLeft", "tr.lotsNotionalTip", "tr.txfConfirmRef", "tr.amountAria", "tr.cf.capChanges", "tr.cf.capChangesOne",
   "mg.fxCached", "tr.fxOld", "tr.pick.twdVenue", "lib.currency"];
 const L = {
-  // 時價:方案制(2026-10-12 起)下 api 的 plan.hourly、stop_below 是 null,這幾句要的數字拿不到(trade.js 要 v.h && v.m 才出、plan.st.stopped 退 NoAmt)
-  "plan.st.stopped": "stop_below", "tr.cloud.stoppedBody": "hourly", "tr.cloud.stoppedBody2": "hourly", "tr.cloud.means.3": "hourly",
+  // 時價:方案制(2026-10-12 起)下 api 的 plan.hourly、stop_below 是 null,trade.js 要 v.h && v.m 才出
+  "tr.cloud.stoppedBody": "hourly", "tr.cloud.stoppedBody2": "hourly", "tr.cloud.means.3": "hourly",
   // 例外:方案頁停機那格的時價臂(planStopKind hourly = 沒有方案列的舊制機器)沒有 v.h 守門,真有這種機器會印「 TWD an hour」空數字(待確認還有沒有)
   "pv.d.stopped": "hourly, unguarded",
   // 切換前(planMo() 為假):現行 api 給登入者一律帶 data_paths,沒登入的公開價目一律 monthly_billing_active
-  "plan.month": "pre-switch", "pv.d.plan": "pre-switch", "pv.d.included": "pre-switch", "pv.f.plan": "pre-switch", "pv.f.running": "pre-switch",
-  "pv.f.offer": "pre-switch", "pv.f.noTrial": "pre-switch",  "pv.d.billed": "data_access billed", "pv.f.billed": "data_access billed", "pv.d.none": "data_access none",
+  "pv.d.plan": "pre-switch", "pv.d.included": "pre-switch", "pv.f.plan": "pre-switch", "pv.f.running": "pre-switch", "pv.f.offer": "pre-switch",
+  // data_access billed／none 那一族(另案退役:牽動 app.js、welcome.js、library.js、main.js)
+  "pv.d.billed": "data_access billed", "pv.f.billed": "data_access billed", "pv.d.none": "data_access none",
   "data.noBalance": "data_access none", "wd.note.billed": "data_access billed",
-  // v3 前的方案制(p3Live() 為假):v3_active 自 2026-11-20 起對所有人為真;雲端開通頁 v3 下不寫價(trade.js)
-  "env.open.price": "pre-v3", "pv.f.offer.m": "pre-v3", "cf.m.mo.d": "pre-v3", "cf.m.mo.dNoNum": "pre-v3", "cf.m.yr.d": "pre-v3", "cf.m.yr.dNoNum": "pre-v3",
-  "cf.m.ok": "pre-v3", "cf.m.okTrial": "pre-v3",
 };
 const all = [...W, ...WC, ...C, ...C_LIB, ...B_LIB, ...P_LIB, ...W_LIB, ...ROW_LIB, ...B, ...P, ...M, ...Object.keys(L)];
 const en = S.en, zh = S.zh;
@@ -88,7 +87,7 @@ const viaBbText = /function libBbText\(l\) \{[\s\S]*?fx, d:/.test(libsrc);
 const BBTEXT = ["lib.bb.gone", "lib.bb.owned", "lib.bb.wallet", "lib.bb.planPart", "lib.bb.planFail", "lib.bb.planActive", "lib.pb.doneCard"];
 // pvK 組出來的 key(程式裡沒有字面):查組它的那一行
 // planv3.js 純邏輯段回的 key(框腳 where、付款回程):換算由畫面段補,下面另有斷言
-const FROM_PURE = ["p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet", "p3.w.trialCardUsed", "p3.w.trialNoElig"];
+const FROM_PURE = ["p3.h.next", "p3.h.nextY", "p3.h.nextNoNum", "p3.w.wallet", "p3.w.trialCardUsed", "p3.w.trialNoElig", "p3.a.todayCard", "p3.a.todayCardAny", "p3.a.todayWallet"];
 const pure = p3src.slice(p3src.indexOf("/* ── 純邏輯("), p3src.indexOf("/* ── 純邏輯到此"));
 const VIA_PVK = { "pv.f.out.m": "pv.f.out", "pv.e.sub.m": "pv.e.sub" };
 const leaks = [], unseen = [];
@@ -125,8 +124,10 @@ for (const k of all.filter((x) => x in zh && x in en)) {
   const lines = callLines('"' + k + '"');
   lines.forEach(([at, line]) => extra.forEach((n) => { if (!new RegExp("[{,]\\s*" + n + "\\s*[,:}]").test(line) && !PASSES_V.test(line)) zhMiss.push(at + " " + k + " {" + n + "}"); }));
 }
+ok("planv3 畫面段替純邏輯回的那幾句補換算:框腳 where、付款回程結果句、方案框鈕上方那句",
+  /m\.where\.map\(\(w\) => p3T\(w\.key, Object\.assign\(\{ fx:/.test(p3src) && /const text = \(\) => p3T\(v\.key, Object\.assign\(\{ fx \}, v\.vars\)\)/.test(p3src)
+  && /p3T\(ps\[0\], Object\.assign\(\{ p: m\.price, fx: p3FxHand\(m\.price\) \}, ps\[1\]\)\)/.test(p3src));
+ok("libBbTopup 回的那包帶 fx(lib.bb.topup、plan.topupShort 用)", /fx: fx \? fxParen\(fxByRate\(amt\)\) : ""/.test(libsrc) && /t\("plan\.topupShort", \{ a: tb\.lo, b: tb\.a, fx: tb\.fx \}\)/.test(libsrc));
 ok("zh 字串多出來的佔位(en 改寫後沒有的),呼叫行照樣傳", zhMiss.length === 0, zhMiss.join("\n      "));
-const appsrc = fs.readFileSync(path.join(R, "app.js"), "utf8"), lang = cutFn(appsrc, "applyLangChoice");
-ok("換語言當場重排餘額字(zh 的整數 TWD 不能掛上 USD;不重載、不等下一次 balLoad)", /balLast = balNum\(P3\.bal\.balance\)/.test(lang) && lang.indexOf("balNum(") < lang.indexOf("mpPaint()"));
 console.log(bad ? `\n${bad} 項沒過` : "\nALL PASS");
 process.exit(bad ? 1 : 0);

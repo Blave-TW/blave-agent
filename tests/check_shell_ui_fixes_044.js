@@ -40,7 +40,7 @@ if (!process.versions.electron) {
     "env.open.more": ["其他方案與價格", "Other Plans and Prices"],
   };
   Object.keys(COPY).forEach((k) => { const [zh, en] = COPY[k]; ok("字 " + k, STR.zh[k] === zh && (en ? STR.en[k] === en : !!STR.en[k]), J([STR.zh[k], STR.en[k]])); });
-  ok("§7 方案價五句都帶 {pd}、{p},沒有「月」(zh、en 同)", ["pv.f.out.m", "pv.f.offer.m", "pv.e.sub.m", "pv.d.noTrial.m", "pv.d.plan.m"].every((k) => /\{pd\}/.test(STR.zh[k]) && /\{p\}/.test(STR.zh[k]) && !/月/.test(STR.zh[k]) && /every \{pd\} days/.test(STR.en[k]) && !/month/i.test(STR.en[k])));
+  ok("§7 方案價四句都帶 {pd}、{p},沒有「月」(zh、en 同;pv.f.offer.m 已刪)", ["pv.f.out.m", "pv.e.sub.m", "pv.d.noTrial.m", "pv.d.plan.m"].every((k) => /\{pd\}/.test(STR.zh[k]) && /\{p\}/.test(STR.zh[k]) && !/月/.test(STR.zh[k]) && /every \{pd\} days/.test(STR.en[k]) && !/month/i.test(STR.en[k])) && !("pv.f.offer.m" in STR.en));
   ok("§5 頁首、霧卡不再說「交易所」,霧卡是「就能」", ["tr.noAccount", "tr.fogConnect", "tr.cloud.fogConnect"].every((k) => !/交易所/.test(STR.zh[k]) && !/exchange/i.test(STR.en[k])) && !/就會/.test(STR.zh["tr.fogConnect"] + STR.zh["tr.cloud.fogConnect"]));
   { const po = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8"), hits = po.split("\n").map((l, i, a) => (/代理/.test(l) ? a[i - 1] : null)).filter(Boolean);
     ok("「代理」在 shell 的 zh.po 只剩法遵 pdf.disc1", J(hits) === J(['msgid "pdf.disc1"']), J(hits)); }
@@ -48,7 +48,7 @@ if (!process.versions.electron) {
   // ── §7 pvPriced ──
   { const c = vm.createContext({}); vm.runInContext(cut(asrc, "pvPriced"), c); c.q = [["pv.f.out.m", { p: "1,440", pd: "30" }], ["pv.f.out.m", { p: "1,440", pd: "" }], ["pv.f.out.m", { p: "", pd: "30" }], ["pv.f.out", { p: "1,440", pd: "" }]];
     ok("§7 pvPriced:方案制缺 {p} 或 {pd} 不出;舊制只看 {p}", J(vm.runInContext("q.map((x) => pvPriced(x[0], x[1]))", c)) === J([true, false, false, true]));
-    ok("§7 方案制的價句都過 pvPriced(未登入底列、綁卡底列、聊天卡小字、無試用、沒有方案)", /hasNum && pvPriced\(pvK\("pv\.f\.out"\), v\)/.test(asrc) && /pvPriced\(k, v\)/.test(cut(asrc, "pvCardFoot"))
+    ok("§7 方案制的價句都過 pvPriced(未登入底列、綁卡底列、聊天卡小字、無試用、沒有方案)", /hasNum && pvPriced\(pvK\("pv\.f\.out"\), v\)/.test(asrc) && !/pv\.f\.offer\.m|pvK\(/.test(cut(asrc, "pvCardFoot"))
       && (asrc.match(/pvPriced\(pvK\("pv\.e\.sub"\), v\)/g) || []).length === 2 && /!mo \|\| pvPriced\("pv\.d\.noTrial\.m", v\)/.test(asrc) && /pvPriced\("pv\.d\.plan\.m", v\)/.test(asrc)); }
 
   ok("§7 登入用戶開帳號與方案:公開價目還沒有就補抓,{pd} 才回得來(稽核 B3)", /if \(hasToken\) \{ acctCheck\(\); balLoad\(\); if \(!pub\) pubLoad\(\)\.then\(\(\) => \{ if \(!\$\("set-plan"\)\.hidden\) planPaint\(\); \}\); \}/.test(cut(asrc, "setCat")));

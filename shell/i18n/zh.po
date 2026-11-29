@@ -1209,9 +1209,6 @@ msgstr "帳號與方案"
 msgid "plan.st.running"
 msgstr "已啟動 · 主機運行中"
 
-msgid "plan.st.stopped"
-msgstr "已停機 · 餘額低於 {m} TWD"
-
 msgid "plan.st.stoppedNoAmt"
 msgstr "已停機 · 餘額不足"
 
@@ -1220,9 +1217,6 @@ msgstr "Blave 餘額"
 
 msgid "plan.balNa"
 msgstr "現在讀不到餘額"
-
-msgid "plan.month"
-msgstr "{p} TWD／月"
 
 msgid "plan.trialFree"
 msgstr "{d}前免主機費，之後照上面的價格。"
@@ -1414,9 +1408,6 @@ msgstr "{t} 天後，資料按有用到的整點小時計費，同一小時只�
 
 msgid "pv.f.offer"
 msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。{t} 天後，資料按有用到的整點小時計費，同一小時只收一次。"
-
-msgid "pv.f.noTrial"
-msgstr "綁卡時最少儲值 {b} TWD，全額進你的餘額，並開啟自動儲值。"
 
 msgid "pv.f.trial"
 msgstr "想讓策略全天候自動執行，現在就能啟動：{d}前免主機費，之後主機存在就扣，刪除才停。"
@@ -3170,9 +3161,6 @@ msgstr "含 Blave 行情與籌碼資料。"
 
 msgid "env.open.more"
 msgstr "其他方案與價格"
-
-msgid "env.open.price"
-msgstr "{p} TWD／{n} 天"
 
 msgid "env.open.tagTrial"
 msgstr "試用到 {d}"
@@ -8792,9 +8780,6 @@ msgstr "首次綁卡免費試用一段時間"
 msgid "pv.f.out.m"
 msgstr "試用結束後自動開始計費，每 {pd} 天 {p} TWD。"
 
-msgid "pv.f.offer.m"
-msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。試用 {t} 天，到期自動扣第一期（每 {pd} 天 {p} TWD）。錢包夠就扣錢包，不夠就整筆刷這張卡。試用期間取消就不扣。"
-
 msgid "pv.e.sub.m"
 msgstr "試用結束自動扣第一期，每 {pd} 天 {p} TWD。試用期間取消就不扣。"
 
@@ -8870,47 +8855,14 @@ msgstr "方案沒付款，主機已停機。下單已停，部位留在交易所
 msgid "tr.cloud.stoppedPlan2NoNum"
 msgstr "一直沒付款會刪除主機，策略、資料與金鑰一併清除。"
 
-msgid "cf.m.body1"
-msgstr "方案（Linux 基本）含 Blave 資料，電腦版馬上就能用。不會開雲端主機，之後到網站開一台 Linux 基本主機不另收費。"
-
-msgid "cf.m.body2"
-msgstr "第一期現在付。錢包夠就扣錢包，不夠就整筆刷卡。"
-
-msgid "cf.m.body2Trial"
-msgstr "{d}前不收費。之後照你選的週期付第一期。錢包夠就扣錢包，不夠就整筆刷卡。在那之前到網站取消就不會扣。"
-
-msgid "cf.m.body3"
-msgstr "每期自動續約。扣款失敗時 Blave 資料暫停、每天重試，{g} 天沒付款方案就結束。取消後用到這一期結束，不退款。"
-
-msgid "cf.m.body3NoNum"
-msgstr "每期自動續約。扣款失敗時 Blave 資料暫停、每天重試，一直沒付款方案就結束。取消後用到這一期結束，不退款。"
-
 msgid "cf.m.pick"
 msgstr "計費週期"
-
-msgid "cf.m.mo.d"
-msgstr "每 {pd} 天 {p} TWD"
-
-msgid "cf.m.yr.d"
-msgstr "每 {yd} 天 {y} TWD，付 {k} 個月"
-
-msgid "cf.m.yr.dNoNum"
-msgstr "每年 {y} TWD"
-
-msgid "cf.m.ok"
-msgstr "付 {x} TWD 開通"
-
-msgid "cf.m.repriced"
-msgstr "金額已更新，請再確認一次。"
 
 msgid "plan.err.charge"
 msgstr "沒開成：刷卡沒成功。"
 
 msgid "plan.err.nocard.m"
 msgstr "沒開成：錢包不夠付這一期，帳號也沒有綁卡。"
-
-msgid "plan.err.busy"
-msgstr "付款還在確認，稍後再試。不會重複扣款。"
 
 msgid "data.noPlan"
 msgstr "這個帳號沒有含資料的方案，拿不到 Blave 資料。開通 Blave Agent 方案（不必開雲端主機）就能用。"
@@ -9002,9 +8954,6 @@ msgstr "主機即將刪除，策略、資料與金鑰一併清除。"
 msgid "plan.err.web"
 msgstr "這一步要到網站做：你的方案是別的階，或主機要在網站重開。"
 
-msgid "cf.m.okTrial"
-msgstr "開通，{d}起扣 {x} TWD"
-
 # 帳號選單「帳號與方案」列尾:試用已取消的短字(spec sidebar-row-0160 §2.1);完整那句 pv.st.trialCancelled 進 title
 msgid "am.st.ends"
 msgstr "{d}結束"
@@ -9039,8 +8988,6 @@ msgstr "到網站開雲端主機"
 msgid "plan.startM"
 msgstr "開通方案"
 
-msgid "cf.m.title"
-msgstr "開通 Blave Agent 方案？"
 msgid "pv.d.trial.mNoNum"
 msgstr "到 {d}為止資料免費。試用結束扣第一期 {p} TWD，之後每期自動續扣。錢包夠就扣錢包，不夠就整筆刷卡。"
 
@@ -9055,9 +9002,6 @@ msgstr "下次扣款 {u}：錢包不夠、也沒有綁卡，到時扣不到 Blav
 
 msgid "pv.f.running.failNoServer"
 msgstr "扣款失敗，每天重試，{gu}方案結束"
-
-msgid "cf.m.mo.dNoNum"
-msgstr "每期 {p} TWD"
 
 msgid "plan.startingM"
 msgstr "開通中…"
@@ -11989,6 +11933,13 @@ msgstr "今天刷末四碼 {l}。"
 
 msgid "p3.a.todayWallet"
 msgstr "今天從錢包扣。"
+
+# 外語面才出(zh 的大字就是 TWD):綁卡並付那個框,鈕上方寫實刷的那一筆;zh 不顯示
+msgid "p3.a.bindPayLine"
+msgstr "綁卡今天刷 {p} TWD。"
+
+msgid "p3.a.bindPayLineWallet"
+msgstr "綁卡今天刷 {p} TWD，也可以用錢包付。"
 
 msgid "p3.a.todayCardAny"
 msgstr "今天刷綁定的卡。"

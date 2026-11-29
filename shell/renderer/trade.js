@@ -1724,14 +1724,12 @@ function envOpenView(kind, hasTok, pv) {
   return pv === "trial" || pv === "plan" || pv === "included" ? "start" : "unknown";
 }
 /* 開通頁卡裡每一格的內容(mockup-cloud-empty 方向 A)。err = 這一輪有錯誤句,訊息格讓給它、不再招攬。
-   招攬態(沒登入、綁卡、沒方案)才有「其他方案與月價」和含什麼那句;試用與方案有效右上換成日期,不擺價格;扣款失敗換標題。
-   價格一律講每幾天(pricing:方案價不是月換算);扣款失敗讀他那一階、那個週期的下一期,其餘是 Starter 開通價。切換前照舊「每月」 */
+   招攬態(沒登入、綁卡、沒方案)才有「其他方案與月價」和含什麼那句;試用與方案有效右上換成日期;扣款失敗換標題。
+   右上不擺價格:v3 的價在付款框裡讀報價 */
 function envOpenCard(view, pv, v, mo, err) {
   const trial = view === "start" && pv === "trial", pitch = !err && (view === "out" || view === "card" || (view === "start" && !trial));
-  const amt = view === "repay" ? v.x || v.p : v.p, n = view === "repay" && v.cy === "annual" ? v.yd : v.pd;
   // v3 代試用:開主機就結束試用(訊息格那句講了),右上不再掛「試用到」
   const tag = trial && v.d && !(typeof p3TrialV3 === "function" && p3TrialV3()) ? t("env.open.tagTrial", v) : view === "web" && v.u ? t("env.open.tagPlan", v) : "";
-  const price = trial || view === "web" || !amt || (typeof p3Live === "function" && p3Live()) ? "" : !mo ? t("plan.month", v) : n ? t("env.open.price", { p: amt, n }) : "";
   let msg = "";
   if (view === "out") msg = mo && v.t ? t("env.open.trialOffer", v) : "";
   else if (view === "card") msg = !mo || pv !== "offer" ? pvCardFoot(pv, v) : v.t ? t("env.open.offer", v) : "";
@@ -1740,7 +1738,7 @@ function envOpenCard(view, pv, v, mo, err) {
   else if (view === "start") msg = !mo ? "" : pv !== "included" ? t("pv.f.plan.m") : acct && acct.plan && acct.plan.tier ? "" : t("env.open.included");
   else if (view === "web") msg = (typeof p3Live === "function" && p3Live()) ? "" : t("env.open.planOn");   // v3:888 階不含主機
   else if (view === "repay") msg = t(v.gu ? "env.open.repay" : "env.open.repayNoNum", v);
-  return { head: view === "repay" ? "env.open.failH" : "env.open.h", tag, price, more: pitch, note: pitch ? t("env.open.lead") : trial && mo && !(typeof p3TrialV3 === "function" && p3TrialV3()) ? t("env.open.trialOff") : "", msg };   // v3:試用中開主機會結束試用、付第一期,不是「不另收」
+  return { head: view === "repay" ? "env.open.failH" : "env.open.h", tag, more: pitch, note: pitch ? t("env.open.lead") : trial && mo && !(typeof p3TrialV3 === "function" && p3TrialV3()) ? t("env.open.trialOff") : "", msg };   // v3:試用中開主機會結束試用、付第一期,不是「不另收」
 }
 /* 側欄策略列名字前的綠呼吸點——照網頁 stratRunState(Wei 10-14,web 9c1d768c):點 = 這支在配置裡、主機照 K 線週期在算它的訊號。
    ① 剛存進組合的 5 分鐘內先亮(排程 / 首跑 / 回報還在路上);剛移出的 5 分鐘內先熄(回報要下一輪才少掉這個名字)
@@ -7728,13 +7726,13 @@ function envPaintEmpty(kind, pid) {
     const c = envOpenCard(view, pv, v, planMo(), err), page = trEl("div", "cv-ce"), card = trEl("div", "cv-card"); box.appendChild(page);
     page.appendChild(trEl("h3", "", t(c.head)));
     if (pid) page.appendChild(trEl("p", "cv-pend", t("env.open.pend", { id: typeof hoLabel === "function" ? hoLabel(pid, RP.list) : pid })));   // 寫策略名稱,同上面 ho.ready.body(QA 0159 R5-5)
-    if (spec || c.tag || c.price || c.more) {
+    if (spec || c.tag || c.more) {
       const top = trEl("div", "cv-top"), right = trEl("div", "cv-prw");
       // 階名用對外那組(「Linux 基本」,pricing §2.2),不印 api 的 label(Starter);認不得的 tier 才退 label。規格另起一段小字
       if (spec) { const k = "p3.tier." + spec.tier, s = trEl("span", "cv-spec", t(k) !== k ? t(k) : spec.label); s.appendChild(trEl("span", "cv-spec-hw", t("p3.h.specV", { c: spec.vcpu, r: spec.ram }))); top.appendChild(s); }
-      if (c.tag || c.price) right.appendChild(trEl("span", "cv-pr" + (c.tag ? " is-tag" : ""), c.tag || c.price));
+      if (c.tag) right.appendChild(trEl("span", "cv-pr is-tag", c.tag));
       if (c.more) { const a = btn("ln-arrow", "", cloudPricingGo, "more"), ar = trEl("span", "ar", "→"); ar.setAttribute("aria-hidden", "true"); a.append(trEl("span", "lbl", t("env.open.more")), ar); right.appendChild(a); }
-      if (c.tag || c.price || c.more) top.appendChild(right);
+      if (c.tag || c.more) top.appendChild(right);
       card.appendChild(top);
     }
     if (c.note) card.appendChild(trEl("p", "cv-note", c.note));

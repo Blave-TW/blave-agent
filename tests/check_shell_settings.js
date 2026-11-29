@@ -87,8 +87,7 @@ const stepWhere = (c) => (c && c.where) || "local";
     let acct = acctIn, pub = pubIn;\n${fnSrc("planMo")}\n${fnSrc("pvPriced")}\n${one("pvK")}\n${one("planTrialOn")}\n${one("planTrialCx")}\n${fnSrc("pvCardFoot")}\n${fnSrc("planTrialLine")}\nreturn { pvCardFoot, planTrialLine };`);
   const MO = { plan: { tier: "linux_starter" }, data_access: "included" }, V = { v: "10", t: 14, p: "1,440", pd: "30", b: "300", d: "11/15", n: 14, x: "" }, OLD = /整點小時|per clock hour|照上面的價格|price above/;
   for (const lang of ["zh", "en"]) { const A = run(STR, lang, MO, null), offer = A.pvCardFoot("offer", V), no = A.pvCardFoot("noTrial", V), tr = A.planTrialLine(V);
-    ok(lang + " 方案制綁卡:走 pv.f.offer.m,不出按小時舊制句", offer === STR[lang]["pv.f.offer.m"].replace("{v}", "10").replace("{t}", 14).replace("{p}", "1,440").replace("{pd}", "30") && !OLD.test(offer), offer);
-    ok(lang + " 方案制沒有試用資格:noTrial 也沒有舊制句", !!no && !OLD.test(no), no);
+    ok(lang + " v3 前的方案制(p3Live 為假)綁卡與沒有試用資格:不出句子(pv.f.offer.m、pv.f.noTrial 已刪:現行 api 一律是 v3)", offer === "" && no === "" && !("pv.f.offer.m" in STR[lang]) && !("pv.f.noTrial" in STR[lang]), offer + "|" + no);
     ok(lang + " 方案制試用句:講到期扣多少,不寫「上面的價格」", tr.includes("1,440") && !OLD.test(tr), tr); }
   const Z = (acct, v) => run(STR, "zh", acct, null);
   ok("方案制試用句:下一期金額優先 v.x", Z(MO).planTrialLine({ ...V, x: "14,400" }).includes("14,400") && !Z(MO).planTrialLine({ ...V, x: "14,400" }).includes("1,440 "));
@@ -1122,9 +1121,9 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     PV_T = "14"; PV_Q = "100";
     PV_T = "14";
     { const of = paintOf({ ...MO, data_access: "plan_required", reason: "NO_CARD", trial_eligible: true }), ul = walk(dom["set-plan-main"]).find((n) => n.className === "plan-scroll").children.find((n) => n.className === "plan-list");
-      ok("方案制綁卡那格(offer)跟未登入同組(D 版):標題 pv.h.offer.m、三條列式、沒有說明句(不會未登入講「免費試用」、登入後講「送」);底列照現行 pv.f.offer.m(驗證金、扣款與取消在這裡講);鈕〔前往綁卡〕",
+      ok("方案制綁卡那格(offer)跟未登入同組(D 版):標題 pv.h.offer.m、三條列式、沒有說明句(不會未登入講「免費試用」、登入後講「送」);底列不出(v3 前的 pv.f.offer.m 已刪,現行 api 一律是 v3);鈕〔前往綁卡〕",
         /pv\.h\.offer\.m\{/.test(of.texts) && of.lead === "" && !!ul && ul.children.map((n) => n.textContent).join("|").replace(/\{.*$/, "") === "pv.offer.li.data|pv.offer.li.server|pv.offer.li.ai"
-        && /^pv\.f\.offer\.m\{/.test(of.rule) && !/pv\.d\.offer/.test(of.texts) && JSON.stringify(of.acts.map((x) => x[1])) === JSON.stringify(["plan.addCard"]), of.texts);
+        && of.rule === "" && !/pv\.d\.offer/.test(of.texts) && JSON.stringify(of.acts.map((x) => x[1])) === JSON.stringify(["plan.addCard"]), of.texts);
       const pre = paintOf({ data_access: "none", reason: "NO_CARD", trial_eligible: true });
       ok("切換前的 offer 照舊:標題 pv.h.offer、說明 pv.d.offer.cli、沒有列式", /pv\.h\.offer\{/.test(pre.texts) && /^pv\.d\.offer\.cli\{/.test(pre.lead) && !/pv\.offer\.li/.test(pre.texts)); }
     PV_T = ""; PV_Q = "";
@@ -1280,10 +1279,10 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     PV_N = 0;
     { const zh = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "zh.po"), "utf8"), enp = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "en.po"), "utf8");
       const str = (po, k) => (new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^"]*)"').exec(po) || [])[1];
-      const MK = Object.keys(STR.zh).filter((k) => /\.m(NoNum|NoServer|NoServerNoNum)?$|NoServer(NoNum)?$/.test(k)).concat(["data.noPlan", "wd.note.noplan", "lib.grp.plan", "lib.grp.gate.noPlan", "lib.why.noPlan", "cf.m.title", "cf.m.body1"]);
+      const MK = Object.keys(STR.zh).filter((k) => /\.m(NoNum|NoServer|NoServerNoNum)?$|NoServer(NoNum)?$/.test(k)).concat(["data.noPlan", "wd.note.noplan", "lib.grp.plan", "lib.grp.gate.noPlan", "lib.why.noPlan"]);
       ok("方案制的字(稽核 N1–N3):試用／綁卡／沒登入那幾句揭露「試用結束扣第一期、試用期間取消就不扣」;沒方案那幾句只講「開通 Blave Agent 方案」(Wei 10-12:API 方案不寫);方案制那一組不再有「雲端方案」/ cloud plan、不講按小時;切換前的本名逐字留著(.old、data.readyBilled 已刪)",
-        ["pv.d.trial.m", "pv.d.trial.mNoNum", "pv.f.offer.m", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /第一期/.test(str(zh, k)) && /first (plan )?period|charged automatically/.test(str(enp, k)))
-        && ["pv.f.trial.m", "pv.f.offer.m", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /取消/.test(str(zh, k)) && /[Cc]ancel/.test(str(enp, k)))
+        ["pv.d.trial.m", "pv.d.trial.mNoNum", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /第一期/.test(str(zh, k)) && /first (plan )?period|charged automatically/.test(str(enp, k)))
+        && ["pv.f.trial.m", "pv.e.sub.m", "pv.d.noPrice.m"].every((k) => /取消/.test(str(zh, k)) && /[Cc]ancel/.test(str(enp, k)))
         && ["pv.d.noTrial.m", "pv.e.noTrial.m", "data.noPlan", "pv.d.plan.m", "wd.note.noplan", "lib.grp.gate.noPlan", "lib.why.noPlan"].every((k) => /Blave Agent 方案/.test(str(zh, k)) && !/API 方案/.test(str(zh, k)) && /Blave Agent plan/.test(str(enp, k)) && !/API plan/.test(str(enp, k)))
         && MK.length > 25 && MK.every((k) => STR.zh[k] && STR.en[k] && !/雲端方案|整點小時/.test(STR.zh[k]) && !/cloud plan/i.test(STR.en[k]))
         && ["pv.d.trial", "pv.f.offer", "pv.d.billed", "lib.note.billed", "wd.note.billed"].every((k) => !!str(zh, k) && !!str(enp, k))
@@ -1571,63 +1570,9 @@ ok("回合結束不再出費用那一則:dataFeeNote / dataFeeShow / data.fee �
     ok("publicPricing:方案制讀 api 的 monthly_twd / annual_twd 與 plan 條款(年繳付幾個月、寬限天數);舊 api 退回時價 × 720、年價 null、monthly_billing_active false",
       a.starter_monthly === 1440 && a.starter_annual === 14400 && a.starter_hourly === null && a.plan.monthly_billing_active === true && a.plan.annual_pay_months === 10 && a.plan.grace_days === 7
       && b.starter_monthly === 1440 && b.starter_annual === null && b.plan.monthly_billing_active === false); }
-  // app.js 的確認框與送出
-  { const boxes2 = [], starts = [], said2 = []; let acct = { plan: { state: "none", tier: "linux_starter" } }, pub = { plan: {} }, RES = null, planErr = null, planBusy = false, planBusyPlan = false, planSince = 0, asked = [];
-    const confirmBox = (o) => boxes2.push(o), planPaint = () => {}, sidePaint = () => {}, srSay = (x) => said2.push(x), pubLoad = async () => pub;
-    let acctChecks = 0; const acctCheck = async () => { acctChecks++; };
-    let V = { pr: 1440, yr: 14400, p: "1,440", y: "14,400", k: "10", yd: "365", g: "7", d: "", pd: "30" };
-    const planVars = () => V; eval(fnSrc("planMo"));
-    const window = { blave: { planStart: async (o) => { starts.push(o); return RES; } } };
-    eval(fnSrc("planAsk")); eval("var planGo = async " + fnSrc("planGo").replace(/^async /, ""));
-    const featured2 = []; const trackFeature = (n) => featured2.push(n);
-    planAsk(null); let bx = boxes2.pop();
-    ok("確認框(方案制、有年價):月繳 / 年繳兩個單選(年繳預選,對齊網站定價頁與開通卡;鈕一開就能按、字是年價),說明各帶 api 的價(月繳那列一期幾天讀公開價目);鈕字是要付的那一筆",
-      bx && bx.choices && bx.choices.map((c) => c.id).join() === "monthly,annual" && !bx.choices[0].checked && bx.choices[1].checked === true && bx.ok === 'cf.m.ok{"x":"14,400"}' && bx.choices[0].desc === "cf.m.mo.d" + JSON.stringify({ ...V })
-      && bx.choices[1].desc === "cf.m.yr.d" + JSON.stringify({ ...V }) && bx.choices[0].ok === 'cf.m.ok{"x":"1,440"}' && bx.choices[1].ok === 'cf.m.ok{"x":"14,400"}'
-      && bx.lines.join("|") === ["cf.m.body1", "cf.m.body2", "cf.m.body3" + JSON.stringify({ ...V })].join("|"));
-    RES = { state: "starting" }; await bx.choices[1].onOk();
-    ok("送出時讀屏念一次「開通中…」(只開方案不換格,鈕字之外的唯一回饋)", said2.join() === "plan.startingM");
-    ok("…選年繳按下:planStart 帶 { cycle: annual, confirm: 14400, server: false }(框上印的那個整數;只開方案、不建主機);成功記 plan_annual", JSON.stringify(starts.pop()) === '{"cycle":"annual","confirm":14400,"server":false}' && featured2.join() === "plan_annual");
-    // 送出的金額 = 鈕上印的那個數(兩列各自比:鈕字裡的 x 去掉千分位 = planStart 的 confirm、週期 = 那列的 id)
-    const shown = (c) => Number(JSON.parse(c.ok.replace(/^cf\.m\.ok(Trial)?/, "")).x.replace(/,/g, ""));
-    for (const c of bx.choices) { await c.onOk(); const sent = starts.pop(); if (!(sent.cycle === c.id && sent.confirm === shown(c))) { ok("送出金額＝顯示(" + c.id + ")", false, JSON.stringify([c.ok, sent])); break; } if (c.id === "annual") ok("送出金額＝顯示:月繳 1,440→1440、年繳 14,400→14400,週期跟那列", true); }
-    V = { ...V, yr: null, y: "" }; planAsk(null); bx = boxes2.pop();
-    ok("api 沒給年價:不出單選,只有月繳那一行、鈕字是月繳金額", bx && !bx.choices && bx.ok === 'cf.m.ok{"x":"1,440"}' && bx.lines[bx.lines.length - 1] === "cf.m.mo.d" + JSON.stringify({ ...V }));
-    V = { ...V, cy: "annual" }; planAsk(null); bx = boxes2.pop();
-    ok("沒年價就算帳號週期是年繳也退月繳:不出單選、按下去送 monthly 1440(年價空不能送年繳)", bx && !bx.choices && bx.ok === 'cf.m.ok{"x":"1,440"}' && (RES = { state: "starting" }, await bx.onOk(), JSON.stringify(starts.pop()) === '{"cycle":"monthly","confirm":1440,"server":false}'));
-    V = { ...V, pd: "" }; planAsk(null); bx = boxes2.pop();
-    ok("一期幾天拿不到(公開價目沒給 period_days):月繳那列用不帶天數的句子", !!bx && bx.lines[bx.lines.length - 1] === "cf.m.mo.dNoNum" + JSON.stringify({ ...V }));
-    V = { ...V, pd: "30", yr: 14400, y: "14,400", cy: "monthly" }; planAsk(null); bx = boxes2.pop();
-    ok("帳號已有週期(試用中選過 / 待開通重開:planVars().cy):照既有週期預選,不被年繳預設蓋掉 — monthly 預選月繳、鈕字月價;annual 預選年繳;空字串才用預設年繳",
-      bx.choices[0].checked === true && !bx.choices[1].checked && bx.ok === 'cf.m.ok{"x":"1,440"}'
-      && ((V = { ...V, cy: "annual" }), planAsk(null), (bx = boxes2.pop()), bx.choices[1].checked === true && !bx.choices[0].checked && bx.ok === 'cf.m.ok{"x":"14,400"}')
-      && ((V = { ...V, cy: "" }), planAsk(null), (bx = boxes2.pop()), bx.choices[1].checked === true && !bx.choices[0].checked));
-    V = { ...V, pd: "30", yr: 14400, y: "14,400", d: "10 月 21 日" }; planAsk(null); bx = boxes2.pop();
-    ok("試用中:講到期才付第一期、鈕字帶哪天起扣多少(年繳就是一整年那筆);預選年繳所以主鈕一開就是年繳那句", bx.lines[1] === "cf.m.body2Trial" + JSON.stringify({ ...V, p: "1,440", y: "14,400" })
-      && bx.choices[0].ok === 'cf.m.okTrial{"d":"10 月 21 日","x":"1,440"}' && bx.choices[1].ok === 'cf.m.okTrial{"d":"10 月 21 日","x":"14,400"}' && bx.choices[1].checked === true && bx.ok === bx.choices[1].ok);
-    V = { ...V, d: "" };
-    // 開框那顆鈕(data-k)記下來:409 重開時格子已經重畫過,要在現在的格子裡找同一顆當 opener,關框焦點才回得去
-    const BTN = { dataset: { k: "plan:1" } }, BTN2 = { dataset: { k: "plan:1" } }; dom["set-plan"].querySelector = (q) => (q === 'button[data-k="plan:1"]' ? BTN2 : null);
-    planAsk({ currentTarget: BTN }); bx = boxes2.pop();
-    RES = { error: "PLAN_CONFIRM_REQUIRED", quote: { cycle: "monthly", monthly: 1500, annual: 15000 } }; const n0 = starts.length; await planGo("monthly", 1440); bx = boxes2.pop();
-    ok("409 PLAN_CONFIRM_REQUIRED:重讀帳號、用 api 回的現價再開一次框(第一行講金額更新了),不自動重送;opener 是重畫後同 data-k 的那顆鈕", starts.length === n0 + 1 && acctChecks >= 1 && bx && bx.lines[0] === "cf.m.repriced"
-      && bx.choices[0].ok === 'cf.m.ok{"x":"1,500"}' && bx.choices[1].ok === 'cf.m.ok{"x":"15,000"}' && planErr === null && bx.opener === BTN2);
-    ok("…重開的框停在用戶剛選的週期(送月繳被 409 → 月繳預選、鈕字新月價),不跳回預設年繳;再按送的是新價", bx.choices[0].checked === true && !bx.choices[1].checked && bx.ok === 'cf.m.ok{"x":"1,500"}'
-      && (RES = { state: "starting" }, await bx.choices[0].onOk(), JSON.stringify(starts.pop()) === '{"cycle":"monthly","confirm":1500,"server":false}'));
-    RES = { error: "PLAN_CONFIRM_REQUIRED", quote: { cycle: null, monthly: 1500, annual: 15000 } }; await planGo("annual", 14400); bx = boxes2.pop();
-    ok("…送年繳被 409:年繳預選、鈕字新年價;週期認 planGo 自己送的那個,不靠 api 回的 quote.cycle(舊 api 回 null 也一樣)", !!bx && bx.choices[1].checked === true && !bx.choices[0].checked && bx.ok === 'cf.m.ok{"x":"15,000"}');
-    dom["set-plan"].querySelector = () => null;
-    { const keep = acct; acct = { plan: { state: "none", hourly: 2 } };   // 409 之後重讀帳號失敗、手上還是切換前那份
-      RES = { error: "PLAN_CONFIRM_REQUIRED", quote: { cycle: "monthly", monthly: 1500, annual: 15000 } }; await planGo("monthly", 1440); bx = boxes2.pop();
-      ok("409 後重讀帳號失敗(planMo 還是 false):照樣開方案制的框(api 剛回 409 就是方案制),不退回時價框", !!bx && !!bx.choices && bx.lines[0] === "cf.m.repriced");
-      acct = keep; }
-    RES = { error: "PLAN_ON_WEB" }; await planGo("monthly", 1440);
-    ok("PLAN_ON_WEB(方案是別的階 / 主機要重開)→ plan.err.web(那一列的鈕外開方案頁)", planErr.key === "plan.err.web");
-    RES = { error: "PLAN_CHARGE_FAILED" }; await planGo("monthly", 1440);
-    ok("刷卡被拒 → plan.err.charge;錢包不夠又沒卡(方案制的 NO_CARD)→ plan.err.nocard.m;上一筆還在確認 → plan.err.busy(平靜)", planErr.key === "plan.err.charge"
-      && ((RES = { error: "NO_CARD" }), await planGo("monthly", 1440), planErr.key === "plan.err.nocard.m") && ((RES = { error: "PLAN_BUSY" }), await planGo("monthly", 1440), planErr.key === "plan.err.busy" && planErr.calm === true));
-    acct = { plan: { state: "none", hourly: 2, monthly: 1440 } }; V = { p: "1,440", h: "2", d: "" }; const s0 = starts.length, b0 = boxes2.length; planAsk(null); bx = boxes2.length > b0 ? boxes2.pop() : undefined;
-    ok("切換前(沒有 plan.tier / data_paths):不開時價確認框、不送開通(那個框已刪:現行 api 一律是方案制)", bx === undefined && starts.length === s0, String(starts.length - s0)); }
+  // app.js 的開通鈕:v3 前的確認框與 planGo(/plan/start 只開方案)已刪,開通一律走付款框(planv3.js)
+  ok("planAsk 只開 888 階付款框(p3OpenAgent);v3 前的週期確認框與 planGo 都刪了(cf.m.* 字串一起)", /function planAsk\(e\) \{\n  if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(e && e\.currentTarget, null, "set"\);\n\}/.test(src)
+    && !/function planGo\(/.test(src) && !Object.keys(STR.en).some((k) => /^cf\.m\./.test(k) && k !== "cf.m.pick"));
 }
 // 方案的寫入端點外殼只打一支:/oauth/desktop/plan/start。重新付款(/plan/retry 要帶 due 確認金額)、恢復(/openclaw/resume)、
 // 取消／恢復取消、改週期、升級、換卡都外開網站方案頁——列舉全部外殼原始碼,有人在 app 內直接打這些就紅
@@ -1650,11 +1595,8 @@ ok("分隔符同一面一種:zh 的 pv / plan / cf 那組字用「 · 」不用�
 ok("chip 與 h5 不重講同一事實:方案已結束 → h5 講出口(恢復會當場付一期)、說明不再重講;扣款失敗停機 → h5 講出口(重新付款);chip 與說明都是「沒付款」",
   ["zh", "en"].every((l) => /恢復|Resum/.test(STR[l]["pv.h.ended"]) && !/恢復|Resum/.test(STR[l]["pv.d.ended"] + STR[l]["pv.d.endedNoNum"]) && /重新付款|Pay again/.test(STR[l]["pv.h.stopped.m"])) && /沒付款/.test(STR.zh["plan.st.stoppedPlan"]) && !/未付款/.test(STR.zh["plan.st.stoppedPlan"]));
 ok("版面保險:鈕列放不下就折行(.plan-act / .cv-act flex-wrap)", /\.plan-act\{[^}]*flex-wrap:wrap/.test(css) && /\.cv-act \{[^}]*flex-wrap: wrap/.test(trcss));
-ok("409 重開那一句跟網站 bc_cycle_requote 同字", STR.zh["cf.m.repriced"] === "金額已更新，請再確認一次。" && STR.en["cf.m.repriced"] === "The amount was updated. Please confirm again.");
-// 設計 r8:開通確認框講出階名(固定 Linux 基本、之後開同階主機不另收);鈕字與用詞跟網站同一個字。階名用對外那組(pricing §2.2,spec host-card-relayout §0),不再出 Starter
-ok("確認框字(r8):body1 有 Linux 基本／Linux Basic、沒有 Starter;鈕「付 {x} TWD 開通」/ Pay {x} TWD to Start Plan;試用 en Start Now, Pay {x} TWD on {d};計費週期;Yearly",
-  STR.zh["cf.m.body1"].includes("Linux 基本") && STR.en["cf.m.body1"].includes("Linux Basic") && !/Starter/.test(STR.zh["cf.m.body1"] + STR.en["cf.m.body1"]) && STR.zh["cf.m.ok"] === "付 {x} TWD 開通" && STR.en["cf.m.ok"] === "Pay {x} TWD to Start Plan"
-  && STR.en["cf.m.okTrial"] === "Start Now, Pay {x} TWD on {d}" && STR.zh["cf.m.pick"] === "計費週期" && STR.en["plan.cyc.annual"] === "Yearly");
+// v3 前的確認框字(cf.m.* 除 cf.m.pick)已隨框刪除;方案框的週期切換仍用 cf.m.pick
+ok("週期切換的組名與年繳字:計費週期;Yearly", STR.zh["cf.m.pick"] === "計費週期" && STR.en["plan.cyc.annual"] === "Yearly");
   // 0.1.37 說明句收進泡泡、空狀態那句拿掉(spec desktop-settings-tooltips-qr-2026-10-30)
   ok("防睡／06:00 自動更新／識別碼三列:泡泡 role=tooltip,開關或〔複製〕aria-describedby 指它;名稱只指 label 裡那個 span;#set-id-note 刪了",
     /aria-labelledby="set-awake-l" aria-describedby="set-awake-tip"/.test(html) && /<span class="tip" id="set-awake-tip" role="tooltip"><\/span>/.test(html)

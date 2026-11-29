@@ -4871,11 +4871,11 @@ const pvK = (k) => (planMo() ? k + ".m" : k);
 function pvCardFoot(pv, v) {
   // v3:沒試用資格的人按〔綁卡〕走綁卡並付第一期(bind_pay),要講的是那一筆錢(讀報價;讀不到不寫),不是舊的「最少儲值」(稽核 B2)
   if (pv === "noTrial" && (typeof p3Live === "function" && p3Live())) return v.p ? t(v.pd ? "pv.f.noTrial.v3" : "pv.f.noTrial.v3NoNum", v) : "";
-  if (pv === "noTrial") return v.b ? t("pv.f.noTrial", v) : "";
   // v3:驗證金、試用天數、到期扣的第一期 888 都讀報價;價讀不到整句不出(不退回舊價)
-  if (typeof p3Live === "function" && p3Live()) return v.vf && v.t && v.p ? t(v.pd ? "pv.f.offer.v3" : "pv.f.offer.v3NoNum", { ...v, v: v.vf }) : "";
-  const k = pvK("pv.f.offer");
-  return v.v && v.t && (k === "pv.f.offer" || pvPriced(k, v)) ? t(k, v) : "";
+  if (pv !== "noTrial" && typeof p3Live === "function" && p3Live()) return v.vf && v.t && v.p ? t(v.pd ? "pv.f.offer.v3" : "pv.f.offer.v3NoNum", { ...v, v: v.vf }) : "";
+  // v3 前的方案制、切換前的 noTrial:現行 api 走不到,不出句子
+  if (pv === "noTrial" || planMo()) return "";
+  return v.v && v.t ? t("pv.f.offer", v) : "";
 }
 /* 雲端開通頁試用中那一格的扣款句,日期在卡右上,「開機不另收」在上一行。切換前照舊「之後照上面的價格」。
    下一期金額 v.x(已排月↔年、內部帳號都算進去),沒有就退 Starter 月價 v.p;到期不會扣、或扣不到的人不講扣款 */
@@ -5375,7 +5375,7 @@ function planStateOf(view, v) {
   if (view === "stopped") {
     const k = planStopKind();
     return ["bad", k === "fail" ? t("plan.st.stoppedPlan") : k === "ended" ? t("plan.st.ended") : k === "self" ? (tOn && !tCx ? t("plan.st.stoppedTrial", v) : t("side.stopped"))
-      : v.m ? t("plan.st.stopped", v) : t("plan.st.stoppedNoAmt")];
+      : t("plan.st.stoppedNoAmt")];
   }
   return null;
 }
@@ -5612,62 +5612,9 @@ function planRunRule(v, noServer) {
   if (tOn) return tv.u && v.x ? t("pv.f.running.trial", tv) : "";
   return v.x && v.u ? t("pv.f.running.m", v) : "";
 }
-/* 花錢動作的唯一確認點。每一次送出前都過這個框(失敗後重按也一樣):規則只有一條。
-   方案制:兩個週期是框裡的單選(月繳／年繳;年價 api 沒給就只有月繳、不出單選),按下送的金額 = 框上印的那個整數,
-   api 拿它比現價;對不上回 409,planGo 用 api 回的現價再開一次這個框(repriced),不自動重送。 */
-function planAsk(e, repriced) {
-  if (typeof p3Live === "function" && p3Live()) { p3OpenAgent(e && e.currentTarget, null, "set"); return; }   // 改價 v3:開 888 階走付款框(/plan/start 帶 plan_tier)
-  // 開框那顆鈕的 data-k 記在函式上(測試只切這支函式跑):409 重開時格子已重畫過,找同一顆當 opener,關框焦點才回得去
-  if (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.k) planAsk.k = e.currentTarget.dataset.k;
-  const opener = (e && e.currentTarget) || (repriced && planAsk.k ? $("set-plan").querySelector('button[data-k="' + planAsk.k + '"]') : null);
-  // repriced:api 剛回 409,已經是方案制——就算重讀帳號失敗(acct 還是舊的)也不能退回時價框
-  if (planMo() || repriced) {
-    // 年繳付幾個月、寬限天數在公開價目裡:先補問一次(問不到也照開,那幾句用不帶數字的版本)
-    if (!pub && !(e && e.pubTried)) { pubLoad().then(() => planAsk({ currentTarget: opener, pubTried: true }, repriced)); return; }
-    const v = planVars(), q = repriced && repriced.monthly ? repriced : null;
-    const pr = q ? q.monthly : v.pr, yr = q ? q.annual : v.yr;
-    if (!pr) return;
-    const vv = { ...v, p: pr.toLocaleString("en-US"), y: yr ? yr.toLocaleString("en-US") : "" };
-    const lines = [...(q ? [t("cf.m.repriced")] : []), t("cf.m.body1"), v.d ? t("cf.m.body2Trial", vv) : t("cf.m.body2"), t(v.g ? "cf.m.body3" : "cf.m.body3NoNum", vv)];
-    // 鈕上就是要付的那一筆;試用中寫哪天起扣(年繳一次就是一整年)
-    const okOf = (x) => (v.d ? t("cf.m.okTrial", { d: v.d, x: x.toLocaleString("en-US") }) : t("cf.m.ok", { x: x.toLocaleString("en-US") }));
-    /* 預選年繳(對齊網站的開通框:鈕一開就能按),兩個例外照既有週期:409 重開用的是用戶剛選的那個(planGo 帶進 repriced.cycle),
-       帳號已有週期(試用中選過、待開通重開)照帳號的;沒有年價就只有月繳。鈕上的金額與 onOk 送的是同一個整數 */
-    const want = q ? q.cycle : v.cy, pick = yr && want !== "monthly" ? "annual" : "monthly";
-    // 一期幾天讀公開價目,拿不到就不講天數
-    const mo = { id: "monthly", title: t("plan.cyc.monthly"), desc: t(vv.pd ? "cf.m.mo.d" : "cf.m.mo.dNoNum", vv), ok: okOf(pr), onOk: () => planGo("monthly", pr), checked: pick === "monthly" };
-    if (!yr) { confirmBox({ title: t("cf.m.title"), ok: mo.ok, opener, onOk: mo.onOk, lines: [...lines, mo.desc] }); return; }
-    const yrc = { id: "annual", title: t("plan.cyc.annual"), desc: t(v.k && v.yd ? "cf.m.yr.d" : "cf.m.yr.dNoNum", vv), ok: okOf(yr), onOk: () => planGo("annual", yr), checked: pick === "annual" };
-    confirmBox({ title: t("cf.m.title"), ok: (pick === "annual" ? yrc : mo).ok, opener, lines, choices: [mo, yrc], choicesLabel: t("cf.m.pick") });
-    return;
-  }
-}
-/* 送出開通。方案制(帶 cycle)= 只開方案、不建主機(server: false,方案 = 資料權限,主機到網站開);
-   切換前不帶任何參數,照舊開一台 Starter。只開方案時不進「啟動中」(沒有主機要等) */
-async function planGo(cycle, confirm) {
-  planErr = null; planBusy = true; planBusyPlan = !!cycle; if (!cycle) planSince = Date.now(); planPaint();   // 不等回應才變鈕:擋連點
-  if (cycle) srSay(t("plan.startingM"));   // 只開方案不換格:鈕字換成進行式之外,讀屏也念一次
-  const r = await window.blave.planStart(cycle ? { cycle, confirm, server: false } : undefined);
-  planBusy = false; planBusyPlan = false;
-  if (r && r.error === "PLAN_ALREADY_ACTIVE") { planPaint(); acctCheck(); return; }   // 別的地方(網站、另一台)剛開好:以伺服器現況為準
-  if (r && r.state) {
-    if (cycle) trackFeature(cycle === "annual" ? "plan_annual" : "plan_monthly");
-    if (acct) acct = { ...acct, plan: { ...(acct.plan || {}), state: r.state } };
-    planPaint(); sidePaint(); acctCheck();
-    return;
-  }
-  planSince = 0;
-  if (r && r.error === "PLAN_CONFIRM_REQUIRED") {
-    // 價格在框開著的時候變了(或 api 剛切換):重讀帳號、用 api 回的現價再問一次;沒有現價就退回一般錯誤
-    await acctCheck(); planPaint();
-    if (r.quote && r.quote.monthly) { planAsk(null, { ...r.quote, cycle }); return; }   // 重開的框停在用戶剛選的週期,不跳回預設
-  }
-  acctCheck();                               // 我們這邊逾時不代表沒開成:以伺服器的現況為準
-  const mo = planMo();
-  planErr = { key: { APP_SECRET_REQUIRED: "plan.err.relogin", INVALID_CREDENTIALS: "plan.err.relogin", NO_CARD: mo ? "plan.err.nocard.m" : "plan.err.nocard",
-    NO_CREDIT: "plan.err.credit", PLAN_CHARGE_FAILED: "plan.err.charge", PLAN_BUSY: "plan.err.busy", RATE_LIMITED: "plan.err.rate", PLAN_ON_WEB: "plan.err.web" }[r && r.error] || "plan.err.server" };
-  planErr.calm = planErr.key === "plan.err.relogin" || planErr.key === "plan.err.busy";
-  planPaint(); srSay(t(planErr.key));
+// 開通方案:開 888 階的付款框(框就是確認框,planv3.js)
+function planAsk(e) {
+  if (typeof p3Live === "function" && p3Live()) p3OpenAgent(e && e.currentTarget, null, "set");
 }
 /* 舊登入沒有 app_secret:重新登入一次(同一個 OAuth 流程)。回來停在這一類,**不自動送出**——
    要他自己再按一次「啟動方案」、再過一次確認框。 */

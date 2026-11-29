@@ -75,7 +75,7 @@ for (const k of ["pending", "busy"]) { const p = paint({ inn: true, [k]: true })
   const got = ["out", "revoked", "unknown", "offer", "noTrial", "plan", "included", "billed", "none", "payFail", "planOn", "starting", "running"].map((v) => { const s = P(v); return s ? s.join(":") : null; });
   t("§A4 planStateOf 照狀態表(沒有狀態列的格回 null)", JSON.stringify(got) === JSON.stringify([null, null, null, null, null, ":pv.st.noPlan", "on:pv.st.ok", "on:pv.st.ok", "bad:pv.st.noData", "bad:pv.st.payFail", "on:pv.st.planOn", "busy:pv.st.starting", "on:plan.st.running"]), got);
   const stop = ["fail", "ended", "self"].map((k) => P("stopped", { planStopKind: () => k })[1]).concat([P("stopped", { planStopKind: () => "x" })[1], P("trial", { acct: { trial_cancel_at_end: true } })[1]]);
-  t("§A4 planStateOf 停機四種與已取消試用", JSON.stringify(stop) === JSON.stringify(["plan.st.stoppedPlan", "plan.st.ended", "side.stopped", "plan.st.stopped|{\"m\":5}", "pv.st.trialCancelled|{\"m\":5}"]), stop); }
+  t("§A4 planStateOf 停機四種與已取消試用", JSON.stringify(stop) === JSON.stringify(["plan.st.stoppedPlan", "plan.st.ended", "side.stopped", "plan.st.stoppedNoAmt", "pv.st.trialCancelled|{\"m\":5}"]), stop); }
 
 // ── 網址、開關、位置、收起時機 ──
 { const u = (L) => vm.runInNewContext(cutFn(app, "docsHomeUrl") + "\ndocsHomeUrl();", { LANG: L });

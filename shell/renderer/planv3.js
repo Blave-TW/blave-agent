@@ -256,11 +256,8 @@ function p3Hand(twd) {
   const u = hit.get(twd);
   return typeof u === "number" && !isNaN(u) ? u : null;
 }
-// 方案或加購那一筆的換算括號(手訂價;表上沒有就不出)
+// 方案或加購那一筆的換算括號(手訂價;表上沒有就不出,不退回 ÷ 匯率)
 function p3FxHand(twd) { return fxParen(p3Hand(twd)); }
-// 金額可能是整期也可能是補差額:對得上手訂價用手訂價,否則 ÷ 匯率;外幣表整張讀不到就不出(同一頁不混兩套)
-function p3FxUsd(twd) { const pv = p3Pv(); return p3Hand(twd) || (pv && pv.fx ? fxByRate(twd) : null); }
-function p3FxAny(twd) { return fxParen(p3FxUsd(twd)); }
 const p3El = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const p3Tier = (tier) => t("p3.tier." + tier);
 // 字串裡的 {tier} / {paid} 是階的 code、{at} 是 ISO、{p} {n} 等是數字:這裡換成畫面上的字。{lo}(門檻)、{o}(AI 超額)是錢包類,外語面換成外幣
@@ -401,11 +398,12 @@ function p3AgentBox(m, opener, note, focusAt) {
     x.appendChild(p3TopupLine(p3T("p3.a.verifyLine", { v: m.verify, fx: fxParen(fxByRate(m.verify)) })));
     ok = t("p3.a.okTrialNoNum");   // 頭已經寫了幾天(copy #1:同一事實只講一次)
   } else if (m.kind === "bindPay") {
-    x.appendChild(p3TopupLine());
+    // 外語面:大字是手訂外幣價,鈕寫 TWD;鈕上方那句寫實刷的 TWD 並換算(zh 大字就是 TWD,不加這句)
+    x.appendChild(p3TopupLine(fxOn() ? p3T(m.wallet ? "p3.a.bindPayLineWallet" : "p3.a.bindPayLine", { p: m.price, fx: p3FxHand(m.price) }) : undefined));
     ok = p3T("p3.a.okBindPay", { p: m.price });
   } else {
     const ps = p3PaySentence(m.src, m.last4);
-    x.appendChild(p3El("p", "p3-t", p3T(ps[0], ps[1])));
+    x.appendChild(p3El("p", "p3-t", p3T(ps[0], Object.assign({ p: m.price, fx: p3FxHand(m.price) }, ps[1]))));
     ok = m.src === "free" || !m.price ? t("plan.startM") : p3T("p3.a.okPay", { p: m.price });   // 這期不收費:不寫「付 0 TWD」
   }
   if (m.pro) x.appendChild(p3El("p", "p3-t p3-ink p3-pro", m.pro.key === "p3.pro.paid" ? p3T("p3.pro.paid", { at: m.pro.at }) : t("p3.pro.dup")));
@@ -472,7 +470,7 @@ async function p3AgentGo(m, opener, wallet) {
   { const step = r && r.status === 200 && r.opened ? (m.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, wallet, m.src); if (step) trackEvent("plan_box_res", { step: step, cycle: p3Cyc(m.cycle) }); }
   if (r && r.status === 200 && r.opened) { delClose(false); p3WaitStart(job); return; }
   if (r && r.status === 200) {
-    delClose(false); trackFeature("plan_monthly"); P3.cu = null;
+    delClose(false); trackFeature(p3Cyc(m.cycle) === "annual" ? "plan_annual" : "plan_monthly"); P3.cu = null;   // 年繳的送出點(舊確認框 planGo 刪了之後只剩這裡)
     p3Done(p3Card(), "p3.w.okPlan", m.pro);
     p3CuBoxPaid(cu0 || null);
     if (typeof balLoad === "function") balLoad();
@@ -649,7 +647,7 @@ async function p3Resume() {
 /* 這期付了主機階、還沒開機(account_status.plan.unlaunched_tier;或剛扣了錢、主機沒開成):一行灰字＋〔開主機〕,按了開加購框(那一階預選、不收錢) */
 function p3Unlaunched(tier, charged) {
   const card = p3Card();
-  card.set(sysLz(() => ({ calm: !charged, text: charged ? p3T("p3.err.paidNoServer", { p: charged, fx: p3FxAny(charged) }) : p3T("p3.unl", { tier }),
+  card.set(sysLz(() => ({ calm: !charged, text: charged ? p3T("p3.err.paidNoServer", { p: charged, fx: p3FxHand(charged) }) : p3T("p3.unl", { tier }),
     label: t("p3.h.okFree"), on: () => p3OpenAddon(card.b1, tier || null, undefined, "unlaunched") })));
 }
 
@@ -693,8 +691,8 @@ async function p3PollOnce() {
   }
   P3.wait = null;
   trackEvent("plan_bind_res", { step: res.status === "ok" ? (mark.kind === "trial" ? "trial_ok" : "plan_ok") : res.status === "wallet" ? (mark.kind === "trial" ? "trial_wallet" : v.refund ? "refund" : "wallet") : "failed", cycle: p3Cyc(w.cycle) });
-  // 刷了那一筆、錢進錢包:寫刷的那筆一次(驗證金 ÷ 匯率,方案那一期讀手訂價)
-  const fx = v.vars ? (typeof v.vars.v === "number" ? fxParen(fxByRate(v.vars.v)) : p3FxAny(v.vars.p)) : "";
+  // 刷了那一筆、錢進錢包:寫刷的那筆一次(驗證金 ÷ 匯率,方案那一期只讀手訂價)
+  const fx = v.vars ? (typeof v.vars.v === "number" ? fxParen(fxByRate(v.vars.v)) : p3FxHand(v.vars.p)) : "";
   const text = () => p3T(v.key, Object.assign({ fx }, v.vars)) + (v.refund ? (LANG === "zh" ? "" : " ") + t("p3.w.refund") : "");
   if (v.retry) w.card.set(sysLz(() => ({ calm: false, text: text(), label: t("p3.w.retry"), on: () => (w.tier && w.tier !== "agent" ? p3OpenAddon(w.card.b1, w.tier, undefined, "retry") : p3OpenAgent(w.card.b1, null, "retry", undefined, w.cycle)),
     second: { label: t("p3.crypto"), quiet: true, on: () => { window.blave.openExternal(planCryptoUrl({ agent: !(w.tier && w.tier !== "agent"), cycle: w.cycle })); } } })));

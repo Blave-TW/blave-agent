@@ -500,7 +500,8 @@ const libBag = (env) => LIB.bags[(env || libEnv()) === "cloud" ? "cloud" : "loca
 const libWhere = () => t(libEnv() === "cloud" ? "lib.where.cloud" : "lib.where.local");
 const libFx = () => Number(t("lib.fxRate")) !== 1;
 const libPriceText = (s) => libAmount(s.price, t("lib.fxRate"), t("lib.currency"), LANG, true);
-const libBalanceText = (v) => libAmount(v, t("lib.fxRate"), t("lib.currency"), LANG, false) || "—";
+// 錢包類:外語面同設定頁 fxWallet(1 位小數);zh 照舊
+const libBalanceText = (v) => (libFx() && typeof fxWallet === "function" && typeof v === "number" && isFinite(v) ? fxWallet(v) + " " + t("lib.currency") : libAmount(v, t("lib.fxRate"), t("lib.currency"), LANG, false)) || "—";
 // 兩句接起來:zh 全形句號後不留空格、en 留一個(brand 全形標點);不在字串表裡塞空格
 function libJoin(a, b) { return b ? a + (LANG === "zh" ? "" : " ") + b : a; }
 function libTrack(name) { try { if (window.blave && typeof window.blave.trackFeature === "function") window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
@@ -1443,8 +1444,8 @@ function libBuyOneBox(s, q, opener) {
   const extra = document.createDocumentFragment();
   extra.appendChild(libEl("p", "lib-pb-nm", s.title));
   const dl = libEl("dl", "cf-rows lib-pb-rows"), row = (k, v, cls, ddCls) => { const r = libEl("div", "cf-row" + (cls ? " " + cls : "")); r.append(libEl("dt", "", k), libEl("dd", ddCls || "", v)); dl.appendChild(r); };
-  // 外語面:從錢包付是錢包類(外幣,無條件進位到 0.1 以下的位數同列表價);刷卡是那一筆 TWD,列下一行換算
-  const wal = q.source === "wallet" && libFx(), amt = wal ? libAmount(q.price, t("lib.fxRate"), t("lib.currency"), LANG, true) : libTwd(q.price);
+  // 外語面:從錢包付是錢包類(外幣 1 位小數、無條件進位);刷卡是那一筆 TWD,列下一行換算
+  const wal = q.source === "wallet" && libFx(), amt = wal ? libWalletPrice(q.price) : libTwd(q.price);
   row(t("lib.pb.price"), amt, "lead");
   row(t("lib.pb.pay"), q.source === "wallet" ? t("lib.pb.wallet") : LIB.last4 ? t("lib.pb.card", { l: "••" + LIB.last4 }) : t("lib.pb.cardAny"), "", "sans");
   extra.appendChild(dl);
@@ -1514,18 +1515,21 @@ async function libBuyOneGo(s, q, opener) {
    瀏覽器付款 → 輪詢結果,放主鈕下方;回 app 不自動安裝。金額一律從 api 讀;卡刷的是 TWD,外語面照 TWD 寫、句子另接換算括號 {fx}(canon pricing §2.2;鈕不接) ── */
 const LIB_BB_POLL_MS = 5000;   // 電腦版查結果每分鐘 30 次上限,這裡 12 次
 const LIB_BB_WAIT_MS = 30 * 60 * 1000;   // 付款單效期(§3.6);過了還沒結果就停,主鈕回原樣
-function libTwd(n) { return new Intl.NumberFormat(LANG === "zh" ? "zh-TW" : "en-US", { maximumFractionDigits: 0 }).format(n) + " TWD"; }
+// 售價不是整數時照實寫到 2 位小數(api 照售價原值刷卡,不能印成四捨五入後的整數)
+function libTwd(n) { return new Intl.NumberFormat(LANG === "zh" ? "zh-TW" : "en-US", { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n) + " TWD"; }
+// 從錢包付的售價(外語面):錢包類 1 位小數、無條件進位(不報低於實扣)
+function libWalletPrice(n) { return fxWallet(n, true) + " " + t("lib.currency"); }
 // 一句結果的字(純文字,進 .err 的 <p>):{p} 金額、{d} 試用到期日
 // 外語面:從錢包付的那筆是錢包類(÷ 匯率、外幣);其餘是刷卡那一筆(TWD＋{fx}),含方案那一期的讀手訂價
 function libBbText(l) {
   const n = l.p, wal = l.key === "lib.pb.doneWallet" && libFx();
-  const fx = n == null || wal ? "" : ["lib.bb.planPart", "lib.bb.planFail", "lib.bb.planActive"].includes(l.key) ? libFxPlan(n) : libFxRate(n);   // 這三句的金額含方案那一期
-  return t(l.key, { p: n == null ? "" : wal ? libAmount(n, t("lib.fxRate"), t("lib.currency"), LANG, true) : libTwd(n), fx, d: l.d || "" });
+  const fx = n == null || wal ? "" : ["lib.bb.planPart", "lib.bb.planFail", "lib.bb.planActive"].includes(l.key) ? libFxPlan(n) : libFxRate(n);   // 這三句的金額含方案那一期:只認手訂價
+  return t(l.key, { p: n == null ? "" : wal ? libWalletPrice(n) : libTwd(n), fx, d: l.d || "" });
 }
 // 外語面幣別的 helper 在 i18n.js／planv3.js;zh 都回空字串
 function libByRate(n) { return typeof fxByRate === "function" ? fxByRate(n) : null; }
 function libFxRate(n) { return typeof fxParen === "function" ? fxParen(libByRate(n)) : ""; }
-function libFxPlan(n) { return typeof p3FxAny === "function" ? p3FxAny(n) : ""; }
+function libFxPlan(n) { return typeof p3FxHand === "function" ? p3FxHand(n) : ""; }
 function libFxLine(usd) { const s = typeof fxLine === "function" ? fxLine(usd) : ""; return s ? libEl("p", "lib-pb-fine", s) : null; }
 function libBbTrack(step) { try { window.blave.trackEvent("lib_bindbuy", { step }); } catch (_) { } }
 function libBpTrack(step) { try { if (step) window.blave.trackEvent("lib_bindplan", { step }); } catch (_) { } }
@@ -1757,7 +1761,8 @@ function libPlanBox(s, q, opener) {
   row(paid ? t("lib.bb.planToday", { a: n0(q.plan), p: n0(q.price) }) : t(pay ? "lib.bb.todayCard" : "lib.bb.todayPay"), libTwd(q.total), "lead");
   row(q.renewsOn ? t("lib.bb.planRenew", { d: q.renewsOn }) : t("lib.bb.after"), libTwd(q.plan));
   extra.appendChild(dl);
-  { const fl = libFxLine(paid ? libByRate(q.total) : typeof p3FxUsd === "function" ? p3FxUsd(q.total) : null); if (fl) extra.appendChild(fl); }
+  // 合計的換算:方案那一期讀手訂價、策略 ÷ 匯率;方案沒有手訂價就不出(不把方案 ÷ 匯率)
+  { const ph = typeof p3Hand === "function" ? p3Hand(q.plan) : null, fl = ph ? libFxLine(ph + (paid ? libByRate(q.price) || 0 : 0)) : null; if (fl) extra.appendChild(fl); }
   const src = pay ? null : libPbSrc(q);
   extra.appendChild(libEl("p", "", src ? libJoin(t(src.key, { l: src.l || "" }), t("lib.bb.planTail")) :t("lib.bb.planTail")));
   if (pay) extra.appendChild(libEl("p", "", t("lib.bb.topup", tu)));

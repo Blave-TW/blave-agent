@@ -50,10 +50,8 @@ function paint(lang, kind, token, pv, o) {
 
 // ── 1. 開通頁方向 A(mockup-cloud-empty-2026-11-01):18 態,卡與狀態頁 ──
 const W = {
-  zh: { h: "關上電腦，策略照跑", note: "含 Blave 行情與籌碼資料。", cli: "登入不花錢，也不會換掉你用的 AI。",
-    price: "1,440 TWD／30 天", yearly: "14,400 TWD／365 天" },
-  en: { h: "Close the laptop, the strategy keeps running", note: "Blave market and positioning data included.", cli: "Signing in costs nothing and keeps your AI.",
-    price: "1,440 TWD / 30 days", yearly: "14,400 TWD / 365 days" },
+  zh: { h: "關上電腦，策略照跑", note: "含 Blave 行情與籌碼資料。", cli: "登入不花錢，也不會換掉你用的 AI。" },
+  en: { h: "Close the laptop, the strategy keeps running", note: "Blave market and positioning data included.", cli: "Signing in costs nothing and keeps your AI." },
 };
 const walk = (n, out = []) => { out.push(n); n.kids.forEach((k) => typeof k === "object" && walk(k, out)); return out; };
 const one = (r, cls) => walk(r.page).find((n) => (" " + n.className + " ").includes(" " + cls + " "));
@@ -62,11 +60,11 @@ const noPitch = (r) => !one(r, "cv-card") && !r.text.includes("1,440") && !one(r
 for (const lang of ["zh", "en"]) {
   const S = STR[lang], sub = (k, o) => { let s = S[k]; for (const x in o || {}) s = s.split("{" + x + "}").join(o[x]); return s; }, spec = (lang === "zh" ? "Linux 基本" : "Linux Basic") + "2 vCPU · 4 GB";
   const out = paint(lang, "none", false, "out", { mo: true });
-  ok(lang + " out:一個標題、一張卡;標題同 web bc_intro_h1;規格列 → 價格與其他方案同一塊 → 含什麼 → 試用句 → 主鈕 → 鈕下一行;沒有「雲端」＋「還沒有雲端主機」那組頁首",
-    out.parts.join() === "h3,div.cv-card" && one(out, "cv-card").kids.map((k) => k.className).join() === "cv-top,cv-note,cv-slot,cv-acts,cv-foot" && one(out, "cv-prw").kids.map((k) => k.className).join() === "cv-pr,ln-arrow" && out.page.kids[0].textContent === W[lang].h, out.parts.join());
+  ok(lang + " out:一個標題、一張卡;標題同 web bc_intro_h1;規格列 → 其他方案(右上不擺價格,v3 的價在付款框) → 含什麼 → 試用句 → 主鈕 → 鈕下一行;沒有「雲端」＋「還沒有雲端主機」那組頁首",
+    out.parts.join() === "h3,div.cv-card" && one(out, "cv-card").kids.map((k) => k.className).join() === "cv-top,cv-note,cv-slot,cv-acts,cv-foot" && one(out, "cv-prw").kids.map((k) => k.className).join() === "ln-arrow" && out.page.kids[0].textContent === W[lang].h, out.parts.join());
   // 階名用對外那組(Linux 基本,pricing §2.2;spec host-card-relayout §0),不印 api 的 label「Starter」;規格是另一段 12px 小字(cv-spec-hw)
-  ok(lang + " out:規格讀 planSpec(階名 p3.tier.*、規格小字 p3.h.specV,不出 Starter)、價格走 env.open.price(每 30 天,不是月換算)", one(out, "cv-spec").textContent === spec && one(out, "cv-spec-hw").textContent === "2 vCPU · 4 GB"
-    && !/Starter/.test(out.text) && paint(lang, "none", false, "out", { mo: true, tier: "mystery_x" }).text.includes("Starter2 vCPU") && /\.cv-spec-hw \{[^}]*font-size: 12px; color: var\(--ink-3\)/.test(css) && one(out, "cv-pr").textContent === W[lang].price, one(out, "cv-pr") && one(out, "cv-pr").textContent);
+  ok(lang + " out:規格讀 planSpec(階名 p3.tier.*、規格小字 p3.h.specV,不出 Starter);右上不擺價格(env.open.price 已刪)", one(out, "cv-spec").textContent === spec && one(out, "cv-spec-hw").textContent === "2 vCPU · 4 GB"
+    && !/Starter/.test(out.text) && paint(lang, "none", false, "out", { mo: true, tier: "mystery_x" }).text.includes("Starter2 vCPU") && /\.cv-spec-hw \{[^}]*font-size: 12px; color: var\(--ink-3\)/.test(css) && !one(out, "cv-pr") && !("env.open.price" in S), out.text);
   ok(lang + " out:含什麼 11 字那句、試用句帶天數、鈕字不帶金額;不預告登入送的額度", one(out, "cv-note").textContent === W[lang].note && one(out, "cv-slot").textContent === sub("env.open.trialOffer", { t: 14 })
     && mainBtn(out).textContent === S["cn.blave.btn"] && one(out, "cv-foot").textContent === W[lang].cli && !out.text.includes("30 " + (lang === "zh" ? "額度" : "credit")) && !/999/.test(out.text), out.text);
   const seen = [], more = walk(out.page).find((n) => n.dataset.k === "more"); more.click(seen);
@@ -74,12 +72,12 @@ for (const lang of ["zh", "en"]) {
   const bare = paint(lang, "none", false, "out", { mo: false, pub: false });
   ok(lang + " 公開價目拿不到:規格列、價格、試用句整格不畫,不寫死、不露 {t}", !one(bare, "cv-spec") && !one(bare, "cv-pr") && !one(bare, "cv-slot") && !/\{|undefined|TWD|vCPU/.test(bare.text), bare.text);
   const wait = paint(lang, "none", false, "out", { mo: true, loginBusy: true });
-  ok(lang + " 等瀏覽器授權:主鈕換描邊的取消、鈕下一行換等待句,卡不變", mainBtn(wait).className === "btn-out" && mainBtn(wait).textContent === S["oauth.cancel"] && one(wait, "cv-foot").textContent === S["pv.w.waiting"] && !!one(wait, "cv-pr"));
+  ok(lang + " 等瀏覽器授權:主鈕換描邊的取消、鈕下一行換等待句,卡不變", mainBtn(wait).className === "btn-out" && mainBtn(wait).textContent === S["oauth.cancel"] && one(wait, "cv-foot").textContent === S["pv.w.waiting"] && !!one(wait, "cv-spec") && !!one(wait, "ln-arrow"));
   const ho = paint(lang, "none", false, "out", { mo: true, pid: "策略甲" });
   ok(lang + " 從「送上雲端」進來:標題下多一行等著的那支", ho.parts.join() === "h3,p.cv-pend,div.cv-card" && ho.page.kids[1].textContent === sub("env.open.pend", { id: "策略甲" }), ho.parts.join());
   const card = paint(lang, "none", true, "offer", { mo: true }), s2 = []; mainBtn(card).click(s2);
-  ok(lang + " 綁卡態:鈕字「綁卡開始試用」不帶金額、記 bind_cloud;金額在價格列,扣款句不重講,驗證金與自動儲值留在綁卡頁", mainBtn(card).textContent === S["env.open.bind"] && !/\d/.test(mainBtn(card).textContent) && s2.join() === "bind:bind_cloud"
-    && one(card, "cv-slot").textContent === sub("env.open.offer", { t: 14 }) && !one(card, "cv-slot").textContent.includes("1,440") && !card.text.includes(S["pv.f.offer.m"].slice(0, 6)) && one(card, "cv-pr").textContent === W[lang].price && !!one(card, "ln-arrow"), card.text);
+  ok(lang + " 綁卡態:鈕字「綁卡開始試用」不帶金額、記 bind_cloud;不擺價格,扣款句不重講,驗證金與自動儲值留在綁卡頁", mainBtn(card).textContent === S["env.open.bind"] && !/\d/.test(mainBtn(card).textContent) && s2.join() === "bind:bind_cloud"
+    && one(card, "cv-slot").textContent === sub("env.open.offer", { t: 14 }) && !one(card, "cv-slot").textContent.includes("1,440") && !one(card, "cv-pr") && !!one(card, "ln-arrow"), card.text);
   const plan = paint(lang, "none", true, "plan", { mo: true }), inc = paint(lang, "none", true, "included", { mo: true });
   ok(lang + " 沒方案／API 方案戶:主鈕到網站開主機;訊息各一句;招攬態有其他方案與含什麼", mainBtn(plan).textContent === S["plan.cloudWeb"] && one(plan, "cv-slot").textContent === S["pv.f.plan.m"] && one(inc, "cv-slot").textContent === S["env.open.included"] && !!one(inc, "ln-arrow") && !!one(inc, "cv-note"), plan.text);
   const due = paint(lang, "none", true, "included", { mo: true, acct: { plan: { tier: "linux_starter" } } });
@@ -95,7 +93,7 @@ for (const lang of ["zh", "en"]) {
   const on = paint(lang, "none", true, "planOn", { mo: true, v: { u: "12/01" } });
   ok(lang + " 方案有效、沒主機:右上日期、同階不另收、主鈕到網站開", one(on, "cv-pr").textContent === sub("env.open.tagPlan", { u: "12/01" }) && one(on, "cv-slot").textContent === S["env.open.planOn"] && mainBtn(on).textContent === S["plan.cloudWeb"] && !one(on, "ln-arrow"), on.text);
   const rp = paint(lang, "none", true, "payFail", { mo: true, v: { gu: "12/08", x: "14,400", cy: "annual" } }), rp0 = paint(lang, "none", true, "payFail", { mo: true });
-  ok(lang + " 扣款失敗:標題換掉、主鈕重新付款、補「資料已暫停」;金額與週期讀他那一期,不讀 Starter;日期拿不到退不帶日期那句", rp.page.kids[0].textContent === S["env.open.failH"] && mainBtn(rp).textContent === S["plan.repay"] && one(rp, "cv-pr").textContent === W[lang].yearly
+  ok(lang + " 扣款失敗:標題換掉、主鈕重新付款、補「資料已暫停」;右上不擺價格;日期拿不到退不帶日期那句", rp.page.kids[0].textContent === S["env.open.failH"] && mainBtn(rp).textContent === S["plan.repay"] && !one(rp, "cv-pr")
     && one(rp, "cv-slot").textContent === sub("env.open.repay", { gu: "12/08" }) && one(rp0, "cv-slot").textContent === S["env.open.repayNoNum"] && !one(rp, "ln-arrow"), rp.text);
   const er = paint(lang, "none", true, "plan", { mo: true, err: { key: "plan.err.charge" } });
   ok(lang + " 操作失敗:訊息格讓給錯誤句、不招攬;主鈕換卡、鈕下一行留前往儲值", one(er, "plan-err").textContent === S["plan.err.charge"] && !one(er, "cv-slot") && !one(er, "cv-note") && !one(er, "ln-arrow") && mainBtn(er).textContent === S["plan.changeCard"] && one(er, "cv-foot").textContent === S["plan.addCredit"], er.text);

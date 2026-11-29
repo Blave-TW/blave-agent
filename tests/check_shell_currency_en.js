@@ -23,9 +23,9 @@ const ctx = { document: { documentElement: {}, createElement: (tag) => ({ tag, c
 vm.createContext(ctx);
 vm.runInContext(read(path.join(R, "strings.js")).replace(/^const /gm, "var ") + "\n" + read(path.join(R, "i18n.js")).replace(/^let /gm, "var "), ctx);
 const p3 = read(path.join(R, "planv3.js")), lib = read(path.join(R, "library.js")), app = read(path.join(R, "app.js"));
-vm.runInContext(["p3Hand", "p3FxHand", "p3FxUsd", "p3FxAny", "p3T", "p3Num", "p3Md", "p3Price"].map((n) => cutFn(p3, n)).join("\n")
+vm.runInContext(["p3Hand", "p3FxHand", "p3T", "p3Num", "p3Md", "p3Price"].map((n) => cutFn(p3, n)).join("\n")
   + "\nvar p3Tier = (x) => t('p3.tier.' + x); var p3El = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };\n"
-  + ["libAmount", "libTwd", "libBbText", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libEl"].map((n) => cutFn(lib, n)).join("\n") + "\n"
+  + ["libAmount", "libTwd", "libWalletPrice", "libBbText", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libEl"].map((n) => cutFn(lib, n)).join("\n") + "\n"
   + /const libFx = [^\n]*/.exec(lib)[0].replace(/^const/, "var") + "\n" + cutFn(app, "balNum"), ctx);
 const PV = { agent: { monthly_twd: 888, annual_twd: 8880 }, addons: [
   { tier: "linux_starter", addon_monthly_twd: 552, addon_annual_twd: 6624, total_monthly_twd: 1440, total_annual_twd: 15504 },
@@ -40,9 +40,9 @@ ok("② p3Hand:對不上(補差額、別的數)、非整數、0 → null(不退�
 pv = Object.assign({}, PV, { addons: PV.addons.concat([{ tier: "linux_premium", addon_monthly_twd: 888 }]), fx: { USD: { agent: PV.fx.USD.agent, addons: Object.assign({ linux_premium: { monthly: 31 } }, PV.fx.USD.addons) } } });
 ok("② p3Hand:同一個 TWD 對到兩個外幣價 → null", run("en", "p3Hand(888)") === null);
 pv = Object.assign({}, PV, { fx: null });
-ok("② 外幣表讀不到:手訂價 null、p3FxAny 不出括號(不混 ÷ 匯率)", run("en", "p3Hand(888)") === null && run("en", "p3FxAny(317)") === "");
+ok("② 外幣表讀不到或缺格:方案那一筆不出括號(不退回 ÷ 匯率)", run("en", "p3Hand(888)") === null && run("en", "p3FxHand(888)") === "");
 pv = PV;
-ok("② zh:手訂價一律 null、括號一律空字串", run("zh", "p3Hand(888)") === null && run("zh", "p3FxHand(888) + p3FxAny(317) + fxParen(10) + fxLine(10)") === "");
+ok("② zh:手訂價一律 null、括號一律空字串", run("zh", "p3Hand(888)") === null && run("zh", "p3FxHand(888) + fxParen(10) + fxLine(10)") === "");
 
 ok("② fxWallet:÷ 30、固定 1 位小數;還差多少無條件進位;-0 不印負號", J(run("en", "[fxWallet(1234.56), fxWallet(50), fxWallet(-0.4), fxWallet(-100), fxWallet(10.01, true), fxWallet(NaN)]")) === J(["41.2", "1.7", "0.0", "-3.3", "0.4", ""]), run("en", "JSON.stringify([fxWallet(1234.56), fxWallet(50), fxWallet(-0.4), fxWallet(-100), fxWallet(10.01, true), fxWallet(NaN)])"));
 ok("② fxWallet／balNum zh:照舊四捨五入的整數 TWD", run("zh", "fxWallet(1234.5) + '|' + balNum(1234.5) + '|' + balNum(-0.4)") === "1,235|1,235|0");
@@ -62,10 +62,13 @@ ok("② 門檻＋儲值:門檻 USD、儲值那筆 TWD＋換算(p3T 自己補);AI
   && zh("p3T('p3.set.over', { o: 123.4 })") === zh("t('p3.set.over', { o: '123' })") && zh("p3T('p3.set.topupTip', { lo: 50, a: 300 })") === zh("t('p3.set.topupTip', { lo: '50', a: '300' })"));
 ok("② 加購框合計列下一行:整期讀手訂價、補差額 ÷ 匯率", en("fxLine(p3Hand(1440))") === "about 48 USD" && en("fxLine(fxByRate(317))") === "about 10.6 USD");
 ok("② 策略庫結果句:錢包付寫外幣、刷卡寫 TWD＋換算;含方案那一期的讀手訂價",
-  en("libBbText({ key: 'lib.pb.doneWallet', p: 50 })") === "Paid 1.67 USD from your balance."
+  en("libBbText({ key: 'lib.pb.doneWallet', p: 50 })") === "Paid 1.7 USD from your balance."
   && en("libBbText({ key: 'lib.pb.doneCard', p: 300 })") === "Charged 300 TWD (about 10 USD) to your card."
   && en("libBbText({ key: 'lib.bb.planFail', p: 888 })") === "The plan didn't start. 888 TWD (about 30 USD) is in your balance."
   && zh("libBbText({ key: 'lib.pb.doneWallet', p: 50 })") === zh("t('lib.pb.doneWallet', { p: '50 TWD' })"), en("libBbText({ key: 'lib.pb.doneWallet', p: 50 })"));
+ok("② 換算到 1 位小數是 0 的不出括號(不印 about 0 USD)", en("fxParen(fxByRate(1)) + fxLine(fxByRate(1))") === "" && en("fxParen(fxByRate(2))") === " (about 0.1 USD)");
+ok("② 非整數售價照實寫到 2 位小數(api 照原值刷卡)", en("libTwd(99.5)") === "99.5 TWD" && en("libTwd(300)") === "300 TWD" && zh("libTwd(99.5)") === "99.5 TWD");
+ok("② 錢包類餘額與錢包付的售價:1 位小數(同設定頁)", en("libWalletPrice(50)") === "1.7 USD" && en("libWalletPrice(30.01)") === "1.1 USD");
 ok("② 一鍵購買框刷卡那一列下的換算行;zh 不出", en("libFxLine(libByRate(300)).textContent") === "about 10 USD" && zh("libFxLine(libByRate(300))") === null);
 // ③ 設定 › 帳號與方案那幾句吃 planVars 那一包(fx／fxx／fxv 換算括號、ph／ccy 方案價)
 vm.runInContext(["planVars", "planMo", "planDate", "p3Prices", "p3On", "p3Live"].map((n) => cutFn(n === "p3Prices" || n === "p3On" || n === "p3Live" ? p3 : app, n)).join("\n")
@@ -80,5 +83,62 @@ ok("③ planVars en:方案價讀手訂價(ph／ccy)、刷卡那一筆帶括號(f
 ok("③ planVars zh:同幾句照舊(不帶括號、方案價寫 TWD)",
   pvRun("zh", AC, "t('pv.d.plan.m', v)") === pvRun("zh", AC, "t('pv.d.plan.m', { ...v, fx: undefined, ph: undefined, ccy: undefined })")
   && !/約|USD/.test(pvRun("zh", AC, "t('pv.f.offer.v3', { ...v, v: v.vf }) + t('pv.f.running.m', v) + t('pv.d.plan.m', v)")));
+// ④ 實畫整個框:planv3.js 整支載入、library／app 切需要的函式;沒列到的全域一律是吞掉一切的假物件(只看框裡印了什麼)
+{
+  const mk = (tag) => ({ tag, className: "", textContent: "", kids: [], dataset: {}, attrs: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute(k, v) { this.attrs[k] = v; },
+    append(...k) { this.kids.push(...k); }, appendChild(k) { this.kids.push(k); return k; }, prepend(k) { this.kids.unshift(k); }, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; }, contains() { return false; }, focus() {}, remove() {} });
+  const real = { document: { documentElement: {}, createElement: mk, createDocumentFragment: () => mk("#frag"), querySelector: () => null, querySelectorAll: () => [], getElementById: () => mk("x"), addEventListener() {}, body: mk("body"), activeElement: null },
+    console, Date, Math, JSON, Number, String, Object, Array, Map, Set, Intl, isNaN, isFinite, Promise, setTimeout, clearTimeout, RegExp, Error };
+  const any = new Proxy(function () {}, { get: (o, k) => (k === Symbol.toPrimitive ? () => "" : k === "then" ? undefined : any), apply: () => any });
+  const W = new Proxy(real, { has: () => true, get: (o, k) => (k in o ? o[k] : k === Symbol.unscopables ? undefined : any), set: (o, k, v) => { o[k] = v; return true; } });
+  vm.createContext(W);
+  const whole = (f) => read(path.join(R, f)).replace(/^(const|let) /gm, "var ");
+  vm.runInContext(["strings.js", "i18n.js", "planv3.js"].map(whole).join("\n"), W);
+  vm.runInContext(["libEl", "libTwd", "libWalletPrice", "libFxLine", "libByRate", "libFxRate", "libFxPlan", "libFeeLine", "libBuyOneBox", "libPlanBox", "libPbSrc", "libJoin", "libBbTopup", "libAmount"].map((n) => cutFn(lib, n)).join("\n")
+    + "\n" + /const libFx = [^\n]*/.exec(lib)[0].replace(/^const/, "var") + "\n" + /const LIB_PB_MSG = [^\n]*/.exec(lib)[0].replace(/^const/, "var")
+    + "\nvar LIB = { last4: '4242' }, balLast = null, stratRefresh = () => Promise.resolve();\n" + ["balNum", "balNow", "applyLangChoice"].map((n) => cutFn(app, n)).join("\n"), W);
+  const boxes = []; W.confirmBox = (o) => boxes.push(o); W.$ = () => mk("x"); W.acct = { v3_active: true, trial_gen: "v3" }; W.hasToken = true; W.cur = "blave"; W.window = { addEventListener() {}, blave: {} };
+  W.pub = { plan: { v3_active: true, v3: Object.assign({ ai_credit: {} }, PV) } };
+  const txt = (n) => (typeof n === "string" ? n : [n.textContent || ""].concat((n.kids || []).map(txt)).filter(Boolean).join(" | "));
+  const last = () => boxes[boxes.length - 1];
+  vm.runInContext('setLang("en")', W);
+  // 加購框:合計列下一行讀手訂價(Linux 基本 ＋ 方案 = 48),框腳同一個金額不再換算
+  const cell = { today_twd: 1440, today_kind: "full", next_twd: 1440, next_at: "2026-12-29T00:00:00", source: "card" };
+  vm.runInContext("P3.q = " + J({ has_card: true, card_last4: "4242", trial: { active: false }, plan: { state: "none", paid_tier: null, unlaunched_tier: null }, machine: { state: "none" },
+    addon_offer: { kind: "pay", tiers: [{ tier: "linux_starter", monthly: cell, annual: null }] }, paid_launch_left_today: 3 }) + "; P3.busy = false;", W);
+  W.p3AddonBox(null);
+  ok("④ 加購框 en:合計 1,440 TWD、下一行 about 48 USD(手訂價);框腳同一筆不再帶括號;鈕只寫 TWD",
+    /\| 1,440 TWD \| about 48 USD/.test(txt(last().extra)) && !/\(about/.test(last().footWhere) && last().ok === "Pay 1,440 TWD and Start", txt(last().extra) + " ‖ " + last().footWhere);
+  // 方案框(已綁卡付款、綁卡並付、錢包夠一期):大字手訂價,鈕上方那句寫實刷的 TWD 並換算
+  W.p3AgentBox({ kind: "pay", price: 888, days: 30, src: "card", last4: "4242", aiPeriod: 300, pro: null }, null);
+  const pay = txt(last().extra);
+  ok("④ 方案框(刷卡)en:大字 30 USD / 30 days,鈕上方「888 TWD (about 30 USD) is charged today to the card ending 4242.」,鈕 Pay 888 TWD",
+    /30 \| USD \/ 30 days/.test(pay) && pay.includes("888 TWD (about 30 USD) is charged today to the card ending 4242.") && last().ok === "Pay 888 TWD", pay);
+  W.p3AgentBox({ kind: "pay", price: 888, days: 30, src: "wallet", aiPeriod: 300, pro: null }, null);
+  ok("④ 方案框(錢包付)en:那句寫 888 TWD (about 30 USD) 從錢包付", txt(last().extra).includes("888 TWD (about 30 USD) is paid from your balance today."), txt(last().extra));
+  W.p3AgentBox({ kind: "bindPay", price: 888, days: 30, wallet: true, aiPeriod: 300, pro: null }, null);
+  ok("④ 方案框(綁卡並付、錢包也夠)en:鈕上方寫綁卡今天刷 888 TWD (about 30 USD),也可以從錢包付", txt(last().extra).includes("Adding your card charges 888 TWD (about 30 USD) today, or pay it from your balance."), txt(last().extra));
+  vm.runInContext('setLang("zh")', W);
+  W.p3AgentBox({ kind: "bindPay", price: 888, days: 30, wallet: true, aiPeriod: 300, pro: null }, null);
+  ok("④ 方案框 zh:綁卡並付不多那一句、大字照寫 TWD", !txt(last().extra).includes("綁卡今天刷") && /888 \| TWD／30 天/.test(txt(last().extra)), txt(last().extra));
+  vm.runInContext('setLang("en")', W);
+  // 一鍵購買框:錢包付外幣 1 位小數、刷卡 TWD＋下一行換算
+  W.libBuyOneBox({ title: "S", id: 1, price: 50 }, { price: 50, source: "wallet" }, null);
+  ok("④ 一鍵購買框(錢包付)en:售價與鈕 1.7 USD,沒有 TWD", /Price \| 1\.7 USD/.test(txt(last().extra)) && last().ok === "Pay 1.7 USD" && !/TWD/.test(txt(last().extra)), txt(last().extra) + " ‖ " + last().ok);
+  W.libBuyOneBox({ title: "S", id: 1, price: 300 }, { price: 300, source: "card" }, null);
+  ok("④ 一鍵購買框(刷卡)en:300 TWD、下一行 about 10 USD,鈕 Pay 300 TWD", /Price \| 300 TWD \| .*about 10 USD/.test(txt(last().extra)) && last().ok === "Pay 300 TWD", txt(last().extra));
+  W.libPlanBox({ title: "S", id: 1, price: 300 }, { kind: "cardplan", price: 300, plan: 888, total: 1188, source: "card" }, null);
+  ok("④ 方案＋策略框 en:合計換算 = 方案手訂價 30 ＋ 策略 300 ÷ 30 = about 40 USD", txt(last().extra).includes("about 40 USD"), txt(last().extra));
+  W.pub = { plan: { v3_active: true, v3: Object.assign({}, PV, { fx: null }) } };
+  W.libPlanBox({ title: "S", id: 1, price: 300 }, { kind: "cardplan", price: 300, plan: 888, total: 1188, source: "card" }, null);
+  ok("④ 外幣表讀不到:方案＋策略框不出換算(不把方案 ÷ 匯率)", !/about/.test(txt(last().extra)), txt(last().extra));
+  W.pub = { plan: { v3_active: true, v3: Object.assign({ ai_credit: {} }, PV) } };
+  // 換語言:zh 的整數 TWD 餘額當場重排成外幣
+  vm.runInContext('setLang("zh"); balLast = "1,235"; P3.bal = { balance: 1234.56 };', W);
+  W.applyLangChoice("en");
+  ok("④ 換語言(zh → en):餘額字當場用原值重排成 41.2(不留 zh 的 1,235 配 USD)", vm.runInContext("balLast", W) === "41.2", vm.runInContext("balLast", W));
+  W.applyLangChoice("zh");
+  ok("④ 換回 zh:餘額字回 1,235", vm.runInContext("balLast", W) === "1,235", vm.runInContext("balLast", W));
+}
 console.log(bad ? `\n${bad} 項沒過` : "\nALL PASS");
 process.exit(bad ? 1 : 0);
