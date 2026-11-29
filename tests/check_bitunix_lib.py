@@ -671,8 +671,11 @@ def tpsl_cancel(p):
 
 
 def tpsl_place(p):
+    # Bitunix sizes a position TP/SL to the position at placing time (measured T12)
+    held = next((r["qty"] for r in LEGS["rows"] if r["positionId"] == p["positionId"]), "0")
     TPSL["rows"].append({"id": "new", "positionId": p["positionId"], "symbol": p["symbol"],
-                         "slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice")})
+                         "slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice"),
+                         "tpQty": held if p.get("tpPrice") else None, "slQty": held if p.get("slPrice") else None})
     return ok({"orderId": "new"})
 
 
@@ -686,6 +689,31 @@ check(prot == {"sl": {"algoId": "new"}, "tp": {"algoId": "new"}} and b["position
       "TP/SL: one position TP/SL on the LONG leg's positionId, both on the mark price", b)
 check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")] == ["old"],
       "the position's old TP/SL is cancelled first (one per position), nothing else")
+# measured T12 (2026-11-29, one-way): the TP/SL kept 0.0001 after the position grew to 0.0002
+T12_TPSL = {"id": "88417297522022008", "positionId": "7576067354879552127", "symbol": "BTCUSDT", "base": "BTC",
+            "quote": "USDT", "tpPrice": "71155.1", "tpStopType": "MARK_PRICE", "slPrice": "47436.7",
+            "slStopType": "MARK_PRICE", "tpOrderType": "MARKET", "tpOrderPrice": None, "slOrderType": "MARKET",
+            "slOrderPrice": None, "tpQty": "0.0001", "slQty": "0.0001"}
+T12_LEG = {**LIVE_ROW, "positionId": "7576067354879552127", "qty": "0.0002", "side": "BUY"}
+_saved_rows = (list(LEGS["rows"]), list(TPSL["rows"]))
+LEGS["rows"] = [T12_LEG]
+TPSL["rows"] = [dict(T12_TPSL)]
+del CALLS[:]
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=47436.7, tp_price=71155.1)
+check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")] == ["88417297522022008"]
+      and [(r["tpQty"], r["slQty"]) for r in TPSL["rows"]] == [("0.0002", "0.0002")],
+      "a TP/SL sized for 0.0001 on a 0.0002 position (T12) is cancelled and placed again for 0.0002", TPSL["rows"])
+route("POST", "/api/v1/futures/tpsl/position/place_order",
+      lambda p: (TPSL["rows"].append({**T12_TPSL, "id": "stale"}), ok({"orderId": "stale"}))[1])
+TPSL["rows"] = []
+try:
+    order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=47436.7, tp_price=71155.1)
+    check(False, "a TP/SL read back smaller than the position raises")
+except order.ProtectionFailed as e:
+    check("no stop" in str(e) and "0.0002" in str(e),
+          "a TP/SL whose read-back tpQty / slQty (0.0001) is not the position (0.0002): ProtectionFailed", e)
+route("POST", "/api/v1/futures/tpsl/position/place_order", tpsl_place)
+LEGS["rows"], TPSL["rows"] = _saved_rows
 swept = order.sweep_orphan_stops(ENV)
 check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"new"},
       "orphan sweep cancels only a TP/SL whose position is gone", (swept, TPSL["rows"]))

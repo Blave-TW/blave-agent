@@ -63,7 +63,8 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
       expect flat), the same again (expect a minimum short); raw legs and get_positions checked
       after each step, anything else is exit 4
   T12 open the minimum long, place a position TP/SL, add the minimum again: do tpQty / slQty
-      follow the position (recorded before / after), then close; runs alone with --only T12
+      follow the position (recorded before / after; measured: they do not), then place_protective_orders
+      again and read the quantity back (must equal the position), then close; runs alone with --only T12
   Between every two steps the account is flattened by positionId and the raw position list over
   every symbol must read empty twice, or the run stops (exit 5).
   T9  a remainder under the minimum: open minimum + one step, close the minimum, close the
@@ -708,6 +709,12 @@ def main():
             after = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
             say("T12 TP/SL (tpQty, slQty) before / after the add", attempt("T12 qty", lambda: {
                 "before": tpsl_qty(before), "after": tpsl_qty(after), "legs": legs()}))
+            # measured 2026-11-29: the quantity stays at the old size; the lib re-sizes on a re-place
+            attempt("T12 re-protect after the add", lambda: order.place_protective_orders(
+                env, sym, "long", sl_price=m12 * 0.8, tp_price=m12 * 1.2))
+            again12 = (raw("GET", "/api/v1/futures/tpsl/get_pending_orders", {"symbol": sym}) or {}).get("body")
+            say("T12 TP/SL after the re-place", attempt("T12 qty again", lambda: {
+                "tpsl": tpsl_qty(again12), "legs": legs()}))
             held12 = float(order._held(env, sym, "long"))
             if held12:
                 attempt("T12 close", lambda: order.close_position_partial(env, sym, "long", capped(held12),

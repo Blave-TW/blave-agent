@@ -64,9 +64,15 @@ Other facts this lib relies on (docs, unmeasured):
   fill price.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
 - stop-loss / take-profit = one position TP/SL order (tpsl/position/place_order) on the leg's
-  positionId, triggered on MARK_PRICE; it closes whatever that position holds when it fires,
-  so a later size change needs no re-place. Bitunix allows one per position: placing again
-  replaces nothing, so an existing one is cancelled first.
+  positionId, triggered on MARK_PRICE. Its tpQty / slQty are FIXED at the position's size when
+  placed: measured T12 (2026-11-29, one-way) — placed on 0.0001, the position grown to 0.0002, the
+  order still read 0.0001 (the docs' "closes the position quantity at that time" is not what the
+  list shows), so the added size has no stop. The modify endpoint (tpsl/position/modify_order)
+  takes prices only, no quantity. So place_protective_orders cancels the position's existing TP/SL
+  and places a new one sized to the position NOW, then reads it back and raises ProtectionFailed
+  unless tpQty / slQty equal the held size; after any change of size it must be called again —
+  nothing in the reconciler re-places stops (they are a strategy's own call, on every venue).
+  Bitunix allows one per position: placing again replaces nothing, hence the cancel first.
 - cancels answer successList / failureList; success "is not necessarily the success of the
   operation" (docs), so a cancel reads the order back before calling it gone.
 """
@@ -810,6 +816,8 @@ def get_open_algo_orders(env, symbol=None):
         "stop_order_type": "TPSL",
         "sl_price": acct._num(o.get("slPrice")),
         "tp_price": acct._num(o.get("tpPrice")),
+        "sl_qty": o.get("slQty"),
+        "tp_qty": o.get("tpQty"),
     } for o in acct.own_rows(env, rows)]
 
 
@@ -920,9 +928,11 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
 def place_protective_orders(env, symbol, direction, sl_price=None, tp_price=None, verify=True,
                             _after_entry=False):
     """Stop-loss / take-profit for an EXISTING leg: one position TP/SL order on its positionId,
-    both triggers on the mark price, closing the whole position at market when it fires. An
-    existing TP/SL on the same position is cancelled first (one per position). Verified in the
-    pending TP/SL list; raises ProtectionFailed otherwise. Returns {'sl'|'tp': {'algoId'}}.
+    both triggers on the mark price, sized by Bitunix to the position as it is NOW (fixed after —
+    measured T12). An existing TP/SL on the same position is cancelled first (one per position),
+    so calling this again after the position grew or shrank re-sizes the protection. Verified in
+    the pending TP/SL list: the order present AND its tpQty / slQty equal to the held size;
+    ProtectionFailed otherwise. Returns {'sl'|'tp': {'algoId'}}.
     On a one-way account the position is the netted one, so a TP/SL the user set on it by hand is
     replaced too."""
     vsym = venue_symbol(symbol)
@@ -955,10 +965,20 @@ def place_protective_orders(env, symbol, direction, sl_price=None, tp_price=None
     except Exception as e:
         raise ProtectionFailed(f"{symbol} {direction} position may be NAKED — placing its TP/SL failed: {e}") from e
     if verify:
-        open_ids = {o["order_id"] for o in get_open_algo_orders(env, vsym)}
-        if str(oid) not in open_ids:
+        try:
+            row = next((o for o in get_open_algo_orders(env, vsym) if o["order_id"] == str(oid)), None)
+            _, held_now = _leg(env, vsym, direction)
+        except Exception as e:
+            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} placed but could not be read back ({e}) — "
+                                   f"position may be naked") from e
+        if row is None:
             raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} accepted but NOT in the pending "
                                    f"TP/SL list — position may be naked")
+        short_of = [f"{k} {row.get(k + '_qty')}" for k in wanted
+                    if row.get(k + "_qty") is None or Decimal(str(row[k + "_qty"])) != held_now]
+        if short_of:
+            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} covers {', '.join(short_of)}, the position "
+                                   f"holds {format(held_now.normalize(), 'f')} — part of it has no stop")
     return placed
 
 
