@@ -246,9 +246,9 @@ for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(KF_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d] !== wp[w]);
   ok(`回合失敗卡 ${lang} 兩邊逐字一致(${Object.keys(KF_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
-  const loose = Object.keys(dp).filter((k) => /^kf\./.test(k) && !(k in KF_PAIRS) && !(k in KF_EXEMPT));
+  const loose = Object.keys(dp).filter((k) => /^kf\.|^fault\..*Part$/.test(k) && !(k in KF_PAIRS) && !(k in KF_EXEMPT));   // fault.*Part = 既有卡與失敗卡並存時的句子
   const webLoose = Object.keys(wp).filter((k) => /^workspace_fault_/.test(k) && !Object.values(KF_PAIRS).includes(k) && !Object.values(CREDIT_FAULT_PAIRS).includes(k));
-  ok(`回合失敗卡 ${lang}:電腦版每個 kf.* 不是配對就是豁免;網頁每個 workspace_fault_* 都有配對`, loose.length === 0 && webLoose.length === 0 && Object.keys(KF_EXEMPT).every((k) => typeof dp[k] === "string"), JSON.stringify({ loose, webLoose }));
+  ok(`回合失敗卡 ${lang}:電腦版每個 kf.* 與 fault.*Part 不是配對就是豁免;網頁每個 workspace_fault_* 都有配對`, loose.length === 0 && webLoose.length === 0 && Object.keys(KF_EXEMPT).every((k) => typeof dp[k] === "string"), JSON.stringify({ loose, webLoose }));
 }
 { // 碼 → 哪一張卡、哪一顆鈕:電腦版 app.js 的 KF／KF_CODE 對網頁的 FAULT(no_credit 是 402 卡,電腦版走另一張既有卡,上面 CREDIT_FAULT_PAIRS 比)
   const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"), i = appSrc.indexOf("const KF = {"), j = appSrc.indexOf("const KF_RAW_RE", i);

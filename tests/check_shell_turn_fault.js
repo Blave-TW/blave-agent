@@ -173,20 +173,20 @@ const env = {
   agentLoginRun: () => Promise.resolve({ ok: true }),
 };
 const VARS = "var SYS_QUIET = false, running = false, turnFaultEl = null, turnOwn = null, turnEnv = 'local', turnFromKf = null, tabKf = null, turnRec = null, acct = null, acctCard = null, acctGone = null, dataCard = null,"
-  + " loginPending = null, oauthPending = false, lastUserText = '', lastUserAttachments = [], turnSeqMine = 0, turnHadTool = true, turnChanged = false;";
+  + " loginPending = null, oauthPending = false, lastUserText = '', lastUserAttachments = [], turnSeqMine = 0, turnHadTool = true, turnChanged = false, turnSeen = true, acctRetry = 0, acctPending = 0, acctSettled = false, acctAt = 0;";
 const SRC = [VARS, lineOf(app, /^const recNew = [^\n]*/m), lineOf(app, /^const recCan = [^\n]*/m), lineOf(app, /^const resendable = [^\n]*/m), lineOf(app, /^function sysLz\(fn\)[^\n]*/m),
   lineOf(app, /^function cloudGateTell\(\)[^\n]*/m), lineOf(app, /^function resendSecond\(card\)[^\n]*/m), lineOf(app, /^function localAuthFault\(kind\)[^\n]*/m),
   cut(app, "function faultCard()", "/* 「再送一次」"), cut(app, "const KF = {", "/* 回合進行中的文字先不進回覆區"),
   lineOf(app, /^function canResend\(\)[^\n]*/m), ...["recGated", "resendRec", "resendState", "addFault", "localLoginFlow", "creditFlow", "acctCardKind", "acctPaint", "dataCardSync"].map((n) => fnOf(app, n)),
   fnOf(app, "blaveLoginFlow"), fnOf(trade, "envCloudKind"), lineOf(trade, /^function envCloudGated\(\)[^\n]*/m), cut(ak, "const AK_FAULT_RE", "\n}\n") + "\n}", lineOf(p3, /^function p3TurnDirty\(\)[^\n]*/m), fnOf(p3, "p3ResumeToken"), fnOf(p3, "p3Resume"),
-  "function acctCheck() {} function p3FreeCardPaint() {} function waitChanged() {} function resendLast() { resent.n++; return Promise.resolve(true); }",
-  "return { run: (code) => eval(code), faultCard, kfShow, addFault, akFault, recNew, resendState, resendSecond, resendRec, acctPaint, dataCardSync, p3ResumeToken, p3Resume, faultPick };"].join("\n");
+  fnOf(app, "acctCheck").replace("async function acctCheck(", "async function acctCheckReal("), "function acctCheck() {} function p3FreeCardPaint() {} function waitChanged() {} function acctSet(x) { acct = x; } function planWatchIdle() {} async function authSync() {} var AUTH = { revoked: false }; function resendLast() { resent.n++; return Promise.resolve(true); }",
+  "return { run: (code) => eval(code), faultCard, kfShow, addFault, akFault, recNew, resendState, resendSecond, resendRec, acctPaint, dataCardSync, p3ResumeToken, p3Resume, faultPick, acctCheckReal };"].join("\n");
 const S = new Function("env", "with (env) { " + SRC + " }")(env);
 const tick = () => new Promise((r) => setImmediate(r));
 const mineRec = (o) => ({ ...S.recNew(), mine: true, text: "幫我市價買 0.1 BTC", typed: true, viewing: { env: "local" }, ...o });
 const cardOf = (el) => { const body = el.children[1], [text, act, sub] = body.children, [b1, b2] = act.children; return { el, text, b1, b2, sub, label: b1.hidden ? null : b1.textContent, second: b2.hidden ? null : b2.textContent }; };
 const last = () => cardOf(CHAT.children[CHAT.children.length - 1]);
-const startTurn = (rec, envv) => { S.run("turnRec = null"); env.__rec = rec; S.run("turnRec = env.__rec; turnEnv = " + JSON.stringify(envv || "local") + "; turnOwn = null; turnFromKf = null; running = false; turnHadTool = true; turnChanged = false;"); return rec; };
+const startTurn = (rec, envv) => { S.run("turnRec = null"); env.__rec = rec; S.run("turnRec = env.__rec; turnEnv = " + JSON.stringify(envv || "local") + "; turnOwn = null; turnFromKf = null; running = false; turnHadTool = true; turnChanged = false; turnSeen = true;"); return rec; };
 const reset = () => { LOG.sent.length = 0; LOG.ev.length = 0; LOG.redact.length = 0; LOG.busyTold = 0; env.SEND_OK = true; TA.value = ""; TAWAIT.textContent = ""; delete TAWAIT.dataset.i18n; env.creditCards.length = 0; env.TR_BAGS.cloud.st = null; };
 const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state } } }; };
 
@@ -268,6 +268,8 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
   rec = startTurn(mineRec()); S.run("turnHadTool = false"); S.kfShow({ card: "part", src: "exit" }, rec, ""); const bareZh = last().text.textContent, bareBtn = last().label;
   rec = startTurn(mineRec()); S.kfShow({ card: "part", src: "exit" }, rec, ""); const fullZh = last().text.textContent;
   rec = startTurn(mineRec()); S.run("turnHadTool = false"); S.kfShow({ card: "ns", src: "exit" }, rec, ""); const nsZh = last().text.textContent;
+  rec = startTurn(mineRec()); S.run("turnSeen = false"); S.kfShow({ card: "part", src: "exit" }, rec, ""); const lateZh = last().text.textContent;
+  ok("4 中途斷了、這一輪不是從頭看到的(接上之後有看到幾步也一樣):一律短句", lateZh === STR.zh["kf.partBare"] && S.run("turnHadTool") === true, lateZh);
   ok("4 中途斷了、畫面上這一輪沒有步驟收據(接上的回合、零工具寫到一半就斷):用短句,不講「上面是…步驟」;有收據用原句;鈕照舊;別張卡不受影響",
     bareZh === "這一輪中途斷了，你剛才的要求可能只做完一部分。" && bareZh === STR.zh["kf.partBare"] && STR.en["kf.partBare"] === "This turn broke off midway, so your request may be only partly done."
     && fullZh === STR.zh["kf.part"] && bareBtn === STR.zh["kf.check"] && nsZh === STR.zh["kf.ns"], [bareZh, fullZh]);
@@ -310,6 +312,11 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
       ok("5 出了 " + kf + ":上面那張既有卡回合結束時重畫,「這一輪沒有跑」換成「這一輪沒有跑完」(餘額、綁卡、本機 AI 登入、Blave 登入四張);回合中先畫的是原句",
         w.creditBefore === Z["fault.noCredit"] && w.cardBefore === Z["fault.needCard"] && w.loginBefore === f("fault.localAuth") && w.blaveBefore === Z["fault.authInvalid"]
         && w.creditAfter === "Blave 餘額用完了，這一輪沒有跑完。" && w.cardAfter === "用 Blave AI 要先綁卡或儲值，這一輪沒有跑完。" && w.loginAfter === "Claude Code 目前沒有登入，這一輪沒有跑完。" && w.blaveAfter === "這台電腦的 Blave 登入已失效，這一輪沒有跑完。", w); }
+    { reset(); const r = startTurn(mineRec()); S.addFault({ flow: "credit" }); const cc = env.creditCards[0]; env.window.blave.accountStatus = () => Promise.resolve(null);
+      S.run("acct = null"); await S.acctCheckReal(); const fb0 = cardOf(cc.el).text.textContent, fb0b = cardOf(cc.el).second;
+      S.kfShow({ card: "part", src: "chunk" }, r, ""); const fb1 = cardOf(cc.el).text.textContent; await S.acctCheckReal(); const fb2 = cardOf(cc.el).text.textContent, fb2b = cardOf(cc.el).second;
+      ok("5 帳號狀態查不到時退回的那句(acctCheck)也跟著換:沒出卡是「沒有跑」＋再送一次,出了中途斷了是「沒有跑完」、沒有再送一次(當場重畫與之後重查都是)",
+        fb0 === Z["fault.noCredit"] && fb0b === Z["fault.resend"] && fb1 === Z["fault.noCreditPart"] && fb2 === Z["fault.noCreditPart"] && fb2b === null, [fb0, fb0b, fb1, fb2, fb2b]); }
     ok("5 四句新字 en:現行句只把 didn’t run 換成 didn’t finish", ["noCredit", "needCard", "authInvalid", "localAuth"].every((k) => STR.en["fault." + k + "Part"] === STR.en["fault." + k].replace("didn’t run", "didn’t finish") && STR.en["fault." + k + "Part"] !== STR.en["fault." + k]
       && Z["fault." + k + "Part"] === Z["fault." + k].replace("這一輪沒有跑。", "這一輪沒有跑完。")) && /沒有跑完/.test(Z["fault.freeUpNoNum"]));
     const n = turnWith("ns");
@@ -347,7 +354,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
   ok("6 中途斷了、步驟超限、連不上:兩份同一句", ["part", "max", "net"].every((k) => sentence(k, "local") === sentence(k, "cloud") && sentence(k, "local") === STR.zh["kf." + k]));
   // 操作對象那個每輪狀態:初值本機、turnFresh 歸回本機、送出時在 turnFresh 之後才寫;手機來的那一輪(started → turnFresh(null))與重載後接上的(新分頁狀態的初值)都是本機
   { const tf = fnOf(app, "turnFresh"), sm = fnOf(app, "submitMessage");
-    ok("6 turnFresh 把操作對象歸回本機、記錄換成「不是這個畫面送出的」", /turnEnv = "local";/.test(tf) && /turnRec = recNew\(\);/.test(tf) && /turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null;/.test(tf) && /turnFromKf = null;/.test(tf) && /turnSeen = true;/.test(tf) && (app.match(/turnSeen = true/g) || []).length === 1 && !/tabKf/.test(tf));
+    ok("6 turnFresh 把操作對象歸回本機、記錄換成「不是這個畫面送出的」", /turnEnv = "local";/.test(tf) && /turnRec = recNew\(\);/.test(tf) && /turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null;/.test(tf) && /turnFromKf = null;/.test(tf) && /turnSeen = true;/.test(tf) && (app.match(/turnSeen = true/g) || []).length === 1 && /if \(CS\.main\.get\(sessionId\)\) turnSeen = false;/.test(sm) && !/tabKf/.test(tf));
     ok("6 送出時:viewing 先存區域變數,turnFresh 跑完才寫進狀態(雲端 → cloud,其餘 local),同一處建這一輪的記錄",
       /turnFresh\(bubble\);\n\s*turnRec = \{ \.\.\.recNew\(\), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!\(opts && opts\.handoff\) \};\n\s*turnEnv = viewing && viewing\.env === "cloud" \? "cloud" : "local";\n\s*turnFromKf = \(opts && opts\.fromKf\) \|\| null;/.test(sm)
       && sm.indexOf("const viewing = ") < sm.indexOf("turnFresh(bubble)") && (sm.match(/turnEnv = /g) || []).length === 1);
@@ -438,6 +445,26 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         ok("7 實跑(重開視窗後的分頁):引擎只吐原文 → 中途斷了(part.text)", T.calls.kf[0].k === "part.text", T.calls.kf.map((x) => x.k));
         T = mkPost(pickState({ turnGotReply: true, turnDone: true })); T.end({ code: 0, errTail: "" });
         ok("7 實跑(重開視窗後的分頁):之後正常講完 → 不出卡", T.calls.kf.length === 0); }
+      // 建回來的分頁畫面以為是閒的(running 假),用戶又送了一句:submitMessage 實跑到主行程回 busy,原本那一輪之後非 0 結束
+      { const tf = fnOf(app, "turnFresh"), sm = fnOf(app, "submitMessage"), sent = [], mkSub = (mainHas, reply) => { const base = { sessionId: "s-restored", CS: { boot: null, loaded: { sid: "s-restored", composer: { files: [] } }, cur: null, main: new Map(mainHas ? [["s-restored", "running"]] : []) },
+            running: false, turnSeen: false, turnHadTool: false, turnChanged: false, turnRec: S.recNew(), turnEnv: "local", turnFromKf: null, turnStopped: false, lastUserText: "", lastUserNote: null, lastUserTyped: false, lastUserAttachments: [],
+            csTitle: "t", attachedFiles: [], faultCard: () => ({ set() {} }), sysLz: (fn) => fn(), attachKinds: () => [], t: (k, v) => { if (k === "turn.engineFailed") throw new Error("submitMessage 走到失敗卡:" + (v && v.msg)); return k; }, MP: { model: null }, UPD: {}, engineSeq: 0, turnSeq: 0, recNew: S.recNew, withTab: (_T, fn) => fn(), chatViewing: () => ({ env: "local" }), addMsg: () => ({ isConnected: true, remove() {}, dataset: {} }),
+            window: { blave: { ensureEngine: async () => {}, sendMessage: async (p2) => { sent.push(p2.message); return reply; } } } };
+          const noop = () => {}, prox = new Proxy(base, { has: () => true, get: (t2, k) => (k === Symbol.unscopables ? undefined : k in t2 ? t2[k] : k in globalThis ? globalThis[k] : noop), set: (t2, k, v) => { t2[k] = v; return true; } });
+          base.turnFresh = new Function("env", "with (env) { " + tf + "\nreturn turnFresh; }")(prox);
+          return { base, send: new Function("env", "with (env) { " + sm + "\nreturn submitMessage; }")(prox) }; };
+        let X2 = mkSub(true, { busy: true }); const r1 = await X2.send("再送一句", { typed: true });
+        ok("7 實跑 submitMessage(建回來的分頁、主行程那條還在跑):這一句被回 busy;送出途中與之後都不算從頭看到", r1 === false && sent.join() === "再送一句" && X2.base.turnSeen === false && X2.base.running === false, [r1, X2.base.turnSeen]);
+        T = mkPost({ turnSeen: X2.base.turnSeen, turnHadTool: X2.base.turnHadTool, turnChanged: X2.base.turnChanged, turnRec: X2.base.turnRec }); T.end({ code: 137, errTail: "Killed" });
+        ok("7 …原本那一輪之後被殺:出中途斷了(part.exit),不是「電腦上什麼都沒動」", T.calls.kf.length === 1 && T.calls.kf[0].k === "part.exit", T.calls.kf.map((x) => x.k));
+        X2 = mkSub(false, { busy: true }); await X2.send("再送一句", {});
+        ok("7 實跑:就算清單上沒記到那一輪(CS.main 沒有),主行程回 busy 也會把它記成沒看到開頭", X2.base.turnSeen === false);
+        let mid = null; X2 = mkSub(true, { busy: true }); X2.base.window.blave.sendMessage = async () => { mid = X2.base.turnSeen; return { busy: true }; }; await X2.send("x", {});
+        ok("7 實跑:等主行程回覆的那一段(原本那一輪可能剛好在這時結束)也已經是沒看到開頭", mid === false);
+        X2 = mkSub(false, { started: true }); const r3 = await X2.send("正常的一句", {});
+        ok("7 實跑:正常送出(那條沒有別的回合)→ 從頭看到;記錄是這一句", r3 === true && X2.base.turnSeen === true && X2.base.turnRec.mine === true && X2.base.turnRec.text === "正常的一句" && X2.base.running === true, [r3, X2.base.turnSeen]);
+        X2 = mkSub(false, { queued: true }); const r4 = await X2.send("排隊的一句", {});
+        ok("7 實跑:這個畫面送出、排到雲端名額後面的那句 → 照樣算從頭看到(輪到時的 started 不再歸零)", r4 === true && X2.base.turnSeen === true && X2.base.turnRec.text === "排隊的一句", [r4, X2.base.turnSeen]); }
       ok("7 tabsRestore 建回來的分頁不會收到補送的 started(主行程只在開跑當下送),csOpen 對已有的分頁直接返回:這條路只能靠初值", /for \(const x of rows\)[^\n]*tabMake\(|tabMake\(/.test(cut(ct, "async function tabsRestore()", "\n}\n")) && /turnSeen/.test(ct) && !/turnSeen = true/.test(ct));
       T = mkPost({ cur: "claude", turnChanged: true, turnHadTool: true }); T.end({ code: 0, errTail: "" }, {}, { claude: { installed: true, loggedIn: false } });
       ok("7 實跑:回合結束才判出沒登入＋做過會改東西的步驟 → 登入卡先畫,中途斷了接在後面", T.calls.order.indexOf("addFault") >= 0 && T.calls.order.indexOf("addFault") < T.calls.order.indexOf("kf") && T.calls.kf[0].k === "part.none", T.calls.order);

@@ -4424,6 +4424,9 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
       turnRec = { ...recNew(), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!(opts && opts.handoff) };
       turnEnv = viewing && viewing.env === "cloud" ? "cloud" : "local";
       turnFromKf = (opts && opts.fromKf) || null;
+      // 主行程那邊這條對話有一輪還在跑、而這個分頁沒看到它開跑(重開視窗後建回來的分頁,畫面以為是閒的):這一句會被回 busy,
+      // 原本那一輪結束時不能因為這次送出就被當成從頭看到
+      if (CS.main.get(sessionId)) turnSeen = false;
       return true;
     });
     if (!step2) return false;
@@ -4452,6 +4455,7 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
         faultCard().set(sysLz(() => ({ text: t("minv.chat"), label: t("minv.btn"), out: true, on: () => setOpen().then(() => { setCat("display"); $("set-up-btn").hidden ? null : $("set-up-btn").focus(); }) })));
         unsend(); unlock(); return false;
       }
+      turnSeen = false;   // 主行程說這條還有一輪在跑:這個畫面沒有從頭看到它
       unsend(); addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; unlock(); return false;
     });
   } catch (e) {
@@ -5981,7 +5985,8 @@ function kfRawText(errs, raw, code, errTail) {
 }
 function kfShow(pick, rec, raw) {
   const kind = pick.card, spec = KF[kind], cloud = turnEnv === "cloud";
-  const bare = kind === "part" && !turnHadTool;   // 畫面上這一輪沒有步驟收據(接上的回合、零工具寫到一半就斷):後半句「上面是…步驟」沒東西可指,用短句
+  // 短句:畫面上這一輪沒有步驟收據(零工具寫到一半就斷),或這一輪不是從頭看到的(接上之後就算看到幾步,斷掉前做過什麼也不只那幾步)
+  const bare = kind === "part" && (!turnHadTool || !turnSeen);
   // 中途斷了、步驟超限:這一輪所有卡都不再給〔再送一次〕。回合中先畫的既有卡拿的是同一份記錄,照現在的記錄重畫一次(不念、不捲)
   if (kind === "part" || kind === "max") {
     rec.kf = kind;
