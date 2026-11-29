@@ -49,7 +49,8 @@ ORDER (each the minimum size ≤ MAX_ORDER_USDT; everything closed at the end)
       or a bigger LONG here means the side table is WRONG: everything is flash-closed, exit 4
   T4  close through close_position_partial → flat (read twice, 2 s apart); a leg left is exit 4
       (T3's refusal code, if any, is written down — a wrong side table shows up as a refusal)
-  T5  short leg: open the minimum short, close it
+  T5  short leg: open the minimum short — the raw position read and get_positions must agree
+      (else exit 5) — then close it
   T6  limit layer: GTC buy 10% under the bid → open list → get_order → cancel_order →
       get_order → cancel again; a post-only far from the book rests; a crossing post-only →
       what comes back (status, code) — closed if it filled
@@ -101,10 +102,25 @@ def order_refusal(path, body, mark_of):
     return None
 
 
+# a position row's side, as this script reads it — its OWN table, not the lib's (the lib is what
+# is being verified). Docs: LONG / SHORT; a live hedge long: "BUY" (2026-11-29). Only the verdicts
+# below use it; closing never does (flatten goes by positionId whatever the side says).
+SIDE_WORDS = {"LONG": "LONG", "BUY": "LONG", "SHORT": "SHORT", "SELL": "SHORT"}
+
+
+def norm_side(side):
+    """LONG / SHORT, or None for a value this script does not know."""
+    return SIDE_WORDS.get(str(side or "").strip().upper())
+
+
 def t3_verdict(before_long, after_legs):
-    """After the over-close: the side table is wrong when a SHORT leg appeared or the LONG grew."""
-    long_after = sum(float(q or 0) for s, q, _ in after_legs if s == "LONG")
-    if any(s == "SHORT" for s, _, _ in after_legs):
+    """After the over-close: the side table is wrong when a SHORT leg appeared or the LONG grew; a
+    side this script cannot read is a stop too (it cannot tell)."""
+    unknown = [s for s, _, _ in after_legs if norm_side(s) is None]
+    if unknown:
+        return f"a leg with an unknown side {unknown}"
+    long_after = sum(float(q or 0) for s, q, _ in after_legs if norm_side(s) == "LONG")
+    if any(norm_side(s) == "SHORT" for s, _, _ in after_legs):
         return "a SHORT leg appeared"
     if long_after > float(before_long) + 1e-12:
         return f"the LONG grew ({before_long} → {long_after})"
@@ -173,15 +189,13 @@ POSITIONS = "/api/v1/futures/position/get_pending_positions"
 
 
 def raw_legs(body):
-    """(side, qty, positionId) of every non-zero row in a raw pending-positions reply — no filter
-    of any kind (a lib filter once dropped the main account's own rows, 2026-11-29). A reply
-    that is not a successful list raises: it cannot prove flat."""
+    """(side as Bitunix wrote it, qty, positionId) of every non-zero row in a raw pending-positions
+    reply — no filter of any kind (a lib filter once dropped the main account's own rows), and the
+    side is NOT interpreted here: cleanup closes by positionId whatever it says. A reply that is
+    not a successful list raises: it cannot prove flat."""
     if not isinstance(body, dict) or str(body.get("code")) != "0" or not isinstance(body.get("data"), list):
         raise RuntimeError(f"positions reply unreadable: {str(body)[:160]}")
-    # side normalized to LONG / SHORT: a live hedge long answers "BUY" (2026-11-29); an unknown
-    # value raises (lib/account_bitunix.position_side) — it cannot be checked against anything
-    from lib.account_bitunix import position_side
-    return [(position_side(p).upper(), p.get("qty"), p.get("positionId")) for p in body["data"]
+    return [(p.get("side"), p.get("qty"), p.get("positionId")) for p in body["data"]
             if isinstance(p, dict) and float(p.get("qty") or 0) != 0]
 
 
@@ -221,10 +235,26 @@ def not_bare(positions_body, orders_body, tpsl_body):
 
 def positions_disagree(raw, lib_rows):
     """Why get_positions does not match the raw legs, or None: every raw leg must be in the lib's
-    rows with the same size (side LONG/SHORT ↔ long/short)."""
-    want = sorted((str(s).lower(), round(float(q), 12)) for s, q, _ in raw)
+    rows with the same size (this script's SIDE_WORDS ↔ long/short); a side it cannot read is a
+    disagreement."""
+    unknown = [s for s, _, _ in raw if norm_side(s) is None]
+    if unknown:
+        return f"raw legs with an unknown side {unknown}"
+    want = sorted((norm_side(s).lower(), round(float(q), 12)) for s, q, _ in raw)
     got = sorted((r["side"], round(float(r["size"]), 12)) for r in lib_rows)
     return None if want == got else f"raw legs {want} vs get_positions {got}"
+
+
+def plan_leverage(data):
+    """The leverage the margin check uses: the smaller of longLeverage / shortLeverage (they can
+    differ — measured 50 / 20), else `leverage`, else None (the check then refuses)."""
+    sides = []
+    for k in ("longLeverage", "shortLeverage"):
+        try:
+            sides.append(float(data.get(k)))
+        except (TypeError, ValueError):
+            pass
+    return min(sides) if sides else data.get("leverage")
 
 
 def margin_check(notional, leverage, available, legs_at_once=3):
@@ -398,7 +428,7 @@ def main():
     data = ((lev_reply.get("body") or {}).get("data") or {}) if isinstance(lev_reply, dict) else {}
     if isinstance(data, list):
         data = data[0] if data else {}
-    leverage = data.get("leverage")
+    leverage = plan_leverage(data)
     available = acct.account_row(env).get("available")
     say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark, "leverage": leverage,
                  "available": available,
@@ -484,7 +514,15 @@ def main():
         if want("T5"):
             attempt("T5 open short", lambda: order.place_market_order(env, sym, "short", capped(qty),
                                                                       client_order_id=cid()))
-            say("T5 legs", legs())
+            time.sleep(1)
+            t5_raw = legs()
+            t5_lib = attempt("T5 get_positions", lambda: [p for p in acct.get_positions(env) if p["symbol"] == sym])
+            say("T5 legs (raw)", t5_raw)
+            wrong = positions_disagree(t5_raw, t5_lib or [])
+            if wrong:
+                say("STOP", f"T5: get_positions does not match the venue — {wrong}")
+                status["code"] = 5
+                return 5
             attempt("T5 close short", lambda: order.close_position_partial(env, sym, "short", capped(qty),
                                                                            client_order_id=cid()))
             say("T5 legs after", legs())

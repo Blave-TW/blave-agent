@@ -900,9 +900,26 @@ for label, req, ok_ in (
           f"live script transport: {label} {'goes out' if ok_ else 'is refused before sending'}")
 LIVE_BODY = {"code": 0, "data": [{"positionId": "5544198495029867633", "symbol": "BTCUSDT", "qty": "0.0002",
                                   "side": "BUY", "subAccountId": "545613171"}], "msg": "Success"}
-check(live.raw_legs(LIVE_BODY) == [("LONG", "0.0002", "5544198495029867633")] and live.raw_legs(
+check(live.raw_legs(LIVE_BODY) == [("BUY", "0.0002", "5544198495029867633")] and live.raw_legs(
       {"code": 0, "data": [], "msg": "Success"}) == [],
-      "live script: raw legs straight off the reply, no subAccountId filter, side BUY read as LONG (the live row)")
+      "live script: raw legs straight off the reply, no subAccountId filter, the side left as Bitunix wrote it")
+ODD = {"code": 0, "data": [{"positionId": "P1", "symbol": "BTCUSDT", "qty": "0.0001", "side": "WEIRD"}]}
+seq = iter([live.raw_legs(ODD), [], []])
+flashed.clear()
+check(live.raw_legs(ODD) == [("WEIRD", "0.0001", "P1")]
+      and live.flatten(lambda: next(seq), flashed.append, lambda: None) == [] and flashed == ["P1"],
+      "live script cleanup: a leg with a side nobody knows is still flash-closed by its positionId")
+check("unknown side" in (live.t3_verdict(Decimal("0.0001"), live.raw_legs(ODD)) or ""),
+      "live script T3: a side the script cannot read stops the run (exit 4)")
+check("unknown side" in (live.positions_disagree(live.raw_legs(ODD), [{"side": "long", "size": 0.0001}]) or ""),
+      "live script T2 / T5: a side the script cannot read is a disagreement (exit 5)")
+check(live.norm_side("BUY") == "LONG" and live.norm_side("sell") == "SHORT" and live.norm_side("Long") == "LONG"
+      and live.norm_side("x") is None, "live script: its own side table (BUY / LONG, SELL / SHORT)")
+check(live.plan_leverage({"leverage": 50, "longLeverage": 50, "shortLeverage": 20}) == 20.0
+      and live.plan_leverage({"leverage": 10}) == 10 and live.plan_leverage({}) is None,
+      "live script: the margin check uses the smaller of long / short leverage (measured 50 / 20)")
+src = open(os.path.join(ROOT, "tests", "live_bitunix_verify.py"), encoding="utf-8").read()
+check("position_side" not in src, "live script: never imports the lib's side reading (the lib is what it verifies)")
 for bad in ({"code": 0, "data": None}, {"code": 10005, "msg": "x"}, None):
     try:
         live.raw_legs(bad)
