@@ -134,11 +134,13 @@ const presetsFor = (url) => ({ deepseek: { ...relayMod.PRESETS.deepseek, origin:
 
   // ── ⑥ 回合失敗分類(renderer/apikey.js akFault / akErrText) ──
   const tt = (k, v) => k + (v ? JSON.stringify(v) : "");
-  let resent = 0;
-  const R = new Function("t", "MP", "resendLast", "setOpen", "setCat", "mpOpen", "akOpen_", "resendable", akSrc.replace(/^const /gm, "var ") + "; return { akFault, akErrText };")(tt, { provider: "DeepSeek" }, () => { resent++; }, () => Promise.resolve(), () => {}, () => {}, undefined, () => true);
+  // resendLast / resendable 不再傳進去:akFault 自己不碰重送(讀到就 ReferenceError)。主鈕是〔再送一次〕的回 resend: true,
+  // 由 app.js addFault 綁那張卡那一輪的記錄(spec desktop-turn-failed §4.2 第 8 處;實際送出的內容在 check_shell_turn_fault.js 驗)
+  const R = new Function("t", "MP", "setOpen", "setCat", "mpOpen", "akOpen_", akSrc.replace(/^const /gm, "var ") + "; return { akFault, akErrText };")(tt, { provider: "DeepSeek" }, () => Promise.resolve(), () => {}, () => {}, undefined);
   const cap = R.akFault('API Error: 429 {"type":"error","error":{"type":"rate_limit_error","message":"turn usage limit reached"}}', true);
-  cap.act();
-  t("這一輪收過 llm_cap 的 429 → 「這一輪用量到上限」卡(可再送一次:走 app.js 的 resendLast,純附件那句與它帶的檔也重送)", cap && cap.cap === true && cap.text === "ak.f.cap" && cap.label === "fault.resend" && resent === 1);
+  t("這一輪收過 llm_cap 的 429 → 「這一輪用量到上限」卡(主鈕再送一次:resend: true,不自帶鈕字與 handler)", cap && cap.cap === true && cap.text === "ak.f.cap" && cap.resend === true && !("label" in cap) && !("act" in cap));
+  t("addFault 把 resend: true 畫成〔再送一次〕並綁那張卡的記錄;那一輪沒有可送的原句就不出鈕",
+    /label: g\.resend \? \(recCan\(card\.rec\) \? t\("fault\.resend"\) : null\) : g\.label,\n\s*on: g\.resend \? \(\) => \{ resendRec\(card\.rec\); \} : g\.act, second: g\.second \|\| null/.test(app));
   t("沒收過 llm_cap 的 429 → 供應商限流", R.akFault("API Error: 429 x", false).text.startsWith("ak.f.rate"));
   t("401 / 403 → 金鑰被拒,鈕「修改金鑰」", R.akFault("API Error: 401 x", false).text.startsWith("ak.f.key") && R.akFault("Failed to authenticate. API Error: 403 x", false).label === "ak.f.keyBtn");
   const f402 = R.akFault("API Error: 402 x", false);
@@ -152,7 +154,7 @@ const presetsFor = (url) => ({ deepseek: { ...relayMod.PRESETS.deepseek, origin:
     && R.akErrText({ code: "CREDIT", status: 402 }, "D").startsWith("ak.e.credit") && R.akErrText({ code: "RATE" }, "D").startsWith("ak.e.rate") && R.akErrText({ code: "NET" }, "D").startsWith("ak.e.net")
     && R.akErrText({ code: "NO_SEAL" }, "D") === 'ak.e.seal{"p":"D"}' && R.akErrText({ code: "CONN", status: 0 }, "D") === 'ak.e.conn{"p":"D"}' && R.akErrText({ code: "OTHER", status: 500 }, "D").startsWith("ak.e.other") && R.akErrText({ code: "CANCELED" }) === null && R.akErrText({ code: "BUSY" }) === null && R.akErrText({ ok: true }) === null);
   t("沒有狀態碼(IPC 沒回 / status 0)→ ak.e.unknown;有狀態碼才用 ak.e.other", R.akErrText(null, "D") === 'ak.e.unknown{"p":"D"}' && R.akErrText({ code: "OTHER", status: 0 }, "D") === 'ak.e.unknown{"p":"D"}' && R.akErrText({ code: "OTHER", status: 503 }, "D") === 'ak.e.other{"p":"D","s":"503"}');
-  t("上限卡只有一顆「再送一次」", !cap.second && cap.label === "fault.resend");
+  t("上限卡只有一顆「再送一次」", !cap.second && cap.resend === true);
   { // 只有一家供應商:「供應商」是靜態文字,不畫 select;兩家以上才畫(假 DOM 跑 akFormNode)
     const mk = (tag) => { const n = { tag, cls: "", children: [], attrs: {}, style: {}, set className(v) { this.cls = v; }, get className() { return this.cls; }, set textContent(v) { this._t = v; this.children = []; }, get textContent() { return this._t || ""; },
       append(...c) { this.children.push(...c); }, appendChild(c) { this.children.push(c); }, setAttribute(k, v) { this.attrs[k] = v; }, addEventListener() {}, querySelectorAll: () => [], get firstChild() { return this.children[0]; } }; return n; };

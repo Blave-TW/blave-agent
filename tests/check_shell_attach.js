@@ -240,8 +240,19 @@ try {
     t("重送:純附件那句(字是空的)也送得出去,而且帶同一份清單(各自的來源在裡面)", pure.api.canResend() && pure.calls.length === 1 && pure.calls[0][0] === "" && pure.calls[0][1].attachments === list, pure.calls);
     t("重送:帶字的那句連整份清單一起;沒帶檔的照舊只送句子;沒有上一句 / 回合在跑 → 不送", both.calls[0][0] === "看一下" && both.calls[0][1].attachments === list && txt.calls.length === 1 && txt.calls[0][1].attachments.length === 0 && !none.api.canResend() && none.calls.length === 0 && busy.calls.length === 0);
     const akSrc = fs.readFileSync(path.join(R, "apikey.js"), "utf8");
-    t("每一顆重送鈕都走 resendLast(app.js 四處 + apikey.js);沒有只看 lastUserText 的閘", ((appSrc + akSrc).match(/submitMessage\(lastUserText/g) || []).length === 1 && !/!lastUserText\b|&& lastUserText\)/.test(appSrc + akSrc)
-      && (appSrc.match(/resendLast\(\)/g) || []).length >= 4 && /const resend = \(\) => \{ resendLast\(\); \};/.test(akSrc) && /if \(!canResend\(\)\) return; if \(dataCard === card\) dataCard = null;/.test(appSrc)); }
+    // 卡上的〔再送一次〕改成綁那一輪的記錄(spec desktop-turn-failed §4):真的跑 recCan / resendRec,附件照那一輪的清單送
+    const fnOf = (name) => { const i = appSrc.search(new RegExp("function " + name + "\\(")); return appSrc.slice(i, appSrc.indexOf("\n}", i) + 2); };
+    const rigRec = (rec, running) => { const calls = []; const api = new Function("submitMessage", "running", "busySendTell", "envCloudGated", (appSrc.match(/^const recNew = [^\n]*$/m) || [""])[0] + "\n" + (appSrc.match(/^const recCan = [^\n]*$/m) || [""])[0] + "\n" + fnOf("recGated") + "\n" + fnOf("resendRec")
+      + "\nreturn { recNew, recCan, resendRec };")((m, o) => { calls.push([m, o]); return Promise.resolve(true); }, !!running, () => {}, () => false); return { api, calls, send: () => api.resendRec({ ...api.recNew(), mine: true, ...rec }) }; };
+    const rPure = rigRec({ text: "", attachments: list }), rBoth = rigRec({ text: "看一下", attachments: list }), rTxt = rigRec({ text: "嗨" }), rNone = rigRec({ text: "" }), rBusy = rigRec({ text: "嗨", attachments: list }, true), rPhone = rigRec({ mine: false, text: "嗨", attachments: list });
+    rPure.send(); rBoth.send(); rTxt.send(); rNone.send(); rBusy.send(); rPhone.send();
+    t("卡上的重送(綁那一輪的記錄):純附件那句也送得出去、帶同一份清單;帶字的連清單一起;沒帶檔的只送句子;沒有原句 / 回合在跑 / 不是這個畫面送出的 → 不送",
+      rPure.calls.length === 1 && rPure.calls[0][0] === "" && rPure.calls[0][1].attachments === list && rBoth.calls[0][0] === "看一下" && rBoth.calls[0][1].attachments === list
+      && rTxt.calls.length === 1 && rTxt.calls[0][1].attachments.length === 0 && rNone.calls.length === 0 && rBusy.calls.length === 0 && rPhone.calls.length === 0, [rPure.calls, rBoth.calls, rTxt.calls]);
+    t("每一顆卡上的重送鈕都走 resendRec(綁卡上的記錄;app.js 的既有卡、回合失敗卡、自帶金鑰那組經 addFault);resendLast 只剩付完款的自動接續;沒有只看 lastUserText 的閘",
+      ((appSrc + akSrc).match(/submitMessage\(lastUserText/g) || []).length === 1 && !/!lastUserText\b|&& lastUserText\)/.test(appSrc + akSrc)
+      && (appSrc.match(/resendRec\((?:rec|card\.rec)/g) || []).length >= 5 && !/resendLast\(\)/.test(akSrc) && (appSrc.match(/resendLast\(\)/g) || []).length === 1 && !/\bresendable\(\)/.test(akSrc)
+      && /if \(!recCan\(card\.rec\)\) return; if \(dataCard === card\) dataCard = null;/.test(appSrc)); }
   { // 停止還原:真的跑 stopRestore 與 turn-end 那一段
     const mk = (chip) => { const els = { ta: { value: "", focused: false, focus() { this.focused = true; } } }, st = { set: [] };
       const fn = new Function("$", "autosize", "st", "chip", "let attachedFiles = chip; const setAttachments = (list) => { attachedFiles = list; st.set.push(list); }; const tabBg = () => false;\n" + cut("stopRestore") + "\nreturn stopRestore;")((id) => els[id], () => {}, st, chip); return { fn, ta: els.ta, st }; };

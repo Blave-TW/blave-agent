@@ -95,10 +95,10 @@ const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d ==
   // ── 11 ──
   const E = { faults: [], lines: [], cur: "blave", faultShown: false, turnFaulted: false, turnFail: null, turnErrored: false, turnLimit: false, turnChanged: false, turnDataCode: null, draft: "", pendingErr: [], sessionId: "s" };
   Object.assign(E, { t: (k, v) => k + (v ? JSON.stringify(v) : ""), draftPromote: () => {}, sugCollapse: () => {}, addFault: (f) => E.faults.push(f), localAuthFault: (k) => ({ flow: "local", kind: k }),
-    limitSwallow: () => false, holdErrors: () => false, sysLine: (x) => E.lines.push(typeof x === "function" ? x() : x), scrollChat: () => {}, draftShow: () => {} });
+    limitSwallow: () => false, sysLine: (x) => E.lines.push(typeof x === "function" ? x() : x), scrollChat: () => {}, draftShow: () => {} });
   vm.createContext(E);
   vm.runInContext([cut(app, "collectDraft"), line(app, /^const DATA_CARD_CODES = [^\n]*$/m), cut(app, "turnEventIn")].join("\n"), E);
-  const reset = (o) => Object.assign(E, { faults: [], lines: [], faultShown: false, turnFaulted: false, turnFail: null, cur: "blave" }, o);
+  const reset = (o) => Object.assign(E, { faults: [], lines: [], pendingErr: [], faultShown: false, turnFaulted: false, turnFail: null, cur: "blave" }, o);
   reset({ faultShown: true, turnFaulted: true });
   E.turnEventIn({ type: "error", code: "no_credit", message: "Your Blave balance is empty" });
   ok("11 引擎錯誤字已經畫了 402 卡,runtime 再送 no_credit → 不再畫、也不多一行", E.faults.length === 0 && E.lines.length === 0, [E.faults, E.lines]);
@@ -106,7 +106,8 @@ const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d ==
   E.turnEventIn({ type: "error", code: "no_credit", message: "x" }); E.turnEventIn({ type: "error", code: "no_credit", message: "x" });
   ok("11 只有 no_credit(引擎那句沒出來)→ 一張 402 卡(credit 流程),第二則不重畫", E.faults.length === 1 && E.faults[0].flow === "credit" && E.turnFail === "402" && E.lines.length === 0, [E.faults, E.lines]);
   reset({ cur: "claude" }); E.turnEventIn({ type: "error", code: "no_credit", message: "x" });
-  ok("11 不是 Blave AI 的回合:不畫 402 卡,照舊一行", E.faults.length === 0 && E.lines.length === 1);
+  // 「出錯了:…」那一行灰字拿掉了(spec desktop-turn-failed §5):碼與原文先記著,回合結束由回合失敗卡講(不認得的碼的原文進「錯誤訊息」)
+  ok("11 不是 Blave AI 的回合:不畫 402 卡,那則錯誤記著等回合結束(不當場印一行)", E.faults.length === 0 && E.lines.length === 0 && E.pendingErr.length === 1 && E.pendingErr[0].code === "no_credit" && E.pendingErr[0].msg === "x", [E.faults, E.lines, E.pendingErr]);
   reset(); E.turnEventIn({ type: "card", id: "data-access", code: "err005" }); const kept = E.turnDataCode;
   E.turnEventIn({ type: "card", id: "data-access", code: "bogus" }); E.turnEventIn({ type: "card", id: "other", code: "denied" });
   ok("card chunk:認得的代碼記進 turnDataCode,認不得的代碼／別的卡不動它", kept === "err005" && E.turnDataCode === "err005");

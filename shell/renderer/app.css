@@ -1952,6 +1952,13 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .msg.fault, .ph-notice { display: flex; align-items: flex-start; gap: var(--space-8); font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .fault-mark { flex: none; width: 8px; height: 2px; margin-top: 9px; background: var(--color-red); }   /* 對到首行視覺中線(13×1.6) */
 .msg.fault.is-calm .fault-mark { background: var(--ink-3); }      /* 等待中 / 已完成:不是錯誤了,記號退灰 */
+.msg.fault.is-gray .fault-mark { background: var(--ink-3); }      /* 步驟超限那張:只換記號顏色。不用 is-calm:照樣拉到底、通知摘錄照用這一句 */
+/* 回合失敗卡(is-kf)的「錯誤訊息」摺疊:.fault-sub 已經留了 8,摺疊自己的上距歸零。summary 外觀高約 19,熱區用透明 pseudo 上下外擴到 44、不撐大外觀;
+   外擴會蓋到上面那顆鈕的下緣,鈕列疊在它上面 */
+.msg.fault.is-kf .eng-err { margin-top: 0; }
+.msg.fault.is-kf .eng-err summary { position: relative; line-height: 1.6; }
+.msg.fault.is-kf .eng-err summary::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+.msg.fault.is-kf .fault-act { position: relative; z-index: 1; }
 .fault-body { min-width: 0; overflow-wrap: anywhere; }
 .fault-act { margin-top: var(--space-8); display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
 /* 只有鈕、沒有句子(資料卡的試用態):不放記號,鈕跟上面那段回覆左緣對齊;旁邊是文字鈕,拉開一階才看得出是兩件事 */

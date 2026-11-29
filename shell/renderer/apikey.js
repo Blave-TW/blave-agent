@@ -3,7 +3,7 @@
    - 金鑰值只活在輸入框裡:按「測試並…」時讀一次、經 apikeySet 送出,不進這個檔的任何狀態;離開表單就清掉輸入框、丟掉節點(同資料來源,稽核 S3)。
    - 主行程從不把金鑰交回來:畫面只知道存了哪一家(AK.info.saved)與上架清單(名字、申請金鑰的網址)。
    用到 app.js 的 $ / t / cur / connect / enterWorkspace / mdlPaint / setOpen / setCat / setClose / confirmBox / srSay / trackFeature / detect /
-   paintBlaveBtn / resendLast / mpOpen——都在呼叫時才取,載入順序不拘。 */
+   paintBlaveBtn / mpOpen——都在呼叫時才取,載入順序不拘。 */
 const AK = { info: null, form: null };   // info = { saved: preset id | null, presets: [{ id, name, keysUrl }] };form = 開著的那張表單
 const akMk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const akBtn = (cls, text, fn) => { const b = akMk("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; };
@@ -178,21 +178,20 @@ async function akRemove() {
 }
 
 /* ── 回合失敗(mockup C3)。text = 引擎吐的那段;capped = 這一輪轉送口回報過每輪上限(llm_cap,先於 CLI 的 429 到)。
-   回 null = 不是這條路認得的錯,照通用流程。不內嵌「改用 Blave AI」:「切換 AI」開 設定 › 模型接入 ── */
+   回 null = 不是這條路認得的錯,照通用流程。不內嵌「改用 Blave AI」:「切換 AI」開 設定 › 模型接入。
+   resend: true = 主鈕是〔再送一次〕:由 app.js addFault 綁那張卡那一輪的記錄(那一輪沒有可送的原句就不出鈕) ── */
 const AK_FAULT_RE = /^(?:Failed to authenticate\. )?API Error: (\d{3})\b/;
 const AK_NET_RE = /^API Error: (?:Connection error|Request timed out)/i;
 function akFault(text, capped) {
   const m = AK_FAULT_RE.exec(text || ""), net = AK_NET_RE.test(text || "");
   if (!m && !net) return null;
   const p = akTurnProvider(), s = m ? m[1] : "";
-  const resend = () => { resendLast(); };
-  const rs = resendable() ? t("fault.resend") : null;   // 手機那一輪沒有可重送的那句:不出鈕
   const toModels = () => setOpen().then(() => setCat("model"));
-  if (s === "429" && capped) return { cap: true, text: t("ak.f.cap"), label: rs, act: resend };
+  if (s === "429" && capped) return { cap: true, text: t("ak.f.cap"), resend: true };
   if (s === "401" || s === "403") return { text: t("ak.f.key", { p, s }), label: t("ak.f.keyBtn"), act: () => toModels().then(() => akOpen("set")) };
-  if (s === "402") return { text: t("ak.f.credit", { p }), label: rs, act: resend, second: { label: t("fault.limitBtn"), on: toModels } };
-  if (s === "429") return { text: t("ak.f.rate", { p }), label: rs, act: resend };
+  if (s === "402") return { text: t("ak.f.credit", { p }), resend: true, second: { label: t("fault.limitBtn"), on: toModels } };
+  if (s === "429") return { text: t("ak.f.rate", { p }), resend: true };
   if (s === "400") return { text: t("ak.f.compat", { p }), label: t("fault.noModelBtn"), act: () => mpOpen() };
-  if (net || s === "502" || s === "503" || s === "504") return { text: t("ak.f.net", { p }), label: rs, act: resend };
+  if (net || s === "502" || s === "503" || s === "504") return { text: t("ak.f.net", { p }), resend: true };
   return null;
 }

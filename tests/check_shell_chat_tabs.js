@@ -111,6 +111,7 @@ const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換
   ["app.js", /if \(running === true\) \{ swHeld = \{ from, to \}; return; \}/, "切視角的系統行等這一輪結束"],
   ["app.js", /function canResend\(\) \{ return !running/, "重送"], ["app.js", /if \(running\) \{ busySendTell\(\); return; \}   \/\/ 卡上的鈕回合中照畫/, "錯誤卡的重送"],
   ["app.js", /st\.on = async \(\) => \{ if \(running\) \{ busySendTell\(\); return; \}/, "資料卡的重送"],
+  ["app.js", /if \(running\) \{ busySendTell\(\); return Promise\.resolve\(false\); \}/, "綁卡的重送(resendRec):這條在跑就不送"], ["app.js", /^    if \(running\) \{ busySendTell\(\); return; \}$/, "回合失敗卡的鈕(kfShow)"],
   ["app.js", /if \(running\) planDonePending = sessionId; else planSayDone\(\);/, "方案開好了那句不插進眼前這條的串流,記是哪一條"],
   ["app.js", /if \(ph\) withTab\(T, \(\) => \{ running = true; turnSeq\+\+; turnSeqMine = turnSeq;/, "開成分頁時主行程那邊已在跑(手機來的):記成回合中"],
   ["app.js", /const keep = running \? \{ busy, liveBubble,/, "畫歷史時那一條在跑:狀態列與串流泡泡留著"],
@@ -171,7 +172,8 @@ ok("切換對話、開新對話、從別處送一句話不再上鎖:busy.js 沒�
     turnStopping = false, turnStopped = false, engineWait = false, engineAbort = null, engineSeq = 0, lastUserTyped = false, lastUserNote = null, lastUserText = "", lastUserAttachments = [],
     faultShown = false, acctCard = null, creditCards = [], dataCard = null, draft = "", turnFail = null, turnFailSrc = null, turnModel = null, turnGotReply = false, turnErrored = false,
     turnFaulted = false, turnLimit = false, turnChanged = false, turnCap = false, turnBubble = null, turnHadTool = false, turnCards = [], pendingErr = [], turnAiBubbles = [], turnFaultEl = null, turnSeqMine = 0,
-    SUG = {}, FORM = { live: null }; const UPD = {}, XP = {}, RES = {}, RPT = {}, BR = { blocks: [], cur: null }, synced = [];
+    turnDone = false, turnRaw = "", turnAsk = false, turnOwn = null, turnEnv = "local", turnRec = null, turnFromKf = null, tabKf = null,
+    SUG = {}, FORM = { live: null }; const recNew = () => ({ mine: false }); const UPD = {}, XP = {}, RES = {}, RPT = {}, BR = { blocks: [], cur: null }, synced = [];
     const document = { createElement: () => ({ hidden: false, className: "" }) }, $ = () => ({ appendChild() {} });
     function turnUiSync() { if (CS.bg) { CS.dirtyUi = true; return; } synced.push(sessionId); }
     ${core}

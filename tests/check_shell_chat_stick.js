@@ -162,8 +162,13 @@ ok("…之後恢復跟著捲", box.scrollTop === bottom(), [box.scrollTop, botto
   ok("錯誤卡同內容重畫:不拉回底部", box.scrollTop === 40, box.scrollTop);
   card.set({ text: "fault.needCard", label: "acct.addCard" }); box.flush();
   ok("錯誤卡內容變了:拉到底", box.scrollTop === bottom(), [box.scrollTop, bottom()]); }
-ok("錯誤通知(turn.error 那句、回合結束補出的錯誤與結束碼)走強制捲",
-  /else \{ sysLine\(line\); scrollChat\(true\); \}/.test(src) && /if \(exitLine\) sysLine\(exitLine\); if \(pendingErr\.length \|\| exitLine\) scrollChat\(true\);/.test(src));
+// 「出錯了:」「引擎退出碼」兩行灰字拿掉了(spec desktop-turn-failed §5):回合結束的錯誤改由回合失敗卡講,卡走 faultCard().set——不是 calm 就強制捲(上面實跑過);
+// 步驟超限那張是灰記號但不能用 calm(照樣要拉到底),另給只管顏色的 gray
+ok("錯誤通知走強制捲:找不到引擎／金鑰那一行、回合失敗卡(含灰記號的步驟超限)",
+  /else if \(exitLine\) \{ sysLine\(exitLine\); scrollChat\(true\); \}/.test(src) && /if \(changed && !SYS_QUIET\) scrollChat\(!s\.calm\);/.test(src)
+  && /max: \{ text: "kf\.max", act: "narrow", gray: true \}/.test(src) && !/gray: !!spec\.gray, calm/.test(src));
+{ userScrollTo(30); grow(70); M.faultCard().set({ gray: true, text: "kf.max" }); box.flush();
+  ok("往上捲後灰記號的卡(步驟超限)進來:照樣拉到底", box.scrollTop === bottom(), [box.scrollTop, bottom()]); }
 
 // 只有鈕、沒有句子的卡(資料卡試用態,paywall-redesign-2026-10-21 §2.2):第二顆可以是文字鈕、不放記號(act-only)、讀屏念鈕字;給了句子就照舊
 { const card = M.faultCard(), el = card.el; said.length = 0;

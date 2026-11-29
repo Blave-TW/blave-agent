@@ -599,6 +599,8 @@ function p3Capital() { try { return typeof trVenueIds === "function" && trVenueI
 function p3ResumeToken() {
   const credit = typeof creditCards !== "undefined" && creditCards.length > 0, data = typeof dataCard !== "undefined" && !!dataCard && !dataCard._relogin;
   if (!credit && !data) return null;
+  // 那一輪出了「中途斷了」或「步驟超限」:東西可能做了一半,付完款不自動再跑,出路是那張卡的鈕
+  if (typeof turnRec !== "undefined" && turnRec && turnRec.kf) return null;
   return { why: credit ? "credit" : "data", text: lastUserText, seq: turnSeqMine, run: typeof tabBound === "function" ? tabBound((fn) => fn()) : (fn) => fn() };
 }
 async function p3Resume() {

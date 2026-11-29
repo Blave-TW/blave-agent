@@ -61,7 +61,8 @@ app.whenReady().then(async () => {
   for (const f of fs.readdirSync(R).filter((x) => x.endsWith(".js") && x !== "strings.js")) {
     srcOf(f).split("\n").forEach((l) => { const code = l.replace(/\/\/.*$/, "");
       for (const m of code.matchAll(/addMsg\("sys", (?:t\([^)]*\)|\w+\(\)|\w+)|className = "msg sys"|(?<!function )sysLine\(([a-zA-Z]+)\)|faultCard\(\)\.set|(\w+) = faultCard\(\)/g)) sites.push(f + ": " + m[0]); }); }
-  const EMIT = { "engine.js: className = \"msg sys\"": "engDone", "app.js: className = \"msg sys\"": "upSayLine", "app.js: sysLine(line)": "turn.error", "app.js: sysLine(exitLine)": "turn.exit", "app.js: sysLine(x)": "pendingErr",
+  const EMIT = { "engine.js: className = \"msg sys\"": "engDone", "app.js: className = \"msg sys\"": "upSayLine", "app.js: sysLine(exitLine)": "exitLine",   // 「出錯了:」「引擎退出碼」兩行拿掉了(spec desktop-turn-failed §5),剩找不到引擎／金鑰那一行;回合結束的錯誤由回合失敗卡講(kc)
+    "app.js: kc = faultCard()": "kfCard",
     "app.js: addMsg(\"sys\", fn()": "sysLine", "app.js: addMsg(\"sys\", t(say)": "attach", "app.js: addMsg(\"sys\", t(\"ws.attachReadFail\")": "attachRead", "app.js: addMsg(\"sys\", t(\"turn.busy\")": "busy",
     "app.js: faultCard().set": "engineFailed／minv", "engine.js: c = faultCard()": "engWarn", "app.js: dataCard = faultCard()": "dataCard", "app.js: c = faultCard()": "plan.done", "app.js: acctCard = faultCard()": "acctCard", "app.js: card = faultCard()": "addFault", "errreport.js: card = faultCard()": "errReport",
     // 0.1.57 改價 v3:planv3.js 的每一行(付款回程、額度提示、付了主機還沒開機…)都經 p3Card 這一處開卡
@@ -83,8 +84,9 @@ app.whenReady().then(async () => {
     engOnState(run); await new Promise((r) => setTimeout(r, 30)); engOnState(done({ msg: "pip failed: yfinance" })); await new Promise((r) => setTimeout(r, 500));
     mark("engDone", [...A.el.querySelectorAll(".msg.sys")].pop()); mark("engWarn", [...A.el.querySelectorAll(".msg.fault")].pop());
     upSayLine({ head: ["up.done.cloud", { cv: "2026-11-01-b" }] }); mark("upSayLine", lastOf());
-    mark("sysLine", sysLine(() => t("turn.error", { msg: "boom" })));
-    mark("turn.exit", sysLine(() => t("turn.exit", { code: 3 }) + ": tail"));
+    mark("exitLine", sysLine(() => t("AGENT_BIN_MISSING")));
+    for (const k of ["up", "ns", "part", "max", "net"]) { turnRec = { ...recNew(), mine: true, text: "原句", viewing: { env: "local" } }; turnEnv = "local"; kfShow({ card: k, src: "chunk" }, turnRec, ""); mark("kfCard." + k, lastOf()); }
+    { turnRec = { ...recNew(), mine: true, text: "原句", viewing: { env: "cloud" } }; turnEnv = "cloud"; kfShow({ card: "up", src: "chunk" }, turnRec, ""); mark("kfCard.cloud", lastOf()); turnEnv = "local"; tabKf = null; }
     addMsg("sys", t("turn.busy")).dataset.i18n = "turn.busy"; mark("busy", lastOf());
     addMsg("sys", t("ws.attachReadFail")).dataset.i18n = "ws.attachReadFail"; mark("attachRead", lastOf());
     addMsg("sys", t("ws.attachTooMany")).dataset.i18n = "ws.attachTooMany"; mark("attach", lastOf());
@@ -112,7 +114,7 @@ app.whenReady().then(async () => {
     applyLangChoice("zh"); await new Promise((r) => setTimeout(r, 50));
     const back = Object.keys(list).filter((k) => A.el.querySelector('[data-sys-case="' + k + '"]').textContent !== zh[k]);
     cur = was; acctCard = null; creditCards = []; dataCard = null; acct = null; errLive = null;
-    return { cases: Object.keys(list), left, walk, you, ai, back, sample: { engDone: en.engDone, engWarn: en.engWarn, turnExit: en["turn.exit"] } }; })()`);
+    return { cases: Object.keys(list), left, walk, you, ai, back, sample: { engDone: en.engDone, engWarn: en.engWarn, kfPart: en["kfCard.part"] } }; })()`);
   console.log("      ③ " + JSON.stringify(r3.sample));
   ok("③ 切到 en:" + r3.cases.length + " 種系統行／卡全換了語言", r3.cases.length >= 16 && !r3.left.length, JSON.stringify(r3.left));
   ok("③ 掃整格聊天的每個文字節點:除了 agent 回覆與用戶的字,沒有中文留下", !r3.walk.length, JSON.stringify(r3.walk));

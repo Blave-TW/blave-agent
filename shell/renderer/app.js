@@ -888,7 +888,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 9], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 10], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
 function trackFeature(name) { try { window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
@@ -4279,8 +4279,11 @@ let lastUserNote = null;   // 上一句帶的外殼指示(代號);重送同一�
 function taWaitShow(on) {
   const p = $("ta-wait");
   if (on) { p.dataset.i18n = "ws.waitTurn"; p.textContent = t("ws.waitTurn"); }
-  else if (p.textContent) { delete p.dataset.i18n; p.textContent = ""; }
+  else if (p.textContent && !(p.dataset.i18n === "kf.cloudGated" && p._tab === CS.cur && envCloudGated())) { delete p.dataset.i18n; p.textContent = ""; }
 }
+/* 卡上的鈕要送去雲端主機、那台現在不能接指令:同一行講一句(spec desktop-turn-failed §4.3)。那台能接了、換了分頁(taWaitShow)、這條送出下一句(submitMessage)才收 */
+function cloudGateTell() { const p = $("ta-wait"); p.dataset.i18n = "kf.cloudGated"; p.textContent = t("kf.cloudGated"); p._tab = CS.cur; }
+function cloudGateClear() { const p = $("ta-wait"); if (p.dataset.i18n === "kf.cloudGated") { delete p.dataset.i18n; p.textContent = ""; } }
 function sendBtnSync() {
   if (tabBg()) { CS.dirtyUi = true; return; }   // 送出鈕是眼前分頁的:背景那條換回時重畫
   const b = $("btn-send");
@@ -4340,6 +4343,7 @@ async function sendDraft() {
 function turnFresh(bubble) {
   liveBubble = null; faultShown = false; turnLimit = false; turnChanged = false; pendingErr = []; turnAiBubbles = []; turnFaultEl = null;
   turnModel = MP.model; turnGotReply = false; turnErrored = false; turnFaulted = false; turnCap = false; turnCards = []; turnDataCode = null; turnBubble = bubble; turnHadTool = false;
+  turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null; turnEnv = "local"; turnFromKf = null; turnRec = recNew();
   if (!bubble && typeof ansSettle === "function") ansSettle(null);   // 畫面外開跑的一輪(手機、別的裝置):答案鈕收掉(renderer/answers.js)
 }
 /* 真的送出一句話。回傳這一輪有沒有跑起來(「再送一次」要知道)。不碰輸入框的字;這一句帶的檔送出去了就把 chip 清掉。 */
@@ -4351,11 +4355,12 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
   // 重送、建議句等不經輸入框的入口同一道擋;呼叫端指定 viewing 的(更新雲端)自己知道要去哪
   if (!(opts && opts.viewing) && typeof envInputGate === "function" && envInputGate()) return false;
   // opts.attachments:這一句帶的清單 [{ file, name, from }](sendDraft,以及重送 / 安裝失敗後重試帶的同一份)。
-  // 「再送一次」連檔一起重送(resendLast)——跟雲端不同:雲端的重送鈕出現時檔已經落在機器上,這裡 started 回來時主行程還沒落地,
+  // 「再送一次」連檔一起重送(resendRec)——跟雲端不同:雲端的重送鈕出現時檔已經落在機器上,這裡 started 回來時主行程還沒落地,
   // 失敗的那一輪(Codex 不見、金鑰不見、形狀不對)可能根本沒存到檔;只重送句子的話檔就無聲不見,純附件那句更是無從重送
   const attachments = opts && Array.isArray(opts.attachments) ? opts.attachments : [];
   if ((!msg && !attachments.length) || running) return false;
   if (typeof sugCollapse === "function") sugCollapse();   // 任何入口送出,上一句建議都作廢(renderer/suggest.js)
+  cloudGateClear();
   if (typeof introMarkSent === "function") introMarkSent();   // 這次開著送出過:第一次對話 modal 不再彈(renderer/intro.js)
   // 操作對象在送出當下定案:之後切視角不改這一輪。opts.viewing = 呼叫端指定(更新雲端那一句永遠帶 env:cloud)。先記 turnViewCloud,下面開跑那次重畫才讀得到
   const viewing = opts && opts.viewing && typeof opts.viewing === "object" ? opts.viewing : chatViewing();
@@ -4416,6 +4421,9 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
       if (turnStopped) { turnStopped = false; unlock(); unsend(); return false; }
       // 沒有型錄(選擇器沒畫)時 model / effort 都是 null,runTurn 就不帶旗標
       turnFresh(bubble);
+      turnRec = { ...recNew(), mine: true, text: msg, attachments, note: lastUserNote, typed: lastUserTyped, viewing, handoff: !!(opts && opts.handoff) };
+      turnEnv = viewing && viewing.env === "cloud" ? "cloud" : "local";
+      turnFromKf = (opts && opts.fromKf) || null;
       return true;
     });
     if (!step2) return false;
@@ -4652,14 +4660,15 @@ function faultCard() {
   chatEl().appendChild(el); busyPin(); scrollChat();
   return {
     el, b1, b2,
-    // s = { calm, text, label, out, quiet, disabled, on, sub(Node|string|null), second:{label,on,quiet}|null, third:{label,on}|null(文字鈕) },
+    // s = { calm, gray, text, label, out, quiet, disabled, on, sub(Node|string|null), second:{label,on,quiet}|null, third:{label,on}|null(文字鈕) },
     // 用 sysLz(() => s) 包起來的才記進 SYS_RELANG,換語言時照現在的語言重畫
     set(s) {
       if (s && s.__mk) SYS_RELANG.set(el, () => this.set(sysLz(s.__mk))); else SYS_RELANG.delete(el);
       // 回前景、每 5 秒重查會拿一模一樣的內容重畫(acctPaint):內容沒變就不再念、不再拉到底(同 dataCardSync 的 key;稽核 S1)
-      const key = JSON.stringify([!!s.calm, s.text, s.label || null, !!s.disabled, s.second ? s.second.label : null, s.third ? s.third.label : null, s.sub ? (typeof s.sub === "string" ? s.sub : s.sub.textContent) : null]);
+      const key = JSON.stringify([!!s.calm, !!s.gray, s.text, s.label || null, !!s.disabled, s.second ? s.second.label : null, s.third ? s.third.label : null, s.sub ? (typeof s.sub === "string" ? s.sub : s.sub.textContent) : null]);
       const changed = key !== shown; shown = key;
       el.classList.toggle("is-calm", !!s.calm);
+      el.classList.toggle("is-gray", !!s.gray);   // 只換記號顏色:照樣拉到底、通知摘錄照用這一句(calm 兩樣都不做)
       // 只有鈕、沒有句子(資料卡的試用態:agent 那一輪已經講了拿不到什麼):不放記號,讀屏念鈕字
       el.classList.toggle("act-only", !s.text);
       el.classList.toggle("two-quiet", !!(s.second && s.second.quiet && (s.third || s.quiet)));   // 同一列兩顆文字鈕:拉開一階,兩條底線才不會黏成一條
@@ -4680,16 +4689,31 @@ function faultCard() {
 /* 「再送一次」(設計師 M3):不自動重送(那句話可能是下單,而且已經隔了好幾分鐘,最後一步留給人),
    也不要他重打(那一輪沒跑是我們知道的事)。不碰輸入框——他可能已經在打下一句。 */
 let lastUserText = "", lastUserAttachments = [];   // 上一句的字與它帶的清單(各自記來源 file / paste;沒帶 = [])
-const resendable = () => !!(lastUserText || lastUserAttachments.length);   // 純附件那句(字是空的)也能重送;手機那一輪清空 = 不出鈕
+const resendable = () => !!(lastUserText || lastUserAttachments.length);   // 純附件那句(字是空的)也能重送;手機那一輪清空 = 付完款不自動接續
 function canResend() { return !running && resendable(); }
 function resendLast() { return canResend() ? submitMessage(lastUserText, { attachments: lastUserAttachments }) : Promise.resolve(false); }
+/* 卡上的〔再送一次〕送的是那張卡那一輪的記錄(card.rec),不讀分頁當下的 lastUserText:兩輪之後按舊卡,送出的仍是那一輪的句子、附件與操作對象。
+   recNew = 不是這個畫面送出的那一輪(手機來的、重載後接上的):沒有可送的原句。kf = 那一輪出了「中途斷了」(part)或「步驟超限」(max),
+   回合結束才填;同一輪所有卡都不給這顆鈕。帶 handoff 的那一輪也不給(重送不帶 handoff)。resendLast 只留給付完款的自動接續(planv3.js) */
+const recNew = () => ({ mine: false, text: "", attachments: [], note: null, typed: false, viewing: null, handoff: false, kf: null, cards: [], kfEl: null });
+const recCan = (rec) => !!(rec && rec.mine && !rec.handoff && !rec.kf && (rec.text || rec.attachments.length));
+// 記錄裡的對象是雲端主機、那台現在不能接指令:不送、講一句。對象是這台電腦不過這道擋(submitMessage 帶 viewing 時不看眼前的視角)
+function recGated(viewing) {
+  if (!(viewing && viewing.env === "cloud" && typeof envCloudGated === "function" && envCloudGated())) return false;
+  cloudGateTell(); return true;
+}
+function resendRec(rec, fromKf) {
+  if (running) { busySendTell(); return Promise.resolve(false); }
+  if (!recCan(rec) || recGated(rec.viewing)) return Promise.resolve(false);
+  return submitMessage(rec.text, { attachments: rec.attachments, typed: rec.typed, fromKf: fromKf || null, ...(typeof rec.note === "string" ? { note: rec.note } : {}), ...(rec.viewing ? { viewing: rec.viewing } : {}) });
+}
 // okText:字或回傳字的函式(函式才跟著換語言,見 sysRelang)
 function resendState(card, okText) {
-  const ok = () => (typeof okText === "function" ? okText() : okText);
-  if (!resendable()) return { calm: true, text: ok() };
+  const ok = () => (typeof okText === "function" ? okText() : okText), rec = card.rec;
+  if (!recCan(rec)) return { calm: true, text: ok() };
   return { calm: true, text: ok(), label: t("fault.resend"), on: async () => {
     if (running) { busySendTell(); return; }   // 卡上的鈕回合中照畫:原因寫在輸入框上方那一行
-    if (await resendLast()) {
+    if (await resendRec(rec)) {
       card.set(sysLz(() => ({ calm: true, text: ok(), label: t("fault.resendDone"), disabled: true })));
       $("ta").focus();
     }
@@ -4917,8 +4941,8 @@ function acctPaint() {
     const free = !s.can_run && acctCardKind("turn", s) === "turn_free"; card._free = free;
     if (s.can_run) card.set(sysLz(() => (resendState(card, () => t("acct.creditIn")))));
     else if (free && typeof p3Live === "function" && p3Live()) p3FreeCardPaint(card, "turn", s);
-    else if (s.reason === "NO_CARD") card.set(sysLz(() => ({ text: free ? acctFreeUpText("turn") : t("fault.needCard"), sub: acctSub(s), ...acctAction(s, "turn"), second: free ? laiSecond(card) : resendSecond(), third: acctCrypto(s) })));
-    else card.set(sysLz(() => ({ text: t("fault.noCredit"), ...acctAction(s, "turn"), second: resendSecond() })));
+    else if (s.reason === "NO_CARD") card.set(sysLz(() => ({ text: free ? acctFreeUpText("turn") : t("fault.needCard"), sub: acctSub(s), ...acctAction(s, "turn"), second: free ? laiSecond(card) : resendSecond(card), third: acctCrypto(s) })));
+    else card.set(sysLz(() => ({ text: t("fault.noCredit"), ...acctAction(s, "turn"), second: resendSecond(card) })));
     if (!s.can_run) acctShown(card, "turn", s);
   });
   dataCardSync(s);
@@ -4931,7 +4955,7 @@ function acctPaint() {
   // 長任務跑到 25+ 次時多幾次預檢會把一筆 LLM 擠成 429——稽核抓的)
   if (s.can_run) creditCards.length = 0;
 }
-function resendSecond() { return resendable() ? { label: t("fault.resend"), on: () => { resendLast(); } } : null; }
+function resendSecond(card) { return recCan(card.rec) ? { label: t("fault.resend"), on: () => { resendRec(card.rec); } } : null; }
 let acctPending = 0;
 // 這次開 app 至少查完過一次(不論查到沒):歡迎頁的卡在這之前出骨架,之後查不到就當 unknown(離線時不能永遠停在骨架)
 let acctSettled = false;
@@ -4947,7 +4971,7 @@ async function acctCheck(o) {
   acctPaint();
   if (!acct) planWatchIdle();               // 查不到、手上也沒有:方案頁這時才換成「查不到」那一格
   // 問不到、手上也沒有狀態:中性句不能一直掛著,退回「沒額度 → 儲值」那組(不猜沒卡)
-  if (!acct && cur === "blave") creditCards.forEach((card) => { card.set(sysLz(() => ({ text: t("fault.noCredit"), ...acctAction(null, "turn"), second: resendSecond() }))); acctShown(card, "turn", null); });
+  if (!acct && cur === "blave") creditCards.forEach((card) => { card.set(sysLz(() => ({ text: t("fault.noCredit"), ...acctAction(null, "turn"), second: resendSecond(card) }))); acctShown(card, "turn", null); });
   // 還是不能跑:再等 5 秒查一次,最多 3 次(藍新回呼到我們這邊有幾秒延遲)
   // 只在連的是 Blave AI、而且真的有卡片在等的時候重試:自帶 CLI 的登入者 can_run=false 是常態,
   // 照舊重試會把跟 LLM 共用的每分鐘 30 次的桶打滿
@@ -5167,7 +5191,7 @@ function dataCardSync(s) {
   if (!dataCard) return;
   const card = dataCard, ready = hasData(s) && !card._relogin;
   const mk = () => { const st = ready ? resendState(card, () => dataReadyText(s)) : dataCardState();
-    if (ready) { const go = st.on; st.on = async () => { if (running) { busySendTell(); return; } if (!canResend()) return; if (dataCard === card) dataCard = null; await go(); }; }
+    if (ready && st.on) { const go = st.on; st.on = async () => { if (running) { busySendTell(); return; } if (!recCan(card.rec)) return; if (dataCard === card) dataCard = null; await go(); }; }
     return st; };
   const now = mk(), key = JSON.stringify([now.text, now.sub || null, now.label || null]);
   if (dataCard._key === key) return;
@@ -5191,6 +5215,9 @@ function maybeDataCard() {
   dataCardSessions.add(sessionId + ":" + cls);
   trackFeature(code ? "data_card_rt" : "data_card_tag");
   dataCard = faultCard();
+  // 綁這一輪的記錄;這張卡回合結束後才問到帳號狀態、才畫:同一輪的回合失敗卡已經在畫面上就排到它前面(回合結束才畫的卡在上)
+  dataCard.rec = turnRec;
+  if (turnRec.kfEl && turnRec.kfEl.parentNode === dataCard.el.parentNode) turnRec.kfEl.before(dataCard.el);
   dataCard._relogin = relogin;
   dataCardSync(acct);   // 卡出來的那一刻帳號已經拿得到資料(剛儲值):直接是〔再送一次〕
 }
@@ -5889,11 +5916,111 @@ window.addEventListener("focus", () => {
 function addFault(f, mk) {
   const card = faultCard();
   turnFaultEl = card.el;   // 回合沒做完時系統通知用這張卡的那一句(replyCueSend)
+  card.rec = turnRec; turnRec.cards.push(card);
+  turnOwn = f.cap ? "cap" : "card";   // 這一輪畫過既有專屬卡(faultPick 第 3 步;自帶金鑰的每輪上限卡另外記)
   if (f.flow === "local") return localLoginFlow(card, f.kind);
   if (f.flow === "blave") return blaveLoginFlow(card);
   if (f.flow === "credit") return creditFlow(card);
-  card.set(sysLz(() => { const g = (mk && mk()) || f; return { text: g.text, label: g.label, on: g.act,
-             second: g.second ? g.second : g.resend && resendable() ? { label: t("fault.resend"), on: () => { resendLast(); } } : null }; }));
+  // g.resend = 主鈕是〔再送一次〕(自帶金鑰那組):綁這張卡的記錄,那一輪沒有可送的就不出鈕
+  card.set(sysLz(() => { const g = (mk && mk()) || f; return { text: g.text, label: g.resend ? (recCan(card.rec) ? t("fault.resend") : null) : g.label,
+             on: g.resend ? () => { resendRec(card.rec); } : g.act, second: g.second || null }; }));
+}
+
+/* ── 回合失敗卡(spec desktop-turn-failed-2026-11-29;參照面 web 工作頁的 FAULT／FAULT_ACT)──────────
+   回合結束時判一次(faultPick),一輪最多一張,畫在既有專屬卡下面。五張:up 模型服務沒回應、ns 沒跑起來、part 中途斷了、max 步驟超限、net 連不上。
+   句子:這個畫面對著雲端主機送出的那一輪用 cloud 那份(逐字同 web),其餘用本機那份。act = 卡上那一顆鈕。
+   KF／KF_CODE／KF_RAW_RE／faultPick／kfRawText 是純的,tests/check_shell_turn_fault.js 從原文切出來跑;句子與鈕字跟 web 的比對在 check_web_desktop_parity.js */
+const KF = {
+  up: { text: "kf.up", cloud: "kf.up.cloud", act: "resend" },
+  ns: { text: "kf.ns", cloud: "kf.ns.cloud", act: "resend" },
+  part: { text: "kf.part", act: "check" },
+  max: { text: "kf.max", act: "narrow", gray: true },
+  net: { text: "kf.net", act: "resend" },
+};
+const KF_CODE = { not_started_upstream: "up", not_started: "ns", partial: "part", max_turns: "max" };
+// 引擎把上游錯誤當回覆吐出來的原文:只認整段開頭(同 turnFailOf 的錨),回覆內文中段提到 API Error 不算
+const KF_RAW_RE = /^(?:Failed to authenticate\. )?API Error: (?:\d{3}\b|Connection error|Request timed out)/;
+/* 出哪一張卡。由上往下命中就停(spec §2.2 的十一步);回 null = 不出,否則 { card, src }(src = fault_shown 記的來源)。
+   i = { stopped, code(error chunk 的碼), errChunk, raw(引擎原文), own("cap" 自帶金鑰每輪上限卡 | "card" 其餘既有專屬卡 | null;資料卡不算),
+         changed(做過會改東西的步驟), hadTool, done, gotReply, ask(收到表單／答案鈕／搬策略卡), exit, errTail, faulted(turnEndPost 的判準) }
+   安全邊界:講「沒有跑」「什麼都沒動」的三張(up、ns、net)工具一定沒跑過——第 7 步先攔,第 9 步以後再擋一次 */
+function faultPick(i) {
+  if (i.stopped) return null;                                                                          // 1
+  const raw = i.raw || "", signal = !!i.errChunk || !!raw, failed = !!i.faulted;
+  const src = i.errChunk ? "chunk" : raw ? "text" : i.exit !== 0 ? "exit" : "none";
+  if (i.code === "max_turns") return { card: "max", src: "chunk" };                                    // 2
+  if (i.own) return i.own !== "cap" && i.changed ? { card: "part", src } : null;                       // 3
+  if (i.code === "partial") return { card: "part", src: "chunk" };                                     // 4
+  if (!signal && i.done && i.gotReply) return null;                                                    // 5
+  if (!signal && i.exit === 0 && i.ask) return null;                                                   // 6
+  if ((failed || signal) && i.hadTool) return { card: "part", src };                                   // 7
+  if (failed && !signal && i.gotReply && !i.done) return { card: "part", src: "exit" };                // 8
+  if (i.hadTool) return null;
+  if (/^API Error: Connection error/.test(raw)) return { card: "net", src: "text" };                   // 9
+  const last = String(i.errTail || "").split("\n").map((l) => l.trim()).filter(Boolean).pop() || "";
+  if (failed && TURN_NET_RE.test(last)) return { card: "net", src: "exit" };
+  if (i.code === "not_started_upstream") return { card: "up", src: "chunk" };                          // 10
+  if (/^(?:Failed to authenticate\. )?API Error: (?:5\d\d|429)\b|^API Error: Request timed out/.test(raw)) return { card: "up", src: "text" };
+  return failed || signal ? { card: "ns", src } : null;                                                // 11
+}
+/* 「錯誤訊息」摺疊的原文:不認得的碼的 message、引擎原文整段、非 0 結束的 exit N 加 stderr 最後 300 字;認得碼的那句不放(卡上已經講了)。
+   空字串 = 不出摺疊。這是遮蔽之前的字,只交給主行程遮,不直接上畫面 */
+function kfRawText(errs, raw, code, errTail) {
+  const parts = errs.filter((e) => e.msg && !KF_CODE[e.code]).map((e) => e.msg);
+  if (raw) parts.push(raw);
+  if (code !== 0) parts.push("exit " + code + (errTail ? "\n" + String(errTail).slice(-300) : ""));
+  return parts.join("\n\n");
+}
+function kfShow(pick, rec, raw) {
+  const kind = pick.card, spec = KF[kind], cloud = turnEnv === "cloud";
+  // 中途斷了、步驟超限:這一輪所有卡都不再給〔再送一次〕。回合中先畫的既有卡拿的是同一份記錄,照現在的記錄重畫一次(不念、不捲)
+  if (kind === "part" || kind === "max") {
+    rec.kf = kind;
+    const was = SYS_QUIET; SYS_QUIET = true;
+    try { rec.cards.forEach((c) => { const f = SYS_RELANG.get(c.el); if (f) f(); }); } finally { SYS_QUIET = was; }
+  }
+  const kc = faultCard();
+  turnFaultEl = kc.el; kc.rec = rec; rec.kfEl = kc.el; kc.el.classList.add("is-kf");
+  let sent = false, det = null;
+  const mk = () => {
+    if (det) det.firstChild.textContent = t("eng.details");
+    const s = { text: t(cloud && spec.cloud ? spec.cloud : spec.text), gray: !!spec.gray, sub: det };
+    if (sent) return { ...s, gray: false, calm: true, label: t(spec.act === "check" ? "kf.checkDone" : "fault.resendDone"), disabled: true };
+    if (spec.act === "resend") return recCan(rec) ? { ...s, label: t("fault.resend"), on: send } : s;
+    if (spec.act === "check") return { ...s, label: t("kf.check"), on: send };
+    return rec.mine && rec.text ? { ...s, label: t("kf.narrow"), on: narrow } : s;
+  };
+  const paint = (quiet) => { const was = SYS_QUIET; SYS_QUIET = quiet || was; try { kc.set(sysLz(mk)); } finally { SYS_QUIET = was; } };
+  async function send() {
+    trackEvent("fault_act", { on: spec.act === "check" ? "check" : kind + "_resend" });
+    if (running) { busySendTell(); return; }
+    // 〔確認做到哪〕送固定句,對象照那一輪的記錄;不是這個畫面送出的那一輪是在這台電腦跑的
+    const view = rec.viewing || { env: "local" };
+    const ok = spec.act === "check" ? !recGated(view) && await submitMessage(t(cloud ? "kf.msgCheck.cloud" : "kf.msgCheck"), { viewing: view }) : await resendRec(rec, kind);
+    if (ok) { sent = true; paint(false); $("ta").focus(); }
+  }
+  // 〔縮小範圍再問〕:原句放回輸入框、不送出;框裡已經有字就不蓋
+  function narrow() {
+    trackEvent("fault_act", { on: "narrow" });
+    const ta = $("ta");
+    if (!ta.value.trim()) { ta.value = rec.text; autosize(); }
+    ta.focus();
+  }
+  paint(false);
+  trackEvent("fault_shown", { k: kind + "." + pick.src });
+  if (turnFromKf) trackEvent("fault_again", { kind });
+  tabKf = kind;
+  // 原文先過主行程的遮蔽(shell/redact.js)才上畫面;遮不到(舊 preload、主行程出錯)就不出摺疊
+  if (!raw || typeof window.blave.redactText !== "function") return;
+  Promise.resolve().then(() => window.blave.redactText(raw)).then(tabBound((safe) => {
+    if (typeof safe !== "string" || !safe || !kc.el.isConnected) return;
+    det = document.createElement("details"); det.className = "eng-err";
+    const sm = document.createElement("summary"), pre = document.createElement("pre");
+    pre.textContent = safe;
+    det.append(sm, pre);
+    det.addEventListener("toggle", () => { if (det.open) trackEvent("fault_act", { on: "details" }); });
+    paint(true);
+  }), () => {});
 }
 
 /* 回合進行中的文字先不進回覆區。串流當下還不知道這段後面有沒有工具呼叫:有的話它是過場旁白
@@ -5975,6 +6102,8 @@ function draftPromote() {
   const f = classifyFault(text);
   const fail = turnFailOf(f, text); if (fail) { turnFail = fail; turnFailSrc = fail === "auth" ? authFailSrc(text) : null; }
   if (f) { faultShown = true; turnFaulted = true; turnLimit = !!f.limit; { const model = turnModel; addFault(f, () => classifyFault(text, { again: true, model })); } liveBubble = null; return; }
+  // 引擎把上游的錯誤當回覆吐出來、上面沒有專屬卡的:不畫成回覆、不算回覆,原文留到回合結束收進失敗卡的「錯誤訊息」(內容模型寫得出來,不可信)
+  if (KF_RAW_RE.test(text)) { turnRaw = text; if (!fail) turnFail = "other"; liveBubble = null; return; }
   busyHide();   // 回覆定稿了:指示器收起(同以前「回覆在串流了,字本身就是還在跑」)
   if (!liveBubble) { liveBubble = addMsg("ai", ""); turnAiBubbles.push(liveBubble); }
   paintAi(liveBubble, (liveBubble._raw || "") + text); turnGotReply = true;
@@ -5991,6 +6120,8 @@ function turnEventIn(c) {
   const d = collectDraft({ draft }, c);
   draft = d.draft;
   if (d.promote) draftPromote();
+  if (c.type === "done") turnDone = true;   // runtime 收尾最後才送:有它才算講完(行程中途死掉時半段字也會被升成泡泡)
+  if (c.type === "form" || c.type === "answers" || c.type === "handoff") turnAsk = true;   // 回覆只有互動卡的回合沒有泡泡,但是正常回合
   if (c.type === "image") {
     // 下一段文字另起一個泡泡,順序才會是 文字 → 圖 → 文字,不是圖被擠到整段回覆的後面
     addImage(c.src, c.caption); liveBubble = null;
@@ -6040,10 +6171,8 @@ function turnEventIn(c) {
     // Codex 回 401(runtime needs_login):直接登入卡。憑證檔在、token 失效時偵測看不出來,只有這裡知道
     if (c.code === "needs_login" && !turnFaulted) { turnFaulted = true; turnFail = "auth"; addFault(localAuthFault("codex")); return; }
     if (turnLimit && limitSwallow(c.code, turnChanged)) return;   // 用量到上限那張卡已經講完了
-    const msg = c.message || "", line = () => t("turn.error", { msg });
-    // 本機 agent、這一輪還沒有任何回覆:先不畫,回合結束問過 CLI 的登入狀態再決定出哪一則
-    // (設計師 M4)。先畫再換掉會閃,讀屏也已經念出去收不回來。
-    if (holdErrors()) pendingErr.push(line); else { sysLine(line); scrollChat(true); }
+    // 不當場畫:碼與原文先記著,回合結束(結束碼、CLI 登入狀態都到齊)才決定出哪一張卡(faultPick)
+    pendingErr.push({ code: typeof c.code === "string" ? c.code : null, msg: typeof c.message === "string" ? c.message : "" });
   }
   scrollChat();
 }
@@ -6052,11 +6181,17 @@ function turnEventIn(c) {
 let turnModel = null, turnGotReply = false, turnErrored = false, turnFaulted = false;
 let turnLimit = false, turnChanged = false;   // 這一輪畫過用量上限卡 / 做過會改東西的步驟(limitSwallow)
 let turnCap = false;   // 這一輪轉送口回報過每輪用量上限(自帶 API 金鑰;main.js 在 429 寫回之前送 llm_cap)
+// 回合失敗卡要的每輪狀態(faultPick 的輸入):收到 done、引擎當回覆吐的錯誤原文、收到表單／答案鈕／搬策略卡、畫過哪種既有專屬卡("cap" | "card")
+let turnDone = false, turnRaw = "", turnAsk = false, turnOwn = null;
+let turnEnv = "local";   // 這一輪的操作對象,挑本機或雲端那份句子用。不用 turnViewCloud:手機來的、重載後接上的回合它一律是 true
+let turnRec = recNew();   // 這一輪的記錄:卡拿著它,重送照它送
+let turnFromKf = null;   // 這一輪是從哪一張回合失敗卡的〔再送一次〕送出的(fault_again)
+let tabKf = null;   // 這條分頁上一輪出的回合失敗卡(fault_recover);不隨 turnFresh 歸零
 let turnBubble = null, turnHadTool = false;   // 這一輪「你的那則」與「有沒有工具收據」:停止收泡泡用(見 onTurnEnd)
 // 這一輪的回覆帶了哪些卡片標記(paintAi 從文字裡拿出來的);回合結束才出卡,不插在串流中間
 let turnCards = [];
 let turnDataCode = null;   // runtime 的 card chunk(denied／err005／err007):不放進 turnCards,draftPromote 會整個換掉它
-let pendingErr = [];
+let pendingErr = [];   // 這一輪收到、還沒歸到專屬卡的 error chunk:{ code, msg }
 let turnAiBubbles = [], turnFaultEl = null;   // 這一輪的回覆泡泡、最後一張錯誤卡:回合結束的系統通知摘錄用
 /* 回合結束交給主行程判斷要不要發系統通知(spec agent-reply-notifications-0130 §4):kind = done|fail|stopped;「等你回覆」由主行程看 runtime 的 done 判。
    摘錄:回覆(還在畫面上的泡泡,依序接起來);沒做完又沒有回覆時用錯誤卡那一句(在地化的字,不是 errTail、不是錯誤代碼) */
@@ -6072,7 +6207,6 @@ function replyCueSend(kind, binMissing, keyMissing) {
   }
   window.blave.replyCue(kind, snip, sessionId);
 }
-const holdErrors = () => (cur === "claude" || cur === "codex") && !turnGotReply && !turnFaulted;
 /* 回合結束分兩段(中間要問 CLI 的登入狀態,那個 await 期間用戶可能切分頁):turnEndPre / turnEndPost 各自在那個分頁裡同步跑,
    由 chattabs.js 的 tabsOnEnd 串起來。pre 回傳後半段要用的東西 */
 function turnEndPre(r) {
@@ -6081,14 +6215,15 @@ function turnEndPre(r) {
   // 用戶按了停止:不是失敗——不問登入、不畫錯誤、不攤開收據;保險殺掉時的非 0 結束碼也不顯示
   const stopped = turnStopped; turnStopped = false;
   // 這一輪有真的回覆、沒有分類過的錯誤 → 那個 model 是能用的
-  if (r.code === 0 && turnGotReply && !faultShown && turnModel) mpMarkWorks(turnModel);
+  if (r.code === 0 && turnGotReply && !faultShown && !turnRaw && turnModel) mpMarkWorks(turnModel);
   const rt = typeof resTurnClose === "function" ? resTurnClose() : null;   // 這一輪的結果卡(results.js):策略清單與報告都重讀完、回覆定稿之後才出
   if (typeof sgEditCommit === "function") sgEditCommit(); if (typeof srnCommit === "function") srnCommit();   // 資料夾編輯列、策略改名列(stratrename.js)開著:先照失焦送出,不然它擋住下面的 stratRefresh(true) 與結果卡
   stratRefresh(true).catch(() => {}).then(tabBound(() => { if (typeof libTurnEnd === "function") libTurnEnd(); const rx = typeof rptTurnEnd === "function" ? rptTurnEnd(rt) : null; if (rt) resTurnParts(rt, rx); }));   // 策略庫的「用這支」:清單重讀完才知道有沒有多一支;重讀失敗也要收掉 pending
   // 連的是 Codex 但隨包那顆不能用:主行程刻意讓這一輪失敗(不會偷偷改跑 Claude)。講人話,不要丟代碼給用戶看
+  // 其餘的非 0 結束不在這裡講:結束碼與 stderr 收進回合失敗卡的「錯誤訊息」(turnEndPost)
   const tail = r.errTail || "", code = r.code;
-  const exitLine = code !== 0 && !stopped
-    ? () => (/AGENT_BIN_BROKEN/.test(tail) ? t("AGENT_BIN_BROKEN") : /AGENT_BIN_DOWNLOADING/.test(tail) ? t("AGENT_BIN_DOWNLOADING") : /AGENT_BIN_MISSING/.test(tail) ? t("AGENT_BIN_MISSING") : /APIKEY_MISSING/.test(tail) ? t("APIKEY_MISSING") : t("turn.exit", { code }) + (tail ? ": " + tail.slice(-300) : ""))
+  const exitLine = code !== 0 && !stopped && /AGENT_BIN_(MISSING|DOWNLOADING|BROKEN)|APIKEY_MISSING/.test(tail)
+    ? () => (/AGENT_BIN_BROKEN/.test(tail) ? t("AGENT_BIN_BROKEN") : /AGENT_BIN_DOWNLOADING/.test(tail) ? t("AGENT_BIN_DOWNLOADING") : /AGENT_BIN_MISSING/.test(tail) ? t("AGENT_BIN_MISSING") : t("APIKEY_MISSING"))
     : null;
   // 不靠錯誤字串認登入失效(兩家 CLI 的措辭會變):本機 agent 這一輪出錯或沒有任何回覆時,直接問
   // CLI 現在是不是登入狀態。沒登入 → 只出登入卡,那串給工程師看的錯誤丟掉;有登入 → 才畫通用訊息。
@@ -6120,7 +6255,13 @@ function turnEndPost(r, pre, d) {
   if (loggedOut) addFault(localAuthFault(cur));
   // 上限到了但引擎那句錯誤沒以回覆的形式出來(走 error chunk 或直接結束):照樣講「這一輪用量到上限」
   else if (!stopped && cur === "apikey" && turnCap && !turnFaulted && typeof akFault === "function") { turnFaulted = true; addFault(akFault("API Error: 429", true), () => akFault("API Error: 429", true)); }
-  else { pendingErr.forEach((x) => sysLine(x)); if (exitLine) sysLine(exitLine); if (pendingErr.length || exitLine) scrollChat(true); }
+  else if (exitLine) { sysLine(exitLine); scrollChat(true); }
+  // 回合結束才畫的卡(登入、每輪上限)在上,回合失敗卡接在後面。這張卡不設 turnFaulted:turn_fail_why 上面已經算完,資料卡(dataTurnEnd)也還要看它
+  const ec = pendingErr.find((e) => KF_CODE[e.code]) || pendingErr[0] || null;
+  const pick = faultPick({ stopped, code: ec ? ec.code : null, errChunk: turnErrored, raw: turnRaw, own: turnOwn || (exitLine ? "card" : null), changed: turnChanged, hadTool: turnHadTool,
+    done: turnDone, gotReply: turnGotReply, ask: turnAsk, exit: r.code, errTail: r.errTail, faulted });
+  if (pick) kfShow(pick, turnRec, kfRawText(pendingErr, turnRaw, r.code, r.errTail));
+  else if (!stopped) { if (!faulted && tabKf) trackEvent("fault_recover", { kind: tabKf }); tabKf = null; }
   pendingErr = [];
   replyCueSend(stopped ? "stopped" : faulted ? "fail" : "done", ((r.errTail || "").match(/AGENT_BIN_(MISSING|DOWNLOADING|BROKEN)/) || [])[0] || false, /APIKEY_MISSING/.test(r.errTail || ""));
   const cloudTurn = UPD.turnCloud;   // upTurnEnded 會把它歸零,先記下

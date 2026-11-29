@@ -4883,6 +4883,8 @@ app.whenReady().then(() => {
   handle("err-report-decide", (_e, id, action, always) => errReport().decide(String(id || ""), action, always === true), false);
   handle("err-report-mode", () => errReport().mode(), "ask");
   handle("err-report-mode-set", (_e, m) => errReport().setMode(m), null);
+  // 回合失敗卡的「錯誤訊息」(renderer/app.js kfShow):引擎原文與 stderr 上畫面之前過同一套遮蔽。已知值同手機同步那一份加帳號 token;失敗回空字串 = 不出摺疊
+  handle("redact-text", (_e, text) => { const tk = loadToken(); return require("./redact").redact(String(text == null ? "" : text).slice(0, 8192), tk ? [...relayKnown(), tk] : relayKnown()); }, "");
   handle("reopen-oauth", () => reopenOAuth(), false);
   handle("slot-first-reply", () => slotFirstReplySet(), null);
   handle("welcome-prefs", () => onbPrefsGet(), { done: false, cloudDone: false });

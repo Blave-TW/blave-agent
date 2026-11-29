@@ -407,9 +407,6 @@ msgstr "這條回覆完才能送出。"
 msgid "turn.engineFailed"
 msgstr "引擎準備失敗：{msg}"
 
-msgid "turn.exit"
-msgstr "引擎退出碼 {code}"
-
 msgid "AGENT_BIN_MISSING"
 msgstr "還沒下載 Codex 引擎，到連結畫面按〔連結〕"
 
@@ -418,9 +415,6 @@ msgstr "這一輪沒送出：正在下載 Codex 引擎，好了再送一次。"
 
 msgid "AGENT_BIN_BROKEN"
 msgstr "Codex 引擎無法啟動，到連結畫面按〔再試一次〕"
-
-msgid "turn.error"
-msgstr "出錯了：{msg}"
 
 msgid "fault.authInvalid"
 msgstr "這台電腦的 Blave 登入已失效，這一輪沒有跑。"
@@ -1087,6 +1081,46 @@ msgstr "再送一次"
 
 msgid "fault.resendDone"
 msgstr "已重新送出"
+
+# 回合失敗卡(spec desktop-turn-failed-2026-11-29):.cloud = 這個畫面對著雲端主機送出的那一輪,逐字同 web workspace_fault_*;kf.msgCheck* 是送給 agent 的固定句
+msgid "kf.up"
+msgstr "模型服務沒有回應，你剛才那句沒有被執行。電腦上什麼都沒動。"
+
+msgid "kf.up.cloud"
+msgstr "模型服務沒有回應，你剛才那句沒有被執行。主機上什麼都沒動。"
+
+msgid "kf.ns"
+msgstr "這一輪沒有跑起來，你剛才那句沒有被執行。電腦上什麼都沒動。"
+
+msgid "kf.ns.cloud"
+msgstr "這一輪沒有跑起來，你剛才那句沒有被執行。主機上什麼都沒動。"
+
+msgid "kf.part"
+msgstr "這一輪中途斷了，你剛才的要求可能只做完一部分。上面是斷掉前已經執行的步驟。"
+
+msgid "kf.max"
+msgstr "這一輪步驟超過上限，停在半路。上面已經執行的步驟都生效了，把要求拆小一點再問一次。"
+
+msgid "kf.net"
+msgstr "連不到模型服務，這一輪沒有跑。檢查網路後再送一次。"
+
+msgid "kf.check"
+msgstr "確認做到哪"
+
+msgid "kf.narrow"
+msgstr "縮小範圍再問"
+
+msgid "kf.checkDone"
+msgstr "已送出，等回覆"
+
+msgid "kf.msgCheck"
+msgstr "看一下電腦現在的實際狀態，只講你能確認完成的。"
+
+msgid "kf.msgCheck.cloud"
+msgstr "看一下主機現在的實際狀態，只講你能確認完成的。"
+
+msgid "kf.cloudGated"
+msgstr "雲端主機現在不能接指令，這句沒有送出。"
 
 msgid "fault.authOk"
 msgstr "Blave 已重新登入。"
@@ -3590,6 +3624,9 @@ msgstr "app 當掉或沒正常結束時，記是哪一類"
 
 msgid "priv.c.stuck.9"
 msgstr "只記類別，不含內容"
+
+msgid "priv.c.stuck.10"
+msgstr "回合失敗的提示上按了什麼、之後那一輪有沒有成功"
 
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"

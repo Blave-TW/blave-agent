@@ -393,9 +393,6 @@ msgstr "Wait for this reply to finish before sending."
 msgid "turn.engineFailed"
 msgstr "Engine setup failed: {msg}"
 
-msgid "turn.exit"
-msgstr "Engine exited with code {code}"
-
 msgid "AGENT_BIN_MISSING"
 msgstr "The Codex engine isn’t downloaded yet. Open Connect and press Connect"
 
@@ -404,9 +401,6 @@ msgstr "Not sent: the Codex engine is still downloading. Send again when it’s 
 
 msgid "AGENT_BIN_BROKEN"
 msgstr "The Codex engine won’t start. Open Connect and press Try Again"
-
-msgid "turn.error"
-msgstr "Something went wrong: {msg}"
 
 msgid "fault.authInvalid"
 msgstr "This computer’s Blave sign-in is no longer valid, so this turn didn’t run."
@@ -1073,6 +1067,46 @@ msgstr "Send Again"
 
 msgid "fault.resendDone"
 msgstr "Sent Again"
+
+# 回合失敗卡(spec desktop-turn-failed-2026-11-29):.cloud = 這個畫面對著雲端主機送出的那一輪,逐字同 web workspace_fault_*;kf.msgCheck* 是送給 agent 的固定句
+msgid "kf.up"
+msgstr "The model service did not answer, so your last message never ran. Nothing on the computer changed."
+
+msgid "kf.up.cloud"
+msgstr "The model service did not answer, so your last message never ran. Nothing on the server changed."
+
+msgid "kf.ns"
+msgstr "This turn never started, so your last message did not run. Nothing on the computer changed."
+
+msgid "kf.ns.cloud"
+msgstr "This turn never started, so your last message did not run. Nothing on the server changed."
+
+msgid "kf.part"
+msgstr "This turn broke off midway, so your request may be only partly done. The steps above ran before it stopped."
+
+msgid "kf.max"
+msgstr "This turn hit the step limit and stopped partway. The steps above took effect — ask again in a smaller step."
+
+msgid "kf.net"
+msgstr "Couldn't reach the model service, so this turn didn't run. Check your connection, then send again."
+
+msgid "kf.check"
+msgstr "Check what ran"
+
+msgid "kf.narrow"
+msgstr "Narrow it down"
+
+msgid "kf.checkDone"
+msgstr "Sent, waiting"
+
+msgid "kf.msgCheck"
+msgstr "Check the computer's current state and report only what you can confirm."
+
+msgid "kf.msgCheck.cloud"
+msgstr "Check the server's current state and report only what you can confirm."
+
+msgid "kf.cloudGated"
+msgstr "The cloud machine can't take messages right now, so this wasn't sent."
 
 msgid "fault.authOk"
 msgstr "Blave is signed in again."
@@ -3570,6 +3604,9 @@ msgstr "When the app crashes or doesn’t close normally, which kind it was"
 
 msgid "priv.c.stuck.9"
 msgstr "Categories only, never the content"
+
+msgid "priv.c.stuck.10"
+msgstr "What you pressed on a failed-turn notice, and whether the next turn worked"
 
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"

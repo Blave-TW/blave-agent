@@ -15,12 +15,14 @@ const env = {
   tabsOf: () => env.T, tabsQueued() {}, tabsPaint() {}, withTab: (_T, fn) => fn(),
   addMsg: (kind) => node(kind), paintAi: (b, raw) => { b._raw = raw; },
   busyStart() { env.busy = { anchor: null }; }, busyHide() {}, busyStep() {}, busyStepDone() {}, busyReason() {}, busySet() {}, actToolPrep() {}, scrollChat() {}, upPaint() {}, sysLine() {}, addImage() {}, addFault() {},
-  actKindOf: () => ({ kind: "x" }), stepWhere: () => "local", classifyFault: () => null, turnFailOf: () => null, trackEvent() {}, holdErrors: () => false, t: (k) => k,
+  actKindOf: () => ({ kind: "x" }), stepWhere: () => "local", classifyFault: () => null, turnFailOf: () => null, trackEvent() {}, t: (k) => k,
 };
 const names = ["collectDraft", "draftShow", "draftPromote", "turnEventIn"].concat(/function turnFresh\(/.test(app) ? ["turnFresh"] : []);
 const vars = "var running = false, turnSeq = 0, turnSeqMine = 0, draft = '', liveBubble = null, busy = null, ACT = { textStart: 0, lastDelta: 0 }, faultShown = false, turnLimit = false, turnChanged = false, pendingErr = [], turnAiBubbles = [], turnFaultEl = null,"
   + " turnModel = null, turnGotReply = false, turnErrored = false, turnFaulted = false, turnCap = false, turnCards = [], turnBubble = null, turnHadTool = false, turnFail = null, turnFailSrc = null, lastUserTyped = true;";
-const S = new Function("env", "with (env) { " + vars + "\n" + names.map((n) => fnOf(app, n)).join("\n") + "\n" + fnOf(ct, "tabsOnEvent")
+// turnFresh 歸零時要建一份新的回合記錄(recNew)、draftPromote 認引擎原文用 KF_RAW_RE:兩個常數照原文帶進來
+const consts = [/^const recNew = [^\n]*/m, /^const KF_RAW_RE = [^\n]*/m].map((re) => { const m = app.match(re); if (!m) throw new Error("找不到 " + re); return m[0]; }).join("\n");
+const S = new Function("env", "with (env) { " + vars + "\n" + consts + "\n" + names.map((n) => fnOf(app, n)).join("\n") + "\n" + fnOf(ct, "tabsOnEvent")
   + "\nreturn { ev: tabsOnEvent, end: () => { running = false; }, st: () => ({ liveBubble, lastUserTyped }) }; }")(env);
 
 const turn = (chunks) => { for (const c of [{ type: "started", sid: "s1" }].concat(chunks)) S.ev({ sid: "s1", ...c }); S.end(); };

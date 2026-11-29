@@ -225,6 +225,38 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(CREDIT_FAULT_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || dp[d] !== wp[w]);
   ok(`Blave AI 402 卡 ${lang} 兩邊逐字一致(${Object.keys(CREDIT_FAULT_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// 回合失敗卡(spec desktop-turn-failed-2026-11-29 §9;參照面 = 網頁工作頁的 FAULT／FAULT_ACT):四個碼的句子(電腦版雲端那份)、三顆鈕字、兩個完成態、
+// 〔確認做到哪〕送的固定句(雲端那份),zh / en 逐字一致。電腦版多的那幾句進豁免表並寫理由;兩邊任何一句沒配對也沒豁免就紅(列舉,不靠這張手寫表)
+const KF_PAIRS = { "kf.up.cloud": "workspace_fault_not_started_upstream", "kf.ns.cloud": "workspace_fault_not_started", "kf.part": "workspace_fault_partial", "kf.max": "workspace_fault_max_turns",
+  "fault.resend": "workspace_fault_act_resend", "kf.check": "workspace_fault_act_check", "kf.narrow": "workspace_fault_act_narrow",
+  "fault.resendDone": "workspace_fault_act_resend_done", "kf.checkDone": "workspace_fault_act_check_done", "kf.msgCheck.cloud": "workspace_fault_ask_sent" };
+const KF_EXEMPT = {
+  "kf.up": "本機那份:這個畫面對著這台電腦送出的回合,「主機」寫成「電腦」(雙視角;網頁只有雲端主機)",
+  "kf.ns": "同上",
+  "kf.msgCheck": "同上(送給 agent 的固定句)",
+  "kf.net": "連不上:本機網路是用戶修得了的;雲端主機的網路不是,網頁沒有這一張",
+  "kf.cloudGated": "卡上對象是雲端、雲端主機不能接指令:網頁單主機,主機不能接指令時輸入框本身就停用",
+};
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  const bad = Object.entries(KF_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || typeof wp[w] !== "string" || dp[d] !== wp[w]);
+  ok(`回合失敗卡 ${lang} 兩邊逐字一致(${Object.keys(KF_PAIRS).length} 句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+  const loose = Object.keys(dp).filter((k) => /^kf\./.test(k) && !(k in KF_PAIRS) && !(k in KF_EXEMPT));
+  const webLoose = Object.keys(wp).filter((k) => /^workspace_fault_/.test(k) && !Object.values(KF_PAIRS).includes(k) && !Object.values(CREDIT_FAULT_PAIRS).includes(k));
+  ok(`回合失敗卡 ${lang}:電腦版每個 kf.* 不是配對就是豁免;網頁每個 workspace_fault_* 都有配對`, loose.length === 0 && webLoose.length === 0 && Object.keys(KF_EXEMPT).every((k) => typeof dp[k] === "string"), JSON.stringify({ loose, webLoose }));
+}
+{ // 碼 → 哪一張卡、哪一顆鈕:電腦版 app.js 的 KF／KF_CODE 對網頁的 FAULT(no_credit 是 402 卡,電腦版走另一張既有卡,上面 CREDIT_FAULT_PAIRS 比)
+  const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"), i = appSrc.indexOf("const KF = {"), j = appSrc.indexOf("const KF_RAW_RE", i);
+  const D = i >= 0 && j > i ? new Function(appSrc.slice(i, j) + "\nreturn { KF, KF_CODE };")() : null;
+  const wsSrc = fs.readFileSync(wsPath, "utf8"), wi = wsSrc.indexOf("const FAULT = {"), W = {};
+  if (wi >= 0) for (const m of wsSrc.slice(wi, wsSrc.indexOf("};", wi)).matchAll(/^\s*(\w+): \{ msg: "\w+", act: "(\w+)"(, limit: true)? \},/gm)) W[m[1]] = { act: m[2], limit: !!m[3] };
+  const codes = Object.keys(W).filter((c) => c !== "no_credit");
+  ok("回合失敗卡:同一個錯誤碼兩邊出同一顆鈕(再送一次／確認做到哪／縮小範圍再問),步驟超限兩邊都是灰的;碼的集合一致",
+    !!D && codes.length === 4 && JSON.stringify(Object.keys(D.KF_CODE).sort()) === JSON.stringify(codes.slice().sort())
+    && codes.every((c) => { const k = D.KF[D.KF_CODE[c]]; return !!k && k.act === W[c].act && !!k.gray === W[c].limit; }), JSON.stringify({ D: D && D.KF_CODE, W }));
+  ok("回合失敗卡:帶碼的四張用的句子就是上面配對的那四句(雲端那份;沒有雲端份的兩邊共用一句)",
+    !!D && JSON.stringify(Object.keys(D.KF_CODE).map((c) => { const k = D.KF[D.KF_CODE[c]]; return KF_PAIRS[k.cloud || k.text]; }).sort()) === JSON.stringify(codes.map((c) => "workspace_fault_" + c).sort()));
+}
 // 台指期休市全部平倉照送、拒了是失敗(spec txf-close-or-fail;designer txf-close-or-fail-copy-2026-11-16):統一回休市那一列、
 // 拒單 token market_closed 的白話句(網頁不帶標的:去掉開頭 {sym} 、首字大寫後比),兩邊同批上線,任一邊沒有也算紅。
 // 停止框／啟動框的台指期句兩邊都拿掉了(字串刪了才拿掉配對)
