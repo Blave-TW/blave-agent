@@ -479,6 +479,22 @@ def t_shared_cache_fixes():
           and abs(after["Volume"].iloc[0] / before["Volume"].iloc[0] - 2) < 1e-9
           and abs(after["AdjClose"].iloc[0] / before["AdjClose"].iloc[0] - 0.5) < 1e-9 and "earlier cached bars are kept" in out,
           "US (B-4): a later-starting answer with newer bars: the cached head kept, rescaled to the new split / dividend factors, and the newer bars taken")
+    # Yahoo revises the first shared day by 0.8 %: the median ratio ignores it — no jump at the seam,
+    # the old history not inflated by 0.8 %
+    stale_cache(D._US_PREFIX, "SPY")
+    rev = cut(spy(), lo=n // 2)
+    rq = rev["chart"]["result"][0]["indicators"]
+    for k in ("open", "high", "low", "close"):
+        rq["quote"][0][k][0] *= 1.008
+    rq["adjclose"][0]["adjclose"][0] *= 1.008
+    s.bodies["SPY"] = rev
+    _, out = capture(D.fetch_usstock_price, "SPY", "2024-03-01", None)
+    after = D._us_cache_read("SPY", "yahoo")[0]
+    seam = pd.Timestamp(pd.to_datetime(rev["chart"]["result"][0]["timestamp"][0], unit="s", utc=True).tz_convert("America/New_York").date())
+    head = after[after.index < seam]
+    check(len(head) > 0 and all((head[c] / before.loc[head.index, c] - 1).abs().max() < 1e-9 for c in ("Open", "Close", "AdjClose"))
+          and "earlier cached bars are kept" in out,
+          f"US (B-4): a 0.8 % revision of the first shared day does not rescale the {len(head)} kept bars (median ratio, no jump at the seam)")
     stale_cache(D._US_PREFIX, "SPY")
     other = cut(spy(), lo=n // 2)   # another company's path: shared days off by a varying 0–20 %
     oq = other["chart"]["result"][0]["indicators"]

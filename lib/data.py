@@ -8649,7 +8649,8 @@ def _yahoo_merge(new, old):
     """(snapshot to keep, ⚠️ text or None) for a fresh answer `new` against the cached `old`.
     An answer that starts later than the cache (a truncated history no empty / no-adjclose / 404
     check catches) keeps the cached bars before its first one, rescaled onto its factors at the
-    first shared day (split: OHLC and Volume; dividend: AdjClose), and takes everything else —
+    median ratio over the shared days (split: OHLC and Volume; dividend: AdjClose — one revised
+    day cannot shift the seam), and takes everything else —
     newer bars included — from `new`. When the shared days disagree after that (the ticker now
     names something else) or there are none, `new` replaces the cache as before."""
     if old is None or old.empty or new.empty or new.index[0] <= old.index[0]:
@@ -8657,15 +8658,14 @@ def _yahoo_merge(new, old):
     shared = new.index.intersection(old.index)
     if not len(shared):
         return new, f"starts {new.index[0].date()}, after every cached bar — it replaces the cache"
-    d = shared[0]
-    s = new.at[d, 'Close'] / old.at[d, 'Close']
+    s = float((new.loc[shared, 'Close'] / old.loc[shared, 'Close']).median())
     prices = [c for c in ('Open', 'High', 'Low', 'Close') if c in old.columns]
     head = old.copy()
     head[prices] = head[prices] * s
     if 'Volume' in head.columns:
         head['Volume'] = head['Volume'] / s
     if 'AdjClose' in head.columns:
-        head['AdjClose'] = head['AdjClose'] * (new.at[d, 'AdjClose'] / old.at[d, 'AdjClose'])
+        head['AdjClose'] = head['AdjClose'] * float((new.loc[shared, 'AdjClose'] / old.loc[shared, 'AdjClose']).median())
     if not ((head.loc[shared, 'Close'] / new.loc[shared, 'Close'] - 1).abs() < 0.01).mean() >= 0.99:
         return new, (f"starts {new.index[0].date()} and disagrees with the cached bars on the days both "
                      f"hold — it replaces the cache")
