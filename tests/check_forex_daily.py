@@ -157,6 +157,36 @@ def t_dates_and_close():
           "a running 05:20 bar on the same date as the day's 00:00 bar does not overwrite it")
 
 
+def t_final_and_breakout():
+    # the last 00:00 bar with no later date in the answer has no Close yet: not a bar (data side;
+    # FEED_TIMING is the clock side, t_publication)
+    s = fresh()
+    got = D._fetch_forex_yahoo_raw("USDTWD=X")
+    check(got.index[-1] == pd.Timestamp("2026-01-08") and pd.Timestamp("2026-01-09") not in got.index,
+          "the answer's last day (09 Jan, no next Open in it) is left out, not closed at its own print")
+    check(s.calls == [D._YAHOO_CHART + "USDTWD=X"], "one chart request per pair — no second (hourly) series fetched to build Close")
+    import inspect
+    src = inspect.getsource(D._fetch_forex_yahoo_raw) + inspect.getsource(D._yahoo_chart)
+    check("'1d'" in inspect.getsource(D._yahoo_chart) and "1h" not in src and "60m" not in src,
+          "Close never comes from intraday bars (the fetch asks interval=1d only)")
+    # logic-broke check: High above the previous High, buy at Close, hold one bar. On Yahoo's own
+    # close (a 00:00 print, before the day's range) this "earns" ~+15 bp a day; on real closes ≈ 0
+    body = json.loads((FIX / "yahoo_chart_EURUSD_2y.json").read_text())
+    fresh({"EURUSD=X": body})
+    df = D._fetch_forex_yahoo_raw("EURUSD=X")
+    r = body["chart"]["result"][0]
+    q = r["indicators"]["quote"][0]
+    raw = pd.DataFrame({"High": q["high"], "Close": q["close"]},
+                       index=pd.to_datetime(r["timestamp"], unit="s", utc=True)).dropna()
+
+    def edge(x):
+        sig = x["High"] > x["High"].shift(1)
+        return float((x["Close"].shift(-1) / x["Close"] - 1)[sig].mean() * 1e4)
+    check(len(df) > 500 and abs(edge(df)) < 5 and edge(raw) > 8,
+          f"breakout-on-High, buy at Close, hold one: {edge(df):+.1f} bp a day on these bars vs "
+          f"{edge(raw):+.1f} bp on Yahoo's own close (2024-11..2026-11 EURUSD=X)")
+
+
 def t_publication():
     spec = D.FEED_TIMING["forex_price"]
     due = lambda d: spec["available"](pd.DatetimeIndex([d], tz=LDN))[0]
@@ -427,7 +457,7 @@ def t_us_unchanged():
           f"US 17:00 New York agrees in wait_for_bar, portfolio_reporter and FEED_TIMING ({wfb._US_FINAL_HOUR}, {pr._US_FINAL_HOUR}, {due.hour})")
 
 
-for t in (t_dates_and_close, t_publication, t_dropped, t_refusals, t_live, t_paper_and_cost, t_align_feed,
+for t in (t_dates_and_close, t_final_and_breakout, t_publication, t_dropped, t_refusals, t_live, t_paper_and_cost, t_align_feed,
           t_shared_cache_fixes, t_us_unchanged):
     print(t.__name__)
     t()

@@ -8753,9 +8753,12 @@ def fetch_usstock_price(symbol, start, end, headers=None):
 # a day's bar is stamped 00:00 Europe/London (23:00 UTC under BST) and today's running bar
 # carries the current time instead; High / Low span that London day to a few bp, but from 2011
 # the daily `close` is within a few bp of the same bar's open (97–100 % of bars, |close − open|
-# under a tenth of the range) — a 00:00 print, not the day's last. The next bar's Open sits a
-# median 0.3–1.8 bp from the day's last 1h close, so Close here is the next bar's Open: the bar
-# runs 00:00 → 00:00 London. No Volume (Yahoo's is 0 throughout), no adjustment.
+# under a tenth of the range) — a 00:00 print, not the day's last. The next bar's Open sits from
+# the day's last 1h close a median 2.5 bp (EURUSD) / 1.9 bp (USDJPY) Monday–Thursday, p90 7–10 bp,
+# EURUSD's daily and hourly series also carrying a ~2.6 pip fixed offset (independent review,
+# 2026-11-30). So Close here is the next bar's Open, never an intraday bar: the bar runs 00:00 →
+# 00:00 London, and the last day in an answer (no next Open yet) is left out. Friday's Close is
+# Monday's open, so the weekend gap is Friday's. No Volume (Yahoo's is 0 throughout), no adjustment.
 _FX_TZ     = 'Europe/London'
 _FX_PREFIX = 'forex_daily'
 
@@ -8809,8 +8812,7 @@ def _fetch_forex_yahoo_raw(sym):
     nxt = df['Open'].groupby(dates).first().shift(-1).bfill()   # the next London date's first Open
     df['Close'] = nxt.reindex(dates).to_numpy()
     df['Close'] = df['Close'].where(df['Open'].notna())
-    # Yahoo's daily High / Low miss that next Open on ~1 bar in 4 (median by 11 bp, measured as
-    # above): widened to hold it here, as _sanity_check_ohlc would, without its ⚠️ on every fetch
+    # Yahoo's daily High / Low miss that next Open on ~1 bar in 4 (median by 11 bp, 2026-11-30): widened to hold it here, as _sanity_check_ohlc would, without its ⚠️ on every fetch
     df['High'] = df[['High', 'Open', 'Close']].max(axis=1, skipna=False)
     df['Low'] = df[['Low', 'Open', 'Close']].min(axis=1, skipna=False)
     day = local == local.normalize()   # filter first: the running bar's date is a day's own date
