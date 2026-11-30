@@ -37,6 +37,7 @@ os.makedirs(LIB)
 STUB = os.path.join(WS, "stub.json")
 CALLS_LOG = os.path.join(WS, "calls.log")
 CUSTOM_PID = os.path.join(WS, "custom.pid")
+GRANDCHILD = os.path.join(WS, "grandchild.pid")
 SLOW_S = 8
 STUBBED = ("order_okx.py", "order_bybit.py", "stock_perps.py", "order_myex.py", "__pycache__")
 for n in os.listdir(os.path.join(ROOT, "lib")):
@@ -50,6 +51,11 @@ def _rules(market, unlisted):
         cfg = _json.load(open({STUB!r}))
         with open({CALLS_LOG!r}, "a") as f:
             f.write(_json.dumps([market, sym]) + "\\n")
+        if sym == "TREEUSDT":   # a grandchild holding the child's stdout, as Windows' venv launcher's
+            import subprocess as _sp, sys as _sys
+            g = _sp.Popen([_sys.executable, "-c", "import time; time.sleep(60)"])
+            open({GRANDCHILD!r}, "w").write(str(g.pid))
+            _time.sleep({SLOW_S})
         if sym == "SLOWUSDT":
             _time.sleep({SLOW_S})
             raise unlisted(sym)   # past the budget: whatever it says comes too late
@@ -74,6 +80,14 @@ real_then("order_okx.py", RULES + f"get_contract_rules = _rules('swap', {OKX_ERR
 real_then("order_bybit.py", RULES + "get_contract_rules = _rules('swap', lambda s: BybitError("
           "f'bybit: unknown linear symbol {s}', kind='symbol_unavailable'))\n")
 real_then("stock_perps.py", f"import json\ndef binance_rows():\n    return json.load(open({STUB!r}))['binance']\n")
+with open(os.path.join(LIB, "order_badex.py"), "w") as f:   # workspace code printing on the child's stdout
+    f.write("from lib import reject_token\n"
+            "M = '@@BLAVE_SAVE_READS@@ '\n"
+            "def get_contract_rules(env, sym):\n"
+            "    for raw in ('{\"kind\":\"us\",\"key\":[\"x\"]}', '{\"kind\":\"listing\",\"key\":\"a_amzn\",\"bad\":5}',\n"
+            "                '{\"kind\":\"us\",\"key\":\"a\",\"notes\":5}', 'not json', '[1]'):\n"
+            "        print(M + raw)\n"
+            "    raise RuntimeError(reject_token.tag('symbol_unavailable', 'badex: no ' + sym))\n")
 with open(os.path.join(LIB, "order_myex.py"), "w") as f:   # an agent-written custom exchange lib
     f.write(f"import os\nfrom lib import reject_token\n"
             f"def get_contract_rules(env, sym):\n"
@@ -93,7 +107,7 @@ cl._workspace_python = lambda: sys.executable  # stands in for the box's python3
 fails = 0
 CONFIG = os.path.join(WS, "manager", "portfolio_config.json")
 MIRROR = os.path.join(WS, "manager", "amounts.ui.json")
-LISTED = {"swap": {"BTCUSDT", "ETHUSDT", "AMZNUSDT", "SLOWUSDT"}, "spot": {"BTCUSDT"}}
+LISTED = {"swap": {"BTCUSDT", "ETHUSDT", "AMZNUSDT", "SLOWUSDT", "TREEUSDT"}, "spot": {"BTCUSDT"}}
 MODE = {"down": False}
 BINANCE = {"rows": {"BTCUSDT": ("COIN", "BTC")}}
 
@@ -167,6 +181,7 @@ strat("c_dash", KLINE + "UNIVERSE = ['BTC-USDT', 'ETH-USDT']\n", typ="C", stats=
       state={"type": "portfolio", "market": "swap", "weights": {"BTC-USDT": 0.5, "ETH-USDT": 0.5}})
 strat("a_slow1", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
 strat("a_slow2", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
+strat("a_tree", KLINE + "SYMBOL = 'TREEUSDT'\n", stats={"symbol": "TREEUSDT"})
 strat("us_bare", "from lib.data import fetch_usstock_price\nSYMBOL = 'NVDA'\n\ndef fetch_data(h):\n"
       "    return fetch_usstock_price('NVDA', '2020-01-01', None)\n", stats={"symbol": "NVDA"})
 with open(os.path.join(WS, "manager", "wait_for_bar.py"), "w") as f:
@@ -304,6 +319,39 @@ bind(OKX)
 err = save({"us_bare": 100, "a_slow1": 100})
 check(err is not None and err.startswith("US_SYMBOL: 「us_bare」") and "NVDAUSDT" in err,
       f"US answer read back from a child killed at the budget ({err})")
+
+# the budget kills the child's whole tree: a grandchild holding its stdout does not hold the save
+bind(OKX)
+t0 = time.monotonic()
+ok, err = saved({"a_tree": 100})
+took = time.monotonic() - t0
+gpid = int(open(GRANDCHILD).read()) if os.path.exists(GRANDCHILD) else None
+try:
+    os.kill(gpid, 0) if gpid else None
+    alive = bool(gpid)
+except OSError:
+    alive = False
+check(ok and gpid and not alive and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5,
+      f"timeout: child and grandchild killed, save back in {took:.1f}s, saves ({err}, grandchild {gpid} alive={alive})")
+
+# result lines of the wrong shape (workspace code shares the child's stdout) are dropped, never
+# failing the save; the job's own line still decides
+why = cl._venue_symbol_refusal("a_amzn", "badex", cl._SaveReads(
+    lambda: [cl._listing_job("a_amzn", "badex")], cl._VENUE_SYMBOL_BUDGET_S))
+check(why and why.startswith("VENUE_SYMBOL: 「a_amzn」") and "AMZN" in why,
+      f"malformed lines before the real one: dropped, the real one refuses ({why})")
+garbage = cl._SaveReads(lambda: [cl._listing_job("a_amzn", "okx"), cl._us_job("us_bare", "okx")[1]],
+                        cl._VENUE_SYMBOL_BUDGET_S)
+M = cl._SAVE_READS_MARK
+garbage._run = lambda jobs: ("\n".join(M + x for x in (
+    '{"kind":"us","key":["x"]}', '{"kind":"listing","key":"a_amzn","bad":5}',
+    '{"kind":"us","key":"us_bare","notes":5}', '{"kind":"us","key":"us_bare","why":7}',
+    '{"kind":"listing","key":"a_amzn","bad":["A",3]}', 'not json', '[1]')), None)
+try:
+    r = (cl._venue_symbol_refusal("a_amzn", "okx", garbage), cl._us_signal_refusal("us_bare", "okx", garbage))
+except Exception as e:
+    r = e
+check(r == (None, None), f"only malformed lines: not judged, no exception ({r!r})")
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

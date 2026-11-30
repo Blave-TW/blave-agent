@@ -240,19 +240,20 @@ check(save({"btc_sma": 100, "us_nvda": 10}) is None, "a crypto strategy and a US
 # one save, one child: the US read and the listing read share it (and the 5 s budget)
 import subprocess  # noqa: E402
 CHILDREN = []
-_run = subprocess.run
+_Popen = subprocess.Popen
 
 
-def _spy(cmd, *a, **k):
-    if cl._SAVE_READS_PY in cmd:
-        CHILDREN.append([j["kind"] for j in json.loads(k.get("input") or "[]")])
-    return _run(cmd, *a, **k)
+class _Spy(_Popen):
+    def communicate(self, input=None, timeout=None):
+        if input is not None and cl._SAVE_READS_PY in self.args:
+            CHILDREN.append([j["kind"] for j in json.loads(input)])
+        return super().communicate(input, timeout)
 
 
-subprocess.run = _spy
+subprocess.Popen = _Spy
 bind(BINGX)
 err = save({"us_nvda": 100, "btc_sma": 100})
-subprocess.run = _run
+subprocess.Popen = _Popen
 check(err is None and CHILDREN == [["us", "listing", "listing"]],
       f"a US member and two newly funded ones on BingX: one child reads them all ({err}, {CHILDREN})")
 check(not any(m.startswith("lib.order_") or m == "lib.stock_perps" for m in sys.modules),

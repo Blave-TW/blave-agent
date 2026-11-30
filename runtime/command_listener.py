@@ -4099,38 +4099,71 @@ class _SaveReads:
     def _read(self, jobs):
         if not jobs:
             return {}
-        why, text = None, ""
-        try:
-            r = subprocess.run([_workspace_python(), "-c", _SAVE_READS_PY], cwd=WORKSPACE,
-                               env=_strategy_subprocess_env(), capture_output=True, encoding="utf-8",
-                               errors="replace", timeout=max(0.1, self._deadline - time.monotonic()),
-                               **_child_kw(input=json.dumps(jobs)))
-            text = r.stdout or ""
-            if r.returncode:
-                tail = ((r.stderr or "").strip().splitlines() or [""])[-1]
-                why = f"child exited {r.returncode}: {tail[:120]}"
-        except subprocess.TimeoutExpired as e:
-            text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-            why = "time budget"
-        except Exception as e:
-            why = f"{type(e).__name__}: {str(e)[:120]}"
+        text, why = self._run(jobs)
         got = {}
         for line in text.splitlines():
             if not line.startswith(_SAVE_READS_MARK):
                 continue
             try:
-                d = json.loads(line[len(_SAVE_READS_MARK):])
-            except ValueError:
+                d = _save_read_line(line[len(_SAVE_READS_MARK):])
+            except (TypeError, ValueError, AttributeError) as e:
+                _log(f"amounts: a save-read line dropped ({type(e).__name__}: {str(e)[:120]})")
                 continue
-            if isinstance(d, dict):
-                got[(d.get("kind"), d.get("key"))] = d
-                for n in d.get("notes") or ():
-                    if isinstance(n, list) and len(n) == 2:
-                        _log(f"amounts: {n[0]} not judged ({str(n[1])[:160]})")
+            got[(d["kind"], d["key"])] = d
+            for subject, note in d["notes"]:
+                _log(f"amounts: {subject} not judged ({note[:160]})")
         for j in jobs:
             if (j["kind"], j["key"]) not in got:
                 _log(f"amounts: {j['key']} ({j['kind']}) not judged ({why or 'no answer'})")
         return got
+
+    def _run(self, jobs):
+        """(the child's stdout so far, why it fell short or None). Killed with its whole tree at
+        the deadline (_kill_tree: on Windows the venv launcher's interpreter is a grandchild), and
+        what it printed by then is still read, one bounded second at most."""
+        try:
+            proc = subprocess.Popen(
+                [_workspace_python(), "-c", _SAVE_READS_PY], cwd=WORKSPACE,
+                env=_strategy_subprocess_env(), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                encoding="utf-8", errors="replace", start_new_session=os.name != "nt",
+                **_child_kw(stdin=subprocess.PIPE))
+        except Exception as e:
+            return "", f"{type(e).__name__}: {str(e)[:120]}"
+        try:
+            out, err = proc.communicate(json.dumps(jobs),
+                                        timeout=max(0.1, self._deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc.pid)
+            try:
+                out, _ = proc.communicate(timeout=1)
+            except subprocess.TimeoutExpired as e:
+                proc.kill()
+                out = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            return out or "", "time budget"
+        except Exception as e:
+            proc.kill()
+            return "", f"{type(e).__name__}: {str(e)[:120]}"
+        if proc.returncode:
+            tail = ((err or "").strip().splitlines() or [""])[-1]
+            return out or "", f"child exited {proc.returncode}: {tail[:120]}"
+        return out or "", None
+
+
+def _save_read_line(raw):
+    """One result line of _SAVE_READS_PY, shape-checked: workspace code shares the child's
+    stdout, and a bad line must drop that read (not judged), never fail the save."""
+    d = json.loads(raw)
+    if not isinstance(d, dict) or d.get("kind") not in ("us", "listing") or not isinstance(d.get("key"), str):
+        raise ValueError("not a result")
+    why, venue, bad, notes = d.get("why"), d.get("venue"), d.get("bad", []), d.get("notes", [])
+    if not (why is None or isinstance(why, str)) or not (venue is None or isinstance(venue, str)):
+        raise TypeError("why / venue")
+    if not isinstance(bad, list) or not all(isinstance(x, str) for x in bad):
+        raise TypeError("bad")
+    if not isinstance(notes, list) or not all(
+            isinstance(n, list) and len(n) == 2 and all(isinstance(x, str) for x in n) for n in notes):
+        raise TypeError("notes")
+    return {"kind": d["kind"], "key": d["key"], "why": why, "venue": venue, "bad": bad, "notes": notes}
 
 
 def _listing_job(name, venue):
