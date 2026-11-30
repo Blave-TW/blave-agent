@@ -368,6 +368,26 @@ def _ledger_add(t, name):
         _write(path, led)
 
 
+BT_FLAGS = ("no_source", "nomatch")
+BT_FLAGS_MAX = 20
+
+
+def flag_backtest(why):
+    """lib/runner: one backtest's bt_flagged value into this turn's ledger (`flags`); runtime
+    iterate_turn_end sends one chunk per entry. Outside a turn or on an unread ledger: nothing."""
+    t = turn()
+    if why not in BT_FLAGS or not t or t.get("unread"):
+        return
+    path = _ledger_path(t["turn"])
+    led = _read(path)
+    if led is None:
+        return
+    flags = led.get("flags") if isinstance(led.get("flags"), list) else []
+    if len(flags) < BT_FLAGS_MAX:
+        led["flags"] = flags + [why]
+        _write(path, led)
+
+
 def _running(op):
     """The flow is running on this session: a round past the baseline, or a parameter scan. A baseline alone is
     what every changed-code backtest opens (an Adopt prompt, a library install as is, "just backtest it"):

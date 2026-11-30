@@ -385,6 +385,8 @@ EXEMPT = [
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/command_listener.py', '_restart_reconciler', 'os.path.join(WORKSPACE, ".env")',
      'env', '.env read by its only replacer, or a loud failure'),
+    ('runtime/command_listener.py', '_stale_backtest_refusal', 'os.path.join(WORKSPACE, "strategies", name, "strategy.py")',
+     'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/command_listener.py', '_strategy_cadence', 'os.path.join(WORKSPACE, "strategies", name, "strategy.py")',
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/command_listener.py', '_strategy_market_of', 'path', 'code', 'strategy source'),

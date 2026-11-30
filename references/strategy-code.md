@@ -40,6 +40,22 @@ When the user asks you to base a strategy on code they point you to — a script
 - **Only on the user's request.** This covers code the user pointed you to; it is not a reason to go looking for other people's code on your own. The one exception is strategy ideas (`strategy-ideas.md`): there you may read the open-source code a listed source publishes (freqtrade, QuantConnect, GitHub repos …) to state an idea's rules exactly, and on the desktop every TradingView script you deliver has its Source code read first (`strategy-ideas.md` › *TradingView community scripts*). Either way the reply carries only the idea's logic, caveats and URL; exact rules per `strategy-ideas.md` › Output.
 - Every other rule stays as it is: classify Type A / B / C first, the backtest and its benchmark sentence, no invented data, and everything about orders and deployment.
 
+## Data a strategy may use
+
+- Allowed: the bars and data `lib/data.py` returns, and causal computation on them inside `fetch_data` / `compute_signals` (indicators, `align_feed`).
+- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) resample from lib's longest interval that divides it — `df.resample('4h', label='right', closed='left').agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'}).dropna(subset=['Close'])` — and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Resampling an interval lib has natively is a violation.
+- A lib call fails: report lib's error to the user; never build a substitute in the `except` and carry on. `BatchIncomplete` may degrade only to its `.partial` (`references/lib.md`).
+- Spreads and ratios: fetch both legs from lib and use them as the signal only; the trading prices (`Close` / `Open`) and `SYMBOL` stay the one contract the orders go to.
+- A file the user gave you (CSV, Excel, parquet) as price data: backtest it; right after the report's first sentence add 「資料來自你給的檔案，上線後訊號不會跟著行情變，不建議拿去自動下單」 (in the user's language), offer no go-live step, never set up an amount.
+- The user's own online source (`DATA_<SOURCE>_*` keys) or a web page: fine; in the report add 「上線時要靠這個來源一直有資料」.
+- `run()` prints `⚠️ No lib data`: a strategy you wrote → fetch the bars with lib, then rerun; data the user gave → say the consequence as in the two lines above. Never add a lib call just to silence the warning.
+- Never: random prices, typed-in numbers, interpolated or extrapolated bars, another symbol standing in for this one, writing into `cache/`, reading a file you wrote yourself (it is not the user's), replacing a `lib.data` function in the strategy file.
+- Data lib does not have: one sentence on what is missing (market / interval / period), one on lib's closest option (another interval, a shorter period, another symbol), then ask — never build a substitute first.
+- While iterating: every round goes through `run()`; never a side script that skips `run()` to try the logic (its numbers skip the look-ahead check and are not counted as rounds).
+- Validation simulations (`validate.py` block bootstrap, path simulation) stay allowed: every number from them is labelled simulated, never a backtest, never written into `stats.json`.
+- Random numbers in a strategy file (seeded or not) are refused by `quality_check.py --context edit`: remove them.
+- Funding a strategy whose file changed after its last successful backtest is refused at save (`STALE_BACKTEST`; a refused backtest leaves the previous `stats.json` in the picker): rerun the backtest until it passes, and relay the save's sentence.
+
 ## Naming & description
 
 Every strategy (Type A, B, and C) sets four name/label fields at the top of the file:

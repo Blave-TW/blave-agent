@@ -2380,6 +2380,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           "ValueError: US_VENUE: 「grid」的下單標的 NVDAUSDT 在 OKX 沒有對應的股票永續——請改綁有這檔的交易所,或取消勾選後再儲存",
           "ValueError: US_VENUE: 「grid」的下單標的 NVDAUSDT 在 Gate.io 是加密幣、不是股票永續——請改綁有這檔股票永續的交易所,或取消勾選後再儲存"].map((e) => se(e, "save", env));
         ok(`被拒(${env}):US_SYMBOL → tr.usSymbol.rejected、US_VENUE → tr.usVenue.rejected,帶顯示名`, J(us) === J(Array(3).fill('tr.usSymbol.rejected {"name":"grid","more":""}').concat(Array(2).fill('tr.usVenue.rejected {"name":"grid","more":""}'))), J(us));
+        // 程式在最後一次成功回測之後改過(runtime _stale_backtest_refusal 原句):一碼一句、名字換顯示名,不落成中文原句(同網頁 pfRejectText)
+        const stale = se("ValueError: STALE_BACKTEST: 「grid」的程式在最後一次回測之後改過,要先回測成功才能自動下單——到「選擇策略」取消勾選後再儲存,或請 agent 重跑回測", "save", env);
+        ok(`被拒(${env}):STALE_BACKTEST → tr.staleBacktest.rejected,帶顯示名`, stale === 'tr.staleBacktest.rejected {"name":"grid"}', stale);
         // 綁的加密交易所沒有下單標的(runtime _venue_symbol_refusal 原句,1.1.168):名字換顯示名、標的與交易所填進在地句,合約／現貨各一句;超過五檔列五檔再接「等 N 檔」(同網頁);原句形狀對不上照原文那句
         const vsym = ["ValueError: VENUE_SYMBOL: 「grid」的下單標的 XAUUSDT 在 OKX 沒有可下單的合約。請 agent 改成 OKX 上有的標的，或取消勾選後再儲存。",
           "ValueError: VENUE_SYMBOL: 「grid」的下單標的 A、B 在 Gate.io 沒有可下單的現貨。請 agent 改成 Gate.io 上有的標的，或取消勾選後再儲存。",

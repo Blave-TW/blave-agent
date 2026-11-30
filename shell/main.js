@@ -4239,6 +4239,8 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
           const c = JSON.parse(line.slice(9)); if (c && c.type === "done") { rec.finalized = true; turnAwaiting = c.awaiting === true; sessWaitingSave(sessionId, turnAwaiting); }   // awaiting 只存;kinds 不存不畫
           // 自動迭代收場(runtime iterate_turn_end;值已在 runtime 列舉過,telemetry 白名單再擋一次):只記埋點,不進畫面
           if (c && c.type === "auto_iter") { tm().track("auto_iter_done", { r: c.done }); tm().track("auto_iter_rounds", { n: c.rounds }); continue; }
+          // 回測資料來源(runtime iterate_turn_end 讀迭代帳的 bt_flagged;值 telemetry 白名單再擋一次):只記埋點,不進畫面
+          if (c && c.type === "bt_flagged") { tm().track("bt_flagged", { why: c.why }); continue; }
           if (c && c.type === "export") { const rec = noteExport(c, sessionId); if (rec) { c.id = rec.id; turnXp.push(rec); } }   // 卡重開要畫回來:快照先落地,id 給卡的「下載…」
           if (c && c.type === "card") {
             if (dataAccess === "own") continue;   // 用戶自己的 API 方案 key:出路在網站 API 頁,不出資料卡(runtime 本來就不送,這裡再擋一次)
