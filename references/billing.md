@@ -93,9 +93,17 @@ Three generations of pricing exist. Each account is on exactly one at a time:
   pricing: 888 TWD with no server, 1,440 TWD (888 + 552) with its Linux Starter server.
 - **Paid up front, wallet first.** Each payment comes from the wallet if the balance covers the
   whole amount; otherwise the card is charged for the whole amount. No card and not enough
-  balance = the payment fails: the server stops and Blave data pauses, it is retried daily, and
-  after the grace period the plan page shows, the server is deleted with the strategies, data and
-  keys on it.
+  balance, or a declined card = the payment fails, and Blave data pauses. What happens next
+  depends on whether the account has a server:
+  - **With a server:** the server stops and the payment is retried once a day. Still unpaid 7 days
+    after the failure (the plan page shows the date), the server is deleted with the strategies,
+    data and keys on it.
+  - **No server, card on file:** the card is retried only on days 1, 3 and 6 after the failure. On
+    the other days only the wallet is checked, and a balance that covers the whole period is
+    charged. Still unpaid 7 days after the failure, the plan ends.
+  - **No server, no card:** only the wallet is checked, once a day. Still unpaid 7 days after the
+    failure, the plan ends.
+  A successful top-up, new card or card change charges the whole period right away.
 - **Cancel = runs to the end of the period, no refund.**
 - **Only keys Blave Agent issues are covered** — the cloud server's key and the desktop app's
   sign-in key. A key the user created themselves (API page; their own scripts, an external agent)
@@ -302,8 +310,10 @@ every wake-up — that is why `references/deployment.md` forbids per-tick agent 
 - 「AI 額度用完會怎樣？」— Agent plan: the turn keeps running, paid from the sign-in credit
   and then the wallet; auto top-up refills the wallet if a card is on file. The credit comes back
   at the start of the next 30-day slot.
-- 「扣款失敗／餘額不夠會怎樣？」— Plan pricing: the server stops and data pauses, it is retried
-  daily, and it is deleted after the grace period the plan page shows. Hourly billing: a balance
+- 「扣款失敗／餘額不夠會怎樣？」— Plan pricing: data pauses. With a server, it stops, the payment
+  is retried once a day, and it is deleted after 7 days unpaid (the plan page shows the date).
+  With no server, a card on file is retried only on days 1, 3 and 6 after the failure, the wallet
+  is checked daily, and the plan ends after 7 days unpaid. Hourly billing: a balance
   under 50 TWD stops the machine and a balance of 0 deletes it.
 - 「每小時都被收 API 使用費，把 cron 排在同一小時省錢？」— A machine owner is not charged the data
   fee at all; data is inside the server hour or the plan. Spacing or bunching crons changes
