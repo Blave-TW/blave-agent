@@ -26,11 +26,11 @@ function p3On(a, p) { return a ? a.v3_active === true : !!(p && p.plan && p.plan
 function p3Num(n) { return Number(n).toLocaleString("en-US"); }
 // 週期只有兩個值;沒帶(舊記號、舊單)= 月繳
 function p3Cyc(c) { return c === "annual" ? "annual" : "monthly"; }
-/* 年繳格小字「便宜 N%」:一年 12 期月繳對一次年繳,四捨五入到整數(同網頁定價頁 save_pct);算不出或 ≤0 回 null(不畫小字) */
+/* 年繳格小字「便宜 N%」:一年 12 期月繳對一次年繳,四捨五入到整數(同網頁定價頁 save_pct);算不出或不到 5% 回 null(不畫小字;Wei 裁,兩個框共用) */
 function p3SavePct(mon, yr) {
   if (!(mon > 0 && yr > 0)) return null;
   const n = Math.round((1 - yr / (12 * mon)) * 100);
-  return n > 0 ? n : null;
+  return n >= 5 ? n : null;
 }
 /* Agent 方案框(設計 v3-plan-box-2026-11-19 A 版;mockup 第 13 步)。q = /plan/quote(shell/planv3.js quoteBody),null = 沒登入;pv = public_tiers.plan.v3。
    框上的條件數字(一期幾天、每期 AI 額度、試用天數、試用 AI 額度)先讀報價,報價沒帶才退公開價目 v3;**缺一個就不畫框**(spec §6:同意條件不完整的框不出),回 kind "incomplete"。

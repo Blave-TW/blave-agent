@@ -11918,7 +11918,7 @@ msgstr "{p} TWD every {d} days from {at}. Cancel before then to pay nothing."
 msgid "p3.a.trialSubY"
 msgstr "{p} TWD a year from {at}. Cancel before then to pay nothing."
 
-# 方案框與加購框月繳｜年繳切換的年繳格小字:一年 12 期月繳對一次年繳便宜幾 %(四捨五入到整數,同網頁定價頁 save_pct);算不出不畫
+# 方案框與加購框月繳｜年繳切換的年繳格小字:一年 12 期月繳對一次年繳便宜幾 %(四捨五入到整數,同網頁定價頁 save_pct);算不出或不到 5% 不畫
 msgid "p3.a.cycSave"
 msgstr "Save {pct}%"
 

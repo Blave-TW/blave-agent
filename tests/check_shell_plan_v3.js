@@ -811,8 +811,8 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       { const noSave = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: cellA(888, "charge", 888, "card"), annual: cellA(10656, "charge", 10656, "card") } });
         C.acct = { v3_active: true }; reset(); quoteReply = { status: 200, body: noSave }; await C.p3OpenAgent(null, null, "set");
         ok("年繳 7 年繳等於月繳 ×12(便宜 0%):年繳格只有字、沒有小字", J(pressed(last())) === '["plan.cyc.annual"]' && segOf(last()).children[1].children.length === 0, txt(last().extra));
-        ok("年繳 7 便宜幾 %:888／8,880 → 17、1,440／15,504 → 10、11,888／140,880 → 1;≤0、缺一邊、0 元 → null(同網頁 save_pct)",
-          P.p3SavePct(888, 8880) === 17 && P.p3SavePct(1440, 15504) === 10 && P.p3SavePct(11888, 140880) === 1 && P.p3SavePct(888, 10656) === null && P.p3SavePct(888, 12000) === null
+        ok("年繳 7 便宜幾 %:888／8,880 → 17、1,440／15,504 → 10、剛好 5% 出;不到 5%(Linux 進階 3、Windows 最高 1)、≤0、缺一邊、0 元 → null",
+          P.p3SavePct(888, 8880) === 17 && P.p3SavePct(1440, 15504) === 10 && P.p3SavePct(1000, 11400) === 5 && P.p3SavePct(1000, 11500) === null && P.p3SavePct(4288, 49680) === null && P.p3SavePct(11888, 140880) === null && P.p3SavePct(888, 10656) === null && P.p3SavePct(888, 12000) === null
           && P.p3SavePct(null, 8880) === null && P.p3SavePct(0, 8880) === null && P.p3SavePct(888, 0) === null
           && P.p3AgentSave(payQY, PV) === 17 && P.p3AgentSave(null, PV) === 17 && P.p3AgentSave(Q({ trial: nt, has_card: true, agent_offer: { kind: "pay", monthly: cellA(888, "charge", 888, "card") } }), PV) === null); }
       C.acct = acct0; C.P3.wait = null;
@@ -863,8 +863,10 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         walk(ab.extra, (n) => n.dataset && n.dataset.t === "windows_starter")[0].click(); walk(last().extra, (n) => n.dataset && n.dataset.t === "windows_max")[0].click(); ab = last();
         ok("加購年繳 2 月繳換階(Windows 最高):週期不變、主鈕 11,888", J(pressed(ab)) === '["plan.cyc.monthly"]' && ab.ok === 'p3.h.okBind{"p":"11,888"}', ab.ok);
         segOf(ab).children[1].click(); ab = last();
-        ok("加購年繳 2 Windows 最高切年繳:合計 140,880、主鈕綁卡並付 140,880、便宜 1%", ab.ok === 'p3.h.okBind{"p":"140,880"}' && sum(ab)[2] === 'p3.src.none{"l":null}=p3.s.tot{"p":"140,880"}'
-          && J(segOf(ab).children[1].children.map((x) => x.textContent)) === J(['p3.a.cycSave{"pct":1}']), J(sum(ab)));
+        ok("加購年繳 2 Windows 最高切年繳:合計 140,880、主鈕綁卡並付 140,880;只便宜 1%(不到 5%)年繳格不帶小字", ab.ok === 'p3.h.okBind{"p":"140,880"}' && sum(ab)[2] === 'p3.src.none{"l":null}=p3.s.tot{"p":"140,880"}'
+          && segOf(ab).children[1].children.length === 0, J(sum(ab)));
+        walk(ab.extra, (n) => n.dataset && n.dataset.t === "linux_max")[0].click(); walk(last().extra, (n) => n.dataset && n.dataset.t === "linux_premium")[0].click(); ab = last();
+        ok("加購年繳 2 Linux 進階年繳:合計 49,680 對 4,288×12 只便宜 3%,年繳格不帶小字", ab.ok === 'p3.h.okBind{"p":"49,680"}' && J(pressed(ab)) === '["plan.cyc.annual"]' && segOf(ab).children[1].children.length === 0, ab.ok);
         C.P3.sel = null; reset(); await C.p3OpenAddon(null, undefined, undefined, "cloud"); segOf(last()).children[0].click(); { const bx = last(); reset(); await bx.onOk(); }
         ok("加購年繳 2 切月繳後送 bind_pay cycle monthly、確認 1,440", calls.includes('bindPay:{"tier":"linux_starter","cycle":"monthly","confirm":1440,"lang":"zh"}'), calls.join());
         C.P3.wait = null;
