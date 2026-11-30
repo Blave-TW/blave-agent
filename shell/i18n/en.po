@@ -9247,7 +9247,7 @@ msgid "po.notTradedTip"
 msgstr "{venue} doesn’t trade this instrument"
 
 msgid "po.fogPick"
-msgstr "Pick strategies to set their sizes."
+msgstr "See what each instrument should hold, updated as signals change."
 
 msgid "po.fogStrat"
 msgstr "Strategy {x}"
