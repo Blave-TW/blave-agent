@@ -30,6 +30,8 @@ level nobody ever quoted.
     latest final unadjusted daily close — a hand-placed paper order fills at
     it; lib.data refuses Yahoo on every live tick, so an automatic US paper
     order is refused (PaperNoPrice).
+  * forex (a Yahoo pair EURUSD=X, or a symbol a strategy fetches with
+    fetch_forex_price): never priced — forex is backtest-only (PaperNoPrice).
   * anything else (fetch_db_kline CME/ICE futures): the owning strategy's
     fetch_data, latest Close — that series is the front contract's own price.
 Nothing priced → PaperNoPrice: an entry is refused, a close falls back to the
@@ -334,6 +336,9 @@ def _resolve_price(symbol, env):
         return _taifex_last(sym, hdrs), None
     if sym.endswith(_CRYPTO_QUOTES):
         return _crypto_last(sym, hdrs)
+    if _fx_owned(sym):
+        raise PaperNoPrice(f"{symbol} is priced with forex daily bars — forex is backtest-only, "
+                           f"no paper fill")
     # before the TAIFEX pattern: XLF/IWF/GEF/KOF fit it too
     if _us_owned(sym):
         return _us_last(symbol), None
@@ -562,6 +567,32 @@ def _us_owned(sym):
         owned = {_norm(state.get("symbol") or (_cached(path, _consts) or {}).get("SYMBOL"))}
         owned |= {_norm(k) for k in w} if isinstance(w, dict) else set()
         if sym in owned and (None in scan[1] or not scan[1] or us_members(scan, [sym])):
+            return True
+    return False
+
+
+_FX_PAIR_RE = re.compile(r"^[A-Z]{6}(?:=X)?$")   # = lib.data._fx_symbol
+
+
+def _fx_owned(sym):
+    """`sym` (normalized) is a forex pair: Yahoo's spelling (EURUSD=X), or what a strategy that
+    calls fetch_forex_price trades — its SYMBOL or a Type C weight (SYMBOL='EURUSD' is
+    accepted by the fetcher, and a bare six letters alone is not proof)."""
+    if not _FX_PAIR_RE.match(sym):
+        return False
+    if sym.endswith("=X"):
+        return True
+    from lib.data import _price_fetcher_scan
+    for path in sorted(glob.glob("strategies/*/strategy.py")):
+        scan = _cached(path, _price_fetcher_scan)
+        if not scan or "fetch_forex_price" not in scan[0]:
+            continue
+        state = _cached(os.path.join(os.path.dirname(path), "state.json"), json.loads)
+        state = state if isinstance(state, dict) else {}
+        w = state.get("weights")
+        owned = {_norm(state.get("symbol") or (_cached(path, _consts) or {}).get("SYMBOL"))}
+        owned |= {_norm(k) for k in w} if isinstance(w, dict) else set()
+        if sym in owned or sym + "=X" in owned:
             return True
     return False
 
@@ -803,13 +834,16 @@ _FX_SANE = {"TWD": (10.0, 100.0)}
 
 def quote_ccy(symbol, declared=None):
     """Currency a CONTRACT position's money is in: the asset_spec's `currency`
-    when given, else TWD for TAIFEX futures codes and TW stock codes, else USD."""
+    when given, else TWD for TAIFEX futures codes and TW stock codes, a forex
+    pair's quote currency (USDJPY=X → JPY), else USD."""
     if isinstance(declared, str) and declared.strip():
         c = declared.strip().upper()
         return "USD" if c in _USD_LIKE else c
     s = _norm(symbol)
     if _txf_root(s) or _TW_STOCK_RE.match(s):
         return "TWD"
+    if _fx_owned(s):
+        return s[3:6]
     if _TAIFEX_RE.match(s) and not _us_owned(s):
         return "TWD"
     return "USD"

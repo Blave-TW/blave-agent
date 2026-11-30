@@ -29,6 +29,7 @@ if (!process.versions.electron) {
   row("沒回測:不畫主鈕(連雲朵之外什麼都沒有)", { noBt: true }, "none", null, { word: null, note: null, mark: false });
   row("Type B:不畫主鈕", { typeB: true, configured: false }, "none", null);
   row("美股純代號:不畫主鈕、狀態詞「不能自動下單」;讀不到也是這一態(優先)", { market: "us", unread: true }, "us", null, { word: "tr.mkt.noAuto" });
+  row("外匯(只能回測):不畫主鈕、狀態詞「只能回測」、原因句 sp.fxWhy;已配、有帳戶、讀不到也是這一態", { market: "fx", unread: true, configured: true }, "fx", null, { word: "tr.mkt.btOnly", tip: "sp.fxWhy", note: null });
   row("讀不到:加密鈕字基本字「自動下單」、真 disabled、沒有原因句", { unread: true }, "unread", { key: "sp.btn", kind: "fill", act: null, off: true }, { note: null, word: null });
   row("讀不到:台股基本字「加到策略組合」", { unread: true, market: "tw" }, "unread", { key: "po.add", kind: "fill", act: null, off: true });
   row("讀不到優先於鎖住", { unread: true, locked: true, configured: false }, "unread", { key: "sp.btn", kind: "fill", act: null, off: true });

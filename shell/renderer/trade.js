@@ -857,9 +857,13 @@ function trUsNoAuto(r, sym, names) {
   const s = trCanonSym(String(sym).replace(/@spot$/i, ""));
   return !trTxfSpec(s) && !TR_TWSTOCK_RE.test(s) && !trSuffixZone(s);
 }
-/* 存檔時 runtime 一定拒(US_SYMBOL,_us_signal_refusal 不看金額、0 也拒)的美股訊號策略:投資組合、標的不是股票永續的單一標的。
+/* 外匯策略(市場 forex)只能回測:lib/data.fetch_forex_price 擋掉每個實盤 tick,存檔時 runtime 一定拒(FX_NO_LIVE,不看金額、交易所,模擬交易也拒)。
+   外匯當別的市場的濾網(mixed)外殼分不出,存檔照拒、出那句 */
+function trFxOnly(r, n) { return trSrcMarket(r, n) === "forex"; }
+/* 存檔時 runtime 一定拒(US_SYMBOL,_us_signal_refusal 不看金額、0 也拒)的美股訊號策略與外匯策略:投資組合、標的不是股票永續的單一標的。
    配置表上這種列鎖金額格;還沒存過的不送(同留空的新列),整次存檔不會因為它被拒、其他列照存 */
 function trUsSaveRefused(r, n) {
+  if (trFxOnly(r, n)) return true;
   if (trSrcMarket(r, n) !== "us_stock") return false;
   const list = typeof TR !== "undefined" && TR && Array.isArray(TR.list) ? TR.list : [], x = list.find((y) => y.name === n) || {};
   const k = r && r.strategy_kinds && typeof r.strategy_kinds === "object" ? r.strategy_kinds[n] : null, st = r && r.states && typeof r.states === "object" ? r.states[n] : null;
@@ -2517,6 +2521,7 @@ function trRejectSentence(rc) {
   if (rc.code === "MARKET_VENUE" && rc.crypto && rc.market) return t("tr.marketVenue.crypto", { name, more, market: t({ "\u53f0\u6307\u671f": "tr.mktName.txf", "\u500b\u80a1\u671f\u8ca8": "tr.mktName.stockFut", "\u53f0\u80a1": "tr.mktName.twStock" }[rc.market]) });
   if (rc.code === "US_SYMBOL") return t("tr.usSymbol.rejected", { name, more });   // 美股訊號策略(runtime _us_signal_refusal),同網頁一碼一句
   if (rc.code === "US_VENUE") return t("tr.usVenue.rejected", { name, more });
+  if (rc.code === "FX_NO_LIVE") return t("tr.fxNoLive.rejected", { name, more });   // 外匯策略(runtime _fx_refusal),網頁待前端同一句
   // 綁的加密交易所沒有這支的下單標的(runtime _venue_symbol_refusal):合約／現貨各一句,標的與交易所照原句填;超過五檔列五檔再接「等 N 檔」(同網頁);原句形狀對不上就照原文那句
   const vs = rc.code === "VENUE_SYMBOL" ? rc.venueSymbol : null;
   if (vs) { const n = vs.total && vs.total > vs.syms.length ? vs.total : vs.syms.length;
@@ -3983,8 +3988,9 @@ function trAmountTable(names, stored, states) {
       const usNo = usLock || (isC ? trUsNoAuto(trReport(), null, [n]) && (!(tc || draftTc) || (tc || draftTc).keys.every((k) => trUsNoAuto(trReport(), k, [n])))
         : !txf && trUsNoAuto(trReport(), sym || null, [n]));
       // 「不能自動下單」掛原因句,同策略頁頭那個狀態詞(portfolio.js;spec p3-0160-decisions R3-1、P2 (2))
-      const noAutoTag = () => { const w = trEl("span", "mkt-tag no-auto has-tip", t("tr.mkt.noAuto")), d = trEl("span", "sr-only", t("sp.usWhy"));
-        d.id = "tr-tip-" + (++trTipSeq); w.tabIndex = 0; w.title = t("sp.usWhy"); w.setAttribute("aria-describedby", d.id); first.append(w, d); };
+      const fx = trFxOnly(trReport(), n), why = fx ? "sp.fxWhy" : "sp.usWhy";
+      const noAutoTag = () => { const w = trEl("span", "mkt-tag no-auto has-tip", t(fx ? "tr.mkt.btOnly" : "tr.mkt.noAuto")), d = trEl("span", "sr-only", t(why));
+        d.id = "tr-tip-" + (++trTipSeq); w.tabIndex = 0; w.title = t(why); w.setAttribute("aria-describedby", d.id); first.append(w, d); };
       const row = document.createElement("tr");
       const first = trEl("td", "key");
       first.appendChild(trStratName(n));

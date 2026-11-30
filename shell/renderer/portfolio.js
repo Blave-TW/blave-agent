@@ -182,12 +182,13 @@ async function poOpen(tab, focus) {
 /* ── 策略頁頭的動作槽(spec strategy-page-autotrade-2026-10-31;handoff.js hoPaint 畫,狀態表 SP_HEAD／spHead 在 handoff.js 的純邏輯段)──
    一律以正在看的那一支判,不看 main_market。兩個視角同一套:這台電腦讀 RP + 本機那一袋,雲端讀 RPC + 雲端那一袋。
    寫入只有一條路(金額框 trCfOpen → amounts);連接框、啟動框都是現成的,這裡只決定什麼時候開 */
-/* 這支的市場(鈕字與走法):crypto 加密(含 NVDAUSDT 那種股票永續)／txf 台指期(含個股期貨)／tw 台股／us 美股純代號。
+/* 這支的市場(鈕字與走法):crypto 加密(含 NVDAUSDT 那種股票永續)／txf 台指期(含個股期貨)／tw 台股／us 美股純代號／fx 外匯(只能回測)。
    先看策略本身的市場(本機 strategy_kinds、雲端清單 srcMarket),讀不到才看標的。不用 x.twd(混了加密也 true)、不用 trPaperTw(那是鎖) */
 function spMarket(r, name, d) {
   const m = trSrcMarket(r, name), x = (Array.isArray(TR.list) ? TR.list : []).find((y) => y.name === name) || {};
   const sym = String(x.symbol || (d && d.symbol) || "").trim().toUpperCase();
   if (m === "us_stock") return trUsNoAuto(r, sym, [name]) ? "us" : "crypto";
+  if (m === "forex") return "fx";
   if (m === "tw_stock") return "tw";
   if (m === "tw_index_futures" || m === "tw_stock_futures") return "txf";
   if (m) return "crypto";

@@ -2227,6 +2227,10 @@ msgstr "期貨"
 msgid "tr.mkt.noAuto"
 msgstr "不能自動下單"
 
+# 外匯策略(runtime 市場 forex)的狀態詞:配置表那一列與策略頁頭同一個詞,tooltip 是 sp.fxWhy(spec agent-fx-cnstock-daily §7)
+msgid "tr.mkt.btOnly"
+msgstr "只能回測"
+
 msgid "tr.amountAria"
 msgstr "金額（{ccy}）"
 
@@ -9834,6 +9838,10 @@ msgstr "「{name}」{more}是{market}策略，加密貨幣交易所下不了。�
 msgid "tr.usSymbol.rejected"
 msgstr "「{name}」{more}用美股訊號，現在還不能自動下單。到「選擇策略」取消勾選後再儲存。"
 
+# 外匯策略的存檔拒絕(runtime _fx_refusal,FX_NO_LIVE):用到外匯日線的策略不論金額、交易所、模擬交易都拒,外匯當濾網的也算
+msgid "tr.fxNoLive.rejected"
+msgstr "「{name}」{more}用到外匯日線，只能回測。到「選擇策略」取消勾選後再儲存。"
+
 msgid "tr.usVenue.rejected"
 msgstr "「{name}」{more}的下單標的在這家交易所沒有對應的股票永續。改綁有這檔股票永續的交易所，或到「選擇策略」取消勾選後再儲存。"
 
@@ -12409,6 +12417,10 @@ msgstr "樣本外驗證沒過。"
 # 策略頁頁首狀態詞「不能自動下單」(tr.mkt.noAuto)的 tooltip 原因句;配置表那一列同一個標籤掛同一句。講法同 tr.usSymbol.rejected(spec p3-0160 R3-1;web SP_HEAD.us 同改)
 msgid "sp.usWhy"
 msgstr "用美股訊號，現在還不能自動下單。"
+
+# 「只能回測」(tr.mkt.btOnly)的 tooltip 原因句:策略用到外匯日線。存檔時 runtime 回 FX_NO_LIVE
+msgid "sp.fxWhy"
+msgstr "用到外匯日線，外匯沒有下單管道。"
 
 # 膠捲裡沒有說明字的圖的 alt(＝按鈕名稱);{n} 是在那條膠捲裡的第幾張(spec chat-image-strip-0160 a11y)
 msgid "chat.imageN"

@@ -3993,6 +3993,20 @@ def _us_signal_refusal(name, venue):
     return None
 
 
+def _fx_refusal(name):
+    """Forex is backtest-only (lib.data.fetch_forex_price refuses every live tick): a picked
+    strategy whose prices include it — as a filter on another market too — is refused on any
+    venue, paper included, at any amount. The refusal sentence, or None."""
+    import strategy_reporter  # same runtime dir; reads the file, never runs it
+    src = _strategy_source(name)
+    if src is None:
+        return None
+    fetchers, _ = strategy_reporter._referenced_fetchers(src)
+    if "fetch_forex_price" not in fetchers:
+        return None
+    return f"FX_NO_LIVE: 「{name}」用到外匯日線,外匯目前只能回測、沒有下單管道——請取消勾選後再儲存"
+
+
 # lib/portfolio._MARKET_RE / strategy_market: the reconciler's spot-or-swap, off the source
 _MARKET_CONST_RE = re.compile(r'^\s*MARKET\s*=\s*["\']([a-z]+)["\']', re.M)
 # lib/stock_perps renames Binance stock perps on these; with Binance unreadable their lib falls
@@ -4545,7 +4559,7 @@ def _cmd_amounts(args):
                     f"MARKET_VENUE: 「{k}」是{_TW_MARKETS[market]}策略,{venue} 是加密貨幣交易所、下不了"
                     "——請改綁台灣期貨商,或取消勾選後再儲存")
     for k in clean:
-        why = _us_signal_refusal(k, cfg["exchanges"].get(k))
+        why = _fx_refusal(k) or _us_signal_refusal(k, cfg["exchanges"].get(k))
         if why:
             raise ValueError(why)
     # only on unfunded→funded: a venue delisting a running member must not lock its config out of

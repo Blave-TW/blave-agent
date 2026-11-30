@@ -619,18 +619,18 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   { const { STRAT_KINDS, STRAT_MARKETS } = require("../shell/telemetry.js");
     const tmSrc18 = fs.readFileSync(path.join(__dirname, "..", "shell", "telemetry.js"), "utf8"), mainSrc18 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
     const SE = ["strat_created", "strat_backtested", "strat_deployed"];
-    const MK = ["crypto", "tw_idx_fut", "tw_stk_fut", "tw_stock", "us_stock", "global_fut", "mixed", "unk"];
+    const MK = ["crypto", "tw_idx_fut", "tw_stk_fut", "tw_stock", "us_stock", "forex", "global_fut", "mixed", "unk"];
     const WANT = ["A", "B", "C", "unk"].flatMap((ty) => MK.map((m) => ty + "." + m));
-    t("strat_*:三個事件、一個屬性 kind、值 = 型別 4 × 市場 8(逐序)、名字與值都 ≤16 字、值裡沒有 api dedupe_key 的分隔符 :",
+    t("strat_*:三個事件、一個屬性 kind、值 = 型別 4 × 市場 9(逐序)、名字與值都 ≤16 字、值裡沒有 api dedupe_key 的分隔符 :",
       JSON.stringify(STRAT_KINDS) === JSON.stringify(WANT) && SE.every((ev) => ev.length <= 16 && JSON.stringify(EVENTS[ev]) === JSON.stringify({ kind: WANT })) && WANT.every((v) => v.length <= 16 && v.indexOf(":") < 0));
-    t("…市場短碼對照涵蓋 runtime strategy_market 的七個值(另加 unk)",
-      JSON.stringify(Object.keys(STRAT_MARKETS)) === JSON.stringify(["crypto", "tw_index_futures", "tw_stock_futures", "tw_stock", "us_stock", "global_futures", "mixed"])
+    t("…市場短碼對照涵蓋 runtime strategy_market 的八個值(另加 unk)",
+      JSON.stringify(Object.keys(STRAT_MARKETS)) === JSON.stringify(["crypto", "tw_index_futures", "tw_stock_futures", "tw_stock", "us_stock", "forex", "global_futures", "mixed"])
       && JSON.stringify(Object.values(STRAT_MARKETS).concat("unk")) === JSON.stringify(MK));
     // runtime 那份市場清單(strategy_reporter._PRICE_FETCHERS 的值 + 兩個台指期分支 + mixed)跟外殼的對照表沒有漏
     { const rp = fs.readFileSync(path.join(__dirname, "..", "runtime", "strategy_reporter.py"), "utf8");
       const fet = rp.match(/_PRICE_FETCHERS = \{([\s\S]*?)\n\}/), vals = new Set(fet ? [...fet[1].matchAll(/: "([a-z_]+)"/g)].map((m) => m[1]) : []);
       ["tw_index_futures", "tw_stock_futures", "mixed"].forEach((v) => vals.add(v));
-      t("…runtime strategy_market 會回的每個值都在外殼對照表裡(新增市場時這格紅)", vals.size === 7 && [...vals].every((v) => Object.prototype.hasOwnProperty.call(STRAT_MARKETS, v)), [...vals]);
+      t("…runtime strategy_market 會回的每個值都在外殼對照表裡(新增市場時這格紅)", vals.size === 8 && [...vals].every((v) => Object.prototype.hasOwnProperty.call(STRAT_MARKETS, v)), [...vals]);
       // 只給埋點的 strategy_market_hint:_HINT_FETCHERS 的字串值(指數腿是模組常數、不是字串)也都在對照表裡
       const hf = rp.match(/_HINT_FETCHERS = \{([\s\S]*?)\n\}/), hv = new Set(hf ? [...hf[1].matchAll(/: "([a-z_]+)"/g)].map((m) => m[1]) : []);
       t("…runtime strategy_market_hint 推斷表的每個值都在外殼對照表裡", hv.size === 2 && [...hv].every((v) => Object.prototype.hasOwnProperty.call(STRAT_MARKETS, v)), [...hv]); }
