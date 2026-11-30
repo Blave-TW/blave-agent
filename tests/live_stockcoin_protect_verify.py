@@ -182,7 +182,12 @@ def main():
 
     def probe_app_stops(tag):
         """Read-only: every read that might list a stop placed in the StockCoin app."""
-        say(f"{tag} positions (every field)", raw("GET", "/futures/positions"))
+        pos = raw("GET", "/futures/positions")
+        say(f"{tag} positions (every field: a stop / profit price here = the app's position TP/SL is readable)", pos)
+        say(f"{tag} VERDICT position vs available with the app TP/SL set (equal = it locks nothing; the re-size "
+            f"places for available, so a lower available would shrink Blave's stops)",
+            [{"symbol": r.get("symbol"), "side": r.get("side"), "position": r.get("position"), "available": r.get("available")}
+             for r in (pos if isinstance(pos, list) else []) if isinstance(r, dict)])
         say(f"{tag} open STOP, all symbols, limit 500", raw("GET", "/futures/orders/open", {"orderType": "STOP", "limit": 500}))
         say(f"{tag} open STOP, {vsym}", raw("GET", "/futures/orders/open", {"orderType": "STOP", "symbol": vsym, "limit": 500}))
         say(f"{tag} open, no orderType", raw("GET", "/futures/orders/open", {"symbol": vsym, "limit": 500}))
@@ -194,8 +199,8 @@ def main():
     say("R open LIMIT", raw("GET", "/futures/orders/open", {"orderType": "LIMIT"}))
     say("R open STOP", raw("GET", "/futures/orders/open", {"orderType": "STOP"}))
     if a.probe_app_stops:
-        input("PROBE place a stop-loss in the StockCoin app on a position you hold (or have one resting), "
-              "then press Enter — nothing is placed or cancelled by this script ")
+        input("PROBE set a stop-loss / take-profit in the StockCoin app on a position you hold (the position TP/SL "
+              "the app offers), then press Enter — nothing is placed or cancelled by this script ")
         probe_app_stops("PROBE")
         say("PROBE VERDICT", "a list above with your app stop in it = Blave can read app stops there; "
                              "none = the API does not show them")
