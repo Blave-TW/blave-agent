@@ -1318,4 +1318,10 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(CU_PAIRS).filter(([d]) => lang === "zh" || !CU_ZH_ONLY.includes(d)).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
   ok(`試用沒開成那一行與繼續主機 ${lang} 兩邊逐字一致`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// 外匯策略「只能回測」的原因句(電腦版 sp.fxWhy ↔ 網頁 workspace_sp_fx_why):zh／en 逐字一致
+for (const lang of ["zh", "en"]) {
+  const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+  ok(`外匯原因句 ${lang} 兩邊逐字一致(sp.fxWhy ↔ workspace_sp_fx_why)`, !!dp["sp.fxWhy"] && dp["sp.fxWhy"] === wp["workspace_sp_fx_why"],
+    "電腦版「" + dp["sp.fxWhy"] + "」 vs 網頁「" + wp["workspace_sp_fx_why"] + "」");
+}
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

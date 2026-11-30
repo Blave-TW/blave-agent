@@ -22,7 +22,7 @@ bar as the tail, USDTWD=X 2025-12-15..2026-01-09 with its two empty days).
   - registered: _PRICE_FETCHERS, FEED_TIMING (the runner's replay key), quality_check's three lists,
     error_report.EXPECTED, align_feed's ⚠️ wording on a missing forex day
   - shared fixes, both markets: a snapshot lacking the latest final bar is asked again after
-    _YAHOO_RECHECK (B-2; a NYSE holiday is not); a shorter answer never replaces the cached history (B-4)
+    _YAHOO_RECHECK (B-2; a NYSE holiday is not); an answer that starts later keeps the cached head, rescaled, and takes the newer bars (B-4)
   - US unchanged: the cache file name, the raw fetcher replaced as a module attribute is the one
     called, the meta check never runs on US answers, the 17:00 New York in three places agrees
 
@@ -187,6 +187,43 @@ def t_final_and_breakout():
           f"{edge(raw):+.1f} bp on Yahoo's own close (2024-11..2026-11 EURUSD=X)")
 
 
+def t_no_lookahead_over_holidays():
+    # every Close is the Open of the very next weekday's bar — the one _fx_available publishes it by
+    def opens(body):
+        r = body["chart"]["result"][0]
+        loc = pd.to_datetime(r["timestamp"], unit="s", utc=True).tz_convert(LDN)
+        o = pd.Series(r["indicators"]["quote"][0]["open"], index=loc.tz_localize(None).normalize())
+        return o.groupby(level=0).first()   # a date's own first Open (the running bar's on the last date)
+    good = chart("EURUSD")
+    r = good["chart"]["result"][0]
+    q = r["indicators"]["quote"][0]
+    days = [str(pd.Timestamp(t, unit="s", tz="UTC").tz_convert(LDN).date()) for t in r["timestamp"]]
+    for d in ("2026-11-13", "2026-11-16"):   # an Easter-style Friday + Monday with no prices
+        for k in q:
+            q[k][days.index(d)] = None
+    for name, body in (("USDTWD", chart("USDTWD")), ("EURUSD with a Friday + Monday empty", good)):
+        fresh({"USDTWD=X": body, "EURUSD=X": body})
+        sym = "USDTWD=X" if name == "USDTWD" else "EURUSD=X"
+        df = D._fetch_forex_yahoo_raw(sym)
+        o = opens(body)
+        due = D._fx_available(pd.DatetimeIndex(df.index).tz_localize(LDN)).tz_localize(None).normalize()
+        bad = [str(d.date()) for d, n in zip(df.index, due) if not (n in o.index and o[n] == df.at[d, "Close"])]
+        check(not bad, f"{name}: every Close is the next weekday's own Open, never a later day's ({bad})")
+    df = D._fetch_forex_yahoo_raw("EURUSD=X")
+    check(pd.Timestamp("2026-11-12") not in df.index and pd.Timestamp("2026-11-13") not in df.index,
+          "Thursday before an empty Friday + Monday is dropped, not closed at Tuesday's open (4 days early)")
+    # the gate the audit asked for: 1h bars across 25 Dec never see 26 Dec's Open before 26 Dec 01:00 London
+    fresh()
+    fx, _ = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-15", None)
+    o26 = opens(chart("USDTWD"))[pd.Timestamp("2025-12-26")]
+    bars = pd.DatetimeIndex(pd.date_range("2025-12-23", "2025-12-29", freq="1h"))
+    out, _ = capture(D.align_feed, bars, fx[["Close"]], "forex_price", "1h", bar_tz="UTC")
+    seen = out["Close"]
+    early = seen[(bars + pd.Timedelta("1h") < pd.Timestamp("2025-12-26 01:00", tz=LDN).tz_convert("UTC").tz_localize(None))
+                 & (seen == o26)]
+    check(len(early) == 0, f"1h bars across 25 Dec: 26 Dec's Open ({o26}) is not seen before 26 Dec 01:00 London ({list(early.index[:3])})")
+
+
 def t_publication():
     spec = D.FEED_TIMING["forex_price"]
     due = lambda d: spec["available"](pd.DatetimeIndex([d], tz=LDN))[0]
@@ -212,18 +249,15 @@ def t_publication():
 def t_dropped():
     s = fresh()
     df, out = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-15", "2026-01-09")
-    empty = ["2025-12-25", "2026-01-01"]
-    check(all(pd.Timestamp(d) not in df.index for d in empty) and df.attrs["dropped_rows"] == 2,
-          f"Yahoo's two empty days are dropped, not filled, and counted ({df.attrs.get('dropped_rows')})")
-    check("2 of" in out and "%" in out and "2026-01-01" in out, f"over 1 %: a ⚠️ line with the share ({out.strip()[:120]})")
-    check(abs(df.loc["2025-12-24", "Close"] - chart("USDTWD")["chart"]["result"][0]["indicators"]["quote"][0]["open"][
-        [str(pd.Timestamp(t, unit="s", tz="UTC").tz_convert(LDN).date()) for t in
-         chart("USDTWD")["chart"]["result"][0]["timestamp"]].index("2025-12-26")]) < 1e-12,
-          "the day before an empty one closes at the next day WITH prices (24 Dec → 26 Dec's open)")
+    gone = ["2025-12-24", "2025-12-25", "2025-12-31", "2026-01-01"]
+    check(all(pd.Timestamp(d) not in df.index for d in gone) and df.attrs["dropped_rows"] == 4,
+          f"Yahoo's two empty days, and the two days before them (no next-weekday Open to close at), are dropped "
+          f"and counted ({df.attrs.get('dropped_rows')})")
+    check("4 of" in out and "%" in out and "2026-01-01" in out, f"over 1 %: a ⚠️ line with the share ({out.strip()[:120]})")
     again, out2 = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-15", "2026-01-09")
-    check(len(s.calls) == 1 and again.attrs["dropped_rows"] == 2 and "2 of" in out2,
+    check(len(s.calls) == 1 and again.attrs["dropped_rows"] == 4 and "4 of" in out2,
           "a cache hit reads the dropped days back from the parquet metadata")
-    part, _ = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-26", "2025-12-31")
+    part, _ = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-26", "2025-12-30")
     check(part.attrs["dropped_rows"] == 0, "the count is the window's, not the history's")
 
 
@@ -354,8 +388,23 @@ def t_paper_and_cost():
         check(C.market_of("EURUSD=X") == "forex" and C.market_of("EURUSD") is None and C.market_of("EURUSD", fx=True) == "forex"
               and C.default_fee("GBPUSD", universe=None) is None and C.market_of("BTCUSDT") == "crypto_perp",
               "market_of: =X is forex on its own; a bare pair needs the fetcher; others unchanged")
-        check(C.fx_members(D._price_fetcher_scan(open(btc).read()), ["GBPUSD"]) == set(),
+        check(C.fx_members(D._price_fetcher_scan(open(btc).read(), "fetch_forex_price"), ["GBPUSD"]) == set(),
               "a strategy without fetch_forex_price has no forex members")
+        scan = lambda src: D._price_fetcher_scan(src, "fetch_forex_price")
+        flt = ("from lib.data import fetch_kline, fetch_forex_price\nSYMBOL = 'ETHBTC'\n"
+               "def fetch_data(h):\n    fetch_forex_price('USDJPY=X', '2020-01-01', None)\n")
+        loop = "from lib.data import fetch_forex_price\nUNIVERSE = ['EURUSD=X', 'GBPUSD']\nfor p in UNIVERSE:\n    fetch_forex_price(p, '2020-01-01', None)\n"
+        mixed_loop = loop.replace("fetch_forex_price\n", "fetch_forex_price, fetch_kline\n", 1)
+        check(C.fx_members(scan(flt), ["ETHBTC"]) == set() and C.fx_members(scan(flt), ["USDJPY"]) == {"USDJPY"}
+              and C.fx_members(scan(loop), ["EURUSD=X", "GBPUSD"]) == {"EURUSD=X", "GBPUSD"}
+              and C.fx_members(scan(mixed_loop), ["EURUSD=X", "GBPUSD"]) == set(),
+              "fx_members like us_members: only the pairs the calls name (ETHBTC beside a USDJPY=X filter is not forex); "
+              "an unreadable pair means every pair-shaped member only when forex is the only price market")
+        eth = strat("eth_fx", flt)
+        logging.getLogger().addHandler(h := logging.StreamHandler(io.StringIO()))
+        check(C.fee_of({"SYMBOL": "ETHBTC", "MARKET": "spot", "__file__": eth}) == C.UNCOVERED_FEE != C.DEFAULT_FEES["forex"],
+              "fee_of: an ETHBTC strategy filtering on USDJPY=X is not charged the forex rate (an uncovered market, as before)")
+        logging.getLogger().removeHandler(h)
     finally:
         os.chdir(cwd)
 
@@ -365,7 +414,7 @@ def t_align_feed():
     fx, _ = capture(D.fetch_forex_price, "USDTWD=X", "2025-12-15", None)
     bars = pd.DatetimeIndex(pd.date_range("2025-12-22", "2025-12-31", freq="1h"))
     out, printed = capture(D.align_feed, bars, fx[["Close"]], "forex_price", "1h", bar_tz="UTC")
-    check("no forex row for weekday(s) 2025-12-25" in printed and "Yahoo has no prices" in printed,
+    check("no forex row for weekday(s) 2025-12-24, 2025-12-25" in printed and "Yahoo has no prices" in printed,
           f"align_feed on crypto bars: the empty day is a ⚠️ in forex words ({printed.strip()[:160]})")
     check(out["Close"].loc["2025-12-23 23:00"] == fx.loc["2025-12-22", "Close"]
           and out["Close"].loc["2025-12-24 00:00"] == fx.loc["2025-12-23", "Close"],
@@ -390,41 +439,57 @@ def t_shared_cache_fixes():
                    D._FX_MARKET, last=pd.Timestamp("2026-11-25")),
           "forex (B-2): the same rule")
 
-    # B-4: a stale snapshot whose fresh answer is shorter keeps the cached history
+    check(not D._us_stale(at("2021-07-01 09:00"), "2021-06-30", now, last=pd.Timestamp("2021-03-01")),
+          "US (B-2): only the last few days count — an old end past a delisted ticker's last bar is not refetched")
+
+    def cut(body, lo=None, hi=None, scale=1.0):
+        r = body["chart"]["result"][0]
+        r["timestamp"] = r["timestamp"][lo:hi]
+        for k, v in r["indicators"]["quote"][0].items():
+            r["indicators"]["quote"][0][k] = [None if x is None else (x * scale if k != "volume" else x) for x in v[lo:hi]]
+        if r["indicators"].get("adjclose"):
+            r["indicators"]["adjclose"][0]["adjclose"] = [x * scale for x in r["indicators"]["adjclose"][0]["adjclose"][lo:hi]]
+        return body
+
+    def stale_cache(prefix, sym):
+        D._write_single(prefix, {"symbol": sym, "src": "yahoo"}, D._yahoo_cache_read(prefix, sym, "yahoo")[0],
+                        {"fetched_at": "2020-01-01T00:00:00", "null_days": []})
+
+    # B-4, forex: an answer missing the first 10 bars keeps the cached ones before it
     s = fresh()
     full, _ = capture(D.fetch_forex_price, "EURUSD=X", "2026-10-01", None)
-    D._write_single(D._FX_PREFIX, {"symbol": "EURUSD", "src": "yahoo"},
-                    D._yahoo_cache_read(D._FX_PREFIX, "EURUSD", "yahoo")[0], {"fetched_at": "2026-10-01T00:00:00", "null_days": []})
-    body = chart("EURUSD")
-    r = body["chart"]["result"][0]
-    r["timestamp"] = r["timestamp"][10:]
-    for k in r["indicators"]["quote"][0]:
-        r["indicators"]["quote"][0][k] = r["indicators"]["quote"][0][k][10:]
-    s.bodies["EURUSD=X"] = body
+    stale_cache(D._FX_PREFIX, "EURUSD")
+    s.bodies["EURUSD=X"] = cut(chart("EURUSD"), lo=10)
     again, out = capture(D.fetch_forex_price, "EURUSD=X", "2026-10-01", None)
-    check(len(s.calls) == 2 and len(again) == len(full) and "shorter than the cached history" in out,
-          f"forex (B-4): a truncated answer is not cached over the full one ({len(again)} vs {len(full)}; ⚠️ printed)")
-    snap, fetched_at, _ = D._yahoo_cache_read(D._FX_PREFIX, "EURUSD", "yahoo")
-    check(len(snap) == len(full), "…the parquet still holds the full history")
+    check(len(s.calls) == 2 and len(again) == len(full) and (again == full).all().all() and "earlier cached bars are kept" in out,
+          f"forex (B-4): a truncated answer keeps the cached head, identical bars ({len(again)} vs {len(full)})")
 
-    s = fresh()
-    capture(D.fetch_usstock_price, "SPY", "2024-03-11", None)
-    D._write_single(D._US_PREFIX, {"symbol": "SPY", "src": "yahoo"}, D._us_cache_read("SPY", "yahoo")[0],
-                    {"fetched_at": "2024-03-01T00:00:00"})
-    spy = json.loads((US_FIX / "yahoo_chart_SPY.json").read_text())
-    r = spy["chart"]["result"][0]
-    n = len(r["timestamp"])
-    r["timestamp"] = r["timestamp"][n // 2:]
-    for k in r["indicators"]["quote"][0]:
-        r["indicators"]["quote"][0][k] = r["indicators"]["quote"][0][k][n // 2:]
-    r["indicators"]["adjclose"][0]["adjclose"] = r["indicators"]["adjclose"][0]["adjclose"][n // 2:]
-    s.bodies["SPY"] = spy
+    # B-4, US: cached SPY without its last 2 bars; a fresh answer = the second half, with them
+    spy = lambda: json.loads((US_FIX / "yahoo_chart_SPY.json").read_text())
+    n = len(spy()["chart"]["result"][0]["timestamp"])
+    s = fresh({"SPY": cut(spy(), hi=n - 2)})
+    capture(D.fetch_usstock_price, "SPY", "2024-03-01", None)
     before = D._us_cache_read("SPY", "yahoo")[0]
-    _, out = capture(D.fetch_usstock_price, "SPY", "2024-03-11", None)
-    after, fetched = D._us_cache_read("SPY", "yahoo")
-    check(len(s.calls) == 2 and len(after) == len(before) and after.index[0] == before.index[0]
-          and fetched > pd.Timestamp("2024-03-02", tz="UTC") and "shorter" in out,
-          "US (B-4): a later-starting answer leaves the cached history, re-stamped so it is not asked every call")
+    stale_cache(D._US_PREFIX, "SPY")
+    s.bodies["SPY"] = cut(spy(), lo=n // 2, scale=0.5)   # a 2:1 split since: every price halves
+    _, out = capture(D.fetch_usstock_price, "SPY", "2024-03-01", None)
+    after = D._us_cache_read("SPY", "yahoo")[0]
+    check(len(s.calls) == 2 and after.index[0] == before.index[0] and len(after) == len(before) + 2
+          and abs(after["Close"].iloc[0] / before["Close"].iloc[0] - 0.5) < 1e-9
+          and abs(after["Volume"].iloc[0] / before["Volume"].iloc[0] - 2) < 1e-9
+          and abs(after["AdjClose"].iloc[0] / before["AdjClose"].iloc[0] - 0.5) < 1e-9 and "earlier cached bars are kept" in out,
+          "US (B-4): a later-starting answer with newer bars: the cached head kept, rescaled to the new split / dividend factors, and the newer bars taken")
+    stale_cache(D._US_PREFIX, "SPY")
+    other = cut(spy(), lo=n // 2)   # another company's path: shared days off by a varying 0–20 %
+    oq = other["chart"]["result"][0]["indicators"]
+    for k in ("open", "high", "low", "close"):
+        oq["quote"][0][k] = [x * (1 + 0.2 * (i % 2)) for i, x in enumerate(oq["quote"][0][k])]
+    oq["adjclose"][0]["adjclose"] = list(oq["quote"][0]["close"])
+    s.bodies["SPY"] = other
+    _, out = capture(D.fetch_usstock_price, "SPY", "2024-03-01", None)
+    after = D._us_cache_read("SPY", "yahoo")[0]
+    check(after.index[0] > before.index[0] and "replaces the cache" in out,
+          "US (B-4): when the shared days disagree (a reassigned ticker) the new history replaces the cache")
 
 
 def t_us_unchanged():
@@ -457,7 +522,7 @@ def t_us_unchanged():
           f"US 17:00 New York agrees in wait_for_bar, portfolio_reporter and FEED_TIMING ({wfb._US_FINAL_HOUR}, {pr._US_FINAL_HOUR}, {due.hour})")
 
 
-for t in (t_dates_and_close, t_final_and_breakout, t_publication, t_dropped, t_refusals, t_live, t_paper_and_cost, t_align_feed,
+for t in (t_dates_and_close, t_final_and_breakout, t_no_lookahead_over_holidays, t_publication, t_dropped, t_refusals, t_live, t_paper_and_cost, t_align_feed,
           t_shared_cache_fixes, t_us_unchanged):
     print(t.__name__)
     t()

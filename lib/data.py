@@ -8600,15 +8600,18 @@ def _us_published(df, now):
 # A snapshot missing the latest final bar the request covers is asked again at most this often:
 # Yahoo's first answer after the bar is due can still lack it (a day the exchange did trade).
 _YAHOO_RECHECK = pd.Timedelta(hours=1)
+_YAHOO_RECENT = pd.Timedelta(days=7)
 
 
 def _stale(fetched_at, end, now, mk, last=None):
     """True when a snapshot taken at `fetched_at` may lack a bar the request covers: the latest
     weekday on or before min(end, exchange-zone today) whose bar is final by `now` became final
     after the snapshot — or, when the snapshot's `last` bar is older than that day and the
-    market traded it (mk['closed']), the snapshot is _YAHOO_RECHECK old. A holiday the closed
+    market traded it (mk['closed']) within the last _YAHOO_RECENT, the snapshot is _YAHOO_RECHECK
+    old (an old `end` past a delisted ticker's last bar is not a missing bar). A holiday the closed
     rule does not know costs one refetch per _YAHOO_RECHECK that day."""
-    day = now.tz_convert(mk['tz']).tz_localize(None).normalize()
+    today = now.tz_convert(mk['tz']).tz_localize(None).normalize()
+    day = today
     if end:
         day = min(day, pd.Timestamp(end))
     for _ in range(7):
@@ -8617,8 +8620,8 @@ def _stale(fetched_at, end, now, mk, last=None):
             if final <= now:
                 if final > fetched_at:
                     return True
-                return (last is not None and pd.Timestamp(last) < day and not mk['closed'](day)
-                        and now - fetched_at >= _YAHOO_RECHECK)
+                return (last is not None and pd.Timestamp(last) < day and today - day <= _YAHOO_RECENT
+                        and not mk['closed'](day) and now - fetched_at >= _YAHOO_RECHECK)
         day -= pd.Timedelta(days=1)
     return False
 
@@ -8642,17 +8645,34 @@ def _us_cache_read(sym, src):
     return df, fetched_at
 
 
-def _yahoo_shorter(new, old):
-    """Why a fresh answer may not replace the cached snapshot — it starts later, or holds over
-    0.5 % (at least 2) fewer bars: a truncated history (a soft degradation none of the empty /
-    no-adjclose / 404 checks catch) would silently shorten every backtest. None when it may."""
-    if old is None or old.empty:
-        return None
-    if new.empty or new.index[0] > old.index[0]:
-        return f"starts {new.index[0].date() if len(new) else '—'}, the cached one {old.index[0].date()}"
-    if len(new) < len(old) - max(2, len(old) // 200):
-        return f"{len(new)} bars, the cached one {len(old)}"
-    return None
+def _yahoo_merge(new, old):
+    """(snapshot to keep, ⚠️ text or None) for a fresh answer `new` against the cached `old`.
+    An answer that starts later than the cache (a truncated history no empty / no-adjclose / 404
+    check catches) keeps the cached bars before its first one, rescaled onto its factors at the
+    first shared day (split: OHLC and Volume; dividend: AdjClose), and takes everything else —
+    newer bars included — from `new`. When the shared days disagree after that (the ticker now
+    names something else) or there are none, `new` replaces the cache as before."""
+    if old is None or old.empty or new.empty or new.index[0] <= old.index[0]:
+        return new, None
+    shared = new.index.intersection(old.index)
+    if not len(shared):
+        return new, f"starts {new.index[0].date()}, after every cached bar — it replaces the cache"
+    d = shared[0]
+    s = new.at[d, 'Close'] / old.at[d, 'Close']
+    prices = [c for c in ('Open', 'High', 'Low', 'Close') if c in old.columns]
+    head = old.copy()
+    head[prices] = head[prices] * s
+    if 'Volume' in head.columns:
+        head['Volume'] = head['Volume'] / s
+    if 'AdjClose' in head.columns:
+        head['AdjClose'] = head['AdjClose'] * (new.at[d, 'AdjClose'] / old.at[d, 'AdjClose'])
+    if not ((head.loc[shared, 'Close'] / new.loc[shared, 'Close'] - 1).abs() < 0.01).mean() >= 0.99:
+        return new, (f"starts {new.index[0].date()} and disagrees with the cached bars on the days both "
+                     f"hold — it replaces the cache")
+    head = head[head.index < new.index[0]]
+    return (pd.concat([head, new]).sort_index(),
+            f"starts {new.index[0].date()}, the cached one {old.index[0].date()} — the {len(head)} earlier "
+            f"cached bars are kept")
 
 
 def _yahoo_daily(sym, end, mk, sources):
@@ -8675,13 +8695,14 @@ def _yahoo_daily(sym, end, mk, sources):
                 print(f"  ⚠️  {sym} daily bars: {failed[-1]} — "
                       + (f'trying {sources[i + 1][1]}' if i + 1 < len(sources) else 'no source left'))
                 continue
-            why = _yahoo_shorter(new, df)
+            null_days = new.attrs.get('null_days')
+            merged, why = _yahoo_merge(new, df)
             if why:
-                print(f"  ⚠️  {sym} daily bars: {label}'s answer is shorter than the cached history "
-                      f"({why}) — the cached history is kept")
-                new, null_days = df, meta.get('null_days')
-            else:
-                null_days = new.attrs.get('null_days')
+                print(f"  ⚠️  {sym} daily bars: {label}'s answer {why}")
+            if merged is not new:
+                null_days = None if null_days is None else sorted(
+                    {d for d in meta.get('null_days') or () if pd.Timestamp(d) < new.index[0]} | set(null_days))
+                new = merged
             meta = {'fetched_at': now.strftime(_META_TS_FMT)}
             if null_days is not None:
                 meta['null_days'] = list(null_days)
@@ -8801,23 +8822,33 @@ def _fx_symbol(pair):
 
 def _fetch_forex_yahoo_raw(sym):
     """The whole daily history in one v8 chart answer → Open/High/Low/Close on naive London
-    dates, Close = the next bar's Open (header above); attrs['null_days'] = the dates Yahoo
-    answered with no prices. The last day has no next Open yet and is left out."""
+    dates, Close = the next bar's Open (header above); attrs['null_days'] = the dates dropped:
+    those Yahoo answered with no prices, and those whose next weekday has none (no Close). The
+    last day has no next Open yet and is left out, uncounted."""
     res = _yahoo_chart(sym, _FX_MARKET)
     q = ((res.get('indicators') or {}).get('quote') or [{}])[0] or {}
     local = pd.to_datetime(res['timestamp'], unit='s', utc=True).tz_convert(_FX_TZ)
     df = pd.DataFrame({'Open': q.get('open'), 'High': q.get('high'), 'Low': q.get('low'),
                        'Close': q.get('close')}, index=local).astype(float)
     dates = local.normalize()
-    nxt = df['Open'].groupby(dates).first().shift(-1).bfill()   # the next London date's first Open
-    df['Close'] = nxt.reindex(dates).to_numpy()
+    first = df['Open'].groupby(dates).first()
+    days = first.index
+    # Close is the next weekday's first Open, only when that weekday is the next row and has
+    # prices: the bar is published at that weekday's 01:00 (_fx_available). A day before an empty
+    # one (25 Dec, Good Friday) has no such Open — dropped and counted, never closed at a later one
+    nxt_day = pd.Series(days, index=days).shift(-1)
+    due = pd.Series(_fx_available(days).normalize(), index=days)
+    ok = (nxt_day == due) & first.shift(-1).notna()
+    close = first.shift(-1).where(ok)
+    df['Close'] = close.reindex(dates).to_numpy()
     df['Close'] = df['Close'].where(df['Open'].notna())
+    unclosed = {str(d.date()) for d in days[:-1][first.notna().to_numpy()[:-1] & ~ok.to_numpy()[:-1]]}
     # Yahoo's daily High / Low miss that next Open on ~1 bar in 4 (median by 11 bp, 2026-11-30): widened to hold it here, as _sanity_check_ohlc would, without its ⚠️ on every fetch
     df['High'] = df[['High', 'Open', 'Close']].max(axis=1, skipna=False)
     df['Low'] = df[['Low', 'Open', 'Close']].min(axis=1, skipna=False)
     day = local == local.normalize()   # filter first: the running bar's date is a day's own date
     df = df[day]
-    null_days = [str(d.date()) for d in df.index[df['Open'].isna()]]
+    null_days = sorted({str(d.date()) for d in df.index[df['Open'].isna()]} | unclosed)
     df.index = df.index.tz_localize(None)
     out = _us_tidy(df)
     out.attrs['null_days'] = null_days
@@ -8826,10 +8857,7 @@ def _fetch_forex_yahoo_raw(sym):
 
 def _forex_daily(sym, end):
     _fx_refuse_live()
-    try:
-        return _yahoo_daily(sym, end, _FX_MARKET, (('yahoo', 'Yahoo', _fetch_forex_yahoo_raw),))
-    except UsStockUnavailable as e:   # _yahoo_get's 429 breaker speaks for the US bars
-        raise ForexUnavailable(str(e)) from e
+    return _yahoo_daily(sym, end, _FX_MARKET, (('yahoo', 'Yahoo', _fetch_forex_yahoo_raw),))
 
 
 def fetch_forex_price(pair, start, end, headers=None):
@@ -8839,9 +8867,9 @@ def fetch_forex_price(pair, start, end, headers=None):
     `pair` is Yahoo's spelling, 'EURUSD=X' ('EURUSD' is accepted); the price is the quote currency
     per unit of the base (USDJPY=X: yen per dollar). A bar runs 00:00 → 00:00 London — not the
     17:00 New York cut most FX charts use, so its levels will not match those charts. Close is
-    the next bar's Open (Yahoo's own daily close is a 00:00 print), so a day's bar appears at
-    01:00 London on the next weekday (FEED_TIMING['forex_price']). Days Yahoo has no prices for
-    are dropped, never filled; attrs['dropped_rows'] counts them in the window, with a ⚠️ line
+    the next weekday's Open (Yahoo's own daily close is a 00:00 print), so a day's bar appears at
+    01:00 London on the next weekday (FEED_TIMING['forex_price']). Days Yahoo has no prices for,
+    and the day before each (no next-weekday Open), are dropped, never filled; attrs['dropped_rows'] counts them in the window, with a ⚠️ line
     over 1 %.
 
     Desktop app and cloud machine alike, from Yahoo Finance's public chart endpoint (no
@@ -8854,7 +8882,6 @@ def fetch_forex_price(pair, start, end, headers=None):
     datetime.strptime(start, '%Y-%m-%d')
     if end:
         datetime.strptime(end, '%Y-%m-%d')
-    _fx_refuse_live()
     raw = _forex_daily(sym, end)
     lo = pd.Timestamp(start)
     hi = pd.Timestamp(end) + pd.Timedelta(days=1) if end else None
@@ -8914,8 +8941,8 @@ def _next_day_start(stamps):
 _WEEKDAY_CALENDARS = {
     'us_trading_days': "no US row for weekday(s) {names}: most likely a US market holiday (align_feed "
                        "does not apply the NYSE calendar), else a day missing from the data",
-    'fx_weekdays': "no forex row for weekday(s) {names}: Yahoo has no prices for that day (25 Dec, "
-                   "1 Jan, Good Friday and Easter Monday in recent years), else a day missing from the data",
+    'fx_weekdays': "no forex row for weekday(s) {names}: Yahoo has no prices that day, or none the next "
+                   "weekday to close it (25 Dec, 1 Jan, Good Friday, Easter Monday and the days before them)",
 }
 
 
@@ -9575,9 +9602,9 @@ _NON_PRICE_FETCHERS = frozenset({
 })
 
 
-def _price_fetcher_scan(src):
+def _price_fetcher_scan(src, ticker_fetcher="fetch_usstock_price"):
     """(the _PRICE_FETCHERS names strategy source `src` uses as code, the tickers its
-    fetch_usstock_price calls pass) — read with `ast`, so a comment, a docstring or a string
+    `ticker_fetcher` calls pass) — read with `ast`, so a comment, a docstring or a string
     that mentions a fetcher does not count (a name inside an f-string's {…} does). An import
     alias counts as the fetcher it names. A ticker is the first argument (or symbol=) when it
     is a string literal or a module-level name whose LAST assignment is one (plain, annotated,
@@ -9619,9 +9646,9 @@ def _price_fetcher_scan(src):
             names.update(a.name for a in node.names if a.name in _PRICE_FETCHERS)
         elif n in _PRICE_FETCHERS:
             names.add(n)
-        if isinstance(node, ast.Call) and name_of(node.func) == "fetch_usstock_price":
+        if isinstance(node, ast.Call) and name_of(node.func) == ticker_fetcher:
             arg = node.args[0] if node.args else next(
-                (k.value for k in node.keywords if k.arg == "symbol"), None)
+                (k.value for k in node.keywords if k.arg in ("symbol", "pair")), None)
             tickers.add(text(arg) if isinstance(arg, ast.Constant)
                         else consts.get(arg.id) if isinstance(arg, ast.Name) else None)
     return names, tickers

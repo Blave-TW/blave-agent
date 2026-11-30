@@ -8,7 +8,7 @@ the backtest, scans, walk-forward and MCPT; lib/paper_data.strategy_fee for pape
 import logging
 import re
 
-from lib.paper_data import _TW_STOCK_RE, _norm, _txf_family
+from lib.paper_data import _FX_PAIR_RE as _FX_PAIR, _TW_STOCK_RE, _norm, _txf_family
 
 DEFAULT_FEES = {
     # TWSE / TPEx shares, day trades included — and warrants (TWSE 030001–089999 and
@@ -27,7 +27,6 @@ UNCOVERED_FEE = 0.0005
 
 
 _US_TICKER = re.compile(r"^[A-Z]{1,5}(?:\.[A-Z]{1,2})?$")  # AAPL, SPY, BRK.B (BRK-B normalizes to BRKB)
-_FX_PAIR = re.compile(r"^[A-Z]{6}(?:=X)?$")                # EURUSD=X, EURUSD (= lib.data._fx_symbol)
 
 
 def us_members(scan, members):
@@ -50,13 +49,21 @@ def us_members(scan, members):
 
 
 def fx_members(scan, members):
-    """The codes in `members` a strategy prices as forex pairs: with fetch_forex_price among
-    its price fetchers, every member spelled as a pair (EURUSD=X; a bare EURUSD too, which the
-    fetcher accepts). Without the fetcher a bare six letters is not a pair (a crypto symbol)."""
-    names, _ = scan
+    """The codes in `members` a strategy prices as forex pairs, as us_members does for US
+    tickers, from lib.data._price_fetcher_scan(src, "fetch_forex_price"): the pair a
+    fetch_forex_price call names (EURUSD and EURUSD=X alike), or — when a call's pair cannot be
+    read and forex is the strategy's only price market — every pair-shaped member. A USDJPY=X
+    filter on an ETHBTC strategy leaves ETHBTC off the forex rate."""
+    from lib.data import _PRICE_FETCHERS
+    names, pairs = scan
     if "fetch_forex_price" not in names:
         return set()
-    return {_code(m) for m in members if m and _FX_PAIR.match(_code(m))}
+    key = lambda c: _code(c).split("=")[0]  # noqa: E731 — EURUSD=X, EURUSD alike
+    ms = {_code(m) for m in members if m and _FX_PAIR.match(_code(m))}
+    if (None in pairs or not pairs) and {_PRICE_FETCHERS[n] for n in names} == {"forex"}:
+        return ms
+    hit = {key(p) for p in pairs if p}
+    return {m for m in ms if key(m) in hit}
 
 
 def _code(symbol):
@@ -112,8 +119,9 @@ def fee_of(strategy):
         members = [sym, *(universe if isinstance(universe, (list, tuple)) else [])]
         try:
             with open(path, encoding="utf-8") as f:
-                scan = _price_fetcher_scan(f.read())
-            us, fx = bool(us_members(scan, members)), bool(fx_members(scan, members))
+                src = f.read()
+            us = bool(us_members(_price_fetcher_scan(src), members))
+            fx = bool(fx_members(_price_fetcher_scan(src, "fetch_forex_price"), members))
         except (OSError, ValueError, SyntaxError) as e:
             unread = f"{path}: {type(e).__name__}"
     fee = default_fee(sym, get("MARKET"), universe, us, fx)

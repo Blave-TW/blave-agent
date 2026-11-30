@@ -7990,7 +7990,7 @@ const STRINGS = {
     "sp.addedHalted": "已加進策略組合，下單暫停中。",
     "sp.oosFail": "樣本外驗證沒過。",
     "sp.usWhy": "用美股訊號，現在還不能自動下單。",
-    "sp.fxWhy": "用到外匯日線，外匯沒有下單管道。",
+    "sp.fxWhy": "用到外匯日線，沒有可以下單的管道。",
     "chat.imageN": "圖 {n}",
     "chat.imageCount": "{n} 張圖",
     "chat.imagePrev": "上一張",
