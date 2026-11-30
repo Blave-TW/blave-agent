@@ -313,10 +313,10 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       Dtrial: { btn: "購買並使用 600 TWD", lines: ["試用 14 天後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'bind:{"direct":600,"trial":{"t":14,"p":1440}}' },
       C: { btn: "購買並使用 600 TWD", lines: [], top: [], click: 'bind:{"direct":600}' },
       Ccard: { btn: "購買並使用 600 TWD", lines: [], top: [], click: "buybox:confirm" },
-      Cen: { btn: "Buy & Use · 20.0 USD", lines: [], top: [], click: "bind:-" },
+      Cen: { btn: "Buy & Use · 20 USD", lines: [], top: [], click: "bind:-" },
       guestC: { btn: "登入並購買 600 TWD", lines: [], top: [], click: "signin:600" },
       // 換算幣(en)訪客 C 不帶 direct:登入後照舊出框(同網頁、同已登入那條)
-      guestCen: { btn: "Sign In & Buy · 20.0 USD", lines: [], top: [], click: "signin:undefined" },
+      guestCen: { btn: "Sign In & Buy · 20 USD", lines: [], top: [], click: "signin:undefined" },
       paidBound: { btn: "安裝並回測", lines: [], top: ["低於 50 TWD 時從卡自動儲值 300 TWD。"], click: "ask" },
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       // 刷卡失敗:只出結果句(同網頁),續扣那一行收起來
