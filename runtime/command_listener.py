@@ -3939,55 +3939,49 @@ def _strategy_source(name):
     return None
 
 
-def _us_signal_refusal(name, venue):
-    """The save's half of the US-stock rule (lib.data._us_live_gate is the tick's): a strategy
-    whose prices include fetch_usstock_price trades (desktop or cloud) only as a Type A whose SYMBOL
-    is the ticker's Binance stock perp (lib.stock_perps.us_signal_refusal), and — routed to a
-    crypto exchange — only where that exchange lists the perp. The refusal sentence, or None.
-    Binance's list or the exchange's contract list unreadable → that part is not judged (the
-    order is refused later as symbol_unavailable), like the TW checks' fail-open."""
-    import importlib
+def _us_job(name, venue):
+    """(the US refusal decided from the source alone, or None; the US read the save's child
+    makes for it, or None) — see _us_signal_refusal."""
     import strategy_reporter  # same runtime dir; reads the file, never runs it
     src = _strategy_source(name)
     if src is None:
-        return None
+        return None, None
     fetchers, symbol = strategy_reporter._referenced_fetchers(src)
     if "fetch_usstock_price" not in fetchers:
-        return None
+        return None, None
     if _strategy_is_portfolio(name) or strategy_reporter.strategy_type(src) == "C":
         return (f"US_SYMBOL: 「{name}」是投資組合(Type C)策略,美股訊號目前只能用單一標的策略下單"
-                "——請取消勾選後再儲存")
+                "——請取消勾選後再儲存"), None
     if not _strategy_has_interval(name):
         # Type B runs from cron without lib.runner's us_live_strategy scope: every tick would be
         # UsStockNotHere while the page shows it live
         return (f"US_SYMBOL: 「{name}」是 Type B 策略,美股訊號只能用 Type A 單一標的策略下單"
-                "——請取消勾選後再儲存")
-    tickers = strategy_reporter.usstock_tickers(src)
-    try:
-        why = _in_workspace(lambda: importlib.import_module("lib.stock_perps").us_signal_refusal(
-            symbol, tickers or ()))
-    except Exception as e:
-        _log(f"amounts: US mapping of {name} not judged ({type(e).__name__}: {str(e)[:120]})")
-        why = None
-    if why:
-        return f"US_SYMBOL: 「{name}」{why}——請改好後再儲存,或取消勾選"
-    if not venue or venue == "paper" or not venue_traits.get(venue, "perp"):
-        return None
-    sym = str(symbol).strip().upper()
+                "——請取消勾選後再儲存"), None
+    crypto = venue if venue and venue != "paper" and venue_traits.get(venue, "perp") else None
+    return None, {"kind": "us", "key": name, "symbol": symbol, "venue": crypto,
+                  "tickers": sorted(strategy_reporter.usstock_tickers(src) or ())}
 
-    def rules():
-        lib = importlib.import_module(f"lib.order_{venue}")
-        return lib.get_contract_rules(importlib.import_module("lib.venue_wiring").read_env(), sym)
+
+def _us_signal_refusal(name, venue, reads):
+    """The save's half of the US-stock rule (lib.data._us_live_gate is the tick's): a strategy
+    whose prices include fetch_usstock_price trades (desktop or cloud) only as a Type A whose SYMBOL
+    is the ticker's Binance stock perp (lib.stock_perps.us_signal_refusal), and — routed to a
+    crypto exchange — only where that exchange lists the perp. The refusal sentence, or None.
+    Binance's list or the exchange's contract list unreadable, or the save's budget spent
+    (`reads`, _SaveReads) → that part is not judged (the order is refused later as
+    symbol_unavailable), like the TW checks' fail-open."""
+    why, job = _us_job(name, venue)
+    if why or job is None:
+        return why
+    r = reads.get(job) or {}
+    if isinstance(r.get("why"), str) and r["why"]:
+        return f"US_SYMBOL: 「{name}」{r['why']}——請改好後再儲存,或取消勾選"
+    sym = str(job["symbol"]).strip().upper()
     label = _VENUE_NAMES.get(venue, venue)
-    try:
-        r = _in_workspace(rules)
-    except Exception as e:
-        if "[order_reject:symbol_unavailable]" in str(e):
-            return (f"US_VENUE: 「{name}」的下單標的 {sym} 在 {label} 沒有對應的股票永續——"
-                    "請改綁有這檔的交易所,或取消勾選後再儲存")
-        _log(f"amounts: {sym} on {venue} not judged ({type(e).__name__}: {str(e)[:120]})")
-        return None
-    if isinstance(r, dict) and r.get("equity") is False:
+    if r.get("venue") == "unavailable":
+        return (f"US_VENUE: 「{name}」的下單標的 {sym} 在 {label} 沒有對應的股票永續——"
+                "請改綁有這檔的交易所,或取消勾選後再儲存")
+    if r.get("venue") == "crypto":
         return (f"US_VENUE: 「{name}」的下單標的 {sym} 在 {label} 是加密幣、不是股票永續——"
                 "請改綁有這檔股票永續的交易所,或取消勾選後再儲存")
     return None
@@ -3998,8 +3992,8 @@ _MARKET_CONST_RE = re.compile(r'^\s*MARKET\s*=\s*["\']([a-z]+)["\']', re.M)
 # lib/stock_perps renames Binance stock perps on these; with Binance unreadable their lib falls
 # back to the plain name, which they do not list — a refusal there would be a false one
 _STOCK_RENAMING_VENUES = ("bybit", "bingx", "bitget")
-# one budget for the whole save, every newly funded strategy together: the desktop waits 20 s and
-# the web 18 s for the ack, and the refusal reaches the user only through it
+# one budget for the whole save's exchange reads (_SaveReads), US and listing together: the desktop
+# waits 20 s and the web 18 s for the ack, and the refusal reaches the user only through it
 _VENUE_SYMBOL_BUDGET_S = 5
 _VENUE_SYMBOL_SHOWN = 5
 
@@ -4029,77 +4023,148 @@ def _venue_symbols(name):
     return (), None
 
 
-_VENUE_SYMBOL_MARK = "@@BLAVE_VENUE_SYMBOLS@@ "
-_VENUE_SYMBOL_PY = (
+_SAVE_READS_MARK = "@@BLAVE_SAVE_READS@@ "
+_SAVE_READS_PY = (
     "import importlib, json, sys\n"
-    "venue, market, renaming, syms = sys.argv[1], sys.argv[2], sys.argv[3] == '1', sys.argv[4:]\n"
-    "out = {'bad': [], 'skip': None, 'notes': []}\n"
-    "try:\n"
-    "    from lib.venue_wiring import read_env\n"
+    "def fail(e):\n"
+    "    return f'{type(e).__name__}: {str(e)[:120]}'\n"
+    "def env():\n"
+    "    return importlib.import_module('lib.venue_wiring').read_env('.env')\n"
+    "def rules_of(venue, market):\n"
     "    lib = importlib.import_module('lib.order_' + venue)\n"
-    "    rules = getattr(lib, 'get_contract_rules' if market == 'swap' else 'get_spot_rules', None)\n"
-    "    env = read_env('.env')\n"
-    "    if rules is None:\n"
-    "        syms = []\n"
-    "    elif renaming and importlib.import_module('lib.stock_perps').binance_rows() is None:\n"
-    "        out['skip'], syms = 'Binance list unreadable', []\n"
-    "except Exception as e:\n"
-    "    out['skip'], syms = f'{type(e).__name__}: {str(e)[:120]}', []\n"
-    "for sym in syms:\n"
+    "    return getattr(lib, 'get_contract_rules' if market == 'swap' else 'get_spot_rules', None)\n"
+    "def us(j, out):\n"
     "    try:\n"
-    "        rules(env, sym)\n"
+    "        out['why'] = importlib.import_module('lib.stock_perps').us_signal_refusal(\n"
+    "            j['symbol'], j['tickers'])\n"
+    "    except Exception as e:\n"
+    "        out['notes'].append(['US mapping of ' + j['key'], fail(e)])\n"
+    "    if out['why'] or not j['venue']:\n"
+    "        return\n"
+    "    sym = str(j['symbol']).strip().upper()\n"
+    "    try:\n"
+    "        r = rules_of(j['venue'], 'swap')(env(), sym)\n"
     "    except Exception as e:\n"
     "        if '[order_reject:symbol_unavailable]' in str(e):\n"
-    "            out['bad'].append(sym)\n"
+    "            out['venue'] = 'unavailable'\n"
     "        else:\n"
-    "            out['notes'].append([sym, f'{type(e).__name__}: {str(e)[:120]}'])\n"
-    f"print({_VENUE_SYMBOL_MARK!r} + json.dumps(out))\n"
+    "            out['notes'].append([sym + ' on ' + j['venue'], fail(e)])\n"
+    "        return\n"
+    "    if isinstance(r, dict) and r.get('equity') is False:\n"
+    "        out['venue'] = 'crypto'\n"
+    "def listing(j, out):\n"
+    "    rules, e = rules_of(j['venue'], j['market']), env()\n"
+    "    if rules is None:\n"
+    "        return\n"
+    "    if j['renaming'] and importlib.import_module('lib.stock_perps').binance_rows() is None:\n"
+    "        out['notes'].append([j['key'] + ' on ' + j['venue'], 'Binance list unreadable'])\n"
+    "        return\n"
+    "    for sym in j['symbols']:\n"
+    "        try:\n"
+    "            rules(e, sym)\n"
+    "        except Exception as x:\n"
+    "            if '[order_reject:symbol_unavailable]' in str(x):\n"
+    "                out['bad'].append(sym)\n"
+    "            else:\n"
+    "                out['notes'].append([sym + ' on ' + j['venue'], fail(x)])\n"
+    "for j in json.load(sys.stdin):\n"
+    "    out = {'kind': j['kind'], 'key': j['key'], 'why': None, 'venue': None, 'bad': [], 'notes': []}\n"
+    "    try:\n"
+    "        (us if j['kind'] == 'us' else listing)(j, out)\n"
+    "    except Exception as e:\n"
+    "        out['bad'] = []\n"
+    "        out['notes'].append([j['key'] + ' on ' + str(j.get('venue')), fail(e)])\n"
+    f"    print({_SAVE_READS_MARK!r} + json.dumps(out), flush=True)\n"
 )
 
 
-def _venue_symbol_refusal(name, venue, deadline):
-    """A newly funded strategy whose symbols the bound crypto exchange does not list — the
-    refusal sentence, or None. Only the lib's own [order_reject:symbol_unavailable] refuses;
-    paper, no route, no symbols yet, a list that cannot be read, Binance unreadable on a
-    renaming venue, or the save's shared deadline (time.monotonic()) passing are not judged (the
-    tick's instrument checks and backoff still stand). No other name is suggested: XAUT and XAU
-    are different instruments.
+class _SaveReads:
+    """Every exchange read one 下單設定 save makes — the US mapping and venue
+    (_us_signal_refusal), the listings (_venue_symbol_refusal) — done by ONE child of the
+    workspace interpreter on the first ask, killed at the save's budget. Workspace interpreter,
+    as _read_bind_account_ids: the cloud bridge's venv has no `requests` (in-process, every cloud
+    save went unjudged), and a custom exchange's lib is agent code that must not run in the
+    process holding the keys. A read the child did not finish → None (not judged, logged)."""
 
-    Read by the workspace interpreter, as _read_bind_account_ids: the cloud bridge's venv has no
-    `requests` (in-process, every cloud save went unjudged), and a custom exchange's lib is
-    agent code that must not run in the process holding the keys. Killed at the deadline."""
+    def __init__(self, jobs, budget_s):
+        self._jobs = jobs  # callable → [job], built on the first ask
+        self._deadline = time.monotonic() + budget_s
+        self._got = None
+
+    def get(self, job):
+        if self._got is None:
+            self._got = self._read(self._jobs())
+        return self._got.get((job["kind"], job["key"]))
+
+    def _read(self, jobs):
+        if not jobs:
+            return {}
+        why, text = None, ""
+        try:
+            r = subprocess.run([_workspace_python(), "-c", _SAVE_READS_PY], cwd=WORKSPACE,
+                               env=_strategy_subprocess_env(), capture_output=True, encoding="utf-8",
+                               errors="replace", timeout=max(0.1, self._deadline - time.monotonic()),
+                               **_child_kw(input=json.dumps(jobs)))
+            text = r.stdout or ""
+            if r.returncode:
+                tail = ((r.stderr or "").strip().splitlines() or [""])[-1]
+                why = f"child exited {r.returncode}: {tail[:120]}"
+        except subprocess.TimeoutExpired as e:
+            text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            why = "time budget"
+        except Exception as e:
+            why = f"{type(e).__name__}: {str(e)[:120]}"
+        got = {}
+        for line in text.splitlines():
+            if not line.startswith(_SAVE_READS_MARK):
+                continue
+            try:
+                d = json.loads(line[len(_SAVE_READS_MARK):])
+            except ValueError:
+                continue
+            if isinstance(d, dict):
+                got[(d.get("kind"), d.get("key"))] = d
+                for n in d.get("notes") or ():
+                    if isinstance(n, list) and len(n) == 2:
+                        _log(f"amounts: {n[0]} not judged ({str(n[1])[:160]})")
+        for j in jobs:
+            if (j["kind"], j["key"]) not in got:
+                _log(f"amounts: {j['key']} ({j['kind']}) not judged ({why or 'no answer'})")
+        return got
+
+
+def _listing_job(name, venue):
+    """The listing read _venue_symbol_refusal needs for a newly funded strategy, or None (paper,
+    no route, no symbols yet: nothing to judge)."""
     if not venue or venue == "paper" or not venue_traits.get(venue, "perp"):
         return None
     syms, market = _venue_symbols(name)
-    if not syms or market not in ("swap", "spot") or time.monotonic() >= deadline:
+    if not syms or market not in ("swap", "spot"):
         return None
-    renaming = market == "swap" and venue in _STOCK_RENAMING_VENUES
-    try:
-        r = subprocess.run([_workspace_python(), "-c", _VENUE_SYMBOL_PY, venue, market,
-                            "1" if renaming else "0", *syms], cwd=WORKSPACE,
-                           env=_strategy_subprocess_env(), capture_output=True, encoding="utf-8",
-                           errors="replace", timeout=max(0.1, deadline - time.monotonic()), **_child_kw())
-        line = next((x for x in reversed((r.stdout or "").splitlines())
-                     if x.startswith(_VENUE_SYMBOL_MARK)), None)
-        out = json.loads(line[len(_VENUE_SYMBOL_MARK):]) if line else None
-    except subprocess.TimeoutExpired:
-        _log(f"amounts: {name} on {venue} not judged (time budget)")
-        return None
-    except Exception as e:
-        _log(f"amounts: {name} on {venue} not judged ({type(e).__name__}: {str(e)[:120]})")
-        return None
-    if not isinstance(out, dict):
-        tail = ((r.stderr or "").strip().splitlines() or [""])[-1]
-        _log(f"amounts: {name} on {venue} not judged (child exited {r.returncode}: {tail[:120]})")
-        return None
-    if out.get("skip"):
-        _log(f"amounts: {name} on {venue} not judged ({str(out['skip'])[:160]})")
-        return None
-    for sym, why in (n for n in out.get("notes") or () if isinstance(n, list) and len(n) == 2):
-        _log(f"amounts: {sym} on {venue} not judged ({str(why)[:160]})")
-    bad = [s for s in out.get("bad") or () if isinstance(s, str)]
+    return {"kind": "listing", "key": name, "venue": venue, "market": market, "symbols": list(syms),
+            "renaming": market == "swap" and venue in _STOCK_RENAMING_VENUES}
+
+
+def _save_read_jobs(clean, newly_funded, exchanges):
+    """_SaveReads' job list for one save: the US reads first (asked first), then the listings."""
+    us = [_us_job(k, exchanges.get(k))[1] for k in clean]
+    return [j for j in us if j] + [j for j in (_listing_job(k, exchanges.get(k))
+                                               for k in sorted(newly_funded)) if j]
+
+
+def _venue_symbol_refusal(name, venue, reads):
+    """A newly funded strategy whose symbols the bound crypto exchange does not list — the
+    refusal sentence, or None. Only the lib's own [order_reject:symbol_unavailable] refuses;
+    paper, no route, no symbols yet, a list that cannot be read, Binance unreadable on a
+    renaming venue, or the save's budget (`reads`, _SaveReads) running out are not judged (the
+    tick's instrument checks and backoff still stand). No other name is suggested: XAUT and XAU
+    are different instruments."""
+    job = _listing_job(name, venue)
+    r = (reads.get(job) if job else None) or {}
+    bad = [s for s in r.get("bad") or () if isinstance(s, str)]
     if not bad:
         return None
+    market = job["market"]
     label = _VENUE_NAMES.get(venue, venue)
     shown = "、".join(bad[:_VENUE_SYMBOL_SHOWN]) + (f" 等 {len(bad)} 檔" if len(bad) > _VENUE_SYMBOL_SHOWN else "")
     what = "現貨" if market == "spot" else "合約"
@@ -4556,15 +4621,16 @@ def _cmd_amounts(args):
                 raise ValueError(
                     f"MARKET_VENUE: 「{k}」是{_TW_MARKETS[market]}策略,{venue} 是加密貨幣交易所、下不了"
                     "——請改綁台灣期貨商,或取消勾選後再儲存")
+    reads = _SaveReads(lambda: _save_read_jobs(clean, newly_funded, cfg["exchanges"]),
+                       _VENUE_SYMBOL_BUDGET_S)
     for k in clean:
-        why = _us_signal_refusal(k, cfg["exchanges"].get(k))
+        why = _us_signal_refusal(k, cfg["exchanges"].get(k), reads)
         if why:
             raise ValueError(why)
     # only on unfunded→funded: a venue delisting a running member must not lock its config out of
     # the save button (the tick's instrument_gate and backoff handle that one)
-    listing_deadline = time.monotonic() + _VENUE_SYMBOL_BUDGET_S
     for k in sorted(newly_funded):
-        why = _venue_symbol_refusal(k, cfg["exchanges"].get(k), listing_deadline)
+        why = _venue_symbol_refusal(k, cfg["exchanges"].get(k), reads)
         if why:
             raise ValueError(why)
     prev_contracts = _saved_contracts(cfg)

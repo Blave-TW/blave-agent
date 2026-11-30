@@ -167,6 +167,8 @@ strat("c_dash", KLINE + "UNIVERSE = ['BTC-USDT', 'ETH-USDT']\n", typ="C", stats=
       state={"type": "portfolio", "market": "swap", "weights": {"BTC-USDT": 0.5, "ETH-USDT": 0.5}})
 strat("a_slow1", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
 strat("a_slow2", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
+strat("us_bare", "from lib.data import fetch_usstock_price\nSYMBOL = 'NVDA'\n\ndef fetch_data(h):\n"
+      "    return fetch_usstock_price('NVDA', '2020-01-01', None)\n", stats={"symbol": "NVDA"})
 with open(os.path.join(WS, "manager", "wait_for_bar.py"), "w") as f:
     f.write("# present\n")
 cl._sync_strategy_crons = lambda names: None
@@ -289,11 +291,19 @@ check(ok and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5 < SLOW_S,
 check(not any(m.startswith("lib.order_") or m == "lib.stock_perps" for m in sys.modules),
       f"no lib.order_* / stock_perps imported into the bridge process "
       f"({sorted(m for m in sys.modules if m.startswith('lib.'))})")
-why = cl._venue_symbol_refusal("a_amzn", "myex", time.monotonic() + cl._VENUE_SYMBOL_BUDGET_S)
+why = cl._venue_symbol_refusal("a_amzn", "myex", cl._SaveReads(
+    lambda: [cl._listing_job("a_amzn", "myex")], cl._VENUE_SYMBOL_BUDGET_S))
 pid = open(CUSTOM_PID).read() if os.path.exists(CUSTOM_PID) else None
 check(why and why.startswith("VENUE_SYMBOL: 「a_amzn」") and "AMZN" in why and pid and pid != str(os.getpid())
       and "lib.order_myex" not in sys.modules,
       f"a custom exchange's agent-written lib runs in the child (pid {pid}), not here ({os.getpid()}): {why}")
+
+# the US read and the listings share one child: a US answer it printed before the budget killed
+# it on a slow listing still refuses
+bind(OKX)
+err = save({"us_bare": 100, "a_slow1": 100})
+check(err is not None and err.startswith("US_SYMBOL: 「us_bare」") and "NVDAUSDT" in err,
+      f"US answer read back from a child killed at the budget ({err})")
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)
