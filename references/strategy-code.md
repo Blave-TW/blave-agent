@@ -43,7 +43,7 @@ When the user asks you to base a strategy on code they point you to — a script
 ## Data a strategy may use
 
 - Allowed: the bars and data `lib/data.py` returns, and causal computation on them inside `fetch_data` / `compute_signals` (indicators, `align_feed`).
-- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) build it from lib's bars, and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Each bucket must line up with the market's sessions (TXF day 08:45–13:45 and the night session, never one bucket across both), and a bar is usable only after its bucket has closed — never a bucket still filling. Resampling an interval lib has natively is a violation.
+- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) build it from lib's bars exactly as *Building 4h bars from 60m (TXF)* below, and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Resampling an interval lib has natively, or a plain `resample('4h')` on TXF, is a violation.
 - A lib call fails: report lib's error to the user; never build a substitute in the `except` and carry on. `BatchIncomplete` included: do not catch it, report it as lib raised it — never go on with `.partial` (`references/lib.md`).
 - Spreads and ratios: fetch both legs from lib and use them as the signal only; the trading prices (`Close` / `Open`) and `SYMBOL` stay the one contract the orders go to.
 - A file the user gave you (CSV, Excel, parquet) as price data: backtest it; right after the report's first sentence add 「資料來自你給的檔案，上線後訊號不會跟著行情變，不建議拿去自動下單」 (in the user's language), offer no go-live step, never set up an amount.
@@ -55,6 +55,51 @@ When the user asks you to base a strategy on code they point you to — a script
 - Validation simulations (`validate.py` block bootstrap, path simulation) stay allowed: every number from them is labelled simulated, never a backtest, never written into `stats.json`.
 - Random numbers in a strategy file (seeded or not) are refused by `quality_check.py --context edit`: remove them.
 - Funding a strategy whose file changed after its last successful backtest is refused at save (`STALE_BACKTEST`; a refused backtest leaves the previous `stats.json` in the picker): relay the save's sentence; fix what the backtest's refusal named first, then rerun it.
+
+### Building 4h bars from 60m (TXF)
+
+lib has no TXF 4h; a plain `resample('4h')` puts day and night bars in one bucket, stamps a bar before it has closed and misses settlement — measured on 7,690 real 60m bars. Copy this helper into the strategy and use it as is:
+
+```python
+import numpy as np
+import pandas as pd
+from lib.data import txf_settlement_mask
+
+
+def txf_4h(df60):
+    """TXF 60m bars (lib labels them at their open) → 4h bars cut on the sessions — day 08:00–13:00 in 4 + 2,
+    night 15:00–05:00 in 4 + 4 + 4 + 3 — labelled at the bucket's close, the unfinished last bucket dropped;
+    `settle` is True on a bucket when txf_settlement_mask marks any 60m bar in it."""
+    idx = df60.index
+    tpe = idx.tz_convert('Asia/Taipei').tz_localize(None) if idx.tz is not None else idx + pd.Timedelta('8h')
+    day = (tpe.hour >= 8) & (tpe.hour <= 13)
+    night_day = tpe.normalize() - pd.to_timedelta((tpe.hour < 8).astype(int), 'D')
+    first = pd.DatetimeIndex(np.where(day, tpe.normalize() + pd.Timedelta('8h'), night_day + pd.Timedelta('15h')))
+    last = first + pd.to_timedelta(np.where(day, 5, 14), 'h')
+    k = ((tpe - first) // pd.Timedelta('1h')) // 4
+    end_member = pd.DatetimeIndex(np.minimum(first + pd.to_timedelta(4 * k + 3, 'h'), last))
+    close = end_member + pd.Timedelta('1h')                            # the bucket's close, Taipei wall clock
+    label = close.tz_localize('Asia/Taipei').tz_convert(idx.tz) if idx.tz is not None else close - pd.Timedelta('8h')
+    out = df60.groupby(label).agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'})
+    out['settle'] = pd.Series(txf_settlement_mask(idx), index=idx).groupby(label).any()
+    done = pd.Series(end_member <= tpe[-1], index=label).groupby(level=0).all()
+    return out[done.reindex(out.index).values]
+
+
+def fetch_data(hdrs):
+    from lib.data import fetch_twfutures_ohlcv
+    return txf_4h(fetch_twfutures_ohlcv(SYMBOL, '60m', START, END, hdrs))
+
+
+def compute_signals(df):
+    signal = ...                       # the strategy's own rule on the 4h bars
+    settle = df['settle'].astype(bool) # the whole bucket, not txf_settlement_mask(df.index) on the 4h index
+    signal[settle] = 0.0
+    return signal, settle
+```
+
+- Mask with `df['settle']`, never `txf_settlement_mask(df.index)` on the 4h bars: a bucket that holds the masked 60m bar is not always the bar the mask picks on the 4h index (missed on 2026-10-21 and 2026-11-18).
+- Another interval, or Taiwan stocks (one session, 09:00–13:30, no settlement mask): the same rules — buckets restart at each session open, are labelled at their close, the unfinished one is dropped. This helper itself is checked for TXF 4h only.
 
 ## Naming & description
 
