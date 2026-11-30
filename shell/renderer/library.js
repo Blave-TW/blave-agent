@@ -197,8 +197,7 @@ function libMsg(s, tpl) {
   if (!id || !title || typeof tpl !== "string" || tpl.split("{title}").length !== 2 || tpl.split("{id}").length !== 2) return null;
   return tpl.split("{id}").join(id).split("{title}").join(title);
 }
-/* 價格 / 餘額的字(規格 §4.4;照網頁 library_rules.amount):zh 原值、en ÷ rate;價格無條件進位到分(報低於實扣是紅線)、餘額不進位;
-   最多 2 位小數、千分位、幣別後綴 */
+/* zh 的價格 / 餘額字(rate 1:原值、千分位、幣別後綴)。外語面的售價與餘額改走 fxWallet(libWalletPrice／libBalanceText),不經這裡 */
 function libAmount(twd, rate, ccy, lang, ceil) {
   if (typeof twd !== "number" || !isFinite(twd)) return null;
   const r = Number(rate) > 0 ? Number(rate) : 1, raw = twd / r;
@@ -505,7 +504,8 @@ const libEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud
 const libBag = (env) => LIB.bags[(env || libEnv()) === "cloud" ? "cloud" : "local"];
 const libWhere = () => t(libEnv() === "cloud" ? "lib.where.cloud" : "lib.where.local");
 const libFx = () => Number(t("lib.fxRate")) !== 1;
-const libPriceText = (s) => libAmount(s.price, t("lib.fxRate"), t("lib.currency"), LANG, true);
+// 策略售價:外語面跟錢包付那個框同一個數(libWalletPrice:fxWallet 1 位小數、四捨五入;Wei 11-30);zh 照舊原值 TWD
+const libPriceText = (s) => (libFx() && typeof fxWallet === "function" ? (typeof s.price === "number" && isFinite(s.price) ? libWalletPrice(s.price) : null) : libAmount(s.price, t("lib.fxRate"), t("lib.currency"), LANG, true));
 // 錢包類:外語面同設定頁 fxWallet(1 位小數);zh 照舊
 const libBalanceText = (v) => (libFx() && typeof fxWallet === "function" && typeof v === "number" && isFinite(v) ? fxWallet(v) + " " + t("lib.currency") : libAmount(v, t("lib.fxRate"), t("lib.currency"), LANG, false)) || "—";
 // 兩句接起來:zh 全形句號後不留空格、en 留一個(brand 全形標點);不在字串表裡塞空格
@@ -1450,7 +1450,7 @@ function libBuyOneBox(s, q, opener) {
   const extra = document.createDocumentFragment();
   extra.appendChild(libEl("p", "lib-pb-nm", s.title));
   const dl = libEl("dl", "cf-rows lib-pb-rows"), row = (k, v, cls, ddCls) => { const r = libEl("div", "cf-row" + (cls ? " " + cls : "")); r.append(libEl("dt", "", k), libEl("dd", ddCls || "", v)); dl.appendChild(r); };
-  // 外語面:從錢包付是錢包類(外幣 1 位小數、無條件進位);刷卡是那一筆 TWD,列下一行換算
+  // 外語面:從錢包付是錢包類(外幣 1 位小數、四捨五入,同列表價);刷卡是那一筆 TWD,列下一行換算
   const wal = q.source === "wallet" && libFx(), amt = wal ? libWalletPrice(q.price) : libTwd(q.price);
   row(t("lib.pb.price"), amt, "lead");
   row(t("lib.pb.pay"), q.source === "wallet" ? t("lib.pb.wallet") : LIB.last4 ? t("lib.pb.card", { l: "••" + LIB.last4 }) : t("lib.pb.cardAny"), "", "sans");
@@ -1523,8 +1523,8 @@ const LIB_BB_POLL_MS = 5000;   // 電腦版查結果每分鐘 30 次上限,這�
 const LIB_BB_WAIT_MS = 30 * 60 * 1000;   // 付款單效期(§3.6);過了還沒結果就停,主鈕回原樣
 // 售價不是整數時照實寫到 2 位小數(api 照售價原值刷卡,不能印成四捨五入後的整數)
 function libTwd(n) { return new Intl.NumberFormat(LANG === "zh" ? "zh-TW" : "en-US", { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 }).format(n) + " TWD"; }
-// 從錢包付的售價(外語面):錢包類 1 位小數、無條件進位(不報低於實扣)
-function libWalletPrice(n) { return fxWallet(n, true) + " " + t("lib.currency"); }
+// 策略售價的外幣寫法(外語面):錢包類 1 位小數、四捨五入;列表、鈕、錢包付的框與付完那句都用這一支(Wei 11-30:同一支策略處處同一個數)
+function libWalletPrice(n) { return fxWallet(n) + " " + t("lib.currency"); }
 // 一句結果的字(純文字,進 .err 的 <p>):{p} 金額、{d} 試用到期日
 // 外語面:從錢包付的那筆是錢包類(÷ 匯率、外幣);其餘是刷卡那一筆(TWD＋{fx}),含方案那一期的讀手訂價
 function libBbText(l) {

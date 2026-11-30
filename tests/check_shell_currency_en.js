@@ -28,7 +28,7 @@ const p3 = read(path.join(R, "planv3.js")), lib = read(path.join(R, "library.js"
 vm.runInContext(["p3Hand", "p3FxHand", "p3T", "p3Num", "p3Md", "p3Price"].map((n) => cutFn(p3, n)).join("\n")
   + "\nvar p3Tier = (x) => t('p3.tier.' + x); var p3El = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };\n"
   + ["libAmount", "libTwd", "libWalletPrice", "libBbText", "libBbFx", "libBbLines", "libBbRes", "libBbDate", "libCardOut", "libBbCharged", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libEl"].map((n) => cutFn(lib, n)).join("\n") + "\n"
-  + /const libFx = [^\n]*/.exec(lib)[0].replace(/^const/, "var") + "\n" + cutFn(app, "balNum"), ctx);
+  + /const libFx = [^\n]*/.exec(lib)[0].replace(/^const/, "var") + "\n" + /const libPriceText = [^\n]*/.exec(lib)[0].replace(/^const/, "var") + "\n" + cutFn(app, "balNum"), ctx);
 const PV = { agent: { monthly_twd: 888, annual_twd: 8880 }, addons: [
   { tier: "linux_starter", addon_monthly_twd: 552, addon_annual_twd: 6624, total_monthly_twd: 1440, total_annual_twd: 15504 },
   { tier: "windows_starter", addon_monthly_twd: 3100, addon_annual_twd: 37200, total_monthly_twd: 3988, total_annual_twd: 46080 }],
@@ -85,7 +85,11 @@ ok("② 刷了卡沒買成的金額照實(有卡 /purchase 與一步開通 card_
 ok("② 換算括號裡是不斷行空白(about 與數字、數字與 USD 之間都不能斷):en 字串與 fxUsd", STRINGS_EN_FX() && !/ /.test(en("fxParen(10)").slice(2)) && !/ /.test(en("fxLine(10)")) && en("fxParen(10)") === " (about\u00a010\u00a0USD)");
 ok("② 換算到 1 位小數是 0 的不出括號(不印 about\u00a00\u00a0USD)", en("fxParen(fxByRate(1)) + fxLine(fxByRate(1))") === "" && en("fxParen(fxByRate(2))") === " (about\u00a00.1\u00a0USD)");
 ok("② 非整數售價照實寫到 2 位小數(api 照原值刷卡)", en("libTwd(99.5)") === "99.5 TWD" && en("libTwd(300)") === "300 TWD" && zh("libTwd(99.5)") === "99.5 TWD");
-ok("② 錢包類餘額與錢包付的售價:1 位小數(同設定頁)", en("libWalletPrice(50)") === "1.7 USD" && en("libWalletPrice(30.01)") === "1.1 USD");
+ok("② 錢包類餘額與錢包付的售價:1 位小數、四捨五入(同設定頁 fxWallet)", en("libWalletPrice(50)") === "1.7 USD" && en("libWalletPrice(31)") === "1.0 USD" && en("libWalletPrice(32)") === "1.1 USD");
+// Wei 11-30:同一支策略的外幣售價處處同一個數:列表／鈕(libPriceText)＝錢包付的框(libWalletPrice)
+ok("② 策略售價 en:列表價 = 錢包付的框(100 → 3.3、500 → 16.7、300 → 10.0 USD);zh 照舊原值 TWD",
+  [[100, "3.3 USD"], [500, "16.7 USD"], [300, "10.0 USD"]].every(([n, w]) => en("libPriceText({ price: " + n + " })") === w && en("libWalletPrice(" + n + ")") === w)
+  && zh("libPriceText({ price: 100 })") === "100 TWD", [100, 500, 300].map((n) => en("libPriceText({ price: " + n + " })") + "/" + en("libWalletPrice(" + n + ")")).join(" "));
 ok("② 一鍵購買框刷卡那一列下的換算行;zh 不出", en("libFxLine(libByRate(300)).textContent") === "about\u00a010\u00a0USD" && zh("libFxLine(libByRate(300))") === null);
 // ③ 設定 › 帳號與方案那幾句吃 planVars 那一包(fx／fxx／fxv 換算括號、ph／ccy 方案價)
 vm.runInContext(["planVars", "planMo", "planDate", "p3Prices", "p3On", "p3Live"].map((n) => cutFn(n === "p3Prices" || n === "p3On" || n === "p3Live" ? p3 : app, n)).join("\n")

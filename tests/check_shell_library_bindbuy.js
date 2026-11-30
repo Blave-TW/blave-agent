@@ -9,6 +9,8 @@ const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "rendere
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d === undefined ? "" : "  ← " + String(d).slice(0, 1500))); if (!c) red++; };
 const read = (f) => fs.readFileSync(f, "utf8");
 const src = read(path.join(R, "library.js")), mainSrc = read(path.join(SHELL, "main.js"));
+// 外語面幣別的 helper(i18n.js 檔尾那一段;真的 app 先載 i18n.js):詳情鈕那幾格要照真的換算畫
+const fxSrc = (() => { const i = read(path.join(R, "i18n.js")); return i.slice(i.indexOf("/* 外語面幣別")); })();
 const cutFn = (s, name) => { const i = s.indexOf("function " + name + "("); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("unbalanced " + name); };
 const STR = (() => { const sb = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", sb); return sb.S; })();
 const P = {}; vm.createContext(P);
@@ -261,7 +263,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       setAttribute(k, v) { this[k] = v; } addEventListener(e, f) { this.on[e] = f; } contains() { return false; } querySelector() { return null; } focus() {} }
     const K = { calls: [], STR, E, O: o, LANG: o.lang || "zh" };
     vm.createContext(K);
-    vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
+    vm.runInContext(fxSrc + "\n" + src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
       var LIB_PLAN_BLOCKS = [], LIB_GATE_STATES = ["noData"], document = { activeElement: null, createElement: (tag) => new E(tag), createDocumentFragment: () => new E("#frag") };
       var Node = E, acct = O.acct;
       var t = (k, v) => String(STR[LANG][k] === undefined ? "?" + k : STR[LANG][k]).replace(/\\{(\\w+)\\}/g, (m, n) => (v && v[n] != null ? v[n] : m));
@@ -273,6 +275,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       var J = (x) => (x === undefined ? "-" : JSON.stringify(x));
       ${/const libFx = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${/const libPriceText = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
+      ${cutFn(src, "libWalletPrice")}
       ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}
       ${cutFn(src, "libTwd")}
       ${cutFn(src, "libBbText")}
@@ -310,10 +313,10 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       Dtrial: { btn: "購買並使用 600 TWD", lines: ["試用 14 天後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'bind:{"direct":600,"trial":{"t":14,"p":1440}}' },
       C: { btn: "購買並使用 600 TWD", lines: [], top: [], click: 'bind:{"direct":600}' },
       Ccard: { btn: "購買並使用 600 TWD", lines: [], top: [], click: "buybox:confirm" },
-      Cen: { btn: "Buy & Use · 20 USD", lines: [], top: [], click: "bind:-" },
+      Cen: { btn: "Buy & Use · 20.0 USD", lines: [], top: [], click: "bind:-" },
       guestC: { btn: "登入並購買 600 TWD", lines: [], top: [], click: "signin:600" },
       // 換算幣(en)訪客 C 不帶 direct:登入後照舊出框(同網頁、同已登入那條)
-      guestCen: { btn: "Sign In & Buy · 20 USD", lines: [], top: [], click: "signin:undefined" },
+      guestCen: { btn: "Sign In & Buy · 20.0 USD", lines: [], top: [], click: "signin:undefined" },
       paidBound: { btn: "安裝並回測", lines: [], top: ["低於 50 TWD 時從卡自動儲值 300 TWD。"], click: "ask" },
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
       // 刷卡失敗:只出結果句(同網頁),續扣那一行收起來
