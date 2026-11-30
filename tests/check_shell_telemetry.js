@@ -396,7 +396,10 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
         sites.push(m[1]);
         const spec = EVENTS[m[1]], key = spec && Object.keys(spec)[0];
         if (!FROM_RENDERER.includes(m[1]) || m[2] !== key) badE.push(f + ": " + m[0]);
-        for (const v of valLits(m[3] || "")) if (!spec || spec[key].indexOf(v) < 0) badE.push(f + ": " + m[1] + "=" + v);
+        // 第二個以後的屬性(plan_box_res 的 cycle、plan_cycle_toggle 的 box):字面值對自己那一格的列舉;外殼要每一格都在,缺一格整則不送
+        const parts = (m[2] + ": " + (m[3] || "")).split(/, (?=[a-z_]+: )/).map((x) => [x.slice(0, x.indexOf(":")), x.slice(x.indexOf(":") + 1)]);
+        if (spec && Object.keys(spec).some((k) => !parts.some(([pk]) => pk === k))) badE.push(f + ": 缺屬性 " + m[0]);
+        for (const [pk, expr] of parts) for (const v of valLits(expr.trim())) if (!spec || !spec[pk] || spec[pk].indexOf(v) < 0) badE.push(f + ": " + m[1] + "." + pk + "=" + v);
       }
       // 沒有屬性的事件(EVENTS 裡是 null;0.1.57 free_low_shown):送 {}
       for (const m of src.matchAll(/trackEvent\("([a-z_]+)", \{\}\)/g)) { sites.push(m[1]); if (!FROM_RENDERER.includes(m[1]) || EVENTS[m[1]] !== null) badE.push(f + ": " + m[0]); }

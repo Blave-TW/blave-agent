@@ -11755,7 +11755,7 @@ msgid "p3.h.next"
 msgstr "{at} 起每 {d} 天 {p} TWD。"
 
 msgid "p3.h.nextY"
-msgstr "{at} 起每年 {p} TWD。"
+msgstr "{aty} 起每年 {p} TWD。"
 
 msgid "p3.h.trialEnd"
 msgstr "試用就此結束，今天開始第一期。"
@@ -11963,9 +11963,9 @@ msgstr "{at} 起每 {d} 天 {p} TWD，之前取消不扣。"
 msgid "p3.a.trialSubY"
 msgstr "{at} 起每年 {p} TWD，之前取消不扣。"
 
-# 方案框月繳｜年繳切換的年繳格小字(同網頁 bc_plan_seg_y_hint)
-msgid "p3.a.cycHint"
-msgstr "付 {m} 個月"
+# 方案框與加購框月繳｜年繳切換的年繳格小字:一年 12 期月繳對一次年繳便宜幾 %(四捨五入到整數,同網頁定價頁 save_pct);算不出不畫
+msgid "p3.a.cycSave"
+msgstr "便宜 {pct}%"
 
 msgid "p3.a.verifyLine"
 msgstr "今天刷 {v} TWD 驗證，存進錢包。"
