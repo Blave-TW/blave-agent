@@ -8,6 +8,8 @@
 #   PYTHON=/path/to/python tests/run_all.sh   # 預設 repo 的 .venv,沒有就 python3
 #   BLAVE_TEST_JOBS=8 tests/run_all.sh        # 同 -P
 #   BLAVE_TEST_TIMEOUT=900 tests/run_all.sh   # 每支的逾時秒數,預設 600
+#   BLAVE_SPECS_DIR=<monorepo>/.claude/output/specs tests/run_all.sh   # 樹不在 monorepo 底下(例如 ~/blave-wt 的 worktree)時必帶:
+#                                                # check_paper_scenarios.py／check_version_matrix.py 的對照表不在這個 repo 裡,沒指到就紅
 set -u
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PYTHON:-$REPO/.venv/bin/python}

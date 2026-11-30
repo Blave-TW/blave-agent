@@ -52,8 +52,10 @@ import paper_market
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-MATRIX = os.path.join(os.path.dirname(ROOT), ".claude", "output", "specs",
-                      "paper-scenario-matrix-2026-09-23.md")
+# The matrix lives outside this repo (monorepo root, not in git). A worktree elsewhere points at it with
+# BLAVE_SPECS_DIR=<monorepo>/.claude/output/specs; unset = the monorepo layout. Read-only either way.
+SPECS_DIR = os.environ.get("BLAVE_SPECS_DIR") or os.path.join(os.path.dirname(ROOT), ".claude", "output", "specs")
+MATRIX = os.path.join(SPECS_DIR, "paper-scenario-matrix-2026-09-23.md")
 CHILD_TIMEOUT_S = 150
 
 SCEN = {}
@@ -2670,7 +2672,8 @@ def enumerate_check(src):
     the matrix."""
     bad = []
     if not os.path.exists(MATRIX):
-        return [f"matrix not found: {MATRIX}"], {}
+        return [f"matrix not found: {MATRIX} — set BLAVE_SPECS_DIR to the folder that holds it "
+                "(<monorepo>/.claude/output/specs)"], {}
     rows = read_matrix()
     for sid, h in sorted(rows.items()):
         if h is None:

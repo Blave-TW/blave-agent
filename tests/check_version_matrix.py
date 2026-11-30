@@ -42,7 +42,8 @@ listed in KNOWN_BUGS: reported "xfail"; it fails the run the day it passes.
 
 Run:  cd blave-agent && .venv/bin/python tests/check_version_matrix.py
       … --old-ref <ref>   … --old-src /path/worktree   … --only V1-01,V2-03   … --keep
-      … --doc /path/version-matrix-2026-09-24.md   (a worktree outside the monorepo)
+      … --doc /path/version-matrix-2026-09-24.md   (a worktree outside the monorepo;
+        or BLAVE_SPECS_DIR=<monorepo>/.claude/output/specs, which tests/run_all.sh passes through)
 """
 import argparse
 import concurrent.futures
@@ -60,8 +61,11 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DOC = os.path.join(os.path.dirname(ROOT), ".claude", "output", "specs",
-                   "version-matrix-2026-09-24.md")
+# The doc lives outside this repo (monorepo root, not in git). A worktree elsewhere points at it with
+# BLAVE_SPECS_DIR=<monorepo>/.claude/output/specs (same variable as check_paper_scenarios.py) or --doc <file>;
+# --doc wins. Unset = the monorepo layout. Read-only either way.
+SPECS_DIR = os.environ.get("BLAVE_SPECS_DIR") or os.path.join(os.path.dirname(ROOT), ".claude", "output", "specs")
+DOC = os.path.join(SPECS_DIR, "version-matrix-2026-09-24.md")
 CHILD_TIMEOUT_S = 240
 OLD_REF = "8804133"  # 電腦版 0.0.4 — the last commit before the 0.0.5 batch
 # registered before check_paper_scenarios' blocking hook (a raising hook ends the
@@ -1537,7 +1541,8 @@ def read_doc():
 
 def enumerate_check():
     if not os.path.exists(DOC):
-        return [f"doc not found: {DOC}"]
+        return [f"doc not found: {DOC} — set BLAVE_SPECS_DIR to the folder that holds it "
+                "(<monorepo>/.claude/output/specs) or pass --doc <file>"]
     bad, rows = [], read_doc()
     for cid, r in sorted(rows.items()):
         if r["dup"]:
@@ -1633,8 +1638,8 @@ def main():
     ap.add_argument("--old-src")
     ap.add_argument("--old-ref", default=OLD_REF)
     ap.add_argument("--new-src", default=ROOT)
-    ap.add_argument("--doc", help="the matrix doc (default: ../.claude/output/specs/ of this repo; "
-                    "a worktree outside the monorepo has to pass it)")
+    ap.add_argument("--doc", help="the matrix doc (default: $BLAVE_SPECS_DIR, else ../.claude/output/specs/ of this "
+                    "repo; a worktree outside the monorepo has to set one of the two)")
     ap.add_argument("--tmp", help="parent dir for scratch workspaces (default: system temp)")
     ap.add_argument("--only")
     ap.add_argument("-j", "--jobs", type=int, default=4)
