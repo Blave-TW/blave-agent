@@ -5203,10 +5203,13 @@ function dataCardSync(s) {
   if (dataCard._key === key) return;
   dataCard._key = key;
   dataCard.set(sysLz(mk));
+  // 資料補上了、這張卡又沒有〔再送一次〕可按(做過會改東西的步驟、沒有原句):到這裡就放手。不放的話它一直算「這條分頁有資料卡」,
+  // 之後別輪結束去付款會拿到自動接續的記號
+  if (ready && !now.on) dataCard = null;
   // data_card_shown(0.1.52):那兩態真的畫上去才送,換語言重畫(mk 重跑)不經這裡;同日同值主行程去重
   if (now.shown) { const state = now.shown; trackEvent("data_card_shown", { state }); }
   // 登入那兩態的鈕可能在登入等待中才長出來(鈕字是取消等待):記原字,planLogin 收尾才換得回來(稽核 r2 S2)
-  const b1 = dataCard.b1;
+  const b1 = card.b1;
   if (b1) { if (!ready && (!hasToken || card._relogin || authRevoked())) b1.dataset.signin = t(hasToken ? "fault.authBtn" : "pv.signin"); else delete b1.dataset.signin; }
 }
 /* 出卡:runtime 的 card chunk(turnDataCode)為主,模型寫的記號保底。err007 而重讀後拿得到資料 → 不出(比對錯了也不會叫拿得到資料的人去看方案);

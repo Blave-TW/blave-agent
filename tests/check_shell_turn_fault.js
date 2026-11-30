@@ -306,7 +306,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
     login.done(); const logged = cardOf(login.card.el).label;
     if (changed) r.changed = true;
     const data = S.faultCard(); data.rec = r; S.run("dataCard = null"); env.__dc = data; S.run("dataCard = env.__dc"); S.dataCardSync({});
-    return { r, noCredit, paid, logged, data: cardOf(data.el).label, dataText: cardOf(data.el).text.textContent, rate: cardOf(rate.el).label, own: S.run("turnOwn"), words: { cardBefore, creditBefore, loginBefore, blaveBefore, cardAfter, creditAfter, loginAfter, blaveAfter } };
+    return { r, noCredit, paid, logged, dataHeld: S.run("dataCard") === data, data: cardOf(data.el).label, dataText: cardOf(data.el).text.textContent, rate: cardOf(rate.el).label, own: S.run("turnOwn"), words: { cardBefore, creditBefore, loginBefore, blaveBefore, cardAfter, creditAfter, loginAfter, blaveAfter } };
   };
   { const a = turnWith(null), RS = STR.zh["fault.resend"];
     ok("5 沒出中途斷了的回合:餘額卡(還沒儲值的第二顆、儲值後)、登入成功後、資料補上後、自帶金鑰限流卡,都有〔再送一次〕", a.noCredit === RS && a.paid === RS && a.logged === RS && a.data === RS && a.rate === RS && a.r.kf === null, a);
@@ -329,6 +329,14 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
     { const c1 = turnWith(null, true), RS2 = STR.zh["fault.resend"];
       ok("5 那一輪做過會改東西的步驟(沒出卡、正常結束):資料補上後資料卡照樣換字,但沒有〔再送一次〕;只套資料卡,餘額、登入、自帶金鑰那幾張照舊有",
         c1.data === null && c1.dataText === "資料可以用了" && c1.paid === RS2 && c1.logged === RS2 && c1.rate === RS2 && c1.r.kf === null, c1);
+      ok("5 …這張沒有鈕的資料卡資料補上後就放手(不再算「這條分頁有資料卡」);有〔再送一次〕的照舊留著等他按", c1.dataHeld === false && a.dataHeld === true, [c1.dataHeld, a.dataHeld]);
+      // 之後同一條分頁另一輪只讀的回合正常結束、用戶去付款:沒有餘額卡也沒有資料卡 → 不產生接續記號,付完不會自動再送那句沒被擋過的話
+      { env.creditCards.length = 0; startTurn(mineRec({ text: "之後另一句只讀的" })); S.run("lastUserText = '之後另一句只讀的'; turnSeqMine = 12; turnChanged = false");
+        ok("5 …之後別輪去付款:拿不到自動接續的記號", S.run("dataCard") === null && S.p3ResumeToken() === null); }
+      { reset(); const r0 = startTurn(S.recNew()); const d0 = S.faultCard(); d0.rec = r0; env.__dc = d0; S.run("dataCard = env.__dc"); S.dataCardSync({});
+        ok("5 沒有原句的那一輪的資料卡(本來就沒有鈕):資料補上後同樣放手", cardOf(d0.el).label === null && S.run("dataCard") === null);
+        const d1 = S.faultCard(); d1.rec = startTurn(mineRec()); env.__dc = d1; S.run("dataCard = env.__dc"); const keep = env.hasData; env.hasData = () => false; S.dataCardSync({}); env.hasData = keep;
+        ok("5 資料還沒補上的資料卡不放手(還要跟著帳號狀態換字)", S.run("dataCard") === d1); S.run("dataCard = null"); }
       reset(); const rc = startTurn(mineRec()); rc.changed = true; S.addFault(S.akFault("API Error: 429 x", true), () => S.akFault("API Error: 429 x", true));
       ok("5 每輪上限卡不看這個條件:做過會改東西的步驟也照樣有〔再送一次〕", last().label === RS2); }
     const n = turnWith("ns");
@@ -482,7 +490,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         X2 = mkSub(false, { queued: true }); const r4 = await X2.send("排隊的一句", {});
         ok("7 實跑:這個畫面送出、排到雲端名額後面的那句 → 照樣算從頭看到(輪到時的 started 不再歸零)", r4 === true && X2.base.turnSeen === true && X2.base.turnRec.text === "排隊的一句", [r4, X2.base.turnSeen]); }
       { const tr = cut(ct, "async function tabsRestore()", "\n}\n");
-        ok("7 tabsRestore 先問主行程哪幾條在跑、再接上分頁(接上後輸入框就能送,那時 CS.main 已經填好)", tr.indexOf("window.blave.turnsState()") > 0 && tr.indexOf("window.blave.turnsState()") < tr.indexOf("tabShow(S);")); }
+        ok("7 tabsRestore 先問主行程哪幾條在跑、再建分頁與接上(接上後輸入框就能送,那時 CS.main 已經填好)", tr.indexOf("window.blave.turnsState()") > 0 && tr.indexOf("window.blave.turnsState()") < tr.indexOf("tabShow(S);") && tr.indexOf("window.blave.turnsState()") < tr.indexOf("tabMake(")); }
       ok("7 tabsRestore 建回來的分頁不會收到補送的 started(主行程只在開跑當下送),csOpen 對已有的分頁直接返回:這條路只能靠初值", /for \(const x of rows\)[^\n]*tabMake\(|tabMake\(/.test(cut(ct, "async function tabsRestore()", "\n}\n")) && /turnSeen/.test(ct) && !/turnSeen = true/.test(ct));
       T = mkPost({ cur: "claude", turnChanged: true, turnHadTool: true }); T.end({ code: 0, errTail: "" }, {}, { claude: { installed: true, loggedIn: false } });
       ok("7 實跑:回合結束才判出沒登入＋做過會改東西的步驟 → 登入卡先畫,中途斷了接在後面", T.calls.order.indexOf("addFault") >= 0 && T.calls.order.indexOf("addFault") < T.calls.order.indexOf("kf") && T.calls.kf[0].k === "part.none", T.calls.order);

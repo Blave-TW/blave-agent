@@ -497,12 +497,13 @@ async function tabsRestore() {
   let sel = p && p.sel;
   if (!tabs.length) { let saved = null; try { saved = localStorage.getItem("ws_session"); } catch (_) { /* noop */ } if (saved && known.has(saved)) { tabs = [saved]; sel = saved; } }
   if (!tabs.includes(sel)) sel = tabs[tabs.length - 1];
+  // 先問主行程哪幾條還在跑,再建分頁、接上:接上之後輸入框就能送,那時 CS.main 要已經填好(submitMessage 靠它認出「這條有一輪我沒看到開頭」)。
+  // 放在建分頁之前:這段等待期間還沒有任何分頁,進來的回合事件只記進 CS.main(tabsOnEvent),跟上面讀清單那段等待同一種狀態
+  try { const st = await window.blave.turnsState(); for (const x of st || []) CS.main.set(x.sid, x.phase || "running"); } catch (_) { /* 舊主行程 */ }
   // 重開只畫選中那一個,其他點到才讀 session.db(§12 第 12 條)
   tabs.forEach((sid) => { const m = csItems.find((x) => x.id === sid) || {}; const T = tabMake(sid, { title: m.title || "", lazy: true }); CS.order.push(sid); });
   if (!tabs.length) { const T = tabMake(csNewId()); CS.order.push(T.sid); sel = T.sid; }
   const S = CS.tabs.get(sel);
-  // 先問主行程哪幾條還在跑,再接上分頁:接上之後輸入框就能送,那時 CS.main 要已經填好(submitMessage 靠它認出「這條有一輪我沒看到開頭」)
-  try { const st = await window.blave.turnsState(); for (const x of st || []) CS.main.set(x.sid, x.phase || "running"); } catch (_) { /* 舊主行程 */ }
   tabShow(S);
   CS.bootDone = true;
   if (!S.drawn) await csDraw(S);
