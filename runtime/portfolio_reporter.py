@@ -580,8 +580,8 @@ def typec_previews(cfg, states, now=None):
         except OSError:
             continue
         markets = _price_markets(src)
-        # US-stock prices: no live portfolio (Type C) on them, so no preview of one
-        if not _same_code(src, data["code_hash"]) or "us_stock" in markets:
+        # US-stock prices: no live portfolio (Type C) on them, so no preview of one; forex: backtest only
+        if not _same_code(src, data["code_hash"]) or "us_stock" in markets or "forex" in markets:
             continue
         weights = _portfolio_weights(data.get("weights"))
         try:
@@ -666,7 +666,8 @@ def backtest_previews(cfg, states, now=None):
         except OSError:
             continue
         markets = _price_markets(src)
-        if not _same_code(src, data["code_hash"]):
+        # forex prices: backtest only, the save refuses them (command_listener._fx_refusal)
+        if not _same_code(src, data["code_hash"]) or "forex" in markets:
             continue
         try:
             bar_at = int(data.get("bar_at"))
@@ -759,6 +760,7 @@ _MARKET_QUOTE = {"tw_stock": "TWD", "tw_index_futures": "TWD", "tw_stock_futures
 _quote_cache = {}  # strategy.py path -> ((mtime, size), (market, SYMBOL, uses_us, UNIVERSE)) — ast.parse once per edit
 # A bare US ticker (AMZN, BRK.B): no quote suffix, so not a crypto pair
 _US_TICKER_RE = re.compile(r"[A-Z][A-Z.\-]{0,9}")
+_FX_PAIR_RE = re.compile(r"[A-Z]{6}(?:=X)?")   # = lib.data._fx_symbol
 
 
 def _pair_quote(sym):
@@ -840,6 +842,12 @@ def strategy_quote_ccy(name, state):
         syms = [state.get("symbol") or file_symbol]
     else:
         syms = universe
+    if market == "forex":
+        # a pair as Yahoo spells it (USDJPY=X, or the bare USDJPY the fetcher accepts): the quote
+        # currency is its last three letters
+        quotes = {x.upper()[3:6] if isinstance(x, str) and _FX_PAIR_RE.fullmatch(x.upper()) else None
+                  for x in syms}
+        return quotes.pop() if len(quotes) == 1 and None not in quotes else None
     if market == "us_stock":
         # US prices as the signal, an exchange's stock perp traded (NVDA → NVDAUSDT): the amount
         # is in what is traded. Bare tickers (AAPL) → USD; a mix of the two → None

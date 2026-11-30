@@ -2379,6 +2379,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           "ValueError: US_SYMBOL: 「grid」SYMBOL 是 NVDA,要寫成 Binance 股票永續的名稱(例如 NVDA → NVDAUSDT)——請改好後再儲存,或取消勾選",
           "ValueError: US_VENUE: 「grid」的下單標的 NVDAUSDT 在 OKX 沒有對應的股票永續——請改綁有這檔的交易所,或取消勾選後再儲存",
           "ValueError: US_VENUE: 「grid」的下單標的 NVDAUSDT 在 Gate.io 是加密幣、不是股票永續——請改綁有這檔股票永續的交易所,或取消勾選後再儲存"].map((e) => se(e, "save", env));
+        const fxr = se("ValueError: FX_NO_LIVE: 「grid」用到外匯日線,外匯目前只能回測、沒有下單管道——請取消勾選後再儲存", "save", env);
+        ok(`被拒(${env}):FX_NO_LIVE → tr.fxNoLive.rejected,帶顯示名,不落中文原句`, fxr === 'tr.fxNoLive.rejected {"name":"grid","more":""}', fxr);
         ok(`被拒(${env}):US_SYMBOL → tr.usSymbol.rejected、US_VENUE → tr.usVenue.rejected,帶顯示名`, J(us) === J(Array(3).fill('tr.usSymbol.rejected {"name":"grid","more":""}').concat(Array(2).fill('tr.usVenue.rejected {"name":"grid","more":""}'))), J(us));
         // 綁的加密交易所沒有下單標的(runtime _venue_symbol_refusal 原句,1.1.168):名字換顯示名、標的與交易所填進在地句,合約／現貨各一句;超過五檔列五檔再接「等 N 檔」(同網頁);原句形狀對不上照原文那句
         const vsym = ["ValueError: VENUE_SYMBOL: 「grid」的下單標的 XAUUSDT 在 OKX 沒有可下單的合約。請 agent 改成 OKX 上有的標的，或取消勾選後再儲存。",
@@ -2423,6 +2425,13 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const got = ["usc", "usb", "usa", "perp", "eth", "draft"].map((n) => trUsSaveRefused(r, n)); globalThis.TR = keepTR;   // 純邏輯段讀的是全域 TR(這個 async 區塊自己有一個 var TR)
       ok("trUsSaveRefused:美股投資組合、裸代號單一標的 → 存了必被拒(Type B 不看檔頭,usb 沒標的照裸代號那條鎖);股票永續單一標的、加密不算;清單只有 srcMarket(雲端草稿)也認得",
         J(got) === J([true, true, true, false, false, true]));
+      // 外匯(runtime 市場 forex):不論型別、標的,存了必被拒(FX_NO_LIVE);雲端清單的 srcMarket 也認得;mixed 外殼分不出、不鎖(存檔照拒)
+      const rf = { strategy_kinds: { fxa: { type: "A", market: "forex" }, fxc: { type: "C", market: "forex" }, mx: { type: "A", market: "mixed" } }, states: { fxa: { symbol: "EURUSD=X" } } };
+      globalThis.TR = { list: [{ name: "fxa" }, { name: "fxc", portfolio: true }, { name: "mx", symbol: "BTCUSDT" }, { name: "cfx", srcMarket: "forex" }] };
+      const gotFx = ["fxa", "fxc", "mx", "cfx"].map((n) => trUsSaveRefused(rf, n)), only = ["fxa", "mx"].map((n) => trFxOnly(rf, n)); globalThis.TR = keepTR;
+      ok("trUsSaveRefused／trFxOnly:外匯策略(A、C、雲端清單)存了必被拒;外匯當濾網的 mixed 不鎖", J(gotFx) === J([true, true, false, true]) && J(only) === J([true, false]), J([gotFx, only]));
+      ok("配置表外匯列的狀態詞是「只能回測」、tooltip sp.fxWhy(美股列照舊 tr.mkt.noAuto／sp.usWhy)",
+        /const fx = trFxOnly\(trReport\(\), n\), why = fx \? "sp\.fxWhy" : "sp\.usWhy";/.test(src) && /t\(fx \? "tr\.mkt\.btOnly" : "tr\.mkt\.noAuto"\)/.test(src));
       ok("存檔框:沒存過、存了必被拒的美股列跟留空的新列一樣不送(blankNew),配置表那一列金額格鎖住、講存檔時不會加入(已存的舊列講會被擋、先取消勾選)",
         /blankNew = inp \? \[\] : names\.filter\(\(n\) => trBlankNew\(n, stored, TR\.edits, TR\.raw\) \|\| \(!\(n in stored\) && trUsSaveRefused\(trReport\(\), n\)\)\);/.test(src)
         && /const usLock = !\(stored\[n\] > 0\) && trUsSaveRefused\(trReport\(\), n\);/.test(src) && /const locked = usLock \|\| \(/.test(src)

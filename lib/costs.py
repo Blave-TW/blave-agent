@@ -8,7 +8,7 @@ the backtest, scans, walk-forward and MCPT; lib/paper_data.strategy_fee for pape
 import logging
 import re
 
-from lib.paper_data import _TW_STOCK_RE, _norm, _txf_family
+from lib.paper_data import _FX_PAIR_RE as _FX_PAIR, _TW_STOCK_RE, _norm, _txf_family
 
 DEFAULT_FEES = {
     # TWSE / TPEx shares, day trades included — and warrants (TWSE 030001–089999 and
@@ -20,6 +20,7 @@ DEFAULT_FEES = {
     "crypto_spot": 0.0015,
     "tw_index_futures": 0.0001,    # TXF / MXF / TMF
     "us_stock": 0.001,             # a ticker fetch_usstock_price prices: traded live as a venue's stock perp
+    "forex": 0.0001,               # a pair fetch_forex_price prices (backtest only): major pairs' spread + slippage
 }
 # a market the table does not cover and a strategy without FEE: the engine's old default
 UNCOVERED_FEE = 0.0005
@@ -47,6 +48,24 @@ def us_members(scan, members):
     return hit
 
 
+def fx_members(scan, members):
+    """The codes in `members` a strategy prices as forex pairs, as us_members does for US
+    tickers, from lib.data._price_fetcher_scan(src, "fetch_forex_price"): the pair a
+    fetch_forex_price call names (EURUSD and EURUSD=X alike), or — when a call's pair cannot be
+    read and forex is the strategy's only price market — every pair-shaped member. A USDJPY=X
+    filter on an ETHBTC strategy leaves ETHBTC off the forex rate."""
+    from lib.data import _PRICE_FETCHERS
+    names, pairs = scan
+    if "fetch_forex_price" not in names:
+        return set()
+    key = lambda c: _code(c).split("=")[0]  # noqa: E731 — EURUSD=X, EURUSD alike
+    ms = {_code(m) for m in members if m and _FX_PAIR.match(_code(m))}
+    if (None in pairs or not pairs) and {_PRICE_FETCHERS[n] for n in names} == {"forex"}:
+        return ms
+    hit = {key(p) for p in pairs if p}
+    return {m for m in ms if key(m) in hit}
+
+
 def _code(symbol):
     return _norm(str(symbol or "").split("@")[0])
 
@@ -56,11 +75,14 @@ def is_tw_etf(symbol):
     return _code(symbol).split(".")[0].startswith(("00", "01", "02"))
 
 
-def market_of(symbol, market=None, us=False):
+def market_of(symbol, market=None, us=False, fx=False):
     """DEFAULT_FEES key for `symbol` (market = the strategy's MARKET, "spot" | "swap";
-    only crypto tells the two apart; us = the strategy reads fetch_usstock_price), or None
-    for a market the table does not cover."""
+    only crypto tells the two apart; us = the strategy reads fetch_usstock_price, fx = it reads
+    fetch_forex_price), or None for a market the table does not cover. A Yahoo pair
+    (EURUSD=X) is forex whatever the flags say."""
     s = _code(symbol)
+    if _FX_PAIR.match(s) and (fx or s.endswith("=X")):
+        return "forex"
     if us and _US_TICKER.match(s):
         return "us_stock"
     if _txf_family(s):
@@ -72,11 +94,11 @@ def market_of(symbol, market=None, us=False):
     return None
 
 
-def default_fee(symbol=None, market=None, universe=None, us=False):
+def default_fee(symbol=None, market=None, universe=None, us=False, fx=False):
     """Default per-side FEE for one symbol, or for a Type C `universe` (the highest member
     rate, so a mixed stock / ETF universe pays the stock rate). None when no symbol is in a
     covered market."""
-    rates = [DEFAULT_FEES[k] for k in (market_of(s, market, us) for s in (universe or [symbol])) if k]
+    rates = [DEFAULT_FEES[k] for k in (market_of(s, market, us, fx) for s in (universe or [symbol])) if k]
     return max(rates) if rates else None
 
 
@@ -89,7 +111,7 @@ def fee_of(strategy):
         return get("FEE")
     sym, universe = get("SYMBOL"), get("UNIVERSE")
     path, unread = get("__file__"), None
-    us = False
+    us = fx = False
     if not path:
         unread = "no __file__ (run(locals()) called inside a function?)"
     else:
@@ -97,10 +119,12 @@ def fee_of(strategy):
         members = [sym, *(universe if isinstance(universe, (list, tuple)) else [])]
         try:
             with open(path, encoding="utf-8") as f:
-                us = bool(us_members(_price_fetcher_scan(f.read()), members))
+                src = f.read()
+            us = bool(us_members(_price_fetcher_scan(src), members))
+            fx = bool(fx_members(_price_fetcher_scan(src, "fetch_forex_price"), members))
         except (OSError, ValueError, SyntaxError) as e:
             unread = f"{path}: {type(e).__name__}"
-    fee = default_fee(sym, get("MARKET"), universe, us)
+    fee = default_fee(sym, get("MARKET"), universe, us, fx)
     if fee is None:
         why = "no SYMBOL or UNIVERSE to tell the market" if not (sym or universe) \
             else f"{sym or 'its UNIVERSE'} is not in lib.costs.DEFAULT_FEES"

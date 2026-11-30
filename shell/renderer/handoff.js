@@ -45,6 +45,7 @@ function hoFreeName(id, taken) {
 const SP_HEAD = {
   none: { btn: null },
   us: { btn: null, word: "tr.mkt.noAuto", tip: "sp.usWhy" },
+  fx: { btn: null, word: "tr.mkt.btOnly", tip: "sp.fxWhy" },
   unread: { btn: { key: "$base", kind: "fill", act: null, off: true } },
   fail: { btn: { key: "$base", kind: "fill", act: null, off: true }, note: "$fail" },
   locked: { btn: { key: "$base", kind: "fill", act: "pick" } },
@@ -61,11 +62,11 @@ const SP_HEAD = {
   acct: { btn: { key: "tr.acct.btn", kind: "fill", act: "go" } },
   start: { btn: { key: "$go", kind: "fill", act: "go" }, note: "$go" },
 };
-/* §4 的優先序(同時命中取前者):沒回測／Type B → 美股 → 讀不到 → 金鑰被拒(fail)→ 鎖住 → 沒配(含統一開通中沒配)→ 統一開通中已配 → 連接中 → 讀帳失敗(fail)→
+/* §4 的優先序(同時命中取前者):沒回測／Type B → 美股／外匯 → 讀不到 → 金鑰被拒(fail)→ 鎖住 → 沒配(含統一開通中沒配)→ 統一開通中已配 → 連接中 → 讀帳失敗(fail)→
    沒接帳戶 → 有帳戶沒路由 → 綁的那家下不了 → 在跑 → 已連接・尚未啟動／暫停中。重綁後 halted＋路由空落「沒路由」(HALT 那列要路由齊);
    setup＋路由空落統一那列(〔繼續〕才是出口)。x 全是算好的值(portfolio.js spCtx),這裡不碰 DOM、不讀全域 */
 function spHead(x) {
-  const st = x.noBt || x.typeB ? "none" : x.market === "us" ? "us" : x.unread ? "unread" : x.failKey ? "fail" : x.locked && !x.configured ? "locked"
+  const st = x.noBt || x.typeB ? "none" : x.market === "us" ? "us" : x.market === "fx" ? "fx" : x.unread ? "unread" : x.failKey ? "fail" : x.locked && !x.configured ? "locked"
     : !x.configured ? "add" : x.setup ? (x.presContinue ? "setup" : "setupWait") : x.connecting ? "connecting" : x.failRead ? "fail"
     : !x.hasAcct ? (x.market === "tw" ? "twNoAcct" : "noAcct") : x.routeDirty ? (x.unsaved ? "unsaved" : "route")
     : x.zvOff ? "off" : x.firing ? "running" : x.goKey === "tr.acct.btn" ? "acct" : "start";

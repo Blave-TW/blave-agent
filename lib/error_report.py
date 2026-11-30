@@ -45,6 +45,7 @@ _SID_RE = re.compile(r"^desktop-[a-z0-9]{4,16}\Z")
 EXPECTED = frozenset({
     "KeyboardInterrupt", "SystemExit", "GeneratorExit",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "TwPublicUnavailable", "TwCdnUnavailable",
+    "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "DataAccessError", "FeedNotPublished", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
     "RateLimited", "QueryInProgress", "TurnMoneyBusy",
     "ReportRefused",   # lib/report.py: publish()'s "fix every one, then re-send" — the agent recovers in the turn

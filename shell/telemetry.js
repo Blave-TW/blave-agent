@@ -16,11 +16,11 @@ const crypto = require("crypto");
 // 都由 runtime/local_daemon.strategy_kinds 判好寫進狀態檔,這裡只把市場換成短碼(`C.tw_index_futures` 超過 16 字)。
 // 判不出來 = unk。這張對照表是唯一的一份;api 的 STRATEGY_KINDS 逐值逐序同 STRAT_KINDS
 const STRAT_MARKETS = { crypto: "crypto", tw_index_futures: "tw_idx_fut", tw_stock_futures: "tw_stk_fut", tw_stock: "tw_stock",
-  us_stock: "us_stock", global_futures: "global_fut", mixed: "mixed" };
-const STRAT_KINDS = ["A.crypto", "A.tw_idx_fut", "A.tw_stk_fut", "A.tw_stock", "A.us_stock", "A.global_fut", "A.mixed", "A.unk",
-  "B.crypto", "B.tw_idx_fut", "B.tw_stk_fut", "B.tw_stock", "B.us_stock", "B.global_fut", "B.mixed", "B.unk",
-  "C.crypto", "C.tw_idx_fut", "C.tw_stk_fut", "C.tw_stock", "C.us_stock", "C.global_fut", "C.mixed", "C.unk",
-  "unk.crypto", "unk.tw_idx_fut", "unk.tw_stk_fut", "unk.tw_stock", "unk.us_stock", "unk.global_fut", "unk.mixed", "unk.unk"];
+  us_stock: "us_stock", forex: "forex", global_futures: "global_fut", mixed: "mixed" };
+const STRAT_KINDS = ["A.crypto", "A.tw_idx_fut", "A.tw_stk_fut", "A.tw_stock", "A.us_stock", "A.forex", "A.global_fut", "A.mixed", "A.unk",
+  "B.crypto", "B.tw_idx_fut", "B.tw_stk_fut", "B.tw_stock", "B.us_stock", "B.forex", "B.global_fut", "B.mixed", "B.unk",
+  "C.crypto", "C.tw_idx_fut", "C.tw_stk_fut", "C.tw_stock", "C.us_stock", "C.forex", "C.global_fut", "C.mixed", "C.unk",
+  "unk.crypto", "unk.tw_idx_fut", "unk.tw_stk_fut", "unk.tw_stock", "unk.us_stock", "unk.forex", "unk.global_fut", "unk.mixed", "unk.unk"];
 
 const EVENTS = {
   app_first_open: null,

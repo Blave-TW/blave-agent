@@ -16,7 +16,7 @@ fails = 0
 for label, bad in (("unclassified", names - price - other), ("in both lists", price & other),
                    ("listed but not in lib.data", (price | other) - names),
                    ("unknown market", {n for n, m in D._PRICE_FETCHERS.items()
-                                       if m not in ("crypto", "tw", "twfutures", "us", "cme")})):
+                                       if m not in ("crypto", "tw", "twfutures", "us", "forex", "cme")})):
     print(("  PASS  " if not bad else "  FAIL  ") + f"{label}: {sorted(bad)}")
     fails += bool(bad)
 # runtime/strategy_reporter keeps its own table (runtime ships apart from lib and stays stdlib-only;
@@ -26,7 +26,7 @@ for label, bad in (("unclassified", names - price - other), ("in both lists", pr
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime"))
 import strategy_reporter as SR  # noqa: E402
 SAME = {"crypto": "crypto", "tw_stock": "tw", "tw_futures": "twfutures", "tw_stock_futures": "twfutures",
-        "us_stock": "us", "global_futures": "cme"}
+        "us_stock": "us", "forex": "forex", "global_futures": "cme"}
 RUNTIME_GAP = {"fetch_binance_ticker_24h", "fetch_twmarket_index", "fetch_twmarket_index_public",
                "fetch_twse_day_all_public", "fetch_twstock_quote", "fetch_twstock_quote_all",
                "fetch_twstock_quote_batch"}

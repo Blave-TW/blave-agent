@@ -282,6 +282,7 @@ _PRICE_FETCHERS = {
     "fetch_txf_daily_public": _TW_FUTURES,
     "fetch_stock_futures_batch_daily": "tw_stock_futures",
     "fetch_usstock_price": "us_stock",
+    "fetch_forex_price": "forex",
     "fetch_db_kline": "global_futures",
 }
 _TW_INDEX_FUTURES = ("TXF", "MXF", "TMF")
@@ -297,7 +298,7 @@ _HINT_FETCHERS = {
     "fetch_twmarket_index": _TW_INDEX_LEG, "fetch_twmarket_index_public": _TW_INDEX_LEG,
 }
 _MARKETS = frozenset({"crypto", "tw_index_futures", "tw_stock_futures", "tw_stock", "us_stock",
-                      "global_futures", "mixed"})
+                      "forex", "global_futures", "mixed"})
 _TW_STOCK_CODE_RE = re.compile(r"\d{4,6}[A-Z]?")
 _FUTURES_CODE_RE = re.compile(r"[A-Z]{2}F")
 _FETCHER_NAME_RE = re.compile(r"\bfetch_[a-z0-9_]+\b")
@@ -375,7 +376,7 @@ def usstock_tickers(src):
 
 def strategy_market(src):
     """Which market the strategy's prices come from: crypto / tw_index_futures /
-    tw_stock_futures / tw_stock / us_stock / global_futures / mixed (two or more), or None
+    tw_stock_futures / tw_stock / us_stock / forex / global_futures / mixed (two or more), or None
     (no lib.data price fetcher — the user's own data — or not decidable).
 
     fetch_twfutures_ohlcv[_batch] serves index and stock futures alike, so SYMBOL decides:

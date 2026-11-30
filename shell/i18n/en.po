@@ -2258,6 +2258,9 @@ msgstr "Futures"
 msgid "tr.mkt.noAuto"
 msgstr "No auto-trading"
 
+msgid "tr.mkt.btOnly"
+msgstr "Backtest only"
+
 msgid "tr.amountAria"
 msgstr "Amount ({ccy})"
 
@@ -9857,6 +9860,9 @@ msgstr "“{name}”{more} is a {market} strategy, which a crypto exchange can�
 msgid "tr.usSymbol.rejected"
 msgstr "“{name}”{more} uses a US-stock signal and can’t auto-trade yet. Uncheck it in Pick Strategies, then save."
 
+msgid "tr.fxNoLive.rejected"
+msgstr "“{name}”{more} uses forex daily bars, which are backtest-only. Uncheck it in Pick Strategies, then save."
+
 msgid "tr.usVenue.rejected"
 msgstr "“{name}”{more}: this exchange doesn’t list its symbol as a stock perpetual. Connect an exchange that lists that stock perpetual, or uncheck it in Pick Strategies, then save."
 
@@ -12402,6 +12408,9 @@ msgstr "Failed out-of-sample validation."
 
 msgid "sp.usWhy"
 msgstr "Uses a US-stock signal, so it can’t auto-trade yet."
+
+msgid "sp.fxWhy"
+msgstr "Uses forex daily bars. No venue trades forex."
 
 msgid "chat.imageN"
 msgstr "Image {n}"

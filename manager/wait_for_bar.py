@@ -1726,7 +1726,7 @@ _PRICE_FETCHERS = frozenset((
     "fetch_twstock_price_adj_batch", "fetch_twstock_wide", "fetch_twstock_ohlcv",
     "fetch_twfutures_ohlcv", "fetch_twfutures_ohlcv_batch", "fetch_txf_daily_public",
     "fetch_stock_futures_batch_daily",
-    "fetch_usstock_price", "fetch_db_kline"))
+    "fetch_usstock_price", "fetch_forex_price", "fetch_db_kline"))
 # UTC-midnight trading-date labels. fetch_twstock_ohlcv is labelled at Taipei midnight and
 # stays on the calendar floor.
 _TW_STOCK_DAILY_FETCHERS = frozenset((

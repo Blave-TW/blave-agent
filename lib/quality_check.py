@@ -383,6 +383,7 @@ _PRICE_OR_META_FETCHERS = {
     "fetch_twstock_price", "fetch_twstock_price_adj",
     "fetch_twstock_price_batch", "fetch_twstock_price_adj_batch", "fetch_twstock_wide",
     "fetch_twstock_ohlcv", "fetch_twstock_quote", "fetch_twstock_quote_batch", "fetch_usstock_price",
+    "fetch_forex_price",
     "fetch_twfutures_ohlcv", "fetch_twfutures_ohlcv_batch",
     "fetch_stock_futures_batch_daily",
     "fetch_twstock_ohlcv_symbols", "fetch_stock_futures_ohlcv_symbols",
@@ -634,7 +635,7 @@ _SPOT_FIX = ("The backtest clamps it to flat, same as live, but scans and walk-f
 # first day — it raises BatchIncomplete — so a batch strategy whose top-level START
 # is earlier (or can't be read) is "can't tell", see _TW_CDN_BATCH below.
 _DESKTOP_PUBLIC_DATA = frozenset({
-    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_usstock_price", "price_at",
+    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_usstock_price", "fetch_forex_price", "price_at",
     "fetch_fear_greed", "fetch_binance_ticker_24h",
     "fetch_tw_announcements_public", "fetch_tw_breadth_public", "fetch_twfutures_institutional_public",
     "fetch_txf_daily_public", "fetch_twmarket_index_public", "fetch_twmarket_institutional_public",
@@ -699,6 +700,7 @@ _TW_CDN_FIRST_DAY = "2010-01-04"   # = lib/data.py _TW_CDN_FIRST_DAY
 _DATA_INERT = frozenset({
     "DataAccessError", "BatchIncomplete", "UnknownFetcher", "TwPublicUnavailable", "TwCdnUnavailable",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "FeedNotPublished", "closed_bars_only", "live_feeds",
+    "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "us_live_strategy",
     "FEED_TIMING", "TW_FLOWS", "TWSE_INDUSTRY_NAMES", "PUBLIC_SOURCE_EN", "TW_CLOSED_TYPES",
 })
