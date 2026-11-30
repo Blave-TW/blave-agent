@@ -505,7 +505,7 @@ const libBag = (env) => LIB.bags[(env || libEnv()) === "cloud" ? "cloud" : "loca
 const libWhere = () => t(libEnv() === "cloud" ? "lib.where.cloud" : "lib.where.local");
 const libFx = () => Number(t("lib.fxRate")) !== 1;
 // 策略售價:外語面跟錢包付那個框同一個數(libWalletPrice,同網頁 amount 無條件進位);zh 照舊原值 TWD
-const libPriceText = (s) => (libFx() && typeof fxWallet === "function" ? (typeof s.price === "number" && isFinite(s.price) ? libWalletPrice(s.price) : null) : libAmount(s.price, t("lib.fxRate"), t("lib.currency"), LANG, true));
+const libPriceText = (s) => (libFx() ? (typeof s.price === "number" && isFinite(s.price) ? libWalletPrice(s.price) : null) : libAmount(s.price, t("lib.fxRate"), t("lib.currency"), LANG, true));
 // 錢包類:外語面同設定頁 fxWallet(1 位小數);zh 照舊
 const libBalanceText = (v) => (libFx() && typeof fxWallet === "function" && typeof v === "number" && isFinite(v) ? fxWallet(v) + " " + t("lib.currency") : libAmount(v, t("lib.fxRate"), t("lib.currency"), LANG, false)) || "—";
 // 兩句接起來:zh 全形句號後不留空格、en 留一個(brand 全形標點);不在字串表裡塞空格

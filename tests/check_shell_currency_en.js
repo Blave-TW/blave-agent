@@ -85,7 +85,7 @@ ok("② 刷了卡沒買成的金額照實(有卡 /purchase 與一步開通 card_
 ok("② 換算括號裡是不斷行空白(about 與數字、數字與 USD 之間都不能斷):en 字串與 fxUsd", STRINGS_EN_FX() && !/ /.test(en("fxParen(10)").slice(2)) && !/ /.test(en("fxLine(10)")) && en("fxParen(10)") === " (about\u00a010\u00a0USD)");
 ok("② 換算到 1 位小數是 0 的不出括號(不印 about\u00a00\u00a0USD)", en("fxParen(fxByRate(1)) + fxLine(fxByRate(1))") === "" && en("fxParen(fxByRate(2))") === " (about\u00a00.1\u00a0USD)");
 ok("② 非整數售價照實寫到 2 位小數(api 照原值刷卡)", en("libTwd(99.5)") === "99.5 TWD" && en("libTwd(300)") === "300 TWD" && zh("libTwd(99.5)") === "99.5 TWD");
-ok("② 錢包付的策略售價:無條件進位到 0.1、整數不帶 .0(同網頁 library_rules amount);餘額照舊 fxWallet 四捨五入", en("libWalletPrice(50)") === "1.7 USD" && en("libWalletPrice(31)") === "1.1 USD" && en("libWalletPrice(30)") === "1 USD"
+ok("② 錢包付的策略售價:無條件進位到 0.1、整數不帶 .0(同網頁 library_rules amount);餘額照舊 fxWallet 四捨五入", en("libWalletPrice(50)") === "1.7 USD" && en("libWalletPrice(30.01)") === "1.1 USD" && en("libWalletPrice(31)") === "1.1 USD" && en("libWalletPrice(30)") === "1 USD"
   && en("fxWallet(31)") === "1.0");
 // Wei 11-30:同一支策略的外幣售價處處同一個數:列表／鈕(libPriceText)＝錢包付的框(libWalletPrice),跟網頁同一套(進位到 0.1)
 ok("② 策略售價 en:列表價 = 錢包付的框(100 → 3.4、500 → 16.7、300 → 10 USD);zh 照舊原值 TWD",
