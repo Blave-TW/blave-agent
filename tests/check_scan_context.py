@@ -43,7 +43,15 @@ SAMPLES = {
     "ladder_roll": 'SYMBOL = "TMF"\nFEE = 0.0005\n' + "def compute_signals(df):\n"
                    "    settle = txf_settlement_mask(df.index)\n"
                    "    return ladder_position(df.close > 1, df, [0.02]), settle\n",
+    "synthetic": HEAD + "import numpy as np\ndef compute_signals(df):\n    rng = np.random.default_rng(7)\n"
+                 "    return (df.close > rng.normal(size=len(df))).astype(float)\n",
 }
+# spec agent-no-synthetic-klines §4.2: every spelling the synthetic check reads, seeded or not; and what it must not read
+SYNTH_HITS = ["import random\nx = random.random()\n", "from random import gauss\n", "import numpy as np\nx = np.random.rand(3)\n",
+              "import numpy\nnumpy.random.seed(1)\n", "from numpy.random import default_rng\nr = default_rng(1)\n",
+              "from numpy import random\n", "import numpy.random as npr\n", "from scipy import stats\nx = stats.norm.rvs(size=3)\n"]
+SYNTH_MISSES = ["# np.random.normal in a comment\nx = 1\n", 's = "np.random.rand and import random"\n',
+                "from lib.data import fetch_kline\nrandomize = 1\n", "import numpy as np\nx = np.arange(3)\n"]
 CLEAN = HEAD + 'PLOT_SERIES = {"MA": ("ma", {})}\ndef compute_signals(df):\n' \
         '    df["ma"] = df.close.rolling(5).mean()\n    return (df.close > df["ma"]).astype(float)\n'
 
@@ -77,9 +85,15 @@ check(set(qc.CHECK_LEVELS) == registry, f"CHECK_LEVELS lists exactly the registr
 check(set(SAMPLES) == set(qc.CHECK_LEVELS), f"one sample per check id (missing: {sorted(set(qc.CHECK_LEVELS) - set(SAMPLES))})")
 warn_ids = {c for c, lv in qc.CHECK_LEVELS.items() if lv == "WARNING"}
 check(set(qc.EDIT_FIX) == warn_ids, "every WARNING id has its edit fix wording")
-check(set(qc.USER_EFFECT) == {w for w in warn_ids if not qc.BLOCKS_IN.get(w)},
+check(set(qc.USER_EFFECT) == {w for w in warn_ids if not {"install", "fork"} <= set(qc.BLOCKS_IN.get(w, ()))},
       "every WARNING id that install/fork run as is has its user sentence")
-check(qc.BLOCKS_IN == {"template": ("install", "fork")}, "only an unfinished template blocks by context (install, fork)")
+check(qc.BLOCKS_IN == {"template": ("install", "fork"), "synthetic": ("edit",)},
+      "an unfinished template blocks install / fork; random numbers block edit only")
+for src in SYNTH_HITS:
+    check({f["check"] for f in qc.check(path_of(HEAD + src + SIGNAL))} == {"synthetic"}, f"synthetic reads {src.splitlines()[-1]!r}")
+for src in SYNTH_MISSES:
+    check(not any(f["check"] == "synthetic" for f in qc.check(path_of(HEAD + src + SIGNAL))), f"synthetic ignores {src.splitlines()[-1]!r}")
+check(qc.EDIT_FIX["synthetic"] == "remove the random numbers", "synthetic's edit fix is only 'remove the random numbers' (a seed does not pass)")
 
 for cid, src in SAMPLES.items():
     found = qc.check(path_of(src))
@@ -90,7 +104,7 @@ for cid, src in SAMPLES.items():
 STOP = {
     "install": ["Stop", "do not install it", "delete this file (in a bundle, only this file)", "why it was not installed"],
     "fork": ["Stop", "create no fork", "delete this file"],
-    "edit": ["Do not backtest or submit", "fix every critical finding", "run this check again"],
+    "edit": ["Do not backtest or submit", "run this check again"],
 }
 GO = {
     "install": ["Go on with the install flow", "the steps after its quality scan (move, then run as that flow says)", "run it unchanged", "do not edit the code",
@@ -113,12 +127,20 @@ for cid, src in SAMPLES.items():
         want = list(STOP[ctx] if blocked else GO[ctx])
         if not blocked:
             want.append(qc.EDIT_FIX[cid] if ctx == "edit" else qc.USER_EFFECT[cid])
+        elif ctx == "edit":   # a critical says fix the criticals; a warning that blocks here names its own fix
+            want.append("fix every critical finding" if level == "CRITICAL" else qc.EDIT_FIX[cid])
         check(lines[0] == want_result and rc == (2 if blocked else 1) and nxt.startswith("NEXT: ")
               and all(w in nxt for w in want) and "Move it into strategies" not in nxt,
               f"{cid} × {ctx}: {want_result}, NEXT says {want} ({nxt[:90]!r})")
         body_ = lines[:1] + lines[2:] + ["", plain[-1]]
-        if blocked and level == "WARNING":   # only the verdict line differs from the old output
+        if blocked and level == "WARNING":   # the verdict line, and the blocked lines' ❌ for ⚠️, differ from the old output
             body_[0] = plain[0]
+            check(any(x.startswith("❌ ") for x in lines[2:4]) and any(x.lstrip().startswith("❌ Line") for x in lines)
+                  and not any(x.lstrip().startswith("⚠️  Line") for x in lines),
+                  f"{cid} × {ctx}: the blocked warning is shown with ❌, header too")
+            body_ = [x.replace("❌ ", "⚠️  ", 1) if x.lstrip().startswith("❌ Line") or x.startswith("❌ ") else x for x in body_]
+        if ctx == "edit" and blocked and level == "WARNING":
+            check("fix every critical finding" not in nxt, f"{cid} × edit: no critical to fix, NEXT does not say so")
         check(plain == body_ and "NEXT:" not in "\n".join(plain),
               f"{cid} × {ctx}: everything else line for line as without --context")
     check(not any(w in "\n".join(cli("quality_check.py", src, "--context", c)[1]) for c in qc.CONTEXTS

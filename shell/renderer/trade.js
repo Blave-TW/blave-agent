@@ -2522,6 +2522,7 @@ function trRejectSentence(rc) {
   if (rc.code === "US_SYMBOL") return t("tr.usSymbol.rejected", { name, more });   // 美股訊號策略(runtime _us_signal_refusal),同網頁一碼一句
   if (rc.code === "US_VENUE") return t("tr.usVenue.rejected", { name, more });
   if (rc.code === "FX_NO_LIVE") return t("tr.fxNoLive.rejected", { name, more });   // 外匯策略(runtime _fx_refusal),同網頁一碼一句
+  if (rc.code === "STALE_BACKTEST") return t("tr.staleBacktest.rejected", { name });   // 程式在最後一次成功回測之後改過(runtime _stale_backtest_refusal),同網頁一碼一句
   // 綁的加密交易所沒有這支的下單標的(runtime _venue_symbol_refusal):合約／現貨各一句,標的與交易所照原句填;超過五檔列五檔再接「等 N 檔」(同網頁);原句形狀對不上就照原文那句
   const vs = rc.code === "VENUE_SYMBOL" ? rc.venueSymbol : null;
   if (vs) { const n = vs.total && vs.total > vs.syms.length ? vs.total : vs.syms.length;

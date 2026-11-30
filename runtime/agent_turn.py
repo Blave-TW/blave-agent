@@ -2237,7 +2237,7 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S):
     for f in os.listdir(d):
         p = os.path.join(d, f)
         try:
-            if f.endswith(".json") and now - os.path.getmtime(p) > ITER_LEDGER_KEEP_S:
+            if f.endswith((".json", ".json.lock")) and now - os.path.getmtime(p) > ITER_LEDGER_KEEP_S:
                 os.remove(p)
         except OSError:
             pass
@@ -2270,12 +2270,32 @@ def iterate_stop(stopped, fault_code, wall_expired):
     return "fault" if fault_code else "done"
 
 
+_BT_FLAGS = ("no_source", "nomatch")
+_BT_FLAGS_MAX = 20
+
+
+def bt_flag_chunks(turn_id):
+    """這一輪回測記進迭代帳的 bt_flagged(lib/runner → lib/iterate.flag_backtest),一筆一則 chunk;怪值丟掉。"""
+    try:
+        led = atomic_file.load_json(os.path.join(WORKSPACE, "state", "iterate", turn_id + ".json"), encoding="utf-8")
+    except (OSError, ValueError):
+        return []
+    flags = led.get("flags") if isinstance(led, dict) else None
+    return [{"type": "bt_flagged", "why": w} for w in (flags if isinstance(flags, list) else [])[:_BT_FLAGS_MAX]
+            if w in _BT_FLAGS]
+
+
 def iterate_turn_end(sink, turn_id, stop, env):
     """回合不論怎麼結束都收場(稽核 M2):這一輪留著沒收的場由 lib 收(放回最好那輪、靜默重跑補成交測試;按了停止照原樣關、不重跑),
     每一場送一則 auto_iter chunk(done 之前):電腦版外殼記 auto_iter_done／auto_iter_rounds,雲端 api 記 metric。
+    這一輪回測的 bt_flagged 在收場之前讀、先送(收場的靜默重跑不算這一輪的回測)。
     LLM 不在這條路上;壞了只記 log,不影響回合。"""
     if not os.path.isfile(os.path.join(WORKSPACE, "state", "iterate", turn_id + ".json")):
         return []
+    flagged = bt_flag_chunks(turn_id)
+    if isinstance(sink, WebSink):
+        for chunk in flagged:
+            sink._send(dict(chunk))
     interp = sys.executable if _desktop_surface(sink) else ("python" if platform.system() == "Windows" else "python3")
     res = {}
 
@@ -2304,8 +2324,8 @@ def iterate_turn_end(sink, turn_id, stop, env):
         sessions = json.loads(lines[-1]) if lines else []
     except (OSError, subprocess.SubprocessError, ValueError) as e:
         print(f"[agent_turn] iterate close failed: {type(e).__name__}", file=sys.stderr)
-        return []
-    out = []
+        return flagged
+    out = list(flagged)
     for x in sessions if isinstance(sessions, list) else []:
         tier, st, n = x.get("tier"), x.get("stop"), x.get("rounds")
         if tier not in ITER_TIERS or st not in _ITER_STOPS or not isinstance(n, int):

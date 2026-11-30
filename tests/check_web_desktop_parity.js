@@ -1309,6 +1309,15 @@ for (const lang of ["zh", "en"]) {
   ok("網頁不再有舊的一整句 workspace_cx_paper_how_p(拆成清單後留著就是兩套字)", !/workspace_cx_paper_how_p/.test(web));
 }
 // 0.1.59 小項(Wei 11-20):優化工具列〔重算權重〕與上次計算時間、存金額被拒 VENUE_SYMBOL 那一句(標的分隔同一份)——zh / en 逐字一致,任一邊找不到也算紅
+// 0.1.66 存金額被拒 STALE_BACKTEST 那一句(spec agent-no-synthetic-klines §4.3):zh / en 逐字一致,任一邊找不到也算紅;兩邊都一碼一句、名字換顯示名
+{ for (const lang of ["zh", "en"]) {
+    const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+    const d = dp["tr.staleBacktest.rejected"], w = wp["workspace_pf_rej_stale_backtest"];
+    ok(`0.1.66 STALE_BACKTEST 的字 ${lang} 兩邊逐字一致`, typeof d === "string" && !!d && d === w, d + " vs " + w);
+  }
+  ok("STALE_BACKTEST 兩邊都接上:網頁 PF_REJECT_RE 收這個碼、pfRejectText 一碼一句;電腦版 trRejectSentence 一碼一句",
+    /PF_REJECT_RE = [^\n]*\|STALE_BACKTEST\)/.test(web) && /m\[1\] === "STALE_BACKTEST"\) return tplText\(I18N\.pfRejStaleBacktest/.test(web)
+    && /rc\.code === "STALE_BACKTEST"\) return t\("tr\.staleBacktest\.rejected"/.test(desk)); }
 { const PAIRS = { "mg.why.rerun": "workspace_mg_why_rerun", "mg.lastRun": "workspace_mg_last_calc", "tr.venueSymbol.rejected": "workspace_pf_rej_venue_symbol",
     "tr.venueSymbol.rejectedSpot": "workspace_pf_rej_venue_symbol_spot", "tr.venueSymbol.more": "workspace_pf_rej_venue_symbol_more", "wf.listSep": "workspace_pf_rej_sym_sep" };
   for (const lang of ["zh", "en"]) {

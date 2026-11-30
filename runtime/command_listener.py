@@ -4384,6 +4384,36 @@ def _sinopac_trades():
         return False
 
 
+def _stale_backtest_refusal(name):
+    """STALE_BACKTEST: the strategy file is not the code of its last successful backtest. A refused backtest
+    (look-ahead, pinned END, settlement mask) leaves the previous stats.json in the picker; funding it would trade
+    the refused code. Compared against the versions index (a version is minted only by a successful backtest;
+    stats.json is rewritten by any 更新績效 of an unfunded member), read-only and without importing workspace
+    code (same reads as _refresh_plan / _file_is_version). Every venue, paper included. Not judged (fail-open):
+    never versioned, index unreadable, no stored hash to compare, Type B (no run(), no index)."""
+    import strategy_reporter
+    if not _strategy_has_interval(name):
+        return None
+    try:
+        with open(os.path.join(WORKSPACE, "strategies", name, "strategy.py"), "rb") as f:
+            src = f.read()
+        idx = atomic_file.load_json(_versions_path(name, "index.json"), encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(idx, dict):
+        return None
+    items = idx.get("items") if isinstance(idx.get("items"), list) else []
+    cur = idx.get("current")
+    want = [_version_code_hash(name, cur)] if isinstance(cur, int) and not isinstance(cur, bool) else []
+    # a rename in chat that the index has not caught up with: any stored version's code counts (_refresh_plan)
+    want += [i.get("code_hash") for i in items if isinstance(i, dict)]
+    want = [h for h in want if isinstance(h, str) and h]
+    if not want or any(strategy_reporter.hash_matches(src, h) for h in want):
+        return None
+    return (f"STALE_BACKTEST: 「{name}」的程式在最後一次回測之後改過,要先回測成功才能自動下單"
+            "——到「選擇策略」取消勾選後再儲存,或請 agent 重跑回測")
+
+
 def _cmd_amounts(args):
     """策略下單金額 — the 下單設定 page's save button.
 
@@ -4560,6 +4590,10 @@ def _cmd_amounts(args):
                     "——請改綁台灣期貨商,或取消勾選後再儲存")
     for k in clean:
         why = _fx_refusal(k) or _us_signal_refusal(k, cfg["exchanges"].get(k))
+        if why:
+            raise ValueError(why)
+    for k in sorted(newly_funded):
+        why = _stale_backtest_refusal(k)
         if why:
             raise ValueError(why)
     # only on unfunded→funded: a venue delisting a running member must not lock its config out of

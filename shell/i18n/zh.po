@@ -9897,6 +9897,10 @@ msgstr "「{name}」{more}用到外匯日線，只能回測。到「選擇策略
 msgid "tr.usVenue.rejected"
 msgstr "「{name}」{more}的下單標的在這家交易所沒有對應的股票永續。改綁有這檔股票永續的交易所，或到「選擇策略」取消勾選後再儲存。"
 
+# runtime _stale_backtest_refusal(STALE_BACKTEST):策略檔對不上最後一次成功回測出的版本(一次只點名一支,不帶 {more});同網頁 workspace_pf_rej_stale_backtest
+msgid "tr.staleBacktest.rejected"
+msgstr "「{name}」回測後改過程式碼，要回測成功才能自動下單。請 agent 重跑回測，或到「選擇策略」取消勾選後再儲存。"
+
 # runtime _venue_symbol_refusal(VENUE_SYMBOL):綁的加密交易所沒有這支的下單標的,合約／現貨照原句分兩句。{venue} 是交易所品牌名(runtime 原句的那個),{symbol} 用 wf.listSep 接好(同網頁 workspace_pf_rej_venue_symbol／_spot)
 msgid "tr.venueSymbol.rejected"
 msgstr "「{name}」的下單標的 {symbol} 在 {venue} 沒有可下單的合約。請 agent 改成 {venue} 有的標的，或到「選擇策略」取消勾選後再儲存。"
@@ -12097,6 +12101,10 @@ msgstr "答案鈕出現幾顆、按了第幾顆或改自己打，不含選項文
 # 0.1.59 海外(lib_mkt／lib_use_mkt／wd_mkt):只記市場代號,不記策略 id 或名稱。隱私政策附錄那句由 Wei 定稿
 msgid "priv.c.feat.13"
 msgstr "策略庫與資料清單切到哪個市場、裝的策略屬哪個市場"
+
+# 0.1.66 回測資料來源(bt_flagged):只記 no_source／nomatch,不記策略、標的與程式碼。隱私政策附錄那句由 Wei 定稿
+msgid "priv.c.feat.14"
+msgstr "回測時，記價格是不是用 Blave 的資料函式取得，不含策略與標的"
 
 msgid "p3.f.trialConvert"
 msgstr "開雲端主機會結束試用，今天付第一期：{tier}合計 {p} TWD。"

@@ -124,6 +124,48 @@ ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
 
+def _flags(close_ok):
+    """spec agent-no-synthetic-klines §6: the turn's bt_flagged values (lib/runner → lib.iterate.flag_backtest) leave as one
+    chunk each, read before the close (its quiet rerun is not this turn's backtest), sent whether or not the close worked."""
+    tid = "12" * 8
+    led = at.write_iterate_ledger(tid, "full", "做一支策略")
+    led["flags"] = ["no_source", "nomatch", "evil", None, "no_source"] + ["nomatch"] * 30
+    json.dump(led, open(os.path.join(WS, "state", "iterate", tid + ".json"), "w"))
+    seen_flags = []
+
+    class R:
+        returncode, stderr, stdout = 0, "", json.dumps([{"tier": "full", "stop": "done", "rounds": 2}])
+
+    def run(argv, **kw):
+        seen_flags.append(json.load(open(os.path.join(WS, "state", "iterate", tid + ".json"))).get("flags"))
+        led2 = dict(led, flags=led["flags"] + ["no_source"])   # the close's own rerun flags after the read
+        json.dump(led2, open(os.path.join(WS, "state", "iterate", tid + ".json"), "w"))
+        if not close_ok:
+            raise OSError("no python")
+        return R
+    real = at.subprocess.run
+    at.subprocess.run = run
+    out = io.StringIO()
+    try:
+        real_out, sys.stdout = sys.stdout, out
+        try:
+            got = at.iterate_turn_end(local, tid, "done", {})
+        finally:
+            sys.stdout = real_out
+    finally:
+        at.subprocess.run = real
+    sent = [json.loads(x[9:]) for x in out.getvalue().splitlines() if x.startswith("@@BLAVE@@")]
+    flags = [{"type": "bt_flagged", "why": w} for w in ["no_source", "nomatch", "no_source"] + ["nomatch"] * 15]
+    want = flags + ([{"type": "auto_iter", "done": "full.done", "rounds": "2_3"}] if close_ok else [])
+    return (got == want and [{k: v for k, v in c.items() if k != "session_id"} for c in sent] == want
+            and len(seen_flags) == 1), (got, sent)
+
+
+ok("turn end: bt_flagged chunks from the ledger (first 20 entries, unknown values dropped), before auto_iter", lambda: _flags(True))
+ok("…sent even when the close fails", lambda: _flags(False))
+ok("bt_flagged values and cap match lib/iterate.py", lambda: (at._BT_FLAGS == li.BT_FLAGS and at._BT_FLAGS_MAX == li.BT_FLAGS_MAX, ""))
+
+
 def _pings(stop):
     """audit 0.1.59 M1: the shell kills a runtime silent for STOP_KILL_MS (5 s) after Stop; the close runs after
     turn_stop's pings ended, so the runtime pings by itself while it waits (every gap < 2 s, like turn_stop)."""
@@ -157,6 +199,8 @@ MAIN = open(os.path.join(ROOT, "shell", "main.js"), encoding="utf-8").read()
 TEL = open(os.path.join(ROOT, "shell", "telemetry.js"), encoding="utf-8").read()
 ok("shell: --iter-tier from account_status.iterate_tier (Blave AI), own engine full, unknown basic", lambda: (
     '"--iter-tier", iterTier,' in MAIN and 'const iterTier = !useBlave ? "full" : lastAcct && Date.now() - lastAcct.at <= ACCT_FRESH_MS && lastAcct.body.iterate_tier === "full" ? "full" : "basic";' in MAIN, ""))
+ok("shell: bt_flagged chunk → bt_flagged telemetry, not sent to the window", lambda: (
+    'if (c && c.type === "bt_flagged") { tm().track("bt_flagged", { why: c.why }); continue; }' in MAIN, ""))
 ok("shell: auto_iter chunk → auto_iter_done／auto_iter_rounds, not sent to the window", lambda: (
     'if (c && c.type === "auto_iter") { tm().track("auto_iter_done", { r: c.done }); tm().track("auto_iter_rounds", { n: c.rounds }); continue; }' in MAIN, ""))
 ok("telemetry.js whitelists exactly the runtime's values", lambda: (lambda m, r: (
