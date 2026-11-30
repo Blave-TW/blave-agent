@@ -5063,7 +5063,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_machine_woke: "Computer woke; trading resumed", ev_machine_woke_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals.",
   ev_machine_woke_held_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes.",
   dur_min: "{m} min", dur_hour: "{h} h", dur_hour_min: "{h} h {m} min",
-  ev_protect_not_resized: "Stop-loss / take-profit not resized", side_long: "long", side_short: "short",
+  ev_protect_not_resized: "Stop-loss / take-profit not resized", side_long: "long", side_short: "short", side_none: "position",
   ev_protect_not_resized_up_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The added part has no exchange stop. Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app.",
   ev_protect_not_resized_down_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The stop is now larger than the position, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app.",
   ev_protect_not_resized_partial_n: "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it. To have it follow the new size, adjust it in the {venue} app.",
@@ -5670,14 +5670,14 @@ const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
 const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
-// 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到連後面的空格一起拿掉)、{venue}(交易所名由呼叫端給)
+// 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)
 function p1Fill(note, p, venue) {
   if (typeof note !== "string" || !p) return note;
   const keys = [];
   for (const k of String(p.keys || "").split(/,\s*/)) { const x = k.replace(/\(.*$/, "").split("#")[0].replace(/@spot$/, "").trim(); if (x && keys.indexOf(x) < 0) keys.push(x); }
   const m = typeof p.minutes === "number" && isFinite(p.minutes) && p.minutes >= 0 ? Math.floor(p.minutes) : 0, h = Math.floor(m / 60);
   const d = String((h ? (m % 60 ? tmLabels.dur_hour_min : tmLabels.dur_hour) : tmLabels.dur_min) || "").replace("{h}", String(h)).replace("{m}", String(h ? m % 60 : m));
-  const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : "") || "";
+  const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : uiLang === "zh" ? "" : tmLabels.side_none) || "";
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
     .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }

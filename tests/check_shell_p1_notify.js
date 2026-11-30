@@ -267,12 +267,14 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
 { // 停損停利沒跟上部位數量(protect_not_resized,P2;Wei 11-29 定事件列＋本機推播):發通知、不亮紅點;內文照 reason／change 選、代入標的、多空、交易所
   o = p1Pick([ev(950, "protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", reason: "failed", change: "up" })], 949, NOW);
   t("protect_not_resized 發本機通知(P2_NOTIFY_TYPES)", types(o) === "protect_not_resized:950" && P2_NOTIFY_TYPES.indexOf("protect_not_resized") >= 0);
-  var tmLabels = { side_long: "多單", side_short: "空單" };
-  t("內文 {symbol}／{side}／{venue} 代入(交易所兩處都換、@spot 拿掉);side 認不得連後面的空格一起拿掉",
-    p1Fill("{venue} 上 {symbol} {side}部位大小變了。到 {venue} App 調整。", { symbol: "BTCUSDT@spot", side: "short" }, "StockCoin")
-      === "StockCoin 上 BTCUSDT 空單部位大小變了。到 StockCoin App 調整。"
-    && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT", side: "x" }, "OKX") === "Your ETHUSDT on OKX."
-    && p1Fill("{symbol} {side}部位", { symbol: "ETHUSDT" }, "") === "ETHUSDT 部位");
+  var tmLabels = { side_long: "多單", side_short: "空單", side_none: "position" }, uiLang = "zh";
+  const zhFill = p1Fill("{venue} 上 {symbol} {side}部位大小變了。到 {venue} App 調整。", { symbol: "BTCUSDT@spot", side: "short" }, "StockCoin"),
+    zhNone = p1Fill("{symbol} {side}部位", { symbol: "ETHUSDT" }, "");
+  uiLang = "en";
+  t("內文 {symbol}／{side}／{venue} 代入(交易所兩處都換、@spot 拿掉);side 讀不到時 en 寫 position、zh 連後面的空格一起拿掉(同 api)",
+    zhFill === "StockCoin 上 BTCUSDT 空單部位大小變了。到 StockCoin App 調整。" && zhNone === "ETHUSDT 部位"
+    && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT", side: "x" }, "OKX") === "Your ETHUSDT position on OKX."
+    && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT" }, "OKX") === "Your ETHUSDT position on OKX.");
   t("接線:protect 變體照 reason／change 選(partial 先看、down 次之、其餘 up),交易所名傳給 p1Fill",
     /const protect = e\.type === "protect_not_resized" && e\.payload \? \(e\.payload\.reason === "partial" \? "_partial" : e\.payload\.change === "down" \? "_down" : "_up"\) : "";/.test(src)
     && /p1Fill\(tmLabels\["ev_" \+ e\.type \+ \(variant \|\| protect\) \+ "_n"\] \|\| tmLabels\["ev_" \+ e\.type \+ "_n"\], e\.payload, protect && venueName\(e\.payload\.venue\)\)/.test(src));
