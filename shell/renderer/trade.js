@@ -1781,7 +1781,7 @@ function envOpenCard(view, pv, v, mo, err) {
   // included 只看資料權限:方案到期等續扣那幾小時,沒 API 方案的人也在這格。renderer 拿不到 API 方案旗標,有方案列就不講
   else if (view === "start") msg = !mo ? "" : pv !== "included" ? t("pv.f.plan.m") : acct && acct.plan && acct.plan.tier ? "" : t("env.open.included");
   else if (view === "web") msg = (typeof p3Live === "function" && p3Live()) ? "" : t("env.open.planOn");   // v3:888 階不含主機
-  else if (view === "repay") msg = t(v.gu ? "env.open.repay" : "env.open.repayNoNum", v);
+  else if (view === "repay") msg = t("env.open.repay" + (acctNoCard(acct) ? "NoCard" : "") + (v.gu ? "" : "NoNum"), v);
   return { head: view === "repay" ? "env.open.failH" : "env.open.h", tag, more: pitch, note: pitch ? t("env.open.lead") : trial && mo && !(typeof p3TrialV3 === "function" && p3TrialV3()) ? t("env.open.trialOff") : "", msg };   // v3:試用中開主機會結束試用、付第一期,不是「不另收」
 }
 /* 側欄策略列名字前的綠呼吸點——照網頁 stratRunState(Wei 10-14,web 9c1d768c):點 = 這支在配置裡、主機照 K 線週期在算它的訊號。

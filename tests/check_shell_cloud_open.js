@@ -40,6 +40,7 @@ function paint(lang, kind, token, pv, o) {
     p3TrialV3: () => !!o.p3trial, planMo: () => mo, planFailing: () => false, planRepay() {}, planPriceOk: (v) => (mo ? !!v.pr : !!(v.p && v.h)), bindGo: (n) => seen().push("bind:" + n), planWebGo() {}, planHostGo() {}, trackFeature: (n) => seen().push("feature:" + n) };
   env.cloudPricingGo = new Function("trackFeature", "window", "LANG", cut(app, "cloudPricingGo") + "\nreturn cloudPricingGo;")(env.trackFeature, env.window, lang);
   env.cloudWebGo = () => {};
+  env.acctNoCard = new Function(app.match(/^const acctNoCard = [^\n]*$/m)[0] + "\nreturn acctNoCard;")();
   env.pvK = (k) => (mo ? k + ".m" : k); env.planTrialCx = () => false;
   const lines = new Function("t", "pvK", "planMo", "planTrialCx", "acct", cut(app, "pvCardFoot") + "\n" + cut(app, "planTrialLine") + "\nreturn { pvCardFoot, planTrialLine };")(t, env.pvK, env.planMo, env.planTrialCx, ac);
   Object.assign(env, lines);
@@ -95,6 +96,11 @@ for (const lang of ["zh", "en"]) {
   const rp = paint(lang, "none", true, "payFail", { mo: true, v: { gu: "12/08", x: "14,400", cy: "annual" } }), rp0 = paint(lang, "none", true, "payFail", { mo: true });
   ok(lang + " 扣款失敗:標題換掉、主鈕重新付款、補「資料已暫停」;右上不擺價格;日期拿不到退不帶日期那句", rp.page.kids[0].textContent === S["env.open.failH"] && mainBtn(rp).textContent === S["plan.repay"] && !one(rp, "cv-pr")
     && one(rp, "cv-slot").textContent === sub("env.open.repay", { gu: "12/08" }) && one(rp0, "cv-slot").textContent === S["env.open.repayNoNum"] && !one(rp, "ln-arrow"), rp.text);
+  const NC = [{ has_card: false }, { reason: "NO_CARD" }].map((a) => [paint(lang, "none", true, "payFail", { mo: true, acct: a, v: { gu: "12/08" } }), paint(lang, "none", true, "payFail", { mo: true, acct: a })]);
+  const hc = paint(lang, "none", true, "payFail", { mo: true, acct: { has_card: true }, v: { gu: "12/08" } });
+  ok(lang + " 扣款失敗、沒綁卡(has_card=false 或舊 api 的 NO_CARD):講每天看錢包,不講重刷卡;有日期帶日期;有卡照舊", NC.every(([a, b]) => one(a, "cv-slot").textContent === sub("env.open.repayNoCard", { gu: "12/08" }) && one(b, "cv-slot").textContent === S["env.open.repayNoCardNoNum"] && mainBtn(a).textContent === S["plan.repay"])
+    && !/卡只在|retry the card/.test(S["env.open.repayNoCard"] + S["env.open.repayNoCardNoNum"]) && S["env.open.repayNoCard"].includes("{gu}") && !S["env.open.repayNoCardNoNum"].includes("{")
+    && one(hc, "cv-slot").textContent === sub("env.open.repay", { gu: "12/08" }), NC[0][0].text);
   // 現行 api 下開通頁的錯誤只剩 plan.err.server(planWatch:啟動中掉回 none);換卡／儲值那幾種隨 planGo 刪了
   const er = paint(lang, "none", true, "plan", { mo: true, err: { key: "plan.err.server" } }), er0 = paint(lang, "none", true, "plan", { mo: true });
   ok(lang + " 操作失敗:訊息格讓給錯誤句、不招攬;主鈕照這一格原本那顆,不另換成換卡／儲值", one(er, "plan-err").textContent === S["plan.err.server"] && !one(er, "cv-slot") && !one(er, "cv-note") && !one(er, "ln-arrow")
@@ -135,7 +141,7 @@ for (const lang of ["zh", "en"]) {
     && /\.cv-ce, \.cv-st \{ margin: auto; width: 100%; max-width: 400px; padding-bottom: var\(--space-48\); \}/.test(css2) && !/cv-desc/.test(html + trade) && /<div class="trv" id="cv-empty" hidden>\s*<!--[^\n]*-->\s*<h2 class="sr-only" id="cv-h" tabindex="-1"/.test(html), html.slice(html.indexOf('id="cv-empty"'), html.indexOf('id="cv-empty"') + 200));
   const sent = (s, lang) => s.split(lang === "zh" ? /[。！？]/ : /(?<=[.!?])\s+/).map((x) => x.trim()).filter(Boolean);
   const cnt = (p, lang) => (lang === "zh" ? (p.replace(/\{[a-z]+\}/g, "字").replace(/[0-9A-Za-z][0-9A-Za-z,.\-]*/g, "字").match(/[一-鿿字]/g) || []).length : p.split(/\s+/).length);
-  const NEWK = ["env.open.h", "env.open.lead", "env.open.pend", "env.open.trialOffer", "env.open.offer", "env.open.included", "env.open.trial", "env.open.trialOff", "env.open.planOn", "env.open.repay", "env.open.repayNoNum", "env.empty.starting", "env.empty.unknown", "wc.stopped", "onb.wait"];
+  const NEWK = ["env.open.h", "env.open.lead", "env.open.pend", "env.open.trialOffer", "env.open.offer", "env.open.included", "env.open.trial", "env.open.trialOff", "env.open.planOn", "env.open.repay", "env.open.repayNoNum", "env.open.repayNoCard", "env.open.repayNoCardNoNum", "env.empty.starting", "env.empty.unknown", "wc.stopped", "onb.wait"];
   const long = []; for (const l of ["zh", "en"]) for (const k of NEWK) for (const p of sent(STR[l][k], l)) if (cnt(p, l) > (l === "zh" ? 25 : 16)) long.push(l + ":" + k + ":" + cnt(p, l));
   ok("新字串密度:zh 一句 ≤25 字、en 一句 ≤16 詞", long.length === 0, long.join()); }
 

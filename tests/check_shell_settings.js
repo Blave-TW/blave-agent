@@ -1152,6 +1152,9 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     PV_PR = 1440;
     const pf = paintOf({ ...MO, data_access: "payment_failed" });
     ok("方案扣款失敗(沒有主機):紅點「扣款失敗」、唯一的鈕是〔重新付款〕(外開網站方案頁),不出儲值", /^plan-st bad:pv\.st\.payFail/.test(pf.st) && JSON.stringify(pf.acts) === JSON.stringify([["btn-fill", "plan.repay", false]]) && (seen.length = 0, pf.btns[0]._click(), seen.join() === "repay"));
+    ok("…說明分有卡沒卡:有卡(或舊 api 沒 has_card)講第 1、3、6 天重刷;沒綁卡(has_card=false、舊 api 的 NO_CARD)講每天看錢包,鈕照舊",
+      pf.lead === "pv.d.payFail" && paintOf({ ...MO, data_access: "payment_failed", has_card: true }).lead === "pv.d.payFail"
+      && [{ has_card: false }, { reason: "NO_CARD" }].every((a) => { const r = paintOf({ ...MO, data_access: "payment_failed", ...a }); return r.lead === "pv.d.payFailNoCard" && JSON.stringify(r.acts) === JSON.stringify([["btn-fill", "plan.repay", false]]); }), pf.lead);
     PV_U = "10 月 17 日";
     const pw = paintOf({ ...MO, data_access: "included", plan: { state: "none", tier: "windows_max", label: "Max", paid_until: AHEAD } });
     ok("方案有效、沒有主機(planOn):狀態「方案有效」、標題沿用「資料可以用了」(不跟 chip 重講)、講哪一階含資料(api 的 label);鈕 = 〔前往網頁管理〕(取消、換卡在方案頁)+ 描邊的〔到網站開雲端主機〕(外開,記 cloud_open_web;沒有非做不可的事,不實心),不出開通價與啟動鈕",

@@ -3265,6 +3265,12 @@ msgstr "Blave 資料已暫停。卡只在失敗後第 1、3、6 天重刷，{gu}
 msgid "env.open.repayNoNum"
 msgstr "Blave 資料已暫停。卡只在失敗後第 1、3、6 天重刷。"
 
+msgid "env.open.repayNoCard"
+msgstr "Blave 資料已暫停。錢包每天檢查一次，夠一期就扣，{gu}方案結束。"
+
+msgid "env.open.repayNoCardNoNum"
+msgstr "Blave 資料已暫停。錢包每天檢查一次，夠一期就扣。"
+
 msgid "env.empty.unknown"
 msgstr "查不到這個帳號的狀態。"
 
@@ -8897,6 +8903,9 @@ msgstr "方案扣款沒成功，Blave 資料先暫停"
 msgid "pv.d.payFail"
 msgstr "卡只在失敗後第 1、3、6 天重刷。到網站換卡或重新付款，扣款成功資料就恢復。"
 
+msgid "pv.d.payFailNoCard"
+msgstr "錢包每天檢查一次，夠一期就扣。到網站儲值或重新付款，扣款成功資料就恢復。"
+
 msgid "plan.repay"
 msgstr "重新付款"
 
@@ -9064,7 +9073,7 @@ msgid "pv.f.running.noPayNoServer"
 msgstr "下次扣款 {u}：錢包不夠、也沒有綁卡，到時扣不到 Blave 資料會暫停"
 
 msgid "pv.f.running.failNoServer"
-msgstr "扣款失敗，卡只在第 1、3、6 天重刷，{gu}方案結束"
+msgstr "扣款失敗，卡只在失敗後第 1、3、6 天重刷，{gu}方案結束"
 
 msgid "perf.btn"
 msgstr "更新績效"

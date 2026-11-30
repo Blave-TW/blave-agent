@@ -3244,6 +3244,12 @@ msgstr "Blave data is paused. We retry the card only on days 1, 3 and 6 after th
 msgid "env.open.repayNoNum"
 msgstr "Blave data is paused. We retry the card only on days 1, 3 and 6 after the failure."
 
+msgid "env.open.repayNoCard"
+msgstr "Blave data is paused. We check your balance once a day and charge it when it covers a period. The plan ends on {gu}."
+
+msgid "env.open.repayNoCardNoNum"
+msgstr "Blave data is paused. We check your balance once a day and charge it when it covers a period."
+
 msgid "env.empty.unknown"
 msgstr "Couldn’t check this account."
 
@@ -8870,6 +8876,9 @@ msgstr "The plan payment didn’t go through, so Blave data is paused"
 msgid "pv.d.payFail"
 msgstr "We retry the card only on days 1, 3 and 6 after the failure. Update your card or pay again on the website, and data is back once it goes through."
 
+msgid "pv.d.payFailNoCard"
+msgstr "We check your balance once a day and charge it when it covers a period. Top up or pay again on the website, and data is back once it goes through."
+
 msgid "plan.repay"
 msgstr "Pay Again"
 
@@ -9037,7 +9046,7 @@ msgid "pv.f.running.noPayNoServer"
 msgstr "Next payment {u}: the wallet can’t cover it and there’s no card on file, so Blave data would pause"
 
 msgid "pv.f.running.failNoServer"
-msgstr "Payment failed · card retried only on days 1, 3 and 6, and the plan ends on {gu}"
+msgstr "Payment failed · card retried only on days 1, 3 and 6 after the failure, and the plan ends on {gu}"
 
 msgid "perf.btn"
 msgstr "Update Performance"

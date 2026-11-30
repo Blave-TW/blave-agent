@@ -5527,8 +5527,8 @@ function planPaint() {
     // 切換前付不出這一小時:唯一的主鈕是儲值;主機降成安靜文字鈕——這一刻推銷一台更貴的東西是錯的
     none:     { h: "pv.h.none", lead: v.r ? t("pv.d.none", v) : t("pv.d.noneNoNum"),
                 acts: [btn("btn-quiet", t("plan.start"), planAsk, !planPriceOk(v)), btn("btn-fill", t("fault.noCreditBtn"), () => bindGo("topup_set"))] },
-    // 方案扣款失敗、名下沒有主機(例如主機刪了、方案還在):出口是網站方案頁重新付款
-    payFail:  { h: "pv.h.payFail", lead: t("pv.d.payFail"), acts: [btn("btn-fill", t("plan.repay"), planRepay)] },
+    // 方案扣款失敗、名下沒有主機(例如主機刪了、方案還在):出口是網站方案頁重新付款。沒綁卡的人沒有卡可重刷,講每天看錢包
+    payFail:  { h: "pv.h.payFail", lead: t(acctNoCard(acct) ? "pv.d.payFailNoCard" : "pv.d.payFail"), acts: [btn("btn-fill", t("plan.repay"), planRepay)] },
     // 方案有效、沒有雲端主機:資料已含(電腦版也能用);雲端主機到網站開(電腦版只開方案,不建主機)
     planOn:   { h: "pv.h.ready", lead: (typeof p3Live === "function" && p3Live()) ? t("p3.d.planOn") : t("pv.d.planOn", { tier: planTierLabel(), u: v.u }),
                 // 這一格是電腦版唯一看得到方案狀態的地方:底列講下次扣款(或已取消／扣款失敗;名下沒主機,講資料停不講刪機),取消與換卡在〔前往網頁管理〕;沒有非做不可的事,兩顆都不實心
