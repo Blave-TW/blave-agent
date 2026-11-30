@@ -492,7 +492,7 @@ from one whole-market request per dataset instead — same frames, same cache.
 Work as a funnel — narrow the pool first, then pull time series (measured on the uid=1 machine):
 
 1. **Narrow the pool (seconds)**: `fetch_twstock_screener` (one POST: valuation, profitability,
-   revenue growth, recent returns and institutional flows on the latest close, and can drop
+   balance-sheet health, revenue / EPS growth, recent returns and institutional flows on the latest close, and can drop
    disposition / attention stocks — next section) or `fetch_twstock_market_value_all` (whole-market market-cap
    ranking in one call — THE first-layer filter for market-cap conditions: top-N pool, 前十大權值股;
    ETFs are in it, drop them with `~df["is_etf"]` and never by code prefix;
@@ -582,10 +582,14 @@ df.attrs["as_of"]   # the snapshot's close
 ```
 
 - `operator_id`: 1 `>`, 2 `<`, 3 `>=`, 4 `<=`; a stock with no value never matches.
-- Numeric keys: `per`, `pbr` (倍); `dividend_yield`, `roe_ttm`, `gross_margin_q`,
-  `operating_margin_q`, `rev_yoy`, `ret_5d` / `ret_20d` / `ret_60d` (percent, returns
-  dividend-adjusted); `eps_ttm`, `close` (元); `market_cap`, `turnover_20d`, `foreign_5d` /
+- Numeric keys: `per`, `pbr`, `debt_to_equity`, `interest_coverage_ttm` (倍); `dividend_yield`,
+  `roe_ttm`, `gross_margin_q`, `operating_margin_q`, `rev_yoy`, `eps_yoy_q`, `eps_yoy_std_8q`,
+  `debt_ratio`, `current_ratio`, `ret_5d` / `ret_20d` / `ret_60d` (percent, returns
+  dividend-adjusted); `eps_ttm`, `close` (元); `market_cap`, `turnover_20d`, `fcf_ttm`, `foreign_5d` /
   `_20d` / `_60d`, `trust_5d` / `_20d` / `_60d` (億元, flows estimated, positive = net buy).
+- `eps_yoy_std_8q` = sample standard deviation of quarterly EPS YoY over the last 8 quarters (lower =
+  steadier EPS growth; null if any quarter is missing). A near-zero base quarter makes it large.
+  `debt_to_equity` is null when equity ≤ 0; `current_ratio` is null for banks and insurers.
 - Set filters: `market` (`twse` / `tpex`), `industry` (產業別 codes, `TWSE_INDUSTRY_NAMES`),
   `theme` (concept-theme slugs), each with `op` `in` / `not_in`.
 - Default universe is common stock; `include_types` adds `etf`, `etn`, `reit`, `preferred`, `dr`.

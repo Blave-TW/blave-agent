@@ -4914,9 +4914,11 @@ def fetch_twstock_screener(headers, filters=None, include_types=None, sort=None,
       {'indicator': <numeric key>, 'operator_id': 1 '>' | 2 '<' | 3 '>=' | 4 '<=', 'value': n}
       {'indicator': 'market' | 'industry' | 'theme', 'op': 'in' | 'not_in', 'values': [...]}
       {'indicator': 'exclude', 'values': ['disposal', 'notice']}   drop 處置股 / 注意股
-    Numeric keys: per, pbr (倍), dividend_yield, roe_ttm, gross_margin_q, operating_margin_q,
-    rev_yoy, ret_{5,20,60}d (percent), eps_ttm, close (元), market_cap, turnover_20d,
-    foreign_{5,20,60}d, trust_{5,20,60}d (億元 — `market_cap >= 300` is 300 億). A null value
+    Numeric keys: per, pbr, debt_to_equity, interest_coverage_ttm (倍), dividend_yield, roe_ttm,
+    gross_margin_q, operating_margin_q, rev_yoy, eps_yoy_q, eps_yoy_std_8q (8-quarter std of
+    EPS YoY), debt_ratio, current_ratio, ret_{5,20,60}d (percent), eps_ttm, close (元),
+    market_cap, turnover_20d, fcf_ttm, foreign_{5,20,60}d, trust_{5,20,60}d (億元 —
+    `market_cap >= 300` is 300 億). A null value
     never matches. industry values are the 產業別 codes ('24' 半導體, see TWSE_INDUSTRY_NAMES).
     include_types: add any of 'etf', 'etn', 'reit', 'preferred', 'dr' (default: common stock
     only). sort: {'indicator': <numeric key>, 'dir': 'asc' | 'desc'} (default market cap,
