@@ -13,7 +13,11 @@ and the exchange, no other name suggested, nothing written. Desktop and cloud ru
   - symbols are judged dashless, as the reconciler orders them (Bybit's lib keeps the dash)
   - only unfunded→funded: an already-funded member saves and is not re-read; picked at 0 then
     funded is checked
-No network: lib.order_<venue>.get_contract_rules / get_spot_rules and stock_perps are stubbed.
+  - the cloud bridge's venv has no `requests` (this process imports it as None, as there): the
+    lists are read by the workspace interpreter, and no lib.order_* — a custom exchange's
+    agent-written one included — is imported into this process
+No network: the workspace's lib.order_okx / order_bybit / stock_perps are the real files with
+get_contract_rules / get_spot_rules / binance_rows replaced, driven by stub.json.
 
 Run: cd blave-agent && .venv/bin/python tests/check_venue_symbol_save_gate.py
 """
@@ -26,48 +30,105 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = tempfile.mkdtemp(prefix="venue-symbol-save-gate-")
 WS = os.path.join(BASE, "workspace")
+LIB = os.path.join(WS, "lib")
 os.makedirs(os.path.join(WS, "manager"))
 os.makedirs(os.path.join(WS, "state"))
+os.makedirs(LIB)
+STUB = os.path.join(WS, "stub.json")
+CALLS_LOG = os.path.join(WS, "calls.log")
+CUSTOM_PID = os.path.join(WS, "custom.pid")
+SLOW_S = 8
+STUBBED = ("order_okx.py", "order_bybit.py", "stock_perps.py", "order_myex.py", "__pycache__")
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n not in STUBBED:
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
+
+RULES = f"""
+import json as _json, time as _time
+def _rules(market, unlisted):
+    def rules(env, sym):
+        cfg = _json.load(open({STUB!r}))
+        with open({CALLS_LOG!r}, "a") as f:
+            f.write(_json.dumps([market, sym]) + "\\n")
+        if sym == "SLOWUSDT":
+            _time.sleep({SLOW_S})
+            raise unlisted(sym)   # past the budget: whatever it says comes too late
+        if cfg["down"]:
+            raise requests.exceptions.ConnectionError("list unreadable")
+        if sym not in cfg["listed"][market]:
+            raise unlisted(sym)
+        return {{"active": True}}
+    return rules
+"""
+
+
+def real_then(fname, tail):
+    real = os.path.join(ROOT, "lib", fname)
+    with open(os.path.join(LIB, fname), "w") as f:
+        f.write(f"_p = {real!r}\nexec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))\n{tail}")
+
+
+OKX_ERR = "lambda s: OKXError('51001', \"Instrument ID doesn't exist.\", '/api/v5/public/instruments')"
+real_then("order_okx.py", RULES + f"get_contract_rules = _rules('swap', {OKX_ERR})\n"
+          f"get_spot_rules = _rules('spot', {OKX_ERR})\n")
+real_then("order_bybit.py", RULES + "get_contract_rules = _rules('swap', lambda s: BybitError("
+          "f'bybit: unknown linear symbol {s}', kind='symbol_unavailable'))\n")
+real_then("stock_perps.py", f"import json\ndef binance_rows():\n    return json.load(open({STUB!r}))['binance']\n")
+with open(os.path.join(LIB, "order_myex.py"), "w") as f:   # an agent-written custom exchange lib
+    f.write(f"import os\nfrom lib import reject_token\n"
+            f"def get_contract_rules(env, sym):\n"
+            f"    open({CUSTOM_PID!r}, 'w').write(str(os.getpid()))\n"
+            f"    raise RuntimeError(reject_token.tag('symbol_unavailable', 'myex: no ' + sym))\n")
+
 os.environ["BLAVE_AGENT_BASE"] = BASE
 os.environ["BLAVE_AGENT_WORKSPACE"] = WS
 os.environ.pop("BLAVE_AGENT_LOCAL", None)
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
-sys.path.insert(0, ROOT)
 os.chdir(WS)
 import command_listener as cl  # noqa: E402
-import lib.order_bybit as oby  # noqa: E402
-import lib.order_okx as okx  # noqa: E402
-import lib.stock_perps as sp  # noqa: E402
-import requests  # noqa: E402
+
+sys.modules["requests"] = None  # the cloud bridge venv: `import requests` → ImportError
+cl._workspace_python = lambda: sys.executable  # stands in for the box's python3, which has it
 
 fails = 0
 CONFIG = os.path.join(WS, "manager", "portfolio_config.json")
 MIRROR = os.path.join(WS, "manager", "amounts.ui.json")
 LISTED = {"swap": {"BTCUSDT", "ETHUSDT", "AMZNUSDT", "SLOWUSDT"}, "spot": {"BTCUSDT"}}
-SLOW_S = 8
-CALLS = []
 MODE = {"down": False}
 BINANCE = {"rows": {"BTCUSDT": ("COIN", "BTC")}}
-sp.binance_rows = lambda: BINANCE["rows"]
 
 
-def _rules(market, unlisted):
-    def rules(env, sym):
-        CALLS.append((market, sym))
-        if sym == "SLOWUSDT":
-            time.sleep(SLOW_S)
-            raise unlisted(sym)   # past the budget: whatever it says comes too late
-        if MODE["down"]:
-            raise requests.exceptions.ConnectionError("list unreadable")
-        if sym not in LISTED[market]:
-            raise unlisted(sym)
-        return {"active": True}
-    return rules
+def stub():
+    with open(STUB, "w") as f:
+        json.dump({"down": MODE["down"], "binance": BINANCE["rows"],
+                   "listed": {k: sorted(v) for k, v in LISTED.items()}}, f)
 
 
-okx.get_contract_rules = _rules("swap", lambda s: okx.OKXError("51001", "Instrument ID doesn't exist.", "/api/v5/public/instruments"))
-okx.get_spot_rules = _rules("spot", lambda s: okx.OKXError("51001", "Instrument ID doesn't exist.", "/api/v5/public/instruments"))
-oby.get_contract_rules = _rules("swap", lambda s: oby.BybitError(f"bybit: unknown linear symbol {s}", kind="symbol_unavailable"))
+class _Calls:
+    def clear(self):
+        open(CALLS_LOG, "w").close()
+
+    def _rows(self):
+        try:
+            return [tuple(json.loads(x)) for x in open(CALLS_LOG) if x.strip()]
+        except OSError:
+            return []
+
+    def __contains__(self, item):
+        return item in self._rows()
+
+    def __iter__(self):
+        return iter(self._rows())
+
+    def __bool__(self):
+        return bool(self._rows())
+
+    def __repr__(self):
+        return repr(self._rows())
+
+
+CALLS = _Calls()
+stub()
 
 
 def check(cond, msg):
@@ -170,8 +231,10 @@ for name in ("c_ok", "a_amznusdt", "a_spot_btc", "c_nostate", "a_nosym"):
 
 bind(OKX)
 MODE["down"] = True
+stub()
 ok, err = saved({"c_xaut": 500, "a_amzn": 100})
 MODE["down"] = False
+stub()
 check(ok, f"the exchange's list cannot be read: not judged, saves ({err})")
 
 for lines, label in ((PAPER, "paper"), ("", "no venue bound")):
@@ -182,8 +245,10 @@ for lines, label in ((PAPER, "paper"), ("", "no venue bound")):
 
 bind(OKX)
 LISTED["swap"].add("XAUTUSDT")
+stub()
 check(saved({"c_xaut": 500})[0], "funded while XAUTUSDT was listed")
 LISTED["swap"].discard("XAUTUSDT")
+stub()
 CALLS.clear()
 ok, err = saved({"c_xaut": 800})
 check(ok and not CALLS, f"already funded, delisted since: saves and is not re-read ({err})")
@@ -193,10 +258,12 @@ check(ok, f"a newly funded member beside an already-funded one is still judged (
 # Bybit renames Binance stock perps (lib/stock_perps): Binance unreadable → not judged
 bind(BYBIT)
 BINANCE["rows"] = None
+stub()
 CALLS.clear()
 ok, err = saved({"a_amzn": 100})
 check(ok and not CALLS, f"Bybit with Binance's list unreadable: not judged, saves ({err})")
 BINANCE["rows"] = {"BTCUSDT": ("COIN", "BTC")}
+stub()
 bind(BYBIT)
 ok, err = refused("a_amzn", {"a_amzn": 100}, "AMZN", "Bybit")
 check(ok, f"Bybit with Binance readable: an unlisted SYMBOL is refused ({err})")
@@ -216,6 +283,17 @@ took = time.monotonic() - t0
 check(ok and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5 < SLOW_S,
       f"a lookup slower than the budget: the save returns in {took:.1f}s (budget {cl._VENUE_SYMBOL_BUDGET_S}s, "
       f"shared by both) and saves ({err})")
+
+
+# the cloud bridge: nothing of the workspace's order libs ran in this process
+check(not any(m.startswith("lib.order_") or m == "lib.stock_perps" for m in sys.modules),
+      f"no lib.order_* / stock_perps imported into the bridge process "
+      f"({sorted(m for m in sys.modules if m.startswith('lib.'))})")
+why = cl._venue_symbol_refusal("a_amzn", "myex", time.monotonic() + cl._VENUE_SYMBOL_BUDGET_S)
+pid = open(CUSTOM_PID).read() if os.path.exists(CUSTOM_PID) else None
+check(why and why.startswith("VENUE_SYMBOL: 「a_amzn」") and "AMZN" in why and pid and pid != str(os.getpid())
+      and "lib.order_myex" not in sys.modules,
+      f"a custom exchange's agent-written lib runs in the child (pid {pid}), not here ({os.getpid()}): {why}")
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

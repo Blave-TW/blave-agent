@@ -4029,63 +4029,75 @@ def _venue_symbols(name):
     return (), None
 
 
+_VENUE_SYMBOL_MARK = "@@BLAVE_VENUE_SYMBOLS@@ "
+_VENUE_SYMBOL_PY = (
+    "import importlib, json, sys\n"
+    "venue, market, renaming, syms = sys.argv[1], sys.argv[2], sys.argv[3] == '1', sys.argv[4:]\n"
+    "out = {'bad': [], 'skip': None, 'notes': []}\n"
+    "try:\n"
+    "    from lib.venue_wiring import read_env\n"
+    "    lib = importlib.import_module('lib.order_' + venue)\n"
+    "    rules = getattr(lib, 'get_contract_rules' if market == 'swap' else 'get_spot_rules', None)\n"
+    "    env = read_env('.env')\n"
+    "    if rules is None:\n"
+    "        syms = []\n"
+    "    elif renaming and importlib.import_module('lib.stock_perps').binance_rows() is None:\n"
+    "        out['skip'], syms = 'Binance list unreadable', []\n"
+    "except Exception as e:\n"
+    "    out['skip'], syms = f'{type(e).__name__}: {str(e)[:120]}', []\n"
+    "for sym in syms:\n"
+    "    try:\n"
+    "        rules(env, sym)\n"
+    "    except Exception as e:\n"
+    "        if '[order_reject:symbol_unavailable]' in str(e):\n"
+    "            out['bad'].append(sym)\n"
+    "        else:\n"
+    "            out['notes'].append([sym, f'{type(e).__name__}: {str(e)[:120]}'])\n"
+    f"print({_VENUE_SYMBOL_MARK!r} + json.dumps(out))\n"
+)
+
+
 def _venue_symbol_refusal(name, venue, deadline):
     """A newly funded strategy whose symbols the bound crypto exchange does not list — the
     refusal sentence, or None. Only the lib's own [order_reject:symbol_unavailable] refuses;
     paper, no route, no symbols yet, a list that cannot be read, Binance unreadable on a
     renaming venue, or the save's shared deadline (time.monotonic()) passing are not judged (the
     tick's instrument checks and backoff still stand). No other name is suggested: XAUT and XAU
-    are different instruments."""
+    are different instruments.
+
+    Read by the workspace interpreter, as _read_bind_account_ids: the cloud bridge's venv has no
+    `requests` (in-process, every cloud save went unjudged), and a custom exchange's lib is
+    agent code that must not run in the process holding the keys. Killed at the deadline."""
     if not venue or venue == "paper" or not venue_traits.get(venue, "perp"):
         return None
     syms, market = _venue_symbols(name)
     if not syms or market not in ("swap", "spot") or time.monotonic() >= deadline:
         return None
-    import importlib
-
-    def prepare():
-        lib = importlib.import_module(f"lib.order_{venue}")
-        rules = getattr(lib, "get_contract_rules" if market == "swap" else "get_spot_rules", None)
-        perps = importlib.import_module("lib.stock_perps") \
-            if market == "swap" and venue in _STOCK_RENAMING_VENUES else None
-        return rules, perps, importlib.import_module("lib.venue_wiring").read_env()
+    renaming = market == "swap" and venue in _STOCK_RENAMING_VENUES
     try:
-        rules, perps, env = _in_workspace(prepare)
+        r = subprocess.run([_workspace_python(), "-c", _VENUE_SYMBOL_PY, venue, market,
+                            "1" if renaming else "0", *syms], cwd=WORKSPACE,
+                           env=_strategy_subprocess_env(), capture_output=True, encoding="utf-8",
+                           errors="replace", timeout=max(0.1, deadline - time.monotonic()), **_child_kw())
+        line = next((x for x in reversed((r.stdout or "").splitlines())
+                     if x.startswith(_VENUE_SYMBOL_MARK)), None)
+        out = json.loads(line[len(_VENUE_SYMBOL_MARK):]) if line else None
+    except subprocess.TimeoutExpired:
+        _log(f"amounts: {name} on {venue} not judged (time budget)")
+        return None
     except Exception as e:
         _log(f"amounts: {name} on {venue} not judged ({type(e).__name__}: {str(e)[:120]})")
         return None
-    if rules is None:
+    if not isinstance(out, dict):
+        tail = ((r.stderr or "").strip().splitlines() or [""])[-1]
+        _log(f"amounts: {name} on {venue} not judged (child exited {r.returncode}: {tail[:120]})")
         return None
-    found = {"bad": [], "done": False}
-
-    def lookups():
-        # network only: the cwd stays the bridge's (_in_workspace is not thread-safe)
-        try:
-            if perps is not None and perps.binance_rows() is None:
-                _log(f"amounts: {name} on {venue} not judged (Binance list unreadable)")
-                return
-            for sym in syms:
-                if time.monotonic() >= deadline:
-                    return
-                try:
-                    rules(env, sym)
-                except Exception as e:
-                    if "[order_reject:symbol_unavailable]" in str(e):
-                        found["bad"].append(sym)
-                    else:
-                        _log(f"amounts: {sym} on {venue} not judged ({type(e).__name__}: {str(e)[:120]})")
-            found["done"] = True
-        except Exception as e:
-            _log(f"amounts: {name} on {venue} not judged ({type(e).__name__}: {str(e)[:120]})")
-
-    worker = threading.Thread(target=lookups, name=f"venue-symbol-{name}", daemon=True)
-    worker.start()
-    worker.join(max(0.0, deadline - time.monotonic()))
-    if not found["done"]:
-        if worker.is_alive():
-            _log(f"amounts: {name} on {venue} not judged (time budget)")
+    if out.get("skip"):
+        _log(f"amounts: {name} on {venue} not judged ({str(out['skip'])[:160]})")
         return None
-    bad = list(found["bad"])
+    for sym, why in (n for n in out.get("notes") or () if isinstance(n, list) and len(n) == 2):
+        _log(f"amounts: {sym} on {venue} not judged ({str(why)[:160]})")
+    bad = [s for s in out.get("bad") or () if isinstance(s, str)]
     if not bad:
         return None
     label = _VENUE_NAMES.get(venue, venue)
