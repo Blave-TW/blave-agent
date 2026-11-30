@@ -2237,7 +2237,7 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S):
     for f in os.listdir(d):
         p = os.path.join(d, f)
         try:
-            if f.endswith(".json") and now - os.path.getmtime(p) > ITER_LEDGER_KEEP_S:
+            if f.endswith((".json", ".json.lock")) and now - os.path.getmtime(p) > ITER_LEDGER_KEEP_S:
                 os.remove(p)
         except OSError:
             pass

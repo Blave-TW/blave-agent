@@ -9810,7 +9810,7 @@ msgstr "“{name}”{more}: this exchange doesn’t list its symbol as a stock p
 
 # runtime _stale_backtest_refusal(STALE_BACKTEST):策略檔對不上最後一次成功回測出的版本(一次只點名一支,不帶 {more});同網頁 workspace_pf_rej_stale_backtest
 msgid "tr.staleBacktest.rejected"
-msgstr "“{name}” changed after its last backtest. It needs a successful backtest to auto-trade. Ask the agent to rerun it, or uncheck it in Pick Strategies, then save."
+msgstr "“{name}” changed after its last backtest and needs a successful rerun to auto-trade. Ask the agent to rerun it, or uncheck it in Pick Strategies, then save."
 
 # runtime _venue_symbol_refusal(VENUE_SYMBOL):綁的加密交易所沒有這支的下單標的,合約／現貨照原句分兩句。{venue} 是交易所品牌名(runtime 原句的那個),{symbol} 用 wf.listSep 接好(同網頁 workspace_pf_rej_venue_symbol／_spot)
 msgid "tr.venueSymbol.rejected"
@@ -11999,7 +11999,7 @@ msgstr "Library and data list: which market tab you picked and the market of str
 
 # 0.1.66 回測資料來源(bt_flagged):只記 no_source／nomatch,不記策略、標的與程式碼。隱私政策附錄那句由 Wei 定稿
 msgid "priv.c.feat.14"
-msgstr "Backtests: whether the price data came through Blave, never the strategy or symbol"
+msgstr "Backtests: whether prices came through Blave's data functions, never the strategy or symbol"
 
 msgid "p3.f.trialConvert"
 msgstr "Starting a cloud machine ends the trial and pays the first period today: {p} TWD with {tier}."

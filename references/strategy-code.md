@@ -43,8 +43,8 @@ When the user asks you to base a strategy on code they point you to — a script
 ## Data a strategy may use
 
 - Allowed: the bars and data `lib/data.py` returns, and causal computation on them inside `fetch_data` / `compute_signals` (indicators, `align_feed`).
-- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) resample from lib's longest interval that divides it — `df.resample('4h', label='right', closed='left').agg({'Open': 'first', 'High': 'max', 'Low': 'min', 'Close': 'last', 'Volume': 'sum'}).dropna(subset=['Close'])` — and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Resampling an interval lib has natively is a violation.
-- A lib call fails: report lib's error to the user; never build a substitute in the `except` and carry on. `BatchIncomplete` may degrade only to its `.partial` (`references/lib.md`).
+- Another interval: use lib's native interval whenever lib has it. Only when lib has none (TXF and Taiwan stocks have no 2h / 4h) build it from lib's bars, and say so in one sentence of the reply (「用 60 分 K 合成 4 小時」). Each bucket must line up with the market's sessions (TXF day 08:45–13:45 and the night session, never one bucket across both), and a bar is usable only after its bucket has closed — never a bucket still filling. Resampling an interval lib has natively is a violation.
+- A lib call fails: report lib's error to the user; never build a substitute in the `except` and carry on. `BatchIncomplete` included: do not catch it, report it as lib raised it — never go on with `.partial` (`references/lib.md`).
 - Spreads and ratios: fetch both legs from lib and use them as the signal only; the trading prices (`Close` / `Open`) and `SYMBOL` stay the one contract the orders go to.
 - A file the user gave you (CSV, Excel, parquet) as price data: backtest it; right after the report's first sentence add 「資料來自你給的檔案，上線後訊號不會跟著行情變，不建議拿去自動下單」 (in the user's language), offer no go-live step, never set up an amount.
 - The user's own online source (`DATA_<SOURCE>_*` keys) or a web page: fine; in the report add 「上線時要靠這個來源一直有資料」.
@@ -54,7 +54,7 @@ When the user asks you to base a strategy on code they point you to — a script
 - While iterating: every round goes through `run()`; never a side script that skips `run()` to try the logic (its numbers skip the look-ahead check and are not counted as rounds).
 - Validation simulations (`validate.py` block bootstrap, path simulation) stay allowed: every number from them is labelled simulated, never a backtest, never written into `stats.json`.
 - Random numbers in a strategy file (seeded or not) are refused by `quality_check.py --context edit`: remove them.
-- Funding a strategy whose file changed after its last successful backtest is refused at save (`STALE_BACKTEST`; a refused backtest leaves the previous `stats.json` in the picker): rerun the backtest until it passes, and relay the save's sentence.
+- Funding a strategy whose file changed after its last successful backtest is refused at save (`STALE_BACKTEST`; a refused backtest leaves the previous `stats.json` in the picker): relay the save's sentence; fix what the backtest's refusal named first, then rerun it.
 
 ## Naming & description
 

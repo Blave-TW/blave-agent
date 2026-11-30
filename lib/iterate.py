@@ -355,17 +355,55 @@ def after_backtest(name, src, stats, version, weights=None):
         logging.warning("iterate: after_backtest skipped: %s", e)
 
 
+LEDGER_LOCK_WAIT_S = 5
+
+
+class _ledger_lock:
+    """The turn ledger's read-modify-write (`strategies`, `flags`) under a lock file: two backtests of one turn
+    must not overwrite each other's entry. Not obtained in LEDGER_LOCK_WAIT_S → the write goes ahead unlocked."""
+
+    def __init__(self, path):
+        self.lock = Path(path).with_name(Path(path).name + ".lock")
+        self.fd = None
+
+    def __enter__(self):
+        fcntl, msvcrt = getattr(S, "fcntl", None), getattr(S, "msvcrt", None)
+        try:
+            self.fd = os.open(self.lock, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError:
+            return self
+        deadline = time.monotonic() + LEDGER_LOCK_WAIT_S
+        while True:
+            try:
+                if fcntl is not None:
+                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                elif msvcrt is not None:
+                    msvcrt.locking(self.fd, msvcrt.LK_NBLCK, 1)
+                return self
+            except OSError:
+                if time.monotonic() >= deadline:
+                    logging.warning("iterate: ledger lock not obtained, writing unlocked")
+                    return self
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        if self.fd is not None:
+            os.close(self.fd)   # closing the fd releases the lock on both platforms
+        return False
+
+
 def _ledger_add(t, name):
     if t.get("unread"):
         return
     path = _ledger_path(t["turn"])
-    led = _read(path)
-    if led is None:
-        return
-    names = led.get("strategies") if isinstance(led.get("strategies"), list) else []
-    if name not in names:
-        led["strategies"] = names + [name]
-        _write(path, led)
+    with _ledger_lock(path):
+        led = _read(path)
+        if led is None:
+            return
+        names = led.get("strategies") if isinstance(led.get("strategies"), list) else []
+        if name not in names:
+            led["strategies"] = names + [name]
+            _write(path, led)
 
 
 BT_FLAGS = ("no_source", "nomatch")
@@ -379,13 +417,14 @@ def flag_backtest(why):
     if why not in BT_FLAGS or not t or t.get("unread"):
         return
     path = _ledger_path(t["turn"])
-    led = _read(path)
-    if led is None:
-        return
-    flags = led.get("flags") if isinstance(led.get("flags"), list) else []
-    if len(flags) < BT_FLAGS_MAX:
-        led["flags"] = flags + [why]
-        _write(path, led)
+    with _ledger_lock(path):
+        led = _read(path)
+        if led is None:
+            return
+        flags = led.get("flags") if isinstance(led.get("flags"), list) else []
+        if len(flags) < BT_FLAGS_MAX:
+            led["flags"] = flags + [why]
+            _write(path, led)
 
 
 def _running(op):

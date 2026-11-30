@@ -83,10 +83,10 @@ def fetch_kline(symbol, interval, start, end, headers, max_retries=6):
     e = _NLD_STATE["raise"]
     if e is not None:
         raise e
-    return _NLD_STATE["bars"].copy()
+    return (_NLD_WIDE.get(symbol) if symbol in _NLD_WIDE else _NLD_STATE["bars"]).copy()
 
 def fetch_kline_batch(symbols, interval, start, end, headers):
-    return {s: _NLD_WIDE[s].copy() for s in symbols}
+    return {s: fetch_kline(s, interval, start, end, headers) for s in symbols}   # composite, like _binance_batch
 
 def fetch_twstock_wide(stock_ids, start, end, headers, fields=('Open', 'Close'), adjust=True):
     return {f: pd.DataFrame({s: _NLD_WIDE[s][f] for s in stock_ids}) for f in fields}
@@ -178,7 +178,7 @@ def partial_only(hdrs):
         STATE["raise"] = None
 
 
-expect("batch_partial", partial_only, False)
+expect("batch_partial", partial_only, False)   # an origin measurement only: the strategy should not catch it (references/lib.md)
 
 
 def empty_then_fake(hdrs):
@@ -240,6 +240,39 @@ expect("alias_helper", lambda h: helpers.bars(h), False)
 check(helpers.fetch_kline is D.fetch_kline, "alias_helper: the helper module's global is put back")
 import lib.data as D2  # noqa: E402
 expect("alias_module", lambda h: D2.fetch_kline("SYN", "1h", "2025-01-01", None, h), False)
+
+# audit M1: the counting wrapper must not change what is recorded. An alias / partial / helper pointing at a
+# composite fetcher (fetch_kline_batch calls fetch_kline in the same thread) records the inner call at depth 0,
+# exactly as with no counting wrapper at all, and the look-ahead check still replays fetch_data
+helper2 = WS / "strategies" / "alias_batch_helper"
+helper2.mkdir(parents=True, exist_ok=True)
+(helper2 / "nld_batch_helpers.py").write_text(
+    "from lib.data import fetch_kline_batch\n\ndef bars(h):\n    return fetch_kline_batch(['AAAUSDT'], '1h', '2025-01-01', None, h)\n")
+sys.path.insert(0, str(helper2))
+batch_helpers = importlib.import_module("nld_batch_helpers")
+FORMS = {
+    "as": ({"kb": D.fetch_kline_batch}, lambda c: c["kb"](["AAAUSDT"], "1h", "2025-01-01", None, {})),
+    "partial": ({"kb": functools.partial(D.fetch_kline_batch, ["AAAUSDT"])}, lambda c: c["kb"]("1h", "2025-01-01", None, {})),
+    "helper": ({"STRATEGY_NAME": "alias_batch_helper"}, lambda c: batch_helpers.bars({})),
+}
+for form, (base, call) in FORMS.items():
+    keys = {}
+    for counted in (True, False):
+        c = dict(base, STRATEGY_NAME=base.get("STRATEGY_NAME", "alias_batch"))
+        r = runner._FetchRecorder(c)
+        if not counted:
+            r._swap_aliases = lambda originals, counter: []
+        with r.recording():
+            call(c)
+        keys[counted] = sorted(r.records)
+        if counted:
+            got = r.got_lib
+    check(keys[True] == keys[False] and keys[True] and got,
+          f"alias ({form}) to a composite fetcher: records the same as without the counting wrapper, and counts ({keys[True]})")
+cfg = {"kb": D.fetch_kline_batch}
+_, out, _, flags = backtest("alias_batch_scope", lambda h: cfg["kb"](["AAAUSDT"], "1h", "2025-01-01", None, h)["AAAUSDT"], cfg=cfg)
+check("fetch_data + compute_signals" in out and not flags,
+      "alias to a composite fetcher: the look-ahead check still replays fetch_data + compute_signals, nothing flagged")
 
 # the failed call is still recorded: the look-ahead replay raises the same exception
 rec = runner._FetchRecorder({"STRATEGY_NAME": "x"})
@@ -410,6 +443,20 @@ finally:
     runner._flag_backtest = FLAGS.append
 check(json.loads(led2.read_text()).get("flags") == ["no_source"],
       "runner → lib.iterate: a backtest inside a turn records no_source in that turn's ledger")
+
+# the ledger's read-modify-write is locked: backtests of one turn in parallel processes lose no entry (audit)
+import subprocess  # noqa: E402
+TID3 = "77" * 8
+led3 = WS / "state" / "iterate" / f"{TID3}.json"
+led3.write_text(json.dumps({"v": 1, "turn": TID3, "tier": "full", "max_rounds": 10, "deadline": None, "strategies": []}))
+writer = ("import sys, lib.strategy as S, lib.iterate as IT\nS._REPO_ROOT = __import__('pathlib').Path(sys.argv[1])\n"
+          "t = IT.turn()\nfor i in range(15):\n    IT._ledger_add(t, sys.argv[2] + str(i))\n    IT.flag_backtest('nomatch') if i < 2 else None\n")
+procs = [subprocess.Popen([sys.executable, "-c", writer, str(WS), f"s{k}_"], cwd=ROOT,
+                          env={**os.environ, "BLAVE_TURN_ID": TID3, "PYTHONPATH": ROOT}) for k in range(6)]
+rcs = [p.wait(timeout=120) for p in procs]
+led_now = json.loads(led3.read_text())
+check(rcs == [0] * 6 and len(led_now["strategies"]) == 90 and len(led_now["flags"]) == 12,
+      f"six processes writing one turn's ledger at once: every strategy and flag kept ({len(led_now['strategies'])}, {len(led_now.get('flags', []))})")
 
 # R6 last: the reload replaces lib.data's classes for the rest of the process
 importlib.reload(D)

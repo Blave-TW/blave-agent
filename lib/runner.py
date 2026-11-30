@@ -1505,18 +1505,17 @@ class _FetchRecorder:
             return wrapper
 
         def counter(name, fn):
+            # Leaves _depth alone: the call goes straight through, so a composite fetcher's inner calls are
+            # recorded at depth 0 exactly as without this wrapper (the look-ahead replay must not change).
             def wrapper(*args, **kwargs):
-                depth = getattr(self._depth, 'n', 0)
-                self._depth.n = depth + 1
+                top = getattr(self._depth, 'n', 0) == 0
                 try:
                     out = fn(*args, **kwargs)
                 except Exception as e:
-                    if depth == 0:
+                    if top:
                         self._note(name, fn, e, None, args, kwargs, raised=True)
                     raise
-                finally:
-                    self._depth.n = depth
-                if depth == 0:
+                if top:
                     self._note(name, fn, out, None, args, kwargs)
                 return out
             return wrapper
@@ -1617,7 +1616,8 @@ def _flag_backtest(why):
 
 
 def _sig10(a):
-    """Rounded to 10 significant digits: the same price parsed or copied twice compares equal."""
+    """Rounded to 10 significant digits: the same price parsed or copied twice compares equal. A strategy that
+    casts prices to float32 no longer matches lib's float64 and is counted nomatch (known false positive)."""
     a = np.asarray(a, dtype=float)
     with np.errstate(divide='ignore', invalid='ignore'):
         mag = np.floor(np.log10(np.abs(a)))
