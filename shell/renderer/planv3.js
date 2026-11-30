@@ -109,8 +109,8 @@ function p3AddonModel(q, sel, pv, cap, pick) {
   const row = rows.find((r) => r.tier === want);
   if (cycleFree) { const c = pick === "annual" ? "annual" : "monthly"; cycle = row[c] ? c : c === "annual" ? "monthly" : "annual"; }
   const cell = row[cycle], cycAvail = ["monthly", "annual"].filter((c) => row[c]);
-  // 便宜幾 %:這一階的兩格都是全額(沒方案的人一定是)才算,照合計比
-  const savePct = cycleFree && row.monthly && row.annual && row.monthly.today_kind === "full" && row.annual.today_kind === "full" ? p3SavePct(row.monthly.today_twd, row.annual.today_twd) : null;
+  // 便宜幾 %:照這一階兩格的合計比(沒方案的人兩格都是全額)
+  const savePct = cycleFree && row.monthly && row.annual ? p3SavePct(row.monthly.today_twd, row.annual.today_twd) : null;
   // 年繳:方案付 10 個月(公開價目 annual_twd)、加購不打折照 12 個月收,拆兩行時主機那一行寫明(pricing TL;DR #4、#6)
   const Y = cycle === "annual", addons = (pv && pv.addons) || [], agentP = pv && pv.agent ? (Y ? pv.agent.annual_twd : pv.agent.monthly_twd) || null : null;
   const addonM = (addons.find((a) => a.tier === want) || {}).addon_monthly_twd || null, addonP = addonM && Y ? addonM * P3_ADDON_YEAR_MONTHS : addonM;
@@ -517,10 +517,11 @@ function p3After(r, c, reprice, reopen, restart, cu) {
 }
 
 /* ── 加購框(雲端視角的開通頁、設定 › 帳號與方案的〔開雲端主機〕、還沒開機的提示)── */
-// cycle = 重開那張單的週期(重試、重開付款頁);新開框預設年繳,409 重問(帶 note)保留框上剛選的
+// cycle = 重開那張單的週期(重試、重開付款頁),有傳就套用(409 重問也是:那張單的週期);沒傳時新開框預設年繳、409 重問(帶 note)保留框上剛選的
 async function p3OpenAddon(opener, pre, note, from, cycle) {
   if (P3.busy) return;
-  if (!note) { P3.addonFrom = from || "cloud"; P3.cuBox = null; P3.addonCycle = cycle === "monthly" ? "monthly" : "annual"; }
+  if (!note) { P3.addonFrom = from || "cloud"; P3.cuBox = null; }
+  if (cycle) P3.addonCycle = p3Cyc(cycle); else if (!note) P3.addonCycle = "annual";
   if (!hasToken) { planSignIn(null).then((res) => { if (res && res.ok) p3OpenAddon(opener, pre, note, from, cycle); }); return; }
   P3.busy = true;
   let r = null; try { r = await window.blave.plan3Quote(); } catch (_) { r = null; }

@@ -292,11 +292,12 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
 
   // ── ④ 流程(整支 planv3.js 跑在假的 DOM／IPC 上):連點只送一次、409 重開不再送、扣了錢沒開成不講付款失敗、回程 ok 只開一次機、錯誤後主鈕字換回來 ──
   {
+    const FOC = { el: null };   // 最後一個拿到焦點的元素
     const mkEl = (tag) => { const e = { tag, children: [], dataset: {}, attrs: {}, style: {}, className: "", textContent: "", hidden: false, disabled: false, title: "", el: null,
       classList: { add() {}, remove() {}, toggle() {} }, append(...k) { k.forEach((x) => { if (x && typeof x === "object") this.children.push(x); else this.textContent += String(x); }); },
       appendChild(x) { this.children.push(x); return x; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(ev, f) { (this.on = this.on || {})[ev] = f; }, click() { return this.on && this.on.click && this.on.click(); }, remove() { this.removed = true; },
-      querySelectorAll() { return []; }, querySelector() { return null; }, focus() {} }; return e; };
+      querySelectorAll() { return []; }, querySelector() { return null; }, focus() { FOC.el = this; } }; return e; };
     const ids = {}; const $ = (id) => (ids[id] = ids[id] || mkEl("div"));
     const calls = [], cards = [], boxes = [], evs = [];
     let quoteReply = null, startReply = null, addonReply = null, resultReply = null, startWait = null, addonWait = null;
@@ -895,6 +896,21 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         C.P3.sel = null; reset(); quoteReply = { status: 200, body: freeQ("card") }; await C.p3OpenAddon(null, undefined, undefined, "cloud"); segOf(last()).children[0].click();
         { const bx = last(); reset(); addonReply = { status: 409, body: { error_code: "NO_CARD" } }; await bx.onOk(); } await new Promise((r) => setImmediate(r));
         ok("加購年繳 5 身分變了(NO_CARD 等)照新身分重開:週期留在剛選的月繳", calls.includes("acctCheck") && boxes.length === 1 && J(pressed(last())) === '["plan.cyc.monthly"]', J([calls, pressed(last())]));
+        { // 建議 1:409 走 p3RestartAsk → p3JobBox 帶 note 時,框上是那張單的週期,不是別的框剛切的
+          C.P3.addonCycle = "monthly"; reset(); quoteReply = { status: 200, body: freeQ("none") }; C.p3JobBox({ kind: "plan", tier: "linux_starter", cycle: "annual" }, null, "p3.repriced"); await new Promise((r) => setImmediate(r));
+          ok("加購年繳 5 p3JobBox 帶 note(409 重問)也套用那張單的週期:年繳單 → 框上年繳、頂上「價格剛更新」", J(pressed(last())) === '["plan.cyc.annual"]' && /p3\.repriced/.test(txt(last().extra)), J(pressed(last())));
+          C.P3.addonCycle = "monthly"; reset(); C.p3OpenAddon(null, "linux_starter", "p3.repriced"); await new Promise((r) => setImmediate(r));
+          ok("加購年繳 5 沒傳週期的 409 重問:保留框上剛選的月繳", J(pressed(last())) === '["plan.cyc.monthly"]', J(pressed(last()))); }
+        { // 建議 2:出了週期切換時,系統／規格分段的序號往後挪一位;點規格後焦點在規格那顆、點週期後在週期那顆
+          const qsa0 = C.document.querySelectorAll;
+          C.document.querySelectorAll = (sel) => (sel === "#del-body .p3-seg" ? walk(last().extra, (n) => /\bp3-seg\b/.test(n.className || "")) : []);
+          C.P3.sel = null; reset(); quoteReply = { status: 200, body: freeQ("none") }; await C.p3OpenAddon(null, undefined, undefined, "cloud");
+          FOC.el = null; walk(last().extra, (n) => n.dataset && n.dataset.t === "linux_premium")[0].click();
+          const f1 = FOC.el, inHw = walk(walk(last().extra, (n) => /\bp3-hw\b/.test(n.className || ""))[0], (n) => n === f1).length === 1;
+          FOC.el = null; segOf(last()).children[0].click(); const f2 = FOC.el;
+          C.document.querySelectorAll = qsa0;
+          ok("加購年繳 4b 有週期切換時點規格〔進階〕:焦點在規格那顆(不跳到週期組);點〔月繳〕:焦點在週期那顆",
+            !!f1 && inHw && f1.dataset.t === "linux_premium" && f1.textContent === "p3.h.premium" && !!f2 && f2 === segOf(last()).children[0], J([f1 && f1.textContent, f2 && f2.textContent])); }
         for (const cy of ["monthly", "annual"]) { reset(); quoteReply = { status: 200, body: freeQ("none") }; C.p3JobBox({ kind: "plan", tier: "linux_starter", cycle: cy }, null); await new Promise((r) => setImmediate(r));
           ok("加購年繳 5 p3JobBox 重開加購單:框預選那張單的週期 " + cy, J(pressed(last())) === J(["plan.cyc." + cy]), J(pressed(last()))); }
         { reset(); const wc2 = C.faultCard(); C.P3.wait = { kind: "plan", tier: "linux_starter", cycle: "monthly", at: Date.now(), card: wc2 };
