@@ -263,6 +263,9 @@ def main():
             fired = not any(str(r.get("orderId")) == sid for r in stops())
             say("Q3 STOP fired" if fired else f"Q3 STOP did not fire in {Q3_WAIT_S} s", sid)
             say("Q3 history", raw("GET", "/futures/orders/history", {"limit": 10}))
+            say("Q3 VERDICT the fired STOP read back (status / executedQty: order_stockcoin._stop_fired takes "
+                "FILLED or TRIGGER in status, or executedQty > 0, as fired)",
+                raw("GET", "/futures/order", {"symbol": vsym, "orderId": sid, "orderType": "STOP"}))
             say("Q3 VERDICT positions after (3 → 0 = filled in full, → 1 = capped at available, 3 = refused)",
                 raw("GET", "/futures/positions", {"symbol": vsym, "side": "LONG"}))
             say("Q3 LIMIT after (still resting? cancelled by the venue?)",

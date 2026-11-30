@@ -34,6 +34,7 @@ import itertools
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -69,7 +70,8 @@ LEG = {}      # (vsym, "LONG"|"SHORT") -> contracts
 AVAIL = {}    # same key -> available contracts, when a LIMIT close locks some
 STOPS = {}    # orderId -> row as the open list answers it
 POSTS, DELETES, SEQ = [], [], []
-FAULT = {}    # "post": Resp for STOP POSTs; "keep": cancels leave the row; "qty": listed qty
+FAULT = {}    # "post": Resp for STOP POSTs; "keep": cancels leave the row; "qty": listed qty;
+              # "fired": order ids a GET /futures/order answers as triggered and filled
 _ids = itertools.count(1)
 
 
@@ -97,6 +99,12 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
         if q.get("orderType") != "STOP":
             return Resp([])
         return Resp([dict(v) for v in STOPS.values() if not q.get("symbol") or v["symbol"] == q["symbol"]])
+    if u.path.endswith("/futures/order") and method == "GET":
+        if q.get("orderId") in STOPS:
+            return Resp(dict(STOPS[q["orderId"]]))
+        fired = q.get("orderId") in FAULT.get("fired", ())
+        return Resp({"orderId": q.get("orderId"), "symbol": q.get("symbol"), "orderType": "STOP",
+                     "status": "ORDER_FILLED" if fired else "ORDER_CANCELED", "executedQty": "2" if fired else "0"})
     if u.path.endswith("/futures/order") and method == "POST":
         POSTS.append(q)
         if "post" in FAULT:
@@ -142,6 +150,7 @@ def reset(long=0, short=0):
     for p in (order.SUCCESSORS_PATH,):
         if os.path.exists(p):
             os.remove(p)
+    shutil.rmtree(order.WHOLE_STOPS_DIR, ignore_errors=True)
 
 
 def legs_of(side):
@@ -339,6 +348,9 @@ check(out["status"] == "order_not_found" and not legs_of("SELL_CLOSE")
       "cancel_algo_order(A) after two resizes cancels the stop standing in for it", (out, STOPS))
 check(order._successors().get("A") == b, "cancel_algo_order only reads the record (the reconciler alone writes it)",
       order._successors())
+check(order.prune_successors(ENV) == 0 and order._successors().get("A") == b,
+      "prune_successors: an empty open list (a venue answering nothing) drops nothing", order._successors())
+stop("other", "150", 1, side="BUY_CLOSE")
 check(order.prune_successors(ENV) == 2 and order._successors() == {},
       "prune_successors: a chain whose last stop is gone is dropped", order._successors())
 stop("Z", "150", 1)
@@ -506,6 +518,88 @@ LEG[(VS, "LONG")] = 9
 venue_wiring.resize_protection()
 check(len(EVENTS) == 2 and EVENTS[1][1].get("reason") == "partial" and saved()["partial_told"] == {"NVDAUSDT|long": ["half", "third"]},
       "a new part-covering stop on the leg: told once", (EVENTS, saved()))
+
+# M1: the old stop's cancel fails (it stays listed) and the leg changes again before the next pass:
+# the stop re-placed the first time is a successor, so it is re-sized with the rest — one stop at the
+# trigger, nobody told "part-covering", and the old id still follows to the stop that stands
+fresh(2, ("A", "170", 2))
+LEG[(VS, "LONG")] = 4
+FAULT["keep"] = True
+venue_wiring.resize_protection()
+FAULT.clear()
+check(sorted(legs_of("SELL_CLOSE")) == [("170", "2"), ("170.00", "4")] and len(EVENTS) == 1
+      and EVENTS[0][1].get("reason") == "failed", "2→4 with the old cancel failing: both listed, told failed", (STOPS, EVENTS))
+del EVENTS[:]
+LEG[(VS, "LONG")] = 5
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "5")] and not EVENTS,
+      "then 5: the stop left by the failed cancel is re-sized too — one stop for 5, no part-covering notice", (STOPS, EVENTS))
+out = order.cancel_algo_order(ENV, "NVDAUSDT", "A")
+check(not legs_of("SELL_CLOSE"), "cancel_algo_order(old id) still takes the stop standing in for it", (out, STOPS))
+
+# S1: a whole-leg stop placed (qty=None) while a LIMIT close locks some contracts is recorded by id:
+# the next change re-sizes it, it is not taken for a part-covering one
+fresh(4)
+AVAIL[(VS, "LONG")] = 3
+order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)
+AVAIL.clear()
+check(legs_of("SELL_CLOSE") == [("170.00", "3")] and len(order._whole_ids()) == 1,
+      "placed while 1 is locked: 3 contracts, recorded as a whole-leg stop", (STOPS, order._whole_ids()))
+LEG[(VS, "LONG")] = 5
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "5")] and not EVENTS,
+      "the next change: re-sized for 5 by its id, no part-covering notice", (STOPS, EVENTS))
+_osrc = open(os.path.join(ROOT, "lib", "order_stockcoin.py"), encoding="utf-8").read()
+check('placed[kind] = {"algoId": str(o["orderId"]), "raw": o}\n            if qty is None:\n                _note_whole(o["orderId"])' in _osrc,
+      "place_protective_orders records a stop as whole-leg only when placed with qty=None")
+
+# S3: the old stop is gone at its cancel because it FIRED: the new one stays (the rest of the leg keeps a stop)
+reset(long=2)
+stop("A", "170", 1)
+FAULT["fired"] = {"A"}
+
+
+def fired_meanwhile(env, symbol, oid):
+    if oid == "A" and "A" in STOPS:
+        STOPS.pop("A")
+    return _cs(env, symbol, oid)
+
+
+order._cancel_stop = fired_meanwhile
+res = resize(1)
+order._cancel_stop = _cs
+check(legs_of("SELL_CLOSE") == [("170.00", "2")] and res["replaced"] == [],
+      "an old stop that fired before its cancel: the new one is kept", (STOPS, res))
+
+# T1: the pass prunes the records, and a prune that raises does not cost the saved sizes
+fresh(2, ("sl", "170", 2), ("other", "150", 1, "BUY_CLOSE"))
+order._note_successor("dead", "gone")
+venue_wiring.resize_protection()
+check("dead" not in order._successors(), "resize_protection prunes the replaced-stop record", order._successors())
+_ps = order.prune_successors
+order.prune_successors = lambda env: (_ for _ in ()).throw(RuntimeError("boom"))
+LEG[(VS, "LONG")] = 3
+venue_wiring.resize_protection()
+order.prune_successors = _ps
+check(saved()["legs"] == {"NVDAUSDT|long": 0.0003} and legs_of("SELL_CLOSE") == [("170.00", "3")],
+      "a prune that raises: the pass still saves the new size", saved())
+
+# W1 (Wei 11-30): a half-leg take-profit shrunk to the leg stays part-covering — when the leg grows back it
+# keeps its size and is told once, like any part-covering stop
+fresh(4, ("sl", "170", 4), ("tp", "260", 2))
+LEG[(VS, "LONG")] = 1
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "1"), ("260.00", "1")] and not EVENTS,
+      "shrunk to 1: the stop-loss and the 2-contract take-profit both re-placed for 1", (STOPS, EVENTS))
+LEG[(VS, "LONG")] = 4
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "4"), ("260.00", "1")] and len(EVENTS) == 1
+      and EVENTS[0][1].get("reason") == "partial",
+      "grown back to 4: the stop-loss follows, the take-profit stays at 1 and is told once as part-covering", (STOPS, EVENTS))
+LEG[(VS, "LONG")] = 6
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "6"), ("260.00", "1")] and len(EVENTS) == 1,
+      "the next change: still left, not told again", (STOPS, EVENTS))
 
 # the leg shrinks below a part-covering stop (Wei 11-30): that one is re-placed for the leg (it would close
 # the whole leg anyway), a part-covering stop still under the leg is left
