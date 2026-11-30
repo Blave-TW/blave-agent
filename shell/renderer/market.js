@@ -16,6 +16,8 @@ const mktWdOf = (v) => (v === "twstock" ? "tw" : v === "txf" ? "txf" : v === "us
 const mktAsks = (st) => !!st && st.ask === true && !MKT_VALUES.includes(st.v) && st.v !== "all";
 // 連接帳戶框:主要市場是台指期時台灣期貨那組排前面,不預選
 const mktTwFirst = (v) => v === "txf";
+// 首開 B2 替他送第一句前:連 Blave AI 而且登入著,帳號要確定能跑才送(查不到也不送),不讓 B 組一進門就撞 402 卡
+const abCanSend = (kind, signedIn, st) => !(kind === "blave" && signedIn === true) || !!(st && st.can_run === true);
 /* ── 純邏輯到此 ── */
 
 // ab = 首開 A/B 這次開 app 照哪一組畫("a"|"b",null = 還沒定);abAct = B2 選了什麼、等進工作頁才做(市場值或 "type";只在記憶體)
@@ -126,7 +128,12 @@ function abFirstFire() {
   if (!a) return;
   MKT.abAct = null;
   if (typeof introTakeover === "function") introTakeover(a === "type");
-  if (MKT_VALUES.includes(a)) csSendAway(t("abfr.msg." + a));
+  if (!MKT_VALUES.includes(a)) return;
+  const kind = typeof cur === "undefined" ? null : cur, tok = typeof hasToken !== "undefined" && hasToken === true;
+  const go = () => csSendAway(t("abfr.msg." + a));
+  if (!(kind === "blave" && tok)) return go();
+  // 不能跑的照 A:不送、不彈框,停在輸入框(預檢卡由 acctPrecheck 照舊畫)
+  Promise.resolve().then(() => window.blave.accountStatus()).then((st) => st, () => null).then((st) => { if (abCanSend(kind, tok, st) && cur === kind) go(); });
 }
 document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.addEventListener("click", () => mktPick(b.dataset.mk)));
 document.getElementById("cn-mkt-skip").addEventListener("click", () => mktPick("all"));

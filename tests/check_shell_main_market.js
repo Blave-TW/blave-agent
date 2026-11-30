@@ -180,6 +180,9 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("② 資料清單分段:twstock→tw、txf→txf、usstock→us,all／沒設 → crypto;四個市場值各對到 WD_ROWS 裡真的有的分段", P.mktWdOf("crypto") === "crypto" && P.mktWdOf("twstock") === "tw" && P.mktWdOf("txf") === "txf"
       && P.mktWdOf("usstock") === "us" && P.mktWdOf("all") === "crypto" && P.mktWdOf(null) === "crypto" && P.MKT_VALUES.every((v) => segs.includes(P.mktWdOf(v))), JSON.stringify(segs)); }
   ok("② 出不出第二步:要問而且沒值才出", P.mktAsks({ ask: true, v: null }) && !P.mktAsks({ ask: true, v: "all" }) && !P.mktAsks({ ask: true, v: "txf" }) && !P.mktAsks({ ask: false, v: null }) && !P.mktAsks(null));
+  ok("② abCanSend:連 Blave AI 且登入著要 can_run=true 才送(false、查不到都不送);沒登入或自帶 CLI 直接送",
+    P.abCanSend("blave", true, { can_run: true }) && !P.abCanSend("blave", true, { can_run: false }) && !P.abCanSend("blave", true, null)
+    && P.abCanSend("claude", false, null) && P.abCanSend("codex", true, null) && P.abCanSend("blave", false, null));
   ok("② 連接帳戶框:只有 txf 讓台灣期貨那組排前面", P.mktTwFirst("txf") && ["crypto", "twstock", "usstock", "all", null].every((v) => !P.mktTwFirst(v)));
   ok("② 市場值與 api _MAIN_MARKET_OPTIONS／主行程同一組", JSON.stringify(P.MKT_VALUES.concat("all")) === JSON.stringify(MM.MARKETS));
 
@@ -230,10 +233,10 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
         abFirstReply: () => { E.abAsked++; return o && o.ab !== undefined ? (typeof o.ab === "function" ? o.ab() : Promise.resolve(o.ab)) : Promise.resolve(null); },
         mainMarket: async () => E.mainSt,
         mainMarketSet: (p) => { E.calls.push(JSON.stringify(p)); if (p.v) E.mainSt = { v: p.v, src: null, ask: false }; return Promise.resolve(E.mainSt); },
-        accountStatus: () => { E.acctAsked++; return Promise.resolve(null); }, onMainMarket: (fn) => { onMM = fn; }, cancelOAuth: () => {}, cancelAgentLogin: () => {} } },
+        accountStatus: () => { E.acctAsked++; return Promise.resolve(o && o.acct !== undefined ? o.acct : null); }, onMainMarket: (fn) => { onMM = fn; }, cancelOAuth: () => {}, cancelAgentLogin: () => {} } },
     };
     vm.createContext(ctx);
-    vm.runInContext(msrc.replace(/^const /gm, "var ") + "\nvar enterWorkspace = function (kind, info) { if (mktHold(kind, info)) return; entered.push(kind); abFirstFire(); };", Object.assign(ctx, { entered: E.entered }));
+    vm.runInContext(msrc.replace(/^const /gm, "var ") + "\nvar cur = null;\nvar enterWorkspace = function (kind, info) { if (mktHold(kind, info)) return; entered.push(kind); cur = kind; abFirstFire(); };", Object.assign(ctx, { entered: E.entered }));
     E.ctx = ctx; E.push = (st) => onMM(st);
     return E;
   }
@@ -357,6 +360,13 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     const E = flow({ ab: { g: "b", log: true }, token: true }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
     E.ctx.enterWorkspace("blave", {}); E.push({ v: "crypto", src: "a".repeat(32), ask: false });
     ok("②c B 組但帳號已有主要市場(沒點第二步就進門):不接手、不送,第一次對話框照 A", E.entered.join() === "blave" && E.takeovers === 0 && E.sentAway.length === 0);
+  }
+
+  for (const [acct, want, n] of [[{ can_run: false }, 0, "can_run=false"], [null, 0, "帳號狀態查不到"], [{ can_run: true }, 1, "can_run=true"]]) {
+    const E = flow({ ab: { g: "b", log: true }, token: true, acct }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    E.ctx.mktStart(); E.tiles[0].ls.click(); E.ctx.enterWorkspace("blave", {}); await tick(); await tick(); await tick();
+    ok("②c B2 連 Blave AI、帳號 " + n + ":" + (want ? "照常送出那句" : "不送、不彈框(照 A 停在輸入框),組別照記 b"),
+      E.entered.join() === "blave" && E.sentAway.length === want && E.takeovers === 1 && E.seen === false && E.tracked[0] === "ab_first_reply:b");
   }
 
   /* ── ③ 接線 ── */
