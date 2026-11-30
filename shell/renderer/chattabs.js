@@ -501,10 +501,11 @@ async function tabsRestore() {
   tabs.forEach((sid) => { const m = csItems.find((x) => x.id === sid) || {}; const T = tabMake(sid, { title: m.title || "", lazy: true }); CS.order.push(sid); });
   if (!tabs.length) { const T = tabMake(csNewId()); CS.order.push(T.sid); sel = T.sid; }
   const S = CS.tabs.get(sel);
+  // 先問主行程哪幾條還在跑,再接上分頁:接上之後輸入框就能送,那時 CS.main 要已經填好(submitMessage 靠它認出「這條有一輪我沒看到開頭」)
+  try { const st = await window.blave.turnsState(); for (const x of st || []) CS.main.set(x.sid, x.phase || "running"); } catch (_) { /* 舊主行程 */ }
   tabShow(S);
   CS.bootDone = true;
   if (!S.drawn) await csDraw(S);
-  try { const st = await window.blave.turnsState(); for (const x of st || []) CS.main.set(x.sid, x.phase || "running"); } catch (_) { /* 舊主行程 */ }
   tabsPaint();
 }
 

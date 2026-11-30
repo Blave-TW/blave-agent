@@ -4699,8 +4699,8 @@ function resendLast() { return canResend() ? submitMessage(lastUserText, { attac
 /* 那一輪出了「中途斷了」或「步驟超限」(card.rec.kf)時,上面那張既有卡的「這一輪沒有跑」換成「沒有跑完」(fault.*Part;回合結束 kfShow 照記錄重畫)。
    卡上的〔再送一次〕送的是那張卡那一輪的記錄(card.rec),不讀分頁當下的 lastUserText:兩輪之後按舊卡,送出的仍是那一輪的句子、附件與操作對象。
    recNew = 不是這個畫面送出的那一輪(手機來的、重載後接上的):沒有可送的原句。kf = 那一輪出了「中途斷了」(part)或「步驟超限」(max),
-   回合結束才填;同一輪所有卡都不給這顆鈕。帶 handoff 的那一輪也不給(重送不帶 handoff)。resendLast 只留給付完款的自動接續(planv3.js) */
-const recNew = () => ({ mine: false, text: "", attachments: [], note: null, typed: false, viewing: null, handoff: false, kf: null, cards: [], kfEl: null });
+   回合結束才填;同一輪所有卡都不給這顆鈕。changed = 那一輪做過會改東西的步驟(回合結束才填):資料卡不給這顆鈕(同付完款不自動接續的條件),其他卡不看它。帶 handoff 的那一輪也不給(重送不帶 handoff)。resendLast 只留給付完款的自動接續(planv3.js) */
+const recNew = () => ({ mine: false, text: "", attachments: [], note: null, typed: false, viewing: null, handoff: false, kf: null, changed: false, cards: [], kfEl: null });
 const recCan = (rec) => !!(rec && rec.mine && !rec.handoff && !rec.kf && (rec.text || rec.attachments.length));
 // 記錄裡的對象是雲端主機、那台現在不能接指令:不送、講一句。對象是這台電腦不過這道擋(submitMessage 帶 viewing 時不看眼前的視角)
 function recGated(viewing) {
@@ -5195,7 +5195,8 @@ async function dataTurnEnd() {
 function dataCardSync(s) {
   if (!dataCard) return;
   const card = dataCard, ready = hasData(s) && !card._relogin;
-  const mk = () => { const st = ready ? resendState(card, () => dataReadyText(s)) : dataCardState();
+  // 那一輪做過會改東西的步驟:資料補上了也只換字、不給〔再送一次〕(整句重跑會把那些步驟再做一次)
+  const mk = () => { const st = ready ? (card.rec && card.rec.changed ? { calm: true, text: dataReadyText(s) } : resendState(card, () => dataReadyText(s))) : dataCardState();
     if (ready && st.on) { const go = st.on; st.on = async () => { if (running) { busySendTell(); return; } if (!recCan(card.rec)) return; if (dataCard === card) dataCard = null; await go(); }; }
     return st; };
   const now = mk(), key = JSON.stringify([now.text, now.sub || null, now.label || null]);
@@ -6001,7 +6002,7 @@ function kfShow(pick, rec, raw) {
     const s = { text: bare ? t("kf.partBare") : t(cloud && spec.cloud ? spec.cloud : spec.text), gray: !!spec.gray, sub: det };
     if (sent) return { ...s, gray: false, calm: true, label: t(spec.act === "check" ? "kf.checkDone" : "fault.resendDone"), disabled: true };
     if (spec.act === "resend") return recCan(rec) ? { ...s, label: t("fault.resend"), on: send } : s;
-    if (spec.act === "check") return rec.viewing ? { ...s, label: t("kf.check"), on: send } : s;   // 那一輪的操作對象記不到(手機發起、重載接上):不出鈕,不猜是哪一台
+    if (spec.act === "check") return { ...s, label: t("kf.check"), on: rec.viewing ? send : ask };
     return rec.mine && rec.text ? { ...s, label: t("kf.narrow"), on: narrow } : s;
   };
   const paint = (quiet) => { const was = SYS_QUIET; SYS_QUIET = quiet || was; try { kc.set(sysLz(mk)); } finally { SYS_QUIET = was; } };
@@ -6012,13 +6013,12 @@ function kfShow(pick, rec, raw) {
     const ok = spec.act === "check" ? !recGated(rec.viewing) && await submitMessage(t(cloud ? "kf.msgCheck.cloud" : "kf.msgCheck"), { viewing: rec.viewing }) : await resendRec(rec, kind);
     if (ok) { sent = true; paint(false); $("ta").focus(); }
   }
-  // 〔縮小範圍再問〕:原句放回輸入框、不送出;框裡已經有字就不蓋
-  function narrow() {
-    trackEvent("fault_act", { on: "narrow" });
-    const ta = $("ta");
-    if (!ta.value.trim()) { ta.value = rec.text; autosize(); }
-    ta.focus();
-  }
+  // 放進輸入框、不送出;框裡已經有字就不蓋,只聚焦
+  const prefill = (text) => { const ta = $("ta"); if (!ta.value.trim()) { ta.value = text; autosize(); } ta.focus(); };
+  // 〔縮小範圍再問〕:原句放回輸入框
+  function narrow() { trackEvent("fault_act", { on: "narrow" }); prefill(rec.text); }
+  // 那一輪的操作對象記不到(手機發起、重開視窗後接上)的〔確認做到哪〕:固定句只放進輸入框,送不送、送去哪一邊由他按(句子照眼前的視角挑)
+  function ask() { trackEvent("fault_act", { on: "check" }); prefill(t(chatViewing().env === "cloud" ? "kf.msgCheck.cloud" : "kf.msgCheck")); }
   paint(false);
   trackEvent("fault_shown", { k: kind + "." + pick.src });
   if (turnFromKf) trackEvent("fault_again", { kind });
@@ -6274,6 +6274,7 @@ function turnEndPost(r, pre, d) {
   else if (exitLine) { sysLine(exitLine); scrollChat(true); }
   // 回合結束才畫的卡(登入、每輪上限)在上,回合失敗卡接在後面。這張卡不設 turnFaulted:turn_fail_why 上面已經算完,資料卡(dataTurnEnd)也還要看它
   const ec = pendingErr.find((e) => KF_CODE[e.code]) || pendingErr[0] || null;
+  turnRec.changed = turnChanged;   // 資料卡(回合結束後才畫、之後還會跟著帳號狀態重畫)要看的是這一輪的,不是分頁當下的
   const pick = faultPick({ stopped, code: ec ? ec.code : null, errChunk: turnErrored, raw: turnRaw, own: turnOwn || (exitLine ? "card" : null), changed: turnChanged, hadTool: turnHadTool, blind: !turnSeen,
     done: turnDone, gotReply: turnGotReply, ask: turnAsk, exit: r.code, errTail: r.errTail, faulted });
   if (pick) kfShow(pick, turnRec, kfRawText(pendingErr, turnRaw, r.code, r.errTail));

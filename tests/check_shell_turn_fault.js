@@ -167,7 +167,7 @@ const env = {
   t: (k, v) => { let s = STR.zh[k]; if (typeof s !== "string") throw new Error("沒有這個字串:" + k); for (const x of Object.keys(v || {})) s = s.split("{" + x + "}").join(v[x]); return s; },
   SYS_RELANG: new WeakMap(), tabBound: (f) => f, trackEvent: (e, p) => LOG.ev.push([e, p]), trackFeature() {}, busySendTell: () => { LOG.busyTold++; },
   submitMessage: (m, o) => { LOG.sent.push([m, o]); return Promise.resolve(env.SEND_OK); }, SEND_OK: true,
-  resent, CS: { cur: "tab-1" }, TR_BAGS: { cloud: { st: null } }, creditCards: [], LOCAL_FAULTS: [], cmdLine: () => "cmd", hasData: () => true, dataReadyText: () => "資料可以用了", dataCardState: () => ({ text: "還拿不到" }),
+  resent, VIEW_ENV: "local", chatViewing: () => ({ env: env.VIEW_ENV }), CS: { cur: "tab-1" }, TR_BAGS: { cloud: { st: null } }, creditCards: [], LOCAL_FAULTS: [], cmdLine: () => "cmd", hasData: () => true, dataReadyText: () => "資料可以用了", dataCardState: () => ({ text: "還拿不到" }),
   hasToken: true, authRevoked: () => false, acctSub: () => null, acctAction: () => ({ label: "儲值" }), acctCrypto: () => null, laiSecond: () => null, acctShown() {}, acctBackTrack() {}, acctFreeUpText: () => "", acctBuiltText: () => "",
   dataCardSync() {}, planWatch() {}, RP: { list: [] }, cur: "blave", P3: {}, akTurnProvider: () => "DeepSeek", setOpen: () => Promise.resolve(), setCat() {}, mpOpen() {}, akOpen() {},
   agentLoginRun: () => Promise.resolve({ ok: true }),
@@ -259,8 +259,14 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
   ok("4 手機送來的、重載後接上的那一輪(沒有原句):沒有〔再送一次〕", last().label === null);
   rec = startTurn(mineRec({ handoff: true })); S.kfShow({ card: "up", src: "chunk" }, rec, "");
   ok("4 帶 handoff 的那一輪:沒有〔再送一次〕(重送不帶 handoff)", last().label === null);
-  rec = startTurn(S.recNew()); S.kfShow({ card: "part", src: "chunk" }, rec, ""); LOG.sent.length = 0; await last().b1.fire("click");
-  ok("4 中途斷了、那一輪的操作對象記不到(手機發起、重載接上):不出〔確認做到哪〕,不猜是這台電腦還是雲端;按到也不送", last().label === null && LOG.sent.length === 0 && last().text.textContent === STR.zh["kf.part"], [LOG.sent, last().label]);
+  rec = startTurn(S.recNew()); S.kfShow({ card: "part", src: "chunk" }, rec, ""); LOG.sent.length = 0; LOG.ev.length = 0; TA.value = ""; await last().b1.fire("click");
+  ok("4 中途斷了、那一輪的操作對象記不到(手機發起、重載接上):〔確認做到哪〕照出,按了只把固定句放進輸入框、聚焦、不送出;鈕不變、沒有完成態;記 fault_act check",
+    last().label === STR.zh["kf.check"] && LOG.sent.length === 0 && TA.value === STR.zh["kf.msgCheck"] && FOCUS.el === TA && last().b1.disabled === false && !last().el.classList.contains("is-calm")
+    && LOG.ev.filter((e) => e[0] === "fault_act").map((e) => e[1].on).join() === "check", [LOG.sent, TA.value, last().label]);
+  TA.value = "我正在打的字"; await last().b1.fire("click");
+  ok("4 …輸入框已經有字:不蓋、只聚焦", TA.value === "我正在打的字" && LOG.sent.length === 0);
+  TA.value = ""; env.VIEW_ENV = "cloud"; await last().b1.fire("click"); env.VIEW_ENV = "local";
+  ok("4 …眼前是雲端視角:放進去的是雲端那份固定句", TA.value === STR.zh["kf.msgCheck.cloud"] && LOG.sent.length === 0); TA.value = "";
   rec = startTurn(mineRec({ text: "", attachments: [] })); S.kfShow({ card: "part", src: "chunk" }, rec, ""); LOG.sent.length = 0; await last().b1.fire("click");
   ok("4 中途斷了、這個畫面送出的(對象記得到):〔確認做到哪〕送本機那份固定句、對象是那一輪的;按下後「已送出,等回覆」", LOG.sent.length === 1 && LOG.sent[0][0] === STR.zh["kf.msgCheck"] && LOG.sent[0][1].viewing === rec.viewing
     && last().label === STR.zh["kf.checkDone"] && last().b1.disabled === true && last().el.classList.contains("is-calm"), [LOG.sent, last().label]);
@@ -284,7 +290,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
   ok("4 步驟超限、沒有原句:不出鈕", last().label === null);
 
   // ── 5. 那一輪出了「中途斷了」:同一輪所有卡都不給〔再送一次〕 ──
-  const turnWith = (kf) => {   // 回合中先畫既有卡(餘額、登入、自帶金鑰限流),回合結束才判出 kf
+  const turnWith = (kf, changed) => {   // 回合中先畫既有卡(餘額、登入、自帶金鑰限流),回合結束才判出 kf
     reset(); const r = startTurn(mineRec());
     S.addFault({ flow: "credit" }); const credit = env.creditCards[0];
     S.addFault({ flow: "local", kind: "claude" }); const login = env.LOCAL_FAULTS[env.LOCAL_FAULTS.length - 1];
@@ -298,8 +304,9 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
     S.run("acct = { can_run: false, reason: 'NO_CREDIT' }"); S.acctPaint(); const noCredit = cardOf(credit.el).second;
     S.run("acct = { can_run: true }"); S.acctPaint(); const paid = cardOf(credit.el).label;
     login.done(); const logged = cardOf(login.card.el).label;
+    if (changed) r.changed = true;
     const data = S.faultCard(); data.rec = r; S.run("dataCard = null"); env.__dc = data; S.run("dataCard = env.__dc"); S.dataCardSync({});
-    return { r, noCredit, paid, logged, data: cardOf(data.el).label, rate: cardOf(rate.el).label, own: S.run("turnOwn"), words: { cardBefore, creditBefore, loginBefore, blaveBefore, cardAfter, creditAfter, loginAfter, blaveAfter } };
+    return { r, noCredit, paid, logged, data: cardOf(data.el).label, dataText: cardOf(data.el).text.textContent, rate: cardOf(rate.el).label, own: S.run("turnOwn"), words: { cardBefore, creditBefore, loginBefore, blaveBefore, cardAfter, creditAfter, loginAfter, blaveAfter } };
   };
   { const a = turnWith(null), RS = STR.zh["fault.resend"];
     ok("5 沒出中途斷了的回合:餘額卡(還沒儲值的第二顆、儲值後)、登入成功後、資料補上後、自帶金鑰限流卡,都有〔再送一次〕", a.noCredit === RS && a.paid === RS && a.logged === RS && a.data === RS && a.rate === RS && a.r.kf === null, a);
@@ -319,6 +326,11 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         fb0 === Z["fault.noCredit"] && fb0b === Z["fault.resend"] && fb1 === Z["fault.noCreditPart"] && fb2 === Z["fault.noCreditPart"] && fb2b === null, [fb0, fb0b, fb1, fb2, fb2b]); }
     ok("5 四句新字 en:現行句只把 didn’t run 換成 didn’t finish", ["noCredit", "needCard", "authInvalid", "localAuth"].every((k) => STR.en["fault." + k + "Part"] === STR.en["fault." + k].replace("didn’t run", "didn’t finish") && STR.en["fault." + k + "Part"] !== STR.en["fault." + k]
       && Z["fault." + k + "Part"] === Z["fault." + k].replace("這一輪沒有跑。", "這一輪沒有跑完。")) && /沒有跑完/.test(Z["fault.freeUpNoNum"]));
+    { const c1 = turnWith(null, true), RS2 = STR.zh["fault.resend"];
+      ok("5 那一輪做過會改東西的步驟(沒出卡、正常結束):資料補上後資料卡照樣換字,但沒有〔再送一次〕;只套資料卡,餘額、登入、自帶金鑰那幾張照舊有",
+        c1.data === null && c1.dataText === "資料可以用了" && c1.paid === RS2 && c1.logged === RS2 && c1.rate === RS2 && c1.r.kf === null, c1);
+      reset(); const rc = startTurn(mineRec()); rc.changed = true; S.addFault(S.akFault("API Error: 429 x", true), () => S.akFault("API Error: 429 x", true));
+      ok("5 每輪上限卡不看這個條件:做過會改東西的步驟也照樣有〔再送一次〕", last().label === RS2); }
     const n = turnWith("ns");
     ok("5 出的是沒跑起來(ns)那張:既有卡的〔再送一次〕照舊", n.paid === RS && n.logged === RS && n.r.kf === null); }
   { reset(); const r = startTurn(mineRec()); S.addFault(S.akFault("API Error: 429 x", true), () => S.akFault("API Error: 429 x", true)); const cap = last();
@@ -413,7 +425,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         const base = { cur: "blave", liveBubble: null, turnCap: false, turnFail: null, turnFailSrc: null, turnFaulted: false, turnErrored: false, turnGotReply: false, turnOwn: null, turnChanged: false, turnHadTool: false, turnSeen: true,
           turnDone: false, turnRaw: "", turnAsk: false, pendingErr: [], tabKf: null, turnRec: { id: "rec" }, running: true, turnStopping: false, lastUserTyped: false, planDonePending: null, sessionId: "s", rpcOwed: false,
           UPD: { turnCloud: false }, RPC: { name: null }, window: {}, KF_CODE: P.KF_CODE, faultPick: P.faultPick, kfRawText: P.kfRawText,
-          kfShow: (pick, rec, raw) => { calls.kf.push({ k: pick.card + "." + pick.src, rec, raw }); calls.order.push("kf"); }, addFault: (f) => { calls.order.push("addFault"); base.turnOwn = f.cap ? "cap" : "card"; },
+          kfShow: (pick, rec, raw) => { calls.kf.push({ k: pick.card + "." + pick.src, rec, raw, seen: base.turnSeen, changed: rec.changed }); calls.order.push("kf"); }, addFault: (f) => { calls.order.push("addFault"); base.turnOwn = f.cap ? "cap" : "card"; },
           trackEvent: (e, p2) => { calls.ev.push(e + ":" + Object.values(p2 || {}).join()); calls.order.push("ev:" + e); }, turnReasonOf: (_t, f) => f || "other", turnFailWhy: () => "no_reply", localAuthFault: (k) => ({ flow: "local", kind: k }),
           sysLine: () => { calls.order.push("sysLine"); }, whyState: () => false, ...st };
         const noop = () => {}, prox = new Proxy(base, { has: () => true, get: (t2, k) => (k === Symbol.unscopables ? undefined : k in t2 ? t2[k] : k in globalThis ? globalThis[k] : noop), set: (t2, k, v) => { t2[k] = v; return true; } });
@@ -421,6 +433,10 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         return { end: (r, pre, d) => fn(r, { stopped: false, rt: null, exitLine: null, ...pre }, d || null), calls, base }; };
       let T = mkPost({ turnHadTool: true, turnGotReply: true, turnRaw: "API Error: 500 x" }); T.end({ code: 0, errTail: "" });
       ok("7 實跑 turnEndPost:先有泡泡、後有引擎原文、工具跑過、結束碼 0 → 出中途斷了(part.text),原文交給卡,綁這一輪的記錄", T.calls.kf.length === 1 && T.calls.kf[0].k === "part.text" && T.calls.kf[0].raw === "API Error: 500 x" && T.calls.kf[0].rec === T.base.turnRec && T.base.pendingErr.length === 0, T.calls.kf.map((x) => x.k));
+      T = mkPost({ turnHadTool: true, turnChanged: true, pendingErr: [{ code: "partial", msg: "" }], turnErrored: true }); T.end({ code: 0, errTail: "" });
+      ok("7 實跑:出卡的那一刻「從頭看到」還沒清掉(卡要靠它挑長句或短句),出完才清;這一輪做過會改東西的步驟已經記在記錄上(資料卡看它)", T.calls.kf[0].seen === true && T.base.turnSeen === false && T.calls.kf[0].changed === true && T.base.turnRec.changed === true, T.calls.kf);
+      T = mkPost({ turnGotReply: true, turnDone: true, turnHadTool: true }); T.end({ code: 0, errTail: "" });
+      ok("7 實跑:只跑只讀步驟的回合,記錄上不算做過會改東西的步驟", T.base.turnRec.changed === false);
       T = mkPost({ pendingErr: [{ code: "zzz", msg: "m1" }, { code: "partial", msg: "p" }], turnErrored: true }); T.end({ code: 0, errTail: "" });
       ok("7 實跑:多則 error chunk 時認得的碼優先(partial → 中途斷了);不認得那則的 message 進原文", T.calls.kf[0].k === "part.chunk" && T.calls.kf[0].raw === "m1", T.calls.kf);
       T = mkPost({}); T.end({ code: 3, errTail: "Error: getaddrinfo ENOTFOUND x" });
@@ -465,6 +481,8 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
         ok("7 實跑:正常送出(那條沒有別的回合)→ 從頭看到;記錄是這一句", r3 === true && X2.base.turnSeen === true && X2.base.turnRec.mine === true && X2.base.turnRec.text === "正常的一句" && X2.base.running === true, [r3, X2.base.turnSeen]);
         X2 = mkSub(false, { queued: true }); const r4 = await X2.send("排隊的一句", {});
         ok("7 實跑:這個畫面送出、排到雲端名額後面的那句 → 照樣算從頭看到(輪到時的 started 不再歸零)", r4 === true && X2.base.turnSeen === true && X2.base.turnRec.text === "排隊的一句", [r4, X2.base.turnSeen]); }
+      { const tr = cut(ct, "async function tabsRestore()", "\n}\n");
+        ok("7 tabsRestore 先問主行程哪幾條在跑、再接上分頁(接上後輸入框就能送,那時 CS.main 已經填好)", tr.indexOf("window.blave.turnsState()") > 0 && tr.indexOf("window.blave.turnsState()") < tr.indexOf("tabShow(S);")); }
       ok("7 tabsRestore 建回來的分頁不會收到補送的 started(主行程只在開跑當下送),csOpen 對已有的分頁直接返回:這條路只能靠初值", /for \(const x of rows\)[^\n]*tabMake\(|tabMake\(/.test(cut(ct, "async function tabsRestore()", "\n}\n")) && /turnSeen/.test(ct) && !/turnSeen = true/.test(ct));
       T = mkPost({ cur: "claude", turnChanged: true, turnHadTool: true }); T.end({ code: 0, errTail: "" }, {}, { claude: { installed: true, loggedIn: false } });
       ok("7 實跑:回合結束才判出沒登入＋做過會改東西的步驟 → 登入卡先畫,中途斷了接在後面", T.calls.order.indexOf("addFault") >= 0 && T.calls.order.indexOf("addFault") < T.calls.order.indexOf("kf") && T.calls.kf[0].k === "part.none", T.calls.order);
@@ -481,7 +499,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
     ok("7 fault_recover:出過卡的那條分頁,下一輪沒出卡而且不是失敗、不是停止才記;記完歸零", /else if \(!stopped\) \{ if \(!faulted && tabKf\) trackEvent\("fault_recover", \{ kind: tabKf \}\); tabKf = null; \}/.test(post));
     ok("7 聊天欄不再出「出錯了:」與「引擎退出碼」:兩個 key 刪了,非 0 結束只剩找不到引擎／金鑰那幾句專屬字", ["turn.error", "turn.exit"].every((k) => !(k in STR.zh) && !(k in STR.en)) && !/t\("turn\.exit"/.test(app)
       && /\? \(\) => \(\/AGENT_BIN_BROKEN\/\.test\(tail\) \? t\("AGENT_BIN_BROKEN"\) : [^\n]*: t\("APIKEY_MISSING"\)\)\n\s*: null;/.test(app));
-    ok("7 資料卡綁那一輪的記錄;同一輪已經有回合失敗卡時排到它前面", /dataCard\.rec = turnRec;\n\s*if \(turnRec\.kfEl && turnRec\.kfEl\.parentNode === dataCard\.el\.parentNode\) turnRec\.kfEl\.before\(dataCard\.el\);/.test(fnOf(app, "maybeDataCard")));
+    ok("7 資料卡綁那一輪的記錄;同一輪已經有回合失敗卡時排到它前面", /card\.rec && card\.rec\.changed \? \{ calm: true, text: dataReadyText\(s\) \} : resendState\(card, \(\) => dataReadyText\(s\)\)/.test(fnOf(app, "dataCardSync")) && /dataCard\.rec = turnRec;\n\s*if \(turnRec\.kfEl && turnRec\.kfEl\.parentNode === dataCard\.el\.parentNode\) turnRec\.kfEl\.before\(dataCard\.el\);/.test(fnOf(app, "maybeDataCard")));
     ok("7 重送不再讀分頁當下的那一句:submitMessage(lastUserText 只剩 resendLast 一處,呼叫它的只有付完款的自動接續", ((app + ak + p3).match(/submitMessage\(lastUserText/g) || []).length === 1
       && ((app + ak).match(/resendLast\(\)/g) || []).length === 1 && (p3.match(/resendLast\(\)/g) || []).length === 1 && !/resendable\(\)/.test(ak)); }
 
