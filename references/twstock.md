@@ -587,8 +587,8 @@ df.attrs["as_of"]   # the snapshot's close
   `debt_ratio`, `current_ratio`, `ret_5d` / `ret_20d` / `ret_60d` (percent, returns
   dividend-adjusted); `eps_ttm`, `close` (元); `market_cap`, `turnover_20d`, `fcf_ttm`, `foreign_5d` /
   `_20d` / `_60d`, `trust_5d` / `_20d` / `_60d` (億元, flows estimated, positive = net buy).
-- `eps_yoy_std_8q` = sample standard deviation of quarterly EPS YoY over the last 8 quarters (lower =
-  steadier EPS growth; null if any quarter is missing). A near-zero base quarter makes it large.
+- `eps_yoy_std_8q` = sample standard deviation of quarterly EPS YoY over the 8 quarters ending at
+  `fin_quarter` (lower = steadier EPS growth; null if any quarter is missing). A near-zero base quarter makes it large.
   `debt_to_equity` is null when equity ≤ 0; `current_ratio` is null for most financials (banks, insurers,
   financial holding companies).
 - Units: `current_ratio` and `debt_ratio` are percent (`current_ratio` 200 = 2×, so "current ratio above
