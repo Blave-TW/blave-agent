@@ -99,6 +99,7 @@ def compute_signals(df):
 ```
 
 - Mask with `df['settle']`, never `txf_settlement_mask(df.index)` on the 4h bars: a bucket that holds the masked 60m bar is not always the bar the mask picks on the 4h index (missed on 2026-10-21 and 2026-11-18).
+- Known gap, not look-ahead: the live tick wakes on a UTC 4-hour grid, so a bucket labelled 19:00, 23:00, 03:00 or 14:00 (Taipei) can trade about an hour later live than in the backtest.
 - Another interval, or Taiwan stocks (one session, 09:00–13:30, no settlement mask): the same rules — buckets restart at each session open, are labelled at their close, the unfinished one is dropped. This helper itself is checked for TXF 4h only.
 
 ## Naming & description

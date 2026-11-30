@@ -387,8 +387,16 @@ class _ledger_lock:
                 time.sleep(0.05)
 
     def __exit__(self, *exc):
-        if self.fd is not None:
-            os.close(self.fd)   # closing the fd releases the lock on both platforms
+        if self.fd is None:
+            return False
+        msvcrt = getattr(S, "msvcrt", None)
+        if getattr(S, "fcntl", None) is None and msvcrt is not None:
+            try:   # Windows: unlock the byte before closing (closing alone may leave it held a while)
+                os.lseek(self.fd, 0, os.SEEK_SET)
+                msvcrt.locking(self.fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        os.close(self.fd)
         return False
 
 
