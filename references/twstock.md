@@ -589,7 +589,7 @@ df.attrs["as_of"]   # the snapshot's close
   `_20d` / `_60d`, `trust_5d` / `_20d` / `_60d` (億元, flows estimated, positive = net buy).
 - `eps_yoy_std_8q` = sample standard deviation of quarterly EPS YoY over the last 8 quarters (lower =
   steadier EPS growth; null if any quarter is missing). A near-zero base quarter makes it large.
-  `debt_to_equity` is null when equity ≤ 0; `current_ratio` is null for banks and insurers.
+  `debt_to_equity` is null when equity ≤ 0; `current_ratio` is null for most financials (banks, insurers, holding companies).
 - Set filters: `market` (`twse` / `tpex`), `industry` (產業別 codes, `TWSE_INDUSTRY_NAMES`),
   `theme` (concept-theme slugs), each with `op` `in` / `not_in`.
 - Default universe is common stock; `include_types` adds `etf`, `etn`, `reit`, `preferred`, `dr`.
