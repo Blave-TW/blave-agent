@@ -10694,6 +10694,21 @@ msgstr "slept {d}; entries and adds wait up to 3 min"
 msgid "tr.ov.evProtectNotResized"
 msgstr "Stop-loss / take-profit not resized"
 
+msgid "tr.ov.evProtectUnprotected"
+msgstr "No stop-loss / take-profit from Blave"
+
+msgid "tr.ov.evProtectUnprotectedNote"
+msgstr "Re-placing it failed, so Blave retries every round, even while trading is paused. To act now, set a stop-loss / take-profit in the exchange app."
+
+msgid "tr.ov.evProtectUserStop"
+msgstr "Now using your own stop-loss / take-profit"
+
+msgid "tr.ov.evProtectUserStopNote"
+msgstr "Blave stops re-placing its own."
+
+msgid "tr.ov.evProtectRestored"
+msgstr "Stop-loss / take-profit back in place"
+
 msgid "tr.ov.evProtectPartial"
 msgstr "This one covers only part of the position by design, so Blave leaves it. To change it, use the exchange app."
 
@@ -10750,6 +10765,18 @@ msgstr "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profi
 
 msgid "tm.evProtectPartialFix"
 msgstr "To have it follow the new size, adjust it in the {venue} app."
+
+msgid "tm.evProtectGone"
+msgstr "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. After its size changed, the old one was cancelled and the new one failed to place."
+
+msgid "tm.evProtectGoneFix"
+msgstr "Blave retries every round, even while trading is paused. To act now, set your own in the {venue} app, and Blave will stop re-placing."
+
+msgid "tm.evProtectUserStop"
+msgstr "Your {symbol} {side} on {venue} now has a stop-loss / take-profit you set, so Blave stops re-placing its own."
+
+msgid "tm.evProtectRestored"
+msgstr "Your {symbol} {side} on {venue} has its stop-loss / take-profit back."
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."

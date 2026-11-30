@@ -1277,9 +1277,22 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ symbol: "BTCUSDT", side: "up", reason: "failed" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
         && J(pe({ symbol: "BTCUSDT", side: "long", reason: "oops" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
         && pe({ symbol: "BTCUSDT", side: "long", reason: "failed" })[7] === null
-        && trEvLevel("protect_not_resized", {}) === 2
+        && trEvLevel("protect_not_resized", {}) === 2 && trEvLevel("protect_not_resized", { reason: "unprotected" }) === 1
         && /if \(pre\) body\.append\(" ", trEl\("span", "", pre\)\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(code\)/.test(src)
         && /ev\.count, txt\[4\], txt\[5\], txt\[6\], txt\[7\]\)/.test(src) && /\[head, note, lv, tip, code, tail, strat, pre\] = txt;/.test(src)); }
+    { // Bitunix(先撤再掛)三個 reason:各自的標題;unprotected P1 紅字有附註、user_stop 有附註、restored 沒附註但照畫交易所、代號、多空
+      const pe = (d) => trEventText("protect_not_resized", d) || [], bx = { venue: "bitunix", symbol: "BTCUSDT", side: "long" };
+      const un = pe({ ...bx, reason: "unprotected", change: "up" }), us = pe({ ...bx, side: "short", reason: "user_stop" }), rs = pe({ ...bx, reason: "restored" });
+      ok("protect_not_resized Bitunix:unprotected P1 紅字、user_stop／restored P2;restored 沒附註仍有交易所、代號、多空;side 讀不到只留各自標題",
+        J([un[0], un[1], un[2], un[4], un[5], un[7]]) === J(["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote", 1, "BTCUSDT", "tr.rel.long", "bitunix"])
+        && J([us[0], us[1], us[2], us[4], us[5]]) === J(["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote", 2, "BTCUSDT", "tr.rel.short"])
+        && J([rs[0], rs[1], rs[2], rs[4], rs[5], rs[7]]) === J(["tr.ov.evProtectRestored", null, 2, "BTCUSDT", "tr.rel.long", "bitunix"])
+        && J(pe({ symbol: "BTCUSDT", reason: "unprotected" }).slice(0, 3)) === J(["tr.ov.evProtectUnprotected", null, 1])); }
+    { // Bitunix 只給顯示名、不進連接框
+      const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
+      const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];
+      ok("trVenueLabel 認 bitunix → Bitunix;CX_VENUES 沒有 bitunix(連接框不多一塊磚)",
+        /if \(id === "bitunix"\) return "Bitunix";/.test(lab) && !/bitunix/.test(cxv)); }
     ok("0.1.58 hang_watch 的暫停(P3):事件列寫自動暫停、附註反覆卡住,不寫成用戶按的;暫停原因句照 source 選字",
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)

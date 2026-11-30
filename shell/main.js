@@ -5067,6 +5067,12 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_protect_not_resized_up_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The added part has no exchange stop. Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app.",
   ev_protect_not_resized_down_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The stop is now larger than the position, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app.",
   ev_protect_not_resized_partial_n: "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it. To have it follow the new size, adjust it in the {venue} app.",
+  ev_protect_not_resized_unprotected: "No stop-loss / take-profit from Blave",
+  ev_protect_not_resized_unprotected_n: "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. After its size changed, the old one was cancelled and the new one failed to place. Blave retries every round, even while trading is paused. To act now, set your own in the {venue} app, and Blave will stop re-placing.",
+  ev_protect_not_resized_user_stop: "Now using your own stop-loss / take-profit",
+  ev_protect_not_resized_user_stop_n: "Your {symbol} {side} on {venue} now has a stop-loss / take-profit you set, so Blave stops re-placing its own.",
+  ev_protect_not_resized_restored: "Stop-loss / take-profit back in place",
+  ev_protect_not_resized_restored_n: "Your {symbol} {side} on {venue} has its stop-loss / take-profit back.",
   ev_execution_fallback_market: "Switched to a market order", ev_execution_fallback_market_n: "The configured order style could not run; the fill price may differ.",
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
   ev_machine_restart_stopped: "Machine restarted — trading paused", ev_machine_restart_stopped_n: "No orders are going out — nothing is managing your positions, and exits and stops won't run. Press Start Trading to resume.",
@@ -5669,6 +5675,10 @@ const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload
   && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
 const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
+// protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);unprotected、user_stop、restored 另有標題
+const PROTECT_REASONS = ["partial", "unprotected", "user_stop", "restored"];
+// protect_not_resized reason unprotected(Bitunix:部位沒有 Blave 的停損停利)是 P1:照 P1 亮紅點(同 api level_for);其他 reason 照 P2
+const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && e.payload.reason === "unprotected");
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
 // 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)
 function p1Fill(note, p, venue) {
@@ -5799,7 +5809,7 @@ function p1Sync() {
   const show = stt.show.concat(ev.show);
   for (const e of show) {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
-    if (P2_NOTIFY_TYPES.indexOf(e.type) < 0) p1Badge++;
+    if (!p2Notify(e)) p1Badge++;
     const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : "");   // 跟同一刻的自動 HALT 分開算
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
@@ -5818,11 +5828,12 @@ function p1Sync() {
     const hang = e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
-    const protect = e.type === "protect_not_resized" && e.payload ? (e.payload.reason === "partial" ? "_partial" : e.payload.change === "down" ? "_down" : "_up") : "";
+    const protect = e.type === "protect_not_resized" && e.payload ? (PROTECT_REASONS.indexOf(e.payload.reason) >= 0 ? "_" + e.payload.reason
+      : e.payload.change === "down" ? "_down" : "_up") : "";
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
-    const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || tmLabels["ev_" + e.type];
+    const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + protect]) || tmLabels["ev_" + e.type];
     const title = p1UnreachLong(e) && head ? head.replace("{hours}", () => String(Math.floor(e.payload.minutes / 60))) : head;
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
@@ -5839,7 +5850,7 @@ function p1Sync() {
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
     n.show();
   }
-  if (show.some((e) => P2_NOTIFY_TYPES.indexOf(e.type) < 0) && app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
+  if (show.some((e) => !p2Notify(e)) && app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
 }
 /* Binance 金鑰重查出事(binance_link 兩次確認之後才叫):P1 / P2 都走這條本機通知,跟 p1Sync 同一套呈現。只通知、不自動停單、不移除金鑰。
    {where} 由 renderer 交字時就填好(這裡的事件只會來自這台電腦);{ip} 只會是 binance_link 驗過的 IPv4。 */

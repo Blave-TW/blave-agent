@@ -130,7 +130,13 @@ const EV_PAIRS = {
   evProtectFailedUp: "protect_failed_up",
   evProtectFailedDown: "protect_failed_down",
   evProtectFailedRetry: "protect_failed_retry",
-  evProtectPartial: "protect_partial" };
+  evProtectPartial: "protect_partial",
+  // Bitunix(先撤再掛)三個 reason(設計 bitunix-unprotected-copy 定稿):restored 只有標題
+  evProtectUnprotected: "protect_unprotected",
+  evProtectUnprotectedNote: "protect_unprotected_note",
+  evProtectUserStop: "protect_user_stop",
+  evProtectUserStopNote: "protect_user_stop_note",
+  evProtectRestored: "protect_restored" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

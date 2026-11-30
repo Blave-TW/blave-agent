@@ -1911,6 +1911,7 @@ function trVenueLabel(id, short) {
   if (id === "president") return t("pres.venue");   // 統一期貨(這台電腦視角,renderer/president.js)
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return t("sp.venue");   // 永豐期貨(renderer/sinopac.js)
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
+  if (id === "bitunix") return "Bitunix";   // 雲端機事件列會講到、連接框沒有的交易所:只給顯示名,不進 CX_VENUES(不然連接框多一塊磚)
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 function trIsPaper() { return trVenueId() === PAPER; }
@@ -2067,6 +2068,11 @@ function trPushLabels() {
     ev_protect_not_resized_up_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapUp"), t("tm.evProtectRetry", PN)]),
     ev_protect_not_resized_down_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapDown"), t("tm.evProtectRetry", PN)]),
     ev_protect_not_resized_partial_n: pn([t("tm.evProtectPartial", PN), t("tm.evProtectPartialFix", PN)]),
+    // Bitunix(先撤再掛):沒有 Blave 的停損停利(P1)、改用你設的、補掛上了,各自的標題與內文
+    ev_protect_not_resized_unprotected: t("tr.ov.evProtectUnprotected"),
+    ev_protect_not_resized_unprotected_n: pn([t("tm.evProtectGone", PN), t("tm.evProtectGoneFix", PN)]),
+    ev_protect_not_resized_user_stop: t("tr.ov.evProtectUserStop"), ev_protect_not_resized_user_stop_n: t("tm.evProtectUserStop", PN),
+    ev_protect_not_resized_restored: t("tr.ov.evProtectRestored"), ev_protect_not_resized_restored_n: t("tm.evProtectRestored", PN),
     dur_min: t("tr.ov.durMin", { m: "{m}" }), dur_hour: t("tr.ov.durHour", { h: "{h}" }), dur_hour_min: t("tr.ov.durHourMin", { h: "{h}", m: "{m}" }),
     ev_execution_fallback_market: t("tr.ov.evExecFallback"), ev_execution_fallback_market_n: t("tr.ov.evExecFallbackNote"),
     ev_execution_stuck: t("tr.ov.evExecStuck"), ev_execution_stuck_n: t("tr.ov.evExecStuckNote"),
@@ -6115,6 +6121,7 @@ function trEvLevel(type, d) {
   if (type === "machine_restart_stopped") return d.trigger === "resume" ? 2 : d.trigger === "upgrade" ? 3 : 1;
   if (trExUnreachLong(type, d)) return 1;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
+  if (type === "protect_not_resized" && d.reason === "unprotected") return 1;   // 部位沒有 Blave 的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -6251,11 +6258,16 @@ function trEventText(type, d, strat) {
   if (type === "machine_woke") return out(t("tr.ov.evWoke"), t(d.held === true ? "tr.ov.evWokeNoteHeld" : "tr.ov.evWokeNote", { d: trSleepText(d.minutes) }));
   /* 停損固定張數的交易所(StockCoin):部位改了數量,停損停利沒能照新數量重掛(failed,附註照 change 選)或只蓋部分部位、沒動(partial)。
      版型同 venue_stops_missing:標題、交易所、代號(mono)、多空、附註;side／reason 不認得只留標題(同網頁) */
+  /* Bitunix(先撤再掛)另三個 reason 各有標題:unprotected(P1,部位沒有 Blave 的停損停利)、user_stop(改用你設的)、
+     restored(補掛上了,沒有附註但照畫交易所與代號)。標題 [key, 附註 key|null] */
   if (type === "protect_not_resized") {
     const side = d.side === "long" ? "tr.rel.long" : d.side === "short" ? "tr.rel.short" : null;
-    if (!side || (d.reason !== "failed" && d.reason !== "partial")) return out(t("tr.ov.evProtectNotResized"), null);
-    const note = d.reason === "partial" ? "tr.ov.evProtectPartial" : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
-    const o = out(t("tr.ov.evProtectNotResized"), t(note), null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
+    const own = { unprotected: ["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote"], user_stop: ["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote"],
+      restored: ["tr.ov.evProtectRestored", null] };
+    const hk = Object.prototype.hasOwnProperty.call(own, d.reason) ? own[d.reason] : null;
+    if (!side || (!hk && d.reason !== "failed" && d.reason !== "partial")) return out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), null);
+    const note = hk ? hk[1] : d.reason === "partial" ? "tr.ov.evProtectPartial" : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
+    const o = out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), note ? t(note) : null, null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
     o[7] = v.venue || null; return o;
   }
   // kind 只有 overdue/abandoned;認不得的照樣是通用句(同網頁)
