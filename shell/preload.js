@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld("blave", {
   mainMarketSet: (p) => ipcRenderer.invoke("main-market-set", p && typeof p === "object" ? { v: p.v, fresh: p.fresh === true, seal: p.seal === true, shown: p.shown === true } : {}),
   onMainMarket: (fn) => ipcRenderer.on("main-market", (_e, s) => fn(s)),
   welcomePrefsSet: (p) => ipcRenderer.invoke("welcome-prefs-set", { ...(p && "done" in p ? { done: p.done === true } : {}), ...(p && "cloudDone" in p ? { cloudDone: p.cloudDone === true } : {}) }),
+  abFirstReply: () => ipcRenderer.invoke("ab-first-reply"),   // 首開 A/B:{ g: "a"|"b", log } 或 null(不在實驗裡)
   introCheck: () => ipcRenderer.invoke("intro-check"),
   introSeen: () => ipcRenderer.invoke("intro-seen"),
   stratPrefs: () => ipcRenderer.invoke("strat-prefs"),

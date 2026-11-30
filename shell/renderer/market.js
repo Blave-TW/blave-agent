@@ -18,7 +18,8 @@ const mktAsks = (st) => !!st && st.ask === true && !MKT_VALUES.includes(st.v) &&
 const mktTwFirst = (v) => v === "txf";
 /* ── 純邏輯到此 ── */
 
-const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false };
+// ab = 首開 A/B 這次開 app 照哪一組畫("a"|"b",null = 還沒定);abAct = B2 選了什麼、等進工作頁才做(市場值或 "type";只在記憶體)
+const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false, ab: null, abAct: null };
 
 function mktSet(st) {
   MKT.v = st && (MKT_VALUES.includes(st.v) || st.v === "all") ? st.v : null;
@@ -41,6 +42,7 @@ function mktApply() {
 
 /* ── 連結畫面第二步 ── */
 function mktShow() {
+  if (MKT.ab === null) MKT.ab = "a";   // 分組還沒回來就畫:這次照 A(abFirstLoad 不再改、不送分組事件)
   if (MKT.on) return mktPaint();
   MKT.on = true;
   $("view-connect").classList.add("is-mkt");
@@ -75,6 +77,7 @@ function mktGo() {
   enterWorkspace(h.kind, h.info);
 }
 function mktPick(v) {
+  if (MKT.ab === "b") MKT.abAct = v === "all" ? "type" : v;
   trackEvent("mkt_q", { act: v === "all" ? "skip" : v });
   mktSet({ v, ask: false });
   window.blave.mainMarketSet({ v, fresh: true }).catch(() => {});
@@ -102,6 +105,28 @@ function mktPaint() {
   const gap = document.createElement("span"); gap.className = "sp";
   w.append(sp, tx, gap);
   if (cancel) { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet"; b.textContent = t("login.cancel"); b.addEventListener("click", cancel); w.appendChild(b); }
+}
+/* ── 首開 A/B(B2「連上就有回覆」;設計 .claude/output/designer/abtest-desktop-first-reply-2026-11-30;分組在主行程 mainmarket.js abPick)──
+   連結畫面出來時問一次分到哪一組;第二步畫出來之前沒回來就照 A。B2 換掉第二步的題目、尾註與次鈕;
+   選市場 = 進工作頁時替他送出那個市場的起手句,〔我有想法，自己打〕= 直接到輸入框;兩條都不彈第一次對話框(intro.js introTakeover) */
+const AB_COPY = { "cn-mkt-q": "abfr.q", "cn-mkt-foot": "abfr.foot", "cn-mkt-skip": "abfr.type" };
+function abFirstLoad() {
+  if (MKT.ab !== null || !mktAsks(MKT)) return;
+  Promise.resolve().then(() => window.blave.abFirstReply()).then((r) => r, () => null).then((r) => {
+    if (MKT.ab !== null) return;
+    MKT.ab = r && r.g === "b" ? "b" : "a";
+    if (r && r.log === true && (r.g === "a" || r.g === "b")) trackEvent("ab_first_reply", { g: r.g });
+    // 換 data-i18n 而不是只換字:換語言時 applyStatic 照 key 重寫
+    if (MKT.ab === "b") Object.entries(AB_COPY).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+  });
+}
+// enterWorkspace 真的進門、分頁接回排好之後叫(app.js):B2 答過第二步才接手,帳號已有值而沒看到 B2 卡的照 A
+function abFirstFire() {
+  const a = MKT.abAct;
+  if (!a) return;
+  MKT.abAct = null;
+  if (typeof introTakeover === "function") introTakeover(a === "type");
+  if (MKT_VALUES.includes(a)) csSendAway(t("abfr.msg." + a));
 }
 document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.addEventListener("click", () => mktPick(b.dataset.mk)));
 document.getElementById("cn-mkt-skip").addEventListener("click", () => mktPick("all"));

@@ -3745,6 +3745,16 @@ function mainMktSet(p) {
   if (o.shown === true) return mainMkt().shown();
   return mainMkt().set(o.v, { fresh: o.fresh === true });
 }
+/* 首開 A/B(mainmarket.js abPick;畫面在連結畫面出來時問一次,renderer/market.js abFirstLoad)。開關等 public_tiers 最多 AB_WAIT_MS,
+   問不到 = 實驗關、照 A。開發版另可用 BLAVE_AB_FIRST_REPLY=split|a|b 蓋過開關(發佈版不看它,同 cloudHandoffOn) */
+const AB_WAIT_MS = 3000;
+async function abFirstReply() {
+  const MM = require("./mainmarket");
+  const dev = app.isPackaged && require("./package.json").blaveRelease ? null : process.env.BLAVE_AB_FIRST_REPLY;
+  let mode = MM.AB_MODES.includes(dev) ? dev : null;
+  if (!mode) mode = MM.abMode(await Promise.race([publicTiers(false), new Promise((r) => { const t = setTimeout(() => r(null), AB_WAIT_MS); if (t.unref) t.unref(); })]));
+  return MM.abPick({ fresh: uiPrefsRead().abFresh === true, ask: _mktAsk, mode, id: tm().installId() });
+}
 /* 第一次對話 modal(renderer/intro.js;IPC intro-check / intro-seen):兩件都確定才回 show:true,讀不到一律不彈——
    不借 sessionDb()(檔不在與開不起來都回 null)也不借 onbPrefsGet(出錯回預設值):兩條都會在出錯時把老用戶判成新用戶。
    ui-prefs.json 不存在 = 全新安裝還沒寫過偏好,不是讀不到;session.db 不存在 = 沒跑過任何回合。
@@ -4891,6 +4901,7 @@ app.whenReady().then(() => {
   handle("slot-first-reply", () => slotFirstReplySet(), null);
   handle("welcome-prefs", () => onbPrefsGet(), { done: false, cloudDone: false });
   handle("welcome-prefs-set", (_e, p) => onbPrefsSet(p), { done: false, cloudDone: false });
+  handle("ab-first-reply", () => abFirstReply().catch(() => null), null);
   handle("intro-check", () => introCheck(), { show: false });
   handle("intro-seen", () => introSeenSet(), false);
   handle("main-market", () => mainMkt().get(), { v: null, src: null, ask: false });

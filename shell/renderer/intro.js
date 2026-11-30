@@ -9,6 +9,7 @@
 /* 回不彈的原因,"" = 彈。check = 主行程 intro-check 的回覆:不是 { show: true } 一律不彈(問不到、測試裡假的 IPC 回 undefined 都算) */
 function introDecide(o) {
   if (o.done) return "done";
+  if (o.b2) return "b2";
   if (!o.conn) return "conn";
   if (o.engine === "fail") return "engine_fail";
   if (o.engine !== "ok") return "engine_wait";
@@ -28,7 +29,8 @@ function introDecide(o) {
 // fresh = 減少動態的初始狀態(停在最後一格、還沒按過播放);resume = 視窗藏起來那一刻正在播
 // readyAt =「這台電腦準備好了」那行出現的時間(這次沒出安裝卡就是引擎可用那一刻);lastInput = 最後一次按鍵／點按／滾輪;timer = 等穩的那一個 setTimeout
 // wsAt = 這次第一次看到工作頁(連上 AI、#view-ws 露出)的時間
-const INTRO = { done: false, engine: "wait", sent: false, check: undefined, queued: false, fresh: false, resume: false, readyAt: null, wsAt: null, lastInput: 0, timer: 0 };
+// b2 = 首開 B2 接手了(market.js abFirstFire):第二步選的市場已經當第一句送出,或他選了自己打
+const INTRO = { done: false, b2: false, engine: "wait", sent: false, check: undefined, queued: false, fresh: false, resume: false, readyAt: null, wsAt: null, lastInput: 0, timer: 0 };
 /* 等穩(spec 0158-catchup-intro §2.1):準備好那行停留 1.5 秒、用戶 1.5 秒沒操作、輸入框是空的才開。
    是狀態判斷的等待(同 ENG_STALL_MS),不是動畫時長,所以不進 --motion-* */
 const INTRO_SETTLE_MS = 1500;
@@ -45,7 +47,7 @@ function introInputs() {
   const conn = c != null && !$("view-ws").hidden;
   if (conn && INTRO.wsAt == null) INTRO.wsAt = Date.now();
   return {
-    done: INTRO.done, conn, engine: INTRO.engine, acctKnown,
+    done: INTRO.done, b2: INTRO.b2, conn, engine: INTRO.engine, acctKnown,
     fill: acctKnown && stFill({ engine: c, signedIn: tok, canRun: a ? a.can_run : null }),
     // 代下載那一兩秒(歡迎頁卡或策略庫確認後)running 還是 false:也算在跑,不然 modal 會蓋上剛確認的安裝、主鈕那句還會讓安裝送不出去
     sent: INTRO.sent, running: (typeof csAnyTurn === "function" ? csAnyTurn() : typeof running !== "undefined" && running === true) || (typeof LIB !== "undefined" && LIB.pending.size > 0),   // 任何分頁在跑都不彈
@@ -80,6 +82,12 @@ function introSync() {
   if (!why) introShow();
 }
 function introMarkSent() { INTRO.sent = true; }
+// 首開 B2 取代這個框,這次不彈。seen = 選了自己打:寫 introSeen,還沒送就關 app 下次也不彈。
+// 選市場那條不寫:送出就有 user turn,introCheck 自己會判不彈;引擎沒裝好送不出去的,下次開照 A 還有框
+function introTakeover(seen) {
+  INTRO.b2 = true; introUnwatch();
+  if (seen) Promise.resolve().then(() => window.blave.introSeen()).catch(() => {});
+}
 // 別的 modal 關掉、進工作頁:body 底下 hidden 屬性變了就重判(同 browser.js 的 MutationObserver),一幀只判一次
 const introMo = new MutationObserver(() => {
   if (INTRO.done || INTRO.queued) return;

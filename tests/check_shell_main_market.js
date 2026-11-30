@@ -126,6 +126,28 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   { const s = rig({ prefs: { mainMarket: { v: "nope", src: A }, mktPend: { v: "txf", who: "x" } } });
     ok("① ui-prefs 形狀不對(壞值、壞 who)→ 當沒設", s.mm.get().v === null && s.mm.args().length === 0); }
 
+  // 首開 A/B(mainmarket.js abMode／abHash／abPick)
+  { const d = fs.mkdtempSync(path.join(os.tmpdir(), "ab-fresh-")), p1 = {};
+    ok("① askInit 判到新裝:另寫 abFresh:true(進首開 A/B 的資格)", MM.askInit(d, () => p1, (p) => Object.assign(p1, p)) === true && p1.abFresh === true);
+    fs.writeFileSync(path.join(d, "telemetry.json"), "x"); const p2 = {};
+    ok("① askInit 判到舊裝:不寫 abFresh", MM.askInit(d, () => p2, (p) => Object.assign(p2, p)) === false && !("abFresh" in p2));
+    const p3 = { mktAsk: true };
+    ok("① askInit 讀到升級前存的 mktAsk:true:不補 abFresh(升級上來沒走完首開的不進實驗)", MM.askInit(d, () => p3, (p) => Object.assign(p3, p)) === true && !("abFresh" in p3));
+    fs.rmSync(d, { recursive: true, force: true }); }
+  ok("① abMode:只認 public_tiers desktop.ab_first_reply 的 split／a／b,其餘(沒這個鍵、舊 api、壞值、問不到)都是 null",
+    MM.abMode({ desktop: { ab_first_reply: "split" } }) === "split" && MM.abMode({ desktop: { ab_first_reply: "b" } }) === "b" && MM.abMode({ desktop: { min_version: null } }) === null
+    && MM.abMode({ desktop: { ab_first_reply: "B" } }) === null && MM.abMode({ desktop: "split" }) === null && MM.abMode(null) === null && MM.abMode({}) === null);
+  { const uuid = (i) => require("crypto").createHash("md5").update("u" + i).digest("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
+    const ids = Array.from({ length: 4000 }, (_, i) => uuid(i)), bs = ids.filter((x) => MM.abHash(x) === "b").length;
+    ok("① abHash:同一個 install_id 永遠同一組", ids.slice(0, 50).every((x) => MM.abHash(x) === MM.abHash(x)));
+    ok("① abHash:4000 個 id 大約對半(45%–55%)", bs > 1800 && bs < 2200, bs);
+    const flip = ids.filter((x) => MM.abHash(x) !== MM.abHash(x, "another-salt")).length;
+    ok("① abHash:換鹽 = 重新分(約一半換組)", flip > 1600 && flip < 2400, flip);
+    const id = ids[0], base = { fresh: true, ask: true, id };
+    ok("① abPick:對半分 → 照雜湊、log:true", JSON.stringify(MM.abPick({ ...base, mode: "split" })) === JSON.stringify({ g: MM.abHash(id), log: true }));
+    ok("① abPick:開關強制 a／b → 那一組、log:false(不算進實驗)", JSON.stringify(MM.abPick({ ...base, mode: "b" })) === '{"g":"b","log":false}' && JSON.stringify(MM.abPick({ ...base, mode: "a" })) === '{"g":"a","log":false}');
+    ok("① abPick:開關關著、不是新裝、這次不問第二步、id 形狀不對 → null(照 A)", [{ ...base, mode: null }, { ...base, mode: "split", fresh: false }, { ...base, mode: "split", ask: false }, { ...base, mode: "split", id: "x" }, null].every((x) => MM.abPick(x) === null)); }
+
   // §4 狀態表(出不出第二步 = ask && 沒值;renderer mktAsks 同一條)
   { const s = rig({ ask: true }); s.creds = CA;
     s.mm.reconcile(A, { main_market: "crypto" });
@@ -192,8 +214,9 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
       classList: { add: (c) => n.cls.add(c), remove: (c) => n.cls.delete(c) }, setAttribute: (k, v) => { n.attrs[k] = v; }, addEventListener: (ev, fn) => { n.ls[ev] = fn; },
       focus: () => { E.doc.activeElement = n; }, contains: (x) => x === n || n.kids.includes(x), closest: () => null, append: (...a) => { n.kids.push(...a); }, appendChild: (x) => { n.kids.push(x); } };
       return n; };
-    const E = { calls: [], entered: [], tracked: [], acctAsked: 0, ids: {}, mainSt: Object.assign({ v: null, src: null, ask: true }, o && o.st) };
-    ["view-connect", "cn-mkt", "cn-mkt-wait", "btn-blave", "set-mkt", "cn-mkt-skip"].forEach((id) => { E.ids[id] = el(id); });
+    const E = { calls: [], entered: [], tracked: [], acctAsked: 0, ids: {}, mainSt: Object.assign({ v: null, src: null, ask: true }, o && o.st), abAsked: 0, sentAway: [], takeovers: 0 };
+    ["view-connect", "cn-mkt", "cn-mkt-wait", "btn-blave", "set-mkt", "cn-mkt-skip", "cn-mkt-q", "cn-mkt-foot"].forEach((id) => { E.ids[id] = el(id); });
+    E.ids["cn-mkt-q"].dataset.i18n = "cn.mkt.q"; E.ids["cn-mkt-foot"].dataset.i18n = "cn.mkt.foot"; E.ids["cn-mkt-skip"].dataset.i18n = "cn.mkt.skip";
     const tiles = ["crypto", "twstock", "txf", "usstock"].map((m) => { const n = el("tile-" + m); n.dataset.mk = m; E.ids["cn-mkt"].kids.push(n); return n; });
     E.tiles = tiles;
     E.doc = { activeElement: null, querySelectorAll: (q) => (q === "#cn-mkt .mk-opt" ? tiles : []), querySelector: (q) => (/data-mk="crypto"/.test(q) ? tiles[0] : null),
@@ -202,13 +225,15 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     const ctx = {
       document: E.doc, $: (id) => E.ids[id], t: (k) => k, trackEvent: (n, p) => E.tracked.push(n + ":" + Object.values(p).join()),
       hasToken: !!(o && o.token), oauthPending: false, loginPending: null, ROWMSG: {}, PKG: { snap: null },
+      csSendAway: (m) => { E.sentAway.push(m); return Promise.resolve(true); }, introTakeover: (seen) => { E.takeovers++; E.seen = seen; },
       window: { blave: {
+        abFirstReply: () => { E.abAsked++; return o && o.ab !== undefined ? (typeof o.ab === "function" ? o.ab() : Promise.resolve(o.ab)) : Promise.resolve(null); },
         mainMarket: async () => E.mainSt,
         mainMarketSet: (p) => { E.calls.push(JSON.stringify(p)); if (p.v) E.mainSt = { v: p.v, src: null, ask: false }; return Promise.resolve(E.mainSt); },
         accountStatus: () => { E.acctAsked++; return Promise.resolve(null); }, onMainMarket: (fn) => { onMM = fn; }, cancelOAuth: () => {}, cancelAgentLogin: () => {} } },
     };
     vm.createContext(ctx);
-    vm.runInContext(msrc.replace(/^const /gm, "var ") + "\nvar enterWorkspace = function (kind, info) { if (mktHold(kind, info)) return; entered.push(kind); };", Object.assign(ctx, { entered: E.entered }));
+    vm.runInContext(msrc.replace(/^const /gm, "var ") + "\nvar enterWorkspace = function (kind, info) { if (mktHold(kind, info)) return; entered.push(kind); abFirstFire(); };", Object.assign(ctx, { entered: E.entered }));
     E.ctx = ctx; E.push = (st) => onMM(st);
     return E;
   }
@@ -287,6 +312,53 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("②b 同值、亂值不送", E.tracked.filter((x) => x.startsWith("mkt_set")).length === 1);
   }
 
+  /* ── ②c 首開 A/B:B2 第二步選市場就是第一句 ── */
+  const B2COPY = (E) => E.ids["cn-mkt-q"].dataset.i18n === "abfr.q" && E.ids["cn-mkt-foot"].dataset.i18n === "abfr.foot" && E.ids["cn-mkt-skip"].dataset.i18n === "abfr.type"
+    && E.ids["cn-mkt-q"].textContent === "abfr.q" && E.ids["cn-mkt-skip"].textContent === "abfr.type";
+  const ACOPY = (E) => E.ids["cn-mkt-q"].dataset.i18n === "cn.mkt.q" && E.ids["cn-mkt-foot"].dataset.i18n === "cn.mkt.foot" && E.ids["cn-mkt-skip"].dataset.i18n === "cn.mkt.skip";
+  {
+    const E = flow({ ab: { g: "b", log: true } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    ok("②c B 組:連結畫面出來就問一次、送 ab_first_reply b、第二步換成 B2 的題目／尾註／次鈕(換 data-i18n)", E.abAsked === 1 && E.tracked.join() === "ab_first_reply:b" && B2COPY(E) && E.ctx.MKT.ab === "b");
+    E.ctx.mktStart(); E.ctx.oauthPending = true; E.tiles[1].ls.click();
+    ok("②c B2 等登入時選台股:還沒進門、還沒送", E.entered.length === 0 && E.sentAway.length === 0 && E.takeovers === 0);
+    E.ctx.oauthPending = false; E.doc.activeElement = E.tiles[1]; E.ctx.mktBack(); E.ctx.mktStart();
+    ok("②c 登入失敗回第一步、重連:答過不再出第二步,選的那句留著", !E.ctx.MKT.on && E.ctx.MKT.abAct === "twstock");
+    E.ctx.enterWorkspace("blave", {});
+    ok("②c 連上進門:接手第一次對話框、送出台股那句,只送一次", E.entered.join() === "blave" && E.takeovers === 1 && E.sentAway.join() === "abfr.msg.twstock" && E.seen === false);
+    E.ctx.enterWorkspace("claude", {});
+    ok("②c 之後換引擎再進門:不再送、不再接手", E.sentAway.length === 1 && E.takeovers === 1);
+  }
+  {
+    const E = flow({ ab: { g: "b", log: true } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    E.ctx.enterWorkspace("claude", { path: "/x" }); E.ids["cn-mkt-skip"].ls.click();
+    ok("②c B2 本機 CLI 按〔我有想法，自己打〕:進門、接手第一次對話框、不送句子、照舊記 mkt_q skip", E.entered.join() === "claude" && E.takeovers === 1 && E.seen === true && E.sentAway.length === 0 && E.tracked.includes("mkt_q:skip"));
+  }
+  {
+    const E = flow({ ab: { g: "a", log: true } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    E.ctx.enterWorkspace("claude", {}); E.tiles[0].ls.click();
+    ok("②c A 組:送 ab_first_reply a、第二步照舊、選了市場不送句子不接手(第一次對話框照舊)", E.tracked[0] === "ab_first_reply:a" && ACOPY(E) && E.entered.join() === "claude" && E.sentAway.length === 0 && E.takeovers === 0);
+  }
+  {
+    let release; const E = flow({ ab: () => new Promise((r) => { release = r; }) }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    E.ctx.mktStart(); release({ g: "b", log: true }); await tick(); await tick();
+    ok("②c 分組還沒回來第二步就畫了:這次照 A、不送分組事件,回來也不改", E.ctx.MKT.ab === "a" && ACOPY(E) && !E.tracked.some((x) => x.startsWith("ab_first_reply")));
+  }
+  {
+    const E = flow({ ab: { g: "b", log: false } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    ok("②c 開關強制全部 B:照 B2 畫、不送分組事件", B2COPY(E) && !E.tracked.length);
+    const F = flow({ ab: null }); await F.ctx.mktLoad(); F.ctx.abFirstLoad(); await tick();
+    ok("②c 不在實驗裡(開關關著、不是新裝):照 A、不送事件", F.ctx.MKT.ab === "a" && ACOPY(F) && !F.tracked.length);
+    const G = flow({ ab: { g: "b", log: true }, st: { ask: false } }); await G.ctx.mktLoad(); G.ctx.abFirstLoad(); await tick();
+    ok("②c 已經走過首開的安裝(不問第二步):不問主行程分組", G.abAsked === 0 && !G.tracked.length);
+    const H = flow({ ab: () => Promise.reject(new Error("ipc")) }); await H.ctx.mktLoad(); H.ctx.abFirstLoad(); await tick(); await tick();
+    ok("②c 主行程問不到:照 A、不送事件", H.ctx.MKT.ab === "a" && !H.tracked.length);
+  }
+  {
+    const E = flow({ ab: { g: "b", log: true }, token: true }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
+    E.ctx.enterWorkspace("blave", {}); E.push({ v: "crypto", src: "a".repeat(32), ask: false });
+    ok("②c B 組但帳號已有主要市場(沒點第二步就進門):不接手、不送,第一次對話框照 A", E.entered.join() === "blave" && E.takeovers === 0 && E.sentAway.length === 0);
+  }
+
   /* ── ③ 接線 ── */
   const app = read(path.join(R, "app.js")), html = read(path.join(R, "index.html")), mainSrc = read(path.join(SHELL, "main.js")), pre = read(path.join(SHELL, "preload.js"));
   const wel = read(path.join(R, "welcome.js")), tr = read(path.join(R, "trade.js")), css = read(path.join(R, "app.css"));
@@ -325,6 +397,13 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     && /app\.whenReady\(\)\.then\(\(\) => \{\n  if \(app\.hasSingleInstanceLock\(\)\) startStep\("market ask", mktAskInit\);/.test(mainSrc)
     && /syncDataAccess\(a === "included" \|\| a === "billed", true\);\n    try \{ mainMkt\(\)\.reconcile\(who, b\); \}/.test(mainSrc)
     && /mainMarket: \(\) => ipcRenderer\.invoke\("main-market"\)/.test(pre) && /mainMarketSet: \(p\) =>/.test(pre) && /onMainMarket: \(fn\) =>/.test(pre));
+  ok("③ 首開 A/B 接線:連結畫面出來才定組、enterWorkspace 在 CS.boot 之後叫 abFirstFire、主行程 IPC 與 preload、尾註有 id",
+    /if \(typeof abFirstLoad === "function"\) abFirstLoad\(\);[^\n]*\n  paintBlaveBtn\(\);\n  detect\(\);\n\}\)\(\);/.test(app)
+    && app.indexOf("if (typeof abFirstFire === \"function\") abFirstFire();") > app.indexOf("CS.boot = boot;") && app.indexOf("if (typeof abFirstFire === \"function\") abFirstFire();") < app.indexOf("acctPrecheck();   // 換 agent")
+    && /handle\("ab-first-reply", \(\) => abFirstReply\(\)\.catch\(\(\) => null\), null\)/.test(mainSrc) && /abFirstReply: \(\) => ipcRenderer\.invoke\("ab-first-reply"\)/.test(pre)
+    && /return MM\.abPick\(\{ fresh: uiPrefsRead\(\)\.abFresh === true, ask: _mktAsk, mode, id: tm\(\)\.installId\(\) \}\);/.test(mainSrc)
+    && /const dev = app\.isPackaged && require\("\.\/package\.json"\)\.blaveRelease \? null : process\.env\.BLAVE_AB_FIRST_REPLY;/.test(mainSrc)
+    && /class="cn-mkt-foot" data-i18n="cn\.mkt\.foot" id="cn-mkt-foot"/.test(html));
   ok("③ 打包清單有 mainmarket.js", /"mainmarket\.js"/.test(read(path.join(SHELL, "electron-builder.config.js"))));
   const T = require(path.join(SHELL, "telemetry.js"));
   ok("③ 埋點:mkt_q／mkt_set 值逐序同 spec §9、畫面送得、每日去重(值同 api desktop_telemetry)",
@@ -334,6 +413,8 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   const want = { "cn.mkt.step": ["最後一步", "Last Step"], "cn.mkt.q": ["主要做哪個市場？", "Which Market Do You Mainly Trade?"], "cn.mkt.foot": ["之後可以在設定改。", "You can change this in Settings."],
     "cn.mkt.skip": ["跳過", "Skip"], "set.mkt": ["主要市場", "Main market"], "set.mkt.all": ["不指定", "No preference"] };
   ok("③ 字串逐字同 spec §10(zh／en)", Object.entries(want).every(([k, [z, e]]) => STR.zh[k] === z && STR.en[k] === e));
+  ok("③ B2 字串:題目、尾註、次鈕、四個市場的起手句兩語都有;起手句是 intro.msg 前面多講市場", ["abfr.q", "abfr.foot", "abfr.type"].every((k) => !!STR.zh[k] && !!STR.en[k])
+    && STR.zh["abfr.foot"] === "選了就請 agent 給三個起點。" && ["crypto", "twstock", "txf", "usstock"].every((m) => STR.zh["abfr.msg." + m].endsWith(STR.zh["intro.msg"].replace(/^我/, "")) && !!STR.en["abfr.msg." + m]));
   ok("③ 四格沿用 lib.mkt.*,不新增", STR.zh["lib.mkt.crypto"] === "加密" && STR.zh["lib.mkt.tw"] === "台股" && STR.zh["lib.mkt.txf"] === "台指期" && STR.zh["lib.mkt.us"] === "美股");
 
   console.log(red ? `\n${red} failed` : "\nall passed");
