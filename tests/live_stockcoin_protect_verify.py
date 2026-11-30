@@ -9,7 +9,10 @@ Three things the re-size takes from the venue doc and has not read off a live ke
       long"; and the lib's re-size (trigger through format_price) after the leg grew: accepted,
       read back at the new count
   Q3  a STOP for more contracts than the leg's `available` (a resting LIMIT close locks one):
-      placement accepted? when it fires — filled in full, capped at available, or refused?
+      placement accepted? when it fires — filled in full, capped at available, or refused? The
+      trigger goes a tick under the lowest of last / best bid (a sell STOP fires on the way down;
+      one set above the price is read as "on the way up" and waits), and is moved up under the
+      price every Q3_STEP_S until it fires or Q3_WAIT_S runs out.
   Q1 also prints the leg's `available` while its 2-contract STOP is open: the re-size places for
       `available`, so a STOP counted as locking contracts (available 0, not 2) would make every
       re-size of a leg with a stop-loss and a take-profit fail.
@@ -36,11 +39,12 @@ same 3-contract cap (the test never holds more: 2 + 1); a second Ctrl-C during t
 and END / exit 5 then says what is left.
 
     .venv/bin/python tests/live_stockcoin_protect_verify.py --env ~/stockcoin.env
+    .venv/bin/python tests/live_stockcoin_protect_verify.py --env ~/stockcoin.env --probe-app-stops   # read-only
     .venv/bin/python tests/live_stockcoin_protect_verify.py --env ... --trade --confirm 2026-11-30 [--app-stop] [--symbol NVDAUSDT]
 
 The env file holds STOCKCOIN_API_KEY / STOCKCOIN_SECRET_KEY (FUTURES key, withdrawal off), mode 0600.
-Cost: three contracts of NVDA (≈ 0.0003 NVDA, cents) and their fees; Q3 may fire a stop 0.05%
-under the price — a round trip of up to three contracts.
+Cost: three contracts of NVDA (≈ 0.0003 NVDA, cents) and their fees; Q3 fires a stop a tick under
+the price — a round trip of up to three contracts.
 """
 import argparse
 import json
@@ -62,7 +66,12 @@ ORDER_PATH = "/openapi/v1/futures/order"
 MAX_ORDER_USDT = 5.0
 MAX_CONTRACTS = 3
 FLATTEN_TRIES = 3
-Q3_WAIT_S = 180
+Q3_WAIT_S = 600
+Q3_STEP_S = 30
+# Read-only probes for a stop placed in the StockCoin app (the open STOP list did not show one, 2026-11-30):
+# orderType values the venue doc does not list are expected to answer -1116; a value that answers a list
+# is where the app's stops live.
+APP_STOP_TYPES = ("STOP_PROFIT_LOSS", "STOP_LOSS", "TAKE_PROFIT", "PROFIT_LOSS", "TPSL", "PLAN", "TRIGGER", "CONDITION")
 
 
 def load_env(path):
@@ -121,6 +130,8 @@ def main():
     ap.add_argument("--trade", action="store_true")
     ap.add_argument("--confirm", default="")
     ap.add_argument("--app-stop", action="store_true")
+    ap.add_argument("--probe-app-stops", action="store_true",
+                    help="read-only: with a stop you placed in the StockCoin app resting, try every read that may list it")
     ap.add_argument("--symbol", default="NVDAUSDT")
     a = ap.parse_args()
     env = load_env(os.path.abspath(a.env))
@@ -169,9 +180,27 @@ def main():
     def stops():
         return raw("GET", "/futures/orders/open", {"orderType": "STOP", "symbol": vsym})
 
+    def probe_app_stops(tag):
+        """Read-only: every read that might list a stop placed in the StockCoin app."""
+        say(f"{tag} positions (every field)", raw("GET", "/futures/positions"))
+        say(f"{tag} open STOP, all symbols, limit 500", raw("GET", "/futures/orders/open", {"orderType": "STOP", "limit": 500}))
+        say(f"{tag} open STOP, {vsym}", raw("GET", "/futures/orders/open", {"orderType": "STOP", "symbol": vsym, "limit": 500}))
+        say(f"{tag} open, no orderType", raw("GET", "/futures/orders/open", {"symbol": vsym, "limit": 500}))
+        say(f"{tag} history STOP", raw("GET", "/futures/orders/history", {"orderType": "STOP", "limit": 50}))
+        for ot in APP_STOP_TYPES:
+            say(f"{tag} open orderType={ot} (-1116 = not a type)", raw("GET", "/futures/orders/open", {"orderType": ot, "limit": 50}))
+
     say("R positions", raw("GET", "/futures/positions"))
     say("R open LIMIT", raw("GET", "/futures/orders/open", {"orderType": "LIMIT"}))
     say("R open STOP", raw("GET", "/futures/orders/open", {"orderType": "STOP"}))
+    if a.probe_app_stops:
+        input("PROBE place a stop-loss in the StockCoin app on a position you hold (or have one resting), "
+              "then press Enter — nothing is placed or cancelled by this script ")
+        probe_app_stops("PROBE")
+        say("PROBE VERDICT", "a list above with your app stop in it = Blave can read app stops there; "
+                             "none = the API does not show them")
+        say("EXIT", 0)
+        return 0
     if not a.trade:
         say("EXIT", 0)
         return 0
@@ -184,7 +213,7 @@ def main():
         say("EXIT", 3)
         return 3
     say("BOUND", {"symbol": sym, "last": last_of(), "per_order": f"≤ {MAX_CONTRACTS} contracts, ≤ {MAX_ORDER_USDT} USDT",
-                  "orders": "≈ 10 (3 market, 1 limit, ≤ 5 STOP)"})
+                  "orders": f"≈ 10 (3 market, 1 limit) + up to {Q3_WAIT_S // Q3_STEP_S + 4} STOP"})
     if input("this key is on no running Blave machine and no reconciler trades it — type y to place real orders: ").strip() != "y":
         say("EXIT", 0)
         return 0
@@ -212,9 +241,13 @@ def main():
         say("Q1 VERDICT fields", {"clientOrderId present": "clientOrderId" in r0, "origQty present": "origQty" in r0,
                                   "origQty": r0.get("origQty"), "want origQty": "2",
                                   "lib cid matches OWN_CID_RE": bool(guard.OWN_CID_RE.fullmatch(str(r0.get("clientOrderId") or "")))})
+        seen = input(f"Q1 does the StockCoin app list this script's stop (2 contracts, trigger {r0.get('triggerPrice')})? "
+                     f"y / n: ").strip().lower()
+        say("Q1 VERDICT the app shows an API-placed stop (the notices tell users to adjust it in the app)", seen)
         if a.app_stop:
             input(f"Q1 now place a stop-loss in the StockCoin app on this {sym} long: 1 contract, trigger "
                   f"{px * 0.7:.2f}; press Enter when it shows in the app ")
+            probe_app_stops("Q1 app")
             app = [r for r in stops() if str(r.get("orderId")) != prot["sl"]["algoId"]]
             say("Q1 raw app STOP", app)
             say("Q1 VERDICT app cid", [{"clientOrderId": r.get("clientOrderId"),
@@ -222,6 +255,9 @@ def main():
                                        for r in app])
             for r in app:
                 say("Q1 cancel app STOP", order._cancel_stop(env, sym, str(r["orderId"])))
+            if not app:
+                input("Q1 the API does not list the app stop, so this script cannot cancel it: cancel it in the app "
+                      "now (it would close the next position on this leg), then press Enter ")
 
         # ── Q2 ──
         listed = str(r0.get("triggerPrice"))
@@ -250,16 +286,30 @@ def main():
         lim = order.place_limit_order(env, sym, "long", mult, px * 1.2, reduce_only=True)
         say("Q3 resting LIMIT close 1 (+20%)", lim)
         say("Q3 positions (want position 3, available 2)", raw("GET", "/futures/positions", {"symbol": vsym, "side": "LONG"}))
-        px = float(order._ticker(vsym).get("lastPrice"))
-        big = raw("POST", "/futures/order", {"symbol": vsym, "side": "SELL_CLOSE", "orderType": "STOP",
-                                             "priceType": "MARKET", "price": "0",
-                                             "triggerPrice": order.format_price(env, sym, px * 0.9995, "SELL_CLOSE"),
-                                             "quantity": "3", "clientOrderId": order._cid()})
-        say("Q3 STOP for 3 with 2 available (placement)", big)
-        if isinstance(big, dict) and big.get("orderId"):
-            sid, t0 = str(big["orderId"]), time.time()
-            while time.time() - t0 < Q3_WAIT_S and any(str(r.get("orderId")) == sid for r in stops()):
+        def under_price():
+            """A tick under the lowest of last and best bid: a sell STOP the venue reads as 'on the way down'."""
+            ref = {"last": float(order._ticker(vsym).get("lastPrice") or 0), "bid": order.get_bbo(env, sym)["bid"]}
+            tick = 10 ** -order._decimals(vsym)
+            return order.format_price(env, sym, min(v for v in ref.values() if v > 0) - tick, "BUY"), ref
+
+        sid, t0, big = None, time.time(), None
+        while time.time() - t0 < Q3_WAIT_S:
+            trig, ref = under_price()
+            if sid:
+                say("Q3 not fired yet — move the trigger under the price", order._cancel_stop(env, sym, sid))
+            big = raw("POST", "/futures/order", {"symbol": vsym, "side": "SELL_CLOSE", "orderType": "STOP",
+                                                 "priceType": "MARKET", "price": "0", "triggerPrice": trig,
+                                                 "quantity": "3", "clientOrderId": order._cid()})
+            say("Q3 STOP for 3 with 2 available (placement)", {"trigger": trig, "reference": ref, "reply": big})
+            if not (isinstance(big, dict) and big.get("orderId")):
+                sid = None
+                break
+            sid, t1 = str(big["orderId"]), time.time()
+            while time.time() - t1 < Q3_STEP_S and any(str(r.get("orderId")) == sid for r in stops()):
                 time.sleep(5)
+            if not any(str(r.get("orderId")) == sid for r in stops()):
+                break
+        if sid:
             fired = not any(str(r.get("orderId")) == sid for r in stops())
             say("Q3 STOP fired" if fired else f"Q3 STOP did not fire in {Q3_WAIT_S} s", sid)
             say("Q3 history", raw("GET", "/futures/orders/history", {"limit": 10}))

@@ -651,6 +651,10 @@ src_live = open(os.path.join(ROOT, "tests", "live_stockcoin_protect_verify.py"),
 check(src_live.count("held_rows(raw(\"GET\", \"/futures/positions\"))") == 2 and "no running Blave machine" in src_live
       and "available with the 2-contract STOP open" in src_live,
       "the live script: both account checks filter zero rows, the key-not-bound warning, Q1 prints available")
+check("min(v for v in ref.values() if v > 0) - tick, \"BUY\")" in src_live and "Q3_STEP_S" in src_live
+      and live.Q3_WAIT_S >= 10 * live.Q3_STEP_S and "--probe-app-stops" in src_live and "cannot cancel it" in src_live,
+      "the live script: Q3's sell STOP goes a tick under last / bid and follows the price down; a read-only app-stop "
+      "probe; an app stop the API cannot see is cancelled by hand")
 
 # ── 4. the reconciler ────────────────────────────────────────────────────────
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
