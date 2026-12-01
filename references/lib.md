@@ -93,10 +93,18 @@ Field-by-field shapes are in each function's docstring.
   - Any figure shown carries `df.attrs['source']` (CFTC attribution).
   - No local cache
 - `fetch_cvd_table(headers)` / `fetch_cvd_coin(symbol, headers)` — 主動買賣淨額 / CVD (`/taker_intensity/get_cvd_table` / `get_cvd_coin`), 3 venues (Binance from the 5-min kline's taker-buy quote volume, OKX, Gate).
-  - **Perps only — no spot, and not trade-by-trade**; each venue's own reported USD turnover is used, never volume × a borrowed price.
+  - **Perps only — no spot, and not trade-by-trade** (spot next to the perp: `fetch_cvd_spot_perp` below); each venue's own reported USD turnover is used, never volume × a borrowed price.
   - Windows are rolling and end at the last closed bar; a venue more than an hour behind answers null windows + `stale: true` and drops out of the totals rather than under-reporting the window.
   - Same `full_7d` rule as OI (OKX only keeps 5 days).
   - The coin endpoint's `series` gives hourly `net` and cumulative `cvd` (`cvd[0] = 0`)
+- `fetch_cvd_spot_perp(symbol, headers, range='1y')` → dict — 現貨與永續 CVD (`/taker_intensity/get_cvd_spot_perp`): one coin's net taker flow on the Binance USDT spot pair next to the Binance USDT perp, each as a rolling 7 / 30 / 90-day share of turnover, `(taker buy − taker sell) ÷ total turnover × 100`.
+  - `range`: `'3m'` (90 days, hourly) / `'1y'` (365 days, every 4 h) / `'all'` (from 2021-01-01 or the later listing, daily); anything else raises `ValueError` before any request.
+  - Parallel arrays old → new: `t[]` (epoch seconds; the last element is `updated_at` and can sit off the grid), `price[]` (spot close), `windows['7'|'30'|'90']` with `spot_pct[]` / `perp_pct[]` (%), `spot_vol[]` / `perp_vol[]` (USDT), `available`, `median {spot, perp, since}`.
+  - `has_spot: False` (no Binance USDT spot pair or no USDT perp) returns only `symbol` + `has_spot` — check it before indexing; 404 → `None`.
+  - A point is `None` when that market has under 80% of the window's 5-minute bars (young listing or missing bars) — never fill it with 0.
+  - **A different basis from `fetch_cvd_table` / `fetch_cvd_coin`** (3 venues, perps, net USD): this is Binance only and a % of turnover — never add them or compare levels. Each point covers its whole window, so it is a rolling share, not a cumulative line.
+  - Capped at 200 calls/hour per API key (429); every call counts, 404 and 503 included — never loop it over a universe.
+  - No local cache
 
 - `fetch_market_direction(interval, start, end, headers)` → DataFrame with `alpha` (no symbol)
 - `fetch_capital_shortage(interval, start, end, headers)` → DataFrame with `alpha` (no symbol)

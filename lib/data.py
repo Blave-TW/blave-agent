@@ -2025,7 +2025,8 @@ def fetch_cvd_table(headers):
     Basis: each exchange's own reported taker turnover, never volume × a borrowed price —
     Binance = the 5-minute kline's taker-buy quote volume (sell = the bar's total minus
     it), OKX = its USD taker volume, Gate = taker contracts × the same row's multiplier
-    and mark price. Perpetuals only: **no spot, and not trade-by-trade**. Returns a dict:
+    and mark price. Perpetuals only: **no spot, and not trade-by-trade** (spot next to the
+    perpetual: fetch_cvd_spot_perp). Returns a dict:
       coins[]: token, token_id, buy_24h / sell_24h, net_1h / net_4h / net_24h (USD;
         net = buy − sell), by_exchange{name: {buy_24h, sell_24h, net_1h, net_4h, net_24h}}
       exchanges[]: binance / okx / gate — whole-market buy_24h / sell_24h / net_24h,
@@ -2053,6 +2054,45 @@ def fetch_cvd_coin(symbol, headers):
     `symbol` accepts BTC / BTCUSDT / btc. 404 → None; 503 propagates."""
     return _raw_snapshot('taker_intensity/get_cvd_coin', headers,
                          {'symbol': symbol}, allow_404=True)
+
+
+_CVD_SPOT_PERP_RANGES = ('3m', '1y', 'all')
+
+
+def fetch_cvd_spot_perp(symbol, headers, range='1y'):
+    """現貨與永續 CVD — one coin's net taker flow on the Binance USDT spot pair next to the
+    Binance USDT perpetual (GET /taker_intensity/get_cvd_spot_perp), each as a rolling
+    7 / 30 / 90-day share of turnover: (taker buy − taker sell) ÷ total turnover × 100.
+    Binance only, from 5-minute bars — a different basis from fetch_cvd_table / fetch_cvd_coin
+    (3 exchanges, perps, net USD); never add the two or compare their levels.
+    range: '3m' (last 90 days, hourly) / '1y' (last 365 days, every 4 h; default) / 'all'
+    (from 2021-01-01 or the later listing, daily); anything else raises ValueError here,
+    nothing is sent. Returns a dict of parallel arrays, old → new:
+      symbol (normalised coin), has_spot, spot_pair / perp_symbol (1000PEPEUSDT perp ↔
+        PEPEUSDT spot), range, resolution_s (3600 / 14400 / 86400), updated_at (epoch
+        seconds, close of the last 5-minute bar both markets have)
+      t[]: epoch seconds on the resolution_s grid; the LAST element is always updated_at, so
+        it can sit off the grid
+      price[]: spot close at each t (None when that step has no spot bar)
+      windows{'7','30','90'} (string keys): spot_pct[] / perp_pct[] (%, positive = taker
+        buying exceeds selling), spot_vol[] / perp_vol[] (USDT turnover over the window),
+        available (both markets listed long enough for the window), median {spot, perp,
+        since} over the whole 'all' history (None under one year of samples)
+    A point is None when that market has under 80% of the window's bars (young listing or
+    missing bars) — never filled; spot and perp are judged separately. Each point already
+    covers its whole window, so neighbours overlap: this is a rolling share, not a cumulative
+    line. `has_spot: False` (Binance has no USDT spot pair or no USDT perp for the coin) comes
+    back as {'symbol', 'has_spot'} only — check it before indexing.
+    As a DataFrame: pd.DataFrame({'spot': w['spot_pct'], 'perp': w['perp_pct']},
+    index=pd.to_datetime(out['t'], unit='s', utc=True)) with w = out['windows']['30'].
+    `symbol` accepts BTC / BTCUSDT / btc. 404 → None; 503 (the series is being rebuilt, bars
+    not landed yet) is retried, then propagates. No local cache.
+    Capped at 200 calls/hour per API key (429), and every call counts, 404 and 503 included —
+    never loop it over a universe; one call already carries all three windows."""
+    if range not in _CVD_SPOT_PERP_RANGES:
+        raise ValueError(f'range must be one of {_CVD_SPOT_PERP_RANGES}, got {range!r}')
+    return _raw_snapshot('taker_intensity/get_cvd_spot_perp', headers,
+                         {'symbol': symbol, 'range': range}, allow_404=True)
 
 
 def fetch_liquidation_exchanges(headers, hours=24, top_n=10):
@@ -9293,8 +9333,8 @@ _PRICE_FETCHERS = {
     'fetch_db_kline': 'cme',
 }
 _NON_PRICE_FETCHERS = frozenset({
-    'fetch_capital_shortage', 'fetch_cme_cot', 'fetch_cvd_coin', 'fetch_cvd_table',
-    'fetch_economic_calendar', 'fetch_fear_greed', 'fetch_funding_rate',
+    'fetch_capital_shortage', 'fetch_cme_cot', 'fetch_cvd_coin', 'fetch_cvd_spot_perp',
+    'fetch_cvd_table', 'fetch_economic_calendar', 'fetch_fear_greed', 'fetch_funding_rate',
     'fetch_holder_concentration', 'fetch_liquidation', 'fetch_liquidation_coin',
     'fetch_liquidation_exchanges', 'fetch_liquidation_map', 'fetch_long_short_ratio_coin',
     'fetch_long_short_ratio_table', 'fetch_market_direction', 'fetch_market_sentiment',

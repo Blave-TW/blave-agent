@@ -649,7 +649,8 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "fetch_okx_kline",
 })
 _BLAVE_DATA = frozenset({
-    "fetch_capital_shortage", "fetch_cme_cot", "fetch_cvd_coin", "fetch_cvd_table", "fetch_db_kline",
+    "fetch_capital_shortage", "fetch_cme_cot", "fetch_cvd_coin", "fetch_cvd_spot_perp", "fetch_cvd_table",
+    "fetch_db_kline",
     "fetch_economic_calendar", "fetch_funding_rate", "fetch_holder_concentration",
     "fetch_liquidation", "fetch_liquidation_coin", "fetch_liquidation_exchanges",
     "fetch_liquidation_map", "fetch_long_short_ratio_coin", "fetch_long_short_ratio_table",
