@@ -2072,10 +2072,6 @@ function trPushLabels() {
     ev_protect_not_resized_up_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapUp"), t("tm.evProtectRetry", PN)]),
     ev_protect_not_resized_down_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapDown"), t("tm.evProtectRetry", PN)]),
     ev_protect_not_resized_partial_n: pn([t("tm.evProtectPartial", PN), t("tm.evProtectPartialFix", PN)]),
-    // Bitunix(先撤再掛):沒有 Blave 的停損停利(P1)、改用你設的、補掛上了,各自的標題與內文
-    ev_protect_not_resized_unprotected: t("tr.ov.evProtectUnprotected"),
-    ev_protect_not_resized_unprotected_n: pn([t("tm.evProtectGone", PN), t("tm.evProtectGoneFix", PN)]),
-    ev_protect_not_resized_user_stop: t("tr.ov.evProtectUserStop"), ev_protect_not_resized_user_stop_n: t("tm.evProtectUserStop", PN),
     ev_protect_not_resized_rejected: t("tr.ov.evProtectRejected"),
     ev_protect_not_resized_rejected_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedRetry"), t("tm.evProtectRejectedFix", PN)]),
     ev_protect_not_resized_rejected_past_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedPast"), t("tm.evProtectRejectedFix", PN)]),
@@ -2083,7 +2079,6 @@ function trPushLabels() {
     ev_protect_not_resized_rejected_gave_up: t("tr.ov.evProtectGaveUp"), ev_protect_not_resized_rejected_gave_up_n: pn([t("tm.evProtectGaveUp", PN), t("tm.evProtectGaveUpStop"), t("tm.evProtectGaveUpFix", PN)]),
     ev_protect_not_resized_locked_full: t("tr.ov.evProtectLockedFull"), ev_protect_not_resized_locked_full_n: pn([t("tm.evProtectLockedFull", PN), t("tm.evProtectLockedFullFix")]),
     ev_protect_not_resized_locked: t("tr.ov.evProtectLocked"), ev_protect_not_resized_locked_n: pn([t("tm.evProtectLocked", PN), t("tm.evProtectLockedFix")]),
-    ev_protect_not_resized_partial_bitunix_n: pn([t("tm.evProtectPartialUser", PN), t("tm.evProtectPartialUserFix", PN)]),
     ev_protect_not_resized_unaligned_n: pn([t("tm.evProtectUnaligned", PN), t("tm.evProtectRetry", PN)]),
     ev_protect_not_resized_restored: t("tr.ov.evProtectRestored"), ev_protect_not_resized_restored_n: t("tm.evProtectRestored", PN),
     dur_min: t("tr.ov.durMin", { m: "{m}" }), dur_hour: t("tr.ov.durHour", { h: "{h}" }), dur_hour_min: t("tr.ov.durHourMin", { h: "{h}", m: "{m}" }),
@@ -6137,7 +6132,7 @@ function trEvLevel(type, d) {
   if (type === "machine_restart_stopped") return d.trigger === "resume" ? 2 : d.trigger === "upgrade" ? 3 : 1;
   if (trExUnreachLong(type, d)) return 1;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
-  if (type === "protect_not_resized" && ["unprotected", "rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
+  if (type === "protect_not_resized" && ["rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -6274,18 +6269,16 @@ function trEventText(type, d, strat) {
   if (type === "machine_woke") return out(t("tr.ov.evWoke"), t(d.held === true ? "tr.ov.evWokeNoteHeld" : "tr.ov.evWokeNote", { d: trSleepText(d.minutes) }));
   /* 停損固定張數的交易所(StockCoin):部位改了數量,停損停利沒能照新數量重掛(failed,附註照 change 選)或只蓋部分部位、沒動(partial)。
      版型同 venue_stops_missing:標題、交易所、代號(mono)、多空、附註;side／reason 不認得只留標題(同網頁) */
-  /* Bitunix(先撤再掛)另三個 reason 各有標題:unprotected(P1,部位沒有 Blave 的停損停利)、user_stop(改用你設的)、
-     restored(補掛上了,沒有附註但照畫交易所與代號)。標題 [key, 附註 key|null] */
+  /* 另有標題的 reason:restored(補掛上了,沒有附註但照畫交易所與代號)、rejected 等。標題 [key, 附註 key|null] */
   if (type === "protect_not_resized") {
     const side = d.side === "long" ? "tr.rel.long" : d.side === "short" ? "tr.rel.short" : null;
-    const own = { unprotected: ["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote"], user_stop: ["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote"],
-      restored: ["tr.ov.evProtectRestored", null],
+    const own = { restored: ["tr.ov.evProtectRestored", null],
       rejected: ["tr.ov.evProtectRejected", d.replaced === true ? "tr.ov.evProtectRejectedReplacedNote" : d.past === true ? "tr.ov.evProtectRejectedPastNote" : "tr.ov.evProtectRejectedNote"],
       rejected_gave_up: ["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote"],
       locked_full: ["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote"], locked: ["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote"] };
     const hk = Object.prototype.hasOwnProperty.call(own, d.reason) ? own[d.reason] : null;
     if (!side || (!hk && d.reason !== "failed" && d.reason !== "partial")) return out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), null);
-    const note = hk ? hk[1] : d.reason === "partial" ? (d.venue === "bitunix" ? "tr.ov.evProtectPartialUser" : "tr.ov.evProtectPartial") : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
+    const note = hk ? hk[1] : d.reason === "partial" ? "tr.ov.evProtectPartial" : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
     const o = out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), note ? t(note) : null, null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
     o[7] = v.venue || null; return o;
   }

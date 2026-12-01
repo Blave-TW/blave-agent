@@ -1277,27 +1277,27 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ symbol: "BTCUSDT", side: "up", reason: "failed" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
         && J(pe({ symbol: "BTCUSDT", side: "long", reason: "oops" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
         && pe({ symbol: "BTCUSDT", side: "long", reason: "failed" })[7] === null
-        && trEvLevel("protect_not_resized", {}) === 2 && trEvLevel("protect_not_resized", { reason: "unprotected" }) === 1
+        && trEvLevel("protect_not_resized", {}) === 2 && trEvLevel("protect_not_resized", { reason: "locked_full" }) === 1
         && /if \(pre\) body\.append\(" ", trEl\("span", "", pre\)\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(code\)/.test(src)
         && /ev\.count, txt\[4\], txt\[5\], txt\[6\], txt\[7\]\)/.test(src) && /\[head, note, lv, tip, code, tail, strat, pre\] = txt;/.test(src)); }
-    { // Bitunix(先撤再掛)三個 reason:各自的標題;unprotected P1 紅字有附註、user_stop 有附註、restored 沒附註但照畫交易所、代號、多空
-      const pe = (d) => trEventText("protect_not_resized", d) || [], bx = { venue: "bitunix", symbol: "BTCUSDT", side: "long" };
-      const un = pe({ ...bx, reason: "unprotected", change: "up" }), us = pe({ ...bx, side: "short", reason: "user_stop" }), rs = pe({ ...bx, reason: "restored" });
-      ok("protect_not_resized Bitunix:unprotected P1 紅字、user_stop／restored P2;restored 沒附註仍有交易所、代號、多空;side 讀不到只留各自標題",
-        J([un[0], un[1], un[2], un[4], un[5], un[7]]) === J(["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote", 1, "BTCUSDT", "tr.rel.long", "bitunix"])
-        && J([us[0], us[1], us[2], us[4], us[5]]) === J(["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote", 2, "BTCUSDT", "tr.rel.short"])
-        && J([rs[0], rs[1], rs[2], rs[4], rs[5], rs[7]]) === J(["tr.ov.evProtectRestored", null, 2, "BTCUSDT", "tr.rel.long", "bitunix"])
-        && J(pe({ symbol: "BTCUSDT", reason: "unprotected" }).slice(0, 3)) === J(["tr.ov.evProtectUnprotected", null, 1])); }
-    { // StockCoin 觸發被拒(P1,附註照 replaced／past)、整個部位鎖住(P1)、部分鎖住(P2);Bitunix 的 partial 另一句
+    { // restored:自己的標題、P2、沒附註但照畫交易所、代號、多空;side 讀不到只留標題。Bitunix 不重掛,unprotected／user_stop 已拿掉,當成認不得的 reason
+      const pe = (d) => trEventText("protect_not_resized", d) || [], sc = { venue: "stockcoin", symbol: "BTCUSDT", side: "long" };
+      const rs = pe({ ...sc, reason: "restored" });
+      ok("protect_not_resized restored P2 沒附註仍有交易所、代號、多空;side 讀不到只留標題;unprotected／user_stop 只剩通用標題、P2",
+        J([rs[0], rs[1], rs[2], rs[4], rs[5], rs[7]]) === J(["tr.ov.evProtectRestored", null, 2, "BTCUSDT", "tr.rel.long", "stockcoin"])
+        && J(pe({ symbol: "BTCUSDT", reason: "restored" }).slice(0, 3)) === J(["tr.ov.evProtectRestored", null, 2])
+        && J(pe({ ...sc, reason: "unprotected" }).slice(0, 3)) === J(["tr.ov.evProtectNotResized", null, 2])
+        && J(pe({ ...sc, reason: "user_stop" }).slice(0, 3)) === J(["tr.ov.evProtectNotResized", null, 2])); }
+    { // StockCoin 觸發被拒(P1,附註照 replaced／past)、整個部位鎖住(P1)、部分鎖住(P2);partial 不分交易所同一句
       const pe = (d) => (trEventText("protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", ...d }) || []).slice(0, 3);
-      ok("protect_not_resized rejected／locked_full／locked 與 Bitunix partial:標題、附註、級別",
+      ok("protect_not_resized rejected／locked_full／locked 與 partial:標題、附註、級別",
         J(pe({ reason: "rejected", replaced: false, past: false })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedNote", 1])
         && J(pe({ reason: "rejected", replaced: false, past: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedPastNote", 1])
         && J(pe({ reason: "rejected", replaced: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedReplacedNote", 1])
         && J(pe({ reason: "rejected_gave_up" })) === J(["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote", 1])
         && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
         && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
-        && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartialUser" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
+        && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartial" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
     { // Bitunix 只給顯示名、不進連接框
       const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
       const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];

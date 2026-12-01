@@ -10800,18 +10800,6 @@ msgstr "睡了 {d}，新倉與加碼最多等 3 分鐘"
 msgid "tr.ov.evProtectNotResized"
 msgstr "停損停利單沒跟上部位數量"
 
-msgid "tr.ov.evProtectUnprotected"
-msgstr "部位沒有 Blave 的停損停利"
-
-msgid "tr.ov.evProtectUnprotectedNote"
-msgstr "重掛時新的沒掛上，Blave 每輪會自動重試，暫停下單時也會。要馬上處理，請到交易所 App 設停損停利。"
-
-msgid "tr.ov.evProtectUserStop"
-msgstr "已改用你設的停損停利"
-
-msgid "tr.ov.evProtectUserStopNote"
-msgstr "Blave 不再補掛。"
-
 msgid "tr.ov.evProtectRestored"
 msgstr "停損停利已補掛上"
 
@@ -10844,9 +10832,6 @@ msgstr "停損停利單多次被拒，已停止補掛"
 
 msgid "tr.ov.evProtectGaveUpNote"
 msgstr "部位可能沒有停損，Blave 不會再補掛。要平倉請到交易所平，要留著請 agent 查。"
-
-msgid "tr.ov.evProtectPartialUser"
-msgstr "你設的停損停利蓋不到整個部位，Blave 不改它。要蓋到整個部位，請到交易所 App 重設。"
 
 msgid "tr.ov.evProtectPartial"
 msgstr "這張停損停利單本來就只蓋部分部位，Blave 不改它。要改，請 agent 調整。"
@@ -10905,15 +10890,6 @@ msgstr "{venue} 上 {symbol} {side}部位大小變了。有一張停損停利單
 msgid "tm.evProtectPartialFix"
 msgstr "要它跟著新部位，請 agent 調整。"
 
-msgid "tm.evProtectGone"
-msgstr "{venue} 上 {symbol} {side}目前沒有 Blave 的停損停利。舊單撤掉後，新的沒掛上。"
-
-msgid "tm.evProtectGoneFix"
-msgstr "Blave 每輪會自動重試，暫停下單時也會補掛。要馬上處理，請到 {venue} App 設停損停利，Blave 就不再補掛。"
-
-msgid "tm.evProtectUserStop"
-msgstr "{venue} 上 {symbol} {side}已有你設的停損停利，Blave 不再補掛。"
-
 msgid "tm.evProtectRestored"
 msgstr "{venue} 上 {symbol} {side}的停損停利已補掛上。"
 
@@ -10955,12 +10931,6 @@ msgstr "要平倉請直接到 {venue} 平，要留著請 agent 查。"
 
 msgid "tm.evProtectUnaligned"
 msgstr "{venue} 上 {symbol} {side}的停損停利單數量沒能對齊，觸發時可能被交易所拒絕。"
-
-msgid "tm.evProtectPartialUser"
-msgstr "{venue} 上 {symbol} {side}部位大小變了，你設的停損停利蓋不到整個部位。Blave 不改你設的單。"
-
-msgid "tm.evProtectPartialUserFix"
-msgstr "要蓋到整個部位，請到 {venue} App 重設。"
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "有一筆單結果不明、可能已成交，什麼單都不送。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"

@@ -131,16 +131,12 @@ const EV_PAIRS = {
   evProtectFailedDown: "protect_failed_down",
   evProtectFailedRetry: "protect_failed_retry",
   evProtectPartial: "protect_partial",
-  // Bitunix(先撤再掛)三個 reason(設計 bitunix-unprotected-copy 定稿):restored 只有標題
-  evProtectUnprotected: "protect_unprotected",
-  evProtectUnprotectedNote: "protect_unprotected_note",
-  evProtectUserStop: "protect_user_stop",
-  evProtectUserStopNote: "protect_user_stop_note",
+  // 補掛上了(restored)只有標題
   evProtectRestored: "protect_restored",
-  // StockCoin 觸發被拒、鎖住與 Bitunix partial(設計 stockcoin-protect-copy-v2 §9)
+  // StockCoin 觸發被拒、鎖住(設計 stockcoin-protect-copy-v2 §9)
   evProtectRejected: "protect_rejected", evProtectRejectedNote: "protect_rejected_note", evProtectRejectedPastNote: "protect_rejected_past_note",
   evProtectRejectedReplacedNote: "protect_rejected_replaced_note", evProtectLockedFull: "protect_locked_full", evProtectLockedFullNote: "protect_locked_full_note",
-  evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note", evProtectPartialUser: "protect_partial_user",
+  evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note",
   evProtectGaveUp: "protect_gave_up", evProtectGaveUpNote: "protect_gave_up_note" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));

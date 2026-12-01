@@ -5073,10 +5073,6 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_protect_not_resized_up_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The added part has no exchange stop. Blave retries every round and trading continues. To act now, ask your agent to check why.",
   ev_protect_not_resized_down_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The stop is now larger than the position, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To act now, ask your agent to check why.",
   ev_protect_not_resized_partial_n: "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it. To have it follow the new size, ask your agent.",
-  ev_protect_not_resized_unprotected: "No stop-loss / take-profit from Blave",
-  ev_protect_not_resized_unprotected_n: "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. The old one was cancelled and the new one failed to place. Blave retries every round, even while trading is paused. To act now, set your own in the {venue} app, and Blave will stop re-placing.",
-  ev_protect_not_resized_user_stop: "Now using your own stop-loss / take-profit",
-  ev_protect_not_resized_user_stop_n: "Your {symbol} {side} on {venue} now has a stop-loss / take-profit you set, so Blave stops re-placing its own.",
   ev_protect_not_resized_restored: "Stop-loss / take-profit back in place",
   ev_protect_not_resized_restored_n: "Your {symbol} {side} on {venue} has its stop-loss / take-profit back.",
   ev_protect_not_resized_rejected: "Triggered stop-loss / take-profit refused",
@@ -5089,7 +5085,6 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_protect_not_resized_locked_full_n: "Your whole {symbol} {side} on {venue} is locked by a resting close order. Its stop-loss / take-profit may be refused when triggered, so treat it as unprotected. It works again once that order is cancelled. To act now, ask your agent to check that order.",
   ev_protect_not_resized_locked: "Stop-loss / take-profit not covering the whole position",
   ev_protect_not_resized_locked_n: "Part of your {symbol} {side} on {venue} is locked by a resting close order. Blave's stop-loss / take-profit does not cover that part. Blave restores it once that order fills or is cancelled.",
-  ev_protect_not_resized_partial_bitunix_n: "Your {symbol} {side} on {venue} changed size, and the stop-loss / take-profit you set does not cover all of it. Blave leaves your order as it is. To cover all of it, set it again in the {venue} app.",
   ev_protect_not_resized_unaligned_n: "The stop-loss / take-profit size on your {symbol} {side} on {venue} could not be aligned, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To act now, ask your agent to check why.",
   ev_execution_fallback_market: "Switched to a market order", ev_execution_fallback_market_n: "The configured order style could not run; the fill price may differ.",
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
@@ -5693,15 +5688,15 @@ const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload
   && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
 const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
-// protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);unprotected、user_stop、restored 另有標題
-const PROTECT_REASONS = ["partial", "unprotected", "user_stop", "restored", "rejected", "rejected_gave_up", "locked_full", "locked"];
-const PROTECT_P1 = ["unprotected", "rejected", "rejected_gave_up", "locked_full"];   // 同 api level_for
-// 內文的變體:rejected 照有沒有補掛、價格越過沒;Bitunix 的 partial 是用戶自己那張;failed 照 change(沒帶=部位沒變、只是沒對齊)
+// protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);restored 等另有標題
+const PROTECT_REASONS = ["partial", "restored", "rejected", "rejected_gave_up", "locked_full", "locked"];
+const PROTECT_P1 = ["rejected", "rejected_gave_up", "locked_full"];   // 同 api level_for
+// 內文的變體:rejected 照有沒有補掛、價格越過沒;failed 照 change(沒帶=部位沒變、只是沒對齊)
 function protectVariant(p) {
   if (PROTECT_REASONS.indexOf(p.reason) < 0) return p.change === "down" ? "_down" : p.change === "up" ? "_up" : "_unaligned";
-  return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : p.reason === "partial" && p.venue === "bitunix" ? "_bitunix" : "");
+  return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : "");
 }
-// protect_not_resized reason unprotected(Bitunix:部位沒有 Blave 的停損停利)是 P1:照 P1 亮紅點(同 api level_for);其他 reason 照 P2
+// protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
 // 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)

@@ -1427,9 +1427,6 @@ PROTECT_FULL_TELL_S = 60    # how long, before it is told (P1): passes can be se
 def _protect_words(vid, sym, side, reason, change):
     """The machine's own Telegram line (a runtime without the events channel): the api push copy, zh."""
     leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單' if side == 'short' else ''}"
-    if reason == "partial" and vid == "bitunix":   # there it is the user's own stop
-        return (f"{leg}部位大小變了，你設的停損停利蓋不到整個部位。Blave 不改你設的單。"
-                f"要蓋到整個部位，請到 {_label(vid)} App 重設。")
     if reason == "partial":
         return (f"{leg}部位大小變了。有一張停損停利單本來就只蓋部分部位，Blave 不改它的數量。"
                 f"要它跟著新部位，請 agent 調整。")
