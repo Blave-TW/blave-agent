@@ -1264,6 +1264,45 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       trEventText("machine_woke", { minutes: 45 })[1] === 'tr.ov.evWokeNote{"d":"tr.ov.durMin{\\"m\\":45}"}'
       && trEventText("machine_woke", { minutes: 120, held: true })[1] === 'tr.ov.evWokeNoteHeld{"d":"tr.ov.durHour{\\"h\\":2}"}'
       && trEventText("machine_woke", { minutes: 125 })[1] === 'tr.ov.evWokeNote{"d":"tr.ov.durHourMin{\\"h\\":2,\\"m\\":5}"}');
+    { // 停損停利沒跟上部位數量(protect_not_resized,P2):版型同 venue_stops_missing——標題、交易所(一般字)、代號(mono)、多空、附註;
+      // failed 附註照 change 選(讀不到用只講重試那句),partial 一句;side／reason 認不得只留標題(同網頁)
+      const pe = (d) => trEventText("protect_not_resized", d) || [];
+      const up = pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "long", reason: "failed", change: "up", error: "x" });
+      ok("protect_not_resized:P2、標題中性;交易所在代號前、多空在代號後;failed 照 change 選句、partial 一句;認不得只留標題",
+        J([up[0], up[1], up[2], up[4], up[5], up[7]]) === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectFailedUp", 2, "BTCUSDT", "tr.rel.long", "stockcoin"])
+        && pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "short", reason: "failed", change: "down" })[1] === "tr.ov.evProtectFailedDown"
+        && pe({ venue: "stockcoin", symbol: "BTCUSDT", side: "short", reason: "failed" })[1] === "tr.ov.evProtectFailedRetry"
+        && J(pe({ venue: "stockcoin", symbol: "ETHUSDT@spot", side: "short", reason: "partial", change: "up" }).slice(0, 6))
+          === J(["tr.ov.evProtectNotResized", "tr.ov.evProtectPartial", 2, null, "ETHUSDT", "tr.rel.short"])
+        && J(pe({ symbol: "BTCUSDT", side: "up", reason: "failed" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
+        && J(pe({ symbol: "BTCUSDT", side: "long", reason: "oops" }).slice(0, 2)) === J(["tr.ov.evProtectNotResized", null])
+        && pe({ symbol: "BTCUSDT", side: "long", reason: "failed" })[7] === null
+        && trEvLevel("protect_not_resized", {}) === 2 && trEvLevel("protect_not_resized", { reason: "unprotected" }) === 1
+        && /if \(pre\) body\.append\(" ", trEl\("span", "", pre\)\);\s*\/\/[^\n]*\n\s*\/\/[^\n]*\n\s*if \(code\)/.test(src)
+        && /ev\.count, txt\[4\], txt\[5\], txt\[6\], txt\[7\]\)/.test(src) && /\[head, note, lv, tip, code, tail, strat, pre\] = txt;/.test(src)); }
+    { // Bitunix(先撤再掛)三個 reason:各自的標題;unprotected P1 紅字有附註、user_stop 有附註、restored 沒附註但照畫交易所、代號、多空
+      const pe = (d) => trEventText("protect_not_resized", d) || [], bx = { venue: "bitunix", symbol: "BTCUSDT", side: "long" };
+      const un = pe({ ...bx, reason: "unprotected", change: "up" }), us = pe({ ...bx, side: "short", reason: "user_stop" }), rs = pe({ ...bx, reason: "restored" });
+      ok("protect_not_resized Bitunix:unprotected P1 紅字、user_stop／restored P2;restored 沒附註仍有交易所、代號、多空;side 讀不到只留各自標題",
+        J([un[0], un[1], un[2], un[4], un[5], un[7]]) === J(["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote", 1, "BTCUSDT", "tr.rel.long", "bitunix"])
+        && J([us[0], us[1], us[2], us[4], us[5]]) === J(["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote", 2, "BTCUSDT", "tr.rel.short"])
+        && J([rs[0], rs[1], rs[2], rs[4], rs[5], rs[7]]) === J(["tr.ov.evProtectRestored", null, 2, "BTCUSDT", "tr.rel.long", "bitunix"])
+        && J(pe({ symbol: "BTCUSDT", reason: "unprotected" }).slice(0, 3)) === J(["tr.ov.evProtectUnprotected", null, 1])); }
+    { // StockCoin 觸發被拒(P1,附註照 replaced／past)、整個部位鎖住(P1)、部分鎖住(P2);Bitunix 的 partial 另一句
+      const pe = (d) => (trEventText("protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", ...d }) || []).slice(0, 3);
+      ok("protect_not_resized rejected／locked_full／locked 與 Bitunix partial:標題、附註、級別",
+        J(pe({ reason: "rejected", replaced: false, past: false })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedNote", 1])
+        && J(pe({ reason: "rejected", replaced: false, past: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedPastNote", 1])
+        && J(pe({ reason: "rejected", replaced: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedReplacedNote", 1])
+        && J(pe({ reason: "rejected_gave_up" })) === J(["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote", 1])
+        && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
+        && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
+        && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartialUser" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
+    { // Bitunix 只給顯示名、不進連接框
+      const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
+      const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];
+      ok("trVenueLabel 認 bitunix → Bitunix;CX_VENUES 沒有 bitunix(連接框不多一塊磚)",
+        /if \(id === "bitunix"\) return "Bitunix";/.test(lab) && !/bitunix/.test(cxv)); }
     ok("0.1.58 hang_watch 的暫停(P3):事件列寫自動暫停、附註反覆卡住,不寫成用戶按的;暫停原因句照 source 選字",
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)

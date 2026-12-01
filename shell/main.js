@@ -5069,6 +5069,28 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_machine_woke: "Computer woke; trading resumed", ev_machine_woke_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals.",
   ev_machine_woke_held_n: "Your computer slept for {d} and placed no orders meanwhile. Trading now follows the latest signals. New entries and adds wait for strategies to recompute, up to 3 minutes.",
   dur_min: "{m} min", dur_hour: "{h} h", dur_hour_min: "{h} h {m} min",
+  ev_protect_not_resized: "Stop-loss / take-profit not resized", side_long: "long", side_short: "short", side_none: "position",
+  ev_protect_not_resized_up_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The added part has no exchange stop. Blave retries every round and trading continues. To act now, ask your agent to check why.",
+  ev_protect_not_resized_down_n: "Your {symbol} {side} on {venue} changed size, but its stop-loss / take-profit still has the old size. The stop is now larger than the position, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To act now, ask your agent to check why.",
+  ev_protect_not_resized_partial_n: "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it. To have it follow the new size, ask your agent.",
+  ev_protect_not_resized_unprotected: "No stop-loss / take-profit from Blave",
+  ev_protect_not_resized_unprotected_n: "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. The old one was cancelled and the new one failed to place. Blave retries every round, even while trading is paused. To act now, set your own in the {venue} app, and Blave will stop re-placing.",
+  ev_protect_not_resized_user_stop: "Now using your own stop-loss / take-profit",
+  ev_protect_not_resized_user_stop_n: "Your {symbol} {side} on {venue} now has a stop-loss / take-profit you set, so Blave stops re-placing its own.",
+  ev_protect_not_resized_restored: "Stop-loss / take-profit back in place",
+  ev_protect_not_resized_restored_n: "Your {symbol} {side} on {venue} has its stop-loss / take-profit back.",
+  ev_protect_not_resized_rejected: "Triggered stop-loss / take-profit refused",
+  ev_protect_not_resized_rejected_n: "A stop-loss / take-profit on your {symbol} {side} on {venue} triggered, but the exchange refused it. The position may have no stop. Blave will place it again when it can, but not once the price is past the trigger. To close, use {venue}, or ask your agent to set a new stop price.",
+  ev_protect_not_resized_rejected_past_n: "A stop-loss / take-profit on your {symbol} {side} on {venue} triggered, but the exchange refused it. The position may have no stop. The price is past the trigger, so Blave is not placing it again now. To close, use {venue}, or ask your agent to set a new stop price.",
+  ev_protect_not_resized_rejected_replaced_n: "A stop-loss / take-profit on your {symbol} {side} on {venue} triggered, but the exchange refused it. The position is still open, and Blave placed it again for what can be closed now. The cause is unknown, so it may be refused again. Ask your agent to check.",
+  ev_protect_not_resized_rejected_gave_up: "Stop-loss / take-profit refused repeatedly, no longer placed",
+  ev_protect_not_resized_rejected_gave_up_n: "The stop-loss / take-profit on your {symbol} {side} on {venue} triggered several times and was refused each time. Blave will not place it again, so the position may have no stop. To close, use {venue}, or ask your agent to check why.",
+  ev_protect_not_resized_locked_full: "Position fully locked, stop-loss / take-profit may not work",
+  ev_protect_not_resized_locked_full_n: "Your whole {symbol} {side} on {venue} is locked by a resting close order. Its stop-loss / take-profit may be refused when triggered, so treat it as unprotected. It works again once that order is cancelled. To act now, ask your agent to check that order.",
+  ev_protect_not_resized_locked: "Stop-loss / take-profit not covering the whole position",
+  ev_protect_not_resized_locked_n: "Part of your {symbol} {side} on {venue} is locked by a resting close order. Blave's stop-loss / take-profit does not cover that part. Blave restores it once that order fills or is cancelled.",
+  ev_protect_not_resized_partial_bitunix_n: "Your {symbol} {side} on {venue} changed size, and the stop-loss / take-profit you set does not cover all of it. Blave leaves your order as it is. To cover all of it, set it again in the {venue} app.",
+  ev_protect_not_resized_unaligned_n: "The stop-loss / take-profit size on your {symbol} {side} on {venue} could not be aligned, so the exchange may reject it when it triggers. Blave retries every round and trading continues. To act now, ask your agent to check why.",
   ev_execution_fallback_market: "Switched to a market order", ev_execution_fallback_market_n: "The configured order style could not run; the fill price may differ.",
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
   ev_machine_restart_stopped: "Machine restarted — trading paused", ev_machine_restart_stopped_n: "No orders are going out — nothing is managing your positions, and exits and stops won't run. Press Start Trading to resume.",
@@ -5669,17 +5691,29 @@ const P1_UNREACH_MIN = 150;
 const P1_UNREACH_VENUES = ["capital", "sinopac"];
 const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload && P1_UNREACH_VENUES.indexOf(ev.payload.venue) >= 0
   && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
-// 電腦睡醒(P2):主 session 11-17 依 Wei『只推播＋事件列』定：電腦版推播＝本機系統通知;不亮紅點
-const P2_NOTIFY_TYPES = ["machine_woke"];
+// 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
+const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
+// protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);unprotected、user_stop、restored 另有標題
+const PROTECT_REASONS = ["partial", "unprotected", "user_stop", "restored", "rejected", "rejected_gave_up", "locked_full", "locked"];
+const PROTECT_P1 = ["unprotected", "rejected", "rejected_gave_up", "locked_full"];   // 同 api level_for
+// 內文的變體:rejected 照有沒有補掛、價格越過沒;Bitunix 的 partial 是用戶自己那張;failed 照 change(沒帶=部位沒變、只是沒對齊)
+function protectVariant(p) {
+  if (PROTECT_REASONS.indexOf(p.reason) < 0) return p.change === "down" ? "_down" : p.change === "up" ? "_up" : "_unaligned";
+  return "_" + p.reason + (p.reason === "rejected" ? (p.replaced === true ? "_replaced" : p.past === true ? "_past" : "") : p.reason === "partial" && p.venue === "bitunix" ? "_bitunix" : "");
+}
+// protect_not_resized reason unprotected(Bitunix:部位沒有 Blave 的停損停利)是 P1:照 P1 亮紅點(同 api level_for);其他 reason 照 P2
+const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
 const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
-// 內文的 {keys}(記號名換成標的)與 {d}(睡了多久),同 renderer trHangKeys / trSleepText
-function p1Fill(note, p) {
+// 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)
+function p1Fill(note, p, venue) {
   if (typeof note !== "string" || !p) return note;
   const keys = [];
   for (const k of String(p.keys || "").split(/,\s*/)) { const x = k.replace(/\(.*$/, "").split("#")[0].replace(/@spot$/, "").trim(); if (x && keys.indexOf(x) < 0) keys.push(x); }
   const m = typeof p.minutes === "number" && isFinite(p.minutes) && p.minutes >= 0 ? Math.floor(p.minutes) : 0, h = Math.floor(m / 60);
   const d = String((h ? (m % 60 ? tmLabels.dur_hour_min : tmLabels.dur_hour) : tmLabels.dur_min) || "").replace("{h}", String(h)).replace("{m}", String(h ? m % 60 : m));
-  return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d);
+  const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : uiLang === "zh" ? "" : tmLabels.side_none) || "";
+  return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
+    .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }
 const HALT_AUTO_SOURCES = ["reconciler", "portfolio"];   // 同 api openclaw/agent_events._HALT_AUTO_SOURCES
 const notifiedPath = () => path.join(app.getPath("userData"), "p1-notified.json");
@@ -5799,8 +5833,8 @@ function p1Sync() {
   const show = stt.show.concat(ev.show);
   for (const e of show) {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
-    if (P2_NOTIFY_TYPES.indexOf(e.type) < 0) p1Badge++;
-    const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : "");   // 跟同一刻的自動 HALT 分開算
+    if (!p2Notify(e)) p1Badge++;
+    const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -5817,10 +5851,12 @@ function p1Sync() {
     const clock = e.type === "tw_clock_unchecked" && e.payload ? e.payload.clock : null;   // 只選內文;標題同一個(沒有 ev_tw_clock_unchecked_<clock>)
     const hang = e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
+    // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
+    const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
     const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
-    const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || tmLabels["ev_" + e.type];
+    const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
     const title = p1UnreachLong(e) && head ? head.replace("{hours}", () => String(Math.floor(e.payload.minutes / 60))) : head;
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
@@ -5830,14 +5866,14 @@ function p1Sync() {
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))
         : tmLabels.ev_manual_close_required_queued_soon_n)
-      : p1Fill(tmLabels["ev_" + e.type + variant + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload);
+      : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
     const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
     n.on("click", () => { drop(); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "p1 " + e.type);
     if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
     n.show();
   }
-  if (show.some((e) => P2_NOTIFY_TYPES.indexOf(e.type) < 0) && app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
+  if (show.some((e) => !p2Notify(e)) && app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
 }
 /* Binance 金鑰重查出事(binance_link 兩次確認之後才叫):P1 / P2 都走這條本機通知,跟 p1Sync 同一套呈現。只通知、不自動停單、不移除金鑰。
    {where} 由 renderer 交字時就填好(這裡的事件只會來自這台電腦);{ip} 只會是 binance_link 驗過的 IPv4。 */

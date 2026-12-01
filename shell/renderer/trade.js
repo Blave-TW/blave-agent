@@ -1915,6 +1915,7 @@ function trVenueLabel(id, short) {
   if (id === "president") return t("pres.venue");   // 統一期貨(這台電腦視角,renderer/president.js)
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return t("sp.venue");   // 永豐期貨(renderer/sinopac.js)
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
+  if (id === "bitunix") return "Bitunix";   // 雲端機事件列會講到、連接框沒有的交易所:只給顯示名,不進 CX_VENUES(不然連接框多一塊磚)
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 function trIsPaper() { return trVenueId() === PAPER; }
@@ -2050,6 +2051,8 @@ function trInit() {
 /* 選單列 / Dock / 結束攔截的字:主行程沒有翻譯表,由這裡依目前語言交過去(換語言時 app.js 的 applyStatic 會再叫一次) */
 function trPushLabels() {
   if (typeof window.blave.tradeLabels !== "function") return;
+  // 停損沒跟上的通知內文:一句一個 key、這裡接起來(同 api notify 推播句),{venue}／{symbol}／{side} 由主行程 p1Fill 代入
+  const PN = { venue: "{venue}", symbol: "{symbol}", side: "{side}" }, pn = (parts) => parts.join(LANG === "zh" ? "" : " ");
   window.blave.tradeLabels({ running: t("tr.autoOn"), paperVenue: t("cx.paperShort"), pause: t("tm.pause"), open: t("tm.open"), quit: t("tm.quit"),
     notifTitle: t("tm.notifTitle"), notifBody: t("tm.notifBody"), pauseFail: t("tm.pauseFail"), phoneHalt: t("tm.phoneHalt"), phoneHaltFail: t("tm.phoneHaltFail"), phoneHaltUnsure: t("tm.phoneHaltUnsure"), phoneHaltUnsureBody: t("tm.phoneHaltUnsureBody"), pauseUnknown: t("tr.cmdUnknown"), quitTitle: t("tm.quitTitle"), quitBody: t("tm.quitBody"),
     quitGo: t("tm.quitGo"), quitStay: t("tm.quitStay"), ok: t("tm.ok"), hidden: t(window.blave.platform === "win32" ? "tm.hiddenWin" : "tm.hidden"), phoneHiddenTitle: t("tm.phoneHiddenTitle"), phoneHidden: t(window.blave.platform === "win32" ? "tm.phoneHiddenWin" : "tm.phoneHidden"), updateReady: t("tm.updateReady"), restarting: t("tm.restarting"),
@@ -2065,6 +2068,24 @@ function trPushLabels() {
     ev_execution_interrupted_hang: t("tr.ov.evHaltAuto"), ev_execution_interrupted_hang_n: t("tm.evExecHangNote", { keys: "{keys}" }),
     ev_reconciler_hang_halted: t("tr.ov.evHaltAuto"), ev_reconciler_hang_halted_n: t("tm.evHangHaltedNote"),
     ev_machine_woke: t("tr.ov.evWoke"), ev_machine_woke_n: t("tm.evWokeNote", { d: "{d}" }), ev_machine_woke_held_n: t("tm.evWokeNoteHeld", { d: "{d}" }),
+    ev_protect_not_resized: t("tr.ov.evProtectNotResized"), side_long: t("tm.sideLong"), side_short: t("tm.sideShort"),
+    ev_protect_not_resized_up_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapUp"), t("tm.evProtectRetry", PN)]),
+    ev_protect_not_resized_down_n: pn([t("tm.evProtectLead", PN), t("tm.evProtectGapDown"), t("tm.evProtectRetry", PN)]),
+    ev_protect_not_resized_partial_n: pn([t("tm.evProtectPartial", PN), t("tm.evProtectPartialFix", PN)]),
+    // Bitunix(先撤再掛):沒有 Blave 的停損停利(P1)、改用你設的、補掛上了,各自的標題與內文
+    ev_protect_not_resized_unprotected: t("tr.ov.evProtectUnprotected"),
+    ev_protect_not_resized_unprotected_n: pn([t("tm.evProtectGone", PN), t("tm.evProtectGoneFix", PN)]),
+    ev_protect_not_resized_user_stop: t("tr.ov.evProtectUserStop"), ev_protect_not_resized_user_stop_n: t("tm.evProtectUserStop", PN),
+    ev_protect_not_resized_rejected: t("tr.ov.evProtectRejected"),
+    ev_protect_not_resized_rejected_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedRetry"), t("tm.evProtectRejectedFix", PN)]),
+    ev_protect_not_resized_rejected_past_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedPast"), t("tm.evProtectRejectedFix", PN)]),
+    ev_protect_not_resized_rejected_replaced_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedReplaced")]),
+    ev_protect_not_resized_rejected_gave_up: t("tr.ov.evProtectGaveUp"), ev_protect_not_resized_rejected_gave_up_n: pn([t("tm.evProtectGaveUp", PN), t("tm.evProtectGaveUpStop"), t("tm.evProtectGaveUpFix", PN)]),
+    ev_protect_not_resized_locked_full: t("tr.ov.evProtectLockedFull"), ev_protect_not_resized_locked_full_n: pn([t("tm.evProtectLockedFull", PN), t("tm.evProtectLockedFullFix")]),
+    ev_protect_not_resized_locked: t("tr.ov.evProtectLocked"), ev_protect_not_resized_locked_n: pn([t("tm.evProtectLocked", PN), t("tm.evProtectLockedFix")]),
+    ev_protect_not_resized_partial_bitunix_n: pn([t("tm.evProtectPartialUser", PN), t("tm.evProtectPartialUserFix", PN)]),
+    ev_protect_not_resized_unaligned_n: pn([t("tm.evProtectUnaligned", PN), t("tm.evProtectRetry", PN)]),
+    ev_protect_not_resized_restored: t("tr.ov.evProtectRestored"), ev_protect_not_resized_restored_n: t("tm.evProtectRestored", PN),
     dur_min: t("tr.ov.durMin", { m: "{m}" }), dur_hour: t("tr.ov.durHour", { h: "{h}" }), dur_hour_min: t("tr.ov.durHourMin", { h: "{h}", m: "{m}" }),
     ev_execution_fallback_market: t("tr.ov.evExecFallback"), ev_execution_fallback_market_n: t("tr.ov.evExecFallbackNote"),
     ev_execution_stuck: t("tr.ov.evExecStuck"), ev_execution_stuck_n: t("tr.ov.evExecStuckNote"),
@@ -6080,7 +6101,7 @@ const TR_EV_P1 = ["order_error", "order_unconfirmed", "manual_close_required", "
 const TR_EV_P2 = ["reconciler_dead", "reconciler_hang_restarted", "machine_woke", "venue_disconnected", "strategy_failed", "bar_stale", "target_stale", "dead_members", "scheduler_error",
   "venue_unbound", "market_check_off", "ui_override", "settings_rollback_failed", "report_degraded", "exchange_unreachable",
   "machine_silent", "disk_full", "memory_low", "report_rejected", "tw_feed_fallback",
-  "venue_login_recovered"];   // canon notifications.md:封鎖那則是 P1,恢復升 P2
+  "venue_login_recovered", "protect_not_resized"];   // canon notifications.md:封鎖那則是 P1,恢復升 P2
 // 下單那一腿背後的策略:一支、兩支照列,三支以上「A 等 N 支策略」;沒有回 null。三個 key 同網頁
 // workspace_ov_ev_strat_one/two/many。名稱一般字、代號包 .mono、其餘字灰(designer v034 UX P3),一律走 textContent
 function trStratEl(names) {
@@ -6116,6 +6137,7 @@ function trEvLevel(type, d) {
   if (type === "machine_restart_stopped") return d.trigger === "resume" ? 2 : d.trigger === "upgrade" ? 3 : 1;
   if (trExUnreachLong(type, d)) return 1;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
+  if (type === "protect_not_resized" && ["unprotected", "rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -6250,6 +6272,23 @@ function trEventText(type, d, strat) {
   if (type === "reconciler_hang_restarted") return out(t("tr.ov.evHangRestarted"), null);
   if (type === "reconciler_hang_halted") return out(t("tr.ov.evHangHalted"));   // 0.1.62 Wei:暫停類事件只留標題,說明在頁首原因行
   if (type === "machine_woke") return out(t("tr.ov.evWoke"), t(d.held === true ? "tr.ov.evWokeNoteHeld" : "tr.ov.evWokeNote", { d: trSleepText(d.minutes) }));
+  /* 停損固定張數的交易所(StockCoin):部位改了數量,停損停利沒能照新數量重掛(failed,附註照 change 選)或只蓋部分部位、沒動(partial)。
+     版型同 venue_stops_missing:標題、交易所、代號(mono)、多空、附註;side／reason 不認得只留標題(同網頁) */
+  /* Bitunix(先撤再掛)另三個 reason 各有標題:unprotected(P1,部位沒有 Blave 的停損停利)、user_stop(改用你設的)、
+     restored(補掛上了,沒有附註但照畫交易所與代號)。標題 [key, 附註 key|null] */
+  if (type === "protect_not_resized") {
+    const side = d.side === "long" ? "tr.rel.long" : d.side === "short" ? "tr.rel.short" : null;
+    const own = { unprotected: ["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote"], user_stop: ["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote"],
+      restored: ["tr.ov.evProtectRestored", null],
+      rejected: ["tr.ov.evProtectRejected", d.replaced === true ? "tr.ov.evProtectRejectedReplacedNote" : d.past === true ? "tr.ov.evProtectRejectedPastNote" : "tr.ov.evProtectRejectedNote"],
+      rejected_gave_up: ["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote"],
+      locked_full: ["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote"], locked: ["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote"] };
+    const hk = Object.prototype.hasOwnProperty.call(own, d.reason) ? own[d.reason] : null;
+    if (!side || (!hk && d.reason !== "failed" && d.reason !== "partial")) return out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), null);
+    const note = hk ? hk[1] : d.reason === "partial" ? (d.venue === "bitunix" ? "tr.ov.evProtectPartialUser" : "tr.ov.evProtectPartial") : d.change === "up" ? "tr.ov.evProtectFailedUp" : d.change === "down" ? "tr.ov.evProtectFailedDown" : "tr.ov.evProtectFailedRetry";
+    const o = out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), note ? t(note) : null, null, str(d.symbol).replace(/@spot$/, "").slice(0, 40) || null, t(side));
+    o[7] = v.venue || null; return o;
+  }
   // kind 只有 overdue/abandoned;認不得的照樣是通用句(同網頁)
   if (type === "execution_stuck") return d.kind === "abandoned" ? out(t("tr.ov.evExecAbandoned"), t("tr.ov.evExecAbandonedNote"))
     : out(t(d.kind === "overdue" ? "tr.ov.evExecOverdue" : "tr.ov.evExecStuck"), t("tr.ov.evExecStuckNote"));
@@ -6348,10 +6387,11 @@ function trStratSpan(st) {
   return box;
 }
 // 一列事件的內容:標題(級別色)→ ×N → 策略(名稱一般字、代號 .mono)→ 代號(.mono)→ 代號後的補充 → 「— 說明」(說明的 tooltip 掛 title)
-function trEvBody(body, head, note, lv, tip, count, code, tail, strat) {
+function trEvBody(body, head, note, lv, tip, count, code, tail, strat, pre) {
   body.appendChild(trEvHead(head, trEvClass(lv)));
   trEvCount(body, count);
   if (strat) body.append(" ", trStratSpan(strat));
+  if (pre) body.append(" ", trEl("span", "", pre));   // 代號前的一般字(交易所名)
   // 中文標題以全形冒號收尾(後面接清單)時不再補空格
   if (code) body.append(typeof head === "string" && /：$/.test(head) ? "" : " ", trEl("span", "mono", code));
   if (tail) body.append(" ", trEl("span", "", tail));
@@ -6397,7 +6437,7 @@ function trOvEvents(r, z) {
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
     if (ev.type === "halt" && hangDup(d.source, ev.ts * 1000)) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
-    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null;
+    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null;
     // 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);這台電腦記的那一筆沒有 source = 人按的
     // halt 的字照 source(trEvLevel);顏色在 push 那裡讓 api 的 level 蓋過
     if (ev.type === "halt" && d.unexplained === true) { head = t("tr.ov.evHaltUnexplained"); lv = 1; code = trUnxSym(d) || null; note = t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(d) }); tip = typeof d.reason === "string" && d.reason ? d.reason : null; unxSeen.add(String(d.park_id || "")); }
@@ -6409,9 +6449,9 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)); if (txt) [head, note, lv, tip, code, tail, strat] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
-    push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat));
+    push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre));
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at);
@@ -6471,7 +6511,7 @@ function trOvEvents(r, z) {
     const evd = trEvPayload(ev);
     const txt = trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label));
     if (!txt) return;
-    push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6]); if (ev === gateEv) trEvDataGate(body); });
+    push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]); if (ev === gateEv) trEvDataGate(body); });
   });
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */

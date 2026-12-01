@@ -124,7 +124,24 @@ const EV_PAIRS = {
   evHaltHangNote: "halt_hang_note",
   evWoke: "woke",
   evWokeNote: "woke_note",
-  evWokeNoteHeld: "woke_note_held" };
+  evWokeNoteHeld: "woke_note_held",
+  // 停損停利沒跟上部位數量(protect_not_resized,P2;設計 protect-not-resized-copy 定稿):failed 照 change 選、change 讀不到那句、partial
+  evProtectNotResized: "protect_not_resized",
+  evProtectFailedUp: "protect_failed_up",
+  evProtectFailedDown: "protect_failed_down",
+  evProtectFailedRetry: "protect_failed_retry",
+  evProtectPartial: "protect_partial",
+  // Bitunix(先撤再掛)三個 reason(設計 bitunix-unprotected-copy 定稿):restored 只有標題
+  evProtectUnprotected: "protect_unprotected",
+  evProtectUnprotectedNote: "protect_unprotected_note",
+  evProtectUserStop: "protect_user_stop",
+  evProtectUserStopNote: "protect_user_stop_note",
+  evProtectRestored: "protect_restored",
+  // StockCoin 觸發被拒、鎖住與 Bitunix partial(設計 stockcoin-protect-copy-v2 §9)
+  evProtectRejected: "protect_rejected", evProtectRejectedNote: "protect_rejected_note", evProtectRejectedPastNote: "protect_rejected_past_note",
+  evProtectRejectedReplacedNote: "protect_rejected_replaced_note", evProtectLockedFull: "protect_locked_full", evProtectLockedFullNote: "protect_locked_full_note",
+  evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note", evProtectPartialUser: "protect_partial_user",
+  evProtectGaveUp: "protect_gave_up", evProtectGaveUpNote: "protect_gave_up_note" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

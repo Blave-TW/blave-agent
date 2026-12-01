@@ -119,7 +119,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
 // ui 那一段(會碰 DOM,只驗寫法)
 { const loop = cut("const ui = (Array.isArray(TR.ov.ui)", "// 目前的 HALT");
   ok("ui:平台格式的欄位包在 data 裡,這台電腦那一份在最外層——兩邊同一支迴圈", /const d = ev\.data && typeof ev\.data === "object" \? ev\.data : ev;/.test(loop) && /String\(d\.venue \|\| ""\)/.test(loop));
-  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\)\); if \(txt\) \[head, note, lv, tip, code, tail, strat\] = txt; \}/.test(loop) && /if \(!head\) return;/.test(loop));
+  ok("ui:認不得的型別交給 trEventText(雲端才有的 desktop_action / 交易所連不上…),還是認不得就不畫", /else \{ const txt = trEventText\(ev\.type, d, trEvStrat\(d\.strategy, ev\.strategy_label\)\); if \(txt\) \[head, note, lv, tip, code, tail, strat, pre\] = txt; \}/.test(loop) && /if \(!head\) return;/.test(loop));
   ok("ui:halt 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);沒有 source = 人按的", /lv = trEvLevel\(ev\.type, d\); const closes = lv !== 1 && trHaltCloses\(ev\.type, trHaltNow\(ev, d, r\)\); head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto" : closes \? "tr\.ov\.evHaltClose" : d\.by === "phone" \? "tr\.ov\.evHaltPhone" : "tr\.ov\.evHalt"\)/.test(loop));
   // 0.1.28 Wei 實測:按「暫停並關閉部位」事件只寫「已暫停下單」。這台電腦的 halt_close 看 daemon 記的 closing;
   // 雲端 halt 與現在的 HALT 看 runtime 判完才寫的 closing(稽核 B-3),沒有這欄(舊 runtime)才退回寫死的 reason
@@ -158,8 +158,8 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   ok("ui:雲端記的 venue_disconnected P2、這台電腦自己按的一般字", /lv = d !== ev \? 2 : 3;/.test(loop));
   ok("現在的 HALT 那列顏色照級別(execute/settings 暫停不再紅,P1 由對應事件那列承擔)", /trEl\("span", trEvClass\(trEvLevel\("halt", halt\)\),/.test(cut("// 目前的 HALT", "trUnconfirmedRows(r.order_errors)")));
   ok("ui 與機器事件兩段都走 trEvBody(帶 ev.count)", (src.match(/trEvBody\(body, .*?, ev\.count, .*?\)\)?;/g) || []).length === 2);   // 機器事件那段 0.1.50 起是區塊(後面接事件列的出口鈕)
-  ok("兩段的顏色都先讀 api 的 level、缺才用自己算的", /trEvBody\(body, head, note, trEvApiLevel\(ev\) \|\| lv, tip, ev\.count, code, tail, strat\)/.test(src)
-    && /trEvBody\(body, txt\[0\], txt\[1\], trEvApiLevel\(ev\) \|\| txt\[2\], txt\[3\], ev\.count, txt\[4\], txt\[5\], txt\[6\]\)/.test(src));
+  ok("兩段的顏色都先讀 api 的 level、缺才用自己算的", /trEvBody\(body, head, note, trEvApiLevel\(ev\) \|\| lv, tip, ev\.count, code, tail, strat, pre\)/.test(src)
+    && /trEvBody\(body, txt\[0\], txt\[1\], trEvApiLevel\(ev\) \|\| txt\[2\], txt\[3\], ev\.count, txt\[4\], txt\[5\], txt\[6\], txt\[7\]\)/.test(src));
   ok("機器事件那段的策略段同 ui 那段(雲端讀 strategy_label、這台電腦查清單)", /const txt = trEventText\(ev\.type, evd, trEvStrat\(evd\.strategy, ev\.strategy_label\)\);/.test(src));
   ok("下單失敗那列也接 ×N(order_errors 的 count),在標題後、標的前", /t\("tr\.ov\.evErr"\)\)\);\n\s*trEvCount\(body, e\.count\);/.test(cut("trUnconfirmedRows(r.order_errors).forEach(", "(Array.isArray(r.events)"))); }
 ok("trEvApiLevel:P1/P2/P3 → 1/2/3;缺、小寫、P4、數字、非物件 → null",
