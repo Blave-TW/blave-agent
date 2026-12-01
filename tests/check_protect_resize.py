@@ -453,6 +453,7 @@ fresh(2, ("sl", "170", 2))
 LEG[(VS, "LONG")] = 0
 venue_wiring.resize_protection()
 check(not POSTS and saved()["legs"] == {}, "a leg gone flat is dropped, nothing re-placed")
+venue_wiring.resize_protection()
 LEG[(VS, "LONG")] = 4
 venue_wiring.resize_protection()
 check(not POSTS and saved()["legs"] == {"NVDAUSDT|long": 0.0004}, "reopened: recorded as a first sighting")
@@ -952,7 +953,19 @@ for _ in range(2):
 check(reasons() == [("rejected", True)], "M6: 25 unreadable records ahead of it: the refused one is seen on the second pass", EVENTS)
 for _ in range(12):
     run()
-check(not [i for i in order._stop_ids(order.STOP_RECORDS_DIR) if i.startswith("0dead")], "M6: a stop the venue says it does not have is given up")
+check(len([i for i in order._stop_ids(order.STOP_RECORDS_DIR) if i.startswith("0dead")]) == 25, "M6: 'no such order' a dozen times within half an hour (the query side lags): kept")
+_ms, order.REJECT_READ_MS = order.REJECT_READ_MS, 0
+for _ in range(4):
+    run()
+check(_ms == 1800 * 1000 and not [i for i in order._stop_ids(order.STOP_RECORDS_DIR) if i.startswith("0dead")], "M6: over half an hour: given up")
+order._record_stop(ENV, "0once", VS, "long", "1", False, "whole", 1)
+FAULT["unreadable"] = {"0once"}
+run()
+run()
+check("0once" in order._stop_ids(order.STOP_RECORDS_DIR), "M6: twice is not enough")
+run()
+check("0once" not in order._stop_ids(order.STOP_RECORDS_DIR), "M6: three times is")
+order.REJECT_READ_MS = _ms
 ids = placed(3, sl_price=170)
 for i in range(25):
     order._record_stop(ENV, f"0slow{i:02d}", VS, "long", "1", False, "whole", 1)
@@ -1038,6 +1051,8 @@ ids = placed(3, sl_price=170)
 refused(ids["sl"], last="160")
 run()
 LEG[(VS, "LONG")] = 0
+run()
+check(order._stop_ids(order.REJECTED_DIR) == {ids["sl"]} and len(EVENTS) == 1, "its leg reads zero once: the entry stays, nothing said")
 run()
 check(not order._stop_ids(order.REJECTED_DIR) and len(EVENTS) == 1, "the position goes: the entry goes with it")
 ids = placed(3, sl_price=170)
@@ -1186,7 +1201,7 @@ del EVENTS[:]
 got = tp_after((2, None), (4, None), (4, None))
 check(got == [["2"]] * 3 and [e[1]["reason"] for e in EVENTS] == ["partial"], "N1: a half-leg take-profit from before the record, 4 → 2 → 4: stays 2, told once", (got, EVENTS))
 ids = placed(3, sl_price=170)
-tp_after((0, None))
+tp_after((0, None), (0, None))
 got = [LEG.__setitem__((VS, "LONG"), 5), run(), run(), legs_of("SELL_CLOSE")][-1]
 check(got == [("170.00", "3")], "a stop left on a leg that went flat does not grow with the next position", got)
 
@@ -1231,7 +1246,79 @@ _key = ENV["STOCKCOIN_API_KEY"]
 ENV["STOCKCOIN_API_KEY"] = "another-account"
 run()
 ENV["STOCKCOIN_API_KEY"] = _key
-check(not legs_of("SELL_CLOSE") and not EVENTS and not order._stop_ids(order.REJECTED_DIR), "N2: another account bound: the entry goes, nothing placed there", (STOPS, EVENTS))
+check(not legs_of("SELL_CLOSE") and reasons() == [("rejected_gave_up", None)] and not order._stop_ids(order.REJECTED_DIR),
+      "N2: the key changed after 'it will be put back' was said, a leg is held: never put back, and that it stops is told", (STOPS, EVENTS))
+for told, held in ((False, 3), (True, 0)):
+    ids = placed(3, sl_price=170)
+    refused(ids["sl"], last="160")
+    if told:
+        run()
+    else:
+        order.rejected_stops(ENV)
+    del EVENTS[:]
+    ENV["STOCKCOIN_API_KEY"] = "another-account"
+    LEG[(VS, "LONG")] = held
+    run()
+    run()
+    ENV["STOCKCOIN_API_KEY"] = _key
+    check(not EVENTS and not order._stop_ids(order.REJECTED_DIR) and not POSTS, f"N2: the key changed, {'no leg held' if told else 'nothing promised yet'}: the entry goes, nobody told", EVENTS)
+ids = placed(3, sl_price=170)
+order._write_stop(order.STOP_RECORDS_DIR, "theirs", {**order._stop_rec(ids["sl"]), "acct": "another"})
+FAULT["rejected"] = {"theirs"}
+del ENDS[:]
+run()
+check("theirs" not in order._stop_ids(order.STOP_RECORDS_DIR) and "theirs" not in ENDS and not EVENTS, "N2: a record of another key goes unasked", ENDS)
+
+for label, at, held_then, now_held, want in (
+        ("counted in", 5, 3, 3, 3), ("not counted in", 5, 2, 3, 3), ("before the read: not looked at", -5, 3, 3, 3), ("after the read: counted", 15, 2, 3, 3),
+        ("after the read and unaccounted for", 15, 3, 3, 0)):
+    ids = placed(now_held, sl_price=170)
+    t = int(time.time() * 1000)
+    order._write_stop(order.STOP_RECORDS_DIR, ids["sl"], {**order._stop_rec(ids["sl"]), "leg": {"held": held_then, "t": t, "t2": t + 10}})
+    refused(ids["sl"], at=AT)
+    TRADES.append({"time": t + at, "side": "BUY_OPEN", "quantity": "1"})
+    back(f"a fill while the count was being read, {label}", want)
+
+# ── 3a-4b. one empty read of the positions is not a close ──
+def blink(fn):
+    _gr = order._request
+    order._request = lambda m, path, env, *a, **k: [] if path == "/futures/positions" else _gr(m, path, env, *a, **k)
+    _gp.get_positions = lambda env: []
+    fn()
+    order._request, _gp.get_positions = _gr, _gpf
+
+
+ids = placed(3, sl_price=170)
+refused(ids["sl"])
+blink(run)
+check(not EVENTS and ids["sl"] in order._stop_ids(order.STOP_RECORDS_DIR), "empty when the refusal is found: kept")
+run()
+check(reasons() == [("rejected", True)] and legs_of("SELL_CLOSE") == [("170.00", "3")], "back next pass: told, put back", (EVENTS, STOPS))
+ids = placed(3, sl_price=170)
+refused(ids["sl"])
+blink(run)
+_lr = order._leg_row
+order._leg_row = lambda *a: (0, 0, None)
+run()
+order._leg_row = _lr
+check(not EVENTS and order._stop_ids(order.REJECTED_DIR) == {ids["sl"]}, "held when the refusal is noted, zero right after: a first zero, nothing said yet", EVENTS)
+run()
+check(reasons() == [("rejected", True)], "then told and put back", EVENTS)
+ids = placed(3, sl_price=170)
+refused(ids["sl"], last="160")
+run()
+for _ in range(3):   # zero, held, zero, held …: never two in a row
+    blink(run)
+    run()
+FAULT["last"] = "200"
+run()
+check(reasons() == [("rejected", False), ("restored", None)], "empty while it waits to be put back, again and again: kept, put back", EVENTS)
+ids = placed(3, sl_price=170)
+for _ in range(3):
+    blink(run)
+    run()
+got = tp_after((5, None)) and legs_of("SELL_CLOSE")
+check(got == [("170.00", "5")], "empty when the stops are aligned: the whole-leg stop stays one and follows the leg", got)
 
 # ── 3a-5. no way to lose the notice ──
 ids = placed(3, sl_price=170)
@@ -1343,6 +1430,7 @@ order._record_stop(ENV, "wsame", VS, "long", "260", True, "whole", 4, leg={"held
 got = tp_after((4, 2), (4, None))
 check([sorted(x) for x in got] == [["2", "2"], ["2", "4"]], "a whole and a part stop at one trigger stay two stops", (got, STOPS))
 
+check(not hasattr(order, "watch_stops"), "the hotfix's own detection is gone (two would tell one refusal twice)")
 # stops that are not ours count for nothing
 reset(long=3)
 os.path.exists(venue_wiring.PROTECT_LEGS_PATH) and os.remove(venue_wiring.PROTECT_LEGS_PATH)
