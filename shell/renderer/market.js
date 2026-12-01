@@ -20,12 +20,14 @@ const mktTwFirst = (v) => v === "txf";
 const abCanSend = (kind, signedIn, st) => !(kind === "blave" && signedIn === true) || !!(st && st.can_run === true);
 /* ── 純邏輯到此 ── */
 
-// ab = 首開 A/B 這次開 app 照哪一組畫("a"|"b",null = 還沒定);abAct = B2 選了什麼、等進工作頁才做(市場值或 "type";只在記憶體)
-const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false, ab: null, abAct: null };
+// ab = 首開 A/B 這次開 app 照哪一組畫("a"|"b",null = 還沒定);abSaved = 上次開 app 定下的組(主行程 ui-prefs abGroup);
+// abAct = B2 選了什麼、等進工作頁才做(市場值或 "type";只在記憶體)
+const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false, ab: null, abSaved: null, abAct: null };
 
 function mktSet(st) {
   MKT.v = st && (MKT_VALUES.includes(st.v) || st.v === "all") ? st.v : null;
   MKT.ask = !!(st && st.ask === true);
+  if (st && (st.ab === "a" || st.ab === "b")) MKT.abSaved = st.ab;
 }
 async function mktLoad() {
   try { mktSet(await window.blave.mainMarket()); } catch (_) { /* 讀不到:照現行,不問 */ }
@@ -44,7 +46,7 @@ function mktApply() {
 
 /* ── 連結畫面第二步 ── */
 function mktShow() {
-  if (MKT.ab === null) MKT.ab = "a";   // 分組還沒回來就畫:這次照 A(abFirstLoad 不再改、不送分組事件)
+  if (MKT.ab === null) abPin(MKT.abSaved || "a");   // 分組還沒回來就畫:上次定過照上次,沒有就照 A(abFirstLoad 不再改、不送分組事件)
   if (MKT.on) return mktPaint();
   MKT.on = true;
   $("view-connect").classList.add("is-mkt");
@@ -112,14 +114,21 @@ function mktPaint() {
    連結畫面出來時問一次分到哪一組;第二步畫出來之前沒回來就照 A。B2 換掉第二步的題目、尾註與次鈕;
    選市場 = 進工作頁時替他送出那個市場的起手句,〔我有想法，自己打〕= 直接到輸入框;兩條都不彈第一次對話框(intro.js introTakeover) */
 const AB_COPY = { "cn-mkt-q": "abfr.q", "cn-mkt-foot": "abfr.foot", "cn-mkt-skip": "abfr.type" };
+// 換 data-i18n 而不是只換字:換語言時 applyStatic 照 key 重寫
+function abPin(g) {
+  MKT.ab = g;
+  if (g === "b") Object.entries(AB_COPY).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+}
 function abFirstLoad() {
   if (MKT.ab !== null || !mktAsks(MKT)) return;
+  if (MKT.abSaved) return abPin(MKT.abSaved);   // 上次開 app 已定組:照舊,事件已送過
   Promise.resolve().then(() => window.blave.abFirstReply()).then((r) => r, () => null).then((r) => {
     if (MKT.ab !== null) return;
-    MKT.ab = r && r.g === "b" ? "b" : "a";
-    if (r && r.log === true && (r.g === "a" || r.g === "b")) trackEvent("ab_first_reply", { g: r.g });
-    // 換 data-i18n 而不是只換字:換語言時 applyStatic 照 key 重寫
-    if (MKT.ab === "b") Object.entries(AB_COPY).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+    const g = r && (r.g === "a" || r.g === "b") ? r.g : null;
+    abPin(g || "a");
+    if (!g) return;
+    window.blave.mainMarketSet({ ab: g }).catch(() => {});
+    if (r.log === true) trackEvent("ab_first_reply", { g });
   });
 }
 // enterWorkspace 真的進門、分頁接回排好之後叫(app.js):B2 答過第二步才接手,帳號已有值而沒看到 B2 卡的照 A
@@ -127,12 +136,17 @@ function abFirstFire() {
   const a = MKT.abAct;
   if (!a) return;
   MKT.abAct = null;
-  if (typeof introTakeover === "function") introTakeover(a === "type");
-  if (!MKT_VALUES.includes(a)) return;
+  const take = (seen) => { if (typeof introTakeover === "function") introTakeover(seen); };
+  if (!MKT_VALUES.includes(a)) return take(true);
   const kind = typeof cur === "undefined" ? null : cur, tok = typeof hasToken !== "undefined" && hasToken === true;
-  const go = () => csSendAway(t("abfr.msg." + a));
+  // 送之前用戶已經自己送過、回合在跑、第一次對話框已經彈了:不再送(不然開新分頁多跑一輪)。真的送才接手第一次對話框
+  const go = () => {
+    if ((typeof INTRO !== "undefined" && (INTRO.sent || INTRO.done)) || (typeof csTitle !== "undefined" && csTitle) || (typeof running !== "undefined" && running)) return;
+    take(false);
+    csSendAway(t("abfr.msg." + a));
+  };
   if (!(kind === "blave" && tok)) return go();
-  // 不能跑的照 A:不送、不彈框,停在輸入框(預檢卡由 acctPrecheck 照舊畫)
+  // 不能跑或查不到的照 A:不送;第一次對話框照 A 的條件自己判(不能跑不彈、能跑而查得慢的照彈)
   Promise.resolve().then(() => window.blave.accountStatus()).then((st) => st, () => null).then((st) => { if (abCanSend(kind, tok, st) && cur === kind) go(); });
 }
 document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.addEventListener("click", () => mktPick(b.dataset.mk)));

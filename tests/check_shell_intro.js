@@ -187,9 +187,10 @@ async function syncCase(reply, patch) {
   for (const n of ["intro_shown", "intro_send"]) ok("埋點 " + n + " 是字面送出點", src.includes('trackFeature("' + n + '")'));
   ok("埋點 intro_type / intro_close 是字面送出點", src.includes('trackFeature(how === "type" ? "intro_type" : "intro_close")'));
   const vm = require("vm"), S = (() => { const sb = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", sb); return sb.S; })();
-  ok("首開 B2 接手:introTakeover 記 b2、拆監聽,只有選自己打才寫 introSeen;introInputs 帶 b2;market.js abFirstFire 叫它",
+  ok("首開 B2 接手:introTakeover 記 b2、拆監聽,只有選自己打才寫 introSeen;introInputs 帶 b2;market.js abFirstFire 在選自己打、或真的送出那句時才叫它",
     /INTRO\.b2 = true; introUnwatch\(\);\n\s*if \(seen\) Promise\.resolve\(\)\.then\(\(\) => window\.blave\.introSeen\(\)\)/.test(cutFn(src, "introTakeover")) && /b2: INTRO\.b2,/.test(cutFn(src, "introInputs"))
-    && /if \(typeof introTakeover === "function"\) introTakeover\(a === "type"\);/.test(cutFn(read(path.join(R, "market.js")), "abFirstFire")));
+    && /const take = \(seen\) => \{ if \(typeof introTakeover === "function"\) introTakeover\(seen\); \};\n\s*if \(!MKT_VALUES\.includes\(a\)\) return take\(true\);/.test(cutFn(read(path.join(R, "market.js")), "abFirstFire"))
+    && /take\(false\);\n\s*csSendAway\(t\("abfr\.msg\." \+ a\)\);/.test(cutFn(read(path.join(R, "market.js")), "abFirstFire")));
   ok("送出句是 intro.msg(文案長度豁免的形狀),鈕字另一個 key", src.includes('csSendAway(t("intro.msg"))') && /data-i18n="intro\.ask"/.test(html) && S.zh["intro.msg"] !== S.zh["intro.ask"]);
 
   // ⑥ 示範影片

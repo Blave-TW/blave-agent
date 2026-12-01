@@ -2820,18 +2820,22 @@ async function accountStatus(retried) {
 /* 沒登入時方案頁要的數字(試用天數 / AI 額度 / 驗證金 / 自動儲值 / Starter 月價)。公開端點、不帶任何
    憑證;月價 = Starter 時價 × 720(跟 api 的 plan.monthly 同一個算法)。舊 api 沒有 trial 欄 → 回 null,
    畫面用不帶數字的退化句。 */
-let pubCache = null;
+let pubCache = null, pubInflight = null;
 /* public_tiers 的原始回應(匿名端點)。方案頁的數字與最低版本閘讀的是同一支:只有這一條讀取、這一份一小時的快取。
    回 body 或 null(打不到 / 不是 200 / 不是物件)。force = 不看快取(版本閘在動作前補問用);問不到時舊快取不動。 */
 async function publicTiers(force) {
   if (!force && pubCache && Date.now() - pubCache.at < 3600000) return pubCache.body;
-  try {
-    const r = await getJSON(`${API_BASE}/openclaw/public_tiers`, {});
-    const b = r.status === 200 && r.body && (r.body.data || r.body);
-    if (!b || typeof b !== "object" || Array.isArray(b)) return null;
-    pubCache = { at: Date.now(), body: b };
-    return b;
-  } catch (_) { return null; }
+  // 在途的那一次共用(首開時方案數字與 A/B 開關同時問)
+  if (!pubInflight) pubInflight = (async () => {
+    try {
+      const r = await getJSON(`${API_BASE}/openclaw/public_tiers`, {});
+      const b = r.status === 200 && r.body && (r.body.data || r.body);
+      if (!b || typeof b !== "object" || Array.isArray(b)) return null;
+      pubCache = { at: Date.now(), body: b };
+      return b;
+    } catch (_) { return null; }
+  })().finally(() => { pubInflight = null; });
+  return pubInflight;
 }
 /* 台指期報價:雲端視角金額表的口數列換參考金額用(口 × 點值 × 指數;同網頁 loadTxfQuote)。跟網頁同一支、同一個 symbol——
    txf_summary 是匿名可讀(token_optional + IP 限流),小台／微台跟大台同一個指數。成功的值留 5 分鐘;
@@ -3743,6 +3747,7 @@ function mainMktSet(p) {
   const o = p && typeof p === "object" && !Array.isArray(p) ? p : {};
   if (o.seal === true) return mainMkt().seal();
   if (o.shown === true) return mainMkt().shown();
+  if (o.ab === "a" || o.ab === "b") return mainMkt().abSave(o.ab);
   return mainMkt().set(o.v, { fresh: o.fresh === true });
 }
 /* 首開 A/B(mainmarket.js abPick;畫面在連結畫面出來時問一次,renderer/market.js abFirstLoad)。開關等 public_tiers 最多 AB_WAIT_MS,
