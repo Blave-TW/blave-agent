@@ -122,10 +122,10 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
             return Resp(dict(STOPS[q["orderId"]]))
         if q.get("orderId") in FAULT.get("rejected", ()):
             return Resp({"orderId": q.get("orderId"), "symbol": q.get("symbol"), "orderType": "STOP",
-                         "status": "ORDER_REJECTED", "executedQty": "0", "updateTime": FAULT.get("at", AT)})
+                         "status": "ORDER_REJECTED", "time": FAULT.get("at", AT)})
         fired = q.get("orderId") in FAULT.get("fired", ())
         return Resp({"orderId": q.get("orderId"), "symbol": q.get("symbol"), "orderType": "STOP",
-                     "status": "ORDER_FILLED" if fired else "ORDER_CANCELED", "executedQty": "2" if fired else "0"})
+                     "status": "ORDER_FILLED" if fired else "ORDER_CANCELED", "time": AT})
     if u.path.endswith("/futures/order") and method == "POST":
         POSTS.append(q)
         if "post" in FAULT:

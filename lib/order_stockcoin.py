@@ -990,7 +990,8 @@ SUCCESSORS_MAX = 500
 # until it is seen to have ended. kind 'whole' follows the leg, 'part' covers `want` contracts,
 # None = placed before the record existed (sorted by its count). above = it rests over the price.
 # A stop for more contracts than the leg's `available` is taken when placed and ends ORDER_REJECTED
-# with nothing executed when it triggers (live 2026-12-01) — it just leaves the open list, so
+# with nothing executed when it triggers (live 2026-12-01, over available by a lock and over the position itself; one at
+# exactly available filled) — it just leaves the open list, so
 # rejected_stops asks how each missing one ended.
 STOP_RECORDS_DIR = "state/stockcoin_stops"
 # A stop refused at its trigger whose leg is still held, until it is put back or the position goes.
@@ -1316,14 +1317,18 @@ def _own_stops(env, vsym, side):
             and guard.OWN_CID_RE.fullmatch(str(o.get("clientOrderId") or ""))]
 
 
+# every status word seen on a STOP row (live); ORDER_NEW = still open
+_STOP_ENDS = {"ORDER_FILLED": "filled", "ORDER_REJECTED": "rejected", "ORDER_CANCELED": "canceled"}
+
+
 def _stop_end(env, vsym, order_id):
     """(how a STOP no longer in the open list ended, its row): 'filled' | 'rejected' (it triggered
     and the venue refused the close, nothing executed) | 'canceled' | 'missing' (the venue says it
-    has no such order); None = still open, or unreadable. The venue writes a STOP's status ORDER_<WORD> (live); the doc's order fields carry
-    no reject reason, so the row's own extra fields go along (_reject_text)."""
+    has no such order); None = still open, or unreadable. The row has no updateTime, no
+    executedQty and no reject reason (live). One that fires also leaves a MARKET order under the same
+    clientOrderId in the plain order history."""
     try:
         raw = _request("GET", ORDER_PATH, env, {"symbol": vsym, "orderId": order_id, "orderType": "STOP"}) or {}
-        executed = Decimal(str(raw.get("executedQty") or raw.get("executeQty") or 0))
     except StockcoinError as e:
         if e.code in _CANCEL_GONE:
             return ("missing" if e.code == NO_SUCH_ORDER else "canceled"), {}
@@ -1332,18 +1337,11 @@ def _stop_end(env, vsym, order_id):
     except Exception as e:
         logging.warning(f"stockcoin: stop {order_id} gone, its end unreadable ({e})")
         return None, {}
-    status = str(raw.get("status") or "").upper()
-    status = status[6:] if status.startswith("ORDER_") else status
-    if executed > 0 or status in _FILLED:
-        return "filled", raw
-    if status == "REJECTED":
-        return "rejected", raw
-    return ("canceled" if status in _GONE else None), raw
+    return _STOP_ENDS.get(str(raw.get("status") or "").upper()), raw
 
 
 def _reject_text(raw):
-    why = [f"{k}={raw[k]}" for k in ("rejectReason", "reason", "errorCode", "code", "msg", "errorMsg") if raw.get(k)]
-    return " ".join([str(raw.get("status") or "REJECTED"), *why])
+    return str(raw.get("status") or "REJECTED")
 
 
 def _leg_row(env, vsym, direction):
@@ -1449,7 +1447,7 @@ def rejected_stops(env, on_each=None):
             if held > 0:
                 guard.audit("stop_rejected", symbol=rec["symbol"], direction=rec["direction"], order_id=oid,
                             raw=str(raw)[:400])
-                at = int(raw.get("updateTime") or 0) or None
+                at = int(raw.get("time") or 0) or None   # a STOP row's time is when its status last changed (live)
                 again = at and rec.get("last_reject") and at - rec["last_reject"] <= REJECT_WINDOW_MS
                 if not _write_stop(REJECTED_DIR, oid, {
                         **rec, "at": at, "last_reject": at, "error": _reject_text(raw),
