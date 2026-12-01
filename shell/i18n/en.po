@@ -866,6 +866,10 @@ msgstr "Language"
 msgid "up.installFailed"
 msgstr "{nv} downloaded but didn’t install. Make sure Blave is in Applications, not opened from the disk image, then check again"
 
+# 在唯讀位置(磁碟映像、隔離執行)暫存失敗,這一輪不再查(updater stuck;MOVE_NEEDED)。關於列的連結換成 tm.move.go
+msgid "up.moveNeeded"
+msgstr "{nv} downloaded but can’t install from this location. Drag Blave into your Applications folder, then reopen it"
+
 # Windows 沒有「應用程式」資料夾與磁碟映像那一關;裝不上多半是安裝檔被擋或被佔用
 msgid "up.installFailed.win"
 msgstr "{nv} was downloaded but couldn’t be installed. Check again; if it still fails, download the installer from blave.org and run it"
@@ -3131,6 +3135,13 @@ msgstr "Blave is already in your Applications folder. Please open that copy inst
 
 msgid "tm.move.authApps"
 msgstr "Drag Blave into your Applications folder to receive updates."
+
+# 同上那種只有「知道了」的提示框(main.js askMoveToApps;updater.js movePlan)。pauseFirst = 下單中:更新卡在唯讀位置時、或按了「移到應用程式」;waitEngine = 按了「移到應用程式」時引擎還在裝
+msgid "tm.move.pauseFirst"
+msgstr "Press Pause Trading first, then move Blave to your Applications folder."
+
+msgid "tm.move.waitEngine"
+msgstr "Once the engine finishes installing, move Blave to your Applications folder."
 
 msgid "tm.evOrderErrNote"
 msgstr "The exchange rejected an order. Open Blave to see why."

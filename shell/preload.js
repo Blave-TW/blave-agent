@@ -158,6 +158,7 @@ contextBridge.exposeInMainWorld("blave", {
   onEnvSwitch: (fn) => ipcRenderer.on("env-switch", (_e, env) => fn(env)),
   updateState: () => ipcRenderer.invoke("update-state"),
   updateCheck: () => ipcRenderer.invoke("update-check"),
+  updateMove: () => ipcRenderer.invoke("update-move"),   // 更新卡在唯讀位置時關於列的「移到應用程式」:主行程照搬移那一問的關卡走
   updateInstall: (opts) => ipcRenderer.invoke("update-install", { confirmed: !!(opts && opts.confirmed === true) }),   // confirmed = 已在 §4.1 按了重新啟動
   // 更新 modal 的主行程↔畫面往返:主行程送 update-ask → 畫面來拿 → 答 ok / 取消;update-ask-close = 主行程那邊已當取消,框收掉
   updateAskGet: () => ipcRenderer.invoke("update-ask-get"),

@@ -881,6 +881,10 @@ msgstr "語言"
 msgid "up.installFailed"
 msgstr "{nv} 下載好了但沒裝成功。確認 Blave 在「應用程式」資料夾、不是從磁碟映像直接開，再檢查一次"
 
+# 在唯讀位置(磁碟映像、隔離執行)暫存失敗,這一輪不再查(updater stuck;MOVE_NEEDED)。關於列的連結換成 tm.move.go
+msgid "up.moveNeeded"
+msgstr "{nv} 下載好了，但在這個位置裝不上。把 Blave 拖進「應用程式」資料夾再重新開啟"
+
 # Windows 沒有「應用程式」資料夾與磁碟映像那一關;裝不上多半是安裝檔被擋或被佔用
 msgid "up.installFailed.win"
 msgstr "{nv} 下載好了，但沒有裝成功。再檢查一次，還是不行就到 blave.org 重新下載安裝檔來裝"
@@ -3150,6 +3154,13 @@ msgstr "應用程式資料夾已經有 Blave，請改開那一份。"
 
 msgid "tm.move.authApps"
 msgstr "請把 Blave 拖進應用程式資料夾，才收得到更新。"
+
+# 同上那種只有「知道了」的提示框(main.js askMoveToApps;updater.js movePlan)。pauseFirst = 下單中:更新卡在唯讀位置時、或按了「移到應用程式」;waitEngine = 按了「移到應用程式」時引擎還在裝
+msgid "tm.move.pauseFirst"
+msgstr "先按「暫停下單」，再把 Blave 移到「應用程式」資料夾。"
+
+msgid "tm.move.waitEngine"
+msgstr "引擎裝好後，再把 Blave 移到「應用程式」資料夾。"
 
 msgid "tm.evOrderErrNote"
 msgstr "交易所拒絕了這筆單，打開 Blave 看原因"

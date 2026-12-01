@@ -1324,13 +1324,17 @@ function upPlan(o) {
   let status = null;
   if (ready) status = ["up.row.ready"];
   else if (ph === "error" && st.error === "INSTALL_FAILED") status = [o.win ? "up.installFailed.win" : "up.installFailed", { nv: st.version || "" }];
+  // 在唯讀位置暫存失敗(updater stuck):這一輪不再查,連結換成「移到應用程式」
+  else if (ph === "error" && st.error === "MOVE_NEEDED") status = ["up.moveNeeded", { nv: st.version || "" }];
   /* 「已是最新版」只在查過之後才接上:啟動後 30 秒(updater FIRST_CHECK_MS)才第一次查,checkedAt 只有 update-not-available 會寫;
      檢查中沿用上一次的結論(圓環在連結上) */
   else if ((ph === "idle" || ph === "checking") && st.checkedAt > 0) status = ["up.row.latest"];
   else if (ph === "downloading" || ph === "staging") status = ["up.row.downloading"];   // 這時按檢查更新不會查(updater check 回 false),不講就是沒反應
   else if (ph === "error") status = ["up.row.checkFail"];
   const spin = !!(o.checking || ph === "checking");
-  const link = restarting ? { kind: "restarting", disabled: true } : ready ? { kind: "restart", disabled: turn, ask } : { kind: "check", disabled: spin };
+  const move = ph === "error" && st.error === "MOVE_NEEDED";
+  // move:搬移會重開 app,回合在跑時同「重新啟動」是鎖(點了講原因)
+  const link = restarting ? { kind: "restarting", disabled: true } : ready ? { kind: "restart", disabled: turn, ask } : move ? { kind: "move", disabled: turn } : { kind: "check", disabled: spin };
   /* 第二行(雲端主機):只在主機在跑或停機時出現。版號讀不到(舊機器 / api 快取 null)不印「雲端主機 null」;
      重開沒能確認停住而版號一樣(cloudStale)不寫有新版,連結照出。
      ask:自動下單在跑、重開沒能確認停住(含模擬)、或讀不到下單狀態 → 按了先問;已暫停 / 停了 / 沒連帳戶才直接送。
@@ -1510,9 +1514,9 @@ function upPaint() {
   // 右邊那個文字連結:檢查更新 / 重新啟動以完成更新;檢查中是 16/2 圓環(被按的控件自己的回饋),不寫「檢查中」
   const btn = $("set-up-btn"); btn.textContent = ""; btn.dataset.kind = p.link.kind;
   if (p.spin) { const sp = document.createElement("span"); sp.className = "spin16"; sp.setAttribute("aria-hidden", "true"); btn.append(sp); btn.setAttribute("aria-label", t("up.check")); }
-  else { btn.append(p.link.kind === "restarting" ? t("up.restarting") : p.link.kind === "restart" ? t("up.restart") + (p.link.ask ? "…" : "") : t("up.check")); btn.removeAttribute("aria-label"); }
-  // 回合在跑時的「重新啟動以完成更新」是鎖(busy.js):aria-disabled,點了講原因;重新啟動中那一格照舊 disabled
-  const upBusy = p.link.kind === "restart" && !!p.link.disabled;
+  else { btn.append(p.link.kind === "restarting" ? t("up.restarting") : p.link.kind === "restart" ? t("up.restart") + (p.link.ask ? "…" : "") : p.link.kind === "move" ? t("tm.move.go") : t("up.check")); btn.removeAttribute("aria-label"); }
+  // 回合在跑時的「重新啟動以完成更新」「移到應用程式」是鎖(busy.js):aria-disabled,點了講原因;重新啟動中那一格照舊 disabled
+  const upBusy = (p.link.kind === "restart" || p.link.kind === "move") && !!p.link.disabled;
   btn.disabled = !!p.link.disabled && !upBusy; busyLock(btn, upBusy); btn.title = upBusy ? t("busy.update") : "";
   // 第二行:雲端主機(版號 · 狀態 + 「更新雲端主機」;會先問時字尾「…」)
   const crow = $("set-upc"), cline = $("set-upc-line"), cbtn = $("set-upc-btn");
@@ -1776,7 +1780,7 @@ $("set-upsch-sw").addEventListener("click", async () => {
   if (r !== UP_AUTO) trackFeature(r ? "upd_sched_on" : "upd_sched_off");
   UP_AUTO = r; upSchedPaint();
 });
-$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if (k === "restart" && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "check") upCheck(); });   // restarting:什麼都不做
+$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if ((k === "restart" || k === "move") && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "move") window.blave.updateMove().catch(() => {}); else if (k === "check") upCheck(); });   // restarting:什麼都不做
 $("set-upc-btn").addEventListener("click", () => upCloudUpdate($("set-upc-btn")));
 /* 安裝識別碼(設定 › 一般 › 關於,全 app 只這一處):只收 UUID 的形狀(它會被畫出來、放進剪貼簿);追蹤關掉也照出——
    要求刪除的是關掉之前送出去的那些。每次切到「一般」重讀 */

@@ -166,6 +166,12 @@ ok("安裝失敗:關於列那一句沿用 up.installFailed;查失敗、下載或
 ok("安裝失敗在 Windows:換 up.installFailed.win(沒有「應用程式」資料夾與磁碟映像);upNow 照 window.blave.platform 帶 win",
   plan({ ...C, phase: "error", error: "INSTALL_FAILED" }, cloud(), { win: true }).row.status[0] === "up.installFailed.win" && plan({ ...C, phase: "error", error: "INSTALL_FAILED" }, cloud()).row.status[0] === "up.installFailed"
   && /win: window\.blave\.platform === "win32" \}\);/.test(src) && /blave\.org/.test(STR.zh["up.installFailed.win"]) && !/應用程式|磁碟映像/.test(STR.zh["up.installFailed.win"]) && !/Applications|disk image/.test(STR.en["up.installFailed.win"]));
+{ const mv = { ...C, phase: "error", error: "MOVE_NEEDED" }, p0 = paint(mv, cloud());
+  running = true; const pt = paint(mv, cloud()); running = false;
+  ok("更新卡在唯讀位置(MOVE_NEEDED):狀態字 up.moveNeeded(帶下載好的版號)、連結換「移到應用程式」(tm.move.go)、可按;回合在跑時是鎖(aria-disabled + title busy.update,同重新啟動)",
+    /up\.moveNeeded\{"nv":"0\.0\.8"\}$/.test(p0.line) && p0.link === "tm.move.go" && p0.kind === "move" && !p0.dis && p0.aria === null && p0.title === ""
+    && pt.kind === "move" && !pt.dis && pt.aria === "true" && pt.title === "busy.update" && plan(mv, cloud()).slot === null
+    && /拖進「應用程式」資料夾再重新開啟/.test(STR.zh["up.moveNeeded"]) && /Drag Blave into your Applications folder/.test(STR.en["up.moveNeeded"]) && !!STR.zh["tm.move.go"]); }
 ok("下載中 / 暫存中:關於列講 up.row.downloading(這時按檢查更新不會查);沒有更新來源不寫狀態字", ["downloading", "staging"].every((ph) => paint({ ...C, phase: ph }, cloud()).line === 'up.row.app{"av":"0.0.7"} · up.row.downloading') && paint({ ...C, phase: "off" }, cloud()).line === 'up.row.app{"av":"0.0.7"}' && !!STR.zh["up.row.downloading"] && !!STR.en["up.row.downloading"]);
 ok("檢查更新查完焦點回鈕:鈕檢查中是真 disabled,原本在鈕上才收回", /hadFocus = document\.activeElement === btn/.test(fnSrc("upCheck")) && /hadFocus && !btn\.disabled\) btn\.focus\(\)/.test(fnSrc("upCheck")));
 ok("狀態字不換色:upPlan 不回任何 cls,CSS 沒有 .st.up / .st.ok / 舊兩行版的 id;檢查更新不再掛「也會更新雲端」的 hover(up.check.cloudTip 刪了)", !("cls" in plan(idle, cloud()).row) && !("cls" in plan(idle, cloud()).cloud) && !/\.set-about \.st|set-up-(ver|txt|cver|ctxt|cnote|lbtn|head)|up-dot/.test(css + html + src) && !/cloudTip/.test(src + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
@@ -293,7 +299,7 @@ ok("報告的 workspace_update 是不可信輸入:state 不認得 / 不是物件
     /UPD\.turnCloud = false;[^\n]*\n\s*running = true; turnSeqMine = turnSeq; turnUiSync\(\);/.test(fnSrc("submitMessage")) && !/UPD\.done/.test(fnSrc("submitMessage"))
     && /if \(!UPD\.turnCloud && stepWhere\(c\) === "cloud"\) \{ UPD\.turnCloud = true; upPaint\(\); \}\s*busyStep\(c\);/.test(src)
     && /const faulted = !stopped && \(r\.code !== 0 \|\| turnFaulted \|\| turnErrored \|\| !turnGotReply \|\| loggedOut\);/.test(src) && /upTurnEnded\(faulted\);\s*running = false;/.test(src) && !/UPD/.test(fnSrc("busyStep")));
-  ok("接線:關於第一行的連結 = 重新啟動 / 檢查更新;第二行 = upCloudUpdate;那一格不再接點擊(只剩狀態字);up.c.msg 只在 upCloudSend 送;沒有 upGo / 每秒重畫 / open-about", /const b = \$\("set-up-btn"\), k = b\.dataset\.kind; if \(k === "restart" && busyLocked\(b\)\) \{[^}]*\} if \(k === "restart"\) upRestartAsk\(b, upNow\(\)\.link\.ask\); else if \(k === "check"\) upCheck\(\);/.test(src) && !/\$\("ws-update"\)\.addEventListener/.test(src)
+  ok("接線:關於第一行的連結 = 重新啟動 / 移到應用程式 / 檢查更新;第二行 = upCloudUpdate;那一格不再接點擊(只剩狀態字);up.c.msg 只在 upCloudSend 送;沒有 upGo / 每秒重畫 / open-about", /const b = \$\("set-up-btn"\), k = b\.dataset\.kind; if \(\(k === "restart" \|\| k === "move"\) && busyLocked\(b\)\) \{[^}]*\} if \(k === "restart"\) upRestartAsk\(b, upNow\(\)\.link\.ask\); else if \(k === "move"\) window\.blave\.updateMove\(\)\.catch\(\(\) => \{\}\); else if \(k === "check"\) upCheck\(\);/.test(src) && !/\$\("ws-update"\)\.addEventListener/.test(src)
     && /\$\("set-upc-btn"\)\.addEventListener\("click", \(\) => upCloudUpdate\(\$\("set-upc-btn"\)\)\);/.test(src) && (src.match(/t\("up\.c\.msg"\)/g) || []).length === 1 && /t\("up\.c\.msg"\)/.test(fnSrc("upCloudSend")) && !/upCloudRecheck/.test(src)
     && !/upGo|upInstallLocal|UP_TICK|upClock|onOpenAbout|doneChatHidden|UP_REPORT_WAIT_MS/.test(src));
   // ── 主機刪掉又重開:落後 / 追上 / 更新期間都是那台的事,清掉 ──

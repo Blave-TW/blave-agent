@@ -1,7 +1,7 @@
 // shell/updater.js:永遠不自己重啟、下單執行中不安裝、沒有更新來源就整個關掉。
 // 跑法:node tests/check_shell_updater.js
 const fs = require("fs"), os = require("os"), path = require("path"), { EventEmitter } = require("events");
-const { createUpdater, planRestart, shouldAskMove, moveNeedsAuth, moveAuthReason } = require("../shell/updater.js");
+const { createUpdater, planRestart, movePlan, moveNeedsAuth, moveAuthReason } = require("../shell/updater.js");
 let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) red++; };
 const tick = () => new Promise((r) => setTimeout(r, 5));
 function fakeAU() { const au = new EventEmitter(); au.calls = []; au.setFeedURL = (o) => au.calls.push(["feed", o]); au.checkForUpdates = () => { au.calls.push(["check"]); return Promise.resolve(); }; au.quitAndInstall = (...a) => au.calls.push(["install", ...a]); return au; }
@@ -73,13 +73,28 @@ function fakeAU() { const au = new EventEmitter(); au.calls = []; au.setFeedURL 
       const want = phase !== "ready" && phase !== "blocked" ? "not_ready" : turn ? "busy" : asking ? "asking" : trading ? "confirm" : "install";
       const got = planRestart({ phase, turn, asking, trading }); if (got !== want) bad.push([phase, turn, asking, trading, got, want].join()); }
     t("planRestart 全矩陣 8×2×2×2:沒下載好 → not_ready;回合在跑 → busy;已有框 → asking;下單中 → confirm;其餘 → install", bad.length === 0); if (bad.length) console.log(bad.slice(0, 5)); }
-  // 0.1.10 §4:shouldAskMove 全矩陣,八個條件同時成立才問(0.1.24 加「引擎沒在裝」「搬移不必授權」)
+  // 0.1.10 §4:搬移那一問(movePlan;0.1.24 加「引擎沒在裝」「搬移不必授權」;唯讀暫存失敗那一案加 retry / manual 兩種觸發、回合在跑先等)
+  // boot、沒有回合:跟舊的 shouldAskMove 八條件逐組相同(ask = 舊的 true;auth = 舊的「只差要授權」那一組,跳「知道了」提示)
   { let hits = 0, bad = 0;
     for (const platform of ["darwin", "win32"]) for (const packaged of [true, false]) for (const inApps of [true, false]) for (const declined of [true, false]) for (const trading of [true, false]) for (const askedThisRun of [true, false]) for (const installing of [true, false]) for (const needsAuth of [true, false]) {
-      const got = shouldAskMove({ platform, packaged, inApps, declined, trading, askedThisRun, installing, needsAuth }), want = platform === "darwin" && packaged && !inApps && !declined && !trading && !askedThisRun && !installing && !needsAuth;
-      if (got) hits++; if (got !== want) bad++; }
-    t("shouldAskMove 全矩陣 256 組:只有 darwin、打包版、不在 Applications、沒拒絕過、沒在下單、這次還沒問過、引擎沒在裝、搬移不必授權,那一組回 true", bad === 0 && hits === 1);
-    t("shouldAskMove 沒給 installing / needsAuth(舊呼叫)仍照六條件", shouldAskMove({ platform: "darwin", packaged: true, inApps: false, declined: false, trading: false, askedThisRun: false }) === true); }
+      const base = platform === "darwin" && packaged && !inApps && !declined && !trading && !askedThisRun && !installing;
+      const got = movePlan({ mode: "boot", platform, packaged, inApps, declined, trading, askedThisRun, engine: installing, turn: false, needsAuth });
+      const want = base && !needsAuth ? "ask" : base && needsAuth ? "auth" : platform === "darwin" && packaged && !inApps && !declined && !trading && !askedThisRun && installing ? "defer" : "skip";
+      if (got === "ask") hits++; if (got !== want) bad++; }
+    t("movePlan boot 全矩陣 256 組:只有 darwin、打包版、不在 Applications、沒拒絕過、沒在下單、這次還沒問過、引擎沒在裝、搬移不必授權,那一組問;只差要授權 → 提示;只差引擎在裝 → 等裝完同一輪補問", bad === 0 && hits === 1);
+    t("movePlan 沒給 mode 當 boot", movePlan({ platform: "darwin", packaged: true, inApps: false, declined: true }) === "skip" && movePlan({ platform: "darwin", packaged: true, inApps: false, trading: true }) === "skip"); }
+  { const B = { platform: "darwin", packaged: true, inApps: false, declined: false, askedThisRun: false, trading: false, turn: false, engine: false, needsAuth: false };
+    const p = (mode, o) => movePlan({ ...B, mode, ...o });
+    t("關卡:不是 macOS 打包版、已在 Applications → 三種觸發都 skip", ["boot", "retry", "manual"].every((m) => p(m, { platform: "win32" }) === "skip" && p(m, { packaged: false }) === "skip" && p(m, { inApps: true }) === "skip"));
+    t("關卡:按過「不要」→ boot 不問;retry(唯讀暫存失敗)、manual(自己按)照問", p("boot", { declined: true }) === "skip" && p("retry", { declined: true }) === "ask" && p("manual", { declined: true }) === "ask");
+    t("關卡:這一輪問過 → boot、retry 都不再問(每輪最多一次);manual 照問", p("boot", { askedThisRun: true }) === "skip" && p("retry", { askedThisRun: true, declined: true }) === "skip" && p("manual", { askedThisRun: true }) === "ask");
+    t("關卡:下單中 → boot 不問不講;retry、manual 講「先暫停下單」,不搬", p("boot", { trading: true }) === "skip" && p("retry", { trading: true }) === "trading" && p("manual", { trading: true }) === "trading");
+    t("關卡:下單中優先於引擎、回合、授權(不管哪一關,先講要暫停下單)", p("manual", { trading: true, engine: true, turn: true, needsAuth: true }) === "trading" && p("retry", { trading: true, engine: true }) === "trading");
+    t("關卡:引擎在裝 → boot、retry 等裝完(defer);manual 講「等引擎裝好」", p("boot", { engine: true }) === "defer" && p("retry", { engine: true }) === "defer" && p("manual", { engine: true }) === "engine");
+    t("關卡:回合在跑 → boot、retry 等回合收尾(defer);manual 回 turn(畫面講回覆中)", p("boot", { turn: true }) === "defer" && p("retry", { turn: true }) === "defer" && p("manual", { turn: true }) === "turn");
+    t("關卡:引擎優先於回合", p("manual", { engine: true, turn: true }) === "engine");
+    t("關卡:搬移要系統授權 → 三種觸發都只給提示(auth),不問搬不搬", ["boot", "retry", "manual"].every((m) => p(m, { needsAuth: true }) === "auth"));
+    t("關卡:引擎在裝、回合在跑時,要授權的提示也等(不先跳)", p("retry", { needsAuth: true, engine: true }) === "defer" && p("boot", { needsAuth: true, turn: true }) === "defer"); }
   // moveNeedsAuth:照 Electron 的 needAuthorization,用真的目錄權限驗(root 什麼都寫得進去,那時跳過權限那幾案)
   { const apps = fs.mkdtempSync(path.join(os.tmpdir(), "blave-apps-")), exe = "/Volumes/Blave/Blave.app/Contents/MacOS/Blave", dst = path.join(apps, "Blave.app");
     const root = typeof process.getuid === "function" && process.getuid() === 0;
