@@ -77,7 +77,7 @@ _ids = itertools.count(1)
 
 def _leg_rows(q):
     return [{"symbol": s, "side": sd, "position": str(n), "available": str(AVAIL.get((s, sd), n)),
-             "lastPrice": "200"}
+             "lastPrice": str(FAULT.get("last", "200"))}
             for (s, sd), n in LEG.items() if n and (not q.get("side") or q["side"] == sd)
             and (not q.get("symbol") or q["symbol"] == s)]
 
@@ -91,6 +91,8 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
     SEQ.append("http")
     if u.path.endswith("/time"):
         return Resp({"serverTime": int(time.time() * 1000)})
+    if u.path.endswith("/ticker/24hr"):
+        return Resp([{"symbol": VS, "lastPrice": str(FAULT.get("last", "200"))}])
     if u.path.endswith("/contract/depth"):
         return Resp({"bids": [["199.99", "5"]], "asks": [["200.01", "5"]]})
     if u.path.endswith("/futures/positions"):
@@ -102,6 +104,9 @@ def fake_request(method, url, headers=None, data=None, timeout=None, params=None
     if u.path.endswith("/futures/order") and method == "GET":
         if q.get("orderId") in STOPS:
             return Resp(dict(STOPS[q["orderId"]]))
+        if q.get("orderId") in FAULT.get("rejected", ()):
+            return Resp({"orderId": q.get("orderId"), "symbol": q.get("symbol"), "orderType": "STOP",
+                         "status": "ORDER_REJECTED", "executedQty": "0"})
         fired = q.get("orderId") in FAULT.get("fired", ())
         return Resp({"orderId": q.get("orderId"), "symbol": q.get("symbol"), "orderType": "STOP",
                      "status": "ORDER_FILLED" if fired else "ORDER_CANCELED", "executedQty": "2" if fired else "0"})
@@ -150,7 +155,8 @@ def reset(long=0, short=0):
     for p in (order.SUCCESSORS_PATH,):
         if os.path.exists(p):
             os.remove(p)
-    shutil.rmtree(order.WHOLE_STOPS_DIR, ignore_errors=True)
+    for d in ("WHOLE_STOPS_DIR", "PART_STOPS_DIR", "STOP_RECORDS_DIR"):
+        shutil.rmtree(getattr(order, d, "state/none"), ignore_errors=True)
 
 
 def legs_of(side):
@@ -624,6 +630,118 @@ LEG[(VS, "LONG")] = 5
 res_legs = venue_wiring.resize_protection()
 check(res_legs == ["NVDAUSDT|long"] and legs_of("SELL_CLOSE") == [("170.00", "5")] and not EVENTS,
       "the next change: that stop is re-sized for 5, not told as part-covering", (STOPS, EVENTS))
+
+# ── 3a. available moves while the size does not (live 2026-12-01: a STOP for more contracts than the leg's
+# available was taken, and ended ORDER_REJECTED with nothing executed when it triggered) ──
+def qtys():
+    return sorted(int(v["origQty"]) for v in STOPS.values())
+
+
+fresh(3)
+order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)
+venue_wiring.resize_protection()
+AVAIL[(VS, "LONG")] = 2
+venue_wiring.resize_protection()
+check(qtys() == [2] and not EVENTS, "a LIMIT close locks 1 of 3, size unchanged: the stop is cut to the 2 it can execute", STOPS)
+AVAIL.clear()
+venue_wiring.resize_protection()
+check(qtys() == [3], "the lock goes: the stop covers the whole leg again", STOPS)
+
+fresh(4)
+stop("half", "260", 2)
+venue_wiring.resize_protection()
+AVAIL[(VS, "LONG")] = 1
+venue_wiring.resize_protection()
+check(qtys() == [1], "a part-covering stop over available is cut too", STOPS)
+AVAIL.clear()
+venue_wiring.resize_protection()
+check(qtys() == [2], "the lock goes: the part stop gets its own count back, not the leg's (a lock is not a smaller leg)", STOPS)
+n_posts = len(POSTS)
+venue_wiring.resize_protection()
+check(len(POSTS) == n_posts and not EVENTS, "aligned: nothing sent, nobody told", EVENTS)
+
+reset(long=2)
+if os.path.exists(venue_wiring.PROTECT_LEGS_PATH):
+    os.remove(venue_wiring.PROTECT_LEGS_PATH)
+stop("old", "170", 3)          # a stop from before this shipped, on a leg reduced since
+venue_wiring.resize_protection()
+check(qtys() == [2], "first sighting: a stop over available is cut, not only recorded", STOPS)
+
+fresh(3)
+order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)
+venue_wiring.resize_protection()
+AVAIL[(VS, "LONG")] = 0
+n_posts = len(POSTS)
+venue_wiring.resize_protection()
+check(qtys() == [3] and len(POSTS) == n_posts and not EVENTS, "every contract locked: the stop is left, not told yet (a chase locks for a moment)", (STOPS, EVENTS))
+st = saved()
+st["locked_since"]["NVDAUSDT|long"] -= venue_wiring.PROTECT_LOCK_TELL_S + 1
+with open(venue_wiring.PROTECT_LEGS_PATH, "w") as f:
+    json.dump(st, f)
+venue_wiring.resize_protection()
+venue_wiring.resize_protection()
+check([e[1].get("reason") for e in EVENTS] == ["locked"], "still locked after the wait: one notice, reason locked", EVENTS)
+AVAIL.clear()
+venue_wiring.resize_protection()
+check(saved()["locked_since"] == {} and qtys() == [3], "unlocked: the episode ends", saved())
+
+# a stop that triggered and was refused
+fresh(3)
+pid = order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)["sl"]["algoId"]
+venue_wiring.resize_protection()
+STOPS.pop(pid)
+stop("other", "150", 1, side="BUY_CLOSE")
+FAULT["rejected"] = {pid}
+AVAIL[(VS, "LONG")] = 2
+venue_wiring.resize_protection()
+check(legs_of("SELL_CLOSE") == [("170.00", "2")] and len(EVENTS) == 1 and EVENTS[0][1].get("reason") == "rejected"
+      and EVENTS[0][1].get("replaced") is True and "REJECTED" in EVENTS[0][1].get("error", ""),
+      "refused at its trigger, price back over it: re-placed for available, one event (rejected, replaced)", (STOPS, EVENTS))
+venue_wiring.resize_protection()
+check(len(EVENTS) == 1, "told once", EVENTS)
+
+for label, last, halt in (("price past the trigger", "160", False), ("HALT", "200", True)):
+    fresh(3)
+    pid = order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)["sl"]["algoId"]
+    venue_wiring.resize_protection()
+    STOPS.pop(pid)
+    stop("other", "150", 1, side="BUY_CLOSE")
+    FAULT.update(rejected={pid}, last=last)
+    if halt:
+        guard.trip_halt("test", "user")
+    venue_wiring.resize_protection()
+    if halt:
+        guard.clear_halt("test")
+    check(not legs_of("SELL_CLOSE") and len(EVENTS) == 1 and EVENTS[0][1].get("reason") == "rejected"
+          and EVENTS[0][1].get("replaced") is False and (not halt or "not put back" not in EVENTS[0][1]["error"]),
+          f"refused, {label}: no stop placed (past the trigger it would rest the wrong way round), told all the same", (STOPS, EVENTS))
+
+for label, how in (("the user cancelled it", {}), ("it filled", {"fired": None})):
+    fresh(3)
+    pid = order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)["sl"]["algoId"]
+    venue_wiring.resize_protection()
+    STOPS.pop(pid)
+    stop("other", "150", 1, side="BUY_CLOSE")
+    FAULT.update({k: {pid} for k in how})
+    venue_wiring.resize_protection()
+    check(not EVENTS and not legs_of("SELL_CLOSE"), f"a stop gone because {label}: nothing re-placed, nobody told", (STOPS, EVENTS))
+
+fresh(3)
+pid = order.place_protective_orders(ENV, "NVDAUSDT", "long", sl_price=170)["sl"]["algoId"]
+venue_wiring.resize_protection()
+STOPS.pop(pid)
+FAULT["rejected"] = {pid}
+venue_wiring.resize_protection()
+check(len(EVENTS) == 1, "the refused stop was the only one (the open list is empty): still seen", EVENTS)
+
+reset(long=2)
+stop("A", "170", 1)
+FAULT["rejected"] = {"A"}
+order._cancel_stop = fired_meanwhile
+res = resize(1)
+order._cancel_stop = _cs
+check(legs_of("SELL_CLOSE") == [("170.00", "2")],
+      "the old stop was refused while being replaced: the new one stays (it was taken for an owner's cancel)", (STOPS, res))
 
 # ── 3b. the live script's transport gate (tests/live_stockcoin_protect_verify.py) ──
 spec = importlib.util.spec_from_file_location("live_pv", os.path.join(ROOT, "tests", "live_stockcoin_protect_verify.py"))

@@ -13,6 +13,9 @@ Three things the re-size takes from the venue doc and has not read off a live ke
       trigger goes a tick under the lowest of last / best bid (a sell STOP fires on the way down;
       one set above the price is read as "on the way up" and waits), and is moved up under the
       price every Q3_STEP_S until it fires or Q3_WAIT_S runs out.
+  Q4  the same STOP for 3 on a leg of 2 with nothing locked (a leg partly closed after its stop)
+  Q5  control: a STOP for exactly what is available fires and fills — without it Q3's refusal could
+      have another cause
   Q1 also prints the leg's `available` while its 2-contract STOP is open: the re-size places for
       `available`, so a STOP counted as locking contracts (available 0, not 2) would make every
       re-size of a leg with a stop-loss and a take-profit fail.
@@ -43,8 +46,8 @@ and END / exit 5 then says what is left.
     .venv/bin/python tests/live_stockcoin_protect_verify.py --env ... --trade --confirm 2026-11-30 [--app-stop] [--symbol NVDAUSDT]
 
 The env file holds STOCKCOIN_API_KEY / STOCKCOIN_SECRET_KEY (FUTURES key, withdrawal off), mode 0600.
-Cost: three contracts of NVDA (≈ 0.0003 NVDA, cents) and their fees; Q3 fires a stop a tick under
-the price — a round trip of up to three contracts.
+Cost: three contracts of NVDA (≈ 0.0003 NVDA, cents) and their fees; Q3–Q5 each fire a stop a tick
+under the price — up to three round trips of up to three contracts. Up to 30 minutes.
 """
 import argparse
 import json
@@ -218,7 +221,7 @@ def main():
         say("EXIT", 3)
         return 3
     say("BOUND", {"symbol": sym, "last": last_of(), "per_order": f"≤ {MAX_CONTRACTS} contracts, ≤ {MAX_ORDER_USDT} USDT",
-                  "orders": f"≈ 10 (3 market, 1 limit) + up to {Q3_WAIT_S // Q3_STEP_S + 4} STOP"})
+                  "orders": f"≈ 12 (≤ 6 market, 1 limit) + up to {3 * (Q3_WAIT_S // Q3_STEP_S) + 4} STOP, ≤ 3 of them fire"})
     if input("this key is on no running Blave machine and no reconciler trades it — type y to place real orders: ").strip() != "y":
         say("EXIT", 0)
         return 0
@@ -248,7 +251,7 @@ def main():
                                   "lib cid matches OWN_CID_RE": bool(guard.OWN_CID_RE.fullmatch(str(r0.get("clientOrderId") or "")))})
         seen = input(f"Q1 does the StockCoin app list this script's stop (2 contracts, trigger {r0.get('triggerPrice')})? "
                      f"y / n: ").strip().lower()
-        say("Q1 VERDICT the app shows an API-placed stop (the notices tell users to adjust it in the app)", seen)
+        say("Q1 VERDICT the app shows an API-placed stop", seen)
         if a.app_stop:
             input(f"Q1 now place a stop-loss in the StockCoin app on this {sym} long: 1 contract, trigger "
                   f"{px * 0.7:.2f}; press Enter when it shows in the app ")
@@ -262,7 +265,7 @@ def main():
                 say("Q1 cancel app STOP", order._cancel_stop(env, sym, str(r["orderId"])))
             if not app:
                 input("Q1 the API does not list the app stop, so this script cannot cancel it: cancel it in the app "
-                      "now (it would close the next position on this leg), then press Enter ")
+                      "now (it must not fire during the next steps), then press Enter ")
 
         # ── Q2 ──
         listed = str(r0.get("triggerPrice"))
@@ -297,34 +300,50 @@ def main():
             tick = 10 ** -order._decimals(vsym)
             return order.format_price(env, sym, min(v for v in ref.values() if v > 0) - tick, "BUY"), ref
 
-        sid, t0, big = None, time.time(), None
-        while time.time() - t0 < Q3_WAIT_S:
-            trig, ref = under_price()
-            if sid:
-                say("Q3 not fired yet — move the trigger under the price", order._cancel_stop(env, sym, sid))
-            big = raw("POST", "/futures/order", {"symbol": vsym, "side": "SELL_CLOSE", "orderType": "STOP",
-                                                 "priceType": "MARKET", "price": "0", "triggerPrice": trig,
-                                                 "quantity": "3", "clientOrderId": order._cid()})
-            say("Q3 STOP for 3 with 2 available (placement)", {"trigger": trig, "reference": ref, "reply": big})
-            if not (isinstance(big, dict) and big.get("orderId")):
-                sid = None
-                break
-            sid, t1 = str(big["orderId"]), time.time()
-            while time.time() - t1 < Q3_STEP_S and any(str(r.get("orderId")) == sid for r in stops()):
-                time.sleep(5)
-            if not any(str(r.get("orderId")) == sid for r in stops()):
-                break
-        if sid:
-            fired = not any(str(r.get("orderId")) == sid for r in stops())
-            say("Q3 STOP fired" if fired else f"Q3 STOP did not fire in {Q3_WAIT_S} s", sid)
-            say("Q3 history", raw("GET", "/futures/orders/history", {"limit": 10}))
-            say("Q3 VERDICT the fired STOP read back (status / executedQty: order_stockcoin._stop_fired takes "
-                "FILLED or TRIGGER in status, or executedQty > 0, as fired)",
+        def leg():
+            return raw("GET", "/futures/positions", {"symbol": vsym, "side": "LONG"})
+
+        def fire(tag, qty):
+            """One STOP for qty contracts, moved under the price until it leaves the open list; its end, raw."""
+            sid, t0 = None, time.time()
+            while time.time() - t0 < Q3_WAIT_S:
+                trig, ref = under_price()
+                if sid and order._cancel_stop(env, sym, sid)["status"] == "order_not_found":
+                    break   # it triggered between the last read and this cancel
+                placed = raw("POST", "/futures/order", {
+                    "symbol": vsym, "side": "SELL_CLOSE", "orderType": "STOP", "priceType": "MARKET", "price": "0",
+                    "triggerPrice": trig, "quantity": str(qty), "clientOrderId": order._cid()})
+                say(f"{tag} STOP for {qty} (placement)", {"trigger": trig, "reference": ref, "reply": placed})
+                if not (isinstance(placed, dict) and placed.get("orderId")):
+                    return
+                sid, t1 = str(placed["orderId"]), time.time()
+                while time.time() - t1 < Q3_STEP_S and any(str(r.get("orderId")) == sid for r in stops()):
+                    time.sleep(5)
+                if not any(str(r.get("orderId")) == sid for r in stops()):
+                    break
+            time.sleep(2)
+            say(f"{tag} VERDICT the STOP's row afterwards, every field (status, executedQty, any reject reason)",
                 raw("GET", "/futures/order", {"symbol": vsym, "orderId": sid, "orderType": "STOP"}))
-            say("Q3 VERDICT positions after (3 → 0 = filled in full, → 1 = capped at available, 3 = refused)",
-                raw("GET", "/futures/positions", {"symbol": vsym, "side": "LONG"}))
-            say("Q3 LIMIT after (still resting? cancelled by the venue?)",
-                raw("GET", "/futures/orders/open", {"orderType": "LIMIT", "symbol": vsym}))
+            say(f"{tag} STOP history rows", raw("GET", "/futures/orders/history", {"orderType": "STOP", "symbol": vsym, "limit": 3}))
+            say(f"{tag} LIMIT history rows (an order the STOP sent?)", raw("GET", "/futures/orders/history", {"symbol": vsym, "limit": 3}))
+            say(f"{tag} position afterwards", leg())
+
+        fire("Q3 over available (position 3, available 2)", 3)
+        # ── Q4 / Q5: is "more than available" what gets it refused? ──
+        for r in raw("GET", "/futures/orders/open", {"orderType": "LIMIT", "symbol": vsym}) or []:
+            raw("DELETE", "/futures/order", {"symbol": vsym, "orderId": r["orderId"], "orderType": "LIMIT"})
+        held = int(order._leg_held(env, vsym, "long"))
+        say("Q4 contracts held before it (want 3)", held)
+        if held > 2:
+            say("Q4 close down to 2", order.close_position_partial(env, sym, "long", (held - 2) * mult))
+        elif held < 2:
+            say("Q4 open up to 2", order.place_market_order(env, sym, "long", (2 - held) * mult))
+        say("Q4 position (want 2 / available 2, no LIMIT)", leg())
+        fire("Q4 over the position, nothing locked (a partly closed leg)", 3)
+        held = int(order._leg_held(env, vsym, "long"))
+        if held < 2:
+            say("Q5 open up to 2", order.place_market_order(env, sym, "long", (2 - held) * mult))
+        fire("Q5 control: exactly available (want FILLED, position 0)", 2)
     except BaseException as e:
         say("CRASH", f"{type(e).__name__}: {e}")
         status["code"] = 6
