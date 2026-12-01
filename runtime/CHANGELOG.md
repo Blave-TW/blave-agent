@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.179 — 2026-12-01(live strategies chunk 砍欄位前補 has_backtest、has_trades)
+
 - **超過預算的 live `strategies` chunk 不再讓網頁工作頁把整份清單當成沒回測(`strategy_reporter.live_chunk`)**:chunk 超過 `_LIVE_CHUNK_BUDGET`(1.5MB)時第二層會砍掉每支的 `backtest.daily_returns`,而 chunk 裡的策略不帶 `has_backtest`,網頁沒這個布林就自己看 `daily_returns`,於是策略組合與自動下單蓋上〔新增策略〕(長歷史台股 Type C 五、六支就到門檻)。現在砍之前先替每支補 `has_backtest`、`has_trades`,口徑同 api `agent_strategies._summary_fields`(非空 list);沒超過預算的 chunk 也帶。網頁本來就優先讀 `has_backtest`,不用改;`has_trades` 在 chunk 清單上只影響埋點 `trade_strat_open` 的 `dest`。電腦版不讀這份 chunk 判回測,行為不變。砍完第二層仍超過 api 2MB 會 413 的洞沒動。測試 `tests/check_live_chunk_flags.py`(舊碼紅)。
 
 ## 1.1.178 — 2026-12-01(cloud save checks)
