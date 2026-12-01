@@ -194,6 +194,8 @@ const save = async (f) => { ctx.BOX = null; btn(f, "save").on.click(); if (ctx.B
       ok("⑩ 關窗、有沒存的草稿:擋下、問畫面、跳「還沒儲存，要離開嗎？」;按取消就不關、draftOk 不設", blocked && r.log.join() === "ask,showMain,dialog:還沒儲存，要離開嗎？" && r.ctx.draftOk === false && r.ctx.quitAsking === false, r.log); }
     { const r = rig({ dirty: true, leave: true }); r.closeEv(); await tick();
       ok("⑩ 選「離開」:記 draftOk、真的把視窗關掉(第二次 close 不再擋)", r.ctx.draftOk === true && r.log.join() === "ask,showMain,dialog:還沒儲存，要離開嗎？,close,closed", r.log); }
+    { const r = rig({ dirty: true }); r.ctx.moveAsking = true; const blocked = r.closeEv(); await tick();
+      ok("⑩ 搬移的框開著時關窗:擋下、不疊草稿框,把視窗帶到前面", blocked && r.log.join() === "showMain", r.log); }
     { const r = rig({ dirty: false }); r.closeEv(); await tick();
       ok("⑩ 沒有草稿:不跳框,直接關", r.log.join() === "ask,close,closed", r.log); }
     { const r = rig({ dirty: "hang" }); r.closeEv(); await tick();

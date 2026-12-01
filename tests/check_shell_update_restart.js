@@ -17,7 +17,7 @@ const S = fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8");
 const zh = (k) => { const m = new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"').exec(S.slice(S.indexOf("zh:"))); if (!m) throw new Error("字串表沒有 " + k); return m[1]; };
 const L = { quitTitle: zh("tm.quitTitle"), quitCloudNote: zh("tm.quitCloudNote"), quitStay: zh("tm.quitStay"), updateReady: zh("tm.updateReady"), paperVenue: "模擬交易",
   moveTitle: zh("tm.move.title"), moveBody: zh("tm.move.body"), moveGo: zh("tm.move.go"), moveNo: zh("tm.move.no"),
-  moveAuthExists: zh("tm.move.authExists"), moveAuthApps: zh("tm.move.authApps"), gotIt: zh("src.gotIt"), movePauseFirst: zh("tm.move.pauseFirst"), movePauseFirstBody: zh("tm.move.pauseFirstBody"), moveClosingBody: zh("tm.move.closingBody"), moveJobBody: zh("tm.move.jobBody"), moveWaitEngine: zh("tm.move.waitEngine"), moveTurn: zh("busy.update"), moveFail: zh("tm.move.fail") };
+  moveAuthExists: zh("tm.move.authExists"), moveAuthApps: zh("tm.move.authApps"), gotIt: zh("src.gotIt"), movePauseFirst: zh("tm.move.pauseFirst"), movePauseFirstBody: zh("tm.move.pauseFirstBody"), moveClosingBody: zh("tm.move.closingBody"), moveJobBody: zh("tm.move.jobBody"), moveWaitEngine: zh("tm.move.waitEngine"), moveClosingUnsureBody: zh("tm.move.closingUnsureBody"), moveTurn: zh("tm.move.turn"), moveFail: zh("tm.move.fail") };
 
 const RESTART = cut(src, "async function restartToUpdate("), MOVE = cut(src, "async function askMoveToApps(");
 // 搬移整段原文(旗標改讀 rig 的 ctx)
@@ -279,7 +279,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (const [name, o, msg, det] of [["下單中", { trading: true }, LOCATION, L.movePauseFirstBody], ["全部平倉中(掛 HALT)", { st: mkSt({ halted: true, flat: true }) }, LOCATION, L.moveClosingBody], ["全部平倉中(重開後停著、沒掛 HALT,restart_stopped)", { st: mkSt({ stopped: true, flat: true }) }, LOCATION, L.moveClosingBody],
     ["剛送出平倉(早就 HALT、狀態檔還沒有 flattening)", { st: mkSt({ halted: true, sent: true }) }, LOCATION, L.moveClosingBody], ["平倉與回測同時:講平倉", { st: mkSt({ halted: true, flat: true, rep: JOB_BT }) }, LOCATION, L.moveClosingBody],
     ["組合回測在跑", { st: mkSt({ stopped: true, rep: JOB_BT }) }, LOCATION, L.moveJobBody], ["參數最佳化在跑", { st: mkSt({ stopped: true, dm: { optimizing: true } }) }, LOCATION, L.moveJobBody],
-    ["說在平倉但 daemon 沒心跳(讀不到):擋、不說在平倉", { st: mkSt({ halted: true, flat: true, stale: 600, gone: true }) }, L.moveWaitEngine], ["引擎在裝", { engineBusy: true }, L.moveWaitEngine], ["統一／群益有部位", { held: true }, L.moveAuthApps], ["已在應用程式(skip)", { inApps: true }, L.moveAuthApps]]) {
+    ["說在平倉但 daemon 沒心跳:擋,講可能還在平倉", { st: mkSt({ halted: true, flat: true, stale: 600, gone: true }) }, LOCATION, L.moveClosingUnsureBody], ["引擎在裝", { engineBusy: true }, L.moveWaitEngine], ["統一／群益有部位", { held: true }, L.moveAuthApps], ["已在應用程式(skip)", { inApps: true }, L.moveAuthApps]]) {
     const m = moveRig({ response: 1, ...o }), r = await m.fn("manual");
     t("manual " + name + ":講原因(只有「知道了」)、不搬、不問", r === false && tell(m, msg, det) && m.asks() === 0 && !m.ctx.moved, m.ctx.box); }
   for (const [name, rel, doc] of FILES) {
@@ -313,6 +313,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const m = moveRig({ response: 1, ...(o.r || {}), onDialog: (c, b) => { if (o.f && b.message === L.moveTitle) o.f(c); } }); await m.fn(); if (o.u) o.u(m.ctx); try { fs.unlinkSync(path.join(m.dir, "move-declined.json")); } catch (_) { /* 沒記 */ }
     const owed = m.ctx.moveOwed; await m.kick(); await m.fn();
     t("自動問過一次之後(" + name + "):不再自動問、不欠", m.asks() === 1 && owed === false && m.ctx.moveAsked === true && !m.ctx.moved, [m.log, owed]); }
+  for (const [name, f, u] of [["結束中又取消", (c) => { c.quitting = true; }, (c) => { c.quitting = false; }], ["重開更新", (c) => { c.restarting = "installing"; }, (c) => { c.restarting = null; }], ["視窗被關掉", (c) => { c.win.destroyed = true; }, (c) => { c.win.destroyed = false; }]]) {
+    const m = moveRig({ response: 0, onDialog: (c, b) => { if (b.message === L.moveTitle) f(c); } }); await m.fn(); u(m.ctx); await m.kick(); await m.fn();
+    t("框是因為「" + name + "」收掉的也算問過:不記「不要」、這一輪不再問、不欠", m.asks() === 1 && !m.marked() && m.ctx.moveAsked === true && m.ctx.moveOwed === false, m.log); }
+  { const seen = [], m = moveRig({ response: 1, dirty: true, onDialog: (c, b) => seen.push([b.message === L.moveTitle ? "ask" : b.message, c.moveAsking]) });
+    m.ctx.win.webContents.executeJavaScript = () => { seen.push(["dirty?", m.ctx.moveAsking]); return Promise.resolve(true); }; await m.fn("manual");
+    const n = moveRig({ response: 1, moveRes: false, onDialog: (c, b) => seen.push([b.message === L.moveFail ? "fail" : "ask", c.moveAsking]) }); await n.fn("manual");
+    t("問草稿、草稿框、失敗提示那一整段 moveAsking 都是 true(Cmd+Q、更新重開不疊框),結束才放", seen.map((x) => x[0]).join() === "ask,dirty?,DRAFT,ask,fail" && seen.every((x) => x[1] === true) && m.ctx.moveAsking === false && n.ctx.moveAsking === false, seen); }
+  { const m = moveRig({ response: 1, needsAuth: null, stuck: false, onDialog: (c, b) => { if (b.message === L.moveTitle) c.st = mkSt({ stopped: true, rep: JOB_BT }); } }); await m.fn();
+    const n = moveRig({ response: 1, stuck: false, onDialog: (c, b) => { if (b.message === L.moveTitle) c.st = mkSt({ halted: true, flat: true }); } }); await n.fn();
+    t("自動、不是裝不上的位置:長工作、平倉剛開始也不講那句,不搬", [m, n].every((x) => x.boxes.length === 1 && !x.ctx.moved)); }
   { const m = moveRig({ needsAuth: "apps" }); await m.fn(); m.ctx.needsAuth = null; await m.fn();
     t("自動出過授權提示也算問過", m.asks() === 0 && m.boxes.length === 1); }
   { const m = moveRig({ response: 1, stuck: false, onDialog: (c, b) => { if (b.message === L.moveTitle) c.st = LIVE_ST; } }); await m.fn();
@@ -449,13 +459,15 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     && /moveAuthExists: t\("tm\.move\.authExists"\), moveAuthApps: t\("tm\.move\.authApps"\), gotIt: t\("src\.gotIt"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8"))
     && /moveAuthExists: "", moveAuthApps: "", gotIt: "",/.test(src));
   { const has = (l, k, v) => po[l].includes('msgid "' + k + '"\nmsgstr "' + v + '"\n'), tr = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8");
-    t("裝不上的位置:九句兩語逐字在 .po", has("zh", "up.moveNeeded", "新版 {nv} 在這個位置裝不上") && has("en", "up.moveNeeded", "Version {nv} can’t be installed from this location")
+    t("裝不上的位置:十一句兩語逐字在 .po", has("zh", "up.moveNeeded", "新版 {nv} 在這個位置裝不上") && has("en", "up.moveNeeded", "Version {nv} can’t be installed from this location")
       && has("zh", "tm.move.pauseFirst", "新版在這個位置裝不上") && has("en", "tm.move.pauseFirst", "The new version can’t be installed from this location")
       && has("zh", "tm.move.pauseFirstBody", "先暫停這台電腦的下單，再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.pauseFirstBody", "First pause trading on this computer, then choose Move to Applications in Settings → General.")
       && has("zh", "tm.move.waitEngine", "這台電腦還在準備。準備好再移到「應用程式」資料夾。") && has("en", "tm.move.waitEngine", "This computer is still being set up. Move Blave once setup finishes.")
       && has("zh", "tm.move.closingBody", "這台電腦正在平倉，平完再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.closingBody", "This computer is closing positions. When it finishes, choose Move to Applications in Settings → General.")
       && has("zh", "tm.move.jobBody", "這台電腦正在跑回測或成交測試。跑完再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.jobBody", "A backtest or fill test is running on this computer. When it finishes, choose Move to Applications in Settings → General.")
       && has("zh", "tm.move.fail", "沒有移成功。請自己把 Blave 拖進「應用程式」資料夾。") && has("en", "tm.move.fail", "Blave couldn’t be moved. Drag it into your Applications folder yourself.")
+      && has("zh", "tm.move.closingUnsureBody", "這台電腦可能還在平倉，先到「自動下單」確認部位。過幾分鐘再試，一直這樣就重開 Blave。") && has("en", "tm.move.closingUnsureBody", "This computer may still be closing positions, so check Auto Trading first. Try again in a few minutes, and reopen Blave if this keeps showing.")
+      && has("zh", "tm.move.turn", "有對話正在回覆，這次先不移。下次打開 Blave 會再問。") && has("en", "tm.move.turn", "A conversation is still replying, so Blave wasn’t moved. It will ask again next time you open it.")
       && has("zh", "up.pillMoveV", "移到「應用程式」才能更新：{v}") && has("en", "up.pillMoveV", "Move to Applications to update: {v}") && has("zh", "up.pillMove", "移到「應用程式」才能更新") && has("en", "up.pillMove", "Move to Applications to update"));
     const PUSH = cut(tr, "function trPushLabels("), want = [...new Set([...(MOVE_ALL.match(/\bL\.(move\w+|gotIt)\b/g) || [])].map((x) => x.slice(2)))];
     const TML = src.slice(src.indexOf("let tmLabels = {"), src.indexOf("};", src.indexOf("let tmLabels = {")) + 1);

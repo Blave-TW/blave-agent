@@ -5,7 +5,7 @@ const { EventEmitter } = require("events");
 const { createDaemonHost } = require("../shell/daemon.js");
 const BASE = fs.mkdtempSync(path.join(os.tmpdir(), "blave-dl-"));
 let red = 0;
-const t = (name, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + name); if (!ok) red++; };
+const t = (name, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + name + (ok || d === undefined ? "" : "  " + JSON.stringify(d))); if (!ok) red++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* codes[i] = 第 i 次 spawn 出來的假 daemon 幾毫秒後以什麼 code 退出;null = 一直活著。
@@ -87,6 +87,19 @@ function fakeHost(name, codes, opts = {}) {
     t("close_all 送出就算、ack started 起算 30 秒", (await run("ca", "close_all", {}, { ok: true, result: "close_all=started" })) === "01110");
     t("close_then_unbind、already_running、restart_stopped 前綴同", (await run("cu", "close_then_unbind", UB, { ok: true, result: "close_then_unbind=started" })) === "01110" && (await run("cr", "close_all", {}, { ok: true, result: "close_all=restart_stopped:already_running" })) === "01110");
     t("只掛了暫停、沒東西可平、失敗:ack 一到就不算", (await run("ch", "close_all", {}, { ok: true, result: "close_all=halted_only" })) === "01000" && (await run("cn", "close_then_unbind", UB, { ok: true, result: "close_then_unbind=held" })) === "01000" && (await run("cf", "close_all", {}, { ok: false, error: "X" })) === "01000");
+    // 並行兩道、逾時:一道一筆
+    { const g = fakeHost("two", [null]); g.host.start(); const ws = path.join(BASE, "two"), inDir = path.join(ws, "state", "local_cmd", "in"), ackDir = path.join(ws, "state", "local_cmd", "ack"); fs.mkdirSync(ackDir, { recursive: true });
+      const ids = () => (fs.existsSync(inDir) ? fs.readdirSync(inDir).filter((f) => /\.json$/.test(f)).map((f) => f.slice(0, -5)) : []), ack = (id, a) => { fs.writeFileSync(path.join(ackDir, id + ".json"), JSON.stringify(a)); fs.unlinkSync(path.join(inDir, id + ".json")); };
+      const next = async (known) => { for (let i = 0; i < 400; i++) { const x = ids().find((y) => known.indexOf(y) < 0); if (x) return x; await sleep(5); } };
+      const p1 = g.host.send("close_all", {}, { timeoutMs: 60000 }), a = await next([]), p2 = g.host.send("close_then_unbind", UB, { timeoutMs: 60000 }), b = await next([a]);
+      skew += 10000; ack(a, { ok: true, result: "close_all=started" }); await p1; skew += 25000;   // 第二道送出已 35 秒、還沒回;第一道 ack 起算 25 秒
+      const mid = g.host.status().closing; ack(b, { ok: true, result: "close_then_unbind=flatten_busy" }); await p2; const kept = g.host.status().closing; skew += 6000; const gone = g.host.status().closing;
+      t("第二道被拒不清掉第一道;第一道的 ack 照自己的起算;過了 30 秒就不算", mid === true && kept === true && gone === false);
+      const q = g.host.send("close_all", {}, { timeoutMs: 300 }), c = await next([]); fs.unlinkSync(path.join(inDir, c + ".json")); const rq = await q; skew += 25000; const unk = g.host.status().closing;
+      const u = await g.host.send("close_all", {}, { timeoutMs: 300 }); skew += 6000; const wd = g.host.status().closing;
+      const late = g.host.send("close_all", {}, { timeoutMs: 300 }), d = await next([]); fs.unlinkSync(path.join(inDir, d + ".json")); skew += 20000; fs.writeFileSync(path.join(ackDir, d + ".json"), JSON.stringify({ ok: true, result: "close_all=started" })); await late; skew += 15000; const lt = g.host.status().closing;
+      t("逾時:已被收走、結果不明 → 從那一刻再算 30 秒;撤回的不算;逾時後才到的 ack 重新起算", rq.error === "UNKNOWN_RESULT" && unk === true && u.error === "TIMEOUT" && wd === false && lt === true, [rq, unk, u, wd, lt]);
+      await g.host.stop(); }
     t("別的指令不算", (await run("co", "halt", {}, { ok: true, result: "x" })) === "00000");
     Date.now = real; }
 

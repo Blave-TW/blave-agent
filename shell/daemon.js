@@ -308,23 +308,24 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     catch (e) { return { ok: false, error: e.message === "TOO_LARGE" ? "TOO_LARGE" : "WRITE_FAILED" }; }
     if (!live) return { ok: true, result: { queued: true } };
     const closes = cmd === "close_all" || cmd === "close_then_unbind";
-    if (closes) closeSent = { id, at: Date.now() };
+    if (closes) closeSent.set(id, Date.now());
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       const a = readAck(id);
       if (a && a.ok && cmd === "credentials_remove") { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
       // 平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status())
       if (a && a.ok && cmd === "close_then_unbind") unbindVenues(args.env).forEach((id) => ubWaiting.add(id));
-      if (a && closes && closeSent && closeSent.id === id) closeSent = a.ok && CLOSING_RE.test(String(a.result || "")) ? { id, at: Date.now() } : null;   // 只掛了暫停、什麼都沒送的不算
+      if (a && closes) closeAcked(id, a);
       if (a && a.ok && (cmd === "credentials" || cmd === "retest_accounts")) setTimeout(eqTick, 12000);   // 連上後第一筆:等帳戶讀取器讀完
       if (a && a.ok) uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : undefined);
       if (a) return a.ok ? { ok: true, result: a.result } : { ok: false, error: String(a.error || "FAILED") };
-      if (!child) return { ok: false, error: withdraw(id) ? "DAEMON_DOWN" : "UNKNOWN_RESULT" };
+      if (!child) { const w = withdraw(id); if (closes) closeAcked(id, w ? { ok: false } : null); return { ok: false, error: w ? "DAEMON_DOWN" : "UNKNOWN_RESULT" }; }
       await new Promise((r) => setTimeout(r, 150));
     }
     // 指令檔還在 in/ 的話 120 秒內仍會被執行——逾時就是逾時,不能讓它在用戶以為「沒送到」之後才生效(稽核 S2)
-    if (withdraw(id)) return { ok: false, error: "TIMEOUT" };
+    if (withdraw(id)) { if (closes) closeAcked(id, { ok: false }); return { ok: false, error: "TIMEOUT" }; }
     const late = readAck(id);
+    if (closes) closeAcked(id, late);
     if (late) return late.ok ? { ok: true, result: late.result } : { ok: false, error: String(late.error || "FAILED") };
     return { ok: false, error: "UNKNOWN_RESULT" };   // daemon 已經收走、還沒回:可能已執行,畫面不能說「沒送到」
   }
@@ -342,7 +343,11 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
       uiEvent("credentials_remove");
     }
   }
-  let closeSent = null;   // 最近一次平倉指令:送出(或 ack 說在平)後 CLOSE_SENT_MS 內,狀態檔可能還沒有 flattening
+  /* 平倉指令:送出(或 ack 說在平)後 CLOSE_SENT_MS 內,狀態檔可能還沒有 flattening。一道一筆:後一道被拒不能清掉前一道。
+     a = ack;null = 已被 daemon 收走、結果不明,當成可能在平 */
+  const closeSent = new Map();
+  function closeAcked(id, a) { if (!a || (a.ok && CLOSING_RE.test(String(a.result || "")))) closeSent.set(id, Date.now()); else closeSent.delete(id); }
+  function closingNow() { for (const [id, at] of closeSent) if (Date.now() - at >= CLOSE_SENT_MS) closeSent.delete(id); return closeSent.size > 0; }
   function status() {
     let report = null;
     try { report = JSON.parse(fs.readFileSync(statusFile, "utf8")); } catch (_) { /* 還沒寫出來 */ }
@@ -353,7 +358,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 在等鎖(nextAt = 下一次嘗試的時間)或重試剛起、還沒撐過 settle(nextAt:null)。重試用完 → null,畫面回到 lastExit.code === 3 的失敗狀態
     const lockRetry = lockTimer ? { attempt: lockTries, max: lockRetryMs.length, nextAt: lockNextAt }
       : (lockTries > 0 && child && Date.now() - startedAt < lockSettleMs ? { attempt: lockTries, max: lockRetryMs.length, nextAt: null } : null);
-    return { running: !!child, alive, stopping, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report, closing: !!closeSent && Date.now() - closeSent.at < CLOSE_SENT_MS };
+    return { running: !!child, alive, stopping, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report, closing: closingNow() };
   }
 
   /* ── 權益歷史 ─────────────────────────────────────────────

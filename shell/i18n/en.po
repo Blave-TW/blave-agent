@@ -3146,12 +3146,20 @@ msgstr "First pause trading on this computer, then choose Move to Applications i
 msgid "tm.move.closingBody"
 msgstr "This computer is closing positions. When it finishes, choose Move to Applications in Settings → General."
 
-# 回測、成交測試、更新績效、參數最佳化、版本還原重跑共用
+# 回測、成交測試、更新績效、組合最佳化、版本還原重跑共用
 msgid "tm.move.jobBody"
 msgstr "A backtest or fill test is running on this computer. When it finishes, choose Move to Applications in Settings → General."
 
 msgid "tm.move.fail"
 msgstr "Blave couldn’t be moved. Drag it into your Applications folder yourself."
+
+# 說在平倉但常駐程式沒心跳(main.js moveClosing unsure)
+msgid "tm.move.closingUnsureBody"
+msgstr "This computer may still be closing positions, so check Auto Trading first. Try again in a few minutes, and reopen Blave if this keeps showing."
+
+# 自動那一問按了「移」、剛好有回合開始
+msgid "tm.move.turn"
+msgstr "A conversation is still replying, so Blave wasn’t moved. It will ask again next time you open it."
 
 msgid "tm.move.waitEngine"
 msgstr "This computer is still being set up. Move Blave once setup finishes."

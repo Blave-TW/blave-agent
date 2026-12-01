@@ -5112,7 +5112,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
   moveTitle: "", moveBody: "", moveGo: "", moveNo: "",   // 搬到「應用程式」那一問(askMoveToApps):空的 = 還沒交字 = 不問
   moveAuthExists: "", moveAuthApps: "", gotIt: "",   // 搬移要授權時那個只有「知道了」的提示框;空的 = 不跳,只留 log
-  movePauseFirst: "", movePauseFirstBody: "", moveClosingBody: "", moveJobBody: "", moveWaitEngine: "", moveTurn: "", moveFail: "",   // 同一種提示框:在下單、全部平倉中、長工作在跑(三個 Body 是 detail)、引擎還在裝、按了「移」之後回合開始、搬移失敗;空的 = 不跳,只留 log
+  movePauseFirst: "", movePauseFirstBody: "", moveClosingBody: "", moveClosingUnsureBody: "", moveJobBody: "", moveWaitEngine: "", moveTurn: "", moveFail: "",   // 同一種提示框:在下單、全部平倉中、長工作在跑(幾個 Body 是 detail)、引擎還在裝、按了「移」之後回合開始、搬移失敗;空的 = 不跳,只留 log
   pauseLocal: "", quitCloudNote: "", notifPrefixLocal: "", notifPrefixCloud: "",
   rc_await: "", rc_fail: "", rc_doneEmpty: "", rc_awaitEmpty: "", rc_failEmpty: "", ...Object.fromEntries(Object.keys(MENU_EN).map((k) => [k, ""])) };
 const TT = require("./traytext");
@@ -5564,12 +5564,11 @@ function moveGate(manual) {
   return movePlan({ manual, platform: process.platform, packaged: app.isPackaged, inApps: !mac || app.isInApplicationsFolder(), declined: fs.existsSync(moveDeclinedPath()), askedThisRun: moveAsked,
     trading: !!tradeMaybeLive(), closing: !!moveClosing(), held: twLots().held, job: moveJob(), engine: !!_engineRun || engineSetup().busy(), turn: anyTurnOrQueued(), needsAuth: mac && moveNeedsAuth(app.getPath("exe")) });
 }
-// 只有「知道了」的提示。平倉中但 daemon 沒心跳(unsure)不說在平倉,講還在準備;held、skip 沒有更準的字,請他自己拖
+// 只有「知道了」的提示。平倉中但 daemon 沒心跳(unsure)講可能還在平倉;held、skip 沒有更準的字,請他自己拖
 async function moveTell(kind) {
   const L = tmLabels, auth = kind === "auth" && moveAuthReason(app.getPath("exe")) === "exists" ? L.moveAuthExists : L.moveAuthApps;
-  const wait = kind === "engine" || (kind === "closing" && moveClosing() === "unsure");
-  const detail = wait ? "" : kind === "trading" ? L.movePauseFirstBody : kind === "closing" ? L.moveClosingBody : kind === "job" ? L.moveJobBody : "";
-  const message = wait ? L.moveWaitEngine : detail ? L.movePauseFirst : kind === "turn" ? L.moveTurn : kind === "fail" ? L.moveFail : auth;
+  const detail = kind === "trading" ? L.movePauseFirstBody : kind === "closing" ? (moveClosing() === "unsure" ? L.moveClosingUnsureBody : L.moveClosingBody) : kind === "job" ? L.moveJobBody : "";
+  const message = detail ? L.movePauseFirst : kind === "engine" ? L.moveWaitEngine : kind === "turn" ? L.moveTurn : kind === "fail" ? L.moveFail : auth;
   if (!(message && L.gotIt)) { console.error("[move] " + kind + "; no text yet, not telling"); return false; }
   moveAsking = true;
   try { await dialog.showMessageBox(draftMainWin() || undefined, { type: "info", noLink: true, message, ...(detail ? { detail } : {}), buttons: [L.gotIt], defaultId: 0, cancelId: 0 }); } finally { moveAsking = false; }
