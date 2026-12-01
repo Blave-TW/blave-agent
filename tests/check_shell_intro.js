@@ -129,10 +129,25 @@ async function syncCase(reply, patch) {
     ok("有安裝卡卻等不到 engDone:INTRO_READY_CAP_MS(10 秒)後照樣當作那行出現(不會這次永遠不彈,稽核 0158 I3)", /^const INTRO_READY_CAP_MS = 10000;$/m.test(src)
       && /else if \(INTRO\.readyAt == null\) setTimeout\(\(\) => \{ if \(INTRO\.readyAt == null && !INTRO\.done && typeof introReady === "function"\) introReady\(\); \}/.test(cutFn(src, "introEngineWatch"))); }
   { // 等 Blave 登入中當作在跑:框不會蓋掉〔取消等待〕;登入結束自然再判
-    const I = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: false, acct: null, oauthPending: true, LIB: { pending: { size: 0 } }, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible" }, $: () => ({ hidden: false }) };
+    const I = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: false, acct: null, oauthPending: true, LIB: { pending: { size: 0 }, ctaFocus: null, loginGo: null, loginGoing: false }, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible" }, $: () => ({ hidden: false }) };
     const f = new Function("ctx", "with (ctx) { " + cutFn(src, "introInputs") + " return introInputs; }")(I);
     const on = f().running; I.oauthPending = false; const off = f().running;
     ok("introInputs:等 Blave 登入中 running = true(introDecide 回 running、不彈),結束後 false", on === true && off === false && introDecide({ ...PASS, running: on }) === "running", JSON.stringify([on, off])); }
+  { // 登入結束 → 等清單 → libLoginGo 讀錢包 → libSend 記 pending:真的 libCtaFocusNow／libLoginGo／libLeave 配真的 introInputs,每一格都要是 running
+    const libSrc0 = read(path.join(R, "library.js"));
+    const mk = (o) => { const L = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: true, acct: {}, oauthPending: false, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible", activeElement: null }, lib: { hidden: false, contains: () => true },
+        LIB: { pending: new Map(), ctaFocus: 7, loginGo: 7, loginDirect: null, loginFrom: "welcome", loginGoing: false, data: { dataAccess: "included", why: null }, buying: null }, synced: [], sent: 0, detail: 7, bal: null, next: "install",
+        libEnv: () => "local", libBag: () => ({ detail: L.detail }), libSync() {}, libCtaMain: () => null, libFocusFree: () => false, libBalLoad: () => new Promise((res, rej) => { L.bal = res; L.balFail = rej; }), libLoad: async () => {}, libFind: (id) => ({ id }), libCtaOf: () => ({ state: "free" }), libLoginNext: () => L.next, libPlanMo: () => true, libNeeds: () => "none",
+        window: { blave: { trackEvent() {} } }, libSend: (s) => { L.sent++; L.LIB.pending.set(s.id, {}); }, bindGo() {} };
+      L.$ = () => L.lib; L.introSync = () => L.synced.push(L.F.introInputs().running);
+      Object.assign(L, o); L.F = new Function("ctx", "with (ctx) { " + cutFn(src, "introInputs") + cutFn(libSrc0, "libCtaFocusNow") + "async " + cutFn(libSrc0, "libLoginGo") + cutFn(libSrc0, "libLoginEnd") + " return { introInputs, libCtaFocusNow }; }")(L); return L; };
+    const on = (L) => L.F.introInputs().running, run = async (L) => { const r = [on(L)]; L.F.libCtaFocusNow(); r.push(on(L)); await tick(); r.push(on(L)); if (L.bal) L.bal(); for (let i = 0; i < 4; i++) await tick(); r.push(on(L)); return r.join(); };
+    let L = mk({}); const a = await run(L);
+    ok("登入回來、清單還在路上(ctaFocus／loginGo)與 libLoginGo 讀錢包在路上都是 running;裝上時已經記進 pending,收尾重判一次也是 running", a === "true,true,true,true" && L.sent === 1 && L.synced.join() === "true", a + "/" + L.synced);
+    L = mk({ next: "pay" }); const b = await run(L); ok("接回沒裝成(去綁卡頁):收尾放掉旗標、補叫一次 introSync,框之後彈得出來", b === "true,true,true,false" && L.synced.join() === "false", b + "/" + L.synced);
+    L = mk({ detail: 8 }); const d = await run(L); ok("回來時已經不在那支:不接、當場補叫 introSync", d === "true,false,false,false" && L.synced.join() === "false" && L.sent === 0, d);
+    L = mk({}); L.LIB.loginGo = null; const e2 = await run(L); ok("〔重新登入〕那條(不接):清單到了就放、補叫 introSync", e2 === "true,false,false,false" && L.synced.join() === "false" && L.sent === 0, e2);
+    ok("離開那支(返回清單、收起策略庫)時 ctaFocus 與 loginGo 一起清,不會卡住整次不彈", ["libLeave", "libBack"].every((n) => /LIB\.ctaFocus = null; LIB\.loginGo = null;/.test(cutFn(libSrc0, n)))); }
   ok("第一次看到工作頁的時間(wsAt)在 introInputs 記,只記一次", /if \(conn && INTRO\.wsAt == null\) INTRO\.wsAt = Date\.now\(\);/.test(cutFn(src, "introInputs")));
 
   // ④ main.js introCheck

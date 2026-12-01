@@ -439,7 +439,7 @@ if (!process.versions.electron) {
       const F = Object.assign({ tracked: [], again: 0, synced: 0, focused: 0, LIB: { dlFail: null, loading: false, ctaFocus: null }, planLoginBusy: false, oauthPending: false, res: { ok: true }, detail: 101, free: true, libH: { hidden: false } }, o);
       const main = { focus: () => { F.focused++; } }; F.main = main;
       vm.createContext(F);
-      vm.runInContext(`var t = (k) => k, libAgainSync = () => {}, oauthAgain = async () => { again++; return true; }, oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libAgain") + "\nasync " + cutFn(src, "libSignIn"), F);
+      vm.runInContext(`var t = (k) => k, libAgainSync = () => {}, libLoginEnd = () => {}, oauthAgain = async () => { again++; return true; }, oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libAgain") + "\nasync " + cutFn(src, "libSignIn"), F);
       return F;
     };
     let F = mk({ LIB: { dlFail: null, loading: true, ctaFocus: null } }); await F.libSignIn({});

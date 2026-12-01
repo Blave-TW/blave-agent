@@ -490,7 +490,7 @@ const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, load
   // bbRestart = 上一張付款頁還開著的那幾支(下次帶 restart);bbTop = 結果那支已不在清單(下架),句子放清單頂
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
   bal: null, bbOk: null,   // bal:錢包餘額(TWD 數字,讀不到 null),判斷要不要直接出綁卡框;bbOk:剛買成、重拉中的那支
-  planBlock: null, loginGo: null, loginDirect: null, loginFrom: null };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
+  planBlock: null, loginGo: null, loginDirect: null, loginFrom: null, loginGoing: false };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
 const LIB_CLOUD_WAIT_MS = 3 * 60 * 1000;   // 回合結束後等雲端清單跟上的上限(主機的回報器有延遲);過了就不再認新出現的那支是這次下載的
 function libNewBag() { return { open: false, detail: null, mkt: "all", sort: "reco", scroll: 0, row: null }; }
 const libEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud" : "local");
@@ -636,7 +636,7 @@ async function libOpen(o) {
 function libLeave(env) {
   const B = libBag(env);
   if (!B.open) return;
-  B.open = false; LIB.noNew = null; LIB.dlFail = null; LIB.gone = false; LIB.ctaFocus = null; LIB.bbTop = null;
+  B.open = false; LIB.noNew = null; LIB.dlFail = null; LIB.gone = false; LIB.ctaFocus = null; LIB.loginGo = null; LIB.bbTop = null;
   if (B === libBag()) { libSortClose(false); libMktClose(false); $("lib").hidden = true; $("lib-nav").removeAttribute("aria-current"); libChartDrop(); }
 }
 /* envShowMain(trade.js)的最後一步:策略庫開著就蓋掉其餘視圖。gate = 雲端沒主機可看(開通頁),那時側欄入口也藏著 */
@@ -1030,11 +1030,14 @@ function libCtaFocusNow() {
   const id = LIB.ctaFocus, go = LIB.loginGo === id, direct = go ? LIB.loginDirect : null;
   if (id === null) return;
   LIB.ctaFocus = null; LIB.loginGo = null; LIB.loginDirect = null;
-  if ($("lib").hidden || libBag().detail !== id) return;
+  if ($("lib").hidden || libBag().detail !== id) { libLoginEnd(); return; }
   libSync();
   const m = libCtaMain(); if (m && libFocusFree()) m.focus();
-  if (go) libLoginGo(id, direct);
+  if (!go) { libLoginEnd(); return; }
+  LIB.loginGoing = true;   // 接回在路上(讀錢包、重拉清單):第一次對話框不彈(intro.js introInputs);libSend 在同一個 tick 就記進 LIB.pending,中間沒有空窗
+  Promise.resolve(libLoginGo(id, direct)).finally(libLoginEnd);
 }
+function libLoginEnd() { LIB.loginGoing = false; if (typeof introSync === "function") introSync(); }
 /* 訪客鈕登入回來接一次(spec §2.3):先讀錢包(卡與帳號狀態 planLogin 已等過),照重算的主鈕走它本來會走的那條——付費一律出框、
    不用資料或已買的直接代下載、有試用資格沒卡的要資料免費策略開網站綁卡頁。中途離開這支、換視角就不接。
    唯一不出框的:C(不用資料的付費策略)沒卡、錢包不夠,報價是一次性、金額等於鈕上(direct) → 直接開付款頁(Wei 11-09;spec §2.3 第 90 行) */
@@ -1080,7 +1083,7 @@ function libShowDetail(id) {
 }
 function libBack() {
   const B = libBag();
-  B.detail = null; LIB.noNew = null; LIB.dlFail = null; LIB.gone = false; LIB.ctaFocus = null;
+  B.detail = null; LIB.noNew = null; LIB.dlFail = null; LIB.gone = false; LIB.ctaFocus = null; LIB.loginGo = null;
   libPaint();
   const r = $("lib-body").querySelector('.lib-row[data-id="' + B.row + '"]');   // 主段或(展開著的)社群段
   if (r) r.focus(); else $("lib-h").focus();

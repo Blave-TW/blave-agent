@@ -694,10 +694,10 @@ async function blaveGoNow(b) {
   trackFeature("login_click");
   try {
     // 同意頁的 <lang> 收 en/zh/cn/…,跟我們的語系代號同一組,直接送。"blave" = 為了用 Blave AI 登入:還不能跑就不搶前景(main.js loginFocus)
-    await oauthStart(LANG, "blave");
+    const lr = await oauthStart(LANG, "blave");
     hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
     await window.blave.saveConnection({ kind: "blave" });
-    setHint(null);   // oauthPending 到 finally 才放,進門那次偵測不會替它清
+    if (!(lr && lr.phoneOff)) setHint(null);   // oauthPending 到 finally 才放,進門那次偵測不會替它清;phoneOff 那句(手機對話已關)要留
     enterWorkspace("blave", {});
   } catch (e) {
     const m = (e && e.message) || "";
