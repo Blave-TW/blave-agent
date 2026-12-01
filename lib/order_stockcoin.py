@@ -849,6 +849,7 @@ def watch_stops(env, stops):
             if end == "rejected":
                 if _leg_held(env, vsym, direction) > 0:
                     if not _report_stop_refused(vsym, direction, oid):
+                        _watch_stop(oid, vsym, side, **{**rec, "flat": 0})
                         continue
                 else:
                     rec["flat"] = (rec.get("flat") or 0) + 1

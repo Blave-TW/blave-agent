@@ -165,6 +165,19 @@ LEG["LONG"] = 3
 rnd()
 check(len(TOLD) == 1 and watched() == [], "one empty read of the positions: told the round after", TOLD)
 fresh()
+row("a")
+rnd()
+gone("a", "ORDER_REJECTED")
+BROKEN.update({"row", "tg"})
+for n in (0, 3, 0):   # zero, held but it could not be told, zero: not two zeros in a row
+    LEG["LONG"] = n
+    rnd()
+check(watched() == ["a"], "zero, held (not told), zero: kept", watched())
+BROKEN.clear()
+LEG["LONG"] = 3
+rnd()
+check(len(TOLD) == 1 and watched() == [], "then told", TOLD)
+fresh()
 for x in ("101", "102"):   # the venue's ids are numbers: the cooldown reads the same reason
     row(x)
 rnd()
