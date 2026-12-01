@@ -17,7 +17,7 @@ const S = fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8");
 const zh = (k) => { const m = new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"').exec(S.slice(S.indexOf("zh:"))); if (!m) throw new Error("字串表沒有 " + k); return m[1]; };
 const L = { quitTitle: zh("tm.quitTitle"), quitCloudNote: zh("tm.quitCloudNote"), quitStay: zh("tm.quitStay"), updateReady: zh("tm.updateReady"), paperVenue: "模擬交易",
   moveTitle: zh("tm.move.title"), moveBody: zh("tm.move.body"), moveGo: zh("tm.move.go"), moveNo: zh("tm.move.no"),
-  moveAuthExists: zh("tm.move.authExists"), moveAuthApps: zh("tm.move.authApps"), gotIt: zh("src.gotIt"), movePauseFirst: zh("tm.move.pauseFirst"), movePauseFirstBody: zh("tm.move.pauseFirstBody"), moveClosing: zh("tr.ub.running"), moveWaitEngine: zh("tm.move.waitEngine") };
+  moveAuthExists: zh("tm.move.authExists"), moveAuthApps: zh("tm.move.authApps"), gotIt: zh("src.gotIt"), movePauseFirst: zh("tm.move.pauseFirst"), movePauseFirstBody: zh("tm.move.pauseFirstBody"), moveClosingBody: zh("tm.move.closingBody"), moveJobBody: zh("tm.move.jobBody"), moveWaitEngine: zh("tm.move.waitEngine"), moveTurn: zh("busy.update"), moveFail: zh("tm.move.fail") };
 
 const RESTART = cut(src, "async function restartToUpdate("), MOVE = cut(src, "async function askMoveToApps(");
 // 搬移整段原文(旗標改讀 rig 的 ctx)
@@ -178,17 +178,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // ── §4 askMoveToApps ──
   // 搬移整段、before-quit、草稿框、下單判定都用 main.js 原文;只有 Electron、常駐程式的狀態、畫面是假的
-  const ORIG = [cut(src, "function tradeLive("), cut(src, "function tradeMaybeLive("), cut(src, "function draftMainWin("), "async " + cut(src, "function draftDirty("), "async " + cut(src, "function draftGate("), cut(src, "function quitCanceled(")].join("\n").replace(/async async/g, "async");
+  const ORIG = [cut(src, "function tradeLive("), cut(src, "function tradeMaybeLive("), cut(src, "function draftMainWin("), "async " + cut(src, "function draftDirty("), "async " + cut(src, "function draftGate("), cut(src, "function quitCanceled("), cut(src, "function updSchedJobs("), "const STRAT_DIR = () => path.join(stratHome, \"strategies\");"].join("\n").replace(/async async/g, "async");
   const BQ_SRC = cut(src, 'app.on("before-quit", (e) =>') + ");";
   const LIVE_ST = { alive: true, running: true, report: { venues: { paper: { credentials: 1, pair: 1, order: 1, account: 1 } }, halt: { halted: false }, reconciler: { alive: true }, daemon: { heartbeat_at: Date.now() / 1000, reconciler: { running: true } } } };
-  const mkSt = (o) => { const x = JSON.parse(JSON.stringify(LIVE_ST)); if (o.halted) x.report.halt.halted = true; if (o.stopped) { x.report.reconciler.alive = false; x.report.daemon.reconciler = { running: false }; } if (o.flat) x.report.daemon.flattening = true; if (o.stale) { x.alive = false; x.report.daemon.heartbeat_at = Date.now() / 1000 - o.stale; } if (o.gone) x.running = false; return x; };
+  const mkSt = (o) => { const x = JSON.parse(JSON.stringify(LIVE_ST)); if (o.halted) x.report.halt.halted = true; if (o.stopped) { x.report.reconciler.alive = false; x.report.daemon.reconciler = { running: false }; } if (o.flat) x.report.daemon.flattening = true; if (o.stale) { x.alive = false; x.report.daemon.heartbeat_at = Date.now() / 1000 - o.stale; } if (o.gone) x.running = false; if (o.sent) x.closing = true; Object.assign(x.report, o.rep || {}); Object.assign(x.report.daemon, o.dm || {}); return x; };
   const IDLE_ST = mkSt({ stopped: true });
   const moveRig = (o) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "blave-move-")), log = [], errs = [], tracked = [], boxes = [], on = {};
     if (o.declined) fs.writeFileSync(path.join(dir, "move-declined.json"), "{}");
     const win = { destroyed: false, focused: !o.back, isDestroyed() { return this.destroyed; }, isFocused() { return this.focused; }, webContents: { getURL: () => "ours", executeJavaScript: () => Promise.resolve(!!ctx.dirty) } };
     const ctx = { tmLabels: o.noLabels ? { moveTitle: "", moveBody: "", moveGo: "", moveNo: "" } : o.noAuthLabels ? { ...L, moveAuthExists: "", moveAuthApps: "", gotIt: "" } : { ...L, unsavedTitle: "DRAFT", unsavedGo: "go", presQuitTitle: "TW", quitTurnTitle: "TURN", quitTurnBody: "" },
-      movePlan, fs, path, setTimeout, win, dirty: !!o.dirty, moveChecked: true, moveAsked: !!o.askedBefore, moveOwed: false, moveAsking: false, st: o.st || (o.trading ? LIVE_ST : IDLE_ST), stuck: o.stuck !== false,
+      movePlan, fs, path, stratHome: dir, setTimeout, win, dirty: !!o.dirty, moveChecked: true, moveAsked: !!o.askedBefore, moveOwed: false, moveAsking: false, st: o.st || (o.trading ? LIVE_ST : IDLE_ST), stuck: o.stuck !== false,
       quitting: false, quitConfirmed: false, quitAsking: false, restarting: null, draftOk: false, draftNote: false, lastVenue: "paper", venueReady: (v) => !!(v && v.credentials && v.pair && v.order && v.account), twHeld: !!o.held, moved: false,
       turns: o.turn ? 1 : 0, turnQueue: [], anyTurn: () => ctx.turns > 0, anyTurnOrQueued: () => ctx.turns > 0 || ctx.turnQueue.length > 0, liveTurnCount: () => ctx.turns, quitTurnBody: () => "", draftNoted: (x) => x, twLots: () => ({ held: ctx.twHeld, pres: { lots: 1, known: true }, cap: { lots: 0, known: true } }),
       process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => (o.noMain ? [] : [win]) }, isOurPageUrl: () => true, get _tradeHost() { return { status: () => ctx.st, isRunning: () => !!ctx.daemon, noteQuit() {}, stop: async () => { log.push("stop"); ctx.daemon = false; } }; },
@@ -208,6 +208,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const asks = () => boxes.filter((b) => b.message === L.moveTitle).length;
     return { fn: api.askMoveToApps, api, kick, settle, log, errs, tracked, ctx, marked, dir, boxes, asks };
   };
+  // 長工作:組合回測與最佳化在狀態檔,成交測試、更新績效、版本還原重跑在策略資料夾(updSchedJobs 原文讀)
+  const JOB_BT = { manager: { backtest_job: { status: "running", started_at: Date.now() / 1000 } } }, JOB_ST = mkSt({ stopped: true, dm: { pid: 42 } });
+  const jobFile = (m, rel, doc) => { const f = path.join(m.dir, "strategies", "s1", rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify(doc)); };
+  const FILES = [["成交測試", "perf_refresh.json", { status: "running", pid: 42, at: Date.now() / 1000, exec_test: true }], ["更新績效", "perf_refresh.json", { status: "running", pid: 42, at: Date.now() / 1000 }], ["版本還原重跑", "versions/rerun.json", { status: "running", at: Date.now() / 1000 }]];
   const tell = (m, message, detail) => { const b = m.ctx.box || {}; return b.type === "info" && b.message === message && (detail ? b.detail === detail : !b.detail) && JSON.stringify(b.buttons) === JSON.stringify([L.gotIt]) && b.defaultId === 0 && b.cancelId === 0; };
   const LOCATION = "新版在這個位置裝不上";
   { const seen = [], m = moveRig({ response: 1, onDialog: (c) => seen.push(c.moveAsking) }), r = await m.fn();
@@ -233,7 +237,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   for (const [name, o] of [["下單中", { trading: true }], ["讀不到狀態(可能在下單)", { st: { alive: false, running: true, report: null } }], ["按過「不要移」", { declined: true }], ["統一／群益有部位", { held: true }]]) {
     const m = moveRig({ response: 1, ...o }); await m.fn(); m.ctx.moveOwed = true; await m.kick();
     t("自動不跳框(啟動、唯讀失敗、引擎或回合收尾、視窗到前面都走這支):" + name, m.boxes.length === 0 && !m.ctx.moved && m.ctx.moveAsked === false, m.log); }
-  for (const [name, o, clear] of [["引擎安裝中(pip 在跑)", { engineBusy: true }, (c) => { c.engineBusy = false; }], ["回合在跑", { turn: true }, (c) => { c.turns = 0; }], ["全部平倉中(halted+flattening)", { st: mkSt({ halted: true, flat: true }) }, (c) => { c.st = IDLE_ST; }]]) {
+  for (const [name, o, clear] of [["引擎安裝中(pip 在跑)", { engineBusy: true }, (c) => { c.engineBusy = false; }], ["回合在跑", { turn: true }, (c) => { c.turns = 0; }], ["全部平倉中(halted+flattening)", { st: mkSt({ halted: true, flat: true }) }, (c) => { c.st = IDLE_ST; }],
+    ["剛送出平倉、狀態檔還沒跟上", { st: mkSt({ halted: true, sent: true }) }, (c) => { c.st = IDLE_ST; }], ["回測在跑", { st: mkSt({ stopped: true, rep: JOB_BT }) }, (c) => { c.st = IDLE_ST; }], ["參數最佳化", { st: mkSt({ stopped: true, dm: { optimizing: true } }) }, (c) => { c.st = IDLE_ST; }]]) {
     const m = moveRig({ response: 1, ...o }), r = await m.fn();
     const held = r === false && m.boxes.length === 0 && !m.marked() && m.tracked.length === 0 && m.ctx.moveAsked === false && m.ctx.moveOwed === true;
     await m.kick(); const still = m.boxes.length === 0 && m.ctx.moveOwed === true;
@@ -271,30 +276,45 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // ── manual(關於列的連結、更新圓鈕)──
   { const m = moveRig({ response: 1, declined: true, askedBefore: true, back: true }), r = await m.fn("manual");
     t("manual:按過「不要」、這一輪問過、視窗焦點在別處都照問;按「移」就搬", r === true && m.ctx.moved, m.log); }
-  for (const [name, o, msg, det] of [["下單中", { trading: true }, LOCATION, L.movePauseFirstBody], ["全部平倉中(掛 HALT)", { st: mkSt({ halted: true, flat: true }) }, LOCATION, L.moveClosing], ["全部平倉中(重開後停著、沒掛 HALT,restart_stopped)", { st: mkSt({ stopped: true, flat: true }) }, LOCATION, L.moveClosing],
-    ["全部平倉中、daemon 心跳不新鮮", { st: mkSt({ halted: true, flat: true, stale: 600, gone: true }) }, LOCATION, L.moveClosing], ["引擎在裝", { engineBusy: true }, L.moveWaitEngine], ["統一／群益有部位", { held: true }, L.moveAuthApps], ["已在應用程式(skip)", { inApps: true }, L.moveAuthApps]]) {
+  for (const [name, o, msg, det] of [["下單中", { trading: true }, LOCATION, L.movePauseFirstBody], ["全部平倉中(掛 HALT)", { st: mkSt({ halted: true, flat: true }) }, LOCATION, L.moveClosingBody], ["全部平倉中(重開後停著、沒掛 HALT,restart_stopped)", { st: mkSt({ stopped: true, flat: true }) }, LOCATION, L.moveClosingBody],
+    ["剛送出平倉(早就 HALT、狀態檔還沒有 flattening)", { st: mkSt({ halted: true, sent: true }) }, LOCATION, L.moveClosingBody], ["平倉與回測同時:講平倉", { st: mkSt({ halted: true, flat: true, rep: JOB_BT }) }, LOCATION, L.moveClosingBody],
+    ["組合回測在跑", { st: mkSt({ stopped: true, rep: JOB_BT }) }, LOCATION, L.moveJobBody], ["參數最佳化在跑", { st: mkSt({ stopped: true, dm: { optimizing: true } }) }, LOCATION, L.moveJobBody],
+    ["說在平倉但 daemon 沒心跳(讀不到):擋、不說在平倉", { st: mkSt({ halted: true, flat: true, stale: 600, gone: true }) }, L.moveWaitEngine], ["引擎在裝", { engineBusy: true }, L.moveWaitEngine], ["統一／群益有部位", { held: true }, L.moveAuthApps], ["已在應用程式(skip)", { inApps: true }, L.moveAuthApps]]) {
     const m = moveRig({ response: 1, ...o }), r = await m.fn("manual");
     t("manual " + name + ":講原因(只有「知道了」)、不搬、不問", r === false && tell(m, msg, det) && m.asks() === 0 && !m.ctx.moved, m.ctx.box); }
+  for (const [name, rel, doc] of FILES) {
+    const m = moveRig({ response: 1, st: JOB_ST }); jobFile(m, rel, doc); await m.fn("manual");
+    const n = moveRig({ response: 1, st: JOB_ST }); jobFile(n, rel, doc); await n.fn(); const owed = n.boxes.length === 0 && n.ctx.moveOwed; fs.rmSync(path.join(n.dir, "strategies"), { recursive: true }); await n.kick();
+    const k = moveRig({ response: 1, st: JOB_ST, onDialog: (c, b) => { if (b.message === L.moveTitle) jobFile(k, rel, doc); } }); await k.fn("manual");
+    t(name + "在跑:manual 講、不搬;自動不跳框、欠著、跑完補問;框開著時開始跑 → 不搬、講", tell(m, LOCATION, L.moveJobBody) && !m.ctx.moved && owed && n.asks() === 1 && n.ctx.moved && !k.ctx.moved && tell(k, LOCATION, L.moveJobBody), [m.log, n.log, k.log]); }
+  { const m = moveRig({ response: 1, st: mkSt({ stopped: true, rep: JOB_BT, dm: { optimizing: true }, stale: 600, gone: true }) }); await m.fn("manual");
+    t("長工作:daemon 不活著就當沒有(同 06:00 排程),不擋", m.ctx.moved, m.log); }
   { const m = moveRig({ response: 1, st: mkSt({ halted: true, flat: true, stale: 7 * 3600, gone: true }) }); await m.fn("manual");
     t("flattening 的紀錄超過 6 小時(daemon 早就不在):不擋", m.ctx.moved, m.log); }
   { const m = moveRig({ response: 1, turn: true }), r = await m.fn("manual");
     t("manual 回合在跑:不開框、回 turn(畫面講)", r === "turn" && m.boxes.length === 0 && !m.ctx.moved); }
   for (const [name, o] of [["回 false", { moveRes: false }], ["丟例外", { moveThrows: true }]]) for (const mode of [undefined, "manual"]) {
     const m = moveRig({ response: 1, ...o }); let threw = false; try { await m.fn(mode); } catch (_) { threw = true; }
-    t("搬移失敗(" + name + ",mode " + mode + "):不往外拋、沒寫記號、跳「拖進應用程式」提示;放行旗標收回", !threw && !m.marked() && tell(m, L.moveAuthApps) && m.ctx.draftOk === false && m.ctx.quitConfirmed === false && !m.log.includes("ended"), m.log); }
+    t("搬移失敗(" + name + ",mode " + mode + "):不往外拋、沒寫記號、跳「沒有移成功」提示;放行旗標收回", !threw && !m.marked() && tell(m, L.moveFail) && m.ctx.draftOk === false && m.ctx.quitConfirmed === false && !m.log.includes("ended"), m.log); }
   { const m = moveRig({ response: 1, trading: true }); await m.fn("manual"); m.ctx.st = IDLE_ST; m.ctx.moveOwed = true; await m.kick();
     t("manual 的提示不算問過:欠著的自動那一問照補", m.asks() === 1); }
 
   // ── 按了「移」之後:同步重判,會攔的都先過,搬了就一定結束 ──
-  const LATE = [["開始下單", (c) => { c.st = LIVE_ST; }, LOCATION], ["全部平倉開始", (c) => { c.st = mkSt({ halted: true, flat: true }); }, LOCATION], ["重開後停著的平倉(restart_stopped)", (c) => { c.st = mkSt({ stopped: true, flat: true }); }, LOCATION], ["回合開始", (c) => { c.turns = 1; }, null], ["只剩排隊中的回合", (c) => { c.turnQueue.push("x"); }, null],
+  const LATE = [["開始下單", (c) => { c.st = LIVE_ST; }, LOCATION], ["全部平倉開始", (c) => { c.st = mkSt({ halted: true, flat: true }); }, LOCATION], ["重開後停著的平倉(restart_stopped)", (c) => { c.st = mkSt({ stopped: true, flat: true }); }, LOCATION], ["剛送出平倉", (c) => { c.st = mkSt({ halted: true, sent: true }); }, LOCATION], ["回測開始", (c) => { c.st = mkSt({ stopped: true, rep: JOB_BT }); }, LOCATION], ["回合開始", (c) => { c.turns = 1; }, "turn"], ["只剩排隊中的回合", (c) => { c.turnQueue.push("x"); }, "turn"],
     ["引擎開始裝(pip)", (c) => { c.engineBusy = true; }, L.moveWaitEngine], ["引擎那一輪剛開始(還沒有子行程)", (c) => { c._engineRun = Promise.resolve(); }, L.moveWaitEngine], ["統一／群益有部位", (c) => { c.twHeld = true; }, L.moveAuthApps], ["變成要授權", (c) => { c.needsAuth = "apps"; }, L.moveAuthApps], ["按了重新啟動更新", (c) => { c.restarting = "installing"; }, null], ["收工中", (c) => { c.restarting = "stopping"; c.quitConfirmed = true; }, null], ["結束中", (c) => { c.quitting = true; }, null]];
   for (const [name, f, msg] of LATE) for (const mode of [undefined, "manual"]) {
-    const m = moveRig({ response: 1, onDialog: (c, b) => { if (b.message === L.moveTitle) f(c); } }), r = await m.fn(mode);
-    t("框開著時" + name + "、按「移」(" + (mode || "自動") + "):不搬、不記、不送埋點" + (msg ? ",講原因" : ""), r !== true && !m.ctx.moved && !m.log.includes("move") && !m.marked() && m.tracked.length === 0 && (!msg || (m.boxes.length === 2 && m.ctx.box.message === msg)), [m.log, m.ctx.box && m.ctx.box.message]); }
+    const m = moveRig({ response: 1, onDialog: (c, b) => { if (b.message === L.moveTitle) f(c); } }), r = await m.fn(mode), said = msg === "turn" ? (mode ? null : L.moveTurn) : msg;
+    t("框開著時" + name + "、按「移」(" + (mode || "自動") + "):不搬、不記、不送埋點" + (msg ? ",講原因" : ""), r !== true && !m.ctx.moved && !m.log.includes("move") && !m.marked() && m.tracked.length === 0 && (said ? m.boxes.length === 2 && m.ctx.box.message === said : m.boxes.length === 1), [m.log, m.ctx.box && m.ctx.box.message]); }
   { const m = moveRig({ response: 1, onDialog: (c, b) => { if (b.message === L.moveTitle) c.turns = 1; } });
     t("…manual 回合開始:回 turn 給畫面講", (await m.fn("manual")) === "turn"); }
-  { let first = true; const m = moveRig({ response: 1, onDialog: (c) => { if (first) c.turns = 1; first = false; } }); await m.fn(); const owed = m.ctx.moveOwed && !m.ctx.moveAsked; m.ctx.turns = 0; await m.kick();
-    t("…自動:回合擋下的不算問過,收尾再問、這次搬", owed && m.asks() === 2 && m.ctx.moved, m.log); }
+  // canon「一次啟動最多一次」:框出過就不再自動問,不管按完是被什麼擋下、搬移失敗、草稿選留下
+  for (const [name, o] of [["回合開始", { f: (c) => { c.turns = 1; }, u: (c) => { c.turns = 0; } }], ["引擎開始裝", { f: (c) => { c.engineBusy = true; }, u: (c) => { c.engineBusy = false; } }], ["平倉開始", { f: (c) => { c.st = mkSt({ halted: true, flat: true }); }, u: (c) => { c.st = IDLE_ST; } }], ["回測開始", { f: (c) => { c.st = mkSt({ stopped: true, rep: JOB_BT }); }, u: (c) => { c.st = IDLE_ST; } }],
+    ["重開更新", { f: (c) => { c.restarting = "installing"; }, u: (c) => { c.restarting = null; } }], ["搬移失敗", { r: { moveRes: false } }], ["草稿選留下", { r: { dirty: true } }], ["按了「不要移」", { r: { response: 0 } }]]) {
+    const m = moveRig({ response: 1, ...(o.r || {}), onDialog: (c, b) => { if (o.f && b.message === L.moveTitle) o.f(c); } }); await m.fn(); if (o.u) o.u(m.ctx); try { fs.unlinkSync(path.join(m.dir, "move-declined.json")); } catch (_) { /* 沒記 */ }
+    const owed = m.ctx.moveOwed; await m.kick(); await m.fn();
+    t("自動問過一次之後(" + name + "):不再自動問、不欠", m.asks() === 1 && owed === false && m.ctx.moveAsked === true && !m.ctx.moved, [m.log, owed]); }
+  { const m = moveRig({ needsAuth: "apps" }); await m.fn(); m.ctx.needsAuth = null; await m.fn();
+    t("自動出過授權提示也算問過", m.asks() === 0 && m.boxes.length === 1); }
   { const m = moveRig({ response: 1, stuck: false, onDialog: (c, b) => { if (b.message === L.moveTitle) c.st = LIVE_ST; } }); await m.fn();
     t("…自動、不是裝不上的位置:下單中不講「新版在這個位置裝不上」(不是事實),不搬", m.boxes.length === 1 && !m.ctx.moved);
     const n = moveRig({ response: 1, stuck: false, onDialog: (c, b) => { if (b.message === L.moveTitle) c.needsAuth = "exists"; } }); await n.fn();
@@ -307,8 +327,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("…草稿框開著時開始下單:不搬", !m.ctx.moved && m.ctx.box.message === LOCATION, m.log); }
   // 假搬移會發 before-quit(同 Electron):關卡用各種組合,搬了就一定結束、沒搬就一定沒發過結束
   { const bad = []; let moved = 0, n = 0;
-    for (const dirty of [0, 1]) for (const leave of [0, 1]) for (const held of [0, 1]) for (const queued of [0, 1]) for (const when of ["before", "during", "draft"]) for (const k of ["none", "live", "flat", "turn", "engine", "restart"]) for (const daemon of [0, 1]) {
-      const set = (c) => { if (held) c.twHeld = true; if (queued) c.turnQueue.push("q"); if (k === "live") c.st = LIVE_ST; if (k === "flat") c.st = mkSt({ halted: true, flat: true }); if (k === "turn") c.turns = 1; if (k === "engine") c.engineBusy = true; if (k === "restart") c.restarting = "installing"; };
+    for (const dirty of [0, 1]) for (const leave of [0, 1]) for (const held of [0, 1]) for (const queued of [0, 1]) for (const when of ["before", "during", "draft"]) for (const k of ["none", "live", "flat", "sent", "job", "turn", "engine", "restart"]) for (const daemon of [0, 1]) {
+      const set = (c) => { if (held) c.twHeld = true; if (queued) c.turnQueue.push("q"); if (k === "live") c.st = LIVE_ST; if (k === "flat") c.st = mkSt({ halted: true, flat: true }); if (k === "sent") c.st = mkSt({ halted: true, sent: true }); if (k === "job") c.st = mkSt({ stopped: true, rep: JOB_BT }); if (k === "turn") c.turns = 1; if (k === "engine") c.engineBusy = true; if (k === "restart") c.restarting = "installing"; };
       const m = moveRig({ response: 1, dirty, leave, onDialog: (c, b) => { if ((when === "during" && b.message === L.moveTitle) || (when === "draft" && b.message === "DRAFT")) set(c); } });
       m.ctx.daemon = !!daemon; if (when === "before") set(m.ctx);
       await m.fn("manual"); await m.settle(); n++; if (m.ctx.moved) moved++;
@@ -429,10 +449,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     && /moveAuthExists: t\("tm\.move\.authExists"\), moveAuthApps: t\("tm\.move\.authApps"\), gotIt: t\("src\.gotIt"\)/.test(fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8"))
     && /moveAuthExists: "", moveAuthApps: "", gotIt: "",/.test(src));
   { const has = (l, k, v) => po[l].includes('msgid "' + k + '"\nmsgstr "' + v + '"\n'), tr = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8");
-    t("裝不上的位置:六句兩語逐字在 .po", has("zh", "up.moveNeeded", "新版 {nv} 在這個位置裝不上") && has("en", "up.moveNeeded", "Version {nv} can’t be installed from this location")
+    t("裝不上的位置:九句兩語逐字在 .po", has("zh", "up.moveNeeded", "新版 {nv} 在這個位置裝不上") && has("en", "up.moveNeeded", "Version {nv} can’t be installed from this location")
       && has("zh", "tm.move.pauseFirst", "新版在這個位置裝不上") && has("en", "tm.move.pauseFirst", "The new version can’t be installed from this location")
       && has("zh", "tm.move.pauseFirstBody", "先暫停這台電腦的下單，再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.pauseFirstBody", "First pause trading on this computer, then choose Move to Applications in Settings → General.")
       && has("zh", "tm.move.waitEngine", "這台電腦還在準備。準備好再移到「應用程式」資料夾。") && has("en", "tm.move.waitEngine", "This computer is still being set up. Move Blave once setup finishes.")
+      && has("zh", "tm.move.closingBody", "這台電腦正在平倉，平完再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.closingBody", "This computer is closing positions. When it finishes, choose Move to Applications in Settings → General.")
+      && has("zh", "tm.move.jobBody", "這台電腦正在跑回測或成交測試。跑完再到「設定 → 一般」按「移到應用程式」。") && has("en", "tm.move.jobBody", "A backtest or fill test is running on this computer. When it finishes, choose Move to Applications in Settings → General.")
+      && has("zh", "tm.move.fail", "沒有移成功。請自己把 Blave 拖進「應用程式」資料夾。") && has("en", "tm.move.fail", "Blave couldn’t be moved. Drag it into your Applications folder yourself.")
       && has("zh", "up.pillMoveV", "移到「應用程式」才能更新：{v}") && has("en", "up.pillMoveV", "Move to Applications to update: {v}") && has("zh", "up.pillMove", "移到「應用程式」才能更新") && has("en", "up.pillMove", "Move to Applications to update"));
     const PUSH = cut(tr, "function trPushLabels("), want = [...new Set([...(MOVE_ALL.match(/\bL\.(move\w+|gotIt)\b/g) || [])].map((x) => x.slice(2)))];
     const TML = src.slice(src.indexOf("let tmLabels = {"), src.indexOf("};", src.indexOf("let tmLabels = {")) + 1);
@@ -441,7 +464,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   t("接線:關於列與更新圓鈕的 update-move 走 handle()(只收自家頁面)、叫 askMoveToApps(\"manual\");引擎那一輪、回合收尾、取消排隊、主視窗到前面、結束框取消、重開取消、更新框取消都叫 moveKick",
     /\n  handle\("update-move", \(\) => askMoveToApps\("manual"\), false\);/.test(src)
     && /_engineRun = ensureEngine\(\)\.finally\(\(\) => \{ _engineRun = null; moveKick\(\); \}\);/.test(src) && /  turnPump\(\);\n  moveKick\(\);/.test(cut(src, "function turnFinish(")) && /canceled: true \}\);\n  moveKick\(\);/.test(cut(src, "function turnDequeue("))
-    && /win\.on\("focus", \(\) => moveKick\(\)\);/.test(src) && /moveKick\(\); \}$/.test(cut(src, "function quitCanceled(")) && /if \(!v\) \{ turnPump\(\); moveKick\(\); \}/.test(cut(src, "function setRestarting(")) && /if \(ok !== true\) moveKick\(\);/.test(cut(src, "function updAsk("))
+    && /win\.on\("focus", \(\) => setImmediate\(moveKick\)\);/.test(src) && /startStep\("move owed", moveKick\);/.test(cut(src, "function trayStart(")) && /moveKick\(\); \}$/.test(cut(src, "function quitCanceled(")) && /if \(!v\) \{ turnPump\(\); moveKick\(\); \}/.test(cut(src, "function setRestarting(")) && /if \(ok !== true\) moveKick\(\);/.test(cut(src, "function updAsk("))
     && /if \(!go\) moveKick\(\);/.test(cut(src, "async function draftGate("))
     && /updateMove: \(\) => ipcRenderer\.invoke\("update-move"\)/.test(fs.readFileSync(path.join(SHELL, "preload.js"), "utf8")));
   t("up.row.readyQuit 刪乾淨(.po、strings.js、程式都沒有)", !/readyQuit/.test(po.zh + po.en + S + shellJs.map((x) => x[1]).join("")));

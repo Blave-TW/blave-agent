@@ -81,17 +81,18 @@ function fakeAU() { const au = new EventEmitter(); au.calls = []; au.setFeedURL 
       const want = base ? (installing ? "defer" : needsAuth ? "auth" : "ask") : "skip";
       if (got === "ask") hits++; if (got !== want) bad++; }
     t("movePlan 自動全矩陣 256 組:只有 darwin、打包版、不在 Applications、沒拒絕過、沒在下單、這次還沒問過、引擎沒在裝、搬移不必授權,那一組問;只差要授權 → 提示;引擎在裝 → 等裝完同一輪補問", bad === 0 && hits === 1); }
-  { const p = (o) => movePlan({ platform: "darwin", packaged: true, inApps: false, declined: false, askedThisRun: false, trading: false, closing: false, held: false, engine: false, turn: false, needsAuth: false, ...o });
+  { const p = (o) => movePlan({ platform: "darwin", packaged: true, inApps: false, declined: false, askedThisRun: false, trading: false, closing: false, held: false, job: false, engine: false, turn: false, needsAuth: false, ...o });
     const M = { manual: true };
     t("不是 macOS 打包版、已在 Applications → 自動、manual 都 skip", [{}, M].every((x) => p({ ...x, platform: "win32" }) === "skip" && p({ ...x, packaged: false }) === "skip" && p({ ...x, inApps: true }) === "skip"));
     t("按過「不要移」、這一輪問過 → 自動不問;只有用戶自己按才問(Wei 12-01)", p({ declined: true }) === "skip" && p({ askedThisRun: true }) === "skip" && p({ ...M, declined: true, askedThisRun: true }) === "ask");
     t("下單中 → 自動 skip(不跳框);manual 講", p({ trading: true }) === "skip" && p({ ...M, trading: true }) === "trading");
     t("全部平倉中 → 自動等(defer);manual 講;都不搬", p({ closing: true }) === "defer" && p({ ...M, closing: true }) === "closing");
     t("統一／群益有部位 → 自動 skip、manual 講,不替用戶跳過「這幾口不會平倉」那一問", p({ held: true }) === "skip" && p({ ...M, held: true }) === "held");
+    t("回測這類長工作在跑 → 自動等(defer);manual 講", p({ job: true }) === "defer" && p({ ...M, job: true }) === "job");
     t("引擎在裝、回合在跑 → 自動等;manual 分別講", p({ engine: true }) === "defer" && p({ turn: true }) === "defer" && p({ ...M, engine: true }) === "engine" && p({ ...M, turn: true }) === "turn");
     t("要系統授權 → 只給提示", p({ needsAuth: true }) === "auth" && p({ ...M, needsAuth: true }) === "auth" && p({ needsAuth: true, engine: true }) === "defer");
-    t("真錢的關卡排在最前面:下單中 > 平倉中 > 部位 > 引擎 > 回合 > 授權", ["trading", "closing", "held", "engine", "turn"].every((k, n, a) => p({ ...M, needsAuth: true, ...Object.fromEntries(a.slice(n).map((x) => [x, true])) }) === k));
-    t("任何一道關卡成立都不會是 ask(manual 與自動)", ["trading", "closing", "held", "engine", "turn", "needsAuth"].every((k) => p({ [k]: true }) !== "ask" && p({ ...M, [k]: true }) !== "ask")); }
+    t("真錢的關卡排在最前面:下單中 > 平倉中 > 部位 > 長工作 > 引擎 > 回合 > 授權", ["trading", "closing", "held", "job", "engine", "turn"].every((k, n, a) => p({ ...M, needsAuth: true, ...Object.fromEntries(a.slice(n).map((x) => [x, true])) }) === k));
+    t("任何一道關卡成立都不會是 ask(manual 與自動)", ["trading", "closing", "held", "job", "engine", "turn", "needsAuth"].every((k) => p({ [k]: true }) !== "ask" && p({ ...M, [k]: true }) !== "ask")); }
   // moveNeedsAuth:照 Electron 的 needAuthorization,用真的目錄權限驗(root 什麼都寫得進去,那時跳過權限那幾案)
   { const apps = fs.mkdtempSync(path.join(os.tmpdir(), "blave-apps-")), exe = "/Volumes/Blave/Blave.app/Contents/MacOS/Blave", dst = path.join(apps, "Blave.app");
     const root = typeof process.getuid === "function" && process.getuid() === 0;

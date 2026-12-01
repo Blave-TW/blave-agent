@@ -106,14 +106,16 @@ const roErr = () => Object.assign(new Error(RO_MSG), { code: 8, domain: "SQRLUpd
     native.feed = null; native.setFeedURL = (o) => { native.feed = o; }; native.quitAndInstall = () => {};
     // 假 Squirrel:照 SQRLUpdater 的順序先 GET feed(帶 Basic auth),再依 mode 決定唯讀錯誤(不抓 zip)或抓完 zip 才回驗章錯誤
     native.mode = "readonly";
-    const get = (url, headers) => new Promise((ok, no) => http.get(url, { headers }, (r) => { const b = []; r.on("data", (d) => b.push(d)); r.on("end", () => ok({ status: r.statusCode, body: Buffer.concat(b) })); }).on("error", no));
+    // 連線要留著(keepAlive):收滿 content-length 就關連線的話,伺服器端的 finish 可能永遠不發,reject 就一直掛著
+    const agent = new http.Agent({ keepAlive: true });
+    const get = (url, headers) => new Promise((ok, no) => http.get(url, { headers, agent }, (r) => { const b = []; r.on("data", (d) => b.push(d)); r.on("end", () => ok({ status: r.statusCode, body: Buffer.concat(b) })); }).on("error", no));
     native.checkForUpdates = () => {
       (async () => {
         const f = await get(native.feed.url + "/", native.feed.headers);
         if (native.mode === "readonly") { native.emit("error", roErr()); return; }
         await get(JSON.parse(f.body.toString()).url);
-        // 真的 Squirrel 抓完 zip 還要解壓、驗章(秒級)才回錯;這裡等一下,讓伺服器那端的 finish(拿掉 reject 的那一刻)先跑完
-        await new Promise((r) => setTimeout(r, 200));
+        // 真的 Squirrel 抓完 zip 還要解壓、驗章(秒級)才回錯:等伺服器那端的 finish 把 reject 拿掉,只剩 MacUpdater 自己的轉發
+        for (let i = 0; i < 1000 && native.listenerCount("error") > 1; i++) await new Promise((r) => setTimeout(r, 10));
         native.emit("error", Object.assign(new Error("Code signature at URL file:///x did not pass validation"), { code: -1, domain: "SQRLCodeSignatureErrorDomain" }));
       })().catch((e) => native.emit("error", e));
     };
@@ -149,7 +151,7 @@ const roErr = () => Object.assign(new Error(RO_MSG), { code: 8, domain: "SQRLUpd
       const u = createUpdater({ autoUpdater: mu, nativeUpdater: native, feedUrl: FEED, currentVersion: "0.1.60", isTrading: () => false, onState: () => {}, setTimer: () => 0,
         log: (m) => lg.push(m), onFail: (s, i) => fails.push([s, i]), location: () => loc, onReadOnly: (l) => ro.push(l) });
       u.start(); u.check();
-      for (let i = 0; i < 300 && emitted.length < (mode === "readonly" ? 2 : 1); i++) await new Promise((r) => setTimeout(r, 10));
+      for (let i = 0; i < 1000 && emitted.length < (mode === "readonly" ? 2 : 1); i++) await new Promise((r) => setTimeout(r, 10));
       for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 10));
       mu.closeServerIfExists();
       return { u, emitted, fails, ro, lg };
@@ -163,7 +165,7 @@ const roErr = () => Object.assign(new Error(RO_MSG), { code: 8, domain: "SQRLUpd
     t("…同樣兩次 emit、位置可寫:畫面保留 INSTALL_FAILED(以前被第二次蓋成 UPDATE_FAILED),埋點一筆、沒有 other", R.emitted.length === 2 && R.fails.length === 1 && R.fails[0][0] === "staging" && R.u.state().error === "INSTALL_FAILED", R.fails);
     R = await realRun("signature", "other_writable");
     t("真 MacUpdater:zip 抓完之後才失敗(驗章):reject 已經拿掉,只發一次 error、埋點一筆 staging/signature", R.emitted.length === 1 && R.fails.length === 1 && R.fails[0][1].err === "signature" && R.u.state().error === "INSTALL_FAILED", { n: R.emitted.length, fails: R.fails });
-    srv.close(); fs.rmSync(TMP, { recursive: true, force: true }); delete require.cache[elecPath];
+    agent.destroy(); srv.close(); fs.rmSync(TMP, { recursive: true, force: true }); delete require.cache[elecPath];
   }
 
   // ── 5. electron-updater 的兩個掛點還在(升版時重對) ──

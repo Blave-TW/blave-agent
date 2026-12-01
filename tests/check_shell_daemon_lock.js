@@ -75,6 +75,21 @@ function fakeHost(name, codes, opts = {}) {
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "daemon.js"), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   t("daemon.js 不讀 lock 檔、不 process.kill 任何 pid(只會 kill 自己起的 child)", !/process\.kill|local_daemon\.lock|pkill|killall/.test(src));
 
+  // 平倉指令送出後 30 秒內 status().closing = true(狀態檔的 flattening 還沒跟上的空窗;main.js moveClosing)
+  { const real = Date.now; let skew = 0; Date.now = () => real() + skew;
+    const run = async (name, cmd, args, ack) => { const g = fakeHost(name, [null]); g.host.start(); const ws = path.join(BASE, name), inDir = path.join(ws, "state", "local_cmd", "in"), before = g.host.status().closing;
+      const p = g.host.send(cmd, args, { timeoutMs: 60000 }); for (let i = 0; i < 50 && !fs.existsSync(inDir); i++) await sleep(5);
+      const id = fs.readdirSync(inDir).find((f) => /\.json$/.test(f)).slice(0, -5), sent = g.host.status().closing; skew += 10000;   // ack 晚 10 秒才到:30 秒從 ack 重新起算
+      fs.mkdirSync(path.join(ws, "state", "local_cmd", "ack"), { recursive: true }); fs.writeFileSync(path.join(ws, "state", "local_cmd", "ack", id + ".json"), JSON.stringify(ack)); await p;
+      const acked = g.host.status().closing; skew += 29000; const in29 = g.host.status().closing; skew += 2000; const in31 = g.host.status().closing; await g.host.stop();
+      return [before, sent, acked, in29, in31].map((x) => (x ? 1 : 0)).join(""); };
+    const UB = { env: ["PAPER_API_KEY"], request_id: "r1" };
+    t("close_all 送出就算、ack started 起算 30 秒", (await run("ca", "close_all", {}, { ok: true, result: "close_all=started" })) === "01110");
+    t("close_then_unbind、already_running、restart_stopped 前綴同", (await run("cu", "close_then_unbind", UB, { ok: true, result: "close_then_unbind=started" })) === "01110" && (await run("cr", "close_all", {}, { ok: true, result: "close_all=restart_stopped:already_running" })) === "01110");
+    t("只掛了暫停、沒東西可平、失敗:ack 一到就不算", (await run("ch", "close_all", {}, { ok: true, result: "close_all=halted_only" })) === "01000" && (await run("cn", "close_then_unbind", UB, { ok: true, result: "close_then_unbind=held" })) === "01000" && (await run("cf", "close_all", {}, { ok: false, error: "X" })) === "01000");
+    t("別的指令不算", (await run("co", "halt", {}, { ok: true, result: "x" })) === "00000");
+    Date.now = real; }
+
   fs.rmSync(BASE, { recursive: true, force: true });
   console.log(red ? `\n${red} FAILED` : "\nall ok");
   process.exit(red ? 1 : 0);

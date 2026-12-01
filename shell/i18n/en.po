@@ -3143,6 +3143,16 @@ msgstr "The new version can’t be installed from this location"
 msgid "tm.move.pauseFirstBody"
 msgstr "First pause trading on this computer, then choose Move to Applications in Settings → General."
 
+msgid "tm.move.closingBody"
+msgstr "This computer is closing positions. When it finishes, choose Move to Applications in Settings → General."
+
+# 回測、成交測試、更新績效、參數最佳化、版本還原重跑共用
+msgid "tm.move.jobBody"
+msgstr "A backtest or fill test is running on this computer. When it finishes, choose Move to Applications in Settings → General."
+
+msgid "tm.move.fail"
+msgstr "Blave couldn’t be moved. Drag it into your Applications folder yourself."
+
 msgid "tm.move.waitEngine"
 msgstr "This computer is still being set up. Move Blave once setup finishes."
 

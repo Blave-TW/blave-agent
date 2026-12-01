@@ -307,12 +307,15 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     try { fs.mkdirSync(inDir, { recursive: true }); id = writeCommand(cmd, args, live); }
     catch (e) { return { ok: false, error: e.message === "TOO_LARGE" ? "TOO_LARGE" : "WRITE_FAILED" }; }
     if (!live) return { ok: true, result: { queued: true } };
+    const closes = cmd === "close_all" || cmd === "close_then_unbind";
+    if (closes) closeSent = { id, at: Date.now() };
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       const a = readAck(id);
       if (a && a.ok && cmd === "credentials_remove") { eqAppend({ ts: Math.floor(Date.now() / 1000), reset: true }); eqLast = null; }
       // 平倉後解除:機器平完才自己刪金鑰——曲線的 reset 與時間軸的「解除」等回報裡那一家真的不見了才記(status())
       if (a && a.ok && cmd === "close_then_unbind") unbindVenues(args.env).forEach((id) => ubWaiting.add(id));
+      if (a && closes && closeSent && closeSent.id === id) closeSent = a.ok && CLOSING_RE.test(String(a.result || "")) ? { id, at: Date.now() } : null;   // 只掛了暫停、什麼都沒送的不算
       if (a && a.ok && (cmd === "credentials" || cmd === "retest_accounts")) setTimeout(eqTick, 12000);   // 連上後第一筆:等帳戶讀取器讀完
       if (a && a.ok) uiEvent(cmd, cmd === "close_all" ? { closing: closeAllStarted(a.result) } : cmd === "halt" && by === "phone" ? { by } : undefined);
       if (a) return a.ok ? { ok: true, result: a.result } : { ok: false, error: String(a.error || "FAILED") };
@@ -339,6 +342,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
       uiEvent("credentials_remove");
     }
   }
+  let closeSent = null;   // 最近一次平倉指令:送出(或 ack 說在平)後 CLOSE_SENT_MS 內,狀態檔可能還沒有 flattening
   function status() {
     let report = null;
     try { report = JSON.parse(fs.readFileSync(statusFile, "utf8")); } catch (_) { /* 還沒寫出來 */ }
@@ -349,7 +353,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 在等鎖(nextAt = 下一次嘗試的時間)或重試剛起、還沒撐過 settle(nextAt:null)。重試用完 → null,畫面回到 lastExit.code === 3 的失敗狀態
     const lockRetry = lockTimer ? { attempt: lockTries, max: lockRetryMs.length, nextAt: lockNextAt }
       : (lockTries > 0 && child && Date.now() - startedAt < lockSettleMs ? { attempt: lockTries, max: lockRetryMs.length, nextAt: null } : null);
-    return { running: !!child, alive, stopping, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report };
+    return { running: !!child, alive, stopping, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report, closing: !!closeSent && Date.now() - closeSent.at < CLOSE_SENT_MS };
   }
 
   /* ── 權益歷史 ─────────────────────────────────────────────
@@ -484,5 +488,6 @@ function unbindVenues(names) {
   });
   return [...out];
 }
-function closeAllStarted(result) { return /^close_all=(?:restart_stopped:)?(?:started|already_running)$/.test(String(result || "")); }
+const CLOSING_RE = /^close_(?:all|then_unbind)=(?:restart_stopped:)?(?:started|already_running)$/, CLOSE_SENT_MS = 30000;
+function closeAllStarted(result) { return /^close_all=/.test(String(result || "")) && CLOSING_RE.test(String(result)); }
 module.exports = { createDaemonHost, UI_COMMANDS, CMD_TIMEOUT_MS, MAIN_ONLY_COMMANDS, PRESIDENT_ENV, CAPITAL_ENV, SINOPAC_ENV, argsOk, closeAllStarted };

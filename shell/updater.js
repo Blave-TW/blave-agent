@@ -201,10 +201,10 @@ function planRestart({ phase, turn, asking, trading }) {
 /* 搬到「應用程式」那一問怎麼走(§4;只有 macOS 打包版會遇到:Squirrel 在唯讀 / translocation 的位置裝不上)。main.js askMoveToApps 照這張表做,
    問之前與按「移」之後各判一次(按「移」之後一律當 manual 判)。
    manual = 用戶自己按(關於列的連結、更新圓鈕):不看拒絕過、這一輪問過沒。其餘都是自動:按過「不要移」、這一輪問過、下單中都不跳框(Wei 12-01)。
-   回:skip | defer(自動:全部平倉中、引擎在裝、回合在跑,之後同一輪補問)| ask | auth(要系統授權:只給「知道了」的提示)|
-       trading / closing / held / engine(manual:提示原因,不搬)| turn(manual:畫面講回覆中)
+   回:skip | defer(自動:全部平倉中、長工作在跑、引擎在裝、回合在跑,之後同一輪補問)| ask | auth(要系統授權:只給「知道了」的提示)|
+       trading / closing / held / job / engine(manual:提示原因,不搬)| turn(manual:畫面講回覆中)
    trading:搬移會重開 = 停單。closing:全部平倉會先掛 HALT,trading 那時是 false,但平倉行程還在送單,用的直譯器就在要被搬走的 bundle 裡。
-   held:統一／群益還有部位,結束前要先問「這幾口不會平倉」,不替用戶搬。
+   held:統一／群益還有部位,結束前要先問「這幾口不會平倉」,不替用戶搬。job:回測這類長工作在跑,搬完重開就白跑。
    引擎安裝中、搬移要授權(needsAuth)都不搬。觀察到的事實(10-13 兩次重現):第一次安裝時按「移」,安裝永遠停在「安裝引擎 已下載 0.0 MB」、鎖檔留著、兩個殭屍子行程;
    app.log 有 `cp: /Applications/Blave.app/Blave.app: Operation not permitted` 與
    `Failed to copy to applications directory even with authorization`(= 走了授權分支);預先關掉搬移就裝得完。
@@ -212,12 +212,13 @@ function planRestart({ phase, turn, asking, trading }) {
    各叫一次不指定 pid 的 wait(),搶走別的子行程(pip、`claude auth status`、登入 shell)的結束狀態,libuv 之後拿到 ECHILD、
    那個子行程的 close 永遠不發。所以擋兩層:needsAuth 讓授權分支根本不會被執行(不只保 pip);engine 留著,
    因為不必授權的成功路徑會把正在跑 pip 的那顆隨包 Python 丟進垃圾桶。背景編 .pyc 不算(enginesetup busy() 的註解):結束 app 時會被收掉 */
-function movePlan({ manual, platform, packaged, inApps, declined, askedThisRun, trading, closing, held, engine, turn, needsAuth }) {
+function movePlan({ manual, platform, packaged, inApps, declined, askedThisRun, trading, closing, held, job, engine, turn, needsAuth }) {
   if (platform !== "darwin" || !packaged || inApps) return "skip";
   if (!manual && (askedThisRun || declined)) return "skip";
   if (trading) return manual ? "trading" : "skip";
   if (closing) return manual ? "closing" : "defer";
   if (held) return manual ? "held" : "skip";
+  if (job) return manual ? "job" : "defer";
   if (engine) return manual ? "engine" : "defer";
   if (turn) return manual ? "turn" : "defer";
   return needsAuth ? "auth" : "ask";

@@ -2054,7 +2054,7 @@ function trPushLabels() {
     presQuitTitle: t("pres.quit.title"), presQuitBody: t("pres.quit.body", { lots: "{lots}" }), caplQuitBody: t("capl.quit.body", { lots: "{lots}" }), presQuitUnknown: t("pres.quit.unknown"), caplQuitUnknown: t("capl.quit.unknown"),   // 結束攔截:統一還有部位(主行程填口數)
     moveTitle: t("tm.move.title"), moveBody: t("tm.move.body"), moveGo: t("tm.move.go"), moveNo: t("tm.move.no"),   // 搬到「應用程式」那一問
     moveAuthExists: t("tm.move.authExists"), moveAuthApps: t("tm.move.authApps"), gotIt: t("src.gotIt"),   // 搬移要系統授權時的提示框(只有「知道了」)
-    movePauseFirst: t("tm.move.pauseFirst"), movePauseFirstBody: t("tm.move.pauseFirstBody"), moveClosing: t("tr.ub.running"), moveWaitEngine: t("tm.move.waitEngine"),   // 同一種提示框:下單中、平倉中、引擎還在裝
+    movePauseFirst: t("tm.move.pauseFirst"), movePauseFirstBody: t("tm.move.pauseFirstBody"), moveClosingBody: t("tm.move.closingBody"), moveJobBody: t("tm.move.jobBody"), moveWaitEngine: t("tm.move.waitEngine"), moveTurn: t("busy.update"), moveFail: t("tm.move.fail"),   // 同一種提示框:下單中、平倉中、長工作在跑、引擎還在裝、回合剛開始、搬移失敗
     // 本機 P1 通知的字:跟總覽時間軸同一組(trEventText),只有拒單的註解是通知專用
     ev_halt: t("tr.ov.evHaltAuto"), ev_halt_n: t("tr.ov.evRestartStoppedNote"),   // 本機的 lib 隨 app 出貨:0.1.27 起 HALT 是完全凍結
     ev_order_error: t("tr.ov.evErr"), ev_order_error_n: t("tm.evOrderErrNote"),

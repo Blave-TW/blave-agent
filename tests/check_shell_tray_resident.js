@@ -223,12 +223,13 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
 }
 { const START = cut("function trayStart("), STEP = cut("function startStep(");
   let tick = null, p1 = 0; const errs = [];
-  let polls = 0;
+  let polls = 0, moves = 0;
   const ctx = { trayTimer: null, setInterval: (f) => { tick = f; return {}; }, traySync: () => {}, appMenuSync: () => {}, p1Sync: () => { p1++; }, awakeSync: () => {}, console: { error: (e) => errs.push(e) },
-    updater: () => ({ poll: () => { polls++; throw new Error("poll boom"); } }) };
+    moveKick: () => { moves++; }, updater: () => ({ poll: () => { polls++; throw new Error("poll boom"); } }) };
   new Function("ctx", "with (ctx) { " + STEP + "\n" + START + "\n trayStart(); }")(ctx);
   ctx.traySync = () => { throw new Error("tray boom"); };
   try { tick(); } catch (_) { /* 沒隔開的話 traySync 的例外會從這裡冒出來 */ }
+  t("5 秒那一輪叫 moveKick(平倉、長工作結束沒有事件,欠著的搬移那一問靠這裡補),前面的步驟拋例外也照叫", moves === 1);
   t("T-P2-1 5 秒那一輪 traySync 拋例外:P1 通知照跑,錯誤留一行 log", p1 === 1 && errs.some((e) => /tray failed/.test(e)), [p1, errs]);
   t("0.1.10 §2 5 秒那一輪叫 updater().poll()(ready ↔ blocked 補推),包在 startStep 裡:poll 拋例外只留一行 log、選單列那一輪照跑", polls === 1 && errs.some((e) => /update poll failed/.test(e)), [polls, errs]);
 }

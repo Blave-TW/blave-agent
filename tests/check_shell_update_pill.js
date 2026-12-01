@@ -213,7 +213,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     const mkWin = (url) => { const w = new EventEmitter(), wc = new EventEmitter(); wc.sent = []; wc.send = (ch, a) => wc.sent.push([ch, a]); wc.getURL = () => url; w.webContents = wc; w.destroyed = false; w.isDestroyed = () => w.destroyed; return w; };
     const rig = (o) => {
       const log = [], win = o && o.noWin ? null : mkWin("file:///app/index.html");
-      const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, moveKick: () => {}, UP_ASK_PICKUP_MS: (o && o.pickupMs) || 200, UP_ASK_HOLD_MS: 60000, showMain: () => log.push("showMain"), draftMainWin: () => win, setTimeout, clearTimeout, Promise,
+      const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, moveKick: () => {}, UP_ASK_PICKUP_MS: (o && o.pickupMs) || 200, UP_ASK_HOLD_MS: 60000, showMain: () => log.push("showMain" + (ctx.quitAsking ? "" : "!flag")), draftMainWin: () => win, setTimeout, clearTimeout, Promise,
         // before-quit 用的(同 check_shell_update_restart.js 的 quitRig)
         restarting: null, setRestarting: (v) => { ctx.restarting = v; }, noteManualTarget: () => {}, installWatch: () => {}, quitting: false, quitConfirmed: false, draftOk: false, draftNote: false, draftNoted: (d) => d, moveAsking: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false,
         draftDirty: () => { log.push("draftDirty"); return new Promise(() => {}); }, tradeMaybeLive: () => null, twLots: () => ({ held: false }), _tradeHost: null, _engineSetup: null, engineAbort: () => Promise.resolve(),

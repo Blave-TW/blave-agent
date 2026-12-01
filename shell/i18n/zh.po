@@ -3162,6 +3162,16 @@ msgstr "新版在這個位置裝不上"
 msgid "tm.move.pauseFirstBody"
 msgstr "先暫停這台電腦的下單，再到「設定 → 一般」按「移到應用程式」。"
 
+msgid "tm.move.closingBody"
+msgstr "這台電腦正在平倉，平完再到「設定 → 一般」按「移到應用程式」。"
+
+# 回測、成交測試、更新績效、參數最佳化、版本還原重跑共用
+msgid "tm.move.jobBody"
+msgstr "這台電腦正在跑回測或成交測試。跑完再到「設定 → 一般」按「移到應用程式」。"
+
+msgid "tm.move.fail"
+msgstr "沒有移成功。請自己把 Blave 拖進「應用程式」資料夾。"
+
 msgid "tm.move.waitEngine"
 msgstr "這台電腦還在準備。準備好再移到「應用程式」資料夾。"
 
