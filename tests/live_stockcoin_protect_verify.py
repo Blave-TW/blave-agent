@@ -321,6 +321,8 @@ def main():
                     time.sleep(5)
                 if not any(str(r.get("orderId")) == sid for r in stops()):
                     break
+            if any(str(r.get("orderId")) == sid for r in stops()):
+                say(f"{tag} did not trigger in {Q3_WAIT_S} s — cancelled", order._cancel_stop(env, sym, sid))
             time.sleep(2)
             say(f"{tag} VERDICT the STOP's row afterwards, every field (status, executedQty, any reject reason)",
                 raw("GET", "/futures/order", {"symbol": vsym, "orderId": sid, "orderType": "STOP"}))
