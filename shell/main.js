@@ -606,7 +606,7 @@ function updater() {
     busy: () => !!(restarting || quitAsking || moveAsking || quitConfirmed || quitting || _schedRunning),
     onState,
     log: (m) => console.error("[updater] " + m),
-    onFail: (stage) => tm().track("update_failed", { stage }),
+    onFail: (stage, info) => tm().track("update_failed", { stage, ...info }),   // info = { loc, err }:選填列舉(telemetry.js EXTRA)
     location: appLoc,
     // 在唯讀位置暫存失敗:按過「不要」的也再問一次(每輪最多一次;下單中改講先暫停下單)
     onReadOnly: () => { askMoveToApps("retry").catch((err) => console.error("[move] " + ((err && err.message) || err))); },

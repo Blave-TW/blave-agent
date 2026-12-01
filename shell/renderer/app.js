@@ -1780,7 +1780,7 @@ $("set-upsch-sw").addEventListener("click", async () => {
   if (r !== UP_AUTO) trackFeature(r ? "upd_sched_on" : "upd_sched_off");
   UP_AUTO = r; upSchedPaint();
 });
-$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if ((k === "restart" || k === "move") && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "move") window.blave.updateMove().catch(() => {}); else if (k === "check") upCheck(); });   // restarting:什麼都不做
+$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if ((k === "restart" || k === "move") && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "move") { trackFeature("upd_move_link"); window.blave.updateMove().catch(() => {}); } else if (k === "check") upCheck(); });   // restarting:什麼都不做
 $("set-upc-btn").addEventListener("click", () => upCloudUpdate($("set-upc-btn")));
 /* 安裝識別碼(設定 › 一般 › 關於,全 app 只這一處):只收 UUID 的形狀(它會被畫出來、放進剪貼簿);追蹤關掉也照出——
    要求刪除的是關掉之前送出去的那些。每次切到「一般」重讀 */

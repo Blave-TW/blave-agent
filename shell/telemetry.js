@@ -446,7 +446,9 @@ const EVENTS = {
     "start_pos_lag", "start_pos_err",
     // 0.1.65 比較框的導讀(renderer/versions.js vgPaint;spec version-guide-2026-11-26 題 8,api 白名單要先上):shown = 開框或換版後畫出導讀、
     // expand = 展開任一項的程式碼(「另有 N 處」那列預設展開,不算)、full = 按〔看全部程式碼〕(〔回到導讀〕不算)
-    "vguide_shown", "vguide_expand", "vguide_full"] },
+    "vguide_shown", "vguide_expand", "vguide_full",
+    // Mac 更新卡在唯讀位置(renderer/app.js 關於列;api 白名單要先上):按〔移到應用程式〕。回合在跑時那顆是鎖,點了講原因,不算
+    "upd_move_link"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other
@@ -473,6 +475,9 @@ const STRAT_RETRY_MAX = 5, STRAT_RETRY_BASE_MS = 60 * 1000;
 const STRAT_BATCH_MAX = 10;
 // sid:同一支策略三步共用、只代表「這台安裝上的同一支」。api 的 SID_ON／_SID_RE 同一份(tests 比對)
 const SID_ON = ["strat_created", "strat_backtested", "strat_deployed"];
+/* update_failed 的 loc／err(Mac 更新卡在唯讀位置的根因;值的意思在 updater.js appLocation／updateErrKind)。api 收在 EXTRA_PROPS,值同一份(tests 比對)。
+   選填:整組都對才帶,一個不對整組不帶、事件照送。不進每日去重鍵:一天同一個 stage 仍只送第一則,列數口徑跟以前一樣 */
+const EXTRA = { update_failed: { loc: ["apps", "volume", "translocated", "other_writable", "other_ro", "na"], err: ["readonly", "signature", "permission", "other", "none"] } };
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
@@ -562,6 +567,8 @@ function createTelemetry(opts) {
       if (once || daily) inflight.add(key);
       // sid 在每日 key 組好之後才加:哪天 strat_* 又進 DAILY,key 也不會變成每支一個。typeof 不能省(RegExp.test 會把陣列轉成字串)
       if (SID_ON.indexOf(event) >= 0 && props && typeof props.sid === "string" && SID_RE.test(props.sid)) b.props.sid = props.sid;
+      const ex = EXTRA[event];
+      if (ex && props && Object.keys(ex).every((k) => typeof props[k] === "string" && ex[k].indexOf(props[k]) >= 0)) for (const k of Object.keys(ex)) b.props[k] = props[k];
       // 出門前再看一次開關:排進去之後、真的送出之前被關掉的,也不送(「關掉就立刻停止傳送」是寫給用戶看的承諾)
       let resp = null;
       Promise.resolve().then(() => (s.enabled ? opts.post(opts.endpoint, b) : null)).then((r) => {
@@ -724,5 +731,5 @@ function sessionOpen(file) {
 }
 const sessionClose = (file) => sessionMark(file, true);
 
-module.exports = { createTelemetry, EVENTS, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
+module.exports = { createTelemetry, EVENTS, EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
   rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
