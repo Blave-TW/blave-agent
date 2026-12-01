@@ -3758,7 +3758,8 @@ async function abFirstReply() {
   const dev = app.isPackaged && require("./package.json").blaveRelease ? null : process.env.BLAVE_AB_FIRST_REPLY;
   let mode = MM.AB_MODES.includes(dev) ? dev : null;
   if (!mode) mode = MM.abMode(await Promise.race([publicTiers(false), new Promise((r) => { const t = setTimeout(() => r(null), AB_WAIT_MS); if (t.unref) t.unref(); })]));
-  return MM.abPick({ fresh: uiPrefsRead().abFresh === true, ask: _mktAsk, mode, id: tm().installId() });
+  const p = uiPrefsRead();
+  return MM.abPick({ fresh: p.abFresh === true, ask: _mktAsk, mode, saved: p.abGroup, id: tm().installId() });
 }
 /* 第一次對話 modal(renderer/intro.js;IPC intro-check / intro-seen):兩件都確定才回 show:true,讀不到一律不彈——
    不借 sessionDb()(檔不在與開不起來都回 null)也不借 onbPrefsGet(出錯回預設值):兩條都會在出錯時把老用戶判成新用戶。

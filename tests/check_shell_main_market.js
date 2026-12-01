@@ -146,6 +146,10 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     const id = ids[0], base = { fresh: true, ask: true, id };
     ok("① abPick:對半分 → 照雜湊、log:true", JSON.stringify(MM.abPick({ ...base, mode: "split" })) === JSON.stringify({ g: MM.abHash(id), log: true }));
     ok("① abPick:開關強制 a／b → 那一組、log:false(不算進實驗)", JSON.stringify(MM.abPick({ ...base, mode: "b" })) === '{"g":"b","log":false}' && JSON.stringify(MM.abPick({ ...base, mode: "a" })) === '{"g":"a","log":false}');
+    ok("① abPick:本機記過組 → 開關明確 a／b 時照開關(緊急停止),split／沒設時照記的、都不送事件",
+      JSON.stringify(MM.abPick({ ...base, saved: "b", mode: "a" })) === '{"g":"a","log":false}' && JSON.stringify(MM.abPick({ ...base, saved: "a", mode: "b" })) === '{"g":"b","log":false}'
+      && JSON.stringify(MM.abPick({ ...base, saved: "b", mode: "split" })) === '{"g":"b","log":false}' && JSON.stringify(MM.abPick({ ...base, saved: "b", mode: null })) === '{"g":"b","log":false}'
+      && MM.abPick({ ...base, saved: "b", mode: "a", fresh: false }) === null);
     ok("① abPick:開關關著、不是新裝、這次不問第二步、id 形狀不對 → null(照 A)", [{ ...base, mode: null }, { ...base, mode: "split", fresh: false }, { ...base, mode: "split", ask: false }, { ...base, mode: "split", id: "x" }, null].every((x) => MM.abPick(x) === null)); }
 
   { const s = rig({ ask: true, prefs: { mktAsk: true } });
@@ -329,14 +333,14 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("②c B2 等登入時選台股:還沒進門、還沒送", E.entered.length === 0 && E.sentAway.length === 0 && E.takeovers === 0);
     E.ctx.oauthPending = false; E.doc.activeElement = E.tiles[1]; E.ctx.mktBack(); E.ctx.mktStart();
     ok("②c 登入失敗回第一步、重連:答過不再出第二步,選的那句留著", !E.ctx.MKT.on && E.ctx.MKT.abAct === "twstock");
-    E.ctx.enterWorkspace("blave", {});
+    E.ctx.enterWorkspace("blave", {}); await tick(); await tick();
     ok("②c 連上進門:接手第一次對話框、送出台股那句,只送一次", E.entered.join() === "blave" && E.takeovers === 1 && E.sentAway.join() === "abfr.msg.twstock" && E.seen === false);
-    E.ctx.enterWorkspace("claude", {});
+    E.ctx.enterWorkspace("claude", {}); await tick(); await tick();
     ok("②c 之後換引擎再進門:不再送、不再接手", E.sentAway.length === 1 && E.takeovers === 1);
   }
   {
     const E = flow({ ab: { g: "b", log: true } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
-    E.ctx.enterWorkspace("claude", { path: "/x" }); E.ids["cn-mkt-skip"].ls.click();
+    E.ctx.enterWorkspace("claude", { path: "/x" }); E.ids["cn-mkt-skip"].ls.click(); await tick(); await tick();
     ok("②c B2 本機 CLI 按〔我有想法，自己打〕:進門、接手第一次對話框、不送句子、照舊記 mkt_q skip", E.entered.join() === "claude" && E.takeovers === 1 && E.seen === true && E.sentAway.length === 0 && E.tracked.includes("mkt_q:skip"));
   }
   {
@@ -383,12 +387,24 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   {
     const E = flow({ ab: { g: "b", log: true } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick();
     ok("②c 定組後寫回主行程(ui-prefs abGroup)", E.calls.includes('{"ab":"b"}'));
-    const F = flow({ ab: { g: "a", log: true }, st: { ab: "b" } }); await F.ctx.mktLoad();
+    // 主行程對記過組的安裝:開關 split／沒設／問不到 → 回記的那組(log:false);開關明確 a／b → 回開關那組
+    const F = flow({ ab: { g: "b", log: false }, st: { ab: "b" } }); await F.ctx.mktLoad();
     F.ctx.enterWorkspace("claude", {});
-    ok("②c 上次定成 b、連上後沒答就關 app,再開直接進門(不叫 abFirstLoad):第二步照 b 畫、不再問開關、不重送事件",
-      F.ctx.MKT.on && F.ctx.MKT.ab === "b" && B2COPY(F) && F.abAsked === 0 && !F.tracked.some((x) => x.startsWith("ab_first_reply")));
-    const G = flow({ ab: { g: "a", log: true }, st: { ab: "b" } }); await G.ctx.mktLoad(); G.ctx.abFirstLoad(); await tick();
-    ok("②c 上次定成 b、再開停在連結畫面:照 b、不問主行程", G.ctx.MKT.ab === "b" && B2COPY(G) && G.abAsked === 0 && !G.tracked.length);
+    ok("②c 上次定成 b、連上後沒答就關 app,再開直接進門(不叫 abFirstLoad):第二步馬上照 b 畫、不重送事件", F.ctx.MKT.on && F.ctx.MKT.ab === "b" && B2COPY(F));
+    await tick(); await tick();
+    ok("②c …開關沒強制:問過主行程後仍是 b、沒記成新的、沒送事件", F.abAsked === 1 && F.ctx.MKT.ab === "b" && B2COPY(F) && !F.tracked.some((x) => x.startsWith("ab_first_reply")) && !F.calls.some((c) => c.includes('"ab"')), JSON.stringify([F.abAsked, F.ctx.MKT.ab, F.tracked, F.calls]));
+    const G = flow({ ab: { g: "b", log: false }, st: { ab: "b" } }); await G.ctx.mktLoad(); G.ctx.abFirstLoad(); await tick(); await tick();
+    ok("②c 上次定成 b、再開停在連結畫面:照 b、不送事件", G.ctx.MKT.ab === "b" && B2COPY(G) && !G.tracked.length);
+  }
+  {
+    // 緊急停止:本機記 b、開關回 a
+    const E = flow({ ab: { g: "a", log: false }, st: { ab: "b" } }); await E.ctx.mktLoad(); E.ctx.abFirstLoad(); await tick(); await tick();
+    ok("②c 本機記 b、開關回 a:第二步照 A 畫(字換回原本的 key)", E.ctx.MKT.ab === "a" && ACOPY(E) && E.ids["cn-mkt-q"].textContent === "cn.mkt.q" && !E.tracked.length);
+    let release; const F = flow({ ab: () => new Promise((r) => { release = r; }), st: { ab: "b" } }); await F.ctx.mktLoad();
+    F.ctx.enterWorkspace("claude", {}); F.tiles[1].ls.click(); await tick();
+    ok("②c 本機記 b、開關還沒回來就選了台股:先不送", F.entered.join() === "claude" && F.sentAway.length === 0);
+    release({ g: "a", log: false }); await tick(); await tick(); await tick();
+    ok("②c …開關回 a:不送 B2 那句、不接手第一次對話框(照 A)", F.sentAway.length === 0 && F.takeovers === 0 && F.ctx.MKT.ab === "a");
   }
 
   /* ── ③ 接線 ── */
@@ -433,7 +449,7 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     /if \(typeof abFirstLoad === "function"\) abFirstLoad\(\);[^\n]*\n  paintBlaveBtn\(\);\n  detect\(\);\n\}\)\(\);/.test(app)
     && app.indexOf("if (typeof abFirstFire === \"function\") abFirstFire();") > app.indexOf("CS.boot = boot;") && app.indexOf("if (typeof abFirstFire === \"function\") abFirstFire();") < app.indexOf("acctPrecheck();   // 換 agent")
     && /handle\("ab-first-reply", \(\) => abFirstReply\(\)\.catch\(\(\) => null\), null\)/.test(mainSrc) && /abFirstReply: \(\) => ipcRenderer\.invoke\("ab-first-reply"\)/.test(pre)
-    && /return MM\.abPick\(\{ fresh: uiPrefsRead\(\)\.abFresh === true, ask: _mktAsk, mode, id: tm\(\)\.installId\(\) \}\);/.test(mainSrc)
+    && /return MM\.abPick\(\{ fresh: p\.abFresh === true, ask: _mktAsk, mode, saved: p\.abGroup, id: tm\(\)\.installId\(\) \}\);/.test(mainSrc)
     && /const dev = app\.isPackaged && require\("\.\/package\.json"\)\.blaveRelease \? null : process\.env\.BLAVE_AB_FIRST_REPLY;/.test(mainSrc)
     && /class="cn-mkt-foot" data-i18n="cn\.mkt\.foot" id="cn-mkt-foot"/.test(html));
   ok("③ public_tiers 在途的那一次共用(首開時方案數字與 A/B 開關不打兩次);main-market-set 收 ab、preload 只放行 a／b",

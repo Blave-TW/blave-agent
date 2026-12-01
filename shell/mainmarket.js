@@ -131,10 +131,13 @@ const AB_MODES = ["split", "a", "b"];
 const AB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const abMode = (body) => { const d = body && typeof body === "object" ? body.desktop : null; const v = d && typeof d === "object" ? d.ab_first_reply : null; return AB_MODES.includes(v) ? v : null; };
 const abHash = (id, salt) => (require("crypto").createHash("sha256").update((salt || AB_SALT) + ":" + id).digest().readUInt32BE(0) % 2 === 0 ? "a" : "b");
-// { fresh: prefs.abFresh, ask: 這次開 app 問不問第二步, mode, id } → { g, log } | null(null = 不在實驗裡,照 A)
+// { fresh: prefs.abFresh, ask: 這次開 app 問不問第二步, mode, saved: prefs.abGroup, id } → { g, log } | null(null = 不在實驗裡,照 A)。
+// 開關明確是 a／b 時蓋過本機記的組(緊急停止);split、沒設、問不到時,記過的照記的
 function abPick(o) {
-  if (!o || o.fresh !== true || o.ask !== true || !AB_MODES.includes(o.mode)) return null;
-  if (o.mode !== "split") return { g: o.mode, log: false };
+  if (!o || o.fresh !== true || o.ask !== true) return null;
+  if (o.mode === "a" || o.mode === "b") return { g: o.mode, log: false };
+  if (o.saved === "a" || o.saved === "b") return { g: o.saved, log: false };
+  if (o.mode !== "split") return null;
   return typeof o.id === "string" && AB_ID.test(o.id) ? { g: abHash(o.id), log: true } : null;
 }
 

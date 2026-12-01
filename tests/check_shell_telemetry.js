@@ -795,7 +795,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     t("ab_first_reply:一個屬性 g、值 a／b、名字 ≤16、ONCE、不在 DAILY、在 FROM_RENDERER",
       JSON.stringify(EVENTS.ab_first_reply) === '{"g":["a","b"]}' && "ab_first_reply".length <= 16 && /const ONCE = \[[^\]]*"ab_first_reply"/.test(srcAb)
       && !/const DAILY = \[[^\]]*"ab_first_reply"/.test(srcAb) && FROM_RENDERER.includes("ab_first_reply"));
-    t("ab_first_reply 送出點:只在值是 a／b、而且 log:true 時送", /const g = r && \(r\.g === "a" \|\| r\.g === "b"\) \? r\.g : null;[\s\S]*?if \(!g\) return;[\s\S]*?if \(r\.log === true\) trackEvent\("ab_first_reply", \{ g \}\);/.test(mk));
+    t("ab_first_reply 送出點:只在值是 a／b、而且 log:true 時送", /const abGroupOf = \(r\) => \(r && \(r\.g === "a" \|\| r\.g === "b"\) \? r\.g : null\);/.test(mk) && /if \(!g \|\| r\.log !== true\) return;\n\s*window\.blave\.mainMarketSet\(\{ ab: g \}\)\.catch\(\(\) => \{\}\);\n\s*trackEvent\("ab_first_reply", \{ g \}\);/.test(mk));
     const apiAb = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
     if (!fs.existsSync(apiAb)) console.log("SKIP  api 端 ab_first_reply 比對(需要 monorepo 版面)");
     else t("api 的 ab_first_reply = 外殼這份(g: a／b、once)——api 要比外殼先上", /"ab_first_reply": \{"props": \{"g": \("a", "b"\)\}, "once": True\}/.test(fs.readFileSync(apiAb, "utf8"))); }
