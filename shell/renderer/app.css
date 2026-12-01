@@ -93,6 +93,7 @@
 .cn-wait { display: flex; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-12); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
 .cn-wait:empty { display: none; }
 .cn-wait .sp { flex: 1; }
+.cn-wait .btn-quiet + .btn-quiet { margin-left: var(--space-8); }   /* 兩顆文字鈕之間 16:行內 gap 8,熱區各外擴 4 才不相碰 */
 .cn-wait .spin16 { width: 14px; height: 14px; border-width: 1.5px; }
 /* 熱區 44(字 18 高 + 上下各 13),只外擴 ::before,尾註列高度不動 */
 #view-connect .cn-mkt-skip::before { inset: -13px -8px; }

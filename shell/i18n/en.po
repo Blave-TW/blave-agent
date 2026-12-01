@@ -90,7 +90,7 @@ msgid "oauth.again"
 msgstr "Reopen Authorization Page"
 
 msgid "oauth.opened"
-msgstr "The authorization page is open in your browser. You'll come back here automatically."
+msgstr "Authorization page opened in your browser"
 
 msgid "oauth.failed"
 msgstr "Authorization failed."

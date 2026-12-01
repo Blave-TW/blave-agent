@@ -218,7 +218,7 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("②b 新裝按下連線鈕:第二步出來、焦點在「加密」、送 shown 一次、主行程記 shown", E.ctx.MKT.on && E.ids["view-connect"].cls.has("is-mkt") && E.doc.activeElement === E.tiles[0]
       && E.tracked.join() === "mkt_q:shown" && E.calls.includes('{"shown":true}'));
     E.ctx.oauthPending = true; E.ctx.mktPaint();
-    ok("②b 等 Blave 登入:狀態行「row.opened」＋〔oauth.again〕〔login.cancel〕,各走 cnAgain 與 cancelOAuth", E.ids["cn-mkt-wait"].kids.map((k) => k.textContent).join("|") === "|row.opened||oauth.again|login.cancel"
+    ok("②b 等 Blave 登入:狀態行「oauth.opened」(跟〔重開授權頁〕同一個名字)＋〔oauth.again〕〔login.cancel〕(都 hit44),各走 cnAgain 與 cancelOAuth", E.ids["cn-mkt-wait"].kids.map((k) => k.textContent).join("|") === "|oauth.opened||oauth.again|login.cancel" && E.ids["cn-mkt-wait"].kids.slice(3).every((k) => k.className === "btn-quiet hit44")
       && (E.ids["cn-mkt-wait"].kids[3].ls.click(), E.ids["cn-mkt-wait"].kids[4].ls.click(), E.calls.slice(-2).join() === "again,cancel"));
     E.tiles[2].ls.click();
     ok("②b 還沒連上先點台指期:不進門、格留按下態、送 mkt_q txf、存 { txf, fresh }", E.entered.length === 0 && E.tiles[2].attrs["aria-pressed"] === "true" && E.tiles[0].attrs["aria-pressed"] === "false"

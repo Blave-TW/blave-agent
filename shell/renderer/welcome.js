@@ -332,7 +332,10 @@ function wcSince(sn) {
 async function wcSignIn(s) {
   await wcDetail(s);
   if (planLoginBusy || oauthPending || $("lib").hidden || libEnv() !== "local" || libBag().detail !== s.id || libCtaOf(s).state !== "signedOut") return;
-  const b = $("lib-cta").querySelector("button[data-signin]"); if (b) libSignIn(b, true, undefined, "welcome");   // 卡都是免費的,沒有鈕上金額(direct)
+  const b = $("lib-cta").querySelector("button[data-signin]");
+  if (!b) return;
+  libSignIn(b, true, undefined, "welcome");   // 卡都是免費的,沒有鈕上金額(direct)
+  srSay(t("oauth.opened"));   // 焦點在返回鈕上,鈕字換成取消等待讀屏聽不到
 }
 /* 「安裝並回測 →」:不是一鍵,走策略庫同一個確認框(libAsk from welcome)。先擋回合中與代下載中——別支在代下載時這張的 libCtaOf 仍是 free,
    不先擋的話 libAsk 會靜默 return、畫面沒反應。沒登入走 wcSignIn;其餘狀態不是 free 的只開詳情,閘門與原因句由詳情講 */

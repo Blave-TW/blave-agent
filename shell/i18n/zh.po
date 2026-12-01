@@ -99,7 +99,7 @@ msgid "oauth.again"
 msgstr "重開授權頁"
 
 msgid "oauth.opened"
-msgstr "已在瀏覽器開啟授權頁，完成後會自動回到這裡。"
+msgstr "已在瀏覽器開啟授權頁"
 
 msgid "oauth.failed"
 msgstr "授權失敗。"

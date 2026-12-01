@@ -991,25 +991,28 @@ async function libAgain() { if (await oauthAgain()) libTrack("login_lib_again");
 function libAgainSync() {
   const box = $("lib-cta"); if (!box) return;
   const main = box.querySelector("button[data-signin]"), has = box.querySelector(".lib-again");
-  if (!main || !planLoginBusy) {
+  // 主鈕還寫著登入(別處開始的登入在等、這顆沒重畫):它自己按下就是重開,不再放一顆同義的
+  if (!main || !planLoginBusy || main.textContent !== t("oauth.cancel")) {
     if (!has) return;
     const had = document.activeElement === has;
     has.remove(); if (had && main) main.focus();
     return;
   }
   if (has) return;
-  const b = libEl("button", "btn-quiet lib-again", t("oauth.again")); b.type = "button";
+  const b = libEl("button", "btn-quiet hit44 lib-again", t("oauth.again")); b.type = "button";
   b.addEventListener("click", libAgain);
   main.after(b);
 }
 // direct:鈕上寫的金額,登入後報價對得上才可跳過框;只有訪客 C 帶
 // from:從哪個入口開始的("welcome" = 歡迎頁卡),登入後接著裝的那次送出照它記 wcard_use
 async function libSignIn(b, go, direct, from) {
-  if (planLoginBusy && b.textContent !== t("oauth.cancel")) { libAgain(); return; }   // 別處(側欄)開始的登入在等,這顆還寫著登入:重開同一頁,不取消、不重來
+  if ((planLoginBusy || oauthPending) && b.textContent !== t("oauth.cancel")) { libAgain(); return; }   // 別處(側欄、聊天失效卡)開始的登入在等,這顆還寫著登入:重開同一頁,不取消、不重來
   const id = libBag().detail, env = libEnv(), was = LIB.dlFail && LIB.dlFail.id === id ? LIB.dlFail : null;
   if (!planLoginBusy && !oauthPending) libTrack("login_lib");   // 等待中再按是取消,不算一次登入
   if (was && was.kind === "signinFailed") { LIB.dlFail = was.relogin ? { id, kind: "signin" } : null; libClearFail(); }   // 上一次沒成的那句活不過這一次;key 被撤的那句留著
-  const r = await planSignIn(b);
+  const p = planSignIn(b);
+  libAgainSync();   // 鈕字這時才換成取消等待
+  const r = await p;
   if (!r) return;   // 這一按是取消:結果由開始登入那一按收
   const here = () => !$("lib").hidden && libEnv() === env && libBag().detail === id;
   if (r.ok) { LIB.ctaFocus = id; LIB.loginGo = go ? id : null; LIB.loginDirect = go && direct ? direct : null; LIB.loginFrom = from || null; if (LIB.loading) b.disabled = true; else libCtaFocusNow(); return; }   // 清單還在路上:這顆舊鈕再按會又登入一次
@@ -1183,7 +1186,7 @@ function libReportApply(rep, s) {
 function libCtaMain() { const c = $("lib-cta"); return c ? c.querySelector(".btn-fill, .btn-out") : null; }
 function libPaintCta(s) {
   const box = $("lib-cta"); if (!box) return;
-  const hadFocus = box.contains(document.activeElement);   // 重畫前焦點在鈕上:畫完還給新的主鈕(§3 末,同 libPurchase)
+  const hadFocus = box.contains(document.activeElement), hadAgain = hadFocus && document.activeElement.classList.contains("lib-again");   // 重畫前焦點在鈕上:畫完還給新的主鈕(§3 末,同 libPurchase)
   box.textContent = "";
   const c = libCtaOf(s), row = libEl("div", "row"), note = libEl("p", "note"); note.id = "lib-cta-note";
   const under = [];   // 直接開付款頁的鈕下那一行續扣,跟著鈕、不佔訊息槽
@@ -1278,7 +1281,7 @@ function libPaintCta(s) {
     e.append(m, libEl("span", "", t(libDlKey(LIB.dlFail.kind)))); box.appendChild(e);
   }
   libAgainSync();
-  if (hadFocus) { const b = box.querySelector("button:not(:disabled)"); if (b) b.focus(); }   // 停用的(下載中)接不了焦點:那條路由 libSend 自己還
+  if (hadFocus) { const b = (hadAgain && box.querySelector(".lib-again")) || box.querySelector("button:not(:disabled)"); if (b) b.focus(); }   // 停用的(下載中)接不了焦點:那條路由 libSend 自己還
 }
 
 

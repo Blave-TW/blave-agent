@@ -128,6 +128,11 @@ async function syncCase(reply, patch) {
     ok("等穩的起點:這次有安裝卡 → 引擎可用時不記(等 engDone 那行);沒出卡 → 引擎可用那一刻", withCard === null && typeof INTRO.readyAt === "number");
     ok("有安裝卡卻等不到 engDone:INTRO_READY_CAP_MS(10 秒)後照樣當作那行出現(不會這次永遠不彈,稽核 0158 I3)", /^const INTRO_READY_CAP_MS = 10000;$/m.test(src)
       && /else if \(INTRO\.readyAt == null\) setTimeout\(\(\) => \{ if \(INTRO\.readyAt == null && !INTRO\.done && typeof introReady === "function"\) introReady\(\); \}/.test(cutFn(src, "introEngineWatch"))); }
+  { // 等 Blave 登入中當作在跑:框不會蓋掉〔取消等待〕;登入結束自然再判
+    const I = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: false, acct: null, oauthPending: true, LIB: { pending: { size: 0 } }, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible" }, $: () => ({ hidden: false }) };
+    const f = new Function("ctx", "with (ctx) { " + cutFn(src, "introInputs") + " return introInputs; }")(I);
+    const on = f().running; I.oauthPending = false; const off = f().running;
+    ok("introInputs:等 Blave 登入中 running = true(introDecide 回 running、不彈),結束後 false", on === true && off === false && introDecide({ ...PASS, running: on }) === "running", JSON.stringify([on, off])); }
   ok("第一次看到工作頁的時間(wsAt)在 introInputs 記,只記一次", /if \(conn && INTRO\.wsAt == null\) INTRO\.wsAt = Date\.now\(\);/.test(cutFn(src, "introInputs")));
 
   // ④ main.js introCheck

@@ -125,7 +125,7 @@ function harness() {
   const L = { t: (k) => k, hit, planLoginBusy: false, signInLabel: (b, label) => { b.dataset.signin = label; b.textContent = label; return b; }, planSignIn: (x) => hit.push(["signin", x]), setOpen: () => { hit.push(["setOpen"]); return Promise.resolve(); }, setCat: () => hit.push(["setCat"]), planOpen: () => hit.push(["planOpen"]),
     libEl: () => btn() };
   vm.createContext(L);
-  vm.runInContext(cut(lib, "libSignInBtn") + "\nvar libTrack = () => {}, oauthGaveUp = () => true, libSync = () => {}, libCtaFocusNow = () => {}, libFocusFree = () => false, libCtaMain = () => null, libBag = () => ({ detail: 1 }), libEnv = () => 'local', libClearFail = () => {}, oauthPending = false, LIB = { dlFail: null, loading: false }, $ = () => ({ hidden: false });\n" + cut(lib, "libSignIn"), L);
+  vm.runInContext(cut(lib, "libSignInBtn") + "\nvar libTrack = () => {}, oauthGaveUp = () => true, libSync = () => {}, libCtaFocusNow = () => {}, libFocusFree = () => false, libCtaMain = () => null, libBag = () => ({ detail: 1 }), libEnv = () => 'local', libClearFail = () => {}, libAgainSync = () => {}, oauthPending = false, LIB = { dlFail: null, loading: false }, $ = () => ({ hidden: false });\n" + cut(lib, "libSignIn"), L);
   const lb = L.libSignInBtn(); lb.click();
   ok("策略庫詳情「登入 Blave」:直接 planSignIn(帶著自己這顆鈕)", hit.length === 1 && hit[0][0] === "signin" && hit[0][1] === lb, JSON.stringify(hit.map((h) => h[0])));
 
@@ -194,13 +194,17 @@ function harness() {
     vm.runInContext(["oauthAgain", "cnAgain", "againPaint"].map((n) => cut(app, n)).join("\n") + "\n" + ["libAgain", "libAgainSync"].map((n) => cut(lib, n)).join("\n"), A);
     const got = []; for (const a of [true, false, undefined, "throw"]) { A.answer = a; A.feat.length = 0; await A.cnAgain(); await A.libAgain(); got.push(A.feat.join("+")); }
     ok("重開成功才記(連結畫面 login_cn_again、策略詳情 login_lib_again);主行程說沒在等或丟例外都不記、不報錯", JSON.stringify(got) === JSON.stringify(["login_cn_again+login_lib_again", "", "", ""]), JSON.stringify(got));
-    const main = A.box.put({ signin: true });
+    const main = A.box.put({ signin: true, textContent: "oauth.cancel" });
     A.againPaint(); const s0 = [A.nodes["btn-blave-again"].hidden, A.box.kids.length];
     A.oauthPending = A.planLoginBusy = true; A.againPaint(); A.againPaint(); const s1 = [A.nodes["btn-blave-again"].hidden, A.box.kids.map((k) => k.textContent).join()];
     A.box.kids[1].focus(); A.oauthPending = A.planLoginBusy = false; A.againPaint(); const s2 = [A.nodes["btn-blave-again"].hidden, A.box.kids.length, A.document.activeElement === main];
     A.oauthPending = true; A.againPaint(); const s3 = [A.nodes["btn-blave-again"].hidden, A.box.kids.length]; A.nodes["btn-blave-again"].focus(); A.oauthPending = false; A.againPaint();
     ok("跟著等待旗標:沒在等不出;等待中各一顆(重畫不重複);結束收掉、焦點在它身上就還主鈕;連結畫面那條登入(只有 oauthPending)不影響策略詳情",
-      JSON.stringify([s0, s1, s2, s3]) === JSON.stringify([[true, 1], [false, ",oauth.again"], [true, 1, true], [false, 1]]) && A.document.activeElement === A.nodes["btn-blave"], JSON.stringify([s0, s1, s2, s3]));
+      JSON.stringify([s0, s1, s2, s3]) === JSON.stringify([[true, 1], [false, "oauth.cancel,oauth.again"], [true, 1, true], [false, 1]]) && A.document.activeElement === A.nodes["btn-blave"], JSON.stringify([s0, s1, s2, s3]));
+    A.box = mkBox(); A.box.put({ signin: true, textContent: "lib.bb.loginInstall" }); A.planLoginBusy = true; A.libAgainSync(); const twin = A.box.kids.length;
+    A.box.kids[0].textContent = "oauth.cancel"; A.libAgainSync(); const own = A.box.kids.map((k) => k.cls).join();
+    ok("主鈕還寫著登入(側欄開始的登入在等):它自己就是重開,不另放一顆;換成取消等待才放(hit44)", twin === 1 && own === ",btn-quiet hit44 lib-again", JSON.stringify([twin, own]));
+    ok("自己按的登入:planSignIn 換完鈕字才補那一顆(waitChanged 那次鈕字還是登入)", /const p = planSignIn\(b\);\n  libAgainSync\(\);[^\n]*\n  const r = await p;/.test(cut(lib, "libSignIn")));
     A.box = mkBox(); A.planLoginBusy = true; A.libAgainSync();
     ok("詳情主鈕不是登入鈕(已登入、打開這支):等待中也不出", A.box.kids.length === 0);
     ok("接線:acctPaintAcct 叫 againPaint(waitChanged 經過它)、libPaintCta 重畫完補一次;側欄膠囊走同一支 oauthAgain", /\n  againPaint\(\);/.test(cut(app, "acctPaintAcct")) && /\n  libAgainSync\(\);/.test(cut(lib, "libPaintCta")) && /if \(await oauthAgain\(\)\) \{ trackFeature\("login_side_again"\); return; \}/.test(cut(app, "sideCvClick"))); }
@@ -212,15 +216,37 @@ function harness() {
     const look = () => { P.paintBlaveBtn(); return P.b.textContent + ":" + P.b.dataset.mode; };
     const w1 = look(); P.oauthPending = false; const w0 = look(); P.oauthPending = true; P.conn.hidden = true; const w2 = look();
     ok("paintBlaveBtn:連結畫面上等待中重畫 = 取消等待、mode cancel;沒在等、或在設定裡等的照舊", w1 === "oauth.cancel:cancel" && w0 === "cn.blave.try:try" && w2 === "cn.blave.try:try", JSON.stringify([w1, w0, w2])); }
-  { const W2 = { hits: [], planLoginBusy: false, oauthPending: false, env: "local", detail: null, state: "signedOut", hiddenLib: true, btn: {}, libSignIn: (b, go, direct, from) => W2.hits.push([b === W2.btn, go, direct, from].join(":")) };
+  { const W2 = { hits: [], planLoginBusy: false, oauthPending: false, env: "local", detail: null, state: "signedOut", hiddenLib: true, btn: {}, libSignIn: (b, go, direct, from) => W2.hits.push([b === W2.btn, go, direct, from].join(":")), t: (k) => k, srSay: (x) => W2.hits.push("say:" + x) };
     Object.assign(W2, { libEnv: () => W2.env, libBag: () => ({ detail: W2.detail }), libCtaOf: () => ({ state: W2.state }), wcDetail: async (s) => { W2.hits.push("detail"); W2.hiddenLib = false; W2.detail = W2.land === undefined ? s.id : W2.land; if (W2.onDetail) W2.onDetail(); },
       $: (id) => (id === "lib" ? { hidden: W2.hiddenLib } : { querySelector: () => W2.btn }) });
     vm.createContext(W2); vm.runInContext(cut(wel, "wcSignIn"), W2);
     const go = async (o) => { const keep = Object.assign({}, { planLoginBusy: false, oauthPending: false, env: "local", state: "signedOut", land: undefined, onDetail: null }, o); Object.assign(W2, keep, { hits: W2.hits }); W2.hits.length = 0; await W2.wcSignIn({ id: 7 }); return W2.hits.join(); };
     const base = await go({}), busy = await go({ planLoginBusy: true, oauthPending: true }), other = await go({ oauthPending: true }), moved = await go({ land: 8 }), cloud = await go({ env: "cloud" }), late = await go({ onDetail: () => { W2.state = "free"; } });
-    ok("歡迎卡沒登入:切到詳情後直接按登入鈕;別的登入在等(那顆可能是取消)、已經換到別支、雲端視角、切過去那一刻已登入,都只停在詳情",
-      base === "detail,true:true::welcome" && [busy, other, moved, cloud, late].every((x) => x === "detail"), JSON.stringify([base, busy, other, moved, cloud, late])); }
+    ok("歡迎卡沒登入:切到詳情後直接按登入鈕、念給讀屏(oauth.opened);別的登入在等(那顆可能是取消)、已經換到別支、雲端視角、切過去那一刻已登入,都只停在詳情",
+      base === "detail,true:true::welcome,say:oauth.opened" && [busy, other, moved, cloud, late].every((x) => x === "detail"), JSON.stringify([base, busy, other, moved, cloud, late])); }
   ok("cn_shown:連結畫面開始偵測(不是回前景那次)就記;等 Blave 登入中的回前景重偵測不清掉「已在瀏覽器開啟」", /if \(!quiet && !\$\("view-connect"\)\.hidden\) trackFeature\("cn_shown"\);/.test(cut(app, "detectRun")) && /if \(quiet && !loginPending && !oauthPending\) setHint\(null\);/.test(cut(app, "detectRun")));
+  { // 按〔重新偵測〕(非 quiet)也不清等待句;沒在等照清
+    const run = async (pending, quiet) => { const D2 = { hints: 0, detectAt: 0, oauthPending: pending, loginPending: null, lastDetect: null, localReady: true, PKG: { auto: null, snap: null }, AK: null, document: { activeElement: null }, $: () => ({ hidden: true }), detectingRows() {}, setHint() { D2.hints++; }, paintRows() {}, trackFeature() {}, trackEvent() {}, Date, window: { blave: { detectAgents: async () => ({ claude: {}, codex: {} }) } } };
+      vm.createContext(D2); vm.runInContext(cut(app, "detectRun"), D2); await D2.detectRun(quiet); return D2.hints; };
+    const got = [await run(true, false), await run(false, false), await run(true, true), await run(false, true)];
+    ok("重新偵測:等 Blave 登入中不清「已在瀏覽器開啟」(按鈕與回前景都是);沒在等照清;登入成功進門前自己清(oauthPending 到 finally 才放)", got.join() === "0,1,0,1" && /setHint\(null\);[^\n]*\n    enterWorkspace\("blave", \{\}\);\n  \} catch/.test(cut(app, "blaveGoNow")), got.join()); }
+  { // B1:等待中本機變成可用、換了語言,取消後照現況重畫,不是還原開始那一刻的字;設定那顆照舊還原
+    const run = async (own) => { const G1 = { lang: "zh", LANG: "zh", hasToken: false, cur: null, localReady: false, oauthPending: false, feat: [], conn: { hidden: false }, b: { dataset: { mode: "try" }, textContent: "zh:cn.blave.try", isConnected: true, focus() {} }, reject: null,
+        t: (k) => G1.lang + ":" + k, document: { activeElement: null, querySelector: () => ({ classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} }) }, connectLock() {}, setHint() {}, waitChanged() {}, trackFeature() {}, trackEvent() {}, mktStart() {}, mktBack: () => false, oauthGaveUp: () => true, acctPaintAcct() {}, mdlPaint() {}, cnFreePaint() {}, cnFreeMode: () => !G1.localReady, enterWorkspace() {},
+        window: { blave: { hasBlaveToken: async () => false } }, oauthStart: () => new Promise((_, no) => { G1.reject = no; }) };
+      G1.other = { dataset: { mode: "m" }, textContent: "orig", isConnected: true, focus() {} };
+      G1.$ = (id) => (id === "btn-blave" ? G1.b : id === "view-connect" ? G1.conn : {});
+      vm.createContext(G1); vm.runInContext(cut(app, "paintBlaveBtn") + "\n" + cut(app, "blaveGoNow"), G1);
+      const p = G1.blaveGoNow(own ? G1.b : G1.other); await new Promise((r) => setTimeout(r, 0));
+      const mid = (own ? G1.b : G1.other).textContent; G1.localReady = true; G1.lang = "en"; G1.reject(new Error("OAUTH_CANCELLED")); await p;
+      return own ? [mid, G1.b.textContent, G1.b.dataset.mode, G1.b.className].join("|") : [mid, G1.other.textContent, G1.other.dataset.mode].join("|"); };
+    const a = await run(true), b2 = await run(false);
+    ok("等待結束:連結畫面那顆照現況(本機可用 → 用 Blave AI、描邊、mode use、當下語言);設定那顆還原原字", a === "zh:oauth.cancel|en:cn.blave.use|use|btn-out" && b2 === "zh:oauth.cancel|orig|m", JSON.stringify([a, b2])); }
+  { // 詳情重畫:焦點在〔重開授權頁〕上就還給它,不落到〔取消等待〕(再按 Enter 會把登入取消)
+    const pc = cut(lib, "libPaintCta");
+    ok("libPaintCta 重畫:重開鈕的焦點還給重開鈕", /hadAgain = hadFocus && document\.activeElement\.classList\.contains\("lib-again"\)/.test(pc) && pc.indexOf("libAgainSync();") < pc.indexOf('(hadAgain && box.querySelector(".lib-again"))') && /const b = \(hadAgain && box\.querySelector\("\.lib-again"\)\) \|\| box\.querySelector\("button:not\(:disabled\)"\); if \(b\) b\.focus\(\);/.test(pc)); }
+  { const strs = {}; vm.runInNewContext(read("strings.js") + "\nthis.S = STRINGS;", strs);
+    ok("字與樣式:oauth.opened 縮成一句(zh／en)、第二步兩顆文字鈕之間 16(gap 8 ＋ margin 8)", strs.S.zh["oauth.opened"] === "已在瀏覽器開啟授權頁" && strs.S.en["oauth.opened"] === "Authorization page opened in your browser" && /\.cn-wait \.btn-quiet \+ \.btn-quiet \{ margin-left: var\(--space-8\); \}/.test(read("app.css")) && /\.cn-wait \{ display: flex; align-items: center; gap: var\(--space-8\);/.test(read("app.css"))); }
 
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS");
   process.exit(red ? 1 : 0);

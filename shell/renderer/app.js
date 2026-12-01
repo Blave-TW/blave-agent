@@ -81,7 +81,7 @@ async function detectFresh() {
 async function detectRun(quiet) {
   detectAt = Date.now();
   if (!quiet && !$("view-connect").hidden) trackFeature("cn_shown");   // 連結畫面的曝光:帶出這個畫面的四處都緊接著 detect();外殼每日去重
-  if (!quiet) { detectingRows(); setHint(null); }
+  if (!quiet) { detectingRows(); if (!oauthPending) setHint(null); }   // 等 Blave 登入中:「已在瀏覽器開啟」那句還在講現在的事
   let d = null;
   try { d = await window.blave.detectAgents(); } catch (_) { d = null; }
   // 回前景那一次:提示句等結果回來才清(一回前景就抹掉,新的答案卻還沒到);途中又開始等登入就留著那一句
@@ -697,6 +697,7 @@ async function blaveGoNow(b) {
     await oauthStart(LANG, "blave");
     hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
     await window.blave.saveConnection({ kind: "blave" });
+    setHint(null);   // oauthPending 到 finally 才放,進門那次偵測不會替它清
     enterWorkspace("blave", {});
   } catch (e) {
     const m = (e && e.message) || "";
@@ -709,7 +710,8 @@ async function blaveGoNow(b) {
     else setHint({ text: code && t(code) !== code ? t(code) : (m || t("oauth.failed")) });
   } finally {
     oauthPending = false;
-    b.textContent = was; b.dataset.mode = wasMode;
+    // 連結畫面那顆照現況重畫:等待中可能換了語言、或本機剛登入好變成可用,還原開始那一刻的字會是錯的
+    if (b === $("btn-blave")) paintBlaveBtn(); else { b.textContent = was; b.dataset.mode = wasMode; }
     waitChanged();                           // 等待結束:兩個表面都要把「取消」換回來
   }
 }

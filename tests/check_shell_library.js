@@ -439,7 +439,7 @@ if (!process.versions.electron) {
       const F = Object.assign({ tracked: [], again: 0, synced: 0, focused: 0, LIB: { dlFail: null, loading: false, ctaFocus: null }, planLoginBusy: false, oauthPending: false, res: { ok: true }, detail: 101, free: true, libH: { hidden: false } }, o);
       const main = { focus: () => { F.focused++; } }; F.main = main;
       vm.createContext(F);
-      vm.runInContext(`var t = (k) => k, oauthAgain = async () => { again++; return true; }, oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libAgain") + "\nasync " + cutFn(src, "libSignIn"), F);
+      vm.runInContext(`var t = (k) => k, libAgainSync = () => {}, oauthAgain = async () => { again++; return true; }, oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libAgain") + "\nasync " + cutFn(src, "libSignIn"), F);
       return F;
     };
     let F = mk({ LIB: { dlFail: null, loading: true, ctaFocus: null } }); await F.libSignIn({});
@@ -459,6 +459,8 @@ if (!process.versions.electron) {
     ok("④前 key 被撤那句(X3):取消就留著;失敗換成 row.failed 但鈕仍是重新登入(relogin);再按一次取消,回到 key 被撤那句", x3c === "signin" && x3f.kind === "signinFailed" && x3f.relogin === true && F.LIB.dlFail.kind === "signin", JSON.stringify([x3c, x3f, F.LIB.dlFail]));
     F = mk({ res: undefined, planLoginBusy: true, oauthPending: true }); await F.libSignIn({ textContent: "oauth.cancel" });
     ok("④前 等待中再按(取消那一按):不記 login_lib、不收結果(結果由開始那一按收)", F.tracked.length === 0 && F.focused === 0 && F.synced === 0 && F.again === 0);
+    F = mk({ oauthPending: true }); await F.libSignIn({ textContent: "lib.bb.loginInstall" }, true); await new Promise((r) => setTimeout(r, 0));
+    ok("④前 聊天失效卡那條登入在等(只有 oauthPending):也是重開同一頁,不是死鈕", F.again === 1 && F.tracked.join() === "login_lib_again", JSON.stringify([F.again, F.tracked]));
     F = mk({ planLoginBusy: true, oauthPending: true }); await F.libSignIn({ textContent: "lib.bb.loginInstall" }, true); await new Promise((r) => setTimeout(r, 0));
     ok("④前 別處(側欄)的登入在等、這顆還寫著登入:重開同一頁(記 login_lib_again),不取消、不另起一次、不記 login_lib", F.again === 1 && F.tracked.join() === "login_lib_again" && F.LIB.ctaFocus === null && F.focused === 0, JSON.stringify([F.again, F.tracked]));
   })());

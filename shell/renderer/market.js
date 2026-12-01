@@ -89,7 +89,7 @@ function mktPaint() {
   const mb = (n) => (Math.max(0, Number(n) || 0) / 1e6).toFixed(1);
   let text = null, cancel = null, again = false;
   if (MKT.held) text = null;
-  else if (oauthPending) { text = t("row.opened"); again = true; cancel = () => window.blave.cancelOAuth(); }
+  else if (oauthPending) { text = t("oauth.opened"); again = true; cancel = () => window.blave.cancelOAuth(); }
   else if (loginPending) { text = ROWMSG[loginPending] === "opened" ? t("row.opened") : null; cancel = () => window.blave.cancelAgentLogin(); }
   else if (pk) text = pk.phase === "download" ? t("cn.pkgDl", { a: mb(pk.bytes), b: mb(pk.total) }) : t("cn.pkgInstall");
   // 下載進度每 250 ms 推一次:字沒變就不重建(取消鈕的焦點、讀屏不被洗)
@@ -101,7 +101,7 @@ function mktPaint() {
   const tx = document.createElement("span"); tx.textContent = text;
   const gap = document.createElement("span"); gap.className = "sp";
   w.append(sp, tx, gap);
-  const act = (label, on) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet"; b.textContent = label; b.addEventListener("click", on); w.appendChild(b); };
+  const act = (label, on) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet hit44"; b.textContent = label; b.addEventListener("click", on); w.appendChild(b); };
   if (again) act(t("oauth.again"), cnAgain);
   if (cancel) act(t("login.cancel"), cancel);
 }
