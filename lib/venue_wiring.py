@@ -31,7 +31,7 @@ import re
 import time
 from datetime import datetime
 
-from lib import venue_traits
+from lib import guard, venue_traits
 from lib.portfolio import load_portfolio_config, market_key, split_key, spot_scope
 try:
     from lib.winreplace import load_json, read_retry
@@ -1371,10 +1371,6 @@ def _norm_order(row):
     }
 
 
-# Our resting-order fingerprint: _cid() mints "rc" + a UTC microsecond
-# timestamp. A user's own manual order will not carry it, so the sweep can
-# cancel on match without touching anything the user placed themselves.
-_RC_CID_RE = re.compile(r"rc\d{12,}")
 
 
 def sweep_orphan_orders(on_each=None):
@@ -1405,7 +1401,8 @@ def sweep_orphan_orders(on_each=None):
             logging.warning(f"[venue_wiring] orphan sweep read failed: {e}")
             continue
         for row in rows:
-            if not _RC_CID_RE.search(str(row.get("client_order_id") or "")):
+            # ours only (guard.OWN_CID_RE): a user's own manual order never carries it
+            if not guard.OWN_CID_RE.search(str(row.get("client_order_id") or "")):
                 continue
             sym, oid = row.get("symbol"), row.get("order_id")
             if not sym or not oid:
@@ -1418,6 +1415,264 @@ def sweep_orphan_orders(on_each=None):
             except Exception as e:
                 logging.warning(f"[venue_wiring] orphan cancel {oid} failed: {e}")
     return n
+
+
+PROTECT_LEGS_PATH = "state/protect_legs.json"
+PROTECT_ALERT_EVERY_S = 6 * 3600
+PROTECT_LOCK_TELL_S = 600   # a chase / limit close of ours locks contracts for a moment: not told
+PROTECT_FULL_PASSES = 2     # passes in a row with every contract locked, and
+PROTECT_FULL_TELL_S = 60    # how long, before it is told (P1): passes can be seconds apart
+
+
+def _protect_words(vid, sym, side, reason, change):
+    """The machine's own Telegram line (a runtime without the events channel): the api push copy, zh."""
+    leg = f"{_label(vid)} 上 {sym} {'多單' if side == 'long' else '空單' if side == 'short' else ''}"
+    if reason == "partial" and vid == "bitunix":   # there it is the user's own stop
+        return (f"{leg}部位大小變了，你設的停損停利蓋不到整個部位。Blave 不改你設的單。"
+                f"要蓋到整個部位，請到 {_label(vid)} App 重設。")
+    if reason == "partial":
+        return (f"{leg}部位大小變了。有一張停損停利單本來就只蓋部分部位，Blave 不改它的數量。"
+                f"要它跟著新部位，請 agent 調整。")
+    if reason == "rejected":
+        head = f"🚨 {leg}的停損停利單觸發了，但交易所拒絕執行。部位還在，"
+        if change == "replaced":
+            return head + "Blave 已照目前可平的數量補掛。原因還不確定，補掛的單可能再被拒。要確認請 agent 查。"
+        return (head + "可能已經沒有停損。"
+                + ("價格已越過觸發價，Blave 現在不會補掛。" if change == "past"
+                   else "Blave 還沒補掛，能掛時會自動補，價格越過觸發價就不掛。")
+                + f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 換價位重掛。")
+    if reason == "rejected_gave_up":
+        return (f"🚨 {leg}的停損停利單多次觸發，都被交易所拒絕。Blave 不再自動補掛，部位可能沒有停損。"
+                f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 查。")
+    if reason == "restored":
+        return f"{leg}的停損停利已補掛上。"
+    if reason == "locked_full":
+        return (f"🚨 {leg}整個部位都被掛著的平倉單鎖住。停損停利觸發時可能被交易所拒絕，要當成沒有停損。"
+                f"平倉單撤掉後，停損停利就恢復。要馬上處理，請 agent 看那張平倉單。")
+    if reason == "locked":
+        return (f"⚠️ {leg}有一部分被掛著的平倉單鎖住。鎖住的部分，Blave 的停損停利蓋不到。"
+                f"平倉單成交或撤掉後，Blave 會自動補齊。")
+    if change not in ("up", "down"):
+        return (f"⚠️ {leg}的停損停利單數量沒能對齊，觸發時可能被交易所拒絕。"
+                f"Blave 每輪會自動重試，下單照常。要馬上處理，請 agent 查原因。")
+    gap = ("多出來的部分沒有交易所停損。" if change == "up"
+           else "停損單數量比部位多，觸發時可能被交易所拒絕。")
+    return (f"⚠️ {leg}部位大小變了，停損停利單還是舊數量。{gap}"
+            f"Blave 每輪會自動重試，下單照常。要馬上處理，請 agent 查原因。")
+
+
+def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past=None):
+    """protect_not_resized: reason 'failed' (retried every round), 'partial' (a stop covering part
+    of the leg, left as it is), 'locked' (contracts locked by a resting close: the stops cover the
+    rest), 'restored' (a refused stop is back after the user was told none stands) — P2;
+    'locked_full' (every contract locked: no stop can execute), 'rejected' (a stop triggered and
+    the venue refused it; replaced = a new one stands, else past = the price is past its trigger), 'rejected_gave_up' (refused too often:
+    no longer put back) — P1. change 'up' | 'down', None when the size did not change. The event, else (a runtime without
+    the events channel) the machine's own Telegram. Never raises."""
+    landed = None
+    try:
+        from lib.events import emit
+        landed = emit("protect_not_resized", venue=vid, symbol=str(sym)[:40], side=side,
+                      reason=reason, change=change, error=str(err)[:200] if err else None,
+                      replaced=replaced, past=past)
+    except Exception:
+        pass
+    if landed:
+        return
+    try:
+        from lib.notify import send_text
+        send_text(_protect_words(vid, sym, side, reason, "replaced" if replaced else "past" if past else change))
+    except Exception as e:
+        logging.warning(f"[venue_wiring] protect_not_resized notice dropped ({e})")
+
+
+def _save_protect_legs(state):
+    try:
+        from lib.winreplace import atomic_replace
+    except ImportError:  # half-updated workspace
+        atomic_replace = os.replace
+    os.makedirs(os.path.dirname(PROTECT_LEGS_PATH), exist_ok=True)
+    tmp = f"{PROTECT_LEGS_PATH}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    atomic_replace(tmp, PROTECT_LEGS_PATH)
+
+
+def _rejected_stops(vid, env, order, on_hold, tick):
+    """Stops the venue refused at their trigger: told (P1), put back when that still protects, else
+    tried again every pass until it is back or the position is gone. The user is told once that
+    none stands, once instead that Blave stops trying (rejected_gave_up), and once that it is back (restored)."""
+    find, put_back = getattr(order, "rejected_stops", None), getattr(order, "replace_rejected_stop", None)
+    if find is None or put_back is None:
+        return
+    try:
+        entries = find(env, on_each=tick)
+    except Exception as e:
+        logging.warning(f"[venue_wiring] {vid}: ended stops not checked ({e})")
+        return
+    for oid, rec in entries:
+        try:
+            sym, side, told = order.canonical_symbol(rec["symbol"]), rec["direction"], rec.get("told") or []
+            if on_hold:   # refused too often: that, not the pause, is what stops it
+                outcome, why = ("gave_up", None) if rec["tries"] >= order.REJECT_TRIES else ("pending", "paused")
+            else:
+                outcome, why = put_back(env, oid, rec, on_each=tick)
+            if outcome == "wait":
+                continue
+            if outcome == "gave_up":
+                logging.error(f"[venue_wiring] {vid} {sym} {side}: stop {oid} refused again ({rec.get('error')}), "
+                              f"no longer put back")
+                _protect_alert(vid, sym, side, "rejected_gave_up", None, rec.get("error"))
+            if outcome == "pending":
+                if "missing" not in told:
+                    logging.error(f"[venue_wiring] {vid} {sym} {side}: stop {oid} was refused at its trigger "
+                                  f"({rec.get('error')}), not put back: {why}")
+                    _protect_alert(vid, sym, side, "rejected", None, rec.get("error"), replaced=False,
+                                   past=why == "crossed")
+                    order.settle_rejected(oid, told="missing")
+                continue
+            if outcome == "replaced":
+                if "missing" in told:
+                    _protect_alert(vid, sym, side, "restored", None)
+                elif "replaced" not in told:
+                    _protect_alert(vid, sym, side, "rejected", None, rec.get("error"), replaced=True)
+            logging.info(f"[venue_wiring] {vid} {sym} {side}: refused stop {oid}: {outcome}")
+            order.settle_rejected(oid)
+        except Exception as e:
+            logging.error(f"[venue_wiring] {vid}: refused stop {oid} not settled ({e})")
+
+
+def resize_protection(on_each=None):
+    """The reconciler, after each completed round: on a venue whose stops close a fixed
+    quantity (venue_traits fixed_qty_stops), a leg whose size changed since the last pass
+    gets its whole-leg stops re-placed by its order lib for the new size
+    (resize_protective_orders). Whole-leg = at the size the stops were last aligned to
+    ('aligned': what the re-placed ones got — available, so less than the position while a LIMIT
+    close locks some — else the position when first seen). A leg with no stop is left alone; a
+    stop covering part of the leg is left as it is and told once per order id. A leg seen for the
+    first time, or one gone flat, is only recorded. The same re-placing runs with the size unchanged
+    when the order lib's stop_alignment says a stop is over what the leg can close now (the venue
+    takes it and refuses it at its trigger) or can have its count back; contracts locked for
+    PROTECT_LOCK_TELL_S are told once per lock (all of them, PROTECT_FULL_PASSES in a row and PROTECT_FULL_TELL_S: P1). A stop refused at its trigger
+    (_rejected_stops) is told at once (P1), held or not, and put back when that still protects. Nothing is placed while
+    orders are held (HALT, the restart stop, an account hold): the old size stays recorded, so the
+    change is taken up after 啟動下單. A failure keeps the old size too (retried next pass), told at most once per leg per
+    PROTECT_ALERT_EVERY_S. Then the replaced-stop record is pruned (only here). Returns the legs
+    re-placed; a position read that fails raises."""
+    tick = on_each if callable(on_each) else (lambda: None)
+    env = read_env()
+    vid = detect_venue(env)
+    if vid is None or not venue_traits.has(vid, "fixed_qty_stops"):
+        return []
+    order = importlib.import_module(f"lib.order_{vid}")
+    resize = getattr(order, "resize_protective_orders", None)
+    if resize is None:
+        logging.warning(f"[venue_wiring] {vid} declares fixed_qty_stops but lib.order_{vid} "
+                        f"has no resize_protective_orders — stops not re-sized")
+        return []
+    on_hold = bool(guard.halted() or guard.restart_stopped() or guard.account_held(vid))
+    _rejected_stops(vid, env, order, on_hold, tick)
+    if on_hold:
+        return []
+    tick()
+    acct = importlib.import_module(f"lib.account_{vid}")
+    now = {f"{p['symbol']}|{p['side']}": float(p.get("size") or 0)
+           for p in acct.get_positions(env) if float(p.get("size") or 0) > 0}
+    try:
+        state = load_json(PROTECT_LEGS_PATH)
+    except FileNotFoundError:
+        state = {}
+    except (OSError, ValueError) as e:
+        logging.warning(f"[venue_wiring] {PROTECT_LEGS_PATH} unreadable ({e}) — sizes recorded afresh")
+        state = {}
+    if not isinstance(state, dict) or state.get("venue") != vid:
+        state = {}
+    prev, alerted = state.get("legs") or {}, state.get("alerted") or {}
+    was_aligned, told = state.get("aligned") or {}, state.get("partial_told") or {}
+    since = state.get("locked_since") or {}
+    legs, done = dict(now), []
+    fit = {}
+    if getattr(order, "stop_alignment", None):
+        tick()
+        try:
+            fit = {f"{s}|{d}": v for (s, d), v in order.stop_alignment(env).items()}
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid}: stops not checked against available ({e})")
+            fit = None
+    # since = when part of what a leg's stops cover got locked, full = passes in a row with all of it
+    # locked, and since when. A leg one read did not list (an empty answer) keeps both, and what it was told
+    full, gone = state.get("full_locked") or {}, state.get("gone") or {}
+    gone = {k: int(gone.get(k) or 0) + 1 for k in {*since, *full, *gone, *(a.rsplit("|", 1)[0] for a in alerted)} - set(now)}
+    kept = {k for k, n in gone.items() if n < 2}
+    short = {k: v["short"] and v["available"] >= 1 for k, v in (fit or {}).items()}
+    since = {k: float(since.get(k) or time.time()) for k in {*since, *short}
+             if (k in now or k in kept) and short.get(k, k in since)}
+    for k, v in (fit or {}).items():   # [passes, since when]
+        n, t0 = full.get(k) or (0, time.time())
+        full[k] = [n + 1, t0] if v["available"] < 1 else None
+    full = {k: v for k, v in full.items() if v and (k in now or k in kept)}
+    aligned = {k: was_aligned.get(k, prev[k] if k in prev else v) for k, v in now.items()}
+
+    def tell(key, sym, side, reason, change, err=None):
+        stamp = f"{key}|{reason}"
+        if time.time() - float(alerted.get(stamp) or 0) >= PROTECT_ALERT_EVERY_S:
+            alerted[stamp] = time.time()
+            _protect_alert(vid, sym, side, reason, change, err)
+
+    for key, size in sorted(now.items()):
+        was = prev.get(key)
+        changed = bool(was) and not math.isclose(was, size, rel_tol=1e-9, abs_tol=1e-12)
+        leg = (fit or {}).get(key) or {}
+        sym, side = key.rsplit("|", 1)
+        for reason, on, due in (("locked", key in since, time.time() - since.get(key, time.time()) >= PROTECT_LOCK_TELL_S),
+                                ("locked_full", key in full, key in full and full[key][0] >= PROTECT_FULL_PASSES
+                                 and time.time() - full[key][1] >= PROTECT_FULL_TELL_S)):
+            if not on:
+                alerted.pop(f"{key}|{reason}", None)
+            elif due and f"{key}|{reason}" not in alerted:
+                alerted[f"{key}|{reason}"] = time.time()
+                _protect_alert(vid, sym, side, reason, None)
+        if leg.get("held") and leg["available"] < 1:
+            if changed:
+                legs[key] = was   # no stop can execute: taken up when the lock goes
+            continue
+        if not changed and not leg.get("off"):
+            continue
+        change = None if not changed else "up" if size > was else "down"
+        tick()
+        try:
+            res = resize(env, sym, side, was_qty=aligned[key], on_each=tick)
+        except Exception as e:
+            legs[key] = was if was else size
+            logging.error(f"[venue_wiring] {vid} {key}: stops not re-sized for {size} ({e})")
+            tell(key, sym, side, "failed", change, e)
+            continue
+        alerted.pop(f"{key}|failed", None)
+        aligned[key] = res["aligned"] if res and res.get("aligned") else size
+        if res and res.get("replaced"):
+            done.append(key)
+            logging.info(f"[venue_wiring] {vid} {key}: stops re-placed for {size} ({res})")
+        partial = [str(x) for x in (res or {}).get("partial") or []]
+        moved = {a: b for a, b in (res or {}).get("replaced") or []}   # re-placed: told before stays told
+        told[key] = [moved.get(x, x) for x in told.get(key) or []]
+        if partial and changed:
+            logging.info(f"[venue_wiring] {vid} {key}: stop(s) {partial} cover part of the leg — left")
+            if set(partial) - set(told.get(key) or []):
+                _protect_alert(vid, sym, side, "partial", change)
+            told[key] = sorted({*partial, *(x for x in told[key] if x in moved.values())})
+    prune = getattr(order, "prune_successors", None)
+    if prune is not None:
+        tick()
+        try:
+            prune(env)
+        except Exception as e:
+            logging.warning(f"[venue_wiring] {vid}: replaced-stop record not pruned ({e})")
+    _save_protect_legs({"venue": vid, "legs": legs, "aligned": {k: v for k, v in aligned.items() if k in legs},
+                        "locked_since": since, "full_locked": full, "gone": {k: gone[k] for k in kept},
+                        "partial_told": {k: v for k, v in told.items() if k in legs and v},
+                        "alerted": {k: v for k, v in alerted.items()
+                                    if k.rsplit("|", 1)[0] in legs or k.rsplit("|", 1)[0] in kept}})
+    return done
 
 
 def _paper_contract_row(env, sym):

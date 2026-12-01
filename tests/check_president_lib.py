@@ -1810,6 +1810,10 @@ UNREACHED = {
     "get_bbo": "auto-wire", "get_position_mode": "auto-wire", "_position_mode": "auto-wire",
     "_position_rows": "auto-wire", "get_open_orders": "auto-wire / close_symbol (perp only)",
     "sweep_orphan_stops": "auto-wire (optional, hasattr — StockCoin's orphan STOP sweep)",
+    "resize_protective_orders": "auto-wire, venue_traits fixed_qty_stops only (venue_wiring.resize_protection)",
+    "stop_alignment": "auto-wire, fixed_qty_stops only (venue_wiring.resize_protection, getattr)",
+    "settle_rejected": "auto-wire, fixed_qty_stops only (venue_wiring._rejected_stops, behind rejected_stops)",
+    "canonical_symbol": "auto-wire, fixed_qty_stops only (venue_wiring._rejected_stops, behind rejected_stops)",
     "resolve_unknown_order": "venue_wiring.query_parked_order (optional, hasattr — falls back to get_order)",
     # spot inventory: a futures account has none
     "get_spot_balances": "spot", "get_spot_price": "spot", "place_spot_market_order": "spot",

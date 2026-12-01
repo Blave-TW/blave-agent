@@ -12,6 +12,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **存金額擋「程式在最後一次成功回測之後改過」的策略(`command_listener._stale_backtest_refusal`,新碼 `STALE_BACKTEST`;spec agent-no-synthetic-klines §4.3)**:被拒的回測(偷看未來、END 釘死、換月遮罩)不寫新的 stats.json,舊的 v1 還在選擇策略框裡,配了金額 live 跑的卻是被拒的 v2。這次才從沒金額變成有金額的策略,`strategy.py` 要對得上 versions index 的 `current`(或 index 裡存過的任一版,涵蓋對話裡改過名、index 還是舊雜湊的),對不上就拒;不看綁哪個所,模擬也擋。唯讀、不載入 workspace 的 `lib.strategy`(跟 `_refresh_plan`／`_file_is_version` 同一套讀法)。沒出過版本、index 讀不到、Type B 不判。網頁與電腦版畫面句同輪出,對不到的碼兩邊照原句顯示。
 - **回合收場送 `bt_flagged` chunk(`agent_turn.iterate_turn_end`、`bt_flag_chunks`;spec 同上 §6)**:lib 的 runner 在回測沒有成功的 lib fetch(`no_source`)、或交易價不在這次抓到的 lib 價格裡(`nomatch`)時記進這一輪的迭代帳,收場前讀出、一筆一則(最多 20)、先於 `auto_iter`;收場的靜默重跑不算。只有有迭代帳的回合(電腦版、雲端網頁)送得出;Telegram、排程、報告回合量不到。api 白名單先上(api `b2b57cc4`)。
+- **`venue_traits` 的 `fixed_qty_stops` 說明補上 `resize_protective_orders` 的介面(`was_qty`、`on_each`、partial)**:只有說明字,兩份同改,runtime 沒有程式讀它。
+- **`venue_traits` 加 `fixed_qty_stops`(StockCoin;lib 與 runtime 兩份同改)**:標記「停損／止盈照掛單當時的數量、不跟倉位」的交易所,給 workspace 的 `lib.venue_wiring.resize_protection` 讀(倉位大小變了就把 lib 掛的停損照新數量重掛)。runtime 這邊沒有任何程式讀它,只為維持兩份逐位元相同(`tests/check_venue_traits.py`);隨下一版 runtime 帶,不必單獨發。
 
 ## 1.1.179 — 2026-12-01(live strategies chunk 砍欄位前補 has_backtest、has_trades)
 

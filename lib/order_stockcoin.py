@@ -60,8 +60,10 @@ StockCoin facts:
   stop would close the next position on that leg. This lib cancels them: a
   close that leaves the leg at zero (get_order on the closing order), and every
   reconcile round for a leg holding nothing (sweep_orphan_stops — also a
-  take-profit left behind after its stop-loss fired). A partial close leaves
-  them at their placed size.
+  take-profit left behind after its stop-loss fired). A size change leaves
+  them at their placed size: resize_protective_orders re-places this lib's
+  own, run by the reconciler after a round (lib.venue_wiring.resize_protection,
+  venue_traits fixed_qty_stops).
 """
 
 import hashlib
@@ -80,10 +82,12 @@ from urllib3.exceptions import NewConnectionError
 from lib import guard
 from lib.account_stockcoin import multiplier
 try:
-    from lib.winreplace import atomic_replace, load_json
-except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or without load_json)
+    from lib.winreplace import atomic_replace
+except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
-
+try:
+    from lib.winreplace import load_json
+except ImportError:  # half-updated workspace (lib/winreplace.py without load_json): no read retry
     def load_json(path, **open_kw):
         with open(path, **open_kw) as f:
             return json.load(f)
@@ -686,8 +690,8 @@ def _report_stops_failure(symbol, direction, err):
     machine's notifier, once per cooldown for the same reason."""
     vsym = venue_symbol(symbol)
     sym = canonical_symbol(vsym)
-    msg = (f"{sym} {direction} 已平倉，但 StockCoin 上這一腿的止損／止盈單撤不掉，請到 StockCoin App "
-           f"手動撤掉，否則之後同一腿再開倉時可能被它平掉（stockcoin {vsym}: {err}）")
+    msg = (f"{sym} {'多單' if direction == 'long' else '空單'}已平倉，但 StockCoin 上的停損停利單撤不掉。"
+           f"之後同方向再開倉，可能被它平掉。Blave 每輪會再撤，一直撤不掉請 agent 查（stockcoin {vsym}: {err}）")
     logging.error(msg)
     try:
         guard.audit("stops_cancel_failed", symbol=vsym, direction=direction, error=str(err)[:200])
@@ -738,136 +742,13 @@ def _cancel_stops_if_flat(env, symbol, direction, stops=None):
         return _report_stops_failure(symbol, direction, e)
 
 
-# Stops seen open on this venue, one file per orderId, so one that is refused at its trigger can be
-# told: a STOP for more contracts than the leg has available is taken when placed and ends
-# ORDER_REJECTED with nothing closed when it triggers (live 2026-12-01: 3 over 2 available, 3 over a
-# position of 2; 2 over 2 filled) — it just leaves the open list. Read-only on the venue.
-STOP_WATCH_DIR = "state/stockcoin_stop_watch"
-STOP_WATCH_READS = 3          # ended stops asked per round; the first failed read ends the round's asking
-STOP_WATCH_MISSING = 3        # explicit "no such order" answers (a failed read is none), and
-STOP_WATCH_MISSING_S = 1800   # how long they went on, before one is forgotten: the query side can lag
-STOP_WATCH_FLAT = 2           # rounds its leg must read zero: one empty read of the positions is not a close
-# every status word seen on a STOP row (live); its time is when that status was reached
-_STOP_ENDS = {"ORDER_FILLED": "filled", "ORDER_REJECTED": "rejected", "ORDER_CANCELED": "canceled"}
-
-
-def _watch_stop(order_id, vsym, side, **rec):
-    try:
-        os.makedirs(STOP_WATCH_DIR, exist_ok=True)
-        tmp = f"{STOP_WATCH_DIR}.{order_id}.{os.getpid()}.tmp"   # beside the directory: a listing never shows it
-        with open(tmp, "w") as f:
-            json.dump({**rec, "symbol": vsym, "side": side}, f)
-        atomic_replace(tmp, os.path.join(STOP_WATCH_DIR, str(order_id)))
-    except OSError as e:
-        logging.warning(f"stockcoin: stop {order_id} not watched ({e})")
-
-
-def _unwatch_stop(order_id):
-    try:
-        os.remove(os.path.join(STOP_WATCH_DIR, str(order_id)))
-    except OSError:
-        pass
-
-
-def _report_stop_refused(vsym, direction, order_id):
-    """The user is told through the order-failure path (order_errors row, platform P1) and, once per
-    cooldown for the same reason, the machine's notifier. True = it reached one of them."""
-    sym = canonical_symbol(vsym)
-    msg = (f"{sym} {'多單' if direction == 'long' else '空單'}的停損停利單觸發了，但 StockCoin 拒絕執行。"
-           f"部位還在，可能已經沒有停損。要平倉請直接到 StockCoin 平，要留著請 agent 換價位重掛"
-           f"（stockcoin {vsym}: STOP {order_id} ORDER_REJECTED）")
-    logging.error(msg)
-    told = False
-    try:
-        guard.audit("stop_rejected", symbol=vsym, direction=direction, order_id=order_id)
-    except Exception:
-        pass
-    try:
-        from lib import portfolio
-        portfolio._record_order_error(sym, "stockcoin", msg, repeat=False)
-        told = True
-    except Exception as e:
-        logging.error(f"stockcoin {vsym}: refused stop not recorded ({e})")
-    try:
-        if portfolio._order_error_fresh(sym, msg, "protective"):
-            from lib import notify
-            notify.send_text(f"🚨 {msg}")
-            told = True
-    except Exception as e:
-        logging.error(f"stockcoin {vsym}: refused stop not sent ({e})")
-        try:   # it did not go out: the cooldown must not eat the next try
-            portfolio._order_error_notified.pop((sym, "protective"), None)
-        except Exception:
-            pass
-    return told
-
-
-def watch_stops(env, stops):
-    """Every reconcile round, off the round's open STOP list: closing stops are noted, and one noted
-    earlier that has left the list is asked how it ended. Refused with its leg still held → told, and
-    only then forgotten; filled, cancelled, or the leg at zero STOP_WATCH_FLAT rounds → forgotten;
-    unreadable → asked again, the longest-unasked first. Places and cancels nothing. Never raises."""
-    try:
-        live = {x["order_id"]: x for x in stops}
-        try:
-            known = set(os.listdir(STOP_WATCH_DIR))
-        except FileNotFoundError:
-            known = set()
-        for oid, x in live.items():
-            side = str(x.get("side") or "").upper()
-            if oid not in known and side in ("SELL_CLOSE", "BUY_CLOSE"):
-                _watch_stop(oid, venue_symbol(x["symbol"]), side)
-        gone = []
-        for oid in known - set(live):
-            try:
-                rec = load_json(os.path.join(STOP_WATCH_DIR, oid))
-                vsym, side = rec.pop("symbol"), rec.pop("side")
-                gone.append((rec.get("asked") or 0, oid, vsym, side, rec))
-            except (OSError, ValueError, KeyError, AttributeError, TypeError):
-                _unwatch_stop(oid)
-        for _, oid, vsym, side, rec in sorted(gone, key=lambda g: g[:2])[:STOP_WATCH_READS]:
-            rec["asked"] = time.time()
-            _watch_stop(oid, vsym, side, **rec)
-            try:
-                raw = _request("GET", ORDER_PATH, env, {"symbol": vsym, "orderId": oid, "orderType": "STOP"}) or {}
-                end = _STOP_ENDS.get(str(raw.get("status") or "").upper())
-            except StockcoinError as e:
-                if e.code == NO_SUCH_ORDER:
-                    rec["missing"] = (rec.get("missing") or 0) + 1
-                    rec["missing_since"] = rec.get("missing_since") or time.time()
-                    if rec["missing"] >= STOP_WATCH_MISSING and time.time() - rec["missing_since"] >= STOP_WATCH_MISSING_S:
-                        _unwatch_stop(oid)
-                    else:
-                        _watch_stop(oid, vsym, side, **rec)
-                    continue
-                if e.code not in _CANCEL_GONE:
-                    raise
-                end = "canceled"
-            if end is None:   # still open (a page that cut it off), or a word not seen yet
-                continue
-            direction = "long" if side == "SELL_CLOSE" else "short"
-            if end == "rejected":
-                if _leg_held(env, vsym, direction) > 0:
-                    if not _report_stop_refused(vsym, direction, oid):
-                        _watch_stop(oid, vsym, side, **{**rec, "flat": 0})
-                        continue
-                else:
-                    rec["flat"] = (rec.get("flat") or 0) + 1
-                    if rec["flat"] < STOP_WATCH_FLAT:
-                        _watch_stop(oid, vsym, side, **rec)
-                        continue
-            _unwatch_stop(oid)
-    except Exception as e:
-        logging.warning(f"stockcoin: stops not checked for refusals this round ({e})")
-
-
 def sweep_orphan_stops(env, positions=None):
     """Every reconcile round (lib.venue_wiring.auto_get_positions): cancel the
     STOP orders of any leg that holds nothing — the venue keeps a leg's stops
     when the position goes away, including when one of a stop-loss /
     take-profit pair fires and the other is left behind. `positions` = the
     round's account_stockcoin.get_positions rows; each candidate leg is
-    re-read before anything is cancelled. Then watch_stops. Never raises. Returns the legs swept."""
+    re-read before anything is cancelled. Never raises. Returns the legs swept."""
     try:
         stops = get_open_algo_orders(env)
     except Exception as e:
@@ -885,7 +766,6 @@ def sweep_orphan_stops(env, positions=None):
         res = _cancel_stops_if_flat(env, sym, d, stops)
         if isinstance(res, list):
             swept.append((sym, d))
-    watch_stops(env, stops)
     return swept
 
 
@@ -1081,7 +961,7 @@ def cancel_order(env, symbol, order_id=None, client_order_id=None):
     return {"status": status, "order_id": str((res or {}).get("orderId") or order_id)}
 
 
-def cancel_algo_order(env, symbol, order_id):
+def _cancel_stop(env, symbol, order_id):
     """Cancel one STOP order (its own list: orderType=STOP)."""
     try:
         res = _request("DELETE", "/futures/order", env,
@@ -1098,8 +978,181 @@ def cancel_algo_order(env, symbol, order_id):
             "order_id": str(order_id)}
 
 
+# resize_protective_orders replaces a stop with one under a new orderId; a strategy or monitor
+# holding the old id cancels it to move its stop. {old id: new id}, so that cancel takes the stop
+# that stands in for it too (and its own successor, after a second resize). While the reconciler
+# runs only it writes it (_note_successor, prune_successors); a strategy process only reads, so two
+# writers never overwrite each other's update. (A Type B script running without the reconciler
+# writes it through its own resize_protective_orders call.)
+SUCCESSORS_PATH = "state/stockcoin_stop_successors.json"
+SUCCESSORS_MAX = 500
+# Every stop of ours, one JSON file per orderId (any process adds one without rewriting another's),
+# until it is seen to have ended. kind 'whole' follows the leg, 'part' covers `want` contracts,
+# None = placed before the record existed (sorted by its count). above = it rests over the price.
+# A stop for more contracts than the leg's `available` is taken when placed and ends ORDER_REJECTED
+# with nothing executed when it triggers (live 2026-12-01, over available by a lock and over the position itself; one at
+# exactly available filled) — it just leaves the open list, so
+# rejected_stops asks how each missing one ended.
+STOP_RECORDS_DIR = "state/stockcoin_stops"
+# A stop refused at its trigger whose leg is still held, until it is put back or the position goes.
+REJECTED_DIR = "state/stockcoin_rejected"
+REJECT_READS_MAX = 20   # ended stops read per pass
+REJECT_READ_TRIES = 3   # explicit "no such order" answers (a failed read is none), and
+REJECT_READ_MS = 1800 * 1000   # how long they went on, before a record goes: the query side can lag
+FLAT_PASSES = 2         # passes a leg must read zero: one empty read of the positions is not a close
+REJECT_TRIES = 3        # refusals of one stop before it is no longer put back
+REJECT_WINDOW_MS = 24 * 3600 * 1000   # a refusal this long after the last one starts over
+# the open STOP list's page size (_open_rows limit): a reply this long may be cut off
+OPEN_LIST_LIMIT = 500
+
+
+def _write_stop(where, order_id, content):
+    try:
+        os.makedirs(where, exist_ok=True)
+        tmp = f"{where}.{order_id}.{os.getpid()}.tmp"   # beside the directory: a listing never shows it
+        with open(tmp, "w") as f:
+            json.dump(content, f)
+        atomic_replace(tmp, os.path.join(where, str(order_id)))
+        return True
+    except OSError as e:
+        logging.warning(f"stockcoin: stop {order_id} not recorded in {where} ({e})")
+        return False
+
+
+def _drop_stop(where, order_id):
+    try:
+        os.remove(os.path.join(where, str(order_id)))
+    except OSError:
+        pass
+
+
+def _stop_ids(where):
+    try:
+        return set(os.listdir(where))
+    except FileNotFoundError:
+        return set()
+    except OSError as e:
+        logging.error(f"stockcoin: {where} unreadable ({e}) — stops there matched by count only")
+        return set()
+
+
+def _stop_rec(order_id, where=STOP_RECORDS_DIR):
+    try:
+        rec = load_json(os.path.join(where, str(order_id)))
+        return rec if isinstance(rec, dict) else None
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        logging.error(f"stockcoin: {where}/{order_id} unreadable ({e})")
+        return None
+
+
+def _acct(env):
+    """Which key a record belongs to: a stop recorded under another account is not put back here."""
+    return hashlib.sha256(_creds(env)[0].encode()).hexdigest()[:12]
+
+
+def _record_stop(env, order_id, vsym, direction, trigger, above, kind, qty, want=None, like=None, leg=None, **extra):
+    """like = the record of the stop this one replaces: when it was born, its refusals, what the user
+    was told. leg = {'held', 't'}: the leg's contracts at a read begun at t (venue ms), what its fills
+    are counted from."""
+    like = like or {}
+    _write_stop(STOP_RECORDS_DIR, order_id, {
+        "symbol": vsym, "direction": direction, "trigger": str(trigger), "above": above, "kind": kind,
+        "qty": int(qty), "want": None if want is None else int(want), "acct": _acct(env), "leg": leg,
+        "born": like.get("born") or _now_ms(), "tries": like.get("tries") or 0,
+        "last_reject": like.get("last_reject"), "told": like.get("told") or [], **extra})
+
+
+def _successors():
+    try:
+        got = load_json(SUCCESSORS_PATH)
+        return got if isinstance(got, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        logging.error(f"stockcoin: {SUCCESSORS_PATH} unreadable ({e}) — replaced stop ids not followed")
+        return {}
+
+
+def _save_successors(succ):
+    while len(succ) > SUCCESSORS_MAX:
+        del succ[next(iter(succ))]
+    os.makedirs(os.path.dirname(SUCCESSORS_PATH), exist_ok=True)
+    tmp = f"{SUCCESSORS_PATH}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(succ, f)
+    atomic_replace(tmp, SUCCESSORS_PATH)
+
+
+def _note_successor(old_id, new_id):
+    succ = _successors()
+    succ.pop(str(old_id), None)
+    succ[str(old_id)] = str(new_id)
+    _save_successors(succ)
+
+
+def _chain(succ, order_id):
+    chain, cur = [], str(order_id)
+    while cur in succ and len(chain) < 20:
+        cur = succ[cur]
+        chain.append(cur)
+    return chain
+
+
+def _owner_cancel(env, symbol, order_id):
+    """Cancelled by its owner: its record goes once the stop is gone, not before (a cancel that fails
+    leaves a stop that must keep its kind); while the venue only accepted the cancel it is marked, so
+    a refusal in between is not put back. One refused at its trigger is no longer put back."""
+    _drop_stop(REJECTED_DIR, order_id)
+    res = _cancel_stop(env, symbol, order_id)
+    if res["status"] == "cancel_accepted":
+        rec = _stop_rec(order_id)
+        if rec:
+            _write_stop(STOP_RECORDS_DIR, order_id, {**rec, "owner_cancel": True})
+    else:
+        _drop_stop(STOP_RECORDS_DIR, order_id)
+    return res
+
+
+def cancel_algo_order(env, symbol, order_id):
+    """Cancel one STOP order, and the stops resize_protective_orders put in its place (each
+    under 'successors'). Reads the successor record only; prune_successors drops the chain later."""
+    chain = _chain(_successors(), order_id)
+    out = _owner_cancel(env, symbol, order_id)
+    if chain:
+        out["successors"] = [_owner_cancel(env, symbol, oid) for oid in chain]
+    return out
+
+
+def prune_successors(env):
+    """The reconciler, once a pass: drop every successor chain whose last stop is no longer open
+    (cancelled or fired) — following it can cancel nothing. A read that fails, comes back empty (a
+    venue answering nothing would wipe every chain) or fills a whole page (may be cut off) leaves
+    the record as it is. Returns the entries dropped."""
+    succ = _successors()
+    if not succ:
+        return 0
+    rows = _open_rows(env, None, "STOP")
+    if not isinstance(rows, list) or not rows or len(rows) >= OPEN_LIST_LIMIT:
+        return 0
+    live = {str(o.get("orderId") or "") for o in rows} | _stop_ids(REJECTED_DIR)
+    ends = {k: (_chain(succ, k) or [k])[-1] for k in succ}
+    keep = {k: v for k, v in succ.items() if ends[k] in live}
+    if len(keep) != len(succ):
+        _save_successors(keep)
+    return len(succ) - len(keep)
+
+
 def cancel_protective_orders(env, symbol):
     """Cancel every STOP order on the symbol. Returns the cancel results."""
+    for oid in _stop_ids(REJECTED_DIR):
+        if (_stop_rec(oid, REJECTED_DIR) or {}).get("symbol") == venue_symbol(symbol):
+            _drop_stop(REJECTED_DIR, oid)
+    for oid in _stop_ids(STOP_RECORDS_DIR):   # one refused before this, not seen yet
+        rec = _stop_rec(oid) or {}
+        if rec.get("symbol") == venue_symbol(symbol):
+            _write_stop(STOP_RECORDS_DIR, oid, {**rec, "owner_cancel": True})
     return [cancel_algo_order(env, symbol, o["order_id"])
             for o in get_open_algo_orders(env, symbol)]
 
@@ -1219,8 +1272,11 @@ def place_protective_orders(env, symbol, direction, qty=None, sl_price=None,
     vsym = venue_symbol(symbol)
     placed = {}
     try:
+        leg = None
         if qty is None:
-            n = _available(env, vsym, direction)
+            t = _now_ms()
+            held, n, _ = _leg_row(env, vsym, direction)
+            leg = {"held": int(held), "t": t, "t2": _now_ms()}
         else:
             n = _to_contracts(qty, Decimal(str(get_contract_rules(env, symbol)["contract_value"])))
         if n < 1:
@@ -1236,7 +1292,8 @@ def place_protective_orders(env, symbol, direction, qty=None, sl_price=None,
             if not (o or {}).get("orderId"):
                 raise StockcoinError(f"stockcoin {vsym}: {kind} reply has no orderId ({str(o)[:160]})")
             placed[kind] = {"algoId": str(o["orderId"]), "raw": o}
-            _watch_stop(o["orderId"], vsym, side)
+            _record_stop(env, o["orderId"], vsym, direction, trigger, (kind == "tp") == (direction == "long"),
+                         "whole" if qty is None else "part", n, None if qty is None else n, leg=leg)
     except guard.Halted as e:
         wanted = [k for k, p in (("sl", sl_price), ("tp", tp_price)) if p is not None]
         raise ProtectionFailed(
@@ -1251,6 +1308,450 @@ def place_protective_orders(env, symbol, direction, qty=None, sl_price=None,
             raise ProtectionFailed(f"{symbol} {direction}: protective order(s) {missing} accepted "
                                    f"but NOT in the open STOP list — position may be naked")
     return placed
+
+
+def _own_stops(env, vsym, side):
+    """Open STOP rows this lib placed on the leg (clientOrderId = guard.OWN_CID_RE whole: this
+    venue takes no prefix). A stop the user placed in the app is not among them. The open list's
+    clientOrderId / origQty (contracts) fields: venue doc §4.6, not yet read off a live key."""
+    return [o for o in _open_rows(env, vsym, "STOP")
+            if o.get("symbol") == vsym and str(o.get("side") or "").upper() == side
+            and guard.OWN_CID_RE.fullmatch(str(o.get("clientOrderId") or ""))]
+
+
+# every status word seen on a STOP row (live); ORDER_NEW = still open
+_STOP_ENDS = {"ORDER_FILLED": "filled", "ORDER_REJECTED": "rejected", "ORDER_CANCELED": "canceled"}
+
+
+def _stop_end(env, vsym, order_id):
+    """(how a STOP no longer in the open list ended, its row): 'filled' | 'rejected' (it triggered
+    and the venue refused the close, nothing executed) | 'canceled' | 'missing' (the venue says it
+    has no such order); None = still open, or unreadable. The row has no updateTime, no
+    executedQty and no reject reason (live). One that fires also leaves a MARKET order under the same
+    clientOrderId in the plain order history."""
+    try:
+        raw = _request("GET", ORDER_PATH, env, {"symbol": vsym, "orderId": order_id, "orderType": "STOP"}) or {}
+    except StockcoinError as e:
+        if e.code in _CANCEL_GONE:
+            return ("missing" if e.code == NO_SUCH_ORDER else "canceled"), {}
+        logging.warning(f"stockcoin: stop {order_id} gone, its end unreadable ({e})")
+        return None, {}
+    except Exception as e:
+        logging.warning(f"stockcoin: stop {order_id} gone, its end unreadable ({e})")
+        return None, {}
+    return _STOP_ENDS.get(str(raw.get("status") or "").upper()), raw
+
+
+def _reject_text(raw):
+    return str(raw.get("status") or "REJECTED")
+
+
+def _leg_row(env, vsym, direction):
+    """(contracts held, contracts available, last price) of one leg, off one read."""
+    want = "LONG" if direction == "long" else "SHORT"
+    rows = _request("GET", "/futures/positions", env, {"symbol": vsym, "side": want})
+    if not isinstance(rows, list):
+        raise StockcoinError(f"stockcoin {vsym}: positions unreadable ({str(rows)[:120]})")
+    held = avail = Decimal(0)
+    last = None
+    for p in rows:
+        if p.get("symbol") == vsym and str(p.get("side", "")).upper() == want:
+            held += abs(Decimal(str(p.get("position") or 0)))
+            avail += abs(Decimal(str(p["available"])))
+            last = Decimal(str(p.get("lastPrice"))) if p.get("lastPrice") else last
+    return held, int(avail), last
+
+
+def _reads_flat(where, order_id, rec):
+    """The leg read zero for this record: True once that was so FLAT_PASSES passes in a row (noted in it)."""
+    n = (rec.get("zero") or 0) + 1
+    if n < FLAT_PASSES:
+        _write_stop(where, order_id, {**rec, "zero": n})
+        return False
+    return True
+
+
+def stop_alignment(env):
+    """{(symbol, direction): {'held', 'available', 'off', 'short'}} (contracts) for every leg with a
+    stop of ours. off = a stop the venue would refuse (more contracts than available), or one cut
+    earlier that can have its count back; short = what a stop is meant to cover is more than
+    available. A leg whose available is not given is left out. One read of the positions, one of
+    the open STOP list. Every record of an open stop gets the leg's count and time (leg); a stop of
+    ours without one gets one: the whole leg when its count is the leg's, else part-covering (the
+    safe reading: it is told about, not grown)."""
+    legs, unread, t, acct = {}, set(), _now_ms(), _acct(env)
+    for p in _request("GET", "/futures/positions", env, {}) or []:
+        key = (p.get("symbol"), "long" if str(p.get("side", "")).upper() == "LONG" else "short")
+        if p.get("available") in (None, ""):
+            unread.add(key)
+            continue
+        held, avail, _ = legs.get(key, (Decimal(0), 0, None))
+        legs[key] = (held + abs(Decimal(str(p.get("position") or 0))),
+                     avail + int(abs(Decimal(str(p["available"])))), p.get("lastPrice"))
+    out, t2 = {}, _now_ms()
+    for o in _open_rows(env, None, "STOP"):
+        side, oid = str(o.get("side") or "").upper(), str(o.get("orderId") or "")
+        key = (o.get("symbol"), "long" if side == "SELL_CLOSE" else "short")
+        if side not in ("SELL_CLOSE", "BUY_CLOSE") or not guard.OWN_CID_RE.fullmatch(str(o.get("clientOrderId") or "")):
+            continue
+        if key in unread:
+            continue
+        held, n, last = legs.get(key, (Decimal(0), 0, None))
+        qty, rec = Decimal(str(o.get("origQty") or 0)), _stop_rec(oid)
+        if held < 1:   # sweep_orphan_stops cancels it; one it cannot must not grow with the next position
+            if rec and rec.get("kind") == "whole" and _reads_flat(STOP_RECORDS_DIR, oid, rec):
+                _write_stop(STOP_RECORDS_DIR, oid, {**rec, "kind": "part", "want": int(qty)})
+            continue
+        if rec is None:
+            whole = qty == held
+            _record_stop(env, oid, key[0], key[1], o.get("triggerPrice"),
+                         Decimal(str(o.get("triggerPrice"))) > Decimal(str(last)) if last else None,
+                         "whole" if whole else "part", qty, None if whole else min(qty, held),
+                         like={"born": int(o.get("time") or 0) or 1}, backfilled=True)
+            rec = _stop_rec(oid) or {"kind": "whole" if whole else "part", "want": int(min(qty, held))}
+        _write_stop(STOP_RECORDS_DIR, oid, {**rec, "acct": acct, "zero": 0, "leg": {"held": int(held), "t": t, "t2": t2}})
+        kind = rec.get("kind")
+        cover = held if kind == "whole" else min(Decimal(rec["want"]) if kind == "part" else qty, held)
+        leg = out.setdefault((canonical_symbol(key[0]), key[1]),
+                             {"held": int(held), "available": n, "off": False, "short": False})
+        leg["off"] = leg["off"] or qty > n or (kind is not None and qty < min(cover, n))
+        leg["short"] = leg["short"] or cover > n
+    return out
+
+
+def rejected_stops(env, on_each=None):
+    """Our stops refused at their trigger and not settled yet (REJECTED_DIR), [(order id, record)].
+    First every recorded stop that left the open list is asked how it ended: refused with the leg
+    still held → written there before its record goes, so a crash or a failed read loses nothing;
+    filled, cancelled (or refused after its owner cancelled it), or the leg flat → the record goes;
+    unreadable → asked again, the longest-unasked first; only REJECT_READ_TRIES explicit "no such
+    order" answers over REJECT_READ_MS end it. Records and entries of another key go,
+    silently. on_each() runs before every venue call."""
+    tick = on_each if callable(on_each) else (lambda: None)
+    ids, acct = _stop_ids(STOP_RECORDS_DIR), _acct(env)
+    for oid in _stop_ids(REJECTED_DIR):   # before anything is read or said: it may be another account's
+        if (_stop_rec(oid, REJECTED_DIR) or {"acct": acct}).get("acct") != acct:
+            settle_rejected(oid)
+    if ids:
+        tick()
+        live = {str(o.get("orderId") or "") for o in _open_rows(env, None, "STOP")}
+        missing = sorted(((_stop_rec(i) or {}).get("asked") or 0, i) for i in ids - live)
+        for _, oid in missing[:REJECT_READS_MAX]:
+            rec = _stop_rec(oid)
+            if not rec or not rec.get("symbol") or not rec.get("direction") or rec.get("acct") != acct:
+                _drop_stop(STOP_RECORDS_DIR, oid)
+                continue
+            _write_stop(STOP_RECORDS_DIR, oid, {**rec, "asked": _now_ms()})
+            try:
+                tick()
+                end, raw = _stop_end(env, rec["symbol"], oid)
+                held = 0
+                if end == "rejected" and not rec.get("owner_cancel"):
+                    tick()
+                    held = _leg_held(env, rec["symbol"], rec["direction"])
+            except Exception as e:
+                logging.warning(f"stockcoin: ended stop {oid} not settled ({e})")
+                continue
+            if end is None:
+                continue
+            if end == "missing":
+                n, t0 = (rec.get("missed") or 0) + 1, rec.get("missed_since") or _now_ms()
+                if n < REJECT_READ_TRIES or _now_ms() - t0 < REJECT_READ_MS:
+                    _write_stop(STOP_RECORDS_DIR, oid, {**rec, "asked": _now_ms(), "missed": n, "missed_since": t0})
+                    continue
+                guard.audit("stop_end_missing", symbol=rec["symbol"], order_id=oid)
+            if end == "rejected" and not rec.get("owner_cancel") and held < 1 \
+                    and not _reads_flat(STOP_RECORDS_DIR, oid, {**rec, "asked": _now_ms()}):
+                continue
+            if held > 0:
+                guard.audit("stop_rejected", symbol=rec["symbol"], direction=rec["direction"], order_id=oid,
+                            raw=str(raw)[:400])
+                at = int(raw.get("time") or 0) or None   # a STOP row's time is when its status last changed (live)
+                again = at and rec.get("last_reject") and at - rec["last_reject"] <= REJECT_WINDOW_MS
+                if not _write_stop(REJECTED_DIR, oid, {
+                        **rec, "zero": 0, "at": at, "last_reject": at, "error": _reject_text(raw),
+                        "tries": (rec.get("tries") or 0) + 1 if again else 1,
+                        "told": rec.get("told") or [] if again else []}):
+                    continue
+            _drop_stop(STOP_RECORDS_DIR, oid)
+    out = []
+    for oid in sorted(_stop_ids(REJECTED_DIR)):
+        rec = _stop_rec(oid, REJECTED_DIR)
+        if rec:
+            out.append((oid, rec))
+    return out
+
+
+def _flat_since(env, rec, held):
+    """Was the leg ever at zero since rec's leg count was read, by its fills (§4.8)? None = cannot
+    tell: no count, a full page, or fills that do not add up to what is held now (late, a side word
+    not known here)."""
+    leg = rec.get("leg")
+    if not leg:
+        return None
+    t, t2 = int(leg["t"]), int(leg.get("t2") or leg["t"])
+    rows = _request("GET", "/futures/trades", env, {"symbol": rec["symbol"], "startTime": t, "limit": 500})
+    if not isinstance(rows, list) or len(rows) >= 500:
+        return None
+    grow, cut = ("BUY_OPEN", "SELL_CLOSE") if rec["direction"] == "long" else ("SELL_OPEN", "BUY_CLOSE")
+    back, flat = held, False
+    for f in sorted((f for f in rows if int(f.get("time") or 0) >= t), key=lambda f: int(f["time"]), reverse=True):
+        # newest first: undo each. Those between t and t2 fell while the count was being read: it may
+        # hold them or not, so it adds up with any of the older ones left out
+        if int(f["time"]) <= t2 and back == leg["held"]:
+            break
+        side, qty = str(f.get("side") or "").upper(), abs(Decimal(str(f.get("quantity") or 0)))
+        back += qty if side == cut else -qty if side == grow else 0
+        flat = flat or back <= 0
+    return flat if back == leg["held"] else None
+
+
+def _put_back_cid(order_id):
+    """The clientOrderId of the stop put back for a refused one: the same every try, so a reply that
+    was lost, or a process killed after it was sent, is found instead of sent twice."""
+    return f"rc{int(hashlib.sha256(str(order_id).encode()).hexdigest(), 16) % 10 ** 18:018d}"
+
+
+def _newer_on_side(stops, rec, last, but=None):
+    """A stop of ours placed after the refusal rests on the refused one's side of the price."""
+    for x in stops:
+        oid = str(x.get("orderId"))
+        other = _stop_rec(oid) or {}
+        above = other["above"] if other.get("above") is not None else Decimal(str(x.get("triggerPrice"))) > last
+        if oid != but and above == rec["above"] and int(other.get("born") or x.get("time") or 0) > int(rec["at"]):
+            return True
+    return False
+
+
+def replace_rejected_stop(env, order_id, rec, on_each=None):
+    """('replaced' | 'gone' | 'gave_up' | 'pending' | 'wait', why not) for one rejected_stops entry.
+    gone = nothing to put back: the leg is or was flat since, its owner cancelled it, or placed a
+    newer stop on its side of the price. pending: 'crossed' (the price is past the trigger: the venue
+    picks the direction from the side the trigger is on, so put back it would wait for the price to
+    come back), 'no_available', 'refused' (the placement failed, tried again), 'no_price' (price,
+    position, side or fills not readable, or not adding up). gave_up = refused REJECT_TRIES times:
+    for good. wait = the leg read zero for the first time."""
+    tick = on_each if callable(on_each) else (lambda: None)
+    vsym, direction, side = rec["symbol"], rec["direction"], _side(rec["direction"], True)
+    symbol, trigger, cid = canonical_symbol(vsym), Decimal(str(rec["trigger"])), _put_back_cid(order_id)
+    told, tries = sorted({*(rec.get("told") or []), "replaced"} - {"missing"}), rec["tries"]
+    try:
+        tick()
+        t = _now_ms()
+        held, n, last = _leg_row(env, vsym, direction)
+        t2 = _now_ms()
+        if held < 1:
+            return ("gone" if _reads_flat(REJECTED_DIR, order_id, rec) else "wait"), None
+        if rec.get("zero"):
+            settle_rejected(order_id, zero=0)
+        tick()
+        stops = _own_stops(env, vsym, side)
+        back = next((x for x in stops if x.get("clientOrderId") == cid), None)
+        if back is not None:   # sent by an earlier try that never saw its reply
+            return _put_back_done(env, order_id, rec, back["orderId"], int(back.get("origQty") or 0), held, (t, t2), tries, told)
+        if tries >= REJECT_TRIES:
+            return "gave_up", None
+        if not rec.get("at") or rec.get("above") is None or not last:
+            return "pending", "no_price"
+        tick()
+        flat = _flat_since(env, rec, held)
+        if flat is None:
+            return "pending", "no_price"
+        if flat or _newer_on_side(stops, rec, last):
+            return "gone", None
+        tick()
+        trigger_s = format_price(env, symbol, str(trigger), side)
+    except Exception as e:
+        logging.warning(f"stockcoin: refused stop {order_id} not checked ({e})")
+        return "pending", "no_price"
+    if last == trigger or (last < trigger) != rec["above"]:
+        return "pending", "crossed"
+    if n < 1:
+        return "pending", "no_available"
+    if order_id not in _stop_ids(REJECTED_DIR):
+        return "gone", None   # its owner cancelled it meanwhile (cancel_algo_order)
+    want = {"whole": n, "part": rec.get("want")}.get(rec.get("kind")) or rec["qty"]
+    count = min(int(want), n)
+    try:
+        tick()
+        new_id = _post_stop(env, vsym, direction, trigger_s, count, cid)
+    except Exception as e:
+        logging.error(f"stockcoin: refused stop {order_id} not put back ({e})")
+        return "pending", "refused"
+    res = _put_back_done(env, order_id, rec, new_id, count, held, (t, t2), tries, told)
+    try:   # its owner may have cancelled it, or placed another, while this one was on its way
+        tick()
+        late = order_id not in _stop_ids(REJECTED_DIR) or _newer_on_side(_own_stops(env, vsym, side), rec, last, but=new_id)
+        if late:
+            tick()
+            _owner_cancel(env, symbol, new_id)
+            return "gone", None
+    except Exception as e:
+        logging.warning(f"stockcoin: {new_id} put back for {order_id}, not checked again ({e})")
+    return res
+
+
+def _put_back_done(env, order_id, rec, new_id, qty, held, t, tries, told):
+    _record_stop(env, new_id, rec["symbol"], rec["direction"], rec["trigger"], rec["above"], rec.get("kind"), qty,
+                 rec.get("want"), {**rec, "tries": tries, "told": told}, {"held": int(held), "t": t[0], "t2": t[1]})
+    try:
+        _note_successor(order_id, new_id)
+    except OSError as e:
+        logging.error(f"stockcoin: {order_id} → {new_id} not recorded ({e})")
+    return "replaced", None
+
+
+def settle_rejected(order_id, told=None, **changes):
+    """Note that the user was told none stands ('missing'), or a change; nothing given: the entry goes."""
+    if told is None and not changes:
+        _drop_stop(REJECTED_DIR, order_id)
+        return
+    rec = _stop_rec(order_id, REJECTED_DIR)
+    if rec:
+        _write_stop(REJECTED_DIR, order_id, {**rec, **changes,
+                                             "told": sorted({*(rec.get("told") or []), *([told] if told else [])})})
+
+
+def _post_stop(env, vsym, direction, trigger_s, qty, cid=None):
+    """One re-placed STOP; its id."""
+    placed = _request("POST", "/futures/order", env, {
+        "symbol": vsym, "side": _side(direction, True), "orderType": "STOP", "priceType": "MARKET",
+        "price": "0", "triggerPrice": trigger_s, "quantity": str(int(qty)), "clientOrderId": cid or _cid()})
+    if not (placed or {}).get("orderId"):
+        raise StockcoinError(f"stockcoin {vsym}: STOP reply has no orderId ({str(placed)[:160]})")
+    return str(placed["orderId"])
+
+
+def _at(o, trigger, n):
+    return Decimal(str(o.get("triggerPrice"))) == trigger and Decimal(str(o.get("origQty") or 0)) == n
+
+
+def resize_protective_orders(env, symbol, direction, was_qty=None, on_each=None):
+    """lib.venue_wiring.resize_protection, after the leg's size changed: each whole-leg stop this
+    lib placed there (origQty = the contracts of `was_qty`, the leg's size BASE units when the
+    stops last matched it; None = every own stop) is re-placed at its trigger for the leg's
+    available contracts — the count place_protective_orders uses. The new one goes first (its
+    trigger through format_price), its id is noted as the old one's successor
+    (cancel_algo_order follows it) and as a whole-leg stop, then the old one is cancelled; a
+    *_CLOSE side only closes this leg, so the two resting together cannot open the other one, and
+    a failed placement leaves the old stop standing. Whole-leg = recorded as one (STOP_RECORDS_DIR:
+    a re-placed stop left behind by a cancel that failed is re-sized with the rest, not taken for a
+    part-covering one), else — a stop without a record — at was_qty. Gone
+    before that cancel: cancelled by its owner → the new one is cancelled too; it triggered (filled,
+    or refused) → the new one stays. A stop already at its count is kept. A part-covering stop for
+    more contracts than the leg has available would be refused at its trigger, so it is cut to
+    available and recorded with the contracts it is meant to cover: contracts a
+    LIMIT close locked come back when the lock goes, a smaller leg is for good. Any other own stop
+    covers part of the leg on purpose and is left as it is (returned under 'partial').
+    None = nothing to do (no own stop, or the leg is flat: sweep_orphan_stops). Else
+    {'contracts', 'aligned' (the contracts in BASE units — the was_qty of the next call),
+    'replaced': [(old id, new id)], 'partial': [ids]}, read back;
+    ProtectionFailed when a step fails or a re-placed trigger is not at the count afterwards.
+    on_each() runs before every venue call (the reconciler's progress stamp)."""
+    tick = on_each if callable(on_each) else (lambda: None)
+    vsym = venue_symbol(symbol)
+    side = _side(direction, True)
+    n, replaced = None, []
+    try:
+        tick()
+        stops = _own_stops(env, vsym, side)
+        if not stops:
+            return None
+        tick()
+        t = _now_ms()
+        held, n, last = _leg_row(env, vsym, direction)
+        t2 = _now_ms()
+        if held < 1:
+            return None
+        if n < 1:
+            raise StockcoinError(f"stockcoin {vsym}: every {direction} contract is locked by open orders")
+        was = None if was_qty is None else _to_contracts(was_qty, multiplier(vsym))
+        goal, partial, recs, made = {}, [], {}, {}   # goal: order id -> (contracts, kind, what a part stop is meant to cover)
+        for o in stops:
+            oid, qty = str(o["orderId"]), Decimal(str(o.get("origQty") or 0))
+            rec = recs[oid] = _stop_rec(oid) or {}
+            kind = rec.get("kind")
+            if kind == "part":
+                cover = min(Decimal(rec["want"]), held)   # a smaller leg is for good (W1), a lock is not
+                if cover < rec["want"]:
+                    rec["want"] = int(cover)
+                    _write_stop(STOP_RECORDS_DIR, oid, rec)
+                if qty == min(cover, n):
+                    partial.append(oid)
+                else:
+                    goal[oid] = (min(cover, n), "part", cover)
+            elif kind == "whole" or was is None or qty == was or qty == n:
+                goal[oid] = (n, "whole", None)
+            elif qty > n:   # a part-covering stop over what the venue will execute
+                goal[oid] = (min(qty, n), "part", min(qty, held))
+            else:
+                partial.append(oid)
+        want = {}                # order id -> (trigger, contracts) to read back
+        for o in stops:
+            oid = str(o["orderId"])
+            if oid in partial:
+                continue
+            count, kind, cover = goal[oid]
+            if Decimal(str(o.get("origQty") or 0)) == count:
+                want[oid] = (Decimal(str(o.get("triggerPrice"))), count)
+                continue
+            tick()
+            trigger_s = format_price(env, symbol, str(o.get("triggerPrice")), side)
+            trigger = Decimal(trigger_s)
+            want[oid] = (trigger, count)
+            tick()
+            # one an earlier try of this, or another of these this pass, already put there — never an
+            # unrelated stop of ours that happens to sit at the same trigger and count
+            mine, chain = [], _chain(_successors(), oid)
+            for x in _own_stops(env, vsym, side):
+                xid = str(x["orderId"])
+                other = _stop_rec(xid)
+                if _at(x, trigger, count) and xid != oid and (made.get(xid) == kind or xid in chain or other is None
+                                                              or other.get("backfilled")):
+                    mine.append(xid)
+            rec = recs[oid]   # the side it rests on is the old one's: the price may have just crossed
+            if mine:
+                new_id = mine[0]
+            else:
+                tick()
+                new_id = _post_stop(env, vsym, direction, trigger_s, count)
+            made[new_id] = kind
+            _record_stop(env, new_id, vsym, direction, trigger_s, rec["above"] if "above" in rec else
+                         (trigger > last if last else None), kind, count, cover, rec, {"held": int(held), "t": t, "t2": t2})
+            _note_successor(oid, new_id)
+            tick()
+            if _cancel_stop(env, symbol, oid)["status"] == "order_not_found":
+                tick()
+                end, _ = _stop_end(env, vsym, oid)
+                if end in (None, "missing"):   # not known to be the owner's cancel: the new one stays
+                    raise StockcoinError(f"stockcoin {vsym}: old stop {oid} is gone, how it ended is not readable")
+                want.pop(oid)
+                if end in ("filled", "rejected"):   # it triggered: the rest of the leg keeps the new one
+                    guard.audit("stop_resize_old_fired", symbol=vsym, direction=direction, order_id=oid,
+                                successor=new_id, end=end)
+                    continue
+                tick()
+                _cancel_stop(env, symbol, new_id)
+                guard.audit("stop_resize_dropped", symbol=vsym, direction=direction, order_id=oid,
+                            successor=new_id)
+                continue
+            replaced.append((oid, new_id))
+        tick()
+        after = _own_stops(env, vsym, side)
+    except guard.Halted as e:
+        raise ProtectionFailed(f"{symbol} {direction}: re-sizing its stops was refused ({e})") from e
+    except Exception as e:
+        raise ProtectionFailed(f"{symbol} {direction}: re-sizing its stops to {n} contracts failed "
+                               f"after {len(replaced)} done: {e}") from e
+    old = {a for a, _ in replaced}
+    left = [str(x["orderId"]) for x in after if str(x["orderId"]) in old]
+    wrong = [f"{t} not at {c}" for t, c in want.values() if not any(_at(x, t, c) for x in after)]
+    if left or wrong:
+        raise ProtectionFailed(f"{symbol} {direction}: after re-sizing to {n} contracts, old stop(s) "
+                               f"{left} still open, trigger(s) {wrong}")
+    if replaced:
+        guard.audit("stops_resized", symbol=vsym, direction=direction, contracts=n, replaced=replaced)
+    return {"contracts": n, "aligned": float(Decimal(n) * multiplier(vsym)), "replaced": replaced, "partial": partial}
 
 
 def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None,
@@ -1268,7 +1769,7 @@ def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None,
 
 
 def _open_rows(env, symbol, order_type):
-    q = {"orderType": order_type, "limit": 500}
+    q = {"orderType": order_type, "limit": OPEN_LIST_LIMIT}
     if symbol:
         q["symbol"] = venue_symbol(symbol)
     return _request("GET", "/futures/orders/open", env, q) or []

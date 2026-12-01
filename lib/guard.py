@@ -44,6 +44,7 @@ import atexit
 import json
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -227,6 +228,12 @@ class close_all_relay:
     def __exit__(self, *exc):
         _close_all_relay_local.on = False
         return False
+
+
+# The id Blave's own orders carry: "rc" + a UTC timestamp to the microsecond (lib.venue_wiring._cid,
+# the order libs' _cid), at the end of the venue's client id — a broker prefix may come before it
+# (Binance x-52DDFAFN, Gate.io t-). A venue that adds no prefix matches it whole (fullmatch).
+OWN_CID_RE = re.compile(r"rc\d{18}$")
 
 
 def _order_label(fields):

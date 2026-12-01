@@ -3780,6 +3780,22 @@ def _on_wake(frm, to):
     events.emit("machine_woke", minutes=int((to - frm) // 60), held=held)
 
 
+def _resize_protection():
+    """After a completed round: stops that close a fixed quantity follow a leg's new size
+    (lib.venue_wiring.resize_protection). Its failures stay out of the round's."""
+    try:
+        if _hand_wired_routed():
+            return
+        from lib import venue_wiring
+        fn = getattr(venue_wiring, "resize_protection", None)   # half-updated workspace
+        if fn:
+            fn(on_each=_progress)
+    except Exception as e:
+        logging.warning(f"[reconciler] stop re-size pass skipped: {e}")
+    finally:
+        _progress()
+
+
 def _wake_expired(now=None):
     """True once, when the wake window ends: the hold goes and a round is due."""
     global _wake_until
@@ -3938,6 +3954,7 @@ if __name__ == '__main__':
                 force_next = bool(orders)
                 last_mtimes = current_mtimes
                 last_reconcile_at = time.time()
+                _resize_protection()
             except ReadSkipped as e:
                 if isinstance(e.original, CapitalCacheLagError):
                     # Read-Your-Writes guard, not a real failure (see class

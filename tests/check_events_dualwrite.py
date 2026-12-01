@@ -31,6 +31,7 @@ ALLOWED = {
     "ui_override", "exchange_unreachable", "exchange_recovered", "dead_members",
     "data_gap_exposed", "tw_feed_fallback",
     "reconciler_hang_restarted", "reconciler_hang_halted", "machine_woke",
+    "protect_not_resized",   # api SPECS lands first (canon notifications §5), this commit after it
 }
 # 平台自己 diff payload 產生的，config 寫了就是同一件事落兩筆
 FORBIDDEN = {"halt", "order_error"}
