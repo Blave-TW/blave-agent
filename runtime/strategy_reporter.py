@@ -1136,8 +1136,20 @@ def live_chunk(strategies, touched=None):
 
     `touched` (agent_turn only): names this turn's tools touched, so the web attributes a new
     strategy to the conversation that made it rather than to whichever sid carried it first.
-    Added before the budget loop so it counts toward the cap."""
+    Added before the budget loop so it counts toward the cap.
+
+    `has_backtest` / `has_trades` are set before any stripping: the web derives them from
+    the arrays when the booleans are absent, so a stripped chunk read as "no strategy has
+    a backtest". Same definition as api `agent_strategies._summary_fields` (non-empty list)."""
     out = [{k: v for k, v in s.items() if k != "images"} for s in strategies]
+    for s in out:
+        bt = s.get("backtest")
+        if not isinstance(bt, dict):
+            bt = {}
+        daily_returns = bt.get("daily_returns")
+        trades = bt.get("trades")
+        s["has_backtest"] = isinstance(daily_returns, list) and bool(daily_returns)
+        s["has_trades"] = isinstance(trades, list) and bool(trades)
     chunk = {"type": "strategies", "strategies": out}
     if touched is not None:
         chunk["touched"] = sorted(touched)

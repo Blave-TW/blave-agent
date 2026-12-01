@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **超過預算的 live `strategies` chunk 不再讓網頁工作頁把整份清單當成沒回測(`strategy_reporter.live_chunk`)**:chunk 超過 `_LIVE_CHUNK_BUDGET`(1.5MB)時第二層會砍掉每支的 `backtest.daily_returns`,而 chunk 裡的策略不帶 `has_backtest`,網頁沒這個布林就自己看 `daily_returns`,於是策略組合與自動下單蓋上〔新增策略〕(長歷史台股 Type C 五、六支就到門檻)。現在砍之前先替每支補 `has_backtest`、`has_trades`,口徑同 api `agent_strategies._summary_fields`(非空 list);沒超過預算的 chunk 也帶。網頁本來就優先讀 `has_backtest`,不用改;`has_trades` 在 chunk 清單上只影響埋點 `trade_strat_open` 的 `dest`。電腦版不讀這份 chunk 判回測,行為不變。砍完第二層仍超過 api 2MB 會 413 的洞沒動。測試 `tests/check_live_chunk_flags.py`(舊碼紅)。
+
 ## 1.1.178 — 2026-12-01(cloud save checks)
 
 - **雲端存金額的合約代號與美股檢查從出貨起一直沒作用(`command_listener._SaveReads`、`_venue_symbol_refusal`、`_us_signal_refusal`)**:兩道都在 bridge 行程內 import `lib.order_<venue>`／`lib.stock_perps`,雲端 bridge 的 venv(`/opt/blave-agent/venv`)沒有 `requests`,一律 ModuleNotFoundError、記一行 not judged 就放行(29026 唯讀量到);VENUE_SYMBOL、US_SYMBOL 的名稱與 Binance 判斷、US_VENUE 都沒擋過。現在一次存檔只起一個 workspace python 子行程(`_workspace_python`,同 `_read_bind_account_ids`)把兩道一起判完,共用原本 5 秒額度;逾時用 `_kill_tree` 連同孫行程一起砍(Windows venv launcher 的直譯器是孫行程),先印完的結果照用;結果行逐行驗型別,格式不對的丟掉記 log,不讓存檔失敗;子行程起不來、出錯、逾時照舊不判就放行。自訂交易所的 lib 不再跑進持有金鑰的行程。電腦版 venv 本來就有 requests,原本有作用,行為不變(多起一個行程,本機量 1.3–1.5 秒)。Windows 逾時砍樹待 uid=1 測試機實機驗。測試 `tests/check_venue_symbol_save_gate.py`、`tests/check_usstock_save_gate.py`(bridge 行程 requests 不可 import 的情境,舊實作紅)。
