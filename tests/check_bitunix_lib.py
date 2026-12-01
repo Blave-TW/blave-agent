@@ -707,8 +707,11 @@ TP_PLACE, TP_CANCEL = "/api/v1/futures/tpsl/position/place_order", "/api/v1/futu
 order.TPSL_DIR = os.path.join(os.getcwd(), "state", "bitunix_tpsl")
 
 
+LONG_X = {**LONG, "marginMode": "CROSS"}
+
+
 def tpsl_reset(*legs):
-    LEGS["rows"] = list(legs) or [LONG]
+    LEGS["rows"] = list(legs) or [LONG_X]
     TPSL["rows"] = []
     VENUE_TPSL.update(fault=None, after=None, next=1)
     import shutil
@@ -747,7 +750,7 @@ order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=53000)
 check(listed() == [("T1", "53000", "66000", "0.5")] and not posts(TP_CANCEL),
       "stop-loss only, take-profit only, stop-loss only: both stay, each at its last price", listed())
 # a size change re-places nothing: the listed quantity is display only (P7)
-LEGS["rows"] = [{**LONG, "qty": "0.9"}]
+LEGS["rows"] = [{**LONG_X, "qty": "0.9"}]
 del CALLS[:]
 order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=53500)
 check(not posts(TP_CANCEL) and listed() == [("T1", "53500", "66000", "0.5")],
@@ -770,7 +773,7 @@ for label, setup in (("set by the user", lambda: TPSL["rows"].append(
     e = place_fails(sl_price=54000)
     check(e and not posts() and listed() == before and "Nothing was sent" in e and "still stands" in e,
           f"a TP/SL {label}: nothing sent, it stands as it was, the error says so", (e, listed()))
-check("changed in the Bitunix app" in e, "the error says Blave's was changed in the app", e)
+check("changed in the Bitunix app" in e and "record was lost" in e, "the error says Blave's was changed in the app", e)
 del CALLS[:]
 try:
     order.cancel_algo_order(ENV, "BTCUSDT", TPSL["rows"][0]["id"])
@@ -866,7 +869,7 @@ order.TPSL_LOCK_WAIT_S = wait_was
 check(e and "another process" in e and not posts(TP_PLACE), "another process placing: this one waits, then sends nothing", e)
 
 # orphan sweep: only Blave's whose position is gone
-tpsl_reset(LONG)
+tpsl_reset(LONG_X)
 order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
 TPSL["rows"] += [{"id": "ghost", "positionId": "GONE", "symbol": "BTCUSDT", "slPrice": "1", "tpPrice": None,
                   "slQty": "1", "tpQty": None}]
@@ -896,6 +899,40 @@ tpsl_reset()
 LEGS["rows"] = []
 check("no long position" in str(place_fails(sl_price=1)), "no leg to protect: ProtectionFailed")
 LEGS["rows"] = [LONG]
+
+# isolated margin is not measured: refused, nothing sent (N2)
+for mm in ("ISOLATION", None):
+    tpsl_reset({**LONG, "marginMode": mm})
+    e = place_fails(sl_price=55000, tp_price=65000)
+    check(e and "cross margin only" in e and not posts(TP_PLACE), f"margin mode {mm}: refused, nothing sent", e)
+# a refusal on an empty position leaves no record: the user's later order at the same prices stays theirs (N1)
+tpsl_reset()
+VENUE_TPSL["fault"] = lambda p: err(30023, "Trigger price for SL should be lower than mark price")
+place_fails(sl_price=55000, tp_price=65000)
+VENUE_TPSL["fault"] = None
+check(not os.path.exists(order._record_path("L1")), "a refused first POST leaves no record behind")
+TPSL["rows"].append({"id": "U5", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "55000", "tpPrice": "65000",
+                     "slQty": "0.5", "tpQty": "0.5"})
+del CALLS[:]
+e = place_fails(sl_price=54000)
+check(e and not posts(TP_PLACE) and listed() == [("U5", "55000", "65000", "0.5")],
+      "the user's order at the very prices of that refused POST is theirs: nothing sent", e)
+# an unreadable record raises everywhere: never read as "no record" (N1)
+tpsl_reset()
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+open(order._record_path("L1"), "w").write("{not json")
+del CALLS[:]
+e = place_fails(sl_price=54000)
+check(e and not posts() and "Expecting" in e and "user" not in e.split("(")[1],
+      "an unreadable record: nothing sent, the error is about the record, not about a user's order", e)
+for label, fn in (("cancel_protective_orders", lambda: order.cancel_protective_orders(ENV, "BTCUSDT")),
+                  ("cancel_algo_order", lambda: order.cancel_algo_order(ENV, "BTCUSDT", "T1"))):
+    try:
+        fn()
+        check(False, f"{label} with an unreadable record raises")
+    except ValueError:
+        check(not posts(TP_CANCEL), f"{label} with an unreadable record raises, nothing cancelled")
+tpsl_reset()
 
 # ── flows ────────────────────────────────────────────────────────────────────
 DEPOSITS = [

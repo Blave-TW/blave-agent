@@ -29,6 +29,11 @@ check(all(live.unmoved([ROW0], f) for f in ([], [{**ROW0, "id": "2"}], [{**ROW0,
                                             [ROW0, {**ROW0, "id": "2"}]))
       and live.unmoved([], [ROW0]).startswith("NOT MEASURED"),
       "P2 / P3: gone, another id, another price, a price cleared or a second one does not; nothing before is NOT MEASURED")
+check(live.untouched(True, [], [ROW0], [ROW0]) is None
+      and all(live.untouched(r, w, [ROW0], f) for r, w, f in ((False, [], [ROW0]), (True, [("POST", "x")], [ROW0]),
+                                                           (True, [("CANCEL", "1")], [ROW0]), (True, [], []),
+                                                           (True, [], [{**ROW0, "sl": "49"}]))),
+      "P4b: passes only when the lib raised, sent nothing (no POST, no cancel) and the list stayed")
 check(live.changed_in_place([ROW0], [{**ROW0, "sl": "49"}], "49") is None,
       "P4: same id, the new stop-loss, the take-profit kept")
 check(all(live.changed_in_place([ROW0], f, "49") for f in ([{**ROW0, "sl": "49", "tp": None}], [{**ROW0, "sl": "49", "id": "2"}],

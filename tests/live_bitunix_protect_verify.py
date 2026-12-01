@@ -33,6 +33,10 @@ slippage on ~40 minimum orders, more when P7 retries, P6 and P7 included):
   P3  close one minimum reduce-only → likewise
   P4  place_protective_orders with a new stop-loss only → the same id, the new stop-loss, the
       take-profit KEPT (the lib sends it along), nothing cancelled
+  P4b the user's orders are never touched: (1) Blave's TP/SL changed raw at other prices (what the
+      user does in the app; same id, measured P5), then place_protective_orders → refused, no POST, no
+      cancel, the list unchanged; (2) a fresh leg with a TP/SL set raw (no record: the user's), then
+      the same → likewise
   Any of these not as said is exit 4.
 Then once, on a long:
   P5  a second position TP/SL on a position that already has Blave's — no cancel first, raw POST at
@@ -111,6 +115,13 @@ def changed_in_place(before, after, sl_sent):
     wrong = ([] if f["id"] == b["id"] else ["another id"]) + ([] if same_num(f["sl"], sl_sent) else [f"sl {f['sl']}"]) \
         + ([] if same_num(f["tp"], b["tp"]) and b["tp"] not in (None, "") else [f"tp {f['tp']} (was {b['tp']})"])
     return f"{', '.join(wrong)}" if wrong else None
+
+
+def untouched(raised, writes, before, after):
+    """P4b: None when place_protective_orders raised, sent nothing and the list did not move."""
+    wrong = ([] if raised else ["it did not raise"]) + ([f"it sent {writes}"] if writes else []) \
+        + ([] if after == before else [f"the list moved: {before} → {after}"])
+    return "; ".join(wrong) or None
 
 
 def describe(rows, pid):
@@ -436,6 +447,45 @@ def _run(a, env, say, said):
             say("NOT AS EXPECTED", f"{tag}: {wrong}")
             if "NOT MEASURED" not in wrong:
                 status["code"] = FOLLOW_FAILED
+
+    def guarded_call(fn):
+        """(raised, the TP/SL POSTs and cancels the lib sent) of one lib call."""
+        sent, real_post, real_cancel = [], order._post_tpsl, order._cancel_tpsl
+        order._post_tpsl = lambda *a_, **k: (sent.append(("POST", a_[3] if len(a_) > 3 else k)), real_post(*a_, **k))[1]
+        order._cancel_tpsl = lambda *a_, **k: (sent.append(("CANCEL", a_[2])), real_cancel(*a_, **k))[1]
+        try:
+            out = attempt("P4b call", fn)
+        finally:
+            order._post_tpsl, order._cancel_tpsl = real_post, real_cancel
+        return out is None, sent
+
+    def p4b(direction, pid):
+        m, short_ = order.get_mark_price(env, sym), direction == "short"
+        mine = stable(pid)
+        theirs = {"sl": m * (1.15 if short_ else 0.85), "tp": m * (0.85 if short_ else 1.15)}
+        post_tpsl(pid, theirs, direction)
+        before = stable(pid)
+        if len(mine) != 1 or len(before) != 1 or before[0]["id"] != mine[0]["id"] or before == mine:
+            check_step(f"P4b {direction} changed in the app", f"NOT MEASURED: the raw change did not land in place "
+                                                              f"({mine} → {before})", before)
+        else:
+            raised, writes = guarded_call(lambda: order.place_protective_orders(
+                env, sym, direction, sl_price=m * (1.1 if short_ else 0.9)))
+            after = stable(pid)
+            check_step(f"P4b {direction} Blave's changed in the app: not touched", untouched(raised, writes, before, after), after)
+        if not clean(f"before P4b {direction} (2)"):
+            return
+        entry(direction, f"P4b {direction} open")
+        pid2, _ = leg_of(direction, qty)
+        post_tpsl(pid2, theirs, direction)
+        before = stable(pid2)
+        if len(before) != 1:
+            check_step(f"P4b {direction} the user's own", f"NOT MEASURED: the raw TP/SL is not there ({before})", before)
+            return
+        raised, writes = guarded_call(lambda: order.place_protective_orders(
+            env, sym, direction, sl_price=m * (1.1 if short_ else 0.9), tp_price=m * (0.9 if short_ else 1.1)))
+        after = stable(pid2)
+        check_step(f"P4b {direction} the user's own: not touched", untouched(raised, writes, before, after), after)
 
     def _signal(signum, _frame):
         raise KeyboardInterrupt(f"signal {signum}")
@@ -779,6 +829,7 @@ def _run(a, env, say, said):
             check_step(f"P4 {direction} changed in place, take-profit kept",
                        changed_in_place(now, after, order.format_price(env, sym, sl2, direction == "short"))
                        or (None if got and got.get("tp", {}).get("kept") else f"reply {got}"), after)
+            p4b(direction, pid)
         if status["code"] != 5 and not a.only:
             p5()
         for direction in ("long", "short") if not a.only or "P6" in a.only else ():

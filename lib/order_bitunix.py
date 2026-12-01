@@ -76,7 +76,9 @@ Other facts this lib relies on (docs, unmeasured):
     POST is never sent over a TP/SL the user set or changed in the app (place_protective_orders).
   * A refused POST (30022 / 30023 wrong side of the mark) leaves the old one as it was.
   Bounds: BTCUSDT, CROSS margin, MARK_PRICE, the minimum size, once per case (take-profit: one long
-  case per mode). Isolated margin is not measured. Run P7 again after Bitunix changes its TP/SL.
+  case per mode). Other symbols are not measured (expected the same: it is the position TP/SL's own
+  rule). Isolated margin is not measured, so a position on it is refused (place_protective_orders).
+  Run P7 again after Bitunix changes its TP/SL.
 - cancels answer successList / failureList; success "is not necessarily the success of the
   operation" (docs), so a cancel reads the order back before calling it gone.
 """
@@ -1084,7 +1086,7 @@ def _stands(standing):
     if not standing:
         return ""
     return (f" — the TP/SL already on the position still stands (SL {standing.get('sl')}, TP {standing.get('tp')}; "
-            f"{'set by the user' if standing.get('user') else 'Blave’s, unchanged'})")
+            f"{'the user’s, or Blave’s with its record lost' if standing.get('user') else 'Blave’s, unchanged'})")
 
 
 def _place_locked(env, symbol, vsym, direction, wanted, verify, standing):
@@ -1092,6 +1094,12 @@ def _place_locked(env, symbol, vsym, direction, wanted, verify, standing):
     pid, _held_now = _leg(env, vsym, direction)
     if not pid:
         raise BitunixError(f"bitunix {vsym}: no {direction} position to protect")
+    margin = next((str(p.get("marginMode") or "").upper() for p in acct.position_rows(env, vsym)
+                   if str(p.get("positionId")) == pid), "")
+    if margin != "CROSS":
+        raise BitunixError(f"bitunix {vsym}: this position is on {margin or 'an unknown'} margin — Blave has measured "
+                           f"Bitunix's TP/SL on cross margin only, so it places none here. Nothing was sent. Switch "
+                           f"the pair to cross margin in the Bitunix app, or set the stop there yourself")
     rows, rec = _position_tpsl(env, vsym, pid), _record(pid)
     ours = rows[0] if len(rows) == 1 and _owner(rows[0], rec) == "blave" else None
     if rows:
@@ -1099,8 +1107,9 @@ def _place_locked(env, symbol, vsym, direction, wanted, verify, standing):
     if rows and ours is None:
         what = ("Blave’s TP/SL was changed in the Bitunix app" if any(_owner(o, rec) == "changed" for o in rows)
                 else "a TP/SL not placed by Blave is on this position")
-        raise BitunixError(f"{what}: {[o['order_id'] for o in rows]} — it is the user’s, Blave does not touch it. "
-                           f"Nothing was sent. To let Blave manage it again the user removes it in the app")
+        raise BitunixError(f"{what}: {[o['order_id'] for o in rows]} — it is the user’s, or Blave’s own whose "
+                           f"record was lost; either way Blave does not touch it. Nothing was sent. To let Blave "
+                           f"manage it again the user removes it in the app")
     closing_buy = direction == "short"
     send = {k: format_price(env, vsym, p, closing_buy) for k, p in wanted.items()}
     kept = {k: format_price(env, vsym, ours[f"{k}_price"], closing_buy) for k in ("sl", "tp")
