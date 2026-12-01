@@ -575,7 +575,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const lib13 = fs.readFileSync(path.join(R, "library.js"), "utf8"), ns13 = fs.readFileSync(path.join(R, "newstrategy.js"), "utf8");
     t("…送出點:lib_pick 只在本機 submitMessage 回 ok 那一支(值來自 libPickData);idea_sent 在找點子框送出成功、關框之後;都包 try",
       /if \(ok\) \{[\s\S]*?if \(local\) \{ try \{ window\.blave\.trackEvent\("lib_pick", \{ data: libPickData\(s\) \}\); \} catch \(_\) \{ \} \}/.test(lib13) && (lib13.match(/trackEvent\("lib_pick"/g) || []).length === 1
-      && /ideaClose\(\);[\s\S]*try \{ window\.blave\.trackEvent\("idea_sent", \{ from \}\); \} catch \(_\) \{ \}/.test(ns13) && (ns13.match(/trackEvent\("idea_sent"/g) || []).length === 1);
+      && /ideaClose\(true\);[\s\S]*try \{ window\.blave\.trackEvent\("idea_sent", \{ from \}\); \} catch \(_\) \{ \}/.test(ns13) && (ns13.match(/trackEvent\("idea_sent"/g) || []).length === 1);
     t("…feature_used 的兩個名字:lib_installed 在本機認到新策略(兩支同裝認得出的那條也算)與雲端認到(libTurnSettle 三處 + libCloudChanged)、library_no_new 只在本機沒新策略", (lib13.match(/libTrack\("lib_installed"\)/g) || []).length === 4 && (lib13.match(/libTrack\("library_no_new"\)/g) || []).length === 1);
     const apiPy13 = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
     if (!fs.existsSync(apiPy13)) console.log("SKIP  api 端 0.1.13 事件比對(需要 monorepo 版面)");

@@ -86,9 +86,27 @@ if (!process.versions.electron) {
     ok("② 送出成功(nsClose(true))→ 焦點在對話輸入框 #ta、不回開框的鈕(留在鈕上,接著打的空白鍵 / Enter 會把框重開);nsSend 成功那條帶 true",
       sent.at === "ta" && sent.log === "focus:ta" && !sent.inert && sent.opener === null && /if \(!ok\) \{[^\n]*return; \}[\s\S]*?nsClose\(true\);/.test(cutFn(src, "nsSend")), JSON.stringify(sent));
     ok("② 對話清單蓋著、聊天欄收著:先收清單、展開聊天欄,再聚焦輸入框", covered.at === "ta" && covered.log === "list:false,pane:chat:false,focus:ta", JSON.stringify(covered));
-    ok("② 輸入框停用(雲端主機不能接指令)接不了焦點:退回開框的鈕,不落到 body", gated.at === "strat-add", JSON.stringify(gated));
+    ok("② 輸入框接不了焦點(防呆):退回開框的鈕,不落到 body", gated.at === "strat-add", JSON.stringify(gated));
     ok("② Esc / 取消 / ✕ / 點背景(nsClose() 不帶 true)照舊:焦點回開框的鈕、不碰輸入框;接線沒有別處帶 true", esc.at === "strat-add" && esc.log === "focus:strat-add" && evt.at === "strat-add"
-      && (src.match(/nsClose\(true\)/g) || []).length === 1 && (src.match(/nsClose\(\)/g) || []).length === 4, JSON.stringify([esc, evt])); }
+      && (src.match(/nsClose\(true\)/g) || []).length === 1 && (src.match(/nsClose\(\)/g) || []).length === 4, JSON.stringify([esc, evt]));
+    // 上網找點子框:同一套(ideaClose 重用 nsFocusChat)
+    const runI = (o) => {
+      const log = [], D = { activeElement: null };
+      const el = (id, x) => Object.assign({ id, hidden: false, inert: false, textContent: "", isConnected: true, offsetParent: {}, classList: { remove() {} }, focus() { if (!this.disabled) { D.activeElement = this; log.push("focus:" + id); } } }, x);
+      const els = { "idea-scrim": el("idea-scrim"), "view-ws": el("view-ws", { inert: true }), "set-scrim": el("set-scrim", { inert: true }), "idea-msg": el("idea-msg"), ta: el("ta", { disabled: !!o.gated }), "cs-list": el("cs-list", { hidden: !o.list }) };
+      const C = { $: (id) => els[id], document: D, IDEA: { sending: false, opener: el("chat-idea"), fail: false }, csShowList(on) { log.push("list:" + on); els["cs-list"].hidden = !on; },
+        paneSt: { chat: { off: !!o.paneOff } }, paneToggle(k, off) { log.push("pane:" + k + ":" + off); C.paneSt.chat.off = off; } };
+      vm.createContext(C); vm.runInContext(cutFn(src, "nsFocusChat") + "\n" + cutFn(src, "ideaClose"), C);
+      C.ideaClose(...o.args);
+      return { log: log.join(","), at: D.activeElement && D.activeElement.id, inert: els["view-ws"].inert, opener: C.IDEA.opener };
+    };
+    const iSent = runI({ args: [true], list: true, paneOff: true }), iGated = runI({ args: [true], gated: true }), iEsc = runI({ args: [] }), iEvt = runI({ args: [{ type: "click" }] });
+    ok("② 找點子框送出成功(ideaClose(true))→ 先收清單、展開聊天欄,焦點在 #ta、不回開框的鈕;ideaSend 成功那條帶 true;nsFocusChat 只有一份",
+      iSent.at === "ta" && iSent.log === "list:false,pane:chat:false,focus:ta" && !iSent.inert && iSent.opener === null && /if \(!ok\) \{[^\n]*return; \}[\s\S]*?ideaClose\(true\);/.test(cutFn(src, "ideaSend"))
+      && (src.match(/function nsFocusChat\(/g) || []).length === 1 && (src.match(/\$\("ta"\)/g) || []).length === 1, JSON.stringify(iSent));
+    ok("② 找點子框:輸入框接不了焦點(防呆)退回開框的鈕;Esc / 取消 / ✕ / 點背景(ideaClose() 不帶 true)照舊回開框的鈕、不碰輸入框;只有一處帶 true",
+      iGated.at === "chat-idea" && iEsc.at === "chat-idea" && iEsc.log === "focus:chat-idea" && iEvt.at === "chat-idea"
+      && (src.match(/ideaClose\(true\)/g) || []).length === 1 && (src.match(/ideaClose\(\)/g) || []).length === 3, JSON.stringify([iGated, iEsc, iEvt])); }
   ok("② 猜市場那一套不留死碼:newstrategy.js 沒有 nsPartMarket / nsWantsDefault / NS.bases / dflt,主行程沒有 cryptoBases / crypto-bases,preload 沒有 cryptoBases",
     !/nsPartMarket|nsWantsDefault|nsIsTw|NS_TW_|NS_US_SHAPE|NS\.bases|\bbases\b|dflt|msgDefault|cryptoBases/.test(src) && !/cryptoBases|crypto-bases/.test(mainSrc) && !/cryptoBases|crypto-bases/.test(preloadSrc));
   ok("② app.js:trapTab 圈到 input / textarea;escTop 鏈有 #ns-scrim 與 #idea-scrim(在 del 之後、cx 之前);回合三個出口都 nsSync;applyStatic 叫 nsRepaint", /querySelectorAll\("button, select, input, textarea"\)/.test(cutFn(appSrc, "trapTab")) && /!\$\("rpn-scrim"\)\.hidden \? rptNewClose : !\$\("ns-scrim"\)\.hidden \? nsClose : !\$\("idea-scrim"\)\.hidden \? ideaClose : !\$\("cx-scrim"\)\.hidden/.test(cutFn(appSrc, "escTop"))
@@ -103,7 +121,7 @@ if (!process.versions.electron) {
   ok("② 找點子框接線:只在這台電腦視角開、別的框開著不開;焦點 60ms 給方向欄;inert;選字中的 Enter 不送;送出照 ideaGate(只看回合、固定本機)、成功才關框清欄並送 idea_sent{from};trapTab;envCanSwitch 認它;nsSync / nsRepaint 帶到它",
     /if \(!sc\.hidden \|\| libEnv\(\) !== "local"\) return;/.test(cutFn(src, "ideaOpen")) && /envCanSwitch\(\)\) return;/.test(cutFn(src, "ideaOpen")) && /\$\("idea-topic"\)\.focus\(\); \}, 60\);/.test(cutFn(src, "ideaOpen")) && /\$\("view-ws"\)\.inert = true;/.test(cutFn(src, "ideaOpen"))
     && /e\.key === "Enter" && \(e\.isComposing \|\| e\.keyCode === 229\)\) e\.preventDefault\(\);/.test(src) && /if \(ideaGate\(\) !== "free"\) \{ ideaRefresh\(\); return; \}/.test(cutFn(src, "ideaSend")) && /env: "local", cloud: null/.test(cutFn(src, "ideaGate"))
-    && /if \(!ok\) \{ IDEA\.fail = true; ideaRefresh\(\); return; \}[\s\S]*ideaClose\(\);[\s\S]*\$\("idea-modal"\)\.reset\(\);[\s\S]*trackEvent\("idea_sent", \{ from \}\)/.test(cutFn(src, "ideaSend")) && /trapTab\(e, g\("idea-modal"\)\)/.test(src)
+    && /if \(!ok\) \{ IDEA\.fail = true; ideaRefresh\(\); return; \}[\s\S]*ideaClose\(true\);[\s\S]*\$\("idea-modal"\)\.reset\(\);[\s\S]*trackEvent\("idea_sent", \{ from \}\)/.test(cutFn(src, "ideaSend")) && /trapTab\(e, g\("idea-modal"\)\)/.test(src)
     && /\$\("idea-scrim"\)\.hidden/.test(cutFn(read(path.join(R, "trade.js")), "envCanSwitch")) && /if \(!\$\("idea-scrim"\)\.hidden\) ideaRefresh\(\);/.test(cutFn(src, "nsSync")) && /if \(!\$\("idea-scrim"\)\.hidden\) ideaRefresh\(\);/.test(cutFn(src, "nsRepaint")));
   ok("② 框底那句:只在引擎是 Blave AI 時講 idea.cost,其他引擎整行 hidden(不留空白);「不會下單。」連字串一起拿掉", /const hint = typeof cur !== "undefined" && cur === "blave" \? t\("idea\.cost"\) : "";\n\s*\$\("idea-hint"\)\.textContent = hint; \$\("idea-hint"\)\.hidden = !hint;/.test(cutFn(src, "ideaRefresh"))
     && !/idea\.noOrders/.test(src) && !("idea.noOrders" in STR.zh) && !("idea.noOrders" in STR.en) && !!STR.zh["idea.cost"] && !!STR.en["idea.cost"]);
@@ -213,6 +231,13 @@ app.whenReady().then(async () => {
   await js(`TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state: "running" } } }; nsSync();`); b = await box();
   ok("③ 雲端 running 但 1 小時內沒同步過(stale)→ 仍 disabled + ho.gate.stale", b.dis && b.msg === (await T("ho.gate.stale")), JSON.stringify(b));
   await js(`nsClose(); ENV.cur = "local"; TR_BAGS.cloud.st = null; envShowMain();`);
+  // 上網找點子框:送出成功焦點到對話輸入框;Esc 回開框的鈕
+  r = await js(`(async () => { running = false; nsSync(); const n = window.__ns.sent.length, op = document.getElementById("strat-add"); ideaOpen(op, "welcome", "any"); await new Promise((r) => setTimeout(r, 120));
+    const open = !document.getElementById("idea-scrim").hidden; document.getElementById("idea-submit").click(); await new Promise((r) => setTimeout(r, 200));
+    const out = { open, sent: window.__ns.sent.length - n, closed: document.getElementById("idea-scrim").hidden, focus: document.activeElement && document.activeElement.id, inert: document.getElementById("view-ws").inert };
+    running = false; nsSync(); ideaOpen(op, "welcome", "any"); await new Promise((r) => setTimeout(r, 120)); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    out.escClosed = document.getElementById("idea-scrim").hidden; out.escFocus = document.activeElement && document.activeElement.id; return out; })()`);
+  ok("③ 找點子框:送出成功 → 關框、焦點到對話輸入框(不回開框的鈕)、底下不再 inert;Esc → 關框、焦點回開框的鈕", r.open && r.sent === 1 && r.closed && r.focus === "ta" && !r.inert && r.escClosed && r.escFocus === "strat-add", JSON.stringify(r));
   // en:組句換英文
   r = await js(`(async () => { setLang("en"); applyStatic(); document.getElementById("strat-add").click(); await new Promise((r) => setTimeout(r, 100)); const f = document.getElementById("ns-modal"); f.reset(); f.elements.timeframe.value = "4h"; f.dispatchEvent(new Event("input", { bubbles: true }));
     const out = { preview: document.getElementById("ns-preview").textContent, title: document.getElementById("ns-title").textContent }; nsClose(); setLang("zh"); applyStatic(); return out; })()`);
