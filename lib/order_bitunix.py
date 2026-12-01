@@ -64,26 +64,29 @@ Other facts this lib relies on (docs, unmeasured):
   fill price.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
 - stop-loss / take-profit = one position TP/SL order (tpsl/position/place_order) on the leg's
-  positionId, triggered on MARK_PRICE. Its tpQty / slQty are FIXED at the position's size when
-  placed: measured T12 (2026-11-29, one-way) — placed on 0.0001, the position grown to 0.0002, the
-  order still read 0.0001 (the docs' "closes the position quantity at that time" is not what the
-  list shows), so the added size has no stop. The modify endpoint (tpsl/position/modify_order)
-  takes prices only, no quantity. So place_protective_orders cancels the position's existing TP/SL
-  and places a new one sized to the position NOW, then reads it back and raises ProtectionFailed
-  unless tpQty / slQty equal the held size. Measured both ways (2026-11-29, hedge): after an add
-  the re-place read back 0.0002 = the position (T12); after a reduce-only close of half, the TP/SL
-  still read 0.0002 on a 0.0001 position (T13) — it does not shrink either. So after ANY change of
-  size, up or down, it must be called again. What Bitunix does when an oversized TP/SL fires is
-  not measured — never wait for one to find out. Nothing in the reconciler re-places stops today
-  (they are a strategy's own call, on every venue).
-  Bitunix allows one per position: placing again replaces nothing, hence the cancel first.
+  positionId, triggered on MARK_PRICE. Measured on a live key (P6 / P7, 2026-12-01, one-way and hedge,
+  tests/live_bitunix_protect_verify.py):
+  * When it fires it closes the POSITION OF THAT MOMENT, whatever size it was placed on: grown
+    0.0001 → 0.0002 all 0.0002 closed; shrunk 0.0002 → 0.0001 the rest closed and nothing opened the
+    other way (a reduce-only market order). So a size change needs no re-placing, and nothing here or in
+    the reconciler re-places it. tpQty / slQty in the list stay at the placing size (T12 / T13): display
+    only, never a reason to re-place.
+  * One per position, and a POST on a position that has one rewrites it IN PLACE: same id, orderId null
+    in the reply, the price that was not sent CLEARED. So both prices always go out together, and a
+    POST is never sent over a TP/SL the user set or changed in the app (place_protective_orders).
+  * A refused POST (30022 / 30023 wrong side of the mark) leaves the old one as it was.
+  Bounds: BTCUSDT, CROSS margin, MARK_PRICE, the minimum size, once per case (take-profit: one long
+  case per mode). Isolated margin is not measured. Run P7 again after Bitunix changes its TP/SL.
 - cancels answer successList / failureList; success "is not necessarily the success of the
   operation" (docs), so a cancel reads the order back before calling it gone.
 """
 
+import json
 import logging
+import os
 import re
 import time
+from contextlib import contextmanager
 from decimal import ROUND_DOWN, ROUND_UP, Decimal
 
 import requests
@@ -100,6 +103,14 @@ try:
     from lib import reject_token
 except ImportError:  # half-updated workspace (lib/reject_token.py not landed): orders work, messages go out untagged
     reject_token = acct.reject_token
+try:
+    from lib.winreplace import atomic_replace, load_json
+except ImportError:  # half-updated workspace
+    atomic_replace = os.replace
+
+    def load_json(path, **open_kw):
+        with open(path, **open_kw) as f:
+            return json.load(f)
 
 PLACE = "/api/v1/futures/trade/place_order"
 CANCEL = "/api/v1/futures/trade/cancel_orders"
@@ -333,6 +344,8 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
         # lib may resend an order on — an order POST is looked up and parked (landed_or); a read retries
         if err.code == BUSY and order_post:
             return landed_or(err)
+        if err.code == BUSY and path == TPSL_PLACE:
+            raise err  # it may have landed: sent again it would read as a rewrite of another one
         if (err.code in RATE_LIMITED or err.code == BUSY) and attempt < retries - 1:
             time.sleep(1 + attempt * 2)
             last_err = err
@@ -827,21 +840,36 @@ def get_open_algo_orders(env, symbol=None):
 
 def cancel_algo_order(env, symbol, order_id):
     """Cancel one TP/SL order; read the pending list back to say whether it is gone (the cancel's
-    success says nothing). 20007 = already gone (measured R9 2026-11-29): idempotent."""
+    success says nothing). 20007 = already gone (measured R9 2026-11-29): idempotent. Sent once: after
+    any other failure the list says whether it still stands. One Blave placed that the user has since
+    changed in the app is theirs: refused, nothing sent."""
     vsym = venue_symbol(symbol)
+    for o in get_open_algo_orders(env, vsym):
+        if o["order_id"] == str(order_id) and _owner(o) == "changed":
+            raise BitunixError(f"bitunix {vsym}: TP/SL {order_id} was changed by the user in the app (now SL "
+                               f"{o['sl_price']} TP {o['tp_price']}) — not cancelled; only the user removes it")
+    return _cancel_tpsl(env, vsym, order_id)
+
+
+def _cancel_tpsl(env, vsym, order_id):
     try:
-        _request("POST", "/api/v1/futures/tpsl/cancel_order", env, {"symbol": vsym, "orderId": str(order_id)})
-    except BitunixError as e:
-        if e.code in (NOT_FOUND, "30004"):
+        _request("POST", "/api/v1/futures/tpsl/cancel_order", env, {"symbol": vsym, "orderId": str(order_id)},
+                 retries=1)
+    except (BitunixError, requests.exceptions.RequestException) as e:
+        if getattr(e, "code", None) in (NOT_FOUND, "30004"):
             return {"status": "order_not_found", "order_id": str(order_id)}
-        raise
+        if str(order_id) in {o["order_id"] for o in get_open_algo_orders(env, vsym)}:
+            raise
+        return {"status": "canceled", "order_id": str(order_id)}
     still = {o["order_id"] for o in get_open_algo_orders(env, vsym)}
     return {"status": "cancel_accepted" if str(order_id) in still else "canceled", "order_id": str(order_id)}
 
 
 def cancel_protective_orders(env, symbol):
-    """Cancel every TP/SL order on the symbol. Returns the cancel results."""
-    return [cancel_algo_order(env, symbol, o["order_id"]) for o in get_open_algo_orders(env, symbol)]
+    """Cancel the TP/SL Blave placed on the symbol — never one the user set or changed (that one goes
+    with its position). Returns the cancel results."""
+    vsym = venue_symbol(symbol)
+    return [_cancel_tpsl(env, vsym, o["order_id"]) for o in get_open_algo_orders(env, vsym) if _owner(o) == "blave"]
 
 
 def get_open_orders(env, symbol=None):
@@ -862,8 +890,8 @@ def get_open_orders(env, symbol=None):
 
 
 def cancel_all_orders(env, symbol):
-    """Cancel every TP/SL and LIMIT order on the symbol (close_symbol: only when the position is
-    being closed too) — TP/SL first, so a stop cannot fire into a half-cancelled book. The cancel
+    """Cancel Blave's TP/SL and every LIMIT order on the symbol (close_symbol: only when the position is
+    being closed too; a TP/SL the user set goes with the position) — TP/SL first, so a stop cannot fire into a half-cancelled book. The cancel
     reply's successList is not proof (cancel_order): what still rests is read back, up to
     CANCEL_ALL_READS times CANCEL_ALL_WAIT_S apart. orders_left = the ids still open ([] = none),
     None when the open orders could not be read."""
@@ -929,63 +957,229 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
 
 # ── protective orders (position TP/SL) ───────────────────────────────────────
 
+# One small file per position: the TP/SL Blave placed on it, as last read back. A pending TP/SL row
+# carries no client id, so this is what tells Blave's from the user's: the same id at the recorded
+# prices and quantities is Blave's; the same id at anything else was changed in the app and is theirs.
+# 'sent' = prices of a POST whose outcome is not known yet (a lost answer, a crash): also Blave's.
+TPSL_DIR = "state/bitunix_tpsl"
+TPSL_LOCK_WAIT_S = 30
+TPSL_RECORD_KEEP_S = 7 * 86400
+
+
+def _record_path(position_id):
+    if not re.match(r"^[A-Za-z0-9_-]{1,64}$", str(position_id)):
+        raise ValueError(f"bitunix: positionId {str(position_id)[:40]!r} is not a usable id")
+    return os.path.join(TPSL_DIR, f"{position_id}.json")
+
+
+def _record(position_id):
+    """The record of a position, {} when there is none. A file that is there and cannot be read
+    raises: a lost record would turn Blave's TP/SL into the user's."""
+    try:
+        rec = load_json(_record_path(position_id))
+    except FileNotFoundError:
+        return {}
+    return rec if isinstance(rec, dict) else {}
+
+
+def _write_record(position_id, rec):
+    path = _record_path(position_id)
+    if rec is None:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    os.makedirs(TPSL_DIR, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w") as f:
+        json.dump(rec, f)
+    atomic_replace(tmp, path)
+
+
+@contextmanager
+def _tpsl_lock():
+    """One place_protective_orders at a time across processes: read the list, POST, record."""
+    os.makedirs(TPSL_DIR, exist_ok=True)
+    with open(os.path.join(TPSL_DIR, "lock"), "a+") as fh:
+        deadline = time.time() + TPSL_LOCK_WAIT_S
+        while not guard._try_lock(fh.fileno()):
+            if time.time() >= deadline:
+                raise TimeoutError(f"another process has been placing a Bitunix TP/SL for {TPSL_LOCK_WAIT_S}s")
+            time.sleep(0.1)
+        yield
+
+
+def _same_num(a, b):
+    a, b = (None if x in (None, "", 0) else Decimal(str(x)) for x in (a, b))
+    return a == b
+
+
+def _prices_are(row, want):
+    return bool(want) and _same_num(row["sl_price"], want.get("sl")) and _same_num(row["tp_price"], want.get("tp"))
+
+
+def _owner(row, rec=None):
+    """'blave' | 'changed' (Blave's id, altered since) | 'user' of one get_open_algo_orders row."""
+    rec = _record(row["position_id"]) if rec is None else rec
+    sent = _prices_are(row, rec.get("sent"))
+    if not rec.get("id"):
+        return "blave" if sent else "user"  # placed on an empty position, its id never learned
+    if row["order_id"] != rec["id"]:
+        return "user"
+    as_recorded = _prices_are(row, rec) and all(
+        _same_num(row[k], rec.get(k)) for k in ("sl_qty", "tp_qty") if k in rec)
+    return "blave" if sent or as_recorded else "changed"
+
+
+def _position_tpsl(env, vsym, position_id):
+    return [o for o in get_open_algo_orders(env, vsym) if o["position_id"] == position_id]
+
+
+def _refused(e):
+    """True when the failed TP/SL POST certainly changed nothing: our own gate, a request that never
+    left, or an answer that says no. A lost answer, 408 / 5xx, a reply without a code, 10001, 10009
+    and code 1 ("a system error occurred", P6) say nothing either way."""
+    if isinstance(e, (guard.Halted, guard.TurnMoneyBusy)):
+        return True
+    if isinstance(e, BitunixError):
+        if e.code in SEND_UNKNOWN_CODES or e.code in (BUSY, "1"):
+            return False
+        if e.code is None or (e.http_status and e.code == str(e.http_status)):
+            return bool(e.http_status) and 400 <= e.http_status < 500 and e.http_status != 408
+        return True
+    return _never_sent(e)
+
+
 def place_protective_orders(env, symbol, direction, sl_price=None, tp_price=None, verify=True,
                             _after_entry=False):
-    """Stop-loss / take-profit for an EXISTING leg: one position TP/SL order on its positionId,
-    both triggers on the mark price, sized by Bitunix to the position as it is NOW (fixed after —
-    measured T12). An existing TP/SL on the same position is cancelled first (one per position),
-    so calling this again after the position grew or shrank re-sizes the protection — needed both
-    ways: an add leaves the extra size unprotected (T12), a reduce leaves the stop bigger than the
-    position (T13). Verified in
-    the pending TP/SL list: the order present AND its tpQty / slQty equal to the held size;
-    ProtectionFailed otherwise. Returns {'sl'|'tp': {'algoId'}}.
-    On a one-way account the position is the netted one, so a TP/SL the user set on it by hand is
-    replaced too."""
+    """Stop-loss / take-profit for an EXISTING leg: the one position TP/SL on its positionId, both
+    triggers on the mark price. It closes the whole position of the moment it fires (P7), so it is
+    never re-placed for a size change. Called again it changes the prices IN PLACE — nothing is
+    cancelled, there is no gap — and a price left None KEEPS the one standing (sent along: Bitunix
+    clears what a POST does not carry). To drop one side, cancel_protective_orders first.
+    Nothing is sent, ProtectionFailed, when the position carries a TP/SL that is not Blave's as it
+    left it: one the user set, or Blave's whose price or quantity the user changed in the app (theirs
+    from then on). Read back: the order there with both prices as sent (its quantity is not compared).
+    Returns {'sl'|'tp': {'algoId'}} (a kept side also has 'kept': True)."""
     vsym = venue_symbol(symbol)
-    wanted = [k for k, p in (("sl", sl_price), ("tp", tp_price)) if p is not None]
+    wanted = {k: p for k, p in (("sl", sl_price), ("tp", tp_price)) if p is not None}
     if not wanted:
         return {}
-    placed = {}
+    standing = {}  # what is on the position, once known: the message says whether a stop stands
     try:
-        _mode(env)
-        pid, held = _leg(env, vsym, direction)
-        if not pid:
-            raise BitunixError(f"bitunix {vsym}: no {direction} position to protect")
-        for o in get_open_algo_orders(env, vsym):
-            if o["position_id"] == pid:
-                cancel_algo_order(env, vsym, o["order_id"])
-        body = {"symbol": vsym, "positionId": pid}
-        closing_buy = direction == "short"
-        if sl_price is not None:
-            body.update({"slPrice": format_price(env, vsym, sl_price, closing_buy), "slStopType": "MARK_PRICE"})
-        if tp_price is not None:
-            body.update({"tpPrice": format_price(env, vsym, tp_price, closing_buy), "tpStopType": "MARK_PRICE"})
-        res = _request("POST", "/api/v1/futures/tpsl/position/place_order", env, body) or {}
-        oid = res.get("orderId")
-        if not oid:
-            raise BitunixError(f"bitunix {vsym}: TP/SL reply has no orderId ({str(res)[:160]})")
-        placed = {k: {"algoId": str(oid)} for k in wanted}
+        with _tpsl_lock():
+            return _place_locked(env, symbol, vsym, direction, wanted, verify, standing)
+    except ProtectionFailed:
+        raise
     except guard.Halted as e:
-        raise ProtectionFailed(
-            guard.protection_halted_text(symbol, direction, wanted, placed, _after_entry) + f" {e}") from e
+        text = guard.protection_halted_text(symbol, direction, list(wanted), {}, _after_entry)
+        raise ProtectionFailed(f"{text}{_stands(standing)} {e}") from e
     except Exception as e:
-        raise ProtectionFailed(f"{symbol} {direction} position may be NAKED — placing its TP/SL failed: {e}") from e
-    if verify:
-        try:
-            row = next((o for o in get_open_algo_orders(env, vsym) if o["order_id"] == str(oid)), None)
-            _, held_now = _leg(env, vsym, direction)
-        except Exception as e:
-            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} placed but could not be read back ({e}) — "
-                                   f"position may be naked") from e
-        if row is None:
-            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} accepted but NOT in the pending "
-                                   f"TP/SL list — position may be naked")
-        short_of = [f"{k} {row.get(k + '_qty')}" for k in wanted
-                    if row.get(k + "_qty") is None or Decimal(str(row[k + "_qty"])) != held_now]
-        if short_of:
-            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} covers {', '.join(short_of)}, the position "
-                                   f"holds {format(held_now.normalize(), 'f')} — part of it has no stop")
-    return placed
+        raise ProtectionFailed(f"{symbol} {direction}: its TP/SL was not placed or changed ({e})"
+                               f"{_stands(standing) or ' — the position may be NAKED'}") from e
+
+
+def _stands(standing):
+    if not standing:
+        return ""
+    return (f" — the TP/SL already on the position still stands (SL {standing.get('sl')}, TP {standing.get('tp')}; "
+            f"{'set by the user' if standing.get('user') else 'Blave’s, unchanged'})")
+
+
+def _place_locked(env, symbol, vsym, direction, wanted, verify, standing):
+    _mode(env)
+    pid, _held_now = _leg(env, vsym, direction)
+    if not pid:
+        raise BitunixError(f"bitunix {vsym}: no {direction} position to protect")
+    rows, rec = _position_tpsl(env, vsym, pid), _record(pid)
+    ours = rows[0] if len(rows) == 1 and _owner(rows[0], rec) == "blave" else None
+    if rows:
+        standing.update({"sl": rows[0]["sl_price"], "tp": rows[0]["tp_price"], "user": ours is None})
+    if rows and ours is None:
+        what = ("Blave’s TP/SL was changed in the Bitunix app" if any(_owner(o, rec) == "changed" for o in rows)
+                else "a TP/SL not placed by Blave is on this position")
+        raise BitunixError(f"{what}: {[o['order_id'] for o in rows]} — it is the user’s, Blave does not touch it. "
+                           f"Nothing was sent. To let Blave manage it again the user removes it in the app")
+    closing_buy = direction == "short"
+    send = {k: format_price(env, vsym, p, closing_buy) for k, p in wanted.items()}
+    kept = {k: format_price(env, vsym, ours[f"{k}_price"], closing_buy) for k in ("sl", "tp")
+            if ours and k not in wanted and ours[f"{k}_price"]}
+    send.update(kept)
+    base = ({"id": ours["order_id"], "sl": ours["sl_price"], "tp": ours["tp_price"],
+             "sl_qty": ours["sl_qty"], "tp_qty": ours["tp_qty"]} if ours else {})
+    before = base or None  # what the record goes back to after a refusal
+    _write_record(pid, {**base, "sent": send})
+    try:
+        oid = _post_tpsl(env, vsym, pid, send)
+    except Exception as e:
+        if _refused(e):
+            _write_record(pid, before)
+            raise
+        oid = _settle_unknown(env, vsym, pid, ours, send, e)
+    if ours is None and oid is None:
+        # an empty position answered "rewritten": one was set there between the read and the POST
+        _write_record(pid, None)
+        guard.audit("bitunix_tpsl_overwrote", symbol=vsym, positionId=pid, sent=send)
+        standing.update({**send, "user": True})
+        raise BitunixError(f"another TP/SL appeared on the position just before this one was sent, and Bitunix "
+                           f"rewrote that one to SL {send.get('sl')} TP {send.get('tp')} — tell the user, its "
+                           f"earlier prices are not known; Blave does not manage it")
+    if ours and oid and oid != ours["order_id"]:
+        # ours was removed between the read and the POST, so the POST made a new one: whoever removed
+        # it wanted none — this one, and only this one, is taken back
+        back = _cancel_tpsl(env, vsym, oid)
+        standing.clear()
+        if back["status"] == "cancel_accepted":
+            _write_record(pid, {"id": oid, "sl": send.get("sl"), "tp": send.get("tp")})
+            standing.update({**send, "user": False})
+        else:
+            _write_record(pid, None)
+        raise BitunixError("Blave’s TP/SL was removed while its price was being changed — it is not put back")
+    oid = oid or ours["order_id"]
+    _write_record(pid, {"id": oid, "sl": send.get("sl"), "tp": send.get("tp")})
+    standing.clear()
+    try:
+        rows = _position_tpsl(env, vsym, pid)
+    except Exception as e:
+        if not verify:
+            rows = None
+        else:
+            raise ProtectionFailed(f"{symbol} {direction}: TP/SL {oid} was accepted but could not be read back "
+                                   f"({e}) — check it stands") from e
+    row = next((o for o in rows or [] if o["order_id"] == oid), None)
+    if row and _prices_are(row, send):
+        _write_record(pid, {"id": oid, "sl": row["sl_price"], "tp": row["tp_price"],
+                            "sl_qty": row["sl_qty"], "tp_qty": row["tp_qty"]})
+    elif verify:
+        raise ProtectionFailed(
+            f"{symbol} {direction}: TP/SL {oid} was accepted but is NOT in the pending TP/SL list — position may be "
+            f"naked" if row is None else
+            f"{symbol} {direction}: TP/SL {oid} reads SL {row['sl_price']} TP {row['tp_price']}, sent "
+            f"SL {send.get('sl')} TP {send.get('tp')} — check it before relying on it")
+    return {k: {"algoId": oid, **({"kept": True} if k in kept else {})} for k in send}
+
+
+def _settle_unknown(env, vsym, pid, ours, send, error):
+    """A TP/SL POST with no usable answer, judged by the list: its id when the prices sent are there
+    (a fresh one: the only TP/SL on a position that had none). Else raises — the record keeps 'sent', so a
+    late one is still known as Blave's."""
+    rows = _position_tpsl(env, vsym, pid)
+    if len(rows) == 1 and _prices_are(rows[0], send) and (ours is None or rows[0]["order_id"] == ours["order_id"]):
+        return rows[0]["order_id"]
+    raise error
+
+
+def _post_tpsl(env, vsym, pid, prices):
+    """POST the position TP/SL of `pid`, prices as sent. Its orderId, or None when Bitunix rewrote the
+    one already there (orderId null). A success reply of any other shape raises."""
+    body = {"symbol": vsym, "positionId": pid}
+    for k, p in prices.items():
+        body.update({f"{k}Price": p, f"{k}StopType": "MARK_PRICE"})
+    res = _request("POST", "/api/v1/futures/tpsl/position/place_order", env, body)
+    if not isinstance(res, dict) or "orderId" not in res:
+        raise BitunixError(f"bitunix {vsym}: TP/SL reply has no orderId field ({str(res)[:160]})")
+    return str(res["orderId"]) if res["orderId"] else None
 
 
 def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None, client_order_id=None):
@@ -1002,13 +1196,13 @@ def open_position(env, symbol, direction, qty, sl_price=None, tp_price=None, cli
 
 
 def sweep_orphan_stops(env, positions=None):
-    """Every reconcile round (lib.venue_wiring): cancel TP/SL orders whose position is gone. A
-    position TP/SL should go with its position; this is the net for one that does not (not
-    measured). Only an order whose positionId is absent from a fresh positions read is cancelled.
-    Never raises. Returns the order ids swept."""
+    """Every reconcile round (lib.venue_wiring): cancel Blave's TP/SL whose position is gone. A
+    position TP/SL goes with its position (SYSTEM_CANCELED in its history, 2026-12-01); this is the
+    net for one that does not. Only an order Blave placed, whose positionId is absent from a fresh
+    positions read. Never raises. Returns the order ids swept."""
     try:
         _mode(env)
-        stops = get_open_algo_orders(env)
+        stops = [o for o in get_open_algo_orders(env) if o["position_id"] and _owner(o) == "blave"]
         if not stops:
             return []
         # position_rows raises on a reply without data: an empty read never strips every TP/SL
@@ -1018,12 +1212,19 @@ def sweep_orphan_stops(env, positions=None):
         return []
     swept = []
     for o in stops:
-        if o["position_id"] and o["position_id"] not in live:
+        if o["position_id"] not in live:
             try:
-                if cancel_algo_order(env, o["symbol"], o["order_id"])["status"] in ("canceled", "order_not_found"):
+                if _cancel_tpsl(env, o["symbol"], o["order_id"])["status"] in ("canceled", "order_not_found"):
                     swept.append(o["order_id"])
             except Exception as e:
                 logging.warning(f"bitunix {o['symbol']}: orphan TP/SL {o['order_id']} not cancelled ({e})")
+    for name in os.listdir(TPSL_DIR) if os.path.isdir(TPSL_DIR) else ():
+        pid, path = name[:-5], os.path.join(TPSL_DIR, name)
+        try:
+            if name.endswith(".json") and pid not in live and time.time() - os.path.getmtime(path) > TPSL_RECORD_KEEP_S:
+                os.remove(path)  # its position closed long ago
+        except OSError:
+            pass
     if swept:
         guard.audit("stops_cancelled_on_flat", order_ids=swept)
     return swept

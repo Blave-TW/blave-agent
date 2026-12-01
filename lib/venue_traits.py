@@ -141,10 +141,10 @@ TRAITS = {
     # USDT-M perps only, no spot. Libs written from the docs and the official SDK, real-account runs
     # in progress: verified_modes lists the POSITION modes (one_way / hedge) whose run passed. Empty =
     # nothing signed, not wired, not bindable (venue-onboarding §3).
-    # Integration note (feat/protect-resize, the reconciler re-placing stops after a size change):
-    # a Bitunix position TP/SL is sized when placed and follows neither an add nor a reduce
-    # (measured T12 / T13, 2026-11-29), so change=up AND change=down both re-place it through
-    # order_bitunix.place_protective_orders (cancel, place for the size now, read back = held).
+    # No fixed_qty_stops: a position TP/SL shows the quantity it was placed for but closes the position
+    # of the moment it fires (P7, 2026-12-01: one-way + hedge, long + short, after an add and a reduce;
+    # BTCUSDT, CROSS, MARK_PRICE, minimum size; isolated margin not measured). Re-run P7
+    # (tests/live_bitunix_protect_verify.py --only P7) after Bitunix changes its TP/SL.
     "bitunix": {
         "verified_modes": (),
         "reference": "references/exchange-connect.md",

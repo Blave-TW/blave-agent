@@ -16,8 +16,8 @@ contracts; THE SIDE TABLE for both modes, a hedge close carrying the positionId 
 closes and capped at its size, no leg = False and nothing sent; HALT; a dropped market POST is
 looked up by clientId and never resent; 30042; the fill price from trade rows when the order
 has no avgPrice; the best bid / ask from the depth, never the ticker; post-only read back;
-cancels read back; position TP/SL on the leg's positionId, the old one replaced, the orphan
-sweep; flows keep on-chain rows only and add the withdrawal fee; error classes and the
+cancels read back; position TP/SL on the leg's positionId changed in place with both prices,
+never over the user's, never re-placed for a size change, the orphan sweep of Blave's only; flows keep on-chain rows only and add the withdrawal fee; error classes and the
 timestamp retry; a parked order found in history; K lines paged back by endTime, a hole asked
 for again, a hole that stays raises (allow_gaps lets it through).
 
@@ -660,95 +660,242 @@ except order.OrderNotConfirmed as e:
 route("POST", PLACE, place)
 
 # ── position TP/SL ───────────────────────────────────────────────────────────
-TPSL = {"rows": [{"id": "old", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1"},
-                 {"id": "ghost", "positionId": "GONE", "symbol": "BTCUSDT", "slPrice": "1"}]}
-route("GET", "/api/v1/futures/tpsl/get_pending_orders", lambda p: ok(list(TPSL["rows"])))
+# The fake venue behaves as measured (P6 / P7, 2026-12-01): one TP/SL per position; a POST on a
+# position that has one rewrites it in place (same id, orderId null, the price not sent cleared, the
+# listed quantity unchanged); a stop on the wrong side of the mark is refused (30023 / 30022) and the
+# old one stands.
+TPSL = {"rows": []}
+VENUE_TPSL = {"next": 1, "fault": None, "after": None}
+route("GET", "/api/v1/futures/tpsl/get_pending_orders", lambda p: ok([dict(r) for r in TPSL["rows"]]))
 
 
 def tpsl_cancel(p):
+    if not any(r["id"] == p["orderId"] for r in TPSL["rows"]):
+        return err(20007, "Order not found. It may have been filled or canceled")
     TPSL["rows"] = [r for r in TPSL["rows"] if r["id"] != p["orderId"]]
-    return ok({"orderId": p["orderId"]})
+    return ok({"orderId": p["orderId"], "clientId": None})
 
 
 def tpsl_place(p):
-    # Bitunix sizes a position TP/SL to the position at placing time (measured T12)
-    held = next((r["qty"] for r in LEGS["rows"] if r["positionId"] == p["positionId"]), "0")
-    TPSL["rows"].append({"id": "new", "positionId": p["positionId"], "symbol": p["symbol"],
-                         "slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice"),
-                         "tpQty": held if p.get("tpPrice") else None, "slQty": held if p.get("slPrice") else None})
-    return ok({"orderId": "new"})
+    if VENUE_TPSL["fault"]:
+        out = VENUE_TPSL["fault"](p)
+        if out is not None:
+            return out
+    leg = next(r for r in LEGS["rows"] if r["positionId"] == p["positionId"])
+    long_ = acct.position_side(leg) == "long"
+    if p.get("slPrice") and (float(p["slPrice"]) > 60010) == long_:
+        return err(30023 if long_ else 30022, "Trigger price for SL should be on the other side of mark price")
+    on = [r for r in TPSL["rows"] if r["positionId"] == p["positionId"]]
+    if on:
+        on[0].update({"slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice")})
+        res = ok({"orderId": None, "clientId": None})
+    else:
+        oid = f"T{VENUE_TPSL['next']}"
+        VENUE_TPSL["next"] += 1
+        TPSL["rows"].append({"id": oid, "positionId": p["positionId"], "symbol": p["symbol"],
+                             "slPrice": p.get("slPrice"), "tpPrice": p.get("tpPrice"),
+                             "slQty": leg["qty"], "tpQty": leg["qty"]})
+        res = ok({"orderId": oid, "clientId": None})
+    if VENUE_TPSL["after"]:
+        VENUE_TPSL["after"]()
+    return res
 
 
 route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
 route("POST", "/api/v1/futures/tpsl/position/place_order", tpsl_place)
-del CALLS[:]
+TP_PLACE, TP_CANCEL = "/api/v1/futures/tpsl/position/place_order", "/api/v1/futures/tpsl/cancel_order"
+order.TPSL_DIR = os.path.join(os.getcwd(), "state", "bitunix_tpsl")
+
+
+def tpsl_reset(*legs):
+    LEGS["rows"] = list(legs) or [LONG]
+    TPSL["rows"] = []
+    VENUE_TPSL.update(fault=None, after=None, next=1)
+    import shutil
+    shutil.rmtree(order.TPSL_DIR, ignore_errors=True)
+    del CALLS[:]
+
+
+def listed():
+    return [(r["id"], r["slPrice"], r["tpPrice"], r["slQty"]) for r in TPSL["rows"]]
+
+
+def place_fails(**kw):
+    try:
+        order.place_protective_orders(ENV, "BTCUSDT", "long", **kw)
+    except order.ProtectionFailed as e:
+        return str(e)
+    return None
+
+
+check(not hasattr(order, "resize_protective_orders") and not venue_traits.has("bitunix", "fixed_qty_stops"),
+      "Bitunix is not re-sized: no fixed_qty_stops, no resize_protective_orders (it fires on the position of the moment)")
+tpsl_reset()
 prot = order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000.04, tp_price=65000.06)
-b = posts("/api/v1/futures/tpsl/position/place_order")[-1]["body"]
-check(prot == {"sl": {"algoId": "new"}, "tp": {"algoId": "new"}} and b["positionId"] == "L1"
-      and b["slStopType"] == "MARK_PRICE" and b["tpStopType"] == "MARK_PRICE",
-      "TP/SL: one position TP/SL on the LONG leg's positionId, both on the mark price", b)
-check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")] == ["old"],
-      "the position's old TP/SL is cancelled first (one per position), nothing else")
-# measured T12 (2026-11-29, one-way): the TP/SL kept 0.0001 after the position grew to 0.0002
-T12_TPSL = {"id": "88417297522022008", "positionId": "7576067354879552127", "symbol": "BTCUSDT", "base": "BTC",
-            "quote": "USDT", "tpPrice": "71155.1", "tpStopType": "MARK_PRICE", "slPrice": "47436.7",
-            "slStopType": "MARK_PRICE", "tpOrderType": "MARKET", "tpOrderPrice": None, "slOrderType": "MARKET",
-            "slOrderPrice": None, "tpQty": "0.0001", "slQty": "0.0001"}
-T12_LEG = {**LIVE_ROW, "positionId": "7576067354879552127", "qty": "0.0002", "side": "BUY"}
-_saved_rows = (list(LEGS["rows"]), list(TPSL["rows"]))
-LEGS["rows"] = [T12_LEG]
-TPSL["rows"] = [dict(T12_TPSL)]
+b = posts(TP_PLACE)[-1]["body"]
+check(prot == {"sl": {"algoId": "T1"}, "tp": {"algoId": "T1"}} and b["positionId"] == "L1"
+      and b["slStopType"] == "MARK_PRICE" and b["tpStopType"] == "MARK_PRICE" and listed() == [("T1", "55000.1", "65000.1", "0.5")],
+      "first TP/SL: one POST on the leg's positionId, both prices, both on the mark price", (prot, b, listed()))
 del CALLS[:]
-order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=47436.7, tp_price=71155.1)
-check([c["body"]["orderId"] for c in posts("/api/v1/futures/tpsl/cancel_order")] == ["88417297522022008"]
-      and [(r["tpQty"], r["slQty"]) for r in TPSL["rows"]] == [("0.0002", "0.0002")],
-      "a TP/SL sized for 0.0001 on a 0.0002 position (T12) is cancelled and placed again for 0.0002", TPSL["rows"])
-route("POST", "/api/v1/futures/tpsl/position/place_order",
-      lambda p: (TPSL["rows"].append({**T12_TPSL, "id": "stale"}), ok({"orderId": "stale"}))[1])
-TPSL["rows"] = []
+prot = order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=54000)
+b = posts(TP_PLACE)[-1]["body"]
+check(len(posts(TP_PLACE)) == 1 and not posts(TP_CANCEL) and b.get("tpPrice") == "65000.1"
+      and listed() == [("T1", "54000", "65000.1", "0.5")] and prot == {"sl": {"algoId": "T1"}, "tp": {"algoId": "T1", "kept": True}},
+      "only a new stop-loss: changed in place in one POST, nothing cancelled, the take-profit sent along and kept", (b, listed(), prot))
+order.place_protective_orders(ENV, "BTCUSDT", "long", tp_price=66000)
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=53000)
+check(listed() == [("T1", "53000", "66000", "0.5")] and not posts(TP_CANCEL),
+      "stop-loss only, take-profit only, stop-loss only: both stay, each at its last price", listed())
+# a size change re-places nothing: the listed quantity is display only (P7)
+LEGS["rows"] = [{**LONG, "qty": "0.9"}]
+del CALLS[:]
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=53500)
+check(not posts(TP_CANCEL) and listed() == [("T1", "53500", "66000", "0.5")],
+      "after the position grew, a new price is set in place; its listed quantity is not a reason to re-place", listed())
+check(not posts(TP_CANCEL) and "may be NAKED" not in str(place_fails(sl_price=53400)),
+      "a quantity that stays at the placing size is not read as a failure")
+
+# the user's own TP/SL on the position, or Blave's that the user changed in the app: nothing sent
+for label, setup in (("set by the user", lambda: TPSL["rows"].append(
+                         {"id": "U1", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "50000", "tpPrice": "70000",
+                          "slQty": "0.5", "tpQty": "0.5"})),
+                     ("Blave's, price changed in the app", lambda: (order.place_protective_orders(
+                         ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000), TPSL["rows"][0].update(slPrice="51000"))),
+                     ("Blave's, quantity changed in the app", lambda: (order.place_protective_orders(
+                         ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000), TPSL["rows"][0].update(slQty="0.2")))):
+    tpsl_reset()
+    setup()
+    before = listed()
+    del CALLS[:]
+    e = place_fails(sl_price=54000)
+    check(e and not posts() and listed() == before and "Nothing was sent" in e and "still stands" in e,
+          f"a TP/SL {label}: nothing sent, it stands as it was, the error says so", (e, listed()))
+check("changed in the Bitunix app" in e, "the error says Blave's was changed in the app", e)
+del CALLS[:]
 try:
-    order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=47436.7, tp_price=71155.1)
-    check(False, "a TP/SL read back smaller than the position raises")
-except order.ProtectionFailed as e:
-    check("no stop" in str(e) and "0.0002" in str(e),
-          "a TP/SL whose read-back tpQty / slQty (0.0001) is not the position (0.0002): ProtectionFailed", e)
-route("POST", "/api/v1/futures/tpsl/position/place_order", tpsl_place)
-LEGS["rows"], TPSL["rows"] = _saved_rows
+    order.cancel_algo_order(ENV, "BTCUSDT", TPSL["rows"][0]["id"])
+    check(False, "cancel_algo_order refuses one the user changed")
+except acct.BitunixError:
+    check(not posts(TP_CANCEL), "cancel_algo_order refuses one the user changed, nothing sent")
+check(order.cancel_protective_orders(ENV, "BTCUSDT") == [] and not posts(TP_CANCEL) and len(TPSL["rows"]) == 1,
+      "cancel_protective_orders leaves one the user changed")
+tpsl_reset()
+TPSL["rows"].append({"id": "U1", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "50000", "tpPrice": None,
+                     "slQty": "0.5", "tpQty": None})
+check(order.cancel_protective_orders(ENV, "BTCUSDT") == [] and not posts(TP_CANCEL),
+      "cancel_protective_orders never cancels the user's own")
+TPSL["rows"] = []
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+del CALLS[:]
+check([r["status"] for r in order.cancel_protective_orders(ENV, "BTCUSDT")] == ["canceled"] and not TPSL["rows"],
+      "cancel_protective_orders cancels Blave's")
+
+# refusals and unknown outcomes
+tpsl_reset()
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+del CALLS[:]
+e = place_fails(sl_price=60500)
+check("30023" in e and "still stands" in e and "NAKED" not in e and listed() == [("T1", "55000", "65000", "0.5")]
+      and len(posts(TP_PLACE)) == 1, "a stop on the wrong side of the mark: refused, the old one still stands and the error says so", e)
+check(order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=54000)["sl"]["algoId"] == "T1",
+      "after a refusal the TP/SL is still Blave's (the record went back)")
+VENUE_TPSL["fault"] = lambda p: err(1, "A system error occurred.")
+del CALLS[:]
+e = place_fails(sl_price=53000)
+check(e and len(posts(TP_PLACE)) == 1 and listed() == [("T1", "54000", "65000", "0.5")],
+      "code 1 is not a refusal: an unknown outcome, sent once, the list read", e)
+VENUE_TPSL["fault"] = None
+TPSL["rows"][0].update(slPrice="53000")  # it had landed after all
+check(order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=52000)["sl"]["algoId"] == "T1",
+      "a code-1 POST that landed later is still Blave's (its prices were recorded as sent)")
+VENUE_TPSL["fault"] = lambda p: (TPSL["rows"][0].update(slPrice=p.get("slPrice"), tpPrice=p.get("tpPrice")),
+                                 requests.exceptions.ReadTimeout("read timed out"))[1]
+del CALLS[:]
+prot = order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=51000)
+check(prot["sl"]["algoId"] == "T1" and len(posts(TP_PLACE)) == 1 and listed()[0][1] == "51000",
+      "a timed-out POST that applied: read off the list, never sent again", (prot, listed()))
+VENUE_TPSL["fault"] = lambda p: err(10009, "another operation in progress")
+del CALLS[:]
+place_fails(sl_price=50500)
+check(len(posts(TP_PLACE)) == 1, "10009 on a TP/SL POST: not sent again")
+VENUE_TPSL["fault"] = None
+# HALT: nothing sent, the TP/SL as it was
+guard.trip_halt("test", "user")
+del CALLS[:]
+e = place_fails(sl_price=50000)
+guard.clear_halt("test")
+check(e and not posts(TP_PLACE) and "still stands" in e, "HALT: nothing sent, the old TP/SL still stands", e)
+# a read-back at other prices
+VENUE_TPSL["after"] = lambda: TPSL["rows"][0].update(slPrice="1")
+e = place_fails(sl_price=50000)
+VENUE_TPSL["after"] = None
+check(e and "reads SL 1" in e, "a read-back at other prices: ProtectionFailed", e)
+
+# races between the read and the POST
+tpsl_reset()
+VENUE_TPSL["fault"] = lambda p: (TPSL["rows"].append({"id": "U9", "positionId": "L1", "symbol": "BTCUSDT",
+                                                      "slPrice": "1", "tpPrice": None, "slQty": "0.5", "tpQty": None})
+                                 if not TPSL["rows"] else None, None)[1]
+e = place_fails(sl_price=55000, tp_price=65000)
+VENUE_TPSL["fault"] = None
+check(e and "rewrote that one" in e and not os.path.exists(order._record_path("L1")) and not posts(TP_CANCEL),
+      "the user set one just before the first POST (orderId null on an empty position): reported, not taken as Blave's", e)
+tpsl_reset()
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+VENUE_TPSL["fault"] = lambda p: (TPSL["rows"].clear(), None)[1]
+del CALLS[:]
+e = place_fails(sl_price=54000)
+VENUE_TPSL["fault"] = None
+check(e and [c["body"]["orderId"] for c in posts(TP_CANCEL)] == ["T2"] and not TPSL["rows"],
+      "Blave's removed just before a price change: the POST made a new one, that one (only) is taken back", (e, listed()))
+
+# lock: another process placing keeps this one out
+import subprocess  # noqa: E402
+holder = subprocess.Popen([sys.executable, "-c", (
+    "import sys,time,os; sys.path.insert(0, %r); os.chdir(%r)\n"
+    "from lib import guard; os.makedirs(%r, exist_ok=True); fh=open(os.path.join(%r,'lock'),'a+')\n"
+    "assert guard._try_lock(fh.fileno()); print('held', flush=True); time.sleep(5)")
+    % (ROOT, os.getcwd(), order.TPSL_DIR, order.TPSL_DIR)], stdout=subprocess.PIPE, text=True)
+holder.stdout.readline()
+order.TPSL_LOCK_WAIT_S, wait_was = 0.5, order.TPSL_LOCK_WAIT_S
+del CALLS[:]
+e = place_fails(sl_price=54000)
+holder.kill()
+holder.wait()
+order.TPSL_LOCK_WAIT_S = wait_was
+check(e and "another process" in e and not posts(TP_PLACE), "another process placing: this one waits, then sends nothing", e)
+
+# orphan sweep: only Blave's whose position is gone
+tpsl_reset(LONG)
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+TPSL["rows"] += [{"id": "ghost", "positionId": "GONE", "symbol": "BTCUSDT", "slPrice": "1", "tpPrice": None,
+                  "slQty": "1", "tpQty": None}]
+order._write_record("GONE", {"id": "ghost", "sl": "1", "tp": None})
+TPSL["rows"] += [{"id": "users-gone", "positionId": "GONE2", "symbol": "BTCUSDT", "slPrice": "1", "tpPrice": None,
+                  "slQty": "1", "tpQty": None}]
 swept = order.sweep_orphan_stops(ENV)
-check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"new"},
-      "orphan sweep cancels only a TP/SL whose position is gone", (swept, TPSL["rows"]))
-# measured R9 2026-11-29: cancelling a TP/SL that does not exist answers 20007
-route("POST", "/api/v1/futures/tpsl/cancel_order", lambda p: err(20007, "Order not found. It may have been filled or canceled"))
+check(swept == ["ghost"] and {r["id"] for r in TPSL["rows"]} == {"T1", "users-gone"},
+      "orphan sweep cancels only Blave's TP/SL whose position is gone", (swept, listed()))
 check(order.cancel_algo_order(ENV, "BTCUSDT", "missing") == {"status": "order_not_found", "order_id": "missing"},
       "cancelling a TP/SL Bitunix no longer has (20007): order_not_found, no error")
-TPSL["rows"].append({"id": "sticky", "positionId": "GONE3", "symbol": "BTCUSDT", "slPrice": "1"})
-route("POST", "/api/v1/futures/tpsl/cancel_order", lambda p: ok({"orderId": p["orderId"]}))  # success, but it stays
-check(order.sweep_orphan_stops(ENV) == [] and any(r["id"] == "sticky" for r in TPSL["rows"]),
-      "a TP/SL cancel answered success but still listed is not counted as swept")
-TPSL["rows"] = [r for r in TPSL["rows"] if r["id"] != "sticky"]
-route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
-TPSL["rows"].append({"id": "mine-gone", "positionId": "GONE2", "symbol": "BTCUSDT", "slPrice": "1"})
 route("GET", POS, lambda p: ok(None))
 del CALLS[:]
-check(order.sweep_orphan_stops(ENV) == [] and not posts("/api/v1/futures/tpsl/cancel_order"),
-      "a positions reply with no data: the sweep cancels nothing")
+check(order.sweep_orphan_stops(ENV) == [] and not posts(TP_CANCEL), "a positions reply with no data: the sweep cancels nothing")
 route("GET", POS, positions)
 TPSL["rows"] = [{"id": "sub", "positionId": "SUB1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": 77}]
 try:
     order.get_open_algo_orders(ENV)
     check(False, "a TP/SL of another account raises")
 except acct.BitunixError:
-    check(order.sweep_orphan_stops(ENV) == [] and not posts("/api/v1/futures/tpsl/cancel_order"),
+    check(order.sweep_orphan_stops(ENV) == [] and not posts(TP_CANCEL),
           "a TP/SL naming another account raises, and the sweep then cancels nothing")
 TPSL["rows"] = [{"id": "own", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1", "subAccountId": OWN_UID}]
 check([o["order_id"] for o in order.get_open_algo_orders(ENV)] == ["own"],
       "a TP/SL carrying this account's own uid is listed (same rule as the positions)")
+tpsl_reset()
 LEGS["rows"] = []
-try:
-    order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=1)
-    check(False, "no position to protect raises")
-except order.ProtectionFailed:
-    check(True, "no leg to protect: ProtectionFailed")
+check("no long position" in str(place_fails(sl_price=1)), "no leg to protect: ProtectionFailed")
+LEGS["rows"] = [LONG]
 
 # ── flows ────────────────────────────────────────────────────────────────────
 DEPOSITS = [
@@ -1066,8 +1213,8 @@ except RuntimeError as e:
 order.cancel_all_orders = _real_cancel_all
 
 # cancel_all_orders: TP/SL first, then the book, then the open orders read back (twice at most)
-TPSL["rows"] = [{"id": "ca1", "positionId": "L1", "symbol": "BTCUSDT", "slPrice": "1"}]
-route("POST", "/api/v1/futures/tpsl/cancel_order", tpsl_cancel)
+tpsl_reset()
+order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
 route("POST", "/api/v1/futures/trade/cancel_all_orders", lambda p: ok({"successList": [], "failureList": []}))
 reads_ca = {"n": 0}
 
