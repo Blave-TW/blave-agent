@@ -41,11 +41,9 @@ do not assume casing or invent names.
    (`lib/account_bitget.py` + `lib/order_bitget.py` — classic and unified (UTA) accounts;
    USDT-M perps incl. US stock perps; market, limit / chase / TWAP
    and SL/TP layers; no spot), Bitunix
-   (`lib/account_bitunix.py` + `lib/order_bitunix.py` — the official libs are being verified on
-   a real account: neither signs any request, not auto-wired, not offered in any connect menu;
-   do not import them. While they are locked the reconciler does not route Bitunix at all, so
-   a lib written here for it would not trade either — tell the user official Bitunix support is
-   being verified), Paper trading
+   (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
+   accounts, cross margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
+   this venue), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac

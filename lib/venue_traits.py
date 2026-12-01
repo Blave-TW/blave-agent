@@ -138,15 +138,17 @@ TRAITS = {
         # multiplied-coin names not in references/lib.md's table: unverified, not gated
         "binance_name_gate": False,
     },
-    # USDT-M perps only, no spot. Libs written from the docs and the official SDK, real-account runs
-    # in progress: verified_modes lists the POSITION modes (one_way / hedge) whose run passed. Empty =
-    # nothing signed, not wired, not bindable (venue-onboarding §3).
+    # USDT-M perps only, no spot. verified_modes lists the POSITION modes whose real-account run
+    # passed — both: tests/live_bitunix_verify.py R0–R10 / T1–T13 (2026-11-28/29) and
+    # tests/live_bitunix_protect_verify.py P1–P7 (2026-12-01), one-way and hedge, BTCUSDT, CROSS
+    # margin, the minimum size. Not measured: isolated margin (place_protective_orders refuses it),
+    # other symbols, a real deposit / withdrawal in get_flows, chase / TWAP from the reconciler.
     # No fixed_qty_stops: a position TP/SL shows the quantity it was placed for but closes the position
     # of the moment it fires (P7, 2026-12-01: one-way + hedge, long + short, after an add and a reduce;
     # BTCUSDT, CROSS, MARK_PRICE, minimum size; isolated margin not measured). Re-run P7
     # (tests/live_bitunix_protect_verify.py --only P7) after Bitunix changes its TP/SL.
     "bitunix": {
-        "verified_modes": (),
+        "verified_modes": ("one_way", "hedge"),
         "reference": "references/exchange-connect.md",
         "label": "Bitunix",
         # its trading-pairs list has no class field (docs 2026-11-28): not compared

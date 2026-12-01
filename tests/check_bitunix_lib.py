@@ -107,9 +107,10 @@ def posts(path=None):
 
 
 # ── the gate ─────────────────────────────────────────────────────────────────
-check(venue_traits.verified_modes("bitunix") == () and "bitunix" in venue_traits.unverified(),
-      "lib/venue_traits: bitunix ships with no verified position mode (unverified)")
-check(acct.VERIFIED_MODES == frozenset(), "account_bitunix.VERIFIED_MODES is empty with the row as shipped")
+check(venue_traits.verified_modes("bitunix") == ("one_way", "hedge") and "bitunix" not in venue_traits.unverified(),
+      "lib/venue_traits: bitunix ships with both position modes verified (P1–P7, T1–T13)")
+check(acct.VERIFIED_MODES == frozenset({acct.ONE_WAY, acct.HEDGE}), "account_bitunix.VERIFIED_MODES follows the row")
+acct.VERIFIED_MODES = frozenset()  # the gate itself, as an empty row would leave it
 for label, fn in (("get_equity", lambda: acct.get_equity(ENV)),
                   ("place_market_order", lambda: order.place_market_order(ENV, "BTCUSDT", "long", 0.01))):
     del CALLS[:]

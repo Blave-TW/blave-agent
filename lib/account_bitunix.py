@@ -6,11 +6,12 @@ Discovered by filename (lib.account_bitunix.get_equity / get_positions). Credent
 BITUNIX_API_KEY / BITUNIX_SECRET_KEY in .env (the names a key bound through 其他交易所 already
 gets). Companion to lib/order_bitunix.py, which signs through this file.
 
-NOTHING HERE IS MEASURED YET. Every reply shape comes from the official OpenAPI docs
-(bitunix.com/api-docs, read 2026-11-28) checked against the official SDK
-(github.com/BitunixOfficial/open-api, Java response classes and the Python demo); where the two
-disagree the lib accepts both and says so. tests/live_bitunix_verify.py is what measures them.
-Until it passes, lib/venue_traits' bitunix row has no verified_modes and this lib signs nothing.
+Reply shapes come from the official OpenAPI docs (bitunix.com/api-docs, read 2026-11-28) checked
+against the official SDK (github.com/BitunixOfficial/open-api); where the two disagree the lib
+accepts both and says so. Measured on a live key (tests/live_bitunix_verify.py R0–R10, one-way and
+hedge, 2026-11-28/29) where a fact below says so. lib/venue_traits' bitunix row lists the verified
+position modes (one_way, hedge); an empty row means this lib signs nothing. get_flows has not seen a
+real deposit or withdrawal yet (the test account had none).
 
 Broker attribution: none. Bitunix publishes no broker / channel / referral field for API
 orders (docs and SDK, 2026-11-28), so nothing is sent.

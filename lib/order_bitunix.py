@@ -10,11 +10,12 @@ get_order / cancel_order / get_open_orders); SL/TP as one position TP/SL order
 (place_protective_orders / open_position / cancel_protective_orders, sweep_orphan_stops).
 Not here: spot.
 
-NOTHING HERE IS MEASURED YET: requests and replies come from Bitunix's OpenAPI docs
-(read 2026-11-28), the official SDK (github.com/BitunixOfficial/open-api) and the open ccxt
-pull request for Bitunix (#30602, its request / response fixtures). Orders are signed only
-for the position modes in account_bitunix.VERIFIED_MODES (lib/venue_traits' bitunix row) —
-empty today, so nothing is sent. tests/live_bitunix_verify.py is the real-account run.
+Requests and replies come from Bitunix's OpenAPI docs (read 2026-11-28), the official SDK
+(github.com/BitunixOfficial/open-api) and the open ccxt pull request for Bitunix (#30602), and were
+measured on a live key where a fact below says so: tests/live_bitunix_verify.py (T1–T13, one-way and
+hedge, 2026-11-29) and tests/live_bitunix_protect_verify.py (P1–P7, 2026-12-01). Orders are signed only
+for the position modes in account_bitunix.VERIFIED_MODES (lib/venue_traits' bitunix row: one_way,
+hedge). Chase / TWAP have not been run from the reconciler on this venue yet.
 
 Broker attribution: none — Bitunix publishes no broker / channel field (2026-11-28).
 

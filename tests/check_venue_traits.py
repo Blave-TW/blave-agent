@@ -124,7 +124,7 @@ except RuntimeError:
 # ── 5. unverified venue libs: enumerated, and shut on every surface ─────────
 import importlib, json, subprocess  # noqa: E401,E402
 
-SHIPPED = {"binance", "bingx", "bitget", "bybit", "capital", "gateio", "okx", "paper", "president",
+SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "gateio", "okx", "paper", "president",
            "sinopac", "stockcoin"}
 tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py"], capture_output=True,
                          text=True, check=True).stdout.split()
