@@ -212,14 +212,14 @@ function harness() {
     const look = () => { P.paintBlaveBtn(); return P.b.textContent + ":" + P.b.dataset.mode; };
     const w1 = look(); P.oauthPending = false; const w0 = look(); P.oauthPending = true; P.conn.hidden = true; const w2 = look();
     ok("paintBlaveBtn:連結畫面上等待中重畫 = 取消等待、mode cancel;沒在等、或在設定裡等的照舊", w1 === "oauth.cancel:cancel" && w0 === "cn.blave.try:try" && w2 === "cn.blave.try:try", JSON.stringify([w1, w0, w2])); }
-  { const W2 = { hits: [], planLoginBusy: false, oauthPending: false, env: "local", detail: null, state: "signedOut", hiddenLib: true, btn: { click: () => W2.hits.push("click") } };
+  { const W2 = { hits: [], planLoginBusy: false, oauthPending: false, env: "local", detail: null, state: "signedOut", hiddenLib: true, btn: {}, libSignIn: (b, go, direct, from) => W2.hits.push([b === W2.btn, go, direct, from].join(":")) };
     Object.assign(W2, { libEnv: () => W2.env, libBag: () => ({ detail: W2.detail }), libCtaOf: () => ({ state: W2.state }), wcDetail: async (s) => { W2.hits.push("detail"); W2.hiddenLib = false; W2.detail = W2.land === undefined ? s.id : W2.land; if (W2.onDetail) W2.onDetail(); },
       $: (id) => (id === "lib" ? { hidden: W2.hiddenLib } : { querySelector: () => W2.btn }) });
     vm.createContext(W2); vm.runInContext(cut(wel, "wcSignIn"), W2);
     const go = async (o) => { const keep = Object.assign({}, { planLoginBusy: false, oauthPending: false, env: "local", state: "signedOut", land: undefined, onDetail: null }, o); Object.assign(W2, keep, { hits: W2.hits }); W2.hits.length = 0; await W2.wcSignIn({ id: 7 }); return W2.hits.join(); };
     const base = await go({}), busy = await go({ planLoginBusy: true, oauthPending: true }), other = await go({ oauthPending: true }), moved = await go({ land: 8 }), cloud = await go({ env: "cloud" }), late = await go({ onDetail: () => { W2.state = "free"; } });
     ok("歡迎卡沒登入:切到詳情後直接按登入鈕;別的登入在等(那顆可能是取消)、已經換到別支、雲端視角、切過去那一刻已登入,都只停在詳情",
-      base === "detail,click" && [busy, other, moved, cloud, late].every((x) => x === "detail"), JSON.stringify([base, busy, other, moved, cloud, late])); }
+      base === "detail,true:true::welcome" && [busy, other, moved, cloud, late].every((x) => x === "detail"), JSON.stringify([base, busy, other, moved, cloud, late])); }
   ok("cn_shown:連結畫面開始偵測(不是回前景那次)就記;等 Blave 登入中的回前景重偵測不清掉「已在瀏覽器開啟」", /if \(!quiet && !\$\("view-connect"\)\.hidden\) trackFeature\("cn_shown"\);/.test(cut(app, "detectRun")) && /if \(quiet && !loginPending && !oauthPending\) setHint\(null\);/.test(cut(app, "detectRun")));
 
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS");

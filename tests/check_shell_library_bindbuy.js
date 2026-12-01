@@ -227,7 +227,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       /LIB\.loginGo = go \? id : null; LIB\.loginDirect = go && direct \? direct : null;/.test(si) && /b\.addEventListener\("click", \(\) => libSignIn\(b, !!label, direct\)\);/.test(cutFn(src, "libSignInBtn"))
       && /LIB\.ctaFocus = null; LIB\.loginGo = null; LIB\.loginDirect = null;/.test(fn) && /if \(go\) libLoginGo\(id, direct\);/.test(fn) && fn.indexOf("if (go) libLoginGo(id, direct);") > fn.indexOf("libBag().detail !== id) return;")
       && /LIB\.data\.dataAccess === null \|\| LIB\.data\.why === "unknown"\) \{ try \{ await libLoad\(true\);/.test(lg) && /next = libLoginNext\(c, libPlanMo\(\)\)/.test(lg)
-      && /trackEvent\("lib_login_go", \{ next: dir \? "pay_direct" : next \}\)/.test(lg) && /if \(next === "install"\) libSend\(s\);/.test(lg) && !/libAsk\(/.test(lg));
+      && /trackEvent\("lib_login_go", \{ next: dir \? "pay_direct" : next \}\)/.test(lg) && /if \(next === "install"\) libSend\(s, from \? \{ from \} : undefined\);/.test(lg) && /const from = LIB\.loginFrom;/.test(lg) && /LIB\.loginFrom = from \|\| null;/.test(si) && !/libAsk\(/.test(lg));
     /* 稽核 T1:登入回來的自動接續絕不自動扣款(Wei 紅線)。libLoginGo 裡每一個呼叫都要在白名單上:讀狀態的、代下載免費／已擁有的 libSend、
        出框的三支(libPlanBuy / libBindBuy 先報價再出框、libBuyBox 只准 "confirm")、開網站綁卡頁的 bindGo("bind_lib")(用戶自己在那頁輸卡,規格 §2.3 允許的那條)、埋點。
        扣款的 libPurchase / libCardGo / libBindBuyGo / libraryPurchase / libraryCardCheckout / libraryBindBuy 一個都不准出現 */

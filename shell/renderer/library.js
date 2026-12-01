@@ -490,7 +490,7 @@ const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, load
   // bbRestart = 上一張付款頁還開著的那幾支(下次帶 restart);bbTop = 結果那支已不在清單(下架),句子放清單頂
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
   bal: null, bbOk: null,   // bal:錢包餘額(TWD 數字,讀不到 null),判斷要不要直接出綁卡框;bbOk:剛買成、重拉中的那支
-  planBlock: null, loginGo: null, loginDirect: null };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
+  planBlock: null, loginGo: null, loginDirect: null, loginFrom: null };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
 const LIB_CLOUD_WAIT_MS = 3 * 60 * 1000;   // 回合結束後等雲端清單跟上的上限(主機的回報器有延遲);過了就不再認新出現的那支是這次下載的
 function libNewBag() { return { open: false, detail: null, mkt: "all", sort: "reco", scroll: 0, row: null }; }
 const libEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud" : "local");
@@ -1003,7 +1003,8 @@ function libAgainSync() {
   main.after(b);
 }
 // direct:鈕上寫的金額,登入後報價對得上才可跳過框;只有訪客 C 帶
-async function libSignIn(b, go, direct) {
+// from:從哪個入口開始的("welcome" = 歡迎頁卡),登入後接著裝的那次送出照它記 wcard_use
+async function libSignIn(b, go, direct, from) {
   if (planLoginBusy && b.textContent !== t("oauth.cancel")) { libAgain(); return; }   // 別處(側欄)開始的登入在等,這顆還寫著登入:重開同一頁,不取消、不重來
   const id = libBag().detail, env = libEnv(), was = LIB.dlFail && LIB.dlFail.id === id ? LIB.dlFail : null;
   if (!planLoginBusy && !oauthPending) libTrack("login_lib");   // 等待中再按是取消,不算一次登入
@@ -1011,7 +1012,7 @@ async function libSignIn(b, go, direct) {
   const r = await planSignIn(b);
   if (!r) return;   // 這一按是取消:結果由開始登入那一按收
   const here = () => !$("lib").hidden && libEnv() === env && libBag().detail === id;
-  if (r.ok) { LIB.ctaFocus = id; LIB.loginGo = go ? id : null; LIB.loginDirect = go && direct ? direct : null; if (LIB.loading) b.disabled = true; else libCtaFocusNow(); return; }   // 清單還在路上:這顆舊鈕再按會又登入一次
+  if (r.ok) { LIB.ctaFocus = id; LIB.loginGo = go ? id : null; LIB.loginDirect = go && direct ? direct : null; LIB.loginFrom = from || null; if (LIB.loading) b.disabled = true; else libCtaFocusNow(); return; }   // 清單還在路上:這顆舊鈕再按會又登入一次
   if (!here()) return;
   if (!oauthGaveUp(r.code)) LIB.dlFail = { id, kind: "signinFailed", relogin: !!(was && (was.kind === "signin" || was.relogin)) };
   libSync();
@@ -1035,6 +1036,7 @@ function libCtaFocusNow() {
    不用資料或已買的直接代下載、有試用資格沒卡的要資料免費策略開網站綁卡頁。中途離開這支、換視角就不接。
    唯一不出框的:C(不用資料的付費策略)沒卡、錢包不夠,報價是一次性、金額等於鈕上(direct) → 直接開付款頁(Wei 11-09;spec §2.3 第 90 行) */
 async function libLoginGo(id, direct) {
+  const from = LIB.loginFrom;   // 同 loginGo 一次登入寫一次,讀的是這一次的
   if (libEnv() !== "local") return;
   await libBalLoad();
   // 清單那一份的帳號狀態若剛好沒讀到(dataAccess null、why unknown),重拉一次再判:這裡決定的是付錢那條路
@@ -1044,7 +1046,7 @@ async function libLoginGo(id, direct) {
   const c = libCtaOf(s), next = libLoginNext(c, libPlanMo()), m = libCtaMain();
   const dir = next === "box" && c.state === "paid" && c.short && libNeeds(s) === "none" && direct ? direct : null;
   try { window.blave.trackEvent("lib_login_go", { next: dir ? "pay_direct" : next }); } catch (_) { }   // pay = 開網站綁卡頁;pay_direct = 開藍新付款頁
-  if (next === "install") libSend(s);
+  if (next === "install") libSend(s, from ? { from } : undefined);
   else if (next === "pay") bindGo("bind_lib");
   else if (next === "box" && c.state === "planBuy") libPlanBuy(s, m);
   else if (next === "box") { if (c.short || c.state === "noData") libBindBuy(s, m, dir ? { direct: dir } : undefined); else libBuyBox(s, "confirm", m, {}); }   // noData = 付費、沒卡有試用:報價出框 1
