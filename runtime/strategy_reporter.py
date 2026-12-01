@@ -1116,8 +1116,9 @@ def scan(include_newborn=False):
 
 
 # Live `strategies` chunks ride the webchat /report channel, capped at REPORT_BODY_MAX
-# (2MB, api/openclaw/webchat.py) — unlike report_cache's 16MB endpoint. Headroom for the
-# chunk wrapper + session_id.
+# (2MB, api/openclaw/webchat.py) — unlike report_cache's 16MB endpoint. This is tiers 1-2's
+# early budget, not the api's 413 line; that line and the wrapper/session_id headroom are
+# _LIVE_CHUNK_SEND_MAX below.
 _LIVE_CHUNK_BUDGET = int(1.5 * 1024 * 1024)
 # Stripped tier by tier until the chunk fits. The web redraws the open strategy from
 # every live chunk: tier 1 loses the 進出場紀錄 K 線/trades (back after the turn-end
