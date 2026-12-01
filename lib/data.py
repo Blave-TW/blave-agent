@@ -2077,7 +2077,10 @@ def fetch_cvd_spot_perp(symbol, headers, range='1y'):
       windows{'7','30','90'} (string keys): spot_pct[] / perp_pct[] (%, positive = taker
         buying exceeds selling), spot_vol[] / perp_vol[] (USDT turnover over the window),
         available (both markets listed long enough for the window), median {spot, perp,
-        since} over the whole 'all' history (None under one year of samples)
+        since} over the whole 'all' history (None under one year of samples). It is
+        computed up to NOW: as a backtest threshold it is look-ahead — read the current
+        value against it, and build a backtest threshold from past data only (a rolling /
+        expanding median of the series, or a fixed number)
     A point is None when that market has under 80% of the window's bars (young listing or
     missing bars) — never filled; spot and perp are judged separately. Each point already
     covers its whole window, so neighbours overlap: this is a rolling share, not a cumulative
@@ -2086,9 +2089,11 @@ def fetch_cvd_spot_perp(symbol, headers, range='1y'):
     As a DataFrame: pd.DataFrame({'spot': w['spot_pct'], 'perp': w['perp_pct']},
     index=pd.to_datetime(out['t'], unit='s', utc=True)) with w = out['windows']['30'].
     `symbol` accepts BTC / BTCUSDT / btc. 404 → None; 503 (the series is being rebuilt, bars
-    not landed yet) is retried, then propagates. No local cache.
+    not landed yet) is retried, then propagates.
     Capped at 200 calls/hour per API key (429), and every call counts, 404 and 503 included —
-    never loop it over a universe; one call already carries all three windows."""
+    a call that meets 503 is retried, so that one call can use up to 6 of the 200. Never loop
+    it over a universe; one call already carries all three windows. No local cache: in a
+    backtest, a scan or an iteration fetch once and reuse the dict, never refetch per run."""
     if range not in _CVD_SPOT_PERP_RANGES:
         raise ValueError(f'range must be one of {_CVD_SPOT_PERP_RANGES}, got {range!r}')
     return _raw_snapshot('taker_intensity/get_cvd_spot_perp', headers,

@@ -62,8 +62,8 @@ hdrs = {'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_se
   - `symbol` accepts `BTC` / `BTCUSDT`. Needs Blave data access; a snapshot of now — no history to backtest on, no local cache.
 
 **Raw cross-exchange base data (dict snapshots, not DataFrames).**
-Three datasets, each with a whole-market table and a per-coin endpoint.
-They are cross-sections of *now*, not history to backtest on — for a signal series use the alpha fetchers above; open interest alone also has a backtestable series, `fetch_open_interest_history` (below).
+Three datasets (long/short ratio, open interest, CVD), each with a whole-market table and a per-coin endpoint.
+They are cross-sections of *now*, not history to backtest on — for a signal series use the alpha fetchers above. Two fetchers in this list are the exceptions, each a per-coin history you can backtest on with no table twin: `fetch_open_interest_history` (open interest, one exchange) and `fetch_cvd_spot_perp` (Binance spot vs perp taker share, from 2021).
 Every one of them: no local cache; a coin no source collects → `None` on the coin fetchers (the API's 404); a `503` raises after the retry backoff and must never be read as zeros or an empty market.
 Only coins that resolve to a CoinMarketCap crypto are listed; an API key sees every row (`full: true`), an anonymous caller 30. Granularity is 5-minute buckets, but the two table jobs are rebuilt on a schedule (≈ every 15 min, Gate / OKX land ≈ 10 min late) — never tell the user it updates every 5 minutes.
 Field-by-field shapes are in each function's docstring.
@@ -103,8 +103,9 @@ Field-by-field shapes are in each function's docstring.
   - `has_spot: False` (no Binance USDT spot pair or no USDT perp) returns only `symbol` + `has_spot` — check it before indexing; 404 → `None`.
   - A point is `None` when that market has under 80% of the window's 5-minute bars (young listing or missing bars) — never fill it with 0.
   - **A different basis from `fetch_cvd_table` / `fetch_cvd_coin`** (3 venues, perps, net USD): this is Binance only and a % of turnover — never add them or compare levels. Each point covers its whole window, so it is a rolling share, not a cumulative line.
-  - Capped at 200 calls/hour per API key (429); every call counts, 404 and 503 included — never loop it over a universe.
-  - No local cache
+  - Capped at 200 calls/hour per API key (429); every call counts, 404 and 503 included — never loop it over a universe. A call that meets 503 is retried, so that one call can use up to 6 of the 200.
+  - No local cache: in a backtest, a parameter scan or an iteration, fetch once and reuse the dict (save it to a file between runs) — never refetch per run or per parameter set.
+  - `median` is the median over the whole history up to now. As a backtest threshold it is look-ahead (every past bar would know the future); use it only to read the current value. A backtest threshold comes from past data only — a rolling / expanding median of `spot_pct` / `perp_pct`, or a fixed number.
 
 - `fetch_market_direction(interval, start, end, headers)` → DataFrame with `alpha` (no symbol)
 - `fetch_capital_shortage(interval, start, end, headers)` → DataFrame with `alpha` (no symbol)
