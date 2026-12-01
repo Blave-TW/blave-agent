@@ -1126,10 +1126,20 @@ _LIVE_CHUNK_BUDGET = int(1.5 * 1024 * 1024)
 _LIVE_STRIP_TIERS = (("candles", "panes", "trades"),
                      ("daily_dates", "daily_returns", "benchmark_band",
                       ("benchmark_bh", "series")))  # band / bh series ride on daily_dates
+# The tiers above only cost the open strategy's charts until the turn-end refetch, so they
+# start early at the 1.5MB budget. Summary rows cost a lot more (no code, no backtest on the
+# rows the page has not opened), so they only start where the api would 413 the body:
+# REPORT_BODY_MAX (2 * 1024 * 1024, api openclaw/webchat.py:913 at 044e62d8, rejected when
+# `>`). The sent body is json.dumps(chunk) (ASCII-escaped, chars == bytes) plus WebSink's
+# `"session_id": "..."`, ≤ 82 bytes since the api caps session ids at 64 chars; 4KB covers
+# that with room for another wrapper field. Pinned in tests/check_live_chunk_summary_tier.py.
+_LIVE_CHUNK_SEND_MAX = 2 * 1024 * 1024 - 4096
 # Past both tiers the weight is outside `backtest` (code up to 100k chars, scan, wf,
-# versions…), so rows shrink to the api's summary shape (agent_strategies._summary_fields),
-# which the web list already takes on every page load: a row without `code` is filled from
-# the detail the page fetched earlier, or leaves the open panel alone.
+# versions…), so rows shrink to the web list's summary row: the keys below that the row
+# has (absent ones omitted), `symbol` lifted from the backtest. A subset of api
+# agent_strategies._summary_fields (no has_scan / sig / updated_at). The web list already
+# takes rows without `code` on every page load: filled from the detail the page fetched
+# earlier, or the open panel is left alone.
 _LIVE_SUMMARY_KEYS = ("name", "display_name", "status", "is_portfolio", "renamable", "type",
                       "market", "market_hint", "source_marketplace_id", "symbol",
                       "has_backtest", "has_trades")
@@ -1149,9 +1159,10 @@ def live_chunk(strategies, touched=None):
     whole chunk stays under the /report cap — 7 strategies × 20k-candle tails = 413 and
     the workspace stopped updating (29026, 2026-08-21). Does not mutate `strategies`.
 
-    Still over the budget after both backtest tiers: the strategies this turn did not touch
-    become summary rows, then all of them. Returns None when even that does not fit — the
-    caller sends nothing rather than a body the api answers with 413.
+    Still over _LIVE_CHUNK_SEND_MAX (what the api's /report takes) after both backtest
+    tiers: the strategies this turn did not touch become summary rows, then all of them.
+    Returns None when even that does not fit — the caller sends nothing rather than a body
+    the api answers with 413.
 
     `touched` (agent_turn only): names this turn's tools touched, so the web attributes a new
     strategy to the conversation that made it rather than to whichever sid carried it first.
@@ -1184,11 +1195,11 @@ def live_chunk(strategies, touched=None):
                         bt[key] = {k: v for k, v in bt[key].items() if k != sub}
                 s["backtest"] = bt
     for keep in (touched or (), ()):
-        if len(json.dumps(chunk)) <= _LIVE_CHUNK_BUDGET:
+        if len(json.dumps(chunk)) <= _LIVE_CHUNK_SEND_MAX:
             return chunk
         chunk["strategies"] = [s if s.get("name") in keep else _summary_row(s)
                                for s in chunk["strategies"]]
-    return chunk if len(json.dumps(chunk)) <= _LIVE_CHUNK_BUDGET else None
+    return chunk if len(json.dumps(chunk)) <= _LIVE_CHUNK_SEND_MAX else None
 
 
 def _list_images(name):
