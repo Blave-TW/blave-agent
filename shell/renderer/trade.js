@@ -2076,6 +2076,7 @@ function trPushLabels() {
     ev_protect_not_resized_rejected_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedRetry"), t("tm.evProtectRejectedFix", PN)]),
     ev_protect_not_resized_rejected_past_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedPast"), t("tm.evProtectRejectedFix", PN)]),
     ev_protect_not_resized_rejected_replaced_n: pn([t("tm.evProtectRejected", PN), t("tm.evProtectRejectedReplaced")]),
+    ev_protect_not_resized_rejected_gave_up: t("tr.ov.evProtectGaveUp"), ev_protect_not_resized_rejected_gave_up_n: pn([t("tm.evProtectGaveUp", PN), t("tm.evProtectGaveUpStop"), t("tm.evProtectGaveUpFix", PN)]),
     ev_protect_not_resized_locked_full: t("tr.ov.evProtectLockedFull"), ev_protect_not_resized_locked_full_n: pn([t("tm.evProtectLockedFull", PN), t("tm.evProtectLockedFullFix")]),
     ev_protect_not_resized_locked: t("tr.ov.evProtectLocked"), ev_protect_not_resized_locked_n: pn([t("tm.evProtectLocked", PN), t("tm.evProtectLockedFix")]),
     ev_protect_not_resized_partial_bitunix_n: pn([t("tm.evProtectPartialUser", PN), t("tm.evProtectPartialUserFix", PN)]),
@@ -6129,7 +6130,7 @@ function trEvLevel(type, d) {
   if (type === "machine_restart_stopped") return d.trigger === "resume" ? 2 : d.trigger === "upgrade" ? 3 : 1;
   if (trExUnreachLong(type, d)) return 1;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
-  if (type === "protect_not_resized" && ["unprotected", "rejected", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
+  if (type === "protect_not_resized" && ["unprotected", "rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
 }
 const trEvClass = (lv) => (lv === 1 ? "err" : lv === 2 ? "hl" : "");
@@ -6273,6 +6274,7 @@ function trEventText(type, d, strat) {
     const own = { unprotected: ["tr.ov.evProtectUnprotected", "tr.ov.evProtectUnprotectedNote"], user_stop: ["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote"],
       restored: ["tr.ov.evProtectRestored", null],
       rejected: ["tr.ov.evProtectRejected", d.replaced === true ? "tr.ov.evProtectRejectedReplacedNote" : d.past === true ? "tr.ov.evProtectRejectedPastNote" : "tr.ov.evProtectRejectedNote"],
+      rejected_gave_up: ["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote"],
       locked_full: ["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote"], locked: ["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote"] };
     const hk = Object.prototype.hasOwnProperty.call(own, d.reason) ? own[d.reason] : null;
     if (!side || (!hk && d.reason !== "failed" && d.reason !== "partial")) return out(t(hk ? hk[0] : "tr.ov.evProtectNotResized"), null);

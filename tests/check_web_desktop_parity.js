@@ -140,7 +140,8 @@ const EV_PAIRS = {
   // StockCoin 觸發被拒、鎖住與 Bitunix partial(設計 stockcoin-protect-copy-v2 §9)
   evProtectRejected: "protect_rejected", evProtectRejectedNote: "protect_rejected_note", evProtectRejectedPastNote: "protect_rejected_past_note",
   evProtectRejectedReplacedNote: "protect_rejected_replaced_note", evProtectLockedFull: "protect_locked_full", evProtectLockedFullNote: "protect_locked_full_note",
-  evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note", evProtectPartialUser: "protect_partial_user" };
+  evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note", evProtectPartialUser: "protect_partial_user",
+  evProtectGaveUp: "protect_gave_up", evProtectGaveUpNote: "protect_gave_up_note" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

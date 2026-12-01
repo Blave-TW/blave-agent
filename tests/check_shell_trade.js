@@ -1294,6 +1294,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         J(pe({ reason: "rejected", replaced: false, past: false })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedNote", 1])
         && J(pe({ reason: "rejected", replaced: false, past: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedPastNote", 1])
         && J(pe({ reason: "rejected", replaced: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedReplacedNote", 1])
+        && J(pe({ reason: "rejected_gave_up" })) === J(["tr.ov.evProtectGaveUp", "tr.ov.evProtectGaveUpNote", 1])
         && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
         && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
         && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartialUser" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }

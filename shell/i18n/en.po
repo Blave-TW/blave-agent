@@ -10733,6 +10733,12 @@ msgstr "Stop-loss / take-profit not covering the whole position"
 msgid "tr.ov.evProtectLockedNote"
 msgstr "Part of it is locked by a close order and not covered. Blave restores it once that order fills or is cancelled."
 
+msgid "tr.ov.evProtectGaveUp"
+msgstr "Stop-loss / take-profit refused repeatedly, no longer placed"
+
+msgid "tr.ov.evProtectGaveUpNote"
+msgstr "The position may have no stop, and Blave will not place it again. To close, use the exchange, or ask your agent to check why."
+
 msgid "tr.ov.evProtectPartialUser"
 msgstr "The stop-loss / take-profit you set does not cover the whole position, and Blave leaves it. To cover it, set it again in the exchange app."
 
@@ -10794,7 +10800,7 @@ msgid "tm.evProtectPartialFix"
 msgstr "To have it follow the new size, ask your agent."
 
 msgid "tm.evProtectGone"
-msgstr "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. After its size changed, the old one was cancelled and the new one failed to place."
+msgstr "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. The old one was cancelled and the new one failed to place."
 
 msgid "tm.evProtectGoneFix"
 msgstr "Blave retries every round, even while trading is paused. To act now, set your own in the {venue} app, and Blave will stop re-placing."
@@ -10831,6 +10837,15 @@ msgstr "Part of your {symbol} {side} on {venue} is locked by a resting close ord
 
 msgid "tm.evProtectLockedFix"
 msgstr "Blave restores it once that order fills or is cancelled."
+
+msgid "tm.evProtectGaveUp"
+msgstr "The stop-loss / take-profit on your {symbol} {side} on {venue} triggered several times and was refused each time."
+
+msgid "tm.evProtectGaveUpStop"
+msgstr "Blave will not place it again, so the position may have no stop."
+
+msgid "tm.evProtectGaveUpFix"
+msgstr "To close, use {venue}, or ask your agent to check why."
 
 msgid "tm.evProtectUnaligned"
 msgstr "The stop-loss / take-profit size on your {symbol} {side} on {venue} could not be aligned, so the exchange may reject it when it triggers."
