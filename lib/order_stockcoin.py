@@ -1425,10 +1425,13 @@ def rejected_stops(env, on_each=None):
     still held → written there before its record goes, so a crash or a failed read loses nothing;
     filled, cancelled (or refused after its owner cancelled it), or the leg flat → the record goes;
     unreadable → asked again, the longest-unasked first; only REJECT_READ_TRIES explicit "no such
-    order" answers over REJECT_READ_MS end it. Records of another key go; an entry of another key is
-    returned 'foreign'. on_each() runs before every venue call."""
+    order" answers over REJECT_READ_MS end it. Records and entries of another key go,
+    silently. on_each() runs before every venue call."""
     tick = on_each if callable(on_each) else (lambda: None)
     ids, acct = _stop_ids(STOP_RECORDS_DIR), _acct(env)
+    for oid in _stop_ids(REJECTED_DIR):   # before anything is read or said: it may be another account's
+        if (_stop_rec(oid, REJECTED_DIR) or {"acct": acct}).get("acct") != acct:
+            settle_rejected(oid)
     if ids:
         tick()
         live = {str(o.get("orderId") or "") for o in _open_rows(env, None, "STOP")}
@@ -1475,7 +1478,7 @@ def rejected_stops(env, on_each=None):
     for oid in sorted(_stop_ids(REJECTED_DIR)):
         rec = _stop_rec(oid, REJECTED_DIR)
         if rec:
-            out.append((oid, {**rec, "foreign": rec.get("acct") != acct}))
+            out.append((oid, rec))
     return out
 
 
@@ -1526,9 +1529,8 @@ def replace_rejected_stop(env, order_id, rec, on_each=None):
     newer stop on its side of the price. pending: 'crossed' (the price is past the trigger: the venue
     picks the direction from the side the trigger is on, so put back it would wait for the price to
     come back), 'no_available', 'refused' (the placement failed, tried again), 'no_price' (price,
-    position, side or fills not readable, or not adding up). gave_up = refused REJECT_TRIES times,
-    or the key changed after the user was told Blave would put it back (it may be another account:
-    never put back) — for good. wait = the leg read zero for the first time."""
+    position, side or fills not readable, or not adding up). gave_up = refused REJECT_TRIES times:
+    for good. wait = the leg read zero for the first time."""
     tick = on_each if callable(on_each) else (lambda: None)
     vsym, direction, side = rec["symbol"], rec["direction"], _side(rec["direction"], True)
     symbol, trigger, cid = canonical_symbol(vsym), Decimal(str(rec["trigger"])), _put_back_cid(order_id)
@@ -1538,12 +1540,8 @@ def replace_rejected_stop(env, order_id, rec, on_each=None):
         t = _now_ms()
         held, n, last = _leg_row(env, vsym, direction)
         t2 = _now_ms()
-        if rec.get("foreign") and "missing" not in (rec.get("told") or []):
-            return "gone", None
         if held < 1:
-            return ("gone" if _reads_flat(REJECTED_DIR, order_id, {k: v for k, v in rec.items() if k != "foreign"}) else "wait"), None
-        if rec.get("foreign"):
-            return "gave_up", None
+            return ("gone" if _reads_flat(REJECTED_DIR, order_id, rec) else "wait"), None
         if rec.get("zero"):
             settle_rejected(order_id, zero=0)
         tick()

@@ -1513,7 +1513,7 @@ def _rejected_stops(vid, env, order, on_hold, tick):
     for oid, rec in entries:
         try:
             sym, side, told = order.canonical_symbol(rec["symbol"]), rec["direction"], rec.get("told") or []
-            if on_hold and not rec.get("foreign"):   # refused too often: that, not the pause, is what stops it
+            if on_hold:   # refused too often: that, not the pause, is what stops it
                 outcome, why = ("gave_up", None) if rec["tries"] >= order.REJECT_TRIES else ("pending", "paused")
             else:
                 outcome, why = put_back(env, oid, rec, on_each=tick)

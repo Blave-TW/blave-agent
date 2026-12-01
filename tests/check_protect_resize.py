@@ -1237,18 +1237,8 @@ rec = order._stop_rec(ids["sl"])
 order._write_stop(order.STOP_RECORDS_DIR, ids["sl"], {**rec, "leg": None})
 refused(ids["sl"])
 back("N2: no count to add the fills up from: not put back, told", 0)
-ids = placed(3, sl_price=170)
-refused(ids["sl"], last="160")
-run()
-del EVENTS[:]
-FAULT["last"] = "200"
 _key = ENV["STOCKCOIN_API_KEY"]
-ENV["STOCKCOIN_API_KEY"] = "another-account"
-run()
-ENV["STOCKCOIN_API_KEY"] = _key
-check(not legs_of("SELL_CLOSE") and reasons() == [("rejected_gave_up", None)] and not order._stop_ids(order.REJECTED_DIR),
-      "N2: the key changed after 'it will be put back' was said, a leg is held: never put back, and that it stops is told", (STOPS, EVENTS))
-for told, held in ((False, 3), (True, 0)):
+for told, halt, down in ((True, False, False), (False, False, False), (True, True, False), (False, False, True)):
     ids = placed(3, sl_price=170)
     refused(ids["sl"], last="160")
     if told:
@@ -1256,12 +1246,21 @@ for told, held in ((False, 3), (True, 0)):
     else:
         order.rejected_stops(ENV)
     del EVENTS[:]
-    ENV["STOCKCOIN_API_KEY"] = "another-account"
-    LEG[(VS, "LONG")] = held
+    FAULT["last"] = "200"
+    ENV["STOCKCOIN_API_KEY"] = "another-account"   # its NVDA long is another position
+    if halt:
+        guard.trip_halt("test", "user")
+    _lr = order._leg_row
+    if down:
+        order._leg_row = lambda *a: (_ for _ in ()).throw(order.StockcoinError("down"))
     run()
+    run()
+    order._leg_row = _lr
+    guard.clear_halt("test")
     run()
     ENV["STOCKCOIN_API_KEY"] = _key
-    check(not EVENTS and not order._stop_ids(order.REJECTED_DIR) and not POSTS, f"N2: the key changed, {'no leg held' if told else 'nothing promised yet'}: the entry goes, nobody told", EVENTS)
+    check(not legs_of("SELL_CLOSE") and not EVENTS and not order._stop_ids(order.REJECTED_DIR) and not POSTS,
+          f"N2: the key changed ({'promised' if told else 'nothing said yet'}{', HALT' if halt else ''}{', reads failing' if down else ''}): the entry goes, nothing placed, nothing said", (STOPS, EVENTS))
 ids = placed(3, sl_price=170)
 order._write_stop(order.STOP_RECORDS_DIR, "theirs", {**order._stop_rec(ids["sl"]), "acct": "another"})
 FAULT["rejected"] = {"theirs"}
