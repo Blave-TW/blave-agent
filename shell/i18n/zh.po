@@ -10752,7 +10752,7 @@ msgid "tr.ov.evProtectRestored"
 msgstr "停損停利已補掛上"
 
 msgid "tr.ov.evProtectPartial"
-msgstr "這張停損停利單本來就只蓋部分部位，Blave 不改它。要改請到交易所 App 調整。"
+msgstr "這張停損停利單本來就只蓋部分部位，Blave 不改它。要改，請 agent 調整。"
 
 msgid "tr.ov.evProtectFailedRetry"
 msgstr "Blave 每輪會自動重試。"
@@ -10800,13 +10800,13 @@ msgid "tm.evProtectGapDown"
 msgstr "停損單數量比部位多，觸發時可能被交易所拒絕。"
 
 msgid "tm.evProtectRetry"
-msgstr "Blave 每輪會自動重試，下單照常。要馬上處理，可到 {venue} App 調整停損數量。"
+msgstr "Blave 每輪會自動重試，下單照常。要馬上處理，請 agent 查原因。"
 
 msgid "tm.evProtectPartial"
 msgstr "{venue} 上 {symbol} {side}部位大小變了。有一張停損停利單本來就只蓋部分部位，Blave 不改它的數量。"
 
 msgid "tm.evProtectPartialFix"
-msgstr "要它跟著新部位，請到 {venue} App 調整。"
+msgstr "要它跟著新部位，請 agent 調整。"
 
 msgid "tm.evProtectGone"
 msgstr "{venue} 上 {symbol} {side}目前沒有 Blave 的停損停利。部位大小變了，舊單撤掉後新的沒掛上。"

@@ -10710,7 +10710,7 @@ msgid "tr.ov.evProtectRestored"
 msgstr "Stop-loss / take-profit back in place"
 
 msgid "tr.ov.evProtectPartial"
-msgstr "This one covers only part of the position by design, so Blave leaves it. To change it, use the exchange app."
+msgstr "This one covers only part of the position by design, so Blave leaves it. To change it, ask your agent."
 
 msgid "tr.ov.evProtectFailedRetry"
 msgstr "Blave retries every round."
@@ -10758,13 +10758,13 @@ msgid "tm.evProtectGapDown"
 msgstr "The stop is now larger than the position, so the exchange may reject it when it triggers."
 
 msgid "tm.evProtectRetry"
-msgstr "Blave retries every round and trading continues. To fix it now, adjust the stop size in the {venue} app."
+msgstr "Blave retries every round and trading continues. To act now, ask your agent to check why."
 
 msgid "tm.evProtectPartial"
 msgstr "Your {symbol} {side} on {venue} changed size. One stop-loss / take-profit covers only part of it by design, so Blave leaves it."
 
 msgid "tm.evProtectPartialFix"
-msgstr "To have it follow the new size, adjust it in the {venue} app."
+msgstr "To have it follow the new size, ask your agent."
 
 msgid "tm.evProtectGone"
 msgstr "Your {symbol} {side} on {venue} has no stop-loss / take-profit from Blave right now. After its size changed, the old one was cancelled and the new one failed to place."
