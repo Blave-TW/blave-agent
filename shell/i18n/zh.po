@@ -883,7 +883,7 @@ msgstr "{nv} 下載好了但沒裝成功。確認 Blave 在「應用程式」資
 
 # 在唯讀位置(磁碟映像、隔離執行)暫存失敗,這一輪不再查(updater stuck;MOVE_NEEDED)。關於列的連結換成 tm.move.go
 msgid "up.moveNeeded"
-msgstr "{nv} 下載好了，但在這個位置裝不上。把 Blave 拖進「應用程式」資料夾再重新開啟"
+msgstr "新版 {nv} 在這個位置裝不上"
 
 # Windows 沒有「應用程式」資料夾與磁碟映像那一關;裝不上多半是安裝檔被擋或被佔用
 msgid "up.installFailed.win"
@@ -3155,12 +3155,15 @@ msgstr "應用程式資料夾已經有 Blave，請改開那一份。"
 msgid "tm.move.authApps"
 msgstr "請把 Blave 拖進應用程式資料夾，才收得到更新。"
 
-# 同上那種只有「知道了」的提示框(main.js askMoveToApps;updater.js movePlan)。pauseFirst = 下單中:更新卡在唯讀位置時、或按了「移到應用程式」;waitEngine = 按了「移到應用程式」時引擎還在裝
+# 同上那種只有「知道了」的提示框(main.js askMoveToApps;updater.js movePlan)。pauseFirst(＋pauseFirstBody)= 按了「移到應用程式」時這台電腦在下單;waitEngine = 引擎還在裝
 msgid "tm.move.pauseFirst"
-msgstr "先按「暫停下單」，再把 Blave 移到「應用程式」資料夾。"
+msgstr "新版在這個位置裝不上"
+
+msgid "tm.move.pauseFirstBody"
+msgstr "先暫停這台電腦的下單，再到「設定 → 一般」按「移到應用程式」。"
 
 msgid "tm.move.waitEngine"
-msgstr "引擎裝好後，再把 Blave 移到「應用程式」資料夾。"
+msgstr "這台電腦還在準備。準備好再移到「應用程式」資料夾。"
 
 msgid "tm.evOrderErrNote"
 msgstr "交易所拒絕了這筆單，打開 Blave 看原因"
@@ -3653,6 +3656,9 @@ msgstr "只記類別，不含內容"
 
 msgid "priv.c.stuck.10"
 msgstr "回合失敗的提示上按了什麼、之後那一輪有沒有成功"
+
+msgid "priv.c.stuck.11"
+msgstr "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原文"
 
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"
@@ -4995,6 +5001,13 @@ msgstr "重新啟動中…"
 # 側欄左下的更新圓鈕(新版已暫存好;spec sidebar-conversion §3.3):滑鼠提示與 aria-label,列裡與細軌同一句。沒有版號用 up.pill;下單中字尾接「…」
 msgid "up.pill"
 msgstr "重新啟動更新"
+
+# 裝不上的位置(MOVE_NEEDED)時更新圓鈕的提示與可及名稱;下單中程式另接「…」
+msgid "up.pillMove"
+msgstr "移到「應用程式」才能更新"
+
+msgid "up.pillMoveV"
+msgstr "移到「應用程式」才能更新：{v}"
 
 msgid "up.pillV"
 msgstr "重新啟動更新：{v}"

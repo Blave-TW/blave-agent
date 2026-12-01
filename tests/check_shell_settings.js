@@ -61,9 +61,9 @@ const dwu2 = (st, w) => ({ ...st, report: { ...(st.report || {}), workspace_upda
 eval(["upObserve", "upMachineGone", "upWu", "upPlan", "upDotPlan", "upCloudWhere", "upDoneLine", "upBackupLine", "upRich", "upPaintLine", "upSayLines", "upSayTab", "upSayLine", "upRelang", "upView", "upLocalTurn", "upCloudTurn", "upNow", "upDirect", "upCloudAnchor", "upCloudSay", "upTurnEnded", "upPaint", "acctPaintAcct"].map(fnSrc).join("\n"));
 eval(["upCheck", "upCloudRefresh", "upCloudUpdate", "upCloudSend", "upCloudDirect", "upInstall"].map((n) => "async " + fnSrc(n)).join("\n"));
 // 0.1.36 側欄更新膠囊(spec desktop-update-pill §3;0.1.54 改圓鈕,spec sidebar-conversion §3.3,字只在 aria-label 與 title):真的那幾支;更新 modal 本體(upModal)用假的記下參數,行為在 check_shell_update_pill.js
-var UP_PILL_DAY_KEY = "ws_upd_pill_day", UP_BOX = null, UP_AUTO = true; const modals = [];
+var UP_PILL_DAY_KEY = "ws_upd_pill_day", UP_MOVE_DAY_KEY = "ws_upd_move_day", UP_BOX = null, UP_AUTO = true; const modals = [];
 const upModal = (kind, data, opener, done) => { modals.push({ kind, data, done }); };
-eval(["upPillPlan", "upPillNow", "upPillLabel", "upPillPaint", "upPillClick", "upRestartAsk", "upSchedPaint"].map(fnSrc).join("\n"));
+eval(["upPillPlan", "upPillNow", "upPillLabel", "upPillPaint", "upPillClick", "upPillBusy", "upMove", "upRestartAsk", "upSchedPaint"].map(fnSrc).join("\n"));
 eval(src.match(/^function upRefresh\(\) \{[^\n]*\}$/m)[0]);
 eval([/^\$\("up-pill"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("up-rail"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-up-btn"\)\.addEventListener\("click", [^\n]*$/m, /^\$\("set-upc-btn"\)\.addEventListener\("click", [^\n]*$/m].map((re) => src.match(re)[0]).join("\n"));   // 入口的接線
 const stepWhere = (c) => (c && c.where) || "local";
@@ -169,9 +169,18 @@ ok("安裝失敗在 Windows:換 up.installFailed.win(沒有「應用程式」資
 { const mv = { ...C, phase: "error", error: "MOVE_NEEDED" }, p0 = paint(mv, cloud());
   running = true; const pt = paint(mv, cloud()); running = false;
   ok("更新卡在唯讀位置(MOVE_NEEDED):狀態字 up.moveNeeded(帶下載好的版號)、連結換「移到應用程式」(tm.move.go)、可按;回合在跑時是鎖(aria-disabled + title busy.update,同重新啟動)",
-    /up\.moveNeeded\{"nv":"0\.0\.8"\}$/.test(p0.line) && p0.link === "tm.move.go" && p0.kind === "move" && !p0.dis && p0.aria === null && p0.title === ""
+    /up\.moveNeeded\{"nv":"0\.0\.8"\}$/.test(p0.line) && p0.link === "tm.move.go…" && p0.kind === "move" && !p0.dis && p0.aria === null && p0.title === ""
     && pt.kind === "move" && !pt.dis && pt.aria === "true" && pt.title === "busy.update" && plan(mv, cloud()).slot === null
-    && /拖進「應用程式」資料夾再重新開啟/.test(STR.zh["up.moveNeeded"]) && /Drag Blave into your Applications folder/.test(STR.en["up.moveNeeded"]) && !!STR.zh["tm.move.go"]); }
+    && STR.zh["tm.move.go"] === "移到應用程式"); }
+{ const mv = (x) => ({ ...C, phase: "error", error: "MOVE_NEEDED", ...(x || {}) }), V = 'up.pillMoveV{"v":"0.0.8"}', a = paint(mv(), cloud()), b = paint(mv({ trading: true }), cloud());
+  running = true; const c = paint(mv(), cloud()); running = false; const d = paint(mv(), cloud());
+  ok("裝不上的位置:更新圓鈕與細軌都亮、可按,提示與可及名稱「移到「應用程式」才能更新：{v}」;下單中尾加「…」、照亮",
+    a.pill === V && a.rail === V && a.pillTitle === V && a.pillKind === "move" && !a.pillDis && a.pillAria === null && a.railAria === null && b.pill === V + "…" && b.rail === V + "…" && b.pillAria === null);
+  ok("…回合中退灰(aria-disabled,不是 disabled)、提示換 busy.update、可及名稱仍是移到應用程式那句;回合結束恢復", c.pillAria === "true" && c.railAria === "true" && !c.pillDis && c.pillTitle === "busy.update" && c.pill === V && d.pillAria === null && d.pillTitle === V);
+  const L = (v, ask) => upPillLabel({ kind: "move", move: true, ask: !!ask }, v, t);
+  ok("…拿不到版號:用移到應用程式那句不帶版號,不退回「重新啟動更新」、沒有空冒號", [null, "", "<b>", 41].every((v) => L(v) === "up.pillMove") && L(null, true) === "up.pillMove…" && STR.zh["up.pillMove"] === "移到「應用程式」才能更新" && STR.en["up.pillMove"] === "Move to Applications to update");
+  ok("其他更新失敗、Windows 的安裝失敗:更新圓鈕不亮", ["INSTALL_FAILED", "UPDATE_FAILED", "CHECK_FAILED"].every((error) => paint({ ...C, phase: "error", error }, cloud()).pill === null));
+}
 ok("下載中 / 暫存中:關於列講 up.row.downloading(這時按檢查更新不會查);沒有更新來源不寫狀態字", ["downloading", "staging"].every((ph) => paint({ ...C, phase: ph }, cloud()).line === 'up.row.app{"av":"0.0.7"} · up.row.downloading') && paint({ ...C, phase: "off" }, cloud()).line === 'up.row.app{"av":"0.0.7"}' && !!STR.zh["up.row.downloading"] && !!STR.en["up.row.downloading"]);
 ok("檢查更新查完焦點回鈕:鈕檢查中是真 disabled,原本在鈕上才收回", /hadFocus = document\.activeElement === btn/.test(fnSrc("upCheck")) && /hadFocus && !btn\.disabled\) btn\.focus\(\)/.test(fnSrc("upCheck")));
 ok("狀態字不換色:upPlan 不回任何 cls,CSS 沒有 .st.up / .st.ok / 舊兩行版的 id;檢查更新不再掛「也會更新雲端」的 hover(up.check.cloudTip 刪了)", !("cls" in plan(idle, cloud()).row) && !("cls" in plan(idle, cloud()).cloud) && !/\.set-about \.st|set-up-(ver|txt|cver|ctxt|cnote|lbtn|head)|up-dot/.test(css + html + src) && !/cloudTip/.test(src + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
@@ -299,7 +308,7 @@ ok("報告的 workspace_update 是不可信輸入:state 不認得 / 不是物件
     /UPD\.turnCloud = false;[^\n]*\n\s*running = true; turnSeqMine = turnSeq; turnUiSync\(\);/.test(fnSrc("submitMessage")) && !/UPD\.done/.test(fnSrc("submitMessage"))
     && /if \(!UPD\.turnCloud && stepWhere\(c\) === "cloud"\) \{ UPD\.turnCloud = true; upPaint\(\); \}\s*busyStep\(c\);/.test(src)
     && /const faulted = !stopped && \(r\.code !== 0 \|\| turnFaulted \|\| turnErrored \|\| !turnGotReply \|\| loggedOut\);/.test(src) && /upTurnEnded\(faulted\);\s*running = false;/.test(src) && !/UPD/.test(fnSrc("busyStep")));
-  ok("接線:關於第一行的連結 = 重新啟動 / 移到應用程式 / 檢查更新;第二行 = upCloudUpdate;那一格不再接點擊(只剩狀態字);up.c.msg 只在 upCloudSend 送;沒有 upGo / 每秒重畫 / open-about", /const b = \$\("set-up-btn"\), k = b\.dataset\.kind; if \(\(k === "restart" \|\| k === "move"\) && busyLocked\(b\)\) \{[^}]*\} if \(k === "restart"\) upRestartAsk\(b, upNow\(\)\.link\.ask\); else if \(k === "move"\) \{ trackFeature\("upd_move_link"\); window\.blave\.updateMove\(\)\.catch\(\(\) => \{\}\); \} else if \(k === "check"\) upCheck\(\);/.test(src) && !/\$\("ws-update"\)\.addEventListener/.test(src)
+  ok("接線:關於第一行的連結 = 重新啟動 / 移到應用程式 / 檢查更新;第二行 = upCloudUpdate;那一格不再接點擊(只剩狀態字);up.c.msg 只在 upCloudSend 送;沒有 upGo / 每秒重畫 / open-about", /const b = \$\("set-up-btn"\), k = b\.dataset\.kind; if \(\(k === "restart" \|\| k === "move"\) && busyLocked\(b\)\) \{[^}]*\} if \(k === "restart"\) upRestartAsk\(b, upNow\(\)\.link\.ask\); else if \(k === "move"\) \{ trackFeature\("upd_move_link"\); upMove\(\(\) => busyTell\(busySlot\("set-up-why", b\.parentNode\), "update"\)\); \} else if \(k === "check"\) upCheck\(\);/.test(src) && !/\$\("ws-update"\)\.addEventListener/.test(src)
     && /\$\("set-upc-btn"\)\.addEventListener\("click", \(\) => upCloudUpdate\(\$\("set-upc-btn"\)\)\);/.test(src) && (src.match(/t\("up\.c\.msg"\)/g) || []).length === 1 && /t\("up\.c\.msg"\)/.test(fnSrc("upCloudSend")) && !/upCloudRecheck/.test(src)
     && !/upGo|upInstallLocal|UP_TICK|upClock|onOpenAbout|doneChatHidden|UP_REPORT_WAIT_MS/.test(src));
   // ── 主機刪掉又重開:落後 / 追上 / 更新期間都是那台的事,清掉 ──
@@ -807,7 +816,7 @@ ok("隱私:分類排最後、開關是 role=switch + aria-checked、即時生效
 // 會收的組(0.1.39):PRIV_COLLECT 從原文 eval 出來,組 id、句數、順序逐一對;舊的 priv.collect.<n> 一條都不能留
 const PRIV_COLLECT_V = eval(src.match(/const PRIV_COLLECT = [^\n]*;/)[0].replace(/^const PRIV_COLLECT = /, "(").replace(/;$/, ")"));
 const POS = (L, k) => { const m = PO[L].match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\nmsgstr "([^"]*)"')); return m ? m[1] : null; };
-const PRIV_SHAPE = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 10], ["auth", 5], ["meta", 5], ["acct", 2]];
+const PRIV_SHAPE = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]];
 const PRIV_GROUPS_OK = JSON.stringify(PRIV_COLLECT_V) === JSON.stringify(PRIV_SHAPE.map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]))
   && PRIV_COLLECT_V.every(([h, ks]) => [h, ...ks].every((k) => POS(0, k) && POS(1, k)))
   && PO.every((x) => !/msgid "priv\.collect\.\d+"/.test(x)) && !/priv\.collect\.\d/.test(src)
@@ -880,7 +889,7 @@ const PRIV_ZH = {
   step: ["做到哪一步", "首次開啟、每日開啟、登入", "app 開著的每一天，含本機自動下單有沒有在跑", "完成連結，記哪一種 AI", "第一次回測、啟動下單（模擬或真錢）、上雲端運行"],
   strat: ["每支策略", "新建、第一次回測、第一次配了金額時各記一次", "只記型別（A／B／C）與市場類別，例如加密貨幣、台指期", "不記策略名稱或標的", "三步記同一組代碼，代碼只有這台電腦算得出", "Blave 推不回策略名稱"],
   feat: ["用了哪些功能", "分頁與按鈕的名稱，每天每項記一次", "不含分頁與按鈕裡的內容", "從策略庫用一支策略時，記它要不要 Blave 資料", "送出找點子時，記從哪個入口送出", "換策略庫排序時，記選了哪一種", "在策略庫購買時，記走到哪一步與結果類別", "回覆好了的系統通知：有沒有跳出、有沒有被點開", "不含對話標題與內容", "選主要市場時，記選了哪一個", "開方案或主機的框時，記從哪開、選了哪一階、週期與結果類別", "自動調整策略時，記額度類別、為何停下與輪數，不含績效", "答案鈕出現幾顆、按了第幾顆或改自己打，不含選項文字", "策略庫與資料清單切到哪個市場、裝的策略屬哪個市場"],
-  stuck: ["卡在哪一步", "回合失敗、連不上 AI、策略庫用不了的原因類別", "綁卡／儲值提示有沒有出現與按下、回來後能不能用", "啟動雲端方案的結果、更新卡在哪一步", "第一次收到 AI 回覆", "第一次安裝或更新後補裝引擎與策略套件，有沒有裝好", "沒裝好是哪一類原因", "關掉 app 時停在哪個畫面", "app 當掉或沒正常結束時，記是哪一類", "只記類別，不含內容", "回合失敗的提示上按了什麼、之後那一輪有沒有成功"],
+  stuck: ["卡在哪一步", "回合失敗、連不上 AI、策略庫用不了的原因類別", "綁卡／儲值提示有沒有出現與按下、回來後能不能用", "啟動雲端方案的結果、更新卡在哪一步", "第一次收到 AI 回覆", "第一次安裝或更新後補裝引擎與策略套件，有沒有裝好", "沒裝好是哪一類原因", "關掉 app 時停在哪個畫面", "app 當掉或沒正常結束時，記是哪一類", "只記類別，不含內容", "回合失敗的提示上按了什麼、之後那一輪有沒有成功", "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原文"],
   auth: ["登入與金鑰", "本機 AI 的登入方式，例如訂閱或 API 金鑰", "不含帳號與金鑰", "登入失敗的類別，以及當下是否判定為已登入", "改金鑰時驗證碼框的出現、通過與鎖住", "不含驗證碼"],
   meta: ["每筆紀錄都帶", "發生的時間", "app 版本、作業系統與版本、系統語言", "電腦類型：筆電或桌機", "安裝識別碼：這份安裝隨機產生的編號", "登入後，安裝識別碼會跟你的帳號對上"],
   acct: ["帳號上", "登入後，帳號會記下連的是哪種 AI", "也記這台電腦有沒有跑過回測，保留 90 天"],

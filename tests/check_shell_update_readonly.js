@@ -66,11 +66,23 @@ const roErr = () => Object.assign(new Error(RO_MSG), { code: 8, domain: "SQRLUpd
     t("暫存失敗 + 位置唯讀(" + loc + "):MOVE_NEEDED、叫 onReadOnly 一次、埋點一筆", x.up.state().phase === "error" && x.up.state().error === "MOVE_NEEDED" && x.up.state().version === "0.1.66"
       && x.ro.join() === loc && x.fails.length === 1, { st: x.up.state(), ro: x.ro });
     t("…之後不再查、不再下載(按檢查與 4 小時那一輪都不動)", r1 === false && x.au.calls.filter((c) => c === "check").length === checks && x.up.state().error === "MOVE_NEEDED"); }
+  { const x = mk(); const e = new Error("same object"); x.up.check(); x.au.emit("update-available", { version: "0.1.66" }); x.au.emit("error", e); await tick();
+    const first = x.up.state().phase; x.up.check(); x.au.emit("update-available", { version: "0.1.66" }); x.au.emit("error", e); await tick();
+    t("P2-5 下一次檢查丟出同一個物件(electron-updater 快取住失敗的 promise):照常處理,不卡在 downloading、之後還能再查", first === "error" && x.up.state().phase === "error" && x.fails.length === 2 && x.up.check() === true, x.up.state()); }
+  { const x = mk(); x.toStaging(); x.native.emit("update-downloaded"); const e = new Error("y"); x.au.emit("error", e); x.native.emit("update-downloaded"); x.up.check(); await tick(); x.toStaging(); x.au.emit("error", e);
+    t("P2-5 已暫存之後的 refresh 開始也清", x.up.state().phase === "error" && x.fails.length === 2, x.up.state()); }
+  { const x = mk({ loc: "volume" }); x.toStaging(); x.au.emit("error", roErr()); x.au.emit("error", new Error("later, different")); 
+    t("P3-1 MOVE_NEEDED 之後再來一個不同的 error:留在 MOVE_NEEDED,不多記一筆", x.up.state().error === "MOVE_NEEDED" && x.fails.length === 1); }
+  { let live = false; const au = new EventEmitter(); au.setFeedURL = () => {}; au.checkForUpdates = () => Promise.resolve(); const states = [];
+    const up = createUpdater({ autoUpdater: au, nativeUpdater: new EventEmitter(), feedUrl: "https://x/", currentVersion: "0.1.60", isTrading: () => live, onState: (s) => states.push(s), setTimer: () => 0, location: () => "volume" }); up.start();
+    au.emit("update-available", { version: "0.1.66" }); au.emit("update-downloaded", { version: "0.1.66" }); const before = "trading" in up.state(); au.emit("error", roErr());
+    const n = states.length, a = up.poll(); live = true; const b = up.poll(), c = up.poll(), last = states[states.length - 1];
+    t("MOVE_NEEDED 帶 trading(圓鈕的「…」),下單開始／停止由 poll 補推、沒變不推;其他狀態不帶", before === false && a === false && b === true && c === false && states.length === n + 1 && last.trading === true && last.error === "MOVE_NEEDED" && (live = false, up.poll() === true && states[states.length - 1].trading === false)); }
   { const x = mk({ loc: "other_ro" }); x.toStaging(); x.au.emit("error", roErr());
     const y = mk({ loc: "other_ro" }); y.toStaging(); y.au.emit("error", new Error("Operation not permitted"));
     const z = mk({ loc: "other_ro" }); z.toStaging(); z.au.emit("error", new Error("Code signature at URL file:///x did not pass validation"));
-    t("other_ro:錯誤也像唯讀或權限才停(TCC 擋的資料夾 access() 也會回 EPERM);驗章失敗照舊重試",
-      x.up.state().error === "MOVE_NEEDED" && y.up.state().error === "MOVE_NEEDED" && z.up.state().error === "INSTALL_FAILED" && z.up.check() === true && z.ro.length === 0); }
+    t("other_ro:只有 readonly 才停(access() 失敗、permission 類訊息可能是 TCC 或暫存目錄一時沒權限);permission、驗章失敗照舊重試",
+      x.up.state().error === "MOVE_NEEDED" && y.up.state().error === "INSTALL_FAILED" && y.up.check() === true && z.up.state().error === "INSTALL_FAILED" && z.up.check() === true && z.ro.length === 0); }
   for (const loc of ["other_writable", "apps", "na"]) {
     const x = mk({ loc }); x.toStaging(); x.au.emit("error", roErr());
     t("暫存失敗但位置不是唯讀(" + loc + "):照舊 INSTALL_FAILED、可以再查(b4ef79cd:失敗幾次後同一輪又暫存成功)、不叫 onReadOnly",

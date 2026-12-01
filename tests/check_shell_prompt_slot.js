@@ -263,7 +263,7 @@ t("§3.2 六條都成立 → 出", X.slotPhPlan(OK).draw === true);
     t("§6.1 5 分鐘逾時也清掉 pendingOAuth(只清這一次的),逾時後再按是重新開始", /setTimeout\(\(\) => \{ if \(pendingOAuth === mine\) pendingOAuth = null; server\.close\(\); reject\(new Error\("OAUTH_TIMEOUT"\)\); \}, 300000\)/.test(main)); }
 
   // ── §6.4 更新原因句出在列上方 ──
-  t("§6.4 原因句錨點 #foot-why 在列前面:busySlot 插在它後面 = 列的上方,列本身不動", /const anchor = \$\("foot-why"\);/.test(cut(app, "function upPillClick(")) && /<div id="foot-why" hidden><\/div>\n\s*<div class="foot-row" id="foot-row">/.test(html));
+  t("§6.4 原因句錨點 #foot-why 在列前面:busySlot 插在它後面 = 列的上方,列本身不動", /const anchor = \$\("foot-why"\);/.test(cut(app, "function upPillBusy(")) && /<div id="foot-why" hidden><\/div>\n\s*<div class="foot-row" id="foot-row">/.test(html));
 
   // ── §2、§3.5 結構 ──
   { const r = html.slice(html.indexOf('<div class="foot-row" id="foot-row">'), html.indexOf("</aside>"));

@@ -888,7 +888,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 10], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 4], ["strat", 5], ["feat", 13], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
 function trackFeature(name) { try { window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
@@ -1356,12 +1356,14 @@ function upPlan(o) {
   return { slot, row: { segs, status }, link, spin, cloudLag, cloud };
 }
 /* 側欄左下的更新膠囊(spec desktop-update-pill §3):只看 updater 自己的 phase,不讀 upPlan 的 slot(雲端更新中時 slot 會蓋掉它)。
-   o:{ up(updater 狀態,含 restarting), localTurn(本機回合在跑) }。回 { show, kind, ask, disabled }:
-   kind = ready(可按,開 §4.1)| trading(下單中:字尾「…」,按了由主行程開 §4.2)| busy(回合中:aria-disabled,點了講原因)| restarting(停用)
-   ask = 下單中(blocked);disabled = busy 或 restarting */
+   o:{ up(updater 狀態,含 restarting), localTurn(本機回合在跑) }。回 { show, kind, ask, disabled },裝不上的位置多一個 move:
+   kind = ready(可按,開 §4.1)| trading(下單中:字尾「…」,按了由主行程開 §4.2)| move(裝不上的位置,只認 MOVE_NEEDED:走搬移那條路)|
+   busy(回合中:aria-disabled,點了講原因)| restarting(停用)
+   ask = 下單中(blocked;move 看 st.trading);disabled = busy 或 restarting */
 function upPillPlan(o) {
   const st = (o && o.up) || {}, ph = st.phase;
   if (st.restarting) return { show: true, kind: "restarting", ask: false, disabled: true };
+  if (ph === "error" && st.error === "MOVE_NEEDED") return { show: true, kind: o.localTurn ? "busy" : "move", ask: st.trading === true, disabled: !!o.localTurn, move: true };
   if (ph !== "ready" && ph !== "blocked") return { show: false, kind: null, ask: false, disabled: false };
   const ask = ph === "blocked";
   if (o.localTurn) return { show: true, kind: "busy", ask, disabled: true };
@@ -1514,7 +1516,7 @@ function upPaint() {
   // 右邊那個文字連結:檢查更新 / 重新啟動以完成更新;檢查中是 16/2 圓環(被按的控件自己的回饋),不寫「檢查中」
   const btn = $("set-up-btn"); btn.textContent = ""; btn.dataset.kind = p.link.kind;
   if (p.spin) { const sp = document.createElement("span"); sp.className = "spin16"; sp.setAttribute("aria-hidden", "true"); btn.append(sp); btn.setAttribute("aria-label", t("up.check")); }
-  else { btn.append(p.link.kind === "restarting" ? t("up.restarting") : p.link.kind === "restart" ? t("up.restart") + (p.link.ask ? "…" : "") : p.link.kind === "move" ? t("tm.move.go") : t("up.check")); btn.removeAttribute("aria-label"); }
+  else { btn.append(p.link.kind === "restarting" ? t("up.restarting") : p.link.kind === "restart" ? t("up.restart") + (p.link.ask ? "…" : "") : p.link.kind === "move" ? t("tm.move.go") + "…" : t("up.check")); btn.removeAttribute("aria-label"); }
   // 回合在跑時的「重新啟動以完成更新」「移到應用程式」是鎖(busy.js):aria-disabled,點了講原因;重新啟動中那一格照舊 disabled
   const upBusy = (p.link.kind === "restart" || p.link.kind === "move") && !!p.link.disabled;
   btn.disabled = !!p.link.disabled && !upBusy; busyLock(btn, upBusy); btn.title = upBusy ? t("busy.update") : "";
@@ -1628,6 +1630,8 @@ async function upInstall(opts) {
   const r = await window.blave.updateInstall(opts).catch(() => null);   // 主行程那邊拋例外:當成沒裝成,重讀狀態(稽核 P2-3)
   if (!r || !r.ok) upRefresh();
 }
+// 「移到應用程式」(關於列、更新圓鈕):問與擋下的原因都由主行程的原生框講;只有回合剛好在這一刻開跑(回 "turn")由畫面講
+function upMove(turnTell) { return window.blave.updateMove().then((r) => { if (r === "turn") turnTell(); }).catch(() => {}); }
 /* 三個入口(膠囊、關於列、選單列)同一套 modal(§4):沒在下單由畫面直接開 §4.1,按〔重新啟動〕帶 confirmed;
    下單中直接叫主行程,由它回頭叫畫面開 §4.2(它算交易所、雲端、草稿)。選單列入口全由主行程叫(upAskPull) */
 function upRestartAsk(opener, ask) {
@@ -1694,13 +1698,14 @@ async function upAskPull() {
   try { upModal(a.kind === "trading" ? "trading" : "plain", a.data, null, answer, a.id); } catch (_) { answer(false); }
 }
 /* 更新圓鈕(spec sidebar-conversion §3.3):列裡一顆、細軌一顆,同一份 plan、同一個長相(.ws-foot 在細軌時整塊藏起來)。不寫字:版號只在 title 與 aria-label */
-var UP_PILL_DAY_KEY = "ws_upd_pill_day";   // var:upPaint 可能在這一行之前被叫到
+var UP_PILL_DAY_KEY = "ws_upd_pill_day", UP_MOVE_DAY_KEY = "ws_upd_move_day";   // var:upPaint 可能在這一行之前被叫到
 function upPillNow() { return upPillPlan({ up: UP, localTurn: upLocalTurn() }); }
 /* 提示與可及名稱:「重新啟動更新：{v}」,v = updater 暫存好、等著裝的那一版(UP.version)。拿不到或形狀不像版號就退回不帶版號那句,不出空冒號 */
 function upPillLabel(p, v, tt) {
   if (p.kind === "restarting") return tt("up.restarting");
   const ok = typeof v === "string" && /^\d+(\.\d+){1,3}([-+][0-9A-Za-z.-]{1,20})?$/.test(v);
-  return (ok ? tt("up.pillV", { v }) : tt("up.pill")) + (p.ask ? "…" : "");
+  const s = p.move ? (ok ? tt("up.pillMoveV", { v }) : tt("up.pillMove")) : ok ? tt("up.pillV", { v }) : tt("up.pill");
+  return s + (p.ask ? "…" : "");
 }
 function upPillPaint() {
   const p = upPillNow(), pill = $("up-pill"), dot = $("up-rail");
@@ -1717,29 +1722,33 @@ function upPillPaint() {
   if (!p.show) { const why = $("up-pill-why"); if (why) { why.hidden = true; why.textContent = ""; } }
   if (p.show && (pill.offsetParent !== null || dot.offsetParent !== null)) {
     const day = new Date().toDateString();
-    if (lsGet(UP_PILL_DAY_KEY) !== day) { lsSet(UP_PILL_DAY_KEY, day); trackFeature("upd_pill_shown"); }
+    // 裝不上的位置另記一個名字:upd_pill_shown = 新版已暫存好,混在一起那一欄就沒意思了
+    if (p.move) { if (lsGet(UP_MOVE_DAY_KEY) !== day) { lsSet(UP_MOVE_DAY_KEY, day); trackFeature("upd_move_shown"); } }
+    else if (lsGet(UP_PILL_DAY_KEY) !== day) { lsSet(UP_PILL_DAY_KEY, day); trackFeature("upd_pill_shown"); }
   }
 }
 function upPillClick(btn) {
   const p = upPillNow();
   if (!p.show || p.kind === "restarting") return;
-  const anchor = $("foot-why");   // 原因句出在列的上方:插在列前面那個錨點後面,列本身不動
-  if (busyLocked(btn)) {   // 回合中是鎖:講原因(lock_update)。細軌 44 寬寫不下一句:先把側欄展開,句子出在列上方
-    // 雲端沒主機、系統代收的細軌展不開:原因走細軌既有的 tooltip(title)＋ aria-describedby 指到同一句,不寫進藏著的列(複稽 b)
-    if (btn.id === "up-rail" && typeof paneSideAuto !== "undefined" && paneSideAuto) {
-      let d = $("up-rail-why"); if (!d) { d = document.createElement("span"); d.id = "up-rail-why"; d.className = "sr-only"; btn.after(d); }
-      d.textContent = t("busy.update"); btn.title = t("busy.update"); btn.setAttribute("aria-describedby", "up-rail-why");
-      srSay(t("busy.update")); busyHit("update");
-      return;
-    }
-    const opened = btn.id === "up-rail" && typeof paneSt !== "undefined" && paneSt.side.off;
-    if (opened) paneToggle("side", false);
-    busyTell(busySlot("up-pill-why", anchor), "update");
-    if (opened) $("up-pill").focus();   // 圓鈕跟著細軌藏起來了:焦點接到列裡那顆,不掉到 BODY
-    return;
-  }
+  if (busyLocked(btn)) { upPillBusy(btn); return; }
+  if (p.move) { trackFeature("upd_move_pill"); upMove(() => upPillBusy(btn)); return; }
   trackFeature("upd_go_pill");
   upRestartAsk(btn, p.ask);
+}
+// 回合中是鎖:講原因(lock_update),句子出在列的上方(插在列前面那個錨點後面,列本身不動)。細軌 44 寬寫不下一句:先把側欄展開,句子出在列上方
+function upPillBusy(btn) {
+  const anchor = $("foot-why");
+  // 雲端沒主機、系統代收的細軌展不開:原因走細軌既有的 tooltip(title)＋ aria-describedby 指到同一句,不寫進藏著的列(複稽 b)
+  if (btn.id === "up-rail" && typeof paneSideAuto !== "undefined" && paneSideAuto) {
+    let d = $("up-rail-why"); if (!d) { d = document.createElement("span"); d.id = "up-rail-why"; d.className = "sr-only"; btn.after(d); }
+    d.textContent = t("busy.update"); btn.title = t("busy.update"); btn.setAttribute("aria-describedby", "up-rail-why");
+    srSay(t("busy.update")); busyHit("update");
+    return;
+  }
+  const opened = btn.id === "up-rail" && typeof paneSt !== "undefined" && paneSt.side.off;
+  if (opened) paneToggle("side", false);
+  busyTell(busySlot("up-pill-why", anchor), "update");
+  if (opened) $("up-pill").focus();   // 圓鈕跟著細軌藏起來了:焦點接到列裡那顆,不掉到 BODY
 }
 /* 排程自動更新那一行:預設開(主行程 ui-prefs autoUpdate,缺 = 開);沒有更新來源(phase off,開發版)整行不出 */
 var UP_AUTO = true;
@@ -1780,7 +1789,7 @@ $("set-upsch-sw").addEventListener("click", async () => {
   if (r !== UP_AUTO) trackFeature(r ? "upd_sched_on" : "upd_sched_off");
   UP_AUTO = r; upSchedPaint();
 });
-$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if ((k === "restart" || k === "move") && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "move") { trackFeature("upd_move_link"); window.blave.updateMove().catch(() => {}); } else if (k === "check") upCheck(); });   // restarting:什麼都不做
+$("set-up-btn").addEventListener("click", () => { const b = $("set-up-btn"), k = b.dataset.kind; if ((k === "restart" || k === "move") && busyLocked(b)) { busyTell(busySlot("set-up-why", b.parentNode), "update"); return; } if (k === "restart") upRestartAsk(b, upNow().link.ask); else if (k === "move") { trackFeature("upd_move_link"); upMove(() => busyTell(busySlot("set-up-why", b.parentNode), "update")); } else if (k === "check") upCheck(); });   // restarting:什麼都不做
 $("set-upc-btn").addEventListener("click", () => upCloudUpdate($("set-upc-btn")));
 /* 安裝識別碼(設定 › 一般 › 關於,全 app 只這一處):只收 UUID 的形狀(它會被畫出來、放進剪貼簿);追蹤關掉也照出——
    要求刪除的是關掉之前送出去的那些。每次切到「一般」重讀 */
