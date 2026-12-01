@@ -13,7 +13,11 @@ and the exchange, no other name suggested, nothing written. Desktop and cloud ru
   - symbols are judged dashless, as the reconciler orders them (Bybit's lib keeps the dash)
   - only unfunded→funded: an already-funded member saves and is not re-read; picked at 0 then
     funded is checked
-No network: lib.order_<venue>.get_contract_rules / get_spot_rules and stock_perps are stubbed.
+  - the cloud bridge's venv has no `requests` (this process imports it as None, as there): the
+    lists are read by the workspace interpreter, and no lib.order_* — a custom exchange's
+    agent-written one included — is imported into this process
+No network: the workspace's lib.order_okx / order_bybit / stock_perps are the real files with
+get_contract_rules / get_spot_rules / binance_rows replaced, driven by stub.json.
 
 Run: cd blave-agent && .venv/bin/python tests/check_venue_symbol_save_gate.py
 """
@@ -26,48 +30,119 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = tempfile.mkdtemp(prefix="venue-symbol-save-gate-")
 WS = os.path.join(BASE, "workspace")
+LIB = os.path.join(WS, "lib")
 os.makedirs(os.path.join(WS, "manager"))
 os.makedirs(os.path.join(WS, "state"))
+os.makedirs(LIB)
+STUB = os.path.join(WS, "stub.json")
+CALLS_LOG = os.path.join(WS, "calls.log")
+CUSTOM_PID = os.path.join(WS, "custom.pid")
+GRANDCHILD = os.path.join(WS, "grandchild.pid")
+SLOW_S = 8
+STUBBED = ("order_okx.py", "order_bybit.py", "stock_perps.py", "order_myex.py", "__pycache__")
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n not in STUBBED:
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
+
+RULES = f"""
+import json as _json, time as _time
+def _rules(market, unlisted):
+    def rules(env, sym):
+        cfg = _json.load(open({STUB!r}))
+        with open({CALLS_LOG!r}, "a") as f:
+            f.write(_json.dumps([market, sym]) + "\\n")
+        if sym == "TREEUSDT":   # a grandchild holding the child's stdout, as Windows' venv launcher's
+            import subprocess as _sp, sys as _sys
+            g = _sp.Popen([_sys.executable, "-c", "import time; time.sleep(60)"])
+            open({GRANDCHILD!r}, "w").write(str(g.pid))
+            _time.sleep({SLOW_S})
+        if sym == "SLOWUSDT":
+            _time.sleep({SLOW_S})
+            raise unlisted(sym)   # past the budget: whatever it says comes too late
+        if cfg["down"]:
+            raise requests.exceptions.ConnectionError("list unreadable")
+        if sym not in cfg["listed"][market]:
+            raise unlisted(sym)
+        return {{"active": True}}
+    return rules
+"""
+
+
+def real_then(fname, tail):
+    real = os.path.join(ROOT, "lib", fname)
+    with open(os.path.join(LIB, fname), "w") as f:
+        f.write(f"_p = {real!r}\nexec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))\n{tail}")
+
+
+OKX_ERR = "lambda s: OKXError('51001', \"Instrument ID doesn't exist.\", '/api/v5/public/instruments')"
+real_then("order_okx.py", RULES + f"get_contract_rules = _rules('swap', {OKX_ERR})\n"
+          f"get_spot_rules = _rules('spot', {OKX_ERR})\n")
+real_then("order_bybit.py", RULES + "get_contract_rules = _rules('swap', lambda s: BybitError("
+          "f'bybit: unknown linear symbol {s}', kind='symbol_unavailable'))\n")
+real_then("stock_perps.py", f"import json\ndef binance_rows():\n    return json.load(open({STUB!r}))['binance']\n")
+with open(os.path.join(LIB, "order_badex.py"), "w") as f:   # workspace code printing on the child's stdout
+    f.write("from lib import reject_token\n"
+            "M = '@@BLAVE_SAVE_READS@@ '\n"
+            "def get_contract_rules(env, sym):\n"
+            "    for raw in ('{\"kind\":\"us\",\"key\":[\"x\"]}', '{\"kind\":\"listing\",\"key\":\"a_amzn\",\"bad\":5}',\n"
+            "                '{\"kind\":\"us\",\"key\":\"a\",\"notes\":5}', 'not json', '[1]'):\n"
+            "        print(M + raw)\n"
+            "    raise RuntimeError(reject_token.tag('symbol_unavailable', 'badex: no ' + sym))\n")
+with open(os.path.join(LIB, "order_myex.py"), "w") as f:   # an agent-written custom exchange lib
+    f.write(f"import os\nfrom lib import reject_token\n"
+            f"def get_contract_rules(env, sym):\n"
+            f"    open({CUSTOM_PID!r}, 'w').write(str(os.getpid()))\n"
+            f"    raise RuntimeError(reject_token.tag('symbol_unavailable', 'myex: no ' + sym))\n")
+
 os.environ["BLAVE_AGENT_BASE"] = BASE
 os.environ["BLAVE_AGENT_WORKSPACE"] = WS
 os.environ.pop("BLAVE_AGENT_LOCAL", None)
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
-sys.path.insert(0, ROOT)
 os.chdir(WS)
 import command_listener as cl  # noqa: E402
-import lib.order_bybit as oby  # noqa: E402
-import lib.order_okx as okx  # noqa: E402
-import lib.stock_perps as sp  # noqa: E402
-import requests  # noqa: E402
+
+sys.modules["requests"] = None  # the cloud bridge venv: `import requests` → ImportError
+cl._workspace_python = lambda: sys.executable  # stands in for the box's python3, which has it
 
 fails = 0
 CONFIG = os.path.join(WS, "manager", "portfolio_config.json")
 MIRROR = os.path.join(WS, "manager", "amounts.ui.json")
-LISTED = {"swap": {"BTCUSDT", "ETHUSDT", "AMZNUSDT", "SLOWUSDT"}, "spot": {"BTCUSDT"}}
-SLOW_S = 8
-CALLS = []
+LISTED = {"swap": {"BTCUSDT", "ETHUSDT", "AMZNUSDT", "SLOWUSDT", "TREEUSDT"}, "spot": {"BTCUSDT"}}
 MODE = {"down": False}
 BINANCE = {"rows": {"BTCUSDT": ("COIN", "BTC")}}
-sp.binance_rows = lambda: BINANCE["rows"]
 
 
-def _rules(market, unlisted):
-    def rules(env, sym):
-        CALLS.append((market, sym))
-        if sym == "SLOWUSDT":
-            time.sleep(SLOW_S)
-            raise unlisted(sym)   # past the budget: whatever it says comes too late
-        if MODE["down"]:
-            raise requests.exceptions.ConnectionError("list unreadable")
-        if sym not in LISTED[market]:
-            raise unlisted(sym)
-        return {"active": True}
-    return rules
+def stub():
+    with open(STUB, "w") as f:
+        json.dump({"down": MODE["down"], "binance": BINANCE["rows"],
+                   "listed": {k: sorted(v) for k, v in LISTED.items()}}, f)
 
 
-okx.get_contract_rules = _rules("swap", lambda s: okx.OKXError("51001", "Instrument ID doesn't exist.", "/api/v5/public/instruments"))
-okx.get_spot_rules = _rules("spot", lambda s: okx.OKXError("51001", "Instrument ID doesn't exist.", "/api/v5/public/instruments"))
-oby.get_contract_rules = _rules("swap", lambda s: oby.BybitError(f"bybit: unknown linear symbol {s}", kind="symbol_unavailable"))
+class _Calls:
+    def clear(self):
+        open(CALLS_LOG, "w").close()
+
+    def _rows(self):
+        try:
+            return [tuple(json.loads(x)) for x in open(CALLS_LOG) if x.strip()]
+        except OSError:
+            return []
+
+    def __contains__(self, item):
+        return item in self._rows()
+
+    def __iter__(self):
+        return iter(self._rows())
+
+    def __bool__(self):
+        return bool(self._rows())
+
+    def __repr__(self):
+        return repr(self._rows())
+
+
+CALLS = _Calls()
+stub()
 
 
 def check(cond, msg):
@@ -106,6 +181,9 @@ strat("c_dash", KLINE + "UNIVERSE = ['BTC-USDT', 'ETH-USDT']\n", typ="C", stats=
       state={"type": "portfolio", "market": "swap", "weights": {"BTC-USDT": 0.5, "ETH-USDT": 0.5}})
 strat("a_slow1", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
 strat("a_slow2", KLINE + "SYMBOL = 'SLOWUSDT'\n", stats={"symbol": "SLOWUSDT"})
+strat("a_tree", KLINE + "SYMBOL = 'TREEUSDT'\n", stats={"symbol": "TREEUSDT"})
+strat("us_bare", "from lib.data import fetch_usstock_price\nSYMBOL = 'NVDA'\n\ndef fetch_data(h):\n"
+      "    return fetch_usstock_price('NVDA', '2020-01-01', None)\n", stats={"symbol": "NVDA"})
 with open(os.path.join(WS, "manager", "wait_for_bar.py"), "w") as f:
     f.write("# present\n")
 cl._sync_strategy_crons = lambda names: None
@@ -170,8 +248,10 @@ for name in ("c_ok", "a_amznusdt", "a_spot_btc", "c_nostate", "a_nosym"):
 
 bind(OKX)
 MODE["down"] = True
+stub()
 ok, err = saved({"c_xaut": 500, "a_amzn": 100})
 MODE["down"] = False
+stub()
 check(ok, f"the exchange's list cannot be read: not judged, saves ({err})")
 
 for lines, label in ((PAPER, "paper"), ("", "no venue bound")):
@@ -182,8 +262,10 @@ for lines, label in ((PAPER, "paper"), ("", "no venue bound")):
 
 bind(OKX)
 LISTED["swap"].add("XAUTUSDT")
+stub()
 check(saved({"c_xaut": 500})[0], "funded while XAUTUSDT was listed")
 LISTED["swap"].discard("XAUTUSDT")
+stub()
 CALLS.clear()
 ok, err = saved({"c_xaut": 800})
 check(ok and not CALLS, f"already funded, delisted since: saves and is not re-read ({err})")
@@ -193,10 +275,12 @@ check(ok, f"a newly funded member beside an already-funded one is still judged (
 # Bybit renames Binance stock perps (lib/stock_perps): Binance unreadable → not judged
 bind(BYBIT)
 BINANCE["rows"] = None
+stub()
 CALLS.clear()
 ok, err = saved({"a_amzn": 100})
 check(ok and not CALLS, f"Bybit with Binance's list unreadable: not judged, saves ({err})")
 BINANCE["rows"] = {"BTCUSDT": ("COIN", "BTC")}
+stub()
 bind(BYBIT)
 ok, err = refused("a_amzn", {"a_amzn": 100}, "AMZN", "Bybit")
 check(ok, f"Bybit with Binance readable: an unlisted SYMBOL is refused ({err})")
@@ -216,6 +300,58 @@ took = time.monotonic() - t0
 check(ok and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5 < SLOW_S,
       f"a lookup slower than the budget: the save returns in {took:.1f}s (budget {cl._VENUE_SYMBOL_BUDGET_S}s, "
       f"shared by both) and saves ({err})")
+
+
+# the cloud bridge: nothing of the workspace's order libs ran in this process
+check(not any(m.startswith("lib.order_") or m == "lib.stock_perps" for m in sys.modules),
+      f"no lib.order_* / stock_perps imported into the bridge process "
+      f"({sorted(m for m in sys.modules if m.startswith('lib.'))})")
+why = cl._venue_symbol_refusal("a_amzn", "myex", cl._SaveReads(
+    lambda: [cl._listing_job("a_amzn", "myex")], cl._VENUE_SYMBOL_BUDGET_S))
+pid = open(CUSTOM_PID).read() if os.path.exists(CUSTOM_PID) else None
+check(why and why.startswith("VENUE_SYMBOL: 「a_amzn」") and "AMZN" in why and pid and pid != str(os.getpid())
+      and "lib.order_myex" not in sys.modules,
+      f"a custom exchange's agent-written lib runs in the child (pid {pid}), not here ({os.getpid()}): {why}")
+
+# the US read and the listings share one child: a US answer it printed before the budget killed
+# it on a slow listing still refuses
+bind(OKX)
+err = save({"us_bare": 100, "a_slow1": 100})
+check(err is not None and err.startswith("US_SYMBOL: 「us_bare」") and "NVDAUSDT" in err,
+      f"US answer read back from a child killed at the budget ({err})")
+
+# the budget kills the child's whole tree: a grandchild holding its stdout does not hold the save
+bind(OKX)
+t0 = time.monotonic()
+ok, err = saved({"a_tree": 100})
+took = time.monotonic() - t0
+gpid = int(open(GRANDCHILD).read()) if os.path.exists(GRANDCHILD) else None
+try:
+    os.kill(gpid, 0) if gpid else None
+    alive = bool(gpid)
+except OSError:
+    alive = False
+check(ok and gpid and not alive and took < cl._VENUE_SYMBOL_BUDGET_S + 1.5,
+      f"timeout: child and grandchild killed, save back in {took:.1f}s, saves ({err}, grandchild {gpid} alive={alive})")
+
+# result lines of the wrong shape (workspace code shares the child's stdout) are dropped, never
+# failing the save; the job's own line still decides
+why = cl._venue_symbol_refusal("a_amzn", "badex", cl._SaveReads(
+    lambda: [cl._listing_job("a_amzn", "badex")], cl._VENUE_SYMBOL_BUDGET_S))
+check(why and why.startswith("VENUE_SYMBOL: 「a_amzn」") and "AMZN" in why,
+      f"malformed lines before the real one: dropped, the real one refuses ({why})")
+garbage = cl._SaveReads(lambda: [cl._listing_job("a_amzn", "okx"), cl._us_job("us_bare", "okx")[1]],
+                        cl._VENUE_SYMBOL_BUDGET_S)
+M = cl._SAVE_READS_MARK
+garbage._run = lambda jobs: ("\n".join(M + x for x in (
+    '{"kind":"us","key":["x"]}', '{"kind":"listing","key":"a_amzn","bad":5}',
+    '{"kind":"us","key":"us_bare","notes":5}', '{"kind":"us","key":"us_bare","why":7}',
+    '{"kind":"listing","key":"a_amzn","bad":["A",3]}', 'not json', '[1]')), None)
+try:
+    r = (cl._venue_symbol_refusal("a_amzn", "okx", garbage), cl._us_signal_refusal("us_bare", "okx", garbage))
+except Exception as e:
+    r = e
+check(r == (None, None), f"only malformed lines: not judged, no exception ({r!r})")
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

@@ -1,5 +1,6 @@
 """Minimal check for the raw cross-exchange snapshot fetchers in lib/data.py — no network,
-no key: long/short ratio, open interest, CVD (table + coin each) and the liquidation matrix.
+no key: long/short ratio, open interest, CVD (table + coin each), spot vs perp CVD and the
+liquidation matrix.
 
 The fixtures' TOP-LEVEL key sets are the ones captured live on 2026-09-22 from the anonymous
 studio twins (`/studio/charts/long_short_ratio/table` …), which the api serves from the same
@@ -37,6 +38,9 @@ SHAPES = {
                    "oi_mcap_rank", "tokens_total", "symbol", "token_id", "updated_at"},
     'cvd_table':  {"coins", "exchanges", "total", "tokens_shown", "tokens_total", "full", "updated_at"},
     'cvd_coin':   {"exchanges", "windows", "series", "symbol", "token_id", "updated_at"},
+    # captured live 2026-12-01 from the api-key endpoint itself (BTCUSDT, range=3m)
+    'cvd_spot_perp': {"has_spot", "perp_symbol", "price", "range", "resolution_s", "spot_pair",
+                      "symbol", "t", "updated_at", "windows"},
     'liq_matrix': {"exchanges", "coins", "others", "total", "buckets", "covered_hours",
                    "window_hours", "window_start", "window_end", "updated_at"},
 }
@@ -49,6 +53,7 @@ CASES = [
     (d.fetch_open_interest_coin,     ('BTC', HDRS),   'oi_coin',    'oi_imbalance/get_coin',         {'symbol': 'BTC'},               True),
     (d.fetch_cvd_table,             (HDRS,),         'cvd_table',  'taker_intensity/get_cvd_table', None,                            False),
     (d.fetch_cvd_coin,              ('BTC', HDRS),   'cvd_coin',   'taker_intensity/get_cvd_coin',  {'symbol': 'BTC'},               True),
+    (d.fetch_cvd_spot_perp,         ('BTC', HDRS),   'cvd_spot_perp', 'taker_intensity/get_cvd_spot_perp', {'symbol': 'BTC', 'range': '1y'}, True),
     (d.fetch_liquidation_exchanges, (HDRS,),         'liq_matrix', 'liquidation/get_exchanges',     {'hours': 24, 'top_n': 10},      False),
 ]
 
@@ -100,6 +105,17 @@ for fn, args, shape_key, endpoint, params, swallows_404 in CASES:
     except requests.HTTPError as exc:
         check(exc.response.status_code == 503 and len(calls) > 1,
               f'{name}: 503 raises after retries ({len(calls)} attempts) — never an empty snapshot')
+
+# a bad range still costs one of the endpoint's 200 calls/hour when it reaches the api (400)
+serve(200, '{"data": {}}')
+calls.clear()
+try:
+    d.fetch_cvd_spot_perp('BTC', HDRS, range='7d')
+    check(False, 'fetch_cvd_spot_perp: an unknown range raises')
+except ValueError:
+    check(calls == [], 'fetch_cvd_spot_perp: an unknown range raises ValueError, nothing sent')
+d.fetch_cvd_spot_perp('BTC', HDRS, range='all')
+check(calls[-1][1] == {'symbol': 'BTC', 'range': 'all'}, f'fetch_cvd_spot_perp: range is passed through: {calls[-1][1]}')
 
 print('FAILED' if fails else 'ALL PASS')
 sys.exit(1 if fails else 0)

@@ -14,7 +14,11 @@ strategy (`CODE: 「name」…`) and writes nothing.
     refused later), as the TW checks do
   - the TW gate is untouched: a TW stock strategy on Binance is still MARKET_VENUE; a crypto
     strategy still saves on the cloud
-No network: lib.stock_perps.binance_rows and lib.order_<venue>.get_contract_rules are stubbed.
+  - the cloud bridge's venv has no `requests` (this process imports it as None, as there): both
+    reads run in the workspace interpreter's child, and no lib.order_* / stock_perps is imported
+    into this process
+No network: the workspace's lib.stock_perps / order_binance / order_bingx are the real files with
+binance_rows / get_contract_rules replaced, driven by stub.json.
 
 Run: cd blave-agent && .venv/bin/python tests/check_usstock_save_gate.py
 """
@@ -26,28 +30,66 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = tempfile.mkdtemp(prefix="usstock-save-gate-")
 WS = os.path.join(BASE, "workspace")
+LIB = os.path.join(WS, "lib")
 os.makedirs(os.path.join(WS, "manager"))
 os.makedirs(os.path.join(WS, "state"))
+os.makedirs(LIB)
+STUB = os.path.join(WS, "stub.json")
+STUBBED = ("stock_perps.py", "order_binance.py", "order_bingx.py", "__pycache__")
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n not in STUBBED:
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
+
+
+def real_then(fname, tail):
+    real = os.path.join(ROOT, "lib", fname)
+    with open(os.path.join(LIB, fname), "w") as f:
+        f.write(f"_p = {real!r}\nexec(compile(open(_p, encoding='utf-8').read(), _p, 'exec'))\n"
+                f"import json as _json\n{tail}")
+
+
+RULES_PY = """def get_contract_rules(env, sym):
+    mode = _json.load(open({stub!r}))["rules"][{venue!r}]
+    if mode == "unlisted":
+        raise {unlisted}
+    if mode == "down":
+        raise requests.exceptions.ConnectionError("contract list unreachable")
+    return {{"equity": mode != "coin"}}
+"""
+real_then("stock_perps.py", f"def binance_rows():\n    return _json.load(open({STUB!r}))['rows']\n")
+real_then("order_binance.py", RULES_PY.format(stub=STUB, venue="binance", unlisted="RuntimeError(sym)"))
+real_then("order_bingx.py", RULES_PY.format(
+    stub=STUB, venue="bingx", unlisted="BingXError('N/A', f'symbol {sym} not found in /quote/contracts', "
+    "'contracts', kind='symbol_unavailable')"))
+
 os.environ["BLAVE_AGENT_BASE"] = BASE
 os.environ["BLAVE_AGENT_WORKSPACE"] = WS
 os.environ.pop("BLAVE_AGENT_LOCAL", None)
 sys.path.insert(0, os.path.join(ROOT, "runtime"))
-sys.path.insert(0, ROOT)
 os.chdir(WS)
 import command_listener as cl  # noqa: E402
-import lib.order_binance as ob  # noqa: E402
-import lib.order_bingx as obx  # noqa: E402
-import lib.stock_perps as sp  # noqa: E402
-import requests  # noqa: E402
+
+sys.modules["requests"] = None  # the cloud bridge venv: `import requests` → ImportError
+cl._workspace_python = lambda: sys.executable  # stands in for the box's python3, which has it
 
 fails = 0
 CONFIG = os.path.join(WS, "manager", "portfolio_config.json")
 MIRROR = os.path.join(WS, "manager", "amounts.ui.json")
 ROWS = {"NVDAUSDT": ("EQUITY", "NVDA"), "SPYUSDT": ("EQUITY", "SPY"), "BTCUSDT": ("COIN", "BTC")}
-sp.binance_rows = lambda: ROWS
-RULES = {"binance": lambda env, sym: {"equity": True}, "bingx": lambda env, sym: {"equity": True}}
-ob.get_contract_rules = lambda env, sym: RULES["binance"](env, sym)
-obx.get_contract_rules = lambda env, sym: RULES["bingx"](env, sym)
+STATE = {"rows": ROWS, "rules": {"binance": "ok", "bingx": "ok"}}
+
+
+def stub(**kw):
+    STATE.update(kw)
+    with open(STUB, "w") as f:
+        json.dump(STATE, f)
+
+
+def rules(venue, mode):
+    stub(rules={**STATE["rules"], venue: mode})
+
+
+stub()
 
 
 def check(cond, msg):
@@ -67,7 +109,8 @@ def strat(name, body, typ="A", stats=None):
 
 
 US = "from lib.data import fetch_usstock_price\n"
-strat("us_nvda", US + "SYMBOL = 'NVDAUSDT'\n\ndef fetch_data(h):\n    return fetch_usstock_price('NVDA', '2020-01-01', None)\n")
+strat("us_nvda", US + "SYMBOL = 'NVDAUSDT'\n\ndef fetch_data(h):\n    return fetch_usstock_price('NVDA', '2020-01-01', None)\n",
+      stats={"symbol": "NVDAUSDT"})
 strat("us_const", US + "SYMBOL = 'NVDAUSDT'\nTICKER = 'nvda'\n\ndef fetch_data(h):\n    return fetch_usstock_price(TICKER, '2020-01-01', None)\n")
 strat("us_bare", US + "SYMBOL = 'NVDA'\n\ndef fetch_data(h):\n    return fetch_usstock_price('NVDA', '2020-01-01', None)\n")
 strat("us_nosym", US + "\ndef fetch_data(h):\n    return fetch_usstock_price('NVDA', '2020-01-01', None)\n")
@@ -79,7 +122,7 @@ strat("us_coin", US + "SYMBOL = 'BTCUSDT'\n\ndef fetch_data(h):\n    return fetc
 strat("us_typeb", "# Type:     B\nSTRATEGY_NAME = \"us_typeb\"\n" + US + "SYMBOL = 'NVDAUSDT'\n"
       "fetch_usstock_price('NVDA', '2020-01-01', None)\n", typ=None)
 strat("us_basket", US + "UNIVERSE = ['NVDA', 'SPY']\n", typ="C", stats={"benchmark_return": 1.0})
-strat("btc_sma", "from lib.data import fetch_kline\nSYMBOL = 'BTCUSDT'\n")
+strat("btc_sma", "from lib.data import fetch_kline\nSYMBOL = 'BTCUSDT'\n", stats={"symbol": "BTCUSDT"})
 strat("tw_2330", "from lib.data import fetch_twstock_price_adj\nSYMBOL = '2330'\n")
 with open(os.path.join(WS, "manager", "wait_for_bar.py"), "w") as f:
     f.write("# present\n")
@@ -115,11 +158,6 @@ BINANCE = "BINANCE_API_KEY=a\nBINANCE_SECRET_KEY=b\n"
 BINGX = "BINGX_API_KEY=a\nBINGX_SECRET_KEY=b\n"
 PAPER = "PAPER_API_KEY=paper\nPAPER_SECRET_KEY=paper\n"
 
-def unlisted(env, sym):
-    raise obx.BingXError("N/A", f"symbol {sym} not found in /quote/contracts", "contracts",
-                         kind="symbol_unavailable")
-
-
 # ── cloud ──────────────────────────────────────────────────────────────────
 for lines, venue in ((BINANCE, "binance"), (PAPER, "paper"), ("", "")):
     for amt in (100, 0):
@@ -138,11 +176,11 @@ for lines in (PAPER, ""):
     ok, err = refused("US_SYMBOL", "us_typeb", {"us_typeb": 100}, "Type B")
     check(ok, f"cloud, {'paper' if lines else 'no venue'}: a US Type B is refused US_SYMBOL ({err})")
 bind(BINANCE)
-RULES["bingx"] = unlisted
+rules("bingx", "unlisted")
 bind(BINGX)
 ok, err = refused("US_VENUE", "us_nvda", {"us_nvda": 100}, "BingX")
 check(ok, f"cloud, BingX without the perp: US_VENUE, as on the desktop ({err})")
-RULES["bingx"] = lambda env, sym: {"equity": True}
+rules("bingx", "ok")
 bind(BINANCE)
 check(save({"btc_sma": 100}) is None, "cloud: a crypto strategy still saves")
 check("US_CLOUD" not in open(
@@ -174,34 +212,53 @@ for lines, venue in ((BINANCE, "binance"), (PAPER, "paper"), ("", "")):
 
 
 bind(BINGX)
-RULES["bingx"] = unlisted
+rules("bingx", "unlisted")
 ok, err = refused("US_VENUE", "us_nvda", {"us_nvda": 100}, "NVDAUSDT", "BingX", "股票永續")
 check(ok, f"desktop, BingX without the perp: US_VENUE naming the exchange ({err})")
-RULES["bingx"] = lambda env, sym: {"equity": False}
+rules("bingx", "coin")
 bind(BINGX)
 ok, err = refused("US_VENUE", "us_nvda", {"us_nvda": 100}, "加密幣")
 check(ok, f"desktop, the venue's NVDAUSDT is a coin: US_VENUE ({err})")
 
 
-def down(env, sym):
-    raise requests.exceptions.ConnectionError("contract list unreachable")
-
-
-RULES["bingx"] = down
+rules("bingx", "down")
 bind(BINGX)
 check(save({"us_nvda": 100}) is None, "desktop, the exchange's contract list unreadable: not judged, saves")
-RULES["bingx"] = lambda env, sym: {"equity": True}
-sp.binance_rows = lambda: None
+rules("bingx", "ok")
+stub(rows=None)
 bind(BINANCE)
 check(save({"us_nvda": 100}) is None, "desktop, Binance exchangeInfo unreadable: the mapping is not judged, saves")
 ok, err = refused("US_SYMBOL", "us_bare", {"us_bare": 100}, "NVDAUSDT")
 check(ok, f"…a bare SYMBOL is still refused without Binance (decided on the name) ({err})")
-sp.binance_rows = lambda: ROWS
+stub(rows=ROWS)
 
 bind(BINANCE)
 ok, err = refused("MARKET_VENUE", "tw_2330", {"tw_2330": 1}, "台股")
 check(ok, f"the TW gate is unchanged: a TW stock strategy on Binance is MARKET_VENUE ({err})")
 check(save({"btc_sma": 100, "us_nvda": 10}) is None, "a crypto strategy and a US one save together on the desktop")
+
+# one save, one child: the US read and the listing read share it (and the 5 s budget)
+import subprocess  # noqa: E402
+CHILDREN = []
+_Popen = subprocess.Popen
+
+
+class _Spy(_Popen):
+    def communicate(self, input=None, timeout=None):
+        if input is not None and cl._SAVE_READS_PY in self.args:
+            CHILDREN.append([j["kind"] for j in json.loads(input)])
+        return super().communicate(input, timeout)
+
+
+subprocess.Popen = _Spy
+bind(BINGX)
+err = save({"us_nvda": 100, "btc_sma": 100})
+subprocess.Popen = _Popen
+check(err is None and CHILDREN == [["us", "listing", "listing"]],
+      f"a US member and two newly funded ones on BingX: one child reads them all ({err}, {CHILDREN})")
+check(not any(m.startswith("lib.order_") or m == "lib.stock_perps" for m in sys.modules),
+      f"no lib.order_* / stock_perps imported into the bridge process "
+      f"({sorted(m for m in sys.modules if m.startswith('lib.'))})")
 
 print("FAIL" if fails else "OK", f"({fails} failed)")
 sys.exit(1 if fails else 0)
