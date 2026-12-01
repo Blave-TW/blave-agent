@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.178 — 2026-12-01(cloud save checks)
+
 - **雲端存金額的合約代號與美股檢查從出貨起一直沒作用(`command_listener._SaveReads`、`_venue_symbol_refusal`、`_us_signal_refusal`)**:兩道都在 bridge 行程內 import `lib.order_<venue>`／`lib.stock_perps`,雲端 bridge 的 venv(`/opt/blave-agent/venv`)沒有 `requests`,一律 ModuleNotFoundError、記一行 not judged 就放行(29026 唯讀量到);VENUE_SYMBOL、US_SYMBOL 的名稱與 Binance 判斷、US_VENUE 都沒擋過。現在一次存檔只起一個 workspace python 子行程(`_workspace_python`,同 `_read_bind_account_ids`)把兩道一起判完,共用原本 5 秒額度;逾時用 `_kill_tree` 連同孫行程一起砍(Windows venv launcher 的直譯器是孫行程),先印完的結果照用;結果行逐行驗型別,格式不對的丟掉記 log,不讓存檔失敗;子行程起不來、出錯、逾時照舊不判就放行。自訂交易所的 lib 不再跑進持有金鑰的行程。電腦版 venv 本來就有 requests,原本有作用,行為不變(多起一個行程,本機量 1.3–1.5 秒)。Windows 逾時砍樹待 uid=1 測試機實機驗。測試 `tests/check_venue_symbol_save_gate.py`、`tests/check_usstock_save_gate.py`(bridge 行程 requests 不可 import 的情境,舊實作紅)。
 
 ## 1.1.177 — 2026-11-29(desktop 0.1.65:Codex token 失效認成要重新登入、Windows Codex 不再解析到 Store 版 pwsh、永豐審核中不閃登入中)
