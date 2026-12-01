@@ -10709,6 +10709,33 @@ msgstr "Blave stops re-placing its own."
 msgid "tr.ov.evProtectRestored"
 msgstr "Stop-loss / take-profit back in place"
 
+msgid "tr.ov.evProtectRejected"
+msgstr "Triggered stop-loss / take-profit refused"
+
+msgid "tr.ov.evProtectRejectedNote"
+msgstr "The position may have no stop. Blave places it again when it can, but not past the trigger price. To close, use the exchange."
+
+msgid "tr.ov.evProtectRejectedPastNote"
+msgstr "The price is past the trigger, so Blave is not placing it again now. Close on the exchange, or ask your agent to set a new stop price."
+
+msgid "tr.ov.evProtectRejectedReplacedNote"
+msgstr "The position is still open and it was placed again for what can be closed. It may be refused again, so ask your agent to check."
+
+msgid "tr.ov.evProtectLockedFull"
+msgstr "Position fully locked, stop-loss / take-profit may not work"
+
+msgid "tr.ov.evProtectLockedFullNote"
+msgstr "It may be refused when triggered, so treat it as unprotected. It works again once the close order is cancelled. To act now, ask your agent to check that order."
+
+msgid "tr.ov.evProtectLocked"
+msgstr "Stop-loss / take-profit not covering the whole position"
+
+msgid "tr.ov.evProtectLockedNote"
+msgstr "Part of it is locked by a close order and not covered. Blave restores it once that order fills or is cancelled."
+
+msgid "tr.ov.evProtectPartialUser"
+msgstr "The stop-loss / take-profit you set does not cover the whole position, and Blave leaves it. To cover it, set it again in the exchange app."
+
 msgid "tr.ov.evProtectPartial"
 msgstr "This one covers only part of the position by design, so Blave leaves it. To change it, ask your agent."
 
@@ -10777,6 +10804,42 @@ msgstr "Your {symbol} {side} on {venue} now has a stop-loss / take-profit you se
 
 msgid "tm.evProtectRestored"
 msgstr "Your {symbol} {side} on {venue} has its stop-loss / take-profit back."
+
+msgid "tm.evProtectRejected"
+msgstr "A stop-loss / take-profit on your {symbol} {side} on {venue} triggered, but the exchange refused it."
+
+msgid "tm.evProtectRejectedRetry"
+msgstr "The position may have no stop. Blave will place it again when it can, but not once the price is past the trigger."
+
+msgid "tm.evProtectRejectedPast"
+msgstr "The position may have no stop. The price is past the trigger, so Blave is not placing it again now."
+
+msgid "tm.evProtectRejectedFix"
+msgstr "To close, use {venue}, or ask your agent to set a new stop price."
+
+msgid "tm.evProtectRejectedReplaced"
+msgstr "The position is still open, and Blave placed it again for what can be closed now. The cause is unknown, so it may be refused again. Ask your agent to check."
+
+msgid "tm.evProtectLockedFull"
+msgstr "Your whole {symbol} {side} on {venue} is locked by a resting close order. Its stop-loss / take-profit may be refused when triggered, so treat it as unprotected."
+
+msgid "tm.evProtectLockedFullFix"
+msgstr "It works again once that order is cancelled. To act now, ask your agent to check that order."
+
+msgid "tm.evProtectLocked"
+msgstr "Part of your {symbol} {side} on {venue} is locked by a resting close order. Blave's stop-loss / take-profit does not cover that part."
+
+msgid "tm.evProtectLockedFix"
+msgstr "Blave restores it once that order fills or is cancelled."
+
+msgid "tm.evProtectUnaligned"
+msgstr "The stop-loss / take-profit size on your {symbol} {side} on {venue} could not be aligned, so the exchange may reject it when it triggers."
+
+msgid "tm.evProtectPartialUser"
+msgstr "Your {symbol} {side} on {venue} changed size, and the stop-loss / take-profit you set does not cover all of it. Blave leaves your order as it is."
+
+msgid "tm.evProtectPartialUserFix"
+msgstr "To cover all of it, set it again in the {venue} app."
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading."

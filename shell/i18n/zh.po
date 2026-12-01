@@ -10751,6 +10751,33 @@ msgstr "Blave 不再補掛。"
 msgid "tr.ov.evProtectRestored"
 msgstr "停損停利已補掛上"
 
+msgid "tr.ov.evProtectRejected"
+msgstr "停損停利單觸發後被拒絕"
+
+msgid "tr.ov.evProtectRejectedNote"
+msgstr "部位可能已經沒有停損，能掛時 Blave 會自動補。價格越過觸發價就不掛，要平倉請到交易所平。"
+
+msgid "tr.ov.evProtectRejectedPastNote"
+msgstr "價格已越過觸發價，Blave 現在不會補掛。要平倉請到交易所平，要留著請 agent 換價位重掛。"
+
+msgid "tr.ov.evProtectRejectedReplacedNote"
+msgstr "部位還在，已照可平的數量補掛。補掛的單可能再被拒，要確認請 agent 查。"
+
+msgid "tr.ov.evProtectLockedFull"
+msgstr "部位全被鎖住，停損停利可能無效"
+
+msgid "tr.ov.evProtectLockedFullNote"
+msgstr "觸發時可能被拒絕，要當成沒有停損。平倉單撤掉後恢復，要馬上處理請 agent 看那張平倉單。"
+
+msgid "tr.ov.evProtectLocked"
+msgstr "停損停利單沒蓋到整個部位"
+
+msgid "tr.ov.evProtectLockedNote"
+msgstr "有一部分被平倉單鎖住，鎖住的部分蓋不到。平倉單成交或撤掉後，Blave 會自動補齊。"
+
+msgid "tr.ov.evProtectPartialUser"
+msgstr "你設的停損停利蓋不到整個部位，Blave 不改它。要蓋到整個部位，請到交易所 App 重設。"
+
 msgid "tr.ov.evProtectPartial"
 msgstr "這張停損停利單本來就只蓋部分部位，Blave 不改它。要改，請 agent 調整。"
 
@@ -10819,6 +10846,42 @@ msgstr "{venue} 上 {symbol} {side}已有你設的停損停利，Blave 不再補
 
 msgid "tm.evProtectRestored"
 msgstr "{venue} 上 {symbol} {side}的停損停利已補掛上。"
+
+msgid "tm.evProtectRejected"
+msgstr "{venue} 上 {symbol} {side}的停損停利單觸發了，但交易所拒絕執行。"
+
+msgid "tm.evProtectRejectedRetry"
+msgstr "部位還在，可能已經沒有停損。Blave 還沒補掛，能掛時會自動補，價格越過觸發價就不掛。"
+
+msgid "tm.evProtectRejectedPast"
+msgstr "部位還在，可能已經沒有停損。價格已越過觸發價，Blave 現在不會補掛。"
+
+msgid "tm.evProtectRejectedFix"
+msgstr "要平倉請直接到 {venue} 平，要留著請 agent 換價位重掛。"
+
+msgid "tm.evProtectRejectedReplaced"
+msgstr "部位還在，Blave 已照目前可平的數量補掛。原因還不確定，補掛的單可能再被拒。要確認請 agent 查。"
+
+msgid "tm.evProtectLockedFull"
+msgstr "{venue} 上 {symbol} {side}整個部位都被掛著的平倉單鎖住。停損停利觸發時可能被交易所拒絕，要當成沒有停損。"
+
+msgid "tm.evProtectLockedFullFix"
+msgstr "平倉單撤掉後，停損停利就恢復。要馬上處理，請 agent 看那張平倉單。"
+
+msgid "tm.evProtectLocked"
+msgstr "{venue} 上 {symbol} {side}有一部分被掛著的平倉單鎖住。鎖住的部分，Blave 的停損停利蓋不到。"
+
+msgid "tm.evProtectLockedFix"
+msgstr "平倉單成交或撤掉後，Blave 會自動補齊。"
+
+msgid "tm.evProtectUnaligned"
+msgstr "{venue} 上 {symbol} {side}的停損停利單數量沒能對齊，觸發時可能被交易所拒絕。"
+
+msgid "tm.evProtectPartialUser"
+msgstr "{venue} 上 {symbol} {side}部位大小變了，你設的停損停利蓋不到整個部位。Blave 不改你設的單。"
+
+msgid "tm.evProtectPartialUserFix"
+msgstr "要蓋到整個部位，請到 {venue} App 重設。"
 
 msgid "tm.evHaltUnconfirmedNote"
 msgstr "有一筆單結果不明、可能已成交，什麼單都不送。不要手動補單，告訴 agent 成交多少再按「啟動下單」。"

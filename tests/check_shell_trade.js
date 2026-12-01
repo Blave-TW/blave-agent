@@ -1288,6 +1288,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J([us[0], us[1], us[2], us[4], us[5]]) === J(["tr.ov.evProtectUserStop", "tr.ov.evProtectUserStopNote", 2, "BTCUSDT", "tr.rel.short"])
         && J([rs[0], rs[1], rs[2], rs[4], rs[5], rs[7]]) === J(["tr.ov.evProtectRestored", null, 2, "BTCUSDT", "tr.rel.long", "bitunix"])
         && J(pe({ symbol: "BTCUSDT", reason: "unprotected" }).slice(0, 3)) === J(["tr.ov.evProtectUnprotected", null, 1])); }
+    { // StockCoin 觸發被拒(P1,附註照 replaced／past)、整個部位鎖住(P1)、部分鎖住(P2);Bitunix 的 partial 另一句
+      const pe = (d) => (trEventText("protect_not_resized", { venue: "stockcoin", symbol: "BTCUSDT", side: "long", ...d }) || []).slice(0, 3);
+      ok("protect_not_resized rejected／locked_full／locked 與 Bitunix partial:標題、附註、級別",
+        J(pe({ reason: "rejected", replaced: false, past: false })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedNote", 1])
+        && J(pe({ reason: "rejected", replaced: false, past: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedPastNote", 1])
+        && J(pe({ reason: "rejected", replaced: true })) === J(["tr.ov.evProtectRejected", "tr.ov.evProtectRejectedReplacedNote", 1])
+        && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
+        && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
+        && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartialUser" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
     { // Bitunix 只給顯示名、不進連接框
       const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
       const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];

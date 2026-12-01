@@ -271,8 +271,8 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   o = p1Pick(["unprotected", "user_stop", "restored"].map((r, i) => ev(960 + i, "protect_not_resized", { venue: "bitunix", symbol: "BTCUSDT", side: "long", reason: r })), 959, NOW);
   t("Bitunix 三個 reason 都推;只有 unprotected 照 P1 亮紅點(同 api level_for),user_stop／restored 不亮",
     types(o) === "protect_not_resized:960,protect_not_resized:961,protect_not_resized:962"
-    && !p2Notify({ type: "protect_not_resized", payload: { reason: "unprotected" } })
-    && ["user_stop", "restored", "failed", "partial"].every((r) => p2Notify({ type: "protect_not_resized", payload: { reason: r } })));
+    && ["unprotected", "rejected", "locked_full"].every((r) => !p2Notify({ type: "protect_not_resized", payload: { reason: r } }))
+    && ["user_stop", "restored", "failed", "partial", "locked"].every((r) => p2Notify({ type: "protect_not_resized", payload: { reason: r } })));
   var tmLabels = { side_long: "多單", side_short: "空單", side_none: "position" }, uiLang = "zh";
   const zhFill = p1Fill("{venue} 上 {symbol} {side}部位大小變了。到 {venue} App 調整。", { symbol: "BTCUSDT@spot", side: "short" }, "StockCoin"),
     zhNone = p1Fill("{symbol} {side}部位", { symbol: "ETHUSDT" }, "");
@@ -281,15 +281,20 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     zhFill === "StockCoin 上 BTCUSDT 空單部位大小變了。到 StockCoin App 調整。" && zhNone === "ETHUSDT 部位"
     && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT", side: "x" }, "OKX") === "Your ETHUSDT position on OKX."
     && p1Fill("Your {symbol} {side} on {venue}.", { symbol: "ETHUSDT" }, "OKX") === "Your ETHUSDT position on OKX.");
-  t("接線:protect 變體照 reason／change 選(partial 先看、down 次之、其餘 up),交易所名傳給 p1Fill",
-    /const protect = e\.type === "protect_not_resized" && e\.payload \? \(PROTECT_REASONS\.indexOf\(e\.payload\.reason\) >= 0 \? "_" \+ e\.payload\.reason\n\s*: e\.payload\.change === "down" \? "_down" : "_up"\) : "";/.test(src)
-    && JSON.stringify(PROTECT_REASONS) === JSON.stringify(["partial", "unprotected", "user_stop", "restored"])
-    && /\|\| \(protect && tmLabels\["ev_" \+ e\.type \+ protect\]\) \|\| tmLabels\["ev_" \+ e\.type\];/.test(src)
+  t("接線:protect 變體照 reason／change／replaced／past／venue 選、標題照 reason、60 秒節流帶 reason,交易所名傳給 p1Fill",
+    /const protect = e\.type === "protect_not_resized" && e\.payload \? protectVariant\(e\.payload\) : "";/.test(src)
+    && JSON.stringify(PROTECT_REASONS) === JSON.stringify(["partial", "unprotected", "user_stop", "restored", "rejected", "locked_full", "locked"])
+    && [[{ reason: "failed", change: "up" }, "_up"], [{ reason: "failed", change: "down" }, "_down"], [{ reason: "failed" }, "_unaligned"], [{ reason: "partial" }, "_partial"],
+      [{ reason: "partial", venue: "bitunix" }, "_partial_bitunix"], [{ reason: "rejected", replaced: false, past: false }, "_rejected"], [{ reason: "rejected", past: true }, "_rejected_past"],
+      [{ reason: "rejected", replaced: true, past: true }, "_rejected_replaced"], [{ reason: "locked_full" }, "_locked_full"], [{ reason: "locked" }, "_locked"]].every(([p, v]) => protectVariant(p) === v)
+    && /\|\| \(protect && tmLabels\["ev_" \+ e\.type \+ "_" \+ e\.payload\.reason\]\) \|\| tmLabels\["ev_" \+ e\.type\];/.test(src)
+    && /e\.type === "protect_not_resized" && e\.payload \? ":" \+ e\.payload\.reason : ""\)/.test(src)
     && /p1Fill\(tmLabels\["ev_" \+ e\.type \+ \(variant \|\| protect\) \+ "_n"\] \|\| tmLabels\["ev_" \+ e\.type \+ "_n"\], e\.payload, protect && venueName\(e\.payload\.venue\)\)/.test(src));
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const keys = ["ev_protect_not_resized", "ev_protect_not_resized_up_n", "ev_protect_not_resized_down_n", "ev_protect_not_resized_partial_n", "side_long", "side_short",
     "ev_protect_not_resized_unprotected", "ev_protect_not_resized_unprotected_n", "ev_protect_not_resized_user_stop", "ev_protect_not_resized_user_stop_n",
-    "ev_protect_not_resized_restored", "ev_protect_not_resized_restored_n"];
+    "ev_protect_not_resized_restored", "ev_protect_not_resized_restored_n", ...["rejected", "rejected_n", "rejected_past_n", "rejected_replaced_n", "locked_full", "locked_full_n",
+      "locked", "locked_n", "partial_bitunix_n", "unaligned_n"].map((k) => "ev_protect_not_resized_" + k)];
   const pushed = (k) => new RegExp("\\b" + k + ": (t|pn)\\(").test(trSrc);
   const dflt = (/^let tmLabels = \{[\s\S]*?\n\};/m.exec(src) || [""])[0], lab = (k) => (new RegExp("\\b" + k + ': "([^"]*)"').exec(dflt) || [])[1];
   t("主行程預設字與畫面交過來的 key 同一組(畫面只蓋得掉預設表裡有的 key),每句 ≤400 字",
@@ -300,14 +305,17 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     .split("{venue}").join(VAL.venue).split("{symbol}").join(VAL.symbol).split("{side}").join(SIDE[lang]);
   const CASES = { up: ["tm.evProtectLead", "tm.evProtectGapUp", "tm.evProtectRetry"], down: ["tm.evProtectLead", "tm.evProtectGapDown", "tm.evProtectRetry"],
     partial: ["tm.evProtectPartial", "tm.evProtectPartialFix"], unprotected: ["tm.evProtectGone", "tm.evProtectGoneFix"],
-    user_stop: ["tm.evProtectUserStop"], restored: ["tm.evProtectRestored"] };
+    user_stop: ["tm.evProtectUserStop"], restored: ["tm.evProtectRestored"],
+    rejected: ["tm.evProtectRejected", "tm.evProtectRejectedRetry", "tm.evProtectRejectedFix"], rejected_past: ["tm.evProtectRejected", "tm.evProtectRejectedPast", "tm.evProtectRejectedFix"],
+    rejected_replaced: ["tm.evProtectRejected", "tm.evProtectRejectedReplaced"], locked_full: ["tm.evProtectLockedFull", "tm.evProtectLockedFullFix"],
+    locked: ["tm.evProtectLocked", "tm.evProtectLockedFix"], partial_bitunix: ["tm.evProtectPartialUser", "tm.evProtectPartialUserFix"], unaligned: ["tm.evProtectUnaligned", "tm.evProtectRetry"] };
   t("畫面交過來的三種內文用這幾個 key 接(pn 照語言接句)",
     /ev_protect_not_resized_up_n: pn\(\[t\("tm\.evProtectLead", PN\), t\("tm\.evProtectGapUp"\), t\("tm\.evProtectRetry", PN\)\]\),/.test(trSrc)
     && /ev_protect_not_resized_down_n: pn\(\[t\("tm\.evProtectLead", PN\), t\("tm\.evProtectGapDown"\), t\("tm\.evProtectRetry", PN\)\]\),/.test(trSrc)
     && /ev_protect_not_resized_partial_n: pn\(\[t\("tm\.evProtectPartial", PN\), t\("tm\.evProtectPartialFix", PN\)\]\),/.test(trSrc)
     && /pn = \(parts\) => parts\.join\(LANG === "zh" \? "" : " "\);/.test(trSrc));
   // 主行程的英文預設字(畫面交字之前用)跟 en 接出來的句子同一份
-  t("main.js 英文預設六種 = en 接出來的句子(代入前)", ["up", "down", "partial", "unprotected", "user_stop", "restored"].every((c) =>
+  t("main.js 英文預設每種 = en 接出來的句子(代入前)", Object.keys(CASES).every((c) =>
     lab("ev_protect_not_resized_" + c + "_n") === CASES[c].map((k) => S.en[k]).join(" ")));
   // 跟 api 推播句逐字同:讀 api openclaw/notify.py 原檔(api 改了字這裡就紅);去掉 ⚠️ 前綴(本機推播不帶 emoji)
   const apiNotify = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "notify.py");
@@ -319,14 +327,16 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     const API = { up: tuple(/\n    "protect_not_resized": \(([\s\S]*?)\n    \),/), down: tuple(/\n_PROTECT_SHRUNK = \(([\s\S]*?)\n\)/), partial: tuple(/\n_PROTECT_PARTIAL = \(([\s\S]*?)\n\)/),
       unprotected: tuple(/\n_PROTECT_UNPROTECTED = \(([\s\S]*?)\n\)/), user_stop: tuple(/\n_PROTECT_USER_STOP = \(([\s\S]*?)\n\)/),
       restored: tuple(/\n_PROTECT_RESTORED = \(([\s\S]*?)\n\)/) };
+    for (const [c, n] of [["rejected", "REJECTED"], ["rejected_past", "REJECTED_PAST"], ["rejected_replaced", "REJECTED_REPLACED"], ["locked_full", "LOCKED_FULL"], ["locked", "LOCKED"],
+      ["partial_bitunix", "PARTIAL_BITUNIX"], ["unaligned", "UNALIGNED"]]) API[c] = tuple(new RegExp("\\n_PROTECT_" + n + " = \\(([\\s\\S]*?)\\n\\)"));
     const apiText = (c, i, lang) => (API[c][i] || "").replace(/^(⚠️|🚨) /, "").split("{venue_" + lang + "}").join(VAL.venue).split("{symbol}").join(VAL.symbol)
       .split("{side_" + lang + "}").join(SIDE[lang]);
     const bad = [];
-    for (const c of ["up", "down", "partial", "unprotected", "user_stop", "restored"]) for (const [i, lang] of [[0, "en"], [1, "zh"]]) {
+    for (const c of Object.keys(CASES)) for (const [i, lang] of [[0, "en"], [1, "zh"]]) {
       const a = apiText(c, i, lang), d = fill(lang, CASES[c]);
       if (!API[c][i] || a !== d) bad.push(c + " " + lang + ":api「" + a + "」 電腦版「" + d + "」");
     }
-    t("本機推播六種 × 兩語跟 api notify.py 推播句逐字同(讀 api 原檔,去掉 ⚠️／🚨)", bad.length === 0);
+    t("本機推播每種 × 兩語跟 api notify.py 推播句逐字同(讀 api 原檔,去掉 ⚠️／🚨)", bad.length === 0);
     if (bad.length) console.log("      " + bad.join("\n      "));
   } }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
