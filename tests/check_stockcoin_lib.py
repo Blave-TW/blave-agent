@@ -662,6 +662,7 @@ audit = open(guard.AUDIT_PATH).read()
 rows = json.load(open("manager/order_errors.json"))
 check(LEG["SHORT"] == 0 and res["executed_qty"] == 0.0002 and "撤不掉" in res["stops_cancel"]["error"]
       and "stops_cancel_failed" in audit and rows[-1]["symbol"] == "NVDAUSDT" and "撤不掉" in rows[-1]["error"]
+      and "StockCoin App" not in rows[-1]["error"] and "空單已平倉" in rows[-1]["error"]
       and len(SENT) == 1 and "撤不掉" in SENT[0],
       "a failed stop cancel is logged, audited, recorded as an order error and sent once — the close stands", (res, SENT))
 order._cancel_stops_if_flat(ENV, "NVDAUSDT", "short")

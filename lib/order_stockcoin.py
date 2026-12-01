@@ -690,8 +690,8 @@ def _report_stops_failure(symbol, direction, err):
     machine's notifier, once per cooldown for the same reason."""
     vsym = venue_symbol(symbol)
     sym = canonical_symbol(vsym)
-    msg = (f"{sym} {direction} 已平倉，但 StockCoin 上這一腿的止損／止盈單撤不掉，請到 StockCoin App "
-           f"手動撤掉，否則之後同一腿再開倉時可能被它平掉（stockcoin {vsym}: {err}）")
+    msg = (f"{sym} {'多單' if direction == 'long' else '空單'}已平倉，但 StockCoin 上的停損停利單撤不掉。"
+           f"之後同方向再開倉，可能被它平掉。Blave 每輪會再撤，一直撤不掉請 agent 查（stockcoin {vsym}: {err}）")
     logging.error(msg)
     try:
         guard.audit("stops_cancel_failed", symbol=vsym, direction=direction, error=str(err)[:200])
