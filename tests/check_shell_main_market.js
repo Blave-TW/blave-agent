@@ -381,7 +381,7 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     E.ctx.INTRO = { sent: true, done: false }; release({ can_run: true }); await tick(); await tick(); await tick();
     ok("②c 帳號狀態回來前用戶已經自己送出:不再送那句、不接手(不開第二輪)", E.sentAway.length === 0 && E.takeovers === 0);
     const F = flow({ ab: { g: "b", log: true }, token: true, acct: { can_run: true } }); await F.ctx.mktLoad(); F.ctx.abFirstLoad(); await tick();
-    F.ctx.mktStart(); F.tiles[1].ls.click(); F.ctx.running = true; F.ctx.enterWorkspace("blave", {}); await tick(); await tick(); await tick();
+    F.ctx.mktStart(); F.tiles[1].ls.click(); F.ctx.busyOn = () => true; F.ctx.enterWorkspace("blave", {}); await tick(); await tick(); await tick();
     ok("②c 回合在跑:不再送那句", F.sentAway.length === 0 && F.takeovers === 0);
   }
   {

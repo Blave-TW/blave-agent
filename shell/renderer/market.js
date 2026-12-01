@@ -156,7 +156,7 @@ function abFire(a) {
   const kind = typeof cur === "undefined" ? null : cur, tok = typeof hasToken !== "undefined" && hasToken === true;
   // 送之前用戶已經自己送過、回合在跑、第一次對話框已經彈了:不再送(不然開新分頁多跑一輪)。真的送才接手第一次對話框
   const go = () => {
-    if ((typeof INTRO !== "undefined" && (INTRO.sent || INTRO.done)) || (typeof csTitle !== "undefined" && csTitle) || (typeof running !== "undefined" && running)) return;
+    if ((typeof INTRO !== "undefined" && (INTRO.sent || INTRO.done)) || (typeof csTitle !== "undefined" && csTitle) || (typeof busyOn === "function" && busyOn())) return;
     take(false);
     csSendAway(t("abfr.msg." + a));
   };

@@ -139,6 +139,7 @@ const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
   ["busy.js", /if \(!busyOn\(\)\) \{ fn\(\); return; \}/, "停了再做"], ["busy.js", /if \(!busyOn\(\)\) \{ go\(\); return; \}/, "busyCut"], ["busy.js", /const on = busyOn\(\);/, "busySync"],
   ["chattabs.js", /if \(!csAnyTurn\(\)\) return;/, "回覆中的時長每秒進一格"], ["chattabs.js", /function csAnyTurn\(\) \{/, "定義"],
   ["intro.js", /running: \(typeof csAnyTurn === "function" \? csAnyTurn\(\) : typeof running !== "undefined" && running === true\)/, "第一次對話 modal 不在任何回合中彈"],
+  ["market.js", /\(typeof csTitle !== "undefined" && csTitle\) \|\| \(typeof busyOn === "function" && busyOn\(\)\)\) return;/, "首開 B2 替用戶送第一句:任何回合在跑都不送(不開第二輪)"],
   ["reports.js", /if \(!csAnyTurn\(\)\) RPT\.busyTold = false;/, "原因句"], ["trade.js", /busyLock\(d, busyOn\(\)\); d\.onBusy = \(\) => busyHit\("del"\);/, "雲端刪策略"],
   ["errreport.js", /if \(!sid && typeof csAnyTurn === "function" && csAnyTurn\(\)\) return;   \/\/ 剛開 app:不打斷進行中的回合/, "錯誤回報詢問卡(剛開 app 那次):任何回合在跑都不出;回合結束那次只看那一條(tabRun)"],
   ["stratrename.js", /if \(typeof busyOn === "function" && busyOn\(\)\) return "strat\.renameLockTurn";/, "〔改名〕停用:同刪策略,任何回合(機器 rename_strategy 也是任何回合都拒);停用時講原因"],
