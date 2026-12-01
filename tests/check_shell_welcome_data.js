@@ -297,8 +297,8 @@ if (!process.versions.electron) {
       && !/wcCurve|SEND_ROW_IC|ST_ROWS|ST_FEATURE|stPaint|stGo|stSync|stTurnEnd/.test(src));
     ok("② tag 用既有的 wd.mk.*(en 台股改 TW Stocks);輸入框提示改成講想法的短句(spec §9:聊天欄最窄 336 也放得下)",
       STR.en["wd.mk.tw"] === "TW Stocks" && STR.zh["wd.mk.tw"] === "台股" && STR.zh["ws.placeholder"] === "說一個交易想法…" && STR.en["ws.placeholder"] === "Describe a trading idea…");
-    ok("② ①策略卡的 CTA(spec §3.1):先擋同一支還在裝與雲端一次一支(busySendTell)、狀態不是 free 只開詳情(沒登入另記 wcard_signin)、free 才 libAsk(from welcome);名字按鈕記 wcard_open／wcard_open_cloud 再開詳情(libOpen silent);鎖由 wcBusySync 就地換(busyLock、正在裝的那支換 lib.pending)",
-      /if \(libPendingBlocks\(s\)\) \{ busySendTell\(\); return; \}[^\n]*\n\s*const st = libCtaOf\(s\)\.state;\n\s*if \(st !== "free"\) \{ if \(st === "signedOut"\) trackFeature\("wcard_signin"\); wcDetail\(s\); return; \}\n\s*libAsk\(s, a, \{ from: "welcome" \}\);/.test(cutFn(src, "wcUse"))
+    ok("② ①策略卡的 CTA(spec §3.1):先擋同一支還在裝與雲端一次一支(busySendTell)、沒登入記 wcard_signin 並走 wcSignIn、其餘不是 free 只開詳情、free 才 libAsk(from welcome);名字按鈕記 wcard_open／wcard_open_cloud 再開詳情(libOpen silent);鎖由 wcBusySync 就地換(busyLock、正在裝的那支換 lib.pending)",
+      /if \(libPendingBlocks\(s\)\) \{ busySendTell\(\); return; \}[^\n]*\n\s*const st = libCtaOf\(s\)\.state;\n\s*if \(st === "signedOut"\) \{ trackFeature\("wcard_signin"\); wcSignIn\(s\); return; \}\n\s*if \(st !== "free"\) \{ wcDetail\(s\); return; \}\n\s*libAsk\(s, a, \{ from: "welcome" \}\);/.test(cutFn(src, "wcUse"))
       && /trackFeature\(onbEnv\(\) === "cloud" \? "wcard_open_cloud" : "wcard_open"\); wcDetail\(s\);/.test(cutFn(src, "wcCard")) && /await libOpen\(\{ silent: true \}\); libShowDetail\(s\.id\);/.test(cutFn(src, "wcDetail"))
       && /busyLock\(a, mine \|\| lockAll\);/.test(cutFn(src, "wcBusySync")) && /t\(mine \? "lib\.pending" : "lib\.use"\)/.test(cutFn(src, "wcBusySync")));
     // wcPaint 原文接假 DOM:骨架、收起、雲端停了收起、指紋沒變不碰 DOM
@@ -448,10 +448,11 @@ app.whenReady().then(async () => {
     const hit = await js(`(() => { const a = $("wc-cards").querySelector(".ln-arrow"); a.scrollIntoView({ block: "center" }); const r = a.getBoundingClientRect(), x = r.left + r.width / 2, cy = (r.top + r.bottom) / 2; let n = 0;
       for (let y = Math.floor(cy) - 30; y <= Math.ceil(cy) + 30; y++) { const e = document.elementFromPoint(x, y); if (e && (e === a || a.contains(e))) n++; } return { h: r.height, n }; })()`);
     ok("③ CTA 熱區實測 ≥ 44(視覺 32、::before 上下各補 6)", hit.h >= 31.5 && hit.n >= 44, JSON.stringify(hit));
-    // 0.1.45 沒登入(spec library-login-required 案 1A):卡的字不變,按了先進詳情,不開確認框;記 wcard_signin
-    const so = await js(`(async () => { window.__tf.length = 0; const a = $("wc-cards").querySelector(".ln-arrow"), lbl = a.querySelector(".lbl").textContent; a.click(); await new Promise((r) => setTimeout(r, 80));
-      const b = document.querySelector("#lib-cta .btn-fill"), r = { lbl, box: !$("del-scrim").hidden, lib: !$("lib").hidden, detail: libBag().detail, btn: b && b.textContent, tf: window.__tf.slice() }; libLeave(); envShowMain(); await new Promise((res) => setTimeout(res, 40)); return r; })()`);
-    ok("③ 沒登入按卡的 CTA:字仍是安裝並回測、不開確認框、進那支詳情、主鈕登入並安裝、記 wcard_signin", so.lbl === Z["lib.use"] && !so.box && so.lib && so.detail === 901 && so.btn === Z["lib.bb.loginInstall"] && so.tf.join() === "wcard_signin", JSON.stringify(so));
+    // 沒登入(0.1.67 起):卡的字不變,按了切到詳情並直接開登入(主鈕等待中、旁邊〔重開授權頁〕),不開確認框;記 wcard_signin、login_lib、login_click。
+    // startOAuth 換成不回的 promise(停在等待中),量完用丟 OAUTH_CANCELLED 收掉
+    const so = await js(`(async () => { window.__tf.length = 0; const oa = oauthStart; let stop; oauthStart = () => new Promise((_, no) => { stop = () => no(new Error("OAUTH_CANCELLED")); }); const a = $("wc-cards").querySelector(".ln-arrow"), lbl = a.querySelector(".lbl").textContent; a.click(); await new Promise((r) => setTimeout(r, 80));
+      const b = document.querySelector("#lib-cta .btn-fill"), r = { lbl, box: !$("del-scrim").hidden, lib: !$("lib").hidden, detail: libBag().detail, btn: b && b.textContent, again: [...document.querySelectorAll("#lib-cta .lib-again")].map((x) => x.textContent).join(), tf: window.__tf.slice() }; if (stop) stop(); await new Promise((res) => setTimeout(res, 30)); oauthStart = oa; r.end = [planLoginBusy, document.querySelectorAll("#lib-cta .lib-again").length]; libLeave(); envShowMain(); await new Promise((res) => setTimeout(res, 40)); return r; })()`);
+    ok("③ 沒登入按卡的 CTA:字仍是安裝並回測、不開確認框、進那支詳情、直接開登入(主鈕取消等待＋〔重開授權頁〕)、記 wcard_signin／login_lib／login_click;取消後收掉", so.lbl === Z["lib.use"] && !so.box && so.lib && so.detail === 901 && so.btn === Z["oauth.cancel"] && so.again === Z["oauth.again"] && so.tf.join() === "wcard_signin,login_lib,login_click" && JSON.stringify(so.end) === "[false,0]", JSON.stringify(so));
     await js(`(() => { hasToken = true; acct = { can_run: true, data_access: "billed", plan: { state: "none" } }; LIB.data.signedIn = true; LIB.data.dataAccess = "billed"; WC.key = null; wcPaint(); return true; })()`); await wait(40);
     const cf = await js(`(async () => { window.__tf.length = 0; const a = $("wc-cards").querySelector(".ln-arrow"); a.click(); await new Promise((r) => setTimeout(r, 50));
       const r = { open: !$("del-scrim").hidden, title: $("del-title").textContent, focus: document.activeElement === $("del-cancel") };

@@ -86,6 +86,9 @@ msgstr "Waiting for the browser…"
 msgid "oauth.cancel"
 msgstr "Cancel"
 
+msgid "oauth.again"
+msgstr "Reopen Authorization Page"
+
 msgid "oauth.opened"
 msgstr "The authorization page is open in your browser. You'll come back here automatically."
 

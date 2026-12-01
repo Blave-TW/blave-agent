@@ -55,6 +55,7 @@ const told = [], busySlot = (id, anchor) => ({ id, anchor }), busyTell = (slot, 
 eval("var UPD = " + src.match(/var UPD = (\{[^\n]*\});/)[1]);
 eval(["UP_SESSION_IDLE_MS", "UP_DIRECT_MAX_MS", "UP_RETRY_MS", "UP_WU_STATES", "UP_WU_DIR_RE", "UP_SAID_KEY"].map((k) => src.match(new RegExp("^const " + k + " = [^\\n]*;", "m"))[0].replace(/^const /, "var ")).join("\n"));
 var CS_BOOTED = false, UP_CHECKING = false, UP_CLOUD_BUSY = false;
+var againPaint = () => {};   // 〔重開授權頁〕(app.js;acctPaintAcct 叫它),行為在 check_shell_signin_direct.js
 var sideCvPaint = () => {};   // 左下角帳號那一格(app.js;acctPaintAcct 叫它),行為在 check_shell_prompt_slot.js
 var UP_LINE_OF = new WeakMap();
 const dwu2 = (st, w) => ({ ...st, report: { ...(st.report || {}), workspace_update: w } });
@@ -716,8 +717,8 @@ ok("「重新偵測」只在本機有一個不能用時出:兩個都就緒不出
     cnRows(() => paintRows({ claude: { installed: true, loggedIn: false }, codex: { installed: false } })) === "claude||btn-out:cn.connect codex|st.notFound|"
     && cnRows(() => paintRows({ claude: { installed: false }, codex: { installed: true, loggedIn: false } })) === "claude|st.notFound|btn-quiet:cn.install codex||btn-out:cn.connect"
     && cnRows(detectingRows) === "claude|cn.detecting| codex|cn.detecting|");
-  ok("連結畫面:等待登入中是同一顆鈕換字(「取消等待」),那一列本來就沒有狀態字;Blave 那一格只有標題、說明與一顆鈕", /b\.textContent = t\("login\.cancel"\);/.test(fnSrc("localLogin")) && !/st\.notSignedIn/.test(src + PO2[0] + PO2[1])
-    && /<div class="cn-sec cn-blave">\s*<!--[^>]*-->\s*<p class="cn-head">\s*<span class="cn-ttl" data-i18n="cn\.blave\.name"><\/span>\s*<span class="cn-meta" data-i18n="cn\.blave\.descFreeNoNum"><\/span>\s*<\/p>\s*<span class="cn-cur" id="cn-blave-cur" hidden><\/span>\s*<button class="btn-fill" id="btn-blave" type="button"><\/button>/.test(html)); }
+  ok("連結畫面:等待登入中是同一顆鈕換字(「取消等待」),那一列本來就沒有狀態字;Blave 那一格只有標題、說明與一顆鈕(等待中多一顆〔重開授權頁〕,平時 hidden)", /b\.textContent = t\("login\.cancel"\);/.test(fnSrc("localLogin")) && !/st\.notSignedIn/.test(src + PO2[0] + PO2[1])
+    && /<div class="cn-sec cn-blave">\s*<!--[^>]*-->\s*<p class="cn-head">\s*<span class="cn-ttl" data-i18n="cn\.blave\.name"><\/span>\s*<span class="cn-meta" data-i18n="cn\.blave\.descFreeNoNum"><\/span>\s*<\/p>\s*<span class="cn-cur" id="cn-blave-cur" hidden><\/span>\s*<button class="btn-quiet" id="btn-blave-again" type="button" data-i18n="oauth\.again" hidden><\/button>\s*<button class="btn-fill" id="btn-blave" type="button"><\/button>/.test(html)); }
 ok("連結畫面那張卡不再搬進設定(兩邊各畫各的,共用的是底下的邏輯)", !/set-model"\)\.appendChild\(document\.querySelector\("\.cn-card"\)\)/.test(src) && !/\$\("cn-foot"\)\.before\(/.test(src) && /function mdlPaint\(\)/.test(src) && /id="set-model"[^>]*><\/div>/.test(html));
 ok("登入 / 連結完重畫之後,焦點回同一列的鈕(兩個表面都靠 data-kind)", /if \(kind\) div\.dataset\.kind = kind;/.test(src) && /r\.dataset\.kind = o\.kind;/.test(src) && /const box = host\(\), again = box && \(box\.querySelector\('\[data-kind="' \+ kind \+ '"\] button'\)/.test(src));
 ok("模型接入頁的小框鈕只亮這一頁(不動全站的 .pf-act);選中只靠 radio(canon Radio,--check-*),不加灰底、名稱不加粗", /#set-model \.pf-act\{[^}]*--ink-2/.test(css)

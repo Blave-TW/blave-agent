@@ -80,11 +80,12 @@ async function detectFresh() {
 }
 async function detectRun(quiet) {
   detectAt = Date.now();
+  if (!quiet && !$("view-connect").hidden) trackFeature("cn_shown");   // 連結畫面的曝光:帶出這個畫面的四處都緊接著 detect();外殼每日去重
   if (!quiet) { detectingRows(); setHint(null); }
   let d = null;
   try { d = await window.blave.detectAgents(); } catch (_) { d = null; }
   // 回前景那一次:提示句等結果回來才清(一回前景就抹掉,新的答案卻還沒到);途中又開始等登入就留著那一句
-  if (quiet && !loginPending) setHint(null);
+  if (quiet && !loginPending && !oauthPending) setHint(null);
   // 整份列重建會把鍵盤焦點清掉:記下焦點在哪一列的鈕、畫完還回去(同 codexPkgOnState)
   const box = $("agent-rows"), a = document.activeElement, fk = quiet && box && a && box.contains(a) ? (a.closest("[data-kind]") || {}).dataset : null;
   if (d) {
@@ -404,6 +405,8 @@ function paintBlaveBtn() {
   // 鈕講結果不講動作(mockup 01 B 版):本機沒有能用的 CLI → 「用 Blave AI 先試」;本機已登入自己的 CLI → 「用 Blave AI」。按下去都是 OAuth
   b.dataset.mode = hasToken && cur !== "blave" ? "switch" : cnFreeMode() ? "try" : "use";   // click 只在 try 記 cn_try(切換、OAuth 等待中的「取消」不算)
   b.textContent = t({ switch: "cn.blave.switch", try: "cn.blave.try", use: "cn.blave.use" }[b.dataset.mode]);
+  // 等待中被重畫(從瀏覽器切回來會重偵測):這顆這時按下去是取消,字要跟著
+  if (oauthPending && !$("view-connect").hidden) { b.dataset.mode = "cancel"; b.textContent = t("oauth.cancel"); }
   b.className = localReady ? "btn-out" : "btn-fill";
   mdlPaint();                                // 設定 › 模型接入 是另一份 DOM(那張卡不再搬家),同一份狀態各畫各的
   cnFreePaint();
@@ -646,6 +649,19 @@ const oauthGaveUp = (code) => code === "OAUTH_CANCELLED" || code === "OAUTH_TIME
 // 等待期間這顆鈕變成「取消」而不是變灰:用戶把瀏覽器分頁關掉之後不會有人按
 // 「允許」,沒有取消的話這裡就卡到五分鐘逾時為止。
 let oauthPending = false;
+// 等待中把同一個授權頁再開一次:不重來、不延長逾時(main.js reopenOAuth)。false = 主行程說沒在等(剛好完成或逾時)
+async function oauthAgain() {
+  try { return (await window.blave.reopenOAuth()) === true; } catch (_) { return false; }
+}
+async function cnAgain() { if (await oauthAgain()) trackFeature("login_cn_again"); }
+// 連結畫面與策略詳情的〔重開授權頁〕跟著等待旗標出現、收起(acctPaintAcct 叫;waitChanged 會經過它)
+function againPaint() {
+  const b = $("btn-blave-again"), had = document.activeElement === b;
+  b.hidden = !oauthPending || cur === "blave";
+  if (had && b.hidden) $("btn-blave").focus();
+  if (typeof libAgainSync === "function") libAgainSync();
+}
+$("btn-blave-again").addEventListener("click", cnAgain);
 $("btn-blave").addEventListener("click", () => { if ($("btn-blave").dataset.mode === "try") trackFeature("cn_try"); blaveGo($("btn-blave")); });
 function blaveGo(b) {
   if (oauthPending) { window.blave.cancelOAuth(); return; }
@@ -5706,6 +5722,7 @@ function planWatchIdle() { if (!$("set-scrim").hidden && !$("set-plan").hidden) 
    語言變了的地方照舊叫這一支:那一頁開著就整頁重畫,沒開就什麼都不做(下次切到那一類 setCat 會畫) */
 function acctPaintAcct() {
   if (!$("set-scrim").hidden && !$("set-plan").hidden) planPaint();
+  againPaint();
   sideCvPaint();   // 登入剛換到 token、acct 清成 null 那一刻這一格先空(§6.3);登出、換語言也從這裡過
   if (typeof shlAuthSync === "function") shlAuthSync();   // 同頁的公開連結區段:沒登入整段不畫
   setFocusGuard();
@@ -5748,8 +5765,7 @@ async function sideCvClick() {
   if (k === "login") {
     // 等待中再按:同一個授權頁再開一次(§6.1),不取消、不重來;主行程說沒有在等(剛好逾時或完成)才照一般情形走
     if (planLoginBusy) {
-      let ok = false; try { ok = (await window.blave.reopenOAuth()) === true; } catch (_) { ok = false; }
-      if (ok) { trackFeature("login_side_again"); return; }
+      if (await oauthAgain()) { trackFeature("login_side_again"); return; }
     }
     if (planLoginBusy || oauthPending || $("side-cv").dataset.kind !== "login") return;   // 別處的登入在等、或這一格已經換掉
     trackFeature("login_side"); planSignIn();

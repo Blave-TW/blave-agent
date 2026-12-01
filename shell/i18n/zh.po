@@ -95,6 +95,9 @@ msgstr "等待瀏覽器授權…"
 msgid "oauth.cancel"
 msgstr "取消等待"
 
+msgid "oauth.again"
+msgstr "重開授權頁"
+
 msgid "oauth.opened"
 msgstr "已在瀏覽器開啟授權頁，完成後會自動回到這裡。"
 

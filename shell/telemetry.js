@@ -446,7 +446,10 @@ const EVENTS = {
     "start_pos_lag", "start_pos_err",
     // 0.1.65 比較框的導讀(renderer/versions.js vgPaint;spec version-guide-2026-11-26 題 8,api 白名單要先上):shown = 開框或換版後畫出導讀、
     // expand = 展開任一項的程式碼(「另有 N 處」那列預設展開,不算)、full = 按〔看全部程式碼〕(〔回到導讀〕不算)
-    "vguide_shown", "vguide_expand", "vguide_full"] },
+    "vguide_shown", "vguide_expand", "vguide_full",
+    // 0.1.67 登入這一段(spec desktop-activation-2026-11-30 W3、W4;api 白名單要先上):cn_shown = 連結畫面畫出來(cn_try／login_click 的分母,
+    // 本機狀態看 detect_fail 與 connect_done)、login_cn_again／login_lib_again = 連結畫面(含主要市場第二步)、策略詳情等待中重開授權頁成功
+    "cn_shown", "login_cn_again", "login_lib_again"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other

@@ -436,10 +436,10 @@ if (!process.versions.electron) {
   })());
   ASYNC.push((async () => { // 案 1A 登入回來(libSignIn / libCtaFocusNow):焦點、取消與失敗的分別、不能搶別處的焦點。假的 planSignIn,真的這兩支
     const mk = (o) => {
-      const F = Object.assign({ tracked: [], synced: 0, focused: 0, LIB: { dlFail: null, loading: false, ctaFocus: null }, planLoginBusy: false, oauthPending: false, res: { ok: true }, detail: 101, free: true, libH: { hidden: false } }, o);
+      const F = Object.assign({ tracked: [], again: 0, synced: 0, focused: 0, LIB: { dlFail: null, loading: false, ctaFocus: null }, planLoginBusy: false, oauthPending: false, res: { ok: true }, detail: 101, free: true, libH: { hidden: false } }, o);
       const main = { focus: () => { F.focused++; } }; F.main = main;
       vm.createContext(F);
-      vm.runInContext(`var oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libSignIn"), F);
+      vm.runInContext(`var t = (k) => k, oauthAgain = async () => { again++; return true; }, oauthGaveUp = (c) => c === "OAUTH_CANCELLED" || c === "OAUTH_TIMEOUT" || c === "OAUTH_DENIED", libTrack = (n) => tracked.push(n), libEnv = () => "local", libBag = () => ({ detail }), libSync = () => { synced++; }, libCtaMain = () => main, libFocusFree = () => free, libClearFail = () => { cleared = true; }, $ = () => libH, planSignIn = async () => res;\n` + cutFn(src, "libCtaFocusNow") + "\nasync " + cutFn(src, "libAgain") + "\nasync " + cutFn(src, "libSignIn"), F);
       return F;
     };
     let F = mk({ LIB: { dlFail: null, loading: true, ctaFocus: null } }); await F.libSignIn({});
@@ -457,8 +457,10 @@ if (!process.versions.electron) {
     const x3f = F.LIB.dlFail;
     F = mk({ LIB: { dlFail: x3f, loading: false, ctaFocus: null }, res: { ok: false, code: "OAUTH_CANCELLED" } }); await F.libSignIn({});
     ok("④前 key 被撤那句(X3):取消就留著;失敗換成 row.failed 但鈕仍是重新登入(relogin);再按一次取消,回到 key 被撤那句", x3c === "signin" && x3f.kind === "signinFailed" && x3f.relogin === true && F.LIB.dlFail.kind === "signin", JSON.stringify([x3c, x3f, F.LIB.dlFail]));
-    F = mk({ res: undefined, planLoginBusy: true, oauthPending: true }); await F.libSignIn({});
-    ok("④前 等待中再按(取消那一按):不記 login_lib、不收結果(結果由開始那一按收)", F.tracked.length === 0 && F.focused === 0 && F.synced === 0);
+    F = mk({ res: undefined, planLoginBusy: true, oauthPending: true }); await F.libSignIn({ textContent: "oauth.cancel" });
+    ok("④前 等待中再按(取消那一按):不記 login_lib、不收結果(結果由開始那一按收)", F.tracked.length === 0 && F.focused === 0 && F.synced === 0 && F.again === 0);
+    F = mk({ planLoginBusy: true, oauthPending: true }); await F.libSignIn({ textContent: "lib.bb.loginInstall" }, true); await new Promise((r) => setTimeout(r, 0));
+    ok("④前 別處(側欄)的登入在等、這顆還寫著登入:重開同一頁(記 login_lib_again),不取消、不另起一次、不記 login_lib", F.again === 1 && F.tracked.join() === "login_lib_again" && F.LIB.ctaFocus === null && F.focused === 0, JSON.stringify([F.again, F.tracked]));
   })());
   ok("② libraryPurchase:帳號 token + app_secret 都在 body、沒 token / 沒 secret 各回 401 代號、打不到 { status: 0, body: null }、回應只留幾欄、之後作廢清單快取",
     /const body = \{ token, app_secret: secret, strategy_id: strategyId, confirm_topup: confirmTopup === true \}/.test(cutFn(mainSrc, "libraryPurchase")) && /postJSON\(`\$\{API_BASE\}\/oauth\/desktop\/marketplace\/purchase`, body\)/.test(cutFn(mainSrc, "libraryPurchase"))
@@ -1118,12 +1120,12 @@ app.whenReady().then(async () => {
   const lgStart = `running = false; LIB.pending.clear(); LIB.dlFail = null; LIB.installed = {}; LIB.gone = false; hasToken = false; LIB.data = Object.assign(${LG_LIST}, { signedIn: false, dataAccess: null, why: null, lang: LANG }); window.__lib.list = ${LG_LIST}; window.__lib.saved = []; window.__lib.oauthNext = null; await libOpen(); await new Promise((r) => setTimeout(r, 30)); LIB.data.signedIn = false; LIB.data.dataAccess = null; hasToken = false; libPaint(); libShowDetail(101);`;
   r = await js(`(async () => { ${lgStart} const q = (x) => [...document.querySelectorAll(x)], cur0 = cur, a0 = q("#lib-cta .btn-fill")[0], x0 = a0.getBoundingClientRect().left, r0 = a0.getBoundingClientRect().right, n0 = window.__lib.sent.length;
     const pre = { btn: a0.textContent, quiet: q("#lib-cta .btn-quiet").length, note: q("#lib-cta .note")[0].textContent, err: q("#lib-cta .err").length };
-    let done; window.__lib.oauthNext = () => new Promise((res) => { done = res; }); a0.click(); await new Promise((r) => setTimeout(r, 20)); const waiting = q("#lib-cta .btn-fill")[0].textContent;
+    let done; window.__lib.oauthNext = () => new Promise((res) => { done = res; }); a0.click(); await new Promise((r) => setTimeout(r, 20)); const waiting = q("#lib-cta .btn-fill")[0].textContent, again = q("#lib-cta .lib-again").map((x) => x.textContent).join();
     a0.focus(); done({}); await new Promise((r) => setTimeout(r, 120)); const b = q("#lib-cta .btn-fill")[0];
-    return { pre, waiting, btn: b.textContent, focused: document.activeElement === b, x: getComputedStyle(document.querySelector("#lib-det .lib-dhead")).display === "grid" ? b.getBoundingClientRect().right - r0 : b.getBoundingClientRect().left - x0, box: document.getElementById("del-scrim").hidden, detail: libBag().detail, cur0, cur, saved: window.__lib.saved, token: hasToken, intent: window.__lib.oauthIntent, nav: !document.getElementById("view-connect").hidden, sent: window.__lib.sent.length - n0 }; })()`);
+    return { pre, waiting, again, againEnd: q("#lib-cta .lib-again").length, btn: b.textContent, focused: document.activeElement === b, x: getComputedStyle(document.querySelector("#lib-det .lib-dhead")).display === "grid" ? b.getBoundingClientRect().right - r0 : b.getBoundingClientRect().left - x0, box: document.getElementById("del-scrim").hidden, detail: libBag().detail, cur0, cur, saved: window.__lib.saved, token: hasToken, intent: window.__lib.oauthIntent, nav: !document.getElementById("view-connect").hidden, sent: window.__lib.sent.length - n0 }; })()`);
   // 0.1.50(spec library-free-data-one-step §2.1／§2.3、Wei 11-07 #1):免費不用資料 → 〔登入並安裝〕,登入完直接代下載並送一句、不出確認框;
   // 主鈕換成停用的〔安裝與回測中…〕(停用鈕接不了焦點,同 libAsk 那條)
-  ok("④ 1A:沒登入主鈕〔登入並安裝〕、鈕下沒有句子、沒有再下載;等待中「取消等待」;回來同一支直接安裝(送一句、不跳確認框),主鈕〔安裝與回測中…〕同一位置(兩欄頁頭量右緣、單欄量左緣)", r.pre.btn === (await T("lib.bb.loginInstall")) && r.pre.quiet === 0 && r.pre.note === "" && r.pre.err === 0 && r.waiting === (await T("oauth.cancel"))
+  ok("④ 1A:沒登入主鈕〔登入並安裝〕、鈕下沒有句子、沒有再下載;等待中「取消等待」＋旁邊〔重開授權頁〕、結束就收;回來同一支直接安裝(送一句、不跳確認框),主鈕〔安裝與回測中…〕同一位置(兩欄頁頭量右緣、單欄量左緣)", r.pre.btn === (await T("lib.bb.loginInstall")) && r.pre.quiet === 0 && r.pre.note === "" && r.pre.err === 0 && r.waiting === (await T("oauth.cancel")) && r.again === (await T("oauth.again")) && r.againEnd === 0
     && r.btn === (await T("lib.pending")) && r.sent === 1 && r.x === 0 && r.box && r.detail === 101 && r.token, JSON.stringify(r));
   ok("④ 自帶 AI(claude)登入後:cur 不變、沒有 saveConnection、沒跳去連結畫面", r.cur0 === "claude" && r.cur === "claude" && r.saved.length === 0 && r.intent === undefined && !r.nav, JSON.stringify(r));
   r = await js(`(async () => { ${lgStart} const q = (x) => [...document.querySelectorAll(x)]; let go; window.__lib.listHold = new Promise((res) => { go = res; }); window.__lib.oauthNext = async () => ({}); q("#lib-cta .btn-fill")[0].click(); await new Promise((r) => setTimeout(r, 80));

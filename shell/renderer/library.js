@@ -342,7 +342,7 @@ function libSplitDay(spark, from, to, split) {
 // 這一語言的成功筆記 id / 標題(spec-0.1.12-library-notes §2.2):缺就是缺,不拿另一個語言頂
 function libNoteId(s, lang) { const m = s && s.success_note_ids; const v = m && typeof m === "object" ? m[lang] : null; return Number.isInteger(v) && v > 0 ? v : null; }
 /* 歡迎頁①的卡(spec desktop-welcome-library-first §2.3)。候選 = 免費 × 官方 × 不是自己的 × 這個視角沒裝過(installed 回呼);
-   不看 purchased:官方策略 /code 抓過一次 api 就記一筆 0 元購買,不代表這台有。只留不用再付錢就能跑的,不拿要資料的補滿(歡迎頁是第一眼,不放牆;沒登入按下去先進詳情,welcome.js wcUse):
+   不看 purchased:官方策略 /code 抓過一次 api 就記一筆 0 元購買,不代表這台有。只留不用再付錢就能跑的,不拿要資料的補滿(歡迎頁是第一眼,不放牆;沒登入按下去切到詳情並直接開登入,welcome.js wcSignIn):
    雲端、資料已含 → 全部;其餘(沒登入／billed／none／方案制／查不到)→ 不用 Blave 資料的。billed 也只出不用資料的:第一眼不讓確認框多出收費句。
    每個市場先一支、不到三支照 libVisible 補;回傳照 libVisible 的順序,不照挑的順序。c = { env, signedIn, dataAccess, wait, installed, mkt };wait = 帳號狀態還在讀 → null(骨架)。
    mkt = 主要市場(spec market-pref §5.1):先從那個市場照 libVisible 順序挑,不足三支再用上面的挑法從其他市場補;主要市場那幾支排前面。
@@ -986,8 +986,25 @@ function libSignInBtn(key, cls, label, direct) {
   b.addEventListener("click", () => libSignIn(b, !!label, direct));
   return b;
 }
+async function libAgain() { if (await oauthAgain()) libTrack("login_lib_again"); }
+// 等待中主鈕(取消等待)旁的〔重開授權頁〕:同側欄膠囊再按。重畫(libPaintCta)與等待旗標變了(app.js againPaint)都走這裡
+function libAgainSync() {
+  const box = $("lib-cta"); if (!box) return;
+  const main = box.querySelector("button[data-signin]"), has = box.querySelector(".lib-again");
+  if (!main || !planLoginBusy) {
+    if (!has) return;
+    const had = document.activeElement === has;
+    has.remove(); if (had && main) main.focus();
+    return;
+  }
+  if (has) return;
+  const b = libEl("button", "btn-quiet lib-again", t("oauth.again")); b.type = "button";
+  b.addEventListener("click", libAgain);
+  main.after(b);
+}
 // direct:鈕上寫的金額,登入後報價對得上才可跳過框;只有訪客 C 帶
 async function libSignIn(b, go, direct) {
+  if (planLoginBusy && b.textContent !== t("oauth.cancel")) { libAgain(); return; }   // 別處(側欄)開始的登入在等,這顆還寫著登入:重開同一頁,不取消、不重來
   const id = libBag().detail, env = libEnv(), was = LIB.dlFail && LIB.dlFail.id === id ? LIB.dlFail : null;
   if (!planLoginBusy && !oauthPending) libTrack("login_lib");   // 等待中再按是取消,不算一次登入
   if (was && was.kind === "signinFailed") { LIB.dlFail = was.relogin ? { id, kind: "signin" } : null; libClearFail(); }   // 上一次沒成的那句活不過這一次;key 被撤的那句留著
@@ -1258,6 +1275,7 @@ function libPaintCta(s) {
     const e = libEl("p", "err"), m = libEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); e.setAttribute("role", "status");
     e.append(m, libEl("span", "", t(libDlKey(LIB.dlFail.kind)))); box.appendChild(e);
   }
+  libAgainSync();
   if (hadFocus) { const b = box.querySelector("button:not(:disabled)"); if (b) b.focus(); }   // 停用的(下載中)接不了焦點:那條路由 libSend 自己還
 }
 

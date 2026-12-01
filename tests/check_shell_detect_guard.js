@@ -15,7 +15,7 @@ const authUnknown = eval("(" + app.match(/^const authUnknown = (.*);$/m)[1] + ")
   const mk = (ipc, akInfo) => {
     const log = { paint: [], ak: 0, ev: [] };
     const R = new Function("ctx", `with (ctx) { ${DETECT}\nreturn { detect, get: () => lastDetect, PKG }; }`)({
-      $: (id) => ({ hidden: id !== "view-connect" ? false : false }), localReady: false, AK: { info: akInfo }, detectingRows: () => {}, setHint: () => {}, loginPending: null, document: { activeElement: null },
+      $: (id) => ({ hidden: id !== "view-connect" ? false : false }), localReady: false, AK: { info: akInfo }, detectingRows: () => {}, setHint: () => {}, loginPending: null, oauthPending: false, trackFeature: (n) => log.ev.push(n), document: { activeElement: null },
       paintRows: (d) => log.paint.push(d), akSetInfo: () => { log.ak++; }, trackEvent: (e, p) => log.ev.push(e + ":" + JSON.stringify(p)), t: (k) => k, MDL: { busy: true },
       window: { blave: { detectAgents: ipc } } });
     return { R, log };
