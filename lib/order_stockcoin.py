@@ -744,17 +744,19 @@ def _cancel_stops_if_flat(env, symbol, direction, stops=None):
 # position of 2; 2 over 2 filled) — it just leaves the open list. Read-only on the venue.
 STOP_WATCH_DIR = "state/stockcoin_stop_watch"
 STOP_WATCH_READS = 3          # ended stops asked per round; the first failed read ends the round's asking
-STOP_WATCH_MISSING = 3        # explicit "no such order" answers before one is forgotten (a failed read is none)
+STOP_WATCH_MISSING = 3        # explicit "no such order" answers (a failed read is none), and
+STOP_WATCH_MISSING_S = 1800   # how long they went on, before one is forgotten: the query side can lag
+STOP_WATCH_FLAT = 2           # rounds its leg must read zero: one empty read of the positions is not a close
 # every status word seen on a STOP row (live); its time is when that status was reached
 _STOP_ENDS = {"ORDER_FILLED": "filled", "ORDER_REJECTED": "rejected", "ORDER_CANCELED": "canceled"}
 
 
-def _watch_stop(order_id, vsym, side, **extra):
+def _watch_stop(order_id, vsym, side, **rec):
     try:
         os.makedirs(STOP_WATCH_DIR, exist_ok=True)
         tmp = f"{STOP_WATCH_DIR}.{order_id}.{os.getpid()}.tmp"   # beside the directory: a listing never shows it
         with open(tmp, "w") as f:
-            json.dump({"symbol": vsym, "side": side, **extra}, f)
+            json.dump({**rec, "symbol": vsym, "side": side}, f)
         atomic_replace(tmp, os.path.join(STOP_WATCH_DIR, str(order_id)))
     except OSError as e:
         logging.warning(f"stockcoin: stop {order_id} not watched ({e})")
@@ -768,8 +770,8 @@ def _unwatch_stop(order_id):
 
 
 def _report_stop_refused(vsym, direction, order_id):
-    """The user is told through the order-failure path (order_errors row, platform P1) and the
-    machine's notifier. True = it reached one of them."""
+    """The user is told through the order-failure path (order_errors row, platform P1) and, once per
+    cooldown for the same reason, the machine's notifier. True = it reached one of them."""
     sym = canonical_symbol(vsym)
     msg = (f"{sym} {'多單' if direction == 'long' else '空單'}的停損停利單觸發了，但 StockCoin 拒絕執行。"
            f"部位還在，可能已經沒有停損。要平倉請直接到 StockCoin 平，要留著請 agent 換價位重掛"
@@ -787,19 +789,24 @@ def _report_stop_refused(vsym, direction, order_id):
     except Exception as e:
         logging.error(f"stockcoin {vsym}: refused stop not recorded ({e})")
     try:
-        from lib import notify
-        notify.send_text(f"🚨 {msg}")
-        told = True
+        if portfolio._order_error_fresh(sym, msg, "protective"):
+            from lib import notify
+            notify.send_text(f"🚨 {msg}")
+            told = True
     except Exception as e:
         logging.error(f"stockcoin {vsym}: refused stop not sent ({e})")
+        try:   # it did not go out: the cooldown must not eat the next try
+            portfolio._order_error_notified.pop((sym, "protective"), None)
+        except Exception:
+            pass
     return told
 
 
 def watch_stops(env, stops):
     """Every reconcile round, off the round's open STOP list: closing stops are noted, and one noted
     earlier that has left the list is asked how it ended. Refused with its leg still held → told, and
-    only then forgotten; filled, cancelled, or the leg flat → forgotten; unreadable → asked again,
-    the longest-unasked first. Places and cancels nothing. Never raises."""
+    only then forgotten; filled, cancelled, or the leg at zero STOP_WATCH_FLAT rounds → forgotten;
+    unreadable → asked again, the longest-unasked first. Places and cancels nothing. Never raises."""
     try:
         live = {x["order_id"]: x for x in stops}
         try:
@@ -814,20 +821,24 @@ def watch_stops(env, stops):
         for oid in known - set(live):
             try:
                 rec = load_json(os.path.join(STOP_WATCH_DIR, oid))
-                gone.append((rec.get("asked") or 0, oid, rec["symbol"], rec["side"], rec.get("missing") or 0))
+                vsym, side = rec.pop("symbol"), rec.pop("side")
+                gone.append((rec.get("asked") or 0, oid, vsym, side, rec))
             except (OSError, ValueError, KeyError, AttributeError, TypeError):
                 _unwatch_stop(oid)
-        for _, oid, vsym, side, missing in sorted(gone)[:STOP_WATCH_READS]:
-            _watch_stop(oid, vsym, side, asked=time.time(), missing=missing)
+        for _, oid, vsym, side, rec in sorted(gone, key=lambda g: g[:2])[:STOP_WATCH_READS]:
+            rec["asked"] = time.time()
+            _watch_stop(oid, vsym, side, **rec)
             try:
                 raw = _request("GET", ORDER_PATH, env, {"symbol": vsym, "orderId": oid, "orderType": "STOP"}) or {}
                 end = _STOP_ENDS.get(str(raw.get("status") or "").upper())
             except StockcoinError as e:
                 if e.code == NO_SUCH_ORDER:
-                    if missing + 1 < STOP_WATCH_MISSING:
-                        _watch_stop(oid, vsym, side, asked=time.time(), missing=missing + 1)
-                    else:
+                    rec["missing"] = (rec.get("missing") or 0) + 1
+                    rec["missing_since"] = rec.get("missing_since") or time.time()
+                    if rec["missing"] >= STOP_WATCH_MISSING and time.time() - rec["missing_since"] >= STOP_WATCH_MISSING_S:
                         _unwatch_stop(oid)
+                    else:
+                        _watch_stop(oid, vsym, side, **rec)
                     continue
                 if e.code not in _CANCEL_GONE:
                     raise
@@ -835,9 +846,15 @@ def watch_stops(env, stops):
             if end is None:   # still open (a page that cut it off), or a word not seen yet
                 continue
             direction = "long" if side == "SELL_CLOSE" else "short"
-            if end == "rejected" and _leg_held(env, vsym, direction) > 0 \
-                    and not _report_stop_refused(vsym, direction, oid):
-                continue
+            if end == "rejected":
+                if _leg_held(env, vsym, direction) > 0:
+                    if not _report_stop_refused(vsym, direction, oid):
+                        continue
+                else:
+                    rec["flat"] = (rec.get("flat") or 0) + 1
+                    if rec["flat"] < STOP_WATCH_FLAT:
+                        _watch_stop(oid, vsym, side, **rec)
+                        continue
             _unwatch_stop(oid)
     except Exception as e:
         logging.warning(f"stockcoin: stops not checked for refusals this round ({e})")

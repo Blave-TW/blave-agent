@@ -4,8 +4,8 @@ the venue for it (no network: requests is replaced, any unmocked call fails).
 A STOP for more contracts than the leg has available is taken when placed and ends ORDER_REJECTED with
 nothing closed when it triggers (live 2026-12-01). It only leaves the open list, so each round's sweep
 notes the open ones and asks how a missing one ended. Asserted: told through the order-error row and
-the notifier; forgotten only after it was told; never lost to a failed read, a crash, or many unreadable
-ones ahead of it; filled / cancelled / flat legs are silent; a stop placed and refused between two
+the notifier; forgotten only after it was told; never lost to a failed read, one empty read of the
+positions, a crash, or many unreadable ones ahead of it; filled / cancelled / flat legs are silent; a stop placed and refused between two
 rounds is seen; HALT changes nothing; at most STOP_WATCH_READS reads a round; no POST, no DELETE.
 
 Run: cd blave-agent && .venv/bin/python tests/check_stockcoin_stop_watch.py
@@ -101,6 +101,7 @@ def fresh(**leg):
         d.clear()
     BROKEN.clear()
     del TOLD[:], SENT[:], CALLS[:]
+    portfolio._order_error_notified.clear()
     LEG.update(leg or {"LONG": 3})
     shutil.rmtree(sc.STOP_WATCH_DIR, ignore_errors=True)
 
@@ -151,7 +152,26 @@ rnd()
 gone("a", "ORDER_REJECTED")
 LEG["LONG"] = 0
 rnd()
-check(not TOLD and watched() == [], "refused, the leg already flat (the pair's other stop closed it): silent")
+check(not TOLD and watched() == ["a"], "refused, the leg reads zero once: kept")
+rnd()
+check(not TOLD and watched() == [], "zero in a second round (the pair's other stop closed it): silent, forgotten")
+fresh()
+row("a")
+rnd()
+gone("a", "ORDER_REJECTED")
+LEG["LONG"] = 0
+rnd()
+LEG["LONG"] = 3
+rnd()
+check(len(TOLD) == 1 and watched() == [], "one empty read of the positions: told the round after", TOLD)
+fresh()
+for x in ("101", "102"):   # the venue's ids are numbers: the cooldown reads the same reason
+    row(x)
+rnd()
+for x in ("101", "102"):
+    gone(x, "ORDER_REJECTED")
+rnd()
+check(len(TOLD) == 2 and len(SENT) == 1, "two refused on one symbol: a row each, one message (cooldown)", (TOLD, SENT))
 fresh()
 row("e", "BUY_OPEN")
 rnd()
@@ -232,10 +252,34 @@ fresh()
 row("a")
 rnd()
 gone("a", Resp({"code": -2013, "msg": "Order does not exist."}, 400))
-for i in range(sc.STOP_WATCH_MISSING):
-    check(watched() == ["a"], "an explicit 'no such order' is asked again a few times")
+for i in range(8):
     rnd()
-check(watched() == [] and not TOLD, "then forgotten")
+check(watched() == ["a"], "'no such order' eight times in a row within half an hour (the query side lags): kept")
+
+
+def age(oid, s):
+    p = os.path.join(sc.STOP_WATCH_DIR, oid)
+    with open(p) as f:
+        r = json.load(f)
+    r["missing_since"] -= s
+    with open(p, "w") as f:
+        json.dump(r, f)
+
+
+age("a", sc.STOP_WATCH_MISSING_S + 1)
+gone("a", "ORDER_REJECTED")
+rnd()
+check(len(TOLD) == 1, "readable again after that: told")
+fresh()
+row("a")
+rnd()
+gone("a", Resp({"code": -2013, "msg": "Order does not exist."}, 400))
+rnd()
+age("a", sc.STOP_WATCH_MISSING_S + 1)
+rnd()
+check(watched() == ["a"], "half an hour but only twice: kept")
+rnd()
+check(watched() == [] and not TOLD, "three times over half an hour: forgotten")
 fresh()
 row("a")
 rnd()
