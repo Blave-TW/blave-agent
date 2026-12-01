@@ -9274,7 +9274,7 @@ msgid "po.notTradedTip"
 msgstr "{venue} 不交易這個商品"
 
 msgid "po.fogPick"
-msgstr "選好策略就能設金額。"
+msgstr "每個商品該持有多少部位，跟著策略訊號更新。"
 
 msgid "po.fogStrat"
 msgstr "策略 {x}"
