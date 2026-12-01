@@ -89,6 +89,8 @@ EXEMPT = [
     ('lib/iterate.py', '_source', 'p.read_bytes', 'code', 'strategy source, hashed against stats.json code_hash'),
     ('lib/account_bitget.py', 'load_json', 'path',
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
+    ('lib/order_stockcoin.py', 'load_json', 'path',
+     'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/account_bitget.py', '_read_lines', 'path',
      'helper', "the open read_retry wraps (state/audit.jsonl, _our_stop_legs)"),
     ('lib/account_capital.py', 'load_json', 'path',

@@ -66,7 +66,9 @@ StockCoin facts:
 
 import hashlib
 import hmac
+import json
 import logging
+import os
 import re
 import time
 from decimal import ROUND_DOWN, ROUND_HALF_UP, ROUND_UP, Decimal
@@ -77,6 +79,14 @@ from urllib3.exceptions import NewConnectionError
 
 from lib import guard
 from lib.account_stockcoin import multiplier
+try:
+    from lib.winreplace import atomic_replace, load_json
+except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or without load_json)
+    atomic_replace = os.replace
+
+    def load_json(path, **open_kw):
+        with open(path, **open_kw) as f:
+            return json.load(f)
 try:
     from lib import reject_token
 except ImportError:  # half-updated workspace (lib/reject_token.py not landed): orders work, messages go out untagged
@@ -728,13 +738,118 @@ def _cancel_stops_if_flat(env, symbol, direction, stops=None):
         return _report_stops_failure(symbol, direction, e)
 
 
+# Stops seen open on this venue, one file per orderId, so one that is refused at its trigger can be
+# told: a STOP for more contracts than the leg has available is taken when placed and ends
+# ORDER_REJECTED with nothing closed when it triggers (live 2026-12-01: 3 over 2 available, 3 over a
+# position of 2; 2 over 2 filled) — it just leaves the open list. Read-only on the venue.
+STOP_WATCH_DIR = "state/stockcoin_stop_watch"
+STOP_WATCH_READS = 3          # ended stops asked per round; the first failed read ends the round's asking
+STOP_WATCH_MISSING = 3        # explicit "no such order" answers before one is forgotten (a failed read is none)
+# every status word seen on a STOP row (live); its time is when that status was reached
+_STOP_ENDS = {"ORDER_FILLED": "filled", "ORDER_REJECTED": "rejected", "ORDER_CANCELED": "canceled"}
+
+
+def _watch_stop(order_id, vsym, side, **extra):
+    try:
+        os.makedirs(STOP_WATCH_DIR, exist_ok=True)
+        tmp = f"{STOP_WATCH_DIR}.{order_id}.{os.getpid()}.tmp"   # beside the directory: a listing never shows it
+        with open(tmp, "w") as f:
+            json.dump({"symbol": vsym, "side": side, **extra}, f)
+        atomic_replace(tmp, os.path.join(STOP_WATCH_DIR, str(order_id)))
+    except OSError as e:
+        logging.warning(f"stockcoin: stop {order_id} not watched ({e})")
+
+
+def _unwatch_stop(order_id):
+    try:
+        os.remove(os.path.join(STOP_WATCH_DIR, str(order_id)))
+    except OSError:
+        pass
+
+
+def _report_stop_refused(vsym, direction, order_id):
+    """The user is told through the order-failure path (order_errors row, platform P1) and the
+    machine's notifier. True = it reached one of them."""
+    sym = canonical_symbol(vsym)
+    msg = (f"{sym} {'多單' if direction == 'long' else '空單'}的停損停利單觸發了，但 StockCoin 拒絕執行。"
+           f"部位還在，可能已經沒有停損。要平倉請直接到 StockCoin 平，要留著請 agent 換價位重掛"
+           f"（stockcoin {vsym}: STOP {order_id} ORDER_REJECTED）")
+    logging.error(msg)
+    told = False
+    try:
+        guard.audit("stop_rejected", symbol=vsym, direction=direction, order_id=order_id)
+    except Exception:
+        pass
+    try:
+        from lib import portfolio
+        portfolio._record_order_error(sym, "stockcoin", msg, repeat=False)
+        told = True
+    except Exception as e:
+        logging.error(f"stockcoin {vsym}: refused stop not recorded ({e})")
+    try:
+        from lib import notify
+        notify.send_text(f"🚨 {msg}")
+        told = True
+    except Exception as e:
+        logging.error(f"stockcoin {vsym}: refused stop not sent ({e})")
+    return told
+
+
+def watch_stops(env, stops):
+    """Every reconcile round, off the round's open STOP list: closing stops are noted, and one noted
+    earlier that has left the list is asked how it ended. Refused with its leg still held → told, and
+    only then forgotten; filled, cancelled, or the leg flat → forgotten; unreadable → asked again,
+    the longest-unasked first. Places and cancels nothing. Never raises."""
+    try:
+        live = {x["order_id"]: x for x in stops}
+        try:
+            known = set(os.listdir(STOP_WATCH_DIR))
+        except FileNotFoundError:
+            known = set()
+        for oid, x in live.items():
+            side = str(x.get("side") or "").upper()
+            if oid not in known and side in ("SELL_CLOSE", "BUY_CLOSE"):
+                _watch_stop(oid, venue_symbol(x["symbol"]), side)
+        gone = []
+        for oid in known - set(live):
+            try:
+                rec = load_json(os.path.join(STOP_WATCH_DIR, oid))
+                gone.append((rec.get("asked") or 0, oid, rec["symbol"], rec["side"], rec.get("missing") or 0))
+            except (OSError, ValueError, KeyError, AttributeError, TypeError):
+                _unwatch_stop(oid)
+        for _, oid, vsym, side, missing in sorted(gone)[:STOP_WATCH_READS]:
+            _watch_stop(oid, vsym, side, asked=time.time(), missing=missing)
+            try:
+                raw = _request("GET", ORDER_PATH, env, {"symbol": vsym, "orderId": oid, "orderType": "STOP"}) or {}
+                end = _STOP_ENDS.get(str(raw.get("status") or "").upper())
+            except StockcoinError as e:
+                if e.code == NO_SUCH_ORDER:
+                    if missing + 1 < STOP_WATCH_MISSING:
+                        _watch_stop(oid, vsym, side, asked=time.time(), missing=missing + 1)
+                    else:
+                        _unwatch_stop(oid)
+                    continue
+                if e.code not in _CANCEL_GONE:
+                    raise
+                end = "canceled"
+            if end is None:   # still open (a page that cut it off), or a word not seen yet
+                continue
+            direction = "long" if side == "SELL_CLOSE" else "short"
+            if end == "rejected" and _leg_held(env, vsym, direction) > 0 \
+                    and not _report_stop_refused(vsym, direction, oid):
+                continue
+            _unwatch_stop(oid)
+    except Exception as e:
+        logging.warning(f"stockcoin: stops not checked for refusals this round ({e})")
+
+
 def sweep_orphan_stops(env, positions=None):
     """Every reconcile round (lib.venue_wiring.auto_get_positions): cancel the
     STOP orders of any leg that holds nothing — the venue keeps a leg's stops
     when the position goes away, including when one of a stop-loss /
     take-profit pair fires and the other is left behind. `positions` = the
     round's account_stockcoin.get_positions rows; each candidate leg is
-    re-read before anything is cancelled. Never raises. Returns the legs swept."""
+    re-read before anything is cancelled. Then watch_stops. Never raises. Returns the legs swept."""
     try:
         stops = get_open_algo_orders(env)
     except Exception as e:
@@ -752,6 +867,7 @@ def sweep_orphan_stops(env, positions=None):
         res = _cancel_stops_if_flat(env, sym, d, stops)
         if isinstance(res, list):
             swept.append((sym, d))
+    watch_stops(env, stops)
     return swept
 
 
@@ -1102,6 +1218,7 @@ def place_protective_orders(env, symbol, direction, qty=None, sl_price=None,
             if not (o or {}).get("orderId"):
                 raise StockcoinError(f"stockcoin {vsym}: {kind} reply has no orderId ({str(o)[:160]})")
             placed[kind] = {"algoId": str(o["orderId"]), "raw": o}
+            _watch_stop(o["orderId"], vsym, side)
     except guard.Halted as e:
         wanted = [k for k, p in (("sl", sl_price), ("tp", tp_price)) if p is not None]
         raise ProtectionFailed(
