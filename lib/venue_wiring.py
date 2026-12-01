@@ -1420,7 +1420,8 @@ def sweep_orphan_orders(on_each=None):
 PROTECT_LEGS_PATH = "state/protect_legs.json"
 PROTECT_ALERT_EVERY_S = 6 * 3600
 PROTECT_LOCK_TELL_S = 600   # a chase / limit close of ours locks contracts for a moment: not told
-PROTECT_FULL_PASSES = 2     # passes in a row with every contract locked before it is told (P1)
+PROTECT_FULL_PASSES = 2     # passes in a row with every contract locked, and
+PROTECT_FULL_TELL_S = 60    # how long, before it is told (P1): passes can be seconds apart
 
 
 def _protect_words(vid, sym, side, reason, change):
@@ -1440,6 +1441,9 @@ def _protect_words(vid, sym, side, reason, change):
                 + ("價格已越過觸發價，Blave 現在不會補掛。" if change == "past"
                    else "Blave 還沒補掛，能掛時會自動補，價格越過觸發價就不掛。")
                 + f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 換價位重掛。")
+    if reason == "rejected_gave_up":
+        return (f"🚨 {leg}的停損停利單多次觸發，都被交易所拒絕。Blave 不再自動補掛，部位可能沒有停損。"
+                f"要平倉請直接到 {_label(vid)} 平，要留著請 agent 查。")
     if reason == "restored":
         return f"{leg}的停損停利已補掛上。"
     if reason == "locked_full":
@@ -1462,7 +1466,8 @@ def _protect_alert(vid, sym, side, reason, change, err=None, replaced=None, past
     of the leg, left as it is), 'locked' (contracts locked by a resting close: the stops cover the
     rest), 'restored' (a refused stop is back after the user was told none stands) — P2;
     'locked_full' (every contract locked: no stop can execute), 'rejected' (a stop triggered and
-    the venue refused it; replaced = a new one stands, else past = the price is past its trigger) — P1. change 'up' | 'down', None when the size did not change. The event, else (a runtime without
+    the venue refused it; replaced = a new one stands, else past = the price is past its trigger), 'rejected_gave_up' (refused too often:
+    no longer put back) — P1. change 'up' | 'down', None when the size did not change. The event, else (a runtime without
     the events channel) the machine's own Telegram. Never raises."""
     landed = None
     try:
@@ -1496,7 +1501,7 @@ def _save_protect_legs(state):
 def _rejected_stops(vid, env, order, on_hold, tick):
     """Stops the venue refused at their trigger: told (P1), put back when that still protects, else
     tried again every pass until it is back or the position is gone. The user is told once that
-    none stands, and once that it is back (restored)."""
+    none stands, once instead that Blave stops trying (rejected_gave_up), and once that it is back (restored)."""
     find, put_back = getattr(order, "rejected_stops", None), getattr(order, "replace_rejected_stop", None)
     if find is None or put_back is None:
         return
@@ -1508,7 +1513,14 @@ def _rejected_stops(vid, env, order, on_hold, tick):
     for oid, rec in entries:
         try:
             sym, side, told = order.canonical_symbol(rec["symbol"]), rec["direction"], rec.get("told") or []
-            outcome, why = ("pending", "paused") if on_hold else put_back(env, oid, rec, on_each=tick)
+            if on_hold:   # refused too often: that, not the pause, is what stops it
+                outcome, why = ("gave_up", None) if rec["tries"] >= order.REJECT_TRIES else ("pending", "paused")
+            else:
+                outcome, why = put_back(env, oid, rec, on_each=tick)
+            if outcome == "gave_up":
+                logging.error(f"[venue_wiring] {vid} {sym} {side}: stop {oid} refused again ({rec.get('error')}), "
+                              f"no longer put back")
+                _protect_alert(vid, sym, side, "rejected_gave_up", None, rec.get("error"))
             if outcome == "pending":
                 if "missing" not in told:
                     logging.error(f"[venue_wiring] {vid} {sym} {side}: stop {oid} was refused at its trigger "
@@ -1539,7 +1551,7 @@ def resize_protection(on_each=None):
     first time, or one gone flat, is only recorded. The same re-placing runs with the size unchanged
     when the order lib's stop_alignment says a stop is over what the leg can close now (the venue
     takes it and refuses it at its trigger) or can have its count back; contracts locked for
-    PROTECT_LOCK_TELL_S are told once per lock (all of them, PROTECT_FULL_PASSES in a row: P1). A stop refused at its trigger
+    PROTECT_LOCK_TELL_S are told once per lock (all of them, PROTECT_FULL_PASSES in a row and PROTECT_FULL_TELL_S: P1). A stop refused at its trigger
     (_rejected_stops) is told at once (P1), held or not, and put back when that still protects. Nothing is placed while
     orders are held (HALT, the restart stop, an account hold): the old size stays recorded, so the
     change is taken up after 啟動下單. A failure keeps the old size too (retried next pass), told at most once per leg per
@@ -1586,16 +1598,17 @@ def resize_protection(on_each=None):
             logging.warning(f"[venue_wiring] {vid}: stops not checked against available ({e})")
             fit = None
     # since = when part of what a leg's stops cover got locked, full = passes in a row with all of it
-    # locked. A leg one read did not list (an empty answer) keeps both, and what it was told
+    # locked, and since when. A leg one read did not list (an empty answer) keeps both, and what it was told
     full, gone = state.get("full_locked") or {}, state.get("gone") or {}
     gone = {k: int(gone.get(k) or 0) + 1 for k in {*since, *full, *gone, *(a.rsplit("|", 1)[0] for a in alerted)} - set(now)}
     kept = {k for k, n in gone.items() if n < 2}
     short = {k: v["short"] and v["available"] >= 1 for k, v in (fit or {}).items()}
     since = {k: float(since.get(k) or time.time()) for k in {*since, *short}
              if (k in now or k in kept) and short.get(k, k in since)}
-    for k, v in (fit or {}).items():
-        full[k] = int(full.get(k) or 0) + 1 if v["available"] < 1 else 0
-    full = {k: n for k, n in full.items() if n and (k in now or k in kept)}
+    for k, v in (fit or {}).items():   # [passes, since when]
+        n, t0 = full.get(k) or (0, time.time())
+        full[k] = [n + 1, t0] if v["available"] < 1 else None
+    full = {k: v for k, v in full.items() if v and (k in now or k in kept)}
     aligned = {k: was_aligned.get(k, prev[k] if k in prev else v) for k, v in now.items()}
 
     def tell(key, sym, side, reason, change, err=None):
@@ -1610,7 +1623,8 @@ def resize_protection(on_each=None):
         leg = (fit or {}).get(key) or {}
         sym, side = key.rsplit("|", 1)
         for reason, on, due in (("locked", key in since, time.time() - since.get(key, time.time()) >= PROTECT_LOCK_TELL_S),
-                                ("locked_full", key in full, full.get(key, 0) >= PROTECT_FULL_PASSES)):
+                                ("locked_full", key in full, key in full and full[key][0] >= PROTECT_FULL_PASSES
+                                 and time.time() - full[key][1] >= PROTECT_FULL_TELL_S)):
             if not on:
                 alerted.pop(f"{key}|{reason}", None)
             elif due and f"{key}|{reason}" not in alerted:

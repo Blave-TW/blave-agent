@@ -55,6 +55,7 @@ _real_rules = sc.get_contract_rules
 sc.get_contract_rules = lambda env, symbol: {"step": "1", "min_qty": 0.0001, "min_notional": 0.0,
                                              "contract_value": 0.0001}
 sc._available = lambda env, vsym, direction: 10
+sc._leg_row = lambda *a, **k: (50, 50, None)   # place_protective_orders reads the leg in one go
 
 
 class Resp:

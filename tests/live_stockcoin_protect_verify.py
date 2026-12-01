@@ -328,6 +328,8 @@ def main():
                 raw("GET", "/futures/order", {"symbol": vsym, "orderId": sid, "orderType": "STOP"}))
             say(f"{tag} STOP history rows", raw("GET", "/futures/orders/history", {"orderType": "STOP", "symbol": vsym, "limit": 3}))
             say(f"{tag} LIMIT history rows (an order the STOP sent?)", raw("GET", "/futures/orders/history", {"symbol": vsym, "limit": 3}))
+            say(f"{tag} fills, every field (side words: the re-size counts BUY_OPEN / SELL_CLOSE …; time; startTime obeyed?)",
+                raw("GET", "/futures/trades", {"symbol": vsym, "startTime": int(t0 * 1000), "limit": 20}))
             say(f"{tag} position afterwards", leg())
 
         fire("Q3 over available (position 3, available 2)", 3)
