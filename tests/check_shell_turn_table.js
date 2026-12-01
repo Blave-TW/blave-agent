@@ -25,7 +25,7 @@ const ANY = [   // 機器層級:任何一條在跑都算
   ["06:00 排程 重判(含排隊)", /trading: !!tradeMaybeLive\(\), turn: anyTurnOrQueued\(\), asking:/],
   ["06:00 排程 收引擎之後(含排隊)", /^    const stay = anyTurnOrQueued\(\) \? "turn" : /],
   ["按重新啟動 直接裝之前(含排隊)", /^      if \(anyTurnOrQueued\(\)\) return \{ ok: false, error: "TURN_BUSY" \};/],
-  ["搬到應用程式", /if \(tradeMaybeLive\(\) \|\| anyTurn\(\) \|\| _engineRun/],
+  ["搬到應用程式 問之前與按「移」之後同一支(含排隊)", /engine: !!_engineRun \|\| engineSetup\(\)\.busy\(\), turn: anyTurnOrQueued\(\), needsAuth:/],
   ["選單列「結束」的「…」", /const trayQuitLabel = \(maybe\) => \(maybe \|\| anyTurn\(\) \?/],
   ["選單列更新那一行停用", /busy: !!\(anyTurn\(\) \|\| restarting\)/],
   ["關視窗只收起來", /const trading = tradeMaybeLive\(\), turn = anyTurn\(\), phone = /],
@@ -64,6 +64,7 @@ function rig(o = {}) {
     _cloud: o.snap === undefined ? null : { snapshot: () => o.snap }, cloudHost: () => ({ start() {} }),
     gateWait: o.gateWait || null,
     cloudHandoffOn: () => true, tm: () => ({ track: (e, p) => tracked.push(p && p.name ? p.name : e) }),
+    moveKick: () => {},   // 搬到應用程式那一問欠著時,回合收尾補問(check_shell_update_restart.js 測)
     runTurn: (rec, payload) => new Promise((resolve, reject) => { runs.push({ rec, payload, resolve, reject }); }),
   };
   const api = new Function("ctx", "with (ctx) { " + SRC + "\n return { startTurn, turns, turnQueue, turnFinish, stopTurn, cloudTurnLimit, liveTurnCount, anyTurn, anyTurnOrQueued, turnPump }; }")(ctx);

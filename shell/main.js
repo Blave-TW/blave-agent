@@ -572,6 +572,7 @@ function cloudCmd() {
 }
 
 // ── 自動更新(updater.js;規則見 spec §13)────────────────────
+const appLoc = () => appLocation({ platform: process.platform, packaged: app.isPackaged, exePath: app.getPath("exe"), inApps: process.platform === "darwin" && app.isPackaged && app.isInApplicationsFolder() });
 // 更新來源由打包時的 BLAVE_UPDATE_URL 蓋進 package.json(blaveUpdateUrl);開發版與沒設的包 = 不更新,畫面只顯示版號。
 let _up = null, _upStaged = null;   // _upStaged = 上一次推的狀態已暫存哪一版(沒暫存 = null)
 function updater() {
@@ -605,7 +606,10 @@ function updater() {
     busy: () => !!(restarting || quitAsking || moveAsking || quitConfirmed || quitting || _schedRunning),
     onState,
     log: (m) => console.error("[updater] " + m),
-    onFail: (stage) => tm().track("update_failed", { stage }),
+    onFail: (stage, info) => tm().track("update_failed", { stage, ...info }),   // info = { loc, err }:選填列舉(telemetry.js EXTRA)
+    location: appLoc,
+    // 在唯讀位置暫存失敗:這一輪還沒問過就問(啟動那一刻在下單、沒有主視窗的人);按過「不要移」、下單中不跳框,靠更新圓鈕
+    onReadOnly: () => { askMoveToApps().catch((err) => console.error("[move] " + ((err && err.message) || err))); },
   });
   return _up;
 }
@@ -3842,7 +3846,7 @@ function venvLinkBroken() {
    後到的共用先到的那一份;進度不經這裡,是 enginesetup 的快照推給畫面 */
 let _engineRun = null;
 function ensureEngineShared() {
-  if (!_engineRun) _engineRun = ensureEngine().finally(() => { _engineRun = null; });
+  if (!_engineRun) _engineRun = ensureEngine().finally(() => { _engineRun = null; moveKick(); });
   return _engineRun;
 }
 /* 開 app 就在背景裝(0.1.12 的 C):不等用戶選好 AI、送出第一句話。裝引擎不需要登入、不需要選定哪一種 AI——
@@ -4283,6 +4287,7 @@ function turnFinish(rec, end, awaiting) {
   sendTurn(rec.sid, "turn-end", end);
   if (typeof rec.onEnd === "function") { try { rec.onEnd(end); } catch (_) { /* 掛勾壞掉不擋收尾 */ } }   // 手機通道接上時用
   turnPump();
+  moveKick();   // 排隊的先補上:還有回合就再等下一個收尾
   return true;
 }
 
@@ -4363,6 +4368,7 @@ function turnDequeue(rec) {
   turns.delete(rec.sid);
   try { tm().track("feature_used", { name: "queue_cancel" }); } catch (_) { /* 追蹤不擋 */ }
   sendTurn(rec.sid, "turn-end", { code: 0, errTail: "", canceled: true });
+  moveKick();
   return true;
 }
 function turnsState() { return [...turns.values()].map((r) => ({ sid: r.sid, phase: r.phase, origin: r.origin })); }
@@ -4787,6 +4793,8 @@ app.whenReady().then(() => {
   handle("min-version-state", () => minGate().state());
   handle("update-state", () => ({ ...updater().state(), backup: _officialBackup, restarting: !!restarting }));
   ipcMain.handle("update-check", (e) => (fromOurPage(e) ? updater().check() : false));
+  // 關於列的「移到應用程式…」與更新圓鈕(更新卡在唯讀位置時才出):照搬移那一問的關卡走,擋下的都要講原因;回 "turn" 由畫面講回覆中
+  handle("update-move", () => askMoveToApps("manual"), false);
   // 膠囊 / 關於列按的:走 restartToUpdate(回合在跑不重開、下單中先問再收工)。confirmed 只有過了 fromOurPage 才認
   ipcMain.handle("update-install", (e, opts) => (!fromOurPage(e) ? { ok: false, error: "NOT_ALLOWED" } : restartToUpdate({ confirmed: !!(opts && opts.confirmed === true) })));
   // 更新 modal 往返(updAsk):只認主行程正在等的那一頁、那一個 id
@@ -5037,7 +5045,7 @@ let restarting = null;
 /* 設 restarting 一律走這支:狀態一變就推給畫面(聊天那一格、關於列換「重新啟動中…」)並重建選單列,不等 5 秒那一輪 */
 function setRestarting(v) {
   restarting = v;
-  if (!v) turnPump();   // 重開被取消:收工期間沒補上的排隊接著補
+  if (!v) { turnPump(); moveKick(); }   // 重開被取消:收工期間沒補上的排隊、欠著的搬移那一問接著補
   try { const st = { ...updater().state(), backup: _officialBackup, restarting: !!v }; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("update-state", st); } catch (_) { /* 畫面壞掉不擋重開 */ }
   startStep("tray", traySync);
 }
@@ -5123,10 +5131,11 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
   moveTitle: "", moveBody: "", moveGo: "", moveNo: "",   // 搬到「應用程式」那一問(askMoveToApps):空的 = 還沒交字 = 不問
   moveAuthExists: "", moveAuthApps: "", gotIt: "",   // 搬移要授權時那個只有「知道了」的提示框;空的 = 不跳,只留 log
+  movePauseFirst: "", movePauseFirstBody: "", moveClosingBody: "", moveClosingUnsureBody: "", moveJobBody: "", moveWaitEngine: "", moveTurn: "", moveFail: "",   // 同一種提示框:在下單、全部平倉中、長工作在跑(幾個 Body 是 detail)、引擎還在裝、按了「移」之後回合開始、搬移失敗;空的 = 不跳,只留 log
   pauseLocal: "", quitCloudNote: "", notifPrefixLocal: "", notifPrefixCloud: "",
   rc_await: "", rc_fail: "", rc_doneEmpty: "", rc_awaitEmpty: "", rc_failEmpty: "", ...Object.fromEntries(Object.keys(MENU_EN).map((k) => [k, ""])) };
 const TT = require("./traytext");
-const { planRestart, shouldAskMove, moveNeedsAuth, moveAuthReason } = require("./updater");
+const { planRestart, movePlan, moveNeedsAuth, moveAuthReason, appLocation } = require("./updater");
 let uiLang = null, appMenuKey = "";   // renderer 交過來之前用系統語系猜(app.getLocale() 要等 ready 之後才有值,所以用的時候才算)
 const siteLang = () => uiLang || (/^zh/i.test(app.getLocale() || "") ? "zh" : "en");
 const pauseLabel = () => tmLabels.pauseLocal || tmLabels.pause;   // 有雲端之後「暫停下單」不夠明確:講清楚是這台電腦
@@ -5338,9 +5347,9 @@ async function restartToUpdate(opts) {
 const UP_ASK_PICKUP_MS = 30000, UP_ASK_HOLD_MS = 15 * 60000;
 let _upAsk = null, _upAskSeq = 0;
 function updAsk(kind, data) {
+  quitAsking = true;   // 先立旗標再叫視窗:叫到前面會觸發欠著的搬移那一問
   try { showMain(); } catch (_) { /* 叫不出視窗:下面找不到頁就當取消 */ }
   const id = ++_upAskSeq;
-  quitAsking = true;
   return new Promise((resolve) => {
     let win = null, findT = null, holdT = null;
     const offs = [];
@@ -5349,6 +5358,7 @@ function updAsk(kind, data) {
       _upAsk = null; clearTimeout(pickT); clearTimeout(findT); clearTimeout(holdT);
       offs.splice(0).forEach((f) => { try { f(); } catch (_) { /* 視窗已經沒了 */ } });
       quitAsking = false;
+      if (ok !== true) moveKick();   // 答了「重新啟動」的不補:緊接著就要重開
       if (ok !== true && win && !win.isDestroyed()) { try { win.webContents.send("update-ask-close", id); } catch (_) { /* 頁已經走了 */ } }
       resolve(ok === true);
     };
@@ -5396,7 +5406,7 @@ function installBack() {
   const bg = bgAuto, rec = updSchedRec();
   bgAuto = false; draftOk = false;
   try { uiPrefsPatch({ updManualTarget: null, updSchedTarget: null, updHiddenBoot: null, ...(rec.target ? { updSchedFailed: rec.target } : {}) }); } catch (_) { /* 記不下:下次啟動才發現 */ }
-  try { tm().track("update_failed", { stage: "install" }); } catch (_) { /* 追蹤不擋 */ }
+  try { tm().track("update_failed", { stage: "install", loc: appLoc(), err: "none" }); } catch (_) { /* 追蹤不擋 */ }
   setRestarting(null);
   if (!bg) { try { showMain(); } catch (_) { /* 叫不出視窗也不擋 */ } }
 }
@@ -5456,7 +5466,7 @@ function updSchedBoot() {
   // 人按的那次也對一次版號,但只送埋點,failed 丟掉:手動失敗不擋排程
   const m = S.schedBoot({ current, target: r.manual, failed: null });
   if (r.target !== b.target || r.failed !== b.failed || r.manual) { try { uiPrefsPatch({ updSchedTarget: b.target, updSchedFailed: b.failed, updManualTarget: null }); } catch (_) { /* 下次啟動再對 */ } }
-  if (b.report || m.report) { try { tm().track("update_failed", { stage: "install" }); } catch (_) { /* 追蹤不擋 */ } }
+  if (b.report || m.report) { try { tm().track("update_failed", { stage: "install", loc: appLoc(), err: "none" }); } catch (_) { /* 追蹤不擋 */ } }
 }
 // 畫面那兩問:逾時或出錯回 null(= 有東西,不重開;跟人在場時的 draftDirty 相反)。沒有我們的頁回 false:
 // 草稿那一問 = 沒有草稿;upIdleUi 那一問 = 畫面不閒(uiBusy),所以視窗整個關掉時這天也不重開(保守)
@@ -5542,51 +5552,92 @@ async function scheduledInstall(now = Date.now()) {
     return { go: res.ok, why: res.ok ? "go" : "install:" + res.error };
   } finally { _schedRunning = false; }
 }
-/* 啟動時不在「應用程式」資料夾就問一次(§4)。「不要移」寫一個記號、之後永遠不問;搬移出錯不記,下次啟動再問。
-   要系統授權才搬得過去的(moveAuthReason)不問也不叫 moveToApplicationsFolder:授權分支會讓別的子行程永遠收不到結束(updater.js shouldAskMove)。
-   改在原本會問的時機跳一個只有「知道了」的提示,依原因講要用戶自己做什麼;不記「不要」,下次啟動仍判、仍提示——不然拖進去之前永遠收不到更新。
-   搬移成功 app 會自己結束再重開。app.isInApplicationsFolder / moveToApplicationsFolder 只有 macOS 有,shouldAskMove 先擋平台 */
+/* 搬到「應用程式」那一問(§4;怎麼走看 updater.js movePlan)。「不要移」寫一個記號,之後不再自動問;用戶自己按的("manual")不看記號。
+   要系統授權才搬得過去的(moveAuthReason)不叫 moveToApplicationsFolder:授權分支會讓別的子行程永遠收不到結束。
+   改跳一個只有「知道了」的提示,依原因講要用戶自己做什麼;不記「不要」,不然拖進去之前永遠收不到更新。
+   自動的一律等主視窗在最前面才開框(moveFront),還不能問的記在 moveOwed,由 moveKick 補問。
+   搬移成功 app 會自己結束再重開。app.isInApplicationsFolder / moveToApplicationsFolder 只有 macOS 有,movePlan 先擋平台 */
 const moveDeclinedPath = () => path.join(app.getPath("userData"), "move-declined.json");
-// moveAsking = 搬移那兩個框開著:before-quit 與更新重開看到就不再疊自己的框(macOS 會排成第二個 sheet)
-let moveChecked = false, moveAsked = false, moveAsking = false;
-async function askMoveToApps() {
-  const L = tmLabels;
-  if (!(L.moveTitle && L.moveBody && L.moveGo && L.moveNo)) return false;
+// moveAsking = 搬移的框開著(含接著的草稿框):before-quit 與更新重開看到就不再疊自己的框(macOS 會排成第二個 sheet)。moveOwed = 還欠一次自動那一問
+let moveChecked = false, moveAsked = false, moveAsking = false, moveOwed = false;
+/* 全部平倉中:"yes" = 狀態檔新鮮而且說在平,或剛送出平倉(daemon.js closing:狀態檔還沒跟上的空窗)| "unsure" = 說在平但心跳不新鮮
+   (daemon 剛掛掉時平倉行程還活著;超過 6 小時的舊紀錄不算)| null。比 updSchedJobs 的 closing 保守,兩種都擋,只有講的話不同 */
+function moveClosing() {
+  const st = _tradeHost ? _tradeHost.status() : null, d = st && st.report && st.report.daemon;
+  if (st && st.closing) return "yes";
+  if (!d || d.flattening !== true) return null;
+  return st.alive ? "yes" : Date.now() / 1000 - Number(d.heartbeat_at || 0) < 6 * 3600 ? "unsure" : null;
+}
+// 搬完會重開、跑到一半就白跑的長工作(判定與讀不到時的算法同 06:00 排程)
+function moveJob() {
+  const j = updSchedJobs(_tradeHost ? _tradeHost.status() : null);
+  return j.backtesting || j.exectesting || j.refreshing || j.optimizing || j.rerunning;
+}
+// app 正在結束、重開更新、或已經有別的確認框
+const moveHeldUp = () => !!(quitting || quitConfirmed || quitAsking || restarting);
+// 看 isFocused 不看 isVisible:收進背景、最小化、Cmd+H、被蓋住、別的框開著都不是最前面。框掛在看不到的視窗上會讓結束 app 看起來沒反應
+const moveFront = () => { const w = draftMainWin(); return !!w && w.isFocused(); };
+function moveGate(manual) {
   const mac = process.platform === "darwin" && app.isPackaged;
-  // ensure() 要先等登入 shell(上限 8 秒)與鎖檔才知道要不要裝,那段沒有子行程、busy() 是 false:等這一輪跑完再判。
-  // 裝好的人這一輪什麼都沒做(phase 還是 idle),照常問;真的裝了東西就這次不問,同「安裝中」
-  let installing = engineSetup().busy();
-  if (!installing && _engineRun) { await _engineRun.catch(() => {}); installing = !!_engineRun || engineSetup().busy() || engineSetup().snapshot().phase !== "idle"; }
-  // 等的期間 app 開始結束(結束確認框開著、或已確定要結束):不再疊一個搬移框(稽核 integ-0124 複核 P2)
-  if (quitting || quitConfirmed || quitAsking) return false;
-  const reason = mac ? moveAuthReason(app.getPath("exe")) : null;
-  const gate = { platform: process.platform, packaged: app.isPackaged, inApps: !mac || app.isInApplicationsFolder(), declined: fs.existsSync(moveDeclinedPath()),
-    trading: !!tradeMaybeLive(), askedThisRun: moveAsked, installing };
-  if (!shouldAskMove({ ...gate, needsAuth: !!reason })) {
-    if (!reason || !shouldAskMove({ ...gate, needsAuth: false })) return false;
-    const text = reason === "exists" ? L.moveAuthExists : L.moveAuthApps;
-    if (!(text && L.gotIt)) { console.error("[move] needs authorization (" + reason + "); not asking"); return false; }
-    moveAsked = true; moveAsking = true;
-    try { await dialog.showMessageBox(BrowserWindow.getAllWindows()[0] || undefined, { type: "info", noLink: true, message: text, buttons: [L.gotIt], defaultId: 0, cancelId: 0 }); } finally { moveAsking = false; }
-    return false;
-  }
+  // engine 看 _engineRun:ensure() 要先等登入 shell(上限 8 秒)與鎖檔才知道要不要裝,那段沒有子行程、busy() 是 false
+  return movePlan({ manual, platform: process.platform, packaged: app.isPackaged, inApps: !mac || app.isInApplicationsFolder(), declined: fs.existsSync(moveDeclinedPath()), askedThisRun: moveAsked,
+    trading: !!tradeMaybeLive(), closing: !!moveClosing(), held: twLots().held, job: moveJob(), engine: !!_engineRun || engineSetup().busy(), turn: anyTurnOrQueued(), needsAuth: mac && moveNeedsAuth(app.getPath("exe")) });
+}
+// 只有「知道了」的提示。平倉中但 daemon 沒心跳(unsure)講可能還在平倉;held、skip 沒有更準的字,請他自己拖
+async function moveTell(kind) {
+  const L = tmLabels, auth = kind === "auth" && moveAuthReason(app.getPath("exe")) === "exists" ? L.moveAuthExists : L.moveAuthApps;
+  const detail = kind === "trading" ? L.movePauseFirstBody : kind === "closing" ? (moveClosing() === "unsure" ? L.moveClosingUnsureBody : L.moveClosingBody) : kind === "job" ? L.moveJobBody : "";
+  const message = detail ? L.movePauseFirst : kind === "engine" ? L.moveWaitEngine : kind === "turn" ? L.moveTurn : kind === "fail" ? L.moveFail : auth;
+  if (!(message && L.gotIt)) { console.error("[move] " + kind + "; no text yet, not telling"); return false; }
+  moveAsking = true;
+  try { await dialog.showMessageBox(draftMainWin() || undefined, { type: "info", noLink: true, message, ...(detail ? { detail } : {}), buttons: [L.gotIt], defaultId: 0, cancelId: 0 }); } finally { moveAsking = false; }
+  return false;
+}
+async function askMoveToApps(mode) {
+  const L = tmLabels, manual = mode === "manual";
+  if (!(L.moveTitle && L.moveBody && L.moveGo && L.moveNo)) return false;
+  if (moveAsking || moveHeldUp()) { if (!manual) moveOwed = true; return false; }
+  const plan = moveGate(manual);
+  if (plan === "turn") return "turn";
+  if (plan === "skip" && !manual) return false;
+  if (plan === "defer" || (!manual && !moveFront())) { moveOwed = true; return false; }
+  if (plan !== "ask") { if (!manual) moveAsked = true; return moveTell(plan); }
+  // 框出過就算問過,沒搬成也不再自動問(一次啟動最多一次);要搬靠更新圓鈕與關於列
+  const parent = draftMainWin() || BrowserWindow.getAllWindows()[0] || undefined;
   moveAsked = true; moveAsking = true;
-  const parent = BrowserWindow.getAllWindows()[0] || undefined;
-  let r;
-  try { r = await dialog.showMessageBox(parent, { type: "question", noLink: true, message: L.moveTitle, detail: L.moveBody,
-    buttons: [L.moveNo, L.moveGo], defaultId: 1, cancelId: 0 }); } finally { moveAsking = false; }
-  if (r.response !== 1) {
-    // 框是因為 app 在結束、視窗被關掉才回來的:用戶沒選,不記成「不要」(稽核 P2-5)
-    if (quitting || quitConfirmed || (parent && parent.isDestroyed())) return false;
-    try { fs.writeFileSync(moveDeclinedPath(), JSON.stringify({ declined: true }), { mode: 0o600 }); } catch (_) { /* 寫不進去:下次啟動再問一次 */ }
-    return false;
-  }
-  // 框開著的時候開始下單 / 開始回合:搬移成功會走 before-quit,被結束攔截擋下的話 app 會從垃圾桶裡的 bundle 繼續跑。這次不搬,也不記(稽核 P2-2)
-  // 框開著的時候引擎開始裝(送第一句話的 ensure-engine):同上,這次不搬、不記
-  if (tradeMaybeLive() || anyTurn() || _engineRun || engineSetup().busy() || moveNeedsAuth(app.getPath("exe"))) return false;
-  // 埋點 feature_used 的 app_move = 按了「移」(不是搬成功:成功 app 會立刻結束重開,事後送不出去;授權框取消也算按過)
-  try { tm().track("feature_used", { name: "app_move" }); } catch (_) { /* 追蹤不擋 */ }
-  try { return app.moveToApplicationsFolder(); } catch (e) { console.error("[move] " + ((e && e.message) || e)); return false; }
+  try {
+    const r = await dialog.showMessageBox(parent, { type: "question", noLink: true, message: L.moveTitle, detail: L.moveBody, buttons: [L.moveNo, L.moveGo], defaultId: 1, cancelId: 0 });
+    if (r.response !== 1) {
+      // 框是因為 app 在結束、要重開更新、視窗被關掉才回來的:用戶沒選,不記成「不要」(稽核 P2-5)
+      if (moveHeldUp() || (parent && parent.isDestroyed())) return false;
+      try { fs.writeFileSync(moveDeclinedPath(), JSON.stringify({ declined: true }), { mode: 0o600 }); } catch (_) { /* 寫不進去:下次啟動再問一次 */ }
+      return false;
+    }
+    /* moveToApplicationsFolder 先複製、刪掉原本的 bundle(可寫位置是真的刪掉),最後才發 before-quit:那時被任何一道框攔下又按取消,
+       app 就從已經不在的 bundle 繼續跑。所以會問的先在這裡問完(草稿),再同步把會攔的全部重判一次,中間不能有 await */
+    if ((await draftDirty(null)) && !(await draftGate(null, true))) return false;
+    if (moveHeldUp()) return false;
+    const now = moveGate(true);
+    if (now !== "ask") {
+      if (now === "turn" && manual) return "turn";
+      // 這三句的標題講的是「新版在這個位置裝不上」:不在那一態(只是不在「應用程式」)就不講
+      return !manual && (now === "trading" || now === "closing" || now === "job") && updater().state().error !== "MOVE_NEEDED" ? false : await moveTell(now);
+    }
+    // 埋點 feature_used 的 app_move = 按了「移」(不是搬成功:成功 app 會立刻結束重開,事後送不出去;授權框取消也算按過)
+    try { tm().track("feature_used", { name: "app_move" }); } catch (_) { /* 追蹤不擋 */ }
+    draftOk = true; quitConfirmed = true;   // before-quit 的每一道都放行;它等收工的那幾秒裡新開的回合、下單也不再攔
+    let ok = false;
+    try { ok = app.moveToApplicationsFolder(); } catch (e) { console.error("[move] " + ((e && e.message) || e)); }
+    if (ok) return true;
+    draftOk = false; draftNote = false; quitConfirmed = false;
+    return await moveTell("fail");
+  } finally { moveAsking = false; }
+}
+// 欠著的那一問:引擎那一輪、回合、取消排隊收尾,主視窗到最前面,別的確認框按了取消時叫;平倉、長工作結束沒有事件,靠 5 秒那一輪。askMoveToApps 自己重判,還不行就再記回 moveOwed
+function moveKick() {
+  if (!moveOwed) return;
+  moveOwed = false;
+  askMoveToApps().catch((err) => console.error("[move] " + ((err && err.message) || err)));
 }
 /* 選單列 / Dock 的狀態行(設計 spec-desktop-tray-resident-0.1.9 §2)。這台電腦那一行永遠講,沒在下單也講(TT.localLine);
    沒有交易所名可填的那幾態(還沒連接交易所…)換不帶 {money} 的樣板。字還沒交 → null;那時只有確定在下單才退回英文那一句 */
@@ -5889,11 +5940,12 @@ function binanceNotify(v) {
   return true;
 }
 // updater().poll():ready ↔ blocked 只跟著下單狀態變、沒有事件,靠這 5 秒那一輪補推(聊天那一格的「…」跟著暫停 / 開始下單換)
-function trayStart() { if (!trayTimer) { trayTimer = setInterval(() => { startStep("tray", traySync); startStep("app menu", appMenuSync); startStep("p1", p1Sync); startStep("awake", awakeSync); startStep("update poll", () => updater().poll()); }, 5000); if (trayTimer.unref) trayTimer.unref(); traySync(); } }   // 可能在下單的話一開就出,不等第一個 5 秒(常駐的那顆等畫面交字)
+function trayStart() { if (!trayTimer) { trayTimer = setInterval(() => { startStep("tray", traySync); startStep("app menu", appMenuSync); startStep("p1", p1Sync); startStep("awake", awakeSync); startStep("update poll", () => updater().poll()); startStep("move owed", moveKick); }, 5000); if (trayTimer.unref) trayTimer.unref(); traySync(); } }   // 可能在下單的話一開就出,不等第一個 5 秒(常駐的那顆等畫面交字)
 const phoneHiddenSaid = () => { try { return JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")).phoneHiddenSaid === true; } catch (_) { return false; } };
 const phoneHiddenSaidSet = () => { try { uiPrefsPatch({ phoneHiddenSaid: true }); } catch (_) { /* 記不住:下次再講一次 */ } };
 app.on("browser-window-created", (_e, win) => {
   win.on("show", () => { bgHidden = false; });
+  win.on("focus", () => setImmediate(moveKick));   // 搬移那一問欠著的,主視窗到最前面再補問;等叫視窗的那一段(結束框、更新框)先立好旗標
   win.on("close", (e) => {
     // 關視窗不等於結束:自動下單在跑、或本機 agent 回合在跑(可能正在更新雲端)時只把視窗藏起來,回合 / 下單照走
     // 更新重開收工中:紅燈只收視窗(放行會變成走結束 app → 裝了但不重開);交給 quitAndInstall 之後(installing)就放行,它要關視窗才能重開
@@ -5905,6 +5957,7 @@ app.on("browser-window-created", (_e, win) => {
         e.preventDefault();
         if (typeof quitScreenRead === "function") quitScreenRead(win);   // app_quit:頁面關掉之前先記下在哪個畫面
         if (!quitAsking && !moveAsking) draftGate(win).then((go) => { if (go && !win.isDestroyed()) { draftOk = true; win.close(); } });
+        else if (moveAsking) { try { showMain(); } catch (_) { /* 叫不出視窗也不擋 */ } }
       }
       return;
     }
@@ -5951,25 +6004,29 @@ async function draftDirty(win) {
 async function draftGate(win, known) {   // known = 剛問過、確定有草稿:不再問畫面一次
   const w = win || draftMainWin();
   quitAsking = true;
+  let go = true;
   try {
     if (known !== true && !(await draftDirty(w))) return true;
     try { showMain(); } catch (_) { /* 叫不出視窗也照問 */ }
     const sg = TT.stayGo(process.platform, tmLabels.quitStay, tmLabels.unsavedGo);
     const r = await dialog.showMessageBox(w, { type: "warning", noLink: true, message: tmLabels.unsavedTitle, detail: tmLabels.unsavedBody, buttons: sg.buttons, defaultId: sg.defaultId, cancelId: sg.cancelId });
-    return r.response === sg.goIndex;
-  } catch (_) { return true; } finally { quitAsking = false; }
+    go = r.response === sg.goIndex;
+    return go;
+  } catch (_) { return true; } finally { quitAsking = false; if (!go) moveKick(); }
 }
 // 結束前先讓 daemon 收工(對帳器要先撤掉自己掛在交易所的限價單);最多等 9 秒,之後不管怎樣都走。
 // 就算這段沒跑到(當機、被強殺),daemon 讀到 stdin EOF 也會自己收。
 let quitting = false;
 // 結束框按取消。沒在下單那條更新走到這裡時(統一／群益有部位)已交給 quitAndInstall:收回才不會卡在「重新啟動中…」
-function quitCanceled() { draftOk = false; draftNote = false; if (restarting === "installing") setRestarting(null); }
+function quitCanceled() { draftOk = false; draftNote = false; if (restarting === "installing") setRestarting(null); moveKick(); }
 app.on("will-quit", () => startStep("awake", awakeRelease));
 app.on("will-quit", () => startStep("gpu ok run", gpuOkRun));   // GPU 退路的復原計數:關著硬體加速走到正常結束一次
 app.on("will-quit", () => { quitDone = true; if (app.hasSingleInstanceLock()) require("./telemetry").sessionClose(sessionFile()); });   // app_crash:正常結束,之後掛掉的不記
 app.on("before-quit", (e) => {
   // 更新重開正在收工:它收完會自己裝 / 結束;這時再跑一次下面的 stop 只會多送一次 SIGTERM、跟 quitAndInstall 搶(稽核 P2-8)
   if (restarting === "stopping") { e.preventDefault(); return; }
+  // 搬移的框開著時下面幾道都不疊框、只擋:把它帶到前面,不然視窗最小化、隱藏時結束看起來沒反應
+  if (moveAsking && !quitting && !quitConfirmed) { try { showMain(); } catch (_) { /* 叫不出視窗也照擋 */ } }
   /* 策略組合有沒存的草稿:沒有別的框要問就單獨問這一道;下單中 / 回合中 / 統一有部位時後面那道框本來就會問,
      草稿那句併進去(draftNote),不連跳兩個框。那幾道按了取消就收回 draftOk,下次結束再問 */
   if (!quitting && !quitConfirmed && !draftOk) {

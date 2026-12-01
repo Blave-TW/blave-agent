@@ -29,6 +29,10 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     t("§3.1 回合中 → busy(鎖住,ask 照下單狀態)", P({ phase: "ready" }, true) === '{"show":true,"kind":"busy","ask":false,"disabled":true}' && P({ phase: "blocked" }, true) === '{"show":true,"kind":"busy","ask":true,"disabled":true}');
     t("§3.1 重新啟動中(restarting)壓過一切,含回合中與 phase 已不是 ready", [["blocked", false], ["ready", true], ["error", false]].every(([ph, tu]) => P({ phase: ph, restarting: true }, tu) === '{"show":true,"kind":"restarting","ask":false,"disabled":true}'));
     t("§3.1 checking / downloading / staging / idle / off / error / 沒有狀態 → 不出", ["checking", "downloading", "staging", "idle", "off", "error"].every((ph) => JSON.parse(P({ phase: ph })).show === false) && upPillPlan({ up: null }).show === false && upPillPlan({}).show === false);
+    const MV = { phase: "error", error: "MOVE_NEEDED", version: "0.1.66" };
+    t("裝不上的位置(MOVE_NEEDED):亮、可按、走搬移;下單中照亮、ask;回合中 busy(ask 照下單狀態)", P(MV) === '{"show":true,"kind":"move","ask":false,"disabled":false,"move":true}' && P({ ...MV, trading: true }) === '{"show":true,"kind":"move","ask":true,"disabled":false,"move":true}'
+      && P(MV, true) === '{"show":true,"kind":"busy","ask":false,"disabled":true,"move":true}' && P({ ...MV, trading: true }, true) === '{"show":true,"kind":"busy","ask":true,"disabled":true,"move":true}');
+    t("其他更新失敗(INSTALL_FAILED、UPDATE_FAILED、CHECK_FAILED)不亮;restarting 壓過 MOVE_NEEDED", ["INSTALL_FAILED", "UPDATE_FAILED", "CHECK_FAILED", null].every((error) => JSON.parse(P({ phase: "error", error, trading: true })).show === false) && JSON.parse(P({ ...MV, restarting: true })).kind === "restarting");
     t("§3.1 不讀 upPlan 的 slot(雲端更新中時 slot 會蓋掉它)", !/slot|upPlan|applying/.test(cut(app, "function upPillPlan("))); }
 
   // ── §4.3 更新說明 ──
@@ -199,7 +203,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       && (await paRig(W(() => { throw new Error("destroyed"); }))("x")) === null);
     t("每分鐘一次、只在 06:00–06:30 判(schedupdate.inWindow);第二份 app 不排;啟動時先對版號(updSchedBoot)", /if \(app\.hasSingleInstanceLock\(\)\) startStep\("update schedule", \(\) => \{\n    updSchedBoot\(\);\n    const t = setInterval\(\(\) => \{ scheduledInstall\(\)\.catch\(/.test(src) && /\}, 60000\);/.test(src)
       && /getHours\(\) === WINDOW_HOUR && d\.getMinutes\(\) < WINDOW_MIN/.test(fs.readFileSync(path.join(SHELL, "schedupdate.js"), "utf8")));
-    t("updSchedBoot:沒追上就送 update_failed stage=install(主行程送,經 schedBoot)", /if \(b\.report \|\| m\.report\) \{ try \{ tm\(\)\.track\("update_failed", \{ stage: "install" \}\); \}/.test(cut(src, "function updSchedBoot(")));
+    t("updSchedBoot:沒追上就送 update_failed stage=install(主行程送,經 schedBoot)", /if \(b\.report \|\| m\.report\) \{ try \{ tm\(\)\.track\("update_failed", \{ stage: "install", loc: appLoc\(\), err: "none" \}\); \}/.test(cut(src, "function updSchedBoot(")));
     t("預設開、存 ui-prefs autoUpdate(缺 = 開,舊版升上來也是開)", /autoUpdate !== false; \} catch \(_\) \{ return true; \}/.test(src) && /handle\("update-auto-set", \(_e, on\) => updAutoSet\(on === true\), null\);/.test(src));
     t("條件 10 讀的是 runtime 寫的 daemon.reports(runtime/local_daemon.py write_status),daemon 在跑時心跳不新鮮就不信", /return host\.alive && host\.report && host\.report\.daemon \? host\.report\.daemon\.reports : undefined;/.test(cut(src, "function updSchedReports(")) && /reports: updSchedReports\(host\), \.\.\.updSchedJobs\(host, now\) \}/.test(SCHED) && /reports: updSchedReports\(host2\), \.\.\.updSchedJobs\(host2, now2\)/.test(SCHED)
       && /doc\["daemon"\]\["reports"\] = self\.cl\.report_activity\(\)/.test(fs.readFileSync(path.join(SHELL, "..", "runtime", "local_daemon.py"), "utf8"))); }
@@ -209,7 +213,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     const mkWin = (url) => { const w = new EventEmitter(), wc = new EventEmitter(); wc.sent = []; wc.send = (ch, a) => wc.sent.push([ch, a]); wc.getURL = () => url; w.webContents = wc; w.destroyed = false; w.isDestroyed = () => w.destroyed; return w; };
     const rig = (o) => {
       const log = [], win = o && o.noWin ? null : mkWin("file:///app/index.html");
-      const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, UP_ASK_PICKUP_MS: (o && o.pickupMs) || 200, UP_ASK_HOLD_MS: 60000, showMain: () => log.push("showMain"), draftMainWin: () => win, setTimeout, clearTimeout, Promise,
+      const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, moveKick: () => {}, UP_ASK_PICKUP_MS: (o && o.pickupMs) || 200, UP_ASK_HOLD_MS: 60000, showMain: () => log.push("showMain" + (ctx.quitAsking ? "" : "!flag")), draftMainWin: () => win, setTimeout, clearTimeout, Promise,
         // before-quit 用的(同 check_shell_update_restart.js 的 quitRig)
         restarting: null, setRestarting: (v) => { ctx.restarting = v; }, noteManualTarget: () => {}, installWatch: () => {}, quitting: false, quitConfirmed: false, draftOk: false, draftNote: false, draftNoted: (d) => d, moveAsking: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false,
         draftDirty: () => { log.push("draftDirty"); return new Promise(() => {}); }, tradeMaybeLive: () => null, twLots: () => ({ held: false }), _tradeHost: null, _engineSetup: null, engineAbort: () => Promise.resolve(),
@@ -354,7 +358,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     const UA = cut(src, "function updAsk("), BQ = cut(src, 'app.on("before-quit", (e) => {');
     const w = new EventEmitter(), wc = new EventEmitter(); wc.send = (ch) => { if (ch === "update-ask") env.pending = mctx._upAsk && { id: mctx._upAsk.id, kind: mctx._upAsk.kind, data: mctx._upAsk.data }; }; wc.getURL = () => "file:///app/index.html"; w.webContents = wc; w.isDestroyed = () => false;
     const log = [];
-    const mctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, UP_ASK_PICKUP_MS: 5000, UP_ASK_HOLD_MS: 60000, showMain: () => {}, draftMainWin: () => w, setTimeout, clearTimeout, Promise,
+    const mctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, moveKick: () => {}, UP_ASK_PICKUP_MS: 5000, UP_ASK_HOLD_MS: 60000, showMain: () => {}, draftMainWin: () => w, setTimeout, clearTimeout, Promise,
       restarting: null, quitting: false, quitConfirmed: false, draftOk: false, draftNote: false, draftNoted: (d) => d, moveAsking: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false,
       draftDirty: () => { log.push("draftDirty"); return new Promise(() => {}); }, tradeMaybeLive: () => null, twLots: () => ({ held: false }), _tradeHost: null, _engineSetup: null, engineAbort: () => Promise.resolve(),
       app: { on: (ev, fn) => { mctx.handler = fn; }, quit: () => log.push("app.quit") }, console: { error: () => {} } };
@@ -377,7 +381,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
   // ── 稽核 P2-1:畫面拿走之後沒答 → 長逾時保底 ──
   { const UA = cut(src, "function updAsk(");
     const w = new EventEmitter(), wc = new EventEmitter(); wc.send = () => {}; w.webContents = wc; w.isDestroyed = () => false;
-    const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, UP_ASK_PICKUP_MS: 5000, UP_ASK_HOLD_MS: 60, showMain: () => {}, draftMainWin: () => w, setTimeout, clearTimeout, Promise };
+    const ctx = { _upAsk: null, _upAskSeq: 0, quitAsking: false, moveKick: () => {}, UP_ASK_PICKUP_MS: 5000, UP_ASK_HOLD_MS: 60, showMain: () => {}, draftMainWin: () => w, setTimeout, clearTimeout, Promise };
     const updAsk = new Function("ctx", "with (ctx) { " + UA + "\n return updAsk; }")(ctx);
     const p = updAsk("trading", {}); ctx._upAsk.pickedBy(wc);
     const res = await Promise.race([p, sleep(1000).then(() => "HANG")]);
@@ -413,11 +417,25 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
   { const focus = [], toggles = [];
     const env = { upPillNow: () => ({ show: true, kind: "busy", ask: false }), $: (id) => ({ id, focus: () => focus.push(id) }), busyLocked: () => true, paneSt: { side: { off: true } }, paneToggle: (k, off) => { toggles.push(k + ":" + off); env.paneSt.side.off = off; },
       busyTell: () => focus.push("told"), busySlot: () => ({}), trackFeature: () => {}, upRestartAsk: () => {} };
-    const click = new Function("env", "with (env) { " + cut(app, "function upPillClick(") + "\n return upPillClick; }")(env);
+    const click = new Function("env", "with (env) { " + cut(app, "function upPillClick(") + cut(app, "function upPillBusy(") + "\n return upPillClick; }")(env);
     click({ id: "up-rail" });
     t("細軌回合中按圓鈕:展開側欄、講原因、焦點移到列裡的圓鈕(不掉到 BODY)", toggles.join() === "side:false" && focus.join() === "told,up-pill");
     focus.length = 0; toggles.length = 0; click({ id: "up-pill" });
     t("…側欄本來就展開(按的是列裡那顆):不動側欄、不搬焦點", toggles.length === 0 && focus.join() === "told"); }
+  // ── 裝不上的位置:按圓鈕(列裡、細軌同一條路)走 updateMove,不開更新 modal ──
+  { const go = async (id, o = {}) => { const log = [];
+      const env = { upPillNow: () => ({ show: true, kind: "move", move: true, ask: !!o.ask }), $: (x) => ({ id: x, focus: () => log.push("focus:" + x) }), busyLocked: () => !!o.locked, paneSt: { side: { off: false } }, paneToggle: () => {},
+        busyTell: (_s, k) => log.push("told:" + k), busySlot: () => ({}), trackFeature: (n) => log.push(n), upRestartAsk: () => log.push("modal"), window: { blave: { updateMove: () => { log.push("move"); return o.reject ? Promise.reject(new Error("x")) : Promise.resolve(o.res); } } } };
+      new Function("env", "with (env) { " + cut(app, "function upPillClick(") + cut(app, "function upPillBusy(") + cut(app, "function upMove(") + "\n return upPillClick; }")(env)({ id });
+      for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r)); return log.join(); };
+    t("裝不上的位置按圓鈕:記 upd_move_pill、叫 updateMove,不開更新 modal、不記 upd_go_pill;細軌同;下單中同(由主行程講)", (await go("up-pill")) === "upd_move_pill,move" && (await go("up-rail")) === "upd_move_pill,move" && (await go("up-pill", { ask: true })) === "upd_move_pill,move");
+    t("…回合中是鎖:不叫 updateMove,講原因;主行程回 turn(剛好開跑):同一句;橋拋例外不往外拋", (await go("up-pill", { locked: true })) === "told:update" && (await go("up-pill", { res: "turn" })) === "upd_move_pill,move,told:update" && (await go("up-pill", { reject: true })) === "upd_move_pill,move");
+    const paint = (p, off) => { const feat = [], ls = {}; const el = () => ({ dataset: {}, setAttribute() {}, removeAttribute() {}, offsetParent: off ? null : {} }), els = { "up-pill": el(), "up-rail": el() };
+      const env = { upPillNow: () => p, $: (x) => els[x] || null, upPillLabel: () => "l", UP: {}, t: (k) => k, busyLock() {}, lsGet: (k) => ls[k], lsSet: (k, v) => { ls[k] = v; }, trackFeature: (n) => feat.push(n), UP_PILL_DAY_KEY: "a", UP_MOVE_DAY_KEY: "b", Date };
+      const f = new Function("env", "with (env) { " + cut(app, "function upPillPaint(") + "\n return upPillPaint; }")(env); f(); f(); return feat.join(); };
+    t("曝光:裝不上的位置記 upd_move_shown、一天一次,不混進 upd_pill_shown;看不到(側欄收著)不記;一般照舊", paint({ show: true, kind: "move", move: true }) === "upd_move_shown" && paint({ show: true, kind: "busy", move: true }) === "upd_move_shown" && paint({ show: true, kind: "move", move: true }, true) === "" && paint({ show: true, kind: "ready" }) === "upd_pill_shown");
+    const slot = fs.readFileSync(path.join(SHELL, "renderer", "promptslot.js"), "utf8");
+    t("圓鈕出現或消失時重算放不放得下:ResizeObserver 看 up-pill(不分是哪一種)", /new ResizeObserver\([\s\S]{0,120}\["foot-row", "side-cv", "side-note", "up-pill"\]\.forEach/.test(slot)); }
   // ── 稽核 P3-2:更新說明的第二次抓取不被 ready↔blocked 用掉(實際跑 onState + upNotesKick)──
   { const ON = cut(src, "const onState = (st) =>").replace(/^const onState = /, ""), KICK = cut(src, "function upNotesKick("), GET = cut(src, "async function upNotesGet(");
     let fetches = 0, answer = null;

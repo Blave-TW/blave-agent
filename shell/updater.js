@@ -16,6 +16,9 @@ const CHECK_EVERY_MS = 4 * 3600 * 1000;
 const FIRST_CHECK_MS = 30 * 1000;   // 啟動後先讓 app 把該做的做完
 const REFRESH_STALE_MS = 30 * 60 * 1000;   // refresh 這麼久沒有任何進度就當它卡死(Mac 交給 Squirrel 的本機 proxy 起不來時 promise 永遠不結束)
 const FAIL_STAGE ={ checking: "check", downloading: "download", staging: "staging", ready: "install", blocked: "install" };
+// 這幾個位置 Squirrel 永遠暫存不了(volume = 唯讀的檔案系統,多半是磁碟映像;translocated = macOS 隔離執行的唯讀副本)。
+// other_ro 只在錯誤本身就是 readonly 時才算:access() 失敗與 permission 類訊息都可能是 TCC 或暫存目錄一時沒權限,不等於這個位置裝不了
+const RO_LOCS = ["volume", "translocated"];
 
 /* opts:{ autoUpdater, nativeUpdater, feedUrl, currentVersion, isTrading(), onState(state), setTimer?, log?, busy()?, now()? }
    busy() = 有人正要裝(停單並更新收工中、閒著自動裝準備中、確認框開著):這時已下載的那版不准被換掉
@@ -35,13 +38,19 @@ function createUpdater(opts) {
   const timer = opts.setTimer || ((fn, ms) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); return t; });
   let feedUrl = opts.feedUrl || null;
   let state = { phase: feedUrl ? "idle" : "off", version: null, percent: null, error: null }, started = false, pushed = null, refreshing = false, refreshAt = 0;
+  // lastErr:上一個處理過的 error 物件(去重用)。stuck = 這一輪確定在唯讀位置暫存失敗:不再查、不再下載,畫面請用戶搬(MOVE_NEEDED)
+  let lastErr = null, stuck = false;
+  const location = () => { try { return opts.location ? opts.location() : "na"; } catch (_) { return "na"; } };
   const now = opts.now || Date.now, busy = () => !!(opts.busy && opts.busy());
-  const push = () => { const ps = publicState(); pushed = ps.phase; try { opts.onState(ps); } catch (_) { /* 畫面壞掉不該影響更新 */ } };
+  const push = () => { const ps = publicState(); pushed = pushKey(ps); try { opts.onState(ps); } catch (_) { /* 畫面壞掉不該影響更新 */ } };
   const set = (patch) => { state = { ...state, ...patch }; push(); };
   // 失敗在哪一步(埋點 update_failed):階段取自出錯那一刻的 phase,不是錯誤訊息
-  const fail = (stage) => { try { if (opts.onFail) opts.onFail(stage); } catch (_) { /* 追蹤不該影響更新 */ } };
+  const fail = (stage, info) => { try { if (opts.onFail) opts.onFail(stage, info || { loc: location(), err: "none" }); } catch (_) { /* 追蹤不該影響更新 */ } };
   // 已下載的狀態每次讀都重新看一次「現在有沒有在下單」:下載完成當下在跑、之後暫停了,鈕要跟著解鎖
-  const publicState = () => ({ ...state, current: opts.currentVersion, phase: state.phase === "ready" || state.phase === "blocked" ? (opts.isTrading() ? "blocked" : "ready") : state.phase });
+  // MOVE_NEEDED 的 phase 是 error、不會變 blocked:下單中另外帶 trading,更新圓鈕的「…」看它
+  const publicState = () => ({ ...state, current: opts.currentVersion, phase: state.phase === "ready" || state.phase === "blocked" ? (opts.isTrading() ? "blocked" : "ready") : state.phase,
+    ...(stuck ? { trading: !!opts.isTrading() } : {}) });
+  const pushKey = (ps) => ps.phase + (ps.trading ? ":trading" : "");
 
   function start() {
     if (started || !feedUrl) return false;
@@ -68,16 +77,30 @@ function createUpdater(opts) {
         // 必須同步設 autoInstallOnAppQuit——發完這個事件它緊接著掛「結束時安裝」,看的就是這一刻的值
         const m = sig.verifyManifest(i, { keys: opts.signed.keys, feed: feedUrl, currentVersion: opts.currentVersion });
         au.autoInstallOnAppQuit = !m.error;
-        if (m.error) { log("downloaded update rejected: " + m.error); fail("download"); set({ phase: "error", error: "UPDATE_FAILED" }); return; }
+        if (m.error) { log("downloaded update rejected: " + m.error); fail("download", { loc: location(), err: "signature" }); set({ phase: "error", error: "UPDATE_FAILED" }); return; }
       }
       set({ phase: opts.nativeUpdater ? "staging" : "ready", version: i && i.version, percent: 100 });
     });
     if (opts.nativeUpdater) opts.nativeUpdater.on("update-downloaded", () => set({ phase: "ready", percent: 100 }));
     au.on("error", (e) => {
       if (refreshing) { log("update refresh failed, keeping " + state.version + ": " + (e && e.message)); return; }
+      /* 同一次 Squirrel 失敗會收到兩次(electron-updater 6.8.12):MacUpdater 先把原生 error 轉發一次;下載 promise 還掛著
+         nativeUpdater.once("error", reject) 時,同一個物件被 reject 進去,AppUpdater.downloadUpdate 的 dispatchError 再發一次。
+         第二次 phase 已是 error,不擋會把 INSTALL_FAILED 蓋成 UPDATE_FAILED、多記一筆 other。只認同一個物件,新的錯誤照常處理 */
+      if (e && e === lastErr) { log("update error repeated (same object), ignored"); return; }
+      lastErr = e || null;
       log("update error: " + (e && e.message));
+      if (stuck) return;   // 已經請用戶搬:之後再來的錯不蓋掉那一態(蓋成 UPDATE_FAILED 的話「檢查更新」會出現、按了卻不查)
       const installing = state.phase === "staging" || state.phase === "ready" || state.phase === "blocked";
-      fail(FAIL_STAGE[state.phase] || "other");
+      const loc = location(), err = updateErrKind(e);
+      fail(FAIL_STAGE[state.phase] || "other", { loc, err });
+      // 只在量得到唯讀時才停:暫存失敗不等於在唯讀位置(同一輪重試成功過),不在「應用程式」也不等於不可寫
+      if (state.phase === "staging" && (RO_LOCS.indexOf(loc) >= 0 || (loc === "other_ro" && err === "readonly"))) {
+        stuck = true;
+        set({ phase: "error", error: "MOVE_NEEDED" });
+        try { if (opts.onReadOnly) opts.onReadOnly(loc); } catch (_) { /* 提示壞掉不該影響更新 */ }
+        return;
+      }
       set({ phase: "error", error: installing ? "INSTALL_FAILED" : "UPDATE_FAILED" });
     });
     timer(() => check(), CHECK_EVERY_MS);
@@ -115,6 +138,7 @@ function createUpdater(opts) {
   function refresh() {
     if (busy()) return false;
     if (refreshing && now() - refreshAt < REFRESH_STALE_MS) return false;
+    lastErr = null;   // 同 check()
     if (refreshing) log("update refresh stalled, starting over");
     refreshing = true; refreshAt = now();
     const restore = () => { au.autoDownload = true; };
@@ -135,19 +159,21 @@ function createUpdater(opts) {
   }
   function check() {
     if (state.phase === "ready" || state.phase === "blocked") return feedUrl ? refresh() : false;
-    if (!feedUrl || ["checking", "downloading", "staging"].indexOf(state.phase) >= 0) return false;
+    // stuck:這次啟動的位置永遠裝不上,重下載重試只是每 4 小時再失敗一次;搬過去重開(新的一輪)才再查
+    if (stuck || !feedUrl || ["checking", "downloading", "staging"].indexOf(state.phase) >= 0) return false;
+    lastErr = null;   // 去重只管同一次失敗:electron-updater 會把失敗的 promise 快取起來,下一次檢查可能丟出同一個物件,不清就永遠停在 downloading
     // 按下去那一刻就講「檢查中」:electron-updater 的 checking-for-update 事件要等它連上 feed 才發,那之前畫面還停在舊的「已是最新版」
     set({ phase: "checking", error: null });
     // electron-updater 查 feed 失敗是先 emit error 再 reject:error 那支記過了(phase 已是 error)就不再記一次
     // 下載失敗(含驗章不過)已經由 error 事件處理過;downloadPromise 的 reject 接住,不留成 unhandled rejection
-    Promise.resolve().then(() => au.checkForUpdates()).then((r) => { if (r && r.downloadPromise) r.downloadPromise.catch(() => {}); }).catch((e) => { log("check failed: " + (e && e.message)); if (state.phase !== "error") fail("check"); set({ phase: "error", error: "CHECK_FAILED" }); });
+    Promise.resolve().then(() => au.checkForUpdates()).then((r) => { if (r && r.downloadPromise) r.downloadPromise.catch(() => {}); }).catch((e) => { log("check failed: " + (e && e.message)); if (state.phase !== "error") fail("check", { loc: location(), err: updateErrKind(e) }); set({ phase: "error", error: "CHECK_FAILED" }); });
     return true;
   }
-  /* ready ↔ blocked 只跟著下單狀態變,沒有事件會 set():選單列 5 秒那一輪叫這支,phase 跟上次推給畫面的不同才推(暫停後「…」拿掉、
+  /* ready ↔ blocked、MOVE_NEEDED 的 trading 只跟著下單狀態變,沒有事件會 set():選單列 5 秒那一輪叫這支,跟上次推給畫面的不同才推(暫停後「…」拿掉、
      開始下單後補上)。其餘 phase 都由 set() 推,這裡不管 */
   function poll() {
     const ps = publicState();
-    if ((ps.phase !== "ready" && ps.phase !== "blocked") || ps.phase === pushed) return false;
+    if ((ps.phase !== "ready" && ps.phase !== "blocked" && !stuck) || pushKey(ps) === pushed) return false;
     push();
     return true;
   }
@@ -172,18 +198,30 @@ function planRestart({ phase, turn, asking, trading }) {
   return trading ? "confirm" : "install";
 }
 
-/* 啟動時不在「應用程式」資料夾就問一次(§4;只有 macOS 打包版會遇到:Squirrel 在唯讀 / translocation 的位置裝不上)。
-   下單中不問:搬移會重開 = 停單;這次不問也不記成「不要」。
-   引擎安裝中、搬移要授權(needsAuth)也不問,這次不問也不記,下次啟動再判。
-   觀察到的事實(10-13 兩次重現):第一次安裝時按「移」,安裝永遠停在「安裝引擎 已下載 0.0 MB」、鎖檔留著、兩個殭屍子行程;
+/* 搬到「應用程式」那一問怎麼走(§4;只有 macOS 打包版會遇到:Squirrel 在唯讀 / translocation 的位置裝不上)。main.js askMoveToApps 照這張表做,
+   問之前與按「移」之後各判一次(按「移」之後一律當 manual 判)。
+   manual = 用戶自己按(關於列的連結、更新圓鈕):不看拒絕過、這一輪問過沒。其餘都是自動:按過「不要移」、這一輪問過、下單中都不跳框(Wei 12-01)。
+   回:skip | defer(自動:全部平倉中、長工作在跑、引擎在裝、回合在跑,之後同一輪補問)| ask | auth(要系統授權:只給「知道了」的提示)|
+       trading / closing / held / job / engine(manual:提示原因,不搬)| turn(manual:畫面講回覆中)
+   trading:搬移會重開 = 停單。closing:全部平倉會先掛 HALT,trading 那時是 false,但平倉行程還在送單,用的直譯器就在要被搬走的 bundle 裡。
+   held:統一／群益還有部位,結束前要先問「這幾口不會平倉」,不替用戶搬。job:回測這類長工作在跑,搬完重開就白跑。
+   引擎安裝中、搬移要授權(needsAuth)都不搬。觀察到的事實(10-13 兩次重現):第一次安裝時按「移」,安裝永遠停在「安裝引擎 已下載 0.0 MB」、鎖檔留著、兩個殭屍子行程;
    app.log 有 `cp: /Applications/Blave.app/Blave.app: Operation not permitted` 與
    `Failed to copy to applications directory even with authorization`(= 走了授權分支);預先關掉搬移就裝得完。
    機制未定案(稽核 2026-10-13 integ-0124 P1):最可能是 Electron 授權分支對 /bin/rm、/bin/cp
    各叫一次不指定 pid 的 wait(),搶走別的子行程(pip、`claude auth status`、登入 shell)的結束狀態,libuv 之後拿到 ECHILD、
-   那個子行程的 close 永遠不發。所以擋兩層:needsAuth 讓授權分支根本不會被執行(不只保 pip);installing 留著,
-   因為不必授權的成功路徑會把正在跑 pip 的那顆隨包 Python 丟進垃圾桶 */
-function shouldAskMove({ platform, packaged, inApps, declined, trading, askedThisRun, installing, needsAuth }) {
-  return platform === "darwin" && !!packaged && !inApps && !declined && !trading && !askedThisRun && !installing && !needsAuth;
+   那個子行程的 close 永遠不發。所以擋兩層:needsAuth 讓授權分支根本不會被執行(不只保 pip);engine 留著,
+   因為不必授權的成功路徑會把正在跑 pip 的那顆隨包 Python 丟進垃圾桶。背景編 .pyc 不算(enginesetup busy() 的註解):結束 app 時會被收掉 */
+function movePlan({ manual, platform, packaged, inApps, declined, askedThisRun, trading, closing, held, job, engine, turn, needsAuth }) {
+  if (platform !== "darwin" || !packaged || inApps) return "skip";
+  if (!manual && (askedThisRun || declined)) return "skip";
+  if (trading) return manual ? "trading" : "skip";
+  if (closing) return manual ? "closing" : "defer";
+  if (held) return manual ? "held" : "skip";
+  if (job) return manual ? "job" : "defer";
+  if (engine) return manual ? "engine" : "defer";
+  if (turn) return manual ? "turn" : "defer";
+  return needsAuth ? "auth" : "ask";
 }
 /* app.moveToApplicationsFolder() 會不會走授權分支。條件照抄 Electron 44.4.3 shell/browser/ui/cocoa/electron_bundle_mover.mm 的
    needAuthorization(升 Electron 時重對一次):/Applications 不可寫,或那裡已有同名 bundle 而它不可寫。判不出來一律當成要授權。
@@ -199,6 +237,33 @@ function moveAuthReason(exePath, appsDir = "/Applications") {
   } catch (_) { return "apps"; }
 }
 const moveNeedsAuth = (exePath, appsDir) => moveAuthReason(exePath, appsDir) !== null;
+
+/* app bundle 在哪(埋點 update_failed 的 loc,也是 stuck 的判準)。只有 macOS 打包版有意義,其餘 "na"。
+   translocated:路徑含 /AppTranslocation/(Gatekeeper 從隔離的位置開,唯讀掛載);apps:Electron isInApplicationsFolder;
+   volume:bundle 本身 access(W_OK) 回 EROFS(唯讀的檔案系統,Squirrel 看的也是 statfs 的 MNT_RDONLY);
+   其餘看上層資料夾可不可寫:other_writable／other_ro。/Applications 底下的 bundle 會因 App 管理保護回 EPERM,所以 apps 先判、不看權限 */
+function appLocation({ platform, packaged, exePath, inApps, access }) {
+  if (platform !== "darwin" || !packaged || typeof exePath !== "string") return "na";
+  const bundle = path.resolve(exePath, "../../..");
+  if (/\/AppTranslocation\//.test(bundle)) return "translocated";
+  if (inApps) return "apps";
+  const acc = access || ((p) => fs.accessSync(p, fs.constants.W_OK));
+  const code = (p) => { try { acc(p); return null; } catch (e) { return (e && e.code) || "ERR"; } };
+  if (code(bundle) === "EROFS") return "volume";
+  return code(path.dirname(bundle)) === null ? "other_writable" : "other_ro";
+}
+/* 更新錯誤的類型(埋點 update_failed 的 err),只送列舉、不送原文。Electron 的 autoUpdater error 帶 domain／code(Squirrel 的 NSError);
+   讀不到就比對訊息。字樣出處:Squirrel.Mac SQRLUpdater.m(SQRLUpdaterErrorReadOnlyVolume = 8,"Cannot update while running on a read-only volume")、
+   SQRLCodeSignature.m("did not pass validation"、"Could not get code signature for running application")、
+   electron-updater 的 ERR_UPDATER_INVALID_SIGNATURE。none = 呼叫端手上沒有錯誤物件(看門狗、下次啟動才發現沒換版) */
+function updateErrKind(e) {
+  if (!e) return "none";
+  const msg = String(e.message || e), dom = typeof e.domain === "string" ? e.domain : "";
+  if ((dom === "SQRLUpdaterErrorDomain" && e.code === 8) || /read-only volume/i.test(msg)) return "readonly";
+  if (dom === "SQRLCodeSignatureErrorDomain" || e.code === "ERR_UPDATER_INVALID_SIGNATURE" || /code signature|did not pass validation|invalid signature/i.test(msg)) return "signature";
+  if (/\b(EACCES|EPERM)\b|permission|not permitted/i.test(msg)) return "permission";
+  return "other";
+}
 
 /* 開發版的假更新(spec desktop-update-pill §10):開發版沒有更新來源,膠囊與更新 modal 看不到。BLAVE_DEV_FAKE_UPDATE=1 或給一個 x.y.z,
    只在沒打包時生效;打包版一律 null(包裡帶著這個變數也不會變成「有新版」)。 */
@@ -228,4 +293,4 @@ function createDevFake(opts) {
   };
 }
 
-module.exports = { createUpdater, planRestart, devFakeVersion, createDevFake, shouldAskMove, moveNeedsAuth, moveAuthReason, CHECK_EVERY_MS };
+module.exports = { createUpdater, planRestart, devFakeVersion, createDevFake, movePlan, moveNeedsAuth, moveAuthReason, appLocation, updateErrKind, CHECK_EVERY_MS };

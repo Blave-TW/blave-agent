@@ -177,7 +177,7 @@ const save = async (f) => { ctx.BOX = null; btn(f, "save").on.click(); if (ctx.B
       const log = [], OURS = "file:///app/renderer/index.html";
       const win = { url: o.url || OURS, destroyed: false, isDestroyed() { return this.destroyed; }, isMinimized: () => false, restore() {}, show() {}, focus() {}, hide() { log.push("hide"); }, close() { log.push("close"); if (ctx.closeHandler) { const e = { p: false, preventDefault() { this.p = true; } }; ctx.closeHandler(e); if (!e.p) log.push("closed"); } },
         webContents: { getURL: () => win.url, executeJavaScript: (code) => { log.push("ask"); return o.dirty === "hang" ? new Promise(() => {}) : Promise.resolve(o.dirty === true && /trUnsavedAny\(\) === true/.test(code)); } } };
-      const ctx = { phoneOn: () => false, bgHidden: false, quitCanceled: () => { ctx.draftOk = false; ctx.draftNote = false; }, quitting: false, quitConfirmed: false, quitAsking: false, moveAsking: false, draftOk: false, draftNote: false, restarting: null, hiddenSaid: true, HEADLESS: true, quitTurnBody: (n, L) => L.quitTurnBody, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: o.turn ? {} : null, turnStarting: false,
+      const ctx = { phoneOn: () => false, bgHidden: false, moveKick: () => {}, quitCanceled: () => { ctx.draftOk = false; ctx.draftNote = false; }, quitting: false, quitConfirmed: false, quitAsking: false, moveAsking: false, draftOk: false, draftNote: false, restarting: null, hiddenSaid: true, HEADLESS: true, quitTurnBody: (n, L) => L.quitTurnBody, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: o.turn ? {} : null, turnStarting: false,
         tradeMaybeLive: () => (o.live ? { venue: "binance" } : null), _tradeHost: null, _engineSetup: { busy: () => false }, twLots: () => { const z = { lots: 0, known: true }, t = o.tw || {}, pres = t.pres || z, cap = t.cap || z; return { pres, cap, held: [pres, cap].some((x) => !x.known || x.lots > 0) }; }, boxes: [], Notification: { isSupported: () => false },
         isOurPageUrl: (u) => u === OURS, BrowserWindow: { getAllWindows: () => [win] }, TT, process: { platform: "darwin" },
         setTimeout: (f) => setTimeout(f, 5), Promise, showMain() { log.push("showMain"); }, venueName: () => "Binance", cloudSt: () => null,
@@ -194,6 +194,8 @@ const save = async (f) => { ctx.BOX = null; btn(f, "save").on.click(); if (ctx.B
       ok("⑩ 關窗、有沒存的草稿:擋下、問畫面、跳「還沒儲存，要離開嗎？」;按取消就不關、draftOk 不設", blocked && r.log.join() === "ask,showMain,dialog:還沒儲存，要離開嗎？" && r.ctx.draftOk === false && r.ctx.quitAsking === false, r.log); }
     { const r = rig({ dirty: true, leave: true }); r.closeEv(); await tick();
       ok("⑩ 選「離開」:記 draftOk、真的把視窗關掉(第二次 close 不再擋)", r.ctx.draftOk === true && r.log.join() === "ask,showMain,dialog:還沒儲存，要離開嗎？,close,closed", r.log); }
+    { const r = rig({ dirty: true }); r.ctx.moveAsking = true; const blocked = r.closeEv(); await tick();
+      ok("⑩ 搬移的框開著時關窗:擋下、不疊草稿框,把視窗帶到前面", blocked && r.log.join() === "showMain", r.log); }
     { const r = rig({ dirty: false }); r.closeEv(); await tick();
       ok("⑩ 沒有草稿:不跳框,直接關", r.log.join() === "ask,close,closed", r.log); }
     { const r = rig({ dirty: "hang" }); r.closeEv(); await tick();

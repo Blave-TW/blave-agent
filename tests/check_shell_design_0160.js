@@ -152,7 +152,7 @@ class N {
   { const btn = { id: "up-rail", title: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, after(n) { this.next = n; } }, said = [], hit = [], toggled = [];
     const c2 = { upPillNow: () => ({ show: true, kind: "ready" }), busyLocked: () => true, paneSideAuto: true, $: (id) => (id === "up-rail-why" ? btn.next || null : { focus() {} }), document: { createElement: () => ({}) },
       t: (k) => k, srSay: (s) => said.push(s), busyHit: (k) => hit.push(k), paneToggle: (...a) => toggled.push(a), paneSt: { side: { off: false } }, busyTell: () => toggled.push("tell"), busySlot: () => ({}), trackFeature() {}, upRestartAsk() {} };
-    vm.runInNewContext(cutFn(app, "upPillClick") + "\nupPillClick(btn);", Object.assign(c2, { btn }));
+    vm.runInNewContext(cutFn(app, "upPillClick") + "\n" + cutFn(app, "upPillBusy") + "\nupPillClick(btn);", Object.assign(c2, { btn }));
     ok("⑥ 代收時細軌更新圓鈕被鎖:title 與 aria-describedby 都指到 busy.update、念一次、記 lock;不展開側欄、不寫藏著的列", btn.title === "busy.update" && btn.attrs["aria-describedby"] === "up-rail-why"
       && btn.next && btn.next.textContent === "busy.update" && btn.next.className === "sr-only" && said.join() === "busy.update" && hit.join() === "update" && toggled.length === 0, { t: btn.title, toggled }); }
   ok("⑥ envPaint 在雲端沒主機(不含「準備好了」)時叫 paneSideForce", /paneSideForce\(cloud && gate && !ready\)/.test(trade)); }

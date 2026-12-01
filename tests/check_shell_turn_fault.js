@@ -518,7 +518,7 @@ const cloudState = (state) => { env.TR_BAGS.cloud.st = { cloud: { code: "OK", ma
     ok("8 定稿的兩句逐字", STR.zh["kf.cloudGated"] === "雲端主機現在不能接指令，這句沒有送出。" && STR.en["kf.cloudGated"] === "The cloud machine can't take messages right now, so this wasn't sent."
       && STR.zh["kf.net"] === "連不到模型服務，這一輪沒有跑。檢查網路後再送一次。" && STR.en["kf.net"] === "Couldn't reach the model service, so this turn didn't run. Check your connection, then send again.");
     ok("8 設定 › 隱私清單多一條講按鈕與之後那一輪(Wei 核定:拆兩條,原句不動)", STR.zh["priv.c.stuck.1"] === "回合失敗、連不上 AI、策略庫用不了的原因類別" && STR.zh["priv.c.stuck.10"] === "回合失敗的提示上按了什麼、之後那一輪有沒有成功"
-      && STR.en["priv.c.stuck.10"] === "What you pressed on a failed-turn notice, and whether the next turn worked" && /\["stuck", 10\]/.test(lineOf(app, /^const PRIV_COLLECT = [^\n]*/m))); }
+      && STR.en["priv.c.stuck.10"] === "What you pressed on a failed-turn notice, and whether the next turn worked" && /\["stuck", 11\]/.test(lineOf(app, /^const PRIV_COLLECT = [^\n]*/m))); }
 
   console.log(red ? "\n" + red + " FAILED" : "\nALL PASS");
   process.exit(red ? 1 : 0);

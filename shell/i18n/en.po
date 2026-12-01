@@ -866,6 +866,10 @@ msgstr "Language"
 msgid "up.installFailed"
 msgstr "{nv} downloaded but didn’t install. Make sure Blave is in Applications, not opened from the disk image, then check again"
 
+# 在唯讀位置(磁碟映像、隔離執行)暫存失敗,這一輪不再查(updater stuck;MOVE_NEEDED)。關於列的連結換成 tm.move.go
+msgid "up.moveNeeded"
+msgstr "Version {nv} can’t be installed from this location"
+
 # Windows 沒有「應用程式」資料夾與磁碟映像那一關;裝不上多半是安裝檔被擋或被佔用
 msgid "up.installFailed.win"
 msgstr "{nv} was downloaded but couldn’t be installed. Check again; if it still fails, download the installer from blave.org and run it"
@@ -3135,6 +3139,34 @@ msgstr "Blave is already in your Applications folder. Please open that copy inst
 msgid "tm.move.authApps"
 msgstr "Drag Blave into your Applications folder to receive updates."
 
+# 同上那種只有「知道了」的提示框(main.js askMoveToApps;updater.js movePlan)。pauseFirst(＋pauseFirstBody)= 按了「移到應用程式」時這台電腦在下單;waitEngine = 引擎還在裝
+msgid "tm.move.pauseFirst"
+msgstr "The new version can’t be installed from this location"
+
+msgid "tm.move.pauseFirstBody"
+msgstr "First pause trading on this computer, then choose Move to Applications in Settings → General."
+
+msgid "tm.move.closingBody"
+msgstr "This computer is closing positions. When it finishes, choose Move to Applications in Settings → General."
+
+# 回測、成交測試、更新績效、組合最佳化、版本還原重跑共用
+msgid "tm.move.jobBody"
+msgstr "A backtest or fill test is running on this computer. When it finishes, choose Move to Applications in Settings → General."
+
+msgid "tm.move.fail"
+msgstr "Blave couldn’t be moved. Drag it into your Applications folder yourself."
+
+# 說在平倉但常駐程式沒心跳(main.js moveClosing unsure)
+msgid "tm.move.closingUnsureBody"
+msgstr "This computer may still be closing positions, so check Auto Trading first. Try again in a few minutes, and reopen Blave if this keeps showing."
+
+# 自動那一問按了「移」、剛好有回合開始
+msgid "tm.move.turn"
+msgstr "A conversation is still replying, so Blave wasn’t moved. It will ask again next time you open it."
+
+msgid "tm.move.waitEngine"
+msgstr "This computer is still being set up. Move Blave once setup finishes."
+
 msgid "tm.evOrderErrNote"
 msgstr "The exchange rejected an order. Open Blave to see why."
 
@@ -3625,6 +3657,9 @@ msgstr "Categories only, never the content"
 
 msgid "priv.c.stuck.10"
 msgstr "What you pressed on a failed-turn notice, and whether the next turn worked"
+
+msgid "priv.c.stuck.11"
+msgstr "When an update fails: the kind of app location and error, never the path or message"
 
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"
@@ -4966,6 +5001,13 @@ msgstr "Restarting…"
 # 側欄左下的更新圓鈕(新版已暫存好;spec sidebar-conversion §3.3):滑鼠提示與 aria-label,列裡與細軌同一句。沒有版號用 up.pill;下單中字尾接「…」
 msgid "up.pill"
 msgstr "Restart to update"
+
+# 裝不上的位置(MOVE_NEEDED)時更新圓鈕的提示與可及名稱;下單中程式另接「…」
+msgid "up.pillMove"
+msgstr "Move to Applications to update"
+
+msgid "up.pillMoveV"
+msgstr "Move to Applications to update: {v}"
 
 msgid "up.pillV"
 msgstr "Restart to update: {v}"
