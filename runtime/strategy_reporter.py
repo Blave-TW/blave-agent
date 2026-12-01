@@ -1126,6 +1126,21 @@ _LIVE_CHUNK_BUDGET = int(1.5 * 1024 * 1024)
 _LIVE_STRIP_TIERS = (("candles", "panes", "trades"),
                      ("daily_dates", "daily_returns", "benchmark_band",
                       ("benchmark_bh", "series")))  # band / bh series ride on daily_dates
+# Past both tiers the weight is outside `backtest` (code up to 100k chars, scan, wf,
+# versions…), so rows shrink to the api's summary shape (agent_strategies._summary_fields),
+# which the web list already takes on every page load: a row without `code` is filled from
+# the detail the page fetched earlier, or leaves the open panel alone.
+_LIVE_SUMMARY_KEYS = ("name", "display_name", "status", "is_portfolio", "renamable", "type",
+                      "market", "market_hint", "source_marketplace_id", "symbol",
+                      "has_backtest", "has_trades")
+
+
+def _summary_row(s):
+    row = {k: s[k] for k in _LIVE_SUMMARY_KEYS if k in s}
+    bt = s.get("backtest")
+    if "symbol" not in row and isinstance(bt, dict) and bt.get("symbol"):
+        row["symbol"] = bt["symbol"]   # the web sizes 台指期 rows in lots by it
+    return row
 
 
 def live_chunk(strategies, touched=None):
@@ -1133,6 +1148,10 @@ def live_chunk(strategies, touched=None):
     turn end / after a command). Never images; the heavy backtest arrays only while the
     whole chunk stays under the /report cap — 7 strategies × 20k-candle tails = 413 and
     the workspace stopped updating (29026, 2026-08-21). Does not mutate `strategies`.
+
+    Still over the budget after both backtest tiers: the strategies this turn did not touch
+    become summary rows, then all of them. Returns None when even that does not fit — the
+    caller sends nothing rather than a body the api answers with 413.
 
     `touched` (agent_turn only): names this turn's tools touched, so the web attributes a new
     strategy to the conversation that made it rather than to whichever sid carried it first.
@@ -1164,7 +1183,12 @@ def live_chunk(strategies, touched=None):
                     if isinstance(bt.get(key), dict):
                         bt[key] = {k: v for k, v in bt[key].items() if k != sub}
                 s["backtest"] = bt
-    return chunk
+    for keep in (touched or (), ()):
+        if len(json.dumps(chunk)) <= _LIVE_CHUNK_BUDGET:
+            return chunk
+        chunk["strategies"] = [s if s.get("name") in keep else _summary_row(s)
+                               for s in chunk["strategies"]]
+    return chunk if len(json.dumps(chunk)) <= _LIVE_CHUNK_BUDGET else None
 
 
 def _list_images(name):

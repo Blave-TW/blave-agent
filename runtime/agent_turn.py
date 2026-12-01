@@ -4834,7 +4834,12 @@ def _maybe_push_strategies(sink, last_sig, include_newborn=False, touched=None):
         # silently adopting a state the workspace never received.
         print(f"[agent_turn] mid-turn strategy scan failed: {e}", file=sys.stderr)
         return last_sig
-    sink._send(strategy_reporter.live_chunk(strategies, touched=touched))
+    chunk = strategy_reporter.live_chunk(strategies, touched=touched)
+    if chunk is None:
+        # Adopt the signature anyway: a retry would rescan and fail the same way every step.
+        print("[agent_turn] strategies chunk over the /report cap, not sent", file=sys.stderr)
+    else:
+        sink._send(chunk)
     return sig
 
 
