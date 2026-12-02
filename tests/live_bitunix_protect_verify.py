@@ -7,6 +7,10 @@ Bitunix app and run it again for the other one. Read-only by default; the order 
 --trade and --confirm <today, UTC>, refuse to start unless the account is bare (no position, open
 order or TP/SL — exit 3), print the plan and wait for "y".
 
+Margin mode is the pair's own setting in the account (P0 prints it; the script never changes it):
+run once per position mode on a CROSS pair and once per mode on an ISOLATED pair. Bitunix refuses a
+margin-mode change while the pair has a position or an order.
+
 The key must be bound to no running Blave machine: that machine's reconciler would trade on the
 same account while this runs.
 
@@ -37,7 +41,8 @@ slippage on ~40 minimum orders, more when P7 retries, P6 and P7 included):
       user does in the app; same id, measured P5), then place_protective_orders → refused, no POST, no
       cancel, the list unchanged; (2) a fresh leg with a TP/SL set raw (no record: the user's), then
       the same → likewise
-  Any of these not as said is exit 4.
+  Any of these not as said is exit 4. On an ISOLATED pair P1 also reads the account row and the
+  position: the account's margin must include the position's isolated margin (equity relies on it).
 Then once, on a long:
   P5  a second position TP/SL on a position that already has Blave's — no cancel first, raw POST at
       other prices: REFUSED, IN PLACE (same id, new prices — measured 2026-12-01, one-way), REPLACED
@@ -122,6 +127,22 @@ def untouched(raised, writes, before, after):
     wrong = ([] if raised else ["it did not raise"]) + ([f"it sent {writes}"] if writes else []) \
         + ([] if after == before else [f"the list moved: {before} → {after}"])
     return "; ".join(wrong) or None
+
+
+def margin_counted(account_row, position_rows, sym):
+    """P1 on an isolated pair: does the account row's margin include the open position's isolated margin
+    (equity = available + frozen + margin + uPnL relies on it)? None = it does; else what not."""
+    try:
+        acct_margin = Decimal(str(account_row.get("margin")))
+    except Exception:
+        return f"NOT MEASURED: the account row has no margin ({account_row})"
+    iso = [p for p in position_rows if str(p.get("symbol")) == sym and str(p.get("marginMode")).upper() == "ISOLATION"]
+    if not iso:
+        return f"NOT MEASURED: no isolated position on {sym} ({[p.get('marginMode') for p in position_rows]})"
+    held = sum(Decimal(str(p.get("margin") or 0)) for p in iso)
+    if held <= 0:
+        return f"NOT MEASURED: the isolated position shows no margin ({iso})"
+    return None if acct_margin >= held else f"account margin {acct_margin} < the isolated positions' margin {held}"
 
 
 def describe(rows, pid):
@@ -395,11 +416,21 @@ def _run(a, env, say, said):
         data = data[0] if data else {}
     leverage = base.plan_leverage(data)
     available = acct.account_row(env).get("available")
-    say("PLAN", {"mode": mode, "symbol": sym, "qty": qty, "notional": qty * mark, "leverage": leverage,
+    margin_mode = str(data.get("marginMode") or "").upper() or "UNREAD"
+    say("P0 margin mode", {"symbol": sym, "margin_mode": margin_mode, "raw": lev_reply})
+    if margin_mode not in ("CROSS", "ISOLATION"):
+        say("STOP", f"the margin mode of {sym} could not be read ({margin_mode}) — the worst case is unknown")
+        return 3
+    worst = (f"CROSS margin: a liquidation can take the whole futures wallet, ~{available} USDT"
+             if margin_mode == "CROSS" else
+             f"ISOLATED margin: a liquidation takes only that position's margin, ≤ ~{2 * qty * mark / float(leverage):.2f} "
+             f"USDT at {leverage}× for 2 × the minimum")
+    say("PLAN", {"mode": mode, "margin_mode": margin_mode, "symbol": sym, "qty": qty, "notional": qty * mark,
+                 "leverage": leverage,
                  "available": available,
                  "bound": f"≤ {base.MAX_ORDER_USDT} USDT notional per order, at most 2 × the minimum held",
                  "steps": sorted(a.only) or "P1-P7", "P7": f"{a.near} {a.gap}% away, up to {a.wait} min × {a.tries} tries, {a.cells}",
-                 "worst_case": f"CROSS margin: a liquidation can take the whole futures wallet, ~{available} USDT",
+                 "worst_case": worst,
                  "note": "the key must be bound to no running Blave machine"})
     why = base.margin_check(qty * mark, leverage, available, legs_at_once=2)
     if why:
@@ -810,6 +841,12 @@ def _run(a, env, say, said):
                                                                                      sl_price=sl, tp_price=tp))
             first = stable(pid)
             sent = {k: order.format_price(env, sym, v, direction == "short") for k, v in (("sl", sl), ("tp", tp))}
+            if margin_mode == "ISOLATION":
+                row_ = acct.account_row(env)
+                rows_ = acct.position_rows(env, sym)
+                say(f"P1 {direction} isolated readings", {"account": row_, "positions": rows_,
+                                                          "equity": attempt("get_equity", lambda: acct.get_equity(env))})
+                check_step(f"P1 {direction} isolated margin counted in the account row", margin_counted(row_, rows_, sym), rows_)
             check_step(f"P1 {direction} TP/SL", None if len(first) == 1 and all(
                 same_num(first[0][k], v) for k, v in sent.items()) else f"not one TP/SL at {sent}", first)
             attempt(f"P2 {direction} add", lambda: order.place_market_order(env, sym, direction, capped(qty),

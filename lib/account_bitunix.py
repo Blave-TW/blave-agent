@@ -25,7 +25,11 @@ Bitunix facts this lib relies on (docs):
 - every error is HTTP 200 + {"code": <non-zero>, "msg"}: 10004 IP not in the key's whitelist,
   10007 signature, 403 permission, 10011 timestamp, 10005 / 10006 rate limit.
 - the futures account answers one USDT row: available / frozen (open orders) / margin
-  (positions) / crossUnrealizedPNL / isolationUnrealizedPNL / bonus. The doc's example wraps
+  (positions) / crossUnrealizedPNL / isolationUnrealizedPNL / bonus. Docs: margin = "locked as
+  margin for open positions", so an isolated position's margin is in it as well as a cross one's,
+  and its unrealized PnL is in isolationUnrealizedPNL — equity counts both. 【待】 measured on an
+  isolated pair (the account row's margin includes the isolated position's margin, read by
+  tests/live_bitunix_protect_verify.py P1); on cross it matched the app (R2). The doc's example wraps
   it in a list, the SDK reads an object — both are taken.
 - pending positions come back in BASE coin (qty), one row per leg, each with its positionId; the
   leg's side is LONG / SHORT in the docs and BUY / SELL on a live hedge account (measured) —

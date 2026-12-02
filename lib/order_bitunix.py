@@ -61,6 +61,11 @@ Other facts this lib relies on (docs, unmeasured):
 - leverage is the account's own setting (T1 read 50×, not the pair's defaultLeverage 10) and may
   differ by side (get_leverage_margin_mode answered longLeverage 50 / shortLeverage 20): this lib
   never sets it and sizes nothing off it — quantities are base coin.
+- margin mode (CROSS / ISOLATION) is a per-pair account setting (change_margin_mode; docs: refused
+  while the pair has a position or an order). An order carries no margin field and opens on the
+  pair's mode; the venue checks the margin. This lib never changes the mode and treats both alike.
+  On ISOLATION a liquidation takes that position's margin, not the wallet. 【待】 measured on an
+  isolated pair: orders, closes and TP/SL (the cross runs are T1–T13 / P1–P7).
 - an order's `price` on a MARKET order is Bitunix's protection price (T1: mark × 1.01), never the
   fill price.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
@@ -76,10 +81,11 @@ Other facts this lib relies on (docs, unmeasured):
     in the reply, the price that was not sent CLEARED. So both prices always go out together, and a
     POST is never sent over a TP/SL the user set or changed in the app (place_protective_orders).
   * A refused POST (30022 / 30023 wrong side of the mark) leaves the old one as it was.
-  Bounds: BTCUSDT, CROSS margin, MARK_PRICE, the minimum size, once per case (take-profit: one long
-  case per mode). Other symbols are not measured (expected the same: it is the position TP/SL's own
-  rule). Isolated margin is not measured, so a position on it is refused (place_protective_orders).
-  Run P7 again after Bitunix changes its TP/SL.
+  Bounds: BTCUSDT, MARK_PRICE, the minimum size, once per case (take-profit: one long case per mode),
+  measured on CROSS margin. 【待】 ISOLATED margin: the same run on an isolated pair is pending; the
+  lib treats both alike (a position TP/SL is per position, whatever its margin). Other symbols are
+  not measured (expected the same: it is the position TP/SL's own rule). Run P7 again after Bitunix
+  changes its TP/SL.
 - cancels answer successList / failureList; success "is not necessarily the success of the
   operation" (docs), so a cancel reads the order back before calling it gone.
 """
@@ -1095,12 +1101,6 @@ def _place_locked(env, symbol, vsym, direction, wanted, verify, standing):
     pid, _held_now = _leg(env, vsym, direction)
     if not pid:
         raise BitunixError(f"bitunix {vsym}: no {direction} position to protect")
-    margin = next((str(p.get("marginMode") or "").upper() for p in acct.position_rows(env, vsym)
-                   if str(p.get("positionId")) == pid), "")
-    if margin != "CROSS":
-        raise BitunixError(f"bitunix {vsym}: this position is on {margin or 'an unknown'} margin — Blave has measured "
-                           f"Bitunix's TP/SL on cross margin only, so it places none here. Nothing was sent. Switch "
-                           f"the pair to cross margin in the Bitunix app, or set the stop there yourself")
     rows, rec = _position_tpsl(env, vsym, pid), _record(pid)
     ours = rows[0] if len(rows) == 1 and _owner(rows[0], rec) == "blave" else None
     if rows:

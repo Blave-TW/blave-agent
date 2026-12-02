@@ -34,6 +34,13 @@ check(live.untouched(True, [], [ROW0], [ROW0]) is None
                                                            (True, [("CANCEL", "1")], [ROW0]), (True, [], []),
                                                            (True, [], [{**ROW0, "sl": "49"}]))),
       "P4b: passes only when the lib raised, sent nothing (no POST, no cancel) and the list stayed")
+ISO = {"symbol": "BTCUSDT", "marginMode": "ISOLATION", "margin": "0.3"}
+check(live.margin_counted({"margin": "0.3"}, [ISO], "BTCUSDT") is None
+      and live.margin_counted({"margin": "0.1"}, [ISO], "BTCUSDT").startswith("account margin")
+      and all(live.margin_counted(r, p, "BTCUSDT").startswith("NOT MEASURED") for r, p in (
+          ({}, [ISO]), ({"margin": "0.3"}, []), ({"margin": "0.3"}, [{**ISO, "marginMode": "CROSS"}]),
+          ({"margin": "0.3"}, [{**ISO, "margin": "0"}]))),
+      "P1 isolated: the account margin must cover the isolated position's margin; nothing to compare is NOT MEASURED")
 check(live.changed_in_place([ROW0], [{**ROW0, "sl": "49"}], "49") is None,
       "P4: same id, the new stop-loss, the take-profit kept")
 check(all(live.changed_in_place([ROW0], f, "49") for f in ([{**ROW0, "sl": "49", "tp": None}], [{**ROW0, "sl": "49", "id": "2"}],

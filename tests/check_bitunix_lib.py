@@ -901,11 +901,13 @@ LEGS["rows"] = []
 check("no long position" in str(place_fails(sl_price=1)), "no leg to protect: ProtectionFailed")
 LEGS["rows"] = [LONG]
 
-# isolated margin is not measured: refused, nothing sent (N2)
-for mm in ("ISOLATION", None):
-    tpsl_reset({**LONG, "marginMode": mm})
-    e = place_fails(sl_price=55000, tp_price=65000)
-    check(e and "cross margin only" in e and not posts(TP_PLACE), f"margin mode {mm}: refused, nothing sent", e)
+# an isolated position is protected like a cross one (the TP/SL is per position); the lib never
+# touches the margin mode
+tpsl_reset({**LONG, "marginMode": "ISOLATION"})
+prot = order.place_protective_orders(ENV, "BTCUSDT", "long", sl_price=55000, tp_price=65000)
+check(prot["sl"]["algoId"] == "T1" and listed() == [("T1", "55000", "65000", "0.5")]
+      and not [c for c in CALLS if "margin_mode" in c["path"] or "leverage" in c["path"]],
+      "an isolated position: TP/SL placed like on cross, nothing sent to change the margin mode or leverage", listed())
 # a refusal on an empty position leaves no record: the user's later order at the same prices stays theirs (N1)
 tpsl_reset()
 VENUE_TPSL["fault"] = lambda p: err(30023, "Trigger price for SL should be lower than mark price")
