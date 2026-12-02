@@ -363,6 +363,10 @@ def code_hash(src_bytes):
     DISPLAY_NAME line, first 16 hex chars. Truncated because the whole entry is budgeted at
     ~200 bytes (canon §9) and 64 bits is far more than "is this file still what v<N> stored"
     needs."""
+    if not isinstance(src_bytes, (bytes, bytearray)):
+        raise TypeError("code_hash takes the file's bytes — Path(...).read_bytes(), not read_text(): text "
+                        "mode turns CRLF into LF on Windows and the hash no longer matches the file. To ask "
+                        "whether a strategy file is still version N, call lib.strategy.is_version(name, N)")
     return hashlib.sha256(_HASH_NAME_LINE_RE.sub(b'', src_bytes)).hexdigest()[:16]
 
 
@@ -370,6 +374,13 @@ def hash_matches(src_bytes, stored):
     """Is `stored` (an index entry's, a preview's, a scan's code_hash) the hash of this code?
     Either form: a stamp written before the name stopped counting is the raw hash."""
     return isinstance(stored, str) and stored in (code_hash(src_bytes), raw_code_hash(src_bytes))
+
+
+def is_version(name, n):
+    """Does strategies/<name>'s file hold exactly version n's code right now (DISPLAY_NAME aside)?
+    False when there is no version n or the index is unreadable."""
+    entry = next((v for v in list_versions(name) if v.get('n') == n), None)
+    return entry is not None and hash_matches(_source(name), entry.get('code_hash'))
 
 
 def load_index(name):
