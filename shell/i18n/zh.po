@@ -87,9 +87,9 @@ msgstr "跳過"
 msgid "abfr.q"
 msgstr "先從哪個市場開始？"
 
-# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)。字句 Wei 還沒最後定,只改這一列
+# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)
 msgid "abfr.foot"
-msgstr "選了就請 agent 給三個起點。"
+msgstr "選了就請 agent 給三個起點，會用到你連接的 AI。"
 
 msgid "abfr.type"
 msgstr "我有想法，自己打"

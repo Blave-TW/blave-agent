@@ -466,7 +466,7 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     "cn.mkt.skip": ["跳過", "Skip"], "set.mkt": ["主要市場", "Main market"], "set.mkt.all": ["不指定", "No preference"] };
   ok("③ 字串逐字同 spec §10(zh／en)", Object.entries(want).every(([k, [z, e]]) => STR.zh[k] === z && STR.en[k] === e));
   ok("③ B2 字串:題目、尾註、次鈕、四個市場的起手句兩語都有;起手句是 intro.msg 前面多講市場", ["abfr.q", "abfr.foot", "abfr.type"].every((k) => !!STR.zh[k] && !!STR.en[k])
-    && STR.zh["abfr.foot"] === "選了就請 agent 給三個起點。" && ["crypto", "twstock", "txf", "usstock"].every((m) => STR.zh["abfr.msg." + m].endsWith(STR.zh["intro.msg"].replace(/^我/, "")) && !!STR.en["abfr.msg." + m]));
+    && STR.zh["abfr.foot"] === "選了就請 agent 給三個起點，會用到你連接的 AI。" && STR.en["abfr.foot"] === "Pick one and the agent will suggest three places to start, using your connected AI." && ["crypto", "twstock", "txf", "usstock"].every((m) => STR.zh["abfr.msg." + m].endsWith(STR.zh["intro.msg"].replace(/^我/, "")) && !!STR.en["abfr.msg." + m]));
   ok("③ 四格沿用 lib.mkt.*,不新增", STR.zh["lib.mkt.crypto"] === "加密" && STR.zh["lib.mkt.tw"] === "台股" && STR.zh["lib.mkt.txf"] === "台指期" && STR.zh["lib.mkt.us"] === "美股");
 
   console.log(red ? `\n${red} failed` : "\nall passed");

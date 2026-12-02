@@ -78,9 +78,9 @@ msgstr "Skip"
 msgid "abfr.q"
 msgstr "Which Market Do You Want to Start With?"
 
-# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)。字句 Wei 還沒最後定,只改這一列
+# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)
 msgid "abfr.foot"
-msgstr "Pick one and the agent will suggest three places to start."
+msgstr "Pick one and the agent will suggest three places to start, using your connected AI."
 
 msgid "abfr.type"
 msgstr "Type My Own Idea"
