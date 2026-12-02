@@ -36,10 +36,10 @@ const tr = (k, v) => { let s = STR.zh[k] || k; for (const x of Object.keys(v || 
 // 主行程那一頭:每次偵測回一個由測試決定何時 resolve 的 promise
 const IPC = { calls: 0, pending: [] };
 const window = { blave: { detectAgents: () => { IPC.calls++; return new Promise((res) => IPC.pending.push(res)); } } };
-const S = { hints: [] };
+const S = { hints: [], feat: [] };
 const R = new Function("document", "$", "t", "window", "S", `
   let loginPending = null, oauthPending = false, cur = null, localReady = false;
-  const MDL = { busy: false }, mdlPaint = () => {}, paintBlaveBtn = () => {}, connectLockPaint = () => {}, setHint = (h) => { S.hints.push(h); }, trackEvent = () => {}, laiOn = () => false;
+  const MDL = { busy: false }, mdlPaint = () => {}, paintBlaveBtn = () => {}, connectLockPaint = () => {}, setHint = (h) => { S.hints.push(h); }, trackEvent = () => {}, trackFeature = (n) => { S.feat.push(n); }, laiOn = () => false;
   const connect = (k) => { S.connected = k; }, localLogin = (k) => { S.login = k; }, codexPkgGo = (re) => { S.pkgGo = re; }, codexAutoLogin = () => {};
   ${fnOf("row")}
   ${fnOf("btn")}

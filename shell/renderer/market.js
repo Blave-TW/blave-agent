@@ -87,13 +87,13 @@ function mktPaint() {
   document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mk === MKT.v)));
   const pk = typeof PKG !== "undefined" && PKG.snap && PKG.snap.phase && PKG.snap.phase !== "idle" ? PKG.snap : null;
   const mb = (n) => (Math.max(0, Number(n) || 0) / 1e6).toFixed(1);
-  let text = null, cancel = null;
+  let text = null, cancel = null, again = false;
   if (MKT.held) text = null;
-  else if (oauthPending) { text = t("row.opened"); cancel = () => window.blave.cancelOAuth(); }
+  else if (oauthPending) { text = t("oauth.opened"); again = true; cancel = () => window.blave.cancelOAuth(); }
   else if (loginPending) { text = ROWMSG[loginPending] === "opened" ? t("row.opened") : null; cancel = () => window.blave.cancelAgentLogin(); }
   else if (pk) text = pk.phase === "download" ? t("cn.pkgDl", { a: mb(pk.bytes), b: mb(pk.total) }) : t("cn.pkgInstall");
   // 下載進度每 250 ms 推一次:字沒變就不重建(取消鈕的焦點、讀屏不被洗)
-  const w = $("cn-mkt-wait"), key = text ? text + "|" + !!cancel : "";
+  const w = $("cn-mkt-wait"), key = text ? text + "|" + !!cancel + "|" + again : "";
   if (w.dataset.k === key) return;
   w.dataset.k = key; w.textContent = "";
   if (!text) return;
@@ -101,7 +101,9 @@ function mktPaint() {
   const tx = document.createElement("span"); tx.textContent = text;
   const gap = document.createElement("span"); gap.className = "sp";
   w.append(sp, tx, gap);
-  if (cancel) { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet"; b.textContent = t("login.cancel"); b.addEventListener("click", cancel); w.appendChild(b); }
+  const act = (label, on) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet hit44"; b.textContent = label; b.addEventListener("click", on); w.appendChild(b); };
+  if (again) act(t("oauth.again"), cnAgain);
+  if (cancel) act(t("login.cancel"), cancel);
 }
 document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.addEventListener("click", () => mktPick(b.dataset.mk)));
 document.getElementById("cn-mkt-skip").addEventListener("click", () => mktPick("all"));

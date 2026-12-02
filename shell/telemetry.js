@@ -453,7 +453,10 @@ const EVENTS = {
     "vguide_shown", "vguide_expand", "vguide_full",
     // Mac 更新卡在唯讀位置(renderer/app.js;api 白名單要先上):按關於列〔移到應用程式…〕、按更新圓鈕、更新圓鈕因為這個當天第一次畫出。
     // 回合在跑時兩顆都是鎖,點了講原因,不算;這一態的圓鈕不記 upd_pill_shown／upd_go_pill
-    "upd_move_link", "upd_move_pill", "upd_move_shown"] },
+    "upd_move_link", "upd_move_pill", "upd_move_shown",
+    // 0.1.67 登入這一段(spec desktop-activation-2026-11-30 W3、W4;api 白名單要先上;接在 0.1.66 的 upd_move_shown 後):cn_shown = 連結畫面畫出來(cn_try／login_click 的分母,
+    // 本機狀態看 detect_fail 與 connect_done)、login_cn_again／login_lib_again = 連結畫面(含主要市場第二步)、策略詳情等待中重開授權頁成功
+    "cn_shown", "login_cn_again", "login_lib_again"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other

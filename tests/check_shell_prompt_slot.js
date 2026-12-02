@@ -169,7 +169,7 @@ t("§3.2 六條都成立 → 出", X.slotPhPlan(OK).draw === true);
     Object.defineProperty(ctx2, "planLoginBusy", { get: () => S.busy }); Object.defineProperty(ctx2, "oauthPending", { get: () => S.pending });
     const decl = app.match(/^const SIDE_CV = \{[\s\S]*?\n\};\n/m)[0] + app.match(/^let sideCvGone = [^\n]*\n/m)[0] + app.match(/^let sideBooted = [^\n]*\n/m)[0] + app.match(/^const SIDE_CV_DAY = [^\n]*\n/m)[0] + app.match(/^const SIDE_CV_FEATURE = [^\n]*\n/m)[0]
       + app.match(/^const AM = [^\n]*\n/m)[0] + app.match(/^const AM_USER = [^\n]*\n/m)[0] + ["amSignedIn", "amAnchor", "amIsOpen", "amMark", "amFirstPaint"].map((f) => cut(app, "function " + f + "(") + "\n").join("");
-    const F = new Function("ctx", "with (ctx) { " + decl + cut(app, "function sideCvPaint(") + "\n" + cut(app, "async function sideCvClick(") + "\n return { sideCvPaint, sideCvClick, gone: () => sideCvGone, boot: () => { sideBooted = true; }, newDay: () => { for (const k in SIDE_CV_DAY) delete SIDE_CV_DAY[k]; } }; }")(ctx2);
+    const F = new Function("ctx", "with (ctx) { " + decl + cut(app, "function sideCvPaint(") + "\n" + cut(app, "async function oauthAgain(") + "\n" + cut(app, "async function sideCvClick(") + "\n return { sideCvPaint, sideCvClick, gone: () => sideCvGone, boot: () => { sideBooted = true; }, newDay: () => { for (const k in SIDE_CV_DAY) delete SIDE_CV_DAY[k]; } }; }")(ctx2);
     ["side-cv", "side-note", "ws-conn", "rail-set"].forEach((id) => { $(id).hidden = false; $(id).attrs = {}; $(id).title = ""; });
     ["ws-conn", "rail-set"].forEach((id) => { $(id).replaceChildren(mkEl(null, "svg.ic")); }); $("side-menu").hidden = true;
     // 開機:token 讀到之前 hasToken 還是初值 false,真的 planView 會回 out(登入的人也一樣)——這時不畫、不記曝光

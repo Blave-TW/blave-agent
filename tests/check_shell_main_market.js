@@ -180,8 +180,8 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     const out = (mkt) => L.wcReco(req, { env: "local", signedIn: false, dataAccess: null, wait: false, installed: () => false, mkt });
     const txf = out("txf"), us = out("usstock"), none = out(null);
     ok("② 沒登入、主要市場=台指期、三支都要資料 → 三張都是台指期", txf.map((x) => x.id).join() === "4,5,6", txf.map((x) => x.id).join());
-    ok("② …三張按下去都先進詳情(libCta 是 signedOut,wcUse 不是 free 就走 wcDetail)", txf.every((x) => L.libCta(x, { env: "local", signedIn: false }).state === "signedOut")
-      && /const st = libCtaOf\(s\)\.state;\n\s*if \(st !== "free"\) \{ if \(st === "signedOut"\) trackFeature\("wcard_signin"\); wcDetail\(s\); return; \}/.test(read(path.join(R, "welcome.js"))));
+    ok("② …三張按下去都進詳情並直接開登入(libCta 是 signedOut → wcSignIn),其他不是 free 的只走 wcDetail", txf.every((x) => L.libCta(x, { env: "local", signedIn: false }).state === "signedOut")
+      && /const st = libCtaOf\(s\)\.state;\n\s*if \(st === "signedOut"\) \{ trackFeature\("wcard_signin"\); wcSignIn\(s\); return; \}\n\s*if \(st !== "free"\) \{ wcDetail\(s\); return; \}/.test(read(path.join(R, "welcome.js"))));
     ok("② 沒登入、主要市場=美股:美股那支排第一,補位照舊不出要資料的(台股、台指期都不補)", us[0].id === 7 && us.length === 3 && us.slice(1).every((x) => x.blave_data === "none"), us.map((x) => x.id + ":" + x.market).join());
     ok("② 沒設主要市場:照舊一張要資料的都不出", none.every((x) => x.blave_data === "none") && none.length > 0, none.map((x) => x.id).join());
     ok("② 登入、資料已含:主要市場池照樣是台指期三張", L.wcReco(req, { env: "local", signedIn: true, dataAccess: "included", wait: false, installed: () => false, mkt: "txf" }).map((x) => x.id).join() === "4,5,6"); }
@@ -201,11 +201,11 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     let onMM = null;
     const ctx = {
       document: E.doc, $: (id) => E.ids[id], t: (k) => k, trackEvent: (n, p) => E.tracked.push(n + ":" + Object.values(p).join()),
-      hasToken: !!(o && o.token), oauthPending: false, loginPending: null, ROWMSG: {}, PKG: { snap: null },
+      cnAgain: () => { E.calls.push("again"); }, hasToken: !!(o && o.token), oauthPending: false, loginPending: null, ROWMSG: {}, PKG: { snap: null },
       window: { blave: {
         mainMarket: async () => E.mainSt,
         mainMarketSet: (p) => { E.calls.push(JSON.stringify(p)); if (p.v) E.mainSt = { v: p.v, src: null, ask: false }; return Promise.resolve(E.mainSt); },
-        accountStatus: () => { E.acctAsked++; return Promise.resolve(null); }, onMainMarket: (fn) => { onMM = fn; }, cancelOAuth: () => {}, cancelAgentLogin: () => {} } },
+        accountStatus: () => { E.acctAsked++; return Promise.resolve(null); }, onMainMarket: (fn) => { onMM = fn; }, cancelOAuth: () => { E.calls.push("cancel"); }, cancelAgentLogin: () => {} } },
     };
     vm.createContext(ctx);
     vm.runInContext(msrc.replace(/^const /gm, "var ") + "\nvar enterWorkspace = function (kind, info) { if (mktHold(kind, info)) return; entered.push(kind); };", Object.assign(ctx, { entered: E.entered }));
@@ -218,7 +218,8 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("②b 新裝按下連線鈕:第二步出來、焦點在「加密」、送 shown 一次、主行程記 shown", E.ctx.MKT.on && E.ids["view-connect"].cls.has("is-mkt") && E.doc.activeElement === E.tiles[0]
       && E.tracked.join() === "mkt_q:shown" && E.calls.includes('{"shown":true}'));
     E.ctx.oauthPending = true; E.ctx.mktPaint();
-    ok("②b 等 Blave 登入:狀態行「row.opened」＋〔login.cancel〕", E.ids["cn-mkt-wait"].kids.map((k) => k.textContent).join("|") === "|row.opened||login.cancel");
+    ok("②b 等 Blave 登入:狀態行「oauth.opened」(跟〔重開授權頁〕同一個名字)＋〔oauth.again〕〔login.cancel〕(都 hit44),各走 cnAgain 與 cancelOAuth", E.ids["cn-mkt-wait"].kids.map((k) => k.textContent).join("|") === "|oauth.opened||oauth.again|login.cancel" && E.ids["cn-mkt-wait"].kids.slice(3).every((k) => k.className === "btn-quiet hit44")
+      && (E.ids["cn-mkt-wait"].kids[3].ls.click(), E.ids["cn-mkt-wait"].kids[4].ls.click(), E.calls.slice(-2).join() === "again,cancel"));
     E.tiles[2].ls.click();
     ok("②b 還沒連上先點台指期:不進門、格留按下態、送 mkt_q txf、存 { txf, fresh }", E.entered.length === 0 && E.tiles[2].attrs["aria-pressed"] === "true" && E.tiles[0].attrs["aria-pressed"] === "false"
       && E.tracked.includes("mkt_q:txf") && E.calls.includes('{"v":"txf","fresh":true}'));

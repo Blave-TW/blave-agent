@@ -48,7 +48,7 @@ function introInputs() {
     done: INTRO.done, conn, engine: INTRO.engine, acctKnown,
     fill: acctKnown && stFill({ engine: c, signedIn: tok, canRun: a ? a.can_run : null }),
     // 代下載那一兩秒(歡迎頁卡或策略庫確認後)running 還是 false:也算在跑,不然 modal 會蓋上剛確認的安裝、主鈕那句還會讓安裝送不出去
-    sent: INTRO.sent, running: (typeof csAnyTurn === "function" ? csAnyTurn() : typeof running !== "undefined" && running === true) || (typeof LIB !== "undefined" && LIB.pending.size > 0),   // 任何分頁在跑都不彈
+    sent: INTRO.sent, running: (typeof csAnyTurn === "function" ? csAnyTurn() : typeof running !== "undefined" && running === true) || (typeof LIB !== "undefined" && (LIB.pending.size > 0 || LIB.ctaFocus !== null || LIB.loginGo !== null || LIB.loginGoing)) || (typeof oauthPending !== "undefined" && oauthPending),   // 任何分頁在跑都不彈;等 Blave 登入、登入回來到接著安裝之間也算(框會蓋掉〔取消等待〕與自動安裝)
     modal: brModalOpen(), settled: introSettleWait(Date.now()) === 0, visible: document.visibilityState === "visible", check: INTRO.check,
   };
 }
