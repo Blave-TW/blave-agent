@@ -695,7 +695,8 @@ def _counts_as_reply(text):
 # 不收裸 above／以上:「站上 20MA above」「20% 以上」是正常量化用語。
 _DANGLING_REF_RE = re.compile(
     r"上面(?:已|列|提|那)|如上(?:所|述|列|表|圖|[，。,.\s]|$)|上述|前面(?:已|列|提)|以上列"
-    r"|上[面方]的?(?:按[鈕钮]|[選选][項项]|清[單单]|列表|[點点]子|方案)"
+    r"|上[面方]的?按[鈕钮]|[從从]上[面方]的?(?:[選选][項项]|清[單单]|列表|[點点]子|方案)"
+    r"|上[面方]的?(?:[選选][項项]|清[單单]|列表|[點点]子|方案)(?:[中裡里]|[^，。,.]{0,4}[選选挑])"
     r"|\b(?:listed|shown|mentioned|outlined|see|as) above|\babove (?:list|ideas|options|results)"
     r"|\b(?:buttons?|options|choices) above(?=\s*(?:[.,!?:;]|and\b|to\b|$))",
     re.I,
@@ -726,13 +727,12 @@ _REPLY_MARKER_RE = re.compile(r"<(?:await|answers)\b")
 
 
 def _may_be_reply(seg):
-    """被工具呼叫收走的一段,事後可能要當回覆接回:帶回覆標記,或比任何會命中 dangling_reference 的回覆都長。"""
-    body = visible_text(seg)
-    return bool(body) and bool(_REPLY_MARKER_RE.search(seg) or len(body) > _DANGLING_REF_MAX_CHARS)
+    """被工具呼叫收走的一段,事後可能要當回覆接回:帶回覆標記(<await>／<answers>)而且有字。"""
+    return bool(_REPLY_MARKER_RE.search(seg) and visible_text(seg))
 
 
 def recall_withdrawn_reply(final, withdrawn, had_tools):
-    """最後一段是指向「上面」的短回覆,而收走的那段(_may_be_reply 留下的)帶回覆標記或至少兩倍長 → 回傳要接回的原文
+    """最後一段是指向「上面」的短回覆,而且有帶回覆標記的段落被收走(_may_be_reply 留下的)→ 回傳要接回的原文
     (標記還在,由呼叫端照常抽);否則 None。"""
     if not withdrawn:
         return None
@@ -740,7 +740,7 @@ def recall_withdrawn_reply(final, withdrawn, had_tools):
     if not tok:
         return None
     body, short = visible_text(withdrawn), visible_text(final)
-    if not (_REPLY_MARKER_RE.search(withdrawn) or len(body) >= 2 * len(short)):
+    if body == short:  # 旁白補位已經把同一段當成最後一段
         return None
     print(f"[agent_turn] dangling_reference recalled len={len(short)} token={tok!r} back={len(body)}", file=sys.stderr)
     return strip_hallucinated_turn(withdrawn)[0].rstrip()

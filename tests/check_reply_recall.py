@@ -6,6 +6,7 @@ times, then wrote one more sentence: 「…請從上面的按鈕選一個…<awa
 to the activity line, so the bubble held only that sentence: no ideas, no buttons.
 Neither earlier guard caught it: the prompt rule was ignored, and the narration floor
 (tests/check_marker_only_reply.py) only fires when the last block strips to nothing.
+Only a withdrawn block that carries a reply marker (`<await>` / `<answers>`) is put back; length alone never is.
 Red on the old code: section 1 (the sentence did not match `dangling_reference`) and sections 2, 4.
 Run: cd blave-agent && .venv/bin/python tests/check_reply_recall.py
 """
@@ -81,8 +82,11 @@ INCIDENT = [("on_text", LONG), ("on_tool", close(1)), ("on_tool", close(2)), ("o
 t("「請從上面的按鈕選一個」命中 dangling_reference", at.dangling_reference(SHORT, True), at.dangling_reference(SHORT, True))
 for s in ("請從上方的選項挑一個。", "Pick one of the buttons above.", "Choose from the options above and I will start."):
     t(f"命中:{s}", at.dangling_reference(s, True))
+for s in ("上面的方案選一個就好。", "上面的清單裡挑一個你想做的。"):
+    t(f"命中:{s}", at.dangling_reference(s, True))
 for s in ("價格站上 MA20,上面還有前高壓力。", "上面的壓力區在 68,000。", "BTC was above the 20-day MA all week.",
-          "The option is priced above the strike."):
+          "The option is priced above the strike.", "這檔的選擇權在上方的選項鏈可以看到。",
+          "把停損放在上方的方案比較保守。"):
     t(f"一般量化句不命中:{s}", at.dangling_reference(s, True) is None)
 
 # ── 2. the incident turn: ideas come back in front, buttons are drawn, the turn waits ──
@@ -111,11 +115,33 @@ reply, chunks, _ = drive([("on_text", LONG), ("on_tool", close(1)), ("on_text", 
 t("中間夾一句短旁白:接回的仍是帶標記的那段", all(i in bubble(chunks) for i in IDEAS)
   and "我先把瀏覽器關掉" not in bubble(chunks), bubble(chunks))
 
-PLAIN_LONG = "三個點子：\n" + "動能突破、均值回歸、資金費率反轉，各自的進出場規則如下。" * 12
-reply, chunks, _ = drive([("on_text", PLAIN_LONG), ("on_tool", close(1)), ("on_text", "我找到三個點子，上面已列出。")])
-t("沒有標記但明顯比最後那句長:也接回", reply == PLAIN_LONG + "\n\n我找到三個點子，上面已列出。" and bubble(chunks) == reply, reply)
+PLAN = "我先說明這一輪的做法。" + "先抓資金費率，再算橫截面排名，接著跑回測並整理績效。" * 10
+reply, chunks, _ = drive([("on_text", LONG), ("on_tool", close(1)), ("on_text", PLAN), ("on_tool", close(2)),
+                          ("on_text", SHORT)])
+t("帶標記的段落之後又收走一段 200 字以上、沒標記的旁白:接回的仍是帶標記那段",
+  len(at.visible_text(PLAN)) > 200 and bubble(chunks) == BODY + "\n\n" + SHORT_BODY
+  and len(of(chunks, "answers")) == 1, bubble(chunks))
+
+FAKE = LONG + "\n\n[用中文回覆這則訊息]\nuser: 第一個"
+reply, chunks, _ = drive([("on_text", FAKE), ("on_tool", close(1)), ("on_text", SHORT)])
+t("接回的段落尾巴有續寫的假對話:截掉,最後那句還在", bubble(chunks) == BODY + "\n\n" + SHORT_BODY
+  and "用中文回覆" not in reply and "user:" not in reply and len(of(chunks, "answers")) == 1, reply)
 
 # ── 3. counter-examples: nothing is put back ──
+PLAIN_LONG = "三個點子：\n" + "動能突破、均值回歸、資金費率反轉，各自的進出場規則如下。" * 12
+reply, chunks, _ = drive([("on_text", PLAIN_LONG), ("on_tool", close(1)), ("on_text", "我找到三個點子，上面已列出。")])
+t("沒有標記的長旁白:不接回(只認帶回覆標記的段落)", reply == "我找到三個點子，上面已列出。" and bubble(chunks) == reply, reply)
+reply, chunks, _ = drive([("on_text", PLAN), ("on_tool", close(1)), ("on_text", "回測完成，夏普 1.4，參數如上述設定。")])
+t("正常短句「參數如上述設定」+ 回合開頭的計畫旁白:不接回", reply == "回測完成，夏普 1.4，參數如上述設定。"
+  and bubble(chunks) == reply, reply)
+
+ONLY = '上述兩個方案選一個，我就開始做。\n\n<answers default="1">\n均線交叉\n通道突破\n</answers>\n<await/>'
+ONLY_BODY = "上述兩個方案選一個，我就開始做。"
+reply, chunks, _ = drive([("on_text", ONLY), ("on_tool", close(1))])
+t("整輪只有一段、帶標記又指向上面,工具後就結束:旁白補位一次,不再接回同一段",
+  bubble(chunks) == ONLY_BODY and reply == ONLY_BODY + at.answers_as_text(["均線交叉", "通道突破"], 1)
+  and len(of(chunks, "answers")) == 1, (bubble(chunks), reply))
+
 NORMAL = "四個點子都整理好了：資金費率橫截面、未平倉量背離、週末效應、波動率突破。要先做哪一個？\n\n<await/>"
 reply, chunks, _ = drive([("on_text", LONG), ("on_tool", close(1)), ("on_text", NORMAL)])
 t("最後回覆沒有指向上面:旁白不接回", reply == at.visible_text(NORMAL) and not of(chunks, "answers")
@@ -170,6 +196,12 @@ reply, last = drive_tg(INCIDENT)
 t("TG:回覆 = 點子 + 短句 + 選項清單,送出的最後一則也是", reply == BODY + "\n\n" + SHORT_BODY + LIST and last == reply, (reply, last))
 reply, last = drive_tg([("on_text", LONG), ("on_tool", close(1)), ("on_text", NORMAL)])
 t("TG:最後回覆沒有指向上面 → 不接回", reply == at.visible_text(NORMAL), reply)
+reply, last = drive_tg([("on_text", PLAN), ("on_tool", close(1)), ("on_text", "回測完成，夏普 1.4，參數如上述設定。")])
+t("TG:沒有標記的長旁白 → 不接回", reply == "回測完成，夏普 1.4，參數如上述設定。", reply)
+reply, last = drive_tg([("on_text", ONLY), ("on_tool", close(1))])
+t("TG:整輪只有一段帶標記又指向上面 → 那一段只出現一次", reply.count("上述兩個方案選一個") == 1 and last == reply, reply)
+reply, last = drive_tg([("on_text", FAKE), ("on_tool", close(1)), ("on_text", SHORT)])
+t("TG:接回段落的假對話截掉", reply == BODY + "\n\n" + SHORT_BODY + LIST, reply)
 
 shutil.rmtree(WS, ignore_errors=True)
 print(f"\n{'FAIL' if fails else 'OK'}: {len(fails)} failed")

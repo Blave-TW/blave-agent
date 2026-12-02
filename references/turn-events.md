@@ -62,6 +62,10 @@ own copy off the code; `message` stays the redacted engine text.
   the `unknown` share of the status-line classifier without reading transcripts. The api may log it as
   a metric event; no surface displays it.
 - Both fields are additive: an older api or web ignores them.
+- Before `done`, the runtime may send one more `text` after the last block, immediately followed by a
+  `text_replace` (web / desktop): a marker-carrying block written before the last tool calls, put back
+  in front of a short closing line that only points "above". A surface that honours `text_replace`
+  shows that block first; a fold that ignores it keeps both, closing line first.
 
 ## `card` chunk (runtime → desktop stdout line only)
 
