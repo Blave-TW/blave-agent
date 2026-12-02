@@ -282,7 +282,7 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
             found = _lookup_cid(env, {**params, "clientId": used})
             if found:
                 return found
-        params["clientId"] = _retry_cid(used_cids[0], attempt)
+        params["clientId"] = _retry_cid(used_cids[0], attempt, used_cids)
         used_cids.append(params["clientId"])
         return None
 
@@ -368,11 +368,18 @@ def _send(method, path, env, params=None, retries=3, no_resend=False):
     raise last_err
 
 
-def _retry_cid(cid, attempt):
-    """A fresh clientId for a resend (Bitunix fills a reused one again): the original's stem plus
-    the attempt, kept under 32 characters and in the venue's alphabet."""
-    stem = str(cid or _cid())[:28]
-    return f"{stem}r{attempt + 1}"
+def _retry_cid(cid, attempt, used=()):
+    """A fresh clientId for a resend (Bitunix fills a reused one again). Blave's own (lib/guard.OWN_CID_RE,
+    rc + 18 digits) gets another of that form, or the orphan sweep would not know a resent limit that
+    rests; a caller's own id keeps its stem plus the attempt, under 32 characters."""
+    own = getattr(guard, "OWN_CID_RE", None)
+    if not cid or (own is not None and own.fullmatch(str(cid))):
+        fresh = _cid()
+        while fresh in used or fresh == cid:
+            time.sleep(0.000001)
+            fresh = _cid()
+        return fresh
+    return f"{str(cid)[:28]}r{attempt + 1}"
 
 
 def _lookup_cid(env, params):

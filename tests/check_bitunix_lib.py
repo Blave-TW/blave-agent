@@ -495,6 +495,23 @@ check(len(SENT_CIDS) == 2 and SENT_CIDS[0] == "rcR1" and SENT_CIDS[1] != "rcR1" 
       "a rate-limited order POST is resent under a new clientId, after looking the first one up", SENT_CIDS)
 del SENT_CIDS[:]
 first["n"] = 0
+three = {"n": 0}
+
+
+def limited_twice(p):
+    SENT_CIDS.append(p["clientId"])
+    three["n"] += 1
+    return err(10005, "Too many requests") if three["n"] < 3 else place(p)
+
+
+route("POST", PLACE, limited_twice)
+res = order.place_market_order(ENV, "BTCUSDT", "long", 0.01)
+check(len(SENT_CIDS) == 3 and len(set(SENT_CIDS)) == 3 and all(guard.OWN_CID_RE.fullmatch(c) for c in SENT_CIDS)
+      and res["executed_qty"] == 0.01,
+      "a resent Blave order keeps Blave's clientId form (rc + 18 digits), a new one each time: the orphan sweep "
+      "still knows it", SENT_CIDS)
+del SENT_CIDS[:]
+first["n"] = 0
 
 
 def limited_but_landed(p):
