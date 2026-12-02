@@ -267,7 +267,7 @@ function rest() {
   // 純邏輯:期貨磚、建金鑰網址、權限句、被拒時帶 IP
   { const C = { CAPITAL: "capital", BINANCE: "binance", PRES_LOCAL_ON: true, CAPL_LOCAL_ON: true, SINOPAC_LOCAL_ON: false, CXF: { venue: null } };   // 永豐旗標關(0.1.58 隨附、旗標關著)
     vm.createContext(C);
-    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];",
+    vm.runInContext([/const CX_VENUES = \{[\s\S]*?\};\n/.exec(trade)[0].replace("const CX_VENUES", "var CX_VENUES"), "var BITGET_VERIFIED_MODES = [];", /const BITUNIX_VERIFIED_MODES = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPresListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const cxCaplListed = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       /const cxPermKey = [^\n]*\n/.exec(trade)[0].replace("const ", "var "), /const CX_IPADD_SKIP = [^\n]*\n/.exec(trade)[0].replace("const ", "var "),
       ...["cxTwTiles", "cxKeyUrl", "cxIpAddFor", "trErrToken"].map((n) => cutFn(trade, n))].join("\n"), C);
@@ -275,11 +275,11 @@ function rest() {
     ok("③ 台灣期貨磚:Mac(不是 win32)不出磚(null → 原位講 cx.macTw);Windows 列群益、統一;雲端只列群益",
       C.cxTwTiles("local", "darwin") === null && C.cxTwTiles("local", "linux") === null && J(C.cxTwTiles("local", "win32")) === J([["capital", "cap.venue"], ["president", "pres.venue"]])
       && J(C.cxTwTiles("cloud", "darwin")) === J([["capital", "cap.venue"]]), J([C.cxTwTiles("local", "win32"), C.cxTwTiles("cloud", "darwin")]));
-    ok("③ 磚的順序 = Binance、BingX、OKX、Gate.io、Bybit、Bitget、StockCoin(同網頁 CX_VENUES、landing)", J(Object.keys(C.CX_VENUES)) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin"]));
-    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
-      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit"])
+    ok("③ 磚的順序 = Binance、BingX、OKX、Gate.io、Bybit、Bitget、StockCoin、Bitunix(同網頁 CX_VENUES、landing)", J(Object.keys(C.CX_VENUES)) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitget", "stockcoin", "bitunix"]));
+    ok("③ 建金鑰網址:Binance、BingX、OKX、Gate.io、Bybit、Bitunix 有不帶語系段的 https keyUrl;Bitget(待 Wei 定)、StockCoin 沒有(不出鈕)",
+      J(Object.keys(C.CX_VENUES).filter((id) => C.cxKeyUrl(id))) === J(["binance", "bingx", "okx", "gateio", "bybit", "bitunix"])
       && Object.keys(C.CX_VENUES).every((id) => !C.cxKeyUrl(id) || (/^https:\/\//.test(C.cxKeyUrl(id)) && !/\/(zh|en)[-_/]/i.test(C.cxKeyUrl(id)))) && C.cxKeyUrl("nope") === null);
-    ok("③ 權限句:Binance、Gate.io 講合約交易,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && ["okx", "bingx", "bybit", "bitget", "stockcoin"].every((v) => C.cxPermKey(v) === "cx.perm"));
+    ok("③ 權限句:Binance、Gate.io 講合約交易,其他講交易", C.cxPermKey("binance") === "cx.perm.futures" && C.cxPermKey("gateio") === "cx.perm.futures" && ["okx", "bingx", "bybit", "bitget", "stockcoin", "bitunix"].every((v) => C.cxPermKey(v) === "cx.perm"));
     const r = (code, reason) => ({ code, detail: { reason } });
     ok("③ 被拒時帶 IP(只有這台電腦):Binance 一律不帶(IP 在步驟 1);其他家 IP_OR_KEY／TRADING_DISABLED／REJECTED 帶,REJECTED 已講真原因的三種不帶;雲端每一家都不帶(IP 常駐步驟 1);其他錯不帶",
       ["IP_OR_KEY", "REJECTED", "TRADING_DISABLED"].every((c) => !C.cxIpAddFor(r(c, "x"), "binance", false))
