@@ -691,11 +691,14 @@ def _counts_as_reply(text):
     return bool(visible_text(text) or _EXPORT_TAG_RE.search(text or ""))
 
 
-# 回覆只剩一句「上面已列出」:內容寫在工具呼叫前(已被收去活動列)或只在思考裡。只記 log 量發生率,不改回覆。
+# 回覆只剩一句「上面已列出」:內容寫在工具呼叫前(已被收去活動列)或只在思考裡。
 # 不收裸 above／以上:「站上 20MA above」「20% 以上」是正常量化用語。
 _DANGLING_REF_RE = re.compile(
     r"上面(?:已|列|提|那)|如上(?:所|述|列|表|圖|[，。,.\s]|$)|上述|前面(?:已|列|提)|以上列"
-    r"|\b(?:listed|shown|mentioned|outlined|see|as) above|\babove (?:list|ideas|options|results)",
+    r"|上[面方]的?按[鈕钮]|[從从]上[面方]的?(?:[選选][項项]|清[單单]|列表|[點点]子|方案)"
+    r"|上[面方]的?(?:[選选][項项]|清[單单]|列表|[點点]子|方案)(?:[中裡里]|[^，。,.]{0,4}[選选挑])"
+    r"|\b(?:listed|shown|mentioned|outlined|see|as) above|\babove (?:list|ideas|options|results)"
+    r"|\b(?:buttons?|options|choices) above(?=\s*(?:[.,!?:;]|and\b|to\b|$))",
     re.I,
 )
 _DANGLING_REF_MAX_CHARS = 200
@@ -716,6 +719,31 @@ def _log_dangling_reference(reply, had_tools):
     tok = dangling_reference(reply, had_tools)
     if tok:
         print(f"[agent_turn] dangling_reference len={len(visible_text(reply))} token={tok!r}", file=sys.stderr)
+
+
+# 模型把整份回覆寫在最後幾個工具呼叫之前(on_tool 當旁白收走),收尾只補一句「請從上面的按鈕選一個」:
+# 回合結束把收走的那段接回前面。接在前面而不是取代:判錯頂多多一段旁白,不會掉字。
+_REPLY_MARKER_RE = re.compile(r"<(?:await|answers)\b")
+
+
+def _may_be_reply(seg):
+    """被工具呼叫收走的一段,事後可能要當回覆接回:帶回覆標記(<await>／<answers>)而且有字。"""
+    return bool(_REPLY_MARKER_RE.search(seg) and visible_text(seg))
+
+
+def recall_withdrawn_reply(final, withdrawn, had_tools):
+    """最後一段是指向「上面」的短回覆,而且有帶回覆標記的段落被收走(_may_be_reply 留下的)→ 回傳要接回的原文
+    (標記還在,由呼叫端照常抽);否則 None。"""
+    if not withdrawn:
+        return None
+    tok = dangling_reference(final, had_tools)
+    if not tok:
+        return None
+    body, short = visible_text(withdrawn), visible_text(final)
+    if body == short:  # 旁白補位已經把同一段當成最後一段
+        return None
+    print(f"[agent_turn] dangling_reference recalled len={len(short)} token={tok!r} back={len(body)}", file=sys.stderr)
+    return strip_hallucinated_turn(withdrawn)[0].rstrip()
 
 
 _RECONCILER_STALE_S = 300  # 同 portfolio_reporter.HEARTBEAT_STALE_S
@@ -2998,6 +3026,7 @@ class TelegramSink:
         self.streamer = TelegramStreamer(token, chat_id)
         self.pending_new_bubble = False
         self._last_status = ""
+        self._withdrawn_reply = ""
         self.typing_task = None
         self._had_tools = False
 
@@ -3021,6 +3050,8 @@ class TelegramSink:
         if self.chunk_text.strip():
             self.streamer.discard()
             self._last_status = self.chunk_text
+            if _may_be_reply(self.chunk_text):
+                self._withdrawn_reply = self.chunk_text
             self.chunk_text = ""
             self.streamer = TelegramStreamer(self.token, self.chat_id)
             self.pending_new_bubble = False
@@ -3065,11 +3096,16 @@ class TelegramSink:
         cleaned, cut = strip_hallucinated_turn(self.chunk_text)
         if cut:
             print("[agent_turn] 截掉模型續寫的假對話回合", file=sys.stderr)
+        back = recall_withdrawn_reply(cleaned, self._withdrawn_reply, self._had_tools)
+        if back:
+            cleaned = back + "\n\n" + cleaned
         # TG 面沒有建議列規則,但防禦性剝除(模型偶發混淆時 raw 標記不能露出)。
         cleaned, _ = extract_suggestions(cleaned)
         cleaned, answers, ans_default = extract_answers(cleaned)
         cleaned, _ = extract_await(cleaned)
         cleaned, _ = extract_form(cleaned, cloud=True, why=None)  # 只剝;TG 沒有卡,改用條列方案(AGENTS.md)
+        if back:
+            cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)  # 接點中間的標記剝掉後留下的空行
         cleaned += answers_as_text(answers, ans_default)  # TG 畫不出鈕:選項還原成清單
         cleaned, _ = extract_handoff(cleaned)  # 只剝;TG 沒有卡
         cleaned = _EXPORT_STRIP_RE.sub("", cleaned)
@@ -4039,6 +4075,7 @@ class WebSink:
         # inter-tool narration fragments glue into one wall when history replays.
         self._break_before_text = False
         self._last_status = ""
+        self._withdrawn_reply = ""  # 最近一段被 on_tool 收走、可能其實是回覆的原文(_may_be_reply)
         # 目前這段文字在 full_text 裡的起點。SDK 每個 block 各自一則訊息,所以
         # 「同訊息裡有沒有 tool_use」判不出旁白;真正的訊號是「這段文字後面還有沒有
         # 工具呼叫」——有就是旁白(丟去活動列),最後那段才是回覆。
@@ -4156,6 +4193,8 @@ class WebSink:
             if visible_text(seg):   # 只有標記的一段(續跑前那一則 <await/>)不能蓋掉真旁白,補位就靠它
                 self._last_status = seg
                 self._send({"type": "thinking", "text": seg})
+            if _may_be_reply(seg):
+                self._withdrawn_reply = seg
         # 這段整段被收回活動列(前端收到下面的 tool chunk 就把泡泡文字移除),
         # 還沒送出去的尾巴直接丟掉——送出去只會讓前端多刪一次。
         self._pending = ""
@@ -4282,6 +4321,14 @@ class WebSink:
         cleaned, cut = strip_hallucinated_turn(seg)
         if cut:
             print("[agent_turn] 截掉模型續寫的假對話回合", file=sys.stderr)
+        back = None if self.interrupted else recall_withdrawn_reply(cleaned, self._withdrawn_reply, bool(self._kinds))
+        if back:
+            # api 的歷史只收 text、不認 text_replace(工具 chunk 時已把那段丟掉):原文再送一次 text,重載才看得到,
+            # 那邊的順序是短句在前。畫面與這裡的回傳值由下面的 text_replace 排成收走的那段在前。
+            self._emit_text("\n\n" + back)
+            self._flush_text()
+            seg = self.full_text[self._seg_start:]
+            cleaned = back + "\n\n" + cleaned
         cleaned, suggestions = extract_suggestions(cleaned)
         cleaned, awaiting = extract_await(cleaned)
         desktop = _desktop_surface(self)
@@ -4293,6 +4340,8 @@ class WebSink:
             exports = unmarked_exports(self.started_at, getattr(self, "export_touched", None))
         cleaned = _NAV_STRIP_RE.sub("", cleaned)  # 放錯位置的標記只剝不觸發
         cleaned, answers, ans_default = extract_answers(cleaned)
+        if back:
+            cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)  # 接點中間的標記剝掉後留下的空行
         # 畫得出鈕才送 chunk(歷史另接清單,重載與手機看得到);其餘一律把選項還原進正文
         drawn = bool(answers and _answers_ok(answers) and awaiting and not form and not self.interrupted
                      and getattr(self, "answer_buttons", False))

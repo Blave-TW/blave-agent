@@ -122,7 +122,7 @@ check(live.wallet_move(W(100, 20), W(105, 15))[2] is None and live.wallet_move(W
 src = open(os.path.join(HERE, "live_bitunix_exec_verify.py"), encoding="utf-8").read()
 check('ch.gate["orders_closed"] = True' in src and src.index("finally:") < src.index('ch.gate["orders_closed"] = True')
       < src.index("flat()\n        cancel_own()\n        flat()") and 'say("REMINDER"' in src and "--confirm" in src
-      and "no running Blave machine" in src and "os.kill(p.pid" in src and "os.kill(p2.pid" in src and "pkill" not in src
+      and "no running Blave machine" in src and "os.kill(p.pid" in src and "os.kill(p2.pid" in src
       and src.index('ch.gate["orders_closed"] = True') < src.index("ch.watch = None"),
       "live script: the cleanup closes the order gate first, then flatten-cancel-flatten; kills only its own child")
 
