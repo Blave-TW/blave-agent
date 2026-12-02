@@ -129,9 +129,14 @@ _NO_KEY_HEADERS_MSG = (
 
 def _no_key_headers(r):
     """A Blave route that also takes a sign-in (token_or_api_plan_required) answers a request
-    without both key headers 422 ERR001 "Token is invalid or expired." — say what is missing."""
-    if r.status_code == 422 and 'ERR001' in r.text:
-        raise DataAccessError(_NO_KEY_HEADERS_MSG)
+    without both key headers 422 ERR001 "Token is invalid or expired." — say what is missing.
+    Both keys sent and still 422 ERR001: not that case — the raw HTTPError stays visible."""
+    if r.status_code != 422 or 'ERR001' not in r.text:
+        return
+    sent = getattr(getattr(r, 'request', None), 'headers', None) or {}
+    if sent.get('api-key') and sent.get('secret-key'):
+        return
+    raise DataAccessError(_NO_KEY_HEADERS_MSG)
 
 
 def _note_clock(r, t0, t1):

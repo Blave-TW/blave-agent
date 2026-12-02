@@ -142,6 +142,19 @@ for _hdrs, _label in (({}, "headers={}"), ({"api-key": "", "secret-key": ""}, "t
     e = outcome(D._retry_get, D.BASE + "/x", headers=_hdrs)
     check(type(e) is D.DataAccessError and "api-key" in str(e) and "secret-key" in str(e)
           and _E.record(e, e.__traceback__) is None, f"422 ERR001, {_label}: DataAccessError naming the headers, not recorded")
+class _Sent:
+    def __init__(self, headers):
+        self.headers = headers
+def _r422(headers):
+    r = R(422, '{"error_code": "ERR001", "error": "Token is invalid or expired."}')
+    r.request = _Sent(headers)   # requests.Response.request.headers: what actually went out
+    return r
+D.requests.get = lambda url, *a, headers=None, **k: _r422(headers or {})
+e = outcome(D._retry_get, D.BASE + "/x", headers=KEY)
+check(type(e) is D.requests.HTTPError and "ERR001" in str(e),
+      "422 ERR001 with both keys sent: raw HTTPError (not 'headers missing' — the api changed, keep it visible)")
+e = outcome(D._retry_get, D.BASE + "/x", headers={"api-key": "k", "secret-key": ""})
+check(type(e) is D.DataAccessError, "422 ERR001 with an empty secret-key sent (request headers seen): DataAccessError")
 D.requests.get = lambda url, *a, **k: R(422, '{"error": "start must not be after end"}')
 e = outcome(D._retry_get, D.BASE + "/x", headers=KEY)
 check(type(e) is D.requests.HTTPError, "another 422 from Blave: raw HTTPError as before")
