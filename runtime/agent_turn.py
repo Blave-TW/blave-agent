@@ -3724,9 +3724,9 @@ def _strategy_run_kind(strat, mode, trading, remote):
     return ("live_tick" if live else "backtest"), _kind_obj(strat)
 
 def _redirect_dest(args):
-    """`> 檔`／`>> 檔` 的那個檔,沒有 = None(`2>/dev/null`、`>&2` 不算;引號裡的 `>` shlex 已併進別的字,不會單獨出現)。"""
+    """`> 檔`／`>> 檔` 的那個檔,沒有 = None(`2>/dev/null`、`>&2` 不算;引號裡的 `>` 見 _shell_segs)。"""
     for i, a in enumerate(args):
-        m = re.match(r"^\d?(>>?)(.*)$", a)
+        m = re.match(r"^[\d&]?(>>?)(.*)$", a)
         if not m or m.group(2).startswith("&"):
             continue
         dest = m.group(2) or (args[i + 1] if i + 1 < len(args) else "")
@@ -3740,28 +3740,168 @@ def _redirects_to_file(args):
 
 
 # 一段指令在寫檔(重導另外看):指令頭就是寫入的,與要看旗標或子指令才算寫入的
-_WRITE_HEADS = ("cp", "mv", "rm", "tee", "touch", "ln", "patch", "dd", "truncate", "install", "rsync")
-_GIT_WRITES = ("checkout", "restore", "apply", "reset", "mv", "rm", "stash", "pull", "merge", "am", "cherry-pick", "revert")
+_WRITE_HEADS = ("cp", "mv", "rm", "tee", "touch", "ln", "patch", "dd", "truncate", "install", "rsync", "sponge")
+_GIT_WRITES = ("checkout", "switch", "restore", "apply", "reset", "mv", "rm", "stash", "pull", "merge", "am", "cherry-pick", "revert")
 _XARGS_VAL_FLAGS = ("-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a")
 
 
-def _seg_write_args(head, args):
-    """這一段在寫檔:回它的參數(拿來找寫到哪);不是 = None。xargs 與 find -exec 照裡面那條指令判。"""
+_SHELLS = ("bash", "sh", "zsh")
+_QUOTED_SPECIAL = {ord(c): 0xE000 + ord(c) for c in "|;&\n<>"}   # 引號裡的這幾個字換成私用區字元,切完再換回來
+_UNQUOTE_SPECIAL = {v: k for k, v in _QUOTED_SPECIAL.items()}
+
+
+def _mask_quoted(text):
+    """引號裡與反斜線後面的 `| ; & 換行 < >` 換成私用區字元(不是切段也不是重導),註解拿掉,沒空格的重導(`a>b`)補空格。
+    雙引號裡的 `$(…)` 是指令,不換。引號沒收完(串流到一半、PowerShell 的反斜線結尾)就原樣還回:寧可多切,不藏掉後面的寫入。"""
+    out, stack, i = [], [], 0
+    while i < len(text):
+        c, q = text[i], stack[-1] if stack else ""
+        if c == "\\" and q != "'" and i + 1 < len(text):
+            out.append(" " if text[i + 1] == "\n" else c + text[i + 1].translate(_QUOTED_SPECIAL))
+            i += 2
+            continue
+        if q == "'" or (q == '"' and not text.startswith("$(", i)):
+            if c == q:
+                stack.pop()
+            out.append(c.translate(_QUOTED_SPECIAL))
+        elif q == '"':
+            stack.append("(")
+            out.append("$(")
+            i += 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;|&("):
+            i = text.find("\n", i)
+            if i < 0:
+                break
+            continue
+        else:
+            if c in "'\"" or (q == "(" and c == "("):
+                stack.append(c)
+            elif q == "(" and c == ")":
+                stack.pop()
+            out.append(c)
+        i += 1
+    if stack:
+        return text
+    return re.sub(r"(?<=[^\s\d&|;<>(])(\d*)(?=>)", r"\1 ", "".join(out))
+
+
+def _shell_segs(text):
+    """切段(認引號)成 _seg_parse 的列;`bash -c '…'` 外層照留、裡面的接著切。
+    引號裡開頭就是 `>` 的字不換回來,_redirect_dest 才不會把它當重導。"""
+    out = []
+    for seg in re.split(r"&&|\|\||[|;\n]", _mask_quoted(text)):
+        if not seg.strip():
+            continue
+        head, args, env = _seg_parse(seg)
+        args = [a if re.match(r"[\d&]?[\ue03c\ue03e]", a) else a.translate(_UNQUOTE_SPECIAL) for a in args]
+        out.append((head.translate(_UNQUOTE_SPECIAL), args, env))
+        inner = _shell_c(head, args)
+        if inner:
+            out += _shell_segs(inner)
+    return out
+
+
+def _shell_c(head, args):
+    """`bash -c '…'`／`sh -lc '…'` 裡面那段;不是 = None。"""
+    if os.path.basename(head) in _SHELLS:
+        for k, a in enumerate(args[:-1]):
+            if re.fullmatch(r"-[a-z]*c", a):
+                return args[k + 1]
+            if not a.startswith("-"):
+                break
+    return None
+
+
+def _inner_cmds(head, args):
+    """xargs、find -exec 裡面的指令(字的列);其他 = []。"""
     if head == "xargs":
         k = 0
         while k < len(args) and args[k].startswith("-"):
             k += 2 if args[k] in _XARGS_VAL_FLAGS else 1
-        inner = args[k:]
-        return _seg_write_args(os.path.basename(inner[0]), inner[1:]) if inner else None
+        return [args[k:]] if args[k:] else []
     if head == "find":
-        if "-delete" in args:
-            return args
-        for k, a in enumerate(args):
-            if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(args):
-                inner = args[k + 1:]
-                if _seg_write_args(os.path.basename(inner[0]), inner[1:]) is not None:
-                    return args
-        return None
+        return [args[k + 1:] for k, a in enumerate(args)
+                if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(args)]
+    return []
+
+
+def _peel_compound(head, args):
+    """`do sed …`、`{ mv …`、`(cp …`:剝掉前面的 shell 關鍵字與括號。"""
+    words = [head.lstrip("(")] + args
+    while words and words[0] in ("", "do", "then", "else", "{", "!"):
+        words = words[1:]
+    return (words[0].lstrip("("), words[1:]) if words else ("", [])
+
+
+# inline python 只在整理輸出(`cat x.json | python3 -c …`)還是會動到檔案:只用這些模組,而且沒有寫檔、刪檔、跑別的程式的字樣才算只讀
+_PY_READ_MODULES = {"json", "sys", "re", "csv", "math", "statistics", "collections", "itertools", "datetime",
+                    "pprint", "ast", "os", "pathlib", "glob", "pandas", "numpy"}
+_PY_IMPORT_RE = re.compile(r"(?:^|[\n;:])\s*(?:import\s+([^\n;]+)|from\s+([\w.]+)\s+import)")
+_PY_WRITE_RE = re.compile(
+    r"\bopen\((?:[^\n]*?,)?\s*(?:mode\s*=\s*)?['\"][rbt]*[wax+][bt+]*['\"]|(?<!stdout\.)\bwrite\w*\(|\bdump\("
+    r"|\.to_(?:csv|json|parquet|pickle|excel|feather|hdf|sql|html|markdown)\(|\.(?:tofile|save\w*)\("
+    r"|\.(?:unlink|rename|touch|mkdir|rmdir|chmod|symlink_to|hardlink_to)\(|\.replace\(\s*[^,()]*\)"
+    r"|\bos\.(?!path\b|listdir\b|scandir\b|walk\b|stat\b|environ\b|getenv\b|getcwd\b|sep\b)|\bfrom\s+os\s+import\b"
+    r"|\bimport\s+os\s+as\b|\bexec\(|\beval\(|__import__")
+
+
+def _py_only_reads(code):
+    mods = [m.strip().split()[0].split(".")[0] for a, b in _PY_IMPORT_RE.findall(code)
+            for m in (a or b).split(",") if m.strip()]
+    return all(m in _PY_READ_MODULES for m in mods) and not _PY_WRITE_RE.search(code)
+
+
+def _runs_unseen(head_full, args, body):
+    """這一段在跑程式,而且看不到它做了什麼(跑腳本、吃 stdin 的程式),或看得到在寫。body = heredoc 本文。
+    只整理輸出的 inline python、看版本、`bash -c` 包著的純 shell 不算。"""
+    head_full, args = _peel_compound(head_full, args)
+    head = os.path.basename(head_full)
+    inner = _inner_cmds(head, args)
+    if inner:
+        return any(_runs_unseen(w[0], w[1:], body) for w in inner)
+    if args and all(a in ("--version", "-V") for a in args):
+        return False
+    code = _shell_c(head_full, args)
+    if code is not None:
+        return any(_runs_unseen(h, a, body) for h, a, _e in _shell_segs(code))
+    if head.startswith("python") or head == "py":
+        for k, a in enumerate(args[:-1]):
+            if re.fullmatch(r"-[A-Za-z]*c", a):
+                return not _py_only_reads(args[k + 1])
+            if a == "-m" or not a.startswith("-"):
+                break
+        rest = [a for a in _non_redirect_args(args) if not a.startswith("-")]
+        if "-m" in args and rest[:1] == ["json.tool"]:
+            return len(rest) > 2   # 第二個檔名是輸出
+        if not rest and body.strip():
+            return not _py_only_reads(body)
+        return True
+    if head == "uv":
+        return args[:1] != ["pip"]
+    return head == "node" or head in _SHELLS or head_full.endswith((".py", ".sh"))
+
+
+def _git_writes(args):
+    k = 0
+    while k < len(args) and args[k].startswith("-"):
+        k += 2 if args[k] in ("-C", "-c") else 1
+    sub = args[k:k + 2]
+    return bool(sub) and sub[0] in _GIT_WRITES and sub not in (["stash", "list"], ["stash", "show"])
+
+
+def _seg_write_args(head, args):
+    """這一段在寫檔:回它的參數(拿來找寫到哪);不是 = None。xargs 與 find -exec 照裡面那條指令判。"""
+    if head == "find" and "-delete" in args:
+        return args
+    for w in _inner_cmds(head, args):
+        code = _shell_c(w[0], w[1:])
+        if code is not None:
+            if _shell_write(_shell_segs(code), WORKSPACE):
+                return args if head == "find" else []
+            continue
+        got = _seg_write_args(os.path.basename(w[0]), w[1:])
+        if got is not None:
+            return args if head == "find" else got
     if head in _WRITE_HEADS:
         return args
     if head == "sed" and any(a.startswith("--in-place") or re.match(r"-[a-zA-Z]*i", a) for a in args):
@@ -3770,7 +3910,7 @@ def _seg_write_args(head, args):
         return args
     if head in ("awk", "gawk") and any(a == "inplace" or a.startswith("-i") for a in args):
         return args
-    if head == "git" and any(a in _GIT_WRITES for a in args[:2]):
+    if head == "git" and _git_writes(args):
         return args
     return None
 
@@ -3779,6 +3919,7 @@ def _shell_write(segs, workspace):
     """任一段重導寫檔或在寫檔(複合指令、管線後段也算):(kind, obj);都沒有 = None。
     寫到 strategies/<x>/ 底下 = strategy_write;找不到寫到哪(xargs 吃 stdin)的 obj 留空。"""
     for h, args, _e in segs:
+        h, args = _peel_compound(h, args)
         dest = _redirect_dest(args)
         wargs = _seg_write_args(os.path.basename(h), args)
         if dest is None and wargs is None:
@@ -3800,7 +3941,7 @@ def _non_redirect_args(args):
         if skip:
             skip = False
             continue
-        m = re.match(r"^\d?(?:>>?|<)(&?)(.*)$", a)
+        m = re.match(r"^[\d&]?(?:>>?|<{1,3}-?)(&?)(.*)$", a)
         if m:
             skip = not m.group(2)
             continue
@@ -3831,7 +3972,7 @@ def _bash_kind(cmd, workspace, trading, remote=False):
     # 拆段前先換成 `/`(只影響判路徑用的這份;內容掃描照原文)
     pcmd = re.sub(r"\\(?=[\w.-])", "/", cmd) if _WIN_PATH_RE.search(cmd) else cmd
     shell = _strip_heredoc_bodies(pcmd)
-    segs = [_seg_parse(s) for s in re.split(r"&&|\|\||[|;\n]", shell) if s.strip()]
+    segs = _shell_segs(shell)
     env_all = {}
     for _h, _a, env in segs:
         env_all.update(env)
@@ -3930,7 +4071,10 @@ def _bash_kind(cmd, workspace, trading, remote=False):
     # 指令頭是讀(cat／ls／grep／find／awk…),後面卻有寫:重導、`; mv`、`&& cp`、`| xargs sed -i`、`-exec sed -i`。
     # 只看第一段會把寫檔報成「找檔案」,web 結果卡與並行時的電腦版結果卡也跟著不認(_touched_strategies)
     first = heads[0] if heads else ""
-    if not runs_code and first in _READ_HEADS + ("ps", "pgrep", "systemctl", "journalctl"):
+    shell_lines = set(shell.split("\n"))
+    body = "\n".join(ln for ln in pcmd.split("\n") if ln not in shell_lines)
+    unseen = any(_runs_unseen(h, args, body) for h, args, _e in segs)
+    if not unseen and first in _READ_HEADS + ("ps", "pgrep", "systemctl", "journalctl"):
         hit = _shell_write(segs, workspace)
         if hit:
             return hit
@@ -3939,6 +4083,9 @@ def _bash_kind(cmd, workspace, trading, remote=False):
         if head in ("", "cd", "export", "source", ".", "set", "echo", "sleep", "true"):
             continue
         joined = " ".join(args)
+        # 後面跑了看不到內容的程式:讀的那一段不代表整條只讀(`cat notes.md && python3 tmp/edit.py m`),_touched_strategies 才不會漏
+        if unseen and head in _READ_HEADS + ("ps", "pgrep", "systemctl", "journalctl"):
+            continue
         if (head in ("pip", "pip3", "npm", "pnpm") or (head == "uv" and args[:1] == ["pip"])) and "install" in args:
             return "install", ""
         if head in ("ps", "pgrep", "systemctl", "journalctl") or (
