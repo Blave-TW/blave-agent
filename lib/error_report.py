@@ -46,6 +46,7 @@ EXPECTED = frozenset({
     "KeyboardInterrupt", "SystemExit", "GeneratorExit",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "TwPublicUnavailable", "TwCdnUnavailable",
     "BinanceUnavailable",   # lib/data.py: Binance's 451 — the network's location is refused, nothing in lib to fix
+    "BinanceSymbolNotFound",   # lib/data.py: Binance's -1121 Invalid symbol — the caller's ticker
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "DataAccessError", "FeedNotPublished", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
     "RateLimited", "QueryInProgress", "TurnMoneyBusy",

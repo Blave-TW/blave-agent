@@ -704,7 +704,7 @@ _DATA_INERT = frozenset({
     "DataAccessError", "BatchIncomplete", "UnknownFetcher", "TwPublicUnavailable", "TwCdnUnavailable",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "FeedNotPublished", "closed_bars_only", "live_feeds",
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
-    "BinanceUnavailable",
+    "BinanceUnavailable", "BinanceSymbolNotFound",
     "us_live_strategy",
     "FEED_TIMING", "TW_FLOWS", "TWSE_INDUSTRY_NAMES", "PUBLIC_SOURCE_EN", "TW_CLOSED_TYPES",
 })

@@ -1739,6 +1739,11 @@ class BinanceUnavailable(requests.HTTPError):
     transient — no retry, no other host or key gets past it."""
 
 
+class BinanceSymbolNotFound(requests.HTTPError, LookupError):
+    """Binance has no such symbol (400, body code -1121 "Invalid symbol."). Still an HTTPError
+    with the body in its text: lib/paper_data._binance_last matches '"code":-1121' on it."""
+
+
 _BINANCE_451_MSG = ("Binance refuses requests from where this network is (HTTP 451, restricted location). "
                     "Retrying will not help; do not try another Binance host or API key. Tell the user "
                     "Binance market data cannot be reached from this network.")
@@ -1782,8 +1787,19 @@ def _binance_get(url, params, max_retries=6, timeout=30, max_wait=None):
             r.raise_for_status()
         except requests.HTTPError as exc:
             # Binance puts the reason in the body ({"code":-1121,"msg":"Invalid
-            # symbol."}); raise_for_status() alone would say only "400".
-            raise requests.HTTPError(f'{exc} — {r.text[:200]}', response=r) from exc
+            # symbol."}); raise_for_status() alone would say only "400". The code also
+            # goes outside the braces: an error report scrubs {…} bodies.
+            try:
+                code = r.json().get('code')
+            except (ValueError, AttributeError):
+                code = None
+            if code == -1121:
+                raise BinanceSymbolNotFound(
+                    f"Binance has no symbol {params.get('symbol') or params.get('symbols') or ''} "
+                    f"(binance code=-1121) — check the ticker; it may be delisted or not a USDT-M perp. "
+                    f"{r.text[:200]}", response=r) from exc
+            where = f' binance code={code}' if code is not None else ''
+            raise requests.HTTPError(f'{exc}{where} — {r.text[:200]}', response=r) from exc
         return r
     r.raise_for_status()
     return r

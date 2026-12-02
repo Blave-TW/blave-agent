@@ -141,5 +141,29 @@ check(n451 == 1, f'451 is not retried — {n451} request(s)')
 check('restricted location' in str(e451) and 'another Binance host' in str(e451),
       f'451 message tells the agent why and not to look elsewhere — {e451}')
 check(E.record(e451, e451.__traceback__) is None, '451 → error_report.record() returns None')
+
+e1121, n1121 = _raised(400, '{"code":-1121,"msg":"Invalid symbol."}')
+check(isinstance(e1121, d.BinanceSymbolNotFound) and isinstance(e1121, LookupError) and n1121 == 1,
+      f'400 -1121 → BinanceSymbolNotFound (a LookupError), one request — {type(e1121).__name__}, {n1121}')
+check(isinstance(e1121, requests.HTTPError) and '"code":-1121' in str(e1121).replace(' ', ''),
+      'still an HTTPError carrying the body: paper_data._binance_last matches "code":-1121 on it')
+check(E.record(e1121, e1121.__traceback__) is None, '-1121 → error_report.record() returns None')
+e1100, _ = _raised(400, '{"code":-1100,"msg":"Illegal characters found in parameter."}')
+check(type(e1100) is requests.HTTPError and 'binance code=-1100' in str(e1100),
+      f'another 400 stays a plain HTTPError with the code outside the braces — {e1100}')
+check(E.record(e1100, e1100.__traceback__) is not None, 'another 400 is still recorded (worth seeing)')
+from lib import paper_data as _pd
+_real_bg = d._binance_get
+d._binance_get = _real_binance_get
+_rg = d.requests.get
+d.requests.get = lambda *a, **k: _answer(400, '{"code":-1121,"msg":"Invalid symbol."}')
+try:
+    _pd._binance_last('NOPEUSDT')
+    _nl = None
+except Exception as e:  # noqa: BLE001
+    _nl = e
+finally:
+    d.requests.get, d._binance_get = _rg, _real_bg
+check(type(_nl).__name__ == '_NotListed', f'paper_data._binance_last still reads -1121 as not listed — {type(_nl).__name__}')
 print('FAILED' if fails else 'ALL PASS')
 sys.exit(1 if fails else 0)
