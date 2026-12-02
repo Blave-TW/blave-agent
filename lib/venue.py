@@ -25,6 +25,7 @@ VENUES = {
     "bybit": ("API_KEY", "SECRET_KEY"),
     "stockcoin": ("API_KEY", "SECRET_KEY"),
     "bitget": ("API_KEY", "SECRET_KEY", "PASSPHRASE"),  # classic and UTA (lib/venue_traits)
+    "bitunix": ("API_KEY", "SECRET_KEY"),
 }
 _ELSEWHERE = {
     **{v: venue_traits.get(v, "reference") for v in

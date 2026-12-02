@@ -612,7 +612,7 @@ Never wire the reconciler yourself: `manager/reconciler.py` and this module are 
 
 `lib/venue.py` — **chat-side venue bind.**
 `bind(venue_id, env)` hands a key the user pasted in chat to the platform runtime's own `.env` writer (the one the web bind uses: flock, atomic 0600 write, other-venue eviction + halt, `manager/credentials.ui.json`), so the machine ends up exactly as after a web bind.
-`env` = exactly that venue's `{ID}_API_KEY` / `{ID}_SECRET_KEY` (+ `{ID}_PASSPHRASE` for okx); ids `binance` / `bingx` / `okx` / `gateio` / `bybit` only — Taiwan brokers and paper are refused with a pointer to their own path.
+`env` = exactly that venue's `{ID}_API_KEY` / `{ID}_SECRET_KEY` (+ `{ID}_PASSPHRASE` for okx and bitget); ids `binance` / `bingx` / `okx` / `gateio` / `bybit` / `stockcoin` / `bitget` / `bitunix` only — Taiwan brokers and paper are refused with a pointer to their own path.
 Returns `{venue, written (env names), bound, evicted}` — never a value.
 Never write `.env` by hand instead: a hand-written pair is invisible to `lib/venue_wiring` and skips eviction.
 **A `binance` bind is verified with the exchange before anything is written** (the same gate the web connect flow passes through, run on this machine because the key's IP whitelist is this machine's IP): a key with neither spot nor futures trading enabled raises `ValueError` and nothing is written or evicted — as does an unreachable/unreadable answer, on purpose.
