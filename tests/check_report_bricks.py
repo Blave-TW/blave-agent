@@ -549,4 +549,14 @@ except Exception as e:  # noqa: BLE001
 d.fetch_kline_batch = _batch_before
 check(_err is None and _blocked is not None and "451" in (_blocked.skip or ""),
       f"Binance 451 → 加密晨報 skip、原因寫 451 → {_err!r} / {getattr(_blocked, 'skip', None)!r}")
+_kline_before = d.fetch_kline
+d.fetch_kline = lambda *a, **k: (_ for _ in ()).throw(d.BinanceUnavailable("451", response=None))
+try:
+    _blocked = T.symbol_brief("BTC", "2026-09-02", H, fresh=True)
+    _err = None
+except Exception as e:  # noqa: BLE001
+    _blocked, _err = None, e
+d.fetch_kline = _kline_before
+check(_err is None and _blocked is not None and "451" in (_blocked.skip or ""),
+      f"Binance 451 → 單幣報告(price_chart BTC)skip、原因寫 451 → {_err!r} / {getattr(_blocked, 'skip', None)!r}")
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)
