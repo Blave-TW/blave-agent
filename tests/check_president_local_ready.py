@@ -8,6 +8,7 @@ manager/account.json;worker ok 之後沒有東西再 kick 帳戶讀取,要等 AC
   2. local_daemon.run 把 president 的 on_ready 接到 account_kick
   3. 真的 _account_loop:派發那一輪之後,worker ok → 3 秒內再讀一次帳戶;沒有 ok 就不多讀
   4. 重開後補交憑證(secrets)或自動重生拉起的 worker:local_info 帶 worker_started_at;第一份好快照叫 on_ready 剛好一次
+  5. 沒寫過好快照就連續重生 → 起點不動;寫過好快照、外面叫起、停再開 → 重新起算
 
 Run: cd blave-agent && /usr/bin/python3 tests/check_president_local_ready.py
 """
@@ -193,13 +194,51 @@ W.respawn_at = time.time() - 1
 time.sleep(0.05)
 pc.local_tick()
 at2 = pc.local_info().get("worker_started_at")
-check("4 自動重生 → worker_started_at 更新", W.running() and W.proc.pid != W_pid and isinstance(at2, float)
+check("4 上一次寫過好快照 → 自動重生的 worker_started_at 更新", W.running() and W.proc.pid != W_pid and isinstance(at2, float)
       and isinstance(first, float) and at2 > first, (first, at2))
 _ticks()
 check("4 重生前的快照 → 不叫", kicks == [], kicks)
 _snap(True, time.time() + 1)
 _ticks()
 check("4 重生後第一份好快照 → 剛好一次", len(kicks) == 1, kicks)
+
+# 連環無聲崩潰(死掉前沒寫過好快照):寬限只算一次,不然「連接中…」與「串接失敗」來回跳(12-03 稽核 P2)
+def _die():
+    W.proc.kill()
+    W.proc.wait()
+
+
+def _respawn():
+    _die()
+    pc.local_tick()
+    W.respawn_at = time.time() - 1
+    time.sleep(0.05)
+    pc.local_tick()
+    return pc.local_info().get("worker_started_at")
+
+
+kicks.clear()
+_snap(True, t0 - 1)
+a0 = _respawn()
+chain = [_respawn() for _ in range(3)]
+check("5 沒寫過好快照就一直重生 → 起點不動", W.running() and isinstance(a0, float) and chain == [a0] * 3, (a0, chain))
+_snap(False, time.time() + 1)
+_ticks()
+check("5 …中間寫出 ok:false 不算", _respawn() == a0, a0)
+_snap(True, time.time() + 1)
+_ticks()
+check("5 這條鏈最後寫出好快照 → kick 剛好一次", len(kicks) == 1, kicks)
+_snap(True, t0 - 1)
+a1 = _respawn()
+check("5 寫過好快照之後再死 → 重新起算", isinstance(a1, float) and a1 > a0, (a0, a1))
+_die()
+W.start()   # 補交憑證、〔確認登入〕:不是自動重生
+a2 = pc.local_info().get("worker_started_at")
+check("5 沒寫過好快照、外面叫它起 → 重新起算", isinstance(a2, float) and a2 > a1, (a1, a2))
+W.stop("asked")
+W.start()
+a3 = pc.local_info().get("worker_started_at")
+check("5 手動停再開 → 重新起算", isinstance(a3, float) and a3 > a2, (a2, a3))
 W.stop("test")
 
 # 開通那條路自己 kick 過:local_tick 不再叫第二次

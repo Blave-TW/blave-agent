@@ -352,8 +352,8 @@ class _LocalWorker:
         self.proc = None
         self.wanted = False
         self.respawn_at = None
-        self.started_at = None  # this spawn (epoch s): the app's 「連接中…」 grace after a restart
-        self.kick_from = None   # = started_at until this spawn's first good snapshot kicked the account read
+        self.started_at = None  # where the app's 「連接中…」 grace starts (epoch s): the spawn; kept across a run of silent crashes
+        self.kick_from = None   # this spawn, until its first good snapshot kicked the account read
         self.lock = threading.Lock()
 
     def running(self):
@@ -363,6 +363,7 @@ class _LocalWorker:
         with self.lock:
             self.wanted, self.respawn_at = True, None
             if not self.running():
+                self.kick_from = None  # asked for (not tick's respawn): a fresh grace
                 self._spawn()
 
     def _spawn(self):
@@ -380,7 +381,10 @@ class _LocalWorker:
         with atomic_file.open_append(p["log"]) as logf:
             self.proc = subprocess.Popen([sys.executable, p["worker"]], cwd=WORKSPACE, env=_child_env(),
                                          stdout=logf, stderr=logf, **cl._child_kw(stdin=subprocess.PIPE))
-        self.started_at = self.kick_from = time.time()
+        now = time.time()
+        if self.kick_from is None:  # a respawn with no good snapshot since keeps the grace's start
+            self.started_at = now
+        self.kick_from = now
         try:  # the pipe stays open: closing it is how stop() asks first
             self.proc.stdin.write((line + "\n").encode("utf-8"))
             self.proc.stdin.flush()
@@ -499,7 +503,8 @@ def _kick_on_first_snapshot(w):
 
 def local_info():
     """The status doc's `capital_local` (the app reads whether it must re-send).
-    `worker_started_at`: the running worker's spawn (epoch s), None when none runs."""
+    `worker_started_at`: the running worker's start (epoch s; a respawn after a silent crash keeps the
+    first one's), None when none runs."""
     w = _LOCAL["worker"]
     running = w.running()
     return {"secrets": _LOCAL["secrets"] is not None, "worker_running": running,

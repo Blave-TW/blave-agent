@@ -197,8 +197,8 @@ function trCaplBooting(r, nowMs) {
   return !!w && typeof w === "object" && trTwRestarting(r, "capital", w, r.capital_local, nowMs, TR_CAPL_BOOT_MS);
 }
 /* 統一、群益重開之後、worker 還沒寫出新快照:帳戶讀到的是上次留下的舊快照(同 trSpBooting)。起點 = 這支 worker 起來的時間(runtime
-   local_info 的 worker_started_at),還沒起或舊 runtime 不帶就從畫面載入(TR_SP_T0)算。只認舊快照那一種原文:worker 起不來會自己重起、起點一直往後,
-   它寫出的失敗要照講。只有這台電腦的回報帶 *_local */
+   local_info 的 worker_started_at),還沒起或舊 runtime 不帶就從畫面載入(TR_SP_T0)算。只認舊快照那一種原文:worker 自己寫出的失敗
+   要照講。沒寫過好快照就連續重生的,起點由 runtime 留在第一次。只有這台電腦的回報帶 *_local */
 const TR_TW_DOWN_RE = /^(?:president|capital) snapshot (?:stale|missing)/;
 function trTwRestarting(r, id, w, loc, nowMs, bootMs) {
   const e = loc && typeof loc === "object" && w.status === "ok" && w.wanted === true ? trLiveEntry(r, id) : null;
@@ -5467,7 +5467,8 @@ function trPaintSet() {
     else if (trErrToken(ae.msg) === "okx_account_mode") box.appendChild(errLine(t("cx.err.okxMode")));
     // 永豐:原文是 lib 的工程英文(快照過舊、get_equity 這類),換成白話一句
     else if (id === "sinopac") box.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
-    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) box.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
+    // 停掉的(status failed)重開不會起來,出口是這一列的〔繼續〕
+    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) box.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
     // 列上已有「串接失敗」記號與交易所名:這一行只留原因,有階段代碼才帶括號(設計稽核 desktop-10-08 #5)
     else box.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }

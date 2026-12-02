@@ -129,7 +129,9 @@ ok("讀帳失敗那一行:lib 標 worker 沒在跑(WORKER_DOWN)→ sp.acct.down,
   && /else if \(id === "sinopac"\) box\.appendChild\(errLine\(t\(spAcctErrKey\(ae\.msg, ro\)\)\)\);/.test(trade), downTok);
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), dc = [...S.matchAll(/"sp\.acct\.downCloud": "([^"]*)"/g)].map((m) => m[1]);
   ok("複稽 P3:雲端那句不承諾自動重啟(卡住或 timer 沒開時不成立),也不叫人重開 Blave;出口是聊天請 agent 查",
-    dc.length === 2 && dc.every((x) => !/自動重新啟動|restarts automatically|重開 Blave|reopening Blave/i.test(x)) && dc.some((x) => x.includes("agent")), dc); }
+    dc.length === 2 && dc.every((x) => !/自動重新啟動|restarts automatically|重開 Blave|reopening Blave|restarting Blave/i.test(x)) && dc.some((x) => x.includes("agent")), dc); }
+{ const S = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8") + "\nreturn STRINGS;")().en;
+  ok("en 用詞照 copy.md 用語表:order program、cloud machine(統一、群益同詞)", S["sp.acct.down"] === S["tr.acct.twDown"].replace("The {name}", "SinoPac’s") && S["sp.acct.downCloud"] === S["tr.acct.twDownCloud"].replace("The {name}", "SinoPac’s"), [S["sp.acct.down"], S["sp.acct.downCloud"]]); }
 ok("稽核 C1:雲端視角不叫人重開 Blave,講主機那一句;讀不到帳戶那句兩邊同一句",
   ctx.spAcctErrKey(downTok + " stale", true) === "sp.acct.downCloud" && ctx.spAcctErrKey(downTok + " stale", false) === "sp.acct.down"
   && ctx.spAcctErrKey("x", true) === "sp.acct.readFail");

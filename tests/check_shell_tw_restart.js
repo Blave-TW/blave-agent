@@ -66,6 +66,17 @@ for (const id of Object.keys(B)) {
     ok(`D ${id} ${lang}:過了寬限 / 雲端都是白話那一句,不出工程英文`, STR[lang]["tr.acct.twDown"] && here.includes(say("tr.acct.twDown")) && there.includes(say("tr.acct.twDownCloud"))
       && ![here, there].some((x) => /snapshot|stale|missing|get_equity|service|worker|\{name\}/.test(x)), { here, there }); }
   ok(`${id}:寬限只在這台電腦視角,雲端那一列照講失敗`, (() => { const x = zh.row(id, rep(id), "cloud"); return x.includes(STR.zh["cx.failShort"]) && !x.includes(STR.zh["cx.connecting"]); })());
+  // 停掉了(status failed):重開不會把它起來(secrets 只認 wanted + ok),出口是同一列的〔繼續〕
+  for (const [lang, w] of [["zh", zh], ["en", en]]) {
+    const name = w.t(id === "president" ? "pres.venue" : "cap.venue"), say = (k) => (STR[lang][k] || "(沒有這句)").replace("{name}", name);
+    const stop = rep(id, { worker: { status: "failed", error: "WORKER_FAILED" } }), here = w.row(id, stop), there = w.row(id, stop, "cloud");
+    ok(`停掉 ${id} ${lang}:講已停止、按鈕真的在那一列、句子裡就是那顆鈕的字,不叫人重開`, here.includes(say("tr.acct.twStopped")) && !here.includes(say("tr.acct.twDown"))
+      && here.replace(say("tr.acct.twStopped"), "").includes(STR[lang]["cap.continue"]) && say("tr.acct.twStopped").includes(STR[lang]["cap.continue"]), here);
+    ok(`停掉 ${id} ${lang}:雲端視角照舊講主機那一句`, there.includes(say("tr.acct.twDownCloud")) && !there.includes(say("tr.acct.twStopped")), there);
+    const login = w.row(id, rep(id, { worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD", wanted: false } }));
+    ok(`停掉 ${id} ${lang}:登入失敗——統一走 presLogin,群益講已停止`, id === "president" ? login.includes(STR[lang]["cx.presStopped"]) && !login.includes(say("tr.acct.twStopped")) : login.includes(say("tr.acct.twStopped")), login);
+    if (id === "capital") { w.CAPL_LOCAL_ON = false; const off = w.row(id, stop); w.CAPL_LOCAL_ON = true;
+      ok(`停掉 capital ${lang}:沒有〔繼續〕(CAPL_LOCAL_ON 關)就不叫人按`, !off.includes(say("tr.acct.twStopped")) && off.includes(say("tr.acct.twDown")), off); } }
   { const r = rep(id, { started: S - bootS() - 5, msg: "boom" }); ok(`D ${id}:別的錯誤照原句`, /boom/.test(zh.row(id, r)), zh.row(id, r)); }
 }
 // lib 的原文改字,外殼要跟著認

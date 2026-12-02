@@ -12363,6 +12363,10 @@ msgstr "主機上的永豐下單程式沒有回應。一直這樣就在聊天請
 msgid "tr.acct.twDown"
 msgstr "{name}下單程式沒有回應。重開 Blave 試試。"
 
+# 本機、下單程式停掉了(trPresStopped／trCaplStopped):重開救不回來,「」裡是同一列的 cap.continue
+msgid "tr.acct.twStopped"
+msgstr "{name}下單程式已停止。按「繼續」處理。"
+
 msgid "tr.acct.twDownCloud"
 msgstr "主機上的{name}下單程式沒有回應。一直這樣就在聊天請 agent 查。"
 
