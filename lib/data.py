@@ -119,6 +119,21 @@ def _desktop_denied(r):
         raise DataAccessError(_NO_ACCESS_MSG)
 
 
+_NO_KEY_HEADERS_MSG = (
+    "Blave answered 422 ERR001: this request carried no api-key / secret-key headers, so it was "
+    "read as a sign-in that is not there. Pass headers built as AGENTS.md › Blave API Headers says: "
+    "load_dotenv(), then {'api-key': os.environ['blave_api_key'], 'secret-key': "
+    "os.environ['blave_secret_key']}. If .env holds no Blave key, this turn has no Blave data: stop "
+    "here, do not look for credentials anywhere else.")
+
+
+def _no_key_headers(r):
+    """A Blave route that also takes a sign-in (token_or_api_plan_required) answers a request
+    without both key headers 422 ERR001 "Token is invalid or expired." — say what is missing."""
+    if r.status_code == 422 and 'ERR001' in r.text:
+        raise DataAccessError(_NO_KEY_HEADERS_MSG)
+
+
 def _note_clock(r, t0, t1):
     """The api's Date header against this machine's clock (lib/tw_clock: a clock minutes off
     holds Taiwan futures entries). A workspace without the module skips it."""
@@ -167,6 +182,7 @@ def _retry_get(url, max_retries=6, _method='get', _body_on_5xx=False, **kwargs):
         if r.status_code != 429 and r.status_code < 500:
             if blave:
                 _desktop_denied(r)
+                _no_key_headers(r)
             try:
                 r.raise_for_status()
             except requests.HTTPError as exc:
