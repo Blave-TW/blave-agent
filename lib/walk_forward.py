@@ -473,6 +473,9 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     lookback_days, step_days = int(lookback_days), int(step_days)
     windows, tail_days, total_days = _run_windows(index, lookback_days, step_days, warmup)
     n_runs = len(windows)
+    train_bars = [t1 - t0 - warmup for t0, t1, _t2 in windows]
+    print(f"Walk-forward: {n_runs} runs, training window {lookback_days}d = {min(train_bars)}–"
+          f"{max(train_bars)} bars after the {warmup}-bar warmup")
 
     # runs × rows × cols, one plane per statistic — a few hundred KB at the 40×40 cap,
     # which is what lets pass 2 report the winners' training numbers without a rerun.
@@ -493,6 +496,12 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     # scan_grid's default when no valid_fn was given and the strategy is Type A: those cells never run
     if valid_fn is None and np.ndim(probe_pos) == 1:
         cells = [c for c in cells if c[1] > c[3]]
+        if not cells:
+            raise ValueError(
+                "run_walk_forward: no combo left — with no valid_fn a Type A strategy keeps only "
+                "row > col (an entry above an exit threshold), and every cell here has row ≤ col. "
+                "Pass valid_fn, e.g. valid_fn=lambda f, sl: f < sl for a fast/slow window pair, "
+                "or valid_fn=lambda r, c: True")
     # The estimate needs one cell priced over every training window, not just the probe's signals: on a big
     # universe the pricing is most of the cost. A probe cell the Type A default skips is not that cell.
     measured = None
@@ -568,17 +577,23 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
         price_cell(i, j, result)
     result = None
 
+    # A run where no computed combo traded or held a position has nothing to pick from.
+    empty = [k for k in range(n_runs) if not np.isfinite(g_sharpe[k]).any()]
+    if empty:
+        bars = ", ".join(f"run {k + 1}: {train_bars[k]}" for k in empty[:8]) + (" …" if len(empty) > 8 else "")
+        units = (f"warmup is counted in bars ({warmup}), lookback_days in calendar days ({lookback_days}).")
+        if len(empty) == n_runs:
+            raise ValueError(
+                f"run_walk_forward: none of the {len(cells)} combos computed traded or held a position in "
+                f"any of the {n_runs} training windows (bars left after warmup — {bars}). The scan ranges "
+                f"never trigger on this data: move or widen row_vals / col_vals. {units}")
+        raise ValueError(
+            f"run_walk_forward: run(s) {[k + 1 for k in empty]} — none of the {len(cells)} combos computed "
+            f"entered or held a position in that training window (bars left after warmup — {bars}); the "
+            f"other runs did. The strategy sat flat through that stretch for every combo. {units}")
     picks = []
     for k in range(n_runs):
-        try:
-            best_idx, _nbr, _br, _bc, _nbr_sharpe = find_plateau(
-                g_sharpe[k], row_vals, col_vals, window)
-        except ValueError as e:
-            # The usual cause is a training window too short to trade in, not a
-            # broken grid: lookback minus warmup leaves a handful of bars.
-            raise ValueError(f"walk_forward: run {k + 1} has no usable training window — "
-                             f"training window {lookback_days}d minus warmup {warmup} bars may be "
-                             f"too short to produce a trade; lengthen lookback_days ({e})") from e
+        best_idx, _nbr, _br, _bc, _nbr_sharpe = find_plateau(g_sharpe[k], row_vals, col_vals, window)
         picks.append((int(best_idx[0]), int(best_idx[1])))
 
     # ── pass 2: recompute the winners only, stitch their test windows ────────────

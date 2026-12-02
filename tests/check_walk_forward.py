@@ -249,6 +249,40 @@ except ValueError as e:
     check(str(WF_MIN_RUNS) in str(e) and "輪" in str(e), f"少於 {WF_MIN_RUNS} 輪要 raise 並講清楚只夠幾輪")
 check(not os.path.exists(os.path.join(short_dir, "wf.json")), "輪數不足時不寫 wf.json")
 
+# ── 訓練窗全空的訊息講事實(spec desktop-error-reports-fixes-2026-12-02 §2.2) ─────────
+def _wf_err(fn, rows, cols, **kw):
+    d = tempfile.mkdtemp(prefix="wf-empty-", dir=os.environ.get("SCRATCHPAD") or None)
+    try:
+        run_walk_forward(df, fn, rows, cols, d, row_param="A", col_param="B", fee=0.0005,
+                         lookback_days=LOOKBACK, step_days=STEP, **kw)
+        return None, d
+    except ValueError as e:
+        return str(e), d
+_n = []
+def _sma_counted(dfx, fast=5, slow=20):
+    _n.append(1)
+    f = dfx["Close"].rolling(int(fast)).mean()
+    return (f > dfx["Close"].rolling(int(slow)).mean()).astype(float)
+_msg, _d = _wf_err(_sma_counted, [3, 5, 8], [10, 20, 30], row_kw="fast", col_kw="slow", warmup=30)
+check(_msg is not None and "valid_fn" in _msg and "lookback_days" not in _msg and len(_n) == 1
+      and not os.path.exists(os.path.join(_d, "wf.json")),
+      f"窗長軸沒傳 valid_fn → 第一階段前就丟、點名 valid_fn、不怪 lookback_days → {_msg!r}, {len(_n)} 次")
+FLAT = (df.index >= df.index[100]) & (df.index <= df.index[450])
+def _flat_mid(dfx, entry_th=0.0, exit_th=0.0):
+    sig = compute_signals(dfx, entry_th, exit_th)
+    sig[FLAT] = 0.0
+    return sig
+_msg, _d = _wf_err(_flat_mid, ENTRY_VALS, EXIT_VALS, warmup=WARMUP)
+check(_msg is not None and "run(s) [2, 3, 4]" in _msg and f"run 3: {LOOKBACK - WARMUP}" in _msg
+      and f"run 4: {LOOKBACK - WARMUP}" in _msg and "calendar days" in _msg
+      and not os.path.exists(os.path.join(_d, "wf.json")),
+      f"中間一段全空手 → 列出輪號與扣暖機後剩幾根 → {_msg!r}")
+def _never(dfx, entry_th=0.0, exit_th=0.0):
+    return pd.Series(0.0, index=dfx.index)
+_msg, _ = _wf_err(_never, ENTRY_VALS, EXIT_VALS, warmup=WARMUP)
+check(_msg is not None and "any of the 7 training windows" in _msg and "row_vals / col_vals" in _msg,
+      f"每輪都空 → 講掃描範圍 → {_msg!r}")
+
 # ── 整數 numpy 軸(SMA 長度)+ valid_fn:寫檔前要轉成原生型別 ─────────────────
 def compute_sma(dfx, fast=5, slow=20):
     f = dfx["Close"].rolling(int(fast)).mean()
