@@ -108,7 +108,13 @@ try:
     T.load_pack(pack.report_id); check(False, "cross-turn load")
 except ValueError as e:
     check("earlier turn" in str(e), "publish(id) 拿到別一輪建的 pack:拒,要重建")
+    check(type(e).__name__ == "ReportRefused", f"別一輪的 pack:ReportRefused → {type(e).__name__}")
 os.environ["BLAVE_TURN_ID"] = "turn-b"
+try:
+    T.load_pack("crypto-market-2026090"); check(False, "typo id")
+except ValueError as e:
+    check(type(e).__name__ == "ReportRefused" and "no kept pack" in str(e) and pack.report_id in str(e),
+          f"打錯 id:ReportRefused,訊息列出這一輪留著的 pack id → {e}")
 os.environ.pop("BLAVE_TURN_ID")
 fetches.clear()
 T.crypto_market_brief("2026-09-02", H, fresh=False)
@@ -231,6 +237,7 @@ try:
     T.load_pack("nope-20260902"); check(False, "no pack")
 except ValueError as e:
     check("no kept pack" in str(e), "沒有留著的 pack:講清楚要先建")
+    check(type(e).__name__ == "ReportRefused", f"沒有留著的 pack:丟 ReportRefused(預期類別,不出錯誤回報)→ {type(e).__name__}")
 
 # ── 研究報告:research_pack 給一份資料,不用自己寫抓資料的腳本 ──
 

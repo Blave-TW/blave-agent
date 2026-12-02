@@ -273,23 +273,45 @@ def _publish_checklist(pack):
     return lines
 
 
+def _kept_pack_ids(RB):
+    """Report ids with a pack kept for this turn (any turn outside one), newest first — for the
+    "no kept pack" refusal, so a mistyped id shows the right one."""
+    turn, found = RB.current_turn(), []
+    try:
+        names = [n for n in os.listdir(RB._packs_dir()) if n.endswith(".json")]
+    except OSError:
+        return []
+    for n in names:
+        try:
+            doc = _report.load_json(os.path.join(RB._packs_dir(), n), encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and (not turn or doc.get("turn") == turn):
+            found.append((float(doc.get("built_at", 0) or 0), n[:-5]))
+    return [rid for _, rid in sorted(found, reverse=True)][:10]
+
+
 def load_pack(report_id):
     """The pack a template built for `report_id` in the last PACK_TTL_S (build keeps it under
-    state/report_packs/). Raises ValueError when there is none — build it again then."""
+    state/report_packs/). Raises ReportRefused (a ValueError) when there is none — build it again then."""
     from lib import report_bricks as RB
     path = os.path.join(RB._packs_dir(), f"{report_id}.json")
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
     except (OSError, ValueError):
-        raise ValueError(f"no kept pack for {report_id!r}: call the template (or build) once, then publish") from None
+        kept = _kept_pack_ids(RB)
+        raise _report.ReportRefused(
+            f"no kept pack for {report_id!r}: call the template (or build) once, then publish"
+            + (f" — packs kept this turn: {', '.join(kept)}" if kept else " — no pack is kept this turn")) from None
     import time as _time
     turn = RB.current_turn()
     if turn and doc.get("turn") != turn:
-        raise ValueError(f"the kept pack for {report_id!r} was built in an earlier turn: build it again "
-                         "(the market has moved since), then publish")
+        raise _report.ReportRefused(f"the kept pack for {report_id!r} was built in an earlier turn: build it again "
+                                    "(the market has moved since), then publish")
     if _time.time() - float(doc.get("built_at", 0)) > RB.PACK_TTL_S:
-        raise ValueError(f"the kept pack for {report_id!r} is older than {RB.PACK_TTL_S // 60} minutes: build it again")
+        raise _report.ReportRefused(f"the kept pack for {report_id!r} is older than {RB.PACK_TTL_S // 60} minutes: "
+                                    "build it again")
     return Pack.from_json(doc)
 
 
