@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.183 — 2026-12-02(寫在工具呼叫前的回覆不再被收走)
+
 - **寫在工具呼叫前的整份回覆,收尾只剩一句「請從上面的按鈕選一個」時接回來(`agent_turn.recall_withdrawn_reply`、`_may_be_reply`;`WebSink`／`LocalSink`／`TelegramSink` 的 `on_tool` 與 `finalize`)**:電腦版 12-02 實測,上網找加密策略點子那一輪,模型把四個點子＋`<answers>`＋`<await/>` 寫成一段後接三個 `browser_close`,`on_tool` 把它當旁白收進思考過程,最後再補一句短的;泡泡只有那一句,沒有點子也沒有按鈕。`_NO_NARRATION` 的規則模型沒照做,旁白補位(e2e029)只在最後一段剝完是空的才動,兩道都沒接住。現在 `on_tool` 收走的段落只要帶 `<await>`／`<answers>` 而且有字,原文另存一份(`_withdrawn_reply`,最近一段帶標記的為準,沒標記的旁白再長也不存、不會蓋掉它;`_last_status` 的語意不變);回合結束時最後一段命中 `dangling_reference`(有工具呼叫、200 字內、指向上面),就把存下的那段接在最後一段前面,再照原流程抽標記:按鈕畫得出來、`awaiting` 照標記、歷史存完整內容。接在前面不取代。純長度不算數:「參數如上述設定」這種正常短句不會把回合開頭的計畫旁白接回來。旁白補位已經把同一段當成最後一段時不再接(不然同一句出現兩次)。接回的段落先截掉續寫的假對話。被 Stop 的回合不接。`_DANGLING_REF_RE` 補「上面的／上方的按鈕」、「從上面的 選項、清單、列表、點子、方案」、這幾個詞後面四個字內接 選／挑 或緊接 中／裡,以及 `buttons／options／choices above`(事故那句原本不命中;「上方的選項鏈」「上方的方案比較保守」不命中)。契約補在 `references/turn-events.md` 的 `done` 節。接回時 log 多一行 `dangling_reference recalled`(只有長度與字樣)。網頁系 sink 另把接回的原文補送一次 `text`:api 的歷史只收 `text`、不認 `text_replace`,所以雲端網頁重載後內容都在,但順序是短句在前(畫面當下與 session.db 是點子在前);要順序一致得 api 的 fold 認 `text_replace`,另案。測試 `tests/check_reply_recall.py`(舊碼紅 14 條)。
 - **`local_daemon` 的 Bitunix 註解拿掉「外殼還沒列」那半句(只有註解,行為不變)**:放行條件照舊是 `venue_traits` 的 `bitunix` `verified_modes`;電腦版連接框何時列 Bitunix 跟外殼版本走。隨下一版 runtime 帶,不必單獨發。
 
