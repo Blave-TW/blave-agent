@@ -509,7 +509,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       /trPaintRoNote\(null\);/.test(src) && !/"tr\.ro\.note"|tr\.ro\.noteEmpty/.test(src)); }
   ok("設定 › 連線分類清乾淨:DOM、程式、字串都沒有", !/set-conn(?!ect)|data-set-cat="conn"/.test(html) && !/cxPaint\(|cxOpen\(|set-conn(?!ect)|"conn"/.test(code + app) && !/"(set\.cat\.conn|cx\.unbindHint|cx\.unbindLink|cx\.acct\.title)"/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   // 0.1.52 案一:存放說明從「金鑰存在哪?」展開列改成提示泡(觸發點=「金鑰只存在這台電腦。」)——仍然只在選了一家交易所時出現,誠實揭露那句原文要在
-  ok("金鑰存放說明(cx.lead)在金鑰欄下那句的提示泡裡,只在選了一家交易所時出現;展開列拿掉", (() => { const i = src.indexOf("  if (picked) {\n    // 步驟 1"), j = src.indexOf("box.appendChild(s2);", i), body = src.slice(i, j);
+  ok("金鑰存放說明(cx.lead)在金鑰欄下那句的提示泡裡,只在選了一家交易所時出現;展開列拿掉", (() => { const i = src.indexOf("  else if (picked) {\n    // 步驟 1"), j = src.indexOf("box.appendChild(s2);", i), body = src.slice(i, j);
     return i > 0 && j > i && /tip = trEl\("span", "tip", t\(cloud \? "cx\.leadCloud" : "cx\.lead"\)\)/.test(body) && /tip\.setAttribute\("role", "tooltip"\); tg\.setAttribute\("aria-describedby", tip\.id\);/.test(body)
       && (src.match(/"cx\.lead"/g) || []).length === 1 && !/cx\.store\.q|storeOpen/.test(src); })());
   { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8");
