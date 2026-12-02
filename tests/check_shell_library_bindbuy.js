@@ -111,7 +111,7 @@ ok("③ 付款頁開著:這支是等待態,別支不受影響", P.libCta(S(), C(
   const run = (lang, q) => { const K = { STR, E, LANG: lang, Q: q }; vm.createContext(K);
     vm.runInContext(`var Node = E, document = { createElement: (t) => new E(t), createDocumentFragment: () => new E("#frag") };
       var t = (k, v) => String(STR[LANG][k] === undefined ? "?" + k : STR[LANG][k]).replace(/\\{(\\w+)\\}/g, (m, n) => (v && v[n] != null ? v[n] : m));
-      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxUnder", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}\n${/const libMono = [^\n]*/.exec(src)[0].replace(/^const/, "var")}\n${["libRich", "libTrialDays", "libKolTag", "libStruck", "libTrialRow"].map((n) => cutFn(src, n)).join("\n")}
       var out = libTrialRow(Q);`, K); return K.out; };
   const flat = (x) => (x && x.kids ? x.kids.flatMap((k) => (k && k.tag === "#frag" ? flat(k) : [k])) : []);
   const kol = run("zh", { trialDays: 30, trialWas: 14, boost: true }), [seen, tag, sr] = flat(kol);
@@ -277,7 +277,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       ${/const libFx = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${/const libPriceText = [^\n]*/.exec(src)[0].replace(/^const/, "var")}
       ${cutFn(src, "libWalletPrice")}
-      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxLine", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}
+      ${["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxUnder", "libBbFx"].map((n) => cutFn(src, n)).join("\n")}
       ${cutFn(src, "libTwd")}
       ${cutFn(src, "libBbText")}
       ${cutFn(src, "libTrialTerms")}

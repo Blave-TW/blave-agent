@@ -194,6 +194,7 @@
 .del-body .cf-rows.bb { margin-bottom: var(--space-12); }
 .del-body .cf-row.lead dt { color: var(--ink); }
 .del-body .cf-row dd.sans { font-family: var(--font-sans); }
+.del-body .cf-row dd .cf-fx { display: block; font: 12px/1.5 var(--font-sans); color: var(--ink-3); }   /* 外語面換算:掛在它換算的那個金額底下 */
 .del-body.lines p.cf-lede { color: var(--ink); }
 .del-body.lines p.cf-due .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .lib-cta .btn-fill .spin16 { margin-right: var(--space-6); vertical-align: -3px; }
