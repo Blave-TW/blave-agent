@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.180 — 2026-12-02(desktop 0.1.66:外匯日線只能回測、存金額擋回測後改過的策略、bt_flagged chunk、live chunk 摘要列不再 413)
+
 - **外匯日線只能回測(spec agent-fx-cnstock-daily-2026-11-29;lib `fetch_forex_price` 走 blave-agent VERSION)**:`strategy_reporter._PRICE_FETCHERS` 加 `fetch_forex_price → forex`、`_MARKETS` 加 `forex`;`command_listener._fx_refusal`:選進下單設定的策略只要引用 `fetch_forex_price`(當濾網也算)就拒存,不看金額、交易所、模擬交易(`FX_NO_LIVE`);`portfolio_reporter`:用到外匯價格的策略不送 Type C 預覽與回測預覽,`strategy_quote_ccy` 對 `forex` 回貨幣對後三碼(`USDJPY=X` → JPY)。**出貨順序:api(STRATEGY_MARKETS／STRATEGY_KINDS 加 forex)→ 這版 runtime → workspace lib**;runtime 先上時沒有 fetcher 可引用,無害。測試 `tests/check_forex_daily.py`、`tests/check_price_fetchers.py`、`tests/check_tw_stock_bar_calendar.py`。
 
 - **存金額擋「程式在最後一次成功回測之後改過」的策略(`command_listener._stale_backtest_refusal`,新碼 `STALE_BACKTEST`;spec agent-no-synthetic-klines §4.3)**:被拒的回測(偷看未來、END 釘死、換月遮罩)不寫新的 stats.json,舊的 v1 還在選擇策略框裡,配了金額 live 跑的卻是被拒的 v2。這次才從沒金額變成有金額的策略,`strategy.py` 要對得上 versions index 的 `current`(或 index 裡存過的任一版,涵蓋對話裡改過名、index 還是舊雜湊的),對不上就拒;不看綁哪個所,模擬也擋。唯讀、不載入 workspace 的 `lib.strategy`(跟 `_refresh_plan`／`_file_is_version` 同一套讀法)。沒出過版本、index 讀不到、Type B 不判。網頁與電腦版畫面句同輪出,對不到的碼兩邊照原句顯示。
