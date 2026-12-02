@@ -638,7 +638,10 @@ def version_changes(name):
     write_guide() takes them: {"base": n, "changes": [{"del": [[old line, text], …],
     "add": [[line, text], …], "lines": [[start, end], …], "old_lines": [[start, end], …]}, …]}
     — `lines` / `old_lines` are the same lines as ranges, ready for a write_guide item.
-    VERSION_NOTE lines are left out."""
+    VERSION_NOTE lines are left out. No version yet → {"base": None, "changes": []} (the first
+    backtest needs no guide); an unreadable index still raises."""
+    if list_versions(name) == []:
+        return {'base': None, 'changes': []}
     base, old = _guide_base(name)
     new = _source(name).decode('utf-8', 'replace')
     a, b = old.splitlines(), new.splitlines()

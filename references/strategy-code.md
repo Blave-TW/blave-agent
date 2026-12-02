@@ -234,6 +234,7 @@ change an existing strategy's code, after the LAST edit and before the backtest:
    the file against the version your edit started from (`base` — after a restore that is the
    restored one, not the newest). `add` carries this file's line numbers, `del` the old file's;
    `lines` / `old_lines` are the same lines as ranges — an item takes them as they are.
+   `base` is `None` when the strategy has no version yet: no guide, just backtest.
 3. `write_guide(name, items)` — at most 6 items, each `{"title", "body", "lines"}` plus
    `"old_lines"` when it removes lines. It raises on a bad item; fix that item and call again.
    It returns `unexplained`: changed lines no item covers.

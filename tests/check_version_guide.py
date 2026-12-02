@@ -90,6 +90,8 @@ def blob(v):
 SRC.write_text(V1, encoding="utf-8")
 check(raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [[1, 1]]}]) is not None,
       "write_guide before any version raises (v1 needs no guide)")
+_ch0 = strategy.version_changes(NAME)
+check(_ch0 == {"base": None, "changes": []}, f"version_changes before any version → base None, no changes (got {_ch0})")
 backtest()
 check("base" not in blob(1) and "guide" not in blob(1), "v1 has no base and no guide")
 
@@ -230,6 +232,8 @@ check(strategy.version_changes(NAME)["changes"] == [], "a VERSION_NOTE-only edit
 
 # rebuilt index (corrupt index.json) keeps base/guide out of the summary
 (VDIR / "index.json").write_text("{not json")
+check(raises(strategy.version_changes, NAME) is not None,
+      "version_changes on an unreadable index.json still raises (not read as 'no version yet')")
 SRC.write_text(V2, encoding="utf-8")
 backtest()
 idx5 = json.loads((VDIR / "index.json").read_text())
