@@ -6,6 +6,7 @@
   ② 外殼(node):開著 → 兩個視角都列、兩格(沒有 passphrase)、送出 BITUNIX_* 一對、daemon trusted 收、renderer 不收;
      關著 → 不列、connectSecrets 不收、daemon 不收;解除綁定的名字一直拿得掉
   ③ 外殼與 runtime 開了、這台 workspace 的 lib 還關著(舊 workspace)→ lib 不簽章、不連網、不寫,外殼對到 NO_CHECK(叫人先更新)
+  ④ 雲端視角:api /cloud/state 的 config_supports_bitunix／bitget 不是 true → 連接框講先更新、不送
 
 不連網(socket.connect 換成會拋錯的),金鑰全是 not-a-real-*。
 跑法:cd blave-agent && .venv/bin/python tests/check_bitunix_surfaces.py
@@ -151,6 +152,29 @@ check(r is not None and r.startswith("REJECTED: bitunix did not accept this key"
 stale = shell_view(False, {"stale": "ValueError: " + (r or "")})["bind"]["stale"]
 check(stale == {"ok": False, "code": "NO_CHECK", "detail": {}},
       "③ 那一句到外殼 = NO_CHECK(畫面叫人先更新,不是「Bitunix 拒絕這把金鑰」)")
+
+# ── ④ 雲端視角:主機的 lib 太舊(api /cloud/state config_supports_<id> 不是 true)就不送 ──
+CLOUD_JS = r"""
+const fs = require("fs"), path = require("path");
+const shellDir = process.argv[1];
+const CH = require(path.join(shellDir, "cloud.js"));
+const shaped = (extra) => CH.interpret({ status: 200, body: Object.assign({ machine: { state: "running" } }, extra) });
+const src = fs.readFileSync(path.join(shellDir, "renderer", "trade.js"), "utf8");
+const TR_BAGS = { cloud: { st: null } };
+eval([/const CX_CLOUD_CFG_GATED = [^\n]*\n/, /const cxCloudBehind = [^\n]*\n/].map((r) => r.exec(src)[0].replace(/^const /, "var ")).join(""));
+const at = (cfg) => { TR_BAGS.cloud.st = cfg === undefined ? null : { cloud: cfg }; return ["bitunix", "bitget", "okx"].map(cxCloudBehind); };
+const on = shaped({ config_supports_bitunix: true, config_supports_bitget: true }), old = shaped({ config_supports_bitunix: false }), none = shaped({});
+process.stdout.write(JSON.stringify({
+  fwd: [on.config_supports_bitunix, on.config_supports_bitget, old.config_supports_bitunix, none.config_supports_bitunix, none.config_supports_bitget],
+  on: at(on), old: at(old), none: at(none), nost: at(undefined),
+  guard: /ENV\.cur === "cloud" && \(CXF\.kc \|\| !cxCloudBehind\(CXF\.venue\)\)\) return cxConnectCloud\(\);/.test(src),
+}));
+"""
+w = node(CLOUD_JS, SHELL)
+check(w["fwd"] == [True, True, False, False, False], f"④ cloud.js 照 /cloud/state 轉 config_supports_bitunix／bitget,只認 true:{w['fwd']}")
+check(w["on"] == [False, False, False] and w["old"] == [True, True, False] and w["none"] == [True, True, False]
+      and w["nost"] == [True, True, False], f"④ 雲端主機 lib 太舊或沒回報 → Bitunix／Bitget 落後、其他家不受影響:{w}")
+check(w["guard"], "④ 落後時 cxConnect 不送雲端連接(Enter 也不送)")
 
 print("all passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

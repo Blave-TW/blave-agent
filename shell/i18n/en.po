@@ -1551,6 +1551,10 @@ msgstr "Signed out. This computer no longer gets Blave data."
 msgid "cx.lead"
 msgstr "Only in this computer’s workspace (~/Blave/workspace/.env). Blave does not upload them. The agent and your strategy code can read them; that is how they place orders and read your account for you."
 
+# 雲端主機的 lib 還沒開閘(Bitget／Bitunix,api config_supports_<id> 不是 true):連接框選了那家就講這句＋〔更新雲端主機〕(同網頁 workspace_cx_bitget_update)
+msgid "cx.venueUpdate"
+msgstr "Update your server first to use {venue}."
+
 # 連接框選 StockCoin 時說明區多一句(其他家不出;同網頁 workspace_cx_note_stockcoin)
 msgid "cx.note.stockcoin"
 msgstr "Create a futures-type key, and move your funds into the futures account in the StockCoin app first. Blave can only read that balance."
