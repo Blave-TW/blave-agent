@@ -97,6 +97,16 @@ SRC.write_text(V2, encoding="utf-8")
 ch = strategy.version_changes(NAME)
 check(ch["base"] == 1 and all(j != 1 for c in ch["changes"] for j, _ in c["add"]),
       f"version_changes: base 1, the VERSION_NOTE line left out (got {ch})")
+check([(c["lines"], c["old_lines"]) for c in ch["changes"]] == [([[2, 2]], [[2, 2]]), ([[4, 5]], [[4, 4]])],
+      f"version_changes: each change carries lines / old_lines as merged ranges (got {ch['changes']})")
+res = strategy.write_guide(NAME, [{"title": f"c{k}", "body": "", "lines": c["lines"], "old_lines": c["old_lines"]}
+                                  for k, c in enumerate(ch["changes"])])
+check(res["unexplained"] == {"del": [], "add": []},
+      f"a change's lines / old_lines fed to write_guide as they are → nothing unexplained (got {res})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [2]}])
+check(_msg is not None and "[2, 2]" in _msg, f"lines=[2] → the message shows [2, 2] (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": 2}])
+check(_msg is not None and "[[2, 2]]" in _msg, f"lines=2 → the message shows [[2, 2]] (got {_msg!r})")
 # V1 → V2 opcodes: line 2 replaced; lines 4 (STOP_PCT) → 4–5 (VOL_MA, STOP_ATR) replaced
 ATR = {"title": "ATR 週期 10 改 14", "body": "看更長的波動，轉向變少。", "lines": [[2, 2]]}
 VOL = {"title": "加上成交量濾網", "body": "量縮不進場。", "lines": [[4, 4]]}

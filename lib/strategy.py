@@ -528,16 +528,30 @@ def _line_no(x):
     return isinstance(x, int) and not isinstance(x, bool)
 
 
+def _line_ranges(nums):
+    """Sorted line numbers → [[start, end], …], consecutive numbers merged."""
+    out = []
+    for n in sorted(nums):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
 def _guide_ranges(value, top, what):
     """[[start, end], …] — 1-based, inclusive, inside a file of `top` lines."""
     if value is None or value == []:
         return []
     if not isinstance(value, list) or len(value) > GUIDE_MAX_RANGES:
-        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}")
+        one = f" (line {value} alone is [[{value}, {value}]])" if _line_no(value) else ""
+        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}{one} "
+                         f"— copy a change's `lines` / `old_lines` from version_changes()")
     for r in value:
         if not (isinstance(r, list) and len(r) == 2 and all(map(_line_no, r))
                 and 1 <= r[0] <= r[1] <= top):
-            raise ValueError(f"{what}: {r!r} is not a [start, end] range inside 1–{top}")
+            one = f"; a single line n is [n, n], here [{r}, {r}]" if _line_no(r) else ""
+            raise ValueError(f"{what}: {r!r} is not a [start, end] range inside 1–{top}{one}")
     return [list(r) for r in value]
 
 
@@ -607,12 +621,15 @@ def _source(name):
 def version_changes(name):
     """The strategy file's changed lines against its current version, numbered the way
     write_guide() takes them: {"base": n, "changes": [{"del": [[old line, text], …],
-    "add": [[line, text], …]}, …]}. VERSION_NOTE lines are left out."""
+    "add": [[line, text], …], "lines": [[start, end], …], "old_lines": [[start, end], …]}, …]}
+    — `lines` / `old_lines` are the same lines as ranges, ready for a write_guide item.
+    VERSION_NOTE lines are left out."""
     base, old = _guide_base(name)
     new = _source(name).decode('utf-8', 'replace')
     a, b = old.splitlines(), new.splitlines()
     return {'base': base,
-            'changes': [{'del': [[i, a[i - 1]] for i in dels], 'add': [[j, b[j - 1]] for j in adds]}
+            'changes': [{'del': [[i, a[i - 1]] for i in dels], 'add': [[j, b[j - 1]] for j in adds],
+                         'lines': _line_ranges(adds), 'old_lines': _line_ranges(dels)}
                         for dels, adds in _changes(old, new)]}
 
 
