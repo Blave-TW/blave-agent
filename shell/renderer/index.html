@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="rules.css">
 <link rel="stylesheet" href="library.css">
 <link rel="stylesheet" href="planv3.css">
+<link rel="stylesheet" href="planbanner.css">
 <link rel="stylesheet" href="report-blocks.css">
 <link rel="stylesheet" href="reports.css">
 <link rel="stylesheet" href="report-share.css">
@@ -454,6 +455,8 @@
         <input class="cs-search" id="cs-search" type="search" autocomplete="off" spellcheck="false" data-i18n-ph="tabs.search" data-i18n-aria="tabs.search">
         <div class="cs-rows" id="cs-rows"></div>
       </div>
+      <!-- 方案狀態橫幅(renderer/planbanner.js):對話欄頂、兩個視角共用;0 或 1 則,字由 pbnPaint 寫。清單層開著時被它蓋住 -->
+      <div class="nb-stack" id="pbn-stack" hidden></div>
       <div class="chat-scroll" id="chat-scroll">
       </div>
       <div class="chat-input-wrap">
@@ -969,6 +972,7 @@
 <script src="app.js"></script>
 <script src="suggest.js"></script>
 <script src="planv3.js"></script>
+<script src="planbanner.js"></script>
 <script src="form.js"></script>
 <script src="answers.js"></script>
 <script src="rules.js"></script>

@@ -22,6 +22,9 @@ const STRAT_KINDS = ["A.crypto", "A.tw_idx_fut", "A.tw_stk_fut", "A.tw_stock", "
   "C.crypto", "C.tw_idx_fut", "C.tw_stk_fut", "C.tw_stock", "C.us_stock", "C.forex", "C.global_fut", "C.mixed", "C.unk",
   "unk.crypto", "unk.tw_idx_fut", "unk.tw_stk_fut", "unk.tw_stock", "unk.us_stock", "unk.forex", "unk.global_fut", "unk.mixed", "unk.unk"];
 
+const PBN_PROPS = { kind: ["charge_failed", "first_grace", "stop_cancel", "await_act", "delete_soon", "renew_due", "trial_ending", "terminated", "plan_ended"],
+  stage: ["ended", "grace", "final", "stopped", "7d", "3d", "1d", "d1", "d4", "d7", "d11", "other"], level: ["P1", "P2"],
+  action: ["update_card", "pay_due_usdt", "pay_next_usdt", "resume", "activate", "view_plan"] };   // 方案狀態橫幅三個事件共用(見 EVENTS 的 pbn_*)
 const EVENTS = {
   app_first_open: null,
   app_open: null,            // 每次啟動送一則;api 以「每安裝每 UTC 日」去重(留存、版本觸及率靠它)
@@ -83,7 +86,7 @@ const EVENTS = {
   free_low_shown: null,
   ai_credit_line: { kind: ["low_trial", "low_period", "used_up", "topped"] },
   // plan_box 的 acct = 預檢卡／402 卡的〔綁卡〕(app.js acctAction 走 p3Route)
-  plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib", "acct"] },
+  plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib", "acct", "banner"] },
   // cycle = 這張單的週期(spec desktop-trial-annual §4;api 收在 EXTRA_PROPS、只進去重鍵);plan_cycle_toggle = 方案框或加購框切月繳／年繳,值真的變了才送,
   // box = 哪個框(spec desktop-addon-annual-0166 §4;0.1.65 不帶 = agent);addon_res 的 cycle = 加購框送出的週期
   plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"], cycle: ["monthly", "annual"] },
@@ -112,6 +115,10 @@ const EVENTS = {
   // 0.1.66 回測資料來源(spec agent-no-synthetic-klines §6;主行程收 runtime 的 bt_flagged chunk 後送,api 白名單同一份、要先上):
   // no_source = 回測沒有一筆成功且非空的公開 lib fetch;nomatch = 交易價有值不在這次抓到的同商品 lib 價格裡。只記不擋,不帶策略與標的
   bt_flagged: { why: ["no_source", "nomatch"] },
+  /* 方案狀態橫幅(renderer/planbanner.js;設計 plan-notice-inapp-2026-12-01,api desktop_telemetry 同順序接在 bt_flagged 後、要先上):畫出來、按了鈕、按了關閉。
+     同網頁 GA4 plan_banner_view／_click／_dismiss(名字放不進 16 字);kind 是 prop 那一格,三個值縮寫(first_period_grace、stopped_cancelled、
+     awaiting_activation 超過 16 字),stage／level／action 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶金額、時刻、期別 */
+  pbn_shown: PBN_PROPS, pbn_click: PBN_PROPS, pbn_close: PBN_PROPS,
   // 0.1.15 偵測失敗(renderer 送,只在連結畫面偵測完時):本機那個 CLI 為什麼不能用。值由主行程 detectWhy 判,語意見 canon 登記表
   detect_fail: { why: ["claude_none", "claude_timeout", "claude_nonzero", "claude_badjson", "codex_none", "codex_shim", "codex_timeout", "codex_nonzero"] },
   // 本機策略的三步(0.1.18;主行程送,strategySteps):新建、第一次有回測、第一次配了錢(同雲端的 deployed;按下啟動下單另有 trade_started)。
@@ -474,7 +481,7 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
 const HEARTBEAT_MS = 10 * 60 * 1000;   // 啟動後 10 分鐘起每 10 分鐘看一次;當天送過就不出門(啟動當天另有 app_open)
@@ -495,7 +502,7 @@ const EXTRA = { update_failed: { loc: ["apps", "volume", "translocated", "other_
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
-const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply"];
+const FROM_RENDERER = ["acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed", "first_reply_done", "lib_blocked", "lib_pick", "idea_sent", "detect_fail", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go", "data_card_shown", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "ab_first_reply", "pbn_shown", "pbn_click", "pbn_close"];
 const DAY_RE = /^[0-9]{8}$/;
 const DEFAULT_ON = true;   // Wei 2026-09-21:預設開、照實告知、可關
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

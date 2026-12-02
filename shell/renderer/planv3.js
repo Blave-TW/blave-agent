@@ -291,9 +291,11 @@ function p3T(key, vars) {
   ["p", "n", "a", "lo", "q", "v", "d", "o", "g"].forEach((k) => { if (typeof v[k] === "number") v[k] = p3Num(v[k]); });
   return t(key, v);
 }
-// 這個檔的日期寫 MM/DD(canon Numbers):時間軸那一格走 mono 才對得齊(設計複稽 R6)、句子裡也同一個寫法(N2);不動共用的 planDate
-function p3Md(iso) { const d = new Date(iso); return isNaN(d) ? "" : String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); }
-function p3Ymd(iso) { const d = new Date(iso); return isNaN(d) ? "" : d.getFullYear() + "/" + p3Md(iso); }
+// 這個檔的日期寫 MM/DD(canon Numbers):時間軸那一格走 mono 才對得齊(設計複稽 R6)、句子裡也同一個寫法(N2);不動共用的 planDate。
+// 印的都是方案期限(試用結束、首扣、下次扣款、到期、額度重置):照台北時間取年月日,跟 planDate(app.js tpeParts)、方案狀態橫幅同一天。
+// 不借 tpeParts:這兩支被幾支測試單獨切出來跑,自己帶格式
+function p3Md(iso) { const d = new Date(iso); return isNaN(d) ? "" : new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit" }).format(d); }
+function p3Ymd(iso) { const d = new Date(iso); return isNaN(d) ? "" : new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", year: "numeric" }).format(d) + "/" + p3Md(iso); }
 function p3SaidGet() { try { const a = JSON.parse(localStorage.getItem(P3_SAID_KEY) || "[]"); return new Set(Array.isArray(a) ? a : []); } catch (_) { return new Set(); } }
 function p3SaidAdd(id) { const s = [...p3SaidGet(), id].slice(-30); try { localStorage.setItem(P3_SAID_KEY, JSON.stringify(s)); } catch (_) { } }
 function p3BalSet(r) { P3.bal = r || null; if (r && P3.topSeen === undefined) P3.topSeen = r.topup ? r.topup.at : null; }
@@ -836,6 +838,7 @@ function p3TurnDraw(b) {
 }
 /* 每次帳號狀態回來(acctPaint):第一次先記下自動儲值的基準;付了主機還沒開機的提示,一次開 app 講一次 */
 function p3AcctSync(s) {
+  if (typeof pbnPaint === "function") pbnPaint();   // 方案狀態橫幅〔恢復方案〕的去處看付款框開了沒(p3Live 讀 acct;renderer/planbanner.js)
   if (!p3On(s, null)) return;
   if (P3.topSeen === undefined) window.blave.balance().then((b) => { if (b && P3.topSeen === undefined) p3BalSet(b); }).catch(() => {});
   const u = s.plan && s.plan.unlaunched_tier;

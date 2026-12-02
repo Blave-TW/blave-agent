@@ -1,0 +1,19 @@
+/* 方案狀態橫幅(renderer/planbanner.js;設計 plan-notice-inapp-2026-12-01 做法 A):對話欄頂一條,長相照網頁工作頁的 .nb。
+   鈕是 .btn-fill、關閉是 .ph-notice-x(熱區 44 都由它們自己的 ::before 補),這裡只寫盒子與字。顏色、間距只用 token。
+   P1:標題 --color-redText 加紅點;P2:標題 --ink(notifications §2)。 */
+.nb-stack { flex: none; min-width: 320px; padding: var(--space-16) var(--space-24) 0; display: flex; flex-direction: column; gap: var(--space-8); }
+.nb-stack[hidden] { display: none; }
+.nb { position: relative; padding: var(--space-12); background: var(--bg-body); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
+.nb-title { display: flex; align-items: flex-start; gap: var(--space-8); padding-right: var(--space-24); font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.nb-dot { flex: none; width: 7px; height: 7px; margin-top: 6px; border-radius: var(--radius-pill); }   /* 首行中線:13 × 1.5 = 19.5,(19.5 − 7) ÷ 2 ≈ 6;標題折行時不浮到兩行中間 */
+.nb-crit .nb-title { color: var(--color-redText); }
+.nb-crit .nb-dot { background: var(--color-redText); }
+.nb-body { margin-top: var(--space-4); font-size: 12px; line-height: 1.6; color: var(--ink-2); overflow-wrap: anywhere; }
+.nb-body:lang(zh) { text-wrap: pretty; }
+.nb-actrow { margin-top: var(--space-12); display: flex; }
+.nb-act { display: inline-flex; align-items: center; gap: var(--space-4); }
+.nb-act .ic { width: 14px; height: 14px; stroke-width: 1.75; }   /* 外連箭頭(同 .ph-web .ic) */
+.nb .nb-x { position: absolute; top: var(--space-8); right: var(--space-8); margin: 0; }
+.nb .mono { white-space: nowrap; }
+/* 標題裡的時刻與數字跟著標題的字體走(600 的等寬字在 13px 標題裡比漢字搶眼);.mono 的 tabular-nums 留著 */
+.nb-title .mono { font-family: inherit; }

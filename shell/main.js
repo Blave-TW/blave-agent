@@ -796,12 +796,23 @@ function balanceHost() {
     getCreds: blaveCreds });
   return _balance;
 }
+/* 方案狀態橫幅(planbanner.js;畫面 renderer/planbanner.js):同一種驗證,只在主行程打。不輪詢:畫面在啟動、視窗回前景時讀,
+   帳號或方案可能變了(登入、登出、付款送出或回程)由 planBannerStale 丟掉上一份、叫畫面重讀 */
+let _planBanner = null;
+function planBannerHost() {
+  if (!_planBanner) _planBanner = require("./planbanner").createPlanBanner({ apiBase: API_BASE, post: (u, b) => postJSON(u, b), getCreds: blaveCreds });
+  return _planBanner;
+}
+function planBannerStale() {
+  if (_planBanner) _planBanner.reset();
+  for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed() && isOurPageUrl(w.webContents.getURL())) w.webContents.send("plan-banner-stale");
+}
 /* 改價 v3 的付款框(planv3.js;畫面 renderer/planv3.js)。開藍新頁沿用策略庫那條 libPayForm / libPayOpen */
 let _planV3 = null;
 function planV3() {
   if (!_planV3) _planV3 = planV3Mod.createPlanV3({ apiBase: API_BASE, post: (u, b) => postJSON(u, b), getCreds: blaveCreds,
     payForm: libPayForm, payOpen: libPayOpen, markPath: () => path.join(app.getPath("userData"), "plan-bind.json"), replaceFile: (p, s) => wsfile.replace(p, s),
-    onMoney: () => { lastAcct = null; if (_balance) _balance.reset(); } });
+    onMoney: () => { lastAcct = null; if (_balance) _balance.reset(); planBannerStale(); } });
   return _planV3;
 }
 /* 30 TWD 用完那張卡的〔看我的策略〕(CONTRACT §1):這支策略要不要 Blave 資料,跑 workspace 那份 lib/quality_check.blave_data_need。
@@ -993,6 +1004,7 @@ async function signOutBlave() {
   if (_capital) _capital.forget();   // 選好還沒上傳的群益憑證檔:是上一個人的
   if (_mcp) _mcp.reset();       // 接入碼也是:伺服器那邊 /revoke 會撤掉它,這裡把記憶體裡的丟掉、作廢在途的請求
   if (_balance) _balance.reset();   // 上一個帳號的餘額
+  planBannerStale();                // 方案狀態橫幅也是:畫面收掉
   lastAcct = null;
   return { revoked };
 }
@@ -1164,6 +1176,7 @@ async function startOAuth(lang, forBlaveAi) {
   if (_cloud && _cloud.isRunning()) _cloud.refresh(true).catch(() => {});
   lastAcct = null;                    // 可能換了一個帳號:上一個帳號的「含不含資料」不能沿用
   if (_balance) _balance.reset();     // 餘額也是
+  planBannerStale();                  // 方案狀態橫幅:換這個帳號的
   libCache = null;                    // 同理:策略庫的 purchased / is_owner 是帳號的
   // 登入完成就把 app 的現況(使用事件開關、連的 AI)帶給 api,不等畫面去問。丟例外也不能讓已經存好 token 的登入變失敗
   const acctNow = accountStatus().catch(() => null);
@@ -3179,6 +3192,7 @@ async function libraryCardCheckout(strategyId, o) {
   catch (_) { return { status: 0, body: null }; }
   lastAcct = null; libCache = null;   // 方案與 purchased 可能都變了(含 partial)
   if (_balance) _balance.reset();   // 錢包剛扣過:付完自動安裝要拿扣後的餘額判斷(10 秒快取會給扣前的)
+  planBannerStale();                // 一步開通可能同時開了方案
   return { status: r.status, body: libCheckoutBody(r.body) };
 }
 /* 回 { mark, res }:沒有等著的就不打 api(mark null)。拿到這支的終態就清記號,帳號狀態與清單作廢(綁了卡、可能開了試用) */
@@ -3190,7 +3204,7 @@ async function libraryBindResult() {
   let r = null;
   try { r = await postJSON(`${API_BASE}/oauth/desktop/marketplace/bind_purchase_result`, { token, app_secret: secret }); } catch (_) { return { mark, res: null }; }
   const res = r.status === 200 ? libBindResultOut(r.body) : null;
-  if (res && res.strategy_id === mark.id && res.status !== "pending") { libBbMarkSet(null); lastAcct = null; libCache = null; if (_balance) _balance.reset(); }   // 錢包與試用額度都可能變了
+  if (res && res.strategy_id === mark.id && res.status !== "pending") { libBbMarkSet(null); lastAcct = null; libCache = null; if (_balance) _balance.reset(); planBannerStale(); }   // 錢包、試用額度、方案都可能變了
   return { mark, res };
 }
 /* 代下載策略碼(spec-0.1.13-library-conversion §4.2 / D1):付不出資料費的帳號,workspace `.env` 裡沒有 Blave key(syncDataEnv),
@@ -4498,6 +4512,7 @@ app.whenReady().then(() => {
   handle("account-status", () => accountStatus());
   handle("auth-state", () => authState(), "out");   // 登入狀態的單一來源:out／in／revoked(帳號與方案、公開連結、雲端分頁都讀它)
   handle("balance", () => balanceHost().read());
+  handle("plan-banner", (_e, force) => planBannerHost().read(force === true), { ok: false });
   handle("public-pricing", () => publicPricing());
   handle("txf-quote", () => txfQuote());
   handle("tw-names", () => twNames().names(), {});   // 台股代號 → 名字(twnames.js);拿不到 = {}
