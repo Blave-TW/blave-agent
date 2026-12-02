@@ -1867,6 +1867,8 @@ const PAPER = "paper", BINANCE = "binance", CAPITAL = "capital";   // 群益:雲
 /* Bitget 閘門 = cloudcmd.BITGET_VERIFIED_MODES = lib/venue_traits.py bitget 列的 verified_modes(tests/check_bitget_surfaces.py 釘住同值)。
    空 = 兩個視角都不列;只開一種 = 說明區講另一種會被拒 */
 const BITGET_VERIFIED_MODES = ["classic", "uta"];
+/* Bitunix 閘門 = cloudcmd.BITUNIX_VERIFIED_MODES = lib/venue_traits.py bitunix 列(tests/check_bitunix_surfaces.py 釘住同值)。空 = 兩個視角都不列 */
+const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 /* 鍵的順序 = 連接框交易所磚的順序(= 網頁 CX_VENUES、landing 支援列)。keyUrl = 「到 X 建金鑰」開的 API 管理頁,沒有就不出那顆鈕;
    不帶語系段(各家自己轉到用戶語系,網頁實測後選的),兩邊同值(tests/check_web_desktop_parity.js)。Bitget 不出這顆鈕(Wei 定案),所以沒有 keyUrl */
 const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", keyUrl: "https://www.binance.com/my/settings/api-management" },
@@ -1875,8 +1877,9 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   gateio: { label: "Gate.io", env: "GATEIO", ccy: "USDT", keyUrl: "https://www.gate.com/myaccount/api_key_manage" },
   bybit: { label: "Bybit", env: "BYBIT", ccy: "USDT", keyUrl: "https://www.bybit.com/app/user/api-management" },
   bitget: { label: "Bitget", env: "BITGET", pass: true, ccy: "USDT", modes: BITGET_VERIFIED_MODES },
-  stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" } };
-const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget"];
+  stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" },
+  bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/apiManagement" } };
+const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"];
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
 const cxVenuesFor = (env) => Object.keys(CX_VENUES).filter((id) => cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
 /* 統一期貨入口:0.1.18 藏、統一行情(lib/president_quote 實盤 tick)驗過後開。關著時只藏連接框的下拉那一項,其餘(帳戶列、
@@ -1892,7 +1895,7 @@ const cxCaplListed = () => CAPL_LOCAL_ON || CXF.venue === CAPITAL;
    翻開要跟 runtime 的期貨閘門(venue_traits verified_modes)同一版。關著 = 磚不列永豐,永豐的開通、登入停止、重試那幾態一律不出 */
 const SINOPAC_LOCAL_ON = true;
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
-const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD", bitunix: "USDT" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
+const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
 // 讀不到帳戶幣時的退路:那家的固定幣別;自訂交易所查不到 = null(畫面不帶幣別、不出倍數,改講 tr.ccyUnknown)
 function trVenueCcy(id) {
   if (Object.prototype.hasOwnProperty.call(TR_VENUE_CCY_OTHER, id)) return TR_VENUE_CCY_OTHER[id];
@@ -1913,7 +1916,6 @@ function trVenueLabel(id, short) {
   if (id === "president") return t("pres.venue");   // 統一期貨(這台電腦視角,renderer/president.js)
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return t("sp.venue");   // 永豐期貨(renderer/sinopac.js)
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
-  if (id === "bitunix") return "Bitunix";   // 雲端機事件列會講到、連接框沒有的交易所:只給顯示名,不進 CX_VENUES(不然連接框多一塊磚)
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 function trIsPaper() { return trVenueId() === PAPER; }

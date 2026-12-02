@@ -63,6 +63,9 @@ const TRUSTED_SETS = [
 // Bitget 只在閘門翻開後才收(cloudcmd.BITGET_VERIFIED_MODES);解除綁定一直拿得掉
 const BITGET_SET = { BITGET_API_KEY: ANY_KEY, BITGET_SECRET_KEY: ANY_KEY, BITGET_PASSPHRASE: PASSPHRASE };
 if (require("./cloudcmd").BITGET_VERIFIED_MODES.length) TRUSTED_SETS.push(BITGET_SET);
+// Bitunix 同上(cloudcmd.BITUNIX_VERIFIED_MODES)
+const BITUNIX_SET = { BITUNIX_API_KEY: ANY_KEY, BITUNIX_SECRET_KEY: ANY_KEY };
+if (require("./cloudcmd").BITUNIX_VERIFIED_MODES.length) TRUSTED_SETS.push(BITUNIX_SET);
 const TRUSTED_CRED_KEYS = Object.assign({}, ...TRUSTED_SETS);
 // 統一的五行由 president_local 的 cert 步寫(runtime local_bind_gate);解除綁定是安全方向,renderer 可以拿掉
 // = runtime president_connect._bound_env 寫的六行(稽核 S4:少一行解綁後會留 PRESIDENT_TEST_URL)
@@ -71,7 +74,7 @@ const PRESIDENT_ENV = ["PRESIDENT_ACCOUNT", "PRESIDENT_PASSWORD", "PRESIDENT_CA_
 const CAPITAL_ENV = ["CAPITAL_API_KEY", "CAPITAL_PASSWORD"];
 // 永豐的五行(runtime sinopac_service.bound_env 寫的哨兵與憑證路徑;機器端用小寫名)。只有 sinopac_local 的 bind 寫得進去,renderer 可以拿掉
 const SINOPAC_ENV = ["SINOPAC_API_KEY", "SINOPAC_SECRET_KEY", "SINOPAC_CA_PASSWD", "SINOPAC_PERSON_ID", "SINOPAC_CA_PATH"];
-const REMOVABLE = new Set([...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
+const REMOVABLE = new Set([...Object.keys(CRED_KEYS), ...Object.keys(TRUSTED_CRED_KEYS), ...Object.keys(BITGET_SET), ...Object.keys(BITUNIX_SET), ...PRESIDENT_ENV, ...CAPITAL_ENV, ...SINOPAC_ENV]);
 const sameKeys = (o, set) => { const a = Object.keys(o), b = Object.keys(set); return a.length === b.length && a.every((k) => Object.prototype.hasOwnProperty.call(set, k)); };
 const NAME_RE = /^[A-Za-z0-9_\-.]{1,128}$/;
 const CONTRACT_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/, CONTRACT_ROOTS = ["TXF", "MXF", "TMF"];
