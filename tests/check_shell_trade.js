@@ -1298,11 +1298,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
         && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
         && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartial" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
-    { // Bitunix 只給顯示名、不進連接框
+    { // Bitunix 進連接框(0.1.68):顯示名由 CX_VENUES 給,不再有特例
       const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
       const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];
-      ok("trVenueLabel 認 bitunix → Bitunix;CX_VENUES 沒有 bitunix(連接框不多一塊磚)",
-        /if \(id === "bitunix"\) return "Bitunix";/.test(lab) && !/bitunix/.test(cxv)); }
+      ok("CX_VENUES 有 bitunix(label Bitunix);trVenueLabel 不再有 bitunix 特例",
+        /bitunix: \{ label: "Bitunix", env: "BITUNIX"/.test(cxv) && !/"bitunix"/.test(lab)); }
     ok("0.1.58 hang_watch 的暫停(P3):事件列寫自動暫停、附註反覆卡住,不寫成用戶按的;暫停原因句照 source 選字",
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)
