@@ -368,6 +368,52 @@ function box(extra) {
   ok("⑤ CSS:槽離本文 12、槽是唯一內容時不留底距;槽內第一張上距歸零", /\.msg\.ai > \.ai-results:not\(:last-child\) \{ margin-bottom: var\(--space-12\); \}/.test(css) && /\.msg\.ai > \.ai-results > :first-child \{ margin-top: 0; \}/.test(css));
   CHAT.children = []; delete CHAT.scrollHeight; delete CHAT.clientHeight; delete CHAT.scrollTop;
 }
+// ── ⑥ 兩個分頁並行(0.1.67 Wei 實測):A 寫策略並回測,B 只讀同一支——B 那一輪不出卡 ──
+{
+  const S = box();
+  vm.runInContext(/^const LIMIT_READONLY = [^\n]*/m.exec(appSrc)[0].replace(/^const /, "var "), S);
+  const v0 = { name: "crypto_mom", displayName: "加密幣 30 天動能", codeMtime: 10, statsMtime: 11, scanMtime: 0, generatedAt: 11, hasBacktest: true, annReturn: 32.05, sharpe: 1.28, maxDrawdown: -33.94 };
+  let disk = [];
+  S.window.blave.listStrategies = async () => disk.map((x) => ({ ...x }));
+  S.window.blave.saveTurnResults = async () => {};
+  const start = async () => { S.resTurnStart({ env: "local" }); const rt = S.RES.turn; S.RES.turn = null; await rt.snapP; return rt; };
+  const tool = (rt, c) => { S.RES.turn = rt; S.resTurnTool({ type: "tool", ...c }); S.RES.turn = null; };
+  const end = async (rt) => { S.RES.turn = rt; S.resTurnClose(); S.RP.list = disk.map((x) => ({ ...x })); rt.go(); await S.resTurnParts(rt, Promise.resolve([])); return rt.items.map((x) => x.ref + ":" + x.sub); };
+  const W = { kind: "strategy_write", kind_obj: "crypto_mom", summary: "strategies/crypto_mom/strategy.py" };
+  const BT = { kind: "backtest", kind_obj: "crypto_mom", summary: "strategies/crypto_mom/strategy.py" };
+  const READS = [{ kind: "strategy_read", kind_obj: "crypto_mom", summary: "strategies/crypto_mom/strategy.py" }, { kind: "files", kind_obj: "", summary: "cat strategies/crypto_mom/strategy.py" }];
+  (async () => {
+    // 截圖那一種:A 寫檔、回測完,B 才開跑、讀那支;B 還在跑時 A 又改了一次程式碼(例如補顯示名)
+    disk = [];
+    let A = await start();
+    tool(A, W); disk = [{ ...v0 }]; tool(A, BT);
+    let B = await start();
+    for (const r of [A, B]) r.overlap = true;   // chattabs.js tabsTrackParallel
+    READS.forEach((c) => tool(B, c));
+    tool(A, W); disk = [{ ...v0, codeMtime: 12 }];
+    let a = await end(A), b = await end(B);
+    ok("⑥ 並行:A 寫檔＋回測 → A 出「新策略」卡;B 只讀過同一支、A 在 B 跑的期間改了程式碼 → B 不出「改了程式碼」卡",
+      a.join() === "crypto_mom:new" && b.length === 0, JSON.stringify({ a, b }));
+    ok("⑥ 只讀的那一輪照樣鎖得住那支(還原、再跑一次看 touched,不跟著結果卡放寬)", B.touched.has("crypto_mom"), JSON.stringify([...B.touched]));
+
+    // B 在 A 回測之前開跑:A 的回測落在 B 的回合裡 → B 也不出「回測」卡
+    disk = [];
+    A = await start(); tool(A, W); disk = [{ ...v0, statsMtime: 0, generatedAt: null, hasBacktest: false }];
+    B = await start();
+    for (const r of [A, B]) r.overlap = true;
+    READS.forEach((c) => tool(B, c));
+    tool(A, BT); disk = [{ ...v0 }];
+    a = await end(A); b = await end(B);
+    ok("⑥ 並行:A 的回測落在 B 的回合裡、B 只讀 → B 不出回測卡", a.join() === "crypto_mom:new" && b.length === 0, JSON.stringify({ a, b }));
+
+    // 並行時這一輪自己也改了那支 → 照出卡
+    disk = [{ ...v0 }];
+    const C = await start(); C.overlap = true;
+    READS.forEach((c) => tool(C, c)); tool(C, W); disk = [{ ...v0, codeMtime: 20 }];
+    const c = await end(C);
+    ok("⑥ 並行時這一輪自己改了那支 → 照出「改了程式碼」卡", c.join() === "crypto_mom:code", JSON.stringify(c));
+  })().catch((e) => ok("⑥ 並行", false, e.stack));
+}
 // applyStatic 的 data-i18n 那一圈(同 app.js)
 function document_i18n(S) { const walk = (n) => n.children.forEach((c) => { if (!c.tagName) return; if (c.dataset.i18n) c.textContent = S.t(c.dataset.i18n); walk(c); }); walk(DOC.body); }
 process.on("beforeExit", () => { if (process.exitCode !== undefined) return; console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exitCode = red ? 1 : 0; });

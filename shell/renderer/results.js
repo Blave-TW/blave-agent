@@ -6,7 +6,7 @@
    一輪的生命週期(app.js 接線):submitMessage → resTurnStart(記策略快照)→ onTurnEnd 開頭 resTurnClose()
    → stratRefresh / rptTurnEnd 之後 resTurnParts(rt, 報告)→ onTurnEnd 最後 resTurnEnd(rt, 碰過雲端)——那時回覆泡泡已定稿,卡才掛上去。
    雲端的報告 / 策略晚到(平台入庫最多 10 分鐘):resAdd(rt, items) 插回那一輪,不追加到對話最底。
-   用到 app.js 的 $ / t / LANG / sessionId / RP / addMsg / scrollChat / srSay / trackFeature / stratSelect / rpShowTab / rpCloudSelect、
+   用到 app.js 的 $ / t / LANG / sessionId / RP / addMsg / scrollChat / srSay / trackFeature / stratSelect / rpShowTab / rpCloudSelect / LIMIT_READONLY、
    reports.js 的 RPT / rptOpen / rptLoad / rptBag / rptShowRead / rptKey / rptFmtStamp / rptTypeKey、library.js 的 libEnv、
    trade.js 的 ENV / TR_BAGS / envCloudList / envSwitchGuarded、browser.js 的 BR / brCollapse——都在呼叫時才取(這支比它們先載)。 */
 
@@ -156,13 +156,14 @@ function resFmt() {
 // submitMessage:記下回合開始與本機策略快照(當下重讀一次,不拿上一輪結束時的清單——那之後 live tick / 刪除都可能動過)
 function resTurnStart(viewing, noBt) {
   const rt = { sid: sessionId, at: Date.now(), ts: 0, env: viewing && viewing.env === "cloud" ? "cloud" : "local", snap: null, cloudSnap: resCloudSnap(), noBt: noBt === true,
-    items: [], host: null, anchor: null, cloud: false, ready: null, go: null, touched: new Set(), overlap: false, viewStrat: viewing && viewing.strategy ? viewing.strategy : null };
+    items: [], host: null, anchor: null, cloud: false, ready: null, go: null, touched: new Set(), made: new Set(), overlap: false, viewStrat: viewing && viewing.strategy ? viewing.strategy : null };
   rt.ready = new Promise((r) => { rt.go = r; });
   rt.snapP = window.blave.listStrategies().then((l) => { rt.snap = resSnapOf(l); }, () => { rt.snap = resSnapOf(RP.list); });
   RES.turn = rt;
 }
 /* 這一輪的 tool chunk 碰過哪幾支(摘要／受詞裡的 strategies/<name>/)。多條對話同時跑時,回合結束的清單差異會包含別條做的事:
-   那時只認這一輪自己碰過的(spec 技術方案 §1.2 結果卡會認錯輪);只有這一條在跑時照舊看整份差異(工具摘要不一定帶路徑) */
+   那時結果卡只認這一輪自己改過的(made;spec 技術方案 §1.2 結果卡會認錯輪),回合鎖照舊認碰過的(touched,含只讀);
+   只有這一條在跑時照舊看整份差異(工具摘要不一定帶路徑) */
 const RES_STRAT_PATH = /(?<![A-Za-z0-9_-])strategies[\\/]([A-Za-z0-9_-]{1,64})(?=[\\/"'\s]|$)/g;   // Windows 反斜線、`cd strategies/x` 的路徑尾
 const RES_KIND_STRAT = new Set(["strategy_write", "strategy_read", "backtest", "live_tick", "scan", "validate"]);   // 這些 kind 的 kind_obj 是資料夾名(runtime _tool_kind;scan／validate 可能空著)
 // 確定不碰策略資料夾的 kind(strategies/ 底下的讀寫 runtime 會判成 strategy_*)。其餘認不出碰哪支的一律當碰過(opaque):寧可多鎖,放過已經碰的會讓還原蓋掉進行中的修改
@@ -175,6 +176,8 @@ function resTurnTool(c) {
   if (RES_KIND_STRAT.has(c.kind) && obj && !obj.endsWith("…")) seen.push(obj);
   let changed = false;
   for (const n of seen) if (!rt.touched.has(n)) { rt.touched.add(n); changed = true; }
+  // 結果卡只認會改東西的步驟(app.js LIMIT_READONLY 以外):只讀過的那支,別條同時改了不算這一輪的(0.1.67 讀過就掛上別條的「改了程式碼」)
+  if (typeof LIMIT_READONLY === "undefined" || LIMIT_READONLY.indexOf(c.kind) < 0) for (const n of seen) rt.made.add(n);
   if (!seen.length && !RES_KIND_SAFE.has(c.kind) && !rt.opaque) { rt.opaque = true; changed = true; }
   if (changed && typeof verBusy === "function") verBusy();   // 回合中才碰到眼前這支:還原鈕當場鎖
 }
@@ -191,7 +194,7 @@ async function resTurnParts(rt, reportsP) {
   if (!rt) return;
   await rt.snapP;
   let items = resStratItems(rt.snap, RP.list), reps = [];
-  if (rt.overlap) items = items.filter((it) => rt.touched.has(it.ref));
+  if (rt.overlap) items = items.filter((it) => rt.made.has(it.ref));
   try { reps = (await reportsP) || []; } catch (_) { reps = []; }
   items = items.concat(reps);
   await rt.ready;
