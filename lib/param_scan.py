@@ -253,6 +253,8 @@ def scan_grid(data, compute_signals_fn, row_vals, col_vals,
     # Progress lines (stdout, every 10 % of the cells) so a long scan shows an ETA in
     # its log and a call cut short by its timeout still shows where it got to.
     progress = Progress('scan', len(cells), 'cells')
+    if cells:
+        _check_kwargs(compute_signals_fn, row_param, col_param, ('row_param', 'col_param'), 'scan_grid')
 
     for i, rv, j, cv in cells:
         result = compute_signals_fn(data, **{row_param: rv, col_param: cv})
@@ -631,6 +633,31 @@ def _finite_numbers(x, what):
     if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
            for v in items) or not np.isfinite(np.asarray(items, dtype=float)).all():
         raise ValueError(f"write_scan: {what} must be finite numbers, got {items}")
+
+
+def _check_kwargs(fn, row_kw, col_kw, names, who):
+    """Raise ValueError before the first cell when fn cannot take row_kw= / col_kw= — Python's own
+    TypeError ("unexpected keyword argument") never says which argument of `who` set the name.
+    `names` are that function's arguments holding them ('row_param', 'col_param' for scan_grid).
+    A signature inspect cannot read, or a **kwargs, passes."""
+    import inspect
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return
+    ps = sig.parameters.values()
+    if any(p.kind is p.VAR_KEYWORD for p in ps):
+        return
+    takes = {p.name for p in ps if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+    missing = [k for k in (row_kw, col_kw) if k not in takes]
+    if not missing:
+        return
+    raise ValueError(
+        f"{who}: compute_signals_fn{sig} has no argument {', '.join(map(repr, missing))} — each cell is "
+        f"called as compute_signals_fn(data, {row_kw}=<row value>, {col_kw}=<col value>), the names "
+        f"coming from {names[0]} / {names[1]}. Either set {names[0]} / {names[1]} to the function's own "
+        f"argument names, or wrap it so those names reach the strategy, e.g. "
+        f"lambda df, {row_kw}, {col_kw}: s.compute_signals(df, <its name>={row_kw}, <its name>={col_kw})")
 
 
 def _warmup_bars(warmup, row_vals, col_vals):

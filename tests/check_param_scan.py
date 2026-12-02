@@ -358,4 +358,38 @@ check(_exited and not os.path.exists(os.path.join(_d2, "scan.json")), "跑的期
 _d3 = tempfile.mkdtemp()
 check("code_hash" not in json.load(open(write_scan(grid, row_vals, col_vals, nbr_mean, best_idx, _d3, **_scan_args))), "沒有 strategy.py:不帶 code_hash")
 
+
+# ── compute_signals_fn 收不到 row_param / col_param:第一格前就丟(spec desktop-error-reports-fixes §2.5) ──
+from lib.param_scan import scan_grid
+_n = 300
+_idx = pd.date_range("2024-01-01", periods=_n, freq="D")
+_cl = pd.Series(100 + np.cumsum(np.sin(np.arange(_n) / 7.0)), index=_idx)
+_df = pd.DataFrame({"Open": _cl.shift(1).fillna(100.0), "Close": _cl}, index=_idx)
+_calls = []
+def _strat(df, fast=5, slow=20):
+    _calls.append(1)
+    return (df["Close"].rolling(fast).mean() > df["Close"].rolling(slow).mean()).astype(float)
+_kw = dict(fee=0.0005, valid_fn=lambda f, sl: f < sl)
+try:
+    scan_grid(_df, lambda df, f, s: _strat(df, f, s), [3, 5], [10, 20], row_param="fast", col_param="slow", **_kw)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "row_param" in _err and "fast" in _err and "(df, f, s)" in _err and not _calls,
+      f"lambda 參數用短名、row_param 填長名 → ValueError 點名 row_param 與簽名、compute_signals 0 次 → {_err!r}")
+_g1 = scan_grid(_df, lambda d, **kw: _strat(d, **kw), [3, 5], [10, 20], row_param="fast", col_param="slow", **_kw)
+check(np.isfinite(_g1).any(), "lambda d, **kw: 照常通過")
+_g2 = scan_grid(_df, lambda df, x, _none=0: _strat(df, fast=x), [3, 5], [0], row_param="x", col_param="_none",
+                fee=0.0005, valid_fn=lambda r, c: True)
+check(np.isfinite(_g2).any(), "文件的單參數 lambda df, x, _none=0: 照常通過")
+class _Opaque:
+    __signature__ = "unreadable"          # inspect.signature raises TypeError on this
+    def __call__(self, df, **kw):
+        return _strat(df, **kw)
+_g4 = scan_grid(_df, _Opaque(), [3, 5], [10, 20], row_param="fast", col_param="slow", **_kw)
+check(np.isfinite(_g4).any(), "簽名讀不到 → 放行、照常掃")
+_g3 = scan_grid(_df, len, [3], [10], row_param="fast", col_param="slow", fee=0.0005,
+                valid_fn=lambda r, c: False)
+check(np.isnan(_g3).all(), "沒有要跑的格子 → 不檢查(len 這種內建函式也不會被叫到)")
+
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

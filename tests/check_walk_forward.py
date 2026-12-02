@@ -571,4 +571,19 @@ for _bad, _label in ((-1, "-1"), (True, "True"), ("x", "'x'"), (lambda rv, cv: N
     check(_err is not None and "warmup" in _err and not _calls,
           f"warmup={_label} → ValueError 點名 warmup、compute_signals 0 次 → {_err!r}, {len(_calls)} 次")
 
+
+# ── row_kw / col_kw 對不上 compute_signals 的參數名:probe 前就丟(spec desktop-error-reports-fixes §2.5) ──
+_calls = []
+def _named(dfx, ENTRY=0.0, EXIT=0.0):
+    _calls.append(1)
+    return compute_signals(dfx, ENTRY, EXIT)
+try:
+    _wf_doc(WARMUP, _named)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "row_kw" in _err and "'entry_th'" in _err and not _calls,
+      f"忘了傳 row_kw → ValueError 點名 row_kw、compute_signals 0 次 → {_err!r}")
+check(_wf_doc(WARMUP, lambda d, **kw: compute_signals(d, **kw)) == _int_doc, "lambda d, **kw: 照常通過、結果不變")
+
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

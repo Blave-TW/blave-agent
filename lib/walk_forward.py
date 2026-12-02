@@ -75,7 +75,7 @@ import time
 
 import numpy as np
 
-from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _warmup_bars, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
+from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _warmup_bars, _check_kwargs, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
 
 # Time limit inside an agent turn (spec typec-iterate-return-floor-2026-11-27 §9.4(a)): an automatic run gets
 # WF_BUDGET_S, never more than the turn has left. The turn's wall clock is the lower of the bridges' (Telegram
@@ -463,6 +463,7 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     # One probe pass buys the bar index before the long loop: Type C only learns its
     # index from price_df, and a "資料只夠 2 輪" must not arrive ten minutes into the
     # scan. The result is reused, so the probe costs nothing.
+    _check_kwargs(compute_signals_fn, row_kw, col_kw, ('row_kw', 'col_kw'), 'run_walk_forward')
     probe_key = (cells[0][0], cells[0][2])
     t0_probe = _clock()
     probe = compute_signals_fn(data, **{row_kw: cells[0][1], col_kw: cells[0][3]})
