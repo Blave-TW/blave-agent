@@ -12359,6 +12359,13 @@ msgstr "永豐下單程式沒有回應。重開 Blave 試試。"
 msgid "sp.acct.downCloud"
 msgstr "主機上的永豐下單程式沒有回應。一直這樣就在聊天請 agent 查。"
 
+# 統一、群益讀帳失敗、lib 說快照過舊或沒有(trade.js TR_TW_DOWN_RE):取代 lib 的工程英文。{name} = 券商名;雲端那句同 sp.acct.downCloud 的理由
+msgid "tr.acct.twDown"
+msgstr "{name}下單程式沒有回應。重開 Blave 試試。"
+
+msgid "tr.acct.twDownCloud"
+msgstr "主機上的{name}下單程式沒有回應。一直這樣就在聊天請 agent 查。"
+
 msgid "sp.acct.readFail"
 msgstr "讀不到永豐帳戶，稍後會自動再讀。"
 

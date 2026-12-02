@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **重開後統一、群益帳戶列不再誤報串接失敗(`president_connect`／`capital_local`:`local_info` 加 `worker_started_at`、`local_tick` 看第一份好快照)**:重開電腦後 worker 還沒寫出新快照那段,帳戶讀到舊快照,畫面寫「串接失敗」＋lib 的工程英文。外殼改從這支 worker 起來的時間算寬限(沒在跑是 `null`;舊外殼不讀,行為照舊)。worker 不是由開通那條路拉起的(補交憑證、自動重生),第一份 `ok: true` 且 `read_at` 不早於這次啟動的快照叫一次 `_ready()`,不用等下一輪帳戶讀取的 60 秒。測試 `tests/check_president_local_ready.py`、`tests/check_capital_local_ready.py`、`tests/check_shell_tw_restart.js`。
+
 ## 1.1.183 — 2026-12-02(寫在工具呼叫前的回覆不再被收走)
 
 - **寫在工具呼叫前的整份回覆,收尾只剩一句「請從上面的按鈕選一個」時接回來(`agent_turn.recall_withdrawn_reply`、`_may_be_reply`;`WebSink`／`LocalSink`／`TelegramSink` 的 `on_tool` 與 `finalize`)**:電腦版 12-02 實測,上網找加密策略點子那一輪,模型把四個點子＋`<answers>`＋`<await/>` 寫成一段後接三個 `browser_close`,`on_tool` 把它當旁白收進思考過程,最後再補一句短的;泡泡只有那一句,沒有點子也沒有按鈕。`_NO_NARRATION` 的規則模型沒照做,旁白補位(e2e029)只在最後一段剝完是空的才動,兩道都沒接住。現在 `on_tool` 收走的段落只要帶 `<await>`／`<answers>` 而且有字,原文另存一份(`_withdrawn_reply`,最近一段帶標記的為準,沒標記的旁白再長也不存、不會蓋掉它;`_last_status` 的語意不變);回合結束時最後一段命中 `dangling_reference`(有工具呼叫、200 字內、指向上面),就把存下的那段接在最後一段前面,再照原流程抽標記:按鈕畫得出來、`awaiting` 照標記、歷史存完整內容。接在前面不取代。純長度不算數:「參數如上述設定」這種正常短句不會把回合開頭的計畫旁白接回來。旁白補位已經把同一段當成最後一段時不再接(不然同一句出現兩次)。接回的段落先截掉續寫的假對話。被 Stop 的回合不接。`_DANGLING_REF_RE` 補「上面的／上方的按鈕」、「從上面的 選項、清單、列表、點子、方案」、這幾個詞後面四個字內接 選／挑 或緊接 中／裡,以及 `buttons／options／choices above`(事故那句原本不命中;「上方的選項鏈」「上方的方案比較保守」不命中)。契約補在 `references/turn-events.md` 的 `done` 節。接回時 log 多一行 `dangling_reference recalled`(只有長度與字樣)。網頁系 sink 另把接回的原文補送一次 `text`:api 的歷史只收 `text`、不認 `text_replace`,所以雲端網頁重載後內容都在,但順序是短句在前(畫面當下與 session.db 是點子在前);要順序一致得 api 的 fold 認 `text_replace`,另案。測試 `tests/check_reply_recall.py`(舊碼紅 14 條)。
