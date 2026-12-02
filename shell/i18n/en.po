@@ -8870,10 +8870,10 @@ msgid "pv.f.running.m"
 msgstr "{c} {x} TWD{fxx} · next payment {u}"
 
 msgid "pv.f.running.cancel"
-msgstr "Cancelled · runs until {u}, then the machine is deleted"
+msgstr "Cancelled · runs until {u}, then the machine is terminated"
 
 msgid "pv.f.running.fail"
-msgstr "Payment failed · the machine stops soon and is deleted on {gu}"
+msgstr "Payment failed · the machine stops soon and is terminated on {gu}"
 
 msgid "plan.st.stoppedPlan"
 msgstr "Stopped · plan unpaid"
@@ -8882,22 +8882,22 @@ msgid "pv.h.stopped.m"
 msgstr "Pay again and the machine comes back"
 
 msgid "pv.d.stopped.m"
-msgstr "It’s retried once a day. If it’s still unpaid by {gu}, the machine is deleted, along with the strategies and data on it."
+msgstr "It’s retried once a day. If it’s still unpaid by {gu}, the machine is terminated, along with the strategies and data on it."
 
 msgid "pv.d.stopped.mNoNum"
-msgstr "It’s retried once a day. Left unpaid, the machine is deleted, along with the strategies and data on it."
+msgstr "It’s retried once a day. Left unpaid, the machine is terminated, along with the strategies and data on it."
 
 msgid "tr.cloud.stoppedPlan"
 msgstr "The plan is unpaid; the machine stopped. Trading halted; positions sit at the exchange, unmanaged."
 
 msgid "tr.cloud.stoppedPlan2"
-msgstr "Unpaid by {gu}, the machine is deleted, with its strategies, data and keys."
+msgstr "Unpaid by {gu}, the machine is terminated, with its strategies, data and keys."
 
 msgid "tr.cloud.stoppedPlanNoNum"
 msgstr "The plan is unpaid; the machine stopped. Trading halted; positions sit at the exchange, unmanaged."
 
 msgid "tr.cloud.stoppedPlan2NoNum"
-msgstr "Left unpaid, the machine is deleted, with its strategies, data and keys."
+msgstr "Left unpaid, the machine is terminated, with its strategies, data and keys."
 
 msgid "cf.m.pick"
 msgstr "Billing cycle"
@@ -8966,22 +8966,22 @@ msgid "pv.h.ended"
 msgstr "Resuming on the website pays a new period at once"
 
 msgid "pv.d.ended"
-msgstr "It was cancelled and won’t renew. On {gu} the machine is deleted, along with the strategies, data and keys on it."
+msgstr "It was cancelled and won’t renew. On {gu} the machine is terminated, along with the strategies, data and keys on it."
 
 msgid "pv.d.endedNoNum"
-msgstr "It was cancelled and won’t renew. Soon the machine is deleted, along with the strategies, data and keys on it."
+msgstr "It was cancelled and won’t renew. Soon the machine is terminated, along with the strategies, data and keys on it."
 
 msgid "tr.cloud.stoppedEnded"
 msgstr "The plan ended; the machine stopped. Trading halted; positions sit at the exchange, unmanaged."
 
 msgid "tr.cloud.stoppedEnded2"
-msgstr "On {gu} the machine is deleted, with its strategies, data and keys."
+msgstr "On {gu} the machine is terminated, with its strategies, data and keys."
 
 msgid "tr.cloud.stoppedEndedNoNum"
 msgstr "The plan ended; the machine stopped. Trading halted; positions sit at the exchange, unmanaged."
 
 msgid "tr.cloud.stoppedEnded2NoNum"
-msgstr "The machine will be deleted soon, with its strategies, data and keys."
+msgstr "The machine will be terminated soon, and its strategies, data and keys erased."
 
 # 帳號選單「帳號與方案」列尾:試用已取消的短字(spec sidebar-row-0160 §2.1);完整那句 pv.st.trialCancelled 進 title
 msgid "am.st.ends"
@@ -9102,10 +9102,10 @@ msgid "pv.f.running.trial"
 msgstr "Trial runs until {u}. The first period is charged that day: {c} {x} TWD{fxx}. Cancel before then and nothing is charged."
 
 msgid "pv.f.running.trialCancel"
-msgstr "Trial cancelled · runs until {u} with no charge; the machine is deleted on {gu}"
+msgstr "Trial cancelled · runs until {u} with no charge; the machine is terminated on {gu}"
 
 msgid "pv.f.running.trialCancelNoNum"
-msgstr "Trial cancelled · runs until {u} with no charge; the machine is deleted after that"
+msgstr "Trial cancelled · runs until {u} with no charge; the machine is terminated after that"
 
 msgid "pv.f.running.trialFree"
 msgstr "Trial runs until {u} · no plan fee on this account"
@@ -9129,7 +9129,7 @@ msgid "pv.f.running.trialNoAuto"
 msgstr "Trial runs until {u}. Automatic payment is off, so the first period won’t be charged and the machine stops that day. To continue, start the plan on the website after that"
 
 msgid "pv.f.running.await"
-msgstr "The first period wasn’t charged automatically. Start the plan on the website to continue; otherwise the machine is deleted on {gu}"
+msgstr "The first period wasn’t charged automatically. Start the plan on the website to continue; otherwise the machine is terminated on {gu}"
 
 msgid "plan.topupShort"
 msgstr "Under {a} USD, your card tops up {b} TWD{fx}."
@@ -12543,3 +12543,207 @@ msgstr "Plan trial, {d} days, was {s} days, {tag}"
 
 msgid "lib.bb.trialRowBoostSr"
 msgstr "Plan trial, {d} days, double AI credit, was {s} days, {tag}"
+
+
+# 方案狀態橫幅(renderer/planbanner.js;設計 plan-notice-inapp-2026-12-01 做法 A):對話欄頂一條,兩個視角共用。字與網頁 pbn_* 逐字同(msgid 對照在註解),
+# 網頁改字這裡跟著改。{d}／{x} 時刻 MM/DD HH:mm(台北)、{p} 這一期金額(TWD)、{s} 錢包差額(en 是換算後的 USD)、{fx} 外語面刷卡那一筆的換算括號(zh 沒有)。
+# 金額與幣別之間是不斷行空格(U+00A0)。對外寫「終止主機」不寫刪除;不寫「剩 N 天」;鈕上不寫金額。pbn.t.* 標題、pbn.b.* 內文句、pbn.btn.* 鈕字
+# web pbn_t_fail_stopped
+msgid "pbn.t.failStopped"
+msgstr "Payment Failed, Machine Stopped"
+
+# web pbn_t_unpaid_stopped
+msgid "pbn.t.unpaidStopped"
+msgstr "Plan Unpaid, Machine Stopped"
+
+# web pbn_t_fail
+msgid "pbn.t.fail"
+msgstr "Payment Failed"
+
+# web pbn_t_fail_data
+msgid "pbn.t.failData"
+msgstr "Payment Failed, Blave Data Paused"
+
+# web pbn_t_unpaid_data
+msgid "pbn.t.unpaidData"
+msgstr "Plan Unpaid, Blave Data Paused"
+
+# web pbn_t_first
+msgid "pbn.t.first"
+msgstr "First Payment Failed"
+
+# web pbn_t_first_stopped
+msgid "pbn.t.firstStopped"
+msgstr "First Payment Failed, Machine Stopped"
+
+# web pbn_t_await
+msgid "pbn.t.await"
+msgstr "Plan Not Started"
+
+# web pbn_t_ended
+msgid "pbn.t.ended"
+msgstr "Plan Expired"
+
+# web pbn_t_ended_stopped
+msgid "pbn.t.endedStopped"
+msgstr "Plan Expired, Machine Stopped"
+
+# web pbn_t_await_stopped
+msgid "pbn.t.awaitStopped"
+msgstr "Plan Not Started, Machine Stopped"
+
+# web pbn_t_soon
+msgid "pbn.t.soon"
+msgstr "Machine Terminates Within 24 Hours"
+
+# web pbn_t_overdue
+msgid "pbn.t.overdue"
+msgstr "Machine About to Be Terminated"
+
+# web pbn_t_renew
+msgid "pbn.t.renew"
+msgstr "Plan Due {d}, Balance Short by {s} USD"
+
+# web pbn_t_trial
+msgid "pbn.t.trial"
+msgstr "Trial Ends {d}"
+
+# web pbn_t_terminated
+msgid "pbn.t.terminated"
+msgstr "Machine Terminated {d}"
+
+# web pbn_t_plan_ended
+msgid "pbn.t.planEnded"
+msgstr "Plan Ended {d}"
+
+# web pbn_b_pos
+msgid "pbn.b.pos"
+msgstr "Positions on the exchange stay open."
+
+# web pbn_b_pos_idle
+msgid "pbn.b.posIdle"
+msgstr "The machine is stopped, and positions on the exchange stay open."
+
+# web pbn_b_pay_restart
+msgid "pbn.b.payRestart"
+msgstr "Pay {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+
+# web pbn_b_pay_or_term
+msgid "pbn.b.payOrTerm"
+msgstr "Pay {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+
+# web pbn_b_resume_restart
+msgid "pbn.b.resumeRestart"
+msgstr "Resume for {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+
+# web pbn_b_activate_restart
+msgid "pbn.b.activateRestart"
+msgstr "Pay the first {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+
+# web pbn_b_pay_keep
+msgid "pbn.b.payKeep"
+msgstr "Pay {p} TWD{fx} by {d} to keep the machine running."
+
+# web pbn_b_activate_keep
+msgid "pbn.b.activateKeep"
+msgstr "Pay the first {p} TWD{fx} by {d} to keep the machine running."
+
+# web pbn_b_then_delete
+msgid "pbn.b.thenDelete"
+msgstr "After that it stops and is terminated {x}."
+
+# web pbn_b_pay_plan
+msgid "pbn.b.payPlan"
+msgstr "Pay {p} TWD{fx} by {d}, or the plan ends."
+
+# web pbn_b_erase_from
+msgid "pbn.b.eraseFrom"
+msgstr "Strategies and data are permanently erased {d}."
+
+# web pbn_b_keep_resume
+msgid "pbn.b.keepResume"
+msgstr "Resume the plan for {p} TWD{fx} to keep them."
+
+# web pbn_b_keep_activate
+msgid "pbn.b.keepActivate"
+msgstr "Start the plan for {p} TWD{fx} to keep them."
+
+# web pbn_b_keep_pay
+msgid "pbn.b.keepPay"
+msgstr "Pay {p} TWD{fx} now to keep them."
+
+# web pbn_b_overdue
+msgid "pbn.b.overdue"
+msgstr "The {d} deadline has passed and data can be erased at any time."
+
+# web pbn_b_renew_stop
+msgid "pbn.b.renewStop"
+msgstr "Without the next {p} TWD{fx}, the machine stops and strategies halt."
+
+# web pbn_b_renew_data
+msgid "pbn.b.renewData"
+msgstr "Without the next {p} TWD{fx}, Blave data pauses."
+
+# web pbn_b_renew_term
+msgid "pbn.b.renewTerm"
+msgstr "Unless the next {p} TWD{fx} is paid, the machine is terminated and its data erased."
+
+# web pbn_b_trial_card
+msgid "pbn.b.trialCard"
+msgstr "The card is charged {p} TWD{fx} then. Cancel earlier and nothing is charged."
+
+# web pbn_b_trial_wallet
+msgid "pbn.b.trialWallet"
+msgstr "{p} TWD{fx} comes out of the balance then. Cancel earlier and nothing is charged."
+
+# web pbn_b_trial_manual
+msgid "pbn.b.trialManual"
+msgstr "Nothing is charged automatically. Pay the first {p} TWD{fx} to continue."
+
+# web pbn_b_trial_none
+msgid "pbn.b.trialNone"
+msgstr "No card on file, and the balance can't cover the first {p} TWD{fx}. The charge will fail."
+
+# web pbn_b_terminated
+msgid "pbn.b.terminated"
+msgstr "Strategies and data were erased, and the plan has ended."
+
+# web pbn_b_plan_ended
+msgid "pbn.b.planEnded"
+msgstr "Blave data is paused."
+
+# web workspace_nb_plan_update_pay
+msgid "pbn.btn.update"
+msgstr "Update Payment Method"
+
+# web pbn_btn_pay_due
+msgid "pbn.btn.payDue"
+msgstr "Pay in USDT"
+
+# web ap_topup_usdt_btn
+msgid "pbn.btn.topupUsdt"
+msgstr "Top Up with USDT"
+
+# web ap_plan_pay_next
+msgid "pbn.btn.payNext"
+msgstr "Pay Next Period in USDT"
+
+# web bc_plan_resume
+msgid "pbn.btn.resume"
+msgstr "Resume Plan"
+
+# web pbn_btn_activate_host
+msgid "pbn.btn.activateHost"
+msgstr "Start Plan and Machine"
+
+# web bc_plan_activate_btn
+msgid "pbn.btn.activate"
+msgstr "Start Plan"
+
+# web pbn_btn_view_plan
+msgid "pbn.btn.view"
+msgstr "View Plan"
+
+# 方案狀態橫幅的 pbn_shown／pbn_click／pbn_close:只記狀態類別、門檻、級別與鈕的種類,不帶金額與時刻。隱私政策附錄那句由 Wei 定稿
+msgid "priv.c.feat.15"
+msgstr "Plan notices: whether shown, clicked or dismissed, and the status category, never amounts"

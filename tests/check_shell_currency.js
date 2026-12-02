@@ -45,7 +45,12 @@ const L = {
   "pv.d.billed": "data_access billed", "pv.f.billed": "data_access billed", "pv.d.none": "data_access none",
   "data.noBalance": "data_access none", "wd.note.billed": "data_access billed",
 };
-const all = [...W, ...WC, ...C, ...C_LIB, ...B_LIB, ...P_LIB, ...W_LIB, ...ROW_LIB, ...B, ...P, ...M, ...Object.keys(L)];
+// 方案狀態橫幅(renderer/planbanner.js;字與網頁 pbn_* 逐字同):key 由 pbnCopy 組("b.payRestart" 接在 "pbn." 後),程式裡沒有整串字面。
+// 錢包差額那一句歸錢包、帶 {fx} 的內文句歸刷卡那一筆(下面照同一套規則驗);換算由 pbnParts 補(另有斷言)。鈕字的 USDT 是付款方式,不是金額
+const PBN_W = ["pbn.t.renew"];
+const PBN_C = Object.keys(S.en).filter((k) => /^pbn\.b\./.test(k) && /\{fx\}/.test(S.en[k]));
+const PBN_BTN = ["pbn.btn.payDue", "pbn.btn.topupUsdt", "pbn.btn.payNext"];
+const all = [...PBN_W, ...PBN_C, ...PBN_BTN, ...W, ...WC, ...C, ...C_LIB, ...B_LIB, ...P_LIB, ...W_LIB, ...ROW_LIB, ...B, ...P, ...M, ...Object.keys(L)];
 const en = S.en, zh = S.zh;
 const MONEY = /TWD|USD|\{fx[xv]?\}|\{ccy\}/, FX0 = /\{fx[xv]?\}/;
 
@@ -61,11 +66,11 @@ ok("清單上的 key 都還在表裡(刪了字串順手從清單拿掉)", gone.l
 
 const has = (k) => k in en;
 const FX = /\{fx[xv]?\}/;
-const wBad = W.filter((k) => has(k) && /TWD/.test(en[k]));
+const wBad = [...W, ...PBN_W].filter((k) => has(k) && /TWD/.test(en[k]));
 ok("錢包類 en 不寫 TWD(" + W.length + " 條)", wBad.length === 0, wBad.join(", "));
 const wcBad = WC.filter((k) => has(k) && (!/\{(lo|a)\} USD/.test(en[k]) || /\{lo\} TWD/.test(en[k]) || !/TWD\{fx\}/.test(en[k])));
 ok("門檻＋儲值句:門檻寫 USD、儲值那筆寫 TWD{fx}(" + WC.length + " 條)", wcBad.length === 0, wcBad.join(", "));
-const cBad = C.filter((k) => has(k) && !(/TWD/.test(en[k]) && FX.test(en[k])));
+const cBad = [...C, ...PBN_C].filter((k) => has(k) && !(/TWD/.test(en[k]) && FX.test(en[k])));
 ok("刷卡那一筆:寫 TWD 並帶換算括號(" + C.length + " 條)", cBad.length === 0, cBad.join(", "));
 const clBad = C_LIB.filter((k) => has(k) && (!/\{p\}/.test(en[k]) || !/\{fx\}/.test(en[k]) || /TWD|USD/.test(en[k])));
 ok("策略庫刷卡句:{p} 由 libTwd 帶 TWD、字串帶 {fx}、不另寫幣別(" + C_LIB.length + " 條)", clBad.length === 0, clBad.join(", "));
@@ -111,12 +116,16 @@ function callLines(lit) {
 const PASSES_V = /, (v|tv|vv|tu)\)|, \{ \.\.\.v, /;
 for (const k of Object.keys(en).filter((x) => /\{(fx[xv]?|ph)\}/.test(en[x]) || (/\{ccy\}/.test(en[x]) && !M.includes(x)))) {
   if (autoP3.includes('"' + k + '"') || (viaBbText && BBTEXT.includes(k))) continue;
+  if (PBN_C.includes(k)) continue;
   if (FROM_PURE.includes(k)) { if (!pure.includes('"' + k + '"')) unseen.push(k); continue; }
   const lines = VIA_PVK[k] ? callLines('pvK("' + VIA_PVK[k] + '")') : callLines('"' + k + '"');
   if (!lines.length) unseen.push(k);
   lines.forEach(([at, line]) => { if (!/fx|ccy|\bph\b/i.test(line) && !PASSES_V.test(line)) leaks.push(at + " " + k); });
 }
 ok("帶 {fx*}／{ccy}／{ph} 的字串,寫死 key 的呼叫行都有傳值", leaks.length === 0, leaks.join("\n      "));
+{ const pb = fs.readFileSync(path.join(R, "planbanner.js"), "utf8"), amt = [...Object.keys(en).filter((k) => /^pbn\./.test(k) && /TWD|USD/.test(en[k]) && !PBN_BTN.includes(k))];
+  ok("方案狀態橫幅:帶金額的 " + amt.length + " 句都已歸類(17 句刷卡那一筆帶 {fx}、1 句錢包差額);{fx} 由 pbnParts 接 p3FxHand、差額走 fxWallet;鈕字不帶金額佔位",
+    PBN_C.length === 17 && amt.every((k) => PBN_C.includes(k) || PBN_W.includes(k)) && /k\[1\] === "fx"\) return \{ text: p3FxHand\(v\.p\)/.test(pb) && /fxWallet\(v\.s, true\)/.test(pb) && PBN_BTN.every((k) => !/\{/.test(en[k])), [PBN_C.length, amt.length]); }
 ok("帶 {fx*} 的字串都找得到呼叫行(找不到 = 這支 check 沒驗到,要補進 VIA_PVK 或上面的豁免)", unseen.length === 0, unseen.join(", "));
 // zh 的佔位 en 沒有的(例 lib.buy.topup 的 {price}):呼叫行要照樣傳,否則 zh 印出字面 {price}
 const ph = (x) => new Set([...String(x || "").matchAll(/\{(\w+)\}/g)].map((m) => m[1]));

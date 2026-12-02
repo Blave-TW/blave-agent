@@ -909,7 +909,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 14], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 15], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
 function trackFeature(name) { try { window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
@@ -4864,7 +4864,10 @@ const planCryptoUrl = (o) => "https://blave.org/agent/" + LANG + "?pay=crypto" +
 const usageUrl = () => "https://blave.org/agent/" + LANG + "/usage?from=desktop";
 // 網站定價頁的 API 卡(api ERR007 的 next_steps.api_plan 同一處):#api 讓手機直接落在 API 卡而不是排第二的 Pro;from=desktop 給定價頁事件分來源
 const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=desktop#api";
-function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
+// 網站 帳戶 › 方案與付款(方案狀態橫幅與〔重新付款〕同一頁):tail 是錨點,前面可帶參數(#agent-card 換卡、#agent-plan 方案卡)
+const billWebUrl = (tail) => "https://blave.org/landing/" + LANG + "/setting?tab=billing&from=desktop" + tail;
+// 〔重新付款〕(資料卡、設定、策略庫、雲端視角):落在方案卡,扣款失敗的出口(儲值補上、換卡、用 USDT 付清)都在那張卡上
+function planRepay() { trackFeature("plan_repay"); if (typeof pbnAway === "function") pbnAway(); window.blave.openExternal(billWebUrl("#agent-plan")); }
 // 停著的主機在雲端主機頁繼續或恢復方案(#box_instance 同 web 工作頁停機通知)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
 function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#box_instance"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
@@ -5270,17 +5273,22 @@ let planSlowSaid = false;
 let planErr = null, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;
 const planState = () => (acct && acct.plan && acct.plan.state) || "none";
 const planWebUrl = () => "https://blave.org/agent/" + LANG;
-function planDate(iso) {
+/* 方案期限一律講台北時間(同網頁、通知信的數字):方案狀態橫幅的時刻(renderer/planbanner.js)與終止主機那一天(planVars 的 gu)用這一支。
+   回 { year, month, day, hour, minute }(都補零);機器事件的時間戳照舊用本機時區 */
+const TPE_FMT = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+function tpeParts(ms) { const o = {}; TPE_FMT.formatToParts(new Date(ms)).forEach((x) => { o[x.type] = x.value; }); return o; }
+// tpe = 照台北時間取月日(方案期限);沒帶 = 本機時區。自己帶格式、不借 tpeParts:這一支被幾支測試單獨切出來跑
+function planDate(iso, tpe) {
   const d = new Date(iso); if (isNaN(d)) return "";
-  return LANG === "zh" ? (d.getMonth() + 1) + " \u6708 " + d.getDate() + " \u65e5"
-    : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const z = tpe ? { timeZone: "Asia/Taipei" } : {}, part = (o) => new Intl.DateTimeFormat("en-US", Object.assign(o, z)).format(d);
+  return LANG === "zh" ? part({ month: "numeric" }) + " \u6708 " + part({ day: "numeric" }) + " \u65e5" : part({ month: "short", day: "numeric" });
 }
 /* 沒登入時的數字(試用天數、AI 額度、驗證金、Starter 月價)來自 api 的公開價目端點;拿不到就用不帶
    數字的退化句,不寫死。登入後一律以 account_status 為準。 */
 let pub = null, pubAt = 0;
 async function pubLoad() {
   if (pub && Date.now() - pubAt < 3600000) return pub;
-  try { const r = await window.blave.publicPricing(); if (r && r.trial) { pub = r; pubAt = Date.now(); } }
+  try { const r = await window.blave.publicPricing(); if (r && r.trial) { pub = r; pubAt = Date.now(); if (typeof pbnPaint === "function") pbnPaint(); } }   // 方案狀態橫幅 en 的換算括號要手訂價表
   // 主行程還沒有這支、或離線:用退化句
   catch (_) { pub = null; }
   return pub;
@@ -5317,10 +5325,10 @@ function planVars() {
     a: num(s.auto_topup_min || tr.auto_topup_min), b: num(s.bind_min_topup || s.min_topup),
     v: num(s.verify_amount || tr.verify_amount), t: s.trial_days || tr.days || "", q: num(s.trial_ai_credit || tr.ai_credit),
     top: num(s.auto_topup_amount || tr.auto_topup_amount), r: num(s.data_hourly),
-    d: left > 0 ? planDate(pl.trial_free_until) : "", n: left > 0 ? left : 0,
+    d: left > 0 ? planDate(pl.trial_free_until, true) : "", n: left > 0 ? left : 0,
     pr, yr, y: num(yr), vf: v3 ? num(v3.verify) || num(s.verify_amount) : "", k: num(s.annual_pay_months || pp.annual_pay_months), yd: num(pp.annual_period_days), pd: num(pp.period_days), g: num(s.grace_days || pp.grace_days),
     c: t(cyc === "annual" ? "plan.cyc.annual" : "plan.cyc.monthly"), x, cy,
-    u: pl.paid_until ? planDate(pl.paid_until) : "", gu: pl.grace_until ? planDate(pl.grace_until) : "",
+    u: pl.paid_until ? planDate(pl.paid_until, true) : "", gu: pl.grace_until ? planDate(pl.grace_until, true) : "",
     tier: planTierLabel(),
     name: cur === "codex" ? "Codex" : cur === "apikey" ? (MP.provider || t("ak.row")) : "Claude Code" };
 }
@@ -6340,6 +6348,7 @@ function paneToggle(key, off) {
   if (!off) paneSt[key].w = paneClamp(key, paneWant(key));
   panesRender(true);
   if (key === "chat" && !off && typeof phNoticeTrack === "function") phNoticeTrack();   // 聊天欄展開:輸入框上方那一列這時才看得到
+  if (key === "chat" && !off && typeof pbnSeen === "function") pbnSeen();   // 方案狀態橫幅的曝光也是
 }
 function panesInit() {
   try {
@@ -6443,6 +6452,7 @@ function applyStatic() {
   if (typeof upPaint === "function" && typeof UP !== "undefined") upPaint();
   if (typeof upRelang === "function") upRelang();   // 聊天裡那則更新 / 換官方檔的通知
   if (typeof phNoticePaint === "function" && typeof PH !== "undefined") phNoticePaint();   // 輸入框上方那一列「剛配對」(key 帶語言,換了才重寫)
+  if (typeof pbnPaint === "function") pbnPaint();   // 對話欄頂的方案狀態橫幅(renderer/planbanner.js;同上,key 帶語言)
   if (typeof resRelang === "function") resRelang();   // 聊天結果卡(renderer/results.js)
   if (typeof akRelang === "function") akRelang();     // API 金鑰表單(renderer/apikey.js)
   if (typeof xpRelang === "function") xpRelang();     // 轉出卡(renderer/export.js)

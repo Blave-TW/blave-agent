@@ -23,6 +23,8 @@ const NOT_SIGNIN = {   // 檔 → 所在函式:登出之後切到這一類、查
   "welcome.js": ["wdNote"],
   // 0.1.57 改價 v3:p3OpenAgent 在報價說「方案或試用已有效」(agent_offer.kind active)時改看方案頁,不再賣一次;登入走 planSignIn
   "planv3.js": ["p3OpenAgent"],
+  // 方案狀態橫幅的〔看方案〕(後端回 action view_plan;只有登入的人讀得到橫幅)
+  "planbanner.js": ["pbnGo"],
 };
 const SIGNIN_KEYS = /"(cn\.blave\.btn|pv\.signin|shr\.gateGo|wd\.note\.out(NoNum|\.m)?)"/;
 const sites = [];
