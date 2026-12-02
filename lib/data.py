@@ -1734,6 +1734,16 @@ _BINANCE_INFLIGHT = threading.BoundedSemaphore(10)
 _BINANCE_INTERVALS = {**_BINGX_INTERVALS, **{v: v for v in _BINGX_INTERVALS.values()}}
 
 
+class BinanceUnavailable(requests.HTTPError):
+    """Binance answered 451: it refuses requests from where this network is. Not a bug and not
+    transient — no retry, no other host or key gets past it."""
+
+
+_BINANCE_451_MSG = ("Binance refuses requests from where this network is (HTTP 451, restricted location). "
+                    "Retrying will not help; do not try another Binance host or API key. Tell the user "
+                    "Binance market data cannot be reached from this network.")
+
+
 def _binance_get(url, params, max_retries=6, timeout=30, max_wait=None):
     """GET a public Binance endpoint, honouring Retry-After on 429/418.
 
@@ -1766,6 +1776,8 @@ def _binance_get(url, params, max_retries=6, timeout=30, max_wait=None):
                 break   # a caller that cannot wait (a report brick) gives up instead
             time.sleep(min(wait, 300 if max_wait is None else max_wait))
             continue
+        if r.status_code == 451:
+            raise BinanceUnavailable(_BINANCE_451_MSG, response=r)
         try:
             r.raise_for_status()
         except requests.HTTPError as exc:

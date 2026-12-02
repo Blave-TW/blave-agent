@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.pop('BLAVE_KLINE_SOURCE', None)
 import pandas as pd
 from lib import data as d
+_real_binance_get = d._binance_get   # the stand-ins below replace it
 
 fails = 0
 def check(cond, msg):
@@ -106,5 +107,39 @@ d.fetch_kline_batch(['BTC/USDT', 'ETHUSDT'], '1h', '2024-01-01', None, {})
 check(took == ['binance', 'binance'], f'batch fans out per symbol — {took}')
 os.environ.pop('BLAVE_KLINE_SOURCE')
 
+
+# ── _binance_get's refusals (spec desktop-error-reports-fixes-2026-12-02 §3.2 / §3.3) ─────────
+import requests
+from lib import error_report as E
+
+
+def _answer(status, body):
+    r = requests.Response()
+    r.status_code, r._content, r.url = status, body.encode(), 'https://fapi.binance.com/fapi/v1/klines'
+    return r
+
+
+def _raised(status, body):
+    """(exception, number of GETs) for one _binance_get against a canned answer."""
+    sent = []
+    real = d.requests.get
+    d.requests.get = lambda *a, **k: (sent.append(1), _answer(status, body))[1]
+    try:
+        _real_binance_get('https://fapi.binance.com/fapi/v1/klines', {'symbol': 'BTCUSDT'})
+        return None, len(sent)
+    except Exception as e:  # noqa: BLE001
+        return e, len(sent)
+    finally:
+        d.requests.get = real
+
+
+e451, n451 = _raised(451, '{"code":0,"msg":"Service unavailable from a restricted location"}')
+check(isinstance(e451, d.BinanceUnavailable) and isinstance(e451, requests.HTTPError)
+      and e451.response is not None and e451.response.status_code == 451,
+      f'451 → BinanceUnavailable (an HTTPError carrying the response) — {type(e451).__name__}')
+check(n451 == 1, f'451 is not retried — {n451} request(s)')
+check('restricted location' in str(e451) and 'another Binance host' in str(e451),
+      f'451 message tells the agent why and not to look elsewhere — {e451}')
+check(E.record(e451, e451.__traceback__) is None, '451 → error_report.record() returns None')
 print('FAILED' if fails else 'ALL PASS')
 sys.exit(1 if fails else 0)

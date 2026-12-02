@@ -45,6 +45,7 @@ _SID_RE = re.compile(r"^desktop-[a-z0-9]{4,16}\Z")
 EXPECTED = frozenset({
     "KeyboardInterrupt", "SystemExit", "GeneratorExit",
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "TwPublicUnavailable", "TwCdnUnavailable",
+    "BinanceUnavailable",   # lib/data.py: Binance's 451 — the network's location is refused, nothing in lib to fix
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "DataAccessError", "FeedNotPublished", "Halted", "PaperMarketClosed", "EntryDeferred", "SessionClosed",
     "RateLimited", "QueryInProgress", "TurnMoneyBusy",
