@@ -234,8 +234,10 @@ function cloudArgsOk(cmd, a) {
    (tests/check_bitget_surfaces.py 釘住),翻開是同一個 commit 一起改。空 = 連接框不列、connectSecrets 不收、daemon 不收;
    解除綁定的名字照給——網頁舊的 Bitget 那一列綁過的機器 .env 可能已有 BITGET_* */
 const BITGET_VERIFIED_MODES = ["classic", "uta"];
+/* Bitunix 同一套:= lib/venue_traits.py bitunix 列的 verified_modes(真帳驗過的持倉模式),四份同值由 tests/check_bitunix_surfaces.py 釘住 */
+const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 const CONNECT_VENUES = { binance: { env: "BINANCE" }, okx: { env: "OKX", pass: true }, bingx: { env: "BINGX" }, gateio: { env: "GATEIO" }, bybit: { env: "BYBIT" }, stockcoin: { env: "STOCKCOIN" },
-  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES } };
+  bitget: { env: "BITGET", pass: true, modes: BITGET_VERIFIED_MODES }, bitunix: { env: "BITUNIX", modes: BITUNIX_VERIFIED_MODES } };
 // 帶 modes 的那家(真帳只驗了部分帳戶類型)= 空清單時整家關著
 const venueOpen = (v) => !!v && (!Array.isArray(v.modes) || v.modes.length > 0);
 const KEY_SHAPE = /^[\x21-\x7e]{4,256}$/, PASS_SHAPE = /^[^\r\n]{1,256}$/;
@@ -310,8 +312,8 @@ function interpretVenueBind(r, secrets) {
   const out = interpretConnect({ ok: false, kind: "rejected", error: err }, secrets);
   if (out.code === "INCOMPLETE_PAIR" || out.code === "UNKNOWN") return { ok: false, code: out.code, detail: {} };
   const shown = (out.detail && out.detail.error) || "";
-  // 外殼與 runtime 已開放 Bitget、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
-  if (/no permission check exists|Bitget 還沒通過真帳驗證/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
+  // 外殼與 runtime 已開放 Bitget／Bitunix、這台 workspace 的 lib 還是關著的舊版:跟「缺讀取器」同一個解法(先更新)
+  if (/no permission check exists|Bitget 還沒通過真帳驗證|Bitunix is not supported yet/.test(shown)) return { ok: false, code: "NO_CHECK", detail: {} };
   const lb = /^\s*ValueError:\s*LIB_BROKEN:\s*(.*?)(?:\s*—\s*not saved)?\s*$/.exec(shown);
   if (lb) return { ok: false, code: "LIB_BROKEN", detail: { reason: lb[1].slice(0, 200) } };
   const bm = BITGET_MODE_RE.exec(shown), bmode = bm ? bm[1] : null;
@@ -321,4 +323,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };

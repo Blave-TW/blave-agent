@@ -1566,6 +1566,10 @@ msgstr "已登出。這台不再拿得到 Blave 的資料。"
 msgid "cx.lead"
 msgstr "只存在這台電腦的工作區（~/Blave/workspace/.env），Blave 不會上傳。agent 和你的策略程式讀得到，才能替你下單、讀帳戶。"
 
+# 雲端主機的 lib 還沒開閘(Bitget／Bitunix,api config_supports_<id> 不是 true):連接框選了那家就講這句＋〔更新雲端主機〕(同網頁 workspace_cx_bitget_update)
+msgid "cx.venueUpdate"
+msgstr "先更新主機程式，才能用 {venue}。"
+
 # 連接框選 StockCoin 時說明區多一句(其他家不出;同網頁 workspace_cx_note_stockcoin)
 msgid "cx.note.stockcoin"
 msgstr "金鑰要建成合約類型，並先在 StockCoin App 把資金轉進合約帳戶，Blave 只讀得到那裡的餘額。"

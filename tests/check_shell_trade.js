@@ -156,7 +156,7 @@ ok("口數錯誤分兩種:不是整數 = bad、整數但超過 1e9 = big;看得�
 ok("spec-0.1.13 #4 單複數:顯示的數 |n| = 1 用單數;0、0.5、1.2、2、-2、NaN、非數字用複數", trLotsKey(1, "m", "o") === "o" && trLotsKey(-1, "m", "o") === "o"
   && [0, 0.5, 1.2, 2, -2, NaN, null, "1"].every((n) => trLotsKey(n, "m", "o") === "m"));
 { const TXF = TR_TXF_SPECS.TXF, MXF = TR_TXF_SPECS.MXF, TMF = TR_TXF_SPECS.TMF;
-  { const cxp = src.slice(src.indexOf("  if (picked) {\n    // 步驟 1"), src.indexOf("box.appendChild(s2);"));
+  { const cxp = src.slice(src.indexOf("  else if (picked) {\n    // 步驟 1"), src.indexOf("box.appendChild(s2);"));
   const STR = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
   ok("StockCoin 說明句:只在選 StockCoin 時出、放在步驟 2 欄位下、金鑰去向那句之前(磚那一態不畫;本機與雲端同一段 code);zh / en 都有",
     /\n    if \(venue === "stockcoin"\) b2\.appendChild\(trEl\("p", "cx-hint", t\("cx\.note\.stockcoin"\)\)\);\n/.test(cxp)
@@ -1298,11 +1298,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(pe({ reason: "locked_full" })) === J(["tr.ov.evProtectLockedFull", "tr.ov.evProtectLockedFullNote", 1])
         && J(pe({ reason: "locked" })) === J(["tr.ov.evProtectLocked", "tr.ov.evProtectLockedNote", 2])
         && pe({ venue: "bitunix", reason: "partial" })[1] === "tr.ov.evProtectPartial" && pe({ reason: "partial" })[1] === "tr.ov.evProtectPartial"); }
-    { // Bitunix 只給顯示名、不進連接框
+    { // Bitunix 進連接框(0.1.68):顯示名由 CX_VENUES 給,不再有特例
       const lab = src.slice(src.indexOf("function trVenueLabel("), src.indexOf("function trIsPaper("));
       const cxv = /const CX_VENUES = \{([\s\S]*?)\};/.exec(src)[1];
-      ok("trVenueLabel 認 bitunix → Bitunix;CX_VENUES 沒有 bitunix(連接框不多一塊磚)",
-        /if \(id === "bitunix"\) return "Bitunix";/.test(lab) && !/bitunix/.test(cxv)); }
+      ok("CX_VENUES 有 bitunix(label Bitunix);trVenueLabel 不再有 bitunix 特例",
+        /bitunix: \{ label: "Bitunix", env: "BITUNIX"/.test(cxv) && !/"bitunix"/.test(lab)); }
     ok("0.1.58 hang_watch 的暫停(P3):事件列寫自動暫停、附註反覆卡住,不寫成用戶按的;暫停原因句照 source 選字",
       /head = t\(lv === 1 \|\| d\.source === "hang_watch" \? "tr\.ov\.evHaltAuto"/.test(src)
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)
@@ -1471,7 +1471,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("S1 C 的暫停框與存金額框:用不叫人按啟動的那兩句", /trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.closeAllWarn2Unconfirmed"\) : t\(trNoAmounts\(r\) \? "tr\.closeAllWarn2Z" : "tr\.closeAllWarn2"\)/.test(src)
       && !/tr\.cloud\.saveIdle/.test(src)); }   // 存金額框的 idle 那兩句 0.1.24 退場(desktop-portfolio-spec §3.5),框裡不再叫人之後按啟動
   { // 2-2(v4 撤回):C 期間標頭不再有「立即更新到最新版本」——雲端的更新走關於第二行的「更新雲端主機」(app.js upCloudUpdate,0.1.15),標頭沒有第二個入口
-    ok("2-2 v4:標頭沒有更新鈕(trPaintGoUpd / trUpdAct / #tr-go-upd 都拿掉;trade.js 只碰 up.cloud.go 一個 up.* 字)", !/trPaintGoUpd|trUpdAct|tr-go-upd|updParked/.test(src) && (src.match(/t\("up\.[^"]*"\)/g) || []).join() === 't("up.cloud.go")' 
+    ok("2-2 v4:標頭沒有更新鈕(trPaintGoUpd / trUpdAct / #tr-go-upd 都拿掉;trade.js 只碰 up.cloud.go 一個 up.* 字)", !/trPaintGoUpd|trUpdAct|tr-go-upd|updParked/.test(src) && [...new Set(src.match(/t\("up\.[^"]*"\)/g) || [])].join() === 't("up.cloud.go")' 
       && !/\.main-head \.tr-go-upd \{/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8"))); }
   { // 總覽曲線(Wei 09-22):沒紀錄的時段直接連起來;累積損益照雲端 drawOvPnl 零上綠、零下紅、0 是水位線
     const segs = trPnlSegments([{ t: 0, v: 10 }, { t: 10, v: 30 }, { t: 20, v: -10 }, { t: 30, v: -20 }, { t: 40, v: 0 }]);

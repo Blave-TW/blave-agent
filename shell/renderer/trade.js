@@ -1867,6 +1867,8 @@ const PAPER = "paper", BINANCE = "binance", CAPITAL = "capital";   // 群益:雲
 /* Bitget 閘門 = cloudcmd.BITGET_VERIFIED_MODES = lib/venue_traits.py bitget 列的 verified_modes(tests/check_bitget_surfaces.py 釘住同值)。
    空 = 兩個視角都不列;只開一種 = 說明區講另一種會被拒 */
 const BITGET_VERIFIED_MODES = ["classic", "uta"];
+/* Bitunix 閘門 = cloudcmd.BITUNIX_VERIFIED_MODES = lib/venue_traits.py bitunix 列(tests/check_bitunix_surfaces.py 釘住同值)。空 = 兩個視角都不列 */
+const BITUNIX_VERIFIED_MODES = ["one_way", "hedge"];
 /* 鍵的順序 = 連接框交易所磚的順序(= 網頁 CX_VENUES、landing 支援列)。keyUrl = 「到 X 建金鑰」開的 API 管理頁,沒有就不出那顆鈕;
    不帶語系段(各家自己轉到用戶語系,網頁實測後選的),兩邊同值(tests/check_web_desktop_parity.js)。Bitget 不出這顆鈕(Wei 定案),所以沒有 keyUrl */
 const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", keyUrl: "https://www.binance.com/my/settings/api-management" },
@@ -1875,8 +1877,13 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   gateio: { label: "Gate.io", env: "GATEIO", ccy: "USDT", keyUrl: "https://www.gate.com/myaccount/api_key_manage" },
   bybit: { label: "Bybit", env: "BYBIT", ccy: "USDT", keyUrl: "https://www.bybit.com/app/user/api-management" },
   bitget: { label: "Bitget", env: "BITGET", pass: true, ccy: "USDT", modes: BITGET_VERIFIED_MODES },
-  stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" } };
-const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget"];
+  stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" },
+  bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/api-management" } };
+const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"];
+/* 雲端主機的 workspace 太舊、lib 還沒開閘的交易所(api /cloud/state 的 config_supports_<id>,同網頁 configSupportsBitget):
+   選了就講先更新主機程式、出〔更新雲端主機〕,主鈕停用。這台電腦的 lib 跟 app 同包,不看這個 */
+const CX_CLOUD_CFG_GATED = ["bitget", "bitunix"];
+const cxCloudBehind = (id) => CX_CLOUD_CFG_GATED.indexOf(id) >= 0 && ((TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud) || {})["config_supports_" + id] !== true;
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
 const cxVenuesFor = (env) => Object.keys(CX_VENUES).filter((id) => cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
 /* 統一期貨入口:0.1.18 藏、統一行情(lib/president_quote 實盤 tick)驗過後開。關著時只藏連接框的下拉那一項,其餘(帳戶列、
@@ -1892,7 +1899,7 @@ const cxCaplListed = () => CAPL_LOCAL_ON || CXF.venue === CAPITAL;
    翻開要跟 runtime 的期貨閘門(venue_traits verified_modes)同一版。關著 = 磚不列永豐,永豐的開通、登入停止、重試那幾態一律不出 */
 const SINOPAC_LOCAL_ON = true;
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
-const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD", bitunix: "USDT" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
+const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
 // 讀不到帳戶幣時的退路:那家的固定幣別;自訂交易所查不到 = null(畫面不帶幣別、不出倍數,改講 tr.ccyUnknown)
 function trVenueCcy(id) {
   if (Object.prototype.hasOwnProperty.call(TR_VENUE_CCY_OTHER, id)) return TR_VENUE_CCY_OTHER[id];
@@ -1913,7 +1920,6 @@ function trVenueLabel(id, short) {
   if (id === "president") return t("pres.venue");   // 統一期貨(這台電腦視角,renderer/president.js)
   if (id === "sinopac" && SINOPAC_LOCAL_ON) return t("sp.venue");   // 永豐期貨(renderer/sinopac.js)
   if (Object.prototype.hasOwnProperty.call(CX_VENUES, id)) return CX_VENUES[id].label;   // Gate.io、OKX:首字大寫會寫錯
-  if (id === "bitunix") return "Bitunix";   // 雲端機事件列會講到、連接框沒有的交易所:只給顯示名,不進 CX_VENUES(不然連接框多一塊磚)
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 function trIsPaper() { return trVenueId() === PAPER; }
@@ -6919,10 +6925,11 @@ function cxModalPaint() {
   const down = cloud && envCloudKind(TR_BAGS.cloud.st) !== "running";
   // picked = 選了一家交易所(磚那一態與模擬送出那一下都不是)
   const venue = CXF.venue, picked = !!venue && venue !== PAPER, locked = !cloud && Date.now() < CXF.lockUntil, kc = cloud ? CXF.kc : null;
-  const blank = !kc && !L.cx.busy && picked && cxKeysBlank(venue);
-  const off = L.cx.busy || (venue === BINANCE && locked) || down || (!!kc && !kcReady(kc));
+  const behind = cloud && picked && !kc && cxCloudBehind(venue);
+  const blank = !kc && !L.cx.busy && picked && (behind || cxKeysBlank(venue));
+  const off = L.cx.busy || (venue === BINANCE && locked) || down || behind || (!!kc && !kcReady(kc));
   const cip = cloud ? cxCloudIp() : null;
-  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down]);
+  const sig = LANG + "|" + JSON.stringify([CXF.env, CXF.bound, CXF.paperBound, venue, L.cx, cloud ? cip : CXF.ip === undefined ? "?" : CXF.ip, CXF.ipBusy, CXF.res && [CXF.res.code, CXF.res.detail, CXF.res.expired], kc && kc.view, locked, down, behind]);
   // 等的時候圓環在字前(同 app.js 更新鈕);只在字換了才重組——輪詢重畫不能重啟圓環的動畫
   // 已綁定的真實帳戶:主鈕跟入口同一個字「換金鑰」(一次只綁一家,「連接帳戶」會被讀成再接一家);磚那一態沒有主鈕
   // 驗證碼那一步:主鈕就是這一步的動作「確認」,送的時候圓環在字前
@@ -6964,7 +6971,13 @@ function cxModalPaint() {
     return;
   }
   box.appendChild(cxVenueField(L));
-  if (picked) {
+  if (behind) {   // 主機的 lib 還沒開閘:不出金鑰欄(送了也綁不起來),講先更新、出更新鈕(同網頁 cxBitgetUpdate)
+    const p = trEl("p", "ps-next", t("cx.venueUpdate", { venue: trVenueLabel(venue, true) }) + " "), b = trEl("button", "btn-quiet", t("up.cloud.go"));
+    b.type = "button"; b.dataset.fk = "cx-upd";
+    b.addEventListener("click", () => upCloudUpdate(b));
+    p.appendChild(b); box.appendChild(p);
+  }
+  else if (picked) {
     // 步驟 1:建金鑰(StockCoin 沒有那顆)、權限句;Binance 再接白名單那句與 IP。這台電腦的其他家被拒才帶(spec §4);
     // 雲端每一家都常駐(Wei 11-10:雲端寫入前不查非 Binance 金鑰,被拒那一刻等不到;OKX 沒綁 IP 的交易金鑰閒置 14 天會被刪)
     const s1 = cxStep("1"), b1 = s1.lastChild;
@@ -7114,7 +7127,7 @@ async function cxConnect() {
   if (CXF.venue === "president") { if (CXF.env === "local" && ENV.cur === "local" && !$("cx-scrim").hidden) return presPrimary(); return; }
   if (CXF.venue === "sinopac") { if (SINOPAC_LOCAL_ON && CXF.env === ENV.cur && !$("cx-scrim").hidden) return spPrimary(); return; }
   if (!CXF.kc && cxKeysBlank(CXF.venue)) return;
-  if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud") return cxConnectCloud(); return; }
+  if (CXF.env === "cloud") { if (!TR_BAGS.cloud.cx.busy && !$("cx-scrim").hidden && ENV.cur === "cloud" && (CXF.kc || !cxCloudBehind(CXF.venue))) return cxConnectCloud(); return; }
   const L = TR_BAGS.local;
   if (L.cx.busy || ENV.cur !== "local" || $("cx-scrim").hidden) return;
   if (CXF.venue === BINANCE) return cxConnectBinance();
