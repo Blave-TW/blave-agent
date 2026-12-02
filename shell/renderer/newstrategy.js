@@ -112,13 +112,24 @@ function nsOpen(opener) {
 }
 // 送出中:三顆都停用(送出後撤不回;首次裝引擎可能等一分鐘,不能讓人按了沒反應)
 function nsLock(on) { ["ns-submit", "ns-cancel", "ns-close"].forEach((id) => { $(id).disabled = on; }); }
-function nsClose() {
+// 送出成功後焦點給對話輸入框(同 busyView:對話清單蓋著先收、聊天欄收著先展開)。留在開框的鈕上,接著打的空白鍵 / Enter 會把框重開;
+// 輸入框接不了焦點就回 false,由 nsClose / ideaClose 退回開框的鈕(找點子框共用)
+function nsFocusChat() {
+  const ta = $("ta");
+  if (!$("cs-list").hidden) csShowList(false);
+  if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
+  ta.focus();
+  return document.activeElement === ta;
+}
+// toChat === true 只有送出成功那條帶;Esc / 取消 / ✕ / 點背景照舊還給開框的鈕
+function nsClose(toChat) {
   const sc = $("ns-scrim");
   if (sc.hidden || NS.sending) return;   // 送出中框留著(等 r.started 才關)
   sc.classList.remove("open"); sc.hidden = true;
   $("view-ws").inert = false; $("set-scrim").inert = false;
   $("ns-msg").textContent = ""; NS.fail = false; nsExSel(null);
   const o = NS.opener; NS.opener = null;
+  if (toChat === true && nsFocusChat()) return;
   if (o && o.isConnected && o.offsetParent) o.focus();
 }
 // 回合開始 / 結束、換語言:框開著就重算(閘門句、預覽句的語言);找點子框同一條
@@ -141,7 +152,7 @@ async function nsSend() {
   nsLock(false);
   if (!ok) { NS.fail = true; nsRefresh(); return; }   // 框留著、欄位不清、鈕回復,腳放那一句
   fm.textContent = "";
-  nsClose();
+  nsClose(true);
   $("ns-modal").reset(); nsExSel(null); nsRefresh();   // reset 不觸發 input:選中狀態另外清
   libTrack("strategy_new");
 }
@@ -178,13 +189,14 @@ function ideaOpen(opener, from, mkt) {
   setTimeout(() => { if (!sc.hidden) $("idea-topic").focus(); }, 60);
 }
 function ideaLock(on) { ["idea-submit", "idea-cancel", "idea-close"].forEach((id) => { $(id).disabled = on; }); $("idea-mkt").querySelectorAll("button").forEach((b) => { b.disabled = on; }); }
-function ideaClose() {
+function ideaClose(toChat) {
   const sc = $("idea-scrim");
   if (sc.hidden || IDEA.sending) return;
   sc.classList.remove("open"); sc.hidden = true;
   $("view-ws").inert = false; $("set-scrim").inert = false;
   $("idea-msg").textContent = ""; IDEA.fail = false;
   const o = IDEA.opener; IDEA.opener = null;
+  if (toChat === true && nsFocusChat()) return;
   if (o && o.isConnected && o.offsetParent) o.focus();
 }
 async function ideaSend() {
@@ -205,7 +217,7 @@ async function ideaSend() {
   if (!ok) { IDEA.fail = true; ideaRefresh(); return; }   // 框留著、方向不清,腳放那一句
   fm.textContent = "";
   const from = IDEA.from;
-  ideaClose();
+  ideaClose(true);
   $("idea-modal").reset(); ideaRefresh();
   try { window.blave.trackEvent("idea_sent", { from }); } catch (_) { }   // 追蹤永遠不擋功能
 }

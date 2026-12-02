@@ -205,7 +205,11 @@ def _sync_strategies_locked(include_newborn=False):
     # live: goes through the SSE stream the browser already has open (2MB /report cap
     # — live_chunk drops images and, when needed, the heavy backtest arrays; the browser
     # refetches the full cache a few seconds after this chunk).
-    chunk = json.dumps(strategy_reporter.live_chunk(strategies)).encode()
+    chunk = strategy_reporter.live_chunk(strategies)
+    if chunk is None:
+        print("[web_bridge] strategies chunk over the /report cap, not sent", file=sys.stderr)
+        return
+    chunk = json.dumps(chunk).encode()
     req = urllib.request.Request(
         REPORT_URL, data=chunk,
         headers={"Content-Type": "application/json", "x-api-key": f"proxy-{PROXY_TOKEN}"},
