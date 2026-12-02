@@ -48,9 +48,14 @@ wallets. Then it waits while you make one spot ↔ futures transfer in the app a
 wallets must move by the same amount the opposite way, get_flows must not change. Each flow row is
 shown with the app's fields to compare; you answer y / n per row. No row in the window: NOT MEASURED.
 
-SAFETY: only fapi / openapi.bitunix.com are reachable; a non-GET outside live_bitunix_verify's
-ALLOWED_WRITES is refused; every order POST must carry a clientId that is Blave's (rc + 18 digits) or
-this script's decoy prefix, and qty × mark ≤ MAX_ORDER_USDT — checked in the transport before it is sent.
+SAFETY: only fapi / openapi.bitunix.com are reachable; the only non-GETs are the order POST, the cancel
+and the flash close (EXEC_WRITES; --flows: the two history pages only); every order POST must carry a
+clientId that is Blave's (rc + 18 digits) or this script's decoy prefix, and qty × mark ≤ MAX_ORDER_USDT;
+opening MARKET orders sent since the account last read flat may not pass the cap (1.5 × the largest planned
+position, PLAN prints it), and before any opening order what is held plus what rests plus it may not
+either (a chase re-posts its limit as the book moves, so limits are judged by what they could fill into)
+— all checked in the transport before anything is sent. The position is read every round
+and every 5 s while an executor runs; over the cap the run stops straight into CLEANUP (exit 4).
 Once the cleanup starts no order POST goes out at all (flash close and cancels only), HALT is set in the
 workspace and the executor threads are waited for. Telegram and the events channel are cut (the
 workspace's own BLAVE_AGENT_HOME / BASE); notices are written to the log. The workspace holds a 0600 copy
@@ -94,6 +99,12 @@ FAKE_ENV = "BITUNIX_EXEC_FAKE_STATE"
 FAKE_KEY_PREFIX = "offline-fake"
 WS_MARKER = ".blave-bitunix-exec-scratch"
 PENDING = "/api/v1/futures/trade/get_pending_orders"
+PLACE = "/api/v1/futures/trade/place_order"
+# the only non-GET paths the order steps send: the chain's orders and cancels, this script's flash close
+EXEC_WRITES = {PLACE, "/api/v1/futures/trade/cancel_orders", base.FLASH_CLOSE}
+# --flows: the two fund-history pages (reads Bitunix serves as POSTs), nothing else
+FLOW_PAGES = {"/api/spot/v1/deposit/page", "/api/spot/v1/withdraw_transfer/page"}
+RESEND_CID = re.compile(r"rc\d{18}r\d+$")  # lib/order_bitunix's resend id before fix/bitunix-resend-cid
 TPSL_LIST = "/api/v1/futures/tpsl/get_pending_orders"
 
 
@@ -105,6 +116,9 @@ def order_refusal(path, body, mark_of):
     if not path.endswith("/trade/place_order"):
         return None
     cid = str(body.get("clientId") or "")
+    if RESEND_CID.search(cid):
+        return (f"a resent order whose clientId {cid!r} the orphan sweep cannot see (this checkout's "
+                f"lib/order_bitunix predates fix/bitunix-resend-cid) — not a chase failure")
     if not (OWN_CID.search(cid) or cid.startswith(DECOY_PREFIX)):
         return f"an order whose clientId {cid!r} is neither Blave's nor this script's"
     try:
@@ -116,14 +130,49 @@ def order_refusal(path, body, mark_of):
     return None
 
 
-def request_refusal(method, path, body, mark_of, orders_closed=False):
+def opening(body):
+    """An order that can add exposure: not reduce-only (one-way) and not a CLOSE (hedge)."""
+    return not body.get("reduceOnly") and str(body.get("tradeSide") or "OPEN").upper() != "CLOSE"
+
+
+def request_refusal(method, path, body, mark_of, orders_closed=False, read_only=False, opened=0.0, cap=None,
+                    exposure=None):
+    """Why the transport refuses this request, or None. For an opening order under a cap: opened = the
+    MARKET opening notional sent since the account last read flat (they always fill, so the sum is a
+    sum of exposure); exposure = what the account holds plus its resting opening orders right now (a
+    callable, read only here). A post-only limit is not added to `opened`: the chase cancels and
+    re-posts it as the book moves, and it adds exposure only once filled — which `exposure` reads."""
     if method == "GET":
         return None
-    if path not in base.ALLOWED_WRITES:
+    if read_only:
+        return None if path in FLOW_PAGES else f"{method} {path}: --flows sends nothing but the two history pages"
+    if path not in EXEC_WRITES:
         return f"{method} {path} is not one this script sends"
-    if orders_closed and path.endswith("/trade/place_order"):
+    if orders_closed and path == PLACE:
         return "the cleanup has started: no order goes out"
-    return order_refusal(path, body, mark_of)
+    why = order_refusal(path, body, mark_of)
+    if why or path != PLACE or cap is None or not opening(body):
+        return why
+    usdt = float(body["qty"]) * mark_of(str(body["symbol"]))
+    if str(body.get("orderType")).upper() == "MARKET" and opened + usdt > cap:
+        return (f"opening {usdt:.2f} USDT more at market would make {opened + usdt:.2f} since the last flat, "
+                f"over the cap {cap:.2f}")
+    try:
+        now = float(exposure()) if callable(exposure) else float(exposure or 0)
+    except Exception as e:
+        return f"the exposure before an opening order could not be read ({e})"
+    if now + usdt > cap:
+        return f"held + resting {now:.2f} USDT and {usdt:.2f} more is over the cap {cap:.2f}"
+    return None
+
+
+class ExposureStop(Exception):
+    """The position read past the cap: the run goes straight to CLEANUP."""
+
+
+def exposure_check(held_qty, mark, cap):
+    usdt = abs(held_qty) * mark
+    return None if usdt <= cap else f"the account holds {usdt:.2f} USDT notional, over the cap {cap:.2f}"
 
 
 def plan_amounts(lot_usd, gate, min_slice, cap=MAX_ORDER_USDT):
@@ -296,7 +345,8 @@ class Chain:
         os.chdir(ws)
         sys.path.insert(0, ws)
         import requests
-        self.gate = {"orders_closed": False}
+        self.gate = {"orders_closed": False, "read_only": False, "opened": 0.0, "cap": None}
+        self.watch = None  # called every round and while an executor runs: raises ExposureStop
         self.sent = record if record is not None else []
         real_send = requests.adapters.HTTPAdapter.send
         chain = self
@@ -306,9 +356,13 @@ class Chain:
             if u.hostname not in base.ALLOWED_HOSTS:
                 raise RuntimeError(f"refused: request to {u.hostname}")
             body = json.loads(req.body or b"{}") if req.method != "GET" else {}
-            why = request_refusal(req.method, u.path, body, chain.mark, chain.gate["orders_closed"])
+            g = chain.gate
+            why = request_refusal(req.method, u.path, body, chain.mark, g["orders_closed"], g["read_only"],
+                                  g["opened"], g["cap"], chain.exposure_now)
             if why:
                 raise RuntimeError(f"refused before sending: {why}")
+            if u.path == PLACE and opening(body) and str(body.get("orderType")).upper() == "MARKET":
+                g["opened"] += float(body["qty"]) * chain.mark(str(body["symbol"]))
             r = real_send(adapter, req, **kw)
             if req.method != "GET":
                 try:
@@ -343,6 +397,15 @@ class Chain:
 
     def mark(self, sym):
         return float(self.order.get_mark_price(self.env, sym))
+
+    def exposure_now(self):
+        """USDT notional held on SYMBOL (both legs, gross) plus its resting opening orders, read raw now."""
+        legs = base.raw_legs(self.acct.send(self.env, "GET", base.POSITIONS,
+                                            {"symbol": SYMBOL, "includeSubAccounts": False}).json())
+        rows = base.raw_list(self.acct.send(self.env, "GET", PENDING, {"symbol": SYMBOL, "limit": 100}).json(),
+                             "orderList")
+        resting = sum(float(r.get("qty") or 0) * float(r.get("price") or 0) for r in rows if opening(r))
+        return sum(abs(float(q)) for _, q, _ in legs) * self.mark(SYMBOL) + resting
 
     def command_listener(self):
         sys.path.append(os.path.join(ROOT, "runtime"))
@@ -383,9 +446,12 @@ class Chain:
         return [k for k, r in self.ex._inflight.items() if r["thread"].is_alive()]
 
     def wait_executors(self, timeout):
-        deadline = time.time() + timeout
+        deadline, seen = time.time() + timeout, 0.0
         while self.running() and time.time() < deadline:
             time.sleep(0.5)
+            if self.watch and time.time() - seen >= 5:
+                seen = time.time()
+                self.watch()
         return not self.running()
 
     def order_posts(self):
@@ -399,6 +465,8 @@ class Chain:
         for i in range(max_rounds):
             posts, logged = len(self.order_posts()), len(orders_log())
             got = self.one_round()
+            if self.watch:
+                self.watch()
             started = bool(self.running())
             if not self.wait_executors(timeout):
                 return i + 1, None
@@ -550,14 +618,26 @@ def _run(a, env, env_path, say, state):
     steps = sorted(a.only) if a.only else ["C", "T", "B", "O"]
     volume = (2 * sizes["chase"] * a.tries * ("C" in steps) + 2 * sizes["twap"] * ("T" in steps)
               + 2 * sizes["b2"] * ("B" in steps) + 2 * sizes["chase"] * a.tries * ("O" in steps))
-    biggest = max(sizes["twap"] if "T" in steps else 0, sizes["chase"], sizes["b2"])
+    lot_usd = rules["min_qty"] * mark
+    biggest = max(sizes["twap"] if "T" in steps else 0, sizes["chase"] + (2 * lot_usd if "O" in steps else 0),
+                  sizes["b2"])
+    cap = round(1.5 * biggest, 2)
+    ch.gate["cap"] = cap
     say("PLAN", {"symbol": SYMBOL, "steps": steps, "usdt": sizes, "twap_min": a.twap_min, "tries": a.tries,
-                 "bound": f"≤ {MAX_ORDER_USDT} USDT an order; the largest position held ≈ {biggest} USDT notional",
+                 "workspace": ws,
+                 "bound": (f"enforced: ≤ {MAX_ORDER_USDT} USDT an order; ≤ {cap} USDT of opening market orders sent "
+                           f"since the account last read flat, and before every opening order held + resting + it "
+                           f"≤ {cap} (refused in the transport past either); the position is read every "
+                           f"round and every 5 s while an executor runs — over {cap} USDT notional stops the run into "
+                           f"CLEANUP. Planned: the largest position ≈ {biggest:.2f} USDT (O counts its two decoys)"),
                  "fees_and_slippage": f"~{volume * 0.001:.2f} USDT at most (≈ {volume:.0f} USDT traded × 0.1 %)",
-                 "worst_case": (f"CROSS margin: a liquidation can take the whole futures wallet (~{available} USDT); "
-                                f"with ≤ {biggest} USDT held, a 10 % BTC move during the run costs ≤ {biggest / 10:.2f}"
+                 "worst_case": (f"CROSS margin: what can be held is ≤ {cap} USDT notional (enforced above); a 10 % BTC "
+                                f"move against it costs ≤ {cap / 10:.2f} USDT. A liquidation, which needs a move of "
+                                f"~{100 / float(leverage):.0f} % at {leverage}× while this runs, takes from the whole "
+                                f"futures wallet (~{available} USDT), not only this position"
                                 if margin_mode == "CROSS" else
-                                f"ISOLATED margin: ≤ {biggest / float(leverage):.2f} USDT a position at {leverage}×"),
+                                f"ISOLATED margin: ≤ {cap / float(leverage):.2f} USDT of margin at {leverage}× for ≤ {cap} "
+                                f"USDT held; a 10 % move costs ≤ {cap / 10:.2f} USDT"),
                  "decoys": "O rests two minimum limit buys 10 % under the bid; a 10 % drop fills them (cleanup closes)",
                  "time": f"~{6 + 2 * a.twap_min + 2 * a.tries} min",
                  "note": "the key must be bound to no running Blave machine"})
@@ -613,7 +693,18 @@ def _run(a, env, env_path, say, state):
         if left:
             say("STOP", f"{label}: the account is not flat ({left})")
             status["code"] = 5
+        else:
+            ch.gate["opened"] = 0.0  # read flat twice: the opening budget starts again
         return not left
+
+    def watch():
+        try:
+            held = net_held()
+        except Exception as e:
+            raise ExposureStop(f"the position could not be read ({e})")
+        why = exposure_check(held, ch.mark(SYMBOL), cap)
+        if why:
+            raise ExposureStop(why)
 
     def leg(tag, usd, reduce_only, style, timeout):
         """One target change through the chain; the checks every style shares. Returns the new entries."""
@@ -676,7 +767,9 @@ def _run(a, env, env_path, say, state):
             diff = abs(float(entries[0].get("signed_diff") or 0)) if len(entries) == 1 else abs(usd)
             n = expected_slices(diff, a.twap_min, min_slice)
             slices, summaries = twap_rows(key, since)
-            ran = float((summaries[0] if summaries else {}).get("duration_min") or a.twap_min)  # the fake's clock is shorter
+            ran = a.twap_min
+            if os.environ.get(FAKE_ENV):  # the fake runs TWAP on a shorter clock
+                ran = float((summaries[0] if summaries else {}).get("duration_min") or a.twap_min)
             verdict(f"{tag} slices", twap_check(slices, summaries, n, ran),
                     {"expected": n, "slices": slices, "summary": summaries})
 
@@ -717,6 +810,12 @@ def _run(a, env, env_path, say, state):
             if not clean(f"before O try {t}"):
                 return
             out = orphan_try(t)
+            if out == "done":
+                earlier = [x for x in unmeasured if x.startswith("O") and not x.startswith(f"O{t}")]
+                for x in earlier:
+                    unmeasured.remove(x)
+                if earlier:
+                    say("O", f"measured on try {t}; tries before it were not: {earlier}")
             if out != "again":
                 return
         unmeasured.append(f"O: NOT MEASURED in {a.tries} tries (the Blave order never rested at the kill)")
@@ -761,7 +860,7 @@ def _run(a, env, env_path, say, state):
         cmd = [sys.executable, os.path.abspath(__file__), "--internal", action, "--workspace", ws2, "--env", env_path]
         out = open(os.path.join(ws2, f"{action}.out"), "w")
         p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, cwd=ws2,
-                             env=dict(os.environ, BX_CHASE_USD=str(sizes["chase"])))
+                             env=dict(os.environ, BX_CHASE_USD=str(sizes["chase"]), BX_CAP=str(cap)))
         return p, out
 
     def child_result(ws2, action):
@@ -804,10 +903,11 @@ def _run(a, env, env_path, say, state):
         p2, out2 = child("restart", ws2)
         try:
             p2.wait(timeout=180)
-        except subprocess.TimeoutExpired:
-            os.kill(p2.pid, signal.SIGKILL)
-            p2.wait(timeout=30)
-        out2.close()
+        finally:
+            if p2.poll() is None:  # a timeout, Ctrl-C or SIGTERM here: the restart child goes too
+                os.kill(p2.pid, signal.SIGKILL)
+                p2.wait(timeout=30)
+            out2.close()
         res = child_result(ws2, "restart")
         after = []
         for _ in range(2):
@@ -831,11 +931,16 @@ def _run(a, env, env_path, say, state):
         if sig is not None:
             signal.signal(sig, _signal)
     try:
+        ch.watch = watch
         ch.set_target(0, sizes["chase"])
         ch.one_round()  # the book's baseline: the account is bare, Blave owns nothing
         for s, fn in (("C", step_c), ("T", step_t), ("B", step_b), ("O", step_o)):
             if s in steps and status["code"] != 5:
                 fn()
+    except ExposureStop as e:
+        say("STOP", f"exposure: {e} — straight to CLEANUP")
+        say("NOT AS EXPECTED", f"exposure: {e}")
+        status["code"] = CHECK_FAILED
     except BaseException as e:  # noqa: B036 — a crash, Ctrl-C, SIGTERM / SIGHUP: written down, then cleanup
         say("CRASH", {"error": f"{type(e).__name__}: {e}"})
         if status["code"] == 0:
@@ -846,6 +951,7 @@ def _run(a, env, env_path, say, state):
                 signal.signal(sig, signal.SIG_IGN)
         say("CLEANUP", "running — Ctrl-C is ignored until END; no order goes out from here")
         ch.gate["orders_closed"] = True
+        ch.watch = None
         try:
             ch.guard.trip_halt("live_bitunix_exec_verify cleanup", "live-test")
         except Exception as e:
@@ -902,6 +1008,10 @@ def child_main(a):
         print(red(f"[{tag}] {x}"), flush=True)
 
     ch = Chain(ws, env, say)
+    ch.gate["cap"] = float(os.environ.get("BX_CAP") or 0) or None
+    if ch.gate["cap"] is None:
+        print("RESULT " + json.dumps({"error": "no BX_CAP from the parent"}))
+        return 2
     if a.internal == "orphan":
         usd = float(os.environ.get("BX_CHASE_USD") or 0)
         ch.set_execution({"type": "chase"})
@@ -932,7 +1042,7 @@ def child_main(a):
 def _flows(a, env, env_path, say, state):
     ws = state["ws"] = make_workspace(env)
     ch = Chain(ws, env, say)
-    ch.gate["orders_closed"] = True  # read-only: not even an order POST can leave
+    ch.gate["read_only"] = True  # GET and the two history pages only
     acct = ch.acct
     since = int(time.time()) - a.days * 86400
 

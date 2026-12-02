@@ -4,7 +4,8 @@ The script is the real-account acceptance run for Bitunix's execution styles (ch
 minimum, a killed chase and the restart sweep) and its fund flows. Here: its pure judgements fed every
 shape, so nothing uncertain is printed as measured; then the whole script, children included, run on
 the fake exchange (a one-way and a hedge account, a maker that never fills, an account that is not bare,
-the flows read around a transfer), checking its EXIT and RESULT lines.
+the flows read around a transfer, a venue that fills more than it says — the exposure cap), checking its
+EXIT and RESULT lines.
 
 Run: cd blave-agent && .venv/bin/python tests/check_bitunix_exec_live.py
 """
@@ -53,10 +54,37 @@ check(all(live.order_refusal(P, b, mark) for b in (
     "transport: another clientId, none, a short rc, over the cap, an unreadable qty are refused")
 check(live.request_refusal("POST", "/api/v1/futures/account/change_margin_mode", {}, mark)
       and live.request_refusal("POST", "/api/spot/v1/withdraw", {}, mark)
+      and live.request_refusal("POST", "/api/v1/futures/tpsl/position/place_order", {}, mark)
+      and live.request_refusal("POST", "/api/v1/futures/trade/cancel_all_orders", {}, mark)
       and live.request_refusal("POST", P, {"clientId": "rc261202052918717462", "qty": "0.0001", "symbol": "BTCUSDT"},
                                mark, orders_closed=True)
       and live.request_refusal("POST", "/api/v1/futures/trade/flash_close_position", {}, mark, orders_closed=True) is None,
-      "transport: a mode change or a withdrawal never goes out; after the cleanup starts no order does, a flash close does")
+      "transport: a mode change, a withdrawal, a TP/SL, cancel-all never go out; after the cleanup starts no order does, "
+      "a flash close does")
+check("orphan sweep cannot see" in (live.order_refusal(P, {"clientId": "rc261202052918717462r2", "qty": "0.0001",
+                                                           "symbol": "BTCUSDT"}, mark) or ""),
+      "transport: an old-style resend id (rc…r2) is refused with its own reason, not read as a chase failure")
+B4 = {"clientId": "rc261202052918717462", "qty": "0.0004", "symbol": "BTCUSDT"}
+M4, L4 = {**B4, "orderType": "MARKET"}, {**B4, "orderType": "LIMIT", "effect": "POST_ONLY"}
+check(live.request_refusal("POST", P, M4, mark, opened=30.0, cap=63.0, exposure=0) is None
+      and live.request_refusal("POST", P, M4, mark, opened=40.0, cap=63.0, exposure=0)
+      and live.request_refusal("POST", P, {**M4, "tradeSide": "OPEN"}, mark, opened=40.0, cap=63.0, exposure=0)
+      and live.request_refusal("POST", P, {**M4, "reduceOnly": True}, mark, opened=60.0, cap=63.0, exposure=99) is None
+      and live.request_refusal("POST", P, {**M4, "tradeSide": "CLOSE", "positionId": "1"}, mark, opened=60.0, cap=63.0,
+                               exposure=99) is None,
+      "transport: opening market orders since the last flat stop at the cap; closes (reduce-only, hedge CLOSE) always pass")
+check(live.request_refusal("POST", P, L4, mark, opened=60.0, cap=63.0, exposure=30.0) is None
+      and live.request_refusal("POST", P, L4, mark, opened=0.0, cap=63.0, exposure=40.0)
+      and live.request_refusal("POST", P, M4, mark, opened=0.0, cap=63.0, exposure=40.0)
+      and "could not be read" in live.request_refusal("POST", P, L4, mark, cap=63.0, exposure=lambda: 1 / 0),
+      "transport: a re-posted limit is judged by held + resting + it, not by how often it was posted; unreadable refuses")
+check(live.request_refusal("POST", "/api/spot/v1/deposit/page", {}, mark, read_only=True) is None
+      and live.request_refusal("POST", "/api/spot/v1/withdraw_transfer/page", {}, mark, read_only=True) is None
+      and all(live.request_refusal("POST", x, {}, mark, read_only=True) for x in (
+          P, "/api/v1/futures/trade/cancel_orders", "/api/v1/futures/trade/flash_close_position")),
+      "transport --flows: the two history pages only")
+check(live.exposure_check(0.0008, 60000.0, 63.0) is None and live.exposure_check(-0.0011, 60000.0, 63.0),
+      "exposure: the position's notional either way against the cap")
 sizes = live.plan_amounts(6.0, 10.0, 20.0)
 check(sizes == {"chase": 12.0, "twap": 42.0, "b1": 5.0, "b2": 12.0}, "sizes at BTC 60k", sizes)
 check(isinstance(live.plan_amounts(16.0, 16.8, 20.0), str) and isinstance(live.plan_amounts(6.0, 10.0, 40.0), str),
@@ -94,7 +122,8 @@ check(live.wallet_move(W(100, 20), W(105, 15))[2] is None and live.wallet_move(W
 src = open(os.path.join(HERE, "live_bitunix_exec_verify.py"), encoding="utf-8").read()
 check('ch.gate["orders_closed"] = True' in src and src.index("finally:") < src.index('ch.gate["orders_closed"] = True')
       < src.index("flat()\n        cancel_own()\n        flat()") and 'say("REMINDER"' in src and "--confirm" in src
-      and "no running Blave machine" in src and "os.kill(p.pid" in src and "pkill" not in src,
+      and "no running Blave machine" in src and "os.kill(p.pid" in src and "os.kill(p2.pid" in src and "pkill" not in src
+      and src.index('ch.gate["orders_closed"] = True') < src.index("ch.watch = None"),
       "live script: the cleanup closes the order gate first, then flatten-cancel-flatten; kills only its own child")
 
 # ── the whole script on the fake ──
@@ -186,6 +215,9 @@ jobs = {
     "not_bare": dict(args=TRADE, prep=busy),
     "plan_only": dict(args=()),
     "flows": dict(args=("--flows",), prep=flows_prep, feed=flows_feed),
+    "exposure": dict(args=TRADE + ("--only", "T"), prep=lambda st, key: fake.update(st, lambda s: s.update(ghost_fill=1))),
+    "exposure_watch": dict(args=TRADE + ("--only", "B"),
+                           prep=lambda st, key: fake.update(st, lambda s: s.update(ghost_fill=1))),
 }
 with concurrent.futures.ThreadPoolExecutor(len(jobs)) as pool:
     futs = {k: pool.submit(run, k, **v) for k, v in jobs.items()}
@@ -222,6 +254,17 @@ check(r["exit"] == 0 and "[G1 transfer moved both wallets] {\"ok\": true" in r["
       and not [x for x in fake.read(r["state"])["log"] if "/trade/" in x["path"]],
       "flows: the transfer moves both wallets and no flow; the inside transfer is not a flow; nothing traded",
       r["text"][-2000:])
+
+r = R["exposure"]
+check(r["exit"] == 4 and "over the cap" in r["text"] and "[NOT AS EXPECTED]" in r["text"]
+      and fake.legs(r["state"], r["key"]) == {} and "[END] {\"legs\": [], \"open\": [], \"tpsl\": []}" in r["text"],
+      "a position past the cap (the venue fills more than it says): the next opening order is refused or the watch "
+      "stops the run, exit 4, flat at the end",
+      r["text"][-2000:])
+r = R["exposure_watch"]
+check(r["exit"] == 4 and "[STOP] exposure: the account holds" in r["text"] and fake.legs(r["state"], r["key"]) == {}
+      and r["text"].index("[STOP] exposure:") < r["text"].index("[CLEANUP]"),
+      "the position read past the cap after a round: straight to CLEANUP, exit 4, flat", r["text"][-2000:])
 
 print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

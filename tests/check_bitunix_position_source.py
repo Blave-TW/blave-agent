@@ -10,7 +10,7 @@ lib.venue_wiring and the real lib/order_bitunix + lib/account_bitunix — agains
      short is there
   ④ another account bound (a new key, another uid): HALT, no order, the book reset; after resuming Blave
      enters on the new account and never sells that account's own position. Run twice: after a reconciler
-     restart (the account id read once the book exists), and fresh — the fresh one is KNOWN_BUG (xfail)
+     restart (the account id read once the book exists), and fresh — the fresh one's four checks after the switch are KNOWN_BUG (xfail, by message; any other failure there is red)
   ⑤ a futures settlement date: not applicable — Bitunix USDT perpetuals have none
 
 Each scenario runs in its own process (the reconciler and the book keep per-process state).
@@ -30,7 +30,10 @@ sys.path.insert(0, HERE)
 # lib/portfolio's baseline write (the doc it saves) drops seed['venue_account'], so an account id read before the
 # first baseline is lost: the next key for ANOTHER account is taken as "no record" — no reset, no HALT, and the
 # old book trades on the new account. Reported 2026-12-02, not fixed here (shared code). Off the list once fixed.
-KNOWN_BUG = {"account_fresh"}
+KNOWN_BUG = {("account_fresh", m) for m in (
+    "④ another account: HALT, no order", "④ the book is reset for the new account",
+    "④ resumed: Blave enters 0.0002 on account 222 beside its own 0.0020; account 111 untouched",
+    "④ flat: the new account's own 0.0020 is never sold")}
 KEYS = {"offline-fake-key-1": "111", "offline-fake-key-2": "222"}
 
 
@@ -152,13 +155,15 @@ def main():
                 print(f"FAIL [{m}] {n}: no result\n{tail}")
                 fails += 1
                 continue
-            known = n in KNOWN_BUG and any(not ok for ok, _, _ in res)
             for ok, msg, detail in res:
-                word = "ok   " if ok else ("xfail" if known else "FAIL ")
-                print(word + f" [{m}] {n}: {msg}" + ("" if ok else f"  {detail}"))
-                fails += 0 if ok or known else 1
-            if n in KNOWN_BUG and not known:
-                print(f"FAIL [{m}] {n} passes now: take it off KNOWN_BUG")
+                known = (n, msg) in KNOWN_BUG
+                word = "ok   " if ok and not known else "xfail" if known and not ok else "FAIL "
+                print(word + f" [{m}] {n}: {msg}" + ("" if ok else f"  {detail}")
+                      + ("  — passes now: take it off KNOWN_BUG" if ok and known else ""))
+                fails += 0 if word != "FAIL " else 1
+            missing = {x for x in KNOWN_BUG if x[0] == n} - {(n, msg) for _, msg, _ in res}
+            for x in sorted(missing):
+                print(f"FAIL [{m}] {n}: the known-bug check {x[1]!r} did not run")
                 fails += 1
     print("n/a  ⑤ settlement date: Bitunix USDT perpetuals have none")
     print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")

@@ -11,7 +11,8 @@ the trade rows (what a live key answered), post-only limits rejected when they c
 their price once their detail has been read `limit_fill_reads` times (None: they rest), GTC limits
 away from the book resting, cancels, flash close, a position read that lags fills by
 `position_lag_reads` reads, user/info's uid, the futures and spot wallets, deposit / withdrawal
-history pages. TP/SL: an empty list. Every number is made up.
+history pages, and (ghost_fill = n) a broken venue whose position grows n × more than each market order
+says. TP/SL: an empty list. Every number is made up.
 """
 import contextlib
 import json
@@ -199,6 +200,8 @@ def _place(st, acct, b):
     acct["orders"][oid] = o
     if o["orderType"] == "MARKET":
         got = _fill(st, acct, sym, side, qty, reduce_only, ts, b.get("positionId"), st["mark"])
+        if not reduce_only and st.get("ghost_fill"):  # a broken venue: the position grows by more than it says
+            _fill(st, acct, sym, side, qty * int(st["ghost_fill"]), False, ts, None, st["mark"])
         _done(acct, o, got, st["mark"])
     else:
         px = float(o["price"])
