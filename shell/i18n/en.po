@@ -12314,10 +12314,10 @@ msgstr "SinoPac’s order engine on the host isn’t responding. If it stays thi
 
 # 統一、群益讀帳失敗、lib 說快照過舊或沒有(trade.js TR_TW_DOWN_RE):取代 lib 的工程英文。{name} = 券商名;雲端那句同 sp.acct.downCloud 的理由
 msgid "tr.acct.twDown"
-msgstr "The {name} order engine isn’t responding. Try reopening Blave."
+msgstr "The {name} order program isn’t responding. Try restarting Blave."
 
 msgid "tr.acct.twDownCloud"
-msgstr "The {name} order engine on the host isn’t responding. If it stays this way, ask the agent in chat."
+msgstr "The {name} order program on the cloud machine isn’t responding. If it stays this way, ask the agent in chat."
 
 msgid "sp.acct.readFail"
 msgstr "Couldn’t read the SinoPac account. Retrying shortly."
