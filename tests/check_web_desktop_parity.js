@@ -1383,4 +1383,15 @@ for (const lang of ["zh", "en"]) {
   ok(`外匯原因句 ${lang} 兩邊逐字一致(sp.fxWhy ↔ workspace_sp_fx_why)`, !!dp["sp.fxWhy"] && dp["sp.fxWhy"] === wp["workspace_sp_fx_why"],
     "電腦版「" + dp["sp.fxWhy"] + "」 vs 網頁「" + wp["workspace_sp_fx_why"] + "」");
 }
+// 策略的外幣售價(Wei 11-30):電腦版 libWalletPrice(列表、鈕、錢包付的框、付完那句共用)跟網頁 library_rules.js amount(…, true) 同一個數。
+// 兩邊各自照自己的匯率設定(電腦版 lib.fxRate／lib.currency、網頁 bc_currency_rate／bc_currency)跑同一組 TWD 售價
+{ let BLm = null; try { globalThis.window = globalThis; const rp = path.join(webDir, "app", "static", "js", "library_rules.js"); delete require.cache[require.resolve(rp)]; require(rp); BLm = globalThis.BlaveLibrary; } catch (_) { BLm = null; }
+  const vmm = require("vm"), R2 = path.join(__dirname, "..", "shell", "renderer"), libSrc = fs.readFileSync(path.join(R2, "library.js"), "utf8");
+  const cutF = (src, n) => { const i = src.indexOf("function " + n + "("); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } return ""; };
+  const C = { document: { documentElement: {} } }; vmm.createContext(C);
+  vmm.runInContext(fs.readFileSync(path.join(R2, "strings.js"), "utf8").replace(/^const /gm, "var ") + "\n" + fs.readFileSync(path.join(R2, "i18n.js"), "utf8").replace(/^let /gm, "var ") + "\n" + cutF(libSrc, "libWalletPrice") + "\nsetLang('en');", C);
+  const wpEn = poMap(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")), wRate = Number(wpEn.bc_currency_rate), wCcy = wpEn.bc_currency;
+  const N = [100, 300, 500, 150.5], rows = N.map((n) => [n, vmm.runInContext("libWalletPrice(" + n + ")", C), BLm ? BLm.amount(n, wRate, "en", true) + " " + wCcy : null]);
+  ok("策略外幣售價 en 兩邊同一個數(100／300／500／150.5 TWD;網頁 library_rules amount 進位版 vs 電腦版 libWalletPrice)", !!BLm && typeof BLm.amount === "function" && wRate > 0 && rows.every(([, d, w]) => d === w),
+    rows.map(([n, d, w]) => n + ": " + d + " vs " + w).join(";")); }
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

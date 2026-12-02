@@ -254,19 +254,40 @@ function p3TrialV3() { return p3Live() && !!acct && acct.trial_gen === "v3"; }
    報價還沒到、或報價說不是 trial_convert,就只講結束試用、當天付,不寫數字 */
 function p3TrialConvertLine() {
   const m = typeof P3 !== "undefined" && P3.q ? p3AddonModel(P3.q, null, p3Pv(), p3Capital(), P3.addonCycle) : null;
-  if (m && m.kind === "trial_convert" && m.total > 0) return p3T("p3.f.trialConvert", { tier: m.tier, p: m.total });
+  if (m && m.kind === "trial_convert" && m.total > 0) return p3T("p3.f.trialConvert", { tier: m.tier, p: m.total, fx: p3FxHand(m.total) });
   return t("p3.f.trialConvertNoNum");
 }
 function p3Live() { return typeof acct !== "undefined" && p3On(hasToken ? acct : null, pub); }
 function p3Pv() { return pub && pub.plan ? pub.plan.v3 : null; }
+/* 這筆 TWD 的手訂外幣價(plan.v3.fx;canon pricing §2.2「外語面幣別」):只認公開價目上的那幾格(方案、加購、方案＋加購合計,月繳與年繳),
+   金額一模一樣才給;對不上或同一個金額對到兩個外幣價 → null,不退回 ÷ 匯率(同一頁不印兩個不同的 USD) */
+function p3Hand(twd) {
+  const pv = p3Pv(), cc = pv && pv.fx ? pv.fx[t("lib.currency")] : null;
+  if (!fxOn() || !cc || !Number.isInteger(twd) || twd <= 0) return null;
+  const hit = new Map(), add = (k, u) => { if (k && u) hit.set(k, hit.has(k) && hit.get(k) !== u ? NaN : u); };
+  const ag = pv.agent || {}, a = cc.agent || {};
+  add(ag.monthly_twd, a.monthly); add(ag.annual_twd, a.annual);
+  (pv.addons || []).forEach((r) => {
+    const u = cc.addons[r.tier] || {};
+    add(r.addon_monthly_twd, u.monthly); add(r.addon_annual_twd, u.annual);
+    add(r.total_monthly_twd, a.monthly && u.monthly ? a.monthly + u.monthly : null); add(r.total_annual_twd, a.annual && u.annual ? a.annual + u.annual : null);
+  });
+  const u = hit.get(twd);
+  return typeof u === "number" && !isNaN(u) ? u : null;
+}
+// 方案或加購那一筆的換算括號(手訂價;表上沒有就不出,不退回 ÷ 匯率)
+function p3FxHand(twd) { return fxParen(p3Hand(twd)); }
 const p3El = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const p3Tier = (tier) => t("p3.tier." + tier);
-// 字串裡的 {tier} / {paid} 是階的 code、{at} 是 ISO、{p} {n} 等是數字:這裡換成畫面上的字
+// 字串裡的 {tier} / {paid} 是階的 code、{at} 是 ISO、{p} {n} 等是數字:這裡換成畫面上的字。{lo}(門檻)、{o}(AI 超額)是錢包類,外語面換成外幣
 function p3T(key, vars) {
   const v = Object.assign({}, vars || {});
   ["tier", "paid"].forEach((k) => { if (v[k]) v[k] = p3Tier(v[k]); });
   if (v.at) v.at = p3Md(v.at);   // 日期一律 MM/DD(canon Numbers;設計複稽 N2),zh／en 同一個寫法
   if (v.aty) v.aty = p3Ymd(v.aty);   // 跨年的日期(年繳下次扣款)帶年份
+  // 自動儲值那一筆({a} 是刷卡的儲值額):這裡補 {fx},呼叫端(含純邏輯 p3TurnLines 回的 [key, vars])不必帶
+  if (["p3.topupTip", "p3.set.topupTip", "p3.low.then", "p3.topped", "p3.toppedNoCard"].includes(key) && v.fx === undefined) v.fx = fxParen(fxByRate(v.a));
+  ["lo", "o"].forEach((k) => { if (typeof v[k] === "number") v[k] = fxWallet(v[k]); });
   ["p", "n", "a", "lo", "q", "v", "d", "o", "g"].forEach((k) => { if (typeof v[k] === "number") v[k] = p3Num(v[k]); });
   return t(key, v);
 }
@@ -302,8 +323,10 @@ function p3Lock(on, label) {
   // 焦點最後還:要等框腳那顆解除停用才聚焦得到
   if (!on) { const b = P3.focusBack; P3.focusBack = null; if (b && b.isConnected && !b.disabled) b.focus(); else if (!document.activeElement || document.activeElement === document.body) $("del-ok").focus(); }
 }
+// 大字是方案價:外語面寫手訂外幣價,表上沒有就照寫 TWD
 function p3Price(p, days, year) {
-  const d = p3El("div", "p3-price"); d.append(p3El("span", "big num", p3Num(p)), p3El("span", "u", p3T(year ? "p3.a.unitY" : days ? "p3.a.unit" : "p3.a.unitNoNum", { d: days }))); return d;
+  const hand = p3Hand(p), d = p3El("div", "p3-price");
+  d.append(p3El("span", "big num", p3Num(hand || p)), p3El("span", "u", p3T(year ? "p3.a.unitY" : days ? "p3.a.unit" : "p3.a.unitNoNum", { d: days, ccy: hand ? t("lib.currency") : "TWD" }))); return d;
 }
 /* 「AI 超額時自動儲值。」那一句(凡會綁卡的框講一次)。門檻放泡泡:用外殼的 tooltip 配方(.mp-tip 觸發鈕＋相鄰 .tip,hover 與鍵盤 focus 都出、
    Esc 收,app.js tipEsc)。觸發點自己不能叫 .tip——那是泡泡本體,預設 display:none(設計稽核 M2:整句在每個框都看不見)。數字讀不到就只有那句、沒有泡泡 */
@@ -377,7 +400,7 @@ function p3AgentBox(m, opener, note, focusAt) {
       seen.push(p3KolTag(), p3El("span", "sr-only", t("p3.a.trialWasSr", { s: m.trialWas, t: m.trialDays, tag: t("trial.kol.tag") })));
     }
     pr.append(...seen); head.appendChild(pr);
-    head.appendChild(p3El("p", "p3-sub", p3T(Y ? "p3.a.trialSubY" : "p3.a.trialSub", { at: m.firstAt, d, p: m.first })));
+    head.appendChild(p3El("p", "p3-sub", p3T(Y ? "p3.a.trialSubY" : "p3.a.trialSub", { at: m.firstAt, d, p: m.first, fx: p3FxHand(m.first) })));
   } else {
     head.appendChild(p3Price(m.price, d, Y));
     head.appendChild(p3El("p", "p3-sub", m.kind === "out" ? p3T("p3.a.out", { t: m.trialDays }) : t("p3.a.renewShort")));
@@ -398,14 +421,16 @@ function p3AgentBox(m, opener, note, focusAt) {
   let ok;
   if (m.kind === "trial") {
     x.appendChild(p3El("p", "p3-t", t("p3.a.oncePerCard")));
-    x.appendChild(p3TopupLine(p3T("p3.a.verifyLine", { v: m.verify })));
+    x.appendChild(p3TopupLine(p3T("p3.a.verifyLine", { v: m.verify, fx: fxParen(fxByRate(m.verify)) })));
     ok = t("p3.a.okTrialNoNum");   // 頭已經寫了幾天(copy #1:同一事實只講一次)
   } else if (m.kind === "bindPay") {
-    x.appendChild(p3TopupLine());
-    ok = p3T("p3.a.okBindPay", { p: m.price });
+    // 外語面:大字是手訂外幣價,鈕寫 TWD;鈕上方那句寫實刷的 TWD 並換算(zh 大字就是 TWD,不加這句)
+    // 框腳〔用錢包付〕已經講了錢包那條路,這句只講綁卡刷的那筆;沒有金額就不出(同鈕)
+    x.appendChild(p3TopupLine(fxOn() && m.price ? p3T("p3.a.bindPayLine", { p: m.price, fx: p3FxHand(m.price) }) : undefined));
+    ok = m.price ? p3T("p3.a.okBindPay", { p: m.price }) : t("plan.startM");   // 讀不到金額:不寫「付 null TWD」(同已綁卡那顆)
   } else {
     const ps = p3PaySentence(m.src, m.last4);
-    x.appendChild(p3El("p", "p3-t", p3T(ps[0], ps[1])));
+    if (ps[0] === "p3.a.free" || m.price) x.appendChild(p3El("p", "p3-t", p3T(ps[0], Object.assign({ p: m.price, fx: p3FxHand(m.price) }, ps[1]))));   // 讀不到金額:不畫這句(同鈕)
     ok = m.src === "free" || !m.price ? t("plan.startM") : p3T("p3.a.okPay", { p: m.price });   // 這期不收費:不寫「付 0 TWD」
   }
   if (m.pro) x.appendChild(p3El("p", "p3-t p3-ink p3-pro", m.pro.key === "p3.pro.paid" ? p3T("p3.pro.paid", { at: m.pro.at }) : t("p3.pro.dup")));
@@ -467,7 +492,7 @@ async function p3AgentGo(m, opener, wallet) {
   { const step = r && r.status === 200 && r.opened ? (m.kind === "trial" ? "trial_page" : "pay_page") : p3BoxStep(r, wallet, m.src); if (step) trackEvent("plan_box_res", { step: step, cycle: p3Cyc(m.cycle) }); }
   if (r && r.status === 200 && r.opened) { delClose(false); p3WaitStart(job); return; }
   if (r && r.status === 200) {
-    delClose(false); trackFeature("plan_monthly"); P3.cu = null;
+    delClose(false); trackFeature(p3Cyc(m.cycle) === "annual" ? "plan_annual" : "plan_monthly"); P3.cu = null;   // 年繳的送出點(舊確認框 planGo 刪了之後只剩這裡)
     p3Done(p3Card(), "p3.w.okPlan", m.pro);
     p3CuBoxPaid(cu0 || null);
     if (typeof balLoad === "function") balLoad();
@@ -500,8 +525,8 @@ function p3RestartAsk(job, opener) {
   } });
 }
 /* 送出後的錯誤分流(三個框共用)。reprice = 用伺服器現價重開框(帶頂上那句);reopen = 狀態變了、照新身分重開;restart = 上一張付款頁還開著;
-   cu = 這張單的試用沒開成參數(PLAN_ALREADY_ACTIVE 當付了叫它的 onPaid;沒給 = 框上那組) */
-function p3After(r, c, reprice, reopen, restart, cu) {
+   cu = 這張單的試用沒開成參數(PLAN_ALREADY_ACTIVE 當付了叫它的 onPaid;沒給 = 框上那組);prorated = 這一筆是補差額(換算 ÷ 匯率) */
+function p3After(r, c, reprice, reopen, restart, cu, prorated) {
   const st = r ? r.status : 0, b = (r && r.body) || {};
   if (c === "PLAN_CONFIRM_REQUIRED" || c === "SOURCE_CHANGED") { reprice(); return; }
   if (c === "BIND_PLAN_IN_PROGRESS" && restart) { restart(true); return; }
@@ -509,7 +534,7 @@ function p3After(r, c, reprice, reopen, restart, cu) {
   if (c === "PLAN_ALREADY_ACTIVE") { p3CuBoxPaid(cu); delClose(false); acctCheck(); const k = p3Card(); k.set(sysLz(() => ({ calm: true, text: t("p3.err.active") }))); return; }
   if (c === "DAILY_LAUNCH_LIMIT") { if (P3.q) P3.q.paid_launch_left_today = 0; reopen(true); return; }
   // 扣了錢、主機沒開成(契約 6.3「扣了錢、建機失敗」):不能講成付款失敗;這期重開同階不收錢
-  if (b.charged_twd > 0) { delClose(false); acctCheck(); p3Unlaunched(null, b.charged_twd); return; }
+  if (b.charged_twd > 0) { delClose(false); acctCheck(); p3Unlaunched(null, b.charged_twd, prorated); return; }
   const key = c === "WALLET_SHORT" ? "p3.err.walletShort" : c === "PLAN_CHARGE_FAILED" ? "p3.err.charge" : c === "PLAN_BUSY" || c === "PLAN_CHARGE_UNCONFIRMED" ? "p3.err.busy"
     : c === "LAUNCH_LIMIT_UNAVAILABLE" ? "p3.err.capDown" : st === 429 ? "plan.err.rate" : st === 0 ? "p3.err.net" : st === 401 ? "plan.err.relogin" : "p3.err.server";
   p3BoxMsg(key, null, key === "p3.err.busy" || key === "p3.err.net");
@@ -580,8 +605,11 @@ function p3AddonBox(opener, note, focusAt) {
   const tot = p3El("div", "cf-row total" + (one ? " solo" : ""));   // 只有一列:上緣那條線沒有隔開任何東西,不畫(設計複稽 R7)
   tot.append(p3El("dt", "", one ? p3T(m.lines[0].key, m.lines[0].vars) : p3T(sk[0], { l: m.last4 })), p3El("dd", "", p3T("p3.s.tot", { p: m.total })));
   dl.appendChild(tot); x.appendChild(dl);
+  // 合計底下一行換算(外語面):整期讀手訂價、補差額 ÷ 匯率;框腳那幾句與鈕不再換算同一筆
+  const fxl = fxLine(m.cell.today_kind === "prorated" ? fxByRate(m.total) : p3Hand(m.total));
+  if (fxl) x.appendChild(p3El("p", "p3-t", fxl));
   const why = m.capped ? p3T(m.limit ? "p3.h.cap" : "p3.h.capNoNum", { n: m.limit }) : m.route === "short" ? t("p3.err.walletShort") : "";
-  const parts = (one && m.total > 0 ? [p3T(sk[1], { l: m.last4 })] : []).concat(m.where.map((w) => p3T(w.key, w.vars)));
+  const parts = (one && m.total > 0 ? [p3T(sk[1], { l: m.last4 })] : []).concat(m.where.map((w) => p3T(w.key, Object.assign({ fx: w.vars && w.vars.p !== m.total ? p3FxHand(w.vars.p) : "" }, w.vars))));
   const where = why || parts.join(LANG === "zh" ? "" : " ");
   confirmBox({ title: t("p3.h.title"), lines: [], extra: x, ok: p3T(m.ok.key, m.ok.vars), opener, stay: true, footWhere: where, okDisabled: !!why,
     onOk: () => p3AddonGo(m, opener) });
@@ -605,7 +633,7 @@ async function p3AddonGo(m, opener) {
   if (r && r.status === 200 && r.opened) { delClose(false); p3WaitStart(job); return; }
   if (r && r.status === 200) { delClose(false); p3Started(b.state); return; }
   const restart = m.route === "bind" ? () => p3RestartAsk(job, opener) : null;
-  p3After(r, c, () => p3OpenAddon(opener, m.tier, c === "SOURCE_CHANGED" ? "p3.resourced" : "p3.repriced"), (keep) => (keep ? p3AddonBox(opener) : p3OpenAddon(opener, m.tier, undefined, undefined, m.cycle)), restart);
+  p3After(r, c, () => p3OpenAddon(opener, m.tier, c === "SOURCE_CHANGED" ? "p3.resourced" : "p3.repriced"), (keep) => (keep ? p3AddonBox(opener) : p3OpenAddon(opener, m.tier, undefined, undefined, m.cycle)), restart, undefined, m.cell.today_kind === "prorated");
 }
 // 開機送出成功:照方案頁「啟動中」那條走(planWatch 每 20 秒重查,看到 running 講「雲端主機開好了」)
 function p3Started(state) {
@@ -646,9 +674,10 @@ async function p3Resume() {
   });
 }
 /* 這期付了主機階、還沒開機(account_status.plan.unlaunched_tier;或剛扣了錢、主機沒開成):一行灰字＋〔開主機〕,按了開加購框(那一階預選、不收錢) */
-function p3Unlaunched(tier, charged) {
-  const card = p3Card();
-  card.set(sysLz(() => ({ calm: !charged, text: charged ? p3T("p3.err.paidNoServer", { p: charged }) : p3T("p3.unl", { tier }),
+// 刷的那筆:補差額 ÷ 匯率;整期讀手訂價(表上沒有就不出)
+function p3Unlaunched(tier, charged, prorated) {
+  const card = p3Card(), fx = prorated ? fxParen(fxByRate(charged)) : p3FxHand(charged);
+  card.set(sysLz(() => ({ calm: !charged, text: charged ? p3T("p3.err.paidNoServer", { p: charged, fx }) : p3T("p3.unl", { tier }),
     label: t("p3.h.okFree"), on: () => p3OpenAddon(card.b1, tier || null, undefined, "unlaunched") })));
 }
 
@@ -692,7 +721,9 @@ async function p3PollOnce() {
   }
   P3.wait = null;
   trackEvent("plan_bind_res", { step: res.status === "ok" ? (mark.kind === "trial" ? "trial_ok" : "plan_ok") : res.status === "wallet" ? (mark.kind === "trial" ? "trial_wallet" : v.refund ? "refund" : "wallet") : "failed", cycle: p3Cyc(w.cycle) });
-  const text = () => p3T(v.key, v.vars) + (v.refund ? (LANG === "zh" ? "" : " ") + t("p3.w.refund") : "");
+  // 刷了那一筆、錢進錢包:寫刷的那筆一次(驗證金 ÷ 匯率,方案那一期只讀手訂價)
+  const fx = v.vars ? (typeof v.vars.v === "number" ? fxParen(fxByRate(v.vars.v)) : p3FxHand(v.vars.p)) : "";
+  const text = () => p3T(v.key, Object.assign({ fx }, v.vars)) + (v.refund ? (LANG === "zh" ? "" : " ") + t("p3.w.refund") : "");
   if (v.retry) w.card.set(sysLz(() => ({ calm: false, text: text(), label: t("p3.w.retry"), on: () => (w.tier && w.tier !== "agent" ? p3OpenAddon(w.card.b1, w.tier, undefined, "retry", w.cycle) : p3OpenAgent(w.card.b1, null, "retry", undefined, w.cycle)),
     second: { label: t("p3.crypto"), quiet: true, on: () => { window.blave.openExternal(planCryptoUrl({ agent: !(w.tier && w.tier !== "agent"), cycle: w.cycle })); } } })));
   else if (res.status === "ok") p3Done(w.card, v.key, w.pro);
@@ -842,7 +873,7 @@ function p3PlanRows(id) {
     m.append(track, p3El("span", "pct", p3T("p3.set.used", { p: pct })));
     r.append(p3El("span", "l", t("p3.set.ai")), m);
     id.appendChild(r);
-    if (b.aiOver > 0) id.appendChild(p3El("p", "plan-fine", p3T("p3.set.over", { o: Math.round(b.aiOver) })));
+    if (b.aiOver > 0) id.appendChild(p3El("p", "plan-fine", p3T("p3.set.over", { o: b.aiOver })));
     const ai = acct && acct.ai_credit;
     if (ai && ai.kind === "period" && ai.next_grant_at) id.appendChild(p3El("p", "plan-fine", p3T("p3.set.reset", { at: ai.next_grant_at })));
   }
@@ -870,7 +901,7 @@ function p3TrialHead(v, cx, charge, act) {
   const d = charge && acct && acct.plan ? p3Md(acct.plan.trial_free_until) : "";
   if (d) {
     const p = v.x || (v.cy === "annual" ? v.y : v.p), row = p3El("div", "plan-bal plan-kv");
-    row.append(p3El("span", "l", t("p3.set.firstL")), p3El("span", "v", p ? t("p3.set.firstV", { d, p }) : d));
+    row.append(p3El("span", "l", t("p3.set.firstL")), p3El("span", "v", p ? t("p3.set.firstV", { d, p, fx: p3FxHand(Number(String(p).replace(/,/g, ""))) }) : d));
     out.push(row);
   }
   return out;

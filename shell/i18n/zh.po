@@ -1240,9 +1240,6 @@ msgstr "帳號與方案"
 msgid "plan.st.running"
 msgstr "已啟動 · 主機運行中"
 
-msgid "plan.st.stopped"
-msgstr "已停機 · 餘額低於 {m} TWD"
-
 msgid "plan.st.stoppedNoAmt"
 msgstr "已停機 · 餘額不足"
 
@@ -1251,9 +1248,6 @@ msgstr "Blave 餘額"
 
 msgid "plan.balNa"
 msgstr "現在讀不到餘額"
-
-msgid "plan.month"
-msgstr "{p} TWD／月"
 
 msgid "plan.trialFree"
 msgstr "{d}前免主機費，之後照上面的價格。"
@@ -1281,30 +1275,6 @@ msgstr "前往網頁停用"
 
 msgid "plan.manageStopped"
 msgstr "前往網頁管理"
-
-msgid "cf.title"
-msgstr "啟動 Blave Agent 雲端方案？"
-
-msgid "cf.body1"
-msgstr "會替這個帳號開一台雲端主機，通常 1 分鐘左右。Blave 的資料一啟動就能用。"
-
-msgid "cf.body2"
-msgstr "開好後每個整點從餘額扣 {h} TWD（每月 {p} TWD，以 30 天計）。"
-
-msgid "cf.body2Trial"
-msgstr "{d}前免主機費。之後每個整點從餘額扣 {h} TWD。"
-
-msgid "cf.body3"
-msgstr "沒在用、停機都照扣。要停止收費，需到網頁刪除主機。"
-
-msgid "cf.ok"
-msgstr "啟動"
-
-msgid "plan.err.credit"
-msgstr "餘額不足，沒有啟動。"
-
-msgid "plan.err.nocard"
-msgstr "這個帳號還沒綁卡，沒有啟動。"
 
 msgid "plan.err.relogin"
 msgstr "啟動方案前要重新登入一次。聊天與策略不受影響。"
@@ -1354,12 +1324,6 @@ msgstr "已停機"
 
 msgid "data.ready"
 msgstr "Blave 的資料可以用了。"
-
-msgid "data.readyBilled"
-msgstr "餘額夠了。再送一次的話，有用到資料的那個小時會收一次主機與資料費 {r} TWD。"
-
-msgid "data.readyBilledNoNum"
-msgstr "餘額夠了。再送一次的話，有用到資料的那個小時會收一次主機與資料費。"
 
 msgid "data.noBalance"
 msgstr "這小時用 Blave 的資料要收主機與資料費 {r} TWD，餘額不夠付。"
@@ -1419,14 +1383,8 @@ msgstr "另有 AI 額度。想讓策略全天候自動執行，這 {t} 天開雲
 msgid "pv.d.noTrial"
 msgstr "這個帳號沒有首次綁卡的試用。綁卡並儲值後就拿得到資料，按有用到的整點小時計費，不必開主機。"
 
-msgid "pv.d.noTrial.old"
-msgstr "Blave Agent 雲端方案：{p} TWD／月。這個帳號沒有首次綁卡的試用，綁卡後要回來啟動方案才有資料。"
-
 msgid "pv.d.trial"
 msgstr "到 {d}為止，資料免費。之後按有用到的整點小時計費，同一小時只收一次，不必啟動方案。"
-
-msgid "pv.d.trial.old"
-msgstr "到 {d}為止，不用啟動方案。之後，資料在 Blave Agent 雲端方案裡：{p} TWD／月。"
 
 msgid "pv.d.plan"
 msgstr "Blave Agent 雲端方案：{p} TWD／月。策略在這台主機上照排程執行、自動下單。電腦版不啟動也能用，只是沒有 Blave 的資料。"
@@ -1467,26 +1425,14 @@ msgstr "停機期間仍每小時扣 {h} TWD。餘額歸零時主機會刪除，�
 msgid "pv.d.noPrice"
 msgstr "AI 照用你現在的設定。試用結束後，資料按有用到的整點小時計費。"
 
-msgid "pv.d.noPrice.old"
-msgstr "AI 照用你現在的設定。試用結束後要資料，再啟動 Blave Agent 雲端方案。"
-
 msgid "pv.d.unknown"
 msgstr "可能是網路問題。重新查看不會花錢。"
 
 msgid "pv.f.out"
 msgstr "{t} 天後，資料按有用到的整點小時計費，同一小時只收一次。"
 
-msgid "pv.f.out.old"
-msgstr "{t} 天後要資料，再啟動雲端方案（{p} TWD／月）。"
-
 msgid "pv.f.offer"
 msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。{t} 天後，資料按有用到的整點小時計費，同一小時只收一次。"
-
-msgid "pv.f.offer.old"
-msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。{t} 天後要資料，再啟動雲端方案（{p} TWD／月）。"
-
-msgid "pv.f.noTrial"
-msgstr "綁卡時最少儲值 {b} TWD，全額進你的餘額，並開啟自動儲值。"
 
 msgid "pv.f.trial"
 msgstr "想讓策略全天候自動執行，現在就能啟動：{d}前免主機費，之後主機存在就扣，刪除才停。"
@@ -1509,9 +1455,6 @@ msgstr "登入不花錢。"
 
 msgid "pv.w.noTrial"
 msgstr "綁好卡就能用，不必回來啟動方案。"
-
-msgid "pv.w.noTrial.old"
-msgstr "下一步：回來啟動方案。"
 
 msgid "pv.w.waiting"
 msgstr "瀏覽器已開啟，請在那邊按「允許」。"
@@ -1551,9 +1494,6 @@ msgstr "這台還拿不到 Blave 的資料：它在 Blave Agent 雲端方案裡�
 
 msgid "pv.e.sub"
 msgstr "之後資料按有用到的整點小時計費。"
-
-msgid "pv.e.sub.old"
-msgstr "之後資料在每月 {p} TWD 的 Blave Agent 雲端方案裡。"
 
 msgid "pv.e.unknown"
 msgstr "這台還拿不到 Blave 的資料。現在查不到帳號狀態，到「帳號與方案」重新查看。"
@@ -3278,9 +3218,6 @@ msgstr "含 Blave 行情與籌碼資料。"
 
 msgid "env.open.more"
 msgstr "其他方案與價格"
-
-msgid "env.open.price"
-msgstr "{p} TWD／{n} 天"
 
 msgid "env.open.tagTrial"
 msgstr "試用到 {d}"
@@ -6088,8 +6025,12 @@ msgstr "1"
 msgid "lib.currency"
 msgstr "TWD"
 
-msgid "lib.fxNote"
-msgstr "金額以 TWD 計價。"
+# 外語面幣別(canon pricing §2.2):刷卡那一筆的換算。p3.s.fx 是合計列底下那一行,p3.fxParen 接在句中金額後面;zh 不顯示
+msgid "p3.s.fx"
+msgstr "約 {x}"
+
+msgid "p3.fxParen"
+msgstr "（約 {x}）"
 
 msgid "lib.note.billed"
 msgstr "回測若用到 Blave 資料，按有用到的整點小時計資料費。"
@@ -8910,9 +8851,6 @@ msgstr "首次綁卡免費試用一段時間"
 msgid "pv.f.out.m"
 msgstr "試用結束後自動開始計費，每 {pd} 天 {p} TWD。"
 
-msgid "pv.f.offer.m"
-msgstr "綁卡時收 {v} TWD 驗證金，全額進你的餘額，並開啟自動儲值。試用 {t} 天，到期自動扣第一期（每 {pd} 天 {p} TWD）。錢包夠就扣錢包，不夠就整筆刷這張卡。試用期間取消就不扣。"
-
 msgid "pv.e.sub.m"
 msgstr "試用結束自動扣第一期，每 {pd} 天 {p} TWD。試用期間取消就不扣。"
 
@@ -8988,47 +8926,8 @@ msgstr "方案沒付款，主機已停機。下單已停，部位留在交易所
 msgid "tr.cloud.stoppedPlan2NoNum"
 msgstr "一直沒付款會刪除主機，策略、資料與金鑰一併清除。"
 
-msgid "cf.m.body1"
-msgstr "方案（Linux 基本）含 Blave 資料，電腦版馬上就能用。不會開雲端主機，之後到網站開一台 Linux 基本主機不另收費。"
-
-msgid "cf.m.body2"
-msgstr "第一期現在付。錢包夠就扣錢包，不夠就整筆刷卡。"
-
-msgid "cf.m.body2Trial"
-msgstr "{d}前不收費。之後照你選的週期付第一期。錢包夠就扣錢包，不夠就整筆刷卡。在那之前到網站取消就不會扣。"
-
-msgid "cf.m.body3"
-msgstr "每期自動續約。扣款失敗時 Blave 資料暫停、每天重試，{g} 天沒付款方案就結束。取消後用到這一期結束，不退款。"
-
-msgid "cf.m.body3NoNum"
-msgstr "每期自動續約。扣款失敗時 Blave 資料暫停、每天重試，一直沒付款方案就結束。取消後用到這一期結束，不退款。"
-
 msgid "cf.m.pick"
 msgstr "計費週期"
-
-msgid "cf.m.mo.d"
-msgstr "每 {pd} 天 {p} TWD"
-
-msgid "cf.m.yr.d"
-msgstr "每 {yd} 天 {y} TWD，付 {k} 個月"
-
-msgid "cf.m.yr.dNoNum"
-msgstr "每年 {y} TWD"
-
-msgid "cf.m.ok"
-msgstr "付 {x} TWD 開通"
-
-msgid "cf.m.repriced"
-msgstr "金額已更新，請再確認一次。"
-
-msgid "plan.err.charge"
-msgstr "沒開成：刷卡沒成功。"
-
-msgid "plan.err.nocard.m"
-msgstr "沒開成：錢包不夠付這一期，帳號也沒有綁卡。"
-
-msgid "plan.err.busy"
-msgstr "付款還在確認，稍後再試。不會重複扣款。"
 
 msgid "data.noPlan"
 msgstr "這個帳號沒有含資料的方案，拿不到 Blave 資料。開通 Blave Agent 方案（不必開雲端主機）就能用。"
@@ -9081,12 +8980,6 @@ msgstr "停機不影響方案：這一期已付，到期照常續約。取消在
 msgid "tr.cloud.stoppedPlanOk"
 msgstr "主機已停機，部位留在交易所、沒人在管。方案照常續約。"
 
-msgid "plan.onWeb"
-msgstr "到網站操作"
-
-msgid "plan.changeCard"
-msgstr "到網站換卡"
-
 msgid "plan.resumeWeb"
 msgstr "到網站恢復方案"
 
@@ -9116,12 +9009,6 @@ msgstr "方案已結束，主機已停機。下單已停，部位留在交易所
 
 msgid "tr.cloud.stoppedEnded2NoNum"
 msgstr "主機即將刪除，策略、資料與金鑰一併清除。"
-
-msgid "plan.err.web"
-msgstr "這一步要到網站做：你的方案是別的階，或主機要在網站重開。"
-
-msgid "cf.m.okTrial"
-msgstr "開通，{d}起扣 {x} TWD"
 
 # 帳號選單「帳號與方案」列尾:試用已取消的短字(spec sidebar-row-0160 §2.1);完整那句 pv.st.trialCancelled 進 title
 msgid "am.st.ends"
@@ -9157,8 +9044,6 @@ msgstr "到網站開雲端主機"
 msgid "plan.startM"
 msgstr "開通方案"
 
-msgid "cf.m.title"
-msgstr "開通 Blave Agent 方案？"
 msgid "pv.d.trial.mNoNum"
 msgstr "到 {d}為止資料免費。試用結束扣第一期 {p} TWD，之後每期自動續扣。錢包夠就扣錢包，不夠就整筆刷卡。"
 
@@ -9173,12 +9058,6 @@ msgstr "下次扣款 {u}：錢包不夠、也沒有綁卡，到時扣不到 Blav
 
 msgid "pv.f.running.failNoServer"
 msgstr "扣款失敗，每天重試，{gu}方案結束"
-
-msgid "cf.m.mo.dNoNum"
-msgstr "每期 {p} TWD"
-
-msgid "plan.startingM"
-msgstr "開通中…"
 
 msgid "perf.btn"
 msgstr "更新績效"
@@ -12229,6 +12108,10 @@ msgstr "今天刷末四碼 {l}。"
 
 msgid "p3.a.todayWallet"
 msgstr "今天從錢包扣。"
+
+# 外語面才出(zh 的大字就是 TWD):綁卡並付那個框,鈕上方寫實刷的那一筆;zh 不顯示
+msgid "p3.a.bindPayLine"
+msgstr "綁卡今天刷 {p} TWD。"
 
 msgid "p3.a.todayCardAny"
 msgstr "今天刷綁定的卡。"

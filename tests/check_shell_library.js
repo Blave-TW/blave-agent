@@ -1049,7 +1049,7 @@ app.whenReady().then(async () => {
     q('#lib-rows .lib-row[data-id="72"]')[0].click(); q("#lib-cta .btn-fill")[0].click(); document.getElementById("del-ok").click(); await new Promise((r) => setTimeout(r, 60));
     const out = { h, note, cfNotes, l2, last: window.__lib.sent[window.__lib.sent.length - 1].message, priceTag, owned5: q("#lib-cta .btn-fill")[0].textContent };
     setLang("zh"); applyStatic(); return out; })()`);
-  ok("④ en:頁首換字、付費鈕下空白、fx 註只在購買框的 .cf-note、列第二行 en、本機送出的是 en 的 lib.msgLocal", r.h === "Strategy Library" && r.note === "" && r.cfNotes.includes(STR.en["lib.fxNote"]) && r.l2 === "BTC/USDT"
+  ok("④ en:頁首換字、付費鈕下空白、購買框不再有「以 USD 顯示、以 TWD 扣款」那句 fx 註(已刪:錢包付時不刷卡)、列第二行 en、本機送出的是 en 的 lib.msgLocal", r.h === "Strategy Library" && r.note === "" && !("lib.fxNote" in STR.en) && !r.cfNotes.some((x) => /billed in TWD|Amounts shown in USD/.test(x)) && r.l2 === "BTC/USDT"
     && r.last === "The library strategy \"DOGE 籌碼集中度\" (#72) is downloaded. Install it and run a backtest to see the results." && r.priceTag === 1, JSON.stringify(r));   // #8 平鋪在清單裡:只有價格一個 tag(未驗證不標)
   // 快取:每次進視圖重問主行程(綁卡 / 換帳號後閘門與 purchased 才會跟上);登出 / 登入 / 換語言 / 設定關掉 / 回前景都重問
   r = await js(`(async () => { running = false; LIB.pending.clear(); const n0 = window.__lib.calls.length; document.getElementById("lib-back").click();

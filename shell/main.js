@@ -796,51 +796,6 @@ function balanceHost() {
     getCreds: blaveCreds });
   return _balance;
 }
-/* 啟動雲端方案。opts = { cycle: "monthly" | "annual", confirm: 畫面給用戶看過的那一期金額(整數 TWD), server: false }。
-   server: false(方案制才送)= 只開方案、不建主機(api 固定 Linux Starter,回 { state: "none" });要雲端主機的人到網站開。
-   回 { state } 或 { error }(穩定代號,畫面自己換成句子):APP_SECRET_REQUIRED(舊登入,沒有這顆)/ NO_CARD / NO_CREDIT /
-   PLAN_CONFIRM_REQUIRED / PLAN_CHARGE_FAILED / PLAN_BUSY / PLAN_ON_WEB / RATE_LIMITED / SERVER。
-   PLAN_ON_WEB = 這件事電腦版做不了、要到網站方案頁(方案是較高階或 Windows 而電腦版只開 Starter、主機已刪要重開)。
-   方案制(api 切換之後)要帶 cycle 與 confirm_monthly_twd／confirm_annual_twd:跟現價不符或沒帶就 409
-   PLAN_CONFIRM_REQUIRED,那時多回 quote = 伺服器現價(409 body 的 cycle / monthly_twd / annual_twd),畫面拿它重新問一次,不替用戶自動重送。切換前 api 不看這三個欄位。
-   後端是冪等的:已有主機就回現況,連點或重試不會開第二台。 */
-const PLAN_CYCLES = ["monthly", "annual"];
-const planInt = (v) => (Number.isInteger(v) && v > 0 ? v : null);
-// api 錯誤碼 → 外殼的穩定代號;不在表上的一律 SERVER
-const PLAN_ERR = { APP_SECRET_REQUIRED: "APP_SECRET_REQUIRED", NO_CARD: "NO_CARD", NO_CREDIT: "NO_CREDIT", INVALID_CREDENTIALS: "INVALID_CREDENTIALS",
-  PLAN_CHARGE_FAILED: "PLAN_CHARGE_FAILED", PLAN_BUSY: "PLAN_BUSY", PLAN_CHARGE_UNCONFIRMED: "PLAN_BUSY",
-  PLAN_ALREADY_ACTIVE: "PLAN_ALREADY_ACTIVE", CHEAPER_PLAN_NEXT_PERIOD: "PLAN_ON_WEB", OS_CHANGE_NEEDS_NEW_SERVER: "PLAN_ON_WEB", RELAUNCH_REQUIRED: "PLAN_ON_WEB", PLAN_CANCELLED: "PLAN_ON_WEB" };
-function planStartBody(token, secret, opts) {
-  const o = opts && typeof opts === "object" ? opts : {};
-  const body = { token, app_secret: secret };
-  const cycle = PLAN_CYCLES.includes(o.cycle) ? o.cycle : null, confirm = planInt(o.confirm);
-  if (cycle && confirm) {
-    body.cycle = cycle; body[cycle === "annual" ? "confirm_annual_twd" : "confirm_monthly_twd"] = confirm;
-    if (o.server === false) body.server = false;   // 只認 JSON false(api 同);沒帶 = 舊行為,開一台 Starter
-  }
-  return body;
-}
-function planStartResult(r) {
-  const b = (r && r.body) || {};
-  if (r.status === 200 && typeof b.state === "string") return { state: b.state };
-  if (r.status === 429) return { error: "RATE_LIMITED" };
-  const code = b.error_code || b.error;
-  if (code === "PLAN_CONFIRM_REQUIRED") {
-    return { error: code, quote: { cycle: PLAN_CYCLES.includes(b.cycle) ? b.cycle : null,
-      monthly: planInt(b.monthly_twd), annual: planInt(b.annual_twd) } };
-  }
-  return { error: Object.prototype.hasOwnProperty.call(PLAN_ERR, code) ? PLAN_ERR[code] : "SERVER" };
-}
-async function planStart(opts) {
-  const token = loadToken(), secret = loadAppSecret();
-  if (!token) return { error: "INVALID_CREDENTIALS" };
-  if (!secret) return { error: "APP_SECRET_REQUIRED" };
-  try {
-    const out = planStartResult(await postJSON(`${API_BASE}/oauth/desktop/plan/start`, planStartBody(token, secret, opts)));
-    if (out.state) lastAcct = null;
-    return out;
-  } catch (_) { return { error: "SERVER" }; }
-}
 /* 改價 v3 的付款框(planv3.js;畫面 renderer/planv3.js)。開藍新頁沿用策略庫那條 libPayForm / libPayOpen */
 let _planV3 = null;
 function planV3() {
@@ -3060,7 +3015,7 @@ async function libraryReport(id, langRaw) {
   libReportCache.set(ck, { at: Date.now(), report });
   return report;
 }
-/* 購買付費策略:POST /oauth/desktop/marketplace/purchase,帶帳號 token + app_secret(同 planStart:會動餘額與信用卡,
+/* 購買付費策略:POST /oauth/desktop/marketplace/purchase,帶帳號 token + app_secret(同方案付款框 planv3.js:會動餘額與信用卡,
    帳號 token 單獨不准)。回 { status, body }:body 只留畫面分支要的幾欄;打不到 → { status: 0, body: null }。 */
 function libPurchaseBody(b) {
   if (!b || typeof b !== "object") return null;
@@ -4546,11 +4501,6 @@ app.whenReady().then(() => {
   handle("public-pricing", () => publicPricing());
   handle("txf-quote", () => txfQuote());
   handle("tw-names", () => twNames().names(), {});   // 台股代號 → 名字(twnames.js);拿不到 = {}
-  // 花錢的動作只收自家畫面發的:renderer 會渲染 LLM 的文字,萬一有別的 frame 被帶進來,它不能替用戶開機
-  ipcMain.handle("plan-start", (e, opts) => (fromOurPage(e) ? planStart(opts).then((r) => {
-    tm().track("plan_start_res", { result: r.state ? "ok" : r.error === "NO_CARD" ? "no_card" : r.error === "NO_CREDIT" || r.error === "PLAN_CHARGE_FAILED" ? "no_credit" : r.error === "PLAN_CONFIRM_REQUIRED" ? "confirm" : "error" });
-    return r;
-  }) : { error: "SERVER" }));
   // 改價 v3 付款框(planv3.js):動錢的四支與報價、回程都只收自家畫面(handle 守 fromOurPage)
   handle("plan3-quote", () => planV3().quote(), { status: 0, body: null });
   handle("plan3-bind-trial", (_e, o) => planV3().bindTrial(o), { status: 0, body: null });

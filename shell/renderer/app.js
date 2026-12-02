@@ -624,7 +624,7 @@ async function acctSignOut() {
   if (!hasToken || oauthPending || planLoginBusy || acctOutBusy) return;
   acctOutBusy = true;
   const r = await window.blave.signOutBlave().finally(() => { acctOutBusy = false; });
-  hasToken = false; acct = null; balLast = null; planErr = null; planBusy = false;
+  hasToken = false; acct = null; balLast = null; planErr = null;
   if (typeof wdPaint === "function") wdPaint();   // 歡迎頁的資料清單退回沒登入那一版
   MP.freeOnly = false; if (mpFreeSync()) mpPaint();   // 綁卡前額度的鎖跟著帳號走:登出才清(讀不到狀態不清)
   RPC_CACHE.clear();   // 上一個帳號的雲端報告不能在下一個帳號點同名策略時先畫出來
@@ -864,6 +864,8 @@ function applyLangChoice(v) {
   // 存不了就只換這一次
   try { localStorage.setItem("ws_lang", v); } catch (_) { /* noop */ }
   setLang(v);
+  // 餘額字照語言格式化(外語面是外幣):用上一次讀到的原值重排,不等下一次 balLoad
+  if (balLast !== null && typeof P3 !== "undefined" && P3.bal && typeof P3.bal.balance === "number") balLast = balNum(P3.bal.balance);
   syncLangControls();
   applyStatic();
   mpPaint(); csRenderHead(); if (!$("cs-list").hidden) csRenderList();
@@ -4832,7 +4834,8 @@ let acct = null, acctCard = null, acctAt = 0, acctRetry = 0;
    回 "1,234" 或 null(讀不到:非 200、舊登入、api 還沒部署……一律畫「—」/ 只出規則那半句,不把讀不到畫成 0)。
    什麼時候讀:打開「帳號與方案」、打開模型選單(引擎是 Blave AI)、Blave AI 的回合結束、登入回來。不輪詢 */
 let balLast = null, balSeq = 0;
-function balNum(v) { return typeof v === "number" && isFinite(v) ? (Math.round(v) || 0).toLocaleString("en-US") : null; }
+// 外語面是錢包類金額(canon pricing §2.2「外語面幣別」):÷ 顯示匯率、1 位小數;zh 照舊整數 TWD
+function balNum(v) { return typeof v === "number" && isFinite(v) ? (typeof fxOn === "function" && fxOn() ? fxWallet(v) : (Math.round(v) || 0).toLocaleString("en-US")) : null; }
 // 還在讀沿用上一個數字,讀到才換;登入 / 登出 / 換帳號由呼叫端把 balLast 清掉
 function balNow() { return hasToken ? balLast : null; }
 async function balLoad() {
@@ -4862,8 +4865,6 @@ const usageUrl = () => "https://blave.org/agent/" + LANG + "/usage?from=desktop"
 // 網站定價頁的 API 卡(api ERR007 的 next_steps.api_plan 同一處):#api 讓手機直接落在 API 卡而不是排第二的 Pro;from=desktop 給定價頁事件分來源
 const apiPlanUrl = () => "https://blave.org/landing/" + LANG + "/pricing?from=desktop#api";
 function planRepay() { trackFeature("plan_repay"); window.blave.openExternal(planPayUrl()); }
-// 換卡、改階這些電腦版沒有入口的事:外開方案頁(不記 plan_repay——那顆只算「重新付款」)
-function planWebGo() { window.blave.openExternal(planPayUrl()); }
 // 停著的主機在雲端主機頁繼續或恢復方案(#box_instance 同 web 工作頁停機通知)。planPayUrl 對沒卡的人會換成綁卡頁,方案卡也沒有開機鈕
 function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#box_instance"); }
 // 方案制要雲端主機:電腦版只開方案,主機到網站開(Wei:方案 = 權限,不一定要主機)
@@ -4893,20 +4894,18 @@ function planMo() {
   if (acct) return !!((acct.plan && typeof acct.plan.tier === "string") || (acct.data_paths && typeof acct.data_paths === "object"));
   return !!(pub && pub.plan && pub.plan.monthly_billing_active === true);
 }
-/* 同一個 key 三版字:方案制 → `.m`(雲端方案或 API 方案);切換前、api 帶著 data_access → 本名(按有用到的整點小時收,
-   那段時間是真話);舊 api(沒有 data_access)→ `.old`(那時沒有主機的人真的拿不到資料)。還沒登入(acct 為 null)講本名:
-   .old 的「資料要啟動雲端方案才有」在 data_access 上線後已是假話,未登入的人沒有舊 api 可退。切換前兩版逐字同 origin/main */
-const pvK = (k) => (planMo() ? k + ".m" : !acct || typeof acct.data_access === "string" ? k : k + ".old");
+// 同一個 key 兩版字:方案制 → `.m`;切換前 → 本名(按有用到的整點小時收,那段時間是真話)
+const pvK = (k) => (planMo() ? k + ".m" : k);
 /* 綁卡那一格的扣款句:設定 › 方案頁與雲端開通頁共用,方案制／切換前／舊 api 的選字只有 pvK 這一處。
    數字拿不到就不出(t 會把空值接成「扣第一期  TWD」) */
 function pvCardFoot(pv, v) {
   // v3:沒試用資格的人按〔綁卡〕走綁卡並付第一期(bind_pay),要講的是那一筆錢(讀報價;讀不到不寫),不是舊的「最少儲值」(稽核 B2)
   if (pv === "noTrial" && (typeof p3Live === "function" && p3Live())) return v.p ? t(v.pd ? "pv.f.noTrial.v3" : "pv.f.noTrial.v3NoNum", v) : "";
-  if (pv === "noTrial") return v.b ? t("pv.f.noTrial", v) : "";
   // v3:驗證金、試用天數、到期扣的第一期 888 都讀報價;價讀不到整句不出(不退回舊價)
-  if (typeof p3Live === "function" && p3Live()) return v.vf && v.t && v.p ? t(v.pd ? "pv.f.offer.v3" : "pv.f.offer.v3NoNum", { ...v, v: v.vf }) : "";
-  const k = pvK("pv.f.offer");
-  return v.v && v.t && (k === "pv.f.offer" || pvPriced(k, v)) ? t(k, v) : "";
+  if (pv !== "noTrial" && typeof p3Live === "function" && p3Live()) return v.vf && v.t && v.p ? t(v.pd ? "pv.f.offer.v3" : "pv.f.offer.v3NoNum", { ...v, v: v.vf }) : "";
+  // v3 前的方案制、切換前的 noTrial:現行 api 走不到,不出句子
+  if (pv === "noTrial" || planMo()) return "";
+  return v.v && v.t ? t("pv.f.offer", v) : "";
 }
 /* 雲端開通頁試用中那一格的扣款句,日期在卡右上,「開機不另收」在上一行。切換前照舊「之後照上面的價格」。
    下一期金額 v.x(已排月↔年、內部帳號都算進去),沒有就退 Starter 月價 v.p;到期不會扣、或扣不到的人不講扣款 */
@@ -4916,12 +4915,11 @@ function planTrialLine(v) {
   if (typeof p3TrialV3 === "function" && p3TrialV3()) return p3TrialConvertLine();
   if (!planMo()) return t("plan.trialFree", v);
   const pl = (acct && acct.plan) || {}, off = planTrialCx(v) || pl.no_auto_payment || pl.next_charge_source === "free" || pl.next_charge_source === "none", amt = v.x || v.p;
-  return !off && amt ? t("env.open.trial", { p: amt }) : "";
+  return !off && amt ? t("env.open.trial", { p: amt, fx: (v.x ? v.fxx : v.fx) || "" }) : "";
 }
-// 拿到資料之後那張卡的話:切換前按小時付的那條要講「會收錢」(剛因為沒錢被擋過,不能只說「可以用了」);免費那條照舊
-function dataReadyText(s) {
-  if (dataAccessOf(s) !== "billed") return t("data.ready");
-  const v = planVars(); return v.r ? t("data.readyBilled", v) : t("data.readyBilledNoNum");
+// 拿到資料之後那張卡的話
+function dataReadyText() {
+  return t("data.ready");
 }
 /* 服務條款 / 隱私權政策(法遵稽核:app 裡本來一個入口都沒有)。網址帶目前的介面語言,zh 的人不會落到英文頁
    (web 的路由是 /disclaimer/<lang>/…)。外開走既有的 openExternal(主行程的 externalUrl 已經認得 blave.org) */
@@ -5265,13 +5263,11 @@ function maybeDataCard() {
 
 /* ── 設定 › 雲端方案(設計師定稿)──────────────────────────
    一頁講完:狀態 → 「不啟動也能用」→ 內含三條 → 計費 → 底列常駐「存在就扣」+ 鈕。
-   數字全部來自 account_status(plan.hourly / monthly / stop_below / trial_free_until、自動儲值門檻),
-   這裡不寫死。啟動 = 主行程用只存在 Keychain 的 app_secret 打 api,後端直接開一台固定的 Linux
-   Starter(冪等);停用 / 刪除主機是破壞性的,留在網頁,這裡只給連結。 */
+   數字全部來自 account_status 與報價(trial_free_until、next_charge_twd、自動儲值門檻),這裡不寫死。
+   開通走改價 v3 的付款框(planv3.js,動錢的 IPC 只有 plan3-*);停用 / 刪除主機是破壞性的,留在網頁,這裡只給連結。 */
 const PLAN_POLL_MS = 20000, PLAN_SLOW_MS = 15 * 60 * 1000;
 let planSlowSaid = false;
-let planBusyPlan = false;   // planBusy 的那一筆是「只開方案」(沒有主機,不畫啟動中)
-let planErr = null, planBusy = false, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;
+let planErr = null, planSince = 0, planTimer = null, planWas = null, planDoneSaid = false, planDonePending = false;
 const planState = () => (acct && acct.plan && acct.plan.state) || "none";
 const planWebUrl = () => "https://blave.org/agent/" + LANG;
 function planDate(iso) {
@@ -5312,7 +5308,12 @@ function planVars() {
   const cyc = cy === "annual" ? "annual" : "monthly";
   // v3:下一期只認伺服器照 next_tier 算好的 next_charge_twd(plan.monthly／annual 是方案列舊階的價);讀不到不寫(下一期可能含主機,不能退回 888;稽核 B7)
   const x = pl.next_charge_source === "free" ? "" : v3 ? num(pl.next_charge_twd) : num(pl.next_charge_twd) || num(cyc === "annual" ? pl.annual : pl.monthly);
-  return { p: num(pr), h: num(pl.hourly || (pub && pub.starter_hourly)), m: num(pl.stop_below),
+  /* 外語面幣別(canon pricing §2.2):{fx} 跟著 {p}、{fxx} 跟著 {x}、{fxv} 跟著驗證金,是刷卡那一筆的換算括號;{ph} {ccy} 是方案價(手訂外幣價,表上沒有照寫 TWD)。
+     zh 的字串不帶這幾個佔位,畫面不變 */
+  const xRaw = x ? Number(String(x).replace(/,/g, "")) : null, hand = typeof p3Hand === "function" ? p3Hand(pr) : null;
+  const fx = (n) => (typeof p3FxHand === "function" ? p3FxHand(n) : "");
+  const vRaw = raw(v3 ? v3.verify || s.verify_amount : s.verify_amount || tr.verify_amount);
+  return { p: num(pr), fx: fx(pr), fxx: fx(xRaw), fxv: typeof fxParen === "function" ? fxParen(fxByRate(vRaw)) : "", ph: hand ? String(hand) : num(pr), ccy: hand ? t("lib.currency") : "TWD", h: num(pl.hourly || (pub && pub.starter_hourly)), m: num(pl.stop_below),
     a: num(s.auto_topup_min || tr.auto_topup_min), b: num(s.bind_min_topup || s.min_topup),
     v: num(s.verify_amount || tr.verify_amount), t: s.trial_days || tr.days || "", q: num(s.trial_ai_credit || tr.ai_credit),
     top: num(s.auto_topup_amount || tr.auto_topup_amount), r: num(s.data_hourly),
@@ -5365,7 +5366,7 @@ function planView() {
   if (!hasToken) return "out";
   if (typeof authRevoked === "function" && authRevoked()) return "revoked";
   if (!acct) return "unknown";
-  const st = planBusy && !planBusyPlan ? "starting" : planState();
+  const st = planState();
   if (st !== "none") return st;                                   // starting / running / stopped
   const da = dataAccessOf(acct);
   if (planMo()) {
@@ -5402,7 +5403,7 @@ function planStateOf(view, v) {
   if (view === "stopped") {
     const k = planStopKind();
     return ["bad", k === "fail" ? t("plan.st.stoppedPlan") : k === "ended" ? t("plan.st.ended") : k === "self" ? (tOn && !tCx ? t("plan.st.stoppedTrial", v) : t("side.stopped"))
-      : v.m ? t("plan.st.stopped", v) : t("plan.st.stoppedNoAmt")];
+      : t("plan.st.stoppedNoAmt")];
   }
   return null;
 }
@@ -5447,13 +5448,13 @@ function planPaint() {
     hintFill(hint);
     id.append(who, hint);
     if (hasToken) {
-      const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " TWD" : "—");
+      const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " " + (typeof fxOn === "function" && fxOn() ? t("lib.currency") : "TWD") : "—");
       if (!n) { val.title = t("plan.balNa"); val.setAttribute("aria-label", t("plan.balNa")); }
       row.append(typeof p3Live === "function" && p3Live() ? p3BalLabel() : el("span", "l", t("plan.bal")), val); id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講
     // 改價 v3:本期 AI 額度與超額;自動儲值收進餘額標籤的 tooltip(p3BalLabel)
-    if (!(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", { a: v.a, b: v.top })));
+    if (!(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", typeof fxOn === "function" && fxOn() ? { a: fxWallet(Number(acct.auto_topup_min || ((pub && pub.trial) || {}).auto_topup_min)), b: v.top, fx: fxParen(fxByRate(Number(acct.auto_topup_amount || ((pub && pub.trial) || {}).auto_topup_amount))) } : { a: v.a, b: v.top })));
     sc.append(id); }
   const ext = (u) => () => window.blave.openExternal(u);
   const slow = view === "starting" && planSince && Date.now() - planSince > PLAN_SLOW_MS;
@@ -5469,7 +5470,7 @@ function planPaint() {
   const offerList = () => [t("pv.offer.li.data")].concat((typeof p3Live === "function" && p3Live()) ? [] : [t("pv.offer.li.server")]).concat(v.q ? [t("pv.offer.li.ai", v)] : []);
   const tOn = planTrialOn(v), tCx = planTrialCx(v), pl = (acct && acct.plan) || {};
   // 試用結束扣的是下一期的金額與週期(next_cycle / next_charge_twd):試用中改成年繳的人不能印 Starter 月價＋每 30 天
-  const tv = { ...v, p: v.x || v.p, pd: (pl.next_cycle || pl.cycle) === "annual" ? v.yd : v.pd };
+  const tv = { ...v, p: v.x || v.p, fx: (v.x ? v.fxx : v.fx) || "", pd: (pl.next_cycle || pl.cycle) === "annual" ? v.yd : v.pd };
   // 已取消的方案制試用不扣第一期:扣款那句不能出(QA 0158 P1-2);結束日在狀態列、不收第一期在鈕上方那行
   const trialLead = () => (mo ? (trialCx ? "" : t(tv.pd ? "pv.d.trial.m" : "pv.d.trial.mNoNum", tv)) : t(pvK("pv.d.trial"), v));
   /* 有主機的試用戶(spec desktop-trial-with-machine §3–4):主機格照舊是主機格,試用加在狀態列與鈕上方那行;鈕不增加,第一顆(安靜)換成
@@ -5503,9 +5504,8 @@ function planPaint() {
                           acts: [btn("btn-quiet", t("plan.trialResume"), () => { trackFeature("trial_resume_web"); window.blave.openExternal(planPayUrl()); }), mo ? btn("btn-out", t((typeof p3Live === "function" && p3Live()) ? "p3.h.title" : "plan.cloudWeb"), cloudWebGo) : btn("btn-out", t("plan.start"), planAsk, !planPriceOk(v))] }
                       : { h: "pv.h.ready", lead: trialLead(), rule: t((typeof p3TrialV3 === "function" && p3TrialV3()) ? "p3.f.trial" : mo ? "pv.f.trial.m" : "pv.f.trial", v),
                           acts: [btn("btn-quiet", t("plan.trialCancel"), () => { trackFeature("trial_cancel_web"); window.blave.openExternal(planPayUrl()); }), mo ? btn("btn-out", t((typeof p3Live === "function" && p3Live()) ? "p3.h.title" : "plan.cloudWeb"), cloudWebGo) : btn("btn-out", t("plan.start"), planAsk, !planPriceOk(v))] },
-    // 只開方案不進「啟動中」那格(planBusyPlan):在途時主鈕停用、字換進行式,連點不會再開一次確認框
     plan:     mo ? { h: "pv.h.plan.m", lead: pvPriced("pv.d.plan.m", v) ? t("pv.d.plan.m", v) : "", rule: t("pv.f.plan.m", v),
-                     acts: [btn("btn-quiet", t("pv.apiPlan"), apiPlanGo), btn("btn-fill", t(planBusy ? "plan.startingM" : "plan.startM"), planAsk, !planPriceOk(v) || planBusy)] }
+                     acts: [btn("btn-quiet", t("pv.apiPlan"), apiPlanGo), btn("btn-fill", t("plan.startM"), planAsk, !planPriceOk(v))] }
                  : { h: "pv.h.plan", lead: t("pv.d.plan", v), rule: t("pv.f.plan", v), acts: [btn("btn-fill", t("plan.start"), planAsk, !planPriceOk(v))] },
     // 方案制的 included 是 API 方案或 legacy 機器戶:資料已含,要雲端主機到網站開
     // v3(設計 v3-included-state-2026-11-19):資料已含的人只剩「要不要全天候跑」這個決定;有試用資格多一顆安靜的〔綁卡試用 14 天〕開 Agent 方案框
@@ -5555,14 +5555,7 @@ function planPaint() {
   (V.rules || []).forEach((x) => foot.append(el("p", "plan-rule", x)));
   const act = el("div", "plan-act");
   if (V.wait) act.append(el("span", "wait", V.wait));
-  let acts = V.acts;
-  if (err && err.key === "plan.err.relogin") acts = [btn("btn-fill", t("plan.relogin"), planRelogin)];
-  else if (err && (err.key === "plan.err.nocard" || err.key === "plan.err.nocard.m")) acts = [btn("btn-fill", t("plan.addCard"), () => bindGo("bind_set"))];
-  else if (err && err.key === "plan.err.credit") acts = [btn("btn-fill", t("plan.addCredit"), () => bindGo("topup_set"))];
-  // 卡被拒:同一張卡儲值多半也不會過,主鈕是去網站換卡,儲值降成第二顆
-  else if (err && err.key === "plan.err.charge") acts = [btn("btn-quiet", t("plan.addCredit"), () => bindGo("topup_set")), btn("btn-fill", t("plan.changeCard"), planWebGo)];
-  else if (err && err.key === "plan.err.web") acts = [btn("btn-fill", t("plan.onWeb"), planWebGo)];
-  acts.forEach((b, i) => { b.dataset.k = view + ":" + i; act.append(b); });
+  V.acts.forEach((b, i) => { b.dataset.k = view + ":" + i; act.append(b); });
   foot.append(act); box.append(sc, foot);
   // 重畫前焦點在這一頁的鈕上 → 還給同一顆(或現在的主鈕);那顆是 disabled 就退到左側的分類鈕——焦點掉到
   // BODY 的話 Esc 關不掉設定
@@ -5639,66 +5632,9 @@ function planRunRule(v, noServer) {
   if (tOn) return tv.u && v.x ? t("pv.f.running.trial", tv) : "";
   return v.x && v.u ? t("pv.f.running.m", v) : "";
 }
-/* 花錢動作的唯一確認點。每一次送出前都過這個框(失敗後重按也一樣):規則只有一條。
-   方案制:兩個週期是框裡的單選(月繳／年繳;年價 api 沒給就只有月繳、不出單選),按下送的金額 = 框上印的那個整數,
-   api 拿它比現價;對不上回 409,planGo 用 api 回的現價再開一次這個框(repriced),不自動重送。 */
-function planAsk(e, repriced) {
-  if (typeof p3Live === "function" && p3Live()) { p3OpenAgent(e && e.currentTarget, null, "set"); return; }   // 改價 v3:開 888 階走付款框(/plan/start 帶 plan_tier)
-  // 開框那顆鈕的 data-k 記在函式上(測試只切這支函式跑):409 重開時格子已重畫過,找同一顆當 opener,關框焦點才回得去
-  if (e && e.currentTarget && e.currentTarget.dataset && e.currentTarget.dataset.k) planAsk.k = e.currentTarget.dataset.k;
-  const opener = (e && e.currentTarget) || (repriced && planAsk.k ? $("set-plan").querySelector('button[data-k="' + planAsk.k + '"]') : null);
-  // repriced:api 剛回 409,已經是方案制——就算重讀帳號失敗(acct 還是舊的)也不能退回時價框
-  if (planMo() || repriced) {
-    // 年繳付幾個月、寬限天數在公開價目裡:先補問一次(問不到也照開,那幾句用不帶數字的版本)
-    if (!pub && !(e && e.pubTried)) { pubLoad().then(() => planAsk({ currentTarget: opener, pubTried: true }, repriced)); return; }
-    const v = planVars(), q = repriced && repriced.monthly ? repriced : null;
-    const pr = q ? q.monthly : v.pr, yr = q ? q.annual : v.yr;
-    if (!pr) return;
-    const vv = { ...v, p: pr.toLocaleString("en-US"), y: yr ? yr.toLocaleString("en-US") : "" };
-    const lines = [...(q ? [t("cf.m.repriced")] : []), t("cf.m.body1"), v.d ? t("cf.m.body2Trial", vv) : t("cf.m.body2"), t(v.g ? "cf.m.body3" : "cf.m.body3NoNum", vv)];
-    // 鈕上就是要付的那一筆;試用中寫哪天起扣(年繳一次就是一整年)
-    const okOf = (x) => (v.d ? t("cf.m.okTrial", { d: v.d, x: x.toLocaleString("en-US") }) : t("cf.m.ok", { x: x.toLocaleString("en-US") }));
-    /* 預選年繳(對齊網站的開通框:鈕一開就能按),兩個例外照既有週期:409 重開用的是用戶剛選的那個(planGo 帶進 repriced.cycle),
-       帳號已有週期(試用中選過、待開通重開)照帳號的;沒有年價就只有月繳。鈕上的金額與 onOk 送的是同一個整數 */
-    const want = q ? q.cycle : v.cy, pick = yr && want !== "monthly" ? "annual" : "monthly";
-    // 一期幾天讀公開價目,拿不到就不講天數
-    const mo = { id: "monthly", title: t("plan.cyc.monthly"), desc: t(vv.pd ? "cf.m.mo.d" : "cf.m.mo.dNoNum", vv), ok: okOf(pr), onOk: () => planGo("monthly", pr), checked: pick === "monthly" };
-    if (!yr) { confirmBox({ title: t("cf.m.title"), ok: mo.ok, opener, onOk: mo.onOk, lines: [...lines, mo.desc] }); return; }
-    const yrc = { id: "annual", title: t("plan.cyc.annual"), desc: t(v.k && v.yd ? "cf.m.yr.d" : "cf.m.yr.dNoNum", vv), ok: okOf(yr), onOk: () => planGo("annual", yr), checked: pick === "annual" };
-    confirmBox({ title: t("cf.m.title"), ok: (pick === "annual" ? yrc : mo).ok, opener, lines, choices: [mo, yrc], choicesLabel: t("cf.m.pick") });
-    return;
-  }
-  const v = planVars();
-  if (!(v.p && v.h)) return;
-  confirmBox({ title: t("cf.title"), ok: t("cf.ok"), opener, onOk: () => planGo(),
-    lines: [t("cf.body1"), t(v.d ? "cf.body2Trial" : "cf.body2", v), t("cf.body3")] });
-}
-/* 送出開通。方案制(帶 cycle)= 只開方案、不建主機(server: false,方案 = 資料權限,主機到網站開);
-   切換前不帶任何參數,照舊開一台 Starter。只開方案時不進「啟動中」(沒有主機要等) */
-async function planGo(cycle, confirm) {
-  planErr = null; planBusy = true; planBusyPlan = !!cycle; if (!cycle) planSince = Date.now(); planPaint();   // 不等回應才變鈕:擋連點
-  if (cycle) srSay(t("plan.startingM"));   // 只開方案不換格:鈕字換成進行式之外,讀屏也念一次
-  const r = await window.blave.planStart(cycle ? { cycle, confirm, server: false } : undefined);
-  planBusy = false; planBusyPlan = false;
-  if (r && r.error === "PLAN_ALREADY_ACTIVE") { planPaint(); acctCheck(); return; }   // 別的地方(網站、另一台)剛開好:以伺服器現況為準
-  if (r && r.state) {
-    if (cycle) trackFeature(cycle === "annual" ? "plan_annual" : "plan_monthly");
-    if (acct) acct = { ...acct, plan: { ...(acct.plan || {}), state: r.state } };
-    planPaint(); sidePaint(); acctCheck();
-    return;
-  }
-  planSince = 0;
-  if (r && r.error === "PLAN_CONFIRM_REQUIRED") {
-    // 價格在框開著的時候變了(或 api 剛切換):重讀帳號、用 api 回的現價再問一次;沒有現價就退回一般錯誤
-    await acctCheck(); planPaint();
-    if (r.quote && r.quote.monthly) { planAsk(null, { ...r.quote, cycle }); return; }   // 重開的框停在用戶剛選的週期,不跳回預設
-  }
-  acctCheck();                               // 我們這邊逾時不代表沒開成:以伺服器的現況為準
-  const mo = planMo();
-  planErr = { key: { APP_SECRET_REQUIRED: "plan.err.relogin", INVALID_CREDENTIALS: "plan.err.relogin", NO_CARD: mo ? "plan.err.nocard.m" : "plan.err.nocard",
-    NO_CREDIT: "plan.err.credit", PLAN_CHARGE_FAILED: "plan.err.charge", PLAN_BUSY: "plan.err.busy", RATE_LIMITED: "plan.err.rate", PLAN_ON_WEB: "plan.err.web" }[r && r.error] || "plan.err.server" };
-  planErr.calm = planErr.key === "plan.err.relogin" || planErr.key === "plan.err.busy";
-  planPaint(); srSay(t(planErr.key));
+// 開通方案:開 888 階的付款框(框就是確認框,planv3.js)
+function planAsk(e) {
+  if (typeof p3Live === "function" && p3Live()) p3OpenAgent(e && e.currentTarget, null, "set");
 }
 /* 舊登入沒有 app_secret:重新登入一次(同一個 OAuth 流程)。回來停在這一類,**不自動送出**——
    要他自己再按一次「啟動方案」、再過一次確認框。 */

@@ -67,7 +67,6 @@ contextBridge.exposeInMainWorld("blave", {
   accountStatus: () => ipcRenderer.invoke("account-status"),
   authState: () => ipcRenderer.invoke("auth-state"),   // 登入狀態的單一來源:out / in / revoked
   balance: () => ipcRenderer.invoke("balance"),   // Blave 餘額:{ balance, trial } 或 null(讀不到);憑證在主行程
-  planStart: (opts) => ipcRenderer.invoke("plan-start", opts),
   // 改價 v3 付款框(renderer/planv3.js):報價、試用綁卡、綁卡付第一期、框內開主機、只開 888 階、付款頁回程
   plan3Quote: () => ipcRenderer.invoke("plan3-quote"),
   plan3BindTrial: (o) => ipcRenderer.invoke("plan3-bind-trial", o),
