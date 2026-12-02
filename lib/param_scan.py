@@ -212,7 +212,9 @@ def scan_grid(data, compute_signals_fn, row_vals, col_vals,
                         Type A threshold default: row > col (entry > exit).
                         Type C default: all combos valid (lambda r, c: True).
                         Pass explicitly to override.
-    warmup            : leading bars to skip from PnL (= longest rolling window)
+    warmup            : leading bars to skip from PnL (= the longest rolling window in the
+                        grid): int, or callable(row_vals, col_vals) → int when a window is
+                        an axis — same in scan_until_interior and run_walk_forward
     skip              : set of _cell_key(row, col) left NaN without running them
                         (scan_until_interior's already-scanned cells)
 
@@ -238,6 +240,7 @@ def scan_grid(data, compute_signals_fn, row_vals, col_vals,
 
     row_vals = list(row_vals)
     col_vals = list(col_vals)
+    warmup   = _warmup_bars(warmup, row_vals, col_vals)
     grid     = np.full((len(row_vals), len(col_vals)), np.nan)
 
     # an explicit valid_fn is checked BEFORE compute_signals — an invalid combo
@@ -550,7 +553,7 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
     scan_s, cells_run = 0.0, 0
     extensions, path = 0, []
     while True:
-        w = int(warmup(rows, cols)) if callable(warmup) else int(warmup)
+        w = _warmup_bars(warmup, rows, cols)
         if w != cache_warmup:
             cache, cache_warmup = {}, w
         todo = [(r, c) for r in rows for c in cols
@@ -585,7 +588,7 @@ def scan_until_interior(data, compute_signals_fn, row_vals, col_vals, current=No
         if new[0] == rows and new[1] == cols:
             stop = 'bound'
             break
-        w_next = int(warmup(new[0], new[1])) if callable(warmup) else w
+        w_next = _warmup_bars(warmup, new[0], new[1]) if callable(warmup) else w
         pending = sum(1 for r in new[0] for c in new[1]
                       if (w_next != w or _cell_key(r, c) not in cache) and (valid_fn is None or valid_fn(r, c)))
         if time.time() - started + scan_s / max(cells_run, 1) * pending > budget:
@@ -628,6 +631,23 @@ def _finite_numbers(x, what):
     if any(isinstance(v, (bool, np.bool_)) or not isinstance(v, (int, float, np.integer, np.floating))
            for v in items) or not np.isfinite(np.asarray(items, dtype=float)).all():
         raise ValueError(f"write_scan: {what} must be finite numbers, got {items}")
+
+
+def _warmup_bars(warmup, row_vals, col_vals):
+    """warmup (int, or callable(row_vals, col_vals) → int) → bars to skip, the same for
+    scan_grid, scan_until_interior and run_walk_forward. warmup=None → 0 (as lib/runner);
+    a fractional bar count rounds up; a negative, bool or non-number raises, as does a
+    function returning None (a missing return) — a negative slice would price only the
+    last few bars and still look like a result."""
+    if warmup is None:
+        return 0
+    got = warmup(row_vals, col_vals) if callable(warmup) else warmup
+    if (not isinstance(got, (bool, np.bool_)) and isinstance(got, (int, float, np.integer, np.floating))
+            and np.isfinite(got) and got >= 0):
+        return int(math.ceil(got))
+    shown = f"{warmup!r} returned {got!r}" if callable(warmup) else repr(got)
+    raise ValueError(f"warmup must be a bar count ≥ 0 (int) or a function (row_vals, col_vals) → "
+                     f"that count; got {shown}")
 
 
 _IMPORTED_AT = time.time()  # stand-in for "when this run started": scan scripts import this first

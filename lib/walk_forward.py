@@ -9,7 +9,7 @@ Usage:
     lookback_days, step_days = default_windows(total_days)   # 1095/30, 365/30 or 4:1 by length
     run_walk_forward(df, s.compute_signals, ENTRY_VALS, EXIT_VALS,
                      output_dir='strategies/<name>', row_param='ENTRY_TH',
-                     col_param='EXIT_TH', fee=fee_of(s), warmup=s.WARMUP,
+                     col_param='EXIT_TH', fee=fee_of(s), warmup=s.WARMUP,  # window axes: lambda rv, cv: max(cv)
                      current=(s.ENTRY_TH, s.EXIT_TH))
 
 Writes `strategies/<name>/wf.json` — the web workspace's 樣本外驗證 tab reads it;
@@ -75,7 +75,7 @@ import time
 
 import numpy as np
 
-from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
+from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _warmup_bars, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
 
 # Time limit inside an agent turn (spec typec-iterate-return-floor-2026-11-27 §9.4(a)): an automatic run gets
 # WF_BUDGET_S, never more than the turn has left. The turn's wall clock is the lower of the bridges' (Telegram
@@ -399,7 +399,9 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     valid_fn          : (row_val, col_val) → bool, as in scan_grid (Type A default:
                         row > col).
     warmup            : leading bars every training slice skips — see the module
-                        docstring, point 3. Pass the strategy's WARMUP.
+                        docstring, point 3. Exactly scan_grid's: the longest rolling window
+                        in the grid — int, or callable(row_vals, col_vals) → int when a
+                        window is an axis (called once with these axes, kept for the run).
     window            : find_plateau neighbourhood radius (default 1 = 3×3).
     current           : (row_val, col_val) the strategy file holds right now.
     max_seconds       : inside an agent turn, the time limit (default WF_BUDGET_S = 300), never
@@ -446,6 +448,8 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     _finite_numbers(col_vals, 'col_vals')
     if current is not None:
         _finite_numbers(current, 'current')
+    # once, on the caller's full grid: a thinned grid below keeps this warmup
+    warmup = _warmup_bars(warmup, row_vals, col_vals)
     if len(row_vals) > SCAN_MAX_AXIS or len(col_vals) > SCAN_MAX_AXIS:
         raise ValueError(
             f"run_walk_forward: grid {len(row_vals)}×{len(col_vals)} exceeds the api limit "

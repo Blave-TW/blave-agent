@@ -507,4 +507,34 @@ check(all(bad), f"max_seconds 傳 0、負數、字串 → ValueError → {bad}")
 if _wfm_clock0 is not None:
     _wfm._clock = _wfm_clock0
 
+
+# ── warmup: int or callable, same as scan_grid (spec walk-forward-warmup-2026-12-02 §4) ──
+def _wf_doc(warmup, fn=compute_signals):
+    d = tempfile.mkdtemp(dir=tmp)
+    out = json.load(open(run_walk_forward(df, fn, ENTRY_VALS, EXIT_VALS, d, row_param="ENTRY_TH",
+                                          col_param="EXIT_TH", fee=0.0005, lookback_days=LOOKBACK,
+                                          step_days=STEP, warmup=warmup, current=(0.002, 0.0))))
+    out.pop("generated_at")
+    return out
+_seen = []
+def _wu(rv, cv):
+    _seen.append((list(rv), list(cv)))
+    return WARMUP
+_int_doc = _wf_doc(WARMUP)
+check(_wf_doc(_wu) == _int_doc, "warmup 傳函式 → wf.json 跟傳整數一樣(generated_at 除外)")
+check(_seen == [(ENTRY_VALS, EXIT_VALS)], f"函式只呼叫一次、收到整條軸 → {_seen}")
+check(_wf_doc(float(WARMUP)) == _int_doc, f"warmup={float(WARMUP)} 跟 {WARMUP} 結果一樣")
+for _bad, _label in ((-1, "-1"), (True, "True"), ("x", "'x'"), (lambda rv, cv: None, "回傳 None 的函式")):
+    _calls = []
+    def _counted(d, entry_th=0.0, exit_th=0.0):
+        _calls.append(1)
+        return compute_signals(d, entry_th, exit_th)
+    try:
+        _wf_doc(_bad, _counted)
+        _err = None
+    except ValueError as e:
+        _err = str(e)
+    check(_err is not None and "warmup" in _err and not _calls,
+          f"warmup={_label} → ValueError 點名 warmup、compute_signals 0 次 → {_err!r}, {len(_calls)} 次")
+
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

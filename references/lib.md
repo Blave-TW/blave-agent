@@ -340,7 +340,7 @@ Taiwan stock data (universe, batch functions, fundamental factors, lookahead-bia
 - `from lib.param_scan import scan_grid` — run 2D param scan, returns Sharpe grid. Supports all strategy types:
   - Cells whose params never produce a trade are left NaN (excluded) — a do-nothing cell's Sharpe 0.0 would otherwise win the plateau in a losing period. If `find_plateau` raises "every grid cell is NaN", no combo traded: widen the scan ranges toward the indicator's actual value range.
   - `row_param`/`col_param`: kwarg names forwarded to `compute_signals_fn` (default `'entry_th'`/`'exit_th'`)
-  - `warmup`: leading bars to skip from PnL (rolling window warm-up); `compute_signals_fn` receives the FULL df for accurate rolling, PnL computed on `df.iloc[warmup:]`
+  - `warmup`: leading bars to skip from PnL = the longest rolling window in the grid; `compute_signals_fn` receives the FULL df for accurate rolling, PnL computed on `df.iloc[warmup:]`. An int, or `lambda rv, cv: max(cv)` (called with the two axes) when a window is an axis — `scan_grid`, `scan_until_interior` and `run_walk_forward` all take both forms; a negative, bool or non-number raises `ValueError`
   - `valid_fn`: `(row_val, col_val) → bool` to skip invalid combos (default: `row > col`; for SMA use `lambda f, sl: f < sl`)
   - If `compute_signals_fn` returns a tuple `(signal, settle)`, `settle` is automatically used as `exec_shifted`
   - **All strategy types use the same `scan_grid` call** — see `examples/btc_sma_cross/scan.py` for the canonical SMA-scan pattern and `examples/btc_ti_5min/scan.py` for the threshold-scan pattern
@@ -348,7 +348,7 @@ Taiwan stock data (universe, batch functions, fundamental factors, lookahead-bia
   - `find_plateau` returns 5 values: `best_idx, nbr_mean, best_row, best_col, best_sharpe` — use `best_row`, `best_col`, `best_sharpe` directly; `nbr_mean` is a **2D array** (do NOT format it as a scalar). **Keep `nbr_mean` — `write_scan` needs it.**
   - Canonical usage: `best_idx, nbr_mean, best_row, best_col, best_sharpe = find_plateau(grid, ROW_VALS, COL_VALS)`
   - `from lib.param_scan import scan_until_interior` — **the scan step in one call: plateau on a grid border → extend that side and rescan, again and again, until it is interior.** A border plateau was measured on a truncated neighbourhood and the real optimum may lie outside the range.
-    - `r = scan_until_interior(df, s.compute_signals, row_vals, col_vals, row_param=…, col_param=…, fee=fee_of(s), valid_fn=…, warmup=…, current=(s.A, s.B), row_floor=…, col_floor=…)` — the same arguments as `scan_grid` plus `current` and the bounds. `warmup` may be `lambda rv, cv: max(cv)` when the longest window grows with the axis.
+    - `r = scan_until_interior(df, s.compute_signals, row_vals, col_vals, row_param=…, col_param=…, fee=fee_of(s), valid_fn=…, warmup=…, current=(s.A, s.B), row_floor=…, col_floor=…)` — the same arguments as `scan_grid` plus `current` and the bounds. `warmup` may be `lambda rv, cv: max(cv)` when the longest window grows with the axis (re-evaluated on each extended grid).
     - Each round: `on_edge` → that side gets 5 more cells at the same step (an axis already at 40 is coarsened to the next nice step, anchored on `current`, never stopped on) → rescan (cells already scanned are not run again) → `find_plateau`.
     - Stops, first that holds (`r['stop']`): `'interior'` (adopt it); `'bound'` — every border it sits on is the axis's physical limit itself, already scanned (a step that would jump past the limit adds the limit as the last cell first; `row_floor` / `col_floor=1` for bar counts, `2` for a window that must exceed 1, `row_ceil` / `col_ceil` for a bounded threshold such as a percentile or RSI 100; pass them, lib cannot guess); `'extensions'` — `EDGE_MAX_EXTENSIONS` = 6 extensions done; `'time'` — the next rescan would end past `SCAN_BUDGET_S` = 300 s for the whole scan, first pass included (the Iteration Brakes' ~5 minutes).
     - Returns a dict: `grid`, `row_vals`, `col_vals`, `nbr_mean`, `best_idx`, `best_row`, `best_col`, `best_sharpe` (the last full grid — write that), `edges` (`[]` when interior), `interior`, `stop`, `extensions`, `evaluated` (every combo that produced a Sharpe across all passes), `seconds`, `path` (each pass's plateau and borders). It prints one `Scan:` line with the same facts.
@@ -404,7 +404,7 @@ The web workspace sends four fixed prompts (bilingual — the zh or en version d
 
 `lib/walk_forward.py`:
 - `from lib.walk_forward import run_walk_forward, default_windows` — **walk-forward out-of-sample validation**: re-pick the parameters inside each training window, apply them to the test window that follows, stitch the test windows into one out-of-sample series. Writes `strategies/{name}/wf.json` (atomic) — the web 樣本外驗證 tab is built from this file, so a validation that skips it is invisible on the web. **Rolling only** (the training window slides forward one step per run); anchored windows are not offered.
-- `run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir, row_param, col_param, fee=..., row_kw='entry_th', col_kw='exit_th', lookback_days=None, step_days=None, valid_fn=None, warmup=0, window=1, current=None, max_seconds=300)` — `data` / `compute_signals_fn` / `valid_fn` / `warmup` are exactly `scan_grid`'s (Type A **and** Type C, `exec_at_close` and the TXF settlement mask travel the same path);
+- `run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir, row_param, col_param, fee=..., row_kw='entry_th', col_kw='exit_th', lookback_days=None, step_days=None, valid_fn=None, warmup=0, window=1, current=None, max_seconds=300)` — `data` / `compute_signals_fn` / `valid_fn` / `warmup` are exactly `scan_grid`'s — `warmup` an int or the same `lambda rv, cv: max(cv)` as `scan.py`, called once with the full axes (Type A **and** Type C, `exec_at_close` and the TXF settlement mask travel the same path);
   - `row_param` / `col_param` are the strategy **constant** names as in `write_scan` (`'ENTRY_TH'` — the web compares them with the code to tell a stale result) while `row_kw` / `col_kw` are the `compute_signals` kwarg names;
   - `current=(s.ENTRY_TH, s.EXIT_TH)` is what the file holds now.
   - Axes come from `nice_grid` / `percentile_thresholds` exactly as for a scan and are **fixed for the whole validation** — no per-run `scan_until_interior` / `on_edge` / `extend_axis`, every run must land on the same lattice or the drift grid has no axis to plot against.
@@ -427,12 +427,35 @@ The web workspace sends four fixed prompts (bilingual — the zh or en version d
      - That is what actually happens when you switch parameters; forcing every seam flat would invent n−1 exits nobody traded.
      - The switching cost is charged automatically (the stitched series changes weight at the seam and `precise_pnl` bills the fee).
      - Every per-run test number is sliced out of that ONE stitched series, never re-priced per run, so the run table's trade counts sum to the stitched total and its returns compound to the curve's end.
-  3. **Warmup is applied to every training slice.** Signals are computed on the full history, but each training window's PnL skips that window's first `warmup` bars — otherwise run 1 trains on bars where the indicator has not warmed up and picks noise, and the runs would not be the same effective length. Test windows are not trimmed (already warm, and they must stay contiguous to stitch). This is also why no embargo is needed: the test window sits immediately after the training window it was picked from. **Pass the strategy's `WARMUP`.**
+  3. **Warmup is applied to every training slice.** Signals are computed on the full history, but each training window's PnL skips that window's first `warmup` bars — otherwise run 1 trains on bars where the indicator has not warmed up and picks noise, and the runs would not be the same effective length. Test windows are not trimmed (already warm, and they must stay contiguous to stitch). This is also why no embargo is needed: the test window sits immediately after the training window it was picked from. **Pass the same `warmup` as `scan.py`** — the longest window in the grid; when a window is an axis that is the lambda, not the strategy's `WARMUP` (sized for the current constants only).
 - **Guards** (all refuse rather than write something misleading): fewer than 3 runs raises and writes nothing (「資料只夠 K 輪」); more than 1000 runs raises (use a longer step); a run whose training Sharpe is ≤ 0 is marked failed — it stays in `runs[]` and in `excluded_runs`, but is left out of the in-sample average; an in-sample average below 0.25 writes `wfe: null` instead of dividing (a tiny or negative denominator inverts the diagnosis).
 - **No MCPT, ever** — this tab shows no p-value, and `lib/validation.mcpt` permutes returns at a fixed position, which answers a different question. The p-value stays in the backtest tab.
 - `wf.json` contract (shared with api/web — do NOT rename keys): `row_param`, `col_param`, `row_vals`, `col_vals`, `current` (the two constants as VALUES, or null), `lookback_days`, `step_days`, `n_runs`, `tail_days` (days at the end that were too few for one more run), `fee`, `start`, `end`, `oos {dates, cum}` (one point per calendar day; `cum` = cumulative return in **percent**), `oos_stats` / `is_stats` (the flat `'Sharpe Ratio'` / `'Ann. Return [%]'` / `'Max Drawdown [%]'` / `'Trades'` keys `lib/runner.py` already uses — `is_stats` values are the average over the runs that were NOT excluded, and are null when every run failed), `wfe` (number or null), `excluded_runs` (run numbers, 1-based), `runs[]` (`{k, train_start, train_end, test_start, test_end, params, train_sharpe, test_sharpe, test_return, trades}`; `params` are the axis values, `train_start` is post-warmup, `test_return` is that window's period return in percent, not annualized), `generated_at`.
   - The api validates the shape and drops the WHOLE block if anything fails — never hand-write this file.
 - **Walk-forward workflow** — one `wf.py` in the strategy folder (never inside `strategy.py`): build the axes the same way `scan.py` does → `run_walk_forward` → report the numbers. It runs once, at the end of the Iteration Brakes flow (after `lib.iterate.finish`; lib refuses it during a full-tier session) or on the web's prompt, and it does **not** end with adopting parameters: the result is a verdict on "picking parameters from history", not a parameter set. Adopting still happens only through the parameter-scan route.
+  - Minimal `wf.py` (SMA pair; axes and `warmup` written exactly as in `examples/btc_sma_cross/scan.py`):
+    ```python
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent.parent.parent))
+    from dotenv import dotenv_values
+    from lib.data import fetch_kline
+    from lib.costs import fee_of
+    from lib.param_scan import nice_grid
+    from lib.walk_forward import run_walk_forward
+    import strategy as s
+
+    env  = dotenv_values()
+    hdrs = {'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_secret_key', '')}
+    df = fetch_kline(s.SYMBOL, s.INTERVAL, s.START, s.END, hdrs)
+    fast_vals = nice_grid(5,  95,  n=10, current=s.SMA_FAST, integer=True)
+    slow_vals = nice_grid(20, 200, n=10, current=s.SMA_SLOW, integer=True)
+    run_walk_forward(df, s.compute_signals, fast_vals, slow_vals,
+                     output_dir=str(Path(__file__).parent),
+                     row_param='SMA_FAST', col_param='SMA_SLOW', row_kw='fast', col_kw='slow',
+                     fee=fee_of(s), warmup=lambda fv, sv: max(sv),
+                     valid_fn=lambda f, sl: f < sl, current=(s.SMA_FAST, s.SMA_SLOW))
+    ```
   - **Time limit** (inside an agent turn; none outside): 300 s by default, never more than the turn's remaining wall clock (2000 s from the turn's start, less 150 s for the reply). Over it lib thins both axes evenly (at least 5 values each, `current` kept; an axis of ≤ 5 values is left as is) and prints `Walk-forward grid thinned: …`; still over at the coarsest → `❌ Walk-forward skipped: …`, nothing written, the old `wf.json` kept. `Walk-forward estimate: …` is printed first.
   - `max_seconds=None` only when the user's own message this turn asks for the walk-forward (the 樣本外驗證 prompt above, or asked in words; not 「優化」, not your own choice): no thinning, only the turn's remaining time; over it → skipped with the estimate, the previous result stays. Follow that line's next step.
 
