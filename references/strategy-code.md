@@ -255,7 +255,8 @@ Rules:
   is `[[n, n]]`, never `[n]`. A removed line goes with the item that covers all the added
   lines of the same change; a removal with nothing added in its place needs `old_lines` (old-file
   numbers from `del`).
-- Every item must cover a changed line (`write_guide` refuses one that does not). Changes you
+- Every item must cover a changed line (`write_guide` refuses one that does not). A line two
+  items list belongs to the first; the second then covers nothing — merge the two into one item. Changes you
   cannot describe stay uncovered: the user sees them listed as differences without a
   description. Never pad an item to cover them. `VERSION_NOTE` lines need no item.
 - **No guide** for the first version, a restore, a re-run without an edit, a fork's first

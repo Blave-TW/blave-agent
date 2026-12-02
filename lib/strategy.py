@@ -585,10 +585,25 @@ def _checked_guide(old_code, new_code, items):
     """(items, unclaimed) or ValueError: the shape, then every item must own a changed line —
     an item describing something the diff does not show is worse than no item."""
     items = _guide_items(items, len(new_code.splitlines()), len(old_code.splitlines()))
-    per, rest = _claim(_changes(old_code, new_code), items)
+    changes = _changes(old_code, new_code)
+    per, rest = _claim(changes, items)
     empty = [x for x, (d, a) in enumerate(per, 1) if not d and not a]
     if empty:
-        raise ValueError(f"item(s) {empty} cover no changed line — see version_changes()")
+        added = {j for _, adds in changes for j in adds}
+        removed = {i for dels, _ in changes for i in dels}
+        def listed(it, key, changed):
+            return any(s <= n <= e for n in changed for s, e in it.get(key) or ())
+        taken = [x for x in empty if listed(items[x - 1], 'lines', added)
+                 or listed(items[x - 1], 'old_lines', removed)]
+        idle = [x for x in empty if x not in taken]
+        why = []
+        if idle:
+            why.append(f"item(s) {idle} cover no changed line")
+        if taken:
+            why.append(f"item(s) {taken} list only changed lines an earlier item already lists — a "
+                       f"line belongs to the first item that lists it; merge them into one item")
+        raise ValueError("; ".join(why) + f". Changed lines: lines {_line_ranges(added)}, "
+                         f"old_lines {_line_ranges(removed)} (version_changes())")
     return items, rest
 
 

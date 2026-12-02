@@ -114,6 +114,14 @@ STOP = {"title": "停損改 ATR 倍數", "body": "波動大時放寬。", "lines
 check(raises(strategy.write_guide, NAME, [dict(ATR, title="x" * 61)]) is not None, "a 61-char title raises")
 check(raises(strategy.write_guide, NAME, [ATR, {"title": "y", "body": "", "lines": [[7, 7]]}]) is not None,
       "an item covering only unchanged lines raises")
+_msg = raises(strategy.write_guide, NAME, [ATR, {"title": "y", "body": "", "lines": [[7, 7]]}])
+check(_msg is not None and "[2] cover no changed line" in _msg and "already" not in _msg
+      and "lines [[2, 2], [4, 5]]" in _msg and "old_lines [[2, 2], [4, 4]]" in _msg,
+      f"unchanged lines → says so and lists the changed lines (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [ATR, dict(ATR, title="同一行再列一次")])
+check(_msg is not None and "[2] list only changed lines an earlier item already lists" in _msg
+      and "merge" in _msg and "cover no changed line" not in _msg,
+      f"a line the first item already holds → 'merge into one item', not 'no changed line' (got {_msg!r})")
 check(raises(strategy.write_guide, NAME, [ATR] * 7) is not None, "a 7th item raises")
 check(raises(strategy.write_guide, NAME, [dict(ATR, lines=[[True, 2]])]) is not None, "a bool line number raises")
 
