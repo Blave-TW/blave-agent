@@ -64,8 +64,8 @@ Other facts this lib relies on (docs, unmeasured):
 - margin mode (CROSS / ISOLATION) is a per-pair account setting (change_margin_mode; docs: refused
   while the pair has a position or an order). An order carries no margin field and opens on the
   pair's mode; the venue checks the margin. This lib never changes the mode and treats both alike.
-  On ISOLATION a liquidation takes that position's margin, not the wallet. 【待】 measured on an
-  isolated pair: orders, closes and TP/SL (the cross runs are T1–T13 / P1–P7).
+  On ISOLATION a liquidation takes that position's margin, not the wallet. Measured on an isolated
+  pair too (P1–P7, 2026-12-02, one-way and hedge): orders, closes and TP/SL behave as on cross.
 - an order's `price` on a MARKET order is Bitunix's protection price (T1: mark × 1.01), never the
   fill price.
 - best bid / ask come from the depth endpoint: the ticker carries mark and last only.
@@ -82,8 +82,8 @@ Other facts this lib relies on (docs, unmeasured):
     POST is never sent over a TP/SL the user set or changed in the app (place_protective_orders).
   * A refused POST (30022 / 30023 wrong side of the mark) leaves the old one as it was.
   Bounds: BTCUSDT, MARK_PRICE, the minimum size, once per case (take-profit: one long case per mode),
-  measured on CROSS margin. 【待】 ISOLATED margin: the same run on an isolated pair is pending; the
-  lib treats both alike (a position TP/SL is per position, whatever its margin). Other symbols are
+  cross and isolated margin both measured (P7 isolated 2026-12-02, one-way and hedge, all CERTAIN);
+  the lib treats both alike (a position TP/SL is per position, whatever its margin). Other symbols are
   not measured (expected the same: it is the position TP/SL's own rule). Run P7 again after Bitunix
   changes its TP/SL.
 - cancels answer successList / failureList; success "is not necessarily the success of the

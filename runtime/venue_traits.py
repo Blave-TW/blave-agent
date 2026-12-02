@@ -140,13 +140,12 @@ TRAITS = {
     },
     # USDT-M perps only, no spot. verified_modes lists the POSITION modes whose real-account run
     # passed — both: tests/live_bitunix_verify.py R0–R10 / T1–T13 (2026-11-28/29) and
-    # tests/live_bitunix_protect_verify.py P1–P7 (2026-12-01), one-way and hedge, BTCUSDT, the
-    # minimum size, CROSS margin. 【待】 the same runs on an ISOLATED pair (both modes) before this
-    # ships: isolated is supported like cross, not yet measured. Not measured either: other symbols,
-    # a real deposit / withdrawal in get_flows, chase / TWAP from the reconciler.
+    # tests/live_bitunix_protect_verify.py P1–P7 (2026-12-01 cross, 2026-12-02 isolated): cross and
+    # isolated margin both measured (BTCUSDT, the minimum size, one-way and hedge). Not measured:
+    # other symbols, a real deposit / withdrawal in get_flows, chase / TWAP from the reconciler.
     # No fixed_qty_stops: a position TP/SL shows the quantity it was placed for but closes the position
     # of the moment it fires (P7, 2026-12-01: one-way + hedge, long + short, after an add and a reduce;
-    # BTCUSDT, CROSS, MARK_PRICE, minimum size; 【待】 isolated). Re-run P7
+    # BTCUSDT, cross and isolated, MARK_PRICE, minimum size). Re-run P7
     # (tests/live_bitunix_protect_verify.py --only P7) after Bitunix changes its TP/SL.
     "bitunix": {
         "verified_modes": ("one_way", "hedge"),

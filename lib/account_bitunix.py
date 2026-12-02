@@ -27,9 +27,9 @@ Bitunix facts this lib relies on (docs):
 - the futures account answers one USDT row: available / frozen (open orders) / margin
   (positions) / crossUnrealizedPNL / isolationUnrealizedPNL / bonus. Docs: margin = "locked as
   margin for open positions", so an isolated position's margin is in it as well as a cross one's,
-  and its unrealized PnL is in isolationUnrealizedPNL — equity counts both. 【待】 measured on an
-  isolated pair (the account row's margin includes the isolated position's margin, read by
-  tests/live_bitunix_protect_verify.py P1); on cross it matched the app (R2). The doc's example wraps
+  and its unrealized PnL is in isolationUnrealizedPNL — equity counts both. Measured
+  on an isolated pair (P1, 2026-12-02, one-way and hedge): the account row's margin held the
+  isolated position's margin, counted once; on cross it matched the app (R2). The doc's example wraps
   it in a list, the SDK reads an object — both are taken.
 - pending positions come back in BASE coin (qty), one row per leg, each with its positionId; the
   leg's side is LONG / SHORT in the docs and BUY / SELL on a live hedge account (measured) —
