@@ -906,6 +906,16 @@ def _write_fresh_ledger_seed():
     seed_path = os.path.join(WORKSPACE, "manager", "ledger_seed.json")
     os.makedirs(os.path.dirname(seed_path), exist_ok=True)
     doc = {"seeded_at": datetime.utcnow().isoformat(), "symbols": {}}
+    try:
+        old = atomic_file.load_json_for_update(seed_path)
+    except OSError as e:
+        # written without it, the bind's account record is gone (lib book_account_check)
+        raise RuntimeError("SAVE_FAILED: 設定檔暫時讀不到（檔案正被占用），這次什麼都沒改——"
+                           "請再存一次") from e
+    # the bind's account record and an unbind's reset (lib book_account_check, reset_venue_book) stay
+    for k in ("venue_account", "venue_reset"):
+        if isinstance(old.get(k), dict) and old[k]:
+            doc[k] = old[k]
     with atomic_file.replacing(seed_path) as f:
         json.dump(doc, f, indent=2)
 

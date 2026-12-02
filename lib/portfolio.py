@@ -1788,10 +1788,13 @@ def seed_ledger(get_positions_fn, absorb=False, get_qty_fn=None, venue=_CURRENT)
     # 'seeded_at' cuts off history for EVERY symbol, incl. ones with no row —
     # pre-seed orders.jsonl history must never leak into the ledger
     # which account each venue's book belongs to outlives a re-seed: fills from
-    # here on are still that account's (book_account_check)
+    # here on are still that account's (book_account_check); so does each venue's
+    # last reset (_sent_before_reset)
     with _seed_lock():
+        prev = _load_ledger_seed()
         _save_ledger_seed({'seeded_at': now, 'own_only_basis': 1, 'symbols': symbols,
-                           'venue_account': _load_ledger_seed()['venue_account']})
+                           'venue_account': prev['venue_account'],
+                           'venue_reset': prev['venue_reset']})
     return {v['symbol']: v['size'] for v in symbols.values()}
 
 
@@ -2035,7 +2038,13 @@ def _auto_baseline(target, actual, config, fallback=False):
         if pending:
             doc['pending'] = {_seed_key(k, venue): {'strategy': n, 'since': now}
                               for k, n in pending.items()}
-        _save_ledger_seed(doc)
+        with _seed_lock():
+            # which account each venue's book belongs to, and when it was last reset, outlive the
+            # baseline (book_account_check, _sent_before_reset)
+            prev = _load_ledger_seed()
+            doc['venue_account'] = prev['venue_account']
+            doc['venue_reset'] = prev['venue_reset']
+            _save_ledger_seed(doc)
     except _BaselineWait as e:
         return wait(e.reason, [e.symbol])
     except Exception as e:

@@ -8,6 +8,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.182 — 2026-12-02(換帳戶偵測:帳本基準不再丟掉交易所帳號)
+
+- **第一次存金額寫的帳本基準不再丟掉綁定時記下的交易所帳號(`command_listener._write_fresh_ledger_seed`)**:綁定時 `book_account_check` 把帳號 id 記進 `manager/ledger_seed.json` 的 `venue_account`,接著第一次存金額整份重寫成 `{seeded_at, symbols}`,id 就沒了;之後換成另一個帳戶的 key 被當成「沒有紀錄」,不重置帳本、不 HALT,舊帳本拿去對新帳戶下單。現在重寫時保留 `venue_account`(同 lib `seed_ledger`),連同先前解除綁定留下的 `venue_reset`;seed 讀不到(檔案正被占用)就整次存檔回 `SAVE_FAILED`,不寫出沒有帳號紀錄的基準。lib `_auto_baseline`、`seed_ledger` 同一個洞走 blave-agent VERSION(2026-12-02-e),兩邊各自獨立、沒有出貨順序。測試 `tests/check_baseline_keeps_venue_account.py`(舊碼紅)。
+
 ## 1.1.181 — 2026-12-02(Bitunix 正式接上,已上架未公開)
 
 - **Bitunix 正式接上:單向、雙向持倉都開放(`venue_traits` 的 `bitunix` `verified_modes` = `("one_way", "hedge")`,lib 與 runtime 兩份同改)**:真帳 R0–R10／T1–T13(11-28、29)與 P1–P7(12-01 全倉、12-02 逐倉)兩種持倉模式都過。runtime 這邊因此:`local_daemon` 放行 `BITUNIX`,`command_listener._LOCAL_KEY_CHECKS` 收 `BITUNIX_API_KEY`／`BITUNIX_SECRET_KEY`(寫入前用 `lib/account_bitunix.get_equity` 讀一次帳戶)、`_VENUE_NAMES` 有 Bitunix;`account_reader` 讀得到 Bitunix;`turn_stop.MONEY_ARGV` 認 `order_bitunix`;`secret_code.SECRET_CODE_FILES` 補兩支 lib;`strategy_reporter._PRICE_FETCHERS` 認 `fetch_bitunix_kline` 是加密價格來源(workspace 的 `manager/wait_for_bar` 同步)。倉位停損停利觸發時平當下部位、清單張數只是顯示,所以加減倉後**不重掛**(`venue_traits` 不標 `fixed_qty_stops`)。全倉、逐倉同樣支援:保證金模式是用戶帳戶裡每個交易對自己的設定,Blave 不替用戶切換;全倉、逐倉都量過(BTCUSDT、最小量,單向與雙向)。電腦版連接框、聊天綁定(`lib/venue.py` `VENUES`)、web 連接選單另外排,這顆沒開。測試 `tests/check_bitunix_lib.py`、`tests/check_venue_traits.py`、`tests/check_restart_stop_order_gate.py`。
