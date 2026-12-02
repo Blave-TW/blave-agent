@@ -3916,21 +3916,25 @@ def _tool_kind(name, params, workspace=None, trading=None):
     return "unknown", "", ""
 
 
+# _bash_kind 判成只讀的指令(cat／sed -n／grep／ls、看 log):碰到路徑不算改過
+_READ_ONLY_KINDS = ("files", "docs", "status")
 # strategies/<seg>:前面要是字串開頭、路徑分隔或 shell 分隔字元,`my_strategies/x` 不算。
 # 反斜線是 Windows 機(uid=1)的 file_path。seg 碰到 shell 變數/glob 就不收(抓不準)。
 _TOUCHED_RE = re.compile(r"""(?:^|[\s/\\'"=(:;&|>])strategies[/\\]([^/\\\s'"`;&|()<>]+)""")
 
 
 def _touched_strategies(name, params):
-    """這個工具呼叫碰過的策略名(web 靠它認新策略是哪條對話建的)。多抓無妨,語意是
-    「碰過」;抓不到(變數路徑、cp -r、腳本內部產生檔名)只會少開,不會開錯。
-    排除規則同 strategy_reporter._scan_sources。"""
+    """這個工具呼叫改過的策略名(web 靠它認新策略、結果卡是哪條對話做的)。多抓無妨;
+    抓不到(變數路徑、腳本內部產生檔名)只會少開,不會開錯。只讀的 shell 指令不算:
+    並行時別條改了那支,讀過的這一條會掛上別條的卡(0.1.67)。排除規則同 strategy_reporter._scan_sources。"""
     if not isinstance(params, dict):
         return set()
     if name in ("Write", "Edit"):
         text = params.get("file_path")
     elif name in SHELL_TOOLS:
         text = params.get("command")
+        if isinstance(text, str) and _bash_kind(text, WORKSPACE, set())[0] in _READ_ONLY_KINDS:
+            return set()
     else:
         return set()
     if not isinstance(text, str):

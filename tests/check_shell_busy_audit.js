@@ -19,7 +19,7 @@ const res = read("results.js"), ct = read("chattabs.js"), ver = read("versions.j
 
 // ── B1 ──
 const toolSrc = lineOf(res, /^const RES_STRAT_PATH = [^\n]*/m) + lineOf(res, /^const RES_KIND_STRAT = [^\n]*/m) + lineOf(res, /^const RES_KIND_SAFE = [^\n]*/m) + fnOf(res, "resTurnTool");
-const runTool = (c) => { const rt = { touched: new Set(), opaque: false }; let paints = 0;
+const runTool = (c) => { const rt = { touched: new Set(), made: new Set(), opaque: false }; let paints = 0;
   try { new Function("RES", "verBusy", toolSrc + "\nreturn resTurnTool;")({ turn: rt }, () => paints++)(c); } catch (e) { return { rt, paints, err: String(e) }; }
   return { rt, paints }; };
 const has = (c, n) => runTool(c).rt.touched.has(n);

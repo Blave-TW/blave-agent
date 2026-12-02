@@ -34,10 +34,10 @@ ok("定義:chattabs.js 有 csStratTurn", !!fnOf(ct, "csStratTurn"));
 { const idle = tab("a", rt("x")); idle.st.running = false; const f = pred([idle]);
   ok("① 閒著的分頁不算", f("x") === null); }
 
-// 回合紀錄:resTurnStart 記看著的那支(不混進 touched:結果卡用 touched 認這一輪的產出);resTurnTool 碰到新策略當場重畫鎖
+// 回合紀錄:resTurnStart 記看著的那支(不混進 touched:鎖看 touched,結果卡看其中改過的 made);resTurnTool 碰到新策略當場重畫鎖
 { const s = fnOf(res, "resTurnStart");
   ok("② resTurnStart 記 viewStrat,不寫進 touched", /viewStrat: viewing && viewing\.strategy \? viewing\.strategy : null/.test(s) && /touched: new Set\(\)/.test(s));
-  const repaint = []; const RES = { turn: { touched: new Set() } };
+  const repaint = []; const RES = { turn: { touched: new Set(), made: new Set() } };
   const f = new Function("RES", "verBusy", lineOf(res, /^const RES_STRAT_PATH = [^\n]*/m) + lineOf(res, /^const RES_KIND_STRAT = [^\n]*/m) + lineOf(res, /^const RES_KIND_SAFE = [^\n]*/m) + fnOf(res, "resTurnTool") + "\nreturn resTurnTool;")(RES, () => repaint.push(1));
   f({ type: "tool", summary: "edit strategies/abc/strategy.py" }); f({ type: "tool", summary: "read strategies/abc/stats.json" });
   ok("② 工具碰到新策略:記進 touched、叫 verBusy;同一支第二次不重畫", RES.turn.touched.has("abc") && repaint.length === 1, repaint.length); }

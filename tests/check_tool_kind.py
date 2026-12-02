@@ -357,6 +357,28 @@ print(("PASS " if ok else "FAIL ") + "other tools: tool_prep with just the name"
 if not ok:
     fails.append("prep other")
 
+# _touched_strategies(web 結果卡認哪一條改的):只讀的 shell 指令不算——別條同時改了那支,讀過的這一條不出卡(0.1.67 並行分頁)
+for cmd, want in (
+    ("cat strategies/crypto_mom/strategy.py", set()),
+    ("sed -n 1,80p strategies/crypto_mom/strategy.py", set()),
+    ("grep -n DISPLAY_NAME strategies/crypto_mom/strategy.py", set()),
+    ("ls strategies/crypto_mom/", set()),
+    ("python3 strategies/crypto_mom/strategy.py", {"crypto_mom"}),
+    ("sed -i 's/30/20/' strategies/crypto_mom/strategy.py", {"crypto_mom"}),
+    ("cat > strategies/crypto_mom/strategy.py <<'EOF'\nx = 1\nEOF", {"crypto_mom"}),
+    ("cp -r strategies/crypto_mom strategies/crypto_mom2", {"crypto_mom", "crypto_mom2"}),
+    ("python3 lib/param_scan.py strategies/crypto_mom", {"crypto_mom"}),
+):
+    got = at._touched_strategies("Bash", {"command": cmd})
+    ok = got == want
+    print(("PASS " if ok else "FAIL ") + f"_touched_strategies {cmd.splitlines()[0]!r} → {sorted(want)}" + ("" if ok else f" (got {sorted(got)})"))
+    if not ok:
+        fails.append("touched " + cmd.splitlines()[0])
+ok = at._touched_strategies("Edit", {"file_path": "strategies/crypto_mom/strategy.py"}) == {"crypto_mom"}
+print(("PASS " if ok else "FAIL ") + "_touched_strategies: Edit still counts")
+if not ok:
+    fails.append("touched edit")
+
 # _lang_hooks 合併既有的 PostToolUse,不覆蓋(稽核 P2-12)
 at._HOOK_MATCHER = lambda matcher=None, hooks=None: ("m", matcher, tuple(hooks or ()))
 import dataclasses

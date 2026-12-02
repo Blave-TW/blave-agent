@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **只讀的 shell 指令不再算「這一輪碰過那支策略」(`agent_turn._touched_strategies`)**:`cat`／`sed -n`／`grep`／`ls` 這類 `_bash_kind` 判成 files／docs／status 的指令不進 strategies chunk 的 `touched`。web 結果卡照 `touched` 認哪一條對話做的:兩條對話並行、一條改了策略,另一條只是讀過它,讀的那條也掛上「改了程式碼」或回測卡(電腦版 0.1.67 Wei 實測的同一個洞;電腦版那半在 `shell/renderer/results.js`)。寫檔、跑回測、`sed -i`、heredoc 寫檔、`cp` 照舊算。web 的還原鎖另有工具摘要的路徑可認,不受影響。測試 `tests/check_tool_kind.py`(舊碼紅)。隨下一版 runtime 帶。
 - **`local_daemon` 的 Bitunix 註解拿掉「外殼還沒列」那半句(只有註解,行為不變)**:放行條件照舊是 `venue_traits` 的 `bitunix` `verified_modes`;電腦版連接框何時列 Bitunix 跟外殼版本走。隨下一版 runtime 帶,不必單獨發。
 
 ## 1.1.182 — 2026-12-02(換帳戶偵測:帳本基準不再丟掉交易所帳號)
