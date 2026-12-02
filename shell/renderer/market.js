@@ -16,13 +16,18 @@ const mktWdOf = (v) => (v === "twstock" ? "tw" : v === "txf" ? "txf" : v === "us
 const mktAsks = (st) => !!st && st.ask === true && !MKT_VALUES.includes(st.v) && st.v !== "all";
 // 連接帳戶框:主要市場是台指期時台灣期貨那組排前面,不預選
 const mktTwFirst = (v) => v === "txf";
+// 首開 B2 替他送第一句前:連 Blave AI 而且登入著,帳號要確定能跑才送(查不到也不送),不讓 B 組一進門就撞 402 卡
+const abCanSend = (kind, signedIn, st) => !(kind === "blave" && signedIn === true) || !!(st && st.can_run === true);
 /* ── 純邏輯到此 ── */
 
-const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false };
+// ab = 首開 A/B 這次開 app 照哪一組畫("a"|"b",null = 還沒定);abSaved = 上次開 app 定下的組(主行程 ui-prefs abGroup);
+// abQ = 這次開 app 問主行程分組的那一次;abAct = B2 選了什麼、等進工作頁才做(市場值或 "type";只在記憶體)
+const MKT = { v: null, ask: false, on: false, held: null, sent: false, wdUser: false, ab: null, abSaved: null, abQ: null, abAct: null };
 
 function mktSet(st) {
   MKT.v = st && (MKT_VALUES.includes(st.v) || st.v === "all") ? st.v : null;
   MKT.ask = !!(st && st.ask === true);
+  if (st && (st.ab === "a" || st.ab === "b")) MKT.abSaved = st.ab;
 }
 async function mktLoad() {
   try { mktSet(await window.blave.mainMarket()); } catch (_) { /* 讀不到:照現行,不問 */ }
@@ -41,6 +46,7 @@ function mktApply() {
 
 /* ── 連結畫面第二步 ── */
 function mktShow() {
+  if (MKT.ab === null) { abPin(MKT.abSaved || "a"); if (MKT.abSaved) abCheck(); }   // 分組還沒回來就畫:上次定過照上次(開關強制時再蓋),沒有就照 A、不送分組事件
   if (MKT.on) return mktPaint();
   MKT.on = true;
   $("view-connect").classList.add("is-mkt");
@@ -75,6 +81,7 @@ function mktGo() {
   enterWorkspace(h.kind, h.info);
 }
 function mktPick(v) {
+  if (MKT.ab === "b") MKT.abAct = v === "all" ? "type" : v;
   trackEvent("mkt_q", { act: v === "all" ? "skip" : v });
   mktSet({ v, ask: false });
   window.blave.mainMarketSet({ v, fresh: true }).catch(() => {});
@@ -104,6 +111,60 @@ function mktPaint() {
   const act = (label, on) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn-quiet hit44"; b.textContent = label; b.addEventListener("click", on); w.appendChild(b); };
   if (again) act(t("oauth.again"), cnAgain);
   if (cancel) act(t("login.cancel"), cancel);
+}
+/* ── 首開 A/B(B2「連上就有回覆」;設計 .claude/output/designer/abtest-desktop-first-reply-2026-11-30;分組在主行程 mainmarket.js abPick)──
+   連結畫面出來時問一次分到哪一組;第二步畫出來之前沒回來就照 A。B2 換掉第二步的題目、尾註與次鈕;
+   選市場 = 進工作頁時替他送出那個市場的起手句,〔我有想法，自己打〕= 直接到輸入框;兩條都不彈第一次對話框(intro.js introTakeover) */
+const AB_COPY = { a: { "cn-mkt-q": "cn.mkt.q", "cn-mkt-foot": "cn.mkt.foot", "cn-mkt-skip": "cn.mkt.skip" }, b: { "cn-mkt-q": "abfr.q", "cn-mkt-foot": "abfr.foot", "cn-mkt-skip": "abfr.type" } };
+// 換 data-i18n 而不是只換字:換語言時 applyStatic 照 key 重寫
+function abPin(g) {
+  const was = MKT.ab;
+  MKT.ab = g;
+  if (g === "b" || was === "b") Object.entries(AB_COPY[g]).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+}
+const abGroupOf = (r) => (r && (r.g === "a" || r.g === "b") ? r.g : null);
+// 問主行程(每次開 app 一次)。本機記過組的:開關明確是 a／b 時,回來就照開關改畫(緊急停止)
+function abCheck() {
+  if (!MKT.abQ) MKT.abQ = Promise.resolve().then(() => window.blave.abFirstReply()).then((r) => r, () => null).then((r) => {
+    const g = abGroupOf(r);
+    if (MKT.abSaved && MKT.ab !== null && g && g !== MKT.ab) abPin(g);
+    return r;
+  });
+  return MKT.abQ;
+}
+function abFirstLoad() {
+  if (MKT.ab !== null || !mktAsks(MKT)) return;
+  if (MKT.abSaved) { abPin(MKT.abSaved); abCheck(); return; }   // 上次開 app 已定組:先照記的畫,事件已送過
+  abCheck().then((r) => {
+    if (MKT.ab !== null) return;
+    const g = abGroupOf(r);
+    abPin(g || "a");
+    if (!g || r.log !== true) return;
+    window.blave.mainMarketSet({ ab: g }).catch(() => {});
+    trackEvent("ab_first_reply", { g });
+  });
+}
+// enterWorkspace 真的進門、分頁接回排好之後叫(app.js):B2 答過第二步才接手,帳號已有值而沒看到 B2 卡的照 A
+function abFirstFire() {
+  const a = MKT.abAct;
+  if (!a) return;
+  MKT.abAct = null;
+  // 問開關的那一次還在路上就等它(最多 3 秒):開關在這期間改成 a,這次照 A
+  Promise.resolve(MKT.abQ).then(() => { if (MKT.ab === "b") abFire(a); });
+}
+function abFire(a) {
+  const take = (seen) => { if (typeof introTakeover === "function") introTakeover(seen); };
+  if (!MKT_VALUES.includes(a)) return take(true);
+  const kind = typeof cur === "undefined" ? null : cur, tok = typeof hasToken !== "undefined" && hasToken === true;
+  // 送之前用戶已經自己送過、回合在跑、第一次對話框已經彈了:不再送(不然開新分頁多跑一輪)。真的送才接手第一次對話框
+  const go = () => {
+    if ((typeof INTRO !== "undefined" && (INTRO.sent || INTRO.done)) || (typeof csTitle !== "undefined" && csTitle) || (typeof busyOn === "function" && busyOn())) return;
+    take(false);
+    csSendAway(t("abfr.msg." + a));
+  };
+  if (!(kind === "blave" && tok)) return go();
+  // 不能跑或查不到的照 A:不送;第一次對話框照 A 的條件自己判(不能跑不彈、能跑而查得慢的照彈)
+  Promise.resolve().then(() => window.blave.accountStatus()).then((st) => st, () => null).then((st) => { if (abCanSend(kind, tok, st) && cur === kind) go(); });
 }
 document.querySelectorAll("#cn-mkt .mk-opt").forEach((b) => b.addEventListener("click", () => mktPick(b.dataset.mk)));
 document.getElementById("cn-mkt-skip").addEventListener("click", () => mktPick("all"));

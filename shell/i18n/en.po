@@ -74,6 +74,30 @@ msgstr "You can change this in Settings."
 msgid "cn.mkt.skip"
 msgstr "Skip"
 
+# 首開 A/B 的 B2(renderer/market.js AB_COPY;設計 abtest-desktop-first-reply-2026-11-30):第二步換這三句
+msgid "abfr.q"
+msgstr "Which Market Do You Want to Start With?"
+
+# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)。字句 Wei 還沒最後定,只改這一列
+msgid "abfr.foot"
+msgstr "Pick one and the agent will suggest three places to start."
+
+msgid "abfr.type"
+msgstr "Type My Own Idea"
+
+# B2 選了市場、進工作頁時替用戶送出的第一句(讀者是模型;同 intro.msg 只多了市場)
+msgid "abfr.msg.crypto"
+msgstr "I want to trade crypto and don't have a strategy idea yet. Where should I start? Keep it short and end with three next steps I can pick."
+
+msgid "abfr.msg.twstock"
+msgstr "I want to trade Taiwan stocks and don't have a strategy idea yet. Where should I start? Keep it short and end with three next steps I can pick."
+
+msgid "abfr.msg.txf"
+msgstr "I want to trade TAIEX futures and don't have a strategy idea yet. Where should I start? Keep it short and end with three next steps I can pick."
+
+msgid "abfr.msg.usstock"
+msgstr "I want to trade US stocks and don't have a strategy idea yet. Where should I start? Keep it short and end with three next steps I can pick."
+
 msgid "st.signedIn"
 msgstr "Signed in"
 
@@ -3579,6 +3603,10 @@ msgstr "Connecting an AI, and which kind"
 
 msgid "priv.c.step.4"
 msgstr "First backtest, trading started (paper or real), running in the cloud"
+
+# 首開 A/B 的分組(ab_first_reply);實驗收掉時跟事件一起拿
+msgid "priv.c.step.5"
+msgstr "On first open, which version of the start flow you got"
 
 msgid "priv.c.strat.h"
 msgstr "Each strategy"

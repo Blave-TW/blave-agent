@@ -30,7 +30,8 @@ function askInit(dir, readPrefs, patchPrefs) {
   const o = readPrefs();
   if (typeof o.mktAsk === "boolean") return o.mktAsk;
   const ask = !INSTALL_MARKS.some((f) => fs.existsSync(path.join(dir, f)));
-  try { patchPrefs({ mktAsk: ask }); } catch (_) { /* 權限、磁碟滿:下次開 app 會被 telemetry.json 判成舊裝,可以接受 */ }
+  // abFresh:這裡判到的新裝才進首開 A/B(abPick);升級前就存了 mktAsk:true 的舊安裝不算
+  try { patchPrefs(ask ? { mktAsk: true, abFresh: true } : { mktAsk: false }); } catch (_) { /* 權限、磁碟滿:下次開 app 會被 telemetry.json 判成舊裝,可以接受 */ }
   return ask;
 }
 
@@ -49,7 +50,7 @@ function createMainMarket(opts) {
   const whoNow = () => { const c = creds(); return c ? c.who : null; };
   function get() {
     const o = read(), l = locOf(o);
-    return { v: l ? l.v : null, src: l ? l.src : null, ask: askRun };
+    return { v: l ? l.v : null, src: l ? l.src : null, ask: askRun, ab: o.abGroup === "a" || o.abGroup === "b" ? o.abGroup : null };
   }
   // 有了值(答了、跳過、採了帳號值)就不再問:之後換人把本機值清掉,連結畫面也不再出第二步
   const answered = () => { askRun = false; patch({ mktAsk: false }); };
@@ -116,7 +117,28 @@ function createMainMarket(opts) {
   }
   // 本機回合的旗標;all 與沒設不帶(runtime 那邊同樣只認四個市場)
   function args() { const v = get().v; return v && v !== "all" ? ["--main-market=" + v] : []; }
-  return { get, set, seal, shown, reconcile, args };
+  // 首開 A/B:畫面定下的組別(abFirstLoad)。之後再開 app 直接照這一組,不再問開關、不重送分組事件
+  function abSave(g) { if ((g === "a" || g === "b") && read().abGroup !== g) patch({ abGroup: g }); return get(); }
+  return { get, set, seal, shown, reconcile, args, abSave };
 }
 
-module.exports = { createMainMarket, askInit, MARKETS, INSTALL_MARKS, ENDPOINT };
+/* 首開 A/B(A 現況、B2 第二步選市場就是第一句;設計 abtest-desktop-first-reply-2026-11-30)。
+   開關是 public_tiers 的 desktop.ab_first_reply(api 讀 config Desktop.ab_first_reply):split 對半分、a／b 全部同一組、
+   沒有或認不得 = 實驗關、全部 A。對半分 = sha256(鹽:install_id) 前 4 bytes 的奇偶,同一份安裝永遠同一組;換鹽 = 重新分。
+   只有 log:true(對半分那段)才送分組事件,強制的那段不算進實驗 */
+const AB_SALT = "abfr-2026-11";
+const AB_MODES = ["split", "a", "b"];
+const AB_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const abMode = (body) => { const d = body && typeof body === "object" ? body.desktop : null; const v = d && typeof d === "object" ? d.ab_first_reply : null; return AB_MODES.includes(v) ? v : null; };
+const abHash = (id, salt) => (require("crypto").createHash("sha256").update((salt || AB_SALT) + ":" + id).digest().readUInt32BE(0) % 2 === 0 ? "a" : "b");
+// { fresh: prefs.abFresh, ask: 這次開 app 問不問第二步, mode, saved: prefs.abGroup, id } → { g, log } | null(null = 不在實驗裡,照 A)。
+// 開關明確是 a／b 時蓋過本機記的組(緊急停止);split、沒設、問不到時,記過的照記的
+function abPick(o) {
+  if (!o || o.fresh !== true || o.ask !== true) return null;
+  if (o.mode === "a" || o.mode === "b") return { g: o.mode, log: false };
+  if (o.saved === "a" || o.saved === "b") return { g: o.saved, log: false };
+  if (o.mode !== "split") return null;
+  return typeof o.id === "string" && AB_ID.test(o.id) ? { g: abHash(o.id), log: true } : null;
+}
+
+module.exports = { createMainMarket, askInit, MARKETS, INSTALL_MARKS, ENDPOINT, abMode, abHash, abPick, AB_MODES };

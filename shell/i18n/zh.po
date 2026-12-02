@@ -83,6 +83,30 @@ msgstr "之後可以在設定改。"
 msgid "cn.mkt.skip"
 msgstr "跳過"
 
+# 首開 A/B 的 B2(renderer/market.js AB_COPY;設計 abtest-desktop-first-reply-2026-11-30):第二步換這三句
+msgid "abfr.q"
+msgstr "先從哪個市場開始？"
+
+# 尾註:講按下去會發生什麼(選了就替用戶送出一句、用到他的 AI 額度或訂閱)。字句 Wei 還沒最後定,只改這一列
+msgid "abfr.foot"
+msgstr "選了就請 agent 給三個起點。"
+
+msgid "abfr.type"
+msgstr "我有想法，自己打"
+
+# B2 選了市場、進工作頁時替用戶送出的第一句(讀者是模型;同 intro.msg 只多了市場)
+msgid "abfr.msg.crypto"
+msgstr "我想做加密貨幣，還沒有策略想法，可以從哪開始？回答短一點，最後給我三個可以直接選的下一步。"
+
+msgid "abfr.msg.twstock"
+msgstr "我想做台股，還沒有策略想法，可以從哪開始？回答短一點，最後給我三個可以直接選的下一步。"
+
+msgid "abfr.msg.txf"
+msgstr "我想做台指期，還沒有策略想法，可以從哪開始？回答短一點，最後給我三個可以直接選的下一步。"
+
+msgid "abfr.msg.usstock"
+msgstr "我想做美股，還沒有策略想法，可以從哪開始？回答短一點，最後給我三個可以直接選的下一步。"
+
 msgid "st.signedIn"
 msgstr "已登入"
 
@@ -3600,6 +3624,10 @@ msgstr "完成連結，記哪一種 AI"
 
 msgid "priv.c.step.4"
 msgstr "第一次回測、啟動下單（模擬或真錢）、上雲端運行"
+
+# 首開 A/B 的分組(ab_first_reply);實驗收掉時跟事件一起拿
+msgid "priv.c.step.5"
+msgstr "首次開啟時，記開始流程分到哪一版"
 
 msgid "priv.c.strat.h"
 msgstr "每支策略"

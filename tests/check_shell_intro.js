@@ -21,6 +21,8 @@ const PASS = { done: false, conn: true, engine: "ok", acctKnown: true, fill: fal
 ok("全部成立 → 彈", introDecide(PASS) === "");
 const NO = [
   ["已經彈過(這次開著)", { done: true }, "done"],
+  ["首開 B2 接手了(第二步選的市場已當第一句送出,或選了自己打)", { b2: true }, "b2"],
+  ["B2 接手排在其他條件之前(還沒連上也一樣)", { b2: true, conn: false, check: undefined }, "b2"],
   ["還沒連上 AI", { conn: false }, "conn"],
   ["主行程讀取出錯(回 show:false)", { check: { show: false } }, "ipc"],
   ["老用戶升級(有 user turn,主行程回 show:false)", { check: { show: false } }, "ipc"],
@@ -205,6 +207,10 @@ async function syncCase(reply, patch) {
   for (const n of ["intro_shown", "intro_send"]) ok("埋點 " + n + " 是字面送出點", src.includes('trackFeature("' + n + '")'));
   ok("埋點 intro_type / intro_close 是字面送出點", src.includes('trackFeature(how === "type" ? "intro_type" : "intro_close")'));
   const vm = require("vm"), S = (() => { const sb = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", sb); return sb.S; })();
+  ok("首開 B2 接手:introTakeover 記 b2、拆監聽,只有選自己打才寫 introSeen;introInputs 帶 b2;market.js abFirstFire 在選自己打、或真的送出那句時才叫它",
+    /INTRO\.b2 = true; introUnwatch\(\);\n\s*if \(seen\) Promise\.resolve\(\)\.then\(\(\) => window\.blave\.introSeen\(\)\)/.test(cutFn(src, "introTakeover")) && /b2: INTRO\.b2,/.test(cutFn(src, "introInputs"))
+    && /const take = \(seen\) => \{ if \(typeof introTakeover === "function"\) introTakeover\(seen\); \};\n\s*if \(!MKT_VALUES\.includes\(a\)\) return take\(true\);/.test(cutFn(read(path.join(R, "market.js")), "abFire"))
+    && /take\(false\);\n\s*csSendAway\(t\("abfr\.msg\." \+ a\)\);/.test(cutFn(read(path.join(R, "market.js")), "abFire")));
   ok("送出句是 intro.msg(文案長度豁免的形狀),鈕字另一個 key", src.includes('csSendAway(t("intro.msg"))') && /data-i18n="intro\.ask"/.test(html) && S.zh["intro.msg"] !== S.zh["intro.ask"]);
 
   // ⑥ 示範影片
