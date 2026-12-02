@@ -8,8 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **Bitunix 開放單向、雙向持倉(`venue_traits` 的 `bitunix` `verified_modes` = `("one_way", "hedge")`,lib 與 runtime 兩份同改)**:真帳 R0–R10／T1–T13(11-28、29)與 P1–P7(12-01)兩種模式都過。runtime 這邊 `local_daemon` 因此放行 `BITUNIX`(電腦版綁定時用 `account_bitunix.get_equity` 讀一次)、`account_reader` 讀得到 Bitunix;電腦版連接框、聊天綁定(`lib/venue.py` `VENUES`)、web 連接選單另外排,這顆沒動。
-- **Bitunix 的 lib 已就緒、閘門還關著(`venue_traits` 的 `bitunix` `verified_modes` = `()`,lib 與 runtime 兩份同改;沒有真帳驗證)**:`account_reader` 不讀 Bitunix、`local_daemon` 不放行 `BITUNIX`(`verified_modes` 不是空的才放行)、電腦版連接框還沒列、聊天綁定不收,lib 不簽任何私有請求。`command_listener._LOCAL_KEY_CHECKS` 先備好 `BITUNIX_API_KEY`／`BITUNIX_SECRET_KEY`(寫入前用 `lib/account_bitunix.get_equity` 讀一次帳戶),`_VENUE_NAMES` 加 Bitunix;`turn_stop.MONEY_ARGV` 認 `order_bitunix`;`secret_code.SECRET_CODE_FILES` 補兩支 lib;`strategy_reporter._PRICE_FETCHERS` 認 `fetch_bitunix_kline` 是加密價格來源(workspace 的 `manager/wait_for_bar` 同步)。測試 `tests/check_bitunix_lib.py`、`tests/check_venue_traits.py`、`tests/check_restart_stop_order_gate.py`。`venue_traits` 的 bitunix 列註明實測:倉位 TP/SL 觸發時平當下部位、清單張數只是顯示,不重掛(只改註解)。
+- **Bitunix 正式接上:單向、雙向持倉都開放(`venue_traits` 的 `bitunix` `verified_modes` = `("one_way", "hedge")`,lib 與 runtime 兩份同改)**:真帳 R0–R10／T1–T13(11-28、29)與 P1–P7(12-01)兩種模式都過。runtime 這邊因此:`local_daemon` 放行 `BITUNIX`,`command_listener._LOCAL_KEY_CHECKS` 收 `BITUNIX_API_KEY`／`BITUNIX_SECRET_KEY`(寫入前用 `lib/account_bitunix.get_equity` 讀一次帳戶)、`_VENUE_NAMES` 有 Bitunix;`account_reader` 讀得到 Bitunix;`turn_stop.MONEY_ARGV` 認 `order_bitunix`;`secret_code.SECRET_CODE_FILES` 補兩支 lib;`strategy_reporter._PRICE_FETCHERS` 認 `fetch_bitunix_kline` 是加密價格來源(workspace 的 `manager/wait_for_bar` 同步)。倉位停損停利觸發時平當下部位、清單張數只是顯示,所以加減倉後**不重掛**(`venue_traits` 不標 `fixed_qty_stops`)。逐倉沒量:`place_protective_orders` 遇到逐倉部位不掛停損停利、回錯誤,下單本身不擋。電腦版連接框、聊天綁定(`lib/venue.py` `VENUES`)、web 連接選單另外排,這顆沒開。測試 `tests/check_bitunix_lib.py`、`tests/check_venue_traits.py`、`tests/check_restart_stop_order_gate.py`。
+
 
 ## 1.1.180 — 2026-12-02(desktop 0.1.66:外匯日線只能回測、存金額擋回測後改過的策略、bt_flagged chunk、live chunk 摘要列不再 413)
 
