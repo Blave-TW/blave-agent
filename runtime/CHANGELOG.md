@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **`local_daemon` 的 Bitunix 註解拿掉「外殼還沒列」那半句(只有註解,行為不變)**:放行條件照舊是 `venue_traits` 的 `bitunix` `verified_modes`;電腦版連接框何時列 Bitunix 跟外殼版本走。隨下一版 runtime 帶,不必單獨發。
+
 ## 1.1.182 — 2026-12-02(換帳戶偵測:帳本基準不再丟掉交易所帳號)
 
 - **第一次存金額寫的帳本基準不再丟掉綁定時記下的交易所帳號(`command_listener._write_fresh_ledger_seed`)**:綁定時 `book_account_check` 把帳號 id 記進 `manager/ledger_seed.json` 的 `venue_account`,接著第一次存金額整份重寫成 `{seeded_at, symbols}`,id 就沒了;之後換成另一個帳戶的 key 被當成「沒有紀錄」,不重置帳本、不 HALT,舊帳本拿去對新帳戶下單。現在重寫時保留 `venue_account`(同 lib `seed_ledger`),連同先前解除綁定留下的 `venue_reset`;seed 讀不到(檔案正被占用)就整次存檔回 `SAVE_FAILED`,不寫出沒有帳號紀錄的基準。lib `_auto_baseline`、`seed_ledger` 同一個洞走 blave-agent VERSION(2026-12-02-e),兩邊各自獨立、沒有出貨順序。測試 `tests/check_baseline_keeps_venue_account.py`(舊碼紅)。
