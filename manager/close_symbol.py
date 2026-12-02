@@ -72,7 +72,8 @@ _BELOW_MIN_RE = re.compile(r"\[order_reject:below_min_size\]")   # lib/reject_to
 # libs whose get_open_orders already includes conditional orders
 _CONDITIONAL_IN_REGULAR = {"order_bingx"}
 # libs whose cancel_all_orders clears regular AND conditional orders
-_CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget"}
+_CANCEL_ALL_COVERS_CONDITIONAL = {"order_bingx", "order_binance", "order_gateio", "order_bybit", "order_stockcoin", "order_bitget",
+                                  "order_bitunix"}
 # code and config only — data dumps (.csv) and logs mention every symbol ever traded
 _SCAN_EXT = (".py", ".json", ".yaml", ".yml", ".toml", ".txt", ".env", ".ini", ".cfg", ".conf")
 _MAX_SCAN_BYTES = 2_000_000
@@ -463,7 +464,15 @@ def _cancel(order, env, sym, regular, algo):
     """Returns False when some order kind could not be cancelled by this lib."""
     name = order.__name__.split(".")[-1]
     if name in _CANCEL_ALL_COVERS_CONDITIONAL:
-        order.cancel_all_orders(env, sym)
+        res = order.cancel_all_orders(env, sym)
+        # a lib that reads back what still rests (orders_left) is believed over the cancel's reply;
+        # None from it = the read-back failed, which proves nothing either
+        if isinstance(res, dict) and "orders_left" in res:
+            left = res["orders_left"]
+            if left is None:
+                raise RuntimeError("cancel-all sent but the open orders could not be read back — check them on the exchange")
+            if left:
+                raise RuntimeError(f"orders still open after cancel-all: {left} — cancel them on the exchange")
         return True
     for o in regular:
         order.cancel_order(env, sym, _oid(o))

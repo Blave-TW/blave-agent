@@ -1575,11 +1575,13 @@ class Daemon:
         # 統一期貨: only through president_local's cert step
         # (president_connect.local_bind_gate) — the chat bind still cannot.
         # Bitget: only once its real-account run passed (venue_traits verified_modes) — the
-        # shell's connect screen and trusted set follow the same cell
+        # shell's connect screen and trusted set follow the same cell. Bitunix: the same gate;
+        # the shell does not list it yet (venue-onboarding §5, after its real-account run).
+        # 永豐: only through sinopac_local's bind (sinopac_service.bind_gate)
         cl.LOCAL_OPEN_VENUES = frozenset(cl.LOCAL_OPEN_VENUES
                                          | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN", "PRESIDENT", "CAPITAL"}
                                          | ({"BITGET"} if cl.venue_traits.verified_modes("bitget") else set())
-                                         # 永豐: only through sinopac_local's bind (sinopac_service.bind_gate)
+                                         | ({"BITUNIX"} if cl.venue_traits.verified_modes("bitunix") else set())
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
                                             else set()))
         self.pc.set_seal_key(self.secret)

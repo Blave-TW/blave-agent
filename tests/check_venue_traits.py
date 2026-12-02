@@ -93,7 +93,7 @@ from manager import close_symbol, reconciler  # noqa: E402
 check(set(reconciler._HAND_WIRED) == set(venue_traits.venues("hand_wired")),
       "reconciler._HAND_WIRED covers exactly the hand_wired venues",
       (sorted(reconciler._HAND_WIRED), sorted(venue_traits.venues("hand_wired"))))
-check(venue_wiring._NON_AUTO == {"sinopac", "president", "capital"}, "venue_wiring._NON_AUTO",
+check(venue_wiring._NON_AUTO == {"sinopac", "president", "capital"} | venue_traits.unverified(), "venue_wiring._NON_AUTO",
       venue_wiring._NON_AUTO)
 check(close_symbol._NOT_PERP == {"capital", "sinopac", "president"}, "close_symbol._NOT_PERP",
       close_symbol._NOT_PERP)
@@ -124,7 +124,7 @@ except RuntimeError:
 # ── 5. unverified venue libs: enumerated, and shut on every surface ─────────
 import importlib, json, subprocess  # noqa: E401,E402
 
-SHIPPED = {"binance", "bingx", "bitget", "bybit", "capital", "gateio", "okx", "paper", "president",
+SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "gateio", "okx", "paper", "president",
            "sinopac", "stockcoin"}
 tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py"], capture_output=True,
                          text=True, check=True).stdout.split()

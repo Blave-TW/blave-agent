@@ -63,9 +63,18 @@ if other:
     table.update(dict(re.findall(r'(\w+): "(\w+)"', other.group(1))))
     table.update({v: c for v, c in gated.items() if v in libs})
 check(bool(cx) and bool(other), "trade.js has CX_VENUES and TR_VENUE_CCY_OTHER")
-check(set(table) == set(libs), f"one table entry per account lib (table {sorted(table)} vs libs {sorted(libs)})")
-check(all(table.get(v) == c for v, c in libs.items()),
-      "each entry equals that lib's currency: " + ", ".join(f"{v} {table.get(v)}/{c}" for v, c in sorted(libs.items())))
+# a venue whose libs ship locked (lib/venue_traits verified_modes empty) has no surface the app
+# labels: it gets its entry in the same change that lists it (web and desktop CX_VENUES), and an
+# entry before that is a surface ahead of the gate
+sys.path.insert(0, str(ROOT))
+from lib import venue_traits  # noqa: E402
+
+locked = set(venue_traits.unverified()) & set(libs)
+listed = {v: c for v, c in libs.items() if v not in locked}
+check(not locked & set(table), f"no table entry for a locked venue (locked {sorted(locked)})")
+check(set(table) == set(listed), f"one table entry per account lib that is not locked (table {sorted(table)} vs libs {sorted(listed)})")
+check(all(table.get(v) == c for v, c in listed.items()),
+      "each entry equals that lib's currency: " + ", ".join(f"{v} {table.get(v)}/{c}" for v, c in sorted(listed.items())))
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

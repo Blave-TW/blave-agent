@@ -35,7 +35,8 @@ account currency). Trait meanings:
   reference          the onboarding doc chat binding points to
   label              the broker's name in user-facing messages
   verified_modes     the account types whose real-account run passed (Bitget:
-                     "uta" / "classic"). Declared only by a venue whose libs ship
+                     "uta" / "classic"; Bitunix: the position modes "one_way" /
+                     "hedge"). Declared only by a venue whose libs ship
                      ahead of that run (venue-onboarding §3). Empty = unverified:
                      never auto-wired, never read by runtime/account_reader, not
                      bindable from chat, and the venue's own libs sign nothing.
@@ -136,6 +137,25 @@ TRAITS = {
         "instrument_class": "stock",
         # multiplied-coin names not in references/lib.md's table: unverified, not gated
         "binance_name_gate": False,
+    },
+    # USDT-M perps only, no spot. verified_modes lists the POSITION modes whose real-account run
+    # passed — both: tests/live_bitunix_verify.py R0–R10 / T1–T13 (2026-11-28/29) and
+    # tests/live_bitunix_protect_verify.py P1–P7 (2026-12-01 cross, 2026-12-02 isolated): cross and
+    # isolated margin both measured (BTCUSDT, the minimum size, one-way and hedge). Not measured:
+    # other symbols, a real deposit / withdrawal in get_flows, chase / TWAP from the reconciler.
+    # No fixed_qty_stops: a position TP/SL shows the quantity it was placed for but closes the position
+    # of the moment it fires (P7, 2026-12-01: one-way + hedge, long + short, after an add and a reduce;
+    # BTCUSDT, cross and isolated, MARK_PRICE, minimum size). Re-run P7
+    # (tests/live_bitunix_protect_verify.py --only P7) after Bitunix changes its TP/SL.
+    "bitunix": {
+        "verified_modes": ("one_way", "hedge"),
+        "reference": "references/exchange-connect.md",
+        "label": "Bitunix",
+        # its trading-pairs list has no class field (docs 2026-11-28): not compared
+        "instrument_class": None,
+        # multiplied-coin names not checked against Binance's: unverified, not gated
+        "binance_name_gate": False,
+        "native_kline": "fetch_bitunix_kline",
     },
     # instCategory 1 crypto / 3 stocks / 4 commodities (measured 2026-11-14); PEPE-USDT-SWAP
     # is per coin where Binance has 1000PEPEUSDT (references/lib.md, multiplied contracts)

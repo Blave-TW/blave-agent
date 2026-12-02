@@ -379,7 +379,8 @@ def ladder_roll_findings(filepath: str) -> list[dict]:
 # built on — that is the "external indicator" case the rule targets.
 _PRICE_OR_META_FETCHERS = {
     "fetch_data",  # the strategy's own entry point
-    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_okx_kline", "fetch_db_kline",
+    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_okx_kline", "fetch_bitunix_kline",
+    "fetch_db_kline",
     "fetch_twstock_price", "fetch_twstock_price_adj",
     "fetch_twstock_price_batch", "fetch_twstock_price_adj_batch", "fetch_twstock_wide",
     "fetch_twstock_ohlcv", "fetch_twstock_quote", "fetch_twstock_quote_batch", "fetch_usstock_price",
@@ -635,7 +636,8 @@ _SPOT_FIX = ("The backtest clamps it to flat, same as live, but scans and walk-f
 # first day — it raises BatchIncomplete — so a batch strategy whose top-level START
 # is earlier (or can't be read) is "can't tell", see _TW_CDN_BATCH below.
 _DESKTOP_PUBLIC_DATA = frozenset({
-    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_usstock_price", "fetch_forex_price", "price_at",
+    "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_bitunix_kline", "fetch_usstock_price",
+    "fetch_forex_price", "price_at",
     "fetch_fear_greed", "fetch_binance_ticker_24h",
     "fetch_tw_announcements_public", "fetch_tw_breadth_public", "fetch_twfutures_institutional_public",
     "fetch_txf_daily_public", "fetch_twmarket_index_public", "fetch_twmarket_institutional_public",

@@ -50,9 +50,9 @@ CHOKE = {
     "gateio": "_request", "okx": "_request",
     # sinopac: futures only — request files for lib/sinopac_worker.py, checked again there (below)
     "paper": "_gate", "capital": "_send", "sinopac": "_submit_futures",
-    "president": "_send", "stockcoin": "_request", "bitget": "_request",
+    "president": "_send", "stockcoin": "_request", "bitget": "_request", "bitunix": "_request",
 }
-HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget"}
+HTTP = {"binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix"}
 # non-GET _send calls outside _request, each with the reason it is not an order
 SEND_OUTSIDE_REQUEST_OK = {
     ("gateio", "set_leverage"): "leverage change — neither opens nor closes anything",
@@ -60,7 +60,9 @@ SEND_OUTSIDE_REQUEST_OK = {
 }
 # paper: the ledger's own SL/TP firing = the venue-held stop the spec leaves alone
 PAPER_UNGATED_OK = {"_settle"}
-ACCOUNT_POST_OK = {("account_binance", "/sapi/v1/asset/get-funding-asset")}  # a read
+ACCOUNT_POST_OK = {("account_binance", "/sapi/v1/asset/get-funding-asset"),  # reads
+                   ("account_bitunix", "/api/spot/v1/deposit/page"),
+                   ("account_bitunix", "/api/spot/v1/withdraw_transfer/page")}
 # non-GET paths with no intent, each not an order
 UNCLASSIFIED_OK = {("bingx", "/openApi/swap/v2/trade/getVst"): "demo VST top-up"}
 
@@ -337,6 +339,21 @@ CASES = {  # lib: (call builder, {intent: request}) — intents as each lib clas
         "protective": ("POST", "/api/v2/mix/order/place-tpsl-order", {"symbol": "BTCUSDT",
                                                                       "planType": "pos_loss"}),
         "cancel": ("POST", "/api/v2/mix/order/cancel-order", {"symbol": "BTCUSDT", "orderId": "1"})}),
+    # Bitunix: a hedge close is side BUY + tradeSide CLOSE on a long, a one-way close reduceOnly
+    "bitunix": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
+        "entry": ("POST", "/api/v1/futures/trade/place_order", {"symbol": "BTCUSDT", "side": "BUY",
+                                                                "tradeSide": "OPEN", "orderType": "LIMIT"}),
+        "reduce": ("POST", "/api/v1/futures/trade/place_order", {"symbol": "BTCUSDT", "side": "BUY",
+                                                                 "tradeSide": "CLOSE", "positionId": "1",
+                                                                 "orderType": "LIMIT"}),
+        "reduce_one_way": ("POST", "/api/v1/futures/trade/place_order", {"symbol": "BTCUSDT", "side": "SELL",
+                                                                         "reduceOnly": True,
+                                                                         "orderType": "LIMIT"}),
+        "protective": ("POST", "/api/v1/futures/tpsl/position/place_order", {"symbol": "BTCUSDT",
+                                                                              "positionId": "1", "slPrice": "1"}),
+        "cancel": ("POST", "/api/v1/futures/trade/cancel_orders", {"symbol": "BTCUSDT",
+                                                                    "orderList": [{"orderId": "1"}]}),
+        "cancel_all": ("POST", "/api/v1/futures/trade/cancel_all_orders", {"symbol": "BTCUSDT"})}),
     # Bitget UTA (v3): a hedge close is side sell + posSide long, no tradeSide — the gate reads it as reduce
     "bitget_uta": (lambda m, meth, path, body: m._request(meth, path, {}, body), {
         "entry": ("POST", "/api/v3/trade/place-order", {"category": "USDT-FUTURES", "symbol": "BTCUSDT",
@@ -351,6 +368,7 @@ import importlib  # noqa: E402
 
 MODULE = {"bitget_uta": "bitget"}  # a second request dialect of the same lib
 importlib.import_module("lib.account_bitget").VERIFIED_MODES = frozenset({"uta", "classic"})  # its own gate sits in front
+importlib.import_module("lib.account_bitunix").VERIFIED_MODES = frozenset({"one_way", "hedge"})  # same
 for v, (call, reqs) in CASES.items():
     m = importlib.import_module(f"lib.order_{MODULE.get(v, v)}")
     sent = []
