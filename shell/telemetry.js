@@ -459,7 +459,10 @@ const EVENTS = {
     "upd_move_link", "upd_move_pill", "upd_move_shown",
     // 0.1.67 登入這一段(spec desktop-activation-2026-11-30 W3、W4;api 白名單要先上;接在 0.1.66 的 upd_move_shown 後):cn_shown = 連結畫面畫出來(cn_try／login_click 的分母,
     // 本機狀態看 detect_fail 與 connect_done)、login_cn_again／login_lib_again = 連結畫面(含主要市場第二步)、策略詳情等待中重開授權頁成功
-    "cn_shown", "login_cn_again", "login_lib_again"] },
+    "cn_shown", "login_cn_again", "login_lib_again",
+    // 0.1.68 保證金不夠的槓桿提示(renderer/trade.js;spec leverage-hint-2026-12-02 §8;api 白名單要先上):部位頁合計列底下那一段、
+    // 配置頁那一句真的進到視窗,每安裝每天一次。網頁 GA4 叫 trade_lev_hint_pos_shown／trade_lev_hint_cfg_shown(這裡 name 上限 16 字)
+    "lev_pos_shown", "lev_cfg_shown"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other

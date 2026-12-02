@@ -152,6 +152,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trTotalText",
     "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+  // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
+  vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
   const bag = (venues, extra) => ({ env: "local", listLoaded: true, picked: null, sent: null, save: null, edits: { btc: 600 }, bad: {}, raw: {}, sig: {}, ct: { edits: {}, basis: {}, sent: null }, just: null,
     list: [{ name: "btc", displayName: "BTC", hasBacktest: true, symbol: "BTCUSDT" }, { name: "tw", displayName: "TW", hasBacktest: true, symbol: "2330" }],
@@ -598,7 +600,102 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   R2.order_errors = [{ ts: new Date().toISOString().replace("Z", ""), symbol: "BTCUSDT", exchange: "binance", error: "boom-b" }, { ts: new Date().toISOString().replace("Z", ""), symbol: "ETHUSDT", exchange: "binance", error: "boom-e" }];
   ctx.TR.list.push({ name: "eth", displayName: "ETH", hasBacktest: true, symbol: "ETHUSDT" });
   const e2 = flat(vm.runInContext("TR = this.TR; poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx)).filter((n) => /pf-note (err|past)/.test(n.className)).map((n) => n.textContent);
-  ok("必改 1:兩檔同時被拒,兩列各掛自己那一筆;字是「下單失敗/上次下單失敗:{err}」不帶標的", e2.length === 2 && e2.some((x) => /boom-b/.test(x)) && e2.some((x) => /boom-e/.test(x)) && e2.every((x) => /po\.orderFailed(Row|Last)/.test(x) && !/BTCUSDT|ETHUSDT/.test(x.replace(/"err":"[^"]*"/, ""))), J(e2)); }
+  ok("必改 1:兩檔同時被拒,兩列各掛自己那一筆;字是「下單失敗/上次下單失敗:{err}」不帶標的", e2.length === 2 && e2.some((x) => /boom-b/.test(x)) && e2.some((x) => /boom-e/.test(x)) && e2.every((x) => /po\.orderFailed(Row|Last)/.test(x) && !/BTCUSDT|ETHUSDT/.test(x.replace(/"err":"[^"]*"/, ""))), J(e2));
+  // 保證金不夠的槓桿提示(designer leverage-hint-2026-12-02 SPEC §3.2／§3.3／§3.5,同網頁 check_pf_own_book／check_pf_lev_hint):跑真的 poSigTable("trade")
+  { const prevHs = vm.runInContext("envHeadState", ctx), prevEq = vm.runInContext("trEquity", ctx);
+    vm.runInContext(cutF(src, "trOrderErrText"), ctx);   // 沒有 leg 的舊列走句 1 全文
+    const now = () => new Date().toISOString().replace("Z", "");
+    const MARGIN = "[order_reject:insufficient_margin] Margin is insufficient.";
+    // o: amounts、market(兩檔的 market)、venues、errs(每列附加欄位)、hs、eq
+    const lev = (o) => {
+      vm.runInContext(`envHeadState = () => ${J(o.hs || "running")};`, ctx);
+      vm.runInContext(`trEquity = () => ${J(o.eq === undefined ? 10000 : o.eq)};`, ctx);
+      ctx.TR = bag(o.venues || { binance: V }); const R3 = ctx.TR.st.report;
+      R3.config.amounts = o.amounts || { btc: 85000, eth: 85000 };
+      R3.states = { btc: { symbol: "BTCUSDT", position: 1, market: (o.market || [])[0] === undefined ? "swap" : o.market[0] }, eth: { symbol: "ETHUSDT", position: 1, market: (o.market || [])[1] === undefined ? "swap" : o.market[1] } };
+      Object.keys(R3.states).forEach((n) => { if (R3.states[n].market === null) delete R3.states[n].market; });
+      if (o.extraNoState) { R3.config.amounts.fresh = 1000; ctx.TR.list.push({ name: "fresh", displayName: "F", hasBacktest: true, symbol: "SOLUSDT" }); }
+      ctx.TR.list.push({ name: "eth", displayName: "ETH", hasBacktest: true, symbol: "ETHUSDT" });
+      R3.account.venues = Object.assign({}, R3.account.venues, Object.fromEntries(Object.keys(o.venues || {}).filter((v) => v !== "binance").map((v) => [v, { ok: true, equity: 1, currency: v === "capital" ? "TWD" : "USDT", positions: {} }])));
+      R3.order_errors = (o.errs || [{ symbol: "ETHUSDT", leg: "entry" }]).map((e) => Object.assign({ ts: now(), exchange: "binance", error: MARGIN }, e));
+      if (o.outside) { R3.self_ledger = true; R3.account.venues.binance.positions.SOLUSDT = { side: "long", size: 300, entry_price: 150 };
+        R3.last_reconcile = { ts: Math.floor(Date.now() / 1000) - 5, actual: {}, ledger: { BTCUSDT: { side: "long", size: 400, qty: 0.0066 } }, gates: {} }; }
+      const frag = vm.runInContext("TR = this.TR; poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx), all = flat(frag);
+      const top = frag.kids.filter((k) => k && k.tag), iTot = top.findIndex((k) => /pf-total po-foot/.test(k.className));
+      const foot = top.filter((k) => /\bpf-foot lev\b/.test(k.className));
+      const iOut = top.findIndex((k) => k.text === "tr.unmanagedTip");
+      return { order: iTot >= 0 && foot.length && iOut >= 0 ? [iTot, top.indexOf(foot[0]), top.indexOf(foot[foot.length - 1]), iOut] : null, foot: foot.map((k) => k.textContent), cls: foot.map((k) => k.className), seen: foot.map((k) => k.dataset.lev || ""), after: iTot >= 0 && foot.length ? top.indexOf(foot[0]) === iTot + 1 : null,
+        notes: all.filter((n) => /pf-note (err|past)/.test(n.className)).map((n) => n.textContent),
+        mult: all.filter((n) => n.dataset && n.dataset.fk === "po-mult").map((n) => ({ tag: n.tag, cls: n.className, desc: n.attrs["aria-describedby"] }))[0] || null,
+        tip: all.filter((n) => n.tag === "span" && n.className === "tip" && / ÷ /.test(n.text)).map((n) => ({ text: n.text, id: n.id }))[0] || null };
+    };
+    const FACT = (x) => 'tr.lev.fact {"x":"' + x + '","venue":"Binance"}', FIX = "tr.lev.fix";
+    const a = lev({});
+    ok("槓桿 1:乾淨、17 倍、紅 → 合計列正下方句 4＋句 5 兩行,整段 .err;列附註縮成 po.marginShort(請 agent 查原因照舊);曝光掛在第一行(pos)",
+      J(a.foot) === J([FACT("17.00"), FIX]) && a.cls.every((c) => / err$/.test(c)) && a.after === true && a.notes.length === 1 && /^po\.marginShort /.test(a.notes[0]) && /tr\.err\.ask/.test(a.notes[0])
+      && J(a.seen) === J(["pos", ""]), J(a));
+    const b = lev({ amounts: { btc: 6000, eth: 6000 } });
+    ok("槓桿 2:1.2 倍 → 只有句 5", J(b.foot) === J([FIX]), J(b));
+    const two = lev({ amounts: { btc: 10000, eth: 10000 } }), under = lev({ amounts: { btc: 10000, eth: 9900 } });
+    ok("槓桿 3:剛好 2.00 出句 4;1.99 只出句 5", J(two.foot) === J([FACT("2.00"), FIX]) && J(under.foot) === J([FIX]), J({ two: two.foot, under: under.foot }));
+    ok("槓桿 4:有現貨列算進分子 → 只有句 5", J(lev({ market: ["spot"] }).foot) === J([FIX]));
+    ok("槓桿 5:有列還沒有狀態(market 沒回報)→ 只有句 5", J(lev({ market: [null] }).foot) === J([FIX]) && J(lev({ extraNoState: true }).foot) === J([FIX]));
+    ok("槓桿 6:綁兩家加密所 → 只有句 5", J(lev({ venues: { binance: V, okx: V } }).foot) === J([FIX]));
+    ok("槓桿 7:綁群益＋Binance → 只有句 5", J(lev({ venues: { binance: V, capital: V } }).foot) === J([FIX]));
+    ok("槓桿 8:綁模擬＋Binance → 只有句 5", J(lev({ venues: { binance: V, paper: V } }).foot) === J([FIX]));
+    const noLeg = lev({ errs: [{ symbol: "ETHUSDT" }] }), reduce = lev({ errs: [{ symbol: "ETHUSDT", leg: "reduce" }] });
+    ok("槓桿 9:列沒有 leg(舊 lib)、減碼腿 → 合計列底下不出,附註走句 1 全文(帶 Binance)",
+      noLeg.foot.length === 0 && reduce.foot.length === 0 && /^tr\.err\.marginLev /i.test(noLeg.notes[0]) && /"venue":"Binance"/.test(noLeg.notes[0]) && /^tr\.err\.marginLev /i.test(reduce.notes[0]), J({ noLeg, reduce }));
+    const out = lev({ outside: true });
+    ok("槓桿 15:跟表底「策略外」說明並存時,這一段排在合計列正下方、說明前面", !!out.order && out.order[1] === out.order[0] + 1 && out.order[3] === out.order[2] + 1, J(out.order));
+    const na = lev({ eq: null });
+    ok("槓桿 10:倍數讀不到(淨值沒有)→ 只有句 5", J(na.foot) === J([FIX]), J(na));
+    const gray = lev({ hs: "dead" });
+    ok("槓桿 11:不是最近一輪(對帳器沒在跑)→ 附註 po.marginShortLast 灰字,合計列底下退 --ink-2(沒有 .err)",
+      gray.notes.length === 1 && /po\.marginShortLast/.test(gray.notes[0]) && J(gray.foot) === J([FACT("17.00"), FIX]) && gray.cls.every((c) => !/ err$/.test(c)), J(gray));
+    const spot = lev({ errs: [{ symbol: "ETHUSDT@spot", leg: "entry" }] });
+    ok("槓桿 12:現貨列的保證金拒單不是保證金進場列 → 不出那一段", spot.foot.length === 0, J(spot));
+    ok("槓桿 13:倍數是一顆鈕(data-fk po-mult,重畫後焦點找得回),泡裡只有算式「分子 ÷ 淨值 幣別」",
+      !!a.mult && a.mult.tag === "button" && /\bmult\b/.test(a.mult.cls) && /tr-tipb/.test(a.mult.cls) && !!a.tip && a.tip.text === "170,000 ÷ 10,000 USDT" && !!a.tip.id && a.mult.desc === a.tip.id, J({ m: a.mult, tip: a.tip }));
+    ok("槓桿 14:淨值讀不到時倍數不掛泡(只寫字,不是鈕)", !na.mult && !na.tip);
+    // 泡的點一下／Esc／離開(§3.5,canon › Tooltip):另開一個 vm 跑真的 trMultEl／trMultTipSet／trMultTipWire,document 與 window 是記監聽的假物件
+    { const L = { doc: {}, win: {} }, btns = [];
+      const cl = (o) => ({ set: new Set(), toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); }, contains(c) { return this.set.has(c); }, add(c) { this.set.add(c); } });
+      const el = (tag, cls, text) => { const n = { tag, className: cls || "", text: text || "", dataset: {}, attrs: {}, kids: [], on: {}, isConnected: true, hover: false, fv: false, classList: cl(),
+        setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, hasAttribute(k) { return k in this.attrs; }, append(...c) { this.kids.push(...c); }, appendChild(c) { this.kids.push(c); return c; },
+        addEventListener(e, f) { this.on[e] = f; }, getClientRects() { return [1]; }, matches() { return this.hover || this.fv; }, closest() { return this.tag === "button" ? this : null; } };
+        if (tag === "button") btns.push(n); return n; };
+      const T = vm.createContext({ document: { addEventListener: (e, f) => { L.doc[e] = f; }, querySelectorAll: () => btns.filter((b) => b.isConnected) }, window: { addEventListener: (e, f) => { L.win[e] = f; } },
+        trEl: el, trFmt: (v) => v.toLocaleString("en-US"), trUnit: () => "USDT", trTipSeq: 0, Math, isFinite });
+      vm.runInContext(src.slice(src.indexOf("/* 部位頁合計列的淨值倍數(SPEC §3.5"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), T);
+      const mk = () => vm.runInContext("trMultEl({ mult: '淨值 17.00×', x: 17, eq: 10000 }).kids[0]", T);
+      const esc = () => { let stopped = false; L.win.keydown({ key: "Escape", isComposing: false, keyCode: 27, preventDefault() {}, stopPropagation() { stopped = true; } }); return stopped; };
+      const b1 = mk(), wired = typeof L.doc.click === "function" && typeof L.win.keydown === "function";
+      L.doc.click({ target: b1 }); const opened = b1.classList.contains("is-on") && vm.runInContext("TR_MULT_TIP.open", T);
+      b1.isConnected = false; const b2 = mk(); const keptOpen = b2.classList.contains("is-on");   // 輪詢重畫:新節點照樣開著
+      const escStopped = esc(), muted = vm.runInContext("TR_MULT_TIP.muted", T) && !b2.classList.contains("is-on") && b2.hasAttribute("data-tip-off");
+      b2.isConnected = false; const b3 = mk(); const keptMuted = b3.hasAttribute("data-tip-off") && !b3.classList.contains("is-on");   // Esc 收掉的狀態也跨重畫
+      b3.on.mouseleave(); const back = !vm.runInContext("TR_MULT_TIP.muted", T) && !b3.hasAttribute("data-tip-off");
+      const escIdle = esc();   // 沒有看得到的泡:Esc 照給下面(關框)
+      b3.hover = true; const escHover = esc() && b3.hasAttribute("data-tip-off");
+      b3.on.blur(); L.doc.click({ target: b3 }); L.doc.click({ target: { closest: () => null } }); const outside = !b3.classList.contains("is-on");
+      ok("倍數泡:點一下開、重畫後照開;Esc 只收泡(攔下、掛 data-tip-off)、收掉的狀態跨重畫;離開後恢復;沒泡時 Esc 照往下傳;滑過時 Esc 也收;點別處收",
+        wired && opened && keptOpen && escStopped && muted && keptMuted && back && escIdle === false && escHover && outside, J({ wired, opened, keptOpen, escStopped, muted, keptMuted, back, escIdle, escHover, outside })); }
+    vm.runInContext("envHeadState = this.__hs; trEquity = this.__eq;", Object.assign(ctx, { __hs: prevHs, __eq: prevEq }));
+    // 配置頁那一句(§3.4):跑真的 trAmountTable;跟有沒有失敗無關,口徑與門檻同部位頁
+    const cfg = (o) => { ctx.TR = bag(o.venues || { binance: V }); const R4 = ctx.TR.st.report; ctx.TR.edits = o.edits || {}; R4.config.amounts = o.amounts || { btc: 85000, eth: 85000 };
+      ctx.TR.list.push({ name: "eth", displayName: "ETH", hasBacktest: true, symbol: "ETHUSDT" });
+      const st = { btc: { symbol: "BTCUSDT", position: 1, market: "swap" }, eth: { symbol: "ETHUSDT", position: 1, market: o.ethMarket || "swap" } };
+      const all = flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), this.__st)", Object.assign(ctx, { __st: st })));
+      const n = all.find((x) => /\bpf-foot lev\b/.test(x.className)); return n ? { text: n.textContent, hidden: n.hidden, seen: n.dataset.lev || "" } : null; };
+    const c1 = cfg({}), c2 = cfg({ amounts: { btc: 5000, eth: 5000 } }), c3 = cfg({ ethMarket: "spot" }), c4 = cfg({ amounts: { btc: 5000, eth: 5000 }, edits: { btc: 200000 } });
+    ok("配置頁:乾淨 17 倍 → 合計列底下句 4(曝光 cfg);1 倍、有現貨列 → 這一行藏著;正在改的金額跨過 2 倍就出(用 edits 算)",
+      !!c1 && c1.text === FACT("17.00") && c1.hidden === false && c1.seen === "cfg" && !!c2 && c2.hidden === true && c2.text === "" && !!c3 && c3.hidden === true && !!c4 && c4.hidden === false && c4.text === FACT("20.50"), J({ c1, c2, c3, c4 }));
+    ok("接線:配置頁打字時 paintTotal 重算那一句(trLevFactNow(am, states, zt.mult)),一句接在合計列後面、儲存列前面",
+      /const fact = trLevFactNow\(am, states, zt\.mult\);/.test(cutF(src, "trAmountTable")) && /paintTotal\(\); frag\.appendChild\(total\); frag\.appendChild\(levCfg\);\n  paintBar\(\); frag\.appendChild\(bar\);/.test(cutF(src, "trAmountTable")));
+    ok("接線:曝光只在節點進到視窗才送(IntersectionObserver),今天送過就不再 observe;名字走 TR_LEV_FEATURE 表(pos／cfg)",
+      /TR_LEV_SEEN_IO = typeof IntersectionObserver === "function" \? new IntersectionObserver/.test(src) && /if \(!en\.isIntersecting\) return;/.test(src)
+      && /const TR_LEV_FEATURE = \{ pos: "lev_pos_shown", cfg: "lev_cfg_shown" \};/.test(src) && /if \(trLevSentToday\(k\)\) return;\n  TR_LEV_SEEN_IO\.observe\(node\)/.test(src)); } }
 
 // Wei 11-01:部位大小沒填不代填;填過就原樣,只有用戶手動改才變。這段跑真的 mpsRows／mgApply／mgFundText／mgFundFormat／mgSzFundCcy／mgBag,只 stub 周邊
 { let ccy = "USDT", prop = null, stored = { a: 280000, b: 120000 }; const fx = { USDT: 1, TWD: 32 }, store = {}, cfOpens = [], saves = [];

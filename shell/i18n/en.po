@@ -1790,6 +1790,9 @@ msgstr "{sym} didn’t fill: Gate.io’s book was too far from the mark price, s
 msgid "tr.err.margin"
 msgstr "{sym} order not placed: not enough available margin or balance on the account. Lower the amount, add funds, or raise this contract's leverage on the exchange."
 
+msgid "tr.err.marginLev"
+msgstr "{sym} order not placed: not enough margin. Lower the amount, add funds, or raise this contract's leverage on {venue}. Each contract has a cap."
+
 msgid "tr.err.paperCash"
 msgstr "{sym} order not placed: the paper account doesn't have enough cash to buy it. Lower the strategy amount."
 
@@ -9495,6 +9498,18 @@ msgstr "Order failed: {err}"
 
 msgid "po.orderFailedLast"
 msgstr "Last order failed: {err}"
+
+msgid "po.marginShort"
+msgstr "Not placed: not enough margin"
+
+msgid "po.marginShortLast"
+msgstr "Last attempt not placed: not enough margin"
+
+msgid "tr.lev.fact"
+msgstr "Amounts total {x}× equity. If leverage on {venue} is too low, not every order can open."
+
+msgid "tr.lev.fix"
+msgstr "Lower the amounts, add funds, or raise each contract's leverage. Each has a cap."
 
 msgid "ct.waitReport"
 msgstr "Wait for the machine to report the last save before switching contracts"

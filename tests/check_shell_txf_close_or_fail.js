@@ -33,8 +33,9 @@ const line = (re) => { const m = re.exec(trade); if (!m) throw new Error("找不
 // token market_closed → tr.err.marketClosed(同其他拒單 token)
 ok("拒單 token market_closed 換 tr.err.marketClosed", /market_closed: "tr\.err\.marketClosed"/.test(line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m)));
 // 真的一列走 trOrderErrText:token 要認得到;列上 halt_lifted(平倉並解除被休市拒、這次的暫停撤回了)換不講「沒有停損」那句
-{ const T = new Function("t", [line(/^const BITGET_VERIFIED_MODES = .*$/m), line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m),
-    ...["trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trOrderErrText"].map(fn), "return trOrderErrText;"].join("\n"))((k) => k);
+{ const T = new Function("t", [line(/^const BITGET_VERIFIED_MODES = .*$/m), line(/^const BITUNIX_VERIFIED_MODES = .*$/m), line(/^const TR_REJECT_TEXT = [\s\S]*?};$/m),
+    line(/^const PAPER = .*$/m), line(/^const SINOPAC_LOCAL_ON = .*$/m), line(/^const CX_VENUES = [\s\S]*?} };$/m),
+    ...["trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel", "trLevContractSym", "trLevMarginRow", "trOrderErrText"].map(fn), "return trOrderErrText;"].join("\n"))((k) => k);
   const err = "[order_reject:market_closed] close-all: 休市中沒有平倉，部位還在、沒有停損，開盤後要自己平";
   ok("休市拒單列(暫停中)→ tr.err.marketClosed", T("TXF", err, { symbol: "TXF", exchange: "president", error: err }) === "tr.err.marketClosed");
   ok("休市拒單列帶 halt_lifted → tr.err.marketClosedRun(群益也是)", ["president", "capital"].every((ex) =>

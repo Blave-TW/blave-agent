@@ -1394,4 +1394,50 @@ for (const lang of ["zh", "en"]) {
   const N = [100, 300, 500, 150.5], rows = N.map((n) => [n, vmm.runInContext("libWalletPrice(" + n + ")", C), BLm ? BLm.amount(n, wRate, "en", true) + " " + wCcy : null]);
   ok("策略外幣售價 en 兩邊同一個數(100／300／500／150.5 TWD;網頁 library_rules amount 進位版 vs 電腦版 libWalletPrice)", !!BLm && typeof BLm.amount === "function" && wRate > 0 && rows.every(([, d, w]) => d === w),
     rows.map(([n, d, w]) => n + ": " + d + " vs " + w).join(";")); }
+// 保證金不夠的槓桿提示(designer leverage-hint-2026-12-02;網頁 c7e07b5f5／b9c500b87):五句字串、門檻常數、加密所範圍、句 4 的判斷兩邊一樣。
+// 句 1 電腦版多一個「{sym} 」前綴(en 去掉後首字大寫);其餘四句逐字一致
+{ const LEV_PAIRS = { "tr.err.marginLev": "workspace_pf_err_margin_lev", "po.marginShort": "workspace_pf_err_margin_short", "po.marginShortLast": "workspace_pf_err_margin_short_last",
+    "tr.lev.fact": "workspace_pf_lev_fact", "tr.lev.fix": "workspace_pf_lev_fix" };
+  for (const lang of ["zh", "en"]) {
+    const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+    const norm = (d, v) => (d === "tr.err.marginLev" && typeof v === "string" && v.indexOf("{sym} ") === 0 ? v.slice(6).replace(/^[a-z]/, (c) => c.toUpperCase()) : v);
+    const bad = Object.entries(LEV_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || norm(d, dp[d]) !== wp[w]);
+    ok(`槓桿提示五句 ${lang} 兩邊一致(句 1 電腦版多 {sym} 前綴)`, bad.length === 0 && /^\{sym\} /.test(dp["tr.err.marginLev"] || ""),
+      bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+  }
+  const dMin = /^const TR_LEV_HINT_MIN = (\d+(?:\.\d+)?);/m.exec(desk), wMin = /const LEV_HINT_MIN = (\d+(?:\.\d+)?);/.exec(web);
+  ok("槓桿提示門檻兩邊同值(TR_LEV_HINT_MIN ↔ LEV_HINT_MIN)", !!dMin && !!wMin && dMin[1] === wMin[1], (dMin && dMin[1]) + " vs " + (wMin && wMin[1]));
+  /* 加密所範圍:電腦版 trVenueKind === "crypto" = CX_VENUES 的鍵;網頁 pfLevCrypto = group crypto 且不是自訂(含 hidden 條目)。
+     hidden 那幾家(kraken 等)沒有 lib/order_*.py、下不了單,不會有保證金拒單——比「下得了單的加密所」兩邊同一份,且含 bitunix */
+  const dIds = cx ? [...cx[1].matchAll(/(\w+): \{([^}]*)\}/g)].map((m) => m[1]).sort() : [];
+  const wCrypto = wa >= 0 && wb > wa ? [...web.slice(wa, wb).matchAll(/\{\s*id: "(\w+)", group: "crypto"([^{}]*)\}/g)].filter((m) => !/custom: true/.test(m[2])).map((m) => m[1]) : [];
+  const orderable = (id) => fs.existsSync(path.join(__dirname, "..", "lib", "order_" + id + ".py"));
+  const wTradable = wCrypto.filter(orderable).sort();
+  ok("槓桿提示的加密所範圍兩邊同一份(下得了單的那幾家,含 bitunix)", dIds.length >= 8 && dIds.includes("bitunix") && JSON.stringify(dIds) === JSON.stringify(wTradable) && dIds.every(orderable),
+    JSON.stringify(dIds) + " vs " + JSON.stringify(wTradable));
+  // 句 4 的判斷:兩邊的真函式各自跑同一組案例(交易所認法與顯示名各給同一份樁),結果要一樣;門檻比畫出來的兩位小數(1.996 出、1.994 不出)
+  const vmm = require("vm"), cutW = (src, n) => { const i = src.indexOf("function " + n + "("); if (i < 0) return ""; let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } return ""; };
+  const CRYPTO = ["okx", "binance", "bitunix"], label = (id) => id.toUpperCase();
+  const W = { venueLabel: label, pfLevCrypto: (id) => CRYPTO.includes(id), isFinite, Math, String }, D = { trVenueLabel: label, trVenueKind: (id) => (CRYPTO.includes(id) ? "crypto" : id === "paper" ? "paper" : "tw"), Array, isFinite, Math, String };
+  vmm.createContext(W); vmm.createContext(D);
+  const wSrc = cutW(web, "pfLevFact"), dSrc = cutW(desk, "trLevFact");
+  vmm.runInContext("var LEV_HINT_MIN = " + (wMin ? wMin[1] : "NaN") + ";\n" + wSrc, W);
+  vmm.runInContext("var TR_LEV_HINT_MIN = " + (dMin ? dMin[1] : "NaN") + ";\n" + dSrc, D);
+  const sw = [{ market: "swap", sym: "BTCUSDT" }, { market: "swap", sym: "ETHUSDT" }];
+  const CASES = [["乾淨 17 倍", ["okx"], sw, 17], ["1.2 倍", ["okx"], sw, 1.2], ["剛好 2.00", ["okx"], sw, 2], ["1.996(畫 2.00)", ["okx"], sw, 1.996], ["1.994(畫 1.99)", ["okx"], sw, 1.994],
+    ["Bitunix 乾淨 3 倍", ["bitunix"], sw, 3], ["有現貨列", ["okx"], [sw[0], { market: "spot", sym: "BTCUSDT" }], 17], ["列帶 @spot", ["okx"], [{ market: "swap", sym: "BTCUSDT@spot" }], 17],
+    ["有列還沒狀態", ["okx"], [sw[0], { market: null, sym: "X" }], 17], ["綁兩家加密所", ["binance", "okx"], sw, 17], ["群益＋OKX", ["capital", "okx"], sw, 17], ["模擬＋OKX", ["okx", "paper"], sw, 17],
+    ["只綁模擬", ["paper"], sw, 17], ["倍數讀不到", ["okx"], sw, null], ["沒有列", ["okx"], [], 17]];
+  const res = CASES.map(([n, ids, rows, x]) => [n, JSON.stringify(vmm.runInContext("pfLevFact(" + JSON.stringify(ids) + ", " + JSON.stringify(ids[0]) + ", " + JSON.stringify(rows) + ", " + JSON.stringify(x) + ")", W)),
+    JSON.stringify(vmm.runInContext("trLevFact(" + JSON.stringify(ids) + ", " + JSON.stringify(rows) + ", " + JSON.stringify(x) + ")", D))]);
+  const hit = Object.fromEntries(res.map(([n, , d]) => [n, d !== "null"]));
+  ok("句 4 的判斷兩邊真函式同一組結果(" + CASES.length + " 案)", !!wSrc && !!dSrc && res.every(([, w, d]) => w === d), res.filter(([, w, d]) => w !== d).map(([n, w, d]) => n + ": " + w + " vs " + d).join(";"));
+  ok("句 4 案例本身:乾淨 17 倍、剛好 2、1.996、Bitunix 出;1.2、1.994、現貨、沒狀態、兩家、混券商、混模擬、讀不到都不出",
+    hit["乾淨 17 倍"] && hit["剛好 2.00"] && hit["1.996(畫 2.00)"] && hit["Bitunix 乾淨 3 倍"] && !hit["1.2 倍"] && !hit["1.994(畫 1.99)"] && !hit["有現貨列"] && !hit["列帶 @spot"]
+      && !hit["有列還沒狀態"] && !hit["綁兩家加密所"] && !hit["群益＋OKX"] && !hit["模擬＋OKX"] && !hit["只綁模擬"] && !hit["倍數讀不到"] && !hit["沒有列"]);
+  // 合約列的判斷兩邊同一條(句 1 的標的那一半)
+  const SYMS = ["BTCUSDT", "BTCUSDT@spot", "btc-usdt", "2330", "6488.TWO", "TXF", "MXFL6", "TMF", "", null, "AAPLUSDT", "ETH-USDT-SWAP"];
+  vmm.runInContext(cutW(web, "pfLevContractSym"), W); vmm.runInContext(cutW(desk, "trLevContractSym"), D);
+  const symBad = SYMS.filter((x) => vmm.runInContext("pfLevContractSym(" + JSON.stringify(x) + ")", W) !== vmm.runInContext("trLevContractSym(" + JSON.stringify(x) + ")", D));
+  ok("合約列的判斷兩邊同一條(" + SYMS.length + " 個標的)", symBad.length === 0 && vmm.runInContext('trLevContractSym("BTCUSDT") && !trLevContractSym("2330") && !trLevContractSym("TXF") && !trLevContractSym("ETHUSDT@spot")', D), JSON.stringify(symBad)); }
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

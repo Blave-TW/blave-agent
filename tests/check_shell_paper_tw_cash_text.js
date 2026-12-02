@@ -13,9 +13,11 @@ const cutIn = (s, name) => { const i = s.indexOf("function " + name + "("); if (
 const cutFn = (name) => cutIn(src, name);
 const cutConst = (name) => { const i = src.indexOf("const " + name + " ="); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = src.indexOf("{", i); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, src.indexOf(";", k) + 1); } };
 
-const ctx = { t: (k) => k, trFmt: String, trCcy: () => "USDT", BITGET_VERIFIED_MODES: [], PAPER: "paper", String, Object, RegExp };
+const ctx = { t: (k) => k, trFmt: String, trCcy: () => "USDT", BITGET_VERIFIED_MODES: [], BITUNIX_VERIFIED_MODES: [], SINOPAC_LOCAL_ON: true, PAPER: "paper", String, Object, RegExp };
 vm.createContext(ctx);
-vm.runInContext([cutConst("TR_REJECT_TEXT")].concat(["trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trOrderErrText"].map(cutFn)).join("\n").replace(/^const /gm, "var "), ctx);
+// 加密所的合約列換成帶交易所名的句 1(leverage-hint SPEC §3.1):trLevMarginRow 用真的 trVenueKind／CX_VENUES 判
+vm.runInContext([cutConst("TR_REJECT_TEXT"), cutConst("CX_VENUES")].concat(["trErrToken", "trPaperTwCashRow", "trPaperSellRow", "trOrderErrParse", "trTwBroker", "trVenueKind", "trVenueLabel",
+  "trLevContractSym", "trLevMarginRow", "trOrderErrText"].map(cutFn)).join("\n").replace(/^const /gm, "var "), ctx);
 
 const NEW_KEY = "tr.err.paperCash";
 // 對帳一輪的真實列(情境 A:帳本 10,000 USDT、策略 1,000,000 台幣、30 檔等權)
@@ -27,7 +29,7 @@ const CASES = [
   ["模擬帳戶台股、上櫃代號(.TWO)也一樣", { ...PAPER_TW, symbol: "6488.TWO@spot", error: PAPER_TW.error.replace(/9107/g, "6488.TWO") }, true],
   ["chase 限價買單那句(原文沒有數字)也一樣", { ...PAPER_TW, error: "[order_reject:insufficient_margin] insufficient paper cash to rest a 9107 buy" }, true],
   ["雲端轉手清掉英文原文、只剩 token:看 token + exchange + 代號,一樣拿專屬那句", { ...PAPER_TW, error: "[order_reject:insufficient_margin]" }, true],
-  ["對照:真交易所同 token 仍是 tr.err.margin", { ...PAPER_TW, symbol: "BTCUSDT", exchange: "binance", error: "[order_reject:insufficient_margin] Margin is insufficient." }, false, "tr.err.margin"],
+  ["對照:真交易所的合約同 token 拿帶交易所名的句 1(tr.err.marginLev)", { ...PAPER_TW, symbol: "BTCUSDT", exchange: "binance", error: "[order_reject:insufficient_margin] Margin is insufficient." }, false, "tr.err.marginLev"],
   ["對照:真券商路由的台股代號同 token 仍是 tr.err.margin(不單看代號)", { ...PAPER_TW, exchange: "capital", error: "[order_reject:insufficient_margin] 保證金不足" }, false, "tr.err.margin"],
   ["對照:台指期 paper_margin 仍是 tr.err.paperMargin", { symbol: "TXF", exchange: "paper", error: "[order_reject:paper_margin] contract margin 120000 exceeds paper equity 100000 — refused" }, false, "tr.err.paperMargin"],
   ["模擬帳戶加密現貨買單現金不夠 → 同一句(句子不提台股)", { symbol: "BTCUSDT@spot", exchange: "paper", error: "[order_reject:insufficient_margin] insufficient paper cash for BTCUSDT buy (12.00 < 500.50)" }, true],

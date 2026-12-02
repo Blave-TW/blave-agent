@@ -1806,6 +1806,9 @@ msgstr "{sym} 沒有成交：Gate.io 盤口偏離標記價太遠，擋下市價�
 msgid "tr.err.margin"
 msgstr "{sym} 沒有下單：帳戶的可用保證金或餘額不夠。調低金額、補入資金，或到交易所調高這個合約的槓桿。"
 
+msgid "tr.err.marginLev"
+msgstr "{sym} 沒有下單：保證金不夠。調低金額、補入資金，或到 {venue} 調高這個合約的槓桿（有上限）。"
+
 msgid "tr.err.paperCash"
 msgstr "{sym} 沒有下單：模擬帳戶的現金不夠買這一檔。調低策略金額。"
 
@@ -9524,6 +9527,18 @@ msgstr "下單失敗：{err}"
 
 msgid "po.orderFailedLast"
 msgstr "上次下單失敗：{err}"
+
+msgid "po.marginShort"
+msgstr "沒有下單：保證金不夠"
+
+msgid "po.marginShortLast"
+msgstr "上次沒有下單：保證金不夠"
+
+msgid "tr.lev.fact"
+msgstr "金額合計是淨值 {x} 倍，{venue} 槓桿太低就開不滿。"
+
+msgid "tr.lev.fix"
+msgstr "調低金額、補入資金，或調高各合約的槓桿（有上限）。"
 
 msgid "ct.waitReport"
 msgstr "換合約要等主機回報剛存的設定後再存"

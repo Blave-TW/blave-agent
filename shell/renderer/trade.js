@@ -1352,6 +1352,46 @@ function trOrderErrParse(err, row) {
   if (m) return { kind: "paperLev", gross: +m[1], x: m[2], cap: +m[2] * +m[3] };
   return /paper account equity would be <= 0/.test(e) ? { kind: "paperBroke" } : null;
 }
+/* ── 保證金不夠的槓桿提示(designer leverage-hint-2026-12-02 SPEC §3;同網頁 pfLevMarginRow／pfLevFact／pfLevFoot)── */
+// 句 4(金額合計是淨值 N 倍)的門檻:部位頁合計列底下與配置頁共用;網頁 LEV_HINT_MIN 同值(tests/check_web_desktop_parity.js)
+const TR_LEV_HINT_MIN = 2;
+// 合約列:不帶 @spot、不是台股代號、不是台指期。沒有標的分不出來,不算
+function trLevContractSym(sym) {
+  const raw = String(sym == null ? "" : sym).trim();
+  if (!raw || /@spot$/i.test(raw)) return false;
+  const s = raw.replace(/-/g, "").toUpperCase();
+  return !/^\d{4,6}[A-Z]?(?:\.TWO?)?$/.test(s) && !/^(?:TXF|MXF|TMF)/.test(s);
+}
+// 句 1 的條件:保證金不夠、那一列的交易所是加密所(trVenueKind,含 Bitunix)、合約列。不看 leg、不看倍數(舊事件不因後來改金額換句)
+function trLevMarginRow(p, row) {
+  return !!p && p.kind === "insufficient_margin" && !!row && typeof row === "object" && trVenueKind(row.exchange) === "crypto" && trLevContractSym(row.symbol);
+}
+/* 句 4 出不出:口徑乾淨(只綁一家而且是加密所、算進分子的列都有狀態且全是合約)且倍數 ≥ 門檻。
+   ids = trVenueIds、rows = 算進分子的列 [{ market, sym }](market 是機器回報的 swap|spot,沒有狀態是 null)、mult = 畫面上的倍數(null = 讀不到)。
+   比的是畫出來的兩位小數:畫面寫 2.00 就出。回 { x, venue } 或 null */
+function trLevFact(ids, rows, mult) {
+  if (!Array.isArray(ids) || ids.length !== 1 || trVenueKind(ids[0]) !== "crypto" || !rows.length) return null;
+  const swapOnly = rows.every((r) => typeof r.market === "string" && r.market !== "spot" && !/@spot$/i.test(String(r.sym || "")));
+  if (!swapOnly || typeof mult !== "number" || !isFinite(mult) || Math.round(mult * 100) < TR_LEV_HINT_MIN * 100) return null;
+  return { x: mult, venue: trVenueLabel(ids[0], true) };
+}
+// trLevFact 的現況版:分子的列照 trEquityMult 對加密所的取法(口數列、台幣列不算),states 照呼叫端那一頁
+function trLevFactNow(amounts, states, mult) {
+  const rows = Object.keys(amounts || {}).filter((n) => Number(amounts[n]) > 0 && trZoneOf(n) !== TR_ZONE_LOTS && trZoneOf(n) !== TR_TXF_CCY).map((n) => {
+    const s = (states || {})[n], x = TR.list.find((y) => y.name === n) || {};
+    return { market: s && typeof s.market === "string" ? s.market : null, sym: (s && s.symbol) || x.symbol || "" };
+  });
+  return trLevFact(trVenueIds(trReport()), rows, mult);
+}
+function trLevFactText(f) { return t("tr.lev.fact", { x: trMultFmt(f.x), venue: f.venue }); }
+// 合計列底下那一段(§3.3):lines = 部位表掛著的拒單 [{ lev, loud }]。沒有保證金進場列 → null;有 → 句 4(fact 有值時)＋句 5,任一列紅整段紅
+function trLevFoot(lines, fact) {
+  const lev = lines.filter((l) => !!l && l.lev === true);
+  if (!lev.length) return null;
+  const texts = fact ? [trLevFactText(fact)] : [];
+  texts.push(t("tr.lev.fix"));
+  return { err: lev.some((l) => l.loud === true), texts };
+}
 /* trExecState 的 "dead" 分兩種(§7):監督者被叫去跑(wanted)卻沒在跑 = 異常("died");否則 = 你還沒按啟動("off")。
    舊狀態檔沒有 wanted、雲端沒有 daemon 區塊 → 都當成正常那一種(寧可少叫一次) */
 function trDeadKind(report) {
@@ -3878,7 +3918,7 @@ function trAmountTable(names, stored, states) {
   if (!TR_AS_SAVED) return trAsSaved(() => trAmountTable(names, stored, states));   // 配置頁是存檔前的編輯面(trSavedRoute)
   const frag = document.createDocumentFragment();
   frag.appendChild(poCfgSec());
-  const total = trEl("div", "pf-total"), bar = trEl("div", "pf-savebar"), cloud = TR.env === "cloud";
+  const total = trEl("div", "pf-total"), levCfg = trEl("div", "pf-foot lev"), bar = trEl("div", "pf-savebar"), cloud = TR.env === "cloud";
   /* 雲端(spec-desktop-cloud-s4):跟本機同一張表、同一套驗證,只差三件——讀不到新狀態不給存(amounts 是整份覆蓋,
      拿舊報告當底會蓋掉別處剛改的)、存完要等主機回報才對得上(.pend 記號)、送出走 trSend(單飛 + request_id 沿用)。 */
   // 讀不到金額設定:兩個視角都擋(本機的回報也是 build_report(),amounts 一樣是整份覆蓋)
@@ -3908,6 +3948,11 @@ function trAmountTable(names, stored, states) {
     if (zt.total.v != null && zt.total.ccy) tn.appendChild(trEl("span", "ccy", zt.total.ccy));
     total.appendChild(tn);
     // 淨值倍數搬到自動下單 › 部位的合計列(設計 autotrade-bridge A7:跟著帳上走)
+    /* 配置頁的槓桿提醒(leverage-hint SPEC §3.4):合計列正下方靠右一句,倍數照正在改的金額算、打字時跟著重畫。
+       跟有沒有失敗無關,不影響儲存鈕 */
+    const fact = trLevFactNow(am, states, zt.mult);
+    levCfg.textContent = fact ? trLevFactText(fact) : ""; levCfg.hidden = !fact;
+    if (fact) trLevSeen(levCfg, "cfg");
   };
   const anyBad = () => Object.keys(TR.bad).length > 0;
   // 表上會變的只有空的新列:存了等於沒存,不給按(已存列的改動、移出、換合約、路由都算有東西可存)
@@ -4134,7 +4179,7 @@ function trAmountTable(names, stored, states) {
   // 等回報時把表頭那句 hover 才看得到的說明放成表下常駐的一行(spec §2-3b):待回報的記號才有人解釋
   if (sentOn) frag.appendChild(trEl("div", "pf-foot", t("tr.cloud.pendTarget")));
   if (hidden.length) frag.appendChild(trEl("div", "pf-foot", t("tr.cloud.hidden", { n: hidden.length })));
-  paintTotal(); frag.appendChild(total);
+  paintTotal(); frag.appendChild(total); frag.appendChild(levCfg);
   paintBar(); frag.appendChild(bar);
   return frag;
 }
@@ -5078,31 +5123,27 @@ function poSigTable(r, stored, states, mode) {
   if (pt && pt.ok) {
     foot.appendChild(trEl("span", "", t("tr.total")));
     const tn = trEl("span", "n", pt.text); if (pt.ccy) tn.appendChild(trEl("span", "ccy", pt.ccy)); foot.appendChild(tn);
-    if (pt.mult) foot.append(trEl("span", "", "·"), trEl("span", "n mult", pt.mult));
+    if (pt.mult) foot.append(trEl("span", "", "·"), trMultEl(pt));
     footN++;
-  }
-  if (footN) frag.appendChild(foot);
-  if (outside.length) frag.appendChild(trEl("div", "pf-foot", t("tr.unmanagedTip")));
-  /* 等讀帳(第一次讀帳、永豐送單後的快照):表底一行圓環＋一句(.cx-wait 那組;設計 sinopac-equity-loader §3 #3／#4),帳上與差額的「—」才讀得出是在等。
-     常駐程式死了／不知道就沒有人在讀:兩句都不出(轉一個不會結束的圈、等一個不會來的回報都比不放更糟) */
-  if ((posPend || firstRead) && hs !== "dead" && hs !== "unknown") {
-    const w = trEl("div", "pf-foot cx-wait"), sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true");
-    w.append(sp, trEl("span", "", t(posPend ? "sp.posPending" : "cap.s.readRun"))); frag.appendChild(w);
   }
   /* 下單失敗:每個還欠著單的標的各掛它最新的那一筆(trLiveOrderErrs,同網頁),掛在那一列底下(靠右,跟著差額);整台機器的平倉沒做成("*")放表底。
      音量各筆自己算(spec 丙案):對帳器在跑、而且是最近一輪的失敗 = 紅字「下單失敗:…」;否則降成灰字「上次下單失敗:…」帶時間。
      狀態跟頁頭同一個來源(envHeadState):雲端讀不到新狀態時兩處才不會一紅一灰 */
   const openSet = new Set(syms.filter((k) => (mine[k] || 0) !== 0));
   const errs = firstRead ? new Map() : trLiveOrderErrs(r.order_errors, pending, { open: openSet, twOpen: [...openSet].some((k) => !!trTxfSpec(k)), running, orders: r.orders });
+  const errLines = [], errFoot = [];
   errs.forEach((le, key) => {
     const sym = String(le.symbol || "—").replace(/@spot$/, ""), err = String(le.error || le.message || ""), closeAll = trIsCloseAll(err);
     const cd = trCloseDeferred(le, TR.env === "cloud");
     // 統一回覆休市(kind broker_session_closed,manager/reconciler._note_broker_shut;api P3):市場沒開、下個時段再送,不是下單失敗——灰字、不問 agent;
     // 照 kind 組句,不印機器原句(en 介面會整句中文;design review M8)
     const bsc = le.kind === "broker_session_closed";
-    const plain = cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? "tr.ov.evUnconfirmedCloseAllNote"   // close_all 優先(同網頁)
-      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     const loud = !closeAll && !bsc && trErrLoud(le, hs, TR.startAt, r.last_reconcile);
+    // 保證金進場列(SPEC §3.2;lib 2026-11-20-d 起帶 leg):短附註,修法在合計列底下講一次(trLevFoot)。減碼、平倉腿與沒有 leg 的舊列照全文
+    const lev = !cd && !bsc && !closeAll && le.kind !== "order_unconfirmed" && !TR_TW_NOTICE[le.kind] && le.leg === "entry" && trLevMarginRow(trOrderErrParse(err, le), le);
+    errLines.push({ lev, loud });
+    const plain = lev ? t(loud ? "po.marginShort" : "po.marginShortLast") : cd ? t(cd.rowNote) : bsc ? t("tr.ov.evBrokerShut") : le.kind === "order_unconfirmed" ? t(le.close_all === true ? "tr.ov.evUnconfirmedCloseAllNote"   // close_all 優先(同網頁)
+      : le.manual === true ? "tr.err.unconfirmedManual" : "tr.err.unconfirmed") : TR_TW_NOTICE[le.kind] ? err.slice(0, 300) : trOrderErrParse(err, le) ? trOrderErrText("", err, le).replace(/^[\s:：—-]+/, "").replace(/^[a-z]/, (c) => c.toUpperCase()) : null;
     const line = trEl("span", loud ? "pf-note err" : "pf-note past");
     // 節流中的重複失敗只更新那一列的 last_at／count(4647a2e):時間寫最後一次失敗;哪一筆還在失敗照舊看 ts(trLiveOrderErrs)
     if (!loud) { const stamp = trErrStamp(le.last_at || le.ts, Date.now()); if (stamp) line.appendChild(trEl("span", "ts mono", stamp)); }
@@ -5115,8 +5156,20 @@ function poSigTable(r, stored, states, mode) {
       const er = document.createElement("tr"), td = trEl("td", "note po-err"); td.colSpan = cols; td.appendChild(line); er.appendChild(td);
       host.classList.add("has-note");
       host.parentNode.insertBefore(er, host.nextSibling);
-    } else { const f2 = trEl("div", "pf-foot"); f2.appendChild(line); frag.appendChild(f2); }
+    } else { const f2 = trEl("div", "pf-foot"); f2.appendChild(line); errFoot.push(f2); }
   });
+  if (footN) frag.appendChild(foot);
+  // 保證金進場列的修法(SPEC §3.3):合計列正下方、跟表底其他說明並存時排最前面,一句一行
+  const levFoot = trLevFoot(errLines, pt && pt.ok ? trLevFactNow(stored, r.states || {}, pt.x) : null);
+  if (levFoot) levFoot.texts.forEach((s, i) => { const d = trEl("div", "pf-foot lev" + (levFoot.err ? " err" : ""), s); if (!i) trLevSeen(d, "pos"); frag.appendChild(d); });
+  if (outside.length) frag.appendChild(trEl("div", "pf-foot", t("tr.unmanagedTip")));
+  /* 等讀帳(第一次讀帳、永豐送單後的快照):表底一行圓環＋一句(.cx-wait 那組;設計 sinopac-equity-loader §3 #3／#4),帳上與差額的「—」才讀得出是在等。
+     常駐程式死了／不知道就沒有人在讀:兩句都不出(轉一個不會結束的圈、等一個不會來的回報都比不放更糟) */
+  if ((posPend || firstRead) && hs !== "dead" && hs !== "unknown") {
+    const w = trEl("div", "pf-foot cx-wait"), sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true");
+    w.append(sp, trEl("span", "", t(posPend ? "sp.posPending" : "cap.s.readRun"))); frag.appendChild(w);
+  }
+  errFoot.forEach((f2) => frag.appendChild(f2));
   return frag;
 }
 /* 帳戶回報的持倉細節(機器 v024 起;同網頁 pfLiveDetail):{ 列 key: { entry_price, unrealized_pnl, margin, leverage } },沒有 key 或不是有限值就不放;
@@ -5135,9 +5188,74 @@ function trPlanTotal(stored) {
   /* 雲端換合約後待對上:trRowMoneyStored 的每點價值讀 ct.sent(新合約),口數就要配同一份(S.sent = trBase()),不能拿回報裡的舊口數——
      1 大台 → 20 微台那幾秒會把合計講成 1/20(稽核 P1-2)。ack 在機器寫檔之後才回,機器手上已經是那一份 */
   if (trCtPend()) stored = trBase() || stored;
-  const zt = trZoneSum(stored || {}, trEquity(), trRowMoneyStored);
+  const eq = trEquity(), zt = trZoneSum(stored || {}, eq, trRowMoneyStored);
   return { ok: zt.total.v != null, text: trTotalText(zt.total), ccy: zt.total.v != null ? zt.total.ccy : null, mult: zt.multText,
-    n: Object.keys(stored || {}).filter((k) => stored[k] > 0).length };
+    x: zt.mult, eq, n: Object.keys(stored || {}).filter((k) => stored[k] > 0).length };
+}
+/* 提醒曝光(feature_used;api 名字上限 16 字,網頁 GA4 叫 trade_lev_hint_pos_shown／trade_lev_hint_cfg_shown):
+   節點真的進到視窗才送(隱藏分頁裡先畫好的不算)、本機記當天日期一天一次(同 upd_move_shown)。今天送過就不再 observe */
+const TR_LEV_FEATURE = { pos: "lev_pos_shown", cfg: "lev_cfg_shown" };   // pos = 部位頁合計列底下那一段、cfg = 配置頁那一句
+const TR_LEV_SEEN_KEY = "ws_lev_seen_day:";
+function trLevSentToday(k) { try { return localStorage.getItem(TR_LEV_SEEN_KEY + k) === new Date().toDateString(); } catch (_) { return false; } }
+const TR_LEV_SEEN_IO = typeof IntersectionObserver === "function" ? new IntersectionObserver((ents) => {
+  ents.forEach((en) => {
+    if (!en.isIntersecting) return;
+    TR_LEV_SEEN_IO.unobserve(en.target);
+    const k = en.target.dataset.lev;
+    if (!Object.prototype.hasOwnProperty.call(TR_LEV_FEATURE, k) || trLevSentToday(k)) return;
+    try { localStorage.setItem(TR_LEV_SEEN_KEY + k, new Date().toDateString()); } catch (_) { /* noop */ }
+    trackFeature(TR_LEV_FEATURE[k]);
+  });
+}) : null;
+let trLevWatched = [];
+function trLevSeen(node, k) {
+  node.dataset.lev = k;
+  if (!TR_LEV_SEEN_IO) return;
+  // 重畫拆掉的舊節點先放掉,observer 不一直抓著它們
+  trLevWatched = trLevWatched.filter((n) => { if (n.isConnected) return true; TR_LEV_SEEN_IO.unobserve(n); return false; });
+  if (trLevSentToday(k)) return;
+  TR_LEV_SEEN_IO.observe(node); if (trLevWatched.indexOf(node) < 0) trLevWatched.push(node);
+}
+/* 部位頁合計列的淨值倍數(SPEC §3.5,canon › Tooltip;同網頁 pfMultEl):觸發點是一顆鈕,泡裡只有算式「分子 ÷ 淨值 帳戶幣」,
+   分子或分母缺一個就不掛泡、只寫字。hover、鍵盤 focus 之外點一下也開(TR_MULT_TIP.open,點別處收);Esc 只收泡、焦點不動,
+   離開或失焦後才再出現(TR_MULT_TIP.muted)。兩個狀態都跨輪詢重畫保留;焦點由 trPosFocusBack 認 data-fk 還回來 */
+const TR_MULT_TIP = { open: false, muted: false, wired: false };
+function trMultEl(pt) {
+  const eq = pt.eq, ok = typeof pt.x === "number" && isFinite(pt.x) && typeof eq === "number" && isFinite(eq) && eq > 0;
+  if (!ok) return trEl("span", "n mult", pt.mult);
+  // 同 trTipLabel 的鈕＋泡,只是 data-fk 固定(字裡的倍數每輪會變,重畫後才找得回同一顆)
+  const w = trEl("span", "pf-mult-w"), b = trEl("button", "n mult tr-tipb", pt.mult), tip = trEl("span", "tip", trFmt(Math.round(pt.x * eq)) + " ÷ " + trFmt(Math.round(eq)) + (trUnit() ? " " + trUnit() : ""));
+  b.type = "button"; b.dataset.fk = "po-mult"; tip.setAttribute("role", "tooltip"); tip.id = "tr-tip-" + (++trTipSeq); b.setAttribute("aria-describedby", tip.id);
+  w.append(b, tip);
+  b.classList.toggle("is-on", TR_MULT_TIP.open && !TR_MULT_TIP.muted);
+  if (TR_MULT_TIP.muted) b.setAttribute("data-tip-off", "");
+  const back = () => { if (!b.isConnected) return; TR_MULT_TIP.muted = false; b.removeAttribute("data-tip-off"); };
+  b.addEventListener("blur", back); b.addEventListener("mouseleave", back);
+  trMultTipWire();
+  return w;
+}
+function trMultTipSet(on) {
+  TR_MULT_TIP.open = on;
+  document.querySelectorAll(".pf-total .tr-tipb.mult").forEach((x) => x.classList.toggle("is-on", on));
+}
+function trMultTipWire() {
+  if (TR_MULT_TIP.wired || typeof document === "undefined" || typeof window === "undefined") return;
+  TR_MULT_TIP.wired = true;
+  document.addEventListener("click", (e) => {
+    const b = e.target && e.target.closest ? e.target.closest(".pf-total .tr-tipb.mult") : null;
+    if (b) { TR_MULT_TIP.muted = false; b.removeAttribute("data-tip-off"); }
+    trMultTipSet(!!b && !TR_MULT_TIP.open);
+  });
+  // app.js tipEsc 只看 :hover／focus 的那顆;點開的(is-on)要這裡收。window capture:收到了就不往下關框
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+    const shown = [...document.querySelectorAll(".pf-total .tr-tipb.mult")].filter((x) => x.getClientRects().length > 0 && !TR_MULT_TIP.muted
+      && (x.classList.contains("is-on") || x.matches(":hover, :focus-visible")));
+    if (!shown.length) return;
+    trMultTipSet(false); TR_MULT_TIP.muted = true;
+    shown.forEach((x) => x.setAttribute("data-tip-off", ""));
+    e.preventDefault(); e.stopPropagation();
+  }, true);
 }
 /* 啟動確認框最上面那一句:「照策略組合 N 支策略，合計 ≈ X 下單。」沒有金額就不出。
    合計包成 .plan-tot:句子裡的半形空格在 CJK 字旁只剩一條縫,「合計 ≈」要跟表底一樣分得開(同網頁 01b51a54);
@@ -6091,6 +6209,7 @@ function trOrderErrText(sym, err, row) {
   if (p && p.kind === "gateio_price_deviated") return t("tr.err.gateDeviated", { sym });
   // 平倉並解除被休市拒、這次的暫停撤回了(列上 halt_lifted,manager/flatten._record_refusals):策略照跑,不講「沒有停損」
   if (p && p.kind === "market_closed" && row && row.halt_lifted === true) return t("tr.err.marketClosedRun", { sym });
+  if (trLevMarginRow(p, row)) return t("tr.err.marginLev", { sym, venue: trVenueLabel(row.exchange, true) });
   if (p && Object.prototype.hasOwnProperty.call(TR_REJECT_TEXT, p.kind)) return t(TR_REJECT_TEXT[p.kind], { sym });
   return t("tr.orderFailed", { sym, err: String(err == null ? "" : err).slice(0, 200) });
 }

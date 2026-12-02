@@ -345,6 +345,14 @@ html.ws-sc .side-gate { display: none; }
 .tr-tipb.pf-avail.over, .tr-tipb.pf-avail.over:hover, .tr-tipb.pf-avail.over:focus-visible { color: var(--color-redText); }
 [data-theme="dark"] .tr-tipb.pf-avail.over, [data-theme="dark"] .tr-tipb.pf-avail.over:hover, [data-theme="dark"] .tr-tipb.pf-avail.over:focus-visible { color: var(--color-redBlack); }
 .trv .pf-avail-w .tip { left: auto; right: 0; text-align: left; white-space: normal; width: max-content; max-width: 260px; font: 400 12px/1.5 var(--font-sans); }
+/* 部位頁合計列的淨值倍數(leverage-hint SPEC §3.5,同網頁 .pf-total .mult.wtip):外觀仍是一行字(字色、字族同 .pf-total .n.mult),
+   透明熱區上下補到 44、左右各 4;泡往下開、靠右。點一下 = .is-on,Esc = data-tip-off(app.js tipEsc／trade.js trMultTipWire) */
+.pf-mult-w { position: relative; display: inline-block; white-space: nowrap; }
+.pf-total .tr-tipb.mult { position: relative; font: inherit; font-family: var(--font-sans); color: var(--ink); }
+.pf-total .tr-tipb.mult:hover, .pf-total .tr-tipb.mult:focus-visible { color: var(--ink); }
+.pf-total .tr-tipb.mult::before { content: ""; position: absolute; top: 50%; left: calc(-1 * var(--space-4)); right: calc(-1 * var(--space-4)); height: 44px; transform: translateY(-50%); }
+.tr-tipb.mult.is-on:not([data-tip-off]) + .tip { display: block; }
+.trv .pf-mult-w .tip { left: auto; right: 0; text-align: left; white-space: nowrap; width: max-content; max-width: 260px; font: 400 12px/1.5 var(--font-sans); }
 /* 線(units spec §9.12):金額表與部位表只留表頭下一條最淡的線,金額表另有表底合計那條較重的;區內列線拿掉,列與區靠間距分開 */
 .pf-tbl.zoned th { border-bottom-color: var(--border-hairline); }
 .pf-tbl.zoned td { border-bottom: none; }
@@ -396,6 +404,11 @@ html.ws-sc .side-gate { display: none; }
 .pf-foot { margin-top: var(--space-8); font-size: 12px; line-height: 1.5; color: var(--ink-3); overflow-wrap: anywhere; }
 .pf-foot.err { color: var(--color-redText); }
 .pf-foot.past .ts { margin-right: var(--space-8); }   /* 對帳器沒在跑時的「上次下單失敗」:色階留 .pf-foot 的 greyMedium,只多一個時間 */
+/* 保證金不夠的修法句與配置頁的倍數提醒(leverage-hint SPEC §3.3／§3.4,同網頁 .pf-foot.lev):合計列正下方靠右,一句一行、不帶線。
+   部位頁任一列紅整段紅(.err 同 .pf-note.err),全是「上次…」時退 --ink-2 */
+.pf-foot.lev { margin-top: var(--space-4); text-align: right; color: var(--ink-2); }
+.pf-foot.lev + .pf-foot.lev { margin-top: 0; }
+.pf-foot.lev.err { color: var(--color-redText); }
 .pf-savebar { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-12); }
 .pf-savebar[hidden] { display: none; }
 .pf-savebar .txt { margin-right: auto; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
