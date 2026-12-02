@@ -203,6 +203,12 @@ def _next_month(ym):
     return f'{y+1}-01' if m == 12 else f'{y}-{m+1:02d}'
 
 
+def _ymd(value):
+    """A date, datetime or Timestamp → 'YYYY-MM-DD'; anything else (str, None) unchanged —
+    the cache helpers slice start / end as strings."""
+    return value.strftime('%Y-%m-%d') if hasattr(value, 'strftime') else value
+
+
 def _iter_months(start_str, end_str):
     """Yield 'YYYY-MM' strings from start month to end month (inclusive)."""
     ym, end_ym = start_str[:7], end_str[:7]
@@ -500,6 +506,7 @@ def _extend_cache_monthly(prefix, params, fetch_raw_fn, start, end,
     Daily-frequency prefixes listed in _SINGLE_FILE_PREFIXES are routed to the
     one-file-per-id layout (_extend_cache_single) — same contract, same return.
     """
+    start, end = _ymd(start), _ymd(end)
     if prefix in _SINGLE_FILE_PREFIXES:
         if empty_marker_ttl_hours is not None:
             raise ValueError(f'{prefix}: empty_marker_ttl_hours is monthly-layout only')
@@ -5507,6 +5514,7 @@ def _fetch_batch_cached(prefix, batch_url, id_param_name, raw_fn, parse_fn, ids,
     bulk_endpoint                                  台股 /bulk name: phase 1's delta comes from one
                                                    whole-market request when to_extend is large
     """
+    start, end = _ymd(start), _ymd(end)
     results, uncached = {}, []
 
     single = prefix in _SINGLE_FILE_PREFIXES
