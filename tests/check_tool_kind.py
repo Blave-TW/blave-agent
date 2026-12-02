@@ -374,6 +374,66 @@ for cmd, want in (
     print(("PASS " if ok else "FAIL ") + f"_touched_strategies {cmd.splitlines()[0]!r} → {sorted(want)}" + ("" if ok else f" (got {sorted(got)})"))
     if not ok:
         fails.append("touched " + cmd.splitlines()[0])
+# 指令頭是讀、後面才寫(稽核 strategy-card-cross-tab B1):重導、複合指令、管線、xargs、find -exec／-delete、awk -i
+# 不准判成 files／docs／status,也不准從 touched 消失。(指令, 要的 kind, 要的 obj)
+S = "strategies/m/strategy.py"
+WRITE_AFTER_READ = (
+    (f"cat {S}.bak > {S}", "strategy_write", "m"),
+    (f"cat /tmp/add.py >> {S}", "strategy_write", "m"),
+    (f"cat {S}; mv strategies/m/new.py {S}", "strategy_write", "m"),
+    (f"ls strategies/m && cp x.py {S}", "strategy_write", "m"),
+    (f"grep -l FAST {S} | xargs sed -i 's/10/20/'", "file_write", ""),
+    (f"find strategies/m -name '*.py' -exec sed -i 's/a/b/' {{}} +", "strategy_write", "m"),
+    ("find strategies/m -name '*.pyc' -delete", "strategy_write", "m"),
+    (f"awk '{{print}}' {S} > /tmp/x && mv /tmp/x {S}", "file_write", "x"),
+    (f"awk -i inplace '{{print}}' {S}", "strategy_write", "m"),
+    (f"cat {S} && git checkout -- {S}", "strategy_write", "m"),
+    (f"head -5 {S} | tee strategies/m/head.txt", "strategy_write", "m"),
+)
+# 讀完沒寫的照舊是唯讀(反例):導到 /dev/null、2>&1、find 不帶 -exec、xargs 只是 grep、git log
+STILL_READ = (
+    f"cat {S} 2>/dev/null",
+    f"grep -n FAST {S} 2>&1 | head -20",
+    "find strategies/m -name '*.py'",
+    "ls strategies/m | xargs grep -n FAST",
+    f"cat {S} && git log -3 -- {S}",
+)
+
+
+def write_after_read_fails():
+    out = []
+    for cmd, kind, obj in WRITE_AFTER_READ:
+        got = at._tool_kind("Bash", {"command": cmd}, WS)[:2]
+        if got != (kind, obj) or "m" not in at._touched_strategies("Bash", {"command": cmd}):
+            out.append((cmd, got))
+    for cmd in STILL_READ:
+        got = at._tool_kind("Bash", {"command": cmd}, WS)[0]
+        if got not in at._READ_ONLY_KINDS or at._touched_strategies("Bash", {"command": cmd}):
+            out.append((cmd, got))
+    return out
+
+
+bad = write_after_read_fails()
+print(("PASS " if not bad else "FAIL ") + f"讀後寫 {len(WRITE_AFTER_READ)} 條判成寫、讀完沒寫 {len(STILL_READ)} 條照舊唯讀" + ("" if not bad else f"  → {bad}"))
+if bad:
+    fails.append("write after read")
+# 變異:拿掉任一塊判斷,上面那組要紅(確認測試真的釘住每一塊,不是碰巧綠)
+MUTANTS = {
+    "不看後面幾段(_shell_write 恆回 None)": ("_shell_write", lambda segs, ws: None),
+    "不看重導(_redirect_dest 恆回 None)": ("_redirect_dest", lambda args: None),
+    "不看寫入類指令頭(_seg_write_args 恆回 None)": ("_seg_write_args", lambda head, args: None),
+    "寫入類一律當寫(_seg_write_args 恆回參數)": ("_seg_write_args", lambda head, args: args),
+}
+for label, (fn, fake) in MUTANTS.items():
+    real = getattr(at, fn)
+    setattr(at, fn, fake)
+    try:
+        red = bool(write_after_read_fails())
+    finally:
+        setattr(at, fn, real)
+    print(("PASS " if red else "FAIL ") + f"變異「{label}」→ 測試會紅")
+    if not red:
+        fails.append("mutant " + label)
 ok = at._touched_strategies("Edit", {"file_path": "strategies/crypto_mom/strategy.py"}) == {"crypto_mom"}
 print(("PASS " if ok else "FAIL ") + "_touched_strategies: Edit still counts")
 if not ok:

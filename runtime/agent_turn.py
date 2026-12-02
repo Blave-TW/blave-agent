@@ -3687,16 +3687,74 @@ def _strategy_run_kind(strat, mode, trading, remote):
     live = mode == "live" or (mode != "backtest" and not remote and strat in trading)
     return ("live_tick" if live else "backtest"), _kind_obj(strat)
 
-def _redirects_to_file(args):
-    """參數裡有 `> 檔`／`>> 檔`(`2>/dev/null`、`>&2` 不算;引號裡的 `>` shlex 已併進別的字,不會單獨出現)。"""
+def _redirect_dest(args):
+    """`> 檔`／`>> 檔` 的那個檔,沒有 = None(`2>/dev/null`、`>&2` 不算;引號裡的 `>` shlex 已併進別的字,不會單獨出現)。"""
     for i, a in enumerate(args):
         m = re.match(r"^\d?(>>?)(.*)$", a)
         if not m or m.group(2).startswith("&"):
             continue
         dest = m.group(2) or (args[i + 1] if i + 1 < len(args) else "")
         if dest and dest != "/dev/null":
-            return True
-    return False
+            return dest
+    return None
+
+
+def _redirects_to_file(args):
+    return _redirect_dest(args) is not None
+
+
+# 一段指令在寫檔(重導另外看):指令頭就是寫入的,與要看旗標或子指令才算寫入的
+_WRITE_HEADS = ("cp", "mv", "rm", "tee", "touch", "ln", "patch", "dd", "truncate", "install", "rsync")
+_GIT_WRITES = ("checkout", "restore", "apply", "reset", "mv", "rm", "stash", "pull", "merge", "am", "cherry-pick", "revert")
+_XARGS_VAL_FLAGS = ("-I", "-n", "-P", "-L", "-d", "-s", "-E", "-a")
+
+
+def _seg_write_args(head, args):
+    """這一段在寫檔:回它的參數(拿來找寫到哪);不是 = None。xargs 與 find -exec 照裡面那條指令判。"""
+    if head == "xargs":
+        k = 0
+        while k < len(args) and args[k].startswith("-"):
+            k += 2 if args[k] in _XARGS_VAL_FLAGS else 1
+        inner = args[k:]
+        return _seg_write_args(os.path.basename(inner[0]), inner[1:]) if inner else None
+    if head == "find":
+        if "-delete" in args:
+            return args
+        for k, a in enumerate(args):
+            if a in ("-exec", "-execdir", "-ok", "-okdir") and k + 1 < len(args):
+                inner = args[k + 1:]
+                if _seg_write_args(os.path.basename(inner[0]), inner[1:]) is not None:
+                    return args
+        return None
+    if head in _WRITE_HEADS:
+        return args
+    if head == "sed" and any(a.startswith("--in-place") or re.match(r"-[a-zA-Z]*i", a) for a in args):
+        return args
+    if head == "perl" and any(re.match(r"-[a-zA-Z]*i", a) for a in args):
+        return args
+    if head in ("awk", "gawk") and any(a == "inplace" or a.startswith("-i") for a in args):
+        return args
+    if head == "git" and any(a in _GIT_WRITES for a in args[:2]):
+        return args
+    return None
+
+
+def _shell_write(segs, workspace):
+    """任一段重導寫檔或在寫檔(複合指令、管線後段也算):(kind, obj);都沒有 = None。
+    寫到 strategies/<x>/ 底下 = strategy_write;找不到寫到哪(xargs 吃 stdin)的 obj 留空。"""
+    for h, args, _e in segs:
+        dest = _redirect_dest(args)
+        wargs = _seg_write_args(os.path.basename(h), args)
+        if dest is None and wargs is None:
+            continue
+        paths = [dest] if dest else [a for a in _non_redirect_args(wargs) if not a.startswith("-")]
+        rels = [_ws_rel(a, workspace) for a in paths]
+        for rel in reversed(rels):
+            m = re.match(r"strategies/([^/]+)(?:/|$)", rel)   # `find strategies/x -delete` 的資料夾本身也算
+            if m:
+                return "strategy_write", _kind_obj(m.group(1))
+        return "file_write", _kind_obj(os.path.basename(rels[-1]) if rels and dest else "")
+    return None
 
 
 def _non_redirect_args(args):
@@ -3833,6 +3891,13 @@ def _bash_kind(cmd, workspace, trading, remote=False):
     if inspect_only:
         return "docs", ""
     # 指令頭:第一個不是 cd／export 這類前置的段落
+    # 指令頭是讀(cat／ls／grep／find／awk…),後面卻有寫:重導、`; mv`、`&& cp`、`| xargs sed -i`、`-exec sed -i`。
+    # 只看第一段會把寫檔報成「找檔案」,web 結果卡與並行時的電腦版結果卡也跟著不認(_touched_strategies)
+    first = heads[0] if heads else ""
+    if not runs_code and first in _READ_HEADS + ("ps", "pgrep", "systemctl", "journalctl"):
+        hit = _shell_write(segs, workspace)
+        if hit:
+            return hit
     for head_full, args, _env in segs:
         head = os.path.basename(head_full)
         if head in ("", "cd", "export", "source", ".", "set", "echo", "sleep", "true"):
