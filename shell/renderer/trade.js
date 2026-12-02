@@ -1878,7 +1878,7 @@ const CX_VENUES = { binance: { label: "Binance", env: "BINANCE", ccy: "USDT", ke
   bybit: { label: "Bybit", env: "BYBIT", ccy: "USDT", keyUrl: "https://www.bybit.com/app/user/api-management" },
   bitget: { label: "Bitget", env: "BITGET", pass: true, ccy: "USDT", modes: BITGET_VERIFIED_MODES },
   stockcoin: { label: "StockCoin", env: "STOCKCOIN", ccy: "USDT" },
-  bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/apiManagement" } };
+  bitunix: { label: "Bitunix", env: "BITUNIX", ccy: "USDT", modes: BITUNIX_VERIFIED_MODES, keyUrl: "https://www.bitunix.com/account/api-management" } };
 const CX_LOCAL_REAL = ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"];
 const cxVenueOpen = (id) => !Array.isArray(CX_VENUES[id].modes) || CX_VENUES[id].modes.length > 0;
 const cxVenuesFor = (env) => Object.keys(CX_VENUES).filter((id) => cxVenueOpen(id) && (env === "cloud" || CX_LOCAL_REAL.indexOf(id) >= 0));
