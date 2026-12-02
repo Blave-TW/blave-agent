@@ -173,6 +173,7 @@ ok("5 ReportRefused raised from lib → no record", rec(lambda: runner.run(lambd
 from lib import data as _data  # noqa: E402
 ok("5 BinanceUnavailable is expected", "BinanceUnavailable" in E.EXPECTED)
 ok("5 BinanceSymbolNotFound is expected", "BinanceSymbolNotFound" in E.EXPECTED)
+ok("5 BingXBusy is expected", "BingXBusy" in E.EXPECTED)
 blocked = _data.BinanceUnavailable("451", response=None)
 ok("5 the real lib.data.BinanceUnavailable raised from lib → no record",
    rec(lambda: runner.run(lambda d: (_ for _ in ()).throw(blocked))) is None)

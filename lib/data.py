@@ -1442,6 +1442,16 @@ _BINGX_PAGE = 1000
 _EPOCH = datetime(1970, 1, 1)
 
 
+# BingX's "busy" codes (HTTP 200, the code in the body): 100410 rate limit, 100500 internal error —
+# the same pair lib/order_bingx.py RETRYABLE_CODES retries. Waits before each retry of the page.
+_BINGX_BUSY_CODES = (100410, 100500)
+_BINGX_BUSY_WAITS = (2, 4, 8)
+
+
+class BingXBusy(RuntimeError):
+    """BingX kept answering 100410 (rate limit) / 100500 after every retry — not a bug in lib."""
+
+
 def _fetch_bingx_kline_raw(symbol, interval, start, end):
     bx_interval = _BINGX_INTERVALS.get(interval)
     if bx_interval is None:
@@ -1454,11 +1464,20 @@ def _fetch_bingx_kline_raw(symbol, interval, start, end):
 
     rows, cursor_ms, prev_oldest = [], end_ms, None
     while cursor_ms > start_ms:
-        r = _retry_get(f'{_BINGX_BASE}/openApi/swap/v3/quote/klines', params={
-            'symbol': symbol, 'interval': bx_interval,
-            'startTime': start_ms, 'endTime': cursor_ms, 'limit': _BINGX_PAGE,
-        }, timeout=30)
-        body = r.json()
+        for wait in (*_BINGX_BUSY_WAITS, None):
+            r = _retry_get(f'{_BINGX_BASE}/openApi/swap/v3/quote/klines', params={
+                'symbol': symbol, 'interval': bx_interval,
+                'startTime': start_ms, 'endTime': cursor_ms, 'limit': _BINGX_PAGE,
+            }, timeout=30)
+            body = r.json()
+            if body.get('code') not in _BINGX_BUSY_CODES or wait is None:
+                break
+            print(f"  BingX kline code={body.get('code')} — retrying the page in {wait}s")
+            time.sleep(wait)
+        if body.get('code') in _BINGX_BUSY_CODES:
+            raise BingXBusy(f"BingX kline {symbol} {bx_interval}: still code={body.get('code')} "
+                            f"({body.get('msg')}) after {len(_BINGX_BUSY_WAITS)} retries — BingX is "
+                            f"throttling; run it again in a minute")
         # BingX signals errors in the body with HTTP 200, so raise_for_status
         # inside _retry_get sees nothing. Fail loud rather than return a short
         # series that looks like "the contract just has no history there".
