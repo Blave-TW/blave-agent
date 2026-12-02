@@ -10,9 +10,6 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **Bitunix 正式接上:單向、雙向持倉都開放(`venue_traits` 的 `bitunix` `verified_modes` = `("one_way", "hedge")`,lib 與 runtime 兩份同改)**:真帳 R0–R10／T1–T13(11-28、29)與 P1–P7(12-01 全倉、12-02 逐倉)兩種持倉模式都過。runtime 這邊因此:`local_daemon` 放行 `BITUNIX`,`command_listener._LOCAL_KEY_CHECKS` 收 `BITUNIX_API_KEY`／`BITUNIX_SECRET_KEY`(寫入前用 `lib/account_bitunix.get_equity` 讀一次帳戶)、`_VENUE_NAMES` 有 Bitunix;`account_reader` 讀得到 Bitunix;`turn_stop.MONEY_ARGV` 認 `order_bitunix`;`secret_code.SECRET_CODE_FILES` 補兩支 lib;`strategy_reporter._PRICE_FETCHERS` 認 `fetch_bitunix_kline` 是加密價格來源(workspace 的 `manager/wait_for_bar` 同步)。倉位停損停利觸發時平當下部位、清單張數只是顯示,所以加減倉後**不重掛**(`venue_traits` 不標 `fixed_qty_stops`)。全倉、逐倉同樣支援:保證金模式是用戶帳戶裡每個交易對自己的設定,Blave 不替用戶切換;全倉、逐倉都量過(BTCUSDT、最小量,單向與雙向)。電腦版連接框、聊天綁定(`lib/venue.py` `VENUES`)、web 連接選單另外排,這顆沒開。測試 `tests/check_bitunix_lib.py`、`tests/check_venue_traits.py`、`tests/check_restart_stop_order_gate.py`。
 
-
-
-
 ## 1.1.180 — 2026-12-02(desktop 0.1.66:外匯日線只能回測、存金額擋回測後改過的策略、bt_flagged chunk、live chunk 摘要列不再 413)
 
 - **外匯日線只能回測(spec agent-fx-cnstock-daily-2026-11-29;lib `fetch_forex_price` 走 blave-agent VERSION)**:`strategy_reporter._PRICE_FETCHERS` 加 `fetch_forex_price → forex`、`_MARKETS` 加 `forex`;`command_listener._fx_refusal`:選進下單設定的策略只要引用 `fetch_forex_price`(當濾網也算)就拒存,不看金額、交易所、模擬交易(`FX_NO_LIVE`);`portfolio_reporter`:用到外匯價格的策略不送 Type C 預覽與回測預覽,`strategy_quote_ccy` 對 `forex` 回貨幣對後三碼(`USDJPY=X` → JPY)。**出貨順序:api(STRATEGY_MARKETS／STRATEGY_KINDS 加 forex)→ 這版 runtime → workspace lib**;runtime 先上時沒有 fetcher 可引用,無害。測試 `tests/check_forex_daily.py`、`tests/check_price_fetchers.py`、`tests/check_tw_stock_bar_calendar.py`。
