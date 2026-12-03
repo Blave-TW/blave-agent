@@ -8,6 +8,10 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **收集腳本的排程(`command_listener._fire_due_collects`,spec data-sources-scripts-2026-12-03 §8)**:電腦版掃 `userdata/ud_*/job.json` 裡啟用的,cron 用 `report_runner.cron_next` 在台北時間求值;第一次看到一支 job 時,上次跑(`runs.jsonl` 最後一筆,沒有就 `confirmed_at`)到現在有到期的格子就補跑一次(`catchup`,錯過幾格都一次),報告的「不補跑」不變;一次只跑一支(記憶體佇列、`collect-worker` 執行緒),跑超過 180 秒連子孫一起收(`_kill_tree`);起法 `python -I -c … lib.collect run`,環境帶 `BLAVE_COLLECT_JOB`、不帶 `BLAVE_SCHEDULED_RUN`、自己一個 session。每支 job 各自包 try,欄位先驗(cron 只收 ASCII 數字欄、分鐘欄單一數字,`enabled` 要是 bool,tz 固定不讀檔)。總開關看 workspace `lib/userdata.py` 的 `ENABLED`(讀字,不 import),關著整段不做事;雲端不做事。`report_activity().running` 把收集中的那一次算進去,`next_due_at` 不算收集的格子。測試 `tests/check_collect_schedule.py`。
+- **排程執行緒不會再被一次例外殺掉(`_scheduler_loop` 的 `_fire_due_reports`／`_fire_due_collects` 各自包 try;`local_daemon.Daemon._keep_alive`)**:原本完整週期那一支 `_fire_due_reports()` 外面沒有 try,丟例外整條執行緒結束、策略 tick 跟著停到 app 重開。電腦版常駐程式改成監督式起這條執行緒:意外結束記 log、60 秒後以 `restart=True` 重起(不重做清 crontab、不再開 downtime／hang watch),連續失敗退避到 10 分鐘,次數寫進狀態檔 `daemon.scheduler_restarts`。測試 `tests/check_collect_schedule.py`。
+- **雲端收件端擋用到用戶資料的策略(`strategy_transfer.missing_modules(…, local=…)`)**:非本機收件時,import `lib.userdata`／`lib.collect`(含 `from lib import userdata`),或用到 `fetch_userdata`／`align_userdata`,一律算不能搬,回現成的 `NOT_PORTABLE`。蓋住舊版外殼與外殼掃不到的寫法(id 用變數組出來);本機收件照舊。測試 `tests/check_strategy_transfer.py`。
+
 - **重開後統一、群益帳戶列不再誤報串接失敗(`president_connect`／`capital_local`:`local_info` 加 `worker_started_at`、`local_tick` 看第一份好快照)**:重開電腦後 worker 還沒寫出新快照那段,帳戶讀到舊快照,畫面寫「串接失敗」＋lib 的工程英文。外殼改從這支 worker 起來的時間算寬限(沒在跑是 `null`;舊外殼不讀,行為照舊);沒寫過好快照就連續自動重生的不重新起算,寫過好快照、補交憑證或停再開才重算。worker 不是由開通那條路拉起的(補交憑證、自動重生),第一份 `ok: true` 且 `read_at` 不早於這次啟動的快照叫一次 `_ready()`,不用等下一輪帳戶讀取的 60 秒。測試 `tests/check_president_local_ready.py`、`tests/check_capital_local_ready.py`、`tests/check_shell_tw_restart.js`。
 
 ## 1.1.184 — 2026-12-03(只讀的指令不再掛上別條對話的策略卡;讀後跑程式不漏卡)

@@ -3242,26 +3242,30 @@ def _hang_watch_tick(w):
         w.handled(st[0], done)
 
 
-def _scheduler_loop():
+def _scheduler_loop(restart=False):
     """The Type A/C migration sweep is NOT called here unconditionally — it runs
     from inside _run_scheduler_cycle, gated on wait_for_bar.py actually being
     present in THIS workspace (see _wait_for_bar_available), because that can
     become true at any point after this runtime already started, not only at
     process startup. The report sweep below has no such gate: the stale crontab
     lines it removes exist whatever the workspace looks like, and every one of
-    them would double-fire a job from this release onwards."""
-    _sweep_legacy_report_schedules()
-    # Before the first tick, synchronously: a strategy recomputed ahead of the
-    # pause is exactly the stale-signal chase the pause exists to stop.
-    try:
-        _downtime_check()
-    except Exception as e:
-        _log(f"downtime startup check failed: {type(e).__name__}: {e}")
-    threading.Thread(target=_downtime_watch_loop, daemon=True, name="downtime-watch").start()
-    # The desktop's watch is its daemon's supervisor tick: never two. Cloud Windows stays off until
-    # the uid=1 canary shows LocalSystem can terminate the NSSM reconciler (spec §2.3, audit 0.1.57)
-    if not _local_mode() and platform.system() != "Windows":
-        threading.Thread(target=_hang_watch_loop, daemon=True, name="hang-watch").start()
+    them would double-fire a job from this release onwards.
+
+    restart=True: the desktop daemon's supervisor bringing the loop back after it died —
+    the one-time startup work (sweep, downtime and hang watch threads) is not repeated."""
+    if not restart:
+        _sweep_legacy_report_schedules()
+        # Before the first tick, synchronously: a strategy recomputed ahead of the
+        # pause is exactly the stale-signal chase the pause exists to stop.
+        try:
+            _downtime_check()
+        except Exception as e:
+            _log(f"downtime startup check failed: {type(e).__name__}: {e}")
+        threading.Thread(target=_downtime_watch_loop, daemon=True, name="downtime-watch").start()
+        # The desktop's watch is its daemon's supervisor tick: never two. Cloud Windows stays off until
+        # the uid=1 canary shows LocalSystem can terminate the NSSM reconciler (spec §2.3, audit 0.1.57)
+        if not _local_mode() and platform.system() != "Windows":
+            threading.Thread(target=_hang_watch_loop, daemon=True, name="hang-watch").start()
     phase = _scheduler_phase()
     # Started late in a minute (the same K3 window as a late wake): the first cycle waits for :phase.
     full = phase is None or time.time() % SCHEDULER_INTERVAL_SECONDS < LATE_LAUNCH_SECOND
@@ -3272,6 +3276,10 @@ def _scheduler_loop():
             _fire_due_reports()
         except Exception as e:
             _log(f"report trigger at startup failed: {type(e).__name__}: {e}")
+        try:
+            _fire_due_collects()
+        except Exception as e:
+            _log(f"collect trigger at startup failed: {type(e).__name__}: {e}")
     target = None
     while True:
         if full:
@@ -3283,7 +3291,16 @@ def _scheduler_loop():
                     _run_scheduler_cycle()
             except Exception as e:
                 _log(f"scheduler cycle failed: {type(e).__name__}: {e}")
-            _fire_due_reports()  # independent of venue binding — reports run unbound too
+            # independent of venue binding — reports and collection scripts run unbound too. Each in its
+            # own try: a job.json the agent can write must never end this thread (audit M6)
+            try:
+                _fire_due_reports()
+            except Exception as e:
+                _log(f"report trigger failed: {type(e).__name__}: {e}")
+            try:
+                _fire_due_collects()
+            except Exception as e:
+                _log(f"collect trigger failed: {type(e).__name__}: {e}")
         else:
             try:
                 _run_retry_cycle()
@@ -3393,10 +3410,14 @@ def _report_spawn(job_id):
 def report_activity():
     """{running, next_due_at} for the desktop status file's daemon block. next_due_at = the
     earliest coming slot across enabled jobs as UTC ISO, None when nothing is scheduled. An armed
-    slot already past (the 60 s tick has not fired it yet) counts: it is about to start."""
+    slot already past (the 60 s tick has not fired it yet) counts: it is about to start.
+    A collection run counts as running (the update waits it out, at most 180 s); collection slots do
+    not count toward next_due_at — an hourly script would leave the update no gap, and a collection
+    cut short is caught up on the next app start (spec data-sources-scripts §8.2)."""
     with _report_children_lock:
         _report_children[:] = [p for p in _report_children if p.poll() is None]
         running = bool(_report_children) or _report_starting > 0
+    running = running or collect_running()
     now = int(time.time())
     report_runner = _report_runner_mod()
     wanted = _report_jobs_wanted()
@@ -3458,6 +3479,172 @@ def _fire_due_reports():
             except Exception:
                 _report_count_start(-1)
                 raise
+
+
+# ── collection scripts (desktop; spec data-sources-scripts-2026-12-03 §8) ──────────────────
+# userdata/<id>/job.json, written by lib.collect enable / reconfirm / pause / resume (the agent can write
+# that folder too, so every field is checked here before use and every job is read in its own try).
+# Same thread, tick and cron_next as the reports; tz is always Asia/Taipei. One run at a time: due jobs
+# queue in memory, the next starts when the last one ends or is killed at 180 s. Unlike reports, a slot
+# missed while the app was closed is caught up once on first sight (Wei 12-03).
+_COLLECT_ID_RE = re.compile(r"^ud_[a-z0-9]{8}$")
+_COLLECT_CRON_RE = re.compile(r"^[0-9*,/ -]+$")
+_COLLECT_TZ = "Asia/Taipei"
+COLLECT_RUN_MAX_S = 180
+_COLLECT_PY = ("import sys; sys.path.insert(0, sys.argv[1]); from lib.collect import main; "
+               "sys.exit(main(['run', sys.argv[2], '--trigger', sys.argv[3]]))")
+_collect_next = {}          # {id: (cron, next fire)}
+_collect_seen = set()       # ids this process has decided the catch-up for
+_collect_queue = []         # [(id, trigger)]
+_collect_child = None       # the running Popen
+_collect_lock = threading.Lock()
+_collect_worker_on = False
+
+
+def _collect_switch_on():
+    """lib/userdata.py ENABLED, read as text: the runtime does not import workspace lib (desktop ships
+    both in the same app, so they agree). Unreadable = off."""
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "userdata.py"), encoding="utf-8") as f:
+            return re.search(r"^ENABLED = True\b", f.read(256 * 1024), re.M) is not None
+    except OSError:
+        return False
+
+
+def _collect_cron_ok(cron):
+    if not isinstance(cron, str) or not cron.isascii() or not _COLLECT_CRON_RE.match(cron):
+        return False
+    parts = cron.split()
+    return len(parts) == 5 and re.fullmatch(r"\d{1,2}", parts[0]) is not None and int(parts[0]) <= 59
+
+
+def _collect_jobs():
+    """{id: (cron, job)} for every enabled job whose fields check out; one bad file costs only itself."""
+    base = os.path.join(WORKSPACE, "userdata")
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return {}
+    out = {}
+    for n in names:
+        if not _COLLECT_ID_RE.match(n):
+            continue
+        try:
+            doc = atomic_file.load_json(os.path.join(base, n, "job.json"), encoding="utf-8")
+            if not isinstance(doc, dict) or not isinstance(doc.get("enabled"), bool) or not doc["enabled"]:
+                continue
+            sched = doc.get("schedule")
+            cron = sched.get("cron") if isinstance(sched, dict) else None
+            if _collect_cron_ok(cron):
+                out[n] = (cron, doc)
+        except Exception:
+            continue
+    return out
+
+
+def _collect_last_ref(data_id, doc):
+    """When this job last started (runs.jsonl), else when it was confirmed — the catch-up's starting point."""
+    try:
+        with open(os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"), encoding="utf-8") as f:
+            lines = [l for l in f.read(1024 * 1024).splitlines() if l.strip()]
+        if lines:
+            t = json.loads(lines[-1]).get("started_at")
+            if isinstance(t, int) and not isinstance(t, bool) and t > 0:
+                return t
+    except (OSError, ValueError, AttributeError):
+        pass
+    c = doc.get("confirmed_at")
+    from datetime import datetime
+    try:
+        return int(datetime.fromisoformat(c).timestamp()) if isinstance(c, str) else None
+    except ValueError:
+        return None
+
+
+def collect_running():
+    with _collect_lock:
+        return _collect_child is not None and _collect_child.poll() is None
+
+
+def _collect_spawn(data_id, trigger):
+    kw = {"start_new_session": True} if os.name != "nt" else {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return subprocess.Popen([_workspace_python(), "-I", "-c", _COLLECT_PY, WORKSPACE, data_id, trigger],
+                            cwd=WORKSPACE, env=_local_child_env(BLAVE_COLLECT_JOB=data_id),
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **_child_kw(**kw))
+
+
+def _collect_worker():
+    """Runs the queue one job at a time; a run past COLLECT_RUN_MAX_S is killed with its whole tree."""
+    global _collect_child, _collect_worker_on
+    while True:
+        with _collect_lock:
+            if not _collect_queue:
+                _collect_worker_on = False
+                return
+            data_id, trigger = _collect_queue.pop(0)
+        try:
+            proc = _collect_spawn(data_id, trigger)
+        except Exception as e:
+            _log(f"collect: {data_id} failed to start: {type(e).__name__}: {e}")
+            continue
+        with _collect_lock:
+            _collect_child = proc
+        try:
+            proc.wait(timeout=COLLECT_RUN_MAX_S)
+        except subprocess.TimeoutExpired:
+            _log(f"collect: {data_id} ran over {COLLECT_RUN_MAX_S} s — killed")
+            _kill_tree(proc.pid)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        except Exception as e:
+            _log(f"collect: {data_id} wait failed: {type(e).__name__}: {e}")
+        with _collect_lock:
+            _collect_child = None
+
+
+def _fire_due_collects():
+    """Queue every collection job whose slot came due, and re-arm it. Desktop only; nothing at all while
+    the user-data switch is off. First sight of a job: caught up once if a slot came due since it last
+    ran (however many were missed), then armed. Each job in its own try."""
+    global _collect_worker_on
+    if not _local_mode() or not _collect_switch_on():
+        return
+    report_runner = _report_runner_mod()
+    now = int(time.time())
+    jobs = _collect_jobs()
+    with _collect_lock:
+        for gone in set(_collect_next) - set(jobs):
+            del _collect_next[gone]
+        queued = {j for j, _t in _collect_queue}
+        for data_id, (cron, doc) in jobs.items():
+            try:
+                armed = _collect_next.get(data_id)
+                if armed is not None and armed[0] == cron and armed[1] > now:
+                    continue
+                trigger = "sched" if armed is not None and armed[0] == cron else None
+                if armed is None and data_id not in _collect_seen:
+                    _collect_seen.add(data_id)
+                    ref = _collect_last_ref(data_id, doc)
+                    slot = report_runner.cron_next(cron, ref, _COLLECT_TZ) if ref else None
+                    if slot is not None and slot <= now:
+                        trigger = "catchup"
+                nxt = report_runner.cron_next(cron, now, _COLLECT_TZ)
+                if nxt is None:
+                    _collect_next.pop(data_id, None)
+                else:
+                    _collect_next[data_id] = (cron, nxt)
+                if trigger and data_id not in queued:
+                    _collect_queue.append((data_id, trigger))
+                    queued.add(data_id)
+            except Exception as e:
+                _log(f"collect trigger: {data_id} skipped: {type(e).__name__}: {e}")
+        start = bool(_collect_queue) and not _collect_worker_on
+        if start:
+            _collect_worker_on = True
+    if start:
+        threading.Thread(target=_collect_worker, daemon=True, name="collect-worker").start()
 
 
 def _report_count_start(n):
@@ -8250,7 +8437,7 @@ def _cmd_strategy_import(args):
     origin = "cloud" if _local_mode() else "desktop"
 
     def _run():
-        missing = strategy_transfer.missing_modules([t for _, _, t in files], WORKSPACE)
+        missing = strategy_transfer.missing_modules([t for _, _, t in files], WORKSPACE, local=_local_mode())
         if missing:
             raise strategy_transfer.Refused("NOT_PORTABLE", ", ".join(missing))
         named = strategy_transfer.check_name(files, name) is not None

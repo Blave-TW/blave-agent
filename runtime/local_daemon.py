@@ -1251,6 +1251,7 @@ class Daemon:
         self.ack_dir = os.path.join(self.state, "local_cmd", "ack")
         self.status_path = os.path.join(self.state, "local_status.json")
         self.started_at = int(time.time())
+        self.sched_restarts = 0
         self.stop = threading.Event()
         self.stop_why = None
         self.dirty = threading.Event()
@@ -1403,6 +1404,32 @@ class Daemon:
             self.dirty.set()
             self.account_kick.set()
 
+    # — the scheduler thread's supervisor (spec data-sources-scripts §8.1, audit M6) —
+    SCHED_RESTART_S = 60
+    SCHED_RESTART_MAX_S = 600
+
+    def _keep_alive(self, fn):
+        """Runs fn (the scheduler loop) and brings it back when it ends or raises: a job file the agent
+        can write must not stop every strategy tick until the app restarts. 60 s between restarts,
+        doubling to 10 minutes while it keeps dying (a run of at least 10 minutes resets it). The count
+        goes into the status file's daemon block for the app's error report."""
+        delay, first = self.SCHED_RESTART_S, True
+        while not self.stop.is_set():
+            began = time.time()
+            try:
+                fn() if first else fn(restart=True)
+                _log(f"{fn.__name__} returned — restarting in {delay}s")
+            except Exception as e:
+                _log(f"{fn.__name__} died: {type(e).__name__}: {e} — restarting in {delay}s")
+            first = False
+            self.sched_restarts += 1
+            self.dirty.set()
+            if time.time() - began >= self.SCHED_RESTART_MAX_S:
+                delay = self.SCHED_RESTART_S
+            if self.stop.wait(delay):
+                return
+            delay = min(delay * 2, self.SCHED_RESTART_MAX_S)
+
     # — status —
     def write_status(self):
         with self._status_lock:
@@ -1421,6 +1448,7 @@ class Daemon:
                 "pid": os.getpid(), "started_at": self.started_at,
                 "heartbeat_at": int(time.time()), "version": self.version,
                 "signed": bool(self.secret), "reconciler": self.sup.info(),
+                "scheduler_restarts": self.sched_restarts,
             }
             try:
                 doc["daemon"]["reports"] = self.cl.report_activity()
@@ -1606,13 +1634,15 @@ class Daemon:
         cl._resume_mgmt_watch()
         cl._resume_restore_watch()
         cl._resume_perf_refresh()
-        loops = [cl._scheduler_loop, self._status_loop, self._account_loop,
-                 self._supervise_loop, self._clock_loop]
+        loops = [self._status_loop, self._account_loop, self._supervise_loop, self._clock_loop]
         if watch_parent:
             self._ppid = os.getppid()
             loops.append(self._watch_parent)
         for fn in loops:
             threading.Thread(target=fn, daemon=True, name=fn.__name__).start()
+        # the strategy ticks, the reports and the collection scripts all live on this one thread: watched
+        threading.Thread(target=self._keep_alive, args=(cl._scheduler_loop,), daemon=True,
+                         name="_scheduler_loop").start()
         _log(f"started (pid {os.getpid()}, signed={bool(self.secret)})")
         last_beat = last_prune = 0.0
         while not self.stop.is_set():

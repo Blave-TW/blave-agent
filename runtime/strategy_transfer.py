@@ -188,11 +188,20 @@ def import_args(args, local, workspace=None):
 
 # ── portability (§1.4) ──────────────────────────────────────────────────────
 
-def missing_modules(texts, workspace):
+_LOCAL_DATA_MODS = ("userdata", "collect")
+_LOCAL_DATA_FUNCS = ("fetch_userdata", "align_userdata")
+
+
+def missing_modules(texts, workspace, local=True):
     """The workspace modules the copied files import that the destination does not have: `lib.<x>`
     with no lib/<x>.py or lib/<x>/, any `allocators` / `strategies` import (those never travel).
     Sibling helpers that travel with the strategy are not workspace modules. Unparseable files are
-    left to the run that follows — it reports the SyntaxError itself."""
+    left to the run that follows — it reports the SyntaxError itself.
+
+    local=False (a cloud host receiving): the user's own data lives only on their computer, so
+    lib.userdata / lib.collect imports and lib.data's fetch_userdata / align_userdata count as missing
+    too — the guarantee behind the desktop app's own check, for old apps and ids it cannot see
+    (spec data-sources-scripts §12-3)."""
     lib_dir = os.path.join(workspace, "lib")
     try:
         with open(os.path.join(lib_dir, "__init__.py"), encoding="utf-8", errors="replace") as fh:
@@ -211,6 +220,15 @@ def missing_modules(texts, workspace):
             continue
         for node in ast.walk(tree):
             mods = []
+            if not local:
+                if isinstance(node, ast.ImportFrom) and node.module == "lib" and not node.level:
+                    missing.update("lib." + a.name for a in node.names if a.name in _LOCAL_DATA_MODS)
+                elif isinstance(node, ast.ImportFrom) and node.module == "lib.data" and not node.level and \
+                        any(a.name in _LOCAL_DATA_FUNCS for a in node.names):
+                    missing.add("lib.userdata")
+                elif (isinstance(node, ast.Attribute) and node.attr in _LOCAL_DATA_FUNCS) or \
+                        (isinstance(node, ast.Name) and node.id in _LOCAL_DATA_FUNCS):
+                    missing.add("lib.userdata")
             if isinstance(node, ast.Import):
                 mods = [a.name for a in node.names]
             elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
@@ -226,6 +244,8 @@ def missing_modules(texts, workspace):
                 if head in ("allocators", "strategies"):
                     missing.add(mod)
                 elif head == "lib" and rest and not has_lib(rest.split(".")[0]):
+                    missing.add("lib." + rest.split(".")[0])
+                elif not local and head == "lib" and rest.split(".")[0] in _LOCAL_DATA_MODS:
                     missing.add("lib." + rest.split(".")[0])
     return sorted(missing)
 
