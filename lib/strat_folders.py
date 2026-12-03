@@ -42,26 +42,28 @@ _KNOWN_MAX, _KEY_MAX_LEN = 500, 200
 _USER_CODES = ("FOLDERS_FULL", "MAP_FULL", "AMBIGUOUS_FOLDER", "BAD_NAME", "BAD_OPS")
 _SHELL_CODES = _USER_CODES + ("CLOUD_UNAVAILABLE", "API_TOO_OLD")
 
+# Final wording (designer, strat-folders-say-2026-12-03): the en sentence for the user; the agent says
+# it in the user's language and fills {n} / {name}. zh and the notes for the agent: references/lib.md
 WHERE = {
-    "cloud": "the strategy sidebar folders on the web workspace and in the desktop app's cloud tab",
-    "local": "the strategy sidebar folders of the desktop app on this computer",
+    "cloud": "the strategy sidebar in the Workspace or the desktop app’s Cloud tab",
+    "local": "the strategy sidebar in the desktop app’s This computer tab",
 }
 SAY = {
-    "NO_TOKEN": "Folders cannot be changed from here: ask me in the chat of the web workspace or the desktop app, "
-                "or use the sidebar's New folder button.",
-    "API_TOO_OLD": "The platform does not support this yet: sort them with the sidebar's New folder button for now.",
-    "SHELL_TOO_OLD": "This version of the desktop app cannot let me sort folders yet: use the sidebar's New folder "
-                     "button for now. Do not promise that updating fixes it.",
-    "CLOUD_UNAVAILABLE": "The cloud machine cannot be read right now and nothing was written: ask me again in a "
-                         "moment, or sort them in the sidebar by hand.",
-    "FOLDERS_FULL": "Folders are capped at 20 and this request created none (show gives the current count).",
-    "MAP_FULL": "More than 200 strategies are already in folders, the cap; nothing was written.",
-    "AMBIGUOUS_FOLDER": "Two folders have this exact name: ask the user which one.",
-    "BAD_NAME": "Folder names are 1 to 20 characters with no control characters: ask the user for another name.",
-    "BAD_OPS": "Your ops were malformed or named a folder that does not exist: fix them and send again; tell the "
-               "user only if you cannot.",
-    "WRITE_FAILED": "Nothing was saved: say so plainly, and ask the user to try again or sort them in the sidebar "
-                    "by hand.",
+    "NO_TOKEN": "Folders can’t be changed from here. Ask the agent in the Workspace or desktop app, "
+                "or use New folder in the sidebar.",
+    "API_TOO_OLD": "The agent can’t change folders yet, so nothing was changed. Use New folder in the sidebar for now.",
+    "SHELL_TOO_OLD": "The desktop app can’t let me change folders yet, so nothing was changed. Use New folder in the "
+                     "sidebar for now. Don’t say updating fixes it.",
+    "CLOUD_UNAVAILABLE": "The cloud machine can’t be reached right now, so nothing was changed. Ask me again shortly, "
+                         "or sort them in the sidebar.",
+    "FOLDERS_FULL": "Folders are capped at 20 and you have {n}, so nothing was changed. I can use your existing "
+                    "folders, or you can delete some in the sidebar.",
+    "MAP_FULL": "Up to 200 strategies can be in folders, so nothing was changed. Move some back to Uncategorized first.",
+    "AMBIGUOUS_FOLDER": "You have two folders named “{name}”, so nothing was changed. Rename one in the sidebar, "
+                        "then ask me again.",
+    "BAD_NAME": "Folder names must be 1 to 20 characters, so nothing was changed. What name should I use?",
+    "BAD_OPS": "(Don’t tell the user.)",
+    "WRITE_FAILED": "The folders weren’t saved this time. Ask me again, or sort them in the sidebar.",
 }
 
 
@@ -117,6 +119,16 @@ def _extract(path, fallback_name):
             "live": consts.get("MODE", "").lower() == "live"}
 
 
+def _encodable(text):
+    # A non-UTF-8 file name decodes to lone surrogates: the api cannot key it (its _keyable) and
+    # one such key in `known` would break every request, so the strategy is left out
+    try:
+        text.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
 def _scan():
     """(strategies [{key, display_name}], {alias: {keys}}); aliases = file stem / folder name."""
     by_key, aliases = {}, {}
@@ -135,7 +147,7 @@ def _scan():
             stem, s = entry, _extract(sp, entry)
         else:
             continue
-        if not s:
+        if not s or not _encodable(s["key"]):
             continue
         aliases.setdefault(stem, set()).add(s["key"])
         prev = by_key.get(s["key"])
@@ -287,18 +299,30 @@ def apply(ops):
     return _cloud_result(_retrying(lambda: _api_call(token, body)), unknown=unknown)
 
 
-def main(argv):
+def _run(argv):
     if argv == ["show"]:
-        r = show()
-    elif len(argv) == 2 and argv[0] == "apply":
+        return show()
+    if len(argv) == 2 and argv[0] == "apply":
         try:
             ops = json.loads(argv[1])
         except ValueError:
-            ops = None
-        r = apply(ops) if ops is not None else _fail("BAD_OPS", "ops is not valid JSON")
-    else:
-        r = _fail("BAD_OPS", "usage: python3 -m lib.strat_folders show | apply '<ops JSON>'")
-    print(json.dumps(r, ensure_ascii=False))
+            return _fail("BAD_OPS", "ops is not valid JSON")
+        return apply(ops)
+    return _fail("BAD_OPS", "usage: python3 -m lib.strat_folders show | apply '<ops JSON>'")
+
+
+def main(argv):
+    """Always exactly one JSON line, whatever happens underneath."""
+    try:
+        r = _run(argv)
+    except Exception as e:  # noqa: BLE001 - the agent reads this line, never a traceback
+        r = _fail("WRITE_FAILED", type(e).__name__)
+    line = json.dumps(r, ensure_ascii=False)
+    try:
+        line.encode(sys.stdout.encoding or "utf-8")
+    except UnicodeEncodeError:  # a console code page without these characters: same JSON, escaped
+        line = json.dumps(r)
+    print(line)
     return 0 if r.get("ok") else 1
 
 

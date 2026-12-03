@@ -12,8 +12,10 @@
 
 Run: cd blave-agent && .venv/bin/python tests/check_strat_folders.py
 """
+import contextlib
 import http.server
 import importlib
+import io
 import json
 import os
 import shutil
@@ -266,6 +268,51 @@ for ans in ((500, None, None), (503, {"error_code": "READ_FAILED"}, None), (401,
     reset(lambda n, b, a=ans: a)
     r = SF.apply([{"op": "create", "name": "a"}])
     check(r.get("code") == "WRITE_FAILED" and len(API_HITS) == 1, f"④ api {ans[0]} 不是 busy → 不重送", (r, len(API_HITS)))
+# ⑨ 非 UTF-8 檔名(雲端 Linux 的 listdir 給出孤立代理字元)與 main 的最後防線
+real_extract = SF._extract
+SF._extract = lambda path, fb: (dict(real_extract(path, fb), key="bad\udcff") if fb == "eth" else real_extract(path, fb))
+reset(lambda n, b: (200, {"strat_groups": GROUPS}, None))
+r = SF.show()
+ok_json = True
+try:
+    json.dumps(r, ensure_ascii=False).encode("utf-8")
+except UnicodeEncodeError:
+    ok_json = False
+check(ok_json and "bad\udcff" not in [x["key"] for x in r.get("strategies", [])], "⑨ 非 UTF-8 鍵的策略不列出,show 照樣印得出來", r.get("strategies"))
+reset(lambda n, b: (200, {"strat_groups": GROUPS}, None))
+r = SF.apply([{"op": "assign", "folder": "台股", "strategies": ["btc_trend"]}])
+check(r.get("ok") is True and API_HITS and "bad\udcff" not in (API_HITS[0]["body"] or {}).get("known", []),
+      "⑨ 非 UTF-8 鍵不進 known,apply 照常送出", (r, API_HITS[:1]))
+SF._extract = real_extract
+real_run = SF._run
+
+
+def _boom(argv):
+    raise RuntimeError("x")
+
+
+SF._run = _boom
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = SF.main(["show"])
+lines = buf.getvalue().strip().splitlines()
+check(rc == 1 and len(lines) == 1 and json.loads(lines[0]).get("code") == "WRITE_FAILED", "⑨ 底下丟例外 → 仍是一行 JSON WRITE_FAILED", lines)
+SF._run = lambda argv: {"ok": True, "view": "cloud", "where": SF.WHERE["cloud"], "strat_groups": {"folders": [{"name": "台股"}]}}
+raw = io.BytesIO()
+out = io.TextIOWrapper(raw, encoding="ascii")
+with contextlib.redirect_stdout(out):
+    rc = SF.main(["show"])
+out.flush()
+lines = raw.getvalue().decode("ascii").strip().splitlines()
+check(rc == 0 and len(lines) == 1 and json.loads(lines[0])["strat_groups"]["folders"][0]["name"] == "台股",
+      "⑨ 終端機編碼印不出中文 → 同一份成功結果改用跳脫字元,不當成失敗", lines)
+SF._run = real_run
+
+# ⑩ 字句照設計師定稿
+check(SF.SAY["SHELL_TOO_OLD"].endswith("Don\u2019t say updating fixes it.") and "{n}" in SF.SAY["FOLDERS_FULL"]
+      and "{name}" in SF.SAY["AMBIGUOUS_FOLDER"] and set(SF.WHERE) == {"cloud", "local"},
+      "⑩ SHELL_TOO_OLD 尾巴保留防守句、佔位符留給 agent 填")
+
 reset(lambda n, b: (time.sleep(0.5), (200, {"strat_groups": GROUPS}, None))[1])
 SF.API_TIMEOUT_S, saved = 0.1, SF.API_TIMEOUT_S
 r = SF.apply([{"op": "create", "name": "a"}])
