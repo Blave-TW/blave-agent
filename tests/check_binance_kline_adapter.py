@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.pop('BLAVE_KLINE_SOURCE', None)
 import pandas as pd
 from lib import data as d
+_real_binance_get = d._binance_get   # the stand-ins below replace it
 
 fails = 0
 def check(cond, msg):
@@ -106,5 +107,63 @@ d.fetch_kline_batch(['BTC/USDT', 'ETHUSDT'], '1h', '2024-01-01', None, {})
 check(took == ['binance', 'binance'], f'batch fans out per symbol — {took}')
 os.environ.pop('BLAVE_KLINE_SOURCE')
 
+
+# ── _binance_get's refusals (spec desktop-error-reports-fixes-2026-12-02 §3.2 / §3.3) ─────────
+import requests
+from lib import error_report as E
+
+
+def _answer(status, body):
+    r = requests.Response()
+    r.status_code, r._content, r.url = status, body.encode(), 'https://fapi.binance.com/fapi/v1/klines'
+    return r
+
+
+def _raised(status, body):
+    """(exception, number of GETs) for one _binance_get against a canned answer."""
+    sent = []
+    real = d.requests.get
+    d.requests.get = lambda *a, **k: (sent.append(1), _answer(status, body))[1]
+    try:
+        _real_binance_get('https://fapi.binance.com/fapi/v1/klines', {'symbol': 'BTCUSDT'})
+        return None, len(sent)
+    except Exception as e:  # noqa: BLE001
+        return e, len(sent)
+    finally:
+        d.requests.get = real
+
+
+e451, n451 = _raised(451, '{"code":0,"msg":"Service unavailable from a restricted location"}')
+check(isinstance(e451, d.BinanceUnavailable) and isinstance(e451, requests.HTTPError)
+      and e451.response is not None and e451.response.status_code == 451,
+      f'451 → BinanceUnavailable (an HTTPError carrying the response) — {type(e451).__name__}')
+check(n451 == 1, f'451 is not retried — {n451} request(s)')
+check('restricted location' in str(e451) and 'another Binance host' in str(e451),
+      f'451 message tells the agent why and not to look elsewhere — {e451}')
+check(E.record(e451, e451.__traceback__) is None, '451 → error_report.record() returns None')
+
+e1121, n1121 = _raised(400, '{"code":-1121,"msg":"Invalid symbol."}')
+check(isinstance(e1121, d.BinanceSymbolNotFound) and isinstance(e1121, LookupError) and n1121 == 1,
+      f'400 -1121 → BinanceSymbolNotFound (a LookupError), one request — {type(e1121).__name__}, {n1121}')
+check(isinstance(e1121, requests.HTTPError) and '"code":-1121' in str(e1121).replace(' ', ''),
+      'still an HTTPError carrying the body: paper_data._binance_last matches "code":-1121 on it')
+check(E.record(e1121, e1121.__traceback__) is None, '-1121 → error_report.record() returns None')
+e1100, _ = _raised(400, '{"code":-1100,"msg":"Illegal characters found in parameter."}')
+check(type(e1100) is requests.HTTPError and 'binance code=-1100' in str(e1100),
+      f'another 400 stays a plain HTTPError with the code outside the braces — {e1100}')
+check(E.record(e1100, e1100.__traceback__) is not None, 'another 400 is still recorded (worth seeing)')
+from lib import paper_data as _pd
+_real_bg = d._binance_get
+d._binance_get = _real_binance_get
+_rg = d.requests.get
+d.requests.get = lambda *a, **k: _answer(400, '{"code":-1121,"msg":"Invalid symbol."}')
+try:
+    _pd._binance_last('NOPEUSDT')
+    _nl = None
+except Exception as e:  # noqa: BLE001
+    _nl = e
+finally:
+    d.requests.get, d._binance_get = _rg, _real_bg
+check(type(_nl).__name__ == '_NotListed', f'paper_data._binance_last still reads -1121 as not listed — {type(_nl).__name__}')
 print('FAILED' if fails else 'ALL PASS')
 sys.exit(1 if fails else 0)

@@ -169,6 +169,21 @@ refused = _report.ReportRefused("publish() refused crypto-market-20261121: 7 pro
 ok("5 the real lib.report.ReportRefused is still a ValueError (callers catching ValueError keep working)",
    isinstance(refused, ValueError))
 ok("5 ReportRefused raised from lib → no record", rec(lambda: runner.run(lambda d: (_ for _ in ()).throw(refused))) is None)
+# Binance's 451 (spec desktop-error-reports-fixes-2026-12-02 §3.2): the network's location, nothing in lib to fix
+from lib import data as _data  # noqa: E402
+# load_pack (spec desktop-error-reports-fixes-2026-12-02 §3.8): publish('<id never built>') is the agent's to fix
+from lib import report_templates as _T  # noqa: E402
+E.WORKSPACE, saved_ws = REPO, E.WORKSPACE   # the real lib/report_templates.py counts as ours
+ok("5 publish('<an id never built>') → no record", rec(lambda: _T.publish("never-built-20260101", {"lead": "x"})) is None)
+ok("5 …positive control: a lib error on the same path (publish(None) → AttributeError) is recorded",
+   rec(lambda: _T.publish(None, {"lead": "x"})) is not None)
+E.WORKSPACE = saved_ws
+ok("5 BinanceUnavailable is expected", "BinanceUnavailable" in E.EXPECTED)
+ok("5 BinanceSymbolNotFound is expected", "BinanceSymbolNotFound" in E.EXPECTED)
+ok("5 BingXBusy is expected", "BingXBusy" in E.EXPECTED)
+blocked = _data.BinanceUnavailable("451", response=None)
+ok("5 the real lib.data.BinanceUnavailable raised from lib → no record",
+   rec(lambda: runner.run(lambda d: (_ for _ in ()).throw(blocked))) is None)
 with open(os.path.join(REPO, "lib", "report_templates.py"), encoding="utf-8") as f:
     tpl = f.read()
 ok("5 publish()'s refusal raises ReportRefused", "raise _report.ReportRefused(_refusal(pack, problems))" in tpl

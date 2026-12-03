@@ -133,6 +133,34 @@ for status, body, want, label in ((401, "unauthorized", D.DataAccessError, "401"
     e = outcome(D._retry_get, D.BASE + "/x", headers=KEY)
     check(type(e) is want, f"desktop schedule, {label}: {want.__name__}")
 os.environ.pop("BLAVE_SCHEDULED_RUN")
+# 422 ERR001 (spec desktop-error-reports-fixes-2026-12-02 §3.5): a token_or_api_plan_required route
+# without both key headers — any machine, any turn → DataAccessError naming the headers, not recorded.
+from lib import error_report as _E  # noqa: E402
+for _hdrs, _label in (({}, "headers={}"), ({"api-key": "", "secret-key": ""}, "two empty keys"),
+                      ({"api-key": "k"}, "api-key only")):
+    D.requests.get = lambda url, *a, **k: R(422, '{"error_code": "ERR001", "error": "Token is invalid or expired."}')
+    e = outcome(D._retry_get, D.BASE + "/x", headers=_hdrs)
+    check(type(e) is D.DataAccessError and "api-key" in str(e) and "secret-key" in str(e)
+          and _E.record(e, e.__traceback__) is None, f"422 ERR001, {_label}: DataAccessError naming the headers, not recorded")
+class _Sent:
+    def __init__(self, headers):
+        self.headers = headers
+def _r422(headers):
+    r = R(422, '{"error_code": "ERR001", "error": "Token is invalid or expired."}')
+    r.request = _Sent(headers)   # requests.Response.request.headers: what actually went out
+    return r
+D.requests.get = lambda url, *a, headers=None, **k: _r422(headers or {})
+e = outcome(D._retry_get, D.BASE + "/x", headers=KEY)
+check(type(e) is D.requests.HTTPError and "ERR001" in str(e),
+      "422 ERR001 with both keys sent: raw HTTPError (not 'headers missing' — the api changed, keep it visible)")
+e = outcome(D._retry_get, D.BASE + "/x", headers={"api-key": "k", "secret-key": ""})
+check(type(e) is D.DataAccessError, "422 ERR001 with an empty secret-key sent (request headers seen): DataAccessError")
+D.requests.get = lambda url, *a, **k: R(422, '{"error": "start must not be after end"}')
+e = outcome(D._retry_get, D.BASE + "/x", headers=KEY)
+check(type(e) is D.requests.HTTPError, "another 422 from Blave: raw HTTPError as before")
+D.requests.get = lambda url, *a, **k: R(422, '{"code": "ERR001"}')
+e = outcome(D._retry_get, "https://open-api.bingx.com/x", params={})
+check(type(e) is D.requests.HTTPError, "422 ERR001 from a non-Blave host: raw HTTPError")
 # Own-key chat turn: the shell leaves BLAVE_DATA_ACCESS unset (dataAccess "own"); a dead key is
 # the user's own problem to see, not "no balance / not signed in".
 D.requests.get = lambda url, *a, **k: R(401, "unauthorized")

@@ -102,7 +102,7 @@ Asked for strategy ideas from the web (incl. the app prompt 「上網幫我找 3
 
 ## Blave API Headers
 
-`lib/data.py` functions take a `headers` dict — the runner builds it; anywhere else (one price, a quick check) it is `load_dotenv()` then `{'api-key': os.environ['blave_api_key'], 'secret-key': os.environ['blave_secret_key']}`, no need to look it up; a crypto last price needs none: `fetch_binance_ticker_24h().loc['BTCUSDT', 'last']`. **NEVER use** `X-API-KEY`, `X-SECRET-KEY`, or `Authorization: Bearer ...` (403). **The base URL is ALWAYS `https://api.blave.org`** — copy it from `lib/data.py`, never from memory (`api.blave.ai` does not exist).
+`lib/data.py` functions take a `headers` dict — the runner builds it; anywhere else (one price, a quick check) it is `load_dotenv()` then `{'api-key': os.environ['blave_api_key'], 'secret-key': os.environ['blave_secret_key']}`, no need to look it up; a crypto last price needs none: `fetch_binance_ticker_24h().loc['BTCUSDT', 'last']`. **NEVER use** `X-API-KEY`, `X-SECRET-KEY`, or `Authorization: Bearer ...` (403; 422 ERR001 on routes that also take a sign-in). **The base URL is ALWAYS `https://api.blave.org`** — copy it from `lib/data.py`, never from memory (`api.blave.ai` does not exist).
 
 ## Exchange API Keys
 

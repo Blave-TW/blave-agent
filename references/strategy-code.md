@@ -230,9 +230,11 @@ short item per change, each opening onto its own lines of code. You write it whe
 change an existing strategy's code, after the LAST edit and before the backtest:
 
 1. `from lib.strategy import version_changes, write_guide`
-2. `version_changes(name)` → `{"base": n, "changes": [{"del": [[old line, text], …], "add": [[line, text], …]}, …]}`:
+2. `version_changes(name)` → `{"base": n, "changes": [{"del": [[old line, text], …], "add": [[line, text], …], "lines": [[start, end], …], "old_lines": [[start, end], …]}, …]}`:
    the file against the version your edit started from (`base` — after a restore that is the
-   restored one, not the newest). `add` carries this file's line numbers, `del` the old file's.
+   restored one, not the newest). `add` carries this file's line numbers, `del` the old file's;
+   `lines` / `old_lines` are the same lines as ranges — an item takes them as they are.
+   `base` is `None` when the strategy has no version yet: no guide, just backtest.
 3. `write_guide(name, items)` — at most 6 items, each `{"title", "body", "lines"}` plus
    `"old_lines"` when it removes lines. It raises on a bad item; fix that item and call again.
    It returns `unexplained`: changed lines no item covers.
@@ -250,10 +252,12 @@ Rules:
   better / worse / 提升 / 改善 about performance. The numbers table is the whole version
   against the whole version, not this item's effect.
 - **`lines`**: `[[start, end], …]` in this file, 1-based, the lines that hold the change —
-  copy them from `version_changes`. A removed line goes with the item that covers all the added
+  take a change's `lines` (and `old_lines`) from `version_changes` as they are; a single line n
+  is `[[n, n]]`, never `[n]`. A removed line goes with the item that covers all the added
   lines of the same change; a removal with nothing added in its place needs `old_lines` (old-file
   numbers from `del`).
-- Every item must cover a changed line (`write_guide` refuses one that does not). Changes you
+- Every item must cover a changed line (`write_guide` refuses one that does not). A line two
+  items list belongs to the first; the second then covers nothing — merge the two into one item. Changes you
   cannot describe stay uncovered: the user sees them listed as differences without a
   description. Never pad an item to cover them. `VERSION_NOTE` lines need no item.
 - **No guide** for the first version, a restore, a re-run without an edit, a fork's first

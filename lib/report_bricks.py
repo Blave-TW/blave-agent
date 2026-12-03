@@ -115,6 +115,8 @@ def _crypto_closes(b, symbols):
         except _data.DataAccessError:
             # Only when the kline source is Blave: the desktop sets BLAVE_KLINE_SOURCE=binance (public).
             raise Skip(_skip_text("日 K(BLAVE_KLINE_SOURCE 不是 binance)")) from None
+        except _data.BinanceUnavailable:
+            raise Skip("Binance 拒絕這個網路所在的地區(451),日 K 抓不到,這份產不出來。") from None
         except _data.BatchIncomplete as e:   # a report degrades; the missing coins get a note below
             klines = e.partial
         closes = {}
@@ -365,6 +367,8 @@ def _price_crypto(b, sym, bars):
                                None, b.headers)
     except _data.DataAccessError:
         raise Skip(_skip_text("日 K(BLAVE_KLINE_SOURCE 不是 binance)")) from None
+    except _data.BinanceUnavailable:
+        raise Skip("Binance 拒絕這個網路所在的地區(451),日 K 抓不到,這份產不出來。") from None
     df = T._clean_ohlc(df) if df is not None else df
     if df is None or len(df) < 2:
         raise ValueError(f"{s} 日 K 不足")

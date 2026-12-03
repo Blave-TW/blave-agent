@@ -90,6 +90,8 @@ def blob(v):
 SRC.write_text(V1, encoding="utf-8")
 check(raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [[1, 1]]}]) is not None,
       "write_guide before any version raises (v1 needs no guide)")
+_ch0 = strategy.version_changes(NAME)
+check(_ch0 == {"base": None, "changes": []}, f"version_changes before any version → base None, no changes (got {_ch0})")
 backtest()
 check("base" not in blob(1) and "guide" not in blob(1), "v1 has no base and no guide")
 
@@ -97,6 +99,16 @@ SRC.write_text(V2, encoding="utf-8")
 ch = strategy.version_changes(NAME)
 check(ch["base"] == 1 and all(j != 1 for c in ch["changes"] for j, _ in c["add"]),
       f"version_changes: base 1, the VERSION_NOTE line left out (got {ch})")
+check([(c["lines"], c["old_lines"]) for c in ch["changes"]] == [([[2, 2]], [[2, 2]]), ([[4, 5]], [[4, 4]])],
+      f"version_changes: each change carries lines / old_lines as merged ranges (got {ch['changes']})")
+res = strategy.write_guide(NAME, [{"title": f"c{k}", "body": "", "lines": c["lines"], "old_lines": c["old_lines"]}
+                                  for k, c in enumerate(ch["changes"])])
+check(res["unexplained"] == {"del": [], "add": []},
+      f"a change's lines / old_lines fed to write_guide as they are → nothing unexplained (got {res})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": [2]}])
+check(_msg is not None and "[2, 2]" in _msg, f"lines=[2] → the message shows [2, 2] (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [{"title": "x", "body": "", "lines": 2}])
+check(_msg is not None and "[[2, 2]]" in _msg, f"lines=2 → the message shows [[2, 2]] (got {_msg!r})")
 # V1 → V2 opcodes: line 2 replaced; lines 4 (STOP_PCT) → 4–5 (VOL_MA, STOP_ATR) replaced
 ATR = {"title": "ATR 週期 10 改 14", "body": "看更長的波動，轉向變少。", "lines": [[2, 2]]}
 VOL = {"title": "加上成交量濾網", "body": "量縮不進場。", "lines": [[4, 4]]}
@@ -104,6 +116,14 @@ STOP = {"title": "停損改 ATR 倍數", "body": "波動大時放寬。", "lines
 check(raises(strategy.write_guide, NAME, [dict(ATR, title="x" * 61)]) is not None, "a 61-char title raises")
 check(raises(strategy.write_guide, NAME, [ATR, {"title": "y", "body": "", "lines": [[7, 7]]}]) is not None,
       "an item covering only unchanged lines raises")
+_msg = raises(strategy.write_guide, NAME, [ATR, {"title": "y", "body": "", "lines": [[7, 7]]}])
+check(_msg is not None and "[2] cover no changed line" in _msg and "already" not in _msg
+      and "lines [[2, 2], [4, 5]]" in _msg and "old_lines [[2, 2], [4, 4]]" in _msg,
+      f"unchanged lines → says so and lists the changed lines (got {_msg!r})")
+_msg = raises(strategy.write_guide, NAME, [ATR, dict(ATR, title="同一行再列一次")])
+check(_msg is not None and "[2] list only changed lines an earlier item already lists" in _msg
+      and "merge" in _msg and "cover no changed line" not in _msg,
+      f"a line the first item already holds → 'merge into one item', not 'no changed line' (got {_msg!r})")
 check(raises(strategy.write_guide, NAME, [ATR] * 7) is not None, "a 7th item raises")
 check(raises(strategy.write_guide, NAME, [dict(ATR, lines=[[True, 2]])]) is not None, "a bool line number raises")
 
@@ -212,6 +232,8 @@ check(strategy.version_changes(NAME)["changes"] == [], "a VERSION_NOTE-only edit
 
 # rebuilt index (corrupt index.json) keeps base/guide out of the summary
 (VDIR / "index.json").write_text("{not json")
+check(raises(strategy.version_changes, NAME) is not None,
+      "version_changes on an unreadable index.json still raises (not read as 'no version yet')")
 SRC.write_text(V2, encoding="utf-8")
 backtest()
 idx5 = json.loads((VDIR / "index.json").read_text())

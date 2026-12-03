@@ -363,6 +363,10 @@ def code_hash(src_bytes):
     DISPLAY_NAME line, first 16 hex chars. Truncated because the whole entry is budgeted at
     ~200 bytes (canon §9) and 64 bits is far more than "is this file still what v<N> stored"
     needs."""
+    if not isinstance(src_bytes, (bytes, bytearray)):
+        raise TypeError("code_hash takes the file's bytes — Path(...).read_bytes(), not read_text(): text "
+                        "mode turns CRLF into LF on Windows and the hash no longer matches the file. To ask "
+                        "whether a strategy file is still version N, call lib.strategy.is_version(name, N)")
     return hashlib.sha256(_HASH_NAME_LINE_RE.sub(b'', src_bytes)).hexdigest()[:16]
 
 
@@ -370,6 +374,13 @@ def hash_matches(src_bytes, stored):
     """Is `stored` (an index entry's, a preview's, a scan's code_hash) the hash of this code?
     Either form: a stamp written before the name stopped counting is the raw hash."""
     return isinstance(stored, str) and stored in (code_hash(src_bytes), raw_code_hash(src_bytes))
+
+
+def is_version(name, n):
+    """Does strategies/<name>'s file hold exactly version n's code right now (DISPLAY_NAME aside)?
+    False when there is no version n or the index is unreadable."""
+    entry = next((v for v in list_versions(name) if v.get('n') == n), None)
+    return entry is not None and hash_matches(_source(name), entry.get('code_hash'))
 
 
 def load_index(name):
@@ -528,16 +539,30 @@ def _line_no(x):
     return isinstance(x, int) and not isinstance(x, bool)
 
 
+def _line_ranges(nums):
+    """Sorted line numbers → [[start, end], …], consecutive numbers merged."""
+    out = []
+    for n in sorted(nums):
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
 def _guide_ranges(value, top, what):
     """[[start, end], …] — 1-based, inclusive, inside a file of `top` lines."""
     if value is None or value == []:
         return []
     if not isinstance(value, list) or len(value) > GUIDE_MAX_RANGES:
-        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}")
+        one = f" (line {value} alone is [[{value}, {value}]])" if _line_no(value) else ""
+        raise ValueError(f"{what}: a list of [start, end] line ranges, at most {GUIDE_MAX_RANGES}{one} "
+                         f"— copy a change's `lines` / `old_lines` from version_changes()")
     for r in value:
         if not (isinstance(r, list) and len(r) == 2 and all(map(_line_no, r))
                 and 1 <= r[0] <= r[1] <= top):
-            raise ValueError(f"{what}: {r!r} is not a [start, end] range inside 1–{top}")
+            one = f"; a single line n is [n, n], here [{r}, {r}]" if _line_no(r) else ""
+            raise ValueError(f"{what}: {r!r} is not a [start, end] range inside 1–{top}{one}")
     return [list(r) for r in value]
 
 
@@ -571,10 +596,25 @@ def _checked_guide(old_code, new_code, items):
     """(items, unclaimed) or ValueError: the shape, then every item must own a changed line —
     an item describing something the diff does not show is worse than no item."""
     items = _guide_items(items, len(new_code.splitlines()), len(old_code.splitlines()))
-    per, rest = _claim(_changes(old_code, new_code), items)
+    changes = _changes(old_code, new_code)
+    per, rest = _claim(changes, items)
     empty = [x for x, (d, a) in enumerate(per, 1) if not d and not a]
     if empty:
-        raise ValueError(f"item(s) {empty} cover no changed line — see version_changes()")
+        added = {j for _, adds in changes for j in adds}
+        removed = {i for dels, _ in changes for i in dels}
+        def listed(it, key, changed):
+            return any(s <= n <= e for n in changed for s, e in it.get(key) or ())
+        taken = [x for x in empty if listed(items[x - 1], 'lines', added)
+                 or listed(items[x - 1], 'old_lines', removed)]
+        idle = [x for x in empty if x not in taken]
+        why = []
+        if idle:
+            why.append(f"item(s) {idle} cover no changed line")
+        if taken:
+            why.append(f"item(s) {taken} list only changed lines an earlier item already lists — a "
+                       f"line belongs to the first item that lists it; merge them into one item")
+        raise ValueError("; ".join(why) + f". Changed lines: lines {_line_ranges(added)}, "
+                         f"old_lines {_line_ranges(removed)} (version_changes())")
     return items, rest
 
 
@@ -607,12 +647,18 @@ def _source(name):
 def version_changes(name):
     """The strategy file's changed lines against its current version, numbered the way
     write_guide() takes them: {"base": n, "changes": [{"del": [[old line, text], …],
-    "add": [[line, text], …]}, …]}. VERSION_NOTE lines are left out."""
+    "add": [[line, text], …], "lines": [[start, end], …], "old_lines": [[start, end], …]}, …]}
+    — `lines` / `old_lines` are the same lines as ranges, ready for a write_guide item.
+    VERSION_NOTE lines are left out. No version yet → {"base": None, "changes": []} (the first
+    backtest needs no guide); an unreadable index still raises."""
+    if list_versions(name) == []:
+        return {'base': None, 'changes': []}
     base, old = _guide_base(name)
     new = _source(name).decode('utf-8', 'replace')
     a, b = old.splitlines(), new.splitlines()
     return {'base': base,
-            'changes': [{'del': [[i, a[i - 1]] for i in dels], 'add': [[j, b[j - 1]] for j in adds]}
+            'changes': [{'del': [[i, a[i - 1]] for i in dels], 'add': [[j, b[j - 1]] for j in adds],
+                         'lines': _line_ranges(adds), 'old_lines': _line_ranges(dels)}
                         for dels, adds in _changes(old, new)]}
 
 

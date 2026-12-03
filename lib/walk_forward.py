@@ -9,7 +9,7 @@ Usage:
     lookback_days, step_days = default_windows(total_days)   # 1095/30, 365/30 or 4:1 by length
     run_walk_forward(df, s.compute_signals, ENTRY_VALS, EXIT_VALS,
                      output_dir='strategies/<name>', row_param='ENTRY_TH',
-                     col_param='EXIT_TH', fee=fee_of(s), warmup=s.WARMUP,
+                     col_param='EXIT_TH', fee=fee_of(s), warmup=s.WARMUP,  # window axes: lambda rv, cv: max(cv)
                      current=(s.ENTRY_TH, s.EXIT_TH))
 
 Writes `strategies/<name>/wf.json` — the web workspace's 樣本外驗證 tab reads it;
@@ -75,7 +75,7 @@ import time
 
 import numpy as np
 
-from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
+from lib.param_scan import SCAN_MAX_AXIS, find_plateau, _finite_numbers, _warmup_bars, _check_kwargs, _clear_stale_tmp, _strategy_code_hash, _locate, atomic_replace
 
 # Time limit inside an agent turn (spec typec-iterate-return-floor-2026-11-27 §9.4(a)): an automatic run gets
 # WF_BUDGET_S, never more than the turn has left. The turn's wall clock is the lower of the bridges' (Telegram
@@ -399,7 +399,9 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     valid_fn          : (row_val, col_val) → bool, as in scan_grid (Type A default:
                         row > col).
     warmup            : leading bars every training slice skips — see the module
-                        docstring, point 3. Pass the strategy's WARMUP.
+                        docstring, point 3. Exactly scan_grid's: the longest rolling window
+                        in the grid — int, or callable(row_vals, col_vals) → int when a
+                        window is an axis (called once with these axes, kept for the run).
     window            : find_plateau neighbourhood radius (default 1 = 3×3).
     current           : (row_val, col_val) the strategy file holds right now.
     max_seconds       : inside an agent turn, the time limit (default WF_BUDGET_S = 300), never
@@ -446,6 +448,8 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     _finite_numbers(col_vals, 'col_vals')
     if current is not None:
         _finite_numbers(current, 'current')
+    # once, on the caller's full grid: a thinned grid below keeps this warmup
+    warmup = _warmup_bars(warmup, row_vals, col_vals)
     if len(row_vals) > SCAN_MAX_AXIS or len(col_vals) > SCAN_MAX_AXIS:
         raise ValueError(
             f"run_walk_forward: grid {len(row_vals)}×{len(col_vals)} exceeds the api limit "
@@ -459,6 +463,7 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     # One probe pass buys the bar index before the long loop: Type C only learns its
     # index from price_df, and a "資料只夠 2 輪" must not arrive ten minutes into the
     # scan. The result is reused, so the probe costs nothing.
+    _check_kwargs(compute_signals_fn, row_kw, col_kw, ('row_kw', 'col_kw'), 'run_walk_forward')
     probe_key = (cells[0][0], cells[0][2])
     t0_probe = _clock()
     probe = compute_signals_fn(data, **{row_kw: cells[0][1], col_kw: cells[0][3]})
@@ -469,6 +474,9 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     lookback_days, step_days = int(lookback_days), int(step_days)
     windows, tail_days, total_days = _run_windows(index, lookback_days, step_days, warmup)
     n_runs = len(windows)
+    train_bars = [t1 - t0 - warmup for t0, t1, _t2 in windows]
+    print(f"Walk-forward: {n_runs} runs, training window {lookback_days}d = {min(train_bars)}–"
+          f"{max(train_bars)} bars after the {warmup}-bar warmup")
 
     # runs × rows × cols, one plane per statistic — a few hundred KB at the 40×40 cap,
     # which is what lets pass 2 report the winners' training numbers without a rerun.
@@ -489,6 +497,12 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
     # scan_grid's default when no valid_fn was given and the strategy is Type A: those cells never run
     if valid_fn is None and np.ndim(probe_pos) == 1:
         cells = [c for c in cells if c[1] > c[3]]
+        if not cells:
+            raise ValueError(
+                "run_walk_forward: no combo left — with no valid_fn a Type A strategy keeps only "
+                "row > col (an entry above an exit threshold), and every cell here has row ≤ col. "
+                "Pass valid_fn, e.g. valid_fn=lambda f, sl: f < sl for a fast/slow window pair, "
+                "or valid_fn=lambda r, c: True")
     # The estimate needs one cell priced over every training window, not just the probe's signals: on a big
     # universe the pricing is most of the cost. A probe cell the Type A default skips is not that cell.
     measured = None
@@ -564,17 +578,23 @@ def run_walk_forward(data, compute_signals_fn, row_vals, col_vals, output_dir,
         price_cell(i, j, result)
     result = None
 
+    # A run where no computed combo traded or held a position has nothing to pick from.
+    empty = [k for k in range(n_runs) if not np.isfinite(g_sharpe[k]).any()]
+    if empty:
+        bars = ", ".join(f"run {k + 1}: {train_bars[k]}" for k in empty[:8]) + (" …" if len(empty) > 8 else "")
+        units = (f"warmup is counted in bars ({warmup}), lookback_days in calendar days ({lookback_days}).")
+        if len(empty) == n_runs:
+            raise ValueError(
+                f"run_walk_forward: none of the {len(cells)} combos computed traded or held a position in "
+                f"any of the {n_runs} training windows (bars left after warmup — {bars}). The scan ranges "
+                f"never trigger on this data: move or widen row_vals / col_vals. {units}")
+        raise ValueError(
+            f"run_walk_forward: run(s) {[k + 1 for k in empty]} — none of the {len(cells)} combos computed "
+            f"entered or held a position in that training window (bars left after warmup — {bars}); the "
+            f"other runs did. The strategy sat flat through that stretch for every combo. {units}")
     picks = []
     for k in range(n_runs):
-        try:
-            best_idx, _nbr, _br, _bc, _nbr_sharpe = find_plateau(
-                g_sharpe[k], row_vals, col_vals, window)
-        except ValueError as e:
-            # The usual cause is a training window too short to trade in, not a
-            # broken grid: lookback minus warmup leaves a handful of bars.
-            raise ValueError(f"walk_forward: run {k + 1} has no usable training window — "
-                             f"training window {lookback_days}d minus warmup {warmup} bars may be "
-                             f"too short to produce a trade; lengthen lookback_days ({e})") from e
+        best_idx, _nbr, _br, _bc, _nbr_sharpe = find_plateau(g_sharpe[k], row_vals, col_vals, window)
         picks.append((int(best_idx[0]), int(best_idx[1])))
 
     # ── pass 2: recompute the winners only, stitch their test windows ────────────

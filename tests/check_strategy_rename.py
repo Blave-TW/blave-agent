@@ -223,6 +223,20 @@ for era in ("new", "legacy"):
     check(index(NAME)["counter"] == 2 and index(NAME)["current"] == 1,
           f"[{era}] …and its re-run mints nothing, current stays 1")
 
+# ── is_version / code_hash(str)(spec desktop-error-reports-fixes-2026-12-02 §3.7) ─────────
+for era in ("new", "legacy"):
+    check(strategy.is_version(f"rst_{era}", 1) and not strategy.is_version(f"rst_{era}", 2)
+          and not strategy.is_version(f"rst_{era}", 99),
+          f"[{era}] is_version: the restored file is v1 (renamed or not), not v2, no v99")
+run("isver", "backtest", src("甲", "v1"))
+legacy("isver")
+check(strategy.is_version("isver", 1), "is_version: an entry still holding the raw-era hash matches too")
+path_of("rst_new").write_text(path_of("rst_new").read_text(encoding="utf-8") + "\nY = 2\n", encoding="utf-8")
+check(not strategy.is_version("rst_new", 1), "is_version: an edit after the restore → no longer v1")
+e = _try(lambda: strategy.code_hash("A = 1\n"))
+check(isinstance(e, TypeError) and "read_bytes()" in str(e) and "is_version" in str(e),
+      f"code_hash(str) → TypeError pointing at read_bytes() / is_version (got {e!r})")
+
 # ── rename() itself ───────────────────────────────────────────────────────────
 NAME = "edit"
 p = path_of(NAME)

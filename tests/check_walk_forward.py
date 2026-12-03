@@ -249,6 +249,40 @@ except ValueError as e:
     check(str(WF_MIN_RUNS) in str(e) and "輪" in str(e), f"少於 {WF_MIN_RUNS} 輪要 raise 並講清楚只夠幾輪")
 check(not os.path.exists(os.path.join(short_dir, "wf.json")), "輪數不足時不寫 wf.json")
 
+# ── 訓練窗全空的訊息講事實(spec desktop-error-reports-fixes-2026-12-02 §2.2) ─────────
+def _wf_err(fn, rows, cols, **kw):
+    d = tempfile.mkdtemp(prefix="wf-empty-", dir=os.environ.get("SCRATCHPAD") or None)
+    try:
+        run_walk_forward(df, fn, rows, cols, d, row_param="A", col_param="B", fee=0.0005,
+                         lookback_days=LOOKBACK, step_days=STEP, **kw)
+        return None, d
+    except ValueError as e:
+        return str(e), d
+_n = []
+def _sma_counted(dfx, fast=5, slow=20):
+    _n.append(1)
+    f = dfx["Close"].rolling(int(fast)).mean()
+    return (f > dfx["Close"].rolling(int(slow)).mean()).astype(float)
+_msg, _d = _wf_err(_sma_counted, [3, 5, 8], [10, 20, 30], row_kw="fast", col_kw="slow", warmup=30)
+check(_msg is not None and "valid_fn" in _msg and "lookback_days" not in _msg and len(_n) == 1
+      and not os.path.exists(os.path.join(_d, "wf.json")),
+      f"窗長軸沒傳 valid_fn → 第一階段前就丟、點名 valid_fn、不怪 lookback_days → {_msg!r}, {len(_n)} 次")
+FLAT = (df.index >= df.index[100]) & (df.index <= df.index[450])
+def _flat_mid(dfx, entry_th=0.0, exit_th=0.0):
+    sig = compute_signals(dfx, entry_th, exit_th)
+    sig[FLAT] = 0.0
+    return sig
+_msg, _d = _wf_err(_flat_mid, ENTRY_VALS, EXIT_VALS, warmup=WARMUP)
+check(_msg is not None and "run(s) [2, 3, 4]" in _msg and f"run 3: {LOOKBACK - WARMUP}" in _msg
+      and f"run 4: {LOOKBACK - WARMUP}" in _msg and "calendar days" in _msg
+      and not os.path.exists(os.path.join(_d, "wf.json")),
+      f"中間一段全空手 → 列出輪號與扣暖機後剩幾根 → {_msg!r}")
+def _never(dfx, entry_th=0.0, exit_th=0.0):
+    return pd.Series(0.0, index=dfx.index)
+_msg, _ = _wf_err(_never, ENTRY_VALS, EXIT_VALS, warmup=WARMUP)
+check(_msg is not None and "any of the 7 training windows" in _msg and "row_vals / col_vals" in _msg,
+      f"每輪都空 → 講掃描範圍 → {_msg!r}")
+
 # ── 整數 numpy 軸(SMA 長度)+ valid_fn:寫檔前要轉成原生型別 ─────────────────
 def compute_sma(dfx, fast=5, slow=20):
     f = dfx["Close"].rolling(int(fast)).mean()
@@ -506,5 +540,50 @@ for v in (0, -5, "300"):
 check(all(bad), f"max_seconds 傳 0、負數、字串 → ValueError → {bad}")
 if _wfm_clock0 is not None:
     _wfm._clock = _wfm_clock0
+
+
+# ── warmup: int or callable, same as scan_grid (spec walk-forward-warmup-2026-12-02 §4) ──
+def _wf_doc(warmup, fn=compute_signals):
+    d = tempfile.mkdtemp(dir=tmp)
+    out = json.load(open(run_walk_forward(df, fn, ENTRY_VALS, EXIT_VALS, d, row_param="ENTRY_TH",
+                                          col_param="EXIT_TH", fee=0.0005, lookback_days=LOOKBACK,
+                                          step_days=STEP, warmup=warmup, current=(0.002, 0.0))))
+    out.pop("generated_at")
+    return out
+_seen = []
+def _wu(rv, cv):
+    _seen.append((list(rv), list(cv)))
+    return WARMUP
+_int_doc = _wf_doc(WARMUP)
+check(_wf_doc(_wu) == _int_doc, "warmup 傳函式 → wf.json 跟傳整數一樣(generated_at 除外)")
+check(_seen == [(ENTRY_VALS, EXIT_VALS)], f"函式只呼叫一次、收到整條軸 → {_seen}")
+check(_wf_doc(float(WARMUP)) == _int_doc, f"warmup={float(WARMUP)} 跟 {WARMUP} 結果一樣")
+for _bad, _label in ((-1, "-1"), (True, "True"), ("x", "'x'"), (lambda rv, cv: None, "回傳 None 的函式")):
+    _calls = []
+    def _counted(d, entry_th=0.0, exit_th=0.0):
+        _calls.append(1)
+        return compute_signals(d, entry_th, exit_th)
+    try:
+        _wf_doc(_bad, _counted)
+        _err = None
+    except ValueError as e:
+        _err = str(e)
+    check(_err is not None and "warmup" in _err and not _calls,
+          f"warmup={_label} → ValueError 點名 warmup、compute_signals 0 次 → {_err!r}, {len(_calls)} 次")
+
+
+# ── row_kw / col_kw 對不上 compute_signals 的參數名:probe 前就丟(spec desktop-error-reports-fixes §2.5) ──
+_calls = []
+def _named(dfx, ENTRY=0.0, EXIT=0.0):
+    _calls.append(1)
+    return compute_signals(dfx, ENTRY, EXIT)
+try:
+    _wf_doc(WARMUP, _named)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "row_kw" in _err and "'entry_th'" in _err and not _calls,
+      f"忘了傳 row_kw → ValueError 點名 row_kw、compute_signals 0 次 → {_err!r}")
+check(_wf_doc(WARMUP, lambda d, **kw: compute_signals(d, **kw)) == _int_doc, "lambda d, **kw: 照常通過、結果不變")
 
 print("all checks passed" if not fails else f"FAILED: {fails}"); sys.exit(1 if fails else 0)

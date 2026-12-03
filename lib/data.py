@@ -119,6 +119,26 @@ def _desktop_denied(r):
         raise DataAccessError(_NO_ACCESS_MSG)
 
 
+_NO_KEY_HEADERS_MSG = (
+    "Blave answered 422 ERR001: this request carried no api-key / secret-key headers, so it was "
+    "read as a sign-in that is not there. Pass headers built as AGENTS.md › Blave API Headers says: "
+    "load_dotenv(), then {'api-key': os.environ['blave_api_key'], 'secret-key': "
+    "os.environ['blave_secret_key']}. If .env holds no Blave key, this turn has no Blave data: stop "
+    "here, do not look for credentials anywhere else.")
+
+
+def _no_key_headers(r):
+    """A Blave route that also takes a sign-in (token_or_api_plan_required) answers a request
+    without both key headers 422 ERR001 "Token is invalid or expired." — say what is missing.
+    Both keys sent and still 422 ERR001: not that case — the raw HTTPError stays visible."""
+    if r.status_code != 422 or 'ERR001' not in r.text:
+        return
+    sent = getattr(getattr(r, 'request', None), 'headers', None) or {}
+    if sent.get('api-key') and sent.get('secret-key'):
+        return
+    raise DataAccessError(_NO_KEY_HEADERS_MSG)
+
+
 def _note_clock(r, t0, t1):
     """The api's Date header against this machine's clock (lib/tw_clock: a clock minutes off
     holds Taiwan futures entries). A workspace without the module skips it."""
@@ -167,6 +187,7 @@ def _retry_get(url, max_retries=6, _method='get', _body_on_5xx=False, **kwargs):
         if r.status_code != 429 and r.status_code < 500:
             if blave:
                 _desktop_denied(r)
+                _no_key_headers(r)
             try:
                 r.raise_for_status()
             except requests.HTTPError as exc:
@@ -201,6 +222,12 @@ def _next_month(ym):
     """'2022-01' → '2022-02', '2022-12' → '2023-01'"""
     y, m = int(ym[:4]), int(ym[5:7])
     return f'{y+1}-01' if m == 12 else f'{y}-{m+1:02d}'
+
+
+def _ymd(value):
+    """A date, datetime or Timestamp → 'YYYY-MM-DD'; anything else (str, None) unchanged —
+    the cache helpers slice start / end as strings."""
+    return value.strftime('%Y-%m-%d') if hasattr(value, 'strftime') else value
 
 
 def _iter_months(start_str, end_str):
@@ -500,6 +527,7 @@ def _extend_cache_monthly(prefix, params, fetch_raw_fn, start, end,
     Daily-frequency prefixes listed in _SINGLE_FILE_PREFIXES are routed to the
     one-file-per-id layout (_extend_cache_single) — same contract, same return.
     """
+    start, end = _ymd(start), _ymd(end)
     if prefix in _SINGLE_FILE_PREFIXES:
         if empty_marker_ttl_hours is not None:
             raise ValueError(f'{prefix}: empty_marker_ttl_hours is monthly-layout only')
@@ -1435,6 +1463,16 @@ _BINGX_PAGE = 1000
 _EPOCH = datetime(1970, 1, 1)
 
 
+# BingX's "busy" codes (HTTP 200, the code in the body): 100410 rate limit, 100500 internal error —
+# the same pair lib/order_bingx.py RETRYABLE_CODES retries. Waits before each retry of the page.
+_BINGX_BUSY_CODES = (100410, 100500)
+_BINGX_BUSY_WAITS = (2, 4, 8)
+
+
+class BingXBusy(RuntimeError):
+    """BingX kept answering 100410 (rate limit) / 100500 after every retry — not a bug in lib."""
+
+
 def _fetch_bingx_kline_raw(symbol, interval, start, end):
     bx_interval = _BINGX_INTERVALS.get(interval)
     if bx_interval is None:
@@ -1447,11 +1485,20 @@ def _fetch_bingx_kline_raw(symbol, interval, start, end):
 
     rows, cursor_ms, prev_oldest = [], end_ms, None
     while cursor_ms > start_ms:
-        r = _retry_get(f'{_BINGX_BASE}/openApi/swap/v3/quote/klines', params={
-            'symbol': symbol, 'interval': bx_interval,
-            'startTime': start_ms, 'endTime': cursor_ms, 'limit': _BINGX_PAGE,
-        }, timeout=30)
-        body = r.json()
+        for wait in (*_BINGX_BUSY_WAITS, None):
+            r = _retry_get(f'{_BINGX_BASE}/openApi/swap/v3/quote/klines', params={
+                'symbol': symbol, 'interval': bx_interval,
+                'startTime': start_ms, 'endTime': cursor_ms, 'limit': _BINGX_PAGE,
+            }, timeout=30)
+            body = r.json()
+            if body.get('code') not in _BINGX_BUSY_CODES or wait is None:
+                break
+            print(f"  BingX kline code={body.get('code')} — retrying the page in {wait}s")
+            time.sleep(wait)
+        if body.get('code') in _BINGX_BUSY_CODES:
+            raise BingXBusy(f"BingX kline {symbol} {bx_interval}: still code={body.get('code')} "
+                            f"({body.get('msg')}) after {len(_BINGX_BUSY_WAITS)} retries — BingX is "
+                            f"throttling; run it again in a minute")
         # BingX signals errors in the body with HTTP 200, so raise_for_status
         # inside _retry_get sees nothing. Fail loud rather than return a short
         # series that looks like "the contract just has no history there".
@@ -1727,6 +1774,21 @@ _BINANCE_INFLIGHT = threading.BoundedSemaphore(10)
 _BINANCE_INTERVALS = {**_BINGX_INTERVALS, **{v: v for v in _BINGX_INTERVALS.values()}}
 
 
+class BinanceUnavailable(requests.HTTPError):
+    """Binance answered 451: it refuses requests from where this network is. Not a bug and not
+    transient — no retry, no other host or key gets past it."""
+
+
+class BinanceSymbolNotFound(requests.HTTPError, LookupError):
+    """Binance has no such symbol (400, body code -1121 "Invalid symbol."). Still an HTTPError
+    with the body in its text: lib/paper_data._binance_last matches '"code":-1121' on it."""
+
+
+_BINANCE_451_MSG = ("Binance refuses requests from where this network is (HTTP 451, restricted location). "
+                    "Retrying will not help; do not try another Binance host or API key. Tell the user "
+                    "Binance market data cannot be reached from this network.")
+
+
 def _binance_get(url, params, max_retries=6, timeout=30, max_wait=None):
     """GET a public Binance endpoint, honouring Retry-After on 429/418.
 
@@ -1759,12 +1821,25 @@ def _binance_get(url, params, max_retries=6, timeout=30, max_wait=None):
                 break   # a caller that cannot wait (a report brick) gives up instead
             time.sleep(min(wait, 300 if max_wait is None else max_wait))
             continue
+        if r.status_code == 451:
+            raise BinanceUnavailable(_BINANCE_451_MSG, response=r)
         try:
             r.raise_for_status()
         except requests.HTTPError as exc:
             # Binance puts the reason in the body ({"code":-1121,"msg":"Invalid
-            # symbol."}); raise_for_status() alone would say only "400".
-            raise requests.HTTPError(f'{exc} — {r.text[:200]}', response=r) from exc
+            # symbol."}); raise_for_status() alone would say only "400". The code also
+            # goes outside the braces: an error report scrubs {…} bodies.
+            try:
+                code = r.json().get('code')
+            except (ValueError, AttributeError):
+                code = None
+            if code == -1121:
+                raise BinanceSymbolNotFound(
+                    f"Binance has no symbol {params.get('symbol') or params.get('symbols') or ''} "
+                    f"(binance code=-1121) — check the ticker; it may be delisted or not a USDT-M perp. "
+                    f"{r.text[:200]}", response=r) from exc
+            where = f' binance code={code}' if code is not None else ''
+            raise requests.HTTPError(f'{exc}{where} — {r.text[:200]}', response=r) from exc
         return r
     r.raise_for_status()
     return r
@@ -5507,6 +5582,7 @@ def _fetch_batch_cached(prefix, batch_url, id_param_name, raw_fn, parse_fn, ids,
     bulk_endpoint                                  台股 /bulk name: phase 1's delta comes from one
                                                    whole-market request when to_extend is large
     """
+    start, end = _ymd(start), _ymd(end)
     results, uncached = {}, []
 
     single = prefix in _SINGLE_FILE_PREFIXES

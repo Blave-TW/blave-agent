@@ -167,6 +167,32 @@ check(np.allclose(res["grid"], full, equal_nan=True), "真 scan_grid:延伸後�
       (res["row_vals"], res["col_vals"]))
 check(res["evaluated"] >= int(np.count_nonzero(~np.isnan(res["grid"]))), "真 scan_grid:evaluated ≥ 最後網格格數")
 
+# ── warmup 三個入口同一套解析(spec walk-forward-warmup-2026-12-02 §4) ─────────────────
+_kw = dict(row_param='fast', col_param='slow', fee=0.0005, valid_fn=lambda f, s_: f < s_)
+for _bad in (-5, True, "x", float("nan")):
+    try:
+        _real_scan_grid(df, sig, rows, colv, warmup=_bad, **_kw)
+        _err = None
+    except ValueError as e:
+        _err = str(e)
+    check(_err is not None and "warmup" in _err, f"scan_grid(warmup={_bad!r}) → ValueError 點名 warmup", _err)
+try:
+    scan_until_interior(df, sig, rows, colv, warmup=-5, current=(3, 12), **_kw)
+    _err = None
+except ValueError as e:
+    _err = str(e)
+check(_err is not None and "warmup" in _err, "scan_until_interior(warmup=-5) → ValueError", _err)
+_seen = []
+def _wu(rv, cv):
+    _seen.append((rv, cv))
+    return max(cv)
+check(np.array_equal(_real_scan_grid(df, sig, rows, colv, warmup=_wu, **_kw),
+                     _real_scan_grid(df, sig, rows, colv, warmup=max(colv), **_kw), equal_nan=True)
+      and _seen == [(rows, colv)], "scan_grid(warmup=lambda rv, cv: max(cv)) = 傳整數的網格、函式收到兩條軸", _seen)
+check(np.array_equal(_real_scan_grid(df, sig, rows, colv, warmup=13.2, **_kw),
+                     _real_scan_grid(df, sig, rows, colv, warmup=14, **_kw), equal_nan=True),
+      "scan_grid(warmup=13.2) 無條件進位 = 14")
+
 # ── (d) 舊 extend_axis 行為不變 ───────────────────────────────────────────────────
 check(extend_axis([0.5, 0.75, 1.0, 1.25], 'hi') == [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5], "extend_axis hi 預設 5 格")
 check(extend_axis([20, 30, 40], 'lo', floor=1) == [10, 20, 30, 40], "extend_axis floor=1 照舊")
