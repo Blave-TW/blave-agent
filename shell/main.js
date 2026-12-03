@@ -3990,11 +3990,14 @@ function replyTitleOf(raw) {
   const g = replyGraphemes(s);
   return !s ? "Blave" : g.length > 60 ? g.slice(0, 60).join("").trimEnd() + "…" : s;
 }
-// 畫面交來的對話標題(固定觸發句那種「名稱 · 功能」;畫面算得出、主行程算不出):合格才用,不合格回 null 照舊讀 DB
+// 畫面交來的對話標題(固定觸發句那種「名稱 · 功能」;畫面算得出、主行程算不出)。控制字元、雙向控制與零寬字元拿掉;
+// 超過 60 個字形截斷接「…」(同 replyTitleOf),不退回原句:長策略名的固定句一退回就又是那句原句。不是字串、空的、長得離譜才回 null 讀 DB
 function replyTitleFrom(raw) {
-  if (typeof raw !== "string") return null;
-  const s = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
-  return s && s.length <= 400 && replyGraphemes(s).length <= 60 ? s : null;
+  if (typeof raw !== "string" || raw.length > 4000) return null;
+  const s = raw.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  const g = replyGraphemes(s);
+  return g.length > 60 ? g.slice(0, 60).join("").trimEnd() + "…" : s;
 }
 function replyTitle(sid) {
   const db = sessionDb(true); if (!db) return replyTitleOf("");

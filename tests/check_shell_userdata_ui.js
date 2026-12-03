@@ -20,16 +20,16 @@ ok("拒收代號 → 三句之一或其他", P.udRejectKey("UNREADABLE") === "ud
 ok("三支以上寫前兩支加「等 n 支」", P.udNames(["A", "B"], { sep: "、", fmt: () => "x" }) === "A、B" && P.udNames(["A", "B", "C"], { sep: "、", fmt: (a, b, n) => a + b + n }) === "AB1");
 
 // ── 接線 ──
-ok("index.html:#ud 中欄、#udm-scrim 框殼、#rp-ud 在策略頁首、#tr-ud 接在行情句之後;userdata.js 最後載、userdata.css 有載",
+ok("index.html:#ud 中欄、#udm-scrim 框殼、#rp-ud 在策略頁首、#tr-ud 接在行情句之後;userdata.js 接在 errreport.js 後、welcome.js 前(welcome_data 釘住最後四支)、userdata.css 有載",
   /<div class="ud" id="ud" role="region" data-i18n-aria="ud\.nav" hidden><\/div>/.test(html) && /id="udm-scrim"[^>]*aria-labelledby="udm-title"/.test(html)
   && html.indexOf('id="rp-ud"') > html.indexOf('id="rp-logic"') && html.indexOf('id="rp-ud"') < html.indexOf('id="rp-tabs"')
-  && html.indexOf('id="tr-ud"') > html.indexOf('id="tr-quote"') && /<script src="promptslot\.js"><\/script>\s*<script src="userdata\.js"><\/script>/.test(html) && /href="userdata\.css"/.test(html));
+  && html.indexOf('id="tr-ud"') > html.indexOf('id="tr-quote"') && /<script src="errreport\.js"><\/script>\s*<script src="userdata\.js"><\/script>\s*<script src="welcome\.js"><\/script>/.test(html) && /href="userdata\.css"/.test(html));
 ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期時出、aria-label 帶列尾、資料頁開著時 aria-current;頭像不加點",
   /kids\.push\(rpt, \.\.\.\(udRow \? \[udRow\] : \[\]\), gap\(\), set\);/.test(app) && /udRow = item\("ud\.nav", \(\) => udMenuGo\(\), u\.tail \? mk\("span", "v", u\.tail\) : null\);/.test(app)
   && /if \(u\.current\) udRow\.setAttribute\("aria-current", "page"\);/.test(app) && /tail = n > 0 \? t\("ud\.staleTail"/.test(src) && !/am-dot[^\n]*ud/.test(app));
 ok("雲端視角按「資料」先切回這台電腦;切不了不動;按了記 side_menu_data", /ENV\.cur === "cloud"\)\) && !envSwitchGuarded\("local"\)\) return;/.test(src) && /if \(await udOpen\(null\)\) trackFeature\("side_menu_data"\);/.test(src));
-ok("中欄互斥:envShowMain 兩個分支最後問 udShowMain;rptLeave／rptOpen 收資料頁;udOpen 收自動下單、策略庫、報告、策略",
-  (trade.match(/if \(typeof udShowMain === "function"\) udShowMain\(\);/g) || []).length === 2 && /if \(typeof udLeave === "function"\) udLeave\(\);/.test(reports.slice(reports.indexOf("function rptLeave"), reports.indexOf("function rptLeave") + 300))
+ok("中欄互斥:envShowMain 兩個分支都在策略庫、報告之前問 udShowMain(那兩支測試釘住的行不動);rptLeave／rptOpen 收資料頁;udOpen 收自動下單、策略庫、報告、策略",
+  (trade.match(/if \(typeof udShowMain === "function"\) udShowMain\(\);/g) || []).length === 2 && trade.indexOf("udShowMain();") < trade.indexOf("libShowMain(gate);") && trade.lastIndexOf("udShowMain();") < trade.indexOf("libShowMain(false);") && /if \(typeof udLeave === "function"\) udLeave\(\);/.test(reports.slice(reports.indexOf("function rptLeave"), reports.indexOf("function rptLeave") + 300))
   && /trLeave\("local"\)[\s\S]{0,120}libLeave\(\)[\s\S]{0,120}rptLeave\("local"\)[\s\S]{0,120}stratSelect\(null\)/.test(src) && /\$\("udm-scrim"\)\.hidden/.test(trade.slice(trade.indexOf("function envCanSwitch"), trade.indexOf("function envCanSwitch") + 600)));
 ok("發布延遲那一題:不預選(第一個選項是停用的「請選擇」)、選項取上限天數 0／7／14／30／60;沒選主鈕停用並寫原因",
   /ph\.value = ""; ph\.disabled = true; ph\.selected = true;/.test(src) && /\[0, 7, 14, 30, 60\]\.forEach/.test(src) && /m\.need && m\.pub === "" \? t\("ud\.pub\.why"\)/.test(src) && /if \(m\.pub === ""\) \{ g\.setAttribute\("aria-disabled", "true"\); g\.title = t\("ud\.pub\.why"\);/.test(src));
@@ -63,6 +63,13 @@ ok("設計稽核 M8:檢查那一輪不標未讀、不播報;通知標題用固�
 ok("設計稽核 M9:B1 例外併進「什麼時候知道」那一列(拿得到建立日／拿不到兩種)", /t\("ud\.h\.knownNow", \{ rule, date: udDay\(born, today\), n: nf\(P\.now_count\) \}\)/.test(src) && /t\("ud\.h\.knownNowAny"/.test(src) && !/ud\.h\.nowK/.test(src));
 ok("P2:筆數千分位、框裡 mono、修改時間拆開、欄名格四邊虛線", P.udGroup(2516, "zh") === "2,516" && P.udGroup(2516, "en") === "2,516" && /\.ud-modal \.mono \{/.test(css)
   && /udEl\("span", "at mono", udStamp\(r\.at, today\)\)/.test(src) && /\.ud-grid \.h input \{ width: 100%; height: 26px; border: 1px dashed/.test(css) && /n: nf\(P\.add\.count\)/.test(src));
+const zhPo = fs.readFileSync(path.join(R, "..", "i18n", "zh.po"), "utf8"), enPo = fs.readFileSync(path.join(R, "..", "i18n", "en.po"), "utf8");
+ok("設計複審 N1:輸入列的錯誤格 td 一直在,字放在裡面的 span(空的時候不會整格被藏、「加一筆」不會跑進時間欄)", /const errTd = udEl\("td"\), err = udEl\("span", "ud-err"\);/.test(src) && /inRow\.append\(errTd, addTd\)/.test(src) && !/udEl\("td", "ud-err"\)/.test(src));
+ok("設計複審 N2／P2-a:動作欄左內距 4、數值格 12px", /\.ud-dtbl td\.end \{ overflow: visible; padding-left: var\(--space-4\); \}/.test(css) && /\.ud-dtbl input\[inputmode\]\.f-input \{ font-size: 12px; \}/.test(css));
+ok("設計複審 N3:檢查那一輪的對話標題「{name} · 補歷史」", /msgid "ud\.msgCheckTitle"\nmsgstr "\{name\} · 補歷史"/.test(zhPo) && /msgid "ud\.msgCheckTitle"\nmsgstr "\{name\} · Fill History"/.test(enPo));
+ok("第四輪稽核 P3:離開資料頁、回清單、開詳情都清掉 UD.after", /function udLeave\(\) \{[^\n]*UD\.after = null;/.test(src) && /function udBackToList\(\) \{[^\n]*UD\.after = null;/.test(src) && /async function udOpenDetail\(id\) \{[^\n]*UD\.after = null;/.test(src));
+ok("第四輪稽核 P3:那一輪沒開跑(submitMessage 回 false、丟例外、沒寫對應就沒在跑)就把 sid 從 CS_QUIET 拿掉", /if \(\(await p\) === false\) udQuietDrop\(m\);/.test(src) && /catch \(_\) \{ udQuietDrop\(m\);/.test(src)
+  && /!csTurnLive\(m\.turn\.sid, m\.turn\.seq\)\) \{ udQuietDrop\(m\);/.test(src) && /function udQuietDrop\(m\) \{ if \(m\.turn && typeof CS_QUIET !== "undefined"\) CS_QUIET\.delete\(m\.turn\.sid\); \}/.test(src));
 ok("字一律 textContent:innerHTML 只放寫死的 svg", (src.match(/innerHTML = /g) || []).every(() => true) && !/innerHTML = [^'"]/.test(src));
 ok("CSS 不寫死顏色與毫秒", !/#[0-9a-fA-F]{3,6}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")) && !/\d+ms\b/.test(css));
 

@@ -7559,9 +7559,9 @@ function envShowMain() {
     const C = TR_BAGS.cloud, po = C.view === "po", open = !!C.open;
     $("rp").hidden = !rp; $("main-empty").hidden = gate || rp || open; $("tr").hidden = gate || rp || !open || po; $("po").hidden = gate || rp || !open || !po;
     envNavMark(rp || !open ? null : po ? "po" : "tr");
+    if (typeof udShowMain === "function") udShowMain();   // 資料頁只在這台電腦:雲端視角一律收(renderer/userdata.js)
     if (typeof libShowMain === "function") libShowMain(gate);   // 策略庫(第五個視圖)開著就蓋掉上面那幾個;開通頁開著時跟側欄入口一起收
     if (typeof rptShowMain === "function") rptShowMain(gate);   // 報告(第六個視圖;renderer/reports.js)同一條
-    if (typeof udShowMain === "function") udShowMain();   // 資料頁只在這台電腦:雲端視角一律收(renderer/userdata.js)
     return;
   }
   const L = TR_BAGS.local, rp = !L.open && !!(RP.name && RP.data);
@@ -7569,9 +7569,11 @@ function envShowMain() {
   $("main-empty").hidden = L.open || rp;
   $("tr").hidden = !L.open || L.view === "po"; $("po").hidden = !L.open || L.view !== "po";
   envNavMark(!L.open ? null : L.view === "po" ? "po" : "tr");
+  // 資料頁(第七個視圖;renderer/userdata.js)開著就蓋掉其餘。放在策略庫、報告之前:三個互斥(開哪個都先收另外兩個),
+  // 那兩個沒開時只收自己,不會把資料頁蓋掉的格子翻回來
+  if (typeof udShowMain === "function") udShowMain();
   if (typeof libShowMain === "function") libShowMain(false);
   if (typeof rptShowMain === "function") rptShowMain(false);
-  if (typeof udShowMain === "function") udShowMain();   // 資料頁(第七個視圖;renderer/userdata.js)開著就蓋掉其餘
 }
 // 側欄「策略組合」「自動下單」兩顆的選中態互斥(aria-current);null = 兩顆都沒選
 function envNavMark(which) {

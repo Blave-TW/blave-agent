@@ -39,9 +39,10 @@
 /* 詳情表固定欄寬(稽核 M1;欄寬寫在 colgroup):數值輸入格 84,欄距 12 */
 .ud-dtbl { table-layout: fixed; }
 .ud-dtbl td, .ud-dtbl th { overflow: hidden; }
-.ud-dtbl td.end { overflow: visible; }
+.ud-dtbl td.end { overflow: visible; padding-left: var(--space-4); }   /* 「改」／「加一筆」跟前一欄之間留 4(設計複審 N2;欄寬不加) */
 .ud-dtbl input[inputmode].f-input { width: 84px; }
 .ud-dtbl input[type="date"].f-input { font-size: 12px; padding: 0 var(--space-6); }   /* 同表格裡的 12px mono:「2026/12/02」加日曆圖示放進 136 的欄 */
+.ud-dtbl input[inputmode].f-input { font-size: 12px; }   /* 數值格跟表格裡的數字同字級(設計複審 P2-a) */
 .ud-tbl tr.ud-pubrow[hidden] { display: none; }
 .ud-editacts { display: inline-flex; align-items: center; gap: var(--space-16); }
 
