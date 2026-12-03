@@ -307,6 +307,7 @@ function resCard(it, state, still) {
     b.setAttribute("aria-label", label + (LANG === "zh" ? "：" : ": ") + it.title);   // 一欄多顆「看回測」時讀屏分得出是哪一支
     b.addEventListener("click", () => resGo(it, card));
     card.appendChild(b);
+    if (it.kind === "collect") { card._scRef = it.ref; card._scTitle = it.title; }   // 啟用之後換成「看資料」(userdata.js scCardDone)
   }
   return card;
 }
@@ -326,7 +327,7 @@ async function resGo(it, card) {
   const now = typeof ENV !== "undefined" ? ENV.cur : "local";
   if (it.env !== now && !envSwitchGuarded(it.env)) return;   // 別的框開著 / 選字中:切不了就不動
   if (it.kind === "userdata") { const r = await resOpenUd(it); if (r === false) resGone(it, card); return; }
-  if (it.kind === "collect") { if (typeof scSetupOpen === "function") scSetupOpen(it.ref, card.querySelector("button"), it.facts && it.facts.replace); return; }   // 設定卡由外殼重跑試跑
+  if (it.kind === "collect") { if (typeof scCardGo === "function") scCardGo(it, card.querySelector("button")); return; }   // 設定卡由外殼重跑試跑;啟用過的開詳情
   trackFeature(it.kind === "report" ? "result_report" : "result_strategy");
   const r = it.kind === "report" ? await resOpenReport(it) : await resOpenStrat(it);
   if (r === false) resGone(it, card);

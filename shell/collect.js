@@ -75,6 +75,20 @@ function presetCron(p) {
   if (o.kind === "weekly" && Number.isInteger(dw) && dw >= 0 && dw <= 6) return `${mm} ${hh} * * ${dw}`;
   return null;
 }
+/* agent 寫的 cron → 設定卡下拉那四種之一＋時間(打開時就選好 agent 的那一種;設計定稿 §3.4)。對不到四種回 null,
+   畫面才在最上面多一個選項顯示 agent 的 human。tw = 每個交易日(cron 1-5,休市日由 lib 照台股交易日曆跳過) */
+function cronKind(expr) {
+  const c = typeof expr === "string" ? expr.trim().split(/\s+/) : [];
+  if (c.length !== 5 || !parseCron(expr) || c[2] !== "*" || c[3] !== "*") return null;
+  const mm = Number(c[0]);
+  if (c[1] === "*" && c[4] === "*") return { kind: "hourly", hh: 0, mm, dow: 1 };
+  if (!/^\d{1,2}$/.test(c[1])) return null;
+  const hh = Number(c[1]);
+  if (c[4] === "*") return { kind: "daily", hh, mm, dow: 1 };
+  if (c[4] === "1-5") return { kind: "tdays", hh, mm, dow: 1 };
+  if (/^[0-6]$/.test(c[4])) return { kind: "weekly", hh, mm, dow: Number(c[4]) };
+  return null;
+}
 // runs.jsonl 的行(不可信)→ 驗過形狀的紀錄
 function cleanRuns(text) {
   const out = [];
@@ -111,7 +125,7 @@ function cleanJob(doc) {
   const keys = doc.keys && typeof doc.keys === "object" && !Array.isArray(doc.keys)
     ? Object.entries(doc.keys).filter(([k, v]) => /^DATA_[A-Z0-9]{1,24}_[A-Z][A-Z0-9_]{0,31}$/.test(k) && Array.isArray(v)).slice(0, 16)
       .map(([k, v]) => ({ name: k, hosts: v.filter((h) => typeof h === "string" && doms.includes(h)) })) : [];
-  return { enabled: doc.enabled, cron: s.cron, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
+  return { enabled: doc.enabled, cron: s.cron, tw: s.tw_days === true, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
     what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys };
 }
 /* ── 純邏輯到此 ── */
@@ -172,7 +186,7 @@ function createCollect(opts) {
     if (!j) return { broken: true, state: "fail", why: "changed", runs: [] };
     const st = scState(runs, j.enabled, stale);
     const okRun = [...runs].reverse().find((r) => r.status === "ok");
-    return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, what: j.what, domains: j.domains, keys: j.keys,
+    return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, tw: j.tw, what: j.what, domains: j.domains, keys: j.keys,
       lastOk: okRun ? okRun.finished_at : null, next: j.enabled ? cronNext(j.cron, now()) : null,
       recent: runs.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id) };
   }
@@ -211,6 +225,7 @@ function createCollect(opts) {
       const human = typeof c.human === "string" ? c.human.trim() : "";
       if (!cron || !human || human.length > HUMAN_MAX || /[\u0000-\u001f\u007f]/.test(human)) return { error: "BAD_SCHEDULE" };
       args.push("--cron", cron, "--human", human);
+      if (c.schedule.kind === "tdays") args.push("--tw-days");   // 每個交易日:lib 照台股交易日曆跳過休市日
     }
     if (c.publish != null) { if (!LAGS.includes(c.publish)) return { error: "BAD_PUBLISH" }; args.push("--publish", String(c.publish)); }
     else if (t.needsPublish) return { error: "NEED_PUBLISH" };   // 舊資料要先答發布延遲(批 1 needs_publish;稽核 M4)
@@ -271,6 +286,13 @@ function createCollect(opts) {
     return out.sort((a, b) => b.at - a.at).slice(0, 3);
   }
 
+  // 啟用過的草稿 → 那筆資料的 id(job.json 的 draft;對話裡那張卡按下去改開詳情,設計定稿 M7)。只拿來帶路,不當權限
+  function draftTarget(cd) {
+    if (!DRAFT_RE.test(cd)) return null;
+    let ids = []; try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { return null; }
+    for (const id of ids) { try { const d = readJson(path.join(ud(id), "job.json"), JOB_MAX); if (d && d.draft === cd) return id; } catch (_) { /* 下一支 */ } }
+    return null;
+  }
   // tmp/collect/ 放超過 7 天的草稿(同 attach.prune 的 tmp/inbound/)
   function prune() {
     let removed = 0;
@@ -296,8 +318,8 @@ function createCollect(opts) {
     let ids = [];
     try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { ids = []; }
     for (const id of ids) {
-      const runs = readRuns(id); if (!runs.length && !(id in cur)) continue;
-      const last = runs.length ? runs[runs.length - 1].started_at : 0;
+      const runs = readRuns(id), last = runs.length ? runs[runs.length - 1].started_at : 0;
+      // 第一次看到:游標設成現在(還沒跑過的那一支也設,剛啟用的第一次才送得出去;稽核 P2-2),不回送歷史
       if (!Number.isInteger(cur[id])) { next[id] = Math.max(last, Math.floor(now() / 1000)); continue; }
       for (const r of runs) if (r.started_at > cur[id]) events.push({ st: r.status, t: r.trigger });
       next[id] = Math.max(cur[id], last);
@@ -307,7 +329,7 @@ function createCollect(opts) {
   }
 
   return {
-    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, prune, runEvents,
+    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, draftTarget, prune, runEvents,
     showDraft: (cd) => (DRAFT_RE.test(cd) ? call(["show-draft", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
     discard: (cd) => { tried.delete(cd); return DRAFT_RE.test(cd) ? call(["discard", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" }); },
     pause: (id) => (ID_RE.test(id) ? call(["pause", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
@@ -316,4 +338,4 @@ function createCollect(opts) {
   };
 }
 
-module.exports = { createCollect, parseCron, cronNext, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };
+module.exports = { createCollect, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };

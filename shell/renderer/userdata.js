@@ -189,7 +189,7 @@ function udFillGateBox(g, opener) {
 // st = 腳本資料的狀態(fail／stale／paused／ok,spec data-sources-scripts §10.2);手動資料只看 stale
 function udStatusCell(stale, st) {
   const k = st || (stale ? "stale" : "ok");
-  const td = udEl("td"), s = udEl("span", "ud-st" + (k === "stale" || k === "fail" ? " old" : "")), d = udEl("i"); d.setAttribute("aria-hidden", "true");
+  const td = udEl("td"), s = udEl("span", "ud-st" + (k === "ok" ? "" : " old")), d = udEl("i");   // 過期、失敗、暫停同一個樣式(空心墨圈加墨字,不紅;M1) d.setAttribute("aria-hidden", "true");
   s.append(d, t("ud.st." + k)); td.appendChild(s); return td;
 }
 
@@ -738,19 +738,24 @@ function udResFacts(item) {
   return x.pdate ? t("ud.rc.write", { date: udDay(x.date, today), value: x.value, pdate: udDay(x.pdate, today), pvalue: x.pvalue }) : t("ud.rc.writeFirst", { date: udDay(x.date, today), value: x.value });
 }
 
-/* ── 收集腳本(接資料批 2a;spec .claude/output/specs/data-sources-scripts-2026-12-03.md,mockup touchance-desktop-2026-12-03 sc／sc2／sc3／d-sc)──
-   - 「新增資料」第一步回來:資料從哪來?手動更新／收集腳本(即時行情是批 3 的那一格)。收集腳本 → 描述或貼碼 →「交給 agent」關框、開新對話送出。
+/* ── 收集腳本(接資料批 2a;spec .claude/output/specs/data-sources-scripts-2026-12-03.md,字與版面照設計定稿
+   .claude/output/designer/userdata-scripts-copy-2026-12-03.md)──
+   - 「新增資料」第一步:收集腳本在前、手動更新在後(即時行情是批 3,到時加在最上面)。收集腳本 → 描述或貼碼 →〔交給 agent〕關框送進對話
+     (目前那條是空的就用它,否則開新的:csStartNew 不帶 force)。
    - 對話裡的「啟用」卡(results.js)→ 設定卡:主行程自己再跑一次 lib.collect try(框裡「試跑中…」),卡上的數字只來自那次試跑;
-     雜湊與金鑰對應留在主行程(ud-sc-enable 只收草稿 id 與用戶的選擇)。→ 確認框列排程、網站、金鑰 → 啟用 → 詳情頁。
-   - 詳情:抓什麼、多久一次、上次成功、下次、最近 7 次、歷史、用它的策略;出事那一句與鈕在 kv 上方。字一律 textContent(名稱、網域、錯誤尾巴都是不可信字)。 */
+     雜湊與金鑰對應留在主行程(ud-sc-enable 只收草稿 id 與用戶的選擇)。→ 確認框講排程、網站、每把金鑰送去哪(只講這一次)→ 啟用 → 詳情頁。
+     啟用過的草稿再按那張卡 → 開那筆資料的詳情(主行程從 job.json 的 draft 查;M7)。
+   - 詳情:狀態句與〔看錯誤〕〔請 agent 修〕在副標下;kv;現在跑一次｜暫停;唯讀資料表;刪除在最下面。字一律 textContent。 */
 const SC_DOW = [0, 1, 2, 3, 4, 5, 6];
+const SC_KINDS = ["daily", "tdays", "hourly", "weekly"];
 function scListState(s) { return s && s.kind === "script" && s.sc ? s.sc.state : null; }
+const scSrc = (k) => (/^DATA_([A-Z0-9]+)_/.exec(k) || [])[1] || k;   // 設定 › 資料來源上顯示的名字(M3:不印 DATA_X_Y)
 function scSrcPaint() {
   const box = $("udm"); box.textContent = "";
   box.appendChild(udModalHead(t("ud.add")));
   const body = udEl("div", "modal-body ud-mbody"), fs = udEl("fieldset", "cf-opts ud-src");
-  fs.appendChild(udEl("legend", "", t("ud.src.q")));
-  [["manual", udAddManual], ["script", scDescPaint]].forEach(([k, go]) => {
+  fs.appendChild(udEl("legend", "sr-only", t("ud.src.q")));
+  [["script", scDescPaint], ["manual", udAddManual]].forEach(([k, go]) => {
     const b = udBtn("cf-opt ud-srcopt", null, go); b.dataset.src = k;
     b.append(udEl("span", "cf-opt-t", t("ud.src." + k)), udEl("span", "cf-opt-d", t("ud.src." + k + "D")));
     fs.appendChild(b);
@@ -764,18 +769,19 @@ function scDescPaint() {
   box.appendChild(udModalHead(t("ud.src.script"), () => { UD.m = { kind: "src" }; scSrcPaint(); }));
   const body = udEl("div", "modal-body ud-mbody"), l = udEl("label", "fld"), ta = udEl("textarea", "f-input sc-desc");
   ta.rows = 6; ta.maxLength = 20000; ta.placeholder = t("sc.desc.ph"); ta.value = m.text; ta.id = "udm-desc";
-  l.append(udEl("span", "fld-l sr-only", t("ud.src.script")), ta); body.appendChild(l); box.appendChild(body);
+  l.append(udEl("span", "fld-l sr-only", t("sc.desc.label")), ta); body.appendChild(l); box.appendChild(body);
   const go = udBtn("btn-fill", t("sc.give"), () => scGive(ta.value)); go.id = "udm-give";
   const sync = () => { if (ta.value.trim()) go.removeAttribute("aria-disabled"); else go.setAttribute("aria-disabled", "true"); };
   ta.addEventListener("input", () => { m.text = ta.value; sync(); });
   box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), go])); sync();
   setTimeout(() => ta.focus(), 60);
 }
-// 交給 agent:關框、開一條新對話,用戶的原話接在固定的開頭後面送出(agent 常要先問一兩題,對話才問得了;spec §5.1 第 1 步)
+/* 交給 agent:關框,送進對話。目前那條還是空的就用它,不然開新的(csStartNew 不帶 force 就是這個規則;設計定稿 §1)。
+   用戶的原話接在固定的開頭後面(agent 常要先問一兩題,對話才問得了;spec §5.1 第 1 步) */
 function scGive(text) {
   const s = String(text || "").trim(); if (!s) { const ta = $("udm-desc"); if (ta) ta.focus(); return; }
   udModalClose();
-  try { csStartNew({ force: true }); submitMessage(t("sc.msgWrite") + s); } catch (_) { /* 開不了新對話:框已關,用戶照常可以自己講 */ }
+  try { csStartNew(); submitMessage(t("sc.msgWrite") + s); } catch (_) { /* 送不出去:框已關,用戶照常可以自己講 */ }
 }
 // 結果卡:這條對話的 agent 試跑成功的草稿(主行程從 tmp/collect 找 sid 一樣、有 try.json 的)。手機送出的那一輪 sid 不是這裡的,找不到
 async function scResItems(sid) {
@@ -786,21 +792,51 @@ async function scResItems(sid) {
   return cards.map((c) => ({ kind: "collect", env: "local", ref: c.draft, ver: c.draft, sub: c.replace ? "reconfirm" : "enable", title: c.name,
     facts: { fields: c.fields, human: c.human, replace: c.replace }, at: Date.now() }));
 }
+// 卡按下去:啟用過了就開那筆的詳情,不然開設定卡(M7)
+async function scCardGo(it, btn) {
+  let id = null; try { id = await window.blave.scTarget(it.ref); } catch (_) { id = null; }
+  if (id) { scCardDone(it.ref); await udOpenDetail(id); return; }
+  scSetupOpen(it.ref, btn, it.facts && it.facts.replace);
+}
+// 啟用之後:對話裡同一份草稿的卡,鈕換成「看資料」(按下去走 scCardGo 開詳情)
+function scCardDone(cd) {
+  document.querySelectorAll(".res").forEach((card) => {
+    if (card._scRef !== cd) return;
+    const b = card.querySelector("button"); if (!b) return;
+    b.textContent = t("ud.go"); b.setAttribute("aria-label", t("ud.go") + (LANG === "zh" ? "：" : ": ") + (card._scTitle || ""));
+  });
+}
 
 /* 設定卡(sc2):先畫「試跑中…」,主行程試跑回來才畫內容 */
 async function scSetupOpen(cd, opener, replace) {
-  UD.m = { kind: "sc", cd, replace: replace || null, step: "trying", choice: { kind: "agent", hh: 15, mm: 0, dow: 1 }, pub: "", name: null };
+  UD.m = { kind: "sc", cd, replace: replace || null, step: "trying", choice: null, pub: "", name: null };
   udModalShow(opener); scSetupPaint();
   let r = null; try { r = await window.blave.scTry(cd); } catch (_) { r = null; }
   const m = UD.m; if (!m || m.cd !== cd) return;
   if (!r || !r.ok) { m.step = "fail"; m.err = scErrKey(r && r.error); scSetupPaint(); return; }
   m.show = r.show; m.res = r.result; m.name = r.show.name; m.step = r.result.status === "ok" ? "ready" : "fail";
+  // 打開時就選好 agent 寫的那一種、帶 agent 的時間;對不到四種才多一個 agent 的選項(設計定稿 §3.4)
+  m.agentKind = scCronKind(r.show.schedule.cron);
+  m.choice = m.agentKind ? { ...m.agentKind } : { kind: "agent", hh: 15, mm: 0, dow: 1 };
   if (m.step === "fail") m.err = "sc.err.try";
   scSetupPaint();
 }
+// 同 shell/collect.js cronKind(畫面拿不到 require):對到四種之一回 { kind, hh, mm, dow },不然 null
+function scCronKind(expr) {
+  const c = typeof expr === "string" ? expr.trim().split(/\s+/) : [];
+  if (c.length !== 5 || !/^\d{1,2}$/.test(c[0]) || c[2] !== "*" || c[3] !== "*") return null;
+  const mm = Number(c[0]); if (mm > 59) return null;
+  if (c[1] === "*" && c[4] === "*") return { kind: "hourly", hh: 0, mm, dow: 1 };
+  if (!/^\d{1,2}$/.test(c[1]) || Number(c[1]) > 23) return null;
+  const hh = Number(c[1]);
+  if (c[4] === "*") return { kind: "daily", hh, mm, dow: 1 };
+  if (c[4] === "1-5") return { kind: "tdays", hh, mm, dow: 1 };
+  if (/^[0-6]$/.test(c[4])) return { kind: "weekly", hh, mm, dow: Number(c[4]) };
+  return null;
+}
 function scErrKey(code) {
   return code === "DRAFT_CHANGED" ? "sc.err.changed" : code === "EXPIRED" || code === "NO_DRAFT" ? "sc.err.expired" : code === "TOO_MANY" ? "sc.err.many"
-    : code === "NEED_PUBLISH" ? "ud.pub.why" : code === "NEED_KEYS" ? "sc.err.keys" : code === "DISABLED" ? "sc.err.generic" : "sc.err.generic";
+    : code === "NEED_PUBLISH" ? "ud.pub.why" : code === "NEED_KEYS" ? "sc.err.keys" : "sc.err.generic";
 }
 function scHm(h, m) { return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0"); }
 function scHuman(c, agentHuman) {
@@ -809,6 +845,8 @@ function scHuman(c, agentHuman) {
   if (c.kind === "weekly") return t("sc.s.weekly", { d: t("sc.dow." + c.dow), hm: scHm(c.hh, c.mm) });
   return t("sc.s." + c.kind, { hm: scHm(c.hh, c.mm) });
 }
+/* 由上到下:名稱(重新確認時不出現)→ kv(試跑抓到、最新一筆、舊資料)→ 多久跑一次 → 缺金鑰 → 錯誤槽 → 取消｜啟用。
+   「說明」與「會抓的網址」不畫:網站與金鑰只在下一步的確認框講一次(設計定稿 §0、§4) */
 function scSetupPaint() {
   const m = UD.m, box = $("udm"); if (!m || m.kind !== "sc") return; box.textContent = "";
   box.appendChild(udModalHead(t(m.replace ? "sc.reconfirm" : "sc.setup")));
@@ -823,40 +861,32 @@ function scSetupPaint() {
     const nl = udEl("label", "fld"), ni = udEl("input", "f-input"); ni.maxLength = 40; ni.value = m.name || ""; ni.id = "udm-name";
     ni.addEventListener("input", () => { m.name = ni.value; scSetupSync(); });
     nl.append(udEl("span", "fld-l", t("ud.f.name")), ni); body.appendChild(nl);
-  } else body.appendChild(udEl("p", "sc-name", S.name));
-  body.appendChild(udEl("div", "pf-sec", t("sc.f.what"))); body.appendChild(udEl("p", "", S.what));
-  body.appendChild(udEl("div", "pf-sec", t("sc.f.urls")));
-  const ul = udEl("ul", "sc-urls");
-  (R.requests || []).forEach((q) => {
-    const li = udEl("li", "mono"); li.textContent = q.host + q.path;
-    (q.keys || []).forEach((k) => li.appendChild(udEl("span", "sc-key", " " + k[1] + "=" + k[2])));
-    ul.appendChild(li);
-  });
-  body.appendChild(ul);
-  Object.entries(R.keys || {}).forEach(([k, hs]) => body.appendChild(udEl("p", "u", t("sc.f.keyTo", { key: k, host: hs.join(LANG === "zh" ? "、" : ", ") }))));
-  // 多久跑一次:預設 agent 寫的那個,下拉另給幾個固定選項(cron 由主行程產生;改排程不用重新試跑)
-  const sl = udEl("label", "fld"), ss = udEl("select", "f-input");
-  [["agent", S.schedule.human], ["daily", t("sc.k.daily")], ["tdays", t("sc.k.tdays")], ["hourly", t("sc.s.hourly")], ["weekly", t("sc.k.weekly")]].forEach(([k, label]) => {
-    const o = udEl("option", "", label); o.value = k; o.selected = m.choice.kind === k; ss.appendChild(o); });
-  sl.append(udEl("span", "fld-l", t("sc.f.sched")), udSelw(ss)); body.appendChild(sl);
-  const timeRow = udEl("div", "ud-f2 sc-time"); timeRow.hidden = m.choice.kind === "agent" || m.choice.kind === "hourly";
-  const ti = udEl("input", "f-input mono"); ti.type = "time"; ti.value = scHm(m.choice.hh, m.choice.mm); ti.setAttribute("aria-label", t("sc.f.time"));
-  ti.addEventListener("change", () => { const [h, mi] = ti.value.split(":").map(Number); if (Number.isInteger(h) && Number.isInteger(mi)) { m.choice.hh = h; m.choice.mm = mi; } });
-  const ds = udEl("select", "f-input"); SC_DOW.forEach((d) => { const o = udEl("option", "", t("sc.dow." + d)); o.value = String(d); o.selected = m.choice.dow === d; ds.appendChild(o); });
-  ds.setAttribute("aria-label", t("sc.f.dow")); ds.hidden = m.choice.kind !== "weekly";
-  ds.addEventListener("change", () => { m.choice.dow = Number(ds.value); });
-  timeRow.append(ti, udSelw(ds)); body.appendChild(timeRow);
-  ss.addEventListener("change", () => { m.choice.kind = ss.value; timeRow.hidden = ss.value === "agent" || ss.value === "hourly"; ds.hidden = ss.value !== "weekly"; });
-  const fields = (R.fields || []).map((f) => f.label);
-  body.appendChild(udEl("p", "", t("sc.f.result", { n: String(fields.length), fields: fields.join(LANG === "zh" ? "、" : ", ") })));
-  if (R.latest) body.appendChild(udEl("p", "u", t("sc.f.latest", { date: udFull(R.latest.date), value: udFieldVals(R.fields, R.latest.values) })));
-  if (R.older > 0) {
-    body.appendChild(udEl("p", "", t("sc.f.old", { n: udGroup(R.older, LANG) })));
-    if (R.needs_publish) { const sel = udPubSelect(() => { m.pub = sel.value; scSetupSync(); }); body.appendChild(udPubField(sel)); }
-    else body.appendChild(udEl("p", "u", t("sc.f.oldDefault")));
   }
+  const dl = udEl("dl", "kv sc-kv"), kv = (k, v, cls) => { dl.append(udEl("dt", "", t(k)), udEl("dd", cls || "", v)); return dl.lastChild; };
+  kv("sc.f.gotK", t("sc.f.result", { fields: (R.fields || []).map((f) => f.label).join(LANG === "zh" ? "、" : ", ") }));
+  if (R.latest) kv("sc.f.latestK", t("sc.f.latest", { date: udFull(R.latest.date), value: udFieldVals(R.fields, R.latest.values) }), "mono");
+  let pubSel = null;
+  if (R.older > 0) {
+    const dd = kv("sc.f.oldK", t(R.needs_publish ? "sc.f.oldAsk" : "sc.f.old", { n: udGroup(R.older, LANG) }));
+    if (R.needs_publish) { pubSel = udPubSelect(() => { m.pub = pubSel.value; scSetupSync(); }); dd.appendChild(udPubField(pubSel)); }   // 批 1 那一題,不預選
+  }
+  body.appendChild(dl);
+  // 多久跑一次:四種(每天、每個交易日、每小時、每週),時間與星期另選;agent 寫的對不到四種才在最上面多一個 agent 的選項
+  const sl = udEl("label", "fld"), ss = udEl("select", "f-input");
+  const opts = (m.agentKind ? [] : [["agent", S.schedule.human]]).concat(SC_KINDS.map((k) => [k, t(k === "hourly" ? "sc.s.hourly" : "sc.k." + k)]));
+  opts.forEach(([k, label]) => { const o = udEl("option", "", label); o.value = k; o.selected = m.choice.kind === k; ss.appendChild(o); });
+  sl.append(udEl("span", "fld-l", t("sc.f.sched")), udSelw(ss)); body.appendChild(sl);
+  const timeRow = udEl("div", "ud-f2 sc-time"), ti = udEl("input", "f-input mono"), ds = udEl("select", "f-input");
+  ti.type = "time"; ti.value = scHm(m.choice.hh, m.choice.mm); ti.setAttribute("aria-label", t("sc.f.time"));
+  ti.addEventListener("change", () => { const [h, mi] = ti.value.split(":").map(Number); if (Number.isInteger(h) && Number.isInteger(mi)) { m.choice.hh = h; m.choice.mm = mi; } });
+  SC_DOW.forEach((d) => { const o = udEl("option", "", t("sc.dow." + d)); o.value = String(d); o.selected = m.choice.dow === d; ds.appendChild(o); });
+  ds.setAttribute("aria-label", t("sc.f.dow")); ds.addEventListener("change", () => { m.choice.dow = Number(ds.value); });
+  const dsw = udSelw(ds);
+  const syncRow = () => { timeRow.hidden = m.choice.kind === "agent" || m.choice.kind === "hourly"; dsw.hidden = m.choice.kind !== "weekly"; };
+  timeRow.append(dsw, ti); body.appendChild(timeRow); syncRow();
+  ss.addEventListener("change", () => { m.choice.kind = ss.value; syncRow(); });
   (R.missing_keys || []).forEach((k) => {
-    const p = udEl("p", "sc-miss"); p.append(t("sc.f.needKey", { src: (/^DATA_([A-Z0-9]+)_/.exec(k) || [])[1] || k }), " ");
+    const p = udEl("p", "sc-miss"); p.append(t("sc.f.needKey", { src: scSrc(k) }), " ");
     p.appendChild(udBtn("btn-quiet", t("sc.f.addKey"), () => { udModalClose(); if (typeof rpGoDataSrc === "function") rpGoDataSrc(); }));
     body.appendChild(p);
   });
@@ -879,58 +909,58 @@ function scChoice(m) {
   if (m.res.needs_publish && m.res.older > 0) c.publish = Number(m.pub);
   return c;
 }
-/* 確認框(sc3):內容全部來自主行程的試跑與 show-draft(不是 agent 的字) */
+/* 確認框(sc3):標題帶資料名;排程、關著時怎樣、只連哪些網站、每把金鑰只送到哪(一把一句)。內容全部來自主行程的試跑與 show-draft */
 function scConfirm(opener) {
   const m = UD.m; if (!m || m.kind !== "sc" || opener.getAttribute("aria-disabled") === "true") return;
   const c = scChoice(m), name = m.replace ? m.show.name : c.name, sep = LANG === "zh" ? "、" : ", ";
-  const lines = [t("sc.cf.when", { sched: c.human, name }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
-  const keys = Object.keys(m.res.keys || {});
-  if (keys.length) lines.push(t("sc.cf.keys", { list: keys.map((k) => (/^DATA_([A-Z0-9]+)_/.exec(k) || [])[1] || k).join(sep) }));
+  const lines = [t("sc.cf.when", { sched: c.human }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
+  Object.entries(m.res.keys || {}).forEach(([k, hs]) => lines.push(t("sc.cf.key", { src: scSrc(k), host: hs.join(sep) })));
   udModalClose();
-  confirmBox({ title: t(m.replace ? "sc.reconfirm" : "sc.cf.title"), lines, ok: t(m.replace ? "sc.reconfirm" : "sc.enable"), opener: null, onOk: async () => {
+  confirmBox({ title: t(m.replace ? "sc.cf.titleRe" : "sc.cf.title", { name }), lines, ok: t(m.replace ? "sc.reconfirm" : "sc.enable"), opener: null, onOk: async () => {
     const r = m.replace ? await window.blave.scReconfirm(m.replace, m.cd, c) : await window.blave.scEnable(m.cd, c);
     if (!r || !r.ok) { udModalShow(null); UD.m = Object.assign(m, { step: "fail", err: scErrKey(r && r.error) }); scSetupPaint(); return; }
+    scCardDone(m.cd);
     udDirty(); await udOpenDetail(r.id);
   } });
 }
 
-/* 詳情(d-sc) */
+/* 詳情(d-sc):頁首「‹ 資料」＋補歷史(udPaintDetail 畫的那一顆,這裡不再放);副標下狀態句與鈕;kv;現在跑一次｜暫停;唯讀表;刪除在最下面 */
+function scBadKey(S) { return S.why === "blocked" ? (S.host ? "sc.bad.blocked" : "sc.bad.blockedNo") : "sc.bad." + S.why; }
 function scPaintDetail(root, head, D, today) {
   const S = D.sc || { state: "fail", why: "changed", recent: [] };
   const h = udEl("h5", "main-head-name", D.name); h.tabIndex = -1;
   const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("sc.sub")), udStatusCell(D.stale, S.state).firstChild);
   head.append(h, sub);
-  const body = udEl("div", "ud-body");
   if (S.state === "fail" || S.state === "stale") {
     const p = udEl("p", "note sc-bad");
-    const key = S.state === "stale" ? null : S.why === "gate" ? "changed" : S.why;
-    p.append(S.state === "stale" ? t("sc.stale", { n: String(D.n), per: t("sc.per." + (["daily", "tdays", "weekly"].includes(D.freq) ? D.freq : "daily")) })
-      : key === "blocked" ? (S.host ? t("sc.bad.blocked", { host: S.host }) : t("sc.bad.blockedNo")) : t("sc.bad." + key));
-    const acts = udEl("span", "acts");
-    if (S.why === "fail") acts.appendChild(udBtn("btn-quiet", t("sc.viewErr"), (e) => scErrView(D, e.currentTarget)));
-    if (S.state === "fail") acts.appendChild(udBtn("btn-quiet", t("sc.fix"), () => scFix(D, S.why)));
-    p.appendChild(acts); body.appendChild(p);
-    if (key) scBadSeen(p, key === "gate" ? "changed" : key);
+    p.append(S.state === "stale" ? t("sc.stale", { n: String(D.n) }) : t(scBadKey(S), { host: S.host || "" }), " ");
+    if (S.why === "fail" && S.state === "fail") p.appendChild(udBtn("btn-quiet", t("sc.viewErr"), (e) => scErrView(D, e.currentTarget)));
+    if (S.state === "fail") p.appendChild(udBtn("btn-quiet", t("sc.fix"), () => scFix(D, S.why)));
+    head.appendChild(p);
+    if (S.state === "fail") scBadSeen(p, S.why);
   }
-  const dl = udEl("dl", "kv sc-kv"), kv = (k, v) => { dl.append(udEl("dt", "", t(k)), udEl("dd", "", v)); };
+  const body = udEl("div", "ud-body");
+  const dl = udEl("dl", "kv sc-kv"), kv = (k, v, cls) => { dl.append(udEl("dt", "", t(k)), udEl("dd", cls || "", v)); return dl.lastChild; };
+  const stamp = (sec) => udStamp(new Date(sec * 1000 + 8 * 3600000).toISOString().replace("Z", "+08:00"), today);
   kv("sc.kv.what", S.what || "");
   kv("sc.kv.freq", S.human || "");
-  kv("sc.kv.lastOk", S.lastOk ? udStamp(new Date(S.lastOk * 1000 + 8 * 3600000).toISOString().replace("Z", "+08:00"), today) : t("sc.never"));
-  kv("sc.kv.next", !S.enabled ? t("sc.paused") : S.next ? udStamp(new Date(S.next + 8 * 3600000).toISOString().replace("Z", "+08:00"), today) : "");
-  const dots = udEl("dd", "sc-dots");
-  (S.recent || []).forEach((x) => { const i = udEl("i", "dot " + (x === "ok" ? "ok" : "bad")); i.setAttribute("aria-hidden", "true"); dots.appendChild(i); });
-  dots.appendChild(udEl("span", "sr-only", t("sc.recentSr", { ok: String((S.recent || []).filter((x) => x === "ok").length), n: String((S.recent || []).length) })));
-  dl.append(udEl("dt", "", t("sc.kv.recent")), dots);
-  kv("sc.kv.hist", D.earliest && D.latest ? udFull(D.earliest) + "–" + udFull(D.latest.date) : t("ud.none"));
+  kv("sc.kv.lastOk", S.lastOk ? stamp(S.lastOk) : "—", "mono");
+  kv("sc.kv.next", S.enabled && S.next ? stamp(S.next / 1000) : "—", "mono");
+  const dots = kv("sc.kv.recent", null, "sc-dots");
+  if ((S.recent || []).length) {
+    S.recent.forEach((x) => { const i = udEl("i", "dot " + (x === "ok" ? "ok" : "bad")); i.setAttribute("aria-hidden", "true"); dots.appendChild(i); });   // 成功實心、失敗空心圈(不只靠顏色)
+    dots.appendChild(udEl("span", "sr-only", t("sc.recentSr", { ok: String(S.recent.filter((x) => x === "ok").length), n: String(S.recent.length) })));
+  } else dots.textContent = "—";
+  kv("sc.kv.hist", D.earliest ? t("ud.histSince", { date: udFull(D.earliest) }) : "—");
   kv("ud.sec.users", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none"));
   body.appendChild(dl);
   const acts = udEl("div", "acts");
   const run = udBtn("btn-out", t(S.running ? "sc.running" : "sc.runNow"), () => scRunNow(D, run)); if (S.running) run.disabled = true;
-  const fill = udBtn("btn-out", t("ud.fill"), () => udFillOpen(fill)); fill.id = "ud-fill"; fill.setAttribute("aria-haspopup", "dialog");
   const pr = udBtn("btn-out", t(S.enabled ? "sc.pause" : "sc.resume"), () => scToggle(D, S.enabled));
-  const del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del));
-  acts.append(run, fill, pr, del); body.appendChild(acts);
+  acts.append(run, pr); body.appendChild(acts);
   if (D.rows.length) body.appendChild(udTable(D, today, true));
+  const end = udEl("div", "acts"), del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del)); end.appendChild(del);
+  body.appendChild(end);
   root.append(head, body);
   udRestoreFocus(D);
 }
@@ -954,13 +984,16 @@ async function scErrView(D, opener) {
   trackFeature("ud_sc_err_view");
   let r = null; try { r = await window.blave.scLog(D.id); } catch (_) { r = null; }
   const pre = udEl("pre", "sc-log mono", r && r.ok && r.log ? r.log : t("sc.noLog"));   // textContent:錯誤尾巴不解析成連結或 HTML
-  confirmBox({ title: t("sc.viewErr"), lines: [], extra: pre, ok: t("ud.del.ok"), single: true, opener, onOk: () => {} });
+  confirmBox({ title: t("sc.logT"), lines: [], extra: pre, ok: t("ud.del.ok"), single: true, opener, onOk: () => {} });
 }
-// 請 agent 修:開新對話送固定的一句,只帶 id 與名稱、不帶錯誤原文(spec §7.7)
-function scFix(D, why) {
-  trackFeature("ud_sc_fix");
-  const k = why === "empty" ? "empty" : why === "blocked" ? "blocked" : why === "changed" || why === "gate" ? "changed" : "fail";
-  try { csStartNew({ force: true }); submitMessage(t("sc.msgFix." + k, { name: D.name, id: D.id })); } catch (_) { /* 開不了新對話就算了 */ }
+// 請 agent 修:送一句固定的話(只帶 id 與名稱、不帶錯誤原文;spec §7.7),送出之後才記 ud_sc_fix(口徑「觸發句送出」)
+async function scFix(D, why) {
+  const k = ["empty", "blocked", "changed", "gate"].includes(why) ? why : "fail";
+  try {
+    csStartNew();
+    const sent = await submitMessage(t("sc.msgFix." + k, { name: D.name, id: D.id }));
+    if (sent !== false) trackFeature("ud_sc_fix");
+  } catch (_) { /* 送不出去就不記 */ }
 }
 
 /* ── 接線 ── */

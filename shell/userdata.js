@@ -42,20 +42,24 @@ function latestVersions(rows) {
 }
 /* 新鮮度(spec §7.4):n = 今天(資料時區)減最新一列的 date。daily n > 1 過期、weekly n > 7、none 不算。
    missing = 每天的那種從最新一列隔天到今天的日期(詳情頁「{日期}、{日期} 還沒填」);沒有列 = 不算過期(還沒開始填) */
-function freshness(meta, latest, today) {
+/* 過期(spec §10.3;Wei 12-03 補充:兩種分開算)。daily:日曆日 n > 1;weekly n > 7;none 不過期。
+   tdays(每個交易日):照台股交易日算,最新一列之後到今天的交易日超過 3 個才過期;交易日 = 週一到週五扣掉 closed
+   (lib 照 lib.data 的台股交易日曆寫的 userdata/.tw_closed.json;讀不到就只扣週末)。n 一律是日曆日(句子講的天數)。
+   missing = daily／tdays 從最新一列隔天到今天還沒有的那幾天(tdays 只列交易日)。認不得的 freq 當每天判(稽核 M5) */
+function freshness(meta, latest, today, closed) {
   if (!latest) return { n: null, stale: false, latest: null, missing: [] };
   const n = dayNum(today) - dayNum(latest.date);
-  // 認不得的 freq(新版 lib 寫的、檔案被改壞)當每天判:寧可多報過期,不可默默變成永遠不過期(稽核 M5)
   const freq = FREQS.includes(meta.freq) ? meta.freq : "daily";
-  const stale = freq === "daily" ? n > 1 : freq === "tdays" ? n > 3 : freq === "weekly" ? n > 7 : false;
-  const missing = [];
-  if (stale && (freq === "daily" || freq === "tdays")) {
-    for (let d = dayNum(latest.date) + 1; d <= dayNum(today); d++) {
-      const wd = new Date(d * 86400000).getUTCDay();
-      if (freq === "tdays" && (wd === 0 || wd === 6)) continue;   // 每個交易日:週末不算缺
-      missing.push(numDay(d));
-    }
+  const off = closed instanceof Set ? closed : new Set();
+  const trading = [];
+  if (freq === "tdays") for (let d = dayNum(latest.date) + 1; d <= dayNum(today); d++) {
+    const wd = new Date(d * 86400000).getUTCDay();
+    if (wd !== 0 && wd !== 6 && !off.has(numDay(d))) trading.push(numDay(d));
   }
+  const stale = freq === "daily" ? n > 1 : freq === "tdays" ? trading.length > 3 : freq === "weekly" ? n > 7 : false;
+  const missing = [];
+  if (stale && freq === "daily") for (let d = dayNum(latest.date) + 1; d <= dayNum(today); d++) missing.push(numDay(d));
+  if (stale && freq === "tdays") missing.push(...trading);
   return { n, stale, latest: latest.date, missing };
 }
 // 晚填(spec §5 N1):存檔時刻那種列,known_at 比「date 隔天 00:00(資料時區)」晚至少一天
@@ -196,10 +200,17 @@ function createUserData(opts) {
     try { const t = opts.trading && opts.trading(); if (!t || !t.live) return null; if (t.cfgNull) return UNREAD; return t.amounts && typeof t.amounts === "object" ? t.amounts : {}; }
     catch (_) { return null; }
   }
-  function summary(s, use) {
+  // 台股休市日(lib.collect 照 lib.data 的交易日曆寫;只有「每個交易日」用得到)。讀不到 = 空集合,只扣週末
+  function twClosed() {
+    try {
+      const d = JSON.parse(readCapped(path.join(base(), ".tw_closed.json"), 64 * 1024));
+      return new Set(Array.isArray(d && d.closed) ? d.closed.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : []);
+    } catch (_) { return new Set(); }
+  }
+  function summary(s, use, closed) {
     const lv = latestVersions(s.rows), dates = [...lv.keys()].sort(), latest = dates.length ? lv.get(dates[dates.length - 1]) : null;
     const today = dayIn(s.meta.tz, now());
-    const f = freshness(s.meta, latest, today);
+    const f = freshness(s.meta, latest, today, s.meta.freq === "tdays" ? (closed || twClosed()) : null);
     const sc = s.meta.kind === "script" && opts.collect ? opts.collect.status(s.id, f.stale) : null;
     return { id: s.id, name: s.meta.name, freq: s.meta.freq, kind: s.meta.kind, fields: s.meta.fields, latest: latest ? { date: latest.date, values: latest.values } : null,
       count: lv.size, n: f.n, stale: f.stale, missing: f.missing, usedBy: use, sc };
@@ -263,8 +274,8 @@ function createUserData(opts) {
     },
     list() {
       const sets = ids().map(readSet).filter((s) => s && !s.broken);
-      const use = usage(sets.map((s) => s.id));
-      return { ok: true, sets: sets.map((s) => summary(s, use.get(s.id))).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
+      const use = usage(sets.map((s) => s.id)), closed = sets.some((s) => s.meta.freq === "tdays") ? twClosed() : null;
+      return { ok: true, sets: sets.map((s) => summary(s, use.get(s.id), closed)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) };
     },
     detail(id) {
       const s = readSet(id); if (!s) return { ok: false, error: "NOT_FOUND" }; if (s.broken) return { ok: false, error: "BROKEN" };

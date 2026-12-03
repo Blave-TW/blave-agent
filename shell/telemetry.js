@@ -486,7 +486,7 @@ const EVENTS = {
   // 0.1.70 收集腳本(spec data-sources-scripts §16):回合結束畫出「啟用」卡;詳情頁出事那一句真的畫出來;一次執行的結果(主行程掃 runs.jsonl,游標在外殼 state);
   // 送上雲端被用戶資料擋下、那一句畫出來
   ud_sc_card_shown: null,
-  ud_sc_bad_shown: { why: ["fail", "empty", "blocked", "changed"] },
+  ud_sc_bad_shown: { why: ["fail", "empty", "blocked", "changed", "gate"] },   // gate = 過不了新版檢查(設計定稿 M5,跟 changed 分開)
   ud_sc_run: { st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now"] },
   ud_xfer_blocked: null,
   // 資料頁 Blave 那一列畫出登入／方案鈕(頁面真的看得到才記;每安裝 × 每值 × 每天一列):plan_box from=ud 的分母

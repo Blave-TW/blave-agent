@@ -13193,7 +13193,7 @@ msgstr "{name} hasn't been filled for {n} days. Strategies still use the {date} 
 
 # 自動下單頁兩筆以上過期時合成一句
 msgid "ud.staleMany"
-msgstr "{name} and {m} more haven't been filled. Strategies still use the old values."
+msgstr "{name} and {m} more haven't updated. Strategies still use the old values."
 
 # 警示句後面、結果卡上的鈕
 msgid "ud.go"
@@ -13216,7 +13216,7 @@ msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their 
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "Data page: adding, backfill, scheduled collection and stale-data notices, never names, values or URLs"
+msgstr "Data page: adding, backfill, collection results and stale notices, never names, values or URLs"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
 msgid "ud.back"
@@ -13263,23 +13263,23 @@ msgid "ud.src.q"
 msgstr "Where does the data come from?"
 
 msgid "ud.src.manual"
-msgstr "Update by hand"
+msgstr "Update by Hand"
 
 msgid "ud.src.manualD"
 msgstr "Type it in or paste from a spreadsheet."
 
 msgid "ud.src.script"
-msgstr "Collection script"
+msgstr "Collection Script"
 
 msgid "ud.src.scriptD"
-msgstr "Your agent writes a script that fetches it on a schedule."
+msgstr "The agent writes a script that fetches it on a schedule."
 
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
-msgstr "E.g. foreign open interest from TAIFEX after each close. You can also paste code."
+msgstr "E.g. foreign open interest from TAIFEX after each close. Or paste code."
 
 msgid "sc.give"
-msgstr "Hand to Agent"
+msgstr "Send to Agent"
 
 # 送給 agent 的開頭(後面接用戶的原話;references/collect-scripts.md)
 msgid "sc.msgWrite"
@@ -13300,7 +13300,7 @@ msgstr "The collection script of data \"{name}\" ({id}) wants a site that was no
 
 # 對話裡的啟用卡事實列(mockup 對話區第三張)
 msgid "sc.card.facts"
-msgstr "Fetches {fields}, {human}. Not enabled yet."
+msgstr "Fetches {fields}, {human}."
 
 msgid "sc.enable"
 msgstr "Enable"
@@ -13310,22 +13310,13 @@ msgstr "Reconfirm"
 
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
-msgstr "Set Up Collection Script"
+msgstr "Enable Collection Script"
 
 msgid "sc.trying"
 msgstr "Trying it…"
 
-msgid "sc.f.what"
-msgstr "Description"
-
-msgid "sc.f.urls"
-msgstr "Pages it fetches"
-
-msgid "sc.f.keyTo"
-msgstr "{key} goes only to {host}"
-
 msgid "sc.f.sched"
-msgstr "How often"
+msgstr "How Often"
 
 msgid "sc.f.time"
 msgstr "Time"
@@ -13334,19 +13325,16 @@ msgid "sc.f.dow"
 msgstr "Day"
 
 msgid "sc.f.result"
-msgstr "The try fetched {n} fields: {fields}"
+msgstr "{fields}"
 
 msgid "sc.f.latest"
-msgstr "Latest {date}: {value}"
+msgstr "{date} {value}"
 
 msgid "sc.f.old"
-msgstr "The first run brings back {n} older rows."
-
-msgid "sc.f.oldDefault"
-msgstr "Each of those dates counts as known the next day."
+msgstr "{n} rows, known the day after each date"
 
 msgid "sc.f.needKey"
-msgstr "One more key needed: {src}"
+msgstr "{src} key needed"
 
 msgid "sc.f.addKey"
 msgstr "Add Key"
@@ -13397,34 +13385,31 @@ msgstr "Saturday"
 
 # 確認框(mockup sc3)
 msgid "sc.cf.title"
-msgstr "Enable Collection Script"
+msgstr "Enable \"{name}\"?"
 
 msgid "sc.cf.when"
-msgstr "While Blave is open, \"{name}\" runs {sched}."
+msgstr "While Blave is open, it runs {sched}."
 
 msgid "sc.cf.closed"
-msgstr "Closed, it doesn't collect. It catches up once when opened."
+msgstr "Closed, it skips. It catches up once when opened."
 
 msgid "sc.cf.sites"
-msgstr "Blave fetches from: {list}"
-
-msgid "sc.cf.keys"
-msgstr "Keys it uses: {list}"
+msgstr "Connects only to: {list}"
 
 msgid "sc.err.changed"
-msgstr "The draft changed after you checked it. Try it again."
+msgstr "The script changed after the try, so it wasn't enabled. Press Enable again."
 
 msgid "sc.err.expired"
-msgstr "This draft has expired. Ask the agent to try it again."
+msgstr "This script was cleared. Ask the agent to write it again."
 
 msgid "sc.err.try"
-msgstr "The try didn't work. Ask the agent to fix it."
+msgstr "The try didn't work. Ask the agent to fix it first."
 
 msgid "sc.err.many"
-msgstr "This computer already has 20 collection scripts. Delete one first."
+msgstr "Up to 20 collection scripts, paused ones included. Delete one first."
 
 msgid "sc.err.keys"
-msgstr "Add the key first."
+msgstr "Add the key first"
 
 msgid "sc.err.generic"
 msgstr "It wasn't enabled. Try again."
@@ -13437,16 +13422,16 @@ msgid "sc.kv.what"
 msgstr "Fetches"
 
 msgid "sc.kv.freq"
-msgstr "How often"
+msgstr "How Often"
 
 msgid "sc.kv.lastOk"
-msgstr "Last success"
+msgstr "Last Success"
 
 msgid "sc.kv.next"
 msgstr "Next"
 
 msgid "sc.kv.recent"
-msgstr "Last 7 runs"
+msgstr "Last 7 Runs"
 
 msgid "sc.kv.hist"
 msgstr "History"
@@ -13454,39 +13439,24 @@ msgstr "History"
 msgid "sc.recentSr"
 msgstr "{ok} of the last {n} runs succeeded"
 
-msgid "sc.never"
-msgstr "Not yet"
-
-msgid "sc.paused"
-msgstr "Paused"
-
 # 詳情頁出事那一句(mockup 腳本的三種出事;spec §10.2)
 msgid "sc.bad.changed"
-msgstr "The script differs from the one you confirmed. Reconfirm it to run."
+msgstr "The script differs from the one you confirmed, so it didn't run."
 
 msgid "sc.bad.blocked"
-msgstr "The script wants a site you didn't confirm: {host}."
+msgstr "The script tried {host}, which you didn't confirm. Blocked."
 
 msgid "sc.bad.blockedNo"
-msgstr "The script wants a site you didn't confirm."
+msgstr "The script tried something you didn't confirm. Blocked."
 
 msgid "sc.bad.fail"
 msgstr "Failed 3 times in a row."
 
 msgid "sc.bad.empty"
-msgstr "It ran but got no data. The site may have changed."
+msgstr "It ran but got no data."
 
 msgid "sc.stale"
-msgstr "No new data for {n} days, {per}."
-
-msgid "sc.per.daily"
-msgstr "one a day expected"
-
-msgid "sc.per.tdays"
-msgstr "one each trading day expected"
-
-msgid "sc.per.weekly"
-msgstr "one a week expected"
+msgstr "No new data for {n} days."
 
 msgid "sc.runNow"
 msgstr "Run Now"
@@ -13521,3 +13491,33 @@ msgstr "{name} hasn't updated for {n} days. Strategies still use the {date} valu
 
 msgid "ud.failSc"
 msgstr "{name} can't be fetched. Strategies still use the {date} value."
+
+msgid "sc.desc.label"
+msgstr "What to fetch"
+
+msgid "sc.f.gotK"
+msgstr "Fetched"
+
+msgid "sc.f.latestK"
+msgstr "Latest"
+
+msgid "sc.f.oldK"
+msgstr "Older Rows"
+
+msgid "sc.f.oldAsk"
+msgstr "{n} rows"
+
+msgid "sc.cf.titleRe"
+msgstr "Reconfirm \"{name}\"?"
+
+msgid "sc.cf.key"
+msgstr "The {src} key goes only to {host}."
+
+msgid "sc.bad.gate"
+msgstr "This script fails the new check, so it didn't run."
+
+msgid "sc.logT"
+msgstr "Error Log"
+
+msgid "sc.msgFix.gate"
+msgstr "The collection script of data \"{name}\" ({id}) fails the new check. Read lib.collect log {id}, fix it and try it."

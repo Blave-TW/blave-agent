@@ -13267,7 +13267,7 @@ msgstr "{name} {n} 天沒填，策略照用 {date} 的值。"
 
 # 自動下單頁兩筆以上過期時合成一句
 msgid "ud.staleMany"
-msgstr "{name}等 {n} 筆資料沒填，策略照用舊的值。"
+msgstr "{name}等 {n} 筆資料沒更新，策略照用舊的值。"
 
 # 警示句後面、結果卡上的鈕
 msgid "ud.go"
@@ -13290,7 +13290,7 @@ msgstr "照樣補了 {start}–{end}，共 {n} 筆，不同的日期留原本的
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "資料頁：新增、補歷史、定時收集與過期提示，不含名稱、數值、網址"
+msgstr "資料頁：新增、補歷史、收集結果與過期提示，不含名稱、數值、網址"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
 msgid "ud.back"
@@ -13346,11 +13346,11 @@ msgid "ud.src.script"
 msgstr "收集腳本"
 
 msgid "ud.src.scriptD"
-msgstr "agent 寫一支腳本，定時去網站抓。"
+msgstr "agent 寫腳本，定時到網站抓。"
 
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
-msgstr "例：每天收盤後抓期交所的外資未平倉。也可以直接貼程式碼。"
+msgstr "例：每天收盤後抓期交所的外資未平倉。也可以貼程式碼。"
 
 msgid "sc.give"
 msgstr "交給 agent"
@@ -13374,7 +13374,7 @@ msgstr "資料「{name}」（{id}）的收集腳本要連到沒確認過的網�
 
 # 對話裡的啟用卡事實列(mockup 對話區第三張)
 msgid "sc.card.facts"
-msgstr "抓到{fields}，{human}，還沒啟用。"
+msgstr "抓{fields}，{human}跑一次。"
 
 msgid "sc.enable"
 msgstr "啟用"
@@ -13384,19 +13384,10 @@ msgstr "重新確認"
 
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
-msgstr "設定收集腳本"
+msgstr "啟用收集腳本"
 
 msgid "sc.trying"
 msgstr "試跑中…"
-
-msgid "sc.f.what"
-msgstr "說明"
-
-msgid "sc.f.urls"
-msgstr "會抓的網址"
-
-msgid "sc.f.keyTo"
-msgstr "{key} 只送到 {host}"
 
 msgid "sc.f.sched"
 msgstr "多久跑一次"
@@ -13408,19 +13399,16 @@ msgid "sc.f.dow"
 msgstr "星期"
 
 msgid "sc.f.result"
-msgstr "試跑抓到 {n} 欄：{fields}"
+msgstr "{fields}"
 
 msgid "sc.f.latest"
-msgstr "最新一筆 {date}：{value}"
+msgstr "{date} {value}"
 
 msgid "sc.f.old"
-msgstr "第一次會抓回 {n} 筆舊資料。"
-
-msgid "sc.f.oldDefault"
-msgstr "這些日期當成隔天才知道。"
+msgstr "{n} 筆，當成隔天才知道"
 
 msgid "sc.f.needKey"
-msgstr "還要一把金鑰：{src}"
+msgstr "缺 {src} 金鑰"
 
 msgid "sc.f.addKey"
 msgstr "加金鑰"
@@ -13471,37 +13459,34 @@ msgstr "六"
 
 # 確認框(mockup sc3)
 msgid "sc.cf.title"
-msgstr "啟用收集腳本"
+msgstr "啟用「{name}」？"
 
 msgid "sc.cf.when"
-msgstr "Blave 開著時，{sched}跑一次「{name}」。"
+msgstr "Blave 開著時，{sched} 抓一次。"
 
 msgid "sc.cf.closed"
-msgstr "關著就不收，下次打開會先補抓一次。"
+msgstr "關著不抓，下次打開先補抓一次。"
 
 msgid "sc.cf.sites"
-msgstr "Blave 會到這些網站抓：{list}"
-
-msgid "sc.cf.keys"
-msgstr "會用到的金鑰：{list}"
+msgstr "只連這些網站：{list}"
 
 msgid "sc.err.changed"
-msgstr "草稿在你確認之後被改過，請重新試跑。"
+msgstr "腳本在試跑後被改過，沒有啟用。再按一次「啟用」重新試跑。"
 
 msgid "sc.err.expired"
-msgstr "這份草稿過期了，請 agent 再試跑一次。"
+msgstr "這支腳本已經清掉了，請 agent 重寫一次。"
 
 msgid "sc.err.try"
-msgstr "試跑沒成功，請 agent 再修一次。"
+msgstr "試跑沒成功，請 agent 修好再啟用。"
 
 msgid "sc.err.many"
-msgstr "這台電腦已經有 20 支收集腳本，先刪一支。"
+msgstr "收集腳本最多 20 支，暫停的也算。先刪掉一支。"
 
 msgid "sc.err.keys"
-msgstr "先加好金鑰。"
+msgstr "先加金鑰"
 
 msgid "sc.err.generic"
-msgstr "沒有啟用成功，再試一次。"
+msgstr "沒有啟用，再試一次。"
 
 # 詳情頁副標(mockup d-sc)
 msgid "sc.sub"
@@ -13511,7 +13496,7 @@ msgid "sc.kv.what"
 msgstr "抓什麼"
 
 msgid "sc.kv.freq"
-msgstr "多久一次"
+msgstr "多久跑一次"
 
 msgid "sc.kv.lastOk"
 msgstr "上次成功"
@@ -13528,39 +13513,24 @@ msgstr "歷史"
 msgid "sc.recentSr"
 msgstr "最近 {n} 次有 {ok} 次成功"
 
-msgid "sc.never"
-msgstr "還沒成功過"
-
-msgid "sc.paused"
-msgstr "已暫停"
-
 # 詳情頁出事那一句(mockup 腳本的三種出事;spec §10.2)
 msgid "sc.bad.changed"
-msgstr "腳本跟你確認過的不一樣，要重新確認才會跑。"
+msgstr "腳本跟確認過的不一樣，沒有跑。"
 
 msgid "sc.bad.blocked"
-msgstr "腳本要連到沒確認過的網站 {host}。"
+msgstr "腳本要連沒確認過的 {host}，已擋下。"
 
 msgid "sc.bad.blockedNo"
-msgstr "腳本要連到沒確認過的網站。"
+msgstr "腳本要做沒確認過的事，已擋下。"
 
 msgid "sc.bad.fail"
 msgstr "連續 3 次沒跑成功。"
 
 msgid "sc.bad.empty"
-msgstr "跑完了，但沒抓到資料，網站可能改版。"
+msgstr "跑完了，沒抓到資料。"
 
 msgid "sc.stale"
-msgstr "{n} 天沒有新資料，{per}。"
-
-msgid "sc.per.daily"
-msgstr "預期每天一筆"
-
-msgid "sc.per.tdays"
-msgstr "預期每個交易日一筆"
-
-msgid "sc.per.weekly"
-msgstr "預期每週一筆"
+msgstr "{n} 天沒有新資料。"
 
 msgid "sc.runNow"
 msgstr "現在跑一次"
@@ -13595,3 +13565,33 @@ msgstr "{name} {n} 天沒更新，策略照用 {date} 的值。"
 
 msgid "ud.failSc"
 msgstr "{name} 抓不到，策略照用 {date} 的值。"
+
+msgid "sc.desc.label"
+msgstr "要抓什麼"
+
+msgid "sc.f.gotK"
+msgstr "試跑抓到"
+
+msgid "sc.f.latestK"
+msgstr "最新一筆"
+
+msgid "sc.f.oldK"
+msgstr "舊資料"
+
+msgid "sc.f.oldAsk"
+msgstr "{n} 筆"
+
+msgid "sc.cf.titleRe"
+msgstr "重新確認「{name}」？"
+
+msgid "sc.cf.key"
+msgstr "{src} 金鑰只送到 {host}。"
+
+msgid "sc.bad.gate"
+msgstr "這支腳本過不了新的檢查，沒有跑。"
+
+msgid "sc.logT"
+msgstr "錯誤紀錄"
+
+msgid "sc.msgFix.gate"
+msgstr "資料「{name}」（{id}）的收集腳本過不了新的檢查，請用 lib.collect log {id} 看錯誤、修好、試跑。"

@@ -4912,6 +4912,7 @@ app.whenReady().then(() => {
   const scFirst = (id) => { collect.run(id, "first").catch(() => {}); };
   udHandle("ud-sc-try", (_e, cd) => collect.tryDraft(cd), scDenied);
   udHandle("ud-sc-cards", (_e, sid) => collect.draftCards(sid), []);
+  udHandle("ud-sc-target", (_e, cd) => collect.draftTarget(cd), null);   // 啟用過的草稿 → 那筆資料(對話裡的卡改開詳情)
   udHandle("ud-sc-discard", (_e, cd) => collect.discard(cd), scDenied);
   udHandle("ud-sc-enable", async (_e, cd, choice) => {
     const r = await collect.enable(cd, choice);
@@ -5056,8 +5057,8 @@ app.whenReady().then(() => {
   app.on("browser-window-blur", (_e, w) => { cloudHost().setForeground(false); tellActive(w, false); });   // 背景時輪詢放慢到 60 秒
   app.on("activate", () => { if (Date.now() >= bgBootQuietUntil) showMain(); });   // 點 Dock:視窗被紅燈收起來的話把它叫回來。隱藏重開剛起來那幾秒不算人按的
   startStep("tray", trayStart);
-  startStep("inbound prune", () => require("./attach").prune(WS));
-  startStep("collect draft prune", () => (collect ? collect.prune() : 0));   // 收集腳本的草稿(tmp/collect/)同樣放七天   // 聊天附件放超過七天的(雲端由 runtime/prune_job.py 清)
+  startStep("inbound prune", () => require("./attach").prune(WS));   // 聊天附件放超過七天的(雲端由 runtime/prune_job.py 清)
+  startStep("collect draft prune", () => (collect ? collect.prune() : 0));   // 收集腳本的草稿(tmp/collect/)同樣放七天
   startStep("telemetry", () => tm().start());
   // cli_auth:存好 Claude 連線的人開 app 直接進工作頁、畫面不跑偵測,這裡每天補問一次;今天送過就不開子行程。
   // 一次啟動最多試一次(不管偵測結果、送沒送成功)

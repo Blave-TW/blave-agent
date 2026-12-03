@@ -205,6 +205,7 @@ contextBridge.exposeInMainWorld("blave", {
   // 收集腳本:畫面只送草稿 id、資料 id 與用戶的選擇(名稱、排程選項、發布延遲);雜湊與金鑰對應留在主行程
   scTry: (cd) => ipcRenderer.invoke("ud-sc-try", cd),
   scCards: (sid) => ipcRenderer.invoke("ud-sc-cards", sid),
+  scTarget: (cd) => ipcRenderer.invoke("ud-sc-target", cd),
   scDiscard: (cd) => ipcRenderer.invoke("ud-sc-discard", cd),
   scEnable: (cd, choice) => ipcRenderer.invoke("ud-sc-enable", cd, choice),
   scReconfirm: (id, cd, choice) => ipcRenderer.invoke("ud-sc-reconfirm", id, cd, choice),

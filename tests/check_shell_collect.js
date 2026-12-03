@@ -28,12 +28,21 @@ ok("B13:下一次 ok → 回正常", C.scState(R("failed", "failed", "failed", "
 ok("順序:失敗 → 過期 → 暫停 → 正常", C.scState(R("empty"), false, true).state === "fail" && C.scState(R("ok"), false, true).state === "stale" && C.scState(R("ok"), false, false).state === "paused");
 ok("runs.jsonl 壞行跳過、狀態值不在表上的不算", C.cleanRuns('{"status":"ok","started_at":1}\nnot json\n{"status":"weird","started_at":2}\n{"status":"failed","started_at":"3"}\n').length === 1);
 
-// ── B13 tdays 與認不得的 freq ──
-const fr = (freq, latest, today) => U.freshness({ freq }, { date: latest }, today);
-ok("B13 tdays:週一早上(最新是上週五,n = 3)不過期", fr("tdays", "2026-12-04", "2026-12-07").stale === false);
-ok("B13 tdays:n = 4 過期,缺的日子跳過週末", (() => { const f = fr("tdays", "2026-12-04", "2026-12-08"); return f.stale && f.missing.join() === "2026-12-07,2026-12-08"; })());
+// ── B13 兩種過期(Wei 12-03 補充):每天照日曆日 n > 1;每個交易日照台股交易日,最新一列之後的交易日超過 3 個才過期 ──
+const fr = (freq, latest, today, closed) => U.freshness({ freq }, { date: latest }, today, closed);
+ok("每天:昨天沒有(n = 2)就過期,週末也算", fr("daily", "2026-12-04", "2026-12-06").stale === true && fr("daily", "2026-12-05", "2026-12-06").stale === false);
+ok("每個交易日:最新是週五、下週四(交易日 一二三四 = 4)才過期,週三(3 個)還不算", fr("tdays", "2026-12-04", "2026-12-09").stale === false && fr("tdays", "2026-12-04", "2026-12-10").stale === true);
+ok("每個交易日:週末不算交易日(週五 → 週一早上只算 1 個)", fr("tdays", "2026-12-04", "2026-12-07").stale === false);
+{ const closed = new Set(["2026-12-08", "2026-12-09"]);
+  const f = fr("tdays", "2026-12-04", "2026-12-11", closed);
+  ok("每個交易日:lib 寫的休市日不算交易日(週二週三休市,到週五才 3 個 → 不過期)", f.stale === false && fr("tdays", "2026-12-04", "2026-12-11").stale === true);
+  const g = fr("tdays", "2026-12-04", "2026-12-14", closed);
+  ok("每個交易日:缺的日子只列交易日(跳過週末與休市日)", g.stale === true && g.missing.join() === "2026-12-07,2026-12-10,2026-12-11,2026-12-14"); }
 ok("B13 認不得的 freq 照每天判(n = 2 過期),不會變成永遠不過期", fr("monthly", "2026-12-01", "2026-12-03").stale === true && fr(undefined, "2026-12-01", "2026-12-03").stale === true);
 ok("none 照舊不過期、weekly n > 7", fr("none", "2026-01-01", "2026-12-03").stale === false && fr("weekly", "2026-11-25", "2026-12-03").stale === true);
+ok("排程下拉:agent 的 cron 對到四種之一(每天／每個交易日／每小時／每週)與時間,對不到回 null",
+  JSON.stringify(C.cronKind("30 15 * * 1-5")) === '{"kind":"tdays","hh":15,"mm":30,"dow":1}' && C.cronKind("0 9 * * *").kind === "daily"
+  && C.cronKind("5 * * * *").kind === "hourly" && C.cronKind("0 8 * * 3").dow === 3 && C.cronKind("0 8 1 * *") === null && C.cronKind("0 8 * * 1,3") === null);
 
 // ── 讀檔:readSet 保留原值、腳本資料帶狀態 ──
 function writeSet(id, meta, rows, job, runs) {
@@ -52,6 +61,13 @@ const NOW = TPE("2026-12-03T17:00:00");
 const col = C.createCollect({ ws: WS, python: "/nonexistent", now: () => NOW });
 const ud = U.createUserData({ ws: WS, python: "/nonexistent", collect: col, now: () => NOW, log: (m) => logs.push(m), strategies: () => [] });
 const L = ud.list().sets, by = (id) => L.find((s) => s.id === id);
+writeSet("ud_tdays001", { freq: "tdays", kind: "script", name: "交易日" }, ["2026-11-26"], JOB, [{ started_at: 1, status: "ok" }]);
+ok("每個交易日:清單讀 lib 寫的 userdata/.tw_closed.json(11-27 起四個交易日 → 過期;把其中兩天標休市 → 不過期)", (() => {
+  const a = ud.list().sets.find((s) => s.id === "ud_tdays001").stale;
+  fs.writeFileSync(path.join(WS, "userdata", ".tw_closed.json"), JSON.stringify({ years: [2025, 2026], closed: ["2026-11-27", "2026-12-01"] }));
+  const b = ud.list().sets.find((s) => s.id === "ud_tdays001").stale;
+  fs.rmSync(path.join(WS, "userdata", "ud_tdays001"), { recursive: true }); fs.rmSync(path.join(WS, "userdata", ".tw_closed.json"));
+  return a === true && b === false; })());
 ok("M5:readSet 不再把認不得的 freq 換成 none(保留原值、照每天判、記一行 log)", by("ud_monthly1").freq === "monthly" && by("ud_monthly1").stale === true && logs.some((x) => x.includes("ud_monthly1")));
 ok("腳本資料:list 帶 kind 與狀態(blocked 一次 → 失敗,網域拿得到)", by("ud_script01").kind === "script" && by("ud_script01").sc.state === "fail" && by("ud_script01").sc.why === "blocked" && by("ud_script01").sc.host === "other.example.net");
 ok("暫停的:狀態 paused、下次 null", by("ud_script02").sc.state === "paused" && by("ud_script02").sc.next === null);
@@ -105,7 +121,10 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   ok("排程:選項交主行程產 cron;壞的選項 → BAD_SCHEDULE", (await col2.enable("cd_aaaaaaaaaaaa", { name: "x", schedule: { kind: "daily", hh: 99, mm: 0 }, human: "x" })).error === "BAD_SCHEDULE");
   await col2.tryDraft("cd_aaaaaaaaaaaa");
   await col2.enable("cd_aaaaaaaaaaaa", { name: "x", schedule: { kind: "tdays", hh: 15, mm: 30 }, human: "每個交易日 15:30" });
-  ok("排程:每個交易日 15:30 → --cron '30 15 * * 1-5' --human", (() => { const a = calls[calls.length - 1].args; return a[a.indexOf("--cron") + 1] === "30 15 * * 1-5" && a[a.indexOf("--human") + 1] === "每個交易日 15:30"; })());
+  ok("排程:每個交易日 15:30 → --cron '30 15 * * 1-5' --human … --tw-days(休市日由 lib 跳過)", (() => { const a = calls[calls.length - 1].args; return a[a.indexOf("--cron") + 1] === "30 15 * * 1-5" && a[a.indexOf("--human") + 1] === "每個交易日 15:30" && a.includes("--tw-days"); })());
+  await col2.tryDraft("cd_aaaaaaaaaaaa");
+  await col2.enable("cd_aaaaaaaaaaaa", { name: "x", schedule: { kind: "daily", hh: 15, mm: 30 }, human: "每天 15:30" });
+  ok("排程:每天 → 每天跑(cron * 星期欄),不帶 --tw-days(週末也要抓的資料)", (() => { const a = calls[calls.length - 1].args; return a[a.indexOf("--cron") + 1] === "30 15 * * *" && !a.includes("--tw-days"); })());
   const showChanged = { ...show, script_sha256: "9".repeat(64) };
   const col3 = C.createCollect({ ws: WS, python: PY, spawnFn: fake((a) => (a[0] === "show-draft" ? showChanged : tryOut)) });
   ok("B1:show-draft 與 try 的雜湊對不上 → DRAFT_CHANGED", (await col3.tryDraft("cd_aaaaaaaaaaaa")).error === "DRAFT_CHANGED");
@@ -135,6 +154,11 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   ok("結果卡:只出這條對話(sid)、試跑過的草稿", cards.length === 1 && cards[0].draft === "cd_bbbbbbbbbbbb" && cards[0].fields[0] === "淨未平倉");
   ok("結果卡:sid 不合格 → 不出", col.draftCards("../x").length === 0 && col.draftCards(null).length === 0);
 
+  // ── M7:啟用過的草稿 → 那筆資料 ──
+  writeSet("ud_target01", { freq: "daily", kind: "script" }, [], { ...JOB, draft: "cd_ffffffffffff" }, null);
+  ok("M7:job.json 記著從哪份草稿啟用的 → draftTarget 找得到那筆;沒啟用過的回 null", col.draftTarget("cd_ffffffffffff") === "ud_target01"
+    && col.draftTarget("cd_gggggggggggg") === null && col.draftTarget("../x") === null);
+  fs.rmSync(path.join(WS, "userdata", "ud_target01"), { recursive: true });
   // ── 草稿七天清掉 ──
   const old = path.join(WS, "tmp", "collect", "cd_eeeeeeeeeeee"); fs.mkdirSync(old, { recursive: true });
   const t8 = new Date(NOW - 8 * 86400000); fs.utimesSync(old, t8, t8);
@@ -146,8 +170,12 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   const rj = (id, runs) => fs.writeFileSync(path.join(WS, "userdata", id, "runs.jsonl"), runs.map((r) => JSON.stringify(r)).join("\n") + "\n");
   const nowS = Math.floor(NOW / 1000);
   rj("ud_script01", [{ started_at: nowS - 100, status: "ok", trigger: "sched" }]);
+  writeSet("ud_fresh001", { freq: "daily", kind: "script" }, [], JOB, null);
   const e0 = col.runEvents(CUR);
   ok("B17:第一次看到一支 job 從現在起算,不回送歷史", e0.length === 0 && fs.existsSync(CUR));
+  fs.writeFileSync(path.join(WS, "userdata", "ud_fresh001", "runs.jsonl"), JSON.stringify({ started_at: nowS + 5, status: "ok", trigger: "first" }) + "\n");
+  ok("稽核 P2-2:剛啟用、還沒跑過的那一支也設游標,第一次執行(first)照送", JSON.stringify(col.runEvents(CUR)) === '[{"st":"ok","t":"first"}]');
+  fs.rmSync(path.join(WS, "userdata", "ud_fresh001"), { recursive: true });
   rj("ud_script01", [{ started_at: nowS - 100, status: "ok", trigger: "sched" }, { started_at: nowS + 10, status: "blocked", trigger: "catchup" }]);
   const e1b = col.runEvents(CUR);
   ok("B17:新的一行 → 一則 {st, t}", JSON.stringify(e1b) === '[{"st":"blocked","t":"catchup"}]');
@@ -158,6 +186,38 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   const tm = require("../shell/telemetry.js");
   ok("B17:ud_sc_run 的屬性值都在白名單上", JSON.stringify(tm.EVENTS.ud_sc_run) === JSON.stringify({ st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now"] })
     && JSON.stringify(tm.EVENTS.ud_stale_shown) === JSON.stringify({ at: ["rpt", "trade"], k: ["man", "sc"] }));
+
+  // ── 畫面(renderer/userdata.js;設計定稿 M1–M7,從原文切出函式真的跑)──
+  const R = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "userdata.js"), "utf8");
+  const RES = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "results.js"), "utf8");
+  const cut = (name) => { let i = R.indexOf("async function " + name + "("); if (i < 0) i = R.indexOf("function " + name + "("); let d = 0, j = R.indexOf("{", i);
+    for (; j < R.length; j++) { if (R[j] === "{") d++; else if (R[j] === "}" && --d === 0) break; } return R.slice(i, j + 1); };
+  { const el = (tag, cls, text) => ({ tag, className: cls || "", textContent: text, kids: [], appendChild(n) { this.kids.push(n); return n; }, append(...n) { this.kids.push(...n); }, setAttribute() {} });
+    const cell = new Function("udEl", "t", cut("udStatusCell") + "; return udStatusCell;")(el, (k) => k);
+    const cls = (st) => cell(false, st).kids[0].className;
+    ok("M1:暫停、失敗、過期同一個樣式(old),只有正常不是", cls("paused").includes("old") && cls("fail").includes("old") && cls("stale").includes("old") && !cls("ok").includes("old")); }
+  { const key = new Function(cut("scBadKey") + "; return scBadKey;")();
+    ok("M5:gate 用自己那一句,不套 changed;blocked 有沒有網域分兩句", key({ why: "gate" }) === "sc.bad.gate" && key({ why: "changed" }) === "sc.bad.changed"
+      && key({ why: "blocked", host: "a.b" }) === "sc.bad.blocked" && key({ why: "blocked" }) === "sc.bad.blockedNo"); }
+  { const kind = new Function(cut("scCronKind") + "; return scCronKind;")();
+    ok("排程下拉:畫面的 scCronKind 跟主行程 cronKind 每一條都一樣", ["30 15 * * 1-5", "0 9 * * *", "5 * * * *", "0 8 * * 3", "0 8 1 * *", "0 8 * * 1,3", "*/5 * * * *", "0 24 * * *"]
+      .every((c) => JSON.stringify(kind(c)) === JSON.stringify(C.cronKind(c)))); }
+  ok("M6:第一步收集腳本在前、手動更新在後;標題那句只當 sr-only legend", /\[\["script", scDescPaint\], \["manual", udAddManual\]\]/.test(R) && /udEl\("legend", "sr-only", t\("ud\.src\.q"\)\)/.test(R));
+  { const body = cut("scPaintDetail");
+    ok("M2:詳情頁不再放第二顆補歷史(頁首那一顆照舊),刪除在資料表之後", !/udFillOpen|ud-fill/.test(body) && body.indexOf('t("ud.del")') > body.indexOf("udTable(D, today, true)")); }
+  ok("M3:設定卡不畫網址列與 DATA_ 名;確認框與缺金鑰用資料來源的名字(scSrc)", !/k\[1\] \+ "="/.test(R) && !/sc\.f\.keyTo|sc\.cf\.keys/.test(R) && /t\("sc\.cf\.key", \{ src: scSrc\(k\)/.test(R) && /t\("sc\.f\.needKey", \{ src: scSrc\(k\) \}\)/.test(R));
+  ok("M7:卡按下去先問主行程這份草稿啟用過沒(啟用過開詳情),啟用成功後同一份的卡換成「看資料」", /if \(it\.kind === "collect"\) \{ if \(typeof scCardGo === "function"\) scCardGo\(it, card\.querySelector\("button"\)\); return; \}/.test(RES)
+    && /if \(id\) \{ scCardDone\(it\.ref\); await udOpenDetail\(id\); return; \}/.test(R) && /scCardDone\(m\.cd\);\n    udDirty\(\); await udOpenDetail\(r\.id\);/.test(R));
+  { const log = [];
+    const give = new Function("$", "udModalClose", "csStartNew", "submitMessage", "t", cut("scGive") + "; return scGive;")(() => null, () => log.push("close"), (o) => log.push("new:" + JSON.stringify(o || null)), (m) => log.push("send:" + m), (k) => k);
+    give(" 抓外資 ");
+    ok("交給 agent:不帶 force(目前那條空的就用它,不然開新的),原話接在固定開頭後面", log.join("|") === "close|new:null|send:sc.msgWrite抓外資"); }
+  for (const sent of [true, false]) {
+    const tracked = [];
+    const fix = new Function("csStartNew", "submitMessage", "trackFeature", "t", "return " + cut("scFix") + ";")(() => {}, async () => sent, (n) => tracked.push(n), (k, o) => k + ":" + (o && o.id));
+    await fix({ name: "外資", id: "ud_abcdefgh" }, "gate");
+    ok(`ud_sc_fix 在觸發句送出之後才記(送出 ${sent} → ${sent ? "記" : "不記"})`, tracked.length === (sent ? 1 : 0));
+  }
 
   fs.rmSync(WS, { recursive: true, force: true });
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
