@@ -1139,12 +1139,13 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 [data-theme="dark"] .set-rs-l { text-decoration-color: var(--ink-3); }
 .set-rs-l:hover:not([data-tip-off]) + .tip, .set-rs:has(.sw:focus-visible:not([data-tip-off])) .tip { display: block; }
 .set-awake { margin-top: var(--space-8); }
-/* 防睡、06:00 自動更新、安裝識別碼、內建瀏覽器:同提示音那列的觸發字;鍵盤停在開關(識別碼列是〔複製〕)時也出,Esc 掛 data-tip-off 收掉 */
-.set-awake .sw-l, .set-upsch .sw-l, .set-id-line, .br-set .sw-l { position: relative; }
+/* 防睡、開機自動開啟、06:00 自動更新、安裝識別碼、內建瀏覽器:同提示音那列的觸發字;鍵盤停在開關(識別碼列是〔複製〕)時也出,Esc 掛 data-tip-off 收掉 */
+.set-awake .sw-l, .set-as .sw-l, .set-upsch .sw-l, .set-id-line, .br-set .sw-l { position: relative; }
 .set-tipl { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }
 [data-theme="dark"] .set-tipl { text-decoration-color: var(--ink-3); }
 .set-tipl:hover:not([data-tip-off]) + .tip,
 .set-awake:has(.sw:focus-visible:not([data-tip-off])) .tip,
+.set-as:has(.sw:focus-visible:not([data-tip-off])) .tip,
 .set-upsch:has(.sw:focus-visible:not([data-tip-off])) .tip,
 .br-set:has(.sw:focus-visible:not([data-tip-off])) .tip,
 #set-id:has(#set-id-copy:focus-visible:not([data-tip-off])) .tip { display: block; }

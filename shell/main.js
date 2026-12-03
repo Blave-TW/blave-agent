@@ -4611,7 +4611,7 @@ app.whenReady().then(() => {
       const v = (_tradeHost && _tradeHost.status().report || {}).venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
-      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } }
+      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } startStep("autostart", () => autostartAuto(!ids.every((k) => k === "paper"))); }
     }).catch(() => {});
     return out;
   });
@@ -4996,6 +4996,8 @@ app.whenReady().then(() => {
   handle("library-checkout-quote", (_e, id) => libraryCheckoutQuote(id), { status: 0, body: null });
   handle("library-card-checkout", (_e, id, o) => libraryCardCheckout(id, o), { status: 0, body: null });   // 動錢:handle() 先過 fromOurPage
   handle("library-installed", (_e, patch) => libraryInstalled(patch), {});
+  handle("autostart", () => autostartState(), { supported: false, on: false });
+  handle("autostart-set", (_e, on) => autostartSet(on === true), null);
   // 側欄偏好(renderer/stratflags.js):順序與旗標只收自家頁面;拒絕時回空的 = 照預設序、沒旗標
   handle("keep-awake", () => keepAwakeGet(), true);
   handle("keep-awake-set", (_e, on) => keepAwakeSet(on === true), null);
@@ -5081,6 +5083,7 @@ app.whenReady().then(() => {
     if (!moveChecked) { moveChecked = true; startStep("move to apps", () => { askMoveToApps().catch((err) => console.error("[move] " + ((err && err.message) || err))); }); }
   });
   startStep("hidden boot", bgBootCheck);
+  startStep("login boot", loginBootCheck);
   const mainWin = createWindow();
   startStep("app menu", appMenuSync);
   // 要在常駐程式起來之前:它 import 的就是 workspace 裡的 lib。只有拿到單一實例鎖的那一份才做——
@@ -5174,6 +5177,7 @@ function setRestarting(v) {
 let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading", pause: "Pause Trading (Keep Positions)", open: "Open Blave", quit: "Quit Blave…",
   notifTitle: "Trading paused", notifBody: "Positions were not touched.", pauseFail: "The pause command didn’t go through. Trading may still be running.",
   phoneHalt: "Trading paused from your phone", phoneHaltFail: "The pause from your phone didn’t go through",
+  loginBootTitle: "Auto trading hasn’t resumed", loginBootBody: "Exits and stop orders won’t be sent. Press Start Trading in Auto Trading.",
   phoneHaltUnsure: "Pause from your phone not confirmed", phoneHaltUnsureBody: "It has most likely taken effect. Open Blave to check.",
   pauseUnknown: "The pause command was sent, but this computer hasn’t reported the result yet. Check the status on this page.",
   quitTitle: "Auto trading is still running", quitBody: "After you quit Blave, this computer stops placing orders. Positions are not closed.", quitGo: "Quit Blave", quitStay: "Cancel", ok: "OK",
@@ -5573,10 +5577,73 @@ function bgBootCheck() {
   if (!m) return;
   try { uiPrefsPatch({ updHiddenBoot: null }); } catch (_) { /* 清不掉:上限 15 分鐘、版號也要對 */ }
   if (!require("./schedupdate").hiddenBoot(m, { current: app.getVersion(), now: Date.now(), platform: process.platform })) return;
+  enterHiddenBoot();
+}
+/* 隱藏開機:閒著自動裝的重開與開機自動開啟共用。視窗不顯示、不問搬移、啟動後幾秒的 activate 不算人按的 */
+function enterHiddenBoot() {
   bgBoot = true; bgHidden = true; moveChecked = true;
   bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
   // LaunchServices 把重開的 app 設成前景:沒有視窗可接,把鍵盤焦點還給原本的 app
   if (app.hide) app.hide();
+}
+/* 開機自動開啟(spec desktop-autostart-2026-12-03):開機啟動的那一次走隱藏開機,只出選單列／系統匣圖示 */
+function loginBootCheck() {
+  if (!app.hasSingleInstanceLock() || !app.isPackaged || HEADLESS || bgBoot) return;
+  if (!require("./autostart").openedAtLogin(app, process.platform, process.argv)) return;
+  enterHiddenBoot();
+  // 先記下上次的旗標:畫面交字之前,這次的報告可能已經把它改掉
+  loginWasLiveReal = prefBool("tradeLiveReal"); loginNotifyAt = Date.now();
+}
+/* 開機提醒(Wei 12-03;spec desktop-autostart §三):本機對帳器開 app 時都是停的,上次在用真錢自動下單的人要知道還沒恢復。
+   本機提示(notifications §8.2)、P1:平倉與停損單不會送出(同雲端 machine_restart_stopped)。一次開機最多一則 */
+let loginWasLiveReal = null, loginNotifyAt = 0, liveRealCache;
+const prefBool = (k) => { const v = uiPrefsRead()[k]; return typeof v === "boolean" ? v : null; };
+function liveMarkSync(st, live) {
+  if (!app.hasSingleInstanceLock()) return;
+  const halted = !!(st && st.report && st.report.halt && st.report.halt.halted);
+  const m = require("./autostart").liveMark({ live: !!live, paperOnly: tradePaperOnly(st), halted, quitting: quitting || quitDone || !!restarting });
+  if (m === null) return;
+  if (liveRealCache === undefined) liveRealCache = prefBool("tradeLiveReal");
+  if (m === liveRealCache) return;   // 只在變了才寫檔,不每 5 秒寫一次
+  try { uiPrefsPatch({ tradeLiveReal: m }); liveRealCache = m; } catch (_) { /* 寫不進去:下一輪再試 */ }
+}
+function loginNotifySync(st) {
+  if (!loginNotifyAt) return;
+  const go = require("./autostart").bootNotify({ wasLiveReal: loginWasLiveReal, labelsIn: trayLabelsIn, hidden: bgHidden, live: !!tradeLive(st), waitedMs: Date.now() - loginNotifyAt });
+  if (go === null) return;
+  loginNotifyAt = 0;
+  tm().track("feature_used", { name: "autostart_boot" });   // 開機當下網路多半還沒好:到判定這一刻才送
+  if (!go || !Notification.isSupported()) return;
+  const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, tmLabels.loginBootTitle), body: tmLabels.loginBootBody });
+  p1Alive.add(n); const drop = () => p1Alive.delete(n);
+  n.on("click", () => { drop(); tm().track("feature_used", { name: "autostart_nclick" }); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "login boot");
+  if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
+  n.show();
+  tm().track("feature_used", { name: "autostart_notif" });
+  // 提醒過就清掉:之後沒再下單的人不會每次開機都收到;下次真的在下單會再記成 true
+  try { uiPrefsPatch({ tradeLiveReal: false }); liveRealCache = false; } catch (_) { /* 寫不進去:下次開機可能再提醒一次 */ }
+}
+const autostartEnv = () => ({ platform: process.platform, packaged: app.isPackaged, headless: HEADLESS, inApps: process.platform === "darwin" && app.isPackaged && app.isInApplicationsFolder() });
+function autostartState() {
+  const A = require("./autostart"), sup = A.supported(autostartEnv());
+  return { supported: sup, on: sup && A.isOn(app, process.platform, process.execPath) };
+}
+function autostartSet(on) {
+  const was = autostartState();
+  if (!was.supported) return was;
+  const now = require("./autostart").apply(app, process.platform, process.execPath, on === true);
+  try { uiPrefsPatch({ loginItem: on === true }); } catch (_) { /* 寫不進去:下次真錢啟動可能又替他打開 */ }
+  if (on === true && !now) tm().track("feature_used", { name: "autostart_fail" });
+  else if (now !== was.on) tm().track("feature_used", { name: now ? "autostart_on" : "autostart_off" });
+  return { supported: true, on: now };
+}
+// ui-prefs loginItem 有布林值 = 決定過,不再動
+function autostartAuto(real) {
+  const A = require("./autostart");
+  if (!A.autoPlan({ pref: prefBool("loginItem"), real, supported: A.supported(autostartEnv()) })) return;
+  // 系統沒接受也記成決定過:不每次按啟動都再試、再跳系統的「已加入登入項目」
+  try { uiPrefsPatch({ loginItem: true }); } catch (_) { return; }
+  tm().track("feature_used", { name: A.apply(app, process.platform, process.execPath, true) ? "autostart_auto" : "autostart_fail" });
 }
 /* 每天 06:00 自動更新(§5)與閒著自動裝。判斷在 schedupdate.js;這支只收集狀態、照做。不跳任何框、不送 update_restart(那個口徑留給人按的)。
    install() 回 ok 才記目標版號(下次啟動對版號,沒追上 = 換版失敗,同一版不再排);在下單的人永遠不會走到這裡 */
@@ -5795,6 +5862,8 @@ let trayLabelsIn = false;
 function traySync() {
   const st = _tradeHost ? _tradeHost.status() : null, live = tradeLive(st);
   if (live) lastVenue = live.venue;
+  startStep("live mark", () => liveMarkSync(st, live));
+  startStep("login notify", () => loginNotifySync(st));
   const maybe = live || tradeMaybeLive(st), show = !!maybe || trayLabelsIn;
   const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe) };
   // 每一行的字、暫停有沒有出都進 key:少一樣,換語言之後要等別的欄位變了才會重建

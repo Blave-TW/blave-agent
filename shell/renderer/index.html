@@ -639,6 +639,10 @@
             <div class="sw-row"><label class="sw-l" for="set-awake-sw"><span class="set-tipl" id="set-awake-l" data-i18n="set.awake"></span><span class="tip" id="set-awake-tip" role="tooltip"></span></label><button type="button" class="sw" id="set-awake-sw" role="switch" aria-checked="true" aria-labelledby="set-awake-l" aria-describedby="set-awake-tip"></button></div>
             <p class="priv-lead" id="set-awake-lead" hidden></p>
           </div>
+          <!-- 開機自動開啟 Blave(spec desktop-autostart-2026-12-03;主行程 autostart.js,開關畫的是系統實際狀態)。開發版、Mac 不在應用程式資料夾時整行不出(app.js asPaint) -->
+          <div class="set-as" id="set-as" hidden>
+            <div class="sw-row"><label class="sw-l" for="set-as-sw"><span class="set-tipl" id="set-as-l" data-i18n="set.autostart"></span><span class="tip" id="set-as-tip" role="tooltip" data-i18n="set.autostart.tip"></span></label><button type="button" class="sw" id="set-as-sw" role="switch" aria-checked="false" aria-labelledby="set-as-l" aria-describedby="set-as-tip"></button></div>
+          </div>
           <!-- 關於(這一頁最下面;版本唯一出現處):第一行「Blave {app} · 已是最新版」+ 文字連結(檢查更新 / 重新啟動以完成更新),只管電腦版;
                第二行「雲端主機 {ws} · 有新版 {lv}」+「更新雲端主機」,只在主機在跑或停機時出現。字與連結由 app.js 的 upPaint 依 upPlan 畫 -->
           <div class="set-about" id="set-up">

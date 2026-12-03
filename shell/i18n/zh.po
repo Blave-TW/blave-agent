@@ -2092,6 +2092,12 @@ msgstr "電腦睡著時，自動下單停止。"
 msgid "set.awake.leadOffWin"
 msgstr "電腦睡著時，自動下單停止。統一、群益有部位時，電腦仍不會自動睡眠。"
 
+msgid "set.autostart"
+msgstr "開機時開啟 Blave"
+
+msgid "set.autostart.tip"
+msgstr "開機後在背景執行。下單不會自動恢復，上次在用真錢下單時會發通知提醒。"
+
 # {broker} = 綁的那家台灣期貨券商全名(cap.venue / pres.venue)
 msgid "tr.quote.live"
 msgstr "實盤行情：{broker}"
@@ -3106,6 +3112,12 @@ msgstr "手機送來的暫停，結果不明"
 
 msgid "tm.phoneHaltUnsureBody"
 msgstr "多半已經生效。打開 Blave 看一下狀態。"
+
+msgid "tm.loginBoot.title"
+msgstr "自動下單還沒恢復"
+
+msgid "tm.loginBoot.body"
+msgstr "平倉與停損單都不會送出，要到「自動下單」按「啟動下單」。"
 
 msgid "tm.pauseFail"
 msgstr "暫停的指令沒有送到，它可能還在交易。打開 Blave 再按一次「暫停下單」。"
