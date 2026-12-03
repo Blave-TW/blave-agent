@@ -41,6 +41,7 @@
 .ud-dtbl td, .ud-dtbl th { overflow: hidden; }
 .ud-dtbl td.end { overflow: visible; }
 .ud-dtbl input[inputmode].f-input { width: 84px; }
+.ud-dtbl input[type="date"].f-input { font-size: 12px; padding: 0 var(--space-6); }   /* 同表格裡的 12px mono:「2026/12/02」加日曆圖示放進 136 的欄 */
 .ud-tbl tr.ud-pubrow[hidden] { display: none; }
 .ud-editacts { display: inline-flex; align-items: center; gap: var(--space-16); }
 
