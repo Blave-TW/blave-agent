@@ -2096,7 +2096,7 @@ msgid "set.autostart"
 msgstr "開機時自動開啟 Blave"
 
 msgid "set.autostart.tip"
-msgstr "開機後在背景開著，不跳出視窗。自動下單仍要按「啟動下單」才會恢復。"
+msgstr "開機後在背景開著，不跳出視窗。下單不會自動恢復，會跳通知提醒你。"
 
 # {broker} = 綁的那家台灣期貨券商全名(cap.venue / pres.venue)
 msgid "tr.quote.live"
@@ -3086,6 +3086,12 @@ msgstr "手機送來的暫停，結果不明"
 
 msgid "tm.phoneHaltUnsureBody"
 msgstr "多半已經生效。打開 Blave 看一下狀態。"
+
+msgid "tm.loginBoot.title"
+msgstr "自動下單還沒恢復"
+
+msgid "tm.loginBoot.body"
+msgstr "Blave 已隨開機開啟。部位目前沒人管，平倉與停損不會執行。點這裡打開，按「啟動下單」。"
 
 msgid "tm.pauseFail"
 msgstr "暫停的指令沒有送到，它可能還在交易。打開 Blave 再按一次「暫停下單」。"

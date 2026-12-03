@@ -475,8 +475,9 @@ const EVENTS = {
     // ud_chat_write = 回合結束時找到這一輪寫入的列、畫出結果卡;ud_stale_go = 舊資料句旁的〔看資料〕。不帶資料名、數值或日期
     "side_menu_data", "ud_add_manual", "ud_fill_ok", "ud_fill_forced", "ud_fill_reject", "ud_chat_write", "ud_stale_go",
     // 0.1.70 開機自動開啟(spec desktop-autostart-2026-12-03;主行程送,api 白名單先上):auto = 真錢啟動下單時替他打開且系統接受、
-    // fail = 系統沒接受(Mac 要核准、找不到 app)、on／off = 設定 › 一般切了而且狀態真的變了、boot = 這次是開機自動啟動
-    "autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot"] },
+    // fail = 系統沒接受(Mac 要核准、找不到 app)、on／off = 設定 › 一般切了而且狀態真的變了、boot = 這次是開機自動啟動、
+    // notif = 開機後提醒「自動下單還沒恢復」真的交給系統、nclick = 點了那則提醒
+    "autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot", "autostart_notif", "autostart_nclick"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   ud_stale_shown: { at: ["rpt", "trade"] },
   // 0.1.69 agent 改這台電腦的側欄資料夾(spec agent-strat-folders-2026-12-03 §6;主行程 stratagent.js 送,api 白名單先上):寫成、資料夾滿了、

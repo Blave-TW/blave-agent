@@ -4,6 +4,7 @@
 //   3. 寫入的參數:Mac mainAppService;Windows 帶 exe、--blave-login、name;讀也要帶同一組 path／args
 //   4. 自動打開:只在真錢、從沒決定過、支援時;關過的不再開
 //   5. 開機啟動判斷:Windows 看 argv,Mac 看 wasOpenedAtLogin
+//   5b. 開機提醒:liveMark 旗標、bootNotify 判斷(Wei 12-03)
 //   6. 接線:trade-send 成功分支、開機走 bgBoot、IPC 只收自家頁面、設定頁那一行、埋點白名單
 // 跑法:node tests/check_shell_autostart.js
 const fs = require("fs"), path = require("path");
@@ -87,6 +88,23 @@ function fakeApp(get) {
   ok("Linux:不是", AS.openedAtLogin(fakeApp({ wasOpenedAtLogin: true }), "linux", ["--blave-login"]) === false);
 }
 
+// ---- 5b. 開機提醒(Wei 12-03):旗標只在看得出來時改;開機後上次在用真錢下單、視窗沒被打開、還沒在下單才發
+{
+  const m = (o) => AS.liveMark({ live: false, paperOnly: false, halted: false, quitting: false, ...o });
+  ok("真錢在下單:記 true", m({ live: true }) === true);
+  ok("只有模擬帳戶在下單:記 false", m({ live: true, paperOnly: true }) === false);
+  ok("已暫停(用戶按的或自動):記 false", m({ halted: true }) === false);
+  ok("沒在下單、也沒暫停(剛啟動、對帳器死掉、重開機前收工):不動", m({}) === null);
+  ok("結束中:不動(收工時對帳器停掉不能當成用戶停的)", m({ live: true, quitting: true }) === null && m({ halted: true, quitting: true }) === null);
+  const b = (o) => AS.bootNotify({ wasLiveReal: true, labelsIn: true, hidden: true, live: false, waitedMs: 0, ...o });
+  ok("上次在用真錢下單、還藏著、畫面交字了:發", b({}) === true);
+  ok("上次沒在用真錢下單(含模擬、自己暫停的):不發", b({ wasLiveReal: false }) === false && b({ wasLiveReal: null }) === false);
+  ok("用戶已經打開視窗:不發", b({ hidden: false }) === false);
+  ok("已經在下單了:不發", b({ live: true }) === false);
+  ok("畫面還沒交字:等", b({ labelsIn: false }) === null);
+  ok("等超過上限:用英文退路照發", b({ labelsIn: false, waitedMs: AS.LABEL_WAIT_MS }) === true);
+}
+
 // ---- 6. 接線
 {
   const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
@@ -105,7 +123,15 @@ function fakeApp(get) {
   const app = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8");
   ok("切到一般時讀狀態;不支援整行不出", /cat === "display"[^\n]*asLoad\(\)/.test(app) && /row\.hidden = !AS_ST\.supported/.test(app));
   const tm = fs.readFileSync(path.join(SHELL, "telemetry.js"), "utf8");
-  ok("feature_used 白名單有五個 autostart_*", ["autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot"].every((n) => tm.includes('"' + n + '"')));
+  ok("feature_used 白名單有七個 autostart_*", ["autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot", "autostart_notif", "autostart_nclick"].every((n) => tm.includes('"' + n + '"')));
+  ok("開機啟動時先記下上次的旗標(之後畫面交字前,報告可能把它改掉)", /function loginBootCheck\(\) \{[\s\S]*?loginWasLiveReal = liveRealGet\(\); loginNotifyAt = Date\.now\(\);[\s\S]*?\n\}/.test(main));
+  ok("5 秒那一輪(traySync)記旗標、補發開機提醒", /function traySync\(\) \{[\s\S]*?startStep\("live mark", \(\) => liveMarkSync\(st, live\)\);[\s\S]*?startStep\("login notify", \(\) => loginNotifySync\(st\)\);/.test(main));
+  ok("提醒走這台電腦前綴、點了叫出視窗並記 nclick", /function loginNotifySync\(st\) \{[\s\S]*?TT\.notifTitle\(tmLabels\.notifPrefixLocal, tmLabels\.loginBootTitle\)[\s\S]*?n\.on\("click", \(\) => \{ tm\(\)\.track\("feature_used", \{ name: "autostart_nclick" \}\); showMain\(\); \}\)/.test(main));
+  ok("提醒的字有英文退路", /loginBootTitle: "[^"]+", loginBootBody: "[^"]+"/.test(main));
+  const tr = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8");
+  ok("畫面交提醒的字", /loginBootTitle: t\("tm\.loginBoot\.title"\), loginBootBody: t\("tm\.loginBoot\.body"\)/.test(tr));
+  const zh = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8"), tip = (zh.match(/msgid "set\.autostart\.tip"\nmsgstr "([^"]*)"/) || [])[1] || "";
+  ok("泡泡講會跳通知提醒", /通知/.test(tip), tip);
   const cfg = fs.readFileSync(path.join(SHELL, "electron-builder.config.js"), "utf8");
   ok("autostart.js 進打包清單", /files:\s*\[[^\]]*"autostart\.js"/.test(cfg));
 }

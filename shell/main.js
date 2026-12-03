@@ -5120,6 +5120,7 @@ function setRestarting(v) {
 let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading", pause: "Pause Trading (Keep Positions)", open: "Open Blave", quit: "Quit Blave…",
   notifTitle: "Trading paused", notifBody: "Positions were not touched.", pauseFail: "The pause command didn’t go through. Trading may still be running.",
   phoneHalt: "Trading paused from your phone", phoneHaltFail: "The pause from your phone didn’t go through",
+  loginBootTitle: "Auto-trading hasn't resumed", loginBootBody: "Blave opened at startup. Nothing is managing your positions, and exits and stops won't run. Click to open, then press Start Trading.",
   phoneHaltUnsure: "Pause from your phone not confirmed", phoneHaltUnsureBody: "It has most likely taken effect. Open Blave to check.",
   pauseUnknown: "The pause command was sent, but this computer hasn’t reported the result yet. Check the status on this page.",
   quitTitle: "Auto trading is still running", quitBody: "After you quit Blave, this computer stops placing orders. Positions are not closed.", quitGo: "Quit Blave", quitStay: "Cancel", ok: "OK",
@@ -5531,7 +5532,32 @@ function loginBootCheck() {
   bgBoot = true; bgHidden = true; moveChecked = true;
   bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
   if (app.hide) app.hide();
+  // 先記下上次的旗標:畫面交字之前,這次的報告可能已經把它改掉
+  loginWasLiveReal = liveRealGet(); loginNotifyAt = Date.now();
   tm().track("feature_used", { name: "autostart_boot" });
+}
+/* 開機提醒(Wei 12-03;spec desktop-autostart §三):本機對帳器開 app 時都是停的,上次在用真錢自動下單的人要知道還沒恢復。
+   本機提示(notifications §8.2)、P1:部位沒人管、平倉停損不會執行(同雲端 machine_restart_stopped)。一次開機最多一則 */
+let loginWasLiveReal = null, loginNotifyAt = 0, liveRealCache;
+const liveRealGet = () => { try { const v = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")).tradeLiveReal; return typeof v === "boolean" ? v : null; } catch (_) { return null; } };
+function liveMarkSync(st, live) {
+  const halted = !!(st && st.report && st.report.halt && st.report.halt.halted);
+  const m = require("./autostart").liveMark({ live: !!live, paperOnly: tradePaperOnly(st), halted, quitting: quitting || quitDone || !!restarting });
+  if (m === null) return;
+  if (liveRealCache === undefined) liveRealCache = liveRealGet();
+  if (m === liveRealCache) return;   // 只在變了才寫檔,不每 5 秒寫一次
+  try { uiPrefsPatch({ tradeLiveReal: m }); liveRealCache = m; } catch (_) { /* 寫不進去:下一輪再試 */ }
+}
+function loginNotifySync(st) {
+  if (!loginNotifyAt) return;
+  const go = require("./autostart").bootNotify({ wasLiveReal: loginWasLiveReal, labelsIn: trayLabelsIn, hidden: bgHidden, live: !!tradeLive(st), waitedMs: Date.now() - loginNotifyAt });
+  if (go === null) return;
+  loginNotifyAt = 0;
+  if (!go || !Notification.isSupported()) return;
+  const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, tmLabels.loginBootTitle), body: tmLabels.loginBootBody });
+  n.on("click", () => { tm().track("feature_used", { name: "autostart_nclick" }); showMain(); });
+  notifWatch(n, "login boot").show();
+  tm().track("feature_used", { name: "autostart_notif" });
 }
 const autostartEnv = () => ({ platform: process.platform, packaged: app.isPackaged, headless: HEADLESS, inApps: process.platform === "darwin" && app.isPackaged && app.isInApplicationsFolder() });
 // ui-prefs loginItem:有布林值 = 決定過,自動打開不再動它;設定頁顯示的是系統實際狀態
@@ -5773,6 +5799,8 @@ let trayLabelsIn = false;
 function traySync() {
   const st = _tradeHost ? _tradeHost.status() : null, live = tradeLive(st);
   if (live) lastVenue = live.venue;
+  startStep("live mark", () => liveMarkSync(st, live));
+  startStep("login notify", () => loginNotifySync(st));
   const maybe = live || tradeMaybeLive(st), show = !!maybe || trayLabelsIn;
   const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe) };
   // 每一行的字、暫停有沒有出都進 key:少一樣,換語言之後要等別的欄位變了才會重建

@@ -2079,7 +2079,7 @@ msgid "set.autostart"
 msgstr "Open Blave at startup"
 
 msgid "set.autostart.tip"
-msgstr "Opens in the background, no window. Press Start Trading to resume auto-trading."
+msgstr "Opens in the background, no window. Trading doesn't resume on its own; you'll get a reminder."
 
 # {broker} = the bound TW broker's full name (cap.venue / pres.venue)
 msgid "tr.quote.live"
@@ -3066,6 +3066,12 @@ msgstr "Pause from your phone not confirmed"
 
 msgid "tm.phoneHaltUnsureBody"
 msgstr "It has most likely taken effect. Open Blave to check."
+
+msgid "tm.loginBoot.title"
+msgstr "Auto-trading hasn't resumed"
+
+msgid "tm.loginBoot.body"
+msgstr "Blave opened at startup. Nothing is managing your positions, and exits and stops won't run. Click to open, then press Start Trading."
 
 msgid "tm.pauseFail"
 msgstr "The pause command didn’t go through, so it may still be trading. Open Blave and press Pause Trading again."

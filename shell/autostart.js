@@ -33,4 +33,18 @@ function openedAtLogin(app, platform, argv) {
 }
 // 本機用真錢啟動下單成功那一下才替他打開;pref 是 ui-prefs 的 loginItem,有布林值 = 決定過(含用戶關掉的),不再動
 const autoPlan = ({ pref, real, supported: sup }) => sup === true && real === true && typeof pref !== "boolean";
-module.exports = { supported, isOn, apply, openedAtLogin, autoPlan, ARG };
+/* 開機提醒(Wei 12-03):本機對帳器每次開 app 都是停的,開機啟動後要提醒用戶按「啟動下單」。
+   只發給上次在用真錢自動下單、不是自己暫停的人(暫停是他自己的動作,§2 不回音)。
+   liveMark:true／false 寫進 ui-prefs tradeLiveReal;null = 看不出來(剛啟動、對帳器死掉、結束中收工)不動,所以重開機前那一刻的狀態留得住 */
+function liveMark({ live, paperOnly, halted, quitting }) {
+  if (quitting) return null;
+  if (live) return !paperOnly;
+  return halted ? false : null;
+}
+// 畫面交字之前等著(中文用戶不先看到英文);等太久用英文退路照發。回 true 發、false 不發、null 再等
+const LABEL_WAIT_MS = 60000;
+function bootNotify({ wasLiveReal, labelsIn, hidden, live, waitedMs }) {
+  if (wasLiveReal !== true || !hidden || live) return false;
+  return labelsIn || waitedMs >= LABEL_WAIT_MS ? true : null;
+}
+module.exports = { supported, isOn, apply, openedAtLogin, autoPlan, liveMark, bootNotify, LABEL_WAIT_MS, ARG };
