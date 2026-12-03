@@ -3731,8 +3731,6 @@ function onbPrefsSet(patch) {
 }
 /* 主要市場(mainmarket.js;spec market-pref-2026-11-09):本機 ui-prefs 是畫面讀的那一份,account_status 回來時對帳。
    mktAskInit 在 whenReady 第一步、任何 ui-prefs／telemetry.json 寫入之前判「新裝才問」 */
-// 檔不在算正常(第一次);在但讀不出來或不是物件 = 壞掉
-const uiPrefsOk = () => { try { const o = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")); return !!o && typeof o === "object" && !Array.isArray(o); } catch (e) { return !!e && e.code === "ENOENT"; } };
 const uiPrefsRead = () => { try { const o = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (_) { return {}; } };
 let _mktAsk = false, _mm = null;
 function mktAskInit() { _mktAsk = require("./mainmarket").askInit(app.getPath("userData"), uiPrefsRead, uiPrefsPatch); }
@@ -5582,10 +5580,10 @@ function autostartSet(on) {
   else if (now !== was.on) tm().track("feature_used", { name: now ? "autostart_on" : "autostart_off" });
   return { supported: true, on: now };
 }
-// ui-prefs loginItem 有布林值 = 決定過,不再動。檔壞掉讀不出來時不知道他關過沒,也不動
+// ui-prefs loginItem 有布林值 = 決定過,不再動
 function autostartAuto(real) {
   const A = require("./autostart");
-  if (!uiPrefsOk() || !A.autoPlan({ pref: prefBool("loginItem"), real, supported: A.supported(autostartEnv()) })) return;
+  if (!A.autoPlan({ pref: prefBool("loginItem"), real, supported: A.supported(autostartEnv()) })) return;
   // 系統沒接受也記成決定過:不每次按啟動都再試、再跳系統的「已加入登入項目」
   try { uiPrefsPatch({ loginItem: true }); } catch (_) { return; }
   tm().track("feature_used", { name: A.apply(app, process.platform, process.execPath, true) ? "autostart_auto" : "autostart_fail" });

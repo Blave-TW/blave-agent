@@ -2079,7 +2079,7 @@ msgid "set.autostart"
 msgstr "Open Blave at startup"
 
 msgid "set.autostart.tip"
-msgstr "Runs in the background. Trading won’t resume on its own, so you’ll get a notification if real-money trading was on."
+msgstr "Runs in the background. Trading won’t resume on its own. If real-money trading was running when the computer shut down, you’ll get a notification."
 
 # {broker} = the bound TW broker's full name (cap.venue / pres.venue)
 msgid "tr.quote.live"

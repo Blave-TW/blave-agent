@@ -672,7 +672,7 @@ const STRINGS = {
     "set.awake.leadOff": "Auto-trading stops while the computer sleeps.",
     "set.awake.leadOffWin": "Auto-trading stops while the computer sleeps. With President or Capital futures positions open, it still won't sleep on its own.",
     "set.autostart": "Open Blave at startup",
-    "set.autostart.tip": "Runs in the background. Trading won’t resume on its own, so you’ll get a notification if real-money trading was on.",
+    "set.autostart.tip": "Runs in the background. Trading won’t resume on its own. If real-money trading was running when the computer shut down, you’ll get a notification.",
     "tr.quote.live": "Live quotes: {broker}",
     "tr.quote.blave": "Live quotes: Blave cache, signals 1–2 minutes behind ({why})",
     "tr.quote.short.president": "President",

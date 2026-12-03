@@ -153,7 +153,7 @@ function fakeApp(get) {
       bgBoot: false, bgHidden: false, moveChecked: false, bgBootQuietUntil: 0, quitting: false, quitDone: false, restarting: null, trayLabelsIn: true,
       tmLabels: { notifPrefixLocal: "這台電腦：", loginBootTitle: "T", loginBootBody: "B" }, TT: { notifTitle: (a, b) => a + b }, Notification, p1Alive: new Set(),
       notifWatch: (n) => n, showMain: () => { w.shown++; }, tm: () => ({ track: (e, p) => w.tracks.push(p && p.name ? p.name : e) }),
-      uiPrefsRead: () => (w.badPrefs ? {} : w.prefs), uiPrefsOk: () => !w.badPrefs, uiPrefsPatch: (x) => { w.patches.push(x); Object.assign(w.prefs, x); },
+      uiPrefsRead: () => w.prefs, uiPrefsPatch: (x) => { w.patches.push(x); Object.assign(w.prefs, x); },
       tradeLive: () => (w.live ? { venue: "binance" } : null), tradePaperOnly: () => w.paper === true,
       require: (m) => { if (m === "./autostart") return AS; throw new Error("unexpected require " + m); },
     };
@@ -199,6 +199,10 @@ function fakeApp(get) {
     ok("沙盒:畫面還沒交字 → 先等,不發也不送 boot", w.notifs.length === 0 && w.tracks.length === 0);
     w.ctx.trayLabelsIn = true; w.loginNotifySync(null);
     ok("沙盒:交字後下一輪補發", w.notifs.length === 1); }
+  { const w = boot({ lock: false });
+    ok("沙盒:第二份 app(沒拿到單一實例鎖) → 不藏窗、不排提醒", !w.ctx.bgBoot && !w.hid && (w.loginNotifySync(null), w.notifs.length === 0 && w.tracks.length === 0)); }
+  { const w = world({ login: true, prefs: { tradeLiveReal: true } }); w.ctx.app.isPackaged = false; w.loginBootCheck();
+    ok("沙盒:開發版(沒打包) → 不藏窗、不排提醒", !w.ctx.bgBoot && !w.hid && (w.loginNotifySync(null), w.notifs.length === 0 && w.tracks.length === 0)); }
   { const w = boot({ login: false });
     ok("沙盒:不是開機啟動 → 不藏窗、不排提醒", !w.ctx.bgBoot && (w.loginNotifySync(null), w.notifs.length === 0 && w.tracks.length === 0)); }
 
@@ -217,8 +221,6 @@ function fakeApp(get) {
     ok("沙盒:只有模擬 → 不呼叫系統", w.applied.length === 0); }
   { const w = world(); w.ctx.app.isInApplicationsFolder = () => false; w.autostartAuto(true);
     ok("沙盒:不支援(Mac 不在應用程式) → 不呼叫系統、不記決定", w.applied.length === 0 && !("loginItem" in w.prefs)); }
-  { const w = world({ badPrefs: true }); w.autostartAuto(true);
-    ok("沙盒:ui-prefs 壞掉讀不出來 → 不重新註冊(稽核 P3)", w.applied.length === 0 && w.patches.length === 0); }
 }
 
 process.exit(red ? 1 : 0);
