@@ -650,6 +650,8 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "settlement_signals_from_db", "tw_not_trading", "twstock_industry_name", "txf_settlement_mask",
     "us_market_closed",
     "fetch_okx_kline",
+    # the user's own manual data (lib/userdata.py): local files, never Blave
+    "fetch_userdata", "align_userdata",
 })
 _BLAVE_DATA = frozenset({
     "fetch_capital_shortage", "fetch_cme_cot", "fetch_cvd_coin", "fetch_cvd_spot_perp", "fetch_cvd_table",
@@ -705,7 +707,7 @@ _DATA_INERT = frozenset({
     "UsStockUnavailable", "UsStockNotHere", "UsStockNotFound", "FeedNotPublished", "closed_bars_only", "live_feeds",
     "ForexUnavailable", "ForexNotHere", "ForexNotFound",
     "BinanceUnavailable", "BinanceSymbolNotFound", "BingXBusy",
-    "us_live_strategy",
+    "us_live_strategy", "UserDataNotHere",
     "FEED_TIMING", "TW_FLOWS", "TWSE_INDUSTRY_NAMES", "PUBLIC_SOURCE_EN", "TW_CLOSED_TYPES",
 })
 # Shipped lib modules that call Blave themselves (the report builders; paper_data's
@@ -878,6 +880,35 @@ def _check_synthetic(tree: ast.AST) -> list[dict]:
     return findings
 
 
+# ── Writing the user's data from a strategy ────────────────────────────────────
+
+_USERDATA_PATH = re.compile(r"(^|[/\\])userdata([/\\]|$)")
+
+
+def _check_userdata_write(tree: ast.AST) -> list[dict]:
+    """A strategy never writes userdata/: no path into it (open(), Path, os calls all need one)
+    and no import of lib.userdata (its writers). Reading goes through lib.data.fetch_userdata."""
+    findings, seen = [], set()
+
+    def hit(node, what):
+        if node.lineno not in seen:
+            seen.add(node.lineno)
+            findings.append(_c(node.lineno, f"{what} — a strategy never writes the user's data; read it with "
+                                            f"lib.data.fetch_userdata (references/lib.md › User data)"))
+
+    docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
+                and _USERDATA_PATH.search(node.value):
+            hit(node, f"path {node.value[:40]!r}")
+        elif isinstance(node, ast.ImportFrom) and not node.level and (
+                node.module == "lib.userdata" or node.module == "lib" and any(a.name == "userdata" for a in node.names)):
+            hit(node, "import from lib.userdata")
+        elif isinstance(node, ast.Import) and any(a.name == "lib.userdata" for a in node.names):
+            hit(node, "import lib.userdata")
+    return findings
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def _c(line: int, msg: str) -> dict:
@@ -901,12 +932,14 @@ _CHECKS = (
     ("ladder_roll", _check_ladder_roll),
     ("lib_caps", _check_lib_caps),
     ("synthetic", _check_synthetic),
+    ("userdata_write", _check_userdata_write),
 )
 # Every id a finding can carry, with its level. tests/check_scan_context.py enumerates it.
 CHECK_LEVELS = {
     "read": "CRITICAL", "compute_signals": "CRITICAL", "txf_mask": "CRITICAL", "end": "CRITICAL",
     "template": "WARNING", "fee": "WARNING", "plot_series": "WARNING", "spot_short": "WARNING",
     "exit_loop": "WARNING", "ladder_roll": "WARNING", "lib_caps": "CRITICAL", "synthetic": "WARNING",
+    "userdata_write": "CRITICAL",
 }
 CONTEXTS = ("install", "fork", "edit")
 # WARNINGs that refuse the file in these contexts: an unfinished template is not installed or forked;

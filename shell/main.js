@@ -2099,6 +2099,7 @@ function stratDataSources(dir) {
 /* 策略頁「缺金鑰」那一格:用到、但設定 › 資料來源清單上沒有的來源(datasrc.js 只回名稱,不碰值)。
    清單讀不到 / 還沒建好 = 不講缺(講錯比不講糟:會叫人去補一把其實在的金鑰) */
 let dataSrc = null;
+let userData = null;   // 資料頁(手動更新＋補歷史;shell/userdata.js),whenReady 裡建
 function stratMissingSources(dir) {
   const have = dataSrc && dataSrc.names();
   return have ? require("./datasrc").missingOf(stratDataSources(dir), have) : [];
@@ -4840,6 +4841,40 @@ app.whenReady().then(() => {
   handle("datasrc-save", (_e, input) => (fs.existsSync(WS) ? dataSrc.save(input) : { ok: false, error: "NO_WORKSPACE" }), { ok: false, error: "NOT_ALLOWED" });
   handle("datasrc-blockers", (_e, name) => dataSrc.blockers(name), []);
   handle("datasrc-remove", (_e, name) => dataSrc.remove(name), { ok: false, error: "NOT_ALLOWED" });
+  /* 資料頁(接資料批 1;shell/userdata.js)。userdata/ 只有 lib/userdata.py 寫:這裡的寫入一律交 python(-I -c,環境拿掉 BLAVE_* → src=form);
+     讀直接讀檔。補歷史的檔由畫面交位元組、這裡用系統檔名落在 tmp/inbound/,摘要與寫入由 python 從檔案＋agent 的欄位對應重算。
+     全部走 handle()(只收自家頁面);參數在 userdata.js 裡驗(id 白名單、檔名白名單、列的形狀)。成功的寫入在這裡記 feature_used */
+  userData = require("./userdata").createUserData({
+    ws: WS, python: VENV_PY,
+    strategies: () => listStrategies().map((s) => ({ name: s.name, displayName: s.displayName, dir: path.join(STRAT_DIR(), s.name) })),
+    trading: () => { const r = tradeLive() && tradeHost().status().report; return { live: !!r, amounts: r && r.config && r.config.amounts, cfgNull: !!r && r.config === null }; },
+  });
+  const tmSafe = (fn) => { try { fn(); } catch (_) { /* 追蹤不擋 */ } };
+  handle("ud-list", () => (fs.existsSync(WS) ? userData.list() : { ok: true, sets: [] }), { ok: false, error: "NOT_ALLOWED", sets: [] });
+  handle("ud-detail", (_e, id) => userData.detail(id), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-create", async (_e, input) => { const r = await userData.create(input); if (r.ok) tmSafe(() => tm().track("feature_used", { name: "ud_add_manual" })); return r; }, { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-add", (_e, input) => userData.add(input), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-needs-publish", (_e, input) => userData.needsPublish(input), false);
+  handle("ud-blockers", (_e, id) => userData.blockers(id), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-has-map", (_e, file) => userData.hasMap(file), false);
+  handle("ud-answer", (_e, id, file, lag) => userData.answerWrite(id, file, lag), { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-plan", async (_e, id, file) => {
+    const r = await userData.plan(id, file);
+    if (!r.ok && !["BAD_ARGS", "NOT_FOUND", "BAD_MAP", "NO_FILE", "TIMEOUT", "NO_ENGINE", "SPAWN_FAILED", "BAD_OUTPUT"].includes(r.error)) tmSafe(() => tm().track("feature_used", { name: "ud_fill_reject" }));
+    return r;
+  }, { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-apply", async (_e, id, file, o) => {
+    const r = await userData.apply(id, file, o);
+    if (r.ok) { tmSafe(() => tm().track("feature_used", { name: "ud_fill_ok" })); if (r.forced) tmSafe(() => tm().track("feature_used", { name: "ud_fill_forced" })); }
+    return r;
+  }, { ok: false, error: "NOT_ALLOWED" });
+  handle("ud-discard", (_e, file) => userData.discard(file), false);
+  handle("ud-snap", () => userData.snap(), {});
+  handle("ud-turn-rows", (_e, snap) => userData.turnRows(snap), []);
+  handle("ud-stale", (_e, names) => userData.stale(names), []);
+  handle("ud-trade-stale", () => userData.tradeStale(), []);
   // 設定 › Agent 規則(agentrules.js):畫面只拿內容、送編輯;讀寫這台電腦的兩個檔都在主行程,形狀由 daemon.argsOk 驗
   handle("rules-state", () => agentRules().read(), null);
   handle("rules-save", (_e, a) => agentRules().save("preferences_set", { rules: a && Array.isArray(a.rules) ? a.rules : null, base: a && Array.isArray(a.base) ? a.base : null }), { ok: false, error: "NOT_ALLOWED" });

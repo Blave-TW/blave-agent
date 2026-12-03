@@ -37,3 +37,5 @@ skills/
 
 # runtime / lib 在 workspace 根寫的機器狀態(測試在 repo 裡跑也會產生)—— 不進版控
 /state/
+# the user's own manual data (lib/userdata.py) — never shipped, never committed
+/userdata/

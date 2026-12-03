@@ -45,7 +45,14 @@ SAMPLES = {
                    "    return ladder_position(df.close > 1, df, [0.02]), settle\n",
     "synthetic": HEAD + "import numpy as np\ndef compute_signals(df):\n    rng = np.random.default_rng(7)\n"
                  "    return (df.close > rng.normal(size=len(df))).astype(float)\n",
+    "userdata_write": HEAD + 'PLOT_SERIES = {}\n' + "def compute_signals(df):\n    open('userdata/ud_abcd1234/rows.jsonl', 'a')\n"
+                      "    return (df.close > 1).astype(float)\n",
 }
+# spec agent-data-sources §7.2: a strategy never writes userdata/ — paths and the writer module; reading through lib.data is fine
+UD_HITS = ["p = 'userdata/ud_abcd1234/rows.jsonl'\n", "from pathlib import Path\nd = Path('.') / 'userdata'\n",
+           "p = r'C:\\ws\\userdata\\x'\n", "from lib.userdata import add_rows\n", "from lib import userdata\n", "import lib.userdata\n"]
+UD_MISSES = ["from lib.data import fetch_userdata, align_userdata\nf = fetch_userdata('ud_abcd1234')\n",
+             '"""reads userdata/ through lib.data"""\nx = 1\n', "my_userdata_col = 'userdata_score'\n"]
 # spec agent-no-synthetic-klines §4.2: every spelling the synthetic check reads, seeded or not; and what it must not read
 SYNTH_HITS = ["import random\nx = random.random()\n", "from random import gauss\n", "import numpy as np\nx = np.random.rand(3)\n",
               "import numpy\nnumpy.random.seed(1)\n", "from numpy.random import default_rng\nr = default_rng(1)\n",
@@ -93,6 +100,10 @@ for src in SYNTH_HITS:
     check({f["check"] for f in qc.check(path_of(HEAD + src + SIGNAL))} == {"synthetic"}, f"synthetic reads {src.splitlines()[-1]!r}")
 for src in SYNTH_MISSES:
     check(not any(f["check"] == "synthetic" for f in qc.check(path_of(HEAD + src + SIGNAL))), f"synthetic ignores {src.splitlines()[-1]!r}")
+for src in UD_HITS:
+    check("userdata_write" in {f["check"] for f in qc.check(path_of(HEAD + src + SIGNAL))}, f"userdata_write reads {src.splitlines()[-1]!r}")
+for src in UD_MISSES:
+    check(not any(f["check"] == "userdata_write" for f in qc.check(path_of(HEAD + src + SIGNAL))), f"userdata_write ignores {src.splitlines()[-1]!r}")
 check(qc.EDIT_FIX["synthetic"] == "remove the random numbers", "synthetic's edit fix is only 'remove the random numbers' (a seed does not pass)")
 
 for cid, src in SAMPLES.items():

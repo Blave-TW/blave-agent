@@ -2865,6 +2865,7 @@ function trPaintHead() {
   // 金額與連接交易所這一批還沒開,各自在自己的位置講(S4 / S5),不在這裡出一句整頁級的
   trPaintRoNote(null);
   trPaintQuote(TR.pending ? null : state);
+  if (typeof udPaintTrade === "function") udPaintTrade(false);   // 下單中的策略用到、過期的手動資料(renderer/userdata.js;只在這台電腦)
   trPaintVerdict(stopped);
   // 執行鈕:沒帳戶時不放(那顆「連接交易所」在 onboard 裡,同畫面不出現兩顆主要鈕)。
   // 同一顆鈕就地更新、不重建:確認框關掉之後焦點要回得到它,輪詢重畫也不能把焦點洗掉。
@@ -7500,7 +7501,7 @@ document.addEventListener("compositionstart", () => { ENV_COMPOSING = true; }, t
 document.addEventListener("compositionend", () => { ENV_COMPOSING = false; }, true);
 // 開通頁看得見嗎(稽核 Q1):從這一頁按「綁卡」外開瀏覽器,回來要重查帳號狀態,不然畫面一直停在「綁卡」
 function envOpenVisible() { return ENV.cur === "cloud" && !$("cv-empty").hidden; }
-function envCanSwitch() { return !ENV_COMPOSING && !$("view-ws").hidden && $("del-scrim").hidden && $("cx-scrim").hidden && $("ps-scrim").hidden && $("lb-scrim").hidden && $("ns-scrim").hidden && $("idea-scrim").hidden && $("lai-scrim").hidden && $("rpn-scrim").hidden && $("shr-scrim").hidden && $("mgm-scrim").hidden; }   // 兩個表單 modal(新增策略 / 新增報告)開著也不切:送出時才讀視角,切了會送去另一台;分享框同理(公開的是開框那一袋的那一份)
+function envCanSwitch() { return !ENV_COMPOSING && !$("view-ws").hidden && $("del-scrim").hidden && $("cx-scrim").hidden && $("ps-scrim").hidden && $("lb-scrim").hidden && $("ns-scrim").hidden && $("idea-scrim").hidden && $("lai-scrim").hidden && $("rpn-scrim").hidden && $("shr-scrim").hidden && $("mgm-scrim").hidden && (!$("udm-scrim") || $("udm-scrim").hidden); }   // 兩個表單 modal(新增策略 / 新增報告)開著也不切:送出時才讀視角,切了會送去另一台;分享框同理(公開的是開框那一袋的那一份)
 function envSwitchGuarded(env) {
   if ((env !== "local" && env !== "cloud") || !envCanSwitch()) return false;
   envSwitch(env); return true;
@@ -7560,6 +7561,7 @@ function envShowMain() {
     envNavMark(rp || !open ? null : po ? "po" : "tr");
     if (typeof libShowMain === "function") libShowMain(gate);   // 策略庫(第五個視圖)開著就蓋掉上面那幾個;開通頁開著時跟側欄入口一起收
     if (typeof rptShowMain === "function") rptShowMain(gate);   // 報告(第六個視圖;renderer/reports.js)同一條
+    if (typeof udShowMain === "function") udShowMain();   // 資料頁只在這台電腦:雲端視角一律收(renderer/userdata.js)
     return;
   }
   const L = TR_BAGS.local, rp = !L.open && !!(RP.name && RP.data);
@@ -7569,6 +7571,7 @@ function envShowMain() {
   envNavMark(!L.open ? null : L.view === "po" ? "po" : "tr");
   if (typeof libShowMain === "function") libShowMain(false);
   if (typeof rptShowMain === "function") rptShowMain(false);
+  if (typeof udShowMain === "function") udShowMain();   // 資料頁(第七個視圖;renderer/userdata.js)開著就蓋掉其餘
 }
 // 側欄「策略組合」「自動下單」兩顆的選中態互斥(aria-current);null = 兩顆都沒選
 function envNavMark(which) {

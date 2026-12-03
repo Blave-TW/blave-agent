@@ -1,0 +1,619 @@
+/* 資料頁(接資料批 1:手動更新＋補歷史;spec .claude/output/specs/agent-data-sources-2026-12-03.md,
+   畫面 output/designer/data-sources-batch1-2026-12-03/design-additions.md + touchance-desktop-2026-12-03/mockup-batch1.html)。
+   左下選單「資料」→ 中欄清單(Blave 一列＋手動更新的資料)→ 詳情(小表、加一筆、改、修改紀錄、歷史、用它的策略、刪除)。
+   「新增資料」與「補歷史」各是一個 480 的框;刪除走共用確認框(confirmBox)。
+   - 這一批只在這台電腦:雲端視角按「資料」先切回這台電腦(同 rptMenuGo)。中欄互斥同報告:rptLeave 一併收這一頁,這一頁打開時收報告。
+   - 寫入一律經主行程交 lib/userdata.py(window.blave.ud*);這裡只畫。名稱、欄名、策略名是用戶與 agent 寫得到的字:一律 textContent。
+   - 補歷史:畫面交位元組 → 主行程用系統檔名落在 tmp/inbound/ → 開一輪 agent 寫欄位對應(另開一條對話,不插進眼前那條;
+     固定句在對話裡只顯示「補歷史：{名稱}」)→ 對應寫好後摘要由主行程從檔案＋對應重算,框只畫那份摘要(稽核 R5)。
+   - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;選單「資料」列尾「{n} 筆過期」。
+   用到 app.js 的 $ / t / LANG / trackFeature / trackEvent / srSay / trapTab / confirmBox / stratSelect / submitMessage / csStartNew、
+   trade.js 的 envShowMain / envGated / envSwitchGuarded / trLeave / sideReclick / ENV、library.js 的 libLeave、reports.js 的 rptLeave、
+   portfolio.js 的 poOpen、chattabs.js 的 CS / tabShow / csTurnLive / csStopOne——這支最後載,呼叫時都已在。 */
+
+/* ── 純邏輯(tests/check_shell_userdata_ui.js 從原文切出來跑;不准碰 DOM / i18n)── */
+const UD_SHOW = 10, UD_MORE = 30, UD_POLL_MS = 1500, UD_STALE_TTL_MS = 30 * 1000, UD_COUNT_MS = 10 * 60 * 1000;
+// 日期顯示:今年寫 MM/DD,不是今年寫 YYYY/MM/DD(跨年才需要年份)
+function udDay(d, today) { if (typeof d !== "string" || d.length < 10) return ""; return d.slice(0, 4) === String(today || "").slice(0, 4) ? d.slice(5, 7) + "/" + d.slice(8, 10) : d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d.slice(8, 10); }
+function udFull(d) { return typeof d === "string" && d.length >= 10 ? d.slice(0, 4) + "/" + d.slice(5, 7) + "/" + d.slice(8, 10) : ""; }
+// known_at(帶位移)→ 資料時區(台北)的 MM/DD HH:MM;Intl 交給呼叫端,這裡只切字(known_at 本來就是台北位移寫的)
+function udStamp(iso, today) { if (typeof iso !== "string" || iso.length < 16) return ""; return udDay(iso.slice(0, 10), today) + " " + iso.slice(11, 16); }
+// 數字原樣顯示(用戶填的就是那樣);太長的小數截到 10 位有效數字(同 lib 比對口徑)
+function udNum(v) { if (typeof v !== "number" || !isFinite(v)) return ""; const s = String(v); return s.length > 14 ? String(Number(v.toPrecision(10))) : s; }
+// 「{日期}、{日期} 還沒填」最多三個;超過寫起日加天數
+function udMissing(missing) { if (!Array.isArray(missing) || !missing.length) return null; return missing.length <= 3 ? { list: missing } : { start: missing[0], n: missing.length }; }
+// 檔案日期間距(天)→ 每天／每週／每月／每季一筆
+function udPer(gap) { if (typeof gap !== "number") return null; return gap <= 1 ? "day" : gap <= 10 ? "week" : gap <= 45 ? "month" : "quarter"; }
+// 補歷史的檔:副檔名與大小在畫面先擋一次(主行程照樣再擋)
+function udFileCheck(name, size) {
+  const ext = String(name || "").split(".").pop().toLowerCase();
+  if (["xlsx", "xls", "xlsm"].includes(ext)) return "excel";
+  if (!["csv", "txt", "parquet"].includes(ext)) return "unread";
+  if (size > 5 * 1024 * 1024) return "big";
+  return null;
+}
+// plan 的拒收代號 → 畫面那一句的 key
+function udRejectKey(code) {
+  return code === "UNREADABLE" || code === "EXCEL" ? "ud.h.rej.unread" : code === "NO_DATE_VALUE" ? "ud.h.rej.nodv" : code === "TOO_MANY_ROWS" || code === "TOO_MANY_COLS" || code === "TOO_BIG" ? "ud.h.rej.big" : "ud.h.rej.other";
+}
+// 三支以上寫前兩支加「等 {n} 支」
+function udNames(list, t3) { const a = (list || []).filter(Boolean); return a.length <= 2 ? a.join(t3.sep) : t3.fmt(a[0], a[1], a.length - 2); }
+/* ── 純邏輯到此 ── */
+
+const UD = { open: false, id: null, list: null, failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
+  staleCache: new Map(), tradeCache: null, seen: new Set() };
+const udEl = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const udBtn = (cls, text, on) => { const b = udEl("button", cls, text); b.type = "button"; if (on) b.addEventListener("click", on); return b; };
+// 今天(台北;資料的時區固定 Asia/Taipei,不用機器時區)
+const udLocalDay = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const udToday = () => (UD.detail && UD.detail.today) || udLocalDay();
+const udNames3 = () => ({ sep: LANG === "zh" ? "、" : ", ", fmt: (a, b, n) => t("ud.names3", { a, b, n: String(n) }) });
+
+/* ── 開 / 關 / 中欄互斥 ── */
+async function udMenuGo() {
+  const gate = typeof envGated === "function" ? envGated() : null;
+  if ((gate || (typeof ENV !== "undefined" && ENV.cur === "cloud")) && !envSwitchGuarded("local")) return;   // 這一批只在這台電腦:先切回來,切不了就不動
+  if (UD.open && !$("ud").hidden) { sideReclick(() => udLeave(), UD.id ? udBackToList : null); return; }
+  if (await udOpen(null)) trackFeature("side_menu_data");
+}
+async function udOpen(id) {
+  if (typeof trLeave === "function") trLeave("local");
+  if (typeof libLeave === "function") libLeave();
+  if (typeof rptLeave === "function") rptLeave("local");
+  if (typeof stratSelect === "function") await stratSelect(null);
+  UD.open = true; UD.id = id || null; UD.shown = UD_SHOW; UD.edit = null; UD.addPub = null;
+  envShowMain();
+  await udLoad();
+  udFocusHead();
+  return true;
+}
+function udLeave() { if (!UD.open) return; UD.open = false; UD.id = null; UD.edit = null; $("ud").hidden = true; }
+function udShowMain() {
+  const on = UD.open && (typeof ENV === "undefined" || ENV.cur === "local");
+  if (on) { ["rp", "tr", "po", "main-empty", "lib", "rpt"].forEach((id) => { const n = $(id); if (n) n.hidden = true; }); ["tr-nav", "po-nav", "lib-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); }); }
+  const was = !$("ud").hidden;
+  $("ud").hidden = !on;
+  if (on && !was) udPaint();
+}
+function udBackToList() { UD.id = null; UD.detail = null; UD.edit = null; UD.shown = UD_SHOW; udPaint(); udLoad(); udFocusHead(); }
+function udFocusHead() { const h = $("ud").querySelector(".main-head-name"); if (h && h.offsetParent) h.focus(); }
+async function udOpenDetail(id) { if (!UD.open) await udOpen(id); else { UD.id = id; UD.shown = UD_SHOW; UD.edit = null; await udLoad(); udFocusHead(); } }
+
+/* ── 資料 ── */
+async function udLoad() {
+  const seq = ++UD.seq;
+  UD.loading = true;
+  let r = null;
+  try { r = UD.id ? await window.blave.udDetail(UD.id) : await window.blave.udList(); } catch (_) { r = null; }
+  if (seq !== UD.seq) return;
+  UD.loading = false;
+  UD.failed = !(r && r.ok);
+  if (UD.id) { UD.detail = r && r.ok ? r : null; if (r && r.error === "NOT_FOUND") { UD.id = null; return udLoad(); } }
+  else { UD.list = r && r.ok ? r.sets : UD.list; if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); }
+  if (UD.open && !$("ud").hidden) udPaint();
+}
+async function udCount() { try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); } catch (_) { /* 讀不到就不改 */ } }
+function udCountSet(n) { if (UD.staleN === n) return; UD.staleN = n; const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint(); }
+// 寫入成功後:清單、計數、兩處警示的快取都作廢
+function udDirty() { UD.staleCache.clear(); UD.tradeCache = null; udCount(); if (typeof RP !== "undefined" && RP.name) udPaintRp(RP.name); udPaintTrade(true); }
+
+/* ── 選單那一列(app.js amPaint 叫):回 { tail, aria, current } ── */
+function udMenuRow() {
+  const n = UD.staleN, sep = LANG === "zh" ? "，" : ", ", tail = n > 0 ? t("ud.staleTail", { n: String(n) }) : "";
+  return { tail, aria: tail ? t("ud.nav") + sep + tail : "", current: UD.open && !$("ud").hidden };
+}
+
+/* ── 畫:清單 ── */
+function udPaint() {
+  const root = $("ud"); root.textContent = "";
+  if (UD.id) return udPaintDetail(root);
+  const head = udEl("header", "main-head ud-head"), h = udEl("h5", "main-head-name", t("ud.nav")); h.tabIndex = -1;
+  const add = udBtn("btn-out", t("ud.add"), () => udAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
+  head.append(h, add);
+  const body = udEl("div", "pf ud-body");
+  if (UD.failed && !UD.list) { body.appendChild(udEl("p", "ud-say", t("ud.loadFail"))); root.append(head, body); return; }
+  const tbl = udEl("table", "pf-tbl ud-tbl pick"), thead = udEl("thead"), hr = udEl("tr");
+  ["ud.col.name", "ud.col.latest", "ud.col.status"].forEach((k) => hr.appendChild(udEl("th", "", t(k))));
+  thead.appendChild(hr); tbl.appendChild(thead);
+  const tb = udEl("tbody"), blave = udEl("tr", "ud-builtin");
+  blave.append(udEl("td", "", "Blave"), udEl("td", "u", t("ud.builtin")), udEl("td"));
+  tb.appendChild(blave);
+  (UD.list || []).forEach((s) => {
+    const tr = udEl("tr"); tr.tabIndex = 0; tr.dataset.go = s.id;
+    const go = () => udOpenDetail(s.id);
+    tr.addEventListener("click", go); tr.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+    tr.append(udEl("td", "", s.name), udEl("td", "mono", s.latest ? udDay(s.latest.date, udLocalDay()) : ""), udStatusCell(s.stale));
+    tb.appendChild(tr);
+  });
+  tbl.appendChild(tb);
+  const wrap = udEl("div", "ud-wrap"); wrap.appendChild(tbl); body.appendChild(wrap);
+  root.append(head, body);
+}
+function udStatusCell(stale) { const td = udEl("td"), s = udEl("span", "ud-st" + (stale ? " old" : "")), d = udEl("i"); d.setAttribute("aria-hidden", "true"); s.append(d, t(stale ? "ud.st.stale" : "ud.st.ok")); td.appendChild(s); return td; }
+
+/* ── 畫:詳情 ── */
+function udPaintDetail(root) {
+  const D = UD.detail && UD.detail.id === UD.id ? UD.detail : null, today = udToday();
+  const head = udEl("header", "main-head ud-head ud-dhead");
+  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, udBackToList);
+  back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  back.appendChild(udEl("span", "", t("ud.nav")));
+  const right = udEl("div", "r");
+  if (D) { const fill = udBtn("btn-out", t("ud.fill"), () => udFillOpen(fill)); fill.id = "ud-fill"; fill.setAttribute("aria-haspopup", "dialog"); right.appendChild(fill); }
+  rhead.append(back, right); head.appendChild(rhead);
+  if (!D) { if (!UD.loading) head.appendChild(udEl("p", "ud-say", t("ud.loadFail"))); root.appendChild(head); return; }   // 讀取中不出「讀不到」(canon Loader:短讀取不畫東西)
+  const h = udEl("h5", "main-head-name", D.name); h.tabIndex = -1;
+  const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("ud.sub." + D.freq)), udStatusCell(D.stale).firstChild);
+  head.append(h, sub);
+  const mi = D.stale ? udMissing(D.missing) : null;
+  if (mi) head.appendChild(udEl("p", "note", mi.list ? t("ud.missing", { dates: mi.list.map((d) => udDay(d, today)).join(LANG === "zh" ? "、" : ", ") }) : t("ud.missingSince", { start: udDay(mi.start, today), n: String(mi.n) })));
+  const body = udEl("div", "pf ud-body");
+  body.appendChild(udTable(D, today));
+  if (D.rows.length > UD.shown) body.appendChild(udEl("div", "acts ud-more")).appendChild(udBtn("btn-quiet", t("ud.more"), () => { UD.shown += UD_MORE; udPaint(); }));
+  if (D.revisions.length) {
+    body.appendChild(udEl("div", "pf-sec", t("ud.sec.log")));
+    const ul = udEl("ul", "ud-log");
+    D.revisions.forEach((r) => ul.appendChild(udEl("li", "", t("ud.logLine", { at: udStamp(r.at, today), date: udDay(r.date, today), from: udVals(D, r.from), to: udVals(D, r.to) }))));
+    body.appendChild(ul);
+  }
+  if (D.earliest) {
+    body.appendChild(udEl("div", "pf-sec", t("ud.sec.hist")));
+    let s = t("ud.histSince", { date: udFull(D.earliest) });
+    if (D.spans.length) s += t("ud.histForced", { start: udFull(D.spans[0][0]), end: udFull(D.spans[D.spans.length - 1][1]) });
+    body.appendChild(udEl("p", "", s));
+  }
+  body.appendChild(udEl("div", "pf-sec", t("ud.sec.users")));
+  body.appendChild(udEl("p", "", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none")));
+  const acts = udEl("div", "acts"), del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del)); acts.appendChild(del);
+  body.appendChild(acts);
+  root.append(head, body);
+}
+function udVals(D, vals) { const f = D.fields; return f.length === 1 ? udNum(vals[f[0].key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
+function udTable(D, today) {
+  const wrap = udEl("div", "ud-wrap"), tbl = udEl("table", "pf-tbl ud-tbl ud-dtbl"), thead = udEl("thead"), hr = udEl("tr");
+  hr.appendChild(udEl("th", "", t("ud.col.date")));
+  D.fields.forEach((f) => hr.appendChild(udEl("th", "", f.label)));
+  const kt = udEl("th", "ud-tip", t("ud.col.known")); kt.title = t("ud.knownTip"); hr.appendChild(kt);
+  hr.appendChild(udEl("th")); thead.appendChild(hr); tbl.appendChild(thead);
+  const tb = udEl("tbody");
+  // 第一列是輸入列:日期預設最早一個還沒填的日期,沒有缺的就今天;焦點落在數值格
+  const inRow = udEl("tr", "ud-in"), dIn = udEl("input", "f-input mono"); dIn.type = "date"; dIn.max = today; dIn.value = (D.missing && D.missing[0]) || today; dIn.setAttribute("aria-label", t("ud.col.date"));
+  const vIns = D.fields.map((f) => { const i = udEl("input", "f-input mono"); i.inputMode = "decimal"; i.setAttribute("aria-label", f.label); return i; });
+  const tdD = udEl("td"); tdD.appendChild(dIn); inRow.appendChild(tdD);
+  vIns.forEach((i) => { const td = udEl("td"); td.appendChild(i); inRow.appendChild(td); });
+  const err = udEl("td", "ud-err"); err.setAttribute("role", "alert");
+  const addTd = udEl("td", "end"), addB = udBtn("btn-out", t("ud.addRow"), () => udAddRow(dIn, vIns, err, pubSel));
+  addTd.appendChild(addB); inRow.append(err, addTd); tb.appendChild(inRow);
+  const pubRow = udEl("tr", "ud-pubrow"), pubTd = udEl("td"); pubTd.colSpan = D.fields.length + 3;
+  const pubSel = udPubSelect(() => {}); pubTd.appendChild(udPubField(pubSel)); pubRow.appendChild(pubTd); pubRow.hidden = !UD.addPub; tb.appendChild(pubRow);
+  D.rows.slice(0, UD.shown).forEach((r) => tb.appendChild(UD.edit === r.date ? udEditRow(D, r, today) : udViewRow(D, r, today)));
+  tbl.appendChild(tb); wrap.appendChild(tbl);
+  if (!UD.edit) setTimeout(() => { if (vIns[0] && vIns[0].isConnected && document.activeElement === document.body) vIns[0].focus(); }, 0);
+  return wrap;
+}
+function udViewRow(D, r, today) {
+  const tr = udEl("tr");
+  tr.appendChild(udEl("td", "mono", udDay(r.date, today)));
+  D.fields.forEach((f) => tr.appendChild(udEl("td", "mono", udNum(r.values[f.key]))));
+  tr.appendChild(udEl("td", "mono", udStamp(r.known_at, today) + (r.tag ? (LANG === "zh" ? "（" + t("ud.tag." + r.tag) + "）" : " (" + t("ud.tag." + r.tag) + ")") : "")));
+  const td = udEl("td", "end"), b = udBtn("btn-quiet", t("ud.edit"), () => { UD.edit = r.date; udPaint(); const i = $("ud").querySelector(".ud-edit input"); if (i) i.focus(); });
+  b.setAttribute("aria-label", t("ud.edit") + " " + udDay(r.date, today)); td.appendChild(b); tr.appendChild(td);
+  return tr;
+}
+function udEditRow(D, r, today) {
+  const tr = udEl("tr", "ud-edit");
+  tr.appendChild(udEl("td", "mono", udDay(r.date, today)));
+  const ins = D.fields.map((f) => { const i = udEl("input", "f-input mono"); i.inputMode = "decimal"; i.value = udNum(r.values[f.key]); i.setAttribute("aria-label", udDay(r.date, today) + " " + f.label); const td = udEl("td"); td.appendChild(i); tr.appendChild(td); return i; });
+  const known = udEl("td", "mono u", t("ud.whenSaved")); tr.appendChild(known);
+  const td = udEl("td", "end"), box = udEl("span", "ud-editacts"), err = udEl("span", "ud-err"); err.setAttribute("role", "alert");
+  box.append(udBtn("btn-quiet", t("ud.cancel"), () => { UD.edit = null; udPaint(); }), udBtn("btn-out", t("ud.save"), async () => {
+    const vals = {}; let bad = false;
+    D.fields.forEach((f, k) => { const s = ins[k].value.replace(/,/g, "").trim(); if (s && !isFinite(Number(s))) bad = true; if (s) vals[f.key] = s; });
+    if (bad) { err.textContent = t("ud.err.num"); return; }
+    const res = await window.blave.udAdd({ id: D.id, rows: [{ date: r.date, values: vals }] });
+    if (!res || !res.ok) { err.textContent = t("ud.err.save"); return; }
+    UD.edit = null; udDirty(); await udLoad();
+  }));
+  td.append(box, err); tr.appendChild(td);
+  return tr;
+}
+async function udAddRow(dIn, vIns, err, pubSel) {
+  const D = UD.detail; if (!D) return;
+  err.textContent = "";
+  const date = dIn.value, today = udToday();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { err.textContent = t("ud.err.num"); dIn.focus(); return; }
+  if (date > today) { err.textContent = t("ud.err.future"); dIn.focus(); return; }
+  const vals = {}; let bad = false;
+  D.fields.forEach((f, k) => { const s = vIns[k].value.replace(/,/g, "").trim(); if (s && !isFinite(Number(s))) bad = true; if (s) vals[f.key] = s; });
+  if (bad || !Object.keys(vals).length) { err.textContent = t("ud.err.num"); vIns[0].focus(); return; }
+  const need = await window.blave.udNeedsPublish({ id: D.id, dates: [date] });
+  if (need && pubSel.value === "") { UD.addPub = true; pubSel.closest("tr").hidden = false; pubSel.focus(); return; }
+  const r = await window.blave.udAdd({ id: D.id, rows: [{ date, values: vals }], publish: need ? Number(pubSel.value) : undefined });
+  if (!r || !r.ok) { if (r && r.error === "NEED_PUBLISH") { UD.addPub = true; pubSel.closest("tr").hidden = false; pubSel.focus(); return; } err.textContent = r && r.error === "FUTURE_DATE" ? t("ud.err.future") : t("ud.err.save"); return; }
+  UD.addPub = null; udDirty(); await udLoad();
+}
+// 發布延遲那一題:不預選(稽核第三輪 N2);選項取區間上限天數
+function udPubSelect(onChange) {
+  const sel = udEl("select", "f-input"), ph = udEl("option", "", t("ud.pub.pick")); ph.value = ""; ph.disabled = true; ph.selected = true; sel.appendChild(ph);
+  [0, 7, 14, 30, 60].forEach((d) => { const o = udEl("option", "", t("ud.pub." + d)); o.value = String(d); sel.appendChild(o); });
+  sel.addEventListener("change", onChange);
+  return sel;
+}
+function udPubField(sel) { const l = udEl("label", "fld ud-pub"); l.append(udEl("span", "fld-l", t("ud.pub.q")), sel); return l; }
+
+/* ── 刪除(比照自帶金鑰頁;按「刪除」當下就先查,直接開對應那一種框)── */
+async function udDelAsk(opener) {
+  const D = UD.detail; if (!D) return;
+  let b = null; try { b = await window.blave.udBlockers(D.id); } catch (_) { b = null; }
+  if (!b || !b.ok) return;
+  const n3 = udNames3();
+  if (b.state === "live" || b.state === "unread") {
+    confirmBox({ title: t("ud.del.blockT", { name: D.name }), lines: [b.state === "live" ? t("ud.del.blockLive", { names: udNames(b.live, n3) }) : t("ud.del.blockUnread")],
+      ok: t("ud.del.ok"), single: true, onOk: () => {}, opener,
+      link: b.state === "live" ? { label: t("ud.del.toPo"), onClick: () => { if (typeof poOpen === "function") poOpen(); } } : undefined });
+    return;
+  }
+  const lines = [t("ud.del.body", { n: String(D.count) })];
+  if (b.state === "used") lines.push(t("ud.del.body2", { names: udNames(b.users, n3) }));
+  confirmBox({ title: t("ud.del.q", { name: D.name }), lines, ok: t("ud.del"), opener, onOk: async () => {
+    const r = await window.blave.udRemove(D.id);
+    if (r && r.ok) { udDirty(); udBackToList(); return; }
+    if (r && (r.error === "IN_USE" || r.error === "CONFIG_UNREADABLE")) udDelAsk(opener);
+  } });
+}
+
+/* ── 框(新增資料、補歷史共用一個 480 的殼)── */
+function udModalShow(opener) {
+  UD.opener = opener || document.activeElement;
+  $("view-ws").inert = true; $("set-scrim").inert = true;
+  const sc = $("udm-scrim"); sc.hidden = false;
+  requestAnimationFrame(() => { if (!sc.hidden) sc.classList.add("open"); });
+}
+function udModalClose() {
+  const sc = $("udm-scrim"); if (sc.hidden) return;
+  const m = UD.m; UD.m = null;
+  if (m && m.kind === "fill") udFillAbort(m);
+  sc.classList.remove("open"); sc.hidden = true; $("udm").textContent = "";
+  $("view-ws").inert = false; $("set-scrim").inert = false;
+  const o = UD.opener; UD.opener = null;
+  if (o && o.isConnected && o.offsetParent) o.focus();
+}
+// 標題列:上一步(第二步起才有)＋標題＋✕;腳只在有主鈕的步驟畫(canon 提案 2)
+function udModalHead(title, back) {
+  const h = udEl("div", "modal-head" + (back ? " has-back" : ""));
+  if (back) { const b = udBtn("modal-ic ud-back", null, back); b.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>'; b.setAttribute("aria-label", t("ud.back")); b.title = t("ud.back"); h.appendChild(b); }
+  const h6 = udEl("h6", "", title); h6.id = "udm-title"; h6.tabIndex = -1; h.appendChild(h6);
+  const x = udBtn("modal-close", "✕", udModalClose); x.setAttribute("aria-label", t("set.close")); h.appendChild(x);
+  return h;
+}
+function udFoot(btns) { const f = udEl("div", "modal-foot"), box = udEl("span", "modal-btns"); btns.forEach((b) => box.appendChild(b)); f.appendChild(box); return f; }
+
+/* ── 新增資料(單步;第一筆不必填)── */
+function udAddOpen(opener) {
+  UD.m = { kind: "add", name: "", freq: "daily", cols: [t("ud.f.col")], rows: [{ date: udLocalDay(), values: [""] }, { date: "", values: [""] }], pub: "", need: false, err: {} };
+  udModalShow(opener); udAddPaint();
+  setTimeout(() => { const i = $("udm").querySelector("#udm-name"); if (i) i.focus(); }, 60);
+}
+function udAddPaint() {
+  const m = UD.m, box = $("udm"); box.textContent = "";
+  box.appendChild(udModalHead(t("ud.add")));
+  const body = udEl("div", "modal-body ud-mbody");
+  const f2 = udEl("div", "ud-f2");
+  const nl = udEl("label", "fld"), ni = udEl("input", "f-input"); ni.id = "udm-name"; ni.maxLength = 40; ni.value = m.name;
+  ni.addEventListener("input", () => { m.name = ni.value; m.err.name = null; udAddSync(); });
+  nl.append(udEl("span", "fld-l", t("ud.f.name")), ni);
+  if (m.err.name) { const e = udEl("span", "ud-err", t(m.err.name)); e.setAttribute("role", "alert"); nl.appendChild(e); }
+  const fl = udEl("label", "fld"), fs = udEl("select", "f-input");
+  ["daily", "weekly", "none"].forEach((k) => { const o = udEl("option", "", t("ud.freq." + k)); o.value = k; o.selected = m.freq === k; fs.appendChild(o); });
+  fs.addEventListener("change", () => { m.freq = fs.value; udAddNeed(); });
+  fl.append(udEl("span", "fld-l", t("ud.f.freq")), fs);
+  f2.append(nl, fl); body.appendChild(f2);
+  const grid = udEl("div", "ud-grid"); grid.setAttribute("role", "group"); grid.setAttribute("aria-label", t("ud.f.firstAria"));
+  grid.style.gridTemplateColumns = "minmax(120px, 1fr) " + m.cols.map(() => "minmax(80px, 1fr)").join(" ");
+  grid.appendChild(udEl("div", "h", t("ud.col.date")));
+  m.cols.forEach((c, k) => { const h = udEl("div", "h"), i = udEl("input"); i.value = c; i.maxLength = 40; i.setAttribute("aria-label", t("ud.f.colAria")); i.addEventListener("input", () => { m.cols[k] = i.value; }); h.appendChild(i); grid.appendChild(h); });
+  m.rows.forEach((r, ri) => {
+    const di = udEl("input", "f-input mono"); di.type = "date"; di.max = udLocalDay(); di.value = r.date; di.setAttribute("aria-label", t("ud.col.date"));
+    di.addEventListener("change", () => { r.date = di.value; m.err["d" + ri] = r.date && r.date > di.max ? "ud.err.future" : null; udAddNeed(); udAddErrPaint(); });
+    di.addEventListener("paste", (e) => udAddPasteEvt(e, ri));
+    grid.appendChild(di);
+    m.cols.forEach((_, k) => {
+      const vi = udEl("input", "f-input mono"); vi.inputMode = "decimal"; vi.value = r.values[k] || ""; vi.setAttribute("aria-label", m.cols[k] || t("ud.f.col"));
+      vi.addEventListener("input", () => { r.values[k] = vi.value; const s = vi.value.replace(/,/g, "").trim(); m.err["v" + ri] = s && !isFinite(Number(s)) ? "ud.err.num" : null; udAddErrPaint(); udAddSync(); });
+      vi.addEventListener("change", () => udAddNeed());   // 這一列有值了才算進「這次寫入」:要不要問發布延遲跟著重算
+      vi.addEventListener("paste", (e) => udAddPasteEvt(e, ri));
+      grid.appendChild(vi);
+    });
+  });
+  body.appendChild(grid);
+  const errs = udEl("p", "ud-err"); errs.id = "udm-errs"; errs.setAttribute("role", "alert"); body.appendChild(errs);
+  const acts = udEl("div", "acts");
+  acts.append(udBtn("btn-quiet", t("ud.paste"), udAddPasteBtn), udBtn("btn-quiet", t("ud.addCol"), () => { if (m.cols.length >= 8) return; m.cols.push(t("ud.f.col")); m.rows.forEach((r) => r.values.push("")); udAddPaint(); }));
+  body.appendChild(acts);
+  const pubWrap = udEl("div", "ud-pubwrap"); pubWrap.id = "udm-pub"; pubWrap.hidden = !m.need;
+  const sel = udPubSelect(() => { m.pub = sel.value; udAddSync(); }); sel.value = m.pub; if (!m.pub) sel.selectedIndex = 0;
+  pubWrap.appendChild(udPubField(sel)); body.appendChild(pubWrap);
+  box.appendChild(body);
+  const save = udBtn("btn-fill", t("ud.saveAdd"), udAddSave); save.id = "udm-save";
+  box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), save]));
+  udAddErrPaint(); udAddSync();
+}
+function udAddErrPaint() { const m = UD.m, p = $("udm-errs"); if (!p || !m) return; const k = Object.values(m.err).find((x) => x && x !== m.err.name) || m.saveErr; p.textContent = k ? t(k) : ""; }
+function udAddSync() {
+  const m = UD.m, s = $("udm-save"); if (!m || !s) return;
+  const why = !m.name.trim() ? t("ud.needName") : m.need && m.pub === "" ? t("ud.pub.why") : Object.entries(m.err).some(([k, v]) => v && k !== "name") ? t("ud.err.num") : "";
+  if (why) { s.setAttribute("aria-disabled", "true"); s.title = why; } else { s.removeAttribute("aria-disabled"); s.removeAttribute("title"); }
+}
+async function udAddNeed() {
+  const m = UD.m; if (!m || m.kind !== "add") return;
+  const dates = m.rows.filter((r) => r.date && r.values.some((v) => String(v).trim())).map((r) => r.date);
+  let need = false; try { need = dates.length ? await window.blave.udNeedsPublish({ freq: m.freq, dates }) : false; } catch (_) { need = false; }
+  if (UD.m !== m) return;
+  m.need = !!need; const w = $("udm-pub"); if (w) w.hidden = !m.need;
+  udAddSync();
+}
+function udAddFillRows(text, at) {
+  const m = UD.m, p = udParsePaste(text);
+  if (!p.rows.length) return false;
+  const width = Math.max(...p.rows.map((r) => r.values.length), 1);
+  while (m.cols.length < Math.min(width, 8)) { m.cols.push(t("ud.f.col")); m.rows.forEach((r) => r.values.push("")); }
+  const rows = p.rows.map((r) => ({ date: r.date, values: m.cols.map((_, k) => r.values[k] || "") }));
+  m.rows = m.rows.slice(0, at).filter((r) => r.date || r.values.some((v) => v)).concat(rows);
+  udAddPaint(); udAddNeed();
+  return true;
+}
+function udAddPasteEvt(e, ri) {
+  const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+  if (!/[\t\n]/.test(text)) return;   // 單一格的普通貼上照預設
+  if (udAddFillRows(text, ri)) e.preventDefault();
+}
+async function udAddPasteBtn() { let text = ""; try { text = await navigator.clipboard.readText(); } catch (_) { text = ""; } udAddFillRows(text, 0); }
+// 同 shell/userdata.js parsePaste(畫面這一份只用來鋪格子;寫入時主行程照樣驗)
+function udParsePaste(text) {
+  const rows = []; let bad = 0;
+  String(text == null ? "" : text).split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const cells = line.split("\t").map((c) => c.trim()), mt = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(cells[0] || "");
+    if (!mt) { if (i > 0) bad++; return; }
+    rows.push({ date: mt[1] + "-" + mt[2].padStart(2, "0") + "-" + mt[3].padStart(2, "0"), values: cells.slice(1).map((c) => c.replace(/,/g, "")) });
+  });
+  return { rows, bad };
+}
+async function udAddSave() {
+  const m = UD.m, s = $("udm-save"); if (!m || s.getAttribute("aria-disabled") === "true" || m.saving) return;
+  m.saving = true; m.saveErr = null;
+  const rows = m.rows.filter((r) => r.date && r.values.some((v) => String(v).trim())).map((r) => ({ date: r.date, values: r.values }));
+  const r = await window.blave.udCreate({ name: m.name.trim(), freq: m.freq, fields: m.cols.map((c) => c.trim() || t("ud.f.col")), rows, publish: m.need && m.pub !== "" ? Number(m.pub) : undefined });
+  m.saving = false;
+  if (UD.m !== m) return;
+  if (!r || !r.ok) {
+    const e = r && r.error;
+    if (e === "NAME_DUP") m.err.name = "ud.err.dup";
+    else if (e === "NEED_PUBLISH") { m.need = true; }
+    else if (e === "FUTURE_DATE") m.err.d0 = "ud.err.future";
+    else if (e === "BAD_ROWS" || e === "BAD_VALUE") m.err.v0 = "ud.err.num";
+    else m.saveErr = "ud.err.save";   // 不進 m.err:那一組會把主鈕鎖住,存不進去要能再按一次
+    udAddPaint(); return;
+  }
+  udModalClose(); udDirty();
+  await udOpenDetail(r.id);
+}
+
+/* ── 補歷史(多步:選檔 → 檢查中 → 要問 → 對得上／對不上／拒收)── */
+function udFillOpen(opener) {
+  if (!UD.detail) return;
+  UD.m = { kind: "fill", step: "pick", id: UD.detail.id, name: UD.detail.name, file: null, fname: "", err: null, plan: null, diffOpen: false, pub: "", turn: null, poll: null };
+  udModalShow(opener); udFillPaint();
+}
+function udFillAbort(m) {
+  if (m.poll) clearTimeout(m.poll);
+  if (m.turn && typeof csTurnLive === "function" && csTurnLive(m.turn.sid, m.turn.seq) && typeof csStopOne === "function") csStopOne(m.turn.sid);
+  if (m.file) window.blave.udDiscard(m.file).catch(() => {});
+  m.file = null; m.turn = null;
+}
+function udFillBack() { const m = UD.m; if (!m) return; udFillAbort(m); m.step = "pick"; m.err = null; m.plan = null; m.diffOpen = false; m.pub = ""; udFillPaint(); }
+function udFillPaint() {
+  const m = UD.m, box = $("udm"); box.textContent = "";
+  box.appendChild(udModalHead(t("ud.fill"), m.step === "pick" ? null : udFillBack));
+  const body = udEl("div", "modal-body ud-mbody");
+  const today = udLocalDay(), mono = (s) => udEl("span", "mono", s);
+  const fileLine = (what) => { const d = udEl("div", "ud-file"); d.appendChild(udEl("span", "f mono", m.fname)); if (what) d.appendChild(udEl("span", "", what)); return d; };
+  let foot = null;
+  if (m.step === "pick") {
+    const drop = udEl("div", "ud-drop"), input = udEl("input"); input.type = "file"; input.accept = ".csv,.txt,.parquet,.xlsx,.xls"; input.hidden = true;
+    input.addEventListener("change", () => { if (input.files && input.files[0]) udFillPick(input.files[0]); });
+    drop.append(udEl("span", "", t("ud.h.drop")), udBtn("btn-out", t("ud.h.pick"), () => input.click()), udEl("small", "", t("ud.h.types")), input);
+    drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0]; if (f) udFillPick(f); });
+    body.appendChild(drop);
+    if (m.err) { const p = udEl("p", "ud-err", t(m.err)); p.setAttribute("role", "alert"); body.appendChild(p); }
+  } else if (m.step === "checking") {
+    body.appendChild(fileLine());
+    const p = udEl("p", "ud-say"); p.setAttribute("role", "status"); const sp = udEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); p.append(sp, t("ud.h.checking")); body.appendChild(p);
+  } else if (m.step === "fail") {
+    body.appendChild(fileLine());
+    body.appendChild(udEl("p", "ud-say ink", t(m.err || "ud.h.noMap")));
+    foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-fill", t("ud.h.again"), udFillBack)];
+  } else if (m.step === "reject") {
+    body.appendChild(fileLine());
+    body.appendChild(udEl("p", "ud-say ink", t(m.err)));
+    foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-fill", t("ud.h.again"), udFillBack)];
+  } else {
+    const P = m.plan, per = udPer(P.file_gap_days);
+    body.appendChild(fileLine(per && P.add.start ? t("ud.h.perSpan", { per: t("ud.h.per." + per), start: udFull(P.add.start), end: udFull(P.add.end) }) : ""));
+    if (m.step === "ask") {
+      const sel = udPubSelect(() => { m.pub = sel.value; udFillSync(); }); body.appendChild(udPubField(sel));
+      const go = udBtn("btn-fill", t("ud.h.cont"), udFillAnswer); go.id = "udm-go";
+      foot = [udBtn("btn-out", t("del.cancel"), udModalClose), go];
+    } else if (m.step === "nothing") {
+      body.appendChild(udEl("p", "ud-say ink", t("ud.h.nothing")));
+      foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-fill", t("ud.h.again"), udFillBack)];
+    } else {
+      const kv = udEl("dl", "ud-kv"), row = (k, v) => { const d = udEl("div"); d.append(udEl("dt", "", k)); const dd = udEl("dd"); (Array.isArray(v) ? v : [v]).forEach((x) => dd.append(x)); d.appendChild(dd); kv.appendChild(d); };
+      row(t("ud.h.addK"), mono(t("ud.h.addV", { start: udFull(P.add.start), end: udFull(P.add.end), n: String(P.add.count) })));
+      if (P.differ_count) {
+        const look = udBtn("btn-quiet", t(m.diffOpen ? "ud.h.fold" : "ud.h.look"), () => { m.diffOpen = !m.diffOpen; udFillPaint(); }); look.setAttribute("aria-expanded", String(m.diffOpen));
+        row(t("ud.h.cmpK"), [t("ud.h.cmpDiff", { n: String(P.overlap), m: String(P.differ_count) }), " ", look]);
+      } else row(t("ud.h.cmpK"), P.overlap ? t("ud.h.cmpOk", { n: String(P.overlap) }) : t("ud.h.cmpNone"));
+      if (P.skipped_future) row(t("ud.h.skipK"), t("ud.h.skipV", { n: String(P.skipped_future) }));
+      const kr = P.known_rule || {};
+      row(t("ud.h.knownK"), kr.rule === "period_end" ? t("ud.h.known.period", { n: String(kr.lag_days) }) : kr.rule === "column" ? t("ud.h.known.column", { col: String(kr.column).slice(0, 40) }) : t("ud.h.known.next"));
+      body.appendChild(kv);
+      if (P.differ_count && m.diffOpen) {
+        const tbl = udEl("table", "pf-tbl ud-diff"), hr = udEl("tr");
+        ["ud.col.date", "ud.h.colHave", "ud.h.colFile"].forEach((k) => hr.appendChild(udEl("th", "", t(k))));
+        const th = udEl("thead"); th.appendChild(hr); tbl.appendChild(th);
+        const tb = udEl("tbody");
+        P.differ.forEach((d) => { const tr = udEl("tr"); tr.append(udEl("td", "mono", udDay(d.date, today)), udEl("td", "mono", udNum(d.have)), udEl("td", "mono", udNum(d.file))); tb.appendChild(tr); });
+        tbl.appendChild(tb); body.appendChild(tbl);
+      }
+      if (P.differ_count) {
+        body.appendChild(udEl("p", "ud-say", t("ud.h.forceNote")));
+        foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-out", t("ud.h.force"), () => udFillApply(true)), udBtn("btn-fill", t("ud.h.recheck"), udFillBack)];
+      } else foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-fill", t("ud.h.ok"), () => udFillApply(false))];
+    }
+  }
+  box.appendChild(body);
+  if (foot) box.appendChild(udFoot(foot));
+  udFillSync();
+  const h = $("udm-title"); if (h && !box.contains(document.activeElement)) h.focus();
+}
+function udFillSync() { const m = UD.m, g = $("udm-go"); if (!g || !m) return; if (m.pub === "") { g.setAttribute("aria-disabled", "true"); g.title = t("ud.pub.why"); } else { g.removeAttribute("aria-disabled"); g.removeAttribute("title"); } }
+async function udFillPick(file) {
+  const m = UD.m; if (!m || m.step !== "pick") return;
+  const bad = udFileCheck(file.name, file.size);
+  if (bad === "excel" || bad === "big") { m.err = bad === "excel" ? "ud.h.excel" : "ud.h.big"; udFillPaint(); return; }
+  m.fname = String(file.name).slice(0, 80);
+  if (bad === "unread") { m.step = "reject"; m.err = "ud.h.rej.unread"; udFillPaint(); return; }
+  let data = ""; try { data = await readAttachment(file); } catch (_) { data = ""; }   // app.js:同聊天附件的 base64
+  const r = await window.blave.udInbound({ ext: file.name.split(".").pop().toLowerCase(), data });
+  if (UD.m !== m) { if (r && r.ok) window.blave.udDiscard(r.file).catch(() => {}); return; }
+  if (!r || !r.ok) { const e = r && r.error; if (e === "EXCEL" || e === "TOO_BIG") { m.err = e === "EXCEL" ? "ud.h.excel" : "ud.h.big"; m.fname = ""; udFillPaint(); return; } m.step = "reject"; m.err = "ud.h.rej.other"; udFillPaint(); return; }
+  m.file = r.file; m.step = "checking"; udFillPaint();
+  udFillSend(m);
+}
+/* 檢查用的那一輪:另開一條對話送(不插進眼前那條;做完那條留在清單,標題是「補歷史：{名稱}」),送完切回原本那條。
+   這一輪只寫欄位對應;之後的摘要與寫入都在這個框裡 */
+async function udFillSend(m) {
+  const msg = t("ud.msgCheck", { file: m.file, name: m.name, did: m.id });
+  const prev = typeof CS !== "undefined" ? CS.loaded : null;
+  try {
+    csStartNew({ force: true, quiet: true });
+    const T = CS.loaded, p = submitMessage(msg);
+    m.turn = { sid: T ? T.sid : sessionId, seq: turnSeqMine };
+    if (prev && prev !== T && typeof tabShow === "function" && !prev.closed && !prev.dead) tabShow(prev);
+    await p;
+  } catch (_) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+  udFillWait(m);
+}
+function udFillWait(m) {
+  if (UD.m !== m || m.step !== "checking") return;
+  m.poll = setTimeout(async () => {
+    if (UD.m !== m || m.step !== "checking") return;
+    let has = false; try { has = await window.blave.udHasMap(m.file); } catch (_) { has = false; }
+    if (has) { const live = m.turn && csTurnLive(m.turn.sid, m.turn.seq); if (!live) return udFillPlan(m); }   // 對應寫好、那一輪也結束了才算(agent 可能還在改)
+    else if (m.turn && !csTurnLive(m.turn.sid, m.turn.seq)) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+    udFillWait(m);
+  }, UD_POLL_MS);
+}
+async function udFillPlan(m) {
+  let r = null; try { r = await window.blave.udPlan(m.id, m.file); } catch (_) { r = null; }
+  if (UD.m !== m) return;
+  if (!r || !r.ok) {
+    const e = r && r.error;
+    if (["BAD_MAP", "NO_FILE", "TIMEOUT", "NO_ENGINE", "SPAWN_FAILED", "BAD_OUTPUT", "BAD_ARGS"].includes(e)) { m.step = "fail"; m.err = "ud.h.noMap"; }
+    else { m.step = "reject"; m.err = udRejectKey(e); m.file = null; }   // 拒收的當下主行程已刪檔
+    udFillPaint(); return;
+  }
+  m.plan = r; m.step = r.status === "ask" ? "ask" : r.status === "nothing" ? "nothing" : "ready";
+  udFillPaint();
+}
+async function udFillAnswer() {
+  const m = UD.m; if (!m || m.pub === "") return;
+  let r = null; try { r = await window.blave.udAnswer(m.id, m.file, Number(m.pub)); } catch (_) { r = null; }
+  if (!r || !r.ok) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+  await udFillPlan(m);
+}
+async function udFillApply(forced) {
+  const m = UD.m; if (!m || !m.plan || m.applying) return;
+  m.applying = true;
+  const r = await window.blave.udApply(m.id, m.file, { forced: forced === true, seq: m.plan.seq, confirmColumn: !!m.plan.confirm_column });
+  m.applying = false;
+  if (UD.m !== m) return;
+  if (!r || !r.ok) { if (r && r.error === "CHANGED") return udFillPlan(m); m.step = "fail"; m.err = "ud.err.save"; udFillPaint(); return; }
+  m.file = null;   // 主行程寫完已刪檔
+  udModalClose(); udDirty(); await udLoad();
+  srSay(t("ud.h.done", { n: String(r.added) }));
+  const f = $("ud-fill"); if (f) f.focus();
+}
+
+/* ── 過期警示:策略頁首、自動下單頁首 ── */
+async function udStaleFor(name) {
+  const hit = UD.staleCache.get(name);
+  if (hit && Date.now() - hit.at < UD_STALE_TTL_MS) return hit.v;
+  let v = []; try { v = await window.blave.udStale([name]); } catch (_) { v = []; }
+  UD.staleCache.set(name, { at: Date.now(), v }); return v;
+}
+function udStaleLine(n, list, many) {
+  n.textContent = ""; n.hidden = !list.length;
+  if (!list.length) return;
+  const s = list[0], today = udLocalDay();
+  n.append(many && list.length > 1 ? t("ud.staleMany", { name: s.name, n: String(list.length), m: String(list.length - 1) }) : t("ud.stale", { name: s.name, n: String(s.n), date: udDay(s.latest, today) }), " ");
+  n.appendChild(udBtn("btn-quiet", t("ud.go"), () => { trackFeature("ud_stale_go"); if (many && list.length > 1) udOpen(null); else udOpenDetail(s.id); }));
+}
+async function udPaintRp(name) {
+  const n = $("rp-ud"); if (!n) return;
+  if (typeof ENV !== "undefined" && ENV.cur !== "local") { n.hidden = true; return; }
+  const list = name ? await udStaleFor(name) : [];
+  if (typeof RP !== "undefined" && RP.name !== name) return;
+  udStaleLine(n, list, false);
+  if (list.length) udSeen(n, "rpt");
+}
+async function udPaintTrade(force) {
+  const n = $("tr-ud"); if (!n) return;
+  if (typeof ENV !== "undefined" && ENV.cur !== "local") { n.hidden = true; return; }
+  if (force || !UD.tradeCache || Date.now() - UD.tradeCache.at > UD_STALE_TTL_MS) {
+    let v = []; try { v = await window.blave.udTradeStale(); } catch (_) { v = []; }
+    UD.tradeCache = { at: Date.now(), v };
+  }
+  if (n.previousElementSibling !== $("tr-quote")) $("tr-quote").after(n);   // 行情句 → 這一句 → Z 佔位行(trade.js 把 #tr-noamt 插在行情句之後)
+  udStaleLine(n, UD.tradeCache.v, true);
+  if (UD.tradeCache.v.length) udSeen(n, "trade");
+}
+// 真的進到視窗才記曝光(每天每位置一則由主行程 DAILY 去重)
+function udSeen(el, at) {
+  if (typeof IntersectionObserver !== "function" || el._udObs) return;
+  el._udObs = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !el.hidden) trackEvent("ud_stale_shown", { at }); }, { threshold: 0.5 });
+  el._udObs.observe(el);
+}
+
+/* ── 結果卡(results.js 叫):回合開始記快照、結束時畫這一輪 agent 寫的列 ── */
+function udResSnap() { try { return window.blave.udSnap().catch(() => null); } catch (_) { return Promise.resolve(null); } }
+async function udResItems(snapP) {
+  const snap = await snapP; if (!snap) return [];
+  let rows = []; try { rows = await window.blave.udTurnRows(snap); } catch (_) { rows = []; }
+  if (!Array.isArray(rows) || !rows.length) return [];
+  trackFeature("ud_chat_write");
+  udDirty();
+  return rows.map((r) => ({ kind: "userdata", env: "local", ref: r.id, ver: r.kind === "fill" ? r.start + "|" + r.end : r.date, sub: "userdata", title: r.name,
+    facts: r.kind === "fill" ? { fill: true, start: r.start, end: r.end, n: r.count, forced: !!r.forced }
+      : { date: r.date, value: udFieldVals(r.fields, r.values), pdate: r.prev ? r.prev.date : null, pvalue: r.prev ? udFieldVals(r.fields, r.prev.values) : null },
+    at: Date.now() }));
+}
+function udFieldVals(fields, vals) { const f = Array.isArray(fields) ? fields : []; return f.length <= 1 ? udNum(vals[(f[0] || {}).key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
+function udResFacts(item) {
+  const x = item.facts || {}, today = udLocalDay();
+  if (x.fill) return t(x.forced ? "ud.rc.fillForced" : "ud.rc.fill", { start: udFull(x.start), end: udFull(x.end), n: String(x.n) });
+  return x.pdate ? t("ud.rc.write", { date: udDay(x.date, today), value: x.value, pdate: udDay(x.pdate, today), pvalue: x.pvalue }) : t("ud.rc.writeFirst", { date: udDay(x.date, today), value: x.value });
+}
+
+/* ── 接線 ── */
+(function udWire() {
+  const sc = $("udm-scrim");
+  sc.addEventListener("mousedown", (e) => { if (e.target === sc && !(UD.m && UD.m.kind === "add")) udModalClose(); });   // 表單框點遮罩不關(有填的內容)
+  sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); udModalClose(); return; } trapTab(e, $("udm")); });
+  udCount();
+  setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:列尾的過期數字與自動下單頁那一句要跟著換
+  window.addEventListener("focus", () => udCount());
+})();

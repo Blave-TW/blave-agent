@@ -1308,18 +1308,28 @@ def _cut_for(idx, cut, ref):
     return max(c for c, _ in cands)
 
 
+USERDATA_SOURCE = 'userdata'   # _feed_source's key for fetch_userdata: indexed by known_at already
+
+
 def _cut_by_availability(obj, cut, source):
     """A recorded lib.data feed (a FEED_TIMING source) cut to the rows PUBLISHED by `cut`
     rather than the rows STAMPED before it: a row stamped D 00:00 but published D 20:00 did
     not exist at a D 10:00 cut, so a strategy that let a D 09:00 bar read it shows up as a
     look-ahead. `cut` is the first removed bar's label = the last kept bar's close; a naive
     cut takes the later of its UTC / feed-tz readings (cutting late hides, never invents).
+    The user's own data (USERDATA_SOURCE) is cut the same way by its known_at index — not by
+    _cut_for, which would pick the Taipei reading for naive UTC daily bars and invent a leak.
     None when the frame's times cannot be computed — the caller falls back to stamps."""
     try:
-        from lib.data import FEED_TIMING, feed_available_at
-        avail = feed_available_at(obj, source)
+        if source == USERDATA_SOURCE:
+            avail, tz = obj.index, obj.index.tz
+            if tz is None:
+                return None
+        else:
+            from lib.data import FEED_TIMING, feed_available_at
+            avail, tz = feed_available_at(obj, source), FEED_TIMING[source]['tz']
         if cut.tz is None:
-            at = max(cut.tz_localize('UTC'), cut.tz_localize(FEED_TIMING[source]['tz']))
+            at = max(cut.tz_localize('UTC'), cut.tz_localize(tz))
         else:
             at = cut
         return obj.loc[np.asarray(avail <= at)].copy()
@@ -1354,7 +1364,10 @@ def _truncate(obj, cut, ref=None, source=None):
 
 
 def _feed_source(fetcher_name):
-    """lib.data fetcher name → its FEED_TIMING key, or None for price / snapshot fetchers."""
+    """lib.data fetcher name → its FEED_TIMING key (USERDATA_SOURCE for fetch_userdata), or None
+    for price / snapshot fetchers."""
+    if fetcher_name == 'fetch_userdata':
+        return USERDATA_SOURCE
     try:
         from lib.data import FEED_TIMING
     except ImportError:
@@ -1371,12 +1384,18 @@ class _Raised:
 
 def _counted_fetchers():
     """The public lib.data fetchers a strategy's data may come from (quality_check's two lists,
-    fetch_* only), or None on a lib without them — the no-lib-data check is then off."""
+    fetch_* only), or None on a lib without them — the no-lib-data check is then off.
+    fetch_userdata is not one: the user's own numbers are never trading prices, so they neither
+    count as lib data nor join the price pool the nomatch check compares against."""
     try:
         from lib.quality_check import _DESKTOP_PUBLIC_DATA, _BLAVE_DATA
     except ImportError:
         return None
-    return frozenset(n for n in _DESKTOP_PUBLIC_DATA | _BLAVE_DATA if n.startswith('fetch_'))
+    return frozenset(n for n in _DESKTOP_PUBLIC_DATA | _BLAVE_DATA
+                     if n.startswith('fetch_') and n not in _NOT_PRICE_SOURCES)
+
+
+_NOT_PRICE_SOURCES = frozenset({'fetch_userdata'})
 
 
 _LIB_DATA_FILE = os.path.realpath(_REPO_ROOT / 'lib' / 'data.py')
@@ -1603,8 +1622,35 @@ NO_LIB_DATA_LINE = ("⚠️ No lib data: fetch_data did not get any data from a 
                     "if you wrote this strategy, fetch the bars with lib/data.py (references/strategy-code.md › "
                     "Data a strategy may use); if the user gave you the data, tell them what it means for live trading.")
 NOMATCH_LINE = "⚠️ Data check: some trading prices are not in the lib data this run fetched."
+# references/strategy-code.md › User data: the agent adds a sentence to the report for each
+USERDATA_ASSUMED_LINE = ("ℹ️ User data assumed: {name} rows {start}–{end} are counted as known the day after "
+                         "their date (filled in later; the real time is not known).")
+USERDATA_FORCED_LINE = ("ℹ️ User data forced: {name} rows {start}–{end} were added although they did not match "
+                        "the existing values.")
 NOMATCH_PER_SYMBOL = 200
 NOMATCH_TOTAL = 2000
+
+
+def _userdata_lines(data_mod):
+    """After compute: which of the user's assumed / forced rows this backtest's bars actually used
+    (lib.data.align_userdata notes them) → one fixed line each, with the data set's name and span."""
+    used = getattr(data_mod, '_userdata_used', None) if data_mod is not None else None
+    if data_mod is not None:
+        data_mod._userdata_used = None
+    if not used:
+        return
+    for flag, line in (('assumed', USERDATA_ASSUMED_LINE), ('forced', USERDATA_FORCED_LINE)):
+        for data_id, days in sorted(used.get(flag, {}).items()):
+            if not days:
+                continue
+            name = data_id
+            try:
+                from lib.userdata import read_meta
+                name = read_meta(data_id).get('name') or data_id
+            except Exception as e:
+                logging.warning("user data name not read: %s", e)
+            ds = sorted(days)
+            print(f"  {line.format(name=name, start=ds[0].replace('-', '/'), end=ds[-1].replace('-', '/'))}")
 
 
 def _flag_backtest(why):
@@ -2867,6 +2913,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     try:
         import lib.data as _data
         _data._feed_trims = []
+        if mode == 'backtest':
+            _data._userdata_used = {'assumed': {}, 'forced': {}}
     except ImportError:   # half-updated workspace: nothing is recorded
         _data = None
     try:
@@ -2895,6 +2943,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         _raise_if_newer_lib(e)
         raise
     compute_s = time.monotonic() - compute_t0
+    if mode == 'backtest':
+        _userdata_lines(_data)
     if recorder is not None and recorder.got_lib and recorder.usable:
         try:
             off = _prices_off_lib(recorder, data, result)
@@ -3430,6 +3480,9 @@ def run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     # _run() may set BLAVE_MODE=live for an inferred-live run; put it back so a second run() in
     # the same process (param scans, tests) infers its own mode instead of inheriting live
     prior = os.environ.get('BLAVE_MODE')
+    # lib.userdata refuses to write while this is set (here and in anything the strategy starts)
+    prior_run = os.environ.get('BLAVE_STRATEGY_RUN')
+    os.environ['BLAVE_STRATEGY_RUN'] = '1'
     try:
         return _run(config, fetch_data_fn, compute_fn, send_telegram_fn)
     finally:
@@ -3437,6 +3490,10 @@ def run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             os.environ.pop('BLAVE_MODE', None)
         else:
             os.environ['BLAVE_MODE'] = prior
+        if prior_run is None:
+            os.environ.pop('BLAVE_STRATEGY_RUN', None)
+        else:
+            os.environ['BLAVE_STRATEGY_RUN'] = prior_run
 
 
 run.__doc__ = _run.__doc__

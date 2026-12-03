@@ -12869,3 +12869,433 @@ msgstr "看方案"
 # 方案狀態橫幅的 pbn_shown／pbn_click／pbn_close:只記狀態類別、門檻、級別與鈕的種類,不帶金額與時刻。隱私政策附錄那句由 Wei 定稿
 msgid "priv.c.feat.15"
 msgstr "方案提示：有沒有出現、按下或關閉，只記狀態類別，不含金額"
+
+# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):左下選單「報告」下面那一列、資料頁標題、返回鈕
+msgid "ud.nav"
+msgstr "資料"
+
+# 選單「資料」列尾的灰字(有過期的資料時;做法同「帳號與方案」列尾)
+msgid "ud.staleTail"
+msgstr "{n} 筆過期"
+
+# 資料頁右上描邊鈕,也是新增框的標題(文案密度 #1:框標題同按下去的鈕)
+msgid "ud.add"
+msgstr "新增資料"
+
+# 資料頁清單三欄
+msgid "ud.col.name"
+msgstr "名稱"
+
+msgid "ud.col.latest"
+msgstr "最新一筆"
+
+msgid "ud.col.status"
+msgstr "狀態"
+
+# 清單上 Blave 那一列的「最新一筆」:Blave 有很多序列,不寫單一時間(設計補件 §1)
+msgid "ud.builtin"
+msgstr "內建"
+
+# 狀態只有兩種:正常是綠點、過期是空心墨圈加墨字,不紅
+msgid "ud.st.ok"
+msgstr "正常"
+
+msgid "ud.st.stale"
+msgstr "過期"
+
+# 清單或詳情讀不到(userdata/ 的檔壞了、權限)
+msgid "ud.loadFail"
+msgstr "讀不到這份資料。"
+
+# 詳情頁右上描邊鈕,也是補歷史框的標題
+msgid "ud.fill"
+msgstr "補歷史"
+
+# 詳情頁副標:類別＋頻率
+msgid "ud.sub.daily"
+msgstr "手動更新，每天一筆"
+
+msgid "ud.sub.weekly"
+msgstr "手動更新，每週一筆"
+
+msgid "ud.sub.none"
+msgstr "手動更新，不固定"
+
+# 過期時副標下一行:最多三個日期,{dates} 已用頓號接好
+msgid "ud.missing"
+msgstr "{dates} 還沒填。"
+
+# 超過三個日期時
+msgid "ud.missingSince"
+msgstr "{start} 起 {n} 天還沒填。"
+
+# 詳情表的欄
+msgid "ud.col.date"
+msgstr "日期"
+
+# 表頭掛 tooltip ud.knownTip(機制收進 tooltip,文案密度 #9)
+msgid "ud.col.known"
+msgstr "什麼時候知道"
+
+msgid "ud.knownTip"
+msgstr "回測從這個時間之後的 K 棒才用得到這一筆。"
+
+# 詳情表第一列輸入列右邊的鈕
+msgid "ud.addRow"
+msgstr "加一筆"
+
+# 每一列右邊的文字鈕;按了原地變輸入格
+msgid "ud.edit"
+msgstr "改"
+
+msgid "ud.save"
+msgstr "存"
+
+msgid "ud.cancel"
+msgstr "取消"
+
+# 改一列時「什麼時候知道」那格的佔位
+msgid "ud.whenSaved"
+msgstr "存的那一刻"
+
+# 「什麼時候知道」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
+msgid "ud.tag.assumed"
+msgstr "補登"
+
+msgid "ud.tag.late"
+msgstr "晚填"
+
+msgid "ud.tag.chat"
+msgstr "對話寫入"
+
+msgid "ud.tag.revised"
+msgstr "改過"
+
+# 詳情表底下
+msgid "ud.more"
+msgstr "再顯示 30 筆"
+
+# 詳情頁的區段小標
+msgid "ud.sec.log"
+msgstr "修改紀錄"
+
+msgid "ud.sec.hist"
+msgstr "歷史"
+
+msgid "ud.sec.users"
+msgstr "用它的策略"
+
+# 修改紀錄一列
+msgid "ud.logLine"
+msgstr "{at} {date} 從 {from} 改成 {to}"
+
+msgid "ud.histSince"
+msgstr "{date} 起。"
+
+msgid "ud.histForced"
+msgstr "{start}–{end} 沒對上，你選擇照補。"
+
+# 「用它的策略」沒有時寫的值(不是空狀態)
+msgid "ud.none"
+msgstr "沒有"
+
+# 詳情頁最下面的描邊鈕、刪除框的主鈕
+msgid "ud.del"
+msgstr "刪除"
+
+# 新增框的欄位
+msgid "ud.f.name"
+msgstr "名稱"
+
+msgid "ud.f.freq"
+msgstr "多久填一次"
+
+msgid "ud.freq.daily"
+msgstr "每天"
+
+msgid "ud.freq.weekly"
+msgstr "每週"
+
+msgid "ud.freq.none"
+msgstr "不固定"
+
+# 數值欄名的預設(可以改)
+msgid "ud.f.col"
+msgstr "數值"
+
+msgid "ud.f.colAria"
+msgstr "欄名"
+
+msgid "ud.f.firstAria"
+msgstr "第一筆"
+
+# 新增框格子下面的兩顆文字鈕
+msgid "ud.paste"
+msgstr "貼上多列"
+
+msgid "ud.addCol"
+msgstr "加一欄"
+
+# 新增框的主鈕
+msgid "ud.saveAdd"
+msgstr "存起來"
+
+# 名稱沒填時主鈕停用的 title
+msgid "ud.needName"
+msgstr "先填名稱"
+
+# 格子下面的紅字
+msgid "ud.err.future"
+msgstr "不能填今天之後的日期。"
+
+msgid "ud.err.num"
+msgstr "要填數字。"
+
+msgid "ud.err.dup"
+msgstr "已經有一筆叫這個名字。"
+
+# 存不進去(引擎沒裝好、檔案被鎖)
+msgid "ud.err.save"
+msgstr "沒有存成功，再試一次。"
+
+# 發布延遲那一題(只在這次寫入有列會被套假設時出;不預選)
+msgid "ud.pub.q"
+msgstr "這些數字通常在期間結束後多久公布？"
+
+msgid "ud.pub.pick"
+msgstr "請選擇"
+
+# 每個選項取區間的上限去算(寧可晚、不可早)
+msgid "ud.pub.0"
+msgstr "當天"
+
+msgid "ud.pub.7"
+msgstr "1 週內"
+
+msgid "ud.pub.14"
+msgstr "2 週內"
+
+msgid "ud.pub.30"
+msgstr "1 個月內"
+
+msgid "ud.pub.60"
+msgstr "2 個月內"
+
+# 沒選時主鈕停用的 title
+msgid "ud.pub.why"
+msgstr "先選公布時間"
+
+# 補歷史第一步:拖放區
+msgid "ud.h.drop"
+msgstr "把檔案拖進來"
+
+msgid "ud.h.pick"
+msgstr "選擇檔案"
+
+msgid "ud.h.types"
+msgstr "CSV、txt、parquet，5 MB 以內"
+
+# 選檔那一步框內的紅字
+msgid "ud.h.excel"
+msgstr "Excel 檔先另存成 CSV 再丟。"
+
+msgid "ud.h.big"
+msgstr "檔案超過 5 MB。"
+
+# 檢查中(role=status);檢查用的那一輪開在另一條對話,不插進用戶正在用的那條
+msgid "ud.h.checking"
+msgstr "agent 檢查中…"
+
+# agent 那一輪結束了卻沒寫出欄位對應
+msgid "ud.h.noMap"
+msgstr "agent 沒有檢查完，再試一次。"
+
+# 檔名旁那一句:外殼從重算結果讀出的間距與起訖
+msgid "ud.h.per.day"
+msgstr "每天一筆"
+
+msgid "ud.h.per.week"
+msgstr "每週一筆"
+
+msgid "ud.h.per.month"
+msgstr "每月一筆"
+
+msgid "ud.h.per.quarter"
+msgstr "每季一筆"
+
+msgid "ud.h.perSpan"
+msgstr "{per}，{start}–{end}"
+
+# 摘要的列名與值(全部由外殼重算,不讀 agent 給的數字)
+msgid "ud.h.addK"
+msgstr "會補進去"
+
+msgid "ud.h.addV"
+msgstr "{start}–{end}，{n} 筆"
+
+msgid "ud.h.cmpK"
+msgstr "跟現有的比"
+
+msgid "ud.h.cmpOk"
+msgstr "重疊 {n} 筆，都對得上"
+
+msgid "ud.h.cmpNone"
+msgstr "沒有重疊"
+
+msgid "ud.h.cmpDiff"
+msgstr "重疊 {n} 筆，{m} 筆不同"
+
+msgid "ud.h.skipK"
+msgstr "不會補"
+
+msgid "ud.h.skipV"
+msgstr "{n} 筆日期在今天之後"
+
+# 稽核 P3:摘要固定寫出這些數字什麼時候才知道
+msgid "ud.h.knownK"
+msgstr "什麼時候知道"
+
+msgid "ud.h.known.next"
+msgstr "日期的隔天"
+
+msgid "ud.h.known.period"
+msgstr "期間結束後 {n} 天"
+
+msgid "ud.h.known.column"
+msgstr "檔案裡的「{col}」欄"
+
+# 差異展開鈕
+msgid "ud.h.look"
+msgstr "看"
+
+msgid "ud.h.fold"
+msgstr "收起"
+
+# 差異表的欄
+msgid "ud.h.colHave"
+msgstr "原本"
+
+msgid "ud.h.colFile"
+msgstr "檔案"
+
+# 對不上時那一句(不用紅字:沒有擋住動作)
+msgid "ud.h.forceNote"
+msgstr "照樣補的話，這幾天留原本的，檔案只補原本沒有的日期。"
+
+# 補歷史框的鈕
+msgid "ud.h.ok"
+msgstr "補進去"
+
+msgid "ud.h.force"
+msgstr "照樣補進去"
+
+msgid "ud.h.recheck"
+msgstr "改了再檢查"
+
+msgid "ud.h.again"
+msgstr "換一個檔"
+
+msgid "ud.h.cont"
+msgstr "繼續"
+
+# 拒收的三種與其他
+msgid "ud.h.rej.unread"
+msgstr "看不懂這個檔。換成 CSV 或 parquet 再試。"
+
+msgid "ud.h.rej.nodv"
+msgstr "找不到日期和數值的欄。"
+
+msgid "ud.h.rej.big"
+msgstr "這個檔超過 50 萬列或 50 欄，切小一點再丟。"
+
+msgid "ud.h.rej.other"
+msgstr "這個檔沒辦法補進去。"
+
+# 檔案裡的日期原本都有了
+msgid "ud.h.nothing"
+msgstr "檔案裡沒有原本沒有的日期。"
+
+# 補完讀屏念一次(不出 toast)
+msgid "ud.h.done"
+msgstr "補了 {n} 筆"
+
+# 檢查用的那一輪送給 agent 的固定句(references/strategy-code.md › User data 認這句);{did} 是 ud_ 開頭的代號
+msgid "ud.msgCheck"
+msgstr "檢查 tmp/inbound/{file} 能不能補進資料「{name}」（{did}）"
+
+# 那條對話的標題與泡泡(固定句只顯示一行摘要)
+msgid "ud.msgCheckLabel"
+msgstr "補歷史：{name}"
+
+msgid "ud.msgCheckTitle"
+msgstr "補歷史：{name}"
+
+# 刪除確認框(外框照一般確認框;主鈕中性填色)
+msgid "ud.del.q"
+msgstr "刪除「{name}」？"
+
+msgid "ud.del.body"
+msgstr "這筆資料的 {n} 筆紀錄會一起刪掉，不能復原。"
+
+# 有策略用、沒在下單:句型照抄自帶金鑰頁 src.delBody2,只把「回測與執行時」改成「回測時」
+msgid "ud.del.body2"
+msgstr "用到它的策略：{names}。刪除後它們回測時會抓不到這份資料。"
+
+# 擋下的那一種:標題寫結果,不寫問句
+msgid "ud.del.blockT"
+msgstr "「{name}」現在不能刪"
+
+msgid "ud.del.blockLive"
+msgstr "{names}正在下單，用到這筆資料。金額設為 0 才能刪。"
+
+# 重用 src.delCfgUnread 的後半句
+msgid "ud.del.blockUnread"
+msgstr "讀不到下單設定，分不出用到它的策略有沒有在下單。過一會兒再試。"
+
+msgid "ud.del.toPo"
+msgstr "到策略組合"
+
+msgid "ud.del.ok"
+msgstr "知道了"
+
+# 三支以上:前兩支加「等 {n} 支」
+msgid "ud.names3"
+msgstr "{a}、{b} 等 {n} 支"
+
+# 過期警示句(策略頁首、自動下單頁首同一句;Wei 12-03 定稿)
+msgid "ud.stale"
+msgstr "{name} {n} 天沒填，策略照用 {date} 的值。"
+
+# 自動下單頁兩筆以上過期時合成一句
+msgid "ud.staleMany"
+msgstr "{name}等 {n} 筆資料沒填，策略照用舊的值。"
+
+# 警示句後面、結果卡上的鈕
+msgid "ud.go"
+msgstr "看資料"
+
+# 對話寫入的結果卡事實列
+msgid "ud.rc.write"
+msgstr "{date} 寫了 {value}，前一筆 {pdate} 是 {pvalue}。"
+
+msgid "ud.rc.writeFirst"
+msgstr "{date} 寫了 {value}。"
+
+# 對話補歷史的結果卡事實列
+msgid "ud.rc.fill"
+msgstr "補了 {start}–{end}，共 {n} 筆。"
+
+msgid "ud.rc.fillForced"
+msgstr "補了 {start}–{end}，跟原本不同的照樣補進去了。"
+
+# 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
+msgid "priv.c.feat.16"
+msgstr "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值"
+
+# 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
+msgid "ud.back"
+msgstr "上一步"
+
+# 結果卡按〔看資料〕才發現那筆資料已經刪掉
+msgid "ud.gone"
+msgstr "這筆資料已經刪掉了"

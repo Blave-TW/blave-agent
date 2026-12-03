@@ -87,6 +87,7 @@ function rptI18n(env) {
 
 /* ── 開 / 關 ──────────────────────────────────────────── */
 async function rptOpen() {
+  if (typeof udLeave === "function") udLeave();   // 資料頁與報告互斥(renderer/userdata.js)
   const B = rptBag();
   if (B.reading) { B.reading = null; ++RPT.readSeq; }   // 從別頁進來落清單;結果卡要開某一份的(results.js)接著自己 rptShowRead
   if (typeof trLeave === "function") trLeave(libEnv());
@@ -110,6 +111,7 @@ function rptFocusHome() {
 }
 // 選了策略 / 開自動下單 / 開策略庫:那一邊的報告收起來(中欄一次只有一個視圖)。trOpen 直接翻 DOM、不經 envShowMain,所以這裡自己收 #rpt
 function rptLeave(env) {
+  if (typeof udLeave === "function") udLeave();   // 資料頁(renderer/userdata.js)跟報告同一組互斥:離開報告的入口一律也收它
   const B = rptBag(env);
   if (!B.open) return;
   B.open = false; if (RPT.noNew === (env || libEnv())) RPT.noNew = null;
