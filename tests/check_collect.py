@@ -919,6 +919,29 @@ NET["pages"][("www.taifex.com.tw", "/data")] = (200, {}, b"2026/12/03,-141\n")
 rec = run_now(sid)
 check(rec["status"] == "changed", "B7: collect.py edited in place → changed, not run")
 (WS / "userdata" / sid / "collect.py").write_bytes(GOOD)
+# 複審 P2:reconfirm swaps collect.py under U._lock, not the run lock — a Windows PermissionError on that read is this run
+# failed (recorded), not an exception that ends run() with no record; runs.jsonl unreadable → run.log says the record was dropped
+_rr = C._read_regular
+C._read_regular = lambda path, cap: (_ for _ in ()).throw(PermissionError(13, "Permission denied", str(path))) if str(path).endswith("collect.py") else _rr(path, cap)
+try:
+    rec, err = run_now(sid), None
+except Exception as e:  # noqa: BLE001 — an exception out of run() is the bug under test
+    rec, err = None, e
+C._read_regular = _rr
+last = json.loads((WS / "userdata" / sid / "runs.jsonl").read_text().splitlines()[-1])
+check(err is None and rec["status"] == "failed" and last["status"] == "failed" and "could not be read" in last["err"],
+      f"複審 P2: collect.py unreadable mid run → recorded failed, run() does not raise ({err!r}, {last})")
+_rd, _rt = C._read_runs, C.read_retry
+runs_before = (WS / "userdata" / sid / "runs.jsonl").read_text()
+C._read_runs = lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied", str(p)))
+C.read_retry = lambda read, *a, **k: read(*a, **k)
+try:
+    rec = run_now(sid)
+finally:
+    C._read_runs, C.read_retry = _rd, _rt
+check((WS / "userdata" / sid / "runs.jsonl").read_text() == runs_before
+      and "record was not saved" in (WS / "userdata" / sid / "run.log").read_text(),
+      "複審 P2: runs.jsonl unreadable after the retries → history kept, run.log says this run's record was dropped")
 saved = C.ALLOWED_IMPORTS
 C.ALLOWED_IMPORTS = tuple(x for x in saved if x != "csv")
 rec = run_now(sid)
@@ -1039,6 +1062,57 @@ got, el = drip_fetch(False, no_watchdog=True)
 check(got == "deadline" and el < 2.5, f"P2-1: …even without the watchdog: one recv per read, timeout ≤ what is left ({got}, {el:.1f}s)")
 got, el = drip_fetch(True)
 check(got == "deadline" and el < 2.5, f"P2-1: headers sent one byte at a time are cut at the deadline too (the watchdog) ({got}, {el:.1f}s)")
+
+
+# ── 複審 R1:the watchdog shuts the socket while read1 waits → read1 returns b"" (EOF). That must be the deadline, never a
+# 200 with half a body; and a body shorter than its Content-Length is a failure too. The watchdog here fires at 0.3 s while
+# the socket's own timeout is the ~2 s still left, so the order is fixed (on an idle machine the socket timeout used to win) ──
+def cut_fetch(body_bytes, content_length, close_after, early_dog):
+    srv = _socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    port = srv.getsockname()[1]
+    hold = _threading.Event()
+
+    def serve():
+        c, _ = srv.accept()
+        c.recv(65536)
+        try:
+            c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % content_length + body_bytes)
+            if not close_after:
+                hold.wait(5)   # stay silent with the connection open: only the watchdog can end the read
+        except OSError:
+            pass
+        c.close()
+
+    _threading.Thread(target=serve, daemon=True).start()
+    saved = C.socket.create_connection, C.ssl.create_default_context, C._cafile, C.threading.Timer
+    real_cc, real_timer = saved[0], saved[3]
+    C.socket.create_connection = lambda addr, timeout=None: real_cc(("127.0.0.1", port), timeout)
+    C.ssl.create_default_context = lambda cafile=None: _Plain()
+    C._cafile = lambda: None
+    if early_dog:
+        C.threading.Timer = lambda secs, fn: real_timer(0.3, fn)
+    t0 = time.monotonic()
+    try:
+        r = REAL_HTTP_ONCE("www.taifex.com.tw", "93.184.216.34", "GET", "/x", {}, None, 20, time.monotonic() + 2.0)
+        got = ("returned", r[0], len(r[2] or b""))
+    except TimeoutError as e:
+        got = (str(e),)
+    except Exception as e:  # noqa: BLE001 — the failure type is the result under test
+        got = (type(e).__name__,)
+    el = time.monotonic() - t0
+    hold.set()
+    C.socket.create_connection, C.ssl.create_default_context, C._cafile, C.threading.Timer = saved
+    srv.close()
+    return got, el
+
+
+got, el = cut_fetch(b"x" * 10, 100000, False, True)
+check(got == ("deadline",) and el < 1.5,
+      f"複審 R1: the watchdog shutting the socket mid read1 is the deadline, not a 200 with 10 of 100000 bytes ({got}, {el:.1f}s)")
+got, el = cut_fetch(b"x" * 10, 100, True, False)
+check(got[0] not in ("returned", "deadline"), f"複審 R1: a connection closed before Content-Length is read fails, never returns the cut body ({got})")
+got, el = cut_fetch(b"x" * 100, 100, True, False)
+check(got == ("returned", 200, 100), f"複審 R1: …a full body still returns ({got})")
 
 for _n in os.listdir(WS / "userdata"):
     if _n.startswith("ud_fill"):

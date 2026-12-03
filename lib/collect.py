@@ -905,6 +905,12 @@ def _http_once(host, ip, method, target, headers, body, timeout, deadline):
                 conn.sock.settimeout(max(0.05, min(REQUEST_S, left)))
             chunk = resp.read1(65536)
             if not chunk:
+                # EOF. The watchdog's shutdown also reads as EOF (複審 R1): that is the deadline, never a cut 200;
+                # and http.client's read1 does not raise IncompleteRead when Content-Length was not reached
+                if expired:
+                    raise TimeoutError("deadline")
+                if resp.length:
+                    raise http.client.IncompleteRead(bytes(buf), resp.length)
                 break
             buf.extend(chunk)
             if len(buf) > MAX_RESPONSE:
@@ -1629,16 +1635,17 @@ def _read_runs(p):
 
 def _append_run(dd, rec):
     """Append one record, keeping the last RUNS_KEEP. runs.jsonl is replaced on every run and read by the app:
-    a Windows PermissionError waits it out; still unreadable → this record is dropped, never the history."""
+    a Windows PermissionError waits it out; still unreadable → this record is dropped (False), never the history."""
     p = dd / "runs.jsonl"
     try:
         lines = [x for x in read_retry(_read_runs, p).splitlines() if x.strip()]
     except FileNotFoundError:
         lines = []
     except OSError:
-        return
+        return False
     lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
     _write_text(p, "\n".join(lines[-RUNS_KEEP:]) + "\n")
+    return True
 
 
 def run(data_id, trigger="sched"):
@@ -1692,6 +1699,9 @@ def run(data_id, trigger="sched"):
         except CollectError as e:
             raw = None
             rec.update(status="changed", err=_clean(str(e), ERR_CAP))
+        except OSError as e:   # reconfirm may be swapping collect.py right now (U._lock, not this run's lock): next slot reads again
+            raw = None
+            rec.update(status="failed", err=f"collect.py could not be read ({type(e).__name__})")
         if raw is not None and _sha(raw) != job["script_sha256"]:
             rec.update(status="changed", err="collect.py is not the script the user confirmed")
         elif raw is not None:
@@ -1719,7 +1729,8 @@ def run(data_id, trigger="sched"):
             dog.cancel()
             rec["finished_at"] = _now_ts()
             rec["err"] = _clean(mask(rec["err"], forms), ERR_CAP)
-            _append_run(dd, rec)
+            if not _append_run(dd, rec):
+                log.append("this run's record was not saved: runs.jsonl could not be read")
             if rec["status"] != "ok" or log:
                 text = "\n".join([f"{U._iso(U._now(TZ))} {trigger} → {rec['status']}: {rec['err']}"] + log)
                 _write_text(dd / "run.log", mask(text, forms)[-LOG_CAP:])

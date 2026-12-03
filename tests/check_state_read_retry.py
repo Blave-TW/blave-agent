@@ -85,7 +85,7 @@ EXEMPT = [
     ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
     ('lib/collect.py', '_read_runs', 'p', 'helper', "the open read_retry wraps (_append_run: userdata/<id>/runs.jsonl)"),
     ('lib/collect.py', '_read_regular', 'path', 'failclosed',
-     "a collection script or its draft (collect.py, draft.json), written by enable / draft and never swapped under a run; a failed read refuses that command and it is run again"),
+     "a collection script or its draft (collect.py, draft.json); reconfirm can swap collect.py mid run (it holds U._lock, not the run lock): a failed read records that run failed (run) or refuses that command (try / enable / reconfirm), and the next slot reads again"),
     ('lib/userdata.py', '_read_text', 'p', 'helper', "the open read_retry wraps (userdata/<id>/rows.jsonl)"),
     ('lib/userdata.py', '_read_bytes', 'full', 'failclosed',
      "an app-written file or the agent's map under tmp/inbound/, read once into memory (hashed and parsed from the same bytes); a failed read refuses the check and it is run again"),
