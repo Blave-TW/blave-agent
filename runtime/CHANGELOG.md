@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.185 — 2026-12-03
+
 - **重開後統一、群益帳戶列不再誤報串接失敗(`president_connect`／`capital_local`:`local_info` 加 `worker_started_at`、`local_tick` 看第一份好快照)**:重開電腦後 worker 還沒寫出新快照那段,帳戶讀到舊快照,畫面寫「串接失敗」＋lib 的工程英文。外殼改從這支 worker 起來的時間算寬限(沒在跑是 `null`;舊外殼不讀,行為照舊);沒寫過好快照就連續自動重生的不重新起算,寫過好快照、補交憑證或停再開才重算。worker 不是由開通那條路拉起的(補交憑證、自動重生),第一份 `ok: true` 且 `read_at` 不早於這次啟動的快照叫一次 `_ready()`,不用等下一輪帳戶讀取的 60 秒。測試 `tests/check_president_local_ready.py`、`tests/check_capital_local_ready.py`、`tests/check_shell_tw_restart.js`。
 
 ## 1.1.184 — 2026-12-03(只讀的指令不再掛上別條對話的策略卡;讀後跑程式不漏卡)
