@@ -1914,7 +1914,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         "tr.typecPending",   // 投資組合還沒有權重時表格格子裡的字(機器在算第一輪,Wei 10-15 改「計算中…」),不掛在任何控件上
         "sp.posPending",     // 自動下單 › 部位表底:永豐剛送單、部位還在等回報(trPosPending),不掛在任何控件上
         "ud.h.checking",     // 補歷史框「檢查中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
-        "sc.trying"];        // 收集腳本設定卡「試跑中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
+        "sc.trying",         // 收集腳本設定卡「試跑中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
+        "tc.st.starting"];   // 資料頁達錢那一列與詳情頁副標的狀態格「連接中…」(renderer/touchance.js tcStatusCell;達錢定稿 M8),不掛在任何控件上
       const prog = Object.keys(S2.zh).filter((k) => /中…$/.test(S2.zh[k]) && STATUS_ONLY.indexOf(k) < 0);
       const RD = path.join(__dirname, "..", "shell", "renderer");
       const files = fs.readdirSync(RD).filter((f) => f.endsWith(".js") && f !== "strings.js" && f !== "i18n.js");

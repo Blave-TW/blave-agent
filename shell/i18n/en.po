@@ -13315,6 +13315,13 @@ msgstr "Collection Script"
 msgid "ud.src.scriptD"
 msgstr "The agent writes a script that fetches it on a schedule."
 
+# 新增資料第一步的「即時行情」那一格(達錢定稿 touchance-copy-2026-12-03 M2:三格依序即時行情、收集腳本、手動更新)
+msgid "ud.src.rt"
+msgstr "Live Quotes"
+
+msgid "ud.src.rtD"
+msgstr "Connect quote software on this computer for live trading."
+
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
 msgstr "E.g. foreign open interest from TAIFEX after each close. Or paste code."
@@ -13565,71 +13572,61 @@ msgstr "The collection script of data \"{name}\" ({id}) fails the new check. Rea
 msgid "priv.c.feat.18"
 msgstr "TOUCHANCE quotes: the connect check's result type, connecting and disconnecting, never prices"
 
-msgid "tc.src.q"
-msgstr "Where does the data come from?"
-
-msgid "tc.src.rt"
-msgstr "Live quotes"
-
-msgid "tc.src.rtSub"
-msgstr "Quotes for live trading; backtests still use Blave."
-
-msgid "tc.src.man"
-msgstr "Manual updates"
-
-msgid "tc.src.manSub"
-msgstr "Numbers you enter yourself, updated when there's new data."
-
 msgid "tc.name"
 msgstr "TOUCHANCE"
 
 msgid "tc.off.mac"
-msgstr "TOUCHANCE has to run on the same Windows computer as Blave."
+msgstr "Blave connects only to TOUCHANCE on the same Windows computer."
 
 msgid "tc.off.cloud"
-msgstr "Cloud machines have no TOUCHANCE. It has to run on the same Windows computer as Blave."
+msgstr "Switch to \"This computer\" to connect TOUCHANCE."
 
 msgid "tc.conn.title"
 msgstr "Connect TOUCHANCE"
 
 msgid "tc.ck.alive"
-msgstr "TOUCHANCE open and signed in"
+msgstr "TOUCHANCE Open and Signed In"
 
 msgid "tc.ck.quote"
-msgstr "Latest quote"
+msgstr "Latest Bar"
 
 msgid "tc.ck.match"
-msgstr "Bars vs. Blave"
+msgstr "Bar Check"
 
 msgid "tc.ck.price"
 msgstr "TAIEX futures {price} ({time})"
 
 msgid "tc.fail.absent"
-msgstr "TOUCHANCE wasn't found. Open it and sign in first."
+msgstr "TOUCHANCE wasn't found. Open it and sign in."
 
 msgid "tc.fail.refused"
-msgstr "TOUCHANCE refused Blave's connection."
+msgstr "TOUCHANCE refused the connection."
 
 msgid "tc.fail.nolib"
-msgstr "The TOUCHANCE component isn't installed yet. Restart Blave and try again."
+msgstr "The part that connects to TOUCHANCE isn't installed. Restart Blave and try again."
 
 msgid "tc.fail.noquote"
 msgstr "This TOUCHANCE account has no Python API plan, or it has expired."
 
+# 詳情頁:達錢開著但連線斷了、worker 正在重連(TC_DOWN;達錢定稿 P2-3,只在詳情頁用)
+msgid "tc.fail.down"
+msgstr "The connection to TOUCHANCE dropped. Reconnecting."
+
 msgid "tc.match.ok"
-msgstr "Matches ({n} bars identical)"
+msgstr "Same as Blave ({n} bars)"
 
 msgid "tc.match.bad"
-msgstr "TOUCHANCE's bars don't match Blave's ({x}% match). You can still connect; live trading switches to your broker or Blave when they don't match."
+msgstr "Only {x}% same as Blave"
+
+# ③ 對不上那句的 tooltip(達錢定稿 M6:機制收進 tooltip;連接框與詳情頁同一個)
+msgid "tc.match.badTip"
+msgstr "When they don't match in live trading, Blave switches to your broker's or its own quotes."
 
 msgid "tc.match.skip"
-msgstr "No Blave data to compare, skipped."
-
-msgid "tc.redetect"
-msgstr "Detect again"
+msgstr "No Blave data to compare"
 
 msgid "tc.recheck"
-msgstr "Check again"
+msgstr "Check Again"
 
 msgid "tc.connect"
 msgstr "Connect"
@@ -13641,25 +13638,22 @@ msgid "tc.d.sub"
 msgstr "Live quotes"
 
 msgid "tc.st.down"
-msgstr "Not connected"
+msgstr "Not Connected"
 
 msgid "tc.st.starting"
-msgstr "Connecting"
+msgstr "Connecting…"
 
 msgid "tc.d.last"
-msgstr "Latest bar"
+msgstr "Latest Bar"
 
 msgid "tc.d.use"
-msgstr "Used for"
+msgstr "Used For"
 
 msgid "tc.d.useVal"
-msgstr "Live trading (backtests still use Blave)"
-
-msgid "tc.d.match"
-msgstr "Bars vs. Blave"
+msgstr "Live bars, positioning data"
 
 msgid "tc.d.matchAt"
 msgstr " (checked {time})"
 
 msgid "tc.d.users"
-msgstr "Strategies using it"
+msgstr "Strategies Using It"

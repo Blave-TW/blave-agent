@@ -46,10 +46,11 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   let stepReply = { code: "SENT" };
   const ctx = { trackFeature: (n) => tracked.push(n), window: { blave: { tcStep: async (op) => { steps.push(op); return stepReply; } } }, Date, Set, Math, JSON };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(SHELL, "renderer", "touchance.js"), "utf8") + "\n;this.api = { tcTile, tcModal, tcDetail, tcOpen, tcCheck, tcSeen, tcConnect, tcDisconnect, TC };", ctx);
+  vm.runInContext(fs.readFileSync(path.join(SHELL, "renderer", "touchance.js"), "utf8") + "\n;this.api = { tcTile, tcModal, tcDetail, tcOpen, tcCheck, tcSeen, tcConnect, tcDisconnect, TC, tcTime, tcMatchArgs, TC_FAIL_KEY };", ctx);
   const A = ctx.api;
   ok("3 磚:Windows 本機能按;Mac 本機、雲端視角停用並給原因", JSON.stringify(A.tcTile("local", true)) === '{"enabled":true,"why":null}'
     && JSON.stringify(A.tcTile("local", false)) === '{"enabled":false,"why":"mac"}' && JSON.stringify(A.tcTile("cloud", true)) === '{"enabled":false,"why":"cloud"}');
+  ok("3 磚(設計定稿 M3):先判 Windows,Mac 看雲端視角也是 mac 那句(切到這台電腦也接不到)", JSON.stringify(A.tcTile("cloud", false)) === '{"enabled":false,"why":"mac"}');
   const C = (check, extra) => ({ wanted: false, busy: null, check, worker: { status: "idle" }, ...(extra || {}) });
   const full = (match, more) => ({ at: 200, alive: "ok", quote: "ok", match, price: 22845, price_at: 1795499100, match_n: 300, match_rate: match === "bad" ? 0.41 : 1, ...(more || {}) });
   ok("3 連接框:① ② 過,③ ok／bad／skip 三種主鈕都能按", ["ok", "bad", "skip"].every((m) => { const v = A.tcModal(C(full(m)), 100); return v.canConnect && v.match === m && v.phase === "done"; }));
@@ -121,9 +122,11 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   // ── 3b. 接上資料頁(0.1.69 renderer/userdata.js)──
   const ud = fs.readFileSync(path.join(SHELL, "renderer", "userdata.js"), "utf8"), tcs = fs.readFileSync(path.join(SHELL, "renderer", "touchance.js"), "utf8");
   const html = fs.readFileSync(path.join(SHELL, "renderer", "index.html"), "utf8");
-  ok("3b 〔新增資料〕先問「資料從哪來？」(即時行情／手動更新);手動更新接回原本的表單、框不重開",
-    /udBtn\("btn-out", t\("ud\.add"\), \(\) => tcAddOpen\(add\)\)/.test(ud) && /function udAddOpen\(opener, shown\) \{/.test(ud) && /if \(!shown\) udModalShow\(opener\);/.test(ud)
-    && /tcOpt\(t\("tc\.src\.man"\), t\("tc\.src\.manSub"\), \(\) => \{ udAddOpen\(null, true\); \}\)/.test(tcs));
+  ok("3b 〔新增資料〕先問資料從哪來,三格照設計定稿 M2:即時行情、收集腳本、手動更新(ud.src.*,一份);即時行情接達錢那一步、框不重開",
+    /udBtn\("btn-out", t\("ud\.add"\), \(\) => udAddOpen\(add\)\)/.test(ud) && /function udAddOpen\(opener\) \{\n  UD\.m = \{ kind: "src" \};\n  udModalShow\(opener\); scSrcPaint\(\);/.test(ud)
+    && /\[\["rt", tcRtOpen\], \["script", scDescPaint\], \["manual", udAddManual\]\]/.test(ud)
+    && /function tcRtOpen\(\) \{\n  UD\.m = \{ kind: "tc", step: "rt" \}; tcPaintModal\(\);/.test(tcs) && !/tcAddOpen|tcOpt\(/.test(ud + tcs)
+    && /udModalHead\(t\("ud\.src\.rt"\), \(\) => \{ UD\.m = \{ kind: "src" \}; scSrcPaint\(\); \}\)/.test(tcs));
   ok("3b 清單多一列達錢(連過才有);詳情 TC_ID 走 tcPaintDetail、不打 udDetail",
     /const tc = tcListRow\(\); if \(tc\) tb\.appendChild\(tc\);/.test(ud) && /if \(UD\.id === TC_ID\) return tcPaintDetail\(root\);/.test(ud)
     && /if \(UD\.id === TC_ID\) \{ UD\.loading = false;/.test(ud) && /if \(!c \|\| !c\.wanted\) return null;/.test(tcs));
@@ -136,6 +139,46 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   const STR = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
   const keys = [...new Set([...tcs.matchAll(/"(tc\.[a-zA-Z.]+)"/g)].map((m) => m[1]))];
   ok("3b touchance.js 用到的每個 tc.* 字兩語都有", keys.length > 20 && keys.every((k) => STR.zh[k] && STR.en[k]), keys.filter((k) => !(STR.zh[k] && STR.en[k])));
+
+  // ── 3c. 設計定稿 touchance-copy-2026-12-03 ──
+  const po = (lang) => fs.readFileSync(path.join(SHELL, "i18n", lang + ".po"), "utf8");
+  const PO = { zh: po("zh"), en: po("en") }, msg = (lang, k) => { const m = new RegExp('^msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "(.*)"$', "m").exec(PO[lang]); return m ? m[1] : null; };
+  const FINAL = {
+    "ud.src.rt": ["即時行情", "Live Quotes"], "ud.src.rtD": ["接你電腦上的行情軟體，給實盤用。", "Connect quote software on this computer for live trading."],
+    "tc.off.mac": ["Blave 只連同一台 Windows 電腦上的達錢。", "Blave connects only to TOUCHANCE on the same Windows computer."],
+    "tc.off.cloud": ["切到「這台電腦」才能連達錢。", "Switch to \\\"This computer\\\" to connect TOUCHANCE."],
+    "tc.ck.alive": ["達錢開著，已登入", "TOUCHANCE Open and Signed In"], "tc.ck.quote": ["最新一根", "Latest Bar"], "tc.ck.match": ["K 線比對", "Bar Check"],
+    "tc.ck.price": ["台指期 {price}（{time}）", "TAIEX futures {price} ({time})"],
+    "tc.fail.absent": ["沒偵測到達錢，先開啟並登入。", "TOUCHANCE wasn't found. Open it and sign in."],
+    "tc.fail.refused": ["達錢沒有接受 Blave 的連線。", "TOUCHANCE refused the connection."],
+    "tc.fail.nolib": ["連達錢的元件還沒裝好，重開 Blave 再試。", "The part that connects to TOUCHANCE isn't installed. Restart Blave and try again."],
+    "tc.fail.down": ["跟達錢的連線斷了，正在重連。", "The connection to TOUCHANCE dropped. Reconnecting."],
+    "tc.match.ok": ["跟 Blave 一樣（{n} 根）", "Same as Blave ({n} bars)"], "tc.match.bad": ["跟 Blave 只有 {x}% 一樣", "Only {x}% same as Blave"],
+    "tc.match.badTip": ["實盤對不上時，會自動改用券商或 Blave 的行情。", "When they don't match in live trading, Blave switches to your broker's or its own quotes."],
+    "tc.match.skip": ["沒有 Blave 資料可比", "No Blave data to compare"], "tc.recheck": ["重新檢查", "Check Again"],
+    "tc.st.down": ["沒連上", "Not Connected"], "tc.st.starting": ["連接中…", "Connecting…"], "tc.d.last": ["最新一根", "Latest Bar"],
+    "tc.d.use": ["用在", "Used For"], "tc.d.useVal": ["實盤 K 線、籌碼", "Live bars, positioning data"], "tc.d.users": ["用它的策略", "Strategies Using It"],
+  };
+  const off = Object.keys(FINAL).filter((k) => msg("zh", k) !== FINAL[k][0] || msg("en", k) !== FINAL[k][1]);
+  ok("3c §1 定稿字兩語逐字(含 M4 用在、M6 bad 拆 tooltip、M8 連接中…、P2-3 tc.fail.down)", off.length === 0, off.map((k) => [k, msg("zh", k), msg("en", k)]));
+  const GONE = ["tc.src.q", "tc.src.rt", "tc.src.rtSub", "tc.src.man", "tc.src.manSub", "tc.redetect", "tc.d.match"];
+  const rsrc = fs.readdirSync(path.join(SHELL, "renderer")).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => fs.readFileSync(path.join(SHELL, "renderer", f), "utf8")).join("\n");
+  ok("3c M2／M5:tc.src.*、tc.redetect、tc.d.match 三處都拿掉(po 兩語、strings.js、renderer)", GONE.every((k) => msg("zh", k) === null && msg("en", k) === null && !STR.zh[k] && !STR.en[k] && rsrc.indexOf('"' + k + '"') < 0),
+    GONE.filter((k) => msg("zh", k) !== null || STR.zh[k] || rsrc.indexOf('"' + k + '"') >= 0));
+  ok("3c M5:連接框與詳情頁共用 tc.ck.match、tc.recheck;詳情頁最新一根的值用 tc.ck.price", (tcs.match(/t\("tc\.ck\.match"\)/g) || []).length === 2 && (tcs.match(/t\("tc\.recheck"\)/g) || []).length === 2
+    && (tcs.match(/t\("tc\.ck\.price", /g) || []).length === 2);
+  const at = Date.UTC(2026, 11, 3, 5, 45) / 1000, at2 = Date.UTC(2026, 0, 9, 16, 5) / 1000;
+  ok("3c M1:tcTime 是月/日 時:分(台北),跟資料頁清單同一個順序", A.tcTime(at) === "12/03 13:45" && A.tcTime(at2) === "01/10 00:05" && A.tcTime(null) === "", [A.tcTime(at), A.tcTime(at2)]);
+  ok("3c M7:相符率用 Math.floor(97.6% 印 97,不印成門檻的 98);P2-1 根數加千分位",
+    JSON.stringify(A.tcMatchArgs("bad", 300, 0.976)) === '["tc.match.bad",{"x":"97"}]' && JSON.stringify(A.tcMatchArgs("ok", 12345, 1)) === '["tc.match.ok",{"n":"12,345"}]'
+    && JSON.stringify(A.tcMatchArgs("skip")) === '["tc.match.skip",{}]' && !/Math\.round/.test(tcs));
+  ok("3c M6:bad 那句是可聚焦的 has-tip,title 與 sr-only 說明都是 tc.match.badTip(連接框與詳情頁同一支)",
+    /function tcMatchEl\(/.test(tcs) && /tip\.tabIndex = 0; tip\.title = t\("tc\.match\.badTip"\); tip\.setAttribute\("aria-describedby", why\.id\);/.test(tcs)
+    && (tcs.match(/tcMatchEl\(/g) || []).length === 3);
+  ok("3c P2-2:停用的磚 aria-describedby 指到磚下那句原因", /note\.id = "tcm-why"; b\.setAttribute\("aria-describedby", note\.id\);/.test(tcs));
+  ok("3c P2-3:詳情頁的 TC_DOWN(連線斷了、自己重連)用 tc.fail.down;連接框 ① 照舊算沒偵測到",
+    A.tcDetail({ wanted: true, worker: { status: "error", error: "TC_DOWN" } }).why === "down" && A.TC_FAIL_KEY.down === "tc.fail.down"
+    && A.tcDetail({ wanted: true, worker: { status: "error", error: "TC_NOT_RUNNING" } }).why === "absent" && failOf("TC_DOWN").why === "absent");
 
   // ── 4. pyzmq 的落點 ──
   const lit = (re) => { const m = re.exec(main); return m ? m[1] : null; };

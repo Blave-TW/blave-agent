@@ -116,7 +116,7 @@ function udPaint() {
   if (UD.id) return udPaintDetail(root);
   const head = udEl("header", "main-head ud-head"), h = udEl("h5", "main-head-name", t("ud.nav")); h.tabIndex = -1;
   // 0.1.70:先問「資料從哪來？」(即時行情／手動更新;renderer/touchance.js)
-  const add = udBtn("btn-out", t("ud.add"), () => tcAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
+  const add = udBtn("btn-out", t("ud.add"), () => udAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
   const act = udEl("div", "act"); act.appendChild(add);   // trade.css .main-head 的動作槽:標題與鈕同一條中線
   head.append(h, act);
   const body = udEl("div", "ud-body");
@@ -391,11 +391,9 @@ function udModalHead(title, back) {
 function udFoot(btns) { const f = udEl("div", "modal-foot"), box = udEl("span", "modal-btns"); btns.forEach((b) => box.appendChild(b)); f.appendChild(box); return f; }
 
 /* ── 新增資料(單步;第一筆不必填)── */
-function udAddOpen(opener, shown) {   // shown:從「資料從哪來？」那一步進來,框已經開著
-  UD.m = { kind: "add", name: "", freq: "daily", cols: [t("ud.f.col")], rows: [{ date: udLocalDay(), values: [""] }, { date: "", values: [""] }], pub: "", need: false, err: {} };
-  if (!shown) udModalShow(opener);
-  udAddPaint();
-  setTimeout(() => { const i = $("udm").querySelector("#udm-name"); if (i) i.focus(); }, 60);
+function udAddOpen(opener) {
+  UD.m = { kind: "src" };
+  udModalShow(opener); scSrcPaint();
 }
 function udAddManual() {
   UD.m = { kind: "add", back: true, name: "", freq: "daily", cols: [t("ud.f.col")], rows: [{ date: udLocalDay(), values: [""] }, { date: "", values: [""] }], pub: "", need: false, err: {} };
@@ -762,7 +760,7 @@ function scSrcPaint() {
   box.appendChild(udModalHead(t("ud.add")));
   const body = udEl("div", "modal-body ud-mbody"), fs = udEl("fieldset", "cf-opts ud-src");
   fs.appendChild(udEl("legend", "sr-only", t("ud.src.q")));
-  [["script", scDescPaint], ["manual", udAddManual]].forEach(([k, go]) => {
+  [["rt", tcRtOpen], ["script", scDescPaint], ["manual", udAddManual]].forEach(([k, go]) => {   // 達錢定稿 M2 的順序,焦點落在第一格
     const b = udBtn("cf-opt ud-srcopt", null, go); b.dataset.src = k;
     b.append(udEl("span", "cf-opt-t", t("ud.src." + k)), udEl("span", "cf-opt-d", t("ud.src." + k + "D")));
     fs.appendChild(b);

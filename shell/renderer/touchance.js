@@ -1,15 +1,15 @@
-/* 達錢 TOUCHANCE 在資料頁的畫面(spec touchance-live-tail-2026-12-03 §5、§6、§9.1):新增資料的「資料從哪來？」、「即時行情」
-   那一步的磚、連接框(三項檢查)、清單列與詳情頁(d-tc)。資料頁殼在 renderer/userdata.js(它呼叫 tcAddOpen／tcListRow／
-   tcPaintDetail／TC_ID);狀態邏輯(tcTile／tcModal／tcDetail)與埋點在上半,畫在下半,用 capital.js 的 capRow／capActs／capDo／capErr
-   與 userdata.js 的 udModalShow／udModalHead／udFoot。字是草稿,等設計師照 §6 稽核(A12)。
+/* 達錢 TOUCHANCE 在資料頁的畫面(spec touchance-live-tail-2026-12-03 §5、§6、§9.1;字照設計定稿 touchance-copy-2026-12-03):
+   新增資料第一步的「即時行情」那一格之後:磚、連接框(三項檢查)、清單列與詳情頁(d-tc)。第一步三格在 renderer/userdata.js scSrcPaint
+   (它呼叫 tcRtOpen／tcListRow／tcPaintDetail／TC_ID);狀態邏輯(tcTile／tcModal／tcDetail)與埋點在上半,畫在下半,用 capital.js 的
+   capRow／capActs／capDo／capErr 與 userdata.js 的 udModalShow／udModalHead／udFoot。
    讀的是回報的 touchance_connect(runtime/touchance_local.py 寫 state/touchance_connect.json、reporter 原樣帶出):
      {wanted, at, busy, check: {at, alive, quote, match, price?, price_at?, match_n?, match_rate?, why?},
       worker: {status: idle|running|ok|closed|error|failed, error, ok_at, last_at?, last_close?}}
    用到 app.js 的 trackFeature 與 preload 的 window.blave.tcStep;載入順序在 app.js 之後。 */
 
-// 錯誤碼 → 連接框 ① ② 的失敗類別(§5.2)。TC_DOWN 只會在 worker 跑著時出現,畫面上跟「沒偵測到」同一句
+// 錯誤碼 → 連接框 ① ② 的失敗類別(§5.2)。TC_DOWN 只會在 worker 跑著時出現:連接框照「沒偵測到」,詳情頁講斷線重連(設計定稿 P2-3)
 const TC_FAIL = { TC_NOT_RUNNING: "absent", TC_DOWN: "absent", TC_LOGIN_REFUSED: "refused", TC_NO_QUOTE: "noquote", TC_NO_LIB: "nolib" };
-const TC_FAIL_KEY = { absent: "tc.fail.absent", refused: "tc.fail.refused", noquote: "tc.fail.noquote", nolib: "tc.fail.nolib" };
+const TC_FAIL_KEY = { absent: "tc.fail.absent", refused: "tc.fail.refused", noquote: "tc.fail.noquote", nolib: "tc.fail.nolib", down: "tc.fail.down" };
 const TC_FAIL_FEATURE = { absent: "tc_fail_absent", refused: "tc_fail_refused", noquote: "tc_fail_noquote", nolib: "tc_fail_nolib" };
 const TC_MATCH_FEATURE = { bad: "tc_match_bad", skip: "tc_match_skip" };
 // 這一次開框的狀態:送出檢查的時刻(秒)、送過的埋點名字(每次開框每個名字最多一次)、按了連接還沒看到 ok
@@ -18,10 +18,10 @@ const TC = { sentAt: null, sent: new Set(), connecting: false, timer: null };   
 const tcConn = (r) => (r && r.touchance_connect && typeof r.touchance_connect === "object" ? r.touchance_connect : null);
 
 /* 「即時行情」那一步的達錢磚:只有 Windows 本機能按;Mac 本機、雲端視角停用並給原因代號(§5.4,Wei 12-03 裁示)。
-   env = TR.env("local"／"cloud"),win = 這台是不是 Windows */
+   先判 Windows:Mac 切到這台電腦也接不到,雲端那句只給 Windows(設計定稿 M3)。env = TR.env("local"／"cloud"),win = 這台是不是 Windows */
 function tcTile(env, win) {
-  if (env !== "local") return { enabled: false, why: "cloud" };
   if (!win) return { enabled: false, why: "mac" };
+  if (env !== "local") return { enabled: false, why: "cloud" };
   return { enabled: true, why: null };
 }
 
@@ -48,7 +48,7 @@ function tcDetail(c) {
   const state = !c || !c.wanted ? "off" : w.status === "ok" || w.status === "closed" ? "ok" : w.status === "running" ? "starting"
     : w.status === "error" || w.status === "failed" ? "down" : "off";
   const k = c && c.check && typeof c.check === "object" ? c.check : null;
-  return { state, why: state === "down" ? TC_FAIL[w.error] || "absent" : null,
+  return { state, why: state === "down" ? (w.error === "TC_DOWN" ? "down" : TC_FAIL[w.error] || "absent") : null,
     lastAt: typeof w.last_at === "number" ? w.last_at : null, lastClose: typeof w.last_close === "number" ? w.last_close : null,
     match: k && ["ok", "bad", "skip"].indexOf(k.match) >= 0 && k.alive === "ok" && k.quote === "ok" ? { kind: k.match, at: k.at, n: k.match_n, rate: k.match_rate } : null };
 }
@@ -56,7 +56,7 @@ function tcDetail(c) {
 // 開框時呼叫:這一次開框重新去重
 function tcOpen() { TC.sentAt = null; TC.sent = new Set(); }
 
-/* 〔連接達錢〕／〔重新偵測〕／〔重新檢查〕:送 check;daemon 收走(OK／SENT)才算真的開始跑 → tc_check(tc_fail_*、tc_match_* 的分母) */
+/* 〔連接達錢〕／〔重新檢查〕:送 check;daemon 收走(OK／SENT)才算真的開始跑 → tc_check(tc_fail_*、tc_match_* 的分母) */
 async function tcCheck() {
   const at = Math.floor(Date.now() / 1000);
   const r = await window.blave.tcStep("check");
@@ -102,49 +102,55 @@ const TC_POLL_MS = 1500;
 const tcReport = () => (typeof trReport === "function" ? trReport() : null);
 const tcEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud" : "local");
 const tcWin = () => window.blave.platform === "win32";
+// 月/日 時:分(台北),跟資料頁清單的日期同一個順序(設計定稿 M1)
 function tcTime(epoch) {
   if (typeof epoch !== "number") return "";
-  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
-    .format(new Date(epoch * 1000)).replace(",", "");
+  const p = {};
+  new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(epoch * 1000)).forEach((x) => { p[x.type] = x.value; });
+  return p.month + "/" + p.day + " " + p.hour + ":" + p.minute;
 }
 const tcPrice = (v) => (typeof v === "number" ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v) : "");
+// ③ 的結果句:相符率無條件捨去(門檻是 ≥ 98%,97.6% 不能印成 98,設計定稿 M7);根數加千分位(P2-1)
+function tcMatchArgs(kind, n, rate) {
+  if (kind === "ok") return ["tc.match.ok", { n: new Intl.NumberFormat("en-US").format(n || 0) }];
+  if (kind === "bad") return ["tc.match.bad", { x: String(Math.floor((rate || 0) * 100)) }];
+  return ["tc.match.skip", {}];
+}
+// bad 那句可聚焦、機制收進 tooltip(設計定稿 M6;同 userdata.js「什麼時候知道」的寫法:title＋sr-only 說明)
+function tcMatchEl(kind, n, rate, id) {
+  const [k, vars] = tcMatchArgs(kind, n, rate);
+  if (kind !== "bad") return udEl("span", "", t(k, vars));
+  const w = udEl("span"), tip = udEl("span", "has-tip", t(k, vars)), why = udEl("span", "sr-only", t("tc.match.badTip"));
+  why.id = id; tip.tabIndex = 0; tip.title = t("tc.match.badTip"); tip.setAttribute("aria-describedby", why.id);
+  w.append(tip, why);
+  return w;
+}
 function tcPoll(on) {
   if (TC.timer) { clearInterval(TC.timer); TC.timer = null; }
   if (on) TC.timer = setInterval(() => { tcSeen(tcReport()); if (UD.m && UD.m.kind === "tc") tcPaintModal(); if (UD.open && UD.id === TC_ID) udPaint(); }, TC_POLL_MS);
 }
 
-// 新增資料第一步:即時行情／手動更新
-function tcAddOpen(opener) {
-  UD.m = { kind: "tc", step: "src" };
-  udModalShow(opener); tcPaintModal();
-  setTimeout(() => { const b = $("udm").querySelector(".cap-opt"); if (b) b.focus(); }, 60);
-}
-function tcOpt(name, sub, on) {
-  const b = udBtn("cap-opt", null, on), tx = udEl("span", "t");
-  tx.append(udEl("p", "n", name), udEl("p", "m", sub));
-  const chev = udEl("span", "chev"); chev.setAttribute("aria-hidden", "true");
-  b.append(tx, chev);
-  return b;
+// 新增資料第一步(userdata.js scSrcPaint)按了「即時行情」:框已經開著
+function tcRtOpen() {
+  UD.m = { kind: "tc", step: "rt" }; tcPaintModal();
+  setTimeout(() => { const b = $("tcm-tile"); if (b && !b.disabled) b.focus(); }, 60);
 }
 function tcPaintModal() {
   const m = UD.m, box = $("udm"); if (!m || m.kind !== "tc") return;
   const keep = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
-  if (m.step === "src") {
-    box.appendChild(udModalHead(t("tc.src.q")));
-    const body = udEl("div", "modal-body"), opts = udEl("div", "cap-opts");
-    opts.append(tcOpt(t("tc.src.rt"), t("tc.src.rtSub"), () => { m.step = "rt"; tcPaintModal(); }),
-      tcOpt(t("tc.src.man"), t("tc.src.manSub"), () => { udAddOpen(null, true); }));
-    body.appendChild(opts); box.appendChild(body);
-    return;
-  }
   if (m.step === "rt") {
-    box.appendChild(udModalHead(t("tc.src.rt"), () => { m.step = "src"; tcPaintModal(); }));
+    box.appendChild(udModalHead(t("ud.src.rt"), () => { UD.m = { kind: "src" }; scSrcPaint(); }));
     const body = udEl("div", "modal-body"), tiles = udEl("div", "cx-tiles"), tile = tcTile(tcEnv(), tcWin());
     const b = udBtn("cx-tile", null, () => { m.step = "conn"; tcOpen(); tcPoll(true); tcCheck().then(tcPaintModal); tcPaintModal(); });
     b.appendChild(udEl("span", "n", t("tc.name"))); b.id = "tcm-tile"; b.disabled = !tile.enabled;
     tiles.appendChild(b); body.appendChild(tiles);
-    if (!tile.enabled) body.appendChild(udEl("p", "cx-macnote", t(tile.why === "cloud" ? "tc.off.cloud" : "tc.off.mac")));
+    if (!tile.enabled) {
+      const note = udEl("p", "cx-macnote", t(tile.why === "cloud" ? "tc.off.cloud" : "tc.off.mac"));
+      note.id = "tcm-why"; b.setAttribute("aria-describedby", note.id);   // 停用的鈕不在 Tab 順序裡,報讀靠這句(P2-2)
+      body.appendChild(note);
+    }
     box.appendChild(body);
     return;
   }
@@ -153,13 +159,13 @@ function tcPaintModal() {
   const v = tcModal(tcConn(tcReport()), TC.sentAt), body = udEl("div", "modal-body"), ol = udEl("ol", "cap-steps");
   const st = (x) => (x === "ok" ? "done" : x === "run" ? "run" : x === "fail" ? "bad" : "todo");
   const failMsg = v.why ? t(TC_FAIL_KEY[v.why] || "tc.fail.absent") : "";
-  const redo = capActs(capBtn("btn-out", t("tc.redetect"), () => tcCheck().then(tcPaintModal), "tcm-redo", v.phase === "checking"));
+  const redo = capActs(capBtn("btn-out", t("tc.recheck"), () => tcCheck().then(tcPaintModal), "tcm-redo", v.phase === "checking"));
   ol.appendChild(capRow(st(v.alive), t("tc.ck.alive"), "", v.alive === "fail" ? capFrag(capDo(failMsg), redo) : null));
   const price = v.quote === "ok" ? t("tc.ck.price", { price: tcPrice(v.price), time: tcTime(v.priceAt) }) : "";
   ol.appendChild(capRow(st(v.quote), t("tc.ck.quote"), price, v.quote === "fail" ? capFrag(capDo(failMsg), redo) : null));
   const mt = v.match === "ok" ? "done" : v.match === "bad" ? "cur" : v.match === "run" ? "run" : "todo";
-  const mx = v.match === "ok" ? capDo(t("tc.match.ok", { n: String(v.n || 0) })) : v.match === "bad" ? capDo(t("tc.match.bad", { x: String(Math.round((v.rate || 0) * 100)) }))
-    : v.match === "skip" ? capDo(t("tc.match.skip"), true) : null;
+  const mx = ["ok", "bad", "skip"].indexOf(v.match) >= 0 ? capDo("", v.match === "skip") : null;
+  if (mx) mx.appendChild(tcMatchEl(v.match, v.n, v.rate, "tcm-match-why"));
   ol.appendChild(capRow(mt, t("tc.ck.match"), "", mx));
   body.appendChild(ol); box.appendChild(body);
   const go = udBtn("btn-fill", t("tc.connect"), async () => {
@@ -203,16 +209,15 @@ function tcPaintDetail(root) {
   if (d.state === "down" && d.why) head.appendChild(udEl("p", "note", t(TC_FAIL_KEY[d.why] || "tc.fail.absent")));
   const body = udEl("div", "ud-body"), dl = udEl("dl", "ud-kv");
   const kv = (k, v) => { const w = udEl("div"); w.append(udEl("dt", "", k), v); dl.appendChild(w); };   // 同 userdata.js 的 .ud-kv 列
-  kv(t("tc.d.last"), udEl("dd", "mono", d.lastAt ? tcTime(d.lastAt) + "  " + tcPrice(d.lastClose) : "—"));
+  kv(t("tc.d.last"), udEl("dd", "mono", d.lastAt ? t("tc.ck.price", { price: tcPrice(d.lastClose), time: tcTime(d.lastAt) }) : "—"));
   kv(t("tc.d.use"), udEl("dd", "", t("tc.d.useVal")));
   const mdd = udEl("dd");
   if (d.match) {
-    const k = d.match.kind === "ok" ? t("tc.match.ok", { n: String(d.match.n || 0) }) : d.match.kind === "bad" ? t("tc.match.bad", { x: String(Math.round((d.match.rate || 0) * 100)) }) : t("tc.match.skip");
-    mdd.append(udEl("span", "", k + " "), udEl("span", "u", t("tc.d.matchAt", { time: tcTime(d.match.at) })));
+    mdd.append(tcMatchEl(d.match.kind, d.match.n, d.match.rate, "tc-match-why"), " ", udEl("span", "u", t("tc.d.matchAt", { time: tcTime(d.match.at) })));
   } else mdd.textContent = "—";
   const re = udBtn("btn-quiet", t("tc.recheck"), () => { tcOpen(); tcCheck().then(() => udPaint()); });
   re.id = "tc-recheck"; if (c && c.busy === "check") re.disabled = true;
-  mdd.append(" ", re); kv(t("tc.d.match"), mdd);
+  mdd.append(" ", re); kv(t("tc.ck.match"), mdd);
   const users = tcUsers();
   kv(t("tc.d.users"), udEl("dd", "", users.length ? users.join(LANG === "zh" ? "、" : ", ") : t("ud.none")));
   body.appendChild(dl);

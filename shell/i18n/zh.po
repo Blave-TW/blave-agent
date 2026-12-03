@@ -13394,6 +13394,13 @@ msgstr "收集腳本"
 msgid "ud.src.scriptD"
 msgstr "agent 寫腳本，定時到網站抓。"
 
+# 新增資料第一步的「即時行情」那一格(達錢定稿 touchance-copy-2026-12-03 M2:三格依序即時行情、收集腳本、手動更新)
+msgid "ud.src.rt"
+msgstr "即時行情"
+
+msgid "ud.src.rtD"
+msgstr "接你電腦上的行情軟體，給實盤用。"
+
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
 msgstr "例：每天收盤後抓期交所的外資未平倉。也可以貼程式碼。"
@@ -13646,30 +13653,15 @@ msgstr "資料「{name}」（{id}）的收集腳本過不了新的檢查，請�
 msgid "priv.c.feat.18"
 msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報價"
 
-# 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6)。草稿,待設計師稽核(A12)
-msgid "tc.src.q"
-msgstr "資料從哪來？"
-
-msgid "tc.src.rt"
-msgstr "即時行情"
-
-msgid "tc.src.rtSub"
-msgstr "實盤用的報價，回測照用 Blave。"
-
-msgid "tc.src.man"
-msgstr "手動更新"
-
-msgid "tc.src.manSub"
-msgstr "自己填的數字，有新的再來更新。"
-
+# 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
 msgstr "達錢 TOUCHANCE"
 
 msgid "tc.off.mac"
-msgstr "達錢要跟 Blave 開在同一台 Windows 電腦。"
+msgstr "Blave 只連同一台 Windows 電腦上的達錢。"
 
 msgid "tc.off.cloud"
-msgstr "雲端主機上沒有達錢。達錢要跟 Blave 開在同一台 Windows 電腦。"
+msgstr "切到「這台電腦」才能連達錢。"
 
 msgid "tc.conn.title"
 msgstr "連接達錢"
@@ -13678,39 +13670,44 @@ msgid "tc.ck.alive"
 msgstr "達錢開著，已登入"
 
 msgid "tc.ck.quote"
-msgstr "最新報價"
+msgstr "最新一根"
 
 msgid "tc.ck.match"
-msgstr "K 線跟 Blave 比對"
+msgstr "K 線比對"
 
 # {price} 收盤價、{time} 那一根的時間(台北)
 msgid "tc.ck.price"
-msgstr "台指近月 {price}（{time}）"
+msgstr "台指期 {price}（{time}）"
 
 msgid "tc.fail.absent"
-msgstr "沒偵測到達錢，要先開啟並登入。"
+msgstr "沒偵測到達錢，先開啟並登入。"
 
 msgid "tc.fail.refused"
 msgstr "達錢沒有接受 Blave 的連線。"
 
 msgid "tc.fail.nolib"
-msgstr "達錢元件還沒裝好，重開 Blave 再試。"
+msgstr "連達錢的元件還沒裝好，重開 Blave 再試。"
 
 msgid "tc.fail.noquote"
 msgstr "這個達錢帳號沒有 Python API 方案，或已到期。"
 
+# 詳情頁:達錢開著但連線斷了、worker 正在重連(TC_DOWN;達錢定稿 P2-3,只在詳情頁用)
+msgid "tc.fail.down"
+msgstr "跟達錢的連線斷了，正在重連。"
+
 msgid "tc.match.ok"
-msgstr "對得上（{n} 根都一樣）"
+msgstr "跟 Blave 一樣（{n} 根）"
 
 # 只提示、不擋連接(Wei 12-03)
 msgid "tc.match.bad"
-msgstr "達錢的 K 線跟 Blave 對不上（相符 {x}%）。照樣可以連接，實盤對不上時會自動改用券商或 Blave 的行情。"
+msgstr "跟 Blave 只有 {x}% 一樣"
+
+# ③ 對不上那句的 tooltip(達錢定稿 M6:機制收進 tooltip;連接框與詳情頁同一個)
+msgid "tc.match.badTip"
+msgstr "實盤對不上時，會自動改用券商或 Blave 的行情。"
 
 msgid "tc.match.skip"
-msgstr "沒有 Blave 的資料可以比，略過。"
-
-msgid "tc.redetect"
-msgstr "重新偵測"
+msgstr "沒有 Blave 資料可比"
 
 msgid "tc.recheck"
 msgstr "重新檢查"
@@ -13728,7 +13725,7 @@ msgid "tc.st.down"
 msgstr "沒連上"
 
 msgid "tc.st.starting"
-msgstr "連接中"
+msgstr "連接中…"
 
 msgid "tc.d.last"
 msgstr "最新一根"
@@ -13737,10 +13734,7 @@ msgid "tc.d.use"
 msgstr "用在"
 
 msgid "tc.d.useVal"
-msgstr "實盤（回測照用 Blave）"
-
-msgid "tc.d.match"
-msgstr "K 線比對"
+msgstr "實盤 K 線、籌碼"
 
 msgid "tc.d.matchAt"
 msgstr "（{time} 檢查）"
