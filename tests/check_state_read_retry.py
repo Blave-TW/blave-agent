@@ -526,6 +526,7 @@ EXEMPT = [
     ('runtime/skill_sync.py', 'main', 'os.path.join(SKILL_DIR, "SKILL.md")',
      'code', 'code / doc / VERSION text, not a state file'),
     ('runtime/strategy_reporter.py', '_extract', 'path', 'code', 'strategy source'),
+    ('lib/strat_folders.py', '_extract', 'path', 'code', 'strategy source (copy of the runtime scan above)'),
     ('runtime/strategy_reporter.py', '_preferences', 'PREFERENCES_PATH',
      'setting', 'preferences.md text, a miss = none this push'),
     ('runtime/strategy_reporter.py', '_read_source_id', 'path',

@@ -66,6 +66,8 @@ CRITICAL: Read `references/deployment.md` before deploying any strategy live or 
 
 `examples/` holds complete reference strategies (Type A/C: crypto, CME, 台股, 台指) — see `examples/README.md`. User strategies live in `strategies/`.
 
+Asked to sort, group or file strategies into folders: those are the strategy sidebar's folders, set with `lib.strat_folders` (`references/lib.md`); never move anything under `strategies/` and never edit `DISPLAY_NAME` or add a prefix as a stand-in.
+
 ## Strategy Types
 
 Classify BEFORE writing any code, then read `references/strategy-code.md` from its *Start here* (the shortest read per type).
