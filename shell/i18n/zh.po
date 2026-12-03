@@ -1048,10 +1048,10 @@ msgid "fault.localAuthBtn"
 msgstr "登入 {name}"
 
 msgid "fault.local403"
-msgstr "{name} 那邊拒絕了這一輪，所以沒有跑。可以重新登入後再送一次。"
+msgstr "{name} 拒絕了這次請求，這一輪沒有跑。"
 
 msgid "fault.local403Part"
-msgstr "{name} 那邊拒絕了這一輪，所以沒有跑完。可以重新登入後再送一次。"
+msgstr "{name} 拒絕了這次請求，這一輪沒有跑完。"
 
 msgid "fault.local403Btn"
 msgstr "重新登入 {name}"
