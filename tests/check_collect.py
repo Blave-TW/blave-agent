@@ -406,6 +406,14 @@ check(r["status"] == "ok" and r["out"][0]["date"] == "2026-12-01" and r["out"][1
       f"B4 positive: strptime, big5, cp950, ZoneInfo, HTMLParser instance, time.sleep under the hook ({r['err'][:120]})")
 check(C.BLOCK_MARK not in r["stderr"], "B4 positive: no event outside the whitelist was raised by the legitimate script")
 
+# builtins inside the script are a short list: a bare open( (past the gate) never even reaches the hook
+r = child("def requests(today):\n    return open('/etc/hosts').read()\ndef parse(r):\n    return []\n")
+check(r["status"] == "failed" and "NameError" in r["err"] and C.BLOCK_MARK not in r["stderr"],
+      f"B4: a bare open() past the gate → NameError (the script's builtins have no open), not even an event ({r['err'][:80]})")
+r = child("import os\ndef requests(today):\n    return []\ndef parse(r):\n    return []\n")
+check(r["status"] == "failed" and "ImportError" in r["err"] and C.BLOCK_MARK not in r["stderr"],
+      "B4: import os past the gate → ImportError from the script's own __import__ (only the preloaded allowed modules)")
+
 # the child's environment is the small allowlist: no DATA_ keys, no BLAVE_*, nothing else (spec §7.4)
 os.environ["DATA_ENVLEAK_KEY"] = "envleakvalue123"
 os.environ["BLAVE_TURN_ID"] = "t_env"
@@ -623,6 +631,16 @@ check(t1["status"] == "ok" and t1["rows"] == 4 and t1["latest"]["date"] == "2026
       f"B1: try fetched 4 rows, latest 12-03, 3 older than today ({t1['status']} {t1['err']})")
 tj = json.loads((dpath / "try.json").read_text())
 check("topsecretvalue987" not in json.dumps(tj), "B5: try.json holds no key value")
+ck = C.new_draft()["draft"]
+KEYED_SRC = GOOD.replace(b'"params": {"d": today.isoformat()}', b'"params": {"d": today.isoformat(), "k": "{{DATA_FOO_KEY}}"}')
+(WS / "tmp" / "collect" / ck / "collect.py").write_bytes(KEYED_SRC)
+C.draft(ck, **DARGS)
+tk = C.try_draft(ck)
+tkj = (WS / "tmp" / "collect" / ck / "try.json").read_text()
+check(tk["status"] == "ok" and tk["keys"] == {"DATA_FOO_KEY": ["www.taifex.com.tw"]} and "topsecretvalue987" not in tkj
+      and "topsecretvalue987" not in json.dumps(tk) and "DATA_FOO_KEY" in tkj,
+      "B5/N8: a keyed try records the key NAME and its host in try.json and the reply, never the value")
+C.discard(ck)
 sd = C.show_draft(cd)
 check(sd["script_sha256"] == t1["script_sha256"] and sd["draft_sha256"] == t1["draft_sha256"] and sd["gate_ok"],
       "B1: show-draft and try return the same two hashes")
@@ -720,6 +738,21 @@ check(b'"time"' in TIMED, "test setup: a script that adds a time field")
 runs = [json.loads(x) for x in (WS / "userdata" / sid / "runs.jsonl").read_text().splitlines()]
 check([r["trigger"] for r in runs] == ["first", "sched"] and all(set(r) >= {"started_at", "finished_at", "status", "rows", "added", "revised", "dropped", "err"} for r in runs),
       "runs.jsonl: one line per run with the spec's fields")
+
+# parse() output checks (spec §7.5): a future date is dropped and counted, an unknown field fails the run before any write
+reset_net()
+FUT = GOOD.replace(b'    return rows\n', b'    rows.append({"date": "2099-01-01", "values": {"net_oi": 1.0}})\n    return rows\n')
+sidf, _ = mk_enabled(page=b"2026/12/04,-150\n", script=FUT)
+rec = run_now(sidf)
+check(rec["status"] == "ok" and rec["dropped"] == 1 and rec["added"] == 1, f"§7.5: a row dated after today is dropped and counted ({rec})")
+UNK = GOOD.replace(b'{"net_oi": float', b'{"other": float')
+sidu, _ = mk_enabled(page=b"2026/12/04,-150\n", script=GOOD)
+(WS / "userdata" / sidu / "collect.py").write_bytes(UNK)
+job_u = json.loads((WS / "userdata" / sidu / "job.json").read_text()); job_u["script_sha256"] = C._sha(UNK)
+(WS / "userdata" / sidu / "job.json").write_text(json.dumps(job_u))
+rec = run_now(sidu)
+check(rec["status"] == "failed" and "is not a field" in rec["err"] and not rec["err"].startswith("not written"),
+      "§7.5: a value under a field this data set does not have → failed at the output check, nothing written")
 
 # B11: a row's own time field is ignored; monthly history needs the publication answer
 reset_net()
