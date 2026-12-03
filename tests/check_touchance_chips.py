@@ -17,6 +17,7 @@ Run: cd blave-agent && .venv/bin/python tests/check_touchance_chips.py
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import sys
@@ -266,6 +267,36 @@ check(bf3.mode == "month" and ("SUBQUOTE", "202611") in syms and ("SUBQUOTE", "2
 check(("UNSUBQUOTE", "202611") in syms and ("UNSUBQUOTE", "202612") not in syms,
       "6 the live series month is never unsubscribed by the backfill")
 check(json.load(open(tq.backfill_path()))["mode"] == "month", "6 month mode is kept across a restart")
+# M11: HOT1 / 00 answer the instrument query OK yet give 0 bars — "OK but empty" on the alias must fall back to the
+# month contracts, and the fallback is only ever TC.F.TWF.FITX.<YYYYMM> (the bare root is not the near month)
+check(tq.HIST_CONT_SYMBOL == "TC.F.TWF.FITX.HOT", "6 M11: the continuous alias is TC.F.TWF.FITX.HOT")
+fresh_chips()
+prog(oldest="2026-11-21", mode="cont", done=False)
+bf7 = tq.Backfill(clock=clk, now=lambda: NOWB)
+
+
+class OkButEmpty(FakeClient):
+    def call(self, obj, timeout_ms=None):
+        if obj["Request"] == "QUERYINSTRUMENTINFO":
+            self.log.append(obj)
+            return {"Reply": "QUERYINSTRUMENTINFO", "Success": "OK"}
+        return super().call(obj)
+
+
+fc7 = OkButEmpty(lambda sym, a, b: [] if sym.endswith(".HOT") else day_bars(sym, a, b))
+for _ in range(30):
+    clk.t += 1
+    bf7.step(fc7, None)
+    if bf7.oldest.strftime("%Y-%m-%d") == "2026-11-20":
+        break
+syms7 = {r["Param"]["Symbol"] for r in fc7.log if "Param" in r}
+check(bf7.mode == "month" and "TC.F.TWF.FITX.202612" in syms7 and rows_of(U(2026, 11, 20).date())
+      and all(re.fullmatch(r"TC\.F\.TWF\.FITX\.(HOT|\d{6})", x) for x in syms7),
+      "6 M11: alias SUBQUOTE OK but 0 bars on a weekday → month contract used, month mode; never the bare root", syms7)
+src = open(os.path.join(ROOT, "lib", "touchance_quote.py"), encoding="utf-8").read()
+check(tq.symbol_for("TXFL6") == "TC.F.TWF.FITX.202612" and re.search(r'return f"\{SYMBOL_ROOT\}\.\{y:04d\}\{m:02d\}"', src),
+      "6 M11: month symbols are always TC.F.TWF.FITX.<YYYYMM> (symbol_for), the bare root is never built")
+
 # the end: TOUCHANCE's first day, or 30 empty days
 fresh_chips()
 prog(oldest="2016-10-02", mode="month", done=False)

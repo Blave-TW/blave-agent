@@ -326,8 +326,11 @@ HIST_EARLIEST = datetime(2016, 10, 1, tzinfo=UTC)   # TOUCHANCE: TXF 1K from 201
 HIST_GAP_S = 0.3
 LIVE_GUARD_S = 1.0
 HIST_EMPTY_STOP = 30          # this many calendar days in a row with no bar in either mode = before the data starts
-# Continuous near-month alias (assumed until the probe's `cont` step measures it); when it answers nothing for a day,
-# that day is stitched from the month contracts by Blave's own roll (series_span) instead, and from then on only that.
+# Continuous near-month alias. M11 (12-03): HOT has 1K with Up / Down / UnchVolume every day from 2016-10-03, rolls
+# after the settlement day's 13:30 close and trades the next month from 15:01 (Blave's rule). The bare root
+# TC.F.TWF.FITX is NOT the near month (no night session, other hours); HOT1 / 00 answer the instrument query but no bar.
+# A day the alias answers nothing for is stitched from the month contracts (series_span) — only ever
+# TC.F.TWF.FITX.<YYYYMM>, never the bare root — and from then on only those.
 HIST_CONT_SYMBOL = SYMBOL_ROOT + ".HOT"
 
 

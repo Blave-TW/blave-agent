@@ -39,7 +39,10 @@ source's overlap match rate).
 
 - **Up / down volume** (`up_volume`, `down_volume`, `unch_volume`, `up_tick`, `down_tick`): from each TOUCHANCE
   1-minute bar; minutes with no trade have no row. **Full history** back to TOUCHANCE's first day (2016-10) is
-  filled in the background after the first connect, newest day first — it takes hours. Until it finishes,
+  filled in the background after the first connect, newest day first — it takes hours. It reads TOUCHANCE's
+continuous near-month `TC.F.TWF.FITX.HOT` (measured 12-03: 1K with the up / down split every day from
+2016-10-03, rolling after the settlement day's 13:30 close like Blave's series); a day it does not answer is
+stitched from the month contracts. The bare `TC.F.TWF.FITX` is not the near month (no night session) and is never used. Until it finishes,
   `attrs['history_from']` is the oldest day done and `attrs['history_complete']` is False: a backtest starting
   earlier has no up / down data for that part — say so, never fill it. **The split is TOUCHANCE's own definition and has not been compared with Blave's
   內外盤 (`fetch_twfutures_bid_ask_vol`).** Say so whenever you use or report it; never mix the two.
