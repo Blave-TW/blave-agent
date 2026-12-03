@@ -3990,6 +3990,12 @@ function replyTitleOf(raw) {
   const g = replyGraphemes(s);
   return !s ? "Blave" : g.length > 60 ? g.slice(0, 60).join("").trimEnd() + "…" : s;
 }
+// 畫面交來的對話標題(固定觸發句那種「名稱 · 功能」;畫面算得出、主行程算不出):合格才用,不合格回 null 照舊讀 DB
+function replyTitleFrom(raw) {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
+  return s && s.length <= 400 && replyGraphemes(s).length <= 60 ? s : null;
+}
 function replyTitle(sid) {
   const db = sessionDb(true); if (!db) return replyTitleOf("");
   try { const r = db.prepare("SELECT content FROM turns WHERE session_id = ? AND role = 'user' ORDER BY id LIMIT 1").get(sid); return replyTitleOf(r && r.content); }
@@ -4008,7 +4014,7 @@ function replyCue(cue, sender) {
   const show = replyCuePick({ ...o, pref: replyNotifyGet() });
   if (!show || !Notification.isSupported()) return false;
   const body = replyBody(show, cue.snippet, tmLabels); if (!body) return false;
-  const n = new Notification({ title: replyTitle(p.sid), body, silent: true });   // 一律不出系統聲:回覆的聲音只有 Blave 那一聲(canon › Sound),P1 照用系統聲
+  const n = new Notification({ title: replyTitleFrom(cue.title) || replyTitle(p.sid), body, silent: true });   // 一律不出系統聲:回覆的聲音只有 Blave 那一聲(canon › Sound),P1 照用系統聲
   p1Alive.add(n); replyLast.set(p.sid, n);
   const drop = () => { p1Alive.delete(n); if (replyLast.get(p.sid) === n) replyLast.delete(p.sid); };
   n.on("show", () => { replyOsOff = false; tm().track("reply_notif", { act: show }); });

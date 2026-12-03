@@ -12911,10 +12911,6 @@ msgstr "History"
 msgid "ud.sec.users"
 msgstr "Strategies Using It"
 
-# 修改紀錄一列
-msgid "ud.logLine"
-msgstr "{at} {date} changed from {from} to {to}"
-
 msgid "ud.histSince"
 msgstr "Since {date}."
 
@@ -13211,9 +13207,9 @@ msgstr "Wrote {value} for {date}."
 msgid "ud.rc.fill"
 msgstr "Filled {start}–{end}, {n} rows."
 
-# 照樣補進去 = 重疊而不同的日期保留原本的值、檔案只補缺的日期(稽核 G2;字待設計師定)
+# 照樣補進去 = 重疊而不同的日期保留原本的值、檔案只補缺的日期(稽核 G2;設計稽核 M9 定稿,句首同鈕字「照樣補」)
 msgid "ud.rc.fillForced"
-msgstr "Filled {start}–{end}; dates that differed kept their existing values."
+msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their values."
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
@@ -13231,9 +13227,18 @@ msgstr "Back"
 msgid "ud.gone"
 msgstr "This data was deleted"
 
-# 補歷史摘要:檔案裡日期在這筆資料建立那天之後的列,會當成存檔當下才知道(B1,Wei 12-03);只在有這種列時出。字待設計師定
-msgid "ud.h.nowK"
-msgstr "Known from today"
+# 修改紀錄一列的後半;修改時間另外畫成 mono、--ink-3 的 span(設計稽核 P2)
+msgid "ud.logChange"
+msgstr "{date} changed from {from} to {to}"
 
-msgid "ud.h.nowV"
-msgstr "{n} rows dated after this data was created"
+# 加一筆存成功時讀屏念一次;焦點回到新的輸入列(設計稽核 M5)
+msgid "ud.savedSay"
+msgstr "Saved {date}"
+
+# 補歷史摘要「什麼時候知道」:有建立那天之後的日期時併進同一列(設計稽核 M9 定稿;{rule} 是三種規則句之一,{date} 是建立那天)
+msgid "ud.h.knownNow"
+msgstr "{rule}; the {n} rows after {date}: when saved"
+
+# 同上,拿不到建立日時的退路
+msgid "ud.h.knownNowAny"
+msgstr "{rule}; {n} of them: when saved"

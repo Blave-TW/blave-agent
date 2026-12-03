@@ -107,6 +107,11 @@ function forcedSpans(latestByDate) {
 function tradeStale(list, amounts) {
   return list.filter((s) => s.stale && s.usedBy.some((u) => Number(amounts && amounts[u.name]) > 0));
 }
+// 這筆資料建立那天(資料時區;同 lib/userdata.py _born_day):讀不到、或寫在未來(時鐘亂掉、被改過)當成今天
+function bornDay(meta, ms) {
+  const c = Date.parse((meta && meta.created_at) || "");
+  return isFinite(c) && c <= ms ? dayIn(meta.tz, c) : dayIn(meta && meta.tz, ms);
+}
 /* ── 純邏輯到此 ── */
 
 function tzOffsetMin(tz, ms) {
@@ -236,7 +241,7 @@ function createUserData(opts) {
       for (const [d, vs] of byDate) for (let i = 1; i < vs.length; i++) revisions.push({ at: vs[i].known_at, date: d, from: vs[i - 1].values, to: vs[i].values });
       revisions.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       const sum = summary(s, usage([id]).get(id));
-      return { ok: true, ...sum, rows, revisions: revisions.slice(0, 50), earliest: dates.length ? dates[dates.length - 1] : null, spans: forcedSpans(lv),
+      return { ok: true, ...sum, rows, revisions: revisions.slice(0, 50), earliest: dates.length ? dates[dates.length - 1] : null, spans: forcedSpans(lv), born: bornDay(s.meta, now()),
         seq: s.rows.reduce((m, r) => Math.max(m, r.seq || 0), 0), today: dayIn(s.meta.tz, now()) };
     },
     // 回合開始時各筆資料的最大 seq(結果卡用;畫面不知道 runtime 的 BLAVE_TURN_ID,所以用「這一輪開始之後多出來、由 agent 寫的列」)
@@ -315,7 +320,7 @@ function createUserData(opts) {
       if (i.id) {
         const s = readSet(i.id); if (!s || s.broken) return false;
         meta.freq = s.meta.freq; tz = s.meta.tz; have = [...latestVersions(s.rows).keys()];
-        const c = Date.parse(s.meta.created_at || ""); if (isFinite(c)) born = dayIn(tz, c);
+        born = bornDay(s.meta, now());
       }
       const dates = Array.isArray(i.dates) ? i.dates.filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 500000) : [];
       return needsPublish(meta, have, dates, born || dayIn(tz, now()));   // 新開一筆:建立那天就是今天
@@ -405,4 +410,4 @@ function rowsIn(rows, keys) {
   return out;
 }
 
-module.exports = { createUserData, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };
+module.exports = { createUserData, bornDay, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };

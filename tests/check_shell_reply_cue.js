@@ -59,7 +59,7 @@ const mk = (o = {}) => {
     app: { dock: { setBadge: (v) => { badge = v; } } }, showMain: () => { shown++; }, tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + p.act) }),
     replyNotifyGet: () => o.pref !== false, replySoundGet: () => o.sound !== false, okSessionId: (id) => typeof id === "string" && /^desktop-[a-z0-9]{4,16}$/.test(id), replyTitle: (sid) => "T:" + sid, require };
   vm.createContext(ctx);
-  vm.runInContext(["const replyPending = new Map(), replyLast = new Map(); let replyOsOff = false;", PURE, fn(main, "notifWatch"), fn(main, "replyCue"), fn(main, "replyTurnStart"),
+  vm.runInContext(["const replyPending = new Map(), replyLast = new Map(); let replyOsOff = false;", PURE, fn(main, "notifWatch"), fn(main, "replyTitleFrom"), fn(main, "replyCue"), fn(main, "replyTurnStart"),
     "const one = (m) => (m.size ? m.values().next().value : null);",
     "this.get = () => ({ replyPending: one(replyPending), replyLast: one(replyLast), replyOsOff, pendingN: replyPending.size }); this.setPending = (p) => { replyPending.set(p.sid, p); };"].join("\n"), ctx);
   const snd = [], sender = { isDestroyed: () => !!o.senderGone, send: (ch) => snd.push(ch) };
@@ -68,6 +68,10 @@ const mk = (o = {}) => {
 const SID = "desktop-abcd1234";
 let x = mk(); x.ctx.setPending({ sid: SID, awaiting: false });
 ok("背景、開著、done:發一則,標題是那條對話、內文是摘錄", x.cue({ kind: "done", snippet: "回測完成" }) === true && x.made.length === 1 && x.made[0].a.title === "T:" + SID && x.made[0].a.body === "回測完成");
+{ const y = mk(); y.ctx.setPending({ sid: SID, awaiting: false });
+  ok("畫面交來對話標題(固定觸發句的「補歷史：名稱」):用它,不讀 DB 的原句", y.cue({ kind: "done", snippet: "", title: "補歷史：我的景氣分數" }) === true && y.made[0].a.title === "補歷史：我的景氣分數");
+  const z = mk(); z.ctx.setPending({ sid: SID, awaiting: false });
+  ok("…標題不合格(超過 60 字、不是字串)就退回讀 DB", z.cue({ kind: "done", snippet: "x", title: "字".repeat(61) }) === true && z.made[0].a.title === "T:" + SID); }
 ok("…系統通知 silent(不跟回覆音疊響;P1 另一條,照用系統聲)", x.made[0].a.silent === true && !("sound" in x.made[0].a));
 ok("…提示音開著:叫送 reply-cue 的那個畫面響一聲", JSON.stringify(x.snd) === '["reply-sound"]');
 ok("…show 事件記 reply_notif done", x.tracked.join() === "reply_notif:done");
@@ -129,7 +133,7 @@ const te = app.slice(app.indexOf("function turnEndPre("));
 ok("畫面:faulted 算完、錯誤卡都掛好之後才送 reply-cue(停止 → stopped)", /pendingErr = \[\];\n  replyCueSend\(stopped \? "stopped" : faulted \? "fail" : "done"/.test(te) && te.indexOf("replyCueSend(") > te.indexOf("const faulted ="));
 ok("畫面:摘錄走 replySnippet;沒做完又沒回覆時用錯誤卡那一句,不用 errTail", /replySnippet\(reply\)/.test(fn(app, "replyCueSend")) && /\.fault-body > div/.test(fn(app, "replyCueSend")) && /!turnFaultEl\.classList\.contains\("is-calm"\)/.test(fn(app, "replyCueSend")) && !/errTail/.test(fn(app, "replyCueSend")));
 ok("畫面:點通知開那條對話(0.1.37 分頁:開著的切過去、沒開的開成分頁;回合中也照開;清單上沒有(被刪了)不動)", /if \(CS\.tabs\.has\(id\)\) \{ csOpen\(id\); return; \}/.test(app) && /if \(Array\.isArray\(list\) && list\.some\(\(m\) => m && m\.id === id\)\) csOpen\(id\);/.test(app) && !/onOpenSession\(async \(id\) => \{\n[^\n]*busyOn/.test(app));
-ok("畫面:回合結束交 reply-cue 時帶這一條的 sid(稽核 s1 P3-1:多條並行時主行程不猜)", /window\.blave\.replyCue\(kind, snip, sessionId\);/.test(app) && /replyCue: \(kind, snippet, sid\) =>/.test(fs.readFileSync(path.join(S, "preload.js"), "utf8")));
+ok("畫面:回合結束交 reply-cue 時帶這一條的 sid(稽核 s1 P3-1:多條並行時主行程不猜),以及固定觸發句換出來的對話標題(0.1.69 設計稽核 M8)", /window\.blave\.replyCue\(kind, snip, sessionId, title\);/.test(app) && /const title = csTitle \? fixedLabel\(csTitle, "title"\) : null;/.test(app) && /replyCue: \(kind, snippet, sid, title\) =>/.test(fs.readFileSync(path.join(S, "preload.js"), "utf8")));
 
 // ---- 6. 設定列與字
 const html = fs.readFileSync(path.join(S, "renderer", "index.html"), "utf8");

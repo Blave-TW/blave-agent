@@ -20,6 +20,8 @@ function udFull(d) { return typeof d === "string" && d.length >= 10 ? d.slice(0,
 function udStamp(iso, today) { if (typeof iso !== "string" || iso.length < 16) return ""; return udDay(iso.slice(0, 10), today) + " " + iso.slice(11, 16); }
 // 數字原樣顯示(用戶填的就是那樣);太長的小數截到 10 位有效數字(同 lib 比對口徑)
 function udNum(v) { if (typeof v !== "number" || !isFinite(v)) return ""; const s = String(v); return s.length > 14 ? String(Number(v.toPrecision(10))) : s; }
+// 筆數加千分位(copy.md › Numbers;千分位交給 Intl)
+function udGroup(n, lang) { const v = Number(n); return isFinite(v) ? new Intl.NumberFormat(lang === "zh" ? "zh-TW" : "en-US").format(v) : ""; }
 // 「{日期}、{日期} 還沒填」最多三個;超過寫起日加天數
 function udMissing(missing) { if (!Array.isArray(missing) || !missing.length) return null; return missing.length <= 3 ? { list: missing } : { start: missing[0], n: missing.length }; }
 // 檔案日期間距(天)→ 每天／每週／每月／每季一筆
@@ -120,10 +122,10 @@ function udPaint() {
   blave.append(udEl("td", "", "Blave"), udEl("td", "u", t("ud.builtin")), udEl("td"));
   tb.appendChild(blave);
   (UD.list || []).forEach((s) => {
-    const tr = udEl("tr"); tr.tabIndex = 0; tr.dataset.go = s.id;
-    const go = () => udOpenDetail(s.id);
-    tr.addEventListener("click", go); tr.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    tr.append(udEl("td", "", s.name), udEl("td", "mono", s.latest ? udDay(s.latest.date, udLocalDay()) : ""), udStatusCell(s.stale));
+    // 名稱格是按鈕(同報告清單 .rpt-row 用按鈕):::after 把點擊區撐滿整列,可及名稱只有名稱,其餘兩格由表格語意帶出
+    const tr = udEl("tr", "ud-row"); tr.dataset.go = s.id;
+    const nameTd = udEl("td"), go = udBtn("ud-go", s.name, () => udOpenDetail(s.id)); nameTd.appendChild(go);
+    tr.append(nameTd, udEl("td", "mono", s.latest ? udDay(s.latest.date, udLocalDay()) : ""), udStatusCell(s.stale));
     tb.appendChild(tr);
   });
   tbl.appendChild(tb);
@@ -150,11 +152,11 @@ function udPaintDetail(root) {
   if (mi) head.appendChild(udEl("p", "note", mi.list ? t("ud.missing", { dates: mi.list.map((d) => udDay(d, today)).join(LANG === "zh" ? "、" : ", ") }) : t("ud.missingSince", { start: udDay(mi.start, today), n: String(mi.n) })));
   const body = udEl("div", "ud-body");
   body.appendChild(udTable(D, today));
-  if (D.rows.length > UD.shown) body.appendChild(udEl("div", "acts ud-more")).appendChild(udBtn("btn-quiet", t("ud.more"), () => { UD.shown += UD_MORE; udPaint(); }));
+  if (D.rows.length > UD.shown) body.appendChild(udEl("div", "acts ud-more")).appendChild(udBtn("btn-quiet", t("ud.more"), () => { UD.after = { more: UD.shown }; UD.shown += UD_MORE; udPaint(); }));
   if (D.revisions.length) {
     body.appendChild(udEl("div", "pf-sec", t("ud.sec.log")));
     const ul = udEl("ul", "ud-log");
-    D.revisions.forEach((r) => ul.appendChild(udEl("li", "", t("ud.logLine", { at: udStamp(r.at, today), date: udDay(r.date, today), from: udVals(D, r.from), to: udVals(D, r.to) }))));
+    D.revisions.forEach((r) => { const li = udEl("li"); li.append(udEl("span", "at mono", udStamp(r.at, today)), t("ud.logChange", { date: udDay(r.date, today), from: udVals(D, r.from), to: udVals(D, r.to) })); ul.appendChild(li); });
     body.appendChild(ul);
   }
   if (D.earliest) {
@@ -168,13 +170,34 @@ function udPaintDetail(root) {
   const acts = udEl("div", "acts"), del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del)); acts.appendChild(del);
   body.appendChild(acts);
   root.append(head, body);
+  udRestoreFocus(D);
+}
+/* 整頁重畫之後焦點回到該回的地方(稽核 M5):改完／取消 → 那一列的「改」;加一筆成功 → 新輸入列的數值格(連續填);
+   再顯示 30 筆 → 新出現的第一列的「改」(沒有更多了也落在那裡) */
+function udRestoreFocus(D) {
+  const a = UD.after; UD.after = null;
+  if (!a) return;
+  setTimeout(() => {
+    const root = $("ud");
+    let el = null;
+    if (a.edit) el = root.querySelector('.ud-dtbl button[data-date="' + a.edit + '"]');
+    else if (a.add) el = root.querySelector(".ud-in input[inputmode]");
+    else if (a.more != null) { const bs = [...root.querySelectorAll(".ud-dtbl button[data-date]")]; el = bs[a.more] || bs[bs.length - 1] || null; }
+    if (el) el.focus();
+  }, 0);
 }
 function udVals(D, vals) { const f = D.fields; return f.length === 1 ? udNum(vals[f[0].key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
 function udTable(D, today) {
   const wrap = udEl("div", "ud-wrap"), tbl = udEl("table", "pf-tbl ud-tbl ud-dtbl"), thead = udEl("thead"), hr = udEl("tr");
+  // 固定欄寬(稽核 M1):日期 136、每個數值欄 96、什麼時候知道吃剩下的(最少 112)、動作欄 88;改一列時欄寬不變
+  const cg = udEl("colgroup"), col = (w) => { const c = udEl("col"); if (w) c.style.width = w + "px"; cg.appendChild(c); };
+  col(136); D.fields.forEach(() => col(96)); col(0); col(88);
+  tbl.appendChild(cg); tbl.style.minWidth = (136 + 96 * D.fields.length + 88 + 112) + "px";
   hr.appendChild(udEl("th", "", t("ud.col.date")));
   D.fields.forEach((f) => hr.appendChild(udEl("th", "", f.label)));
-  const kt = udEl("th", "ud-tip", t("ud.col.known")); kt.title = t("ud.knownTip"); hr.appendChild(kt);
+  // tooltip 鍵盤也叫得出來(稽核 M7,同 portfolio.js rp-status-why):可聚焦的 span＋sr-only 說明,th 本身不放 title
+  const kt = udEl("th"), tip = udEl("span", "has-tip ud-tip", t("ud.col.known")), why = udEl("span", "sr-only", t("ud.knownTip"));
+  why.id = "ud-known-why"; tip.tabIndex = 0; tip.title = t("ud.knownTip"); tip.setAttribute("aria-describedby", why.id); kt.append(tip, why); hr.appendChild(kt);
   hr.appendChild(udEl("th")); thead.appendChild(hr); tbl.appendChild(thead);
   const tb = udEl("tbody");
   // 第一列是輸入列:日期預設最早一個還沒填的日期,沒有缺的就今天;焦點落在數值格
@@ -189,6 +212,8 @@ function udTable(D, today) {
   const pubSel = udPubSelect(() => {}); pubTd.appendChild(udPubField(pubSel)); pubRow.appendChild(pubTd); pubRow.hidden = !UD.addPub; tb.appendChild(pubRow);
   D.rows.slice(0, UD.shown).forEach((r) => tb.appendChild(UD.edit === r.date ? udEditRow(D, r, today) : udViewRow(D, r, today)));
   tbl.appendChild(tb); wrap.appendChild(tbl);
+  // 欄位多到真的放不下才橫捲,這時才讓鍵盤捲得到(components/tables.md)
+  setTimeout(() => { if (wrap.isConnected && wrap.scrollWidth > wrap.clientWidth + 1) { wrap.tabIndex = 0; wrap.setAttribute("role", "region"); wrap.setAttribute("aria-label", D.name); } }, 0);
   // 焦點只在剛打開這一筆時落在數值格(設計補件 §11);之後的重畫(再顯示 30 筆、改完一列)不搶焦點、不捲回頂端
   if (!UD.edit && UD.focusIn === D.id) { UD.focusIn = null; setTimeout(() => { if (vIns[0] && vIns[0].isConnected) vIns[0].focus({ preventScroll: true }); }, 0); }
   return wrap;
@@ -201,7 +226,7 @@ function udViewRow(D, r, today) {
   if (r.tag) kd.appendChild(udEl("span", "nw", LANG === "zh" ? "（" + t("ud.tag." + r.tag) + "）" : " (" + t("ud.tag." + r.tag) + ")"));
   tr.appendChild(kd);
   const td = udEl("td", "end"), b = udBtn("btn-quiet", t("ud.edit"), () => { UD.edit = r.date; udPaint(); const i = $("ud").querySelector(".ud-edit input"); if (i) i.focus(); });
-  b.setAttribute("aria-label", t("ud.edit") + " " + udDay(r.date, today)); td.appendChild(b); tr.appendChild(td);
+  b.setAttribute("aria-label", t("ud.edit") + " " + udDay(r.date, today)); b.dataset.date = r.date; td.appendChild(b); tr.appendChild(td);
   return tr;
 }
 function udEditRow(D, r, today) {
@@ -210,13 +235,13 @@ function udEditRow(D, r, today) {
   const ins = D.fields.map((f) => { const i = udEl("input", "f-input mono"); i.inputMode = "decimal"; i.value = udNum(r.values[f.key]); i.setAttribute("aria-label", udDay(r.date, today) + " " + f.label); const td = udEl("td"); td.appendChild(i); tr.appendChild(td); return i; });
   const known = udEl("td", "mono u", t("ud.whenSaved")); tr.appendChild(known);
   const td = udEl("td", "end"), box = udEl("span", "ud-editacts"), err = udEl("span", "ud-err"); err.setAttribute("role", "alert");
-  box.append(udBtn("btn-quiet", t("ud.cancel"), () => { UD.edit = null; udPaint(); }), udBtn("btn-out", t("ud.save"), async () => {
+  box.append(udBtn("btn-quiet", t("ud.cancel"), () => { UD.edit = null; UD.after = { edit: r.date }; udPaint(); }), udBtn("btn-out", t("ud.save"), async () => {
     const vals = {}; let bad = false;
     D.fields.forEach((f, k) => { const s = ins[k].value.replace(/,/g, "").trim(); if (s && !isFinite(Number(s))) bad = true; if (s) vals[f.key] = s; });
     if (bad) { err.textContent = t("ud.err.num"); return; }
     const res = await window.blave.udAdd({ id: D.id, rows: [{ date: r.date, values: vals }] });
     if (!res || !res.ok) { err.textContent = t("ud.err.save"); return; }
-    UD.edit = null; udDirty(); await udLoad();
+    UD.edit = null; UD.after = { edit: r.date }; udDirty(); await udLoad();
   }));
   td.append(box, err); tr.appendChild(td);
   return tr;
@@ -234,7 +259,8 @@ async function udAddRow(dIn, vIns, err, pubSel) {
   if (need && pubSel.value === "") { UD.addPub = true; pubSel.closest("tr").hidden = false; pubSel.focus(); return; }
   const r = await window.blave.udAdd({ id: D.id, rows: [{ date, values: vals }], publish: need ? Number(pubSel.value) : undefined });
   if (!r || !r.ok) { if (r && r.error === "NEED_PUBLISH") { UD.addPub = true; pubSel.closest("tr").hidden = false; pubSel.focus(); return; } err.textContent = r && r.error === "FUTURE_DATE" ? t("ud.err.future") : t("ud.err.save"); return; }
-  UD.addPub = null; udDirty(); await udLoad();
+  UD.addPub = null; UD.after = { add: true }; udDirty(); await udLoad();
+  srSay(t("ud.savedSay", { date: udDay(date, today) }));
 }
 // 發布延遲那一題:不預選(稽核第三輪 N2);選項取區間上限天數
 function udPubSelect(onChange) {
@@ -243,7 +269,8 @@ function udPubSelect(onChange) {
   sel.addEventListener("change", onChange);
   return sel;
 }
-function udPubField(sel) { const l = udEl("label", "fld ud-pub"); l.append(udEl("span", "fld-l", t("ud.pub.q")), sel); return l; }
+function udSelw(sel) { const w = udEl("span", "f-selw"); w.appendChild(sel); return w; }   // 下拉的箭頭由 .f-selw 畫(.f-input 是 appearance:none;稽核 M3)
+function udPubField(sel) { const l = udEl("label", "fld ud-pub"); l.append(udEl("span", "fld-l", t("ud.pub.q")), udSelw(sel)); return l; }
 
 /* ── 刪除(比照自帶金鑰頁;按「刪除」當下就先查,直接開對應那一種框)── */
 async function udDelAsk(opener) {
@@ -257,7 +284,7 @@ async function udDelAsk(opener) {
       link: b.state === "live" ? { label: t("ud.del.toPo"), onClick: () => { if (typeof poOpen === "function") poOpen(); } } : undefined });
     return;
   }
-  const lines = [t("ud.del.body", { n: String(D.count) })];
+  const lines = [t("ud.del.body", { n: udGroup(D.count, LANG) })];
   if (b.state === "used") lines.push(t("ud.del.body2", { names: udNames(b.users, n3) }));
   confirmBox({ title: t("ud.del.q", { name: D.name }), lines, ok: t("ud.del"), opener, onOk: async () => {
     const r = await window.blave.udRemove(D.id);
@@ -310,7 +337,7 @@ function udAddPaint() {
   const fl = udEl("label", "fld"), fs = udEl("select", "f-input");
   ["daily", "weekly", "none"].forEach((k) => { const o = udEl("option", "", t("ud.freq." + k)); o.value = k; o.selected = m.freq === k; fs.appendChild(o); });
   fs.addEventListener("change", () => { m.freq = fs.value; udAddNeed(); });
-  fl.append(udEl("span", "fld-l", t("ud.f.freq")), fs);
+  fl.append(udEl("span", "fld-l", t("ud.f.freq")), udSelw(fs));
   f2.append(nl, fl); body.appendChild(f2);
   const grid = udEl("div", "ud-grid"); grid.setAttribute("role", "group"); grid.setAttribute("aria-label", t("ud.f.firstAria"));
   grid.style.gridTemplateColumns = "minmax(120px, 1fr) " + m.cols.map(() => "minmax(80px, 1fr)").join(" ");
@@ -417,7 +444,7 @@ function udFillAbort(m) {
 }
 function udFillBack() { const m = UD.m; if (!m) return; udFillAbort(m); m.step = "pick"; m.err = null; m.plan = null; m.diffOpen = false; m.pub = ""; m.publish = null; udFillPaint(); }
 function udFillPaint() {
-  const m = UD.m, box = $("udm"); box.textContent = "";
+  const m = UD.m, box = $("udm"); box.textContent = ""; box.removeAttribute("aria-describedby");
   box.appendChild(udModalHead(t("ud.fill"), m.step === "pick" ? null : udFillBack));
   const body = udEl("div", "modal-body ud-mbody");
   const today = udLocalDay(), mono = (s) => udEl("span", "mono", s);
@@ -455,18 +482,22 @@ function udFillPaint() {
       foot = [udBtn("btn-out", t("del.cancel"), udModalClose), udBtn("btn-fill", t("ud.h.again"), udFillBack)];
     } else {
       const kv = udEl("dl", "ud-kv"), row = (k, v) => { const d = udEl("div"); d.append(udEl("dt", "", k)); const dd = udEl("dd"); (Array.isArray(v) ? v : [v]).forEach((x) => dd.append(x)); d.appendChild(dd); kv.appendChild(d); };
-      row(t("ud.h.addK"), mono(t("ud.h.addV", { start: udFull(P.add.start), end: udFull(P.add.end), n: String(P.add.count) })));
+      const nf = (v) => udGroup(v, LANG);
+      row(t("ud.h.addK"), mono(t("ud.h.addV", { start: udFull(P.add.start), end: udFull(P.add.end), n: nf(P.add.count) })));
       if (P.differ_count) {
         const look = udBtn("btn-quiet", t(m.diffOpen ? "ud.h.fold" : "ud.h.look"), () => { m.diffOpen = !m.diffOpen; udFillPaint(); }); look.setAttribute("aria-expanded", String(m.diffOpen));
-        row(t("ud.h.cmpK"), [t("ud.h.cmpDiff", { n: String(P.overlap), m: String(P.differ_count) }), " ", look]);
-      } else row(t("ud.h.cmpK"), P.overlap ? t("ud.h.cmpOk", { n: String(P.overlap) }) : t("ud.h.cmpNone"));
-      if (P.now_count) row(t("ud.h.nowK"), t("ud.h.nowV", { n: String(P.now_count) }));   // B1:建立之後的日期算存檔當下,照實講出筆數
-      if (P.skipped_future) row(t("ud.h.skipK"), t("ud.h.skipV", { n: String(P.skipped_future) }));
+        row(t("ud.h.cmpK"), [t("ud.h.cmpDiff", { n: nf(P.overlap), m: nf(P.differ_count) }), " ", look]);
+      } else row(t("ud.h.cmpK"), P.overlap ? t("ud.h.cmpOk", { n: nf(P.overlap) }) : t("ud.h.cmpNone"));
+      if (P.skipped_future) row(t("ud.h.skipK"), t("ud.h.skipV", { n: nf(P.skipped_future) }));
       const kr = P.known_rule || {};
-      row(t("ud.h.knownK"), kr.rule === "period_end" ? t("ud.h.known.period", { n: String(kr.lag_days) }) : kr.rule === "column" ? t("ud.h.known.column", { col: String(kr.column).slice(0, 40) }) : t("ud.h.known.next"));
+      const rule = kr.rule === "period_end" ? t("ud.h.known.period", { n: String(kr.lag_days) }) : kr.rule === "column" ? t("ud.h.known.column", { col: String(kr.column).slice(0, 40) }) : t("ud.h.known.next");
+      // B1 的例外併進同一列(設計稽核 M9):建立那天之後的日期算存的那一刻
+      const born = UD.detail && UD.detail.id === m.id ? UD.detail.born : null;
+      row(t("ud.h.knownK"), !P.now_count ? rule : born ? t("ud.h.knownNow", { rule, date: udDay(born, today), n: nf(P.now_count) }) : t("ud.h.knownNowAny", { rule, n: nf(P.now_count) }));
+      kv.id = "udm-sum"; $("udm").setAttribute("aria-describedby", kv.id);   // 換到摘要這一步,讀屏念得到摘要
       body.appendChild(kv);
       if (P.differ_count && m.diffOpen) {
-        const tbl = udEl("table", "pf-tbl ud-diff"), hr = udEl("tr");
+        const tbl = udEl("table", "pf-tbl ud-tbl ud-diff"), hr = udEl("tr");   // 只留表頭那一條線(稽核 M2)
         ["ud.col.date", "ud.h.colHave", "ud.h.colFile"].forEach((k) => hr.appendChild(udEl("th", "", t(k))));
         const th = udEl("thead"); th.appendChild(hr); tbl.appendChild(th);
         const tb = udEl("tbody");
@@ -505,7 +536,9 @@ async function udFillSend(m) {
   const prev = typeof CS !== "undefined" ? CS.loaded : null;
   try {
     csStartNew({ force: true, quiet: true });
-    const T = CS.loaded, p = submitMessage(msg);
+    const T = CS.loaded;
+    if (T && typeof CS_QUIET !== "undefined") CS_QUIET.add(T.sid);   // 結果在框裡:這一輪做完不標未讀、不播報,通知不放 agent 的話(設計稽核 M8)
+    const p = submitMessage(msg);
     m.turn = { sid: T ? T.sid : sessionId, seq: turnSeqMine };
     if (prev && prev !== T && typeof tabShow === "function" && !prev.closed && !prev.dead) tabShow(prev);
     await p;
@@ -549,7 +582,7 @@ async function udFillApply(forced) {
   if (!r || !r.ok) { if (r && r.error === "CHANGED") return udFillPlan(m); m.step = "fail"; m.err = "ud.err.save"; udFillPaint(); return; }
   m.file = null;   // 主行程寫完已刪檔
   udModalClose(); udDirty(); await udLoad();
-  srSay(t("ud.h.done", { n: String(r.added) }));
+  srSay(t("ud.h.done", { n: udGroup(r.added, LANG) }));
   const f = $("ud-fill"); if (f) f.focus();
 }
 
@@ -609,14 +642,14 @@ async function udResItems(snapP, sid) {
 function udFieldVals(fields, vals) { const f = Array.isArray(fields) ? fields : []; return f.length <= 1 ? udNum(vals[(f[0] || {}).key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
 function udResFacts(item) {
   const x = item.facts || {}, today = udLocalDay();
-  if (x.fill) return t(x.forced ? "ud.rc.fillForced" : "ud.rc.fill", { start: udFull(x.start), end: udFull(x.end), n: String(x.n) });
+  if (x.fill) return t(x.forced ? "ud.rc.fillForced" : "ud.rc.fill", { start: udFull(x.start), end: udFull(x.end), n: udGroup(x.n, LANG) });
   return x.pdate ? t("ud.rc.write", { date: udDay(x.date, today), value: x.value, pdate: udDay(x.pdate, today), pvalue: x.pvalue }) : t("ud.rc.writeFirst", { date: udDay(x.date, today), value: x.value });
 }
 
 /* ── 接線 ── */
 (function udWire() {
   const sc = $("udm-scrim");
-  sc.addEventListener("mousedown", (e) => { if (e.target === sc && !(UD.m && UD.m.kind === "add")) udModalClose(); });   // 表單框點遮罩不關(有填的內容)
+  // 點遮罩一律不關(新增、補歷史都一樣;canon 一般確認框 › 有動作的框點遮罩不關,設計稽核 M4):關閉只走 ✕、取消、Esc
   sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); udModalClose(); return; } trapTab(e, $("udm")); });
   udCount();
   setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:列尾的過期數字與自動下單頁那一句要跟著換

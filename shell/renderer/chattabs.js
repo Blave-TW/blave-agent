@@ -225,6 +225,9 @@ function tabsOnEvent(c) {
   if (c.type === "done") T.awaiting = c.awaiting === true;
   withTab(T, () => turnEventIn(c));
 }
+/* 做完不標未讀、不播報的分頁(補歷史的檢查那一輪;renderer/userdata.js udFillSend 放進來):結果在那個框裡,
+   分頁上的點會把人帶去一條沒有事要他處理的對話(設計稽核 M8)。用一次就拿掉:之後在那條對話自己講話照常標記 */
+const CS_QUIET = new Set();
 async function tabsOnEnd(r) {
   if (!r || typeof r !== "object") return;
   const T = tabsOf(r.sid);
@@ -238,7 +241,8 @@ async function tabsOnEnd(r) {
   if (T.dead) return;
   const res = withTab(T, () => turnEndPost(r, pre, d));
   // 不在眼前的分頁做完:標記要你回來看(做完還沒看／沒做完／等你回覆);眼前那條永遠不算(canon › 對話狀態字)
-  if (T !== CS.cur && !(res && res.stopped)) {
+  const quiet = CS_QUIET.delete(r.sid);
+  if (T !== CS.cur && !(res && res.stopped) && !quiet) {
     T.unread = res && res.faulted ? "fail" : T.awaiting ? "wait" : "unseen";
     tabsLiveSay(T);
   }
