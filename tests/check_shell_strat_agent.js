@@ -39,7 +39,7 @@ function rig(o = {}) {
     win: () => (o.noWin ? null : { webContents: wc }),
     local: { keys: () => o.keys || ["a", "b", "c"], display: (k) => (k === "a" ? "A 策略" : null),
       read: () => { if (o.readThrow) throw new SyntaxError("bad json"); return JSON.parse(J(st.file)); },
-      write: (g) => { st.writes++; st.order.push("write"); st.file = g; return g; } },
+      write: (g) => { st.writes++; st.order.push("write"); st.file = g; if (o.onWrite) o.onWrite(); return g; } },
     cloud: o.cloud || { refresh: async () => null, applyGroupOps: async () => null },
     track: (r) => st.tracked.push(r), now: o.now, setTimer: o.setTimer, clearTimer: o.clearTimer,
   });
@@ -194,6 +194,20 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     ok("④ 已經送出(開始寫)才過 20 秒:不先回 busy,等真的結果", done === null);
     releasePost({ ok: true, strat_groups: { v: 1, folders: [], map: {} } }); await p;
     ok("④ …結果回來照實回 200", done && done.status === 200, J(done)); }
+
+  for (const env of ["local", "cloud"]) { // 稽核 P3-1:已經開始寫才逼近 20 秒,push 照樣等滿 1.5 秒;畫面 1 秒後才拒收也要回 conflict,不能先當成已套用
+    let T = 0; const timers = [];
+    const setTimer = (fn, ms) => { const x = { at: T + ms, fn }; timers.push(x); return x; }, clearTimer = (x) => { const i = timers.indexOf(x); if (i >= 0) timers.splice(i, 1); };
+    const advance = async (ms) => { const end = T + ms; for (;;) { const due = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]; if (!due) break; T = due.at; clearTimer(due); due.fn(); await tickN(); } T = end; await tickN(); };
+    const renderer = (m) => (m.kind === "begin" ? { ok: true } : new Promise((res) => setTimer(() => res({ applied: false }), 1000)));
+    const c = env === "local"
+      ? rig({ renderer, now: () => T, setTimer, clearTimer, onWrite: () => { T += 19900; } })
+      : cloudRig(SNAP(), () => { T += 19900; return { ok: true, strat_groups: { v: 1, folders: [], map: {} } }; }, { renderer, now: () => T, setTimer, clearTimer });
+    let done = null;
+    const p = c.agent.handle(apply([{ op: "create", name: "x" }])).then((r) => { done = r; });
+    await tickN(10); await advance(1200); await advance(1000); await p;
+    ok("④ " + env + ":已經開始寫才逼近 20 秒,push 照樣等滿 1.5 秒;畫面晚 1 秒拒收 → conflict", done && done.status === 409 && done.body.reason === "conflict", J(done));
+  }
 
   // ── ⑤ HTTP ──
   { const { agent } = rig();

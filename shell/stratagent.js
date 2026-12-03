@@ -138,7 +138,7 @@ function createStratAgent(o) {
     job.committed = true;
     groups = o.local.write(groups);
     if (win) {
-      const r = await ask(win, { kind: "push", env: "local", groups }, Math.min(ASK_MS, Math.max(left(), 1)));
+      const r = await ask(win, { kind: "push", env: "local", groups }, ASK_MS);   // 已經開始寫:handle 會等真的結果,push 不被總時限壓短(壓到 1 毫秒會把沒處理到的當成已套用)
       if (r && r.applied === false) { o.track("conflict"); return conflict(); }   // 逾時沒回 = 已套用:檔案寫了,畫面沒有更新的修改計數可蓋
     }
     o.track("ok");
@@ -180,7 +180,7 @@ function createStratAgent(o) {
       return fail(503, "WRITE_FAILED", String(code || (r && r.status ? "http " + r.status : "unreachable")).toLowerCase());
     }
     if (win) {
-      const p = await ask(win, { kind: "push", env: "cloud" }, Math.min(ASK_MS, Math.max(left(), 1)));
+      const p = await ask(win, { kind: "push", env: "cloud" }, ASK_MS);
       if (p && p.applied === false) return conflict();
     }
     return { status: 200, body: { ok: true, view: "cloud", strat_groups: r.strat_groups, unknown } };
