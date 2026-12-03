@@ -456,6 +456,7 @@ function udFillPaint() {
         const look = udBtn("btn-quiet", t(m.diffOpen ? "ud.h.fold" : "ud.h.look"), () => { m.diffOpen = !m.diffOpen; udFillPaint(); }); look.setAttribute("aria-expanded", String(m.diffOpen));
         row(t("ud.h.cmpK"), [t("ud.h.cmpDiff", { n: String(P.overlap), m: String(P.differ_count) }), " ", look]);
       } else row(t("ud.h.cmpK"), P.overlap ? t("ud.h.cmpOk", { n: String(P.overlap) }) : t("ud.h.cmpNone"));
+      if (P.now_count) row(t("ud.h.nowK"), t("ud.h.nowV", { n: String(P.now_count) }));   // B1:建立之後的日期算存檔當下,照實講出筆數
       if (P.skipped_future) row(t("ud.h.skipK"), t("ud.h.skipV", { n: String(P.skipped_future) }));
       const kr = P.known_rule || {};
       row(t("ud.h.knownK"), kr.rule === "period_end" ? t("ud.h.known.period", { n: String(kr.lag_days) }) : kr.rule === "column" ? t("ud.h.known.column", { col: String(kr.column).slice(0, 40) }) : t("ud.h.known.next"));
