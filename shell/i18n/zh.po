@@ -2092,6 +2092,12 @@ msgstr "電腦睡著時，自動下單停止。"
 msgid "set.awake.leadOffWin"
 msgstr "電腦睡著時，自動下單停止。統一、群益有部位時，電腦仍不會自動睡眠。"
 
+msgid "set.autostart"
+msgstr "開機時自動開啟 Blave"
+
+msgid "set.autostart.tip"
+msgstr "開機後在背景開著，不跳出視窗。自動下單仍要按「啟動下單」才會恢復。"
+
 # {broker} = 綁的那家台灣期貨券商全名(cap.venue / pres.venue)
 msgid "tr.quote.live"
 msgstr "實盤行情：{broker}"

@@ -20,6 +20,9 @@ contextBridge.exposeInMainWorld("blave", {
   deleteSession: (id) => ipcRenderer.invoke("delete-session", id),
   listStrategies: () => ipcRenderer.invoke("list-strategies"),
   // 側欄偏好(renderer/stratflags.js):這台電腦的策略順序與旗標,存 userData 的 ui-prefs.json(主行程清洗);set 只動有帶的鍵,回清洗後的整份
+  // 開機自動開啟(設定 › 一般):{ supported, on },on 是系統實際狀態
+  autostart: () => ipcRenderer.invoke("autostart"),
+  autostartSet: (on) => ipcRenderer.invoke("autostart-set", on === true),
   keepAwake: () => ipcRenderer.invoke("keep-awake"),
   keepAwakeSet: (on) => ipcRenderer.invoke("keep-awake-set", on === true),
   // 回覆好了通知我(設定 › 一般):開關與「系統通知已關閉」那一行;reply-cue 是回合結束時交給主行程判斷要不要發系統通知

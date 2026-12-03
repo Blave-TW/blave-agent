@@ -2075,6 +2075,12 @@ msgstr "Auto-trading stops while the computer sleeps."
 msgid "set.awake.leadOffWin"
 msgstr "Auto-trading stops while the computer sleeps. With President or Capital futures positions open, it still won't sleep on its own."
 
+msgid "set.autostart"
+msgstr "Open Blave at startup"
+
+msgid "set.autostart.tip"
+msgstr "Opens in the background, no window. Press Start Trading to resume auto-trading."
+
 # {broker} = the bound TW broker's full name (cap.venue / pres.venue)
 msgid "tr.quote.live"
 msgstr "Live quotes: {broker}"

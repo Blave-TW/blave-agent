@@ -765,7 +765,7 @@ function setCat(cat) {
   if (cat === "rules") rulesOpen(); else rulesClear();   // Agent 規則(renderer/rules.js):離開這一類就丟掉沒存的編輯
   if (cat === "display") aboutIdLoad();
   if (cat === "display" && typeof upDotSeen === "function") upDotSeen();   // 左下「雲端主機有新版」的點:真的畫出一般才算看過
-  if (cat === "display" && typeof awakeLoad === "function") { themeLoad(); awakeLoad(); rnLoad(); }   // 設定 › 一般的外觀與防睡開關
+  if (cat === "display" && typeof awakeLoad === "function") { themeLoad(); awakeLoad(); rnLoad(); asLoad(); }   // 設定 › 一般的外觀與防睡開關
   if (cat === "display" && typeof ccyPaint === "function") ccyPaint();   // 設定 › 顯示幣別(帳號偏好)
   if (cat === "priv") privLoad();
   if (cat === "connect") { connectPaint(); Promise.all([mvLoad(), phLoad()]).then(() => { connectCatSync(); if (!$("set-connect").hidden) connectPaint(); }); }
@@ -1845,6 +1845,20 @@ $("set-awake-sw").addEventListener("click", async () => {
   if (typeof r !== "boolean") return;   // 沒切成:畫面維持原狀
   if (AWAKE && !r) trackFeature("awake_off");
   AWAKE = r; awakePaint(); srSay($(AWAKE ? "set-awake-tip" : "set-awake-lead").textContent);
+});
+/* 設定 › 一般:開機自動開啟 Blave。AS_ST 是系統實際狀態(在系統設定關掉的也畫成關);不支援整行不出。var:同 AWAKE,setCat 可能先叫到 */
+var AS_ST = { supported: false, on: false };
+async function asLoad() { try { const r = await window.blave.autostart(); AS_ST = { supported: !!(r && r.supported), on: !!(r && r.on) }; } catch (_) { AS_ST = { supported: false, on: false }; } asPaint(); }
+function asPaint() {
+  const row = $("set-as"), sw = $("set-as-sw"); if (!row || !sw) return;
+  row.hidden = !AS_ST.supported;
+  sw.classList.toggle("off", !AS_ST.on); sw.setAttribute("aria-checked", AS_ST.on ? "true" : "false");
+}
+$("set-as-sw").addEventListener("click", async () => {
+  let r = null;
+  try { r = await window.blave.autostartSet(!AS_ST.on); } catch (_) { r = null; }
+  if (!r || typeof r.on !== "boolean") return;   // 沒切成:畫面維持原狀(埋點在主行程)
+  AS_ST = { supported: !!r.supported, on: r.on }; asPaint();
 });
 /* 設定 › 一般:回覆好了通知我(主行程 ui-prefs replyNotify,缺 = 開)與提示音(replySound,缺 = 開,兩個各管各的)。
    osOff = 這次啟動後系統通知收到過 failed、之後還沒有一則成功出現 */

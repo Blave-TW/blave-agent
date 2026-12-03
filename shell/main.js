@@ -4596,7 +4596,7 @@ app.whenReady().then(() => {
       const v = (_tradeHost && _tradeHost.status().report || {}).venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
-      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } }
+      if (ids.length) { tm().track("trade_started", { venue_kind: ids.every((k) => k === "paper") ? "paper" : "real", mode: how[1], pre: how[2] }); try { uiPrefsPatch({ tradeStartedAt: Date.now() }); } catch (_) { /* 記不住:提示格早一點出,不影響下單 */ } startStep("autostart", () => autostartAuto(!ids.every((k) => k === "paper"))); }
     }).catch(() => {});
     return out;
   });
@@ -4940,6 +4940,8 @@ app.whenReady().then(() => {
   handle("library-checkout-quote", (_e, id) => libraryCheckoutQuote(id), { status: 0, body: null });
   handle("library-card-checkout", (_e, id, o) => libraryCardCheckout(id, o), { status: 0, body: null });   // 動錢:handle() 先過 fromOurPage
   handle("library-installed", (_e, patch) => libraryInstalled(patch), {});
+  handle("autostart", () => autostartState(), { supported: false, on: false });
+  handle("autostart-set", (_e, on) => autostartSet(on === true), null);
   // 側欄偏好(renderer/stratflags.js):順序與旗標只收自家頁面;拒絕時回空的 = 照預設序、沒旗標
   handle("keep-awake", () => keepAwakeGet(), true);
   handle("keep-awake-set", (_e, on) => keepAwakeSet(on === true), null);
@@ -5025,6 +5027,7 @@ app.whenReady().then(() => {
     if (!moveChecked) { moveChecked = true; startStep("move to apps", () => { askMoveToApps().catch((err) => console.error("[move] " + ((err && err.message) || err))); }); }
   });
   startStep("hidden boot", bgBootCheck);
+  startStep("login boot", loginBootCheck);
   const mainWin = createWindow();
   startStep("app menu", appMenuSync);
   // 要在常駐程式起來之前:它 import 的就是 workspace 裡的 lib。只有拿到單一實例鎖的那一份才做——
@@ -5520,6 +5523,38 @@ function bgBootCheck() {
   bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
   // LaunchServices 把重開的 app 設成前景:沒有視窗可接,把鍵盤焦點還給原本的 app
   if (app.hide) app.hide();
+}
+/* 開機自動開啟(spec desktop-autostart-2026-12-03):開機啟動的那一次照隱藏重開那條路走,只出選單列／系統匣圖示 */
+function loginBootCheck() {
+  if (!app.hasSingleInstanceLock() || !app.isPackaged || HEADLESS || bgBoot) return;
+  if (!require("./autostart").openedAtLogin(app, process.platform, process.argv)) return;
+  bgBoot = true; bgHidden = true; moveChecked = true;
+  bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
+  if (app.hide) app.hide();
+  tm().track("feature_used", { name: "autostart_boot" });
+}
+const autostartEnv = () => ({ platform: process.platform, packaged: app.isPackaged, headless: HEADLESS, inApps: process.platform === "darwin" && app.isPackaged && app.isInApplicationsFolder() });
+// ui-prefs loginItem:有布林值 = 決定過,自動打開不再動它;設定頁顯示的是系統實際狀態
+const loginPrefGet = () => { try { const v = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")).loginItem; return typeof v === "boolean" ? v : null; } catch (_) { return null; } };
+function autostartState() {
+  const A = require("./autostart"), sup = A.supported(autostartEnv());
+  return { supported: sup, on: sup && A.isOn(app, process.platform, process.execPath) };
+}
+function autostartSet(on) {
+  const was = autostartState();
+  if (!was.supported) return was;
+  const now = require("./autostart").apply(app, process.platform, process.execPath, on === true);
+  try { uiPrefsPatch({ loginItem: on === true }); } catch (_) { /* 寫不進去:下次真錢啟動可能又替他打開 */ }
+  if (on === true && !now) tm().track("feature_used", { name: "autostart_fail" });
+  else if (now !== was.on) tm().track("feature_used", { name: now ? "autostart_on" : "autostart_off" });
+  return { supported: true, on: now };
+}
+function autostartAuto(real) {
+  const A = require("./autostart");
+  if (!A.autoPlan({ pref: loginPrefGet(), real, supported: A.supported(autostartEnv()) })) return;
+  // 系統沒接受也記成決定過:不每次按啟動都再試、再跳系統的「已加入登入項目」
+  try { uiPrefsPatch({ loginItem: true }); } catch (_) { return; }
+  tm().track("feature_used", { name: A.apply(app, process.platform, process.execPath, true) ? "autostart_auto" : "autostart_fail" });
 }
 /* 每天 06:00 自動更新(§5)與閒著自動裝。判斷在 schedupdate.js;這支只收集狀態、照做。不跳任何框、不送 update_restart(那個口徑留給人按的)。
    install() 回 ok 才記目標版號(下次啟動對版號,沒追上 = 換版失敗,同一版不再排);在下單的人永遠不會走到這裡 */
