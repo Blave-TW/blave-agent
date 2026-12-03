@@ -86,6 +86,7 @@ except D.UserDataNotHere as e:
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
 
 # ── create ─────────────────────────────────────────────────────────────────────
+at("2026-11-20T21:00:00")                     # the data set is created on 11-20 (B1: the line between history and later fills)
 m = U.create("我的景氣分數", "daily", ["score:分數"])
 ID = m["id"]
 check(U.ID_RE.match(ID) and (WS / "userdata" / ID / "meta.json").exists() and m["tz"] == "Asia/Taipei",
@@ -94,10 +95,9 @@ check(raises("BAD_FIELD", U.create, "x", "daily", ["date:日期"]) and raises("B
       "create: reserved field keys and unknown frequencies refused")
 
 # ── A1b: first row dated today is save time, never asked ──────────────────────
-at("2026-11-20T21:00:00")
 w = U.add_rows(ID, [{"date": "2026-11-20", "values": {"score": 100}}], source="form")
 check(w[0]["known_at"] == "2026-11-20T21:00:00+08:00" and not w[0]["assumed"] and w[0]["src"] == "form" and w[0]["turn"] is None,
-      "A1b: first row dated today on an empty series → known now, not assumed, no publication question")
+      "A1b: first row dated the creation day → known now, not assumed, no publication question")
 
 # ── A1b: a late gap is all save time (late) ────────────────────────────────────
 at("2026-12-03T10:00:00")
@@ -105,7 +105,7 @@ late = [{"date": f"2026-11-{d:02d}", "values": {"score": 100 + d}} for d in rang
        [{"date": "2026-12-01", "values": {"score": 131}}]
 w = U.add_rows(ID, late, source="form")
 check(all(r["known_at"] == "2026-12-03T10:00:00+08:00" and not r["assumed"] for r in w) and len(w) == 11,
-      "A1b/N1: 11-21 … 12-01 pasted on 12-03 after an 11-20 latest → all known at the save moment")
+      "A1b/N1/B1: 11-21 … 12-01 (after the 11-20 creation) pasted on 12-03 → all known at the save moment")
 check(U.is_late(w[0]) and not U.is_late(rows(ID)[0]), "N1: those rows are marked late; the 11-20 row saved on 11-20 is not")
 
 # ── A1b: yesterday typed today 10:00 after the day before ─────────────────────
@@ -116,7 +116,7 @@ check(w[0]["known_at"] == "2026-12-03T10:00:00+08:00" and not w[0]["assumed"],
 # ── A1: insert before the latest → next day 00:00, assumed ────────────────────
 w = U.add_rows(ID, [{"date": "2026-11-19", "values": {"score": 99}}], source="form")
 check(w[0]["known_at"] == "2026-11-20T00:00:00+08:00" and w[0]["assumed"],
-      "A1/A1b: 11-19 inserted before the latest (daily, ≥3 dates) → 11-20 00:00, assumed")
+      "A1/A1b/B1: 11-19 (before the 11-20 creation, daily, ≥3 dates) → 11-20 00:00, assumed")
 
 # ── A1: revision = a new version; the old one kept ────────────────────────────
 at("2026-12-03T15:00:00")
@@ -148,6 +148,16 @@ try:
     check(False, "A2/R1: naive bars without bar_tz must raise")
 except ValueError as e:
     check("bar_tz" in str(e) and "'UTC'" in str(e) and "'Asia/Taipei'" in str(e), "A2/R1: naive bars without bar_tz → ValueError naming both readings")
+
+# ── B1: the line is the creation day, not the series' latest date ─────────────
+at("2026-12-03T10:00:00")
+b1 = U.create("舊資料照順序打", "none", ["v:v"])["id"]
+U.add_rows(b1, [{"date": "2020-01-31", "values": {"v": 1}}], "form", publish="0")
+w = U.add_rows(b1, [{"date": "2020-02-29", "values": {"v": 2}}], "form", publish="0")
+check(w[0]["assumed"] and w[0]["known_at"] == "2020-03-29T00:00:00+08:00",
+      "B1: history typed in date order (2020-02-29 after a 2020-01-31 latest, both before the 12-03 creation) → assumed (monthly + the user's 0 days) — not 'known now'")
+w = U.add_rows(b1, [{"date": "2026-12-03", "values": {"v": 3}}], "form")
+check(not w[0]["assumed"] and w[0]["known_at"] == "2026-12-03T10:00:00+08:00", "B1: a date on the creation day → known at the save moment")
 
 # ── future dates, bad values ──────────────────────────────────────────────────
 check(raises("FUTURE_DATE", U.add_rows, ID, [{"date": "2026-12-04", "values": {"score": 1}}], "form"),
@@ -278,6 +288,20 @@ mp = mapfile("ud_fut00001", {"date_col": "d", "fields": {"v": "score"}, "known_a
 p = U.plan(hist, fut, mp)
 check(p["skipped_future"] == 2 and p["add"]["count"] == 1, "A3: dates after today are not added, counted (不會補：2 筆日期在今天之後)")
 U.discard(str(fut))
+b1f = drop("ud_b1f00001.csv", "月,v\n" + "".join(f"{y}-{mo:02d}-01,{y}\n" for y in range(2015, 2025) for mo in range(1, 13)))
+mp = mapfile("ud_b1f00001", {"date_col": "月", "fields": {"v": "v"}, "known_at": {"rule": "next_day"}})
+p = U.plan(b1, b1f, mp, publish="30")
+check(p["now_count"] == 0 and p["assumed_count"] == 120, "B1: a 2015–2024 monthly file on a data set created 12-03 → all 120 dates assumed, none 'known today' (the old rule counted 58 as known now)")
+U.discard(str(b1f))
+at("2026-11-30T09:00:00")
+fresh = U.create("十一月底開的", "daily", ["v:v"])["id"]
+at("2026-12-03T10:00:00")
+nowf = drop("ud_now00001.csv", "d,v\n2026-11-28,1\n2026-11-29,1\n2026-11-30,2\n2026-12-01,3\n")
+mp = mapfile("ud_now00001", {"date_col": "d", "fields": {"v": "v"}, "known_at": {"rule": "next_day"}})
+p = U.plan(fresh, nowf, mp, publish="0")
+check(p["now_count"] == 2 and p["assumed_count"] == 2,
+      "B1: in a file, dates on or after the set's creation (11-30, 12-01) count as 'known today' and plan says how many; earlier ones are assumed")
+U.discard(str(nowf))
 ask = drop("ud_ask00001.csv", "月,營收\n2026-01-01,1\n2026-02-01,2\n2026-03-01,3\n")
 mm2 = U.create("月資料", "none", ["rev:營收"])["id"]
 mp = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "next_day"}})
@@ -308,11 +332,24 @@ col = drop("ud_col00002.csv", "d,v,pub\n2026-11-01,1,2026-11-02 08:00\n")
 mp = mapfile("ud_col00002", {"date_col": "d", "fields": {"v": "v"}, "known_at": {"rule": "column", "column": "pub"}})
 check(U.plan(cc, col, mp)["confirm_column"] and raises("CONFIRM_COLUMN", U.apply, cc, col, mp, "form"),
       "P3: the file's own time column needs the user's confirmation before apply")
+mix = drop("ud_mix00001.csv", "d,v,pub\n2026-11-01,1,2026-11-02 08:00\n2026-11-02,2,2026-11-02\n2026-11-03,3,2026-11-03 18:00\n")
+mp = mapfile("ud_mix00001", {"date_col": "d", "fields": {"v": "v"}, "known_at": {"rule": "column", "column": "pub"}})
+p = U.plan(cc, mix, mp, publish="0")
+U.apply(cc, mix, mp, "form", expect=p["hash"], confirm_column=True, publish="0")
+r2 = U.latest_versions(rows(cc))["2026-11-02"]
+check(r2["assumed"] and r2["known_at"] == "2026-11-03T00:00:00+08:00" and not U.latest_versions(rows(cc))["2026-11-03"]["assumed"],
+      "P3: a row whose time column has no time of day (00:00) falls back to the day after; rows with a real time keep it")
 import pyarrow as pa
 import pyarrow.parquet as pq
 longp = INB / "ud_lng00001.parquet"
 pq.write_table(pa.table({"d": pa.array(["2026-11-01"] * 1000), "v": pa.array(["x" * 1000] * 1000)}), longp, use_dictionary=True)
 check(raises("TOO_BIG", U.inspect, longp) and not longp.exists(), "S3: a parquet whose text cells expand (1,000-character values) → refused before materialising")
+nest = INB / "ud_nst00001.parquet"
+pq.write_table(pa.table({"d": pa.array(["2026-11-01"] * 10), "v": pa.array([[1] * 1000] * 10, type=pa.list_(pa.int64()))}), nest)
+check(raises("UNREADABLE", U.inspect, nest) and not nest.exists(), "S3: a parquet with a nested (list) column → refused from the schema, deleted")
+strct = INB / "ud_nst00002.parquet"
+pq.write_table(pa.table({"d": pa.array(["2026-11-01"]), "v": pa.array([{"a": 1}])}), strct)
+check(raises("UNREADABLE", U.inspect, strct), "S3: a struct column → refused")
 okp = INB / "ud_okp00001.parquet"
 pq.write_table(pa.table({"d": pa.array(["2026-10-20", "2026-10-21", "2026-10-22"]), "v": pa.array([1.0, 2.0, 3.0])}), okp, use_dictionary=True)
 info = U.inspect(okp)

@@ -4232,6 +4232,8 @@ const STRINGS = {
     "priv.c.feat.16": "Data page: adding, backfill results and stale-data notices, never names or values",
     "ud.back": "Back",
     "ud.gone": "This data was deleted",
+    "ud.h.nowK": "Known from today",
+    "ud.h.nowV": "{n} rows dated after this data was created",
   },
   zh: {
     "cn.h": "連接你的 Agent",
@@ -8460,5 +8462,7 @@ const STRINGS = {
     "priv.c.feat.16": "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值",
     "ud.back": "上一步",
     "ud.gone": "這筆資料已經刪掉了",
+    "ud.h.nowK": "當成今天才知道",
+    "ud.h.nowV": "{n} 筆，建立這筆資料之後的日期",
   },
 };

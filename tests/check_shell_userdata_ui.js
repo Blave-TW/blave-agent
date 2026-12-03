@@ -36,6 +36,7 @@ ok("發布延遲那一題:不預選(第一個選項是停用的「請選擇」)�
 ok("補歷史:框只畫主行程重算的摘要(udPlan);檢查用的那一輪另開一條對話、送完切回原本那條;關框停掉那一輪並刪檔",
   /csStartNew\(\{ force: true, quiet: true \}\)/.test(src) && /tabShow\(prev\)/.test(src) && /csStopOne\(m\.turn\.sid\)/.test(src) && /window\.blave\.udDiscard\(m\.file\)/.test(src)
   && /r = await window\.blave\.udPlan\(m\.id, m\.file, m\.publish != null \? \{ publish: m\.publish \} : \{\}\)/.test(src) && /expect: m\.plan\.hash/.test(src) && !/udAnswer/.test(src) && !/udPlan[^\n]*map\.json/.test(src) && /\["ud\.msgCheck", "ud\.msgCheckLabel", "ud\.msgCheckTitle"\]/.test(app));
+ok("補歷史摘要 B1:建立之後的日期算存檔當下,有這種列時照實寫出筆數", /if \(P\.now_count\) row\(t\("ud\.h\.nowK"\), t\("ud\.h\.nowV", \{ n: String\(P\.now_count\) \}\)\);/.test(src));
 ok("對不上不用紅字:實心給「改了再檢查」、「照樣補進去」描邊", /udBtn\("btn-out", t\("ud\.h\.force"\)[^\n]*udBtn\("btn-fill", t\("ud\.h\.recheck"\)/.test(src) && !/ud\.h\.forceNote"\)[^\n]*ud-err/.test(src));
 ok("刪除:按下當下先查;下單中或讀不到設定 → 告知框(單鈕、標題寫結果、「到策略組合」在框腳左邊);其餘 → 確認框點名用到的策略",
   /b = await window\.blave\.udBlockers\(D\.id\)/.test(src) && /title: t\("ud\.del\.blockT"[\s\S]{0,300}single: true[\s\S]{0,200}link: b\.state === "live" \? \{ label: t\("ud\.del\.toPo"\)/.test(src)

@@ -32,9 +32,10 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
     && !U.freshness({ freq: "daily" }, null, "2026-12-03").stale);
   t("發布延遲:新開一筆、第一筆填今天 → 不問", !U.needsPublish({ freq: "daily" }, [], ["2026-12-03"], "2026-12-03"));
   t("發布延遲:第一筆是過去日期 → 問", U.needsPublish({ freq: "daily" }, [], ["2026-11-01"], "2026-12-03"));
-  t("發布延遲:往後接(全比最新新)→ 不問;每天、≥3 個日期的補登 → 不問",
-    !U.needsPublish({ freq: "daily" }, ["2026-11-01"], ["2026-11-20", "2026-12-01"], "2026-12-03")
+  t("發布延遲:建立之後的日期(B1)→ 不問;每天、≥3 個日期的補登 → 不問",
+    !U.needsPublish({ freq: "daily" }, ["2026-11-01"], ["2026-11-20", "2026-12-01"], "2026-11-01")
     && !U.needsPublish({ freq: "daily" }, ["2026-11-10", "2026-11-11", "2026-11-12"], ["2026-11-09"], "2026-12-03"));
+  t("發布延遲 B1:照時間順序補舊資料(比最新一列新、但早於建立那天)→ 問", U.needsPublish({ freq: "none" }, ["2020-01-31"], ["2020-02-29"], "2026-12-03"));
   t("發布延遲:貼上月資料、每週的補登 → 問", U.needsPublish({ freq: "none" }, [], ["2026-08-01", "2026-09-01", "2026-10-01"], "2026-12-03")
     && U.needsPublish({ freq: "weekly" }, ["2026-12-03", "2026-11-26", "2026-11-19"], ["2026-11-12"], "2026-12-03"));
   t("貼上 TSV:表頭略過、斜線日期補零、千分位拿掉、壞列計數", (() => { const p = U.parsePaste("日期\t分數\n2026/1/5\t1,234\n2026-01-06\t7\nxx\t1\n"); return p.rows.length === 2 && p.rows[0].date === "2026-01-05" && p.rows[0].values[0] === "1234" && p.bad === 1; })());
@@ -62,8 +63,10 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   let L = ud.list();
   const me = L.sets.find((s) => s.id === c.id);
   t("清單:最新一筆 12/01、今天 12/03 → 過期 n=2", me && me.latest.date === "2026-12-01" && me.stale && me.n === 2);
-  const a = await ud.add({ id: c.id, rows: [{ date: "2026-12-02", values: { f1: "12" } }] });
-  t("加一筆:往後接,寫進去", a.ok);
+  const a0 = await ud.add({ id: c.id, rows: [{ date: "2026-12-02", values: { f1: "12" } }] });
+  t("加一筆 B1:早於建立那天、不到 3 個日期 → NEED_PUBLISH(要問,不預選)", !a0.ok && a0.error === "NEED_PUBLISH" && ud.needsPublish({ id: c.id, dates: ["2026-12-02"] }));
+  const a = await ud.add({ id: c.id, rows: [{ date: "2026-12-02", values: { f1: "12" } }], publish: 0 });
+  t("加一筆:答了延遲就寫進去", a.ok);
   const a2 = await ud.add({ id: c.id, rows: [{ date: "2026-12-01", values: { f1: "11" } }] });
   t("改一筆:新增一個版本", a2.ok);
   const D = ud.detail(c.id);
@@ -112,6 +115,13 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   t("M1:不在選項裡的延遲 → BAD_ARGS", (await ud.plan(mc.id, ib3.file, { publish: 3 })).error === "BAD_ARGS");
   const ap3 = await ud.apply(mc.id, ib3.file, { expect: ans.hash, publish: 30 });
   t("M1:照答案寫進去(2026-01 在 2026-03-03 才知道)", ap3.ok && ap3.added === 3 && ud.detail(mc.id).rows.find((r) => r.date === "2026-01-01").known_at.startsWith("2026-03-03"));
+  const ib4 = ud.inbound({ ext: "csv", data: Buffer.from("d,v\n2026-11-01,1\n").toString("base64") });
+  fs.writeFileSync(path.join(WS, "tmp", "inbound", ib4.file.replace(".csv", ".map.json")), JSON.stringify({ date_col: "d", fields: { v: "f1" }, known_at: { rule: "next_day" } }));
+  fs.writeFileSync(path.join(WS, "tmp", "inbound", ib4.file), "d,v\n2026-11-01,999\n");
+  const ch = await ud.plan(c.id, ib4.file);
+  t("P3:上傳之後資料檔被改寫(sha256 跟外殼寫入時不同)→ CHANGED,當下刪檔", !ch.ok && ch.error === "CHANGED" && !ud.hasFile(ib4.file));
+  fs.writeFileSync(path.join(WS, "tmp", "inbound", "ud_aaaaaaaaaaaa.csv"), "d,v\n2026-11-01,1\n");
+  t("P3:不是這個行程寫進去的檔 → CHANGED", (await ud.plan(c.id, "ud_aaaaaaaaaaaa.csv")).error === "CHANGED");
   const ib2 = ud.inbound({ ext: "csv", data: Buffer.from("d,v\n2026-11-01,1\n").toString("base64") });
   fs.writeFileSync(path.join(WS, "tmp", "inbound", ib2.file.replace(".csv", ".map.json")), "{}");
   t("關框:檔案與 map 當下刪掉", ud.discard(ib2.file) && !ud.hasFile(ib2.file) && !ud.hasMap(ib2.file));

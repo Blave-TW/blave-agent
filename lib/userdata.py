@@ -7,10 +7,11 @@ attach it with `lib.data.align_userdata`; nothing else reads or writes these fil
 app reads them to draw its pages).
 
 When a row is known (`known_at`, always tz-aware, compared in UTC):
-  - a date after the series' latest one (incl. yesterday's value typed today), or today's date
-    on an empty series, or a changed value of a date that has one → the moment it is saved;
-  - a date before the latest one with no value yet, or a past date on an empty series → the day
-    after the date, 00:00 in the data's own tz (`assumed`); period data (dates more than a day
+  - a date on or after the day the data set was created (meta.created_at; incl. yesterday's value
+    typed today), or a changed value of a date that has one → the moment it is saved: the series
+    existed and live kept using the older value until then;
+  - a date before the data set was created (history typed in or backfilled) → the day after the
+    date, 00:00 in the data's own tz (`assumed`); period data (dates more than a day
     apart), fewer than 3 dates, or a weekly series instead need the user's answer to "how long
     after the period ends is it published" (`--publish month+15`): period start + one period +
     that many days. A date is read as its period's START — reading an end date as a start only
@@ -380,6 +381,21 @@ def _day(s):
         _err("BAD_DATE", f"date {str(s)[:20]!r} is not a calendar date")
 
 
+def _born_day(meta, tz):
+    """The day this data set was created, in its own tz (Wei 12-03, audit B1): the line between
+    "filled in later" (a date on or after it: the series existed and live used the older value
+    until the save) and "history typed in" (a date before it: assumed known the day after, or
+    after the user's publication lag)."""
+    try:
+        return _parse_known(meta["created_at"]).astimezone(_zone(tz)).date()
+    except Exception:
+        return _now(tz).date()   # a meta without created_at: every past date counts as history
+
+
+def _kind_for(day, born):
+    return "save" if day >= born else "assume"
+
+
 def _source():
     return "chat" if os.environ.get("BLAVE_TURN_ID") else "form"
 
@@ -425,17 +441,11 @@ def add_rows(data_id, entries, source=None, publish=None):
             clean[day.isoformat()] = vals
         rows = read_rows(data_id)
         have = latest_versions(rows)
-        latest = max((_date.fromisoformat(k) for k in have), default=None)
+        born = _born_day(meta, tz)
         plan = []
         for ds, vals in sorted(clean.items()):
-            day = _date.fromisoformat(ds)
             prev = have.get(ds)
-            if prev is not None:
-                kind = "revise"
-            elif latest is None:
-                kind = "save" if day == today else "assume"
-            else:
-                kind = "save" if day > latest else "assume"
+            kind = "revise" if prev is not None else _kind_for(_date.fromisoformat(ds), born)
             plan.append((ds, vals, prev, kind))
         if any(k == "assume" for *_, k in plan) and pub is None and \
                 needs_publish(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]):
@@ -579,8 +589,17 @@ def _load_table(full, raw=None):
             md = pf.metadata
             n, c = md.num_rows, md.num_columns
             size = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
+            flat = (pa.types.is_integer, pa.types.is_floating, pa.types.is_decimal, pa.types.is_boolean, pa.types.is_null,
+                    pa.types.is_string, pa.types.is_large_string, pa.types.is_binary, pa.types.is_large_binary,
+                    pa.types.is_fixed_size_binary, pa.types.is_date, pa.types.is_timestamp, pa.types.is_time)
+            for f in pf.schema_arrow:   # list / struct / map columns expand far past their metadata size (audit S3)
+                ft = f.type.value_type if pa.types.is_dictionary(f.type) else f.type
+                if not any(test(ft) for test in flat):
+                    _err("UNREADABLE", "the parquet file has nested columns — only plain columns of dates and numbers")
+                if pa.types.is_fixed_size_binary(ft) and ft.byte_width > MAX_CELL:
+                    _err("TOO_BIG", "a text cell is too long for a date or a number")
             texts = [f.name for f in pf.schema_arrow if pa.types.is_string(f.type) or pa.types.is_large_string(f.type)
-                     or pa.types.is_binary(f.type)]
+                     or pa.types.is_binary(f.type) or pa.types.is_large_binary(f.type)]
         except UserDataError:
             raise
         except Exception:
@@ -768,7 +787,7 @@ def _plan(data_id, file_path, map_path, publish=None):
         col_known = when.dt.tz_localize(_zone(tz)) if when.dt.tz is None else when.dt.tz_convert(_zone(tz))
     rows = read_rows(data_id)
     have = latest_versions(rows)
-    latest = max((_date.fromisoformat(k) for k in have), default=None)
+    born = _born_day(meta, tz)
     overlap, differ = 0, []
     adds = []
     for ds, (i, v) in sorted(file_rows.items()):
@@ -785,15 +804,18 @@ def _plan(data_id, file_path, map_path, publish=None):
             if pd.isna(k):
                 _err("BAD_KNOWN", f"the time column is empty on {ds}")
             k = k.to_pydatetime().replace(microsecond=0)
+            if (k.hour, k.minute, k.second) == (0, 0, 0):
+                adds.append((ds, v, None, True))      # no time of day on this row: a date, not a publication time
+                continue
             if k < _midnight(day, tz):
                 _err("BAD_KNOWN", f"the time column says {ds} was known before that day began")
             if k > now:
                 _err("BAD_KNOWN", f"the time column is in the future on {ds}")
             adds.append((ds, v, k, False))
-        elif latest is not None and day > latest or latest is None and day == today:
-            adds.append((ds, v, now, False))          # extends the series: live had it only from now
+        elif _kind_for(day, born) == "save":
+            adds.append((ds, v, now, False))          # on or after the data set's creation: live had it only from now
         else:
-            adds.append((ds, v, None, True))          # assumed: filled in below
+            adds.append((ds, v, None, True))          # before it: assumed, filled in below
     ask = None
     all_dates = [_date.fromisoformat(x) for x in list(have) + list(file_rows)]
     if any(a[3] for a in adds) and pub_in is None and needs_publish(meta, all_dates):
@@ -830,6 +852,7 @@ def plan(data_id, file_path, map_path, publish=None):
             "overlap": p["overlap"], "differ_count": len(p["differ"]), "differ": p["differ"][:5],
             "known_rule": rule, "assumed_count": sum(1 for a in adds if a[3]),
             "confirm_column": p["rule"]["rule"] == "column", "skipped_no_date": p["skipped_no_date"],
+            "now_count": sum(1 for a in adds if not a[3] and p["rule"]["rule"] != "column"),
             "skipped_future": p["skipped_future"], "file_gap_days": _median_gap([_date.fromisoformat(a[0]) for a in adds])}
 
 

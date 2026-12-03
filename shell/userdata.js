@@ -65,7 +65,7 @@ function rowTag(r, versions, tzOffsetMin, first) {
   return null;
 }
 /* 這次寫入會不會有列套用「隔天」假設、而且要先問發布延遲(同 lib/userdata.py add_rows / needs_publish;spec §5、12-03 主 session 裁定):
-   只有會被套假設的列(插在最新一列之前的空日期、空序列的過去日期)才問;那時期間資料(間距中位數 > 1 天)、不到 3 個日期、或每週的 → 問 */
+   只有會被套假設的列(早於這筆資料建立那天、還沒有值的日期)才問;那時期間資料(間距中位數 > 1 天)、不到 3 個日期、或每週的 → 問 */
 function medianGap(days) {
   const ds = [...new Set(days)].map(dayNum).sort((a, b) => a - b), g = [];
   for (let i = 1; i < ds.length; i++) g.push(ds[i] - ds[i - 1]);
@@ -73,9 +73,10 @@ function medianGap(days) {
   g.sort((a, b) => a - b); const k = g.length >> 1;
   return g.length % 2 ? g[k] : (g[k - 1] + g[k]) / 2;
 }
-function needsPublish(meta, haveDates, newDates, today) {
-  const have = new Set(haveDates), latest = haveDates.length ? haveDates.reduce((a, b) => (a > b ? a : b)) : null;
-  const assumes = newDates.some((d) => !have.has(d) && (latest ? d < latest : d < today));
+function needsPublish(meta, haveDates, newDates, born) {
+  // 會套假設的 = 還沒有值、而且早於這筆資料建立那天的日期(B1,Wei 12-03;同 lib/userdata.py _kind_for)
+  const have = new Set(haveDates);
+  const assumes = newDates.some((d) => !have.has(d) && d < born);
   if (!assumes) return false;
   const all = haveDates.concat(newDates), gap = medianGap(all);
   return meta.freq === "weekly" || new Set(all).size < 3 || gap === null || gap > 1;
@@ -120,6 +121,10 @@ function createUserData(opts) {
   const now = opts.now || (() => Date.now());
   const base = () => path.join(opts.ws, "userdata");
   const inbound = () => path.join(opts.ws, "tmp", "inbound");
+  // 這個行程自己寫進 tmp/inbound/ 的檔 → sha256:plan／apply 前比對,agent 在上傳到摘要之間改寫資料檔也擋得到(稽核 S1 建議)
+  const written = new Map();
+  const sha = (p) => { try { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); } catch (_) { return null; } };
+  const untouched = (file, p) => written.has(file) && sha(p) === written.get(file);
 
   function readCapped(p, cap) {
     const st = fs.lstatSync(p);
@@ -210,6 +215,7 @@ function createUserData(opts) {
   function discard(file) {
     const p = inboundPath(file); if (!p) return false;
     for (const f of [p, p.replace(/\.(csv|txt|parquet)$/, ".map.json")]) { try { fs.unlinkSync(f); } catch (_) { /* 本來就沒有 */ } }
+    written.delete(file);
     return true;
   }
 
@@ -305,10 +311,14 @@ function createUserData(opts) {
     needsPublish(input) {
       const i = input && typeof input === "object" ? input : {};
       const meta = { freq: FREQS.includes(i.freq) ? i.freq : "none" };
-      let have = [], tz = "Asia/Taipei";
-      if (i.id) { const s = readSet(i.id); if (!s || s.broken) return false; meta.freq = s.meta.freq; tz = s.meta.tz; have = [...latestVersions(s.rows).keys()]; }
+      let have = [], tz = "Asia/Taipei", born = null;
+      if (i.id) {
+        const s = readSet(i.id); if (!s || s.broken) return false;
+        meta.freq = s.meta.freq; tz = s.meta.tz; have = [...latestVersions(s.rows).keys()];
+        const c = Date.parse(s.meta.created_at || ""); if (isFinite(c)) born = dayIn(tz, c);
+      }
       const dates = Array.isArray(i.dates) ? i.dates.filter((d) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).slice(0, 500000) : [];
-      return needsPublish(meta, have, dates, dayIn(tz, now()));
+      return needsPublish(meta, have, dates, born || dayIn(tz, now()));   // 新開一筆:建立那天就是今天
     },
     blockers(id) {
       if (!ID_RE.test(id)) return { ok: false, error: "BAD_ARGS" };
@@ -342,6 +352,7 @@ function createUserData(opts) {
       if (!dir) return { ok: false, error: "SAVE_FAILED" };
       const file = "ud_" + crypto.randomBytes(9).toString("base64").replace(/[^a-z0-9]/gi, "").toLowerCase().padEnd(12, "0").slice(0, 12) + "." + ext;
       try { fs.writeFileSync(path.join(dir, file), bytes, { flag: "wx" }); } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }
+      written.set(file, crypto.createHash("sha256").update(bytes).digest("hex"));
       return { ok: true, file };
     },
     hasMap(file) { const p = inboundPath(file); if (!p) return false; try { return fs.lstatSync(p.replace(/\.(csv|txt|parquet)$/, ".map.json")).isFile(); } catch (_) { return false; } },
@@ -352,18 +363,21 @@ function createUserData(opts) {
       const p = inboundPath(file); if (!p || !ID_RE.test(id)) return { ok: false, error: "BAD_ARGS" };
       const x = o && typeof o === "object" ? o : {};
       if (x.publish != null && !LAGS.includes(x.publish)) return { ok: false, error: "BAD_ARGS" };
+      if (!untouched(file, p)) { discard(file); return { ok: false, error: "CHANGED" }; }   // 不是這個行程寫的那份(或被改過)
       const r = await call(["plan", id, p, p.replace(/\.(csv|txt|parquet)$/, ".map.json"), ...(x.publish != null ? ["--publish", String(x.publish)] : [])]);
       return r.ok ? r : slim(r);
     },
     async apply(id, file, o) {
       const p = inboundPath(file); if (!p || !ID_RE.test(id)) return { ok: false, error: "BAD_ARGS" };
       const x = o && typeof o === "object" ? o : {};
+      if (!untouched(file, p)) { discard(file); return { ok: false, error: "CHANGED" }; }
       const args = ["apply", id, p, p.replace(/\.(csv|txt|parquet)$/, ".map.json"), "--source", "form"];
       if (x.forced === true) args.push("--forced");
       if (x.confirmColumn === true) args.push("--confirm-column");
       if (typeof x.expect === "string" && /^[0-9a-f]{64}$/.test(x.expect)) args.push("--expect", x.expect); else return { ok: false, error: "BAD_ARGS" };
       if (x.publish != null) { if (!LAGS.includes(x.publish)) return { ok: false, error: "BAD_ARGS" }; args.push("--publish", String(x.publish)); }
       const r = await call(args);
+      if (r.ok) written.delete(file);   // 寫完 lib 已刪檔
       return r.ok ? r : slim(r);
     },
     discard,
