@@ -174,15 +174,37 @@ function trSpBooting(r, id, nowMs) {
 function trPresHeldRun(state, r) { return state === "running" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president"); }
 /* 統一下單程式剛起來(worker ok、或 wanted 著還在 running)、帳戶讀取器還沒讀到它之後的那一輪(account.read_at 早於那一刻、或還沒有 account):
    這時掛著的是上一輪的舊失敗,不是串接失敗(10-13 乾淨機模擬 發現 2:開通成功回到頁面頭幾秒紅字「串接失敗」)。
-   超過 TR_PRES_BOOT_MS 還沒讀到就照舊講失敗;worker 明確失敗(status failed)不走這裡 */
-const TR_PRES_BOOT_MS = 60000;
+   超過 TR_PRES_BOOT_MS 還沒讀到就照舊講失敗;worker 明確失敗(status failed)不走這裡。
+   重開之後(電腦或 Blave):ok_at 是當初開通那一刻,不動;改看 trTwRestarting。
+   TR_PRES_BOOT_MS = 主行程補交憑證 5 ＋ 登入鎖 LOGIN_LOCK_WAIT_S 75(對帳器可能同時在登入)＋ 登入 LOGIN_TIMEOUT_S 30
+   ＋ 讀帳 45(= runtime PROBE_TIMEOUT_S 150 一次登入加讀帳的上限,扣掉前兩項)＋ local_tick 1 ＋ 帳戶讀取 kick 2 = 158 秒。
+   BUSY、限流各少寫一圈,都不多留:鎖的持有者最久 2×LOGIN_TIMEOUT_S,比 75 短;快照過舊要 300 秒,重開前那一支的每分鐘限流早就過了 */
+const TR_PRES_BOOT_MS = 158000;
 function trPresBooting(r, nowMs) {
   const c = r && r.president_connect, w = c && typeof c === "object" ? c.worker : null;
   if (!w || typeof w !== "object") return false;
+  if (!trPresLoginHeld(r, "president") && trTwRestarting(r, "president", w, r.president_local, nowMs, TR_PRES_BOOT_MS)) return true;
   const since = w.status === "ok" ? w.ok_at : w.status === "running" && w.wanted === true ? w.at : null;
   if (typeof since !== "number" || nowMs - since * 1000 > TR_PRES_BOOT_MS) return false;
   const readAt = r.account && typeof r.account.read_at === "number" ? r.account.read_at : 0;
   return readAt < since;
+}
+/* 群益只有重開這一種:開通中那段是 trCaplWip。
+   TR_CAPL_BOOT_MS = 主行程補交 5 ＋ worker 寫出第一份快照 START_TIMEOUT_S 150(runtime capital_local;登入沒有自己的上限)＋ local_tick 1 ＋ kick 2 = 158 秒 */
+const TR_CAPL_BOOT_MS = 158000;
+function trCaplBooting(r, nowMs) {
+  const l = r && r.capital_local_connect, w = l && typeof l === "object" ? l.worker : null;
+  return !!w && typeof w === "object" && trTwRestarting(r, "capital", w, r.capital_local, nowMs, TR_CAPL_BOOT_MS);
+}
+/* 統一、群益重開之後、worker 還沒寫出新快照:帳戶讀到的是上次留下的舊快照(同 trSpBooting)。起點 = 這支 worker 起來的時間(runtime
+   local_info 的 worker_started_at),還沒起或舊 runtime 不帶就從畫面載入(TR_SP_T0)算。只認舊快照那一種原文:worker 自己寫出的失敗
+   要照講。沒寫過好快照就連續重生的,起點由 runtime 留在第一次。只有這台電腦的回報帶 *_local */
+const TR_TW_DOWN_RE = /^(?:president|capital) snapshot (?:stale|missing)/;
+function trTwRestarting(r, id, w, loc, nowMs, bootMs) {
+  const e = loc && typeof loc === "object" && w.status === "ok" && w.wanted === true ? trLiveEntry(r, id) : null;
+  if (!e || e.ok || !TR_TW_DOWN_RE.test(trAcctErr(e.error).msg)) return false;
+  const since = loc.worker_running === true && typeof loc.worker_started_at === "number" ? loc.worker_started_at * 1000 : TR_SP_T0;
+  return nowMs - since < bootMs;
 }
 /* 台指期實盤行情來源那一句(設計 spec desktop-live-source-line;lib/data 在每次 live tick 寫 state/twfutures_live_source.json,reporter 原樣帶出)。
    統一、群益同一句,券商名照綁的那家(broker = 這台綁的台灣期貨券商)。
@@ -213,7 +235,7 @@ function trAcctErr(err) {
   const m = /^([a-z_]+):\s*(.*)$/i.exec(String(err || ""));
   return m ? { stage: m[1], msg: m[2] } : { stage: "—", msg: String(err || "") };
 }
-function trFailedIds(r) { return trVenueIds(r).filter((id) => { const e = trLiveEntry(r, id); return !!e && !e.ok && !trPosPending(e) && !trCapWip(r, id) && !trPresWip(r, id) && !(typeof trSpWip === "function" && trSpWip(r, id)) && !(typeof trSpRetryAt === "function" && trSpRetryAt(r, id) !== null) && !(id === "president" && trPresBooting(r, Date.now())) && !(typeof trSpBooting === "function" && trSpBooting(r, id, Date.now())); }); }
+function trFailedIds(r) { return trVenueIds(r).filter((id) => { const e = trLiveEntry(r, id); return !!e && !e.ok && !trPosPending(e) && !trCapWip(r, id) && !trPresWip(r, id) && !(typeof trSpWip === "function" && trSpWip(r, id)) && !(typeof trSpRetryAt === "function" && trSpRetryAt(r, id) !== null) && !(id === "president" && trPresBooting(r, Date.now())) && !(id === "capital" && trCaplBooting(r, Date.now())) && !(typeof trSpBooting === "function" && trSpBooting(r, id, Date.now())); }); }
 /* 綁著的只有開通中的統一、對帳器也沒在跑 = 開通還沒做完(0.1.18 Wei 實測:存了帳密、憑證 ok、probe 還在跑,頁面就講
    「串接失敗 · 已暫停 · Blave 重開過」)。對帳器在跑的不算:開通過、之後 worker 才失敗的那種照一般狀態機走,暫停鈕要在。
    機器重開相關的兩態(停著 / 沒停住)一律優先於 setup:那是真錢警示,開通中也不能藏。
@@ -2520,8 +2542,8 @@ function trStateParts(state) {
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
   // 在跑、統一有口在倉(只在這台電腦、Windows):同一句尾接「電腦保持清醒」——設計師裁定 A,不另立橫幅、不講「不會平倉」
   else if (!trNoAmounts(r) && TR.env === "local" && window.blave.platform === "win32") { const lots = presHeldLots(r); if (lots > 0) p.tail = t("tr.presAwake", { n: lots }); }
-  // 統一下單程式剛起來、第一筆帳戶回報還沒回來:中性句,不講失敗也不講「尚未啟動」(讀到帳戶或 60 秒後照舊;對帳器自己掛了的照講)
-  if (state === "dead" && trDeadKind(r) !== "died" && trPresBooting(r, Date.now())) return P(t("tr.presBooting"), t("tr.presBooting"));   // 頂列同一句,標題下去掉後沒字(設計落地稽核 M1;Wei 裁定用 tr.presBooting)
+  // 統一、群益下單程式剛起來、第一筆帳戶回報還沒回來:中性句,不講失敗也不講「尚未啟動」(讀到帳戶或寬限過後照舊;對帳器自己掛了的照講)
+  if (state === "dead" && trDeadKind(r) !== "died" && (trPresBooting(r, Date.now()) || trCaplBooting(r, Date.now()))) return P(t("tr.presBooting"), t("tr.presBooting"));   // 頂列同一句,標題下去掉後沒字(設計落地稽核 M1;Wei 裁定用 tr.presBooting)
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
   const bad = trFailedIds(r).length > 0 || trKeyBad(TR.env);
@@ -5467,8 +5489,8 @@ function trPaintHist() {
 function trPaintSet() {
   const box = $("tr-set"), r = trReport(), id = trVenueId(), ro = TR.env === "cloud";
   // 統一下單程式剛起來那幾秒:上一輪的舊失敗當「還沒讀過」畫(圓環 + 串接中…),同標題下那一行不講失敗
-  // 永豐同理(trSpBooting):重開後 worker 還沒寫出新快照
-  const e = id && !(!ro && id === "president" && trPresBooting(r, Date.now())) && !(!ro && trSpBooting(r, id, Date.now())) ? trLiveEntry(r, id) : null;
+  // 群益、永豐同理(trCaplBooting／trSpBooting):重開後 worker 還沒寫出新快照
+  const e = id && !(!ro && id === "president" && trPresBooting(r, Date.now())) && !(!ro && id === CAPITAL && trCaplBooting(r, Date.now())) && !(!ro && trSpBooting(r, id, Date.now())) ? trLiveEntry(r, id) : null;
   const bn = !ro && id === BINANCE ? CXF.bn : null;   // Binance 金鑰重查的結果(主行程 binance_link 的 state;只有這台電腦)
   // 雲端:按過重新測試 / 解除之後,那一列灰字「已送出,等回報」直到報告跟上(帳戶讀取時間比送出新 / 這一家消失)
   const pend = ro && TR.cxPend ? TR.cxPend : null;
@@ -5569,6 +5591,8 @@ function trPaintSet() {
     else if (trErrToken(ae.msg) === "okx_account_mode") box.appendChild(errLine(t("cx.err.okxMode")));
     // 永豐:原文是 lib 的工程英文(快照過舊、get_equity 這類),換成白話一句
     else if (id === "sinopac") box.appendChild(errLine(t(spAcctErrKey(ae.msg, ro))));
+    // 停掉的(status failed)重開不會起來,出口是這一列的〔繼續〕
+    else if ((id === "president" || id === CAPITAL) && TR_TW_DOWN_RE.test(ae.msg)) box.appendChild(errLine(t(ro ? "tr.acct.twDownCloud" : caplStop || trPresStopped(r, id) ? "tr.acct.twStopped" : "tr.acct.twDown", { name: trVenueLabel(id, true) })));
     // 列上已有「串接失敗」記號與交易所名:這一行只留原因,有階段代碼才帶括號(設計稽核 desktop-10-08 #5)
     else box.appendChild(errLine(ae.stage === "—" ? ae.msg.slice(0, 200) : t("cx.fail", { stage: ae.stage, msg: ae.msg.slice(0, 200) })));
   }

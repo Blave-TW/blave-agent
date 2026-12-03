@@ -15,7 +15,7 @@ const PRES_HOTLINE = "(02) 8172-4668";
 const PRES_SCAN_MS = 3000;
 const PRES_NO_MOVE_MS = 90000;
 const PRES_STUCK_MS = 25 * 60 * 1000;
-const PRES_EQ_WAIT_MS = 60000;   // = trade.js TR_PRES_BOOT_MS
+const PRES_EQ_WAIT_MS = 158000;   // = trade.js TR_PRES_BOOT_MS
 // runtime president_connect.LOGIN_STATES 的值 → 畫面態(文案與雲端同一組 key;只有「主機」換成「這台電腦」)
 // 只用來顯示:哪一類都一樣停下來、不自動重試,用戶按「確認登入」才再試一次(Wei 10-07 MVP)
 const PRES_PROBE_VIEW = { password: "PASSWORD", unknown: "UNKNOWN", cert_mismatch: "CERT_MISMATCH", cert: "CERT",

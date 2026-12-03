@@ -352,6 +352,8 @@ class _LocalWorker:
         self.proc = None
         self.wanted = False
         self.respawn_at = None
+        self.started_at = None  # where the app's 「連接中…」 grace starts (epoch s): the spawn; kept across a run of silent crashes
+        self.kick_from = None   # this spawn, until its first good snapshot kicked the account read
         self.lock = threading.Lock()
 
     def running(self):
@@ -361,6 +363,7 @@ class _LocalWorker:
         with self.lock:
             self.wanted, self.respawn_at = True, None
             if not self.running():
+                self.kick_from = None  # asked for (not tick's respawn): a fresh grace
                 self._spawn()
 
     def _spawn(self):
@@ -378,6 +381,10 @@ class _LocalWorker:
         with atomic_file.open_append(p["log"]) as logf:
             self.proc = subprocess.Popen([sys.executable, p["worker"]], cwd=WORKSPACE, env=_child_env(),
                                          stdout=logf, stderr=logf, **cl._child_kw(stdin=subprocess.PIPE))
+        now = time.time()
+        if self.kick_from is None:  # a respawn with no good snapshot since keeps the grace's start
+            self.started_at = now
+        self.kick_from = now
         try:  # the pipe stays open: closing it is how stop() asks first
             self.proc.stdin.write((line + "\n").encode("utf-8"))
             self.proc.stdin.flush()
@@ -391,7 +398,7 @@ class _LocalWorker:
 
     def stop(self, why=""):
         with self.lock:
-            self.wanted, self.respawn_at = False, None
+            self.wanted, self.respawn_at, self.kick_from = False, None, None
             p, self.proc = self.proc, None
         if p is not None and p.poll() is None:
             try:
@@ -471,12 +478,37 @@ def local_tick():
         code = cc.pw_blocked()
         _update("worker", status="failed", error=f"LOGIN_FAILED:{cc.CODE_STATES.get(code, 'unknown')}", wanted=False)
     w.tick()
+    _kick_on_first_snapshot(w)
     _retry_purge(time.time())
 
 
+def _kick_on_first_snapshot(w):
+    """A worker started outside _start (the app re-sending the credentials after a restart, a
+    respawn): its first good snapshot kicks the account read once, like _start does, instead of
+    waiting up to local_daemon.ACCOUNT_EVERY_S. read_at is whole seconds: compared with the spawn's."""
+    since = getattr(w, "kick_from", None)
+    if not isinstance(since, (int, float)):
+        return
+    try:
+        s = atomic_file.load_json(_paths()["snapshot"], encoding="utf-8")
+    except (OSError, ValueError):
+        return
+    if not isinstance(s, dict) or s.get("ok") is not True:
+        return
+    read_at = s.get("read_at")
+    if isinstance(read_at, (int, float)) and read_at >= int(since):
+        w.kick_from = None
+        _ready()
+
+
 def local_info():
-    """The status doc's `capital_local` (the app reads whether it must re-send)."""
-    return {"secrets": _LOCAL["secrets"] is not None, "worker_running": _LOCAL["worker"].running()}
+    """The status doc's `capital_local` (the app reads whether it must re-send).
+    `worker_started_at`: the running worker's start (epoch s; a respawn after a silent crash keeps the
+    first one's), None when none runs."""
+    w = _LOCAL["worker"]
+    running = w.running()
+    return {"secrets": _LOCAL["secrets"] is not None, "worker_running": running,
+            "worker_started_at": getattr(w, "started_at", None) if running else None}
 
 
 def local_shutdown():
@@ -963,6 +995,7 @@ def _start(push):
     out, t0 = _paths()["snapshot"], time.time() - 2
     try:
         _LOCAL["worker"].start()
+        _LOCAL["worker"].kick_from = None  # the loop below kicks on the first good snapshot itself
         deadline = t0 + START_TIMEOUT_S
         while time.time() < deadline:
             # only the read is retried (missing, mid-replace, half-written): a fresh ok:false is the worker's answer

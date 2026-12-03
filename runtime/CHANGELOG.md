@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **重開後統一、群益帳戶列不再誤報串接失敗(`president_connect`／`capital_local`:`local_info` 加 `worker_started_at`、`local_tick` 看第一份好快照)**:重開電腦後 worker 還沒寫出新快照那段,帳戶讀到舊快照,畫面寫「串接失敗」＋lib 的工程英文。外殼改從這支 worker 起來的時間算寬限(沒在跑是 `null`;舊外殼不讀,行為照舊);沒寫過好快照就連續自動重生的不重新起算,寫過好快照、補交憑證或停再開才重算。worker 不是由開通那條路拉起的(補交憑證、自動重生),第一份 `ok: true` 且 `read_at` 不早於這次啟動的快照叫一次 `_ready()`,不用等下一輪帳戶讀取的 60 秒。測試 `tests/check_president_local_ready.py`、`tests/check_capital_local_ready.py`、`tests/check_shell_tw_restart.js`。
+
 ## 1.1.184 — 2026-12-03(只讀的指令不再掛上別條對話的策略卡;讀後跑程式不漏卡)
 
 - **只讀的 shell 指令不再算「這一輪碰過那支策略」(`agent_turn._touched_strategies`)**:`cat`／`sed -n`／`grep`／`ls` 這類 `_bash_kind` 判成 files／docs／status 的指令不進 strategies chunk 的 `touched`。web 結果卡照 `touched` 認哪一條對話做的:兩條對話並行、一條改了策略,另一條只是讀過它,讀的那條也掛上「改了程式碼」或回測卡(電腦版 0.1.67 Wei 實測的同一個洞;電腦版那半在 `shell/renderer/results.js`)。寫檔、跑回測、`sed -i`、heredoc 寫檔、`cp` 照舊算。web 的還原鎖另外看工具摘要裡的路徑,一般讀取照樣上鎖;例外是策略名長到摘要被截斷(約 27 字以上)時,用 `cat` 這類指令只讀不再上 web 鎖,要等那一條真的動手改(Edit/Write)才鎖(稽核 B2,web 端補洞另議)。同一版另修 `_bash_kind` 只看第一段的舊誤判:指令頭是讀、後面才寫的(`cat a > S`、`cat S; mv x S`、`ls d && cp x S`、`| xargs sed -i`、`find -exec sed -i`／`-delete`、`awk -i inplace`、`&& git checkout -- S`、`| tee`)改判 `strategy_write`／`file_write`,不再報成「找檔案」、也不會從 `touched` 消失(稽核 B1)。測試 `tests/check_tool_kind.py`(舊碼紅;含變異測試)。隨下一版 runtime 帶。

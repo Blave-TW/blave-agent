@@ -449,7 +449,7 @@ ok("lib 的錯誤 token:[okx_account_mode] / [gateio_price_deviated] 認得出�
 { const f = src.slice(src.indexOf("function trOrderErrText("), src.indexOf("\n}\n", src.indexOf("function trOrderErrText(")));
   ok("拒單那一句:兩個 token 各有在地化的句子(表底紅字、灰字「上次」、總覽事件列都走 trOrderErrText)",
     /p\.kind === "okx_account_mode"\) return t\("tr\.err\.okxMode", \{ sym \}\)/.test(f) && /p\.kind === "gateio_price_deviated"\) return t\("tr\.err\.gateDeviated", \{ sym \}\)/.test(f));
-  ok("帳戶讀取失敗(設定分頁)帶 [okx_account_mode]:講怎麼改,不出 cx.fail 的原文", /else if \(trErrToken\(ae\.msg\) === "okx_account_mode"\) box\.appendChild\(errLine\(t\("cx\.err\.okxMode"\)\)\);\n\s*\/\/[^\n]*\n\s*else if \(id === "sinopac"\) box\.appendChild\(errLine\(t\(spAcctErrKey\(ae\.msg, ro\)\)\)\);\n\s*\/\/[^\n]*\n\s*else box\.appendChild\(errLine\(ae\.stage === "—" \? ae\.msg\.slice\(0, 200\) : t\("cx\.fail"/.test(src)); }
+  ok("帳戶讀取失敗(設定分頁)帶 [okx_account_mode]:講怎麼改,不出 cx.fail 的原文", /else if \(trErrToken\(ae\.msg\) === "okx_account_mode"\) box\.appendChild\(errLine\(t\("cx\.err\.okxMode"\)\)\);\n\s*\/\/[^\n]*\n\s*else if \(id === "sinopac"\) box\.appendChild\(errLine\(t\(spAcctErrKey\(ae\.msg, ro\)\)\)\);\n\s*\/\/[^\n]*\n\s*else if \(\(id === "president" \|\| id === CAPITAL\) && TR_TW_DOWN_RE\.test\(ae\.msg\)\) [^\n]*\n\s*\/\/[^\n]*\n\s*else box\.appendChild\(errLine\(ae\.stage === "—" \? ae\.msg\.slice\(0, 200\) : t\("cx\.fail"/.test(src)); }
 ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / 舊狀態檔 / 雲端沒有 daemon 區塊 = 你還沒按啟動", trDeadKind({ daemon: { reconciler: { wanted: true, running: false } } }) === "died" && trDeadKind({ daemon: { reconciler: { wanted: false } } }) === "off"
   && trDeadKind({ daemon: { reconciler: {} } }) === "off" && trDeadKind({ daemon: {} }) === "off" && trDeadKind({}) === "off" && trDeadKind(null) === "off" && trDeadKind({ daemon: { reconciler: { wanted: "true" } } }) === "off");
 { const S = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8"), html = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "index.html"), "utf8"), appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
@@ -1189,17 +1189,17 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("#7 字串:兩語都有、帶「設定」這個出口、不提「部位」", S7.zh["cx.failStopped"] === "串接失敗，下單程式沒在跑。到「設定」處理。"
         && /Settings/.test(S7.en["cx.failStopped"]) && !/部位|Positions/.test(S7.zh["cx.failStopped"] + S7.en["cx.failStopped"]));
       TR.st = C0({ gated: false }); }
-    { // 10-13 乾淨機模擬 發現 2:統一開通成功回到頁面、worker 剛起、帳戶讀取器還沒讀到它之後那一輪 → 中性句 tr.presBooting;60 秒沒回報或 worker 失敗照舊 cx.failStopped
+    { // 10-13 乾淨機模擬 發現 2:統一開通成功回到頁面、worker 剛起、帳戶讀取器還沒讀到它之後那一輪 → 中性句 tr.presBooting;TR_PRES_BOOT_MS 沒回報或 worker 失敗照舊 cx.failStopped
       const Vf = { president: { credentials: true, pair: true, order: true, account: true } }, now = Math.floor(Date.now() / 1000);
       const stale = { read_at: now - 40, venues: { president: { ok: false, error: { stage: "get_equity", msg: "no snapshot" } } } };
       const dead = (w, acct) => ({ alive: true, report: { venues: Vf, account: acct === undefined ? stale : acct, config: { amounts: {} }, halt: {}, president_connect: { worker: w },
         reconciler: { alive: false }, daemon: { reconciler: { running: false, wanted: false } } } });
-      const fresh = { status: "ok", ok_at: now - 5, wanted: true, at: now - 5 }, late = { status: "ok", ok_at: now - 90, wanted: true, at: now - 90 }, bad = { status: "failed", error: "WORKER_FAILED", ok_at: now - 5, at: now - 5 };
+      const fresh = { status: "ok", ok_at: now - 5, wanted: true, at: now - 5 }, late = { status: "ok", ok_at: now - TR_PRES_BOOT_MS / 1000 - 30, wanted: true, at: now - TR_PRES_BOOT_MS / 1000 - 30 }, bad = { status: "failed", error: "WORKER_FAILED", ok_at: now - 5, at: now - 5 };
       TR.env = "local";
       TR.st = dead(fresh); const booting = trStateText("dead"), bootShort = trShortState("dead");
       TR.st = dead(late); const tooLate = trStateText("dead");
       TR.st = dead(bad); const failed = trStateText("dead");
-      ok("統一 worker 剛起(<60s、帳戶回報還是上一輪的)= tr.presBooting、不列串接失敗、頂列短詞同一句 tr.presBooting、不帶失敗(0.1.61 M1);>60s 沒回報 = cx.failStopped;worker 失敗 = cx.failStopped",
+      ok("統一 worker 剛起(TR_PRES_BOOT_MS 內、帳戶回報還是上一輪的)= tr.presBooting、不列串接失敗、頂列短詞同一句 tr.presBooting、不帶失敗(0.1.61 M1);過了沒回報 = cx.failStopped;worker 失敗 = cx.failStopped",
         trExecState(dead(fresh)) === "dead" && booting === "tr.presBooting" && bootShort === "tr.presBooting" && trFailedIds(dead(fresh).report).length === 0
         && tooLate === "cx.failStopped" && failed === "cx.failStopped" && J(trFailedIds(dead(late).report)) === J(["president"]) && J(trFailedIds(dead(bad).report)) === J(["president"])
         && trPresBooting(dead(fresh).report, Date.now()) && !trPresBooting(dead(late).report, Date.now()) && !trPresBooting(dead(bad).report, Date.now()), J([booting, bootShort, tooLate, failed]));
@@ -1215,7 +1215,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("異常停止那一句的加重段:zh / en 的 tr.died、tr.diedZ 都以 tr.diedLead 開頭,trDiedCut 切出的就是它;頁首用 trDiedCut、不再找「 · 」",
           cuts.every(([k, n, head]) => n > 0 && head === S2[k.split(":")[0]]["tr.diedLead"]) && trDiedCut("下單程式在跑 · x", S2.zh["tr.diedLead"]) === -1
           && /const cutAt = [^\n]*\? trDiedCut\(vis, t\("tr\.diedLead"\)\) : -1;/.test(src) && !/cutAt = [^\n]*indexOf\(" · "\)/.test(src), J(cuts)); }
-      ok("設定 › 帳戶那一列:啟動中那幾秒把舊失敗當還沒讀過(e = null → 圓環 + 串接中…)", /const e = id && !\(!ro && id === "president" && trPresBooting\(r, Date\.now\(\)\)\) && !\(!ro && trSpBooting\(r, id, Date\.now\(\)\)\) \? trLiveEntry\(r, id\) : null;/.test(src));
+      ok("設定 › 帳戶那一列:啟動中那幾秒把舊失敗當還沒讀過(e = null → 圓環 + 串接中…)", /const e = id && !\(!ro && id === "president" && trPresBooting\(r, Date\.now\(\)\)\) && !\(!ro && id === CAPITAL && trCaplBooting\(r, Date\.now\(\)\)\) && !\(!ro && trSpBooting\(r, id, Date\.now\(\)\)\) \? trLiveEntry\(r, id\) : null;/.test(src));
       TR.env = "cloud"; TR.st = C0({ gated: false }); }
     ok("狀態行:可能仍在下單 + 紅字原因行;頂列短詞同一個詞;已按暫停後是「已暫停 · A」",
       trStateText("unconfirmed") === "tr.cloud.mayTrade · tr.cloud.restartUnconfirmed" && trShortState("unconfirmed") === "tr.cloud.mayTrade"
