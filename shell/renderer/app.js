@@ -1225,7 +1225,7 @@ function privPaint() {
   { const col = mk("div"); col.append(mk("h6", "", off ? t("priv.collect.hOff") : t("priv.collect.h")));
     PRIV_COLLECT.forEach(([gh, keys]) => {
       const g = mk("div", "priv-g"), ul = mk("ul"); g.append(mk("p", "priv-gh", t(gh)));
-      keys.forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);
+      keys.filter((k) => k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁:總開關關著不列
     });
     two.append(col); }
   box.append(two, mk("p", "priv-fine", off ? t("priv.kept") : t("priv.fine")));
@@ -5806,7 +5806,7 @@ function amPaint() {
   if (cd) set.setAttribute("aria-label", t("ws.settings") + sep + t("up.dot"));
   // 資料(接資料批 1;renderer/userdata.js):列尾「{n} 筆過期」做法同帳號與方案;頭像上不加點
   let udRow = null;
-  if (typeof udMenuRow === "function") {
+  if (typeof udMenuRow === "function" && udOn()) {   // 總開關關著(0.1.69)不出這一列
     const u = udMenuRow(); udRow = item("ud.nav", () => udMenuGo(), u.tail ? mk("span", "v", u.tail) : null);
     if (u.aria) udRow.setAttribute("aria-label", u.aria);
     if (u.current) udRow.setAttribute("aria-current", "page");

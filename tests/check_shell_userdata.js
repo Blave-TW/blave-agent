@@ -12,6 +12,8 @@ let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n);
 const WS = fs.mkdtempSync(path.join(process.env.SCRATCHPAD || os.tmpdir(), "blave-ud-"));
 fs.mkdirSync(path.join(WS, "lib"));
 for (const f of ["userdata.py", "winreplace.py"]) fs.copyFileSync(path.join(ROOT, "lib", f), path.join(WS, "lib", f));
+// 這支驗的是開著的行為:暫存那份 lib 的總開關翻開(出貨狀態是關的,tests/check_userdata.py 驗)
+{ const p = path.join(WS, "lib", "userdata.py"), s = fs.readFileSync(p, "utf8"); if (!/^ENABLED = False$/m.test(s)) throw new Error("lib/userdata.py 找不到 ENABLED = False"); fs.writeFileSync(p, s.replace(/^ENABLED = False$/m, "ENABLED = True")); }
 fs.writeFileSync(path.join(WS, "lib", "__init__.py"), "");
 const SDIR = path.join(WS, "strategies");
 const STRATS = [{ name: "boom", displayName: "景氣動能", dir: path.join(SDIR, "boom") }, { name: "other", displayName: "別的", dir: path.join(SDIR, "other") }];
@@ -154,7 +156,8 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   // ---- IPC 接線(main.js / preload.js)----
   const main = fs.readFileSync(path.join(ROOT, "shell", "main.js"), "utf8"), pre = fs.readFileSync(path.join(ROOT, "shell", "preload.js"), "utf8");
   const chans = ["ud-list", "ud-detail", "ud-create", "ud-add", "ud-needs-publish", "ud-blockers", "ud-remove", "ud-inbound", "ud-plan", "ud-apply", "ud-discard", "ud-has-map", "ud-snap", "ud-turn-rows", "ud-stale", "ud-trade-stale"];
-  t("IPC:每一支都走 handle()(只收自家頁面)、preload 有對應", chans.every((ch) => new RegExp(`handle\\("${ch}"`).test(main) && pre.includes(`"${ch}"`)));
+  t("IPC:每一支都走 udHandle → handle()(只收自家頁面;udHandle 是 0.1.69 總開關那一層)、preload 有對應", chans.every((ch) => new RegExp(`udHandle\\("${ch}"`).test(main) && pre.includes(`"${ch}"`))
+    && /const udHandle = \(channel, fn, denied\) => handle\(channel, \(\.\.\.a\) => \(USER_DATA_ON \? fn\(\.\.\.a\) : udOffReply\(denied\)\), denied\);/.test(main));
   t("IPC:沒有任何一支 ipcMain.handle 直接收 ud-*(繞過 fromOurPage)", !/ipcMain\.handle\("ud-/.test(main));
   t("IPC:答案不再寫回 map(ud-answer 拿掉);ud_fill_reject 只記白名單裡的拒收代號", !/ud-answer|udAnswer/.test(main + pre)
     && /const UD_REJECT = \["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"\];/.test(main) && /if \(!r\.ok && UD_REJECT\.includes\(r\.error\)\)/.test(main));

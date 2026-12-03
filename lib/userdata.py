@@ -67,6 +67,10 @@ MAX_PARQUET_RAW = 256 * 1024 * 1024  # parquet's own uncompressed size (row-grou
 MAX_CELL = 256                       # longest text cell kept (a date or a number never needs more)
 LOCK_WAIT_S = 10
 LOCAL_ONLY_MSG = "這份資料只在你的電腦上，雲端主機這版還不能用 (user data lives on the user's own computer only)"
+# Master switch: off until the desktop data page ships (desktop 0.1.70). Off = every write refuses with NOT_OPEN;
+# reads keep working (there is nothing to read). Turning it on = flip this and restore the reference sections.
+ENABLED = False
+NOT_OPEN_MSG = "這個功能還沒開放 (user data is not available yet: do not create or write user data, tell the user it is coming in a later version)"
 
 
 class UserDataNotHere(RuntimeError):
@@ -91,6 +95,8 @@ def _local_only():
 
 
 def _write_guard():
+    if not ENABLED:
+        _err("NOT_OPEN", NOT_OPEN_MSG)
     _local_only()
     if os.environ.get("BLAVE_SCHEDULED_RUN") == "1" or os.environ.get("BLAVE_SCHEDULED_JOB"):
         _err("SCHEDULED", "refused: a scheduled run never writes user data — only the user, in the app or in chat")
