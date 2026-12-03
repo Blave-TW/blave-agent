@@ -86,7 +86,9 @@ function screen(o) {
   const ev = [], went = [], store = {}, handlers = {};
   let reply = o.reply || (() => ({ ok: false }));
   const calls = [];
-  const sb = { console, document: doc, JSON, Date, Number, Math, Object, String, Array, isFinite, isNaN, Promise, Intl, Map, __PV: o.pv === undefined ? PV : o.pv,
+  // 畫面那一半的「現在」釘在 NOW:樣本的期限都照 NOW 寫,讀真的時鐘會隨日子過去換一則(failNoCardEarly 12/03 09:00 後變已到期)
+  const FixedDate = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW); } static now() { return NOW; } };
+  const sb = { console, document: doc, JSON, Date: FixedDate, Number, Math, Object, String, Array, isFinite, isNaN, Promise, Intl, Map, __PV: o.pv === undefined ? PV : o.pv,
     window: { blave: { planBanner: (force) => { calls.push(force); return Promise.resolve().then(() => reply(calls.length)); },
       onWindowActive: (fn) => { handlers.active = fn; }, onPlanBannerStale: (fn) => { handlers.stale = fn; }, openExternal: (u) => went.push("ext:" + u) } },
     $: (id) => els[id] || null,
@@ -310,7 +312,7 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
   { const s = screen({ lang: "zh", lsBroken: true, reply: () => ({ ok: true, active: S.failNoSrv }) }); await settle();
     byCls(s.box(), "nb-x")[0].click();
     ok("localStorage 寫不進去:這次照記一次關閉,不炸", s.ev.some((e) => /^pbn_close/.test(e))); }
-  { const s = screen({ lang: "zh" }); s.store[s.M.PBN_LS_KEY] = J({ old: Date.now() - 401 * 86400e3, bad: "x", keep: Date.now() - 86400e3 });
+  { const s = screen({ lang: "zh" }); s.store[s.M.PBN_LS_KEY] = J({ old: NOW - 401 * 86400e3, bad: "x", keep: NOW - 86400e3 });
     ok("關閉紀錄 400 天後清掉;壞掉的值不算", !s.M.pbnDismissed("old") && !s.M.pbnDismissed("bad") && s.M.pbnDismissed("keep"));
     s.store[s.M.PBN_LS_KEY] = "{oops"; ok("紀錄整個壞掉:當沒關過", !s.M.pbnDismissed("keep")); }
   // 埋點值域
