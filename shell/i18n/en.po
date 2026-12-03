@@ -1032,6 +1032,15 @@ msgstr "{name} isn’t signed in, so this turn didn’t finish."
 msgid "fault.localAuthBtn"
 msgstr "Sign In to {name}"
 
+msgid "fault.local403"
+msgstr "{name} refused this turn, so it didn’t run. Try signing in again."
+
+msgid "fault.local403Part"
+msgstr "{name} refused this turn, so it didn’t finish. Try signing in again."
+
+msgid "fault.local403Btn"
+msgstr "Sign In to {name} Again"
+
 msgid "chat.imageZoom"
 msgstr "View larger"
 
