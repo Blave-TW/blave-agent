@@ -9719,6 +9719,71 @@ def align_feed(bars, feed, source, interval, bar_tz=None, columns=None):
     return out
 
 
+# ── the user's own manually updated data (資料頁 › 手動更新; lib/userdata.py writes it) ──
+try:
+    from lib.userdata import UserDataNotHere as _UserDataNotHere
+except ImportError:   # half-updated workspace (lib/userdata.py not landed)
+    class _UserDataNotHere(RuntimeError):
+        pass
+UserDataNotHere = _UserDataNotHere
+_userdata_used = None   # {'assumed': {id: [days]}, 'forced': {id: [days]}} while lib.runner's backtest listens
+
+
+def fetch_userdata(data_id):
+    """The user's manual data set `data_id` (write the id as a literal 'ud_…' string — the app
+    finds the strategies that use it by that string). → DataFrame indexed by known_at (when the
+    value was known, tz-aware), sorted, columns: date, one per field, assumed, forced. Every
+    version is a row: a changed value is a later row of the same date. Attach it with
+    align_userdata, never reindex it yourself. Desktop app's own computer only (UserDataNotHere
+    elsewhere); never raises FeedNotPublished — live keeps using the last value."""
+    try:
+        from lib import userdata as _ud
+    except ImportError:
+        raise UserDataNotHere("lib/userdata.py is missing — update the workspace")
+    return _ud.read_frame(data_id)
+
+
+def align_userdata(bars, frame, interval, bar_tz=None, columns=None):
+    """Attach fetch_userdata's frame to `bars`: each bar gets, among the versions known by its
+    close (label + interval), the latest version of the newest date. → DataFrame on the bars'
+    index with the field columns (NaN before the first known row); a missing day keeps the last
+    value — never raises FeedNotPublished (a strategy keeps running on a stale manual value).
+
+    interval: the bars' interval ('1h', '1d', …), required.
+    bar_tz:   required when the bars' index is naive: 'UTC' for fetch_kline and intraday
+              fetch_twfutures_ohlcv, 'Asia/Taipei' for fetch_twstock_price* daily bars."""
+    index = bars if isinstance(bars, pd.DatetimeIndex) else bars.index
+    if index.tz is None:
+        if not bar_tz:
+            raise ValueError("align_userdata: the bars' index is naive — pass bar_tz ('UTC' for "
+                             "fetch_kline and intraday fetch_twfutures_ohlcv, 'Asia/Taipei' for "
+                             "fetch_twstock_price* daily bars)")
+        index = index.tz_localize(bar_tz)
+    if not isinstance(frame.index, pd.DatetimeIndex) or frame.index.tz is None or 'date' not in frame.columns:
+        raise ValueError("align_userdata: pass the frame fetch_userdata returned (known_at index, date column)")
+    fields = [c for c in frame.columns if c not in ('date', 'assumed', 'forced')]
+    cols = list(columns) if columns else fields
+    out_index = bars if isinstance(bars, pd.DatetimeIndex) else bars.index
+    close_ns = _utc_ns(index + pd.Timedelta(interval))
+    if len(frame):
+        stamp_ns = pd.DatetimeIndex(frame['date']).tz_localize('UTC').as_unit('ns').asi8
+        row = _latest_by(_utc_ns(frame.index), stamp_ns, close_ns)
+        out = frame[cols].reset_index(drop=True).iloc[np.maximum(row, 0)].set_axis(out_index)
+        out.loc[row < 0] = np.nan
+        if _userdata_used is not None:
+            used = np.unique(row[row >= 0])
+            data_id = frame.attrs.get('userdata_id', '?')
+            for flag in ('assumed', 'forced'):
+                if flag in frame.columns:
+                    hit = used[frame[flag].to_numpy(dtype=bool)[used]]
+                    if len(hit):
+                        days = _userdata_used[flag].setdefault(data_id, set())
+                        days.update(pd.DatetimeIndex(frame['date'].iloc[hit]).strftime('%Y-%m-%d'))
+    else:
+        out = pd.DataFrame(np.nan, index=out_index, columns=cols)
+    return out
+
+
 # kind → (fetcher name, FEED_TIMING source, needs an id, default column prefix)
 TW_FLOWS = {
     'futures_institutional': ('fetch_twfutures_institutional', 'twfutures_institutional', True, 'fut_'),
