@@ -51,7 +51,7 @@ def parse(responses):
 
 **Imports allowed:** `json`, `re`, `math`, `datetime`, `time`, `decimal`, `csv`, `html`, `html.parser`, `collections`, `itertools`, `functools`, `zoneinfo`, and `from io import StringIO`. Nothing else — no `requests`, `urllib`, `pandas`, `os`, `sys`, no `lib.*`.
 
-**The gate also refuses:** `class`, `global`, `nonlocal`, `yield`, `async`; `open`, `eval`, `exec`, `getattr` and similar names; any attribute starting with `_`; a string containing `__`; renaming a module (`m = re`) or passing it around; `str.format` (f-strings are fine); a URL whose host is not a confirmed domain; a key's value written into the file. `collections.namedtuple` does not work. For HTML, make an instance and assign methods: `p = HTMLParser(); p.handle_data = lambda s: out.append(s)`. Use dicts and tuples instead of classes.
+**The gate also refuses:** `class`, `global`, `nonlocal`, `yield`, `async`; `open`, `eval`, `exec`, `getattr`, `update_wrapper`, `wraps`, `meta_path` and similar names; any attribute starting with `_`; a string containing `__`; renaming a module (`m = re`) or passing it around; `str.format` (f-strings are fine); a URL whose host is not a confirmed domain; a key's value written into the file. `collections.namedtuple` does not work. For HTML, make an instance and assign methods: `p = HTMLParser(); p.handle_data = lambda s: out.append(s)`. Use dicts and tuples instead of classes.
 
 **Keys:** put `"{{DATA_<SOURCE>_<FIELD>}}"` inside a `params`, `form` or `headers` value (e.g. `"Authorization": "Bearer {{DATA_X_TOKEN}}"`). Blave fills it in only for the host it was confirmed for; never in the URL path. The key itself is added by the user in 設定 › 資料來源; never ask for it in chat.
 
@@ -70,12 +70,12 @@ Blave fetches directly, without the system proxy: a user whose network only work
 2. Write `tmp/collect/<cd>/collect.py` to the contract.
 3. Register it:
    `python3 -m lib.collect draft <cd> --name "外資未平倉" --what "<the user's request, ≤200 chars>" --freq tdays --field net_oi:淨未平倉 --domain www.taifex.com.tw --cron "0 15 * * 1-5" --human "每個交易日 15:00"`
-   - `--freq` = how often a new row is expected: `daily`, `tdays` (every trading day), `weekly`, `none`.
-   - `--cron`: 5 numeric fields in Taipei time, the minute one number (at most hourly). `--human` is how the app shows it.
+   - `--freq` = how often a new row is expected: `daily` (calendar days — data that also comes on weekends, e.g. sentiment), `tdays` (every Taiwan market trading day), `weekly`, `none`.
+   - `--cron`: 5 numeric fields in Taipei time, the minute one number (at most hourly). `--human` is how the app shows it. For market data use `M H * * 1-5` with `--human "每個交易日 HH:MM"`: the user's 「每個交易日」 choice then also skips Taiwan market holidays.
    - A refusal names the line and the rule; fix and run `draft` again.
 4. `python3 -m lib.collect try <cd>` — one full run, nothing saved. Fix and try again on failure; after three failed tries stop and tell the user in one sentence where it is stuck.
 5. Reply with: the fields it fetched, the latest date and value, how often it will run — and that it starts once they press 啟用 (on a phone: "press 啟用 in Blave on your computer"). The app shows the 啟用 card itself; the user's setup card and confirmation are drawn from the app's own new try, not from your reply.
 
 **Fixing a script** (the app sends 「資料「{名稱}」（{id}）的收集腳本…請用 `lib.collect log {id}` 看錯誤、修好、試跑。」): read `python3 -m lib.collect log <id>`, write a new draft with `new` + `draft … --replace <id>` (same fields), `try` it, and tell the user to press 重新確認. The old script keeps running until they do.
 
-Other commands the app uses (you do not need them): `show-draft`, `discard`, `enable`, `reconfirm`, `run`, `pause`, `resume`.
+Other commands the app uses (you do not need them; `enable`, `reconfirm`, `pause` and `resume` refuse inside an agent turn): `show-draft`, `discard`, `enable`, `reconfirm`, `run`, `pause`, `resume`.

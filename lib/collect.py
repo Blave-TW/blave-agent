@@ -83,6 +83,9 @@ CHILD_GRACE_S = 2        # then the parent kills the tree
 FETCH_BUDGET_S = 40      # all requests of one run (spec §7.3, N7)
 REQUEST_S = 20
 RUN_S = 75               # the whole parent run
+RUN_HARD_S = 80          # past this the run records `timeout` and exits (under the app's 90 s, the runtime's 180 s)
+TW_CAL_FILE = ".tw_closed.json"   # userdata/: Taiwan market closures for the app's 「每個交易日」 staleness (lib.data calendar)
+TW_CAL_MAX_AGE_S = 12 * 3600
 HOST_GAP_S = 1.0
 MAX_REDIRECTS = 3
 USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -104,7 +107,10 @@ FROM_ONLY = {"io": ("StringIO",)}
 DECLARED_SUBMODULES = {"html.parser"}
 BAD_NAMES = {"open", "eval", "exec", "compile", "__import__", "getattr", "setattr", "delattr", "globals", "locals",
              "vars", "dir", "input", "breakpoint", "help", "memoryview", "type", "object", "super", "mro", "modules",
-             "bltns", "sys", "builtins", "get_field", "format_map", "format"}
+             "bltns", "sys", "builtins", "get_field", "format_map", "format",
+             # copy one function's module globals into another by attribute name (稽核 P1-1: functools.update_wrapper with a
+             # runtime-built "__globals__" put _sys / _imp in the script's globals); meta_path reaches the import machinery
+             "update_wrapper", "wraps", "meta_path"}
 BAD_NAME_ONLY_ATTR = {"format"}          # the builtin format() is fine; str.format crawls attributes
 BAD_PREFIXES = ("_", "f_", "gi_", "cr_", "ag_", "tb_", "co_")
 BAD_NODES = (ast.ClassDef, ast.Global, ast.Nonlocal, ast.Yield, ast.YieldFrom, ast.Await, ast.AsyncFunctionDef,
@@ -605,6 +611,14 @@ def _boot():
             raise PermissionError("blocked: " + str(event)[:60])
         return hook
 
+    # Loading a module without an audit event (稽核 P1-1): _imp.create_builtin (BuiltinImporter.create_module) raises no
+    # "import" event, and the bundled interpreter has _posixsubprocess, _socket, _ctypes … built in. Everything a legitimate
+    # script needs is loaded above; importlib looks these names up on _imp at call time, so removing them cuts every loader.
+    import _imp
+    for n in ("create_builtin", "create_dynamic", "exec_builtin", "exec_dynamic", "init_frozen", "get_frozen_object"):
+        if hasattr(_imp, n):
+            delattr(_imp, n)
+    del _imp, n
     sys.addaudithook(make(os.path.realpath, os.sep, roots, frozenset(%(events)r), sys.stderr.write, [1]))
     del make
     try:
@@ -686,7 +700,7 @@ def run_child(mode, raw, payload, limit=CHILD_S):
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     else:
         kw["start_new_session"] = True
-    out_buf, err_buf, over = bytearray(), bytearray(), []
+    out_buf, err_buf, over, blocked_ev = bytearray(), bytearray(), [], []
     t0 = time.monotonic()
     try:
         proc = subprocess.Popen([_python(), "-I", "-c", boot_code(limit), mode], **kw)
@@ -705,11 +719,18 @@ def run_child(mode, raw, payload, limit=CHILD_S):
                 _kill_tree(proc)
                 return
 
+    mark = BLOCK_MARK.encode()
+
     def pump_err():
+        # look for the refusal mark before trimming (a chunk boundary can split it: the previous tail is searched with it),
+        # so a script that writes a lot to stderr after a refusal cannot push the mark out (稽核 P3-1)
         while True:
             b = proc.stderr.read(65536)
             if not b:
                 return
+            if not blocked_ev and mark in bytes(err_buf[-len(mark):]) + b:
+                tail = (bytes(err_buf[-len(mark):]) + b).split(mark, 1)[1]
+                blocked_ev.append(tail[:80].decode("utf-8", "replace").strip().split("\n", 1)[0][:60])
             err_buf.extend(b)
             if len(err_buf) > LOG_CAP:
                 del err_buf[:len(err_buf) - LOG_CAP]
@@ -734,8 +755,8 @@ def run_child(mode, raw, payload, limit=CHILD_S):
     shutil.rmtree(work, ignore_errors=True)
     elapsed = time.monotonic() - t0
     err = err_buf.decode("utf-8", "replace")
-    if BLOCK_MARK in err:
-        ev = err.split(BLOCK_MARK, 1)[1].strip().split("\n", 1)[0][:60]
+    if blocked_ev or BLOCK_MARK in err:
+        ev = blocked_ev[0] if blocked_ev else err.split(BLOCK_MARK, 1)[1].strip().split("\n", 1)[0][:60]
         return {"out": None, "status": "blocked", "err": f"the script tried something not allowed ({ev})", "stderr": err}
     if killed or ("Timeout (" in err and elapsed >= limit - 1):
         return {"out": None, "status": "timeout", "err": f"{mode}() ran over {limit} s", "stderr": err}
@@ -783,11 +804,12 @@ def addr_ok(ip):
 
 
 def _cafile():
+    """certifi only (spec §7.3); the bundled interpreter has no system store to fall back on."""
     try:
         import certifi
         return certifi.where()
-    except Exception:
-        return None
+    except Exception as e:
+        raise ssl.SSLError(f"no certificate bundle ({type(e).__name__})")
 
 
 class _PinnedHTTPS(http.client.HTTPSConnection):
@@ -803,25 +825,53 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
 
 def _http_once(host, ip, method, target, headers, body, timeout, deadline):
-    """One HTTPS exchange → (status, {header: value}, body bytes | None if over MAX_RESPONSE)."""
+    """One HTTPS exchange → (status, {header: value}, body bytes | None if over MAX_RESPONSE).
+    The fetch deadline is real (稽核 P2-1): a watchdog shuts the socket when it passes (a site sending one byte at a time
+    cannot hold a read past it), and every read is one recv (read1) under a timeout no longer than what is left."""
     ctx = ssl.create_default_context(cafile=_cafile())
     conn = _PinnedHTTPS(host, ip, timeout, ctx)
+    expired = []
+
+    def _abort():
+        expired.append(1)
+        sock = conn.sock
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                sock.close()
+            except OSError:
+                pass
+
+    dog = threading.Timer(max(0.0, deadline - time.monotonic()), _abort)
+    dog.daemon = True
+    dog.start()
     try:
         conn.request(method, target, body=body, headers=headers)
         resp = conn.getresponse()
         hdrs = {k.lower(): v for k, v in resp.getheaders()}
         buf = bytearray()
         while True:
-            if time.monotonic() > deadline:
+            left = deadline - time.monotonic()
+            if left <= 0 or expired:
                 raise TimeoutError("deadline")
-            chunk = resp.read(65536)
+            if conn.sock is not None:
+                conn.sock.settimeout(max(0.05, min(REQUEST_S, left)))
+            chunk = resp.read1(65536)
             if not chunk:
                 break
             buf.extend(chunk)
             if len(buf) > MAX_RESPONSE:
                 return resp.status, hdrs, None
         return resp.status, hdrs, bytes(buf)
+    except (OSError, http.client.HTTPException, ValueError, AttributeError):
+        if expired or deadline - time.monotonic() <= 0:
+            raise TimeoutError("deadline")
+        raise
     finally:
+        dog.cancel()
         conn.close()
 
 
@@ -1375,7 +1425,19 @@ def _check_shas(raw, draw, expect, expect_draft):
         _err("DRAFT_CHANGED", "the draft changed after it was checked — try it again")
 
 
-def enable(cd, expect, expect_draft, name=None, cron=None, human=None, publish=None, keys_json=None):
+def _schedule(doc_sched, cron, human, tw_days):
+    sched = dict(doc_sched)
+    if cron is not None:
+        sched = {"cron": check_cron(cron), "human": _check_human(human), "tz": TZ}
+    sched.pop("tw_days", None)
+    if tw_days:
+        if sched["cron"].split()[4] != "1-5":
+            _err("BAD_CRON", "every trading day is Monday to Friday (1-5) with the Taiwan market's closures skipped")
+        sched["tw_days"] = True
+    return sched
+
+
+def enable(cd, expect, expect_draft, name=None, cron=None, human=None, publish=None, keys_json=None, tw_days=False):
     """The user pressed 啟用 in the app: create the data set (kind script), write collect.py and job.json,
     remove the draft. Refused for agent turns; the two hashes bind what the dialog showed to what is written."""
     _open_guard()
@@ -1391,9 +1453,7 @@ def enable(cd, expect, expect_draft, name=None, cron=None, human=None, publish=N
         if _job_count() >= MAX_JOBS:
             _err("TOO_MANY", f"this computer already has {MAX_JOBS} collection scripts (paused ones count) — delete one first")
         keys = check_keys(_keys_arg(keys_json), doc["domains"])
-        sched = dict(doc["schedule"])
-        if cron is not None:
-            sched = {"cron": check_cron(cron), "human": _check_human(human), "tz": TZ}
+        sched = _schedule(doc["schedule"], cron, human, tw_days)
         pub = _check_publish(publish)
         meta = U._create(name if name is not None else doc["name"], doc["freq"],
                          [f"{f['key']}:{f['label']}" for f in doc["fields"]], kind="script")
@@ -1401,7 +1461,7 @@ def enable(cd, expect, expect_draft, name=None, cron=None, human=None, publish=N
         now = U._iso(U._now(TZ))
         job = {"v": 1, "what": doc["what"], "schedule": sched, "domains": doc["domains"], "keys": keys,
                "history": {"rule": "next_day", "publish": pub}, "script_sha256": _sha(raw), "enabled": True,
-               "confirmed_at": now, "updated_at": now}
+               "confirmed_at": now, "updated_at": now, "draft": cd}
         dd = U._dir(data_id)
         _write_bytes(dd / "collect.py", raw)
         _write_text(dd / "job.json", json.dumps(job, ensure_ascii=False, indent=1))
@@ -1409,7 +1469,7 @@ def enable(cd, expect, expect_draft, name=None, cron=None, human=None, publish=N
     return {"id": data_id, "job": job}
 
 
-def reconfirm(data_id, cd, expect, expect_draft, cron=None, human=None, publish=None, keys_json=None):
+def reconfirm(data_id, cd, expect, expect_draft, cron=None, human=None, publish=None, keys_json=None, tw_days=False):
     _open_guard()
     _user_guard()
     dd = U._dir(data_id)
@@ -1426,15 +1486,13 @@ def reconfirm(data_id, cd, expect, expect_draft, cron=None, human=None, publish=
             _err("FIELDS_CHANGED", "the new script has other fields — make it a new data set instead")
         gate_or_raise(raw, doc["domains"], list(_env_keys().values()))
         keys = check_keys(_keys_arg(keys_json), doc["domains"])
-        sched = dict(doc["schedule"])
-        if cron is not None:
-            sched = {"cron": check_cron(cron), "human": _check_human(human), "tz": TZ}
+        sched = _schedule(doc["schedule"], cron, human, tw_days)
         hist = dict(job.get("history") or {"rule": "next_day", "publish": None})
         if publish is not None:
             hist["publish"] = _check_publish(publish)
         now = U._iso(U._now(TZ))
         job.update(what=doc["what"], schedule=sched, domains=doc["domains"], keys=keys, history=hist,
-                   script_sha256=_sha(raw), confirmed_at=now, updated_at=now)
+                   script_sha256=_sha(raw), confirmed_at=now, updated_at=now, draft=cd)
         if meta.get("freq") != doc["freq"]:
             meta["freq"] = doc["freq"]
             U._write_file(dd / "meta.json", json.dumps(meta, ensure_ascii=False, indent=1))
@@ -1446,6 +1504,7 @@ def reconfirm(data_id, cd, expect, expect_draft, cron=None, human=None, publish=
 
 def set_enabled(data_id, enabled):
     _open_guard()
+    _user_guard()   # pausing and resuming is the user's, in the app (稽核 P3-3)
     dd = U._dir(data_id)
     with U._lock(dd):
         job = _read_job(data_id)
@@ -1525,13 +1584,36 @@ def run(data_id, trigger="sched"):
     meta = U.read_meta(data_id)
     if job is None or meta.get("kind") != "script":
         _err("NOT_SCRIPT", f"{data_id} is not a collection-script data set")
+    tw_days = bool((job.get("schedule") or {}).get("tw_days"))
+    if tw_days or meta.get("freq") == "tdays":
+        refresh_tw_calendar()
+    if trigger == "sched" and tw_days and tw_trading_day(_today()) is False:
+        return {"skipped": "market_closed"}   # 每個交易日: a weekday the Taiwan market is closed (catch-up, first, now still run)
     lock = _RunLock(dd)
     if not lock.acquire():
         return None
+    done = threading.Lock()
+    finished = []
+
+    def _hard_stop():
+        # 稽核 P2-1: whatever is stuck (a fetch, a child), the run ends here with a record, before the app or the runtime
+        # kills it without one
+        with done:
+            if finished:
+                return
+            finished.append(1)
+            try:
+                _append_run(dd, {**rec, "status": "timeout", "finished_at": _now_ts(), "err": f"the run went over {RUN_HARD_S} s"})
+                _write_text(dd / "run.log", f"{U._iso(U._now(TZ))} {trigger} → timeout: the run went over {RUN_HARD_S} s")
+            finally:
+                os._exit(4)
+
+    rec = {"started_at": _now_ts(), "finished_at": _now_ts(), "trigger": trigger, "status": "failed", "rows": 0,
+           "added": 0, "revised": 0, "dropped": 0, "err": ""}
+    dog = threading.Timer(RUN_HARD_S, _hard_stop)
+    dog.daemon = True
+    dog.start()
     try:
-        started = _now_ts()
-        rec = {"started_at": started, "finished_at": started, "trigger": trigger, "status": "failed", "rows": 0,
-               "added": 0, "revised": 0, "dropped": 0, "err": ""}
         forms = _mask_forms(_env_keys().values())
         log = []
         try:
@@ -1556,18 +1638,72 @@ def run(data_id, trigger="sched"):
                     try:
                         w = U.add_collected(data_id, [{"date": k, "values": v} for k, v in sorted(res["rows"].items())],
                                             job.get("history"))
-                        rec.update(added=w["added"], revised=w["revised"])
+                        rec.update(added=w["added"], revised=w["revised"], dropped=rec["dropped"] + w.get("dropped", 0))
                     except (U.UserDataError, U.UserDataNotHere) as e:
                         rec.update(status="failed", err=_clean(f"not written: {e}", ERR_CAP))
-        rec["finished_at"] = _now_ts()
-        rec["err"] = _clean(mask(rec["err"], forms), ERR_CAP)
-        _append_run(dd, rec)
-        if rec["status"] != "ok" or log:
-            text = "\n".join([f"{U._iso(U._now(TZ))} {trigger} → {rec['status']}: {rec['err']}"] + log)
-            _write_text(dd / "run.log", mask(text, forms)[-LOG_CAP:])
+        with done:
+            if finished:
+                return rec
+            finished.append(1)
+            dog.cancel()
+            rec["finished_at"] = _now_ts()
+            rec["err"] = _clean(mask(rec["err"], forms), ERR_CAP)
+            _append_run(dd, rec)
+            if rec["status"] != "ok" or log:
+                text = "\n".join([f"{U._iso(U._now(TZ))} {trigger} → {rec['status']}: {rec['err']}"] + log)
+                _write_text(dd / "run.log", mask(text, forms)[-LOG_CAP:])
         return rec
     finally:
+        dog.cancel()
         lock.release()
+
+
+def _blave_headers():
+    env = {}
+    try:
+        with open(U.ROOT / ".env", encoding="utf-8") as f:
+            for line in f.read(1024 * 1024).splitlines():
+                k, sep, v = line.strip().partition("=")
+                if sep and k.strip() in ("blave_api_key", "blave_secret_key"):
+                    env[k.strip()] = v.strip().strip("'\"")
+    except OSError:
+        pass
+    return {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}
+
+
+def tw_trading_day(day):
+    """lib.data's Taiwan market calendar: True / False, None when unknown (no plan, no network) — unknown runs."""
+    try:
+        from lib.data import is_tw_trading_day
+        return is_tw_trading_day(day.isoformat(), _blave_headers(), timeout=10, max_retries=1)
+    except Exception:
+        return None
+
+
+def refresh_tw_calendar():
+    """userdata/.tw_closed.json = the weekday closures of this year and last (lib.data.fetch_twstock_holidays), for the
+    app to count trading days when judging a 「每個交易日」 data set stale. Refreshed at most every 12 hours; any
+    failure leaves the old file (or none: the app then counts weekdays only)."""
+    p = U.ROOT / "userdata" / TW_CAL_FILE
+    try:
+        if time.time() - os.path.getmtime(p) < TW_CAL_MAX_AGE_S:
+            return
+    except OSError:
+        pass
+    try:
+        from lib.data import TW_CLOSED_TYPES, fetch_twstock_holidays
+        year = _today().year
+        closed = []
+        for y in (year - 1, year):
+            t = fetch_twstock_holidays(_blave_headers(), y, timeout=10, max_retries=1)
+            if t is None:
+                if y == year:
+                    return
+                continue
+            closed += [d.date().isoformat() for d, typ in zip(t["date"], t["type"]) if typ in TW_CLOSED_TYPES]
+        _write_text(p, json.dumps({"years": [year - 1, year], "closed": sorted(set(closed))}))
+    except Exception:
+        return
 
 
 # ── CLI ────────────────────────────────────────────────────────────────────────
@@ -1591,12 +1727,14 @@ def _cmd(argv):
             _err("BAD_ARGS", f"{cmd} <cd_…>")
         return {"try": try_draft, "show-draft": show_draft, "discard": discard}[cmd](pos[0])
     if cmd in ("enable", "reconfirm"):
-        pos, o = opts(rest, ("--expect-sha", "--expect-draft-sha", "--name", "--cron", "--human", "--publish", "--keys"))
+        pos, o = opts(rest, ("--expect-sha", "--expect-draft-sha", "--name", "--cron", "--human", "--publish", "--keys"),
+                      switches=("--tw-days",))
         if (cmd == "enable" and len(pos) != 1) or (cmd == "reconfirm" and len(pos) != 2):
             _err("BAD_ARGS", "enable <cd_…> …" if cmd == "enable" else "reconfirm <ud_…> <cd_…> …")
         if (o.get("--cron") is None) != (o.get("--human") is None):
             _err("BAD_ARGS", "--cron and --human go together")
-        kw = {"cron": o.get("--cron"), "human": o.get("--human"), "publish": o.get("--publish"), "keys_json": o.get("--keys")}
+        kw = {"cron": o.get("--cron"), "human": o.get("--human"), "publish": o.get("--publish"), "keys_json": o.get("--keys"),
+              "tw_days": bool(o.get("--tw-days"))}
         if cmd == "enable":
             return enable(pos[0], o.get("--expect-sha"), o.get("--expect-draft-sha"), name=o.get("--name"), **kw)
         return reconfirm(pos[0], pos[1], o.get("--expect-sha"), o.get("--expect-draft-sha"), **kw)
@@ -1607,6 +1745,8 @@ def _cmd(argv):
         rec = run(pos[0], o.get("--trigger") or "sched")
         if rec is None:
             raise _Busy()
+        if "skipped" in rec:
+            return rec
         return {"run": rec}
     if cmd in ("pause", "resume", "log"):
         pos, _ = opts(rest, ())

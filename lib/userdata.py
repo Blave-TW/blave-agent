@@ -551,10 +551,13 @@ def add_collected(data_id, entries, history=None):
                 plan.append((ds, {**pv, **vals}, "revise"))
             else:
                 plan.append((ds, vals, _kind_for(_date.fromisoformat(ds), born)))
+        dropped = 0
         if any(k == "assume" for *_, k in plan) and pub is None and \
                 needs_publish(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]):
-            _err("NEED_PUBLISH", "these older dates need the user's answer to how long after the period ends "
-                                 "the numbers are published — set it when confirming the script")
+            # older dates that need the user's publication answer, which was never given: drop just those rows, keep
+            # the rest of the run (稽核 P3-4: one old date the site keeps listing must not fail every run)
+            dropped = sum(1 for *_, k in plan if k == "assume")
+            plan = [p for p in plan if p[2] != "assume"]
         if pub is not None and pub[0] is None:
             pub = (infer_period(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]), pub[1])
         seq = max((r["seq"] for r in rows), default=0)
@@ -568,7 +571,7 @@ def add_collected(data_id, entries, history=None):
         if new:
             _write_rows(data_id, rows + new)
     return {"added": sum(1 for *_, k in plan if k != "revise"), "revised": sum(1 for *_, k in plan if k == "revise"),
-            "written": len(new)}
+            "written": len(new), "dropped": dropped}
 
 
 # ── reading for strategies ─────────────────────────────────────────────────────

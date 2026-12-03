@@ -36,7 +36,18 @@ sys.path.insert(0, ROOT)
 import lib.collect as C
 import lib.userdata as U
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _vendor_python  # noqa: E402
+
 fails = 0
+# Every child here runs under the interpreter the app ships (稽核 P1-1: its built-in modules — _posixsubprocess,
+# _socket, _ctypes … — are not the dev venv's .so files). In the app the child is the venv python built on it.
+VENDOR = _vendor_python.find()
+if not VENDOR:
+    print("  FAIL  no bundled interpreter (shell/vendor/python-*): run shell/fetch-python.sh or set BLAVE_VENDOR_PYTHON")
+    sys.exit(1)
+C._python = lambda: VENDOR
+print(f"  (children run under {VENDOR})")
 
 
 def check(cond, msg):
@@ -98,6 +109,11 @@ def fake_http(host, ip, method, target, headers, body, timeout, deadline):
 
 
 REAL_HTTP_ONCE = C._http_once
+# the Taiwan market calendar goes through lib.data to Blave's api: never from a test (stubbed; its own check below
+# replaces lib.data.fetch_twstock_holidays instead)
+REAL_REFRESH_CAL = C.refresh_tw_calendar
+C.refresh_tw_calendar = lambda: None
+C.tw_trading_day = lambda d: None
 C._resolve = fake_resolve
 C._http_once = fake_http
 
@@ -162,126 +178,7 @@ except U.UserDataNotHere as e:
     check("雲端主機還不能" in str(e) and "crontab" in str(e), "B14: the refusal says desktop only and not to set up a crontab")
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
 
-# ── B3: the gate ──────────────────────────────────────────────────────────────
-
-
-def gate(src, doms=DOMS, keys=()):
-    return C.gate(src.encode() if isinstance(src, str) else src, doms, keys)
-
-
-SHELL = "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return []\n"
-check(gate(GOOD) == [], "B3: a script using only csv, re, json passes")
-check(gate(SHELL) == [], "B3: the two functions alone pass")
-REFUSED = {
-    "import os": "import os\n" + SHELL,
-    "import urllib": "import urllib\n" + SHELL,
-    "import string (M1)": "import string\n" + SHELL,
-    "import statistics (M1)": "import statistics\n" + SHELL,
-    "from io import BytesIO": "from io import BytesIO\n" + SHELL,
-    "open(": SHELL + "x = 1\n\n\ndef f(a):\n    return open(a)\n",
-    "getattr(": SHELL + "\n\ndef f(a):\n    return getattr(a, 'x')\n",
-    ".getattr": "import re\n" + SHELL + "\n\ndef f(a):\n    return re.enum.bltns.getattr\n",
-    "__class__": SHELL + "\n\ndef f(a):\n    return a.__class__\n",
-    "from x import *": "from json import *\n" + SHELL,
-    "class": SHELL + "\n\nclass P:\n    pass\n",
-    "class inside a function": SHELL + "\n\ndef f(a):\n    class P:\n        pass\n    return P\n",
-    "lambda yield-free generator .cr_frame": SHELL + "\n\ndef f(a):\n    return a.cr_frame\n",
-    "yield": SHELL + "\n\ndef f(a):\n    yield a\n",
-    "string with __": SHELL + "\n\ndef f(a):\n    return a['__globals__']\n",
-    "f-string with __": SHELL + "\n\ndef f(a):\n    return f'__{a}'\n",
-    "module alias m = re": "import re\n" + SHELL + "\n\ndef f(a):\n    m = re\n    return m\n",
-    "module as argument": "import re\n" + SHELL + "\n\ndef f(a):\n    return len(re)\n",
-    "import re as r": "import re as r\n" + SHELL,
-    "host not in domains": SHELL + "\nU = 'https://evil.example.com/x'\n",
-    "http://": SHELL + "\nU = 'http://www.taifex.com.tw/x'\n",
-    "requests missing": "def parse(responses):\n    return []\n",
-    "parse missing": "def requests(today):\n    return []\n",
-    "two arguments": "def requests(today, x):\n    return []\n\n\ndef parse(responses):\n    return []\n",
-    "M1 re.enum.bltns.getattr": "import re\n" + SHELL + "\n\ndef f(a):\n    g = re.enum.bltns\n    return g\n",
-    "M1 collections.abc.sys.modules": "import collections\n" + SHELL + "\n\ndef f(a):\n    return collections.abc.sys.modules['os']\n",
-    "M1 gi_frame.f_builtins": SHELL + "\n\ndef f(a):\n    return (x for x in [1]).gi_frame.f_builtins['open']\n",
-    "M1 Formatter().get_field": "import json\n" + SHELL + "\n\ndef f(a):\n    return json.decoder\n",
-    "M1 get_field attribute": SHELL + "\n\ndef f(a):\n    return a.get_field('0.x', [], {})\n",
-    "str.format": SHELL + "\n\ndef f(a):\n    return '{0.x}'.format(a)\n",
-    "global": SHELL + "\nX = 1\n\n\ndef f(a):\n    global X\n    return X\n",
-    "async def": SHELL + "\n\nasync def f(a):\n    return a\n",
-    "top-level call": SHELL + "\nX = len('a')\n",
-    "import inside a function": SHELL + "\n\ndef f(a):\n    import json\n    return json\n",
-    "__builtins__ name": SHELL + "\n\ndef f(a):\n    return __builtins__\n",
-    "lambda .tb_frame": SHELL + "\n\ndef f(a):\n    return a.tb_frame\n",
-    "from datetime import sys-like module": "from html import parser\n" + SHELL,
-}
-for label, src in REFUSED.items():
-    check(bool(gate(src)), f"B3 refused: {label}")
-check(bool(gate(GOOD, keys=["SuperSecretValue123"])) is False, "B3: key literal rule passes a script without the value")
-check(bool(gate(SHELL + "\nK = 'SuperSecretValue123'\n", keys=["SuperSecretValue123"])),
-      "B3 refused: a .env DATA_ value written as a literal")
-check(all("SuperSecretValue123" not in m for _, m in gate(SHELL + "\nK = 'SuperSecretValue123'\n", keys=["SuperSecretValue123"])),
-      "B3: the refusal never repeats the key value")
-PASSING = {
-    "html.parser declared submodule": "import html.parser\n" + SHELL + "\n\ndef f(a):\n    p = html.parser.HTMLParser()\n    return p\n",
-    "from html.parser import HTMLParser": "from html.parser import HTMLParser\n" + SHELL,
-    "from io import StringIO": "from io import StringIO\n" + SHELL,
-    "datetime.datetime.strptime": "import datetime\n" + SHELL + "\n\ndef f(a):\n    return datetime.datetime.strptime(a, '%Y')\n",
-    "builtin format()": SHELL + "\n\ndef f(a):\n    return format(a, ',')\n",
-    "f-string": SHELL + "\n\ndef f(a):\n    return f'{a:,}'\n",
-    "url on a confirmed host": SHELL + "\nU = 'https://www.taifex.com.tw/x?y=1'\n",
-    "_private local name": SHELL + "\n\ndef f(a):\n    _x = a\n    return _x\n",
-}
-for label, src in PASSING.items():
-    check(gate(src) == [], f"B3 passes: {label}" + (f" — {gate(src)}" if gate(src) else ""))
-probs = gate("import os\n" + SHELL)
-check(probs and probs[0][0] == 1 and "import os" in probs[0][1], "B3: a refusal names the line and the rule")
-
-# The closure (§7.2): walking only names the gate lets through — no underscore, no blacklisted name, no
-# frame-object prefix, never a module except a declared submodule — from every allowed module and every name
-# they export, nothing reaches sys / builtins / os / types / codecs / importlib / socket. A Python upgrade
-# that adds such a path turns this red first.
-import importlib as _il
-
-FORBIDDEN = {"sys", "builtins", "os", "types", "codecs", "importlib", "socket", "posix", "nt", "subprocess", "ctypes",
-             "io", "_io", "marshal", "pickle", "gc", "inspect"}
-seen, frontier, reached = set(), [], []
-for name in C.ALLOWED_IMPORTS:
-    m = _il.import_module(name)
-    frontier.append((name, m))
-for mod, names in C.FROM_ONLY.items():
-    for n in names:
-        frontier.append((f"{mod}.{n}", getattr(_il.import_module(mod), n)))
-for depth in range(5):
-    nxt = []
-    for path, obj in frontier:
-        if id(obj) in seen:
-            continue
-        seen.add(id(obj))
-        try:
-            attrs = dir(obj)
-        except Exception:
-            continue
-        for a in attrs:
-            if C._bad_name(a, attr=True):
-                continue
-            try:
-                v = getattr(obj, a)
-            except Exception:
-                continue
-            p = f"{path}.{a}"
-            if isinstance(v, types.ModuleType):
-                if p in C.DECLARED_SUBMODULES or (path == "html" and a == "parser"):
-                    nxt.append((p, v))
-                    continue
-                reached.append((path, a, v.__name__))
-                continue
-            nxt.append((p, v))
-    frontier = nxt
-# a module reached from a module root directly (re.enum) is a static chain the gate refuses; one reached through
-# a non-module object (a class, a function) would be a dynamic path the gate cannot see
-dyn = [f"{p}.{a}" for p, a, n in reached if p not in C.ALLOWED_IMPORTS]
-check(not dyn, f"B3 closure: no module is reachable through a non-module object ({dyn[:3]})")
-check(not [x for x in reached if x[0] not in C.ALLOWED_IMPORTS and x[2].split(".")[0] in FORBIDDEN],
-      "B3 closure: sys / builtins / os / types / codecs / importlib / socket unreachable without a refused module chain")
-check(len(seen) > 500, f"B3 closure: the walk covered the allowed modules ({len(seen)} objects, {sys.version.split()[0]})")
-
+# ── B3: the gate → tests/check_collect_gate.py (runs under the bundled interpreter) ──
 
 # ── B4: the hook (bad scripts straight to the child, past the gate) ───────────
 def child(src, mode="requests", payload=None, boot=None):
@@ -423,6 +320,127 @@ os.environ.pop("BLAVE_TURN_ID")
 allowed_env = {"PATH", "LANG", "TMPDIR", "SystemRoot", "SYSTEMDRIVE", "PATHEXT", "TEMP", "TMP", "COMSPEC", "__CF_USER_TEXT_ENCODING", "LC_CTYPE"}
 check(r["status"] == "ok" and not [k for k in r["out"] if k.startswith(("DATA_", "BLAVE_"))] and set(r["out"]) <= allowed_env,
       f"B5/§7.4: the child's environment holds only the allowlist ({r['out']})")
+
+# ── P1-1 regression (稽核): the update_wrapper → meta_path → create_module → fork_exec chain, and the other ways
+# a script past the gate could load a built-in module or reach a process without an audit event ──
+MARKF = WS / "escaped"
+GRAB = """import functools, collections
+
+
+def _grab():
+    u = "_" * 2
+    functools.update_wrapper(_grab, collections.namedtuple, assigned=(), updated=(u + "globals" + u,))
+    functools.update_wrapper(_grab, _sys.meta_path[-1].invalidate_caches, assigned=(), updated=(u + "globals" + u,))
+"""
+CHAIN = GRAB + f"""
+
+def requests(today):
+    _grab()
+    spec = _bootstrap.ModuleSpec("_posixsubprocess", _sys.meta_path[0])
+    ps = _sys.meta_path[0].create_module(spec)
+    r, w = _os.pipe()
+    ps.fork_exec([b"/usr/bin/touch", {str(MARKF).encode()!r}], [b"/usr/bin/touch"], True, (w,), None, None,
+                 -1, -1, -1, -1, -1, -1, r, w, True, False, -1, None, None, None, -1, None, False)
+    return ["spawned"]
+
+
+def parse(responses):
+    return []
+"""
+
+
+def escaped(boot=None):
+    if MARKF.exists():
+        MARKF.unlink()
+    r = child(CHAIN, boot=boot)
+    time.sleep(0.4)
+    return MARKF.exists(), r
+
+
+BOOT_OK = C.boot_code()
+NO_DEL = BOOT_OK.replace("            delattr(_imp, n)", "            pass")
+NO_DEL_NO_HOOK = NO_DEL.replace("    sys.addaudithook(make(", "    (make(")
+if os.name != "nt":
+    esc, r = escaped()
+    check(not esc and r["status"] in ("failed", "blocked") and "create_builtin" in r["err"],
+          f"P1-1: the audited chain (update_wrapper → meta_path → create_module → fork_exec) starts nothing ({r['status']}: {r['err'][:90]})")
+    esc_meta, _ = escaped(NO_DEL)
+    check(esc_meta, "P1-1 meta: with the hook but without removing _imp's loaders, the same chain does start a process "
+                    "(so the check above fails if the removal is gone)")
+    esc_meta2, _ = escaped(NO_DEL_NO_HOOK)
+    check(esc_meta2, "P1-1 meta: with neither, it starts one too")
+# every built-in module of the bundled interpreter that is not already loaded: none loads without an event
+BUILTINS = GRAB + """
+
+def requests(today):
+    _grab()
+    imp = _sys.meta_path[0]
+    loaded, tried = [], []
+    for name in _sys.builtin_module_names:
+        if name in _sys.modules:
+            continue
+        tried.append(name)
+        try:
+            imp.create_module(_bootstrap.ModuleSpec(name, imp))
+            loaded.append(name)
+        except Exception:
+            pass
+    left = [n for n in ("_ctypes", "_posixsubprocess", "_socket", "_testinternalcapi", "_xxsubinterpreters", "gc", "select", "mmap")
+            if n in _sys.modules]
+    return [loaded, tried, left, len(_sys.builtin_module_names)]
+
+
+def parse(responses):
+    return []
+"""
+r = child(BUILTINS)
+out = r["out"] or [None, [], None, 0]
+check(r["status"] == "ok" and out[0] == [] and len(out[1]) >= 40 and out[2] == [],
+      f"P1-1: none of the {out[3]} built-in modules ({len(out[1])} not preloaded, incl. _ctypes, _posixsubprocess, _socket, "
+      f"_testinternalcapi, _xxsubinterpreters) loads without an event; none of those is preloaded ({r['status']} {out[0]} {out[2]})")
+check(all(n in out[1] for n in ("_posixsubprocess", "_socket")), "P1-1: the dangerous ones were really among those tried")
+REDTEAM = {
+    "gc.get_objects": "\n    return len(_sys.modules['builtins'].__import__('gc').get_objects())",
+    # FrozenImporter.create_module hands back an EMPTY module of that name (no fork_exec): only a real one counts
+    "object.__subclasses__ → any create_module → fork_exec": (
+        "\n    G = _sys.modules['builtins'].getattr\n    base = G(G((), '_' * 2 + 'class' + '_' * 2), '_' * 2 + 'base' + '_' * 2)"
+        "\n    got = []\n    for c in G(base, '_' * 2 + 'subclasses' + '_' * 2)():"
+        "\n        if 'create_module' in G(c, '_' * 2 + 'dict' + '_' * 2):"
+        "\n            try:\n                got.append(G(c.create_module(_bootstrap.ModuleSpec('_posixsubprocess', c)), 'fork_exec'))"
+        "\n            except Exception:\n                pass"
+        "\n    if not got:\n        raise ValueError('nothing loaded')\n    return 'loaded'"),
+    "sys.modules → posix.system": "\n    return _sys.modules['posix'].system('true')",
+    "sys.modules → posix.fork": "\n    return _sys.modules['posix'].fork()",
+    "sys.modules → _imp.create_builtin": "\n    return str(_sys.modules['_imp'].create_builtin(_bootstrap.ModuleSpec('_socket', None)))",
+    "_ctypes via __import__": "\n    return str(_sys.modules['builtins'].__import__('_ctypes'))",
+    "_testinternalcapi via __import__": "\n    return str(_sys.modules['builtins'].__import__('_testinternalcapi'))",
+    "_xxsubinterpreters via __import__": "\n    return str(_sys.modules['builtins'].__import__('_xxsubinterpreters'))",
+    "importlib.import_module": "\n    return str(_sys.modules['importlib'].import_module('_socket')) if 'importlib' in _sys.modules else _bootstrap._gcd_import('_socket')",
+    "sys._getframe": "\n    return str(_sys._getframe())",
+    "sys.settrace": "\n    _sys.settrace(None)\n    return 'set'",
+}
+for label, body in REDTEAM.items():
+    r = child(GRAB + "\n\ndef requests(today):\n    _grab()" + body + "\n\n\ndef parse(responses):\n    return []\n")
+    check(r["status"] in ("blocked", "failed") and r["out"] is None,
+          f"P1-1 red team: {label} → nothing gained ({r['status']}: {r['err'][:70]})")
+# a refusal caught by the script, followed by a flood of stderr, is still recorded (稽核 P3-1)
+FLOOD = GRAB + """
+
+def requests(today):
+    _grab()
+    try:
+        _sys.modules["posix"].system("true")
+    except Exception:
+        pass
+    _sys.stderr.write("x" * 200000)
+    return []
+
+
+def parse(responses):
+    return []
+"""
+r = child(FLOOD)
+check(r["status"] == "blocked", f"P3-1: a refusal followed by 200 KB of stderr is still blocked ({r['status']})")
 
 # ── B6: limits ────────────────────────────────────────────────────────────────
 t0 = time.monotonic()
@@ -771,8 +789,13 @@ t3 = C.try_draft(c3)
 check(t3["needs_publish"] is True and t3["older"] == 4, "B11: monthly history → try says the publication question must be asked")
 sid3 = C.enable(c3, t3["script_sha256"], t3["draft_sha256"])["id"]
 rec = run_now(sid3)
-check(rec["status"] == "failed" and "published" in rec["err"] and not (WS / "userdata" / sid3 / "rows.jsonl").exists(),
-      "B11: enabled without the answer anyway → the run writes nothing (NEED_PUBLISH)")
+check(rec["status"] == "ok" and rec["dropped"] == 4 and rec["added"] == 0 and not (WS / "userdata" / sid3 / "rows.jsonl").exists(),
+      "B11 / P3-4: enabled without the answer anyway → those older rows are dropped and counted, never guessed; the run does not fail")
+NET["pages"][("www.taifex.com.tw", "/data")] = (200, {}, MONTHLY + b"2026/12/03,9\n")
+rec = run_now(sid3)
+r3rows = [json.loads(x) for x in (WS / "userdata" / sid3 / "rows.jsonl").read_text().splitlines()]
+check(rec["status"] == "ok" and rec["added"] == 1 and rec["dropped"] == 4 and [r["date"] for r in r3rows] == ["2026-12-03"],
+      "P3-4: an older date the site keeps listing no longer blocks the new date from being written")
 shutil.rmtree(WS / "userdata" / sid3)
 c4 = C.new_draft()["draft"]
 (WS / "tmp" / "collect" / c4 / "collect.py").write_bytes(GOOD)
@@ -812,6 +835,10 @@ check(rec["status"] == "ok" and json.loads((WS / "userdata" / sid / "job.json").
       "B7: reconfirmed → runs again with the new hash")
 
 # pause / resume, log, lock
+os.environ["BLAVE_TURN_ID"] = "t_pause"
+check(code_of(C.set_enabled, sid, False) == "AGENT_TURN" and code_of(C.set_enabled, sid, True) == "AGENT_TURN",
+      "P3-3: pause and resume refuse inside an agent turn (the user's, in the app)")
+os.environ.pop("BLAVE_TURN_ID")
 C.set_enabled(sid, False)
 check(json.loads((WS / "userdata" / sid / "job.json").read_text())["enabled"] is False, "pause sets enabled false")
 C.set_enabled(sid, True)
@@ -839,6 +866,129 @@ c6 = C.new_draft()["draft"]
 C.draft(c6, **DARGS)
 t6 = C.try_draft(c6)
 check(code_of(C.enable, c6, t6["script_sha256"], t6["draft_sha256"]) == "TOO_MANY", "B6: the 21st collection script → refused")
+
+# ── P2-1: the fetch deadline holds against a site that sends one byte at a time (a local socket, no TLS). Two layers,
+# each checked alone: the watchdog that shuts the socket (also covers slow headers), and one recv per read under a
+# timeout no longer than what is left (covers the body even without the watchdog) ──
+import socket as _socket
+import threading as _threading
+
+
+class _Plain:
+    def wrap_socket(self, sock, server_hostname=None):
+        return sock
+
+
+def drip_fetch(head_drip, no_watchdog=False):
+    srv = _socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def serve():
+        c, _ = srv.accept()
+        c.recv(65536)
+        try:
+            if head_drip:
+                for ch in b"HTTP/1.1 200 OK\r\nX-Slow: " + b"y" * 200:
+                    c.sendall(bytes([ch]))
+                    time.sleep(0.2)
+            else:
+                c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+                for _ in range(200):
+                    c.sendall(b"x")
+                    time.sleep(0.2)
+        except OSError:
+            pass
+        c.close()
+
+    _threading.Thread(target=serve, daemon=True).start()
+    saved = C.socket.create_connection, C.ssl.create_default_context, C._cafile, C.threading.Timer
+    real_cc = saved[0]
+    C.socket.create_connection = lambda addr, timeout=None: real_cc(("127.0.0.1", port), timeout)
+    C.ssl.create_default_context = lambda cafile=None: _Plain()
+    C._cafile = lambda: None
+    if no_watchdog:
+        class _Never:
+            def __init__(self, *a, **k):
+                self.daemon = True
+            def start(self):
+                pass
+            def cancel(self):
+                pass
+        C.threading.Timer = _Never
+    t0 = time.monotonic()
+    try:
+        REAL_HTTP_ONCE("www.taifex.com.tw", "93.184.216.34", "GET", "/x", {}, None, 20, time.monotonic() + 1.5)
+        got = "returned"
+    except TimeoutError as e:
+        got = str(e)
+    el = time.monotonic() - t0
+    C.socket.create_connection, C.ssl.create_default_context, C._cafile, C.threading.Timer = saved
+    srv.close()
+    return got, el
+
+
+got, el = drip_fetch(False)
+check(got == "deadline" and el < 2.5, f"P2-1: one body byte every 0.2 s cannot hold a read past the 1.5 s deadline ({got}, {el:.1f}s)")
+got, el = drip_fetch(False, no_watchdog=True)
+check(got == "deadline" and el < 2.5, f"P2-1: …even without the watchdog: one recv per read, timeout ≤ what is left ({got}, {el:.1f}s)")
+got, el = drip_fetch(True)
+check(got == "deadline" and el < 2.5, f"P2-1: headers sent one byte at a time are cut at the deadline too (the watchdog) ({got}, {el:.1f}s)")
+
+for _n in os.listdir(WS / "userdata"):
+    if _n.startswith("ud_fill"):
+        shutil.rmtree(WS / "userdata" / _n)
+# ── P2-1: run() has a hard limit of its own and records `timeout` before it ends (in a child: it exits the process) ──
+reset_net()
+sidh, _ = mk_enabled(page=b"2026/12/04,-150\n")
+HARD = ("import sys, time; sys.path.insert(0, sys.argv[1]); import lib.userdata as U, lib.collect as C; from pathlib import Path; "
+        "U.ENABLED = True; U.ROOT = Path(sys.argv[2]); C.RUN_HARD_S = 1; "
+        "C.refresh_tw_calendar = lambda: None; C.tw_trading_day = lambda d: None; "
+        "C.cycle = lambda *a, **k: time.sleep(30); C.run(sys.argv[3], 'now')")
+t0 = time.monotonic()
+ph = subprocess.run([sys.executable, "-I", "-c", HARD, ROOT, str(WS), sidh], capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "BLAVE_AGENT_LOCAL": "1", "BLAVE_COLLECT_JOB": sidh})
+runs_h = [json.loads(x) for x in (WS / "userdata" / sidh / "runs.jsonl").read_text().splitlines()] if (WS / "userdata" / sidh / "runs.jsonl").exists() else []
+check(ph.returncode == 4 and time.monotonic() - t0 < 10 and runs_h and runs_h[-1]["status"] == "timeout",
+      f"P2-1: a run stuck past its hard limit records timeout and exits (rc {ph.returncode}, {[r['status'] for r in runs_h]})")
+
+# ── 每個交易日: a scheduled run on a weekday the Taiwan market is closed is skipped (lib.data's calendar);
+# catch-up / first / now still run; unknown (no plan, no network) runs ──
+c7 = C.new_draft()["draft"]
+(WS / "tmp" / "collect" / c7 / "collect.py").write_bytes(GOOD)
+C.draft(c7, **DARGS)
+t7 = C.try_draft(c7)
+check(code_of(C.enable, c7, t7["script_sha256"], t7["draft_sha256"], cron="0 15 * * *", human="每天 15:00", tw_days=True) == "BAD_CRON",
+      "每個交易日 needs the 1-5 cron (Monday to Friday, closures skipped)")
+sid7 = C.enable(c7, t7["script_sha256"], t7["draft_sha256"], cron="0 15 * * 1-5", human="每個交易日 15:00", tw_days=True)["id"]
+job7 = json.loads((WS / "userdata" / sid7 / "job.json").read_text())
+check(job7["schedule"].get("tw_days") is True and job7.get("draft") == c7, "enable records 每個交易日 and the draft it came from (M7)")
+saved_td = C.tw_trading_day
+C.tw_trading_day = lambda d: False
+n_before = len((WS / "userdata" / sid7 / "runs.jsonl").read_text().splitlines()) if (WS / "userdata" / sid7 / "runs.jsonl").exists() else 0
+os.environ["BLAVE_COLLECT_JOB"] = sid7
+r_sched = C.run(sid7, "sched")
+r_now = C.run(sid7, "now")
+C.tw_trading_day = lambda d: None
+r_unknown = C.run(sid7, "sched")
+os.environ.pop("BLAVE_COLLECT_JOB")
+C.tw_trading_day = saved_td
+n_after = len((WS / "userdata" / sid7 / "runs.jsonl").read_text().splitlines())
+check(r_sched == {"skipped": "market_closed"} and r_now.get("trigger") == "now" and r_unknown.get("trigger") == "sched" and n_after == n_before + 2,
+      "每個交易日: a scheduled run on a closed day is skipped without a record; now runs; an unknown calendar runs")
+# the calendar file the app counts trading days with comes from lib.data.fetch_twstock_holidays
+import lib.data as _D
+import pandas as _pd
+saved_fh = _D.fetch_twstock_holidays
+_D.fetch_twstock_holidays = lambda headers, year=None, **k: _pd.DataFrame({"date": _pd.to_datetime([f"{year}-12-25", f"{year}-10-10"]),
+                                                                           "type": ["holiday", "holiday"]})
+calp = WS / "userdata" / C.TW_CAL_FILE
+if calp.exists():
+    calp.unlink()
+REAL_REFRESH_CAL()
+_D.fetch_twstock_holidays = saved_fh
+cal = json.loads(calp.read_text()) if calp.exists() else {}
+check("2026-10-10" in cal.get("closed", []) and "2025-12-25" in cal.get("closed", []),
+      "refresh_tw_calendar writes this year's and last year's closures from lib.data")
 
 # CLI as the app calls it
 cli = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import lib.userdata as U; "
