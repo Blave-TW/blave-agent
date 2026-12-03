@@ -680,7 +680,8 @@ check(len(hc) == 2 and hc[1][3] == "POST" and hc[1][6] == b"a=b",
       "B5: a 307 across hosts keeps the method and the plain form fields, drops the keyed field")
 # 複審 P1, the parent's own layer: a request already holding any .env value (any name, 8+ characters, plain or
 # URL-encoded) is refused before anything is filled in or fetched
-env_file("DATA_FOO_KEY=topsecretvalue987\nBINANCE_SECRET_KEY=exchangesecret/42\nSHORT=abc\n")
+env_file("DATA_FOO_KEY=topsecretvalue987\nBINANCE_SECRET_KEY=exchangesecret/42\nSHORT=abc\nMID_KEY=elevenchars\n"
+         "SINOPAC_CA_PATH=/Users/someone/ca/Sinopac.pfx\nSOME_API_URL=https://www.taifex.com.tw/x\n")
 for label, req in (("an exchange secret in params", "{'url': 'https://www.taifex.com.tw/x', 'params': {'q': 'exchangesecret/42'}}"),
                    ("URL-encoded in the url", "{'url': 'https://www.taifex.com.tw/x?q=exchangesecret%2F42'}"),
                    ("a DATA_ value in a header", "{'url': 'https://www.taifex.com.tw/x', 'headers': {'X-A': 'topsecretvalue987'}}"),
@@ -690,7 +691,10 @@ for label, req in (("an exchange secret in params", "{'url': 'https://www.taifex
     check(r["status"] == "blocked" and not [c for c in NET["calls"] if c[0] == "http"], f"複審 P1 parent: {label} → blocked, not fetched")
 reset_net()
 r = run_cycle(reqs_script("[{'url': 'https://www.taifex.com.tw/x', 'params': {'q': 'abc'}}]"))
-check(r["status"] == "ok", "複審 P1 parent: a value shorter than 8 characters (SHORT=abc) is not treated as a secret")
+check(r["status"] == "ok", "複審 P1 parent: a value shorter than 12 characters (SHORT=abc) is not treated as a secret")
+reset_net()
+r = run_cycle(reqs_script("[{'url': 'https://www.taifex.com.tw/x', 'params': {'f': '/Users/someone/ca/Sinopac.pfx', 'g': 'elevenchars'}}]"))
+check(r["status"] == "ok", "a *_PATH value (SINOPAC_CA_PATH), a *_URL value and an 11-character value are configuration, not secrets: the request goes out")
 for h in ("Accept-Encoding", "Cookie", "Host", "Proxy-Authorization", "Transfer-Encoding"):
     reset_net()
     r = run_cycle(reqs_script("[{'url': 'https://www.taifex.com.tw/x', 'headers': {'%s': 'x'}}]" % h))

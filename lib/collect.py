@@ -229,7 +229,7 @@ def _env_keys():
 
 
 def _env_values():
-    """Every value in the workspace .env (any name: exchange keys too), 8 characters or longer, with their URL-encoded
+    """Every value in the workspace .env (any name: exchange keys too; not *_PATH / *_URL), 12 characters or longer, with their URL-encoded
     forms — a request holding one is refused (稽核複審 P1, the parent's own layer: a script that read .env some other
     way still cannot have Blave carry it out)."""
     out = set()
@@ -241,7 +241,9 @@ def _env_values():
     for line in lines:
         k, sep, v = line.strip().partition("=")
         v = v.strip().strip("'\"")
-        if sep and not k.strip().startswith("#") and len(v) >= 8:
+        name = k.strip()
+        # a path or a URL is configuration, not a secret (SINOPAC_CA_PATH=/Users/… would refuse every request)
+        if sep and not name.startswith("#") and not name.upper().endswith(("_PATH", "_URL")) and len(v) >= 12:
             out.update({v, quote(v, safe=""), quote_plus(v)})
     return sorted(out, key=len, reverse=True)
 

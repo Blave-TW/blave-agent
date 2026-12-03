@@ -48,6 +48,7 @@ def parse(responses):
 - `parse(responses)` gets decoded text (charset from the response, else UTF-8, else cp950). Return the **latest stretch the site shows** — at least the newest row, ideally about 10 — not only "new" rows: Blave skips values it already has and records a changed value as a new version. Returning 0 rows means "broken".
 - Each row: `{"date": "YYYY-MM-DD", "values": {field: number}}`, one row per date, fields = the draft's `--field` keys (1–8), numbers only. No time field: a date before the data set exists counts as known the next day (or after the publication delay the user answers in the app); a date after it counts as known when it was fetched.
 - At most 50,000 rows / 5 MB.
+- Time zones: on Windows only `ZoneInfo("Asia/Taipei")` works inside the script; for any other zone use a fixed offset (`from datetime import timezone, timedelta`, then `timezone(timedelta(hours=-5))`).
 
 **Imports allowed:** `json`, `re`, `math`, `datetime`, `time`, `decimal`, `csv`, `html`, `html.parser`, `collections`, `itertools`, `functools`, `zoneinfo`, and `from io import StringIO`. Nothing else — no `requests`, `urllib`, `pandas`, `os`, `sys`, no `lib.*`.
 
