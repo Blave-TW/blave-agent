@@ -159,6 +159,19 @@ check(w[0]["assumed"] and w[0]["known_at"] == "2020-03-29T00:00:00+08:00",
 w = U.add_rows(b1, [{"date": "2026-12-03", "values": {"v": 3}}], "form")
 check(not w[0]["assumed"] and w[0]["known_at"] == "2026-12-03T10:00:00+08:00", "B1: a date on the creation day → known at the save moment")
 
+# ── P3: created_at in the future is not readable; an assumed time never lands after now ──
+fut = U.create("時鐘亂掉", "none", ["v:v"])["id"]
+mpath = WS / "userdata" / fut / "meta.json"
+meta = json.loads(mpath.read_text(encoding="utf-8")); meta["created_at"] = "2030-01-01T00:00:00+08:00"
+mpath.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+w = U.add_rows(fut, [{"date": "2026-12-03", "values": {"v": 1}}], "form")
+check(not w[0]["assumed"] and w[0]["known_at"] == "2026-12-03T10:00:00+08:00",
+      "P3: created_at written in the future counts as unreadable (born = today): today's value is saved now, not pushed into 'history'")
+mon = U.create("當月月初", "none", ["v:v"])["id"]
+w = U.add_rows(mon, [{"date": "2026-12-01", "values": {"v": 1}}], "form", publish="month+0")
+check(w[0]["assumed"] and w[0]["known_at"] == "2026-12-03T10:00:00+08:00",
+      "P3: a month-start value backfilled in its own month is known min(assumed 2027-01-01, now) = now")
+
 # ── future dates, bad values ──────────────────────────────────────────────────
 check(raises("FUTURE_DATE", U.add_rows, ID, [{"date": "2026-12-04", "values": {"score": 1}}], "form"),
       "a date after today (Taipei) is refused")

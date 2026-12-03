@@ -6210,7 +6210,11 @@ function replyCueSend(kind, binMissing, keyMissing) {
     const tx = turnFaultEl && turnFaultEl.parentNode && !turnFaultEl.classList.contains("is-calm") ? turnFaultEl.querySelector(".fault-body > div") : null;
     snip = replySnippet(tx && tx.textContent ? tx.textContent : binMissing ? t(binMissing) : keyMissing ? t("APIKEY_MISSING") : "");
   }
-  window.blave.replyCue(kind, snip, sessionId);
+  // 通知標題 = 對話標題:固定觸發句開頭的對話用畫面上那個「名稱 · 功能」,不是原句(canon 回合結束提示 §1;設計稽核 M8)。
+  // 補歷史的檢查那一輪不放 agent 的話,送空摘錄(主行程出「回覆好了。」):框裡重算的摘要才是真的會寫進去的版本
+  const title = csTitle ? fixedLabel(csTitle, "title") : null;
+  if (typeof CS_QUIET !== "undefined" && CS_QUIET.has(sessionId)) snip = "";
+  window.blave.replyCue(kind, snip, sessionId, title);
 }
 /* 回合結束分兩段(中間要問 CLI 的登入狀態,那個 await 期間用戶可能切分頁):turnEndPre / turnEndPost 各自在那個分頁裡同步跑,
    由 chattabs.js 的 tabsOnEnd 串起來。pre 回傳後半段要用的東西 */

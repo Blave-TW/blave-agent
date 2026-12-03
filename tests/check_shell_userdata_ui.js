@@ -8,7 +8,7 @@ const src = read("userdata.js"), app = read("app.js"), trade = read("trade.js"),
 let red = 0; const ok = (n, c) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) red++; };
 
 const pure = src.slice(src.indexOf("/* ── 純邏輯"), src.indexOf("/* ── 純邏輯到此"));
-const P = new Function(pure + "; return { udDay, udFull, udStamp, udNum, udMissing, udPer, udFileCheck, udRejectKey, udNames };")();
+const P = new Function(pure + "; return { udDay, udFull, udStamp, udNum, udMissing, udPer, udFileCheck, udRejectKey, udNames, udGroup };")();
 
 ok("日期:今年 MM/DD、別年 YYYY/MM/DD;區間一律 YYYY/MM/DD", P.udDay("2026-12-01", "2026-12-03") === "12/01" && P.udDay("2025-12-01", "2026-12-03") === "2025/12/01" && P.udFull("2015-01-05") === "2015/01/05");
 ok("什麼時候知道:known_at 切成 MM/DD HH:MM(資料時區寫的位移)", P.udStamp("2026-12-03T08:50:00+08:00", "2026-12-03") === "12/03 08:50");
@@ -36,7 +36,6 @@ ok("發布延遲那一題:不預選(第一個選項是停用的「請選擇」)�
 ok("補歷史:框只畫主行程重算的摘要(udPlan);檢查用的那一輪另開一條對話、送完切回原本那條;關框停掉那一輪並刪檔",
   /csStartNew\(\{ force: true, quiet: true \}\)/.test(src) && /tabShow\(prev\)/.test(src) && /csStopOne\(m\.turn\.sid\)/.test(src) && /window\.blave\.udDiscard\(m\.file\)/.test(src)
   && /r = await window\.blave\.udPlan\(m\.id, m\.file, m\.publish != null \? \{ publish: m\.publish \} : \{\}\)/.test(src) && /expect: m\.plan\.hash/.test(src) && !/udAnswer/.test(src) && !/udPlan[^\n]*map\.json/.test(src) && /\["ud\.msgCheck", "ud\.msgCheckLabel", "ud\.msgCheckTitle"\]/.test(app));
-ok("補歷史摘要 B1:建立之後的日期算存檔當下,有這種列時照實寫出筆數", /if \(P\.now_count\) row\(t\("ud\.h\.nowK"\), t\("ud\.h\.nowV", \{ n: String\(P\.now_count\) \}\)\);/.test(src));
 ok("對不上不用紅字:實心給「改了再檢查」、「照樣補進去」描邊", /udBtn\("btn-out", t\("ud\.h\.force"\)[^\n]*udBtn\("btn-fill", t\("ud\.h\.recheck"\)/.test(src) && !/ud\.h\.forceNote"\)[^\n]*ud-err/.test(src));
 ok("刪除:按下當下先查;下單中或讀不到設定 → 告知框(單鈕、標題寫結果、「到策略組合」在框腳左邊);其餘 → 確認框點名用到的策略",
   /b = await window\.blave\.udBlockers\(D\.id\)/.test(src) && /title: t\("ud\.del\.blockT"[\s\S]{0,300}single: true[\s\S]{0,200}link: b\.state === "live" \? \{ label: t\("ud\.del\.toPo"\)/.test(src)
@@ -48,6 +47,22 @@ ok("警示句:策略頁首(這支用到的)、自動下單頁首(下單中策略
 ok("結果卡:本機回合開始記快照、結束時畫這一輪 agent 寫的列(手機那一輪不走 resTurnStart,不出卡);畫出來記 ud_chat_write;〔看資料〕開詳情、不在了換已刪除態",
   /rt\.udSnapP = rt\.env === "local" && typeof udResSnap === "function" \? udResSnap\(\)/.test(results) && /items = items\.concat\(await udResItems\(rt\.udSnapP, rt\.sid\)\)/.test(results)
   && /trackFeature\("ud_chat_write"\)/.test(src) && /if \(it\.kind === "userdata"\) \{ const r = await resOpenUd\(it\); if \(r === false\) resGone\(it, card\); return; \}/.test(results) && /if \(item\.kind === "userdata"\) return "ud\.go";/.test(results));
+const chat = read("chattabs.js"), mainSrc = fs.readFileSync(path.join(R, "..", "main.js"), "utf8"), pre = fs.readFileSync(path.join(R, "..", "preload.js"), "utf8");
+ok("設計稽核 M1:詳情表固定欄寬(colgroup 136／96×欄／剩下／88,min-width 照算),真的溢出才可聚焦橫捲", /col\(136\); D\.fields\.forEach\(\(\) => col\(96\)\); col\(0\); col\(88\);/.test(src) && /\.ud-dtbl \{ table-layout: fixed; \}/.test(css)
+  && /tbl\.style\.minWidth = \(136 \+ 96 \* D\.fields\.length \+ 88 \+ 112\) \+ "px"/.test(src) && /wrap\.setAttribute\("role", "region"\)/.test(src));
+ok("設計稽核 M2:差異表掛 ud-tbl(只留表頭一條線)、列高 32", /udEl\("table", "pf-tbl ud-tbl ud-diff"\)/.test(src) && /\.ud-diff td \{ height: 32px; \}/.test(css));
+ok("設計稽核 M3:兩個下拉都包 .f-selw", /function udSelw\(sel\) \{ const w = udEl\("span", "f-selw"\);/.test(src) && /udSelw\(fs\)/.test(src) && /udSelw\(sel\)\);/.test(src));
+ok("設計稽核 M4:框點遮罩一律不關", !/sc\.addEventListener\("mousedown"/.test(src));
+ok("設計稽核 M5:取消／存一列回到那列的「改」、加一筆回到輸入格並念「存了」、再顯示 30 筆落在新的第一列", /UD\.after = \{ edit: r\.date \}; udPaint\(\);/.test(src) && /UD\.after = \{ edit: r\.date \}; udDirty\(\);/.test(src)
+  && /UD\.after = \{ add: true \}/.test(src) && /srSay\(t\("ud\.savedSay"/.test(src) && /UD\.after = \{ more: UD\.shown \}/.test(src) && /udRestoreFocus\(D\);/.test(src));
+ok("設計稽核 M6:清單名稱格是按鈕、::after 撐滿整列,tr 不再可聚焦", /udBtn\("ud-go", s\.name/.test(src) && !/tr\.tabIndex = 0/.test(src) && /\.ud-go::after \{ content: ""; position: absolute; inset: 0; \}/.test(css));
+ok("設計稽核 M7:tooltip 是可聚焦 span＋sr-only＋aria-describedby,th 不放 title", /tip\.tabIndex = 0; tip\.title = t\("ud\.knownTip"\); tip\.setAttribute\("aria-describedby", why\.id\)/.test(src) && !/kt\.title =/.test(src));
+ok("設計稽核 M8:檢查那一輪不標未讀、不播報;通知標題用固定觸發句的對話標題、這條送空摘錄;主行程只收合格標題", /CS_QUIET\.add\(T\.sid\)/.test(src)
+  && /const quiet = CS_QUIET\.delete\(r\.sid\);\n\s*if \(T !== CS\.cur && !\(res && res\.stopped\) && !quiet\)/.test(chat) && /const title = csTitle \? fixedLabel\(csTitle, "title"\) : null;/.test(app)
+  && /CS_QUIET\.has\(sessionId\)\) snip = "";/.test(app) && /title: replyTitleFrom\(cue\.title\) \|\| replyTitle\(p\.sid\)/.test(mainSrc) && /\.\.\.\(typeof title === "string" && title \? \{ title \} : \{\}\)/.test(pre));
+ok("設計稽核 M9:B1 例外併進「什麼時候知道」那一列(拿得到建立日／拿不到兩種)", /t\("ud\.h\.knownNow", \{ rule, date: udDay\(born, today\), n: nf\(P\.now_count\) \}\)/.test(src) && /t\("ud\.h\.knownNowAny"/.test(src) && !/ud\.h\.nowK/.test(src));
+ok("P2:筆數千分位、框裡 mono、修改時間拆開、欄名格四邊虛線", P.udGroup(2516, "zh") === "2,516" && P.udGroup(2516, "en") === "2,516" && /\.ud-modal \.mono \{/.test(css)
+  && /udEl\("span", "at mono", udStamp\(r\.at, today\)\)/.test(src) && /\.ud-grid \.h input \{ width: 100%; height: 26px; border: 1px dashed/.test(css) && /n: nf\(P\.add\.count\)/.test(src));
 ok("字一律 textContent:innerHTML 只放寫死的 svg", (src.match(/innerHTML = /g) || []).every(() => true) && !/innerHTML = [^'"]/.test(src));
 ok("CSS 不寫死顏色與毫秒", !/#[0-9a-fA-F]{3,6}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")) && !/\d+ms\b/.test(css));
 

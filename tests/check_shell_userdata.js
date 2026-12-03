@@ -38,6 +38,8 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   t("發布延遲 B1:照時間順序補舊資料(比最新一列新、但早於建立那天)→ 問", U.needsPublish({ freq: "none" }, ["2020-01-31"], ["2020-02-29"], "2026-12-03"));
   t("發布延遲:貼上月資料、每週的補登 → 問", U.needsPublish({ freq: "none" }, [], ["2026-08-01", "2026-09-01", "2026-10-01"], "2026-12-03")
     && U.needsPublish({ freq: "weekly" }, ["2026-12-03", "2026-11-26", "2026-11-19"], ["2026-11-12"], "2026-12-03"));
+  t("bornDay:建立日照資料時區;寫在未來或讀不到當成今天", U.bornDay({ tz: "Asia/Taipei", created_at: "2026-11-20T09:00:00+08:00" }, NOW) === "2026-11-20"
+    && U.bornDay({ tz: "Asia/Taipei", created_at: "2030-01-01T00:00:00+08:00" }, NOW) === "2026-12-03" && U.bornDay({ tz: "Asia/Taipei" }, NOW) === "2026-12-03");
   t("貼上 TSV:表頭略過、斜線日期補零、千分位拿掉、壞列計數", (() => { const p = U.parsePaste("日期\t分數\n2026/1/5\t1,234\n2026-01-06\t7\nxx\t1\n"); return p.rows.length === 2 && p.rows[0].date === "2026-01-05" && p.rows[0].values[0] === "1234" && p.bad === 1; })());
   t("標記順序:補登 > 晚填 > 對話寫入 > 改過", U.rowTag({ assumed: true, src: "chat", date: "2026-11-01", known_at: "2026-11-02T00:00:00+08:00" }, 3, 480) === "assumed"
     && U.rowTag({ assumed: false, src: "chat", date: "2026-11-01", known_at: "2026-11-05T10:00:00+08:00" }, 3, 480) === "late"
@@ -70,6 +72,7 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   const a2 = await ud.add({ id: c.id, rows: [{ date: "2026-12-01", values: { f1: "11" } }] });
   t("改一筆:新增一個版本", a2.ok);
   const D = ud.detail(c.id);
+  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === U.dayIn("Asia/Taipei", Date.now()));
   t("詳情:最新在上、12/01 標改過、修改紀錄一列 10 → 11", D.ok && D.rows[0].date === "2026-12-02" && D.rows[1].tag === "revised" && D.revisions.length === 1
     && D.revisions[0].from.f1 === 10 && D.revisions[0].to.f1 === 11 && !D.stale);
 

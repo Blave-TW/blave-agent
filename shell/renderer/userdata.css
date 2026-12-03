@@ -25,13 +25,22 @@
 .ud-tbl td.end { text-align: right; }
 .ud-dtbl td:nth-last-child(2) { white-space: normal; }   /* 「什麼時候知道」的標記可以換行:最窄中欄時「改」不被擠出捲動區 */
 .ud-dtbl .nw { white-space: nowrap; }
-.ud-tbl th.ud-tip { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
-.ud-tbl.pick tbody tr[data-go] { cursor: pointer; }
-.ud-tbl.pick tbody tr[data-go]:hover td { background: var(--surface-muted); }
-.ud-tbl.pick tbody tr[data-go]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.ud-tip { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }   /* 同 .rp-status.has-tip */
+[data-theme="dark"] .ud-tip { text-decoration-color: var(--ink-3); }
+/* 清單列:名稱格的按鈕用 ::after 撐滿整列(同報告清單的按鈕列;稽核 M6) */
+.ud-tbl tr.ud-row { position: relative; }
+.ud-go { padding: 0; font: inherit; font-weight: 500; color: inherit; text-align: left; cursor: pointer; }
+.ud-go::after { content: ""; position: absolute; inset: 0; }
+.ud-go:focus-visible { outline: none; }
+.ud-go:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-xs); }
+.ud-tbl tr.ud-row:hover td { background: var(--surface-muted); }
 .ud-tbl .ud-builtin td:first-child { font-weight: 500; }
-.ud-tbl input.f-input { height: 32px; width: 100%; min-width: 56px; }
-.ud-tbl input[type="date"].f-input { max-width: 150px; }
+.ud-tbl input.f-input { height: 32px; width: 100%; min-width: 0; }
+/* 詳情表固定欄寬(稽核 M1;欄寬寫在 colgroup):數值輸入格 84,欄距 12 */
+.ud-dtbl { table-layout: fixed; }
+.ud-dtbl td, .ud-dtbl th { overflow: hidden; }
+.ud-dtbl td.end { overflow: visible; }
+.ud-dtbl input[inputmode].f-input { width: 84px; }
 .ud-tbl tr.ud-pubrow[hidden] { display: none; }
 .ud-editacts { display: inline-flex; align-items: center; gap: var(--space-16); }
 
@@ -44,7 +53,9 @@
 .ud-more { margin-top: var(--space-8); }
 .ud-body > .acts { margin-top: var(--space-24); }   /* 刪除鈕跟上面「用它的策略」那一行拉開 */
 .ud-log { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
+.ud-log { font-size: 12px; }
 .ud-log li { padding: var(--space-2) 0; }
+.ud-log .at { color: var(--ink-3); margin-right: var(--space-12); }   /* 修改時間拆開,跟後面那句不黏在一起 */
 .ud-err { margin: var(--space-4) 0 0; font-size: 12px; color: var(--color-redText); }
 .ud-err:empty { display: none; }
 
@@ -62,12 +73,12 @@
 .ud-f2 { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: var(--space-12); }
 .ud-grid { display: grid; gap: var(--space-8); margin-top: var(--space-16); align-items: center; }
 .ud-grid .h { font-size: 11px; font-weight: 600; color: var(--ink-3); }
-.ud-grid .h input { width: 100%; border: none; background: transparent; padding: 0; font: inherit; color: inherit; border-bottom: 1px dashed var(--border-frame); }
+.ud-grid .h input { width: 100%; height: 26px; border: 1px dashed var(--border-frame); border-radius: var(--radius-micro); background: transparent; padding: 0 var(--space-6); font: inherit; color: inherit; }   /* 欄名是可以改的小格子(mockup) */
 .ud-grid .h input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ud-modal .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); margin-top: var(--space-12); }
 .ud-pubwrap[hidden] { display: none; }
 .ud-pub { margin-top: var(--space-16); }
-.ud-drop { display: flex; flex-direction: column; align-items: center; gap: var(--space-8); padding: var(--space-32) var(--space-16); border: 1px dashed var(--border-frame); border-radius: var(--radius-md); color: var(--ink-2); text-align: center; }
+.ud-drop { display: flex; flex-direction: column; align-items: center; gap: var(--space-8); padding: var(--space-32) var(--space-16); border: 1px dashed var(--ink-3); border-radius: var(--radius-md); color: var(--ink-2); text-align: center; }
 .ud-drop.over { background: var(--surface-muted); }
 .ud-drop small { font-size: 12px; color: var(--ink-3); }
 .ud-file { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-12); font-size: 13px; color: var(--ink-2); }
@@ -77,4 +88,6 @@
 .ud-kv dt { flex: 0 0 96px; color: var(--ink-3); }
 .ud-kv dd { margin: 0; flex: 1; min-width: 0; color: var(--ink); }
 .ud-diff { margin-top: var(--space-8); }
+.ud-diff td { height: 32px; }
+.ud-modal .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }   /* 框在 .app 外面,吃不到 .app .mono */
 .ud-modal .btn-fill[aria-disabled="true"] { background: var(--surface-muted); color: var(--ink-3); border: 1px solid var(--color-greyMedium); cursor: not-allowed; }   /* 同 .btn-fill:disabled;用 aria-disabled 讓焦點停得上去、title 唸得到原因 */

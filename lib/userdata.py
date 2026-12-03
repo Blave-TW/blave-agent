@@ -386,10 +386,12 @@ def _born_day(meta, tz):
     "filled in later" (a date on or after it: the series existed and live used the older value
     until the save) and "history typed in" (a date before it: assumed known the day after, or
     after the user's publication lag)."""
+    now = _now(tz)
     try:
-        return _parse_known(meta["created_at"]).astimezone(_zone(tz)).date()
+        born = _parse_known(meta["created_at"])
     except Exception:
-        return _now(tz).date()   # a meta without created_at: every past date counts as history
+        return now.date()   # a meta without created_at: every past date counts as history
+    return now.date() if born > now else born.astimezone(_zone(tz)).date()   # written in the future: not readable
 
 
 def _kind_for(day, born):
@@ -463,7 +465,8 @@ def add_rows(data_id, entries, source=None, publish=None):
                 if vals == prev["values"]:
                     continue
             assumed = kind == "assume"
-            known = _assumed_known(_date.fromisoformat(ds), tz, pub) if assumed else now
+            # never later than now: a month-start value backfilled in its own month would otherwise be known next month
+            known = min(_assumed_known(_date.fromisoformat(ds), tz, pub), now) if assumed else now
             seq += 1
             new.append({"date": ds, "values": vals, "known_at": _iso(known), "seq": seq, "src": source,
                         "assumed": assumed, "forced": False, "turn": turn, "sid": sid})
@@ -823,7 +826,7 @@ def _plan(data_id, file_path, map_path, publish=None):
     pub = None
     if pub_in is not None:
         pub = (pub_in[0] or infer_period(meta, [_date.fromisoformat(x) for x in file_rows]), pub_in[1])
-    adds = [(ds, v, k if k is not None else _assumed_known(_date.fromisoformat(ds), tz, pub), a) for ds, v, k, a in adds]
+    adds = [(ds, v, k if k is not None else min(_assumed_known(_date.fromisoformat(ds), tz, pub), now), a) for ds, v, k, a in adds]
     seq = max((r["seq"] for r in rows), default=0)
     digest = hashlib.sha256()
     for part in (raw, b"\0", mraw, b"\0", str(seq).encode(), b"\0", repr(pub).encode()):

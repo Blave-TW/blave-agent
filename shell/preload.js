@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld("blave", {
   replyNotifySet: (on) => ipcRenderer.invoke("reply-notify-set", on === true),
   replySoundSet: (on) => ipcRenderer.invoke("reply-sound-set", on === true),
   replyNotifyOs: () => ipcRenderer.invoke("reply-notify-os"),
-  replyCue: (kind, snippet, sid) => ipcRenderer.send("reply-cue", { kind: String(kind), snippet: typeof snippet === "string" ? snippet : "", ...(typeof sid === "string" && sid ? { sid } : {}) }),
+  replyCue: (kind, snippet, sid, title) => ipcRenderer.send("reply-cue", { kind: String(kind), snippet: typeof snippet === "string" ? snippet : "", ...(typeof sid === "string" && sid ? { sid } : {}), ...(typeof title === "string" && title ? { title } : {}) }),
   theme: () => ipcRenderer.invoke("theme"),
   themeSet: (v) => ipcRenderer.invoke("theme-set", typeof v === "string" ? v : ""),
   redactText: (text) => ipcRenderer.invoke("redact-text", typeof text === "string" ? text : ""),   // 回合失敗卡「錯誤訊息」的原文:主行程遮過才上畫面
