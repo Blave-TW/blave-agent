@@ -7109,9 +7109,22 @@ def fetch_twfutures_touchance_chips(start=None, end=None):
         (and a total that went down, a restart the session label missed) is the total itself, never a negative jump
         from the previous session.
     A field TOUCHANCE did not send is NaN. No files (not a Windows desktop, 達錢 not connected yet) → an empty frame
-    with these columns and attrs['source'] = 'TOUCHANCE'."""
+    with these columns and attrs['source'] = 'TOUCHANCE'.
+
+    History of the up / down split is backfilled in the background after the first connect, newest day first, down
+    to TOUCHANCE's first day (2016-10): attrs['history_from'] = the oldest UTC day done so far ('YYYY-MM-DD', None
+    before it starts), attrs['history_complete'] = True once it reached the start. A backtest that begins before
+    history_from (or while history_complete is False) has no up / down data for the early part — say so, never
+    fill it."""
     base = _STATE_DIR / 'touchance_chips_TXF'
     cols = list(_TOUCHANCE_CHIP_COLUMNS) + [c + '_delta' for c in _TOUCHANCE_BOOK]
+    try:   # lib/touchance_quote.Backfill's progress
+        prog = json.loads(_read_text(base / '_backfill.json', encoding='utf-8'))
+        prog = prog if isinstance(prog, dict) else {}
+    except (OSError, ValueError):
+        prog = {}
+    meta = {'source': 'TOUCHANCE', 'history_from': prog.get('oldest') if isinstance(prog.get('oldest'), str) else None,
+            'history_complete': prog.get('done') is True}
     lo = datetime.strptime(start, '%Y-%m-%d').date() if start else None
     hi = datetime.strptime(end, '%Y-%m-%d').date() if end else None
     rows = []
@@ -7132,7 +7145,7 @@ def fetch_twfutures_touchance_chips(start=None, end=None):
                 rows.append(r)
     if not rows:
         out = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([], name='time'))
-        out.attrs['source'] = 'TOUCHANCE'
+        out.attrs.update(meta)
         return out
     df = pd.DataFrame(rows, columns=['ts'] + list(_TOUCHANCE_CHIP_COLUMNS))
     df.index = pd.to_datetime(df.pop('ts'), unit='s')
@@ -7145,8 +7158,9 @@ def fetch_twfutures_touchance_chips(start=None, end=None):
         prev = df.groupby('session', dropna=False)[c].transform(lambda x: x.ffill().shift())
         d = df[c] - prev
         df[c + '_delta'] = d.where(prev.notna() & (d >= 0), df[c])
-    df.attrs['source'] = 'TOUCHANCE'
-    return df[cols]
+    out = df[cols]
+    out.attrs.update(meta)
+    return out
 
 
 _TW_BAV_START = '2018-02-22'   # first row the server has (blave-quant-skill: "Data from 2018-02-22 (TXF)")

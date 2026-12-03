@@ -355,10 +355,13 @@ def reset_state():
         shutil.rmtree(p_) if os.path.isdir(p_) else os.remove(p_)
 
 
-def feed_at(server, now_utc, t0=1_000_000.0):
+def feed_at(server, now_utc, t0=1_000_000.0, backfill=False):
+    """The live loop alone (backfill marked done) unless `backfill`: those sections test it on purpose."""
     clock = Clock(t0)
     nowbox = [now_utc]
     f = tq.Feed(FakeZmq(server), clock=clock, now=lambda: nowbox[0], log=lambda m: None)
+    if not backfill:
+        f.backfill.done = True
     return f, clock, nowbox
 
 
@@ -559,6 +562,42 @@ f9.step()
 rr = [(r["Request"], r["Param"]["Symbol"][-6:], r["Param"]["SubDataType"]) for r in s9.log if r["Request"] in ("SUBQUOTE", "UNSUBQUOTE")]
 check(("UNSUBQUOTE", "202612", "REALTIME") in rr and ("SUBQUOTE", "202701", "REALTIME") in rr and f9.book.symbol == "TC.F.TWF.FITX.202701",
       "chips: at the roll REALTIME moves to the new month (old one unsubscribed, book filters the new symbol)", rr)
+
+# history backfill inside the loop: live 1K first, one history request per step, HIST_GAP_S apart
+reset_state()
+sb = Server(bars=lambda sym, s_, e_: [] if sym.endswith(".HOT") else minute_bars(U(2026, 11, 24, 0, 46), 74))
+fb, cb, nb = feed_at(sb, U(2026, 11, 24, 2, 0, 30), backfill=True)
+
+
+def hist_reqs():
+    return [r for r in sb.log if r.get("Param", {}).get("Symbol", "").endswith(".HOT")]
+
+
+fb.step()
+check(fb.state == "subscribed" and hist_reqs() == [], "backfill: the step that ran the live 1K poll sends no history request")
+cb.t += 1
+fb.step()
+check(len(hist_reqs()) == 1, "backfill: the next step (live poll not due) sends exactly one history request")
+cb.t += 0.1
+fb.step()
+check(len(hist_reqs()) == 1, "backfill: rate limit — nothing before HIST_GAP_S has passed")
+cb.t = fb.last_poll_at + tq.POLL_S - 0.5   # the live poll is due within LIVE_GUARD_S
+fb.step()
+check(len(hist_reqs()) == 1, "backfill: nothing when the live poll is due within LIVE_GUARD_S (live first)")
+cb.t = fb.last_poll_at + tq.POLL_S
+n_live = len([r for r in sb.log if r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612")])
+fb.step()
+check(len([r for r in sb.log if r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612")]) > n_live and len(hist_reqs()) == 1,
+      "backfill: a due live poll runs, the history waits")
+reset_state()
+so = Server(bars=lambda sym, s_, e_: [])
+fo, co, no = feed_at(so, U(2026, 11, 24, 6, 30), backfill=True)   # 14:30 Taipei: no session, logged in
+for _ in range(3):
+    fo.step()
+    co.t += 1
+check(fo.state == "in" and any(r.get("Param", {}).get("Symbol", "").endswith(".HOT") for r in so.log)
+      and not any(r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612") for r in so.log),
+      "backfill: outside the session it uses the quiet time (logged in, no live poll)")
 
 # --check, own session
 reset_state()

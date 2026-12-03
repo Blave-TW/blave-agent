@@ -315,6 +315,149 @@ def write_chips(flow=None, book=None):
             _log(f"chip write failed: {type(e).__name__}")
 
 
+# ── history backfill of the up / down split (Wei 12-03: "用戶要回測一定要有全部歷史") ──────────────────────
+# Once linked, the worker walks back one UTC day at a time from yesterday to TOUCHANCE's first 1K day, in the
+# background of the same loop: one request per step, never in a step that ran the live 1K poll, never when the live
+# poll is due within LIVE_GUARD_S, and HIST_GAP_S between requests. Rate: the 12-03 probe paged 3 days (~3,400 bars,
+# 68 pages of 50) in 2 s, ~30 ms a page; one page every 0.3 s keeps the backfill to ~10 % of what TOUCHANCE served
+# then, and the whole span (~2,600 trading days × ~25 requests) to roughly 5–6 hours of background time.
+# Progress is chips/_backfill.json (resumes after a restart); the book fields of these days stay null (no history).
+HIST_EARLIEST = datetime(2016, 10, 1, tzinfo=UTC)   # TOUCHANCE: TXF 1K from 2016-10-01 (docs; 12-03 probe: 10-03 has bars)
+HIST_GAP_S = 0.3
+LIVE_GUARD_S = 1.0
+HIST_EMPTY_STOP = 30          # this many calendar days in a row with no bar in either mode = before the data starts
+# Continuous near-month alias (assumed until the probe's `cont` step measures it); when it answers nothing for a day,
+# that day is stitched from the month contracts by Blave's own roll (series_span) instead, and from then on only that.
+HIST_CONT_SYMBOL = SYMBOL_ROOT + ".HOT"
+
+
+def backfill_path():
+    return os.path.join(STATE, f"touchance_chips_{ROOT}", "_backfill.json")
+
+
+def day_contracts(day):
+    """The series months a UTC day's bars can belong to (two around a roll)."""
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+    return sorted({pc.series_contract(ROOT, start), pc.series_contract(ROOT, start + timedelta(hours=23, minutes=59))})
+
+
+def stitch_flow(records, now):
+    """Records of a continuous alias → flow items, each bar judged against the series month of its own START
+    (Blave's roll: settlement day's expiring month to 13:30, the next one from 15:01)."""
+    groups = {}
+    for rec in records or []:
+        end = label_end(rec) if isinstance(rec, dict) else None
+        if end is not None:
+            groups.setdefault(pc.series_contract(ROOT, end - timedelta(minutes=1)), []).append(rec)
+    out = {}
+    for pid, recs in groups.items():
+        out.update(flow_items(recs, pid, now))
+    return out
+
+
+class Backfill:
+    """One request per step() (SUBQUOTE, one GETHISDATA page or UNSUBQUOTE); the caller decides when a step may run."""
+
+    def __init__(self, clock=time.time, now=lambda: datetime.now(UTC)):
+        self.clock, self.now = clock, now
+        self.next_at = 0.0
+        self.gen = None
+        prog = twf_feed.read_json(backfill_path()) or {}
+        self.mode = prog.get("mode") if prog.get("mode") in ("cont", "month") else "cont"
+        self.done = bool(prog.get("done"))
+        self.empty_run = int(prog.get("empty_run") or 0)
+        try:
+            self.oldest = datetime.strptime(prog["oldest"], "%Y-%m-%d").replace(tzinfo=UTC)
+        except (KeyError, TypeError, ValueError):
+            self.oldest = None
+
+    def status(self):
+        return {"oldest": self.oldest.strftime("%Y-%m-%d") if self.oldest else None, "done": self.done,
+                "mode": self.mode, "empty_run": self.empty_run, "target": HIST_EARLIEST.strftime("%Y-%m-%d"),
+                "updated_at": int(time.time())}
+
+    def _save(self):
+        try:
+            twf_feed.atomic_write(backfill_path(), self.status())
+        except OSError as e:
+            _log(f"backfill progress not written: {type(e).__name__}")
+
+    def due(self, t):
+        return not self.done and t >= self.next_at
+
+    def step(self, client, live_symbol):
+        """Run one request; TcError / Timeout go to the caller (the link resets; the day restarts later)."""
+        self.next_at = self.clock() + HIST_GAP_S
+        try:
+            if self.gen is None:
+                self.gen = self._run(live_symbol)
+                next(self.gen)      # up to the first request, none sent yet
+            self.gen.send(client)   # exactly one request, then on to the next one's yield
+        except StopIteration:
+            self.gen = None
+        except BaseException:
+            self.gen = None
+            raise
+
+    def _pages(self, symbol, start, end, live_symbol):
+        """Generator: SUBQUOTE, the pages, UNSUBQUOTE (never the live month); yields before each request, returns the records."""
+        client = yield
+        d = client.call({"Request": "SUBQUOTE", "Param": {"Symbol": symbol, "SubDataType": "1K",
+                                                        "StartTime": start, "EndTime": end}})
+        if not _sub_ok(d):
+            return None
+        rows, qry, seen = [], "", set()
+        for _ in range(PAGE_MAX):
+            client = yield
+            d = client.call({"Request": "GETHISDATA", "Param": {"Symbol": symbol, "SubDataType": "1K", "StartTime": start,
+                                                              "EndTime": end, "QryIndex": qry}})
+            page = d.get("HisData") if _ok(d) else None
+            if not isinstance(page, list) or not page:
+                break
+            rows.extend(r for r in page if isinstance(r, dict))
+            nxt = str(page[-1].get("QryIndex", "")) if isinstance(page[-1], dict) else ""
+            if not nxt or nxt in seen:
+                break
+            seen.add(nxt)
+            qry = nxt
+        if symbol != live_symbol:
+            client = yield
+            client.call({"Request": "UNSUBQUOTE", "Param": {"Symbol": symbol, "SubDataType": "1K"}})
+        return rows
+
+    def _run(self, live_symbol):
+        today = self.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        day = (self.oldest or today) - timedelta(days=1)
+        while day >= HIST_EARLIEST and not self.done:
+            start, end = utc_hour(day), utc_hour(day + timedelta(days=1))
+            now = self.now()
+            flow = {}
+            if self.mode == "cont":
+                recs = yield from self._pages(HIST_CONT_SYMBOL, start, end, live_symbol)
+                flow = stitch_flow(recs, now) if recs else {}
+                if not flow and day.weekday() < 5:
+                    month = {}
+                    for pid in day_contracts(day.date()):
+                        r = yield from self._pages(symbol_for(pid), start, end, live_symbol)
+                        month.update(flow_items(r or [], pid, now))
+                    if month:   # the alias stops short of this day: month contracts from here on
+                        self.mode, flow = "month", month
+            else:
+                for pid in day_contracts(day.date()):
+                    r = yield from self._pages(symbol_for(pid), start, end, live_symbol)
+                    flow.update(flow_items(r or [], pid, now))
+            if flow:
+                write_chips(flow=flow)
+                self.empty_run = 0
+            else:
+                self.empty_run += 1
+            self.oldest = day
+            if self.empty_run >= HIST_EMPTY_STOP or day - timedelta(days=1) < HIST_EARLIEST:
+                self.done = True
+            self._save()
+            day -= timedelta(days=1)
+
+
 def raw_last(records, now):
     """Epoch END label of the newest closed record, volume-0 bars included (None when there is none): how far the
     link has really answered. The rows drop those bars (to_cache_rows); lib/data measures 達錢's age on this, so a
@@ -528,6 +671,7 @@ class Feed:
         self.written_at = 0.0
         self.said = None
         self.book = Book()
+        self.backfill = Backfill(clock=clock, now=now)
 
     def _say(self, msg):
         if msg != self.said:
@@ -641,9 +785,15 @@ class Feed:
                 self._login()
                 if self.state == "out" and session:
                     self.write(now)       # TC_NOT_RUNNING / TC_LOGIN_REFUSED reach the reader at once
+            polled = False
             if session and self.state in ("in", "subscribed") and t - self.last_poll_at >= POLL_S:
                 self.last_poll_at = t
+                polled = True
                 self._poll(now)
+            # history backfill: never in a step that polled, never when the live poll is about due (in a session)
+            if not polled and self.state in ("in", "subscribed") and self.backfill.due(t) \
+                    and not (session and t - self.last_poll_at >= POLL_S - LIVE_GUARD_S):
+                self.backfill.step(self.client, symbol_for(self.productid) if self.productid else None)
         except TcError as e:
             self._reset(e.code)
             if session:

@@ -156,6 +156,167 @@ with open(tq.chip_path(U(2026, 11, 25).date()), "w", encoding="utf-8") as fh:
     fh.write("{not json")
 check(len(d.fetch_twfutures_touchance_chips()) == 9, "5 an unreadable day file is skipped, never fatal")
 
+# ── 6 history backfill (Wei 12-03: the whole up / down history) ──
+class FakeClient:
+    """TOUCHANCE's 1K history: `bars(symbol, start, end)` → records (50 a page by QryIndex)."""
+
+    def __init__(self, bars):
+        self.bars, self.log = bars, []
+
+    def call(self, obj, timeout_ms=None):
+        self.log.append(obj)
+        p = obj.get("Param", {})
+        if obj["Request"] == "GETHISDATA":
+            allb = self.bars(p["Symbol"], p["StartTime"], p["EndTime"])
+            i = 0 if not p["QryIndex"] else next((k + 1 for k, b in enumerate(allb) if b["QryIndex"] == p["QryIndex"]), len(allb))
+            return {"Reply": "GETHISDATA", "HisData": allb[i:i + 50]}
+        return {"Reply": obj["Request"], "Success": "OK"}
+
+
+def day_bars(sym, start, end, hot_from=None, up=None):
+    """A few bars on each UTC day in [start, end): 01:00, 05:30 (13:30 Taipei), 05:31, 07:01 (15:01 Taipei)."""
+    d0 = datetime.strptime(start, "%Y%m%d%H").replace(tzinfo=UTC)
+    if sym.endswith(".HOT") and hot_from and d0 < hot_from:
+        return []
+    u = {"HOT": "9", "202611": "1", "202612": "2"}.get(sym.split(".")[-1], "7") if up is None else up
+    out = []
+    for k, (h, mi) in enumerate(((1, 0), (5, 30), (5, 31), (7, 1))):
+        t = d0 + timedelta(hours=h, minutes=mi)
+        out.append({"Date": t.strftime("%Y%m%d"), "Time": str(int(t.strftime("%H%M%S"))), "Open": "1", "High": "1", "Low": "1",
+                    "Close": "1", "Volume": "5", "UpVolume": u, "DownVolume": "1", "UnchVolume": "1", "UpTick": "1", "DownTick": "1",
+                    "QryIndex": str(k)})
+    return out
+
+
+def fresh_chips():
+    shutil.rmtree(os.path.join(tq.STATE, "touchance_chips_TXF"), ignore_errors=True)
+
+
+def prog(**kw):
+    os.makedirs(os.path.dirname(tq.backfill_path()), exist_ok=True)
+    json.dump(kw, open(tq.backfill_path(), "w"))
+
+
+def rows_of(day):
+    try:
+        return {r[0]: r for r in json.load(open(tq.chip_path(day), encoding="utf-8"))["rows"]}
+    except OSError:
+        return {}
+
+
+class Clk:
+    def __init__(self):
+        self.t = 5000.0
+
+    def __call__(self):
+        return self.t
+
+
+NOWB = U(2026, 11, 21, 12, 0)
+fresh_chips()
+prog(oldest="2026-11-19", mode="cont", done=False)
+clk = Clk()
+bf = tq.Backfill(clock=clk, now=lambda: NOWB)
+fc = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+bf.step(fc, None)
+check(len(fc.log) == 1 and fc.log[0]["Request"] == "SUBQUOTE" and fc.log[0]["Param"]["Symbol"] == "TC.F.TWF.FITX.HOT"
+      and fc.log[0]["Param"]["StartTime"] == "2026111800" and fc.log[0]["Param"]["EndTime"] == "2026111900",
+      "6 resume: progress says 2026-11-19 is done → the next request is the day before (11-18), on the continuous alias", fc.log)
+check(not bf.due(clk.t) and not bf.due(clk.t + tq.HIST_GAP_S - 0.01) and bf.due(clk.t + tq.HIST_GAP_S),
+      "6 rate: the next request is due only HIST_GAP_S (0.3 s) after the last")
+n = 1
+while bf.oldest.strftime("%Y-%m-%d") != "2026-11-18":
+    clk.t += tq.HIST_GAP_S
+    before = len(fc.log)
+    bf.step(fc, None)
+    n += 1
+    if len(fc.log) - before != 1:
+        break
+check(len(fc.log) == n and [r["Request"] for r in fc.log] == ["SUBQUOTE", "GETHISDATA", "GETHISDATA", "UNSUBQUOTE"],
+      "6 exactly one request per step: SUBQUOTE, the pages, UNSUBQUOTE", [r["Request"] for r in fc.log])
+r18 = rows_of(U(2026, 11, 18).date())
+check(sorted(r18) == [ep(2026, 11, 18, 1, 0), ep(2026, 11, 18, 5, 30), ep(2026, 11, 18, 7, 1)]
+      and r18[ep(2026, 11, 18, 1, 0)][1:6] == [9, 1, 1, 1, 1] and r18[ep(2026, 11, 18, 1, 0)][6:10] == [None] * 4,
+      "6 settlement day on the alias: each bar judged by its own series month — 13:31 (05:31 UTC) dropped, 15:01 kept; "
+      "the book fields of history days are null", r18)
+saved = json.load(open(tq.backfill_path()))
+check(saved["oldest"] == "2026-11-18" and saved["done"] is False and saved["mode"] == "cont", "6 progress saved after each day", saved)
+# a restart resumes where it stopped
+bf2 = tq.Backfill(clock=clk, now=lambda: NOWB)
+fc2 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+bf2.step(fc2, None)
+check(fc2.log[0]["Param"]["StartTime"] == "2026111700", "6 a restarted worker resumes at the next older day (11-17)", fc2.log[0])
+# the alias stops short: stitched from the month contracts by Blave's roll, and month mode from then on
+fresh_chips()
+prog(oldest="2026-11-19", mode="cont", done=False)
+bf3 = tq.Backfill(clock=clk, now=lambda: NOWB)
+fc3 = FakeClient(lambda sym, a, b: day_bars(sym, a, b, hot_from=U(2026, 11, 19)))
+for _ in range(40):
+    clk.t += 1
+    bf3.step(fc3, "TC.F.TWF.FITX.202612")
+    if bf3.oldest.strftime("%Y-%m-%d") == "2026-11-17":
+        break
+syms = [(r["Request"], r["Param"]["Symbol"].split(".")[-1]) for r in fc3.log]
+r18 = rows_of(U(2026, 11, 18).date())
+check(bf3.mode == "month" and ("SUBQUOTE", "202611") in syms and ("SUBQUOTE", "202612") in syms
+      and r18.get(ep(2026, 11, 18, 5, 30), [0, 0])[1] == 1 and r18.get(ep(2026, 11, 18, 7, 1), [0, 0])[1] == 2
+      and ep(2026, 11, 18, 5, 31) not in r18,
+      "6 alias empty on a weekday → stitched from the two month contracts: the expiring one to 13:30, the next from 15:01 "
+      "(Blave's roll), then month mode", (bf3.mode, r18))
+check(("UNSUBQUOTE", "202611") in syms and ("UNSUBQUOTE", "202612") not in syms,
+      "6 the live series month is never unsubscribed by the backfill")
+check(json.load(open(tq.backfill_path()))["mode"] == "month", "6 month mode is kept across a restart")
+# the end: TOUCHANCE's first day, or 30 empty days
+fresh_chips()
+prog(oldest="2016-10-02", mode="month", done=False)
+bf4 = tq.Backfill(clock=clk, now=lambda: NOWB)
+fc4 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+for _ in range(20):
+    clk.t += 1
+    bf4.step(fc4, None)
+check(bf4.done and json.load(open(tq.backfill_path()))["done"] is True and json.load(open(tq.backfill_path()))["oldest"] == "2016-10-01"
+      and not bf4.due(clk.t + 99), "6 done at TOUCHANCE's first day (2016-10-01); nothing more is asked")
+fresh_chips()
+prog(oldest="2020-03-01", mode="month", done=False)
+bf5 = tq.Backfill(clock=clk, now=lambda: NOWB)
+fc5 = FakeClient(lambda sym, a, b: [])
+for _ in range(400):
+    clk.t += 1
+    bf5.step(fc5, None)
+    if bf5.done:
+        break
+check(bf5.done and bf5.oldest.strftime("%Y-%m-%d") == "2020-01-31", "6 30 calendar days with no bar → done (before the data starts)", bf5.status())
+# a failing request: the day restarts, progress untouched
+fresh_chips()
+prog(oldest="2026-11-19", mode="cont", done=False)
+bf6 = tq.Backfill(clock=clk, now=lambda: NOWB)
+
+
+class Boom(FakeClient):
+    def call(self, obj, timeout_ms=None):
+        if obj["Request"] == "GETHISDATA":
+            raise tq.Timeout("GETHISDATA")
+        return super().call(obj)
+
+
+try:
+    bf6.step(Boom(lambda *a: []), None)
+    clk.t += 1
+    bf6.step(Boom(lambda *a: []), None)
+    raised = False
+except tq.Timeout:
+    raised = True
+fc6 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+bf6.step(fc6, None)
+check(raised and json.load(open(tq.backfill_path()))["oldest"] == "2026-11-19" and fc6.log[0]["Request"] == "SUBQUOTE"
+      and fc6.log[0]["Param"]["StartTime"] == "2026111800", "6 a timeout goes to the caller; the day starts over, progress untouched")
+# the reader says how far it got
+r = d.fetch_twfutures_touchance_chips()
+check(r.attrs.get("history_from") == "2026-11-19" and r.attrs.get("history_complete") is False,
+      "6 lib: attrs history_from / history_complete from the progress file", r.attrs)
+prog(oldest="2016-10-01", mode="month", done=True)
+check(d.fetch_twfutures_touchance_chips().attrs.get("history_complete") is True, "6 lib: history_complete once it reached the start")
+
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{'FAIL' if fails else 'OK'}: {len(fails)} failing")
 sys.exit(1 if fails else 0)

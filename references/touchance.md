@@ -38,8 +38,10 @@ source's overlap match rate).
 (`state/touchance_chips_TXF/<UTC day>.json`), joinable with `fetch_twfutures_ohlcv('TXF', '1m', …)`:
 
 - **Up / down volume** (`up_volume`, `down_volume`, `unch_volume`, `up_tick`, `down_tick`): from each TOUCHANCE
-  1-minute bar, so the 2 days the worker backfills at its first login are there too, and every day since; minutes
-  with no trade have no row. **The split is TOUCHANCE's own definition and has not been compared with Blave's
+  1-minute bar; minutes with no trade have no row. **Full history** back to TOUCHANCE's first day (2016-10) is
+  filled in the background after the first connect, newest day first — it takes hours. Until it finishes,
+  `attrs['history_from']` is the oldest day done and `attrs['history_complete']` is False: a backtest starting
+  earlier has no up / down data for that part — say so, never fill it. **The split is TOUCHANCE's own definition and has not been compared with Blave's
   內外盤 (`fetch_twfutures_bid_ask_vol`).** Say so whenever you use or report it; never mix the two.
 - **Book totals** (`total_bid_count`, `total_bid_volume`, `total_ask_count`, `total_ask_volume`): the resting buy /
   sell orders (count and contracts) TOUCHANCE pushes live, kept as the minute's last value. **There is no history:
