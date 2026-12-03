@@ -483,8 +483,9 @@ def show(data_id):
     for ds in sorted(have):
         versions = [r for r in rows if r["date"] == ds]
         r = have[ds]
+        first = min(versions, key=lambda v: (_parse_known(v["known_at"]), v["seq"]))
         out.append({"date": ds, "values": r["values"], "known_at": r["known_at"], "assumed": r["assumed"],
-                    "forced": r["forced"], "late": is_late(r, tz), "src": r["src"], "versions": len(versions)})
+                    "forced": r["forced"], "late": not r["assumed"] and is_late(first, tz), "src": r["src"], "versions": len(versions)})
     return {"meta": meta, "rows": out}
 
 
@@ -692,7 +693,7 @@ def _plan(data_id, file_path, map_path):
     vals = {k: _numbers_of(df[c]) for c, k in m["fields"].items()}
     now = _now(tz)
     today = now.date()
-    file_rows, bad_dates = {}, 0
+    file_rows, bad_dates, future = {}, 0, 0
     for i in range(len(df)):
         if pd.isna(dates.iloc[i]):
             bad_dates += 1
@@ -702,7 +703,8 @@ def _plan(data_id, file_path, map_path):
         if not v:
             continue
         if day > today:
-            _err("FUTURE_DATE", f"the file has a date after today ({day})")
+            future += 1          # never added; the dialog says how many (不會補：N 筆日期在今天之後)
+            continue
         if day.isoformat() in file_rows:
             _err("DUP_DATE", f"the file has {day} more than once")
         file_rows[day.isoformat()] = (i, v)
@@ -749,7 +751,7 @@ def _plan(data_id, file_path, map_path):
     adds = [(ds, v, k if k is not None else _assumed_known(_date.fromisoformat(ds), tz, pub), a) for ds, v, k, a in adds]
     seq = max((r["seq"] for r in rows), default=0)
     return {"meta": meta, "file": full, "map": mfull, "seq": seq, "adds": adds, "overlap": overlap,
-            "differ": differ, "ask": ask, "rule": rule, "skipped_no_date": bad_dates}
+            "differ": differ, "ask": ask, "rule": rule, "skipped_no_date": bad_dates, "skipped_future": future}
 
 
 def plan(data_id, file_path, map_path):
@@ -767,7 +769,8 @@ def plan(data_id, file_path, map_path):
             "add": {"count": len(adds), "start": adds[0][0] if adds else None, "end": adds[-1][0] if adds else None},
             "overlap": p["overlap"], "differ_count": len(p["differ"]), "differ": p["differ"][:5],
             "known_rule": p["rule"], "assumed_count": sum(1 for a in adds if a[3]),
-            "confirm_column": p["rule"]["rule"] == "column", "skipped_no_date": p["skipped_no_date"]}
+            "confirm_column": p["rule"]["rule"] == "column", "skipped_no_date": p["skipped_no_date"],
+            "skipped_future": p["skipped_future"], "file_gap_days": _median_gap([_date.fromisoformat(a[0]) for a in adds])}
 
 
 def apply(data_id, file_path, map_path, source, forced=False, seq=None, confirm_column=False):

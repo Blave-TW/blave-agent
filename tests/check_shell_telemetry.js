@@ -227,6 +227,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     if (mainS.includes('tm().track("feature_used", { name: on ? "mobile_view_on" : "mobile_view_off" })')) MAIN_SENT.push("mobile_view_on", "mobile_view_off");
     // 0.1.37 並行回合(main.js):排隊／取消排隊、瀏覽器租約要等／逾時是字面送出點;chat_par2/4/8 走 TURN_PAR_STEPS 那張表
     for (const n of ["chat_queued", "queue_cancel", "br_wait", "br_busy"]) if (mainS.includes('tm().track("feature_used", { name: "' + n + '" })')) MAIN_SENT.push(n);
+    // 0.1.69 接資料批 1(main.js ud-create／ud-plan／ud-apply 的結果才算):新增成功、補歷史寫進去、照樣補、重算判定拒收
+    for (const n of ["ud_add_manual", "ud_fill_ok", "ud_fill_forced", "ud_fill_reject"]) if (mainS.includes('tm().track("feature_used", { name: "' + n + '" })')) MAIN_SENT.push(n);
     // 0.1.37 手機對話(shell/relay.js 經 opts.track 送;main.js 接到 feature_used)與 stop-turn 的 phone_turn_stop
     { const rl = fs.readFileSync(path.join(R, "..", "relay.js"), "utf8");
       if (/track: \(name\) => tm\(\)\.track\("feature_used", \{ name \}\)/.test(mainS)) for (const m of rl.matchAll(/track\("(phone_[a-z_]+)"\)/g)) MAIN_SENT.push(m[1]);

@@ -262,6 +262,11 @@ check(a["added"] == 2 and a["forced"] and lv["2026-11-10"]["values"]["score"] ==
       and lv["2026-10-30"]["forced"] and lv["2026-10-31"]["forced"],
       "A3: filled anyway — the overlap keeps the original (11-10 stays 10), only 10-30 / 10-31 added, marked forced")
 
+fut = drop("ud_fut00001.csv", "d,v\n2026-11-13,1\n2026-12-04,2\n2026-12-05,3\n")
+mp = mapfile("ud_fut00001", {"date_col": "d", "fields": {"v": "score"}, "known_at": {"rule": "next_day"}})
+p = U.plan(hist, fut, mp)
+check(p["skipped_future"] == 2 and p["add"]["count"] == 1, "A3: dates after today are not added, counted (不會補：2 筆日期在今天之後)")
+U.discard(str(fut))
 ask = drop("ud_ask00001.csv", "月,營收\n2026-01-01,1\n2026-02-01,2\n2026-03-01,3\n")
 mm2 = U.create("月資料", "none", ["rev:營收"])["id"]
 mp = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "next_day"}})

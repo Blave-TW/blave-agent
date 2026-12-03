@@ -12795,3 +12795,425 @@ msgstr "View Plan"
 # 方案狀態橫幅的 pbn_shown／pbn_click／pbn_close:只記狀態類別、門檻、級別與鈕的種類,不帶金額與時刻。隱私政策附錄那句由 Wei 定稿
 msgid "priv.c.feat.15"
 msgstr "Plan notices: whether shown, clicked or dismissed, and the status category, never amounts"
+
+# 接資料批 1(spec agent-data-sources-2026-12-03;設計 data-sources-batch1-2026-12-03):左下選單「報告」下面那一列、資料頁標題、返回鈕
+msgid "ud.nav"
+msgstr "Data"
+
+# 選單「資料」列尾的灰字(有過期的資料時;做法同「帳號與方案」列尾)
+msgid "ud.staleTail"
+msgstr "{n} stale"
+
+# 資料頁右上描邊鈕,也是新增框的標題(文案密度 #1:框標題同按下去的鈕)
+msgid "ud.add"
+msgstr "Add Data"
+
+# 資料頁清單三欄
+msgid "ud.col.name"
+msgstr "Name"
+
+msgid "ud.col.latest"
+msgstr "Latest"
+
+msgid "ud.col.status"
+msgstr "Status"
+
+# 清單上 Blave 那一列的「最新一筆」:Blave 有很多序列,不寫單一時間(設計補件 §1)
+msgid "ud.builtin"
+msgstr "Built-in"
+
+# 狀態只有兩種:正常是綠點、過期是空心墨圈加墨字,不紅
+msgid "ud.st.ok"
+msgstr "OK"
+
+msgid "ud.st.stale"
+msgstr "Stale"
+
+# 清單或詳情讀不到(userdata/ 的檔壞了、權限)
+msgid "ud.loadFail"
+msgstr "Couldn't read this data."
+
+# 詳情頁右上描邊鈕,也是補歷史框的標題
+msgid "ud.fill"
+msgstr "Fill History"
+
+# 詳情頁副標:類別＋頻率
+msgid "ud.sub.daily"
+msgstr "Manual, daily"
+
+msgid "ud.sub.weekly"
+msgstr "Manual, weekly"
+
+msgid "ud.sub.none"
+msgstr "Manual, irregular"
+
+# 過期時副標下一行:最多三個日期,{dates} 已用頓號接好
+msgid "ud.missing"
+msgstr "{dates} not filled yet."
+
+# 超過三個日期時
+msgid "ud.missingSince"
+msgstr "{n} days not filled since {start}."
+
+# 詳情表的欄
+msgid "ud.col.date"
+msgstr "Date"
+
+# 表頭掛 tooltip ud.knownTip(機制收進 tooltip,文案密度 #9)
+msgid "ud.col.known"
+msgstr "Known From"
+
+msgid "ud.knownTip"
+msgstr "Backtests use this row only on bars after this time."
+
+# 詳情表第一列輸入列右邊的鈕
+msgid "ud.addRow"
+msgstr "Add"
+
+# 每一列右邊的文字鈕;按了原地變輸入格
+msgid "ud.edit"
+msgstr "Edit"
+
+msgid "ud.save"
+msgstr "Save"
+
+msgid "ud.cancel"
+msgstr "Cancel"
+
+# 改一列時「什麼時候知道」那格的佔位
+msgid "ud.whenSaved"
+msgstr "When saved"
+
+# 「什麼時候知道」的標記,括號接在時間後面,一列最多一個(設計補件 §11)
+msgid "ud.tag.assumed"
+msgstr "backfilled"
+
+msgid "ud.tag.late"
+msgstr "filled late"
+
+msgid "ud.tag.chat"
+msgstr "from chat"
+
+msgid "ud.tag.revised"
+msgstr "changed"
+
+# 詳情表底下
+msgid "ud.more"
+msgstr "Show 30 More"
+
+# 詳情頁的區段小標
+msgid "ud.sec.log"
+msgstr "Changes"
+
+msgid "ud.sec.hist"
+msgstr "History"
+
+msgid "ud.sec.users"
+msgstr "Strategies Using It"
+
+# 修改紀錄一列
+msgid "ud.logLine"
+msgstr "{at} {date} changed from {from} to {to}"
+
+msgid "ud.histSince"
+msgstr "Since {date}."
+
+msgid "ud.histForced"
+msgstr "{start}–{end} didn't match; you chose to fill it in anyway."
+
+# 「用它的策略」沒有時寫的值(不是空狀態)
+msgid "ud.none"
+msgstr "None"
+
+# 詳情頁最下面的描邊鈕、刪除框的主鈕
+msgid "ud.del"
+msgstr "Delete"
+
+# 新增框的欄位
+msgid "ud.f.name"
+msgstr "Name"
+
+msgid "ud.f.freq"
+msgstr "How Often"
+
+msgid "ud.freq.daily"
+msgstr "Daily"
+
+msgid "ud.freq.weekly"
+msgstr "Weekly"
+
+msgid "ud.freq.none"
+msgstr "Irregular"
+
+# 數值欄名的預設(可以改)
+msgid "ud.f.col"
+msgstr "Value"
+
+msgid "ud.f.colAria"
+msgstr "Column name"
+
+msgid "ud.f.firstAria"
+msgstr "First row"
+
+# 新增框格子下面的兩顆文字鈕
+msgid "ud.paste"
+msgstr "Paste Rows"
+
+msgid "ud.addCol"
+msgstr "Add Column"
+
+# 新增框的主鈕
+msgid "ud.saveAdd"
+msgstr "Save"
+
+# 名稱沒填時主鈕停用的 title
+msgid "ud.needName"
+msgstr "Enter a name first"
+
+# 格子下面的紅字
+msgid "ud.err.future"
+msgstr "Dates after today can't be entered."
+
+msgid "ud.err.num"
+msgstr "Enter a number."
+
+msgid "ud.err.dup"
+msgstr "That name is already taken."
+
+# 存不進去(引擎沒裝好、檔案被鎖)
+msgid "ud.err.save"
+msgstr "Couldn't save. Try again."
+
+# 發布延遲那一題(只在這次寫入有列會被套假設時出;不預選)
+msgid "ud.pub.q"
+msgstr "How long after the period ends are these usually published?"
+
+msgid "ud.pub.pick"
+msgstr "Choose"
+
+# 每個選項取區間的上限去算(寧可晚、不可早)
+msgid "ud.pub.0"
+msgstr "Same day"
+
+msgid "ud.pub.7"
+msgstr "Within 1 week"
+
+msgid "ud.pub.14"
+msgstr "Within 2 weeks"
+
+msgid "ud.pub.30"
+msgstr "Within 1 month"
+
+msgid "ud.pub.60"
+msgstr "Within 2 months"
+
+# 沒選時主鈕停用的 title
+msgid "ud.pub.why"
+msgstr "Choose when it's published first"
+
+# 補歷史第一步:拖放區
+msgid "ud.h.drop"
+msgstr "Drop a file here"
+
+msgid "ud.h.pick"
+msgstr "Choose File"
+
+msgid "ud.h.types"
+msgstr "CSV, txt or parquet, up to 5 MB"
+
+# 選檔那一步框內的紅字
+msgid "ud.h.excel"
+msgstr "Save Excel files as CSV first."
+
+msgid "ud.h.big"
+msgstr "The file is over 5 MB."
+
+# 檢查中(role=status);檢查用的那一輪開在另一條對話,不插進用戶正在用的那條
+msgid "ud.h.checking"
+msgstr "Agent is checking…"
+
+# agent 那一輪結束了卻沒寫出欄位對應
+msgid "ud.h.noMap"
+msgstr "The agent didn't finish checking. Try again."
+
+# 檔名旁那一句:外殼從重算結果讀出的間距與起訖
+msgid "ud.h.per.day"
+msgstr "One a day"
+
+msgid "ud.h.per.week"
+msgstr "One a week"
+
+msgid "ud.h.per.month"
+msgstr "One a month"
+
+msgid "ud.h.per.quarter"
+msgstr "One a quarter"
+
+msgid "ud.h.perSpan"
+msgstr "{per}, {start}–{end}"
+
+# 摘要的列名與值(全部由外殼重算,不讀 agent 給的數字)
+msgid "ud.h.addK"
+msgstr "Will add"
+
+msgid "ud.h.addV"
+msgstr "{start}–{end}, {n} rows"
+
+msgid "ud.h.cmpK"
+msgstr "Compared"
+
+msgid "ud.h.cmpOk"
+msgstr "{n} overlapping, all match"
+
+msgid "ud.h.cmpNone"
+msgstr "No overlap"
+
+msgid "ud.h.cmpDiff"
+msgstr "{n} overlapping, {m} differ"
+
+msgid "ud.h.skipK"
+msgstr "Won't add"
+
+msgid "ud.h.skipV"
+msgstr "{n} rows dated after today"
+
+# 稽核 P3:摘要固定寫出這些數字什麼時候才知道
+msgid "ud.h.knownK"
+msgstr "Known from"
+
+msgid "ud.h.known.next"
+msgstr "The day after each date"
+
+msgid "ud.h.known.period"
+msgstr "{n} days after each period ends"
+
+msgid "ud.h.known.column"
+msgstr "The file's \"{col}\" column"
+
+# 差異展開鈕
+msgid "ud.h.look"
+msgstr "Show"
+
+msgid "ud.h.fold"
+msgstr "Hide"
+
+# 差異表的欄
+msgid "ud.h.colHave"
+msgstr "Existing"
+
+msgid "ud.h.colFile"
+msgstr "File"
+
+# 對不上時那一句(不用紅字:沒有擋住動作)
+msgid "ud.h.forceNote"
+msgstr "If you fill it in anyway, those days keep their values; only missing dates come from the file."
+
+# 補歷史框的鈕
+msgid "ud.h.ok"
+msgstr "Fill In"
+
+msgid "ud.h.force"
+msgstr "Fill In Anyway"
+
+msgid "ud.h.recheck"
+msgstr "Fix and Check Again"
+
+msgid "ud.h.again"
+msgstr "Another File"
+
+msgid "ud.h.cont"
+msgstr "Continue"
+
+# 拒收的三種與其他
+msgid "ud.h.rej.unread"
+msgstr "Couldn't read this file. Try a CSV or parquet file."
+
+msgid "ud.h.rej.nodv"
+msgstr "No date and number columns found."
+
+msgid "ud.h.rej.big"
+msgstr "This file has over 500,000 rows or 50 columns. Split it first."
+
+msgid "ud.h.rej.other"
+msgstr "This file can't be filled in."
+
+# 檔案裡的日期原本都有了
+msgid "ud.h.nothing"
+msgstr "The file has no dates that are missing here."
+
+# 補完讀屏念一次(不出 toast)
+msgid "ud.h.done"
+msgstr "Added {n} rows"
+
+# 檢查用的那一輪送給 agent 的固定句(references/strategy-code.md › User data 認這句);{did} 是 ud_ 開頭的代號
+msgid "ud.msgCheck"
+msgstr "Check whether tmp/inbound/{file} can be filled into the data set \"{name}\" ({did})"
+
+# 那條對話的標題與泡泡(固定句只顯示一行摘要)
+msgid "ud.msgCheckLabel"
+msgstr "Fill history: {name}"
+
+msgid "ud.msgCheckTitle"
+msgstr "Fill history: {name}"
+
+# 刪除確認框(外框照一般確認框;主鈕中性填色)
+msgid "ud.del.q"
+msgstr "Delete \"{name}\"?"
+
+msgid "ud.del.body"
+msgstr "Its {n} rows will be deleted too. This can't be undone."
+
+# 有策略用、沒在下單:句型照抄自帶金鑰頁 src.delBody2,只把「回測與執行時」改成「回測時」
+msgid "ud.del.body2"
+msgstr "Used by: {names}. After deleting, their backtests can't get this data."
+
+# 擋下的那一種:標題寫結果,不寫問句
+msgid "ud.del.blockT"
+msgstr "\"{name}\" can't be deleted now"
+
+msgid "ud.del.blockLive"
+msgstr "{names} is trading with this data. Set its amount to 0 to delete it."
+
+# 重用 src.delCfgUnread 的後半句
+msgid "ud.del.blockUnread"
+msgstr "Couldn't read the trading settings, so it's unclear whether those strategies are trading. Try again in a moment."
+
+msgid "ud.del.toPo"
+msgstr "Go to Portfolio"
+
+msgid "ud.del.ok"
+msgstr "Got It"
+
+# 三支以上:前兩支加「等 {n} 支」
+msgid "ud.names3"
+msgstr "{a}, {b} and {n} more"
+
+# 過期警示句(策略頁首、自動下單頁首同一句;Wei 12-03 定稿)
+msgid "ud.stale"
+msgstr "{name} hasn't been filled for {n} days. Strategies still use the {date} value."
+
+# 自動下單頁兩筆以上過期時合成一句
+msgid "ud.staleMany"
+msgstr "{name} and {m} more haven't been filled. Strategies still use the old values."
+
+# 警示句後面、結果卡上的鈕
+msgid "ud.go"
+msgstr "View Data"
+
+# 對話寫入的結果卡事實列
+msgid "ud.rc.write"
+msgstr "Wrote {value} for {date}. The previous one, {pdate}, was {pvalue}."
+
+msgid "ud.rc.writeFirst"
+msgstr "Wrote {value} for {date}."
+
+# 對話補歷史的結果卡事實列
+msgid "ud.rc.fill"
+msgstr "Filled {start}–{end}, {n} rows."
+
+msgid "ud.rc.fillForced"
+msgstr "Filled {start}–{end}; rows that differed were filled in anyway."
+
+# 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
+msgid "priv.c.feat.16"
+msgstr "Data page: adding, backfill results and stale-data notices, never names or values"
