@@ -86,6 +86,9 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   TRADING = { live: true, cfgNull: true };
   t("刪除:讀不到下單設定 → CONFIG_UNREADABLE", (await ud.remove(c.id)).error === "CONFIG_UNREADABLE");
   TRADING = { live: true, amounts: { boom: 1000 } };
+  { const old = await ud.create({ name: "過期測試", freq: "daily", fields: ["v"], rows: [{ date: "2026-11-25", values: ["1"] }], publish: 0 });
+    const st = ud.stale(null).find((x) => x.id === old.id);
+    t("警示句:過期資料帶最新一筆的日期字串(句子裡的 {日期}),不是物件", old.ok && st && st.latest === "2026-11-25" && st.n === 8); }
   t("自動下單頁:下單中策略用到的過期資料才算", (() => { const ts = U.tradeStale([{ stale: true, usedBy: [{ name: "boom" }] }, { stale: true, usedBy: [{ name: "x" }] }, { stale: false, usedBy: [{ name: "boom" }] }], { boom: 5 }); return ts.length === 1; })());
 
   // ---- 補歷史 ----

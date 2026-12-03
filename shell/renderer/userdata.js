@@ -77,7 +77,7 @@ function udShowMain() {
 }
 function udBackToList() { UD.id = null; UD.detail = null; UD.edit = null; UD.shown = UD_SHOW; udPaint(); udLoad(); udFocusHead(); }
 function udFocusHead() { const h = $("ud").querySelector(".main-head-name"); if (h && h.offsetParent) h.focus(); }
-async function udOpenDetail(id) { if (!UD.open) await udOpen(id); else { UD.id = id; UD.shown = UD_SHOW; UD.edit = null; await udLoad(); udFocusHead(); } }
+async function udOpenDetail(id) { UD.focusIn = id; if (!UD.open) await udOpen(id); else { UD.id = id; UD.shown = UD_SHOW; UD.edit = null; await udLoad(); } }
 
 /* ── 資料 ── */
 async function udLoad() {
@@ -109,8 +109,9 @@ function udPaint() {
   if (UD.id) return udPaintDetail(root);
   const head = udEl("header", "main-head ud-head"), h = udEl("h5", "main-head-name", t("ud.nav")); h.tabIndex = -1;
   const add = udBtn("btn-out", t("ud.add"), () => udAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
-  head.append(h, add);
-  const body = udEl("div", "pf ud-body");
+  const act = udEl("div", "act"); act.appendChild(add);   // trade.css .main-head 的動作槽:標題與鈕同一條中線
+  head.append(h, act);
+  const body = udEl("div", "ud-body");
   if (UD.failed && !UD.list) { body.appendChild(udEl("p", "ud-say", t("ud.loadFail"))); root.append(head, body); return; }
   const tbl = udEl("table", "pf-tbl ud-tbl pick"), thead = udEl("thead"), hr = udEl("tr");
   ["ud.col.name", "ud.col.latest", "ud.col.status"].forEach((k) => hr.appendChild(udEl("th", "", t(k))));
@@ -135,19 +136,19 @@ function udStatusCell(stale) { const td = udEl("td"), s = udEl("span", "ud-st" +
 function udPaintDetail(root) {
   const D = UD.detail && UD.detail.id === UD.id ? UD.detail : null, today = udToday();
   const head = udEl("header", "main-head ud-head ud-dhead");
-  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, udBackToList);
+  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, udBackToList);   // 頁首第一列(返回＋補歷史)排在 header 外面:.main-head 的格線把標題釘在第一列
   back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
   back.appendChild(udEl("span", "", t("ud.nav")));
   const right = udEl("div", "r");
   if (D) { const fill = udBtn("btn-out", t("ud.fill"), () => udFillOpen(fill)); fill.id = "ud-fill"; fill.setAttribute("aria-haspopup", "dialog"); right.appendChild(fill); }
-  rhead.append(back, right); head.appendChild(rhead);
+  rhead.append(back, right); root.appendChild(rhead);
   if (!D) { if (!UD.loading) head.appendChild(udEl("p", "ud-say", t("ud.loadFail"))); root.appendChild(head); return; }   // 讀取中不出「讀不到」(canon Loader:短讀取不畫東西)
   const h = udEl("h5", "main-head-name", D.name); h.tabIndex = -1;
   const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("ud.sub." + D.freq)), udStatusCell(D.stale).firstChild);
   head.append(h, sub);
   const mi = D.stale ? udMissing(D.missing) : null;
   if (mi) head.appendChild(udEl("p", "note", mi.list ? t("ud.missing", { dates: mi.list.map((d) => udDay(d, today)).join(LANG === "zh" ? "、" : ", ") }) : t("ud.missingSince", { start: udDay(mi.start, today), n: String(mi.n) })));
-  const body = udEl("div", "pf ud-body");
+  const body = udEl("div", "ud-body");
   body.appendChild(udTable(D, today));
   if (D.rows.length > UD.shown) body.appendChild(udEl("div", "acts ud-more")).appendChild(udBtn("btn-quiet", t("ud.more"), () => { UD.shown += UD_MORE; udPaint(); }));
   if (D.revisions.length) {
@@ -188,14 +189,17 @@ function udTable(D, today) {
   const pubSel = udPubSelect(() => {}); pubTd.appendChild(udPubField(pubSel)); pubRow.appendChild(pubTd); pubRow.hidden = !UD.addPub; tb.appendChild(pubRow);
   D.rows.slice(0, UD.shown).forEach((r) => tb.appendChild(UD.edit === r.date ? udEditRow(D, r, today) : udViewRow(D, r, today)));
   tbl.appendChild(tb); wrap.appendChild(tbl);
-  if (!UD.edit) setTimeout(() => { if (vIns[0] && vIns[0].isConnected && document.activeElement === document.body) vIns[0].focus(); }, 0);
+  // 焦點只在剛打開這一筆時落在數值格(設計補件 §11);之後的重畫(再顯示 30 筆、改完一列)不搶焦點、不捲回頂端
+  if (!UD.edit && UD.focusIn === D.id) { UD.focusIn = null; setTimeout(() => { if (vIns[0] && vIns[0].isConnected) vIns[0].focus({ preventScroll: true }); }, 0); }
   return wrap;
 }
 function udViewRow(D, r, today) {
   const tr = udEl("tr");
   tr.appendChild(udEl("td", "mono", udDay(r.date, today)));
   D.fields.forEach((f) => tr.appendChild(udEl("td", "mono", udNum(r.values[f.key]))));
-  tr.appendChild(udEl("td", "mono", udStamp(r.known_at, today) + (r.tag ? (LANG === "zh" ? "（" + t("ud.tag." + r.tag) + "）" : " (" + t("ud.tag." + r.tag) + ")") : "")));
+  const kd = udEl("td", "mono"); kd.appendChild(udEl("span", "nw", udStamp(r.known_at, today)));   // 時間不拆行,標記可以換到下一行(最窄中欄)
+  if (r.tag) kd.appendChild(udEl("span", "nw", LANG === "zh" ? "（" + t("ud.tag." + r.tag) + "）" : " (" + t("ud.tag." + r.tag) + ")"));
+  tr.appendChild(kd);
   const td = udEl("td", "end"), b = udBtn("btn-quiet", t("ud.edit"), () => { UD.edit = r.date; udPaint(); const i = $("ud").querySelector(".ud-edit input"); if (i) i.focus(); });
   b.setAttribute("aria-label", t("ud.edit") + " " + udDay(r.date, today)); td.appendChild(b); tr.appendChild(td);
   return tr;
