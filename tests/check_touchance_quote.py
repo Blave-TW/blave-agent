@@ -601,6 +601,20 @@ ch.t += 1
 nh[0] += timedelta(seconds=1)
 fh.step()
 check(fh.off_hours(nh[0]) and len(hist_reqs(sh)) == 1, "backfill: a weekday holiday (no bar for 30 min while polling fine) counts as off-hours")
+# N2: the first minutes of a session are not a holiday — the age is floored at the session's open
+for t_, last_ in ((datetime(2026, 11, 24, 8, 45, 10, tzinfo=TAIPEI), datetime(2026, 11, 24, 5, 0, tzinfo=TAIPEI)),
+                  (datetime(2026, 11, 24, 8, 45, 50, tzinfo=TAIPEI), datetime(2026, 11, 24, 5, 0, tzinfo=TAIPEI)),
+                  (datetime(2026, 11, 24, 15, 0, 30, tzinfo=TAIPEI), datetime(2026, 11, 24, 13, 45, tzinfo=TAIPEI))):
+    reset_state()
+    tq.write_snapshot(tq.build_snapshot(None, [[int(last_.timestamp()), 1.0, 1.0, 1.0, 1.0, 5]], "TXFL6", t_, "subscribed", 1))
+    fh.state, fh.last_poll_ok_at = "subscribed", ch.t
+    check(not fh.off_hours(t_.astimezone(UTC)),
+          f"backfill N2: {t_:%H:%M:%S} with the last bar from the session before ({last_:%H:%M}) is a trading minute, not a holiday")
+reset_state()
+tq.write_snapshot(tq.build_snapshot(None, [[int(datetime(2026, 11, 24, 5, 0, tzinfo=TAIPEI).timestamp()), 1.0, 1.0, 1.0, 1.0, 5]], "TXFL6",
+                                    datetime(2026, 11, 24, 9, 20, tzinfo=TAIPEI), "subscribed", 1))
+check(fh.off_hours(datetime(2026, 11, 24, 9, 20, tzinfo=TAIPEI).astimezone(UTC)), "backfill N2: …35 minutes after the open with still no bar: a holiday")
+
 # a failing history request never resets the live link
 reset_state()
 sf = Server(bars=lambda sym, s_, e_: [])

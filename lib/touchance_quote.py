@@ -399,6 +399,11 @@ class Backfill:
         self.empty_run = int(prog.get("empty_run") or 0)
         self.alias_miss = int(prog.get("alias_miss") or 0)
         self.oldest, self.newest = _day(prog.get("oldest")), _day(prog.get("newest"))
+        if self.oldest is not None and "newest" not in prog:
+            # a progress file from before `newest` (and the year fix): everything above `oldest` is a gap to fill, and
+            # `done` from then cannot be trusted
+            self.newest, self.done = self.oldest, False
+        self.given_up = set()   # days passed over in this run: retried at the next start, not again now
         self.failed = sorted({x for x in (prog.get("failed") or []) if _day(x)})
         self.empty_weekdays = sorted({x for x in (prog.get("empty_weekdays") or []) if _day(x)})
 
@@ -417,9 +422,10 @@ class Backfill:
             return False
 
     def pending(self):
-        """Anything left: a gap up to yesterday, failed days to retry, or older days."""
+        """Anything left in this run: a gap up to yesterday, older days, or failed days not given up in this run."""
         y = self._yesterday()
-        return (not self.done) or (self.newest is not None and self.newest < y) or bool(self.failed)
+        return (not self.done) or (self.newest is not None and self.newest < y) \
+            or any(k not in self.given_up for k in self.failed)
 
     def due(self, t):
         return self.pending() and t >= self.next_at
@@ -450,6 +456,7 @@ class Backfill:
         """A day that keeps failing: listed in `failed` (a gap the reader reports, retried at the next start)."""
         self.fails = 0
         key = day.strftime("%Y-%m-%d")
+        self.given_up.add(key)
         if key not in self.failed:
             self.failed = sorted(self.failed + [key])
         self._advance(day)
@@ -508,20 +515,22 @@ class Backfill:
         return flow
 
     def _days(self):
-        """The order: the gap above `newest` (oldest first, so `newest` only moves up contiguously), failed days,
-        then older days below `oldest`."""
+        """The order: the gap above `newest` (oldest first, so `newest` only moves up contiguously), older days below
+        `oldest`, then the failed days of earlier runs — a day passed over in this run is not tried again until the
+        next start, so one day that keeps failing never holds up the rest."""
         y = self._yesterday()
         if self.newest is not None and self.newest < y:
             d = self.newest + timedelta(days=1)
             while d <= y:
                 yield d
                 d += timedelta(days=1)
-        for key in list(self.failed):
-            yield _day(key)
         d = (self.oldest or (y + timedelta(days=1))) - timedelta(days=1)
         while d >= HIST_EARLIEST and not self.done:
             yield d
             d -= timedelta(days=1)
+        for key in list(self.failed):
+            if key not in self.given_up:
+                yield _day(key)
 
     def _run(self):
         for day in self._days():
@@ -924,7 +933,10 @@ class Feed:
             return False
         snap = twf_feed.read_json(snapshot_path()) or {}
         last = _newer((snap.get("rows") or [[None]])[-1][0] if snap.get("rows") else None, snap.get("raw_last_label"))
-        return last is not None and now.timestamp() - last > HOLIDAY_QUIET_S
+        op = twf_feed.session_open(now)
+        # nothing can be newer than this session's open: the first minutes of a session are not a holiday
+        floor = _newer(last, int(op.timestamp()) if op is not None else None)
+        return floor is not None and now.timestamp() - floor > HOLIDAY_QUIET_S
 
     def wait_ms(self):
         """How long the loop may sleep: 1 s, or less when a backfill request is due sooner (its gap is real)."""

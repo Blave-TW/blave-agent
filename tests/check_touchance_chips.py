@@ -360,11 +360,52 @@ f7 = Boom(lambda sym, a, b: day_bars(sym, a, b))
 run_until(b7, f7, lambda: b7.oldest.strftime("%Y-%m-%d") == "2026-11-18", n=40)
 check(saved()["failed"] == ["2026-11-18"] and saved()["oldest"] == "2026-11-18",
       "6 M3: a day failing 5 times in a row is listed in failed and passed over", saved())
+# N1: the poisoned day is not tried again in this run — the next older day is written right after it
+class Poison(FakeClient):
+    def call(self, obj, timeout_ms=None):
+        if obj["Request"] == "GETHISDATA" and obj["Param"]["StartTime"] == "2026111800":
+            raise tq.Timeout("GETHISDATA")
+        return super().call(obj)
+
+
+fresh_chips()
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+b7b = tq.Backfill(clock=clk, now=lambda: NOWB)
+f7b = Poison(lambda sym, a, b: day_bars(sym, a, b))
+run_until(b7b, f7b, lambda: b7b.oldest.strftime("%Y-%m-%d") == "2026-11-16", n=200)
+starts7 = [r["Param"]["StartTime"][:8] for r in f7b.log if r["Request"] == "SUBQUOTE"]
+check(rows_of(U(2026, 11, 17).date()) and rows_of(U(2026, 11, 16).date()) and starts7.count("20261118") == tq.HIST_DAY_FAILS
+      and saved()["failed"] == ["2026-11-18"],
+      "6 N1: after the poisoned day (11-18) is passed over, 11-17 and 11-16 are written in the same run; 11-18 tried 5 times, no more", starts7[-6:])
+# …and the run does not come back to it: gap 11-18 (poisoned) .. 11-20 with nothing older left
+prog(oldest="2016-10-01", newest="2026-11-17", mode="cont", done=True)
+b7c = tq.Backfill(clock=clk, now=lambda: NOWB)
+f7c = Poison(lambda sym, a, b: day_bars(sym, a, b))
+run_until(b7c, f7c, lambda: not b7c.pending(), n=200)
+for _ in range(30):
+    clk.t = max(clk.t, b7c.next_at)
+    if b7c.due(clk.t):
+        b7c.step(f7c)
+starts7c = [r["Param"]["StartTime"][:8] for r in f7c.log if r["Request"] == "SUBQUOTE"]
+check(not b7c.pending() and starts7c.count("20261118") == tq.HIST_DAY_FAILS and "20261120" in starts7c and saved()["newest"] == "2026-11-20",
+      "6 N1: the gap goes on past the poisoned day (11-19, 11-20) and this run never asks 11-18 again", starts7c)
+# the next start retries it — after the older days (done here, so at once)
+prog(oldest="2016-10-01", newest="2026-11-20", mode="cont", done=True, failed=["2026-11-18"])
 b8 = tq.Backfill(clock=clk, now=lambda: NOWB)
 f8 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+check(b8.pending(), "6 N1: a new run has the failed day pending again")
 run_until(b8, f8, lambda: not b8.failed, n=20)
-check(f8.log[0]["Param"]["StartTime"] == "2026111800" and saved()["failed"] == [] and rows_of(U(2026, 11, 18).date()),
-      "6 M3/M4: the failed day is retried first at the next start, and leaves the list once done")
+check(f8.log[0]["Param"]["StartTime"] == "2026111800" and saved()["failed"] == [] and rows_of(U(2026, 11, 18).date()) and not b8.pending(),
+      "6 N1: the next start retries the failed day (last in the order), it leaves the list once done")
+# P3: a progress file from before `newest` (done=True, no newest) is treated as a gap to fill
+prog(oldest="2026-11-17", mode="cont", done=True)
+b8b = tq.Backfill(clock=clk, now=lambda: NOWB)
+f8b = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+clk.t = b8b.next_at
+b8b.step(f8b)
+check(b8b.pending() and b8b.done is False and b8b.newest.strftime("%Y-%m-%d") == "2026-11-17"
+      and f8b.log[0]["Param"]["StartTime"] == "2026111800",
+      "6 P3: an old progress file (done, no newest) → not done, the days above its oldest are filled first", (b8b.status(), f8b.log[:1]))
 
 # M3: one alias-empty weekday does not switch modes; HIST_MODE_SWITCH weekdays in a row with month data do
 fresh_chips()
