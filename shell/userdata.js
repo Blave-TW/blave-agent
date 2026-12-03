@@ -270,11 +270,11 @@ function createUserData(opts) {
       const want = Array.isArray(names) ? new Set(names.filter((n) => typeof n === "string")) : null;
       const r = this.list();
       return r.sets.filter((s) => s.stale && (!want || s.usedBy.some((u) => want.has(u.name))))
-        .map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest, usedBy: s.usedBy.map((u) => u.name) }));
+        .map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null, usedBy: s.usedBy.map((u) => u.name) }));
     },
     tradeStale() {
       const amounts = tradingNow(); if (!amounts || amounts === UNREAD) return [];
-      return tradeStale(this.list().sets, amounts).map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest }));
+      return tradeStale(this.list().sets, amounts).map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null }));
     },
     /* 新增(表單):{ name, freq, fields: [標籤…], rows?: [{ date, values: [字串…] }], publish?: 天數 }。先建,再寫第一筆／貼上的列;
        寫失敗就把剛建的整筆刪掉(不留一筆半套的資料),錯誤原樣交回(NEED_PUBLISH = 要問發布延遲) */

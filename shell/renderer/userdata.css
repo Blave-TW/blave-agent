@@ -3,16 +3,18 @@
    分組只靠 .pf-sec 小標加 32 的間距,不畫分隔線。顏色與動效一律用 token。 */
 .ud { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .ud[hidden] { display: none; }
-.ud-head { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-16); align-items: center; padding: var(--space-24) var(--space-24) var(--space-16); max-width: 808px; }
+.ud > * { flex-shrink: 0; }   /* 捲動的是 .ud 本身:子層不准被壓扁(壓扁了內容被裁掉、整頁捲不動) */
+.ud-head { padding: var(--space-24) var(--space-24) var(--space-16); max-width: 808px; }   /* 格線與動作槽照 trade.css .main-head */
+.ud-dhead { padding-top: 0; }
 .ud-head .sub { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-12); margin-top: var(--space-4); font-size: 12px; color: var(--ink-2); }
 .ud-head .note { grid-column: 1 / -1; margin: var(--space-4) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink); }
-.ud-rhead { grid-column: 1 / -1; display: flex; align-items: center; gap: var(--space-12); margin-bottom: var(--space-12); }
+.ud-rhead { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); max-width: 808px; }
 .ud-rhead .r { margin-left: auto; display: flex; gap: var(--space-8); }
 .ud-body { padding: 0 var(--space-24) var(--space-24); max-width: 808px; }
 .ud-body > p { margin: 0; font-size: 13px; color: var(--ink-2); }
 .ud-say { margin: var(--space-8) 0 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); display: flex; align-items: center; gap: var(--space-8); }
 .ud-say.ink { color: var(--ink); }
-.ud-wrap { overflow-x: auto; }
+.ud-wrap { overflow-x: auto; padding: 0 var(--space-12); margin: 0 calc(-1 * var(--space-12)); }   /* 留出文字鈕 44 的點擊區,不然最窄中欄會多出幾 px 的橫捲 */
 
 /* 清單:只有表頭一條線、列高 44、可點的列 hover 填 --surface-muted */
 .ud-tbl td { height: 44px; padding-top: 0; padding-bottom: 0; border-bottom: none; }
@@ -21,12 +23,15 @@
 .ud-tbl td.mono { font-size: 12px; }
 .ud-tbl td.u { color: var(--ink-3); }
 .ud-tbl td.end { text-align: right; }
+.ud-dtbl td:nth-last-child(2) { white-space: normal; }   /* 「什麼時候知道」的標記可以換行:最窄中欄時「改」不被擠出捲動區 */
+.ud-dtbl .nw { white-space: nowrap; }
 .ud-tbl th.ud-tip { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .ud-tbl.pick tbody tr[data-go] { cursor: pointer; }
 .ud-tbl.pick tbody tr[data-go]:hover td { background: var(--surface-muted); }
 .ud-tbl.pick tbody tr[data-go]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .ud-tbl .ud-builtin td:first-child { font-weight: 500; }
-.ud-tbl input.f-input { height: 32px; width: 100%; min-width: 72px; }
+.ud-tbl input.f-input { height: 32px; width: 100%; min-width: 56px; }
+.ud-tbl input[type="date"].f-input { max-width: 150px; }
 .ud-tbl tr.ud-pubrow[hidden] { display: none; }
 .ud-editacts { display: inline-flex; align-items: center; gap: var(--space-16); }
 
@@ -37,6 +42,7 @@
 .ud-st.old i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); }
 
 .ud-more { margin-top: var(--space-8); }
+.ud-body > .acts { margin-top: var(--space-24); }   /* 刪除鈕跟上面「用它的策略」那一行拉開 */
 .ud-log { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
 .ud-log li { padding: var(--space-2) 0; }
 .ud-err { margin: var(--space-4) 0 0; font-size: 12px; color: var(--color-redText); }
