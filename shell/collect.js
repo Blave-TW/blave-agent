@@ -1,0 +1,341 @@
+// Blave 電腦版 — 收集腳本(接資料批 2a)的主行程那一半。spec .claude/output/specs/data-sources-scripts-2026-12-03.md。
+//
+// 為什麼長這樣:
+//   - 腳本、job.json、runs.jsonl 都在 workspace(agent 寫得到):這裡讀回來的一律當不可信輸入,形狀先驗、字只用 textContent 畫。
+//   - 設定卡與確認框的事實只來自「這個行程自己跑的那次 lib.collect try」加 show-draft,兩個雜湊記在這個行程的記憶體裡,
+//     按啟用時原樣交給 enable(稽核 M3);畫面只送草稿 id 與用戶的選擇,送不進雜湊或金鑰對應。
+//   - try／現在跑一次:自己一個行程群組(detached),90 秒收整棵樹(lib 的時限由內到外:子行程 15、抓取 40、整次 75)。
+//   - 「下次」與清單狀態在顯示當下從檔案算(spec §10.2),不經 runtime。cron 在台北牆上時間求值(固定 +8,台北沒有日光節約)。
+//
+// 這個檔不 require electron;workspace、python、spawn、時鐘都由呼叫端注入(測試用假的)。
+const fs = require("fs"), path = require("path"), { spawn, execFile } = require("child_process");
+
+const ID_RE = /^ud_[a-z0-9]{8}$/, DRAFT_RE = /^cd_[a-z0-9]{12}$/;
+const PY_COLLECT = "import sys; sys.path.insert(0, sys.argv[1]); from lib.collect import main; sys.exit(main(sys.argv[2:]))";
+const RUN_MS = 90 * 1000, CALL_MS = 30 * 1000;
+const DRAFT_KEEP_MS = 7 * 24 * 3600 * 1000;      // 同 lib/collect.py DRAFT_KEEP_S、attach.js INBOUND_KEEP_MS
+const JOB_MAX = 64 * 1024, RUNS_MAX = 1024 * 1024, LOG_MAX = 64 * 1024;
+const TPE_MS = 8 * 3600 * 1000;
+const STATUSES = ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"];
+const TRIGGERS = ["sched", "catchup", "first", "now"];
+const LAGS = [0, 7, 14, 30, 60];                  // = shell/userdata.js LAGS(發布延遲五個選項)
+const HUMAN_MAX = 40;
+
+/* ── 純邏輯(tests/check_shell_collect.js 直接 require)── */
+const RANGES = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+function parseCron(expr) {
+  if (typeof expr !== "string" || !/^[0-9*,/ -]+$/.test(expr)) return null;
+  const f = expr.trim().split(/\s+/);
+  if (f.length !== 5 || !/^\d{1,2}$/.test(f[0]) || Number(f[0]) > 59) return null;
+  const sets = [];
+  for (let i = 0; i < 5; i++) {
+    const [lo, hi] = RANGES[i], s = new Set();
+    for (const part of f[i].split(",")) {
+      const [base, stepS] = part.split("/");
+      const step = stepS === undefined ? 1 : Number(stepS);
+      if (!Number.isInteger(step) || step < 1) return null;
+      let a, b;
+      if (base === "*") { a = lo; b = hi; }
+      else if (/^\d+-\d+$/.test(base)) { [a, b] = base.split("-").map(Number); }
+      else if (/^\d+$/.test(base)) { a = Number(base); b = stepS === undefined ? a : hi; }
+      else return null;
+      if (a < lo || b > hi || a > b) return null;
+      for (let v = a; v <= b; v += step) s.add(i === 4 && v === 7 ? 0 : v);
+    }
+    sets.push(s);
+  }
+  return { m: sets[0], h: sets[1], dom: sets[2], mon: sets[3], dow: sets[4], domAny: f[2].startsWith("*"), dowAny: f[4].startsWith("*") };
+}
+// 下一個格子(ms),台北牆上時間;同 runtime/report_runner.cron_next 的規則(兩個日欄都有限制時任一符合即可)
+function cronNext(expr, nowMs) {
+  const c = parseCron(expr); if (!c) return null;
+  const start = Math.floor((nowMs + TPE_MS) / 60000) * 60000 + 60000;   // 台北牆上時間的下一分鐘(以 UTC 欄位表示)
+  const day0 = Math.floor(start / 86400000) * 86400000;
+  for (let k = 0; k <= 366; k++) {
+    const d = new Date(day0 + k * 86400000);
+    if (!c.mon.has(d.getUTCMonth() + 1)) continue;
+    const domOk = c.dom.has(d.getUTCDate()), dowOk = c.dow.has(d.getUTCDay());
+    if (!((c.domAny || c.dowAny) ? (domOk && dowOk) : (domOk || dowOk))) continue;
+    for (const h of [...c.h].sort((a, b) => a - b)) for (const m of [...c.m].sort((a, b) => a - b)) {
+      const t = day0 + k * 86400000 + h * 3600000 + m * 60000;
+      if (t >= start) return t - TPE_MS;
+    }
+  }
+  return null;
+}
+// 設定卡的排程選項 → cron(外殼產生;分鐘欄一律單一數字 = 最密每小時)
+function presetCron(p) {
+  const o = p && typeof p === "object" ? p : {};
+  const hh = Number(o.hh), mm = Number(o.mm), dw = Number(o.dow);
+  const hm = Number.isInteger(hh) && hh >= 0 && hh <= 23 && Number.isInteger(mm) && mm >= 0 && mm <= 59;
+  if (o.kind === "hourly") return `${Number.isInteger(mm) && mm >= 0 && mm <= 59 ? mm : 0} * * * *`;
+  if (!hm) return null;
+  if (o.kind === "daily") return `${mm} ${hh} * * *`;
+  if (o.kind === "tdays") return `${mm} ${hh} * * 1-5`;
+  if (o.kind === "weekly" && Number.isInteger(dw) && dw >= 0 && dw <= 6) return `${mm} ${hh} * * ${dw}`;
+  return null;
+}
+/* agent 寫的 cron → 設定卡下拉那四種之一＋時間(打開時就選好 agent 的那一種;設計定稿 §3.4)。對不到四種回 null,
+   畫面才在最上面多一個選項顯示 agent 的 human。tw = 每個交易日(cron 1-5,休市日由 lib 照台股交易日曆跳過) */
+function cronKind(expr) {
+  const c = typeof expr === "string" ? expr.trim().split(/\s+/) : [];
+  if (c.length !== 5 || !parseCron(expr) || c[2] !== "*" || c[3] !== "*") return null;
+  const mm = Number(c[0]);
+  if (c[1] === "*" && c[4] === "*") return { kind: "hourly", hh: 0, mm, dow: 1 };
+  if (!/^\d{1,2}$/.test(c[1])) return null;
+  const hh = Number(c[1]);
+  if (c[4] === "*") return { kind: "daily", hh, mm, dow: 1 };
+  if (c[4] === "1-5") return { kind: "tdays", hh, mm, dow: 1 };
+  if (/^[0-6]$/.test(c[4])) return { kind: "weekly", hh, mm, dow: Number(c[4]) };
+  return null;
+}
+// runs.jsonl 的行(不可信)→ 驗過形狀的紀錄
+function cleanRuns(text) {
+  const out = [];
+  for (const l of String(text || "").split("\n")) {
+    if (!l.trim()) continue;
+    let r; try { r = JSON.parse(l); } catch (_) { continue; }
+    if (!r || typeof r !== "object" || !STATUSES.includes(r.status) || !Number.isInteger(r.started_at)) continue;
+    out.push({ started_at: r.started_at, finished_at: Number.isInteger(r.finished_at) ? r.finished_at : r.started_at, status: r.status,
+      trigger: TRIGGERS.includes(r.trigger) ? r.trigger : "sched", rows: Number.isInteger(r.rows) ? r.rows : 0,
+      added: Number.isInteger(r.added) ? r.added : 0, err: typeof r.err === "string" ? r.err.slice(0, 200) : "" });
+  }
+  return out;
+}
+const HOST_RE = /\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})\b/;
+/* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、failed／timeout 連續 3 次、empty 一次 → 失敗;
+   過期 → stale;暫停 → paused;其他 → ok。stale 由呼叫端照 meta.freq 算好交進來 */
+function scState(runs, enabled, stale) {
+  const last = runs[runs.length - 1];
+  if (last && (last.status === "changed" || last.status === "gate")) return { state: "fail", why: last.status };
+  if (last && last.status === "blocked") { const m = HOST_RE.exec(last.err); return { state: "fail", why: "blocked", host: m ? m[1] : null }; }
+  const tail = runs.slice(-3);
+  if (tail.length === 3 && tail.every((r) => r.status === "failed" || r.status === "timeout")) return { state: "fail", why: "fail" };
+  if (last && last.status === "empty") return { state: "fail", why: "empty" };
+  if (stale) return { state: "stale" };
+  if (!enabled) return { state: "paused" };
+  return { state: "ok" };
+}
+// job.json(不可信)→ 畫面要的欄位;壞掉回 null
+function cleanJob(doc) {
+  if (!doc || typeof doc !== "object" || doc.v !== 1 || typeof doc.enabled !== "boolean") return null;
+  const s = doc.schedule && typeof doc.schedule === "object" ? doc.schedule : {};
+  if (!parseCron(s.cron)) return null;
+  const doms = Array.isArray(doc.domains) ? doc.domains.filter((d) => typeof d === "string" && HOST_RE.test(d)).slice(0, 5) : [];
+  const keys = doc.keys && typeof doc.keys === "object" && !Array.isArray(doc.keys)
+    ? Object.entries(doc.keys).filter(([k, v]) => /^DATA_[A-Z0-9]{1,24}_[A-Z][A-Z0-9_]{0,31}$/.test(k) && Array.isArray(v)).slice(0, 16)
+      .map(([k, v]) => ({ name: k, hosts: v.filter((h) => typeof h === "string" && doms.includes(h)) })) : [];
+  return { enabled: doc.enabled, cron: s.cron, tw: s.tw_days === true, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
+    what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys };
+}
+/* ── 純邏輯到此 ── */
+
+/* opts:{ ws, python, now?, spawnFn?, kill?, stateDir? } */
+function createCollect(opts) {
+  const now = opts.now || (() => Date.now());
+  const sp = opts.spawnFn || spawn;
+  const tried = new Map();        // 草稿 id → 這個行程那次 try 的結果(雜湊、金鑰對應、要不要問發布延遲)
+  const running = new Map();      // 資料 id → 這個行程起的 run(停用、刪除前收掉)
+  const ud = (id) => path.join(opts.ws, "userdata", id);
+
+  function env(extra) {
+    const e = {};
+    for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("BLAVE_") && !k.startsWith("DATA_")) e[k] = v;
+    return Object.assign(e, { BLAVE_AGENT_LOCAL: "1", PYTHONIOENCODING: "utf-8" }, opts.extraEnv || {}, extra || {});
+  }
+  function killTree(child) {
+    if (!child || child.exitCode !== null) return;
+    if (opts.kill) return opts.kill(child);
+    try {
+      if (process.platform === "win32") execFile("taskkill", ["/T", "/F", "/PID", String(child.pid)], { windowsHide: true, timeout: 10000 }, () => {});
+      else process.kill(-child.pid, "SIGKILL");
+    } catch (_) { try { child.kill("SIGKILL"); } catch (_e) { /* 已經結束 */ } }
+  }
+  // 一次 lib.collect 呼叫 → 最後一行 JSON;ms 到了收整棵樹(detached = 自己一個行程群組)
+  function call(args, o) {
+    const x = o || {};
+    return new Promise((done) => {
+      if (!opts.python || !fs.existsSync(opts.python)) return done({ ok: false, error: "NO_ENGINE" });
+      let child, out = "", finished = false;
+      const finish = (r) => { if (finished) return; finished = true; clearTimeout(tm); if (x.id) running.delete(x.id); done(r); };
+      try {
+        child = sp(opts.python, ["-I", "-c", PY_COLLECT, opts.ws, ...args],
+          { cwd: opts.ws, env: env(x.env), stdio: ["ignore", "pipe", "ignore"], windowsHide: true, detached: process.platform !== "win32" });
+      } catch (_) { return done({ ok: false, error: "SPAWN_FAILED" }); }
+      if (x.id) running.set(x.id, child);
+      const tm = setTimeout(() => { killTree(child); finish({ ok: false, error: "TIMEOUT" }); }, x.ms || CALL_MS);
+      child.stdout.on("data", (b) => { if (out.length < 2 * 1024 * 1024) out += b; });
+      child.on("error", () => finish({ ok: false, error: "SPAWN_FAILED" }));
+      child.on("close", (code) => {
+        if (code === 3) return finish({ ok: false, error: "BUSY" });   // 同一筆正在跑(排程那一次拿著鎖)
+        const line = out.trim().split("\n").pop() || "";
+        let r = null; try { r = JSON.parse(line); } catch (_) { r = null; }
+        finish(r && typeof r === "object" ? r : { ok: false, error: "BAD_OUTPUT" });
+      });
+    });
+  }
+  const slim = (r) => (r && r.ok ? r : { ok: false, error: r && typeof r.error === "string" ? r.error : "FAILED" });
+
+  function readJson(p, cap) { const st = fs.lstatSync(p); if (!st.isFile() || st.size > cap) throw new Error("BAD_FILE"); return JSON.parse(fs.readFileSync(p, "utf8")); }
+  function readRuns(id) { try { const p = path.join(ud(id), "runs.jsonl"); const st = fs.lstatSync(p); if (!st.isFile() || st.size > RUNS_MAX) return []; return cleanRuns(fs.readFileSync(p, "utf8")); } catch (_) { return []; } }
+  function job(id) { if (!ID_RE.test(id)) return null; try { return cleanJob(readJson(path.join(ud(id), "job.json"), JOB_MAX)); } catch (_) { return null; } }
+
+  // 一筆腳本資料的狀態(清單、詳情、報告舊資料句共用);stale 由 userdata.js 照 freq 算好交進來
+  function status(id, stale) {
+    const j = job(id), runs = readRuns(id);
+    if (!j) return { broken: true, state: "fail", why: "changed", runs: [] };
+    const st = scState(runs, j.enabled, stale);
+    const okRun = [...runs].reverse().find((r) => r.status === "ok");
+    return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, tw: j.tw, what: j.what, domains: j.domains, keys: j.keys,
+      lastOk: okRun ? okRun.finished_at : null, next: j.enabled ? cronNext(j.cron, now()) : null,
+      recent: runs.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id) };
+  }
+
+  function draftDir(cd) {
+    if (!DRAFT_RE.test(cd)) return null;
+    try {
+      const want = path.join(fs.realpathSync(opts.ws), "tmp", "collect");
+      if (fs.realpathSync(path.join(opts.ws, "tmp", "collect")) !== want) return null;
+      const d = path.join(want, cd);
+      return fs.lstatSync(d).isDirectory() ? d : null;
+    } catch (_) { return null; }
+  }
+
+  async function tryDraft(cd) {
+    if (!draftDir(cd)) return { ok: false, error: "NO_DRAFT" };
+    const show = await call(["show-draft", cd]);
+    if (!show.ok) return slim(show);
+    if (show.expired) return { ok: false, error: "EXPIRED" };
+    const t = await call(["try", cd], { ms: RUN_MS });
+    if (!t.ok) { tried.delete(cd); return slim(t); }
+    if (t.script_sha256 !== show.script_sha256 || t.draft_sha256 !== show.draft_sha256) { tried.delete(cd); return { ok: false, error: "DRAFT_CHANGED" }; }
+    tried.set(cd, { sha: t.script_sha256, dsha: t.draft_sha256, keys: t.keys || {}, needsPublish: !!t.needs_publish,
+      missing: Array.isArray(t.missing_keys) ? t.missing_keys : [], status: t.status, replace: show.replace || null });
+    return { ok: true, draft: cd, show, result: t };
+  }
+  // 設定卡與確認框的選擇 → lib 參數;雜湊與金鑰對應只用這個行程記住的那份
+  function enableArgs(cd, choice) {
+    const t = tried.get(cd); if (!t) return { error: "NEED_TRY" };
+    if (t.status !== "ok") return { error: "TRY_FAILED" };
+    if (t.missing.length) return { error: "NEED_KEYS" };
+    const c = choice && typeof choice === "object" ? choice : {};
+    const args = ["--expect-sha", t.sha, "--expect-draft-sha", t.dsha, "--keys", JSON.stringify(t.keys)];
+    if (c.schedule) {
+      const cron = presetCron(c.schedule);
+      const human = typeof c.human === "string" ? c.human.trim() : "";
+      if (!cron || !human || human.length > HUMAN_MAX || /[\u0000-\u001f\u007f]/.test(human)) return { error: "BAD_SCHEDULE" };
+      args.push("--cron", cron, "--human", human);
+      if (c.schedule.kind === "tdays") args.push("--tw-days");   // 每個交易日:lib 照台股交易日曆跳過休市日
+    }
+    if (c.publish != null) { if (!LAGS.includes(c.publish)) return { error: "BAD_PUBLISH" }; args.push("--publish", String(c.publish)); }
+    else if (t.needsPublish) return { error: "NEED_PUBLISH" };   // 舊資料要先答發布延遲(批 1 needs_publish;稽核 M4)
+    if (c.name != null) {
+      const n = String(c.name).trim();
+      if (!n || n.length > 40 || /[\u0000-\u001f\u007f]/.test(n)) return { error: "BAD_NAME" };
+      args.push("--name", n);
+    }
+    return { args, t };
+  }
+  async function enable(cd, choice) {
+    if (!draftDir(cd)) return { ok: false, error: "NO_DRAFT" };
+    const a = enableArgs(cd, choice); if (a.error) return { ok: false, error: a.error };
+    if (a.t.replace) return { ok: false, error: "BAD_DRAFT" };
+    const r = await call(["enable", cd, ...a.args]);
+    tried.delete(cd);
+    if (!r.ok) return slim(r);
+    return { ok: true, id: r.id };
+  }
+  async function reconfirm(id, cd, choice) {
+    if (!ID_RE.test(id) || !draftDir(cd)) return { ok: false, error: "BAD_ARGS" };
+    const a = enableArgs(cd, Object.assign({}, choice, { name: null })); if (a.error) return { ok: false, error: a.error };
+    if (a.t.replace !== id) return { ok: false, error: "BAD_DRAFT" };
+    const r = await call(["reconfirm", id, cd, ...a.args]);
+    tried.delete(cd);
+    return r.ok ? { ok: true, id } : slim(r);
+  }
+  // 現在跑一次／啟用後第一次:外殼自己起,帶 BLAVE_COLLECT_JOB,90 秒收整棵樹
+  async function run(id, trigger) {
+    if (!ID_RE.test(id) || !["now", "first"].includes(trigger)) return { ok: false, error: "BAD_ARGS" };
+    if (running.has(id)) return { ok: false, error: "BUSY" };
+    const r = await call(["run", id, "--trigger", trigger], { ms: RUN_MS, id, env: { BLAVE_COLLECT_JOB: id } });
+    return r.ok ? { ok: true, status: r.run && r.run.status } : slim(r);
+  }
+  function stop(id) { const c = running.get(id); if (c) { killTree(c); running.delete(id); } }
+
+  // 對話結果卡:這條對話(sid)的 agent 寫的、已經試跑過的草稿。只是入口:卡上的事實在設定卡由外殼重跑
+  function draftCards(sid) {
+    if (typeof sid !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(sid)) return [];
+    let names = [];
+    try {
+      const base = path.join(fs.realpathSync(opts.ws), "tmp", "collect");
+      if (fs.realpathSync(path.join(opts.ws, "tmp", "collect")) !== base) return [];
+      names = fs.readdirSync(base).filter((n) => DRAFT_RE.test(n));
+    } catch (_) { return []; }
+    const out = [];
+    for (const cd of names) {
+      const d = draftDir(cd); if (!d) continue;
+      try {
+        const doc = readJson(path.join(d, "draft.json"), 64 * 1024), tr = readJson(path.join(d, "try.json"), 256 * 1024);
+        if (!doc || doc.sid !== sid || !tr || tr.status !== "ok") continue;
+        const fields = Array.isArray(doc.fields) ? doc.fields.filter((f) => f && typeof f.label === "string").slice(0, 8).map((f) => f.label.slice(0, 40)) : [];
+        out.push({ draft: cd, name: String(doc.name || "").slice(0, 40), fields, human: String((doc.schedule || {}).human || "").slice(0, HUMAN_MAX),
+          replace: typeof doc.replace === "string" && ID_RE.test(doc.replace) ? doc.replace : null,
+          at: fs.lstatSync(path.join(d, "try.json")).mtimeMs });
+      } catch (_) { continue; }
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, 3);
+  }
+
+  // 啟用過的草稿 → 那筆資料的 id(job.json 的 draft;對話裡那張卡按下去改開詳情,設計定稿 M7)。只拿來帶路,不當權限
+  function draftTarget(cd) {
+    if (!DRAFT_RE.test(cd)) return null;
+    let ids = []; try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { return null; }
+    for (const id of ids) { try { const d = readJson(path.join(ud(id), "job.json"), JOB_MAX); if (d && d.draft === cd) return id; } catch (_) { /* 下一支 */ } }
+    return null;
+  }
+  // tmp/collect/ 放超過 7 天的草稿(同 attach.prune 的 tmp/inbound/)
+  function prune() {
+    let removed = 0;
+    try {
+      const base = path.join(fs.realpathSync(opts.ws), "tmp", "collect");
+      if (fs.realpathSync(path.join(opts.ws, "tmp", "collect")) !== base) return 0;
+      const cutoff = now() - DRAFT_KEEP_MS;
+      for (const n of fs.readdirSync(base)) {
+        if (!DRAFT_RE.test(n)) continue;
+        const p = path.join(base, n), st = fs.lstatSync(p);
+        if (st.isDirectory() && !st.isSymbolicLink() && st.mtimeMs < cutoff) { fs.rmSync(p, { recursive: true, force: true }); removed++; }
+      }
+    } catch (_) { /* 目錄不存在 = 沒有草稿 */ }
+    return removed;
+  }
+
+  /* ud_sc_run 埋點(spec §16):每支 job 最後送過的 started_at 當游標,存在外殼自己的 state(不在 workspace)。
+     第一次看到一支 job 從現在起算、不回送歷史;外殼重開讀回游標,不重送也不漏送 */
+  function runEvents(cursorFile) {
+    let cur = {};
+    try { const c = JSON.parse(fs.readFileSync(cursorFile, "utf8")); if (c && typeof c === "object" && !Array.isArray(c)) cur = c; } catch (_) { cur = {}; }
+    const events = [], next = {};
+    let ids = [];
+    try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { ids = []; }
+    for (const id of ids) {
+      const runs = readRuns(id), last = runs.length ? runs[runs.length - 1].started_at : 0;
+      // 第一次看到:游標設成現在(還沒跑過的那一支也設,剛啟用的第一次才送得出去;稽核 P2-2),不回送歷史
+      if (!Number.isInteger(cur[id])) { next[id] = Math.max(last, Math.floor(now() / 1000)); continue; }
+      for (const r of runs) if (r.started_at > cur[id]) events.push({ st: r.status, t: r.trigger });
+      next[id] = Math.max(cur[id], last);
+    }
+    try { fs.mkdirSync(path.dirname(cursorFile), { recursive: true }); fs.writeFileSync(cursorFile + ".tmp", JSON.stringify(next)); fs.renameSync(cursorFile + ".tmp", cursorFile); } catch (_) { /* 下一輪再寫 */ }
+    return events;
+  }
+
+  return {
+    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, draftTarget, prune, runEvents,
+    showDraft: (cd) => (DRAFT_RE.test(cd) ? call(["show-draft", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
+    discard: (cd) => { tried.delete(cd); return DRAFT_RE.test(cd) ? call(["discard", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" }); },
+    pause: (id) => (ID_RE.test(id) ? call(["pause", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
+    resume: (id) => (ID_RE.test(id) ? call(["resume", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
+    log: (id) => (ID_RE.test(id) ? call(["log", id]).then((r) => (r.ok ? { ok: true, log: String(r.log || "").slice(-4096) } : slim(r))) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
+  };
+}
+
+module.exports = { createCollect, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };

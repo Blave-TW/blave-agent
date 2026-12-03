@@ -289,7 +289,7 @@ function hoAsk(dir, id, opener) {
   // 另外三個清的時機:人自己切視角(envSwitch)、按了「留在雲端」(hoStay)、重開 app(只在記憶體、不寫檔)
   if (dir === "up") { HO.pending = null; hoNote(null); }
   // 用到這台電腦的手動資料:不開確認框,講那一句(畫鈕時先問好的;還沒問到就照開,主行程 transfer-up 另外再擋一次)
-  if (dir === "up" && typeof HO_UD !== "undefined" && HO_UD.get(id) === true) { hoNoteOnly("ho.err.userdata"); return; }
+  if (dir === "up" && typeof HO_UD !== "undefined" && HO_UD.get(id) === true) { hoNoteOnly("ho.err.userdata"); trackEvent("ud_xfer_blocked", {}); return; }
   // 來源在它那一邊的下單設定裡(判準同雲端刪除 cdelInUse,金額 0 也算)照樣能搬(Wei 09-27):搬的只有程式碼與 DATA_ 金鑰,
   // 金額與下單狀態不搬,目的地那份要用戶在那邊給金額才會下單——所以只多講一句,不擋
   const srcSt = dir === "up" ? TR_BAGS.local.st : TR_BAGS.cloud.st;

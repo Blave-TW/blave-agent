@@ -224,6 +224,58 @@ refused, out = backtest("ud_only", "1d", fetch_only_ud, lambda df: (df["s"] > 0)
 check(runner.NO_LIB_DATA_LINE in out, "A6: only user data, no lib fetch → the No lib data line")
 
 
+# ── B12 / B15 (spec data-sources-scripts §19): the same rules on a collection script's rows (src script) ──
+def make_script(name, field, known_of, base=0.0):
+    data_id = U._create(name, "daily", [f"{field}:{name}"], kind="script")["id"]
+    vals = base + rng.normal(0, 1, NDAY)
+    write_rows(data_id, [{"date": d.strftime("%Y-%m-%d"), "values": {field: float(v)}, "known_at": known_of(d),
+                          "seq": i + 1, "src": "script", "assumed": False, "forced": False, "turn": None, "sid": None}
+                         for i, (d, v) in enumerate(zip(DIDX, vals))])
+    return data_id
+
+
+SC_EVENING = make_script("腳本收盤後", "score", SAME_DAY_22)
+SC_CLOSE = make_script("腳本當收盤價", "close", NEXT_DAY, base=100.0)
+
+
+def fetch_sc_ok(hdrs):
+    from lib.data import fetch_kline, fetch_userdata, align_userdata
+    df = fetch_kline("SYN", "1d", "2025-01-01", None, hdrs)
+    df["s"] = align_userdata(df, fetch_userdata(SC_EVENING), "1d", bar_tz="UTC")["score"]
+    return df
+
+
+refused, out = backtest("sc_daily_ok", "1d", fetch_sc_ok, lambda df: (df["s"] > 0).astype(float))
+check(refused is None and "Look-ahead check: passed" in out and "skipped" not in out,
+      "B12: script rows (collected 22:00 Taipei) on crypto daily bars via align_userdata → passed"
+      + (f" — got {refused!r}" if refused else ""))
+
+
+def fetch_sc_leak(hdrs):
+    from lib.data import fetch_kline, fetch_userdata
+    df = fetch_kline("SYN", "1h", "2025-01-01", None, hdrs)
+    by_day = fetch_userdata(SC_EVENING).set_index("date")["score"]
+    df["s"] = by_day.reindex(df.index.floor("D"), method="ffill").to_numpy()
+    return df
+
+
+refused, out = backtest("sc_open_leak", "1h", fetch_sc_leak, lambda df: (df["s"] > 0).astype(float))
+check(bool(refused) and "偷看未來" in refused,
+      "B12: script rows collected that evening, entered at the day's open on hourly bars → ❌ 偷看未來")
+
+
+def fetch_sc_close(hdrs):
+    from lib.data import fetch_kline, fetch_userdata, align_userdata
+    df = fetch_kline("SYN", "1d", "2025-01-01", None, hdrs)
+    df["Close"] = align_userdata(df, fetch_userdata(SC_CLOSE), "1d", bar_tz="UTC")["close"].ffill().bfill()
+    df["Open"] = df["Close"]
+    return df
+
+
+refused, out = backtest("sc_as_close", "1d", fetch_sc_close, lambda df: (df["Close"] > 100).astype(float))
+check(runner.NOMATCH_LINE in out, "B15: a collection script's rows used as Close → the nomatch line")
+
+
 # ── the strategy-run flag ─────────────────────────────────────────────────────
 seen = {}
 

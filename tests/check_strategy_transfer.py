@@ -271,6 +271,20 @@ check(T.missing_modules([TYPE_A, "import helper\nfrom lib import data\nfrom lib.
 check(T.missing_modules(["import lib.my_tools\nfrom lib import nope\nfrom allocators.x import y\nimport strategies.other\n"], WS)
       == ["allocators.x", "lib.my_tools", "lib.nope", "strategies.other"], "custom lib module, allocator, strategies import → missing")
 check(T.missing_modules(["def broken(:\n"], WS) == [], "an unparseable file is left to the run")
+# user data stays on the user's computer (spec data-sources-scripts §12-3, B14): a cloud receiver refuses it even
+# though its lib has userdata.py / collect.py; the desktop receiving (local=True) keeps the old answer
+for label, src in (("from lib.data import fetch_userdata", "from lib.data import fetch_kline, fetch_userdata\n"),
+                   ("lib.data.align_userdata(...)", "import lib.data\nx = lib.data.align_userdata\n"),
+                   ("star import + fetch_userdata(...)", "from lib.data import *\nf = fetch_userdata('ud_' + 'abcdefgh')\n"),
+                   ("import lib.userdata", "import lib.userdata\n"),
+                   ("from lib import collect", "from lib import collect\n"),
+                   ("import lib.collect", "import lib.collect as c\n")):
+    check(T.missing_modules([src], WS, local=False) != [], f"B14 cloud receiver: {label} → NOT_PORTABLE")
+check(T.missing_modules(["from lib.data import fetch_userdata\nimport lib.userdata\n"], WS, local=True) ==
+      T.missing_modules(["from lib.data import fetch_userdata\nimport lib.userdata\n"], WS),
+      "B14: the desktop receiving (local) is unchanged")
+check(T.missing_modules(["from lib.data import *\nfrom lib.data import fetch_kline\n"], WS, local=False) == [],
+      "B14: a cloud receiver still takes ordinary lib.data use (star import without user data)")
 check(refused(dict(GOOD, files=[tf("strategy.py", 'STRATEGY_NAME = "momo"\nimport lib.my_tools\n')])) == "NOT_PORTABLE"
       and folders() == [], "NOT_PORTABLE refused before anything is written")
 

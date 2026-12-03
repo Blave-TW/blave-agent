@@ -21,7 +21,9 @@ ok("出貨狀態:主行程 USER_DATA_ON 是開的(只有這一個常數決定)",
 { const envOf = (on) => new Function("USER_DATA_ON", main.match(/^(const USER_DATA_ENV = [^\n]+)$/m)[1] + "; return USER_DATA_ENV;")(on);
   ok("機器端的開關由 USER_DATA_ON 推出來:開 → BLAVE_USER_DATA=1、關 → 不帶", JSON.stringify(envOf(true)) === '{"BLAVE_USER_DATA":"1"}' && JSON.stringify(envOf(false)) === "{}"
     && /^ENABLED = os\.environ\.get\("BLAVE_USER_DATA"\) == "1"$/m.test(fs.readFileSync(path.join(__dirname, "..", "lib", "userdata.py"), "utf8")));
-  ok("會寫 userdata/ 的三條子行程都帶 USER_DATA_ENV:聊天回合、資料頁的 python、常駐程式", (main.match(/USER_DATA_ENV\b/g) || []).length === 4
+  ok("會寫 userdata/ 的四條子行程都帶 USER_DATA_ENV:聊天回合、資料頁的 python、收集腳本的 python、常駐程式", (main.match(/USER_DATA_ENV\b/g) || []).length === 5
+    && /createCollect\(\{ ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV \}\)/.test(main)
+    && /Object\.assign\(e, \{ BLAVE_AGENT_LOCAL: "1", PYTHONIOENCODING: "utf-8" \}, opts\.extraEnv \|\| \{\}, extra \|\| \{\}\);/.test(fs.readFileSync(path.join(S, "collect.js"), "utf8"))
     && /    \.\.\.USER_DATA_ENV,\n    LANG: process\.env\.LANG \|\| "zh_TW\.UTF-8",/.test(main)
     && /ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV,/.test(main)
     && /extraEnv: \{ \.\.\.testHangEnv\(process\.env, app\.isPackaged\), \.\.\.USER_DATA_ENV \},/.test(main)
@@ -31,7 +33,9 @@ ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-fla
 
 // ── ud-* IPC ──
 const chans = main.match(/udHandle\("ud-[a-z-]+"/g) || [], plain = main.match(/[^d]handle\("ud-/g) || [];
-ok("16 個 ud-* 全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 16 && plain.length === 0);
+ok("26 個 ud-*(批 1 的 16 個＋收集腳本 10 個 ud-sc-*)全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 26 && plain.length === 0
+  && ["try", "cards", "target", "discard", "enable", "reconfirm", "run", "pause", "resume", "log"].every((k) => chans.includes('udHandle("ud-sc-' + k + '"')));
+ok("ud_sc_run 的游標掃描在總開關關著時不跑(主行程每分鐘那一支先看 USER_DATA_ON)", /setInterval\(\(\) => \{\n    if \(!USER_DATA_ON \|\| !fs\.existsSync\(WS\)\) return;\n    try \{ for \(const ev of collect\.runEvents/.test(main));
 const mkHandle = (on) => {
   const reg = {};
   const handle = (ch, fn, denied) => { reg[ch] = { fn, denied }; };
@@ -48,7 +52,7 @@ const mkHandle = (on) => {
 
 // ── 埋點 ──
 { const udTmName = new Function(cut(main, "udTmName") + "; return udTmName;")();
-  ok("資料頁的埋點名:ud_* 與 side_menu_data;別的不算", udTmName("ud_fill_ok") && udTmName("ud_stale_shown") && udTmName("side_menu_data") && !udTmName("side_menu_set") && !udTmName("lib_pick") && !udTmName(null));
+  ok("資料頁的埋點名:ud_* 與 side_menu_data;別的不算(收集腳本的新名字都是 ud_ 開頭)", ["ud_add_script", "ud_sc_reconfirm", "ud_sc_run_now", "ud_sc_pause", "ud_sc_resume", "ud_sc_err_view", "ud_sc_fix", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked"].every(udTmName) && udTmName("ud_fill_ok") && udTmName("ud_stale_shown") && udTmName("side_menu_data") && !udTmName("side_menu_set") && !udTmName("lib_pick") && !udTmName(null));
   const relay = (on, name, ev) => {
     const sent = [];
     const ipc = {}; const ipcMain = { on: (ch, f) => { ipc[ch] = f; } };

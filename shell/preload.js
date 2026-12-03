@@ -205,6 +205,17 @@ contextBridge.exposeInMainWorld("blave", {
   udTurnRows: (snap, sid) => ipcRenderer.invoke("ud-turn-rows", snap, sid),
   udStale: (names) => ipcRenderer.invoke("ud-stale", names),
   udTradeStale: () => ipcRenderer.invoke("ud-trade-stale"),
+  // 收集腳本:畫面只送草稿 id、資料 id 與用戶的選擇(名稱、排程選項、發布延遲);雜湊與金鑰對應留在主行程
+  scTry: (cd) => ipcRenderer.invoke("ud-sc-try", cd),
+  scCards: (sid) => ipcRenderer.invoke("ud-sc-cards", sid),
+  scTarget: (cd) => ipcRenderer.invoke("ud-sc-target", cd),
+  scDiscard: (cd) => ipcRenderer.invoke("ud-sc-discard", cd),
+  scEnable: (cd, choice) => ipcRenderer.invoke("ud-sc-enable", cd, choice),
+  scReconfirm: (id, cd, choice) => ipcRenderer.invoke("ud-sc-reconfirm", id, cd, choice),
+  scRun: (id) => ipcRenderer.invoke("ud-sc-run", id),
+  scPause: (id) => ipcRenderer.invoke("ud-sc-pause", id),
+  scResume: (id) => ipcRenderer.invoke("ud-sc-resume", id),
+  scLog: (id) => ipcRenderer.invoke("ud-sc-log", id),
   // 設定 › Agent 規則:這台電腦的常駐規則與回覆語言。存檔回的是本機 daemon 的結果
   rulesState: () => ipcRenderer.invoke("rules-state"),
   rulesSave: (rules, base) => ipcRenderer.invoke("rules-save", { rules, base }),

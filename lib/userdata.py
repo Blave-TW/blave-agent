@@ -1,4 +1,4 @@
-"""The user's own manually updated data (資料頁 › 手動更新) — the one writer of `userdata/`.
+"""The user's own data (資料頁 › 手動更新, 收集腳本) — the one writer of `userdata/`.
 
 Layout: `userdata/<id>/meta.json` + `userdata/<id>/rows.jsonl`. rows.jsonl is append-only in
 meaning: a changed value is a new version with its own `known_at`, never an edit, so a backtest
@@ -17,12 +17,14 @@ When a row is known (`known_at`, always tz-aware, compared in UTC):
     that many days. A date is read as its period's START — reading an end date as a start only
     makes it later, never earlier;
   - a date after today is refused.
+A collection script's rows (kind "script", src "script") are written only by lib.collect's run through
+add_collected; the form and chat never write them (backfill from a file still can).
 Writing is refused in scheduled runs and inside a strategy run (lib.runner sets
 BLAVE_STRATEGY_RUN); everywhere but the desktop app's own computer it raises UserDataNotHere.
 
 CLI (the agent: `python3 -m lib.userdata …`; the desktop app: `python -I -c` with the workspace
 on sys.path) — one JSON object on stdout; exit 0 done, 2 refused:
-  create --name N --freq daily|weekly|none --field key:label [--field …]
+  create --name N --freq daily|tdays|weekly|none --field key:label [--field …]
   add <id> --date YYYY-MM-DD --value key=number [--value …] [--source form|chat] [--publish [P+]N]
   add <id> --rows - [--source …] [--publish [P+]N]     rows as JSON on stdin: [{"date", "values"}]
   rename <id> --name N
@@ -52,8 +54,9 @@ ID_RE = re.compile(r"^ud_[a-z0-9]{8}$")
 FIELD_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 INBOUND_RE = re.compile(r"^ud_[a-z0-9]{8,16}\.(csv|txt|parquet)$")
 RESERVED_FIELDS = {"date", "assumed", "forced", "known_at", "seq", "src", "turn", "values"}
-FREQS = ("daily", "weekly", "none")
-SOURCES = ("form", "chat")
+FREQS = ("daily", "tdays", "weekly", "none")   # tdays = every trading day (stale after 3 days, Wei 12-03)
+SOURCES = ("form", "chat")                       # + "script", written only by add_collected
+KINDS = ("manual", "script")
 PERIODS = ("day", "week", "month", "quarter")
 MAX_FIELDS = 8
 MAX_NAME = 40
@@ -322,10 +325,17 @@ def _parse_fields(specs):
 
 
 def create(name, freq, fields):
+    return _create(name, freq, fields)
+
+
+def _create(name, freq, fields, kind="manual"):
+    """kind "script" only from lib.collect enable (the user's 啟用 in the app)."""
     _write_guard()
     if freq not in FREQS:
         _err("BAD_FREQ", f"freq is one of {', '.join(FREQS)}")
-    meta = {"id": None, "name": _clean_text(name, MAX_NAME, "name"), "kind": "manual", "freq": freq, "tz": TZ,
+    if kind not in KINDS:
+        _err("BAD_KIND", "kind is manual or script")
+    meta = {"id": None, "name": _clean_text(name, MAX_NAME, "name"), "kind": kind, "freq": freq, "tz": TZ,
             "fields": _parse_fields(fields), "created_at": _iso(_now(TZ))}
     base = ROOT / "userdata"
     base.mkdir(parents=True, exist_ok=True)
@@ -428,6 +438,8 @@ def add_rows(data_id, entries, source=None, publish=None):
     d = _dir(data_id)
     with _lock(d):
         meta = read_meta(data_id)
+        if meta.get("kind") == "script":
+            _err("SCRIPT_DATA", "這筆是腳本抓的，不能手動填 (a collection script fills this data set — do not write it by hand)")
         keys = [f["key"] for f in meta["fields"]]
         tz = meta.get("tz") or TZ
         now = _now(tz)
@@ -479,6 +491,87 @@ def add_rows(data_id, entries, source=None, publish=None):
         if new:
             _write_rows(data_id, rows + new)
     return new
+
+
+def add_collected(data_id, entries, history=None):
+    """A collection script's run (lib.collect, its own parent process) writes what parse() returned.
+    Same version rules as add_rows, compared on 10 significant digits: an unchanged date is skipped, a
+    changed value is a new version known now, a new date on or after the data set's creation is known
+    now, one before it is assumed known the day after (or after the user's publication answer in
+    job.history, spec §9.2). The script gives no time of its own (audit M4).
+    Guards: the switch, this computer, never in a strategy run or an agent turn, BLAVE_COLLECT_JOB = this
+    id (set by whoever started the run), kind script. Not BLAVE_SCHEDULED_RUN: collecting IS scheduled."""
+    if not ENABLED:
+        _err("NOT_OPEN", NOT_OPEN_MSG)
+    _local_only()
+    if os.environ.get("BLAVE_STRATEGY_RUN") == "1":
+        _err("STRATEGY_RUN", "refused: a strategy run never writes user data")
+    if os.environ.get("BLAVE_TURN_ID") or os.environ.get("BLAVE_SCHEDULED_JOB"):
+        _err("AGENT_TURN", "refused: only a collection run writes a script's rows (python3 -m lib.collect run)")
+    if os.environ.get("BLAVE_COLLECT_JOB") != data_id:
+        _err("NOT_THIS_JOB", "refused: this process is not the collection run of this data set")
+    hist = history if isinstance(history, dict) else {}
+    pub = parse_publish(hist["publish"]) if hist.get("publish") else None
+    if not isinstance(entries, list) or len(entries) > MAX_ROWS:
+        _err("BAD_ROWS", "rows are a list")
+    d = _dir(data_id)
+    with _lock(d):
+        meta = read_meta(data_id)
+        if meta.get("kind") != "script":
+            _err("NOT_SCRIPT", f"{data_id} is not a collection-script data set")
+        keys = [f["key"] for f in meta["fields"]]
+        tz = meta.get("tz") or TZ
+        now = _now(tz)
+        today = now.date()
+        clean = {}
+        for e in entries:
+            if not isinstance(e, dict) or not isinstance(e.get("values"), dict) or not e["values"]:
+                _err("BAD_ROWS", "each row is {date, values}")
+            day = _day(e.get("date"))
+            if day > today:
+                continue
+            if day.isoformat() in clean:
+                _err("DUP_DATE", f"{day} appears twice")
+            vals = {}
+            for k, v in e["values"].items():
+                if k not in keys:
+                    _err("BAD_FIELD", f"{str(k)[:32]!r} is not a field of this data set")
+                vals[k] = _number(v, k)
+            clean[day.isoformat()] = vals
+        rows = read_rows(data_id)
+        have = latest_versions(rows)
+        born = _born_day(meta, tz)
+        plan = []
+        for ds, vals in sorted(clean.items()):
+            prev = have.get(ds)
+            if prev is not None:
+                pv = prev["values"]
+                if all(k in pv and _sig10(float(pv[k])) == _sig10(v) for k, v in vals.items()):
+                    continue   # unchanged (float noise below 10 significant digits included)
+                plan.append((ds, {**pv, **vals}, "revise"))
+            else:
+                plan.append((ds, vals, _kind_for(_date.fromisoformat(ds), born)))
+        dropped = 0
+        if any(k == "assume" for *_, k in plan) and pub is None and \
+                needs_publish(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]):
+            # older dates that need the user's publication answer, which was never given: drop just those rows, keep
+            # the rest of the run (稽核 P3-4: one old date the site keeps listing must not fail every run)
+            dropped = sum(1 for *_, k in plan if k == "assume")
+            plan = [p for p in plan if p[2] != "assume"]
+        if pub is not None and pub[0] is None:
+            pub = (infer_period(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]), pub[1])
+        seq = max((r["seq"] for r in rows), default=0)
+        new = []
+        for ds, vals, kind in plan:
+            assumed = kind == "assume"
+            known = min(_assumed_known(_date.fromisoformat(ds), tz, pub), now) if assumed else now
+            seq += 1
+            new.append({"date": ds, "values": vals, "known_at": _iso(known), "seq": seq, "src": "script",
+                        "assumed": assumed, "forced": False, "turn": None, "sid": None})
+        if new:
+            _write_rows(data_id, rows + new)
+    return {"added": sum(1 for *_, k in plan if k != "revise"), "revised": sum(1 for *_, k in plan if k == "revise"),
+            "written": len(new), "dropped": dropped}
 
 
 # ── reading for strategies ─────────────────────────────────────────────────────

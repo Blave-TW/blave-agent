@@ -54,7 +54,7 @@ Check in order. On the first failure reply with the matching line (in the user's
 
 | Check | If it fails, tell the user |
 |---|---|
-| Sending a strategy to the cloud: no `.py` file in its local folder contains `fetch_userdata` (a local grep, before connecting) | 「這支策略用到你在這台電腦的資料，雲端主機這版還不能用，先留在這台電腦。」 / "This strategy uses data that lives on this computer; the cloud machine can't use it yet, so it stays here." Stop — never copy `userdata/` across. |
+| Sending a strategy to the cloud: no `.py` file in its local folder contains `fetch_userdata` (a local grep, before connecting) | 「這支策略用到你在這台電腦的資料，雲端主機這版還不能用，先留在這台電腦。」 / "This strategy uses data that lives on this computer; the cloud machine can't use it yet, so it stays here." Stop — never copy `userdata/` across; the collection script and its schedule stay too. |
 | The `blave` MCP tools (`get_ssh_access`, `machine_status`) exist in this turn | "This needs you to be signed in to Blave in the app, with a cloud machine on your account — the app connects me automatically once both are true. Sign in from Settings › Account & plan (or start the cloud plan from the Cloud tab), then try again." Do not ask for an access code; do not configure MCP yourself. |
 | `machine_status` answers with a machine | "You don't have a cloud machine yet. Start one from the Cloud tab in the app, then try again." |
 | `status` is `running` | "Your cloud machine is `<status>`, not running. Resume it on blave.org (Agent › your machine), wait until it shows running, then try again." You cannot start it. |

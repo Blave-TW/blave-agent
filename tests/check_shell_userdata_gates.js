@@ -106,13 +106,13 @@ function gate(st) {
   ok("新字只有一句 ud.fillGate.out(zh／en)", /msgid "ud\.fillGate\.out"\nmsgstr "檢查檔案要用 Blave AI。"/.test(zh) && /msgid "ud\.fillGate\.out"\nmsgstr "Checking the file uses Blave AI\."/.test(en));
   // ── 4. 送上雲端:用到這台電腦的手動資料就擋(雲端主機讀不到) ──
   { const main = fs.readFileSync(path.join(S, "main.js"), "utf8"), ho = read("handoff.js"), pre = fs.readFileSync(path.join(S, "preload.js"), "utf8");
-    const mk = (uses, on = true) => {
+    const mk = (uses, on = true, udOn = true) => {
       const reg = {}, handle = (ch, fn, denied) => { reg[ch] = { fn, denied }; };
       const block = main.slice(main.indexOf("  const xfDenied = "), main.indexOf('  handle("transfer-down"'));
       let sent = 0;
       const req = (m) => (m === "./transfer" ? { NAME_RE: /^[a-z0-9_]{1,40}$/, up: async () => { sent++; return { ok: true }; } } : m === "./cloudcmd" ? { REQUEST_ID_RE: /^x$/ } : {});
-      new Function("handle", "cloudHandoffOn", "userData", "require", "WS", "fs", "path", "stratDataSources", "cloudCmd", "tm", "cloudHost", block)(
-        handle, () => on, { strategyUses: (n) => (uses.includes(n) ? ["ud_abcdefgh"] : []) }, req, "/ws", { readFileSync: () => "" }, path, () => [], () => ({}), () => ({ track() {} }), () => ({ start() {}, refresh: async () => {} }));
+      new Function("handle", "cloudHandoffOn", "userData", "require", "WS", "fs", "path", "stratDataSources", "cloudCmd", "tm", "cloudHost", "USER_DATA_ON", block)(
+        handle, () => on, { usesLocalData: (n) => uses.includes(n) }, req, "/ws", { readFileSync: () => "" }, path, () => [], () => ({}), () => ({ track() {} }), () => ({ start() {}, refresh: async () => {} }), udOn);
       return { reg, sent: () => sent };
     };
     const x = mk(["boom"]);
@@ -120,9 +120,12 @@ function gate(st) {
     ok("transfer-up:用到手動資料的那支回 USES_USERDATA(local)、不送出;別支照送", r1.error === "USES_USERDATA" && r1.kind === "local" && r2.ok === true && x.sent() === 1);
     ok("transfer-up-check:開確認框之前先問,同一個判準", x.reg["transfer-up-check"].fn({}, "boom").error === "USES_USERDATA" && x.reg["transfer-up-check"].fn({}, "plain").ok === true
       && x.reg["transfer-up-check"].fn({}, "../x").ok === true && /transferUpCheck: \(name\) => ipcRenderer\.invoke\("transfer-up-check", name\),/.test(pre));
-    ok("判準走 userData.strategyUses(同資料頁 usage);讀不到不擋", /const xfUsesUserData = \(n\) => \{ try \{ return !!userData && userData\.strategyUses\(n\)\.length > 0; \} catch \(_\) \{ return false; \} \};/.test(main));
+    ok("判準走 userData.usesLocalData(同資料頁 usage 的掃法,多了讀用戶資料的寫法;spec data-sources-scripts §12-2);讀不到不擋",
+      /const xfUsesUserData = \(n\) => \{ if \(!USER_DATA_ON\) return false; try \{ return !!userData && userData\.usesLocalData\(n\); \} catch \(_\) \{ return false; \} \};/.test(main));
+    { const off = mk(["boom"], true, false);
+      ok("B19 總開關關著:送上雲端的掃描回「沒有命中」(同現況)", off.reg["transfer-up-check"].fn({}, "boom").ok === true && (await off.reg["transfer-up"].fn({}, "boom", null)).ok === true); }
     ok("畫面:畫〔送上雲端〕鈕時先問;用到就不開確認框、講那一句(不帶〔切到雲端〕);主行程擋下時錯誤句同一句", /if \(dir === "up"\) hoUdAsk\(B\.name\);/.test(ho)
-      && /if \(dir === "up" && typeof HO_UD !== "undefined" && HO_UD\.get\(id\) === true\) \{ hoNoteOnly\("ho\.err\.userdata"\); return; \}/.test(ho)
+      && /if \(dir === "up" && typeof HO_UD !== "undefined" && HO_UD\.get\(id\) === true\) \{ hoNoteOnly\("ho\.err\.userdata"\); trackEvent\("ud_xfer_blocked", \{\}\); return; \}/.test(ho)
       && ho.indexOf('hoNoteOnly("ho.err.userdata")') < ho.indexOf("confirmBox({", ho.indexOf("function hoAsk(")) && /USES_USERDATA: "ho\.err\.userdata"/.test(ho));
     { const hoErr = new Function(ho.match(/^const HO_REFUSE = [\s\S]*?\};/m)[0] + "\n" + cut(ho, "hoNameWhy") + "\n" + cut(ho, "hoErr") + "; return hoErr;")();
       ok("主行程擋下(local USES_USERDATA)→ 搬家那一行講同一句", hoErr({ ok: false, error: "USES_USERDATA", kind: "local" }).key === "ho.err.userdata"); }

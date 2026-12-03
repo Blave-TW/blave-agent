@@ -87,11 +87,19 @@ try:
     U.create("關著", "daily", ["v:v"])
 except U.UserDataError as e:
     check("還沒開放" in str(e) and "not available yet" in str(e), "switch off: the refusal says plainly the feature is not open yet")
-_docs = {f: Path(ROOT, f).read_text(encoding="utf-8") for f in ("AGENTS.md", "references/strategy-code.md", "references/lib.md", "references/cloud-handoff.md")}
+_docs = {f: Path(ROOT, f).read_text(encoding="utf-8") for f in ("AGENTS.md", "references/strategy-code.md", "references/lib.md",
+                                                                 "references/cloud-handoff.md", "references/deployment.md")}
 check("lib.userdata" in _docs["AGENTS.md"] and "### User data" in _docs["references/strategy-code.md"]
       and "fetch_userdata" in _docs["references/lib.md"] and "align_userdata" in _docs["references/lib.md"]
       and "fetch_userdata" in _docs["references/cloud-handoff.md"],
       "switch on: AGENTS.md and the references teach user data again (manual data, reading it, never sending it to the cloud)")
+check("python3 -m lib.collect" in _docs["AGENTS.md"] and "references/collect-scripts.md" in _docs["AGENTS.md"]
+      and Path(ROOT, "references", "collect-scripts.md").is_file()
+      and "collection scripts are scheduled by the app itself" in _docs["references/deployment.md"].lower()
+      and "the collection script and its schedule stay too" in _docs["references/cloud-handoff.md"]
+      and "kind: script" in _docs["references/lib.md"] and "tdays" in _docs["references/lib.md"]
+      and "SCRIPT_DATA" in _docs["references/strategy-code.md"],
+      "switch on: AGENTS.md and the references teach collection scripts too (spec data-sources-scripts §17-6)")
 U.ENABLED = True   # everything below is the switch-on behaviour (unchanged)
 
 

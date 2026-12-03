@@ -42,8 +42,8 @@ ok("刪除:按下當下先查;下單中或讀不到設定 → 告知框(單鈕�
   && /if \(b\.state === "used"\) lines\.push\(t\("ud\.del\.body2"/.test(src));
 ok("警示句:策略頁首(這支用到的)、自動下單頁首(下單中策略用到的,兩筆以上合成一句、看資料開清單);按〔看資料〕記 ud_stale_go;進到視窗才記 ud_stale_shown",
   /if \(typeof udPaintRp === "function"\) udPaintRp\(B === RP \? B\.name : null\);/.test(app) && /if \(typeof udPaintTrade === "function"\) udPaintTrade\(false\);/.test(trade)
-  && /trackFeature\("ud_stale_go"\); if \(many && list\.length > 1\) udOpen\(null\); else udOpenDetail\(s\.id\);/.test(src) && /new IntersectionObserver/.test(src) && /trackEvent\("ud_stale_shown", \{ at \}\)/.test(src)
-  && /udSeen\(n, "rpt"\)/.test(src) && /udSeen\(n, "trade"\)/.test(src) && /\.tr-ro-note\.ud-stale \{ color: var\(--ink\); \}/.test(css));
+  && /trackFeature\("ud_stale_go"\); if \(many && list\.length > 1\) udOpen\(null\); else udOpenDetail\(s\.id\);/.test(src) && /new IntersectionObserver/.test(src) && /trackEvent\("ud_stale_shown", \{ at: at, k: el\._udK \|\| "man" \}\)/.test(src)
+  && /udSeen\(n, "rpt", list\)/.test(src) && /udSeen\(n, "trade", UD\.tradeCache\.v\)/.test(src) && /\.tr-ro-note\.ud-stale \{ color: var\(--ink\); \}/.test(css));
 ok("結果卡:本機回合開始記快照、結束時畫這一輪 agent 寫的列(手機那一輪不走 resTurnStart,不出卡);畫出來記 ud_chat_write;〔看資料〕開詳情、不在了換已刪除態",
   /rt\.udSnapP = rt\.env === "local" && typeof udResSnap === "function" \? udResSnap\(\)/.test(results) && /items = items\.concat\(await udResItems\(rt\.udSnapP, rt\.sid\)\)/.test(results)
   && /trackFeature\("ud_chat_write"\)/.test(src) && /if \(it\.kind === "userdata"\) \{ const r = await resOpenUd\(it\); if \(r === false\) resGone\(it, card\); return; \}/.test(results) && /if \(item\.kind === "userdata"\) return "ud\.go";/.test(results));
