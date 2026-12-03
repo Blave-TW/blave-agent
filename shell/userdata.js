@@ -128,6 +128,19 @@ function bornDay(meta, ms) {
 // 腳本資料抓不到(清單「失敗」那幾種)/ 要出舊資料句的資料(過期,或腳本抓不到而且已經有值)
 const scFailed = (s) => !!(s && s.sc && s.sc.state === "fail");
 const isOld = (s) => !!(s && (s.stale || (scFailed(s) && s.latest)));
+const TW_CLOSED_MAX = 40;
+function twClosedFrom(read) {
+  let d; try { d = JSON.parse(read()); } catch (_) { return new Set(); }
+  const years = Array.isArray(d && d.years) ? d.years.filter((y) => Number.isInteger(y)) : [];
+  const out = new Set(), per = new Map();
+  for (const x of Array.isArray(d && d.closed) ? d.closed : []) {
+    if (typeof x !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(x) || numDay(dayNum(x)) !== x) continue;
+    const y = Number(x.slice(0, 4)), wd = new Date(dayNum(x) * 86400000).getUTCDay();
+    if (!years.includes(y) || wd === 0 || wd === 6) continue;
+    out.add(x); per.set(y, (per.get(y) || 0) + 1);
+  }
+  return [...per.values()].some((n) => n > TW_CLOSED_MAX) ? new Set() : out;
+}
 /* ── 純邏輯到此 ── */
 
 function tzOffsetMin(tz, ms) {
@@ -200,13 +213,10 @@ function createUserData(opts) {
     try { const t = opts.trading && opts.trading(); if (!t || !t.live) return null; if (t.cfgNull) return UNREAD; return t.amounts && typeof t.amounts === "object" ? t.amounts : {}; }
     catch (_) { return null; }
   }
-  // 台股休市日(lib.collect 照 lib.data 的交易日曆寫;只有「每個交易日」用得到)。讀不到 = 空集合,只扣週末
-  function twClosed() {
-    try {
-      const d = JSON.parse(readCapped(path.join(base(), ".tw_closed.json"), 64 * 1024));
-      return new Set(Array.isArray(d && d.closed) ? d.closed.filter((x) => typeof x === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x)) : []);
-    } catch (_) { return new Set(); }
-  }
+  // 台股休市日(lib.collect 照 lib.data 的交易日曆寫;只有「每個交易日」用得到)。讀不到 = 空集合,只扣週末。
+  // 這個檔在 workspace(agent 寫得到):只認 years 範圍內的平日,任一年超過 TW_CLOSED_MAX 天就整份不用(把平日全寫成休市
+  // 會讓資料永遠不過期;台股一年平日休市約 15–20 天;稽核複審 P3)
+  function twClosed() { return twClosedFrom(() => readCapped(path.join(base(), ".tw_closed.json"), 64 * 1024)); }
   function summary(s, use, closed) {
     const lv = latestVersions(s.rows), dates = [...lv.keys()].sort(), latest = dates.length ? lv.get(dates[dates.length - 1]) : null;
     const today = dayIn(s.meta.tz, now());
@@ -460,4 +470,4 @@ function rowsIn(rows, keys) {
   return out;
 }
 
-module.exports = { createUserData, bornDay, LOCAL_DATA_RE, isOld, scFailed, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };
+module.exports = { createUserData, bornDay, LOCAL_DATA_RE, isOld, scFailed, twClosedFrom, TW_CLOSED_MAX, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };

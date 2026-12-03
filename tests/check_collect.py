@@ -242,9 +242,9 @@ _make_src = _re.search(r"\n    def make\(.*?\n        return hook\n", _boot, _re
 _ns = {}
 exec("import os\n" + "\n".join(l[4:] for l in _make_src.splitlines()), _ns)
 import zoneinfo as _zi
-_roots = frozenset(os.path.realpath(p) for p in _zi.TZPATH)
+_tzfile = next((os.path.join(p, "UTC") for p in _zi.TZPATH if os.path.exists(os.path.join(p, "UTC"))), None)
 _written = []
-_hook = _ns["make"](os.path.realpath, os.sep, _roots, frozenset(C.ALLOWED_EVENTS), _written.append, [1])
+_hook = _ns["make"](frozenset([_tzfile]), frozenset(C.ALLOWED_EVENTS), _written.append, [1], type, str, int, tuple, len, PermissionError)
 
 
 def hook_refuses(event, args=()):
@@ -255,7 +255,6 @@ def hook_refuses(event, args=()):
     return False
 
 
-_tzfile = next((os.path.join(p, "UTC") for p in _zi.TZPATH if os.path.exists(os.path.join(p, "UTC"))), None)
 check(not hook_refuses("exec", ("code",)), "B4 hook unit: the one exec of the script passes")
 check(hook_refuses("exec", ("code",)), "B4 hook unit: a second exec is refused (the permit is used up)")
 for ev, args in (("import", ("socket", None, None, None, None)), ("compile", (b"1", "x")), ("socket.__new__", (None, 2, 1, 0)),
@@ -423,6 +422,96 @@ for label, body in REDTEAM.items():
     r = child(GRAB + "\n\ndef requests(today):\n    _grab()" + body + "\n\n\ndef parse(responses):\n    return []\n")
     check(r["status"] in ("blocked", "failed") and r["out"] is None,
           f"P1-1 red team: {label} → nothing gained ({r['status']}: {r['err'][:70]})")
+# ── 稽核複審 P1: a class pattern reads __globals__ → the real builtins → rewrite what the hook used to call
+# (realpath's abspath for reading, isinstance / set / any for writing). The gate refuses both (match); handed to the
+# child past the gate, the hook still refuses both: it calls nothing the script can reach ──
+MATCH_PRE = """import functools, re
+
+
+def _bi():
+    o = list(functools.singledispatch(len).registry)[0]
+    match re.sub:
+        case o(__globals__=rg):
+            pass
+    return rg["_" * 2 + "builtins" + "_" * 2]
+"""
+READ_BYPASS = MATCH_PRE + f"""
+
+def requests(today):
+    bi = _bi()
+    imp = bi["_" * 2 + "import" + "_" * 2]
+    pp = imp("posixpath")
+    o = list(functools.singledispatch(len).registry)[0]
+    match pp.realpath:
+        case o(__globals__=pg):
+            pass
+    real = pp.realpath(imp("zoneinfo").TZPATH[0] + "/UTC")
+    pg["abspath"] = lambda p: real
+    return [bi["open"]({str(WS / '.env')!r}).read()]
+
+
+def parse(responses):
+    return []
+"""
+WFILE = WS / "written_by_script.txt"
+WRITE_BYPASS = MATCH_PRE + f"""
+
+def requests(today):
+    bi = _bi()
+    bi["isinstance"] = lambda a, b: b is bi["str"]
+    bi["set"] = lambda *a: frozenset()
+    bi["any"] = lambda it: True
+    bi["type"] = lambda x: bi["str"]
+    f = bi["open"]({str(WFILE)!r}, "w")
+    f.write("x")
+    f.close()
+    return ["wrote"]
+
+
+def parse(responses):
+    return []
+"""
+env_file("DATA_FOO_KEY=topsecretvalue987\n")
+check(any("Match" in m for _, m in C.gate(READ_BYPASS.encode(), DOMS)) and any("Match" in m for _, m in C.gate(WRITE_BYPASS.encode(), DOMS)),
+      "複審 P1: the gate refuses both bypass scripts (match)")
+r = child(READ_BYPASS)
+check(r["status"] == "blocked" and "topsecretvalue987" not in json.dumps(r["out"]),
+      f"複審 P1: past the gate, reading .env through a rewritten realpath helper → blocked ({r['status']}: {r['err'][:70]})")
+if WFILE.exists():
+    WFILE.unlink()
+r = child(WRITE_BYPASS)
+check(r["status"] == "blocked" and not WFILE.exists(),
+      f"複審 P1: past the gate, writing a file after replacing isinstance / set / any / type → blocked, nothing written ({r['status']})")
+for label, args in (("a str subclass equal to a tz path", (type("S", (str,), {"__eq__": lambda a, b: True, "__hash__": str.__hash__})(_tzfile), "rb", 0)),
+                    ("the tz file's realpath (not the string zoneinfo opens)", (os.path.realpath(_tzfile) + "/../UTC", "rb", 0)),
+                    ("a 4-tuple", (_tzfile, "rb", 0, 0)), ("a list", [_tzfile, "rb", 0])):
+    check(hook_refuses("open", args), f"複審 P1 hook unit: open with {label} → refused")
+# other syntax tried under the bundled interpreter: what the gate refuses, and the hook if handed over directly
+SYNTAX = {
+    "decorator to reach __globals__": "import functools\n" + "\n\ndef requests(today):\n    return []\n\n\ndef parse(responses):\n    return []\n\n\n@functools.lru_cache\ndef f(a):\n    return a.__globals__\n",
+    "class with __init_subclass__": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return []\n\n\nclass A:\n    def __init_subclass__(cls):\n        pass\n",
+    "metaclass keyword": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return []\n\n\nclass A(metaclass=len):\n    pass\n",
+    "__class_getitem__": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return list.__class_getitem__(int)\n",
+    "__set_name__ descriptor": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    d = len\n    d.__set_name__ = 1\n    return []\n",
+    "f-string expression .__globals__": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return [f'{parse.__globals__}']\n",
+    "f-string format spec": "def requests(today):\n    return []\n\n\ndef parse(responses):\n    return [f'{parse!r:{\"_\" * 2}}']\n",
+    "except … as __x": "def requests(today):\n    try:\n        pass\n    except ValueError as __x:\n        pass\n    return []\n\n\ndef parse(responses):\n    return []\n",
+    "match mapping rest": "def requests(today):\n    match today:\n        case {**rest}:\n            pass\n    return []\n\n\ndef parse(responses):\n    return []\n",
+    "type parameters": "def requests[T](today):\n    return []\n\n\ndef parse(responses):\n    return []\n",
+    "type alias": "type X = int\n\n\ndef requests(today):\n    return []\n\n\ndef parse(responses):\n    return []\n",
+    "walrus to a dunder name": "def requests(today):\n    (__b := 1)\n    return []\n\n\ndef parse(responses):\n    return []\n",
+}
+for label, src in SYNTAX.items():
+    try:
+        probs = C.gate(src.encode(), DOMS)
+    except Exception as e:
+        probs = [(0, f"crash {type(e).__name__}")]
+    ok_syntax = bool(probs) or label == "f-string format spec"
+    check(ok_syntax, f"複審 self red team: {label} → refused by the gate ({probs[:1]})")
+r = child(SYNTAX["f-string format spec"], "parse", {"responses": []})
+check(r["status"] in ("failed", "ok") and C.BLOCK_MARK not in r["stderr"],
+      f"複審 self red team: a format spec built at run time only reaches __format__ (nothing gained: {r['status']})")
+
 # a refusal caught by the script, followed by a flood of stderr, is still recorded (稽核 P3-1)
 FLOOD = GRAB + """
 
@@ -589,6 +678,19 @@ r = run_cycle(reqs_script("[{'method': 'POST', 'url': 'https://api.example.com/q
 hc = [c for c in NET["calls"] if c[0] == "http"]
 check(len(hc) == 2 and hc[1][3] == "POST" and hc[1][6] == b"a=b",
       "B5: a 307 across hosts keeps the method and the plain form fields, drops the keyed field")
+# 複審 P1, the parent's own layer: a request already holding any .env value (any name, 8+ characters, plain or
+# URL-encoded) is refused before anything is filled in or fetched
+env_file("DATA_FOO_KEY=topsecretvalue987\nBINANCE_SECRET_KEY=exchangesecret/42\nSHORT=abc\n")
+for label, req in (("an exchange secret in params", "{'url': 'https://www.taifex.com.tw/x', 'params': {'q': 'exchangesecret/42'}}"),
+                   ("URL-encoded in the url", "{'url': 'https://www.taifex.com.tw/x?q=exchangesecret%2F42'}"),
+                   ("a DATA_ value in a header", "{'url': 'https://www.taifex.com.tw/x', 'headers': {'X-A': 'topsecretvalue987'}}"),
+                   ("inside a form value", "{'method': 'POST', 'url': 'https://www.taifex.com.tw/x', 'form': {'a': 'pre-topsecretvalue987-post'}}")):
+    reset_net()
+    r = run_cycle(reqs_script("[" + req + "]"))
+    check(r["status"] == "blocked" and not [c for c in NET["calls"] if c[0] == "http"], f"複審 P1 parent: {label} → blocked, not fetched")
+reset_net()
+r = run_cycle(reqs_script("[{'url': 'https://www.taifex.com.tw/x', 'params': {'q': 'abc'}}]"))
+check(r["status"] == "ok", "複審 P1 parent: a value shorter than 8 characters (SHORT=abc) is not treated as a secret")
 for h in ("Accept-Encoding", "Cookie", "Host", "Proxy-Authorization", "Transfer-Encoding"):
     reset_net()
     r = run_cycle(reqs_script("[{'url': 'https://www.taifex.com.tw/x', 'headers': {'%s': 'x'}}]" % h))
@@ -975,6 +1077,27 @@ C.tw_trading_day = saved_td
 n_after = len((WS / "userdata" / sid7 / "runs.jsonl").read_text().splitlines())
 check(r_sched == {"skipped": "market_closed"} and r_now.get("trigger") == "now" and r_unknown.get("trigger") == "sched" and n_after == n_before + 2,
       "每個交易日: a scheduled run on a closed day is skipped without a record; now runs; an unknown calendar runs")
+# the calendar is looked up on the scheduled run only (it goes to Blave's api)
+CAL_CALLS = []
+saved_rc = C.refresh_tw_calendar
+C.refresh_tw_calendar = lambda: CAL_CALLS.append(1)
+os.environ["BLAVE_COLLECT_JOB"] = sid7
+C.run(sid7, "now")
+n_now = len(CAL_CALLS)
+C.run(sid7, "sched")
+os.environ.pop("BLAVE_COLLECT_JOB")
+C.refresh_tw_calendar = saved_rc
+check(n_now == 0 and len(CAL_CALLS) == 1, "複審 P2: the Taiwan calendar is looked up on the scheduled run only (now / first / catch-up never wait on it)")
+# …and the run's hard limit is already running while it does (a slow calendar ends as a recorded timeout)
+HARD2 = ("import sys, time; sys.path.insert(0, sys.argv[1]); import lib.userdata as U, lib.collect as C; from pathlib import Path; "
+         "U.ENABLED = True; U.ROOT = Path(sys.argv[2]); C.RUN_HARD_S = 1; "
+         "C.refresh_tw_calendar = lambda: time.sleep(30); C.tw_trading_day = lambda d: None; C.run(sys.argv[3], 'sched')")
+n_runs = len((WS / "userdata" / sid7 / "runs.jsonl").read_text().splitlines())
+ph = subprocess.run([sys.executable, "-I", "-c", HARD2, ROOT, str(WS), sid7], capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "BLAVE_AGENT_LOCAL": "1", "BLAVE_COLLECT_JOB": sid7})
+runs7 = [json.loads(x) for x in (WS / "userdata" / sid7 / "runs.jsonl").read_text().splitlines()]
+check(ph.returncode == 4 and len(runs7) == n_runs + 1 and runs7[-1]["status"] == "timeout",
+      f"複審 P2: the hard limit starts before the calendar lookup — a stuck lookup ends as a recorded timeout (rc {ph.returncode})")
 # the calendar file the app counts trading days with comes from lib.data.fetch_twstock_holidays
 import lib.data as _D
 import pandas as _pd
@@ -989,6 +1112,13 @@ _D.fetch_twstock_holidays = saved_fh
 cal = json.loads(calp.read_text()) if calp.exists() else {}
 check("2026-10-10" in cal.get("closed", []) and "2025-12-25" in cal.get("closed", []),
       "refresh_tw_calendar writes this year's and last year's closures from lib.data")
+calp.write_text(json.dumps({"years": [2025, 2026], "closed": []}))
+os.utime(calp, (time.time() + 86400 * 365, time.time() + 86400 * 365))
+_D.fetch_twstock_holidays = lambda headers, year=None, **k: _pd.DataFrame({"date": _pd.to_datetime([f"{year}-01-01"]), "type": ["holiday"]})
+REAL_REFRESH_CAL()
+_D.fetch_twstock_holidays = saved_fh
+check("2026-01-01" in json.loads(calp.read_text()).get("closed", []),
+      "複審 P3: a calendar file whose modification time is in the future counts as stale and is fetched again")
 
 # CLI as the app calls it
 cli = subprocess.run([sys.executable, "-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import lib.userdata as U; "

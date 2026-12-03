@@ -130,6 +130,36 @@ PASSING = {
 }
 for label, src in PASSING.items():
     check(gate(src) == [], f"B3 passes: {label}" + (f" — {gate(src)}" if gate(src) else ""))
+# 稽核複審 P1: every identifier stored as a plain str in the AST is checked, not only Name / Attribute / arg / keyword.
+# Checked with the node-type ban switched off, so each field rule stands on its own (3.12 ASDL identifier fields).
+saved_nodes = C.BAD_NODES
+C.BAD_NODES = ()
+FIELDS = {
+    "MatchClass.kwd_attrs": "def requests(today):\n    match today:\n        case C(__globals__=g):\n            pass\n    return []\n",
+    "MatchClass.kwd_attrs (frame prefix)": "def requests(today):\n    match today:\n        case C(gi_frame=g):\n            pass\n    return []\n",
+    "MatchAs.name": "def requests(today):\n    match today:\n        case __g:\n            pass\n    return []\n",
+    "MatchStar.name": "def requests(today):\n    match today:\n        case [*__g]:\n            pass\n    return []\n",
+    "MatchMapping.rest": "def requests(today):\n    match today:\n        case {**__g}:\n            pass\n    return []\n",
+    "ExceptHandler.name": "def requests(today):\n    try:\n        pass\n    except ValueError as __e:\n        pass\n    return []\n",
+    "TypeVar.name": "def requests[__T](today):\n    return []\n",
+    "ParamSpec.name": "def requests[**__P](today):\n    return []\n",
+    "TypeVarTuple.name": "def requests[*__Ts](today):\n    return []\n",
+    "Global.names": "def requests(today):\n    global __g\n    return []\n",
+    "FunctionDef.name": "def requests(today):\n    def __f():\n        pass\n    return []\n",
+    "alias.asname": "from datetime import date as __d\n",
+}
+for label, src in FIELDS.items():
+    probs = gate(src + "\n\ndef parse(responses):\n    return []\n")
+    want = label.split(" ")[0]
+    check(any(want in m for _, m in probs), f"複審 P1 identifier field {label} → refused on its own ({probs[:1]})")
+C.BAD_NODES = saved_nodes
+for label, src in (("match statement", "def requests(today):\n    match today:\n        case 1:\n            pass\n    return []\n"),
+                   ("type parameter", "def requests[T](today):\n    return []\n"),
+                   ("type alias", "type X = int\n\n\ndef requests(today):\n    return []\n")):
+    probs = gate(src + "\n\ndef parse(responses):\n    return []\n")
+    check(any("is not allowed (no class" in m for _, m in probs), f"複審 P1: a {label} with harmless names is refused as syntax ({probs[:1]})")
+check(gate("def requests(today):\n    try:\n        pass\n    except ValueError as e:\n        pass\n    return []\n\n\ndef parse(responses):\n    return []\n") == [],
+      "a plain except … as e still passes")
 probs = gate("import os\n" + SHELL)
 check(probs and probs[0][0] == 1 and "import os" in probs[0][1], "B3: a refusal names the line and the rule")
 

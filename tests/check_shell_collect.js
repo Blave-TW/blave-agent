@@ -38,6 +38,13 @@ ok("每個交易日:週末不算交易日(週五 → 週一早上只算 1 個)",
   ok("每個交易日:lib 寫的休市日不算交易日(週二週三休市,到週五才 3 個 → 不過期)", f.stale === false && fr("tdays", "2026-12-04", "2026-12-11").stale === true);
   const g = fr("tdays", "2026-12-04", "2026-12-14", closed);
   ok("每個交易日:缺的日子只列交易日(跳過週末與休市日)", g.stale === true && g.missing.join() === "2026-12-07,2026-12-10,2026-12-11,2026-12-14"); }
+{ const days = (y, n) => { const out = []; for (let d = Date.UTC(y, 0, 1); out.length < n; d += 86400000) { const wd = new Date(d).getUTCDay(); if (wd && wd !== 6) out.push(new Date(d).toISOString().slice(0, 10)); } return out; };
+  const read = (o) => () => JSON.stringify(o);
+  const a = U.twClosedFrom(read({ years: [2025, 2026], closed: ["2026-12-08", "2026-12-12", "2024-12-09", "2026-02-30", 5] }));
+  ok("複審 P3:休市日只認 years 範圍內、真的存在的平日(週六、範圍外、不存在的日期、非字串都丟掉)", [...a].join() === "2026-12-08");
+  ok("複審 P3:任一年超過 40 個平日休市 → 整份不用(把平日全寫成休市會讓資料永遠不過期)", U.twClosedFrom(read({ years: [2026], closed: days(2026, 41) })).size === 0
+    && U.twClosedFrom(read({ years: [2026], closed: days(2026, 40) })).size === 40);
+  ok("讀不到／壞掉 → 空集合(只扣週末)", U.twClosedFrom(() => { throw new Error("x"); }).size === 0 && U.twClosedFrom(read("nope")).size === 0); }
 ok("B13 認不得的 freq 照每天判(n = 2 過期),不會變成永遠不過期", fr("monthly", "2026-12-01", "2026-12-03").stale === true && fr(undefined, "2026-12-01", "2026-12-03").stale === true);
 ok("none 照舊不過期、weekly n > 7", fr("none", "2026-01-01", "2026-12-03").stale === false && fr("weekly", "2026-11-25", "2026-12-03").stale === true);
 ok("排程下拉:agent 的 cron 對到四種之一(每天／每個交易日／每小時／每週)與時間,對不到回 null",

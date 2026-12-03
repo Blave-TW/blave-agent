@@ -114,7 +114,14 @@ BAD_NAMES = {"open", "eval", "exec", "compile", "__import__", "getattr", "setatt
 BAD_NAME_ONLY_ATTR = {"format"}          # the builtin format() is fine; str.format crawls attributes
 BAD_PREFIXES = ("_", "f_", "gi_", "cr_", "ag_", "tb_", "co_")
 BAD_NODES = (ast.ClassDef, ast.Global, ast.Nonlocal, ast.Yield, ast.YieldFrom, ast.Await, ast.AsyncFunctionDef,
-             ast.AsyncFor, ast.AsyncWith)
+             ast.AsyncFor, ast.AsyncWith) + tuple(
+    getattr(ast, n) for n in ("Match", "TypeAlias", "TypeVar", "ParamSpec", "TypeVarTuple") if hasattr(ast, n))
+# 稽核複審 P1: a class pattern (case C(__globals__=x)) reads any attribute through a plain-string AST field. Every field
+# that holds an identifier as a str is checked, whatever the node — not only Name / Attribute / arg / keyword. Attribute
+# names (the attribute rule: no leading _, no frame prefixes) vs bound names (the name rule); a str field that is NOT an
+# identifier is listed here explicitly, so a new kind of field in a later Python is checked by default (fail-closed).
+_ATTR_FIELDS = {("Attribute", "attr"), ("MatchClass", "kwd_attrs")}
+_NOT_IDENT_FIELDS = {("Constant", "value"), ("Constant", "kind"), ("TypeIgnore", "tag")}
 URL_RE = re.compile(r"(?i)\b(https?)://([^/\s\"'?#\\]+)")
 
 # Events the child's hook lets through besides the open() of the tz database and the one exec of the
@@ -219,6 +226,24 @@ def _env_keys():
         if KEY_RE.match(k) and v:
             out[k] = v
     return out
+
+
+def _env_values():
+    """Every value in the workspace .env (any name: exchange keys too), 8 characters or longer, with their URL-encoded
+    forms — a request holding one is refused (稽核複審 P1, the parent's own layer: a script that read .env some other
+    way still cannot have Blave carry it out)."""
+    out = set()
+    try:
+        with open(U.ROOT / ".env", encoding="utf-8") as f:
+            lines = f.read(1024 * 1024).splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        k, sep, v = line.strip().partition("=")
+        v = v.strip().strip("'\"")
+        if sep and not k.strip().startswith("#") and len(v) >= 8:
+            out.update({v, quote(v, safe=""), quote_plus(v)})
+    return sorted(out, key=len, reverse=True)
 
 
 def key_name_ok(name):
@@ -435,8 +460,20 @@ def gate(raw, domains, key_values=()):
             parents[id(child)] = node
     hosts_ok = set(domains or ())
     for node in ast.walk(tree):
+        cls = type(node).__name__
+        for field, value in ast.iter_fields(node):
+            if field == "type_comment" or (cls, field) in _NOT_IDENT_FIELDS:
+                continue
+            for v in (value if isinstance(value, list) else [value]):
+                if not isinstance(v, str):
+                    continue
+                attr = (cls, field) in _ATTR_FIELDS
+                parts = v.split(".") if (cls, field) in (("ImportFrom", "module"), ("alias", "name")) else [v]
+                if any(_bad_name(x, attr=attr) or (not attr and "__" in x) for x in parts if x != "*"):
+                    bad(node, f"{cls}.{field} {_clean(v, 40)!r}: not allowed")
+    for node in ast.walk(tree):
         if isinstance(node, BAD_NODES):
-            bad(node, f"{type(node).__name__} is not allowed (no class, global, nonlocal, yield, async)")
+            bad(node, f"{type(node).__name__} is not allowed (no class, global, nonlocal, yield, async, match, type parameters)")
         elif isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in top_imports:
             bad(node, "imports go at the top of the file")
         elif isinstance(node, ast.Name):
@@ -558,12 +595,14 @@ def _boot():
     allowed_mods = %(mods)r
     mods = {n: sys.modules[n] for n in allowed_mods + ("io",)}
     from_only = %(from_only)r
-    roots = set()
+    # every time zone file, as the exact path string zoneinfo opens it with (os.path.join(TZPATH entry, key)); the hook
+    # only looks a str up in this set (稽核複審 P1: a script that reaches real builtins can rewrite realpath's helpers)
+    tzfiles = set()
     for p in zoneinfo.TZPATH:
-        roots.add(os.path.realpath(p))
-    if "tzdata" in sys.modules:
-        roots.add(os.path.realpath(os.path.dirname(sys.modules["tzdata"].__file__)))
-    roots = frozenset(roots)
+        for dp, dn, fn in os.walk(p):
+            for f in fn:
+                tzfiles.add(os.path.join(dp, f))
+    tzfiles = frozenset(tzfiles)
     code = compile(req.pop("script"), "collect.py", "exec")
     arg = datetime.date.fromisoformat(req["today"]) if mode == "requests" else req["responses"]
     del req
@@ -582,33 +621,26 @@ def _boot():
     safe["__import__"] = _imp
     g = {"__builtins__": safe, "__name__": "collect"}
 
-    def make(realpath, sep, roots, allowed, write, permit):
-        busy = []
-
+    # The hook calls nothing the script could rewrite (稽核複審 P1): every builtin it needs is bound into the closure
+    # here, types are compared with `is`, strings only checked for membership in frozensets built above, no stdlib
+    # function is called. A script that reached the real builtins dict and replaced isinstance / set / any / realpath
+    # used to turn a refusal into a pass.
+    def make(tzfiles, allowed, write, permit, _type, _str, _int, _tuple, _len, _refuse):
         def hook(event, args):
             if event in allowed:
                 return
             if event == "exec" and permit:
                 permit.pop()
                 return
-            if event == "open" and not busy:
-                busy.append(1)
-                ok = False
-                try:
-                    path, mode, flags = (tuple(args) + (None, None, None))[:3]
-                    ok = isinstance(path, str) and (mode is None or not (set(str(mode)) & set("wax+"))) and \
-                        (not isinstance(flags, int) or not (flags & %(wflags)d))
-                    if ok:
-                        rp = realpath(path)
-                        ok = any(rp == r or rp.startswith(r + sep) for r in roots)
-                except Exception:
-                    ok = False
-                finally:
-                    busy.pop()
-                if ok:
+            if event == "open" and _type(args) is _tuple and _len(args) == 3:
+                path, mode, flags = args
+                if _type(path) is _str and path in tzfiles and (
+                        (_type(mode) is _str and (mode == "r" or mode == "rb" or mode == "rt"))
+                        or (mode is None and _type(flags) is _int and flags & %(wflags)d == 0)):
                     return
-            write("\n%(mark)s " + str(event)[:60] + "\n")
-            raise PermissionError("blocked: " + str(event)[:60])
+            ev = event[:60] if _type(event) is _str else "?"
+            write("\n%(mark)s " + ev + "\n")
+            raise _refuse("blocked: " + ev)
         return hook
 
     # Loading a module without an audit event (稽核 P1-1): _imp.create_builtin (BuiltinImporter.create_module) raises no
@@ -619,7 +651,7 @@ def _boot():
         if hasattr(_imp, n):
             delattr(_imp, n)
     del _imp, n
-    sys.addaudithook(make(os.path.realpath, os.sep, roots, frozenset(%(events)r), sys.stderr.write, [1]))
+    sys.addaudithook(make(tzfiles, frozenset(%(events)r), sys.stderr.write, [1], type, str, int, tuple, len, PermissionError))
     del make
     try:
         exec(code, g)
@@ -951,11 +983,16 @@ def _fill(text, host, policy, env, used, missing):
     return PLACEHOLDER_RE.sub(one, text)
 
 
-def prepare(req, domains, policy, env):
+def prepare(req, domains, policy, env, secrets_out=()):
     """One request from requests() → a prepared dict, or raises Blocked / Failed. Keys are filled in
-    here, in this process's memory only."""
+    here, in this process's memory only. secrets_out = _env_values(): a request already holding one is refused."""
     if not isinstance(req, dict) or set(req) - {"method", "url", "params", "form", "headers"}:
         raise Failed("a request is {method, url, params, form, headers}")
+    if secrets_out:
+        flat = [req.get("url")] + [x for k in ("params", "form", "headers") if isinstance(req.get(k), dict)
+                                   for kv in req[k].items() for x in kv]
+        if any(isinstance(x, str) and any(v in x for v in secrets_out) for x in flat):
+            raise Blocked("the request holds a value from .env")
     method = req.get("method", "GET")
     if method not in ("GET", "POST"):
         raise Blocked("method is GET or POST")
@@ -1139,7 +1176,7 @@ def _valid_rows(out, fields, today):
     return {d: v for d, v in rows.items() if v is not None}, dropped
 
 
-def cycle(raw, domains, fields, policy, today=None):
+def cycle(raw, domains, fields, policy, today=None, started=None):
     """One full run, nothing written. policy None = a try (keys recorded as used); else job.keys.
     → {status, err, rows, dropped, shapes, used, missing, log, stderr}."""
     today = today or _today()
@@ -1147,7 +1184,7 @@ def cycle(raw, domains, fields, policy, today=None):
     forms = _mask_forms(env.values())
     res = {"status": "failed", "err": "", "rows": {}, "dropped": 0, "shapes": [], "used": {}, "missing": [],
            "log": [], "stderr": ""}
-    t0 = time.monotonic()
+    t0 = time.monotonic() if started is None else started   # run(): the time before the cycle counts too
     a = run_child("requests", raw, {"today": today.isoformat()})
     res["stderr"] = a["stderr"]
     if a["status"] != "ok":
@@ -1161,13 +1198,14 @@ def cycle(raw, domains, fields, policy, today=None):
         res["err"] = "requests() returned no request"
         return res
     prepared, blocked, missing = [], None, set()
+    env_out = _env_values()
     for i, r in enumerate(reqs):
         if i >= MAX_REQUESTS:
             blocked = blocked or f"more than {MAX_REQUESTS} requests"
             prepared.append({"error": f"over {MAX_REQUESTS} requests"})
             continue
         try:
-            p = prepare(r, domains, policy, env)
+            p = prepare(r, domains, policy, env, env_out)
             prepared.append(p)
             res["shapes"].append(p["shape"])
             for k, hs in p["used"].items():
@@ -1183,7 +1221,11 @@ def cycle(raw, domains, fields, policy, today=None):
     if blocked:
         res.update(status="blocked", err=_clean(blocked, ERR_CAP))
         return res
-    responses, log, blocked = fetch_all(prepared, domains, list(env.values()))
+    budget = min(FETCH_BUDGET_S, RUN_S - (time.monotonic() - t0) - CHILD_S - CHILD_GRACE_S)   # leave parse() its time
+    if budget <= 0:
+        res.update(status="timeout", err=f"the run went over {RUN_S} s")
+        return res
+    responses, log, blocked = fetch_all(prepared, domains, list(env.values()), budget=budget)
     res["log"] = [mask(x, forms) for x in log]
     if blocked:
         res.update(status="blocked", err=_clean(blocked, ERR_CAP))
@@ -1585,10 +1627,7 @@ def run(data_id, trigger="sched"):
     if job is None or meta.get("kind") != "script":
         _err("NOT_SCRIPT", f"{data_id} is not a collection-script data set")
     tw_days = bool((job.get("schedule") or {}).get("tw_days"))
-    if tw_days or meta.get("freq") == "tdays":
-        refresh_tw_calendar()
-    if trigger == "sched" and tw_days and tw_trading_day(_today()) is False:
-        return {"skipped": "market_closed"}   # 每個交易日: a weekday the Taiwan market is closed (catch-up, first, now still run)
+    t_start = time.monotonic()
     lock = _RunLock(dd)
     if not lock.acquire():
         return None
@@ -1612,8 +1651,15 @@ def run(data_id, trigger="sched"):
            "added": 0, "revised": 0, "dropped": 0, "err": ""}
     dog = threading.Timer(RUN_HARD_S, _hard_stop)
     dog.daemon = True
-    dog.start()
+    dog.start()   # from the start: the calendar lookup below counts against the same limit (稽核複審 P2)
     try:
+        # the Taiwan market calendar only on the scheduled run, inside the budget (it goes to Blave's api)
+        if trigger == "sched" and (tw_days or meta.get("freq") == "tdays"):
+            refresh_tw_calendar()
+            if tw_days and tw_trading_day(_today()) is False:
+                with done:   # 每個交易日: a weekday the market is closed — skipped, no record (catch-up, first, now still run)
+                    finished.append(1)
+                return {"skipped": "market_closed"}
         forms = _mask_forms(_env_keys().values())
         log = []
         try:
@@ -1628,7 +1674,7 @@ def run(data_id, trigger="sched"):
             if probs:
                 rec.update(status="gate", err=_clean("; ".join(f"line {n}: {m}" if n else m for n, m in probs[:4]), ERR_CAP))
             else:
-                res = cycle(raw, job["domains"], [f["key"] for f in meta["fields"]], job.get("keys") or {})
+                res = cycle(raw, job["domains"], [f["key"] for f in meta["fields"]], job.get("keys") or {}, started=t_start)
                 log = res["log"]
                 rec.update(status=res["status"], err=res["err"], rows=len(res["rows"]), dropped=res["dropped"])
                 if res["stderr"].strip():
@@ -1686,7 +1732,8 @@ def refresh_tw_calendar():
     failure leaves the old file (or none: the app then counts weekdays only)."""
     p = U.ROOT / "userdata" / TW_CAL_FILE
     try:
-        if time.time() - os.path.getmtime(p) < TW_CAL_MAX_AGE_S:
+        age = time.time() - os.path.getmtime(p)
+        if 0 <= age < TW_CAL_MAX_AGE_S:   # a modification time in the future is not "fresh" (稽核複審 P3)
             return
     except OSError:
         pass
