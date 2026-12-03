@@ -114,7 +114,7 @@ app.whenReady().then(async () => {
 
   // 雲端視角
   await js(`(() => { trPollSoon = () => {}; trPoll = async () => {};
-    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [] }, report: {} };
+    TR_BAGS.cloud.st = { alive: true, cloud: { code: "OK", machine: { state: "running", public_ip: "203.0.113.9" }, strategies: [], config_supports_bitget: true, config_supports_bitunix: true }, report: {} };
     if (ENV.cur !== "cloud") envSwitch("cloud"); cxModalOpen(null, null), (($m) => { if ($m && !$m.checked) { $m.checked = true; $m.dispatchEvent(new Event("change")); } })($("cx-mode-real")); })()`);
   await wait(150);
   const cloudOpts = await tiles();
