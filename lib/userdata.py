@@ -28,9 +28,11 @@ on sys.path) — one JSON object on stdout; exit 0 done, 2 refused:
   delete <id>
   show <id>
   inspect <file>                                         a file under tmp/inbound/
-  plan <id> <file> <map>                                 what apply would write, nothing written
-  apply <id> <file> <map> --source form|chat [--forced] [--seq N] [--confirm-column]
+  plan <id> <file> <map> [--publish [P+]N]               what apply would write (+ its hash), nothing written
+  apply <id> <file> <map> --source form|chat [--publish [P+]N] [--forced] [--expect HASH] [--confirm-column]
 """
+import hashlib
+import io
 import json
 import math
 import os
@@ -60,6 +62,8 @@ MAX_ROWS = 500_000
 MAX_COLS = 50
 MAX_LINES = 1_000_000                # versions kept per data set
 MAX_LAG_DAYS = 400
+MAX_PARQUET_RAW = 256 * 1024 * 1024  # parquet's own uncompressed size (row-group total_byte_size)
+MAX_CELL = 256                       # longest text cell kept (a date or a number never needs more)
 LOCK_WAIT_S = 10
 LOCAL_ONLY_MSG = "這份資料只在你的電腦上，雲端主機這版還不能用 (user data lives on the user's own computer only)"
 
@@ -380,6 +384,13 @@ def _source():
     return "chat" if os.environ.get("BLAVE_TURN_ID") else "form"
 
 
+def _chat_sid():
+    """The desktop conversation this turn runs in (BLAVE_CHAT_SID, set by the app per turn): the app
+    puts the result card only in that conversation, never in a parallel one."""
+    v = os.environ.get("BLAVE_CHAT_SID") or ""
+    return v if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v) else None
+
+
 def add_rows(data_id, entries, source=None, publish=None):
     """entries: [{"date": "YYYY-MM-DD", "values": {key: number}}] from the form, a paste or chat.
     Returns the rows written."""
@@ -433,6 +444,7 @@ def add_rows(data_id, entries, source=None, publish=None):
         if pub is not None and pub[0] is None:
             pub = (infer_period(meta, [_date.fromisoformat(x) for x in list(have) + list(clean)]), pub[1])
         turn = os.environ.get("BLAVE_TURN_ID") if source == "chat" else None
+        sid = _chat_sid() if source == "chat" else None
         seq = max((r["seq"] for r in rows), default=0)
         new = []
         for ds, vals, prev, kind in plan:
@@ -444,7 +456,7 @@ def add_rows(data_id, entries, source=None, publish=None):
             known = _assumed_known(_date.fromisoformat(ds), tz, pub) if assumed else now
             seq += 1
             new.append({"date": ds, "values": vals, "known_at": _iso(known), "seq": seq, "src": source,
-                        "assumed": assumed, "forced": False, "turn": turn})
+                        "assumed": assumed, "forced": False, "turn": turn, "sid": sid})
         if new:
             _write_rows(data_id, rows + new)
     return new
@@ -538,38 +550,70 @@ def discard(file_path):
             pass
 
 
-def _load_table(full):
+def _read_bytes(full, cap):
+    with open(full, "rb") as f:
+        b = f.read(cap + 1)
+    if len(b) > cap:
+        _err("TOO_BIG", f"over {cap // (1024 * 1024)} MB")
+    return b
+
+
+def _load_table(full, raw=None):
     """→ DataFrame of the file's cells, or raises UserDataError (EXCEL / TOO_BIG / TOO_MANY_ROWS /
-    TOO_MANY_COLS / UNREADABLE). Parquet limits are read from its metadata before any data."""
+    TOO_MANY_COLS / UNREADABLE). `raw` = the file's bytes, read once by the caller (the hash and the
+    parse see the same bytes). Parquet limits come from its metadata before any data: rows, columns,
+    its own uncompressed size; text columns are read dictionary-encoded and a cell longer than
+    MAX_CELL is refused, so a small file cannot expand into gigabytes."""
     import pandas as pd
     ext = full.rsplit(".", 1)[-1].lower()
-    if os.path.getsize(full) > MAX_BYTES:
-        _err("TOO_BIG", f"over {MAX_BYTES // (1024 * 1024)} MB")
-    with open(full, "rb") as f:
-        head = f.read(8)
+    raw = _read_bytes(full, MAX_BYTES) if raw is None else raw
+    head = raw[:8]
     if head[:4] == b"PK\x03\x04" or head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
         _err("EXCEL", "an Excel file — save it as CSV first")
     if ext == "parquet":
         try:
+            import pyarrow as pa
+            import pyarrow.compute as pc
             import pyarrow.parquet as pq
-            pf = pq.ParquetFile(full)
-            n, c = pf.metadata.num_rows, pf.metadata.num_columns
+            pf = pq.ParquetFile(io.BytesIO(raw))
+            md = pf.metadata
+            n, c = md.num_rows, md.num_columns
+            size = sum(md.row_group(i).total_byte_size for i in range(md.num_row_groups))
+            texts = [f.name for f in pf.schema_arrow if pa.types.is_string(f.type) or pa.types.is_large_string(f.type)
+                     or pa.types.is_binary(f.type)]
+        except UserDataError:
+            raise
         except Exception:
             _err("UNREADABLE", "not a readable parquet file")
         if c > MAX_COLS:
             _err("TOO_MANY_COLS", f"more than {MAX_COLS} columns")
         if n > MAX_ROWS:
             _err("TOO_MANY_ROWS", f"more than {MAX_ROWS} rows")
+        if size > MAX_PARQUET_RAW:
+            _err("TOO_BIG", "the parquet file expands past the size limit")
         try:
-            df = pf.read().to_pandas()
+            table = pq.ParquetFile(io.BytesIO(raw), read_dictionary=texts).read()
         except Exception:
             _err("UNREADABLE", "not a readable parquet file")
+        for name in texts:
+            for chunk in table.column(name).chunks:
+                vals = chunk.dictionary if pa.types.is_dictionary(chunk.type) else chunk
+                longest = pc.max(pc.binary_length(vals)).as_py() if len(vals) else 0
+                if longest and longest > MAX_CELL:
+                    _err("TOO_BIG", "a text cell is too long for a date or a number")
+        try:
+            df = table.to_pandas()
+        except Exception:
+            _err("UNREADABLE", "not a readable parquet file")
+        for col in df.columns:
+            if isinstance(df[col].dtype, pd.CategoricalDtype):
+                df[col] = df[col].astype(object)
         if isinstance(df.index, pd.DatetimeIndex) or df.index.name:
             df = df.reset_index()
         return df
     for enc in ("utf-8-sig", "cp950"):
         try:
-            df = pd.read_csv(full, sep=None, engine="python", encoding=enc, nrows=MAX_ROWS + 1,
+            df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding=enc, nrows=MAX_ROWS + 1,
                              dtype=str, skipinitialspace=True)
             break
         except UnicodeDecodeError:
@@ -637,10 +681,9 @@ def inspect(file_path):
         raise
 
 
-def _read_map(map_path, meta, columns):
+def _read_map(raw, meta, columns):
     try:
-        with open(map_path, encoding="utf-8") as f:
-            m = json.load(f)
+        m = json.loads(raw.decode("utf-8"))
     except Exception:
         _err("BAD_MAP", "the map file is not readable JSON")
     if not isinstance(m, dict) or set(m) - {"date_col", "fields", "known_at", "question"} or \
@@ -652,17 +695,17 @@ def _read_map(map_path, meta, columns):
     if not m["fields"] or any(c not in columns or k not in keys for c, k in m["fields"].items()) \
             or len(set(m["fields"].values())) != len(m["fields"]):
         _err("BAD_MAP", "fields maps file columns to this data set's field keys, each key once")
+    # The publication lag is the user's answer, passed as --publish by whoever asked (the app's
+    # dialog, or the agent after asking in chat) — never a rule the map can carry (audit M1).
     rule = m["known_at"]
     kind = rule.get("rule")
     if kind == "next_day" and set(rule) == {"rule"}:
         pass
-    elif kind == "period_end" and set(rule) == {"rule", "period", "lag_days"} and rule["period"] in PERIODS \
-            and isinstance(rule["lag_days"], int) and not isinstance(rule["lag_days"], bool) and 0 <= rule["lag_days"] <= MAX_LAG_DAYS:
-        pass
     elif kind == "column" and set(rule) == {"rule", "column"} and rule["column"] in columns:
-        pass
+        if rule["column"] == m["date_col"]:
+            _err("BAD_KNOWN", "the time column is the date column itself — use next_day")
     else:
-        _err("BAD_MAP", "known_at is {rule: next_day} | {rule: period_end, period, lag_days} | {rule: column, column}")
+        _err("BAD_MAP", "known_at is {rule: next_day} | {rule: column, column}; the publication lag goes in --publish")
     q = m.get("question")
     if q is not None and not isinstance(q, str):
         _err("BAD_MAP", "question is a string or null")
@@ -675,8 +718,10 @@ def _sig10(x):
     return round(x, 9 - int(math.floor(math.log10(abs(x)))))
 
 
-def _plan(data_id, file_path, map_path):
-    """Recomputed from the file + mapping only — nothing the agent computed is read."""
+def _plan(data_id, file_path, map_path, publish=None):
+    """Recomputed from the file + mapping + the user's publication answer only — nothing the agent
+    computed is read. `hash` covers the file's bytes, the map's bytes, the data set's last seq and
+    the answer: apply refuses when any of them changed since the summary was shown (audit S1)."""
     import pandas as pd
     meta = read_meta(data_id)
     tz = meta.get("tz") or TZ
@@ -684,9 +729,12 @@ def _plan(data_id, file_path, map_path):
     mfull = _inbound_path(map_path, map_file=True)
     if mfull != _map_for(full):
         _err("BAD_PATH", "the map does not belong to this file")
-    df = _load_table(full)
+    pub_in = parse_publish(publish) if publish is not None else None
+    raw = _read_bytes(full, MAX_BYTES)
+    mraw = _read_bytes(mfull, 64 * 1024)
+    df = _load_table(full, raw)
     df.columns = [str(c) for c in df.columns]
-    m = _read_map(mfull, meta, list(df.columns))
+    m = _read_map(mraw, meta, list(df.columns))
     dates = _dates_of(df[m["date_col"]])
     if dates.isna().all():
         _err("NO_DATE_VALUE", "the date column has no dates")
@@ -713,8 +761,11 @@ def _plan(data_id, file_path, map_path):
     rule = m["known_at"]
     col_known = None
     if rule["rule"] == "column":
-        raw = pd.to_datetime(df[rule["column"]], errors="coerce", format="mixed")
-        col_known = raw.dt.tz_localize(_zone(tz)) if raw.dt.tz is None else raw.dt.tz_convert(_zone(tz))
+        when = pd.to_datetime(df[rule["column"]], errors="coerce", format="mixed")
+        ok = when.dropna()
+        if not len(ok) or (ok.dt.hour.eq(0) & ok.dt.minute.eq(0) & ok.dt.second.eq(0)).all():
+            _err("BAD_KNOWN", "the time column has no time of day — it is a date, not a publication time; use next_day")
+        col_known = when.dt.tz_localize(_zone(tz)) if when.dt.tz is None else when.dt.tz_convert(_zone(tz))
     rows = read_rows(data_id)
     have = latest_versions(rows)
     latest = max((_date.fromisoformat(k) for k in have), default=None)
@@ -745,46 +796,56 @@ def _plan(data_id, file_path, map_path):
             adds.append((ds, v, None, True))          # assumed: filled in below
     ask = None
     all_dates = [_date.fromisoformat(x) for x in list(have) + list(file_rows)]
-    if any(a[3] for a in adds) and rule["rule"] == "next_day" and needs_publish(meta, all_dates):
+    if any(a[3] for a in adds) and pub_in is None and needs_publish(meta, all_dates):
         ask = "publish"
-    pub = (rule["period"], rule["lag_days"]) if rule["rule"] == "period_end" else None
+    pub = None
+    if pub_in is not None:
+        pub = (pub_in[0] or infer_period(meta, [_date.fromisoformat(x) for x in file_rows]), pub_in[1])
     adds = [(ds, v, k if k is not None else _assumed_known(_date.fromisoformat(ds), tz, pub), a) for ds, v, k, a in adds]
     seq = max((r["seq"] for r in rows), default=0)
+    digest = hashlib.sha256()
+    for part in (raw, b"\0", mraw, b"\0", str(seq).encode(), b"\0", repr(pub).encode()):
+        digest.update(part)
     return {"meta": meta, "file": full, "map": mfull, "seq": seq, "adds": adds, "overlap": overlap,
-            "differ": differ, "ask": ask, "rule": rule, "skipped_no_date": bad_dates, "skipped_future": future}
+            "differ": differ, "ask": ask, "rule": rule, "pub": pub, "hash": digest.hexdigest(),
+            "skipped_no_date": bad_dates, "skipped_future": future}
 
 
-def plan(data_id, file_path, map_path):
+def plan(data_id, file_path, map_path, publish=None):
     """What apply would write — the dialog's summary is built from this, never from the agent."""
     _local_only()
     try:
-        p = _plan(data_id, file_path, map_path)
+        p = _plan(data_id, file_path, map_path, publish)
     except UserDataError as e:
         if e.code not in ("NOT_FOUND", "BAD_ID", "BROKEN", "BAD_MAP", "BAD_PATH", "NO_FILE"):
             discard(_inbound_dir() + os.sep + os.path.basename(str(file_path)))
         raise
     adds = p["adds"]
     status = "ask" if p["ask"] else "mismatch" if p["differ"] else "ok" if adds else "nothing"
-    return {"status": status, "ask": p["ask"], "seq": p["seq"],
+    rule = dict(p["rule"])
+    if p["pub"] is not None and rule["rule"] == "next_day":
+        rule = {"rule": "period_end", "period": p["pub"][0], "lag_days": p["pub"][1]}   # what the summary says: the user's answer
+    return {"status": status, "ask": p["ask"], "seq": p["seq"], "hash": p["hash"],
             "add": {"count": len(adds), "start": adds[0][0] if adds else None, "end": adds[-1][0] if adds else None},
             "overlap": p["overlap"], "differ_count": len(p["differ"]), "differ": p["differ"][:5],
-            "known_rule": p["rule"], "assumed_count": sum(1 for a in adds if a[3]),
+            "known_rule": rule, "assumed_count": sum(1 for a in adds if a[3]),
             "confirm_column": p["rule"]["rule"] == "column", "skipped_no_date": p["skipped_no_date"],
             "skipped_future": p["skipped_future"], "file_gap_days": _median_gap([_date.fromisoformat(a[0]) for a in adds])}
 
 
-def apply(data_id, file_path, map_path, source, forced=False, seq=None, confirm_column=False):
-    """Recompute from the file + mapping and write. Overlapping dates keep the existing values;
-    only missing dates are added (`forced` when the overlap did not match and the user chose to
-    add anyway). The file and its map are deleted once written."""
+def apply(data_id, file_path, map_path, source, forced=False, expect=None, confirm_column=False, publish=None):
+    """Recompute from the file + mapping + the user's publication answer and write. Overlapping dates
+    keep the existing values; only missing dates are added (`forced` when the overlap did not match
+    and the user chose to add anyway). `expect` = the hash plan returned: anything changed since →
+    CHANGED. The file and its map are deleted once written."""
     _write_guard()
     if source not in SOURCES:
         _err("BAD_SOURCE", f"source is one of {', '.join(SOURCES)}")
     d = _dir(data_id)
     with _lock(d):
-        p = _plan(data_id, file_path, map_path)
-        if seq is not None and p["seq"] != seq:
-            _err("CHANGED", "the data changed since this was checked — check again")
+        p = _plan(data_id, file_path, map_path, publish)
+        if expect is not None and p["hash"] != expect:
+            _err("CHANGED", "the file, its mapping or the data changed since this was checked — check again")
         if p["ask"]:
             _err("NEED_PUBLISH", "ask the user how long after the period ends the numbers are published first")
         if p["differ"] and not forced:
@@ -795,12 +856,13 @@ def apply(data_id, file_path, map_path, source, forced=False, seq=None, confirm_
         n = p["seq"]
         code = os.path.basename(p["file"]).split(".")[0]
         turn = os.environ.get("BLAVE_TURN_ID") if source == "chat" else None
+        sid = _chat_sid() if source == "chat" else None
         mark = bool(p["differ"]) and forced
         new = []
         for ds, v, known, assumed in p["adds"]:
             n += 1
             new.append({"date": ds, "values": v, "known_at": _iso(known), "seq": n, "src": f"file:{code}",
-                        "assumed": assumed, "forced": mark, "turn": turn})
+                        "assumed": assumed, "forced": mark, "turn": turn, "sid": sid})
         if new:
             _write_rows(data_id, rows + new)
     discard(p["file"])
@@ -876,16 +938,16 @@ def _cmd(argv):
             _err("BAD_ARGS", "inspect <file>")
         return inspect(pos[0])
     if cmd in ("plan", "apply"):
-        pos, o = _opts(rest, ("--source", "--seq"), switches=("--forced", "--confirm-column"))
+        pos, o = _opts(rest, ("--source", "--expect", "--publish"), switches=("--forced", "--confirm-column"))
         if len(pos) != 3:
             _err("BAD_ARGS", f"{cmd} <id> <file> <map>")
         if cmd == "plan":
-            return plan(*pos)
-        seq = o.get("--seq")
-        if seq is not None and not re.fullmatch(r"\d{1,9}", seq):
-            _err("BAD_ARGS", "--seq is a number")
-        return apply(*pos, source=o.get("--source"), forced=bool(o.get("--forced")),
-                     seq=int(seq) if seq is not None else None, confirm_column=bool(o.get("--confirm-column")))
+            return plan(*pos, publish=o.get("--publish"))
+        expect = o.get("--expect")
+        if expect is not None and not re.fullmatch(r"[0-9a-f]{64}", expect):
+            _err("BAD_ARGS", "--expect is the hash plan returned")
+        return apply(*pos, source=o.get("--source"), forced=bool(o.get("--forced")), expect=expect,
+                     confirm_column=bool(o.get("--confirm-column")), publish=o.get("--publish"))
     _err("BAD_ARGS", f"unknown command {cmd}")
 
 

@@ -50,7 +50,10 @@ SAMPLES = {
 }
 # spec agent-data-sources §7.2: a strategy never writes userdata/ — paths and the writer module; reading through lib.data is fine
 UD_HITS = ["p = 'userdata/ud_abcd1234/rows.jsonl'\n", "from pathlib import Path\nd = Path('.') / 'userdata'\n",
-           "p = r'C:\\ws\\userdata\\x'\n", "from lib.userdata import add_rows\n", "from lib import userdata\n", "import lib.userdata\n"]
+           "p = r'C:\\ws\\userdata\\x'\n", "from lib.userdata import add_rows\n", "from lib import userdata\n", "import lib.userdata\n",
+           "import importlib\nu = importlib.import_module('lib.userdata')\n", "u = __import__('lib.userdata')\n",
+           "import subprocess\nsubprocess.run(['python3', '-m', 'lib.userdata', 'add', 'ud_abcd1234'])\n",
+           "import os\nos.environ.pop('BLAVE_STRATEGY_RUN', None)\n"]
 UD_MISSES = ["from lib.data import fetch_userdata, align_userdata\nf = fetch_userdata('ud_abcd1234')\n",
              '"""reads userdata/ through lib.data"""\nx = 1\n', "my_userdata_col = 'userdata_score'\n"]
 # spec agent-no-synthetic-klines §4.2: every spelling the synthetic check reads, seeded or not; and what it must not read

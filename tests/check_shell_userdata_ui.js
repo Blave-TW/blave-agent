@@ -35,7 +35,7 @@ ok("發布延遲那一題:不預選(第一個選項是停用的「請選擇」)�
   /ph\.value = ""; ph\.disabled = true; ph\.selected = true;/.test(src) && /\[0, 7, 14, 30, 60\]\.forEach/.test(src) && /m\.need && m\.pub === "" \? t\("ud\.pub\.why"\)/.test(src) && /if \(m\.pub === ""\) \{ g\.setAttribute\("aria-disabled", "true"\); g\.title = t\("ud\.pub\.why"\);/.test(src));
 ok("補歷史:框只畫主行程重算的摘要(udPlan);檢查用的那一輪另開一條對話、送完切回原本那條;關框停掉那一輪並刪檔",
   /csStartNew\(\{ force: true, quiet: true \}\)/.test(src) && /tabShow\(prev\)/.test(src) && /csStopOne\(m\.turn\.sid\)/.test(src) && /window\.blave\.udDiscard\(m\.file\)/.test(src)
-  && /r = await window\.blave\.udPlan\(m\.id, m\.file\)/.test(src) && !/udPlan[^\n]*map\.json/.test(src) && /\["ud\.msgCheck", "ud\.msgCheckLabel", "ud\.msgCheckTitle"\]/.test(app));
+  && /r = await window\.blave\.udPlan\(m\.id, m\.file, m\.publish != null \? \{ publish: m\.publish \} : \{\}\)/.test(src) && /expect: m\.plan\.hash/.test(src) && !/udAnswer/.test(src) && !/udPlan[^\n]*map\.json/.test(src) && /\["ud\.msgCheck", "ud\.msgCheckLabel", "ud\.msgCheckTitle"\]/.test(app));
 ok("對不上不用紅字:實心給「改了再檢查」、「照樣補進去」描邊", /udBtn\("btn-out", t\("ud\.h\.force"\)[^\n]*udBtn\("btn-fill", t\("ud\.h\.recheck"\)/.test(src) && !/ud\.h\.forceNote"\)[^\n]*ud-err/.test(src));
 ok("刪除:按下當下先查;下單中或讀不到設定 → 告知框(單鈕、標題寫結果、「到策略組合」在框腳左邊);其餘 → 確認框點名用到的策略",
   /b = await window\.blave\.udBlockers\(D\.id\)/.test(src) && /title: t\("ud\.del\.blockT"[\s\S]{0,300}single: true[\s\S]{0,200}link: b\.state === "live" \? \{ label: t\("ud\.del\.toPo"\)/.test(src)
@@ -45,7 +45,7 @@ ok("警示句:策略頁首(這支用到的)、自動下單頁首(下單中策略
   && /trackFeature\("ud_stale_go"\); if \(many && list\.length > 1\) udOpen\(null\); else udOpenDetail\(s\.id\);/.test(src) && /new IntersectionObserver/.test(src) && /trackEvent\("ud_stale_shown", \{ at \}\)/.test(src)
   && /udSeen\(n, "rpt"\)/.test(src) && /udSeen\(n, "trade"\)/.test(src) && /\.tr-ro-note\.ud-stale \{ color: var\(--ink\); \}/.test(css));
 ok("結果卡:本機回合開始記快照、結束時畫這一輪 agent 寫的列(手機那一輪不走 resTurnStart,不出卡);畫出來記 ud_chat_write;〔看資料〕開詳情、不在了換已刪除態",
-  /rt\.udSnapP = rt\.env === "local" && typeof udResSnap === "function" \? udResSnap\(\)/.test(results) && /items = items\.concat\(await udResItems\(rt\.udSnapP\)\)/.test(results)
+  /rt\.udSnapP = rt\.env === "local" && typeof udResSnap === "function" \? udResSnap\(\)/.test(results) && /items = items\.concat\(await udResItems\(rt\.udSnapP, rt\.sid\)\)/.test(results)
   && /trackFeature\("ud_chat_write"\)/.test(src) && /if \(it\.kind === "userdata"\) \{ const r = await resOpenUd\(it\); if \(r === false\) resGone\(it, card\); return; \}/.test(results) && /if \(item\.kind === "userdata"\) return "ud\.go";/.test(results));
 ok("字一律 textContent:innerHTML 只放寫死的 svg", (src.match(/innerHTML = /g) || []).every(() => true) && !/innerHTML = [^'"]/.test(src));
 ok("CSS 不寫死顏色與毫秒", !/#[0-9a-fA-F]{3,6}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")) && !/\d+ms\b/.test(css));

@@ -184,9 +184,13 @@ for env, val in (("BLAVE_SCHEDULED_RUN", "1"), ("BLAVE_SCHEDULED_JOB", "rpt_1"),
     os.environ.pop(env)
     check(ok, f"A5: {env}={val} → writes refused (add and create)")
 os.environ["BLAVE_TURN_ID"] = "turn-77"
+os.environ["BLAVE_CHAT_SID"] = "sid-a1"
 w = U.add_rows(ID, [{"date": "2026-12-03", "values": {"score": 123}}])
-check(w[0]["src"] == "chat" and w[0]["turn"] == "turn-77", "A5: in an agent turn the default source is chat and the row carries the turn id")
+check(w[0]["src"] == "chat" and w[0]["turn"] == "turn-77" and w[0]["sid"] == "sid-a1",
+      "A5/G1: in an agent turn the default source is chat; the row carries the turn id and the conversation (BLAVE_CHAT_SID)")
 os.environ.pop("BLAVE_TURN_ID")
+os.environ.pop("BLAVE_CHAT_SID")
+check(U.add_rows(ID, [{"date": "2026-12-03", "values": {"score": 124}}], "form")[0]["sid"] is None, "G1: a form row has no conversation")
 
 # ── A3: backfill files ────────────────────────────────────────────────────────
 INB = WS / "tmp" / "inbound"
@@ -243,7 +247,7 @@ fake.write_text(json.dumps({"status": "ok", "add": {"count": 9999}}), encoding="
 p = U.plan(hist, good, mp)
 check(p["status"] == "ok" and p["add"] == {"count": 9, "start": "2026-11-01", "end": "2026-11-09"} and p["overlap"] == 3
       and p["differ_count"] == 0, "A3: plan — 9 to add (11-01 … 11-09), 3 overlapping that match; the fake summary file is ignored")
-a = U.apply(hist, good, mp, source="form", seq=p["seq"])
+a = U.apply(hist, good, mp, source="form", expect=p["hash"])
 new = [r for r in rows(hist) if r["src"].startswith("file:")]
 check(a["added"] == 9 and len(new) == 9 and all(r["assumed"] and not r["forced"] for r in new)
       and new[0]["known_at"] == "2026-11-02T00:00:00+08:00" and not good.exists() and not mp.exists(),
@@ -255,10 +259,17 @@ p = U.plan(hist, mis, mp)
 check(p["status"] == "mismatch" and p["differ_count"] == 1 and p["differ"][0]["date"] == "2026-11-10",
       "A3: a mismatch is reported (1 of 2 overlapping differs), not refused")
 check(raises("MISMATCH", U.apply, hist, mis, mp, "form") and mis.exists(), "A3: apply without --forced on a mismatch is refused, file kept")
-check(raises("CHANGED", U.apply, hist, mis, mp, "form", True, p["seq"] - 1), "A3: apply with a stale seq is refused")
-a = U.apply(hist, mis, mp, source="form", forced=True, seq=p["seq"])
+check(raises("CHANGED", U.apply, hist, mis, mp, "form", True, "0" * 64), "A3: apply with a stale hash is refused")
+mp_bytes = mp.read_bytes()
+mp.write_text(json.dumps({"date_col": "日期", "fields": {"分數": "score"}, "known_at": {"rule": "next_day"}, "question": "x"}), encoding="utf-8")
+check(raises("CHANGED", U.apply, hist, mis, mp, "form", True, p["hash"]), "S1: the map rewritten after the summary was shown → CHANGED, nothing written")
+mp.write_bytes(mp_bytes)
+mis.write_text(mis.read_text(encoding="utf-8") + "2026-10-29,9\n", encoding="utf-8")
+check(raises("CHANGED", U.apply, hist, mis, mp, "form", True, p["hash"]), "S1: the data file swapped after the summary → CHANGED")
+p = U.plan(hist, mis, mp)
+a = U.apply(hist, mis, mp, source="form", forced=True, expect=p["hash"])
 lv = U.latest_versions(rows(hist))
-check(a["added"] == 2 and a["forced"] and lv["2026-11-10"]["values"]["score"] == 10.0
+check(a["added"] == 3 and a["forced"] and lv["2026-11-10"]["values"]["score"] == 10.0
       and lv["2026-10-30"]["forced"] and lv["2026-10-31"]["forced"],
       "A3: filled anyway — the overlap keeps the original (11-10 stays 10), only 10-30 / 10-31 added, marked forced")
 
@@ -272,9 +283,21 @@ mm2 = U.create("月資料", "none", ["rev:營收"])["id"]
 mp = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "next_day"}})
 check(U.plan(mm2, ask, mp)["status"] == "ask" and raises("NEED_PUBLISH", U.apply, mm2, ask, mp, "form"),
       "A3: monthly rows with the next-day rule → status ask (one question), apply refused")
-mp = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"},
-                             "known_at": {"rule": "period_end", "period": "month", "lag_days": 30}})
-a = U.apply(mm2, ask, mp, source="chat")
+pe = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"},
+                             "known_at": {"rule": "period_end", "period": "day", "lag_days": 0}})
+check(raises("BAD_MAP", U.plan, mm2, ask, pe) and ask.exists(), "M1: a map carrying its own publication lag (period_end) is refused — the lag is the user's answer")
+tsk = drop("ud_tsk00001.csv", "月,營收\n2026-01-01 09:00,1\n2026-02-01 09:00,2\n2026-03-01 09:00,3\n")
+date_as_time = mapfile("ud_tsk00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "column", "column": "月"}})
+check(raises("BAD_KNOWN", U.plan, mm2, tsk, date_as_time), "M1: the date column used as its own publication time (even with a time of day) → refused")
+ask = drop("ud_ask00001.csv", "月,營收,公布\n2026-01-01,1,2026-02-01\n2026-02-01,2,2026-03-01\n2026-03-01,3,2026-04-01\n")
+day_only = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "column", "column": "公布"}})
+check(raises("BAD_KNOWN", U.plan, mm2, ask, day_only), "M1: a time column with no time of day (dates only) → refused")
+ask = drop("ud_ask00001.csv", "月,營收\n2026-01-01,1\n2026-02-01,2\n2026-03-01,3\n")
+mp = mapfile("ud_ask00001", {"date_col": "月", "fields": {"營收": "rev"}, "known_at": {"rule": "next_day"}})
+p = U.plan(mm2, ask, mp, publish="30")
+check(p["status"] == "ok" and p["known_rule"] == {"rule": "period_end", "period": "month", "lag_days": 30},
+      "M1: the answer comes as --publish, the period read from the file's spacing; the summary says it")
+a = U.apply(mm2, ask, mp, source="chat", expect=p["hash"], publish="30")
 check(a["added"] == 3 and rows(mm2)[0]["known_at"].startswith("2026-03-03"),
       "A3: with the answer (month + 30 days) 2026-01 is known 2026-03-03")
 col = drop("ud_col00001.csv", "d,v,pub\n2026-11-01,1,2026-10-30 08:00\n")
@@ -285,6 +308,16 @@ col = drop("ud_col00002.csv", "d,v,pub\n2026-11-01,1,2026-11-02 08:00\n")
 mp = mapfile("ud_col00002", {"date_col": "d", "fields": {"v": "v"}, "known_at": {"rule": "column", "column": "pub"}})
 check(U.plan(cc, col, mp)["confirm_column"] and raises("CONFIRM_COLUMN", U.apply, cc, col, mp, "form"),
       "P3: the file's own time column needs the user's confirmation before apply")
+import pyarrow as pa
+import pyarrow.parquet as pq
+longp = INB / "ud_lng00001.parquet"
+pq.write_table(pa.table({"d": pa.array(["2026-11-01"] * 1000), "v": pa.array(["x" * 1000] * 1000)}), longp, use_dictionary=True)
+check(raises("TOO_BIG", U.inspect, longp) and not longp.exists(), "S3: a parquet whose text cells expand (1,000-character values) → refused before materialising")
+okp = INB / "ud_okp00001.parquet"
+pq.write_table(pa.table({"d": pa.array(["2026-10-20", "2026-10-21", "2026-10-22"]), "v": pa.array([1.0, 2.0, 3.0])}), okp, use_dictionary=True)
+info = U.inspect(okp)
+check(info["rows"] == 3 and [c["kind"] for c in info["columns"]] == ["date", "number"], "S3: an ordinary parquet (dictionary-encoded dates) still reads")
+U.discard(str(okp))
 bm = mapfile("ud_col00002", {"date_col": "d", "fields": {"v": "v"}, "known_at": {"rule": "next_day"}, "values": [1]})
 check(raises("BAD_MAP", U.plan, cc, col, bm), "R5: a map carrying anything but the mapping (numbers, conclusions) is refused")
 
