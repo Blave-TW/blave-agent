@@ -4310,10 +4310,10 @@ async function startTurn(payload, origin) {
   if (!okSessionId(sid)) return { busy: true };   // 會進命令列、SQL 參數與檔名:先驗再進表,壞 key 不能卡在表上
   if (restarting || turns.has(sid)) return { busy: true };   // 更新重開收工中:開了也會被砍掉
   const rec = newTurnRec(sid, origin === "mobile" ? "mobile" : "desktop", turnCountsCloud(payload));
+  turns.set(sid, rec);
   // 這一輪的側欄視角(stratagent.js 決定寫本機還是雲端資料夾):送出當下定,手機來的沒有 viewing 算本機。
   // 不用 rec.cloud:它還包含送上雲端／拉回的交接回合
   rec.view = payload.viewing && typeof payload.viewing === "object" && payload.viewing.env === "cloud" ? "cloud" : "local";
-  turns.set(sid, rec);
   // 手機來的對話:畫面開成背景分頁(加在最後、不切過去,spec 技術方案 §1.5);事件照 sid 畫進去
   // started:這一輪不是畫面送出的,畫面要從這裡才知道那個分頁在回覆中;echo = 手機送的那句,歷史畫完後接在後面(帶「來自手機」)
   // since:這一刻之後 runtime 寫進 session.db 的那句就是 echo——畫面讀歷史若已讀到它,不再補畫一次

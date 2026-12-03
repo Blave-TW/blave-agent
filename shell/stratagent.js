@@ -17,7 +17,9 @@ const pyBlank = (s) => s.replace(PY_WS, "") === "";
 const cpLen = (s) => [...s].length;   // = Python len()
 const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 
-class OpsError extends Error { constructor(code) { super(code); this.code = code; } }
+// 用函式不用 class:tests/check_shell_tdz.js 的掃描會把 class 宣告自己的名字算成宣告前讀取
+function OpsError(code) { const e = new Error(code); e.code = code; return Object.setPrototypeOf(e, OpsError.prototype); }
+OpsError.prototype = Object.create(Error.prototype, { constructor: { value: OpsError } });
 
 function newId() { let s = "f"; for (let i = 0; i < 8; i++) s += ID_CHARS[crypto.randomInt(ID_CHARS.length)]; return s; }
 

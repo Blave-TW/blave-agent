@@ -349,7 +349,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     const line = /^  rec\.view = (.*);$/m.exec(main);
     const viewOf = line && new Function("payload", "return " + line[1] + ";");
     ok("⑧ startTurn 記 rec.view:viewing.env=cloud → cloud;本機、手機(沒有 viewing)、交接回合(handoff 但 viewing 是本機)→ local", !!viewOf && viewOf({ viewing: { env: "cloud" } }) === "cloud" && viewOf({ viewing: { env: "local" } }) === "local" && viewOf({}) === "local" && viewOf({ viewing: { env: "local" }, handoff: "up" }) === "local" && viewOf({ viewing: "cloud" }) === "local");
-    ok("⑧ rec.view 在進表之前定、跟 rec.cloud 分開", /turnCountsCloud\(payload\)\);\n(?:  \/\/[^\n]*\n)*  rec\.view = [^\n]*\n  turns\.set\(sid, rec\);/.test(main));
+    ok("⑧ rec.view 緊接在進表之後、任何 await 之前定,跟 rec.cloud 分開", /turnCountsCloud\(payload\)\);\n  turns\.set\(sid, rec\);\n(?:  \/\/[^\n]*\n)*  rec\.view = [^\n]*\n/.test(main) && main.indexOf("  rec.view = ") < main.indexOf("await", main.indexOf("async function startTurn(")));
     ok("⑧ sgAgent 接線:本機鍵過 LIB_NAME_RE、讀檔嚴格(只有沒檔才當空的)、埋點 sfolder_agent、雲端走 cloudHost().applyGroupOps", /keys: \(\) => stratNames\(\)\.filter\(\(n\) => LIB_NAME_RE\.test\(n\)\)/.test(main) && /if \(e && e\.code === "ENOENT"\) return stratGroupsClean\(null\); throw e;/.test(main)
       && /tm\(\)\.track\("sfolder_agent", \{ r \}\)/.test(main) && /cloudHost\(\)\.applyGroupOps\(ops, known, deadline\)/.test(main) && /win: \(\) => \{ const w = turnWin\(\); return w && !w\.webContents\.isLoading\(\) \? w : null; \}/.test(main));
     ok("⑧ 回覆走 handle(只收自家頁面)、交給 reply 比對 sender", /handle\("sg-agent-reply", \(e, id, r\) => sgAgent\(\)\.reply\(e\.sender, id, r\), false\);/.test(main));
