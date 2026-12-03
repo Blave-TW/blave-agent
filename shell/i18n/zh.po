@@ -13350,3 +13350,105 @@ msgstr "{rule}，其中 {n} 筆算存的那一刻"
 # 16、17 是 0.1.69 的(資料頁、側欄資料夾);接上 0.1.69 時 app.js PRIV_COLLECT 的 feat 句數改 18。隱私政策附錄那句由 Wei 定稿
 msgid "priv.c.feat.18"
 msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報價"
+
+# 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6)。草稿,待設計師稽核(A12)
+msgid "tc.src.q"
+msgstr "資料從哪來？"
+
+msgid "tc.src.rt"
+msgstr "即時行情"
+
+msgid "tc.src.rtSub"
+msgstr "實盤用的報價，回測照用 Blave。"
+
+msgid "tc.src.man"
+msgstr "手動更新"
+
+msgid "tc.src.manSub"
+msgstr "自己填的數字，有新的再來更新。"
+
+msgid "tc.name"
+msgstr "達錢 TOUCHANCE"
+
+msgid "tc.off.mac"
+msgstr "達錢要跟 Blave 開在同一台 Windows 電腦。"
+
+msgid "tc.off.cloud"
+msgstr "雲端主機上沒有達錢。達錢要跟 Blave 開在同一台 Windows 電腦。"
+
+msgid "tc.conn.title"
+msgstr "連接達錢"
+
+msgid "tc.ck.alive"
+msgstr "達錢開著，已登入"
+
+msgid "tc.ck.quote"
+msgstr "最新報價"
+
+msgid "tc.ck.match"
+msgstr "K 線跟 Blave 比對"
+
+# {price} 收盤價、{time} 那一根的時間(台北)
+msgid "tc.ck.price"
+msgstr "台指近月 {price}（{time}）"
+
+msgid "tc.fail.absent"
+msgstr "沒偵測到達錢，要先開啟並登入。"
+
+msgid "tc.fail.refused"
+msgstr "達錢沒有接受 Blave 的連線。"
+
+msgid "tc.fail.nolib"
+msgstr "達錢元件還沒裝好，重開 Blave 再試。"
+
+msgid "tc.fail.noquote"
+msgstr "這個達錢帳號沒有 Python API 方案，或已到期。"
+
+msgid "tc.match.ok"
+msgstr "對得上（{n} 根都一樣）"
+
+# 只提示、不擋連接(Wei 12-03)
+msgid "tc.match.bad"
+msgstr "達錢的 K 線跟 Blave 對不上（相符 {x}%）。照樣可以連接，實盤對不上時會自動改用券商或 Blave 的行情。"
+
+msgid "tc.match.skip"
+msgstr "沒有 Blave 的資料可以比，略過。"
+
+msgid "tc.redetect"
+msgstr "重新偵測"
+
+msgid "tc.recheck"
+msgstr "重新檢查"
+
+msgid "tc.connect"
+msgstr "連接"
+
+msgid "tc.disconnect"
+msgstr "解除連接"
+
+msgid "tc.d.sub"
+msgstr "即時行情"
+
+msgid "tc.st.down"
+msgstr "沒連上"
+
+msgid "tc.st.starting"
+msgstr "連接中"
+
+msgid "tc.d.last"
+msgstr "最新一根"
+
+msgid "tc.d.use"
+msgstr "用在"
+
+msgid "tc.d.useVal"
+msgstr "實盤（回測照用 Blave）"
+
+msgid "tc.d.match"
+msgstr "K 線比對"
+
+msgid "tc.d.matchAt"
+msgstr "（{time} 檢查）"
+
+msgid "tc.d.users"
+msgstr "用它的策略"

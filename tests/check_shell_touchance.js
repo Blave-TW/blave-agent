@@ -118,6 +118,25 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   ok("3 每個送出的名字都在 feature_used 白名單", ["tc_check", "tc_connected", "tc_disconnect", "tc_fail_absent", "tc_fail_refused", "tc_fail_noquote", "tc_fail_nolib", "tc_match_bad", "tc_match_skip"]
     .every((n) => tel.EVENTS.feature_used.name.indexOf(n) >= 0) && ["tc_net", "tc_other", "tc_timeout"].every((v) => tel.EVENTS.engine_opt_fail.result.indexOf(v) >= 0));
 
+  // ── 3b. 接上資料頁(0.1.69 renderer/userdata.js)──
+  const ud = fs.readFileSync(path.join(SHELL, "renderer", "userdata.js"), "utf8"), tcs = fs.readFileSync(path.join(SHELL, "renderer", "touchance.js"), "utf8");
+  const html = fs.readFileSync(path.join(SHELL, "renderer", "index.html"), "utf8");
+  ok("3b 〔新增資料〕先問「資料從哪來？」(即時行情／手動更新);手動更新接回原本的表單、框不重開",
+    /udBtn\("btn-out", t\("ud\.add"\), \(\) => tcAddOpen\(add\)\)/.test(ud) && /function udAddOpen\(opener, shown\) \{/.test(ud) && /if \(!shown\) udModalShow\(opener\);/.test(ud)
+    && /tcOpt\(t\("tc\.src\.man"\), t\("tc\.src\.manSub"\), \(\) => \{ udAddOpen\(null, true\); \}\)/.test(tcs));
+  ok("3b 清單多一列達錢(連過才有);詳情 TC_ID 走 tcPaintDetail、不打 udDetail",
+    /const tc = tcListRow\(\); if \(tc\) tb\.appendChild\(tc\);/.test(ud) && /if \(UD\.id === TC_ID\) return tcPaintDetail\(root\);/.test(ud)
+    && /if \(UD\.id === TC_ID\) \{ UD\.loading = false;/.test(ud) && /if \(!c \|\| !c\.wanted\) return null;/.test(tcs));
+  ok("3b 即時行情那一步:Mac／雲端的磚 disabled、底下一句原因;連接框的主鈕只看 canConnect(③ 不擋)",
+    /b\.disabled = !tile\.enabled;/.test(tcs) && /t\(tile\.why === "cloud" \? "tc\.off\.cloud" : "tc\.off\.mac"\)/.test(tcs)
+    && /if \(!v\.canConnect\) go\.setAttribute\("aria-disabled", "true"\);/.test(tcs));
+  ok("3b 關框、返回都停掉重讀回報的計時器", /if \(UD\.m && UD\.m\.kind === "tc" && typeof tcPoll === "function"\) tcPoll\(false\);/.test(ud) && (tcs.match(/tcPoll\(false\)/g) || []).length >= 4);
+  ok("3b index.html 載 touchance.js 一次,在 stratrename.js 之後、errreport.js 之前", (html.match(/touchance\.js/g) || []).length === 1
+    && /<script src="stratrename\.js"><\/script>\s*<script src="touchance\.js"><\/script>\s*<script src="errreport\.js"><\/script>/.test(html));
+  const STR = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
+  const keys = [...new Set([...tcs.matchAll(/"(tc\.[a-zA-Z.]+)"/g)].map((m) => m[1]))];
+  ok("3b touchance.js 用到的每個 tc.* 字兩語都有", keys.length > 20 && keys.every((k) => STR.zh[k] && STR.en[k]), keys.filter((k) => !(STR.zh[k] && STR.en[k])));
+
   // ── 4. pyzmq 的落點 ──
   const lit = (re) => { const m = re.exec(main); return m ? m[1] : null; };
   const DEPS = vm.runInNewContext(lit(/const WORKSPACE_DEPS = (\[[\s\S]*?\]);/)), OPT = vm.runInNewContext(lit(/const OPTIONAL_DEPS = (\[[\s\S]*?\]);\n/));

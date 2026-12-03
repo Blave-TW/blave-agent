@@ -89,6 +89,7 @@ async function udLoad() {
   const seq = ++UD.seq;
   UD.loading = true;
   let r = null;
+  if (UD.id === TC_ID) { UD.loading = false; if (UD.open && !$("ud").hidden) udPaint(); return; }   // 達錢的詳情讀回報,不走 udDetail
   try { r = UD.id ? await window.blave.udDetail(UD.id) : await window.blave.udList(); } catch (_) { r = null; }
   if (seq !== UD.seq) return;
   UD.loading = false;
@@ -111,9 +112,11 @@ function udMenuRow() {
 /* ── 畫:清單 ── */
 function udPaint() {
   const root = $("ud"); root.textContent = "";
+  if (UD.id === TC_ID) return tcPaintDetail(root);
   if (UD.id) return udPaintDetail(root);
   const head = udEl("header", "main-head ud-head"), h = udEl("h5", "main-head-name", t("ud.nav")); h.tabIndex = -1;
-  const add = udBtn("btn-out", t("ud.add"), () => udAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
+  // 0.1.70:先問「資料從哪來？」(即時行情／手動更新;renderer/touchance.js)
+  const add = udBtn("btn-out", t("ud.add"), () => tcAddOpen(add)); add.setAttribute("aria-haspopup", "dialog");
   const act = udEl("div", "act"); act.appendChild(add);   // trade.css .main-head 的動作槽:標題與鈕同一條中線
   head.append(h, act);
   const body = udEl("div", "ud-body");
@@ -124,6 +127,7 @@ function udPaint() {
   const tb = udEl("tbody"), blave = udEl("tr", "ud-builtin");
   blave.append(udEl("td", "", "Blave"), udEl("td", "u", t("ud.builtin")), udEl("td"));
   tb.appendChild(blave);
+  const tc = tcListRow(); if (tc) tb.appendChild(tc);   // 達錢(連過才有)
   (UD.list || []).forEach((s) => {
     // 名稱格是按鈕(同報告清單 .rpt-row 用按鈕):::after 把點擊區撐滿整列,可及名稱只有名稱,其餘兩格由表格語意帶出
     const tr = udEl("tr", "ud-row"); tr.dataset.go = s.id;
@@ -306,6 +310,7 @@ function udModalShow(opener) {
 }
 function udModalClose() {
   const sc = $("udm-scrim"); if (sc.hidden) return;
+  if (UD.m && UD.m.kind === "tc" && typeof tcPoll === "function") tcPoll(false);
   const m = UD.m; UD.m = null;
   if (m && m.kind === "fill") udFillAbort(m);
   sc.classList.remove("open"); sc.hidden = true; $("udm").textContent = "";
@@ -324,9 +329,10 @@ function udModalHead(title, back) {
 function udFoot(btns) { const f = udEl("div", "modal-foot"), box = udEl("span", "modal-btns"); btns.forEach((b) => box.appendChild(b)); f.appendChild(box); return f; }
 
 /* ── 新增資料(單步;第一筆不必填)── */
-function udAddOpen(opener) {
+function udAddOpen(opener, shown) {   // shown:從「資料從哪來？」那一步進來,框已經開著
   UD.m = { kind: "add", name: "", freq: "daily", cols: [t("ud.f.col")], rows: [{ date: udLocalDay(), values: [""] }, { date: "", values: [""] }], pub: "", need: false, err: {} };
-  udModalShow(opener); udAddPaint();
+  if (!shown) udModalShow(opener);
+  udAddPaint();
   setTimeout(() => { const i = $("udm").querySelector("#udm-name"); if (i) i.focus(); }, 60);
 }
 function udAddPaint() {

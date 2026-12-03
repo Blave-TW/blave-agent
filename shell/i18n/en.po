@@ -13269,3 +13269,102 @@ msgid "ud.h.knownNowAny"
 msgstr "{rule}; {n} of them: when saved"
 msgid "priv.c.feat.18"
 msgstr "TOUCHANCE quotes: the connect check's result type, connecting and disconnecting, never prices"
+
+msgid "tc.src.q"
+msgstr "Where does the data come from?"
+
+msgid "tc.src.rt"
+msgstr "Live quotes"
+
+msgid "tc.src.rtSub"
+msgstr "Quotes for live trading; backtests still use Blave."
+
+msgid "tc.src.man"
+msgstr "Manual updates"
+
+msgid "tc.src.manSub"
+msgstr "Numbers you enter yourself, updated when there's new data."
+
+msgid "tc.name"
+msgstr "TOUCHANCE"
+
+msgid "tc.off.mac"
+msgstr "TOUCHANCE has to run on the same Windows computer as Blave."
+
+msgid "tc.off.cloud"
+msgstr "Cloud machines have no TOUCHANCE. It has to run on the same Windows computer as Blave."
+
+msgid "tc.conn.title"
+msgstr "Connect TOUCHANCE"
+
+msgid "tc.ck.alive"
+msgstr "TOUCHANCE open and signed in"
+
+msgid "tc.ck.quote"
+msgstr "Latest quote"
+
+msgid "tc.ck.match"
+msgstr "Bars vs. Blave"
+
+msgid "tc.ck.price"
+msgstr "TAIEX futures {price} ({time})"
+
+msgid "tc.fail.absent"
+msgstr "TOUCHANCE wasn't found. Open it and sign in first."
+
+msgid "tc.fail.refused"
+msgstr "TOUCHANCE refused Blave's connection."
+
+msgid "tc.fail.nolib"
+msgstr "The TOUCHANCE component isn't installed yet. Restart Blave and try again."
+
+msgid "tc.fail.noquote"
+msgstr "This TOUCHANCE account has no Python API plan, or it has expired."
+
+msgid "tc.match.ok"
+msgstr "Matches ({n} bars identical)"
+
+msgid "tc.match.bad"
+msgstr "TOUCHANCE's bars don't match Blave's ({x}% match). You can still connect; live trading switches to your broker or Blave when they don't match."
+
+msgid "tc.match.skip"
+msgstr "No Blave data to compare, skipped."
+
+msgid "tc.redetect"
+msgstr "Detect again"
+
+msgid "tc.recheck"
+msgstr "Check again"
+
+msgid "tc.connect"
+msgstr "Connect"
+
+msgid "tc.disconnect"
+msgstr "Disconnect"
+
+msgid "tc.d.sub"
+msgstr "Live quotes"
+
+msgid "tc.st.down"
+msgstr "Not connected"
+
+msgid "tc.st.starting"
+msgstr "Connecting"
+
+msgid "tc.d.last"
+msgstr "Latest bar"
+
+msgid "tc.d.use"
+msgstr "Used for"
+
+msgid "tc.d.useVal"
+msgstr "Live trading (backtests still use Blave)"
+
+msgid "tc.d.match"
+msgstr "Bars vs. Blave"
+
+msgid "tc.d.matchAt"
+msgstr " (checked {time})"
+
+msgid "tc.d.users"
+msgstr "Strategies using it"

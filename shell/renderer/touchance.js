@@ -1,6 +1,7 @@
-/* 達錢 TOUCHANCE 在資料頁的畫面邏輯(spec touchance-live-tail-2026-12-03 §5、§6、§9.1)——獨立模組,還沒接上畫面。
-   資料頁(0.1.69 renderer/userdata.js)進 main 之後才接:「即時行情」那一步的磚、連接框、詳情頁與清單列各呼叫這裡,
-   字由設計師照 §6 改好 mockup 後在接上時給 key(這裡只回「哪一態」的代號,不組句子)。
+/* 達錢 TOUCHANCE 在資料頁的畫面(spec touchance-live-tail-2026-12-03 §5、§6、§9.1):新增資料的「資料從哪來？」、「即時行情」
+   那一步的磚、連接框(三項檢查)、清單列與詳情頁(d-tc)。資料頁殼在 renderer/userdata.js(它呼叫 tcAddOpen／tcListRow／
+   tcPaintDetail／TC_ID);狀態邏輯(tcTile／tcModal／tcDetail)與埋點在上半,畫在下半,用 capital.js 的 capRow／capActs／capDo／capErr
+   與 userdata.js 的 udModalShow／udModalHead／udFoot。字是草稿,等設計師照 §6 稽核(A12)。
    讀的是回報的 touchance_connect(runtime/touchance_local.py 寫 state/touchance_connect.json、reporter 原樣帶出):
      {wanted, at, busy, check: {at, alive, quote, match, price?, price_at?, match_n?, match_rate?, why?},
       worker: {status: idle|running|ok|closed|error|failed, error, ok_at, last_at?, last_close?}}
@@ -8,10 +9,11 @@
 
 // 錯誤碼 → 連接框 ① ② 的失敗類別(§5.2)。TC_DOWN 只會在 worker 跑著時出現,畫面上跟「沒偵測到」同一句
 const TC_FAIL = { TC_NOT_RUNNING: "absent", TC_DOWN: "absent", TC_LOGIN_REFUSED: "refused", TC_NO_QUOTE: "noquote", TC_NO_LIB: "nolib" };
+const TC_FAIL_KEY = { absent: "tc.fail.absent", refused: "tc.fail.refused", noquote: "tc.fail.noquote", nolib: "tc.fail.nolib" };
 const TC_FAIL_FEATURE = { absent: "tc_fail_absent", refused: "tc_fail_refused", noquote: "tc_fail_noquote", nolib: "tc_fail_nolib" };
 const TC_MATCH_FEATURE = { bad: "tc_match_bad", skip: "tc_match_skip" };
 // 這一次開框的狀態:送出檢查的時刻(秒)、送過的埋點名字(每次開框每個名字最多一次)、按了連接還沒看到 ok
-const TC = { sentAt: null, sent: new Set(), connecting: false };
+const TC = { sentAt: null, sent: new Set(), connecting: false, timer: null };   // timer:畫面開著時重讀回報(全 app 一份,只有一個框／一頁會開)
 
 const tcConn = (r) => (r && r.touchance_connect && typeof r.touchance_connect === "object" ? r.touchance_connect : null);
 
@@ -91,4 +93,131 @@ async function tcDisconnect() {
   const r = await window.blave.tcStep("stop");
   if (r && r.code === "OK") { TC.connecting = false; trackFeature("tc_disconnect"); }
   return r;
+}
+
+
+/* ── 畫面 ── */
+const TC_ID = "__touchance__";   // 資料頁清單與詳情用的代號(不會跟 userdata 的 id 撞:那邊只收英數)
+const TC_POLL_MS = 1500;
+const tcReport = () => (typeof trReport === "function" ? trReport() : null);
+const tcEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud" : "local");
+const tcWin = () => window.blave.platform === "win32";
+function tcTime(epoch) {
+  if (typeof epoch !== "number") return "";
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Taipei", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false })
+    .format(new Date(epoch * 1000)).replace(",", "");
+}
+const tcPrice = (v) => (typeof v === "number" ? new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(v) : "");
+function tcPoll(on) {
+  if (TC.timer) { clearInterval(TC.timer); TC.timer = null; }
+  if (on) TC.timer = setInterval(() => { tcSeen(tcReport()); if (UD.m && UD.m.kind === "tc") tcPaintModal(); if (UD.open && UD.id === TC_ID) udPaint(); }, TC_POLL_MS);
+}
+
+// 新增資料第一步:即時行情／手動更新
+function tcAddOpen(opener) {
+  UD.m = { kind: "tc", step: "src" };
+  udModalShow(opener); tcPaintModal();
+  setTimeout(() => { const b = $("udm").querySelector(".cap-opt"); if (b) b.focus(); }, 60);
+}
+function tcOpt(name, sub, on) {
+  const b = udBtn("cap-opt", null, on), tx = udEl("span", "t");
+  tx.append(udEl("p", "n", name), udEl("p", "m", sub));
+  const chev = udEl("span", "chev"); chev.setAttribute("aria-hidden", "true");
+  b.append(tx, chev);
+  return b;
+}
+function tcPaintModal() {
+  const m = UD.m, box = $("udm"); if (!m || m.kind !== "tc") return;
+  const keep = box.contains(document.activeElement) ? document.activeElement.id : null;
+  box.textContent = "";
+  if (m.step === "src") {
+    box.appendChild(udModalHead(t("tc.src.q")));
+    const body = udEl("div", "modal-body"), opts = udEl("div", "cap-opts");
+    opts.append(tcOpt(t("tc.src.rt"), t("tc.src.rtSub"), () => { m.step = "rt"; tcPaintModal(); }),
+      tcOpt(t("tc.src.man"), t("tc.src.manSub"), () => { udAddOpen(null, true); }));
+    body.appendChild(opts); box.appendChild(body);
+    return;
+  }
+  if (m.step === "rt") {
+    box.appendChild(udModalHead(t("tc.src.rt"), () => { m.step = "src"; tcPaintModal(); }));
+    const body = udEl("div", "modal-body"), tiles = udEl("div", "cx-tiles"), tile = tcTile(tcEnv(), tcWin());
+    const b = udBtn("cx-tile", null, () => { m.step = "conn"; tcOpen(); tcPoll(true); tcCheck().then(tcPaintModal); tcPaintModal(); });
+    b.appendChild(udEl("span", "n", t("tc.name"))); b.id = "tcm-tile"; b.disabled = !tile.enabled;
+    tiles.appendChild(b); body.appendChild(tiles);
+    if (!tile.enabled) body.appendChild(udEl("p", "cx-macnote", t(tile.why === "cloud" ? "tc.off.cloud" : "tc.off.mac")));
+    box.appendChild(body);
+    return;
+  }
+  // 連接達錢:三項檢查
+  box.appendChild(udModalHead(t("tc.conn.title"), () => { tcPoll(false); m.step = "rt"; tcPaintModal(); }));
+  const v = tcModal(tcConn(tcReport()), TC.sentAt), body = udEl("div", "modal-body"), ol = udEl("ol", "cap-steps");
+  const st = (x) => (x === "ok" ? "done" : x === "run" ? "run" : x === "fail" ? "bad" : "todo");
+  const failMsg = v.why ? t(TC_FAIL_KEY[v.why] || "tc.fail.absent") : "";
+  const redo = capActs(capBtn("btn-out", t("tc.redetect"), () => tcCheck().then(tcPaintModal), "tcm-redo", v.phase === "checking"));
+  ol.appendChild(capRow(st(v.alive), t("tc.ck.alive"), "", v.alive === "fail" ? capFrag(capDo(failMsg), redo) : null));
+  const price = v.quote === "ok" ? t("tc.ck.price", { price: tcPrice(v.price), time: tcTime(v.priceAt) }) : "";
+  ol.appendChild(capRow(st(v.quote), t("tc.ck.quote"), price, v.quote === "fail" ? capFrag(capDo(failMsg), redo) : null));
+  const mt = v.match === "ok" ? "done" : v.match === "bad" ? "cur" : v.match === "run" ? "run" : "todo";
+  const mx = v.match === "ok" ? capDo(t("tc.match.ok", { n: String(v.n || 0) })) : v.match === "bad" ? capDo(t("tc.match.bad", { x: String(Math.round((v.rate || 0) * 100)) }))
+    : v.match === "skip" ? capDo(t("tc.match.skip"), true) : null;
+  ol.appendChild(capRow(mt, t("tc.ck.match"), "", mx));
+  body.appendChild(ol); box.appendChild(body);
+  const go = udBtn("btn-fill", t("tc.connect"), async () => {
+    if (go.getAttribute("aria-disabled") === "true") return;
+    const r = await tcConnect();
+    if (r && r.code === "OK") { tcPoll(false); udModalClose(); udOpenDetail(TC_ID); }
+  });
+  go.id = "tcm-go"; if (!v.canConnect) go.setAttribute("aria-disabled", "true");
+  box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), () => { tcPoll(false); udModalClose(); }), go]));
+  if (keep) { const k = $(keep); if (k) k.focus(); }
+}
+
+// 資料頁清單那一列(userdata.js udPaint 叫):沒連過就不出
+function tcListRow() {
+  const c = tcConn(tcReport()); if (!c || !c.wanted) return null;
+  const d = tcDetail(c), tr = udEl("tr", "ud-row"), nameTd = udEl("td");
+  nameTd.appendChild(udBtn("ud-go", t("tc.name"), () => udOpenDetail(TC_ID)));
+  tr.append(nameTd, udEl("td", "mono", tcTime(d.lastAt)), tcStatusCell(d));
+  return tr;
+}
+function tcStatusCell(d) {
+  if (d.state === "down") { const td = udEl("td"), s = udEl("span", "ud-st old"), i = udEl("i"); i.setAttribute("aria-hidden", "true"); s.append(i, t("tc.st.down")); td.appendChild(s); return td; }
+  if (d.state === "starting") return udEl("td", "u", t("tc.st.starting"));
+  return udStatusCell(false);   // 正常;休市也算正常
+}
+// 「用它的策略」:下單中、口數 > 0 的台指期列(跟自動下單頁那一行同一個判斷)
+function tcUsers() {
+  const stored = typeof trStored === "function" ? trStored() || {} : {};
+  return Object.keys(stored).filter((n) => stored[n] > 0 && typeof trRowIsLot === "function" && trRowIsLot(n));
+}
+// 詳情頁 d-tc(userdata.js udPaint 在 UD.id === TC_ID 時叫)
+function tcPaintDetail(root) {
+  const c = tcConn(tcReport()), d = tcDetail(c);
+  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, () => { tcPoll(false); udBackToList(); });
+  back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  back.appendChild(udEl("span", "", t("ud.nav")));
+  rhead.append(back, udEl("div", "r")); root.appendChild(rhead);
+  const head = udEl("header", "main-head ud-head ud-dhead"), h = udEl("h5", "main-head-name", t("tc.name")); h.tabIndex = -1;
+  const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("tc.d.sub")), tcStatusCell(d).firstChild || udEl("span"));
+  head.append(h, sub);
+  if (d.state === "down" && d.why) head.appendChild(udEl("p", "note", t(TC_FAIL_KEY[d.why] || "tc.fail.absent")));
+  const body = udEl("div", "ud-body"), dl = udEl("dl", "ud-kv");
+  const kv = (k, v) => { const w = udEl("div"); w.append(udEl("dt", "", k), v); dl.appendChild(w); };   // 同 userdata.js 的 .ud-kv 列
+  kv(t("tc.d.last"), udEl("dd", "mono", d.lastAt ? tcTime(d.lastAt) + "  " + tcPrice(d.lastClose) : "—"));
+  kv(t("tc.d.use"), udEl("dd", "", t("tc.d.useVal")));
+  const mdd = udEl("dd");
+  if (d.match) {
+    const k = d.match.kind === "ok" ? t("tc.match.ok", { n: String(d.match.n || 0) }) : d.match.kind === "bad" ? t("tc.match.bad", { x: String(Math.round((d.match.rate || 0) * 100)) }) : t("tc.match.skip");
+    mdd.append(udEl("span", "", k + " "), udEl("span", "u", t("tc.d.matchAt", { time: tcTime(d.match.at) })));
+  } else mdd.textContent = "—";
+  const re = udBtn("btn-quiet", t("tc.recheck"), () => { tcOpen(); tcCheck().then(() => udPaint()); });
+  re.id = "tc-recheck"; if (c && c.busy === "check") re.disabled = true;
+  mdd.append(" ", re); kv(t("tc.d.match"), mdd);
+  const users = tcUsers();
+  kv(t("tc.d.users"), udEl("dd", "", users.length ? users.join(LANG === "zh" ? "、" : ", ") : t("ud.none")));
+  body.appendChild(dl);
+  const acts = udEl("div", "acts"), off = udBtn("btn-out", t("tc.disconnect"), async () => { const r = await tcDisconnect(); if (r && r.code === "OK") { tcPoll(false); udBackToList(); } });
+  acts.appendChild(off); body.appendChild(acts);
+  root.append(head, body);
+  tcPoll(true);
 }
