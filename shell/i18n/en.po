@@ -12654,19 +12654,19 @@ msgstr "The machine is stopped, and positions on the exchange stay open."
 
 # web pbn_b_pay_restart
 msgid "pbn.b.payRestart"
-msgstr "Pay {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+msgstr "Pay {p} TWD{fx} by {d} to restart the machine, or it's terminated, erasing strategies and data."
 
 # web pbn_b_pay_or_term
 msgid "pbn.b.payOrTerm"
-msgstr "Pay {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+msgstr "Pay {p} TWD{fx} by {d}, or the machine is terminated, erasing strategies and data."
 
 # web pbn_b_resume_restart
 msgid "pbn.b.resumeRestart"
-msgstr "Resume for {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+msgstr "Resume the plan for {p} TWD{fx} by {d}, or the machine is terminated, erasing strategies and data."
 
 # web pbn_b_activate_restart
 msgid "pbn.b.activateRestart"
-msgstr "Pay the first {p} TWD{fx} by {d}, or the machine is terminated and its data erased."
+msgstr "Start the plan for {p} TWD{fx} by {d}, or the machine is terminated, erasing strategies and data."
 
 # web pbn_b_pay_keep
 msgid "pbn.b.payKeep"
@@ -12702,7 +12702,7 @@ msgstr "Pay {p} TWD{fx} now to keep them."
 
 # web pbn_b_overdue
 msgid "pbn.b.overdue"
-msgstr "The {d} deadline has passed and data can be erased at any time."
+msgstr "The {d} deadline has passed, and strategies and data can be erased at any time."
 
 # web pbn_b_renew_stop
 msgid "pbn.b.renewStop"
@@ -12714,7 +12714,7 @@ msgstr "Without the next {p} TWD{fx}, Blave data pauses."
 
 # web pbn_b_renew_term
 msgid "pbn.b.renewTerm"
-msgstr "Unless the next {p} TWD{fx} is paid, the machine is terminated and its data erased."
+msgstr "Unless the next {p} TWD{fx} is paid, the machine is terminated, erasing strategies and data."
 
 # web pbn_b_trial_card
 msgid "pbn.b.trialCard"
