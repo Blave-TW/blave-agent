@@ -71,6 +71,32 @@ def trading(now):
     return in_session(now) and not (DAY_CUT <= hm < NIGHT_OPEN) and not (NIGHT_CUT <= hm < DAY_OPEN)
 
 
+def session_open(t):
+    """The opening (aware Taipei 08:45 or 15:00) of the session the feed window holding `t` belongs to; the night's
+    early hours (to 05:05) belong to the 15:00 of the day before. None outside the feed windows. The one cut every
+    "which session / trading day is this" question uses (book session labels, lag floor, holiday lookup)."""
+    t = t.astimezone(TAIPEI)
+    tm = t.time()
+    if SESSIONS[2][0] <= tm <= SESSIONS[2][1]:
+        d = t - timedelta(days=1)
+        return d.replace(hour=NIGHT_OPEN[0], minute=NIGHT_OPEN[1], second=0, microsecond=0)
+    if SESSIONS[0][0] <= tm <= SESSIONS[0][1]:
+        return t.replace(hour=DAY_OPEN[0], minute=DAY_OPEN[1], second=0, microsecond=0)
+    if SESSIONS[1][0] <= tm <= SESSIONS[1][1]:
+        return t.replace(hour=NIGHT_OPEN[0], minute=NIGHT_OPEN[1], second=0, microsecond=0)
+    return None
+
+
+def series_ym(t):
+    """(year, month) of the series contract at `t`, straight from the time (series_roll_at): no one-digit-year code
+    in between, so it holds for any year (history back to 2016)."""
+    t = t.astimezone(TAIPEI)
+    y, m = t.year, t.month
+    if t >= pc.series_roll_at(y, m):
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return y, m
+
+
 def in_gap(start, settle_day):
     """True for a bar (by its START minute) the cache has no room for."""
     hm = (start.hour, start.minute)
@@ -80,20 +106,22 @@ def in_gap(start, settle_day):
     return cut <= hm < NIGHT_OPEN
 
 
-def series_span(productid):
-    """[from, to): the aware Taipei span in which `productid` is the series contract."""
-    y, m = pc.month_of(productid)
+def series_span(productid, ym=None):
+    """[from, to): the aware Taipei span in which `productid` (or the (year, month) `ym`) is the series contract."""
+    y, m = ym or pc.month_of(productid)
     py, pm = (y - 1, 12) if m == 1 else (y, m - 1)
     return pc.series_roll_at(py, pm), pc.series_roll_at(y, m)
 
 
-def cache_rows(bars, productid, now, label_offset_min):
+def cache_rows(bars, productid, now, label_offset_min, ym=None):
     """(start, o, h, l, c, v) items — `start` an aware datetime of the minute the
     broker's label points at — → sorted cache rows: END label = start +
     label_offset_min, the gap bars, anything outside the series span and a bar not
-    closed by `now` dropped. Later items win on the same label."""
-    settle_day = pc.settlement_at(*pc.month_of(productid)).date()
-    span_from, span_to = series_span(productid)
+    closed by `now` dropped. Later items win on the same label. `ym` = (year, month) instead of the code's own
+    one-digit year (history: a code alone cannot tell 2016 from 2026)."""
+    ym = ym or pc.month_of(productid)
+    settle_day = pc.settlement_at(*ym).date()
+    span_from, span_to = series_span(productid, ym)
     rows = {}
     for item in bars or []:
         try:
@@ -123,10 +151,15 @@ def merge_rows(old, new, now_epoch):
     return [by_ts[k] for k in sorted(by_ts)]
 
 
-def atomic_write(path, payload):
+def atomic_write(path, payload, durable=False):
+    """`durable`: flushed to disk before the replace (a power cut must not leave an empty file in its place — for
+    files that cannot be rebuilt: the book totals, the backfill progress)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
+        if durable:
+            f.flush()
+            os.fsync(f.fileno())
     atomic_replace(path + ".tmp", path)
 
 

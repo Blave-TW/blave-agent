@@ -157,18 +157,24 @@ with open(tq.chip_path(U(2026, 11, 25).date()), "w", encoding="utf-8") as fh:
     fh.write("{not json")
 check(len(d.fetch_twfutures_touchance_chips()) == 9, "5 an unreadable day file is skipped, never fatal")
 
-# ── 6 history backfill (Wei 12-03: the whole up / down history) ──
+# ── 6 history backfill (Wei 12-03: the whole up / down history; audit 12-03 M1–M6) ──
 class FakeClient:
-    """TOUCHANCE's 1K history: `bars(symbol, start, end)` → records (50 a page by QryIndex)."""
+    """TOUCHANCE's 1K history: `bars(symbol, start, end)` → records (50 a page by QryIndex), or None = refuse."""
 
-    def __init__(self, bars):
-        self.bars, self.log = bars, []
+    def __init__(self, bars, empty_first=0):
+        self.bars, self.log, self.empty_first, self.served = bars, [], empty_first, {}
 
     def call(self, obj, timeout_ms=None):
         self.log.append(obj)
         p = obj.get("Param", {})
+        if obj["Request"] == "SUBQUOTE" and self.bars(p["Symbol"], p["StartTime"], p["EndTime"]) is None:
+            return {"Reply": "SUBQUOTE", "Success": "Fail", "ErrMsg": "refused"}
         if obj["Request"] == "GETHISDATA":
-            allb = self.bars(p["Symbol"], p["StartTime"], p["EndTime"])
+            key = (p["Symbol"], p["StartTime"])
+            self.served[key] = self.served.get(key, 0) + 1
+            if self.served[key] <= self.empty_first:   # TOUCHANCE still loading an old range: empty first pages
+                return {"Reply": "GETHISDATA", "HisData": []}
+            allb = self.bars(p["Symbol"], p["StartTime"], p["EndTime"]) or []
             i = 0 if not p["QryIndex"] else next((k + 1 for k, b in enumerate(allb) if b["QryIndex"] == p["QryIndex"]), len(allb))
             return {"Reply": "GETHISDATA", "HisData": allb[i:i + 50]}
         return {"Reply": obj["Request"], "Success": "OK"}
@@ -179,7 +185,8 @@ def day_bars(sym, start, end, hot_from=None, up=None):
     d0 = datetime.strptime(start, "%Y%m%d%H").replace(tzinfo=UTC)
     if sym.endswith(".HOT") and hot_from and d0 < hot_from:
         return []
-    u = {"HOT": "9", "202611": "1", "202612": "2"}.get(sym.split(".")[-1], "7") if up is None else up
+    suf = sym.split(".")[-1]
+    u = up or ("9" if suf == "HOT" else str(int(suf[-2:])))   # a month contract's UpVolume = its month number
     out = []
     for k, (h, mi) in enumerate(((1, 0), (5, 30), (5, 31), (7, 1))):
         t = d0 + timedelta(hours=h, minutes=mi)
@@ -198,6 +205,10 @@ def prog(**kw):
     json.dump(kw, open(tq.backfill_path(), "w"))
 
 
+def saved():
+    return json.load(open(tq.backfill_path()))
+
+
 def rows_of(day):
     try:
         return {r[0]: r for r in json.load(open(tq.chip_path(day), encoding="utf-8"))["rows"]}
@@ -213,114 +224,86 @@ class Clk:
         return self.t
 
 
+def run_until(bf, fc, pred, n=400):
+    for _ in range(n):
+        if pred():
+            return True
+        clk.t = max(clk.t, bf.next_at)
+        bf.step(fc)
+    return pred()
+
+
+clk = Clk()
 NOWB = U(2026, 11, 21, 12, 0)
 fresh_chips()
-prog(oldest="2026-11-19", mode="cont", done=False)
-clk = Clk()
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
 bf = tq.Backfill(clock=clk, now=lambda: NOWB)
 fc = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
-bf.step(fc, None)
+bf.step(fc)
 check(len(fc.log) == 1 and fc.log[0]["Request"] == "SUBQUOTE" and fc.log[0]["Param"]["Symbol"] == "TC.F.TWF.FITX.HOT"
-      and fc.log[0]["Param"]["StartTime"] == "2026111800" and fc.log[0]["Param"]["EndTime"] == "2026111900",
-      "6 resume: progress says 2026-11-19 is done → the next request is the day before (11-18), on the continuous alias", fc.log)
-check(not bf.due(clk.t) and not bf.due(clk.t + tq.HIST_GAP_S - 0.01) and bf.due(clk.t + tq.HIST_GAP_S),
-      "6 rate: the next request is due only HIST_GAP_S (0.3 s) after the last")
-n = 1
-while bf.oldest.strftime("%Y-%m-%d") != "2026-11-18":
-    clk.t += tq.HIST_GAP_S
-    before = len(fc.log)
-    bf.step(fc, None)
-    n += 1
-    if len(fc.log) - before != 1:
-        break
-check(len(fc.log) == n and [r["Request"] for r in fc.log] == ["SUBQUOTE", "GETHISDATA", "GETHISDATA", "UNSUBQUOTE"],
-      "6 exactly one request per step: SUBQUOTE, the pages, UNSUBQUOTE", [r["Request"] for r in fc.log])
+      and fc.log[0]["Param"]["StartTime"] == "2026111800",
+      "6 resume: oldest 11-19 / newest 11-20 (= yesterday) → the next request is 11-18 on the HOT alias", fc.log)
+check(not bf.due(clk.t + tq.HIST_GAP_S - 0.01) and bf.due(clk.t + tq.HIST_GAP_S), "6 rate: the next request is due HIST_GAP_S (0.3 s) later")
+run_until(bf, fc, lambda: bf.oldest.strftime("%Y-%m-%d") == "2026-11-18")
+check([r["Request"] for r in fc.log] == ["SUBQUOTE", "GETHISDATA", "GETHISDATA", "UNSUBQUOTE"],
+      "6 one request per step: SUBQUOTE, the pages, UNSUBQUOTE", [r["Request"] for r in fc.log])
 r18 = rows_of(U(2026, 11, 18).date())
-check(sorted(r18) == [ep(2026, 11, 18, 1, 0), ep(2026, 11, 18, 5, 30), ep(2026, 11, 18, 7, 1)]
-      and r18[ep(2026, 11, 18, 1, 0)][1:6] == [9, 1, 1, 1, 1] and r18[ep(2026, 11, 18, 1, 0)][6:10] == [None] * 4,
-      "6 settlement day on the alias: each bar judged by its own series month — 13:31 (05:31 UTC) dropped, 15:01 kept; "
-      "the book fields of history days are null", r18)
-saved = json.load(open(tq.backfill_path()))
-check(saved["oldest"] == "2026-11-18" and saved["done"] is False and saved["mode"] == "cont", "6 progress saved after each day", saved)
-# a restart resumes where it stopped
-bf2 = tq.Backfill(clock=clk, now=lambda: NOWB)
-fc2 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
-bf2.step(fc2, None)
-check(fc2.log[0]["Param"]["StartTime"] == "2026111700", "6 a restarted worker resumes at the next older day (11-17)", fc2.log[0])
-# the alias stops short: stitched from the month contracts by Blave's roll, and month mode from then on
+check(sorted(r18) == [ep(2026, 11, 18, 1, 0), ep(2026, 11, 18, 5, 30), ep(2026, 11, 18, 7, 1)] and r18[ep(2026, 11, 18, 1, 0)][6:10] == [None] * 4,
+      "6 settlement day on the alias: 13:31 dropped, 15:01 kept, book fields null", r18)
+check(saved()["oldest"] == "2026-11-18" and saved()["newest"] == "2026-11-20", "6 progress saved after each day (oldest / newest)")
+
+# M1: any year — 2016, 2019, 2023 (2023-11-15 a settlement day) all write rows, cut by that year's roll
+for y, mth, dd in ((2016, 10, 5), (2019, 6, 4), (2023, 11, 15)):
+    fresh_chips()
+    nxt = U(y, mth, dd) + timedelta(days=1)
+    prog(oldest=nxt.strftime("%Y-%m-%d"), newest="2026-11-20", mode="cont", done=False)
+    b1 = tq.Backfill(clock=clk, now=lambda: NOWB)
+    f1 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+    run_until(b1, f1, lambda: b1.oldest == U(y, mth, dd))
+    rr = rows_of(U(y, mth, dd).date())
+    want = [ep(y, mth, dd, 1, 0), ep(y, mth, dd, 5, 30), ep(y, mth, dd, 7, 1)] if (y, mth, dd) == (2023, 11, 15) \
+        else [ep(y, mth, dd, 1, 0), ep(y, mth, dd, 5, 30), ep(y, mth, dd, 5, 31), ep(y, mth, dd, 7, 1)]
+    check(sorted(rr) == want and all(r[1] == 9 for r in rr.values()) and not any(x["Param"]["Symbol"][-6:].isdigit() for x in f1.log if "Param" in x),
+          f"6 M1: {y}-{mth:02d}-{dd:02d} writes its rows from HOT itself (series month from the time, not a one-digit code; no "
+          "fallback to month contracts needed)", (sorted(rr), [r[1] for r in rr.values()]))
+check(tq.day_months(U(2016, 10, 19).date()) == [(2016, 10), (2016, 11)] and tq.symbol_ym((2016, 11)) == "TC.F.TWF.FITX.201611",
+      "6 M1: month contracts of a 2016 roll day are 201610 / 201611")
+
+# M3: an empty first page is retried 3 times, 2 s apart, before the day counts as empty
 fresh_chips()
-prog(oldest="2026-11-19", mode="cont", done=False)
-bf3 = tq.Backfill(clock=clk, now=lambda: NOWB)
-fc3 = FakeClient(lambda sym, a, b: day_bars(sym, a, b, hot_from=U(2026, 11, 19)))
-for _ in range(40):
-    clk.t += 1
-    bf3.step(fc3, "TC.F.TWF.FITX.202612")
-    if bf3.oldest.strftime("%Y-%m-%d") == "2026-11-17":
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+b3 = tq.Backfill(clock=clk, now=lambda: NOWB)
+f3 = FakeClient(lambda sym, a, b: day_bars(sym, a, b), empty_first=2)
+gaps = []
+for _ in range(12):
+    t0 = clk.t
+    clk.t = max(clk.t, b3.next_at)
+    b3.step(f3)
+    gaps.append(round(b3.next_at - clk.t, 2))
+    if b3.oldest.strftime("%Y-%m-%d") == "2026-11-18":
         break
-syms = [(r["Request"], r["Param"]["Symbol"].split(".")[-1]) for r in fc3.log]
-r18 = rows_of(U(2026, 11, 18).date())
-check(bf3.mode == "month" and ("SUBQUOTE", "202611") in syms and ("SUBQUOTE", "202612") in syms
-      and r18.get(ep(2026, 11, 18, 5, 30), [0, 0])[1] == 1 and r18.get(ep(2026, 11, 18, 7, 1), [0, 0])[1] == 2
-      and ep(2026, 11, 18, 5, 31) not in r18,
-      "6 alias empty on a weekday → stitched from the two month contracts: the expiring one to 13:30, the next from 15:01 "
-      "(Blave's roll), then month mode", (bf3.mode, r18))
-check(("UNSUBQUOTE", "202611") in syms and ("UNSUBQUOTE", "202612") not in syms,
-      "6 the live series month is never unsubscribed by the backfill")
-check(json.load(open(tq.backfill_path()))["mode"] == "month", "6 month mode is kept across a restart")
-# M11: HOT1 / 00 answer the instrument query OK yet give 0 bars — "OK but empty" on the alias must fall back to the
-# month contracts, and the fallback is only ever TC.F.TWF.FITX.<YYYYMM> (the bare root is not the near month)
-check(tq.HIST_CONT_SYMBOL == "TC.F.TWF.FITX.HOT", "6 M11: the continuous alias is TC.F.TWF.FITX.HOT")
+check(rows_of(U(2026, 11, 18).date()) and b3.mode == "cont" and gaps[1] == 2.0 and gaps[2] == 2.0 and b3.empty_run == 0,
+      "6 M3: two empty first pages (TOUCHANCE loading) are retried 2 s apart; the day's bars arrive, alias kept, not empty", (gaps, b3.mode))
+# refused / failed / unwritten are failures: retried later, day not marked, no exception to the caller
 fresh_chips()
-prog(oldest="2026-11-21", mode="cont", done=False)
-bf7 = tq.Backfill(clock=clk, now=lambda: NOWB)
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+b4 = tq.Backfill(clock=clk, now=lambda: NOWB)
+f4 = FakeClient(lambda sym, a, b: None)
+clk.t = b4.next_at
+b4.step(f4)
+check(saved()["oldest"] == "2026-11-19" and b4.empty_run == 0 and b4.next_at - clk.t == tq.HIST_RETRY_S[0],
+      "6 M3: SUBQUOTE refused → a failure: no exception, day not marked empty, retry after 60 s", (b4.status(), b4.next_at - clk.t))
+clk.t = b4.next_at
+b4.step(f4)
+check(b4.next_at - clk.t == tq.HIST_RETRY_S[1], "6 M2: failures back off (60 → 120 s)")
 
 
-class OkButEmpty(FakeClient):
+class BadPage(FakeClient):
     def call(self, obj, timeout_ms=None):
-        if obj["Request"] == "QUERYINSTRUMENTINFO":
+        if obj["Request"] == "GETHISDATA":
             self.log.append(obj)
-            return {"Reply": "QUERYINSTRUMENTINFO", "Success": "OK"}
+            return {"Reply": "GETHISDATA", "Success": "Fail"}
         return super().call(obj)
-
-
-fc7 = OkButEmpty(lambda sym, a, b: [] if sym.endswith(".HOT") else day_bars(sym, a, b))
-for _ in range(30):
-    clk.t += 1
-    bf7.step(fc7, None)
-    if bf7.oldest.strftime("%Y-%m-%d") == "2026-11-20":
-        break
-syms7 = {r["Param"]["Symbol"] for r in fc7.log if "Param" in r}
-check(bf7.mode == "month" and "TC.F.TWF.FITX.202612" in syms7 and rows_of(U(2026, 11, 20).date())
-      and all(re.fullmatch(r"TC\.F\.TWF\.FITX\.(HOT|\d{6})", x) for x in syms7),
-      "6 M11: alias SUBQUOTE OK but 0 bars on a weekday → month contract used, month mode; never the bare root", syms7)
-src = open(os.path.join(ROOT, "lib", "touchance_quote.py"), encoding="utf-8").read()
-check(tq.symbol_for("TXFL6") == "TC.F.TWF.FITX.202612" and re.search(r'return f"\{SYMBOL_ROOT\}\.\{y:04d\}\{m:02d\}"', src),
-      "6 M11: month symbols are always TC.F.TWF.FITX.<YYYYMM> (symbol_for), the bare root is never built")
-
-# the end: TOUCHANCE's first day, or 30 empty days
-fresh_chips()
-prog(oldest="2016-10-02", mode="month", done=False)
-bf4 = tq.Backfill(clock=clk, now=lambda: NOWB)
-fc4 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
-for _ in range(20):
-    clk.t += 1
-    bf4.step(fc4, None)
-check(bf4.done and json.load(open(tq.backfill_path()))["done"] is True and json.load(open(tq.backfill_path()))["oldest"] == "2016-10-01"
-      and not bf4.due(clk.t + 99), "6 done at TOUCHANCE's first day (2016-10-01); nothing more is asked")
-fresh_chips()
-prog(oldest="2020-03-01", mode="month", done=False)
-bf5 = tq.Backfill(clock=clk, now=lambda: NOWB)
-fc5 = FakeClient(lambda sym, a, b: [])
-for _ in range(400):
-    clk.t += 1
-    bf5.step(fc5, None)
-    if bf5.done:
-        break
-check(bf5.done and bf5.oldest.strftime("%Y-%m-%d") == "2020-01-31", "6 30 calendar days with no bar → done (before the data starts)", bf5.status())
-# a failing request: the day restarts, progress untouched
-fresh_chips()
-prog(oldest="2026-11-19", mode="cont", done=False)
-bf6 = tq.Backfill(clock=clk, now=lambda: NOWB)
 
 
 class Boom(FakeClient):
@@ -330,23 +313,168 @@ class Boom(FakeClient):
         return super().call(obj)
 
 
-try:
-    bf6.step(Boom(lambda *a: []), None)
-    clk.t += 1
-    bf6.step(Boom(lambda *a: []), None)
-    raised = False
-except tq.Timeout:
-    raised = True
-fc6 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
-bf6.step(fc6, None)
-check(raised and json.load(open(tq.backfill_path()))["oldest"] == "2026-11-19" and fc6.log[0]["Request"] == "SUBQUOTE"
-      and fc6.log[0]["Param"]["StartTime"] == "2026111800", "6 a timeout goes to the caller; the day starts over, progress untouched")
-# the reader says how far it got
-r = d.fetch_twfutures_touchance_chips()
-check(r.attrs.get("history_from") == "2026-11-19" and r.attrs.get("history_complete") is False,
-      "6 lib: attrs history_from / history_complete from the progress file", r.attrs)
-prog(oldest="2016-10-01", mode="month", done=True)
-check(d.fetch_twfutures_touchance_chips().attrs.get("history_complete") is True, "6 lib: history_complete once it reached the start")
+class Junk(FakeClient):
+    def call(self, obj, timeout_ms=None):
+        if obj["Request"] == "GETHISDATA":
+            raise ValueError("reply has no JSON")
+        return super().call(obj)
+
+
+for cls, what in ((BadPage, "GETHISDATA Success≠OK"), (Boom, "a timeout"), (Junk, "an unreadable reply")):
+    fresh_chips()
+    prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+    b5 = tq.Backfill(clock=clk, now=lambda: NOWB)
+    f5 = cls(lambda sym, a, b: day_bars(sym, a, b))
+    for _ in range(3):
+        clk.t = max(clk.t, b5.next_at)
+        b5.step(f5)
+        if b5.fails:
+            break
+    check(saved()["oldest"] == "2026-11-19" and b5.empty_run == 0 and b5.next_at - clk.t >= 60,
+          f"6 M2/M3: {what} is caught inside the backfill (never reaches the live loop), day untouched, paused", b5.status())
+fresh_chips()
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+bb = tq.Backfill(clock=clk, now=lambda: NOWB)
+fb_ = Boom(lambda sym, a, b: day_bars(sym, a, b))
+delays = []
+for _ in range(6):
+    clk.t = max(clk.t, bb.next_at)
+    f0 = bb.fails
+    bb.step(fb_)
+    if bb.fails > f0:
+        delays.append(round(bb.next_at - clk.t))
+check(delays[:3] == [60, 120, 300], "6 M2: a day that keeps failing backs off 60 → 120 → 300 s (a good SUBQUOTE in between does not reset it)", delays)
+real_write = tq.write_chips
+tq.write_chips = lambda **kw: False
+fresh_chips()
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+b6 = tq.Backfill(clock=clk, now=lambda: NOWB)
+run_until(b6, FakeClient(lambda sym, a, b: day_bars(sym, a, b)), lambda: b6.fails > 0, n=10)
+tq.write_chips = real_write
+check(saved()["oldest"] == "2026-11-19" and b6.fails > 0, "6 M3: a chips file not written is a failure — oldest does not move")
+# a day failing HIST_DAY_FAILS times is listed in `failed` (a gap), passed over and retried at the next start
+fresh_chips()
+prog(oldest="2026-11-19", newest="2026-11-20", mode="cont", done=False)
+b7 = tq.Backfill(clock=clk, now=lambda: NOWB)
+f7 = Boom(lambda sym, a, b: day_bars(sym, a, b))
+run_until(b7, f7, lambda: b7.oldest.strftime("%Y-%m-%d") == "2026-11-18", n=40)
+check(saved()["failed"] == ["2026-11-18"] and saved()["oldest"] == "2026-11-18",
+      "6 M3: a day failing 5 times in a row is listed in failed and passed over", saved())
+b8 = tq.Backfill(clock=clk, now=lambda: NOWB)
+f8 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+run_until(b8, f8, lambda: not b8.failed, n=20)
+check(f8.log[0]["Param"]["StartTime"] == "2026111800" and saved()["failed"] == [] and rows_of(U(2026, 11, 18).date()),
+      "6 M3/M4: the failed day is retried first at the next start, and leaves the list once done")
+
+# M3: one alias-empty weekday does not switch modes; HIST_MODE_SWITCH weekdays in a row with month data do
+fresh_chips()
+prog(oldest="2026-11-20", newest="2026-11-20", mode="cont", done=False)
+b9 = tq.Backfill(clock=clk, now=lambda: NOWB)
+f9 = FakeClient(lambda sym, a, b: day_bars(sym, a, b, hot_from=U(2026, 11, 20)))   # HOT empty from 11-19 down
+run_until(b9, f9, lambda: b9.oldest.strftime("%Y-%m-%d") == "2026-11-19")
+r19 = rows_of(U(2026, 11, 19).date())
+check(b9.mode == "cont" and r19 and r19[ep(2026, 11, 19, 1, 0)][1] == 12,
+      "6 M3: one weekday the alias is empty: that day from the month contract (201612 → UpVolume 12), still cont mode", (b9.mode, r19))
+run_until(b9, f9, lambda: b9.oldest.strftime("%Y-%m-%d") == "2026-11-17")
+check(b9.mode == "month" and saved()["mode"] == "month", "6 M3: three weekdays in a row → month mode (kept across a restart)")
+syms9 = {r["Param"]["Symbol"] for r in f9.log if "Param" in r}
+check(all(re.fullmatch(r"TC\.F\.TWF\.FITX\.(HOT|\d{6})", x) for x in syms9) and "TC.F.TWF.FITX.202611" in syms9,
+      "6 M11: never the bare root; the 2026-11-18 roll day asked both months", syms9)
+# M6: the month the live feed uses right now is never unsubscribed — judged at each UNSUBQUOTE
+fresh_chips()
+prog(oldest="2026-11-21", newest="2026-11-21", mode="month", done=False)
+live = {"syms": set()}
+b10 = tq.Backfill(clock=clk, now=lambda: NOWB, live_symbols=lambda: live["syms"])
+f10 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+clk.t = b10.next_at
+b10.step(f10)                       # SUBQUOTE 202612 while the live feed has nothing yet
+live["syms"] = {"TC.F.TWF.FITX.202612"}   # …the live feed subscribes it meanwhile
+run_until(b10, f10, lambda: b10.oldest.strftime("%Y-%m-%d") == "2026-11-20")
+check(("UNSUBQUOTE", "TC.F.TWF.FITX.202612") not in [(r["Request"], r["Param"]["Symbol"]) for r in f10.log],
+      "6 M6: the live month is judged right before UNSUBQUOTE (it became live after the backfill started): not unsubscribed")
+
+# M4: a computer off for days — the gap above `newest` is filled first, oldest first, newest moves up contiguously
+fresh_chips()
+prog(oldest="2026-11-10", newest="2026-11-16", mode="cont", done=True)
+b11 = tq.Backfill(clock=clk, now=lambda: NOWB)
+check(b11.pending(), "6 M4: done, but newest (11-16) is behind yesterday (11-20) → still pending")
+f11 = FakeClient(lambda sym, a, b: day_bars(sym, a, b))
+run_until(b11, f11, lambda: b11.newest.strftime("%Y-%m-%d") == "2026-11-20")
+starts = [r["Param"]["StartTime"][:8] for r in f11.log if r["Request"] == "SUBQUOTE"]
+check(starts[:4] == ["20261117", "20261118", "20261119", "20261120"] and not b11.pending(),
+      "6 M4: the gap 11-17..11-20 is filled first, oldest first; nothing pending after", starts)
+# the end: TOUCHANCE's first day, or 30 confirmed-empty days
+fresh_chips()
+prog(oldest="2016-10-02", newest="2026-11-20", mode="month", done=False)
+b12 = tq.Backfill(clock=clk, now=lambda: NOWB)
+run_until(b12, FakeClient(lambda sym, a, b: day_bars(sym, a, b)), lambda: b12.done, n=20)
+check(b12.done and saved()["oldest"] == "2016-10-01" and rows_of(U(2016, 10, 1).date()), "6 done at 2016-10-01 (and that day's rows written)")
+fresh_chips()
+prog(oldest="2020-03-01", newest="2026-11-20", mode="month", done=False)
+b13 = tq.Backfill(clock=clk, now=lambda: NOWB)
+run_until(b13, FakeClient(lambda sym, a, b: []), lambda: b13.done, n=600)
+check(b13.done and b13.oldest.strftime("%Y-%m-%d") == "2020-01-31" and "2020-02-28" in saved()["empty_weekdays"],
+      "6 30 confirmed-empty days → done; empty weekdays recorded (not gaps)", b13.status())
+
+# the reader: coverage, gaps, history_complete
+fresh_chips()
+tq.write_chips(flow={ep(2026, 11, d_, 1, 0): [1, 1, 1, 1, 1] for d_ in (16, 17, 19, 20)})
+prog(oldest="2026-11-16", newest="2026-11-20", mode="cont", done=True, empty_weekdays=[], failed=[])
+r = d.fetch_twfutures_touchance_chips("2026-11-01")
+check(r.attrs["covered_from"] == "2026-11-16" and r.attrs["covered_to"] == "2026-11-20" and "2026-11-18" in r.attrs["gaps"]
+      and r.attrs["history_complete"] is False, "6 M4 lib: covered range, gaps (11-18 has no file), not complete", r.attrs)
+prog(oldest="2026-11-16", newest="2026-11-20", mode="cont", done=True, empty_weekdays=["2026-11-18"], failed=[])
+d._touchance_today = None
+r = d.fetch_twfutures_touchance_chips("2026-11-01")
+tail_gaps = [g for g in r.attrs["gaps"] if g > "2026-11-20"]
+check("2026-11-18" not in r.attrs["gaps"] and tail_gaps and r.attrs["history_complete"] is False,
+      "6 M4 lib: a confirmed-empty weekday is no gap; weekdays after newest up to yesterday are gaps (worker not caught up)", r.attrs)
+
+# M5: the reader's peak memory — file by file into float32 vs the old list-of-lists into float64
+import tracemalloc  # noqa: E402
+import pandas as pd  # noqa: E402
+fresh_chips()
+base_day = U(2026, 9, 1)
+for k in range(40):
+    dd = base_day + timedelta(days=k)
+    tq.write_chips(flow={int((dd + timedelta(minutes=m)).timestamp()): [m, m, 1, 2, 3] for m in range(1, 1141)})
+
+
+def old_way():
+    rows = []
+    for n in sorted(os.listdir(os.path.join(tq.STATE, "touchance_chips_TXF"))):
+        if n.endswith(".json") and not n.startswith("_"):
+            rows += json.load(open(os.path.join(tq.STATE, "touchance_chips_TXF", n)))["rows"]
+    df = pd.DataFrame(rows, columns=["ts"] + list(tq.CHIP_COLUMNS))
+    return df.apply(pd.to_numeric, errors="coerce")
+
+
+tracemalloc.start()
+a = old_way()
+peak_old = tracemalloc.get_traced_memory()[1]
+del a
+tracemalloc.stop()
+tracemalloc.start()
+b_ = d.fetch_twfutures_touchance_chips("2026-09-01")
+peak_new = tracemalloc.get_traced_memory()[1]
+tracemalloc.stop()
+check(len(b_) == 40 * 1140 and b_["up_volume"].dtype == "float32" and peak_new < 0.6 * peak_old,
+      f"6 M5: 45,600 rows read file by file into float32 — peak {peak_new / 1e6:.0f} MB vs {peak_old / 1e6:.0f} MB the old way")
+check(len(d.fetch_twfutures_touchance_chips()) == 40 * 1140 and len(d.fetch_twfutures_touchance_chips(None, "2026-09-10")) == 10 * 1140,
+      "6 M5: start=None reads the last 365 days only; end still cuts")
+tq.write_chips(flow={ep(2024, 1, 3, 1, 0): [1, 1, 1, 1, 1]})
+check(len(d.fetch_twfutures_touchance_chips()) == 40 * 1140 and len(d.fetch_twfutures_touchance_chips("2016-10-01")) == 40 * 1140 + 1,
+      "6 M5: a day older than a year is read only when start asks for it")
+
+# P2: the progress file and the chips files are flushed to disk before the replace
+fs_calls = []
+real_fsync = os.fsync
+os.fsync = lambda fd: (fs_calls.append(fd), real_fsync(fd))[1]
+tq.write_chips(book={ep(2026, 11, 24, 2, 1): ([1, 2, 3, 4], "20261124D")})
+b14 = tq.Backfill(clock=clk, now=lambda: NOWB)
+b14._save()
+os.fsync = real_fsync
+check(len(fs_calls) == 2, "6 P2: chips file and progress file are fsynced", fs_calls)
 
 shutil.rmtree(TMP, ignore_errors=True)
 print(f"\n{'FAIL' if fails else 'OK'}: {len(fails)} failing")

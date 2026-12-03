@@ -6802,26 +6802,29 @@ def _label_match(hist, bars):
 
 
 def _tw_session_open(now):
-    """Epoch of the opening of the Taipei session `now` is in (08:45 / 15:00; 15:00 the day before for the early
-    hours)."""
-    t = datetime.fromtimestamp(now, _TPE)
-    if t.hour < 5 or (t.hour, t.minute) < (5, 6):
-        t = t - timedelta(days=1)
-        hm = (15, 0)
-    else:
-        hm = (8, 45) if (t.hour, t.minute) < (15, 0) else (15, 0)
-    return t.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0).timestamp()
+    """Epoch of the opening of the Taipei session `now` is in (twf_feed.session_open: 08:45 / 15:00, the early hours
+    the 15:00 of the day before); `now` itself outside the feed windows."""
+    from lib import twf_feed
+    op = twf_feed.session_open(datetime.fromtimestamp(now, _TPE))
+    return op.timestamp() if op is not None else now
 
 
 def _tw_feed_lag(bars, now):
     """達錢 only: its last bar's END is over _TOUCHANCE_LAG_S old in a minute a trade can print (twf_feed.trading)
-    — a link that answers but no longer brings bars. The age is measured on the snapshot's raw_last_label (the
-    newest bar TOUCHANCE answered, its volume-0 no-trade bars included) when there is one, so a quiet night is not
-    lag; the rows themselves have those bars dropped. Nothing can be older than the session's own open."""
+    — a link that answers but no longer brings bars. In the **night** session the age is measured on the snapshot's
+    raw_last_label (the newest bar TOUCHANCE answered, its volume-0 no-trade bars included), so a quiet night minute
+    is not lag. In the **day** session TXF trades nearly every minute, so only a bar with volume counts: no such bar
+    for _TOUCHANCE_LAG_S is lag even while TOUCHANCE keeps sending empty bars (a link cut upstream). Nothing can be
+    older than the session's own open."""
     from lib import twf_feed
-    if not twf_feed.trading(datetime.fromtimestamp(now, _TPE)):
+    t = datetime.fromtimestamp(now, _TPE)
+    if not twf_feed.trading(t):
         return False
-    last = max(bars.index[-1].timestamp(), bars.attrs.get('raw_last_label') or 0)
+    op = twf_feed.session_open(t)
+    night = op is not None and (op.hour, op.minute) == twf_feed.NIGHT_OPEN
+    last = bars.index[-1].timestamp()
+    if night:
+        last = max(last, bars.attrs.get('raw_last_label') or 0)
     return now - max(last, _tw_session_open(now)) > _TOUCHANCE_LAG_S
 
 
@@ -6829,12 +6832,15 @@ def _tw_feed_closed(now, headers):
     """True when Blave's trading calendar says the trading day of the session `now` is in is a closed day
     (a holiday inside the feed windows twf_feed.in_session cannot know). Asked only before a feed would be given
     up for a stale / failed snapshot or lag; one short try (timeout 3 s, no retry); unknown = a trading day.
-    The night session's early hours (until 05:05) belong to the day before."""
+    The night session's early hours belong to the day before (twf_feed.session_open)."""
     from lib import twf_feed
     t = datetime.fromtimestamp(now, _TPE)
     if not twf_feed.in_session(t):
         return False
-    day = (t - timedelta(days=1)).date() if (t.hour, t.minute) < (5, 6) else t.date()
+    op = twf_feed.session_open(t)
+    if op is None:
+        return False
+    day = op.date()
     try:
         return is_tw_trading_day(day, headers, timeout=3, max_retries=0) is False
     except Exception:  # noqa: BLE001 — an optional lookup never fails the tick
@@ -7090,32 +7096,56 @@ _TOUCHANCE_CHIP_COLUMNS = ('up_volume', 'down_volume', 'unch_volume', 'up_tick',
 _TOUCHANCE_BOOK = ('total_bid_count', 'total_bid_volume', 'total_ask_count', 'total_ask_volume')
 
 
+_TOUCHANCE_CHIP_DEFAULT_DAYS = 365
+_TOUCHANCE_WARNED = set()
+
+
+def _touchance_coverage(prog, names, today):
+    """(covered_from, covered_to, gaps) of the up / down history: the progress file's oldest..newest, then every
+    weekday in it with no day file that the backfill did not confirm empty, the days it gave up on, and the
+    weekdays between `newest` and yesterday it has not reached yet."""
+    oldest = prog.get('oldest') if isinstance(prog.get('oldest'), str) else None
+    newest = prog.get('newest') if isinstance(prog.get('newest'), str) else None
+    if not oldest or not newest:
+        return oldest, newest, []
+    have = {n[:10] for n in names}
+    empty = set(prog.get('empty_weekdays') or [])
+    gaps = set(x for x in (prog.get('failed') or []) if isinstance(x, str))
+    d = datetime.strptime(oldest, '%Y-%m-%d').date()
+    end = max(datetime.strptime(newest, '%Y-%m-%d').date(), today - timedelta(days=1))
+    while d <= end:
+        k = d.strftime('%Y-%m-%d')
+        if d.weekday() < 5 and k not in have and k not in empty:
+            gaps.add(k)
+        d += timedelta(days=1)
+    return oldest, newest, sorted(gaps)
+
+
 def fetch_twfutures_touchance_chips(start=None, end=None):
     """達錢 TOUCHANCE 籌碼 for the TXF series, per minute (END label, naive UTC index `time` — the same index as
     fetch_twfutures_ohlcv('TXF', '1m', ...), join on it). Local files only, no request, no headers.
 
-    start / end: 'YYYY-MM-DD' (UTC days, inclusive); None = everything there is.
+    start / end: 'YYYY-MM-DD' (UTC days, inclusive). **start=None reads only the last 365 days**; pass
+    start='2016-10-01' for the whole history (read file by file into float32 columns: ~2,600 days is a few hundred MB).
     Columns:
       up_volume, down_volume, unch_volume, up_tick, down_tick — TOUCHANCE's own split of each 1-minute bar
         (Up + Down + Unch = the bar's volume). Its definition is TOUCHANCE's; it has NOT been compared with Blave's
         own aggressor split (fetch_twfutures_bid_ask_vol), so never treat the two as the same series. Minutes with
-        no trade have no row (like the bars). Back as far as the worker has run, plus the 2 days it backfilled.
-      total_bid_count, total_bid_volume, total_ask_count, total_ask_volume — the session-cumulative resting order
-        counts / contracts at the minute's end (REALTIME push). **No history**: only minutes since the worker first
-        ran on this computer; NaN before that and whenever a push was not received.
-      session — 'YYYYMMDDD' / 'YYYYMMDDN' (the session's opening Taipei day + day / night): the book totals restart
-        at every session open.
+        no trade have no row (like the bars). History goes back to TOUCHANCE's first day (2016-10): it is backfilled
+        in the background after the first connect (off-hours only), so it may still be partial — see attrs.
+      total_bid_count, total_bid_volume, total_ask_count, total_ask_volume — the resting order counts / contracts
+        TOUCHANCE pushes live, the minute's last value. **No history**: only minutes since this computer connected
+        TOUCHANCE; NaN before that and whenever a push was not received.
+      session — 'YYYYMMDDD' / 'YYYYMMDDN' (the session's opening Taipei day + day / night).
       total_*_delta — the per-minute change of each book total within its session: the first minute of a session
-        (and a total that went down, a restart the session label missed) is the total itself, never a negative jump
-        from the previous session.
+        (and a total that went down) is the total itself, never a jump from the previous session.
     A field TOUCHANCE did not send is NaN. No files (not a Windows desktop, 達錢 not connected yet) → an empty frame
-    with these columns and attrs['source'] = 'TOUCHANCE'.
+    with these columns.
 
-    History of the up / down split is backfilled in the background after the first connect, newest day first, down
-    to TOUCHANCE's first day (2016-10): attrs['history_from'] = the oldest UTC day done so far ('YYYY-MM-DD', None
-    before it starts), attrs['history_complete'] = True once it reached the start. A backtest that begins before
-    history_from (or while history_complete is False) has no up / down data for the early part — say so, never
-    fill it."""
+    attrs: source 'TOUCHANCE'; covered_from / covered_to = the UTC days the up / down history covers so far (None
+    before the backfill starts); gaps = weekdays inside that span (or up to yesterday) with no data yet; history_complete
+    = True only once it reached TOUCHANCE's first day with no gap. A backtest starting before covered_from, or over a
+    gap, has no up / down data there — say so, never fill it (a one-time warning is logged too)."""
     base = _STATE_DIR / 'touchance_chips_TXF'
     cols = list(_TOUCHANCE_CHIP_COLUMNS) + [c + '_delta' for c in _TOUCHANCE_BOOK]
     try:   # lib/touchance_quote.Backfill's progress
@@ -7123,41 +7153,55 @@ def fetch_twfutures_touchance_chips(start=None, end=None):
         prog = prog if isinstance(prog, dict) else {}
     except (OSError, ValueError):
         prog = {}
-    meta = {'source': 'TOUCHANCE', 'history_from': prog.get('oldest') if isinstance(prog.get('oldest'), str) else None,
-            'history_complete': prog.get('done') is True}
-    lo = datetime.strptime(start, '%Y-%m-%d').date() if start else None
-    hi = datetime.strptime(end, '%Y-%m-%d').date() if end else None
-    rows = []
     try:
         names = sorted(n for n in os.listdir(base) if re.fullmatch(r'\d{4}-\d{2}-\d{2}\.json', n))
     except OSError:
         names = []
+    today = datetime.now(timezone.utc).date()
+    cov_from, cov_to, gaps = _touchance_coverage(prog, names, today)
+    meta = {'source': 'TOUCHANCE', 'covered_from': cov_from, 'covered_to': cov_to, 'gaps': gaps,
+            'history_complete': prog.get('done') is True and bool(cov_from) and not gaps}
+    lo = datetime.strptime(start, '%Y-%m-%d').date() if start else today - timedelta(days=_TOUCHANCE_CHIP_DEFAULT_DAYS)
+    hi = datetime.strptime(end, '%Y-%m-%d').date() if end else None
+    if names and (not cov_from or lo < datetime.strptime(cov_from, '%Y-%m-%d').date() or gaps) \
+            and (lo, cov_from) not in _TOUCHANCE_WARNED:
+        _TOUCHANCE_WARNED.add((lo, cov_from))
+        logging.warning(f'[touchance chips] up/down history covers {cov_from}..{cov_to} with {len(gaps)} gap day(s); '
+                        f'the asked span starts {lo} — no data there, do not fill it')
+    num = [c for c in _TOUCHANCE_CHIP_COLUMNS if c != 'session']
+    parts = []
     for n in names:
         day = datetime.strptime(n[:10], '%Y-%m-%d').date()
-        if (lo and day < lo) or (hi and day > hi):
+        if day < lo or (hi and day > hi):
             continue
         try:
             doc = json.loads(_read_text(base / n, encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        for r in (doc.get('rows') or []) if isinstance(doc, dict) else []:
-            if isinstance(r, list) and len(r) == 11 and isinstance(r[0], (int, float)):
-                rows.append(r)
-    if not rows:
+        rows = [r for r in ((doc.get('rows') or []) if isinstance(doc, dict) else [])
+                if isinstance(r, list) and len(r) == 11 and isinstance(r[0], (int, float))]
+        if not rows:
+            continue
+        arr = np.array([[np.nan if v is None or isinstance(v, (str, bool)) else v for v in r[1:10]] for r in rows],
+                       dtype=np.float32)
+        part = pd.DataFrame(arr, columns=num, index=pd.to_datetime([int(r[0]) for r in rows], unit='s'))
+        part['session'] = [r[10] if isinstance(r[10], str) else None for r in rows]
+        parts.append(part)
+        del doc, rows, arr
+    if not parts:
         out = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([], name='time'))
         out.attrs.update(meta)
         return out
-    df = pd.DataFrame(rows, columns=['ts'] + list(_TOUCHANCE_CHIP_COLUMNS))
-    df.index = pd.to_datetime(df.pop('ts'), unit='s')
+    df = pd.concat(parts, copy=False)
+    del parts
     df.index.name = 'time'
     df = df[~df.index.duplicated(keep='last')].sort_index()
-    num = [c for c in _TOUCHANCE_CHIP_COLUMNS if c != 'session']
-    df[num] = df[num].apply(pd.to_numeric, errors='coerce').astype(float)
+    df['session'] = df['session'].astype('category')
     for c in _TOUCHANCE_BOOK:
         # the previous known total in the same session (a minute with no push in between is skipped over)
-        prev = df.groupby('session', dropna=False)[c].transform(lambda x: x.ffill().shift())
+        prev = df.groupby('session', observed=True, dropna=False)[c].transform(lambda x: x.ffill().shift())
         d = df[c] - prev
-        df[c + '_delta'] = d.where(prev.notna() & (d >= 0), df[c])
+        df[c + '_delta'] = d.where(prev.notna() & (d >= 0), df[c]).astype(np.float32)
     out = df[cols]
     out.attrs.update(meta)
     return out

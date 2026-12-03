@@ -123,6 +123,9 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   const DEPS = vm.runInNewContext(lit(/const WORKSPACE_DEPS = (\[[\s\S]*?\]);/)), OPT = vm.runInNewContext(lit(/const OPTIONAL_DEPS = (\[[\s\S]*?\]);\n/));
   const locks = fs.readdirSync(RT).filter((f) => /^sdk-lock/.test(f));
   ok("4 pyzmq==27.3.0 排在清單最後、是選用組 tc(裝不起來不擋引擎)", DEPS[DEPS.length - 1] === "pyzmq==27.3.0" && OPT.some((g) => g.id === "tc" && g.names.join() === "pyzmq"));
+  const LOCK = vm.runInNewContext(lit(/const WORKSPACE_LOCK = (\[[\s\S]*?\]);/));
+  ok("4 鎖檔只為 pyzmq 換 key、內容不動(稽核 12-03 S3):沒有 pyzmq、python-dateutil 仍是 3.x、soupsieve 仍是 3.x、six 還在(要升請另開一顆 commit 跑全套 lib 測試)",
+    !LOCK.some((l) => /^pyzmq==/.test(l)) && LOCK.includes("python-dateutil==3.0.0") && LOCK.includes("soupsieve==3.0.4") && LOCK.includes("six==1.17.0"), LOCK.filter((l) => /dateutil|soupsieve|six/.test(l)));
   ok("4 runtime/sdk-lock-* 不含 pyzmq(SDK 的相依樹不放它)", locks.length > 0 && locks.every((f) => !/pyzmq/i.test(fs.readFileSync(path.join(RT, f), "utf8"))), locks);
   ok("4 import zmq 只在 lib/touchance_quote.py(Mac 上不會執行到)", !/import zmq/.test(fs.readdirSync(path.join(__dirname, "..", "lib")).filter((f) => f.endsWith(".py") && f !== "touchance_quote.py")
     .map((f) => fs.readFileSync(path.join(__dirname, "..", "lib", f), "utf8")).join("\n")));

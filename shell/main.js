@@ -1508,15 +1508,17 @@ const WORKSPACE_DEPS = [
 // 不是手寫的:SDK_PINS 或 WORKSPACE_DEPS 一換就跑 node tools/lock-deps.js <venv python>(五個平台解出同一組版本才印),整段貼回來。
 // WORKSPACE_LOCK_FOR 對不上現在的 SDK_PINS + WORKSPACE_DEPS 時不帶鎖(退回只釘直接相依,免得舊鎖跟新版衝突裝不起來),閘門測試同時變紅。
 // 沒有 hash:pip 的 hash 模式不吃 -c 裡的 hash,要整串改成 -r 才行(另案)
+// 0.1.70 加 pyzmq 時沒照上面重解:pyzmq 在 CPython 沒有任何間接相依,鎖原封不動(稽核 12-03 S3:重解會連帶把
+// python-dateutil、soupsieve 等升主版本,影響每一位用戶的回測引擎),只換 WORKSPACE_LOCK_FOR 對上新的直接相依
 const WORKSPACE_LOCK_FOR = "463272842380";
 const WORKSPACE_LOCK = [
-  "annotated-types==0.8.0", "anyio==4.16.0", "attrs==26.1.0", "cffi==2.1.1", "charset-normalizer==3.5.3", "click==8.5.1",
-  "contourpy==1.4.0", "cycler==0.12.1", "fonttools==4.69.1", "h11==0.16.0", "httpcore2==2.17.0", "httpx2==2.17.0",
+  "annotated-types==0.8.0", "anyio==4.15.1", "attrs==26.1.0", "cffi==2.1.1", "charset-normalizer==3.5.2", "click==8.5.0",
+  "contourpy==1.4.0", "cycler==0.12.1", "fonttools==4.68.0", "h11==0.16.0", "httpcore2==2.16.0", "httpx2==2.16.0",
   "idna==3.20", "jsonschema==4.26.0", "jsonschema-specifications==2025.9.1", "kiwisolver==1.5.1", "mcp==2.3.0", "mcp-types==2.3.0",
-  "opentelemetry-api==1.45.3", "packaging==26.4", "pillow==13.0.0", "pycparser==3.12", "pydantic==2.14.4", "pydantic-core==2.50.5",
-  "pyjwt==2.15.1", "pyparsing==3.3.3", "python-dateutil==4.0.0", "python-multipart==0.0.34", "pywin32==312", "referencing==0.37.0",
-  "rpds-py==2026.9.1", "sniffio==1.3.1", "soupsieve==4.1.4", "sse-starlette==3.7.1", "starlette==1.10.0", "truststore==0.10.5",
-  "typing-extensions==4.16.0", "typing-inspection==0.4.5", "tzdata==2026.6", "urllib3==2.8.0", "uvicorn==0.55.0",
+  "opentelemetry-api==1.45.2", "packaging==26.3", "pillow==13.0.0", "pycparser==3.12", "pydantic==2.14.2", "pydantic-core==2.50.2",
+  "pyjwt==2.15.1", "pyparsing==3.3.3", "python-dateutil==3.0.0", "python-multipart==0.0.32", "pywin32==312", "referencing==0.37.0",
+  "rpds-py==2026.9.1", "six==1.17.0", "sniffio==1.3.1", "soupsieve==3.0.4", "sse-starlette==3.6.0", "starlette==1.10.0",
+  "truststore==0.10.5", "typing-extensions==4.16.0", "typing-inspection==0.4.4", "tzdata==2026.6", "urllib3==2.8.0", "uvicorn==0.54.0",
 ];
 
 

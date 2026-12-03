@@ -563,41 +563,56 @@ rr = [(r["Request"], r["Param"]["Symbol"][-6:], r["Param"]["SubDataType"]) for r
 check(("UNSUBQUOTE", "202612", "REALTIME") in rr and ("SUBQUOTE", "202701", "REALTIME") in rr and f9.book.symbol == "TC.F.TWF.FITX.202701",
       "chips: at the roll REALTIME moves to the new month (old one unsubscribed, book filters the new symbol)", rr)
 
-# history backfill inside the loop: live 1K first, one history request per step, HIST_GAP_S apart
+# history backfill inside the loop (audit M2 / M6): off-hours only, never a HOT request while the market trades,
+# its failures never touch the live link, and the loop really waits only HIST_GAP_S between its requests
 reset_state()
 sb = Server(bars=lambda sym, s_, e_: [] if sym.endswith(".HOT") else minute_bars(U(2026, 11, 24, 0, 46), 74))
 fb, cb, nb = feed_at(sb, U(2026, 11, 24, 2, 0, 30), backfill=True)
 
 
-def hist_reqs():
-    return [r for r in sb.log if r.get("Param", {}).get("Symbol", "").endswith(".HOT")]
+def hist_reqs(srv=None):
+    return [r for r in (srv or sb).log if r.get("Param", {}).get("Symbol", "").endswith(".HOT")]
 
 
-fb.step()
-check(fb.state == "subscribed" and hist_reqs() == [], "backfill: the step that ran the live 1K poll sends no history request")
-cb.t += 1
-fb.step()
-check(len(hist_reqs()) == 1, "backfill: the next step (live poll not due) sends exactly one history request")
-cb.t += 0.1
-fb.step()
-check(len(hist_reqs()) == 1, "backfill: rate limit — nothing before HIST_GAP_S has passed")
-cb.t = fb.last_poll_at + tq.POLL_S - 0.5   # the live poll is due within LIVE_GUARD_S
-fb.step()
-check(len(hist_reqs()) == 1, "backfill: nothing when the live poll is due within LIVE_GUARD_S (live first)")
-cb.t = fb.last_poll_at + tq.POLL_S
-n_live = len([r for r in sb.log if r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612")])
-fb.step()
-check(len([r for r in sb.log if r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612")]) > n_live and len(hist_reqs()) == 1,
-      "backfill: a due live poll runs, the history waits")
+for k in range(30):   # 10:00 Taipei, bars fresh: a trading minute
+    fb.step()
+    cb.t += 1
+    nb[0] += timedelta(seconds=1)
+check(fb.state == "subscribed" and hist_reqs() == [] and fb.wait_ms() == 1000,
+      "backfill: in a trading minute (bars fresh) not one HOT SUBQUOTE / GETHISDATA / UNSUBQUOTE; the loop waits 1 s")
 reset_state()
 so = Server(bars=lambda sym, s_, e_: [])
-fo, co, no = feed_at(so, U(2026, 11, 24, 6, 30), backfill=True)   # 14:30 Taipei: no session, logged in
-for _ in range(3):
+fo, co, no = feed_at(so, U(2026, 11, 24, 6, 30), backfill=True)   # 14:30 Taipei: between the sessions, logged in
+fo.step()
+co.t += 0.0
+seen = []
+for _ in range(4):
+    co.t = max(co.t, fo.backfill.next_at)
+    seen.append(fo.wait_ms())
     fo.step()
-    co.t += 1
-check(fo.state == "in" and any(r.get("Param", {}).get("Symbol", "").endswith(".HOT") for r in so.log)
-      and not any(r["Request"] == "GETHISDATA" and r["Param"]["Symbol"].endswith("202612") for r in so.log),
-      "backfill: outside the session it uses the quiet time (logged in, no live poll)")
+check(fo.state == "in" and len(hist_reqs(so)) >= 3 and 0 < fo.wait_ms() <= 300,
+      "backfill: off-hours it runs, one request per step, and the loop sleeps only until the next one (≤ 300 ms, not 1 s)", (len(hist_reqs(so)), fo.wait_ms()))
+# a holiday: a trading minute, linked and polling fine, but no bar for HOLIDAY_QUIET_S
+reset_state()
+sh = Server(bars=lambda sym, s_, e_: [] if sym.endswith(".HOT") else minute_bars(U(2026, 11, 23, 0, 46), 74))
+fh, ch, nh = feed_at(sh, U(2026, 11, 24, 2, 0, 30), backfill=True)   # bars end yesterday
+fh.step()
+ch.t += 1
+nh[0] += timedelta(seconds=1)
+fh.step()
+check(fh.off_hours(nh[0]) and len(hist_reqs(sh)) == 1, "backfill: a weekday holiday (no bar for 30 min while polling fine) counts as off-hours")
+# a failing history request never resets the live link
+reset_state()
+sf = Server(bars=lambda sym, s_, e_: [])
+sf.timeout_on = "GETHISDATA"
+ff, cf, nf = feed_at(sf, U(2026, 11, 24, 6, 30), backfill=True)
+for _ in range(4):
+    cf.t = max(cf.t + 1, ff.backfill.next_at)
+    sf.pushes.append({"DataType": "PING"})   # the link itself stays healthy (PING every 20 s)
+    ff.step()
+check(ff.state == "in" and not any(r["Request"] == "LOGOUT" for r in sf.log) and len(sf.reqs("LOGIN")) == 1
+      and ff.backfill.next_at - cf.t >= 60,
+      "backfill: its timeout is caught inside it — no LOGOUT, no new LOGIN, the live link untouched; it pauses ≥ 60 s")
 
 # --check, own session
 reset_state()
@@ -709,11 +724,15 @@ reads, cal_calls = [], []
 real_read = d._read_broker_bars
 d._read_broker_bars = lambda *a: (reads.append(a[0]), real_read(*a))[1]
 real_trading, real_in_session, real_open = twf_feed.trading, twf_feed.in_session, d._tw_session_open
+real_sopen = twf_feed.session_open
 CLOSED = {"v": True}
 d.is_tw_trading_day = lambda day, headers, timeout=20, max_retries=2: (cal_calls.append((day, timeout, max_retries)), CLOSED["v"])[1]
 SESS = {"trading": True, "session": True}
 twf_feed.trading = lambda t: SESS["trading"]
 twf_feed.in_session = lambda t: SESS["session"]
+SESS["open"] = "night"
+twf_feed.session_open = lambda t: (datetime(2026, 11, 24, 15, 0, tzinfo=TAIPEI) if SESS["open"] == "night"
+                                   else datetime(2026, 11, 24, 8, 45, tzinfo=TAIPEI))
 d._tw_session_open = lambda now: 0
 d._emit_sent = []
 from lib import events  # noqa: E402
@@ -774,6 +793,13 @@ check(source()["source"] == "president" and source()["reason"] == "lag",
 write_feed("touchance", range(20, 2, -1), raw_last="x")
 out = tail(["touchance", "president"])
 check(source()["reason"] == "lag", "A2 …an unreadable raw_last_label falls back to the rows' last bar")
+# audit P2: raw_last only in the night session; in the day session an empty-bar stream does not keep 達錢 "fresh"
+SESS["open"] = "day"
+write_feed("touchance", range(20, 2, -1), raw_last=0)
+out = tail(["touchance", "president"])
+check(source()["source"] == "president" and source()["reason"] == "lag",
+      "A2 P2: day session — raw_last_label fresh but no bar with volume for 3 min → lag (upstream cut while empty bars keep coming)", source())
+SESS["open"] = "night"
 CLOSED["v"] = True
 SESS["trading"] = False
 out = tail(["touchance", "president"])
@@ -966,6 +992,7 @@ check(book == [("touchance", "blave", "stale")] and source()["reason"] == "no_fi
 # restore
 d._read_broker_bars = real_read
 twf_feed.trading, twf_feed.in_session, d._tw_session_open = real_trading, real_in_session, real_open
+twf_feed.session_open = real_sopen
 
 # session open floor: the first minutes after the open are not lag
 t = datetime(2026, 11, 24, 8, 46, 20, tzinfo=TAIPEI).timestamp()
@@ -976,6 +1003,15 @@ check(d._tw_session_open(t) == datetime(2026, 11, 24, 8, 45, tzinfo=TAIPEI).time
 bars_old = pd.DataFrame({"Close": [100.0]}, index=pd.DatetimeIndex([pd.Timestamp(t - 36000, unit="s")]))   # 10 hours before
 check(not d._tw_feed_lag(bars_old, t), "A2 at 08:46:20 the last night bar is old, but nothing can be newer than the 08:45 open: not lag")
 check(d._tw_feed_lag(bars_old, t + 120), "A2 …two minutes later with still nothing: lag")
+so_ = twf_feed.session_open
+check(so_(datetime(2026, 11, 25, 5, 3, tzinfo=TAIPEI)) == datetime(2026, 11, 24, 15, 0, tzinfo=TAIPEI)
+      and so_(datetime(2026, 11, 25, 5, 10, tzinfo=TAIPEI)) is None and so_(datetime(2026, 11, 24, 13, 48, tzinfo=TAIPEI)) == datetime(2026, 11, 24, 8, 45, tzinfo=TAIPEI)
+      and tq.session_of(datetime(2026, 11, 24, 16, 30, tzinfo=UTC)) == "20261124N"
+      and d._tw_session_open(datetime(2026, 11, 25, 5, 3, tzinfo=TAIPEI).timestamp()) == datetime(2026, 11, 24, 15, 0, tzinfo=TAIPEI).timestamp(),
+      "P2: one session cut (twf_feed.session_open) behind the book labels, the lag floor and the holiday lookup; 05:03 is the night before")
+src_d = open(os.path.join(ROOT, "lib", "data.py"), encoding="utf-8").read()
+check("(5, 6)" not in src_d and "twf_feed.session_open" in src_d and "twf_feed.session_open" in open(os.path.join(ROOT, "lib", "touchance_quote.py"), encoding="utf-8").read(),
+      "P2: no second copy of the night-belongs-to-yesterday cut left in lib/data")
 check(d._LABEL_OVERLAP_MIN == 10 and d._LABEL_MATCH_MIN == 0.60 and d._TOUCHANCE_LAG_S == d._PRESIDENT_BARS_MAX_AGE_S == 90,
       "A2 thresholds: 10 bars, 60 %, lag 90 s = the 90 s tr.quote.why.stale says")
 
