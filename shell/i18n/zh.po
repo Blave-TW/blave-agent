@@ -13292,6 +13292,10 @@ msgstr "補了 {start}–{end}，跟原本不同的照樣補進去了。"
 msgid "priv.c.feat.16"
 msgstr "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值"
 
+# 設定 › 隱私「用了哪些功能」第 17 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
+msgid "priv.c.feat.17"
+msgstr "側欄資料夾：AI 幫你分資料夾時，記結果類別，不含名稱"
+
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
 msgid "ud.back"
 msgstr "上一步"

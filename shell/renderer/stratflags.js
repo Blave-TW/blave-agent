@@ -7,7 +7,8 @@
    雲端 tab 讀寫帳號上的 strat_order / strat_flags(= 網頁工作頁那一份;api /cloud/prefs,trade.js envPaintSide 掛列)。
    順序 / 旗標是偏好不是資料:寫失敗不回滾、不彈錯,本 session 靠記憶體值維持。 */
 const SF = { order: [], flags: {}, groups: { v: 1, folders: [], map: {} }, coll: { local: [], cloud: [] }, ready: null, dragActive: false, dragPointer: null, justDragged: false, waiters: [], timer: null, dirty: new Set(),
-  popWrap: null, popReturn: null, popX: null, popStore: null, popJustClosed: null };
+  popWrap: null, popReturn: null, popX: null, popStore: null, popJustClosed: null,
+  groupsRev: 0 };   // 資料夾每改一次 +1:agent 寫入的那幾百毫秒裡用戶又動了,就不收主行程推來的整包(sgAgentPush)
 const SF_COLORS = { 1: "side.flagC1", 2: "side.flagC2", 3: "side.flagC3" };
 const SF_SAVE_MS = 300;   // Alt+↑/↓ 連發只寫最後一次(同 web 的 trailing debounce)
 
@@ -75,21 +76,24 @@ function sfFlushWaiters() {
 function sfSave(key) {
   SF.dirty.add(key);
   clearTimeout(SF.timer);
-  SF.timer = setTimeout(() => {
-    const w = {};
-    if (SF.dirty.has("order")) w.stratOrder = SF.order;
-    if (SF.dirty.has("flags")) w.stratFlags = SF.flags;
-    if (SF.dirty.has("groups")) w.stratGroups = SF.groups;
-    if (SF.dirty.has("coll")) w.stratGroupsCollapsed = SF.coll;
-    SF.dirty.clear();
-    window.blave.stratPrefsSet(w).catch(() => {});
-  }, SF_SAVE_MS);
+  SF.timer = setTimeout(sfFlush, SF_SAVE_MS);
+}
+function sfFlush() {
+  clearTimeout(SF.timer); SF.timer = null;
+  const w = {};
+  if (SF.dirty.has("order")) w.stratOrder = SF.order;
+  if (SF.dirty.has("flags")) w.stratFlags = SF.flags;
+  if (SF.dirty.has("groups")) w.stratGroups = SF.groups;
+  if (SF.dirty.has("coll")) w.stratGroupsCollapsed = SF.coll;
+  SF.dirty.clear();
+  if (!Object.keys(w).length) return Promise.resolve();
+  return window.blave.stratPrefsSet(w).catch(() => {});
 }
 // 刪除成功順手清掉該名字的項(殘鍵無害,但別留垃圾)
 function sfForget(name) {
   if (SF.order.indexOf(name) >= 0) { SF.order = SF.order.filter((n) => n !== name); sfSave("order"); }
   if (name in SF.flags) { delete SF.flags[name]; sfSave("flags"); }
-  if (name in SF.groups.map) { const m = { ...SF.groups.map }; delete m[name]; SF.groups = { ...SF.groups, map: m }; sfSave("groups"); }
+  if (name in SF.groups.map) { const m = { ...SF.groups.map }; delete m[name]; SF.groups = { ...SF.groups, map: m }; SF.groupsRev++; sfSave("groups"); }
 }
 
 const SF_LOCAL = {
@@ -102,13 +106,13 @@ const SF_LOCAL = {
   env: "local",
   last: [],   // 上一次畫的清單(已套序),資料夾操作原地重排用
   groups: () => SF.groups,
-  setGroups(g) { SF.groups = g; sfSave("groups"); },
+  setGroups(g) { SF.groups = g; SF.groupsRev++; sfSave("groups"); },
 };
 
 /* ── 雲端 tab:api 狀態信封的 strat_order / strat_flags 上面疊一層記憶體覆蓋(SFC.over)。
    本機剛改的值在寫回成功、而且主行程那份信封已經換上(值相同,或之後又抓過一次)之前都以覆蓋為準——
    否則下一次重畫會讀到舊信封、旗標跳回去。寫失敗 / 舊 api 不收:覆蓋留到換帳號為止(fail-soft)。 */
-const SFC = { epoch: undefined, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false };
+const SFC = { epoch: undefined, over: {}, syncedAt: {}, cur: { order: [], flags: {}, groups: { v: 1, folders: [], map: {} } }, names: null, dirty: new Set(), timer: null, held: false, groupsRev: 0 };
 const SFC_KEYS = { order: "strat_order", flags: "strat_flags", groups: "strat_groups" };
 function sfCloudPrefs(snap) {
   const ep = snap ? snap.epoch : undefined;
@@ -140,29 +144,31 @@ function sfCloudTrim(k, v) {
   const names = SFC.names, keep = (o) => Object.fromEntries(Object.entries(o).filter(([n]) => !names || names.has(n)).slice(0, 200));
   return k === "groups" ? { v: 1, folders: v.folders, map: keep(v.map) } : keep(v);
 }
+// 回 promise:resolve 成主行程的回覆(沒送或換了人 = null),agent 寫入前的 begin 要等它
 function sfCloudFlush(retry) {
   const p = { epoch: SFC.epoch }, sent = {}, ep = SFC.epoch;
   // 清單讀不全、歸屬超過 200 筆:截斷會吃掉真的歸屬,這包不送資料夾,留著等下一次寫入(那時清單齊了才修剪)
   const held = !SFC.names && SFC.dirty.has("groups") && Object.keys(SFC.over.groups.map || {}).length > 200;
   SFC.dirty.forEach((k) => { if (held && k === "groups") return; sent[k] = SFC.over[k]; p[SFC_KEYS[k]] = sfCloudTrim(k, SFC.over[k]); });
   SFC.dirty.clear(); if (held) SFC.dirty.add("groups");
-  if (!Object.keys(sent).length) return;
-  Promise.resolve(window.blave.cloudStratPrefsSet(p)).then((r) => {
-    if (!r || ep !== SFC.epoch) return;
+  if (!Object.keys(sent).length) return Promise.resolve(null);
+  return Promise.resolve(window.blave.cloudStratPrefsSet(p)).then((r) => {
+    if (!r || ep !== SFC.epoch) return null;
     const live = Object.keys(sent).filter((k) => SFC.over[k] === sent[k]);   // 送出之後又改過的鍵換了新物件、下一包已排好:不放手、不補送
     // groupsOff = 舊 api 收了順序／旗標、丟掉資料夾:資料夾不標已同步,否則下一輪輪詢會把覆蓋清掉、資料夾消失
-    if (r.ok === true) { live.forEach((k) => { if (!(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return; }
-    if (retry || (r.code !== "RATE_LIMITED" && r.code !== "FAIL") || !live.length) return;
+    if (r.ok === true) { live.forEach((k) => { if (!(k === "groups" && r.groupsOff)) SFC.syncedAt[k] = Date.now(); }); return r; }
+    if (retry || (r.code !== "RATE_LIMITED" && r.code !== "FAIL") || !live.length) return r;
     const pending = SFC.dirty.size > 0;   // 已有一包排著:併進去,不把它延後
     live.forEach((k) => SFC.dirty.add(k));
     if (!pending) sfCloudArm(SF_RETRY_MS, true);
-  }, () => {});
+    return r;
+  }, () => null);
 }
 function sfCloudForget(name) {
   const c = SFC.cur;
   if (c.order.indexOf(name) >= 0) { SFC.over.order = c.order = c.order.filter((n) => n !== name); sfCloudSave("order"); }
   if (name in c.flags) { const f = { ...c.flags }; delete f[name]; SFC.over.flags = c.flags = f; sfCloudSave("flags"); }
-  if (name in c.groups.map) { const m = { ...c.groups.map }; delete m[name]; SFC.over.groups = c.groups = { ...c.groups, map: m }; sfCloudSave("groups"); }
+  if (name in c.groups.map) { const m = { ...c.groups.map }; delete m[name]; SFC.over.groups = c.groups = { ...c.groups, map: m }; SFC.groupsRev++; sfCloudSave("groups"); }
 }
 const SF_CLOUD = {
   box: () => $("strat-list-cloud"),
@@ -174,7 +180,7 @@ const SF_CLOUD = {
   env: "cloud",
   last: [],
   groups: () => SFC.cur.groups,
-  setGroups(g) { SFC.over.groups = SFC.cur.groups = g; sfCloudSave("groups"); },
+  setGroups(g) { SFC.over.groups = SFC.cur.groups = g; SFC.groupsRev++; sfCloudSave("groups"); },
 };
 /* envPaintSide 整個清單重建之前問一次:拖拉中或資料夾編輯列開著 → 不建(會殺掉進行中的拖拉／編輯列),結束補畫一次;面板開在雲端列上 → 先收(錨點會失效) */
 function sfCloudHold(repaint) {
@@ -185,6 +191,44 @@ function sfCloudHold(repaint) {
   if (SF.popStore === SF_CLOUD) sfPopClose(false);
   return false;
 }
+
+/* ── agent 改資料夾(spec agent-strat-folders §4.3;主行程 stratagent.js):寫入前問 begin、寫完推 push。
+   畫面只做「先送出排著的修改、記下修改計數」與「計數沒變才收整包」,不套用動作 ── */
+const SG_AGENT = { local: null, cloud: null };   // begin 那一刻的修改計數
+async function sgAgentBegin(env) {
+  if (env === "cloud") {
+    // 資料夾有還沒送出的(含清單讀不全被 held 住的):用戶那包先走,這次回 busy、agent 重送
+    if (SFC.dirty.has("groups")) return { ok: false };
+    clearTimeout(SFC.timer); SFC.timer = null;   // 429／連不上之後排著的補送:等 agent 寫完才送會把它蓋掉
+    if (SFC.dirty.size) { const r = await sfCloudFlush(false); if (!r || r.ok !== true) return { ok: false }; }
+    SG_AGENT.cloud = SFC.groupsRev;
+    return { ok: true };
+  }
+  await sfFlush();
+  SG_AGENT.local = SF.groupsRev;
+  return { ok: true };
+}
+function sgAgentPush(env, groups) {
+  if (env === "cloud") {
+    if (SG_AGENT.cloud === null || SFC.groupsRev !== SG_AGENT.cloud || SFC.dirty.has("groups")) return { applied: false };
+    SG_AGENT.cloud = null;
+    // 覆蓋層一拿掉就照 api 回的畫;主行程的 cloud-state 可能比這則先到,那次重畫時覆蓋層還在,這裡再畫一次(envPaintSide 會叫 sfCloudPrefs)
+    delete SFC.over.groups; delete SFC.syncedAt.groups;
+    if (typeof ENV !== "undefined") { if (ENV.sig) ENV.sig.side = null; ENV.cloudDirty = true; }
+    if (typeof trPollSoon === "function") trPollSoon(0);
+    return { applied: true };
+  }
+  if (SG_AGENT.local === null || SF.groupsRev !== SG_AGENT.local || SF.dirty.has("groups") || !groups || !Array.isArray(groups.folders)) return { applied: false };
+  SG_AGENT.local = null;
+  SF.groups = groups;
+  if ($("strat-list").querySelector(".strat-wrap")) stratRefresh(false);   // stratRefresh 先等 sfBeforeRebuild:拖拉中、編輯列開著就等結束再畫
+  return { applied: true };
+}
+if (typeof window.blave.onSgAgent === "function") window.blave.onSgAgent(async (m) => {
+  let r;
+  try { r = m.kind === "begin" ? await sgAgentBegin(m.env) : sgAgentPush(m.env, m.groups); } catch (_) { r = { ok: false, applied: false }; }
+  window.blave.sgAgentReply(m.id, r).catch(() => {});
+});
 
 /* ── 列上的旗標 meta:掛 / 換 / 移除只改 dataset + title + aria,不重建列(本機列與雲端列共用)。
    title 無旗標時 = tipName(全名＋資料夾代號,app.js stratTip);有旗標時「全名 — 旗標：色名」、accessible name「全名，旗標：色名」(色永遠不是唯一管道) */

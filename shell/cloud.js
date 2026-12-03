@@ -425,6 +425,31 @@ function createCloudHost(opts) {
     return groupsOff ? { ok: true, code: "OK", groupsOff: true } : { ok: true, code: "OK" };
   }
 
+  /* agent 分資料夾(spec agent-strat-folders §4.3 雲端視角):動作交給 api 套用(_apply_strat_group_ops,跟機器端點同一把鎖)。
+     body 只帶憑證與兩個動作欄:夾了認得的欄位,舊 api 會回 200、悄悄丟掉動作。回應沒有 strat_groups、或舊 api 的 BAD_CURRENCY 都是 API_TOO_OLD,
+     而且不設 groupsPrefsOff——那會連用戶手動拖資料夾都關到換帳號。deadline 過了就不送(主行程的總時限),送出時把剩下的時間當逾時 */
+  async function sendGroupOps(ops, known, deadline) {
+    let c = null; try { c = opts.getCreds(); } catch (_) { /* Keychain 讀不到:當成沒登入 */ }
+    const tok = c && c.token ? c.token : null;
+    if (!tok || !c.appSecret || (owner !== null && owner !== whoOf(c))) return { ok: false, code: "NO_LOGIN" };
+    if (groupsPrefsOff === whoOf(c) || stratPrefsOff === whoOf(c)) return { ok: false, code: "API_TOO_OLD" };
+    const ms = typeof deadline === "number" ? deadline - now() : 20000;
+    if (ms <= 0) return { ok: false, code: "TIMEOUT" };
+    let res = null;
+    try { res = await opts.post(opts.apiBase + PREFS_ENDPOINT, { token: tok, app_secret: c.appSecret, strat_groups_ops: ops, ...(known ? { strat_groups_known: known } : {}) }, { timeout: ms }); } catch (_) { /* 連不上 */ }
+    let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
+    if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
+    if (!res) return { ok: false, code: "FAIL" };
+    const got = res.body && typeof res.body === "object" ? res.body : {};
+    if (res.status === 400 && got.error_code === "BAD_CURRENCY") return { ok: false, code: "API_TOO_OLD" };
+    if (res.status !== 200) return { ok: false, status: res.status, error_code: typeof got.error_code === "string" ? got.error_code : null };
+    if (!got.strat_groups || typeof got.strat_groups !== "object" || Array.isArray(got.strat_groups)) return { ok: false, code: "API_TOO_OLD" };
+    const groups = prefGroups(got.strat_groups);
+    gen++;   // 在途的狀態請求帶的是寫之前的資料夾
+    if (snap && snap.code === "OK") { snap = { ...snap, strat_groups: groups }; emit(); }
+    return { ok: true, strat_groups: groups };
+  }
+
   const summaryKey = (s) => [s.code, s.transient, s.machine && s.machine.state, s.alive, s.stale,
     s.report && s.report.halt && s.report.halt.halted, s.report && s.report.reconciler && s.report.reconciler.alive, (s.strategies || []).length,
     // 版本也要推:看這台電腦時畫面 60 秒才問一次,「關於」那一行要跟上主機回報的版本
@@ -602,6 +627,12 @@ function createCloudHost(opts) {
        回 { ok, code: "OK" | "BAD" | "NO_LOGIN" | "UNSUPPORTED" | "RATE_LIMITED" | "REJECTED" | "FAIL", groupsOff? }——groupsOff = 寫入成功但 api 丟掉了資料夾,不可標資料夾已同步 */
     setStratPrefs(p) {
       const run = prefsChain.then(() => sendStratPrefs(p));
+      prefsChain = run.catch(() => {});
+      return run;
+    },
+    // agent 分資料夾(sendGroupOps):跟 setStratPrefs 排同一條,不跟畫面那包同時在路上
+    applyGroupOps(ops, known, deadline) {
+      const run = prefsChain.then(() => sendGroupOps(ops, known, deadline));
       prefsChain = run.catch(() => {});
       return run;
     },
