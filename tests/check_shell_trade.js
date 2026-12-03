@@ -2825,7 +2825,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         !!paintEv({ orders: [{ ...CAP, ts: now - 8 * 86400 }] }).some((n) => n.className === "pf-acts ev-fills")
         && !paintEv({ orders: [{ ...CAP, exchange: "paper" }], venues: { president: { credentials: true, pair: true, order: true, account: true } } }).some((n) => n.className === "pf-acts ev-fills")
         && (() => { const e = paintEv({ orders: [] }); return e.some((n) => n.className === "pf-state" && n.textContent === "tr.ov.evEmpty") && !e.some((n) => n.className === "ev-list"); })());
-      { const d0 = Math.floor(Date.now() / 1000), e2 = [{ ts: d0 - 60, symbol: "A", error: "x" }, { ts: d0 - 120, symbol: "B", error: "y" }, { ts: d0 - 86400 - 60, symbol: "C", error: "z" }];
+      /* d0 釘在台北當天 12:00:這條要 d0-60 與 d0-120 落在同一天、d0-86400-60 落在前一天。用真的現在時刻的話,
+         00:00–00:02 之間跑 d0-120 會跨到前一天、多分出一組而假紅;中午離兩邊的午夜都夠遠 */
+      { const d0 = Math.floor((Date.now() / 1000 + 8 * 3600) / 86400) * 86400 + 12 * 3600 - 8 * 3600, e2 = [{ ts: d0 - 60, symbol: "A", error: "x" }, { ts: d0 - 120, symbol: "B", error: "y" }, { ts: d0 - 86400 - 60, symbol: "C", error: "z" }];
         const ev = paintEv({ order_errors: e2 }), list = ev.find((n) => n.className === "ev-list"), groups = list ? list.kids.filter((k) => k.className === "ev-group") : [];
         ok("§1.2 DOM:.ev-list(role=region、aria-labelledby 指向 label 的 id)> 一天一組 .ev-group > .ev-day + .ev-row…;列只 append 到當天那組", !!list && list.attrs.role === "region" && list.attrs["aria-labelledby"] === "tr-ev-label"
           && ev.some((n) => n.className === "label" && n.id === "tr-ev-label") && groups.length === 2 && groups[0].kids[0].className === "ev-day" && groups[0].kids.filter((k) => k.className === "ev-row").length === 2
