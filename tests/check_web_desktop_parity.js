@@ -254,6 +254,7 @@ const KF_EXEMPT = {
   "fault.needCardPart": "同上",
   "fault.authInvalidPart": "同上(網頁沒有本機登入失效這張卡)",
   "fault.localAuthPart": "同上(網頁沒有本機 AI 登入這張卡)",
+  "fault.local403Part": "同上(網頁沒有本機 Claude 403 這張卡)",
 };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
