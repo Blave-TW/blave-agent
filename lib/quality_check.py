@@ -713,8 +713,8 @@ _DATA_INERT = frozenset({
     "FEED_TIMING", "TW_FLOWS", "TWSE_INDUSTRY_NAMES", "PUBLIC_SOURCE_EN", "TW_CLOSED_TYPES",
 })
 # Shipped lib modules that call Blave themselves (the report builders; paper_data's
-# USD rate). The test lists every lib module that reaches lib.data's Blave names.
-_LIB_REACHING_BLAVE = frozenset({"paper_data", "report_bricks", "report_templates"})
+# USD rate; collect's trading calendar). The test lists every lib module that reaches lib.data's Blave names.
+_LIB_REACHING_BLAVE = frozenset({"collect", "paper_data", "report_bricks", "report_templates"})
 _DYNAMIC_IMPORTS = {"__import__", "import_module", "exec", "eval"}
 
 

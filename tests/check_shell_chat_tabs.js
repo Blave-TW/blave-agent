@@ -72,7 +72,8 @@ const topNames = (src) => { const out = []; for (const m of src.matchAll(/^(?:le
     for (const n of topNames(read(f))) if (!(MOD_GLOBAL[f] && n in MOD_GLOBAL[f])) miss.push(f + ":" + n);
   ok("其他 renderer 檔的模組層 let／var 都歸類(沒有每輪狀態藏在全 app 一份裡)", miss.length === 0, miss);
   const appVars = topNames(app).filter((n) => /^var /m.test(app) && new RegExp("^var " + n + "\\b", "m").test(app));
-  ok("app.js 的 var 也在清單(GLOBAL_OK 或 UPD 欄位表)", appVars.every((n) => n in GLOBAL_OK || n === "UPD" || /^UP|^CS_BOOTED$|^INSTALL_ID|^AWAKE$|^THEME$/.test(n)), appVars);
+  // AS_ST(0.1.70):設定 › 一般的開機自動開啟,系統登入項目的實際狀態,整台電腦一份、不分分頁(同 AWAKE 用 var:setCat 可能先叫到)
+  ok("app.js 的 var 也在清單(GLOBAL_OK 或 UPD 欄位表)", appVars.every((n) => n in GLOBAL_OK || n === "UPD" || /^UP|^CS_BOOTED$|^INSTALL_ID|^AWAKE$|^AS_ST$|^THEME$/.test(n)), appVars);
   const fbad = [];
   for (const [O, f] of Object.entries(OBJ_FILE)) {
     const src = read(f), m = src.match(new RegExp("^(?:const|let|var) " + O + " = \\{", "m"));

@@ -82,6 +82,10 @@ EXEMPT_CATEGORIES = {
 }
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
+    ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
+    ('lib/collect.py', '_read_runs', 'p', 'helper', "the open read_retry wraps (_append_run: userdata/<id>/runs.jsonl)"),
+    ('lib/collect.py', '_read_regular', 'path', 'failclosed',
+     "a collection script or its draft (collect.py, draft.json), written by enable / draft and never swapped under a run; a failed read refuses that command and it is run again"),
     ('lib/userdata.py', '_read_text', 'p', 'helper', "the open read_retry wraps (userdata/<id>/rows.jsonl)"),
     ('lib/userdata.py', '_read_bytes', 'full', 'failclosed',
      "an app-written file or the agent's map under tmp/inbound/, read once into memory (hashed and parsed from the same bytes); a failed read refuses the check and it is run again"),
@@ -813,6 +817,33 @@ try:
             check(f"③b {label}, {case}: the file is left exactly as it was ({type(err).__name__ if err else 'no raise'})",
                   after == content, (after[:120], err))
     guard.trip_halt = real_trip
+    # ── ③b lib.collect: runs.jsonl is a read-modify-write, .env feeds the secret-echo guard ──
+    from lib import collect as lcol, userdata as lud  # noqa: E402
+    lud.ROOT = type(lud.ROOT)(WS)
+    dd = type(lud.ROOT)(os.path.join(WS, "userdata", "ud_rr000001"))
+    runs0 = "\n".join(json.dumps({"started_at": i}) for i in range(1, 6)) + "\n"
+    rp = put("userdata/ud_rr000001/runs.jsonl", runs0)
+    out, err, hits, sl = run(rp, 1, lambda: lcol._append_run(dd, {"started_at": 6}))
+    with real_open(rp) as f:
+        after = f.read()
+    check3("③b lib.collect._append_run, one PermissionError: waits it out and appends after the five old runs",
+           err is None and after == runs0 + json.dumps({"started_at": 6}, separators=(",", ":")) + "\n", (after[-80:], err))
+    rp = put("userdata/ud_rr000001/runs.jsonl", runs0)
+    out, err, hits, sl = run(rp, 99, lambda: lcol._append_run(dd, {"started_at": 7}))
+    with real_open(rp) as f:
+        after = f.read()
+    check("③b lib.collect._append_run, retries used up: the history is left exactly as it was", after == runs0, (after[-80:], err))
+    ep = put(".env", "DATA_X_KEY=abcdefghijklmnop\n")
+    out, err, hits, sl = run(ep, 1, lcol._env_values)
+    check3("③b lib.collect._env_values, one PermissionError: waits it out, the key is still in the refusal list",
+           err is None and "abcdefghijklmnop" in out, (out, err))
+    out, err, hits, sl = run(ep, 99, lcol._env_values)
+    check("③b lib.collect._env_values, retries used up: raises (fail closed), never an empty list", isinstance(err, PermissionError), (out, err))
+    os.remove(ep)
+    check("③b lib.collect._env_values, no .env: an empty list", lcol._env_values() == [])
+    rp = put("userdata/ud_rr000001/runs.jsonl", json.dumps({"started_at": 1795499100}) + "\n")
+    out, err, hits, sl = run(rp, 1, lambda: cl._collect_last_ref("ud_rr000001", {"confirmed_at": "2026-01-01T00:00:00+08:00"}))
+    check3("③ command_listener._collect_last_ref, one PermissionError: the last run's start, not the confirm time", out == 1795499100, (out, err))
     for label, fn in (("portfolio._record_order_error", lambda: portfolio._record_order_error("BTCUSDT", "okx", "boom")),
                       ("command_listener._record_manual_close_row", lambda: cl._record_manual_close_row(["TX"]))):
         rows0 = json.dumps([{"ts": "t", "symbol": "ETHUSDT", "error": "old"}])

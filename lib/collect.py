@@ -52,7 +52,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, quote_plus, urlencode, urljoin, urlsplit
 
 import lib.userdata as U
-from lib.winreplace import atomic_replace
+from lib.winreplace import atomic_replace, read_retry
 
 TZ = "Asia/Taipei"
 DRAFT_RE = re.compile(r"^cd_[a-z0-9]{12}$")
@@ -208,13 +208,26 @@ def _read_regular(path, cap):
     return b
 
 
+def _read_env():
+    with open(U.ROOT / ".env", encoding="utf-8") as f:
+        return f.read(1024 * 1024)
+
+
+def _env_text():
+    """The workspace .env ('' when there is none). command_listener replaces it: a Windows PermissionError
+    mid-swap waits the window out (read_retry); still unreadable → OSError."""
+    try:
+        return read_retry(_read_env)
+    except FileNotFoundError:
+        return ""
+
+
 def _env_keys():
     """DATA_ keys in the workspace .env → {name: value}. Read here (the parent) only; the child never
     sees them."""
     out = {}
     try:
-        with open(U.ROOT / ".env", encoding="utf-8") as f:
-            lines = f.read(1024 * 1024).splitlines()
+        lines = _env_text().splitlines()
     except OSError:
         return out
     for line in lines:
@@ -231,13 +244,10 @@ def _env_keys():
 def _env_values():
     """Every value in the workspace .env (any name: exchange keys too; not *_PATH / *_URL), 12 characters or longer, with their URL-encoded
     forms — a request holding one is refused (稽核複審 P1, the parent's own layer: a script that read .env some other
-    way still cannot have Blave carry it out)."""
+    way still cannot have Blave carry it out). .env still unreadable after the retries → OSError: the caller fails the
+    run rather than send with an empty list."""
     out = set()
-    try:
-        with open(U.ROOT / ".env", encoding="utf-8") as f:
-            lines = f.read(1024 * 1024).splitlines()
-    except OSError:
-        return []
+    lines = _env_text().splitlines()
     for line in lines:
         k, sep, v = line.strip().partition("=")
         v = v.strip().strip("'\"")
@@ -1200,7 +1210,11 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
         res["err"] = "requests() returned no request"
         return res
     prepared, blocked, missing = [], None, set()
-    env_out = _env_values()
+    try:
+        env_out = _env_values()
+    except OSError:
+        res["err"] = ".env could not be read"
+        return res
     for i, r in enumerate(reqs):
         if i >= MAX_REQUESTS:
             blocked = blocked or f"more than {MAX_REQUESTS} requests"
@@ -1608,12 +1622,21 @@ class _RunLock:
             self.fd = None
 
 
+def _read_runs(p):
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
 def _append_run(dd, rec):
+    """Append one record, keeping the last RUNS_KEEP. runs.jsonl is replaced on every run and read by the app:
+    a Windows PermissionError waits it out; still unreadable → this record is dropped, never the history."""
     p = dd / "runs.jsonl"
     try:
-        lines = [x for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-    except OSError:
+        lines = [x for x in read_retry(_read_runs, p).splitlines() if x.strip()]
+    except FileNotFoundError:
         lines = []
+    except OSError:
+        return
     lines.append(json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
     _write_text(p, "\n".join(lines[-RUNS_KEEP:]) + "\n")
 
@@ -1709,11 +1732,10 @@ def run(data_id, trigger="sched"):
 def _blave_headers():
     env = {}
     try:
-        with open(U.ROOT / ".env", encoding="utf-8") as f:
-            for line in f.read(1024 * 1024).splitlines():
-                k, sep, v = line.strip().partition("=")
-                if sep and k.strip() in ("blave_api_key", "blave_secret_key"):
-                    env[k.strip()] = v.strip().strip("'\"")
+        for line in _env_text().splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k.strip() in ("blave_api_key", "blave_secret_key"):
+                env[k.strip()] = v.strip().strip("'\"")
     except OSError:
         pass
     return {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}

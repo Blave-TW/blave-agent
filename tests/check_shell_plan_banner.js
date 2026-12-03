@@ -377,7 +377,7 @@ const settle = () => new Promise((r) => setTimeout(r, 5));
     else { const api = fs.readFileSync(apiPy, "utf8"), tup = (l) => "(" + l.map((v) => '"' + v + '"').join(", ") + (l.length === 1 ? "," : "") + ")", P = T.EVENTS.pbn_shown;
       ok("api desktop_telemetry:EVENTS 有 pbn_shown／pbn_click／pbn_close(prop = kind、同一份值、不是 once),EXTRA_PROPS 有 stage／level／action——api 還沒上就紅,出貨順序 api 先",
         ["pbn_shown", "pbn_click", "pbn_close"].every((e) => api.includes('"' + e + '": {"props": {"kind": ' + tup(P.kind) + '}, "once": False}') && api.includes('"' + e + '": {"stage": ' + tup(P.stage) + ', "level": ' + tup(P.level) + ', "action": ' + tup(P.action) + "}")));
-      ok("api desktop_telemetry:plan_box 的 from 收 banner", /"plan_box": \{"props": \{"from": \([^)]*"banner"\)/.test(api)); } }
+      ok("api desktop_telemetry:plan_box 的 from 收 banner(tuple 裡任何位置;0.1.70 後面接了資料頁的 ud)", /"plan_box": \{"props": \{"from": \([^)]*"banner"[,)]/.test(api)); } }
 
   console.log(red ? "\n" + red + " 紅" : "\nALL PASS");
   process.exit(red ? 1 : 0);

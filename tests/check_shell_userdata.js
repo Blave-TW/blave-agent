@@ -18,23 +18,19 @@ const STRATS = [{ name: "boom", displayName: "景氣動能", dir: path.join(SDIR
 STRATS.forEach((s) => fs.mkdirSync(s.dir, { recursive: true }));
 let TRADING = { live: false, amounts: {} };
 const NOW = Date.parse("2026-12-03T02:00:00Z");   // 台北 12-03 10:00
-/* 時鐘兩邊都是 NOW:外殼這半用 now 注入,python 那半(建立時間、known_at、「今天」)由這支包裝把 lib.userdata._now 換成 NOW 再跑
-   userdata.js 交的 -I -c 原碼。沒有這層,python 用真實時鐘,過了 12-03 建立日與寫入時刻就跟外殼的「今天」對不上。只在 POSIX 用 shebang */
-const PYCLK = path.join(fs.mkdtempSync(path.join(process.env.SCRATCHPAD || os.tmpdir(), "blave-udclk-")), "python");
-fs.writeFileSync(PYCLK, `#!${PY} -I
-import sys
-from datetime import datetime
-assert sys.argv[1:3] == ["-I", "-c"], sys.argv
-code = sys.argv[3]
-sys.argv = ["-c"] + sys.argv[4:]
-sys.path.insert(0, sys.argv[1])
-import lib.userdata as U
-U._now = lambda tz: datetime.fromtimestamp(${NOW / 1000}, U._zone(tz)).replace(microsecond=0)
-exec(compile(code, "<string>", "exec"), {"__name__": "__main__"})
-`, { mode: 0o755 });
+/* 時鐘兩邊都是 NOW:外殼這半用 now 注入,python 那半(建立時間、known_at、「今天」)經 spawnFn 在 userdata.js 交的 -I -c 原碼前面
+   加一段,把 lib.userdata._now 換成 NOW。沒有這層,python 用真實時鐘,過了 12-03 建立日與寫入時刻就跟外殼的「今天」對不上。
+   直接改參數、不包一支直譯器檔:Mac 與 Windows 一樣跑 */
+const { spawn } = require("child_process");
+const CLOCK = "import sys; sys.path.insert(0, sys.argv[1]); import lib.userdata as _U; from datetime import datetime as _dt\n"
+  + `_U._now = lambda tz: _dt.fromtimestamp(${NOW / 1000}, _U._zone(tz)).replace(microsecond=0)\n`;
+const clockSpawn = (cmd, args, o) => {
+  if (args[0] !== "-I" || args[1] !== "-c") throw new Error("userdata.js 的 python 起法變了:" + args.slice(0, 2).join(" "));
+  return spawn(cmd, [args[0], args[1], CLOCK + args[2], ...args.slice(3)], o);
+};
 // 開著的行為:跟 main.js 一樣由呼叫端交 extraEnv(USER_DATA_ENV);沒交的那份當對照(lib 回 NOT_OPEN)
-const ud = U.createUserData({ ws: WS, python: PYCLK, extraEnv: { BLAVE_USER_DATA: "1" }, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
-const udOff = U.createUserData({ ws: WS, python: PYCLK, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+const ud = U.createUserData({ ws: WS, python: PY, spawnFn: clockSpawn, extraEnv: { BLAVE_USER_DATA: "1" }, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+const udOff = U.createUserData({ ws: WS, python: PY, spawnFn: clockSpawn, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
 
 (async () => {
   // ---- 純邏輯 ----
@@ -187,7 +183,7 @@ const udOff = U.createUserData({ ws: WS, python: PYCLK, strategies: () => STRATS
   t("IPC:答案不再寫回 map(ud-answer 拿掉);ud_fill_reject 只記白名單裡的拒收代號", !/ud-answer|udAnswer/.test(main + pre)
     && /const UD_REJECT = \["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"\];/.test(main) && /if \(!r\.ok && UD_REJECT\.includes\(r\.error\)\)/.test(main));
 
-  fs.rmSync(WS, { recursive: true, force: true }); fs.rmSync(path.dirname(PYCLK), { recursive: true, force: true });
+  fs.rmSync(WS, { recursive: true, force: true });
   console.log(red ? `\n${red} FAILED` : "\nall ok");
   process.exit(red ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

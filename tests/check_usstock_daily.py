@@ -500,9 +500,10 @@ def t_workspace_deps():
     names = [p.split("==")[0] for p in pins]
     need = ["curl_cffi", "lxml", "peewee", "protobuf", "websockets", "beautifulsoup4", "multitasking",
             "platformdirs", "pytz", "yfinance"]
-    check(all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*", p) for p in pins) and len(pins) == 18
-          and all(n in names for n in need) and names[-1] == "yfinance",
-          "WORKSPACE_DEPS installs yfinance and the nine it pulls in, every one pinned, yfinance last (18 in all, certifi pinned directly since 0.1.37)")
+    check(all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][0-9A-Za-z.]*", p) for p in pins) and len(pins) == 19
+          and all(n in names for n in need) and names[-2] == "yfinance" and names[-1] == "pyzmq",
+          "WORKSPACE_DEPS installs yfinance and the nine it pulls in, every one pinned, yfinance last of that group "
+          "(19 in all: certifi pinned directly since 0.1.37; pyzmq for TOUCHANCE after it since 0.1.70, check_shell_touchance)")
 
 
 def main():

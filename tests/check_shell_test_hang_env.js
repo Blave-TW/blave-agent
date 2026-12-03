@@ -14,7 +14,7 @@ t("打包版:不帶", !(K in testHangEnv({ [K]: "600" }, true)));
 t("沒設:不帶", Object.keys(testHangEnv({}, false)).length === 0);
 t("格式不對:不帶", ["", "abc", "-5", "1;rm", "600 x"].every((v) => !(K in testHangEnv({ [K]: v }, false))));
 const calls = src.split("testHangEnv(").length - 1;
-t("只有定義與 tradeHost 兩處", calls === 2 && /tradeHost\(\) \{[\s\S]{0,900}extraEnv: testHangEnv\(process\.env, app\.isPackaged\)/.test(src));
+t("只有定義與 tradeHost 兩處(0.1.70 起 extraEnv 另併資料頁總開關 USER_DATA_ENV)", calls === 2 && /tradeHost\(\) \{[\s\S]{0,900}extraEnv: \{ \.\.\.testHangEnv\(process\.env, app\.isPackaged\), \.\.\.USER_DATA_ENV \}/.test(src));
 // daemon.js:extraEnv 進常駐程式的環境,沒給就是空的(其他呼叫端不變)
 const { createDaemonHost } = require(path.join(__dirname, "..", "shell", "daemon.js"));
 const spawned = [];

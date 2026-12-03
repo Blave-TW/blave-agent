@@ -10133,6 +10133,7 @@ _NON_PRICE_FETCHERS = frozenset({
     'fetch_open_interest_table', 'fetch_squeeze_momentum', 'fetch_stock_futures_ohlcv_symbols',
     'fetch_taker_intensity', 'fetch_top_trader_exposure', 'fetch_unusual_movement',
     'fetch_whale_hunter',
+    'fetch_userdata',   # the user's own data (資料頁): signal side only, never a trading price
     'fetch_tw_announcements_public', 'fetch_tw_breadth_public', 'fetch_tw_sector_breadth',
     'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost', 'fetch_twfutures_touchance_chips',
     'fetch_twfutures_institutional', 'fetch_twfutures_institutional_public',

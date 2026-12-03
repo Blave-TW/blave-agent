@@ -3553,9 +3553,9 @@ def _collect_jobs():
 
 def _collect_last_ref(data_id, doc):
     """When this job last started (runs.jsonl), else when it was confirmed — the catch-up's starting point."""
-    try:
-        with open(os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"), encoding="utf-8") as f:
-            lines = [l for l in f.read(1024 * 1024).splitlines() if l.strip()]
+    try:   # lib.collect replaces runs.jsonl on every run: read through the retry
+        raw = atomic_file.read_bytes(os.path.join(WORKSPACE, "userdata", data_id, "runs.jsonl"))
+        lines = [l for l in raw[:1024 * 1024].decode("utf-8").splitlines() if l.strip()]
         if lines:
             t = json.loads(lines[-1]).get("started_at")
             if isinstance(t, int) and not isinstance(t, bool) and t > 0:

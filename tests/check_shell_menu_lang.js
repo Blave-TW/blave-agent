@@ -50,6 +50,7 @@ function run(throwing) {
     sessionBoot: () => {},   // 0.1.52 app_crash unclean_exit 的 session 檔(tests/check_shell_telemetry_gaps.js 另外測)
     bgBootCheck: () => {}, bgBootQuietUntil: 0,   // 0.1.45 隱藏重開(tests/check_shell_update_restart.js 另外測)
     loginBootCheck: () => {},   // 0.1.70 開機自動開啟(tests/check_shell_autostart.js 另外測)
+    collect: null,   // 0.1.70 收集腳本:啟動時清 tmp/collect 的舊草稿(app.whenReady 之前還沒建,collect ? … : 0;tests/check_shell_collect.js 另外測)
     moveChecked: false, askMoveToApps: () => Promise.resolve(false),   // 0.1.10 搬到「應用程式」那一問(tests/check_shell_update_restart.js 另外測)
     // 0.1.17 聊天附件的七天清掃(shell/attach.js prune):啟動時清一次
     // 0.1.28 筆電／桌機偵測(shell/devicetype.js;tests/check_shell_devicetype.js 另外測):啟動時偵測一次、偵測完 track
