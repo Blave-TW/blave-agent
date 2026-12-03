@@ -4639,6 +4639,8 @@ function classifyFault(text, o) {
   // /login 是 CLI 互動模式的指令,在我們這裡不存在——原樣顯示等於叫用戶去按一顆沒有的鈕。
   // 自帶 API 金鑰:401/403 不是 CLI 登入、402 不是 Blave 餘額(creditFlow 會去畫 Blave 帳號卡)——要排在下面兩條之前
   if (cur === "apikey" && typeof akFault === "function") { const f = akFault(text, turnCap); if (f) return f; }
+  // 403 是 Claude 那邊拒絕(帳號、組織權限、地區都可能),不一定是沒登入;原文常帶「· Please run /login」尾巴,所以排在沒登入那條前面
+  if (cur === "claude" && /^(?:Failed to authenticate\. )?API Error: 403\b/.test(text || "")) return localAuthFault("claude", 403);
   if (cur === "claude" && /^Not logged in\b|Please run \/login/.test(text || "")) return localAuthFault("claude");
   const m = /^(?:Failed to authenticate\. )?API Error: (40[123])\b/.exec(text || "");
   if (!m) return null;
@@ -4649,7 +4651,7 @@ function classifyFault(text, o) {
   return { flow: "blave" };
 }
 
-function localAuthFault(kind) { return { flow: "local", kind }; }
+function localAuthFault(kind, status) { return { flow: "local", kind, ...(status ? { status } : {}) }; }
 
 // 分類過的錯誤畫完之後,引擎緊接著那句「這輪沒跑起來」就是重複,吞掉。
 let faultShown = false;
@@ -4763,23 +4765,23 @@ function resendState(card, okText) {
    原本去按另一家的「登入」會立刻顯示「登入沒有完成」,說了一件沒發生的事。 */
 let loginPending = null;
 
-function localLoginFlow(card, kind) {
-  const name = kind === "codex" ? "Codex" : "Claude Code";
+function localLoginFlow(card, kind, status) {
+  const name = kind === "codex" ? "Codex" : "Claude Code", k = status === 403 ? "fault.local403" : "fault.localAuth";
   const me = { card, kind, done: () => {
     const i = LOCAL_FAULTS.indexOf(me); if (i >= 0) LOCAL_FAULTS.splice(i, 1);
     card.set(sysLz(() => (resendState(card, () => t("login.ok", { name })))));
   } };
   LOCAL_FAULTS.push(me);
   const fault = (failed) => card.set(sysLz(() => ({
-    text: failed ? t("login.failed", { name }) : t(card.rec && card.rec.kf ? "fault.localAuthPart" : "fault.localAuth", { name }),
-    label: failed ? t("login.retry") : t("fault.localAuthBtn", { name }),
+    text: failed ? t("login.failed", { name }) : t(card.rec && card.rec.kf ? k + "Part" : k, { name }),
+    label: failed ? t("login.retry") : t(k + "Btn", { name }),
     sub: failed ? cmdLine(kind) : null, on: start })));
   async function start() {
     if (loginPending || oauthPending) return;
     loginPending = kind;
     // 「已在瀏覽器開啟」同連結畫面:登入行程 spawn 起來活過 1 秒才講(agentLoginRun);在那之前原句不動、鈕先換成取消
     const cancel = () => window.blave.cancelAgentLogin();
-    card.set(sysLz(() => ({ text: t(card.rec && card.rec.kf ? "fault.localAuthPart" : "fault.localAuth", { name }), label: t("login.cancel"), out: true, on: cancel })));
+    card.set(sysLz(() => ({ text: t(card.rec && card.rec.kf ? k + "Part" : k, { name }), label: t("login.cancel"), out: true, on: cancel })));
     let r;
     try { r = await agentLoginRun(kind, () => card.set(sysLz(() => ({ calm: true, text: t("login.opened", { name }), label: t("login.cancel"), out: true, on: cancel })))); }
     catch (_) { r = { ok: false, cancelled: false, busy: false, cantRun: false }; }   // 同 localLogin:例外不能讓鈕永遠是「取消等待」
@@ -5903,7 +5905,7 @@ function addFault(f, mk) {
   turnFaultEl = card.el;   // 回合沒做完時系統通知用這張卡的那一句(replyCueSend)
   card.rec = turnRec; turnRec.cards.push(card);
   turnOwn = f.cap ? "cap" : "card";   // 這一輪畫過既有專屬卡(faultPick 第 3 步;自帶金鑰的每輪上限卡另外記)
-  if (f.flow === "local") return localLoginFlow(card, f.kind);
+  if (f.flow === "local") return localLoginFlow(card, f.kind, f.status);
   if (f.flow === "blave") return blaveLoginFlow(card);
   if (f.flow === "credit") return creditFlow(card);
   // g.resend = 主鈕是〔再送一次〕(自帶金鑰那組):綁這張卡的記錄,那一輪沒有可送的就不出鈕
