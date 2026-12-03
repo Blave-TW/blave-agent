@@ -825,7 +825,8 @@ COM apartment and message pump; `--once` never starts it) runs `lib/capital_quot
 (`references/president-broker.md` › Quote feed): `rows` = `[ts, o, h, l, c, v]`, ts = UTC epoch of
 the minute's END, 2-day rolling window, plus `broker`, `source: ticks`, `conn`, `last_event_at`,
 `alias_month`. `lib/data` reads it on a 群益-bound machine's live tick (desktop and cloud; the
-daemon passes `BLAVE_TW_BROKER`), Blave first and the feed only for the minutes Blave lacks. Bars
+daemon passes `BLAVE_TW_BROKER`), Blave first and the feed only for the minutes Blave lacks, after the
+price-level and overlap checks (`references/twfutures.md` › *Live 1-minute tail*). Bars
 are built from trades (`OnNotifyTicksLONG` + the day's replay in `OnNotifyHistoryTicksLONG`,
 de-duplicated by `nDate`/`nPtr`/time), not from `OnNotifyLiveKLineData`: the trades give the
 closing auction the way the Blave cache has it. The quote thread never logs in and never calls

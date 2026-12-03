@@ -133,6 +133,8 @@ contextBridge.exposeInMainWorld("blave", {
   presidentStep: (name, o) => ipcRenderer.invoke("president-step", name, o || {}),
   // o = { close: true, requestId }:平倉後解除(close_then_unbind);沒帶 = 原本的直接解除
   presidentUnbind: (o) => ipcRenderer.invoke("president-unbind", o || {}),
+  // 達錢行情連接(touchance_local.js):check／start／stop;結果看回報的 touchance_connect
+  tcStep: (op) => ipcRenderer.invoke("tc-step", op),
   // 群益本機的憑證那一段(capital_local.js):拿得回來的只有代號、張數、到期日
   caplScan: () => ipcRenderer.invoke("capl-scan"),
   caplLocale: () => ipcRenderer.invoke("capl-locale"),

@@ -1,0 +1,663 @@
+"""達錢 TOUCHANCE 1-minute bars for the live tick, on the Windows desktop app only:
+the user's own TOUCHANCE (QuoteZMQService on this computer) answers the TXF series
+month's 1K history over ZMQ; this module turns it into
+state/touchance_bars_TXF_1m.json — the same one-way snapshot contract as the 統一 /
+群益 ones (lib/president_quote, lib/capital_quote), read first by
+lib/data._with_broker_tail. Quotes only: no order, no account read, no history
+backfill for backtests (references/touchance.md).
+
+Run as a script by runtime/touchance_local.py (this daemon's child, the workspace
+venv): no argument = the worker loop; --check = the connect modal's three checks once,
+one JSON line on stdout; --check --snapshot = the same checks read off the running
+worker's snapshot (no second session on the same TOUCHANCE).
+
+Conversion to the cache convention (lib/twf_feed), measured on Wei's Windows 12-03
+(spec touchance-live-tail §2.1): `Date` YYYYMMDD + `Time` unpadded HHMMSS are **UTC**
+and name the bar's **END** (4600 = 00:46 UTC = the 08:46 Taipei first day bar); the
+night session (07:01–21:00 UTC) never crosses a UTC midnight, so its `Date` is the
+UTC day it opened — neither the Taipei calendar day (統一 / 群益 use that) nor the
+trading day. Rows are converted by absolute time only; twf_feed.cache_rows drops the
+closing-match, settlement-day and out-of-series bars. Prices and volumes are strings
+of points and contracts, no divisor. The series month comes from
+president_contracts.series_contract (not TOUCHANCE's HOT alias), so the roll is
+Blave's own rule.
+
+Safety (spec §8): host 127.0.0.1 only, the SUB port from LOGIN checked by port_int,
+5 s send / receive timeouts with LINGER 0, JSON strings only (no object serialisation), every
+Request checked against ALLOWED before it is sent. SessionKey, ServiceKey and
+TOUCHANCE's raw replies never reach the snapshot, the status or the log.
+"""
+import os
+import sys
+
+# Before any other import, in the process itself (not when a test imports this file): the workspace folders come
+# off sys.path and only lib/ is reachable from the workspace, through lib/secret_imports.py (audit 2026-11-19 M1).
+# os is loaded at interpreter startup and runpy is imported only once the workspace is off sys.path.
+# Same block in lib/president_worker.py, lib/capital_worker.py, lib/sinopac_worker.py, lib/touchance_quote.py,
+# manager/reconciler.py, manager/flatten.py.
+if __name__ == "__main__" and not __package__:
+    _WS = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    _OWN = {os.path.normcase(os.path.realpath(d)) for d in (_WS, os.path.join(_WS, "lib"), os.path.join(_WS, "manager"))}
+    sys.path[:] = [p for p in sys.path if os.path.normcase(os.path.realpath(p or os.curdir)) not in _OWN]
+    import runpy
+    _imports = runpy.run_path(os.path.join(_WS, "lib", "secret_imports.py"))
+    _imports["install"](_WS, _imports["SCRIPT_SIBLINGS"])
+
+import json
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+if __package__ == "lib":  # never a same-named file elsewhere on sys.path
+    from lib import president_contracts as pc, twf_feed
+else:  # run as a script: lib/ is sys.path[0]
+    import president_contracts as pc
+    import twf_feed
+
+WORKSPACE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STATE = os.path.join(WORKSPACE, "state")
+CACHE = os.path.join(WORKSPACE, "cache")
+UTC = timezone.utc
+ROOT = "TXF"
+SYMBOL_ROOT = "TC.F.TWF.FITX"
+
+HOST = "127.0.0.1"
+REQ_PORT = 51237              # QuoteZMQService's REQ port (measured 12-03; whether it moves on restart is M5)
+# the fixed pair of TOUCHANCE's public sample TOUCHANCE/TCPY quote_sample.py — not a user credential
+APPID = "ZMQ"
+SERVICE_KEY = "8076c9867a372d2a9a814ae710c256e2"
+ALLOWED = frozenset({"LOGIN", "LOGOUT", "PONG", "QUERYINSTRUMENTINFO", "SUBQUOTE", "UNSUBQUOTE", "GETHISDATA"})
+
+REQ_TIMEOUT_MS = 5000
+LOGOUT_TIMEOUT_MS = 1000
+POLL_S = 10                   # 1K poll spacing (spec §4.5 time budget; M2 may change it)
+HEARTBEAT_S = 15              # snapshot re-stamped this often when no new row came
+GRACE_S = 3                   # a minute is taken as closed this long after its END (M2 may change it)
+PING_DEAD_S = 90              # no PING for this long = the link is down (M3 may change it)
+BACKOFF_S = (5, 10, 30, 60)
+PAGE_MAX = 60
+EMPTY_PAGES = 3
+EMPTY_WAIT_MS = 2000
+CHECK_HOURS = 26              # ③: the last closed session(s), at most ~1,100 bars
+MATCH_MIN_N = 200
+MATCH_OK = 0.98
+MATCH_SHIFT_MAX = 0.05
+NO_LIB_EXIT = 4               # = runtime/touchance_local.NO_LIB_EXIT: pyzmq missing, never restarted
+
+NOT_RUNNING = "TC_NOT_RUNNING"
+REFUSED = "TC_LOGIN_REFUSED"
+NO_QUOTE = "TC_NO_QUOTE"
+DOWN = "TC_DOWN"
+NO_LIB = "TC_NO_LIB"
+
+
+def _log(msg):
+    print(f"[touchance_quote] {msg}", flush=True)
+
+
+def snapshot_path(root=ROOT):
+    return os.path.join(STATE, f"touchance_bars_{root}_1m.json")
+
+
+class TcError(Exception):
+    """A step failed with one of the TC_* codes (the only thing that leaves this module)."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+class Timeout(Exception):
+    """The REQ socket got no reply within its timeout (the socket was rebuilt)."""
+
+
+def guard(req):
+    if req not in ALLOWED:
+        raise RuntimeError(f"refused: {req!r} is not an allowed TOUCHANCE request")
+
+
+def port_int(v):
+    """1–65535 as an int, surrounding blanks allowed; anything else (a host, a colon) raises."""
+    s = str(v).strip()
+    if not s.isdigit():
+        raise ValueError("bad port")
+    p = int(s)
+    if not 1 <= p <= 65535:
+        raise ValueError("port out of range")
+    return p
+
+
+def parse_reply(raw):
+    """TOUCHANCE puts a prefix in front of the JSON: everything before the first `{` goes."""
+    text = (raw if isinstance(raw, str) else bytes(raw).rstrip(b"\x00").decode("utf-8", "replace"))
+    i = text.find("{")
+    if i < 0:
+        raise ValueError("reply has no JSON")
+    d = json.loads(text[i:])
+    if not isinstance(d, dict):
+        raise ValueError("reply is not an object")
+    return d
+
+
+def label_end(rec):
+    """`Date` YYYYMMDD + `Time` unpadded HHMMSS (UTC, the bar's END) → aware UTC datetime; None when unreadable.
+    `Date` is the UTC day: never read it as the Taipei calendar day or the trading day."""
+    try:
+        d = str(rec.get("Date", "")).strip()
+        t = str(rec.get("Time", "")).strip()
+        if not (len(d) == 8 and d.isdigit() and t.isdigit() and len(t) <= 6):
+            return None
+        return datetime.strptime(d + t.zfill(6), "%Y%m%d%H%M%S").replace(tzinfo=UTC)
+    except (AttributeError, ValueError):
+        return None
+
+
+def symbol_for(productid):
+    y, m = pc.month_of(productid)
+    return f"{SYMBOL_ROOT}.{y:04d}{m:02d}"
+
+
+def utc_hour(t):
+    return t.astimezone(UTC).strftime("%Y%m%d%H")
+
+
+def to_cache_rows(records, productid, now):
+    """HisData records → sorted cache rows [ts_end_utc, o, h, l, c, v]: back to the START minute and through
+    twf_feed.cache_rows like 群益's LiveKBook; a bar is closed GRACE_S after its END."""
+    items = []
+    for rec in records or []:
+        end = label_end(rec) if isinstance(rec, dict) else None
+        if end is None:
+            continue
+        items.append((end - timedelta(minutes=1), rec.get("Open"), rec.get("High"), rec.get("Low"),
+                      rec.get("Close"), rec.get("Volume")))
+    return twf_feed.cache_rows(items, productid, now - timedelta(seconds=GRACE_S), 1)
+
+
+def build_snapshot(prev, new_rows, productid, now, conn, last_poll_ok_at, error=None):
+    prev = prev if isinstance(prev, dict) else {}
+    now_epoch = int(now.timestamp())
+    rows = twf_feed.merge_rows(prev.get("rows"), new_rows, now_epoch)
+    if error is None and conn != "subscribed":
+        error = DOWN
+    return {"root": ROOT, "broker": "touchance", "productid": productid, "source": "1k", "label": "end",
+            "written_at": int(time.time()), "ok": error is None, "error": error,
+            "earliest": rows[0][0] if rows else None, "latest": rows[-1][0] if rows else None,
+            "rows": rows, "conn": conn, "last_poll_ok_at": int(last_poll_ok_at) if last_poll_ok_at else None}
+
+
+def write_snapshot(snap, root=ROOT):
+    try:
+        twf_feed.atomic_write(snapshot_path(root), snap)
+    except OSError as e:
+        _log(f"snapshot write failed: {type(e).__name__}")
+    return snap
+
+
+def pause(reason, root=ROOT, conn=None):
+    """Outside the feed windows: re-stamp the last snapshot (rows, ok and error kept) with `paused`, whatever
+    state the link is in — the reader then says "market closed", never "feed down". `conn` (the link's state now)
+    lets the data page tell "connected, market closed" from "TOUCHANCE closed"."""
+    snap = twf_feed.read_json(snapshot_path(root)) or {
+        "root": root, "broker": "touchance", "productid": None, "source": "1k", "label": "end",
+        "ok": False, "error": None, "earliest": None, "latest": None, "rows": []}
+    snap["paused"] = reason
+    snap["written_at"] = int(time.time())
+    if conn is not None:
+        snap["conn"] = conn
+    return write_snapshot(snap, root)
+
+
+# ── the ZMQ link ───────────────────────────────────────────────────────────────
+
+class Client:
+    """One TOUCHANCE session: a REQ socket to REQ_PORT and, after LOGIN, a SUB socket to the SubPort it named.
+    `zmq` is the pyzmq module (tests hand in a fake). One thread only: ZMQ sockets do not cross threads."""
+
+    def __init__(self, zmq, ctx, clock=time.time, port=REQ_PORT):
+        self.zmq, self.ctx, self.clock = zmq, ctx, clock
+        self.port = port_int(port)
+        self.req = self.sub = None
+        self.key = None
+        self.last_ping = None
+        self._new_req()
+
+    def _new_req(self):
+        if self.req is not None:
+            self.req.close(linger=0)
+        s = self.ctx.socket(self.zmq.REQ)
+        s.setsockopt(self.zmq.RCVTIMEO, REQ_TIMEOUT_MS)
+        s.setsockopt(self.zmq.SNDTIMEO, REQ_TIMEOUT_MS)
+        s.setsockopt(self.zmq.LINGER, 0)
+        s.connect("tcp://%s:%d" % (HOST, self.port))
+        self.req = s
+
+    def call(self, obj, timeout_ms=None):
+        guard(obj.get("Request"))
+        if self.key and obj["Request"] != "LOGIN":
+            obj = dict(obj, SessionKey=self.key)
+        if timeout_ms is not None:
+            self.req.setsockopt(self.zmq.RCVTIMEO, timeout_ms)
+            self.req.setsockopt(self.zmq.SNDTIMEO, timeout_ms)
+        try:
+            self.req.send_string(json.dumps(obj))
+            return parse_reply(self.req.recv())
+        except self.zmq.Again:
+            self._new_req()   # a REQ socket that missed its reply is stuck in the wrong state
+            raise Timeout(obj["Request"])
+
+    def login(self):
+        """→ None, or raises TcError: no answer = TOUCHANCE not running; Success ≠ OK or a bad SubPort = refused."""
+        try:
+            d = self.call({"Request": "LOGIN", "Param": {"SystemName": APPID, "ServiceKey": SERVICE_KEY}})
+        except Timeout:
+            raise TcError(NOT_RUNNING)
+        except ValueError:
+            raise TcError(REFUSED)
+        if d.get("Success") != "OK" or not d.get("SessionKey"):
+            raise TcError(REFUSED)
+        try:
+            sub_port = port_int(d.get("SubPort"))
+        except ValueError:
+            raise TcError(REFUSED)
+        self.key = str(d["SessionKey"])
+        self.sub = self.ctx.socket(self.zmq.SUB)
+        self.sub.setsockopt(self.zmq.LINGER, 0)
+        self.sub.connect("tcp://%s:%d" % (HOST, sub_port))
+        self.sub.setsockopt_string(self.zmq.SUBSCRIBE, "")
+        self.last_ping = self.clock()
+
+    def drain(self, wait_ms=0):
+        """Every queued SUB message first (a PING answered with PONG at once), then wait up to wait_ms for one more.
+        Pushes other than PING are not used by this module."""
+        if self.sub is None:
+            return
+        end = self.clock() + wait_ms / 1000.0
+        while True:
+            if not self.sub.poll(max(0, int((end - self.clock()) * 1000))):
+                return   # the poll itself waited out what was left
+            try:
+                msg = parse_reply(self.sub.recv())
+            except ValueError:
+                continue
+            if msg.get("DataType") == "PING":
+                self.last_ping = self.clock()
+                self.call({"Request": "PONG", "ID": "TC"})
+
+    def close(self):
+        """LOGOUT first (best effort, short timeout), then both sockets: TOUCHANCE keeps no orphaned session."""
+        if self.key:
+            try:
+                self.call({"Request": "LOGOUT"}, timeout_ms=LOGOUT_TIMEOUT_MS)
+            except Exception:  # noqa: BLE001 — best effort
+                pass
+            self.key = None
+        for s in (self.req, self.sub):
+            if s is not None:
+                try:
+                    s.close(linger=0)
+                except Exception:  # noqa: BLE001
+                    pass
+        self.req = self.sub = None
+
+
+def _ok(d):
+    return d.get("Success", "OK") == "OK"
+
+
+def fetch(client, symbol, start, end, subscribe):
+    """1K records for [start, end] (UTC hour strings), paged by QryIndex; SUBQUOTE first when `subscribe`.
+    The SUB queue is drained between pages (PING answered mid-walk). Raises TcError(NO_QUOTE) on a refusal."""
+    if subscribe:
+        d = client.call({"Request": "SUBQUOTE", "Param": {"Symbol": symbol, "SubDataType": "1K",
+                                                        "StartTime": start, "EndTime": end}})
+        if not _ok(d):
+            raise TcError(NO_QUOTE)
+    rows, qry, seen, empty = [], "", set(), 0
+    for _ in range(PAGE_MAX):
+        client.drain()
+        d = client.call({"Request": "GETHISDATA", "Param": {"Symbol": symbol, "SubDataType": "1K", "StartTime": start,
+                                                          "EndTime": end, "QryIndex": qry}})
+        if not _ok(d):
+            raise TcError(NO_QUOTE)
+        page = d.get("HisData") or []
+        if not isinstance(page, list):
+            page = []
+        if not page:
+            if rows or empty >= EMPTY_PAGES:
+                break
+            empty += 1
+            client.drain(EMPTY_WAIT_MS)
+            continue
+        rows.extend(r for r in page if isinstance(r, dict))
+        nxt = str(page[-1].get("QryIndex", "")) if isinstance(page[-1], dict) else ""
+        if not nxt or nxt in seen:
+            break
+        seen.add(nxt)
+        qry = nxt
+    return rows
+
+
+# ── the worker loop ────────────────────────────────────────────────────────────
+
+class Feed:
+    """The link state machine (spec §4.4): out → logged in → subscribed; any failure closes the session (LOGOUT,
+    both sockets) and waits 5 → 10 → 30 → 60 s. Outside the feed windows the snapshot is only re-stamped
+    `paused` and nothing is polled; a held session keeps answering PING."""
+
+    def __init__(self, zmq, clock=time.time, now=lambda: datetime.now(UTC), log=_log):
+        self.zmq, self.clock, self.now, self.log = zmq, clock, now, log
+        self.ctx = zmq.Context()
+        self.client = None
+        self.state = "out"            # out | in | subscribed
+        self.error = None
+        self.retries = 0
+        self.next_try = 0.0
+        self.productid = None
+        self.sub_end = None           # the EndTime hour the current SUBQUOTE covers
+        self.last_poll_at = 0.0
+        self.last_poll_ok_at = None
+        self.written_at = 0.0
+        self.said = None
+
+    def _say(self, msg):
+        if msg != self.said:
+            self.log(msg)
+            self.said = msg
+
+    def _reset(self, code):
+        if self.client is not None:
+            self.client.close()
+        self.client, self.state, self.error = None, "out", code
+        self.sub_end = None
+        d = BACKOFF_S[min(self.retries, len(BACKOFF_S) - 1)]
+        self.retries += 1
+        self.next_try = self.clock() + d
+        self._say(f"link {code}, retry in {d}s")
+
+    def _login(self):
+        self.client = Client(self.zmq, self.ctx, self.clock)
+        try:
+            self.client.login()
+        except TcError as e:
+            self._reset(e.code)
+            return
+        self.state, self.error = "in", None
+        self._say("logged in")
+
+    def _since(self, pid, now):
+        since = max(now - timedelta(days=twf_feed.KEEP_DAYS), twf_feed.series_span(pid)[0] - timedelta(minutes=1))
+        prev = twf_feed.read_json(snapshot_path()) or {}
+        rows = prev.get("rows") or []
+        if rows and isinstance(rows[-1], list) and prev.get("productid") == pid:
+            # from the last row's START minute, one bar earlier again (overlap of one)
+            since = max(since, datetime.fromtimestamp(rows[-1][0], UTC) - timedelta(minutes=2))
+        return since, prev
+
+    def _poll(self, now):
+        """One 1K poll → True when a row the snapshot did not have came in (written at once)."""
+        pid = pc.series_contract(ROOT, now)
+        rolled = self.productid is not None and pid != self.productid
+        if rolled:
+            try:
+                self.client.call({"Request": "UNSUBQUOTE", "Param": {"Symbol": symbol_for(self.productid),
+                                                                    "SubDataType": "1K"}})
+            except Timeout:
+                raise TcError(DOWN)
+            self.sub_end = None
+        since, prev = self._since(pid, now)
+        start, end = utc_hour(since), utc_hour(now + timedelta(hours=1))
+        subscribe = self.state == "in" or self.sub_end is None or end > self.sub_end
+        try:
+            records = fetch(self.client, symbol_for(pid), start, end, subscribe)
+        except Timeout:
+            raise TcError(DOWN)
+        if subscribe:
+            self.sub_end = end
+        self.state, self.productid, self.retries = "subscribed", pid, 0
+        self.last_poll_ok_at = self.clock()
+        new = to_cache_rows(records, pid, now)
+        have = {r[0] for r in (prev.get("rows") or []) if isinstance(r, list) and r}
+        fresh = any(r[0] not in have for r in new)
+        snap = build_snapshot(prev, new, pid, now, "subscribed", self.last_poll_ok_at)
+        if fresh or prev.get("productid") != pid or not prev.get("ok") or prev.get("paused"):
+            write_snapshot(snap)
+            self.written_at = self.clock()
+        self.error = None
+        self._say("subscribed")
+        return fresh
+
+    def write(self, now):
+        self.written_at = self.clock()
+        if not twf_feed.in_session(now.astimezone(twf_feed.TAIPEI)):
+            return pause("closed", conn=self.state)
+        prev = twf_feed.read_json(snapshot_path())
+        pid = self.productid or pc.series_contract(ROOT, now)
+        conn = self.state if self.state == "subscribed" else "down"
+        return write_snapshot(build_snapshot(prev, [], pid, now, conn, self.last_poll_ok_at, self.error))
+
+    def step(self):
+        now, t = self.now(), self.clock()
+        session = twf_feed.in_session(now.astimezone(twf_feed.TAIPEI))
+        try:
+            if self.client is not None and self.state != "out":
+                self.client.drain()
+                if t - (self.client.last_ping or t) > PING_DEAD_S:
+                    raise TcError(DOWN)
+            if self.state == "out" and t >= self.next_try:
+                self._login()
+                if self.state == "out" and session:
+                    self.write(now)       # TC_NOT_RUNNING / TC_LOGIN_REFUSED reach the reader at once
+            if session and self.state in ("in", "subscribed") and t - self.last_poll_at >= POLL_S:
+                self.last_poll_at = t
+                self._poll(now)
+        except TcError as e:
+            self._reset(e.code)
+            if session:
+                self.write(now)
+        except Timeout:
+            self._reset(DOWN)
+            if session:
+                self.write(now)
+        if t - self.written_at >= HEARTBEAT_S:
+            self.write(now)
+
+    def wait(self, ms=1000):
+        """Up to `ms` on the SUB socket (a PING answered as it lands), or a plain sleep while logged out."""
+        if self.client is not None and self.client.sub is not None:
+            try:
+                self.client.drain(ms)
+                return
+            except (TcError, Timeout):
+                self._reset(DOWN)
+                return
+        time.sleep(ms / 1000.0)
+
+    def close(self):
+        if self.client is not None:
+            self.client.close()
+            self.client = None
+        try:
+            self.ctx.term()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+# ── the connect modal's checks (--check) ───────────────────────────────────────
+
+def blave_rows(since_epoch, cache_dir=None):
+    """The local Blave TXF 1m cache from `since_epoch` as [ts_end_utc, o, h, l, c, v]; [] when there is none.
+    Read straight from the parquet files lib/data writes (cache/twfutures3_1m_TXF/<YYYY-MM>.parquet, naive UTC
+    END labels): this process never imports lib/data, and nothing is downloaded for the check."""
+    base = os.path.join(cache_dir or CACHE, "twfutures3_1m_TXF")
+    try:
+        names = sorted(n for n in os.listdir(base) if n.endswith(".parquet") and len(n) == 15)
+    except OSError:
+        return []
+    floor = datetime.fromtimestamp(since_epoch, UTC).strftime("%Y-%m")
+    names = [n for n in names if n[:7] >= floor]
+    if not names:
+        return []
+    try:
+        import pandas as pd
+    except ImportError:
+        return []
+    out = []
+    for n in names:
+        try:
+            df = pd.read_parquet(os.path.join(base, n))
+        except Exception:  # noqa: BLE001 — a half-written month is skipped, never fatal
+            continue
+        idx = pd.to_datetime(df.index)
+        if getattr(idx, "tz", None) is not None:
+            idx = idx.tz_convert("UTC").tz_localize(None)
+        ts = idx.as_unit("s").asi8.tolist()
+        for i, t in enumerate(ts):
+            if t >= since_epoch:
+                r = df.iloc[i]
+                out.append([int(t), float(r["Open"]), float(r["High"]), float(r["Low"]), float(r["Close"]),
+                            float(r.get("Volume", 0) or 0)])
+    return out
+
+
+def compare(tc_rows, bl_rows):
+    """③: (verdict, n, rate). n = minutes both have; rate = share whose O/H/L/C are equal; `skip` under
+    MATCH_MIN_N; `ok` needs rate ≥ MATCH_OK and, shifted one minute, a match rate under MATCH_SHIFT_MAX (a flat
+    stretch would otherwise pass a whole-bar label error)."""
+    bl = {int(r[0]): r for r in bl_rows}
+
+    def same(a, b):
+        return all(abs(float(a[i]) - float(b[i])) < 1e-6 for i in range(1, 5))
+
+    ov = [r for r in tc_rows if int(r[0]) in bl]
+    if len(ov) < MATCH_MIN_N:
+        return "skip", len(ov), None
+    rate = sum(1 for r in ov if same(r, bl[int(r[0])])) / len(ov)
+    shifted = [r for r in tc_rows if int(r[0]) - 60 in bl]
+    shift_rate = (sum(1 for r in shifted if same(r, bl[int(r[0]) - 60])) / len(shifted)) if shifted else 0.0
+    verdict = "ok" if rate >= MATCH_OK and shift_rate < MATCH_SHIFT_MAX else "bad"
+    return verdict, len(ov), round(rate, 4)
+
+
+def _match_into(out, rows, now, cache_dir):
+    since = int(now.timestamp()) - CHECK_HOURS * 3600
+    verdict, n, rate = compare([r for r in rows if r[0] >= since], blave_rows(since, cache_dir))
+    out["match"], out["match_n"] = verdict, n
+    if rate is not None:
+        out["match_rate"] = rate
+
+
+def check_live(zmq, now=None, cache_dir=None, clock=time.time):
+    """--check with no worker running: its own session, closed (LOGOUT) before returning."""
+    now = now or datetime.now(UTC)
+    out = {"at": int(time.time()), "alive": "fail", "quote": None, "match": "skip"}
+    if zmq is None:
+        out["why"] = NO_LIB
+        return out
+    ctx = zmq.Context()
+    client = None
+    try:
+        client = Client(zmq, ctx, clock)
+        try:
+            client.login()
+        except TcError as e:
+            out["why"] = e.code
+            return out
+        out["alive"] = "ok"
+        pid = pc.series_contract(ROOT, now)
+        try:
+            records = fetch(client, symbol_for(pid), utc_hour(now - timedelta(hours=CHECK_HOURS)),
+                            utc_hour(now + timedelta(hours=1)), True)
+        except (TcError, Timeout):
+            records = []
+        rows = to_cache_rows(records, pid, now)
+        if not rows:
+            out["quote"], out["why"] = "fail", NO_QUOTE
+            return out
+        out["quote"], out["price"], out["price_at"] = "ok", rows[-1][4], rows[-1][0]
+        _match_into(out, rows, now, cache_dir)
+        return out
+    finally:
+        if client is not None:
+            client.close()
+        try:
+            ctx.term()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def check_snapshot(now=None, cache_dir=None):
+    """--check --snapshot: the running worker's snapshot answers ① and ②, its rows ③ — no LOGIN."""
+    now = now or datetime.now(UTC)
+    out = {"at": int(time.time()), "alive": "fail", "quote": None, "match": "skip"}
+    snap = twf_feed.read_json(snapshot_path())
+    if not snap:
+        out["why"] = NOT_RUNNING
+        return out
+    if not snap.get("ok"):
+        out["why"] = str(snap.get("error") or NOT_RUNNING)[:32]
+        return out
+    out["alive"] = "ok"
+    rows = [r for r in (snap.get("rows") or []) if isinstance(r, list) and len(r) == 6]
+    if not rows:
+        out["quote"], out["why"] = "fail", NO_QUOTE
+        return out
+    out["quote"], out["price"], out["price_at"] = "ok", rows[-1][4], rows[-1][0]
+    _match_into(out, rows, now, cache_dir)
+    return out
+
+
+def _import_zmq():
+    try:
+        import zmq
+        return zmq
+    except ImportError:
+        return None
+
+
+def _stop_on_stdin_close(flag):
+    """The daemon closes our stdin to ask us to stop (the LOGOUT then still goes out on Windows, where the kill
+    that follows cannot be caught)."""
+    def watch():
+        try:
+            while sys.stdin.buffer.read(1024):
+                pass
+        except (OSError, ValueError, AttributeError):
+            return
+        flag.set()
+    threading.Thread(target=watch, daemon=True, name="stdin-watch").start()
+
+
+def main(argv):
+    if "--check" in argv:
+        out = check_snapshot() if "--snapshot" in argv else check_live(_import_zmq())
+        print(json.dumps(out), flush=True)
+        return 0
+    zmq = _import_zmq()
+    if zmq is None:
+        _log("pyzmq is not installed")
+        return NO_LIB_EXIT
+    stop = threading.Event()
+    try:
+        import signal
+        signal.signal(signal.SIGTERM, lambda *a: stop.set())
+    except (ValueError, OSError, AttributeError):
+        pass
+    if "--stdin-stop" in argv:
+        _stop_on_stdin_close(stop)
+    feed = Feed(zmq)
+    try:
+        while not stop.is_set():
+            try:
+                feed.step()
+            except Exception as e:  # noqa: BLE001 — a bug in one step never ends the worker
+                feed._say(f"step failed: {type(e).__name__}")
+                feed._reset(DOWN)
+            feed.wait(1000)
+    finally:
+        feed.close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

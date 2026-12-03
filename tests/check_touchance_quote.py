@@ -1,0 +1,835 @@
+"""達錢 TOUCHANCE live tail (spec touchance-live-tail-2026-12-03 §12 A1–A5, A8 in part). Offline: no window, no
+network, never a real TOUCHANCE — every ZMQ socket below is a fake. The bars are invented numbers in TOUCHANCE's
+shape (UTC Date/Time, END labels, string values), never real TOUCHANCE or Blave data (the repo is public).
+
+  A1 conversion: the day's first bar 4600 → 08:46 Taipei END; a night bar past Taipei midnight stays on its UTC
+     opening day; settlement day ends at 13:30, the next month from 15:01; closing-match bars dropped; the forming
+     minute and GRACE_S; Time without zero padding; unreadable records skipped; symbol of the series month
+  A2 order and fallback in lib/data (达錢 → bound broker → Blave), every reason; the gate (live, desktop, Windows,
+     BLAVE_TW_QUOTE); the calendar asked only when giving a feed up (timeout 3, no retry); a mutation (order swapped)
+  A2a the overlap check, every feed: labels a minute off (1m and 60m) → label_mismatch; 9 bars → not judged;
+     volume alone differs → used
+  A3 the outage notice: 達錢 down but the broker read → none; both down 300 s → one tw_feed_fallback venue touchance;
+     paused → none; emit refused → the machine's message says 達錢; 達錢 not set up hides no broker outage
+  A4 safety: host, SubPort, timeouts, no pickle, the Request allow-list, no order / account request in the source,
+     no DATA_ key, SessionKey never written
+  A5 the worker loop on a fake TOUCHANCE: not running (send or receive timeout), refused, PING / PONG (mid-walk too),
+     PING dead, REQ timeout → LOGOUT + rebuild, the roll, SUBQUOTE timing, paused outside the session in every state,
+     a new row written at once, no pyzmq → NO_LIB_EXIT, --check (live and from the snapshot)
+
+Run: cd blave-agent && .venv/bin/python tests/check_touchance_quote.py
+"""
+import json
+import os
+import re
+import socket
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+
+import pandas as pd  # noqa: E402
+from lib import touchance_quote as tq, twf_feed, president_contracts as pc, data as d  # noqa: E402
+
+TMP = tempfile.mkdtemp(prefix="touchance-quote-")
+tq.STATE = os.path.join(TMP, "state")
+tq.CACHE = os.path.join(TMP, "cache")
+d._STATE_DIR = Path(TMP) / "state"
+d._CACHE_DIR = Path(TMP) / "cache"
+os.makedirs(tq.STATE, exist_ok=True)
+UTC = timezone.utc
+TAIPEI = pc.TAIPEI
+fails = []
+
+
+def check(cond, msg, detail=None):
+    print(("PASS  " if cond else "FAIL  ") + msg + ("" if cond or detail is None else f"\n      {detail}"))
+    if not cond:
+        fails.append(msg)
+
+
+def U(*a):
+    return datetime(*a, tzinfo=UTC)
+
+
+def rec(date, time_, o="100", h="101", l="99", c="100.5", v="10"):
+    return {"Date": date, "Time": time_, "Open": o, "High": h, "Low": l, "Close": c, "Volume": v, "QryIndex": time_}
+
+
+def ep(*a):
+    return int(U(*a).timestamp())
+
+
+# ── A1 conversion ──────────────────────────────────────────────────────────────
+LATE = U(2026, 12, 31)
+rows = tq.to_cache_rows([rec("20261117", "4600")], "TXFK6", LATE)
+check(rows == [[ep(2026, 11, 17, 0, 46), 100.0, 101.0, 99.0, 100.5, 10]]
+      and datetime.fromtimestamp(rows[0][0], TAIPEI).strftime("%H:%M") == "08:46",
+      "A1 Time 4600 = 00:46 UTC = the 08:46 Taipei END label (the day's first bar)", rows)
+check(tq.to_cache_rows([rec("20261117", "004600")], "TXFK6", LATE) == rows, "A1 4600 and 004600 are the same bar")
+rows = tq.to_cache_rows([rec("20261117", "160500")], "TXFK6", LATE)
+check(rows and rows[0][0] == ep(2026, 11, 17, 16, 5) and datetime.fromtimestamp(rows[0][0], TAIPEI).date().isoformat() == "2026-11-18",
+      "A1 a night bar past Taipei midnight (00:05 11-18 Taipei) keeps its UTC opening day 11-17 — Date is not the Taipei day", rows)
+labels = [r[0] for r in tq.to_cache_rows(
+    [rec("20261116", "54400"), rec("20261116", "54500"), rec("20261116", "54600"),
+     rec("20261116", "205900"), rec("20261116", "210000"), rec("20261116", "210100"), rec("20261116", "70100")], "TXFK6", LATE)]
+check(labels == [ep(2026, 11, 16, 5, 44), ep(2026, 11, 16, 5, 45), ep(2026, 11, 16, 7, 1),
+                 ep(2026, 11, 16, 20, 59), ep(2026, 11, 16, 21, 0)],
+      "A1 day close: 13:45 END kept, 13:46 dropped; night close: 05:00 END kept, 05:01 dropped; 15:01 kept", labels)
+labels = [r[0] for r in tq.to_cache_rows([rec("20261118", "53000"), rec("20261118", "53100"), rec("20261118", "54500"),
+                                          rec("20261118", "70100")], "TXFK6", LATE)]
+check(labels == [ep(2026, 11, 18, 5, 30)],
+      "A1 settlement day 11-18, expiring month: the series ends with the 13:30 END (13:31, 13:45 and the 15:01 night dropped)", labels)
+labels = [r[0] for r in tq.to_cache_rows([rec("20261118", "20000"), rec("20261118", "53000"), rec("20261118", "70100")],
+                                         "TXFL6", LATE)]
+check(labels == [ep(2026, 11, 18, 7, 1)],
+      "A1 …the next month contributes from the 15:01 END on, never its own 10:00 / 13:30 of that day", labels)
+check(pc.series_contract("TXF", U(2026, 11, 18, 6, 59)) == "TXFK6" and pc.series_contract("TXF", U(2026, 11, 18, 7, 0)) == "TXFL6"
+      and tq.symbol_for("TXFL6") == "TC.F.TWF.FITX.202612" and tq.symbol_for("TXFA7") == "TC.F.TWF.FITX.202701",
+      "A1 the month is president_contracts.series_contract (15:00 roll), named TC.F.TWF.FITX.<YYYYMM> (never HOT)")
+end = U(2026, 11, 17, 1, 0)
+for lag, kept in ((2.9, False), (3.0, True)):
+    got = tq.to_cache_rows([rec("20261117", "10000")], "TXFK6", end + timedelta(seconds=lag))
+    check(bool(got) == kept, f"A1 forming minute: {lag}s after its END the bar is {'kept' if kept else 'not closed yet (GRACE_S 3)'}")
+got = tq.to_cache_rows([rec("2026111", "4600"), rec("20261117", "ab"), rec("20261117", "4700", c="x"), {"Date": 20261117},
+                        "junk", None, rec("20261117", "4800", v=None), rec("20261117", "4900", v="1.5")], "TXFK6", LATE)
+check([r[0] for r in got] == [ep(2026, 11, 17, 0, 48)] and got[0][5] == 0,
+      "A1 unreadable Date / Time / price / volume records skipped, a missing volume is 0", got)
+check(tq.label_end({"Date": "20261117", "Time": "1234567"}) is None and tq.label_end({}) is None, "A1 a Time over six digits is unreadable")
+
+# ── A4 safety (source and pure parts) ──────────────────────────────────────────
+SRC = open(os.path.join(ROOT, "lib", "touchance_quote.py"), encoding="utf-8").read()
+CODE = re.sub(r'"""[\s\S]*?"""', "", SRC)
+check(all(a.strip().startswith('"tcp://%s:%d" % (HOST,') for a in re.findall(r"\.connect\(([^)]*\))", CODE))
+      and len(re.findall(r"\.connect\(", CODE)) == 2 and tq.HOST == "127.0.0.1"
+      and "environ" not in CODE and "getenv" not in CODE and "dotenv" not in CODE,
+      "A4 both sockets connect to HOST = 127.0.0.1 only; no host from the environment or a config file")
+for bad in ("0", "65536", "abc", "127.0.0.1:1", None, "-1", "1.5", ""):
+    try:
+        tq.port_int(bad)
+        ok = False
+    except ValueError:
+        ok = True
+    check(ok, f"A4 port_int refuses {bad!r}")
+check(tq.port_int(" 50954 ") == 50954 and tq.port_int(1) == 1 and tq.port_int("65535") == 65535, "A4 port_int takes 1–65535, blanks trimmed")
+check(not re.search(r"pickle|send_pyobj|recv_pyobj", SRC), "A4 no pickle, send_pyobj or recv_pyobj anywhere")
+check(not re.search(r"NEWORDER|REPLACEORDER|CANCELORDER|ACCOUNTS|POSITIONS|MARGINS|RESTOREREPORT|RESTOREFILLREPORT",
+                    SRC, re.I), "A4 no order or account Request name in the source (case-insensitive)")
+check(not re.search(r"5334[0-9]|4120[0-9]|5120[0-9]", CODE), "A4 never TradeZMQService's ports")
+check(tq.ALLOWED == frozenset({"LOGIN", "LOGOUT", "PONG", "QUERYINSTRUMENTINFO", "SUBQUOTE", "UNSUBQUOTE", "GETHISDATA"}),
+      "A4 the allow-list is exactly the seven quote requests")
+try:
+    tq.guard("NEWORDER".lower().upper())
+    ok = False
+except RuntimeError:
+    ok = True
+check(ok, "A4 a Request outside the allow-list raises before anything is sent")
+check("DATA_TOUCHANCE" not in SRC and SRC.count(tq.SERVICE_KEY) == 1
+      and re.search(r'^SERVICE_KEY = "%s"$' % tq.SERVICE_KEY, SRC, re.M),
+      "A4 the ServiceKey appears once, as the module constant; no DATA_TOUCHANCE key")
+
+
+# ── fake TOUCHANCE (ZMQ) ───────────────────────────────────────────────────────
+class FakeZmq:
+    REQ, SUB = "REQ", "SUB"
+    RCVTIMEO, SNDTIMEO, LINGER, SUBSCRIBE = "RCVTIMEO", "SNDTIMEO", "LINGER", "SUBSCRIBE"
+
+    class Again(Exception):
+        pass
+
+    def __init__(self, server):
+        self.server = server
+
+    def Context(self):
+        return FakeCtx(self)
+
+
+class FakeCtx:
+    def __init__(self, z):
+        self.z = z
+        self.terminated = False
+
+    def socket(self, kind):
+        s = FakeSocket(self.z, kind)
+        self.z.server.sockets.append(s)
+        return s
+
+    def term(self):
+        self.terminated = True
+
+
+class FakeSocket:
+    def __init__(self, z, kind):
+        self.z, self.kind = z, kind
+        self.opts, self.addr, self.closed, self.reply = {}, [], False, None
+
+    def setsockopt(self, k, v):
+        self.opts[k] = v
+
+    def setsockopt_string(self, k, v):
+        self.opts[k] = v
+
+    def connect(self, a):
+        self.addr.append(a)
+
+    def close(self, linger=None):
+        self.closed = True
+
+    def send_string(self, s):
+        self.reply = self.z.server.on_send(self, json.loads(s))
+
+    def recv(self):
+        r, self.reply = self.reply, None
+        if r is None:
+            raise FakeZmq.Again()
+        return ("PREFIX" + json.dumps(r)).encode("utf-8") + b"\x00"
+
+    def poll(self, ms):
+        return 1 if self.z.server.pushes else 0
+
+    # SUB side
+    def recv_push(self):
+        return self.z.server.pushes.pop(0)
+
+
+def _sub_recv(self):
+    if self.kind == "SUB":
+        return ("X" + json.dumps(self.z.server.pushes.pop(0))).encode()
+    return FakeSocket._req_recv(self)
+
+
+FakeSocket._req_recv = FakeSocket.recv
+FakeSocket.recv = _sub_recv
+
+
+class Server:
+    """mode: up | absent_recv (send queued, no reply) | absent_send (send times out) | refuse | bad_port"""
+
+    def __init__(self, mode="up", bars=None):
+        self.mode, self.bars = mode, bars if bars is not None else (lambda sym, s, e: [])
+        self.log, self.sockets, self.pushes = [], [], []
+        self.ping_on_page = None
+        self.timeout_on = None
+        self.key = "SECRET-SESSION-KEY-123"
+
+    def reqs(self, name=None):
+        return [r for r in self.log if name is None or r["Request"] == name]
+
+    def on_send(self, sock, obj):
+        self.log.append(obj)
+        if self.mode == "absent_send":
+            raise FakeZmq.Again()
+        if self.mode == "absent_recv" or obj["Request"] == self.timeout_on:
+            return None
+        req = obj["Request"]
+        if req == "LOGIN":
+            if self.mode == "refuse":
+                return {"Reply": "LOGIN", "Success": "NG"}
+            return {"Reply": "LOGIN", "Success": "OK", "SessionKey": self.key,
+                    "SubPort": "127.0.0.1:9" if self.mode == "bad_port" else "50954"}
+        if req == "GETHISDATA":
+            p = obj["Param"]
+            if self.ping_on_page is not None and len(self.reqs("GETHISDATA")) == self.ping_on_page:
+                self.pushes.append({"DataType": "PING"})
+            allb = self.bars(p["Symbol"], p["StartTime"], p["EndTime"])
+            i = 0 if not p["QryIndex"] else next((k + 1 for k, b in enumerate(allb) if b["QryIndex"] == p["QryIndex"]), len(allb))
+            return {"Reply": "GETHISDATA", "HisData": allb[i:i + 50]}
+        return {"Reply": req, "Success": "OK"}
+
+
+def minute_bars(start_utc, n, base=100.0, step=0.5):
+    out = []
+    for k in range(n):
+        t = start_utc + timedelta(minutes=k)
+        c = base + (k % 17) * step
+        out.append({"Date": t.strftime("%Y%m%d"), "Time": str(int(t.strftime("%H%M%S"))), "Open": str(c), "High": str(c + 1),
+                    "Low": str(c - 1), "Close": str(c), "Volume": str(3 + k % 5), "QryIndex": str(1000 + k)})
+    return out
+
+
+class Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+# ── A4 / A5 the client ─────────────────────────────────────────────────────────
+srv = Server()
+z = FakeZmq(srv)
+cl = tq.Client(z, z.Context())
+req0 = cl.req
+check(req0.opts == {"RCVTIMEO": 5000, "SNDTIMEO": 5000, "LINGER": 0} and req0.addr == ["tcp://127.0.0.1:51237"],
+      "A4 REQ: 5 s send and receive timeouts, LINGER 0, 127.0.0.1:51237", (req0.opts, req0.addr))
+cl.login()
+check(cl.sub is not None and cl.sub.addr == ["tcp://127.0.0.1:50954"] and cl.sub.opts.get("LINGER") == 0,
+      "A4 SUB to the checked SubPort on 127.0.0.1", cl.sub.addr if cl.sub else None)
+check(srv.log[0] == {"Request": "LOGIN", "Param": {"SystemName": "ZMQ", "ServiceKey": tq.SERVICE_KEY}},
+      "A4 LOGIN carries the public sample's AppID / ServiceKey and nothing else")
+srv.timeout_on = "SUBQUOTE"
+try:
+    cl.call({"Request": "SUBQUOTE", "Param": {}})
+    ok = False
+except tq.Timeout:
+    ok = True
+check(ok and req0.closed and cl.req is not req0 and cl.req.opts.get("RCVTIMEO") == 5000,
+      "A4 a receive timeout closes that REQ socket and builds a new one with the same options")
+srv.timeout_on = None
+cl.close()
+check(srv.log[-1]["Request"] == "LOGOUT" and srv.log[-1]["SessionKey"] == srv.key and cl.req is None,
+      "A5 close(): LOGOUT first, then both sockets")
+for mode in ("absent_recv", "absent_send"):
+    s2 = Server(mode)
+    c2 = tq.Client(FakeZmq(s2), FakeZmq(s2).Context())
+    try:
+        c2.login()
+        code = None
+    except tq.TcError as e:
+        code = e.code
+    check(code == "TC_NOT_RUNNING", f"A5 TOUCHANCE not running ({mode}): LOGIN → TC_NOT_RUNNING", code)
+for mode in ("refuse", "bad_port"):
+    s2 = Server(mode)
+    c2 = tq.Client(FakeZmq(s2), FakeZmq(s2).Context())
+    try:
+        c2.login()
+        code = None
+    except tq.TcError as e:
+        code = e.code
+    check(code == "TC_LOGIN_REFUSED" and c2.sub is None,
+          f"A5 {mode}: TC_LOGIN_REFUSED, no SUB socket (a SubPort with a host is never connected)", code)
+
+# PING answered at once, mid-walk too
+srv = Server(bars=lambda sym, s, e: minute_bars(U(2026, 11, 17, 0, 46), 160))
+z = FakeZmq(srv)
+cl = tq.Client(z, z.Context())
+cl.login()
+srv.ping_on_page = 2
+recs = tq.fetch(cl, "TC.F.TWF.FITX.202611", "2026111700", "2026111704", True)
+order = [r["Request"] for r in srv.log]
+pages = [i for i, x in enumerate(order) if x == "GETHISDATA"]
+check(len(recs) == 160 and len(pages) == 5 and "PONG" in order and pages[1] < order.index("PONG") < pages[2]
+      and srv.reqs("PONG")[0] == {"Request": "PONG", "ID": "TC", "SessionKey": srv.key},
+      "A5 paging by QryIndex (50 a page); a PING arriving mid-walk is answered before the next page", order)
+check(srv.reqs("SUBQUOTE")[0]["Param"] == {"Symbol": "TC.F.TWF.FITX.202611", "SubDataType": "1K", "StartTime": "2026111700",
+                                           "EndTime": "2026111704"}, "A5 SUBQUOTE 1K with UTC hour bounds")
+
+
+# ── A5 the worker loop ─────────────────────────────────────────────────────────
+def snap():
+    return twf_feed.read_json(tq.snapshot_path()) or {}
+
+
+def reset_state():
+    for f in os.listdir(tq.STATE):
+        os.remove(os.path.join(tq.STATE, f))
+
+
+def feed_at(server, now_utc, t0=1_000_000.0):
+    clock = Clock(t0)
+    nowbox = [now_utc]
+    f = tq.Feed(FakeZmq(server), clock=clock, now=lambda: nowbox[0], log=lambda m: None)
+    return f, clock, nowbox
+
+
+# a Tuesday day session, 10:00 Taipei = 02:00 UTC; bars up to the minute before
+NOW = U(2026, 11, 24, 2, 0, 30)
+reset_state()
+srv = Server(bars=lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 74))
+f, clock, nowbox = feed_at(srv, NOW)
+f.step()
+sn = snap()
+check(f.state == "subscribed" and sn.get("ok") is True and sn.get("broker") == "touchance" and sn.get("label") == "end"
+      and sn.get("productid") == "TXFL6" and sn["rows"][-1][0] == ep(2026, 11, 24, 1, 59) and sn["source"] == "1k",
+      "A5 first step in a session: LOGIN, SUBQUOTE, the walk, an ok snapshot up to the last closed minute", {k: sn.get(k) for k in ("ok", "error", "productid", "latest")})
+check(set(sn) >= {"root", "broker", "productid", "source", "label", "written_at", "ok", "error", "earliest", "latest", "rows",
+                  "conn", "last_poll_ok_at"}, "A5 the snapshot carries the capital_quote keys plus broker / conn / last_poll_ok_at")
+text = open(tq.snapshot_path(), encoding="utf-8").read()
+check(srv.key not in text and tq.SERVICE_KEY not in text, "A4 neither SessionKey nor ServiceKey is in the snapshot")
+check([r["Request"] for r in srv.log][:3] == ["LOGIN", "SUBQUOTE", "GETHISDATA"], "A5 order: LOGIN → SUBQUOTE → GETHISDATA")
+start0 = srv.reqs("SUBQUOTE")[0]["Param"]["StartTime"]
+check(start0 == "2026112202", "A5 the first walk reaches back KEEP_DAYS (2 days) in UTC hours", start0)
+# next poll: no new SUBQUOTE in the same hour; a new row is written at once (not on the heartbeat)
+n_sub = len(srv.reqs("SUBQUOTE"))
+srv.bars = lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 75)
+nowbox[0] = NOW + timedelta(seconds=40)
+clock.t += 10
+before = snap()["written_at"]
+os.utime(tq.snapshot_path(), (0, 0))
+f.step()
+sn = snap()
+check(len(srv.reqs("SUBQUOTE")) == n_sub and sn["rows"][-1][0] == ep(2026, 11, 24, 2, 0)
+      and os.path.getmtime(tq.snapshot_path()) > 0,
+      "A5 the next poll: only GETHISDATA (no second SUBQUOTE in the same hour) and the new row written in that same step",
+      (len(srv.reqs("SUBQUOTE")), sn["rows"][-1][0]))
+check(srv.reqs("GETHISDATA")[-1]["Param"]["StartTime"] == "2026112401", "A5 the steady walk starts at the last row's hour")
+# EndTime crosses the subscribed hour → SUBQUOTE again
+nowbox[0] = U(2026, 11, 24, 2, 59, 50)
+clock.t += 10
+f.step()
+nowbox[0] = U(2026, 11, 24, 3, 0, 20)
+clock.t += 10
+f.step()
+check(len(srv.reqs("SUBQUOTE")) == n_sub + 1, "A5 SUBQUOTE again only once EndTime passes the subscribed hour",
+      [r["Param"]["EndTime"] for r in srv.reqs("SUBQUOTE")])
+# heartbeat: nothing new for 15 s → written_at refreshed, still ok
+mt = os.path.getmtime(tq.snapshot_path())
+os.utime(tq.snapshot_path(), (0, 0))
+clock.t += 16
+f.step()
+check(os.path.getmtime(tq.snapshot_path()) > 0 and snap()["ok"], "A5 the 15 s heartbeat re-stamps an ok snapshot with no new row")
+# PING answered from the loop; dead PING → TC_DOWN, LOGOUT before the new LOGIN
+srv.pushes.append({"DataType": "PING"})
+clock.t += 1
+f.step()
+check(srv.log[-1]["Request"] in ("PONG", "GETHISDATA") and any(r["Request"] == "PONG" for r in srv.log[-3:]),
+      "A5 a PING in the queue is answered with PONG at the top of the step")
+n_login = len(srv.reqs("LOGIN"))
+clock.t += tq.PING_DEAD_S + 1
+f.step()
+check(f.state == "out" and snap().get("error") == "TC_DOWN" and snap().get("ok") is False
+      and srv.log[-1]["Request"] == "LOGOUT",
+      "A5 no PING for PING_DEAD_S: TC_DOWN written, LOGOUT sent, sockets closed", (f.state, snap().get("error")))
+clock.t += 6
+f.step()
+check(len(srv.reqs("LOGIN")) == n_login + 1 and f.state == "subscribed" and snap()["ok"],
+      "A5 …after the 5 s backoff it logs in again and subscribes")
+# REQ timeout mid-session → LOGOUT, rebuild, TC_DOWN
+srv.timeout_on = "GETHISDATA"
+clock.t += 11
+f.step()
+idx = len(srv.log) - 1 - [r["Request"] for r in srv.log][::-1].index("GETHISDATA")
+check(f.state == "out" and snap()["error"] == "TC_DOWN" and [r["Request"] for r in srv.log[idx + 1:]] == ["LOGOUT"],
+      "A5 a REQ timeout: TC_DOWN, LOGOUT on the rebuilt socket before any new LOGIN", [r["Request"] for r in srv.log[idx:]])
+srv.timeout_on = None
+# backoff grows 5 → 10 → 30 → 60
+srv.mode = "absent_recv"
+waits = []
+for _ in range(5):
+    clock.t = f.next_try
+    f.step()
+    waits.append(round(f.next_try - clock.t))
+check(waits == [10, 30, 60, 60, 60] and snap()["error"] == "TC_NOT_RUNNING",
+      "A5 TOUCHANCE gone: TC_NOT_RUNNING written at once, retries back off 5 → 10 → 30 → 60 s", waits)
+srv.mode = "up"
+
+# outside the session: every state writes paused
+for state_mode in ("up", "absent_recv", "absent_send", "refuse"):
+    reset_state()
+    s3 = Server(state_mode, bars=lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 10))
+    f3, c3, n3 = feed_at(s3, U(2026, 11, 24, 2, 0, 30))
+    f3.step()
+    n3[0] = U(2026, 11, 24, 6, 30)   # 14:30 Taipei: between the sessions
+    c3.t += 20
+    f3.step()
+    sn = snap()
+    check(sn.get("paused") == "closed" and (sn.get("error") == (None if state_mode == "up" else sn.get("error"))),
+          f"A5 outside the session ({state_mode}): the snapshot is paused (ok / error / rows kept)", sn.get("paused"))
+reset_state()
+s3 = Server("absent_recv")
+f3, c3, n3 = feed_at(s3, U(2026, 11, 24, 6, 30))
+f3.step()
+c3.t += 20
+f3.step()
+check(snap().get("paused") == "closed" and snap().get("ok") is False and s3.reqs("GETHISDATA") == [],
+      "A5 TOUCHANCE closed after the close: paused, never an outage, nothing polled (N3)")
+reset_state()
+s3 = Server(bars=lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 10))
+f3, c3, n3 = feed_at(s3, U(2026, 11, 24, 6, 30))
+f3.step()
+c3.t += 20
+f3.step()
+check(f3.state == "in" and s3.reqs("SUBQUOTE") == [] and snap().get("paused") == "closed",
+      "A5 outside the session the session is held (PONG answered) but nothing is subscribed or polled")
+s3.pushes.append({"DataType": "PING"})
+c3.t += 1
+f3.step()
+check(s3.log[-1]["Request"] == "PONG", "A5 …and a PING outside the session is still answered")
+
+# the roll: settlement day 2026-12-16 15:00 Taipei = 07:00 UTC
+reset_state()
+s4 = Server(bars=lambda sym, s, e: minute_bars(U(2026, 12, 16, 5, 0), 46) if sym.endswith("202612") else minute_bars(U(2026, 12, 16, 7, 1), 2))
+f4, c4, n4 = feed_at(s4, U(2026, 12, 16, 5, 50))   # 13:50 Taipei is outside the feed windows: 13:46 is the last poll
+n4[0] = U(2026, 12, 16, 5, 46, 10)
+f4.step()
+check(snap()["productid"] == "TXFL6", "A5 before 15:00 on settlement day: still the expiring month (202612)")
+n4[0] = U(2026, 12, 16, 7, 2, 10)
+c4.t += 11
+f4.step()
+reqs = [(r["Request"], r.get("Param", {}).get("Symbol")) for r in s4.log]
+check(("UNSUBQUOTE", "TC.F.TWF.FITX.202612") in reqs and ("SUBQUOTE", "TC.F.TWF.FITX.202701") in reqs
+      and snap()["productid"] == "TXFA7",
+      "A5 the roll at 15:00: UNSUBQUOTE the old month, SUBQUOTE the new one, productid switched", reqs[-6:])
+labs = [datetime.fromtimestamp(r[0], TAIPEI).strftime("%H:%M") for r in snap()["rows"]]
+check("13:30" in labs and not any("13:31" <= x <= "14:59" for x in labs) and "15:01" in labs,
+      "A5 the rows: the expiring month up to 13:30, nothing 13:31–14:59, the new month from 15:01", labs[-5:])
+
+# --check, own session
+reset_state()
+cdir = Path(tq.CACHE) / "twfutures3_1m_TXF"
+cdir.mkdir(parents=True, exist_ok=True)
+NOWC = U(2026, 11, 24, 7, 30)   # 15:30 Taipei; the day session 08:46–13:45 is closed
+bars_day = minute_bars(U(2026, 11, 24, 0, 46), 300)
+tc_rows = tq.to_cache_rows(bars_day, "TXFL6", NOWC)
+
+
+def seed_blave(rows_):
+    for p in cdir.glob("*.parquet"):
+        p.unlink()
+    idx = pd.to_datetime([r[0] for r in rows_], unit="s")
+    df = pd.DataFrame({"Open": [r[1] for r in rows_], "High": [r[2] for r in rows_], "Low": [r[3] for r in rows_],
+                       "Close": [r[4] for r in rows_], "Volume": [r[5] for r in rows_]}, index=idx)
+    df.index.name = "time"
+    df.to_parquet(cdir / "2026-11.parquet")
+
+
+seed_blave(tc_rows)
+s5 = Server(bars=lambda sym, s, e: bars_day)
+out = tq.check_live(FakeZmq(s5), now=NOWC)
+check(out["alive"] == "ok" and out["quote"] == "ok" and out["price"] == tc_rows[-1][4] and out["price_at"] == ep(2026, 11, 24, 5, 45)
+      and out["match"] == "ok" and out["match_n"] == 300 and out["match_rate"] == 1.0 and s5.log[-1]["Request"] == "LOGOUT",
+      "A5 --check: ① logged in, ② the last closed bar (13:45, its close), ③ 300 bars all equal → ok; LOGOUT at the end", out)
+check(srv.key not in json.dumps(out), "A4 the check's line carries no SessionKey")
+shifted = [[r[0] + 60] + r[1:] for r in tc_rows]
+seed_blave(shifted)
+out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: bars_day)), now=NOWC)
+check(out["match"] == "bad" and out["quote"] == "ok", "A5 --check ③ labels a minute off Blave → bad (the connect button still works on ①②)", out)
+seed_blave(tc_rows[:150])
+out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: bars_day)), now=NOWC)
+check(out["match"] == "skip" and out["match_n"] == 150, "A5 --check ③ under 200 bars to compare → skip", out)
+for p in cdir.glob("*.parquet"):
+    p.unlink()
+out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: bars_day)), now=NOWC)
+check(out["match"] == "skip" and out["quote"] == "ok", "A5 --check ③ no Blave cache on this computer → skip", out)
+out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: [])), now=NOWC)
+check(out["alive"] == "ok" and out["quote"] == "fail" and out["why"] == "TC_NO_QUOTE", "A5 --check ② nothing comes back → TC_NO_QUOTE", out)
+out = tq.check_live(FakeZmq(Server("absent_send")), now=NOWC)
+check(out["alive"] == "fail" and out["why"] == "TC_NOT_RUNNING", "A5 --check ① TOUCHANCE not running", out)
+out = tq.check_live(FakeZmq(Server("refuse")), now=NOWC)
+check(out["why"] == "TC_LOGIN_REFUSED", "A5 --check ① refused", out)
+out = tq.check_live(None, now=NOWC)
+check(out["alive"] == "fail" and out["why"] == "TC_NO_LIB", "A5 --check with no pyzmq: TC_NO_LIB (not 'TOUCHANCE closed')", out)
+# --check --snapshot: no LOGIN
+seed_blave(tc_rows)
+tq.write_snapshot(tq.build_snapshot(None, tc_rows, "TXFL6", NOWC, "subscribed", 1))
+out = tq.check_snapshot(now=NOWC)
+check(out["alive"] == "ok" and out["quote"] == "ok" and out["match"] == "ok", "A5 --check --snapshot reads the worker's rows (no LOGIN)", out)
+tq.write_snapshot(tq.build_snapshot(None, tc_rows, "TXFL6", NOWC, "down", 1, "TC_NOT_RUNNING"))
+check(tq.check_snapshot(now=NOWC)["why"] == "TC_NOT_RUNNING", "A5 --check --snapshot passes the worker's code on")
+# no pyzmq → NO_LIB_EXIT
+real_imp = tq._import_zmq
+tq._import_zmq = lambda: None
+check(tq.main([]) == tq.NO_LIB_EXIT == 4, "A5 the worker without pyzmq exits NO_LIB_EXIT (4)")
+tq._import_zmq = real_imp
+
+# ── A2 / A2a lib/data ──────────────────────────────────────────────────────────
+NOWT = int(datetime.now(UTC).timestamp())
+m = NOWT - NOWT % 60
+
+
+def ts(k):
+    return pd.Timestamp(m - k * 60, unit="s")
+
+
+def px(k):
+    return 100.0 + (k % 7) * 0.5
+
+
+def hist_of(labels, close=None):
+    idx = pd.DatetimeIndex([ts(k) for k in labels], name="time")
+    return pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0,
+                         "Close": [float((close or px)(k)) for k in labels], "Volume": 10.0}, index=idx)
+
+
+def write_feed(name, labels, ok=True, error=None, age=0, close=None, paused=None, vol=10):
+    rows = [[m - k * 60, 100.0, 101.0, 99.0, float((close or px)(k)), vol] for k in sorted(labels, reverse=True)]
+    sn = {"root": "TXF", "ok": ok, "error": error, "written_at": NOWT - age, "rows": rows}
+    if paused:
+        sn["paused"] = paused
+    (d._STATE_DIR / f"{name}_bars_TXF_1m.json").write_text(json.dumps(sn), encoding="utf-8")
+
+
+def drop_feed(name):
+    try:
+        (d._STATE_DIR / f"{name}_bars_TXF_1m.json").unlink()
+    except OSError:
+        pass
+
+
+def source():
+    p = d._STATE_DIR / "twfutures_live_source.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+
+
+reads, cal_calls = [], []
+real_read = d._read_broker_bars
+d._read_broker_bars = lambda *a: (reads.append(a[0]), real_read(*a))[1]
+real_trading, real_in_session, real_open = twf_feed.trading, twf_feed.in_session, d._tw_session_open
+CLOSED = {"v": True}
+d.is_tw_trading_day = lambda day, headers, timeout=20, max_retries=2: (cal_calls.append((day, timeout, max_retries)), CLOSED["v"])[1]
+SESS = {"trading": True, "session": True}
+twf_feed.trading = lambda t: SESS["trading"]
+twf_feed.in_session = lambda t: SESS["session"]
+d._tw_session_open = lambda now: 0
+d._emit_sent = []
+from lib import events  # noqa: E402
+events.emit = lambda ev, **p: d._emit_sent.append((ev, p)) or 1
+HIST = hist_of(range(30, 2, -1))   # Blave up to 3 minutes ago
+
+
+def tail(sources, hist=HIST, schema="1m"):
+    reads.clear()
+    cal_calls.clear()
+    return d._with_broker_tail(hist, "TXF", schema, sources, {"h": 1})
+
+
+def added_labels(out):
+    return sorted(int((m - x.timestamp()) // 60) for x in out.index if x not in HIST.index)
+
+
+for nm in ("touchance", "president", "capital"):
+    drop_feed(nm)
+write_feed("touchance", range(20, -1, -1))
+write_feed("president", range(20, 0, -1))
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "touchance" and s["reason"] is None and s["tc"] is True and s["broker"] == "president"
+      and added_labels(out) == [0, 1, 2] and reads == ["touchance"] and s["match"] == {"touchance": 1.0} and cal_calls == [],
+      "A2 達錢 usable → 達錢 adds what Blave lacks; the broker is not read; a healthy tick asks no calendar", s)
+write_feed("touchance", range(20, -1, -1), age=200)
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "president" and s["reason"] == "stale" and added_labels(out) == [1, 2] and reads == ["touchance", "president"]
+      and cal_calls and cal_calls[0][1:] == (3, 0),
+      "A2 達錢 written over 90 s ago → the broker, reason stale; the calendar was asked once, timeout 3, no retry", (s, cal_calls))
+CLOSED["v"] = True
+write_feed("touchance", range(20, 2, -1))
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "president" and s["reason"] == "lag" and len(cal_calls) == 1,
+      "A2 fresh and ok, but the last bar is 3 minutes old in a trading minute of a trading day → the broker, reason lag (N2)", s)
+CLOSED["v"] = False
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "blave" and s["reason"] == "paused" and reads == ["touchance"],
+      "A2 …the same on a day the calendar says is closed → paused: the broker is not tried, nothing counts", s)
+CLOSED["v"] = None
+out = tail(["touchance", "president"])
+check(source()["reason"] == "lag", "A2 …the calendar unknown (None) counts as a trading day")
+CLOSED["v"] = True
+SESS["trading"] = False
+out = tail(["touchance", "president"])
+check(source()["source"] == "touchance", "A2 an old last bar outside a trading minute (13:45–15:00, 05:00–08:45) is not lag")
+SESS["trading"] = True
+write_feed("touchance", range(200, 70, -1), paused="closed")
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "blave" and s["reason"] == "paused" and reads == ["touchance"],
+      "A2 outside the session the worker wrote paused → the whole tick is closed, the broker not tried", s)
+write_feed("touchance", range(20, -1, -1), ok=False, error="TC_NOT_RUNNING")
+write_feed("president", range(20, 0, -1), age=500)
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "blave" and s["reason"] == "not_ok:TC_NOT_RUNNING" and s["broker_reason"] == "stale" and added_labels(out) == [],
+      "A2 the broker unusable too → Blave; reason is 達錢's, broker_reason the broker's", s)
+write_feed("touchance", range(20, -1, -1))
+out = tail(["touchance", "president"])
+check(source()["source"] == "touchance", "A2 達錢 back → the very next tick reads it (no hysteresis)")
+write_feed("president", range(20, 0, -1))
+write_feed("touchance", [1, 0])
+out = tail(["touchance", "president"])
+check(source()["source"] == "president" and source()["reason"] == "no_overlap", "A2 達錢 cannot be joined → the broker, no_overlap", source())
+write_feed("touchance", range(20, -1, -1), close=lambda k: px(k) * 1.06)
+out = tail(["touchance", "president"])
+check(source()["source"] == "president" and source()["reason"] == "price_mismatch",
+      "A2 達錢's price level 6 % off → the broker, price_mismatch (every feed is checked now, not only 群益)", source())
+write_feed("touchance", range(20, -1, -1))
+out = tail(["touchance"])
+check(source()["source"] == "touchance" and source()["broker"] is None, "A2 達錢 alone (no broker bound) → 達錢")
+write_feed("touchance", range(20, -1, -1), age=500)
+out = tail(["touchance"])
+check(source()["source"] == "blave" and source()["reason"] == "stale" and "broker_reason" not in source(),
+      "A2 達錢 alone, stale → Blave", source())
+write_feed("touchance", range(20, -1, -1))
+
+# the gate: which feeds a tick tries
+ENVK = ("BLAVE_MODE", "BLAVE_AGENT_LOCAL", "BLAVE_SCHEDULED_RUN", "BLAVE_TW_BROKER", "BLAVE_TW_QUOTE")
+
+
+def env(**kw):
+    for k in ENVK:
+        os.environ.pop(k, None)
+    os.environ.update(kw)
+
+
+d._ON_WINDOWS = True
+LIVE = dict(BLAVE_MODE="live", BLAVE_AGENT_LOCAL="1", BLAVE_TW_QUOTE="touchance")
+env(**LIVE, BLAVE_TW_BROKER="president")
+check(d._tw_feed_sources() == ["touchance", "president"], "A2 Windows desktop live tick, 達錢 connected, 統一 bound → [touchance, president]")
+env(**LIVE, BLAVE_TW_BROKER="sinopac")
+check(d._tw_feed_sources() == ["touchance"], "A2 永豐 bound + 達錢 → 達錢 or Blave (永豐 has no feed)")
+env(**LIVE)
+check(d._tw_feed_sources() == ["touchance"], "A2 no broker bound, only 達錢 → [touchance]")
+env(**LIVE, BLAVE_TW_BROKER="touchance")
+check(d._tw_feed_sources() == ["touchance"], "A2 BLAVE_TW_BROKER=touchance is not a broker")
+for label, kw in (("a backtest", dict(LIVE, BLAVE_MODE="backtest")), ("a scheduled report", dict(LIVE, BLAVE_SCHEDULED_RUN="1")),
+                  ("a cloud machine", {k: v for k, v in LIVE.items() if k != "BLAVE_AGENT_LOCAL"}),
+                  ("no BLAVE_TW_QUOTE", {k: v for k, v in LIVE.items() if k != "BLAVE_TW_QUOTE"})):
+    env(**kw, BLAVE_TW_BROKER="capital")
+    check("touchance" not in d._tw_feed_sources(), f"A2 {label} never reads 達錢's file")
+d._ON_WINDOWS = False
+env(**LIVE, BLAVE_TW_BROKER="capital")
+check(d._tw_feed_sources() == ["capital"], "A2 not Windows (os.name != nt) never reads 達錢's file")
+d._ON_WINDOWS = True
+
+# end to end through fetch_twfutures_ohlcv: the headers reach the calendar
+cdir = d._monthly_cache_dir("twfutures3_1m", {"symbol": "TXF"})
+cdir.mkdir(parents=True, exist_ok=True)
+first_of_month = int(datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp())
+if m - 40 * 60 < first_of_month:
+    print("SKIP  A2 end-to-end: within 40 minutes of a month boundary")
+else:
+    H = hist_of(range(30, 2, -1))
+    for ym, grp in H.groupby(H.index.strftime("%Y-%m")):
+        d._atomic_to_parquet(grp, cdir / f"{ym}.parquet")
+    d._fetch_twfutures_raw_smart = lambda *a, **k: pd.DataFrame()
+    seen_headers = []
+    d.is_tw_trading_day = lambda day, headers, timeout=20, max_retries=2: (seen_headers.append(headers), True)[1]
+    env(**LIVE, BLAVE_TW_BROKER="president")
+    write_feed("touchance", range(20, -1, -1), age=300)
+    start = datetime.fromtimestamp(m - 40 * 60, UTC).strftime("%Y-%m-%d")
+    df = d.fetch_twfutures_ohlcv("MXF", "1m", start, None, {"X-Test": "1"})
+    check(source()["source"] == "president" and source()["traded"] == "MXF" and seen_headers == [{"X-Test": "1"}],
+          "A2 fetch_twfutures_ohlcv hands its headers to the calendar lookup (MXF reads the TXF feeds)", (source(), seen_headers))
+    d.is_tw_trading_day = lambda day, headers, timeout=20, max_retries=2: (cal_calls.append((day, timeout, max_retries)), CLOSED["v"])[1]
+    write_feed("touchance", range(20, -1, -1))
+env()
+
+# mutation: the order swapped must turn the first case red
+write_feed("touchance", range(20, -1, -1))
+write_feed("president", range(20, 0, -1))
+tail(["president", "touchance"])
+check(source()["source"] != "touchance", "A2 mutation: the feeds in the other order → the first case's assertion would be red")
+
+# ── A2a the overlap check, every feed ──
+write_feed("president", range(20, 0, -1))
+write_feed("touchance", range(25, -1, -1), close=lambda k: px(k + 1))   # each bar holds the minute before's close
+out = tail(["touchance", "president"])
+s = source()
+check(s["source"] == "president" and s["reason"] == "label_mismatch" and s["match"]["touchance"] < 0.6 and s["match"]["president"] == 1.0,
+      "A2a 達錢 labels a minute off (1m) → label_mismatch, the broker next", s)
+for nm in ("president", "capital"):
+    drop_feed("touchance")
+    write_feed(nm, range(25, -1, -1), close=lambda k: px(k + 1))
+    out = tail([nm])
+    s = source()
+    check(s["source"] == "blave" and s["reason"] == "label_mismatch" and added_labels(out) == [],
+          f"A2a {nm} labels a minute off → label_mismatch, Blave alone", s)
+    write_feed(nm, range(25, -1, -1))
+    out = tail([nm])
+    check(source()["source"] == nm and added_labels(out) == [0, 1, 2], f"A2a {nm} normal snapshot → used as before")
+    write_feed(nm, range(11, -1, -1), close=lambda k: px(k + 1))   # 9 minutes overlap Blave (11..3)
+    out = tail([nm])
+    check(source()["source"] == nm, f"A2a {nm}: 9 bars of overlap is too few to judge → used", source())
+    write_feed(nm, range(25, -1, -1), vol=11)
+    out = tail([nm])
+    check(source()["source"] == nm, f"A2a {nm}: only the volume differs (統一's 口徑 A) → used")
+# 60m: whole hours, a minute off
+h60 = (m % 3600) // 60     # minutes back to the hour boundary
+
+
+def p_min(epoch):
+    return 100.0 + ((epoch // 60) % 13) * 0.5
+
+
+hours = [m - (h60 + 60 * j) * 60 for j in range(12, 0, -1)]   # hour bins 12h..1h back (index = bin start)
+H60 = pd.DataFrame({"Open": 100.0, "High": 101.0, "Low": 99.0, "Close": [p_min(hs + 59 * 60) for hs in hours], "Volume": 600.0},
+                   index=pd.DatetimeIndex([pd.Timestamp(hs, unit="s") for hs in hours], name="time"))
+span = range(hours[0] + 60, m + 1, 60)   # END labels of every minute from the first bin on
+for shift, want in ((0, "capital"), (60, "label_mismatch")):
+    rows = [[t, 100.0, 101.0, 99.0, p_min(t - shift), 1] for t in span]
+    (d._STATE_DIR / "capital_bars_TXF_1m.json").write_text(json.dumps({"ok": True, "written_at": NOWT, "rows": rows}), encoding="utf-8")
+    d._with_broker_tail(H60, "TXF", "60m", ["capital"], {})
+    s = source()
+    got = s["source"] if want == "capital" else s["reason"]
+    check(got == want, f"A2a 60m: {'labels right → used' if not shift else 'labels a minute off → label_mismatch'}", s)
+drop_feed("capital")
+
+# ── A3 the outage notice ──
+from lib import notify as _notify  # noqa: E402
+sent = d._emit_sent
+del sent[:]
+T0 = 1_900_000_000.0
+for f_ in os.listdir(d._STATE_DIR):
+    if f_.startswith("tw_feed_"):
+        os.remove(d._STATE_DIR / f_)
+d._tw_feed_episode("touchance", "president", "stale", T0)
+d._tw_feed_episode("touchance", "president", "lag", T0 + 400)
+check(not sent, "A3 達錢 down but the broker read: no notice")
+for dt in (500, 700, 900, 1000):
+    d._tw_feed_episode("touchance", "blave", "not_ok:TC_NOT_RUNNING", T0 + dt)
+check(sent == [("tw_feed_fallback", {"venue": "touchance", "reason": "not_ok:TC_NOT_RUNNING"})]
+      and (d._STATE_DIR / "tw_feed_notified_touchance").exists(),
+      "A3 達錢 and the broker both out over 300 s → one tw_feed_fallback, venue touchance, its own marker", sent)
+d._tw_feed_episode("touchance", "blave", "lag", T0 + 1300)
+check(len(sent) == 1, "A3 …the same outage never pages twice")
+d._tw_feed_episode("touchance", "president", "lag", T0 + 1400)
+check(not (d._STATE_DIR / "tw_feed_notified_touchance").exists(), "A3 a tick on the broker (or 達錢) ends the outage")
+for dt in (2000, 2400):
+    d._tw_feed_episode("touchance", "blave", "label_mismatch", T0 + dt)
+check(len(sent) == 2 and sent[1][1]["reason"] == "label_mismatch", "A3 label_mismatch counts as an outage too", sent)
+d._tw_feed_episode("touchance", "touchance", None, T0 + 2500)
+for dt in (3000, 3400, 3800):
+    d._tw_feed_episode("touchance", "blave", "paused", T0 + dt)
+check(len(sent) == 2, "A3 TOUCHANCE closed outside the session (paused) never pages")
+texts = []
+events.emit = lambda ev, **p: 0
+real_send, _notify.send_text = _notify.send_text, lambda text, *a, **k: texts.append(text)
+for dt in (5000, 5400):
+    d._tw_feed_episode("touchance", "blave", "lag", T0 + dt)
+_notify.send_text = real_send
+events.emit = lambda ev, **p: sent.append((ev, p)) or 1
+check(len(texts) == 1 and texts[0].startswith("⚠️ 達錢的台指期即時行情斷了") and "券商" not in texts[0],
+      "A3 emit refused → the machine's own message names 達錢, never 券商", texts)
+# integrated: 達錢 not set up (no_file) must not hide the bound broker's own outage
+for f_ in os.listdir(d._STATE_DIR):
+    if f_.startswith("tw_feed_"):
+        os.remove(d._STATE_DIR / f_)
+drop_feed("touchance")
+write_feed("president", range(20, 0, -1), age=600)
+book = []
+real_ep = d._tw_feed_episode
+d._tw_feed_episode = lambda b, src, r, now: book.append((b, src, r))
+tail(["touchance", "president"])
+d._tw_feed_episode = real_ep
+check(book == [("touchance", "blave", "stale")] and source()["reason"] == "no_file",
+      "A3 達錢 never wrote (no_file) and the broker is stale: the outage still counts (the broker's reason)", (book, source()))
+
+# restore
+d._read_broker_bars = real_read
+twf_feed.trading, twf_feed.in_session, d._tw_session_open = real_trading, real_in_session, real_open
+
+# session open floor: the first minutes after the open are not lag
+t = datetime(2026, 11, 24, 8, 46, 20, tzinfo=TAIPEI).timestamp()
+check(d._tw_session_open(t) == datetime(2026, 11, 24, 8, 45, tzinfo=TAIPEI).timestamp()
+      and d._tw_session_open(datetime(2026, 11, 25, 2, 0, tzinfo=TAIPEI).timestamp()) == datetime(2026, 11, 24, 15, 0, tzinfo=TAIPEI).timestamp()
+      and d._tw_session_open(datetime(2026, 11, 24, 15, 3, tzinfo=TAIPEI).timestamp()) == datetime(2026, 11, 24, 15, 0, tzinfo=TAIPEI).timestamp(),
+      "A2 session open: 08:45 for the day, 15:00 for the night (the day before for the early hours)")
+bars_old = pd.DataFrame({"Close": [100.0]}, index=pd.DatetimeIndex([pd.Timestamp(t - 36000, unit="s")]))   # 10 hours before
+check(not d._tw_feed_lag(bars_old, t), "A2 at 08:46:20 the last night bar is old, but nothing can be newer than the 08:45 open: not lag")
+check(d._tw_feed_lag(bars_old, t + 120), "A2 …two minutes later with still nothing: lag")
+check(d._LABEL_OVERLAP_MIN == 10 and d._LABEL_MATCH_MIN == 0.60 and d._TOUCHANCE_LAG_S == d._PRESIDENT_BARS_MAX_AGE_S == 90,
+      "A2 thresholds: 10 bars, 60 %, lag 90 s = the 90 s tr.quote.why.stale says")
+
+print(f"\n{'FAIL' if fails else 'OK'}: {len(fails)} failing")
+sys.exit(1 if fails else 0)

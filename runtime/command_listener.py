@@ -53,6 +53,7 @@ import capital_connect
 import exec_style
 import president_connect
 import capital_local
+import touchance_local
 import hang_watch
 import sinopac_connect
 import sinopac_local
@@ -1917,6 +1918,18 @@ def _tw_broker_flag():
     return {"BLAVE_TW_BROKER": v} if isinstance(v, str) and v else {}
 
 
+def _tw_quote_flag():
+    """BLAVE_TW_QUOTE=touchance for a Windows desktop live tick once the user connected 達錢 there
+    (state/touchance_connect.json `wanted`, runtime/touchance_local.py): lib/data then reads that snapshot first,
+    before the bound broker's. lib/data never reads the connect file itself, for the same reason as
+    _tw_broker_flag. Cloud machines never get it."""
+    try:
+        on = _local_mode() and touchance_local.IS_WINDOWS and touchance_local.wanted()
+    except Exception:
+        return {}
+    return {"BLAVE_TW_QUOTE": "touchance"} if on else {}
+
+
 def _strategy_subprocess_env(mode="live", **extra):
     """Minimal env for a strategy/wait_for_bar.py subprocess — the bridge's
     BLAVE_PROXY_TOKEN etc. have no business inside agent/user strategy code.
@@ -1938,7 +1951,7 @@ def _strategy_subprocess_env(mode="live", **extra):
     extra = {EXEC_TEST_ENV: "0", **extra}
     if _local_mode():
         if mode == "live":
-            extra = {**_tw_broker_flag(), **extra}
+            extra = {**_tw_broker_flag(), **_tw_quote_flag(), **extra}
         return _local_child_env(BLAVE_MODE=mode, **extra)
     if platform.system() == "Windows":
         if mode == "live":  # a cloud 群益 machine's tick reads the worker's quote feed too (lib/data)
@@ -9044,6 +9057,9 @@ HANDLERS["president_local"] = lambda args: president_connect.local_dispatch(
 # 群益 on the desktop app (runtime/capital_local.py): same shape as president_local
 HANDLERS["capital_local"] = lambda args: capital_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "capital local"))
+# 達錢 TOUCHANCE on the desktop app (runtime/touchance_local.py): quotes only, Windows only
+HANDLERS["touchance_local"] = lambda args: touchance_local.local_dispatch(
+    args, Deferred, lambda: _push(_ON_PROGRESS, "touchance local"))
 # 永豐 on the desktop app (runtime/sinopac_local.py): the credential handover (bind, secrets)
 HANDLERS["sinopac_local"] = lambda args: sinopac_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "sinopac local"))

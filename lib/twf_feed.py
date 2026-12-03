@@ -63,6 +63,14 @@ def in_session(now):
     return False
 
 
+def trading(now):
+    """A trade can print now: the feed windows minus the minutes around the open and
+    after the close (13:45–15:00, 05:00–08:45), where quiet is normal."""
+    now = now.astimezone(TAIPEI)
+    hm = (now.hour, now.minute)
+    return in_session(now) and not (DAY_CUT <= hm < NIGHT_OPEN) and not (NIGHT_CUT <= hm < DAY_OPEN)
+
+
 def in_gap(start, settle_day):
     """True for a bar (by its START minute) the cache has no room for."""
     hm = (start.hour, start.minute)

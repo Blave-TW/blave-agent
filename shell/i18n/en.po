@@ -2114,6 +2114,28 @@ msgstr "contract roll day, {b}'s quotes are set aside"
 msgid "tr.quote.why.connLimit"
 msgstr "{b}'s quote connection limit is reached"
 
+# 達錢 TOUCHANCE (Windows desktop, ahead of the broker; spec touchance-live-tail §6.2, §7.5)
+msgid "tr.quote.short.touchance"
+msgstr "TOUCHANCE"
+
+msgid "tr.quote.venue.touchance"
+msgstr "TOUCHANCE"
+
+msgid "tr.quote.liveWhy"
+msgstr "Live quotes: {broker} ({why})"
+
+msgid "tr.quote.why.tcClosed"
+msgstr "TOUCHANCE isn't open or signed in"
+
+msgid "tr.quote.why.tcRefused"
+msgstr "TOUCHANCE refused Blave's connection"
+
+msgid "tr.quote.why.tcNoPlan"
+msgstr "this TOUCHANCE account has no Python API plan, or it has expired"
+
+msgid "tr.quote.why.labelMismatch"
+msgstr "{b}'s bars don't match Blave's"
+
 msgid "tr.tab.over"
 msgstr "Overview"
 
@@ -4630,6 +4652,9 @@ msgstr "President"
 
 msgid "tr.ov.brokerSinopac"
 msgstr "SinoPac"
+
+msgid "tr.ov.brokerTouchance"
+msgstr "TOUCHANCE"
 
 msgid "tr.ov.brokerOther"
 msgstr "your broker"
@@ -13242,3 +13267,5 @@ msgstr "{rule}; the {n} rows after {date}: when saved"
 # 同上,拿不到建立日時的退路
 msgid "ud.h.knownNowAny"
 msgstr "{rule}; {n} of them: when saved"
+msgid "priv.c.feat.18"
+msgstr "TOUCHANCE quotes: the connect check's result type, connecting and disconnecting, never prices"

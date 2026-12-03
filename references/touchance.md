@@ -1,0 +1,53 @@
+# TOUCHANCE (達錢) as the live quote tail
+
+TOUCHANCE is a quote and trading application some users run on their own Windows computer. On the
+**Windows desktop app only**, Blave can read its 1-minute TXF bars as the first source of the live
+TXF tail. This is quotes only.
+
+## Three rules
+
+- **Live tail only.** It extends the live tick's TXF series past the Blave cache's last bar,
+  ahead of the bound broker's own feed (統一 / 群益). Backtests, reports and research always use
+  Blave data. There is no TOUCHANCE history backfill.
+- **Connecting is the user's step in the app.** When the user wants TOUCHANCE, send them to the
+  data page: 新增資料 → 即時行情 → 達錢 TOUCHANCE → 連接達錢. The app runs three checks (TOUCHANCE
+  open and signed in, a latest bar, a bar-by-bar comparison with Blave); the third never blocks.
+  Mac and cloud machines cannot connect: TOUCHANCE is Windows only, and Blave only reaches the
+  TOUCHANCE on the same computer (127.0.0.1).
+- **Never write code that talks to TOUCHANCE's ZMQ service yourself** — not for quotes, not for
+  a test, not to "check the connection". Only `lib/touchance_quote.py` may; it allows seven quote
+  requests and nothing else. Your own code has no such allow-list and could send an order.
+
+## Order and fallback
+
+Each live tick tries, in order: TOUCHANCE → the bound broker's feed → the Blave cache. A source is
+used when its snapshot is fresh and `ok`, joins Blave's last bar, has Blave's price level, passes the
+overlap check (`references/twfutures.md` › *Live 1-minute tail*) and, for TOUCHANCE, its last bar
+is at most 90 s old in a trading minute. Otherwise the next source is tried; the next tick decides
+again (it switches back as soon as TOUCHANCE is usable). Outside the sessions, and on a closed day
+by Blave's trading calendar, the tick is "market closed", not a fallback.
+
+The outcome is `state/twfutures_live_source.json`: `source` (`touchance` / `president` / `capital` /
+`blave`), `reason` (why the first source was not used), `broker`, `tc` (true when TOUCHANCE was
+tried), `broker_reason` (the broker's reason when the tick fell back to Blave), `match` (each
+source's overlap match rate).
+
+## Codes (what the trade page's live-quote line means)
+
+| `reason` | Meaning | What the user can do |
+|---|---|---|
+| `not_ok:TC_NOT_RUNNING` | TOUCHANCE not open, or open but not signed in | Open TOUCHANCE and sign in |
+| `not_ok:TC_LOGIN_REFUSED` | TOUCHANCE refused Blave's session | Report it from the data page (〔回報問題〕) |
+| `not_ok:TC_NO_QUOTE` | The account answered no 1K bars: no Python API plan, or it expired | Enable the plan with TOUCHANCE |
+| `not_ok:TC_DOWN` | The link dropped; the worker reconnects by itself (5 → 60 s) | Nothing; it comes back |
+| `stale` | The worker has not written for over 90 s (stopped or stuck) | Re-check on the data page |
+| `lag` | Linked, but the last 1-minute bar is over 90 s old in a trading minute | Usually a quiet night minute; if it persists, re-check |
+| `label_mismatch` | Its bars do not match Blave's over the overlap (labels or month off) | Report it; the tick uses the broker or Blave meanwhile |
+| `no_file` | Never written (not connected yet, or the TOUCHANCE component is not installed) | Connect on the data page; restart Blave if the component failed |
+| `paused` | Market closed | Nothing |
+
+`state/touchance_connect.json` (the report's `touchance_connect`) has the connect checks
+(`check.alive` / `quote` / `match`, `match_rate`) and the worker's status (`worker.status`:
+`ok` / `closed` / `error` with `error` / `failed` with `TC_NO_LIB`). It holds codes and numbers only.
+A long outage that ends on the Blave cache sends one `tw_feed_fallback` with `venue=touchance` to the
+desktop's event row.

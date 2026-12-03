@@ -1353,7 +1353,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       lagC[0] === 'tr.ov.evManualCloseLag{"broker":"tr.ov.brokerCapital"}' && lagC[1] === null && lagC[4] === "TMF"
       && lagP[0] === 'tr.ov.evManualCloseLag{"broker":"tr.ov.brokerPresident"}' && !lagP[4] && lagX[0] === 'tr.ov.evManualCloseLag{"broker":"tr.ov.brokerOther"}'
       && idC[0] === "tr.ov.evManualClose" && idC[1] === "tr.ov.evManualCloseNote"
-      && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac" \};/.test(src) 
+      && /const TR_BROKER_KEY = \{ capital: "tr\.ov\.brokerCapital", president: "tr\.ov\.brokerPresident", sinopac: "tr\.ov\.brokerSinopac", touchance: "tr\.ov\.brokerTouchance" \};/.test(src) 
       && /Object\.prototype\.hasOwnProperty\.call\(TR_BROKER_KEY, d\.exchange\) \? TR_BROKER_KEY\[d\.exchange\] : "tr\.ov\.brokerOther"/.test(src));
     ok("…整句與 api notify.py _MANUAL_CLOSE_SNAPSHOT_LAG 逐字同(去掉 🚨、{broker_zh} → {broker});券商短名同 _VENUE_NAMES",
       SZ.zh["tr.ov.evManualCloseLag"] === "沒替{broker}平倉：部位資料還沒跟上剛送的單。一分鐘後再按「暫停並關閉部位」，或到券商平倉。"
@@ -3187,6 +3187,36 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && /{at} 後再按/.test(STR.zh["tr.ov.evManualCloseQueued"]) && /或到券商看過委託再平/.test(STR.zh["tr.ov.evManualCloseQueued"]) && /check your orders at your broker before closing/.test(STR.en["tr.ov.evManualCloseQueued"])
           && /過幾分鐘再按/.test(STR.zh["tr.ov.evManualCloseQueuedSoon"]) && /after {at} \(Taiwan time\)/.test(STR.en["tr.ov.evManualCloseQueued"])
           && !/不要自己|Don't/.test(STR.zh["tr.ov.evManualCloseQueued"] + STR.en["tr.ov.evManualCloseQueued"])); } }
+    // 0.1.70 達錢(spec touchance-live-tail §7.5):lib/data 回報 tc: true 時的三種句子與原因對照;沒有 tc 照舊、只多認 label_mismatch
+    { const tq = (s, reason, extra) => ({ twfutures_live_source: { source: s, reason, tc: true, ...(extra || {}) } });
+      const T = (r, id) => L(r, "local", id === undefined ? "paper" : id);
+      ok("行情句 tc:用達錢 → 實盤行情：達錢;清單第一家是達錢而休市 → 同一句、不是退路",
+        J(T(tq("touchance", null))) === J({ key: "tr.quote.live", why: null, fallback: false, broker: "touchance", b: "touchance", tc: true })
+        && J(T(tq("blave", "paused"))) === J(T(tq("touchance", null))) && J(T(tq("blave", "paused"), "president")) === J(T(tq("touchance", null))));
+      ok("行情句 tc:達錢沒用上、券商接上 → liveWhy,{broker} 是券商、{why} 講達錢,退路色;券商的登入停止不看",
+        J(T(tq("president", "lag"), "president")) === J({ key: "tr.quote.liveWhy", why: "tr.quote.why.stale", fallback: true, broker: "president", b: "touchance", tc: true })
+        && J(T({ ...tq("capital", "not_ok:TC_NOT_RUNNING"), capital_local_connect: { worker: { status: "failed", error: "LOGIN_FAILED:PASSWORD", ok_at: 1 } } }, "capital"))
+          === J({ key: "tr.quote.liveWhy", why: "tr.quote.why.tcClosed", fallback: true, broker: "capital", b: "touchance", tc: true }));
+      ok("行情句 tc:落到 Blave → 沿用 tr.quote.blave,{why} 照達錢的原因;每個 reason 對到 §7.5 那張表",
+        J(T(tq("blave", "stale", { broker: "president", broker_reason: "stale" }), "president")) === J({ key: "tr.quote.blave", why: "tr.quote.why.stale", fallback: true, broker: "touchance", b: "touchance", tc: true })
+        && [["stale", "stale"], ["lag", "stale"], ["not_ok:TC_NOT_RUNNING", "tcClosed"], ["not_ok:TC_LOGIN_REFUSED", "tcRefused"], ["not_ok:TC_NO_QUOTE", "tcNoPlan"],
+          ["label_mismatch", "labelMismatch"], ["no_file", "noFile"], ["empty", "noFile"], ["no_overlap", "noOverlap"], ["not_ok:TC_DOWN", "notOk"], ["price_mismatch", "notOk"]]
+          .every(([r, k]) => T(tq("blave", r)).why === "tr.quote.why." + k));
+      ok("行情句 tc:沒綁統一、群益(只接達錢、或綁永豐)也出;沒有 tc 又沒綁那兩家照舊不出",
+        T(tq("touchance", null), "sinopac") !== null && T(tq("touchance", null), "paper") !== null && L(q("blave", "stale"), "local", "sinopac") === null
+        && T(tq("touchance", null), "paper") && L(tq("touchance", null), "cloud") === null && L(tq("touchance", null), "local", "paper", "running", false) === null);
+      ok("行情句 沒有 tc:回傳形狀一字不改,只多認 label_mismatch(三家共用那句)",
+        J(L(q("blave", "label_mismatch"))) === J({ key: "tr.quote.blave", why: "tr.quote.why.labelMismatch", fallback: true, broker: "president" })
+        && !("tc" in L(q("president", null))) && !("b" in L(q("blave", "stale"))));
+      const STRq = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8") + "\nreturn STRINGS;")();
+      ok("行情句 tc:畫的時候 {broker}／{b} 各自換名;簽章帶 b 與 tc(達錢 → 券商換句會重畫);字在兩語都有",
+        /sig = LANG \+ "\|" \+ \(q \? q\.key \+ "\|" \+ q\.why \+ "\|" \+ q\.broker \+ "\|" \+ \(q\.b \|\| q\.broker\) \+ "\|" \+ !!q\.tc : ""\)/.test(src)
+        && /broker: t\(TR_QUOTE_VENUE\[q\.broker\] \|\| "pres\.venue"\), b: t\(TR_QUOTE_SHORT\[q\.b \|\| q\.broker\] \|\| "tr\.quote\.short\.president"\)/.test(src)
+        && /touchance: "tr\.quote\.venue\.touchance"/.test(src) && /touchance: "tr\.quote\.short\.touchance"/.test(src)
+        && STRq.zh["tr.quote.liveWhy"] === "實盤行情：{broker}（{why}）" && STRq.zh["tr.quote.venue.touchance"] === "達錢" && STRq.zh["tr.quote.short.touchance"] === "達錢"
+        && STRq.zh["tr.quote.why.labelMismatch"] === "{b}的 K 線跟 Blave 對不上" && STRq.zh["tr.quote.why.tcClosed"] === "達錢沒開或還沒登入"
+        && STRq.zh["tr.quote.why.stale"] === "{b}的行情超過 90 秒沒更新"
+        && ["tr.quote.liveWhy", "tr.quote.why.tcRefused", "tr.quote.why.tcNoPlan", "tr.ov.brokerTouchance"].every((k) => STRq.en[k] && STRq.zh[k])); }
     ok("行情句:雲端視角、別家、沒有那一欄、沒有台指期口數、狀態不在跑 / 過場中都不出;已暫停、沒停住照出",
       L(q("president", null), "cloud") === null && L(q("president", null), "local", "okx") === null && L({ venues: {} }) === null && L(null) === null
       && L(q("president", null), "local", "president", "running", false) === null

@@ -55,7 +55,9 @@ const EVENTS = {
   // 0.1.39 起 Codex 引擎隨包(shell/codexpkg.js)沒裝好也記在這(codex_ 前綴;我們自己收掉的不送),成功記 feature_used codex_pkg_done
   // first_abort(0.1.52):第一次安裝裝到一半用戶結束 app,主行程 before-quit 送(main.js quitTelemetry,跟 app_quit 共用那段等待)
   engine_setup: { result: ["first_done", "first_net", "first_other", "first_timeout", "upd_done", "upd_net", "upd_other", "upd_timeout", "first_abort"] },
-  engine_opt_fail: { result: ["us_net", "us_other", "us_timeout", "codex_net", "codex_disk", "codex_checksum", "codex_other", "codex_http"] },
+  engine_opt_fail: { result: ["us_net", "us_other", "us_timeout", "codex_net", "codex_disk", "codex_checksum", "codex_other", "codex_http",
+    // 0.1.70 達錢行情的選用組(main.js OPTIONAL_DEPS tc = pyzmq;api 白名單要先上)
+    "tc_net", "tc_other", "tc_timeout"] },
   // 策略庫轉換(0.1.13;spec-0.1.13-library-conversion §8,renderer 送):本機「用這支」回合跑起來時那支的資料需求(未標 = unknown;雲端不送)、
   // 找點子框送出成功時從哪個入口來。匿名使用不加屬性:看 user_id 有無、同一 install_id 之後有沒有 login_done
   lib_pick: { data: ["none", "required", "unknown"] },
@@ -473,7 +475,12 @@ const EVENTS = {
     // 0.1.69 接資料批 1(spec agent-data-sources-2026-12-03 §13;api 白名單要先上,順序同 api):side_menu_data = 左下選單「資料」真的開了資料頁(同 side_menu_rpt);
     // ud_add_manual = 新增手動更新存成功、ud_fill_ok = 補歷史寫進去(含照樣補)、ud_fill_forced = 照樣補進去成功、ud_fill_reject = 重算的摘要判定拒收(這三個主行程送);
     // ud_chat_write = 回合結束時找到這一輪寫入的列、畫出結果卡;ud_stale_go = 舊資料句旁的〔看資料〕。不帶資料名、數值或日期
-    "side_menu_data", "ud_add_manual", "ud_fill_ok", "ud_fill_forced", "ud_fill_reject", "ud_chat_write", "ud_stale_go"] },
+    "side_menu_data", "ud_add_manual", "ud_fill_ok", "ud_fill_forced", "ud_fill_reject", "ud_chat_write", "ud_stale_go",
+    // 0.1.70 達錢行情(renderer/touchance.js;spec touchance-live-tail §9.1;api 白名單要先上)。tc_check = 三項檢查真的開始跑(含重新檢查),
+    // 是 tc_fail_*、tc_match_* 的分母——那幾個是「檢查結果」不是「用了功能」,放這裡是為了不動 connect_failed「連不上 AI」的定義;
+    // tc_connected = 按了連接後 worker 第一次寫出 ok;tc_disconnect = 解除連接成功
+    "tc_check", "tc_connected", "tc_disconnect", "tc_fail_absent", "tc_fail_refused", "tc_fail_noquote", "tc_fail_nolib",
+    "tc_match_bad", "tc_match_skip"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   ud_stale_shown: { at: ["rpt", "trade"] },
   // 0.1.69 agent 改這台電腦的側欄資料夾(spec agent-strat-folders-2026-12-03 §6;主行程 stratagent.js 送,api 白名單先上):寫成、資料夾滿了、

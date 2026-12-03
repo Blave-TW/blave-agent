@@ -224,6 +224,54 @@ oi = day["open_interest"]
 
 ---
 
+## Live 1-minute tail (desktop, and 群益 cloud machines)
+
+A live tick (`BLAVE_MODE=live`, not a scheduled report) of an intraday TXF / MXF / TMF strategy extends
+the Blave series past its last bar from the first usable live feed, tried in order:
+
+1. **TOUCHANCE (達錢)** — Windows desktop app only, once the user connected it on the data page
+   (`references/touchance.md`);
+2. **the bound broker's own feed** — 統一 (desktop) or 群益 (desktop and cloud): `references/president-broker.md`
+   / `references/capital-broker.md` › *Quote feed*;
+3. **the Blave cache alone.**
+
+Every feed is converted to the cache convention: `[ts_end_utc, o, h, l, c, v]`, labelled by the
+minute's END, the closing-match bar and the settlement day's 13:31–14:59 dropped, only the series
+month's own span. Blave always comes first: the delta fetch runs as usual, a feed only adds minutes
+Blave does not have yet (the last minutes, or a hole inside the window), Blave's values win wherever
+both have a minute, and no feed bar ever enters the parquet cache — backtests read exactly what a
+cloud machine reads.
+
+A feed is used only if all of these hold: its snapshot is `ok` and written within 90 s; its first bar
+is not after Blave's last; its median close is within 5 % of Blave's; **its closes match Blave's on at
+least 60 % of the whole bars both have** (the overlap check — judged from 10 shared bars on, every
+schema after the same resample; a whole-feed label shifted by one minute, or the wrong contract month,
+fails it as `label_mismatch`); and, for TOUCHANCE only, its last bar is at most 90 s old in a minute a
+trade can print (`lag`; 13:45–15:00 and 05:00–08:45 never count, nor the minutes before a session's
+first bar can exist). A feed that would be given up for a stale / failed snapshot or for `lag` on a day
+Blave's trading calendar says is closed makes the tick "market closed" instead (one 3-second lookup,
+unknown = a trading day). The night session before a long holiday trades as usual (TAIFEX ran it before
+the 2021 and 2026 Lunar New Year closures).
+
+**TOUCHANCE's conversion** (measured 12-03): `Date` + unpadded `Time` are **UTC** and name the bar's
+END (`4600` = 00:46 UTC = the 08:46 Taipei first day bar). The night session (07:01–21:00 UTC) never
+crosses a UTC midnight, so its `Date` is the UTC day it opened — not the Taipei calendar day (統一 and
+群益 stamp that), not the trading day; rows are placed by absolute time only. The series month is
+`president_contracts.series_contract` (`TC.F.TWF.FITX.<YYYYMM>`), never TOUCHANCE's HOT alias, so the
+roll is the rule above. Prices are points, volume contracts, no divisor.
+
+**Known differences:** TOUCHANCE has a few night minutes the Blave cache lacks (5 in 3 days measured);
+they fill the live series and are not in a later backtest of the same span. 統一's volume runs ~0.6 %
+above the cache (spread legs); the overlap check compares closes only.
+
+**Known limits:** a tick that alternates between a feed and Blave restarts the outage clock each time,
+so an on-off outage may page later than 5 minutes or not at all. A quiet night minute with no trade
+can make one TOUCHANCE tick `lag` and fall to the broker for that minute. Only a fallback that ends on
+the Blave cache and lasts 5 minutes sends `tw_feed_fallback` (`label_mismatch` and `lag` count; market
+closed never does).
+
+---
+
 ## TXF daily bars back to 1998 (desktop only)
 
 **Roll rule of the continuous near-month series (TXF, MXF, stock futures; minute and daily

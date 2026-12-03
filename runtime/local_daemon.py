@@ -129,7 +129,8 @@ CLOUD_ONLY = frozenset({
 # (runtime/president_connect.local_dispatch). Only the app's main process sends
 # it (shell/daemon.js MAIN_ONLY_COMMANDS); its secrets arrive sealed.
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
-                        "sinopac_local"})                     # 永豐: runtime/sinopac_local.py (credentials)
+                        "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
+                        "touchance_local"})                   # 達錢: runtime/touchance_local.py (quotes only)
 UNSIGNED_OK = frozenset({"halt"})
 
 MAX_BYTES = 16 * 1024      # = the api's MAX_BYTES on the way in
@@ -1268,7 +1269,8 @@ class Daemon:
         import president_connect
         import capital_local
         import sinopac_local
-        self.pc, self.capl, self.spl = president_connect, capital_local, sinopac_local
+        import touchance_local
+        self.pc, self.capl, self.spl, self.tcl = president_connect, capital_local, sinopac_local, touchance_local
         self.sup = ReconcilerSupervisor(workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline,
                                         cl._child_kw, secret_line=secret_line_all)
         try:
@@ -1434,6 +1436,7 @@ class Daemon:
             doc["president_local"] = self.pc.local_info()
             doc["capital_local"] = self.capl.local_info()
             doc["sinopac_local"] = self.spl.local_info()
+            doc["touchance_local"] = self.tcl.local_info()
             try:
                 _write_json_atomic(self.status_path, doc)
             except (OSError, TypeError, ValueError) as e:
@@ -1525,6 +1528,10 @@ class Daemon:
                 self.spl.local_tick()
             except Exception as e:
                 _log(f"sinopac tick failed: {type(e).__name__}")
+            try:
+                self.tcl.local_tick()
+            except Exception as e:
+                _log(f"touchance tick failed: {type(e).__name__}")
             self._reconcile_watch()
             self.stop.wait(1)
 
@@ -1597,6 +1604,12 @@ class Daemon:
         # supervise loop; its credentials reach only the worker (sinopac_local)
         self.spl.set_seal_key(self.secret)
         self.spl.reap_orphan(cl._pid_cmdline)
+        # 達錢: quotes only, no credentials; a connected computer gets its worker back at every start
+        self.tcl.reap_orphan(cl._pid_cmdline)
+        try:
+            self.tcl.resume()
+        except Exception as e:
+            _log(f"touchance resume failed: {type(e).__name__}")
         try:
             self.capl.startup_sweep()
         except Exception as e:
@@ -1644,6 +1657,10 @@ class Daemon:
             self.spl.local_shutdown()
         except Exception as e:
             _log(f"sinopac worker not stopped ({type(e).__name__})")
+        try:
+            self.tcl.local_shutdown()
+        except Exception as e:
+            _log(f"touchance worker not stopped ({type(e).__name__})")
         if not self.sup.stop_reconciler(
                 f"the daemon is shutting down ({self.stop_why or 'SIGTERM / SIGINT'})"):
             _log("reconciler not confirmed stopped")
