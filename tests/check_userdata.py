@@ -70,6 +70,24 @@ def at(s):
     CLOCK[0] = datetime.fromisoformat(s).replace(tzinfo=TPE)
 
 
+# ── master switch: off by default (desktop 0.1.69 ships the code with the feature closed) ──
+check(U.ENABLED is False, "switch: lib.userdata.ENABLED is off by default")
+check(raises("NOT_OPEN", U.create, "關著", "daily", ["v:v"]) and not (WS / "userdata").exists(),
+      "switch off: create refuses with NOT_OPEN and leaves no userdata/ behind")
+check(raises("NOT_OPEN", U.add_rows, "ud_abcdefgh", [{"date": "2026-12-01", "values": {"v": 1}}], "chat")
+      and raises("NOT_OPEN", U.rename, "ud_abcdefgh", "x") and raises("NOT_OPEN", U.delete, "ud_abcdefgh")
+      and raises("NOT_OPEN", U.apply, "ud_abcdefgh", "a.csv", "a.map.json", "chat"),
+      "switch off: add_rows / rename / delete / apply all refuse with NOT_OPEN")
+try:
+    U.create("關著", "daily", ["v:v"])
+except U.UserDataError as e:
+    check("還沒開放" in str(e) and "not available yet" in str(e), "switch off: the refusal says plainly the feature is not open yet")
+_docs = "".join(Path(ROOT, f).read_text(encoding="utf-8") for f in ("AGENTS.md", "references/strategy-code.md", "references/lib.md", "references/cloud-handoff.md"))
+check(not any(w in _docs for w in ("lib.userdata", "fetch_userdata", "userdata/", "資料頁", "User data")),
+      "switch off: AGENTS.md and the references the agent reads don't teach user data (turning it on puts those sections back)")
+U.ENABLED = True   # everything below is the switch-on behaviour (unchanged)
+
+
 def rows(i):
     return U.read_rows(i)
 
@@ -404,9 +422,14 @@ cli_ws = WS / "cliws"
 shutil.copy(os.path.join(ROOT, "lib", "userdata.py"), cli_ws / "lib" / "userdata.py")
 shutil.copy(os.path.join(ROOT, "lib", "winreplace.py"), cli_ws / "lib" / "winreplace.py")
 (cli_ws / "lib" / "__init__.py").write_text("", encoding="utf-8")
-code = "import sys; sys.path.insert(0, sys.argv[1]); from lib.userdata import main; sys.exit(main(sys.argv[2:]))"
+code_off = "import sys; sys.path.insert(0, sys.argv[1]); from lib.userdata import main; sys.exit(main(sys.argv[2:]))"
+code = "import sys; sys.path.insert(0, sys.argv[1]); import lib.userdata as U; U.ENABLED = True; from lib.userdata import main; sys.exit(main(sys.argv[2:]))"
 env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
 env["BLAVE_AGENT_LOCAL"] = "1"
+r = subprocess.run([PY, "-I", "-c", code_off, str(cli_ws), "create", "--name", "CLI 測試", "--freq", "daily", "--field", "v:值"],
+                   capture_output=True, text=True, env=env, cwd=str(WS))
+check(r.returncode == 2 and json.loads(r.stdout)["error"] == "NOT_OPEN" and not (cli_ws / "userdata").exists(),
+      "CLI, switch as shipped (off): create → exit 2, error NOT_OPEN, nothing written")
 r = subprocess.run([PY, "-I", "-c", code, str(cli_ws), "create", "--name", "CLI 測試", "--freq", "daily", "--field", "v:值"],
                    capture_output=True, text=True, env=env, cwd=str(WS))
 out = json.loads(r.stdout)

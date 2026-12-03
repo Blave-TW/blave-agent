@@ -3918,6 +3918,14 @@ function suggestArgs(mode) { return mode === "reduced" || mode === "off" ? ["--s
    接入碼撤銷端點上線、確認框只列真正會搬的資料來源金鑰。發佈版一律是這個常數;開發版另可用 BLAVE_CLOUD_HANDOFF=1
    (主行程自己的環境,agent 設不到;發佈版不看它)。 */
 const CLOUD_HANDOFF = true;
+/* 資料頁(接資料批 1)總開關:0.1.69 程式碼在、入口關(Wei:手動更新、收集腳本、達錢三種一起上,0.1.70 才開)。
+   關 = 選單沒有「資料」、ud-* 都回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列那一條;
+   機器端另有一顆 lib/userdata.py ENABLED(寫入回 NOT_OPEN)。開 = 這裡翻 true、那顆翻 True、references 的段落加回來 */
+const USER_DATA_ON = false;
+// 關著時 ud-* 回的東西:原本拒收值的形狀不變(畫面照舊讀得懂),錯誤碼換成 DISABLED
+function udOffReply(denied) { return denied && typeof denied === "object" && !Array.isArray(denied) && "error" in denied ? { ...denied, error: "DISABLED" } : denied; }
+// 只屬於資料頁的埋點名(關著時兩條轉送都不送)
+function udTmName(name) { return typeof name === "string" && (name.indexOf("ud_") === 0 || name === "side_menu_data"); }
 function cloudHandoffOn() { return CLOUD_HANDOFF || (!(app.isPackaged && require("./package.json").blaveRelease) && process.env.BLAVE_CLOUD_HANDOFF === "1"); }
 /* 接入碼(mcpcode.js):只在主行程的記憶體裡。用帳號 token + app_secret 去換——那兩顆都不進 agent;換出來的碼只經由單次設定檔交給 CLI。 */
 let _mcp = null;
@@ -4513,7 +4521,7 @@ app.whenReady().then(() => {
   };
   const handle = (channel, fn, denied = null) => ipcMain.handle(channel, (e, ...a) => (fromOurPage(e) ? fn(e, ...a) : denied));
   handle("detect-agents", () => detectAgents().then((d) => ({ ...d, apikey: llmKeyInfo() })));
-  handle("feature-flags", () => ({ cloudHandoff: cloudHandoffOn() }), { cloudHandoff: false });   // 畫面只拿得到開關,拿不到碼
+  handle("feature-flags", () => ({ cloudHandoff: cloudHandoffOn(), userData: USER_DATA_ON }), { cloudHandoff: false, userData: false });   // 畫面只拿得到開關,拿不到碼
   handle("save-connection", (_e, choice) => saveConnection(choice), false);
   // 開 app 時畫面用它決定進不進工作頁:連的是 apikey 但金鑰讀不到了,就回連結畫面重選,不進一個每句都失敗的工作頁。
   // 只擋在這裡——runTurn 照原紀錄跑、讀不到金鑰就整輪失敗(APIKEY_MISSING),絕不退回去跑別的引擎
@@ -4838,9 +4846,9 @@ app.whenReady().then(() => {
   // 切換的當下打一次 account_status:它帶著開關狀態,api 的提醒信立刻知道(沒登入就不打)
   ipcMain.handle("telemetry-set", (e, on) => { if (!fromOurPage(e)) return false; tm().setEnabled(on === true); accountStatus(); return tm().isEnabled(); });
   // 功能被使用(renderer 的 trackFeature):name 由 telemetry.js 對 feature_used 白名單驗,renderer 給的字不可信、不在表上就整則不送
-  ipcMain.on("track-feature", (e, name) => { if (fromOurPage(e)) tm().track("feature_used", { name }); });
+  ipcMain.on("track-feature", (e, name) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(name))) tm().track("feature_used", { name }); });
   // 卡在哪一步(renderer 的 trackEvent):事件要在 FROM_RENDERER 上,屬性值再由 telemetry.js 對列舉驗
-  ipcMain.on("track-event", (e, ev, props) => { if (fromOurPage(e) && require("./telemetry").FROM_RENDERER.includes(ev)) tm().track(ev, props); });
+  ipcMain.on("track-event", (e, ev, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(ev)) && require("./telemetry").FROM_RENDERER.includes(ev)) tm().track(ev, props); });
   /* 內建瀏覽器(renderer/browser.js):畫面只送分頁 id、中欄的 bounds 與用戶的動作;網址只有用戶自己在網址列打的那一條(照樣過網路層政策)。
      頁面物件、token、網頁內容都不進 renderer(縮圖與快照是圖片與文字)。 */
   handle("browser-expand", (_e, id, b) => browser().expand(id, b), null);
@@ -4886,32 +4894,33 @@ app.whenReady().then(() => {
     trading: () => { const r = tradeLive() && tradeHost().status().report; return { live: !!r, amounts: r && r.config && r.config.amounts, cfgNull: !!r && r.config === null }; },
   });
   const tmSafe = (fn) => { try { fn(); } catch (_) { /* 追蹤不擋 */ } };
-  handle("ud-list", () => (fs.existsSync(WS) ? userData.list() : { ok: true, sets: [] }), { ok: false, error: "NOT_ALLOWED", sets: [] });
-  handle("ud-detail", (_e, id) => userData.detail(id), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-create", async (_e, input) => { const r = await userData.create(input); if (r.ok) tmSafe(() => tm().track("feature_used", { name: "ud_add_manual" })); return r; }, { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-add", (_e, input) => userData.add(input), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-needs-publish", (_e, input) => userData.needsPublish(input), false);
-  handle("ud-blockers", (_e, id) => userData.blockers(id), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-has-map", (_e, file) => userData.hasMap(file), false);
+  const udHandle = (channel, fn, denied) => handle(channel, (...a) => (USER_DATA_ON ? fn(...a) : udOffReply(denied)), denied);   // 總開關關著:一律回 DISABLED,不碰檔案也不跑 python
+  udHandle("ud-list", () => (fs.existsSync(WS) ? userData.list() : { ok: true, sets: [] }), { ok: false, error: "NOT_ALLOWED", sets: [] });
+  udHandle("ud-detail", (_e, id) => userData.detail(id), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-create", async (_e, input) => { const r = await userData.create(input); if (r.ok) tmSafe(() => tm().track("feature_used", { name: "ud_add_manual" })); return r; }, { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-add", (_e, input) => userData.add(input), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-needs-publish", (_e, input) => userData.needsPublish(input), false);
+  udHandle("ud-blockers", (_e, id) => userData.blockers(id), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-has-map", (_e, file) => userData.hasMap(file), false);
   // ud_fill_reject 只記檔案本身被判定補不進去的那幾種(白名單;路徑、資料、引擎壞掉不算,稽核 G4)
   const UD_REJECT = ["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"];
-  handle("ud-plan", async (_e, id, file, o) => {
+  udHandle("ud-plan", async (_e, id, file, o) => {
     const r = await userData.plan(id, file, o);
     if (!r.ok && UD_REJECT.includes(r.error)) tmSafe(() => tm().track("feature_used", { name: "ud_fill_reject" }));
     return r;
   }, { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-apply", async (_e, id, file, o) => {
+  udHandle("ud-apply", async (_e, id, file, o) => {
     const r = await userData.apply(id, file, o);
     if (r.ok) { tmSafe(() => tm().track("feature_used", { name: "ud_fill_ok" })); if (r.forced) tmSafe(() => tm().track("feature_used", { name: "ud_fill_forced" })); }
     return r;
   }, { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-discard", (_e, file) => userData.discard(file), false);
-  handle("ud-snap", () => userData.snap(), {});
-  handle("ud-turn-rows", (_e, snap, sid) => userData.turnRows(snap, sid), []);
-  handle("ud-stale", (_e, names) => userData.stale(names), []);
-  handle("ud-trade-stale", () => userData.tradeStale(), []);
+  udHandle("ud-discard", (_e, file) => userData.discard(file), false);
+  udHandle("ud-snap", () => userData.snap(), {});
+  udHandle("ud-turn-rows", (_e, snap, sid) => userData.turnRows(snap, sid), []);
+  udHandle("ud-stale", (_e, names) => userData.stale(names), []);
+  udHandle("ud-trade-stale", () => userData.tradeStale(), []);
   // 設定 › Agent 規則(agentrules.js):畫面只拿內容、送編輯;讀寫這台電腦的兩個檔都在主行程,形狀由 daemon.argsOk 驗
   handle("rules-state", () => agentRules().read(), null);
   handle("rules-save", (_e, a) => agentRules().save("preferences_set", { rules: a && Array.isArray(a.rules) ? a.rules : null, base: a && Array.isArray(a.base) ? a.base : null }), { ok: false, error: "NOT_ALLOWED" });

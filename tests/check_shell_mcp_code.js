@@ -117,7 +117,7 @@ const world = (o = {}) => { const w = { now: 1e12, calls: 0, res: o.res || ok200
         === JSON.stringify(["default_tools_approval_mode", "enabled", "http_headers", "startup_timeout_sec", "tool_timeout_sec", "url"])); }
   t("設定檔在 userData 底下(workspace 以外);close / error / spawn 失敗 / stdin 失敗四條路都刪(turnDone:刪檔 + 瀏覽器 token 作廢)", /const mcpDir = \(\) => path\.join\(app\.getPath\("userData"\), "mcp"\);/.test(main) && (main.match(/turnDone\(\)/g) || []).length === 4 && /const turnDone = \(\) => \{ require\("\.\/mcpcode"\)\.removeConfig\(mcpFile\); if \(_browser && brMount\) _browser\.endTurn\(brMount\.key\); if \(relay\) relay\.stop\(\); acctDone\(\); \};/.test(main));
   t("登出清記憶體裡的碼;開 app 清掃(只有拿到單一實例鎖的那一份做:第二份 app 不可以刪掉第一份正在跑那一輪的設定檔);打包清單帶 mcpcode.js", /if \(_mcp\) _mcp\.reset\(\);/.test(main) && /if \(app\.hasSingleInstanceLock\(\)\) require\("\.\/mcpcode"\)\.sweep\(mcpDir\(\)\);/.test(main) && /"mcpcode\.js"/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "electron-builder.config.js"), "utf8")));
-  t("畫面只拿得到開關(feature-flags),拿不到碼;mcpcode.js 不 log、不 require electron", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\) \}\), \{ cloudHandoff: false \}\);/.test(main)
+  t("畫面只拿得到開關(feature-flags),拿不到碼;mcpcode.js 不 log、不 require electron", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\), userData: USER_DATA_ON \}\), \{ cloudHandoff: false, userData: false \}\);/.test(main)   // 0.1.69 多帶資料頁總開關(布林,同樣拿不到碼)
     && !/console\.|require\("electron"\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "mcpcode.js"), "utf8")) && !/mcpCode|mcp_code/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
 
   // ── runtime(原文):只有電腦版認、給 SDK 的是路徑不是 dict、strict 仍然開著 ──

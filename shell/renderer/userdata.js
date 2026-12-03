@@ -42,7 +42,8 @@ function udRejectKey(code) {
 function udNames(list, t3) { const a = (list || []).filter(Boolean); return a.length <= 2 ? a.join(t3.sep) : t3.fmt(a[0], a[1], a.length - 2); }
 /* ── 純邏輯到此 ── */
 
-const UD = { open: false, id: null, list: null, failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
+// on = 主行程總開關(main.js USER_DATA_ON,經 feature-flags 拿);起手關,問到 true 才開。關著:選單沒有「資料」、兩頁不出舊資料句、資料頁打不開
+const UD = { on: false, open: false, id: null, list: null, failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
   staleCache: new Map(), tradeCache: null, seen: new Set() };
 const udEl = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const udBtn = (cls, text, on) => { const b = udEl("button", cls, text); b.type = "button"; if (on) b.addEventListener("click", on); return b; };
@@ -58,7 +59,9 @@ async function udMenuGo() {
   if (UD.open && !$("ud").hidden) { sideReclick(() => udLeave(), UD.id ? udBackToList : null); return; }
   if (await udOpen(null)) trackFeature("side_menu_data");
 }
+function udOn() { return UD.on === true; }
 async function udOpen(id) {
+  if (!udOn()) return;
   if (typeof trLeave === "function") trLeave("local");
   if (typeof libLeave === "function") libLeave();
   if (typeof rptLeave === "function") rptLeave("local");
@@ -94,7 +97,7 @@ async function udLoad() {
   else { UD.list = r && r.ok ? r.sets : UD.list; if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); }
   if (UD.open && !$("ud").hidden) udPaint();
 }
-async function udCount() { try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); } catch (_) { /* 讀不到就不改 */ } }
+async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); } catch (_) { /* 讀不到就不改 */ } }
 function udCountSet(n) { if (UD.staleN === n) return; UD.staleN = n; const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint(); }
 // 寫入成功後:清單、計數、兩處警示的快取都作廢
 function udDirty() { UD.staleCache.clear(); UD.tradeCache = null; udCount(); if (typeof RP !== "undefined" && RP.name) udPaintRp(RP.name); udPaintTrade(true); }
@@ -604,7 +607,7 @@ function udStaleLine(n, list, many) {
 }
 async function udPaintRp(name) {
   const n = $("rp-ud"); if (!n) return;
-  if (typeof ENV !== "undefined" && ENV.cur !== "local") { n.hidden = true; return; }
+  if (!udOn() || (typeof ENV !== "undefined" && ENV.cur !== "local")) { n.hidden = true; return; }
   const list = name ? await udStaleFor(name) : [];
   if (typeof RP !== "undefined" && RP.name !== name) return;
   udStaleLine(n, list, false);
@@ -612,7 +615,7 @@ async function udPaintRp(name) {
 }
 async function udPaintTrade(force) {
   const n = $("tr-ud"); if (!n) return;
-  if (typeof ENV !== "undefined" && ENV.cur !== "local") { n.hidden = true; return; }
+  if (!udOn() || (typeof ENV !== "undefined" && ENV.cur !== "local")) { n.hidden = true; return; }
   if (force || !UD.tradeCache || Date.now() - UD.tradeCache.at > UD_STALE_TTL_MS) {
     let v = []; try { v = await window.blave.udTradeStale(); } catch (_) { v = []; }
     UD.tradeCache = { at: Date.now(), v };
@@ -653,7 +656,13 @@ function udResFacts(item) {
   const sc = $("udm-scrim");
   // 點遮罩一律不關(新增、補歷史都一樣;canon 一般確認框 › 有動作的框點遮罩不關,設計稽核 M4):關閉只走 ✕、取消、Esc
   sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); udModalClose(); return; } trapTab(e, $("udm")); });
-  udCount();
+  // 先問總開關;開著才數過期、重畫選單(選單已經開著的話「資料」列這時才出現)
+  Promise.resolve().then(() => window.blave.featureFlags()).then((f) => {
+    UD.on = !!(f && f.userData === true);
+    if (!UD.on) return;
+    udCount();
+    const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint();
+  }).catch(() => { UD.on = false; });
   setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:列尾的過期數字與自動下單頁那一句要跟著換
   window.addEventListener("focus", () => udCount());
 })();

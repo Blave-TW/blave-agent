@@ -50,6 +50,7 @@ WS = Path(tempfile.mkdtemp(prefix="ud-lookahead-", dir=os.environ.get("SCRATCHPA
 os.chdir(WS)
 runner._REPO_ROOT = WS
 U.ROOT = WS
+U.ENABLED = True   # the look-ahead rules are the switch-on behaviour (the switch itself: check_userdata.py)
 os.environ["BLAVE_MODE"] = "backtest"
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
 for k in ("BLAVE_SCHEDULED_RUN", "BLAVE_SCHEDULED_JOB", "BLAVE_STRATEGY_RUN", "BLAVE_TURN_ID"):
