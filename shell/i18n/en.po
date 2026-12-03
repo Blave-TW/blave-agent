@@ -1033,10 +1033,10 @@ msgid "fault.localAuthBtn"
 msgstr "Sign In to {name}"
 
 msgid "fault.local403"
-msgstr "{name} refused this turn, so it didn’t run. Try signing in again."
+msgstr "{name} rejected the request, so this turn didn’t run."
 
 msgid "fault.local403Part"
-msgstr "{name} refused this turn, so it didn’t finish. Try signing in again."
+msgstr "{name} rejected the request, so this turn didn’t finish."
 
 msgid "fault.local403Btn"
 msgstr "Sign In to {name} Again"

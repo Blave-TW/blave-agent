@@ -60,6 +60,9 @@ t("Codex 的 403 這次不動(照舊沒登入那張)", (() => { const f = mk("co
     const KEYS = ["fault.local403", "fault.local403Part", "fault.local403Btn"];
     t("兩語都有三個 key、都帶 {name}", ["en", "zh"].every((l) => KEYS.every((key) => typeof STR[l][key] === "string" && STR[l][key].includes("{name}"))));
     t("403 句不說沒有登入", ["fault.local403", "fault.local403Part"].every((key) => !/沒有登入|沒登入/.test(STR.zh[key] || "沒有登入") && !/n[’']t signed in|not (signed|logged) in/i.test(STR.en[key] || "not signed in")));
+    const FINAL = { zh: ["{name} 拒絕了這次請求，這一輪沒有跑。", "{name} 拒絕了這次請求，這一輪沒有跑完。", "重新登入 {name}"],
+      en: ["{name} rejected the request, so this turn didn’t run.", "{name} rejected the request, so this turn didn’t finish.", "Sign In to {name} Again"] };
+    t("三句逐字是設計師定稿(designer local-403-copy-2026-12-03)", ["zh", "en"].every((l) => KEYS.every((key, i) => STR[l][key] === FINAL[l][i])), KEYS.map((key) => [STR.zh[key], STR.en[key]]));
     t("403 兩句跟沒登入那兩句不同字", STR.zh["fault.local403"] !== STR.zh["fault.localAuth"] && STR.en["fault.local403Part"] !== STR.en["fault.localAuthPart"]);
     console.log(red ? "\n" + red + " FAIL" : "\nALL PASS"); process.exit(red ? 1 : 0);
   });
