@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.186 — 2026-12-03
+
 - **`lib/userdata.py` 加進 `secret_code.SECRET_CODE_FILES`(凍住)**:接資料批 1 讓 `lib/data.py` 在模組層 `from lib.userdata import UserDataNotHere`,帶券商密碼的行程(reconciler、flatten、統一／群益／永豐 worker、電腦版常駐程式)載入 `lib.data` 時跟著跑它,但它沒凍:agent 改得到一支會在拿得到密碼的行程裡跑的檔(稽核 2026-11-19 M1 同一類)。凍住後 Edit 規則與 Bash 減速帶都擋寫入;agent 照 references 用 `python3 -m lib.userdata …` 寫資料照樣放行。測試 `tests/check_secret_code_graph.py`(舊碼紅)、`tests/check_secret_code_guard.py`。
 
 ## 1.1.185 — 2026-12-03
