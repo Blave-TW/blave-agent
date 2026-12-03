@@ -58,6 +58,8 @@ DENY = [
     "python -c \"import pathlib;pathlib.Path('lib/president_vault.py').write_text('x')\"",
     "powershell -c \"Set-Content lib\\president_vault.py 'x'\"", "git checkout lib/president_worker.py",
     "tee lib/account_president.py < x", "Copy-Item x.py lib\\capital_worker.py",
+    # lib/data.py 在模組層 import lib.userdata:它跟著跑進帶密碼的行程(0.1.69 接資料批 1)
+    "echo x > lib/userdata.py", "sed -i 's/a/b/' lib/userdata.py",
     "python3 -c \"open('lib/president_vault.py','rb+')\"", "python3 -c \"open('lib/president_vault.py', mode='wb')\"",
     # 匯入圖裡的一般檔名(稽核 2026-11-19 M1):走 lib/… manager/… 路徑才算
     "echo x > lib/data.py", "sed -i 's/a/b/' lib/portfolio.py", "cp x.py lib/president_quote.py",
@@ -80,6 +82,10 @@ ALLOW = [
     # 策略自己的 data.py、自建的整合檔不在清單
     "echo x > strategies/foo/data.py", "cp a.py strategies/x/guard.py", "echo x > lib/order_myvenue.py",
     "sed -n 1,20p lib/data.py", "python3 -c \"from lib import data\"",
+    # lib.userdata 的 CLI 寫的是點號模組名、不是路徑,不算寫凍住的檔;同一行清 tmp/ 的暫存檔也放行
+    "python3 -m lib.userdata add ud_abcdefgh --date 2026-12-03 --value v=1.5",
+    "python3 -m lib.userdata inspect tmp/inbound/ud_abcdefghijkl.csv && rm tmp/inbound/ud_abcdefghijkl.csv",
+    "sed -n 1,40p lib/userdata.py",
 ]
 bad = [c for c in DENY if not at.secret_code_bash_denied(c)]
 t("② 寫入／搬／刪／換掉這幾支 → deny", not bad, bad)
