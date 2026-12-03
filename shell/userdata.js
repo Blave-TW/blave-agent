@@ -156,16 +156,21 @@ function createUserData(opts) {
     try { return fs.readdirSync(base()).filter((n) => ID_RE.test(n)).sort().slice(0, MAX_SETS); } catch (_) { return []; }
   }
   // 哪些策略的程式碼裡出現這些 id(資料夾裡所有 .py,同 datasrc.js stratUses 的掃法)
+  function stratList() { try { return (opts.strategies && opts.strategies()) || []; } catch (_) { return []; } }   // 讀不到就當沒有人用
+  // 一支策略資料夾裡全部 .py 的內容(最多 50 支、每支 ≤ CODE_MAX、只認一般檔);讀不到回 null
+  function codeOf(dir) {
+    let code = "";
+    try {
+      for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".py")).slice(0, 50)) {
+        const st = fs.lstatSync(path.join(dir, f)); if (st.isFile() && st.size <= CODE_MAX) code += fs.readFileSync(path.join(dir, f), "utf8");
+      }
+    } catch (_) { return null; }
+    return code;
+  }
   function usage(idList) {
     const out = new Map(idList.map((n) => [n, []]));
-    let strategies = []; try { strategies = (opts.strategies && opts.strategies()) || []; } catch (_) { /* 讀不到就當沒有人用 */ }
-    for (const s of strategies) {
-      let code = "";
-      try {
-        for (const f of fs.readdirSync(s.dir).filter((x) => x.endsWith(".py")).slice(0, 50)) {
-          const st = fs.lstatSync(path.join(s.dir, f)); if (st.isFile() && st.size <= CODE_MAX) code += fs.readFileSync(path.join(s.dir, f), "utf8");
-        }
-      } catch (_) { continue; }
+    for (const s of stratList()) {
+      const code = codeOf(s.dir); if (code == null) continue;
       for (const n of idList) if (code.includes(n)) out.get(n).push({ name: s.name, label: String(s.displayName || s.name).slice(0, 80) });
     }
     return out;
@@ -225,6 +230,12 @@ function createUserData(opts) {
   }
 
   return {
+    // 這支策略用到哪幾筆資料(判準同 usage:資料夾裡的 .py 出現這台電腦上某筆資料的 id 字面值)。送上雲端前擋用(雲端主機讀不到這台電腦的資料)
+    strategyUses(name) {
+      const s = stratList().find((x) => x && x.name === name); if (!s) return [];
+      const code = codeOf(s.dir); if (code == null) return [];
+      return ids().filter((n) => code.includes(n));
+    },
     list() {
       const sets = ids().map(readSet).filter((s) => s && !s.broken);
       const use = usage(sets.map((s) => s.id));

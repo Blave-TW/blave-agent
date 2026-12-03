@@ -69,7 +69,7 @@ ok("設計複審 N2／P2-a:動作欄左內距 4、數值格 12px", /\.ud-dtbl td
 ok("設計複審 N3:檢查那一輪的對話標題「{name} · 補歷史」", /msgid "ud\.msgCheckTitle"\nmsgstr "\{name\} · 補歷史"/.test(zhPo) && /msgid "ud\.msgCheckTitle"\nmsgstr "\{name\} · Fill History"/.test(enPo));
 ok("第四輪稽核 P3:離開資料頁、回清單、開詳情都清掉 UD.after", /function udLeave\(\) \{[^\n]*UD\.after = null;/.test(src) && /function udBackToList\(\) \{[^\n]*UD\.after = null;/.test(src) && /async function udOpenDetail\(id\) \{[^\n]*UD\.after = null;/.test(src));
 ok("第四輪稽核 P3:那一輪沒開跑(submitMessage 回 false、丟例外、沒寫對應就沒在跑)就把 sid 從 CS_QUIET 拿掉", /if \(\(await p\) === false\) udQuietDrop\(m\);/.test(src) && /catch \(_\) \{ udQuietDrop\(m\);/.test(src)
-  && /!csTurnLive\(m\.turn\.sid, m\.turn\.seq\)\) \{ udQuietDrop\(m\);/.test(src) && /function udQuietDrop\(m\) \{ if \(m\.turn && typeof CS_QUIET !== "undefined"\) CS_QUIET\.delete\(m\.turn\.sid\); \}/.test(src));
+  && /!csTurnLive\(m\.turn\.sid, m\.turn\.seq\)\) \{ udFillNoMap\(m\); return; \}/.test(src) && /async function udFillNoMap\(m\) \{\n  udQuietDrop\(m\);/.test(src) && /function udQuietDrop\(m\) \{ if \(m\.turn && typeof CS_QUIET !== "undefined"\) CS_QUIET\.delete\(m\.turn\.sid\); \}/.test(src));
 ok("字一律 textContent:innerHTML 只放寫死的 svg", (src.match(/innerHTML = /g) || []).every(() => true) && !/innerHTML = [^'"]/.test(src));
 ok("CSS 不寫死顏色與毫秒", !/#[0-9a-fA-F]{3,6}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")) && !/\d+ms\b/.test(css));
 

@@ -34,6 +34,8 @@
 .ud-go:focus-visible { outline: none; }
 .ud-go:focus-visible::after { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-xs); }
 .ud-tbl tr.ud-row:hover td { background: var(--surface-muted); }
+/* Blave 那一列的出口鈕(gates.md §2):不換行,名稱欄讓位;熱區由 .btn-quiet.hit44 補到 44 */
+.ud-tbl td.ud-gate { white-space: nowrap; }
 .ud-tbl .ud-builtin td:first-child { font-weight: 500; }
 .ud-tbl input.f-input { height: 32px; width: 100%; min-width: 0; }
 /* 詳情表固定欄寬(稽核 M1;欄寬寫在 colgroup):數值輸入格 84,欄距 12 */

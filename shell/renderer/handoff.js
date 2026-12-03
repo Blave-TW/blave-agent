@@ -10,6 +10,9 @@
 // pending = { id }:未登入 / 沒主機時按過「送上雲端」的那一支。jobs = 直接搬的進度,key "dir:id"(來源那一支);cards = 對話動作卡,key 對話 id。
 // 三個都只在記憶體,重開 app 就沒了
 const HO = { on: false, pending: null, jobs: new Map(), cards: new Map() };
+// 策略名 → 用不用到這台電腦的手動資料(主行程 transfer-up-check 回的;畫〔送上雲端〕鈕時問)。hoAsk 同步讀,問不到 = 照開框
+const HO_UD = new Map();
+function hoUdAsk(id) { Promise.resolve().then(() => window.blave.transferUpCheck(id)).then((u) => { HO_UD.set(id, !!(u && u.error === "USES_USERDATA")); }).catch(() => { HO_UD.delete(id); }); }
 // 名字閘門 = shell/transfer.js NAME_RE = runtime strategy_transfer.NAME_RE(含 Windows 保留名;tests/check_transfer_parity.py 用同一批名字比三邊)
 const HO_ID_RE = /^(?!(?:[cC][oO][nN]|[pP][rR][nN]|[aA][uU][xX]|[nN][uU][lL]|[cC][oO][mM][0-9]|[lL][pP][tT][0-9])(?:\.|$))[A-Za-z0-9_-]{1,64}$/;
 const HO_ICONS = { up: ["M12 13v8", "M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242", "m8 17 4-4 4 4"], down: ["M12 13v8l-4-4", "m12 21 4-4", "M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"] };
@@ -101,7 +104,7 @@ function hoCell(k, v) {
    (runtime _run_deferred／local_daemon 都是 f"{type(e).__name__}: {e}",搬家的拒絕類別是 strategy_transfer.Refused);
    "unknown" = 送出了沒收到回條;"undelivered" = 沒送出去,畫面走 trSendError(key "$send")。detail 只會是檔名或模組名 */
 const HO_REFUSE = { NOT_PORTABLE: "ho.err.portable", NAME_MISMATCH: "ho.err.name", NO_STRATEGY_NAME: "ho.err.nameOnce", TOO_LARGE: "ho.err.files",
-  BAD_FILES: "ho.err.files", NOT_UTF8: "ho.err.files", NO_SOURCE: "ho.err.noSource" };
+  BAD_FILES: "ho.err.files", NOT_UTF8: "ho.err.files", NO_SOURCE: "ho.err.noSource", USES_USERDATA: "ho.err.userdata" };
 /* NO_STRATEGY_NAME 的 detail = "<why>: <檔名, 檔名>"(runtime strategy_transfer.check_name):依原因各一句,{x} 只放檔名。
    1.1.159 以前的雲端 runtime 送英文句子:照它的字樣歸到同三類、檔名從括號或句尾取 */
 const HO_NAME_WHY = { helpers: "ho.err.nameOnce", wildcard: "ho.err.nameStar", literal: "ho.err.nameLiteral" };
@@ -202,6 +205,7 @@ function hoPaint() {
     const w = document.createElement("span"); w.className = "rp-icw";
     const tip = document.createElement("span"); tip.className = "tip"; tip.id = "rp-ho-tip"; tip.setAttribute("role", "tooltip"); tip.textContent = label;
     w.append(b, tip); act.appendChild(w);
+    if (dir === "up") hoUdAsk(B.name);   // 每次畫都重問:程式碼可能剛改過
     hoBusy();
   }
   hoJobPaint();
@@ -245,6 +249,12 @@ function hoNote(key) {
   b.addEventListener("click", () => { hoNote(null); envSwitchGuarded("cloud"); });   // 不記 pending:記了雲端那邊就會出「準備好了」卡,按幾次都繞回同一張
   n.append(t(key) + " ", b);
 }
+// 只講一句、不帶〔切到雲端〕的那一種(用到這台電腦的資料:去雲端也沒用)
+function hoNoteOnly(key) {
+  const n = $("rp-ho-note"); if (!n) return;
+  if (hoJobOwns()) { srSay(t(key)); return; }
+  delete n.dataset.busy; n.textContent = t(key); n.hidden = false;
+}
 
 // 雲端主機正在更新(搬檔與重跑回測會撞上換 lib/):講一句＋〔查看〕帶去更新那條
 function hoOnceTell(a) {
@@ -278,6 +288,8 @@ function hoAsk(dir, id, opener) {
   // 走到這裡 = 框真的開得起來(接著按確認就送出):意圖已經達成,那條回頭路不必再留。
   // 另外三個清的時機:人自己切視角(envSwitch)、按了「留在雲端」(hoStay)、重開 app(只在記憶體、不寫檔)
   if (dir === "up") { HO.pending = null; hoNote(null); }
+  // 用到這台電腦的手動資料:不開確認框,講那一句(畫鈕時先問好的;還沒問到就照開,主行程 transfer-up 另外再擋一次)
+  if (dir === "up" && typeof HO_UD !== "undefined" && HO_UD.get(id) === true) { hoNoteOnly("ho.err.userdata"); return; }
   // 來源在它那一邊的下單設定裡(判準同雲端刪除 cdelInUse,金額 0 也算)照樣能搬(Wei 09-27):搬的只有程式碼與 DATA_ 金鑰,
   // 金額與下單狀態不搬,目的地那份要用戶在那邊給金額才會下單——所以只多講一句,不擋
   const srcSt = dir === "up" ? TR_BAGS.local.st : TR_BAGS.cloud.st;

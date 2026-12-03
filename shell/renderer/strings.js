@@ -4236,6 +4236,8 @@ const STRINGS = {
     "ud.savedSay": "Saved {date}",
     "ud.h.knownNow": "{rule}; the {n} rows after {date}: when saved",
     "ud.h.knownNowAny": "{rule}; {n} of them: when saved",
+    "ud.fillGate.out": "Checking the file uses Blave AI.",
+    "ho.err.userdata": "This strategy uses your data on this computer. The cloud host can’t use it yet, so keep it on this computer.",
   },
   zh: {
     "cn.h": "連接你的 Agent",
@@ -8468,5 +8470,7 @@ const STRINGS = {
     "ud.savedSay": "{date} 存了",
     "ud.h.knownNow": "{rule}，{date} 之後的 {n} 筆算存的那一刻",
     "ud.h.knownNowAny": "{rule}，其中 {n} 筆算存的那一刻",
+    "ud.fillGate.out": "檢查檔案要用 Blave AI。",
+    "ho.err.userdata": "這支策略用到你在這台電腦的資料，雲端主機這版還不能用，先留在這台電腦。",
   },
 };

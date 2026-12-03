@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld("blave", {
   cloudSend: (cmd, args, requestId) => ipcRenderer.invoke("cloud-send", cmd, args, requestId),
   // 送上雲端／拉回這台電腦(shell/transfer.js):只給策略資料夾名與提議的新名字;檔與金鑰由主行程讀,這裡拿不到
   transferUp: (name, to, requestId) => ipcRenderer.invoke("transfer-up", name, to, requestId),
+  transferUpCheck: (name) => ipcRenderer.invoke("transfer-up-check", name),
   transferDown: (name, to) => ipcRenderer.invoke("transfer-down", name, to),
   // 雲端連交易所:金鑰只走這一支(cloud-send 拒收 credentials);回應只有 { ok, code, detail },沒有金鑰值
   cloudConnect: (a) => ipcRenderer.invoke("cloud-connect", { venue: a && a.venue, apiKey: a && a.apiKey, secret: a && a.secret, passphrase: a && a.passphrase, keyChangeCode: a && a.keyChangeCode, lang: a && a.lang }),
