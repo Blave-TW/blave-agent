@@ -2100,6 +2100,7 @@ function stratDataSources(dir) {
    清單讀不到 / 還沒建好 = 不講缺(講錯比不講糟:會叫人去補一把其實在的金鑰) */
 let dataSrc = null;
 let userData = null;   // 資料頁(手動更新＋補歷史;shell/userdata.js),whenReady 裡建
+let collect = null;    // 收集腳本(shell/collect.js),同一處建
 function stratMissingSources(dir) {
   const have = dataSrc && dataSrc.names();
   return have ? require("./datasrc").missingOf(stratDataSources(dir), have) : [];
@@ -4643,7 +4644,8 @@ app.whenReady().then(() => {
   const xfDenied = { ok: false, error: "NOT_ALLOWED", kind: "undelivered" };
   const xfName = (n) => typeof n === "string" && require("./transfer").NAME_RE.test(n);
   // 用到這台電腦的手動資料(shell/userdata.js strategyUses,判準同資料頁「用它的策略」):雲端主機讀不到,搬上去就壞,這裡就擋下
-  const xfUsesUserData = (n) => { try { return !!userData && userData.strategyUses(n).length > 0; } catch (_) { return false; } };
+  // 判準(spec data-sources-scripts §12-2):ud_ id 字面值、fetch_userdata／align_userdata、lib.userdata、lib.collect。總開關關著 = 沒有命中(同現況)
+  const xfUsesUserData = (n) => { if (!USER_DATA_ON) return false; try { return !!userData && userData.usesLocalData(n); } catch (_) { return false; } };
   const xfUserDataRefusal = { ok: false, error: "USES_USERDATA", kind: "local" };
   handle("transfer-up-check", (_e, name) => (cloudHandoffOn() && xfName(name) && xfUsesUserData(name) ? xfUserDataRefusal : { ok: true }), xfDenied);   // 開確認框之前先問
   handle("transfer-up", async (_e, name, to, requestId) => {
@@ -4866,8 +4868,9 @@ app.whenReady().then(() => {
   /* 資料頁(接資料批 1;shell/userdata.js)。userdata/ 只有 lib/userdata.py 寫:這裡的寫入一律交 python(-I -c,環境拿掉 BLAVE_* → src=form);
      讀直接讀檔。補歷史的檔由畫面交位元組、這裡用系統檔名落在 tmp/inbound/,摘要與寫入由 python 從檔案＋agent 的欄位對應重算。
      全部走 handle()(只收自家頁面);參數在 userdata.js 裡驗(id 白名單、檔名白名單、列的形狀)。成功的寫入在這裡記 feature_used */
+  collect = require("./collect").createCollect({ ws: WS, python: VENV_PY });
   userData = require("./userdata").createUserData({
-    ws: WS, python: VENV_PY,
+    ws: WS, python: VENV_PY, collect, log: (m) => console.log(m),
     strategies: () => listStrategies().map((s) => ({ name: s.name, displayName: s.displayName, dir: path.join(STRAT_DIR(), s.name) })),
     trading: () => { const r = tradeLive() && tradeHost().status().report; return { live: !!r, amounts: r && r.config && r.config.amounts, cfgNull: !!r && r.config === null }; },
   });
@@ -4879,7 +4882,11 @@ app.whenReady().then(() => {
   udHandle("ud-add", (_e, input) => userData.add(input), { ok: false, error: "NOT_ALLOWED" });
   udHandle("ud-needs-publish", (_e, input) => userData.needsPublish(input), false);
   udHandle("ud-blockers", (_e, id) => userData.blockers(id), { ok: false, error: "NOT_ALLOWED" });
-  udHandle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
+  udHandle("ud-remove", async (_e, id) => {
+    const b = userData.blockers(id); if (b.ok && (b.state === "live" || b.state === "unread")) return userData.remove(id);   // 擋下的話照原本的錯誤回,不收行程
+    collect.stop(id);   // 這個行程起的那一次先收掉,再刪整個資料夾(排程器下一個 tick 自動忘掉)
+    return userData.remove(id);
+  }, { ok: false, error: "NOT_ALLOWED" });
   udHandle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
   udHandle("ud-has-map", (_e, file) => userData.hasMap(file), false);
   // ud_fill_reject 只記檔案本身被判定補不進去的那幾種(白名單;路徑、資料、引擎壞掉不算,稽核 G4)
@@ -4899,6 +4906,33 @@ app.whenReady().then(() => {
   udHandle("ud-turn-rows", (_e, snap, sid) => userData.turnRows(snap, sid), []);
   udHandle("ud-stale", (_e, names) => userData.stale(names), []);
   udHandle("ud-trade-stale", () => userData.tradeStale(), []);
+  /* 收集腳本(spec data-sources-scripts-2026-12-03 §5、§8.4、§11;shell/collect.js)。設定卡的數字全部來自 ud-sc-try 這次外殼自己跑的試跑;
+     啟用／重新確認的雜湊與金鑰對應只用 collect.js 記在記憶體裡的那份(畫面送不進)。成功的啟用在這裡馬上跑第一次 */
+  const scDenied = { ok: false, error: "NOT_ALLOWED" };
+  const scFirst = (id) => { collect.run(id, "first").catch(() => {}); };
+  udHandle("ud-sc-try", (_e, cd) => collect.tryDraft(cd), scDenied);
+  udHandle("ud-sc-cards", (_e, sid) => collect.draftCards(sid), []);
+  udHandle("ud-sc-discard", (_e, cd) => collect.discard(cd), scDenied);
+  udHandle("ud-sc-enable", async (_e, cd, choice) => {
+    const r = await collect.enable(cd, choice);
+    if (r.ok) { tmSafe(() => tm().track("feature_used", { name: "ud_add_script" })); scFirst(r.id); }
+    return r;
+  }, scDenied);
+  udHandle("ud-sc-reconfirm", async (_e, id, cd, choice) => {
+    const r = await collect.reconfirm(id, cd, choice);
+    if (r.ok) { tmSafe(() => tm().track("feature_used", { name: "ud_sc_reconfirm" })); scFirst(id); }
+    return r;
+  }, scDenied);
+  udHandle("ud-sc-run", (_e, id) => collect.run(id, "now"), scDenied);
+  udHandle("ud-sc-pause", async (_e, id) => { const r = await collect.pause(id); if (r.ok) tmSafe(() => tm().track("feature_used", { name: "ud_sc_pause" })); return r; }, scDenied);
+  udHandle("ud-sc-resume", async (_e, id) => { const r = await collect.resume(id); if (r.ok) tmSafe(() => tm().track("feature_used", { name: "ud_sc_resume" })); return r; }, scDenied);
+  udHandle("ud-sc-log", (_e, id) => collect.log(id), scDenied);
+  // ud_sc_run:排程跑的時候頁面不一定開著,由主行程每分鐘掃各支 runs.jsonl(游標在外殼自己的 state,不在 workspace)
+  setInterval(() => {
+    if (!USER_DATA_ON || !fs.existsSync(WS)) return;
+    try { for (const ev of collect.runEvents(path.join(app.getPath("userData"), "state", "ud_sc_cursor.json"))) tmSafe(() => tm().track("ud_sc_run", ev)); }
+    catch (_) { /* 下一分鐘再掃 */ }
+  }, 60 * 1000).unref();
   // 設定 › Agent 規則(agentrules.js):畫面只拿內容、送編輯;讀寫這台電腦的兩個檔都在主行程,形狀由 daemon.argsOk 驗
   handle("rules-state", () => agentRules().read(), null);
   handle("rules-save", (_e, a) => agentRules().save("preferences_set", { rules: a && Array.isArray(a.rules) ? a.rules : null, base: a && Array.isArray(a.base) ? a.base : null }), { ok: false, error: "NOT_ALLOWED" });
@@ -5022,7 +5056,8 @@ app.whenReady().then(() => {
   app.on("browser-window-blur", (_e, w) => { cloudHost().setForeground(false); tellActive(w, false); });   // 背景時輪詢放慢到 60 秒
   app.on("activate", () => { if (Date.now() >= bgBootQuietUntil) showMain(); });   // 點 Dock:視窗被紅燈收起來的話把它叫回來。隱藏重開剛起來那幾秒不算人按的
   startStep("tray", trayStart);
-  startStep("inbound prune", () => require("./attach").prune(WS));   // 聊天附件放超過七天的(雲端由 runtime/prune_job.py 清)
+  startStep("inbound prune", () => require("./attach").prune(WS));
+  startStep("collect draft prune", () => (collect ? collect.prune() : 0));   // 收集腳本的草稿(tmp/collect/)同樣放七天   // 聊天附件放超過七天的(雲端由 runtime/prune_job.py 清)
   startStep("telemetry", () => tm().start());
   // cli_auth:存好 Claude 連線的人開 app 直接進工作頁、畫面不跑偵測,這裡每天補問一次;今天送過就不開子行程。
   // 一次啟動最多試一次(不管偵測結果、送沒送成功)

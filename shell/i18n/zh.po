@@ -12915,6 +12915,9 @@ msgstr "補歷史"
 msgid "ud.sub.daily"
 msgstr "手動更新，每天一筆"
 
+msgid "ud.sub.tdays"
+msgstr "手動更新，每個交易日一筆"
+
 msgid "ud.sub.weekly"
 msgstr "手動更新，每週一筆"
 
@@ -13287,7 +13290,7 @@ msgstr "照樣補了 {start}–{end}，共 {n} 筆，不同的日期留原本的
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值"
+msgstr "資料頁：新增、補歷史、定時收集與過期提示，不含名稱、數值、網址"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
 msgid "ud.back"
@@ -13320,3 +13323,275 @@ msgstr "檢查檔案要用 Blave AI。"
 # 送上雲端:這支策略用到資料頁的手動資料(雲端主機讀不到),不開確認框、留在這台電腦(同 references/cloud-handoff.md 那一句)
 msgid "ho.err.userdata"
 msgstr "這支策略用到你在這台電腦的資料，雲端主機這版還不能用，先留在這台電腦。"
+
+
+# 收集腳本的清單狀態(spec data-sources-scripts §10.2):失敗、暫停;實心空心同過期,不紅
+msgid "ud.st.fail"
+msgstr "失敗"
+
+msgid "ud.st.paused"
+msgstr "暫停"
+
+# 新增資料第一步(資料從哪來?):手動更新／收集腳本兩格;即時行情是批 3 那一格
+msgid "ud.src.q"
+msgstr "資料從哪來？"
+
+msgid "ud.src.manual"
+msgstr "手動更新"
+
+msgid "ud.src.manualD"
+msgstr "自己填，或貼上試算表。"
+
+msgid "ud.src.script"
+msgstr "收集腳本"
+
+msgid "ud.src.scriptD"
+msgstr "agent 寫一支腳本，定時去網站抓。"
+
+# 描述框的提示字(mockup sc)
+msgid "sc.desc.ph"
+msgstr "例：每天收盤後抓期交所的外資未平倉。也可以直接貼程式碼。"
+
+msgid "sc.give"
+msgstr "交給 agent"
+
+# 送給 agent 的開頭(後面接用戶的原話;references/collect-scripts.md)
+msgid "sc.msgWrite"
+msgstr "幫我寫一支收集腳本："
+
+# 請 agent 修的固定句(spec §7.7):只帶名稱與 id
+msgid "sc.msgFix.fail"
+msgstr "資料「{name}」（{id}）的收集腳本沒跑成功，請用 lib.collect log {id} 看錯誤、修好、試跑。"
+
+msgid "sc.msgFix.empty"
+msgstr "資料「{name}」（{id}）的收集腳本跑完沒抓到資料，請用 lib.collect log {id} 看錯誤、修好、試跑。"
+
+msgid "sc.msgFix.changed"
+msgstr "資料「{name}」（{id}）的收集腳本跟確認過的不一樣，請用 lib.collect log {id} 看錯誤、修好、試跑。"
+
+msgid "sc.msgFix.blocked"
+msgstr "資料「{name}」（{id}）的收集腳本要連到沒確認過的網站，請用 lib.collect log {id} 看錯誤、修好、試跑。"
+
+# 對話裡的啟用卡事實列(mockup 對話區第三張)
+msgid "sc.card.facts"
+msgstr "抓到{fields}，{human}，還沒啟用。"
+
+msgid "sc.enable"
+msgstr "啟用"
+
+msgid "sc.reconfirm"
+msgstr "重新確認"
+
+# 設定卡標題(mockup sc2)
+msgid "sc.setup"
+msgstr "設定收集腳本"
+
+msgid "sc.trying"
+msgstr "試跑中…"
+
+msgid "sc.f.what"
+msgstr "說明"
+
+msgid "sc.f.urls"
+msgstr "會抓的網址"
+
+msgid "sc.f.keyTo"
+msgstr "{key} 只送到 {host}"
+
+msgid "sc.f.sched"
+msgstr "多久跑一次"
+
+msgid "sc.f.time"
+msgstr "時間"
+
+msgid "sc.f.dow"
+msgstr "星期"
+
+msgid "sc.f.result"
+msgstr "試跑抓到 {n} 欄：{fields}"
+
+msgid "sc.f.latest"
+msgstr "最新一筆 {date}：{value}"
+
+msgid "sc.f.old"
+msgstr "第一次會抓回 {n} 筆舊資料。"
+
+msgid "sc.f.oldDefault"
+msgstr "這些日期當成隔天才知道。"
+
+msgid "sc.f.needKey"
+msgstr "還要一把金鑰：{src}"
+
+msgid "sc.f.addKey"
+msgstr "加金鑰"
+
+# 排程下拉的選項;時間另一格
+msgid "sc.k.daily"
+msgstr "每天"
+
+msgid "sc.k.tdays"
+msgstr "每個交易日"
+
+msgid "sc.k.weekly"
+msgstr "每週"
+
+# 確認框與詳情「多久一次」的那一句
+msgid "sc.s.daily"
+msgstr "每天 {hm}"
+
+msgid "sc.s.tdays"
+msgstr "每個交易日 {hm}"
+
+msgid "sc.s.hourly"
+msgstr "每小時"
+
+msgid "sc.s.weekly"
+msgstr "每週{d} {hm}"
+
+msgid "sc.dow.0"
+msgstr "日"
+
+msgid "sc.dow.1"
+msgstr "一"
+
+msgid "sc.dow.2"
+msgstr "二"
+
+msgid "sc.dow.3"
+msgstr "三"
+
+msgid "sc.dow.4"
+msgstr "四"
+
+msgid "sc.dow.5"
+msgstr "五"
+
+msgid "sc.dow.6"
+msgstr "六"
+
+# 確認框(mockup sc3)
+msgid "sc.cf.title"
+msgstr "啟用收集腳本"
+
+msgid "sc.cf.when"
+msgstr "Blave 開著時，{sched}跑一次「{name}」。"
+
+msgid "sc.cf.closed"
+msgstr "關著就不收，下次打開會先補抓一次。"
+
+msgid "sc.cf.sites"
+msgstr "Blave 會到這些網站抓：{list}"
+
+msgid "sc.cf.keys"
+msgstr "會用到的金鑰：{list}"
+
+msgid "sc.err.changed"
+msgstr "草稿在你確認之後被改過，請重新試跑。"
+
+msgid "sc.err.expired"
+msgstr "這份草稿過期了，請 agent 再試跑一次。"
+
+msgid "sc.err.try"
+msgstr "試跑沒成功，請 agent 再修一次。"
+
+msgid "sc.err.many"
+msgstr "這台電腦已經有 20 支收集腳本，先刪一支。"
+
+msgid "sc.err.keys"
+msgstr "先加好金鑰。"
+
+msgid "sc.err.generic"
+msgstr "沒有啟用成功，再試一次。"
+
+# 詳情頁副標(mockup d-sc)
+msgid "sc.sub"
+msgstr "收集腳本"
+
+msgid "sc.kv.what"
+msgstr "抓什麼"
+
+msgid "sc.kv.freq"
+msgstr "多久一次"
+
+msgid "sc.kv.lastOk"
+msgstr "上次成功"
+
+msgid "sc.kv.next"
+msgstr "下次"
+
+msgid "sc.kv.recent"
+msgstr "最近 7 次"
+
+msgid "sc.kv.hist"
+msgstr "歷史"
+
+msgid "sc.recentSr"
+msgstr "最近 {n} 次有 {ok} 次成功"
+
+msgid "sc.never"
+msgstr "還沒成功過"
+
+msgid "sc.paused"
+msgstr "已暫停"
+
+# 詳情頁出事那一句(mockup 腳本的三種出事;spec §10.2)
+msgid "sc.bad.changed"
+msgstr "腳本跟你確認過的不一樣，要重新確認才會跑。"
+
+msgid "sc.bad.blocked"
+msgstr "腳本要連到沒確認過的網站 {host}。"
+
+msgid "sc.bad.blockedNo"
+msgstr "腳本要連到沒確認過的網站。"
+
+msgid "sc.bad.fail"
+msgstr "連續 3 次沒跑成功。"
+
+msgid "sc.bad.empty"
+msgstr "跑完了，但沒抓到資料，網站可能改版。"
+
+msgid "sc.stale"
+msgstr "{n} 天沒有新資料，{per}。"
+
+msgid "sc.per.daily"
+msgstr "預期每天一筆"
+
+msgid "sc.per.tdays"
+msgstr "預期每個交易日一筆"
+
+msgid "sc.per.weekly"
+msgstr "預期每週一筆"
+
+msgid "sc.runNow"
+msgstr "現在跑一次"
+
+msgid "sc.running"
+msgstr "正在跑…"
+
+msgid "sc.ranOk"
+msgstr "跑完了"
+
+msgid "sc.ranBad"
+msgstr "這次沒跑成功"
+
+msgid "sc.pause"
+msgstr "暫停"
+
+msgid "sc.resume"
+msgstr "繼續"
+
+msgid "sc.viewErr"
+msgstr "看錯誤"
+
+msgid "sc.noLog"
+msgstr "沒有錯誤紀錄。"
+
+msgid "sc.fix"
+msgstr "請 agent 修"
+
+# 報告與自動下單頁的腳本舊資料句(spec §10.4,照手動句的句型;設計師定稿)
+msgid "ud.staleSc"
+msgstr "{name} {n} 天沒更新，策略照用 {date} 的值。"
+
+msgid "ud.failSc"
+msgstr "{name} 抓不到，策略照用 {date} 的值。"

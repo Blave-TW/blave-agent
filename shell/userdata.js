@@ -19,7 +19,8 @@ const EXTS = ["csv", "txt", "parquet"];
 const MAX_BYTES = 5 * 1024 * 1024;           // = lib/userdata.py MAX_BYTES = attach.js ATTACH_MAX_BYTES
 const META_MAX = 64 * 1024, ROWS_MAX = 64 * 1024 * 1024, CODE_MAX = 512 * 1024, MAX_SETS = 200;
 const NAME_MAX = 40, LABEL_MAX = 40, MAX_FIELDS = 8;
-const FREQS = ["daily", "weekly", "none"];
+const FREQS = ["daily", "tdays", "weekly", "none"];   // tdays = 每個交易日(收集腳本;n > 3 才算過期,Wei 12-03)
+const LOCAL_DATA_RE = /\b(?:fetch_userdata|align_userdata|lib\.userdata|lib\.collect|ud_[a-z0-9]{8})\b|\bfrom\s+lib\s+import\s+[^\n]*\b(?:userdata|collect)\b/;
 const LAGS = [0, 7, 14, 30, 60];              // 發布延遲的選項(當天／1 週內／2 週內／1 個月內／2 個月內,取上限天數;設計補件 §9)
 const CALL_MS = 60 * 1000;
 const PY_CALL = "import sys; sys.path.insert(0, sys.argv[1]); from lib.userdata import main; sys.exit(main(sys.argv[2:]))";
@@ -44,9 +45,17 @@ function latestVersions(rows) {
 function freshness(meta, latest, today) {
   if (!latest) return { n: null, stale: false, latest: null, missing: [] };
   const n = dayNum(today) - dayNum(latest.date);
-  const stale = meta.freq === "daily" ? n > 1 : meta.freq === "weekly" ? n > 7 : false;
+  // 認不得的 freq(新版 lib 寫的、檔案被改壞)當每天判:寧可多報過期,不可默默變成永遠不過期(稽核 M5)
+  const freq = FREQS.includes(meta.freq) ? meta.freq : "daily";
+  const stale = freq === "daily" ? n > 1 : freq === "tdays" ? n > 3 : freq === "weekly" ? n > 7 : false;
   const missing = [];
-  if (stale && meta.freq === "daily") for (let d = dayNum(latest.date) + 1; d <= dayNum(today); d++) missing.push(numDay(d));
+  if (stale && (freq === "daily" || freq === "tdays")) {
+    for (let d = dayNum(latest.date) + 1; d <= dayNum(today); d++) {
+      const wd = new Date(d * 86400000).getUTCDay();
+      if (freq === "tdays" && (wd === 0 || wd === 6)) continue;   // 每個交易日:週末不算缺
+      missing.push(numDay(d));
+    }
+  }
   return { n, stale, latest: latest.date, missing };
 }
 // 晚填(spec §5 N1):存檔時刻那種列,known_at 比「date 隔天 00:00(資料時區)」晚至少一天
@@ -112,6 +121,9 @@ function bornDay(meta, ms) {
   const c = Date.parse((meta && meta.created_at) || "");
   return isFinite(c) && c <= ms ? dayIn(meta.tz, c) : dayIn(meta && meta.tz, ms);
 }
+// 腳本資料抓不到(清單「失敗」那幾種)/ 要出舊資料句的資料(過期,或腳本抓不到而且已經有值)
+const scFailed = (s) => !!(s && s.sc && s.sc.state === "fail");
+const isOld = (s) => !!(s && (s.stale || (scFailed(s) && s.latest)));
 /* ── 純邏輯到此 ── */
 
 function tzOffsetMin(tz, ms) {
@@ -128,6 +140,7 @@ function createUserData(opts) {
   const inbound = () => path.join(opts.ws, "tmp", "inbound");
   // 這個行程自己寫進 tmp/inbound/ 的檔 → sha256:plan／apply 前比對,agent 在上傳到摘要之間改寫資料檔也擋得到(稽核 S1 建議)
   const written = new Map();
+  const warned = new Set(), log = opts.log || (() => {});
   const sha = (p) => { try { return crypto.createHash("sha256").update(fs.readFileSync(p)).digest("hex"); } catch (_) { return null; } };
   const untouched = (file, p) => written.has(file) && sha(p) === written.get(file);
 
@@ -150,7 +163,10 @@ function createUserData(opts) {
     } catch (e) { if (e.code !== "ENOENT") return { id, broken: true }; }
     const fields = meta.fields.filter((f) => f && typeof f.key === "string").slice(0, MAX_FIELDS)
       .map((f) => ({ key: f.key, label: String(f.label || f.key).slice(0, LABEL_MAX) }));
-    return { id, meta: { id, name: meta.name.slice(0, NAME_MAX), freq: FREQS.includes(meta.freq) ? meta.freq : "none", tz: meta.tz || "Asia/Taipei", fields, created_at: meta.created_at || null }, rows };
+    if (!FREQS.includes(meta.freq) && !warned.has(id)) { warned.add(id); log(`userdata: ${id} has an unknown freq — judged as daily`); }
+    const freq = FREQS.includes(meta.freq) ? meta.freq : String(meta.freq == null ? "" : meta.freq).slice(0, 16);
+    const kind = meta.kind === "script" ? "script" : "manual";
+    return { id, meta: { id, name: meta.name.slice(0, NAME_MAX), freq, kind, tz: meta.tz || "Asia/Taipei", fields, created_at: meta.created_at || null }, rows };
   }
   function ids() {
     try { return fs.readdirSync(base()).filter((n) => ID_RE.test(n)).sort().slice(0, MAX_SETS); } catch (_) { return []; }
@@ -184,8 +200,9 @@ function createUserData(opts) {
     const lv = latestVersions(s.rows), dates = [...lv.keys()].sort(), latest = dates.length ? lv.get(dates[dates.length - 1]) : null;
     const today = dayIn(s.meta.tz, now());
     const f = freshness(s.meta, latest, today);
-    return { id: s.id, name: s.meta.name, freq: s.meta.freq, fields: s.meta.fields, latest: latest ? { date: latest.date, values: latest.values } : null,
-      count: lv.size, n: f.n, stale: f.stale, missing: f.missing, usedBy: use };
+    const sc = s.meta.kind === "script" && opts.collect ? opts.collect.status(s.id, f.stale) : null;
+    return { id: s.id, name: s.meta.name, freq: s.meta.freq, kind: s.meta.kind, fields: s.meta.fields, latest: latest ? { date: latest.date, values: latest.values } : null,
+      count: lv.size, n: f.n, stale: f.stale, missing: f.missing, usedBy: use, sc };
   }
 
   function call(args, input) {
@@ -236,6 +253,14 @@ function createUserData(opts) {
       const code = codeOf(s.dir); if (code == null) return [];
       return ids().filter((n) => code.includes(n));
     },
+    /* 送上雲端前擋(spec data-sources-scripts §12-2):同一套掃法(codeOf),判準多了讀用戶資料的寫法本身——
+       fetch_userdata、align_userdata、lib.userdata、lib.collect、from lib import … userdata／collect,以及任何 ud_ id 字面值
+       (不只這台電腦現有的)。讀不到策略檔 = 不擋(雲端收件端 missing_modules(local=False) 還有一道) */
+    usesLocalData(name) {
+      const s = stratList().find((x) => x && x.name === name); if (!s) return false;
+      const code = codeOf(s.dir); if (code == null) return false;
+      return LOCAL_DATA_RE.test(code);
+    },
     list() {
       const sets = ids().map(readSet).filter((s) => s && !s.broken);
       const use = usage(sets.map((s) => s.id));
@@ -282,15 +307,17 @@ function createUserData(opts) {
       return out.slice(0, 5);
     },
     // 這幾支策略用到、而且過期的資料(策略頁那一句、自動下單頁那一句)
+    // 這幾支策略用到、而且過期的資料(策略頁那一句、自動下單頁那一句)。腳本資料抓不到(失敗三種任一)也算,句子換成「抓不到」(spec §10.4)
     stale(names) {
       const want = Array.isArray(names) ? new Set(names.filter((n) => typeof n === "string")) : null;
       const r = this.list();
-      return r.sets.filter((s) => s.stale && (!want || s.usedBy.some((u) => want.has(u.name))))
-        .map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null, usedBy: s.usedBy.map((u) => u.name) }));
+      return r.sets.filter((s) => isOld(s) && (!want || s.usedBy.some((u) => want.has(u.name))))
+        .map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null, usedBy: s.usedBy.map((u) => u.name), kind: s.kind, failed: scFailed(s) }));
     },
     tradeStale() {
       const amounts = tradingNow(); if (!amounts || amounts === UNREAD) return [];
-      return tradeStale(this.list().sets, amounts).map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null }));
+      return tradeStale(this.list().sets.map((s) => ({ ...s, stale: isOld(s) })), amounts)
+        .map((s) => ({ id: s.id, name: s.name, n: s.n, latest: s.latest ? s.latest.date : null, kind: s.kind, failed: scFailed(s) }));
     },
     /* 新增(表單):{ name, freq, fields: [標籤…], rows?: [{ date, values: [字串…] }], publish?: 天數 }。先建,再寫第一筆／貼上的列;
        寫失敗就把剛建的整筆刪掉(不留一筆半套的資料),錯誤原樣交回(NEED_PUBLISH = 要問發布延遲) */
@@ -318,6 +345,7 @@ function createUserData(opts) {
     async add(input) {
       const i = input && typeof input === "object" ? input : {};
       const s = readSet(i.id); if (!s || s.broken) return { ok: false, error: "NOT_FOUND" };
+      if (s.meta.kind === "script") return { ok: false, error: "SCRIPT_DATA" };   // 腳本抓的不能手動填(lib 也擋)
       const keys = s.meta.fields.map((f) => f.key);
       const entries = rowsIn(i.rows, keys);
       if (!entries || !entries.length) return { ok: false, error: "BAD_ROWS" };
@@ -421,4 +449,4 @@ function rowsIn(rows, keys) {
   return out;
 }
 
-module.exports = { createUserData, bornDay, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };
+module.exports = { createUserData, bornDay, LOCAL_DATA_RE, isOld, scFailed, ID_RE, INBOUND_RE, MAX_BYTES, LAGS, FREQS, dayIn, latestVersions, freshness, isLate, rowTag, needsPublish, medianGap, parsePaste, forcedSpans, tradeStale, rowsIn, PY_CALL };

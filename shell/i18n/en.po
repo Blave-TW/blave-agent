@@ -12841,6 +12841,9 @@ msgstr "Fill History"
 msgid "ud.sub.daily"
 msgstr "Manual, daily"
 
+msgid "ud.sub.tdays"
+msgstr "Manual, every trading day"
+
 msgid "ud.sub.weekly"
 msgstr "Manual, weekly"
 
@@ -13213,7 +13216,7 @@ msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their 
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "Data page: adding, backfill results and stale-data notices, never names or values"
+msgstr "Data page: adding, backfill, scheduled collection and stale-data notices, never names, values or URLs"
 
 # 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
 msgid "ud.back"
@@ -13246,3 +13249,275 @@ msgstr "Checking the file uses Blave AI."
 # 送上雲端:這支策略用到資料頁的手動資料(雲端主機讀不到),不開確認框、留在這台電腦(同 references/cloud-handoff.md 那一句)
 msgid "ho.err.userdata"
 msgstr "This strategy uses your data on this computer. The cloud host can’t use it yet, so keep it on this computer."
+
+
+# 收集腳本的清單狀態(spec data-sources-scripts §10.2):失敗、暫停;實心空心同過期,不紅
+msgid "ud.st.fail"
+msgstr "Failed"
+
+msgid "ud.st.paused"
+msgstr "Paused"
+
+# 新增資料第一步(資料從哪來?):手動更新／收集腳本兩格;即時行情是批 3 那一格
+msgid "ud.src.q"
+msgstr "Where does the data come from?"
+
+msgid "ud.src.manual"
+msgstr "Update by hand"
+
+msgid "ud.src.manualD"
+msgstr "Type it in or paste from a spreadsheet."
+
+msgid "ud.src.script"
+msgstr "Collection script"
+
+msgid "ud.src.scriptD"
+msgstr "Your agent writes a script that fetches it on a schedule."
+
+# 描述框的提示字(mockup sc)
+msgid "sc.desc.ph"
+msgstr "E.g. foreign open interest from TAIFEX after each close. You can also paste code."
+
+msgid "sc.give"
+msgstr "Hand to Agent"
+
+# 送給 agent 的開頭(後面接用戶的原話;references/collect-scripts.md)
+msgid "sc.msgWrite"
+msgstr "Write me a collection script: "
+
+# 請 agent 修的固定句(spec §7.7):只帶名稱與 id
+msgid "sc.msgFix.fail"
+msgstr "The collection script of data \"{name}\" ({id}) failed. Read the error with lib.collect log {id}, fix it and try it."
+
+msgid "sc.msgFix.empty"
+msgstr "The collection script of data \"{name}\" ({id}) ran but fetched nothing. Read lib.collect log {id}, fix it and try it."
+
+msgid "sc.msgFix.changed"
+msgstr "The collection script of data \"{name}\" ({id}) differs from the confirmed one. Read lib.collect log {id}, fix it and try it."
+
+msgid "sc.msgFix.blocked"
+msgstr "The collection script of data \"{name}\" ({id}) wants a site that was not confirmed. Read lib.collect log {id}, fix it and try it."
+
+# 對話裡的啟用卡事實列(mockup 對話區第三張)
+msgid "sc.card.facts"
+msgstr "Fetches {fields}, {human}. Not enabled yet."
+
+msgid "sc.enable"
+msgstr "Enable"
+
+msgid "sc.reconfirm"
+msgstr "Reconfirm"
+
+# 設定卡標題(mockup sc2)
+msgid "sc.setup"
+msgstr "Set Up Collection Script"
+
+msgid "sc.trying"
+msgstr "Trying it…"
+
+msgid "sc.f.what"
+msgstr "Description"
+
+msgid "sc.f.urls"
+msgstr "Pages it fetches"
+
+msgid "sc.f.keyTo"
+msgstr "{key} goes only to {host}"
+
+msgid "sc.f.sched"
+msgstr "How often"
+
+msgid "sc.f.time"
+msgstr "Time"
+
+msgid "sc.f.dow"
+msgstr "Day"
+
+msgid "sc.f.result"
+msgstr "The try fetched {n} fields: {fields}"
+
+msgid "sc.f.latest"
+msgstr "Latest {date}: {value}"
+
+msgid "sc.f.old"
+msgstr "The first run brings back {n} older rows."
+
+msgid "sc.f.oldDefault"
+msgstr "Each of those dates counts as known the next day."
+
+msgid "sc.f.needKey"
+msgstr "One more key needed: {src}"
+
+msgid "sc.f.addKey"
+msgstr "Add Key"
+
+# 排程下拉的選項;時間另一格
+msgid "sc.k.daily"
+msgstr "Every day"
+
+msgid "sc.k.tdays"
+msgstr "Every trading day"
+
+msgid "sc.k.weekly"
+msgstr "Every week"
+
+# 確認框與詳情「多久一次」的那一句
+msgid "sc.s.daily"
+msgstr "Every day at {hm}"
+
+msgid "sc.s.tdays"
+msgstr "Every trading day at {hm}"
+
+msgid "sc.s.hourly"
+msgstr "Every hour"
+
+msgid "sc.s.weekly"
+msgstr "Every {d} at {hm}"
+
+msgid "sc.dow.0"
+msgstr "Sunday"
+
+msgid "sc.dow.1"
+msgstr "Monday"
+
+msgid "sc.dow.2"
+msgstr "Tuesday"
+
+msgid "sc.dow.3"
+msgstr "Wednesday"
+
+msgid "sc.dow.4"
+msgstr "Thursday"
+
+msgid "sc.dow.5"
+msgstr "Friday"
+
+msgid "sc.dow.6"
+msgstr "Saturday"
+
+# 確認框(mockup sc3)
+msgid "sc.cf.title"
+msgstr "Enable Collection Script"
+
+msgid "sc.cf.when"
+msgstr "While Blave is open, \"{name}\" runs {sched}."
+
+msgid "sc.cf.closed"
+msgstr "Closed, it doesn't collect. It catches up once when opened."
+
+msgid "sc.cf.sites"
+msgstr "Blave fetches from: {list}"
+
+msgid "sc.cf.keys"
+msgstr "Keys it uses: {list}"
+
+msgid "sc.err.changed"
+msgstr "The draft changed after you checked it. Try it again."
+
+msgid "sc.err.expired"
+msgstr "This draft has expired. Ask the agent to try it again."
+
+msgid "sc.err.try"
+msgstr "The try didn't work. Ask the agent to fix it."
+
+msgid "sc.err.many"
+msgstr "This computer already has 20 collection scripts. Delete one first."
+
+msgid "sc.err.keys"
+msgstr "Add the key first."
+
+msgid "sc.err.generic"
+msgstr "It wasn't enabled. Try again."
+
+# 詳情頁副標(mockup d-sc)
+msgid "sc.sub"
+msgstr "Collection script"
+
+msgid "sc.kv.what"
+msgstr "Fetches"
+
+msgid "sc.kv.freq"
+msgstr "How often"
+
+msgid "sc.kv.lastOk"
+msgstr "Last success"
+
+msgid "sc.kv.next"
+msgstr "Next"
+
+msgid "sc.kv.recent"
+msgstr "Last 7 runs"
+
+msgid "sc.kv.hist"
+msgstr "History"
+
+msgid "sc.recentSr"
+msgstr "{ok} of the last {n} runs succeeded"
+
+msgid "sc.never"
+msgstr "Not yet"
+
+msgid "sc.paused"
+msgstr "Paused"
+
+# 詳情頁出事那一句(mockup 腳本的三種出事;spec §10.2)
+msgid "sc.bad.changed"
+msgstr "The script differs from the one you confirmed. Reconfirm it to run."
+
+msgid "sc.bad.blocked"
+msgstr "The script wants a site you didn't confirm: {host}."
+
+msgid "sc.bad.blockedNo"
+msgstr "The script wants a site you didn't confirm."
+
+msgid "sc.bad.fail"
+msgstr "Failed 3 times in a row."
+
+msgid "sc.bad.empty"
+msgstr "It ran but got no data. The site may have changed."
+
+msgid "sc.stale"
+msgstr "No new data for {n} days, {per}."
+
+msgid "sc.per.daily"
+msgstr "one a day expected"
+
+msgid "sc.per.tdays"
+msgstr "one each trading day expected"
+
+msgid "sc.per.weekly"
+msgstr "one a week expected"
+
+msgid "sc.runNow"
+msgstr "Run Now"
+
+msgid "sc.running"
+msgstr "Running…"
+
+msgid "sc.ranOk"
+msgstr "Done"
+
+msgid "sc.ranBad"
+msgstr "This run didn't work"
+
+msgid "sc.pause"
+msgstr "Pause"
+
+msgid "sc.resume"
+msgstr "Resume"
+
+msgid "sc.viewErr"
+msgstr "View Error"
+
+msgid "sc.noLog"
+msgstr "No error log."
+
+msgid "sc.fix"
+msgstr "Ask Agent to Fix"
+
+# 報告與自動下單頁的腳本舊資料句(spec §10.4,照手動句的句型;設計師定稿)
+msgid "ud.staleSc"
+msgstr "{name} hasn't updated for {n} days. Strategies still use the {date} value."
+
+msgid "ud.failSc"
+msgstr "{name} can't be fetched. Strategies still use the {date} value."

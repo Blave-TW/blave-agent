@@ -23,7 +23,9 @@ ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-fla
 
 // ── ud-* IPC ──
 const chans = main.match(/udHandle\("ud-[a-z-]+"/g) || [], plain = main.match(/[^d]handle\("ud-/g) || [];
-ok("16 個 ud-* 全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 16 && plain.length === 0);
+ok("25 個 ud-*(批 1 的 16 個＋收集腳本 9 個 ud-sc-*)全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 25 && plain.length === 0
+  && ["try", "cards", "discard", "enable", "reconfirm", "run", "pause", "resume", "log"].every((k) => chans.includes('udHandle("ud-sc-' + k + '"')));
+ok("ud_sc_run 的游標掃描在總開關關著時不跑(主行程每分鐘那一支先看 USER_DATA_ON)", /setInterval\(\(\) => \{\n    if \(!USER_DATA_ON \|\| !fs\.existsSync\(WS\)\) return;\n    try \{ for \(const ev of collect\.runEvents/.test(main));
 const mkHandle = (on) => {
   const reg = {};
   const handle = (ch, fn, denied) => { reg[ch] = { fn, denied }; };
@@ -40,7 +42,7 @@ const mkHandle = (on) => {
 
 // ── 埋點 ──
 { const udTmName = new Function(cut(main, "udTmName") + "; return udTmName;")();
-  ok("資料頁的埋點名:ud_* 與 side_menu_data;別的不算", udTmName("ud_fill_ok") && udTmName("ud_stale_shown") && udTmName("side_menu_data") && !udTmName("side_menu_set") && !udTmName("lib_pick") && !udTmName(null));
+  ok("資料頁的埋點名:ud_* 與 side_menu_data;別的不算(收集腳本的新名字都是 ud_ 開頭)", ["ud_add_script", "ud_sc_reconfirm", "ud_sc_run_now", "ud_sc_pause", "ud_sc_resume", "ud_sc_err_view", "ud_sc_fix", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked"].every(udTmName) && udTmName("ud_fill_ok") && udTmName("ud_stale_shown") && udTmName("side_menu_data") && !udTmName("side_menu_set") && !udTmName("lib_pick") && !udTmName(null));
   const relay = (on, name, ev) => {
     const sent = [];
     const ipc = {}; const ipcMain = { on: (ch, f) => { ipc[ch] = f; } };

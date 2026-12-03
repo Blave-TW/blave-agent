@@ -91,6 +91,7 @@ function resState(item, cur) {
 function resTab(item) { return item.sub === "scan" ? "rob" : item.sub === "code" || !item.facts.has_bt ? "code" : "bt"; }
 function resBtnKey(item) {
   if (item.kind === "userdata") return "ud.go";
+  if (item.kind === "collect") return item.sub === "reconfirm" ? "sc.reconfirm" : "sc.enable";   // 收集腳本的草稿卡(renderer/userdata.js scResItems)
   if (item.kind === "report") return "res.open.report";
   if (item.env === "cloud") return "res.open.strat";
   return { rob: "res.open.scan", code: "res.open.code", bt: "res.open.bt" }[resTab(item)];
@@ -102,7 +103,7 @@ function resFacts(item, state, f) {
   const x = item.facts || {}, W = (text, cls) => ({ text, cls: cls || "" });
   if (state === "gone") return [[W(f.t(item.kind === "report" ? "res.gone.report" : item.kind === "userdata" ? "ud.gone" : "res.gone.strat"))]];
   const g = [];
-  if (item.kind === "userdata") return [[W(f.ud ? f.ud(item) : "")]];   // 手動資料:一句事實列(renderer/userdata.js udResFacts;字在那邊組好)
+  if (item.kind === "userdata" || item.kind === "collect") return [[W(f.ud ? f.ud(item) : "")]];   // 手動資料:一句事實列(renderer/userdata.js udResFacts;字在那邊組好)
   const kv = (label, v, fmt) => { const s = typeof v === "number" ? (fmt || f.pct)(v) : null; if (s) { const grp = [W(f.t(label) + " "), W(s, "v")]; grp.num = true; g.push(grp); } };
   if (item.kind === "report") {
     const one = item.env === "cloud" ? [W(f.t("env.cloud"), "tag")] : [], stamp = f.stamp(x.created_at), kind = resTypeText(item, f);
@@ -147,7 +148,7 @@ function resEl(tag, cls, text) { const n = document.createElement(tag); if (cls)
 function resIcon(kind) {
   const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg");
   s.setAttribute("class", "ic"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true");
-  (RES_ICON[kind] || RES_ICON.strategy).forEach((d) => { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.appendChild(p); });
+  (RES_ICON[kind] || (kind === "collect" ? RES_ICON.userdata : null) || RES_ICON.strategy).forEach((d) => { const p = document.createElementNS(NS, "path"); p.setAttribute("d", d); s.appendChild(p); });
   return s;
 }
 function resFmt() {
@@ -325,6 +326,7 @@ async function resGo(it, card) {
   const now = typeof ENV !== "undefined" ? ENV.cur : "local";
   if (it.env !== now && !envSwitchGuarded(it.env)) return;   // 別的框開著 / 選字中:切不了就不動
   if (it.kind === "userdata") { const r = await resOpenUd(it); if (r === false) resGone(it, card); return; }
+  if (it.kind === "collect") { if (typeof scSetupOpen === "function") scSetupOpen(it.ref, card.querySelector("button"), it.facts && it.facts.replace); return; }   // 設定卡由外殼重跑試跑
   trackFeature(it.kind === "report" ? "result_report" : "result_strategy");
   const r = it.kind === "report" ? await resOpenReport(it) : await resOpenStrat(it);
   if (r === false) resGone(it, card);
