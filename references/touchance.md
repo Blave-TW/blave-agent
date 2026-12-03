@@ -32,6 +32,22 @@ The outcome is `state/twfutures_live_source.json`: `source` (`touchance` / `pres
 tried), `broker_reason` (the broker's reason when the tick fell back to Blave), `match` (each
 source's overlap match rate).
 
+## Chips (籌碼)
+
+`fetch_twfutures_touchance_chips(start, end)` (`references/lib.md`) reads what the worker stored per minute
+(`state/touchance_chips_TXF/<UTC day>.json`), joinable with `fetch_twfutures_ohlcv('TXF', '1m', …)`:
+
+- **Up / down volume** (`up_volume`, `down_volume`, `unch_volume`, `up_tick`, `down_tick`): from each TOUCHANCE
+  1-minute bar, so the 2 days the worker backfills at its first login are there too, and every day since; minutes
+  with no trade have no row. **The split is TOUCHANCE's own definition and has not been compared with Blave's
+  內外盤 (`fetch_twfutures_bid_ask_vol`).** Say so whenever you use or report it; never mix the two.
+- **Book totals** (`total_bid_count`, `total_bid_volume`, `total_ask_count`, `total_ask_volume`): the resting buy /
+  sell orders (count and contracts) TOUCHANCE pushes live, kept as the minute's last value. **There is no history:
+  the data starts the day this computer connected TOUCHANCE.** A backtest over an earlier span has NaN there —
+  say so, do not fill it. The totals restart at every session open; use the `total_*_delta` columns (or the
+  `session` column) for per-minute changes.
+- Nothing else from TOUCHANCE is stored: no depth, no buy / sell flag, no open interest.
+
 ## Codes (what the trade page's live-quote line means)
 
 | `reason` | Meaning | What the user can do |

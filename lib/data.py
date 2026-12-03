@@ -7083,6 +7083,72 @@ def fetch_twfutures_ohlcv_batch(symbols, schema, start, end, headers, max_worker
     return results
 
 
+# 達錢 TOUCHANCE chips (Windows desktop that connected 達錢; written by lib/touchance_quote's worker, one file per
+# UTC day). Column order = lib/touchance_quote.CHIP_COLUMNS (tests/check_touchance_chips.py pins the two equal).
+_TOUCHANCE_CHIP_COLUMNS = ('up_volume', 'down_volume', 'unch_volume', 'up_tick', 'down_tick',
+                           'total_bid_count', 'total_bid_volume', 'total_ask_count', 'total_ask_volume', 'session')
+_TOUCHANCE_BOOK = ('total_bid_count', 'total_bid_volume', 'total_ask_count', 'total_ask_volume')
+
+
+def fetch_twfutures_touchance_chips(start=None, end=None):
+    """達錢 TOUCHANCE 籌碼 for the TXF series, per minute (END label, naive UTC index `time` — the same index as
+    fetch_twfutures_ohlcv('TXF', '1m', ...), join on it). Local files only, no request, no headers.
+
+    start / end: 'YYYY-MM-DD' (UTC days, inclusive); None = everything there is.
+    Columns:
+      up_volume, down_volume, unch_volume, up_tick, down_tick — TOUCHANCE's own split of each 1-minute bar
+        (Up + Down + Unch = the bar's volume). Its definition is TOUCHANCE's; it has NOT been compared with Blave's
+        own aggressor split (fetch_twfutures_bid_ask_vol), so never treat the two as the same series. Minutes with
+        no trade have no row (like the bars). Back as far as the worker has run, plus the 2 days it backfilled.
+      total_bid_count, total_bid_volume, total_ask_count, total_ask_volume — the session-cumulative resting order
+        counts / contracts at the minute's end (REALTIME push). **No history**: only minutes since the worker first
+        ran on this computer; NaN before that and whenever a push was not received.
+      session — 'YYYYMMDDD' / 'YYYYMMDDN' (the session's opening Taipei day + day / night): the book totals restart
+        at every session open.
+      total_*_delta — the per-minute change of each book total within its session: the first minute of a session
+        (and a total that went down, a restart the session label missed) is the total itself, never a negative jump
+        from the previous session.
+    A field TOUCHANCE did not send is NaN. No files (not a Windows desktop, 達錢 not connected yet) → an empty frame
+    with these columns and attrs['source'] = 'TOUCHANCE'."""
+    base = _STATE_DIR / 'touchance_chips_TXF'
+    cols = list(_TOUCHANCE_CHIP_COLUMNS) + [c + '_delta' for c in _TOUCHANCE_BOOK]
+    lo = datetime.strptime(start, '%Y-%m-%d').date() if start else None
+    hi = datetime.strptime(end, '%Y-%m-%d').date() if end else None
+    rows = []
+    try:
+        names = sorted(n for n in os.listdir(base) if re.fullmatch(r'\d{4}-\d{2}-\d{2}\.json', n))
+    except OSError:
+        names = []
+    for n in names:
+        day = datetime.strptime(n[:10], '%Y-%m-%d').date()
+        if (lo and day < lo) or (hi and day > hi):
+            continue
+        try:
+            doc = json.loads(_read_text(base / n, encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        for r in (doc.get('rows') or []) if isinstance(doc, dict) else []:
+            if isinstance(r, list) and len(r) == 11 and isinstance(r[0], (int, float)):
+                rows.append(r)
+    if not rows:
+        out = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([], name='time'))
+        out.attrs['source'] = 'TOUCHANCE'
+        return out
+    df = pd.DataFrame(rows, columns=['ts'] + list(_TOUCHANCE_CHIP_COLUMNS))
+    df.index = pd.to_datetime(df.pop('ts'), unit='s')
+    df.index.name = 'time'
+    df = df[~df.index.duplicated(keep='last')].sort_index()
+    num = [c for c in _TOUCHANCE_CHIP_COLUMNS if c != 'session']
+    df[num] = df[num].apply(pd.to_numeric, errors='coerce').astype(float)
+    for c in _TOUCHANCE_BOOK:
+        # the previous known total in the same session (a minute with no push in between is skipped over)
+        prev = df.groupby('session', dropna=False)[c].transform(lambda x: x.ffill().shift())
+        d = df[c] - prev
+        df[c + '_delta'] = d.where(prev.notna() & (d >= 0), df[c])
+    df.attrs['source'] = 'TOUCHANCE'
+    return df[cols]
+
+
 _TW_BAV_START = '2018-02-22'   # first row the server has (blave-quant-skill: "Data from 2018-02-22 (TXF)")
 
 
@@ -10010,7 +10076,7 @@ _NON_PRICE_FETCHERS = frozenset({
     'fetch_taker_intensity', 'fetch_top_trader_exposure', 'fetch_unusual_movement',
     'fetch_whale_hunter',
     'fetch_tw_announcements_public', 'fetch_tw_breadth_public', 'fetch_tw_sector_breadth',
-    'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost',
+    'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost', 'fetch_twfutures_touchance_chips',
     'fetch_twfutures_institutional', 'fetch_twfutures_institutional_public',
     'fetch_twfutures_pcr', 'fetch_twmarket_dividend_points', 'fetch_twmarket_institutional',
     'fetch_twmarket_institutional_public', 'fetch_twmarket_margin',

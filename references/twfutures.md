@@ -262,6 +262,9 @@ crosses a UTC midnight, so its `Date` is the UTC day it opened — not the Taipe
 `president_contracts.series_contract` (`TC.F.TWF.FITX.<YYYYMM>`), never TOUCHANCE's HOT alias, so the
 roll is the rule above. Prices are points, volume contracts, no divisor.
 
+**TOUCHANCE chips** (up / down volume per bar, live book totals; desktop with TOUCHANCE only):
+`references/touchance.md` › *Chips*. Not the same as Blave's `fetch_twfutures_bid_ask_vol`.
+
 **Known differences:** TOUCHANCE also returns a bar for a minute with no trade (volume 0); the Blave
 cache has no bar there, so those bars are dropped before the feed's rows are written (all 5 extra night
 minutes in 3 days measured were such bars) — the live series and a later backtest see the same minutes.

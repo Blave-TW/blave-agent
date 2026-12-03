@@ -182,6 +182,139 @@ def to_cache_rows(records, productid, now):
     return twf_feed.cache_rows(items, productid, now - timedelta(seconds=GRACE_S), 1)
 
 
+# ── chips (Wei 12-03: ship with the 1-minute bars) ─────────────────────────────
+# One row per minute END in state/touchance_chips_TXF/<UTC day>.json, kept (never rolled off) from the day the
+# worker first ran: [ts_end_utc, up_volume, down_volume, unch_volume, up_tick, down_tick, total_bid_count,
+# total_bid_volume, total_ask_count, total_ask_volume, session]. The first five come with each 1K bar (history
+# included; TOUCHANCE's own up / down split, Up + Down + Unch = Volume measured, never compared with Blave's); the
+# four book totals are the session-cumulative order counts / contracts of the REALTIME push, the minute's last push
+# (no history, from the first day only). `session` = trading day + D (day) / N (night): the totals restart at
+# every session open. A field TOUCHANCE did not give is null. lib/data.fetch_twfutures_touchance_chips reads it.
+FLOW_KEYS = ("UpVolume", "DownVolume", "UnchVolume", "UpTick", "DownTick")
+BOOK_KEYS = ("TotalBidCount", "TotalBidVolume", "TotalAskCount", "TotalAskVolume")
+CHIP_COLUMNS = ("up_volume", "down_volume", "unch_volume", "up_tick", "down_tick",
+                "total_bid_count", "total_bid_volume", "total_ask_count", "total_ask_volume", "session")
+
+
+def chip_path(day):
+    return os.path.join(STATE, f"touchance_chips_{ROOT}", f"{day:%Y-%m-%d}.json")
+
+
+def _num(v):
+    s = str(v).strip() if v is not None else ""
+    return int(s) if s.isdigit() else None
+
+
+def session_of(start):
+    """The session a minute (its START, any tz) trades in: 'YYYYMMDDD' / 'YYYYMMDDN' by the session's opening
+    Taipei day (the night's early hours belong to the day before); None for a minute outside both."""
+    t = start.astimezone(twf_feed.TAIPEI)
+    hm = (t.hour, t.minute)
+    if twf_feed.DAY_OPEN <= hm < twf_feed.DAY_CUT:
+        return f"{t:%Y%m%d}D"
+    if hm >= twf_feed.NIGHT_OPEN:
+        return f"{t:%Y%m%d}N"
+    if hm < twf_feed.NIGHT_CUT:
+        return f"{t - timedelta(days=1):%Y%m%d}N"
+    return None
+
+
+def flow_items(records, productid, now):
+    """{ts_end: [UpVolume, DownVolume, UnchVolume, UpTick, DownTick]} for the bars to_cache_rows keeps (volume-0,
+    forming, closing-match and out-of-series bars dropped the same way); an unreadable field is None, a bar with
+    none of the five is left out."""
+    kept = {r[0] for r in to_cache_rows(records, productid, now)}
+    out = {}
+    for rec in records or []:
+        end = label_end(rec) if isinstance(rec, dict) else None
+        if end is None or int(end.timestamp()) not in kept:
+            continue
+        vals = [_num(rec.get(k)) for k in FLOW_KEYS]
+        if any(v is not None for v in vals):
+            out[int(end.timestamp())] = vals
+    return out
+
+
+class Book:
+    """REALTIME pushes → the minute's last (TotalBidCount, TotalBidVolume, TotalAskCount, TotalAskVolume). A minute is
+    the one the push was received in (the machine clock; TOUCHANCE's own time fields mix zones, M1); a push resent
+    with the same PreciseTime and values is dropped, so an old one resent after a newer one never wins (M1: resends
+    measured). A push of another symbol, or with any of the four unreadable, is skipped."""
+
+    def __init__(self):
+        self.symbol = None
+        self.minute = None
+        self.last = None
+        self.seen = set()
+        self.done = []
+
+    def on_quote(self, quote, at):
+        if not isinstance(quote, dict) or (self.symbol and quote.get("Symbol") not in (None, self.symbol)):
+            return
+        vals = [_num(quote.get(k)) for k in BOOK_KEYS]
+        if any(v is None for v in vals):
+            return
+        start = at.astimezone(UTC).replace(second=0, microsecond=0)
+        if start != self.minute:
+            self._close()
+            self.minute = start
+        key = (str(quote.get("PreciseTime") or ""), tuple(vals))
+        if key in self.seen:
+            return
+        self.seen.add(key)
+        self.last = vals
+
+    def _close(self):
+        if self.minute is not None and self.last is not None:
+            self.done.append((self.minute, self.last))
+        self.minute, self.last, self.seen = None, None, set()
+
+    def take(self, now):
+        """The minutes closed by `now`: [(start, vals)]."""
+        if self.minute is not None and now >= self.minute + timedelta(minutes=1):
+            self._close()
+        out, self.done = self.done, []
+        return out
+
+
+def book_items(closed, productid):
+    """Book minutes → {ts_end: (vals, session)}: only minutes the cache has room for (no closing match, settlement
+    day 13:30+ or another month's span)."""
+    settle_day = pc.settlement_at(*pc.month_of(productid)).date()
+    span_from, span_to = twf_feed.series_span(productid)
+    out = {}
+    for start, vals in closed:
+        tpe = start.astimezone(twf_feed.TAIPEI)
+        if not (span_from <= start < span_to) or twf_feed.in_gap(tpe, settle_day) or session_of(start) is None:
+            continue
+        out[int((start + timedelta(minutes=1)).timestamp())] = (list(vals), session_of(start))
+    return out
+
+
+def write_chips(flow=None, book=None):
+    """Merge into the per-UTC-day files: flow fields from `flow`, book fields from `book`; a field not given keeps
+    what the file had. Never raises (logged)."""
+    by_day = {}
+    for ts in set(flow or {}) | set(book or {}):
+        by_day.setdefault(datetime.fromtimestamp(ts, UTC).date(), []).append(ts)
+    for day, stamps in sorted(by_day.items()):
+        path = chip_path(day)
+        old = twf_feed.read_json(path) or {}
+        rows = {int(r[0]): r for r in (old.get("rows") or []) if isinstance(r, list) and len(r) == 11}
+        for ts in stamps:
+            row = rows.get(ts) or [ts] + [None] * 9 + [session_of(datetime.fromtimestamp(ts - 60, UTC))]
+            if flow and ts in flow:
+                row[1:6] = flow[ts]
+            if book and ts in book:
+                row[6:10], row[10] = book[ts][0], book[ts][1]
+            rows[ts] = row
+        try:
+            twf_feed.atomic_write(path, {"root": ROOT, "columns": ["ts"] + list(CHIP_COLUMNS),
+                                         "rows": [rows[k] for k in sorted(rows)]})
+        except OSError as e:
+            _log(f"chip write failed: {type(e).__name__}")
+
+
 def raw_last(records, now):
     """Epoch END label of the newest closed record, volume-0 bars included (None when there is none): how far the
     link has really answered. The rows drop those bars (to_cache_rows); lib/data measures 達錢's age on this, so a
@@ -243,6 +376,7 @@ class Client:
         self.req = self.sub = None
         self.key = None
         self.last_ping = None
+        self.on_push = None
         self._new_req()
 
     def _new_req(self):
@@ -292,7 +426,7 @@ class Client:
 
     def drain(self, wait_ms=0):
         """Every queued SUB message first (a PING answered with PONG at once), then wait up to wait_ms for one more.
-        Pushes other than PING are not used by this module."""
+        Any other push goes to on_push (the REALTIME book); a failing callback never breaks the link."""
         if self.sub is None:
             return
         end = self.clock() + wait_ms / 1000.0
@@ -306,6 +440,11 @@ class Client:
             if msg.get("DataType") == "PING":
                 self.last_ping = self.clock()
                 self.call({"Request": "PONG", "ID": "TC"})
+            elif self.on_push is not None:
+                try:
+                    self.on_push(msg)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def close(self):
         """LOGOUT first (best effort, short timeout), then both sockets: TOUCHANCE keeps no orphaned session."""
@@ -388,6 +527,7 @@ class Feed:
         self.last_poll_ok_at = None
         self.written_at = 0.0
         self.said = None
+        self.book = Book()
 
     def _say(self, msg):
         if msg != self.said:
@@ -406,6 +546,7 @@ class Feed:
 
     def _login(self):
         self.client = Client(self.zmq, self.ctx, self.clock)
+        self.client.on_push = self._on_push
         try:
             self.client.login()
         except TcError as e:
@@ -413,6 +554,20 @@ class Feed:
             return
         self.state, self.error = "in", None
         self._say("logged in")
+
+    def _on_push(self, msg):
+        if msg.get("DataType") == "REALTIME":
+            self.book.on_quote(msg.get("Quote"), self.now())
+
+    def _realtime(self, op, pid):
+        """SUBQUOTE / UNSUBQUOTE the REALTIME push of `pid` (the book totals only — liveness never looks at it).
+        A refusal only costs the book; Already sub is fine (M2)."""
+        try:
+            d = self.client.call({"Request": op, "Param": {"Symbol": symbol_for(pid), "SubDataType": "REALTIME"}})
+        except Timeout:
+            raise TcError(DOWN)
+        if op == "SUBQUOTE" and not _sub_ok(d):
+            self._say("REALTIME refused: no book totals")
 
     def _since(self, pid, now):
         since = max(now - timedelta(days=twf_feed.KEEP_DAYS), twf_feed.series_span(pid)[0] - timedelta(minutes=1))
@@ -433,7 +588,9 @@ class Feed:
                                                                     "SubDataType": "1K"}})
             except Timeout:
                 raise TcError(DOWN)
+            self._realtime("UNSUBQUOTE", self.productid)
             self.sub_end = None
+        book_sub = self.state == "in" or rolled
         since, prev = self._since(pid, now)
         start, end = utc_hour(since), utc_hour(now + timedelta(hours=1))
         subscribe = self.state == "in" or self.sub_end is None or end > self.sub_end
@@ -443,6 +600,9 @@ class Feed:
             raise TcError(DOWN)
         if subscribe:
             self.sub_end = end
+        if book_sub:
+            self._realtime("SUBQUOTE", pid)
+            self.book.symbol = symbol_for(pid)
         self.state, self.productid, self.retries = "subscribed", pid, 0
         self.last_poll_ok_at = self.clock()
         new = to_cache_rows(records, pid, now)
@@ -454,6 +614,8 @@ class Feed:
         if fresh or prev.get("productid") != pid or not prev.get("ok") or prev.get("paused"):
             write_snapshot(snap)
             self.written_at = self.clock()
+        if any(r[0] not in have for r in new):
+            write_chips(flow=flow_items(records, pid, now))
         self.error = None
         self._say("subscribed")
         return fresh
@@ -490,6 +652,9 @@ class Feed:
             self._reset(DOWN)
             if session:
                 self.write(now)
+        closed = self.book.take(now)
+        if closed and self.productid:
+            write_chips(book=book_items(closed, self.productid))
         if t - self.written_at >= HEARTBEAT_S:
             self.write(now)
 

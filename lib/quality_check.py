@@ -652,6 +652,8 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "fetch_okx_kline",
     # the user's own manual data (lib/userdata.py): local files, never Blave
     "fetch_userdata", "align_userdata",
+    # 達錢籌碼:本機 worker 寫的檔,不打 Blave(沒有檔就是空表)
+    "fetch_twfutures_touchance_chips",
 })
 _BLAVE_DATA = frozenset({
     "fetch_capital_shortage", "fetch_cme_cot", "fetch_cvd_coin", "fetch_cvd_spot_perp", "fetch_cvd_table",

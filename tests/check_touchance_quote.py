@@ -22,6 +22,7 @@ Run: cd blave-agent && .venv/bin/python tests/check_touchance_quote.py
 import json
 import os
 import re
+import shutil
 import socket
 import sys
 import tempfile
@@ -254,14 +255,14 @@ class Server:
             i = 0 if not p["QryIndex"] else next((k + 1 for k, b in enumerate(allb) if b["QryIndex"] == p["QryIndex"]), len(allb))
             return {"Reply": "GETHISDATA", "HisData": allb[i:i + 50]}
         if req == "SUBQUOTE":
-            sym = obj["Param"]["Symbol"]
+            sym = (obj["Param"]["Symbol"], obj["Param"]["SubDataType"])
             if self.sub_fail:
                 return {"Reply": req, "Success": "Fail", "ErrMsg": self.sub_fail}
             if sym in self.subbed:   # M2: a second SUBQUOTE answers this, and the data keeps coming
                 return {"Reply": req, "Success": "Fail", "ErrMsg": "Already sub"}
             self.subbed.add(sym)
         if req == "UNSUBQUOTE":
-            self.subbed.discard(obj["Param"]["Symbol"])
+            self.subbed.discard((obj["Param"]["Symbol"], obj["Param"]["SubDataType"]))
         return {"Reply": req, "Success": "OK"}
 
 
@@ -350,7 +351,8 @@ def snap():
 
 def reset_state():
     for f in os.listdir(tq.STATE):
-        os.remove(os.path.join(tq.STATE, f))
+        p_ = os.path.join(tq.STATE, f)
+        shutil.rmtree(p_) if os.path.isdir(p_) else os.remove(p_)
 
 
 def feed_at(server, now_utc, t0=1_000_000.0):
@@ -401,7 +403,7 @@ f.step()
 check(f.state == "subscribed" and snap()["ok"] and snap()["error"] is None,
       "A5 the re-sent SUBQUOTE answers Success: Fail, ErrMsg: Already sub — harmless (M2), the link stays ok")
 check(len(srv.reqs("SUBQUOTE")) == n_sub + 1, "A5 SUBQUOTE again only once EndTime passes the subscribed hour",
-      [r["Param"]["EndTime"] for r in srv.reqs("SUBQUOTE")])
+      [r["Param"].get("EndTime") for r in srv.reqs("SUBQUOTE")])
 # heartbeat: nothing new for 15 s → written_at refreshed, still ok
 mt = os.path.getmtime(tq.snapshot_path())
 os.utime(tq.snapshot_path(), (0, 0))
@@ -519,6 +521,44 @@ n7[0] = U(2026, 11, 24, 2, 0, 50)
 c7.t += 16
 f7.step()
 check(snap().get("raw_last_label") == ep(2026, 11, 24, 2, 0), "A5 the heartbeat keeps raw_last_label")
+
+# chips in the loop: REALTIME subscribed once at login (after the 1K walk), pushes drained with the PINGs, the book
+# written once its minute closed, the 1K flow fields written with new bars
+reset_state()
+s8 = Server(bars=lambda sym, s_, e_: [dict(b, UpVolume="2", DownVolume="1", UnchVolume=str(int(b["Volume"]) - 3), UpTick="1", DownTick="1")
+                                      for b in minute_bars(U(2026, 11, 24, 0, 46), 74)])
+f8, c8, n8 = feed_at(s8, U(2026, 11, 24, 2, 0, 30))
+f8.step()
+subs = [(r["Param"]["Symbol"], r["Param"]["SubDataType"]) for r in s8.reqs("SUBQUOTE")]
+check(subs == [("TC.F.TWF.FITX.202612", "1K"), ("TC.F.TWF.FITX.202612", "REALTIME")],
+      "chips: REALTIME is subscribed once after the 1K walk (same allow-listed SUBQUOTE)", subs)
+fl = json.load(open(tq.chip_path(U(2026, 11, 24).date()), encoding="utf-8"))["rows"]
+check(len(fl) == 74 and fl[-1][0] == ep(2026, 11, 24, 1, 59) and fl[-1][1:4] == [2, 1, int(minute_bars(U(2026, 11, 24, 0, 46), 74)[-1]["Volume"]) - 3],
+      "chips: the backfill's 1K bars bring their up / down split into the chip file", fl[-1])
+QQ = lambda n, pt: {"DataType": "REALTIME", "Quote": {"Symbol": "TC.F.TWF.FITX.202612", "TotalBidCount": str(n), "TotalBidVolume": str(n + 1),
+                                                       "TotalAskCount": str(n + 2), "TotalAskVolume": str(n + 3), "PreciseTime": pt}}
+s8.pushes += [QQ(100, "a"), {"DataType": "PING"}, QQ(120, "b"), QQ(100, "a")]
+n8[0] = U(2026, 11, 24, 2, 0, 50)
+c8.t += 1
+f8.step()
+check(any(r["Request"] == "PONG" for r in s8.log), "chips: PINGs between REALTIME pushes are still answered")
+n8[0] = U(2026, 11, 24, 2, 1, 2)
+c8.t += 1
+f8.step()
+row = {r[0]: r for r in json.load(open(tq.chip_path(U(2026, 11, 24).date()), encoding="utf-8"))["rows"]}.get(ep(2026, 11, 24, 2, 1))
+check(row is not None and row[6:11] == [120, 121, 122, 123, "20261124D"],
+      "chips: the 10:00 minute's book is its last push (120…), the resent old push (100) ignored, labelled 10:01 END, day session", row)
+# the roll moves REALTIME too
+reset_state()
+s9 = Server(bars=lambda sym, s_, e_: minute_bars(U(2026, 12, 16, 5, 0), 46) if sym.endswith("202612") else minute_bars(U(2026, 12, 16, 7, 1), 2))
+f9, c9, n9 = feed_at(s9, U(2026, 12, 16, 5, 46, 10))
+f9.step()
+n9[0] = U(2026, 12, 16, 7, 2, 10)
+c9.t += 11
+f9.step()
+rr = [(r["Request"], r["Param"]["Symbol"][-6:], r["Param"]["SubDataType"]) for r in s9.log if r["Request"] in ("SUBQUOTE", "UNSUBQUOTE")]
+check(("UNSUBQUOTE", "202612", "REALTIME") in rr and ("SUBQUOTE", "202701", "REALTIME") in rr and f9.book.symbol == "TC.F.TWF.FITX.202701",
+      "chips: at the roll REALTIME moves to the new month (old one unsubscribed, book filters the new symbol)", rr)
 
 # --check, own session
 reset_state()
