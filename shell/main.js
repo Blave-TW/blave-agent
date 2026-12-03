@@ -549,7 +549,7 @@ function isOurPageUrl(u) {
 }
 function cloudHost() {
   if (!_cloud) _cloud = require("./cloud").createCloudHost({
-    apiBase: API_BASE, post: (u, b) => postJSON(u, b, u.endsWith(require("./cloud").CHART_ENDPOINT) ? { timeout: 60000 } : undefined),
+    apiBase: API_BASE, post: (u, b, x) => postJSON(u, b, x || (u.endsWith(require("./cloud").CHART_ENDPOINT) ? { timeout: 60000 } : undefined)),   // x:agent 分資料夾那支帶剩下的總時限
     getCreds: blaveCreds,
     // 送的是部位與權益:只送給載入自家 index.html 的視窗(今天全 app 只有一個視窗;哪天多了第二個,也不會漏過去)
     onChange: (snap) => {
@@ -2350,6 +2350,7 @@ function imgAuthOk(h) {
 function startImageServer() {
   const srv = http.createServer((req, res) => {
     const end = (code) => { res.writeHead(code); res.end(); };
+    if (req.method === "POST" && req.url === "/strat-groups") return sgAgent().serve(req, res, imgAuthOk);   // agent 改側欄資料夾(stratagent.js)
     if (req.method !== "POST" || req.url !== "/chat-image") return end(404);
     if (!imgAuthOk(req.headers["x-api-key"])) return end(403);
     const bufs = []; let size = 0;
@@ -2376,6 +2377,29 @@ function startImageServer() {
     });
   });
   srv.listen(0, "127.0.0.1", () => { imgPort = srv.address().port; });
+}
+/* agent 改側欄資料夾(spec agent-strat-folders §4.3):lib/strat_folders.py 把 BLAVE_WEB_REPORT_URL 的路徑換成 /strat-groups 打過來,
+   同一顆 token。本機視角寫 ui-prefs.json(先叫畫面送出排著的修改、寫完把整包推回去);雲端視角用帳號身分代送動作給 api */
+let _sgAgent = null;
+function sgAgent() {
+  if (!_sgAgent) _sgAgent = require("./stratagent").createStratAgent({
+    okSessionId, turnOf: (sid) => turns.get(sid) || null,
+    win: () => { const w = turnWin(); return w && !w.webContents.isLoading() ? w : null; },
+    local: {
+      keys: () => stratNames().filter((n) => LIB_NAME_RE.test(n)),
+      display: (n) => { try { return stratMeta(fs.readFileSync(path.join(STRAT_DIR(), n, "strategy.py"), "utf8")).displayName; } catch (_) { return null; } },
+      // 讀改寫要嚴格:檔在但讀不懂就不寫,不然套到空結構上會清掉用戶全部資料夾
+      read: () => {
+        let raw;
+        try { raw = fs.readFileSync(uiPrefsPath(), "utf8"); } catch (e) { if (e && e.code === "ENOENT") return stratGroupsClean(null); throw e; }
+        return stratPrefsClean(JSON.parse(raw)).stratGroups;
+      },
+      write: (g) => { uiPrefsPatch({ stratGroups: stratGroupsClean(g) }); return stratPrefsGet().stratGroups; },
+    },
+    cloud: { refresh: () => cloudHost().refresh(true), applyGroupOps: (ops, known, deadline) => cloudHost().applyGroupOps(ops, known, deadline) },
+    track: (r) => { try { tm().track("sfolder_agent", { r }); } catch (_) { /* 追蹤不擋 */ } },
+  });
+  return _sgAgent;
 }
 // 舊對話的圖:回傳 [{ts, src, caption}],renderer 照 ts 跟逐字稿交錯
 function loadSessionImages(id) {
@@ -4286,6 +4310,9 @@ async function startTurn(payload, origin) {
   if (!okSessionId(sid)) return { busy: true };   // 會進命令列、SQL 參數與檔名:先驗再進表,壞 key 不能卡在表上
   if (restarting || turns.has(sid)) return { busy: true };   // 更新重開收工中:開了也會被砍掉
   const rec = newTurnRec(sid, origin === "mobile" ? "mobile" : "desktop", turnCountsCloud(payload));
+  // 這一輪的側欄視角(stratagent.js 決定寫本機還是雲端資料夾):送出當下定,手機來的沒有 viewing 算本機。
+  // 不用 rec.cloud:它還包含送上雲端／拉回的交接回合
+  rec.view = payload.viewing && typeof payload.viewing === "object" && payload.viewing.env === "cloud" ? "cloud" : "local";
   turns.set(sid, rec);
   // 手機來的對話:畫面開成背景分頁(加在最後、不切過去,spec 技術方案 §1.5);事件照 sid 畫進去
   // started:這一輪不是畫面送出的,畫面要從這裡才知道那個分頁在回覆中;echo = 手機送的那句,歷史畫完後接在後面(帶「來自手機」)
@@ -4925,6 +4952,8 @@ app.whenReady().then(() => {
   handle("main-market-set", (_e, p) => mainMktSet(p), { v: null, src: null, ask: false });
   handle("strat-prefs", () => stratPrefsGet(), stratPrefsClean(null));
   handle("strat-prefs-set", (_e, patch) => stratPrefsSet(patch), stratPrefsClean(null));
+  // agent 改資料夾的 begin／push 往返(stratagent.js ask):只認主行程正在等的那一頁、那一個 id
+  handle("sg-agent-reply", (e, id, r) => sgAgent().reply(e.sender, id, r), false);
   handle("mg-sizing-cloud", () => mgSizingCloudGet(), { ok: false });
   handle("mg-opt-cloud-set", (_e, v) => mgOptCloudSet(v), false);
   handle("mg-sizing-cloud-set", (_e, v) => mgSizingCloudSet(v), false);
