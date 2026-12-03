@@ -248,7 +248,9 @@ least 60 % of the whole bars both have** (the overlap check — judged from 10 s
 schema after the same resample; a whole-feed label shifted by one minute, or the wrong contract month,
 fails it as `label_mismatch`); and, for TOUCHANCE only, its last bar is at most 90 s old in a minute a
 trade can print (`lag`; 13:45–15:00 and 05:00–08:45 never count, nor the minutes before a session's
-first bar can exist). A feed that would be given up for a stale / failed snapshot or for `lag` on a day
+first bar can exist). That age is the snapshot's `raw_last_label` — the newest bar TOUCHANCE answered,
+its volume-0 no-trade bars included — so a quiet minute is not `lag`, while a TOUCHANCE that stopped
+answering still is. A feed that would be given up for a stale / failed snapshot or for `lag` on a day
 Blave's trading calendar says is closed makes the tick "market closed" instead (one 3-second lookup,
 unknown = a trading day). The night session before a long holiday trades as usual (TAIFEX ran it before
 the 2021 and 2026 Lunar New Year closures).
@@ -260,13 +262,17 @@ crosses a UTC midnight, so its `Date` is the UTC day it opened — not the Taipe
 `president_contracts.series_contract` (`TC.F.TWF.FITX.<YYYYMM>`), never TOUCHANCE's HOT alias, so the
 roll is the rule above. Prices are points, volume contracts, no divisor.
 
-**Known differences:** TOUCHANCE has a few night minutes the Blave cache lacks (5 in 3 days measured);
-they fill the live series and are not in a later backtest of the same span. 統一's volume runs ~0.6 %
-above the cache (spread legs); the overlap check compares closes only.
+**Known differences:** TOUCHANCE also returns a bar for a minute with no trade (volume 0); the Blave
+cache has no bar there, so those bars are dropped before the feed's rows are written (all 5 extra night
+minutes in 3 days measured were such bars) — the live series and a later backtest see the same minutes.
+TOUCHANCE answers the forming minute too; a bar is taken as closed 5 s after its END (it settled within
+3.3 s measured). 統一's volume runs ~0.6 % above the cache (spread legs); the overlap check compares
+closes only.
 
 **Known limits:** a tick that alternates between a feed and Blave restarts the outage clock each time,
-so an on-off outage may page later than 5 minutes or not at all. A quiet night minute with no trade
-can make one TOUCHANCE tick `lag` and fall to the broker for that minute. Only a fallback that ends on
+so an on-off outage may page later than 5 minutes or not at all. A quiet stretch with no trade is not `lag`
+(TOUCHANCE still answers volume-0 bars and their labels move `raw_last_label`, though the bars
+themselves are dropped). Only a fallback that ends on
 the Blave cache and lasts 5 minutes sends `tw_feed_fallback` (`label_mismatch` and `lag` count; market
 closed never does).
 

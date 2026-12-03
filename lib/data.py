@@ -6750,7 +6750,11 @@ def _read_broker_bars(broker, root, now):
     df = pd.DataFrame(rows, columns=['ts', 'Open', 'High', 'Low', 'Close', 'Volume'])
     df.index = pd.to_datetime(df.pop('ts'), unit='s')
     df.index.name = 'time'
-    return df[~df.index.duplicated(keep='last')].sort_index().astype(float), None, written_at
+    df = df[~df.index.duplicated(keep='last')].sort_index().astype(float)
+    raw = snap.get('raw_last_label')   # 達錢: the newest bar before its volume-0 bars were dropped
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        df.attrs['raw_last_label'] = float(raw)
+    return df, None, written_at
 
 
 _TW_SESSION_FIRST_LABELS = ((0, 46), (7, 1))   # UTC: the 08:46 / 15:01 Taipei END labels that open a session
@@ -6811,11 +6815,13 @@ def _tw_session_open(now):
 
 def _tw_feed_lag(bars, now):
     """達錢 only: its last bar's END is over _TOUCHANCE_LAG_S old in a minute a trade can print (twf_feed.trading)
-    — a link that answers but no longer brings bars. Nothing can be older than the session's own open."""
+    — a link that answers but no longer brings bars. The age is measured on the snapshot's raw_last_label (the
+    newest bar TOUCHANCE answered, its volume-0 no-trade bars included) when there is one, so a quiet night is not
+    lag; the rows themselves have those bars dropped. Nothing can be older than the session's own open."""
     from lib import twf_feed
     if not twf_feed.trading(datetime.fromtimestamp(now, _TPE)):
         return False
-    last = bars.index[-1].timestamp()
+    last = max(bars.index[-1].timestamp(), bars.attrs.get('raw_last_label') or 0)
     return now - max(last, _tw_session_open(now)) > _TOUCHANCE_LAG_S
 
 

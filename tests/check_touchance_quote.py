@@ -98,13 +98,19 @@ check(pc.series_contract("TXF", U(2026, 11, 18, 6, 59)) == "TXFK6" and pc.series
       and tq.symbol_for("TXFL6") == "TC.F.TWF.FITX.202612" and tq.symbol_for("TXFA7") == "TC.F.TWF.FITX.202701",
       "A1 the month is president_contracts.series_contract (15:00 roll), named TC.F.TWF.FITX.<YYYYMM> (never HOT)")
 end = U(2026, 11, 17, 1, 0)
-for lag, kept in ((2.9, False), (3.0, True)):
+# M2 (12-03): TOUCHANCE answers the forming minute and settles it at most 3.3 s after its END (sampled every 5 s)
+for lag, kept in ((3.0, False), (4.9, False), (5.0, True)):
     got = tq.to_cache_rows([rec("20261117", "10000")], "TXFK6", end + timedelta(seconds=lag))
-    check(bool(got) == kept, f"A1 forming minute: {lag}s after its END the bar is {'kept' if kept else 'not closed yet (GRACE_S 3)'}")
+    check(bool(got) == kept, f"A1 forming minute: {lag}s after its END the bar is {'kept' if kept else 'not closed yet (GRACE_S 5)'}")
+check(tq.GRACE_S == 5 and tq.PING_DEAD_S == 60, "A1/A5 GRACE_S 5 (M2: settled ≤ 3.3 s) and PING_DEAD_S 60 (M3: a PING every 20.0 s)")
+# M9 (12-03) + Wei: TOUCHANCE fills a minute with no trade with a volume-0 bar; Blave skips that minute — so does the feed
+got = tq.to_cache_rows([rec("20261117", "4600", v="0"), rec("20261117", "4700", v="3"), rec("20261117", "4800", v=" 0 "),
+                        rec("20261117", "4900", v="0.0")], "TXFK6", LATE)
+check([r[0] for r in got] == [ep(2026, 11, 17, 0, 47)], "A1 volume-0 bars (no trade that minute) are dropped, like the Blave cache", got)
 got = tq.to_cache_rows([rec("2026111", "4600"), rec("20261117", "ab"), rec("20261117", "4700", c="x"), {"Date": 20261117},
                         "junk", None, rec("20261117", "4800", v=None), rec("20261117", "4900", v="1.5")], "TXFK6", LATE)
-check([r[0] for r in got] == [ep(2026, 11, 17, 0, 48)] and got[0][5] == 0,
-      "A1 unreadable Date / Time / price / volume records skipped, a missing volume is 0", got)
+check(got == [],
+      "A1 unreadable Date / Time / price / volume records skipped; a missing volume counts as 0 and is dropped", got)
 check(tq.label_end({"Date": "20261117", "Time": "1234567"}) is None and tq.label_end({}) is None, "A1 a Time over six digits is unreadable")
 
 # ── A4 safety (source and pure parts) ──────────────────────────────────────────
@@ -221,6 +227,8 @@ class Server:
         self.ping_on_page = None
         self.timeout_on = None
         self.key = "SECRET-SESSION-KEY-123"
+        self.subbed = set()
+        self.sub_fail = None   # ErrMsg every SUBQUOTE fails with (None = TOUCHANCE's real behaviour)
 
     def reqs(self, name=None):
         return [r for r in self.log if name is None or r["Request"] == name]
@@ -233,6 +241,7 @@ class Server:
             return None
         req = obj["Request"]
         if req == "LOGIN":
+            self.subbed = set()
             if self.mode == "refuse":
                 return {"Reply": "LOGIN", "Success": "NG"}
             return {"Reply": "LOGIN", "Success": "OK", "SessionKey": self.key,
@@ -244,6 +253,15 @@ class Server:
             allb = self.bars(p["Symbol"], p["StartTime"], p["EndTime"])
             i = 0 if not p["QryIndex"] else next((k + 1 for k, b in enumerate(allb) if b["QryIndex"] == p["QryIndex"]), len(allb))
             return {"Reply": "GETHISDATA", "HisData": allb[i:i + 50]}
+        if req == "SUBQUOTE":
+            sym = obj["Param"]["Symbol"]
+            if self.sub_fail:
+                return {"Reply": req, "Success": "Fail", "ErrMsg": self.sub_fail}
+            if sym in self.subbed:   # M2: a second SUBQUOTE answers this, and the data keeps coming
+                return {"Reply": req, "Success": "Fail", "ErrMsg": "Already sub"}
+            self.subbed.add(sym)
+        if req == "UNSUBQUOTE":
+            self.subbed.discard(obj["Param"]["Symbol"])
         return {"Reply": req, "Success": "OK"}
 
 
@@ -380,6 +398,8 @@ f.step()
 nowbox[0] = U(2026, 11, 24, 3, 0, 20)
 clock.t += 10
 f.step()
+check(f.state == "subscribed" and snap()["ok"] and snap()["error"] is None,
+      "A5 the re-sent SUBQUOTE answers Success: Fail, ErrMsg: Already sub — harmless (M2), the link stays ok")
 check(len(srv.reqs("SUBQUOTE")) == n_sub + 1, "A5 SUBQUOTE again only once EndTime passes the subscribed hour",
       [r["Param"]["EndTime"] for r in srv.reqs("SUBQUOTE")])
 # heartbeat: nothing new for 15 s → written_at refreshed, still ok
@@ -474,6 +494,32 @@ labs = [datetime.fromtimestamp(r[0], TAIPEI).strftime("%H:%M") for r in snap()["
 check("13:30" in labs and not any("13:31" <= x <= "14:59" for x in labs) and "15:01" in labs,
       "A5 the rows: the expiring month up to 13:30, nothing 13:31–14:59, the new month from 15:01", labs[-5:])
 
+# raw_last_label: the newest closed bar before the volume-0 drop (lib/data measures 達錢's age on it)
+reset_state()
+def quiet_bars(sym, s_, e_):
+    b = minute_bars(U(2026, 11, 24, 0, 46), 74)
+    for r in b[-3:]:
+        r["Volume"] = "0"   # the last three minutes had no trade
+    return b
+s7 = Server(bars=quiet_bars)
+f7, c7, n7 = feed_at(s7, U(2026, 11, 24, 2, 0, 30))
+f7.step()
+sn = snap()
+check(sn["rows"][-1][0] == ep(2026, 11, 24, 1, 56) and sn.get("raw_last_label") == ep(2026, 11, 24, 1, 59),
+      "A5 snapshot: the rows drop the volume-0 bars (end 01:56), raw_last_label keeps the last closed bar the link answered (01:59)",
+      (sn["rows"][-1][0], sn.get("raw_last_label")))
+s7.bars = lambda sym, s_, e_: quiet_bars(sym, s_, e_) + [dict(minute_bars(U(2026, 11, 24, 2, 0), 1)[0], Volume="0")]
+n7[0] = U(2026, 11, 24, 2, 0, 40)
+c7.t += 10
+os.utime(tq.snapshot_path(), (0, 0))
+f7.step()
+check(snap().get("raw_last_label") == ep(2026, 11, 24, 2, 0) and os.path.getmtime(tq.snapshot_path()) > 0 and snap()["rows"][-1][0] == ep(2026, 11, 24, 1, 56),
+      "A5 a new volume-0 bar moves raw_last_label and is written at once (the rows do not change)")
+n7[0] = U(2026, 11, 24, 2, 0, 50)
+c7.t += 16
+f7.step()
+check(snap().get("raw_last_label") == ep(2026, 11, 24, 2, 0), "A5 the heartbeat keeps raw_last_label")
+
 # --check, own session
 reset_state()
 cdir = Path(tq.CACHE) / "twfutures3_1m_TXF"
@@ -511,6 +557,13 @@ for p in cdir.glob("*.parquet"):
     p.unlink()
 out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: bars_day)), now=NOWC)
 check(out["match"] == "skip" and out["quote"] == "ok", "A5 --check ③ no Blave cache on this computer → skip", out)
+s6 = Server(bars=lambda sym, s, e: bars_day)
+s6.sub_fail = "No permission"
+out = tq.check_live(FakeZmq(s6), now=NOWC)
+check(out["quote"] == "fail" and out["why"] == "TC_NO_QUOTE", "A5 a SUBQUOTE refused for any other reason than Already sub is still TC_NO_QUOTE", out)
+s6.sub_fail = "Already sub"
+out = tq.check_live(FakeZmq(s6), now=NOWC)
+check(out["quote"] == "ok", "A5 …Already sub on the check's own SUBQUOTE is not a refusal", out)
 out = tq.check_live(FakeZmq(Server(bars=lambda sym, s, e: [])), now=NOWC)
 check(out["alive"] == "ok" and out["quote"] == "fail" and out["why"] == "TC_NO_QUOTE", "A5 --check ② nothing comes back → TC_NO_QUOTE", out)
 out = tq.check_live(FakeZmq(Server("absent_send")), now=NOWC)
@@ -551,9 +604,11 @@ def hist_of(labels, close=None):
                          "Close": [float((close or px)(k)) for k in labels], "Volume": 10.0}, index=idx)
 
 
-def write_feed(name, labels, ok=True, error=None, age=0, close=None, paused=None, vol=10):
+def write_feed(name, labels, ok=True, error=None, age=0, close=None, paused=None, vol=10, raw_last=None):
     rows = [[m - k * 60, 100.0, 101.0, 99.0, float((close or px)(k)), vol] for k in sorted(labels, reverse=True)]
     sn = {"root": "TXF", "ok": ok, "error": error, "written_at": NOWT - age, "rows": rows}
+    if raw_last is not None:
+        sn["raw_last_label"] = raw_last if isinstance(raw_last, str) else m - raw_last * 60
     if paused:
         sn["paused"] = paused
     (d._STATE_DIR / f"{name}_bars_TXF_1m.json").write_text(json.dumps(sn), encoding="utf-8")
@@ -626,6 +681,20 @@ check(s["source"] == "blave" and s["reason"] == "paused" and reads == ["touchanc
 CLOSED["v"] = None
 out = tail(["touchance", "president"])
 check(source()["reason"] == "lag", "A2 …the calendar unknown (None) counts as a trading day")
+# a quiet night: the rows end 3 minutes ago because TOUCHANCE's last bars had volume 0 (dropped), but the link
+# answered them — raw_last_label (before the drop) is what the age is measured on
+CLOSED["v"] = True
+write_feed("touchance", range(20, 2, -1), raw_last=0)
+out = tail(["touchance", "president"])
+check(source()["source"] == "touchance" and added_labels(out) == [] and cal_calls == [],
+      "A2 rows end 3 min ago but raw_last_label (volume-0 bars included) is this minute → not lag, 達錢 used, no calendar asked", source())
+write_feed("touchance", range(20, 2, -1), raw_last=3)
+out = tail(["touchance", "president"])
+check(source()["source"] == "president" and source()["reason"] == "lag",
+      "A2 …raw_last_label 3 minutes old too (TOUCHANCE really stopped) → lag as before", source())
+write_feed("touchance", range(20, 2, -1), raw_last="x")
+out = tail(["touchance", "president"])
+check(source()["reason"] == "lag", "A2 …an unreadable raw_last_label falls back to the rows' last bar")
 CLOSED["v"] = True
 SESS["trading"] = False
 out = tail(["touchance", "president"])

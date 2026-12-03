@@ -17,8 +17,8 @@ and name the bar's **END** (4600 = 00:46 UTC = the 08:46 Taipei first day bar); 
 night session (07:01–21:00 UTC) never crosses a UTC midnight, so its `Date` is the
 UTC day it opened — neither the Taipei calendar day (統一 / 群益 use that) nor the
 trading day. Rows are converted by absolute time only; twf_feed.cache_rows drops the
-closing-match, settlement-day and out-of-series bars. Prices and volumes are strings
-of points and contracts, no divisor. The series month comes from
+closing-match, settlement-day and out-of-series bars; a volume-0 bar (a minute with no trade, which the
+Blave cache skips) is dropped first. Prices and volumes are strings of points and contracts, no divisor. The series month comes from
 president_contracts.series_contract (not TOUCHANCE's HOT alias), so the roll is
 Blave's own rule.
 
@@ -72,8 +72,8 @@ REQ_TIMEOUT_MS = 5000
 LOGOUT_TIMEOUT_MS = 1000
 POLL_S = 10                   # 1K poll spacing (spec §4.5 time budget; M2 may change it)
 HEARTBEAT_S = 15              # snapshot re-stamped this often when no new row came
-GRACE_S = 3                   # a minute is taken as closed this long after its END (M2 may change it)
-PING_DEAD_S = 90              # no PING for this long = the link is down (M3 may change it)
+GRACE_S = 5                   # a minute is closed this long after its END (M2 12-03: the forming bar settles ≤ 3.3 s after)
+PING_DEAD_S = 60              # no PING for this long = the link is down (M3 12-03: a PING every 20.0 s)
 BACKOFF_S = (5, 10, 30, 60)
 PAGE_MAX = 60
 EMPTY_PAGES = 3
@@ -161,20 +161,37 @@ def utc_hour(t):
     return t.astimezone(UTC).strftime("%Y%m%d%H")
 
 
+def _volume(v):
+    try:
+        return int(str(v).strip())
+    except (TypeError, ValueError):
+        return None
+
+
 def to_cache_rows(records, productid, now):
     """HisData records → sorted cache rows [ts_end_utc, o, h, l, c, v]: back to the START minute and through
-    twf_feed.cache_rows like 群益's LiveKBook; a bar is closed GRACE_S after its END."""
+    twf_feed.cache_rows like 群益's LiveKBook; a bar is closed GRACE_S after its END. A volume-0 bar is dropped:
+    TOUCHANCE fills a minute with no trade, the Blave cache skips it (M9 12-03; Wei: same as Blave)."""
     items = []
     for rec in records or []:
         end = label_end(rec) if isinstance(rec, dict) else None
-        if end is None:
+        if end is None or not _volume(rec.get("Volume") or 0):
             continue
         items.append((end - timedelta(minutes=1), rec.get("Open"), rec.get("High"), rec.get("Low"),
                       rec.get("Close"), rec.get("Volume")))
     return twf_feed.cache_rows(items, productid, now - timedelta(seconds=GRACE_S), 1)
 
 
-def build_snapshot(prev, new_rows, productid, now, conn, last_poll_ok_at, error=None):
+def raw_last(records, now):
+    """Epoch END label of the newest closed record, volume-0 bars included (None when there is none): how far the
+    link has really answered. The rows drop those bars (to_cache_rows); lib/data measures 達錢's age on this, so a
+    quiet night with no trade is not taken for a stalled link."""
+    cut = now - timedelta(seconds=GRACE_S)
+    ends = [e for e in (label_end(r) for r in records or [] if isinstance(r, dict)) if e is not None and e <= cut]
+    return int(max(ends).timestamp()) if ends else None
+
+
+def build_snapshot(prev, new_rows, productid, now, conn, last_poll_ok_at, error=None, raw_last_label=None):
     prev = prev if isinstance(prev, dict) else {}
     now_epoch = int(now.timestamp())
     rows = twf_feed.merge_rows(prev.get("rows"), new_rows, now_epoch)
@@ -183,7 +200,13 @@ def build_snapshot(prev, new_rows, productid, now, conn, last_poll_ok_at, error=
     return {"root": ROOT, "broker": "touchance", "productid": productid, "source": "1k", "label": "end",
             "written_at": int(time.time()), "ok": error is None, "error": error,
             "earliest": rows[0][0] if rows else None, "latest": rows[-1][0] if rows else None,
-            "rows": rows, "conn": conn, "last_poll_ok_at": int(last_poll_ok_at) if last_poll_ok_at else None}
+            "rows": rows, "conn": conn, "last_poll_ok_at": int(last_poll_ok_at) if last_poll_ok_at else None,
+            "raw_last_label": _newer(prev.get("raw_last_label"), raw_last_label)}
+
+
+def _newer(a, b):
+    vals = [int(v) for v in (a, b) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    return max(vals) if vals else None
 
 
 def write_snapshot(snap, root=ROOT):
@@ -305,13 +328,19 @@ def _ok(d):
     return d.get("Success", "OK") == "OK"
 
 
+def _sub_ok(d):
+    """A SUBQUOTE for a symbol this session already subscribed answers Success: Fail, ErrMsg: Already sub, and the
+    data keeps coming (M2 12-03): harmless."""
+    return _ok(d) or str(d.get("ErrMsg", "")).strip().lower() == "already sub"
+
+
 def fetch(client, symbol, start, end, subscribe):
     """1K records for [start, end] (UTC hour strings), paged by QryIndex; SUBQUOTE first when `subscribe`.
     The SUB queue is drained between pages (PING answered mid-walk). Raises TcError(NO_QUOTE) on a refusal."""
     if subscribe:
         d = client.call({"Request": "SUBQUOTE", "Param": {"Symbol": symbol, "SubDataType": "1K",
                                                         "StartTime": start, "EndTime": end}})
-        if not _ok(d):
+        if not _sub_ok(d):
             raise TcError(NO_QUOTE)
     rows, qry, seen, empty = [], "", set(), 0
     for _ in range(PAGE_MAX):
@@ -418,8 +447,10 @@ class Feed:
         self.last_poll_ok_at = self.clock()
         new = to_cache_rows(records, pid, now)
         have = {r[0] for r in (prev.get("rows") or []) if isinstance(r, list) and r}
-        fresh = any(r[0] not in have for r in new)
-        snap = build_snapshot(prev, new, pid, now, "subscribed", self.last_poll_ok_at)
+        raw = raw_last(records, now)
+        snap = build_snapshot(prev, new, pid, now, "subscribed", self.last_poll_ok_at, raw_last_label=raw)
+        # a new row, or a new volume-0 bar (the link moved on): written at once, not on the heartbeat
+        fresh = any(r[0] not in have for r in new) or snap["raw_last_label"] != prev.get("raw_last_label")
         if fresh or prev.get("productid") != pid or not prev.get("ok") or prev.get("paused"):
             write_snapshot(snap)
             self.written_at = self.clock()
