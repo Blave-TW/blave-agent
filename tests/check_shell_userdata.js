@@ -12,15 +12,15 @@ let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n);
 const WS = fs.mkdtempSync(path.join(process.env.SCRATCHPAD || os.tmpdir(), "blave-ud-"));
 fs.mkdirSync(path.join(WS, "lib"));
 for (const f of ["userdata.py", "winreplace.py"]) fs.copyFileSync(path.join(ROOT, "lib", f), path.join(WS, "lib", f));
-// 這支驗的是開著的行為:暫存那份 lib 的總開關翻開(出貨狀態是關的,tests/check_userdata.py 驗)
-{ const p = path.join(WS, "lib", "userdata.py"), s = fs.readFileSync(p, "utf8"); if (!/^ENABLED = False$/m.test(s)) throw new Error("lib/userdata.py 找不到 ENABLED = False"); fs.writeFileSync(p, s.replace(/^ENABLED = False$/m, "ENABLED = True")); }
 fs.writeFileSync(path.join(WS, "lib", "__init__.py"), "");
 const SDIR = path.join(WS, "strategies");
 const STRATS = [{ name: "boom", displayName: "景氣動能", dir: path.join(SDIR, "boom") }, { name: "other", displayName: "別的", dir: path.join(SDIR, "other") }];
 STRATS.forEach((s) => fs.mkdirSync(s.dir, { recursive: true }));
 let TRADING = { live: false, amounts: {} };
 const NOW = Date.parse("2026-12-03T02:00:00Z");   // 台北 12-03 10:00
-const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+// 開著的行為:跟 main.js 一樣由呼叫端交 extraEnv(USER_DATA_ENV);沒交的那份當對照(lib 回 NOT_OPEN)
+const ud = U.createUserData({ ws: WS, python: PY, extraEnv: { BLAVE_USER_DATA: "1" }, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+const udOff = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
 
 (async () => {
   // ---- 純邏輯 ----
@@ -48,6 +48,11 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
     && U.rowTag({ assumed: false, src: "chat", date: "2026-11-01", known_at: "2026-11-01T20:00:00+08:00" }, 3, 480) === "chat"
     && U.rowTag({ assumed: false, src: "form", date: "2026-11-01", known_at: "2026-11-01T20:00:00+08:00" }, 2, 480) === "revised");
 
+  // ---- 總開關:只認呼叫端交的 extraEnv,主行程自己環境裡的 BLAVE_USER_DATA 照樣被拿掉 ----
+  process.env.BLAVE_USER_DATA = "1";
+  const off = await udOff.create({ name: "沒開", freq: "daily", fields: ["分數"] });
+  delete process.env.BLAVE_USER_DATA;
+  t("沒交 extraEnv:新增回 NOT_OPEN、沒建 userdata/(主行程環境的 BLAVE_USER_DATA 帶不進去)", !off.ok && off.error === "NOT_OPEN" && !fs.existsSync(path.join(WS, "userdata")));
   // ---- 新增(走 python;環境沒有 BLAVE_TURN_ID → src=form)----
   process.env.BLAVE_TURN_ID = "turn-should-not-leak";
   const c = await ud.create({ name: "我的景氣分數", freq: "daily", fields: ["分數"], rows: [{ date: "2026-12-01", values: ["10"] }], publish: 0 });

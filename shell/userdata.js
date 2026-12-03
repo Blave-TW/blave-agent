@@ -4,7 +4,7 @@
 // 為什麼長這樣:
 //   - workspace 的 `userdata/<id>/` 只有一支寫入程式 lib/userdata.py。這裡**讀**可以直接讀(meta.json、rows.jsonl),
 //     **寫**一律走 python(`-I -c` 加 sys.path.insert,同 main.js strategyDataNeed;`-I -m lib.userdata` 找不到 lib,稽核 R6)。
-//     子行程的環境拿掉 BLAVE_*(表單那條不是 agent 回合:沒有 BLAVE_TURN_ID → src=form),只補 BLAVE_AGENT_LOCAL=1。
+//     子行程的環境拿掉 BLAVE_*(表單那條不是 agent 回合:沒有 BLAVE_TURN_ID → src=form),只補 BLAVE_AGENT_LOCAL=1 與呼叫端給的 extraEnv(總開關)。
 //   - userdata/ 與 tmp/inbound/ 都是 agent 寫得到的地方:這裡讀回來的東西是不可信輸入,id 過白名單、大小有上限、字只用 textContent 畫。
 //   - 補歷史:畫面交位元組(不交路徑,同 attach.js),這裡寫成 tmp/inbound/ud_<隨機>.<副檔名>(系統產生的檔名);agent 只寫欄位對應
 //     (<同名>.map.json),摘要與寫入都由 python 從「檔案＋對應」重算(稽核 R5)。關框、拒收、寫完都當下刪檔。
@@ -193,7 +193,7 @@ function createUserData(opts) {
       if (!opts.python || !fs.existsSync(opts.python)) return done({ ok: false, error: "NO_ENGINE" });
       const env = {};
       for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("BLAVE_")) env[k] = v;
-      env.BLAVE_AGENT_LOCAL = "1"; env.PYTHONIOENCODING = "utf-8";
+      env.BLAVE_AGENT_LOCAL = "1"; env.PYTHONIOENCODING = "utf-8"; Object.assign(env, opts.extraEnv);
       let child, out = "", finished = false;
       const finish = (r) => { if (finished) return; finished = true; clearTimeout(tm); done(r); };
       try { child = (opts.spawnFn || spawn)(opts.python, ["-I", "-c", PY_CALL, opts.ws, ...args], { cwd: opts.ws, env, stdio: ["pipe", "pipe", "ignore"], windowsHide: true }); }

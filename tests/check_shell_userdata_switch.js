@@ -1,6 +1,6 @@
-// 資料頁(接資料批 1)總開關:shell/main.js USER_DATA_ON。0.1.69 程式碼在、入口關;0.1.70 翻開關。
-// 關(出貨狀態):選單沒有「資料」、ud-* 回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列第 16 條。
-// 開:同一批函式照舊。兩種都用從原文切出來的函式真的跑一次,不只比對字。機器端那顆在 tests/check_userdata.py。不開 Electron。
+// 資料頁(接資料批 1)總開關:shell/main.js USER_DATA_ON。0.1.69 關;0.1.70 開(出貨狀態)。
+// 關:選單沒有「資料」、ud-* 回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列第 16 條。
+// 開:同一批函式照舊。兩種都用從原文切出來的函式真的跑一次,不只比對字。機器端只看外殼帶的 BLAVE_USER_DATA(tests/check_userdata.py)。不開 Electron。
 // 跑法:node tests/check_shell_userdata_switch.js
 const fs = require("fs"), path = require("path");
 const S = path.join(__dirname, "..", "shell"), R = path.join(S, "renderer");
@@ -17,7 +17,15 @@ function cut(text, name) {
 }
 
 // ── 出貨狀態 ──
-ok("出貨狀態:主行程 USER_DATA_ON 是關的(只有這一個常數決定電腦版這邊)", /^const USER_DATA_ON = false;$/m.test(main) && (main.match(/USER_DATA_ON = /g) || []).length === 1);
+ok("出貨狀態:主行程 USER_DATA_ON 是開的(只有這一個常數決定)", /^const USER_DATA_ON = true;$/m.test(main) && (main.match(/USER_DATA_ON = /g) || []).length === 1);
+{ const envOf = (on) => new Function("USER_DATA_ON", main.match(/^(const USER_DATA_ENV = [^\n]+)$/m)[1] + "; return USER_DATA_ENV;")(on);
+  ok("機器端的開關由 USER_DATA_ON 推出來:開 → BLAVE_USER_DATA=1、關 → 不帶", JSON.stringify(envOf(true)) === '{"BLAVE_USER_DATA":"1"}' && JSON.stringify(envOf(false)) === "{}"
+    && /^ENABLED = os\.environ\.get\("BLAVE_USER_DATA"\) == "1"$/m.test(fs.readFileSync(path.join(__dirname, "..", "lib", "userdata.py"), "utf8")));
+  ok("會寫 userdata/ 的三條子行程都帶 USER_DATA_ENV:聊天回合、資料頁的 python、常駐程式", (main.match(/USER_DATA_ENV\b/g) || []).length === 4
+    && /    \.\.\.USER_DATA_ENV,\n    LANG: process\.env\.LANG \|\| "zh_TW\.UTF-8",/.test(main)
+    && /ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV,/.test(main)
+    && /extraEnv: \{ \.\.\.testHangEnv\(process\.env, app\.isPackaged\), \.\.\.USER_DATA_ENV \},/.test(main)
+    && /Object\.assign\(env, opts\.extraEnv\);/.test(fs.readFileSync(path.join(S, "userdata.js"), "utf8"))); }
 ok("畫面起手是關的,只認主行程 feature-flags 回的 userData === true", /^const UD = \{ on: false,/m.test(src) && /UD\.on = !!\(f && f\.userData === true\);/.test(src) && /\.catch\(\(\) => \{ UD\.on = false; \}\)/.test(src));
 ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\), userData: USER_DATA_ON \}\), \{ cloudHandoff: false, userData: false \}\);/.test(main));
 

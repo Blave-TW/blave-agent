@@ -3605,7 +3605,7 @@ function tradeHost() {
         TMPDIR: process.env.TMPDIR || os.tmpdir(), BLAVE_KLINE_SOURCE: "binance",
         BLAVE_AGENT_HOME: BASE, BLAVE_AGENT_STATE: path.join(BASE, "state"),
         ...PY_ENV }),   // 打包版不讓 Python 把 __pycache__ 寫進 .app(簽章後 bundle 一變 codesign --verify 就不過)
-      extraEnv: testHangEnv(process.env, app.isPackaged),
+      extraEnv: { ...testHangEnv(process.env, app.isPackaged), ...USER_DATA_ENV },
       log: (m) => console.error("[trade]", m),
     });
     // 統一(只有 Windows):daemon 重起後補交帳密——跟著常駐程式走,5 秒一輪(防睡併進 awakeSync)
@@ -3918,10 +3918,11 @@ function suggestArgs(mode) { return mode === "reduced" || mode === "off" ? ["--s
    接入碼撤銷端點上線、確認框只列真正會搬的資料來源金鑰。發佈版一律是這個常數;開發版另可用 BLAVE_CLOUD_HANDOFF=1
    (主行程自己的環境,agent 設不到;發佈版不看它)。 */
 const CLOUD_HANDOFF = true;
-/* 資料頁(接資料批 1)總開關:0.1.69 程式碼在、入口關(Wei:手動更新、收集腳本、達錢三種一起上,0.1.70 才開)。
-   關 = 選單沒有「資料」、ud-* 都回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列那一條;
-   機器端另有一顆 lib/userdata.py ENABLED(寫入回 NOT_OPEN)。開 = 這裡翻 true、那顆翻 True、references 的段落加回來 */
-const USER_DATA_ON = false;
+/* 資料頁(接資料批 1)總開關,只在這裡決定:0.1.69 關、0.1.70 開。
+   關 = 選單沒有「資料」、ud-* 都回 DISABLED、報告與自動下單頁不出舊資料句、ud_* 埋點不送、隱私清單不列那一條。
+   機器端 lib/userdata.py 只看 BLAVE_USER_DATA:聊天回合、資料頁的 python、常駐程式都由這裡帶;沒帶(雲端、舊版外殼)寫入一律回 NOT_OPEN */
+const USER_DATA_ON = true;
+const USER_DATA_ENV = USER_DATA_ON ? { BLAVE_USER_DATA: "1" } : {};
 // 關著時 ud-* 回的東西:原本拒收值的形狀不變(畫面照舊讀得懂),錯誤碼換成 DISABLED
 function udOffReply(denied) { return denied && typeof denied === "object" && !Array.isArray(denied) && "error" in denied ? { ...denied, error: "DISABLED" } : denied; }
 // 只屬於資料頁的埋點名(關著時兩條轉送都不送)
@@ -4218,6 +4219,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
                     BLAVE_WEB_REPORT_TOKEN: imgToken, BLAVE_WEB_SESSION: sessionId } : {}),
     BLAVE_BROWSER: brState,
     ...(TURN_NOTES.indexOf(note) >= 0 ? { BLAVE_TURN_NOTE: note } : {}),
+    ...USER_DATA_ENV,
     LANG: process.env.LANG || "zh_TW.UTF-8",
     ...PY_ENV,
   };
@@ -4894,7 +4896,7 @@ app.whenReady().then(() => {
      讀直接讀檔。補歷史的檔由畫面交位元組、這裡用系統檔名落在 tmp/inbound/,摘要與寫入由 python 從檔案＋agent 的欄位對應重算。
      全部走 handle()(只收自家頁面);參數在 userdata.js 裡驗(id 白名單、檔名白名單、列的形狀)。成功的寫入在這裡記 feature_used */
   userData = require("./userdata").createUserData({
-    ws: WS, python: VENV_PY,
+    ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV,
     strategies: () => listStrategies().map((s) => ({ name: s.name, displayName: s.displayName, dir: path.join(STRAT_DIR(), s.name) })),
     trading: () => { const r = tradeLive() && tradeHost().status().report; return { live: !!r, amounts: r && r.config && r.config.amounts, cfgNull: !!r && r.config === null }; },
   });

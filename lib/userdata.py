@@ -67,9 +67,9 @@ MAX_PARQUET_RAW = 256 * 1024 * 1024  # parquet's own uncompressed size (row-grou
 MAX_CELL = 256                       # longest text cell kept (a date or a number never needs more)
 LOCK_WAIT_S = 10
 LOCAL_ONLY_MSG = "這份資料只在你的電腦上，雲端主機這版還不能用 (user data lives on the user's own computer only)"
-# Master switch: off until the desktop data page ships (desktop 0.1.70). Off = every write refuses with NOT_OPEN;
-# reads keep working (there is nothing to read). Turning it on = flip this and restore the reference sections.
-ENABLED = False
+# Master switch, decided by the desktop app alone (shell/main.js USER_DATA_ON): it sets BLAVE_USER_DATA=1 on every
+# process that may write here. Unset (cloud, an older desktop) = every write refuses with NOT_OPEN; reads keep working.
+ENABLED = os.environ.get("BLAVE_USER_DATA") == "1"
 NOT_OPEN_MSG = "這個功能還沒開放 (user data is not available yet: do not create or write user data, tell the user it is coming in a later version)"
 
 
