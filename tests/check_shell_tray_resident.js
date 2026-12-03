@@ -29,6 +29,7 @@ function world(real) {   // real:tradeLive / tradeMaybeLive 也用 main.js 原�
     Tray, Menu: { buildFromTemplate: (x) => x }, nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
     app: { name: "Blave", dock: { setMenu: (m) => { w.dockMenu = m; } }, quit: () => {} },
     tradeLive: () => w.live, tradeMaybeLive: () => w.live || w.maybe || null, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, restarting: null,
+    startStep: (_what, fn) => fn(), liveMarkSync: () => {}, loginNotifySync: () => {},   // 0.1.70 開機自動開啟的旗標與提醒(tests/check_shell_autostart.js 另外測)
     updateWaiting: () => false, cloudSt: () => null, pauseFromMenu: () => {}, showMain: () => {}, restartToUpdate: () => { w.restarts.push("restart"); return Promise.resolve({ ok: true }); },
   };
   Object.defineProperty(ctx, "_tradeHost", { get: () => (w.st ? { status: () => { w.reads++; return typeof w.st === "function" ? w.st(w.reads) : w.st; } } : null) });

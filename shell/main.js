@@ -3731,6 +3731,8 @@ function onbPrefsSet(patch) {
 }
 /* 主要市場(mainmarket.js;spec market-pref-2026-11-09):本機 ui-prefs 是畫面讀的那一份,account_status 回來時對帳。
    mktAskInit 在 whenReady 第一步、任何 ui-prefs／telemetry.json 寫入之前判「新裝才問」 */
+// 檔不在算正常(第一次);在但讀不出來或不是物件 = 壞掉
+const uiPrefsOk = () => { try { const o = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")); return !!o && typeof o === "object" && !Array.isArray(o); } catch (e) { return !!e && e.code === "ENOENT"; } };
 const uiPrefsRead = () => { try { const o = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (_) { return {}; } };
 let _mktAsk = false, _mm = null;
 function mktAskInit() { _mktAsk = require("./mainmarket").askInit(app.getPath("userData"), uiPrefsRead, uiPrefsPatch); }
@@ -5120,7 +5122,7 @@ function setRestarting(v) {
 let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading", pause: "Pause Trading (Keep Positions)", open: "Open Blave", quit: "Quit Blave…",
   notifTitle: "Trading paused", notifBody: "Positions were not touched.", pauseFail: "The pause command didn’t go through. Trading may still be running.",
   phoneHalt: "Trading paused from your phone", phoneHaltFail: "The pause from your phone didn’t go through",
-  loginBootTitle: "Auto-trading hasn't resumed", loginBootBody: "Blave opened at startup. Nothing is managing your positions, and exits and stops won't run. Click to open, then press Start Trading.",
+  loginBootTitle: "Auto trading hasn’t resumed", loginBootBody: "Exits and stop orders won’t be sent. Press Start Trading in Auto Trading.",
   phoneHaltUnsure: "Pause from your phone not confirmed", phoneHaltUnsureBody: "It has most likely taken effect. Open Blave to check.",
   pauseUnknown: "The pause command was sent, but this computer hasn’t reported the result yet. Check the status on this page.",
   quitTitle: "Auto trading is still running", quitBody: "After you quit Blave, this computer stops placing orders. Positions are not closed.", quitGo: "Quit Blave", quitStay: "Cancel", ok: "OK",
@@ -5520,31 +5522,33 @@ function bgBootCheck() {
   if (!m) return;
   try { uiPrefsPatch({ updHiddenBoot: null }); } catch (_) { /* 清不掉:上限 15 分鐘、版號也要對 */ }
   if (!require("./schedupdate").hiddenBoot(m, { current: app.getVersion(), now: Date.now(), platform: process.platform })) return;
+  enterHiddenBoot();
+}
+/* 隱藏開機:閒著自動裝的重開與開機自動開啟共用。視窗不顯示、不問搬移、啟動後幾秒的 activate 不算人按的 */
+function enterHiddenBoot() {
   bgBoot = true; bgHidden = true; moveChecked = true;
   bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
   // LaunchServices 把重開的 app 設成前景:沒有視窗可接,把鍵盤焦點還給原本的 app
   if (app.hide) app.hide();
 }
-/* 開機自動開啟(spec desktop-autostart-2026-12-03):開機啟動的那一次照隱藏重開那條路走,只出選單列／系統匣圖示 */
+/* 開機自動開啟(spec desktop-autostart-2026-12-03):開機啟動的那一次走隱藏開機,只出選單列／系統匣圖示 */
 function loginBootCheck() {
   if (!app.hasSingleInstanceLock() || !app.isPackaged || HEADLESS || bgBoot) return;
   if (!require("./autostart").openedAtLogin(app, process.platform, process.argv)) return;
-  bgBoot = true; bgHidden = true; moveChecked = true;
-  bgBootQuietUntil = Date.now() + BG_BOOT_QUIET_MS;
-  if (app.hide) app.hide();
+  enterHiddenBoot();
   // 先記下上次的旗標:畫面交字之前,這次的報告可能已經把它改掉
-  loginWasLiveReal = liveRealGet(); loginNotifyAt = Date.now();
-  tm().track("feature_used", { name: "autostart_boot" });
+  loginWasLiveReal = prefBool("tradeLiveReal"); loginNotifyAt = Date.now();
 }
 /* 開機提醒(Wei 12-03;spec desktop-autostart §三):本機對帳器開 app 時都是停的,上次在用真錢自動下單的人要知道還沒恢復。
-   本機提示(notifications §8.2)、P1:部位沒人管、平倉停損不會執行(同雲端 machine_restart_stopped)。一次開機最多一則 */
+   本機提示(notifications §8.2)、P1:平倉與停損單不會送出(同雲端 machine_restart_stopped)。一次開機最多一則 */
 let loginWasLiveReal = null, loginNotifyAt = 0, liveRealCache;
-const liveRealGet = () => { try { const v = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")).tradeLiveReal; return typeof v === "boolean" ? v : null; } catch (_) { return null; } };
+const prefBool = (k) => { const v = uiPrefsRead()[k]; return typeof v === "boolean" ? v : null; };
 function liveMarkSync(st, live) {
+  if (!app.hasSingleInstanceLock()) return;
   const halted = !!(st && st.report && st.report.halt && st.report.halt.halted);
   const m = require("./autostart").liveMark({ live: !!live, paperOnly: tradePaperOnly(st), halted, quitting: quitting || quitDone || !!restarting });
   if (m === null) return;
-  if (liveRealCache === undefined) liveRealCache = liveRealGet();
+  if (liveRealCache === undefined) liveRealCache = prefBool("tradeLiveReal");
   if (m === liveRealCache) return;   // 只在變了才寫檔,不每 5 秒寫一次
   try { uiPrefsPatch({ tradeLiveReal: m }); liveRealCache = m; } catch (_) { /* 寫不進去:下一輪再試 */ }
 }
@@ -5553,15 +5557,18 @@ function loginNotifySync(st) {
   const go = require("./autostart").bootNotify({ wasLiveReal: loginWasLiveReal, labelsIn: trayLabelsIn, hidden: bgHidden, live: !!tradeLive(st), waitedMs: Date.now() - loginNotifyAt });
   if (go === null) return;
   loginNotifyAt = 0;
+  tm().track("feature_used", { name: "autostart_boot" });   // 開機當下網路多半還沒好:到判定這一刻才送
   if (!go || !Notification.isSupported()) return;
   const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, tmLabels.loginBootTitle), body: tmLabels.loginBootBody });
-  n.on("click", () => { tm().track("feature_used", { name: "autostart_nclick" }); showMain(); });
-  notifWatch(n, "login boot").show();
+  p1Alive.add(n); const drop = () => p1Alive.delete(n);
+  n.on("click", () => { drop(); tm().track("feature_used", { name: "autostart_nclick" }); showMain(); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "login boot");
+  if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
+  n.show();
   tm().track("feature_used", { name: "autostart_notif" });
+  // 提醒過就清掉:之後沒再下單的人不會每次開機都收到;下次真的在下單會再記成 true
+  try { uiPrefsPatch({ tradeLiveReal: false }); liveRealCache = false; } catch (_) { /* 寫不進去:下次開機可能再提醒一次 */ }
 }
 const autostartEnv = () => ({ platform: process.platform, packaged: app.isPackaged, headless: HEADLESS, inApps: process.platform === "darwin" && app.isPackaged && app.isInApplicationsFolder() });
-// ui-prefs loginItem:有布林值 = 決定過,自動打開不再動它;設定頁顯示的是系統實際狀態
-const loginPrefGet = () => { try { const v = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")).loginItem; return typeof v === "boolean" ? v : null; } catch (_) { return null; } };
 function autostartState() {
   const A = require("./autostart"), sup = A.supported(autostartEnv());
   return { supported: sup, on: sup && A.isOn(app, process.platform, process.execPath) };
@@ -5575,9 +5582,10 @@ function autostartSet(on) {
   else if (now !== was.on) tm().track("feature_used", { name: now ? "autostart_on" : "autostart_off" });
   return { supported: true, on: now };
 }
+// ui-prefs loginItem 有布林值 = 決定過,不再動。檔壞掉讀不出來時不知道他關過沒,也不動
 function autostartAuto(real) {
   const A = require("./autostart");
-  if (!A.autoPlan({ pref: loginPrefGet(), real, supported: A.supported(autostartEnv()) })) return;
+  if (!uiPrefsOk() || !A.autoPlan({ pref: prefBool("loginItem"), real, supported: A.supported(autostartEnv()) })) return;
   // 系統沒接受也記成決定過:不每次按啟動都再試、再跳系統的「已加入登入項目」
   try { uiPrefsPatch({ loginItem: true }); } catch (_) { return; }
   tm().track("feature_used", { name: A.apply(app, process.platform, process.execPath, true) ? "autostart_auto" : "autostart_fail" });

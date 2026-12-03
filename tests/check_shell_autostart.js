@@ -110,8 +110,8 @@ function fakeApp(get) {
   const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
   const i = main.indexOf('tm().track("trade_started"'), lineTS = main.slice(main.lastIndexOf("\n", i), main.indexOf("\n", i));
   ok("trade_started 那一行(本機啟動下單成功、有連上的帳戶)叫 autostartAuto,真錢才算", /autostartAuto\(!ids\.every\(\(k\) => k === "paper"\)\)/.test(lineTS), lineTS.slice(0, 200));
-  ok("開機啟動接到隱藏開機那條路(bgBoot、bgHidden、不問搬移、app.hide)", /function loginBootCheck\(\) \{[\s\S]*?openedAtLogin\(app, process\.platform, process\.argv\)[\s\S]*?bgBoot = true; bgHidden = true; moveChecked = true;[\s\S]*?app\.hide\(\)/.test(main));
-  ok("loginBootCheck 只給拿到單一實例鎖的打包版", /function loginBootCheck\(\) \{\s*if \(!app\.hasSingleInstanceLock\(\) \|\| !app\.isPackaged \|\| HEADLESS \|\| bgBoot\) return;/.test(main));
+  ok("隱藏重開與開機啟動共用 enterHiddenBoot(改一邊不會漏另一邊)", /function bgBootCheck\(\) \{[\s\S]*?enterHiddenBoot\(\);\n\}/.test(main) && /function loginBootCheck\(\) \{[\s\S]*?enterHiddenBoot\(\);/.test(main)
+    && /function enterHiddenBoot\(\) \{\s*bgBoot = true; bgHidden = true; moveChecked = true;\s*bgBootQuietUntil = Date\.now\(\) \+ BG_BOOT_QUIET_MS;[\s\S]*?if \(app\.hide\) app\.hide\(\);\n\}/.test(main));
   ok("loginBootCheck 在建視窗之前跑", main.indexOf('startStep("login boot", loginBootCheck)') > 0 && main.indexOf('startStep("login boot", loginBootCheck)') < main.indexOf("const mainWin = createWindow();"));
   ok("設定 IPC 走 handle(只收自家頁面)", /handle\("autostart", \(\) => autostartState\(\),/.test(main) && /handle\("autostart-set", \(_e, on\) => autostartSet\(on === true\),/.test(main));
   ok("main.js 只有 autostart.js 碰 LoginItemSettings", !/LoginItemSettings/.test(main));
@@ -124,16 +124,101 @@ function fakeApp(get) {
   ok("切到一般時讀狀態;不支援整行不出", /cat === "display"[^\n]*asLoad\(\)/.test(app) && /row\.hidden = !AS_ST\.supported/.test(app));
   const tm = fs.readFileSync(path.join(SHELL, "telemetry.js"), "utf8");
   ok("feature_used 白名單有七個 autostart_*", ["autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot", "autostart_notif", "autostart_nclick"].every((n) => tm.includes('"' + n + '"')));
-  ok("開機啟動時先記下上次的旗標(之後畫面交字前,報告可能把它改掉)", /function loginBootCheck\(\) \{[\s\S]*?loginWasLiveReal = liveRealGet\(\); loginNotifyAt = Date\.now\(\);[\s\S]*?\n\}/.test(main));
   ok("5 秒那一輪(traySync)記旗標、補發開機提醒", /function traySync\(\) \{[\s\S]*?startStep\("live mark", \(\) => liveMarkSync\(st, live\)\);[\s\S]*?startStep\("login notify", \(\) => loginNotifySync\(st\)\);/.test(main));
-  ok("提醒走這台電腦前綴、點了叫出視窗並記 nclick", /function loginNotifySync\(st\) \{[\s\S]*?TT\.notifTitle\(tmLabels\.notifPrefixLocal, tmLabels\.loginBootTitle\)[\s\S]*?n\.on\("click", \(\) => \{ tm\(\)\.track\("feature_used", \{ name: "autostart_nclick" \}\); showMain\(\); \}\)/.test(main));
   ok("提醒的字有英文退路", /loginBootTitle: "[^"]+", loginBootBody: "[^"]+"/.test(main));
   const tr = fs.readFileSync(path.join(SHELL, "renderer", "trade.js"), "utf8");
   ok("畫面交提醒的字", /loginBootTitle: t\("tm\.loginBoot\.title"\), loginBootBody: t\("tm\.loginBoot\.body"\)/.test(tr));
   const zh = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8"), tip = (zh.match(/msgid "set\.autostart\.tip"\nmsgstr "([^"]*)"/) || [])[1] || "";
-  ok("泡泡講會跳通知提醒", /通知/.test(tip), tip);
+  ok("泡泡講會發通知提醒", /通知/.test(tip), tip);
   const cfg = fs.readFileSync(path.join(SHELL, "electron-builder.config.js"), "utf8");
   ok("autostart.js 進打包清單", /files:\s*\[[^\]]*"autostart\.js"/.test(cfg));
+}
+
+// ---- 7. main.js 接線真的跑(稽核 B1):把函式從原文切出來,配假的 app／Notification／ui-prefs 跑行為
+{
+  const main = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
+  const cut = (head) => { const i = main.indexOf(head); if (i < 0) throw new Error("找不到 " + head); let d = 0; for (let k = main.indexOf("{", main.indexOf(")", i)); k < main.length; k++) { if (main[k] === "{") d++; else if (main[k] === "}" && --d === 0) return main.slice(i, k + 1); } throw new Error("切不出 " + head); };
+  const line = (re) => { const m = main.match(re); if (!m) throw new Error("找不到 " + re); return m[0]; };
+  const BODY = [line(/^let loginWasLiveReal = [^\n]*;$/m), line(/^const prefBool = [^\n]*;$/m), line(/^const autostartEnv = [^\n]*;$/m),
+    cut("function enterHiddenBoot("), cut("function loginBootCheck("), cut("function liveMarkSync("), cut("function loginNotifySync("),
+    cut("function autostartState("), cut("function autostartSet("), cut("function autostartAuto(")].join("\n");
+  function world(o) {
+    const w = { prefs: { ...(o && o.prefs) }, patches: [], tracks: [], notifs: [], shown: 0, applied: [], os: false, ...(o || {}) };
+    class Notification { constructor(x) { this.x = x; this.h = {}; w.notifs.push(this); } on(e, f) { this.h[e] = f; return this; } show() { this.shownN = (this.shownN || 0) + 1; } static isSupported() { return true; } }
+    const fakeApp = { isPackaged: true, hasSingleInstanceLock: () => w.lock !== false, hide: () => { w.hid = true; }, isInApplicationsFolder: () => true,
+      getLoginItemSettings: () => ({ status: w.os ? "enabled" : "not-registered", wasOpenedAtLogin: w.login === true }),
+      setLoginItemSettings: (x) => { w.applied.push(x.openAtLogin); if (w.osAccepts !== false) w.os = x.openAtLogin; } };
+    const ctx = {
+      app: fakeApp, process: { platform: "darwin", execPath: "/Applications/Blave.app/Contents/MacOS/Blave", argv: [] }, HEADLESS: false, BG_BOOT_QUIET_MS: 5000,
+      bgBoot: false, bgHidden: false, moveChecked: false, bgBootQuietUntil: 0, quitting: false, quitDone: false, restarting: null, trayLabelsIn: true,
+      tmLabels: { notifPrefixLocal: "這台電腦：", loginBootTitle: "T", loginBootBody: "B" }, TT: { notifTitle: (a, b) => a + b }, Notification, p1Alive: new Set(),
+      notifWatch: (n) => n, showMain: () => { w.shown++; }, tm: () => ({ track: (e, p) => w.tracks.push(p && p.name ? p.name : e) }),
+      uiPrefsRead: () => (w.badPrefs ? {} : w.prefs), uiPrefsOk: () => !w.badPrefs, uiPrefsPatch: (x) => { w.patches.push(x); Object.assign(w.prefs, x); },
+      tradeLive: () => (w.live ? { venue: "binance" } : null), tradePaperOnly: () => w.paper === true,
+      require: (m) => { if (m === "./autostart") return AS; throw new Error("unexpected require " + m); },
+    };
+    w.ctx = ctx; Object.assign(w, new Function("ctx", "with (ctx) { " + BODY + "\n return { enterHiddenBoot, loginBootCheck, liveMarkSync, loginNotifySync, autostartState, autostartSet, autostartAuto }; }")(ctx));
+    return w;
+  }
+  const ST = (halted) => ({ report: { halt: { halted: !!halted } } });
+  { const w = world({ prefs: { tradeLiveReal: false } }); w.live = true; w.liveMarkSync(ST(), { venue: "binance" });
+    ok("沙盒:真錢在下單 → 寫 tradeLiveReal true;同一輪再跑不重寫", w.prefs.tradeLiveReal === true && (w.liveMarkSync(ST(), { venue: "binance" }), w.patches.length === 1), w.patches); }
+  for (const [k, v] of [["quitting", true], ["quitDone", true], ["restarting", "stopping"]]) {
+    const w = world({ prefs: { tradeLiveReal: true } }); w.ctx[k] = v; w.liveMarkSync(ST(true), null);
+    ok("沙盒:" + k + " 中看到已暫停也不動旗標", w.patches.length === 0, w.patches); }
+  { const w = world({ prefs: { tradeLiveReal: true } }); w.liveMarkSync(ST(true), null);
+    ok("沙盒:已暫停 → 寫 false", w.prefs.tradeLiveReal === false, w.patches); }
+  { const w = world({ prefs: { tradeLiveReal: true } }); w.paper = true; w.liveMarkSync(ST(), { venue: "paper" });
+    ok("沙盒:只有模擬在下單 → 寫 false", w.prefs.tradeLiveReal === false, w.patches); }
+  { const w = world({ prefs: { tradeLiveReal: true } }); w.lock = false; w.liveMarkSync(ST(true), null);
+    ok("沙盒:第二份 app 不寫旗標(稽核 P3)", w.patches.length === 0, w.patches); }
+  { const w = world({ prefs: { tradeLiveReal: true } }); w.liveMarkSync(ST(false), null);
+    ok("沙盒:沒在下單也沒暫停(剛啟動、重開機前收工) → 不動", w.patches.length === 0, w.patches); }
+
+  // 開機:先記旗標、藏窗;boot 埋點延到判定那一刻(稽核 B3)
+  const boot = (o) => { const w = world({ login: true, prefs: { tradeLiveReal: true }, ...o }); w.loginBootCheck(); return w; };
+  { const w = boot();
+    ok("沙盒:開機啟動 → 藏窗(bgBoot／bgHidden／不問搬移／app.hide),開機當下不送 autostart_boot", w.ctx.bgBoot && w.ctx.bgHidden && w.ctx.moveChecked && w.hid && !w.tracks.includes("autostart_boot"), w.tracks);
+    w.prefs.tradeLiveReal = false;   // 畫面交字前,這次的報告已經把它改掉
+    w.loginNotifySync(null);
+    const n = w.notifs[0];
+    ok("沙盒:用開機那一刻記下的旗標判;發一則、標題帶前綴、判定那一刻送 autostart_boot 與 autostart_notif", w.notifs.length === 1 && n.shownN === 1 && n.x.title === "這台電腦：T" && w.tracks.join() === "autostart_boot,autostart_notif", [w.notifs.length, w.tracks]);
+    ok("沙盒:通知放進 p1Alive(不被 GC,點了才有反應;稽核 M2)", w.ctx.p1Alive.has(n));
+    ok("沙盒:發完把 tradeLiveReal 寫成 false(稽核 B2:不每次開機都 P1)", w.patches.some((x) => x.tradeLiveReal === false));
+    w.loginNotifySync(null); w.loginNotifySync(null);
+    ok("沙盒:一次開機只一則", w.notifs.length === 1 && w.tracks.filter((x) => x === "autostart_boot").length === 1, w.tracks);
+    n.h.click();
+    ok("沙盒:點了叫出視窗、記 nclick、放掉持有", w.shown === 1 && w.tracks.includes("autostart_nclick") && !w.ctx.p1Alive.has(n)); }
+  { const w = boot(); w.ctx.bgHidden = false; w.loginNotifySync(null);
+    ok("沙盒:用戶已經打開視窗 → 不發(boot 照送)", w.notifs.length === 0 && w.tracks.join() === "autostart_boot", w.tracks); }
+  { const w = boot(); w.live = true; w.loginNotifySync(null);
+    ok("沙盒:已經在下單 → 不發", w.notifs.length === 0); }
+  { const w = boot({ prefs: { tradeLiveReal: false } }); w.loginNotifySync(null);
+    ok("沙盒:上次不是在用真錢下單 → 不發", w.notifs.length === 0); }
+  { const w = boot(); w.ctx.trayLabelsIn = false; w.loginNotifySync(null);
+    ok("沙盒:畫面還沒交字 → 先等,不發也不送 boot", w.notifs.length === 0 && w.tracks.length === 0);
+    w.ctx.trayLabelsIn = true; w.loginNotifySync(null);
+    ok("沙盒:交字後下一輪補發", w.notifs.length === 1); }
+  { const w = boot({ login: false });
+    ok("沙盒:不是開機啟動 → 不藏窗、不排提醒", !w.ctx.bgBoot && (w.loginNotifySync(null), w.notifs.length === 0 && w.tracks.length === 0)); }
+
+  // 設定切換與自動打開
+  { const w = world(); const r = w.autostartSet(true);
+    ok("沙盒:設定切開 → 寫 loginItem true、回系統狀態、記 autostart_on", r.on === true && w.prefs.loginItem === true && w.tracks.join() === "autostart_on", [r, w.tracks]);
+    const r2 = w.autostartSet(false);
+    ok("沙盒:設定切關 → 寫 loginItem false、記 autostart_off", r2.on === false && w.prefs.loginItem === false && w.tracks.includes("autostart_off"), [r2, w.prefs]); }
+  { const w = world({ osAccepts: false }); const r = w.autostartSet(true);
+    ok("沙盒:系統沒接受 → 回關、記 autostart_fail", r.on === false && w.tracks.join() === "autostart_fail", w.tracks); }
+  { const w = world(); w.autostartAuto(true);
+    ok("沙盒:真錢、沒決定過 → 打開、寫 loginItem true、記 autostart_auto", w.applied.join() === "true" && w.prefs.loginItem === true && w.tracks.join() === "autostart_auto", [w.applied, w.tracks]); }
+  { const w = world({ prefs: { loginItem: false } }); w.autostartAuto(true);
+    ok("沙盒:關過 → 不呼叫系統", w.applied.length === 0); }
+  { const w = world(); w.autostartAuto(false);
+    ok("沙盒:只有模擬 → 不呼叫系統", w.applied.length === 0); }
+  { const w = world(); w.ctx.app.isInApplicationsFolder = () => false; w.autostartAuto(true);
+    ok("沙盒:不支援(Mac 不在應用程式) → 不呼叫系統、不記決定", w.applied.length === 0 && !("loginItem" in w.prefs)); }
+  { const w = world({ badPrefs: true }); w.autostartAuto(true);
+    ok("沙盒:ui-prefs 壞掉讀不出來 → 不重新註冊(稽核 P3)", w.applied.length === 0 && w.patches.length === 0); }
 }
 
 process.exit(red ? 1 : 0);
