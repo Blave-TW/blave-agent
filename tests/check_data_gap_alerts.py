@@ -487,6 +487,14 @@ if os.path.isfile(wpo):
         wm = re.search(r'msgid "workspace_ov_broker_sinopac"\nmsgstr "([^"]*)"', fh.read())
     sp["web workspace"] = wm.group(1) if wm and 'data.venue === "sinopac" ? I18N.ovBrokerSinopac' in wh else None
 check(set(sp.values()) == {"永豐"}, f"F venue=sinopac reads 永豐 on every layer ({sp})")
+# venue=touchance (達錢, 0.1.70): only the desktop's event row and the machine's own backup message ever name it —
+# the cloud never sends it (canon notifications.md: desktop events stay in the event row); lib/venue_traits must not list it
+tcn = {"desktop trade.js": None, "lib backup message": data._TW_FEED_NAMES.get("touchance")}
+tm_ = re.search(r'msgid "tr\.ov\.brokerTouchance"\nmsgstr "([^"]*)"', po)
+if 'touchance: "tr.ov.brokerTouchance"' in tr and tm_:
+    tcn["desktop trade.js"] = tm_.group(1)
+check(set(tcn.values()) == {"達錢"} and "touchance" not in venue_traits.TRAITS,
+      f"F venue=touchance reads 達錢 on the desktop and in the backup message, and is no order venue ({tcn})")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("ALL OK" if not fails else f"{fails} FAILED")

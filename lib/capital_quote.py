@@ -267,12 +267,7 @@ def roll_guard(now, alias_month):
     return settlement_window(now) or alias_month != pc.series_contract(ROOT, now)
 
 
-def _trading(now):
-    """A trade can print now: the feed windows minus the minutes around the open and
-    after the close (13:45–15:00, 05:00–08:45), where quiet is normal."""
-    hm = (now.hour, now.minute)
-    return twf_feed.in_session(now) and not (twf_feed.DAY_CUT <= hm < twf_feed.NIGHT_OPEN) \
-        and not (twf_feed.NIGHT_CUT <= hm < twf_feed.DAY_OPEN)
+_trading = twf_feed.trading
 
 
 def alias_month(stock_data, code=QUOTE_CODE):

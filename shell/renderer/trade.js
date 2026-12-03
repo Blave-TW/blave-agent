@@ -212,22 +212,33 @@ function trTwRestarting(r, id, w, loc, nowMs, bootMs) {
    全 0 時沒有 live tick,檔案是舊的)、狀態在跑 / 已暫停 / 沒停住(過場中、死掉、開通中都不出)。
    `paused`(市場沒開、worker 在時段外重蓋快照)不是退路,照正常句;退路時先看是不是真的登入失敗(統一 trPresLoginHeld、群益 trCaplLoginStopped:
    後端沒有獨立代碼,worker 沒登入只是不寫檔,落 stale / no_file),其他 worker 狀態(剛啟動、沒寫出快照)照 reason 講;
-   群益的換月保護(結算日、近月代碼對不上)與行情連線數滿各有一句;`empty` 併進 noFile。fallback = 退路句(顏色升一階,trPaintQuote) */
-const TR_QUOTE_WHY = { stale: "tr.quote.why.stale", not_enabled: "tr.quote.why.notEnabled", no_overlap: "tr.quote.why.noOverlap",
-  "not_ok:QUOTE_ROLL_GUARD": "tr.quote.why.roll", "not_ok:QUOTE_CONN_LIMIT": "tr.quote.why.connLimit", price_mismatch: "tr.quote.why.notOk" };
+   群益的換月保護(結算日、近月代碼對不上)與行情連線數滿各有一句;`empty` 併進 noFile。fallback = 退路句(顏色升一階,trPaintQuote)。
+   0.1.70 達錢(spec touchance-live-tail §7.5):Windows 本機連了達錢時 lib/data 先試達錢(回報 tc: true),出現條件多一條「或 tc」。
+   tc 時:用達錢或休市 → 「實盤行情：達錢」;達錢沒用上、券商接上 → liveWhy「實盤行情：{券商}({達錢的原因})」,退路色(來源不是用戶選的那家);
+   落到 Blave → 沿用 tr.quote.blave,{why} 講達錢的原因。券商的登入停止判斷只在券商是第一家(沒有 tc)時用。
+   回傳的 broker = {broker} 那個名字;tc 時另帶 b = {why} 裡 {b} 那家(沒有 tc 時就是 broker,回傳形狀照舊);label_mismatch(重疊段對不上)三家共用 */
+const TR_QUOTE_WHY = { stale: "tr.quote.why.stale", lag: "tr.quote.why.stale", not_enabled: "tr.quote.why.notEnabled", no_overlap: "tr.quote.why.noOverlap",
+  "not_ok:QUOTE_ROLL_GUARD": "tr.quote.why.roll", "not_ok:QUOTE_CONN_LIMIT": "tr.quote.why.connLimit", price_mismatch: "tr.quote.why.notOk",
+  label_mismatch: "tr.quote.why.labelMismatch", "not_ok:TC_NOT_RUNNING": "tr.quote.why.tcClosed", "not_ok:TC_LOGIN_REFUSED": "tr.quote.why.tcRefused",
+  "not_ok:TC_NO_QUOTE": "tr.quote.why.tcNoPlan" };
 const TR_QUOTE_STATES = ["running", "halted", "unconfirmed"];
 const TR_QUOTE_BROKERS = ["president", "capital"];
+const trQuoteWhy = (reason) => { const why = String(reason || ""); return TR_QUOTE_WHY[why] || (why.indexOf("not_ok") === 0 ? "tr.quote.why.notOk" : "tr.quote.why.noFile"); };
 function trQuoteLine(r, env, id, state, lots) {
   const ids = r ? trVenueIds(r) : [], broker = TR_QUOTE_BROKERS.find((b) => id === b || ids.indexOf(b) >= 0);
-  const q = env === "local" && broker && lots && TR_QUOTE_STATES.indexOf(state) >= 0 && r && r.twfutures_live_source;
+  const q = env === "local" && lots && TR_QUOTE_STATES.indexOf(state) >= 0 && r && r.twfutures_live_source;
   if (!q || typeof q !== "object") return null;
+  const tc = q.tc === true;
+  if (!broker && !tc) return null;
+  if (tc) {
+    if (q.source === "touchance" || q.reason === "paused") return { key: "tr.quote.live", why: null, fallback: false, broker: "touchance", b: "touchance", tc };
+    if (TR_QUOTE_BROKERS.indexOf(q.source) >= 0) return { key: "tr.quote.liveWhy", why: trQuoteWhy(q.reason), fallback: true, broker: q.source, b: "touchance", tc };
+    return { key: "tr.quote.blave", why: trQuoteWhy(q.reason), fallback: true, broker: "touchance", b: "touchance", tc };
+  }
   // paused = 市場沒開(worker 在時段外重蓋快照):不是退路,照正常句
   if (q.source === broker || q.reason === "paused") return { key: "tr.quote.live", why: null, fallback: false, broker };
-  const why = String(q.reason || "");
   const held = broker === "president" ? trPresLoginHeld(r, broker) : trCaplLoginStopped(r, broker);
-  const k = held ? "tr.quote.why.noLogin"
-    : TR_QUOTE_WHY[why] || (why.indexOf("not_ok") === 0 ? "tr.quote.why.notOk" : "tr.quote.why.noFile");
-  return { key: "tr.quote.blave", why: k, fallback: true, broker };
+  return { key: "tr.quote.blave", why: held ? "tr.quote.why.noLogin" : trQuoteWhy(q.reason), fallback: true, broker };
 }
 // 讀帳失敗的原因:多數 lib 回「stage: msg」字串;統一的是物件 {stage, type, msg}(10-08 e2e 畫成 [object Object])
 function trAcctErr(err) {
@@ -3133,13 +3144,15 @@ function trPaintRoNote(key) {
   go.addEventListener("click", () => window.blave.openExternal(planWebUrl()));
   n.append(t(key) + " ", go);
 }
+const TR_QUOTE_VENUE = { capital: "cap.venue", president: "pres.venue", touchance: "tr.quote.venue.touchance" };
+const TR_QUOTE_SHORT = { capital: "tr.quote.short.capital", president: "tr.quote.short.president", touchance: "tr.quote.short.touchance" };
 // 台指期實盤行情來源那一句(trQuoteLine):狀態句正下方自己一行、.tr-ro-note 的字級;退路句 .is-fallback 升一階;不播讀屏(是事實不是事件)
 function trPaintQuote(state) {
   const stored = trStored() || {}, lots = Object.keys(stored).some((n) => stored[n] > 0 && trRowIsLot(n));
-  const n = $("tr-quote"), q = trQuoteLine(trReport(), TR.env, trVenueId(), state, lots), sig = LANG + "|" + (q ? q.key + "|" + q.why + "|" + q.broker : "");
+  const n = $("tr-quote"), q = trQuoteLine(trReport(), TR.env, trVenueId(), state, lots), sig = LANG + "|" + (q ? q.key + "|" + q.why + "|" + q.broker + "|" + (q.b || q.broker) + "|" + !!q.tc : "");
   if (ENV.sig.quote === sig) return;
   ENV.sig.quote = sig; n.hidden = !q; n.classList.toggle("is-fallback", !!(q && q.fallback));
-  const b = q ? { broker: t(q.broker === "capital" ? "cap.venue" : "pres.venue"), b: t(q.broker === "capital" ? "tr.quote.short.capital" : "tr.quote.short.president") } : null;
+  const b = q ? { broker: t(TR_QUOTE_VENUE[q.broker] || "pres.venue"), b: t(TR_QUOTE_SHORT[q.b || q.broker] || "tr.quote.short.president") } : null;
   n.textContent = q ? t(q.key, { ...b, why: q.why ? t(q.why, b) : "" }) : "";
 }
 // 停機:紅記號 + 一段話(數字來自方案頁同一個來源;拿不到數字就用不帶數字的那句,不寫死)
@@ -6300,7 +6313,7 @@ function trSpStopNote(reason) {
   const k = TR_SP_REASON[String(reason || "")] || TR_SP_REASON.UNKNOWN;
   return t("sp.ev.stoppedNote", { reason: t(k).replace(/[。.]\s*$/, "") });
 }
-const TR_BROKER_KEY = { capital: "tr.ov.brokerCapital", president: "tr.ov.brokerPresident", sinopac: "tr.ov.brokerSinopac" };
+const TR_BROKER_KEY = { capital: "tr.ov.brokerCapital", president: "tr.ov.brokerPresident", sinopac: "tr.ov.brokerSinopac", touchance: "tr.ov.brokerTouchance" };
 /* strategy_failed 的 error 是 manager/alert_failure 收的輸出尾段(500 字);lib.data 的 DataAccessError = 外殼這輪沒給 Blave 資料 key。
    事件沒帶原因(signed_out／no_card…只寫進 perf_refresh.json),外殼手上的 data_access 是「現在」不是出事當下,所以只分這一種 */
 function trStrategyFailedNoteKey(d) {

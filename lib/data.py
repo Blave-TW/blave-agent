@@ -6638,15 +6638,16 @@ def _fetch_twfutures_raw_smart(symbol, schema, start, end, headers):
     return _fetch_twfutures_raw(symbol, schema, start, end, headers)
 
 
-# ── TW broker live quote feed (統一 / 群益-bound) ───────────────────────────────
-# The bound broker's worker writes state/<broker>_bars_TXF_1m.json (lib/president_quote,
+# ── TW live quote feed (達錢 / 統一 / 群益) ─────────────────────────────────────
+# A feed's worker writes state/<feed>_bars_TXF_1m.json (lib/touchance_quote, lib/president_quote,
 # lib/capital_quote) in the cache's own convention (END labels, naive UTC epoch,
 # closing-match bars dropped); a live tick extends the Blave series past its last bar from
-# it. Blave stays first: the delta fetch runs as always, the broker only adds the minutes
+# it. Blave stays first: the delta fetch runs as always, the feed only adds the minutes
 # Blave does not have yet (an overlap is Blave's; a snapshot that starts after Blave's last
-# bar cannot be joined → the tick is Blave alone). The broker's bars never enter the parquet
-# cache, so a backtest reads the same series as any other machine. Only the bound broker's
-# file is read: another broker's leftover snapshot never is.
+# bar cannot be joined → the next feed, then Blave alone). The feeds' bars never enter the
+# parquet cache, so a backtest reads the same series as any other machine. The feeds are tried
+# in order (_tw_feed_sources: 達錢 on a Windows desktop that connected it, then the bound
+# broker); another broker's leftover snapshot is never read.
 _STATE_DIR = Path(__file__).parent.parent / 'state'
 _PRESIDENT_BARS_MAX_AGE_S = 90
 # a paused snapshot whose rows end within this is the session that just closed: its closing
@@ -6655,12 +6656,24 @@ _PRESIDENT_BARS_MAX_AGE_S = 90
 _PRESIDENT_CLOSE_TAIL_S = 65 * 60
 _PRESIDENT_NOT_ENABLED = 'QUOTE_NOT_ENABLED'
 _TW_FEED_SCALE_TOL = 0.05
+_TOUCHANCE = 'touchance'
+_ON_WINDOWS = os.name == 'nt'   # 達錢 is Windows only (a module flag: tests cannot flip os.name under pathlib)
+# 達錢 is usable only while its last bar is this young in a trading minute (Wei 12-03: "90 秒沒更新" is the age
+# of the last 1m bar's END label) — the trade page's tr.quote.why.stale says 90 seconds, keep the two equal
+_TOUCHANCE_LAG_S = 90
+# the overlap check every feed passes (spec touchance-live-tail §7.3): fewer than _LABEL_OVERLAP_MIN whole bars
+# both have = not judged; a share of equal closes under _LABEL_MATCH_MIN = the feed's labels (or month) are off
+_LABEL_OVERLAP_MIN = 10
+_LABEL_MATCH_MIN = 0.60
+# the backup message's name for a feed lib/venue_traits does not know (it lists order venues only)
+_TW_FEED_NAMES = {_TOUCHANCE: '達錢'}
 
 
 def _tw_feed_file(broker, root):
     from lib import venue_traits
     return {venue_traits.PRESIDENT: f'president_bars_{root}_1m.json',
-            venue_traits.CAPITAL: f'capital_bars_{root}_1m.json'}.get(broker)
+            venue_traits.CAPITAL: f'capital_bars_{root}_1m.json',
+            _TOUCHANCE: f'touchance_bars_{root}_1m.json'}.get(broker)
 
 
 def _tw_feed_broker():
@@ -6679,7 +6692,27 @@ def _tw_feed_broker():
         return None
     if os.environ.get('BLAVE_AGENT_LOCAL') != '1' and broker != venue_traits.CAPITAL:
         return None
+    if broker == _TOUCHANCE:
+        return None
     return broker
+
+
+def _tw_feed_touchance():
+    """True when this tick may read 達錢's snapshot: a live tick (not a scheduled report) on the Windows
+    desktop app whose daemon passed BLAVE_TW_QUOTE=touchance (runtime/command_listener._tw_quote_flag: the user
+    connected it on this computer). Never a cloud machine, a Mac or a backtest."""
+    return (os.environ.get('BLAVE_MODE') == 'live' and os.environ.get('BLAVE_SCHEDULED_RUN') != '1'
+            and os.environ.get('BLAVE_AGENT_LOCAL') == '1' and _ON_WINDOWS
+            and os.environ.get('BLAVE_TW_QUOTE') == _TOUCHANCE)
+
+
+def _tw_feed_sources():
+    """The feeds this tick tries, in order: 達錢 (when _tw_feed_touchance), then the bound broker."""
+    out = [_TOUCHANCE] if _tw_feed_touchance() else []
+    broker = _tw_feed_broker()
+    if broker:
+        out.append(broker)
+    return out
 
 
 def _read_broker_bars(broker, root, now):
@@ -6717,7 +6750,11 @@ def _read_broker_bars(broker, root, now):
     df = pd.DataFrame(rows, columns=['ts', 'Open', 'High', 'Low', 'Close', 'Volume'])
     df.index = pd.to_datetime(df.pop('ts'), unit='s')
     df.index.name = 'time'
-    return df[~df.index.duplicated(keep='last')].sort_index().astype(float), None, written_at
+    df = df[~df.index.duplicated(keep='last')].sort_index().astype(float)
+    raw = snap.get('raw_last_label')   # 達錢: the newest bar before its volume-0 bars were dropped
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        df.attrs['raw_last_label'] = float(raw)
+    return df, None, written_at
 
 
 _TW_SESSION_FIRST_LABELS = ((0, 46), (7, 1))   # UTC: the 08:46 / 15:01 Taipei END labels that open a session
@@ -6754,32 +6791,133 @@ def _scale_mismatch(hist, bars_1m):
     return bool(abs(bars_1m['Close'].median() / seg.median() - 1) > _TW_FEED_SCALE_TOL)
 
 
-def _with_broker_tail(hist, traded, schema, broker):
-    from lib import venue_traits
-    now = time.time()
-    source, reason, added, out = 'blave', None, 0, hist
+def _label_match(hist, bars):
+    """Share of the whole bars both have whose closes are equal, or None under _LABEL_OVERLAP_MIN of them (spec
+    touchance-live-tail §7.3). Closes only: 統一's volume is ~0.6 % above the cache by design."""
+    h = hist[~hist.index.duplicated(keep='last')]
+    ov = bars.index.intersection(h.index)
+    if len(ov) < _LABEL_OVERLAP_MIN:
+        return None
+    return float(((bars.loc[ov, 'Close'] - h.loc[ov, 'Close']).abs() < 1e-6).mean())
+
+
+def _tw_session_open(now):
+    """Epoch of the opening of the Taipei session `now` is in (twf_feed.session_open: 08:45 / 15:00, the early hours
+    the 15:00 of the day before); `now` itself outside the feed windows."""
+    from lib import twf_feed
+    op = twf_feed.session_open(datetime.fromtimestamp(now, _TPE))
+    return op.timestamp() if op is not None else now
+
+
+def _tw_feed_lag(bars, now):
+    """達錢 only: its last bar's END is over _TOUCHANCE_LAG_S old in a minute a trade can print (twf_feed.trading)
+    — a link that answers but no longer brings bars. In the **night** session the age is measured on the snapshot's
+    raw_last_label (the newest bar TOUCHANCE answered, its volume-0 no-trade bars included), so a quiet night minute
+    is not lag. In the **day** session TXF trades nearly every minute, so only a bar with volume counts: no such bar
+    for _TOUCHANCE_LAG_S is lag even while TOUCHANCE keeps sending empty bars (a link cut upstream). Nothing can be
+    older than the session's own open."""
+    from lib import twf_feed
+    t = datetime.fromtimestamp(now, _TPE)
+    if not twf_feed.trading(t):
+        return False
+    op = twf_feed.session_open(t)
+    night = op is not None and (op.hour, op.minute) == twf_feed.NIGHT_OPEN
+    last = bars.index[-1].timestamp()
+    if night:
+        last = max(last, bars.attrs.get('raw_last_label') or 0)
+    return now - max(last, _tw_session_open(now)) > _TOUCHANCE_LAG_S
+
+
+def _tw_feed_closed(now, headers):
+    """True when Blave's trading calendar says the trading day of the session `now` is in is a closed day
+    (a holiday inside the feed windows twf_feed.in_session cannot know). Asked only before a feed would be given
+    up for a stale / failed snapshot or lag; one short try (timeout 3 s, no retry); unknown = a trading day.
+    The night session's early hours belong to the day before (twf_feed.session_open)."""
+    from lib import twf_feed
+    t = datetime.fromtimestamp(now, _TPE)
+    if not twf_feed.in_session(t):
+        return False
+    op = twf_feed.session_open(t)
+    if op is None:
+        return False
+    day = op.date()
     try:
-        bars, reason, written_at = _read_broker_bars(broker, 'TXF', now)
-        if bars is not None:
+        return is_tw_trading_day(day, headers, timeout=3, max_retries=0) is False
+    except Exception:  # noqa: BLE001 — an optional lookup never fails the tick
+        return False
+
+
+def _with_broker_tail(hist, traded, schema, sources, headers=None):
+    """`hist` extended from the first usable feed in `sources` (_tw_feed_sources), as the module note above:
+    each feed in turn is read (fresh `ok` snapshot), joined (starts by Blave's last bar), checked for its price
+    level and its overlap with Blave (_label_match) and, for 達錢, its last bar's age (_tw_feed_lag); the first
+    that passes adds the minutes Blave lacks. A paused feed (no session), or one that would be given up for a
+    stale / failed snapshot or lag on a day the calendar says is closed, makes the whole tick "closed": no other
+    feed is tried, nothing counts as an outage. The outcome goes to state/twfutures_live_source.json."""
+    if isinstance(sources, str):
+        sources = [sources]
+    sources = list(sources)
+    now = time.time()
+    broker = next((x for x in sources if x != _TOUCHANCE), None)
+    tc = _TOUCHANCE in sources
+    source, added, out = 'blave', 0, hist
+    reasons, match, cal = {}, {}, {}
+
+    def closed():
+        if 'v' not in cal:
+            cal['v'] = _tw_feed_closed(now, headers)
+        return cal['v']
+
+    for src in sources:
+        try:
+            bars, why, written_at = _read_broker_bars(src, 'TXF', now)
+            if bars is None:
+                if why == 'paused' or ((why == 'stale' or why.startswith('not_ok:')) and closed()):
+                    reasons[src] = 'paused'
+                    break
+                reasons[src] = why
+                continue
             if hist.empty or bars.index[0] > hist.index[-1]:
-                reason = 'no_overlap'
-            # 群益's push prices are raw integers divided locally (lib/capital_quote.PRICE_DIV)
-            elif broker == venue_traits.CAPITAL and _scale_mismatch(hist, bars):
-                reason = 'price_mismatch'
-            else:
-                rule = _TW_FUTURES_RESAMPLE_RULES.get(schema)
-                if rule:
-                    bars = _resample_broker(bars, rule, written_at)
-                new = bars[~bars.index.isin(hist.index) & (bars.index > hist.index[0])]
-                if not new.empty:
-                    out = pd.concat([hist, new[hist.columns.intersection(new.columns)]]).sort_index()
-                    added = len(new)
-                source, reason = broker, None
-    except Exception as e:  # noqa: BLE001 — an optional source never fails the tick
-        source, reason, added, out = 'blave', f'error:{type(e).__name__}', 0, hist
+                reasons[src] = 'no_overlap'
+                continue
+            # the price level, every feed (群益's push prices are raw integers divided locally)
+            if _scale_mismatch(hist, bars):
+                reasons[src] = 'price_mismatch'
+                continue
+            rule = _TW_FUTURES_RESAMPLE_RULES.get(schema)
+            whole = _resample_broker(bars, rule, written_at) if rule else bars
+            rate = _label_match(hist, whole)
+            if rate is not None:
+                match[src] = round(rate, 4)
+                if rate < _LABEL_MATCH_MIN:
+                    reasons[src] = 'label_mismatch'
+                    continue
+            if src == _TOUCHANCE and _tw_feed_lag(bars, now):
+                if closed():
+                    reasons[src] = 'paused'
+                    break
+                reasons[src] = 'lag'
+                continue
+            new = whole[~whole.index.isin(hist.index) & (whole.index > hist.index[0])]
+            if not new.empty:
+                out = pd.concat([hist, new[hist.columns.intersection(new.columns)]]).sort_index()
+                added = len(new)
+            source = src
+            break
+        except Exception as e:  # noqa: BLE001 — an optional source never fails the tick
+            reasons[src] = f'error:{type(e).__name__}'
+    first = sources[0] if sources else broker
+    reason = None if source == first else reasons.get(first)
     status = {'source': source, 'reason': reason, 'at': int(now), 'root': 'TXF', 'traded': traded,
               'schema': schema, 'added': added, 'broker': broker,
               'last_bar': out.index[-1].strftime('%Y-%m-%dT%H:%M:%SZ') if not out.empty else None}
+    if tc:
+        status['tc'] = True
+        status['match'] = match
+        if source == 'blave' and broker:
+            status['broker_reason'] = reasons.get(broker)
+    elif match:
+        status['match'] = match
     try:
         path = _STATE_DIR / 'twfutures_live_source.json'
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -6789,8 +6927,13 @@ def _with_broker_tail(hist, traded, schema, broker):
     except OSError:
         pass
     if source == 'blave' and reason != 'paused':
-        logging.warning(f'[twfutures] live bars from the Blave cache, not {broker} ({reason})')
-    _tw_feed_episode(broker, source, reason, now)
+        logging.warning(f'[twfutures] live bars from the Blave cache, not {"/".join(sources)} ({reason})')
+    # the outage is the first feed's (its marker, its name in the notice); a reason that never counts there
+    # (達錢 not set up: no_file) does not hide the bound broker's own outage
+    counted = reason
+    if counted in _TW_FEED_UNCOUNTED and counted != 'paused' and source == 'blave' and broker and broker != first:
+        counted = reasons.get(broker) or counted
+    _tw_feed_episode(first, source, counted, now)
     return out
 
 
@@ -6821,11 +6964,12 @@ def _tw_feed_episode(broker, source, reason, now):
             tmp.write_text(json.dumps(book))
             _winreplace.atomic_replace(tmp, path)
 
-        if source == broker or reason is None or (reason == 'paused' and not marker.exists()):
+        # the outage ends on the first tick that reads any feed again (達錢 down but the broker read: no notice)
+        if source != 'blave' or reason is None or (reason == 'paused' and not marker.exists()):
             if since is not None:
                 book.pop(broker, None)
                 save()
-            if source == broker:
+            if source != 'blave':
                 marker.unlink(missing_ok=True)
             return
         if reason in _TW_FEED_UNCOUNTED:
@@ -6845,7 +6989,7 @@ def _tw_feed_episode(broker, source, reason, now):
             return
         from lib import venue_traits
         from lib.notify import send_text
-        name = venue_traits.get(broker, 'label') or '券商'
+        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(broker, 'label') or '券商'
         send_text(f'⚠️ {name}的台指期即時行情斷了，訊號改用 Blave 的資料，會慢 1–2 分鐘。行情回來會自動切回。')
     except Exception as e:  # noqa: BLE001 — a notice never fails the tick
         logging.warning(f'[twfutures] feed-outage notice skipped ({e})')
@@ -6878,10 +7022,11 @@ def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
     (2011-01-03) gets the TAIFEX bars in front of it (attrs['source'] = 'TAIFEX/Blave'). A
     cloud machine, and every intraday schema, is the Blave series alone as before.
 
-    Intraday on a live tick of a 統一 / 群益-bound machine: the Blave series (cache + delta, as
-    always) is extended past its last bar from the broker's own 1m feed
-    (state/<broker>_bars_TXF_1m.json, lib/president_quote / capital_quote) — see _with_broker_tail;
-    the outcome goes to state/twfutures_live_source.json. Backtests never read it.
+    Intraday on a live tick of a 統一 / 群益-bound machine, or a Windows desktop that connected 達錢: the
+    Blave series (cache + delta, as always) is extended past its last bar from the first usable 1m feed —
+    達錢 first, then the bound broker (state/<feed>_bars_TXF_1m.json, lib/touchance_quote / president_quote /
+    capital_quote); every feed must pass the overlap check against Blave — see _with_broker_tail; the outcome
+    goes to state/twfutures_live_source.json. Backtests never read it.
     """
     symbol = symbol.upper()
     if symbol.endswith('R1') and len(symbol) > 2:
@@ -6904,9 +7049,9 @@ def fetch_twfutures_ohlcv(symbol, schema, start, end, headers):
         blave_start, end,
         empty_marker_ttl_hours=24,   # history is backfilled progressively server-side
     )
-    feed = _tw_feed_broker() if symbol == 'TXF' and schema != '1d' else None
-    if feed:
-        df = _with_broker_tail(df, traded, schema, feed)
+    feeds = _tw_feed_sources() if symbol == 'TXF' and schema != '1d' else []
+    if feeds:
+        df = _with_broker_tail(df, traded, schema, feeds, headers)
     df = _sanity_check_ohlc(df, f'{symbol} {schema} twfutures')
     if schema == '1d' and not df.empty:
         # Cache stores naive UTC (midnight TWN = prev-day 16:00 UTC). Convert to Asia/Taipei
@@ -6942,6 +7087,124 @@ def fetch_twfutures_ohlcv_batch(symbols, schema, start, end, headers, max_worker
             except Exception as e:
                 print(f"  [twfutures batch] skip {sym}: {e}")
     return results
+
+
+# 達錢 TOUCHANCE chips (Windows desktop that connected 達錢; written by lib/touchance_quote's worker, one file per
+# UTC day). Column order = lib/touchance_quote.CHIP_COLUMNS (tests/check_touchance_chips.py pins the two equal).
+_TOUCHANCE_CHIP_COLUMNS = ('up_volume', 'down_volume', 'unch_volume', 'up_tick', 'down_tick',
+                           'total_bid_count', 'total_bid_volume', 'total_ask_count', 'total_ask_volume', 'session')
+_TOUCHANCE_BOOK = ('total_bid_count', 'total_bid_volume', 'total_ask_count', 'total_ask_volume')
+
+
+_TOUCHANCE_CHIP_DEFAULT_DAYS = 365
+_TOUCHANCE_WARNED = set()
+
+
+def _touchance_coverage(prog, names, today):
+    """(covered_from, covered_to, gaps) of the up / down history: the progress file's oldest..newest, then every
+    weekday in it with no day file that the backfill did not confirm empty, the days it gave up on, and the
+    weekdays between `newest` and yesterday it has not reached yet."""
+    oldest = prog.get('oldest') if isinstance(prog.get('oldest'), str) else None
+    newest = prog.get('newest') if isinstance(prog.get('newest'), str) else None
+    if not oldest or not newest:
+        return oldest, newest, []
+    have = {n[:10] for n in names}
+    empty = set(prog.get('empty_weekdays') or [])
+    gaps = set(x for x in (prog.get('failed') or []) if isinstance(x, str))
+    d = datetime.strptime(oldest, '%Y-%m-%d').date()
+    end = max(datetime.strptime(newest, '%Y-%m-%d').date(), today - timedelta(days=1))
+    while d <= end:
+        k = d.strftime('%Y-%m-%d')
+        if d.weekday() < 5 and k not in have and k not in empty:
+            gaps.add(k)
+        d += timedelta(days=1)
+    return oldest, newest, sorted(gaps)
+
+
+def fetch_twfutures_touchance_chips(start=None, end=None):
+    """達錢 TOUCHANCE 籌碼 for the TXF series, per minute (END label, naive UTC index `time` — the same index as
+    fetch_twfutures_ohlcv('TXF', '1m', ...), join on it). Local files only, no request, no headers.
+
+    start / end: 'YYYY-MM-DD' (UTC days, inclusive). **start=None reads only the last 365 days**; pass
+    start='2016-10-01' for the whole history (read file by file into float32 columns: ~2,600 days is a few hundred MB).
+    Columns:
+      up_volume, down_volume, unch_volume, up_tick, down_tick — TOUCHANCE's own split of each 1-minute bar
+        (Up + Down + Unch = the bar's volume). Its definition is TOUCHANCE's; it has NOT been compared with Blave's
+        own aggressor split (fetch_twfutures_bid_ask_vol), so never treat the two as the same series. Minutes with
+        no trade have no row (like the bars). History goes back to TOUCHANCE's first day (2016-10): it is backfilled
+        in the background after the first connect (off-hours only), so it may still be partial — see attrs.
+      total_bid_count, total_bid_volume, total_ask_count, total_ask_volume — the resting order counts / contracts
+        TOUCHANCE pushes live, the minute's last value. **No history**: only minutes since this computer connected
+        TOUCHANCE; NaN before that and whenever a push was not received.
+      session — 'YYYYMMDDD' / 'YYYYMMDDN' (the session's opening Taipei day + day / night).
+      total_*_delta — the per-minute change of each book total within its session: the first minute of a session
+        (and a total that went down) is the total itself, never a jump from the previous session.
+    A field TOUCHANCE did not send is NaN. No files (not a Windows desktop, 達錢 not connected yet) → an empty frame
+    with these columns.
+
+    attrs: source 'TOUCHANCE'; covered_from / covered_to = the UTC days the up / down history covers so far (None
+    before the backfill starts); gaps = weekdays inside that span (or up to yesterday) with no data yet; history_complete
+    = True only once it reached TOUCHANCE's first day with no gap. A backtest starting before covered_from, or over a
+    gap, has no up / down data there — say so, never fill it (a one-time warning is logged too)."""
+    base = _STATE_DIR / 'touchance_chips_TXF'
+    cols = list(_TOUCHANCE_CHIP_COLUMNS) + [c + '_delta' for c in _TOUCHANCE_BOOK]
+    try:   # lib/touchance_quote.Backfill's progress
+        prog = json.loads(_read_text(base / '_backfill.json', encoding='utf-8'))
+        prog = prog if isinstance(prog, dict) else {}
+    except (OSError, ValueError):
+        prog = {}
+    try:
+        names = sorted(n for n in os.listdir(base) if re.fullmatch(r'\d{4}-\d{2}-\d{2}\.json', n))
+    except OSError:
+        names = []
+    today = datetime.now(timezone.utc).date()
+    cov_from, cov_to, gaps = _touchance_coverage(prog, names, today)
+    meta = {'source': 'TOUCHANCE', 'covered_from': cov_from, 'covered_to': cov_to, 'gaps': gaps,
+            'history_complete': prog.get('done') is True and bool(cov_from) and not gaps}
+    lo = datetime.strptime(start, '%Y-%m-%d').date() if start else today - timedelta(days=_TOUCHANCE_CHIP_DEFAULT_DAYS)
+    hi = datetime.strptime(end, '%Y-%m-%d').date() if end else None
+    if names and (not cov_from or lo < datetime.strptime(cov_from, '%Y-%m-%d').date() or gaps) \
+            and (lo, cov_from) not in _TOUCHANCE_WARNED:
+        _TOUCHANCE_WARNED.add((lo, cov_from))
+        logging.warning(f'[touchance chips] up/down history covers {cov_from}..{cov_to} with {len(gaps)} gap day(s); '
+                        f'the asked span starts {lo} — no data there, do not fill it')
+    num = [c for c in _TOUCHANCE_CHIP_COLUMNS if c != 'session']
+    parts = []
+    for n in names:
+        day = datetime.strptime(n[:10], '%Y-%m-%d').date()
+        if day < lo or (hi and day > hi):
+            continue
+        try:
+            doc = json.loads(_read_text(base / n, encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        rows = [r for r in ((doc.get('rows') or []) if isinstance(doc, dict) else [])
+                if isinstance(r, list) and len(r) == 11 and isinstance(r[0], (int, float))]
+        if not rows:
+            continue
+        arr = np.array([[np.nan if v is None or isinstance(v, (str, bool)) else v for v in r[1:10]] for r in rows],
+                       dtype=np.float32)
+        part = pd.DataFrame(arr, columns=num, index=pd.to_datetime([int(r[0]) for r in rows], unit='s'))
+        part['session'] = [r[10] if isinstance(r[10], str) else None for r in rows]
+        parts.append(part)
+        del doc, rows, arr
+    if not parts:
+        out = pd.DataFrame(columns=cols, index=pd.DatetimeIndex([], name='time'))
+        out.attrs.update(meta)
+        return out
+    df = pd.concat(parts, copy=False)
+    del parts
+    df.index.name = 'time'
+    df = df[~df.index.duplicated(keep='last')].sort_index()
+    df['session'] = df['session'].astype('category')
+    for c in _TOUCHANCE_BOOK:
+        # the previous known total in the same session (a minute with no push in between is skipped over)
+        prev = df.groupby('session', observed=True, dropna=False)[c].transform(lambda x: x.ffill().shift())
+        d = df[c] - prev
+        df[c + '_delta'] = d.where(prev.notna() & (d >= 0), df[c]).astype(np.float32)
+    out = df[cols]
+    out.attrs.update(meta)
+    return out
 
 
 _TW_BAV_START = '2018-02-22'   # first row the server has (blave-quant-skill: "Data from 2018-02-22 (TXF)")
@@ -9871,7 +10134,7 @@ _NON_PRICE_FETCHERS = frozenset({
     'fetch_taker_intensity', 'fetch_top_trader_exposure', 'fetch_unusual_movement',
     'fetch_whale_hunter',
     'fetch_tw_announcements_public', 'fetch_tw_breadth_public', 'fetch_tw_sector_breadth',
-    'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost',
+    'fetch_twfutures_bid_ask_vol', 'fetch_twfutures_carrying_cost', 'fetch_twfutures_touchance_chips',
     'fetch_twfutures_institutional', 'fetch_twfutures_institutional_public',
     'fetch_twfutures_pcr', 'fetch_twmarket_dividend_points', 'fetch_twmarket_institutional',
     'fetch_twmarket_institutional_public', 'fetch_twmarket_margin',

@@ -55,7 +55,9 @@ const EVENTS = {
   // 0.1.39 起 Codex 引擎隨包(shell/codexpkg.js)沒裝好也記在這(codex_ 前綴;我們自己收掉的不送),成功記 feature_used codex_pkg_done
   // first_abort(0.1.52):第一次安裝裝到一半用戶結束 app,主行程 before-quit 送(main.js quitTelemetry,跟 app_quit 共用那段等待)
   engine_setup: { result: ["first_done", "first_net", "first_other", "first_timeout", "upd_done", "upd_net", "upd_other", "upd_timeout", "first_abort"] },
-  engine_opt_fail: { result: ["us_net", "us_other", "us_timeout", "codex_net", "codex_disk", "codex_checksum", "codex_other", "codex_http"] },
+  engine_opt_fail: { result: ["us_net", "us_other", "us_timeout", "codex_net", "codex_disk", "codex_checksum", "codex_other", "codex_http",
+    // 0.1.70 達錢行情的選用組(main.js OPTIONAL_DEPS tc = pyzmq;api 白名單要先上)
+    "tc_net", "tc_other", "tc_timeout"] },
   // 策略庫轉換(0.1.13;spec-0.1.13-library-conversion §8,renderer 送):本機「用這支」回合跑起來時那支的資料需求(未標 = unknown;雲端不送)、
   // 找點子框送出成功時從哪個入口來。匿名使用不加屬性:看 user_id 有無、同一 install_id 之後有沒有 login_done
   lib_pick: { data: ["none", "required", "unknown"] },
@@ -479,7 +481,12 @@ const EVENTS = {
     "login_ud", "bind_ud", "plan_ud", "topup_ud", "ud_fill_gate",
     // 0.1.70 收集腳本(spec data-sources-scripts-2026-12-03 §16;api 白名單要先上):ud_add_script = 確認框按啟用且 enable 成功、ud_sc_reconfirm = 重新確認成功、
     // ud_sc_pause／ud_sc_resume = 暫停／繼續成功(這四個主行程送);ud_sc_run_now = 按「現在跑一次」、ud_sc_err_view = 按「看錯誤」、ud_sc_fix = 「請 agent 修」送出觸發句(renderer)
-    "ud_add_script", "ud_sc_reconfirm", "ud_sc_run_now", "ud_sc_pause", "ud_sc_resume", "ud_sc_err_view", "ud_sc_fix"] },
+    "ud_add_script", "ud_sc_reconfirm", "ud_sc_run_now", "ud_sc_pause", "ud_sc_resume", "ud_sc_err_view", "ud_sc_fix",
+    // 0.1.70 達錢行情(renderer/touchance.js;spec touchance-live-tail §9.1;api 白名單要先上)。tc_check = 三項檢查真的開始跑(含重新檢查),
+    // 是 tc_fail_*、tc_match_* 的分母——那幾個是「檢查結果」不是「用了功能」,放這裡是為了不動 connect_failed「連不上 AI」的定義;
+    // tc_connected = 按了連接後 worker 第一次寫出 ok;tc_disconnect = 解除連接成功
+    "tc_check", "tc_connected", "tc_disconnect", "tc_fail_absent", "tc_fail_refused", "tc_fail_noquote", "tc_fail_nolib",
+    "tc_match_bad", "tc_match_skip"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

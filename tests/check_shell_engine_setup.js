@@ -78,7 +78,9 @@ const MAIN_DEPS = vm.runInNewContext(lit(/const WORKSPACE_DEPS = (\[[\s\S]*?\]);
 const OPT = vm.runInNewContext(lit(/const OPTIONAL_DEPS = (\[[\s\S]*?\]);\n/));
 const SDK = vm.runInNewContext("`" + lit(/const SDK_PINS = `([^`]+)`;/) + "`", { AGENT_SDK: vm.runInNewContext(lit(/const AGENT_SDK = ("[^"]+");/)) });
 const DEPS = E.depGroups(MAIN_DEPS, OPT)[0].pins;   // 核心那組
-const US_IN_MAIN = MAIN_DEPS.filter((p) => !DEPS.includes(p));
+const US_IN_MAIN = (E.depGroups(MAIN_DEPS, OPT).find((g) => g.id === "us") || { pins: [] }).pins;
+// 0.1.70 達錢行情那組(tc = pyzmq):下面美股那幾段的清單不含它(各組的行為一樣,美股那組代表);它自己在「第二個選用組」那段測
+const TC_IN_MAIN = (E.depGroups(MAIN_DEPS, OPT).find((g) => g.id === "tc") || { pins: [] }).pins;
 // 美股那組:美股線合進來之後就是 main.js 那一份;還沒合時用 OPTIONAL_DEPS 點名的名字湊一份(版本是假的,只用在假的 pip 上)
 const US = US_IN_MAIN.length ? US_IN_MAIN : OPT[0].names.map((n) => n + "==0.0.1");
 const DEPS17 = [...DEPS, ...US], N = DEPS17.length, NC = DEPS.length, NU = US.length;
@@ -283,6 +285,20 @@ const venvDir = (r) => path.join(r.base, "venv");
     const lu = rig({ base: legacy.base, deps: DEPS17, behave: (bin, args) => (args.includes(US[NU - 1]) ? { code: 1, out: ["Collecting " + US[NU - 1]], err: "WARNING: Retrying ... NewConnectionError(...)\nERROR: No matching distribution found for " + US[NU - 1] } : { code: 0 }) });
     let le = null; try { await lu.S.ensure(); } catch (e) { le = e; }
     ok("7 個裝過的舊用戶升級、美股那組最後一個斷線:引擎照樣好、warn.kind=net、核心記號沒被動到", le === null && lu.S.snapshot().phase === "done" && lu.S.snapshot().warn.kind === "net" && lu.S.snapshot().warn.name === nm(US[NU - 1]) && fs.readFileSync(path.join(venvDir(lu), ".blave-deps-1"), "utf8") === DEPS.join("\n")); }
+  // ── 第二個選用組(0.1.70 達錢行情 tc = pyzmq):排在美股後面,自己一條 pip;裝不起來不擋引擎、記 engine_opt_fail tc_<kind>,美股那組照裝 ──
+  { const ALL = [...DEPS17, ...TC_IN_MAIN], G = E.depGroups(ALL, OPT);
+    ok("分組:核心、us、tc 三組,順序照清單", G.map((g) => g.id).join() === "core,us,tc" && G[2].pins.join() === TC_IN_MAIN.join() && G[2].optional);
+    const g = rig({ deps: ALL, groupMB: { core: 100, us: 10, tc: 1 }, behave: (bin, args) => (args.includes(TC_IN_MAIN[0]) ? { code: 1, out: ["Collecting pyzmq"], err: "ERROR: No matching distribution found for pyzmq" } : { code: 0 }) });
+    let thrown = null; try { await g.S.ensure(); } catch (e) { thrown = e; }
+    const gs = g.S.snapshot();
+    ok("tc 那組失敗:引擎照樣好(phase done)、warn 記 tc／pyzmq;美股那組照裝、記號照寫;tc 那組不寫記號",
+      thrown === null && gs.phase === "done" && gs.warn && gs.warn.group === "tc" && gs.warn.name === "pyzmq"
+      && batches(g).slice(1).join("|") === [DEPS.join(" "), US.join(" "), TC_IN_MAIN.join(" ")].join("|")
+      && fs.readFileSync(path.join(venvDir(g), ".blave-deps-us"), "utf8") === US.join("\n") && !fs.existsSync(path.join(venvDir(g), ".blave-deps-tc")), gs);
+    ok("tc 那組失敗的埋點:engine_opt_fail tc_other,外加 engine_setup first_done", g.tracked.join() === "engine_opt_fail:tc_other,engine_setup:first_done", g.tracked);
+    await g.settle();
+    const g2 = rig({ base: g.base, deps: ALL }); await g2.S.ensure();
+    ok("下次開 app:只補 tc 那一條", batches(g2).join("|") === TC_IN_MAIN.join(" ") && fs.readFileSync(path.join(venvDir(g2), ".blave-deps-tc"), "utf8") === TC_IN_MAIN.join("\n"), batches(g2)); }
   // ── 埋點(主行程送;值照設計稽核定稿):一輪有東西要裝的才送,只修 venv 連結不送 ──
   { const a = rig(); await a.S.ensure(); await a.S.ensure();
     ok("埋點:第一次裝完 → engine_setup first_done 一則;沒事可做的空跑不送", a.tracked.join() === "engine_setup:first_done", a.tracked);
@@ -304,7 +320,8 @@ const venvDir = (r) => path.join(r.base, "venv");
   { const pn = (x) => String(x).split("==")[0].toLowerCase().replace(/[-_.]+/g, "-");
     const hit = OPT.flatMap((g) => g.names).filter((n) => MAIN_DEPS.some((p) => pn(p) === pn(n)));
     ok("main.js 的 OPTIONAL_DEPS 每個名字都對得到 WORKSPACE_DEPS 的一個 pin(合併前一個都沒有也算對;只對到一部分 = 打錯字)", hit.length === 0 || hit.length === OPT.flatMap((g) => g.names).length, { hit, names: OPT.flatMap((g) => g.names) });
-    ok("核心那組不是空的、OPTIONAL_DEPS 只有一組 us", DEPS.length > 0 && OPT.length === 1 && OPT[0].id === "us");
+    ok("核心那組不是空的、OPTIONAL_DEPS 依序是 us、tc 兩組(0.1.70 達錢行情 = pyzmq)", DEPS.length > 0 && OPT.length === 2 && OPT[0].id === "us" && OPT[1].id === "tc"
+      && OPT[1].names.join() === "pyzmq" && TC_IN_MAIN.length === 1 && /^pyzmq==/.test(TC_IN_MAIN[0]) && MAIN_DEPS[MAIN_DEPS.length - 1] === TC_IN_MAIN[0]);
     // 選用那組排在清單最後、連續:OPTIONAL_DEPS 漏點一個名字(那個 pin 會靜靜變成核心)時,它夾在選用的中間或後面,這裡就紅
     const firstOpt = MAIN_DEPS.findIndex((p) => !DEPS.includes(p));
     ok("WORKSPACE_DEPS 的排法:核心在前、選用的連續排在最後(漏點名字會被抓到)", firstOpt === -1 || MAIN_DEPS.slice(firstOpt).every((p) => !DEPS.includes(p)), MAIN_DEPS.slice(firstOpt)); }
@@ -594,7 +611,7 @@ const venvDir = (r) => path.join(r.base, "venv");
       && pipCalls(plain).every((c) => !c.args.includes("--cache-dir")) && batches(cd).join("|") === batches(plain).join("|"));
     ok("接線:main.js 只在開發版、絕對路徑時把 BLAVE_PIP_CACHE_DIR 交給 enginesetup;分段條的每組預估 MB(PKG_MB)也交進去",
       /pipCacheDir: !app\.isPackaged && path\.isAbsolute\(process\.env\.BLAVE_PIP_CACHE_DIR \|\| ""\) \? process\.env\.BLAVE_PIP_CACHE_DIR : null,/.test(MAIN_SRC)
-      && /groupMB: PKG_MB,/.test(MAIN_SRC) && /const PKG_MB = \{ core: firstRunMB\(\) - 105, us: 13 \};/.test(MAIN_SRC)); }
+      && /groupMB: PKG_MB,/.test(MAIN_SRC) && /const PKG_MB = \{ core: firstRunMB\(\) - 105, us: 13, tc: 1 \};/.test(MAIN_SRC)); }
 
   // 開發版:每次都重拷官方檔(改了 lib/ 重啟就生效)
   { let copies = 0; const d = rig(); await d.S.ensure();

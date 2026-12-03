@@ -2559,6 +2559,10 @@ def build_report(reporter=None):
     capl = _read_json(os.path.join(WORKSPACE_STATE, "capital_local_connect.json"))
     if isinstance(capl, dict):
         report["capital_local_connect"] = capl
+    # 達錢 TOUCHANCE on the Windows desktop app (runtime/touchance_local.py): the data page reads this one
+    tcc = _read_json(os.path.join(WORKSPACE_STATE, "touchance_connect.json"))
+    if isinstance(tcc, dict):
+        report["touchance_connect"] = tcc
     pres = _read_json(os.path.join(WORKSPACE_STATE, "president_connect.json"))
     if isinstance(pres, dict):
         # a failed 統一 login stopped logins (lib/president_vault STOP): {kind, at} — the
@@ -2581,8 +2585,8 @@ def build_report(reporter=None):
             spc = dict(spc, login_retry={"retry_at": rt.get("retry_at"), "since": rt.get("since"),
                                          "failures": rt.get("failures")})
         report["sinopac_connect"] = spc
-    # which feed the last 台指期 live tick read its bars from (lib/data._with_broker_tail,
-    # 統一-bound desktop only) — the trade page's one-line 「行情:…」
+    # which feed the last 台指期 live tick read its bars from (lib/data._with_broker_tail: 達錢, the bound
+    # 統一 / 群益, or Blave) — the trade page's one-line 「行情:…」
     src = _read_json(os.path.join(WORKSPACE_STATE, "twfutures_live_source.json"))
     if isinstance(src, dict):
         report["twfutures_live_source"] = src

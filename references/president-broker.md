@@ -556,12 +556,13 @@ drift at most marginally; a volume indicator sees a ~+0.6 % step where the broke
 **How the tick uses it (`lib/data.fetch_twfutures_ohlcv`, intraday schemas, only when
 `BLAVE_MODE=live`, `BLAVE_AGENT_LOCAL=1`, not a scheduled run, and `BLAVE_TW_BROKER=president` —
 the desktop daemon passes the hand-wired venue to every live tick, `command_listener._tw_broker_flag`):** the Blave series is fetched as always (cache + delta); then, if the snapshot is `ok`,
-written within 90 s and its earliest bar is not later than Blave's last bar, the broker's bars fill
+written within 90 s, its earliest bar is not later than Blave's last bar and it passes the price-level and
+overlap checks (`references/twfutures.md` › *Live 1-minute tail*; TOUCHANCE, when connected, is tried first), the broker's bars fill
 the minutes Blave does not have (its last minutes, and any hole inside the window) — Blave's values
 win wherever both have the minute. Otherwise the tick is Blave alone; a snapshot that cannot be read
 at all (a bad field) is the same, never a failed tick. Either way `state/twfutures_live_source.json`
 records `source` (`president` / `blave`), `reason` (`no_file`, `stale`, `not_enabled`,
-`not_ok:<error>`, `empty`, `no_overlap`, `paused`, `error:<Type>`), `at`, `root`, `traded`,
+`not_ok:<error>`, `empty`, `no_overlap`, `price_mismatch`, `label_mismatch`, `paused`, `error:<Type>`), `at`, `root`, `traded`,
 `schema`, `added`, `last_bar`; the desktop's trade page shows it as one line (`paused` reads as
 the normal line — no session is not a fallback). Schemas above 1m are resampled from the broker's
 minutes the way the server does, whole bins only — a bin counts as whole when its last minute is

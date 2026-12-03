@@ -39,3 +39,5 @@ tests/check_shell_plan_v3.js:generic-api-key:155
 # 0.1.58：i18n key（p3.w.trialNoElig）與永豐測試的假值（sinopac_secret_key=s），generic-api-key 誤判，不是憑證；行號一改就要重取
 tests/check_shell_plan_v3.js:generic-api-key:393
 tests/check_sinopac_local.py:generic-api-key:152
+# 0.1.70：達錢官方公開範例 TOUCHANCE/TCPY quote_sample.py 的固定 ServiceKey（不是憑證；Wei 12-03 核准豁免）；行號一改就要重取
+lib/touchance_quote.py:generic-api-key:68

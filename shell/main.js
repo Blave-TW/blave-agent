@@ -1437,10 +1437,11 @@ function firstRunMB(platform = process.platform, arch = process.arch, darwinMajo
 const ENGINE_PIP_MS = 2700000, PKG_PIP_MS = 5400000, PIP_IDLE_MS = 120000, VENV_MS = 300000;
 // 選用的套件組:裝不起來不擋引擎(只記 log、那個功能暫時不能用,下次開 app 再試)。點名用套件名,版本照 WORKSPACE_DEPS;
 // 清單裡沒被點名的一律是核心(裝不起來就擋聊天)。美股資料(yfinance 與它的相依)只有美股功能用得到,lib 要在用到時才 import
-// 每組大約要下載多少(MB,只算前面的組沒帶到的檔;pip download 實測 mac arm64:SDK 那條 102、核心 91、美股 13)。只拿來填分段條,
+// 每組大約要下載多少(MB,只算前面的組沒帶到的檔;pip download 實測 mac arm64:SDK 那條 102、核心 91、美股 13、達錢 1)。只拿來填分段條,
 // 不上畫面:核心那組用 firstRunMB() 扣掉 SDK 那條推,跟著平台變(Windows / 舊 macOS 的 scipy、numpy 比較大)
-const PKG_MB = { core: firstRunMB() - 105, us: 13 };
-const OPTIONAL_DEPS = [{ id: "us", names: ["yfinance", "curl_cffi", "lxml", "peewee", "protobuf", "websockets", "beautifulsoup4", "multitasking", "platformdirs", "pytz"] }];
+const PKG_MB = { core: firstRunMB() - 105, us: 13, tc: 1 };   // tc:pyzmq 27.3.0 的 wheel,win_amd64 0.64 MB、macOS universal2 1.2 MB(12-03 pip download 實測)
+const OPTIONAL_DEPS = [{ id: "us", names: ["yfinance", "curl_cffi", "lxml", "peewee", "protobuf", "websockets", "beautifulsoup4", "multitasking", "platformdirs", "pytz"] },
+  { id: "tc", names: ["pyzmq"] }];   // 達錢行情:裝不起來不擋引擎,只是達錢連不上(連接檢查 ① 講「元件還沒裝好」)
 let _engineSetup = null;
 function engineSetup() {
   const ES = require("./enginesetup");
@@ -1497,6 +1498,9 @@ const WORKSPACE_DEPS = [
   "curl_cffi==0.16.3", "lxml==6.1.3", "peewee==4.5.2", "protobuf==7.36.2", "websockets==17.1",
   "beautifulsoup4==4.15.0", "multitasking==0.0.13", "platformdirs==4.12.2", "pytz==2026.4",
   "yfinance==1.7.0",
+  // 達錢行情(lib/touchance_quote.py 的 ZMQ;只有 Windows 用得到,import 只在那支 worker 裡)。選用組,排在美股那組後面;
+  // 五個平台都裝、不加平台標記(cp312-abi3 win_amd64 與 macosx universal2 都有 wheel)。GitHub advisories 0 筆(稽核 12-03 查)
+  "pyzmq==27.3.0",
 ];
 // 間接相依也釘(稽核 2026-10-02 P2-4):沒釘的那幾十個(SDK 那串、matplotlib 的、curl_cffi / bs4 的)只要 PyPI 上被搶發一個新版,
 // 新用戶第一次開 app 就裝到它。這份只進 -c,不是要裝的東西:用不到的行不會被裝(pywin32 / tzdata 只有 Windows 用得到)。
@@ -1504,7 +1508,9 @@ const WORKSPACE_DEPS = [
 // 不是手寫的:SDK_PINS 或 WORKSPACE_DEPS 一換就跑 node tools/lock-deps.js <venv python>(五個平台解出同一組版本才印),整段貼回來。
 // WORKSPACE_LOCK_FOR 對不上現在的 SDK_PINS + WORKSPACE_DEPS 時不帶鎖(退回只釘直接相依,免得舊鎖跟新版衝突裝不起來),閘門測試同時變紅。
 // 沒有 hash:pip 的 hash 模式不吃 -c 裡的 hash,要整串改成 -r 才行(另案)
-const WORKSPACE_LOCK_FOR = "1d981df9b4bb";
+// 0.1.70 加 pyzmq 時沒照上面重解:pyzmq 在 CPython 沒有任何間接相依,鎖原封不動(稽核 12-03 S3:重解會連帶把
+// python-dateutil、soupsieve 等升主版本,影響每一位用戶的回測引擎),只換 WORKSPACE_LOCK_FOR 對上新的直接相依
+const WORKSPACE_LOCK_FOR = "463272842380";
 const WORKSPACE_LOCK = [
   "annotated-types==0.8.0", "anyio==4.15.1", "attrs==26.1.0", "cffi==2.1.1", "charset-normalizer==3.5.2", "click==8.5.0",
   "contourpy==1.4.0", "cycler==0.12.1", "fonttools==4.68.0", "h11==0.16.0", "httpcore2==2.16.0", "httpx2==2.16.0",
@@ -3646,6 +3652,12 @@ function capitalLocal() {
   });
   return _capitalLocal;
 }
+/* 達錢 TOUCHANCE 行情連接(touchance_local.js;畫面 renderer/touchance.js):只有 Windows 本機走得到,沒有憑證 */
+let _touchance = null;
+function touchance() {
+  if (!_touchance) _touchance = require("./touchance_local").createTouchance({ host: () => _tradeHost, win: () => WIN });
+  return _touchance;
+}
 /* 永豐期貨本機開通(sinopac_local.js;畫面 renderer/sinopac.js)。金鑰、身分證、憑證密碼只在這個行程經過、safeStorage 存;
    送給 daemon 時用它這次啟動的 secret 封裝(daemon.sealSinopac),機器端只放記憶體、經 stdin 交給下單程式。Mac 與 Windows 都走得到。
    旗標關 = IPC 不註冊、補交不跑(解除連接除外);翻開要跟 runtime 的期貨閘門(venue_traits verified_modes)同一版 */
@@ -4726,6 +4738,8 @@ app.whenReady().then(() => {
     handle("capl-step", (_e, name, o) => capitalLocal().step(String(name || ""), { afterUnlock: !!(o && o.afterUnlock === true) }), caplDenied);
     handle("capl-old", (_e, remove) => capitalLocal().oldCerts(remove === true), caplDenied);
   }
+  // 達錢行情連接(touchance_local.js):check／start／stop 三個字,其他一律 BAD_ARGS;非 Windows 回 NOT_WINDOWS
+  handle("tc-step", (_e, op) => touchance().step(String(op || "")), { code: "NOT_ALLOWED" });
   // 永豐本機(sinopac_local.js)只在 SINOPAC_LOCAL_ON 開著時註冊:旗標關 = 主行程這一層也到不了
   if (SINOPAC_LOCAL_ON) {
     const spDenied = { code: "NOT_ALLOWED" };
