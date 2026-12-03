@@ -235,16 +235,17 @@ function createUserData(opts) {
     },
     // 回合開始時各筆資料的最大 seq(結果卡用;畫面不知道 runtime 的 BLAVE_TURN_ID,所以用「這一輪開始之後多出來、由 agent 寫的列」)
     snap() { const out = {}; for (const id of ids()) { const s = readSet(id); if (s && !s.broken) out[id] = s.rows.reduce((m, r) => Math.max(m, r.seq || 0), 0); } return out; },
-    /* 回合結束:snap 之後多出來、而且是 agent 回合寫的列(turn 有值;表單那條沒有)。同一筆資料裡只看最後那一輪的 turn(並行的別條不混進來)。
+    /* 回合結束:snap 之後多出來、由這條對話(sid = 那一輪的 BLAVE_CHAT_SID,lib 寫進每一列)的 agent 回合寫的列。
+       並行的別條對話(含補歷史開出來的那條)寫的不算(稽核 G1);表單那條沒有 sid。
        對話寫入 → { kind: "write", date, values, prev };對話補歷史(src file:…)→ { kind: "fill", start, end, count, forced } */
-    turnRows(snapIn) {
+    turnRows(snapIn, sid) {
       const snapObj = snapIn && typeof snapIn === "object" && !Array.isArray(snapIn) ? snapIn : null;
-      if (!snapObj) return [];
+      if (!snapObj || typeof sid !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(sid)) return [];
       const out = [];
       for (const id of ids()) {
         const s = readSet(id); if (!s || s.broken) continue;
         const base = Number.isInteger(snapObj[id]) ? snapObj[id] : 0;
-        const fresh = s.rows.filter((r) => (r.seq || 0) > base && typeof r.turn === "string" && r.turn);
+        const fresh = s.rows.filter((r) => (r.seq || 0) > base && typeof r.turn === "string" && r.turn && r.sid === sid);
         if (!fresh.length) continue;
         const turn = fresh[fresh.length - 1].turn, mine = fresh.filter((r) => r.turn === turn);
         const lv = latestVersions(s.rows.filter((r) => !mine.includes(r))), files = mine.filter((r) => String(r.src || "").startsWith("file:"));
@@ -343,29 +344,15 @@ function createUserData(opts) {
       try { fs.writeFileSync(path.join(dir, file), bytes, { flag: "wx" }); } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }
       return { ok: true, file };
     },
-    /* 補歷史要問的那一題(發布延遲)在框裡答:改寫 agent 那份對應的 known_at 為「期間結束後 N 天」,其餘欄位對應原樣留著。
-       期間取檔案日期的間距(同 lib/userdata.py infer_period),畫面只交天數(LAGS 之一) */
-    answer(file, lag) {
-      const p = inboundPath(file); if (!p || !LAGS.includes(lag)) return { ok: false, error: "BAD_ARGS" };
-      const mp = p.replace(/\.(csv|txt|parquet)$/, ".map.json");
-      let m; try { const st = fs.lstatSync(mp); if (!st.isFile() || st.size > META_MAX) throw new Error("BAD"); m = JSON.parse(fs.readFileSync(mp, "utf8")); } catch (_) { return { ok: false, error: "BAD_MAP" }; }
-      if (!m || typeof m !== "object" || Array.isArray(m)) return { ok: false, error: "BAD_MAP" };
-      return { ok: true, map: mp, m };
-    },
-    async answerWrite(id, file, lag) {
-      const a = this.answer(file, lag); if (!a.ok) return a;
-      const pl = await this.plan(id, file);   // 期間要從檔案的日期間距讀:先讓 python 重算一次(file_gap_days)
-      if (!pl.ok) return slim(pl);
-      const g = pl.file_gap_days, period = typeof g !== "number" || g <= 1 ? "day" : g <= 10 ? "week" : g <= 45 ? "month" : "quarter";
-      const next = { ...a.m, known_at: { rule: "period_end", period, lag_days: lag } };
-      try { const tmp = a.map + ".tmp" + process.pid; fs.writeFileSync(tmp, JSON.stringify(next), { flag: "w" }); fs.renameSync(tmp, a.map); } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }
-      return { ok: true };
-    },
     hasMap(file) { const p = inboundPath(file); if (!p) return false; try { return fs.lstatSync(p.replace(/\.(csv|txt|parquet)$/, ".map.json")).isFile(); } catch (_) { return false; } },
     hasFile(file) { const p = inboundPath(file); if (!p) return false; try { return fs.lstatSync(p).isFile(); } catch (_) { return false; } },
-    async plan(id, file) {
+    /* 摘要:python 從檔案＋agent 的欄位對應＋用戶在框裡答的發布延遲重算(o.publish = LAGS 之一;不寫回 map,稽核 M1)。
+       回的 hash 由畫面留著,apply 時原樣帶回:檔案、對應、這筆資料或答案中間有變就 CHANGED(稽核 S1) */
+    async plan(id, file, o) {
       const p = inboundPath(file); if (!p || !ID_RE.test(id)) return { ok: false, error: "BAD_ARGS" };
-      const r = await call(["plan", id, p, p.replace(/\.(csv|txt|parquet)$/, ".map.json")]);
+      const x = o && typeof o === "object" ? o : {};
+      if (x.publish != null && !LAGS.includes(x.publish)) return { ok: false, error: "BAD_ARGS" };
+      const r = await call(["plan", id, p, p.replace(/\.(csv|txt|parquet)$/, ".map.json"), ...(x.publish != null ? ["--publish", String(x.publish)] : [])]);
       return r.ok ? r : slim(r);
     },
     async apply(id, file, o) {
@@ -374,7 +361,8 @@ function createUserData(opts) {
       const args = ["apply", id, p, p.replace(/\.(csv|txt|parquet)$/, ".map.json"), "--source", "form"];
       if (x.forced === true) args.push("--forced");
       if (x.confirmColumn === true) args.push("--confirm-column");
-      if (Number.isInteger(x.seq) && x.seq >= 0) args.push("--seq", String(x.seq));
+      if (typeof x.expect === "string" && /^[0-9a-f]{64}$/.test(x.expect)) args.push("--expect", x.expect); else return { ok: false, error: "BAD_ARGS" };
+      if (x.publish != null) { if (!LAGS.includes(x.publish)) return { ok: false, error: "BAD_ARGS" }; args.push("--publish", String(x.publish)); }
       const r = await call(args);
       return r.ok ? r : slim(r);
     },

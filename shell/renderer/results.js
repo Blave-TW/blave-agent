@@ -201,7 +201,7 @@ async function resTurnParts(rt, reportsP) {
   if (rt.overlap) items = items.filter((it) => rt.made.has(it.ref));
   try { reps = (await reportsP) || []; } catch (_) { reps = []; }
   items = items.concat(reps);
-  if (typeof udResItems === "function") { try { items = items.concat(await udResItems(rt.udSnapP)); } catch (_) { /* 讀不到就不出那張卡 */ } }
+  if (typeof udResItems === "function") { try { items = items.concat(await udResItems(rt.udSnapP, rt.sid)); } catch (_) { /* 讀不到就不出那張卡 */ } }
   await rt.ready;
   for (const it of items) if (it.sub === "scan") await resScanFacts(it);   // 格數與落點要掃描本體:只對掃描卡讀
   resAdd(rt, items);

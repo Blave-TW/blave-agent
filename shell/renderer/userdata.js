@@ -402,7 +402,7 @@ async function udAddSave() {
 /* ── 補歷史(多步:選檔 → 檢查中 → 要問 → 對得上／對不上／拒收)── */
 function udFillOpen(opener) {
   if (!UD.detail) return;
-  UD.m = { kind: "fill", step: "pick", id: UD.detail.id, name: UD.detail.name, file: null, fname: "", err: null, plan: null, diffOpen: false, pub: "", turn: null, poll: null };
+  UD.m = { kind: "fill", step: "pick", id: UD.detail.id, name: UD.detail.name, file: null, fname: "", err: null, plan: null, diffOpen: false, pub: "", publish: null, turn: null, poll: null };
   udModalShow(opener); udFillPaint();
 }
 function udFillAbort(m) {
@@ -411,7 +411,7 @@ function udFillAbort(m) {
   if (m.file) window.blave.udDiscard(m.file).catch(() => {});
   m.file = null; m.turn = null;
 }
-function udFillBack() { const m = UD.m; if (!m) return; udFillAbort(m); m.step = "pick"; m.err = null; m.plan = null; m.diffOpen = false; m.pub = ""; udFillPaint(); }
+function udFillBack() { const m = UD.m; if (!m) return; udFillAbort(m); m.step = "pick"; m.err = null; m.plan = null; m.diffOpen = false; m.pub = ""; m.publish = null; udFillPaint(); }
 function udFillPaint() {
   const m = UD.m, box = $("udm"); box.textContent = "";
   box.appendChild(udModalHead(t("ud.fill"), m.step === "pick" ? null : udFillBack));
@@ -518,12 +518,13 @@ function udFillWait(m) {
   }, UD_POLL_MS);
 }
 async function udFillPlan(m) {
-  let r = null; try { r = await window.blave.udPlan(m.id, m.file); } catch (_) { r = null; }
+  // 發布延遲由這個框帶給主行程(不寫回 agent 的對應檔,稽核 M1);摘要的 hash 留著,補進去時原樣帶回(S1)
+  let r = null; try { r = await window.blave.udPlan(m.id, m.file, m.publish != null ? { publish: m.publish } : {}); } catch (_) { r = null; }
   if (UD.m !== m) return;
   if (!r || !r.ok) {
     const e = r && r.error;
     if (["BAD_MAP", "NO_FILE", "TIMEOUT", "NO_ENGINE", "SPAWN_FAILED", "BAD_OUTPUT", "BAD_ARGS"].includes(e)) { m.step = "fail"; m.err = "ud.h.noMap"; }
-    else { m.step = "reject"; m.err = udRejectKey(e); m.file = null; }   // 拒收的當下主行程已刪檔
+    else { m.step = "reject"; m.err = udRejectKey(e); window.blave.udDiscard(m.file).catch(() => {}); m.file = null; }   // 拒收一律當下刪檔(冪等;有幾種代號 lib 不刪,稽核 G3)
     udFillPaint(); return;
   }
   m.plan = r; m.step = r.status === "ask" ? "ask" : r.status === "nothing" ? "nothing" : "ready";
@@ -531,14 +532,13 @@ async function udFillPlan(m) {
 }
 async function udFillAnswer() {
   const m = UD.m; if (!m || m.pub === "") return;
-  let r = null; try { r = await window.blave.udAnswer(m.id, m.file, Number(m.pub)); } catch (_) { r = null; }
-  if (!r || !r.ok) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+  m.publish = Number(m.pub);
   await udFillPlan(m);
 }
 async function udFillApply(forced) {
   const m = UD.m; if (!m || !m.plan || m.applying) return;
   m.applying = true;
-  const r = await window.blave.udApply(m.id, m.file, { forced: forced === true, seq: m.plan.seq, confirmColumn: !!m.plan.confirm_column });
+  const r = await window.blave.udApply(m.id, m.file, { forced: forced === true, expect: m.plan.hash, confirmColumn: !!m.plan.confirm_column, ...(m.publish != null ? { publish: m.publish } : {}) });
   m.applying = false;
   if (UD.m !== m) return;
   if (!r || !r.ok) { if (r && r.error === "CHANGED") return udFillPlan(m); m.step = "fail"; m.err = "ud.err.save"; udFillPaint(); return; }
@@ -590,9 +590,9 @@ function udSeen(el, at) {
 
 /* ── 結果卡(results.js 叫):回合開始記快照、結束時畫這一輪 agent 寫的列 ── */
 function udResSnap() { try { return window.blave.udSnap().catch(() => null); } catch (_) { return Promise.resolve(null); } }
-async function udResItems(snapP) {
-  const snap = await snapP; if (!snap) return [];
-  let rows = []; try { rows = await window.blave.udTurnRows(snap); } catch (_) { rows = []; }
+async function udResItems(snapP, sid) {
+  const snap = await snapP; if (!snap || !sid) return [];
+  let rows = []; try { rows = await window.blave.udTurnRows(snap, sid); } catch (_) { rows = []; }   // 只算這條對話寫的(lib 每一列記 BLAVE_CHAT_SID,稽核 G1)
   if (!Array.isArray(rows) || !rows.length) return [];
   trackFeature("ud_chat_write");
   udDirty();

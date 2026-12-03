@@ -97,10 +97,21 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   t("補歷史:agent 的 map 寫好了 → hasMap", ud.hasMap(ib.file));
   const pl = await ud.plan(c.id, ib.file);
   t("補歷史:摘要由 python 重算(3 筆要補、重疊 1 筆不同 → mismatch;假摘要檔沒用)", pl.ok && pl.status === "mismatch" && pl.add.count === 3 && pl.differ_count === 1);
-  const ap = await ud.apply(c.id, ib.file, { forced: true, seq: pl.seq });
+  t("補歷史:apply 沒帶 plan 給的 hash → BAD_ARGS(不准跳過比對)", (await ud.apply(c.id, ib.file, { forced: true })).error === "BAD_ARGS");
+  const ap = await ud.apply(c.id, ib.file, { forced: true, expect: pl.hash });
   t("補歷史:照樣補進去 → 3 筆、forced,檔案與 map 刪掉", ap.ok && ap.added === 3 && ap.forced && !ud.hasFile(ib.file) && !ud.hasMap(ib.file));
   const D2 = ud.detail(c.id);
   t("詳情:照補的段落 11/28–11/30;12/01 留原本的 11", D2.spans.length === 1 && D2.spans[0].join() === "2026-11-28,2026-11-30" && D2.rows.find((r) => r.date === "2026-12-01").values.f1 === 11);
+  const mc = await ud.create({ name: "月營收框", freq: "none", fields: ["營收"] });
+  const ib3 = ud.inbound({ ext: "csv", data: Buffer.from("月,營收\n2026-01-01,1\n2026-02-01,2\n2026-03-01,3\n").toString("base64") });
+  fs.writeFileSync(path.join(WS, "tmp", "inbound", ib3.file.replace(".csv", ".map.json")), JSON.stringify({ date_col: "月", fields: { 營收: "f1" }, known_at: { rule: "next_day" } }));
+  const ask = await ud.plan(mc.id, ib3.file);
+  const ans = await ud.plan(mc.id, ib3.file, { publish: 30 });
+  t("M1:月資料沒答 → ask;框答的延遲經 --publish 帶進去,map 原樣不動", ask.status === "ask" && ans.status === "ok" && ans.known_rule.lag_days === 30
+    && JSON.parse(fs.readFileSync(path.join(WS, "tmp", "inbound", ib3.file.replace(".csv", ".map.json")), "utf8")).known_at.rule === "next_day");
+  t("M1:不在選項裡的延遲 → BAD_ARGS", (await ud.plan(mc.id, ib3.file, { publish: 3 })).error === "BAD_ARGS");
+  const ap3 = await ud.apply(mc.id, ib3.file, { expect: ans.hash, publish: 30 });
+  t("M1:照答案寫進去(2026-01 在 2026-03-03 才知道)", ap3.ok && ap3.added === 3 && ud.detail(mc.id).rows.find((r) => r.date === "2026-01-01").known_at.startsWith("2026-03-03"));
   const ib2 = ud.inbound({ ext: "csv", data: Buffer.from("d,v\n2026-11-01,1\n").toString("base64") });
   fs.writeFileSync(path.join(WS, "tmp", "inbound", ib2.file.replace(".csv", ".map.json")), "{}");
   t("關框:檔案與 map 當下刪掉", ud.discard(ib2.file) && !ud.hasFile(ib2.file) && !ud.hasMap(ib2.file));
@@ -113,14 +124,15 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   // ---- 對話寫入的結果卡 ----
   const rows = path.join(WS, "userdata", c.id, "rows.jsonl");
   const snap = ud.snap();
-  t("結果卡:回合開始時沒有新列 → 沒有卡", ud.turnRows(snap).length === 0);
+  t("結果卡:回合開始時沒有新列 → 沒有卡", ud.turnRows(snap, "sid-a").length === 0);
   await ud.add({ id: c.id, rows: [{ date: "2026-12-03", values: { f1: "5" } }] });
-  t("結果卡:表單寫的列(沒有 turn)不出卡", ud.turnRows(snap).length === 0);
+  t("結果卡:表單寫的列(沒有 turn、沒有 sid)不出卡", ud.turnRows(snap, "sid-a").length === 0);
   const snap2 = ud.snap();
-  fs.appendFileSync(rows, JSON.stringify({ date: "2026-12-03", values: { f1: 123 }, known_at: "2026-12-03T23:59:00+08:00", seq: 99, src: "chat", assumed: false, forced: false, turn: "turn-9" }) + "\n");
-  const tr = ud.turnRows(snap2);
-  t("結果卡:這一輪 agent 寫的那列,前一筆是 12/02 的 12", tr.length === 1 && tr[0].kind === "write" && tr[0].values.f1 === 123 && tr[0].prev.date === "2026-12-02" && tr[0].prev.values.f1 === 12);
-  t("結果卡:快照之後沒有新列 → 沒有卡", ud.turnRows(ud.snap()).length === 0);
+  fs.appendFileSync(rows, JSON.stringify({ date: "2026-12-03", values: { f1: 123 }, known_at: "2026-12-03T23:59:00+08:00", seq: 99, src: "chat", assumed: false, forced: false, turn: "turn-9", sid: "sid-a" }) + "\n");
+  const tr = ud.turnRows(snap2, "sid-a");
+  t("結果卡:這條對話 agent 寫的那列,前一筆是 12/02 的 12", tr.length === 1 && tr[0].kind === "write" && tr[0].values.f1 === 123 && tr[0].prev.date === "2026-12-02" && tr[0].prev.values.f1 === 12);
+  t("結果卡 G1:並行的別條對話(含補歷史開的那條)結束時看不到這條寫的列", ud.turnRows(snap2, "sid-b").length === 0 && ud.turnRows(snap2, null).length === 0);
+  t("結果卡:快照之後沒有新列 → 沒有卡", ud.turnRows(ud.snap(), "sid-a").length === 0);
   t("詳情:對話寫入的那列標「對話寫入」", ud.detail(c.id).rows[0].tag === "chat");
 
   // ---- IPC 接線(main.js / preload.js)----
@@ -128,6 +140,8 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   const chans = ["ud-list", "ud-detail", "ud-create", "ud-add", "ud-needs-publish", "ud-blockers", "ud-remove", "ud-inbound", "ud-plan", "ud-apply", "ud-discard", "ud-has-map", "ud-snap", "ud-turn-rows", "ud-stale", "ud-trade-stale"];
   t("IPC:每一支都走 handle()(只收自家頁面)、preload 有對應", chans.every((ch) => new RegExp(`handle\\("${ch}"`).test(main) && pre.includes(`"${ch}"`)));
   t("IPC:沒有任何一支 ipcMain.handle 直接收 ud-*(繞過 fromOurPage)", !/ipcMain\.handle\("ud-/.test(main));
+  t("IPC:答案不再寫回 map(ud-answer 拿掉);ud_fill_reject 只記白名單裡的拒收代號", !/ud-answer|udAnswer/.test(main + pre)
+    && /const UD_REJECT = \["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"\];/.test(main) && /if \(!r\.ok && UD_REJECT\.includes\(r\.error\)\)/.test(main));
 
   fs.rmSync(WS, { recursive: true, force: true });
   console.log(red ? `\n${red} FAILED` : "\nall ok");

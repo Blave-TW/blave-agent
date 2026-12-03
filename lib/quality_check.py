@@ -882,12 +882,18 @@ def _check_synthetic(tree: ast.AST) -> list[dict]:
 
 # ── Writing the user's data from a strategy ────────────────────────────────────
 
-_USERDATA_PATH = re.compile(r"(^|[/\\])userdata([/\\]|$)")
+# a path into userdata/, or the writer's module name in any spelling a string can carry
+# ("lib.userdata" for importlib / __import__ / `python -m lib.userdata` in a subprocess)
+_USERDATA_PATH = re.compile(r"(^|[./\\])userdata([/\\]|$)")
 
 
 def _check_userdata_write(tree: ast.AST) -> list[dict]:
-    """A strategy never writes userdata/: no path into it (open(), Path, os calls all need one)
-    and no import of lib.userdata (its writers). Reading goes through lib.data.fetch_userdata."""
+    """A strategy never writes userdata/: no path into it (open(), Path, os calls all need one),
+    no import of lib.userdata (its writers) — also by name in a string (importlib, __import__,
+    `-m lib.userdata` in a subprocess) — and no touching BLAVE_STRATEGY_RUN, the flag that makes
+    lib.userdata refuse inside a strategy run. Reading goes through lib.data.fetch_userdata.
+    Known limit: a name assembled at run time ("lib." + "user" + "data"), or clearing the whole
+    environment, is not seen statically — the same accepted level as an agent's own shell."""
     findings, seen = [], set()
 
     def hit(node, what):
@@ -901,6 +907,9 @@ def _check_userdata_write(tree: ast.AST) -> list[dict]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
                 and _USERDATA_PATH.search(node.value):
             hit(node, f"path {node.value[:40]!r}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs \
+                and "BLAVE_STRATEGY_RUN" in node.value:
+            hit(node, "BLAVE_STRATEGY_RUN")
         elif isinstance(node, ast.ImportFrom) and not node.level and (
                 node.module == "lib.userdata" or node.module == "lib" and any(a.name == "userdata" for a in node.names)):
             hit(node, "import from lib.userdata")

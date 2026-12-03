@@ -4859,10 +4859,11 @@ app.whenReady().then(() => {
   handle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
   handle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
   handle("ud-has-map", (_e, file) => userData.hasMap(file), false);
-  handle("ud-answer", (_e, id, file, lag) => userData.answerWrite(id, file, lag), { ok: false, error: "NOT_ALLOWED" });
-  handle("ud-plan", async (_e, id, file) => {
-    const r = await userData.plan(id, file);
-    if (!r.ok && !["BAD_ARGS", "NOT_FOUND", "BAD_MAP", "NO_FILE", "TIMEOUT", "NO_ENGINE", "SPAWN_FAILED", "BAD_OUTPUT"].includes(r.error)) tmSafe(() => tm().track("feature_used", { name: "ud_fill_reject" }));
+  // ud_fill_reject 只記檔案本身被判定補不進去的那幾種(白名單;路徑、資料、引擎壞掉不算,稽核 G4)
+  const UD_REJECT = ["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"];
+  handle("ud-plan", async (_e, id, file, o) => {
+    const r = await userData.plan(id, file, o);
+    if (!r.ok && UD_REJECT.includes(r.error)) tmSafe(() => tm().track("feature_used", { name: "ud_fill_reject" }));
     return r;
   }, { ok: false, error: "NOT_ALLOWED" });
   handle("ud-apply", async (_e, id, file, o) => {
@@ -4872,7 +4873,7 @@ app.whenReady().then(() => {
   }, { ok: false, error: "NOT_ALLOWED" });
   handle("ud-discard", (_e, file) => userData.discard(file), false);
   handle("ud-snap", () => userData.snap(), {});
-  handle("ud-turn-rows", (_e, snap) => userData.turnRows(snap), []);
+  handle("ud-turn-rows", (_e, snap, sid) => userData.turnRows(snap, sid), []);
   handle("ud-stale", (_e, names) => userData.stale(names), []);
   handle("ud-trade-stale", () => userData.tradeStale(), []);
   // 設定 › Agent 規則(agentrules.js):畫面只拿內容、送編輯;讀寫這台電腦的兩個檔都在主行程,形狀由 daemon.argsOk 驗

@@ -265,5 +265,8 @@ for label, swallow in (("mixed", False), ("mixed, swallowed", True)):
     except D.FeedNotPublished as e:
         check(e.source == "twstock_institutional", f"A4 ({label}): the missing Blave row still raises FeedNotPublished")
 
+os.chdir(ROOT)
+import shutil
+shutil.rmtree(WS, ignore_errors=True)
 print(f"\n{'all ok' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

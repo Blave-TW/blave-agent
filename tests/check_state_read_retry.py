@@ -83,10 +83,8 @@ EXEMPT_CATEGORIES = {
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
     ('lib/userdata.py', '_read_text', 'p', 'helper', "the open read_retry wraps (userdata/<id>/rows.jsonl)"),
-    ('lib/userdata.py', '_load_table', 'full', 'failclosed',
-     "an app-written file under tmp/inbound/, never replaced; a failed read refuses the check and the user checks again"),
-    ('lib/userdata.py', '_read_map', 'map_path', 'failclosed',
-     "the agent's map under tmp/inbound/; a failed read refuses the plan (BAD_MAP) and the check is run again"),
+    ('lib/userdata.py', '_read_bytes', 'full', 'failclosed',
+     "an app-written file or the agent's map under tmp/inbound/, read once into memory (hashed and parsed from the same bytes); a failed read refuses the check and it is run again"),
     ('runtime/ws_update.py', '_read_json', 'path', 'helper',
      "the `python -I` update child's plain read (atomic_file is not on its path); the listener side goes through atomic_file.load_json"),
     ('runtime/ws_update.py', 'read_version', 'os.path.join(workspace, "VERSION")', 'code', 'workspace VERSION, written last by the update itself'),

@@ -13285,8 +13285,9 @@ msgstr "{date} 寫了 {value}。"
 msgid "ud.rc.fill"
 msgstr "補了 {start}–{end}，共 {n} 筆。"
 
+# 照樣補進去 = 重疊而不同的日期保留原本的值、檔案只補缺的日期(稽核 G2;字待設計師定)
 msgid "ud.rc.fillForced"
-msgstr "補了 {start}–{end}，跟原本不同的照樣補進去了。"
+msgstr "補了 {start}–{end}，跟原本不同的日期留原本的值。"
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
