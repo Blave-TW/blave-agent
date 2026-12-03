@@ -307,7 +307,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   // 主行程:preload 只暴露 send、主行程只收自家頁面、名字交給 track()——表外的整則不送、表內的 props 只有 name 一格
   t("接線:preload trackFeature → send(\"track-feature\");主行程 fromOurPage 才 tm().track(\"feature_used\", { name })",
     /trackFeature: \(name\) => ipcRenderer\.send\("track-feature", name\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
-    && /ipcMain\.on\("track-feature", \(e, name\) => \{ if \(fromOurPage\(e\)\) tm\(\)\.track\("feature_used", \{ name \}\); \}\);/.test(mainSrc));
+    && /ipcMain\.on\("track-feature", \(e, name\) => \{ if \(fromOurPage\(e\) && \(USER_DATA_ON \|\| !udTmName\(name\)\)\) tm\(\)\.track\("feature_used", \{ name \}\); \}\);/.test(mainSrc));   // 0.1.69 資料頁總開關關著時 ud_* 不送(check_shell_userdata_switch.js)
   { const x = mk(fs.mkdtempSync(path.join(TMP_ROOT, "d-")));
     t("主行程拒絕表外的 name:策略名 / 空字串 / 非字串 / 大小寫不對 / 缺 props 都不送", [{ name: "my alpha v7" }, { name: "" }, { name: ["chat_sent"] }, { name: { toString: () => "chat_sent" } }, { name: "Chat_Sent" }, {}, null].every((p) => x.tm.track("feature_used", p) === false) && x.sent.length === 0);
     t("表內的 name 送;每一個都送得出去;props 只有 name 一格、不帶多塞的欄位", FEATURES.every((n) => x.tm.track("feature_used", { name: n, strategy: "SECRET", symbol: "BTCUSDT" }) === true)); await tick();
@@ -462,7 +462,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const main9 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), pre9 = fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8");
     t("接線:preload trackEvent → send(\"track-event\");主行程 fromOurPage 且在 FROM_RENDERER 才 tm().track",
       /trackEvent: \(ev, props\) => ipcRenderer\.send\("track-event", ev, props\),/.test(pre9)
-      && /ipcMain\.on\("track-event", \(e, ev, props\) => \{ if \(fromOurPage\(e\) && require\("\.\/telemetry"\)\.FROM_RENDERER\.includes\(ev\)\) tm\(\)\.track\(ev, props\); \}\);/.test(main9));
+      && /ipcMain\.on\("track-event", \(e, ev, props\) => \{ if \(fromOurPage\(e\) && \(USER_DATA_ON \|\| !udTmName\(ev\)\) && require\("\.\/telemetry"\)\.FROM_RENDERER\.includes\(ev\)\) tm\(\)\.track\(ev, props\); \}\);/.test(main9));   // 0.1.69 資料頁總開關關著時 ud_stale_shown 不送
     // 舊的 plan-start IPC(planGo 用的,只開方案)已刪:plan_start_res 只剩 v3 方案框那一支在送(c = body.error_code)
     const pm = /tm\(\)\.track\("plan_start_res", \{ result: ([^\n]*) \}\);/.exec(main9), map = pm ? new Function("r", "const c = r.body && r.body.error_code; return " + pm[1]) : null;
     t("plan_start_res(v3 方案框):200 → ok、NO_CARD → no_card、錢包不夠或刷卡被拒 → no_credit、價格或來源要重新確認(409)→ confirm、其餘 → error;舊 plan-start IPC 與 preload planStart 都不在",

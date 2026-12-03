@@ -854,7 +854,7 @@ ok("隱私:會收分 7 組(0.1.39 設計稽核 §C,Wei 核准;0.1.45 拿掉策�
   { const all = []; const walk = (n) => { if (!n || !n.children) return; n.children.forEach((c) => { if (c && typeof c === "object") { all.push(c); walk(c); } }); }; walk($("set-priv"));
     const gs = all.filter((n) => n._cls === "priv-g"), heads = gs.map((g) => g.children[0]);
     ok("隱私:privPaint 把會收畫成 7 組,每組一個 .priv-gh 小標(不是 li,不吃短劃)接一份 ul;組內句數照 PRIV_COLLECT", gs.length === 7
-      && heads.every((h, i) => h._cls === "priv-gh" && h.textContent === PRIV_COLLECT[i][0]) && gs.every((g, i) => g.children[1].children.length === PRIV_COLLECT[i][1].length)
+      && heads.every((h, i) => h._cls === "priv-gh" && h.textContent === PRIV_COLLECT[i][0]) && gs.every((g, i) => g.children[1].children.length === PRIV_COLLECT[i][1].filter((k) => k !== "priv.c.feat.16").length)   // 第 16 條(資料頁)總開關關著不列:udOn 沒定義＝關(check_shell_userdata_switch.js 驗開關兩邊)
       && /\.priv-g \+ \.priv-g \{ margin-top: var\(--space-8\); \}/.test(css) && /\.priv-gh \{[^}]*font-weight: 400;[^}]*color: var\(--ink\);/.test(css)); }
   // privPaint 用 document.createElement 組節點,不經過 $():從 #set-priv 的子樹把那顆鈕找出來
   const findBtn = () => { const out = []; const walk = (n) => { if (!n || !n.children) return; n.children.forEach((c) => { if (c && typeof c === "object") { if (c.onclick && c.textContent === "legal.privacy") out.push(c); walk(c); } }); }; walk($("set-priv")); return out[0]; };
