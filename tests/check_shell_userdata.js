@@ -18,9 +18,23 @@ const STRATS = [{ name: "boom", displayName: "景氣動能", dir: path.join(SDIR
 STRATS.forEach((s) => fs.mkdirSync(s.dir, { recursive: true }));
 let TRADING = { live: false, amounts: {} };
 const NOW = Date.parse("2026-12-03T02:00:00Z");   // 台北 12-03 10:00
+/* 時鐘兩邊都是 NOW:外殼這半用 now 注入,python 那半(建立時間、known_at、「今天」)由這支包裝把 lib.userdata._now 換成 NOW 再跑
+   userdata.js 交的 -I -c 原碼。沒有這層,python 用真實時鐘,過了 12-03 建立日與寫入時刻就跟外殼的「今天」對不上。只在 POSIX 用 shebang */
+const PYCLK = path.join(fs.mkdtempSync(path.join(process.env.SCRATCHPAD || os.tmpdir(), "blave-udclk-")), "python");
+fs.writeFileSync(PYCLK, `#!${PY} -I
+import sys
+from datetime import datetime
+assert sys.argv[1:3] == ["-I", "-c"], sys.argv
+code = sys.argv[3]
+sys.argv = ["-c"] + sys.argv[4:]
+sys.path.insert(0, sys.argv[1])
+import lib.userdata as U
+U._now = lambda tz: datetime.fromtimestamp(${NOW / 1000}, U._zone(tz)).replace(microsecond=0)
+exec(compile(code, "<string>", "exec"), {"__name__": "__main__"})
+`, { mode: 0o755 });
 // 開著的行為:跟 main.js 一樣由呼叫端交 extraEnv(USER_DATA_ENV);沒交的那份當對照(lib 回 NOT_OPEN)
-const ud = U.createUserData({ ws: WS, python: PY, extraEnv: { BLAVE_USER_DATA: "1" }, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
-const udOff = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+const ud = U.createUserData({ ws: WS, python: PYCLK, extraEnv: { BLAVE_USER_DATA: "1" }, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+const udOff = U.createUserData({ ws: WS, python: PYCLK, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
 
 (async () => {
   // ---- 純邏輯 ----
@@ -79,7 +93,7 @@ const udOff = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, t
   const a2 = await ud.add({ id: c.id, rows: [{ date: "2026-12-01", values: { f1: "11" } }] });
   t("改一筆:新增一個版本", a2.ok);
   const D = ud.detail(c.id);
-  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === U.dayIn("Asia/Taipei", Date.now()));
+  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === "2026-12-03");
   t("詳情:最新在上、12/01 標改過、修改紀錄一列 10 → 11", D.ok && D.rows[0].date === "2026-12-02" && D.rows[1].tag === "revised" && D.revisions.length === 1
     && D.revisions[0].from.f1 === 10 && D.revisions[0].to.f1 === 11 && !D.stale);
 
@@ -173,7 +187,7 @@ const udOff = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, t
   t("IPC:答案不再寫回 map(ud-answer 拿掉);ud_fill_reject 只記白名單裡的拒收代號", !/ud-answer|udAnswer/.test(main + pre)
     && /const UD_REJECT = \["UNREADABLE", "EXCEL", "TOO_BIG", "TOO_MANY_ROWS", "TOO_MANY_COLS", "NO_DATE_VALUE", "DUP_DATE", "BAD_KNOWN"\];/.test(main) && /if \(!r\.ok && UD_REJECT\.includes\(r\.error\)\)/.test(main));
 
-  fs.rmSync(WS, { recursive: true, force: true });
+  fs.rmSync(WS, { recursive: true, force: true }); fs.rmSync(path.dirname(PYCLK), { recursive: true, force: true });
   console.log(red ? `\n${red} FAILED` : "\nall ok");
   process.exit(red ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });
