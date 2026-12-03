@@ -13224,7 +13224,7 @@ msgid "ud.msgCheckLabel"
 msgstr "補歷史：{name}"
 
 msgid "ud.msgCheckTitle"
-msgstr "補歷史：{name}"
+msgstr "{name} · 補歷史"
 
 # 刪除確認框(外框照一般確認框;主鈕中性填色)
 msgid "ud.del.q"

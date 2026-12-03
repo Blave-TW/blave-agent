@@ -5,7 +5,7 @@
    - 這一批只在這台電腦:雲端視角按「資料」先切回這台電腦(同 rptMenuGo)。中欄互斥同報告:rptLeave 一併收這一頁,這一頁打開時收報告。
    - 寫入一律經主行程交 lib/userdata.py(window.blave.ud*);這裡只畫。名稱、欄名、策略名是用戶與 agent 寫得到的字:一律 textContent。
    - 補歷史:畫面交位元組 → 主行程用系統檔名落在 tmp/inbound/ → 開一輪 agent 寫欄位對應(另開一條對話,不插進眼前那條;
-     固定句在對話裡只顯示「補歷史：{名稱}」)→ 對應寫好後摘要由主行程從檔案＋對應重算,框只畫那份摘要(稽核 R5)。
+     固定句在對話裡只顯示「{名稱} · 補歷史」)→ 對應寫好後摘要由主行程從檔案＋對應重算,框只畫那份摘要(稽核 R5)。
    - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;選單「資料」列尾「{n} 筆過期」。
    用到 app.js 的 $ / t / LANG / trackFeature / trackEvent / srSay / trapTab / confirmBox / stratSelect / submitMessage / csStartNew、
    trade.js 的 envShowMain / envGated / envSwitchGuarded / trLeave / sideReclick / ENV、library.js 的 libLeave、reports.js 的 rptLeave、
@@ -69,7 +69,7 @@ async function udOpen(id) {
   udFocusHead();
   return true;
 }
-function udLeave() { if (!UD.open) return; UD.open = false; UD.id = null; UD.edit = null; $("ud").hidden = true; }
+function udLeave() { if (!UD.open) return; UD.open = false; UD.id = null; UD.edit = null; UD.after = null; $("ud").hidden = true; }
 function udShowMain() {
   const on = UD.open && (typeof ENV === "undefined" || ENV.cur === "local");
   if (on) { ["rp", "tr", "po", "main-empty", "lib", "rpt"].forEach((id) => { const n = $(id); if (n) n.hidden = true; }); ["tr-nav", "po-nav", "lib-nav"].forEach((id) => { const n = $(id); if (n) n.removeAttribute("aria-current"); }); }
@@ -77,9 +77,9 @@ function udShowMain() {
   $("ud").hidden = !on;
   if (on && !was) udPaint();
 }
-function udBackToList() { UD.id = null; UD.detail = null; UD.edit = null; UD.shown = UD_SHOW; udPaint(); udLoad(); udFocusHead(); }
+function udBackToList() { UD.id = null; UD.detail = null; UD.edit = null; UD.after = null; UD.shown = UD_SHOW; udPaint(); udLoad(); udFocusHead(); }
 function udFocusHead() { const h = $("ud").querySelector(".main-head-name"); if (h && h.offsetParent) h.focus(); }
-async function udOpenDetail(id) { UD.focusIn = id; if (!UD.open) await udOpen(id); else { UD.id = id; UD.shown = UD_SHOW; UD.edit = null; await udLoad(); } }
+async function udOpenDetail(id) { UD.focusIn = id; UD.after = null; if (!UD.open) await udOpen(id); else { UD.id = id; UD.shown = UD_SHOW; UD.edit = null; await udLoad(); } }
 
 /* ── 資料 ── */
 async function udLoad() {
@@ -205,9 +205,10 @@ function udTable(D, today) {
   const vIns = D.fields.map((f) => { const i = udEl("input", "f-input mono"); i.inputMode = "decimal"; i.setAttribute("aria-label", f.label); return i; });
   const tdD = udEl("td"); tdD.appendChild(dIn); inRow.appendChild(tdD);
   vIns.forEach((i) => { const td = udEl("td"); td.appendChild(i); inRow.appendChild(td); });
-  const err = udEl("td", "ud-err"); err.setAttribute("role", "alert");
+  // 錯誤格本身一直在(空的時候也佔住「什麼時候知道」那一欄);字放在裡面的 span,.ud-err:empty 只藏 span(設計複審 N1)
+  const errTd = udEl("td"), err = udEl("span", "ud-err"); err.setAttribute("role", "alert"); errTd.appendChild(err);
   const addTd = udEl("td", "end"), addB = udBtn("btn-out", t("ud.addRow"), () => udAddRow(dIn, vIns, err, pubSel));
-  addTd.appendChild(addB); inRow.append(err, addTd); tb.appendChild(inRow);
+  addTd.appendChild(addB); inRow.append(errTd, addTd); tb.appendChild(inRow);
   const pubRow = udEl("tr", "ud-pubrow"), pubTd = udEl("td"); pubTd.colSpan = D.fields.length + 3;
   const pubSel = udPubSelect(() => {}); pubTd.appendChild(udPubField(pubSel)); pubRow.appendChild(pubTd); pubRow.hidden = !UD.addPub; tb.appendChild(pubRow);
   D.rows.slice(0, UD.shown).forEach((r) => tb.appendChild(UD.edit === r.date ? udEditRow(D, r, today) : udViewRow(D, r, today)));
@@ -529,7 +530,7 @@ async function udFillPick(file) {
   m.file = r.file; m.step = "checking"; udFillPaint();
   udFillSend(m);
 }
-/* 檢查用的那一輪:另開一條對話送(不插進眼前那條;做完那條留在清單,標題是「補歷史：{名稱}」),送完切回原本那條。
+/* 檢查用的那一輪:另開一條對話送(不插進眼前那條;做完那條留在清單,標題是「{名稱} · 補歷史」),送完切回原本那條。
    這一輪只寫欄位對應;之後的摘要與寫入都在這個框裡 */
 async function udFillSend(m) {
   const msg = t("ud.msgCheck", { file: m.file, name: m.name, did: m.id });
@@ -541,17 +542,18 @@ async function udFillSend(m) {
     const p = submitMessage(msg);
     m.turn = { sid: T ? T.sid : sessionId, seq: turnSeqMine };
     if (prev && prev !== T && typeof tabShow === "function" && !prev.closed && !prev.dead) tabShow(prev);
-    await p;
-  } catch (_) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+    if ((await p) === false) udQuietDrop(m);   // 沒開跑:tabsOnEnd 不會來拿掉,不拿掉的話用戶在那條分頁講的第一輪會被靜音
+  } catch (_) { udQuietDrop(m); m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
   udFillWait(m);
 }
+function udQuietDrop(m) { if (m.turn && typeof CS_QUIET !== "undefined") CS_QUIET.delete(m.turn.sid); }
 function udFillWait(m) {
   if (UD.m !== m || m.step !== "checking") return;
   m.poll = setTimeout(async () => {
     if (UD.m !== m || m.step !== "checking") return;
     let has = false; try { has = await window.blave.udHasMap(m.file); } catch (_) { has = false; }
     if (has) { const live = m.turn && csTurnLive(m.turn.sid, m.turn.seq); if (!live) return udFillPlan(m); }   // 對應寫好、那一輪也結束了才算(agent 可能還在改)
-    else if (m.turn && !csTurnLive(m.turn.sid, m.turn.seq)) { m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+    else if (m.turn && !csTurnLive(m.turn.sid, m.turn.seq)) { udQuietDrop(m); m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
     udFillWait(m);
   }, UD_POLL_MS);
 }

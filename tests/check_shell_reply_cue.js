@@ -69,9 +69,13 @@ const SID = "desktop-abcd1234";
 let x = mk(); x.ctx.setPending({ sid: SID, awaiting: false });
 ok("背景、開著、done:發一則,標題是那條對話、內文是摘錄", x.cue({ kind: "done", snippet: "回測完成" }) === true && x.made.length === 1 && x.made[0].a.title === "T:" + SID && x.made[0].a.body === "回測完成");
 { const y = mk(); y.ctx.setPending({ sid: SID, awaiting: false });
-  ok("畫面交來對話標題(固定觸發句的「補歷史：名稱」):用它,不讀 DB 的原句", y.cue({ kind: "done", snippet: "", title: "補歷史：我的景氣分數" }) === true && y.made[0].a.title === "補歷史：我的景氣分數");
+  ok("畫面交來對話標題(固定觸發句的「名稱 · 補歷史」):用它,不讀 DB 的原句", y.cue({ kind: "done", snippet: "", title: "我的景氣分數 · 補歷史" }) === true && y.made[0].a.title === "我的景氣分數 · 補歷史");
   const z = mk(); z.ctx.setPending({ sid: SID, awaiting: false });
-  ok("…標題不合格(超過 60 字、不是字串)就退回讀 DB", z.cue({ kind: "done", snippet: "x", title: "字".repeat(61) }) === true && z.made[0].a.title === "T:" + SID); }
+  ok("…不是字串就退回讀 DB", z.cue({ kind: "done", snippet: "x", title: 42 }) === true && z.made[0].a.title === "T:" + SID);
+  const w = mk(); w.ctx.setPending({ sid: SID, awaiting: false });
+  ok("…超過 60 個字形截斷接「…」,不退回原句(第四輪稽核 P2:長策略名的固定句)", w.cue({ kind: "done", snippet: "x", title: "字".repeat(70) + " · 補歷史" }) === true && w.made[0].a.title === "字".repeat(60) + "…");
+  const v = mk(); v.ctx.setPending({ sid: SID, awaiting: false });
+  ok("…雙向控制與零寬字元拿掉(第四輪稽核 P3)", v.cue({ kind: "done", snippet: "x", title: "A\u202eB\u200bC\u2066D\ufeff" }) === true && !/[\u200b\u202e\u2066\ufeff]/.test(v.made[0].a.title) && v.made[0].a.title === "A B C D"); }
 ok("…系統通知 silent(不跟回覆音疊響;P1 另一條,照用系統聲)", x.made[0].a.silent === true && !("sound" in x.made[0].a));
 ok("…提示音開著:叫送 reply-cue 的那個畫面響一聲", JSON.stringify(x.snd) === '["reply-sound"]');
 ok("…show 事件記 reply_notif done", x.tracked.join() === "reply_notif:done");
