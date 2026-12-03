@@ -243,7 +243,7 @@ function p3Card() { const c = faultCard(); c.el.classList.add("p3-line"); return
 function p3Route(name) {
   if (!/^bind_/.test(name) || !p3Live()) return false;
   // plan_box 的 from:哪一道牆(canon product-telemetry);名字之外的入口都算設定頁
-  const from = { bind_data: "data", bind_event: "data", bind_side: "side", bind_welcome: "welcome", bind_model: "model", bind_lib: "lib", bind_cloud: "cloud", bind_acct: "acct" }[name] || "set";
+  const from = { bind_data: "data", bind_event: "data", bind_ud: "ud", bind_side: "side", bind_welcome: "welcome", bind_model: "model", bind_lib: "lib", bind_cloud: "cloud", bind_acct: "acct" }[name] || "set";
   if (name === "bind_cloud") p3OpenAddon(null, undefined, undefined, from); else p3OpenAgent(null, null, from);
   return true;
 }

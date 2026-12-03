@@ -118,8 +118,9 @@ function udPaint() {
   const tbl = udEl("table", "pf-tbl ud-tbl pick"), thead = udEl("thead"), hr = udEl("tr");
   ["ud.col.name", "ud.col.latest", "ud.col.status"].forEach((k) => hr.appendChild(udEl("th", "", t(k))));
   thead.appendChild(hr); tbl.appendChild(thead);
-  const tb = udEl("tbody"), blave = udEl("tr", "ud-builtin");
-  blave.append(udEl("td", "", "Blave"), udEl("td", "u", t("ud.builtin")), udEl("td"));
+  const tb = udEl("tbody"), blave = udEl("tr", "ud-builtin"), gate = udEl("td", "ud-gate");
+  blave.append(udEl("td", "", "Blave"), udEl("td", "u", t("ud.builtin")), gate);
+  const gateState = udGateFill(gate);
   tb.appendChild(blave);
   (UD.list || []).forEach((s) => {
     // 名稱格是按鈕(同報告清單 .rpt-row 用按鈕):::after 把點擊區撐滿整列,可及名稱只有名稱,其餘兩格由表格語意帶出
@@ -131,6 +132,56 @@ function udPaint() {
   tbl.appendChild(tb);
   const wrap = udEl("div", "ud-wrap"); wrap.appendChild(tbl); body.appendChild(wrap);
   root.append(head, body);
+  udGateSeen(gateState);
+}
+/* ── Blave 那一列的狀態格(0.1.70;設計 data-sources-batch1 gates.md §2)──
+   資料頁本身不設牆(手動資料在這台電腦,不經帳號、不花額度);會被沒登入、沒方案卡住的只有 Blave 那一列。
+   鈕字、去處、分支全照 app.js dataGateAction(資料卡、自動下單頁事件列共用的那張表),where = "page"。
+   開機讀到 token 之前不畫(同 sideBooted),已登入的人不會先閃一下〔登入 Blave〕 */
+function udGateFill(td) {
+  td.textContent = "";
+  if (typeof dataGateAction !== "function" || typeof sideBooted === "undefined" || !sideBooted) return null;
+  let b = null;
+  const g = dataGateAction("page", { btn: () => b });
+  if (!g) return null;
+  b = udBtn("btn-quiet hit44", g.label, () => g.on()); b.dataset.fk = "udgate";
+  if (g.idle) b.dataset.signin = g.idle;   // 登入等待中畫成「取消等待」時,planLogin 收尾換回原字
+  td.appendChild(b);
+  return g.state || null;
+}
+// 畫出鈕而且資料頁真的看得到才記(每安裝 × 每值 × 每天一列由 telemetry.js 的每日去重管):plan_box from=ud 的分母
+function udGateSeen(state) { const root = $("ud"); if (state && root && !root.hidden && UD.open) trackEvent("ud_gate_shown", { state }); }
+// 帳號狀態變了(acctPaint、登入、登出):清單開著就只重畫那一格;焦點原本在鈕上、鈕沒了就交給標題「資料」
+function udGatePaint() {
+  const root = $("ud"); if (!root || root.hidden || !UD.open || UD.id) return;
+  const td = root.querySelector("tr.ud-builtin td.ud-gate"); if (!td) return;
+  const had = td.contains(document.activeElement), state = udGateFill(td);
+  if (had) { const nb = td.querySelector("button"); if (nb) nb.focus(); else udFocusHead(); }
+  udGateSeen(state);
+}
+/* 補歷史要開一輪 agent:引擎是 Blave AI 而且確定跑不動才擋(gates.md §3,由上往下取第一個成立的)。檢查那一輪跑在安靜的對話裡,
+   登入卡和 402 卡都出在看不到的地方,不先擋的話框裡只剩「再試一次」,再試一樣失敗。帳號狀態查不到或還在查:不擋(同 stFill)。
+   回 { text, ok, run, stay } 或 null;stay = 登入那兩種(按了框留著,登入成功才關,不自動接著開補歷史框) */
+function udFillGate() {
+  if (typeof cur === "undefined" || cur !== "blave") return null;
+  const login = (key) => ({ ok: t(key), stay: true, run: async (b) => { if (!planLoginBusy) trackFeature("login_ud"); const r = await planSignIn(b); return !!(r && r.ok); } });
+  if (!hasToken) return { text: t("ud.fillGate.out"), ...login("pv.signin") };
+  if (authRevoked()) return { text: t("pv.e.relogin"), ...login("fault.authBtn") };
+  if (!acct || acct.can_run !== false) return null;
+  const bind = { ok: t("acct.addCard"), run: () => bindGo("bind_ud") };
+  if (acctNoCard(acct) && acct.free_ai_credit_used_up === true) return { text: t("acct.freeUpNoNum"), ...bind };
+  if (acctNoCard(acct)) return { text: t("acct.noCard"), ...bind };
+  if (acct.reason === "NO_CREDIT") return { text: t("acct.noCredit"), ok: t("fault.noCreditBtn"), run: () => bindGo("topup_ud") };   // bindGo 記 topup_ud、外開儲值頁(不是 bind_ 不進方案框)
+  return null;
+}
+function udFillGateBox(g, opener) {
+  trackFeature("ud_fill_gate");
+  confirmBox({ title: t("ud.fill"), lines: [g.text], ok: g.ok, opener, stay: !!g.stay, onOk: async () => {
+    if (!g.stay) { g.run(); return; }
+    const ok$ = $("del-ok"), done = await g.run(ok$);
+    delete ok$.dataset.signin;
+    if (done && delCtx) delClose(false);
+  } });
 }
 function udStatusCell(stale) { const td = udEl("td"), s = udEl("span", "ud-st" + (stale ? " old" : "")), d = udEl("i"); d.setAttribute("aria-hidden", "true"); s.append(d, t(stale ? "ud.st.stale" : "ud.st.ok")); td.appendChild(s); return td; }
 
@@ -434,6 +485,7 @@ async function udAddSave() {
 /* ── 補歷史(多步:選檔 → 檢查中 → 要問 → 對得上／對不上／拒收)── */
 function udFillOpen(opener) {
   if (!UD.detail) return;
+  const g = udFillGate(); if (g) { udFillGateBox(g, opener); return; }
   UD.m = { kind: "fill", step: "pick", id: UD.detail.id, name: UD.detail.name, file: null, fname: "", err: null, plan: null, diffOpen: false, pub: "", publish: null, turn: null, poll: null };
   udModalShow(opener); udFillPaint();
 }
@@ -463,6 +515,13 @@ function udFillPaint() {
   } else if (m.step === "checking") {
     body.appendChild(fileLine());
     const p = udEl("p", "ud-say"); p.setAttribute("role", "status"); const sp = udEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); p.append(sp, t("ud.h.checking")); body.appendChild(p);
+  } else if (m.step === "fail" && m.gate) {
+    // 沒寫出對應之後重查帳號,Blave AI 跑不動(例如額度剛好用完):換成那一列的字和鈕,不叫人白試一次(gates.md §3 退路)
+    const g = m.gate;
+    body.appendChild(fileLine());
+    body.appendChild(udEl("p", "ud-say ink", g.text));
+    const go = udBtn("btn-fill", g.ok, async () => { if (!g.stay) { udModalClose(); g.run(); return; } const done = await g.run(go); delete go.dataset.signin; if (done) udModalClose(); });
+    foot = [udBtn("btn-out", t("del.cancel"), udModalClose), go];
   } else if (m.step === "fail") {
     body.appendChild(fileLine());
     body.appendChild(udEl("p", "ud-say ink", t(m.err || "ud.h.noMap")));
@@ -546,6 +605,13 @@ async function udFillSend(m) {
   } catch (_) { udQuietDrop(m); m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
   udFillWait(m);
 }
+// 那一輪結束卻沒寫出對應:先畫「再試一次」,再重查一次帳號;Blave AI 跑不動就換成擋法那一句和鈕
+async function udFillNoMap(m) {
+  udQuietDrop(m); m.step = "fail"; m.err = "ud.h.noMap"; m.gate = null; udFillPaint();
+  try { if (typeof acctCheck === "function") await acctCheck(); } catch (_) { /* 查不到就留「再試一次」 */ }
+  if (UD.m !== m || m.step !== "fail") return;
+  const g = udFillGate(); if (g) { m.gate = g; udFillPaint(); }
+}
 function udQuietDrop(m) { if (m.turn && typeof CS_QUIET !== "undefined") CS_QUIET.delete(m.turn.sid); }
 function udFillWait(m) {
   if (UD.m !== m || m.step !== "checking") return;
@@ -553,7 +619,7 @@ function udFillWait(m) {
     if (UD.m !== m || m.step !== "checking") return;
     let has = false; try { has = await window.blave.udHasMap(m.file); } catch (_) { has = false; }
     if (has) { const live = m.turn && csTurnLive(m.turn.sid, m.turn.seq); if (!live) return udFillPlan(m); }   // 對應寫好、那一輪也結束了才算(agent 可能還在改)
-    else if (m.turn && !csTurnLive(m.turn.sid, m.turn.seq)) { udQuietDrop(m); m.step = "fail"; m.err = "ud.h.noMap"; udFillPaint(); return; }
+    else if (m.turn && !csTurnLive(m.turn.sid, m.turn.seq)) { udFillNoMap(m); return; }
     udFillWait(m);
   }, UD_POLL_MS);
 }

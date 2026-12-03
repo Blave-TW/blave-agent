@@ -115,7 +115,7 @@ function harness() {
     ok("planLogin 收尾把 data-signin 的鈕從取消等待換回原字;策略庫、歡迎頁的登入鈕用 signInLabel 建;資料卡沒登入那態等待中鈕字是取消等待",
       /querySelectorAll\("button\[data-signin\]"\)\.forEach\(\(x\) => \{ if \(x\.textContent === t\("oauth\.cancel"\)\) x\.textContent = x\.dataset\.signin; \}\);/.test(cut(app, "planLogin"))
       && /signInLabel\(libEl\("button", cls \|\| "btn-fill"\), label \|\| t\(key \|\| "cn\.blave\.btn"\)\)/.test(cut(lib, "libSignInBtn")) && /if \(signIn\) signInLabel\(b, txt\);/.test(cut(wel, "wdNote"))
-      && /label: t\(planLoginBusy \? "oauth\.cancel" : key\)/.test(cut(app, "dataGateAction")) && /if \(!hasToken\) return signIn\("pv\.signin"\);/.test(cut(app, "dataGateAction"))); }
+      && /label: t\(planLoginBusy \? "oauth\.cancel" : key\)/.test(cut(app, "dataGateAction")) && /if \(!hasToken\) return signIn\("pv\.signin", "out"\);/.test(cut(app, "dataGateAction"))); }
   ok("公開連結的登入鈕也用 signInLabel 建(稽核 r2 S4);資料卡沒登入那態記 data-signin = pv.signin,等待中才長出來的也換得回原字(r2 S2)",
     /signInLabel\(libEl\("button", "btn-out"\), t\("cn\.blave\.btn"\)\)/.test(shl) && /if \(b1\) \{ if \(!ready && \(!hasToken \|\| card\._relogin \|\| authRevoked\(\)\)\) b1\.dataset\.signin = t\(hasToken \? "fault\.authBtn" : "pv\.signin"\); else delete b1\.dataset\.signin; \}/.test(cut(app, "dataCardSync")));
   C = harness(); b = btn(); b.textContent = "oauth.cancel"; b.dataset.signin = "cn.blave.btn"; C.planLoginBusy = true; C.resolve = () => { C.planLoginBusy = false; };

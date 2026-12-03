@@ -274,7 +274,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       && (app.match(/\.\.\.acctAction\(s, "turn"\)/g) || []).length === 2 && /function p3Legacy\(\) \{ window\.blave\.openExternal\(acctUrl\(\)\); \}/.test(src)); }
   ok("③ 方案頁「開通方案」(planAsk)、側欄「升級」、資料牆「看方案」、雲端「開雲端主機」(cloudWebGo):v3 開著才改走框,都先問 p3Live",
     /function planAsk\(e\) \{\n\s*if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(e && e\.currentTarget, null, "set"\)/.test(app) && /trackFeature\("plan_side"\); if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(\$\("side-cv"\), null, "side"\)/.test(app)
-    && /trackFeature\(ev \? "plan_event" : "plan_data"\); if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(null, null, "data"\); else planOpen\(\);/.test(app)
+    && /if \(page\) trackFeature\("plan_ud"\); else trackFeature\(ev \? "plan_event" : "plan_data"\);\n\s*if \(typeof p3Live === "function" && p3Live\(\)\) p3OpenAgent\(null, null, page \? "ud" : "data"\); else planOpen\(\);/.test(app)   // 0.1.70 資料頁那一列記 plan_ud、方案框 from=ud
     && /function cloudWebGo\(\) \{ trackFeature\("cloud_open_web"\); if \(typeof p3Live === "function" && p3Live\(\)\) \{ p3OpenAddon\(null, undefined, undefined, "cloud"\); return; \}/.test(app));
   ok("③ 30 TWD 卡:只有 v3 開著才換 C 版,關著照舊那張卡", (app.match(/else if \(free && typeof p3Live === "function" && p3Live\(\)\) p3FreeCardPaint\(/g) || []).length === 2);
   ok("③ 30 TWD 卡的鈕記既有的綁卡漏斗(acct_card_click),〔看我的策略〕只導頁不代填不代啟動", /on: \(\) => \{ acctClicked\(where, s\); p3OpenAgent\(null, null, "free"\); \}/.test(src) && /on: \(\) => \{ trackEvent\("acct_card_alt_click", \{ card: where === "pre" \? "pre_free" : "turn_free" \}\); stratSelect\(bt\.name\); \}/.test(src));
@@ -953,7 +953,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       const T = require(path.join(SHELL, "telemetry.js"));
       const TS = read(path.join(SHELL, "telemetry.js"));
       const TEN = { acct_card_alt: { alt: ["paper", "running", "none"] }, acct_card_alt_click: { card: ["pre_free", "turn_free"] }, free_low_shown: null,
-        ai_credit_line: { kind: ["low_trial", "low_period", "used_up", "topped"] }, plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib", "acct", "banner"] },
+        ai_credit_line: { kind: ["low_trial", "low_period", "used_up", "topped"] }, plan_box: { from: ["data", "free", "low", "side", "welcome", "set", "cloud", "unlaunched", "retry", "model", "lib", "acct", "banner", "ud"] },
         plan_box_res: { step: ["trial_page", "pay_page", "paid_card", "paid_wallet", "repriced", "src_changed", "charge_fail", "busy", "net", "rate", "active"], cycle: ["monthly", "annual"] },
         plan_bind_res: { step: ["trial_ok", "plan_ok", "failed", "wallet", "trial_wallet", "refund", "unsettled", "dropped", "expired"], cycle: ["monthly", "annual"] },
         plan_cycle_toggle: { cycle: ["monthly", "annual"], box: ["agent", "addon"] },

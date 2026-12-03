@@ -13312,3 +13312,11 @@ msgstr "{rule}，{date} 之後的 {n} 筆算存的那一刻"
 # 同上,拿不到建立日時的退路
 msgid "ud.h.knownNowAny"
 msgstr "{rule}，其中 {n} 筆算存的那一刻"
+
+# 按〔補歷史〕時沒登入、引擎是 Blave AI:確認框內文(設計 data-sources-batch1 gates.md §3、§5;主鈕〔登入 Blave〕)
+msgid "ud.fillGate.out"
+msgstr "檢查檔案要用 Blave AI。"
+
+# 送上雲端:這支策略用到資料頁的手動資料(雲端主機讀不到),不開確認框、留在這台電腦(同 references/cloud-handoff.md 那一句)
+msgid "ho.err.userdata"
+msgstr "這支策略用到你在這台電腦的資料，雲端主機這版還不能用，先留在這台電腦。"

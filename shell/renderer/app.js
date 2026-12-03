@@ -625,7 +625,7 @@ async function acctSignOut() {
   acctOutBusy = true;
   const r = await window.blave.signOutBlave().finally(() => { acctOutBusy = false; });
   hasToken = false; acct = null; balLast = null; planErr = null;
-  if (typeof wdPaint === "function") wdPaint();   // 歡迎頁的資料清單退回沒登入那一版
+  if (typeof wdPaint === "function") wdPaint(); if (typeof udGatePaint === "function") udGatePaint();   // 歡迎頁的資料清單退回沒登入那一版;資料頁 Blave 那一列換回〔登入 Blave〕
   MP.freeOnly = false; if (mpFreeSync()) mpPaint();   // 綁卡前額度的鎖跟著帳號走:登出才清(讀不到狀態不清)
   RPC_CACHE.clear();   // 上一個帳號的雲端報告不能在下一個帳號點同名策略時先畫出來
   if (typeof libInvalidate === "function") libInvalidate();   // 策略庫的 purchased / 閘門是這個帳號的
@@ -4988,7 +4988,7 @@ function acctPaint() {
   });
   dataCardSync(s);
   if (typeof libIdeaPaint === "function") libIdeaPaint();   // 帳號能不能跑變了:Blave AI 的找點子入口跟著
-  if (typeof wdPaint === "function") wdPaint();             // 歡迎頁的資料清單:對比版 / 單一清單跟著 data_access 換(renderer/welcome.js)
+  if (typeof wdPaint === "function") wdPaint(); if (typeof udGatePaint === "function") udGatePaint();   // 歡迎頁的資料清單:對比版 / 單一清單跟著 data_access 換(renderer/welcome.js);資料頁 Blave 那一列的出口跟著換
   if (typeof mpBillPaint === "function" && $("mp-bill")) mpBillPaint();
   planWatch(s);
   if (typeof p3AcctSync === "function") p3AcctSync(s);
@@ -5162,23 +5162,29 @@ let dataCard = null;
    where = "card" | "event"(只分埋點);o.relogin = 這一輪 runtime 認到 err005(.env 那把資料 key 被撤,account_status 照樣 200);
    o.btn = 回那顆鈕的函式(登入等待中鈕字換「取消等待」);o.signedIn = 登入成功後要做的事。
    回 { kind: "login" | "plan", label, on, idle? }(idle = 登入那兩態不在等待中的鈕字),或 null = 拿得到資料、啟動中、查不到(不出鈕)。舊 api(沒有 data_access)也回 null,資料卡自己有退路 */
+// where:card = 對話裡的資料卡、event = 自動下單頁事件列、page = 資料頁 Blave 那一列(0.1.70;設計 data-sources-batch1 gates.md §2)。
+// 埋點名字跟著 where(_data／_event／_ud;送出點一律寫字面,check_shell_telemetry 掃得到);state 給資料頁的 ud_gate_shown 用
 function dataGateAction(where, o) {
   o = o || {};
-  const ev = where === "event", v = planVars();
-  const signIn = (key) => ({ kind: "login", label: t(planLoginBusy ? "oauth.cancel" : key), idle: t(key), on: async () => {
-    if (!planLoginBusy) trackFeature(ev ? "login_event" : "login_data");   // 等待中再按是取消,不記
+  const ev = where === "event", page = where === "page", v = planVars();
+  const bind = () => (page ? bindGo("bind_ud") : bindGo(ev ? "bind_event" : "bind_data"));
+  const signIn = (key, state) => ({ kind: "login", state, label: t(planLoginBusy ? "oauth.cancel" : key), idle: t(key), on: async () => {
+    if (!planLoginBusy) { if (page) trackFeature("login_ud"); else trackFeature(ev ? "login_event" : "login_data"); }   // 等待中再按是取消,不記
     const res = await planSignIn(o.btn && o.btn());
     if (res && res.ok && o.signedIn) o.signedIn();
   } });
-  if (!hasToken) return signIn("pv.signin");
-  if (o.relogin || authRevoked()) return signIn("fault.authBtn");
+  if (!hasToken) return signIn("pv.signin", "out");
+  if (o.relogin || authRevoked()) return signIn("fault.authBtn", "relogin");
   if (planState() === "starting" || !acct || hasData(acct)) return null;
   const da = dataAccessOf(acct);
-  if (da === "plan_required" && acctOffer(acct)) return { kind: "plan", label: v.t ? t("lib.gate.trial", v) : t("plan.addCard"), on: () => bindGo(ev ? "bind_event" : "bind_data") };
-  if (da === "plan_required") return { kind: "plan", label: t("data.seePlan"), on: () => { trackFeature(ev ? "plan_event" : "plan_data"); if (typeof p3Live === "function" && p3Live()) p3OpenAgent(null, null, "data"); else planOpen(); } };
-  if (da === "payment_failed") return { kind: "plan", label: t("plan.repay"), on: () => planRepay() };
-  if (da === "none" && acct.reason === "NO_CARD") return { kind: "plan", label: t("acct.addCard"), on: () => bindGo(ev ? "bind_event" : "bind_data") };
-  if (da === "none") return { kind: "plan", label: t("fault.noCreditBtn"), on: () => bindGo(ev ? "topup_event" : "topup_data") };
+  if (da === "plan_required" && acctOffer(acct)) return { kind: "plan", state: "trial", label: v.t ? t("lib.gate.trial", v) : t("plan.addCard"), on: bind };
+  if (da === "plan_required") return { kind: "plan", state: "plan", label: t("data.seePlan"), on: () => {
+    if (page) trackFeature("plan_ud"); else trackFeature(ev ? "plan_event" : "plan_data");
+    if (typeof p3Live === "function" && p3Live()) p3OpenAgent(null, null, page ? "ud" : "data"); else planOpen();
+  } };
+  if (da === "payment_failed") return { kind: "plan", state: "repay", label: t("plan.repay"), on: () => planRepay() };
+  if (da === "none" && acct.reason === "NO_CARD") return { kind: "plan", state: "card", label: t("acct.addCard"), on: bind };
+  if (da === "none") return { kind: "plan", state: "topup", label: t("fault.noCreditBtn"), on: () => (page ? bindGo("topup_ud") : bindGo(ev ? "topup_event" : "topup_data")) };
   return null;
 }
 const gateBtn = (g) => (g ? { label: g.label, on: g.on } : {});
@@ -5879,7 +5885,7 @@ async function acctPrecheck() {
   if (!hasToken) { acct = null; planWatchIdle(); return; }
   acctSet(await window.blave.accountStatus()); acctAt = Date.now();
   acctSettled = true; if (acct) planWatch(acct);                  // 方案狀態(側欄那行字、啟動中的輪詢)不看能不能跑
-  if (typeof wdPaint === "function") wdPaint();   // 能跑的人不會走到下面的 acctPaint,歡迎頁的清單在這裡換版
+  if (typeof wdPaint === "function") wdPaint(); if (typeof udGatePaint === "function") udGatePaint();   // 能跑的人不會走到下面的 acctPaint,歡迎頁的清單與資料頁 Blave 那一列在這裡換版
   if (cur !== "blave") return;                // 預檢卡講的是「Blave AI 能不能跑」,自帶 CLI 的人用不到
   if (!acct || acct.can_run) return;
   if (typeof CS !== "undefined" && CS.boot && !CS_BOOTED) { await CS.boot; if (acctCard || cur !== "blave" || !acct || acct.can_run) return; }   // 卡要畫進接回的那條分頁,不是裸的 #chat-scroll

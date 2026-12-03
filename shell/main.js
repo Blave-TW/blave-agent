@@ -4634,8 +4634,13 @@ app.whenReady().then(() => {
      再由主行程專用的 strategy_import 交給本機 daemon(daemon.js MAIN_ONLY_COMMANDS)。 */
   const xfDenied = { ok: false, error: "NOT_ALLOWED", kind: "undelivered" };
   const xfName = (n) => typeof n === "string" && require("./transfer").NAME_RE.test(n);
+  // 用到這台電腦的手動資料(shell/userdata.js strategyUses,判準同資料頁「用它的策略」):雲端主機讀不到,搬上去就壞,這裡就擋下
+  const xfUsesUserData = (n) => { try { return !!userData && userData.strategyUses(n).length > 0; } catch (_) { return false; } };
+  const xfUserDataRefusal = { ok: false, error: "USES_USERDATA", kind: "local" };
+  handle("transfer-up-check", (_e, name) => (cloudHandoffOn() && xfName(name) && xfUsesUserData(name) ? xfUserDataRefusal : { ok: true }), xfDenied);   // 開確認框之前先問
   handle("transfer-up", async (_e, name, to, requestId) => {
     if (!cloudHandoffOn() || !xfName(name) || (to != null && !xfName(to))) return xfDenied;
+    if (xfUsesUserData(name)) return xfUserDataRefusal;   // 框開著的期間才加上的也擋(畫面那一道只是先講)
     const rid = typeof requestId === "string" && require("./cloudcmd").REQUEST_ID_RE.test(requestId) ? requestId : undefined;
     const r = await require("./transfer").up({
       ws: WS, readEnv: () => fs.readFileSync(path.join(WS, ".env"), "utf8"),

@@ -81,6 +81,12 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   fs.writeFileSync(path.join(STRATS[1].dir, "strategy.py"), "# ud_ only a prefix\n");
   L = ud.list();
   t("用它的策略:掃 id 字面值,只有寫了它的那支", L.sets.find((s) => s.id === c.id).usedBy.map((u) => u.label).join() === "景氣動能");
+  t("送上雲端前的判準 strategyUses:同 usage(資料夾裡的 .py 出現這台電腦上某筆資料的 id),只有寫了它的那支;沒這支策略回空",
+    ud.strategyUses("boom").join() === c.id && ud.strategyUses("other").length === 0 && ud.strategyUses("nope").length === 0
+    && ud.strategyUses("boom").every((id) => L.sets.find((s) => s.id === id).usedBy.some((u) => u.name === "boom")));
+  fs.writeFileSync(path.join(STRATS[1].dir, "helper.py"), `X = "${c.id}"\n`);
+  t("strategyUses:同一個資料夾的別支 .py 寫到也算(同 usage 掃整個資料夾)", ud.strategyUses("other").join() === c.id);
+  fs.rmSync(path.join(STRATS[1].dir, "helper.py"));
   t("刪除檢查:沒在下單 → used(確認框點名)", ud.blockers(c.id).state === "used");
   TRADING = { live: true, amounts: { boom: 1000 } };
   t("刪除檢查:下單中、有金額 → live,點名那支", ud.blockers(c.id).state === "live" && ud.blockers(c.id).live.join() === "景氣動能");
