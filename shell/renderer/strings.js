@@ -4230,6 +4230,8 @@ const STRINGS = {
     "ud.rc.fill": "Filled {start}–{end}, {n} rows.",
     "ud.rc.fillForced": "Filled {start}–{end}; rows that differed were filled in anyway.",
     "priv.c.feat.16": "Data page: adding, backfill results and stale-data notices, never names or values",
+    "ud.back": "Back",
+    "ud.gone": "This data was deleted",
   },
   zh: {
     "cn.h": "連接你的 Agent",
@@ -8456,5 +8458,7 @@ const STRINGS = {
     "ud.rc.fill": "補了 {start}–{end}，共 {n} 筆。",
     "ud.rc.fillForced": "補了 {start}–{end}，跟原本不同的照樣補進去了。",
     "priv.c.feat.16": "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值",
+    "ud.back": "上一步",
+    "ud.gone": "這筆資料已經刪掉了",
   },
 };

@@ -13217,3 +13217,11 @@ msgstr "Filled {start}–{end}; rows that differed were filled in anyway."
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
 msgstr "Data page: adding, backfill results and stale-data notices, never names or values"
+
+# 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
+msgid "ud.back"
+msgstr "Back"
+
+# 結果卡按〔看資料〕才發現那筆資料已經刪掉
+msgid "ud.gone"
+msgstr "This data was deleted"

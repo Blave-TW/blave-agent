@@ -194,6 +194,7 @@ contextBridge.exposeInMainWorld("blave", {
   udRemove: (id) => ipcRenderer.invoke("ud-remove", id),
   udInbound: (input) => ipcRenderer.invoke("ud-inbound", input),
   udHasMap: (file) => ipcRenderer.invoke("ud-has-map", file),
+  udAnswer: (id, file, lag) => ipcRenderer.invoke("ud-answer", id, file, lag),
   udPlan: (id, file) => ipcRenderer.invoke("ud-plan", id, file),
   udApply: (id, file, o) => ipcRenderer.invoke("ud-apply", id, file, o),
   udDiscard: (file) => ipcRenderer.invoke("ud-discard", file),

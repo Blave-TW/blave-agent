@@ -38,6 +38,7 @@
 <link rel="stylesheet" href="welcome.css">
 <link rel="stylesheet" href="intro.css">
 <link rel="stylesheet" href="errreport.css">
+<link rel="stylesheet" href="userdata.css">
 </head><body>
 
 <!-- ============ 連結畫面(獨立畫面,不是 modal) ============ -->
@@ -158,6 +159,8 @@
             <!-- 台指期實盤行情來源(統一綁定的這台電腦,狀態句正下方自己一行;設計 spec desktop-live-source-line):
                  「實盤行情:統一期貨」/「實盤行情:Blave 快取,訊號慢 1–2 分鐘(原因)」,讀回報的 twfutures_live_source;Z 佔位行 #tr-noamt 插在它後面 -->
             <p class="tr-ro-note" id="tr-quote" hidden></p>
+            <!-- 下單中的策略用到、過期的手動資料(renderer/userdata.js udPaintTrade;設計補件 §3):行情句之後、Z 佔位行之前,字色升到 --ink,不紅 -->
+            <p class="tr-ro-note ud-stale" id="tr-ud" hidden></p>
             <!-- 雲端第一刀唯讀:全頁唯一的說明(不能按的鈕用 aria-describedby 指到這裡) -->
             <p class="tr-ro-note" id="tr-ro-note" hidden></p>
             <!-- 主機停機:講的是整頁的事,放在標題描述下、分頁列上(停機時上面那行說明本來就不出) -->
@@ -226,6 +229,8 @@
             <button class="lg-tog" id="rp-logic-tog" type="button" aria-expanded="false" aria-controls="rp-logic" hidden><span data-i18n="rp.logic"></span><span class="mp-chev" aria-hidden="true"></span></button>
           </div>
           <div class="lg-body" id="rp-logic" hidden></div>
+          <!-- 這支策略用到、過期的手動資料(renderer/userdata.js udPaintRp;設計補件 §4):標題列下面、分頁列上面,自己一行 -->
+          <p class="tr-ro-note ud-stale" id="rp-ud" hidden></p>
           </div>
           <div class="act" id="rp-act" hidden></div>
           <!-- 說明下一行的那一格,橫跨整個頁首(排在動作槽那一列下面;中欄 404 時才不會被擠在左欄)。一格、互斥,優先序:
@@ -324,6 +329,8 @@
       <!-- 報告(spec-desktop-0.1.6 §1):中欄第六個視圖,清單 → 閱讀兩層都在 #rpt-body 裡、由 reports.js 建
            (標題 / 本體是 agent 寫的字,一律 textContent;閱讀頁由 report-blocks.js 渲染,同樣全部 createElement)。
            誰該出現由 trade.js 的 envShowMain 決定;與策略庫互斥。.rpt-* 前綴:#rp / .rp-* 已經是策略的回測報告 -->
+      <!-- 資料頁(接資料批 1;renderer/userdata.js 整頁用 DOM 節點 + textContent 畫):清單 / 詳情,只在這台電腦 -->
+      <div class="ud" id="ud" role="region" data-i18n-aria="ud.nav" hidden></div>
       <div class="rpt" id="rpt" role="region" aria-labelledby="rpt-h" hidden>
         <div class="rpt-head" id="rpt-head">
           <div class="rpt-head-list" id="rpt-head-list">
@@ -915,6 +922,8 @@
 
 <!-- 新增報告 modal(spec-desktop-0.1.6 §1.5;照雲端 #rp_modal 搬,拿掉「定期」段):描述欄 + 5 顆範例句 chip(.pf-act)+ 誠實句;
      由 reports.js 接線。chip 的 data-tpl 是字串表的 key(範本句由 t() 取,換語言不用重畫) -->
+<!-- 資料頁的兩個框(新增資料、補歷史;renderer/userdata.js 畫內容):480 寬,共用一個殼 -->
+<div class="scrim" id="udm-scrim" role="dialog" aria-modal="true" aria-labelledby="udm-title" hidden><div class="set-modal ud-modal" id="udm"></div></div>
 <div class="scrim" id="rpn-scrim" role="dialog" aria-modal="true" aria-labelledby="rpn-title" hidden>
   <form class="set-modal del-modal" id="rpn-modal">
     <div class="modal-head">
@@ -991,4 +1000,5 @@
 <script src="intro.js"></script>
 <script src="chattabs.js"></script>
 <script src="promptslot.js"></script>
+<script src="userdata.js"></script>
 </body></html>

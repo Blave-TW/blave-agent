@@ -343,6 +343,24 @@ function createUserData(opts) {
       try { fs.writeFileSync(path.join(dir, file), bytes, { flag: "wx" }); } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }
       return { ok: true, file };
     },
+    /* 補歷史要問的那一題(發布延遲)在框裡答:改寫 agent 那份對應的 known_at 為「期間結束後 N 天」,其餘欄位對應原樣留著。
+       期間取檔案日期的間距(同 lib/userdata.py infer_period),畫面只交天數(LAGS 之一) */
+    answer(file, lag) {
+      const p = inboundPath(file); if (!p || !LAGS.includes(lag)) return { ok: false, error: "BAD_ARGS" };
+      const mp = p.replace(/\.(csv|txt|parquet)$/, ".map.json");
+      let m; try { const st = fs.lstatSync(mp); if (!st.isFile() || st.size > META_MAX) throw new Error("BAD"); m = JSON.parse(fs.readFileSync(mp, "utf8")); } catch (_) { return { ok: false, error: "BAD_MAP" }; }
+      if (!m || typeof m !== "object" || Array.isArray(m)) return { ok: false, error: "BAD_MAP" };
+      return { ok: true, map: mp, m };
+    },
+    async answerWrite(id, file, lag) {
+      const a = this.answer(file, lag); if (!a.ok) return a;
+      const pl = await this.plan(id, file);   // 期間要從檔案的日期間距讀:先讓 python 重算一次(file_gap_days)
+      if (!pl.ok) return slim(pl);
+      const g = pl.file_gap_days, period = typeof g !== "number" || g <= 1 ? "day" : g <= 10 ? "week" : g <= 45 ? "month" : "quarter";
+      const next = { ...a.m, known_at: { rule: "period_end", period, lag_days: lag } };
+      try { const tmp = a.map + ".tmp" + process.pid; fs.writeFileSync(tmp, JSON.stringify(next), { flag: "w" }); fs.renameSync(tmp, a.map); } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }
+      return { ok: true };
+    },
     hasMap(file) { const p = inboundPath(file); if (!p) return false; try { return fs.lstatSync(p.replace(/\.(csv|txt|parquet)$/, ".map.json")).isFile(); } catch (_) { return false; } },
     hasFile(file) { const p = inboundPath(file); if (!p) return false; try { return fs.lstatSync(p).isFile(); } catch (_) { return false; } },
     async plan(id, file) {

@@ -13291,3 +13291,11 @@ msgstr "補了 {start}–{end}，跟原本不同的照樣補進去了。"
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
 msgstr "資料頁：新增、補歷史的結果與舊資料提示，不含名稱與數值"
+
+# 補歷史框第二步起標題列左側的圖示鈕(aria-label 與 title;設計補件「上一步」是全站框的新慣例,canon 提案 2)
+msgid "ud.back"
+msgstr "上一步"
+
+# 結果卡按〔看資料〕才發現那筆資料已經刪掉
+msgid "ud.gone"
+msgstr "這筆資料已經刪掉了"

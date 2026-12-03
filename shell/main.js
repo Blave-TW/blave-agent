@@ -4859,6 +4859,7 @@ app.whenReady().then(() => {
   handle("ud-remove", (_e, id) => userData.remove(id), { ok: false, error: "NOT_ALLOWED" });
   handle("ud-inbound", (_e, input) => userData.inbound(input), { ok: false, error: "NOT_ALLOWED" });
   handle("ud-has-map", (_e, file) => userData.hasMap(file), false);
+  handle("ud-answer", (_e, id, file, lag) => userData.answerWrite(id, file, lag), { ok: false, error: "NOT_ALLOWED" });
   handle("ud-plan", async (_e, id, file) => {
     const r = await userData.plan(id, file);
     if (!r.ok && !["BAD_ARGS", "NOT_FOUND", "BAD_MAP", "NO_FILE", "TIMEOUT", "NO_ENGINE", "SPAWN_FAILED", "BAD_OUTPUT"].includes(r.error)) tmSafe(() => tm().track("feature_used", { name: "ud_fill_reject" }));
