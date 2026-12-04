@@ -1583,12 +1583,13 @@ def tc42(w, local):
     w.start(wait=True)
     w.eq(w.settle(), [], "both held and waiting: nothing")
     w.sig("a2", 0)
-    w.eq(w.settle(), [(B, "sell", 0.012, True)], "a2 exits (its gate lifts): its 600 closes, a1 still waits (Wei 12-04)")
+    w.eq(w.settle(), [], "a2 exits (its gate lifts): a1 still waits, the whole key holds (Wei 12-04)")
     w.eq(json.load(open("state/signal_gate.json")), {"a1": 1.0}, "a1's gate kept")
     w.sig("a2", 1)
-    w.eq(w.settle(), [], "a2 back in: an add on a1's waiting key, held")
+    w.eq(w.settle(), [], "a2 back in: held")
     w.sig("a2", -3)
-    w.eq(w.settle(), [(B, "sell", 0.02, True)], "a2 short 1800 would turn the net short: closes to 0, opens nothing")
+    w.eq(w.settle(), [], "a2 short: held, nothing closed or opened")
+    w.eq(w.paper_pos(B), 0.032, "the position is untouched")
 
 
 

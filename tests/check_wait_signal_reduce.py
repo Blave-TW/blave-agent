@@ -2,11 +2,11 @@
 strategy whose signal kept its direction but shrank reduces what is held toward the target — same
 side, smaller, never past 0 — while an add still waits for a new signal and the gate stays. A shrink
 is judged against the start (signal at least 10% under its record, or a lowered amount), not the last
-round. A direction change (0 included) lifts the gate as before. Only a key held by signal gates alone: NaN,
-an unrouted member, a Type C gate on the key still hold it as is; a gated member that grew holds the
-shrink path. An UNGATED neighbour's own reduce on a waiting key goes out too (book mode only), the gated
-part frozen at its record, never past 0. The real aggregate_portfolio → reconcile with a fake venue, self_ledger book and account read
-both; network refused.
+round. A direction change (0 included) lifts the gate as before. Only a key held by signal gates
+alone: NaN, an unrouted member, a Type C gate on the key still hold it as is, and so does a gated
+member that grew. An UNGATED neighbour's own reduce on a waiting key is held with the key (Wei 12-04).
+The real aggregate_portfolio → reconcile with a fake venue, self_ledger book and account read both;
+network refused.
 
 Run: cd blave-agent && .venv/bin/python tests/check_wait_signal_reduce.py
      BLAVE_SRC=<another checkout> … runs the same cases against that checkout's lib (red on old code)
@@ -255,159 +255,57 @@ for self_ledger in (True, False):
     calls = v.round()
     check(calls == [], f"{tag} lots 1→0.95 rounds back to 5 lots: nothing ({calls})")
 
-# Wei 12-04 (second ruling): gated a unchanged, ungated b reduces on its own — b's reduce goes out,
-# a's part stays frozen at its record; b's add waits; b past the net's zero only reduces to 0.
-# Book mode only: an account read moves with the mark.
+# Wei 12-04: an ungated neighbour's own reduce on a waiting key is NOT released (the neighbour-reduce
+# build was withdrawn the same day): the whole key holds as before — no order whatever the neighbour,
+# the book or a new process does. Repro shapes of the re-audits R1–R3 included.
+pair = {"a": (-1.0, {}), "b": (-1.0, {"amount": 500})}
 for self_ledger in (True, False):
     tag = "[book]" if self_ledger else "[account]"
-    pair = {"a": (-1.0, {}), "b": (-1.0, {"amount": 500})}
     v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
-    first = v.round()
-    sig("b", -0.5)
-    calls = v.round()
-    if not self_ledger:
-        check(first == [] and calls == [], f"{tag} b reduces beside a waiting a: held (account read) ({first}, {calls})")
-        continue
-    check(first == [] and calls == [(B, 250, True)],
-          f"{tag} a waits, b −1→−0.5: b's 250 goes out, reduce-only ({first}, {calls})")
-    check(snap_row().get("gated") is False and gate_file() == {"a": -1.0}, f"{tag} …snapshot not gated, a's gate kept")
-    calls = v.round()
-    check(calls == [] and snap_row().get("gated") is True, f"{tag} …then nothing, gated again ({calls})")
-    sig("b", -1.5)
-    calls = v.round()
-    check(calls == [] and v.held[B] == -1250 and snap_row().get("gated") is True,
-          f"{tag} b adds −0.5→−1.5: waits, gated ({calls})")
-    sig("b", -0.2)
-    calls = v.round()
-    check(calls == [(B, 150, True)], f"{tag} b −0.2: reduces to a's 1000 + b's 100 ({calls})")
-    sig("b", 3)
-    calls = v.round()
-    check(calls == [(B, 1100, True)] and v.held[B] == 0,
-          f"{tag} b flips to +1500: the net would turn long, it only closes to 0 ({calls}, {v.held})")
-    calls = v.round()
-    check(calls == [], f"{tag} …and never opens the other side ({calls})")
-
-    # what the start left uncaught-up stays: book 2000 against a 1000 + b 500
-    v = run(pair, {"a": -1.0}, {B: -2000}, self_ledger)
-    check(v.round() == [] and v.round() == [], f"{tag} book above the target at the start: held as chosen")
-    sig("b", -0.5)
-    calls = v.round()
-    check(calls == [(B, 250, True)], f"{tag} …b's own 250 only, not the 500 left at the start ({calls})")
-
-    # a grows (waits), b reduces: b's reduce still goes out, a stays at its record
-    v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    sig("a", -1.4)
-    sig("b", -0.5)
-    calls = v.round()
-    check(calls == [(B, 250, True)] and gate_file() == {"a": -1.0},
-          f"{tag} a grows, b reduces: b's 250 goes out, a's add waits ({calls})")
-
-    # partial fills: the rest of b's reduce goes next round
-    v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger, fill=0.5)
-    v.round()
-    sig("b", -0.5)
-    first, second = v.round(), v.round()
-    v.fill = 1.0
-    third, fourth = v.round(), v.round()
-    check(first == [(B, 250, True)] and second == [(B, 125, True)] and third == [(B, 62.5, True)] and fourth == []
-          and v.held[B] == -1250, f"{tag} b's reduce in partial fills ({first}, {second}, {third}, {fourth})")
-
-    # under the minimum order: nothing
-    v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    sig("b", -0.99)
-    calls = v.round()
-    check(calls == [], f"{tag} b's 5 (< 10): nothing ({calls})")
-
-    # b's exit lifts nothing of a's: MS-06 with held positions (both gated, b's exit lifts its gate)
+    seen = [v.round()]
+    for pos in (-0.5, -1.5, -0.2, 3):
+        sig("b", pos)
+        seen.append(v.round())
+    check(all(r == [] for r in seen) and snap_row().get("gated") is True and v.held[B] == -1500,
+          f"{tag} a waits, b reduces / adds / flips: nothing goes out, gated ({seen})")
     v = run(pair, {"a": -1.0, "b": -1.0}, {B: -1500}, self_ledger)
     v.round()
     sig("b", 0)
     calls = v.round()
-    check(calls == [(B, 500, True)] and gate_file() == {"a": -1.0},
-          f"{tag} both waiting, b exits (its gate lifts): b's 500 closes, a's 1000 stays ({calls})")
-
-    # 啟動下單 restarts the reconciler: a move made while it was stopped is not chased
+    check(calls == [] and gate_file() == {"a": -1.0},
+          f"{tag} both waiting, b exits (its gate lifts): the key still waits on a ({calls})")
     v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
     v.round()
-    sig("b", -0.5)
-    portfolio._wait_state_loaded = False  # a new reconciler process
-    calls = v.round()
-    check(calls == [], f"{tag} new reconciler process: b's move while stopped is not chased ({calls})")
-    sig("b", -0.2)
-    calls = v.round()
-    check(calls == [(B, 150, True)], f"{tag} …b's next move after it is ({calls})")
-    # a move under HALT is not chased either
-    v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    portfolio.guard.trip_halt("user request", "web")
+    set_amount("a", 1500)
     sig("b", -0.5)
     calls = v.round()
-    check(snap_row().get("gated") is True, f"{tag} under HALT the key shows held")
-    portfolio.guard.clear_halt("test")
-    portfolio.guard._halt_flag = False
-    calls += v.round()
-    check(calls == [], f"{tag} b's move under HALT is not chased after it clears ({calls})")
-    # the anchor survives a copy of the workspace (no mtime in it)
-    v = run(pair, {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    data = open("state/signal_wait_hold.json").read() if os.path.exists("state/signal_wait_hold.json") else "{}"
-    if os.path.exists("state/signal_wait_hold.json"):
-        os.remove("state/signal_wait_hold.json")
-    open("state/signal_wait_hold.json", "w").write(data)
-    sig("b", -0.5)
-    calls = v.round()
-    check(calls == [(B, 250, True)], f"{tag} anchor file rewritten byte for byte: still b's 250 ({calls})")
+    check(calls == [], f"{tag} a's amount raised (held), b reduces: nothing ({calls})")
 
-    # whole lots
-    lots = {"a": (1.0, {"amount": 3, "spec": LOTS}), "b": (1.0, {"amount": 2, "spec": LOTS})}
-    v = run(lots, {"a": 1.0}, {B: 5}, self_ledger)
-    v.round()
-    sig("b", 0.4)
-    calls = v.round()
-    check(calls == [(B, -1, True)], f"{tag} lots: b 2→0.8 lots rounds to 1, sells 1 ({calls})")
-
-    # another hold on the key still wins
-    v = run({"a": (-1.0, {}), "b": (-1.0, {"amount": 500}), "n": (float("nan"), {})}, {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    sig("b", -0.5)
-    calls = v.round()
-    check(calls == [], f"{tag} a NaN member on the key: b's reduce waits too ({calls})")
-    v = run({"a": (-1.0, {}), "b": (-1.0, {"amount": 500}), "u": (-1, {"exchange": "", "amount": 100})},
-            {"a": -1.0}, {B: -1500}, self_ledger)
-    v.round()
-    sig("b", -0.5)
-    calls = v.round()
-    check(calls == [], f"{tag} an unrouted member on the key: b's reduce waits too ({calls})")
-
-# re-audit R1: the book grows by something that is not an order this round (a late fill settled,
-# a lot the baseline adopts) while no ungated signal moved — nothing is sold
+# R1: the book grows by something that is not an order (a late fill, an adopted lot): nothing sold
 v = run(one("s", 1.0), {"s": 1.0}, {B: 1000}, True)
 v.round()
 v.held[B] = 1300
 calls = v.round()
 check(calls == [], f"R1 lone waiting strategy, book 1000→1300 by a late fill: nothing sold ({calls})")
-pair = {"a": (-1.0, {}), "b": (-1.0, {"amount": 500})}
 v = run(pair, {"a": -1.0}, {B: -1500}, True)
 v.round()
 v.held[B] = -1800
-calls = v.round()
-check(calls == [], f"R1 neighbour unchanged, book −1500→−1800 by a late fill: nothing sold ({calls})")
 sig("b", -0.5)
 calls = v.round()
-check(calls == [(B, 250, True)], f"R1 …b's own reduce after it: 250 only, the late 300 stays ({calls})")
-v = run(pair, {"a": -1.0}, {B: -1500}, True, fill=0.5)
+check(calls == [], f"R1/R3 late fill, then b reduces: nothing sold ({calls})")
+v = run({"a": (1.0, {}), "b": (0.5, {"amount": 400})}, {"a": 1.0}, {B: 1200}, True, fill=0.5)
 v.round()
-sig("b", -0.5)
+sig("b", 0.0)
 first = v.round()
+v.held[B] += 300
 second = v.round()
-check(first == [(B, 250, True)] and second == [(B, 125, True)],
-      f"R1 partial fill keeps the anchor (no re-anchor on the half-done book): the rest goes ({first}, {second})")
+check(first == [] and second == [], f"R3 b exits beside a waiting a, a late fill after: nothing ({first}, {second})")
 
-# re-audit R2: a new process whose first round waits on the baseline still starts the anchors over
+# R2 shape: a new process whose first round waits on the baseline; a file a neighbour-reduce build
+# left behind is removed on a fresh round
 v = run(pair, {"a": -1.0}, {B: -1500}, True)
 v.round()
+json.dump({B: {"offset": 0.0, "base": {"a": -1000.0, "b": -500.0}}}, open("state/signal_wait_hold.json", "w"))
 v.held[B] = -1800
 sig("b", -0.5)
 portfolio._wait_state_loaded = False
@@ -417,35 +315,14 @@ portfolio._auto_baseline = lambda *a, **k: {"reason": "test"}
 first = v.round()
 portfolio.book_ready, portfolio._auto_baseline = _ready, _auto
 second = v.round()
-check(first == [] and second == [], f"R2 new process, first round on a baseline wait: nothing chased after it ({first}, {second})")
+check(first == [] and second == [] and not os.path.exists("state/signal_wait_hold.json"),
+      f"R2 new process on a baseline wait: nothing after it, the old anchor file removed ({first}, {second})")
 
-# re-audit N11: a's frozen part is its START amount — a raised amount does not hold b's reduce
-v = run(pair, {"a": -1.0}, {B: -1500}, True)
-v.round()
-set_amount("a", 1500)
-sig("b", -0.5)
-calls = v.round()
-check(calls == [(B, 250, True)], f"N11 a's amount raised (held), b reduces: b's 250 goes ({calls})")
-
-# re-audit N15: a key waiting on a pending baseline is not anchored nor shown as trading
-v = run(pair, {"a": -1.0}, {B: -1500}, True)
-v.round()
-sig("b", -0.5)
-portfolio.resolve_pending = lambda t, a, c: {B}
-calls = v.round()
-held = snap_row().get("gated")
-portfolio.resolve_pending = lambda t, a, c: set()
-check(calls == [] and held is True, f"N15 pending key: nothing, still gated in the snapshot ({calls}, {held})")
-calls = v.round()
-check(calls == [(B, 250, True)], f"N15 …pending resolved: b's 250 goes ({calls})")
-
-# re-audit N16: a key on the shrink path keeps no neighbour anchor (here held: the book is under the target)
+# a key on the shrink path whose book is under the target: held
 v = run(one("s", 0.5), {"s": 1.0}, {B: 400}, True)
-check(v.round() == [] and snap_row().get("wait_shrunk"), "N16 shrunk, book under the target: nothing")
-hold = json.load(open("state/signal_wait_hold.json")) if os.path.exists("state/signal_wait_hold.json") else {}
-check(B not in hold, f"N16 shrink-path key: no neighbour anchor kept ({hold})")
+check(v.round() == [] and snap_row().get("wait_shrunk"), "shrunk, book under the target: nothing")
 
-# a member that joins a waiting key with its own state is a start, not a move: nothing
+# a member that joins a waiting key with its own state: nothing
 v = run(one("a", -1.0), {"a": -1.0}, {B: -1000}, True)
 v.round()
 os.makedirs("strategies/b")
@@ -456,15 +333,6 @@ cfg["amounts"]["b"], cfg["exchanges"]["b"] = 500, "paper"
 json.dump(cfg, open("manager/portfolio_config.json", "w"))
 calls = v.round()
 check(calls == [] and snap_row().get("gated") is True, f"a long newcomer on a waiting short key: nothing ({calls})")
-
-# the book closed by hand under the reduce b asks for: never a buy-back, still gated
-v = run(pair, {"a": -1.0}, {B: -1500}, True)
-v.round()
-v.held[B] = -1000
-sig("b", -0.5)
-calls = v.round()
-check(calls == [] and snap_row().get("gated") is True,
-      f"book closed by hand to −1000, b's reduce asks −1250: nothing bought back, gated ({calls})")
 
 # audit M1: a step after the judgement (the stale share) pushed a released key's target past the
 # book and an ADD went out. A stale short b beside a waiting long a that shrank: reduce only.
@@ -505,12 +373,7 @@ v = run(one("s", -0.3), {"s": -1.0}, {B: -1500}, True, book={B: -500})
 calls = v.round()
 check(calls == [(B, 200, True)] and v.held[B] == -1300,
       f"…target −300: reduces the bot's 200 only, the user's −1000 untouched ({calls}, {v.held})")
-v = run({"a": (-1.0, {}), "b": (-1.0, {"amount": 500})}, {"a": -1.0}, {B: -2500}, True, book={B: -1500})
-v.round()
-sig("b", -0.5)
-calls = v.round()
-check(calls == [(B, 250, True)] and v.held[B] == -2250,
-      f"neighbour reduce on book −1500 beside a manual −1000: b's 250 only ({calls})")
+
 
 # audit S1: a funded member still waiting for its first signal holds the key, shrink or not
 v = run({"a": (-0.5, {}), "n": (None, {"amount": 200})}, {"a": -1.0}, {B: -1000}, True)
@@ -588,6 +451,16 @@ for self_ledger in (True, False):
     set_amount("s", 400)
     calls = v.round()
     check(calls == [(B, -600, True)], f"{tag} …lowered again after it: reduces to 400 ({calls})")
+    # lowered under HALT (stopped, then 啟動，等新訊號): the start is what it was then, not chased
+    v = run(one("s", 1.0), {"s": 1.0}, {B: 1000}, self_ledger)
+    v.round()
+    portfolio.guard.trip_halt("user request", "web")
+    set_amount("s", 600)
+    halted = v.round()
+    portfolio.guard.clear_halt("test")
+    portfolio.guard._halt_flag = False
+    calls = v.round()
+    check(halted == [] and calls == [], f"{tag} amount lowered under HALT: not chased after it clears ({halted}, {calls})")
 
 # old snapshots' readers only know `gated`: a held row stays gated, a reducing row does not
 row = {"side": "short", "size": 500.0}
