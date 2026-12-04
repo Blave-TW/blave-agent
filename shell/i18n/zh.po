@@ -12487,7 +12487,7 @@ msgid "tr.acct.twDownCloud"
 msgstr "主機上的{name}下單程式沒有回應。一直這樣就在聊天請 agent 查。"
 
 msgid "sp.acct.readFail"
-msgstr "讀不到永豐帳戶，稍後會自動再讀。"
+msgstr "讀不到永豐期貨帳戶，稍後會自動再讀。"
 
 # 自動下單 › 部位表底:永豐剛送單、部位還在等券商回報(SnapshotLag,ORDER_SETTLE_S 內),帳上與差額寫「—」;不是串接失敗
 msgid "sp.posPending"
@@ -12548,7 +12548,7 @@ msgid "sp.relogin"
 msgstr "重新登入"
 
 msgid "sp.head.stopped"
-msgstr "永豐登入已停止，新單與平倉都送不出去。"
+msgstr "永豐期貨登入已停止，新單與平倉都送不出去。"
 
 msgid "sp.head.retry"
 msgstr "連不到永豐，{time} 自動再試。新單與平倉先停。"
@@ -12587,7 +12587,7 @@ msgid "sp.sim.closedCloud"
 msgstr "雲端主機只能在週一到五 08:00–18:00 送模擬單，下一次是 {when}。"
 
 msgid "sp.head.stoppedHalted"
-msgstr "永豐登入已停止，新單與平倉都送不出去，要重新登入。"
+msgstr "永豐期貨登入已停止，新單與平倉都送不出去，要重新登入。"
 
 msgid "sp.ev.unreachNoteLong"
 msgstr "這段時間永豐策略不下單，也不平倉。要處理部位就直接到永豐下單。"

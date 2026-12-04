@@ -12435,7 +12435,7 @@ msgid "tr.acct.twDownCloud"
 msgstr "The {name} order program on the cloud machine isn’t responding. If it stays this way, ask the agent in chat."
 
 msgid "sp.acct.readFail"
-msgstr "Couldn’t read the SinoPac account. Retrying shortly."
+msgstr "Couldn’t read the SinoPac Futures account. Retrying shortly."
 
 # 自動下單 › 部位表底:永豐剛送單、部位還在等券商回報(SnapshotLag,ORDER_SETTLE_S 內),帳上與差額寫「—」;不是串接失敗
 msgid "sp.posPending"
@@ -12496,7 +12496,7 @@ msgid "sp.relogin"
 msgstr "Sign In Again"
 
 msgid "sp.head.stopped"
-msgstr "SinoPac login stopped. New orders and closes can’t go out."
+msgstr "SinoPac Futures login stopped. New orders and closes can’t go out."
 
 msgid "sp.head.retry"
 msgstr "Can’t reach SinoPac. Retrying at {time}. New orders and closes wait."
@@ -12535,7 +12535,7 @@ msgid "sp.sim.closedCloud"
 msgstr "The cloud machine can send test orders Mon–Fri 08:00–18:00. Next: {when}."
 
 msgid "sp.head.stoppedHalted"
-msgstr "SinoPac login stopped. New orders and closes can’t go out until you sign in again."
+msgstr "SinoPac Futures login stopped. New orders and closes can’t go out until you sign in again."
 
 msgid "sp.ev.unreachNoteLong"
 msgstr "SinoPac strategies place no orders and no closes meanwhile. To manage positions, trade at SinoPac directly."

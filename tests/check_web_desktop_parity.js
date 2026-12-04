@@ -335,7 +335,7 @@ const SINO_PAIRS = { "sp.title": "workspace_sino_title", "sp.keyPage": "workspac
   "sp.sim.notYetHint": "workspace_sino_sim_not_yet_hint", "sp.sim.rej": "workspace_sino_sim_rej", "sp.sim.again": "workspace_sino_sim_again", "sp.done.lead": "workspace_sino_done_lead",
   "sp.ub.x0": "workspace_sino_ub_x0", "sp.head.stopped": "workspace_sino_head_stopped", "sp.err.notSigned": "workspace_sino_err_not_signed",
   "sp.ev.unreachMin": "workspace_sino_ev_unreach_min", "sp.ev.unreachHour": "workspace_sino_ev_unreach_hour", "sp.ev.unreachNote": "workspace_sino_ev_unreach_note",
-  "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long",
+  "sp.ev.unreachNoteLong": "workspace_sino_ev_unreach_note_long", "sp.acct.readFail": "workspace_sino_acct_read_fail",
   // 網頁用通用 key 的那幾句
   "sp.fixKey": "workspace_pf_change_key", "sp.s.setupRun": "workspace_cap_s_setup_run", "sp.posPending": "workspace_pf_sp_pos_pending", "sp.venue": "trust_venue_sinopac" };
 const SINO_WEB_ONLY = {
@@ -349,8 +349,7 @@ const SINO_DESKTOP_ONLY = {
   "sp.err.clock": "「這台電腦的時間」只在本機;雲端落 r-unknown", "sp.err.clockHint": "同 sp.err.clock",
   "sp.err.noSeal": "這台電腦的加密儲存(本機 safeStorage)", "sp.err.rebound": "這台電腦存的那組對不上(本機 sinopac_local)",
   "sp.rekeyNote": "設定列〔換金鑰〕只在本機視角", "sp.done.n1": "完成頁「關機就不下單」只在本機(雲端 done 沒有 n1)", "sp.acct.down": "本機:講重開 Blave",
-  "sp.acct.downCloud": "電腦版雲端視角帳戶列的 worker 沒回應句;網頁帳戶列沒有對應句(0.1.65 稽核列為已知缺口,待比對)",
-  "sp.acct.readFail": "電腦版帳戶列的讀帳失敗句;網頁帳戶列沒有對應句(同上,待比對)" };
+  "sp.acct.downCloud": "電腦版雲端視角帳戶列的 worker 沒回應句;網頁帳戶列沒有對應句(0.1.65 稽核列為已知缺口,待比對)" };
 { const rsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "sinopac.js"), "utf8");
   const used = [...new Set([...rsrc.matchAll(/"(sp\.[A-Za-z0-9_.]+)"/g)].map((m) => m[1]))];
   const loose = used.filter((k) => !SINO_PAIRS[k] && !SINO_DESKTOP_ONLY[k]), gone = Object.keys(SINO_DESKTOP_ONLY).filter((k) => used.indexOf(k) < 0);
