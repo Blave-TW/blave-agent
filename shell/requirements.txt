@@ -18,7 +18,7 @@ protobuf==7.36.2
 websockets==17.1
 beautifulsoup4==4.15.0
 multitasking==0.0.13
-platformdirs==4.12.2
+platformdirs==4.14.9
 pytz==2026.4
 yfinance==1.7.0
 pyzmq==27.3.0
