@@ -96,6 +96,7 @@
 /* 收集腳本:新增資料三選一(.cap-opt 列)、描述框、設定卡、加金鑰、詳情頁 */
 .ud-src { margin: 0; padding: 0; border: 0; min-width: 0; }
 .ud-srcopt .n, .ud-srcopt .m { display: block; }
+.ud-srcopt .m { color: var(--ink-2); }
 .f-input.sc-desc { height: auto; min-height: 136px; resize: vertical; padding: var(--space-8); line-height: 20px; }
 .sc-miss { margin: 0; font-size: 13px; color: var(--ink); }
 .sc-key p.u { margin: 0; font-size: 12px; color: var(--ink-2); }
