@@ -191,6 +191,7 @@ contextBridge.exposeInMainWorld("blave", {
   // 自帶資料來源:金鑰的值只經過 dataSrcSave 一次;其餘三支只有名稱
   dataSrcList: () => ipcRenderer.invoke("datasrc-list"),
   dataSrcSave: (input) => ipcRenderer.invoke("datasrc-save", input),
+  dataSrcSaveMany: (inputs) => ipcRenderer.invoke("datasrc-save-many", inputs),
   dataSrcBlockers: (name) => ipcRenderer.invoke("datasrc-blockers", name),
   dataSrcRemove: (name) => ipcRenderer.invoke("datasrc-remove", name),
   // 資料頁(手動更新＋補歷史):寫入一律經主行程交 lib/userdata.py;補歷史只交檔案的位元組,不交路徑

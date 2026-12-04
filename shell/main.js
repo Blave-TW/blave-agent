@@ -2102,7 +2102,7 @@ function stratDataSources(dir) {
   return [...out].sort();
 }
 
-/* 策略頁「缺金鑰」那一格:用到、但設定 › 資料來源清單上沒有的來源(datasrc.js 只回名稱,不碰值)。
+/* 策略頁「缺金鑰」那一格:用到、但這台電腦的金鑰清單上沒有的來源(datasrc.js 只回名稱,不碰值)。
    清單讀不到 / 還沒建好 = 不講缺(講錯比不講糟:會叫人去補一把其實在的金鑰) */
 let dataSrc = null;
 let userData = null;   // 資料頁(手動更新＋補歷史;shell/userdata.js),whenReady 裡建
@@ -4894,24 +4894,26 @@ app.whenReady().then(() => {
   handle("browser-clear", () => (anyTurn() ? false : browser().clearData()), false);
   // 送進 TradingView(browser/pine.js):外殼自己貼,不開 agent 回合。renderer 只給 ref。流程停在交接:貼完之後沒有任何一支 IPC 會再讀那一頁
   handle("pine-install", (_e, ref) => { const job = pineJob(ref && typeof ref === "object" ? ref : null); return job ? browser().pineInstall(job) : { state: "fail", why: "no_file" }; }, { state: "fail" });
-  /* 自帶資料來源(datasrc.js;設定 › 資料來源)。金鑰的值只從 renderer 的表單經過 datasrc-save 一次,寫進 workspace 的 .env(拿 .env.lock);
-     之後任何一支都不把值交回去——list 只有名稱與欄位名。四支都走 handle()(只收自家頁面,拒絕時回各自的形狀);參數在 datasrc.js 裡驗(名稱白名單、值不含換行與引號)。
+  /* 自帶資料來源(datasrc.js;0.1.71 起在資料頁金鑰區與加金鑰框,總開關關著時退回 設定 › 資料來源)。金鑰的值只從 renderer 的框經過 datasrc-save／datasrc-save-many 一次,寫進 workspace 的 .env(拿 .env.lock);
+     之後任何一支都不把值交回去——list 只有名稱與欄位名。五支都走 handle()(只收自家頁面,拒絕時回各自的形狀);參數在 datasrc.js 裡驗(名稱白名單、值不含換行與引號)。
      不 log、不進 argv / 環境、不寫 userData。這些名字都在 DATA_ 命名空間,機器端不把它們當交易所:永遠不會拿去下單。 */
   dataSrc = require("./datasrc").createDataSrc({
     envFile: path.join(WS, ".env"),
     lock: require("./datasrc").pyLock({ python: VENV_PY, lockFile: path.join(WS, ".env.lock") }),
     strategies: () => listStrategies().map((s) => ({ name: s.name, displayName: s.displayName, file: path.join(STRAT_DIR(), s.name, "strategy.py"), dir: path.join(STRAT_DIR(), s.name) })),
+    scripts: () => (USER_DATA_ON && userData ? userData.scriptKeys() : []),   // 「用到它的」含收集腳本(job.json 的 keys)
     // cfgNull:下單中但回報讀不到設定檔(config: null)——擋刪清單不能當空的(datasrc.js)
     trading: () => { const r = tradeLive() && tradeHost().status().report; return { live: !!r, amounts: r && r.config && r.config.amounts, cfgNull: !!r && r.config === null }; },
   });
   handle("datasrc-list", () => dataSrc.list(), { ok: false, error: "NOT_ALLOWED", sources: [] });
   handle("datasrc-save", (_e, input) => (fs.existsSync(WS) ? dataSrc.save(input) : { ok: false, error: "NO_WORKSPACE" }), { ok: false, error: "NOT_ALLOWED" });
+  handle("datasrc-save-many", (_e, inputs) => (fs.existsSync(WS) ? dataSrc.saveMany(inputs) : { ok: false, error: "NO_WORKSPACE" }), { ok: false, error: "NOT_ALLOWED" });
   handle("datasrc-blockers", (_e, name) => dataSrc.blockers(name), []);
   handle("datasrc-remove", (_e, name) => dataSrc.remove(name), { ok: false, error: "NOT_ALLOWED" });
   /* 資料頁(接資料批 1;shell/userdata.js)。userdata/ 只有 lib/userdata.py 寫:這裡的寫入一律交 python(-I -c,環境拿掉 BLAVE_* → src=form);
      讀直接讀檔。補歷史的檔由畫面交位元組、這裡用系統檔名落在 tmp/inbound/,摘要與寫入由 python 從檔案＋agent 的欄位對應重算。
      全部走 handle()(只收自家頁面);參數在 userdata.js 裡驗(id 白名單、檔名白名單、列的形狀)。成功的寫入在這裡記 feature_used */
-  collect = require("./collect").createCollect({ ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV });
+  collect = require("./collect").createCollect({ ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV, keyNames: () => dataSrc.keyNames() });
   userData = require("./userdata").createUserData({
     ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV, collect, log: (m) => console.log(m),
     strategies: () => listStrategies().map((s) => ({ name: s.name, displayName: s.displayName, dir: path.join(STRAT_DIR(), s.name) })),

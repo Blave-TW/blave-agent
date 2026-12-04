@@ -172,10 +172,35 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   t("merge:同一欄給新值就換掉,其他欄不動", (await ds.save({ name: "MRG", merge: true, fields: [{ name: "KEY", value: "mrg-key-0002" }] })).ok === true && /DATA_MRG_KEY='mrg-key-0002'/.test(rd()) && !/mrg-key-0001/.test(rd()) && /DATA_MRG_TOKEN=/.test(rd()));
   t("merge:值的檢查照舊(不能用的字元 → BAD_VALUE,沒寫)", (await ds.save({ name: "MRG", merge: true, fields: [{ name: "KEY", value: "a b\nX=1" }] })).error === "BAD_VALUE" && /DATA_MRG_KEY='mrg-key-0002'/.test(rd()));
   await ds.remove("MRG");
-  const handlers = [...main.matchAll(/^  handle\("(datasrc-[a-z]+)",[^\n]*$/gm)].map((m) => m[0] + "\n");
-  t("四支 datasrc IPC 都在,都走 handle()(預設過 fromOurPage),而且各自帶拒絕時的回傳形狀;沒有直接 ipcMain.handle 的", handlers.length === 4 && !/ipcMain\.handle\("datasrc-/.test(main)
+
+  // ---- 0.1.71 多把一次存(策略頁缺兩把以上;設計 data-keys-in-data-page §3):同一次鎖裡寫完,全部成功或全部不寫 ----
+  { locks = 0; const before = rd();
+    const bad = await ds.saveMany([{ name: "POLY", merge: true, fields: [{ name: "KEY", value: "poly-key-0001" }] }, { name: "FREDX", merge: true, fields: [{ name: "KEY", value: "a b" }] }]);
+    t("saveMany:有一把的值不能用 → 整批不寫(.env 一個字都沒動),錯誤帶那一把的名字", bad.ok === false && bad.error === "BAD_VALUE" && bad.name === "FREDX" && rd() === before);
+    const many = await ds.saveMany([{ name: "POLY", merge: true, fields: [{ name: "KEY", value: "poly-key-0001" }] }, { name: "FREDX", merge: true, fields: [{ name: "KEY", value: "fred-key-0001" }, { name: "SECRET", value: "fred-sec-0001" }] }]);
+    t("saveMany:兩把都寫進去,只拿一次 .env.lock", many.ok === true && locks === 1 && /DATA_POLY_KEY='poly-key-0001'/.test(rd()) && /DATA_FREDX_SECRET='fred-sec-0001'/.test(rd()));
+    const dup = await ds.saveMany([{ name: "NEWA", isNew: true, fields: [{ name: "KEY", value: "aaaa-0001" }] }, { name: "POLY", isNew: true, fields: [{ name: "KEY", value: "bbbb-0001" }] }]);
+    t("saveMany:鎖裡才發現的錯(新增但已經有了)也整批不寫", dup.ok === false && dup.error === "NAME_DUP" && dup.name === "POLY" && !/DATA_NEWA_KEY/.test(rd()));
+    t("saveMany:同一個名稱給兩次、空的、不是陣列 → BAD_ARGS", (await ds.saveMany([{ name: "POLY", merge: true, fields: [{ name: "KEY", value: "x1234567" }] }, { name: "POLY", merge: true, fields: [{ name: "SECRET", value: "x1234567" }] }])).error === "BAD_ARGS"
+      && (await ds.saveMany([])).error === "BAD_ARGS" && (await ds.saveMany(null)).error === "BAD_ARGS");
+    t("keyNames:只回變數名(DATA_<來源>_<欄位>),沒有值", JSON.stringify(ds.keyNames().filter((n) => /POLY|FREDX/.test(n)).sort()) === JSON.stringify(["DATA_FREDX_KEY", "DATA_FREDX_SECRET", "DATA_POLY_KEY"]) && !ds.keyNames().some((n) => /=|poly-key/.test(n)));
+    await ds.remove("POLY"); await ds.remove("FREDX"); }
+
+  // ---- 0.1.71「用到它的」含收集腳本(job.json 的 keys;顯示名是資料名) ----
+  { const ds2 = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trading: () => TRADING, now: () => 1790000000,
+      scripts: () => [{ label: "FinMind 外資買賣超", keys: ["DATA_FINMIND_KEY"] }, { label: "外資未平倉", keys: ["DATA_COINGLASS_KEY", "DATA_ALPACA_KEY", "DATA_ALPACA_SECRET", "DATA_API_KEY"] }] });
+    await ds2.save({ name: "FINMIND", isNew: true, fields: [{ name: "KEY", value: "fm-key-0001" }] });
+    const L = ds2.list(), fm = L.sources.find((s) => s.name === "FINMIND"), cg = L.sources.find((m) => m.name === "COINGLASS"), al = L.missing.find((m) => m.name === "ALPACA");
+    t("list:收集腳本用到的來源,usedBy 有那筆資料的名字", fm && JSON.stringify(fm.usedBy) === JSON.stringify(["FinMind 外資買賣超"]));
+    t("list:策略與腳本都用到的來源,用到它的兩邊都列", cg && JSON.stringify(cg.usedBy) === JSON.stringify(["BTC 資金費率反轉", "外資未平倉"]));
+    t("list:只有腳本用到的缺金鑰列,欄名照 job.json 的 keys;交易所形狀的名字不算", al && JSON.stringify(al.fields) === JSON.stringify(["KEY", "SECRET"]) && !L.missing.some((m) => m.name === "API"));
+    const ds3 = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, scripts: () => { throw new Error("x"); } });
+    t("list:讀不到腳本清單就當沒有腳本用到(不丟例外)", ds3.list().ok === true);
+    await ds2.remove("FINMIND"); }
+  const handlers = [...main.matchAll(/^  handle\("(datasrc-[a-z-]+)",[^\n]*$/gm)].map((m) => m[0] + "\n");
+  t("五支 datasrc IPC 都在(0.1.71 +datasrc-save-many),都走 handle()(預設過 fromOurPage),而且各自帶拒絕時的回傳形狀;沒有直接 ipcMain.handle 的", handlers.length === 5 && !/ipcMain\.handle\("datasrc-/.test(main)
     && /const handle = \(channel, fn, denied = null\) => ipcMain\.handle\(channel, \(e, \.\.\.a\) => \(fromOurPage\(e\) \? fn\(e, \.\.\.a\) : denied\)\);/.test(main)
-    && handlers.filter((l) => /\{ ok: false, error: "NOT_ALLOWED"[^}]*\}\);\n$/.test(l)).length === 3 && handlers.some((l) => /"datasrc-blockers"[^\n]*, \[\]\);\n$/.test(l)));
+    && handlers.filter((l) => /\{ ok: false, error: "NOT_ALLOWED"[^}]*\}\);\n$/.test(l)).length === 4 && handlers.some((l) => /"datasrc-blockers"[^\n]*, \[\]\);\n$/.test(l)));
   const mod = fs.readFileSync(path.join(__dirname, "..", "shell", "datasrc.js"), "utf8");
   t("datasrc.js 不 log、不 require electron、spawn 的 argv 裡只有鎖檔路徑", !/console\.|require\("electron"\)/.test(mod) && /spawnFn\(python, \["-c", LOCK_PY, lockFile\]/.test(mod));
   const rjs = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "datasrc.js"), "utf8");

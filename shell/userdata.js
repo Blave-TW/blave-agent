@@ -282,6 +282,18 @@ function createUserData(opts) {
       const code = codeOf(s.dir); if (code == null) return false;
       return LOCAL_DATA_RE.test(code);
     },
+    /* 收集腳本用到的金鑰(資料頁金鑰區「用到它的」;datasrc.js list 的 scripts):[{ id, label: 資料名, keys: [DATA_…] }]。
+       只讀 meta.json 與 job.json(不讀資料列);名字只拿來顯示,一律 textContent */
+    scriptKeys() {
+      if (!opts.collect) return [];
+      const out = [];
+      for (const id of ids()) {
+        const j = opts.collect.job(id); if (!j || !j.keys.length) continue;
+        let m = null; try { m = JSON.parse(readCapped(path.join(base(), id, "meta.json"), META_MAX)); } catch (_) { continue; }
+        if (m && m.id === id && m.kind === "script" && typeof m.name === "string") out.push({ id, label: m.name.slice(0, NAME_MAX), keys: j.keys.map((k) => k.name) });
+      }
+      return out;
+    },
     list() {
       const sets = ids().map(readSet).filter((s) => s && !s.broken);
       const use = usage(sets.map((s) => s.id)), closed = sets.some((s) => s.meta.freq === "tdays") ? twClosed() : null;

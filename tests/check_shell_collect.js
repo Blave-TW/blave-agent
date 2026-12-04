@@ -26,6 +26,13 @@ ok("B13:一次 blocked → 失敗(blocked),拿得到網域", (() => { const s = 
 ok("B13:changed／gate 一次就失敗", C.scState(R("ok", "changed"), true, false).why === "changed" && C.scState(R("ok", "gate"), true, false).why === "gate");
 ok("B13:下一次 ok → 回正常", C.scState(R("failed", "failed", "failed", "ok"), true, false).state === "ok");
 ok("順序:失敗 → 過期 → 暫停 → 正常", C.scState(R("empty"), false, true).state === "fail" && C.scState(R("ok"), false, true).state === "stale" && C.scState(R("ok"), false, false).state === "paused");
+// 0.1.71 缺金鑰(lib 只差金鑰時在 runs.jsonl 記 missing_keys,只有名稱;設計 data-keys-in-data-page §4.5)
+const RK = (keys, st) => [{ status: "ok", started_at: 1 }, { status: st || "failed", started_at: 2, missing_keys: keys }];
+ok("0.1.71:最後一次只因缺金鑰失敗 → 一次就算失敗(nokey),帶缺的名稱", JSON.stringify(C.scState(RK(["DATA_FINMIND_KEY"]), true, false)) === '{"state":"fail","why":"nokey","missing":["DATA_FINMIND_KEY"]}');
+ok("0.1.71:那把現在已經有了 → 不講缺金鑰(照一般規則:只失敗一次 = 正常)", C.scState(RK(["DATA_FINMIND_KEY"]), true, false, (n) => n === "DATA_FINMIND_KEY").state === "ok");
+ok("0.1.71:缺兩把、補了一把 → 只講還缺的那把", JSON.stringify(C.scState(RK(["DATA_A_KEY", "DATA_B_KEY"]), true, false, (n) => n === "DATA_A_KEY").missing) === '["DATA_B_KEY"]');
+ok("0.1.71:cleanRuns 只收 DATA_ 形狀的名稱、最多 8 個;沒有就不帶", (() => { const r = C.cleanRuns('{"status":"failed","started_at":1,"missing_keys":["DATA_X_KEY","x=1",5]}\n{"status":"ok","started_at":2}\n');
+  return JSON.stringify(r[0].missing_keys) === '["DATA_X_KEY"]' && r[1].missing_keys === undefined; })());
 ok("runs.jsonl 壞行跳過、狀態值不在表上的不算", C.cleanRuns('{"status":"ok","started_at":1}\nnot json\n{"status":"weird","started_at":2}\n{"status":"failed","started_at":"3"}\n').length === 1);
 
 // ── B13 兩種過期(Wei 12-03 補充):每天照日曆日 n > 1;每個交易日照台股交易日,最新一列之後的交易日超過 3 個才過期 ──
@@ -77,6 +84,16 @@ ok("每個交易日:清單讀 lib 寫的 userdata/.tw_closed.json(11-27 起四�
   return a === true && b === false; })());
 ok("M5:readSet 不再把認不得的 freq 換成 none(保留原值、照每天判、記一行 log)", by("ud_monthly1").freq === "monthly" && by("ud_monthly1").stale === true && logs.some((x) => x.includes("ud_monthly1")));
 ok("腳本資料:list 帶 kind 與狀態(blocked 一次 → 失敗,網域拿得到)", by("ud_script01").kind === "script" && by("ud_script01").sc.state === "fail" && by("ud_script01").sc.why === "blocked" && by("ud_script01").sc.host === "other.example.net");
+ok("0.1.71 scriptKeys:收集腳本 job.json 的金鑰名配資料名(資料頁金鑰區「用到它的」);沒有金鑰的不列", (() => {
+  writeSet("ud_keyed001", { freq: "tdays", kind: "script", name: "FinMind 外資" }, ["2026-12-03"], { ...JOB, keys: { DATA_FINMIND_KEY: ["www.taifex.com.tw"] } }, [{ started_at: 1, status: "ok" }]);
+  const k = ud.scriptKeys(); fs.rmSync(path.join(WS, "userdata", "ud_keyed001"), { recursive: true });
+  return JSON.stringify(k) === JSON.stringify([{ id: "ud_keyed001", label: "FinMind 外資", keys: ["DATA_FINMIND_KEY"] }]); })());
+ok("0.1.71 status:runs.jsonl 最後一筆只差金鑰、這台還沒有 → 詳情 why nokey;keyNames 有了 → 不講", (() => {
+  writeSet("ud_keyed002", { freq: "tdays", kind: "script", name: "缺金鑰" }, ["2026-12-03"], { ...JOB, keys: { DATA_FINMIND_KEY: ["www.taifex.com.tw"] } }, [{ started_at: 1, status: "ok" }, { started_at: 2, status: "failed", missing_keys: ["DATA_FINMIND_KEY"] }]);
+  const a = C.createCollect({ ws: WS, python: "/x", now: () => NOW, keyNames: () => [] }).status("ud_keyed002", false);
+  const b = C.createCollect({ ws: WS, python: "/x", now: () => NOW, keyNames: () => ["DATA_FINMIND_KEY"] }).status("ud_keyed002", false);
+  fs.rmSync(path.join(WS, "userdata", "ud_keyed002"), { recursive: true });
+  return a.why === "nokey" && a.missing.join() === "DATA_FINMIND_KEY" && a.keys[0].hosts.join() === "www.taifex.com.tw" && b.state === "ok"; })());
 ok("暫停的:狀態 paused、下次 null", by("ud_script02").sc.state === "paused" && by("ud_script02").sc.next === null);
 ok("B8 詳情「下次」由外殼用 cron 算(週四 17:00 → 週五 15:00)", (() => { const st = col.status("ud_script01", false); return st.next === TPE("2026-12-04T15:00:00") && st.recent.join() === "ok,bad"; })());
 ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊", (() => { const s = ud.stale(null); const a = s.find((x) => x.id === "ud_script01"); return a && a.kind === "script" && a.failed === true; })());

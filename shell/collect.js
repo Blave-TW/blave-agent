@@ -98,17 +98,21 @@ function cleanRuns(text) {
     if (!r || typeof r !== "object" || !STATUSES.includes(r.status) || !Number.isInteger(r.started_at)) continue;
     out.push({ started_at: r.started_at, finished_at: Number.isInteger(r.finished_at) ? r.finished_at : r.started_at, status: r.status,
       trigger: TRIGGERS.includes(r.trigger) ? r.trigger : "sched", rows: Number.isInteger(r.rows) ? r.rows : 0,
-      added: Number.isInteger(r.added) ? r.added : 0, err: typeof r.err === "string" ? r.err.slice(0, 200) : "" });
+      added: Number.isInteger(r.added) ? r.added : 0, err: typeof r.err === "string" ? r.err.slice(0, 200) : "",
+      ...(Array.isArray(r.missing_keys) ? { missing_keys: r.missing_keys.filter((k) => typeof k === "string" && KEY_SHAPE.test(k)).slice(0, 8) } : {}) });
   }
   return out;
 }
 const HOST_RE = /\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})\b/;
-/* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、failed／timeout 連續 3 次、empty 一次 → 失敗;
-   過期 → stale;暫停 → paused;其他 → ok。stale 由呼叫端照 meta.freq 算好交進來 */
-function scState(runs, enabled, stale) {
+/* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、只因缺金鑰失敗一次(nokey;0.1.71)、
+   failed／timeout 連續 3 次、empty 一次 → 失敗;過期 → stale;暫停 → paused;其他 → ok。stale 由呼叫端照 meta.freq 算好交進來。
+   has(名稱) = 這台電腦現在有沒有那把(.env 的變數名);缺的那把已經補上就不再講缺金鑰,照其他規則判 */
+function scState(runs, enabled, stale, has) {
   const last = runs[runs.length - 1];
   if (last && (last.status === "changed" || last.status === "gate")) return { state: "fail", why: last.status };
   if (last && last.status === "blocked") { const m = HOST_RE.exec(last.err); return { state: "fail", why: "blocked", host: m ? m[1] : null }; }
+  const missing = last && (last.status === "failed" || last.status === "timeout") && Array.isArray(last.missing_keys) ? last.missing_keys.filter((k) => !(has && has(k))) : [];
+  if (missing.length) return { state: "fail", why: "nokey", missing };
   const tail = runs.slice(-3);
   if (tail.length === 3 && tail.every((r) => r.status === "failed" || r.status === "timeout")) return { state: "fail", why: "fail" };
   if (last && last.status === "empty") return { state: "fail", why: "empty" };
@@ -147,7 +151,8 @@ function keyGroups(missingKeys, missingHosts) {
 }
 /* ── 純邏輯到此 ── */
 
-/* opts:{ ws, python, now?, spawnFn?, kill?, stateDir? } */
+/* opts:{ ws, python, now?, spawnFn?, kill?, stateDir?, keyNames?() → [DATA_…] | null }。keyNames = 這台電腦 .env 現有的金鑰變數名(datasrc.js),
+   只拿來判詳情「缺金鑰」那句還成不成立 */
 function createCollect(opts) {
   const now = opts.now || (() => Date.now());
   const sp = opts.spawnFn || spawn;
@@ -201,7 +206,8 @@ function createCollect(opts) {
   function status(id, stale) {
     const j = job(id), runs = readRuns(id);
     if (!j) return { broken: true, state: "fail", why: "changed", runs: [] };
-    const st = scState(runs, j.enabled, stale);
+    let have = null; try { have = opts.keyNames ? opts.keyNames() : null; } catch (_) { have = null; }
+    const st = scState(runs, j.enabled, stale, Array.isArray(have) ? (k) => have.includes(k) : null);
     const okRun = [...runs].reverse().find((r) => r.status === "ok");
     return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, tw: j.tw, what: j.what, domains: j.domains, keys: j.keys,
       lastOk: okRun ? okRun.finished_at : null, next: j.enabled ? cronNext(j.cron, now()) : null,

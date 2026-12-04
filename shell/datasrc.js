@@ -1,4 +1,4 @@
-// Blave 電腦版 — 自帶資料來源(BYO Data)的金鑰(主行程用)。設定 › 資料來源 那一頁的後半。
+// Blave 電腦版 — 自帶資料來源(BYO Data)的金鑰(主行程用)。資料頁金鑰區與加金鑰框的後半(0.1.71 從 設定 › 資料來源 搬過來)。
 // 設計:blave-canon output/designer/mockup-desktop-telemetry-and-datasrc-2026-09.html 的 B;字串 src.*。
 //
 // 為什麼長這樣:
@@ -136,10 +136,22 @@ function stratUses(s) {
   }
   return out;
 }
+// 收集腳本用到的來源 → 欄位(job.json 的 keys 是 DATA_<來源>_<欄位> 的名字;判準同 stratUses)
+function scriptUses(s) {
+  const out = new Map();
+  for (const k of Array.isArray(s && s.keys) ? s.keys : []) {
+    const m = typeof k === "string" ? /^DATA_([A-Z0-9]{1,24})_([A-Z][A-Z0-9_]{0,31})$/.exec(k) : null;
+    if (!m || checkName(m[1]) || checkField(m[1], m[2])) continue;
+    if (!out.has(m[1])) out.set(m[1], new Set());
+    out.get(m[1]).add(m[2]);
+  }
+  return out;
+}
 // 策略用到、清單裡沒有的來源(只比來源,不比欄位)。have = list() 的來源名
 const missingOf = (used, have) => (Array.isArray(used) ? used : []).filter((n) => !have.includes(n));
 
-/* opts:{ envFile, lock() → Promise<release>, strategies?() → [{ name, displayName, file, dir? }], trading?() → { live, amounts }, now? } */
+/* opts:{ envFile, lock() → Promise<release>, strategies?() → [{ name, displayName, file, dir? }], scripts?() → [{ label, keys: [DATA_…] }],
+         trading?() → { live, amounts }, now? }。scripts = 資料頁的收集腳本(job.json 的 keys;label 是資料名),只用在「用到它的」與缺金鑰列 */
 function createDataSrc(opts) {
   const now = opts.now || (() => Math.floor(Date.now() / 1000));
   const read = () => { try { return fs.readFileSync(opts.envFile, "utf8"); } catch (e) { if (e.code === "ENOENT") return ""; throw e; } };
@@ -179,6 +191,39 @@ function createDataSrc(opts) {
     try { const t = opts.trading && opts.trading(); if (!t || !t.live) return null; if (t.cfgNull) return UNREAD; return t.amounts && typeof t.amounts === "object" ? t.amounts : {}; }
     catch (_) { return null; }
   }
+  /* 一把的輸入 → { name, merge, isNew, want: Map<欄位, 值或 null> } 或 { error, field }。在拿鎖之前驗完,值的字元規則見 cleanValue */
+  function checkInput(input) {
+    const name = input && input.name, merge = !!(input && input.merge), isNew = !!(input && input.isNew), fields = input && input.fields;
+    const bad = checkName(name); if (bad) return { error: bad };
+    if (!Array.isArray(fields) || !fields.length || fields.length > MAX_FIELDS) return { error: "BAD_ARGS" };
+    const want = new Map();
+    for (const f of fields) {
+      if (!f || typeof f !== "object") return { error: "BAD_ARGS" };
+      const fe = checkField(name, f.name); if (fe) return { error: fe, field: typeof f.name === "string" ? f.name.slice(0, 32) : "" };
+      if (want.has(f.name)) return { error: "FIELD_DUP", field: f.name };
+      const v = f.value == null ? null : cleanValue(f.value);
+      if (f.value != null && v == null) return { error: "BAD_VALUE", field: f.name };
+      want.set(f.name, v);
+    }
+    return { name, merge, isNew, want };
+  }
+  /* 在鎖裡改 doc。value null = 留著已存的那個(那個欄位要真的存在);沒列到的舊欄位 = 拿掉,merge 則照留。
+     merge(收集腳本、策略頁、送上雲端的加金鑰框;稽核 P3-g):不分新舊,在拿到 .env 鎖的同一步合併——沒有就建,有就照留原本的欄位、
+     只設這次給的。畫面不必先讀清單,讀與寫之間別處加的欄位不會被拿掉 */
+  function applyOne(doc, { name, merge, isNew, want }) {
+    const have = doc.sources.get(name);
+    if (!merge && isNew && have) return "NAME_DUP";
+    if (!merge && !isNew && !have) return "NOT_FOUND";
+    if (!have && doc.sources.size >= MAX_SOURCES) return "TOO_MANY";
+    const next = new Map();
+    if (merge && have) for (const [f, line] of have.fields) if (!want.has(f)) next.set(f, line);
+    for (const [f, v] of want) {
+      if (v == null) { if (!have || !have.fields.has(f)) return "BAD_VALUE"; next.set(f, have.fields.get(f)); }
+      else next.set(f, `${envName(name, f)}='${v}'`);
+    }
+    doc.sources.set(name, { added: have ? have.added : now(), fields: next });
+    return null;
+  }
   // 正在下單、而且有投入金額的策略用到它 → 不給刪(刪了它下一輪就抓不到資料)
   function blockers(name) {
     const amounts = tradingNow(); if (!amounts || amounts === UNREAD) return [];
@@ -191,53 +236,46 @@ function createDataSrc(opts) {
     list() {
       let doc; try { doc = parse(read()); } catch (_) { return { ok: false, error: "READ_FAILED", sources: [], missing: [] }; }
       const names = [...doc.sources.keys()].slice(0, MAX_SOURCES), use = usage(names);
-      const sources = names.map((n) => ({ name: n, fields: [...doc.sources.get(n).fields.keys()], added: doc.sources.get(n).added || null, usedBy: use.get(n).map((s) => s.label) }));
+      let scripts = []; try { scripts = (opts.scripts && opts.scripts()) || []; } catch (_) { /* 讀不到就當沒有腳本用到 */ }
+      const scUses = scripts.map((s) => ({ label: String((s && s.label) || "").slice(0, 80), uses: scriptUses(s) })).filter((s) => s.label);
+      const sources = names.map((n) => ({ name: n, fields: [...doc.sources.get(n).fields.keys()], added: doc.sources.get(n).added || null,
+        usedBy: use.get(n).map((s) => s.label).concat(scUses.filter((s) => s.uses.has(n)).map((s) => s.label)) }));
       const miss = new Map();
       let strategies = []; try { strategies = (opts.strategies && opts.strategies()) || []; } catch (_) { /* 讀不到就當沒有人用 */ }
-      for (const s of strategies) {
-        for (const [n, fields] of stratUses(s)) {
+      const addMiss = (label, used) => {
+        for (const [n, fields] of used) {
           if (names.includes(n)) continue;
           if (!miss.has(n)) miss.set(n, { name: n, usedBy: [], fields: new Set() });
-          const m = miss.get(n); m.usedBy.push(String(s.displayName || s.name).slice(0, 80)); fields.forEach((f) => m.fields.add(f));
+          const m = miss.get(n); m.usedBy.push(label); fields.forEach((f) => m.fields.add(f));
         }
-      }
+      };
+      for (const s of strategies) addMiss(String(s.displayName || s.name).slice(0, 80), stratUses(s));
+      for (const s of scUses) addMiss(s.label, s.uses);
       const missing = [...miss.values()].sort((a, b) => (a.name < b.name ? -1 : 1)).slice(0, MAX_SOURCES)
         .map((m) => ({ name: m.name, usedBy: m.usedBy, fields: [...m.fields].sort().slice(0, MAX_FIELDS) }));
       return { ok: true, sources, missing };
     },
     // 策略頁(main.js loadStrategy)用:清單上的來源名,同 list() 的 sources,但不掃策略檔
     names() { try { return [...parse(read()).sources.keys()].slice(0, MAX_SOURCES); } catch (_) { return null; } },
-    /* 新增或修改。fields:[{ name, value }];value 是字串 = 寫入 / 取代,null = 留著已存的那個(只有修改時、而且那個欄位真的存在才行)。
-       沒列到的舊欄位 = 拿掉。isNew 時名稱不可已存在;修改時必須已存在。 */
-    /* merge(收集腳本的加金鑰框;稽核 P3-g):不分新舊,在拿到 .env 鎖的同一步裡合併——沒有就建,有就照留原本的欄位、
-       只設這次給的。畫面不必先讀清單,讀與寫之間別處加的欄位不會被拿掉 */
-    save(input) {
-      const name = input && input.name, merge = !!(input && input.merge), isNew = !!(input && input.isNew), fields = input && input.fields;
-      const bad = checkName(name); if (bad) return Promise.resolve({ ok: false, error: bad });
-      if (!Array.isArray(fields) || !fields.length || fields.length > MAX_FIELDS) return Promise.resolve({ ok: false, error: "BAD_ARGS" });
-      const want = new Map();
-      for (const f of fields) {
-        if (!f || typeof f !== "object") return Promise.resolve({ ok: false, error: "BAD_ARGS" });
-        const fe = checkField(name, f.name); if (fe) return Promise.resolve({ ok: false, error: fe, field: typeof f.name === "string" ? f.name.slice(0, 32) : "" });
-        if (want.has(f.name)) return Promise.resolve({ ok: false, error: "FIELD_DUP", field: f.name });
-        const v = f.value == null ? null : cleanValue(f.value);
-        if (f.value != null && v == null) return Promise.resolve({ ok: false, error: "BAD_VALUE", field: f.name });
-        want.set(f.name, v);
+    // 收集腳本詳情判「缺金鑰」用(collect.js):這台電腦有的變數名 DATA_<來源>_<欄位>,沒有值;讀不到回 null
+    keyNames() { try { const out = []; for (const [n, s] of parse(read()).sources) for (const f of s.fields.keys()) out.push(envName(n, f)); return out; } catch (_) { return null; } },
+    /* 新增或修改一把。fields:[{ name, value }];value 是字串 = 寫入 / 取代,null = 留著已存的那個。isNew 時名稱不可已存在;
+       修改時必須已存在;merge 見 applyOne */
+    save(input) { return this.saveMany([input]).then((r) => { if (!r.ok) delete r.name; return r; }); },
+    /* 好幾把一次存(加金鑰框缺兩把以上;設計 data-keys-in-data-page §3):在同一次 mutate 裡寫完(拿一次 .env.lock),
+       任何一把不行就整批不寫——一半存進去的話,策略頁那一格的字跟框的結果會對不上。錯誤多帶 name = 卡住的那一把 */
+    saveMany(inputs) {
+      if (!Array.isArray(inputs) || !inputs.length || inputs.length > MAX_SOURCES) return Promise.resolve({ ok: false, error: "BAD_ARGS" });
+      const all = [];
+      for (const input of inputs) {
+        const v = checkInput(input);
+        if (v.error) return Promise.resolve({ ok: false, ...v, name: input && typeof input.name === "string" ? input.name.slice(0, 24) : "" });
+        if (all.some((x) => x.name === v.name)) return Promise.resolve({ ok: false, error: "BAD_ARGS" });
+        all.push(v);
       }
-      return mutate((doc) => {
-        const have = doc.sources.get(name);
-        if (!merge && isNew && have) return "NAME_DUP";
-        if (!merge && !isNew && !have) return "NOT_FOUND";
-        if (!have && doc.sources.size >= MAX_SOURCES) return "TOO_MANY";
-        const next = new Map();
-        if (merge && have) for (const [f, line] of have.fields) if (!want.has(f)) next.set(f, line);
-        for (const [f, v] of want) {
-          if (v == null) { if (!have || !have.fields.has(f)) return "BAD_VALUE"; next.set(f, have.fields.get(f)); }
-          else next.set(f, `${envName(name, f)}='${v}'`);
-        }
-        doc.sources.set(name, { added: have ? have.added : now(), fields: next });
-        return null;
-      });
+      let stuck = null;
+      return mutate((doc) => { for (const v of all) { const e = applyOne(doc, v); if (e) { stuck = v.name; return e; } } return null; })
+        .then((r) => (r.ok || !stuck ? r : { ...r, name: stuck }));
     },
     blockers: (name) => (checkName(name) ? [] : blockers(name)),
     remove(name) {
@@ -251,4 +289,4 @@ function createDataSrc(opts) {
   };
 }
 
-module.exports = { createDataSrc, missingOf, stratUses, pyLock, parse, render, checkName, checkField, cleanValue, envName, venueShaped, BEGIN, END, MAX_FIELDS, MAX_SOURCES, VALUE_MAX };
+module.exports = { createDataSrc, missingOf, stratUses, scriptUses, pyLock, parse, render, checkName, checkField, cleanValue, envName, venueShaped, BEGIN, END, MAX_FIELDS, MAX_SOURCES, VALUE_MAX };
