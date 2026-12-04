@@ -80,7 +80,7 @@ const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d ==
     const merged = T.trEvMerge([m1, m2, m3]), rep = merged.find((x) => x.payload.strategy === "a"), g = T.trEvGateEv(merged, true);
     ok("8 合併過:整組有一筆沒資料權限 → 那一列(複本、最近一次是 KeyError)接鈕;整組都沒有的那列不接",
       merged.length === 2 && rep.count === 2 && rep !== m2 && g === rep && T.trEvGateEv(T.trEvMerge([m2, m3]), true) === null, merged); }
-  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角、從合併後的列算(合併的列是複本)", /const machineEvs = trEvMerge\(r\.events\), failLatest = \{\};/.test(trade) && /const gateEv = trEvGateEv\(machineEvs, TR\.env === "local"\);/.test(trade) && /if \(ev === gateEv\) trEvDataGate\(body\);/.test(trade));
+  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角、從合併後的列算(合併的列是複本);一列最多一顆鈕(查原因優先)、已恢復不出", /const machineEvs = trEvMerge\(r\.events\), failLatest = \{\};/.test(trade) && /const gateEv = trEvGateEv\(machineEvs, TR\.env === "local"\);/.test(trade) && /if \(txt\.ask\) trEvFailAskBtn\(body, ev, evd, txt\[6\]\);\n\s*else if \(ev === gateEv && !txt\.recovered\) trEvDataGate\(body\);/.test(trade));
   const body = () => { const b = { kids: [], append(...a) { this.kids.push(...a); } }; return b; };
   const el = (tag, cls, text) => ({ tag, cls, textContent: text, dataset: {}, h: null, addEventListener(_, f) { this.h = f; } });
   let clicked = 0;

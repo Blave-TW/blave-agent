@@ -27,7 +27,7 @@ const EXEMPT = [
   [/^priv\.(collect|c)\./, "隱私設定逐項揭露蒐集了什麼,刪字等於少揭露"],
   [/^(pv\.[df]|cf\.m)\./, "付款牆與方案確認框的扣款條件(金額、何時扣、不退款),誠實句要講全"],
   [/(^|\.)msg(?!\w*(Label|Title)$)/, "送給 agent 的提示詞(*.msg*,不含畫面上的 Label/Title),讀者是模型不是用戶"],
-  [/^cap\.ho\.prompt|^tr\.err\.askPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗請 agent 查)"],
+  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
   [/^rpt\.new\.tpl\./, "新報告範本,填進描述欄後送給 agent 的提示詞"],
 ];
 

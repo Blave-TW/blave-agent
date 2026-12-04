@@ -19,7 +19,7 @@ const CANON = ".claude/docs/design-system/copy.md › 介面標點（繁中）�
 const EXEMPT = [
   [/^pdf\.disc/, "匯出 PDF 的法遵免責聲明"],
   [/(^|\.)msg(?!\w*(Label|Title)$)/, "送給 agent 的提示詞(*.msg*,不含畫面上的 Label/Title)"],
-  [/^cap\.ho\.prompt|^tr\.err\.askPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗請 agent 查)"],
+  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
   [/^rpt\.new\.tpl\./, "新報告範本,填進描述欄後送給 agent"],
 ];
 

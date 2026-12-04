@@ -3047,25 +3047,42 @@ msgstr "this strategy may not run at all until it is fixed"
 msgid "tr.ov.evStrategyFailed"
 msgstr "Strategy crashed"
 
+# 0.1.70 起畫面不再用這句(SPEC-0170-event-merge §2);留著只為 check_web_desktop_parity 跟網頁逐字比,網頁同一輪換字時兩邊一起刪
 msgid "tr.ov.evStrategyFailedNote"
 msgstr "the schedule keeps firing, but this run produced no signal"
 
-# strategy_failed 的錯誤是 DataAccessError(外殼沒給 Blave 資料 key)時的說明,取代上一句(trade.js trStrategyFailedNoteKey)
+# strategy_failed 只發生一次、錯誤是 DataAccessError(外殼沒給 Blave 資料 key)時的說明(trade.js trStrategyFailedNoteKey;併過的列用 ReasonNoData)
 msgid "tr.ov.evStrategyFailedNoData"
-msgstr "no Blave data access, so this run was skipped"
+msgstr "no Blave data access"
 
-# 同一支策略一天內的失敗併成一列(trade.js trEvMerge / trEvFailRow):{first}{last} 是 HH:MM,{reason} 是下面三句之一或例外那行原文
+# 策略執行失敗那列的說明(trade.js trEvFailReason / trEvFailRow;SPEC-0170-event-merge §2):只發生一次只寫原因,併過的寫「{first} 起，{reason}」;{first} 是 HH:MM,{reason} 是下面四句之一(例外原文不上列)
 msgid "tr.ov.evStrategyFailedSpan"
-msgstr "first at {first}, last at {last}; latest error: {reason}"
+msgstr "since {first}: {reason}"
 
 msgid "tr.ov.evStrategyFailedReasonNoData"
 msgstr "no Blave data access"
 
 msgid "tr.ov.evStrategyFailedReasonTransient"
-msgstr "the data source did not answer; retrying next run"
+msgstr "the data source didn’t respond; it will retry"
 
 msgid "tr.ov.evStrategyFailedReasonNone"
 msgstr "no error message recorded"
+
+msgid "tr.ov.evStrategyFailedReasonCode"
+msgstr "error in the strategy code"
+
+# 〔請 agent 查原因〕填進輸入框的那句(trade.js trEvFailAsk;不送出):{err} 是遮過的錯誤輸出最後 200 字,遮不到寫「沒有留下錯誤訊息」;只失敗一次用 Once
+msgid "tr.ov.evFailAskPrompt"
+msgstr "“{name}” failed {n} times; latest error: {err}. Find the cause, fix it and rerun the backtest. Don’t place any orders yet."
+
+msgid "tr.ov.evFailAskPromptOnce"
+msgstr "“{name}” failed; error: {err}. Find the cause, fix it and rerun the backtest. Don’t place any orders yet."
+
+msgid "tr.ov.evFailAskPromptCloud"
+msgstr "“{name}” on the cloud machine failed {n} times; latest error: {err}. Use the blave tools to find the cause, fix it and rerun the backtest. Don’t place any orders yet."
+
+msgid "tr.ov.evFailAskPromptCloudOnce"
+msgstr "“{name}” on the cloud machine failed; error: {err}. Use the blave tools to find the cause, fix it and rerun the backtest. Don’t place any orders yet."
 
 msgid "tr.ov.evRecovered"
 msgstr "recovered"

@@ -5988,7 +5988,7 @@ function trPaintOver() {
   if (!TR.ov.curve || (TR.ov.at || 0) < Date.now() - 60000) { TR.ov.at = Date.now(); trLoadCurve(); }
   // 還沒選策略／金額全 0(spec-autotrade-empty §3):權益曲線、事件沒有資料時整區不畫,不印空狀態句——頁首那一句是這一頁唯一的導引
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
-  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, TR.ov.redactGen];
+  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states];
   if (!trShould("over", box, data)) return;
   box.textContent = "";
   box.appendChild(trOvStats());
@@ -6352,44 +6352,58 @@ function trEvMerge(events) {
   }
   return out;
 }
-/* 例外原文上畫面之前先過主行程的遮蔽(shell/redact.js,同 app.js 回合失敗卡的 redactText):結果照原文快取,
-   等結果時回 undefined,回來後 TR.ov.redactGen 加一(總覽的重畫簽章帶它)再重畫一次。遮不到(舊 preload、主行程出錯)、整則被排除、遮完還帶遮罩記號 → null */
+/* 例外原文進〔請 agent 查原因〕的提示詞之前先過主行程的遮蔽(shell/redact.js,同 app.js 回合失敗卡的 redactText),照原文快取。
+   遮不到(舊 preload、主行程出錯)、整則被排除、遮完還帶遮罩記號 → null */
 const TR_EV_REDACT = new Map();
-function trEvRedacted(raw) {
+async function trEvRedacted(raw) {
   if (TR_EV_REDACT.has(raw)) return TR_EV_REDACT.get(raw);
   const B = typeof window !== "undefined" && window.blave && typeof window.blave.redactText === "function" ? window.blave : null;
+  let v = null;
+  try { v = B ? await B.redactText(raw) : null; } catch (_) { v = null; }
+  const safe = typeof v === "string" && v.trim() && !/⟦R/.test(v) ? v : null;
   if (TR_EV_REDACT.size > 200) TR_EV_REDACT.clear();
-  if (!B) { TR_EV_REDACT.set(raw, null); return null; }
-  TR_EV_REDACT.set(raw, undefined);
-  const done = (v) => {
-    TR_EV_REDACT.set(raw, typeof v === "string" && v.trim() && !/⟦R/.test(v) ? v : null);
-    if (typeof TR !== "undefined" && TR && TR.ov) TR.ov.redactGen = (TR.ov.redactGen || 0) + 1;
-    if (typeof trPaintOver === "function") trPaintOver();
-  };
-  Promise.resolve().then(() => B.redactText(raw)).then(done, () => done(null));
-  return undefined;
+  TR_EV_REDACT.set(raw, safe);
+  return safe;
 }
-/* 併過的「策略執行失敗」那列的原因:資料源這輪沒回應(transient,原文會帶上游名稱)與沒有資料權限各一句固定字;
-   其餘取遮過的 error(輸出尾段)最後一行,通常是例外那行;遮蔽還沒回來寫「…」 */
+/* 「策略執行失敗」的原因(SPEC-0170-event-merge §2):例外原文不上列。資料源這輪沒回應(transient)、沒有資料權限、
+   有錯誤輸出 → 程式出錯、沒有錯誤輸出,四句固定字 */
+const trEvFailCode = (d) => typeof d.error === "string" && !!d.error.trim();
 function trEvFailReason(d) {
   if (d.transient === true) return t("tr.ov.evStrategyFailedReasonTransient");
   if (trStrategyFailedNoteKey(d) === "tr.ov.evStrategyFailedNoData") return t("tr.ov.evStrategyFailedReasonNoData");
-  const raw = typeof d.error === "string" ? d.error : "", safe = raw.trim() ? trEvRedacted(raw) : null;
-  if (safe === undefined) return "…";
-  const lines = (safe || "").split("\n").map((x) => x.trim()).filter(Boolean);
-  return lines.length ? Array.from(lines[lines.length - 1]).slice(0, 120).join("") : t("tr.ov.evStrategyFailedReasonNone");
+  return t(trEvFailCode(d) ? "tr.ov.evStrategyFailedReasonCode" : "tr.ov.evStrategyFailedReasonNone");
 }
-/* 「策略執行失敗」那列:併過的(count ≥ 2,本機 trEvMerge 或 api)說明改寫第一次、最後一次與最近一次的原因;
-   這支策略最新的那一列(latest = 各策略最近一次失敗的 ms,trOvEvents 算),之後 state.json 又寫過
-   (live tick 成功才寫,report.states[].updated_at)→ 策略段後面標已恢復 */
+/* 「策略執行失敗」那列:併過的(count ≥ 2,本機 trEvMerge 或 api)說明改成「{first} 起，{原因}」(列首時間就是最後一次)。
+   這支策略最新的那一列(latest = 各策略最近一次失敗的 ms,trOvEvents 算),之後 state.json 又寫過(live tick 成功才寫,
+   report.states[].updated_at)→ 標已恢復、標題退一般字(蓋過 api 的級別)、不出鈕(recovered)。
+   沒恢復、原因是程式出錯或沒有留下錯誤訊息 → 接〔請 agent 查原因〕(ask);資料源沒回應會自己好、沒有資料權限接的是資料閘門那顆 */
 function trEvFailRow(ev, d, txt, r, latest) {
   if (!txt || ev.type !== "strategy_failed") return txt;
   const o = txt.slice(), lastMs = trMs(ev.ts), firstMs = typeof ev.first_ts === "number" && isFinite(ev.first_ts) ? ev.first_ts * 1000 : null;
   if (typeof ev.count === "number" && ev.count >= 2 && lastMs != null && firstMs != null)
-    o[1] = t("tr.ov.evStrategyFailedSpan", { first: trHM(firstMs), last: trHM(lastMs), reason: trEvFailReason(d) });
+    o[1] = t("tr.ov.evStrategyFailedSpan", { first: trHM(firstMs), reason: trEvFailReason(d) });
   const st = r && r.states && typeof d.strategy === "string" ? r.states[d.strategy] : null;
-  if (st && typeof st.updated_at === "number" && lastMs != null && latest && latest[d.strategy] === lastMs && st.updated_at * 1000 > lastMs) o[5] = t("tr.ov.evRecovered");
+  o.recovered = !!(st && typeof st.updated_at === "number" && lastMs != null && latest && latest[d.strategy] === lastMs && st.updated_at * 1000 > lastMs);
+  if (o.recovered) { o[2] = 3; o[5] = t("tr.ov.evRecovered"); }
+  o.ask = !o.recovered && d.transient !== true && trStrategyFailedNoteKey(d) !== "tr.ov.evStrategyFailedNoData";
   return o;
+}
+/* 〔請 agent 查原因〕(同 trErrAsk):提示詞填進聊天輸入框、展開聊天欄、焦點進去,不送出。{err} = 遮過的錯誤輸出最後 200 字,
+   遮不到或沒有輸出寫「沒有留下錯誤訊息」;只失敗一次用不帶次數那句 */
+function trEvFailAskBtn(body, ev, d, strat) {
+  const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "evfailask";
+  b.addEventListener("click", async () => {
+    const raw = trEvFailCode(d) ? d.error : "", safe = raw ? await trEvRedacted(raw) : null;
+    const err = safe ? safe.trim().slice(-200) : t("tr.ov.evStrategyFailedReasonNone"), n = typeof ev.count === "number" && ev.count >= 2 ? Math.floor(ev.count) : 1;
+    const key = "tr.ov.evFailAskPrompt" + (TR.env === "cloud" ? "Cloud" : "") + (n >= 2 ? "" : "Once");
+    const text = t(key, { name: strat ? strat.text : String(d.strategy || ""), n, err }), ta = $("ta");
+    if (!ta) return;
+    if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
+    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
+    autosize(); ta.focus();
+    trackFeature("ev_fail_ask");
+  });
+  body.append(" ", b);
 }
 /* 那一列句子後面同一行接一顆文字鈕,照**現在**的帳號狀態出(事件沒帶出事當下的原因):表跟資料卡同一張(app.js dataGateAction)。拿得到資料、啟動中、查不到 → 不出 */
 function trEvDataGate(body) {
@@ -6508,7 +6522,7 @@ function trEventText(type, d, strat) {
   if (type === "execution_stuck") return d.kind === "abandoned" ? out(t("tr.ov.evExecAbandoned"), t("tr.ov.evExecAbandonedNote"))
     : out(t(d.kind === "overdue" ? "tr.ov.evExecOverdue" : "tr.ov.evExecStuck"), t("tr.ov.evExecStuckNote"));
   if (type === "scheduler_error") return outS(t("tr.ov.evSchedErr"), t("tr.ov.evSchedErrNote"));
-  if (type === "strategy_failed") return outS(t("tr.ov.evStrategyFailed"), t(trStrategyFailedNoteKey(d)));
+  if (type === "strategy_failed") return outS(t("tr.ov.evStrategyFailed"), trStrategyFailedNoteKey(d) === "tr.ov.evStrategyFailedNoData" ? t("tr.ov.evStrategyFailedNoData") : trEvFailReason(d));
   // 主機重開、對帳那支程式停著:標題已暫停,說明講「什麼單都不下」——跟 HALT 那列(平倉停損照常)並排時要分得出來;顏色跟 trigger
   if (type === "machine_restart_stopped") return out(t("tr.ov.evRestartStopped"));
   if (type === "machine_restart_stop_failed") return out(t("tr.ov.evRestartStopFailed"), t("tr.ov.evRestartStopFailedNote"));
@@ -6657,7 +6671,7 @@ function trOvEvents(r, z) {
     const d = ev.data && typeof ev.data === "object" ? ev.data : ev;   // 平台格式的欄位在 data;這台電腦那一份直接放最外層
     if (ev.type === "halt" && hangDup(d.source, ev.ts * 1000)) { lastRun = "halt"; return; }
     const venue = trVenueLabel(String(d.venue || ""), true);
-    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null;
+    let head = null, note = null, lv = 3, tip = null, code = null, tail = null, strat = null, pre = null, fx = null;
     // 誰按的看 source(鏡射平台的 _HALT_AUTO_SOURCES);這台電腦記的那一筆沒有 source = 人按的
     // halt 的字照 source(trEvLevel);顏色在 push 那裡讓 api 的 level 蓋過
     if (ev.type === "halt" && d.unexplained === true) { head = t("tr.ov.evHaltUnexplained"); lv = 1; code = trUnxSym(d) || null; note = t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(d) }); tip = typeof d.reason === "string" && d.reason ? d.reason : null; unxSeen.add(String(d.park_id || "")); }
@@ -6669,9 +6683,9 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r, failLatest); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
-    push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre));
+    push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && fx.recovered ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); });
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at);
@@ -6730,7 +6744,11 @@ function trOvEvents(r, z) {
     const evd = trEvPayload(ev);
     const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r, failLatest);
     if (!txt) return;
-    push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]); if (ev === gateEv) trEvDataGate(body); });
+    push(trMs(ev.ts), (body) => {
+      trEvBody(body, txt[0], txt[1], txt.recovered ? txt[2] : trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]);
+      if (txt.ask) trEvFailAskBtn(body, ev, evd, txt[6]);
+      else if (ev === gateEv && !txt.recovered) trEvDataGate(body);
+    });
   });
   /* 讀不到就說讀不到:絕不可以把「這一輪沒讀到」畫成「這段期間沒有事件」(同權益曲線的先例——讀不到就不畫,不斷言)。
      報告裡的那幾種(下單、現在的 HALT、下單失敗)是另一個來源,讀得到就照列,所以這一句是加在清單上面、不取代清單。 */

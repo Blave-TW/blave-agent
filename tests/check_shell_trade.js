@@ -1308,12 +1308,14 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\)/.test(src)
       && /if \(halt\.source === "hang_watch"\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltHangNote"\)\)\);/.test(src)
       && /if \(H && rk !== "machine" && !z && r\.halt && r\.halt\.source === "hang_watch"\) return t\("tr\.haltHangWatch"\);/.test(src));
-    ok("strategy_failed:error 含 DataAccessError(含模組前綴)→ 沒有資料權限那句;其他錯誤、沒有 error、非字串 → 原句",
+    ok("strategy_failed 說明只寫原因(SPEC-0170-event-merge §2;舊句「這一輪沒有產生訊號」不再出):DataAccessError(含模組前綴)→ 沒有資料權限(只一次的那句 evStrategyFailedNoData);transient → 資料源沒回應;有錯誤輸出 → 程式出錯(不印原文);沒有 error、非字串 → 沒有留下錯誤訊息",
       trEventText("strategy_failed", { error: "Traceback ...\nlib.data.DataAccessError: Blave data is not reachable" })[1] === "tr.ov.evStrategyFailedNoData"
       && trEventText("strategy_failed", { error: "fetch_data() raised while checking freshness: x\nDataAccessError: y" })[1] === "tr.ov.evStrategyFailedNoData"
-      && trEventText("strategy_failed", { error: "KeyError: 'close'" })[1] === "tr.ov.evStrategyFailedNote"
-      && trEventText("strategy_failed", { error: "MyDataAccessErrorish" })[1] === "tr.ov.evStrategyFailedNote"
-      && trEventText("strategy_failed", {})[1] === "tr.ov.evStrategyFailedNote" && trEventText("strategy_failed", { error: 42 })[1] === "tr.ov.evStrategyFailedNote");
+      && trEventText("strategy_failed", { error: "KeyError: 'close'" })[1] === "tr.ov.evStrategyFailedReasonCode"
+      && trEventText("strategy_failed", { error: "MyDataAccessErrorish" })[1] === "tr.ov.evStrategyFailedReasonCode"
+      && trEventText("strategy_failed", { error: "UsStockUnavailable: x", transient: true })[1] === "tr.ov.evStrategyFailedReasonTransient"
+      && trEventText("strategy_failed", {})[1] === "tr.ov.evStrategyFailedReasonNone" && trEventText("strategy_failed", { error: 42 })[1] === "tr.ov.evStrategyFailedReasonNone"
+      && trEventText("strategy_failed", { error: "  \n " })[1] === "tr.ov.evStrategyFailedReasonNone");
     ok("venue_mode_switched(Bitget 換帳戶類型、倉位全對上):P3 一般字、照 mode 選句、沒有註解;別家不畫",
       J(trEventText("venue_mode_switched", { venue: "bitget", mode: "uta" }).slice(0, 3)) === J(["tr.ov.evBitgetUta", null, 3])
       && trEventText("venue_mode_switched", { venue: "bitget", mode: "classic" })[0] === "tr.ov.evBitgetClassic"
@@ -2883,75 +2885,90 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const spans = (() => { try { return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); } finally { ctx.t = t0; } })();
         const nameSpan = spans.find((x) => x.text === "台指期籌碼"), codeSpan = spans.find((x) => x.text === "c_1m");
         ok("下單失敗那列的策略段:名稱一般字、讀不到名稱的寫代號 mono(trStratEl)", !!nameSpan && nameSpan.className === "" && !!codeSpan && codeSpan.className === "mono", J(spans.map((x) => [x.className, x.text]))); }
-      { // 留存 B2(retention-findings-2026-12-04):這台電腦的機器事件照 api _EVENTS_MERGE_BY 合併——型別＋台北日＋策略,只合併畫面
-        const paintR = (events, states) => { ctx.TR = { env: "local", st: { report: { events, states } }, list: [{ name: "a", displayName: "測試-0050" }], ov: { days: 7, ui: [], uiErr: false } };
-          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
-        // 例外原文先過主行程的遮蔽(main.js redact-text 那支 handler 的同一套:shell/redact.js,整則只剩遮罩記號回空字串);第一次畫是「…」,回來後重畫
-        const RD = require(path.join(__dirname, "..", "shell", "redact.js"));
-        ctx.window.blave = { redactText: (x) => { const o = RD.redact(String(x || ""), []); return Promise.resolve(o.split(RD.EXCLUDED).join("").split(RD.MASK).join("").trim() ? o : ""); } };
-        const flush = () => new Promise((res) => setTimeout(res, 0));
-        const paintA = async (events, states) => { paintR(events, states); await flush(); return paintR(events, states); };
+      { // 留存 B2(retention-findings-2026-12-04):這台電腦的機器事件照 api _EVENTS_MERGE_BY 合併——型別＋台北日＋策略,只合併畫面;字照 SPEC-0170-event-merge
+        const rowsN = (TRx) => { ctx.TR = TRx; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row"); };
+        const paintN = (events, states, env = "local") => rowsN({ env, st: { report: { events, states } }, list: [{ name: "a", displayName: "測試-0050" }], ov: { days: 7, ui: [], uiErr: false } });
+        const txt = (rows) => rows.map((x) => x.textContent), btnOf = (row) => flat(row).find((n) => n.tag === "button") || null;
+        const headCls = (row) => { const body = row.kids.find((k) => k.className === "body"); const h = body && body.kids[0]; return h ? h.className : null; };
         const day0 = Math.floor((d0 + 8 * 3600) / 86400) * 86400 - 8 * 3600;   // 今天台北 00:00
-        const fail = (sec, error, strategy = "a") => ({ ts: iso(sec), type: "strategy_failed", payload: { strategy, exit_code: 1, error } });
-        const KE = "Traceback (most recent call last):\n  File \"x.py\", line 2998\nKeyError: 'High'\n";
+        const fail = (sec, error, strategy = "a", extra = {}) => ({ ts: iso(sec), type: "strategy_failed", payload: Object.assign({ strategy, exit_code: 1, error }, extra) });
+        const KE = "Traceback (most recent call last):\n  File \"x.py\", line 2998\nKeyError: 'High'\n", ND = "lib.data.DataAccessError: Blave data is not reachable";
         const run = (from, n, error = KE) => Array.from({ length: n }, (_, i) => fail(from + i * 360, error));
         const yStart = day0 - 86400 + 3600, ev80 = run(yStart, 80), lastY = yStart + 79 * 360;
-        const one = await paintA(ev80, {});
         const hm = (sec) => { const d = new Date(sec * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
-        ok("留存 B2 80 筆同原因、同一個台北日 → 一列:×80、第一次與最後一次的時間、最近一次的原因(例外那行)",
-          one.length === 1 && /×80/.test(one[0]) && one[0].includes("tr.ov.evStrategyFailedSpan") && one[0].includes(hm(yStart)) && one[0].includes(hm(lastY))
-          && one[0].includes("KeyError: 'High'") && !one[0].includes("Traceback") && one[0].includes("測試-0050"));
-        const mid = ev80.slice(); mid.splice(40, 0, fail(yStart + 39 * 360 + 100, "lib.data.DataAccessError: Blave data is not reachable"));
-        const mixed = await paintA(mid, {});
-        ok("留存 B2 中間夾一筆不同原因:照 api 只看策略、照樣併成一列 ×81,原因寫最近一次那筆", mixed.length === 1 && /×81/.test(mixed[0]) && mixed[0].includes("KeyError: 'High'")
-          && !mixed[0].includes("tr.ov.evStrategyFailedReasonNoData"));
-        const lastNoData = paintR(ev80.concat([fail(lastY + 100, "lib.data.DataAccessError: Blave data is not reachable")]), {});
-        ok("留存 B2 最近一次是沒有資料權限:原因寫那句,不印例外原文", lastNoData.length === 1 && /×81/.test(lastNoData[0]) && lastNoData[0].includes("tr.ov.evStrategyFailedReasonNoData")
-          && !lastNoData[0].includes("KeyError") && !lastNoData[0].includes("DataAccessError:"));
-        const cross = paintR(run(day0 - 2 * 86400 + 3600, 30).concat(run(day0 - 86400 + 3600, 50)), {});
+        const span = (first, reason) => 'tr.ov.evStrategyFailedSpan|{"first":"' + first + '","reason":"' + reason + '"}';
+        const r80 = paintN(ev80, {}), t80 = txt(r80);
+        ok("留存 B2 80 筆同原因、同一個台北日 → 一列:×80、說明「{first} 起,程式出錯」(不寫最後一次、不印例外原文)、接〔請 agent 查原因〕",
+          r80.length === 1 && /×80/.test(t80[0]) && t80[0].includes(span(hm(yStart), "tr.ov.evStrategyFailedReasonCode")) && !/"last"/.test(t80[0])
+          && !t80[0].includes("KeyError") && !t80[0].includes("Traceback") && t80[0].includes("測試-0050") && !!btnOf(r80[0]) && btnOf(r80[0]).textContent === "tr.err.ask");
+        const mid = ev80.slice(); mid.splice(40, 0, fail(yStart + 39 * 360 + 100, ND));
+        const mixed = txt(paintN(mid, {}));
+        ok("留存 B2 中間夾一筆不同原因:照 api 只看策略、照樣併成一列 ×81,原因寫最近一次那筆", mixed.length === 1 && /×81/.test(mixed[0]) && mixed[0].includes(span(hm(yStart), "tr.ov.evStrategyFailedReasonCode")));
+        const rND = paintN(ev80.concat([fail(lastY + 100, ND)]), {});
+        ok("留存 B2 最近一次是沒有資料權限:原因寫那句、不接查原因鈕(那種接資料閘門的鈕)", rND.length === 1 && /×81/.test(rND[0].textContent)
+          && rND[0].textContent.includes("tr.ov.evStrategyFailedReasonNoData") && !btnOf(rND[0]));
+        const cross = txt(paintN(run(day0 - 2 * 86400 + 3600, 30).concat(run(day0 - 86400 + 3600, 50)), {}));
         ok("留存 B2 跨台北日 → 每天一列(×30、×50)", cross.length === 2 && cross.some((x) => /×30/.test(x)) && cross.some((x) => /×50/.test(x)));
-        const two = await paintA(run(yStart, 3).concat([fail(yStart + 10, KE, "b"), fail(yStart + 20, KE, "b")]), {});
+        const two = txt(paintN(run(yStart, 3).concat([fail(yStart + 10, KE, "b"), fail(yStart + 20, KE, "b")]), {}));
         ok("留存 B2 不同策略不併", two.length === 2 && two.some((x) => /×3/.test(x)) && two.some((x) => /×2/.test(x)));
-        const single = paintR([fail(yStart, KE)], {});
-        ok("留存 B2 只有一筆:照舊一列、沒有 ×N、說明照原句", single.length === 1 && !/×/.test(single[0]) && single[0].includes("tr.ov.evStrategyFailedNote") && !single[0].includes("tr.ov.evStrategyFailedSpan"));
-        const back = await paintA(ev80, { a: { updated_at: lastY + 300 } }), notYet = await paintA(ev80, { a: { updated_at: lastY - 300 } });
-        ok("留存 B2 最後一次失敗之後又成功寫出訊號(state.json 比它新)→ 標「已恢復」;還沒成功過的不標",
-          back.length === 1 && back[0].includes("tr.ov.evRecovered") && notYet.length === 1 && !notYet[0].includes("tr.ov.evRecovered"));
-        const transient = paintR(run(yStart, 2).concat([{ ts: iso(lastY + 50), type: "strategy_failed", payload: { strategy: "a", error: "UsStockUnavailable: Yahoo answered 429", transient: true } }]), {});
-        ok("留存 B2 資料源這輪沒回應(transient):原因寫固定句,不印上游原文", transient.length === 1 && transient[0].includes("tr.ov.evStrategyFailedReasonTransient") && !transient[0].includes("Yahoo"));
-        const others = paintR([{ ts: iso(yStart), type: "scheduler_error", payload: { strategy: "a" } }, { ts: iso(yStart + 60), type: "scheduler_error", payload: { strategy: "a" } },
+        const r1 = paintN([fail(yStart, KE)], {});
+        ok("留存 B2 只有一筆:沒有 ×N、說明只寫原因(不寫「起」、沒有舊句)、照樣接查原因鈕", r1.length === 1 && !/×/.test(r1[0].textContent) && r1[0].textContent.includes("— tr.ov.evStrategyFailedReasonCode")
+          && !r1[0].textContent.includes("tr.ov.evStrategyFailedSpan") && !r1[0].textContent.includes("tr.ov.evStrategyFailedNote") && !!btnOf(r1[0]));
+        const back = paintN(ev80, { a: { updated_at: lastY + 300 } }), notYet = paintN(ev80, { a: { updated_at: lastY - 300 } });
+        ok("留存 B2 最後一次失敗之後又成功寫出訊號 → 標「已恢復」、標題退一般字、不出鈕;還沒成功過的照 P2 強調色、有鈕",
+          back.length === 1 && back[0].textContent.includes("tr.ov.evRecovered") && headCls(back[0]) === "" && !btnOf(back[0])
+          && notYet.length === 1 && !notYet[0].textContent.includes("tr.ov.evRecovered") && headCls(notYet[0]) === "hl" && !!btnOf(notYet[0]));
+        const rT = paintN(run(yStart, 2).concat([fail(lastY + 50, "UsStockUnavailable: Yahoo answered 429", "a", { transient: true })]), {});
+        ok("留存 B2 資料源這輪沒回應(transient):原因寫固定句、不印上游原文、不出查原因鈕(會自己好)", rT.length === 1 && rT[0].textContent.includes("tr.ov.evStrategyFailedReasonTransient")
+          && !rT[0].textContent.includes("Yahoo") && !btnOf(rT[0]));
+        const rNone = paintN([{ ts: iso(yStart), type: "strategy_failed", payload: { strategy: "a" } }, { ts: iso(yStart + 60), type: "strategy_failed", payload: { strategy: "a" } }], {});
+        ok("留存 B2 沒有錯誤輸出:原因寫沒有留下錯誤訊息、接查原因鈕", rNone.length === 1 && rNone[0].textContent.includes(span(hm(yStart), "tr.ov.evStrategyFailedReasonNone")) && !!btnOf(rNone[0]));
+        const others = txt(paintN([{ ts: iso(yStart), type: "scheduler_error", payload: { strategy: "a" } }, { ts: iso(yStart + 60), type: "scheduler_error", payload: { strategy: "a" } },
           { ts: iso(yStart), type: "bar_stale", payload: { strategy: "a", minutes: 3 } }, { ts: iso(yStart + 60), type: "bar_stale", payload: { strategy: "a", minutes: 9 } },
           { ts: iso(yStart + 120), type: "bar_stale", payload: { strategy: "a", minutes: 1, computed: true } },
-          { ts: iso(yStart), type: "exchange_unreachable", payload: { venue: "binance" } }, { ts: iso(yStart + 60), type: "exchange_unreachable", payload: { venue: "binance" } }], {});
+          { ts: iso(yStart), type: "exchange_unreachable", payload: { venue: "binance" } }, { ts: iso(yStart + 60), type: "exchange_unreachable", payload: { venue: "binance" } }], {}));
         ok("留存 B2 排程器出錯、K 棒沒到位同樣併(computed 的那筆不算、不搶代表);名單外的型別一筆一列",
           others.length === 4 && others.filter((x) => /tr\.ov\.evSchedErr/.test(x) && /×2/.test(x)).length === 1 && others.filter((x) => /tr\.ov\.evBarStale/.test(x) && /×2/.test(x) && /minutes":9/.test(x)).length === 1
           && others.filter((x) => /tr\.ov\.evExUnreach/.test(x)).length === 2);
-        // 稽核 P2-b:原文上畫面前遮過——家目錄路徑與網址 query(?apikey=)都不見;遮完還帶遮罩記號、整則被排除、遮不到 → 沒有留下錯誤訊息
+        const twoDays = paintN(run(day0 - 2 * 86400 + 3600, 3).concat(run(day0 - 86400 + 3600, 4)), { a: { updated_at: d0 } });
+        const recRows = twoDays.filter((x) => x.textContent.includes("tr.ov.evRecovered"));
+        ok("留存 B2 P3 已恢復只標這支策略最新那一列(前一天那列照舊強調色、有鈕)", twoDays.length === 2 && recRows.length === 1 && recRows[0].textContent.includes("×4")
+          && twoDays.filter((x) => !x.textContent.includes("tr.ov.evRecovered")).every((x) => headCls(x) === "hl" && !!btnOf(x)));
+        const tieA = { id: 10, ts: yStart, type: "strategy_failed", payload: { strategy: "a", error: KE } }, tieB = { id: 11, ts: yStart, type: "strategy_failed", payload: { strategy: "a", error: ND } };
+        const tie1 = txt(paintN([tieA, tieB], {})), tie2 = txt(paintN([tieB, tieA], {}));
+        ok("留存 B2 P3 同一秒兩筆:代表列是 id 大的那筆(兩種排列都一樣)", tie1.length === 1 && tie1[0].includes("ReasonNoData") && tie2.length === 1 && tie2[0].includes("ReasonNoData"));
+        const cl = rowsN({ env: "cloud", st: { report: { events: [], states: {} } }, list: [], ov: { days: 7, ui: [{ ts: lastY, first_ts: yStart, count: 80, level: "P2", type: "strategy_failed", data: { strategy: "a", error: KE }, strategy_label: "測試-0050" }], uiErr: false } });
+        const clRec = rowsN({ env: "cloud", st: { report: { events: [], states: { a: { updated_at: lastY + 60 } } } }, list: [], ov: { days: 7, ui: [{ ts: lastY, first_ts: yStart, count: 80, level: "P2", type: "strategy_failed", data: { strategy: "a", error: KE }, strategy_label: "測試-0050" }], uiErr: false } });
+        ok("留存 B2 雲端 api 已併好的那一列畫成同一句、接查原因鈕;已恢復時 api 的 P2 也退一般字、不出鈕", cl.length === 1 && /×80/.test(cl[0].textContent)
+          && cl[0].textContent.includes(span(hm(yStart), "tr.ov.evStrategyFailedReasonCode")) && !cl[0].textContent.includes("KeyError") && !!btnOf(cl[0])
+          && clRec.length === 1 && clRec[0].textContent.includes("tr.ov.evRecovered") && headCls(clRec[0]) === "" && !btnOf(clRec[0]));
+        // 〔請 agent 查原因〕:原文先過主行程遮蔽(同 main.js redact-text handler)才進提示詞;只填輸入框、不送出;埋點 ev_fail_ask
+        const RD = require(path.join(__dirname, "..", "shell", "redact.js"));
+        const realRedact = (x) => { const o = RD.redact(String(x || ""), []); return Promise.resolve(o.split(RD.EXCLUDED).join("").split(RD.MASK).join("").trim() ? o : ""); };
+        const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((res) => setTimeout(res, 0)); };
+        const ta = { value: "", focused: 0, focus() { this.focused++; } }, tracked = [], $0 = ctx.$;
+        Object.assign(ctx, { $: (id) => (id === "ta" ? ta : $0(id)), autosize: () => {}, trackFeature: (n) => tracked.push(n) });
+        const ask = async (events, env = "local", redact = realRedact, pre = "") => {
+          ta.value = pre; ctx.window.blave = redact ? { redactText: redact } : {};
+          const rows = paintN(events, {}, env), b = rows.length ? btnOf(rows[0]) : null;
+          if (!b || !b.on || !b.on.click) return null;
+          b.on.click(); await flush(); return ta.value; };
         const fakeVal = ["abcdef", "123456"].join("");   // 拆開寫:整串字面值會被 gitleaks 當成金鑰
         const leak = "Traceback\nFileNotFoundError: /Users/bob/Blave/x.csv via https://a.example/q?apikey=" + fakeVal + "\n";
-        const red1 = await paintA(run(yStart, 2, leak), {});
-        ok("留存 B2 P2-b 路徑與 ?apikey= 遮掉,其餘照印", red1.length === 1 && red1[0].includes("FileNotFoundError: ~/Blave/x.csv") && !red1[0].includes("bob") && !red1[0].includes(fakeVal)
-          && red1[0].includes("?…") && !red1[0].includes("tr.ov.evStrategyFailedReasonNone"));
-        const red2 = await paintA(run(yStart, 2, "Traceback\nValueError: token sk-abcdefghijklmnopqrstuvwxyz0123 rejected\n"), {});
-        ok("留存 B2 P2-b 遮完還帶遮罩記號 → 退回沒有留下錯誤訊息", red2.length === 1 && red2[0].includes("tr.ov.evStrategyFailedReasonNone") && !red2[0].includes("sk-") && !red2[0].includes("⟦R"));
-        const pend = paintR(run(yStart, 2, "Traceback\nOSError: fresh one\n"), {});
-        ok("留存 B2 P2-b 遮蔽還沒回來:原文不上畫面", pend.length === 1 && !pend[0].includes("fresh one"));
-        const rb = ctx.window.blave; ctx.window.blave = {};
-        const red3 = await paintA(run(yStart, 2, "Traceback\nOSError: no preload\n"), {});
-        ctx.window.blave = rb;
-        ok("留存 B2 P2-b 遮不到(沒有 redactText)→ 退回沒有留下錯誤訊息、不印原文", red3.length === 1 && red3[0].includes("tr.ov.evStrategyFailedReasonNone") && !red3[0].includes("no preload"));
-        // 稽核 P3:「已恢復」只標這支策略最新的那一列
-        const twoDays = await paintA(run(day0 - 2 * 86400 + 3600, 3).concat(run(day0 - 86400 + 3600, 4)), { a: { updated_at: d0 } });
-        ok("留存 B2 P3 已恢復只標最新那一列(前一天那列不標)", twoDays.length === 2 && twoDays.filter((x) => x.includes("tr.ov.evRecovered")).length === 1
-          && twoDays.find((x) => x.includes("tr.ov.evRecovered")).includes("×4"));
-        // 稽核 P3:同一秒兩筆,代表列照 api(ts DESC, id DESC):id 大的那筆;不看陣列順序
-        const tieA = { id: 10, ts: yStart, type: "strategy_failed", payload: { strategy: "a", error: "Traceback\nKeyError: 'older'\n" } };
-        const tieB = { id: 11, ts: yStart, type: "strategy_failed", payload: { strategy: "a", error: "Traceback\nKeyError: 'newer'\n" } };
-        const tie1 = await paintA([tieA, tieB], {}), tie2 = await paintA([tieB, tieA], {});
-        ok("留存 B2 P3 同一秒兩筆:代表列是 id 大的那筆(兩種排列都一樣)", tie1.length === 1 && tie1[0].includes("'newer'") && tie2.length === 1 && tie2[0].includes("'newer'"));
-        ctx.TR = { env: "cloud", st: { report: { events: [] } }, list: [], ov: { days: 7, ui: [{ ts: lastY, first_ts: yStart, count: 80, type: "strategy_failed", data: { strategy: "a", error: KE }, strategy_label: "測試-0050" }], uiErr: false } };
-        const cl = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent);
-        ok("留存 B2 雲端 api 已併好的那一列(count、first_ts)畫成同一句", cl.length === 1 && /×80/.test(cl[0]) && cl[0].includes("tr.ov.evStrategyFailedSpan") && cl[0].includes(hm(yStart)) && cl[0].includes("KeyError: 'High'")); }
+        tracked.length = 0;
+        const p1 = await ask(run(yStart, 3, leak));
+        ok("留存 B2 P2-b 查原因:提示詞帶名稱、次數與遮過的原文(家目錄與 ?apikey= 遮掉);只填輸入框、埋 ev_fail_ask",
+          typeof p1 === "string" && p1.startsWith("tr.ov.evFailAskPrompt|") && p1.includes('"name":"測試-0050"') && p1.includes('"n":3') && p1.includes("~/Blave/x.csv")
+          && p1.includes("?…") && !p1.includes("bob") && !p1.includes(fakeVal) && tracked.join() === "ev_fail_ask" && ta.focused > 0);
+        const p2 = await ask(run(yStart, 2, "Traceback\nValueError: token sk-abcdefghijklmnopqrstuvwxyz0123 rejected\n"));
+        ok("留存 B2 P2-b 遮完還帶遮罩記號 → 提示詞的錯誤寫沒有留下錯誤訊息", typeof p2 === "string" && p2.includes('"err":"tr.ov.evStrategyFailedReasonNone"') && !p2.includes("sk-") && !p2.includes("⟦R"));
+        const p3 = await ask(run(yStart, 2, "Traceback\nOSError: no preload\n"), "local", null);
+        ok("留存 B2 P2-b 遮不到(沒有 redactText)→ 提示詞的錯誤寫沒有留下錯誤訊息、不帶原文", typeof p3 === "string" && p3.includes('"err":"tr.ov.evStrategyFailedReasonNone"') && !p3.includes("no preload"));
+        const p4 = await ask([fail(yStart, KE)], "cloud", realRedact, "我想問  ");
+        ok("留存 B2 查原因:雲端視角用雲端那句、只一次用不帶次數那句;輸入框已有字就接在下一行", typeof p4 === "string" && p4.startsWith("我想問\ntr.ov.evFailAskPromptCloudOnce|") && p4.includes("KeyError: 'High'"));
+        const p5 = await ask(run(yStart, 2), "cloud");
+        ok("留存 B2 查原因:雲端多次用 tr.ov.evFailAskPromptCloud", typeof p5 === "string" && p5.startsWith("tr.ov.evFailAskPromptCloud|") && p5.includes('"n":2'));
+        ctx.$ = $0; }
       const cloudMrs = paintEv([{ ts: d0 - 30, type: "resume" }, { ts: d0 - 120, type: "machine_restart_stopped", data: { downtime_s: 600 } }], []);
       const localMrs = paintEv([{ ts: d0 - 30, type: "resume" }], [{ ts: iso(d0 - 120), type: "machine_restart_stopped", payload: { downtime_s: 600 } }]);
       const afterMrs = paintEv([{ ts: d0 - 120, type: "resume" }], [{ ts: iso(d0 - 30), type: "machine_restart_stopped", payload: {} }]);

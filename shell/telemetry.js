@@ -490,7 +490,9 @@ const EVENTS = {
     // 0.1.70 開機自動開啟(spec desktop-autostart-2026-12-03;主行程送,api 白名單先上):auto = 真錢啟動下單時替他打開且系統接受、
     // fail = 系統沒接受(Mac 要核准、找不到 app)、on／off = 設定 › 一般切了而且狀態真的變了、boot = 這次是開機自動啟動、
     // notif = 開機後提醒「自動下單還沒恢復」真的交給系統、nclick = 點了那則提醒
-    "autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot", "autostart_notif", "autostart_nclick"] },
+    "autostart_auto", "autostart_fail", "autostart_on", "autostart_off", "autostart_boot", "autostart_notif", "autostart_nclick",
+    // 0.1.70 事件列「策略執行失敗」的〔請 agent 查原因〕(spec SPEC-0170-event-merge §3;renderer/trade.js 送,api 白名單先上):提示詞填進輸入框才算、不送出
+    "ev_fail_ask"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
