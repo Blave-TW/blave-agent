@@ -897,12 +897,13 @@ function mgPaint() {
   if (m) { if (!G.inited || G.alloc === null) mgInit(G); mgPrune(G); }
   if (mgBlocked()) G.err = null;
   if (G.optDoneAt && G.optTried === mgOptSig() && mgProposal()) G.optDoneAt = 0;   // 權重到了,等待結束
+  if (G.optWaiting && G.optTried !== mgOptSig()) mgOptDrop(S, G);   // 等更新績效時換了這一組:舊那一組不送,下面照新那一組自動重算
   mgOptForget(G);
   if (mgOptAuto(S)) return;   // 送出優化時已經重畫過
   mgFundCcyFreeze(S, G);
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
-  const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, G.btSending, !!G.btWaiting, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
+  const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
     mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
   if (S.sig.opt === sig && box.childElementCount) { mgDrawChart(); return; }
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
@@ -959,6 +960,14 @@ function mgToolbar(outdated) {
   if (mgMembers().length && G.alloc) end.appendChild(mgRerunLine(G));
   const help = poHelpGroup(document.createTextNode(""), "optimize", "po-help-opt"); help.classList.add("mg-help");
   end.appendChild(help); tb.appendChild(end);
+  // 手動重算在等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):工具列下一列講在等哪一支,後面「先用目前數字跑」
+  const W = G.wait.opt;
+  if (W && W.left.length) {
+    const line = trEl("div", "mg-wait"), n = W.left.length;
+    line.appendChild(trEl("span", "", t("mg.waitPrefixOpt") + (n === 1 ? t("mg.waitOne", { name: trDisplay(W.left[0]) }) : t("mg.waitMany", { name: trDisplay(W.left[0]), n, more: n - 1 }))));
+    const b = trEl("button", "btn-quiet", t("mg.runNow")); b.type = "button"; b.dataset.fk = "mg-run-now-opt"; b.addEventListener("click", () => mgRunNow("opt"));
+    line.appendChild(b); tb.appendChild(line);
+  }
   return tb;
 }
 /* 工具列右側常駐的〔重算權重〕(Wei 11-20,同網頁 mgBuildToolbar):照目前這一組手動送一次,權重簽名沒變也送;前面講這一組的權重上次哪時算的
@@ -1125,7 +1134,7 @@ function mgBuildPage(box, blocked) {
   bt.title = reason || t("mg.btTip");
   bt.addEventListener("click", mgRunBacktest);
   const head = box.appendChild(trSec(trEl("span", "label", t("mg.secBt")), bt)); head.classList.add("mg-bt-head");
-  // 跑回測前在等更新績效(Wei 10-14,同網頁):標題列下一行講在等哪一支,後面「先用目前數字跑」。優化不等(spec §8-1)
+  // 跑回測前在等更新績效(Wei 10-14,同網頁):標題列下一行講在等哪一支,後面「先用目前數字跑」。手動重算的那一行在工具列(mgToolbar)
   const W = G.wait.bt;
   if (W && W.left.length) {
     const line = trEl("div", "mg-wait"), n = W.left.length;
@@ -1504,7 +1513,7 @@ function mgDrawChart() {
 }
 
 /* ── 指令 ──
-   跑優化／移動窗格回測前,只把上次更新超過 6 小時(或拿不到時間)的成員送 stats_refresh(Wei 10-14,同網頁 951af7ac);全部都新就不送、不等,直接跑。
+   手動重算權重／移動窗格回測前,只把上次更新超過 6 小時(或拿不到時間)的成員送 stats_refresh(Wei 10-14,同網頁 951af7ac);全部都新就不送、不等,直接跑。
    送了的等每一支結束——完成、失敗、被 skip 都算——再跑;被 skip 或失敗的照舊數字跑,不擋、不提示。一次最多 50 支,超過分批;等待有上限,逾時用現有數字跑 */
 // 成員的「上次更新」:detail 的 perf.at,沒有就用機器回報的 ran_at(同一個 stats.json mtime,epoch 秒);都沒有 = null
 async function mgPerfAt(S, n, load, base) {
@@ -1562,15 +1571,24 @@ function mgRunNow(w) {
   W.now = true; trackFeature("mg_run_now");
   if (W.wake) W.wake();
 }
-/* 優化不等更新績效,直接用目前數字算(spec portfolio-optimize-lite §8-1)。via:"auto" = 自己重算、"retry" = 失敗後按「重試」,其他入口
-   (「改跑 N 天」「重算權重」)算手動;click handler 直接掛時參數是事件。失敗寫進套用鈕下那一句(optErr)。自動重算不算用戶確認過方法,不存(mgOptPin) */
+/* via:"auto" = 自己重算、"retry" = 失敗後按「重試」,這兩條不等更新績效、直接用目前數字算;其他入口(「改跑 N 天」「重算權重」)算手動,
+   先更新績效再算(spec mg-opt-refresh-first-2026-12-05,同回測 mgRefreshThen;等待中鈕維持計算中)。click handler 直接掛時參數是事件。
+   等待中這一組換了就作廢(換號,同回測 gen/gone)。失敗寫進套用鈕下那一句(optErr)。自動重算不算用戶確認過方法,不存(mgOptPin) */
 function mgRunOptimize(via) {
   const S = TR, G = mgBag(S);
   if (G.optBusy || mgBlocked() || !mgMembers().length || mgOptBlockReason()) return;
   if (via !== "auto") mgOptPin(S, G);
   G.optBusy = true; G.err = null; G.optErr = null; G.segWhy = null; G.optDoneAt = 0; G.optFlash = true; G.optTried = mgOptSig();
   mgPaint();
-  mgSendOptimize(S, via);
+  if (via === "auto" || via === "retry") { mgSendOptimize(S, via); return; }
+  const gen = G.optGen = (G.optGen || 0) + 1, tried = G.optTried, gone = () => gen !== G.optGen || trWith(S, mgOptSig) !== tried;
+  G.optWaiting = true;
+  mgRefreshThen(S, () => { if (gen !== G.optGen) return; if (gone()) { mgOptDrop(S, G); if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); return; } G.optWaiting = false; mgSendOptimize(S, via); }, gone, "opt");
+}
+// 作廢在等更新績效的那一次:換號、那一行收掉、鈕放開;正在跑的更新照樣跑完
+function mgOptDrop(S, G) {
+  const W = G.wait.opt; G.wait.opt = null; if (W && W.wake) W.wake();
+  G.optGen = (G.optGen || 0) + 1; G.optWaiting = false; G.optBusy = false; S.sig.opt = null;
 }
 async function mgSendOptimize(S, via) {
   const G = mgBag(S), args = trWith(S, mgArgs), sig = JSON.stringify(args);
