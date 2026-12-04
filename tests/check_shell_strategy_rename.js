@@ -88,7 +88,7 @@ ok("④ 停用 = aria-disabled、按了只念原因不開編輯列;機器不會�
     && /\$\("sf-rn-why"\)\.textContent = rnWhy \? t\(rnWhy\) : "";/.test(open) && /why\.id = "sf-rn-why"; why\.className = "sr-only";/.test(build));
   ok("④ 兩句原因兩語都有、zh ≤ 40 字", ["strat.renameLockTurn", "strat.renameLockJob"].every((k) => S.en[k] && S.zh[k] && Array.from(S.zh[k]).length <= 40)); }
 ok("④ 改名列開著時擋住清單重建(sgEditing 看 SRN.edit)", /SRN\.edit/.test(lineOf(flags, /^const sgEditing = [^\n]*/m)));
-ok("④ 回合結束與開資料夾編輯列都先照失焦收", /srnCommit\(\)/.test(read(path.join(R, "app.js"))) && /srnCommit\(\)/.test(fnOf(read(path.join(R, "stratgroups.js")), "sgEditOpen")));
+ok("④ 回合結束(srnCommit(true):焦點還在框裡就不收,tests/check_shell_strat_agent_edit.js ⑤)與開資料夾編輯列(一律收)都照失焦收", /srnCommit\(true\)/.test(read(path.join(R, "app.js"))) && /srnCommit\(\)/.test(fnOf(read(path.join(R, "stratgroups.js")), "sgEditOpen")));
 ok("④ 輸入法組字中的 Enter／Esc 不算", /e\.isComposing \|\| e\.keyCode === 229\) return/.test(rn));
 const html = read(path.join(R, "index.html"));
 ok("④ index.html 在 stratgroups.js 之後載入 stratrename.js", html.indexOf('src="stratrename.js"') > html.indexOf('src="stratgroups.js"') && html.indexOf('src="stratgroups.js"') > 0);

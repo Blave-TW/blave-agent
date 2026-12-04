@@ -111,8 +111,13 @@ function srnEnd(saved) {
   if (had && !saved) { const b = ed.wrap.querySelector(".strat-row"); if (b && ed.wrap.isConnected) b.focus(); }
   if (typeof sfFlushWaiters === "function") sfFlushWaiters();
 }
-// 回合結束(app.js onTurnEnd,跟 sgEditCommit 並排):照失焦規則收
-function srnCommit() { const ed = SRN.edit; if (ed && !ed.saving) { if (ed.failed || srnCheck(ed)) srnEnd(false); else srnSave(ed); } }
+// 照失焦規則收:開資料夾編輯列時(stratgroups.js sgEditOpen)一律收;回合結束(app.js onTurnEnd,turnEnd = true)時名稱框還有焦點
+// = 用戶正在打字,不替他送出、不搶焦點,重畫與結果卡等他按 Enter 或離開(同 sgEditCommit;0.1.69 實測 shots 03 那一類)
+function srnCommit(turnEnd) {
+  const ed = SRN.edit;
+  if (!ed || ed.saving || (turnEnd && ed.node.contains(document.activeElement))) return;
+  if (ed.failed || srnCheck(ed)) srnEnd(false); else srnSave(ed);
+}
 
 // unknown = 指令可能已經執行(本機 UNKNOWN_RESULT、雲端 kind unknown、主行程沒回);TIMEOUT／DAEMON_DOWN 是確定沒執行(trade.js 檔頭)
 function srnAck(r) {

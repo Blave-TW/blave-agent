@@ -3,6 +3,8 @@
 //   ① 新增／改名資料夾的名稱框開著:begin 回 busy(不寫檔);begin 之後才開的,push 不收、回 conflict,畫面把自己那份再寫回去
 //   ② 回合結束:名稱框還有焦點(用戶在打字)就不替他送出、不搶焦點;焦點已經離開才照失焦規則送出
 //   ③ agent 換整包重畫:清單捲回頂端(組標題是 sticky,停在舊捲動位置時只看得到每組的最後幾支,像只畫了一半),選中的那支捲回看得見
+//   ④ 雲端分頁同一件事:push 收下後下一次 envPaintSide 的版面(sgLayout SF_CLOUD)捲回頂端、選中的雲端策略捲回看得見;只做一次
+//   ⑤ 回合結束:策略改名列的名稱框還有焦點(用戶在打字)就不替他送出;焦點已經離開才照失焦規則收
 // 跑法:node tests/check_shell_strat_agent_edit.js
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const R = path.join(__dirname, "..", "shell", "renderer");
@@ -63,11 +65,13 @@ async function boot() {
       listStrategies: () => new Promise((r) => setTimeout(() => r(NAMES.map((n) => ({ name: n, displayName: n }))), 5)) },
       crypto: { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256); return a; } }, addEventListener() {}, innerWidth: 1000, innerHeight: 800 },
     t: (k) => k, trackFeature() {}, srSay() {}, csAnyTurn: () => false, busyLock() {}, armedDelete: () => doc.createElement("button"), stratTip: (a) => a,
-    stratNameFill: (n, v) => { n.textContent = v; }, RP: { list: [], name: null, loaded: false }, stratSelect() {}, envPaintLocalDots() {}, libStratChanged() {}, wcSync() {}, LANG: "zh" };
+    stratNameFill: (n, v) => { n.textContent = v; }, RP: { list: [], name: null, loaded: false }, stratSelect() {}, envPaintLocalDots() {}, libStratChanged() {}, wcSync() {}, LANG: "zh",
+    RPC: { name: null }, ENV: { sig: { side: "x" }, cloudDirty: false }, trPollSoon() {}, busyOn: () => false, confirmBox() {},
+    TR_BAGS: { local: { api: { tradeSend: async () => ({ ok: true, result: {} }) } }, cloud: { st: null, api: { tradeSend: async () => ({ ok: true, result: {} }) } } } };
   ctx.$ = (id) => doc.getElementById(id);
   vm.createContext(ctx);
-  vm.runInContext(read("stratflags.js") + "\n" + read("stratgroups.js") + "\n" + cutFn(read("app.js"), "stratRefresh")
-    + "\nthis.A = { SF, SG, SF_LOCAL, sgEditOpen, sgEditCommit, stratRefresh, sgAgentBegin, sgAgentPush };", ctx);
+  vm.runInContext(read("stratflags.js") + "\n" + read("stratgroups.js") + "\n" + read("stratrename.js") + "\n" + cutFn(read("app.js"), "stratRefresh")
+    + "\nthis.A = { SF, SFC, SG, SRN, SF_LOCAL, SF_CLOUD, sgEditOpen, sgEditCommit, stratRefresh, sgAgentBegin, sgAgentPush, sgLayout, srnOpen, srnCommit };", ctx);
   await ctx.A.stratRefresh(false); await tick(20);
   writes.length = 0;
   return { A: ctx.A, ctx, doc, box: doc.getElementById("strat-list"), writes };
@@ -114,6 +118,39 @@ const typeName = (doc, v) => { const i = doc.activeElement; i.value = v; return 
     box.scrollTop = 900;
     await A.sgAgentBegin("local"); A.sgAgentPush("local", AGENT); await tick(40);
     ok("③ 有選中的策略:捲回頂端後再把它捲到看得見", box.scrollTop === 0 && revealed === "local:tw9", revealed); }
+  // ── ④ 雲端分頁 ──
+  { const { A, ctx, doc } = await boot();
+    const cbox = doc.getElementById("strat-list-cloud");
+    const paintCloud = () => {   // envPaintSide 的那一段:列建好之後 sgLayout(box, SF_CLOUD, list)
+      cbox.children.slice().forEach((c) => c.remove());
+      NAMES.forEach((n) => { const w = doc.createElement("div"); w.className = "strat-wrap cs-row"; w.dataset.name = n; cbox.appendChild(w); });
+      A.sgLayout(cbox, A.SF_CLOUD, NAMES.map((n) => ({ name: n })));
+    };
+    paintCloud(); cbox.scrollTop = 900; ctx.RPC.name = "cr2";
+    let revealed = null; const real = ctx.sgReveal; ctx.sgReveal = (env, n) => { revealed = env + ":" + n; return real(env, n); };
+    await A.sgAgentBegin("cloud");
+    A.SFC.cur.groups = AGENT;   // api 回的新快照(覆蓋層拿掉後照它畫)
+    const p = A.sgAgentPush("cloud", AGENT);
+    paintCloud();
+    ok("④ 雲端 push 收下後的那次重畫:捲回頂端、選中的雲端策略捲回看得見", p.applied === true && cbox.scrollTop === 0 && revealed === "cloud:cr2", "scrollTop " + cbox.scrollTop + " " + revealed);
+    cbox.scrollTop = 500; revealed = null; paintCloud();
+    ok("④ …只做一次:之後一般的輪詢重畫不動用戶的捲動位置", cbox.scrollTop === 500 && revealed === null, cbox.scrollTop); }
+  // ── ⑤ 策略改名列 ──
+  { const { A, ctx, doc, box } = await boot();
+    ctx.RP.list = NAMES.map((n) => ({ name: n, displayName: n, renamable: true }));
+    const wrap = box.querySelectorAll(":scope > .strat-wrap")[0];
+    A.srnOpen(A.SF_LOCAL, wrap, ctx.RP.list.find((x) => x.name === wrap.dataset.name));
+    const input = doc.activeElement; input.value = "新名";
+    A.srnCommit(true);
+    ok("⑤ 回合結束時改名框有焦點:不送出、不搶焦點,打到一半的字還在", !!A.SRN.edit && A.SRN.edit.saving === false && doc.activeElement === input && input.value === "新名");
+    doc.activeElement = doc.body; A.srnCommit(true); await tick(5);
+    ok("⑤ 焦點已經離開:回合結束照失焦規則收(送出改名)", !A.SRN.edit || A.SRN.edit.saving === true); }
+  { const { A, ctx, doc, box } = await boot();
+    ctx.RP.list = NAMES.map((n) => ({ name: n, displayName: n, renamable: true }));
+    const wrap = box.querySelectorAll(":scope > .strat-wrap")[0];
+    A.srnOpen(A.SF_LOCAL, wrap, ctx.RP.list.find((x) => x.name === wrap.dataset.name));
+    A.srnCommit(); await tick(5);
+    ok("⑤ 開資料夾編輯列(不帶參數的 srnCommit)照舊照失焦規則收,焦點在框裡也收", !A.SRN.edit); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

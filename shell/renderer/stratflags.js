@@ -194,7 +194,7 @@ function sfCloudHold(repaint) {
 
 /* ── agent 改資料夾(spec agent-strat-folders §4.3;主行程 stratagent.js):寫入前問 begin、寫完推 push。
    畫面只做「先送出排著的修改、記下修改計數」與「計數沒變才收整包」,不套用動作 ── */
-const SG_AGENT = { local: null, cloud: null };   // begin 那一刻的修改計數
+const SG_AGENT = { local: null, cloud: null, scroll: { local: false, cloud: false } };   // begin 那一刻的修改計數;scroll = 收下整包後的下一次版面要捲回頂端(stratgroups.js sgLayout)
 async function sgAgentBegin(env) {
   if (sgEditing()) return { ok: false };   // 資料夾名稱框(新增／改名)或策略改名列開著:用戶正在打字,這次 busy、agent 稍後重送(0.1.69 實測 shots 03)
   if (env === "cloud") {
@@ -221,6 +221,7 @@ function sgAgentPush(env, groups) {
     SG_AGENT.cloud = null;
     // 覆蓋層一拿掉就照 api 回的畫;主行程的 cloud-state 可能比這則先到,那次重畫時覆蓋層還在,這裡再畫一次(envPaintSide 會叫 sfCloudPrefs)
     delete SFC.over.groups; delete SFC.syncedAt.groups;
+    SG_AGENT.scroll.cloud = true;
     if (typeof ENV !== "undefined") { if (ENV.sig) ENV.sig.side = null; ENV.cloudDirty = true; }
     if (typeof trPollSoon === "function") trPollSoon(0);
     return { applied: true };
@@ -228,12 +229,8 @@ function sgAgentPush(env, groups) {
   if (SG_AGENT.local === null || SF.groupsRev !== SG_AGENT.local || SF.dirty.has("groups") || !groups || !Array.isArray(groups.folders)) return { applied: false };
   SG_AGENT.local = null;
   SF.groups = groups;
-  // stratRefresh 先等 sfBeforeRebuild:拖拉中、編輯列開著就等結束再畫。畫完捲回頂端:組標題是 sticky,停在舊的捲動位置
-  // (例如捲在平的清單底部)時每組只露出最後幾支,看起來像只畫了一半(0.1.69 實測 shots 02);選中的那支再捲回看得見
-  if ($("strat-list").querySelector(".strat-wrap")) stratRefresh(false).then(() => {
-    $("strat-list").scrollTop = 0;
-    if (RP.name && typeof sgReveal === "function") sgReveal("local", RP.name);
-  }, () => {});
+  SG_AGENT.scroll.local = true;
+  if ($("strat-list").querySelector(".strat-wrap")) stratRefresh(false);   // stratRefresh 先等 sfBeforeRebuild:拖拉中、編輯列開著就等結束再畫
   return { applied: true };
 }
 if (typeof window.blave.onSgAgent === "function") window.blave.onSgAgent(async (m) => {

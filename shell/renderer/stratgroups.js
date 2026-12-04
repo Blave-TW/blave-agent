@@ -75,6 +75,14 @@ function sgLayout(box, sc, list) {
   if (keep) { const h = box.querySelector(':scope > .sg-head[data-gid="' + keep.gid + '"]'), b = h && h.querySelector(keep.cls); if (b) b.focus(); }
   else if (ae && ae !== document.activeElement && ae.isConnected && box.contains(ae) && !ae.closest("[hidden]")) ae.focus({ preventScroll: true });   // 列被搬過會失焦:接回去
   if (sc === sgStore()) sgHeadPaint();
+  // agent 換了整包之後的這一次:捲回頂端。組標題是 sticky,停在舊的捲動位置(例如捲在平的清單底部)時每組只露出最後幾支、
+  // 其餘捲在標題底下,看起來像只畫了一半(0.1.69 實測 shots 02);選中的那支再捲回看得見。只做一次,之後的重畫不動用戶的捲動
+  if (typeof SG_AGENT !== "undefined" && SG_AGENT.scroll[sc.env]) {
+    SG_AGENT.scroll[sc.env] = false;
+    box.scrollTop = 0;
+    const sel = sc.env === "cloud" ? (typeof RPC !== "undefined" ? RPC.name : null) : RP.name;
+    if (sel) sgReveal(sc.env, sel);
+  }
 }
 // 資料夾操作之後原地重排:清單用目前畫面上的順序(拖過、Alt+↑/↓ 過的 sc.last 已舊)
 function sgRelayout(sc) {
