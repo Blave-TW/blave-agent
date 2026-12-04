@@ -936,8 +936,9 @@ function scKeySync() {
   if (why) { g.setAttribute("aria-disabled", "true"); g.title = why; } else { g.removeAttribute("aria-disabled"); g.removeAttribute("title"); }
 }
 async function scKeySave(inputs, btn) {
-  const m = UD.m; if (!m || btn.getAttribute("aria-disabled") === "true") return;
+  const m = UD.m; if (!m || m.busy || btn.getAttribute("aria-disabled") === "true") return;
   const err = $("udm-errs");
+  m.busy = true;   // 這顆鈕的在途旗標:按了、還在存,鈕才寫「儲存中…」
   btn.setAttribute("aria-disabled", "true"); btn.textContent = t("src.saving");
   let list = null; try { list = await window.blave.dataSrcList(); } catch (_) { list = null; }
   const have = new Map(((list && list.sources) || []).map((x) => [x.name, x.fields || []]));
@@ -950,7 +951,7 @@ async function scKeySave(inputs, btn) {
     if (!r || !r.ok) {
       const code = r && r.error;
       if (err) err.textContent = code === "BAD_VALUE" ? t("src.errValue", { field: (r && r.field) || src }) : code === "BUSY" ? t("src.errBusy") : t("src.errSave");
-      btn.removeAttribute("aria-disabled"); btn.textContent = t("src.saveTry");
+      m.busy = false; btn.removeAttribute("aria-disabled"); btn.textContent = t("src.saveTry");
       return;
     }
   }
@@ -958,7 +959,7 @@ async function scKeySave(inputs, btn) {
   trackEvent("ud_key_saved", { from: "miss" });
   if (typeof srSay === "function") srSay(t("src.saved"));
   // 不關框:框裡換成「試跑中…」,外殼再試跑一次,接回設定卡(還缺別把就回到這一步;只有存成功才會再試,不會無限迴圈)
-  m.step = "trying"; m.keyInputs = null; scSetupPaint();
+  m.busy = false; m.step = "trying"; m.keyInputs = null; scSetupPaint();
   let r = null; try { r = await window.blave.scTry(m.cd); } catch (_) { r = null; }
   if (UD.m !== m) return;
   if (!r || !r.ok) { m.step = "fail"; m.err = scErrKey(r && r.error); scSetupPaint(); return; }
