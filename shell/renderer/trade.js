@@ -4460,55 +4460,40 @@ function trCfHolds(r, stored, sending, contracts, st) {
     // 閘中的那支貢獻列帶 gated: true(同一個 lib 起);舊 lib 沒有這欄:沒綁交易所以外的 gated 列都當閘中,撐它的還有金額就算
     if (cs.some((c) => c && funded(c.strategy) && (newLib ? c.gated === true : !row.unrouted))) {
       gate.push(trCanonKey(k));
-      const rd = row.wait_reduce === true ? trCfWaitReduce(r, last, k, cs, sending, st) : null;
+      const rd = row.wait_reduce === true ? trCfWaitReduce(cs, sending, st) : null;
       if (rd) reduce[trCanonKey(k)] = rd;
     } });
   return { wait, gate, anchor, reduce };
 }
-/* 等新訊號的那一列(快照帶 wait_reduce,lib 只被訊號閘擋)這一輪會不會減倉(spec wait-signal-allow-reduce §2、§2a、§2b;照 lib/portfolio aggregate_portfolio 與 _wait_hold_targets)。
+/* 等新訊號的那一列(快照帶 wait_reduce,lib 只被訊號閘擋)這一輪會不會減倉(spec wait-signal-allow-reduce §2、§2a;照 lib/portfolio aggregate_portfolio,後端 a8b81ca7)。
    都跟 resume 那時比(貢獻列的 wait_position 記錄值、wait_amount 當時的金額),不跟上一輪:
    閘中的那支 曝險 = 新金額 × 現在訊號;比 wait_amount × wait_position 大 → 變大;訊號 ≤ 90% 記錄值或金額比當時低、而且曝險比較小 → 縮小。
-   方向變了(含 0)那支的閘解開,照沒被閘的算;全部都解開 → { kind: "lift" }(照一般列)。
-   有縮小、沒有變大 → { kind: "shrink" }(往淨目標減:同方向而且更小才下,trCfWaitTarget)。
-   不然,帳本模式(self_ledger、基準已寫、不在 pending)看沒被閘的那幾支:現在的貢獻減快照那時的貢獻 → { kind: "nb", delta }(只減不越過 0)。
-   缺記錄值、缺現在訊號、或其他 → null(照擋,同改版前) */
-function trCfWaitReduce(r, last, k, cs, sending, st) {
+   方向變了(含 0)那支的閘解開;全部都解開 → { kind: "lift" }(照一般列)。有縮小、沒有變大 → { kind: "shrink" }(往淨目標減:同方向而且更小才下,trCfWaitTarget)。
+   沒被閘的鄰居自己減倉不放行(Wei 12-04 拿掉):只要還有一支閘著、沒有縮小,整個 key 照擋。缺記錄值或現在訊號 → null(照擋) */
+function trCfWaitReduce(cs, sending, st) {
   const sig = (n, c) => { const s = st && st.states ? st.states[n] : null; return s && typeof s.position === "number" && isFinite(s.position) ? s.position : Number(c.position); };
   const SHRINK = 0.1;   // = lib/portfolio WAIT_REDUCE_MIN_SHRINK:訊號至少比記錄值小 10% 才算縮
-  const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0), free = [];
+  const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
   let gated = 0, grow = false, shrink = false;
   for (const c of cs) {
-    if (!c || c.strategy == null) continue;
-    if (c.gated !== true) { free.push(c); continue; }
+    if (!c || c.strategy == null || c.gated !== true) continue;
     const wp = Number(c.wait_position), wa = Number(c.wait_amount), pos = sig(c.strategy, c), amt = Number(sending[c.strategy]) || 0;
     if (!isFinite(wp) || !isFinite(wa) || !isFinite(pos) || !wp) return null;
-    if (sgn(pos) !== sgn(wp)) { free.push(c); continue; }
+    if (sgn(pos) !== sgn(wp)) continue;
     gated++;
     const now = Math.abs(amt * pos), then = Math.abs(wa * wp);
     if (now > then + 1e-9) grow = true;
     else if ((Math.abs(pos) <= (1 - SHRINK) * Math.abs(wp) + 1e-12 || amt < wa) && now < then - 1e-9) shrink = true;
   }
   if (!gated) return { kind: "lift" };
-  if (shrink && !grow) return { kind: "shrink" };
-  const pend = Array.isArray(last.baseline_pending) ? last.baseline_pending.map(trCanonKey) : [];
-  if (!(r && r.self_ledger === true) || !(last.ledger && typeof last.ledger === "object") || last.needs_baseline != null || pend.indexOf(trCanonKey(k)) >= 0 || !free.length) return null;
-  let delta = 0;
-  for (const c of free) {
-    const pos = sig(c.strategy, c), was = Number(c.contribution);
-    if (!isFinite(pos) || !isFinite(was)) return null;
-    delta += (Number(sending[c.strategy]) || 0) * pos - was;
-  }
-  return Math.abs(delta) > 1e-9 ? { kind: "nb", delta } : null;
+  return shrink && !grow ? { kind: "shrink" } : null;
 }
 /* 等新訊號那一列這一輪對帳器要去的目標(trCfWaitReduce 的結果;full = 沒有閘時的淨目標,as = 帳上)。不會動 → null。
-   shrink:淨目標跟帳上同方向而且更小才去(lib _wait_reduces),越過 0 或反向整列不動;nb:帳上 + 鄰居的變化,夾在 [0, 帳上],比帳上小才去;lift:照一般列 */
-function trCfWaitTarget(rd, full, as, lot) {
+   shrink:淨目標跟帳上同方向而且更小才去(lib _wait_reduces),越過 0 或反向整列不動;lift:照一般列 */
+function trCfWaitTarget(rd, full, as) {
   if (!rd) return null;
   if (rd.kind === "lift") return full;
-  if (!as) return null;
-  if (rd.kind === "shrink") return full * as > 0 && Math.abs(full) < Math.abs(as) ? full : null;
-  const x = as + rd.delta, y = as > 0 ? Math.max(0, x) : Math.min(0, x), t = lot ? trLotsTarget(y).lots : y;
-  return Math.abs(t) < Math.abs(as) - 1e-9 ? t : null;
+  return as && full * as > 0 && Math.abs(full) < Math.abs(as) ? full : null;
 }
 // 帳上各標的的現價(交易所回報的 mark_price):只有 live 策略持有、沒有預覽收盤價的標的,用它換算數量
 function trMarks(r) {
@@ -4603,7 +4588,7 @@ function trCfRows(o) {
       const actsAt = (x) => { const g = lot ? null : trGateSide(o.gates[sym], x, as); return lot ? Math.round(Math.abs(x - as)) > 0 : Math.abs(x - as) >= (g ? g.usd : 10); };
       const ts0 = lot ? trLotsTarget(raw).lots : raw;
       // 等新訊號的標的:這一輪會減倉就照減倉後的目標列單(只減不加,trCfWaitTarget),不然整列不動
-      const wt = gated.has(sym) ? trCfWaitTarget(holds.reduce[sym], ts0, as, lot) : null;
+      const wt = gated.has(sym) ? trCfWaitTarget(holds.reduce[sym], ts0, as) : null;
       const ts = wt == null ? ts0 : wt, d = ts - as, acts = actsAt(ts);
       // 閘中的標的照點名,這次差額不夠下單也算:用戶要知道它還在等新訊號(0.1.29 Mac 實測只講了台股)
       if (gated.has(sym) && (wt == null || !acts)) { if (actsAt(ts0) || Math.abs(ts0) > 0 || as) hit(held.gate, sym); return; }

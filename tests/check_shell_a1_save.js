@@ -414,7 +414,7 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       && ih > 0 && ih < ib && ib < iff && box.indexOf('id="del-cancel"') > iff); }
   // S3b(spec wait-signal-allow-reduce §2、§2a、§2b;Wei 12-04):快照列帶 wait_reduce(新 lib)時,框照對帳器會做的列單——
   //   閘中那支跟 resume 那時(wait_position × wait_amount)比:縮 ≥10% 或金額調低、曝險變小 → 往淨目標減(同方向而且更小才下);變大(訊號或金額)→ 不動;
-  //   方向變了 → 閘解開照一般列;帳本模式下沒被閘的鄰居自己減倉 → 只減那一段、不越過 0;帳戶讀數模式照擋
+  //   方向變了 → 閘解開照一般列;沒被閘的鄰居自己減倉不放行(Wei 12-04 拿掉,後端 a8b81ca7),整個 key 照擋
   { const WR = (o) => Object.assign({ strategy: "btc", position: 1, amount: 500, contribution: 500, gated: true, wait_position: 1, wait_amount: 500 }, o || {});
     const row = (cs, extra) => ({ BTCUSDT: Object.assign({ side: "long", size: 500, gated: true, wait_reduce: true, contributors: cs }, extra || {}) });
     const run = (o) => { bag(Object.assign({ firing: true }, o, { rep: Object.assign({ last_reconcile: LR(o.target || row([WR()])) }, o.rep || {}) })); return open(); };
@@ -451,18 +451,22 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     const LED = (t) => Object.assign(LR(t), { ledger: { BTCUSDT: { side: "long", size: 700 } } });
     const runB = (o, led, t) => { const S = bag(Object.assign({ firing: true }, book(o, led))); S.st.report.last_reconcile = LED(t); return open(); };
     const CS = [WR(), { strategy: "c1", position: 1, amount: 200, contribution: 200 }];
+    // Wei 12-04(後端 a8b81ca7):鄰居自己減倉拿掉——btc 被閘時整個 key 照擋,帳本模式也一樣
+    const HELD = (f) => side(f).length === 0 && f.notes.includes(GATED);
     f = runB({ edits: { c1: 100 } }, true, two(CS));
-    ok("S3b §2b 帳本模式、btc 閘中沒動、鄰居 c1 自己從 200 減到 100:只賣那 100(0.002 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.002 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
-    f = runB({ edits: { c1: 100 } }, false, two(CS));
-    ok("S3b §2b 帳戶讀數模式(快照有 ledger 也一樣):鄰居減倉照擋(固定偏移會修到閘中那份)", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    ok("S3b 帳本模式、btc 閘中沒動、鄰居 c1 自己從 200 減到 100:整個 key 照擋(鄰居減倉不放行)", HELD(f), J(f));
     f = runB({ edits: { c1: 1000 }, states: { c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
-    ok("S3b §2b 鄰居翻成空(貢獻 200 → −1,000):只減到 0(賣 700 → 0.014 顆),不翻向", J(side(f)) === J(["tr.cf.sellBTCUSDT0.014 tr.cf.unitCoins"]), J(f));
-    f = runB({ edits: { c1: 400 } }, true, two(CS));
-    ok("S3b §2b 鄰居加倉:擋", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    ok("S3b 鄰居翻成空:照擋", HELD(f), J(f));
     f = runB({ edits: { c1: 100, btc: 1000 } }, true, two(CS));
-    ok("S3b §2b btc 調高金額(閘中那份照 resume 時的值算)不擋 c1 的減倉", J(side(f)) === J(["tr.cf.sellBTCUSDT0.002 tr.cf.unitCoins"]), J(f));
-    const S0 = bag(Object.assign({ firing: true }, book({ edits: { c1: 100 } }, true))); S0.st.report.last_reconcile = Object.assign(LED(two(CS)), { needs_baseline: "x" }); f = open();
-    ok("S3b §2b 帳本基準還沒寫(needs_baseline):照擋", side(f).length === 0, J(f));
+    ok("S3b btc 調高金額、鄰居減:照擋", HELD(f), J(f));
+    f = runB({ edits: { c1: 100 } }, false, two(CS));
+    ok("S3b 帳戶讀數模式:鄰居減倉照擋", HELD(f), J(f));
+    f = runB({ edits: { btc: 200 } }, true, two(CS));
+    ok("S3b 同一檔有鄰居、btc 自己調低到 200(淨目標 400 < 帳上 700):照縮小那條減到淨目標(賣 300 → 0.006 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.006 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+      bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { tw: 200000 }, states: { c2: { symbol: "BTCUSDT", position: 0 } },
+        rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", amount: 200, contribution: 200, wait_amount: 200 })], { size: 700 })) } }); f = open();
+      ok("S3b 兩支閘中、c2 歸 0(它的閘解開)、btc 沒動:btc 還閘著,整個 key 照擋", HELD(f), J(f)); }
     f = runB({ edits: { c1: 350 }, states: { btc: { symbol: "BTCUSDT", position: 0.5 }, c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
     ok("S3b btc 縮小但淨目標翻成空(越過 0):整列不動(lib _wait_reduces 要同方向而且更小)", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
   // S3:等新訊號(訊號閘)擋下的標的不列單;閘中那支自己移出,閘跟著走,照列
