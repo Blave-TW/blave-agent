@@ -786,20 +786,20 @@ KEY_RULES = {
     "6: gated on step 5": "**Only when step 5 moved every key** (its 5.6 check) **or was skipped**",
     "6B: same gate": "Same gate as step 6: a key step 5 did not move → no trial run.",
     "7: key-not-moved state": "**Key not moved** (step 5 did not move every key, so step 6 / 6B did not run): no table",
-    "7: pull-back failure zh": "「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以這次沒有跑回測。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重跑回測」。」",
-    "7: pull-back failure en": "\"The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Add FINMIND under Settings › Data sources, paste the key, then tell me to re-run the backtest.\"",
+    "7: pull-back failure zh": "「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以這次沒有跑回測。到資料頁的金鑰加上 FINMIND，再跟我說「重跑回測」。」",
+    "7: pull-back failure en": "\"The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Add the FINMIND key under Keys on the Data page, then tell me to re-run the backtest.\"",
     "7: closing line filled from written:": "only for the NAMEs on the `written:` line",
     "7B: defers to the key-not-moved reply": "A key step 5 did not move → the *Key not moved* reply of step 7",
     "7: send failure zh (A/C)": "「策略已送上雲端主機，存成 `<dest>`。FINMIND 的金鑰沒有搬過去，所以這次沒有跑回測。雲端主機那邊還不能自己加資料來源，跟我說「重送金鑰」，我會再送一次並跑回測。」",
     "7: send failure en (A/C)": "\"The strategy is on your cloud machine as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Data sources can't be added on the cloud machine directly yet — tell me to send the key again and I'll retry and run the backtest.\"",
-    "7: no key here zh (A/C)": "「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，這次也沒有跑回測。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重送金鑰」。」",
-    "7: no key here en (A/C)": "\"The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and the backtest wasn't run. Add FINMIND under Settings › Data sources, paste the key, then tell me to send the key again.\"",
-    "7: pull-back failure zh (B)": "「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以還沒確認它在這裡跑不跑得起來。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「確認它跑得起來」。」",
-    "7: pull-back failure en (B)": "\"The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts here. Add FINMIND under Settings › Data sources, paste the key, then tell me to check that it starts.\"",
+    "7: no key here zh (A/C)": "「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，這次也沒有跑回測。到資料頁的金鑰加上 FINMIND，再跟我說「重送金鑰」。」",
+    "7: no key here en (A/C)": "\"The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and the backtest wasn't run. Add the FINMIND key under Keys on the Data page, then tell me to send the key again.\"",
+    "7: pull-back failure zh (B)": "「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以還沒確認它在這裡跑不跑得起來。到資料頁的金鑰加上 FINMIND，再跟我說「確認它跑得起來」。」",
+    "7: pull-back failure en (B)": "\"The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts here. Add the FINMIND key under Keys on the Data page, then tell me to check that it starts.\"",
     "7: send failure zh (B)": "「策略已送上雲端主機，存成 `<dest>`。FINMIND 的金鑰沒有搬過去，所以還沒確認它在雲端跑不跑得起來。雲端主機那邊還不能自己加資料來源，跟我說「重送金鑰」，我會再送一次並確認它跑得起來。」",
     "7: send failure en (B)": "\"The strategy is on your cloud machine as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts there. Data sources can't be added on the cloud machine directly yet — tell me to send the key again and I'll retry and check that it starts.\"",
-    "7: no key here zh (B)": "「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，也還沒確認它在雲端跑不跑得起來。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重送金鑰」。」",
-    "7: no key here en (B)": "\"The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and I haven't checked that it starts there. Add FINMIND under Settings › Data sources, paste the key, then tell me to send the key again.\"",
+    "7: no key here zh (B)": "「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，也還沒確認它在雲端跑不跑得起來。到資料頁的金鑰加上 FINMIND，再跟我說「重送金鑰」。」",
+    "7: no key here en (B)": "\"The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and I haven't checked that it starts there. Add the FINMIND key under Keys on the Data page, then tell me to send the key again.\"",
     "6B: 確認它跑得起來 after a pull-back runs the trial here": "**Pulled back without its key, then 「確認它跑得起來」 / \"check that it starts\"** (the user's own message, after adding the key on this computer): run this step's script on `<dest>` on this computer in mode `trial`",
 }
 def keys_fails(doc):
@@ -815,6 +815,8 @@ def keys_fails(doc):
         bad.append("closing line hard-codes the keys as moved")
     if "add that source themselves in Settings › Data sources" in doc:
         bad.append("cloud failure sends the user to a read-only Data sources page")
+    if "設定 › 資料來源" in doc or "Settings › Data sources" in doc:
+        bad.append("0.1.71: keys live on the Data page (Keys), not in Settings › Data sources")
     # `grep DATA_ .env` is NEVER #32's example of what not to run, not a step
     local = [c for c in cmds if re.match(r"(grep|sha256sum) ", c) and c != "grep DATA_ .env"] + (["shasum"] if "shasum" in doc else [])
     if local:

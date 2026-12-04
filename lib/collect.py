@@ -1001,7 +1001,7 @@ def _fill(text, host, policy, env, used, missing):
             raise Blocked(f"key {name} is not confirmed for {host}")
         if name not in env:
             missing.setdefault(name, set()).add(host)   # the host it would go to: the app's 加金鑰 box says so
-            raise Failed(f"key {name} is not set up (設定 › 資料來源)")
+            raise Failed(f"key {name} is not set up (資料頁的金鑰)")
         used.setdefault(name, set()).add(host)
         return env[name]
     return PLACEHOLDER_RE.sub(one, text)
@@ -1729,6 +1729,8 @@ def run(data_id, trigger="sched"):
                 res = cycle(raw, job["domains"], [f["key"] for f in meta["fields"]], job.get("keys") or {}, started=t_start)
                 log = res["log"]
                 rec.update(status=res["status"], err=res["err"], rows=len(res["rows"]), dropped=res["dropped"])
+                if res.get("key_only") and res["status"] != "ok":
+                    rec["missing_keys"] = res["missing"][:8]   # names only: the app says 「缺 X 金鑰」 with 〔加金鑰〕
                 if res["stderr"].strip():
                     log.append("--- script stderr ---")
                     log.append(mask(res["stderr"], forms)[-LOG_CAP // 2:])

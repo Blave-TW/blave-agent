@@ -888,6 +888,28 @@ check(b'"time"' in TIMED, "test setup: a script that adds a time field")
 runs = [json.loads(x) for x in (WS / "userdata" / sid / "runs.jsonl").read_text().splitlines()]
 check([r["trigger"] for r in runs] == ["first", "sched"] and all(set(r) >= {"started_at", "finished_at", "status", "rows", "added", "revised", "dropped", "err"} for r in runs),
       "runs.jsonl: one line per run with the spec's fields")
+# 0.1.71 缺金鑰 (spec data-keys-in-data-page §4.5): a run that failed only for a key not in .env records the key NAMES
+# (never a value), so the app can say 「缺 X 金鑰」 with 〔加金鑰〕 instead of 〔請 agent 修〕
+reset_net()
+env_file("DATA_FOO_KEY=topsecretvalue987\nDATA_NEWSRC_KEY=newsrcvalue-0001\n")
+NET["pages"][("www.taifex.com.tw", "/data")] = (200, {"content-type": "text/csv"}, b"2026/12/04,-150\n")
+ckk = C.new_draft()["draft"]
+(WS / "tmp" / "collect" / ckk / "collect.py").write_bytes(GOOD.replace(b'"params": {"d": today.isoformat()}', b'"params": {"d": today.isoformat(), "k": "{{DATA_NEWSRC_KEY}}"}'))
+C.draft(ckk, **DARGS)
+tkk = C.try_draft(ckk)
+sidk = C.enable(ckk, tkk["script_sha256"], tkk["draft_sha256"], keys_json=json.dumps(tkk["keys"]))["id"]
+env_file("DATA_FOO_KEY=topsecretvalue987\n")
+reck = run_now(sidk)
+lastk = json.loads((WS / "userdata" / sidk / "runs.jsonl").read_text().splitlines()[-1])
+check(reck["status"] == "failed" and lastk.get("missing_keys") == ["DATA_NEWSRC_KEY"] and "newsrcvalue" not in json.dumps(lastk)
+      and "設定 › 資料來源" not in lastk["err"],
+      f"0.1.71: a run that failed only for a missing key records its name in runs.jsonl ({lastk})")
+env_file("DATA_FOO_KEY=topsecretvalue987\nDATA_NEWSRC_KEY=newsrcvalue-0001\n")
+reck2 = run_now(sidk)
+lastk2 = json.loads((WS / "userdata" / sidk / "runs.jsonl").read_text().splitlines()[-1])
+check(reck2["status"] == "ok" and "missing_keys" not in lastk2, "0.1.71: once the key is back the run is ok and records no missing_keys")
+env_file("DATA_FOO_KEY=topsecretvalue987\n")
+shutil.rmtree(WS / "userdata" / sidk)
 
 # parse() output checks (spec §7.5): a future date is dropped and counted, an unknown field fails the run before any write
 reset_net()

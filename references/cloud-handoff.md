@@ -586,7 +586,7 @@ print("renamed to", d, "| still names", n, ":", ", ".join(left) or "none")
 
 ## 5. Data-source keys — only the ones this strategy uses
 
-Keys the user added in the app's Settings › Data sources live in `.env` inside one managed block, and the app rewrites that block — so the format below is exact, on both sides:
+Keys the user added in the app (Keys on the Data page) live in `.env` inside one managed block, and the app rewrites that block — so the format below is exact, on both sides:
 
 ```
 # >>> blave desktop data sources (managed, do not edit) >>>
@@ -784,25 +784,25 @@ The turn that moves a strategy ends with step 7B's closing sentence and schedule
 
 **Key not moved** (step 5 did not move every key, so step 6 / 6B did not run): no table, no state, no data-source sentence. The reply is the sentence below, in the user's language, with the real source name (FINMIND is only the example) and `<dest>`, then any version gap from step 3 — nothing about why the script failed. Type A / C:
 - cloud → local:
-  - zh: 「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以這次沒有跑回測。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重跑回測」。」
-  - en: "The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Add FINMIND under Settings › Data sources, paste the key, then tell me to re-run the backtest."
+  - zh: 「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以這次沒有跑回測。到資料頁的金鑰加上 FINMIND，再跟我說「重跑回測」。」
+  - en: "The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Add the FINMIND key under Keys on the Data page, then tell me to re-run the backtest."
 - local → cloud, the key is on this computer:
   - zh: 「策略已送上雲端主機，存成 `<dest>`。FINMIND 的金鑰沒有搬過去，所以這次沒有跑回測。雲端主機那邊還不能自己加資料來源，跟我說「重送金鑰」，我會再送一次並跑回測。」
   - en: "The strategy is on your cloud machine as `<dest>`. The FINMIND key wasn't copied, so the backtest wasn't run. Data sources can't be added on the cloud machine directly yet — tell me to send the key again and I'll retry and run the backtest."
 - local → cloud, step 5.2 found no key for that source on this computer:
-  - zh: 「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，這次也沒有跑回測。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重送金鑰」。」
-  - en: "The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and the backtest wasn't run. Add FINMIND under Settings › Data sources, paste the key, then tell me to send the key again."
+  - zh: 「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，這次也沒有跑回測。到資料頁的金鑰加上 FINMIND，再跟我說「重送金鑰」。」
+  - en: "The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and the backtest wasn't run. Add the FINMIND key under Keys on the Data page, then tell me to send the key again."
 
 Type B (no backtest — the step 6B check is what did not run):
 - cloud → local:
-  - zh: 「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以還沒確認它在這裡跑不跑得起來。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「確認它跑得起來」。」
-  - en: "The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts here. Add FINMIND under Settings › Data sources, paste the key, then tell me to check that it starts."
+  - zh: 「策略已拉回這台電腦，存成 `<dest>`。FINMIND 的金鑰沒有搬過來，所以還沒確認它在這裡跑不跑得起來。到資料頁的金鑰加上 FINMIND，再跟我說「確認它跑得起來」。」
+  - en: "The strategy is on this computer as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts here. Add the FINMIND key under Keys on the Data page, then tell me to check that it starts."
 - local → cloud, the key is on this computer:
   - zh: 「策略已送上雲端主機，存成 `<dest>`。FINMIND 的金鑰沒有搬過去，所以還沒確認它在雲端跑不跑得起來。雲端主機那邊還不能自己加資料來源，跟我說「重送金鑰」，我會再送一次並確認它跑得起來。」
   - en: "The strategy is on your cloud machine as `<dest>`. The FINMIND key wasn't copied, so I haven't checked that it starts there. Data sources can't be added on the cloud machine directly yet — tell me to send the key again and I'll retry and check that it starts."
 - local → cloud, step 5.2 found no key for that source on this computer:
-  - zh: 「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，也還沒確認它在雲端跑不跑得起來。到 設定 › 資料來源 新增 FINMIND、貼上金鑰，再跟我說「重送金鑰」。」
-  - en: "The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and I haven't checked that it starts there. Add FINMIND under Settings › Data sources, paste the key, then tell me to send the key again."
+  - zh: 「策略已送上雲端主機，存成 `<dest>`。這台電腦上沒有 FINMIND 的金鑰，所以沒有搬過去，也還沒確認它在雲端跑不跑得起來。到資料頁的金鑰加上 FINMIND，再跟我說「重送金鑰」。」
+  - en: "The strategy is on your cloud machine as `<dest>`. There's no FINMIND key on this computer, so nothing was copied and I haven't checked that it starts there. Add the FINMIND key under Keys on the Data page, then tell me to send the key again."
 
 Otherwise always this table (a list on Telegram), numbers exactly as read:
 
