@@ -3071,6 +3071,10 @@ msgstr "no error message recorded"
 msgid "tr.ov.evStrategyFailedReasonCode"
 msgstr "error in the strategy code"
 
+# 〔請 agent 查原因〕提示詞裡的 {err}:錯誤輸出遮完還帶遮罩記號時(含金鑰之類的敏感字串),原文不放、叫 agent 自己看 log(稽核 P3-e)
+msgid "tr.ov.evFailAskSensitive"
+msgstr "The error message has sensitive text. See strategy.log"
+
 # 〔請 agent 查原因〕填進輸入框的那句(trade.js trEvFailAsk;不送出):{err} 是遮過的錯誤輸出最後 200 字,遮不到寫「沒有留下錯誤訊息」;只失敗一次用 Once
 msgid "tr.ov.evFailAskPrompt"
 msgstr "“{name}” failed {n} times; latest error: {err}. Find the cause, fix it and rerun the backtest. Don’t place any orders yet."

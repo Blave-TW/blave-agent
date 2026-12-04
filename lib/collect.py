@@ -32,7 +32,6 @@ sys.path) — one JSON object on stdout; exit 0 done, 2 refused, 3 another run h
 import ast
 import hashlib
 import http.client
-import importlib
 import ipaddress
 import json
 import os
@@ -128,6 +127,15 @@ URL_RE = re.compile(r"(?i)\b(https?)://([^/\s\"'?#\\]+)")
 # script: every one listed here was seen from a legitimate parsing script (tests/check_collect.py
 # runs them and turns red on anything new).
 ALLOWED_EVENTS = ("time.sleep",)
+
+
+# The modules a script may import, loaded here by static imports (stdlib only) so the gate can walk the real objects.
+# No import by computed name in this file: it is frozen secret code (runtime/secret_code.py), and
+# tests/check_secret_code_graph.py follows every import it makes.
+import collections as _g_collections, csv as _g_csv, datetime as _g_datetime, decimal as _g_decimal  # noqa: E402,F401
+import functools as _g_functools, html as _g_html, html.parser as _g_html_parser, io as _g_io  # noqa: E402,F401
+import itertools as _g_itertools, math as _g_math, zoneinfo as _g_zoneinfo  # noqa: E402,F401
+_GATE_MODULES = {n: sys.modules[n] for n in ALLOWED_IMPORTS + tuple(FROM_ONLY)}
 
 
 class CollectError(ValueError):
@@ -430,16 +438,14 @@ def gate(raw, domains, key_values=()):
                     bad(node, f"import {a.name} as {a.asname}: a module is never renamed")
                 else:
                     root = a.name.split(".")[0]
-                    modules[root] = importlib.import_module(root)
-                    if a.name != root:
-                        importlib.import_module(a.name)
+                    modules[root] = _GATE_MODULES[root]
         elif isinstance(node, ast.ImportFrom):
             top_imports.add(id(node))
             mod = node.module or ""
             if node.level or (mod not in ALLOWED_IMPORTS and mod not in FROM_ONLY):
                 bad(node, f"from {mod or '.'} import …: not allowed")
                 continue
-            m = importlib.import_module(mod)
+            m = _GATE_MODULES[mod]
             for a in node.names:
                 if a.name == "*":
                     bad(node, f"from {mod} import *: name what you use")

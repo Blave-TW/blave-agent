@@ -29,7 +29,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENTRIES = ("lib/president_worker.py", "lib/capital_worker.py", "lib/sinopac_worker.py",
            "manager/reconciler.py", "manager/flatten.py",
            # the desktop daemon holds the 統一 / 群益 passwords itself: every lib import made in its process
-           "runtime/local_daemon.py", "runtime/account_reader.py", "runtime/president_test_order.py")
+           "runtime/local_daemon.py", "runtime/account_reader.py", "runtime/president_test_order.py",
+           # the collection-script parent (lib.collect run / try, started by the desktop daemon and the app): it reads every
+           # .env value (exchange keys included) and fills keys into requests it sends — an edited collect.py could send them anywhere
+           "lib/collect.py")
 FAMILIES = {"lib.order_": "lib/order_*.py", "lib.account_": "lib/account_*.py", "lib._vault": "lib/*_vault.py"}
 # spec_from_file_location module names in that code and what the file is
 # module names given to a by-path load in that code → the workspace file it is (None: not a frozen workspace file)

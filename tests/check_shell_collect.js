@@ -251,20 +251,20 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     ok("只差金鑰:卡的鈕是〔加金鑰〕(sc.f.addKey),其他照舊", bk({ kind: "collect", facts: { missing: ["A"] } }) === "sc.f.addKey" && bk({ kind: "collect", facts: { missing: [] }, sub: "enable" }) === "sc.enable"); }
   // 加金鑰框存檔:已有的來源原本的欄位照留(value null),新來源 isNew;存好才記 ud_key_saved、在框裡再試跑;存失敗不記不試
   for (const okSave of [true, false]) {
-    const saves = [], ev = [], tries = [];
+    const saves = [], ev = [], tries = []; let listCalls = 0;
     const els = { "udm-errs": { textContent: "" } }, btn = { attrs: {}, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, textContent: "" };
     const UD = { m: { cd: "cd_aaaaaaaaaaaa", step: "needkey", choice: { kind: "daily" } } };
     const save = new Function("UD", "$", "t", "window", "trackEvent", "srSay", "scSetupPaint", "scErrKey", "scCronKind", "LANG", "return " + cut("scKeySave") + ";")(
       UD, (id) => els[id], (k) => k, { blave: {
-        dataSrcList: async () => ({ ok: true, sources: [{ name: "ALPACA", fields: ["KEY"] }] }),
+        dataSrcList: async () => { listCalls++; return { ok: true, sources: [{ name: "ALPACA", fields: ["KEY"] }] }; },
         dataSrcSave: async (x) => { saves.push(x); return okSave ? { ok: true } : { ok: false, error: "BUSY" }; },
         scTry: async (cd) => { tries.push(cd); return { ok: true, show: { schedule: { cron: "0 15 * * *" } }, result: { status: "ok" }, need: [], keyOnly: false }; } } },
       (e, p) => ev.push(e + ":" + p.from), () => {}, () => {}, (c) => c, () => null, "zh");
     const inputs = [{ src: "ALPACA", field: "SECRET", el: { value: " sec-1234567890 " } }, { src: "FINMIND", field: "KEY", el: { value: "fm-abcdefghijk" } }];
     await save(inputs, btn);
     if (okSave) {
-      ok("加金鑰框:已有的 ALPACA 原本的 KEY 照留(value null)、只補 SECRET;新的 FINMIND isNew;值去掉頭尾空白",
-        JSON.stringify(saves) === JSON.stringify([{ name: "ALPACA", isNew: false, fields: [{ name: "KEY", value: null }, { name: "SECRET", value: "sec-1234567890" }] }, { name: "FINMIND", isNew: true, fields: [{ name: "KEY", value: "fm-abcdefghijk" }] }]));
+      ok("加金鑰框:每個來源一次 merge 存(主行程在拿鎖的同一步合併,不先讀清單;稽核 P3-g),只帶這次要加的欄位;值去掉頭尾空白",
+        JSON.stringify(saves) === JSON.stringify([{ name: "ALPACA", merge: true, fields: [{ name: "SECRET", value: "sec-1234567890" }] }, { name: "FINMIND", merge: true, fields: [{ name: "KEY", value: "fm-abcdefghijk" }] }]) && listCalls === 0);
       ok("加金鑰框:存好才記 ud_key_saved(from=miss)、畫面上的值清掉、框裡再試跑一次接回設定卡", ev.join() === "ud_key_saved:miss" && inputs.every((x) => x.el.value === "") && tries.join() === "cd_aaaaaaaaaaaa" && UD.m.step === "ready");
     } else ok("加金鑰框:存失敗(金鑰檔正被寫入)→ 不記、不試跑、錯誤句講原因,鈕可再按", ev.length === 0 && tries.length === 0 && els["udm-errs"].textContent === "src.errBusy" && !btn.attrs["aria-disabled"]);
   }

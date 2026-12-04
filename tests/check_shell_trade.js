@@ -2961,7 +2961,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           typeof p1 === "string" && p1.startsWith("tr.ov.evFailAskPrompt|") && p1.includes('"name":"測試-0050"') && p1.includes('"n":3') && p1.includes("~/Blave/x.csv")
           && p1.includes("?…") && !p1.includes("bob") && !p1.includes(fakeVal) && tracked.join() === "ev_fail_ask" && ta.focused > 0);
         const p2 = await ask(run(yStart, 2, "Traceback\nValueError: token sk-abcdefghijklmnopqrstuvwxyz0123 rejected\n"));
-        ok("留存 B2 P2-b 遮完還帶遮罩記號 → 提示詞的錯誤寫沒有留下錯誤訊息", typeof p2 === "string" && p2.includes('"err":"tr.ov.evStrategyFailedReasonNone"') && !p2.includes("sk-") && !p2.includes("⟦R"));
+        ok("留存 B2 P2-b 遮完還帶遮罩記號 → 提示詞的錯誤寫「錯誤訊息含敏感字串，請看 strategy.log」(稽核 P3-e:不說沒有留下錯誤訊息)", typeof p2 === "string" && p2.includes('"err":"tr.ov.evFailAskSensitive"') && !p2.includes("sk-") && !p2.includes("⟦R"));
         const p3 = await ask(run(yStart, 2, "Traceback\nOSError: no preload\n"), "local", null);
         ok("留存 B2 P2-b 遮不到(沒有 redactText)→ 提示詞的錯誤寫沒有留下錯誤訊息、不帶原文", typeof p3 === "string" && p3.includes('"err":"tr.ov.evStrategyFailedReasonNone"') && !p3.includes("no preload"));
         const p4 = await ask([fail(yStart, KE)], "cloud", realRedact, "我想問  ");

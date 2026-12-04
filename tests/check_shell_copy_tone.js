@@ -19,7 +19,7 @@ const CANON = ".claude/docs/design-system/copy.md › 介面標點（繁中）�
 const EXEMPT = [
   [/^pdf\.disc/, "匯出 PDF 的法遵免責聲明"],
   [/(^|\.)msg(?!\w*(Label|Title)$)/, "送給 agent 的提示詞(*.msg*,不含畫面上的 Label/Title)"],
-  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
+  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt(Cloud)?(Once)?$/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
   [/^rpt\.new\.tpl\./, "新報告範本,填進描述欄後送給 agent"],
 ];
 
@@ -131,6 +131,7 @@ function selfTest() {
     console.log((ok ? "PASS  " : "FAIL  ") + "自測:" + name + (ok ? "" : "  得到 " + JSON.stringify(got)));
     if (!ok) bad++;
   };
+  t("提示詞豁免只認那四個 key(稽核 P3-f:同字首、真的上畫面的字照查)", ["tr.ov.evFailAskPrompt", "tr.ov.evFailAskPromptOnce", "tr.ov.evFailAskPromptCloud", "tr.ov.evFailAskPromptCloudOnce", "tr.ov.evFailAskPromptLabel", "tr.ov.evFailAskSensitive"].map((k) => !!exempt(k)), [true, true, true, true, false, false]);
   t("破折號", hits("自訂——跟 agent 說"), ["破折號"]);
   t("缺值「—」、標籤後的缺值、條列起頭放行", [hits("—"), hits("淨值 —"), hits("— 沒有交易")], [[], [], []]);
   t("夾在中間的「—」照擋", hits("{where} — {x}"), ["破折號"]);

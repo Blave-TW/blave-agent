@@ -27,7 +27,7 @@ const EXEMPT = [
   [/^priv\.(collect|c)\./, "隱私設定逐項揭露蒐集了什麼,刪字等於少揭露"],
   [/^(pv\.[df]|cf\.m)\./, "付款牆與方案確認框的扣款條件(金額、何時扣、不退款),誠實句要講全"],
   [/(^|\.)msg(?!\w*(Label|Title)$)/, "送給 agent 的提示詞(*.msg*,不含畫面上的 Label/Title),讀者是模型不是用戶"],
-  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
+  [/^cap\.ho\.prompt|^tr\.err\.askPrompt|^tr\.ov\.evFailAskPrompt(Cloud)?(Once)?$/, "送給 agent 的提示詞(群益開通交接、下單失敗與策略執行失敗請 agent 查;SPEC-0170-event-merge §3)"],
   [/^rpt\.new\.tpl\./, "新報告範本,填進描述欄後送給 agent 的提示詞"],
 ];
 
@@ -110,6 +110,8 @@ const writeBaseline = (b) => fs.writeFileSync(BASELINE, JSON.stringify(Object.fr
 function selfTest() {
   let bad = 0;
   const t = (name, cond) => { console.log((cond ? "PASS  " : "FAIL  ") + "自測:" + name); if (!cond) bad++; };
+  t("提示詞豁免只認那四個 key(稽核 P3-f:同字首、真的上畫面的字照量)", ["tr.ov.evFailAskPrompt", "tr.ov.evFailAskPromptOnce", "tr.ov.evFailAskPromptCloud", "tr.ov.evFailAskPromptCloudOnce"].every((k) => !!exemptOf(k))
+    && !exemptOf("tr.ov.evFailAskPromptLabel") && !exemptOf("tr.ov.evFailAskSensitive"));
   const long52 = "一".repeat(50) + " {sym} BTC";
   t("計字:漢字一個一字、英數詞與 {placeholder} 各一字、標籤標點不算", countChars("<b>買進</b> {sym} BTCUSDT，1.5 倍！") === 6 && countChars(long52) === 52);
   const old = "舊".repeat(45), base = { "a.old": hash(old) };

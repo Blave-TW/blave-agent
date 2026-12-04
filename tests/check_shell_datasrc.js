@@ -164,6 +164,14 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   // ---- IPC 只收自家頁面;值不進 log / argv / userData ----
   const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
   // 走 main.js 的 handle(channel, fn, denied):預設就過 fromOurPage,拒絕時回各自的形狀(第三個參數)
+  // merge(收集腳本加金鑰框;稽核 P3-g):在拿到鎖的同一步合併。畫面不先讀清單,讀寫之間別處加的欄位不會被拿掉
+  t("merge:沒有這個來源 → 建起來", (await ds.save({ name: "MRG", merge: true, fields: [{ name: "KEY", value: "mrg-key-0001" }] })).ok === true && /DATA_MRG_KEY='mrg-key-0001'/.test(rd()));
+  t("(別處同時替 MRG 加了一欄)", (await ds.save({ name: "MRG", isNew: false, fields: [{ name: "KEY", value: null }, { name: "TOKEN", value: "tok-other-01" }] })).ok === true);
+  const mg = await ds.save({ name: "MRG", merge: true, fields: [{ name: "SECRET", value: "mrg-secret-01" }] });
+  t("merge:已有的來源照留原本的欄位(連讀寫之間別處加的 TOKEN),只設這次給的", mg.ok === true && /DATA_MRG_KEY='mrg-key-0001'/.test(rd()) && /DATA_MRG_TOKEN='tok-other-01'/.test(rd()) && /DATA_MRG_SECRET='mrg-secret-01'/.test(rd()));
+  t("merge:同一欄給新值就換掉,其他欄不動", (await ds.save({ name: "MRG", merge: true, fields: [{ name: "KEY", value: "mrg-key-0002" }] })).ok === true && /DATA_MRG_KEY='mrg-key-0002'/.test(rd()) && !/mrg-key-0001/.test(rd()) && /DATA_MRG_TOKEN=/.test(rd()));
+  t("merge:值的檢查照舊(不能用的字元 → BAD_VALUE,沒寫)", (await ds.save({ name: "MRG", merge: true, fields: [{ name: "KEY", value: "a b\nX=1" }] })).error === "BAD_VALUE" && /DATA_MRG_KEY='mrg-key-0002'/.test(rd()));
+  await ds.remove("MRG");
   const handlers = [...main.matchAll(/^  handle\("(datasrc-[a-z]+)",[^\n]*$/gm)].map((m) => m[0] + "\n");
   t("四支 datasrc IPC 都在,都走 handle()(預設過 fromOurPage),而且各自帶拒絕時的回傳形狀;沒有直接 ipcMain.handle 的", handlers.length === 4 && !/ipcMain\.handle\("datasrc-/.test(main)
     && /const handle = \(channel, fn, denied = null\) => ipcMain\.handle\(channel, \(e, \.\.\.a\) => \(fromOurPage\(e\) \? fn\(e, \.\.\.a\) : denied\)\);/.test(main)

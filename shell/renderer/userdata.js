@@ -940,14 +940,10 @@ async function scKeySave(inputs, btn) {
   const err = $("udm-errs");
   m.busy = true;   // 這顆鈕的在途旗標:按了、還在存,鈕才寫「儲存中…」
   btn.setAttribute("aria-disabled", "true"); btn.textContent = t("src.saving");
-  let list = null; try { list = await window.blave.dataSrcList(); } catch (_) { list = null; }
-  const have = new Map(((list && list.sources) || []).map((x) => [x.name, x.fields || []]));
   for (const src of [...new Set(inputs.map((x) => x.src))]) {
-    const mine = inputs.filter((x) => x.src === src);
-    // 已經有這個來源:原本的欄位照留(value null = 不改),只補缺的那幾欄
-    const fields = (have.get(src) || []).filter((f) => !mine.some((x) => x.field === f)).map((f) => ({ name: f, value: null }))
-      .concat(mine.map((x) => ({ name: x.field, value: x.el.value.trim() })));
-    let r = null; try { r = await window.blave.dataSrcSave({ name: src, isNew: !have.has(src), fields }); } catch (_) { r = null; }
+    // merge:主行程在拿到 .env 鎖的同一步合併,原本的欄位照留、只設這幾欄(不先讀清單,讀寫之間別處加的欄位不會被拿掉;稽核 P3-g)
+    const fields = inputs.filter((x) => x.src === src).map((x) => ({ name: x.field, value: x.el.value.trim() }));
+    let r = null; try { r = await window.blave.dataSrcSave({ name: src, merge: true, fields }); } catch (_) { r = null; }
     if (!r || !r.ok) {
       const code = r && r.error;
       if (err) err.textContent = code === "BAD_VALUE" ? t("src.errValue", { field: (r && r.field) || src }) : code === "BUSY" ? t("src.errBusy") : t("src.errSave");

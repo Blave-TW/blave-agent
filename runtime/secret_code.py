@@ -2,7 +2,8 @@
 
 SECRET_CODE_FILES: every file a process handed the 群益 / 統一 / 永豐 passwords loads — the three broker workers,
 the reconciler and flatten (the desktop daemon's stdin line), everything they import, and the official venue libs
-they load by name (audit 2026-10-07 S1, 2026-11-19 M1). The list is the import graph, not a choice:
+they load by name (audit 2026-10-07 S1, 2026-11-19 M1). Also the collection-script parent, lib/collect.py: it reads every
+.env value and fills keys into the requests it sends, so an edited copy could send them anywhere (0.1.70 audit). The list is the import graph, not a choice:
 tests/check_secret_code_graph.py rebuilds it from the code and fails on any file missing here. agent_turn freezes
 them (Edit rules, the Bash guard): new writes are refused, content already on disk is not checked. Not covered, by
 design: agent-written code the reconciler / flatten load by path — manager/executors/*.py,
@@ -14,7 +15,7 @@ SECRET_CODE_FILES = (
     "lib/__init__.py", "lib/account_binance.py", "lib/account_bingx.py", "lib/account_bitget.py",
     "lib/account_bitunix.py", "lib/account_bybit.py", "lib/account_capital.py", "lib/account_gateio.py", "lib/account_okx.py",
     "lib/account_paper.py", "lib/account_president.py", "lib/account_sinopac.py", "lib/account_stockcoin.py",
-    "lib/bar_ready.py", "lib/capital_quote.py", "lib/capital_vault.py", "lib/capital_worker.py", "lib/costs.py",
+    "lib/bar_ready.py", "lib/capital_quote.py", "lib/collect.py", "lib/capital_vault.py", "lib/capital_worker.py", "lib/costs.py",
     "lib/data.py", "lib/error_report.py", "lib/events.py", "lib/execute.py", "lib/guard.py", "lib/notify.py",
     "lib/okx_inst.py", "lib/order_binance.py", "lib/order_bingx.py", "lib/order_bitget.py", "lib/order_bitunix.py",
     "lib/order_bybit.py",

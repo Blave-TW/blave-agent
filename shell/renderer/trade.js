@@ -6353,14 +6353,15 @@ function trEvMerge(events) {
   return out;
 }
 /* 例外原文進〔請 agent 查原因〕的提示詞之前先過主行程的遮蔽(shell/redact.js,同 app.js 回合失敗卡的 redactText),照原文快取。
-   遮不到(舊 preload、主行程出錯)、整則被排除、遮完還帶遮罩記號 → null */
-const TR_EV_REDACT = new Map();
+   遮不到(舊 preload、主行程出錯)、整則被排除 → null;遮完還帶遮罩記號 → TR_EV_SENSITIVE(提示詞照實說含敏感字串、請看 strategy.log,
+   原文不放;稽核 P3-e) */
+const TR_EV_REDACT = new Map(), TR_EV_SENSITIVE = { sensitive: true };
 async function trEvRedacted(raw) {
   if (TR_EV_REDACT.has(raw)) return TR_EV_REDACT.get(raw);
   const B = typeof window !== "undefined" && window.blave && typeof window.blave.redactText === "function" ? window.blave : null;
   let v = null;
   try { v = B ? await B.redactText(raw) : null; } catch (_) { v = null; }
-  const safe = typeof v === "string" && v.trim() && !/⟦R/.test(v) ? v : null;
+  const safe = typeof v === "string" && v.trim() ? (/⟦R/.test(v) ? TR_EV_SENSITIVE : v) : null;
   if (TR_EV_REDACT.size > 200) TR_EV_REDACT.clear();
   TR_EV_REDACT.set(raw, safe);
   return safe;
@@ -6389,12 +6390,12 @@ function trEvFailRow(ev, d, txt, r, latest) {
   return o;
 }
 /* 〔請 agent 查原因〕(同 trErrAsk):提示詞填進聊天輸入框、展開聊天欄、焦點進去,不送出。{err} = 遮過的錯誤輸出最後 200 字,
-   遮不到或沒有輸出寫「沒有留下錯誤訊息」;只失敗一次用不帶次數那句 */
+   遮完還帶記號寫「錯誤訊息含敏感字串，請看 strategy.log」,遮不到或沒有輸出寫「沒有留下錯誤訊息」;只失敗一次用不帶次數那句 */
 function trEvFailAskBtn(body, ev, d, strat) {
   const b = trEl("button", "btn-quiet tr-err-ask", t("tr.err.ask")); b.type = "button"; b.dataset.fk = "evfailask";
   b.addEventListener("click", async () => {
     const raw = trEvFailCode(d) ? d.error : "", safe = raw ? await trEvRedacted(raw) : null;
-    const err = safe ? safe.trim().slice(-200) : t("tr.ov.evStrategyFailedReasonNone"), n = typeof ev.count === "number" && ev.count >= 2 ? Math.floor(ev.count) : 1;
+    const err = safe === TR_EV_SENSITIVE ? t("tr.ov.evFailAskSensitive") : safe ? safe.trim().slice(-200) : t("tr.ov.evStrategyFailedReasonNone"), n = typeof ev.count === "number" && ev.count >= 2 ? Math.floor(ev.count) : 1;
     const key = "tr.ov.evFailAskPrompt" + (TR.env === "cloud" ? "Cloud" : "") + (n >= 2 ? "" : "Once");
     const text = t(key, { name: strat ? strat.text : String(d.strategy || ""), n, err }), ta = $("ta");
     if (!ta) return;

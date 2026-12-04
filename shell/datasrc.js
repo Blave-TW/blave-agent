@@ -209,8 +209,10 @@ function createDataSrc(opts) {
     names() { try { return [...parse(read()).sources.keys()].slice(0, MAX_SOURCES); } catch (_) { return null; } },
     /* 新增或修改。fields:[{ name, value }];value 是字串 = 寫入 / 取代,null = 留著已存的那個(只有修改時、而且那個欄位真的存在才行)。
        沒列到的舊欄位 = 拿掉。isNew 時名稱不可已存在;修改時必須已存在。 */
+    /* merge(收集腳本的加金鑰框;稽核 P3-g):不分新舊,在拿到 .env 鎖的同一步裡合併——沒有就建,有就照留原本的欄位、
+       只設這次給的。畫面不必先讀清單,讀與寫之間別處加的欄位不會被拿掉 */
     save(input) {
-      const name = input && input.name, isNew = !!(input && input.isNew), fields = input && input.fields;
+      const name = input && input.name, merge = !!(input && input.merge), isNew = !!(input && input.isNew), fields = input && input.fields;
       const bad = checkName(name); if (bad) return Promise.resolve({ ok: false, error: bad });
       if (!Array.isArray(fields) || !fields.length || fields.length > MAX_FIELDS) return Promise.resolve({ ok: false, error: "BAD_ARGS" });
       const want = new Map();
@@ -224,10 +226,11 @@ function createDataSrc(opts) {
       }
       return mutate((doc) => {
         const have = doc.sources.get(name);
-        if (isNew && have) return "NAME_DUP";
-        if (!isNew && !have) return "NOT_FOUND";
-        if (isNew && doc.sources.size >= MAX_SOURCES) return "TOO_MANY";
+        if (!merge && isNew && have) return "NAME_DUP";
+        if (!merge && !isNew && !have) return "NOT_FOUND";
+        if (!have && doc.sources.size >= MAX_SOURCES) return "TOO_MANY";
         const next = new Map();
+        if (merge && have) for (const [f, line] of have.fields) if (!want.has(f)) next.set(f, line);
         for (const [f, v] of want) {
           if (v == null) { if (!have || !have.fields.has(f)) return "BAD_VALUE"; next.set(f, have.fields.get(f)); }
           else next.set(f, `${envName(name, f)}='${v}'`);
