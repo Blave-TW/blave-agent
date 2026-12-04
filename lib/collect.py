@@ -994,7 +994,7 @@ def _fill(text, host, policy, env, used, missing):
         if policy is not None and host not in policy.get(name, ()):
             raise Blocked(f"key {name} is not confirmed for {host}")
         if name not in env:
-            missing.add(name)
+            missing.setdefault(name, set()).add(host)   # the host it would go to: the app's 加金鑰 box says so
             raise Failed(f"key {name} is not set up (設定 › 資料來源)")
         used.setdefault(name, set()).add(host)
         return env[name]
@@ -1024,7 +1024,7 @@ def prepare(req, domains, policy, env, secrets_out=()):
             raise Blocked("a header name is not a token")
         if low in BAD_HEADERS or low.startswith("proxy-"):
             raise Blocked(f"header {name} is not allowed")
-    used, missing = {}, set()
+    used, missing = {}, {}
     keyed = {"params": set(), "form": set(), "headers": set()}
     out = {}
     errors = []
@@ -1044,7 +1044,7 @@ def prepare(req, domains, policy, env, secrets_out=()):
         out[where] = filled
     if errors:
         e = Failed(errors[0])
-        e.missing = sorted(missing)
+        e.missing = {k: sorted(v) for k, v in missing.items()}
         raise e
     qs = parse_qsl(query, keep_blank_values=True) + list(out["params"].items())
     return {"method": method, "host": host, "path": path, "query": urlencode(qs), "params": out["params"],
@@ -1215,7 +1215,7 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
     if not reqs:
         res["err"] = "requests() returned no request"
         return res
-    prepared, blocked, missing = [], None, set()
+    prepared, blocked, missing, key_failed = [], None, {}, set()
     try:
         env_out = _env_values()
     except OSError:
@@ -1236,9 +1236,13 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
             blocked = blocked or str(e)
             prepared.append({"error": f"refused: {e}"})
         except Failed as e:
-            missing.update(getattr(e, "missing", ()))
+            for k, hs in (getattr(e, "missing", None) or {}).items():
+                missing.setdefault(k, set()).update(hs)
+            if getattr(e, "missing", None):
+                key_failed.add(len(prepared))
             prepared.append({"error": str(e)})
     res["missing"] = sorted(missing)
+    res["missing_hosts"] = {k: sorted(v) for k, v in missing.items()}
     res["used"] = {k: sorted(v) for k, v in res["used"].items()}
     if blocked:
         res.update(status="blocked", err=_clean(blocked, ERR_CAP))
@@ -1252,6 +1256,10 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
     if blocked:
         res.update(status="blocked", err=_clean(blocked, ERR_CAP))
         return res
+    # only a missing key stands in the way: every request that failed, failed for a key not set up yet (the app then
+    # shows the draft's card with 「還缺 … 金鑰」 and lets the user add it; spec data-keys-in-data-page §4)
+    failed_idx = {i for i, r in enumerate(responses) if not (r["error"] is None and 200 <= r["status"] < 300)}
+    res["key_only"] = bool(missing) and failed_idx <= key_failed
     if not any(r["error"] is None and 200 <= r["status"] < 300 for r in responses):
         first = next((r["error"] or f"HTTP {r['status']}" for r in responses), "nothing fetched")
         res["err"] = _clean(mask(f"every request failed ({first})", forms), ERR_CAP)
@@ -1274,6 +1282,8 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
         res["err"] = _clean(str(e), ERR_CAP)
         return res
     n_out = len(b["out"])
+    if n_out:
+        res["key_only"] = False   # it worked without that key: the setup card lists the missing key, nothing is blocked on it
     res.update(rows=rows, dropped=dropped, status="ok" if n_out else "empty",
                err="" if n_out else "parse() returned no rows")
     return res
@@ -1406,10 +1416,11 @@ def try_draft(cd):
     latest = {"date": dates[-1], "values": res["rows"][dates[-1]]} if dates else None
     out.update(status=res["status"], err=res["err"], requests=res["shapes"][:MAX_REQUESTS],
                keys={k: v for k, v in res["used"].items()}, missing_keys=res["missing"],
+               missing_hosts=res.get("missing_hosts") or {}, key_only=bool(res.get("key_only")) and res["status"] != "ok",
                rows=len(dates), dropped=res["dropped"], first=dates[0] if dates else None, latest=latest,
                older=len(older), needs_publish=need, fields=doc["fields"], domains=doc["domains"],
                gap_days=U._median_gap([_date.fromisoformat(x) for x in dates]))
-    record = {k: out[k] for k in ("status", "err", "requests", "keys", "missing_keys", "rows", "dropped", "first",
+    record = {k: out[k] for k in ("status", "err", "requests", "keys", "missing_keys", "missing_hosts", "key_only", "rows", "dropped", "first",
                                    "latest", "older", "needs_publish", "script_sha256", "draft_sha256")}
     record["at"] = U._iso(U._now(TZ))
     _write_text(Path(d) / "try.json", json.dumps(record, ensure_ascii=False, indent=1))

@@ -738,6 +738,9 @@ async function udResItems(snapP, sid) {
 function udFieldVals(fields, vals) { const f = Array.isArray(fields) ? fields : []; return f.length <= 1 ? udNum(vals[(f[0] || {}).key]) : f.filter((x) => vals[x.key] != null).map((x) => x.label + " " + udNum(vals[x.key])).join(LANG === "zh" ? "、" : ", "); }
 function udResFacts(item) {
   const x = item.facts || {}, today = udLocalDay();
+  if (item.kind === "collect" && (x.missing || []).length) {   // 只差金鑰:卡寫還缺哪把(鈕是〔加金鑰〕)
+    return x.missing.length === 1 ? t("sc.card.needKey", { src: x.missing[0] }) : t("sc.card.needKeys", { a: x.missing.slice(0, -1).join(LANG === "zh" ? "、" : ", "), b: x.missing[x.missing.length - 1] });
+  }
   if (item.kind === "collect") return t("sc.card.facts", { fields: (x.fields || []).join(LANG === "zh" ? "、" : ", "), human: x.human || "" });
   if (x.fill) return t(x.forced ? "ud.rc.fillForced" : "ud.rc.fill", { start: udFull(x.start), end: udFull(x.end), n: udGroup(x.n, LANG) });
   return x.pdate ? t("ud.rc.write", { date: udDay(x.date, today), value: x.value, pdate: udDay(x.pdate, today), pvalue: x.pvalue }) : t("ud.rc.writeFirst", { date: udDay(x.date, today), value: x.value });
@@ -795,7 +798,7 @@ async function scResItems(sid) {
   if (!Array.isArray(cards) || !cards.length) return [];
   trackEvent("ud_sc_card_shown", {});
   return cards.map((c) => ({ kind: "collect", env: "local", ref: c.draft, ver: c.draft, sub: c.replace ? "reconfirm" : "enable", title: c.name,
-    facts: { fields: c.fields, human: c.human, replace: c.replace }, at: Date.now() }));
+    facts: { fields: c.fields, human: c.human, replace: c.replace, missing: Array.isArray(c.missing) ? c.missing : [] }, at: Date.now() }));
 }
 // 卡按下去:啟用過了就開那筆的詳情,不然開設定卡(M7)
 async function scCardGo(it, btn) {
@@ -819,7 +822,9 @@ async function scSetupOpen(cd, opener, replace) {
   let r = null; try { r = await window.blave.scTry(cd); } catch (_) { r = null; }
   const m = UD.m; if (!m || m.cd !== cd) return;
   if (!r || !r.ok) { m.step = "fail"; m.err = scErrKey(r && r.error); scSetupPaint(); return; }
-  m.show = r.show; m.res = r.result; m.name = r.show.name; m.step = r.result.status === "ok" ? "ready" : "fail";
+  m.show = r.show; m.res = r.result; m.need = Array.isArray(r.need) ? r.need : [];
+  if (m.name == null) m.name = r.show.name;
+  m.step = r.result.status === "ok" ? "ready" : r.keyOnly && m.need.length ? "needkey" : "fail";
   // 打開時就選好 agent 寫的那一種、帶 agent 的時間;對不到四種才多一個 agent 的選項(設計定稿 §3.4)
   m.agentKind = scCronKind(r.show.schedule.cron);
   m.choice = m.agentKind ? { ...m.agentKind } : { kind: "agent", hh: 15, mm: 0, dow: 1 };
@@ -857,6 +862,7 @@ function scSetupPaint() {
   box.appendChild(udModalHead(t(m.replace ? "sc.reconfirm" : "sc.setup")));
   const body = udEl("div", "modal-body ud-mbody sc-setup");
   if (m.step === "trying") { const p = udEl("p", "ud-say", t("sc.trying")); p.setAttribute("role", "status"); body.appendChild(p); box.appendChild(body); return; }
+  if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); return; }
   if (m.step === "fail") {
     const p = udEl("p", "ud-err", t(m.err || "sc.err.generic")); p.setAttribute("role", "alert"); body.appendChild(p); box.appendChild(body);
     box.appendChild(udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)])); return;
@@ -892,7 +898,7 @@ function scSetupPaint() {
   ss.addEventListener("change", () => { m.choice.kind = ss.value; syncRow(); });
   (R.missing_keys || []).forEach((k) => {
     const p = udEl("p", "sc-miss"); p.append(t("sc.f.needKey", { src: scSrc(k) }), " ");
-    p.appendChild(udBtn("btn-quiet", t("sc.f.addKey"), () => { udModalClose(); if (typeof rpGoDataSrc === "function") rpGoDataSrc(); }));
+    p.appendChild(udBtn("btn-quiet", t("sc.f.addKey"), () => { m.step = "needkey"; scSetupPaint(); }));   // 就地加金鑰,不跳設定
     body.appendChild(p);
   });
   const err = udEl("p", "ud-err"); err.id = "udm-errs"; err.setAttribute("role", "alert"); body.appendChild(err);
@@ -900,6 +906,67 @@ function scSetupPaint() {
   const go = udBtn("btn-fill", t(m.replace ? "sc.reconfirm" : "sc.enable"), () => scConfirm(go)); go.id = "udm-save";
   box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), go]));
   scSetupSync();
+}
+/* 加金鑰(只差金鑰;設計 data-keys-in-data-page-2026-12-04 §3 腳本模式):名稱與欄名照程式鎖住、不顯示輸入框,只貼值。
+   要加的與「只會送到 {host}」只來自外殼自己那次試跑(m.need,主行程從 lib 的 missing_keys／missing_hosts 算的)。
+   存進設定 › 資料來源同一份(0.1.70 不搬);存好就在框裡再試跑一次,接回現在的設定卡與確認框。值不留在畫面狀態裡 */
+function scKeyPaint(box) {
+  const m = UD.m, groups = m.need || [], many = groups.length > 1, oneField = !many && groups[0] && groups[0].fields.length === 1;
+  box.appendChild(udModalHead(many ? t("src.tFillMany") : t("src.tFill", { src: groups[0] ? groups[0].src : "" })));
+  const body = udEl("div", "modal-body ud-mbody sc-key"), inputs = [];
+  groups.forEach((g) => g.fields.forEach((f) => {
+    const l = udEl("label", "fld"), i = udEl("input", "f-input mono"); i.type = "password"; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = t("src.value");
+    i.addEventListener("input", () => scKeySync());
+    // 標籤:只缺一把＝「金鑰」;多個來源＝來源名;一個來源要兩欄以上＝程式裡的欄名
+    l.append(udEl("span", "fld-l" + (oneField ? "" : " mono"), oneField ? t("src.keyL") : many && g.fields.length === 1 ? g.src : f), i);
+    body.appendChild(l); inputs.push({ src: g.src, field: f, el: i });
+  }));
+  const hosts = [...new Set(groups.flatMap((g) => g.hosts))];
+  if (hosts.length) body.appendChild(udEl("p", "u", t("src.sendTo", { host: hosts.join(LANG === "zh" ? "、" : ", ") })));
+  const err = udEl("p", "ud-err"); err.id = "udm-errs"; err.setAttribute("role", "alert"); body.appendChild(err);
+  box.appendChild(body);
+  const go = udBtn("btn-fill", t("src.saveTry"), () => scKeySave(inputs, go)); go.id = "udm-save";
+  box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), go]));
+  m.keyInputs = inputs; scKeySync();
+  setTimeout(() => { if (inputs[0] && inputs[0].el.isConnected) inputs[0].el.focus(); }, 60);
+}
+function scKeySync() {
+  const m = UD.m, g = $("udm-save"); if (!m || !g || !m.keyInputs) return;
+  const why = m.keyInputs.some((x) => !x.el.value.trim()) ? t("sc.err.keys") : "";
+  if (why) { g.setAttribute("aria-disabled", "true"); g.title = why; } else { g.removeAttribute("aria-disabled"); g.removeAttribute("title"); }
+}
+async function scKeySave(inputs, btn) {
+  const m = UD.m; if (!m || btn.getAttribute("aria-disabled") === "true") return;
+  const err = $("udm-errs");
+  btn.setAttribute("aria-disabled", "true"); btn.textContent = t("src.saving");
+  let list = null; try { list = await window.blave.dataSrcList(); } catch (_) { list = null; }
+  const have = new Map(((list && list.sources) || []).map((x) => [x.name, x.fields || []]));
+  for (const src of [...new Set(inputs.map((x) => x.src))]) {
+    const mine = inputs.filter((x) => x.src === src);
+    // 已經有這個來源:原本的欄位照留(value null = 不改),只補缺的那幾欄
+    const fields = (have.get(src) || []).filter((f) => !mine.some((x) => x.field === f)).map((f) => ({ name: f, value: null }))
+      .concat(mine.map((x) => ({ name: x.field, value: x.el.value.trim() })));
+    let r = null; try { r = await window.blave.dataSrcSave({ name: src, isNew: !have.has(src), fields }); } catch (_) { r = null; }
+    if (!r || !r.ok) {
+      const code = r && r.error;
+      if (err) err.textContent = code === "BAD_VALUE" ? t("src.errValue", { field: (r && r.field) || src }) : code === "BUSY" ? t("src.errBusy") : t("src.errSave");
+      btn.removeAttribute("aria-disabled"); btn.textContent = t("src.saveTry");
+      return;
+    }
+  }
+  inputs.forEach((x) => { x.el.value = ""; });   // 值不留在畫面上
+  trackEvent("ud_key_saved", { from: "miss" });
+  if (typeof srSay === "function") srSay(t("src.saved"));
+  // 不關框:框裡換成「試跑中…」,外殼再試跑一次,接回設定卡(還缺別把就回到這一步;只有存成功才會再試,不會無限迴圈)
+  m.step = "trying"; m.keyInputs = null; scSetupPaint();
+  let r = null; try { r = await window.blave.scTry(m.cd); } catch (_) { r = null; }
+  if (UD.m !== m) return;
+  if (!r || !r.ok) { m.step = "fail"; m.err = scErrKey(r && r.error); scSetupPaint(); return; }
+  m.show = r.show; m.res = r.result; m.need = Array.isArray(r.need) ? r.need : [];
+  m.step = r.result.status === "ok" ? "ready" : r.keyOnly && m.need.length ? "needkey" : "fail";
+  if (!m.choice) { m.agentKind = scCronKind(r.show.schedule.cron); m.choice = m.agentKind ? { ...m.agentKind } : { kind: "agent", hh: 15, mm: 0, dow: 1 }; }
+  if (m.step === "fail") m.err = "sc.err.try";
+  scSetupPaint();
 }
 function scSetupSync() {
   const m = UD.m, g = $("udm-save"); if (!m || !g || !m.res) return;

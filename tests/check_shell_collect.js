@@ -226,6 +226,51 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     ok(`ud_sc_fix 在觸發句送出之後才記(送出 ${sent} → ${sent ? "記" : "不記"})`, tracked.length === (sent ? 1 : 0));
   }
 
+  // ── 只差金鑰(設計 data-keys-in-data-page-2026-12-04 §3、§4;Wei 裁提前進 0.1.70)──
+  ok("只差金鑰:缺的金鑰照來源分組,帶 lib 回的 host(舊版 lib 沒有 missing_hosts 也讀得懂)", JSON.stringify(C.keyGroups(["DATA_FINMIND_KEY", "DATA_ALPACA_KEY", "DATA_ALPACA_SECRET", "nope"], { DATA_FINMIND_KEY: ["api.finmindtrade.com"], DATA_ALPACA_KEY: ["x y"] }))
+    === '[{"src":"FINMIND","fields":["KEY"],"hosts":["api.finmindtrade.com"]},{"src":"ALPACA","fields":["KEY","SECRET"],"hosts":[]}]' && C.keyGroups(["DATA_A_KEY"], undefined)[0].hosts.length === 0);
+  { const dk = (cd, tr) => { const d = path.join(WS, "tmp", "collect", cd); fs.mkdirSync(d, { recursive: true });
+      fs.writeFileSync(path.join(d, "draft.json"), JSON.stringify({ v: 1, name: "法人", sid: "sid_k", fields: [{ key: "v", label: "淨額" }], schedule: { human: "每天 15:00" } }));
+      fs.writeFileSync(path.join(d, "try.json"), JSON.stringify(tr)); };
+    dk("cd_kkkkkkkkkkk1", { status: "failed", key_only: true, missing_keys: ["DATA_FINMIND_KEY"] });
+    dk("cd_kkkkkkkkkkk2", { status: "failed", key_only: false, missing_keys: ["DATA_FINMIND_KEY"] });
+    dk("cd_kkkkkkkkkkk3", { status: "failed", key_only: true, missing_keys: [] });
+    const cards = col.draftCards("sid_k");
+    ok("只差金鑰:試跑只差金鑰照樣出卡,卡帶還缺的來源名;別的原因失敗、或沒列出缺哪把的不出", cards.length === 1 && cards[0].draft === "cd_kkkkkkkkkkk1" && cards[0].missing.join() === "FINMIND"); }
+  { const show2 = { ok: true, script_sha256: "1".repeat(64), draft_sha256: "2".repeat(64), replace: null, expired: false };
+    const t2 = { ok: true, status: "failed", key_only: true, script_sha256: "1".repeat(64), draft_sha256: "2".repeat(64), keys: {}, missing_keys: ["DATA_FINMIND_KEY"], missing_hosts: { DATA_FINMIND_KEY: ["api.finmindtrade.com"] } };
+    const colK = C.createCollect({ ws: WS, python: PY, spawnFn: fake((a) => (a[0] === "show-draft" ? show2 : t2)) });
+    const r = await colK.tryDraft("cd_aaaaaaaaaaaa");
+    ok("只差金鑰:外殼自己那次試跑回 keyOnly 與要加的金鑰、去向", r.ok && r.keyOnly === true && JSON.stringify(r.need) === '[{"src":"FINMIND","fields":["KEY"],"hosts":["api.finmindtrade.com"]}]');
+    ok("只差金鑰:還沒加金鑰就按啟用 → 主行程擋(TRY_FAILED),不呼叫 lib", (await colK.enable("cd_aaaaaaaaaaaa", { name: "x" })).error === "TRY_FAILED"); }
+  { const RR = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "results.js"), "utf8");
+    const facts = new Function("t", "LANG", "udLocalDay", "udFull", "udDay", "udGroup", "udNum", cut("udResFacts") + "; return udResFacts;")((k, o) => k + JSON.stringify(o || {}), "zh", () => "", (x) => x, (x) => x, (x) => x, (x) => x);
+    ok("只差金鑰:卡的事實列「還缺 {src} 金鑰。」,兩把以上用另一句", facts({ kind: "collect", facts: { missing: ["FINMIND"] } }) === 'sc.card.needKey{"src":"FINMIND"}'
+      && facts({ kind: "collect", facts: { missing: ["A", "B", "C"] } }) === 'sc.card.needKeys{"a":"A、B","b":"C"}' && facts({ kind: "collect", facts: { fields: ["淨額"], human: "每天" } }).startsWith("sc.card.facts"));
+    const bk = new Function(RR.match(/function resBtnKey\(item\) \{[\s\S]*?\n\}/)[0] + "; return resBtnKey;")();
+    ok("只差金鑰:卡的鈕是〔加金鑰〕(sc.f.addKey),其他照舊", bk({ kind: "collect", facts: { missing: ["A"] } }) === "sc.f.addKey" && bk({ kind: "collect", facts: { missing: [] }, sub: "enable" }) === "sc.enable"); }
+  // 加金鑰框存檔:已有的來源原本的欄位照留(value null),新來源 isNew;存好才記 ud_key_saved、在框裡再試跑;存失敗不記不試
+  for (const okSave of [true, false]) {
+    const saves = [], ev = [], tries = [];
+    const els = { "udm-errs": { textContent: "" } }, btn = { attrs: {}, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, textContent: "" };
+    const UD = { m: { cd: "cd_aaaaaaaaaaaa", step: "needkey", choice: { kind: "daily" } } };
+    const save = new Function("UD", "$", "t", "window", "trackEvent", "srSay", "scSetupPaint", "scErrKey", "scCronKind", "LANG", "return " + cut("scKeySave") + ";")(
+      UD, (id) => els[id], (k) => k, { blave: {
+        dataSrcList: async () => ({ ok: true, sources: [{ name: "ALPACA", fields: ["KEY"] }] }),
+        dataSrcSave: async (x) => { saves.push(x); return okSave ? { ok: true } : { ok: false, error: "BUSY" }; },
+        scTry: async (cd) => { tries.push(cd); return { ok: true, show: { schedule: { cron: "0 15 * * *" } }, result: { status: "ok" }, need: [], keyOnly: false }; } } },
+      (e, p) => ev.push(e + ":" + p.from), () => {}, () => {}, (c) => c, () => null, "zh");
+    const inputs = [{ src: "ALPACA", field: "SECRET", el: { value: " sec-1234567890 " } }, { src: "FINMIND", field: "KEY", el: { value: "fm-abcdefghijk" } }];
+    await save(inputs, btn);
+    if (okSave) {
+      ok("加金鑰框:已有的 ALPACA 原本的 KEY 照留(value null)、只補 SECRET;新的 FINMIND isNew;值去掉頭尾空白",
+        JSON.stringify(saves) === JSON.stringify([{ name: "ALPACA", isNew: false, fields: [{ name: "KEY", value: null }, { name: "SECRET", value: "sec-1234567890" }] }, { name: "FINMIND", isNew: true, fields: [{ name: "KEY", value: "fm-abcdefghijk" }] }]));
+      ok("加金鑰框:存好才記 ud_key_saved(from=miss)、畫面上的值清掉、框裡再試跑一次接回設定卡", ev.join() === "ud_key_saved:miss" && inputs.every((x) => x.el.value === "") && tries.join() === "cd_aaaaaaaaaaaa" && UD.m.step === "ready");
+    } else ok("加金鑰框:存失敗(金鑰檔正被寫入)→ 不記、不試跑、錯誤句講原因,鈕可再按", ev.length === 0 && tries.length === 0 && els["udm-errs"].textContent === "src.errBusy" && !btn.attrs["aria-disabled"]);
+  }
+  ok("設定卡缺金鑰那列的〔加金鑰〕就地切到加金鑰這一步,不再跳設定", /udBtn\("btn-quiet", t\("sc\.f\.addKey"\), \(\) => \{ m\.step = "needkey"; scSetupPaint\(\); \}\)/.test(R) && !/rpGoDataSrc/.test(cut("scSetupPaint")));
+  ok("外殼試跑只差金鑰 → 設定框直接進加金鑰那一步", /m\.step = r\.result\.status === "ok" \? "ready" : r\.keyOnly && m\.need\.length \? "needkey" : "fail";/.test(cut("scSetupOpen")));
+
   fs.rmSync(WS, { recursive: true, force: true });
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);

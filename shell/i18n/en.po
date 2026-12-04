@@ -13690,3 +13690,28 @@ msgstr " (checked {time})"
 
 msgid "tc.d.users"
 msgstr "Strategies Using It"
+
+# 加金鑰框標題(收集腳本只差金鑰;設計 data-keys-in-data-page-2026-12-04 §3、§6)
+msgid "src.tFill"
+msgstr "Add the {src} Key"
+
+msgid "src.tFillMany"
+msgstr "Add Keys"
+
+# 只缺一把時那一格的標籤
+msgid "src.keyL"
+msgstr "Key"
+
+# 加金鑰框裡唯一講去向的一句(host 來自電腦版自己那次試跑)
+msgid "src.sendTo"
+msgstr "It will only be sent to {host}."
+
+msgid "src.saveTry"
+msgstr "Save and Test"
+
+# 對話裡的卡:試跑只差金鑰
+msgid "sc.card.needKey"
+msgstr "Needs the {src} key."
+
+msgid "sc.card.needKeys"
+msgstr "Needs the {a} and {b} keys."

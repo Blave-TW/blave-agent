@@ -54,7 +54,7 @@ def parse(responses):
 
 **The gate also refuses:** `class`, `global`, `nonlocal`, `yield`, `async`, `match`, type parameters / `type` aliases; `open`, `eval`, `exec`, `getattr`, `update_wrapper`, `wraps`, `meta_path` and similar names; any attribute starting with `_`; a string containing `__`; renaming a module (`m = re`) or passing it around; `str.format` (f-strings are fine); a URL whose host is not a confirmed domain; a key's value written into the file. `collections.namedtuple` does not work. For HTML, make an instance and assign methods: `p = HTMLParser(); p.handle_data = lambda s: out.append(s)`. Use dicts and tuples instead of classes.
 
-**Keys:** put `"{{DATA_<SOURCE>_<FIELD>}}"` inside a `params`, `form` or `headers` value (e.g. `"Authorization": "Bearer {{DATA_X_TOKEN}}"`). Blave fills it in only for the host it was confirmed for; never in the URL path. A request that already holds any value from `.env` is refused. The key itself is added by the user in 設定 › 資料來源; never ask for it in chat.
+**Keys:** put `"{{DATA_<SOURCE>_<FIELD>}}"` inside a `params`, `form` or `headers` value (e.g. `"Authorization": "Bearer {{DATA_X_TOKEN}}"`). Blave fills it in only for the host it was confirmed for; never in the URL path. A request that already holds any value from `.env` is refused. The key itself is added by the user in the app, never in chat: never ask for it, never put it in a file.
 
 **Not possible in this version** — say so plainly, do not look for a way around:
 - a site that needs a login, a token or cookie from a first request, or a page whose address comes from another page («這個網站要先登入（或先取 token），收集腳本這版做不到。»);
@@ -75,6 +75,7 @@ Blave fetches directly, without the system proxy: a user whose network only work
    - `--cron`: 5 numeric fields in Taipei time, the minute one number (at most hourly). `--human` is how the app shows it. For market data use `M H * * 1-5` with `--human "每個交易日 HH:MM"`: the user's 「每個交易日」 choice then also skips Taiwan market holidays.
    - A refusal names the line and the rule; fix and run `draft` again.
 4. `python3 -m lib.collect try <cd>` — one full run, nothing saved. Fix and try again on failure; after three failed tries stop and tell the user in one sentence where it is stuck.
+   - **Only a key is missing** (`key_only: true`; `missing_keys` / `missing_hosts` name the key and where it goes): do not change the script and do not try again. Reply with one sentence — which provider's key it needs and where on the provider's site to copy it (their account or API page) — and stop. The app shows the draft's card with 「還缺 {SOURCE} 金鑰。」 and an 〔加金鑰〕 button that takes the key, tries the script again and continues to 啟用; do not send the user to any settings page.
 5. Reply with: the fields it fetched, the latest date and value, how often it will run — and that it starts once they press 啟用 (on a phone: "press 啟用 in Blave on your computer"). The app shows the 啟用 card itself; the user's setup card and confirmation are drawn from the app's own new try, not from your reply.
 
 **Fixing a script** (the app sends 「資料「{名稱}」（{id}）的收集腳本…請用 `lib.collect log {id}` 看錯誤、修好、試跑。」): read `python3 -m lib.collect log <id>`, write a new draft with `new` + `draft … --replace <id>` (same fields), `try` it, and tell the user to press 重新確認. The old script keeps running until they do.

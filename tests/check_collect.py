@@ -662,6 +662,16 @@ check(r["status"] == "blocked" and not [c for c in NET["calls"] if c[0] == "http
 reset_net()
 r = run_cycle(reqs_script("[{'url': 'https://api.example.com/q', 'params': {'k': '{{DATA_NOPE_KEY}}'}}]"), policy=None)
 check(r["status"] == "failed" and r["missing"] == ["DATA_NOPE_KEY"], "B5: a key not in .env → that request errors, listed as missing, not blocked")
+check(r["missing_hosts"] == {"DATA_NOPE_KEY": ["api.example.com"]} and r["key_only"] is True,
+      "只差金鑰: the missing key comes back with the host it would go to, and the run is marked key_only")
+reset_net()
+NET["pages"][("www.taifex.com.tw", "/b")] = (500, {}, b"down")
+r = run_cycle(reqs_script("[{'url': 'https://api.example.com/q', 'params': {'k': '{{DATA_NOPE_KEY}}'}}, {'url': 'https://www.taifex.com.tw/b'}]"), policy=None)
+check(r["status"] == "failed" and r["key_only"] is False, "只差金鑰: another request failing for another reason (HTTP 500) → not key_only")
+reset_net()
+r = run_cycle(reqs_script("[{'url': 'https://api.example.com/q', 'params': {'k': '{{DATA_NOPE_KEY}}'}}, {'url': 'https://www.taifex.com.tw/ok'}]"), policy=None)
+check(r["status"] == "ok" and r["missing"] == ["DATA_NOPE_KEY"] and r["key_only"] is False,
+      "只差金鑰: the other request fetched and parse() returned rows → ok (the setup card shows the missing key), not key_only")
 reset_net()
 NET["pages"][("api.example.com", "/q")] = (302, {"location": "https://www.taifex.com.tw/r?k=topsecretvalue987&z=1"}, b"")
 r = run_cycle(reqs_script("[{'method': 'POST', 'url': 'https://api.example.com/q', 'form': {'k': '{{DATA_FOO_KEY}}', 'a': 'b'}, "
@@ -755,6 +765,22 @@ check(t1["status"] == "ok" and t1["rows"] == 4 and t1["latest"]["date"] == "2026
       f"B1: try fetched 4 rows, latest 12-03, 3 older than today ({t1['status']} {t1['err']})")
 tj = json.loads((dpath / "try.json").read_text())
 check("topsecretvalue987" not in json.dumps(tj), "B5: try.json holds no key value")
+# 只差金鑰 through try: the reply and try.json carry key_only and the host; try.json never the value
+ckm = C.new_draft()["draft"]
+(WS / "tmp" / "collect" / ckm / "collect.py").write_bytes(GOOD.replace(b'"params": {"d": today.isoformat()}', b'"params": {"d": today.isoformat(), "k": "{{DATA_NEWSRC_KEY}}"}'))
+C.draft(ckm, **DARGS)
+tkm = C.try_draft(ckm)
+tkmj = json.loads((WS / "tmp" / "collect" / ckm / "try.json").read_text())
+check(tkm["status"] == "failed" and tkm["key_only"] is True and tkm["missing_hosts"] == {"DATA_NEWSRC_KEY": ["www.taifex.com.tw"]}
+      and tkmj["key_only"] is True and tkmj["missing_keys"] == ["DATA_NEWSRC_KEY"],
+      "只差金鑰: try reports key_only with the host (reply and try.json)")
+env_file("DATA_FOO_KEY=topsecretvalue987\nDATA_NEWSRC_KEY=newsrcvalue-0001\n")
+tkm2 = C.try_draft(ckm)
+check(tkm2["status"] == "ok" and tkm2["key_only"] is False and tkm2["keys"] == {"DATA_NEWSRC_KEY": ["www.taifex.com.tw"]}
+      and "newsrcvalue-0001" not in (WS / "tmp" / "collect" / ckm / "try.json").read_text(),
+      "只差金鑰: once the key is in .env the same try succeeds; the key is recorded by host, never by value")
+env_file("DATA_FOO_KEY=topsecretvalue987\n")
+C.discard(ckm)
 ck = C.new_draft()["draft"]
 KEYED_SRC = GOOD.replace(b'"params": {"d": today.isoformat()}', b'"params": {"d": today.isoformat(), "k": "{{DATA_FOO_KEY}}"}')
 (WS / "tmp" / "collect" / ck / "collect.py").write_bytes(KEYED_SRC)

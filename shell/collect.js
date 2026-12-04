@@ -128,6 +128,23 @@ function cleanJob(doc) {
   return { enabled: doc.enabled, cron: s.cron, tw: s.tw_days === true, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
     what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys };
 }
+// DATA_<來源>_<欄位> → { src, field }(設定 › 資料來源上顯示的名字是來源);形狀不對回 null
+const KEY_SHAPE = /^DATA_([A-Z0-9]{1,24})_([A-Z][A-Z0-9_]{0,31})$/;
+function keyParts(k) { const m = typeof k === "string" ? KEY_SHAPE.exec(k) : null; return m ? { src: m[1], field: m[2] } : null; }
+function keySrc(k) { const p = keyParts(k); return p ? p.src : null; }
+/* 只差金鑰時要加的金鑰,照來源分組:[{ src, fields: [欄名], hosts: [host] }]。輸入只用外殼自己那次 try 的 missing_keys／missing_hosts
+   (舊版 lib 只有 missing_keys:hosts 空) */
+function keyGroups(missingKeys, missingHosts) {
+  const out = new Map(), mh = missingHosts && typeof missingHosts === "object" && !Array.isArray(missingHosts) ? missingHosts : {};
+  for (const k of Array.isArray(missingKeys) ? missingKeys : []) {
+    const p = keyParts(k); if (!p) continue;
+    if (!out.has(p.src)) out.set(p.src, { src: p.src, fields: [], hosts: [] });
+    const g = out.get(p.src);
+    if (!g.fields.includes(p.field)) g.fields.push(p.field);
+    for (const h of Array.isArray(mh[k]) ? mh[k] : []) if (typeof h === "string" && HOST_RE.test(h) && !g.hosts.includes(h)) g.hosts.push(h);
+  }
+  return [...out.values()].slice(0, 8);
+}
 /* ── 純邏輯到此 ── */
 
 /* opts:{ ws, python, now?, spawnFn?, kill?, stateDir? } */
@@ -211,7 +228,7 @@ function createCollect(opts) {
     if (t.script_sha256 !== show.script_sha256 || t.draft_sha256 !== show.draft_sha256) { tried.delete(cd); return { ok: false, error: "DRAFT_CHANGED" }; }
     tried.set(cd, { sha: t.script_sha256, dsha: t.draft_sha256, keys: t.keys || {}, needsPublish: !!t.needs_publish,
       missing: Array.isArray(t.missing_keys) ? t.missing_keys : [], status: t.status, replace: show.replace || null });
-    return { ok: true, draft: cd, show, result: t };
+    return { ok: true, draft: cd, show, result: t, need: keyGroups(t.missing_keys, t.missing_hosts), keyOnly: t.status !== "ok" && t.key_only === true };   // 缺的金鑰與去向(只看這次試跑)
   }
   // 設定卡與確認框的選擇 → lib 參數;雜湊與金鑰對應只用這個行程記住的那份
   function enableArgs(cd, choice) {
@@ -276,9 +293,12 @@ function createCollect(opts) {
       const d = draftDir(cd); if (!d) continue;
       try {
         const doc = readJson(path.join(d, "draft.json"), 64 * 1024), tr = readJson(path.join(d, "try.json"), 256 * 1024);
-        if (!doc || doc.sid !== sid || !tr || tr.status !== "ok") continue;
+        // 試跑成功的,或只差金鑰的(還缺的金鑰來源名只用在卡上那一句;按下去由外殼自己再試跑,框裡的名稱與 host 只看那次)
+        const keyOnly = !!tr && tr.status !== "ok" && tr.key_only === true && Array.isArray(tr.missing_keys) && tr.missing_keys.length > 0;
+        if (!doc || doc.sid !== sid || !tr || (tr.status !== "ok" && !keyOnly)) continue;
         const fields = Array.isArray(doc.fields) ? doc.fields.filter((f) => f && typeof f.label === "string").slice(0, 8).map((f) => f.label.slice(0, 40)) : [];
-        out.push({ draft: cd, name: String(doc.name || "").slice(0, 40), fields, human: String((doc.schedule || {}).human || "").slice(0, HUMAN_MAX),
+        const missing = keyOnly ? [...new Set(tr.missing_keys.map(keySrc).filter(Boolean))].slice(0, 4) : [];
+        out.push({ draft: cd, name: String(doc.name || "").slice(0, 40), fields, human: String((doc.schedule || {}).human || "").slice(0, HUMAN_MAX), missing,
           replace: typeof doc.replace === "string" && ID_RE.test(doc.replace) ? doc.replace : null,
           at: fs.lstatSync(path.join(d, "try.json")).mtimeMs });
       } catch (_) { continue; }
@@ -338,4 +358,4 @@ function createCollect(opts) {
   };
 }
 
-module.exports = { createCollect, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };
+module.exports = { createCollect, keyGroups, keyParts, parseCron, cronNext, cronKind, presetCron, cleanRuns, cleanJob, scState, PY_COLLECT, ID_RE, DRAFT_RE, LOG_MAX };

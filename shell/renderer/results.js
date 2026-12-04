@@ -91,7 +91,7 @@ function resState(item, cur) {
 function resTab(item) { return item.sub === "scan" ? "rob" : item.sub === "code" || !item.facts.has_bt ? "code" : "bt"; }
 function resBtnKey(item) {
   if (item.kind === "userdata") return "ud.go";
-  if (item.kind === "collect") return item.sub === "reconfirm" ? "sc.reconfirm" : "sc.enable";   // 收集腳本的草稿卡(renderer/userdata.js scResItems)
+  if (item.kind === "collect") return (item.facts && (item.facts.missing || []).length) ? "sc.f.addKey" : item.sub === "reconfirm" ? "sc.reconfirm" : "sc.enable";   // 只差金鑰:〔加金鑰〕   // 收集腳本的草稿卡(renderer/userdata.js scResItems)
   if (item.kind === "report") return "res.open.report";
   if (item.env === "cloud") return "res.open.strat";
   return { rob: "res.open.scan", code: "res.open.code", bt: "res.open.bt" }[resTab(item)];
