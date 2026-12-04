@@ -2994,8 +2994,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         # ── Live tick: the last bar's signal → state.json, nothing else ────────
         if mode != 'backtest' and not refresh:
             t, r = df.index[-1], df.iloc[-1]
-            candle = {'time': int(t.timestamp()), 'close': float(r['Close']),
-                      'open': float(r['Open']), 'high': float(r['High']), 'low': float(r['Low'])}
+            # close only: update_state reads nothing else, and the backtest needs no High/Low either
+            candle = {'time': int(t.timestamp()), 'close': float(r['Close'])}
 
             state  = load_state(strategy_name) or {
                 'position': float(signals.ffill().fillna(0).iloc[-1]),

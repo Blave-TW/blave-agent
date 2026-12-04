@@ -6,8 +6,12 @@
 const fs = require("fs"), os = require("os"), path = require("path");
 const U = require("../shell/userdata.js");
 const ROOT = path.join(__dirname, "..");
-const PY = process.env.BLAVE_TEST_PY || [path.join(ROOT, ".venv", "bin", "python"), path.join(ROOT, "..", "..", "Desktop", "blave", "blave-agent", ".venv", "bin", "python")].find((p) => fs.existsSync(p))
+// CI(.github/workflows/desktop-win.yml)給的是 BLAVE_TEST_PYTHON,跟其他 shell 測試同一個名字;以前只認 BLAVE_TEST_PY,runner 上找不到
+// python,userdata.js 安靜回 NO_ENGINE,紅的卻是「新增」那幾條(run 47244244140)。找不到就當場講清楚,不往下跑
+const PY = process.env.BLAVE_TEST_PY || process.env.BLAVE_TEST_PYTHON
+  || [path.join(ROOT, ".venv", "bin", "python"), path.join(ROOT, "..", "..", "Desktop", "blave", "blave-agent", ".venv", "bin", "python")].find((p) => fs.existsSync(p))
   || path.join(os.homedir(), "Desktop", "blave", "blave-agent", ".venv", "bin", "python");
+if (!fs.existsSync(PY)) { console.log("FAIL  找不到 python(" + PY + "):設 BLAVE_TEST_PYTHON 或 BLAVE_TEST_PY"); process.exit(1); }
 let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) red++; };
 const WS = fs.mkdtempSync(path.join(process.env.SCRATCHPAD || os.tmpdir(), "blave-ud-"));
 fs.mkdirSync(path.join(WS, "lib"));

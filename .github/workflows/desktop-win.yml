@@ -62,6 +62,18 @@ jobs:
         id: py
         with:
           python-version: "3.12"
+      # check_shell_userdata.js 經 shell/userdata.js 真的跑 lib/userdata.py(補歷史要 pandas／pyarrow):裝 app 的 venv 同一組版本,
+      # 版本從 main.js 的 WORKSPACE_DEPS／WORKSPACE_LOCK 讀,不在這裡另寫一份;少一個就紅。沒裝時那幾條紅(run 47244244140 之後才跑得到)
+      - name: Python packages lib/userdata needs (same pins as the app venv)
+        run: |
+          pins=$(node -e '
+            const s = require("fs").readFileSync("shell/main.js", "utf8"), lit = (n) => eval(new RegExp("const " + n + " = (\\[[\\s\\S]*?\\]);").exec(s)[1]);
+            const all = lit("WORKSPACE_DEPS").concat(lit("WORKSPACE_LOCK")), want = ["pandas", "numpy", "pyarrow", "python-dateutil", "pytz", "tzdata", "six"];
+            const got = want.map((n) => all.find((p) => p.split("==")[0] === n));
+            if (got.some((p) => !p)) { console.error("pin missing: " + want.filter((n, i) => !got[i]).join(" ")); process.exit(1); }
+            console.log(got.join(" "));')
+          echo "$pins"
+          "${{ steps.py.outputs.python-path }}" -m pip install --disable-pip-version-check $pins
       - name: npm ci
         working-directory: shell
         # npm 11 跳過 electron 的 postinstall,Electron 本體要自己抓(mac 打包機踩過)
