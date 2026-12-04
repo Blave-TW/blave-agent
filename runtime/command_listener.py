@@ -4715,25 +4715,10 @@ def _stale_backtest_refusal(name):
     the refused code. Compared against the versions index (a version is minted only by a successful backtest;
     stats.json is rewritten by any 更新績效 of an unfunded member), read-only and without importing workspace
     code (same reads as _refresh_plan / _file_is_version). Every venue, paper included. Not judged (fail-open):
-    never versioned, index unreadable, no stored hash to compare, Type B (no run(), no index)."""
+    never versioned, index unreadable, no stored hash to compare, Type B (no run(), no index). The comparison is
+    strategy_reporter.backtest_stale, the same one the report's stale_backtest list (the picker's mark) uses."""
     import strategy_reporter
-    if not _strategy_has_interval(name):
-        return None
-    try:
-        with open(os.path.join(WORKSPACE, "strategies", name, "strategy.py"), "rb") as f:
-            src = f.read()
-        idx = atomic_file.load_json(_versions_path(name, "index.json"), encoding="utf-8")
-    except (OSError, ValueError):
-        return None
-    if not isinstance(idx, dict):
-        return None
-    items = idx.get("items") if isinstance(idx.get("items"), list) else []
-    cur = idx.get("current")
-    want = [_version_code_hash(name, cur)] if isinstance(cur, int) and not isinstance(cur, bool) else []
-    # a rename in chat that the index has not caught up with: any stored version's code counts (_refresh_plan)
-    want += [i.get("code_hash") for i in items if isinstance(i, dict)]
-    want = [h for h in want if isinstance(h, str) and h]
-    if not want or any(strategy_reporter.hash_matches(src, h) for h in want):
+    if not _strategy_has_interval(name) or not strategy_reporter.backtest_stale(name):
         return None
     return (f"STALE_BACKTEST: 「{name}」的程式在最後一次回測之後改過,要先回測成功才能自動下單"
             "——到「選擇策略」取消勾選後再儲存,或請 agent 重跑回測")
@@ -7888,19 +7873,9 @@ def _classify_rerun(tail):
 
 
 def _version_code_hash(name, n):
-    """The hash v<n>'s re-run is pinned to (BLAVE_EXPECT_CODE_HASH), or None. A lib that renames
-    (strategy_reporter.lib_renames) wrote v<n>'s code back under the file's current DISPLAY_NAME
-    and its runner compares name-blind: the name-blind hash of the stored code. An older lib
-    wrote the bytes back as stored and compares exactly: the blob's own code_hash."""
+    """The hash v<n>'s re-run is pinned to (BLAVE_EXPECT_CODE_HASH), or None (strategy_reporter.version_code_hash)."""
     import strategy_reporter
-    try:
-        blob = atomic_file.load_json(_versions_path(name, f"v{n}.json"), encoding="utf-8")
-        h, code = blob.get("code_hash"), blob.get("code")
-    except (OSError, ValueError, AttributeError):
-        return None
-    if strategy_reporter.lib_renames() and isinstance(code, str) and code:
-        return strategy_reporter.code_hash(code.encode("utf-8"))
-    return h if isinstance(h, str) and h else None
+    return strategy_reporter.version_code_hash(name, n)
 
 
 def _file_is_version(doc, name, n):

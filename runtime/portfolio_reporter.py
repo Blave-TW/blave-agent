@@ -2512,6 +2512,13 @@ def build_report(reporter=None):
         # start mode the machine would silently ignore (an old workspace
         # ignoring the gate degrades resume_wait to a full catch-up resume).
         "can_wait_start": _workspace_has_signal_gate(),
+        # can_wait_reduce: the workspace's gate releases a reduce while waiting (lib/portfolio
+        # WAIT_REDUCE_MIN_SHRINK, the same lib that writes wait_reduce / wait_position / wait_amount
+        # into the snapshot): the start dialog's 等新訊號 line says 「只減不加」 only then
+        "can_wait_reduce": _workspace_can_wait_reduce(),
+        # strategies whose code changed after their last successful backtest (the save refuses to
+        # fund them, STALE_BACKTEST): the picker marks them before the save. Absent = old runtime
+        "stale_backtest": stale_backtests(),
         # downtime pause (lib/downtime.py): a stop that crossed a bar close
         # froze every live strategy; the exit is the whole-machine start
         # (resume / resume_wait), which ends every pause. `downtime_pause` is
@@ -2736,6 +2743,48 @@ def _workspace_has_signal_gate():
             return b"signal_gate" in f.read()
     except OSError:
         return False
+
+
+def _workspace_can_wait_reduce():
+    # bytes, for the reason given in _workspace_has_signal_gate
+    try:
+        with open(os.path.join(WORKSPACE, "lib", "portfolio.py"), "rb") as f:
+            return b"WAIT_REDUCE_MIN_SHRINK" in f.read()
+    except OSError:
+        return False
+
+
+_STALE_CACHE = {}
+
+
+def stale_backtests():
+    """Sorted names whose strategy.py is not the code of a stored version (strategy_reporter
+    .backtest_stale, the save's own comparison). Cached per strategy on its file's and its index's
+    mtime and size, so an unchanged workspace costs two stats per strategy."""
+    import strategy_reporter as sr
+    root = os.path.join(WORKSPACE, "strategies")
+    try:
+        names = sorted(os.listdir(root))
+    except OSError:
+        return []
+    out, seen = [], set()
+    for name in names:
+        code = os.path.join(root, name, "strategy.py")
+        idx = os.path.join(root, name, "versions", "index.json")
+        try:
+            c, i = os.stat(code), os.stat(idx)
+        except OSError:
+            continue
+        stamp = (c.st_mtime_ns, c.st_size, i.st_mtime_ns, i.st_size)
+        seen.add(name)
+        hit = _STALE_CACHE.get(name)
+        if not hit or hit[0] != stamp:
+            hit = _STALE_CACHE[name] = (stamp, sr.backtest_stale(name))
+        if hit[1]:
+            out.append(name)
+    for gone in set(_STALE_CACHE) - seen:
+        del _STALE_CACHE[gone]
+    return out
 
 
 def _declared_builtins():
