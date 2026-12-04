@@ -20,7 +20,17 @@ const STRATS = [{ name: "boom", displayName: "景氣動能", dir: path.join(SDIR
 STRATS.forEach((s) => fs.mkdirSync(s.dir, { recursive: true }));
 let TRADING = { live: false, amounts: {} };
 const NOW = Date.parse("2026-12-03T02:00:00Z");   // 台北 12-03 10:00
-const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
+/* 時鐘兩邊都是 NOW:外殼這半用 now 注入,python 那半(建立時間、known_at、「今天」)經 spawnFn 在 userdata.js 交的 -I -c 原碼前面
+   加一段,把 lib.userdata._now 換成 NOW。沒有這層,python 用真實時鐘,過了 12-03 建立日與寫入時刻就跟外殼的「今天」對不上。
+   直接改參數、不包一支直譯器檔:Mac 與 Windows 一樣跑 */
+const { spawn } = require("child_process");
+const CLOCK = "import sys; sys.path.insert(0, sys.argv[1]); import lib.userdata as _U; from datetime import datetime as _dt\n"
+  + `_U._now = lambda tz: _dt.fromtimestamp(${NOW / 1000}, _U._zone(tz)).replace(microsecond=0)\n`;
+const clockSpawn = (cmd, args, o) => {
+  if (args[0] !== "-I" || args[1] !== "-c") throw new Error("userdata.js 的 python 起法變了:" + args.slice(0, 2).join(" "));
+  return spawn(cmd, [args[0], args[1], CLOCK + args[2], ...args.slice(3)], o);
+};
+const ud = U.createUserData({ ws: WS, python: PY, spawnFn: clockSpawn, strategies: () => STRATS, trading: () => TRADING, now: () => NOW });
 
 (async () => {
   // ---- 純邏輯 ----
@@ -74,7 +84,7 @@ const ud = U.createUserData({ ws: WS, python: PY, strategies: () => STRATS, trad
   const a2 = await ud.add({ id: c.id, rows: [{ date: "2026-12-01", values: { f1: "11" } }] });
   t("改一筆:新增一個版本", a2.ok);
   const D = ud.detail(c.id);
-  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === U.dayIn("Asia/Taipei", Date.now()));
+  t("詳情 M9:回傳建立那天(補歷史框「什麼時候知道」併 B1 例外要用)", D.born === "2026-12-03");
   t("詳情:最新在上、12/01 標改過、修改紀錄一列 10 → 11", D.ok && D.rows[0].date === "2026-12-02" && D.rows[1].tag === "revised" && D.revisions.length === 1
     && D.revisions[0].from.f1 === 10 && D.revisions[0].to.f1 === 11 && !D.stale);
 
