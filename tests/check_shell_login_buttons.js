@@ -72,7 +72,7 @@ const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d ==
   const e3 = { type: "strategy_failed", ts: "2026-11-07T05:00:00Z", payload: { strategy: "c", error: "ZeroDivisionError" } };
   ok("8 NoData 兩筆:只有最新那筆有鈕(別的失敗不算)", T.trEvGateEv([e1, e2, e3], true) === e2 && T.trEvGateEv([e2, e1], true) === e2);
   ok("8 雲端視角不出、沒有這一態不出", T.trEvGateEv([e1, e2], false) === null && T.trEvGateEv([e3], true) === null && T.trEvGateEv(null, true) === null);
-  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角算", /const gateEv = trEvGateEv\(r\.events, TR\.env === "local"\);/.test(trade) && /if \(ev === gateEv\) trEvDataGate\(body\);/.test(trade));
+  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角、從合併後的列算(合併的列是複本)", /const machineEvs = trEvMerge\(r\.events\), gateEv = trEvGateEv\(machineEvs, TR\.env === "local"\);/.test(trade) && /if \(ev === gateEv\) trEvDataGate\(body\);/.test(trade));
   const body = () => { const b = { kids: [], append(...a) { this.kids.push(...a); } }; return b; };
   const el = (tag, cls, text) => ({ tag, cls, textContent: text, dataset: {}, h: null, addEventListener(_, f) { this.h = f; } });
   let clicked = 0;

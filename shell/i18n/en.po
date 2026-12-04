@@ -3054,6 +3054,22 @@ msgstr "the schedule keeps firing, but this run produced no signal"
 msgid "tr.ov.evStrategyFailedNoData"
 msgstr "no Blave data access, so this run was skipped"
 
+# 同一支策略一天內的失敗併成一列(trade.js trEvMerge / trEvFailRow):{first}{last} 是 HH:MM,{reason} 是下面三句之一或例外那行原文
+msgid "tr.ov.evStrategyFailedSpan"
+msgstr "first at {first}, last at {last}; latest error: {reason}"
+
+msgid "tr.ov.evStrategyFailedReasonNoData"
+msgstr "no Blave data access"
+
+msgid "tr.ov.evStrategyFailedReasonTransient"
+msgstr "the data source did not answer; retrying next run"
+
+msgid "tr.ov.evStrategyFailedReasonNone"
+msgstr "no error message recorded"
+
+msgid "tr.ov.evRecovered"
+msgstr "recovered"
+
 msgid "tr.ov.evUnreach"
 msgstr "Can’t read the cloud’s event log right now; this will retry shortly. It does not mean nothing happened."
 

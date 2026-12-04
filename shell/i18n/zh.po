@@ -3078,6 +3078,22 @@ msgstr "排程還是照跑，但這一輪沒有產生訊號"
 msgid "tr.ov.evStrategyFailedNoData"
 msgstr "沒有 Blave 資料權限，這一輪沒跑"
 
+# 同一支策略一天內的失敗併成一列(trade.js trEvMerge / trEvFailRow):{first}{last} 是 HH:MM,{reason} 是下面三句之一或例外那行原文
+msgid "tr.ov.evStrategyFailedSpan"
+msgstr "第一次 {first}、最後一次 {last}，最近的原因：{reason}"
+
+msgid "tr.ov.evStrategyFailedReasonNoData"
+msgstr "沒有 Blave 資料權限"
+
+msgid "tr.ov.evStrategyFailedReasonTransient"
+msgstr "資料源這輪沒回應，下一輪自動再試"
+
+msgid "tr.ov.evStrategyFailedReasonNone"
+msgstr "沒有留下錯誤訊息"
+
+msgid "tr.ov.evRecovered"
+msgstr "已恢復"
+
 msgid "tr.ov.evUnreach"
 msgstr "現在讀不到雲端的事件紀錄，稍後會再試。這不代表這段期間沒有發生事情。"
 

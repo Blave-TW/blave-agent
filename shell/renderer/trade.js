@@ -6331,6 +6331,43 @@ function trEvGateEv(events, local) {
   }
   return best;
 }
+/* 機器事件同一件事一天只畫一列(照抄 api agent_overview._EVENTS_MERGE_BY;canon notifications.md「只合併畫面」,events.jsonl 照舊每筆都記):
+   型別＋台北日＋策略代號相同就併。由新到舊讀,第一筆當代表(ts、payload 是最近一次),之後只加 count、把 first_ts(秒,同 api)往前推。
+   K 棒沒到位但訊號已準時算出(computed)的那筆先丟掉(api 同樣在合併前跳過),不搶代表 */
+const TR_EV_MERGE = ["strategy_failed", "scheduler_error", "bar_stale"];
+function trEvMerge(events) {
+  const out = [], seen = {};
+  const rows = (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev.type === "string").map((ev) => ({ ev, ms: trMs(ev.ts) }))
+    .sort((a, b) => (b.ms == null ? 0 : b.ms) - (a.ms == null ? 0 : a.ms));
+  for (const { ev, ms } of rows) {
+    const d = trEvPayload(ev);
+    if (ev.type === "bar_stale" && d.computed === true) continue;
+    if (TR_EV_MERGE.indexOf(ev.type) < 0 || ms == null) { out.push(ev); continue; }
+    const key = JSON.stringify([ev.type, new Date(ms + 8 * 3600000).toISOString().slice(0, 10), d.strategy == null ? null : d.strategy]);
+    if (seen[key]) { seen[key].count += 1; seen[key].first_ts = ms / 1000; continue; }
+    out.push(seen[key] = Object.assign({}, ev, { count: 1, first_ts: ms / 1000 }));
+  }
+  return out;
+}
+/* 併過的「策略執行失敗」那列的原因:資料源這輪沒回應(transient,原文會帶上游名稱)與沒有資料權限各一句固定字;
+   其餘取 error(輸出尾段)最後一行,通常是例外那行 */
+function trEvFailReason(d) {
+  if (d.transient === true) return t("tr.ov.evStrategyFailedReasonTransient");
+  if (trStrategyFailedNoteKey(d) === "tr.ov.evStrategyFailedNoData") return t("tr.ov.evStrategyFailedReasonNoData");
+  const lines = (typeof d.error === "string" ? d.error : "").split("\n").map((x) => x.trim()).filter(Boolean);
+  return lines.length ? Array.from(lines[lines.length - 1]).slice(0, 120).join("") : t("tr.ov.evStrategyFailedReasonNone");
+}
+/* 「策略執行失敗」那列:併過的(count ≥ 2,本機 trEvMerge 或 api)說明改寫第一次、最後一次與最近一次的原因;
+   最後一次失敗之後 state.json 又寫過(live tick 成功才寫,report.states[].updated_at)→ 策略段後面標已恢復 */
+function trEvFailRow(ev, d, txt, r) {
+  if (!txt || ev.type !== "strategy_failed") return txt;
+  const o = txt.slice(), lastMs = trMs(ev.ts), firstMs = typeof ev.first_ts === "number" && isFinite(ev.first_ts) ? ev.first_ts * 1000 : null;
+  if (typeof ev.count === "number" && ev.count >= 2 && lastMs != null && firstMs != null)
+    o[1] = t("tr.ov.evStrategyFailedSpan", { first: trHM(firstMs), last: trHM(lastMs), reason: trEvFailReason(d) });
+  const st = r && r.states && typeof d.strategy === "string" ? r.states[d.strategy] : null;
+  if (st && typeof st.updated_at === "number" && lastMs != null && st.updated_at * 1000 > lastMs) o[5] = t("tr.ov.evRecovered");
+  return o;
+}
 /* 那一列句子後面同一行接一顆文字鈕,照**現在**的帳號狀態出(事件沒帶出事當下的原因):表跟資料卡同一張(app.js dataGateAction)。拿得到資料、啟動中、查不到 → 不出 */
 function trEvDataGate(body) {
   if (typeof dataGateAction !== "function") return;
@@ -6604,7 +6641,7 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
     push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre));
   });
@@ -6660,11 +6697,10 @@ function trOvEvents(r, z) {
       else { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); body.append(" ", trEl("span", "dim", "— " + raw.slice(0, 160))); }
     });
   });
-  const gateEv = trEvGateEv(r.events, TR.env === "local");
-  (Array.isArray(r.events) ? r.events : []).forEach((ev) => {
-    if (!ev || typeof ev.type !== "string") return;
+  const machineEvs = trEvMerge(r.events), gateEv = trEvGateEv(machineEvs, TR.env === "local");
+  machineEvs.forEach((ev) => {
     const evd = trEvPayload(ev);
-    const txt = trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label));
+    const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r);
     if (!txt) return;
     push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]); if (ev === gateEv) trEvDataGate(body); });
   });

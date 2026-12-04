@@ -2883,6 +2883,47 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const spans = (() => { try { return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)); } finally { ctx.t = t0; } })();
         const nameSpan = spans.find((x) => x.text === "台指期籌碼"), codeSpan = spans.find((x) => x.text === "c_1m");
         ok("下單失敗那列的策略段:名稱一般字、讀不到名稱的寫代號 mono(trStratEl)", !!nameSpan && nameSpan.className === "" && !!codeSpan && codeSpan.className === "mono", J(spans.map((x) => [x.className, x.text]))); }
+      { // 留存 B2(retention-findings-2026-12-04):這台電腦的機器事件照 api _EVENTS_MERGE_BY 合併——型別＋台北日＋策略,只合併畫面
+        const paintR = (events, states) => { ctx.TR = { env: "local", st: { report: { events, states } }, list: [{ name: "a", displayName: "測試-0050" }], ov: { days: 7, ui: [], uiErr: false } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
+        const day0 = Math.floor((d0 + 8 * 3600) / 86400) * 86400 - 8 * 3600;   // 今天台北 00:00
+        const fail = (sec, error, strategy = "a") => ({ ts: iso(sec), type: "strategy_failed", payload: { strategy, exit_code: 1, error } });
+        const KE = "Traceback (most recent call last):\n  File \"x.py\", line 2998\nKeyError: 'High'\n";
+        const run = (from, n, error = KE) => Array.from({ length: n }, (_, i) => fail(from + i * 360, error));
+        const yStart = day0 - 86400 + 3600, ev80 = run(yStart, 80), lastY = yStart + 79 * 360;
+        const one = paintR(ev80, {});
+        const hm = (sec) => { const d = new Date(sec * 1000); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+        ok("留存 B2 80 筆同原因、同一個台北日 → 一列:×80、第一次與最後一次的時間、最近一次的原因(例外那行)",
+          one.length === 1 && /×80/.test(one[0]) && one[0].includes("tr.ov.evStrategyFailedSpan") && one[0].includes(hm(yStart)) && one[0].includes(hm(lastY))
+          && one[0].includes("KeyError: 'High'") && !one[0].includes("Traceback") && one[0].includes("測試-0050"));
+        const mid = ev80.slice(); mid.splice(40, 0, fail(yStart + 39 * 360 + 100, "lib.data.DataAccessError: Blave data is not reachable"));
+        const mixed = paintR(mid, {});
+        ok("留存 B2 中間夾一筆不同原因:照 api 只看策略、照樣併成一列 ×81,原因寫最近一次那筆", mixed.length === 1 && /×81/.test(mixed[0]) && mixed[0].includes("KeyError: 'High'")
+          && !mixed[0].includes("tr.ov.evStrategyFailedReasonNoData"));
+        const lastNoData = paintR(ev80.concat([fail(lastY + 100, "lib.data.DataAccessError: Blave data is not reachable")]), {});
+        ok("留存 B2 最近一次是沒有資料權限:原因寫那句,不印例外原文", lastNoData.length === 1 && /×81/.test(lastNoData[0]) && lastNoData[0].includes("tr.ov.evStrategyFailedReasonNoData")
+          && !lastNoData[0].includes("KeyError") && !lastNoData[0].includes("DataAccessError:"));
+        const cross = paintR(run(day0 - 2 * 86400 + 3600, 30).concat(run(day0 - 86400 + 3600, 50)), {});
+        ok("留存 B2 跨台北日 → 每天一列(×30、×50)", cross.length === 2 && cross.some((x) => /×30/.test(x)) && cross.some((x) => /×50/.test(x)));
+        const two = paintR(run(yStart, 3).concat([fail(yStart + 10, KE, "b"), fail(yStart + 20, KE, "b")]), {});
+        ok("留存 B2 不同策略不併", two.length === 2 && two.some((x) => /×3/.test(x)) && two.some((x) => /×2/.test(x)));
+        const single = paintR([fail(yStart, KE)], {});
+        ok("留存 B2 只有一筆:照舊一列、沒有 ×N、說明照原句", single.length === 1 && !/×/.test(single[0]) && single[0].includes("tr.ov.evStrategyFailedNote") && !single[0].includes("tr.ov.evStrategyFailedSpan"));
+        const back = paintR(ev80, { a: { updated_at: lastY + 300 } }), notYet = paintR(ev80, { a: { updated_at: lastY - 300 } });
+        ok("留存 B2 最後一次失敗之後又成功寫出訊號(state.json 比它新)→ 標「已恢復」;還沒成功過的不標",
+          back.length === 1 && back[0].includes("tr.ov.evRecovered") && notYet.length === 1 && !notYet[0].includes("tr.ov.evRecovered"));
+        const transient = paintR(run(yStart, 2).concat([{ ts: iso(lastY + 50), type: "strategy_failed", payload: { strategy: "a", error: "UsStockUnavailable: Yahoo answered 429", transient: true } }]), {});
+        ok("留存 B2 資料源這輪沒回應(transient):原因寫固定句,不印上游原文", transient.length === 1 && transient[0].includes("tr.ov.evStrategyFailedReasonTransient") && !transient[0].includes("Yahoo"));
+        const others = paintR([{ ts: iso(yStart), type: "scheduler_error", payload: { strategy: "a" } }, { ts: iso(yStart + 60), type: "scheduler_error", payload: { strategy: "a" } },
+          { ts: iso(yStart), type: "bar_stale", payload: { strategy: "a", minutes: 3 } }, { ts: iso(yStart + 60), type: "bar_stale", payload: { strategy: "a", minutes: 9 } },
+          { ts: iso(yStart + 120), type: "bar_stale", payload: { strategy: "a", minutes: 1, computed: true } },
+          { ts: iso(yStart), type: "exchange_unreachable", payload: { venue: "binance" } }, { ts: iso(yStart + 60), type: "exchange_unreachable", payload: { venue: "binance" } }], {});
+        ok("留存 B2 排程器出錯、K 棒沒到位同樣併(computed 的那筆不算、不搶代表);名單外的型別一筆一列",
+          others.length === 4 && others.filter((x) => /tr\.ov\.evSchedErr/.test(x) && /×2/.test(x)).length === 1 && others.filter((x) => /tr\.ov\.evBarStale/.test(x) && /×2/.test(x) && /minutes":9/.test(x)).length === 1
+          && others.filter((x) => /tr\.ov\.evExUnreach/.test(x)).length === 2);
+        ctx.TR = { env: "cloud", st: { report: { events: [] } }, list: [], ov: { days: 7, ui: [{ ts: lastY, first_ts: yStart, count: 80, type: "strategy_failed", data: { strategy: "a", error: KE }, strategy_label: "測試-0050" }], uiErr: false } };
+        const cl = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent);
+        ok("留存 B2 雲端 api 已併好的那一列(count、first_ts)畫成同一句", cl.length === 1 && /×80/.test(cl[0]) && cl[0].includes("tr.ov.evStrategyFailedSpan") && cl[0].includes(hm(yStart)) && cl[0].includes("KeyError: 'High'")); }
       const cloudMrs = paintEv([{ ts: d0 - 30, type: "resume" }, { ts: d0 - 120, type: "machine_restart_stopped", data: { downtime_s: 600 } }], []);
       const localMrs = paintEv([{ ts: d0 - 30, type: "resume" }], [{ ts: iso(d0 - 120), type: "machine_restart_stopped", payload: { downtime_s: 600 } }]);
       const afterMrs = paintEv([{ ts: d0 - 120, type: "resume" }], [{ ts: iso(d0 - 30), type: "machine_restart_stopped", payload: {} }]);
