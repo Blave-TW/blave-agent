@@ -5988,7 +5988,7 @@ function trPaintOver() {
   if (!TR.ov.curve || (TR.ov.at || 0) < Date.now() - 60000) { TR.ov.at = Date.now(); trLoadCurve(); }
   // 還沒選策略／金額全 0(spec-autotrade-empty §3):權益曲線、事件沒有資料時整區不畫,不印空狀態句——頁首那一句是這一頁唯一的導引
   const z = !!trZCase(trReport(), trZRows(r), trZDraft());
-  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z];
+  const data = [TR.env, trEquity(), trUnit(), TR.ov.mode, TR.ov.days, TR.ov.curve, TR.ov.curveErr, TR.ov.perf, TR.ov.perfErr, TR.ov.ui, TR.ov.uiErr, r.orders, r.halt, r.events, r.order_errors, z, r.states, TR.ov.redactGen];
   if (!trShould("over", box, data)) return;
   box.textContent = "";
   box.appendChild(trOvStats());
@@ -6325,47 +6325,70 @@ function trEvGateEv(events, local) {
   if (!local || !Array.isArray(events)) return null;
   let best = null, bestMs = null;
   for (const ev of events) {
-    if (!ev || ev.type !== "strategy_failed" || trStrategyFailedNoteKey(trEvPayload(ev)) !== "tr.ov.evStrategyFailedNoData") continue;
+    if (!ev || ev.type !== "strategy_failed" || (ev.no_data !== true && trStrategyFailedNoteKey(trEvPayload(ev)) !== "tr.ov.evStrategyFailedNoData")) continue;
     const ms = trMs(ev.ts);
     if (ms != null && (bestMs == null || ms > bestMs)) { best = ev; bestMs = ms; }
   }
   return best;
 }
 /* 機器事件同一件事一天只畫一列(照抄 api agent_overview._EVENTS_MERGE_BY;canon notifications.md「只合併畫面」,events.jsonl 照舊每筆都記):
-   型別＋台北日＋策略代號相同就併。由新到舊讀,第一筆當代表(ts、payload 是最近一次),之後只加 count、把 first_ts(秒,同 api)往前推。
+   型別＋台北日＋策略代號相同就併。由新到舊讀(同 api ORDER BY ts DESC, id DESC:秒數相同看事件 id,沒有 id 看檔案裡的先後),
+   第一筆當代表(ts、payload 是最近一次),之後只加 count、把 first_ts(秒,同 api)往前推;no_data = 整組有沒有一筆是沒有資料權限(事件列的鈕看整組)。
    K 棒沒到位但訊號已準時算出(computed)的那筆先丟掉(api 同樣在合併前跳過),不搶代表 */
 const TR_EV_MERGE = ["strategy_failed", "scheduler_error", "bar_stale"];
 function trEvMerge(events) {
   const out = [], seen = {};
-  const rows = (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev.type === "string").map((ev) => ({ ev, ms: trMs(ev.ts) }))
-    .sort((a, b) => (b.ms == null ? 0 : b.ms) - (a.ms == null ? 0 : a.ms));
+  const sec = (x) => (x.ms == null ? 0 : Math.floor(x.ms / 1000)), id = (x) => (typeof x.ev.id === "number" && isFinite(x.ev.id) ? x.ev.id : -1);
+  const rows = (Array.isArray(events) ? events : []).filter((ev) => ev && typeof ev.type === "string").map((ev, i) => ({ ev, ms: trMs(ev.ts), i }))
+    .sort((a, b) => sec(b) - sec(a) || id(b) - id(a) || b.i - a.i);
   for (const { ev, ms } of rows) {
     const d = trEvPayload(ev);
     if (ev.type === "bar_stale" && d.computed === true) continue;
     if (TR_EV_MERGE.indexOf(ev.type) < 0 || ms == null) { out.push(ev); continue; }
     const key = JSON.stringify([ev.type, new Date(ms + 8 * 3600000).toISOString().slice(0, 10), d.strategy == null ? null : d.strategy]);
-    if (seen[key]) { seen[key].count += 1; seen[key].first_ts = ms / 1000; continue; }
-    out.push(seen[key] = Object.assign({}, ev, { count: 1, first_ts: ms / 1000 }));
+    const nd = ev.type === "strategy_failed" && trStrategyFailedNoteKey(d) === "tr.ov.evStrategyFailedNoData";
+    if (seen[key]) { seen[key].count += 1; seen[key].first_ts = ms / 1000; if (nd) seen[key].no_data = true; continue; }
+    out.push(seen[key] = Object.assign({}, ev, { count: 1, first_ts: ms / 1000, no_data: nd }));
   }
   return out;
 }
+/* 例外原文上畫面之前先過主行程的遮蔽(shell/redact.js,同 app.js 回合失敗卡的 redactText):結果照原文快取,
+   等結果時回 undefined,回來後 TR.ov.redactGen 加一(總覽的重畫簽章帶它)再重畫一次。遮不到(舊 preload、主行程出錯)、整則被排除、遮完還帶遮罩記號 → null */
+const TR_EV_REDACT = new Map();
+function trEvRedacted(raw) {
+  if (TR_EV_REDACT.has(raw)) return TR_EV_REDACT.get(raw);
+  const B = typeof window !== "undefined" && window.blave && typeof window.blave.redactText === "function" ? window.blave : null;
+  if (TR_EV_REDACT.size > 200) TR_EV_REDACT.clear();
+  if (!B) { TR_EV_REDACT.set(raw, null); return null; }
+  TR_EV_REDACT.set(raw, undefined);
+  const done = (v) => {
+    TR_EV_REDACT.set(raw, typeof v === "string" && v.trim() && !/⟦R/.test(v) ? v : null);
+    if (typeof TR !== "undefined" && TR && TR.ov) TR.ov.redactGen = (TR.ov.redactGen || 0) + 1;
+    if (typeof trPaintOver === "function") trPaintOver();
+  };
+  Promise.resolve().then(() => B.redactText(raw)).then(done, () => done(null));
+  return undefined;
+}
 /* 併過的「策略執行失敗」那列的原因:資料源這輪沒回應(transient,原文會帶上游名稱)與沒有資料權限各一句固定字;
-   其餘取 error(輸出尾段)最後一行,通常是例外那行 */
+   其餘取遮過的 error(輸出尾段)最後一行,通常是例外那行;遮蔽還沒回來寫「…」 */
 function trEvFailReason(d) {
   if (d.transient === true) return t("tr.ov.evStrategyFailedReasonTransient");
   if (trStrategyFailedNoteKey(d) === "tr.ov.evStrategyFailedNoData") return t("tr.ov.evStrategyFailedReasonNoData");
-  const lines = (typeof d.error === "string" ? d.error : "").split("\n").map((x) => x.trim()).filter(Boolean);
+  const raw = typeof d.error === "string" ? d.error : "", safe = raw.trim() ? trEvRedacted(raw) : null;
+  if (safe === undefined) return "…";
+  const lines = (safe || "").split("\n").map((x) => x.trim()).filter(Boolean);
   return lines.length ? Array.from(lines[lines.length - 1]).slice(0, 120).join("") : t("tr.ov.evStrategyFailedReasonNone");
 }
 /* 「策略執行失敗」那列:併過的(count ≥ 2,本機 trEvMerge 或 api)說明改寫第一次、最後一次與最近一次的原因;
-   最後一次失敗之後 state.json 又寫過(live tick 成功才寫,report.states[].updated_at)→ 策略段後面標已恢復 */
-function trEvFailRow(ev, d, txt, r) {
+   這支策略最新的那一列(latest = 各策略最近一次失敗的 ms,trOvEvents 算),之後 state.json 又寫過
+   (live tick 成功才寫,report.states[].updated_at)→ 策略段後面標已恢復 */
+function trEvFailRow(ev, d, txt, r, latest) {
   if (!txt || ev.type !== "strategy_failed") return txt;
   const o = txt.slice(), lastMs = trMs(ev.ts), firstMs = typeof ev.first_ts === "number" && isFinite(ev.first_ts) ? ev.first_ts * 1000 : null;
   if (typeof ev.count === "number" && ev.count >= 2 && lastMs != null && firstMs != null)
     o[1] = t("tr.ov.evStrategyFailedSpan", { first: trHM(firstMs), last: trHM(lastMs), reason: trEvFailReason(d) });
   const st = r && r.states && typeof d.strategy === "string" ? r.states[d.strategy] : null;
-  if (st && typeof st.updated_at === "number" && lastMs != null && st.updated_at * 1000 > lastMs) o[5] = t("tr.ov.evRecovered");
+  if (st && typeof st.updated_at === "number" && lastMs != null && latest && latest[d.strategy] === lastMs && st.updated_at * 1000 > lastMs) o[5] = t("tr.ov.evRecovered");
   return o;
 }
 /* 那一列句子後面同一行接一顆文字鈕,照**現在**的帳號狀態出(事件沒帶出事當下的原因):表跟資料卡同一張(app.js dataGateAction)。拿得到資料、啟動中、查不到 → 不出 */
@@ -6622,6 +6645,11 @@ function trOvEvents(r, z) {
   const hangMs = (Array.isArray(r.events) ? r.events : []).filter((ev) => ev && ev.type === "reconciler_hang_halted").map((ev) => trMs(ev.ts))
     .concat(ui.filter((ev) => ev && ev.type === "reconciler_hang_halted" && typeof ev.ts === "number").map((ev) => ev.ts * 1000)).filter((x) => x != null);
   const hangDup = (src, ms) => src === "hang_watch" && ms != null && hangMs.some((x) => x - ms >= -120000 && x - ms <= 900000);
+  const machineEvs = trEvMerge(r.events), failLatest = {};
+  ui.map((ev) => [ev, ev && ev.data && typeof ev.data === "object" ? ev.data : ev]).concat(machineEvs.map((ev) => [ev, trEvPayload(ev)])).forEach(([ev, d]) => {
+    const ms = ev && ev.type === "strategy_failed" && d && typeof d.strategy === "string" ? trMs(ev.ts) : null;
+    if (ms != null && !(failLatest[d.strategy] >= ms)) failLatest[d.strategy] = ms;
+  });
   let lastRun = null;
   seq.forEach(({ ev, stop }) => {
     if (stop) { lastRun = "halt"; return; }
@@ -6641,7 +6669,7 @@ function trOvEvents(r, z) {
     else if (ev.type === "machine_restart_stopped") { const txt = trEventText(ev.type, d); if (txt) [head, note, lv, tip, code, tail] = txt; lastRun = "halt"; }
     // 雲端格式(欄位在 data)才是平台記的「被解除」(P2);這台電腦記的那筆是用戶自己按的,一般字
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
-    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
+    else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r, failLatest); if (txt) [head, note, lv, tip, code, tail, strat, pre] = txt; }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
     push(ev.ts * 1000, (body) => trEvBody(body, head, note, trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre));
   });
@@ -6697,10 +6725,10 @@ function trOvEvents(r, z) {
       else { body.append(" ", trEl("span", "mono", sym)); if (tw) body.appendChild(tw); body.append(" ", trEl("span", "dim", "— " + raw.slice(0, 160))); }
     });
   });
-  const machineEvs = trEvMerge(r.events), gateEv = trEvGateEv(machineEvs, TR.env === "local");
+  const gateEv = trEvGateEv(machineEvs, TR.env === "local");
   machineEvs.forEach((ev) => {
     const evd = trEvPayload(ev);
-    const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r);
+    const txt = trEvFailRow(ev, evd, trEventText(ev.type, evd, trEvStrat(evd.strategy, ev.strategy_label)), r, failLatest);
     if (!txt) return;
     push(trMs(ev.ts), (body) => { trEvBody(body, txt[0], txt[1], trEvApiLevel(ev) || txt[2], txt[3], ev.count, txt[4], txt[5], txt[6], txt[7]); if (ev === gateEv) trEvDataGate(body); });
   });

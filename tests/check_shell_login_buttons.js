@@ -72,7 +72,15 @@ const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c || d ==
   const e3 = { type: "strategy_failed", ts: "2026-11-07T05:00:00Z", payload: { strategy: "c", error: "ZeroDivisionError" } };
   ok("8 NoData 兩筆:只有最新那筆有鈕(別的失敗不算)", T.trEvGateEv([e1, e2, e3], true) === e2 && T.trEvGateEv([e2, e1], true) === e2);
   ok("8 雲端視角不出、沒有這一態不出", T.trEvGateEv([e1, e2], false) === null && T.trEvGateEv([e3], true) === null && T.trEvGateEv(null, true) === null);
-  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角、從合併後的列算(合併的列是複本)", /const machineEvs = trEvMerge\(r\.events\), gateEv = trEvGateEv\(machineEvs, TR\.env === "local"\);/.test(trade) && /if \(ev === gateEv\) trEvDataGate\(body\);/.test(trade));
+  // 留存 B2 稽核 P3:合併後看整組——同一支同一天前面有一筆沒資料權限、最近一次是別的錯,那一列照樣接鈕(真的跑 trEvMerge)
+  vm.runInContext([line(trade, /^const TR_EV_MERGE = [^\n]*$/m), cut(trade, "trEvMerge")].join("\n"), T);
+  { const m1 = { id: 1, type: "strategy_failed", ts: "2026-11-07T01:00:00Z", payload: { strategy: "a", error: NO } };
+    const m2 = { id: 2, type: "strategy_failed", ts: "2026-11-07T02:00:00Z", payload: { strategy: "a", error: "KeyError: 'High'" } };
+    const m3 = { id: 3, type: "strategy_failed", ts: "2026-11-07T01:30:00Z", payload: { strategy: "z", error: "KeyError: 'High'" } };
+    const merged = T.trEvMerge([m1, m2, m3]), rep = merged.find((x) => x.payload.strategy === "a"), g = T.trEvGateEv(merged, true);
+    ok("8 合併過:整組有一筆沒資料權限 → 那一列(複本、最近一次是 KeyError)接鈕;整組都沒有的那列不接",
+      merged.length === 2 && rep.count === 2 && rep !== m2 && g === rep && T.trEvGateEv(T.trEvMerge([m2, m3]), true) === null, merged); }
+  ok("8 接線:機器事件那段只有 ev === gateEv 那列接 trEvDataGate,gateEv 只在本機視角、從合併後的列算(合併的列是複本)", /const machineEvs = trEvMerge\(r\.events\), failLatest = \{\};/.test(trade) && /const gateEv = trEvGateEv\(machineEvs, TR\.env === "local"\);/.test(trade) && /if \(ev === gateEv\) trEvDataGate\(body\);/.test(trade));
   const body = () => { const b = { kids: [], append(...a) { this.kids.push(...a); } }; return b; };
   const el = (tag, cls, text) => ({ tag, cls, textContent: text, dataset: {}, h: null, addEventListener(_, f) { this.h = f; } });
   let clicked = 0;
