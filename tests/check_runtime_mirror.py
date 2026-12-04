@@ -15,9 +15,9 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(ROOT, "runtime")  # 擁有者在本地
-MIRROR = os.path.join(ROOT, "..", "api", "openclaw", "agent_pure.py")
+MIRROR = os.path.join(os.environ.get("BLAVE_API_DIR") or os.path.join(ROOT, "..", "api"), "openclaw", "agent_pure.py")
 if not os.path.isfile(MIRROR):
-    sys.exit("needs the monorepo layout (../api/openclaw/agent_pure.py)")
+    sys.exit("needs the monorepo layout (../api/openclaw/agent_pure.py) or BLAVE_API_DIR")
 
 # name -> source file that owns it
 OWNED = {
