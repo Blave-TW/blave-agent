@@ -169,6 +169,7 @@ const EVENTS = {
   // api 每安裝每 name 每 UTC 日去重——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
   // reports_* 在 renderer/reports.js、strategy_new 在 renderer/newstrategy.js(都經 libTrack)。
   // library_comm:0.1.6 起沒有送出點(社群段平鋪了),但 0.1.5 舊外殼還在送、api 端要繼續收,兩端順序又要一致——等 0.1.5 退場再拿掉
+  // settings_datasrc:0.1.71 起停送(設定 › 資料來源那一類拿掉,金鑰搬進資料頁);0.1.70 以前的外殼還在送,同 library_comm 留著
   feature_used: { name: ["report_backtest", "report_trades", "report_scan", "report_code", "scan_requested",
     "trade_overview", "trade_positions", "trade_assets", "trade_history", "trade_settings", "strategy_picker",
     "handoff_cloud", "handoff_pull", "view_cloud", "chat_sent", "chat_stop", "settings_datasrc", "settings_plan", "library_open", "library_use", "library_comm",
@@ -228,7 +229,8 @@ const EVENTS = {
     // 關於第二行「更新雲端主機」(0.1.15;renderer/app.js upCloudUpdate / upCloudSend):按下(含投資組合被鎖那一行的雲端入口)、
     // 確認或直接送出且回合真的跑起來、確認框沒按主鈕就收掉
     "cloud_upd_open", "cloud_upd_ok", "cloud_upd_cancel",
-    // 缺資料來源金鑰(0.1.15;renderer/app.js rpGoDataSrc):按策略頁缺金鑰那一格的「去資料來源」,不帶來源名
+    // 缺資料來源金鑰(0.1.15;renderer/app.js rpGoDataSrc):按策略頁缺金鑰那一格(與送上雲端缺金鑰那一行)的鈕,不帶來源名。
+    // 0.1.70 以前 = 開 設定 › 資料來源;0.1.71 起 = 就地開加金鑰框(跟 ud_key_saved from=strat|handoff 一除就是開框到存好)
     "missing_key_go",
     // 自帶 API 金鑰(0.1.16;renderer/apikey.js):按 API 金鑰那一列的「設定」(連結畫面或設定 › 模型接入)。測試成功 = connect_done kind=apikey
     "apikey_setup",
@@ -499,12 +501,14 @@ const EVENTS = {
   // 0.1.70 收集腳本(spec data-sources-scripts §16):回合結束畫出「啟用」卡;詳情頁出事那一句真的畫出來;一次執行的結果(主行程掃 runs.jsonl,游標在外殼 state);
   // 送上雲端被用戶資料擋下、那一句畫出來
   ud_sc_card_shown: null,
-  ud_sc_bad_shown: { why: ["fail", "empty", "blocked", "changed", "gate"] },   // gate = 過不了新版檢查(設計定稿 M5,跟 changed 分開)
+  ud_sc_bad_shown: { why: ["fail", "empty", "blocked", "changed", "gate", "nokey"] },   // gate = 過不了新版檢查(設計定稿 M5,跟 changed 分開);nokey = 只因缺金鑰沒抓到(0.1.71)
   ud_sc_run: { st: ["ok", "empty", "failed", "timeout", "blocked", "changed", "gate"], t: ["sched", "catchup", "first", "now"] },
   ud_xfer_blocked: null,
-  // 0.1.70 加金鑰框存成功(主行程回 ok 之後 renderer 送;設計 data-keys-in-data-page-2026-12-04 §8;api 先上)。from = 從哪個入口:
-  // miss = 收集腳本只差金鑰的卡／設定卡缺金鑰列(這版只有這一個;資料頁金鑰區 0.1.71 再加值)。不帶名稱、欄名、值、數量
-  ud_key_saved: { from: ["miss"] },
+  // 加金鑰框存成功(主行程回 ok 之後 renderer 送;設計 data-keys-in-data-page-2026-12-04 §8;api 先上)。from = 從哪個入口:
+  // page = 資料頁〔新增金鑰〕、miss = 金鑰區缺金鑰列、edit = 〔修改〕(含腳本詳情 kv)、script = 收集腳本的卡／設定卡／詳情缺金鑰句、
+  // strat = 策略頁缺金鑰那一格、handoff = 送上雲端缺金鑰那一行。0.1.70 只有收集腳本那一個入口、送的是 miss(= 0.1.71 的 script)。
+  // 不帶名稱、欄名、值、數量
+  ud_key_saved: { from: ["page", "miss", "edit", "script", "strat", "handoff"] },
   // 0.1.69 agent 改這台電腦的側欄資料夾(spec agent-strat-folders-2026-12-03 §6;主行程 stratagent.js 送,api 白名單先上):寫成、資料夾滿了、
   // 歸類滿了、用戶同時動了資料夾而拒收。雲端分頁不送(api 那筆 strat_groups_agent via=desktop 已涵蓋)。不帶資料夾名、策略名
   sfolder_agent: { r: ["ok", "folders_full", "map_full", "conflict"] },
