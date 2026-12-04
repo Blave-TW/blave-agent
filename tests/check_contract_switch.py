@@ -331,14 +331,20 @@ v.round()
 check(rolls_file() == {} and v.held.get("TMF") == 20, f"X1 old contract flat: record cleared, TMF opened ({rolls_file()})")
 check("rollovers" not in json.load(open("manager/last_reconcile.json")), "X1 snapshot carries no rollover once done")
 
-# the audit repro, no switch anywhere: b waits on TXF (same direction 1.0 → 0.5, 2 held over 1);
-# since Wei 12-04 that shrink reduces TXF to 1 — MXF trades either way
+# the audit repro, no switch anywhere: b waits on TXF, its signal unchanged since the start (2 held
+# over 1 — what the start did not catch up): TXF held the whole round, MXF still trades
+setup({"b": ("TXF", 0.5, 2, "TXF", "capital"), "c": ("MXF", 1, 1, "MXF", "capital")})
+gate(b=0.5)
+v = Venue({"TXF": 2})
+r = v.round()
+check(r == [("MXF", 1.0, False)], f"X2 no rollover: a waiting TXF never holds another strategy's MXF entry ({r})")
+# the same with b's signal shrunk since the start (1.0 → 0.5): TXF reduces to 1 (Wei 12-04), MXF trades
 setup({"b": ("TXF", 0.5, 2, "TXF", "capital"), "c": ("MXF", 1, 1, "MXF", "capital")})
 gate(b=1.0)
 v = Venue({"TXF": 2})
 r = v.round()
 check(r == [("TXF", -1.0, True), ("MXF", 1.0, False)],
-      f"X2 no rollover: a waiting TXF never holds another strategy's MXF entry; its shrink reduces ({r})")
+      f"X2b a waiting TXF whose signal shrank reduces to 1 lot; MXF trades ({r})")
 os.remove("state/signal_gate.json")
 
 # a rollover TXF → TMF does not hold an unrelated MXF entry

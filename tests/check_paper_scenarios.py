@@ -1573,6 +1573,41 @@ def tc41(w):
     w.eq(w.settle(), [(B, "sell", 0.008, True)], "a2 back under its record: reduces to 1000")
 
 
+
+@scenario("TC-42", both_modes=True)
+def tc42(w, local):
+    w.fresh(strategies=(("a1", B), ("a2", B)), amounts={"a1": 1000, "a2": 600}, signals={"a1": 1, "a2": 1})
+    w.settle()
+    w.cmd("halt", reason="user")
+    w.start(wait=True)
+    w.eq(w.settle(), [], "both held and waiting: nothing")
+    w.sig("a2", 0)
+    w.eq(w.settle(), [(B, "sell", 0.012, True)], "a2 exits (its gate lifts): its 600 closes, a1 still waits (Wei 12-04)")
+    w.eq(json.load(open("state/signal_gate.json")), {"a1": 1.0}, "a1's gate kept")
+    w.sig("a2", 1)
+    w.eq(w.settle(), [], "a2 back in: an add on a1's waiting key, held")
+    w.sig("a2", -3)
+    w.eq(w.settle(), [(B, "sell", 0.02, True)], "a2 short 1800 would turn the net short: closes to 0, opens nothing")
+
+
+
+@scenario("TC-43", both_modes=True)
+def tc43(w, local):
+    _long(w)
+    w.cmd("halt", reason="user")
+    w.start(wait=True)
+    w.eq(w.settle(), [], "start-and-wait on a held 0.02: nothing")
+    w.sig("a1", 0.95)
+    w.eq(w.settle(), [], "5% under the record: under the 10% floor, nothing (Wei 12-04)")
+    w.sig("a1", 0.75)
+    w.eq(w.settle(), [(B, "sell", 0.005, True)], "25% under: reduces to 750")
+    w.amounts(a1=400)
+    w.eq(w.settle(), [(B, "sell", 0.009, True)], "the amount lowered to 400 (signal 0.75): reduces to 300")
+    w.amounts(a1=2000)
+    w.eq(w.settle(), [], "the amount raised to 2000: held, nothing bought")
+    w.eq(json.load(open("state/signal_gate.json")), {"a1": 1.0}, "the gate stays throughout")
+
+
 # ── manual positions ──────────────────────────────────────────────────────────
 
 @scenario("MP-01")
