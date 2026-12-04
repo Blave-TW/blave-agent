@@ -292,6 +292,7 @@ class World:
         pf._baseline_wait = None
         pf._pending_seen.clear()
         pf._unconfigured_logged = False
+        pf._wait_state_loaded = False
         self.vw._SPOT_LEGACY_SAID.clear()
         self.guard._halt_flag = False
         self._load_reconciler()

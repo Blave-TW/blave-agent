@@ -121,6 +121,12 @@ def run(members, gate, held, self_ledger, fill=1.0, book=None):
     return v
 
 
+def set_amount(name, amount):
+    cfg = json.load(open("manager/portfolio_config.json"))
+    cfg["amounts"][name] = amount
+    json.dump(cfg, open("manager/portfolio_config.json", "w"))
+
+
 def gate_file():
     return json.load(open("state/signal_gate.json"))
 
@@ -375,6 +381,91 @@ for self_ledger in (True, False):
     calls = v.round()
     check(calls == [], f"{tag} an unrouted member on the key: b's reduce waits too ({calls})")
 
+# re-audit R1: the book grows by something that is not an order this round (a late fill settled,
+# a lot the baseline adopts) while no ungated signal moved — nothing is sold
+v = run(one("s", 1.0), {"s": 1.0}, {B: 1000}, True)
+v.round()
+v.held[B] = 1300
+calls = v.round()
+check(calls == [], f"R1 lone waiting strategy, book 1000→1300 by a late fill: nothing sold ({calls})")
+pair = {"a": (-1.0, {}), "b": (-1.0, {"amount": 500})}
+v = run(pair, {"a": -1.0}, {B: -1500}, True)
+v.round()
+v.held[B] = -1800
+calls = v.round()
+check(calls == [], f"R1 neighbour unchanged, book −1500→−1800 by a late fill: nothing sold ({calls})")
+sig("b", -0.5)
+calls = v.round()
+check(calls == [(B, 250, True)], f"R1 …b's own reduce after it: 250 only, the late 300 stays ({calls})")
+v = run(pair, {"a": -1.0}, {B: -1500}, True, fill=0.5)
+v.round()
+sig("b", -0.5)
+first = v.round()
+second = v.round()
+check(first == [(B, 250, True)] and second == [(B, 125, True)],
+      f"R1 partial fill keeps the anchor (no re-anchor on the half-done book): the rest goes ({first}, {second})")
+
+# re-audit R2: a new process whose first round waits on the baseline still starts the anchors over
+v = run(pair, {"a": -1.0}, {B: -1500}, True)
+v.round()
+v.held[B] = -1800
+sig("b", -0.5)
+portfolio._wait_state_loaded = False
+_ready, _auto = portfolio.book_ready, portfolio._auto_baseline
+portfolio.book_ready = lambda cfg=None: False
+portfolio._auto_baseline = lambda *a, **k: {"reason": "test"}
+first = v.round()
+portfolio.book_ready, portfolio._auto_baseline = _ready, _auto
+second = v.round()
+check(first == [] and second == [], f"R2 new process, first round on a baseline wait: nothing chased after it ({first}, {second})")
+
+# re-audit N11: a's frozen part is its START amount — a raised amount does not hold b's reduce
+v = run(pair, {"a": -1.0}, {B: -1500}, True)
+v.round()
+set_amount("a", 1500)
+sig("b", -0.5)
+calls = v.round()
+check(calls == [(B, 250, True)], f"N11 a's amount raised (held), b reduces: b's 250 goes ({calls})")
+
+# re-audit N15: a key waiting on a pending baseline is not anchored nor shown as trading
+v = run(pair, {"a": -1.0}, {B: -1500}, True)
+v.round()
+sig("b", -0.5)
+portfolio.resolve_pending = lambda t, a, c: {B}
+calls = v.round()
+held = snap_row().get("gated")
+portfolio.resolve_pending = lambda t, a, c: set()
+check(calls == [] and held is True, f"N15 pending key: nothing, still gated in the snapshot ({calls}, {held})")
+calls = v.round()
+check(calls == [(B, 250, True)], f"N15 …pending resolved: b's 250 goes ({calls})")
+
+# re-audit N16: a key on the shrink path keeps no neighbour anchor (here held: the book is under the target)
+v = run(one("s", 0.5), {"s": 1.0}, {B: 400}, True)
+check(v.round() == [] and snap_row().get("wait_shrunk"), "N16 shrunk, book under the target: nothing")
+hold = json.load(open("state/signal_wait_hold.json")) if os.path.exists("state/signal_wait_hold.json") else {}
+check(B not in hold, f"N16 shrink-path key: no neighbour anchor kept ({hold})")
+
+# a member that joins a waiting key with its own state is a start, not a move: nothing
+v = run(one("a", -1.0), {"a": -1.0}, {B: -1000}, True)
+v.round()
+os.makedirs("strategies/b")
+open("strategies/b/strategy.py", "w").write('INTERVAL = "1h"\n')
+sig("b", 0.5)
+cfg = json.load(open("manager/portfolio_config.json"))
+cfg["amounts"]["b"], cfg["exchanges"]["b"] = 500, "paper"
+json.dump(cfg, open("manager/portfolio_config.json", "w"))
+calls = v.round()
+check(calls == [] and snap_row().get("gated") is True, f"a long newcomer on a waiting short key: nothing ({calls})")
+
+# the book closed by hand under the reduce b asks for: never a buy-back, still gated
+v = run(pair, {"a": -1.0}, {B: -1500}, True)
+v.round()
+v.held[B] = -1000
+sig("b", -0.5)
+calls = v.round()
+check(calls == [] and snap_row().get("gated") is True,
+      f"book closed by hand to −1000, b's reduce asks −1250: nothing bought back, gated ({calls})")
+
 # audit M1: a step after the judgement (the stale share) pushed a released key's target past the
 # book and an ADD went out. A stale short b beside a waiting long a that shrank: reduce only.
 _real_age = portfolio._stale_target_age
@@ -430,12 +521,6 @@ check(calls == [] and not row.get("wait_shrunk") and row.get("awaiting"),
 
 # Wei 12-04 (third ruling): a signal must be at least 10% under its record before the wait
 # reduces; a lowered amount reduces too, a raised one is held
-def set_amount(name, amount):
-    cfg = json.load(open("manager/portfolio_config.json"))
-    cfg["amounts"][name] = amount
-    json.dump(cfg, open("manager/portfolio_config.json", "w"))
-
-
 for self_ledger in (True, False):
     tag = "[book]" if self_ledger else "[account]"
     v = run(one("s", 0.91), {"s": 1.0}, {B: 1000}, self_ledger)

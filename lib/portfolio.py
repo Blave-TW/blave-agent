@@ -2977,17 +2977,25 @@ def _save_signal_gate(gate):
 
 # ── an ungated neighbour's reduce on a waiting key (Wei 2026-12-04) ─────────
 # A key held by signal gates whose gated signals have not shrunk still lets an
-# UNGATED contributor's own reduce through, the gated part frozen at its recorded
-# value: target = offset + Σ gated (amount × recorded) + Σ ungated (now), clamped
-# into [0, book] on the book's side — reduce only, never past 0. `offset` is the
-# book minus that sum the first trusted round the key waits, so whatever the
-# start left uncaught-up stays as it is. Book mode only: an account read moves
-# with the mark and would trim the frozen part. state/signal_wait_hold.json =
-# {key: offset}.
+# UNGATED contributor's own reduce through, the gated part frozen at its start
+# (amount then × recorded signal). The anchor keeps every contributor's base —
+# a gated one at that frozen value, an ungated one at its contribution then — and
+# offset = book − Σ base. Only when the ungated sum has moved toward 0 on the
+# book's side since the anchor does the key go to offset + Σ frozen + Σ ungated
+# now, clamped into [0, book] — reduce only, never past 0; the anchor is kept
+# while that reduce is still owed (a partial fill goes on next round). Any other
+# round re-anchors on the book as it is now, so a late fill or a lot the baseline
+# adopts is never sold, nor what the start left uncaught-up; a round in which
+# the ungated sum moved away (an add, held) keeps the anchor. A contributor that
+# was gated at the anchor and is not now (its gate lifted, e.g. on an exit)
+# moves from its frozen base. Book mode only: an account read moves with the
+# mark and would trim the frozen part.
+# state/signal_wait_hold.json = {key: {'offset': x, 'base': {strategy: value}}}.
 #
 # Both this and the start amounts below begin again when the state is `fresh`: a
 # new reconciler process (every 啟動下單 restarts it) or a round under HALT — so
-# a move made while stopped is never chased. Only the reconciler writes them.
+# a move made while stopped is never chased. Only the reconciler writes them;
+# a fresh round clears the anchors before anything else reads them.
 _WAIT_HOLD_PATH = 'state/signal_wait_hold.json'
 # state/signal_gate_amounts.json = {strategy: amount when the wait started}: a
 # lowered amount is a reduce like a shrunk signal (Wei 2026-12-04)
@@ -3033,10 +3041,10 @@ def _refresh_gate_amounts(fresh):
         _write_dict(_GATE_AMOUNTS_PATH, keep)
 
 
-def _wait_hold_targets(target, book, skip=(), fresh=False):
+def _wait_hold_targets(target, book, skip=()):
     """{key: signed target this round} for the keys an ungated neighbour reduces."""
     stored = _load_dict(_WAIT_HOLD_PATH)
-    anchors = {} if fresh or stored is None else stored
+    anchors = stored or {}
     gate = _load_signal_gate()
     start = _load_gate_amounts()
     out, keep = {}, {}
@@ -3044,32 +3052,47 @@ def _wait_hold_targets(target, book, skip=(), fresh=False):
         if not row.get('gated') or not row.get('wait_reduce') or row.get('wait_shrunk'):
             continue
         if k in skip:
-            if _finite(anchors.get(k)):
+            if k in anchors:
                 keep[k] = anchors[k]
             continue
+        base = {}
         frozen = moving = 0.0
+        ungated = []
         for c in row.get('contributors') or []:
+            name = c.get('strategy')
             if not c.get('gated'):
-                moving += float(c.get('contribution') or 0)
-            elif c.get('strategy') in gate:
-                # a paper TW short counted 0 (aggregate_portfolio) stays 0 at its record too
-                held_zero = bool(c.get('position')) and not c.get('contribution')
-                amount = start.get(c['strategy'], float(c.get('amount') or 0))
-                frozen += 0.0 if held_zero else amount * gate[c['strategy']]
+                base[name] = float(c.get('contribution') or 0)
+                moving += base[name]
+                ungated.append(name)
+            elif name in gate:
+                base[name] = start.get(name, float(c.get('amount') or 0)) * gate[name]
+                frozen += base[name]
             else:
-                frozen = None
+                base = None
                 break
-        if frozen is None:
+        if base is None:
             continue
         a = _signed_size(book.get(k))
-        offset = anchors[k] if _finite(anchors.get(k)) else a - frozen - moving
-        keep[k] = offset
-        t = offset + frozen + moving
-        if native_units(row.get('asset_spec'), row.get('exchange')):
-            t = math.copysign(math.floor(abs(t) + 0.5 + 1e-9), t) if t else 0.0
-        t = max(0.0, t) if a > 0 else min(0.0, t)
-        if abs(t) < abs(a) - 1e-9:
-            out[k] = t
+        old = anchors.get(k) if isinstance(anchors.get(k), dict) else {}
+        prev = old.get('base') if isinstance(old.get('base'), dict) else None
+        offset = old.get('offset')
+        if prev is not None and _finite(offset) and a:
+            then = sum(float(prev[n]) if _finite(prev.get(n)) else base[n] for n in ungated)
+            side = 1.0 if a > 0 else -1.0
+            moved = side * (moving - then)
+            if moved > 1e-9:
+                keep[k] = old  # an add: held, the anchor stays for the reduce that may follow
+                continue
+            if moved < -1e-9:
+                t = offset + frozen + moving
+                if native_units(row.get('asset_spec'), row.get('exchange')):
+                    t = math.copysign(math.floor(abs(t) + 0.5 + 1e-9), t) if t else 0.0
+                t = max(0.0, t) if a > 0 else min(0.0, t)
+                if abs(t) < abs(a) - 1e-9:
+                    out[k] = t
+                    keep[k] = old
+                    continue
+        keep[k] = {'offset': a - sum(base.values()), 'base': base}
     if keep != stored:
         _write_dict(_WAIT_HOLD_PATH, keep)
     return out
@@ -5106,8 +5129,10 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     _wait_state_loaded = True
     try:
         _refresh_gate_amounts(wait_fresh)
+        if wait_fresh and _load_dict(_WAIT_HOLD_PATH):
+            _write_dict(_WAIT_HOLD_PATH, {})
     except Exception as e:  # without a record every amount reads as the start: nothing more is released
-        logging.error(f"[reconcile] wait start amounts not refreshed ({type(e).__name__}: {e})")
+        logging.error(f"[reconcile] wait records not refreshed ({type(e).__name__}: {e})")
     target = aggregate_portfolio()
     actual = get_positions_fn()
     # Defense in depth: target keys are canonical (dashless uppercase) since
@@ -5236,7 +5261,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         gated_symbols -= reduce_ok
     if own_only and ledger is not None and needs_baseline is None:
         try:
-            moved = _wait_hold_targets(target, diff_actual, skip=pending_keys, fresh=wait_fresh)
+            moved = _wait_hold_targets(target, diff_actual, skip=pending_keys)
         except Exception as e:  # only ever a release: on a fault the key stays held
             logging.error(f"[reconcile] waiting-key neighbour reduce failed ({type(e).__name__}: {e}) — held")
             moved = {}
