@@ -121,7 +121,7 @@ function tcMatchArgs(kind, n, rate) {
 function tcMatchEl(kind, n, rate, id) {
   const [k, vars] = tcMatchArgs(kind, n, rate);
   if (kind !== "bad") return udEl("span", "", t(k, vars));
-  const w = udEl("span"), tip = udEl("span", "has-tip", t(k, vars)), why = udEl("span", "sr-only", t("tc.match.badTip"));
+  const w = udEl("span"), tip = udEl("span", "has-tip ud-tip", t(k, vars)), why = udEl("span", "sr-only", t("tc.match.badTip"));
   why.id = id; tip.tabIndex = 0; tip.title = t("tc.match.badTip"); tip.setAttribute("aria-describedby", why.id);
   w.append(tip, why);
   return w;

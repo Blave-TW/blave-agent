@@ -761,11 +761,12 @@ const scSrc = (k) => (/^DATA_([A-Z0-9]+)_/.exec(k) || [])[1] || k;   // 設定 �
 function scSrcPaint() {
   const box = $("udm"); box.textContent = "";
   box.appendChild(udModalHead(t("ud.add")));
-  const body = udEl("div", "modal-body ud-mbody"), fs = udEl("fieldset", "cf-opts ud-src");
+  const body = udEl("div", "modal-body ud-mbody"), fs = udEl("fieldset", "cap-opts ud-src");
   fs.appendChild(udEl("legend", "sr-only", t("ud.src.q")));
   [["rt", tcRtOpen], ["script", scDescPaint], ["manual", udAddManual]].forEach(([k, go]) => {   // 達錢定稿 M2 的順序,焦點落在第一格
-    const b = udBtn("cf-opt ud-srcopt", null, go); b.dataset.src = k;
-    b.append(udEl("span", "cf-opt-t", t("ud.src." + k)), udEl("span", "cf-opt-d", t("ud.src." + k + "D")));
+    const b = udBtn("cap-opt ud-srcopt", null, go), tx = udEl("span", "t"); b.dataset.src = k;   // 列的長相照 mockup add:名稱、下一行描述、右邊 chevron(capital.css .cap-opt)
+    tx.append(udEl("span", "n", t("ud.src." + k)), udEl("span", "m", t("ud.src." + k + "D")));
+    b.append(tx, udEl("span", "chev"));
     fs.appendChild(b);
   });
   body.appendChild(fs); box.appendChild(body);
@@ -873,7 +874,7 @@ function scSetupPaint() {
     ni.addEventListener("input", () => { m.name = ni.value; scSetupSync(); });
     nl.append(udEl("span", "fld-l", t("ud.f.name")), ni); body.appendChild(nl);
   }
-  const dl = udEl("dl", "kv sc-kv"), kv = (k, v, cls) => { dl.append(udEl("dt", "", t(k)), udEl("dd", cls || "", v)); return dl.lastChild; };
+  const dl = udEl("dl", "ud-kv"), kv = (k, v, cls) => { const w = udEl("div"), dd = udEl("dd", cls || "", v); w.append(udEl("dt", "", t(k)), dd); dl.appendChild(w); return dd; };
   kv("sc.f.gotK", t("sc.f.result", { fields: (R.fields || []).map((f) => f.label).join(LANG === "zh" ? "、" : ", ") }));
   if (R.latest) kv("sc.f.latestK", t("sc.f.latest", { date: udFull(R.latest.date), value: udFieldVals(R.fields, R.latest.values) }), "mono");
   let pubSel = null;
@@ -1009,7 +1010,7 @@ function scPaintDetail(root, head, D, today) {
     if (S.state === "fail") scBadSeen(p, S.why);
   }
   const body = udEl("div", "ud-body");
-  const dl = udEl("dl", "kv sc-kv"), kv = (k, v, cls) => { dl.append(udEl("dt", "", t(k)), udEl("dd", cls || "", v)); return dl.lastChild; };
+  const dl = udEl("dl", "ud-kv"), kv = (k, v, cls) => { const w = udEl("div"), dd = udEl("dd", cls || "", v); w.append(udEl("dt", "", t(k)), dd); dl.appendChild(w); return dd; };
   const stamp = (sec) => udStamp(new Date(sec * 1000 + 8 * 3600000).toISOString().replace("Z", "+08:00"), today);
   kv("sc.kv.what", S.what || "");
   kv("sc.kv.freq", S.human || "");

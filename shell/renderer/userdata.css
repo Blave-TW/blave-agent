@@ -55,7 +55,8 @@
 .ud-st.old i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink); }
 
 .ud-more { margin-top: var(--space-8); }
-.ud-body > .acts { margin-top: var(--space-24); }   /* 刪除鈕跟上面「用它的策略」那一行拉開 */
+.ud-body > .acts { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-24); }   /* 刪除鈕跟上面「用它的策略」那一行拉開 */
+.ud-body > .acts + .ud-wrap { margin-top: var(--space-24); }   /* 腳本詳情:現在跑一次｜暫停 跟下面的資料表拉開 */
 .ud-log { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
 .ud-log { font-size: 12px; }
 .ud-log li { padding: var(--space-2) 0; }
@@ -69,7 +70,7 @@
 .rp-head .ud-stale { margin-top: var(--space-6); }
 
 /* 框:480 寬;上一步是標題列左側的圖示鈕;沒有主鈕的步驟不畫腳 */
-.ud-modal { width: min(480px, 92vw); }
+.ud-modal { width: min(480px, 92vw); color: var(--ink); font-size: 13px; line-height: 1.6; }   /* 框在 .app 外面,吃不到 .app 的字色與字級 */
 .ud-modal .modal-head.has-back { justify-content: flex-start; }
 .ud-modal .ud-back { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: calc(-1 * var(--space-8)); border-radius: var(--radius-xs); color: var(--ink-2); }
 .ud-modal .ud-back:hover { background: var(--surface-muted); color: var(--ink); }
@@ -91,6 +92,18 @@
 .ud-kv > div { display: flex; gap: var(--space-12); }
 .ud-kv dt { flex: 0 0 96px; color: var(--ink-3); }
 .ud-kv dd { margin: 0; flex: 1; min-width: 0; color: var(--ink); }
+
+/* 收集腳本:新增資料三選一(.cap-opt 列)、描述框、設定卡、加金鑰、詳情頁 */
+.ud-src { margin: 0; padding: 0; border: 0; min-width: 0; }
+.ud-srcopt .n, .ud-srcopt .m { display: block; }
+.f-input.sc-desc { height: auto; min-height: 136px; resize: vertical; padding: var(--space-8); line-height: 20px; }
+.sc-miss { margin: 0; font-size: 13px; color: var(--ink); }
+.sc-key p.u { margin: 0; font-size: 12px; color: var(--ink-2); }
+.sc-bad .btn-quiet + .btn-quiet { margin-left: var(--space-12); }
+.sc-dots { display: inline-flex; align-items: center; gap: var(--space-4); }
+.sc-dots .dot { width: 8px; height: 8px; border-radius: var(--radius-pill); }
+.sc-dots .dot.ok { background: var(--ink-2); }
+.sc-dots .dot.bad { border: 1px solid var(--ink-2); }   /* 成功實心、失敗空心圈,不只靠顏色分 */
 .ud-diff { margin-top: var(--space-8); }
 .ud-diff td { height: 32px; }
 .ud-modal .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }   /* 框在 .app 外面,吃不到 .app .mono */
