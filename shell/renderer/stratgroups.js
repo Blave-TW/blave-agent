@@ -242,8 +242,15 @@ function sgEditEnd(commit) {
   }
   sfFlushWaiters();
 }
-// 回合結束:編輯列照失焦規則自動送出(空字串算取消),否則 sgEditing 擋住 stratRefresh(true) 與後面的結果卡。app.js onTurnEnd 第一行叫
-function sgEditCommit() { if (SG.editing) sgEditEnd(true); }
+// 回合結束:焦點已經不在編輯列(含它開出的 emoji 選擇器)就照失焦規則送出(空字串算取消),放行 stratRefresh(true) 與後面的結果卡。
+// 焦點還在 = 用戶正在打字:不替他送出、不搶焦點(0.1.69 實測 shots 03:送出後焦點跳到組標題,接著打的字全丟);
+// 重畫與結果卡等他按 Enter 或離開名稱框(失焦就送出)再出。app.js onTurnEnd 叫
+function sgEditCommit() {
+  if (!SG.editing) return;
+  const ae = document.activeElement;
+  if (SG.edit.node.contains(ae) || (sgPick && !sgPick.hidden && sgPick.contains(ae))) return;
+  sgEditEnd(true);
+}
 
 /* ── ⋯ 選單:改名／換圖示／上移／下移／刪除資料夾。單例掛 body、fixed(同旗標面板)。上移、下移在首尾隱藏 ── */
 let sgMenu = null;

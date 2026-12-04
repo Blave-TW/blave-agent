@@ -196,6 +196,7 @@ function sfCloudHold(repaint) {
    畫面只做「先送出排著的修改、記下修改計數」與「計數沒變才收整包」,不套用動作 ── */
 const SG_AGENT = { local: null, cloud: null };   // begin 那一刻的修改計數
 async function sgAgentBegin(env) {
+  if (sgEditing()) return { ok: false };   // 資料夾名稱框(新增／改名)或策略改名列開著:用戶正在打字,這次 busy、agent 稍後重送(0.1.69 實測 shots 03)
   if (env === "cloud") {
     // 資料夾有還沒送出的(含清單讀不全被 held 住的):用戶那包先走,這次回 busy、agent 重送
     if (SFC.dirty.has("groups")) return { ok: false };
@@ -209,6 +210,12 @@ async function sgAgentBegin(env) {
   return { ok: true };
 }
 function sgAgentPush(env, groups) {
+  // begin 之後才開名稱框:不收這包(主行程回 conflict),畫面把自己那份寫回去,存下的就是用戶眼前這份;名稱框、焦點、打到一半的字都不動
+  if (sgEditing()) {
+    if (env === "cloud") { SG_AGENT.cloud = null; SFC.over.groups = SFC.cur.groups; SFC.groupsRev++; sfCloudSave("groups"); }
+    else { SG_AGENT.local = null; SF.groupsRev++; sfSave("groups"); }
+    return { applied: false };
+  }
   if (env === "cloud") {
     if (SG_AGENT.cloud === null || SFC.groupsRev !== SG_AGENT.cloud || SFC.dirty.has("groups")) return { applied: false };
     SG_AGENT.cloud = null;
@@ -221,7 +228,12 @@ function sgAgentPush(env, groups) {
   if (SG_AGENT.local === null || SF.groupsRev !== SG_AGENT.local || SF.dirty.has("groups") || !groups || !Array.isArray(groups.folders)) return { applied: false };
   SG_AGENT.local = null;
   SF.groups = groups;
-  if ($("strat-list").querySelector(".strat-wrap")) stratRefresh(false);   // stratRefresh 先等 sfBeforeRebuild:拖拉中、編輯列開著就等結束再畫
+  // stratRefresh 先等 sfBeforeRebuild:拖拉中、編輯列開著就等結束再畫。畫完捲回頂端:組標題是 sticky,停在舊的捲動位置
+  // (例如捲在平的清單底部)時每組只露出最後幾支,看起來像只畫了一半(0.1.69 實測 shots 02);選中的那支再捲回看得見
+  if ($("strat-list").querySelector(".strat-wrap")) stratRefresh(false).then(() => {
+    $("strat-list").scrollTop = 0;
+    if (RP.name && typeof sgReveal === "function") sgReveal("local", RP.name);
+  }, () => {});
   return { applied: true };
 }
 if (typeof window.blave.onSgAgent === "function") window.blave.onSgAgent(async (m) => {

@@ -293,7 +293,7 @@ const apply = (ops, sid = S1) => ({ session_id: sid, action: "apply", ops });
     const ctx = { console, JSON, Object, Array, Set, Map, Promise, Date,
       setTimeout: (fn, ms) => { const x = { fn, ms }; timers.push(x); return x; }, clearTimeout: (x) => { const i = timers.indexOf(x); if (i >= 0) timers.splice(i, 1); },
       window: { blave: { stratPrefsSet: (w) => { prefsSet.push(w); return Promise.resolve({}); }, cloudStratPrefsSet: (p) => { cloudSet.push(p); return Promise.resolve(cloudReply); } } },
-      $: () => ({ querySelector: () => ({}) }), stratRefresh: (x) => { refreshed.push(x); }, ENV: { sig: { side: "x" }, cloudDirty: false }, trPollSoon: (ms) => { polls.push(ms); }, RP: { list: [] }, t: (k) => k };
+      $: () => ({ querySelector: () => ({}) }), stratRefresh: (x) => { refreshed.push(x); return Promise.resolve(); }, sgEditing: () => false, ENV: { sig: { side: "x" }, cloudDirty: false }, trPollSoon: (ms) => { polls.push(ms); }, RP: { list: [] }, t: (k) => k };
     vm.runInNewContext([/^const SF = \{[\s\S]*?\};.*$/m.exec(sfSrc)[0], /^const SF_SAVE_MS = .*$/m.exec(sfSrc)[0], /^const SF_RETRY_MS = .*$/m.exec(sfSrc)[0],
       /^const SFC = .*$/m.exec(sfSrc)[0], /^const SFC_KEYS = .*$/m.exec(sfSrc)[0], /^const SG_AGENT = .*$/m.exec(sfSrc)[0],
       cut(sfSrc, "function sfSave("), cut(sfSrc, "function sfFlush("), cut(sfSrc, "function sfForget("), cut(sfSrc, "const SF_LOCAL = {"),
