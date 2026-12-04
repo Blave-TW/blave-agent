@@ -3208,8 +3208,8 @@ function trStopAfterStartLead() {
   row.append(mark, trEl("span", "", t("tr.stopAfterStart")));
   return row;
 }
+// 模擬帳戶沒有交易所、也沒有你手動開的單:暫停框用模擬那組(不講「交易所上的停損單」;spec retention-p1 §6.1)
 function trAskStop(opener) {
-  // 模擬帳戶沒有交易所、也沒有你手動開的單:用模擬那組(不講「交易所上的停損單」;spec retention-p1 §6.1)
   const r = trReport() || {}, freeze = trHaltFreeze(r), choice = (trIsPaper() ? "tr.stopChoicePaper" : r.self_ledger === true ? "tr.stopChoiceSelf" : "tr.stopChoice") + (freeze ? "Freeze" : "");
   if (trStartPending(TR.pending)) trackFeature("trade_stop_start");
   confirmBox(trCloudBox({
