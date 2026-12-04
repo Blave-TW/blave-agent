@@ -64,6 +64,23 @@ function lockDecision(existing, isAlive) {
   if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return { error: `另一支 release.js 還在跑(pid ${pid},版 ${version},自 ${startedAt})` };
   return { take: true, stale: true };
 }
+/* 閘門的 Python 那一半(tests/check_shell_release_python_gate.js):tests/_run_all.py --release-gate,排除清單與理由寫在那支。
+   0.1.69 的 check_secret_code_graph.py 一路紅都沒被擋:閘門以前只跑外殼的 JS。回 { summary } 或 { error }(含紅的是哪幾支)。
+   直譯器 = PYTHON(同 tests/run_all.sh),沒設就 repo 的 .venv;import 不到 requests / pandas 就停,不退回系統 python(缺套件會假紅)。 */
+function pythonGate(repo, env) {
+  const py = env.PYTHON || path.join(repo, ".venv", "bin", "python");
+  const opts = { cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 };
+  try { execFileSync(py, ["-c", "import requests, pandas, numpy"], opts); } catch (e) {
+    return { error: `Python 閘門的直譯器 ${py} ${e.code === "ENOENT" ? "不存在" : "缺 requests / pandas / numpy"}:設 PYTHON=<裝好依賴的 venv>/bin/python,或在 repo 建 .venv` };
+  }
+  try {
+    const out = execFileSync(py, [path.join(repo, "tests", "_run_all.py"), "--release-gate"], opts);
+    return { summary: out.trim().split("\n").slice(-2).join("\n") };
+  } catch (e) {
+    const out = `${e.stdout || ""}${e.stderr || ""}`, red = (/^紅:(.*)$/m.exec(out) || [])[1];
+    return { error: `Python 測試沒過${red ? ",紅的是:" + red.trim() : e.signal ? "(被訊號結束:" + e.signal + ")" : ""}\n${out}` };
+  }
+}
 const LOCK = path.join(SHELL, "dist", ".release.lock");
 // EPERM = 程序存在但不是我們的(例如另一個使用者跑的),也算活著
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
@@ -202,6 +219,11 @@ async function main() {
     try { out = run(process.execPath, [path.join(REPO, "tests", t)], { stdio: "pipe", env: { ...process.env, BLAVE_TEST_WINDOW: "1", ELECTRON_ENABLE_STACK_DUMPING: "1" } }); } catch (e) { die(`${t} 沒過(${e.signal ? "被訊號結束:" + e.signal : "結束碼 " + e.status}):\n${e.stdout || ""}${e.stderr || ""}`); }
     if (/SKIP \(set BLAVE_TEST_WINDOW=1/.test(out)) die(`${t} 的 Electron 那段沒跑到:\n${out}`);
   }
+  console.log("  Python 測試(tests/check_*.py,全套約 15 分鐘)");
+  const pyEnv = { ...process.env }; for (const k of Object.keys(pyEnv)) if (/^AWS_|^APPLE_|^BLAVE_MAC_/.test(k)) delete pyEnv[k];   // 測試用不到簽章與發版憑證
+  const py = pythonGate(REPO, pyEnv);
+  if (py.error) die(py.error);
+  console.log(py.summary.replace(/^/gm, "  "));
 
   step(gate.bump ? "寫入版號、打包(簽章 + 公證,要幾分鐘)" : "打包(簽章 + 公證,要幾分鐘)");
   const before = { pkg: fs.readFileSync(pkgPath, "utf8"), lock: fs.readFileSync(lockPath, "utf8") };
@@ -262,4 +284,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch((e) => die(e && e.stack || String(e)));
-module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, DEFAULTS };
+module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, pythonGate, DEFAULTS };

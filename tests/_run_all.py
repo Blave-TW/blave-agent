@@ -49,14 +49,26 @@ SERIAL = {
     "check_shell_codex_login.js": "LOGIN_CHECK_MS 寫死 2 秒、假 CLI 是真 shell,機器忙就逾時(16 份並行可重現)",
 }
 
+# 發版閘門(--release-gate):shell/tools/release.js 打包前、runtime 發版前跑的那一組,只跑 check_*.py。
+# live_*(真帳號驗收)、redteam*(打真的模型)、live_testnet_scenarios.py(在測試網真下單)不叫 check_,本來就不在裡面;
+# check_live_testnet_guards.py 只驗那支腳本的護欄、不連網,留著。下面是 check_*.py 裡還要排除的,一支一個理由。
+# 加進閘門的測試不准下單、不准連真帳號:不確定就先列在這裡
+RELEASE_EXCLUDE = {
+    "check_codex_mcp_live.py": "要真的 Codex CLI(CODEX_BIN 或 BLAVE_HOME 裡裝好的那顆),發版機上整支 SKIP;動 codex_engine 時手動跑",
+}
+# 每支上限:最慢的 check_close_then_unbind.py 在 -P 4、load 8 量到 182 秒(2026-12-04),留一倍
+RELEASE_TIMEOUT = 360
+
 ELECTRON_SKIP = "SKIP (set BLAVE_TEST_WINDOW=1"
 SKIP_LINE = re.compile(r"\s*SKIP\b")
 running = {}
 stopping = threading.Event()
 
 
-def plan(words):
+def plan(words, gate=False):
     names = sorted(os.listdir(os.path.join(REPO, "tests")))
+    if gate:
+        return [n for n in names if n.startswith("check_") and n.endswith(".py") and n not in RELEASE_EXCLUDE]
     ordered = [n for ext in (".py", ".js") for n in names if n.startswith("check_") and n.endswith(ext)]
     return [n for n in ordered if not words or any(w in n for w in words)]
 
@@ -123,9 +135,11 @@ def run_one(name, index, root, env, jobs):
     return {"name": name, "state": state, "skips": skips, "note": note, "output": output}
 
 
-def report(r):
+def report(r, quiet=False):
     electron = sum(ELECTRON_SKIP in x for x in r["skips"])
     if r["state"] == "PASS":
+        if quiet:
+            return
         other = len(r["skips"]) - electron
         print(f"PASS {r['name']}" + (f"  (SKIP {other} 段)" if other else ""))
     elif r["state"] == "SKIP":
@@ -140,14 +154,21 @@ def report(r):
 def main():
     ap = argparse.ArgumentParser(prog="run_all.sh", add_help=True)
     ap.add_argument("-P", "--jobs", type=int, default=int(os.environ.get("BLAVE_TEST_JOBS") or 4))
+    ap.add_argument("--release-gate", action="store_true",
+                    help="發版閘門:check_*.py 去掉 RELEASE_EXCLUDE、每支上限 RELEASE_TIMEOUT 秒、整支 SKIP 也算不過、綠的不印")
     ap.add_argument("words", nargs="*", help="只跑檔名含任一片段的")
     a = ap.parse_args()
     if a.jobs < 1:
         ap.error("-P 至少 1")
+    if a.release_gate and a.words:
+        ap.error("--release-gate 跑整組,不接檔名片段")
+    global TIMEOUT
+    if a.release_gate:
+        TIMEOUT = RELEASE_TIMEOUT
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    tests = plan(a.words)
+    tests = plan(a.words, a.release_gate)
     if not tests:
         print("一支都沒排到:0 綠不算過")
         return 1
@@ -169,7 +190,7 @@ def main():
     def flush():
         nonlocal printed
         while printed < len(tests) and tests[printed] in results:
-            report(results[tests[printed]])
+            report(results[tests[printed]], a.release_gate)
             printed += 1
 
     try:
@@ -209,6 +230,9 @@ def main():
         print("沒有結果:" + " ".join(missing))
     if count["FAIL"]:
         print("紅:" + " ".join(n for n in tests if results[n]["state"] == "FAIL"))
+    if a.release_gate and count["SKIP"]:
+        print("發版閘門:整支 SKIP 等於沒驗到,不放行(補齊環境,或把它連同理由列進 RELEASE_EXCLUDE)")
+        return 1
     return 1 if count["FAIL"] or missing else 0
 
 
