@@ -1944,10 +1944,10 @@ msgid "tr.opt.wait"
 msgstr "Wait for new signals"
 
 msgid "tr.opt.waitDesc"
-msgstr "No orders now; it acts on the next signal."
+msgstr "No orders now. After that, reduce only until the signal flips."
 
 msgid "tr.opt.waitStranded"
-msgstr "Positions the strategies already want closed: {n}. With Wait for new signals they stay open until the signal changes again."
+msgstr "{n} positions are ones the strategies already want closed. With Wait for New Signals they stay open until the signal changes."
 
 # 「只調整 Blave 自己那一份」跟著帳本基準分三種說法(只給真錢):讀不到 / 還沒建(第一次對帳會收編同方向的部位)/ 已建。
 # 三句同一個開頭與句號(設計師定稿);意思由後端依對帳邏輯定
@@ -9931,7 +9931,7 @@ msgstr "“{name}”{more}: this exchange doesn’t list its symbol as a stock p
 
 # runtime _stale_backtest_refusal(STALE_BACKTEST):策略檔對不上最後一次成功回測出的版本(一次只點名一支,不帶 {more});同網頁 workspace_pf_rej_stale_backtest
 msgid "tr.staleBacktest.rejected"
-msgstr "“{name}” changed after its last backtest and needs a successful rerun to auto-trade. Ask the agent to rerun it, or uncheck it in Pick Strategies, then save."
+msgstr "“{name}” changed after its last backtest. Rerun it or uncheck it to save."
 
 # runtime _venue_symbol_refusal(VENUE_SYMBOL):綁的加密交易所沒有這支的下單標的,合約／現貨照原句分兩句。{venue} 是交易所品牌名(runtime 原句的那個),{symbol} 用 wf.listSep 接好(同網頁 workspace_pf_rej_venue_symbol／_spot)
 msgid "tr.venueSymbol.rejected"
@@ -13719,3 +13719,99 @@ msgstr "Needs the {src} key."
 
 msgid "sc.card.needKeys"
 msgstr "Needs the {a} and {b} keys."
+
+# 0.1.71 留存 P1 §1(spec retention-p1-2026-12-04):啟動框〔補齊部位〕等訊號時,組合裡有金額的策略最近一次執行是失敗(trStartFail)。{name} = 顯示名(超過 20 字截尾);後面接〔請 agent 查原因〕(tr.err.ask)
+msgid "tr.opt.catchFailed"
+msgstr "“{name}” hit an error, so there’s no signal yet."
+
+# 同上,兩支以上:{n} = 其餘幾支(同 tr.ov.evStratMany 的算法)
+msgid "tr.opt.catchFailedMany"
+msgstr "“{name}” and {n} more hit errors, so there’s no signal yet."
+
+# 同上,錯誤是沒有 Blave 資料權限(DataAccessError):後面接資料閘門那顆(dataGateAction("event"))
+msgid "tr.opt.catchNoData"
+msgstr "“{name}” has no Blave data access, so there’s no signal yet."
+
+# §2.1 部位表差額格數字下一行:快照列帶 wait_reduce(等新訊號、只減不加)
+msgid "tr.opt.waitMark"
+msgstr "Reduce only"
+
+# §2.1 同一格,舊 lib(gated、沒有 wait_reduce)
+msgid "tr.opt.waitMarkOld"
+msgstr "Waiting for a signal"
+
+# §2.1 差額格 tooltip(wait_reduce 那兩態):回答「要等到什麼時候」
+msgid "tr.opt.waitTip"
+msgstr "Waiting for a new signal. Adds resume when the signal flips."
+
+# §2.1 差額格 tooltip(舊 lib;= 改版前 tr.opt.waitDesc 那句)
+msgid "tr.opt.waitTipOld"
+msgstr "No orders now; it acts on the next signal."
+
+# §2.2 啟動框「等新訊號」說明,機器的 lib 不會放行減倉時(報告沒有 can_wait_reduce;= 改版前 tr.opt.waitDesc)
+msgid "tr.opt.waitDescOld"
+msgstr "No orders now; it acts on the next signal."
+
+# §3 回測數據分頁 meta 下一行(perf.js btVsLibPaint):{n} = 本機比策略庫多算的日曆天,{pct} = 那段的報酬(+／−、兩位小數)
+msgid "bt.vsLib"
+msgstr "Covers {n} more days after listing than the Library, {pct} over that stretch."
+
+# §3 同一行的 tooltip
+msgid "bt.vsLibTip"
+msgstr "The Library’s backtest stops at the listing date. Later results are under Since Listing."
+
+# §4 選擇策略的原因行(報告 stale_backtest,新勾的鎖住)
+msgid "tr.pick.stale"
+msgstr "Code changed after the backtest. Needs a rerun."
+
+# §4 同上,已在表裡(不鎖,可以取消勾選)
+msgid "tr.pick.staleKeep"
+msgstr "Code changed after the backtest. Rerun or uncheck it to save."
+
+# §4 列尾與存檔被擋那句後面的鈕:提示詞填進輸入框、不送出
+msgid "tr.pick.rerun"
+msgstr "Ask the agent to rerun"
+
+# §4 那顆鈕填進輸入框的提示詞({name} = 顯示名)
+msgid "tr.pick.rerunPrompt"
+msgstr "Rerun the backtest for “{name}” without changing the code."
+
+# §5 選單列狀態行尾:當日損益(同總覽 tr.ov.day 那個數;{v} = 帶號數字＋幣別)
+msgid "tm.stDayPnl"
+msgstr "Today’s PnL {v}"
+
+# §5 同一行:今天的成交筆數(2 筆以上)
+msgid "tm.stFills"
+msgstr "{n} fills"
+
+# §5 同一行:1 筆
+msgid "tm.stFill"
+msgstr "1 fill"
+
+# §6.1 模擬帳戶的暫停框(沒有交易所、也沒有手動開的單)
+msgid "tr.stopChoicePaper"
+msgstr "Exits, stops and take-profits keep running. “Pause and Close Positions” closes every paper position."
+
+# §6.1 同上,完全凍結(halt.freeze)
+msgid "tr.stopChoicePaperFreeze"
+msgstr "While paused, no orders go out, not even exits, stops or take-profits."
+
+# §6.1 同上,凍結時另起一行
+msgid "tr.stopChoicePaperFreeze2"
+msgstr "“Pause and Close Positions” closes every paper position."
+
+# §6.1 本機 P1 系統通知「重開後停住」,只連模擬帳戶時(不講交易所上的停損單)
+msgid "tm.evRestartStoppedNotePaper"
+msgstr "Nothing is managing your paper positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume."
+
+# §6.2 解除連接時暫停、現在已重新連接(報告裡有連好的交易所):過去式那組。解除暫停的鈕就在頁首,不寫動作
+msgid "tr.haltUnboundBack"
+msgstr "Paused when the account was disconnected; it’s connected again. No new positions; exits and stops still run."
+
+# §6.2 同上,完全凍結
+msgid "tr.haltUnboundBackFreeze"
+msgstr "Paused when the account was disconnected; it’s connected again. No orders go out, exits and stops included."
+
+# §6.2 同上,下單程式沒在跑
+msgid "tr.haltUnboundBackOff"
+msgstr "Paused when the account was disconnected; it’s connected again. The order program isn’t running, so no orders go out."
