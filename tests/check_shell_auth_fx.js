@@ -68,7 +68,8 @@ ok("每一處同一句:conn.expired(帳號頁、公開連結、分享)= 「登�
   const ctx = vm.createContext({ t: (k) => k, JSON, Object, Array, String, Number, Math, Date, isFinite, Set, Map, console, TR: { list: [] } });
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   const V = { paper: { credentials: true, pair: true, order: true, account: true } };
-  const base = (o) => Object.assign({ venues: V, config: { amounts: { a: 1 } }, states: {}, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, reconciler: { alive: true, heartbeat_at: 9 } }, o || {});
+  // 解除連接之後還沒連回來(報告沒有連好的交易所);連回來了的那組在下面(0.1.71 §6.2 過去式)
+  const base = (o) => Object.assign({ venues: {}, config: { amounts: { a: 1 } }, states: {}, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, reconciler: { alive: true, heartbeat_at: 9 } }, o || {});
   const why = (r) => vm.runInContext("trHaltReasonText(" + J(r) + ", null)", ctx);
   const off = why(base({ daemon: { reconciler: { running: false, wanted: false } }, reconciler: { alive: false, heartbeat_at: 9 } }));
   const never = why(base({ reconciler: { alive: false } })), died = why(base({ reconciler: { alive: true, heartbeat_at: 9 }, daemon: { reconciler: { running: false, wanted: true } } }));
@@ -77,6 +78,12 @@ ok("每一處同一句:conn.expired(帳號頁、公開連結、分享)= 「登�
   ok("0.1.27 完全凍結(halt.freeze):解除綁定、對帳器活著也講什麼單都不送(tr.haltUnboundFreeze);沒在跑照舊 haltUnboundOff",
     why(base({ halt: { halted: true, reason: "exchange unbound (paper)", source: "web", freeze: true, holds_all: true } })) === "tr.haltUnboundFreeze"
     && why(base({ halt: { halted: true, reason: "exchange unbound (paper)", source: "web", freeze: true, holds_all: true }, reconciler: { alive: false } })) === "tr.haltUnboundOff");
+  // 0.1.71 留存 P1 §6.2:解除連接時暫停、現在已經連回來(報告裡有連好的交易所)→ 過去式那組;三種對帳器狀態各一句
+  const FZ = { halted: true, reason: "exchange unbound (paper)", source: "web", freeze: true, holds_all: true };
+  ok("§6.2 連回來了:tr.haltUnboundBack／BackFreeze／BackOff;沒連回來照舊",
+    why(base({ venues: V })) === "tr.haltUnboundBack" && why(base({ venues: V, halt: FZ })) === "tr.haltUnboundBackFreeze" && why(base({ venues: V, reconciler: { alive: false } })) === "tr.haltUnboundBackOff"
+    && why(base({ venues: { paper: { credentials: true, pair: true, order: false, account: true } } })) === "tr.haltUnbound",
+    J([why(base({ venues: V })), why(base({ venues: V, halt: FZ })), why(base({ venues: V, reconciler: { alive: false } }))]));
   // replace-paper A 案:綁真實帳戶取代模擬時,機器寫的原因是 venue rebind(command_listener 擠掉舊的那一家),不能落到通用句
   { const rb = (o) => base(Object.assign({ halt: Object.assign({ halted: true, reason: "venue rebind (paper evicted)", source: "web" }, o && o.halt) }, o && o.rest));
     const cl = read(path.join(__dirname, "..", "runtime", "command_listener.py"));
@@ -88,7 +95,7 @@ ok("每一處同一句:conn.expired(帳號頁、公開連結、分享)= 「登�
       && S.includes('"tr.haltRebind": "換帳戶時自動暫停：不開新倉，平倉與停損停利照常執行。"') && S.includes('"tr.haltRebindOff": "換帳戶時自動暫停，下單程式也沒在跑：什麼單都不下。"'),
       J([why(rb()), why(rb({ halt: { freeze: true, holds_all: true } })), why(rb({ rest: { reconciler: { alive: false } } }))])); }
   // 稽核 r4 P2:沒有路由、帳本上又有部位 → 不是可按的「啟動下單」(按了會被 NEEDS_ROUTING 拒)
-  const zv = vm.runInContext("trZView('halted', " + J(base({ config: { amounts: { a: 1 }, exchanges: { a: "" } }, last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) + ")", ctx);
+  const zv = vm.runInContext("trZView('halted', " + J(base({ venues: V, config: { amounts: { a: 1 }, exchanges: { a: "" } }, last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) + ")", ctx);
   ok("沒有路由、帳本上有部位:啟動下單停用、原因講要先存(不是 tr.startOnBook)", zv.off === true && zv.reason === "tr.startOffNoAmt", J(zv)); }
 // 稽核 r4 P2:匯率快取期限——7 天以上確認框講日期;超過 30 天不用、套用停用並講原因
 { const mk = (ageDays) => { const ls = { getItem: () => JSON.stringify({ fx: { USD: 1, TWD: 32 }, base: "USD", at: Date.now() - ageDays * 86400000 }), setItem() {} };

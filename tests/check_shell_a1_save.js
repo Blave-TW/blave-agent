@@ -38,7 +38,7 @@ vm.runInContext(pure.replace(/^const /gm, "var ") + "\n" + consts + "var trTipSe
   "trListNames", "trDisplay", "trPickOff", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trTwNamesWant", "trTwName", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty",
   "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trTotalText",
   "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trLivePositions", "trBook", "poPartStates", "trTxfPrice", "trGateSide", "trTradesSym", "trSentBeforeOf", "trWith", "trIsPaper", "trCfPaperOnly",
-  "trCfBookBad", "trBlankNew", "trCfStates", "trCfHolds", "trMarks", "trCfQty", "trCfFlat", "trCfLongOnly", "trCfRows", "trCfTick", "trPvRequest", "trCtErrKey", "trManualPart", "trPosDetail", "trTwClosedKeys", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(n)).join("\n")
+  "trCfBookBad", "trBlankNew", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfFlat", "trCfLongOnly", "trCfRows", "trCfTick", "trPvRequest", "trCtErrKey", "trManualPart", "trPosDetail", "trTwClosedKeys", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(n)).join("\n")
   + "\n" + cutF("trCfField") + "\n" + ["poAdd"].map((n) => cutF(n, psrc)).join("\n"), ctx);
 
 // 台股時段照牆上時鐘會讓結果隨星期幾變:預設開盤,休市那組(F15)自己切 TW_OPEN = false
@@ -146,6 +146,17 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
   { bag({ edits: { btc: 600 } }); const f = open();
     ok("① 沒綁交易所也出框(推翻 10-13「沒連交易所不跳框」)", !f.direct && f.title === "tr.cf.title", J(f)); }
 
+  // ── 0.1.71 留存 P1 §4:存檔被 STALE_BACKTEST 擋下 → 記下是哪一支(儲存列那句後面接〔請 agent 重跑〕)、埋 save_stale;別的拒絕、下一次按儲存都清掉
+  { const rej = (err) => { const S = bag({ edits: { btc: 600 } }); S.api.tradeSend = async () => ({ ok: false, error: err }); return S; };
+    let S = rej("ValueError: STALE_BACKTEST: 「btc」的程式在最後一次回測之後改過,要先回測成功才能自動下單"); let f = open(); await f.box.onOk(); await tick();
+    ok("§4 存檔被 STALE_BACKTEST 擋:S.saveStale = 那支、記 save_stale、草稿金額不動", S.save === "failed" && S.saveStale === "btc" && feats.includes("save_stale") && S.edits.btc === 600, J({ s: S.saveStale, feats, e: S.edits }));
+    S.api.tradeSend = async () => ({ ok: false, error: "ValueError: TYPE_B: 「btc」是 Type B" }); f = open(); await f.box.onOk(); await tick();
+    ok("§4 再按一次、換成別的拒絕:saveStale 清掉", S.save === "failed" && S.saveStale === null, J(S.saveStale));
+    S = rej("ValueError: TYPE_B: 「btc」是 Type B"); f = open(); await f.box.onOk(); await tick();
+    ok("§4 別的拒絕:不記、不埋", S.saveStale == null && !feats.includes("save_stale"), J({ s: S.saveStale, feats }));
+    const pa = cutF("trAmountTable");
+    ok("§4 儲存列:失敗那句後面,saveStale 有值才接 trRerunAskBtn(save_stale_ask,不收任何框)",
+      /if \(TR\.save === "failed"\) \{ const tx = bar\.appendChild\(trEl\("span", "txt err", TR\.saveErr \|\| t\("tr\.cmdFailed"\)\)\);\n\s*if \(TR\.saveStale\) tx\.append\(LANG === "zh" \? "" : " ", trRerunAskBtn\(TR\.saveStale, false\)\); \}/.test(pa)); }
   // ── 空的新列不算加入(Wei 11-02,全流程報告):儲存時略過,不寫進 amounts、不寫 0;框裡不算進列與 N 支
   { const S = bag({ picked: ["btc", "tw", "n5"], edits: { btc: 600 } }); const f = open(); await f.box.onOk(); await tick();
     const am = sends.filter((x) => x.cmd === "amounts").pop();
@@ -401,6 +412,59 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       /^\.del-modal \.del-body \{ min-height: 0; overflow-y: auto; \}/m.test(css) && !/\.has-choices \.del-body/.test(css)
       && /max-height: calc\(100vh - var\(--space-48\)\);/.test(shell) && /overflow: hidden;/.test(shell) && /display: flex; flex-direction: column;/.test(shell)
       && ih > 0 && ih < ib && ib < iff && box.indexOf('id="del-cancel"') > iff); }
+  // S3b(spec wait-signal-allow-reduce §2、§2a、§2b;Wei 12-04):快照列帶 wait_reduce(新 lib)時,框照對帳器會做的列單——
+  //   閘中那支跟 resume 那時(wait_position × wait_amount)比:縮 ≥10% 或金額調低、曝險變小 → 往淨目標減(同方向而且更小才下);變大(訊號或金額)→ 不動;
+  //   方向變了 → 閘解開照一般列;帳本模式下沒被閘的鄰居自己減倉 → 只減那一段、不越過 0;帳戶讀數模式照擋
+  { const WR = (o) => Object.assign({ strategy: "btc", position: 1, amount: 500, contribution: 500, gated: true, wait_position: 1, wait_amount: 500 }, o || {});
+    const row = (cs, extra) => ({ BTCUSDT: Object.assign({ side: "long", size: 500, gated: true, wait_reduce: true, contributors: cs }, extra || {}) });
+    const run = (o) => { bag(Object.assign({ firing: true }, o, { rep: Object.assign({ last_reconcile: LR(o.target || row([WR()])) }, o.rep || {}) })); return open(); };
+    const GATED = "cf-note:tr.cf.gated " + J({ syms: "BTCUSDT" });
+    let f = run({ edits: { btc: 300 } });
+    ok("S3b 等新訊號中把金額 500 調低到 300:列賣 200 USDT(0.004 顆),不講「這一輪不會動」", J(side(f)) === J(["tr.cf.sellBTCUSDT0.004 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 1000 } });
+    ok("S3b 金額調高到 1,000:不列單、講這一輪不會動(加倉等新訊號)", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 500 }, states: { btc: { symbol: "BTCUSDT", position: 0.95 } } });
+    ok("S3b 訊號只縮 5%(不到 10%):不動", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ edits: { tw: 200000 }, states: { btc: { symbol: "BTCUSDT", position: 0.9 } } });
+    ok("S3b 訊號縮到 90%(剛好 10%,等號算)、金額照舊:往淨目標減(賣 50 → 0.001 顆)", side(f).includes("tr.cf.sellBTCUSDT0.001 tr.cf.unitCoins") && !f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 495 } });
+    ok("S3b 金額只調低一點(差額 5,低於下單門檻):不列單,照講這一輪不會動", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 300 }, target: row([WR()], { wait_reduce: undefined }) });
+    ok("S3b 列沒有 wait_reduce(同一檔另有訊號 NaN 等原因整檔擋著),貢獻列有記錄值也照擋", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+      bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 100, c2: 300 }, states: { c2: { symbol: "BTCUSDT", position: 1 } },
+        rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", amount: 200, contribution: 200, wait_amount: 200 })], { size: 700 })) } }); f = open();
+      ok("S3b 兩支都閘中:btc 調低、c2 調高(一縮一變大;淨目標 400 比帳上 500 小也一樣):不動", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
+    f = run({ edits: { btc: 600 }, states: { btc: { symbol: "BTCUSDT", position: 0.9 } } });
+    ok("S3b 訊號縮 10% 但金額調高到 600(曝險 540 > 500):算變大,不動", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 300 }, target: { BTCUSDT: { side: "long", size: 500, gated: true, contributors: [{ strategy: "btc", position: 1, amount: 500, contribution: 500, gated: true }] } } });
+    ok("S3b 舊 lib(列沒有 wait_reduce):照改版前,調低金額也不列單", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ edits: { btc: 300 }, target: row([WR({ wait_position: undefined })]) });
+    ok("S3b 新 lib 但缺記錄值:照擋", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = run({ states: { btc: { symbol: "BTCUSDT", position: 0 } } });
+    ok("S3b 訊號歸 0(方向變了,閘解開):照一般列平倉,賣 0.01 顆", J(side(f)) === J(["tr.cf.sellBTCUSDT0.01 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    // 兩支在同一檔:btc 被閘、c1 沒被閘(帳本模式:快照帶 ledger,帳上 = Blave 那份 700)
+    const C1 = { name: "c1", displayName: "C1", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+    const two = (cs) => row(cs, { size: 700 });
+    const book = (o, led) => Object.assign({ list: [C1], amounts: { c1: 200 }, states: Object.assign({ c1: { symbol: "BTCUSDT", position: 1 } }, o.states || {}),
+      rep: { self_ledger: led !== false, account: { read_at: now, venues: { binance: { ok: true, equity: 10000, currency: "USDT", positions: { BTCUSDT: { side: "long", size: 700, mark_price: 50000 } } } } } } }, o);
+    const LED = (t) => Object.assign(LR(t), { ledger: { BTCUSDT: { side: "long", size: 700 } } });
+    const runB = (o, led, t) => { const S = bag(Object.assign({ firing: true }, book(o, led))); S.st.report.last_reconcile = LED(t); return open(); };
+    const CS = [WR(), { strategy: "c1", position: 1, amount: 200, contribution: 200 }];
+    f = runB({ edits: { c1: 100 } }, true, two(CS));
+    ok("S3b §2b 帳本模式、btc 閘中沒動、鄰居 c1 自己從 200 減到 100:只賣那 100(0.002 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.002 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    f = runB({ edits: { c1: 100 } }, false, two(CS));
+    ok("S3b §2b 帳戶讀數模式(快照有 ledger 也一樣):鄰居減倉照擋(固定偏移會修到閘中那份)", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = runB({ edits: { c1: 1000 }, states: { c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
+    ok("S3b §2b 鄰居翻成空(貢獻 200 → −1,000):只減到 0(賣 700 → 0.014 顆),不翻向", J(side(f)) === J(["tr.cf.sellBTCUSDT0.014 tr.cf.unitCoins"]), J(f));
+    f = runB({ edits: { c1: 400 } }, true, two(CS));
+    ok("S3b §2b 鄰居加倉:擋", side(f).length === 0 && f.notes.includes(GATED), J(f));
+    f = runB({ edits: { c1: 100, btc: 1000 } }, true, two(CS));
+    ok("S3b §2b btc 調高金額(閘中那份照 resume 時的值算)不擋 c1 的減倉", J(side(f)) === J(["tr.cf.sellBTCUSDT0.002 tr.cf.unitCoins"]), J(f));
+    const S0 = bag(Object.assign({ firing: true }, book({ edits: { c1: 100 } }, true))); S0.st.report.last_reconcile = Object.assign(LED(two(CS)), { needs_baseline: "x" }); f = open();
+    ok("S3b §2b 帳本基準還沒寫(needs_baseline):照擋", side(f).length === 0, J(f));
+    f = runB({ edits: { c1: 350 }, states: { btc: { symbol: "BTCUSDT", position: 0.5 }, c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
+    ok("S3b btc 縮小但淨目標翻成空(越過 0):整列不動(lib _wait_reduces 要同方向而且更小)", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
   // S3:等新訊號(訊號閘)擋下的標的不列單;閘中那支自己移出,閘跟著走,照列
   { const gt = { BTCUSDT: { side: "long", size: 500, gated: true, contributors: [{ strategy: "btc", position: 1, amount: 500, contribution: 500, gated: true }] } };
     bag({ firing: true, edits: { btc: 1000 }, rep: { last_reconcile: LR(gt) } }); const f = open();
