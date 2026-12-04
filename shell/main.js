@@ -5223,6 +5223,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   ev_execution_fallback_market: "Switched to a market order", ev_execution_fallback_market_n: "The configured order style could not run; the fill price may differ.",
   ev_execution_stuck: "Execution is stuck", ev_execution_stuck_n: "Later orders for this symbol are waiting on it.",
   ev_machine_restart_stopped: "Machine restarted — trading paused", ev_machine_restart_stopped_n: "No orders are going out — nothing is managing your positions, and exits and stops won't run. Press Start Trading to resume.",
+  ev_machine_restart_stopped_paper_n: "Nothing is managing your paper positions; exits and stops won’t run. Press Start Trading in Auto Trading to resume.",
   ev_venue_stops_missing: "Bitget positions without a stop-loss", ev_venue_stops_missing_n: "After the account switch some positions have no stop-loss on Bitget. Trading continues; Blave won’t re-place them.",
   ev_data_gap_exposed: "No new bars, open position not managed", ev_data_gap_exposed_n: "The signal is stuck on the last bar, so the strategy won't adjust its open position. Check the position.",
   ev_venue_login_blocked: "President login stopped", ev_venue_login_blocked_n: "New orders and closes can't go out. Press Sign In Again on the auto-trading page.",
@@ -5254,6 +5255,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading"
   key_ipTitle: "", key_ipBody: "", key_rejTitle: "", key_rejSameIpBody: "", key_rejUnknownBody: "", key_permTitle: "", key_permBody: "",
   stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
   stLocalOnly: "", noAccount: "", runningZ: "",   // 選單列這台電腦那一行沒在下單也講(0.1.9):「這台電腦：還沒連接交易所」、沒設金額的那一態
+  stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
   moveTitle: "", moveBody: "", moveGo: "", moveNo: "",   // 搬到「應用程式」那一問(askMoveToApps):空的 = 還沒交字 = 不問
   moveAuthExists: "", moveAuthApps: "", gotIt: "",   // 搬移要授權時那個只有「知道了」的提示框;空的 = 不跳,只留 log
@@ -5831,10 +5833,39 @@ function moveKick() {
 /* 選單列 / Dock 的狀態行(設計 spec-desktop-tray-resident-0.1.9 §2)。這台電腦那一行永遠講,沒在下單也講(TT.localLine);
    沒有交易所名可填的那幾態(還沒連接交易所…)換不帶 {money} 的樣板。字還沒交 → null;那時只有確定在下單才退回英文那一句 */
 function trayLocalLine(live, st) {
-  const l = TT.localLine(st, lastVenue);
-  return (l && TT.statusLine(l.money ? tmLabels.stLocal : tmLabels.stLocalOnly, l, tmLabels)) || (live ? tmLabels.running : null);
+  const l = TT.localLine(st, lastVenue), base = l && TT.statusLine(l.money ? tmLabels.stLocal : tmLabels.stLocalOnly, l, tmLabels);
+  if (!base) return live ? tmLabels.running : null;
+  // 帶交易所名的那幾態才接當日損益與成交(TT.dayTail;spec retention-p1 §5)。沒連交易所、讀不到狀態(stLocalOnly)不接
+  return l.money ? base + TT.dayTail(trayDayLocal(st), tmLabels, Date.now()) : base;
 }
-const trayCloudLine = () => TT.statusLine(tmLabels.stCloud, TT.cloudLine(cloudSt()), tmLabels);
+function trayCloudLine() {
+  const st = cloudSt(), l = TT.cloudLine(st), base = TT.statusLine(tmLabels.stCloud, l, tmLabels);
+  return base && l ? base + TT.dayTail(trayDayCloud(st), tmLabels, Date.now()) : base;
+}
+/* 當日損益:跟總覽同一份計算。本機 = 下單宿主的 equity().today(讀權益檔,60 秒最多讀一次);
+   雲端 = 雲端 overview 的 today(api,5 分鐘最多問一次,在背景問、這一輪先用手上那份;換帳號 epoch 變了就作廢) */
+const TRAY_DAY_LOCAL_MS = 60000, TRAY_DAY_CLOUD_MS = 300000;
+let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false };
+function trayDayLocal(st) {
+  const now = Date.now();
+  if (now - trayDayL.at >= TRAY_DAY_LOCAL_MS) {
+    trayDayL.at = now;
+    try { const e = _tradeHost ? _tradeHost.equity({ days: 1 }) : null; trayDayL.v = e ? { today: e.today, ccy: e.currency } : null; } catch (_) { trayDayL.v = null; }
+  }
+  return Object.assign({ report: st && st.report }, trayDayL.v);
+}
+function trayDayCloud(st) {
+  const now = Date.now(), ep = st ? st.epoch : null;
+  if (trayDayC.epoch !== ep) trayDayC = { at: 0, v: null, epoch: ep, busy: false };
+  if (!trayDayC.busy && now - trayDayC.at >= TRAY_DAY_CLOUD_MS) {
+    const mine = trayDayC; mine.at = now; mine.busy = true;
+    cloudHost().overview(1, null).then((r) => { mine.v = r && r.code === "OK" && r.curve ? { today: r.curve.today, ccy: r.curve.currency } : null; })
+      .catch(() => { mine.v = null; }).finally(() => { mine.busy = false; });
+  }
+  return Object.assign({ report: st && st.report }, trayDayC.v);
+}
+// 選單列／Dock 選單被打開(spec retention-p1 §5 tray_open:有沒有人看選單列);每次重建的選單都要重掛
+function trayOpened() { tm().track("feature_used", { name: "tray_open" }); }
 // 「…」= 按了會先跳確認框(before-quit 那兩道:可能在下單、回合在跑);不會跳的時候用不帶「…」的那一句(同 app 選單;HIG)
 const trayQuitLabel = (maybe) => (maybe || anyTurn() ? tmLabels.quit : tmLabels.menuQuit || MENU_EN.menuQuit);
 // 一組一組排,組跟組之間一條分隔線:缺席的組連它上面那條一起不出(不會兩條疊在一起、不會以分隔線開頭或結尾)
@@ -5843,7 +5874,7 @@ const trayGroups = (groups) => groups.filter((g) => g.length).flatMap((g, i) => 
    狀態行 → 更新行(app 新版已暫存好:「重新啟動以完成更新」,不可點;雲端的更新不進選單列,v4 §4)→ 暫停(可能在下單時才出)→ 打開 / 結束。
    只放安全方向的動作:不給啟動下單;暫停只給這台電腦,雲端的暫停要用戶在雲端視角親手做 */
 function trayMenu(m) {
-  return Menu.buildFromTemplate(trayGroups([
+  const menu = Menu.buildFromTemplate(trayGroups([
     [m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false })),
     // 可以按(0.1.10):下單中會先問,字尾「…」;回合在跑停用、不帶「…」(選單列沒有 tooltip 講原因,同聊天那一格只停用)
     // 為了更新正在重開(收工中 / 安裝中):字換「重新啟動中…」、停用
@@ -5851,10 +5882,14 @@ function trayMenu(m) {
     m.pause ? [{ label: pauseLabel(), click: pauseFromMenu }] : [],
     [{ label: tmLabels.open, click: showMain }, { label: m.quit, click: () => app.quit() }],
   ]));
+  menu.on("menu-will-show", trayOpened);
+  return menu;
 }
 // Dock 選單 = 同一組狀態行 + 暫停(打開、結束 Dock 本來就有)。選單列圖示可能被系統藏掉(瀏海、macOS 26 的允許清單),Dock 是一定在的那條路(HIG)
 function trayDockMenu(m) {
-  return Menu.buildFromTemplate(trayGroups([[m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false })), m.pause ? [{ label: pauseLabel(), click: pauseFromMenu }] : []]));
+  const menu = Menu.buildFromTemplate(trayGroups([[m.local, m.cloud].filter(Boolean).map((label) => ({ label, enabled: false })), m.pause ? [{ label: pauseLabel(), click: pauseFromMenu }] : []]));
+  menu.on("menu-will-show", trayOpened);
+  return menu;
 }
 /* 選單列圖示常駐(0.1.9,Wei):app 開著就在,沒有開關。關視窗後留不留在背景照舊由 close 那一道決定,跟圖示無關。
    等畫面第一次交字才建(trayLabelsIn):中文用戶不會先看到英文退路的選單;可能在下單時不等(暫停的路優先) */
@@ -6103,6 +6138,8 @@ function p1Sync() {
       : sinopac && e.type === "venue_login_blocked" ? tmLabels["ev_venue_login_blocked_sinopac_n_" + String(e.payload.reason || "UNKNOWN")] || tmLabels.ev_venue_login_blocked_sinopac_n_UNKNOWN
       : mcr === "queued" ? (e.payload.until ? String(tmLabels.ev_manual_close_required_queued_n || "").replace("{at}", p1TwClock(e.payload.until))
         : tmLabels.ev_manual_close_required_queued_soon_n)
+      // 模擬帳戶重開停住:沒有交易所,不講「交易所上的停損單照常有效」(spec retention-p1 §6.1)
+      : e.type === "machine_restart_stopped" && tradePaperOnly() && tmLabels.ev_machine_restart_stopped_paper_n ? tmLabels.ev_machine_restart_stopped_paper_n
       : p1Fill(tmLabels["ev_" + e.type + (variant || protect) + "_n"] || tmLabels["ev_" + e.type + "_n"], e.payload, protect && venueName(e.payload.venue));
     const n = new Notification({ title: TT.notifTitle(tmLabels.notifPrefixLocal, title + (sym ? " · " + sym : "")), body: p1WithStrat(e.payload && (Array.isArray(e.payload.strategies) ? e.payload.strategies : typeof e.payload.strategy === "string" ? [e.payload.strategy] : null), note, p1StratLabel) });
     p1Alive.add(n); const drop = () => p1Alive.delete(n);
