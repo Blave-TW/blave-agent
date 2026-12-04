@@ -1,5 +1,6 @@
 // shell/tools/release.js 的 Python 閘門(pythonGate → tests/_run_all.py --release-gate):一支 Python 測試紅就不准發。
-// 用假的 repo(真的 _run_all.py 複本 + 假測試 + 假的 requests / pandas / numpy)跑真的 pythonGate,不碰真的 tests/。
+// 用假的 repo(git repo:真的 _run_all.py 複本 + 假測試 + 假的 requests / pandas / numpy)跑真的 pythonGate,不碰真的 tests/。
+// 閘門跑在 HEAD 的 clone 上:repo 根的 .env、沒 commit 的檔都不在;環境只留白名單、BLAVE_HOME 指到暫存。
 // 跑法:node tests/check_shell_release_python_gate.js(要有 python3;不起 Electron)
 const fs = require("fs"), os = require("os"), path = require("path"), cp = require("child_process");
 const { pythonGate } = require("../shell/tools/release.js");
@@ -7,12 +8,18 @@ let red = 0; const t = (n, ok, why) => { console.log((ok ? "PASS  " : "FAIL  ") 
 
 const PY = cp.execFileSync("python3", ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).trim();
 const roots = [];
-const fakeRepo = (tests, mods = { requests: "", pandas: "", numpy: "" }) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pygate-")); roots.push(root);
-  fs.mkdirSync(path.join(root, "tests"));
-  fs.copyFileSync(path.join(__dirname, "_run_all.py"), path.join(root, "tests", "_run_all.py"));
-  for (const [n, src] of Object.entries(tests)) fs.writeFileSync(path.join(root, "tests", n), src);
-  for (const [m, src] of Object.entries(mods)) fs.writeFileSync(path.join(root, m + ".py"), src);
+const MODS = { requests: "", pandas: "", numpy: "" };
+// tests = {檔名: 內容};patch = 對 _run_all.py 複本做的字串替換(例:把上限改成 1 秒);extra = commit 之後才放、不進 git 的檔
+const fakeRepo = (tests, { patch = [], extra = {} } = {}) => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pygate-"))), root = path.join(base, "agent"); roots.push(base);
+  fs.mkdirSync(path.join(root, "tests"), { recursive: true });
+  let runner = fs.readFileSync(path.join(__dirname, "_run_all.py"), "utf8");
+  for (const [a, b] of patch) { if (!runner.includes(a)) throw new Error("patch 對不到:" + a); runner = runner.replace(a, b); }
+  fs.writeFileSync(path.join(root, "tests", "_run_all.py"), runner);
+  for (const [n, src] of Object.entries({ ...tests, ...Object.fromEntries(Object.entries(MODS).map(([m, v]) => [m + ".py", v])) })) fs.writeFileSync(path.join(root, "tests", n), src);
+  const git = (...a) => cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: root, stdio: "pipe" });
+  git("init", "-q"); git("add", "-A"); git("commit", "-q", "--no-verify", "-m", "fixture");
+  for (const [n, src] of Object.entries(extra)) fs.writeFileSync(path.join(root, n), src);
   return root;
 };
 const env = { ...process.env, PYTHON: PY };
@@ -36,8 +43,38 @@ try {
   r = pythonGate(fakeRepo({ "check_a.py": GREEN, "check_s.py": 'print("SKIP  api 不在旁邊")' }), env);
   t("整支 SKIP = 沒驗到 → 不放行", !!r.error && /整支 SKIP/.test(r.error), JSON.stringify(r));
 
-  r = pythonGate(fakeRepo({ "check_a.py": GREEN }, { requests: 'raise ImportError("no requests here")', pandas: "", numpy: "" }), env);
-  t("直譯器 import 不到 requests → 不放行,也不退回別的 python", !!r.error && /缺 requests/.test(r.error), JSON.stringify(r));
+  r = pythonGate(fakeRepo({ "check_a.py": GREEN }, { patch: [['RELEASE_DEPS = ("requests",', 'RELEASE_DEPS = ("blave_no_such_module_q",']] }), env);
+  t("直譯器 import 不到依賴 → 不放行,也不退回別的 python(檢查在 _run_all.py,run_all.sh --release-gate 一樣擋)", !!r.error && /缺 blave_no_such_module_q/.test(r.error), JSON.stringify(r));
+
+  r = pythonGate(fakeRepo({ "check_a.py": GREEN, "check_hang.py": "import time; time.sleep(30)" }, { patch: [["RELEASE_TIMEOUT = 600", "RELEASE_TIMEOUT = 1"]] }), env);
+  t("逾時 → 不放行,點名那支", !!r.error && /check_hang\.py/.test(r.error) && /逾時 1 秒/.test(r.error), JSON.stringify(r));
+
+  // repo 根有 .env(主目錄就有一份):clone 上沒有,測試讀不到
+  const ENV_PROBE = 'import os, sys\nroot = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))\n'
+    + 'sys.exit("FAIL .env 讀得到" if os.path.exists(os.path.join(root, ".env")) else 0)';
+  { const repo = fakeRepo({ "check_env.py": ENV_PROBE, "../.gitignore": ".env\n" }, { extra: { ".env": "blave_api_key=CANARY\n" } });
+    const clones = () => new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("blave-gate-")));
+    const before = clones();
+    r = pythonGate(repo, env);
+    t("repo 根的 .env 不會被測試看到(閘門跑在 HEAD 的 clone 上)", !r.error, JSON.stringify(r));
+    t("跑完 clone 收掉,repo 的 .env 原封不動", fs.readFileSync(path.join(repo, ".env"), "utf8") === "blave_api_key=CANARY\n" && [...clones()].every((n) => before.has(n))); }
+
+  const ENV_LEAK = 'import os, sys\nbad = [k for k in os.environ if k in ("AWS_ACCESS_KEY_ID", "CSC_LINK", "GH_TOKEN", "BLAVE_S3_SECRET", "ANTHROPIC_API_KEY", "SOME_SECRET")]\n'
+    + 'home = os.environ.get("BLAVE_HOME", "")\n'
+    + 'sys.exit(f"FAIL 帶進來了 {bad} home={home} api={os.environ.get(\'BLAVE_API_DIR\')}" if bad or home == "/tmp/real-home" or not os.environ.get("BLAVE_API_DIR", "").endswith("api") else 0)';
+  r = pythonGate(fakeRepo({ "check_leak.py": ENV_LEAK }), { ...env, AWS_ACCESS_KEY_ID: "x", CSC_LINK: "x", GH_TOKEN: "x", BLAVE_S3_SECRET: "x", ANTHROPIC_API_KEY: "x", SOME_SECRET: "x", BLAVE_HOME: "/tmp/real-home" });
+  t("環境只留白名單:憑證、token 不帶;BLAVE_HOME 一律換成暫存;BLAVE_API_DIR 沒設就指 repo 旁邊的 api", !r.error, JSON.stringify(r));
+
+  { const repo = fakeRepo({ "check_dirty.py": "" });
+    fs.writeFileSync(path.join(repo, "tests", "check_dirty.py"), `open(${JSON.stringify(path.join(repo, "tests", "check_dirty.py"))}, "a").write("# x\\n")`);
+    cp.execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--no-verify", "-am", "dirty"], { cwd: repo });
+    r = pythonGate(repo, env);
+    t("跑完 repo 的工作樹不乾淨(要打包的檔被改了)→ 不放行", !!r.error && /工作樹/.test(r.error), JSON.stringify(r)); }
+
+  r = pythonGate(fakeRepo({ "check_long.py": 'import sys\nprint("FAIL  TC-40: matrix says paper")\nfor i in range(300): print("  pass", i)\nsys.exit(1)' }), env);
+  t("紅的那支:尾巴之前的 FAIL 行也帶出來", !!r.error && /FAIL  TC-40/.test(r.error), (r.error || "").slice(0, 300));
+  r = pythonGate(fakeRepo({ "check_part.py": 'print("PASS  x"); print("SKIP  no python3.10")' }), env);
+  t("綠的但有段落 SKIP:放行,點名那支與原因", !r.error && /check_part\.py  段落 SKIP:no python3\.10/.test(r.summary || ""), JSON.stringify(r));
   r = pythonGate(fakeRepo({ "check_a.py": GREEN }), { ...env, PYTHON: path.join(os.tmpdir(), "no-such-python-" + process.pid) });
   t("PYTHON 指到不存在的檔 → 不放行", !!r.error && /不存在/.test(r.error), JSON.stringify(r));
   { const root = fakeRepo({ "check_a.py": GREEN }), e = { ...env }; delete e.PYTHON;
@@ -50,13 +87,13 @@ try {
   t("真的清單:排除的每一支都存在、都寫了理由", Object.entries(real.ex).every(([n, why]) => fs.existsSync(path.join(__dirname, n)) && why.length > 10), JSON.stringify(real.ex));
   t("真的清單:只有 check_*.py,沒有 live_* / redteam* / 測試網腳本,排除的不在裡面", real.plan.length > 300 && real.plan.every((n) => /^check_.*\.py$/.test(n))
     && !real.plan.some((n) => n in real.ex), real.plan.length);
-  t("每支逾時上限比最慢那支(182 秒)高", real.timeout >= 182 * 1.5, real.timeout);
+  t("每支逾時上限比最慢那支(check_first_signal_fuzz 單跑 275 秒)高", real.timeout >= 275 * 2, real.timeout);
 
   const src = fs.readFileSync(path.join(__dirname, "..", "shell", "tools", "release.js"), "utf8"), body = src.slice(src.indexOf("async function main()"));
   const at = (s) => body.indexOf(s);
-  t("接線:閘門步驟裡跑 pythonGate,錯就 die;在打包之前", at("const py = pythonGate(REPO, pyEnv);") > at('step("閘門測試")') && at("if (py.error) die(py.error);") > at("const py = pythonGate(")
+  t("接線:閘門步驟裡跑 pythonGate,錯就 die;在打包之前", at("const py = pythonGate(REPO, process.env);") > at('step("閘門測試")') && at("if (py.error) die(py.error);") > at("const py = pythonGate(")
     && at("if (py.error) die(py.error);") < at('npm", ["run", "release"]'));
-  t("接線:給測試的環境拿掉 AWS / Apple 簽章 / BLAVE_MAC_ 憑證", /if \(\/\^AWS_\|\^APPLE_\|\^BLAVE_MAC_\/\.test\(k\)\) delete pyEnv\[k\]/.test(body));
+  t("接線:release.js 不自己組測試環境,交給 pythonGate 的白名單", /const py = pythonGate\(REPO, process\.env\);/.test(body));
 } finally {
   for (const r of roots) fs.rmSync(r, { recursive: true, force: true });
 }

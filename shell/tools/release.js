@@ -64,22 +64,34 @@ function lockDecision(existing, isAlive) {
   if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) return { error: `另一支 release.js 還在跑(pid ${pid},版 ${version},自 ${startedAt})` };
   return { take: true, stale: true };
 }
-/* 閘門的 Python 那一半(tests/check_shell_release_python_gate.js):tests/_run_all.py --release-gate,排除清單與理由寫在那支。
-   0.1.69 的 check_secret_code_graph.py 一路紅都沒被擋:閘門以前只跑外殼的 JS。回 { summary } 或 { error }(含紅的是哪幾支)。
-   直譯器 = PYTHON(同 tests/run_all.sh),沒設就 repo 的 .venv;import 不到 requests / pandas 就停,不退回系統 python(缺套件會假紅)。 */
+/* 閘門的 Python 那一半(tests/check_shell_release_python_gate.js):tests/_run_all.py --release-gate,排除清單、環境白名單、
+   依賴檢查都寫在那支。0.1.69 的 check_secret_code_graph.py 一路紅都沒被擋:閘門以前只跑外殼的 JS。
+   跑在 HEAD 的 git clone --shared 暫存複本上:主目錄的 .env 有真金鑰(稽核量到 4 支測試會拿它打正式站)、clone 沒有,
+   git 歷史還在;兄弟目錄改用 BLAVE_API_DIR / BLAVE_WEB_DIR / BLAVE_SPECS_DIR 指回 repo 旁邊(有設就照用)。
+   直譯器 = PYTHON(同 tests/run_all.sh),沒設就 repo 的 .venv。跑完 repo 的工作樹要還是乾淨的(打包讀的是工作樹)。
+   回 { summary } 或 { error }(含紅的是哪幾支)。 */
 function pythonGate(repo, env) {
   const py = env.PYTHON || path.join(repo, ".venv", "bin", "python");
-  const opts = { cwd: repo, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 };
-  try { execFileSync(py, ["-c", "import requests, pandas, numpy"], opts); } catch (e) {
-    return { error: `Python 閘門的直譯器 ${py} ${e.code === "ENOENT" ? "不存在" : "缺 requests / pandas / numpy"}:設 PYTHON=<裝好依賴的 venv>/bin/python,或在 repo 建 .venv` };
-  }
+  if (!fs.existsSync(py)) return { error: `Python 閘門的直譯器 ${py} 不存在:設 PYTHON=<裝好依賴的 venv>/bin/python,或在 repo 建 .venv` };
+  const git = (args, cwd = repo) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const up = path.dirname(path.resolve(repo)), dirs = { BLAVE_API_DIR: path.join(up, "api"), BLAVE_WEB_DIR: path.join(up, "web"), BLAVE_SPECS_DIR: path.join(up, ".claude", "output", "specs") };
+  const childEnv = { ...env }; for (const [k, v] of Object.entries(dirs)) if (!childEnv[k]) childEnv[k] = v;
+  const clone = fs.mkdtempSync(path.join(os.tmpdir(), "blave-gate-"));
   try {
-    const out = execFileSync(py, [path.join(repo, "tests", "_run_all.py"), "--release-gate"], opts);
-    return { summary: out.trim().split("\n").slice(-2).join("\n") };
-  } catch (e) {
-    const out = `${e.stdout || ""}${e.stderr || ""}`, red = (/^紅:(.*)$/m.exec(out) || [])[1];
-    return { error: `Python 測試沒過${red ? ",紅的是:" + red.trim() : e.signal ? "(被訊號結束:" + e.signal + ")" : ""}\n${out}` };
-  }
+    git(["clone", "-q", "--shared", "--no-checkout", repo, clone], os.tmpdir());
+    git(["checkout", "-q", "--detach", git(["rev-parse", "HEAD"]).trim()], clone);
+    let res;
+    try {
+      const out = execFileSync(py, [path.join(clone, "tests", "_run_all.py"), "--release-gate"], { cwd: clone, env: childEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 << 20 });
+      res = { summary: out.trim() };
+    } catch (e) {
+      const out = `${e.stdout || ""}${e.stderr || ""}`, red = (/^紅:(.*)$/m.exec(out) || [])[1];
+      res = { error: `Python 測試沒過${red ? ",紅的是:" + red.trim() : e.signal ? "(被訊號結束:" + e.signal + ")" : ""}\n${out}` };
+    }
+    const dirty = git(["status", "--porcelain"]).trim();
+    if (dirty) return { error: `Python 閘門跑完,repo 的工作樹不乾淨了(打包讀的是工作樹):\n${dirty}` };
+    return res;
+  } finally { fs.rmSync(clone, { recursive: true, force: true }); }
 }
 const LOCK = path.join(SHELL, "dist", ".release.lock");
 // EPERM = 程序存在但不是我們的(例如另一個使用者跑的),也算活著
@@ -219,9 +231,8 @@ async function main() {
     try { out = run(process.execPath, [path.join(REPO, "tests", t)], { stdio: "pipe", env: { ...process.env, BLAVE_TEST_WINDOW: "1", ELECTRON_ENABLE_STACK_DUMPING: "1" } }); } catch (e) { die(`${t} 沒過(${e.signal ? "被訊號結束:" + e.signal : "結束碼 " + e.status}):\n${e.stdout || ""}${e.stderr || ""}`); }
     if (/SKIP \(set BLAVE_TEST_WINDOW=1/.test(out)) die(`${t} 的 Electron 那段沒跑到:\n${out}`);
   }
-  console.log("  Python 測試(tests/check_*.py,全套約 15 分鐘)");
-  const pyEnv = { ...process.env }; for (const k of Object.keys(pyEnv)) if (/^AWS_|^APPLE_|^BLAVE_MAC_/.test(k)) delete pyEnv[k];   // 測試用不到簽章與發版憑證
-  const py = pythonGate(REPO, pyEnv);
+  console.log("  Python 測試(tests/check_*.py,在 HEAD 的暫存 clone 上跑,全套約 15 分鐘)");
+  const py = pythonGate(REPO, process.env);   // 給測試的環境由 _run_all.py 的白名單決定
   if (py.error) die(py.error);
   console.log(py.summary.replace(/^/gm, "  "));
 
