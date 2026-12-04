@@ -80,7 +80,7 @@ function perfPaint(B) {
   const side = pfSide(B), host = $("rp-bt"), meta = host ? host.querySelector(".bt-meta") : null;
   if (host) host.querySelectorAll(".upd-box, .upd-fail").forEach((x) => x.remove());
   perfXtSync(B);
-  if (!meta || !perfShown(side, B)) { PFL[side] = null; perfPollEnsure(side, B); return; }
+  if (!meta || !perfShown(side, B)) { PFL[side] = null; perfPollEnsure(side, B); if (meta) btVsLibPaint(B, side, meta); return; }
   const now = Date.now(), st = perfState(side, B, now), last = PFL[side];
   // 完成:上一次畫的是更新中、這次不是而且時間前進 → 數字已原地換(renderBacktest 重畫過),視覺不出字、讀屏唸一句
   if (last && last.name === B.name && last.kind === "running" && st.kind !== "running" && st.at > last.at && typeof srSay === "function") srSay(t("perf.doneSr"));
@@ -101,7 +101,47 @@ function perfPaint(B) {
   }
   meta.appendChild(perfBox(upd));
   if (st.kind === "failed") meta.parentNode.insertBefore(perfFailLine(side, st, "perf.fail"), meta.nextSibling);
+  else btVsLibPaint(B, side, meta);   // 同一格:失敗行優先,這句讓位
   perfPollEnsure(side, B);
+}
+/* 安裝後的回測跟策略庫差在哪(spec retention-p1-2026-12-04 §3;稽核 H2):策略庫的回測停在上架那天(equity_to 凍結),本機重跑多算了上架後那段。
+   d = B.data(stats / sourceId / versions / name),lib = 策略庫清單那一支(main.js libSanitize 的形狀),stale = 這一邊報告的 stale_backtest(舊 runtime 沒有 = null)。
+   全部成立才回 { n, pct }:策略庫裝的(sourceId 對得到清單那一支)、兩邊起點相同、本機終點比策略庫晚至少 1 天、
+   目前還是 v1 而且沒有回測後改過程式碼(改過就是另一支策略)、交易成本兩邊都讀得到而且相同。n = 日曆天;pct = 本機權益曲線最後一點 ÷ 策略庫 equity_to 那天(沒有那天就那天之前最後一點)− 1,百分比 */
+function btVsLib(d, lib, stale) {
+  const day = (x) => (typeof x === "string" && /^\d{4}-\d{2}-\d{2}/.test(x) ? x.slice(0, 10) : null);
+  const s = d && d.stats, r = lib && lib.report, v = d && d.versions;
+  if (!s || !r || !Number.isInteger(d.sourceId) || lib.id !== d.sourceId || !Array.isArray(stale) || stale.indexOf(d.name) >= 0) return null;
+  if (!v || v.current !== 1) return null;
+  const from = day(r.equity_from), to = day(r.equity_to), dates = Array.isArray(s.daily_dates) ? s.daily_dates : [], rets = Array.isArray(s.daily_returns) ? s.daily_returns : [];
+  if (!from || !to || day(s.start) !== from || !dates.length) return null;
+  const fee = typeof s["fee [%]"] === "number" ? s["fee [%]"] : typeof s.fee === "number" ? s.fee * 100 : null, lf = r.gates && r.gates.fee && typeof r.gates.fee.rate === "number" ? r.gates.fee.rate * 100 : null;
+  if (fee == null || lf == null || !isFinite(fee) || !isFinite(lf) || Math.abs(fee - lf) > 1e-9) return null;
+  let cum = 1, at = null, end = null;
+  for (let i = 0; i < Math.min(dates.length, rets.length); i++) {
+    const r0 = rets[i]; cum *= 1 + (typeof r0 === "number" && Math.abs(r0) <= 1 ? r0 : 0);   // 同回測圖 sanitizeDailyReturn:超過 ±100% 的一天當 0
+    const x = day(dates[i]); if (!x) continue;
+    if (x <= to) at = cum;
+    end = { x, cum };
+  }
+  const n = end ? Math.round((Date.parse(end.x) - Date.parse(to)) / 86400000) : 0;
+  if (n < 1 || at == null || !(at > 0)) return null;
+  return { n, pct: (end.cum / at - 1) * 100 };
+}
+// 百分比照 copy › Numbers:兩位小數、正 +、負 U+2212;取整後是 0 不帶號
+function btVsLibPct(p) { const a = Math.abs(p).toFixed(2); return (a === "0.00" ? "" : p > 0 ? "+" : "\u2212") + a + "%"; }
+// meta 列下一行(同失敗行那一格,樣式 .upd-fail.is-calm,不掛記號:這不是錯誤);整句是 tooltip 鈕(同 meta 列「交易成本」的虛線底),tooltip 講策略庫的回測停在上架那天
+function btVsLibPaint(B, side, meta) {
+  if (typeof VS !== "undefined" && VS[side] && VS[side].name === B.name && VS[side].open !== null) return;
+  if (typeof verPendingOf === "function" && verPendingOf(side, B)) return;
+  const libs = typeof LIB !== "undefined" && LIB.data && Array.isArray(LIB.data.strategies) ? LIB.data.strategies : [];
+  const d = B && B.data, rep = typeof TR_BAGS !== "undefined" && TR_BAGS[side] && TR_BAGS[side].st ? TR_BAGS[side].st.report : null;
+  const v = d ? btVsLib(Object.assign({ name: B.name }, d), libs.find((x) => x && x.id === d.sourceId) || null, rep ? rep.stale_backtest : null) : null;
+  if (!v) return;
+  const line = pfEl("p", "upd-fail is-calm bt-vs-lib");
+  line.appendChild(trTipLabel("bt-vs-lib-t", t("bt.vsLib", { n: String(v.n), pct: btVsLibPct(v.pct) }), t("bt.vsLibTip")));
+  meta.parentNode.insertBefore(line, meta.nextSibling);
+  trackFeature("bt_vs_lib");
 }
 /* .upd 的外框:三態與「N 天前」的有無寬度都不同,meta 列折行的位置會跟著變,按下去下面的內容就跳一行。
    藏起來的兩份(最寬的閒置那組、更新中)把寬度撐成定值,哪一態都折在同一處 */
