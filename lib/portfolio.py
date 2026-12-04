@@ -2945,11 +2945,12 @@ def _report_ledger_adoption():
 # ── signal gate (啟動,等新訊號才進場 — resume_wait) ─────────────────────────
 # state/signal_gate.json = {strategy: position_value_recorded_at_resume}.
 # Written by the runtime's resume_wait command right before it clears HALT.
-# While a funded strategy's CURRENT state.json position equals its recorded
-# value, that strategy has "no new signal yet": its symbol is excluded from
-# reconciling entirely — no catch-up entry, and no close-on-removal against
-# whatever the ledger/book already holds. The moment the position value
-# differs, the gate lifts PERMANENTLY (removed from the file) and the strategy
+# While a funded strategy's CURRENT state.json position keeps its recorded
+# direction, that strategy has "no new signal yet": its symbol is excluded from
+# reconciling — no catch-up entry, and no close-on-removal against whatever the
+# ledger/book already holds — except a reduce once its signal shrank (Wei
+# 2026-12-04, reconcile's reduce_ok). The moment the direction changes (0
+# included), the gate lifts PERMANENTLY (removed from the file) and the strategy
 # trades normally from then on. MultiCharts-style: the start button never
 # places orders; only a signal change does.
 _SIGNAL_GATE_PATH = 'state/signal_gate.json'
@@ -4201,6 +4202,8 @@ def aggregate_portfolio():
                      {'strategy': name, 'position': w, 'amount': amount,
                       'contribution': round(amount * w, 4), 'portfolio': True,
                       **({'gated': True} if gated else {})}, gated)
+                if gated:
+                    totals[key]['hold'] = True
             continue
 
         symbol     = state.get('symbol')
@@ -4221,7 +4224,8 @@ def aggregate_portfolio():
         # since the user started with 「等新訊號才進場」 — mark it; the moment
         # the value differs the gate lifts PERMANENTLY. Checked only for
         # funded strategies (the ones that could trade at all).
-        gated = False
+        gated = hold = False
+        resized = 0
         if not math.isfinite(position):
             # A Type B state.json can carry NaN / Infinity (json round-trips
             # them). Held like a gated symbol: no order either way on this key,
@@ -4229,14 +4233,14 @@ def aggregate_portfolio():
             # the position, left in it would raise for the whole machine.
             logging.warning(f"[portfolio] {name}: position {position} is not a number — "
                             f"{symbol} held as is, no orders until the strategy writes a valid one")
-            position, gated = 0.0, True
+            position, gated, hold = 0.0, True, True
         elif name in gate:
             # "new signal" = the DIRECTION changed (enter, exit, or flip —
             # sign including zero), not any value change: a vol-scaled
             # strategy re-computing 0.5→0.52 same-direction is a sizing
-            # adjustment, not a new trading decision, and must not lift the
-            # wait (audit #6, Wei 2026-08-20). For ±1/0 strategies this is
-            # identical to exact-value comparison.
+            # adjustment and must not lift the wait (audit #6, Wei 2026-08-20).
+            # A same-direction SHRINK may still reduce what is held (Wei
+            # 2026-12-04): `resized` tells reconcile, the gate stays.
             def _sign(x):
                 return 1 if x > 0 else (-1 if x < 0 else 0)
             if _sign(position) != _sign(gate[name]):
@@ -4245,6 +4249,7 @@ def aggregate_portfolio():
                 lifted.add(name)
             else:
                 gated = True
+                resized = (abs(position) > abs(gate[name])) - (abs(position) < abs(gate[name]))
 
         contribution = amount * position
         if contribution < 0 and exchange == 'paper' and _tw_stock(symbol):
@@ -4267,12 +4272,15 @@ def aggregate_portfolio():
         # gating, trading the un-gated part would immediately "correct" the
         # gated strategy's absent contribution, defeating the wait
         totals[key]['gated'] = totals[key]['gated'] or gated
+        totals[key]['hold'] = totals[key].get('hold', False) or hold
+        if resized:
+            totals[key]['resized'] = totals[key].get('resized', set()) | {resized}
         totals[key]['contributors'].append({
             'strategy':          name,
             'position':          position,
             'amount':            amount,
             'contribution': round(contribution, 4),
-            # only when set: a gated key places no order, so orders.jsonl rows never carry it
+            # only when set; a gated key places no order but a wait_shrunk reduce, so orders.jsonl rows rarely carry it
             **({'gated': True} if gated else {}),
         })
 
@@ -4303,6 +4311,12 @@ def aggregate_portfolio():
             'contributors': data['contributors'],
             'gated':        data['gated'],
         }
+        if data['gated'] and not data.get('hold'):
+            # held by signal gates alone: adds wait, a reduce goes out (reconcile
+            # checks it against the book) once a gated signal shrank and none grew
+            result[key]['wait_reduce'] = True
+            if data.get('resized') == {-1}:
+                result[key]['wait_shrunk'] = True
     stale = {}
     for name in {c['strategy'] for row in result.values() for c in row['contributors']}:
         try:
@@ -4365,6 +4379,8 @@ def aggregate_portfolio():
             row = result[key] = {'side': None, 'size': 0.0, 'exchange': '', 'asset_spec': asset_specs.get(name),
                                  'market': split_key(key)[1], 'contributors': [], 'gated': True}
         row['gated'] = True
+        row.pop('wait_reduce', None)
+        row.pop('wait_shrunk', None)
         row['unrouted'] = sorted(set(row.get('unrouted') or []) | {name})
         held_unrouted.setdefault(name, []).append(key)
     for name, keys in held_unrouted.items():
@@ -4393,6 +4409,8 @@ def aggregate_portfolio():
                 # gate on the key keeps it held as is
                 row['gated'] = row['first_signal_hold'] = True
             row['awaiting'] = dict(row.get('awaiting') or {}, **{name: round(until)})
+            row.pop('wait_reduce', None)
+            row.pop('wait_shrunk', None)
         logging.info(f"[portfolio] {name}: no first signal yet — what it replaces on {keys} is "
                      f"held (at most {round(until - time.time())}s more)")
     if lifted:
@@ -4887,6 +4905,11 @@ def _signed_target_row(row, signed):
     return row
 
 
+def _wait_reduces(target_row, book_row):
+    t, a = _signed_size(target_row), _signed_size(book_row)
+    return t * a > 0 and abs(t) < abs(a)
+
+
 def _order_phase(order, book):
     """0 = shrinks a held position only, 1 = a flip (close leg first), 2 = adds."""
     a = _signed_row(book.get(order['symbol']))
@@ -5081,6 +5104,14 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # a 0.1.53 close-all deferred to the TW open: dropped, never sent (judged on the unfiltered book)
     _drop_tw_deferred(diff_actual_full, halted_at_start, book_known=not (own_only and ledger is None))
     gated_symbols = {k for k, v in target.items() if v.get('gated')}
+    # Wei 2026-12-04: a shrunk signal under the wait reduces what is held — same side,
+    # smaller, never past 0; an add or a key held for any other reason still waits
+    reduce_ok = {k for k in gated_symbols if target[k].get('wait_shrunk')
+                 and _wait_reduces(target[k], diff_actual.get(k))}
+    if reduce_ok:
+        logging.info(f"[reconcile] waiting for a new signal, its signal shrank — reduces: {sorted(reduce_ok)}")
+        target = {k: dict(v, gated=False) if k in reduce_ok else v for k, v in target.items()}
+        gated_symbols -= reduce_ok
     full_target = target  # snapshot keeps gated rows (flagged 'gated': True)
     absent = [k for k, v in target.items() if v.get('diff_absent')]
     if absent:

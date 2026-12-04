@@ -1532,6 +1532,47 @@ def tc39(w, local):
     _paper_goes_on(w)
 
 
+
+@scenario("TC-40", both_modes=True)
+def tc40(w, local):
+    _long(w)
+    w.cmd("halt", reason="user")
+    w.start(wait=True)
+    w.eq(w.settle(), [], "start-and-wait on a held 0.02: nothing")
+    w.sig("a1", 0.5)
+    w.eq(w.settle(), [(B, "sell", 0.01, True)], "same-direction shrink 1→0.5: the reduce goes out (Wei 12-04)")
+    w.eq(json.load(open("state/signal_gate.json")), {"a1": 1.0}, "the gate stays")
+    w.check(w.snap()["target"][B].get("wait_reduce") is True, "snapshot row flagged wait_reduce")
+    w.sig("a1", 0.8)
+    w.eq(w.settle(), [], "0.5→0.8 is an add: still waits")
+    w.check(w.snap()["target"][B].get("gated") is True, "…gated in the snapshot")
+    w.sig("a1", 0.25)
+    w.eq(w.settle(), [(B, "sell", 0.005, True)], "shrinks again to 0.25: reduces 0.005")
+    w.sig("a1", -1)
+    w.eq(w.settle(), [(B, "sell", 0.005, True), (B, "sell", 0.02, False)], "a flip lifts the gate: closes, then opens")
+    w.eq(json.load(open("state/signal_gate.json")), {}, "lifted for good")
+
+
+@scenario("TC-41")
+def tc41(w):
+    w.fresh(strategies=(("a1", B), ("a2", B)), amounts={"a1": 1000, "a2": 600}, signals={"a1": 1, "a2": 1})
+    w.settle()
+    w.cmd("halt", reason="user")
+    w.sig("a2", 2)
+    w.start(wait=True)
+    w.eq(json.load(open("state/signal_gate.json")), {"a1": 1.0, "a2": 2.0}, "both recorded")
+    w.eq(w.settle(), [], "start-and-wait: a2's 2 is not caught up")
+    w.sig("a2", 1.5)
+    w.eq(w.settle(), [], "a2 shrinks 2→1.5, the target 1900 is still above the book 1600: no add")
+    w.sig("a1", 0.5)
+    w.eq(w.settle(), [(B, "sell", 0.004, True)], "a1 shrinks too: the net 1400 under the book, reduces 200")
+    w.sig("a1", 0.1)
+    w.sig("a2", 2.1)
+    w.eq(w.settle(), [], "a2 grows past its record: the key waits, a1's shrink included")
+    w.sig("a2", 1.5)
+    w.eq(w.settle(), [(B, "sell", 0.008, True)], "a2 back under its record: reduces to 1000")
+
+
 # ── manual positions ──────────────────────────────────────────────────────────
 
 @scenario("MP-01")
