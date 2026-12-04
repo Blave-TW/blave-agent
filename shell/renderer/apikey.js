@@ -156,7 +156,7 @@ function akClose(quiet) {
   if (quiet) return;
   const b = document.querySelector((f.where === "cn" ? "#agent-rows" : "#set-model") + ' [data-kind="apikey"] button'); if (b) b.focus();
 }
-// 關設定、切到別的分類:沒存的金鑰不留在輸入框裡(同 srcClear)
+// 關設定、切到別的分類:沒存的金鑰不留在輸入框裡(同加金鑰框:udModalClose 先清值)
 function akClear() { if (AK.form && AK.form.where === "set") akClose(true); }
 // 換介面語言:表單照新語言重建,輸入框裡的字搬過去
 function akRelang() { const f = AK.form; if (f && !f.busy) akMount(f.el.input ? f.el.input.value : ""); }

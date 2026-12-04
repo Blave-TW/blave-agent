@@ -1,163 +1,202 @@
-/* 設定 › 資料來源(自帶資料來源,BYO Data)。主行程那一半在 shell/datasrc.js。
-   設計:blave-canon output/designer/mockup-desktop-telemetry-and-datasrc-2026-09.html 的 B;字串 src.*。
-   - 清單只有名稱與欄位名:主行程從不把金鑰的值交回來,這裡也沒有地方顯示它。
-   - 值只活在輸入框裡:按儲存時讀一次、經 IPC 送出,不管成不成功都不留在這個檔的任何變數裡。
-   - 名稱來自 .env(agent 寫得到的檔)與策略檔:一律 textContent。
-   - 雲端視角:只列雲端主機回報的名稱,不能加也不能刪(這一版沒有把金鑰送上雲端的路)。
-   用到 app.js 的 $ / t / confirmBox / setFocusGuard / srSay 與 trade.js 的 ENV——都在呼叫時才取,載入順序不拘。 */
-/* missing = 策略用到、清單上沒有的來源(主行程 list() 給);fixed = 從缺金鑰列按「新增」時鎖住的名稱;focusMiss = 策略頁「去資料來源」來的,畫好清單把焦點交給第一列缺金鑰列 */
-const SRC = { view: "list", items: [], missing: [], cloud: null, edit: null, fixed: null, rows: [], err: null, busy: false, loaded: false, focusMiss: false };
-const SRC_NAME_MAX = 24, SRC_FIELD_MAX = 32, SRC_MAX_FIELDS = 8, SRC_CHIPS = ["KEY", "SECRET", "TOKEN"];
+/* 金鑰(自帶資料來源,BYO Data):資料頁底下一區＋加金鑰框(0.1.71;設計 .claude/output/designer/data-keys-in-data-page-2026-12-04,
+   字照 spec §6)。主行程那一半在 shell/datasrc.js。總開關(USER_DATA_ON)關著、資料頁不存在時,同一區畫在 設定 › 資料來源。
+   - 清單只有名稱與欄位名:主行程從不把金鑰的值交回來,這裡也沒有地方顯示它。介面上看不到 DATA_X_Y。
+   - 值只活在框的輸入框裡:按儲存時讀一次、經 IPC 送出,存好或框關掉就清掉,不進任何狀態、不印、不進 log。
+   - 名稱來自 .env(agent 寫得到的檔)、策略檔與資料名:一律 textContent。
+   - 框借資料頁的 480 殼(#udm;userdata.js 的 udModalShow／udModalClose／udModalHead／udFoot),五個入口同一個框:
+     資料頁〔新增金鑰〕〔加金鑰〕〔修改〕、策略頁缺金鑰那一格、送上雲端缺金鑰那一行、收集腳本的卡／設定卡／詳情。
+   用到 app.js 的 $ / t / LANG / confirmBox / srSay / trackEvent 與 userdata.js 的框——都在呼叫時才取,載入順序不拘。 */
+const SRC = { items: [], missing: [], loaded: false, err: null, seq: 0 };
+const SRC_NAME_MAX = 24, SRC_FIELD_MAX = 32, SRC_MAX_FIELDS = 8;
 const SRC_ERR = { NAME_EMPTY: "src.errName", NAME_FORMAT: "src.errName", NAME_RESERVED: "src.errReserved", NAME_DUP: "src.errDup",
   FIELD_FORMAT: "src.errField", FIELD_RESERVED: "src.errFieldReserved", FIELD_DUP: "src.errFieldDup", BAD_VALUE: "src.errValue", BUSY: "src.errBusy" };
 const srcMk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const srcBtn = (cls, text, fn) => { const b = srcMk("button", cls, text); b.type = "button"; b.addEventListener("click", fn); return b; };
-const srcIsCloud = () => typeof ENV === "object" && ENV && ENV.cur === "cloud";
 const srcUpper = (v, re, max) => String(v || "").toUpperCase().replace(re, "").slice(0, max);
+const srcSep = () => (typeof LANG !== "undefined" && LANG === "zh" ? "、" : ", ");
 
+/* ── 清單(資料頁金鑰區;總開關關著時畫在 #set-src)── */
 async function srcLoad() {
-  SRC.view = "list"; SRC.err = null; SRC.fixed = null;
-  if (srcIsCloud()) {
-    try { const st = await window.blave.cloudStatus(); const c = st && st.cloud; SRC.cloud = c && c.code === "OK" && Array.isArray(c.data_sources) ? c.data_sources : []; }
-    catch (_) { SRC.cloud = []; }
-  } else {
-    SRC.cloud = null;
-    try { const r = await window.blave.dataSrcList(); SRC.items = r && r.ok && Array.isArray(r.sources) ? r.sources : []; SRC.missing = r && r.ok && Array.isArray(r.missing) ? r.missing : []; }
-    catch (_) { SRC.items = []; SRC.missing = []; }
-  }
+  const seq = ++SRC.seq;
+  let r = null; try { r = await window.blave.dataSrcList(); } catch (_) { r = null; }
+  if (seq !== SRC.seq) return;
+  SRC.items = r && r.ok && Array.isArray(r.sources) ? r.sources : []; SRC.missing = r && r.ok && Array.isArray(r.missing) ? r.missing : [];
   SRC.loaded = true; srcPaint();
 }
+// 畫好的金鑰區原地換掉(資料頁那一區、設定那一頁);焦點原本在區裡的鈕上就交給同一列同一顆
 function srcPaint() {
-  const box = $("set-src"); if (!box) return;
-  box.textContent = "";
-  if (SRC.view === "form") srcPaintForm(box); else srcPaintList(box);
-  setFocusGuard();
-}
-function srcPaintList(box) {
-  const cloud = SRC.cloud != null;
-  const names = cloud ? SRC.cloud.filter((n) => /^[A-Z0-9]{1,24}$/.test(n)) : SRC.items;
-  const missing = cloud ? [] : SRC.missing;   // 雲端視角不畫:缺不缺是拿這台電腦的策略比的
-  const focusMiss = SRC.focusMiss; SRC.focusMiss = false;
-  const head = srcMk("div", "src-head");
-  // 雲端視角清單是空的:只出 src.cloudEmpty 那一句,頭部不再講一次(一個 pane 一個訊息)
-  const lead = cloud && names.length > 0, add = !cloud && (names.length > 0 || missing.length > 0);
-  if (lead) head.append(srcMk("p", "priv-lead", t("src.cloudLead")));
-  if (add) head.append(srcBtn("btn-out", t("src.add"), () => srcOpenForm(null)));
-  if (lead || add) box.append(head);   // 空的頭部不佔位:不然這一類的內容起點比其他類低一截
-  if (!SRC.loaded) return;
-  if (!names.length && !missing.length) {
-    const e = srcMk("div", "src-empty");
-    if (cloud) e.append(srcMk("p", "", t("src.cloudEmpty")));
-    else e.append(srcMk("p", "", t("src.empty1")), srcBtn("btn-out", t("src.add"), () => srcOpenForm(null)));   // 名詞句 → 鈕(canon States › Empty)
-    box.append(e); return;
-  }
-  const rows = srcMk("div", "src-rows");
-  missing.forEach((it) => rows.append(srcMissRow(it)));
-  names.forEach((it) => {
-    const row = srcMk("div", "src-row"), n = srcMk("div", "n");
-    n.append(srcMk("b", "mono", cloud ? it : it.name));
-    if (!cloud) {
-      const cnt = it.fields.length, used = it.usedBy && it.usedBy.length ? it.usedBy.join("、") : null;
-      const key = (used ? "src.rowLocal" : "src.rowLocalNone") + (cnt === 1 ? ".one" : ".other");
-      const small = srcMk("small", "", t(key, { n: cnt, names: used || "" })); small.title = small.textContent;
-      n.append(small);
-    }
-    row.append(n);
-    if (!cloud) {
-      const acts = srcMk("div", "acts");
-      acts.append(srcBtn("btn-quiet", t("src.edit"), () => srcOpenForm(it)), srcBtn("btn-quiet", t("src.del"), (e) => srcDelete(it, e.currentTarget)));
-      row.append(acts);
-    }
-    rows.append(row);
+  document.querySelectorAll(".src-sec").forEach((old) => {
+    const f = old.contains(document.activeElement) ? document.activeElement : null, key = f && f.dataset.k;
+    const sec = srcSection(); old.replaceWith(sec);
+    if (key) { const b = [...sec.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key); if (b) b.focus(); }
   });
-  box.append(rows);
-  if (focusMiss) { const b = rows.querySelector("[data-miss] .btn-quiet") || head.querySelector(".btn-out"); if (b) b.focus(); }
+  const set = $("set-src"); if (set && !set.querySelector(".src-sec")) set.appendChild(srcSection());
 }
-/* 還沒有金鑰的那一列:小字「還沒有金鑰 · 用到它的策略:…」,狀態詞(第一個「 · 」之前)包 .st 升一階;動作只有「新增」(名稱鎖住、欄位預填) */
+/* 區標題列「金鑰」＋文字鈕〔新增金鑰〕(頁首已有一顆描邊〔新增資料〕);列:缺金鑰的排最上面,其餘照名稱(主行程已排)。
+   沒有任何金鑰也沒有缺的:只留區標題列,不印空狀態句 */
+function srcSection() {
+  const sec = srcMk("section", "src-sec"), head = srcMk("div", "src-sec-h"), h = srcMk("h6", "", t("ud.keys"));
+  h.id = "src-sec-t"; sec.setAttribute("aria-labelledby", h.id);
+  const add = srcBtn("btn-quiet", t("src.add"), (e) => keyBoxOpen({ mode: "new", from: "page" }, e.currentTarget)); add.dataset.k = "add"; add.setAttribute("aria-haspopup", "dialog");
+  head.append(h, add); sec.appendChild(head);
+  if (!SRC.loaded) return sec;
+  if (SRC.err) { const p = srcMk("p", "ud-err", t(SRC.err)); p.setAttribute("role", "alert"); sec.appendChild(p); }
+  const rows = srcMk("div", "src-rows");
+  SRC.missing.forEach((it) => rows.append(srcMissRow(it)));
+  [...SRC.items].sort((a, b) => (a.name < b.name ? -1 : 1)).forEach((it) => {
+    const row = srcMk("div", "src-row"), n = srcMk("div", "n"), used = it.usedBy && it.usedBy.length ? it.usedBy.join(srcSep()) : null;
+    n.append(srcMk("b", "mono", it.name));
+    const small = srcMk("small", "", used ? t("src.rowUsed", { names: used }) : t("src.rowNone")); small.title = small.textContent;
+    n.append(small); row.append(n);
+    const acts = srcMk("div", "acts"), ed = srcBtn("btn-quiet", t("src.edit"), (e) => keyBoxOpen({ mode: "edit", from: "edit", name: it.name, fields: it.fields }, e.currentTarget));
+    const del = srcBtn("btn-quiet", t("src.del"), (e) => srcDelete(it, e.currentTarget));
+    ed.dataset.k = "e:" + it.name; del.dataset.k = "d:" + it.name; ed.setAttribute("aria-label", t("src.edit") + " " + it.name); del.setAttribute("aria-label", t("src.del") + " " + it.name);
+    acts.append(ed, del); row.append(acts); rows.append(row);
+  });
+  if (SRC.missing.length || SRC.items.length) sec.appendChild(rows);
+  return sec;
+}
+/* 還沒有金鑰的那一列:小字「還沒有金鑰 · 用到它的：…」,狀態詞(第一個「 · 」之前)包 .st 升一階;動作只有〔加金鑰〕(名稱與欄名照程式鎖住) */
 function srcMissRow(it) {
   const row = srcMk("div", "src-row"), n = srcMk("div", "n"); row.dataset.miss = it.name;
   n.append(srcMk("b", "mono", it.name));
-  const text = t("src.rowMissing", { names: (it.usedBy || []).join("、") }), cut = text.indexOf(" · ");
+  const text = t("src.rowMissing", { names: (it.usedBy || []).join(srcSep()) }), cut = text.indexOf(" · ");
   const small = srcMk("small"); small.title = text;
   if (cut > 0) small.append(srcMk("span", "st", text.slice(0, cut)), document.createTextNode(text.slice(cut))); else small.textContent = text;
   n.append(small); row.append(n);
-  const acts = srcMk("div", "acts"); acts.append(srcBtn("btn-quiet", t("src.addMissing"), () => srcOpenForm(null, it))); row.append(acts);
+  const acts = srcMk("div", "acts"), b = srcBtn("btn-quiet", t("src.addMissing"), (e) => keyBoxOpen({ mode: "fill", from: "miss", groups: [{ src: it.name, fields: srcFields(it.fields) }] }, e.currentTarget));
+  b.dataset.k = "m:" + it.name; b.setAttribute("aria-label", t("src.addMissing") + " " + it.name);
+  acts.append(b); row.append(acts);
   return row;
 }
-
-// it = 修改那一列;miss = 從缺金鑰列新增(名稱鎖住、欄位照程式碼預填,仍可改可加,焦點直接到第一個貼金鑰的框)
-function srcOpenForm(it, miss) {
-  SRC.view = "form"; SRC.edit = it ? it.name : null; SRC.fixed = !it && miss ? miss.name : null; SRC.err = null; SRC.busy = false;
-  const pre = SRC.fixed && Array.isArray(miss.fields) ? miss.fields.slice(0, SRC_MAX_FIELDS) : [];
-  SRC.rows = it ? it.fields.map((f) => ({ name: f, stored: true })) : pre.length ? pre.map((f) => ({ name: f, stored: false })) : [{ name: "KEY", stored: false }];
-  srcPaint();
-  const first = $("set-src").querySelector(it ? ".src-val .btn-quiet" : SRC.fixed ? ".src-value" : "#src-name"); if (first) first.focus();
+const srcFields = (f) => (Array.isArray(f) && f.length ? f.slice(0, SRC_MAX_FIELDS) : ["KEY"]);
+// 存好／刪掉之後:清單重讀、策略頁那一格重讀、資料頁詳情(腳本的缺金鑰句)重讀
+async function srcChanged() {
+  SRC.err = null;
+  await srcLoad();
+  if (typeof rpSrcChanged === "function") rpSrcChanged();
+  if (typeof UD !== "undefined" && UD.open && UD.id && typeof udLoad === "function") { if (typeof udDirty === "function") udDirty(); await udLoad(); }
 }
-/* 離開表單(關設定、切到別的分類)時把表單連同輸入框一起丟掉:貼了沒存的明文金鑰不留在 DOM 裡(稽核 S3)。不搶焦點 */
-function srcClear() { if (SRC.view === "list" && !SRC.rows.length) return; SRC.view = "list"; SRC.edit = null; SRC.fixed = null; SRC.rows = []; SRC.err = null; $("set-src").querySelectorAll(".src-value").forEach((el) => { el.value = ""; }); srcPaint(); }
-function srcBack() { SRC.view = "list"; SRC.edit = null; SRC.fixed = null; SRC.rows = []; SRC.err = null; srcPaint(); const b = $("set-src").querySelector(".btn-out, .btn-quiet"); if (b) b.focus(); }
-function srcVars(name, rows) { return rows.filter((r) => r.name).map((r) => `DATA_${name || "…"}_${r.name}`).join("、"); }
-function srcPaintForm(box) {
-  const editing = SRC.edit != null, locked = editing || SRC.fixed != null;
-  box.append(srcBtn("btn-quiet src-back", "‹ " + t("src.back"), srcBack));
-  const form = srcMk("div", "src-form");
-  const nameL = srcMk("label", "src-l", t(locked ? "src.nameLocked" : "src.name")); nameL.htmlFor = "src-name";
-  const name = srcMk("input", "f-input mono"); name.id = "src-name"; name.type = "text"; name.maxLength = SRC_NAME_MAX;
-  name.autocomplete = "off"; name.spellcheck = false; name.value = SRC.edit || SRC.fixed || ""; name.readOnly = locked;
-  const howto = srcMk("p", "cx-manual-note"); howto.id = "src-howto";
-  const paintHowto = () => { howto.textContent = t("src.howto", { vars: srcVars(name.value, SRC.rows), name: (name.value || "…").toLowerCase() }); };
-  name.addEventListener("input", () => { const v = srcUpper(name.value, /[^A-Z0-9]/g, SRC_NAME_MAX); if (v !== name.value) name.value = v; srcSetErr(null); paintHowto(); srcGate(); });
-  name.addEventListener("blur", () => { if (!editing) srcSetErr(srcNameErr(name.value)); });
-  form.append(nameL, name);
-  const errName = srcMk("p", "plan-err"); errName.id = "src-err-name"; errName.hidden = true; errName.setAttribute("role", "status"); form.append(errName);
 
-  form.append(srcMk("span", "src-l", t("src.fields")));
-  const list = srcMk("div", "src-fields"); form.append(list);
-  SRC.rows.forEach((r, i) => list.append(srcFieldRow(r, i, paintHowto)));
-  const chips = srcMk("div", "src-chips"); chips.append(srcMk("span", "", t("src.common")));
-  SRC_CHIPS.forEach((c) => chips.append(srcBtn("src-chip mono", c, () => {
-    const inputs = list.querySelectorAll(".src-fname:not([readonly])"); const target = [...inputs].find((x) => !x.value) || inputs[inputs.length - 1];
-    if (target) { target.value = c; target.dispatchEvent(new Event("input")); target.focus(); }
-  })));
-  const add = srcBtn("btn-quiet", t("src.addField"), () => { if (SRC.rows.length >= SRC_MAX_FIELDS) return; srcSyncRows(); SRC.rows.push({ name: "", stored: false }); srcRepaintKeepValues(); });
-  add.hidden = SRC.rows.length >= SRC_MAX_FIELDS; chips.append(add); form.append(chips);
-
-  paintHowto(); form.append(howto);
-  const err = srcMk("p", "plan-err"); err.id = "src-err"; err.hidden = true; err.setAttribute("role", "status"); form.append(err);
-  const foot = srcMk("div", "src-foot");
-  const save = srcBtn("btn-fill", t("src.save"), srcSave); save.id = "src-save";
-  foot.append(srcBtn("btn-out", t("del.cancel"), srcBack), save); form.append(foot);
-  box.append(form);
-  srcGate();
+/* ── 入口:策略頁缺金鑰那一格、送上雲端缺金鑰那一行(names = 來源名)。欄名照程式碼(主行程 list 的 missing);
+   開框的這一刻已經有了的來源不再要(別人剛加好,merge 也不該蓋掉它) ── */
+async function srcFillOpen(names, from, opener, refocus) {
+  let r = null; try { r = await window.blave.dataSrcList(); } catch (_) { r = null; }
+  const have = r && r.ok && Array.isArray(r.sources) ? r.sources.map((s) => s.name) : [], miss = r && r.ok && Array.isArray(r.missing) ? r.missing : [];
+  const groups = (names || []).filter((n) => typeof n === "string" && n && !have.includes(n)).slice(0, SRC_MAX_FIELDS)
+    .map((n) => { const m = miss.find((x) => x.name === n); return { src: n, fields: srcFields(m && m.fields) }; });
+  if (!groups.length) { srcChanged(); return; }
+  keyBoxOpen({ mode: "fill", from, groups, refocus }, opener);
 }
-function srcFieldRow(r, i, paintHowto) {
-  const row = srcMk("div", "src-f2");
-  const fname = srcMk("input", "f-input mono src-fname"); fname.type = "text"; fname.maxLength = SRC_FIELD_MAX; fname.autocomplete = "off"; fname.spellcheck = false;
-  fname.value = r.name; fname.readOnly = !!r.stored; fname.setAttribute("aria-label", t("src.fieldName"));
-  fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; srcSetErr(null); paintHowto(); srcGate(); });
+// 收集腳本詳情 kv「金鑰」那一列的〔修改〕:清單上有就是修改;不在了(被刪了)就照 job.json 的欄名補
+async function srcEditOpen(src, fields, hosts, opener) {
+  let r = null; try { r = await window.blave.dataSrcList(); } catch (_) { r = null; }
+  const it = r && r.ok && Array.isArray(r.sources) ? r.sources.find((s) => s.name === src) : null;
+  if (it) keyBoxOpen({ mode: "edit", from: "edit", name: it.name, fields: it.fields, hosts }, opener);
+  else keyBoxOpen({ mode: "fill", from: "script", groups: [{ src, fields: srcFields(fields) }], hosts }, opener);
+}
+
+/* ── 加金鑰框(一個元件、五個入口;spec §3)──
+   K = { mode: fill|new|edit, from(ud_key_saved 的 from), groups?: [{ src, fields }](fill), name?, fields?(edit), hosts?: [host],
+         saveKey?: 主鈕字(腳本模式「儲存並試跑」), onSaved?(): 存好之後接手(腳本模式在框裡再試跑,不關框), refocus?(): 開框的鈕不在了交給誰 }
+   fill:名稱與欄名照程式鎖住、不顯示輸入框,只貼值。new:名稱＋一格金鑰,〔加一欄〕之後每列「欄名｜值｜✕」。edit:每欄「已儲存〔取代〕」。 */
+function keyBoxOpen(K, opener) {
+  keyBoxInit(K);
+  UD.m = { kind: "key", K };
+  udModalShow(opener);
+  keyBoxPaint($("udm"), K);
+}
+function keyBoxInit(K) {
+  K.err = null; K.busy = false; K.hosts = Array.isArray(K.hosts) ? K.hosts : [];
+  if (K.mode === "new") { K.rows = [{ name: "KEY", stored: false }]; K.wide = false; K.nameV = ""; }
+  if (K.mode === "edit") { K.rows = srcFields(K.fields).map((f) => ({ name: f, stored: true })); K.wide = K.rows.length > 1; }
+  return K;
+}
+function keyBoxTitle(K) {
+  if (K.mode === "new") return t("src.tNew");
+  if (K.mode === "edit") return t("src.tEdit", { src: K.name });
+  return K.groups.length > 1 ? t("src.tFillMany") : t("src.tFill", { src: K.groups[0] ? K.groups[0].src : "" });
+}
+function keyBoxPaint(box, K) {
+  box.textContent = ""; K.box = box;
+  box.appendChild(udModalHead(keyBoxTitle(K)));
+  const body = srcMk("div", "modal-body ud-mbody src-box");
+  if (K.mode === "fill") {
+    const many = K.groups.length > 1;
+    K.groups.forEach((g) => g.fields.forEach((f) => {
+      // 標籤:只缺一把＝「金鑰」;多個來源＝來源名;一個來源要兩欄以上＝程式裡的欄名(唯一露出欄名的地方)
+      const label = g.fields.length > 1 ? (many ? g.src + " " + f : f) : many ? g.src : t("src.keyL");
+      const l = srcMk("label", "fld"); l.append(srcMk("span", "fld-l" + (label === t("src.keyL") ? "" : " mono"), label), srcValue(K, { src: g.src, name: f }));
+      body.appendChild(l);
+    }));
+  } else {
+    if (K.mode === "new") {
+      const l = srcMk("label", "fld"), name = srcMk("input", "f-input mono"); name.id = "src-name"; name.type = "text"; name.maxLength = SRC_NAME_MAX;
+      name.autocomplete = "off"; name.spellcheck = false; name.placeholder = t("src.namePh"); name.value = K.nameV;
+      name.addEventListener("input", () => { const v = srcUpper(name.value, /[^A-Z0-9]/g, SRC_NAME_MAX); if (v !== name.value) name.value = v; K.nameV = v; keyBoxErr(K, null); keyBoxGate(K); });
+      l.append(srcMk("span", "fld-l", t("src.name")), name); body.appendChild(l);
+    }
+    const grp = srcMk("div", "fld src-keys"); grp.append(srcMk("span", "fld-l", t("src.keyL")));
+    K.rows.forEach((r, i) => grp.appendChild(K.wide ? srcFieldRow(K, r, i) : srcValue(K, r)));
+    body.appendChild(grp);
+    if (K.rows.length < SRC_MAX_FIELDS) {
+      const more = srcMk("div", "src-more");
+      more.appendChild(srcBtn("btn-quiet", t("src.addField"), () => { srcKeep(K, () => { K.wide = true; K.rows.push({ name: "", stored: false }); }); const fs = box.querySelectorAll(".src-fname"); if (fs.length) fs[fs.length - 1].focus(); }));
+      body.appendChild(more);
+    }
+  }
+  const hint = srcMk("p", "src-hint", K.hosts.length ? t("src.sendTo", { host: K.hosts.join(srcSep()) }) : t("src.where")); hint.id = "src-hint";
+  body.appendChild(hint);
+  const err = srcMk("p", "ud-err"); err.id = "udm-errs"; err.setAttribute("role", "alert"); body.appendChild(err);
+  box.appendChild(body);
+  const save = srcBtn("btn-fill", t(K.saveKey || "src.save"), () => keyBoxSave(K, save)); save.id = "udm-save";
+  box.appendChild(udFoot([srcBtn("btn-out", t("del.cancel"), udModalClose), save]));
+  if (K.err) keyBoxErr(K, K.err);
+  keyBoxGate(K);
+  setTimeout(() => { const f = box.querySelector("#src-name, .src-value, .src-val .btn-quiet"); if (f && f.isConnected && !box.contains(document.activeElement)) f.focus(); }, 60);
+}
+// 值的輸入框(type=password、mono、右側〔顯示〕／〔隱藏〕);已儲存、沒按取代的欄位畫「已儲存〔取代〕」
+function srcValue(K, r) {
   const wrap = srcMk("div", "src-val");
   if (r.stored && !r.replacing) {
-    wrap.append(srcMk("span", "src-saved", t("src.saved")), srcBtn("btn-quiet", t("src.replace"), () => { srcSyncRows(); r.replacing = true; srcRepaintKeepValues(); const el = $("set-src").querySelectorAll(".src-f2")[i]; const inp = el && el.querySelector(".src-value"); if (inp) inp.focus(); }));
+    wrap.append(srcMk("span", "src-saved", t("src.saved")), srcBtn("btn-quiet", t("src.replace"), () => {
+      srcKeep(K, () => { r.replacing = true; }); const i = K.rows.indexOf(r), el = K.box.querySelectorAll(".src-kv")[i]; const inp = el && el.querySelector(".src-value"); if (inp) inp.focus(); }));
   } else {
-    const val = srcMk("input", "f-input mono src-value"); val.type = "password"; val.autocomplete = "off"; val.spellcheck = false; val.placeholder = t("src.value"); val.maxLength = 600; val.setAttribute("aria-describedby", "src-howto");
-    val.addEventListener("input", () => { srcSetErr(null); srcGate(); });
+    const val = srcMk("input", "f-input mono src-value"); val.type = "password"; val.autocomplete = "off"; val.spellcheck = false; val.placeholder = t("src.value"); val.maxLength = 600;
+    val.setAttribute("aria-describedby", "src-hint"); val._r = r;
+    val.addEventListener("input", () => { keyBoxErr(K, null); keyBoxGate(K); });
     const tog = srcBtn("btn-quiet src-tog", t("src.show"), () => { const show = val.type === "password"; val.type = show ? "text" : "password"; tog.textContent = t(show ? "src.hide" : "src.show"); });
     wrap.append(val, tog);
   }
-  const rm = srcBtn("btn-quiet src-rm", "✕", () => { if (SRC.rows.length <= 1) return; srcSyncRows(); SRC.rows.splice(i, 1); srcRepaintKeepValues(); });
-  rm.setAttribute("aria-label", t("src.rmField")); rm.disabled = SRC.rows.length <= 1;
-  row.append(fname, wrap, rm);
+  wrap.classList.add("src-kv");
+  return wrap;
+}
+// 〔加一欄〕之後的一列:欄名｜值｜✕(欄名只當 aria-label;已儲存的欄名鎖住;只有一欄時不出 ✕)
+function srcFieldRow(K, r, i) {
+  const row = srcMk("div", "src-f2 src-kv");
+  const fname = srcMk("input", "f-input mono src-fname"); fname.type = "text"; fname.maxLength = SRC_FIELD_MAX; fname.autocomplete = "off"; fname.spellcheck = false;
+  fname.value = r.name; fname.readOnly = !!r.stored; fname.placeholder = t("src.fieldPh"); fname.setAttribute("aria-label", t("src.fieldName"));
+  fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; keyBoxErr(K, null); keyBoxGate(K); });
+  const val = srcValue(K, r); val.classList.remove("src-kv");
+  row.append(fname, val);
+  if (K.rows.length > 1) { const rm = srcBtn("btn-quiet src-rm", "✕", () => srcKeep(K, () => { K.rows.splice(i, 1); })); rm.setAttribute("aria-label", t("src.rmField")); row.append(rm); }
+  else row.append(srcMk("span"));
   return row;
 }
-// 加一列 / 拿掉一列 / 按取代會重畫整張表:輸入框裡還沒送出的值要原地搬過去(只在這個函式的區域變數裡待一下,不進 SRC)
-function srcSyncRows() { $("set-src").querySelectorAll(".src-f2").forEach((el, i) => { if (SRC.rows[i]) SRC.rows[i].el = el; }); }
-function srcRepaintKeepValues() {
-  const keep = new Map(); SRC.rows.forEach((r) => { const v = r.el && r.el.querySelector(".src-value"); if (v && v.value) keep.set(r, v.value); delete r.el; });
-  const name = $("src-name") ? $("src-name").value : "";
-  srcPaint();
-  if ($("src-name") && !SRC.edit) $("src-name").value = name;
-  $("set-src").querySelectorAll(".src-f2").forEach((el, i) => { const v = el.querySelector(".src-value"); if (v && keep.has(SRC.rows[i])) v.value = keep.get(SRC.rows[i]); });
-  keep.clear(); srcGate();
+/* 加一欄／拿掉一欄／按取代會重畫框:輸入框裡還沒送出的值原地搬過去(只在這個函式的區域變數裡待一下,不進 K) */
+function srcKeep(K, change) {
+  const keep = new Map(); K.box.querySelectorAll(".src-value").forEach((v) => { if (v.value && v._r) keep.set(v._r, v.value); v.value = ""; });
+  change(); keyBoxPaint(K.box, K);
+  K.box.querySelectorAll(".src-value").forEach((v) => { if (keep.has(v._r)) v.value = keep.get(v._r); });
+  keep.clear(); keyBoxGate(K);
+}
+function keyBoxErr(K, e) {
+  K.err = e; const p = K.box && K.box.querySelector("#udm-errs"); if (!p) return;
+  p.textContent = ""; p.removeAttribute("title");
+  if (!e) return;
+  p.append(srcMk("span", "fault-mark"), srcMk("span", null, t(e.key, e.vars)));
+  if (e.key === "src.errValue") p.title = t("src.errValueTip");
+  srSay(t(e.key, e.vars));
 }
 function srcNameErr(v) {
   if (!v) return { key: "src.errName" };
@@ -165,57 +204,65 @@ function srcNameErr(v) {
   if (SRC.items.some((x) => x.name === v)) return { key: "src.errDup", vars: { name: v } };
   return null;
 }
-function srcSetErr(e, general) {
-  const a = $("src-err-name"), b = $("src-err"); if (!a || !b) return;
-  [a, b].forEach((n) => { n.hidden = true; n.textContent = ""; });
-  const name = $("src-name"); if (name) name.classList.remove("is-err");
-  if (!e) return;
-  const n = general ? b : a; n.hidden = false; n.append(srcMk("span", "fault-mark"), srcMk("span", null, t(e.key, e.vars)));
-  if (!general && name) name.classList.add("is-err");
-  srSay(t(e.key, e.vars));
+// 值都填了才可按(aria-disabled ＋ title 講缺什麼);名稱與欄名不合法也不給按
+function keyBoxGate(K) {
+  const save = K.box && K.box.querySelector("#udm-save"); if (!save) return;
+  const vals = [...K.box.querySelectorAll(".src-value")], fn = [...K.box.querySelectorAll(".src-fname")].map((x) => x.value);
+  const nameE = K.mode === "new" ? srcNameErr(K.nameV) : null;
+  const fieldsOk = fn.every((f) => /^[A-Z][A-Z0-9_]{0,31}$/.test(f)) && new Set(fn).size === fn.length;
+  const why = K.busy ? t("src.saving") : nameE ? t(nameE.key, nameE.vars) : !fieldsOk ? t("src.errField") : vals.some((v) => !v.value.trim()) || (K.mode === "edit" && !vals.length && K.rows.every((r) => r.stored)) ? t("sc.err.keys") : "";
+  if (why) { save.setAttribute("aria-disabled", "true"); save.title = why; } else { save.removeAttribute("aria-disabled"); save.removeAttribute("title"); }
 }
-// 名稱與每一列的欄名、值都合法才給按(已存、沒按取代的欄位不需要值)
-function srcGate() {
-  const save = $("src-save"); if (!save) return;
-  const name = $("src-name").value, rows = [...$("set-src").querySelectorAll(".src-f2")];
-  const names = rows.map((el) => el.querySelector(".src-fname").value);
-  const ok = !SRC.busy && (SRC.edit != null || !srcNameErr(name)) && rows.length > 0 && new Set(names).size === names.length
-    && rows.every((el) => /^[A-Z][A-Z0-9_]{0,31}$/.test(el.querySelector(".src-fname").value) && (!el.querySelector(".src-value") || el.querySelector(".src-value").value.trim()));
-  save.setAttribute("aria-disabled", ok ? "false" : "true"); save.classList.toggle("is-busy", !ok);
+// 送給主行程的形狀:fill = 每個來源一筆 merge(已存的其他欄位照留);new = 新建;edit = 照列(值 null = 留著已存的,沒列到的拿掉)
+function keyBoxInputs(K) {
+  const vals = [...K.box.querySelectorAll(".src-value")];
+  if (K.mode === "fill") return K.groups.map((g) => ({ name: g.src, merge: true, fields: vals.filter((v) => v._r.src === g.src).map((v) => ({ name: v._r.name, value: v.value.trim() })) }));
+  const valOf = (r) => { const v = vals.find((x) => x._r === r); return v ? v.value.trim() : null; };
+  return [{ name: K.mode === "new" ? K.nameV : K.name, isNew: K.mode === "new", fields: K.rows.map((r) => ({ name: r.name, value: valOf(r) })) }];
 }
-async function srcSave() {
-  const save = $("src-save"); if (!save || save.getAttribute("aria-disabled") === "true") return;
-  const name = $("src-name").value, inputs = [...$("set-src").querySelectorAll(".src-f2")];
-  SRC.busy = true; save.textContent = t("src.saving"); srcGate();
-  let res = null;
-  try {
-    res = await window.blave.dataSrcSave({ name, isNew: SRC.edit == null,
-      fields: inputs.map((el) => { const v = el.querySelector(".src-value"); return { name: el.querySelector(".src-fname").value, value: v ? v.value : null }; }) });
-  } catch (_) { res = null; }
-  SRC.busy = false;
-  if (res && res.ok) { inputs.forEach((el) => { const v = el.querySelector(".src-value"); if (v) v.value = ""; }); await srcLoad(); srSay(t("src.saved")); if (typeof rpSrcChanged === "function") rpSrcChanged(); return; }
-  if ($("src-save")) $("src-save").textContent = t("src.save");
-  const code = res && res.error, key = SRC_ERR[code] || "src.errSave";
-  srcSetErr({ key, vars: { name, field: (res && res.field) || "" } }, !/^NAME_/.test(code || ""));
-  srcGate();
+async function keyBoxSave(K, btn) {
+  if (K.busy || btn.getAttribute("aria-disabled") === "true") return;
+  K.busy = true;   // 這顆鈕的在途旗標:按了、還在存,鈕才寫「儲存中…」
+  btn.textContent = t("src.saving"); keyBoxGate(K);
+  const inputs = keyBoxInputs(K);
+  let r = null;
+  try { r = inputs.length > 1 ? await window.blave.dataSrcSaveMany(inputs) : await window.blave.dataSrcSave(inputs[0]); } catch (_) { r = null; }
+  inputs.forEach((x) => x.fields.forEach((f) => { f.value = null; }));
+  K.busy = false;
+  if (!r || !r.ok) {
+    if (btn.isConnected) btn.textContent = t(K.saveKey || "src.save");
+    const code = r && r.error;
+    keyBoxErr(K, { key: SRC_ERR[code] || "src.errSave", vars: { name: (r && r.name) || inputs[0].name, field: (r && (r.field || r.name)) || "" } });
+    keyBoxGate(K);
+    return;
+  }
+  K.box.querySelectorAll(".src-value").forEach((v) => { v.value = ""; });   // 值不留在畫面上
+  trackEvent("ud_key_saved", { from: K.from });
+  srSay(t("src.saved"));
+  if (K.onSaved) { K.onSaved(); return; }   // 腳本模式:不關框,框裡再試跑
+  const opener = UD.opener;
+  udModalClose();
+  await srcChanged();
+  // 焦點回開框的那顆鈕;那顆鈕不在了(缺金鑰列變回一般列、策略頁那格消失)就交給該頁標題
+  if (!(opener && opener.isConnected && opener.offsetParent)) { const h = K.refocus ? K.refocus() : document.querySelector("#ud .main-head-name") || $("set-title"); if (h && h.offsetParent) h.focus(); }
 }
 
+/* ── 刪除(收集腳本用到它不擋;只有正在下單、有金額的策略擋)── */
 async function srcDelete(it, opener) {
   let by = []; try { by = await window.blave.dataSrcBlockers(it.name); } catch (_) { by = []; }
   if (Array.isArray(by) && by.length) return srcBlocked(it, by, opener);
   const lines = [t("src.delBody1", { source: it.name })];
-  if (it.usedBy && it.usedBy.length) lines.push(t("src.delBody2", { names: it.usedBy.join("、") }));
+  if (it.usedBy && it.usedBy.length) lines.push(t("src.delBody2", { names: it.usedBy.join(srcSep()) }));
   confirmBox({ title: t("src.delTitle", { source: it.name }), lines, ok: t("src.del"), opener, onOk: async () => {
     let r = null; try { r = await window.blave.dataSrcRemove(it.name); } catch (_) { r = null; }
     if (r && !r.ok && r.error === "IN_USE") { srcBlocked(it, r.names || [], opener); return; }   // 按下去之前的那一刻開始下單了
     if (r && !r.ok && r.error === "CONFIG_UNREADABLE") { srcBlockedText(it, t("src.delCfgUnread"), opener); return; }   // 下單中但讀不到金額設定:分不出有沒有在用
-    await srcLoad();
-    if (r && r.ok && typeof rpSrcChanged === "function") rpSrcChanged();
-    if (!r || !r.ok) { const b = $("set-src"); const e = srcMk("p", "plan-err"); e.setAttribute("role", "status"); e.append(srcMk("span", "fault-mark"), srcMk("span", null, t(r && r.error === "BUSY" ? "src.errBusy" : "src.errSave"))); b.append(e); }
+    if (r && r.ok) { await srcChanged(); const a = document.querySelector('.src-sec [data-k="add"]'); if (a && a.offsetParent) a.focus(); return; }
+    SRC.err = r && r.error === "BUSY" ? "src.errBusy" : "src.errSave"; srcPaint();
   } });
 }
 // 正在下單的策略用到它:同一個框,只有一顆「知道了」。第一句粗體由程式包(字串裡不放標籤)
-function srcBlocked(it, names, opener) { srcBlockedText(it, t("src.delBlocked", { name: names.join("、"), source: it.name }), opener); }
+function srcBlocked(it, names, opener) { srcBlockedText(it, t("src.delBlocked", { name: names.join(srcSep()), source: it.name }), opener); }
 function srcBlockedText(it, text, opener) {
   const cut = text.search(/[。.]/) + 1;
   const v = srcMk("div", "verdict"), body = srcMk("div");

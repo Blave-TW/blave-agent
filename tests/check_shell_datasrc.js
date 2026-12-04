@@ -1,4 +1,4 @@
-// shell/datasrc.js:自帶資料來源的金鑰(設定 › 資料來源)。
+// shell/datasrc.js:自帶資料來源的金鑰(0.1.71 起在資料頁金鑰區與加金鑰框;總開關關著時在 設定 › 資料來源)。
 // 守的東西:名稱白名單、值進不了第二行(.env 注入)、名字落不進交易所的命名空間(永遠不會拿去下單)、
 // list 不含值、讀-改-寫拿 .env.lock、只動自己那一塊、IPC 只收自家頁面。邏輯壞掉這裡就紅。
 // 一律用暫存 workspace,不碰 repo 根與 ~/Blave。跑法:node tests/check_shell_datasrc.js
@@ -156,10 +156,12 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
     t("S2 寫回去之後:我們那塊補上結尾行,而且再 parse 一次結果一樣(不會每存一次就多搬一點)", out.split("\n").filter((l) => l === END).length === 1 && JSON.stringify(parse(out).outside) === JSON.stringify(p.outside) && parse(out).sources.size === 1);
     t("S2 正常的檔不受影響:塊內的一般註解照舊不留、塊外的 >>> 標記照舊原樣", (() => { const ok = ["A=1", BEGIN, "# source FRED added=1", "# 手寫的註解", "DATA_FRED_KEY='k'", END, ...KEYBLK].join("\n") + "\n", q = parse(ok); return !q.outside.includes("# 手寫的註解") && KEYBLK.every((l) => q.outside.includes(l)) && q.sources.has("FRED"); })()); }
 
-  // ---- 稽核 S3:離開表單時把沒存的金鑰從 DOM 清掉 ----
-  { const rsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "datasrc.js"), "utf8"), app = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8");
-    t("S3 srcClear:清狀態、清輸入框的值、重畫,不搶焦點", /function srcClear\(\) \{[^\n]*SRC\.rows = \[\];[^\n]*querySelectorAll\("\.src-value"\)\.forEach\(\(el\) => \{ el\.value = ""; \}\); srcPaint\(\); \}/.test(rsrc) && !/function srcClear\(\) \{[^\n]*\.focus\(/.test(rsrc));
-    t("S3 切到別的分類、關設定都會叫 srcClear", /if \(cat === "src"\) \{ srcLoad\(\); trackFeature\("settings_datasrc"\); \} else srcClear\(\);/.test(app) && /function setClose\(\) \{[\s\S]{0,400}?srcClear\(\);/.test(app)); }
+  // ---- 稽核 S3:離開框時把沒存的金鑰從 DOM 清掉(0.1.71 起框是資料頁的 #udm,設定不再有表單) ----
+  { const rsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "datasrc.js"), "utf8"), ud = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "userdata.js"), "utf8");
+    t("S3 關框(✕、取消、Esc、存好)一律走 udModalClose:先清 .src-value 的值再拆掉框", /function udModalClose\(\) \{[\s\S]{0,400}?\$\("udm"\)\.querySelectorAll\("\.src-value"\)\.forEach\(\(el\) => \{ el\.value = ""; \}\);[^\n]*\n\s*sc\.classList\.remove\("open"\); sc\.hidden = true; \$\("udm"\)\.textContent = "";/.test(ud));
+    t("S3 存好當下就清畫面上的值、送出的那份也丟掉;重畫框(加一欄／取代)時值只在區域變數裡搬", /K\.box\.querySelectorAll\("\.src-value"\)\.forEach\(\(v\) => \{ v\.value = ""; \}\);   \/\/ 值不留在畫面上/.test(rsrc)
+      && /inputs\.forEach\(\(x\) => x\.fields\.forEach\(\(f\) => \{ f\.value = null; \}\)\);/.test(rsrc) && /keep\.clear\(\); keyBoxGate\(K\);/.test(rsrc));
+    t("S3 值不進框的狀態(K)、不 log", !/K\.(val|value|values)\b/.test(rsrc) && !/console\./.test(rsrc)); }
 
   // ---- IPC 只收自家頁面;值不進 log / argv / userData ----
   const main = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");

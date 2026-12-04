@@ -761,7 +761,7 @@ function setCat(cat) {
   // 開到這一類就拿最新的狀態;沒登入的人要的是公開數字
   if (cat !== "model" && typeof akClear === "function") akClear();   // API 金鑰子頁:離開這一類就把沒存的金鑰從輸入框清掉
   if (cat === "model") mdlPaint();
-  if (cat === "src") { srcLoad(); trackFeature("settings_datasrc"); } else srcClear();   // 資料來源(renderer/datasrc.js);離開那一類就把沒存的金鑰從輸入框清掉
+  if (cat === "src") srcLoad();   // 資料來源:只在總開關關著(資料頁不存在)時出現,畫的是資料頁那一區金鑰(renderer/datasrc.js);0.1.71 起不再送 settings_datasrc
   if (cat === "rules") rulesOpen(); else rulesClear();   // Agent 規則(renderer/rules.js):離開這一類就丟掉沒存的編輯
   if (cat === "display") aboutIdLoad();
   if (cat === "display" && typeof upDotSeen === "function") upDotSeen();   // 左下「雲端主機有新版」的點:真的畫出一般才算看過
@@ -837,7 +837,6 @@ function setClose() {
   // 關掉 modal 就沒有地方按取消了——只對在設定裡開始的登入成立。設定外面開始的(planSignIn)那顆鈕本身就是取消鈕,
   // 等待中打開設定看一眼再關掉,不能把他正在瀏覽器裡走的那次取消掉(稽核 M1)
   if (oauthPending && !(planLoginBusy && planLoginOut)) window.blave.cancelOAuth();
-  srcClear();   // 資料來源的表單:貼了沒存的金鑰不留在關掉的框裡
   if (typeof akClear === "function") akClear();   // API 金鑰子頁同理
   rulesClear();   // Agent 規則:沒存的編輯 / 確認 / 「其他」的草稿不留
   sc.classList.remove("open");
@@ -1422,7 +1421,7 @@ function upDotPlan(p, seen) {
 }
 const UP_DOT_SEEN_KEY = "cloud_upd_dot_seen";   // 看過的那一版(照裝置存,同 ws_upd_said)
 function upDotNow() { try { return upDotPlan(upNow(), lsGet(UP_DOT_SEEN_KEY)); } catch (_) { return { on: false, key: null }; } }   // 開機第一次畫時 trade.js 還沒載入
-/* 看過 = 設定 › 一般真的畫出來那一幀,點也還亮著。設定還在開(setOpen 還沒回來)就等它回來:planOpen／rpGoDataSrc 會在那之後切走,
+/* 看過 = 設定 › 一般真的畫出來那一幀,點也還亮著。設定還在開(setOpen 還沒回來)就等它回來:planOpen 會在那之後切走,
    路過一般不算看過 */
 function upDotSeen() {
   const check = (n) => {
@@ -2832,7 +2831,7 @@ function rpNobtPaint(B, has) {
   delete nb.dataset.i18n; nb.textContent = ""; nb.classList.add("is-miss"); nb.hidden = false;
   const txt = document.createElement("span"); txt.className = "t"; txt.textContent = rpMissKey(miss, typeB);
   const go = document.createElement("button"); go.type = "button"; go.className = "btn-out"; go.textContent = t("rp.missKey.go");
-  go.addEventListener("click", rpGoDataSrc);
+  go.setAttribute("aria-haspopup", "dialog"); go.addEventListener("click", (e) => rpGoDataSrc(e.currentTarget));
   nb.append(txt, go);
 }
 // 交給 report-robust.js 的環境:送出的那一輪還在不在跑(live)與這一袋是哪一邊(scope:本機 / 雲端同名策略的「已送出」不互相污染)
@@ -2840,8 +2839,13 @@ function rpRobOpts() {
   const R = window.BlaveReport || {};
   return { t, live: (s) => csTurnLive(s.sid, s.turn), scope: rpBag() === RPC ? "cloud" : "local", onScan: rpRobAsk, buildMeta: R.buildMeta, resync: rpRobSync, refocus: rpRobRefocus };
 }
-// 「去資料來源」:開設定 › 資料來源;清單畫好後焦點交給第一列缺金鑰列的「新增」(srcPaintList 消費 SRC.focusMiss)
-function rpGoDataSrc() { trackFeature("missing_key_go"); setOpen().then(() => { if ($("set-scrim").hidden) return; SRC.focusMiss = true; setCat("src"); }); }
+/* 〔加金鑰〕:就地開加金鑰框(renderer/datasrc.js),缺幾把就幾格、一次存完;存好那一格消失(rpSrcChanged),焦點回策略頁標題。
+   names 不給 = 策略頁那一格缺的;送上雲端那一行帶它自己的(renderer/handoff.js)。missing_key_go 0.1.71 起 = 開框 */
+function rpGoDataSrc(opener, names, from) {
+  trackFeature("missing_key_go");
+  const miss = names || (RP.data && Array.isArray(RP.data.missingSources) ? RP.data.missingSources : []);
+  srcFillOpen(miss, from || "strat", opener, () => $("rp-name"));
+}
 // 資料來源存好 / 刪掉之後:看著的那支重讀,缺金鑰那一格跟著變(stratReload 自己守「現在畫的是不是這台電腦那袋」)
 function rpSrcChanged() { if (RP.name) stratReload(RP.name); }
 /* 「開始掃描 / 重新掃描」:確認框 → 固定訊息進對話(同雲端工作頁 robAskScan)。不覆寫 viewing:rpBag()===RPC ⇔ ENV.cur==="cloud" ⇔ chatViewing 本來就回 env:cloud,

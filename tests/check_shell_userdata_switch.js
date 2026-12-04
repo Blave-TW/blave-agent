@@ -22,13 +22,13 @@ ok("出貨狀態:主行程 USER_DATA_ON 是開的(只有這一個常數決定)",
   ok("機器端的開關由 USER_DATA_ON 推出來:開 → BLAVE_USER_DATA=1、關 → 不帶", JSON.stringify(envOf(true)) === '{"BLAVE_USER_DATA":"1"}' && JSON.stringify(envOf(false)) === "{}"
     && /^ENABLED = os\.environ\.get\("BLAVE_USER_DATA"\) == "1"$/m.test(fs.readFileSync(path.join(__dirname, "..", "lib", "userdata.py"), "utf8")));
   ok("會寫 userdata/ 的四條子行程都帶 USER_DATA_ENV:聊天回合、資料頁的 python、收集腳本的 python、常駐程式", (main.match(/USER_DATA_ENV\b/g) || []).length === 5
-    && /createCollect\(\{ ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV \}\)/.test(main)
+    && /createCollect\(\{ ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV[,}]/.test(main)
     && /Object\.assign\(e, \{ BLAVE_AGENT_LOCAL: "1", PYTHONIOENCODING: "utf-8" \}, opts\.extraEnv \|\| \{\}, extra \|\| \{\}\);/.test(fs.readFileSync(path.join(S, "collect.js"), "utf8"))
     && /    \.\.\.USER_DATA_ENV,\n    LANG: process\.env\.LANG \|\| "zh_TW\.UTF-8",/.test(main)
     && /ws: WS, python: VENV_PY, extraEnv: USER_DATA_ENV,/.test(main)
     && /extraEnv: \{ \.\.\.testHangEnv\(process\.env, app\.isPackaged\), \.\.\.USER_DATA_ENV \},/.test(main)
     && /Object\.assign\(env, opts\.extraEnv\);/.test(fs.readFileSync(path.join(S, "userdata.js"), "utf8"))); }
-ok("畫面起手是關的,只認主行程 feature-flags 回的 userData === true", /^const UD = \{ on: false,/m.test(src) && /UD\.on = !!\(f && f\.userData === true\);/.test(src) && /\.catch\(\(\) => \{ UD\.on = false; \}\)/.test(src));
+ok("畫面起手是關的,只認主行程 feature-flags 回的 userData === true", /^const UD = \{ on: false,/m.test(src) && /UD\.on = !!\(f && f\.userData === true\);/.test(src) && /\.catch\(\(\) => \{ UD\.on = false; srcCat\(false\); \}\)/.test(src));
 ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\), userData: USER_DATA_ON \}\), \{ cloudHandoff: false, userData: false \}\);/.test(main));
 
 // ── ud-* IPC ──

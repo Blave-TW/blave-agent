@@ -1,36 +1,29 @@
-/* 設定 › 資料來源(renderer/datasrc.js)。規格:mockup-desktop-telemetry-and-datasrc-2026-09.html 的 B。
-   沿用既有的 .priv-lead / .f-input / .plan-err / .cx-manual-note / .verdict / .btn-*;這裡只有這一頁自己的排列。列與列之間不畫線。 */
-.src-head { display: flex; align-items: flex-start; gap: var(--space-16); }
-.src-head .priv-lead { flex: 1; min-width: 0; margin: 0; max-width: 64ch; }
-.src-head .btn-out { flex: none; }
-.src-empty { max-width: 52ch; margin-top: var(--space-24); }
-#set-src > .src-empty:first-child { margin-top: 0; }   /* 沒有頭部(空清單)時,內容起點跟其他分類對齊 */
-.src-empty p { margin: 0 0 var(--space-12); font-size: 13px; line-height: 1.7; color: var(--ink-2); }
-.src-rows { display: flex; flex-direction: column; gap: var(--space-4); margin-top: var(--space-16); }
+/* 金鑰(renderer/datasrc.js):資料頁底下一區＋加金鑰框。設計 .claude/output/designer/data-keys-in-data-page-2026-12-04(mockup.html 的 .sec-row／.krow／.kf)。
+   沿用既有的 .f-input / .fld / .ud-err / .verdict / .btn-*;框的殼是資料頁的 #udm(userdata.css .ud-modal)。區與列之間不畫線。 */
+/* 區標題列:12px ink-3 字重 400(同詳情頁的 .pf-sec),右邊同一條基線放文字鈕;跟上面的表格只靠 32 的間距分開 */
+.src-sec { margin-top: var(--space-32); }
+.src-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-4); }
+.src-sec-h h6 { margin: 0; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+#set-src > .src-sec { margin-top: 0; }   /* 總開關關著、畫在設定裡時:內容起點跟其他分類對齊 */
+.src-sec > .ud-err { margin: 0 0 var(--space-4); }
+.src-rows { display: flex; flex-direction: column; }
 .src-row { display: flex; align-items: center; gap: var(--space-12); min-height: 44px; padding: var(--space-6) 0; }
 .src-row .n { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .src-row .n b { font-size: 13px; font-weight: 500; color: var(--ink); }
 .src-row .n small { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 缺金鑰列:狀態詞放小字最前面、升 ink-2(策略名多被截尾時狀態不會被截掉) */
+/* 缺金鑰列:狀態詞放小字最前面、升 ink-2(名字多被截尾時狀態不會被截掉) */
 .src-row .n small .st { color: var(--ink-2); }
-.src-row .acts { flex: none; display: flex; gap: var(--space-12); }
-.src-back { text-decoration: none; }
-.src-form { margin-top: var(--space-12); max-width: 520px; }
-.src-l { display: block; margin: var(--space-16) 0 var(--space-6); font-size: 12px; color: var(--ink-3); }
-.src-form .f-input { height: 36px; padding-right: var(--space-8); }
-.src-form .f-input.is-err { border-color: var(--color-red); }
-.src-form .plan-err { margin: var(--space-8) 0 0; }
-.src-fields { display: flex; flex-direction: column; gap: var(--space-8); }
-.src-f2 { display: grid; grid-template-columns: 140px 1fr 28px; gap: var(--space-8); align-items: center; }
-.src-val { position: relative; display: flex; align-items: center; min-width: 0; height: 36px; }
+.src-row .acts { flex: none; display: flex; gap: var(--space-16); }
+
+/* 加金鑰框 */
+.src-box .f-input { height: 36px; padding-right: var(--space-8); }
+.src-keys .src-kv + .src-kv { margin-top: var(--space-8); }
+.src-f2 { display: grid; grid-template-columns: 120px 1fr 28px; gap: var(--space-8); align-items: center; }
+.src-val { position: relative; display: flex; align-items: center; gap: var(--space-12); min-width: 0; height: 36px; }
 .src-val .f-input { padding-right: 56px; }
 .src-val .src-tog { position: absolute; right: var(--space-8); font-size: 12px; }
-.src-val .src-saved { flex: 1; font-size: 13px; color: var(--ink-3); }
+.src-val .src-saved { font-size: 13px; color: var(--ink-3); }
 .src-rm { width: 28px; height: 28px; text-decoration: none; }
-.src-rm:disabled { opacity: .3; cursor: default; }
-.src-chips { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-8); font-size: 12px; color: var(--ink-3); }
-.src-chips .btn-quiet { margin-left: auto; font-size: 12px; }
-.src-chip { height: 24px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); background: none; color: var(--ink-2); font-size: 12px; cursor: pointer; }
-.src-chip:hover { background: var(--surface-muted); }
-.src-foot { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-24); }
-.src-foot .btn-fill[aria-disabled="true"] { cursor: default; }
+.src-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.src-box .ud-err { margin: 0; }
+.sc-kedit { margin-left: var(--space-8); }   /* 收集腳本詳情 kv「金鑰 FINMIND〔修改〕」 */

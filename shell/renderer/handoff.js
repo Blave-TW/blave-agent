@@ -408,7 +408,7 @@ function hoJobOwns() {
 }
 /* 搬家那一行要講什麼 → { text, tail, after, spin, acts:[動作代號], cmp:hoCompare 的結果或 null }。只算、不碰 DOM(hoJobPaint 畫)。
    tail = 會一直變的進度(段數、秒數),畫在 aria-hidden 裡:role=status 只唸 text,不每 6 秒整句重唸(同 app.js busySet);after = 接在 tail 後面的固定句
-   句子帶存到哪一邊({at});「兩邊資料來源不同」只在結論不一致時講;動作代號:cmp 看兩邊數字、src 去資料來源、dest 到那一邊看、dismiss 收起 */
+   句子帶存到哪一邊({at});「兩邊資料來源不同」只在結論不一致時講;動作代號:cmp 看兩邊數字、src 就地加金鑰、dest 到那一邊看、dismiss 收起 */
 function hoJobView(j, here) {
   const d = j.dir, K = HO_K[d], v = { dest: j.dest || j.to, to: j.to, at: d === "up" ? t("ho.at.up") : t("ho.at.down") };
   const end = ["send", "run"].indexOf(j.phase) < 0, out = { text: "", tail: null, after: "", spin: !end, acts: [], cmp: null };
@@ -475,7 +475,7 @@ function hoJobPaint() {
           b.textContent = t(j.cmpOpen ? "ho.cmp.hide" : "ho.cmp.show"); b.setAttribute("aria-expanded", j.cmpOpen ? "true" : "false"); cmp.hidden = !j.cmpOpen;
         });
         b.dataset.k = "cmp"; b.setAttribute("aria-controls", "rp-ho-cmp");
-      } else if (a === "src") btn(t("ho.keys.go"), () => rpGoDataSrc());
+      } else if (a === "src") { const b = btn(t("ho.keys.go"), () => rpGoDataSrc(b, j.missing, "handoff")); b.setAttribute("aria-haspopup", "dialog"); }
       else if (a === "dest") btn(K.go(), () => hoGoDest(j));
       else if (a === "dismiss") btn(t("ho.dismiss"), () => { HO.jobs.delete(j.dir + ":" + j.id); n.hidden = true; n.textContent = ""; hoJobPaint(); const h = $("rp-name"); if (h) h.focus(); });
     }

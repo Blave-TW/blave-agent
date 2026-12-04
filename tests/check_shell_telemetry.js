@@ -203,7 +203,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   // 0.1.6 起沒送出點(社群段平鋪),但 0.1.5 舊外殼還在送、api 要繼續收、兩端順序要一致:留到 0.1.5 退場。
   // browser_source 同理:0.1.8 拿掉來源卡、沒有送出點了,0.1.7 還在送
   // tv_read / tv_fix / tv_fail_compile:送進 TradingView 的流程改成停在交接(Wei 2026-09-28),三個入口拿掉之後沒有送出點;0.1.8 開發版之前的外殼還在送
-  const LEGACY = ["library_comm", "browser_source", "tv_read", "tv_fix", "tv_fail_compile", "lock_switch", "phone_pair", "phone_revoke", "phone_vfy_shown", "phone_vfy_ok", "phone_vfy_locked", "phone_reverify"];   // lock_switch:0.1.37 起切換／新對話不再上鎖,舊外殼還在送;phone_pair 以下六個:0.1.43 配對與驗證碼搬離電腦版,0.1.42 以前還在送
+  const LEGACY = ["settings_datasrc", "library_comm", "browser_source", "tv_read", "tv_fix", "tv_fail_compile", "lock_switch", "phone_pair", "phone_revoke", "phone_vfy_shown", "phone_vfy_ok", "phone_vfy_locked", "phone_reverify"];   // lock_switch:0.1.37 起切換／新對話不再上鎖,舊外殼還在送;phone_pair 以下六個:0.1.43 配對與驗證碼搬離電腦版,0.1.42 以前還在送
   // 先佔名字、送出點還沒併進來的(report_pdf = 報告「存成 PDF」):送出點一進來這條就紅,提醒把它從這裡拿掉
   // contract_switch:0.1.24 只顯示生效合約、不做換合約的下拉(策略組合頁還沒有);下拉進來時從這裡拿掉
   const RESERVED = ["report_pdf"];   // contract_switch 0.1.24 有送出點了(策略組合的合約下拉)
@@ -247,7 +247,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     // 0.1.39 Codex 引擎隨包(shell/codexpkg.js 經 o.track 送;main.js codexPkg 接到 telemetry)
     if (/track\("feature_used", \{ name: "codex_pkg_done" \}\)/.test(fs.readFileSync(path.join(R, "..", "codexpkg.js"), "utf8")) && /track: \(ev, props\) => tm\(\)\.track\(ev, props\),\n\s*onChange: \(s\) => \{[^\n]*"codex-pkg-state"/.test(mainS)) MAIN_SENT.push("codex_pkg_done"); }
   const noSender = FEATURES.filter((n) => !used.has(n) && LEGACY.indexOf(n) < 0 && RESERVED.indexOf(n) < 0 && DROPPED.indexOf(n) < 0 && MAIN_SENT.indexOf(n) < 0);
-  t("白名單上每個名字都有送出點(library_comm / browser_source / tv_read / tv_fix / tv_fail_compile 例外:留給舊外殼;pick_gate_lock 0.1.12 起、browser_hb_head 0.1.20 起、trade_lev_ack 0.1.24 起、library_note 閱讀頁拿掉後、sfolder_auto 0.1.45 起、rp_help_* 0.1.47 起、mg_sizing_open 0.1.56 起、clarify_self 0.1.59 起無送出點)", noSender.length === 0 && LEGACY.concat(RESERVED, DROPPED).every((n) => FEATURES.includes(n) && !used.has(n))); if (noSender.length) console.log("      沒送出點:" + noSender.join(", "));
+  t("白名單上每個名字都有送出點(settings_datasrc 0.1.71 起 / library_comm / browser_source / tv_read / tv_fix / tv_fail_compile 例外:留給舊外殼;pick_gate_lock 0.1.12 起、browser_hb_head 0.1.20 起、trade_lev_ack 0.1.24 起、library_note 閱讀頁拿掉後、sfolder_auto 0.1.45 起、rp_help_* 0.1.47 起、mg_sizing_open 0.1.56 起、clarify_self 0.1.59 起無送出點)", noSender.length === 0 && LEGACY.concat(RESERVED, DROPPED).every((n) => FEATURES.includes(n) && !used.has(n))); if (noSender.length) console.log("      沒送出點:" + noSender.join(", "));
   /* 綁卡／儲值入口一個都不能漏(0.1.16):外開綁卡／儲值頁(acctUrl)的地方只准兩個——預檢卡 / 402 卡的 acctAction(記 acct_card_click)
      與 bindGo(記 bind_* / topup_*);以後誰再寫一顆 openExternal(acctUrl()) 卻沒記,這條就紅。
      策略庫兩個入口開的是設定 › 帳號與方案(planOpen)、不經 acctUrl,逐一釘住;每個 bind_* / topup_* 都要真的有入口在送 */
@@ -302,7 +302,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const bg = /function bindGo\(name\) \{[^\n]*\}/.exec(app), calls = [];
     if (bg) new Function("window", "acctUrl", bg[0] + "\nbindGo(\"bind_set\");")({ blave: { trackFeature: (n) => { calls.push("t:" + n); throw new Error("x"); }, openExternal: (u) => calls.push("o:" + u) } }, () => "U");
     t("…bindGo 先送 feature_used 再外開同一頁;送的那一步丟例外也照樣外開", calls.join() === "t:bind_set,o:U"); }
-  t("送出點只在功能那一層:report 六個分頁在 #rp-tabs 的 click(程式自動選預設分頁不記)、下單分頁在 trSetTab、選擇策略在 psOpen、切雲端在 envSwitch、掃描在 rpRobAsk 送出成功、樣本外驗證在 rpWfAsk 送出成功、聊天在 started、停止在 stopTurn 按下(排隊中按 = queue_cancel,由主行程記)、設定兩類在 setCat、送上 / 拉回在 hoAsk 確認",
+  t("送出點只在功能那一層:report 六個分頁在 #rp-tabs 的 click(程式自動選預設分頁不記)、下單分頁在 trSetTab、選擇策略在 psOpen、切雲端在 envSwitch、掃描在 rpRobAsk 送出成功、樣本外驗證在 rpWfAsk 送出成功、聊天在 started、停止在 stopTurn 按下(排隊中按 = queue_cancel,由主行程記)、設定一類在 setCat(settings_datasrc 0.1.71 起停送)、送上 / 拉回在 hoAsk 確認",
     /const RP_TAB_FEATURE = \{ bt: "report_backtest", tr: "report_trades", rob: "report_scan", wf: "report_wf", xt: "report_xt", code: "report_code" \};\n\$\("rp-tabs"\)\.addEventListener\("click", \(e\) => \{[^\n]*\n\s*const b = e\.target\.closest\("\.rp-tab"\); if \(!b \|\| b\.disabled\) return;\n\s*rpShowTab\(b\.dataset\.tab\); trackFeature\(RP_TAB_FEATURE\[b\.dataset\.tab\]\);\n/.test(appSrc)
     && !/trackFeature/.test(appSrc.slice(appSrc.indexOf("function rpShowTab("), appSrc.indexOf("function rpRobOpts(")))
     && /function trSetTab\(tab, focus\) \{\n\s*TR\.tab = tab; TR\.landed = true;\n\s*trackFeature\(TR_TAB_FEATURE\[tab\]\);/.test(trSrc)
@@ -310,7 +310,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     && /\.then\(\(ok\) => \{ if \(ok\) trackFeature\("scan_requested"\); resolve\(ok \? at : false\); \}, \(\) => resolve\(false\)\)/.test(appSrc)
     && /\.then\(\(ok\) => \{ if \(ok\) trackFeature\("wf_requested"\); resolve\(ok \? at : false\); \}, \(\) => resolve\(false\)\)/.test(appSrc) && /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent"\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); \}/.test(appSrc)
     && /turnStopping = true; turnStopped = true; sendBtnSync\(\);\n\s*if \(!\(T && T\.queued\)\) trackFeature\("chat_stop"\);/.test(appSrc)
-    && /if \(cat === "src"\) \{ srcLoad\(\); trackFeature\("settings_datasrc"\); \}/.test(appSrc) && /if \(cat === "plan"\) \{ planPaint\(\); trackFeature\("settings_plan"\);/.test(appSrc)
+    && /if \(cat === "src"\) srcLoad\(\);/.test(appSrc) && !/trackFeature\("settings_datasrc"\)/.test(appSrc) && /if \(cat === "plan"\) \{ planPaint\(\); trackFeature\("settings_plan"\);/.test(appSrc)
     && /trackFeature\(dir === "up" \? "handoff_cloud" : "handoff_pull"\);   \/\/ ack 成功才算用過/.test(hoSrc)
     && hoSrc.indexOf('trackFeature(dir === "up" ? "handoff_cloud"') > hoSrc.indexOf("if (!r || !r.ok) {", hoSrc.indexOf("async function hoRun(")));
   // 主行程:preload 只暴露 send、主行程只收自家頁面、名字交給 track()——表外的整則不送、表內的 props 只有 name 一格
