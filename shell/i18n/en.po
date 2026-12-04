@@ -3952,34 +3952,25 @@ msgstr "This key lacks spot permission; Binance will reject spot strategies’ o
 msgid "cx.ip.copyThis"
 msgstr "Copy this IP"
 
-# ---- 設定 › 資料來源(自帶資料來源;renderer/datasrc.js) ----
+# ---- 金鑰(自帶資料來源;0.1.71 起在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
 
 msgid "src.title"
 msgstr "Data sources"
 
 msgid "src.add"
-msgstr "Add Data Source"
+msgstr "Add Key"
 
 msgid "src.name"
-msgstr "Name (letters and digits; can’t be changed later)"
-
-msgid "src.nameLocked"
 msgstr "Name"
 
 msgid "src.rowMissing"
-msgstr "No key yet · used by: {names}"
+msgstr "No key yet · used by {names}"
 
 msgid "src.addMissing"
-msgstr "Add"
-
-msgid "src.fields"
-msgstr "Fields"
+msgstr "Add Key"
 
 msgid "src.addField"
-msgstr "Add a field"
-
-msgid "src.howto"
-msgstr "Stored on this computer; the agent and strategy code can read it. Strategies read it as {vars}; values aren’t shown again after saving."
+msgstr "Add a Field"
 
 msgid "src.edit"
 msgstr "Edit"
@@ -3987,17 +3978,11 @@ msgstr "Edit"
 msgid "src.del"
 msgstr "Delete"
 
-msgid "src.back"
-msgstr "Data sources"
-
 msgid "src.fieldName"
 msgstr "Field name"
 
 msgid "src.value"
 msgstr "Paste the key"
-
-msgid "src.common"
-msgstr "Common names"
 
 msgid "src.show"
 msgstr "Show"
@@ -4021,16 +4006,16 @@ msgid "src.errName"
 msgstr "The name can’t be empty."
 
 msgid "src.errReserved"
-msgstr "Names can’t start with DATA (the environment variable prefix is already DATA_). Choose another."
+msgstr "Names can’t start with DATA. Choose another."
 
 msgid "src.errDup"
-msgstr "There is already a data source called “{name}”. To change its keys, go back and press Edit on it."
+msgstr "{name} already exists. To change its key, press Edit on it."
 
 msgid "src.errField"
-msgstr "Field names use uppercase letters, digits and underscores only, and start with a letter."
+msgstr "Field names use letters, digits and underscores, starting with a letter."
 
 msgid "src.errFieldDup"
-msgstr "This source already has a field called {field}."
+msgstr "There’s already a field called {field}."
 
 msgid "src.errSave"
 msgstr "It wasn’t saved, and nothing changed. Try again."
@@ -4042,7 +4027,7 @@ msgid "src.delBody1"
 msgstr "This deletes the {source} key from this computer. It can’t be undone; to use it again you paste the key in again."
 
 msgid "src.delBody2"
-msgstr "Used by: {names}. After deletion they can’t fetch this data in backtests or live runs."
+msgstr "Used by {names}. After deleting, they can’t fetch this data."
 
 msgid "src.delBlocked"
 msgstr "{name} is trading with {source}, so it can’t be deleted now. Set its amount to 0 in Portfolio first, then delete."
@@ -4050,38 +4035,17 @@ msgstr "{name} is trading with {source}, so it can’t be deleted now. Set its a
 msgid "src.gotIt"
 msgstr "Got It"
 
-msgid "src.empty1"
-msgstr "No data sources with your own key yet."
-
-msgid "src.rowLocal.one"
-msgstr "{n} field · used by: {names}"
-
-msgid "src.rowLocal.other"
-msgstr "{n} fields · used by: {names}"
-
-msgid "src.rowLocalNone.one"
-msgstr "{n} field · not used by any strategy yet"
-
-msgid "src.rowLocalNone.other"
-msgstr "{n} fields · not used by any strategy yet"
-
 msgid "src.rmField"
 msgstr "Remove this field"
 
 msgid "src.errValue"
-msgstr "{field} has characters that can’t be used (spaces, non-ASCII, single quotes, backslashes or ${). Make sure you pasted the key itself."
+msgstr "{field} has characters that can’t be used. Make sure you pasted the key itself."
 
 msgid "src.errFieldReserved"
-msgstr "The field name {field} can’t be used with this source. Choose another, such as TOKEN."
+msgstr "{field} can’t be used with this name. Choose another, such as TOKEN."
 
 msgid "src.errBusy"
-msgstr "The workspace settings file is in use, so nothing was saved. Wait a few seconds and try again."
-
-msgid "src.cloudLead"
-msgstr "Data sources on the cloud machine. Read-only."
-
-msgid "src.cloudEmpty"
-msgstr "There are no data sources on the cloud machine."
+msgstr "The key file is busy, so nothing was saved. Try again in a few seconds."
 
 msgid "ho.up.btn"
 msgstr "Send to Cloud…"
@@ -4620,7 +4584,7 @@ msgid "rp.btnUpdate"
 msgstr "Update now"
 
 msgid "rp.missKey.go"
-msgstr "Open Data Sources"
+msgstr "Add Key"
 
 msgid "cx.ip.cloudNone"
 msgstr "Couldn’t read the cloud machine’s IP"
@@ -11584,7 +11548,7 @@ msgid "ho.keys.failedB"
 msgstr "Saved in the cloud as {dest}, but the data-source keys weren’t written, so it hasn’t been checked yet."
 
 msgid "ho.keys.go"
-msgstr "Open Data Sources"
+msgstr "Add Key"
 
 msgid "ho.notrun.order"
 msgstr "Saved {at} as {dest}. It can place orders, so it wasn’t run; only the code was checked."
@@ -13719,3 +13683,46 @@ msgstr "Needs the {src} key."
 
 msgid "sc.card.needKeys"
 msgstr "Needs the {a} and {b} keys."
+
+# 資料頁金鑰區(0.1.71 從 設定 › 資料來源 搬進資料頁;設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
+# 區標題(資料表正下方)
+msgid "ud.keys"
+msgstr "Keys"
+
+# 金鑰區一般列的小字:用到它的策略與收集腳本(名字一律 textContent)
+msgid "src.rowUsed"
+msgstr "Used by {names}"
+
+msgid "src.rowNone"
+msgstr "Not used yet"
+
+# 加金鑰框的標題:〔新增金鑰〕／〔修改〕
+msgid "src.tNew"
+msgstr "Add Key"
+
+msgid "src.tEdit"
+msgstr "Edit the {src} Key"
+
+# placeholder
+msgid "src.namePh"
+msgstr "e.g. FINMIND"
+
+# placeholder:〔加一欄〕之後新的那一列的欄名
+msgid "src.fieldPh"
+msgstr "e.g. SECRET"
+
+# 加金鑰框下面那一句(不是收集腳本的時候;收集腳本寫 src.sendTo)
+msgid "src.where"
+msgstr "Stored on this computer. Hidden after saving."
+
+# src.errValue 那句的 title:不能用的字元
+msgid "src.errValueTip"
+msgstr "No spaces, non-ASCII, single quotes, backslashes or ${"
+
+# 收集腳本詳情 kv:這支用到的金鑰(來源名＋〔修改〕)
+msgid "sc.kv.keys"
+msgstr "Keys"
+
+# 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
+msgid "sc.bad.nokey"
+msgstr "The {src} key is missing, so nothing was fetched."

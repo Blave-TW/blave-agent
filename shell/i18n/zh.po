@@ -3977,34 +3977,25 @@ msgstr "這把金鑰沒開現貨權限，現貨策略的單會被 Binance 拒絕
 msgid "cx.ip.copyThis"
 msgstr "複製這個 IP"
 
-# ---- 設定 › 資料來源(自帶資料來源;renderer/datasrc.js) ----
+# ---- 金鑰(自帶資料來源;0.1.71 起在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
 
 msgid "src.title"
 msgstr "資料來源"
 
 msgid "src.add"
-msgstr "新增資料來源"
+msgstr "新增金鑰"
 
 msgid "src.name"
-msgstr "名稱（英文字母與數字，之後不能改）"
-
-msgid "src.nameLocked"
 msgstr "名稱"
 
 msgid "src.rowMissing"
-msgstr "還沒有金鑰 · 用到它的策略：{names}"
+msgstr "還沒有金鑰 · 用到它的：{names}"
 
 msgid "src.addMissing"
-msgstr "新增"
-
-msgid "src.fields"
-msgstr "欄位"
+msgstr "加金鑰"
 
 msgid "src.addField"
-msgstr "加一個欄位"
-
-msgid "src.howto"
-msgstr "存在這台電腦，agent 與策略程式讀得到。策略裡用 {vars} 讀它，儲存後不再顯示內容。"
+msgstr "加一欄"
 
 msgid "src.edit"
 msgstr "修改"
@@ -4012,17 +4003,11 @@ msgstr "修改"
 msgid "src.del"
 msgstr "刪除"
 
-msgid "src.back"
-msgstr "資料來源"
-
 msgid "src.fieldName"
-msgstr "欄位名稱"
+msgstr "欄名"
 
 msgid "src.value"
 msgstr "貼上金鑰"
-
-msgid "src.common"
-msgstr "常用欄名"
 
 msgid "src.show"
 msgstr "顯示"
@@ -4046,16 +4031,16 @@ msgid "src.errName"
 msgstr "名稱不能是空的。"
 
 msgid "src.errReserved"
-msgstr "名稱不能用 DATA 開頭（環境變數的前綴已經是 DATA_）。換一個。"
+msgstr "名稱不能用 DATA 開頭，換一個。"
 
 msgid "src.errDup"
-msgstr "已經有一個叫「{name}」的資料來源。要換金鑰，回清單按它的「修改」。"
+msgstr "已經有 {name}。要換金鑰，按它的「修改」。"
 
 msgid "src.errField"
-msgstr "欄位名稱只能用大寫英文字母、數字與底線，以字母開頭。"
+msgstr "欄名只能用英文字母、數字與底線，以字母開頭。"
 
 msgid "src.errFieldDup"
-msgstr "這個來源已經有一個叫 {field} 的欄位。"
+msgstr "已經有一欄叫 {field}。"
 
 msgid "src.errSave"
 msgstr "沒有存成功，什麼都沒有改變。再按一次試試。"
@@ -4067,7 +4052,7 @@ msgid "src.delBody1"
 msgstr "會從這台電腦刪掉 {source} 的金鑰，刪了不能復原，要再用就得重新貼一次。"
 
 msgid "src.delBody2"
-msgstr "用到它的策略：{names}。刪除後它們回測與執行時會抓不到這份資料。"
+msgstr "用到它的：{names}。刪了它們會抓不到資料。"
 
 msgid "src.delBlocked"
 msgstr "{name} 正在下單且用到 {source}，現在不能刪。先到「策略組合」把它的金額設為 0，再回來刪。"
@@ -4075,38 +4060,17 @@ msgstr "{name} 正在下單且用到 {source}，現在不能刪。先到「策�
 msgid "src.gotIt"
 msgstr "知道了"
 
-msgid "src.empty1"
-msgstr "還沒有自帶金鑰的資料來源。"
-
-msgid "src.rowLocal.one"
-msgstr "{n} 個欄位 · 用到它的策略：{names}"
-
-msgid "src.rowLocal.other"
-msgstr "{n} 個欄位 · 用到它的策略：{names}"
-
-msgid "src.rowLocalNone.one"
-msgstr "{n} 個欄位 · 還沒有策略用到"
-
-msgid "src.rowLocalNone.other"
-msgstr "{n} 個欄位 · 還沒有策略用到"
-
 msgid "src.rmField"
 msgstr "拿掉這個欄位"
 
 msgid "src.errValue"
-msgstr "{field} 有不能用的字元（空白、中文、單引號、反斜線或 ${）。確認貼上的是金鑰本身。"
+msgstr "{field} 有不能用的字元。確認貼上的是金鑰本身。"
 
 msgid "src.errFieldReserved"
-msgstr "{field} 這個欄位名稱不能用在這個來源上。換一個，例如 TOKEN。"
+msgstr "{field} 不能用在這個名稱上，換一個，例如 TOKEN。"
 
 msgid "src.errBusy"
-msgstr "工作區的設定檔正在被使用，沒有儲存。等幾秒再試一次。"
-
-msgid "src.cloudLead"
-msgstr "雲端主機上的資料來源，唯讀。"
-
-msgid "src.cloudEmpty"
-msgstr "雲端主機上沒有資料來源。"
+msgstr "金鑰檔正在被寫入，沒有儲存。等幾秒再試。"
 
 msgid "ho.up.btn"
 msgstr "送上雲端…"
@@ -4646,7 +4610,7 @@ msgid "rp.btnUpdate"
 msgstr "立即更新"
 
 msgid "rp.missKey.go"
-msgstr "去資料來源"
+msgstr "加金鑰"
 
 msgid "cx.ip.cloudNone"
 msgstr "讀不到雲端主機的 IP"
@@ -11633,7 +11597,7 @@ msgid "ho.keys.failedB"
 msgstr "已存成雲端的 {dest}，但資料來源金鑰沒寫進去，所以還沒確認它跑得起來。"
 
 msgid "ho.keys.go"
-msgstr "去資料來源"
+msgstr "加金鑰"
 
 msgid "ho.notrun.order"
 msgstr "已存成{at} {dest}。它會下單，所以沒有試跑，只檢查了程式碼。"
@@ -13803,3 +13767,46 @@ msgstr "還缺 {src} 金鑰。"
 
 msgid "sc.card.needKeys"
 msgstr "還缺 {a}、{b} 金鑰。"
+
+# 資料頁金鑰區(0.1.71 從 設定 › 資料來源 搬進資料頁;設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
+# 區標題(資料表正下方)
+msgid "ud.keys"
+msgstr "金鑰"
+
+# 金鑰區一般列的小字:用到它的策略與收集腳本(名字一律 textContent)
+msgid "src.rowUsed"
+msgstr "用到它的：{names}"
+
+msgid "src.rowNone"
+msgstr "還沒有東西用到"
+
+# 加金鑰框的標題:〔新增金鑰〕／〔修改〕
+msgid "src.tNew"
+msgstr "新增金鑰"
+
+msgid "src.tEdit"
+msgstr "修改 {src} 金鑰"
+
+# placeholder
+msgid "src.namePh"
+msgstr "例：FINMIND"
+
+# placeholder:〔加一欄〕之後新的那一列的欄名
+msgid "src.fieldPh"
+msgstr "例：SECRET"
+
+# 加金鑰框下面那一句(不是收集腳本的時候;收集腳本寫 src.sendTo)
+msgid "src.where"
+msgstr "存在這台電腦，儲存後不再顯示。"
+
+# src.errValue 那句的 title:不能用的字元
+msgid "src.errValueTip"
+msgstr "不能有空白、中文、單引號、反斜線或 ${"
+
+# 收集腳本詳情 kv:這支用到的金鑰(來源名＋〔修改〕)
+msgid "sc.kv.keys"
+msgstr "金鑰"
+
+# 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
+msgid "sc.bad.nokey"
+msgstr "缺 {src} 金鑰，抓不到資料。"
