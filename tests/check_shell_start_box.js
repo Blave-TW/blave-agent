@@ -473,7 +473,7 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       const optC = () => cur()[0], failOf = (o) => why(o) && why(o).cls.has("cf-fail") ? why(o) : null, btnOfF = (o) => (failOf(o) ? failOf(o).all().find((k) => k.tag === "button") : null);
       { const w = failW({ report: { events: [fail("a", 60)], states: { a: { updated_at: now() - 600 } } } }), c = optC(), f = failOf(c);
         ok("§1 a 最近一次失敗(晚於 updated_at):原因行是灰記號＋「「{name}」執行出錯」＋〔請 agent 查原因〕,不轉圈;補齊照樣停用、預選等新訊號",
-          !!f && !spinOf(c) && f.kids[0].cls.has("fault-mark") && f.kids[0].attrs["aria-hidden"] === "true" && /tr\.opt\.catchFailed\{"name":"測試-0050","n":0\}/.test(f.textContent)
+          !!f && !spinOf(c) && f.kids[0].cls.has("fault-mark") && f.kids[0].attrs["aria-hidden"] === "true" && /tr\.opt\.catchFailed\{"name":"測試-0050"\}tr\.err\.ask$/.test(f.textContent)
           && btnOfF(c) && btnOfF(c).textContent === "tr.err.ask" && c.input.disabled === true && c.input.attrs["aria-describedby"] === c.d.id && sel() === "wait", { d: c.d.textContent });
         ok("§1 開框就記 start_sig_fail;TR.startUnread 記著這一態(重畫比對用)", w.env.tracked.includes("start_sig_fail") && w.env.TR.startUnread.fail === "fail:a:0", w.env.tracked);
         const ta = $("ta"); ta.value = "";
@@ -499,12 +499,14 @@ const NONE = { text: null, n: 0, key: "", items: [] };
         st.a.updated_at = now() + 1; w.M.trStartReadRefresh();
         ok("§1 框開著時恢復了(之後又成功):原地換回轉圈", !failOf(optC()) && !!spinOf(optC()) && w.env.TR.startUnread.fail === ""); }
       { const w = failW({ report: { events: [fail("a", 120), fail("b", 30)], states: { a: { updated_at: now() - 600 }, b: { updated_at: now() - 600 } } } });
-        ok("§1 兩支都在報錯:點名最近失敗的那支＋「等 1 支」(tr.opt.catchFailedMany)", /tr\.opt\.catchFailedMany\{"name":"BTC 動能","n":1\}/.test(failOf(optC()).textContent), failOf(optC()).textContent); }
+        ok("§1 兩支都在報錯:點名最近失敗的那支;{n} = 總支數 2(同 tr.ov.evStratMany 的 zh)、{more} = 其餘 1 支(en 用)", /tr\.opt\.catchFailedMany\{"name":"BTC 動能","n":2,"more":1\}/.test(failOf(optC()).textContent), failOf(optC()).textContent); }
+      { const w = failW({ amounts: { a: 100, b: 50, c: 10 }, report: { events: [fail("a", 120), fail("b", 30), fail("c", 60)], states: { a: { updated_at: 1 }, b: { updated_at: 1 }, c: { updated_at: 1 } } } });
+        ok("§1 三支都在報錯:n = 3、more = 2", /tr\.opt\.catchFailedMany\{"name":"BTC 動能","n":3,"more":2\}/.test(failOf(optC()).textContent), failOf(optC()).textContent); }
       { const long = "一二三四五六七八九十一二三四五六七八九十一二", w = failW({ names: { a: long }, report: { events: [fail("a", 60)], states: { a: { updated_at: 1 } } } });
         ok("§1 顯示名超過 20 字截尾加「…」", failOf(optC()).textContent.includes('"name":"一二三四五六七八九十一二三四五六七八九十…"'), failOf(optC()).textContent); }
       { const ND = "lib.data.DataAccessError: no key", g = { label: "登入", on: () => { g.hit = (g.hit || 0) + 1; } };
         const w = failW({ gate: (kind) => (kind === "event" ? g : null), report: { events: [fail("a", 30), fail("b", 90, { error: ND })], states: { a: { updated_at: 1 }, b: { updated_at: 1 } } } }), f = failOf(optC());
-        ok("§1 其中一支是沒有資料權限:只講那支(權限句),鈕是資料閘門那顆(dataGateAction(\"event\"))", /tr\.opt\.catchNoData\{"name":"BTC 動能","n":0\}/.test(f.textContent) && btnOfF(optC()).textContent === "登入"
+        ok("§1 其中一支是沒有資料權限:只講那支(權限句),鈕是資料閘門那顆(dataGateAction(\"event\"))", /tr\.opt\.catchNoData\{"name":"BTC 動能"\}/.test(f.textContent) && btnOfF(optC()).textContent === "登入"
           && !/catchFailed/.test(f.textContent) && w.env.TR.startUnread.fail === "noData:b:0", f.textContent);
         await btnOfF(optC()).on.click[0](EV);
         ok("§1 …按資料閘門那顆:框關、閘門動作跑一次、沒送指令", !w.open() && g.hit === 1 && w.sent.length === 0); }
@@ -547,5 +549,11 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       && get("tr.opt.waitDesc") === "現在不下單。之後只減不加，訊號換方向才恢復。"   // 0.1.71 §2.2 定稿:機器會放行減倉時那句
       && get("tr.opt.catchDesc").replace("{how}", get("tr.opt.catchHow.market")) === "現在用市價補到目前訊號，可能中途上車。"
       && get("tr.means.1") === "只在電腦醒著、Blave 開著、有網路時跑。" && get("tr.means.2") === "睡眠、關機或結束 Blave 就停，{venue}上的部位不平倉。" && get("tr.means.3") === "重開 Blave 後要再按「啟動下單」。" && get("tr.means.4") === "交易所的停損單不受影響，建議掛上。" && get("tr.means.cloud") === "要 24 小時跑：" && get("tr.means.cloudGo") === "改用雲端主機"); }
+  { const zh = strings.slice(strings.indexOf("\n  zh: {")), en = strings.slice(strings.indexOf("\n  en: {"), strings.indexOf("\n  zh: {"));
+    const g = (blk, k) => (blk.match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1] || "";
+    // 跟 tr.ov.evStratMany 同一個語意:zh {n} = 總支數(「A」等 2 支)、en {more} = 其餘幾支(A and 1 more);web 照這兩句逐字跟
+    ok("§1 tr.opt.catchFailedMany:zh 用 {n}(總數)、en 用 {more}(其餘),同 tr.ov.evStratMany", /\{n\} 支/.test(g(zh, "tr.opt.catchFailedMany")) && !/\{more\}/.test(g(zh, "tr.opt.catchFailedMany"))
+      && /\{more\} more/.test(g(en, "tr.opt.catchFailedMany")) && !/\{n\}/.test(g(en, "tr.opt.catchFailedMany")) && /\{n\} 支/.test(g(zh, "tr.ov.evStratMany")) && /\{more\} more/.test(g(en, "tr.ov.evStratMany")),
+      [g(zh, "tr.opt.catchFailedMany"), g(en, "tr.opt.catchFailedMany")]); }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

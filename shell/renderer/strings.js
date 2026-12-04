@@ -4387,7 +4387,7 @@ const STRINGS = {
     "sc.card.needKey": "Needs the {src} key.",
     "sc.card.needKeys": "Needs the {a} and {b} keys.",
     "tr.opt.catchFailed": "“{name}” hit an error, so there’s no signal yet.",
-    "tr.opt.catchFailedMany": "“{name}” and {n} more hit errors, so there’s no signal yet.",
+    "tr.opt.catchFailedMany": "“{name}” and {more} more hit errors, so there’s no signal yet.",
     "tr.opt.catchNoData": "“{name}” has no Blave data access, so there’s no signal yet.",
     "tr.opt.waitMark": "Reduce only",
     "tr.opt.waitMarkOld": "Waiting for a signal",

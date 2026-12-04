@@ -3343,7 +3343,8 @@ function trStartFailWhy(f) {
   const sp = trEl("span", "cf-wait cf-fail"), mk = trEl("span", "fault-mark"), box = trEl("span", "");
   mk.setAttribute("aria-hidden", "true");
   const nm0 = trDisplay(f.name), nm = Array.from(nm0).length > 20 ? Array.from(nm0).slice(0, 20).join("") + "…" : nm0;
-  box.append(t(f.kind === "noData" ? "tr.opt.catchNoData" : f.n ? "tr.opt.catchFailedMany" : "tr.opt.catchFailed", { name: nm, n: f.n }));
+  // 兩支以上:同 tr.ov.evStratMany,zh {n} = 總支數、en {more} = 其餘幾支(f.n 是其餘幾支)
+  box.append(t(f.kind === "noData" ? "tr.opt.catchNoData" : f.n ? "tr.opt.catchFailedMany" : "tr.opt.catchFailed", f.n ? { name: nm, n: f.n + 1, more: f.n } : { name: nm }));
   let b = null;
   if (f.kind === "noData") {
     const g = typeof dataGateAction === "function" ? dataGateAction("event", { btn: () => b }) : null;

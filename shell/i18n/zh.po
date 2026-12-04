@@ -13808,7 +13808,7 @@ msgstr "還缺 {a}、{b} 金鑰。"
 msgid "tr.opt.catchFailed"
 msgstr "「{name}」執行出錯，算不出訊號。"
 
-# 同上,兩支以上:{n} = 其餘幾支(同 tr.ov.evStratMany 的算法)
+# 同上,兩支以上(同 tr.ov.evStratMany):zh {n} = 總支數(「A」等 2 支),en {more} = 其餘幾支(and 1 more)
 msgid "tr.opt.catchFailedMany"
 msgstr "「{name}」等 {n} 支策略執行出錯，算不出訊號。"
 

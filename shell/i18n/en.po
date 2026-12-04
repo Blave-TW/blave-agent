@@ -13724,9 +13724,9 @@ msgstr "Needs the {a} and {b} keys."
 msgid "tr.opt.catchFailed"
 msgstr "“{name}” hit an error, so there’s no signal yet."
 
-# 同上,兩支以上:{n} = 其餘幾支(同 tr.ov.evStratMany 的算法)
+# 同上,兩支以上(同 tr.ov.evStratMany):zh {n} = 總支數(「A」等 2 支),en {more} = 其餘幾支(and 1 more)
 msgid "tr.opt.catchFailedMany"
-msgstr "“{name}” and {n} more hit errors, so there’s no signal yet."
+msgstr "“{name}” and {more} more hit errors, so there’s no signal yet."
 
 # 同上,錯誤是沒有 Blave 資料權限(DataAccessError):後面接資料閘門那顆(dataGateAction("event"))
 msgid "tr.opt.catchNoData"
