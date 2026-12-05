@@ -2200,7 +2200,7 @@ function mpFreeSync() {
   if (keep !== na && keep.length !== na.length) { slot.unavailable = keep; mpSave(); return true; }
   return was !== MP.freeOnly || before !== MP.model;
 }
-function acctSet(s) { acct = s; if (mpFreeSync()) mpPaint(); }
+function acctSet(s) { acct = s; if (s) acctMiss = false; if (mpFreeSync()) mpPaint(); }
 
 /* 用那個 model 成功跑完一輪 = 現在能用了(升級了方案),把標記拿掉。 */
 function mpMarkWorks(id) {
@@ -4849,6 +4849,8 @@ function blaveLoginFlow(card) {
    視窗回到前景時自動重查(節流 10 秒;還是不能跑就 5 秒後再查,最多 3 次):綁完卡回來,卡片
    自己換成「可以開始了 / 額度到了」。不自動重送——那句話可能是下單。 */
 let acct = null, acctCard = null, acctAt = 0, acctRetry = 0;
+// 最近一次 acctCheck 沒問到(斷網、api 打不到):acct 留著上一次的,資料頁 Blave 那一列不拿它畫「正常」
+let acctMiss = false;
 /* Blave 餘額(設計師第五批 c;e2e 0.1.8 #100)。看得到它的地方(帳號與方案那一列、模型選單底部)都只經過這裡:
    balLoad() 讀、balNow() 給字。來源是電腦版自己的端點(主行程 window.blave.balance,帶 token + app_secret);帳號狀態不回餘額。
    整數、千分位、四捨五入——跟網頁同一個算法(Intl.NumberFormat 的預設),同一個人在兩邊要看到同一個數字。一律 TWD。
@@ -5023,6 +5025,7 @@ async function acctCheck(o) {
   acctAt = Date.now();
   acctPending++;
   const s = await window.blave.accountStatus().finally(() => { acctPending--; acctSettled = true; });
+  acctMiss = !s;
   if (!hasToken) return;                    // 在途時登出了:這筆是舊帳號的
   await authSync();
   if (AUTH.revoked) acct = null;            // 登入已失效:手上那份是失效前的,不拿它畫「已登入」的方案

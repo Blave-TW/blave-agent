@@ -56,18 +56,20 @@ function gate(st) {
   ok("p3Route:bind_ud → plan_box from=ud(不落到 set)", /bind_data: "data", bind_event: "data", bind_ud: "ud",/.test(p3));
 
   // ── 2. Blave 那一列 ──
-  const mkRow = (booted, g) => {
+  const mkRow = (booted, g, blaveOk) => {
     const made = [];
     const udBtn = (cls, text, on) => { const b = { cls, text, on, dataset: {} }; made.push(b); return b; };
     const td = { kids: [], set textContent(_) { this.kids = []; }, appendChild(c) { this.kids.push(c); } };
-    const fn = new Function("udBtn", "dataGateAction", "sideBooted", cut(src, "udGateFill") + "; return udGateFill;")(udBtn, () => g, booted);
+    const udStatusCell = (stale) => ({ firstChild: { okCell: !stale } });
+    const fn = new Function("udBtn", "dataGateAction", "sideBooted", "udBlaveOk", "udStatusCell", cut(src, "udGateFill") + "; return udGateFill;")(udBtn, () => g, booted, () => !!blaveOk, udStatusCell);
     return { state: fn(td), td, made };
   };
   { const r = mkRow(false, { label: "pv.signin", idle: "pv.signin", state: "out", on() {} });
     ok("開機讀到 token 之前不畫鈕(同 sideBooted)", r.state === null && r.td.kids.length === 0); }
   { const r = mkRow(true, { label: "pv.signin", idle: "pv.signin", state: "out", on() {} });
     ok("畫出鈕:btn-quiet hit44、等待中換回原字用的 data-signin、回 state 給 ud_gate_shown", r.state === "out" && r.td.kids.length === 1 && r.made[0].cls === "btn-quiet hit44" && r.made[0].dataset.signin === "pv.signin"); }
-  { const r = mkRow(true, null); ok("拿得到資料:留白、不記曝光", r.state === null && r.td.kids.length === 0); }
+  { const r = mkRow(true, null); ok("沒有鈕、確定不了拿得到資料(udBlaveOk 不成立):留白、不記曝光", r.state === null && r.td.kids.length === 0); }
+  { const r = mkRow(true, null, true); ok("沒有鈕、確定拿得到資料:畫「正常」那一格(同手動資料、達錢),不記曝光(0.1.72;細節 check_shell_ud_blave_status.js)", r.state === null && r.td.kids.length === 1 && r.td.kids[0].okCell === true && r.made.length === 0); }
   ok("清單:狀態格 td.ud-gate、畫完才記 ud_gate_shown(頁面看得到才記)", /blave\.append\(udEl\("td", "", "Blave"\), udEl\("td", "u", t\("ud\.builtin"\)\), gate\);/.test(src)
     && /udGateSeen\(gateState\);\n\}/.test(src) && /function udGateSeen\(state\) \{ const root = \$\("ud"\); if \(state && root && !root\.hidden && UD\.open\) trackEvent\("ud_gate_shown", \{ state \}\); \}/.test(src));
   ok("狀態格不換行、名稱欄讓位", /\.ud-tbl td\.ud-gate \{ white-space: nowrap; \}/.test(css));

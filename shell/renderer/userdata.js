@@ -68,6 +68,8 @@ async function udOpen(id) {
   if (typeof stratSelect === "function") await stratSelect(null);
   UD.open = true; UD.id = id || null; UD.shown = UD_SHOW; UD.edit = null; UD.addPub = null;
   envShowMain();
+  // Blave 那一列的「正常」最多是一分鐘前問到的:舊了就重問一次,回來後重畫那一格(查不到 → acctMiss → 留白)
+  if (typeof acctCheck === "function" && hasToken && Date.now() - acctAt > 60000) acctCheck({ noRetry: true }).then(udGatePaint, () => {});
   await udLoad();
   udFocusHead();
   return true;
@@ -145,7 +147,7 @@ function udPaint() {
   root.append(head, body);
   udGateSeen(gateState);
 }
-/* ── Blave 那一列的狀態格(0.1.70;設計 data-sources-batch1 gates.md §2)──
+/* ── Blave 那一列的狀態格(0.1.70;設計 data-sources-batch1 gates.md §2;0.1.72 加「正常」:設計 data-page-blave-status-2026-12-05 §1)──
    資料頁本身不設牆(手動資料在這台電腦,不經帳號、不花額度);會被沒登入、沒方案卡住的只有 Blave 那一列。
    鈕字、去處、分支全照 app.js dataGateAction(資料卡、自動下單頁事件列共用的那張表),where = "page"。
    開機讀到 token 之前不畫(同 sideBooted),已登入的人不會先閃一下〔登入 Blave〕 */
@@ -154,12 +156,15 @@ function udGateFill(td) {
   if (typeof dataGateAction !== "function" || typeof sideBooted === "undefined" || !sideBooted) return null;
   let b = null;
   const g = dataGateAction("page", { btn: () => b });
-  if (!g) return null;
+  if (!g) { if (udBlaveOk()) td.appendChild(udStatusCell(false).firstChild); return null; }   // ud_gate_shown 只算鈕
   b = udBtn("btn-quiet hit44", g.label, () => g.on()); b.dataset.fk = "udgate";
   if (g.idle) b.dataset.signin = g.idle;   // 登入等待中畫成「取消等待」時,planLogin 收尾換回原字
   td.appendChild(b);
   return g.state || null;
 }
+// 確定拿得到 Blave 資料才畫靜止綠點加「正常」(同達錢、手動資料;不呼吸,呼吸只給下單中):登入、沒失效、查到過帳號狀態、
+// 最近一次有問到(查不到時 acct 是舊的)、hasData(跟主行程寫 data_access.json 同一個判斷)。還在查也留白,開頁重問的那次回來才畫
+const udBlaveOk = () => hasToken && !authRevoked() && !!acct && !acctMiss && !acctPending && hasData(acct);
 // 畫出鈕而且資料頁真的看得到才記(每安裝 × 每值 × 每天一列由 telemetry.js 的每日去重管):plan_box from=ud 的分母
 function udGateSeen(state) { const root = $("ud"); if (state && root && !root.hidden && UD.open) trackEvent("ud_gate_shown", { state }); }
 // 帳號狀態變了(acctPaint、登入、登出):清單開著就只重畫那一格;焦點原本在鈕上、鈕沒了就交給標題「資料」
