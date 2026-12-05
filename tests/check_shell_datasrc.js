@@ -83,6 +83,15 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   t("新增時不能有 null 的值", (await ds.save({ name: "NEWONE", isNew: true, fields: [{ name: "KEY", value: null }] })).error === "BAD_VALUE");
   const ed = await ds.save({ name: "FRED", isNew: false, fields: [{ name: "KEY", value: null }, { name: "TOKEN", value: "tok-1" }] });
   t("修改:KEY 原樣留著、SECRET 拿掉、TOKEN 加上、建立時間不變", ed.ok && new RegExp("^DATA_FRED_KEY='" + SECRET.replace(/[.$#+]/g, "\\$&") + "'$", "m").test(rd()) && !/DATA_FRED_SECRET/.test(rd()) && /^DATA_FRED_TOKEN='tok-1'$/m.test(rd()) && /# source FRED added=1790000000/.test(rd()));
+  { // 加金鑰框的〔修改〕帶 drop(框裡按 ✕ 拿掉的已存欄位):只拿掉這些,框開著時別處(agent)加的欄位照留
+    fs.writeFileSync(ENVF, rd().replace("DATA_FRED_TOKEN='tok-1'\n", "DATA_FRED_TOKEN='tok-1'\nDATA_FRED_AGENT='by-agent'\n"));
+    const dr = await ds.save({ name: "FRED", isNew: false, drop: ["TOKEN"], fields: [{ name: "KEY", value: "key-2" }] });
+    t("修改帶 drop:KEY 換新、TOKEN 拿掉、框外加的 AGENT 照留", dr.ok && /^DATA_FRED_KEY='key-2'$/m.test(rd()) && !/DATA_FRED_TOKEN/.test(rd()) && /^DATA_FRED_AGENT='by-agent'$/m.test(rd()));
+    t("drop 的欄名不合法 / 不是陣列 → 拒收,檔沒動", (await ds.save({ name: "FRED", isNew: false, drop: ["a b"], fields: [{ name: "KEY", value: "k3" }] })).ok === false
+      && (await ds.save({ name: "FRED", isNew: false, drop: "TOKEN", fields: [{ name: "KEY", value: "k3" }] })).error === "BAD_ARGS" && /^DATA_FRED_KEY='key-2'$/m.test(rd()));
+    t("修改帶 drop、來源已被刪掉 → NOT_FOUND(不重建)", (await ds.save({ name: "GONE", isNew: false, drop: [], fields: [{ name: "KEY", value: "k3" }] })).error === "NOT_FOUND");
+    await ds.save({ name: "FRED", isNew: false, fields: [{ name: "KEY", value: null }, { name: "TOKEN", value: "tok-1" }] });
+  }
   t("欄位重複 / 沒有欄位 / 太多欄位 / 形狀不對 → 拒收", (await ds.save({ name: "X1", isNew: true, fields: [{ name: "KEY", value: "a1" }, { name: "KEY", value: "b1" }] })).error === "FIELD_DUP"
     && (await ds.save({ name: "X1", isNew: true, fields: [] })).error === "BAD_ARGS" && (await ds.save({ name: "X1", isNew: true, fields: Array.from({ length: 9 }, (_, i) => ({ name: "K" + i, value: "v1" })) })).error === "BAD_ARGS"
     && (await ds.save({ name: "X1", isNew: true, fields: "KEY" })).error === "BAD_ARGS" && (await ds.save({ name: "X1", isNew: true, fields: [null] })).error === "BAD_ARGS" && (await ds.save(null)).ok === false);

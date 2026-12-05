@@ -109,7 +109,7 @@ function keyBoxOpen(K, opener) {
 function keyBoxInit(K) {
   K.err = null; K.busy = false; K.hosts = Array.isArray(K.hosts) ? K.hosts : [];
   if (K.mode === "new") { K.rows = [{ name: "KEY", stored: false }]; K.wide = false; K.nameV = ""; }
-  if (K.mode === "edit") { K.rows = srcFields(K.fields).map((f) => ({ name: f, stored: true })); K.wide = K.rows.length > 1; }
+  if (K.mode === "edit") { K.orig = srcFields(K.fields); K.rows = K.orig.map((f) => ({ name: f, stored: true })); K.wide = K.rows.length > 1; }
   return K;
 }
 function keyBoxTitle(K) {
@@ -213,12 +213,14 @@ function keyBoxGate(K) {
   const why = K.busy ? t("src.saving") : nameE ? t(nameE.key, nameE.vars) : !fieldsOk ? t("src.errField") : vals.some((v) => !v.value.trim()) || (K.mode === "edit" && !vals.length && K.rows.every((r) => r.stored)) ? t("sc.err.keys") : "";
   if (why) { save.setAttribute("aria-disabled", "true"); save.title = why; } else { save.removeAttribute("aria-disabled"); save.removeAttribute("title"); }
 }
-// 送給主行程的形狀:fill = 每個來源一筆 merge(已存的其他欄位照留);new = 新建;edit = 照列(值 null = 留著已存的,沒列到的拿掉)
+// 送給主行程的形狀:fill = 每個來源一筆 merge(已存的其他欄位照留);new = 新建;edit = 照列(值 null = 留著已存的)＋drop = 框裡按 ✕ 拿掉的已存欄位(框開著時別處加的照留)
 function keyBoxInputs(K) {
   const vals = [...K.box.querySelectorAll(".src-value")];
   if (K.mode === "fill") return K.groups.map((g) => ({ name: g.src, merge: true, fields: vals.filter((v) => v._r.src === g.src).map((v) => ({ name: v._r.name, value: v.value.trim() })) }));
   const valOf = (r) => { const v = vals.find((x) => x._r === r); return v ? v.value.trim() : null; };
-  return [{ name: K.mode === "new" ? K.nameV : K.name, isNew: K.mode === "new", fields: K.rows.map((r) => ({ name: r.name, value: valOf(r) })) }];
+  const one = { name: K.mode === "new" ? K.nameV : K.name, isNew: K.mode === "new", fields: K.rows.map((r) => ({ name: r.name, value: valOf(r) })) };
+  if (K.mode === "edit") one.drop = (K.orig || []).filter((f) => !K.rows.some((r) => r.name === f));
+  return [one];
 }
 async function keyBoxSave(K, btn) {
   if (K.busy || btn.getAttribute("aria-disabled") === "true") return;

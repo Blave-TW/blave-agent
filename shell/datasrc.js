@@ -195,6 +195,12 @@ function createDataSrc(opts) {
     const name = input && input.name, merge = !!(input && input.merge), isNew = !!(input && input.isNew), fields = input && input.fields;
     const bad = checkName(name); if (bad) return { error: bad };
     if (!Array.isArray(fields) || !fields.length || fields.length > MAX_FIELDS) return { error: "BAD_ARGS" };
+    let drop = null;
+    if (input.drop !== undefined) {
+      if (isNew || merge || !Array.isArray(input.drop) || input.drop.length > MAX_FIELDS) return { error: "BAD_ARGS" };
+      for (const f of input.drop) { const fe = checkField(name, f); if (fe) return { error: fe, field: typeof f === "string" ? f.slice(0, 32) : "" }; }
+      drop = new Set(input.drop);
+    }
     const want = new Map();
     for (const f of fields) {
       if (!f || typeof f !== "object") return { error: "BAD_ARGS" };
@@ -204,18 +210,19 @@ function createDataSrc(opts) {
       if (f.value != null && v == null) return { error: "BAD_VALUE", field: f.name };
       want.set(f.name, v);
     }
-    return { name, merge, isNew, want };
+    return { name, merge, isNew, want, drop };
   }
-  /* 在鎖裡改 doc。value null = 留著已存的那個(那個欄位要真的存在);沒列到的舊欄位 = 拿掉,merge 則照留。
+  /* 在鎖裡改 doc。value null = 留著已存的那個(那個欄位要真的存在);沒列到的舊欄位 = 拿掉,merge 則照留;
+     drop(加金鑰框的〔修改〕):只拿掉框裡按 ✕ 的那幾欄,框開著時別處加的欄位照留,來源已不在照樣 NOT_FOUND。
      merge(收集腳本、策略頁、送上雲端的加金鑰框;稽核 P3-g):不分新舊,在拿到 .env 鎖的同一步合併——沒有就建,有就照留原本的欄位、
      只設這次給的。畫面不必先讀清單,讀與寫之間別處加的欄位不會被拿掉 */
-  function applyOne(doc, { name, merge, isNew, want }) {
+  function applyOne(doc, { name, merge, isNew, want, drop }) {
     const have = doc.sources.get(name);
     if (!merge && isNew && have) return "NAME_DUP";
     if (!merge && !isNew && !have) return "NOT_FOUND";
     if (!have && doc.sources.size >= MAX_SOURCES) return "TOO_MANY";
     const next = new Map();
-    if (merge && have) for (const [f, line] of have.fields) if (!want.has(f)) next.set(f, line);
+    if ((merge || drop) && have) for (const [f, line] of have.fields) if (!want.has(f) && !(drop && drop.has(f))) next.set(f, line);
     for (const [f, v] of want) {
       if (v == null) { if (!have || !have.fields.has(f)) return "BAD_VALUE"; next.set(f, have.fields.get(f)); }
       else next.set(f, `${envName(name, f)}='${v}'`);

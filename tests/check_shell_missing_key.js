@@ -208,7 +208,13 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   udm.querySelector(".src-val .btn-quiet").click();
   vals()[0].value = "fred-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
   await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
-  ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }], drop: [] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  // edit 拿掉一欄:送 drop(只拿掉這欄;框開著時 agent 加的欄位由主行程照留,見 check_shell_datasrc.js)
+  api.keyBoxOpen({ mode: "edit", from: "edit", name: "ALPACA", fields: ["KEY", "SECRET"] }, null);
+  udm.querySelectorAll(".src-rm")[1].click(); udm.querySelector(".src-val .btn-quiet").click();
+  vals()[0].value = "alp-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
+  await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
+  ok("edit 按 ✕ 拿掉 SECRET:送 drop [SECRET],不是整份照列", JSON.stringify(calls.save) === JSON.stringify([{ name: "ALPACA", isNew: false, fields: [{ name: "KEY", value: "alp-new-0001" }], drop: ["SECRET"] }]), calls.save);
   ok("介面上看不到 DATA_X_Y(區、框的字、placeholder、title)", !/DATA_/.test(visible(sec) + visible(udm)) && !/DATA_/.test(Object.keys(ZH).filter((k) => /^src\./.test(k)).map((k) => ZH[k] + EN[k]).join()));
   ok("刪掉的字:名稱規則句、常用欄名、DATA_ 那句、返回、雲端名單", ["src.howto", "src.common", "src.back", "src.nameLocked", "src.fields", "src.empty1", "src.cloudLead", "src.cloudEmpty", "src.rowLocal.one", "src.rowLocalNone.one"].every((k) => !(k in ZH) && !(k in EN)));
   ok("renderer 那一半仍不用 innerHTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(rsrc + cut(app, "rpNobtPaint")));
