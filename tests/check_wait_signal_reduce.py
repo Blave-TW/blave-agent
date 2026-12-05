@@ -232,6 +232,52 @@ for self_ledger in (True, False):
     calls = v.round()
     check(calls == [], f"{tag} a shrinks but the net target is on the other side (b long): held, never flips ({calls})")
 
+    # Wei 12-05: the reduce is at most the shrunk waiting members' own shrink — a neighbour's held
+    # reduce and another waiting strategy's surplus stay (audit rel-0172 B-1)
+    v = run({"a": (-0.5, {}), "b": (-0.5, {"amount": 500})}, {"a": -1.0}, {B: -1500}, self_ledger)
+    calls = v.round()
+    again = v.round()
+    check(calls == [(B, 500, True)] and again == [] and v.held[B] == -1000,
+          f"{tag} a shrinks 500, ungated b reduced 500→250 (held): only a's 500, b's 250 stays, next round nothing ({calls}, {again})")
+    check(snap_row().get("wait_used") == 500 and snap_row().get("wait_shrink") == 500,
+          f"{tag} …snapshot: wait_shrink 500, wait_used 500 (the save dialog's room) ({snap_row().get('wait_shrink')}, {snap_row().get('wait_used')})")
+    v = run({"a": (-0.5, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -3000}, self_ledger)
+    calls = v.round()
+    again = v.round()
+    check(calls == [(B, 500, True)] and again == [] and v.held[B] == -2500,
+          f"{tag} a shrinks 500, waiting c holds 1000 over its target: only 500, c's surplus not chased ({calls}, {again})")
+    v = run({"a": (-0.5, {}), "b": (-0.5, {"amount": 500})}, {"a": -1.0}, {B: -1500}, self_ledger, fill=0.5)
+    seen = [v.round() for _ in range(3)]
+    v.fill = 1.0
+    seen += [v.round() for _ in range(2)]
+    check(seen == [[(B, 500, True)], [(B, 250, True)], [(B, 125, True)], [(B, 62.5, True)], []] and v.held[B] == -1000,
+          f"{tag} capped reduce with partial fills: the rest of a's 500 goes, never b's ({seen})")
+    v = run({"a": (-0.5, {}), "b": (-0.5, {"amount": 500})}, {"a": -1.0}, {B: -1500}, self_ledger)
+    v.round()
+    portfolio._wait_state_loaded = False
+    calls = v.round()
+    check(calls == [], f"{tag} after a's reduce, a new reconciler process: the same shrink is not released again ({calls})")
+    sig("a", -0.2)
+    calls = v.round()
+    check(calls == [(B, 300, True)] and v.held[B] == -700,
+          f"{tag} …a shrinks on to −0.2: only the new 300 ({calls})")
+    v = run(one("s", 1.0), {"s": 1.0}, {B: 1000}, self_ledger)
+    v.round()
+    set_amount("s", 600)
+    first = v.round()
+    portfolio._wait_state_loaded = False
+    v.round()
+    sig("s", 0.5)
+    second = v.round()
+    check(first == [(B, -400, True)] and second == [(B, -300, True)] and v.held[B] == 300,
+          f"{tag} amount 1000→600 reduced, a new process, then the signal halves: the record restarts with the amounts, 300 more ({first}, {second})")
+    v = run({"a": (-0.5, {}), "c": (-0.6, {})}, {"a": -1.0, "c": -1.0}, {B: -2000}, self_ledger)
+    calls = v.round()
+    check(calls == [(B, 900, True)], f"{tag} a and c both shrink (500 + 400): reduces their 900 ({calls})")
+    v = run({"a": (-0.5, {}), "b": (-1, {"amount": 200})}, {"a": -1.0}, {B: -1100}, self_ledger)
+    calls = v.round()
+    check(calls == [(B, 400, True)], f"{tag} the net target nearer than the shrink: stops at the target, never past it ({calls})")
+
     # other holds on the key still win
     v = run({"a": (-0.5, {}), "n": (float("nan"), {})}, {"a": -1.0}, {B: -1000}, self_ledger)
     calls = v.round()
@@ -251,6 +297,9 @@ for self_ledger in (True, False):
     v = run(one("s", 0.6, amount=5, spec=LOTS), {"s": 1.0}, {B: 5}, self_ledger)
     calls = v.round()
     check(calls == [(B, -2, True)], f"{tag} lots 1→0.6 on 5 lots: sells 2 ({calls})")
+    v = run({"a": (0.5, {"amount": 3, "spec": LOTS}), "b": (0.5, {"amount": 4, "spec": LOTS})}, {"a": 1.0}, {B: 7}, self_ledger)
+    calls = v.round()
+    check(calls == [(B, -1, True)], f"{tag} lots: a shrinks 1.5 lots beside b's held reduce: 1 whole lot, never past the shrink ({calls})")
     v = run(one("s", 0.95, amount=5, spec=LOTS), {"s": 1.0}, {B: 5}, self_ledger)
     calls = v.round()
     check(calls == [], f"{tag} lots 1→0.95 rounds back to 5 lots: nothing ({calls})")
@@ -450,7 +499,8 @@ for self_ledger in (True, False):
     check(calls == [], f"{tag} amount lowered, then a new reconciler process: not chased ({calls})")
     set_amount("s", 400)
     calls = v.round()
-    check(calls == [(B, -600, True)], f"{tag} …lowered again after it: reduces to 400 ({calls})")
+    check(calls == [(B, -200, True)],
+          f"{tag} …lowered again after it (600→400): reduces only that 200; the 400 lowered while stopped stays (Wei 12-05) ({calls})")
     # lowered under HALT (stopped, then 啟動，等新訊號): the start is what it was then, not chased
     v = run(one("s", 1.0), {"s": 1.0}, {B: 1000}, self_ledger)
     v.round()

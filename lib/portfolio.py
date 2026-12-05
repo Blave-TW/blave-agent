@@ -2986,6 +2986,17 @@ _GATE_AMOUNTS_PATH = 'state/signal_gate_amounts.json'
 # reduces (Wei 2026-12-04): a vol-scaled signal wobbling around its record would
 # otherwise send a small reduce on every dip and never buy it back
 WAIT_REDUCE_MIN_SHRINK = 0.10
+# state/signal_gate_books.json = {key: {book, shrink, gate}}: the signed book, the shrink
+# (wait_shrink) and the gated members' recorded signals the round the record was taken. A reduce
+# is capped at the waiting strategies' own shrink since then (Wei 2026-12-05): wait_shrink now −
+# shrink then − what the book already came down. Without it the key would be pulled to its net
+# target — selling a neighbour's held reduce, or another waiting strategy's surplus the user chose
+# not to chase, along with it. A new wait (no record, or the members' recorded signals changed)
+# starts at shrink 0: the shrink is measured from the signal record. Retaken with this round's
+# shrink when the amounts are (`fresh`): the shrink is measured from the amounts recorded then,
+# and one already released before a restart is not released again (one not yet released by then
+# waits for the next shrink — fewer orders, never more).
+_GATE_BOOKS_PATH = 'state/signal_gate_books.json'
 _wait_state_loaded = False
 
 
@@ -3010,6 +3021,39 @@ def _write_dict(path, d):
 
 def _load_gate_amounts():
     return {str(k): float(v) for k, v in (_load_dict(_GATE_AMOUNTS_PATH) or {}).items() if _finite(v)}
+
+
+def _wait_books(target, gated_keys, book, fresh):
+    """{key: (book, shrink) when recorded} for the gated keys; a key not recorded yet, or whose gated
+    members' recorded signals changed, takes this round's."""
+    stored = _load_dict(_GATE_BOOKS_PATH)
+    keep = {}
+    for k in sorted(gated_keys):
+        row = target[k]
+        gate = {c['strategy']: c['wait_position'] for c in row.get('contributors') or [] if 'wait_position' in c}
+        old = (stored or {}).get(k)
+        same = isinstance(old, dict) and old.get('gate') == gate and _finite(old.get('book')) and _finite(old.get('shrink'))
+        if same and not fresh:
+            keep[k] = old
+        else:
+            keep[k] = {'book': _signed_size(book.get(k)), 'shrink': float(row.get('wait_shrink') or 0) if same else 0.0, 'gate': gate}
+    if keep != stored:
+        _write_dict(_GATE_BOOKS_PATH, keep)
+    return {k: (float(v['book']), float(v['shrink'])) for k, v in keep.items()}
+
+
+def _wait_reduce_cap(row, signed_book, start):
+    """The target a waiting key may reduce to this round: toward its net target, by at most what the
+    shrunk gated members gave up since the record (start = (book, shrink) then) less what the book
+    already came down since."""
+    a, t = signed_book, _signed_size(row)
+    start_book, start_shrink = start
+    done = abs(start_book) - abs(a) if start_book * a > 0 else abs(start_book)
+    room = max(0.0, float(row.get('wait_shrink') or 0) - start_shrink - max(0.0, done))
+    if native_units(row.get('asset_spec'), row.get('exchange')):
+        room = math.floor(room + 1e-9)   # whole lots, never past the shrink
+    step = min(abs(a) - abs(t), room)
+    return _signed_target_row(row, a - math.copysign(step, a)) if step > 0 else None
 
 
 def _refresh_gate_amounts(fresh):
@@ -4309,6 +4353,7 @@ def aggregate_portfolio():
                 shrunk = (abs(position) <= (1 - WAIT_REDUCE_MIN_SHRINK) * abs(gate[name]) + 1e-12
                           or amount < start)
                 resized = 1 if now > then + 1e-9 else (-1 if shrunk and now < then - 1e-9 else 0)
+                shrink = then - now if resized == -1 else 0.0
 
         contribution = amount * position
         if contribution < 0 and exchange == 'paper' and _tw_stock(symbol):
@@ -4334,6 +4379,8 @@ def aggregate_portfolio():
         totals[key]['hold'] = totals[key].get('hold', False) or hold
         if resized:
             totals[key]['resized'] = totals[key].get('resized', set()) | {resized}
+        if gated and not hold and resized == -1:
+            totals[key]['shrink'] = totals[key].get('shrink', 0.0) + shrink
         totals[key]['contributors'].append({
             'strategy':          name,
             'position':          position,
@@ -4379,6 +4426,7 @@ def aggregate_portfolio():
             result[key]['wait_reduce'] = True
             if data.get('resized') == {-1}:
                 result[key]['wait_shrunk'] = True
+                result[key]['wait_shrink'] = round(data.get('shrink', 0.0), 6)
     stale = {}
     for name in {c['strategy'] for row in result.values() for c in row['contributors']}:
         try:
@@ -4443,6 +4491,7 @@ def aggregate_portfolio():
         row['gated'] = True
         row.pop('wait_reduce', None)
         row.pop('wait_shrunk', None)
+        row.pop('wait_shrink', None)
         row['unrouted'] = sorted(set(row.get('unrouted') or []) | {name})
         held_unrouted.setdefault(name, []).append(key)
     for name, keys in held_unrouted.items():
@@ -4473,6 +4522,7 @@ def aggregate_portfolio():
             row['awaiting'] = dict(row.get('awaiting') or {}, **{name: round(until)})
             row.pop('wait_reduce', None)
             row.pop('wait_shrunk', None)
+            row.pop('wait_shrink', None)
         logging.info(f"[portfolio] {name}: no first signal yet — what it replaces on {keys} is "
                      f"held (at most {round(until - time.time())}s more)")
     if lifted:
@@ -5175,14 +5225,33 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # since the start (reduce_ok). Same side, smaller, judged on the book this
     # round diffs against, never past 0; the last word after compute_diff keeps
     # only pure reduces. Another strategy's own reduce on a waiting key is held
-    # with it (Wei 2026-12-04). The gate lifts inside aggregate_portfolio() when
-    # the direction changes; from that round on the symbol diffs normally.
+    # with it (Wei 2026-12-04), and the reduce is at most the shrunk members' own
+    # shrink (Wei 2026-12-05, _wait_reduce_cap): a neighbour's reduce and another
+    # waiting strategy's surplus stay. The gate lifts inside aggregate_portfolio()
+    # when the direction changes; from that round on the symbol diffs normally.
     gated_symbols = {k for k, v in target.items() if v.get('gated')}
-    reduce_ok = {k for k in gated_symbols if target[k].get('wait_shrunk')
-                 and _wait_reduces(target[k], diff_actual.get(k))}
+    try:
+        books = _wait_books(target, gated_symbols, diff_actual, wait_fresh)
+    except Exception as e:  # no record: nothing is released this round
+        logging.error(f"[reconcile] wait books not refreshed ({type(e).__name__}: {e}) — no wait reduce this round")
+        books = {}
+    capped = {}
+    for k in sorted(books):
+        if k in gated_symbols:
+            # what the cap already used (shrink at the record + book down since): the save dialog's prediction reads it
+            sb, ss = books[k]
+            a = _signed_size(diff_actual.get(k))
+            target[k] = dict(target[k], wait_used=round(ss + max(0.0, abs(sb) - abs(a) if sb * a > 0 else abs(sb)), 6))
+    for k in gated_symbols:
+        if k in books and target[k].get('wait_shrunk') and _wait_reduces(target[k], diff_actual.get(k)):
+            row = _wait_reduce_cap(target[k], _signed_size(diff_actual.get(k)), books[k])
+            if row is not None and _wait_reduces(row, diff_actual.get(k)):
+                capped[k] = row
+    reduce_ok = set(capped)
     if reduce_ok:
-        logging.info(f"[reconcile] waiting for a new signal, its signal shrank — reduces: {sorted(reduce_ok)}")
-        target = {k: dict(v, gated=False) if k in reduce_ok else v for k, v in target.items()}
+        logging.info(f"[reconcile] waiting for a new signal, its signal shrank — reduces: "
+                     f"{ {k: round(capped[k]['size'], 4) for k in sorted(reduce_ok)} }")
+        target = {k: dict(capped[k], gated=False) if k in reduce_ok else v for k, v in target.items()}
         gated_symbols -= reduce_ok
     full_target = target  # snapshot keeps gated rows (flagged 'gated': True)
     absent = [k for k, v in target.items() if v.get('diff_absent')]
