@@ -130,9 +130,14 @@ for n in names:
     check(refused == (n in listed), f"{n}: save refusal ({refused}) and the report ({n in listed}) agree")
 
 # a renaming lib: the stored code is compared name-blind (the blob, not the index stamp)
+write("s_flip", src("s_flip", display="新名"))
+version("s_flip", 1, src("s_flip"), items=[{"n": 1, "code_hash": "0000000000000000"}], raw=True)
+check("s_flip" in pr.stale_backtests(), "a lib that does not rename: a DISPLAY_NAME change reads as an edit (cached)")
 with open(os.path.join(WS, "lib", "strategy.py"), "a") as f:
     f.write("STRATEGY_RENAME = 1\n")
 sr._lib_restore_cache.clear()
+check("s_flip" not in pr.stale_backtests(),
+      "…the lib turns renaming: the cached answer is dropped without the strategy's files changing (audit rel-0172 B-4)")
 write("s_ren", src("s_ren", display="新名"))
 version("s_ren", 1, src("s_ren"), items=[{"n": 1, "code_hash": "0000000000000000"}], raw=True)   # an older lib stamped the raw bytes
 check("s_ren" not in pr.stale_backtests() and cl._stale_backtest_refusal("s_ren") is None,

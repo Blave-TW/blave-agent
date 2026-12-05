@@ -2760,14 +2760,15 @@ _STALE_CACHE = {}
 def stale_backtests():
     """Sorted names whose strategy.py is not the code of a stored version (strategy_reporter
     .backtest_stale, the save's own comparison). Cached per strategy on its file's and its index's
-    mtime and size, so an unchanged workspace costs two stats per strategy."""
+    mtime and size and on whether the workspace lib renames (the stored code is then compared
+    name-blind), so an unchanged workspace costs two stats per strategy."""
     import strategy_reporter as sr
     root = os.path.join(WORKSPACE, "strategies")
     try:
         names = sorted(os.listdir(root))
     except OSError:
         return []
-    out, seen = [], set()
+    out, seen, renames = [], set(), sr.lib_renames()
     for name in names:
         code = os.path.join(root, name, "strategy.py")
         idx = os.path.join(root, name, "versions", "index.json")
@@ -2775,7 +2776,7 @@ def stale_backtests():
             c, i = os.stat(code), os.stat(idx)
         except OSError:
             continue
-        stamp = (c.st_mtime_ns, c.st_size, i.st_mtime_ns, i.st_size)
+        stamp = (c.st_mtime_ns, c.st_size, i.st_mtime_ns, i.st_size, renames)
         seen.add(name)
         hit = _STALE_CACHE.get(name)
         if not hit or hit[0] != stamp:
