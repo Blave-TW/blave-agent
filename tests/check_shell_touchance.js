@@ -122,9 +122,9 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   // ── 3b. 接上資料頁(0.1.69 renderer/userdata.js)──
   const ud = fs.readFileSync(path.join(SHELL, "renderer", "userdata.js"), "utf8"), tcs = fs.readFileSync(path.join(SHELL, "renderer", "touchance.js"), "utf8");
   const html = fs.readFileSync(path.join(SHELL, "renderer", "index.html"), "utf8");
-  ok("3b 〔新增資料〕先問資料從哪來,三格照設計定稿 M2:即時行情、收集腳本、手動更新(ud.src.*,一份);即時行情接達錢那一步、框不重開",
+  ok("3b 〔新增資料〕先問資料從哪來,前三格照設計定稿 M2:即時行情、收集腳本、手動更新,第四格金鑰(ud.src.*,一份);即時行情接達錢那一步、框不重開",
     /udBtn\("btn-out", t\("ud\.add"\), \(\) => udAddOpen\(add\)\)/.test(ud) && /function udAddOpen\(opener\) \{\n  UD\.m = \{ kind: "src" \};\n  udModalShow\(opener\); scSrcPaint\(\);/.test(ud)
-    && /\[\["rt", tcRtOpen\], \["script", scDescPaint\], \["manual", udAddManual\]\]/.test(ud)
+    && /\[\["rt", tcRtOpen\], \["script", scDescPaint\], \["manual", udAddManual\], \["key", srcKeyNew\]\]/.test(ud)
     && /function tcRtOpen\(\) \{\n  UD\.m = \{ kind: "tc", step: "rt" \}; tcPaintModal\(\);/.test(tcs) && !/tcAddOpen|tcOpt\(/.test(ud + tcs)
     && /udModalHead\(t\("ud\.src\.rt"\), \(\) => \{ UD\.m = \{ kind: "src" \}; scSrcPaint\(\); \}\)/.test(tcs));
   ok("3b 清單多一列達錢(連過才有);詳情 TC_ID 走 tcPaintDetail、不打 udDetail",

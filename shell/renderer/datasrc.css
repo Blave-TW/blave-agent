@@ -1,9 +1,9 @@
 /* 金鑰(renderer/datasrc.js):資料頁底下一區＋加金鑰框。設計 .claude/output/designer/data-keys-in-data-page-2026-12-04(mockup.html 的 .sec-row／.krow／.kf)。
    沿用既有的 .f-input / .fld / .ud-err / .verdict / .btn-*;框的殼是資料頁的 #udm(userdata.css .ud-modal)。區與列之間不畫線。 */
-/* 區標題列:12px ink-3 字重 400(同詳情頁的 .pf-sec),右邊同一條基線放文字鈕;跟上面的表格只靠 32 的間距分開 */
+/* 區標題列:12px ink-3 字重 400(同詳情頁的 .pf-sec);設定 fallback 右邊同一條基線放文字鈕;跟上面的表格只靠 32 的間距分開 */
 .src-sec { margin-top: var(--space-32); }
 .src-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-8); }
-.src-sec-h .btn-quiet::before { inset: calc(50% - 18px) -8px; }   /* 區標題鈕熱區 36 高(密集列內控件);下距 8,熱區不壓到第一列的鈕 */
+#set-src .src-sec-h .btn-quiet::before { inset: calc(50% - 18px) -8px; }   /* 設定 fallback 的區標題鈕熱區 36 高(密集列內控件);下距 8,熱區不壓到第一列的鈕 */
 .src-sec-h h6 { margin: 0; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 #set-src > .src-sec { margin-top: 0; }   /* 總開關關著、畫在設定裡時:內容起點跟其他分類對齊 */
 .src-sec > .ud-err { margin: 0 0 var(--space-4); }

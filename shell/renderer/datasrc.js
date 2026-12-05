@@ -4,7 +4,7 @@
    - 值只活在框的輸入框裡:按儲存時讀一次、經 IPC 送出,存好或框關掉就清掉,不進任何狀態、不印、不進 log。
    - 名稱來自 .env(agent 寫得到的檔)、策略檔與資料名:一律 textContent。
    - 框借資料頁的 480 殼(#udm;userdata.js 的 udModalShow／udModalClose／udModalHead／udFoot),五個入口同一個框:
-     資料頁〔新增金鑰〕〔加金鑰〕〔修改〕、策略頁缺金鑰那一格、送上雲端缺金鑰那一行、收集腳本的卡／設定卡／詳情。
+     新增資料框〔金鑰〕、資料頁〔加金鑰〕〔修改〕、策略頁缺金鑰那一格、送上雲端缺金鑰那一行、收集腳本的卡／設定卡／詳情。
    用到 app.js 的 $ / t / LANG / confirmBox / srSay / trackEvent 與 userdata.js 的框——都在呼叫時才取,載入順序不拘。 */
 const SRC = { items: [], missing: [], loaded: false, err: null, seq: 0 };
 const SRC_NAME_MAX = 24, SRC_FIELD_MAX = 32, SRC_MAX_FIELDS = 8;
@@ -30,18 +30,20 @@ function srcPaint() {
   if (set && !inSet) set.querySelectorAll(".src-sec").forEach((x) => x.remove());
   document.querySelectorAll(".src-sec").forEach((old) => {
     const f = old.contains(document.activeElement) ? document.activeElement : null, key = f && f.dataset.k;
-    const sec = srcSection(); old.replaceWith(sec);
+    const sec = srcSection(inSet && set.contains(old)); old.replaceWith(sec);
     if (key) { const b = [...sec.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key); if (b) b.focus(); }
   });
-  if (inSet && !set.querySelector(".src-sec")) set.appendChild(srcSection());
+  if (inSet && !set.querySelector(".src-sec")) set.appendChild(srcSection(true));
 }
-/* 區標題列「金鑰」＋文字鈕〔新增金鑰〕(頁首已有一顆描邊〔新增資料〕);列:缺金鑰的排最上面,其餘照名稱(主行程已排)。
-   沒有任何金鑰也沒有缺的:只留區標題列,不印空狀態句 */
-function srcSection() {
+/* 區標題列「金鑰」(新增走新增資料框〔金鑰〕);列:缺金鑰的排最上面,其餘照名稱(主行程已排)。
+   還沒讀完、或沒有金鑰也沒有缺的也沒有錯:沒有就整區藏起來(元素留著,srcPaint 才換得掉)。
+   inSet = 設定 › 資料來源那一頁(總開關關著):那裡沒有〔新增資料〕,照舊畫〔新增金鑰〕、不藏 */
+function srcSection(inSet) {
   const sec = srcMk("section", "src-sec"), head = srcMk("div", "src-sec-h"), h = srcMk("h6", "", t("ud.keys"));
-  h.id = "src-sec-t"; sec.setAttribute("aria-labelledby", h.id);
-  const add = srcBtn("btn-quiet", t("src.add"), (e) => keyBoxOpen({ mode: "new", from: "page" }, e.currentTarget)); add.dataset.k = "add"; add.setAttribute("aria-haspopup", "dialog");
-  head.append(h, add); sec.appendChild(head);
+  h.id = "src-sec-t"; sec.setAttribute("aria-labelledby", h.id); head.append(h);
+  if (inSet) { const add = srcBtn("btn-quiet", t("src.add"), (e) => keyBoxOpen({ mode: "new", from: "page" }, e.currentTarget)); add.dataset.k = "add"; add.setAttribute("aria-haspopup", "dialog"); head.append(add); }
+  sec.appendChild(head);
+  sec.hidden = !inSet && (!SRC.loaded || (!SRC.err && !SRC.missing.length && !SRC.items.length));
   if (!SRC.loaded) return sec;
   if (SRC.err) { const p = srcMk("p", "ud-err", t(SRC.err)); p.setAttribute("role", "alert"); sec.appendChild(p); }
   const rows = srcMk("div", "src-rows");
@@ -81,6 +83,12 @@ async function srcChanged() {
   if (typeof UD !== "undefined" && UD.open && UD.id && typeof udLoad === "function") { if (typeof udDirty === "function") udDirty(); await udLoad(); }
 }
 
+// 新增資料框第四格「金鑰」:框已經開著,UD.opener 仍是頁首〔新增資料〕(不走 keyBoxOpen,它會把 opener 換成框裡這顆)
+function srcKeyNew() {
+  const K = keyBoxInit({ mode: "new", from: "page", back: true });
+  UD.m = { kind: "key", K }; keyBoxPaint($("udm"), K);
+}
+
 /* ── 入口:策略頁缺金鑰那一格、送上雲端缺金鑰那一行(names = 來源名)。欄名照程式碼(主行程 list 的 missing);
    開框的這一刻已經有了的來源不再要(別人剛加好,merge 也不該蓋掉它) ── */
 async function srcFillOpen(names, from, opener, refocus) {
@@ -100,7 +108,7 @@ async function srcEditOpen(src, fields, hosts, opener) {
 }
 
 /* ── 加金鑰框(一個元件、五個入口;spec §3)──
-   K = { mode: fill|new|edit, from(ud_key_saved 的 from), groups?: [{ src, fields }](fill), name?, fields?(edit), hosts?: [host],
+   K = { mode: fill|new|edit, from(ud_key_saved 的 from), back?(從新增資料框進來,標題列有返回), groups?: [{ src, fields }](fill), name?, fields?(edit), hosts?: [host],
          saveKey?: 主鈕字(腳本模式「儲存並試跑」), onSaved?(): 存好之後接手(腳本模式在框裡再試跑,不關框), refocus?(): 開框的鈕不在了交給誰 }
    fill:名稱與欄名照程式鎖住、不顯示輸入框,只貼值。new:名稱＋一格金鑰,〔加一欄〕之後每列「欄名｜值｜✕」。edit:每欄「已儲存〔取代〕」。 */
 function keyBoxOpen(K, opener) {
@@ -122,7 +130,7 @@ function keyBoxTitle(K) {
 }
 function keyBoxPaint(box, K) {
   box.textContent = ""; K.box = box;
-  box.appendChild(udModalHead(keyBoxTitle(K)));
+  box.appendChild(udModalHead(keyBoxTitle(K), K.back ? () => { box.querySelectorAll(".src-value").forEach((v) => { v.value = ""; }); UD.m = { kind: "src" }; scSrcPaint(); } : null));
   const body = srcMk("div", "modal-body ud-mbody src-box");
   if (K.mode === "fill") {
     const many = K.groups.length > 1;
@@ -270,9 +278,14 @@ async function srcDelete(it, opener) {
     let r = null; try { r = await window.blave.dataSrcRemove(it.name); } catch (_) { r = null; }
     if (r && !r.ok && r.error === "IN_USE") { srcBlocked(it, r.names || [], opener); return; }   // 按下去之前的那一刻開始下單了
     if (r && !r.ok && r.error === "CONFIG_UNREADABLE") { srcBlockedText(it, t("src.delCfgUnread"), opener); return; }   // 下單中但讀不到金額設定:分不出有沒有在用
-    if (r && r.ok) { await srcChanged(); const a = document.querySelector('.src-sec [data-k="add"]'); if (a && a.offsetParent) a.focus(); return; }
+    if (r && r.ok) { await srcChanged(); srcFocusAfterDel(); return; }
     SRC.err = r && r.error === "BUSY" ? "src.errBusy" : "src.errSave"; srcPaint();
   } });
+}
+// 刪掉之後焦點:區裡第一顆鈕(設定那頁就是〔新增金鑰〕)→ 頁首〔新增資料〕→ 頁首標題(最後一把刪掉、整區藏起來時)
+function srcFocusAfterDel() {
+  const f = [".src-sec [data-k]", "#ud .main-head .act .btn-out", "#ud .main-head-name"].map((s) => document.querySelector(s)).find((x) => x && x.offsetParent);
+  if (f) f.focus();
 }
 // 正在下單的策略用到它:同一個框,只有一顆「知道了」。第一句粗體由程式包(字串裡不放標籤)
 function srcBlocked(it, names, opener) { srcBlockedText(it, t("src.delBlocked", { name: names.join(srcSep()), source: it.name }), opener); }

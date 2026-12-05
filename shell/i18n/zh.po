@@ -13402,6 +13402,13 @@ msgstr "即時行情"
 msgid "ud.src.rtD"
 msgstr "接你電腦上的行情軟體，給實盤用。"
 
+# 新增資料第四格「金鑰」(設計 key-in-add-data-2026-12-05 §1:不是資料、是給腳本和策略用的憑證,放最後;按下去在同一個框裡開新增金鑰)
+msgid "ud.src.key"
+msgstr "金鑰"
+
+msgid "ud.src.keyD"
+msgstr "存資料商的金鑰，給腳本和策略用。"
+
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
 msgstr "例：每天收盤後抓期交所的外資未平倉。也可以貼程式碼。"

@@ -13323,6 +13323,13 @@ msgstr "Live Quotes"
 msgid "ud.src.rtD"
 msgstr "Connect quote software on this computer for live trading."
 
+# 新增資料第四格「金鑰」(設計 key-in-add-data-2026-12-05 §1:不是資料、是給腳本和策略用的憑證,放最後;按下去在同一個框裡開新增金鑰)
+msgid "ud.src.key"
+msgstr "Key"
+
+msgid "ud.src.keyD"
+msgstr "Store a data provider's key for scripts and strategies."
+
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"
 msgstr "E.g. foreign open interest from TAIFEX after each close. Or paste code."

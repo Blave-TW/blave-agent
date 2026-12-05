@@ -14,13 +14,15 @@ function el(tag) {
       contains: (c) => e.className.split(/\s+/).includes(c), toggle: (c, on) => (on ? e.classList.add(c) : e.classList.remove(c)) },
     append(...ns) { for (const n of ns) { const x = typeof n === "string" ? { text: n, children: [] } : n; x.parent = e; e.children.push(x); } }, appendChild(n) { e.append(n); return n; },
     get textContent() { return e._text + e.children.map((c) => (c.text != null ? c.text : c.textContent)).join(""); },
-    set textContent(v) { e.children = []; e._text = String(v); },
+    set textContent(v) { e.children.forEach((c) => { c.parent = null; }); e.children = []; e._text = String(v); },
     setAttribute(k, v) { e.attrs[k] = String(v); }, getAttribute(k) { return k in e.attrs ? e.attrs[k] : null }, removeAttribute(k) { delete e.attrs[k]; },
     addEventListener(t, f) { (e.listeners[t] = e.listeners[t] || []).push(f); }, dispatchEvent(ev) { (e.listeners[ev.type] || []).forEach((f) => f(ev)); },
     click() { (e.listeners.click || []).forEach((f) => f({ currentTarget: e })); }, focus() { doc.activeElement = e; },
     querySelectorAll(sel) { return all(e).filter((x) => x !== e && sel.split(",").some((s) => match(x, s.trim().split(/\s+/), e))); },
     querySelector(sel) { return e.querySelectorAll(sel)[0] || null; },
     remove() { if (e.parent) e.parent.children = e.parent.children.filter((c) => c !== e); e.parent = null; },
+    replaceWith(n) { const p = e.parent; if (!p) return; p.children[p.children.indexOf(e)] = n; n.parent = p; e.parent = null; },
+    contains(x) { for (let p = x; p; p = p.parent) if (p === e) return true; return false; },
     get isConnected() { return true; } };
   return e;
 }
@@ -140,13 +142,13 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     udFoot: (btns) => { const f = el("div"); f.className = "modal-foot"; btns.forEach((b) => f.appendChild(b)); return f; },
     window: { blave: { dataSrcList: async () => listRes,
       dataSrcSave: async (x) => { calls.save.push(JSON.parse(JSON.stringify(x))); return saveRes; }, dataSrcSaveMany: async (x) => { calls.many.push(JSON.parse(JSON.stringify(x))); return saveRes; } } } };
-  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen, srcPaint };")(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen, srcPaint, srcKeyNew };")(...Object.values(ctx));
   const { SRC } = api;
   const visible = (root) => all(root).map((x) => (x.tagName ? x._text : "") + " " + (x.placeholder || "") + " " + (x.title || "")).join(" ") + root.textContent;
   SRC.loaded = true; SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }, { name: "ALPACA", fields: ["KEY", "SECRET"], usedBy: ["FinMind 外資買賣超"] }];
   SRC.missing = [{ name: "FINMIND", usedBy: ["融資反轉（2）", "外資連買警示"], fields: ["TOKEN"] }];
   let sec = api.srcSection(), rows = sec.querySelectorAll(".src-row");
-  ok("金鑰區:區標題「金鑰」＋文字鈕〔新增金鑰〕(不是描邊鈕)", sec.querySelector("h6").textContent === "金鑰" && sec.querySelector(".src-sec-h .btn-quiet").textContent === "新增金鑰" && !sec.querySelector(".btn-out"));
+  ok("金鑰區(資料頁):區標題列只有「金鑰」,不畫〔新增金鑰〕(入口在新增資料框〔金鑰〕);有列就出", sec.querySelector("h6").textContent === "金鑰" && sec.querySelector(".src-sec-h").children.length === 1 && !sec.querySelector(".src-sec-h .btn-quiet") && !sec.querySelector(".btn-out") && sec.hidden === false);
   ok("列:缺金鑰排最上面,其餘照名稱", rows.map((r) => r.querySelector("b").textContent).join() === "FINMIND,ALPACA,FRED" && rows[0].dataset.miss === "FINMIND");
   const small = rows[0].querySelector("small"), st = small.querySelector(".st");
   ok("缺金鑰列小字:「還沒有金鑰」包 .st,其後「 · 用到它的：…」(含收集腳本,不再寫「策略」);title 是全文", st && st.textContent === "還沒有金鑰" && small.textContent === "還沒有金鑰 · 用到它的：融資反轉（2）、外資連買警示" && small.title === small.textContent);
@@ -154,7 +156,11 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("缺金鑰列一顆〔加金鑰〕;一般列〔修改〕〔刪除〕", rows[0].querySelectorAll(".acts .btn-quiet").map((b) => b.textContent).join() === "加金鑰" && rows[1].querySelectorAll(".acts .btn-quiet").map((b) => b.textContent).join() === "修改,刪除");
   ok("兩語的 src.rowMissing 都有第一個「 · 」可切", ZH["src.rowMissing"].indexOf(" · ") > 0 && EN["src.rowMissing"].indexOf(" · ") > 0);
   SRC.items = []; SRC.missing = [];
-  ok("空:只留區標題列,不印空狀態句", (() => { const e = api.srcSection(); return !e.querySelector(".src-rows") && !e.querySelector("p") && e.querySelector(".src-sec-h .btn-quiet"); })());
+  ok("空(沒有金鑰、沒有缺的、沒有錯):整區藏起來(元素留著給 srcPaint 換),不印空狀態句", (() => { const e = api.srcSection(); return e.hidden === true && e.classList.contains("src-sec") && !e.querySelector(".src-rows") && !e.querySelector("p"); })());
+  ok("還沒讀完:整區藏起來(讀取那一下標題不閃)", (() => { SRC.loaded = false; const e = api.srcSection(); SRC.loaded = true; return e.hidden === true; })());
+  ok("空但有錯(SRC.err):整區照出、錯誤句在", (() => { SRC.err = "src.errSave"; const e = api.srcSection(); SRC.err = null; return e.hidden === false && !!e.querySelector("p"); })());
+  ok("只有缺的那一列:整區出現", (() => { SRC.missing = [{ name: "FINMIND", usedBy: ["A"], fields: ["TOKEN"] }]; const e = api.srcSection(); SRC.missing = []; return e.hidden === false && e.querySelectorAll(".src-row").length === 1; })());
+  ok("設定 › 資料來源 fallback(srcSection(true)):空的也不藏,照舊畫〔新增金鑰〕(data-k=add、開框)", (() => { const e = api.srcSection(true); const b = e.querySelector(".src-sec-h .btn-quiet"); return e.hidden === false && !!b && b.textContent === "新增金鑰" && b.dataset.k === "add" && b.getAttribute("aria-haspopup") === "dialog"; })());
 
   // 缺金鑰列〔加金鑰〕→ fill(一把):名稱與欄名鎖住、不顯示輸入框,只貼值
   SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }]; SRC.missing = [{ name: "FINMIND", usedBy: ["A"], fields: ["TOKEN"] }];
@@ -189,7 +195,7 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("fill(一個來源兩欄):標籤用程式裡的欄名;有 host 時下面那句換「只會送到 {host}。」", udm.querySelectorAll(".fld-l").map((x) => x.textContent).join() === "KEY,SECRET" && $("src-hint").textContent === "只會送到 api.alpaca.markets。");
   // new:名稱＋一格金鑰;〔加一欄〕之後欄名才露出來
   SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }];   // 上面幾次存檔後重讀了清單(假的 list 回空的)
-  sec.querySelector(".src-sec-h .btn-quiet").click();
+  UD.opener = null; api.srcKeyNew();
   ok("new:標題「新增金鑰」、名稱 placeholder「例：FINMIND」、一格金鑰、不出欄名", title() === "新增金鑰" && $("src-name").placeholder === "例：FINMIND" && vals().length === 1 && !udm.querySelector(".src-fname"));
   $("src-name").value = "fred"; $("src-name").dispatchEvent({ type: "input" });
   ok("new:名稱輸入時轉大寫;已經有的名稱 → 主鈕停用,title「已經有 FRED。要換金鑰，按它的「修改」。」", $("src-name").value === "FRED" && saveBtn().getAttribute("aria-disabled") === "true" && saveBtn().title === "已經有 FRED。要換金鑰，按它的「修改」。");
@@ -223,7 +229,10 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     udOnV = true; api.srcPaint(); const onEmpty = !setSrc.querySelector(".src-sec");
     udOnV = false; api.srcPaint(); const offDrawn = !!setSrc.querySelector(".src-sec") && setSrc.querySelector("#src-sec-t") !== null;
     udOnV = true; api.srcPaint(); const cleared = !setSrc.querySelector(".src-sec");
-    ok("總開關開著:金鑰區不畫進藏著的 #set-src;關著才畫;再打開就拿掉", onEmpty && offDrawn && cleared, { onEmpty, offDrawn, cleared }); }
+    ok("總開關開著:金鑰區不畫進藏著的 #set-src;關著才畫;再打開就拿掉", onEmpty && offDrawn && cleared, { onEmpty, offDrawn, cleared });
+    udOnV = false; SRC.items = []; SRC.missing = []; api.srcPaint(); const fb = setSrc.querySelector(".src-sec"), fbAdd = fb && fb.querySelector(".src-sec-h .btn-quiet");
+    ok("總開關關著、沒有任何金鑰:#set-src 那一區不藏,〔新增金鑰〕還在(不能變成加不了金鑰的死路)", !!fb && fb.hidden === false && !!fbAdd && fbAdd.textContent === "新增金鑰" && fbAdd.dataset.k === "add");
+    udOnV = true; api.srcPaint(); }
   // 策略頁存好:等策略頁那一格重讀完才判開框的鈕還在不在;鈕跟著那一格消失 → 焦點交給策略頁標題(refocus)
   { const opener = el("button"); let gone = false, refocused = 0;
     Object.defineProperty(opener, "isConnected", { get: () => !gone }); opener.offsetParent = {};
@@ -251,11 +260,101 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("刪掉的字:名稱規則句、常用欄名、DATA_ 那句、返回、雲端名單", ["src.howto", "src.common", "src.back", "src.nameLocked", "src.fields", "src.empty1", "src.cloudLead", "src.cloudEmpty", "src.rowLocal.one", "src.rowLocalNone.one"].every((k) => !(k in ZH) && !(k in EN)));
   { const dcss = fs.readFileSync(path.join(R, "datasrc.css"), "utf8"), ucss = fs.readFileSync(path.join(R, "userdata.css"), "utf8");
     ok("視覺稽核 M1:暗面框裡的錯誤字走 redBlack", /^\[data-theme="dark"\] \.ud-modal \.ud-err \{ color: var\(--color-redBlack\); \}/m.test(ucss));
-    ok("視覺稽核 M4:金鑰列的鈕熱區 44 高、區標題鈕 36 高且區標題下距 8(熱區不壓第一列)", /^\.src-row \.acts \.btn-quiet::before \{ inset: calc\(50% - 22px\) -8px; \}/m.test(dcss)
-      && /^\.src-sec-h \.btn-quiet::before \{ inset: calc\(50% - 18px\) -8px; \}/m.test(dcss) && /^\.src-sec-h \{[^}]*margin-bottom: var\(--space-8\);/m.test(dcss)); }
+    ok("視覺稽核 M4:金鑰列的鈕熱區 44 高、區標題鈕 36 高(只剩設定 fallback 有這顆,範圍縮到 #set-src)且區標題下距 8", /^\.src-row \.acts \.btn-quiet::before \{ inset: calc\(50% - 22px\) -8px; \}/m.test(dcss)
+      && /^#set-src \.src-sec-h \.btn-quiet::before \{ inset: calc\(50% - 18px\) -8px; \}/m.test(dcss) && !/^\.src-sec-h \.btn-quiet::before/m.test(dcss) && /^\.src-sec-h \{[^}]*margin-bottom: var\(--space-8\);/m.test(dcss)); }
   ok("視覺稽核 P5／P6:英文區標題鈕與新增框是 New Key、列上的鈕是 Add Key;腳本詳情 kv 跟金鑰區同一個說法「用到它的」",
     EN["src.add"] === "New Key" && EN["src.tNew"] === "New Key" && EN["src.addMissing"] === "Add Key" && ZH["sc.kv.users"] === "用到它的" && EN["sc.kv.users"] === "Used By"
     && /kv\("sc\.kv\.users", D\.usedBy/.test(fs.readFileSync(path.join(R, "userdata.js"), "utf8")));
+  // ================= renderer:新增資料框第四格〔金鑰〕(設計 key-in-add-data-2026-12-05) =================
+  // userdata.js 的框(udModalShow／udModalClose／udModalHead／scSrcPaint／Esc 那一行)真的切出來跑,頁面掛在 ROOT 底下,
+  // isConnected／offsetParent 照祖先算(藏起來或拔掉就是 null)
+  { const ud = fs.readFileSync(path.join(R, "userdata.js"), "utf8");
+    const ROOT = el("body");
+    const el2 = (tag) => { const e = el(tag);
+      Object.defineProperty(e, "isConnected", { get: () => { for (let p = e; p; p = p.parent) if (p === ROOT) return true; return false; } });
+      Object.defineProperty(e, "offsetParent", { get: () => { for (let p = e; p; p = p.parent) { if (p.hidden) return null; if (p === ROOT) return ROOT; } return null; } });
+      e.focus = () => { doc2.activeElement = e; };
+      return e; };
+    const doc2 = { activeElement: null, createElement: el2, createTextNode: (s) => ({ text: s, children: [] }), querySelector: (s) => ROOT.querySelector(s), querySelectorAll: (s) => ROOT.querySelectorAll(s) };
+    const mkIn = (parent, tag, cls, id) => { const e = el2(tag); if (cls) e.className = cls; if (id) e.id = id; parent.appendChild(e); return e; };
+    const page = mkIn(ROOT, "div", "", "ud"), head = mkIn(page, "header", "main-head ud-head"), hName = mkIn(head, "h5", "main-head-name"), act = mkIn(head, "div", "act");
+    const addBtn = mkIn(act, "button", "btn-out"); addBtn.textContent = "新增資料";
+    const body = mkIn(page, "div", "ud-body");
+    mkIn(ROOT, "div", "", "view-ws"); mkIn(ROOT, "div", "", "set-scrim");
+    const scrim = mkIn(ROOT, "div", "", "udm-scrim"); scrim.hidden = true; const box = mkIn(scrim, "div", "", "udm");
+    const $2 = (id) => all(ROOT).find((x) => x.id === id) || null;
+    const UD2 = { m: null, opener: null }, S2 = { ev: [], save: [], list: { ok: true, sources: [], missing: [] }, removed: [], shown: 0 };
+    const ctx2 = { $: $2, t: tt, LANG: "zh", document: doc2, setTimeout: (f) => f(), requestAnimationFrame: () => {}, srSay: () => {}, UD: UD2, trapTab: () => {},
+      udOn: () => true, trackEvent: (e, p) => S2.ev.push(e + ":" + p.from), rpSrcChanged: () => {}, tcPoll: () => {}, udFillAbort: () => {},
+      tcRtOpen: () => { UD2.m = { kind: "tc" }; }, scDescPaint: () => { UD2.m = { kind: "scdesc" }; }, udAddManual: () => { UD2.m = { kind: "add" }; },
+      confirmBox: (o) => o.onOk(),
+      window: { blave: { dataSrcList: async () => S2.list, dataSrcSave: async (x) => { S2.save.push(JSON.parse(JSON.stringify(x))); return { ok: true }; },
+        dataSrcBlockers: async () => [], dataSrcRemove: async (n) => { S2.removed.push(n); return { ok: true }; } } } };
+    const udPart = ud.match(/^const udEl = .*$/m)[0] + "\n" + ud.match(/^const udBtn = .*$/m)[0] + "\n" + ["udModalShow", "udModalClose", "udModalHead", "udFoot", "udAddOpen", "scSrcPaint"].map((n) => cut(ud, n)).join("\n");
+    const escLine = ud.match(/^  sc\.addEventListener\("keydown", .*$/m)[0];
+    const wrapShow = "const __show = udModalShow; udModalShow = function (o) { __counts.shown++; return __show(o); };";
+    const K2 = new Function(...Object.keys(ctx2), "__counts", rsrc + "\n" + udPart.replace("function udModalShow(", "var udModalShow = function udModalShow(") + "\n" + wrapShow
+      + "\n{ const sc = $(\"udm-scrim\");\n" + escLine + "\n}\nreturn { SRC, srcSection, srcPaint, udAddOpen, udModalClose };")(...Object.values(ctx2), S2);
+    const sec0 = K2.srcSection(); body.appendChild(sec0); K2.SRC.loaded = true;
+    const opts = () => box.querySelectorAll(".ud-srcopt"), title2 = () => box.querySelector(".modal-head h6").textContent;
+    const tick = async (n = 6) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+
+    addBtn.focus(); K2.udAddOpen(addBtn);
+    const o = opts();
+    ok("新增資料框四格,順序:即時行情、收集腳本、手動更新、金鑰;焦點落在第一格", o.map((b) => b.dataset.src).join() === "rt,script,manual,key"
+      && o.map((b) => b.querySelector(".n").textContent).join() === "即時行情,收集腳本,手動更新,金鑰" && doc2.activeElement === o[0], o.map((b) => b.dataset.src).join());
+    ok("第四格描述:「存資料商的金鑰，給腳本和策略用。」(en: Store a data provider's key for scripts and strategies.)",
+      o[3].querySelector(".m").textContent === "存資料商的金鑰，給腳本和策略用。" && EN["ud.src.key"] === "Key" && EN["ud.src.keyD"] === "Store a data provider's key for scripts and strategies.");
+    o[3].click();
+    ok("按〔金鑰〕:同一個框原地換頁(不再開一次框、UD.opener 仍是頁首〔新增資料〕)、標題「新增金鑰」、有返回鈕、焦點在名稱欄、from=page",
+      title2() === "新增金鑰" && S2.shown === 1 && UD2.opener === addBtn && !!box.querySelector(".ud-back") && doc2.activeElement === $2("src-name") && UD2.m && UD2.m.kind === "key" && UD2.m.K.from === "page" && UD2.m.K.mode === "new",
+      JSON.stringify({ t: title2(), shown: S2.shown, opener: UD2.opener === addBtn, back: !!box.querySelector(".ud-back") }));
+    { const nm = $2("src-name"), v = box.querySelector(".src-value"); nm.value = "fmx"; nm.dispatchEvent({ type: "input" }); v.value = "pasted-0001"; v.dispatchEvent({ type: "input" });
+      box.querySelector(".ud-back").click();
+      const back4 = opts().length === 4 && UD2.m.kind === "src";
+      opts()[3].click();
+      ok("返回:回到四格;剛貼的值清掉(舊輸入框也清空),再進來名稱與金鑰都是空的", back4 && v.value === "" && $2("src-name").value === "" && box.querySelector(".src-value").value === "", JSON.stringify({ back4, old: v.value })); }
+    box.querySelector(".modal-close").click();
+    ok("從金鑰那一步按 ✕:框關掉、焦點回頁首〔新增資料〕", scrim.hidden && doc2.activeElement === addBtn);
+    K2.udAddOpen(addBtn); opts()[3].click(); $2("src-name").focus();
+    scrim.dispatchEvent({ type: "keydown", key: "Escape", isComposing: false, preventDefault() {}, stopPropagation() {} });
+    ok("從金鑰那一步按 Esc:框關掉、焦點回頁首〔新增資料〕", scrim.hidden && doc2.activeElement === addBtn);
+    K2.udAddOpen(addBtn); opts()[3].click();
+    $2("src-name").value = "fmx"; $2("src-name").dispatchEvent({ type: "input" }); box.querySelector(".src-value").value = "fm-0001"; box.querySelector(".src-value").dispatchEvent({ type: "input" });
+    S2.list = { ok: true, sources: [{ name: "FMX", fields: ["KEY"], usedBy: [] }], missing: [] };
+    $2("udm-save").click(); await tick();
+    const secNow = ROOT.querySelector(".src-sec");
+    ok("從金鑰那一步儲存:存 isNew、ud_key_saved from=page、關框、焦點回頁首〔新增資料〕、金鑰區出現並有新的那一列",
+      JSON.stringify(S2.save) === JSON.stringify([{ name: "FMX", isNew: true, fields: [{ name: "KEY", value: "fm-0001" }] }]) && S2.ev.join() === "ud_key_saved:page"
+      && scrim.hidden && doc2.activeElement === addBtn && secNow && secNow.hidden === false && secNow.querySelectorAll(".src-row").map((r) => r.querySelector("b").textContent).join() === "FMX",
+      JSON.stringify({ ev: S2.ev, focus: doc2.activeElement && doc2.activeElement.textContent, hidden: secNow && secNow.hidden }));
+
+    // 刪除後焦點:區裡第一個 [data-k] → 頁首〔新增資料〕→ 頁首標題
+    S2.list = { ok: true, sources: [{ name: "AAA", fields: ["KEY"], usedBy: [] }, { name: "FMX", fields: ["KEY"], usedBy: [] }], missing: [] }; K2.SRC.items = S2.list.sources; K2.srcPaint();
+    S2.list = { ok: true, sources: [{ name: "AAA", fields: ["KEY"], usedBy: [] }], missing: [] };
+    ROOT.querySelectorAll(".src-sec [data-k]").find((b) => b.dataset.k === "d:FMX").click(); await tick();
+    ok("刪掉一把、區裡還有:焦點落在區裡第一個 [data-k](AAA 的〔修改〕)", doc2.activeElement && doc2.activeElement.dataset.k === "e:AAA", doc2.activeElement && JSON.stringify(doc2.activeElement.dataset));
+    S2.list = { ok: true, sources: [], missing: [] };
+    ROOT.querySelectorAll(".src-sec [data-k]").find((b) => b.dataset.k === "d:AAA").click(); await tick();
+    ok("刪掉最後一把:整區藏起來、焦點落在頁首〔新增資料〕", ROOT.querySelector(".src-sec").hidden === true && doc2.activeElement === addBtn && S2.removed.join() === "FMX,AAA");
+    S2.list = { ok: true, sources: [{ name: "BBB", fields: ["KEY"], usedBy: [] }], missing: [] }; K2.SRC.items = S2.list.sources; K2.srcPaint();
+    S2.list = { ok: true, sources: [], missing: [] }; addBtn.hidden = true;
+    ROOT.querySelectorAll(".src-sec [data-k]").find((b) => b.dataset.k === "d:BBB").click(); await tick();
+    ok("刪掉最後一把、〔新增資料〕也不在:焦點交給頁首標題", doc2.activeElement === hName);
+    addBtn.hidden = false;
+
+    // 設定 › 資料來源(總開關關著):原地換掉的那一份也照舊有〔新增金鑰〕,空的不藏
+    body.textContent = ""; const setEl = mkIn(ROOT, "div", "", "set-src"); page.hidden = true;
+    const K3 = new Function(...Object.keys(ctx2), rsrc + "\nreturn { SRC, srcPaint };")(...Object.values({ ...ctx2, udOn: () => false }));
+    K3.SRC.loaded = true; K3.srcPaint(); K3.srcPaint();
+    const fs3 = setEl.querySelectorAll(".src-sec");
+    ok("設定 fallback 重畫(replaceWith 那條路):仍是一區、不藏、有〔新增金鑰〕", fs3.length === 1 && fs3[0].hidden === false && !!fs3[0].querySelector('.src-sec-h .btn-quiet') && fs3[0].querySelector(".src-sec-h .btn-quiet").dataset.k === "add");
+    S2.list = { ok: true, sources: [], missing: [] };
+    const K4 = new Function(...Object.keys(ctx2), rsrc + "\nreturn { SRC, srcPaint };")(...Object.values({ ...ctx2, udOn: () => false }));
+    K4.SRC.loaded = true; K4.SRC.items = [{ name: "CCC", fields: ["KEY"], usedBy: [] }]; setEl.textContent = ""; K4.srcPaint();
+    setEl.querySelectorAll("[data-k]").find((b) => b.dataset.k === "d:CCC").click(); await tick();
+    ok("設定 fallback 刪掉最後一把:焦點落在〔新增金鑰〕(區裡第一個 [data-k])", doc2.activeElement && doc2.activeElement.dataset.k === "add");
+  }
   ok("renderer 那一半仍不用 innerHTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(rsrc + cut(app, "rpNobtPaint")));
 
   console.log(red ? `\n${red} 條紅` : "\n全綠");
