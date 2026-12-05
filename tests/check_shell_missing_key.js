@@ -127,7 +127,7 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   const udm = el("div"); udm.id = "udm";
   const ids = (root) => Object.fromEntries(all(root).filter((x) => x.id).map((x) => [x.id, x]));
   const $ = (id) => (id === "udm" ? udm : ids(udm)[id] || null);
-  const calls = { save: [], many: [], ev: [], closed: 0, changed: 0 }; let saveRes = { ok: true };
+  const calls = { save: [], many: [], ev: [], closed: 0, changed: 0 }; let saveRes = { ok: true }, listRes = { ok: true, sources: [], missing: [] };
   const UD = { m: null, opener: null };
   doc.querySelectorAll = () => []; doc.querySelector = () => null;
   [el("x")].forEach(() => {});
@@ -136,9 +136,9 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     udModalShow: (o) => { UD.opener = o; }, udModalClose: () => { calls.closed++; UD.m = null; },
     udModalHead: (title) => { const h = el("div"); h.className = "modal-head"; const h6 = el("h6"); h6.textContent = title; h.appendChild(h6); return h; },
     udFoot: (btns) => { const f = el("div"); f.className = "modal-foot"; btns.forEach((b) => f.appendChild(b)); return f; },
-    window: { blave: { dataSrcList: async () => ({ ok: true, sources: [], missing: [] }),
+    window: { blave: { dataSrcList: async () => listRes,
       dataSrcSave: async (x) => { calls.save.push(JSON.parse(JSON.stringify(x))); return saveRes; }, dataSrcSaveMany: async (x) => { calls.many.push(JSON.parse(JSON.stringify(x))); return saveRes; } } } };
-  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen };")(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen };")(...Object.values(ctx));
   const { SRC } = api;
   const visible = (root) => all(root).map((x) => (x.tagName ? x._text : "") + " " + (x.placeholder || "") + " " + (x.title || "")).join(" ") + root.textContent;
   SRC.loaded = true; SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }, { name: "ALPACA", fields: ["KEY", "SECRET"], usedBy: ["FinMind 外資買賣超"] }];
@@ -209,6 +209,13 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   vals()[0].value = "fred-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
   await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
   ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }], drop: [] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  // 策略頁／送上雲端的〔加金鑰〕:開框這一刻已經有了的來源不再要(別處剛存好,merge 也不該拿這格的空值去蓋)
+  listRes = { ok: true, sources: [{ name: "POLYGON", fields: ["KEY"], usedBy: [] }], missing: [{ name: "FRED", usedBy: ["A"], fields: ["TOKEN"] }] };
+  UD.m = null; await api.srcFillOpen(["POLYGON", "FRED"], "strat", null);
+  ok("srcFillOpen:已經有的 POLYGON 不出格,只要 FRED(欄名照清單的 missing)", UD.m && UD.m.K.groups.map((g) => g.src + ":" + g.fields.join("+")).join() === "FRED:TOKEN" && title() === "加 FRED 金鑰");
+  UD.m = null; const ch0 = calls.changed; await api.srcFillOpen(["POLYGON"], "strat", null); await new Promise((r) => setImmediate(r));
+  ok("srcFillOpen:全都有了 → 不開框,直接重讀", UD.m === null && calls.changed === ch0 + 1);
+  listRes = { ok: true, sources: [], missing: [] };
   // edit 拿掉一欄:送 drop(只拿掉這欄;框開著時 agent 加的欄位由主行程照留,見 check_shell_datasrc.js)
   api.keyBoxOpen({ mode: "edit", from: "edit", name: "ALPACA", fields: ["KEY", "SECRET"] }, null);
   udm.querySelectorAll(".src-rm")[1].click(); udm.querySelector(".src-val .btn-quiet").click();

@@ -84,9 +84,10 @@ ok("每個交易日:清單讀 lib 寫的 userdata/.tw_closed.json(11-27 起四�
   return a === true && b === false; })());
 ok("M5:readSet 不再把認不得的 freq 換成 none(保留原值、照每天判、記一行 log)", by("ud_monthly1").freq === "monthly" && by("ud_monthly1").stale === true && logs.some((x) => x.includes("ud_monthly1")));
 ok("腳本資料:list 帶 kind 與狀態(blocked 一次 → 失敗,網域拿得到)", by("ud_script01").kind === "script" && by("ud_script01").sc.state === "fail" && by("ud_script01").sc.why === "blocked" && by("ud_script01").sc.host === "other.example.net");
-ok("0.1.71 scriptKeys:收集腳本 job.json 的金鑰名配資料名(資料頁金鑰區「用到它的」);沒有金鑰的不列", (() => {
+ok("0.1.71 scriptKeys:收集腳本 job.json 的金鑰名配資料名(資料頁金鑰區「用到它的」);沒有金鑰的不列;不是收集腳本的資料(旁邊多一份 job.json)不列", (() => {
   writeSet("ud_keyed001", { freq: "tdays", kind: "script", name: "FinMind 外資" }, ["2026-12-03"], { ...JOB, keys: { DATA_FINMIND_KEY: ["www.taifex.com.tw"] } }, [{ started_at: 1, status: "ok" }]);
-  const k = ud.scriptKeys(); fs.rmSync(path.join(WS, "userdata", "ud_keyed001"), { recursive: true });
+  writeSet("ud_keyed003", { freq: "tdays", kind: "manual", name: "手動那份" }, ["2026-12-03"], { ...JOB, keys: { DATA_OTHER_KEY: ["www.taifex.com.tw"] } }, [{ started_at: 1, status: "ok" }]);
+  const k = ud.scriptKeys(); ["ud_keyed001", "ud_keyed003"].forEach((x) => fs.rmSync(path.join(WS, "userdata", x), { recursive: true }));
   return JSON.stringify(k) === JSON.stringify([{ id: "ud_keyed001", label: "FinMind 外資", keys: ["DATA_FINMIND_KEY"] }]); })());
 ok("0.1.71 status:runs.jsonl 最後一筆只差金鑰、這台還沒有 → 詳情 why nokey;keyNames 有了 → 不講", (() => {
   writeSet("ud_keyed002", { freq: "tdays", kind: "script", name: "缺金鑰" }, ["2026-12-03"], { ...JOB, keys: { DATA_FINMIND_KEY: ["www.taifex.com.tw"] } }, [{ started_at: 1, status: "ok" }, { started_at: 2, status: "failed", missing_keys: ["DATA_FINMIND_KEY"] }]);

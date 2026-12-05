@@ -223,6 +223,10 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   t("五支 datasrc IPC 都在(0.1.71 +datasrc-save-many),都走 handle()(預設過 fromOurPage),而且各自帶拒絕時的回傳形狀;沒有直接 ipcMain.handle 的", handlers.length === 5 && !/ipcMain\.handle\("datasrc-/.test(main)
     && /const handle = \(channel, fn, denied = null\) => ipcMain\.handle\(channel, \(e, \.\.\.a\) => \(fromOurPage\(e\) \? fn\(e, \.\.\.a\) : denied\)\);/.test(main)
     && handlers.filter((l) => /\{ ok: false, error: "NOT_ALLOWED"[^}]*\}\);\n$/.test(l)).length === 4 && handlers.some((l) => /"datasrc-blockers"[^\n]*, \[\]\);\n$/.test(l)));
+  t("寫金鑰的兩支 IPC(datasrc-save／datasrc-save-many)都先看 workspace 在不在,不在回 NO_WORKSPACE、不建檔",
+    ["save", "save-many"].every((c) => handlers.some((l) => new RegExp('^  handle\\("datasrc-' + c + '", \\(_e, \\w+\\) => \\(fs\\.existsSync\\(WS\\) \\? dataSrc\\.\\w+\\(\\w+\\) : \\{ ok: false, error: "NO_WORKSPACE" \\}\\)').test(l))));
+  t("收集腳本詳情判缺金鑰的那條接線:createCollect 拿到 keyNames,接的是資料來源的 keyNames(只有名稱)",
+    /createCollect\(\{[^\n]*\bkeyNames: \(\) => dataSrc\.keyNames\(\)[^\n]*\}\);/.test(main) && main.indexOf("dataSrc = require(\"./datasrc\").createDataSrc(") >= 0);
   const mod = fs.readFileSync(path.join(__dirname, "..", "shell", "datasrc.js"), "utf8");
   t("datasrc.js 不 log、不 require electron、spawn 的 argv 裡只有鎖檔路徑", !/console\.|require\("electron"\)/.test(mod) && /spawnFn\(python, \["-c", LOCK_PY, lockFile\]/.test(mod));
   const rjs = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "datasrc.js"), "utf8");
