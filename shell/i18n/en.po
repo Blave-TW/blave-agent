@@ -13577,7 +13577,7 @@ msgid "tc.name"
 msgstr "TOUCHANCE"
 
 msgid "tc.off.mac"
-msgstr "Blave connects only to TOUCHANCE on the same Windows computer."
+msgstr "TOUCHANCE is Windows-only. Open Blave on the computer with TOUCHANCE installed to connect."
 
 msgid "tc.off.cloud"
 msgstr "Switch to \"This computer\" to connect TOUCHANCE."

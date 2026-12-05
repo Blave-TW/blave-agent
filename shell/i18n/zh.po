@@ -13659,7 +13659,7 @@ msgid "tc.name"
 msgstr "達錢 TOUCHANCE"
 
 msgid "tc.off.mac"
-msgstr "Blave 只連同一台 Windows 電腦上的達錢。"
+msgstr "達錢只有 Windows 版。在裝了達錢的電腦上開 Blave 就能連。"
 
 msgid "tc.off.cloud"
 msgstr "切到「這台電腦」才能連達錢。"

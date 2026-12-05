@@ -145,7 +145,7 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   const PO = { zh: po("zh"), en: po("en") }, msg = (lang, k) => { const m = new RegExp('^msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "(.*)"$', "m").exec(PO[lang]); return m ? m[1] : null; };
   const FINAL = {
     "ud.src.rt": ["即時行情", "Live Quotes"], "ud.src.rtD": ["接你電腦上的行情軟體，給實盤用。", "Connect quote software on this computer for live trading."],
-    "tc.off.mac": ["Blave 只連同一台 Windows 電腦上的達錢。", "Blave connects only to TOUCHANCE on the same Windows computer."],
+    "tc.off.mac": ["達錢只有 Windows 版。在裝了達錢的電腦上開 Blave 就能連。", "TOUCHANCE is Windows-only. Open Blave on the computer with TOUCHANCE installed to connect."],
     "tc.off.cloud": ["切到「這台電腦」才能連達錢。", "Switch to \\\"This computer\\\" to connect TOUCHANCE."],
     "tc.ck.alive": ["達錢開著，已登入", "TOUCHANCE Open and Signed In"], "tc.ck.quote": ["最新一根", "Latest Bar"], "tc.ck.match": ["K 線比對", "Bar Check"],
     "tc.ck.price": ["台指期 {price}（{time}）", "TAIEX futures {price} ({time})"],
