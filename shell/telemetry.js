@@ -498,7 +498,9 @@ const EVENTS = {
     // 0.1.71 留存 P1(spec retention-p1-2026-12-04 埋點總表;api 白名單先上,順序同 api):start_sig_fail = 啟動框原因行換成策略報錯／權限句、start_fail_ask = 那顆〔請 agent 查原因〕;
     // bt_vs_lib = 回測數據分頁「比策略庫多算了上架後…」那句畫出來;pick_stale = 選擇策略開框時有要重跑回測的列、pick_stale_ask = 列尾〔請 agent 重跑〕;
     // save_stale = 存檔被 STALE_BACKTEST 擋下、save_stale_ask = 那句後面的〔請 agent 重跑〕;tray_open = 選單列或 Dock 選單打開(主行程送)。都只帶名字
-    "start_sig_fail", "start_fail_ask", "bt_vs_lib", "pick_stale", "pick_stale_ask", "save_stale", "save_stale_ask", "tray_open"] },
+    "start_sig_fail", "start_fail_ask", "bt_vs_lib", "pick_stale", "pick_stale_ask", "save_stale", "save_stale_ask", "tray_open",
+    // 0.1.72 自動下單空清單〔新增策略〕卡在雲端視角也出(onb-new-cloud-spec;api 白名單先上):本機照舊 trade_onb_new／trade_onb_cx,雲端視角換這兩個名字
+    "trade_onb_new_c", "trade_onb_cx_c"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

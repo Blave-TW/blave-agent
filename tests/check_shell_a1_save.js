@@ -467,6 +467,15 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { tw: 200000 }, states: { c2: { symbol: "BTCUSDT", position: 0 } },
         rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", amount: 200, contribution: 200, wait_amount: 200 })], { size: 700 })) } }); f = open();
       ok("S3b 兩支閘中、c2 歸 0(它的閘解開)、btc 沒動:btc 還閘著,整個 key 照擋", HELD(f), J(f)); }
+    // Wei 12-05(稽核 rel-0172 B-1):減的量最多是閘中縮了的那幾支自己縮的;鄰居的減倉不跟著減
+    f = runB({ edits: { btc: 300, c1: 100 } }, true, two(CS));
+    ok("S3b btc 縮 200、鄰居 c1 也從 200 減到 100(淨目標 400、帳上 700):只賣 btc 的 200(0.004 顆),c1 那 100 不跟著減", J(side(f)) === J(["tr.cf.sellBTCUSDT0.004 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    f = runB({ edits: { btc: 300 } }, true, { BTCUSDT: Object.assign({}, two(CS).BTCUSDT, { wait_used: 150 }) });
+    ok("S3b 快照帶 wait_used 150(lib 已經減過的):btc 縮 200 只剩 50 能減(0.001 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.001 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f));
+    { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+      bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 300 }, states: { c2: { symbol: "BTCUSDT", position: 0 } },
+        rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", position: 0, amount: 200, contribution: 0, wait_amount: 200, wait_position: 0 })])) } }); f = open();
+      ok("S3b 同一檔另一支閘中、啟動時 0 現在也 0(稽核 B-2):當成閘著沒變,btc 縮 200 照列(0.004 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.004 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f)); }
     f = runB({ edits: { c1: 350 }, states: { btc: { symbol: "BTCUSDT", position: 0.5 }, c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
     ok("S3b btc 縮小但淨目標翻成空(越過 0):整列不動(lib _wait_reduces 要同方向而且更小)", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
   // S3:等新訊號(訊號閘)擋下的標的不列單;閘中那支自己移出,閘跟著走,照列

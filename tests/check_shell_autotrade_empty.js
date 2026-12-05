@@ -223,6 +223,10 @@ ok("新增的句子不提哪個市場不能自動下單(Wei 10-16 更正:不擋�
     om.textContent === "tr.fogOnbNew" && !om.id && acts.className === "fog-acts" && ob1.id === "tr-onb-new" && ob1.className === "btn-fill" && ob1.textContent === "ns.chip"
     && ln.id === "tr-connect" && ln.className === "fog-ln" && ln.textContent === "cx.title" && ln.type === "button" && J(fx.go) === J([["noStrat", "tr-onb-new"]]) && J(fx.cx) === J(["tr-connect"])
     && J(fx.tm) === J(["trade_onb_new", "trade_onb_cx"]) && ob.kids[0].kids[0].className === "over-under", J([om.textContent, fx]));
+  fx.tm.length = 0; vm.runInContext(`TR.env = "cloud"`, fctx);
+  { const oc = vm.runInContext(`poFog("onb-new")`, fctx), a2 = oc.kids[1].kids[1]; a2.kids[0].on.click(); a2.kids[1].on.click(); }
+  vm.runInContext(`TR.env = "local"`, fctx);
+  ok("雲端視角的清單空卡:同一張,埋點換 trade_onb_new_c／trade_onb_cx_c(feature_used 不帶視角;onb-new-cloud-spec)", J(fx.tm) === J(["trade_onb_new_c", "trade_onb_cx_c"]), J(fx.tm));
   const cn2 = card("connect");
   ok("connect 那張照舊:實心〔連接帳戶〕#tr-connect、沒有文字連結", cn2.btn.id === "tr-connect" && cn2.btn.className === "btn-fill" && cn2.f.kids[1].kids.length === 2); }
 

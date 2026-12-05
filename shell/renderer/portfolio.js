@@ -506,11 +506,11 @@ function poFog(kind, why) {
   else if (kind === "po-new") { b.id = "tr-po-new"; b.dataset.fk = "po-new"; b.addEventListener("click", () => { trackFeature("po_fog_new"); trZGo("noStrat", b); }); }
   else if (kind === "mg-new") { b.id = "mg-fog-new"; b.dataset.fk = "mg-fog-new"; b.addEventListener("click", () => { trackFeature("mg_fog_new"); trZGo("noStrat", b); }); }
   else if (kind === "pos-draft") { b.id = "tr-pos-draft"; b.dataset.fk = "pos-draft"; b.addEventListener("click", () => { trackFeature("trade_fog_pick"); trZGo("draft", b); }); }
-  else if (kind === "onb-new") { b.id = "tr-onb-new"; b.dataset.fk = "onb-new"; b.addEventListener("click", () => { trackFeature("trade_onb_new"); trZGo("noStrat", b); }); }
+  else if (kind === "onb-new") { b.id = "tr-onb-new"; b.dataset.fk = "onb-new"; b.addEventListener("click", () => { trackFeature(TR.env === "cloud" ? "trade_onb_new_c" : "trade_onb_new"); trZGo("noStrat", b); }); }
   else { b.id = "tr-connect"; b.addEventListener("click", () => cxModalOpen(b)); }
   if (kind === "onb-new") {   // 想先連券商的人永遠按得到:同現行那顆實心鈕的動作
     const acts = trEl("div", "fog-acts"), ln = trEl("button", "fog-ln", t("cx.title")); ln.type = "button"; ln.id = "tr-connect";
-    ln.addEventListener("click", () => { trackFeature("trade_onb_cx"); cxModalOpen(ln); });
+    ln.addEventListener("click", () => { trackFeature(TR.env === "cloud" ? "trade_onb_cx_c" : "trade_onb_cx"); cxModalOpen(ln); });   // 雲端視角另一個名字:feature_used 不帶視角
     acts.append(b, ln); card.appendChild(acts);
   } else card.appendChild(b);
   fog.append(under, card);

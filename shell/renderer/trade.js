@@ -2478,7 +2478,7 @@ async function trOpen(tab) {
   if (typeof libLeave === "function") libLeave(S.env);   // 策略庫也收(renderer/library.js)
   if (typeof rptLeave === "function") rptLeave(S.env);   // 報告也收(renderer/reports.js)
   if (S !== TR_BAGS[ENV.cur]) { S.open = true; return; }   // 等的時候切走了:只記下這一邊是開著的,不碰另一邊的畫面
-  if (S.env === "local" && typeof trOnbReset === "function") trOnbReset();   // 每次進這一頁重判清單空那張卡(§B3)
+  if (typeof trOnbReset === "function") trOnbReset();   // 每次進這一頁重判清單空那張卡(§B3;兩個視角都是)
   S.open = true; S.view = "tr"; S.sig = {};
   envShowMain();
   trPaint();
@@ -2490,7 +2490,7 @@ function trLeave(env) {
   const e = env === "cloud" ? "cloud" : "local", L = TR_BAGS[e];
   if (!L.open) return;
   L.open = false;
-  if (e === "local" && typeof trOnbReset === "function") trOnbReset();
+  if (ENV.cur === e && typeof trOnbReset === "function") trOnbReset();
   if (ENV.cur === e) { $("tr").hidden = true; $("po").hidden = true; $("tr-nav").removeAttribute("aria-current"); $("po-nav").removeAttribute("aria-current"); }
 }
 function trRepaint() { TR.sig = {}; TR_BAGS.local.sig = {}; ENV.sig = {}; ENV.cells = {}; trPaint(); if (!$("cx-scrim").hidden) cxModalPaint(); }
@@ -3638,21 +3638,23 @@ function trPaintTab() {
   else if (TR.tab === "hist") trPaintHist();
   else if (TR.tab === "set") trPaintSet();
 }
-/* 自動下單沒連帳戶那張卡畫哪一種(spec first-strategy-sidebar §B3)。只在這台電腦、而且是現行會畫 poFog("connect") 的那個分支裡判:
+/* 自動下單沒連帳戶那張卡畫哪一種(spec first-strategy-sidebar §B3;雲端視角同一條:onb-new-cloud-spec,Wei 12-04/12-05,清單是雲端主機回報的那份)。
+   只在現行會畫 poFog("connect") 的那個分支裡判:
    清單是空的 → "new"(〔新增策略〕),一有策略就回 "connect";清單還沒到 → "wait",進這一頁起 TR_ONB_WAIT_MS 還沒到就定成 "connect",之後清單才到也不換,
    直到下一次進這一頁或 state 變了(trOnbReset)才重判:不會先出〔連接帳戶〕又跳成〔新增策略〕,讀失敗也不會卡在空白。
    回傳值進 trPaintOnboard 的指紋;到點自己排一次重畫,不等下一輪輪詢 */
 const TR_ONB_WAIT_MS = 3000;
-const TR_ONB = { pick: null, state: null, since: 0, timer: null };
-function trOnbReset() { if (TR_ONB.timer) clearTimeout(TR_ONB.timer); TR_ONB.pick = null; TR_ONB.state = null; TR_ONB.since = 0; TR_ONB.timer = null; }
+const TR_ONB = { pick: null, state: null, env: null, since: 0, timer: null };
+function trOnbReset() { if (TR_ONB.timer) clearTimeout(TR_ONB.timer); TR_ONB.pick = null; TR_ONB.state = null; TR_ONB.env = null; TR_ONB.since = 0; TR_ONB.timer = null; }
 function trOnbPick(state, saved) {
-  if (TR_ONB.state !== state) { trOnbReset(); TR_ONB.state = state; }
-  if (state !== "noaccount" || TR.env !== "local" || saved || trNoAccountStopped(trReport())) return null;
+  if (TR_ONB.state !== state || TR_ONB.env !== TR.env) { trOnbReset(); TR_ONB.state = state; TR_ONB.env = TR.env; }
+  if (state !== "noaccount" || saved || trNoAccountStopped(trReport())) return null;
   if (TR_ONB.pick) return TR_ONB.pick;   // 只有逾時退回的那一張是釘住的
   if (TR.listLoaded) return TR.list.length === 0 ? "new" : "connect";   // 清單到了就照現況(§B6:一有策略就回〔連接帳戶〕)
   if (!TR_ONB.since) TR_ONB.since = Date.now();
   if (Date.now() - TR_ONB.since >= TR_ONB_WAIT_MS) return (TR_ONB.pick = "connect");
-  if (!TR_ONB.timer) TR_ONB.timer = setTimeout(() => { TR_ONB.timer = null; if (TR.env === "local" && TR.open) trPaint(); }, TR_ONB_WAIT_MS - (Date.now() - TR_ONB.since));
+  const env = TR.env;
+  if (!TR_ONB.timer) TR_ONB.timer = setTimeout(() => { TR_ONB.timer = null; if (TR.env === env && TR.open) trPaint(); }, TR_ONB_WAIT_MS - (Date.now() - TR_ONB.since));   // 還在同一個視角才重畫
   return "wait";
 }
 function trPaintOnboard(state) {
@@ -4461,7 +4463,7 @@ function trCfHolds(r, stored, sending, contracts, st) {
     // 閘中的那支貢獻列帶 gated: true(同一個 lib 起);舊 lib 沒有這欄:沒綁交易所以外的 gated 列都當閘中,撐它的還有金額就算
     if (cs.some((c) => c && funded(c.strategy) && (newLib ? c.gated === true : !row.unrouted))) {
       gate.push(trCanonKey(k));
-      const rd = row.wait_reduce === true ? trCfWaitReduce(cs, sending, st) : null;
+      const rd = row.wait_reduce === true ? trCfWaitReduce(cs, sending, st, row.wait_used) : null;
       if (rd) reduce[trCanonKey(k)] = rd;
     } });
   return { wait, gate, anchor, reduce };
@@ -4469,32 +4471,37 @@ function trCfHolds(r, stored, sending, contracts, st) {
 /* 等新訊號的那一列(快照帶 wait_reduce,lib 只被訊號閘擋)這一輪會不會減倉(spec wait-signal-allow-reduce §2、§2a;照 lib/portfolio aggregate_portfolio,後端 a8b81ca7)。
    都跟 resume 那時比(貢獻列的 wait_position 記錄值、wait_amount 當時的金額),不跟上一輪:
    閘中的那支 曝險 = 新金額 × 現在訊號;比 wait_amount × wait_position 大 → 變大;訊號 ≤ 90% 記錄值或金額比當時低、而且曝險比較小 → 縮小。
-   方向變了(含 0)那支的閘解開;全部都解開 → { kind: "lift" }(照一般列)。有縮小、沒有變大 → { kind: "shrink" }(往淨目標減:同方向而且更小才下,trCfWaitTarget)。
+   方向變了(含 0)那支的閘解開;全部都解開 → { kind: "lift" }(照一般列)。有縮小、沒有變大 → { kind: "shrink", room }(往淨目標減:同方向而且更小才下,trCfWaitTarget)。
+   room = 縮了的那幾支自己縮的量(then − now 相加)減掉快照的 wait_used(lib 記錄時的縮量＋帳從那時起已減的;舊 lib 沒有 = 0):
+   減的量最多到這裡(Wei 12-05),鄰居的減倉、別支的超額不跟著減。啟動時是 0、現在也是 0 的那支 = 閘著沒變(lib 同一條)。
    沒被閘的鄰居自己減倉不放行(Wei 12-04 拿掉):只要還有一支閘著、沒有縮小,整個 key 照擋。缺記錄值或現在訊號 → null(照擋) */
-function trCfWaitReduce(cs, sending, st) {
+function trCfWaitReduce(cs, sending, st, used) {
   const sig = (n, c) => { const s = st && st.states ? st.states[n] : null; return s && typeof s.position === "number" && isFinite(s.position) ? s.position : Number(c.position); };
   const SHRINK = 0.1;   // = lib/portfolio WAIT_REDUCE_MIN_SHRINK:訊號至少比記錄值小 10% 才算縮
   const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
-  let gated = 0, grow = false, shrink = false;
+  let gated = 0, grow = false, shrink = 0;
   for (const c of cs) {
     if (!c || c.strategy == null || c.gated !== true) continue;
     const wp = Number(c.wait_position), wa = Number(c.wait_amount), pos = sig(c.strategy, c), amt = Number(sending[c.strategy]) || 0;
-    if (!isFinite(wp) || !isFinite(wa) || !isFinite(pos) || !wp) return null;
+    if (c.wait_position == null || c.wait_amount == null || !isFinite(wp) || !isFinite(wa) || !isFinite(pos)) return null;
     if (sgn(pos) !== sgn(wp)) continue;
     gated++;
     const now = Math.abs(amt * pos), then = Math.abs(wa * wp);
     if (now > then + 1e-9) grow = true;
-    else if ((Math.abs(pos) <= (1 - SHRINK) * Math.abs(wp) + 1e-12 || amt < wa) && now < then - 1e-9) shrink = true;
+    else if ((Math.abs(pos) <= (1 - SHRINK) * Math.abs(wp) + 1e-12 || amt < wa) && now < then - 1e-9) shrink += then - now;
   }
   if (!gated) return { kind: "lift" };
-  return shrink && !grow ? { kind: "shrink" } : null;
+  const u = Number(used);
+  return shrink > 0 && !grow ? { kind: "shrink", room: Math.max(0, shrink - (isFinite(u) && u > 0 ? u : 0)) } : null;
 }
-/* 等新訊號那一列這一輪對帳器要去的目標(trCfWaitReduce 的結果;full = 沒有閘時的淨目標,as = 帳上)。不會動 → null。
-   shrink:淨目標跟帳上同方向而且更小才去(lib _wait_reduces),越過 0 或反向整列不動;lift:照一般列 */
-function trCfWaitTarget(rd, full, as) {
+/* 等新訊號那一列這一輪對帳器要去的目標(trCfWaitReduce 的結果;full = 沒有閘時的淨目標,as = 帳上,lot = 口數列)。不會動 → null。
+   shrink:淨目標跟帳上同方向而且更小才去(lib _wait_reduces),越過 0 或反向整列不動;往淨目標最多走 rd.room(口數往下取整,lib _wait_reduce_cap);lift:照一般列 */
+function trCfWaitTarget(rd, full, as, lot) {
   if (!rd) return null;
   if (rd.kind === "lift") return full;
-  return as && full * as > 0 && Math.abs(full) < Math.abs(as) ? full : null;
+  if (!(as && full * as > 0 && Math.abs(full) < Math.abs(as))) return null;
+  const room = lot ? Math.floor((rd.room || 0) + 1e-9) : rd.room || 0, step = Math.min(Math.abs(as) - Math.abs(full), room);
+  return step > 0 ? as - Math.sign(as) * step : null;
 }
 // 帳上各標的的現價(交易所回報的 mark_price):只有 live 策略持有、沒有預覽收盤價的標的,用它換算數量
 function trMarks(r) {
@@ -4589,7 +4596,7 @@ function trCfRows(o) {
       const actsAt = (x) => { const g = lot ? null : trGateSide(o.gates[sym], x, as); return lot ? Math.round(Math.abs(x - as)) > 0 : Math.abs(x - as) >= (g ? g.usd : 10); };
       const ts0 = lot ? trLotsTarget(raw).lots : raw;
       // 等新訊號的標的:這一輪會減倉就照減倉後的目標列單(只減不加,trCfWaitTarget),不然整列不動
-      const wt = gated.has(sym) ? trCfWaitTarget(holds.reduce[sym], ts0, as) : null;
+      const wt = gated.has(sym) ? trCfWaitTarget(holds.reduce[sym], ts0, as, lot) : null;
       const ts = wt == null ? ts0 : wt, d = ts - as, acts = actsAt(ts);
       // 閘中的標的照點名,這次差額不夠下單也算:用戶要知道它還在等新訊號(0.1.29 Mac 實測只講了台股)
       if (gated.has(sym) && (wt == null || !acts)) { if (actsAt(ts0) || Math.abs(ts0) > 0 || as) hit(held.gate, sym); return; }
