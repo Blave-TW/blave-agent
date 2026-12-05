@@ -24,7 +24,7 @@ ok("index.html:#ud 中欄、#udm-scrim 框殼、#rp-ud 在策略頁首、#tr-ud 
   /<div class="ud" id="ud" role="region" data-i18n-aria="ud\.nav" hidden><\/div>/.test(html) && /id="udm-scrim"[^>]*aria-labelledby="udm-title"/.test(html)
   && html.indexOf('id="rp-ud"') > html.indexOf('id="rp-logic"') && html.indexOf('id="rp-ud"') < html.indexOf('id="rp-tabs"')
   && html.indexOf('id="tr-ud"') > html.indexOf('id="tr-quote"') && /<script src="errreport\.js"><\/script>\s*<script src="userdata\.js"><\/script>\s*<script src="welcome\.js"><\/script>/.test(html) && /href="userdata\.css"/.test(html));
-ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期時出、aria-label 帶列尾、資料頁開著時 aria-current;頭像不加點",
+ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期或失敗時出、aria-label 帶列尾、資料頁開著時 aria-current;頭像不加點",
   /kids\.push\(rpt, \.\.\.\(udRow \? \[udRow\] : \[\]\), gap\(\), set\);/.test(app) && /udRow = item\("ud\.nav", \(\) => udMenuGo\(\), u\.tail \? mk\("span", "v", u\.tail\) : null\);/.test(app)
   && /if \(u\.current\) udRow\.setAttribute\("aria-current", "page"\);/.test(app) && /tail = n > 0 \? t\("ud\.staleTail"/.test(src) && !/am-dot[^\n]*ud/.test(app));
 { const line = (re) => (src.match(re) || [""])[0];

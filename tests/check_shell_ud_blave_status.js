@@ -82,6 +82,8 @@ const DATA = { can_run: true, data_access: "included" }, NODATA = { can_run: tru
     net.next = () => Promise.resolve(DATA); E.set({ acctAt: 0 });
     await E.udOpen(null); await flush();
     ok("網路回來再開資料頁:問到了,回到綠點加「正常」(acctSet 清掉 acctMiss)", cell(E) === "ok:正常" && E.get().acctMiss === false); }
+  { const E = make({ next: () => Promise.reject(new Error("ipc")) }); E.set({ acct: DATA, acctAt: Date.now() - 61000 }); await E.udOpen(null); await flush();
+    ok("帳號狀態的 IPC 本身失敗(reject):當沒問到,留白(acctMiss = true)", cell(E) === "blank" && E.get().acctMiss === true && E.get().acctPending === 0); }
   { const E = make(always(DATA)); E.set({ acct: DATA, acctAt: Date.now(), pending: 1 }); await E.udOpen(null);
     ok("別處的帳號狀態在途:留白", cell(E) === "blank"); }
   ok("「正常」不記 ud_gate_shown:udGateFill 回 null(只有鈕才記)", /if \(!g\) \{ if \(udBlaveOk\(\)\) td\.appendChild\(udStatusCell\(false\)\.firstChild\); return null; \}/.test(src));

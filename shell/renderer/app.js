@@ -5025,7 +5025,7 @@ async function acctCheck(o) {
   if (!hasToken) { acct = null; planWatchIdle(); return; }   // 帳號狀態跟「有沒有登入」走,不看連的是誰
   acctAt = Date.now();
   acctPending++;
-  const s = await window.blave.accountStatus().finally(() => { acctPending--; acctSettled = true; });
+  const s = await window.blave.accountStatus().catch(() => null).finally(() => { acctPending--; acctSettled = true; });   // IPC 本身失敗 = 沒問到
   acctMiss = !s;
   if (!hasToken) return;                    // 在途時登出了:這筆是舊帳號的
   await authSync();
