@@ -89,6 +89,13 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
     t("修改帶 drop:KEY 換新、TOKEN 拿掉、框外加的 AGENT 照留", dr.ok && /^DATA_FRED_KEY='key-2'$/m.test(rd()) && !/DATA_FRED_TOKEN/.test(rd()) && /^DATA_FRED_AGENT='by-agent'$/m.test(rd()));
     t("drop 的欄名不合法 / 不是陣列 → 拒收,檔沒動", (await ds.save({ name: "FRED", isNew: false, drop: ["a b"], fields: [{ name: "KEY", value: "k3" }] })).ok === false
       && (await ds.save({ name: "FRED", isNew: false, drop: "TOKEN", fields: [{ name: "KEY", value: "k3" }] })).error === "BAD_ARGS" && /^DATA_FRED_KEY='key-2'$/m.test(rd()));
+    { const before = rd();
+      const withNew = await ds.save({ name: "NEWD", isNew: true, drop: [], fields: [{ name: "KEY", value: "k4" }] });
+      const withMerge = await ds.save({ name: "FRED", merge: true, drop: ["AGENT"], fields: [{ name: "KEY", value: "k4" }] });
+      t("drop 只給修改用:跟 isNew 或 merge 一起送 → BAD_ARGS,檔沒動", withNew.error === "BAD_ARGS" && withMerge.error === "BAD_ARGS" && rd() === before, { withNew, withMerge });
+      const nine = await ds.save({ name: "FRED", isNew: false, drop: Array.from({ length: 9 }, (_, i) => "D" + i), fields: [{ name: "KEY", value: "k4" }] });
+      const eight = await ds.save({ name: "FRED", isNew: false, drop: Array.from({ length: 8 }, (_, i) => "D" + i), fields: [{ name: "KEY", value: "key-2" }] });
+      t("drop 最多 8 欄(同 MAX_FIELDS):9 欄 → BAD_ARGS、檔沒動;8 欄照收", nine.error === "BAD_ARGS" && eight.ok === true && /^DATA_FRED_AGENT='by-agent'$/m.test(rd()), { nine, eight }); }
     t("修改帶 drop、來源已被刪掉 → NOT_FOUND(不重建)", (await ds.save({ name: "GONE", isNew: false, drop: [], fields: [{ name: "KEY", value: "k3" }] })).error === "NOT_FOUND");
     await ds.save({ name: "FRED", isNew: false, fields: [{ name: "KEY", value: null }, { name: "TOKEN", value: "tok-1" }] });
   }
