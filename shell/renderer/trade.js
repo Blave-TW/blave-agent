@@ -4483,6 +4483,7 @@ function trCfWaitReduce(cs, sending, st, used) {
   for (const c of cs) {
     if (!c || c.strategy == null || c.gated !== true) continue;
     const wp = Number(c.wait_position), wa = Number(c.wait_amount), pos = sig(c.strategy, c), amt = Number(sending[c.strategy]) || 0;
+    if (!(amt > 0)) continue;   // 金額 0(調成 0 或移出):lib 整支跳過,不是閘中、也不算縮(稽核 B-7)
     if (c.wait_position == null || c.wait_amount == null || !isFinite(wp) || !isFinite(wa) || !isFinite(pos)) return null;
     if (sgn(pos) !== sgn(wp)) continue;
     gated++;

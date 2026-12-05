@@ -476,6 +476,10 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 300 }, states: { c2: { symbol: "BTCUSDT", position: 0 } },
         rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", position: 0, amount: 200, contribution: 0, wait_amount: 200, wait_position: 0 })])) } }); f = open();
       ok("S3b 同一檔另一支閘中、啟動時 0 現在也 0(稽核 B-2):當成閘著沒變,btc 縮 200 照列(0.004 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.004 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f)); }
+    { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+      bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 0 }, states: { c2: { symbol: "BTCUSDT", position: 1 } },
+        rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", amount: 200, contribution: 200, wait_amount: 200 })], { size: 700 })) } }); f = open();
+      ok("S3b 兩支閘中、btc 金額調成 0、c2 沒動(稽核 B-7):lib 跳過金額 0 那支、c2 照擋,不列減倉單", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
     f = runB({ edits: { c1: 350 }, states: { btc: { symbol: "BTCUSDT", position: 0.5 }, c1: { symbol: "BTCUSDT", position: -1 } } }, true, two(CS));
     ok("S3b btc 縮小但淨目標翻成空(越過 0):整列不動(lib _wait_reduces 要同方向而且更小)", side(f).length === 0 && f.notes.includes(GATED), J(f)); }
   // S3:等新訊號(訊號閘)擋下的標的不列單;閘中那支自己移出,閘跟著走,照列

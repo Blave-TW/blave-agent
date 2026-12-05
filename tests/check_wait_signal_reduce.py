@@ -271,6 +271,12 @@ for self_ledger in (True, False):
     second = v.round()
     check(first == [(B, -400, True)] and second == [(B, -300, True)] and v.held[B] == 300,
           f"{tag} amount 1000→600 reduced, a new process, then the signal halves: the record restarts with the amounts, 300 more ({first}, {second})")
+    v = run({"a": (-1.0, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -2000}, self_ledger)
+    v.round()
+    set_amount("a", 0)
+    calls = v.round()
+    check(calls == [] and snap_row().get("gated") is True and not snap_row().get("wait_shrunk"),
+          f"{tag} a and c waiting, a's amount set to 0 (skipped, not a shrink), c unchanged: the key holds (audit B-7) ({calls})")
     v = run({"a": (-0.5, {}), "c": (-0.6, {})}, {"a": -1.0, "c": -1.0}, {B: -2000}, self_ledger)
     calls = v.round()
     check(calls == [(B, 900, True)], f"{tag} a and c both shrink (500 + 400): reduces their 900 ({calls})")
