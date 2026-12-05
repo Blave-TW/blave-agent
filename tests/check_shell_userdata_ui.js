@@ -27,6 +27,14 @@ ok("index.html:#ud 中欄、#udm-scrim 框殼、#rp-ud 在策略頁首、#tr-ud 
 ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期時出、aria-label 帶列尾、資料頁開著時 aria-current;頭像不加點",
   /kids\.push\(rpt, \.\.\.\(udRow \? \[udRow\] : \[\]\), gap\(\), set\);/.test(app) && /udRow = item\("ud\.nav", \(\) => udMenuGo\(\), u\.tail \? mk\("span", "v", u\.tail\) : null\);/.test(app)
   && /if \(u\.current\) udRow\.setAttribute\("aria-current", "page"\);/.test(app) && /tail = n > 0 \? t\("ud\.staleTail"/.test(src) && !/am-dot[^\n]*ud/.test(app));
+{ const line = (re) => (src.match(re) || [""])[0];
+  const C = new Function("$", line(/function scListState\(s\) \{[^\n]+\}/) + "\n" + line(/const udAttn = [^\n]+/) + "\n" + line(/function udCountSet\(sets\) \{[^\n]+\}/)
+    + "\nconst UD = { staleN: 0 }; return { UD, udCountSet };")(() => null);
+  const sc = (state) => ({ kind: "script", sc: { state } });
+  C.udCountSet([{ stale: true }, { stale: true }, sc("fail"), sc("paused"), { stale: true, ...sc("fail") }, sc("ok"), {}]);
+  const n1 = C.UD.staleN; C.udCountSet([sc("paused"), sc("ok"), {}]);
+  ok("選單列尾數過期或失敗(兩種都中算一筆;暫停、正常不算);udLoad 與 udCount 都把整份清單交給 udCountSet",
+    n1 === 4 && C.UD.staleN === 0 && (src.match(/udCountSet\(r\.sets\)/g) || []).length === 2); }
 ok("雲端視角按「資料」先切回這台電腦;切不了不動;按了記 side_menu_data", /ENV\.cur === "cloud"\)\) && !envSwitchGuarded\("local"\)\) return;/.test(src) && /if \(await udOpen\(null\)\) trackFeature\("side_menu_data"\);/.test(src));
 ok("中欄互斥:envShowMain 兩個分支都在策略庫、報告之前問 udShowMain(那兩支測試釘住的行不動);rptLeave／rptOpen 收資料頁;udOpen 收自動下單、策略庫、報告、策略",
   (trade.match(/if \(typeof udShowMain === "function"\) udShowMain\(\);/g) || []).length === 2 && trade.indexOf("udShowMain();") < trade.indexOf("libShowMain(gate);") && trade.lastIndexOf("udShowMain();") < trade.indexOf("libShowMain(false);") && /if \(typeof udLeave === "function"\) udLeave\(\);/.test(reports.slice(reports.indexOf("function rptLeave"), reports.indexOf("function rptLeave") + 300))

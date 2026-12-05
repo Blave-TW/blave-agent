@@ -6,7 +6,7 @@
    - 寫入一律經主行程交 lib/userdata.py(window.blave.ud*);這裡只畫。名稱、欄名、策略名是用戶與 agent 寫得到的字:一律 textContent。
    - 補歷史:畫面交位元組 → 主行程用系統檔名落在 tmp/inbound/ → 開一輪 agent 寫欄位對應(另開一條對話,不插進眼前那條;
      固定句在對話裡只顯示「{名稱} · 補歷史」)→ 對應寫好後摘要由主行程從檔案＋對應重算,框只畫那份摘要(稽核 R5)。
-   - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;選單「資料」列尾「{n} 筆過期」。
+   - 過期警示:策略頁首(這支用到的)、自動下單頁首(下單中的策略用到的)各一句,外殼顯示的當下算;選單「資料」列尾「{n} 筆要處理」(過期或失敗)。
    用到 app.js 的 $ / t / LANG / trackFeature / trackEvent / srSay / trapTab / confirmBox / stratSelect / submitMessage / csStartNew、
    trade.js 的 envShowMain / envGated / envSwitchGuarded / trLeave / sideReclick / ENV、library.js 的 libLeave、reports.js 的 rptLeave、
    portfolio.js 的 poOpen、chattabs.js 的 CS / tabShow / csTurnLive / csStopOne——這支最後載,呼叫時都已在。 */
@@ -96,11 +96,13 @@ async function udLoad() {
   UD.loading = false;
   UD.failed = !(r && r.ok);
   if (UD.id) { UD.detail = r && r.ok ? r : null; if (r && r.error === "NOT_FOUND") { UD.id = null; return udLoad(); } }
-  else { UD.list = r && r.ok ? r.sets : UD.list; if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); }
+  else { UD.list = r && r.ok ? r.sets : UD.list; if (r && r.ok) udCountSet(r.sets); }
   if (UD.open && !$("ud").hidden) udPaint();
 }
-async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets.filter((s) => s.stale).length); } catch (_) { /* 讀不到就不改 */ } }
-function udCountSet(n) { if (UD.staleN === n) return; UD.staleN = n; const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint(); }
+async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets); } catch (_) { /* 讀不到就不改 */ } }
+// 選單列尾「n 筆要處理」:過期或失敗(兩種都中算一筆);暫停不算,達錢不在 udList 裡
+const udAttn = (s) => !!s.stale || scListState(s) === "fail";
+function udCountSet(sets) { const n = sets.filter(udAttn).length; if (UD.staleN === n) return; UD.staleN = n; const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint(); }
 // 寫入成功後:清單、計數、兩處警示的快取都作廢
 function udDirty() { UD.staleCache.clear(); UD.tradeCache = null; udCount(); if (typeof RP !== "undefined" && RP.name) udPaintRp(RP.name); udPaintTrade(true); }
 

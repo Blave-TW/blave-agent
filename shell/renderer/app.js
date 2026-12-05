@@ -5828,7 +5828,7 @@ function amPaint() {
   if (cd) { sv = mk("span", "v"); const d = mk("span", "nav-new"); d.setAttribute("aria-hidden", "true"); sv.append(d, t("up.dot")); sv.title = t("up.dot"); }
   const set = item("ws.settings", () => { trackFeature("side_menu_set"); if (cd) { trackFeature("cloud_upd_dot_go"); rpWfUpdate(); } else setOpen(); }, sv);
   if (cd) set.setAttribute("aria-label", t("ws.settings") + sep + t("up.dot"));
-  // 資料(接資料批 1;renderer/userdata.js):列尾「{n} 筆過期」做法同帳號與方案;頭像上不加點
+  // 資料(接資料批 1;renderer/userdata.js):列尾「{n} 筆要處理」做法同帳號與方案;頭像上不加點
   let udRow = null;
   if (typeof udMenuRow === "function" && udOn()) {   // 總開關關著(0.1.69)不出這一列
     const u = udMenuRow(); udRow = item("ud.nav", () => udMenuGo(), u.tail ? mk("span", "v", u.tail) : null);
