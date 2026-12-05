@@ -13254,7 +13254,7 @@ msgstr "Filled {start}–{end} anyway, {n} rows; dates that differed kept their 
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "Data page: adding, backfill, collection results and stale notices, never names, values or URLs"
+msgstr "Data page: adding data, filling history, adding keys and notices, never names, values or keys"
 
 # 設定 › 隱私「用了哪些功能」第 17 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"

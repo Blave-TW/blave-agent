@@ -13333,7 +13333,7 @@ msgstr "照樣補了 {start}–{end}，共 {n} 筆，不同的日期留原本的
 
 # 設定 › 隱私「用了哪些功能」第 16 行(接資料批 1 的 ud_* 與 ud_stale_shown;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.16"
-msgstr "資料頁：新增、補歷史、收集結果與過期提示，不含名稱、數值、網址"
+msgstr "資料頁：新增、補歷史、加金鑰與提示，不含名稱、數值與金鑰"
 
 # 設定 › 隱私「用了哪些功能」第 17 行(agent 改這台電腦側欄資料夾的 sfolder_agent;canon 登記表語意欄寫這個行號)
 msgid "priv.c.feat.17"
