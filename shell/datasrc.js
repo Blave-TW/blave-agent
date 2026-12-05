@@ -173,14 +173,13 @@ function createDataSrc(opts) {
     } catch (_) { return { ok: false, error: "SAVE_FAILED" }; }   // 訊息不往上交:裡面可能有路徑
     finally { release(); }
   }
-  // 哪些策略的程式碼裡出現這個來源的變數名(DATA_<來源>_);顯示名來自策略檔,renderer 只能用 textContent 畫
+  // 哪些策略用到這個來源(判準與掃的檔案同 stratUses:資料夾裡所有 .py,helper 檔也算);顯示名來自策略檔,renderer 只能用 textContent 畫
   function usage(names) {
     const out = new Map(names.map((n) => [n, []]));
     let strategies = []; try { strategies = (opts.strategies && opts.strategies()) || []; } catch (_) { /* 讀不到就當沒有人用 */ }
     for (const s of strategies) {
-      let code = "";
-      try { if (fs.statSync(s.file).size <= CODE_MAX) code = fs.readFileSync(s.file, "utf8"); } catch (_) { continue; }
-      for (const n of names) if (code.includes(`DATA_${n}_`)) out.get(n).push({ name: s.name, label: String(s.displayName || s.name).slice(0, 80) });
+      const used = stratUses(s);
+      for (const n of names) if (used.has(n)) out.get(n).push({ name: s.name, label: String(s.displayName || s.name).slice(0, 80) });
     }
     return out;
   }
@@ -232,7 +231,7 @@ function createDataSrc(opts) {
 
   return {
     /* 只回名稱、欄位名、建立時間、誰用到——**沒有值**。missing = 本機策略用到、清單裡沒有的來源(「還沒有金鑰」那幾列),
-       usedBy 的判準同 usage()(程式碼裡出現 DATA_<來源>_),fields = 程式碼裡寫到的欄位名(給新增表單預填) */
+       usedBy 的判準同 stratUses,fields = 程式碼裡寫到的欄位名(給新增表單預填) */
     list() {
       let doc; try { doc = parse(read()); } catch (_) { return { ok: false, error: "READ_FAILED", sources: [], missing: [] }; }
       const names = [...doc.sources.keys()].slice(0, MAX_SOURCES), use = usage(names);

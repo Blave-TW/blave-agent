@@ -117,6 +117,17 @@ const ds = D.createDataSrc({ envFile: ENVF, lock, strategies: () => STRATS, trad
   t("同一時間別的來源照樣刪得掉", (await ds.remove("POLYGON")).ok === true && !/POLYGON/.test(rd()));
   t("main.js:下單中但回報的 config 是 null 時,把 cfgNull 交給資料來源那一層", /cfgNull: !!r && r\.config === null/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")));
   t("刪不存在的 / 名稱不合法 → 不動檔", (await ds.remove("POLYGON")).error === "NOT_FOUND" && (await ds.remove("a b")).error === "BAD_ARGS");
+  { // 金鑰只在 helper 檔讀到(strategy.py 只 import 它):「用到它的」與擋刪要跟缺金鑰列同一套判準,掃整個資料夾
+    const SD = path.join(WS, "helper_strat"), HENV = path.join(WS, "helper.env"); fs.mkdirSync(SD);
+    fs.writeFileSync(path.join(SD, "strategy.py"), "from helper import fetch\n");
+    fs.writeFileSync(path.join(SD, "helper.py"), 'import os\nKEY = os.environ["DATA_FOO_KEY"]\n');
+    const hs = D.createDataSrc({ envFile: HENV, lock, strategies: () => [{ name: "h1", displayName: "S1", file: path.join(SD, "strategy.py"), dir: SD }], trading: () => ({ live: true, amounts: { h1: 1000 } }), now: () => 1 });
+    t("helper 檔用到、還沒存:缺金鑰列寫用到它的 S1", hs.list().missing.map((m) => m.name + ":" + m.usedBy.join()).join() === "FOO:S1");
+    await hs.save({ name: "FOO", isNew: true, fields: [{ name: "KEY", value: "foo-1" }] });
+    t("helper 檔用到、存好之後:那一列照樣寫用到它的 S1", hs.list().sources.map((s) => s.name + ":" + s.usedBy.join()).join() === "FOO:S1");
+    const hb = await hs.remove("FOO");
+    t("helper 檔用到、策略正在下單有金額 → IN_USE,.env 沒動", hb.ok === false && hb.error === "IN_USE" && hb.names.join() === "S1" && /DATA_FOO_KEY/.test(fs.readFileSync(HENV, "utf8")));
+  }
   t("全程沒有兩個讀-改-寫同時拿著鎖", overlap === false);
 
   // ---- 鎖 ----
