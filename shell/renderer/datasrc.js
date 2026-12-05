@@ -74,7 +74,7 @@ const srcFields = (f) => (Array.isArray(f) && f.length ? f.slice(0, SRC_MAX_FIEL
 async function srcChanged() {
   SRC.err = null;
   await srcLoad();
-  if (typeof rpSrcChanged === "function") rpSrcChanged();
+  if (typeof rpSrcChanged === "function") await rpSrcChanged();
   if (typeof UD !== "undefined" && UD.open && UD.id && typeof udLoad === "function") { if (typeof udDirty === "function") udDirty(); await udLoad(); }
 }
 
@@ -133,7 +133,7 @@ function keyBoxPaint(box, K) {
     if (K.mode === "new") {
       const l = srcMk("label", "fld"), name = srcMk("input", "f-input mono"); name.id = "src-name"; name.type = "text"; name.maxLength = SRC_NAME_MAX;
       name.autocomplete = "off"; name.spellcheck = false; name.placeholder = t("src.namePh"); name.value = K.nameV;
-      name.addEventListener("input", () => { const v = srcUpper(name.value, /[^A-Z0-9]/g, SRC_NAME_MAX); if (v !== name.value) name.value = v; K.nameV = v; keyBoxErr(K, null); keyBoxGate(K); });
+      name.addEventListener("input", () => { const v = srcUpper(name.value, /[^A-Z0-9]/g, SRC_NAME_MAX); if (v !== name.value) name.value = v; K.nameV = v; if (K.err && !K.err.gate) keyBoxErr(K, null); keyBoxGate(K); });
       l.append(srcMk("span", "fld-l", t("src.name")), name); body.appendChild(l);
     }
     const grp = srcMk("div", "fld src-keys"); grp.append(srcMk("span", "fld-l", t("src.keyL")));
@@ -164,7 +164,7 @@ function srcValue(K, r) {
   } else {
     const val = srcMk("input", "f-input mono src-value"); val.type = "password"; val.autocomplete = "off"; val.spellcheck = false; val.placeholder = t("src.value"); val.maxLength = 600;
     val.setAttribute("aria-describedby", "src-hint"); val._r = r;
-    val.addEventListener("input", () => { keyBoxErr(K, null); keyBoxGate(K); });
+    val.addEventListener("input", () => { if (K.err && !K.err.gate) keyBoxErr(K, null); keyBoxGate(K); });
     const tog = srcBtn("btn-quiet src-tog", t("src.show"), () => { const show = val.type === "password"; val.type = show ? "text" : "password"; tog.textContent = t(show ? "src.hide" : "src.show"); });
     wrap.append(val, tog);
   }
@@ -176,7 +176,7 @@ function srcFieldRow(K, r, i) {
   const row = srcMk("div", "src-f2 src-kv");
   const fname = srcMk("input", "f-input mono src-fname"); fname.type = "text"; fname.maxLength = SRC_FIELD_MAX; fname.autocomplete = "off"; fname.spellcheck = false;
   fname.value = r.name; fname.readOnly = !!r.stored; fname.placeholder = t("src.fieldPh"); fname.setAttribute("aria-label", t("src.fieldName"));
-  fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; keyBoxErr(K, null); keyBoxGate(K); });
+  fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; if (K.err && !K.err.gate) keyBoxErr(K, null); keyBoxGate(K); });
   const val = srcValue(K, r); val.classList.remove("src-kv");
   row.append(fname, val);
   if (K.rows.length > 1) { const rm = srcBtn("btn-quiet src-rm", "✕", () => srcKeep(K, () => { K.rows.splice(i, 1); })); rm.setAttribute("aria-label", t("src.rmField")); row.append(rm); }
@@ -190,13 +190,15 @@ function srcKeep(K, change) {
   K.box.querySelectorAll(".src-value").forEach((v) => { if (keep.has(v._r)) v.value = keep.get(v._r); });
   keep.clear(); keyBoxGate(K);
 }
+// e = { key, vars } 或 { text }(主鈕 title 那句,已經是字);gate = keyBoxGate 寫的,條件解除時由它收回
 function keyBoxErr(K, e) {
   K.err = e; const p = K.box && K.box.querySelector("#udm-errs"); if (!p) return;
   p.textContent = ""; p.removeAttribute("title");
   if (!e) return;
-  p.append(srcMk("span", "fault-mark"), srcMk("span", null, t(e.key, e.vars)));
+  const msg = e.text || t(e.key, e.vars);
+  p.textContent = msg;
   if (e.key === "src.errValue") p.title = t("src.errValueTip");
-  srSay(t(e.key, e.vars));
+  srSay(msg);
 }
 function srcNameErr(v) {
   if (!v) return { key: "src.errName" };
@@ -210,6 +212,11 @@ function keyBoxGate(K) {
   const vals = [...K.box.querySelectorAll(".src-value")], fn = [...K.box.querySelectorAll(".src-fname")].map((x) => x.value);
   const nameE = K.mode === "new" ? srcNameErr(K.nameV) : null;
   const fieldsOk = fn.every((f) => /^[A-Z][A-Z0-9_]{0,31}$/.test(f)) && new Set(fn).size === fn.length;
+  // 名稱撞名／DATA 開頭、欄名打錯或重複:原因寫進訊息槽(只看 title 看不到);還沒打字的空格子本身看得出來,不寫
+  const typed = fn.filter(Boolean), fieldE = typed.some((f) => !/^[A-Z][A-Z0-9_]{0,31}$/.test(f)) || new Set(typed).size !== typed.length ? { key: "src.errField" } : null;
+  const shown = K.busy ? null : (K.nameV && nameE) || fieldE;
+  if (shown && (!K.err || K.err.gate)) { if (!K.err || K.err.key !== shown.key || JSON.stringify(K.err.vars) !== JSON.stringify(shown.vars)) keyBoxErr(K, { ...shown, gate: true }); }
+  else if (!shown && K.err && K.err.gate) keyBoxErr(K, null);
   const why = K.busy ? t("src.saving") : nameE ? t(nameE.key, nameE.vars) : !fieldsOk ? t("src.errField") : vals.some((v) => !v.value.trim()) || (K.mode === "edit" && !vals.length && K.rows.every((r) => r.stored)) ? t("sc.err.keys") : "";
   if (why) { save.setAttribute("aria-disabled", "true"); save.title = why; } else { save.removeAttribute("aria-disabled"); save.removeAttribute("title"); }
 }
@@ -223,7 +230,8 @@ function keyBoxInputs(K) {
   return [one];
 }
 async function keyBoxSave(K, btn) {
-  if (K.busy || btn.getAttribute("aria-disabled") === "true") return;
+  if (K.busy) return;
+  if (btn.getAttribute("aria-disabled") === "true") { if (btn.title) keyBoxErr(K, { text: btn.title, gate: true }); return; }   // 失效鈕按下去要講原因(States › Disabled ②)
   K.busy = true;   // 這顆鈕的在途旗標:按了、還在存,鈕才寫「儲存中…」
   btn.textContent = t("src.saving"); keyBoxGate(K);
   const inputs = keyBoxInputs(K);

@@ -2847,7 +2847,7 @@ function rpGoDataSrc(opener, names, from) {
   srcFillOpen(miss, from || "strat", opener, () => $("rp-name"));
 }
 // 資料來源存好 / 刪掉之後:看著的那支重讀,缺金鑰那一格跟著變(stratReload 自己守「現在畫的是不是這台電腦那袋」)
-function rpSrcChanged() { if (RP.name) stratReload(RP.name); }
+function rpSrcChanged() { if (RP.name) return stratReload(RP.name); }   // 回 promise:加金鑰框存好後等那一格換掉,才判開框的鈕還在不在、焦點交給誰
 /* 「開始掃描 / 重新掃描」:確認框 → 固定訊息進對話(同雲端工作頁 robAskScan)。不覆寫 viewing:rpBag()===RPC ⇔ ENV.cur==="cloud" ⇔ chatViewing 本來就回 env:cloud,
    而且還帶著 strategy 欄位(覆寫成 { env } 會把它丟掉)。回 Promise<CS.away|false> = 跑起來的那一輪(哪一條、第幾輪);取消的話不會 resolve(模組不等它,沒有東西掛在上面)。
    info(report-robust.js scanInfo):這次會用的期間 / 手續費(現在的回測)列在框裡;重新掃描另列上次的兩軸,訊息寫明範圍(spec-0.1.12-scan-stale §4) */

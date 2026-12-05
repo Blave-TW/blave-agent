@@ -127,11 +127,11 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   const udm = el("div"); udm.id = "udm";
   const ids = (root) => Object.fromEntries(all(root).filter((x) => x.id).map((x) => [x.id, x]));
   const $ = (id) => (id === "udm" ? udm : ids(udm)[id] || null);
-  const calls = { save: [], many: [], ev: [], closed: 0, changed: 0 }; let saveRes = { ok: true }, listRes = { ok: true, sources: [], missing: [] };
+  const calls = { save: [], many: [], ev: [], closed: 0, changed: 0 }; let saveRes = { ok: true }, listRes = { ok: true, sources: [], missing: [] }, rpHook = null;
   const UD = { m: null, opener: null };
   doc.querySelectorAll = () => []; doc.querySelector = () => null;
   [el("x")].forEach(() => {});
-  const ctx = { $, t: tt, LANG: "zh", document: doc, setTimeout: () => {}, srSay: () => {}, confirmBox: () => {}, UD, rpSrcChanged: () => { calls.changed++; },
+  const ctx = { $, t: tt, LANG: "zh", document: doc, setTimeout: () => {}, srSay: () => {}, confirmBox: () => {}, UD, rpSrcChanged: () => { calls.changed++; return rpHook ? rpHook() : undefined; },
     trackEvent: (e, p) => calls.ev.push(e + ":" + p.from),
     udModalShow: (o) => { UD.opener = o; }, udModalClose: () => { calls.closed++; UD.m = null; },
     udModalHead: (title) => { const h = el("div"); h.className = "modal-head"; const h6 = el("h6"); h6.textContent = title; h.appendChild(h6); return h; },
@@ -193,6 +193,14 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("new:名稱輸入時轉大寫;已經有的名稱 → 主鈕停用,title「已經有 FRED。要換金鑰，按它的「修改」。」", $("src-name").value === "FRED" && saveBtn().getAttribute("aria-disabled") === "true" && saveBtn().title === "已經有 FRED。要換金鑰，按它的「修改」。");
   $("src-name").value = "DATAX"; $("src-name").dispatchEvent({ type: "input" });
   ok("new:DATA 開頭 → 「名稱不能用 DATA 開頭，換一個。」", saveBtn().title === "名稱不能用 DATA 開頭，換一個。");
+  ok("new:名稱有問題時原因寫進訊息槽(不只在 title)", $("udm-errs").textContent === "名稱不能用 DATA 開頭，換一個。");
+  $("src-name").value = "fred"; $("src-name").dispatchEvent({ type: "input" });
+  ok("new:撞名的原因也進訊息槽", $("udm-errs").textContent === "已經有 FRED。要換金鑰，按它的「修改」。");
+  $("src-name").value = "fredy"; $("src-name").dispatchEvent({ type: "input" });
+  ok("new:名稱改好,訊息槽收掉", $("udm-errs").textContent === "");
+  const sent0 = calls.save.length + calls.many.length;
+  await new Promise((r) => { saveBtn().click(); setImmediate(r); });
+  ok("new:值還沒填就按失效的〔儲存〕:title 那句寫進訊息槽,不送", $("udm-errs").textContent === "先加金鑰" && calls.save.length + calls.many.length === sent0, $("udm-errs").textContent);
   $("src-name").value = "alpaca2"; $("src-name").dispatchEvent({ type: "input" }); vals()[0].value = "kv-0001";
   udm.querySelectorAll(".src-more .btn-quiet")[0].click();
   const fns = udm.querySelectorAll(".src-fname");
@@ -209,6 +217,16 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   vals()[0].value = "fred-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
   await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
   ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }], drop: [] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  // 策略頁存好:等策略頁那一格重讀完才判開框的鈕還在不在;鈕跟著那一格消失 → 焦點交給策略頁標題(refocus)
+  { const opener = el("button"); let gone = false, refocused = 0;
+    Object.defineProperty(opener, "isConnected", { get: () => !gone }); opener.offsetParent = {};
+    rpHook = () => new Promise((r) => setImmediate(() => { gone = true; r(); }));
+    UD.opener = opener; api.keyBoxOpen({ mode: "fill", from: "strat", groups: [{ src: "ZZ", fields: ["KEY"] }], refocus: () => { refocused++; return null; } }, opener);
+    vals()[0].value = "zz-0001"; vals()[0].dispatchEvent({ type: "input" });
+    await new Promise((r) => { saveBtn().click(); setImmediate(r); }); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+    rpHook = null;
+    ok("策略頁存好:等 rpSrcChanged 的重讀做完,開框的鈕不在了 → 交給 refocus(策略頁標題)", gone && refocused === 1, { gone, refocused });
+    ok("app.js rpSrcChanged 回 stratReload 的 promise", /^function rpSrcChanged\(\) \{ if \(RP\.name\) return stratReload\(RP\.name\); \}/m.test(app)); }
   // 策略頁／送上雲端的〔加金鑰〕:開框這一刻已經有了的來源不再要(別處剛存好,merge 也不該拿這格的空值去蓋)
   listRes = { ok: true, sources: [{ name: "POLYGON", fields: ["KEY"], usedBy: [] }], missing: [{ name: "FRED", usedBy: ["A"], fields: ["TOKEN"] }] };
   UD.m = null; await api.srcFillOpen(["POLYGON", "FRED"], "strat", null);
