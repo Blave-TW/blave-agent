@@ -110,7 +110,7 @@ ok("雲端的優化 ack 窗同本機那份 150 秒(其餘照舊 20 秒)", /ackWi
 ok("側欄:策略組合(chart-pie)在自動下單(zap)上面", html.indexOf('id="po-nav"') > 0 && html.indexOf('id="po-nav"') < html.indexOf('id="tr-nav"') && /id="tr-nav"[^\n]*M4 14a1 1 0 0 1-\.78-1\.63/.test(html));
 ok("自動下單落點一律總覽(trNeedsSetup 退場);原因行的連結開策略組合", !/trNeedsSetup/.test(src) && /trSetTab\("over"\); return; \}/.test(src) && /poOpen\("cfg", true\)/.test(cutF(src, "trPaintNoAmt")));
 ok("選擇策略框的名字前同一顆呼吸點、同一個判定(envRunDot)", /r\.live = dotsUp && envRunDot\(r\.name, S\.st, now, S\.just\);/.test(src));
-ok("回測與手動重算權重之前先更新超過 6 小時的成員績效(stats_refresh 分批 50);自動重算與〔重試〕不等,直接送(spec mg-opt-refresh-first-2026-12-05)", /tradeSend\("stats_refresh", \{ names: names\.slice\(i, i \+ MG_REFRESH_BATCH\) \}\)/.test(psrc) && /if \(via === "auto" \|\| via === "retry"\) \{ mgSendOptimize\(S, via\); return; \}/.test(cutF(psrc, "mgRunOptimize")) && /mgRefreshThen\(S, \(\) => \{[^\n]*mgSendOptimize\(S, via\); \}, gone, "opt"\);/.test(cutF(psrc, "mgRunOptimize")) && /mgRefreshThen\(S, \(\) => \{ if \(gone\(\)\) return; G\.btWaiting = false; mgSendBacktest\(S\); \}, gone, "bt"\);/.test(psrc) && /G\.refreshing\[w\] = true;/.test(psrc) && /refreshing: \{ opt: false, bt: false \}/.test(psrc));
+ok("回測與手動重算權重之前先更新超過 6 小時的成員績效(stats_refresh 分批 50);自動重算與〔重試〕不等,直接送(spec mg-opt-refresh-first-2026-12-05)", /tradeSend\("stats_refresh", \{ names: names\.slice\(i, i \+ MG_REFRESH_BATCH\) \}\)/.test(psrc) && /const manual = via !== "auto" && via !== "retry";/.test(cutF(psrc, "mgRunOptimize")) && /if \(!manual\) \{ mgSendOptimize\(S, via\); return; \}/.test(cutF(psrc, "mgRunOptimize")) && /mgRefreshThen\(S, \(\) => \{[^\n]*mgSendOptimize\(S, via\); \}, gone, "opt"\);/.test(cutF(psrc, "mgRunOptimize")) && /mgRefreshThen\(S, \(\) => \{ if \(gone\(\)\) return; G\.btWaiting = false; mgSendBacktest\(S\); \}, gone, "bt"\);/.test(psrc) && /G\.refreshing\[w\] = true;/.test(psrc) && /refreshing: \{ opt: false, bt: false \}/.test(psrc));
 // 0.1.27 Wei §7-3:套用金額跟配置的儲存同一個框、同一條規則(只列會變的;在跑時列要下的單),逐策略的套用表 poApplyTable 退場
 ok("套用金額:策略集合跟配置不同就停用;走同一個存金額框(沒有另一張套用表、不分 fromOpt)", /!mgSameAsAmounts\(\)/.test(cutF(psrc, "mgApply")) && /if \(!anyChange && !blocked\) \{ box\.onOk\(\); return; \}/.test(src)
   && !/poApplyTable|fromOpt/.test(src + psrc));
@@ -1174,13 +1174,27 @@ const runNowTest = (async () => {
     ctx.mgProposal = () => null;
     vm.runInContext("mgRunNow('opt')", ctx); await until(() => sent.indexOf("manage_optimize") >= 0); await wait(40);
     ok("手動重算等待中按「先用目前數字跑」:馬上送一次 manage_optimize,那一行收掉、埋點 mg_opt_run 一次",
-      sent.filter((c) => c === "manage_optimize").length === 1 && G.wait.opt === null && G.refreshing.opt === false && G.optBusy === false && sent.filter((c) => c === "feature:mg_opt_run").length === 1, J(sent)); }
+      sent.filter((c) => c === "manage_optimize").length === 1 && G.wait.opt === null && G.refreshing.opt === false && G.optBusy === false && sent.filter((c) => c === "feature:mg_opt_run").length === 1, J(sent));
+    ok("送出前清掉 optWaiting:算完〔套用金額〕不會一直停用", G.optWaiting === false); }
   { const { sent, ctx } = mk(); vm.runInContext("mgRunOptimize()", ctx); await until(waiting(ctx, "opt"));
     ctx.mgArgs = () => ({ members: ["a", "b"], allocator: null, params: {} });
     vm.runInContext("mgRunNow('opt')", ctx); await wait(60);
     const G = vm.runInContext("TR.mg", ctx);
     ok("手動重算等待中換了成員:舊那一組作廢、不送 manage_optimize,鈕放開(之後照新那一組自動重算)",
       sent.indexOf("manage_optimize") < 0 && G.optBusy === false && G.wait.opt === null && G.refreshing.opt === false, J(sent)); }
+  // 稽核 P3-N1:手動那條先立 optWaiting 再畫(按下去那一刻照畫權重、不閃骨架);auto／retry 不立
+  { const seen = {}; for (const via of [undefined, "auto", "retry"]) { const { ctx } = mk(); ctx.mgPaint = () => { if (!(String(via) in seen)) seen[String(via)] = !!ctx.TR.mg.optWaiting; };
+      vm.runInContext("mgRunOptimize(" + (via ? J(via) : "") + ")", ctx); await wait(30); }
+    ok("手動重算按下去第一次重畫時 optWaiting 已是 true;auto／retry 不立", seen.undefined === true && seen.auto === false && seen.retry === false, J(seen)); }
+  // 稽核 P3-B2:作廢的那一輪卡在 stats_refresh 的 ack,新那一輪已經在等——舊那一輪回來不能蓋掉／清掉新那一輪的等待行
+  { const { sent, ctx } = mk(); let hold = null; const send0 = ctx.TR.api.tradeSend;
+    ctx.TR.api.tradeSend = (cmd, a) => (cmd === "stats_refresh" && !hold ? (sent.push(cmd), new Promise((r) => { hold = () => r({ ok: true, result: { started: a.names, skipped: {} } }); })) : send0(cmd, a));
+    vm.runInContext("mgRunOptimize()", ctx); await until(() => hold);
+    ctx.mgArgs = () => ({ members: ["a", "b"], allocator: null, params: {} }); vm.runInContext("mgOptDrop(TR, TR.mg); mgRunOptimize()", ctx); await until(waiting(ctx, "opt"));
+    const G = vm.runInContext("TR.mg", ctx), W2 = G.wait.opt; hold(); await wait(60);
+    ok("作廢的那一輪晚回來:新那一輪的等待行與 refreshing.opt 原封不動,還沒送 manage_optimize", G.wait.opt === W2 && G.refreshing.opt === true && sent.indexOf("manage_optimize") < 0, J(sent));
+    vm.runInContext("mgRunNow('opt')", ctx); await until(() => sent.indexOf("manage_optimize") >= 0); await wait(40);
+    ok("…新那一輪按「先用目前數字跑」只送一次", sent.filter((c) => c === "manage_optimize").length === 1, J(sent)); }
   // 稽核 P2-T1:作廢的那一輪晚到時,不能把新那一趟(auto 還在途)的計算中放開——拿掉 run 裡的 gen 檢查、或作廢不換號都要紅
   { const { sent, ctx } = mk(); let hang = null; const send0 = ctx.TR.api.tradeSend;
     ctx.TR.api.tradeSend = (cmd, a) => (cmd === "manage_optimize" ? (sent.push(cmd), new Promise((r) => { hang = r; })) : send0(cmd, a));
@@ -1326,6 +1340,19 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
     !/mg\.optRun|mg-fog-opt|kind === "opt"|function mgFogOn|function mgPrimary|tb-run/.test(psrc) && /poHelpGroup\(document\.createTextNode\(""\), "optimize", "po-help-opt"\)/.test(cutF(psrc, "mgToolbar"))
     && /trSec\(trEl\("span", "label", t\("mg\.secBt"\)\), bt\)/.test(cutF(psrc, "mgBuildPage"))
     && (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return !/"mg\.(optRun|optRunning|optTip|fogOpt|secAmounts)"/.test(raw); })()); }
+// 稽核 P2-T3:手動重算等更新績效時表照畫目前權重,但〔套用金額〕一定停用、鈕下不寫原因(原因在等待那一行);等完照常可按
+{ const E = () => ({ kids: [], title: "", colSpan: 0, disabled: false, appendChild(k) { this.kids.push(k); return k; }, append(...k) { this.kids.push(...k); } });
+  const G = { optWaiting: false, sizing: { method: "vol" } }, whys = [];
+  const ctx = vm.createContext({ JSON, Math, Date, Object, String, document: { createElement: E }, trEl: () => E(), trHead: () => E(), t: (k) => k, mgBag: () => G,
+    mpsRows: () => ({ rows: [{ name: "a", w: 1, native: 100, money: 100, unit: "USDT" }], eff: 100, ccy: "USDT" }), trStored: () => ({ a: 50 }),
+    TR_ZONE_LOTS: "lots", TR_ZONE_UNKNOWN: "?", trZoneOrder: (z) => [...new Set(z)], trVenueId: () => "x", trMultZone: () => null, trUnit: () => "USDT", trZoneUnit: () => "USDT",
+    trStratName: () => E(), trDisplay: (n) => n, mgWeightPct: () => "100", trFmt: String, trZoneSum: () => ({ total: null }), mpsAmountsPayload: () => ({}), trTotalText: () => "",
+    TR: { save: null, listLoaded: true, env: "local", st: {} }, trCfgUnread: () => false, trReport: () => ({}), mgSameAsAmounts: () => true,
+    mgApplyWhy: () => "mg.applyWhySame", MG_WHY_FIX: {}, mgWhyFill: (w, txt) => whys.push(txt), mgWhyHost: () => ({}), trFxView: () => ({}), mpsCcy: () => "USDT" });
+  vm.runInContext(cutF(psrc, "mgSuggestTable"), ctx);
+  const run = (waiting) => { G.optWaiting = waiting; whys.length = 0; const ap = E(); vm.runInContext("mgSuggestTable", ctx)(E(), ap, E()); return { off: ap.disabled, why: whys.length }; };
+  const on = run(false), wait = run(true);
+  ok("等更新績效時〔套用金額〕停用、鈕下不寫原因;同一份資料不在等時可按(對照組)", on.off === false && wait.off === true && wait.why === 0, J({ on, wait })); }
 // 〔重算權重〕常駐(Wei 11-20,同網頁 mgBuildToolbar):工具列右側一行「上次計算 月/日 時:分」＋文字鈕;按了照目前這一組手動送(不帶 auto,權重簽名沒變也送);
 // 計算中、送不出去、雲端主機沒活著、清單沒到停用;主機上那份不是這一組不講時間;機器落後、0 檔、沒選方法不畫;不帶回大顆〔跑優化〕
 { const STR = fs.readFileSync(path.join(R, "strings.js"), "utf8"), box = {}; vm.runInNewContext(STR.replace(/^const /gm, "var ") + "\nthis.out = STRINGS;", box);

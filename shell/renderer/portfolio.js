@@ -1585,10 +1585,11 @@ function mgRunOptimize(via) {
   if (G.optBusy || mgBlocked() || !mgMembers().length || mgOptBlockReason()) return;
   if (via !== "auto") mgOptPin(S, G);
   G.optBusy = true; G.err = null; G.optErr = null; G.segWhy = null; G.optDoneAt = 0; G.optFlash = true; G.optTried = mgOptSig();
+  const manual = via !== "auto" && via !== "retry";
+  if (manual) G.optWaiting = true;   // 先立旗標再畫:按下去那一刻照畫目前權重,不閃骨架
   mgPaint();
-  if (via === "auto" || via === "retry") { mgSendOptimize(S, via); return; }
+  if (!manual) { mgSendOptimize(S, via); return; }
   const gen = G.optGen = (G.optGen || 0) + 1, tried = G.optTried, gone = () => gen !== G.optGen || trWith(S, mgOptSig) !== tried;
-  G.optWaiting = true;
   mgRefreshThen(S, () => { if (gen !== G.optGen) return; if (gone()) { mgOptDrop(S, G); if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); return; } G.optWaiting = false; S.sig.opt = null; if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); mgSendOptimize(S, via); }, gone, "opt");   // 送出才進計算中(骨架)
 }
 // 作廢在等更新績效的那一次:換號、那一行收掉、鈕放開;正在跑的更新照樣跑完
