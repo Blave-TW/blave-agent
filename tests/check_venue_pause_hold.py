@@ -7,6 +7,8 @@ import json, os, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(tempfile.mkdtemp(prefix="pausehold-"))
+import dotenv  # noqa: E402
+dotenv.dotenv_values = lambda *a, **k: {}   # never read the repo .env: its blave_api_key would reach api.blave.org/kline
 os.makedirs("manager", exist_ok=True)
 open("manager/portfolio_config.json", "w").write(json.dumps({"self_ledger": False}))
 from lib import portfolio, venue_wiring  # noqa: E402

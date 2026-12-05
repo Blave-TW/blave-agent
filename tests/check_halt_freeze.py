@@ -29,6 +29,8 @@ import threading
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(tempfile.mkdtemp(prefix="halt-freeze-"))
+import dotenv  # noqa: E402
+dotenv.dotenv_values = lambda *a, **k: {}   # never read the repo .env: its blave_api_key would reach api.blave.org/kline
 os.makedirs("manager", exist_ok=True)
 open("manager/portfolio_config.json", "w").write('{"self_ledger": false}')
 

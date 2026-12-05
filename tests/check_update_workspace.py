@@ -747,7 +747,7 @@ try:
 
     # 8. the machine reports the new VERSION at once (config_version rides the strategy report)
     jobs = json.load(open(os.path.join(ROOT, "runtime", "jobs.json")))["linux_units"]
-    unit_file = os.path.join(os.path.dirname(ROOT), "api", "blave_agent", "systemd", "blave-agent-strategies.path")
+    unit_file = os.path.join(os.environ.get("BLAVE_API_DIR") or os.path.join(os.path.dirname(ROOT), "api"), "blave_agent", "systemd", "blave-agent-strategies.path")
     unit_txt = read(unit_file) if os.path.exists(unit_file) else ""
     check(jobs.get("blave-agent-strategies.path") == {"enable": True}
           and "PathModified=/opt/blave-agent/workspace/VERSION" in unit_txt

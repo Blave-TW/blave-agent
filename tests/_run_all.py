@@ -14,6 +14,7 @@ BLAVE_HOME 沒設就指到暫存目錄;BLAVE_TEST_WINDOW 一律清掉;GIT_OPTION
 """
 import argparse
 import concurrent.futures
+import importlib.util
 import os
 import re
 import shutil
@@ -49,14 +50,29 @@ SERIAL = {
     "check_shell_codex_login.js": "LOGIN_CHECK_MS 寫死 2 秒、假 CLI 是真 shell,機器忙就逾時(16 份並行可重現)",
 }
 
+# 發版閘門(--release-gate):shell/tools/release.js 打包前、~/.claude/blave-tools/runtime_publish.py 每次發 runtime 前跑的那一組(在 HEAD 的 clone 上跑,沒有 .env),只跑 check_*.py。
+# live_*(真帳號驗收)、redteam*(打真的模型)、live_testnet_scenarios.py(在測試網真下單)不叫 check_,本來就不在裡面;
+# check_live_testnet_guards.py 只驗那支腳本的護欄、不連網,留著。下面是 check_*.py 裡還要排除的,一支一個理由。
+# 加進閘門的測試不准下單、不准連真帳號:不確定就先列在這裡
+RELEASE_EXCLUDE = {
+    "check_codex_mcp_live.py": "要真的 Codex CLI(CODEX_BIN 或 BLAVE_HOME 裡裝好的那顆),發版機上整支 SKIP;動 codex_engine 時手動跑",
+}
+# 每支上限:check_first_signal_fuzz.py 單獨跑 275 秒、-P 4 load 8 時超過 360 秒(2026-12-04 稽核量到),上限同預設
+RELEASE_TIMEOUT = 600
+# 閘門給測試的環境只留這些(其餘的憑證、token 一律不帶);BLAVE_HOME 一律指到暫存目錄
+RELEASE_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "BLAVE_API_DIR", "BLAVE_WEB_DIR", "BLAVE_SPECS_DIR"}
+RELEASE_DEPS = ("requests", "pandas", "numpy")
+
 ELECTRON_SKIP = "SKIP (set BLAVE_TEST_WINDOW=1"
 SKIP_LINE = re.compile(r"\s*SKIP\b")
 running = {}
 stopping = threading.Event()
 
 
-def plan(words):
+def plan(words, gate=False):
     names = sorted(os.listdir(os.path.join(REPO, "tests")))
+    if gate:
+        return [n for n in names if n.startswith("check_") and n.endswith(".py") and n not in RELEASE_EXCLUDE]
     ordered = [n for ext in (".py", ".js") for n in names if n.startswith("check_") and n.endswith(ext)]
     return [n for n in ordered if not words or any(w in n for w in words)]
 
@@ -123,16 +139,26 @@ def run_one(name, index, root, env, jobs):
     return {"name": name, "state": state, "skips": skips, "note": note, "output": output}
 
 
-def report(r):
+def report(r, quiet=False):
     electron = sum(ELECTRON_SKIP in x for x in r["skips"])
     if r["state"] == "PASS":
         other = len(r["skips"]) - electron
+        if quiet:
+            # 閘門模式綠的不印,但有段落沒驗到的要點名
+            for x in (x for x in r["skips"] if ELECTRON_SKIP not in x):
+                print(f"PASS {r['name']}  段落 SKIP:{x.strip()[4:].strip()}")
+            return
         print(f"PASS {r['name']}" + (f"  (SKIP {other} 段)" if other else ""))
     elif r["state"] == "SKIP":
         print(f"SKIP {r['name']}  {r['skips'][0].strip()[4:].strip()}")
     else:
         print(f"FAIL {r['name']}" + (f"  ({r['note']})" if r["note"] else ""))
-        for line in r["output"].splitlines()[-TAIL:]:
+        lines = r["output"].splitlines()
+        tail = TAIL * 3 if quiet else TAIL
+        if quiet:   # 尾巴之前的 FAIL 行也帶出來,才看得到是哪一項
+            for line in (x for x in lines[:-tail] if re.match(r"\s*FAIL\b", x)):
+                print("    " + line)
+        for line in lines[-tail:]:
             print("    " + line)
     sys.stdout.flush()
 
@@ -140,19 +166,35 @@ def report(r):
 def main():
     ap = argparse.ArgumentParser(prog="run_all.sh", add_help=True)
     ap.add_argument("-P", "--jobs", type=int, default=int(os.environ.get("BLAVE_TEST_JOBS") or 4))
+    ap.add_argument("--release-gate", action="store_true",
+                    help="發版閘門:check_*.py 去掉 RELEASE_EXCLUDE、每支上限 RELEASE_TIMEOUT 秒、環境只留 RELEASE_ENV、"
+                         "缺 RELEASE_DEPS 就停、整支 SKIP 也算不過、綠的只印段落 SKIP")
     ap.add_argument("words", nargs="*", help="只跑檔名含任一片段的")
     a = ap.parse_args()
     if a.jobs < 1:
         ap.error("-P 至少 1")
+    if a.release_gate and a.words:
+        ap.error("--release-gate 跑整組,不接檔名片段")
+    global TIMEOUT
+    if a.release_gate:
+        TIMEOUT = RELEASE_TIMEOUT
+        missing_deps = [m for m in RELEASE_DEPS if importlib.util.find_spec(m) is None]
+        if missing_deps:
+            print(f"發版閘門:直譯器 {sys.executable} 缺 {' / '.join(missing_deps)}(缺套件會假紅);"
+                  "用 PYTHON=<裝好依賴的 venv>/bin/python,不退回別的 python")
+            return 1
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-    tests = plan(a.words)
+    tests = plan(a.words, a.release_gate)
     if not tests:
         print("一支都沒排到:0 綠不算過")
         return 1
     root = os.path.realpath(tempfile.mkdtemp(prefix="blave-tests."))
-    env = dict(os.environ, TMPDIR=root, GIT_OPTIONAL_LOCKS="0", PATH=fake_bin(root) + os.pathsep + os.environ["PATH"])
+    base = {k: v for k, v in os.environ.items() if k in RELEASE_ENV or k.startswith("LC_")} if a.release_gate else os.environ
+    env = dict(base, TMPDIR=root, GIT_OPTIONAL_LOCKS="0", PATH=fake_bin(root) + os.pathsep + os.environ["PATH"])
+    if a.release_gate:
+        env["BLAVE_HOME"] = os.path.join(root, "blave-home")
     env.setdefault("BLAVE_HOME", os.path.join(root, "blave-home"))
     env.pop("BLAVE_TEST_WINDOW", None)
     env["BLAVE_CLOCK_PROBE"] = "0"   # a reconciler / flatten run as __main__ here never asks the real api for a clock sample
@@ -169,7 +211,7 @@ def main():
     def flush():
         nonlocal printed
         while printed < len(tests) and tests[printed] in results:
-            report(results[tests[printed]])
+            report(results[tests[printed]], a.release_gate)
             printed += 1
 
     try:
@@ -209,6 +251,9 @@ def main():
         print("沒有結果:" + " ".join(missing))
     if count["FAIL"]:
         print("紅:" + " ".join(n for n in tests if results[n]["state"] == "FAIL"))
+    if a.release_gate and count["SKIP"]:
+        print("發版閘門:整支 SKIP 等於沒驗到,不放行(補齊環境,或把它連同理由列進 RELEASE_EXCLUDE)")
+        return 1
     return 1 if count["FAIL"] or missing else 0
 
 

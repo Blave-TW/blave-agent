@@ -42,7 +42,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME = os.path.join(ROOT, "runtime")
-API = os.path.join(os.path.dirname(ROOT), "api")
+API = os.environ.get("BLAVE_API_DIR") or os.path.join(os.path.dirname(ROOT), "api")
 TMP = tempfile.mkdtemp(prefix="sdk-pin-")
 os.environ["BLAVE_AGENT_BASE"] = os.path.join(TMP, "base")
 sys.path.insert(0, RUNTIME)
@@ -131,6 +131,7 @@ if os.path.isdir(API):
     import publish
     import io
     import tarfile
+    publish.SYSTEMD = os.path.join(API, "blave_agent", "systemd")  # BLAVE_API_DIR, same tree as above
     _, data = publish.build_tarball()
     names = set(tarfile.open(fileobj=io.BytesIO(data)).getnames())
     want = {"SDK_VERSION", "sdk_pin.py", "sdk_sync.py", "blave-agent-sdk.service",

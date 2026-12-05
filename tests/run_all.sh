@@ -5,6 +5,7 @@
 #   tests/run_all.sh                 # 全部,4 條並行
 #   tests/run_all.sh -P 8            # 8 條(機器空的時候);-P 1 = 一支接一支
 #   tests/run_all.sh shell_ report   # 檔名含任一片段的
+#   tests/run_all.sh --release-gate  # 發版閘門那一組(release.js 打包前跑的;排除清單在 _run_all.py)
 #   PYTHON=/path/to/python tests/run_all.sh   # 預設 repo 的 .venv,沒有就 python3
 #   BLAVE_TEST_JOBS=8 tests/run_all.sh        # 同 -P
 #   BLAVE_TEST_TIMEOUT=900 tests/run_all.sh   # 每支的逾時秒數,預設 600

@@ -25,6 +25,8 @@ import json, os, sys, tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(tempfile.mkdtemp(prefix="recongates-"))
+import dotenv  # noqa: E402
+dotenv.dotenv_values = lambda *a, **k: {}   # never read the repo .env: its blave_api_key would reach api.blave.org/kline
 os.makedirs("manager", exist_ok=True)
 # account-read opt-out ("self_ledger": false): these checks are about
 # gate arithmetic against the account read, not about ownership
