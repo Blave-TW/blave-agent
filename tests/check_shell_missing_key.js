@@ -20,6 +20,7 @@ function el(tag) {
     click() { (e.listeners.click || []).forEach((f) => f({ currentTarget: e })); }, focus() { doc.activeElement = e; },
     querySelectorAll(sel) { return all(e).filter((x) => x !== e && sel.split(",").some((s) => match(x, s.trim().split(/\s+/), e))); },
     querySelector(sel) { return e.querySelectorAll(sel)[0] || null; },
+    remove() { if (e.parent) e.parent.children = e.parent.children.filter((c) => c !== e); e.parent = null; },
     get isConnected() { return true; } };
   return e;
 }
@@ -126,19 +127,20 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   const rsrc = fs.readFileSync(path.join(R, "datasrc.js"), "utf8");
   const udm = el("div"); udm.id = "udm";
   const ids = (root) => Object.fromEntries(all(root).filter((x) => x.id).map((x) => [x.id, x]));
-  const $ = (id) => (id === "udm" ? udm : ids(udm)[id] || null);
+  const setSrc = el("div"); setSrc.id = "set-src"; let udOnV = true;
+  const $ = (id) => (id === "udm" ? udm : id === "set-src" ? setSrc : ids(udm)[id] || null);
   const calls = { save: [], many: [], ev: [], closed: 0, changed: 0 }; let saveRes = { ok: true }, listRes = { ok: true, sources: [], missing: [] }, rpHook = null;
   const UD = { m: null, opener: null };
   doc.querySelectorAll = () => []; doc.querySelector = () => null;
   [el("x")].forEach(() => {});
-  const ctx = { $, t: tt, LANG: "zh", document: doc, setTimeout: () => {}, srSay: () => {}, confirmBox: () => {}, UD, rpSrcChanged: () => { calls.changed++; return rpHook ? rpHook() : undefined; },
+  const ctx = { $, t: tt, udOn: () => udOnV, LANG: "zh", document: doc, setTimeout: () => {}, srSay: () => {}, confirmBox: () => {}, UD, rpSrcChanged: () => { calls.changed++; return rpHook ? rpHook() : undefined; },
     trackEvent: (e, p) => calls.ev.push(e + ":" + p.from),
     udModalShow: (o) => { UD.opener = o; }, udModalClose: () => { calls.closed++; UD.m = null; },
     udModalHead: (title) => { const h = el("div"); h.className = "modal-head"; const h6 = el("h6"); h6.textContent = title; h.appendChild(h6); return h; },
     udFoot: (btns) => { const f = el("div"); f.className = "modal-foot"; btns.forEach((b) => f.appendChild(b)); return f; },
     window: { blave: { dataSrcList: async () => listRes,
       dataSrcSave: async (x) => { calls.save.push(JSON.parse(JSON.stringify(x))); return saveRes; }, dataSrcSaveMany: async (x) => { calls.many.push(JSON.parse(JSON.stringify(x))); return saveRes; } } } };
-  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen };")(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen, srcPaint };")(...Object.values(ctx));
   const { SRC } = api;
   const visible = (root) => all(root).map((x) => (x.tagName ? x._text : "") + " " + (x.placeholder || "") + " " + (x.title || "")).join(" ") + root.textContent;
   SRC.loaded = true; SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }, { name: "ALPACA", fields: ["KEY", "SECRET"], usedBy: ["FinMind 外資買賣超"] }];
@@ -217,6 +219,11 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   vals()[0].value = "fred-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
   await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
   ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }], drop: [] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  { // 設定 › 資料來源那一頁(#set-src):總開關開著不畫(免得兩個 src-sec-t);關著才畫;關→開時把畫過的那份拿掉
+    udOnV = true; api.srcPaint(); const onEmpty = !setSrc.querySelector(".src-sec");
+    udOnV = false; api.srcPaint(); const offDrawn = !!setSrc.querySelector(".src-sec") && setSrc.querySelector("#src-sec-t") !== null;
+    udOnV = true; api.srcPaint(); const cleared = !setSrc.querySelector(".src-sec");
+    ok("總開關開著:金鑰區不畫進藏著的 #set-src;關著才畫;再打開就拿掉", onEmpty && offDrawn && cleared, { onEmpty, offDrawn, cleared }); }
   // 策略頁存好:等策略頁那一格重讀完才判開框的鈕還在不在;鈕跟著那一格消失 → 焦點交給策略頁標題(refocus)
   { const opener = el("button"); let gone = false, refocused = 0;
     Object.defineProperty(opener, "isConnected", { get: () => !gone }); opener.offsetParent = {};
@@ -246,6 +253,9 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     ok("視覺稽核 M1:暗面框裡的錯誤字走 redBlack", /^\[data-theme="dark"\] \.ud-modal \.ud-err \{ color: var\(--color-redBlack\); \}/m.test(ucss));
     ok("視覺稽核 M4:金鑰列的鈕熱區 44 高、區標題鈕 36 高且區標題下距 8(熱區不壓第一列)", /^\.src-row \.acts \.btn-quiet::before \{ inset: calc\(50% - 22px\) -8px; \}/m.test(dcss)
       && /^\.src-sec-h \.btn-quiet::before \{ inset: calc\(50% - 18px\) -8px; \}/m.test(dcss) && /^\.src-sec-h \{[^}]*margin-bottom: var\(--space-8\);/m.test(dcss)); }
+  ok("視覺稽核 P5／P6:英文區標題鈕與新增框是 New Key、列上的鈕是 Add Key;腳本詳情 kv 跟金鑰區同一個說法「用到它的」",
+    EN["src.add"] === "New Key" && EN["src.tNew"] === "New Key" && EN["src.addMissing"] === "Add Key" && ZH["sc.kv.users"] === "用到它的" && EN["sc.kv.users"] === "Used By"
+    && /kv\("sc\.kv\.users", D\.usedBy/.test(fs.readFileSync(path.join(R, "userdata.js"), "utf8")));
   ok("renderer 那一半仍不用 innerHTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(rsrc + cut(app, "rpNobtPaint")));
 
   console.log(red ? `\n${red} 條紅` : "\n全綠");

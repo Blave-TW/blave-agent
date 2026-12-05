@@ -25,12 +25,15 @@ async function srcLoad() {
 }
 // 畫好的金鑰區原地換掉(資料頁那一區、設定那一頁);焦點原本在區裡的鈕上就交給同一列同一顆
 function srcPaint() {
+  // 總開關開著時設定那一類藏著:不往 #set-src 畫(畫了會有兩個 id="src-sec-t",資料頁那一區的 aria-labelledby 可能指到藏著的那個)
+  const set = $("set-src"), inSet = !!set && !(typeof udOn === "function" && udOn());
+  if (set && !inSet) set.querySelectorAll(".src-sec").forEach((x) => x.remove());
   document.querySelectorAll(".src-sec").forEach((old) => {
     const f = old.contains(document.activeElement) ? document.activeElement : null, key = f && f.dataset.k;
     const sec = srcSection(); old.replaceWith(sec);
     if (key) { const b = [...sec.querySelectorAll("[data-k]")].find((x) => x.dataset.k === key); if (b) b.focus(); }
   });
-  const set = $("set-src"); if (set && !set.querySelector(".src-sec")) set.appendChild(srcSection());
+  if (inSet && !set.querySelector(".src-sec")) set.appendChild(srcSection());
 }
 /* 區標題列「金鑰」＋文字鈕〔新增金鑰〕(頁首已有一顆描邊〔新增資料〕);列:缺金鑰的排最上面,其餘照名稱(主行程已排)。
    沒有任何金鑰也沒有缺的:只留區標題列,不印空狀態句 */

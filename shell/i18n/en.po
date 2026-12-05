@@ -3958,7 +3958,7 @@ msgid "src.title"
 msgstr "Data sources"
 
 msgid "src.add"
-msgstr "Add Key"
+msgstr "New Key"
 
 msgid "src.name"
 msgstr "Name"
@@ -13698,7 +13698,7 @@ msgstr "Not used yet"
 
 # 加金鑰框的標題:〔新增金鑰〕／〔修改〕
 msgid "src.tNew"
-msgstr "Add Key"
+msgstr "New Key"
 
 msgid "src.tEdit"
 msgstr "Edit the {src} Key"
@@ -13722,6 +13722,10 @@ msgstr "No spaces, non-ASCII, single quotes, backslashes or ${"
 # 收集腳本詳情 kv:這支用到的金鑰(來源名＋〔修改〕)
 msgid "sc.kv.keys"
 msgstr "Keys"
+
+# 收集腳本詳情 kv:用到這份資料的策略(跟金鑰區同一個說法)
+msgid "sc.kv.users"
+msgstr "Used By"
 
 # 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
 msgid "sc.bad.nokey"

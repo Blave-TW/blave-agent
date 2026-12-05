@@ -1014,7 +1014,7 @@ function scPaintDetail(root, head, D, today) {
     dots.appendChild(udEl("span", "sr-only", t("sc.recentSr", { ok: String(S.recent.filter((x) => x === "ok").length), n: String(S.recent.length) })));
   } else dots.textContent = "—";
   kv("sc.kv.hist", D.earliest ? t("ud.histSince", { date: udFull(D.earliest) }) : "—");
-  kv("ud.sec.users", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none"));
+  kv("sc.kv.users", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none"));
   body.appendChild(dl);
   const acts = udEl("div", "acts");
   const run = udBtn("btn-out", t(S.running ? "sc.running" : "sc.runNow"), () => scRunNow(D, run)); if (S.running) run.disabled = true;

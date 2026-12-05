@@ -13807,6 +13807,10 @@ msgstr "不能有空白、中文、單引號、反斜線或 ${"
 msgid "sc.kv.keys"
 msgstr "金鑰"
 
+# 收集腳本詳情 kv:用到這份資料的策略(跟金鑰區同一個說法)
+msgid "sc.kv.users"
+msgstr "用到它的"
+
 # 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
 msgid "sc.bad.nokey"
 msgstr "缺 {src} 金鑰，抓不到資料。"
