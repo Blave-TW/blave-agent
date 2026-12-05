@@ -167,6 +167,11 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
     GONE.filter((k) => msg("zh", k) !== null || STR.zh[k] || rsrc.indexOf('"' + k + '"') >= 0));
   ok("3c M5:連接框與詳情頁共用 tc.ck.match、tc.recheck;詳情頁最新一根的值用 tc.ck.price", (tcs.match(/t\("tc\.ck\.match"\)/g) || []).length === 2 && (tcs.match(/t\("tc\.recheck"\)/g) || []).length === 2
     && (tcs.match(/t\("tc\.ck\.price", /g) || []).length === 2);
+  { const css = fs.readFileSync(path.join(SHELL, "renderer", "trade.css"), "utf8");
+    ok("3c 停用的達錢磚(Mac、雲端)加 is-off:有框沒有底、字 ink-disabled;共用的 .cx-tile:disabled 不動",
+      /b\.disabled = !tile\.enabled; if \(!tile\.enabled\) b\.classList\.add\("is-off"\);/.test(tcs)
+      && /^\.cx-tile\.is-off \{ background: transparent; border-color: var\(--border-hairline\); \}$/m.test(css) && /^\.cx-tile\.is-off \.n \{ color: var\(--ink-disabled\); \}$/m.test(css)
+      && /^\.cx-tile:disabled \{ cursor: not-allowed; \}$/m.test(css)); }
   const at = Date.UTC(2026, 11, 3, 5, 45) / 1000, at2 = Date.UTC(2026, 0, 9, 16, 5) / 1000;
   ok("3c M1:tcTime 是月/日 時:分(台北),跟資料頁清單同一個順序", A.tcTime(at) === "12/03 13:45" && A.tcTime(at2) === "01/10 00:05" && A.tcTime(null) === "", [A.tcTime(at), A.tcTime(at2)]);
   ok("3c M7:相符率用 Math.floor(97.6% 印 97,不印成門檻的 98);P2-1 根數加千分位",

@@ -2,7 +2,8 @@
    沿用既有的 .f-input / .fld / .ud-err / .verdict / .btn-*;框的殼是資料頁的 #udm(userdata.css .ud-modal)。區與列之間不畫線。 */
 /* 區標題列:12px ink-3 字重 400(同詳情頁的 .pf-sec),右邊同一條基線放文字鈕;跟上面的表格只靠 32 的間距分開 */
 .src-sec { margin-top: var(--space-32); }
-.src-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-4); }
+.src-sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-16); margin-bottom: var(--space-8); }
+.src-sec-h .btn-quiet::before { inset: calc(50% - 18px) -8px; }   /* 區標題鈕熱區 36 高(密集列內控件);下距 8,熱區不壓到第一列的鈕 */
 .src-sec-h h6 { margin: 0; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 #set-src > .src-sec { margin-top: 0; }   /* 總開關關著、畫在設定裡時:內容起點跟其他分類對齊 */
 .src-sec > .ud-err { margin: 0 0 var(--space-4); }
@@ -14,6 +15,7 @@
 /* 缺金鑰列:狀態詞放小字最前面、升 ink-2(名字多被截尾時狀態不會被截掉) */
 .src-row .n small .st { color: var(--ink-2); }
 .src-row .acts { flex: none; display: flex; gap: var(--space-16); }
+.src-row .acts .btn-quiet::before { inset: calc(50% - 22px) -8px; }   /* 熱區 44 高、左右各外擴 8(鈕距 16,剛好不相碰);列高 52 放得下 */
 
 /* 加金鑰框 */
 .src-box .f-input { height: 36px; padding-right: var(--space-8); }

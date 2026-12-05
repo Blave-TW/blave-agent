@@ -63,6 +63,7 @@
 .ud-log .at { color: var(--ink-3); margin-right: var(--space-12); }   /* 修改時間拆開,跟後面那句不黏在一起 */
 .ud-err { margin: var(--space-4) 0 0; font-size: 12px; color: var(--color-redText); }
 .ud-err:empty { display: none; }
+[data-theme="dark"] .ud-modal .ud-err { color: var(--color-redBlack); }   /* 暗面框底上 redText 只有 3.97:1;錯誤字走 redBlack(States › Error) */
 
 /* 過期警示句(策略頁首、自動下單頁首):.tr-ro-note 的字級,字色升到 --ink(同退路句升一階),不紅、不加圖示 */
 .tr-ro-note.ud-stale { color: var(--ink); }

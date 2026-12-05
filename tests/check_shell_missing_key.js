@@ -242,6 +242,10 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("edit 按 ✕ 拿掉 SECRET:送 drop [SECRET],不是整份照列", JSON.stringify(calls.save) === JSON.stringify([{ name: "ALPACA", isNew: false, fields: [{ name: "KEY", value: "alp-new-0001" }], drop: ["SECRET"] }]), calls.save);
   ok("介面上看不到 DATA_X_Y(區、框的字、placeholder、title)", !/DATA_/.test(visible(sec) + visible(udm)) && !/DATA_/.test(Object.keys(ZH).filter((k) => /^src\./.test(k)).map((k) => ZH[k] + EN[k]).join()));
   ok("刪掉的字:名稱規則句、常用欄名、DATA_ 那句、返回、雲端名單", ["src.howto", "src.common", "src.back", "src.nameLocked", "src.fields", "src.empty1", "src.cloudLead", "src.cloudEmpty", "src.rowLocal.one", "src.rowLocalNone.one"].every((k) => !(k in ZH) && !(k in EN)));
+  { const dcss = fs.readFileSync(path.join(R, "datasrc.css"), "utf8"), ucss = fs.readFileSync(path.join(R, "userdata.css"), "utf8");
+    ok("視覺稽核 M1:暗面框裡的錯誤字走 redBlack", /^\[data-theme="dark"\] \.ud-modal \.ud-err \{ color: var\(--color-redBlack\); \}/m.test(ucss));
+    ok("視覺稽核 M4:金鑰列的鈕熱區 44 高、區標題鈕 36 高且區標題下距 8(熱區不壓第一列)", /^\.src-row \.acts \.btn-quiet::before \{ inset: calc\(50% - 22px\) -8px; \}/m.test(dcss)
+      && /^\.src-sec-h \.btn-quiet::before \{ inset: calc\(50% - 18px\) -8px; \}/m.test(dcss) && /^\.src-sec-h \{[^}]*margin-bottom: var\(--space-8\);/m.test(dcss)); }
   ok("renderer 那一半仍不用 innerHTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(rsrc + cut(app, "rpNobtPaint")));
 
   console.log(red ? `\n${red} 條紅` : "\n全綠");

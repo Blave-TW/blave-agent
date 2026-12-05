@@ -144,7 +144,7 @@ function tcPaintModal() {
     box.appendChild(udModalHead(t("ud.src.rt"), () => { UD.m = { kind: "src" }; scSrcPaint(); }));
     const body = udEl("div", "modal-body"), tiles = udEl("div", "cx-tiles"), tile = tcTile(tcEnv(), tcWin());
     const b = udBtn("cx-tile", null, () => { m.step = "conn"; tcOpen(); tcPoll(true); tcCheck().then(tcPaintModal); tcPaintModal(); });
-    b.appendChild(udEl("span", "n", t("tc.name"))); b.id = "tcm-tile"; b.disabled = !tile.enabled;
+    b.appendChild(udEl("span", "n", t("tc.name"))); b.id = "tcm-tile"; b.disabled = !tile.enabled; if (!tile.enabled) b.classList.add("is-off");
     tiles.appendChild(b); body.appendChild(tiles);
     if (!tile.enabled) {
       const note = udEl("p", "cx-macnote", t(tile.why === "cloud" ? "tc.off.cloud" : "tc.off.mac"));

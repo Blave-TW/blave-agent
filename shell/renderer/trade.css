@@ -628,6 +628,9 @@ html.ws-sc .side-gate { display: none; }
 .cx-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .cx-tile:disabled { cursor: not-allowed; }
 .cx-tile:disabled .n { color: var(--ink-3); }
+/* 停用的達錢磚(Mac、雲端):照描邊鈕停用的長相,有框沒有底、字 ink-disabled;不改共用的 :disabled(交易所磚送出中也會短暫停用) */
+.cx-tile.is-off { background: transparent; border-color: var(--border-hairline); }
+.cx-tile.is-off .n { color: var(--ink-disabled); }
 .cx-tile .n { min-width: 0; font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) { .cx-tile { transition: none; } }
 .cx-picked { display: flex; align-items: center; gap: var(--space-12); }
