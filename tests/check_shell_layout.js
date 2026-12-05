@@ -313,17 +313,17 @@ app.whenReady().then(async () => {
     return out; })()`);
   ok(`⑳ 〔重算權重〕窄／寬、可按／停用:熱區 ≥44×44、整行在工具列內;問號跟它同一列、是右端那一組的最後一個、那一組貼工具列右緣(380 寬整組換行時也是):${JSON.stringify(rr)}`, Object.keys(rr).length === 6
     && Object.values(rr).every((v) => ge44(v.hit) && v.inside && v.text === "重算權重" && v.sameRow && v.helpRight <= 1 && v.helpLast) && rr["380on"].wrapped && !rr["800on"].wrapped);
-  // ⑳ 手動重算在等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):工具列裡自己一列、在策略／方法那組下面,「先用目前數字跑」熱區 ≥44×44、不探出右緣
+  // ⑳ 手動重算在等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):工具列裡自己一列、在策略／方法那組下面、離上一列 8,「先用目前數字跑」熱區 ≥44×44、不探出右緣
   const rw = await X(`(async () => { ${HIT} const out = {}, G = mgBag(), keep = G.wait.opt;
     for (const W of [380, 544, 800]) {
       const host = document.createElement("div"); host.className = "pf"; host.style.cssText = "position:fixed;left:100px;top:60px;width:" + W + "px;background:#fff;z-index:99"; document.body.appendChild(host);
       G.wait.opt = { left: ["a", "b"], now: false, wake: null };
       const tb = host.appendChild(mgToolbar(false)), line = tb.querySelector(".mg-wait"); await new Promise((r) => setTimeout(r, 30));
-      const b = line && line.querySelector(".btn-quiet"), hr = tb.getBoundingClientRect(), lr = line ? line.getBoundingClientRect() : null, set = tb.querySelector(".tb-set").getBoundingClientRect();
-      out[W] = line ? { hit: __hit(b), inside: lr.right <= hr.right + 0.5 && lr.left >= hr.left - 0.5, below: lr.top >= set.bottom, fk: b.dataset.fk } : null;
+      const b = line && line.querySelector(".btn-quiet"), hr = tb.getBoundingClientRect(), lr = line ? line.getBoundingClientRect() : null, set = tb.querySelector(".tb-set").getBoundingClientRect(), er = tb.querySelector(".mg-tb-end").getBoundingClientRect();
+      out[W] = line ? { hit: __hit(b), inside: lr.right <= hr.right + 0.5 && lr.left >= hr.left - 0.5, below: lr.top >= set.bottom, gap: Math.round(lr.top - Math.max(set.bottom, er.bottom)), fk: b.dataset.fk } : null;
       host.remove(); }
     G.wait.opt = keep; return out; })()`);
-  ok(`⑳ 手動重算等更新績效那一行:在工具列內、另起一列,「先用目前數字跑」熱區 ≥44×44:${JSON.stringify(rw)}`, Object.keys(rw).length === 3 && Object.values(rw).every((v) => v && ge44(v.hit) && v.inside && v.below && v.fk === "mg-run-now-opt"));
+  ok(`⑳ 手動重算等更新績效那一行:在工具列內、另起一列,「先用目前數字跑」熱區 ≥44×44、離上一列 8(同網頁):${JSON.stringify(rw)}`, Object.keys(rw).length === 3 && Object.values(rw).every((v) => v && ge44(v.hit) && v.inside && v.below && v.gap === 8 && v.fk === "mg-run-now-opt"));
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   app.exit(red ? 1 : 0);
 });

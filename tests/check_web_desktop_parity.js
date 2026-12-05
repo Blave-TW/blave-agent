@@ -588,7 +588,7 @@ for (const lang of ["zh", "en"]) {
     const left = Object.keys(GONE).filter((k) => k in d || GONE[k] in w);
     ok("優化分頁拿掉的字兩邊都不在(" + lang + "," + Object.keys(GONE).length + " 對)", left.length === 0, left.map((k) => k + "／" + GONE[k]).join(";"));
   } }
-// 手動重算權重先等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):等待那一行的「優化：」兩邊加回來、逐字一致
+// 手動重算權重先等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):等待那一行的「重算權重：」兩邊加回來、逐字一致
 for (const lang of ["zh", "en"]) {
   const w = poRaw(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), d = poRaw(path.join(__dirname, "..", "shell", "i18n", lang + ".po"));
   ok("手動重算等待那一行的開頭兩邊同一份(" + lang + ")", !!w.workspace_mg_wait_opt && w.workspace_mg_wait_opt === d["mg.waitPrefixOpt"], w.workspace_mg_wait_opt + " vs " + d["mg.waitPrefixOpt"]);

@@ -1148,9 +1148,9 @@ const cancelGenTest = (async () => {
 })();
 // Wei 10-14:等更新績效時鈕下方一行「等「X」更新績效…」+「先用目前數字跑」——按了停止等待、立刻送一次;正在跑的更新不取消
 const runNowTest = (async () => {
-  const mk = () => { const sent = [], ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, Date, Promise, setTimeout, isFinite, t: (k) => k, trackFeature(n) { sent.push("feature:" + n); }, mgPaint() {}, trPollSoon() {},
+  const mk = () => { const sent = [], ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, Date, Promise, setTimeout, isFinite, t: (k) => k, trackFeature(n) { sent.push("feature:" + n); }, mgPaint() {}, trPollSoon() {}, mgProposal: () => null,
       mgMembers: () => ["a", "b", "c"], mgStrategies: () => [], mgJobAny: () => null, mgRunning: () => false, mgBlocked: () => false, mgBtBlockReason: () => null, mgArgs: () => ({ members: ["a", "b", "c"], allocator: null, params: {} }), trWith: (S, f) => f(), trRejectText: (x) => x, mgShortFromError: () => false, mgErrLine: (x) => x });
-    vm.runInContext(pp.replace(/^const /gm, "var ") + "\nfunction mgOptBlockReason() { return null; }\nMG_REFRESH_POLL_MS = { fast: 2000, slow: 2000, fastFor: 60000 };\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgOptPin", "mgPerfAt", "mgRefreshThen", "mgRunNow", "mgOptSig", "mgOptReportDue", "mgOptDrop", "mgRunOptimize", "mgSendOptimize", "mgRunBacktest", "mgSendBacktest", "mgCancelBacktest"].map((n) => (/^async /.test(psrc.slice(psrc.indexOf("function " + n + "(") - 6, psrc.indexOf("function " + n + "("))) ? "async " : "") + cutF(psrc, n)).join("\n"), ctx);
+    vm.runInContext(pp.replace(/^const /gm, "var ") + "\nfunction mgOptBlockReason() { return null; }\nMG_REFRESH_POLL_MS = { fast: 2000, slow: 2000, fastFor: 60000 };\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgOptPin", "mgPerfAt", "mgRefreshThen", "mgRunNow", "mgOptSig", "mgOptReportDue", "mgOptDrop", "mgOptWaiting", "mgOptErrNow", "mpsProp", "mgRunOptimize", "mgSendOptimize", "mgRunBacktest", "mgSendBacktest", "mgCancelBacktest"].map((n) => (/^async /.test(psrc.slice(psrc.indexOf("function " + n + "(") - 6, psrc.indexOf("function " + n + "("))) ? "async " : "") + cutF(psrc, n)).join("\n"), ctx);
     ctx.TR = { env: "cloud", mg: null, sig: {}, api: { tradeSend: async (cmd, a) => { sent.push(cmd); return cmd === "stats_refresh" ? { ok: true, result: { started: a.names, skipped: {} } } : { ok: true, result: {} }; },
       tradeStatus: async () => ({}), loadStrategy: async () => ({ perf: { at: 1, refresh: { status: "running" } } }) } };
     return { sent, ctx }; };
@@ -1168,6 +1168,10 @@ const runNowTest = (async () => {
     const G = vm.runInContext("TR.mg", ctx);
     ok("手動重算:先送 stats_refresh、出現等待那一行(G.wait.opt),更新完之前不送 manage_optimize;等待中鈕停用(optBusy)",
       sent.indexOf("stats_refresh") >= 0 && sent.indexOf("manage_optimize") < 0 && G.wait.opt.left.length === 3 && G.optBusy === true && G.refreshing.opt === true, J(sent));
+    const P = { weights: { a: 0.5 } }; ctx.mgProposal = () => P;
+    ok("等更新績效時還沒在算:mpsProp 照給目前這一組的權重(表與預覽不換骨架);計算中鈕停用照舊(mgOptWaiting)(設計審查 mg-opt-wait-row §2)",
+      vm.runInContext("mpsProp()", ctx) === P && vm.runInContext("mgOptWaiting()", ctx) === true && G.optWaiting === true);
+    ctx.mgProposal = () => null;
     vm.runInContext("mgRunNow('opt')", ctx); await until(() => sent.indexOf("manage_optimize") >= 0); await wait(40);
     ok("手動重算等待中按「先用目前數字跑」:馬上送一次 manage_optimize,那一行收掉、埋點 mg_opt_run 一次",
       sent.filter((c) => c === "manage_optimize").length === 1 && G.wait.opt === null && G.refreshing.opt === false && G.optBusy === false && sent.filter((c) => c === "feature:mg_opt_run").length === 1, J(sent)); }
@@ -1177,6 +1181,23 @@ const runNowTest = (async () => {
     const G = vm.runInContext("TR.mg", ctx);
     ok("手動重算等待中換了成員:舊那一組作廢、不送 manage_optimize,鈕放開(之後照新那一組自動重算)",
       sent.indexOf("manage_optimize") < 0 && G.optBusy === false && G.wait.opt === null && G.refreshing.opt === false, J(sent)); }
+  // 稽核 P2-T1:作廢的那一輪晚到時,不能把新那一趟(auto 還在途)的計算中放開——拿掉 run 裡的 gen 檢查、或作廢不換號都要紅
+  { const { sent, ctx } = mk(); let hang = null; const send0 = ctx.TR.api.tradeSend;
+    ctx.TR.api.tradeSend = (cmd, a) => (cmd === "manage_optimize" ? (sent.push(cmd), new Promise((r) => { hang = r; })) : send0(cmd, a));
+    vm.runInContext("mgRunOptimize()", ctx); await until(waiting(ctx, "opt")); const old = vm.runInContext("TR.mg.wait.opt", ctx);
+    ctx.mgArgs = () => ({ members: ["a", "b"], allocator: null, params: {} });
+    vm.runInContext("mgOptDrop(TR, TR.mg); mgRunOptimize('auto')", ctx);   // 同 mgPaint:作廢舊那組、照新那組自動重算(在途掛住)
+    await until(() => sent.indexOf("manage_optimize") >= 0); old.now = true; if (old.wake) old.wake(); await wait(60);
+    const G = vm.runInContext("TR.mg", ctx); vm.runInContext("mgRunOptimize()", ctx); await wait(20);
+    ok("作廢的那一輪晚到:新那一趟還在途時 optBusy 仍是 true,〔重算權重〕再按也不送第二趟",
+      G.optBusy === true && sent.filter((c) => c === "manage_optimize").length === 1 && sent.filter((c) => c === "stats_refresh").length === 1, J(sent));
+    if (hang) hang({ ok: true, result: {} }); }
+  // 稽核 P3-B1:問更新時間的途中就作廢 → 不送 stats_refresh(同網頁)
+  { const { sent, ctx } = mk(); const held = [], load0 = ctx.TR.api.loadStrategy;
+    ctx.TR.api.loadStrategy = () => new Promise((r) => { held.push(() => r(load0())); });
+    vm.runInContext("mgRunOptimize()", ctx); await until(() => held.length === 3); ctx.mgArgs = () => ({ members: ["a", "b"], allocator: null, params: {} }); vm.runInContext("mgOptDrop(TR, TR.mg)", ctx);
+    ctx.TR.api.loadStrategy = load0; held.forEach((f) => f()); await wait(60);
+    ok("問更新時間時就作廢:不送 stats_refresh、不送 manage_optimize、不留等待那一行", sent.indexOf("stats_refresh") < 0 && sent.indexOf("manage_optimize") < 0 && vm.runInContext("TR.mg.wait.opt", ctx) === null, J(sent)); }
   { const { sent, ctx } = mk(); ctx.TR.api.loadStrategy = async () => ({ perf: { at: Math.floor(Date.now() / 1000) - 60 } });
     vm.runInContext("mgRunOptimize()", ctx); await until(() => sent.indexOf("manage_optimize") >= 0); await wait(40);
     ok("手動重算:成員都在 6 小時內 → 不送 stats_refresh、不等,直接算", sent.indexOf("stats_refresh") < 0 && sent.filter((c) => c === "manage_optimize").length === 1 && vm.runInContext("TR.mg.wait.opt", ctx) === null, J(sent)); }
@@ -1186,6 +1207,8 @@ const runNowTest = (async () => {
     vm.runInContext("mgRunNow('bt')", ctx); await wait(40);
     ok("等更新時按「取消」照舊:那一行當場收掉;之後再按舊的「先用目前數字跑」也不送;不送 manage_backtest、不送 manage_cancel", gone === null && vm.runInContext("TR.mg.wait.bt", ctx) === null
       && sent.indexOf("manage_backtest") < 0 && sent.indexOf("manage_cancel") < 0 && sent.indexOf("feature:mg_run_now") < 0, J(sent)); }
+  ok("重畫時先作廢(等更新績效時換了這一組),再忘掉舊那組、照新那組自動重算(稽核 P3-T2)",
+    /if \(G\.optWaiting && G\.optTried !== mgOptSig\(\)\) mgOptDrop\(S, G\);[^\n]*\n  mgOptForget\(G\);\n  if \(mgOptAuto\(S\)\) return;/.test(cutF(psrc, "mgPaint")));
   ok("回測區標題列下那一行:只在 G.wait.bt 有在等的成員時畫;一支 mg.waitOne、多支 mg.waitMany(第一支 + 總數);文字鈕 mg.runNow",
     /const W = G\.wait\.bt;\n  if \(W && W\.left\.length\) \{/.test(cutF(psrc, "mgBuildPage")) && /n === 1 \? t\("mg\.waitOne", \{ name: trDisplay\(W\.left\[0\]\) \}\) : t\("mg\.waitMany", \{ name: trDisplay\(W\.left\[0\]\), n, more: n - 1 \}\)/.test(psrc)
     && /G\.refreshing\.opt, G\.wait\.opt && G\.wait\.opt\.left, G\.refreshing\.bt, G\.wait\.bt && G\.wait\.bt\.left,/.test(psrc));
@@ -1208,15 +1231,15 @@ const refreshFlagTest = (async () => {
   vm.runInContext("mgRunNow('bt')", ctx); await until(() => sent.indexOf("manage_backtest") >= 0); await wait(10);
   ok("…新那一輪按「先用目前數字跑」才送一次 manage_backtest,轉圈旗標才收", sent.filter((c) => c === "manage_backtest").length === 1 && G.refreshing.bt === false, J(sent));
 })();
-// 對齊網頁:優化權重換成台指期不到一口 → 列上「0 口（不足一口）」、表底講少投多少;等待那一行加「優化：」「回測：」;剛選進還沒回報的不猜「合約」
+// 對齊網頁:優化權重換成台指期不到一口 → 列上「0 口（不足一口）」、表底講少投多少;等待那一行加「重算權重：」「回測：」;剛選進還沒回報的不猜「合約」
 ok("優化表:台指期取整成 0 口而有錢 → mg.lotsUnder、累計少投 → 表底 mg.lotsUnderFoot(換成投入資金幣別;換不了寫 TWD)",
   /else if \(r\.spec && nx === 0 && r\.moneyTwd > 0\) \{ cell\.textContent = t\("mg\.lotsUnder"\); underTwd \+= r\.moneyTwd; \}/.test(psrc) && /t\("mg\.lotsUnderFoot", \{ amt \}\)/.test(psrc)
   && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"mg.lotsUnder": "0 口（不足一口）"'));
 ok("優化表不再講台指期進位超配(0.1.44 拿掉):程式、門檻常數、字串、.po 都不留;少投那句照舊",
   !/[lL]otsOver|LOTS_OVER/.test(psrc) && !/lotsOverFoot/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + fs.readFileSync(path.join(R, "..", "i18n", "zh.po"), "utf8") + fs.readFileSync(path.join(R, "..", "i18n", "en.po"), "utf8"))
   && /t\("mg\.lotsUnderFoot", \{ amt \}\)/.test(psrc));
-ok("等待那一行:回測寫「回測：」在回測區標題列下;手動重算寫「優化：」在工具列裡、文字鈕叫 mgRunNow(\"opt\")(spec mg-opt-refresh-first-2026-12-05 §3)", /t\("mg\.waitPrefixBt"\) \+ \(n === 1/.test(cutF(psrc, "mgBuildPage")) && /const W = G\.wait\.opt;\n  if \(W && W\.left\.length\) \{/.test(cutF(psrc, "mgToolbar")) && /t\("mg\.waitPrefixOpt"\) \+ \(n === 1/.test(cutF(psrc, "mgToolbar")) && /mgRunNow\("opt"\)/.test(cutF(psrc, "mgToolbar"))
-  && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"mg.waitPrefixOpt": "優化："') && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"mg.waitPrefixOpt": "Optimize: "'));
+ok("等待那一行:回測寫「回測：」在回測區標題列下;手動重算寫「重算權重：」在工具列裡、文字鈕叫 mgRunNow(\"opt\")(spec mg-opt-refresh-first-2026-12-05 §3)", /t\("mg\.waitPrefixBt"\) \+ \(n === 1/.test(cutF(psrc, "mgBuildPage")) && /const W = G\.wait\.opt;\n  if \(W && W\.left\.length\) \{/.test(cutF(psrc, "mgToolbar")) && /t\("mg\.waitPrefixOpt"\) \+ \(n === 1/.test(cutF(psrc, "mgToolbar")) && /mgRunNow\("opt"\)/.test(cutF(psrc, "mgToolbar"))
+  && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"mg.waitPrefixOpt": "重算權重："') && fs.readFileSync(path.join(R, "strings.js"), "utf8").includes('"mg.waitPrefixOpt": "Recalculate weights: "'));
 ok("投資組合還沒算出成分(沒有權重):金額表部位寫「—」(tooltip tr.sigNotYet),不是空手", /const cNotYet = isC && !tc && !noSig;/.test(src) && /trPaintPosCell\(tgt, a, pos, tc, \{ noSig, notYet: notYet \|\| cNotYet, txf, sentOn, clamped: paperShort \? "paper" : \(tc && tc\.clamped\) \|\| null \}\);/.test(src));
 ok("剛選進、還沒回報、清單沒寫市場:金額表與部位表都不先標「合約」", /if \(isC \|\| market\) \{ if \(!isC && usNo\) noAutoTag\(\); else first\.appendChild\(trEl\("span", "mkt-tag"/.test(src) && /if \(!guess\) c\.appendChild\(trEl\("span", "mkt-tag"/.test(src));
 // runtime NEEDS_ROUTING 閘門改成任何沒路由的成員都擋(金額 0 也算):只有金額 0 的成員沒路由也落 Z
@@ -1354,8 +1377,8 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
     /G\.btSending = true; G\.btSentAt = 0; G\.btBaseJob = mgJobKey\(mgJobAny\(\)\);[\s\S]*G\.btWaiting = true;/.test(cutF(psrc, "mgRunBacktest")) && !/finished_at/.test(cutF(psrc, "mgBtSendingSync"))); }
 // spec portfolio-optimize-lite §4(取代 0.1.29 的 C 案):主機上同一組成員、別的方法算的那份不照畫,直接重算(mgOptAuto 只認 mgProposal);
 // 計算中或失敗時也不拿主機那份(表畫骨架或「—」);套用本身只認 mgProposal
-ok("別的方法算的那份:不照畫、不講「是別的方法算的」(mgPropOtherAlloc／mg.propOtherAlloc 拿掉);計算中或失敗時 mpsProp 是 null;套用只認 mgProposal",
-  !/mgPropOtherAlloc|mgOtherProp|mg\.propOtherAlloc/.test(psrc) && /function mpsProp\(\) \{ const G = mgBag\(\); return mgOptWaiting\(G\) \|\| mgOptErrNow\(G\) \? null : mgProposal\(\); \}/.test(psrc)
+ok("別的方法算的那份:不照畫、不講「是別的方法算的」(mgPropOtherAlloc／mg.propOtherAlloc 拿掉);計算中(手動重算等更新績效那段不算)或失敗時 mpsProp 是 null;套用只認 mgProposal",
+  !/mgPropOtherAlloc|mgOtherProp|mg\.propOtherAlloc/.test(psrc) && /function mpsProp\(\) \{ const G = mgBag\(\); return \(mgOptWaiting\(G\) && !G\.optWaiting\) \|\| mgOptErrNow\(G\) \? null : mgProposal\(\); \}/.test(psrc)
   && /if \(!mgProposal\(\) \|\|/.test(cutF(psrc, "mgApply")) && /ap\.setAttribute\("aria-describedby", "mg-apply-why"\)/.test(cutF(psrc, "mgBuildPage")) && /why\.setAttribute\("role", "status"\)/.test(cutF(psrc, "mgBuildPage")));
 let psPromise = null;
 // ── 0.1.44 〔套用金額〕停用原因可點(mockup apply-why-links B 版)、策略名可點、目標波動算不出停用 ──
