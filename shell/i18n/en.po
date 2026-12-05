@@ -4047,6 +4047,10 @@ msgstr "{field} can’t be used with this name. Choose another, such as TOKEN."
 msgid "src.errBusy"
 msgstr "The key file is busy, so nothing was saved. Try again in a few seconds."
 
+# 金鑰區讀不到清單(.env 讀檔失敗、IPC 丟例外;稽核 key-in-add-data P3-2):區照出,帶這一行
+msgid "src.errLoad"
+msgstr "Couldn’t read the key file, so this list may be incomplete."
+
 msgid "ho.up.btn"
 msgstr "Send to Cloud…"
 

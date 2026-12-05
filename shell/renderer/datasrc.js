@@ -21,6 +21,7 @@ async function srcLoad() {
   let r = null; try { r = await window.blave.dataSrcList(); } catch (_) { r = null; }
   if (seq !== SRC.seq) return;
   SRC.items = r && r.ok && Array.isArray(r.sources) ? r.sources : []; SRC.missing = r && r.ok && Array.isArray(r.missing) ? r.missing : [];
+  if (!(r && r.ok)) SRC.err = "src.errLoad"; else if (SRC.err === "src.errLoad") SRC.err = null;   // 讀不到 .env:區照出、帶一行錯誤句(不然整區藏起來,缺金鑰也看不到)
   SRC.loaded = true; srcPaint();
 }
 // 畫好的金鑰區原地換掉(資料頁那一區、設定那一頁);焦點原本在區裡的鈕上就交給同一列同一顆
@@ -130,7 +131,7 @@ function keyBoxTitle(K) {
 }
 function keyBoxPaint(box, K) {
   box.textContent = ""; K.box = box;
-  box.appendChild(udModalHead(keyBoxTitle(K), K.back ? () => { box.querySelectorAll(".src-value").forEach((v) => { v.value = ""; }); UD.m = { kind: "src" }; scSrcPaint(); } : null));
+  box.appendChild(udModalHead(keyBoxTitle(K), K.back ? () => { if (K.busy) return; box.querySelectorAll(".src-value").forEach((v) => { v.value = ""; }); UD.m = { kind: "src" }; scSrcPaint(); } : null));
   const body = srcMk("div", "modal-body ud-mbody src-box");
   if (K.mode === "fill") {
     const many = K.groups.length > 1;
@@ -250,6 +251,8 @@ async function keyBoxSave(K, btn) {
   try { r = inputs.length > 1 ? await window.blave.dataSrcSaveMany(inputs) : await window.blave.dataSrcSave(inputs[0]); } catch (_) { r = null; }
   inputs.forEach((x) => x.fields.forEach((f) => { f.value = null; }));
   K.busy = false;
+  // 等的時候框關掉或換成別的了(✕ 後重開):不關現在這個框、不寫它的錯誤槽與主鈕;存好了照記、清單照重讀
+  if (!(UD.m && UD.m.K === K)) { if (r && r.ok) { trackEvent("ud_key_saved", { from: K.from }); srcChanged(); } return; }
   if (!r || !r.ok) {
     if (btn.isConnected) btn.textContent = t(K.saveKey || "src.save");
     const code = r && r.error;

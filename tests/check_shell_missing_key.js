@@ -140,9 +140,9 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     udModalShow: (o) => { UD.opener = o; }, udModalClose: () => { calls.closed++; UD.m = null; },
     udModalHead: (title) => { const h = el("div"); h.className = "modal-head"; const h6 = el("h6"); h6.textContent = title; h.appendChild(h6); return h; },
     udFoot: (btns) => { const f = el("div"); f.className = "modal-foot"; btns.forEach((b) => f.appendChild(b)); return f; },
-    window: { blave: { dataSrcList: async () => listRes,
+    window: { blave: { dataSrcList: async () => { if (listRes === "throw") throw new Error("ipc"); return listRes; },
       dataSrcSave: async (x) => { calls.save.push(JSON.parse(JSON.stringify(x))); return saveRes; }, dataSrcSaveMany: async (x) => { calls.many.push(JSON.parse(JSON.stringify(x))); return saveRes; } } } };
-  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen, srcPaint, srcKeyNew };")(...Object.values(ctx));
+  const api = new Function(...Object.keys(ctx), rsrc + "\nreturn { SRC, srcSection, keyBoxOpen, srcFillOpen, srcPaint, srcKeyNew, srcLoad };")(...Object.values(ctx));
   const { SRC } = api;
   const visible = (root) => all(root).map((x) => (x.tagName ? x._text : "") + " " + (x.placeholder || "") + " " + (x.title || "")).join(" ") + root.textContent;
   SRC.loaded = true; SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }, { name: "ALPACA", fields: ["KEY", "SECRET"], usedBy: ["FinMind 外資買賣超"] }];
@@ -160,6 +160,14 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("還沒讀完:整區藏起來(讀取那一下標題不閃)", (() => { SRC.loaded = false; const e = api.srcSection(); SRC.loaded = true; return e.hidden === true; })());
   ok("空但有錯(SRC.err):整區照出、錯誤句在", (() => { SRC.err = "src.errSave"; const e = api.srcSection(); SRC.err = null; return e.hidden === false && !!e.querySelector("p"); })());
   ok("只有缺的那一列:整區出現", (() => { SRC.missing = [{ name: "FINMIND", usedBy: ["A"], fields: ["TOKEN"] }]; const e = api.srcSection(); SRC.missing = []; return e.hidden === false && e.querySelectorAll(".src-row").length === 1; })());
+  { // 稽核 P3-2:讀不到清單(READ_FAILED／IPC 丟例外)要進 SRC.err,整區出現並帶一行錯誤句;下次讀到了就收回
+    const shown = () => { const e = api.srcSection(); const p = e.querySelector("p"); return !e.hidden && !!p && p.textContent === ZH["src.errLoad"] && p.getAttribute("role") === "alert"; };
+    listRes = { ok: false, error: "READ_FAILED", sources: [], missing: [] }; await api.srcLoad(); const a = shown();
+    SRC.err = null; listRes = "throw"; await api.srcLoad(); const b = shown();
+    listRes = { ok: true, sources: [], missing: [] }; await api.srcLoad(); const c = SRC.err === null && api.srcSection().hidden === true;
+    SRC.err = "src.errBusy"; await api.srcLoad(); const d = SRC.err === "src.errBusy"; SRC.err = null;
+    ok("讀清單失敗(!ok 或例外):SRC.err = src.errLoad,區不藏、一行錯誤句;讀到了收回(別的錯誤不被它清掉)", a && b && c && d, JSON.stringify({ a, b, c, d }));
+    ok("src.errLoad 兩語都有,zh ≤25 字", !!ZH["src.errLoad"] && !!EN["src.errLoad"] && [...ZH["src.errLoad"]].length <= 25, ZH["src.errLoad"]); }
   ok("設定 › 資料來源 fallback(srcSection(true)):空的也不藏,照舊畫〔新增金鑰〕(data-k=add、開框)", (() => { const e = api.srcSection(true); const b = e.querySelector(".src-sec-h .btn-quiet"); return e.hidden === false && !!b && b.textContent === "新增金鑰" && b.dataset.k === "add" && b.getAttribute("aria-haspopup") === "dialog"; })());
 
   // 缺金鑰列〔加金鑰〕→ fill(一把):名稱與欄名鎖住、不顯示輸入框,只貼值
@@ -288,7 +296,7 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
       udOn: () => true, trackEvent: (e, p) => S2.ev.push(e + ":" + p.from), rpSrcChanged: () => {}, tcPoll: () => {}, udFillAbort: () => {},
       tcRtOpen: () => { UD2.m = { kind: "tc" }; }, scDescPaint: () => { UD2.m = { kind: "scdesc" }; }, udAddManual: () => { UD2.m = { kind: "add" }; },
       confirmBox: (o) => o.onOk(),
-      window: { blave: { dataSrcList: async () => S2.list, dataSrcSave: async (x) => { S2.save.push(JSON.parse(JSON.stringify(x))); return { ok: true }; },
+      window: { blave: { dataSrcList: async () => S2.list, dataSrcSave: async (x) => { S2.save.push(JSON.parse(JSON.stringify(x))); return S2.hold ? S2.hold : { ok: true }; },
         dataSrcBlockers: async () => [], dataSrcRemove: async (n) => { S2.removed.push(n); return { ok: true }; } } } };
     const udPart = ud.match(/^const udEl = .*$/m)[0] + "\n" + ud.match(/^const udBtn = .*$/m)[0] + "\n" + ["udModalShow", "udModalClose", "udModalHead", "udFoot", "udAddOpen", "scSrcPaint"].map((n) => cut(ud, n)).join("\n");
     const escLine = ud.match(/^  sc\.addEventListener\("keydown", .*$/m)[0];
@@ -329,6 +337,26 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
       && scrim.hidden && doc2.activeElement === addBtn && secNow && secNow.hidden === false && secNow.querySelectorAll(".src-row").map((r) => r.querySelector("b").textContent).join() === "FMX",
       JSON.stringify({ ev: S2.ev, focus: doc2.activeElement && doc2.activeElement.textContent, hidden: secNow && secNow.hidden }));
 
+    { // 稽核 P3-1:儲存還在等主行程時按返回不動作;等回來時框已經換成別的(✕ 後重開)就退場,不關框、不寫錯誤槽、不動主鈕
+      const pend = () => { let res; S2.hold = new Promise((r) => { res = r; }); return (v) => { S2.hold = null; res(v); }; };
+      const fill = () => { $2("src-name").value = "zzz"; $2("src-name").dispatchEvent({ type: "input" }); box.querySelector(".src-value").value = "zz-0001"; box.querySelector(".src-value").dispatchEvent({ type: "input" }); };
+      K2.udAddOpen(addBtn); opts()[3].click(); fill();
+      let done = pend(); $2("udm-save").click(); await tick(2);
+      const K0 = UD2.m && UD2.m.K; box.querySelector(".ud-back").click();
+      const stayed = title2() === "新增金鑰" && UD2.m && UD2.m.K === K0 && box.querySelector(".src-value").value === "zz-0001";
+      done({ ok: false, error: "BUSY" }); await tick();
+      ok("儲存中按返回:不動作(還在新增金鑰、值還在);失敗回來錯誤寫進自己這一步", stayed && $2("udm-errs").textContent === ZH["src.errBusy"], JSON.stringify({ stayed, err: $2("udm-errs") && $2("udm-errs").textContent }));
+      for (const res of [{ ok: false, error: "BUSY" }, { ok: true }]) {
+        $2("udm-errs").textContent = ""; fill(); done = pend(); $2("udm-save").click(); await tick(2);
+        box.querySelector(".modal-close").click();
+        K2.udAddOpen(addBtn); opts()[3].click(); const K1 = UD2.m.K, saveB = $2("udm-save"), gate0 = saveB.getAttribute("aria-disabled"), txt0 = saveB.textContent;
+        done(res); await tick();
+        ok("儲存中按 ✕ 再重開金鑰那一步,舊的儲存回來(" + (res.ok ? "成功" : "失敗") + "):不關新框、不寫錯誤槽、主鈕不動",
+          !scrim.hidden && UD2.m && UD2.m.K === K1 && $2("udm-errs").textContent === "" && saveB.getAttribute("aria-disabled") === gate0 && saveB.textContent === txt0,
+          JSON.stringify({ open: !scrim.hidden, same: UD2.m && UD2.m.K === K1, err: $2("udm-errs").textContent, gate: saveB.getAttribute("aria-disabled"), txt: saveB.textContent }));
+      }
+      box.querySelector(".modal-close").click(); S2.save.length = 0; S2.ev.length = 0;
+    }
     // 刪除後焦點:區裡第一個 [data-k] → 頁首〔新增資料〕→ 頁首標題
     S2.list = { ok: true, sources: [{ name: "AAA", fields: ["KEY"], usedBy: [] }, { name: "FMX", fields: ["KEY"], usedBy: [] }], missing: [] }; K2.SRC.items = S2.list.sources; K2.srcPaint();
     S2.list = { ok: true, sources: [{ name: "AAA", fields: ["KEY"], usedBy: [] }], missing: [] };

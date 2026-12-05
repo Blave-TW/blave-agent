@@ -276,10 +276,11 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     const box = { querySelectorAll: (q) => (q === ".src-value" ? inputs : []), querySelector: (q) => (q === "#udm-errs" ? errP : null) };
     const btn = { attrs: {}, getAttribute(k) { return this.attrs[k] || null; }, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, textContent: "", isConnected: true };
     const ctx = { $: () => null, t: (k, v) => k + (v && v.field ? ":" + v.field : ""), LANG: "zh", document: { createElement: () => ({ set textContent(v) { this._t = v; }, get textContent() { return this._t || ""; } }) },
-      srSay: () => {}, trackEvent: (e, p) => ev.push(e + ":" + p.from), UD: { opener: null }, udModalClose: () => { closed++; },
+      srSay: () => {}, trackEvent: (e, p) => ev.push(e + ":" + p.from), UD: { opener: null, m: { kind: "sc", K: null } }, udModalClose: () => { closed++; },
       window: { blave: { dataSrcSaveMany: async (x) => { many.push(JSON.parse(JSON.stringify(x))); return okSave ? { ok: true } : { ok: false, error: "BUSY" }; }, dataSrcSave: async () => { throw new Error("單把不該走這裡"); } } } };
     const { keyBoxSave } = new Function(...Object.keys(ctx), DS + "\nreturn { keyBoxSave };")(...Object.values(ctx));
     const K = { mode: "fill", from: "script", groups: [{ src: "ALPACA", fields: ["SECRET"] }, { src: "FINMIND", fields: ["KEY"] }], hosts: [], saveKey: "src.saveTry", box, onSaved: () => retried.push(1) };
+    ctx.UD.m.K = K;   // 設定卡那一步把框的狀態掛在 UD.m.K(userdata.js scSetupPaint),keyBoxSave 回來時靠它認出還是同一個框
     await keyBoxSave(K, btn);
     if (okSave) {
       ok("加金鑰框(腳本):兩個來源同一次存(saveMany,主行程在拿鎖的同一步合併;稽核 P3-g),只帶這次要加的欄位;值去掉頭尾空白",
@@ -287,6 +288,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
       ok("加金鑰框(腳本):存好才記 ud_key_saved(from=script)、畫面上的值清掉、不關框、交給再試跑", ev.join() === "ud_key_saved:script" && inputs.every((x) => x.value === "") && closed === 0 && retried.length === 1 && K.busy === false);
     } else ok("加金鑰框(腳本):存失敗(金鑰檔正被寫入)→ 不記、不試跑、錯誤句講原因,鈕回到「儲存並試跑」可再按", ev.length === 0 && retried.length === 0 && errP.textContent === "src.errBusy" && btn.textContent === "src.saveTry" && K.busy === false);
   }
+  ok("設定卡的加金鑰框掛在 UD.m.K(keyBoxSave 回來比對 UD.m.K === K 才接手;上面兩條照這個接線)", /if \(!m\.K\) m\.K = keyBoxInit\(/.test(R) && /keyBoxPaint\(box, m\.K\);/.test(R) && /if \(!\(UD\.m && UD\.m\.K === K\)\)/.test(DS));
   { const tries = [], UD = { m: { kind: "sc", cd: "cd_aaaaaaaaaaaa", step: "needkey", choice: { kind: "daily" }, K: {} } };
     const retry = new Function("UD", "window", "scSetupPaint", "scErrKey", "scCronKind", "return " + cut("scKeyRetry") + ";")(UD, { blave: { scTry: async (cd) => { tries.push(cd); return { ok: true, show: { schedule: { cron: "0 15 * * *" } }, result: { status: "ok" }, need: [], keyOnly: false }; } } }, () => {}, (c) => c, () => null);
     await retry(UD.m);

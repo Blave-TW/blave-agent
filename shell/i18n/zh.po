@@ -4072,6 +4072,10 @@ msgstr "{field} 不能用在這個名稱上，換一個，例如 TOKEN。"
 msgid "src.errBusy"
 msgstr "金鑰檔正在被寫入，沒有儲存。等幾秒再試。"
 
+# 金鑰區讀不到清單(.env 讀檔失敗、IPC 丟例外;稽核 key-in-add-data P3-2):區照出,帶這一行
+msgid "src.errLoad"
+msgstr "讀不到金鑰檔，清單可能不完整。"
+
 msgid "ho.up.btn"
 msgstr "送上雲端…"
 
