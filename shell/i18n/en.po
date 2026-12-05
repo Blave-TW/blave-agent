@@ -3952,7 +3952,7 @@ msgstr "This key lacks spot permission; Binance will reject spot strategies’ o
 msgid "cx.ip.copyThis"
 msgstr "Copy this IP"
 
-# ---- 金鑰(自帶資料來源;0.1.71 起在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
+# ---- 金鑰(自帶資料來源;在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
 
 msgid "src.title"
 msgstr "Data sources"
@@ -13684,7 +13684,7 @@ msgstr "Needs the {src} key."
 msgid "sc.card.needKeys"
 msgstr "Needs the {a} and {b} keys."
 
-# 資料頁金鑰區(0.1.71 從 設定 › 資料來源 搬進資料頁;設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
+# 資料頁金鑰區(設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
 # 區標題(資料表正下方)
 msgid "ud.keys"
 msgstr "Keys"

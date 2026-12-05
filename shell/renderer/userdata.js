@@ -139,7 +139,7 @@ function udPaint() {
   });
   tbl.appendChild(tb);
   const wrap = udEl("div", "ud-wrap"); wrap.appendChild(tbl); body.appendChild(wrap);
-  if (typeof srcSection === "function") body.appendChild(srcSection());   // 金鑰區(0.1.71;資料表正下方)
+  if (typeof srcSection === "function") body.appendChild(srcSection());   // 金鑰區(資料表正下方)
   root.append(head, body);
   udGateSeen(gateState);
 }

@@ -104,7 +104,7 @@ function cleanRuns(text) {
   return out;
 }
 const HOST_RE = /\b((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})\b/;
-/* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、只因缺金鑰失敗一次(nokey;0.1.71)、
+/* 清單狀態與詳情頁那一句(spec §10.2,先中先停):changed／gate 一次、blocked 一次、只因缺金鑰失敗一次(nokey)、
    failed／timeout 連續 3 次、empty 一次 → 失敗;過期 → stale;暫停 → paused;其他 → ok。stale 由呼叫端照 meta.freq 算好交進來。
    has(名稱) = 這台電腦現在有沒有那把(.env 的變數名);缺的那把已經補上就不再講缺金鑰,照其他規則判 */
 function scState(runs, enabled, stale, has) {
@@ -132,7 +132,7 @@ function cleanJob(doc) {
   return { enabled: doc.enabled, cron: s.cron, tw: s.tw_days === true, human: typeof s.human === "string" ? s.human.slice(0, HUMAN_MAX) : "",
     what: typeof doc.what === "string" ? doc.what.slice(0, 200) : "", domains: doms, keys };
 }
-// DATA_<來源>_<欄位> → { src, field }(設定 › 資料來源上顯示的名字是來源);形狀不對回 null
+// DATA_<來源>_<欄位> → { src, field }(資料頁金鑰區顯示的名字是來源);形狀不對回 null
 const KEY_SHAPE = /^DATA_([A-Z0-9]{1,24})_([A-Z][A-Z0-9_]{0,31})$/;
 function keyParts(k) { const m = typeof k === "string" ? KEY_SHAPE.exec(k) : null; return m ? { src: m[1], field: m[2] } : null; }
 function keySrc(k) { const p = keyParts(k); return p ? p.src : null; }

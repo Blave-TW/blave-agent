@@ -4894,7 +4894,7 @@ app.whenReady().then(() => {
   handle("browser-clear", () => (anyTurn() ? false : browser().clearData()), false);
   // 送進 TradingView(browser/pine.js):外殼自己貼,不開 agent 回合。renderer 只給 ref。流程停在交接:貼完之後沒有任何一支 IPC 會再讀那一頁
   handle("pine-install", (_e, ref) => { const job = pineJob(ref && typeof ref === "object" ? ref : null); return job ? browser().pineInstall(job) : { state: "fail", why: "no_file" }; }, { state: "fail" });
-  /* 自帶資料來源(datasrc.js;0.1.71 起在資料頁金鑰區與加金鑰框,總開關關著時退回 設定 › 資料來源)。金鑰的值只從 renderer 的框經過 datasrc-save／datasrc-save-many 一次,寫進 workspace 的 .env(拿 .env.lock);
+  /* 自帶資料來源(datasrc.js;在資料頁金鑰區與加金鑰框,總開關關著時退回 設定 › 資料來源)。金鑰的值只從 renderer 的框經過 datasrc-save／datasrc-save-many 一次,寫進 workspace 的 .env(拿 .env.lock);
      之後任何一支都不把值交回去——list 只有名稱與欄位名。五支都走 handle()(只收自家頁面,拒絕時回各自的形狀);參數在 datasrc.js 裡驗(名稱白名單、值不含換行與引號)。
      不 log、不進 argv / 環境、不寫 userData。這些名字都在 DATA_ 命名空間,機器端不把它們當交易所:永遠不會拿去下單。 */
   dataSrc = require("./datasrc").createDataSrc({

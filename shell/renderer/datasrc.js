@@ -1,4 +1,4 @@
-/* 金鑰(自帶資料來源,BYO Data):資料頁底下一區＋加金鑰框(0.1.71;設計 .claude/output/designer/data-keys-in-data-page-2026-12-04,
+/* 金鑰(自帶資料來源,BYO Data):資料頁底下一區＋加金鑰框(設計 .claude/output/designer/data-keys-in-data-page-2026-12-04,
    字照 spec §6)。主行程那一半在 shell/datasrc.js。總開關(USER_DATA_ON)關著、資料頁不存在時,同一區畫在 設定 › 資料來源。
    - 清單只有名稱與欄位名:主行程從不把金鑰的值交回來,這裡也沒有地方顯示它。介面上看不到 DATA_X_Y。
    - 值只活在框的輸入框裡:按儲存時讀一次、經 IPC 送出,存好或框關掉就清掉,不進任何狀態、不印、不進 log。

@@ -1,4 +1,4 @@
-// Blave 電腦版 — 自帶資料來源(BYO Data)的金鑰(主行程用)。資料頁金鑰區與加金鑰框的後半(0.1.71 從 設定 › 資料來源 搬過來)。
+// Blave 電腦版 — 自帶資料來源(BYO Data)的金鑰(主行程用)。資料頁金鑰區與加金鑰框的後半。
 // 設計:blave-canon output/designer/mockup-desktop-telemetry-and-datasrc-2026-09.html 的 B;字串 src.*。
 //
 // 為什麼長這樣:

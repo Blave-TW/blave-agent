@@ -3977,7 +3977,7 @@ msgstr "這把金鑰沒開現貨權限，現貨策略的單會被 Binance 拒絕
 msgid "cx.ip.copyThis"
 msgstr "複製這個 IP"
 
-# ---- 金鑰(自帶資料來源;0.1.71 起在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
+# ---- 金鑰(自帶資料來源;在資料頁,總開關關著時退回 設定 › 資料來源;renderer/datasrc.js) ----
 
 msgid "src.title"
 msgstr "資料來源"
@@ -13768,7 +13768,7 @@ msgstr "還缺 {src} 金鑰。"
 msgid "sc.card.needKeys"
 msgstr "還缺 {a}、{b} 金鑰。"
 
-# 資料頁金鑰區(0.1.71 從 設定 › 資料來源 搬進資料頁;設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
+# 資料頁金鑰區(設計 data-keys-in-data-page-2026-12-04 §2、§6;renderer/datasrc.js)
 # 區標題(資料表正下方)
 msgid "ud.keys"
 msgstr "金鑰"

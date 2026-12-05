@@ -761,7 +761,7 @@ function setCat(cat) {
   // 開到這一類就拿最新的狀態;沒登入的人要的是公開數字
   if (cat !== "model" && typeof akClear === "function") akClear();   // API 金鑰子頁:離開這一類就把沒存的金鑰從輸入框清掉
   if (cat === "model") mdlPaint();
-  if (cat === "src") srcLoad();   // 資料來源:只在總開關關著(資料頁不存在)時出現,畫的是資料頁那一區金鑰(renderer/datasrc.js);0.1.71 起不再送 settings_datasrc
+  if (cat === "src") srcLoad();   // 資料來源:只在總開關關著(資料頁不存在)時出現,畫的是資料頁那一區金鑰(renderer/datasrc.js);不送 settings_datasrc(停送,見 telemetry.js)
   if (cat === "rules") rulesOpen(); else rulesClear();   // Agent 規則(renderer/rules.js):離開這一類就丟掉沒存的編輯
   if (cat === "display") aboutIdLoad();
   if (cat === "display" && typeof upDotSeen === "function") upDotSeen();   // 左下「雲端主機有新版」的點:真的畫出一般才算看過
@@ -2840,7 +2840,7 @@ function rpRobOpts() {
   return { t, live: (s) => csTurnLive(s.sid, s.turn), scope: rpBag() === RPC ? "cloud" : "local", onScan: rpRobAsk, buildMeta: R.buildMeta, resync: rpRobSync, refocus: rpRobRefocus };
 }
 /* 〔加金鑰〕:就地開加金鑰框(renderer/datasrc.js),缺幾把就幾格、一次存完;存好那一格消失(rpSrcChanged),焦點回策略頁標題。
-   names 不給 = 策略頁那一格缺的;送上雲端那一行帶它自己的(renderer/handoff.js)。missing_key_go 0.1.71 起 = 開框 */
+   names 不給 = 策略頁那一格缺的;送上雲端那一行帶它自己的(renderer/handoff.js)。missing_key_go = 開框 */
 function rpGoDataSrc(opener, names, from) {
   trackFeature("missing_key_go");
   const miss = names || (RP.data && Array.isArray(RP.data.missingSources) ? RP.data.missingSources : []);
