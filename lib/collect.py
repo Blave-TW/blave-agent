@@ -1279,13 +1279,13 @@ def cycle(raw, domains, fields, policy, today=None, started=None):
         return res
     b = run_child("parse", raw, {"responses": responses}, limit=min(CHILD_S, int(left) - CHILD_GRACE_S))
     res["stderr"] = (res["stderr"] + b["stderr"])[-LOG_CAP:]
-    if b["status"] != "ok":
-        res.update(status=b["status"], err=_clean(mask(b["err"], forms), ERR_CAP))
+    if b["status"] != "ok":   # parse() broke: that, not the missing key, is what needs fixing
+        res.update(status=b["status"], err=_clean(mask(b["err"], forms), ERR_CAP), key_only=False)
         return res
     try:
         rows, dropped = _valid_rows(b["out"], fields, today)
     except Failed as e:
-        res["err"] = _clean(str(e), ERR_CAP)
+        res.update(err=_clean(str(e), ERR_CAP), key_only=False)
         return res
     n_out = len(b["out"])
     if n_out:

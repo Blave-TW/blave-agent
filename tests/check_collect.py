@@ -673,6 +673,11 @@ r = run_cycle(reqs_script("[{'url': 'https://api.example.com/q', 'params': {'k':
 check(r["status"] == "ok" and r["missing"] == ["DATA_NOPE_KEY"] and r["key_only"] is False,
       "只差金鑰: the other request fetched and parse() returned rows → ok (the setup card shows the missing key), not key_only")
 reset_net()
+r = run_cycle(reqs_script("[{'url': 'https://api.example.com/q', 'params': {'k': '{{DATA_NOPE_KEY}}'}}, {'url': 'https://www.taifex.com.tw/ok'}]",
+                          parse_body="    raise ValueError('boom')\n"), policy=None)
+check(r["status"] != "ok" and r["missing"] == ["DATA_NOPE_KEY"] and r["key_only"] is False,
+      "只差金鑰: the other request fetched but parse() crashed → not key_only (the card offers 〔看錯誤〕, not 〔加金鑰〕)")
+reset_net()
 NET["pages"][("api.example.com", "/q")] = (302, {"location": "https://www.taifex.com.tw/r?k=topsecretvalue987&z=1"}, b"")
 r = run_cycle(reqs_script("[{'method': 'POST', 'url': 'https://api.example.com/q', 'form': {'k': '{{DATA_FOO_KEY}}', 'a': 'b'}, "
                           "'headers': {'Authorization': 'Bearer {{DATA_FOO_KEY}}', 'X-Ok': '1'}}]"),
@@ -908,6 +913,22 @@ env_file("DATA_FOO_KEY=topsecretvalue987\nDATA_NEWSRC_KEY=newsrcvalue-0001\n")
 reck2 = run_now(sidk)
 lastk2 = json.loads((WS / "userdata" / sidk / "runs.jsonl").read_text().splitlines()[-1])
 check(reck2["status"] == "ok" and "missing_keys" not in lastk2, "0.1.71: once the key is back the run is ok and records no missing_keys")
+ONE = b'return [{"method": "GET", "url": BASE, "params": {"d": today.isoformat()}}]'
+check(GOOD.count(ONE) == 1, "test setup: GOOD has the one-request line to widen")
+ckt = C.new_draft()["draft"]
+(WS / "tmp" / "collect" / ckt / "collect.py").write_bytes(GOOD.replace(ONE, b'return [{"method": "GET", "url": BASE, "params": {"d": today.isoformat(), "k": "{{DATA_NEWSRC_KEY}}"}}, '
+                                                                          b'{"method": "GET", "url": "https://www.taifex.com.tw/other"}]'))
+NET["pages"][("www.taifex.com.tw", "/other")] = (200, {"content-type": "text/csv"}, b"2026/12/04,-150\n")
+C.draft(ckt, **DARGS)
+tkt = C.try_draft(ckt)
+sidt = C.enable(ckt, tkt["script_sha256"], tkt["draft_sha256"], keys_json=json.dumps(tkt["keys"]))["id"]
+env_file("DATA_FOO_KEY=topsecretvalue987\n")
+NET["pages"][("www.taifex.com.tw", "/other")] = (500, {}, b"down")
+rect = run_now(sidt)
+lastt = json.loads((WS / "userdata" / sidt / "runs.jsonl").read_text().splitlines()[-1])
+check(tkt["status"] == "ok" and rect["status"] == "failed" and "missing_keys" not in lastt,
+      f"0.1.71: a key is missing but another request also failed (HTTP 500) → not 缺金鑰, runs.jsonl has no missing_keys ({lastt})")
+shutil.rmtree(WS / "userdata" / sidt)
 env_file("DATA_FOO_KEY=topsecretvalue987\n")
 shutil.rmtree(WS / "userdata" / sidk)
 
