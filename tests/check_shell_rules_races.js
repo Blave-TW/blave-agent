@@ -177,6 +177,19 @@ function machine({ rules = ["A", "B"], lang = { lang: "", custom: "" }, langRead
       { local, cloud: cloud.length, back });
   }
 
+  // ---- 空狀態的說明句有樣式:畫面用到的 class 在 index.html 載入的樣式表裡找得到(稽核 P2-1:刪 datasrc.css 時一起刪掉過)----
+  {
+    const m = machine({ rules: [] }); m.ctx.rulesOpen(); await m.release();
+    const box = find(m.ctx.$("set-rules"), (n) => /\brules-empty\b/.test(n.className || ""));
+    const R = path.join(ROOT, "shell", "renderer"), html = fs.readFileSync(path.join(R, "index.html"), "utf8");
+    const css = [...html.matchAll(/<link rel="stylesheet" href="([^"]+\.css)">/g)].map((x) => fs.readFileSync(path.join(R, x[1]), "utf8")).join("\n").replace(/\/\*[\s\S]*?\*\//g, "");
+    const decl = (sel) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((x) => x[1].split(",").some((s) => s.trim() === sel)).map((x) => x[2]).join(";").replace(/\s+/g, " ");
+    const cls = box ? String(box.className).split(/\s+/).filter(Boolean) : [];
+    const own = cls.map((c) => decl("." + c)).join(";"), para = cls.map((c) => decl("." + c + " p")).join(";");
+    t("設定 › Agent 規則空狀態:框 52ch 寬、說明句 13px／行高 1.7／--ink-2,樣式表都有載入", !!box && find(box, (n) => n.tag === "p") !== null
+      && /max-width: 52ch/.test(own) && /font-size: 13px/.test(para) && /line-height: 1\.7/.test(para) && /color: var\(--ink-2\)/.test(para), { cls, own, para });
+  }
+
   console.log(red ? `\n${red} FAILED` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

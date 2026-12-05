@@ -1,5 +1,5 @@
 /* 設定 › Agent 規則(renderer/rules.js;spec-desktop-agent-rules-0.1.9 §2 / §3,只做本機)。
-   沿用既有的 .set-row / .set-gl / .set-selw / .set-sel / .f-area / .f-input.txt / .plan-err / .cn-hint / .src-empty / .btn-* / .spin16 / .tip;
+   沿用既有的 .set-row / .set-gl / .set-selw / .set-sel / .f-area / .f-input.txt / .plan-err / .cn-hint / .btn-* / .spin16 / .tip;
    這裡只有這一頁自己的排列。值全部走 tokens.css。 */
 .rules-sk .sk { width: 60%; }
 .rules-sk .sk.s { width: 40%; }
@@ -70,7 +70,8 @@
 
 .rules-limit { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
 .rules-limit.over { color: var(--color-redText); }
-.rules-empty { margin-top: var(--space-8); }
+.rules-empty { max-width: 52ch; margin-top: var(--space-8); }
+.rules-empty p { margin: 0 0 var(--space-12); font-size: 13px; line-height: 1.7; color: var(--ink-2); }
 
 @media (prefers-reduced-motion: reduce) { .rules-item, .rules-del { transition: none; } }
 

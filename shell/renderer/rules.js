@@ -246,7 +246,7 @@ function rulesPaintList(grp) {
   grp.append(top);
   if (RS.note === "rules") grp.append(rsEl("p", "cn-hint up rules-note", t("rules.agentChanged")));
   if (empty) {
-    const e = rsEl("div", "src-empty rules-empty");
+    const e = rsEl("div", "rules-empty");
     e.append(rsEl("p", null, t("rules.emptyLead")), rsBtn("btn-out", t("rules.add"), rulesAddRow));
     grp.append(e); return;
   }
