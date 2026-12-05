@@ -21,6 +21,9 @@
 .src-box .f-input { height: 36px; padding-right: var(--space-8); }
 .src-keys .src-kv + .src-kv { margin-top: var(--space-8); }
 .src-f2 { display: grid; grid-template-columns: 120px 1fr 28px; gap: var(--space-8); align-items: center; }
+.src-fname-t { font-size: 13px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }   /* 已儲存的欄名:字,不是輸入框 */
+.src-grp { display: flex; flex-direction: column; gap: var(--space-8); }
+.src-grp + .src-grp { margin-top: var(--space-4); }   /* 框的 gap 12 ＋ 4 = 不同來源之間 16 */
 .src-val { position: relative; display: flex; align-items: center; gap: var(--space-12); min-width: 0; height: 36px; }
 .src-val .f-input { padding-right: 56px; }
 .src-val .src-tog { position: absolute; right: var(--space-8); font-size: 12px; }

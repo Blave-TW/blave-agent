@@ -35,6 +35,8 @@ ok("選單:「報告」下面一列「資料」,列尾灰字只在有過期時�
   const n1 = C.UD.staleN; C.udCountSet([sc("paused"), sc("ok"), {}]);
   ok("選單列尾數過期或失敗(兩種都中算一筆;暫停、正常不算);udLoad 與 udCount 都把整份清單交給 udCountSet",
     n1 === 4 && C.UD.staleN === 0 && (src.match(/udCountSet\(r\.sets\)/g) || []).length === 2); }
+{ const i = app.indexOf("function applyLangChoice("), body = app.slice(i, app.indexOf("\n}\n", i));
+  ok("換語言:資料頁開著就照新語言重畫(清單與詳情;視覺稽核 0171 P8)", /if \(typeof udPaint === "function" && UD\.open && !\$\("ud"\)\.hidden\) udPaint\(\);/.test(body)); }
 ok("雲端視角按「資料」先切回這台電腦;切不了不動;按了記 side_menu_data", /ENV\.cur === "cloud"\)\) && !envSwitchGuarded\("local"\)\) return;/.test(src) && /if \(await udOpen\(null\)\) trackFeature\("side_menu_data"\);/.test(src));
 ok("中欄互斥:envShowMain 兩個分支都在策略庫、報告之前問 udShowMain(那兩支測試釘住的行不動);rptLeave／rptOpen 收資料頁;udOpen 收自動下單、策略庫、報告、策略",
   (trade.match(/if \(typeof udShowMain === "function"\) udShowMain\(\);/g) || []).length === 2 && trade.indexOf("udShowMain();") < trade.indexOf("libShowMain(gate);") && trade.lastIndexOf("udShowMain();") < trade.indexOf("libShowMain(false);") && /if \(typeof udLeave === "function"\) udLeave\(\);/.test(reports.slice(reports.indexOf("function rptLeave"), reports.indexOf("function rptLeave") + 300))

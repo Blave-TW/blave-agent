@@ -874,6 +874,7 @@ function applyLangChoice(v) {
   stratRefresh(false).then(() => { if (RP.name) stratSelect(RP.name, true); });
   trRepaint();   // 自動下單頁、狀態帶、設定 › 連線(trade.js)
   if (typeof rpPaintLogic === "function" && !$("rp").hidden) rpPaintLogic();   // 策略庫那支的策略邏輯照新語言重抓(雲端視角不走 stratSelect)
+  if (typeof udPaint === "function" && UD.open && !$("ud").hidden) udPaint();   // 資料頁、腳本詳情的字是畫的時候寫的(視覺稽核 0171 P8)
 }
 // radiogroup 的鍵盤慣例:左右鍵換格並套用(只有兩格,不繞圈也夠)
 $("cn-lang").addEventListener("keydown", (e) => {

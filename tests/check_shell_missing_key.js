@@ -201,6 +201,9 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   ok("fill(多把):saveMany 一次存兩把(全部成功或全部不寫),from=strat", JSON.stringify(calls.many) === JSON.stringify([[{ name: "POLYGON", merge: true, fields: [{ name: "KEY", value: "k-0000" }] }, { name: "FRED", merge: true, fields: [{ name: "KEY", value: "k-0001" }] }]]) && calls.ev.pop() === "ud_key_saved:strat");
   api.keyBoxOpen({ mode: "fill", from: "script", groups: [{ src: "ALPACA", fields: ["KEY", "SECRET"] }], hosts: ["api.alpaca.markets"] }, null);
   ok("fill(一個來源兩欄):標籤用程式裡的欄名;有 host 時下面那句換「只會送到 {host}。」", udm.querySelectorAll(".fld-l").map((x) => x.textContent).join() === "KEY,SECRET" && $("src-hint").textContent === "只會送到 api.alpaca.markets。");
+  api.keyBoxOpen({ mode: "fill", from: "strat", groups: [{ src: "ALPACA", fields: ["KEY", "SECRET"] }, { src: "POLYGON", fields: ["KEY"] }] }, null);
+  ok("fill(多來源):同一個來源的欄包成一組 .src-grp(組內 8、組間 16;視覺稽核 0171 P2)", udm.querySelectorAll(".src-grp").map((g) => g.querySelectorAll(".src-value").length).join() === "2,1"
+    && /\.src-grp \{ display: flex; flex-direction: column; gap: var\(--space-8\); \}/.test(fs.readFileSync(path.join(R, "datasrc.css"), "utf8")) && /\.src-grp \+ \.src-grp \{ margin-top: var\(--space-4\); \}/.test(fs.readFileSync(path.join(R, "datasrc.css"), "utf8")));
   // new:名稱＋一格金鑰;〔加一欄〕之後欄名才露出來
   SRC.items = [{ name: "FRED", fields: ["KEY"], usedBy: [] }];   // 上面幾次存檔後重讀了清單(假的 list 回空的)
   UD.opener = null; api.srcKeyNew();
@@ -233,6 +236,17 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
   vals()[0].value = "fred-new-0001"; vals()[0].dispatchEvent({ type: "input" }); calls.save.length = 0;
   await new Promise((r) => { saveBtn().click(); setImmediate(r); }); await new Promise((r) => setImmediate(r));
   ok("edit:按〔取代〕才有輸入框;存的是修改(isNew false),from=edit", JSON.stringify(calls.save) === JSON.stringify([{ name: "FRED", isNew: false, fields: [{ name: "KEY", value: "fred-new-0001" }], drop: [] }]) && calls.ev.pop() === "ud_key_saved:edit");
+  { // edit 兩欄:已儲存的欄名畫成字(不是唯讀輸入框;視覺稽核 0171 P1);新加的那欄才是輸入框,跟已儲存的撞名一樣擋
+    SRC.items = [{ name: "ALPACA", fields: ["KEY", "SECRET"], usedBy: [] }]; sec = api.srcSection(); sec.querySelectorAll(".src-row")[0].querySelectorAll(".btn-quiet")[0].click();
+    const txt = udm.querySelectorAll(".src-fname-t").map((x) => x.textContent).join();
+    const before = udm.querySelectorAll(".src-fname").length;
+    udm.querySelectorAll(".src-more .btn-quiet")[0].click();
+    const nf = udm.querySelectorAll(".src-fname");
+    nf[0].value = "secret"; nf[0].dispatchEvent({ type: "input" });
+    const dup = $("udm-errs").textContent;
+    nf[0].value = "token"; nf[0].dispatchEvent({ type: "input" });
+    ok("edit 兩欄:已儲存的 KEY、SECRET 是字、沒有輸入框;〔加一欄〕的新欄是輸入框;新欄撞到已儲存的 SECRET → 欄名錯誤進訊息槽,改好收掉",
+      txt === "KEY,SECRET" && before === 0 && nf.length === 1 && dup !== "" && $("udm-errs").textContent === "", { txt, before, n: nf.length, dup }); }
   { // 設定 › 資料來源那一頁(#set-src):總開關開著不畫(免得兩個 src-sec-t);關著才畫;關→開時把畫過的那份拿掉
     udOnV = true; api.srcPaint(); const onEmpty = !setSrc.querySelector(".src-sec");
     udOnV = false; api.srcPaint(); const offDrawn = !!setSrc.querySelector(".src-sec") && setSrc.querySelector("#src-sec-t") !== null;

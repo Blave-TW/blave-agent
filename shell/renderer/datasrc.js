@@ -135,12 +135,16 @@ function keyBoxPaint(box, K) {
   const body = srcMk("div", "modal-body ud-mbody src-box");
   if (K.mode === "fill") {
     const many = K.groups.length > 1;
-    K.groups.forEach((g) => g.fields.forEach((f) => {
-      // 標籤:只缺一把＝「金鑰」;多個來源＝來源名;一個來源要兩欄以上＝程式裡的欄名(唯一露出欄名的地方)
-      const label = g.fields.length > 1 ? (many ? g.src + " " + f : f) : many ? g.src : t("src.keyL");
-      const l = srcMk("label", "fld"); l.append(srcMk("span", "fld-l" + (label === t("src.keyL") ? "" : " mono"), label), srcValue(K, { src: g.src, name: f }));
-      body.appendChild(l);
-    }));
+    K.groups.forEach((g) => {
+      const grp = srcMk("div", "src-grp");   // 同一個來源的欄一組:組內 8、組間 16(視覺稽核 0171 P2)
+      g.fields.forEach((f) => {
+        // 標籤:只缺一把＝「金鑰」;多個來源＝來源名;一個來源要兩欄以上＝程式裡的欄名(唯一露出欄名的地方)
+        const label = g.fields.length > 1 ? (many ? g.src + " " + f : f) : many ? g.src : t("src.keyL");
+        const l = srcMk("label", "fld"); l.append(srcMk("span", "fld-l" + (label === t("src.keyL") ? "" : " mono"), label), srcValue(K, { src: g.src, name: f }));
+        grp.appendChild(l);
+      });
+      body.appendChild(grp);
+    });
   } else {
     if (K.mode === "new") {
       const l = srcMk("label", "fld"), name = srcMk("input", "f-input mono"); name.id = "src-name"; name.type = "text"; name.maxLength = SRC_NAME_MAX;
@@ -183,12 +187,16 @@ function srcValue(K, r) {
   wrap.classList.add("src-kv");
   return wrap;
 }
-// 〔加一欄〕之後的一列:欄名｜值｜✕(欄名只當 aria-label;已儲存的欄名鎖住;只有一欄時不出 ✕)
+// 〔加一欄〕之後的一列:欄名｜值｜✕(欄名只當 aria-label;只有一欄時不出 ✕)。已儲存的欄名改不了,畫成字不畫唯讀輸入框(視覺稽核 0171 P1)
 function srcFieldRow(K, r, i) {
   const row = srcMk("div", "src-f2 src-kv");
-  const fname = srcMk("input", "f-input mono src-fname"); fname.type = "text"; fname.maxLength = SRC_FIELD_MAX; fname.autocomplete = "off"; fname.spellcheck = false;
-  fname.value = r.name; fname.readOnly = !!r.stored; fname.placeholder = t("src.fieldPh"); fname.setAttribute("aria-label", t("src.fieldName"));
-  fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; if (K.err && !K.err.gate) keyBoxErr(K, null); keyBoxGate(K); });
+  const fname = r.stored ? srcMk("span", "mono src-fname-t", r.name) : srcMk("input", "f-input mono src-fname");
+  if (r.stored) fname.title = r.name;
+  else {
+    fname.type = "text"; fname.maxLength = SRC_FIELD_MAX; fname.autocomplete = "off"; fname.spellcheck = false;
+    fname.value = r.name; fname.placeholder = t("src.fieldPh"); fname.setAttribute("aria-label", t("src.fieldName"));
+    fname.addEventListener("input", () => { const v = srcUpper(fname.value, /[^A-Z0-9_]/g, SRC_FIELD_MAX); if (v !== fname.value) fname.value = v; r.name = v; if (K.err && !K.err.gate) keyBoxErr(K, null); keyBoxGate(K); });
+  }
   const val = srcValue(K, r); val.classList.remove("src-kv");
   row.append(fname, val);
   if (K.rows.length > 1) { const rm = srcBtn("btn-quiet src-rm", "✕", () => srcKeep(K, () => { K.rows.splice(i, 1); })); rm.setAttribute("aria-label", t("src.rmField")); row.append(rm); }
@@ -221,7 +229,7 @@ function srcNameErr(v) {
 // 值都填了才可按(aria-disabled ＋ title 講缺什麼);名稱與欄名不合法也不給按
 function keyBoxGate(K) {
   const save = K.box && K.box.querySelector("#udm-save"); if (!save) return;
-  const vals = [...K.box.querySelectorAll(".src-value")], fn = [...K.box.querySelectorAll(".src-fname")].map((x) => x.value);
+  const vals = [...K.box.querySelectorAll(".src-value")], fn = K.wide ? K.rows.map((r) => r.name) : [];   // 欄名格只在〔加一欄〕之後出;已儲存的畫成字,名字一樣從 rows 拿
   const nameE = K.mode === "new" ? srcNameErr(K.nameV) : null;
   const fieldsOk = fn.every((f) => /^[A-Z][A-Z0-9_]{0,31}$/.test(f)) && new Set(fn).size === fn.length;
   // 名稱撞名／DATA 開頭、欄名打錯或重複:原因寫進訊息槽(只看 title 看不到);還沒打字的空格子本身看得出來,不寫
