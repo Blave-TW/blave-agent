@@ -303,8 +303,8 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     const o = opts();
     ok("新增資料框四格,順序:即時行情、收集腳本、手動更新、金鑰;焦點落在第一格", o.map((b) => b.dataset.src).join() === "rt,script,manual,key"
       && o.map((b) => b.querySelector(".n").textContent).join() === "即時行情,收集腳本,手動更新,金鑰" && doc2.activeElement === o[0], o.map((b) => b.dataset.src).join());
-    ok("第四格描述:「存資料商的金鑰，給腳本和策略用。」(en: Store a data provider's key for scripts and strategies.)",
-      o[3].querySelector(".m").textContent === "存資料商的金鑰，給腳本和策略用。" && EN["ud.src.key"] === "Key" && EN["ud.src.keyD"] === "Store a data provider's key for scripts and strategies.");
+    ok("第四格描述:「存資料商的金鑰，給腳本和策略用。」(en: Store a data provider’s key for scripts and strategies.)",
+      o[3].querySelector(".m").textContent === "存資料商的金鑰，給腳本和策略用。" && EN["ud.src.key"] === "Key" && EN["ud.src.keyD"] === "Store a data provider’s key for scripts and strategies.");
     o[3].click();
     ok("按〔金鑰〕:同一個框原地換頁(不再開一次框、UD.opener 仍是頁首〔新增資料〕)、標題「新增金鑰」、有返回鈕、焦點在名稱欄、from=page",
       title2() === "新增金鑰" && S2.shown === 1 && UD2.opener === addBtn && !!box.querySelector(".ud-back") && doc2.activeElement === $2("src-name") && UD2.m && UD2.m.kind === "key" && UD2.m.K.from === "page" && UD2.m.K.mode === "new",

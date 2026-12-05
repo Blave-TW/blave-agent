@@ -13328,7 +13328,7 @@ msgid "ud.src.key"
 msgstr "Key"
 
 msgid "ud.src.keyD"
-msgstr "Store a data provider's key for scripts and strategies."
+msgstr "Store a data provider’s key for scripts and strategies."
 
 # 描述框的提示字(mockup sc)
 msgid "sc.desc.ph"

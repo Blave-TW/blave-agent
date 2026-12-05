@@ -4260,7 +4260,7 @@ const STRINGS = {
     "ud.src.rt": "Live Quotes",
     "ud.src.rtD": "Connect quote software on this computer for live trading.",
     "ud.src.key": "Key",
-    "ud.src.keyD": "Store a data provider's key for scripts and strategies.",
+    "ud.src.keyD": "Store a data provider’s key for scripts and strategies.",
     "sc.desc.ph": "E.g. foreign open interest from TAIFEX after each close. Or paste code.",
     "sc.give": "Send to Agent",
     "sc.msgWrite": "Write me a collection script: ",
