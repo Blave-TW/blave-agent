@@ -836,7 +836,8 @@ function mgBtSendingSync(G) {
 
 /* 部位大小(Wei 10-13 A 版):權重(怎麼分)是工具列的「方法」;這裡只管總量(放多大)。設定只改頁面上的金額,寫進主機一律走「套用金額」 */
 // 計算中或失敗時不拿主機上那份權重:表畫骨架或「—」(spec portfolio-optimize-lite §4)
-function mpsProp() { const G = mgBag(); return mgOptWaiting(G) || mgOptErrNow(G) ? null : mgProposal(); }
+// 手動重算在等更新績效(optWaiting)時還沒在算:照畫目前這一組的權重,不算計算中(設計審查 mg-opt-wait-row §2)
+function mpsProp() { const G = mgBag(); return (mgOptWaiting(G) && !G.optWaiting) || mgOptErrNow(G) ? null : mgProposal(); }
 function mpsMembers() { const p = mpsProp() || {}; return Array.isArray(p.members) ? p.members.map(String) : []; }
 function mpsWeight(n) { const w = ((mpsProp() || {}).weights || {})[n]; return typeof w === "number" && isFinite(w) && w > 0 ? w : 0; }
 // 投入資金與建議金額的幣別:成員只有一區時那一區的幣(台指期區 = TWD);兩區以上或幣別未定 = 顯示幣別
@@ -897,12 +898,13 @@ function mgPaint() {
   if (m) { if (!G.inited || G.alloc === null) mgInit(G); mgPrune(G); }
   if (mgBlocked()) G.err = null;
   if (G.optDoneAt && G.optTried === mgOptSig() && mgProposal()) G.optDoneAt = 0;   // 權重到了,等待結束
+  if (G.optWaiting && G.optTried !== mgOptSig()) mgOptDrop(S, G);   // 等更新績效時換了這一組:舊那一組不送,下面照新那一組自動重算
   mgOptForget(G);
   if (mgOptAuto(S)) return;   // 送出優化時已經重畫過
   mgFundCcyFreeze(S, G);
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
-  const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, G.btSending, !!G.btWaiting, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
+  const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
     mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
   if (S.sig.opt === sig && box.childElementCount) { mgDrawChart(); return; }
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
@@ -959,6 +961,14 @@ function mgToolbar(outdated) {
   if (mgMembers().length && G.alloc) end.appendChild(mgRerunLine(G));
   const help = poHelpGroup(document.createTextNode(""), "optimize", "po-help-opt"); help.classList.add("mg-help");
   end.appendChild(help); tb.appendChild(end);
+  // 手動重算在等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):工具列下一列講在等哪一支,後面「先用目前數字跑」
+  const W = G.wait.opt;
+  if (W && W.left.length) {
+    const line = trEl("div", "mg-wait"), n = W.left.length; line.id = "mg-opt-wait";   // 等待中〔套用金額〕的 aria-describedby
+    line.appendChild(trEl("span", "", t("mg.waitPrefixOpt") + (n === 1 ? t("mg.waitOne", { name: trDisplay(W.left[0]) }) : t("mg.waitMany", { name: trDisplay(W.left[0]), n, more: n - 1 }))));
+    const b = trEl("button", "btn-quiet", t("mg.runNow")); b.type = "button"; b.dataset.fk = "mg-run-now-opt"; b.addEventListener("click", () => mgRunNow("opt"));
+    line.appendChild(b); tb.appendChild(line);
+  }
   return tb;
 }
 /* 工具列右側常駐的〔重算權重〕(Wei 11-20,同網頁 mgBuildToolbar):照目前這一組手動送一次,權重簽名沒變也送;前面講這一組的權重上次哪時算的
@@ -1125,7 +1135,7 @@ function mgBuildPage(box, blocked) {
   bt.title = reason || t("mg.btTip");
   bt.addEventListener("click", mgRunBacktest);
   const head = box.appendChild(trSec(trEl("span", "label", t("mg.secBt")), bt)); head.classList.add("mg-bt-head");
-  // 跑回測前在等更新績效(Wei 10-14,同網頁):標題列下一行講在等哪一支,後面「先用目前數字跑」。優化不等(spec §8-1)
+  // 跑回測前在等更新績效(Wei 10-14,同網頁):標題列下一行講在等哪一支,後面「先用目前數字跑」。手動重算的那一行在工具列(mgToolbar)
   const W = G.wait.bt;
   if (W && W.left.length) {
     const line = trEl("div", "mg-wait"), n = W.left.length;
@@ -1143,7 +1153,7 @@ function mgWhySet(why, nodes, isErr) {
 // 部位大小那一列、預覽、表、套用鈕與鈕下那一句:填了就只重算這幾塊(同網頁 mgSzRecalc)
 function mgSzRecalc() {
   const G = mgBag(), E = G.sz; if (!E || !E.ap.isConnected) return;
-  const s = G.sizing, m = s.method, busy = mgOptWaiting(G), prop = mpsProp();
+  const s = G.sizing, m = s.method, busy = mgOptWaiting(G) && !G.optWaiting, prop = mpsProp();
   [...E.seg.children].forEach((b, i) => {
     const on = b.dataset.m === m; b.setAttribute("aria-checked", on ? "true" : "false"); b.tabIndex = on || (!m && i === 0) ? 0 : -1;
     if (prop && !mgSzMethodOk(b.dataset.m)) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
@@ -1163,6 +1173,7 @@ function mgSzRecalc() {
     });
   }
   E.ap.classList.toggle("is-busy", busy);   // 計算中:轉圈與字在鈕裡,鈕下那一句空著
+  E.ap.setAttribute("aria-describedby", G.optWaiting && G.wait.opt && G.wait.opt.left.length ? "mg-opt-wait" : "mg-apply-why");   // 等更新績效:原因由等待那一行講
   E.wrap.textContent = ""; mgWhySet(E.why, [], false);
   if (prop) {
     mgSuggestTable(E.wrap, E.ap, E.why);
@@ -1175,7 +1186,7 @@ function mgSzRecalc() {
       cells[key] = now;
       if (G.optFlash) now.forEach((text, i) => { if (was[i] !== text && text && text !== "—") { const f = trEl("span", "mg-flash"); while (td[i].firstChild) f.appendChild(td[i].firstChild); td[i].appendChild(f); } });
     });
-    G.optCells = cells; G.optFlash = false;
+    G.optCells = cells; if (!G.optWaiting) G.optFlash = false;   // 等更新績效時表照舊,閃留給算完那一次
   } else mgSzPlaceholder(busy);
   if (G.segWhy) mgWhySet(E.why, [trEl("span", "", t(G.segWhy))], false);
 }
@@ -1201,7 +1212,7 @@ function mgSzPlaceholder(busy) {
     mgWhySet(E.why, [trEl("span", "", err), retry], true);
     return;
   }
-  if (busy || mgBlocked()) return;   // 計算中鈕裡有字;機器落後由頁頂的警示條講
+  if (busy || G.optWaiting || mgBlocked()) return;   // 計算中鈕裡有字;等更新績效由等待那一行講;機器落後由頁頂的警示條講
   const block = names.length && G.alloc ? mgOptBlockReason() : null, sh = mgShort();
   if (block) { mgWhyFill(E.why, block, { link: "mg.why.tbMethod", go: "method" }, "mg-why-fix"); mgWhyHost(E.why).id = "mg-apply-why"; return; }   // 選的方法不在了、參數有空格:連到〔方法〕
   if (names.length && G.alloc && sh) { mgWhyFill(E.why, t("mg.shortOpt"), { link: "mg.why.tbMethod", go: "method" }, "mg-why-fix"); mgWhyHost(E.why).id = "mg-apply-why"; return; }   // 資料不足:警示條收掉後只剩這句,自己帶〔方法〕連結(同網頁)
@@ -1267,8 +1278,9 @@ function mgSuggestTable(wrap, ap, why) {
     wrap.appendChild(trEl("p", "pf-note", t("mg.lotsUnderFoot", { amt }))); }
   if (d.rows.some((r) => r.spec)) trTxfWant();
   // 套用:算不出來、算出來跟目前全等、儲存生命週期中、讀不到設定、兩邊策略不是同一組都停用
-  ap.disabled = d.eff === null || quoteMissing || !changed || !!TR.save && TR.save !== "failed" || trCfgUnread(trReport()) || trStored() === null || !mgSameAsAmounts() || !TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive));
-  const wk = ap.disabled ? mgApplyWhy(d, quoteMissing, changed) : null;
+  const G = mgBag();
+  ap.disabled = !!G.optWaiting || d.eff === null || quoteMissing || !changed || !!TR.save && TR.save !== "failed" || trCfgUnread(trReport()) || trStored() === null || !mgSameAsAmounts() || !TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive));
+  const wk = ap.disabled && !G.optWaiting ? mgApplyWhy(d, quoteMissing, changed) : null;   // 等更新績效:鈕下空著,原因在等待那一行
   if (why && wk) {
     const txt = wk === "mg.needTarget" ? t(wk, { t: t({ vol: "sz.t.vol", mdd: "sz.t.mdd", lev: "sz.lev" }[mgBag().sizing.method]) }) : t(wk);
     mgWhyFill(why, txt, MG_WHY_FIX[wk], "mg-why-fix"); mgWhyHost(why).id = "mg-apply-why";
@@ -1504,7 +1516,7 @@ function mgDrawChart() {
 }
 
 /* ── 指令 ──
-   跑優化／移動窗格回測前,只把上次更新超過 6 小時(或拿不到時間)的成員送 stats_refresh(Wei 10-14,同網頁 951af7ac);全部都新就不送、不等,直接跑。
+   手動重算權重／移動窗格回測前,只把上次更新超過 6 小時(或拿不到時間)的成員送 stats_refresh(Wei 10-14,同網頁 951af7ac);全部都新就不送、不等,直接跑。
    送了的等每一支結束——完成、失敗、被 skip 都算——再跑;被 skip 或失敗的照舊數字跑,不擋、不提示。一次最多 50 支,超過分批;等待有上限,逾時用現有數字跑 */
 // 成員的「上次更新」:detail 的 perf.at,沒有就用機器回報的 ran_at(同一個 stats.json mtime,epoch 秒);都沒有 = null
 async function mgPerfAt(S, n, load, base) {
@@ -1519,10 +1531,11 @@ async function mgRefreshThen(S, run, cancelled, which) {   // which:"opt"／"bt"
   const load = S.env === "cloud" ? (S.api.loadStrategyLite ? (n) => S.api.loadStrategyLite(n) : (n) => S.api.loadStrategy(n)) : (n) => window.blave.loadStrategy(n);   // 雲端只拿 perf,不抓 2.4MB 的整份
   const base = {}, members = mgMembers(), ats = await Promise.all(members.map((n) => mgPerfAt(S, n, load, base)));   // 並行抓(稽核 P2:雲端每支一次 detail,串行會多等好幾秒)
   const names = members.filter((n, i) => ats[i] === null || nowSec - ats[i] > 6 * 3600);   // 剛好 6 小時不算舊(整數秒比)
-  if (!names.length) { run(); return; }
+  if (!names.length || (cancelled && cancelled())) { run(); return; }   // 已作廢:不送 stats_refresh(同網頁)
   const G = mgBag(S), w = which === "bt" ? "bt" : "opt"; G.refreshing[w] = true;
   const started = [];
   for (let i = 0; i < names.length; i += MG_REFRESH_BATCH) {
+    if (cancelled && cancelled()) break;
     let r = null;
     try { r = await S.api.tradeSend("stats_refresh", { names: names.slice(i, i + MG_REFRESH_BATCH) }); } catch (_) { r = null; }
     const res = r && r.ok && r.result && typeof r.result === "object" ? r.result : null;
@@ -1541,6 +1554,8 @@ async function mgRefreshThen(S, run, cancelled, which) {   // which:"opt"／"bt"
     if (x && x.status === "running") return true;
     return !!p && base[n] !== undefined && JSON.stringify([p.at, p.refresh || null]) === base[n];   // 同 mgPerfAt 記的那份
   };
+  // 送的途中作廢:不寫 G.wait[w],不然會蓋掉已經開始等的新那一輪的那一行
+  if (cancelled && cancelled()) { if (G.wait[w] === null) G.refreshing[w] = false; run(); return; }
   // G.wait[w]:鈕下方那一行(在等哪幾支)與「先用目前數字跑」(mgRunNow 設 now、叫醒等待);正在跑的更新不取消,照樣跑完
   const W = G.wait[w] = { left: started.slice(), now: false, wake: null }, repaint = () => { S.sig.opt = null; if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); };
   if (W.left.length) repaint();
@@ -1562,15 +1577,25 @@ function mgRunNow(w) {
   W.now = true; trackFeature("mg_run_now");
   if (W.wake) W.wake();
 }
-/* 優化不等更新績效,直接用目前數字算(spec portfolio-optimize-lite §8-1)。via:"auto" = 自己重算、"retry" = 失敗後按「重試」,其他入口
-   (「改跑 N 天」「重算權重」)算手動;click handler 直接掛時參數是事件。失敗寫進套用鈕下那一句(optErr)。自動重算不算用戶確認過方法,不存(mgOptPin) */
+/* via:"auto" = 自己重算、"retry" = 失敗後按「重試」,這兩條不等更新績效、直接用目前數字算;其他入口(「改跑 N 天」「重算權重」)算手動,
+   先更新績效再算(spec mg-opt-refresh-first-2026-12-05,同回測 mgRefreshThen;等待中鈕維持計算中)。click handler 直接掛時參數是事件。
+   等待中這一組換了就作廢(換號,同回測 gen/gone)。失敗寫進套用鈕下那一句(optErr)。自動重算不算用戶確認過方法,不存(mgOptPin) */
 function mgRunOptimize(via) {
   const S = TR, G = mgBag(S);
   if (G.optBusy || mgBlocked() || !mgMembers().length || mgOptBlockReason()) return;
   if (via !== "auto") mgOptPin(S, G);
   G.optBusy = true; G.err = null; G.optErr = null; G.segWhy = null; G.optDoneAt = 0; G.optFlash = true; G.optTried = mgOptSig();
+  const manual = via !== "auto" && via !== "retry";
+  if (manual) G.optWaiting = true;   // 先立旗標再畫:按下去那一刻照畫目前權重,不閃骨架
   mgPaint();
-  mgSendOptimize(S, via);
+  if (!manual) { mgSendOptimize(S, via); return; }
+  const gen = G.optGen = (G.optGen || 0) + 1, tried = G.optTried, gone = () => gen !== G.optGen || trWith(S, mgOptSig) !== tried;
+  mgRefreshThen(S, () => { if (gen !== G.optGen) return; if (gone()) { mgOptDrop(S, G); if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); return; } G.optWaiting = false; S.sig.opt = null; if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint(); mgSendOptimize(S, via); }, gone, "opt");   // 送出才進計算中(骨架)
+}
+// 作廢在等更新績效的那一次:換號、那一行收掉、鈕放開;正在跑的更新照樣跑完
+function mgOptDrop(S, G) {
+  const W = G.wait.opt; G.wait.opt = null; if (W && W.wake) W.wake();
+  G.optGen = (G.optGen || 0) + 1; G.optWaiting = false; G.optBusy = false; S.sig.opt = null;
 }
 async function mgSendOptimize(S, via) {
   const G = mgBag(S), args = trWith(S, mgArgs), sig = JSON.stringify(args);

@@ -1023,9 +1023,11 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
 /* 「另有手動 N」:帳本模式下同標的的手動部位,虛線底線提示可以停上去看(對帳不會動它) */
 .po-det .po-manual { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
-/* 跑回測前等更新績效:回測區標題列下一行「等「X」更新績效… 先用目前數字跑」(不等時不出現;優化不等) */
+/* 等更新績效:觸發鈕那一列下一行「等「X」更新績效… 先用目前數字跑」(跑回測在回測區標題列下、手動重算在工具列下;不等時不出現) */
 .mg-wait { flex-basis: 100%; display: flex; align-items: baseline; gap: var(--space-8); margin-top: var(--space-8); font-size: 12px; color: var(--ink-3); }
+.mg-toolbar > .mg-wait { margin-top: 0; }   /* 工具列 row-gap 已經是 8 */
 .mg-wait .btn-quiet { font-size: inherit; }
+.mg-wait .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 熱區 44,同 .mg-rerun */
 /* 策略頁頭金額框的輸入格(trCfField):標籤 → 格子＋單位(＋合約下拉)→ 換算量或錯字;表與表下照舊 */
 .cf-extra { display: contents; }
 .cf-in-fld .fld-l { display: block; margin-bottom: var(--space-6); font-size: 12px; color: var(--ink-3); }

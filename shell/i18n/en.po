@@ -9933,6 +9933,10 @@ msgstr "0 lots (under 1 lot)"
 msgid "mg.lotsUnderFoot"
 msgstr "TAIEX futures below one lot aren’t counted: ≈ {amt} less invested"
 
+# 手動〔重算權重〕／「改跑 N 天」先等更新績效時,工具列下那一行的開頭(後接 mg.waitOne／mg.waitMany)
+msgid "mg.waitPrefixOpt"
+msgstr "Recalculate weights: "
+
 msgid "mg.waitPrefixBt"
 msgstr "Backtest: "
 

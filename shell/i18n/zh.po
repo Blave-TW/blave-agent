@@ -9969,6 +9969,10 @@ msgstr "0 口（不足一口）"
 msgid "mg.lotsUnderFoot"
 msgstr "台指期不足一口的部分沒算進去：少投 ≈ {amt}"
 
+# 手動〔重算權重〕／「改跑 N 天」先等更新績效時,工具列下那一行的開頭(後接 mg.waitOne／mg.waitMany)
+msgid "mg.waitPrefixOpt"
+msgstr "重算權重："
+
 # 優化表下:台指期 half-up 進位讓整份組合比計畫總部位多超過 5%(portfolio.js MG_LOTS_OVER_WARN)。pct = 那一支自己比配置多幾 %;只有一支進位用這句
 # 同上,兩支以上台指期成員進位:一支一行、帶策略名
 msgid "mg.waitPrefixBt"

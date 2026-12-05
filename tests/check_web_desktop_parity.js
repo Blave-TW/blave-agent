@@ -580,13 +580,18 @@ for (const lang of ["zh", "en"]) {
   } }
 // 優化分頁精簡(spec portfolio-optimize-lite §2、§4):〔跑優化〕、部位大小框、「是別的方法算的」、接「換一個方法」連結的那幾句兩邊都拿掉
 { const GONE = { "mg.optRun": "workspace_mg_opt_run", "mg.optRunning": "workspace_mg_opt_running", "mg.optTip": "workspace_mg_opt_tip", "mg.secAmounts": "workspace_mg_sec_amounts", "mg.fogOpt": "workspace_mg_fog_opt",
-    "sz.pv.amt": "workspace_sz_pv_amt", "mg.waitPrefixOpt": "workspace_mg_wait_opt", "mg.needSize": "workspace_mg_need_size", "mg.propOtherAlloc": "workspace_mg_prop_other_alloc", "mg.why.noVol": "workspace_mg_why_no_vol",
+    "sz.pv.amt": "workspace_sz_pv_amt", "mg.needSize": "workspace_mg_need_size", "mg.propOtherAlloc": "workspace_mg_prop_other_alloc", "mg.why.noVol": "workspace_mg_why_no_vol",
     "mg.why.shortMdd": "workspace_mg_why_short_mdd", "mg.why.method": "workspace_mg_why_method", "mg.why.changeMethod": "workspace_mg_why_change_method", "mg.why.changeTarget": "workspace_mg_why_change_target" };
   for (const lang of ["zh", "en"]) {
     const w = poRaw(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), d = poRaw(path.join(__dirname, "..", "shell", "i18n", lang + ".po"));
     const left = Object.keys(GONE).filter((k) => k in d || GONE[k] in w);
     ok("優化分頁拿掉的字兩邊都不在(" + lang + "," + Object.keys(GONE).length + " 對)", left.length === 0, left.map((k) => k + "／" + GONE[k]).join(";"));
   } }
+// 手動重算權重先等更新績效(spec mg-opt-refresh-first-2026-12-05 §3):等待那一行的「重算權重：」兩邊加回來、逐字一致
+for (const lang of ["zh", "en"]) {
+  const w = poRaw(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), d = poRaw(path.join(__dirname, "..", "shell", "i18n", lang + ".po"));
+  ok("手動重算等待那一行的開頭兩邊同一份(" + lang + ")", !!w.workspace_mg_wait_opt && w.workspace_mg_wait_opt === d["mg.waitPrefixOpt"], w.workspace_mg_wait_opt + " vs " + d["mg.waitPrefixOpt"]);
+}
 // 串接失敗講怎麼改的句子(OKX 帳戶模式):兩邊逐字一致。Bitget 統一帳戶已開放,web 拿掉了「還不支援」那幾句,不再比
 { const CX_KEYS = { workspace_pf_err_okx_mode: "cx.err.okxMode" };
   for (const lang of ["zh", "en"]) {
