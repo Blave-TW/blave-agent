@@ -105,6 +105,26 @@ function statusLine(tpl, line, labels) {
   if ((line.money && !money) || !state) return null;
   return clean(fmt(tpl, { money, state }), 80);
 }
+/* 狀態行尾的當日損益與成交筆數(spec retention-p1-2026-12-04 §5;本機與雲端那一行都接,Wei 12-04)。回 "" 或「 · 當日損益 +12.34 USDT · 成交 3 筆」。
+   o.today = 總覽「當日損益」同一份({ pnl },daemon equity() / 雲端 overview 的 today),o.ccy = 那一份的計價幣;拿不到 → 那一欄不出,不寫 0。
+   o.report.orders = 交易歷史同一份來源:連好的交易所的單(同 trOrdersShown)、台北日今天、模擬也算;送出沒確認／確認沒成交不算;0 筆不出。
+   格式同總覽卡(trStatCell):USDT 兩位、千分位;TWD 整數;取整後是 0 不帶號;負號 U+2212。雲端回報是不可信輸入:只收認得的形狀 */
+const TPE_DAY = (ms) => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+const tsMs = (ts) => { if (typeof ts === "number" && isFinite(ts)) return ts * 1000; if (typeof ts !== "string" || !ts) return null; const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(ts) ? ts : ts + "Z"); return isNaN(d.getTime()) ? null : d.getTime(); };
+function dayTail(o, labels, nowMs) {
+  if (!o || !labels) return "";
+  const parts = [], td = o.today && typeof o.today === "object" ? o.today.pnl : null, ccy = typeof o.ccy === "string" && /^[A-Za-z]{2,8}$/.test(o.ccy) ? o.ccy.toUpperCase() : null;
+  if (labels.stDayPnl && ccy && typeof td === "number" && isFinite(td)) {
+    const dp = ccy === "TWD" ? 0 : 2, r = Number(Math.abs(td).toFixed(dp)), sign = r === 0 ? "" : td > 0 ? "+" : "\u2212";
+    parts.push(fmt(labels.stDayPnl, { v: sign + r.toLocaleString("en-US", { minimumFractionDigits: dp, maximumFractionDigits: dp }) + " " + ccy }));
+  }
+  const r = o.report && typeof o.report === "object" ? o.report : {}, ids = r.venues && typeof r.venues === "object" ? Object.keys(r.venues).filter((k) => VENUE_ID.test(k) && venueReady(r.venues[k])) : [];
+  const day = TPE_DAY(nowMs), n = (Array.isArray(r.orders) ? r.orders : []).filter((x) => x && typeof x === "object" && (!x.exchange || ids.indexOf(String(x.exchange)) >= 0)
+    && x.fill_state !== "unconfirmed" && x.fill_state !== "unfilled" && tsMs(x.ts) != null && TPE_DAY(tsMs(x.ts)) === day).length;
+  if (n === 1 && labels.stFill) parts.push(labels.stFill);
+  else if (n > 1 && labels.stFills) parts.push(fmt(labels.stFills, { n }));
+  return parts.map((x) => " · " + clean(x, 40)).join("");
+}
 const notifTitle = (prefix, title) => (prefix ? prefix + title : title);
 const quitDetail = (body, note) => (note ? body + "\n\n" + note : body);
 
@@ -115,4 +135,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { clean, fmt, cloudLine, localLine, cloudTrading, statusLine, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };
+module.exports = { clean, fmt, cloudLine, localLine, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };

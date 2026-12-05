@@ -8,7 +8,9 @@ const cut = (head) => { const i = src.indexOf(head); if (i < 0) throw new Error(
 const line = (name) => { const m = new RegExp("^const " + name + " = [^\\n]*;", "m").exec(src); if (!m) throw new Error("找不到 const " + name); return m[0]; };
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  " + JSON.stringify(d))); if (!ok) red++; };
 
-const BODY = [line("pauseLabel"), line("trayCloudLine"), line("trayQuitLabel"), line("trayGroups"), cut("function trayLocalLine("), cut("function trayMenu("), cut("function trayDockMenu("),
+// 0.1.71 狀態行尾的當日損益與成交(trayDayLocal／trayDayCloud;字與格式在 check_shell_traytext.js 驗)、選單打開的埋點 trayOpened
+const BODY = [line("pauseLabel"), cut("function trayCloudLine("), line("trayQuitLabel"), line("trayGroups"), cut("function trayLocalLine("), line("TRAY_DAY_LOCAL_MS"), "let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false };",
+  cut("function trayDayLocal("), cut("function trayDayCloud("), cut("function trayOpened("), cut("function trayMenu("), cut("function trayDockMenu("),
   cut("function traySync(")].join("\n");
 const V = { credentials: true, pair: true, order: true, account: true };
 const MENU_EN = { menuQuit: "Quit Blave", menuTabN: "Chat Tab {n}", menuTabLast: "Last Chat Tab" };
@@ -26,7 +28,7 @@ function world(real) {   // real:tradeLive / tradeMaybeLive 也用 main.js 原�
   class Tray { constructor() { if (w.trayThrows > 0) { w.trayThrows--; throw new Error("tray boom"); } this.destroyed = false; this.menu = null; this.tip = ""; this.clicks = 0; w.trays.push(this); } destroy() { this.destroyed = true; } setToolTip(s) { this.tip = s; } setContextMenu(m) { this.menu = m; } on(ev) { if (ev === "click") this.clicks++; } }
   const ctx = {
     tray: null, trayKey: "", trayLabelsIn: true, lastVenue: null, tmLabels: { ...L }, MENU_EN, TT, WIN: false, __dirname: "/x", path, fs, console,
-    Tray, Menu: { buildFromTemplate: (x) => x }, nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+    Tray, Menu: { buildFromTemplate: (x) => Object.assign(x, { on: (ev, f) => { w.menuOn = (w.menuOn || []).concat(ev); } }) }, tm: () => ({ track: () => {} }), cloudHost: () => ({ overview: () => Promise.resolve(null) }), nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
     app: { name: "Blave", dock: { setMenu: (m) => { w.dockMenu = m; } }, quit: () => {} },
     tradeLive: () => w.live, tradeMaybeLive: () => w.live || w.maybe || null, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, restarting: null,
     startStep: (_what, fn) => fn(), liveMarkSync: () => {}, loginNotifySync: () => {},   // 0.1.70 開機自動開啟的旗標與提醒(tests/check_shell_autostart.js 另外測)

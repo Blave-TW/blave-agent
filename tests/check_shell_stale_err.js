@@ -50,7 +50,7 @@ function paint(report, st = {}) {
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   // 0.1.24:下單失敗從表底搬到出錯那一列底下(策略組合 › 總訊號部位表 poSigTable;同網頁):紅字 = .pf-note.err、灰字 = .pf-note.past
   ctx.TR.list = []; ctx.TR.just = null; ctx.trManualPart = () => 0; ctx.trPlanTotal = () => ({ text: "x", ccy: null, mult: "", n: 1 }); ctx.trPosDetail = () => ({}); ctx.trFmtPrice = String; ctx.trFmt2 = String; ctx.trRowTxf = () => null; ctx.trLotsKey = (n, a) => a; ctx.trDisplay = (n) => n; ctx.trTipLabel = () => node("span"); ctx.trHasAccount = (r) => ctx.trVenueIds(r).length > 0; ctx.trVenueLabel = (id) => id; ctx.trNoSignalYet = () => false; ctx.trTxfPrice = () => null; ctx.ENV_JUST_MS = 300000;
-  vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
+  vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);
   const frag = vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx);   // 0.1.24 A 案:帳上、差額、拒單在自動下單 › 部位
   const all = flat(frag), errRow = all.find((n) => n.cls === "pf-note err"), pastRow = all.find((n) => n.cls === "pf-note past"), gateRow = all.find((n) => /(^| )hold( |$)/.test(n.cls));   // 0.1.24 A 案:門檻說明是灰色差額格的 tooltip
   const holds = all.filter((n) => /(^| )hold( |$)/.test(n.cls)).length;
@@ -172,7 +172,7 @@ t("⑤ 帶內、對帳器沒在跑 → 也不會把舊拒單撿回來當灰字(�
   const held = paint(win(20000)), part = paint(win(25000)), gat = paint(win(20000, { gated: true })), old = paint((() => { const r = win(20000); r.last_reconcile.caps = ["contract_override"]; return r; })());
   t("⑧ 窗內目標 = 帳上(20,000):差額 +10,000 灰(hold)、tooltip 是 tr.cf.held 點名 BTC 與 d", held.holds === 1 && /^tr\.cf\.held/.test(held.foot || "") && /"syms":"BTC"/.test(held.foot) && /"names":"d"/.test(held.foot));
   t("⑧ 窗內目標 25,000:還有 5,000 要買,照上色、不灰", part.holds === 0);
-  t("⑧ 同一列又 gated:tooltip 照等新訊號(gated 優先)", gat.holds === 1 && /^tr\.opt\.waitDesc/.test(gat.foot || ""));
+  t("⑧ 同一列又 gated:tooltip 照等新訊號(gated 優先;舊 lib 那句 waitTipOld)", gat.holds === 1 && /^tr\.opt\.waitTipOld/.test(gat.foot || ""));
   t("⑧ 舊 lib(caps 沒有 first_signal_wait):照舊整段會下單", old.holds === 0); }
 
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

@@ -164,7 +164,7 @@ t("字本身帶控制字元(renderer 交來的也過一次 clean)", statusLine("
 { // Wei 0.0.6 接線:這台電腦那一行帶 venue;選單列不再另列一行交易所名;結束確認框的 {venue} 走同一張表;renderer 的頂列記號 / 視窗標題也寫交易所名、tr.tb 拿掉
   const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   t("main.js:trayLocalLine 走 TT.localLine(帶 venue;0.1.9 起沒在下單也講)、沒有那一行 venueName(live.venue)、venueName 走 TT.venueLabel;trade.js:記號與視窗標題走 envVenueText、tr.tb 不在;.po 也拿掉 tr.tb",
-    /function trayLocalLine\(live, st\) \{\n\s*const l = TT\.localLine\(st, lastVenue\);\n\s*return \(l && TT\.statusLine\(l\.money \? tmLabels\.stLocal : tmLabels\.stLocalOnly, l, tmLabels\)\)/.test(mainSrc)
+    /function trayLocalLine\(live, st\) \{\n\s*const l = TT\.localLine\(st, lastVenue\), base = l && TT\.statusLine\(l\.money \? tmLabels\.stLocal : tmLabels\.stLocalOnly, l, tmLabels\);\n\s*if \(!base\) return live \? tmLabels\.running : null;/.test(mainSrc)
     && !/label: venueName\(live\.venue\)/.test(mainSrc) && /id === "paper" \? tmLabels\.paperVenue : TT\.venueLabel\(id\)/.test(mainSrc)
     && /tm\.textContent = envVenueText\(mny, id\);/.test(trSrc) && /const money = envVenueText\(cur\.money, cur\.venue\);/.test(trSrc) && !/"tr\.tb"/.test(trSrc)
     && ["zh", "en"].every((l) => !/msgid "tr\.tb"\n/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8"))));
@@ -245,4 +245,29 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   const bad = defs.filter((k) => !got || typeof got[k] !== "string" || !/[\u4e00-\u9fff]/.test(got[k]));
   t("T2 中文本機的 P1 通知:主行程每一個 ev_* 字 trPushLabels 都交了中文" + (bad.length ? ":缺 " + bad.join() : ""), defs.length >= 10 && bad.length === 0
     && got.ev_order_error === "下單失敗" && got.ev_order_error_n === S.zh["tm.evOrderErrNote"]); }
+// ── 0.1.71 留存 P1 §5:選單列狀態行尾併上當日損益與成交筆數(本機、雲端都加;Wei 12-04)。當日損益 = 總覽同一份 today;成交 = 交易歷史同一份 orders,台北日、模擬也算
+{ const TT = require("../shell/traytext.js"), D = TT.dayTail, LB = { stDayPnl: "當日損益 {v}", stFills: "成交 {n} 筆", stFill: "成交 1 筆" };
+  const NOW = Date.UTC(2026, 11, 4, 3, 0, 0), iso = (ms) => new Date(ms).toISOString().slice(0, 19);   // 台北 12-04 11:00
+  const rep = (orders, venues) => ({ venues: venues || { paper: V }, orders });
+  const o = (ms, extra) => Object.assign({ ts: iso(ms), exchange: "paper", symbol: "BTCUSDT" }, extra || {});
+  const three = [o(NOW - 3600e3), o(NOW - 7200e3), o(NOW - 9 * 3600e3), o(NOW - 12 * 3600e3)];   // 最後一筆 = 台北 12-03 23:00(前一天)
+  t("§5 有損益、有成交:「 · 當日損益 +12.34 USDT · 成交 3 筆」(U+00B7 前後半形空格;台北日只算今天)",
+    D({ today: { pnl: 12.344, start_equity: 1000 }, ccy: "USDT", report: rep(three) }, LB, NOW) === " · 當日損益 +12.34 USDT · 成交 3 筆");
+  t("§5 負數用 U+2212、千分位兩位小數;一筆用單數那句", D({ today: { pnl: -1234.5 }, ccy: "USDT", report: rep([o(NOW - 60e3)]) }, LB, NOW) === " · 當日損益 −1,234.50 USDT · 成交 1 筆");
+  t("§5 四捨五入是 0:寫 0.00、不帶號;TWD 寫整數(0 寫 0)", D({ today: { pnl: 0.004 }, ccy: "USDT", report: rep([]) }, LB, NOW) === " · 當日損益 0.00 USDT"
+    && D({ today: { pnl: 1234.6 }, ccy: "TWD", report: rep([]) }, LB, NOW) === " · 當日損益 +1,235 TWD" && D({ today: { pnl: -0.4 }, ccy: "twd", report: rep([]) }, LB, NOW) === " · 當日損益 0 TWD");
+  t("§5 拿不到當日損益(today null／不是數字):那一欄不出、不寫 0;成交 0 筆不出;兩欄都沒有 → 空字串",
+    D({ today: null, ccy: "USDT", report: rep([o(NOW - 60e3)]) }, LB, NOW) === " · 成交 1 筆" && D({ today: { pnl: NaN }, ccy: "USDT", report: rep([]) }, LB, NOW) === ""
+    && D({ today: null, report: rep([o(NOW - 13 * 3600e3)]) }, LB, NOW) === "" && D(null, LB, NOW) === "");
+  t("§5 送出沒確認／確認沒成交不算;別家交易所的單不算(同交易歷史 trOrdersShown);ts 是秒數也認",
+    D({ report: rep([o(NOW - 60e3, { fill_state: "unconfirmed" }), o(NOW - 60e3, { fill_state: "unfilled" }), o(NOW - 60e3, { exchange: "okx" }), { ts: NOW / 1000 - 30, exchange: "paper" }]) }, LB, NOW) === " · 成交 1 筆");
+  t("§5 字還沒交(缺 stDayPnl／stFills／stFill)→ 那一欄不出;沒有幣別 → 損益那欄不出", D({ today: { pnl: 1 }, ccy: "USDT", report: rep([]) }, {}, NOW) === ""
+    && D({ today: { pnl: 1 }, report: rep([]) }, LB, NOW) === "");
+  t("§5 雲端回報是不可信輸入:幣別只收 2–8 個英文字母,orders 不是陣列就當沒有", D({ today: { pnl: 1 }, ccy: "<b>", report: { venues: { paper: V }, orders: "x" } }, LB, NOW) === "");
+  const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+  t("§5 接線:本機那一行接 trayDayLocal(daemon equity() 的 today,60 秒最多讀一次)、雲端那一行接 trayDayCloud(雲端 overview,5 分鐘最多問一次、換帳號作廢);只有帶交易所名的那一態才接",
+    /return l\.money \? base \+ TT\.dayTail\(trayDayLocal\(st\), tmLabels, Date\.now\(\)\) : base;/.test(mainSrc) && /base && l \? base \+ TT\.dayTail\(trayDayCloud\(st\), tmLabels, Date\.now\(\)\) : base/.test(mainSrc)
+    && /TRAY_DAY_LOCAL_MS = 60000/.test(mainSrc) && /TRAY_DAY_CLOUD_MS = 300000/.test(mainSrc));
+  t("§5 tray_open:選單列與 Dock 選單打開(menu-will-show)送 feature_used,每次重建都掛", (mainSrc.match(/\.on\("menu-will-show", trayOpened\)/g) || []).length === 2
+    && /function trayOpened\(\) \{ tm\(\)\.track\("feature_used", \{ name: "tray_open" \}\); \}/.test(mainSrc)); }
 Promise.all(after).then(() => { console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0); });

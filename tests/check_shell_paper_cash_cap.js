@@ -63,7 +63,7 @@ ok("CSS:可用 12px ink-3;超過亮色 redText、暗色 redBlack;確認框那句
   const sel = cut("trTwStockSelf");
   ok("trTwStockSelf:綁加密所或台灣期貨券商才回函式,判斷是策略市場 === tw_stock;選擇策略框、候選清單、策略頁原因都帶它;psRow 畫 tr.pick.twStockSelf",
     /k === "crypto" \|\| k === "tw" \? \(n\) => trSrcMarket\(trReport\(\), n\) === "tw_stock" : null/.test(sel)
-    && (src.match(/trTwdVenueLock\(\), trTwStockSelf\(\)\)/g) || []).length === 2
+    && (src.match(/trTwdVenueLock\(\), trTwStockSelf\(\)(, trStaleBacktest\(trReport\(\)\))?\)/g) || []).length === 2   // 選擇策略框另帶 0.1.71 的 stale(check_shell_trade.js 驗)
     && /trTwdVenueLock\(\), trTwStockSelf\(\)\);\n\s*const n = [^\n]*\n\s*if \(n === "twStockSelf"\) return \{ key: "tr\.pick\.twStockSelf" \};/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8"))
     && /else if \(r\.note === "twStockSelf"\) note = nm\.appendChild\(trEl\("span", "ps-note", t\("tr\.pick\.twStockSelf"\)\)\);/.test(src)); }
 

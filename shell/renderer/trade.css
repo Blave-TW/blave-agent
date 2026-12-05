@@ -707,6 +707,11 @@ html.ws-sc .side-gate { display: none; }
 /* 列:整列是 label,點哪裡都切換;列與列之間不畫線(44 高的列靠間距分得開) */
 .ps-row { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; cursor: pointer; }
 .ps-row.is-locked { cursor: not-allowed; }
+/* 要重跑回測的那列(psRow;spec retention-p1 §4):label 外面包一層放〔請 agent 重跑〕。鈕看起來是一行字(12px),熱區溢出補到 36px 以上、不撐高列 */
+.ps-rw { display: flex; align-items: center; gap: var(--space-8); }
+.ps-rw .ps-row { flex: 1; min-width: 0; }
+.ps-rw .ps-rerun { position: relative; flex: none; font-size: 12px; }
+.ps-rw .ps-rerun::before { content: ""; position: absolute; inset: -10px -4px; }
 /* translateY(-1px):CJK 字墨中心比 checkbox 低 1px 的光學校正(照雲端抄,落地後截圖再看要不要留) */
 /* 名字前的旗標色塊:同側欄 .strat-wrap[data-flag]::before 那條 2×16 pill(色由 app.css 的 [data-flag] → --flag 來);每列都佔位,沒旗標就透明,名字才對得齊 */
 .ps-flag { flex: none; width: 2px; height: 16px; border-radius: var(--radius-pill); }

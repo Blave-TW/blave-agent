@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **報告多兩欄給電腦版 0.1.71 留存 P1(spec retention-p1-2026-12-04 §2.2、§4)**:`can_wait_reduce` = workspace 的 `lib/portfolio.py` 有 `WAIT_REDUCE_MIN_SHRINK`(等新訊號時放行減倉的那一版 lib,快照也才有 `wait_reduce`／`wait_position`／`wait_amount`),啟動框的「等新訊號」說明照它換「只減不加」那句;`stale_backtest` = 程式在最後一次成功回測之後改過的策略名單(排序),「選擇策略」在勾選時就標出來。比對抽成 `strategy_reporter.backtest_stale`,存金額的 `STALE_BACKTEST`(`command_listener._stale_backtest_refusal`)與報告用同一支;`_version_code_hash` 改叫 `strategy_reporter.version_code_hash`。報告端照每支的程式檔與 index 的 mtime＋大小快取,沒變的不讀檔;先比 index 的雜湊,都不中才讀目前那一版的 blob。舊 runtime 沒這兩欄:啟動框用舊句、選擇策略不標(存檔照舊擋)。測試 `tests/check_stale_backtest_report.py`(新,報告與存檔逐例對答案)、`tests/check_stale_backtest_gate.py`。
+
 ## 1.1.187 — 2026-12-07
 
 - **收集腳本的父行程列進凍住清單(`secret_code.SECRET_CODE_FILES` 加 `lib/collect.py`)**:`lib.collect run`／`try` 的父行程讀 `.env` 每一個值(含交易所金鑰)、把金鑰代入它送出的請求;agent 改得到 collect.py 就能讓它把金鑰送到任何地方(0.1.70 整合稽核)。它 import 的 workspace 檔(`lib/userdata.py`、`lib/winreplace.py`、`lib/data.py`、`lib/__init__.py`)本來就凍住;collect.py 裡原本用名字算出來的 `importlib.import_module` 改成靜態 import,`tests/check_secret_code_graph.py` 把它當入口一起追(先紅後綠)。

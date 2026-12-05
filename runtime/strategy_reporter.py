@@ -684,6 +684,46 @@ def hash_matches(src_bytes, stored):
     return isinstance(stored, str) and stored in (code_hash(src_bytes), raw_code_hash(src_bytes))
 
 
+def version_code_hash(name, n):
+    """The hash v<n>'s code is compared by, or None. A lib that renames (lib_renames) wrote v<n>'s
+    code back under the file's current DISPLAY_NAME and its runner compares name-blind: the
+    name-blind hash of the stored code. An older lib wrote the bytes back as stored and compares
+    exactly: the blob's own code_hash."""
+    try:
+        blob = atomic_file.load_json(os.path.join(STRATEGIES_DIR, name, "versions", f"v{n}.json"),
+                                     encoding="utf-8")
+        h, code = blob.get("code_hash"), blob.get("code")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if lib_renames() and isinstance(code, str) and code:
+        return code_hash(code.encode("utf-8"))
+    return h if isinstance(h, str) and h else None
+
+
+def backtest_stale(name):
+    """True = strategy.py is not the code of any stored version (a version is minted only by a
+    successful backtest). The one judgment behind the save's STALE_BACKTEST refusal
+    (command_listener._stale_backtest_refusal) and the report's stale_backtest list. Not judged
+    (False): never versioned, index unreadable, no stored hash. The index's own stamps are tried
+    before the current version's blob, which is read only when none of them matches."""
+    try:
+        with open(os.path.join(STRATEGIES_DIR, name, "strategy.py"), "rb") as f:
+            src = f.read()
+        idx = atomic_file.load_json(os.path.join(STRATEGIES_DIR, name, "versions", "index.json"),
+                                    encoding="utf-8")
+    except (OSError, ValueError):
+        return False
+    if not isinstance(idx, dict):
+        return False
+    items = idx.get("items") if isinstance(idx.get("items"), list) else []
+    want = [h for h in (i.get("code_hash") for i in items if isinstance(i, dict)) if isinstance(h, str) and h]
+    if any(hash_matches(src, h) for h in want):
+        return False
+    cur = idx.get("current")
+    h = version_code_hash(name, cur) if isinstance(cur, int) and not isinstance(cur, bool) else None
+    return bool(want or h) and not hash_matches(src, h)
+
+
 def _read_rerun(vdir):
     """versions/rerun.json (a restore's background re-run, written by command_listener) as
     {n, status, at, err?} — only the keys the web reads, each type-checked; None when absent,

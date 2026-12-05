@@ -1434,6 +1434,9 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .cf-opt.off .cf-opt-d .cf-wait { color: var(--ink-2); }
 .cf-opt-d .cf-wait .spin16 { margin-right: var(--space-6); vertical-align: -3px; }   /* 圓環照 canon components/loading.md 唯一配方(.spin16:currentColor＋透明缺口),顏色繼承那行字的 --ink-2 */
 .cf-opt-d .cf-wait .btn-quiet { font-size: inherit; }
+/* 策略報錯那一態(trStartFailWhy;spec retention-p1 §1):灰記號在句首,字留 --ink-2,不用紅(框的焦點是選補齊還是等新訊號) */
+.cf-opt-d .cf-wait.cf-fail { display: flex; gap: var(--space-8); }
+.cf-opt-d .cf-wait.cf-fail .fault-mark { background: var(--ink-3); }
 .cf-opt.off input { border-color: var(--border-hairline); background: var(--surface-card); }
 /* 鎖住、已選:底退成卡面色,中間的點要換成看得到的灰(亮色下 --control-fill-text 是白點配白底;同網頁鎖住態) */
 .cf-opt.off input:checked::after { background: var(--color-greyMedium); }
