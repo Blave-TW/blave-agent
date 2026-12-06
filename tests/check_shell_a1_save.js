@@ -476,6 +476,15 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
       bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 300 }, states: { c2: { symbol: "BTCUSDT", position: 0 } },
         rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", position: 0, amount: 200, contribution: 0, wait_amount: 200, wait_position: 0 })])) } }); f = open();
       ok("S3b 同一檔另一支閘中、啟動時 0 現在也 0(稽核 B-2):當成閘著沒變,btc 縮 200 照列(0.004 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.004 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f)); }
+    // 第五輪複稽 P2-2:lib 每支各自扣(縮量 − 替它放行過的,扣到 0 為止)再加總,快照貢獻列帶 wait_released;框照同一條逐支算
+    { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
+      const acct = (size) => ({ read_at: now, venues: { binance: { ok: true, equity: 10000, currency: "USDT", positions: { BTCUSDT: { side: "long", size, mark_price: 50000 } } } } });
+      bag({ firing: true, list: [C2], amounts: { c2: 500 }, edits: { btc: 300 }, states: { btc: { symbol: "BTCUSDT", position: 0.95 }, c2: { symbol: "BTCUSDT", position: 1 } },
+        rep: { account: acct(1500), last_reconcile: LR(row([WR({ position: 0.95, contribution: 475, wait_released: 250 }), WR({ strategy: "c2", contribution: 500, wait_released: 0 })], { size: 975, wait_used: 0 })) } }); f = open();
+      ok("S3b X2 btc 放行過 250、晃回 0.95,金額調到 300(新縮量 215 < 已放行 250):lib 不送,框也不列單", side(f).length === 0 && f.notes.includes(GATED), J(f));
+      bag({ firing: true, list: [C2], amounts: { c2: 500 }, edits: { btc: 800, c2: 350 }, states: { btc: { symbol: "BTCUSDT", position: 0.5 }, c2: { symbol: "BTCUSDT", position: 1 } },
+        rep: { account: acct(2500), last_reconcile: LR(row([WR({ position: 0.5, contribution: 250, wait_released: 250 }), WR({ strategy: "c2", contribution: 500, wait_released: 0 })], { size: 750, wait_used: 250 })) } }); f = open();
+      ok("S3b X3 btc 放行過 250 後金額調高到 800(縮 100)、c2 調低到 350(縮 150):btc 那份是 0、c2 的 150 照列(0.003 顆)", J(side(f)) === J(["tr.cf.sellBTCUSDT0.003 tr.cf.unitCoins"]) && !f.notes.includes(GATED), J(f)); }
     { const C2 = { name: "c2", displayName: "C2", hasBacktest: true, symbol: "BTCUSDT", market: "swap" };
       bag({ firing: true, list: [C2], amounts: { c2: 200 }, edits: { btc: 0 }, states: { c2: { symbol: "BTCUSDT", position: 1 } },
         rep: { last_reconcile: LR(row([WR(), WR({ strategy: "c2", amount: 200, contribution: 200, wait_amount: 200 })], { size: 700 })) } }); f = open();

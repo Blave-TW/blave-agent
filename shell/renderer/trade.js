@@ -4472,14 +4472,14 @@ function trCfHolds(r, stored, sending, contracts, st) {
    都跟 resume 那時比(貢獻列的 wait_position 記錄值、wait_amount 當時的金額),不跟上一輪:
    閘中的那支 曝險 = 新金額 × 現在訊號;比 wait_amount × wait_position 大 → 變大;訊號 ≤ 90% 記錄值或金額比當時低、而且曝險比較小 → 縮小。
    方向變了(含 0)那支的閘解開;全部都解開 → { kind: "lift" }(照一般列)。有縮小、沒有變大 → { kind: "shrink", room }(往淨目標減:同方向而且更小才下,trCfWaitTarget)。
-   room = 縮了的那幾支自己縮的量(then − now 相加)減掉快照的 wait_used(lib 記錄時的縮量＋帳從那時起已減的;舊 lib 沒有 = 0):
+   room = 縮了的每一支「自己縮的量(then − now)− 快照貢獻列的 wait_released(替它放行過的)」扣到 0 為止再加總(同 lib);快照沒有 wait_released 的舊 lib 才用縮量加總減 wait_used:
    減的量最多到這裡(Wei 12-05),鄰居的減倉、別支的超額不跟著減。啟動時是 0、現在也是 0 的那支 = 閘著沒變(lib 同一條)。
    沒被閘的鄰居自己減倉不放行(Wei 12-04 拿掉):只要還有一支閘著、沒有縮小,整個 key 照擋。缺記錄值或現在訊號 → null(照擋) */
 function trCfWaitReduce(cs, sending, st, used) {
   const sig = (n, c) => { const s = st && st.states ? st.states[n] : null; return s && typeof s.position === "number" && isFinite(s.position) ? s.position : Number(c.position); };
   const SHRINK = 0.1;   // = lib/portfolio WAIT_REDUCE_MIN_SHRINK:訊號至少比記錄值小 10% 才算縮
   const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
-  let gated = 0, grow = false, shrink = 0;
+  let gated = 0, grow = false, shrink = 0, own = 0, perStrat = true;
   for (const c of cs) {
     if (!c || c.strategy == null || c.gated !== true) continue;
     const wp = Number(c.wait_position), wa = Number(c.wait_amount), pos = sig(c.strategy, c), amt = Number(sending[c.strategy]) || 0;
@@ -4488,12 +4488,19 @@ function trCfWaitReduce(cs, sending, st, used) {
     if (sgn(pos) !== sgn(wp)) continue;
     gated++;
     const now = Math.abs(amt * pos), then = Math.abs(wa * wp);
+    const rel = Number(c.wait_released);
+    if (c.wait_released == null || !isFinite(rel)) perStrat = false;
     if (now > then + 1e-9) grow = true;
-    else if ((Math.abs(pos) <= (1 - SHRINK) * Math.abs(wp) + 1e-12 || amt < wa) && now < then - 1e-9) shrink += then - now;
+    else if ((Math.abs(pos) <= (1 - SHRINK) * Math.abs(wp) + 1e-12 || amt < wa) && now < then - 1e-9) {
+      shrink += then - now;
+      if (perStrat) own += Math.max(0, then - now - rel);
+    }
   }
   if (!gated) return { kind: "lift" };
   const u = Number(used);
-  return shrink > 0 && !grow ? { kind: "shrink", room: Math.max(0, shrink - (isFinite(u) && u > 0 ? u : 0)) } : null;
+  // 每支各自扣:max(0, 這支的縮量 − 替它放行過的 wait_released) 加總(lib _wait_books,第五輪複稽 P2-2);舊 lib 沒有 wait_released → 加總後減 wait_used
+  const room = perStrat ? own : Math.max(0, shrink - (isFinite(u) && u > 0 ? u : 0));
+  return shrink > 0 && !grow ? { kind: "shrink", room } : null;
 }
 /* 等新訊號那一列這一輪對帳器要去的目標(trCfWaitReduce 的結果;full = 沒有閘時的淨目標,as = 帳上,lot = 口數列)。不會動 → null。
    shrink:淨目標跟帳上同方向而且更小才去(lib _wait_reduces),越過 0 或反向整列不動;往淨目標最多走 rd.room(口數往下取整,lib _wait_reduce_cap);lift:照一般列 */
