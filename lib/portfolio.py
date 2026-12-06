@@ -3057,20 +3057,23 @@ def _wait_write(keep):
 
 
 def _wait_books(target, gated_keys, book):
-    """{key: {strategy: room}} for the gated keys (room = its own shrink since its start − released for
-    it; {} = blocked), the records brought up to this round's book and starts (see _GATE_BOOKS_PATH).
-    Raises when the record cannot be written: the caller releases nothing that round."""
+    """({key: {strategy: room}}, {key: {strategy: released}}) for the gated keys (room = its own shrink
+    since its start − released for it; {} = blocked), the records brought up to this round's book and
+    starts (see _GATE_BOOKS_PATH). Raises when the record cannot be read for the moment or written: the
+    caller releases nothing that round."""
     stored, broken = {}, False
     if os.path.exists(_GATE_BOOKS_PATH):
         try:
             stored = load_json(_GATE_BOOKS_PATH, encoding='utf-8')
-        except (OSError, ValueError):
+        except ValueError:
             stored = None
+        # an OSError (locked by a scanner for a moment) propagates: this round releases nothing, the record stays
         if not isinstance(stored, dict):
-            # nothing in it can be trusted: kept for a look; every key waiting now holds as before the cap
-            atomic_replace(_GATE_BOOKS_PATH, _GATE_BOOKS_PATH + '.corrupt')
+            # nothing in it can be trusted: kept for a look (an earlier copy too); every key waiting now
+            # holds as before the cap
+            atomic_replace(_GATE_BOOKS_PATH, f"{_GATE_BOOKS_PATH}.corrupt-{time.strftime('%Y%m%d%H%M%S')}")
             stored, broken = {k: {'blocked': True} for k in gated_keys}, True
-    keep, rooms = {}, {}
+    keep, rooms, released = {}, {}, {}
     for k in sorted(gated_keys):
         old = stored.get(k)
         if old is not None and (not _wait_entry_ok(old) or old.get('blocked')):
@@ -3095,19 +3098,22 @@ def _wait_books(target, gated_keys, book):
             elif (m['wp'], m['wa']) != (wp, wa):
                 # a new start: the part it holds stays; a shrink it had not released counts as used (B-1d)
                 held = abs(m['wa'] * m['wp']) - m['released'] if m['wp'] * wp > 0 else start
-                m = {'wp': wp, 'wa': wa, 'released': max(0.0, start - min(held, now)), 'left': 0.0}
+                m = {'wp': wp, 'wa': wa, 'released': max(0.0, start - min(held, now)), 'left': m['left']}
             cur[c['strategy']] = float(c.get('wait_shrink') or 0)
             members[c['strategy']] = m
         rooms[k] = {}
         for n, m in members.items():
             room = max(0.0, cur[n] - m['released']) if n in cur else 0.0
-            members[n] = dict(m, left=room)
+            # what a fill can still be booked to never drops with this round's shrink: a release that fills
+            # after its strategy is back within 10% (or reads NaN) is still its own (re-audit r5 P2-1)
+            members[n] = dict(m, left=max(room, m['left']))
             if n in cur:
                 rooms[k][n] = room
         keep[k] = {'book': now_book, 'members': members}
+        released[k] = {n: m['released'] for n, m in members.items()}
     if broken or keep != stored:
         _wait_write(keep)
-    return rooms
+    return rooms, released
 
 
 def _wait_settle(fills):
@@ -5318,17 +5324,24 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # when the direction changes; from that round on the symbol diffs normally.
     gated_symbols = {k for k, v in target.items() if v.get('gated')}
     try:
-        rooms = _wait_books(target, gated_symbols, diff_actual)
+        rooms, released = _wait_books(target, gated_symbols, diff_actual)
     except Exception as e:  # no usable record: nothing is released this round
         logging.error(f"[reconcile] wait books not refreshed ({type(e).__name__}: {e}) — no wait reduce this round")
-        rooms = {}
+        rooms, released = {}, {}
     capped = {}
     for k in sorted(rooms):
-        # what the cap already used (the save dialog predicts room = Σ shrink − wait_used); blocked = all of it
-        sh = sum(float(c.get('wait_shrink') or 0) for c in target[k].get('contributors') or [])
-        target[k] = dict(target[k], wait_used=round(sh - sum(rooms[k].values()) if rooms[k] else
-                                                     sum(abs(float(c.get('wait_amount') or 0) * float(c.get('wait_position') or 0))
-                                                         for c in target[k].get('contributors') or []), 6))
+        # the save dialog predicts per strategy: max(0, shrink − wait_released) summed (wait_used: older shells,
+        # pooled). Blocked = everything used
+        cs = target[k].get('contributors') or []
+        rel = released.get(k) or {}
+        blocked = not rooms[k]
+        cs = [dict(c, wait_released=round(abs(float(c.get('wait_amount') or 0) * float(c.get('wait_position') or 0))
+                                          if blocked else rel.get(c['strategy'], 0.0), 6))
+              if 'wait_position' in c else c for c in cs]
+        sh = sum(float(c.get('wait_shrink') or 0) for c in cs)
+        target[k] = dict(target[k], contributors=cs,
+                         wait_used=round(sum(abs(float(c.get('wait_amount') or 0) * float(c.get('wait_position') or 0)) for c in cs)
+                                         if blocked else sh - sum(rooms[k].values()), 6))
     for k in gated_symbols:
         if (k in rooms and target[k].get('wait_shrunk')
                 and _wait_reduces(target[k], diff_actual.get(k))):
