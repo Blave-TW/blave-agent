@@ -2991,11 +2991,14 @@ WAIT_REDUCE_MIN_SHRINK = 0.10
 # is capped at the waiting strategies' own shrink since then (Wei 2026-12-05): wait_shrink now −
 # shrink then − what the book already came down. Without it the key would be pulled to its net
 # target — selling a neighbour's held reduce, or another waiting strategy's surplus the user chose
-# not to chase, along with it. A new wait (no record, or the members' recorded signals changed)
-# starts at shrink 0: the shrink is measured from the signal record. Retaken with this round's
-# shrink when the amounts are (`fresh`): the shrink is measured from the amounts recorded then,
-# and one already released before a restart is not released again (one not yet released by then
-# waits for the next shrink — fewer orders, never more).
+# not to chase, along with it. Only a key with no record at all starts at shrink 0 (a new wait: its
+# first round is the HALT round, where every signal equals its record). Every other case retakes the
+# record at this round's book and shrink and releases nothing that round — the shrink so far counts
+# as used, fewer orders, never more (re-audit rel-0173): the amounts were re-recorded (`fresh`), the
+# key's gated members or their recorded signals changed (one lifted, set to 0, read NaN), the book is
+# flat, on the other side or bigger than at the record (the record was taken without the position, a
+# late fill), or the entry is malformed. A record file that cannot be read or written fails closed:
+# reconcile releases nothing that round.
 _GATE_BOOKS_PATH = 'state/signal_gate_books.json'
 _wait_state_loaded = False
 
@@ -3024,22 +3027,45 @@ def _load_gate_amounts():
 
 
 def _wait_books(target, gated_keys, book, fresh):
-    """{key: (book, shrink) when recorded} for the gated keys; a key not recorded yet, or whose gated
-    members' recorded signals changed, takes this round's."""
-    stored = _load_dict(_GATE_BOOKS_PATH)
-    keep = {}
+    """({key: (book, shrink) at the record}, keys retaken this round) for the gated keys. Raises when the
+    record file cannot be read (after retaking every key) or written: the caller releases nothing."""
+    broken = None
+    stored = None
+    if os.path.exists(_GATE_BOOKS_PATH):
+        try:
+            stored = load_json(_GATE_BOOKS_PATH, encoding='utf-8')
+        except (OSError, ValueError) as e:
+            broken = e
+        if broken is None and not isinstance(stored, dict):
+            broken = ValueError('not an object')
+        if broken is not None:
+            stored = None
+    keep, retaken = {}, set()
     for k in sorted(gated_keys):
         row = target[k]
         gate = {c['strategy']: c['wait_position'] for c in row.get('contributors') or [] if 'wait_position' in c}
+        now_book, now_shrink = _signed_size(book.get(k)), float(row.get('wait_shrink') or 0)
+        if broken is None and k not in (stored or {}):
+            keep[k] = {'book': now_book, 'shrink': 0.0, 'gate': gate}   # a new wait
+            continue
         old = (stored or {}).get(k)
-        same = isinstance(old, dict) and old.get('gate') == gate and _finite(old.get('book')) and _finite(old.get('shrink'))
-        if same and not fresh:
-            keep[k] = old
+        ok = (isinstance(old, dict) and isinstance(old.get('gate'), dict) and _finite(old.get('book'))
+              and _finite(old.get('shrink')))
+        if (not ok or fresh or old['gate'] != gate or float(old['book']) * now_book <= 0
+                or abs(now_book) > abs(float(old['book'])) + 1e-9):
+            keep[k] = {'book': now_book, 'shrink': now_shrink, 'gate': gate}
+            retaken.add(k)
         else:
-            keep[k] = {'book': _signed_size(book.get(k)), 'shrink': float(row.get('wait_shrink') or 0) if same else 0.0, 'gate': gate}
+            keep[k] = old
     if keep != stored:
-        _write_dict(_GATE_BOOKS_PATH, keep)
-    return {k: (float(v['book']), float(v['shrink'])) for k, v in keep.items()}
+        os.makedirs(os.path.dirname(_GATE_BOOKS_PATH), exist_ok=True)
+        tmp = _GATE_BOOKS_PATH + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(keep, f, indent=2)
+        atomic_replace(tmp, _GATE_BOOKS_PATH)
+    if broken is not None:
+        raise ValueError(f'{_GATE_BOOKS_PATH} unreadable ({broken}) — retaken')
+    return {k: (float(v['book']), float(v['shrink'])) for k, v in keep.items()}, retaken
 
 
 def _wait_reduce_cap(row, signed_book, start):
@@ -3048,8 +3074,9 @@ def _wait_reduce_cap(row, signed_book, start):
     already came down since."""
     a, t = signed_book, _signed_size(row)
     start_book, start_shrink = start
-    done = abs(start_book) - abs(a) if start_book * a > 0 else abs(start_book)
-    room = max(0.0, float(row.get('wait_shrink') or 0) - start_shrink - max(0.0, done))
+    if start_book * a <= 0 or abs(a) > abs(start_book) + 1e-9:
+        return None   # _wait_books retakes these; never judged against a record the book has left
+    room = max(0.0, float(row.get('wait_shrink') or 0) - start_shrink - (abs(start_book) - abs(a)))
     if native_units(row.get('asset_spec'), row.get('exchange')):
         room = math.floor(room + 1e-9)   # whole lots, never past the shrink
     step = min(abs(a) - abs(t), room)
@@ -4420,13 +4447,16 @@ def aggregate_portfolio():
             'contributors': data['contributors'],
             'gated':        data['gated'],
         }
+        if data['gated']:
+            # what the gated members that shrank gave up, also in a round a member grew or another
+            # holds the key: a record retaken that round counts it as used (_wait_books)
+            result[key]['wait_shrink'] = round(data.get('shrink', 0.0), 6)
         if data['gated'] and not data.get('hold'):
             # held by signal gates alone: adds wait, a reduce goes out (reconcile
             # checks it against the book) once a gated signal shrank and none grew
             result[key]['wait_reduce'] = True
             if data.get('resized') == {-1}:
                 result[key]['wait_shrunk'] = True
-                result[key]['wait_shrink'] = round(data.get('shrink', 0.0), 6)
     stale = {}
     for name in {c['strategy'] for row in result.values() for c in row['contributors']}:
         try:
@@ -4491,7 +4521,6 @@ def aggregate_portfolio():
         row['gated'] = True
         row.pop('wait_reduce', None)
         row.pop('wait_shrunk', None)
-        row.pop('wait_shrink', None)
         row['unrouted'] = sorted(set(row.get('unrouted') or []) | {name})
         held_unrouted.setdefault(name, []).append(key)
     for name, keys in held_unrouted.items():
@@ -4522,7 +4551,6 @@ def aggregate_portfolio():
             row['awaiting'] = dict(row.get('awaiting') or {}, **{name: round(until)})
             row.pop('wait_reduce', None)
             row.pop('wait_shrunk', None)
-            row.pop('wait_shrink', None)
         logging.info(f"[portfolio] {name}: no first signal yet — what it replaces on {keys} is "
                      f"held (at most {round(until - time.time())}s more)")
     if lifted:
@@ -5231,19 +5259,20 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # when the direction changes; from that round on the symbol diffs normally.
     gated_symbols = {k for k, v in target.items() if v.get('gated')}
     try:
-        books = _wait_books(target, gated_symbols, diff_actual, wait_fresh)
-    except Exception as e:  # no record: nothing is released this round
+        books, retaken = _wait_books(target, gated_symbols, diff_actual, wait_fresh)
+    except Exception as e:  # no usable record: nothing is released this round
         logging.error(f"[reconcile] wait books not refreshed ({type(e).__name__}: {e}) — no wait reduce this round")
-        books = {}
+        books, retaken = {}, set()
     capped = {}
     for k in sorted(books):
         if k in gated_symbols:
             # what the cap already used (shrink at the record + book down since): the save dialog's prediction reads it
             sb, ss = books[k]
             a = _signed_size(diff_actual.get(k))
-            target[k] = dict(target[k], wait_used=round(ss + max(0.0, abs(sb) - abs(a) if sb * a > 0 else abs(sb)), 6))
+            target[k] = dict(target[k], wait_used=round(ss + max(0.0, abs(sb) - abs(a)), 6))
     for k in gated_symbols:
-        if k in books and target[k].get('wait_shrunk') and _wait_reduces(target[k], diff_actual.get(k)):
+        if (k in books and k not in retaken and target[k].get('wait_shrunk')
+                and _wait_reduces(target[k], diff_actual.get(k))):
             row = _wait_reduce_cap(target[k], _signed_size(diff_actual.get(k)), books[k])
             if row is not None and _wait_reduces(row, diff_actual.get(k)):
                 capped[k] = row
