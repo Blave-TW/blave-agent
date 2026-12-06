@@ -2993,12 +2993,13 @@ WAIT_REDUCE_MIN_SHRINK = 0.10
 # target — selling a neighbour's held reduce, or another waiting strategy's surplus the user chose
 # not to chase, along with it. Only a key with no record at all starts at shrink 0 (a new wait: its
 # first round is the HALT round, where every signal equals its record). Every other case retakes the
-# record at this round's book and shrink and releases nothing that round — the shrink so far counts
-# as used, fewer orders, never more (re-audit rel-0173): the amounts were re-recorded (`fresh`), the
-# key's gated members or their recorded signals changed (one lifted, set to 0, read NaN), the book is
-# flat, on the other side or bigger than at the record (the record was taken without the position, a
-# late fill), or the entry is malformed. A record file that cannot be read or written fails closed:
-# reconcile releases nothing that round.
+# record at this round's book and releases nothing that round: the amounts were re-recorded (`fresh`),
+# the key's gated members or their recorded signals changed (one lifted, set to 0, read NaN), or the
+# book is flat, on the other side or bigger than at the record (the record was taken without the
+# position, a late fill). The retaken shrink is this round's or what the old record had used (its shrink
+# + the book's fall since), whichever is larger: a shrink already released never goes out twice, and
+# one not yet released counts as used (Wei 12-06) — fewer orders, never more. A record file that cannot
+# be read, holds a malformed entry or cannot be written fails closed: nothing is released (re-audit r3).
 _GATE_BOOKS_PATH = 'state/signal_gate_books.json'
 _wait_state_loaded = False
 
@@ -3026,34 +3027,41 @@ def _load_gate_amounts():
     return {str(k): float(v) for k, v in (_load_dict(_GATE_AMOUNTS_PATH) or {}).items() if _finite(v)}
 
 
+def _wait_entry_ok(v):
+    return isinstance(v, dict) and isinstance(v.get('gate'), dict) and _finite(v.get('book')) and _finite(v.get('shrink'))
+
+
 def _wait_books(target, gated_keys, book, fresh):
-    """({key: (book, shrink) at the record}, keys retaken this round) for the gated keys. Raises when the
-    record file cannot be read (after retaking every key) or written: the caller releases nothing."""
-    broken = None
+    """({key: (book, shrink) at the record}, keys retaken this round) for the gated keys. A retaken record
+    keeps what the old one had used (its shrink + what the book came down since): this round's shrink
+    may read 0 (a back within 10% of its start, or grown) while the reduce already went out (re-audit
+    r3 B-1e). A record file that cannot be read, or holds a malformed entry, is left as it is and raises:
+    nothing is released while waiting keys exist; once none wait it is removed (B-1f). A failed write
+    raises too. The caller releases nothing when this raises."""
     stored = None
     if os.path.exists(_GATE_BOOKS_PATH):
         try:
             stored = load_json(_GATE_BOOKS_PATH, encoding='utf-8')
         except (OSError, ValueError) as e:
-            broken = e
-        if broken is None and not isinstance(stored, dict):
-            broken = ValueError('not an object')
-        if broken is not None:
-            stored = None
+            stored = e
+        if not isinstance(stored, dict) or not all(_wait_entry_ok(v) for v in stored.values()):
+            if not gated_keys:
+                os.remove(_GATE_BOOKS_PATH)   # nothing waits: no released shrink left to remember
+                return {}, set()
+            raise ValueError(f'{_GATE_BOOKS_PATH} unreadable or malformed ({stored if isinstance(stored, Exception) else "bad entry"}) — kept, nothing released')
     keep, retaken = {}, set()
     for k in sorted(gated_keys):
         row = target[k]
         gate = {c['strategy']: c['wait_position'] for c in row.get('contributors') or [] if 'wait_position' in c}
         now_book, now_shrink = _signed_size(book.get(k)), float(row.get('wait_shrink') or 0)
-        if broken is None and k not in (stored or {}):
+        old = (stored or {}).get(k)
+        if old is None:
             keep[k] = {'book': now_book, 'shrink': 0.0, 'gate': gate}   # a new wait
             continue
-        old = (stored or {}).get(k)
-        ok = (isinstance(old, dict) and isinstance(old.get('gate'), dict) and _finite(old.get('book'))
-              and _finite(old.get('shrink')))
-        if (not ok or fresh or old['gate'] != gate or float(old['book']) * now_book <= 0
-                or abs(now_book) > abs(float(old['book'])) + 1e-9):
-            keep[k] = {'book': now_book, 'shrink': now_shrink, 'gate': gate}
+        ob = float(old['book'])
+        if fresh or old['gate'] != gate or ob * now_book <= 0 or abs(now_book) > abs(ob) + 1e-9:
+            used = float(old['shrink']) + max(0.0, abs(ob) - abs(now_book))
+            keep[k] = {'book': now_book, 'shrink': max(now_shrink, used), 'gate': gate}
             retaken.add(k)
         else:
             keep[k] = old
@@ -3063,8 +3071,6 @@ def _wait_books(target, gated_keys, book, fresh):
         with open(tmp, 'w', encoding='utf-8') as f:
             json.dump(keep, f, indent=2)
         atomic_replace(tmp, _GATE_BOOKS_PATH)
-    if broken is not None:
-        raise ValueError(f'{_GATE_BOOKS_PATH} unreadable ({broken}) — retaken')
     return {k: (float(v['book']), float(v['shrink'])) for k, v in keep.items()}, retaken
 
 

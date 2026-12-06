@@ -269,8 +269,8 @@ for self_ledger in (True, False):
     v.round()
     sig("s", 0.5)
     second = v.round()
-    check(first == [(B, -400, True)] and second == [(B, -300, True)] and v.held[B] == 300,
-          f"{tag} amount 1000→600 reduced, a new process, then the signal halves: the record restarts with the amounts, 300 more ({first}, {second})")
+    check(first == [(B, -400, True)] and second == [] and v.held[B] == 600,
+          f"{tag} amount 1000→600 reduced, a new process, then the signal halves: the 400 already released stays used, the new 300 is within it — nothing (fewer, never more; re-audit r3) ({first}, {second})")
     v = run({"a": (-1.0, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -2000}, self_ledger)
     v.round()
     set_amount("a", 0)
@@ -371,6 +371,50 @@ for self_ledger in (True, False):
     portfolio.atomic_replace = _os_replace
     check(sold(seen) == 0 and v.held[B] == -3000, f"{tag} B-1c the record cannot be written: nothing released (fail closed) ({seen})")
 
+    # Re-audit r3 B-1e: a record retaken in a round where a's shrink reads 0 (back within 10% of its start,
+    # or grown) must not forget the 500 already released; a's next shrink to 0.5 sends nothing more.
+    for why, step in (("restart while a is back at 0.95", lambda v: (sig("a", -0.95), setattr(portfolio, "_wait_state_loaded", False))),
+                      ("restart while a grew to 1.2", lambda v: (sig("a", -1.2), setattr(portfolio, "_wait_state_loaded", False))),
+                      ("a at 0.95 and waiting c reads NaN the same round", lambda v: (sig("a", -0.95), sig("c", float("nan"))))):
+        v = run({"a": (-0.5, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -3000}, self_ledger)
+        seen = [v.round()]
+        step(v)
+        seen.append(v.round())
+        sig("c", -1.0)
+        seen.append(v.round())
+        sig("a", -0.5)
+        seen += [v.round(), v.round()]
+        check(seen[0] == [(B, 500, True)] and sold(seen) == 500 and v.held[B] == -2500,
+              f"{tag} B-1e a's 500 released, {why}, a back to 0.5: nothing more ({seen})")
+    v = run({"a": (-0.5, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -3000}, self_ledger)
+    seen = [v.round()]
+    sig("a", -0.95)
+    seen.append(v.round())
+    set_amount("c", 0)
+    seen.append(v.round())
+    sig("a", -0.5)
+    seen += [v.round(), v.round()]
+    check(seen[0] == [(B, 500, True)] and sold(seen) == 500,
+          f"{tag} B-1e a's 500 released, a at 0.95, then c set to 0 (members change), a back to 0.5: nothing more ({seen})")
+    v = run({"a": (-0.5, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -3000}, self_ledger)
+    seen = [v.round()]
+    sig("a", -0.95)
+    open("state/signal_gate_books.json", "w").write("{x")
+    seen.append(v.round())
+    sig("a", -0.5)
+    seen += [v.round(), v.round()]
+    check(seen[0] == [(B, 500, True)] and sold(seen) == 500,
+          f"{tag} B-1e/B-1f a's 500 released, the record breaks while a is at 0.95, a back to 0.5: nothing more ({seen})")
+    v = run({"a": (-0.5, {"spec": LOTS, "amount": 4}), "c": (-1.0, {"spec": LOTS, "amount": 4})}, {"a": -1.0, "c": -1.0}, {B: -12}, self_ledger)
+    seen = [v.round()]
+    sig("a", -0.95)
+    portfolio._wait_state_loaded = False
+    seen.append(v.round())
+    sig("a", -0.5)
+    seen += [v.round(), v.round()]
+    check(seen[0] == [(B, 2, True)] and sold(seen) == 2 and v.held[B] == -10,
+          f"{tag} B-1e lots: a's 2 lots released, restart while a is back at 0.95, a back to 0.5: nothing more ({seen})")
+
     # other holds on the key still win
     v = run({"a": (-0.5, {}), "n": (float("nan"), {})}, {"a": -1.0}, {B: -1000}, self_ledger)
     calls = v.round()
@@ -433,25 +477,28 @@ books, ret = portfolio._wait_books({B: row(500, {"a": -1.0})}, {B}, held(-1500),
 check(books == {B: (-1500.0, 0.0)} and ret == set(), f"new wait: book now, shrink 0, not retaken ({books}, {ret})")
 books, ret = portfolio._wait_books({B: row(500, {"a": -1.0})}, {B}, held(-1000), False)
 check(books == {B: (-1500.0, 0.0)} and ret == set(), f"same members, book came down: the record stays ({books}, {ret})")
-for why, r, bk, fresh in (("members changed", row(500, {"a": -1.0, "c": -1.0}), -1000, False),
-                          ("amounts re-recorded (fresh)", row(500, {"a": -1.0}), -1000, True),
-                          ("book bigger than the record", row(500, {"a": -1.0}), -1600, False),
-                          ("book flat", row(500, {"a": -1.0}), 0, False),
-                          ("book on the other side", row(500, {"a": -1.0}), 300, False)):
+# retaken shrink = max(this round's, the old record's shrink + the book's fall since)
+for why, r, bk, fresh, want in (("members changed", row(500, {"a": -1.0, "c": -1.0}), -1000, False, 500.0),
+                                ("amounts re-recorded (fresh)", row(500, {"a": -1.0}), -1000, True, 500.0),
+                                ("fresh while this round's shrink reads 0 (B-1e)", row(0, {"a": -1.0}), -1000, True, 500.0),
+                                ("fresh, this round's shrink bigger than what was used", row(800, {"a": -1.0}), -1000, True, 800.0),
+                                ("book bigger than the record", row(500, {"a": -1.0}), -1600, False, 500.0),
+                                ("book flat", row(500, {"a": -1.0}), 0, False, 1500.0),
+                                ("book on the other side", row(500, {"a": -1.0}), 300, False, 1200.0)):
     json.dump({B: {"book": -1500.0, "shrink": 0.0, "gate": {"a": -1.0}}}, open("state/signal_gate_books.json", "w"))
     books, ret = portfolio._wait_books({B: r}, {B}, held(bk), fresh)
-    check(ret == {B} and books[B] == (float(bk), 500.0), f"{why}: retaken at this round's book and shrink, reported ({books}, {ret})")
-json.dump({B: "x"}, open("state/signal_gate_books.json", "w"))
-books, ret = portfolio._wait_books({B: row(500, {"a": -1.0})}, {B}, held(-1000), False)
-check(ret == {B} and books[B] == (-1000.0, 500.0), f"a malformed entry: retaken, reported ({books}, {ret})")
-open("state/signal_gate_books.json", "w").write("{not json")
-try:
-    portfolio._wait_books({B: row(500, {"a": -1.0})}, {B}, held(-1000), False)
-    raised = False
-except ValueError:
-    raised = True
-check(raised and json.load(open("state/signal_gate_books.json")) == {B: {"book": -1000.0, "shrink": 500.0, "gate": {"a": -1.0}}},
-      "an unreadable file: every key retaken at this round's shrink and written, then raises (the round releases nothing)")
+    check(ret == {B} and books[B] == (float(bk), want), f"{why}: retaken at this round's book, shrink {want}, reported ({books}, {ret})")
+for why, text in (("a malformed entry", json.dumps({B: "x"})), ("an unreadable file", "{not json")):
+    open("state/signal_gate_books.json", "w").write(text)
+    try:
+        portfolio._wait_books({B: row(500, {"a": -1.0})}, {B}, held(-1000), False)
+        raised = False
+    except ValueError:
+        raised = True
+    check(raised and open("state/signal_gate_books.json").read() == text,
+          f"{why}: raises and the file is left as it is (B-1f: the old record is what keeps a release from going twice)")
+    books, ret = portfolio._wait_books({}, set(), {}, False)
+    check(books == {} and not os.path.exists("state/signal_gate_books.json"), f"{why}, no key waits any more: the file is removed")
 cap_row = {"side": "short", "size": 500.0, "wait_shrink": 500.0, "asset_spec": None, "exchange": "paper"}
 check(portfolio._wait_reduce_cap(cap_row, -1500.0, (0.0, 0.0)) is None
       and portfolio._wait_reduce_cap(cap_row, -1500.0, (-1000.0, 0.0)) is None
