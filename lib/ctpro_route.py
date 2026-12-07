@@ -54,9 +54,12 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or 
 B_READY = False
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json")
-STATE_PATH = os.path.join(_WS, "state", "ctpro_signal.json")
+# what this module last wrote per product — beside the route, out of the agent's reach (its name is in
+# runtime/agent_turn's credentials guard): a record the agent could edit would let check_tamper "restore" it
+STATE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_signal.json")
 LOCK_DIR = os.path.join(_WS, "state")
 LOCK_WAIT_S = 10
+STALE_TMP_S = 300
 
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
@@ -219,14 +222,23 @@ def _load_state():
 
 
 def _save_state(state):
+    """Raises OSError: a record that did not land is a write that did not happen."""
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    tmp = f"{STATE_PATH}.{os.getpid()}.tmp"
     try:
-        os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-        tmp = f"{STATE_PATH}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f)
         _replace(tmp, STATE_PATH)
-    except OSError as e:
-        logging.warning(f"ctpro: {os.path.basename(STATE_PATH)} not written ({type(e).__name__})")
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+class _LockBusy(OSError):
+    pass
 
 
 def _try_lock(fd):
@@ -255,7 +267,7 @@ def _root_lock(root):
         deadline = time.monotonic() + LOCK_WAIT_S
         while not _try_lock(fd):
             if time.monotonic() >= deadline:
-                raise WriteFailed(f"another Blave process is writing CTPro's {root} file", time.time())
+                raise _LockBusy(f"another Blave process is writing CTPro's {root} file")
             _sleep(0.1)
         try:
             yield
@@ -287,6 +299,22 @@ def _replace(tmp, dst):
             delay = min(delay * 2, RETRY_TOTAL_S - waited) or RETRY_FIRST_S
 
 
+def _sweep_temps(folder):
+    """Temp files a killed writer left in the folder (older than STALE_TMP_S; a live writer's is seconds old)."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith("~Blave_") and name.endswith(".tmp"):
+            p = os.path.join(folder, name)
+            try:
+                if time.time() - os.path.getmtime(p) > STALE_TMP_S:
+                    os.remove(p)
+            except OSError:
+                pass
+
+
 def _write(path, content):
     """This process's own temp file in the folder, read back BEFORE it replaces the signal file;
     read again after, so a file something else put there in between is a failed write."""
@@ -309,32 +337,76 @@ def _write(path, content):
         raise OSError("signal file reads back different from what was written")
 
 
-def _restore(venue, root, folder, row, found):
-    """The file is not what Blave wrote: put Blave's content back, HALT, audit. Never gated —
-    it undoes a change nobody sent through the gates."""
+def _restore_ok(venue, root, recorded, found):
+    """Put Blave's last line back only when that is certain and safe: B_READY, the file still parses,
+    the recorded target is no farther from 0 than what was found on the same side (or 0), and the gates
+    pass for that move. Anything else only HALTs."""
+    if not B_READY:
+        return False
+    rec, now = file_target(recorded), file_target(found)
+    if rec is None or now is None or not (rec == 0 or ((rec > 0) == (now > 0) and abs(rec) <= abs(now))):
+        return False
     try:
-        _write(signal_path(root, folder), row["content"])
-        restored = True
-    except OSError:
-        restored = False
+        _gates(venue, root, now, rec, "reconciler")
+    except Exception:
+        return False
+    return True
+
+
+def _restore(venue, root, folder, row, found):
+    """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit."""
+    restored = False
+    if isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
+        try:
+            _write(signal_path(root, folder), row["content"])
+            restored = True
+        except OSError:
+            pass
     guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
                 found=None if found is None else found[:60])
     reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
-              f"{'，已改回' if restored else '，改不回去'}並暫停。請先在 CTPro 關掉交易開關再檢查。")
+              f"{'，已改回' if restored else ''}並暫停。請先在 CTPro 關掉交易開關再檢查。")
     if not guard.halted():
         guard.trip_halt(reason, "reconciler", ctpro_tamper=root)
     return restored
 
 
+def _recorded(row, folder):
+    return (isinstance(row, dict) and row.get("folder") == folder
+            and (isinstance(row.get("content"), str) or isinstance(row.get("pending"), str)))
+
+
 def _tampered(row, current, folder):
-    """Recorded for this folder (a folder the user picked again starts unrecorded) and not what it says."""
-    return (isinstance(row, dict) and isinstance(row.get("content"), str) and row.get("folder") == folder
-            and current != row["content"])
+    """The file differs from what Blave wrote (or is about to: `pending`, recorded before the write).
+    No record for this folder: a file holding a position Blave never wrote is a tamper too."""
+    if not _recorded(row, folder):
+        return current is not None and file_target(current) != 0
+    ok = [v for v in (row.get("content"), row.get("pending")) if isinstance(v, str)]
+    if not isinstance(row.get("content"), str):
+        ok.append(None)   # nothing landed here yet: a first write killed before its file is no tamper
+    return current not in ok
+
+
+def _quarantine(venue, folder, name):
+    """A Blave_*.txt nobody here wrote: moved aside (kept, never deleted) and HALT."""
+    src = os.path.join(folder, name)
+    dst = f"{src}.quarantine-{int(time.time())}"
+    try:
+        os.replace(src, dst)
+        moved = True
+    except OSError:
+        moved = False
+    guard.audit("ctpro_tamper", venue=venue, file=name, quarantined=moved)
+    if not guard.halted():
+        guard.trip_halt(f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{name}），"
+                        f"{'已移到旁邊' if moved else '移不走'}並暫停。請先在 CTPro 關掉交易開關再檢查。",
+                        "reconciler", ctpro_tamper=name)
 
 
 def check_tamper(venue):
-    """Every recorded product whose file differs from what this module last wrote (changed,
-    or removed): restored and HALT. Returns those roots. Nothing recorded → nothing to check."""
+    """Every product file that is not what this module wrote (changed, removed, or one it never wrote that
+    holds a position) and every other Blave_*.txt in the folder: HALT (restored or set aside, never deleted).
+    Returns what was hit."""
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -344,6 +416,7 @@ def check_tamper(venue):
     folder = route.get("folder")
     if not isinstance(folder, str) or not folder.strip():
         return []
+    _sweep_temps(folder)
     hit = []
     for root in ROOTS:
         with _root_lock(root):
@@ -352,9 +425,31 @@ def check_tamper(venue):
                 current = read_signal(root, folder)
             except OSError:
                 continue
-            if _tampered(row, current, folder):
+            recorded = _recorded(row, folder)
+            if not _tampered(row, current, folder):
+                if recorded and current is not None and current == row.get("pending") != row.get("content"):
+                    # the write landed and its writer died before the record did: the record catches up
+                    state = _load_state()
+                    state[root] = dict(row, content=current, pending=None)
+                    try:
+                        _save_state(state)
+                    except OSError:
+                        pass
+                continue
+            if recorded:
                 _restore(venue, root, folder, row, current)
-                hit.append(root)
+            else:
+                _quarantine(venue, folder, signal_name(root) + ".txt")
+            hit.append(root)
+    known = {signal_name(r).lower() + ".txt" for r in ROOTS}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        names = []
+    for name in names:
+        if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
+            _quarantine(venue, folder, name)
+            hit.append(name)
     return hit
 
 
@@ -379,41 +474,88 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     if not route or route.get("on") is not True or route.get("venue") != venue:
         raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
     folder = _folder(route)
-    with _root_lock(root):
+    try:
+        with _root_lock(root):
+            return _write_locked(venue, root, target, base, source, lots_cap, folder)
+    except (_LockBusy, _Unsaved) as e:
+        _failed(venue, root, target, source, e)
+
+
+class _Unsaved(OSError):
+    pass
+
+
+def _failed(venue, root, target, source, err):
+    """A write that did not happen (or happened without its record): the root's lag clock, audited,
+    WriteFailed. `first` = this root had no failure open (the caller's row is a new notice)."""
+    try:
         state = _load_state()
         row = state.get(root) if isinstance(state.get(root), dict) else {}
-        try:
-            current = read_signal(root, folder)
-        except OSError:
-            current = None
-        if _tampered(row, current, folder):
-            _restore(venue, root, folder, row, current)
-            raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — put back, "
-                               f"trading paused; {target} not written")
-        now = file_target(current)
-        _gates(venue, root, base if now is None else now, target, source)
-        content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
-        if current == content:
-            if row.get("failed_since"):
-                state[root] = {k: v for k, v in row.items() if not k.startswith("failed_")}
-                _save_state(state)
-            return {"written": False, "content": content}
-        try:
-            _write(signal_path(root, folder), content)
-        except OSError as e:
-            first = not row.get("failed_since")
-            since = row.get("failed_since") or time.time()
-            state[root] = dict(row, failed_since=since, failed_target=target)
-            _save_state(state)
-            guard.audit("ctpro_write_failed", venue=venue, symbol=root, target=target, source=source,
-                        error=type(e).__name__)
-            code = getattr(e, "winerror", None) or getattr(e, "errno", None) or ""
-            logging.error(f"ctpro: {signal_name(root)}.txt not written ({type(e).__name__} {code})")
-            raise WriteFailed(f"CTPro signal file for {root} not written ({type(e).__name__})", since,
-                              first) from None
-        state[root] = {"content": content, "target": target, "at": time.time(), "source": source,
-                       "folder": folder}
+    except Exception:
+        state, row = {}, {}
+    first = not row.get("failed_since")
+    since = row.get("failed_since") or time.time()
+    state[root] = dict(row, failed_since=since, failed_target=target)
+    try:
         _save_state(state)
+    except OSError:
+        pass
+    guard.audit("ctpro_write_failed", venue=venue, symbol=root, target=target, source=source,
+                error=type(err).__name__)
+    code = getattr(err, "winerror", None) or getattr(err, "errno", None) or ""
+    logging.error(f"ctpro: {signal_name(root)}.txt not written ({type(err).__name__} {code})")
+    raise WriteFailed(f"CTPro signal file for {root} not written ({type(err).__name__})", since, first) from None
+
+
+def _write_locked(venue, root, target, base, source, lots_cap, folder):
+    state = _load_state()
+    row = state.get(root) if isinstance(state.get(root), dict) else {}
+    try:
+        current = read_signal(root, folder)
+    except OSError:
+        current = None
+    if _tampered(row, current, folder):
+        if _recorded(row, folder):
+            _restore(venue, root, folder, row, current)
+        else:
+            _quarantine(venue, folder, signal_name(root) + ".txt")
+        raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — trading paused; "
+                           f"{target} not written")
+    now = file_target(current)
+    _gates(venue, root, base if now is None else now, target, source)
+    content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
+    mine = {k: row.get(k) for k in ("content",)} if row.get("folder") == folder else {"content": None}
+    if current == content:
+        if row.get("failed_since"):
+            state[root] = {k: v for k, v in row.items() if not k.startswith("failed_")}
+            try:
+                _save_state(state)
+            except OSError:
+                pass
+        return {"written": False, "content": content}
+    # recoverable order: the target about to be written is on record first, so a writer killed after the
+    # file landed leaves a file check_tamper knows (pending), never one it would "restore" over
+    state[root] = dict(row, **mine, pending=content, folder=folder)
+    try:
+        _save_state(state)
+    except OSError as e:
+        raise _Unsaved(f"record not saved before the write ({type(e).__name__})") from None
+    try:
+        _write(signal_path(root, folder), content)
+    except OSError as e:
+        state[root] = dict(row, **mine, pending=None, folder=folder)
+        try:
+            _save_state(state)
+        except OSError:
+            pass
+        _failed(venue, root, target, source, e)
+    state[root] = {"content": content, "pending": None, "target": target, "at": time.time(),
+                   "source": source, "folder": folder}
+    try:
+        _save_state(state)
+    except OSError as e:
+        # the file says the new target, the record still has it as pending: not a tamper, but not done
+        raise _Unsaved(f"record not saved after the write ({type(e).__name__})") from None
     guard.audit("ctpro_write", venue=venue, symbol=root, target=target, base=base, source=source)
     logging.info(f"ctpro: {signal_name(root)}.txt → {target} ({source})")
     return {"written": True, "content": content}
@@ -437,10 +579,21 @@ def account_net(rows, root):
 
 
 def market_shut():
-    """TAIFEX regular session closed (lib/tw_clock): CTPro's order would only queue to the open."""
+    """TAIFEX regular session closed (lib/tw_clock), or a session hour on a day Blave's trading calendar
+    says is closed (lib.data._tw_feed_closed, the holiday table; one short try, unknown = open): CTPro's
+    order would only queue to the open."""
     try:
         from lib import tw_clock
-        return tw_clock.queued_until() is not None
+        if tw_clock.queued_until() is not None:
+            return True
+    except Exception:
+        return False
+    try:
+        from lib import data
+        from lib.venue_wiring import read_env
+        env = read_env(os.path.join(_WS, ".env"))
+        return data._tw_feed_closed(time.time(), {"api-key": env.get("blave_api_key", ""),
+                                                  "secret-key": env.get("blave_secret_key", "")}) is True
     except Exception:
         return False
 

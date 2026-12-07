@@ -230,7 +230,7 @@ def _abs_rule_path(path):
 # `//`-anchored rule. Edit is denied too — a written "live": true is how production gets
 # switched on. Bash goes through _cred_bash_guard_hooks.
 CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials")
-CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_route*")
+CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_*")
 CREDENTIAL_RULES = [f"{tool}({_abs_rule_path(CREDENTIALS_DIR)}/{g})"
                     for tool in ("Read", "Edit") for g in CREDENTIAL_SECRET_GLOBS]
 PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
@@ -239,7 +239,9 @@ PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
 # says, so the agent never reads, writes or lists it. The folder is in <base>/credentials/ctpro_route.json
 # (the runtime writes it; same path as lib/ctpro_route.ROUTE_PATH, tests/check_cred_guard.py pins it).
 CTPRO_ROUTE_PATH = os.path.join(CREDENTIALS_DIR, "ctpro_route.json")
-CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:(?:TXF|MXF|TMF)\b|[A-Z]{0,2}[*?\[])", re.IGNORECASE)
+CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:TXF|MXF|TMF)\b", re.IGNORECASE)
+# a wildcard after Blave_ — only where a signal folder is set (BLAVE_* env names are everyday commands)
+CTPRO_WILDCARD_RE = re.compile(r"\bBlave_[A-Z]{0,2}[*?\[]", re.IGNORECASE)
 
 
 def ctpro_folder():
@@ -1732,7 +1734,7 @@ CRED_BASH_DENY_RE = re.compile(
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
-    r"|\bctpro_route\.json\b"
+    r"|\bctpro_(?:route|signal)\.json\b"
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
     "Refused by the Blave runtime — the broker vaults, certificates, upload keys and the 統一 SDK logs "
@@ -1833,6 +1835,8 @@ def ctpro_bash_denied(cmd, folder=None):
     folder = folder if folder is not None else ctpro_folder()
     if not folder:
         return False
+    if CTPRO_WILDCARD_RE.search(cmd):
+        return True
     flat = _norm_path(_expand_refs(cmd))
     return any(f and f in flat for f in _path_forms(folder))
 

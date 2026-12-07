@@ -5281,6 +5281,8 @@ def _unbind_targets(args, cmd):
 
 # lib/ctpro_route.ROUTE_PATH: which TW broker sends through CTPro (desktop; written by the runtime only)
 CTPRO_ROUTE_PATH = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials", "ctpro_route.json")
+# lib/ctpro_route.STATE_PATH: what Blave last wrote per product — goes with the route
+CTPRO_SIGNAL_STATE_PATH = os.path.join(os.path.dirname(CTPRO_ROUTE_PATH), "ctpro_signal.json")
 
 
 def _drop_ctpro_route(venue_ids):
@@ -5293,13 +5295,20 @@ def _drop_ctpro_route(venue_ids):
     except (OSError, ValueError):
         route = None   # broken: it refuses every TW broker's orders (fail closed) — a TW unbind is the way out
     if route is None or not isinstance(route, dict):
-        if any(venue_traits.has(v, "hand_wired") for v in venue_ids):
-            os.replace(CTPRO_ROUTE_PATH, CTPRO_ROUTE_PATH + ".corrupt")
-            _log("ctpro route unreadable — set aside with the TW broker unbind")
-        return
-    if route.get("venue") in venue_ids:
+        if not any(venue_traits.has(v, "hand_wired") for v in venue_ids):
+            return
+        os.replace(CTPRO_ROUTE_PATH, CTPRO_ROUTE_PATH + ".corrupt")
+        _log("ctpro route unreadable — set aside with the TW broker unbind")
+    elif route.get("venue") in venue_ids:
         os.remove(CTPRO_ROUTE_PATH)
         _log(f"ctpro route dropped with the {route.get('venue')} unbind")
+    else:
+        return
+    # a rebind to the same folder starts unrecorded: no old target is ever taken for Blave's
+    try:
+        os.remove(CTPRO_SIGNAL_STATE_PATH)
+    except FileNotFoundError:
+        pass
 
 
 @_ctl_locked  # its stop through the membership clear: no hang kill and no start in between

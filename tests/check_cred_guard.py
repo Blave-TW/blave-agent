@@ -109,11 +109,14 @@ t(f"② 放行:{len(ALLOW)} 條日常指令不誤擋", not [c for c in ALLOW if 
 t("② KNOWN_GAPS 現在確實擋不到(擋到了就把它搬進 BLOCK)", not [c for c in KNOWN_GAPS if at.cred_bash_denied(c)])
 
 # ── ④ CTPro:路徑檔與訊號資料夾 ──
-t("④ ctpro_route.json 的 Read + Edit 規則在每個回合的 disallowed 裡",
-  all(f"{tool}({anchor}/ctpro_route*)" in rules for tool in ("Read", "Edit")))
+t("④ ctpro_route.json 與 ctpro_signal.json(Blave 寫過什麼的紀錄)的 Read + Edit 規則在每個回合的 disallowed 裡",
+  all(f"{tool}({anchor}/ctpro_*)" in rules for tool in ("Read", "Edit"))
+  and all(fnmatch.fnmatch(n, "ctpro_*") for n in ("ctpro_route.json", "ctpro_signal.json")))
 CT_BLOCK = [r"cat ../credentials/ctpro_route.json", r"type C:\blave-agent\credentials\ctpro_route.json",
             r"Get-Content ..\credentials\ctpro_route.json",
-            r"python -c \"import json; json.dump({}, open('../credentials/ctpro_route.json','w'))\""]
+            r"python -c \"import json; json.dump({}, open('../credentials/ctpro_route.json','w'))\"",
+            r"cat ../credentials/ctpro_signal.json", r"type C:\blave-agent\credentials\ctpro_signal.json",
+            r"python -c \"import json; json.dump({'TMF': {}}, open('../credentials/ctpro_signal.json','w'))\""]
 t(f"④ 路徑檔:{len(CT_BLOCK)} 條讀／改都擋", not [c for c in CT_BLOCK if not at.cred_bash_denied(c)],
   [c for c in CT_BLOCK if not at.cred_bash_denied(c)])
 t("④ 路徑檔與 lib 同一個位置(<base>/credentials/ctpro_route.json)",
@@ -136,6 +139,10 @@ t(f"④ 資料夾:{len(F_ALLOW)} 條日常指令放行", not [c for c in F_ALLOW
   [c for c in F_ALLOW if at.ctpro_bash_denied(c)])
 t("④ 沒有路徑檔時只擋訊號檔名", at.ctpro_bash_denied(r"dir C:\Blave-CTPro", folder="") is False
   and at.ctpro_bash_denied("cat Blave_TMF.txt", folder="") is True)
+ENV_ALLOW = ["env | grep BLAVE_*", r"grep -E 'BLAVE_[A-Z_]+' .env", "ls cache/blave_*", "printenv | grep -i blave_?"]
+t("④ 沒設資料夾的機器:BLAVE_* 這類日常指令不擋(萬用字元那條只在有資料夾時比對)",
+  not [c for c in ENV_ALLOW if at.ctpro_bash_denied(c, folder="")], [c for c in ENV_ALLOW if at.ctpro_bash_denied(c, folder="")])
+t("④ 有資料夾的機器:Blave_ 後接萬用字元照擋", at.ctpro_bash_denied("dir C:\\Temp\\Blave_*", folder=CTPRO_FOLDER))
 # 稽核 2026-12-07 P2-6 探針(scratchpad ctpro-ac-audit/guardprobe.py)的每一種寫法:擋得到的進 BLOCK,
 # 擋不到的進 CTPRO_KNOWN_GAPS(那些寫進去的檔由 lib/ctpro_route.check_tamper 改回並 HALT,tests/check_ctpro_route.py T1)
 _saved_env = {k: os.environ.get(k) for k in ("SystemDrive", "HOME", "USERPROFILE")}

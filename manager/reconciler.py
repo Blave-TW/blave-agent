@@ -382,10 +382,10 @@ def _ctpro_routed(venue):
 def _ctpro_tamper_round():
     """Every round on a machine routed to CTPro: a signal file changed outside Blave is put back
     and HALTs (lib/ctpro_route.check_tamper; spec §5.7 ③) before this round reads or writes."""
-    venue = _hand_wired_routed()
-    if not venue or not _ctpro_routed(venue):
-        return
     try:
+        venue = _hand_wired_routed()
+        if not venue or not _ctpro_routed(venue):
+            return
         from lib import ctpro_route
         hit = ctpro_route.check_tamper(venue)
     except Exception as e:  # never the round's reason to fail

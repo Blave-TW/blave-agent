@@ -44,6 +44,7 @@ cr.ROUTE_PATH = os.path.join(TMP, "credentials", "ctpro_route.json")
 cr.STATE_PATH = os.path.join(TMP, "state", "ctpro_signal.json")
 cr.LOCK_DIR = os.path.join(TMP, "state")
 cr._sleep = lambda s: None
+real_market_shut = cr.market_shut
 cr.market_shut = lambda: False   # the session is open unless a check says otherwise
 
 red = 0
@@ -483,8 +484,10 @@ except cr.WriteFailed as e:
 holder.kill()
 holder.wait()
 cr._sleep, cr.LOCK_WAIT_S = real_sleep, real_wait
-check(lk is not None and sig("TMF") == before, f"W13 another process writing the same product: this one waits, then "
-                                                f"WriteFailed, nothing written ({lk})")
+check(lk is not None and sig("TMF") == before and lk.first
+      and json.load(open(cr.STATE_PATH))["TMF"].get("failed_since") == lk.since,
+      f"W13 another process writing the same product: this one waits, then WriteFailed (a notice, its lag clock "
+      f"started), nothing written ({lk})")
 for bad in (dict(source="agent"), dict(source="reconciler", root="BTCUSDT"), dict(source="reconciler", target=1.5)):
     kw = {"source": bad["source"]}
     try:
@@ -628,8 +631,10 @@ check(hit == ["TMF"] and sig("TMF")[0] == mine and guard.halted() and info.get("
       f"T1 changed outside Blave: put back to Blave's line, HALT (source reconciler, CTPro reason), audited ({hit}, {info})")
 guard.clear_halt("test")
 os.remove(cr.signal_path("TMF", FOLDER))
-check(cr.check_tamper("capital") == ["TMF"] and sig("TMF")[0] == mine and guard.halted(),
-      "T2 deleted outside Blave: written back, HALT")
+t2 = cr.check_tamper("capital")
+check(t2 == ["TMF"] and sig("TMF")[0] is None and guard.halted(),
+      f"T2 deleted outside Blave: HALT only — what CTPro holds now is unknown, so nothing is written back "
+      f"({t2}, {sig('TMF')[0]}, {guard.halted()})")
 guard.clear_halt("test")
 with open(cr.signal_path("TMF", FOLDER), "w") as f:
     f.write("TMF1,Blave_TMF,0,0,-3,0,0,6,0")
@@ -638,9 +643,12 @@ try:
     te = None
 except guard.Halted as e:
     te = e
-check(te is not None and sig("TMF")[0] == mine and guard.halted(),
-      "T3 a write that finds the file changed: puts Blave's line back, HALT, the new target is not written")
+check(te is not None and sig("TMF")[0] == "TMF1,Blave_TMF,0,0,-3,0,0,6,0" and guard.halted(),
+      "T3 a write that finds the file changed to the other side: HALT only (putting 1 back would cross 0), "
+      "the new target is not written")
 guard.clear_halt("test")
+with open(cr.signal_path("TMF", FOLDER), "w") as f:
+    f.write(mine)
 check(cr.check_tamper("capital") == [], "T4 untouched: nothing found, no HALT")
 other = os.path.join(TMP, "Other-CTPro")
 os.makedirs(other, exist_ok=True)
@@ -658,6 +666,152 @@ check(sig("TMF")[0] == mine and guard.halted(), "T6 the reconciler checks every 
 guard.clear_halt("test")
 check("_ctpro_tamper_round()" in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read().split(
     "def _get_positions_guarded(")[1].split("def ")[0], "T7 …at the top of _get_positions_guarded")
+
+# ── N: the record, and files Blave never wrote (re-audit N1–N3, P2-7, P3) ─────
+print("== N record")
+check('STATE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_signal.json")'
+      in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read(),
+      "N1a the record lives in <base>/credentials beside the route, out of the workspace")
+
+
+def forge(content, file_content, folder=FOLDER):
+    clear_sig()
+    with open(cr.signal_path("TMF", folder), "w") as f:
+        f.write(file_content)
+    json.dump({"TMF": {"content": content, "folder": folder}}, open(cr.STATE_PATH, "w"))
+
+
+forge("TMF1,Blave_TMF,0,0,5,0,0,6,0", "TMF1,Blave_TMF,0,0,1,0,0,6,0")
+hit = cr.check_tamper("capital")
+check(hit == ["TMF"] and target_in_file() == 1 and guard.halted(),
+      f"N1b a record saying 5 against a file saying 1: never written out to 5 (farther from 0) — HALT only ({target_in_file()})")
+guard.clear_halt("test")
+forge("TMF1,Blave_TMF,0,0,1,0,0,6,0", "TMF1,Blave_TMF,0,0,3,0,0,6,0")
+json.dump({"book_hold": {"venue": "capital"}}, open(guard.ACCOUNT_GUARD_PATH, "w"))
+cr.check_tamper("capital")
+os.remove(guard.ACCOUNT_GUARD_PATH)
+check(target_in_file() == 3 and guard.halted(), "N1c putting 1 back is a reduce the account hold refuses: HALT only")
+guard.clear_halt("test")
+forge("TMF1,Blave_TMF,0,0,1,0,0,6,0", "TMF1,Blave_TMF,0,0,3,0,0,6,0")
+cr.B_READY = False
+cr.check_tamper("capital")
+cr.B_READY = True
+check(target_in_file() == 3 and guard.halted(), "N0 B_READY False: a tamper HALTs, nothing is written back")
+guard.clear_halt("test")
+# killed between the steps of a write
+forge("TMF1,Blave_TMF,0,0,1,0,0,6,0", "TMF1,Blave_TMF,0,0,2,0,0,6,0")
+json.dump({"TMF": {"content": "TMF1,Blave_TMF,0,0,1,0,0,6,0", "pending": "TMF1,Blave_TMF,0,0,2,0,0,6,0",
+                   "folder": FOLDER}}, open(cr.STATE_PATH, "w"))
+hit = cr.check_tamper("capital")
+st = json.load(open(cr.STATE_PATH))["TMF"]
+check(hit == [] and not guard.halted() and target_in_file() == 2 and st["content"].split(",")[4] == "2",
+      f"N2a killed after the file landed, before its record: not a tamper, nothing written back, the record catches up ({st})")
+forge("TMF1,Blave_TMF,0,0,1,0,0,6,0", "TMF1,Blave_TMF,0,0,1,0,0,6,0")
+json.dump({"TMF": {"content": "TMF1,Blave_TMF,0,0,1,0,0,6,0", "pending": "TMF1,Blave_TMF,0,0,2,0,0,6,0",
+                   "folder": FOLDER}}, open(cr.STATE_PATH, "w"))
+check(cr.check_tamper("capital") == [] and not guard.halted() and target_in_file() == 1,
+      "N2b killed after the record, before the file: not a tamper")
+clear_sig()
+json.dump({"TMF": {"content": None, "pending": "TMF1,Blave_TMF,0,0,2,0,0,6,0", "folder": FOLDER}},
+          open(cr.STATE_PATH, "w"))
+check(cr.check_tamper("capital") == [] and not guard.halted() and sig("TMF")[0] is None,
+      "N2e the very first write killed before its file landed: no file is not a tamper")
+real_save, saves = cr._save_state, []
+
+
+def save_fails_on(n):
+    def _s(state):
+        saves.append(1)
+        if len(saves) == n:
+            raise OSError(28, "No space left on device")
+        return real_save(state)
+    return _s
+
+
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+del saves[:]
+cr._save_state = save_fails_on(1)
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    sv = None
+except cr.WriteFailed as e:
+    sv = e
+cr._save_state = real_save
+check(sv is not None and sv.first and target_in_file() == 1,
+      f"N2c the record cannot be saved before the write: WriteFailed (a notice), the file not touched ({sv})")
+del saves[:]
+cr._save_state = save_fails_on(2)
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    sv = None
+except cr.WriteFailed as e:
+    sv = e
+cr._save_state = real_save
+check(sv is not None and target_in_file() == 2 and cr.check_tamper("capital") == [] and not guard.halted(),
+      f"N2d the record cannot be saved after the write: WriteFailed, never swallowed; the landed file is not a tamper ({sv})")
+# files Blave never wrote
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+with open(os.path.join(FOLDER, "Blave_TXF.txt"), "w") as f:
+    f.write("TXF1,Blave_TXF,0,0,3,0,0,2,0")
+with open(os.path.join(FOLDER, "Blave_MXF.txt"), "w") as f:
+    f.write("MXF1,Blave_MXF,0,0,0,0,0,2,0")
+with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
+    f.write("x")
+hit = cr.check_tamper("capital")
+left_names = sorted(os.listdir(FOLDER))
+check(sorted(hit) == ["Blave_FOO.txt", "TXF"] and guard.halted()
+      and "Blave_TXF.txt" not in left_names and "Blave_FOO.txt" not in left_names
+      and any(n.startswith("Blave_TXF.txt.quarantine-") for n in left_names)
+      and any(n.startswith("Blave_FOO.txt.quarantine-") for n in left_names)
+      and "Blave_MXF.txt" in left_names and target_in_file() == 1,
+      f"N3 a Blave_*.txt Blave never wrote (a position, or any other name): set aside (kept), HALT; a 0 file "
+      f"and Blave's own are left ({hit}, {left_names})")
+guard.clear_halt("test")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+with open(os.path.join(FOLDER, "Blave_TXF.txt"), "w") as f:
+    f.write("TXF1,Blave_TXF,0,0,2,0,0,2,0")
+try:
+    cr.write_target("capital", "TXF", 0, base=0, source="flatten")
+    nh = None
+except guard.Halted as e:
+    nh = e
+check(nh is not None and guard.halted() and not os.path.exists(os.path.join(FOLDER, "Blave_TXF.txt")),
+      "N3b a write that finds a position file Blave never wrote: not taken as the current target — set aside, HALT")
+guard.clear_halt("test")
+# P3: stale temp files, the reconciler's check inside try, the holiday table
+clear_sig()
+old_tmp, new_tmp = os.path.join(FOLDER, "~Blave_TMF.999991.tmp"), os.path.join(FOLDER, "~Blave_TMF.999992.tmp")
+for p_ in (old_tmp, new_tmp):
+    open(p_, "w").write("x")
+os.utime(old_tmp, (time.time() - 3600, time.time() - 3600))
+cr.check_tamper("capital")
+check(not os.path.exists(old_tmp) and os.path.exists(new_tmp), "P3a a dead writer's old temp file is swept; a fresh one stays")
+os.remove(new_tmp)
+real_hw = rc._hand_wired_routed
+rc._hand_wired_routed = lambda: (_ for _ in ()).throw(RuntimeError("venue lookup broke"))
+try:
+    rc._ctpro_tamper_round()
+    tr = None
+except Exception as e:  # noqa: BLE001
+    tr = e
+rc._hand_wired_routed = real_hw
+check(tr is None, f"P3b the reconciler's tamper check never takes the round down ({tr})")
+import lib.tw_clock as twc  # noqa: E402
+import lib.data as ldata  # noqa: E402
+real_q, real_closed = twc.queued_until, ldata._tw_feed_closed
+twc.queued_until = lambda now=None: None
+ldata._tw_feed_closed = lambda now, headers: True
+holiday = real_market_shut()
+ldata._tw_feed_closed = lambda now, headers: False
+trading = real_market_shut()
+twc.queued_until = lambda now=None: 123.0
+night = real_market_shut()
+twc.queued_until, ldata._tw_feed_closed = real_q, real_closed
+check(holiday is True and trading is False and night is True,
+      f"P3c market shut = outside the session, or a session hour on a holiday-table day ({holiday}, {trading}, {night})")
 
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")
@@ -834,6 +988,10 @@ for venue, dropped in (("capital", {{"capital"}}), ("president", {{"capital"}}),
     json.dump({{"venue": venue, "on": True, "folder": "x"}}, open(cl.CTPRO_ROUTE_PATH, "w"))
     cl._drop_ctpro_route(dropped)
     out.append(os.path.exists(cl.CTPRO_ROUTE_PATH))
+open(cl.CTPRO_SIGNAL_STATE_PATH, "w").write("{{}}")
+json.dump({{"venue": "capital", "on": True, "folder": "x"}}, open(cl.CTPRO_ROUTE_PATH, "w"))
+cl._drop_ctpro_route({{"capital"}})
+out.append(os.path.exists(cl.CTPRO_SIGNAL_STATE_PATH))
 for dropped in ({{"bingx"}}, {{"president"}}):
     open(cl.CTPRO_ROUTE_PATH, "w").write("{{broken")
     cl._drop_ctpro_route(dropped)
@@ -845,8 +1003,9 @@ print(out)
 """], capture_output=True, text=True, cwd=ub,
                        env={**os.environ, "BLAVE_AGENT_WORKSPACE": os.path.join(ub, "workspace"),
                             "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub})
-check(child.stdout.strip().endswith("[False, True, True, True, False, True, 'ctpro_refused']"),
-      f"C13 unbinding the routed broker drops the route; another venue's unbind leaves it; a broken route is set "
+check(child.stdout.strip().endswith("[False, True, True, False, True, False, True, 'ctpro_refused']"),
+      f"C13 unbinding the routed broker drops the route and Blave's record of the folder; another venue's unbind leaves "
+      f"it; a broken route is set "
       f"aside by a TW unbind (the way out), kept by a crypto one; 統一's test order reads ctpro_refused, not unknown "
       f"({child.stdout.strip()[-80:]} {child.stderr.strip()[-300:]})")
 
