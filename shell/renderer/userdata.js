@@ -100,29 +100,36 @@ async function udLoad() {
   UD.failed = !(r && r.ok);
   if (UD.id) { UD.detail = r && r.ok ? r : null; if (r && r.error === "NOT_FOUND") { UD.id = null; return udLoad(); } }
   else { UD.list = r && r.ok ? r.sets : UD.list; UD.drafts = Array.isArray(drafts) ? drafts : []; if (r && r.ok) udCountSet(r.sets); }
-  const k = UD.keep && UD.keep.seq === seq ? UD.keep.k : null; UD.keep = null;   // 只認發起這一次讀取的那份(被新的讀取蓋掉就不搶焦點)
-  if (UD.open && !$("ud").hidden) { udPaint(); if (k) udFocusBack(k); }
+  const keep = UD.keep && UD.keep.seq === seq ? UD.keep : null; UD.keep = null;   // 只認發起這一次讀取的那份(被新的讀取蓋掉就不搶焦點、不動捲軸)
+  if (UD.open && !$("ud").hidden) { udPaint(); if (keep) { $("ud").scrollTop = keep.top; if (keep.k) udFocusBack(keep.k); } }
 }
 /* 背景重讀(回合結束、視窗回到前景;設計 data-page-pending-draft §2.5):資料頁開著、在清單或腳本詳情、沒開框才重讀,焦點留在原處。
    手動資料詳情有輸入列(重畫會吃掉打到一半的字)、達錢自己輪詢,都不重讀。回 true = 有重讀 */
 function udBgReload() {
   if (!udOn() || !UD.open || $("ud").hidden || UD.m || !$("udm-scrim").hidden || (typeof delCtx !== "undefined" && delCtx)) return false;
   if (UD.id && (UD.id === TC_ID || !(UD.detail && UD.detail.kind === "script"))) return false;
-  UD.keep = { seq: UD.seq + 1, k: udFocusKey() };   // udLoad 第一行就 ++UD.seq
+  UD.keep = { seq: UD.seq + 1, k: udFocusKey(), top: $("ud").scrollTop };   // udLoad 第一行就 ++UD.seq;整頁重建後捲軸照原位
   udLoad();
   return true;
 }
-// 重畫前記下焦點在哪(清單列記那一列的 id／草稿 id,其他記字),重畫後找回同一個;那一列不在了就交給標題
+/* 重畫前記下焦點在哪,重畫後找回同一個:清單列記那一列的資料 id／草稿 id;其他元素依序認 id、data-k、aria-label
+   (同字的鈕,例如每個金鑰來源各一顆〔修改〕,aria-label 帶來源名),都沒有才用同種元素裡的第幾個。那一列不在了就交給標題 */
 function udFocusKey() {
   const a = document.activeElement, root = $("ud");
   if (!a || a === root || !root.contains(a)) return null;
-  const tr = a.closest("tr[data-go], tr[data-draft]");
-  return { go: tr ? tr.dataset.go || null : null, draft: tr ? tr.dataset.draft || null : null, tag: a.tagName, txt: a.textContent };
+  const tr = a.closest("tr[data-go], tr[data-draft]"), tag = a.tagName.toLowerCase();
+  return { go: tr ? tr.dataset.go || null : null, draft: tr ? tr.dataset.draft || null : null, tag, id: a.id || null, dk: (a.dataset && a.dataset.k) || null,
+    aria: a.getAttribute("aria-label"), idx: [...root.querySelectorAll(tag)].indexOf(a) };
 }
 function udFocusBack(k) {
   const root = $("ud");
-  const row = k.go ? root.querySelector('tr[data-go="' + k.go + '"] .ud-go') : k.draft ? root.querySelector('tr[data-draft="' + k.draft + '"] .ud-go') : null;
-  const el = row || (k.go || k.draft ? null : [...root.querySelectorAll(k.tag.toLowerCase())].find((n) => n.textContent === k.txt));
+  let el = null;
+  if (k.go || k.draft) el = root.querySelector(k.go ? 'tr[data-go="' + k.go + '"] .ud-go' : 'tr[data-draft="' + k.draft + '"] .ud-go');
+  else {
+    const same = [...root.querySelectorAll(k.tag)];
+    el = (k.id && same.find((n) => n.id === k.id)) || (k.dk && same.find((n) => n.dataset && n.dataset.k === k.dk)) || (k.aria && same.find((n) => n.getAttribute("aria-label") === k.aria))
+      || (!k.id && !k.dk && !k.aria && k.idx >= 0 ? same[k.idx] || null : null);
+  }
   if (el) el.focus({ preventScroll: true }); else udFocusHead();
 }
 async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets); } catch (_) { /* 讀不到就不改 */ } }
@@ -1021,13 +1028,21 @@ function scDelClose(refocus) {
   if (UD.m) UD.m.delAsk = false;
   if (b) { b.setAttribute("aria-expanded", "false"); if (refocus) b.focus(); }
 }
-// 確認刪除:lib.collect discard;已經不在(removed false)當成刪掉了。關框、重讀,焦點交給頁首標題(那一列已經不在了)
+/* 確認刪除:lib.collect discard;已經不在(removed false,NO_DRAFT)當成刪掉了 → 關框、重讀,焦點交給頁首標題(那一列已經不在了)。
+   其他失敗(python 起不來、路徑被擋):框留著,錯誤句寫進框裡,焦點回〔刪除〕可以再按 */
 async function scDiscardGo(m, btn) {
   if (m.discarding) return;
   m.discarding = true; btn.setAttribute("aria-disabled", "true");
   let r = null; try { r = await window.blave.scDiscard(m.cd); } catch (_) { r = null; }
   m.discarding = false;
   if (UD.m !== m) return;
+  if (!r || !r.ok) {
+    scDelClose(true);
+    let p = $("udm-errs");
+    if (!p) { const body = $("udm").querySelector(".modal-body"); p = udEl("p", "ud-err"); p.id = "udm-errs"; p.setAttribute("role", "alert"); if (body) body.appendChild(p); }
+    p.textContent = t("sc.err.discard");
+    return;
+  }
   udModalClose();
   await udLoad();
   udFocusHead();

@@ -13469,6 +13469,10 @@ msgstr "新版本還沒確認。"
 msgid "sc.discard.re"
 msgstr "刪除這個新版本？"
 
+# 設定卡〔刪除〕失敗(不是已經不在):框留著,這句寫在框裡
+msgid "sc.err.discard"
+msgstr "沒有刪除成功，再試一次。"
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "啟用收集腳本"

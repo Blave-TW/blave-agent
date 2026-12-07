@@ -47,6 +47,39 @@ ok("C6 詳情 pending:這筆資料最新那份試跑過的新版本;過期的不
 ok("對話卡照舊只出這條對話的(draftList 共用的掃描沒改到 draftCards)", col.draftCards("sid_phone").map((c) => c.draft).join() === "cd_okokokokok02" && col.draftCards("sid_a").length === 3);
 fs.rmSync(WS, { recursive: true, force: true });
 
+/* ── ①b 負向:tmp/collect 裡的符號連結與偽造檔不能讓草稿列被帶去別處、也不能帶進數字(稽核 0174 測試缺口)── */
+{ const W2 = fs.mkdtempSync(path.join(os.tmpdir(), "shell-udpend-neg-")), OUT = fs.mkdtempSync(path.join(os.tmpdir(), "shell-udpend-out-"));
+  const real = (cd, name, tr) => { const d = path.join(OUT, cd); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, "draft.json"), JSON.stringify({ v: 1, name, sid: "s" })); fs.writeFileSync(path.join(d, "try.json"), JSON.stringify(tr || { status: "ok" })); return d; };
+  const c2 = () => C.createCollect({ ws: W2, python: "/nonexistent", now: () => Date.now() });
+  // tmp/collect 本身是符號連結 → 一列都不出
+  fs.mkdirSync(path.join(W2, "tmp"), { recursive: true });
+  real("cd_outside00001", "外面的");
+  fs.symlinkSync(OUT, path.join(W2, "tmp", "collect"));
+  const a = c2().draftList();
+  fs.unlinkSync(path.join(W2, "tmp", "collect")); fs.mkdirSync(path.join(W2, "tmp", "collect"));
+  const base = path.join(W2, "tmp", "collect");
+  // 草稿資料夾是符號連結
+  fs.symlinkSync(real("cd_linkdir00001", "連進來的資料夾"), path.join(base, "cd_linkdir00001"));
+  // try.json／draft.json 是符號連結(指到 tmp/collect 外面那份成功的試跑)
+  const d3 = path.join(base, "cd_linktry00001"); fs.mkdirSync(d3); fs.writeFileSync(path.join(d3, "draft.json"), JSON.stringify({ v: 1, name: "連結的試跑", sid: "s" }));
+  fs.symlinkSync(path.join(real("cd_src000000001", "x"), "try.json"), path.join(d3, "try.json"));
+  const d4 = path.join(base, "cd_linkdrf00001"); fs.mkdirSync(d4); fs.writeFileSync(path.join(d4, "try.json"), JSON.stringify({ status: "ok" }));
+  fs.symlinkSync(path.join(real("cd_src000000002", "x"), "draft.json"), path.join(d4, "draft.json"));
+  // 名稱不合格的資料夾
+  try { fs.mkdirSync(path.join(base, "not_a_draft")); fs.writeFileSync(path.join(base, "not_a_draft", "draft.json"), "{}"); } catch (_) { /* 平台不給就算了 */ }
+  // 偽造的 try.json:塞數字、日期、網域、金鑰 → 列上只有 id、名稱、時間
+  const d6 = path.join(base, "cd_forged000001"); fs.mkdirSync(d6);
+  fs.writeFileSync(path.join(d6, "draft.json"), JSON.stringify({ v: 1, name: "偽造", sid: "s", replace: "../../etc" }));
+  fs.writeFileSync(path.join(d6, "try.json"), JSON.stringify({ status: "ok", rows: 999999, latest: { date: "2099-01-01", values: { v: 1e9 } }, domains: ["evil.example.com"], keys: { DATA_X_KEY: ["evil.example.com"] }, script_sha256: "f".repeat(64) }));
+  // try.json 太大(超過上限)
+  const d7 = path.join(base, "cd_huge00000001"); fs.mkdirSync(d7); fs.writeFileSync(path.join(d7, "draft.json"), JSON.stringify({ v: 1, name: "大檔", sid: "s" })); fs.writeFileSync(path.join(d7, "try.json"), JSON.stringify({ status: "ok", pad: "x".repeat(300 * 1024) }));
+  const b = c2().draftList();
+  ok("負向:tmp/collect 是符號連結 → 一列都不出", a.length === 0, JSON.stringify(a));
+  ok("負向:草稿資料夾、try.json、draft.json 是符號連結,名稱不合格、try.json 超過上限 → 都不出", !b.some((x) => ["cd_linkdir00001", "cd_linktry00001", "cd_linkdrf00001", "cd_huge00000001"].includes(x.draft)) && b.every((x) => /^cd_[a-z0-9]{12}$/.test(x.draft)), JSON.stringify(b));
+  const f = b.find((x) => x.draft === "cd_forged000001");
+  ok("負向:偽造 try.json 的數字、日期、網域、金鑰都帶不進列(列只有 id、名稱、時間);replace 不合格當成一般草稿", !!f && JSON.stringify(Object.keys(f).sort()) === '["at","draft","name"]' && f.name === "偽造" && !/evil|2099|999999/.test(JSON.stringify(b)));
+  fs.rmSync(W2, { recursive: true, force: true }); fs.rmSync(OUT, { recursive: true, force: true }); }
+
 /* ── ② 主行程接線、埋點(C8)── */
 ok("IPC ud-sc-drafts 走 udHandle(總開關關著回 []);preload scDrafts", /udHandle\("ud-sc-drafts", \(\) => collect\.draftList\(\), \[\]\);/.test(mainSrc) && /scDrafts: \(\) => ipcRenderer\.invoke\("ud-sc-drafts"\),/.test(pre));
 ok("ud_sc_discard 主行程送:discard 成功而且真的刪掉(removed true)才記;已經不在的不記", /const r = await collect\.discard\(cd\);\n\s*if \(r\.ok && r\.removed === true\) tmSafe\(\(\) => tm\(\)\.track\("feature_used", \{ name: "ud_sc_discard" \}\)\);/.test(mainSrc));
@@ -228,7 +261,30 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     const b2 = el("button"); b2.className = "ud-go"; tr.children = []; tr.appendChild(b2); doc.activeElement = null; F.udFocusBack(k);
     const kept = doc.activeElement === b2;
     tr.remove(); F.udFocusBack(k);
-    ok("重讀保留焦點:同一列的名稱鈕重畫後焦點回到新的那顆;那一列不在了交給標題", kept && headed === 1); }
+    ok("重讀保留焦點:同一列的名稱鈕重畫後焦點回到新的那顆;那一列不在了交給標題", kept && headed === 1);
+    // 同字的兩顆〔修改〕(每個金鑰來源一顆):焦點在第二顆,重畫後要回第二顆,不是第一顆(稽核 0174 B1)
+    const mk = () => { const dd = el("dd"); ["FINMIND", "ALPACA"].forEach((src) => { const e = el("button"); e.textContent = "src.edit"; e.setAttribute("aria-label", "src.edit " + src); dd.appendChild(e); }); return dd; };
+    root.children = []; root.append(h); let dd = mk(); root.appendChild(dd);
+    dd.children[1].focus(); const k2 = F.udFocusKey();
+    root.children = []; root.append(h); dd = mk(); root.appendChild(dd); doc.activeElement = null; F.udFocusBack(k2);
+    const byAria = doc.activeElement === dd.children[1];
+    // 沒有 id、data-k、aria-label 的同字鈕:照同種元素裡的第幾個
+    const plain = () => { const w = el("div"); for (let i = 0; i < 3; i++) { const e = el("button"); e.textContent = "ud.edit"; w.appendChild(e); } return w; };
+    root.children = []; root.append(h); let w = plain(); root.appendChild(w); w.children[2].focus(); const k3 = F.udFocusKey();
+    root.children = []; root.append(h); w = plain(); root.appendChild(w); doc.activeElement = null; F.udFocusBack(k3);
+    const byIdx = doc.activeElement === w.children[2];
+    // 有 id 的(補歷史 #ud-fill)照 id 找
+    const fb = el("button"); fb.id = "ud-fill"; fb.textContent = "ud.fill"; root.children = []; root.append(h, fb); fb.focus(); const k4 = F.udFocusKey();
+    const fb2 = el("button"); fb2.id = "ud-fill"; fb2.textContent = "ud.fill"; const other = el("button"); other.textContent = "ud.fill"; root.children = []; root.append(h, other, fb2); doc.activeElement = null; F.udFocusBack(k4);
+    ok("重讀保留焦點(稽核 B1):同字的鈕照 aria-label 找回原本那顆;沒有標記的照第幾個;有 id 的照 id,不用「標籤加字」比對", byAria && byIdx && doc.activeElement === fb2, JSON.stringify([byAria, byIdx])); }
+  { const S = { top: null }, ud0 = { hidden: false, set scrollTop(v) { S.top = v; }, get scrollTop() { return 0; } };
+    const ctx = { UD: { seq: 4, id: null, open: true, list: null, drafts: [], keep: { seq: 5, k: null, top: 640 } }, $: () => ud0, TC_ID: "__touchance__", srcLoad: () => {}, udCountSet: () => {}, udPaint: () => { S.painted = S.top; }, udFocusBack: () => {},
+      window: { blave: { udList: async () => ({ ok: true, sets: [] }), scDrafts: async () => [] } } };
+    const names = Object.keys(ctx);
+    const F = new Function(...names, cut(ud, "udLoad") + "\nreturn { udLoad };")(...names.map((k) => ctx[k]));
+    await F.udLoad();
+    const after = S.top; S.top = null; ctx.UD.keep = { seq: 99, k: null, top: 640 }; await F.udLoad();
+    ok("重讀保留捲軸(稽核 B2):背景重讀整頁重建後捲軸照原位;被別的讀取蓋掉的那份不動捲軸", after === 640 && S.painted === null && S.top === null && /UD\.keep = \{ seq: UD\.seq \+ 1, k: udFocusKey\(\), top: \$\("ud"\)\.scrollTop \};/.test(ud)); }
 
   /* ── ⑥ 設定卡:時分下拉、〔刪除〕小確認框(C4、C7)── */
   const SETUP = [line(ud, /^const udEl = [^\n]+$/m), line(ud, /^const udBtn = [^\n]+$/m), line(ud, /^const SC_DOW = [^\n]+$/m), line(ud, /^const SC_KINDS = [^\n]+$/m), line(ud, /^const scSrc = [^\n]+$/m),
@@ -278,7 +334,18 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
   { const { box, S } = setup(ready()); S.res = { ok: false, error: "TIMEOUT" };
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
     await new Promise((r) => setImmediate(r));
-    ok("discard 失敗:照樣關框重讀(清單照實畫),但不念「已刪除」", S.closed === 1 && S.loads === 1 && S.said.length === 0); }
+    const err = box.querySelector("#udm-errs");
+    ok("discard 失敗(不是已經不在):框留著、錯誤句寫在框裡(role alert)、小框收起焦點回〔刪除〕;不重讀、不念「已刪除」(稽核 B3)", S.closed === 0 && S.loads === 0 && S.said.length === 0
+      && !!err && err.textContent === "sc.err.discard" && err.attrs.role === "alert" && !box.querySelector(".sc-pop") && doc.activeElement === box.querySelector("#udm-del")); }
+  { const { box, S } = setup(ready({ step: "fail", err: "sc.err.try" })); S.res = null;
+    box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
+    await new Promise((r) => setImmediate(r));
+    const errs = box.querySelectorAll(".ud-err").map((x) => x.textContent);
+    ok("試跑失敗那一步刪除失敗:框裡沒有錯誤槽也會補一句", S.closed === 0 && errs.includes("sc.err.discard"), JSON.stringify(errs)); }
+  { const { box, S } = setup(ready()); S.res = { ok: true, draft: "cd_aaaaaaaaaaaa", removed: false };
+    box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
+    await new Promise((r) => setImmediate(r));
+    ok("已經不在(lib 回 ok、removed false = NO_DRAFT)照成功處理:關框、重讀", S.closed === 1 && S.loads === 1); }
   { const { box } = setup(ready({ replace: "ud_script01" }));
     box.querySelector(".sc-delw button").click();
     ok("§3.2 重新確認時問「刪除這個新版本？」", box.querySelector(".sc-pop").children[0].textContent === "sc.discard.re"); }
@@ -294,12 +361,13 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }
 
   { const ref = fs.readFileSync(path.join(__dirname, "..", "references", "collect-scripts.md"), "utf8");
-    ok("§11 手機那一輪:agent 叫人到電腦上的 Blave 打開「資料」按那一列(待啟用列是唯一的出口),舊的「press 啟用」那句拿掉", ref.includes('on a phone: "open 資料 in Blave on your computer and press it there"') && !ref.includes('"press 啟用 in Blave on your computer"')); }
+    ok("§11 手機那一輪:agent 用用戶寫的語言叫他到電腦上的 Blave 打開資料頁按那一列(待啟用列是唯一的出口);不寫死中文原句、舊的「press 啟用」那句拿掉(稽核 X1)",
+      ref.includes("on a phone: tell them, in the language they are writing in, to open the Data page in Blave on their computer and press that row there") && !ref.includes("say it as 「") && !ref.includes('"press 啟用 in Blave on your computer"')); }
 
   /* ── ⑦ 字(設計稿字表;zh 為基準)── */
   const STR = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
   const WANT = { "ud.st.pending": ["待啟用", "Not Enabled"], "sc.re.pending": ["新版本還沒確認。", "A new version isn't confirmed yet."], "sc.discard.re": ["刪除這個新版本？", "Delete this new version?"],
-    "sc.f.hour": ["時", "Hour"], "sc.f.min": ["分", "Minute"], "ud.deleted": ["已刪除", "Deleted"], "sc.st.first": ["正在跑第一次", "First run"], "sc.kv.nextIn": ["下次 {t}", "Next {t}"],
+    "sc.f.hour": ["時", "Hour"], "sc.err.discard": ["沒有刪除成功，再試一次。", "Couldn't delete. Try again."], "sc.f.min": ["分", "Minute"], "ud.deleted": ["已刪除", "Deleted"], "sc.st.first": ["正在跑第一次", "First run"], "sc.kv.nextIn": ["下次 {t}", "Next {t}"],
     "sc.kv.lastOkIn": ["上次成功 {t}", "Last success {t}"], "ud.kv.histFrom": ["{date} 起", "Since {date}"], "ud.kv.histForced": ["{start}–{end} 沒對上，你選擇照補", "{start}–{end} didn't match; filled anyway"],
     "tc.st.starting": ["連接中", "Connecting"], "tc.d.matchAt": ["{time} 檢查", "checked {time}"], "ud.sec.users": ["用它的策略", "Strategies Using It"] };
   const off = Object.keys(WANT).filter((k) => STR.zh[k] !== WANT[k][0] || STR.en[k] !== WANT[k][1]);

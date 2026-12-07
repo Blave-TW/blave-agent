@@ -13390,6 +13390,10 @@ msgstr "A new version isn't confirmed yet."
 msgid "sc.discard.re"
 msgstr "Delete this new version?"
 
+# 設定卡〔刪除〕失敗(不是已經不在):框留著,這句寫在框裡
+msgid "sc.err.discard"
+msgstr "Couldn't delete. Try again."
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "Enable Collection Script"
