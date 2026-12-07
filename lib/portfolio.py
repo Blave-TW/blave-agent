@@ -2986,13 +2986,14 @@ _GATE_AMOUNTS_PATH = 'state/signal_gate_amounts.json'
 # reduces (Wei 2026-12-04): a vol-scaled signal wobbling around its record would
 # otherwise send a small reduce on every dip and never buy it back
 WAIT_REDUCE_MIN_SHRINK = 0.10
-# state/signal_gate_books.json = {key: {book, members: {strategy: {wp, wa, released}}}} or
+# state/signal_gate_books.json = {key: {book, members: {strategy: {wp, wa, released, left, late}}}} or
 # {key: {blocked: true}}. What a waiting key may reduce (Wei 2026-12-05, 12-06) is kept per gated
 # strategy: each one's own shrink since its start (wa × wp → amount × signal now, the shrunk ones only)
 # less what was already released for it; the key's cap is their sum. A release is booked to the
-# strategies by the book's fall from one round to the next (fills, not orders), shared in proportion
-# to what each had left; a book that grows books nothing and forgets nothing. A neighbour's held reduce
-# and another waiting strategy's surplus never enter it. When a strategy's start is re-recorded (the
+# strategies by the book's fall (fills, not orders): first to this round's room (left) in proportion,
+# then to releases still out from earlier rounds (late) — each of those counts the fall as its own,
+# since whose order filled is unknown (sells less, never twice); a book that grows books nothing
+# and forgets nothing. A neighbour's held reduce and another waiting strategy's surplus never enter it. When a strategy's start is re-recorded (the
 # amounts at a new process or under HALT, the signal at another 啟動，等新訊號), its part held stays
 # what it was: released = new start − min(part held, exposure now), never below 0 — a shrink it had
 # not released by then counts as used (Wei 12-06 B-1d), one it had released never goes out again, an
@@ -3046,6 +3047,14 @@ def _wait_book(members, fell):
     for f in ('left', 'late'):
         total = sum(m.get(f, 0.0) for m in members.values())
         if fell <= 0 or total <= 0:
+            continue
+        if f == 'late':
+            # whose older release filled is unknown: each one with a release still out counts it (sells less, never
+            # twice; re-audit r8 P2-M)
+            for n, m in members.items():
+                if m.get(f, 0.0) > 0:
+                    got = min(m[f], fell)
+                    members[n] = dict(m, released=m['released'] + got, late=m[f] - got)
             continue
         share = min(1.0, fell / total)
         for n, m in members.items():

@@ -631,6 +631,30 @@ for self_ledger in (True, False):
     seen += [v.round(), v.round(), v.round()]
     check(-2500 <= v.held[B] <= -2450 and sold(seen) <= 550,
           f"{tag} P2-W1 a's 500 fills late after a wobbled and its start was re-recorded (900): at most a's 50 more, never c's surplus ({seen}, {v.held[B]})")
+    # Re-audit r8 P2-M: two waiting strategies release in one order that fills late after both are back within
+    # 10%; whose part filled is unknown, so each counts it — b's next shrink sends nothing twice
+    for rerec in (False, True):
+        v = run({"a": (0.5, {}), "b": (0.5, {}), "c": (1.0, {})}, {"a": 1.0, "b": 1.0, "c": 1.0}, {B: 4000}, self_ledger, fill=0.0)
+        seen = [v.round()]
+        v.fill = 1.0
+        sig("a", 0.95)
+        sig("b", 0.95)
+        seen.append(v.round())
+        if rerec:
+            set_amount("a", 900)
+            portfolio._wait_state_loaded = False
+        seen.append(v.round())
+        for _ in range(2):
+            v.held[B] -= 500
+            if v.book is not None:
+                v.book[B] -= 500
+            seen.append(v.round())
+            if _ == 0:
+                sig("b", 0.5)
+                seen += [v.round(), v.round()]
+        seen.append(v.round())
+        check(seen[0] == [(B, -1000, True)] and sold(seen) - 1000 == 0 and v.held[B] == 3000,
+              f"{tag} P2-M a's and b's one late-filling order, both back at 0.95{', a re-recorded' if rerec else ''}, b shrinks again: nothing twice ({seen}, {v.held[B]})")
     # B-1g: a broken record holds only what it can no longer vouch for; another key and a new wait trade on
     v = run({"a": (-0.5, {}), "c": (-0.5, {"symbol": "ETHUSDT"})}, {"a": -1.0, "c": -1.0}, {B: -1000, "ETHUSDT": -1000}, self_ledger)
     json.dump({B: "x"}, open("state/signal_gate_books.json", "w"))
