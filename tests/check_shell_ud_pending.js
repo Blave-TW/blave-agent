@@ -149,7 +149,7 @@ function paintSc(S, Dx) {
   ok("§3「下次」併進多久跑一次、「上次成功」併進最近 7 次,都是第二段(.sec)", freq.querySelector(".sec") && /^sc\.kv\.nextIn/.test(freq.querySelector(".sec").textContent)
     && recent.querySelector(".sec") && /^sc\.kv\.lastOkIn/.test(recent.querySelector(".sec").textContent) && recent.querySelectorAll(".dot").length === 3);
   ok("§1 kv 不印「—」「沒有」、值不掛 mono;歷史不帶句號", !p.kv.some(([, dd]) => /—|ud\.none|沒有/.test(dd.textContent) || dd.classList.contains("mono")) && p.kv[3][1].textContent === 'ud.kv.histFrom{"date":"2026/11/20"}');
-  ok("§1 動作列:現在跑一次、暫停、補歷史,〔刪除〕是同列最右的文字鈕;頁首第一列只剩返回", p.acts.join() === "sc.runNow,sc.pause,ud.fill,ud.del" && p.actEls[3].className === "btn-quiet ud-del" && p.actEls[2].id === "ud-fill"
+  ok("§1 動作列:現在跑一次、暫停、補歷史,〔刪除〕是同列最右的文字鈕;頁首第一列只剩返回", p.acts.join() === "sc.runNow,sc.pause,ud.fill,ud.del" && p.actEls[3].className === "btn-quiet hit44 ud-del" && p.actEls[2].id === "ud-fill"
     && p.root.querySelector(".ud-rhead").children.length === 1 && !p.root.querySelector(".ud-rhead .r"));
   ok("§3 動作列在資料表之前、kv 之後", p.root.children[2].children.map((c) => c.className || c.tagName).join() === "ud-kv,acts,DIV"); }
 { const p = paintSc({ running: true, recent: [], lastOk: null, state: "ok" }, { earliest: null, usedBy: [], rows: [] });
@@ -320,7 +320,7 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("每小時整組時間藏起來;星期只在每週出", JSON.stringify([a, b, c]) === "[[false,true],[false,false],[true,true]]", JSON.stringify([a, b, c])); }
   { const { box, S, ctx } = setup(ready());
     const foot = box.querySelector(".modal-foot"), w = foot.children[0], del = w && w.children[0];
-    ok("C4〔刪除〕:腳的左邊、文字鈕、帶 aria-haspopup／aria-expanded", w.className === "sc-delw" && del.className === "btn-quiet" && del.textContent === "ud.del" && del.attrs["aria-haspopup"] === "dialog" && del.attrs["aria-expanded"] === "false");
+    ok("C4〔刪除〕:腳的左邊、文字鈕、帶 aria-haspopup／aria-expanded", w.className === "sc-delw" && del.className === "btn-quiet hit44" && del.textContent === "ud.del" && del.attrs["aria-haspopup"] === "dialog" && del.attrs["aria-expanded"] === "false");
     box.querySelector("#udm-name").value = "改過的名字"; ctx.UD.m.name = "改過的名字";
     del.click();
     const pop = box.querySelector(".sc-pop");
@@ -355,7 +355,18 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     box.querySelector(".sc-delw button").click();
     ok("試跑失敗拿不到草稿名:問句用入口上的名字", box.querySelector(".sc-pop").children[0].textContent === 'ud.del.q{"name":"期交所外資未平倉"}'); }
   ok("C4 Esc 先關小框(焦點回〔刪除〕),再按一次才關設定卡;點框外關小框", /if \(UD\.m && UD\.m\.delAsk\) scDelClose\(true\); else udModalClose\(\);/.test(line(ud, /^  sc\.addEventListener\("keydown", .*$/m))
-    && /\$\("udm-scrim"\)\.addEventListener\("pointerdown", \(e\) => \{ if \(UD\.m && UD\.m\.delAsk && !e\.target\.closest\("\.sc-delw"\)\) scDelClose\(false\); \}\);/.test(ud));
+    && /if \(!\(UD\.m && UD\.m\.delAsk\) \|\| e\.target\.closest\("\.sc-delw"\)\) return;\n\s*scDelClose\(false\);\n\s*if \(!e\.target\.closest\("button, input, select, textarea, a\[href\], \[tabindex\]"\)\) setTimeout\(\(\) => \{ const b = \$\("udm-del"\); if \(b && UD\.m\) b\.focus\(\); \}, 0\);/.test(ud));
+  { // 視覺稽核 0174:點小框外的空白處 → 焦點回〔刪除〕;點到別的控件 → 不搶
+    const wire = ud.slice(ud.indexOf('$("udm-scrim").addEventListener("pointerdown"'), ud.indexOf("});", ud.indexOf('$("udm-scrim").addEventListener("pointerdown"')) + 3);
+    const run = (target) => { const S = { closed: null, focused: 0 }, del = { focus: () => { S.focused++; } }, lis = {};
+      const scrim = { addEventListener: (ty, f) => { lis[ty] = f; } };
+      new Function("$", "UD", "scDelClose", "setTimeout", wire)((id) => (id === "udm-scrim" ? scrim : id === "udm-del" ? del : null), { m: { delAsk: true } }, (r) => { S.closed = r; }, (f) => f());
+      lis.pointerdown({ target: { closest: (sel) => (sel === ".sc-delw" ? null : target === "ctl" ? {} : null) } }); return S; };
+    const blank = run("blank"), ctl = run("ctl");
+    ok("S1 點小框外:空白處 → 小框關、焦點回〔刪除〕;點到別的控件 → 小框關、不搶焦點", blank.closed === false && blank.focused === 1 && ctl.closed === false && ctl.focused === 0); }
+  ok("M3 兩顆〔刪除〕文字鈕都掛 hit44(熱區 44 高)", /udBtn\("btn-quiet hit44", t\("ud\.del"\), \(\) => scDelAsk\(m, b, w\)\)/.test(ud) && /udBtn\("btn-quiet hit44 ud-del", t\("ud\.del"\)/.test(ud));
+  ok("M1 試跑失敗的短卡 body 撐到 140(小框不被外框切、不蓋標題);S2 清單裡的圓環跟點同寬", /body\.classList\.add\("sc-fail"\);/.test(cut(ud, "scSetupPaint")) && /\.ud-modal \.modal-body\.sc-fail \{ min-height: 140px; \}/.test(css)
+    && /\.ud-tbl \.ud-st \.spin16 \{ width: 8px; height: 8px; \}/.test(css));
   ok("只差金鑰那一步也有〔刪除〕(插在加金鑰框的腳)", /if \(m\.step === "needkey"\) \{ box\.textContent = ""; scKeyPaint\(box\); const f = box\.querySelector\("\.modal-foot"\); if \(f\) scDelSlot\(f, m\); return; \}/.test(ud));
   { const sh = fs.readdirSync(R).filter((f) => /\.(js|html)$/.test(f)).concat(["../main.js", "../collect.js"]).map((f) => fs.readFileSync(path.join(R, f), "utf8")).join("\n");
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }
@@ -367,7 +378,7 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
   /* ── ⑦ 字(設計稿字表;zh 為基準)── */
   const STR = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
   const WANT = { "ud.st.pending": ["待啟用", "Not Enabled"], "sc.re.pending": ["新版本還沒確認。", "A new version isn't confirmed yet."], "sc.discard.re": ["刪除這個新版本？", "Delete this new version?"],
-    "sc.f.hour": ["時", "Hour"], "sc.err.discard": ["沒有刪除成功，再試一次。", "Couldn't delete. Try again."], "sc.f.min": ["分", "Minute"], "ud.deleted": ["已刪除", "Deleted"], "sc.st.first": ["正在跑第一次", "First run"], "sc.kv.nextIn": ["下次 {t}", "Next {t}"],
+    "sc.f.hour": ["時", "Hour"], "sc.err.discard": ["沒有刪除成功，再試一次。", "Couldn't delete. Try again."], "sc.f.min": ["分", "Minute"], "ud.deleted": ["已刪除", "Deleted"], "sc.st.first": ["正在跑第一次", "First Run"], "sc.dow.3": ["三", "Wed"], "sc.dow.4": ["四", "Thu"], "lib.sort.installs": ["安裝最多", "Most Installed"], "sc.kv.nextIn": ["下次 {t}", "Next {t}"],
     "sc.kv.lastOkIn": ["上次成功 {t}", "Last success {t}"], "ud.kv.histFrom": ["{date} 起", "Since {date}"], "ud.kv.histForced": ["{start}–{end} 沒對上，你選擇照補", "{start}–{end} didn't match; filled anyway"],
     "tc.st.starting": ["連接中", "Connecting"], "tc.d.matchAt": ["{time} 檢查", "checked {time}"], "ud.sec.users": ["用它的策略", "Strategies Using It"] };
   const off = Object.keys(WANT).filter((k) => STR.zh[k] !== WANT[k][0] || STR.en[k] !== WANT[k][1]);

@@ -276,7 +276,7 @@ const udUsers = (D) => (D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG
 function udFillBtn() { const b = udBtn("btn-out", t("ud.fill"), () => udFillOpen(b)); b.id = "ud-fill"; b.setAttribute("aria-haspopup", "dialog"); return b; }
 function udActs(btns, del) {
   const a = udEl("div", "acts"); btns.forEach((b) => a.appendChild(b));
-  if (del) { const d = udBtn("btn-quiet ud-del", t("ud.del"), () => udDelAsk(d)); d.setAttribute("aria-haspopup", "dialog"); a.appendChild(d); }
+  if (del) { const d = udBtn("btn-quiet hit44 ud-del", t("ud.del"), () => udDelAsk(d)); d.setAttribute("aria-haspopup", "dialog"); a.appendChild(d); }
   return a;
 }
 function udPaintDetail(root) {
@@ -953,6 +953,7 @@ function scSetupPaint() {
   if (m.step === "trying") { const p = udEl("p", "ud-say", t("sc.trying")); p.setAttribute("role", "status"); body.appendChild(p); box.appendChild(body); return; }
   if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); const f = box.querySelector(".modal-foot"); if (f) scDelSlot(f, m); return; }
   if (m.step === "fail") {
+    body.classList.add("sc-fail");   // 短卡:撐到放得下〔刪除〕的小確認框
     const p = udEl("p", "ud-err", t(m.err || "sc.err.generic")); p.setAttribute("role", "alert"); body.appendChild(p); box.appendChild(body);
     const f = udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)]); if (m.err !== "sc.err.expired") scDelSlot(f, m);   // 已經清掉的沒有東西可刪
     box.appendChild(f); return;
@@ -1008,7 +1009,7 @@ function scSetupPaint() {
 /* 設定卡左下的〔刪除〕(設計 data-page-pending-draft §3):文字鈕,按了在鈕上方問一次(canon 貼著控件的小確認框)。
    問句的名稱用輸入框目前的值,空的用草稿原名;重新確認時問「刪除這個新版本？」,不能讓人以為刪的是整筆資料 */
 function scDelSlot(foot, m) {
-  const w = udEl("span", "sc-delw"), b = udBtn("btn-quiet", t("ud.del"), () => scDelAsk(m, b, w));
+  const w = udEl("span", "sc-delw"), b = udBtn("btn-quiet hit44", t("ud.del"), () => scDelAsk(m, b, w));
   b.id = "udm-del"; b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
   w.appendChild(b); foot.insertBefore(w, foot.firstChild);
 }
@@ -1216,7 +1217,13 @@ async function scFix(D, why) {
   // 點遮罩一律不關(新增、補歷史都一樣;canon 一般確認框 › 有動作的框點遮罩不關,設計稽核 M4):關閉只走 ✕、取消、Esc
   sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (UD.m && UD.m.delAsk) scDelClose(true); else udModalClose(); return; } trapTab(e, $("udm")); });
   // 設定卡〔刪除〕的小確認框:點框外關(焦點留在點到的地方);Esc 先關小框、再按一次才關設定卡(上一行)
-  $("udm-scrim").addEventListener("pointerdown", (e) => { if (UD.m && UD.m.delAsk && !e.target.closest(".sc-delw")) scDelClose(false); });
+  // 點到的是別的控件:焦點交給它;點到空白處:焦點回〔刪除〕(不然掉到 body,Esc 關不掉設定卡;視覺稽核 0174 S1)
+  // 空白處的 mousedown 會把焦點清到 body,所以等它過了才把焦點交回〔刪除〕
+  $("udm-scrim").addEventListener("pointerdown", (e) => {
+    if (!(UD.m && UD.m.delAsk) || e.target.closest(".sc-delw")) return;
+    scDelClose(false);
+    if (!e.target.closest("button, input, select, textarea, a[href], [tabindex]")) setTimeout(() => { const b = $("udm-del"); if (b && UD.m) b.focus(); }, 0);
+  });
   // 先問總開關;開著才數過期、重畫選單(選單已經開著的話「資料」列這時才出現)
   // 設定 › 資料來源:資料頁在就不出(金鑰在資料頁那一區);總開關關著或問不到才出,金鑰才有地方放
   const srcCat = (on) => { const c = document.querySelector('.set-cat[data-set-cat="src"]'); if (c) c.hidden = on; };

@@ -59,10 +59,11 @@
 .ud-tbl tr.ud-row:hover .ud-st.pend i { box-shadow: inset 0 0 0 1.5px var(--ink-2); }
 /* 在等的狀態詞(第一次在跑、連接中):圓環 14/1.5＋字(同 .cn-wait) */
 .ud-st .spin16 { width: 14px; height: 14px; border-width: 1.5px; color: var(--ink-2); }
+.ud-tbl .ud-st .spin16 { width: 8px; height: 8px; }   /* 清單裡跟點同寬:狀態字左緣跟其他列對齊(視覺稽核 0174 S2);詳情頁維持 14 */
 
 .ud-more { margin-top: var(--space-8); }
 /* 詳情三頁的動作列(設計 collect-detail-redesign §1):kv 到動作列 24、沒有 kv 時頁首到動作列 24、動作列到資料表 32;
-   〔刪除〕是灰字文字鈕,同列最右(熱區 44 由 .btn-quiet::before 補) */
+   〔刪除〕是灰字文字鈕,同列最右(.hit44 補到 44 高) */
 .ud-body > .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-24); }
 .ud-body > .acts:first-child { margin-top: var(--space-8); }   /* .ud-head 底下已有 16 */
 .ud-body > .acts .ud-del { margin-left: auto; }
@@ -140,6 +141,7 @@
 
 /* 設定卡左下〔刪除〕＋貼著控件的小確認框(canon overlays › 貼著控件的小確認框):鈕在框腳,下方是框外,所以翻到鈕上方、左緣對齊 */
 .sc-delw { position: relative; margin-right: auto; align-self: center; }
+.ud-modal .modal-body.sc-fail { min-height: 140px; }   /* 試跑失敗的短卡:名稱 40 字的問句三行,小框高約 130 加間距 10,要整個落在 body 裡、不被外框切、不蓋標題(視覺稽核 0174 M1) */
 .sc-pop { position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 2; width: max-content; max-width: 260px; padding: var(--space-12); background: var(--surface-overlay); border-radius: var(--radius-md); box-shadow: var(--shadow-overlay); font-size: 13px; line-height: 1.6; color: var(--ink); }
 .sc-pop p { margin: 0; }
 .sc-pop .b { display: flex; justify-content: flex-end; gap: var(--space-8); margin-top: var(--space-12); }

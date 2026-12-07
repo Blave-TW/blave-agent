@@ -71,7 +71,7 @@ ok("① 市場篩選照舊:加密 × Sharpe 只有加密", P.libVisible(LIST, "c
     && P.LIB_SORTS_MENU.every((k) => menu.includes('data-i18n="lib.sort.' + k + '"'))); }
 const WANT = { zh: { "lib.sort.aria": "排序", "lib.sort.reco": "推薦", "lib.sort.installs": "安裝最多", "lib.sort.sample": "樣本期較長", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "最大回撤較淺", "lib.sort.annual": "年化報酬", "lib.sort.newest": "最新上架",
   "lib.sinkHead": "未過關或樣本未滿 1 年", "lib.listedFor": "上架 {n} 天", "lib.desc": "報酬皆為回測。" },
-  en: { "lib.sort.aria": "Sort", "lib.sort.reco": "Recommended", "lib.sort.installs": "Most installed", "lib.sort.sample": "Longest backtest", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "Shallowest drawdown", "lib.sort.annual": "Annual Return", "lib.sort.newest": "Newest",
+  en: { "lib.sort.aria": "Sort", "lib.sort.reco": "Recommended", "lib.sort.installs": "Most Installed", "lib.sort.sample": "Longest backtest", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "Shallowest drawdown", "lib.sort.annual": "Annual Return", "lib.sort.newest": "Newest",
   "lib.sinkHead": "Gates Not Passed or Under 1 Year", "lib.listedFor": "Listed {n}d", "lib.desc": "Returns are backtested." } };
 ok("② 字串逐字照 spec §6 與設計稽核第二節第 3 題(zh／en);lib.annLabel、lib.years、提示泡的 lib.sort.tip.reco／.value 沒有呼叫點了,兩語都刪", ["zh", "en"].every((L) => Object.entries(WANT[L]).every(([k, v]) => STR[L][k] === v)) && ["lib.annLabel", "lib.years", "lib.sort.tip.reco", "lib.sort.tip.value"].every((k) => !(k in STR.zh) && !(k in STR.en) && !src.includes('"' + k + '"')));
 ok("② 接線:觸發鈕開關、面板點選 libSortPick、鍵盤與市場選單同一支 menuKeys、點外面(capture)關;清單重畫時焦點在面板裡就還給觸發鈕;離開策略庫收起來;換主題重畫曲線",
