@@ -1258,7 +1258,10 @@ for (const lang of ["zh", "en"]) {
     "cancelNote", "trialRowSr", "trialRowBoostSr"], BB_WEB_ONLY = ["confirming", "desktop_title", "desktop_lede",   // desktop_*:電腦版的單回到網頁時那一頁(稽核 W3),電腦版沒有這一頁
     // 網頁 0.1.51 直接付的鈕與付完結果句:plan_buy 跟電腦版 planD 同義,但鈕字格式各照自己表面(電腦版 en「Start Plan & Buy · {p}」帶中點,網頁不帶),不逐字比;
     // paid(「已付款，這支策略已加到你的帳號。」)電腦版付完直接自動安裝,主鈕換成安裝中,沒有這句
-    "plan_buy", "paid"];
+    "plan_buy", "paid",
+    // 團隊代付(web 已上):team_t「方案由團隊付款」、team_b 開方案被擋的那句(contact_owner、TEAM_PAID)。電腦版移到 0.1.74 做
+    // (Wei 2026-12-07 裁);電腦版做的時候這兩個從這裡拿掉、改進 BB_PAIRS 逐字比
+    "team_t", "team_b"];
   for (const lang of ["zh", "en"]) {
     const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
     const wkey = (w) => (w.charAt(0) === "-" ? w.slice(1) : w === "open" && !("bc_bindbuy_open" in wp) ? "bc_bind_plan_pending" : "bc_bindbuy_" + w);
