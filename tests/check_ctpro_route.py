@@ -446,7 +446,7 @@ check(rb is not None, "W8 a file that reads back different is a failed write")
 clear_sig()
 cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
 replaced, real_read = [], cr._read_ascii
-cr._replace = lambda tmp, dst: replaced.append(os.path.basename(tmp)) or orig(tmp, dst)
+cr._replace = lambda tmp, dst: (replaced.append(os.path.basename(tmp)) if dst.endswith("Blave_TMF.txt") else None) or orig(tmp, dst)
 cr._read_ascii = lambda path: "garbage" if path.endswith(".tmp") else real_read(path)
 before = sig("TMF")
 try:
@@ -466,7 +466,8 @@ import os, sys, time
 sys.path.insert(0, {ROOT!r})
 from lib import guard
 fd = os.open({os.path.join(cr.LOCK_DIR, "ctpro_TMF.lock")!r}, os.O_RDWR | os.O_CREAT, 0o600)
-assert guard._try_lock(fd)
+from lib import ctpro_route
+assert ctpro_route._try_lock(fd)
 print("held", flush=True)
 time.sleep(30)
 """], stdout=subprocess.PIPE, text=True)

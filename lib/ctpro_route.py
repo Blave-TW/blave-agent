@@ -87,7 +87,7 @@ class WriteFailed(Exception):
         self.since, self.first = since, first
 
 
-CHECK_WORDS = "CTPro 開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1"
+CHECK_WORDS = "：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1"
 
 
 def load_route():
@@ -229,6 +229,23 @@ def _save_state(state):
         logging.warning(f"ctpro: {os.path.basename(STATE_PATH)} not written ({type(e).__name__})")
 
 
+def _try_lock(fd):
+    if os.name == "nt":
+        import msvcrt
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            return True
+        except OSError:
+            return False
+    import fcntl
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def _root_lock(root):
     """One writer per product across processes (the reconciler, flatten, close_symbol)."""
@@ -236,7 +253,7 @@ def _root_lock(root):
     fd = os.open(os.path.join(LOCK_DIR, f"ctpro_{root}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         deadline = time.monotonic() + LOCK_WAIT_S
-        while not guard._try_lock(fd):
+        while not _try_lock(fd):
             if time.monotonic() >= deadline:
                 raise WriteFailed(f"another Blave process is writing CTPro's {root} file", time.time())
             _sleep(0.1)
