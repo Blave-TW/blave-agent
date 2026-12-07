@@ -757,7 +757,8 @@ def ctpro_close(venue, symbol, dry_run=False):
         raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
     book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
     try:
-        told = ctpro_route.file_target(ctpro_route.read_signal(root))
+        content = ctpro_route.read_signal(root)
+        told = content is not None and ctpro_route.file_target(content) != 0
     except Exception as e:
         raise Refused(f"CTPro's {root} signal file unreadable ({type(e).__name__}) — nothing changed")
     if not held and not book and not told:

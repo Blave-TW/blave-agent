@@ -160,13 +160,16 @@ CTPRO_KNOWN_GAPS = [
     r"""python -c "import os; open(os.path.join('C:'+chr(92), 'Blave-'+'CTPro', 'Bla'+'ve_TMF.txt'),'w')" """,
 ]
 HOME_KNOWN_GAPS = [r"cd ..\..\CTPro; dir"]
+# 紀錄檔也一樣:字串拼接寫得進去 —— agent 同時改訊號檔與紀錄,篡改偵測看不到(runtime/CHANGELOG 已知限制)
+RECORD_KNOWN_GAPS = [r"""python -c "open('../credentials/ctpro_'+'signal.json','w').write('{}')" """]
+t("④ 紀錄檔的拼接寫法擋不到(已知限制;擋到了就搬進 CT_BLOCK)", not [c for c in RECORD_KNOWN_GAPS if at.cred_bash_denied(c)])
 t(f"④ 探針:{len(PROBE_BLOCK)} 條(雙反斜線、環境變數、/mnt/c、8.3、萬用字元)擋",
   not [c for c in PROBE_BLOCK if not at.ctpro_bash_denied(c)], [c for c in PROBE_BLOCK if not at.ctpro_bash_denied(c)])
 HOME_DIR = r"C:\Users\amy\CTPro"
 t(f"④ 探針:資料夾在家目錄底下,{len(PROBE_HOME_BLOCK)} 條(~、$HOME、%USERPROFILE%)擋",
   not [c for c in PROBE_HOME_BLOCK if not at.ctpro_bash_denied(c, folder=HOME_DIR)],
   [c for c in PROBE_HOME_BLOCK if not at.ctpro_bash_denied(c, folder=HOME_DIR)])
-t("④ CTPRO_KNOWN_GAPS 現在確實擋不到(擋到了就搬進 PROBE_BLOCK);寫進去的由篡改偵測接住",
+t("④ CTPRO_KNOWN_GAPS 現在確實擋不到(擋到了就搬進 PROBE_BLOCK);寫進去的由篡改偵測接住,同時改紀錄檔則接不到(已知限制)",
   not [c for c in CTPRO_KNOWN_GAPS if at.ctpro_bash_denied(c)]
   and not [c for c in HOME_KNOWN_GAPS if at.ctpro_bash_denied(c, folder=HOME_DIR)])
 t("④ 家目錄底下的資料夾不誤擋家目錄本身的日常指令", not at.ctpro_bash_denied(r"dir %USERPROFILE%\Documents", folder=HOME_DIR)

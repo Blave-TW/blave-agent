@@ -38,6 +38,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import time
 
 from lib import guard, venue_traits
@@ -142,17 +143,17 @@ def signal_path(root, folder):
 
 
 def _read_ascii(path):
-    with open(path, encoding="ascii") as f:
+    with open(path, encoding="ascii", errors="replace") as f:
         return f.read()
 
 
+_LINE_RE = re.compile(r"(TXF|MXF|TMF)1,Blave_\1,0,0,(-?\d+),0,0,\d+,0")
+
+
 def file_target(content):
-    """Column 5 of a well-formed signal line, None otherwise."""
-    parts = (content or "").strip().split(",")
-    try:
-        return int(parts[4]) if len(parts) == 9 else None
-    except ValueError:
-        return None
+    """Column 5 of exactly the line this module writes (no BOM, no other byte), None otherwise."""
+    m = _LINE_RE.fullmatch(content or "")
+    return int(m.group(2)) if m else None
 
 
 def book_net(row):
@@ -163,12 +164,9 @@ def book_net(row):
 
 
 def read_signal(root, folder=None):
-    """The file's content, None when it is not there."""
-    folder = folder or _folder(load_route())
-    try:
-        return read_retry(_read_ascii, signal_path(root, folder))
-    except FileNotFoundError:
-        return None
+    """The file's content (bytes that are not ASCII read as U+FFFD), None when it is not there; OSError
+    (_ReadBusy) when it is there but cannot be read now."""
+    return _current(root, folder or _folder(load_route()))
 
 
 def max_lots(venue, root):
@@ -353,8 +351,13 @@ def _restore_ok(venue, root, recorded, found):
     return True
 
 
+STUCK_WORDS = "確認 CTPro 這個商品的部位後，按「關閉部位」把它寫成 0，Blave 就會重新對齊。"
+
+
 def _restore(venue, root, folder, row, found):
-    """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit."""
+    """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit.
+    Not put back (removed, the other side, unreadable): the way out is writing 0 (關閉部位 / closing the
+    symbol), which write_target lets through for a tampered file."""
     restored = False
     if isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
         try:
@@ -363,22 +366,33 @@ def _restore(venue, root, folder, row, found):
         except OSError:
             pass
     guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
-                found=None if found is None else found[:60])
+                found=None if found is None else str(found)[:60])
     reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
-              f"{'，已改回' if restored else ''}並暫停。請先在 CTPro 關掉交易開關再檢查。")
+              f"{'，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。' if restored else '並暫停。請先在 CTPro 關掉交易開關，' + STUCK_WORDS}")
     if not guard.halted():
         guard.trip_halt(reason, "reconciler", ctpro_tamper=root)
     return restored
 
 
+def _norm_folder(folder):
+    """One spelling per folder (trailing slash, ./.., case on Windows), for the record's folder field."""
+    if not isinstance(folder, str) or not folder.strip():
+        return None
+    return _normcase(os.path.normpath(os.path.realpath(folder)))
+
+
+_normcase = os.path.normcase
+
+
 def _recorded(row, folder):
-    return (isinstance(row, dict) and row.get("folder") == folder
+    return (isinstance(row, dict) and _norm_folder(row.get("folder")) == _norm_folder(folder)
             and (isinstance(row.get("content"), str) or isinstance(row.get("pending"), str)))
 
 
 def _tampered(row, current, folder):
     """The file differs from what Blave wrote (or is about to: `pending`, recorded before the write).
-    No record for this folder: a file holding a position Blave never wrote is a tamper too."""
+    No record for this folder: a file holding a position Blave never wrote (or one that is not a
+    Blave line at all) is a tamper too."""
     if not _recorded(row, folder):
         return current is not None and file_target(current) != 0
     ok = [v for v in (row.get("content"), row.get("pending")) if isinstance(v, str)]
@@ -401,12 +415,48 @@ def _quarantine(venue, folder, name):
         guard.trip_halt(f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{name}），"
                         f"{'已移到旁邊' if moved else '移不走'}並暫停。請先在 CTPro 關掉交易開關再檢查。",
                         "reconciler", ctpro_tamper=name)
+    return moved
+
+
+class _ReadBusy(OSError):
+    """The signal file exists but cannot be read now (CTPro / Defender hold it): not a tamper."""
+
+
+def _current(root, folder):
+    """(content, unreadable): the file's text, None when it is not there. Bytes that are not a Blave
+    line (a BOM, any non-ASCII) come back as text that matches no record and parses as no target —
+    a tamper, never an error that stops the check. Held open past the retries: _ReadBusy."""
+    path = signal_path(root, folder)
+    try:
+        raw = read_retry(_read_bytes, path)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise _ReadBusy(f"{signal_name(root)}.txt unreadable now ({type(e).__name__})") from None
+    return raw.decode("ascii", errors="replace")
+
+
+def _read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _promote(root, folder, row, current):
+    """After the round confirmed the file: a pending the file now shows becomes the content (its writer
+    died before the record); a pending the file does not show is dropped (that write never landed)."""
+    if not _recorded(row, folder) or row.get("pending") is None:
+        return
+    pending = row["pending"]
+    if current == pending:
+        _patch(root, content=current, pending=None)
+    elif current == row.get("content"):
+        _patch(root, pending=None)
 
 
 def check_tamper(venue):
-    """Every product file that is not what this module wrote (changed, removed, or one it never wrote that
-    holds a position) and every other Blave_*.txt in the folder: HALT (restored or set aside, never deleted).
-    Returns what was hit."""
+    """Every product file that is not what this module wrote (changed, removed, not a Blave line, or one
+    it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
+    set aside, never deleted). One product's error never stops the others. Returns what was hit."""
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -419,27 +469,29 @@ def check_tamper(venue):
     _sweep_temps(folder)
     hit = []
     for root in ROOTS:
-        with _root_lock(root):
-            row = _load_state().get(root)
-            try:
-                current = read_signal(root, folder)
-            except OSError:
-                continue
-            recorded = _recorded(row, folder)
-            if not _tampered(row, current, folder):
-                if recorded and current is not None and current == row.get("pending") != row.get("content"):
-                    # the write landed and its writer died before the record did: the record catches up
-                    state = _load_state()
-                    state[root] = dict(row, content=current, pending=None)
-                    try:
-                        _save_state(state)
-                    except OSError:
-                        pass
-                continue
-            if recorded:
-                _restore(venue, root, folder, row, current)
-            else:
-                _quarantine(venue, folder, signal_name(root) + ".txt")
+        try:
+            with _root_lock(root):
+                row = _load_state().get(root)
+                try:
+                    current = _current(root, folder)
+                except _ReadBusy:
+                    continue   # held open right now: next round reads it
+                if not _tampered(row, current, folder):
+                    _promote(root, folder, row, current)
+                    continue
+                if _recorded(row, folder):
+                    _restore(venue, root, folder, row, current)
+                else:
+                    _quarantine(venue, folder, signal_name(root) + ".txt")
+                hit.append(root)
+        except _LockBusy:
+            continue   # another Blave writer has it: its own write checks it
+        except Exception as e:  # noqa: BLE001 — a check that cannot finish is treated as the tamper it may be
+            logging.error(f"ctpro: {signal_name(root)} check failed ({type(e).__name__}) — HALT")
+            guard.audit("ctpro_tamper", venue=venue, symbol=root, error=type(e).__name__)
+            if not guard.halted():
+                guard.trip_halt(f"CTPro 訊號檔 {signal_name(root)} 檢查不了並暫停。請先在 CTPro 關掉交易開關，"
+                                + STUCK_WORDS, "reconciler", ctpro_tamper=root)
             hit.append(root)
     known = {signal_name(r).lower() + ".txt" for r in ROOTS}
     try:
@@ -453,13 +505,62 @@ def check_tamper(venue):
     return hit
 
 
+@contextlib.contextmanager
+def _state_lock():
+    """The record is one file for every product: each read-modify-write holds this (inside a product's
+    lock when both are held — always that order)."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    fd = os.open(os.path.join(LOCK_DIR, "ctpro_signal.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while not _try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise _LockBusy("another Blave process holds CTPro's record")
+            _sleep(0.05)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+    finally:
+        os.close(fd)
+
+
+def _put(root, row):
+    """Replace one product's record row, the others re-read under the lock. Raises OSError."""
+    with _state_lock():
+        state = _load_state()
+        state[root] = row
+        _save_state(state)
+
+
+def _patch(root, **fields):
+    """Update fields of one product's row (a None value drops the field). Raises OSError."""
+    with _state_lock():
+        state = _load_state()
+        row = dict(state.get(root) if isinstance(state.get(root), dict) else {})
+        for k, v in fields.items():
+            if v is None:
+                row.pop(k, None)
+            else:
+                row[k] = v
+        state[root] = row
+        _save_state(state)
+
+
 def write_target(venue, root, target, *, base, source, lots_cap=None):
     """Set CTPro's target for `root` to `target` lots (signed). `base` = the book, the move's start
     when the file says nothing; the gates' intents run from the file's current target (what CTPro
     moves from). Returns {'written': bool, 'content': str}: written False = the file already says
-    it. Raises guard.Halted / guard.TurnMoneyBusy on a gate or a tampered file (nothing written,
-    the tamper put back and HALT), WriteFailed when the file did not land (audited; the root's
-    first failure time is kept for the lag clock)."""
+    it. Raises guard.Halted / guard.TurnMoneyBusy on a gate or a tampered file (HALT; nothing written
+    but a 0 from the user's close — the way out of a tamper that could not be put back), WriteFailed
+    when the file did not land or cannot be read now (audited; the root's first failure time is kept
+    for the lag clock)."""
     if not B_READY:
         raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
                            "nothing written")
@@ -477,7 +578,7 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     try:
         with _root_lock(root):
             return _write_locked(venue, root, target, base, source, lots_cap, folder)
-    except (_LockBusy, _Unsaved) as e:
+    except (_LockBusy, _Unsaved, _ReadBusy) as e:
         _failed(venue, root, target, source, e)
 
 
@@ -485,19 +586,22 @@ class _Unsaved(OSError):
     pass
 
 
+USER_CLOSES = ("flatten", "close_symbol")
+
+
 def _failed(venue, root, target, source, err):
     """A write that did not happen (or happened without its record): the root's lag clock, audited,
     WriteFailed. `first` = this root had no failure open (the caller's row is a new notice)."""
+    first, since = True, time.time()
     try:
-        state = _load_state()
-        row = state.get(root) if isinstance(state.get(root), dict) else {}
-    except Exception:
-        state, row = {}, {}
-    first = not row.get("failed_since")
-    since = row.get("failed_since") or time.time()
-    state[root] = dict(row, failed_since=since, failed_target=target)
-    try:
-        _save_state(state)
+        with _state_lock():
+            state = _load_state()
+            row = dict(state.get(root) if isinstance(state.get(root), dict) else {})
+            first = not row.get("failed_since")
+            since = row.get("failed_since") or since
+            row.update(failed_since=since, failed_target=target)
+            state[root] = row
+            _save_state(state)
     except OSError:
         pass
     guard.audit("ctpro_write_failed", venue=venue, symbol=root, target=target, source=source,
@@ -508,55 +612,58 @@ def _failed(venue, root, target, source, err):
 
 
 def _write_locked(venue, root, target, base, source, lots_cap, folder):
-    state = _load_state()
-    row = state.get(root) if isinstance(state.get(root), dict) else {}
-    try:
-        current = read_signal(root, folder)
-    except OSError:
-        current = None
-    if _tampered(row, current, folder):
+    row = _load_state().get(root)
+    row = row if isinstance(row, dict) else {}
+    current = _current(root, folder)
+    tampered = _tampered(row, current, folder)
+    if tampered:
         if _recorded(row, folder):
             _restore(venue, root, folder, row, current)
         else:
             _quarantine(venue, folder, signal_name(root) + ".txt")
-        raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — trading paused; "
-                           f"{target} not written")
+        if not (target == 0 and source in USER_CLOSES):
+            raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — trading paused; "
+                               f"{target} not written")
+        current = _current(root, folder)
     now = file_target(current)
-    _gates(venue, root, base if now is None else now, target, source)
+    if tampered:
+        # the user's close of a product whose file is not Blave's: 0 is always toward flat; it passes the
+        # gates a reduce passes (HALT lets it through only under the user's close pass)
+        _gates(venue, root, now if now else (1 if target == 0 else 0), target, source)
+    else:
+        _gates(venue, root, base if now is None else now, target, source)
     content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
-    mine = {k: row.get(k) for k in ("content",)} if row.get("folder") == folder else {"content": None}
-    if current == content:
+    mine = row.get("content") if _recorded(row, folder) else None
+    if current == content and not tampered:
         if row.get("failed_since"):
-            state[root] = {k: v for k, v in row.items() if not k.startswith("failed_")}
             try:
-                _save_state(state)
+                _patch(root, failed_since=None, failed_target=None)
             except OSError:
                 pass
         return {"written": False, "content": content}
     # recoverable order: the target about to be written is on record first, so a writer killed after the
     # file landed leaves a file check_tamper knows (pending), never one it would "restore" over
-    state[root] = dict(row, **mine, pending=content, folder=folder)
+    nfolder = _norm_folder(folder)
     try:
-        _save_state(state)
+        _patch(root, content=mine, pending=content, folder=nfolder)   # an open failure clock stays
     except OSError as e:
         raise _Unsaved(f"record not saved before the write ({type(e).__name__})") from None
     try:
         _write(signal_path(root, folder), content)
     except OSError as e:
-        state[root] = dict(row, **mine, pending=None, folder=folder)
         try:
-            _save_state(state)
+            _patch(root, pending=None)
         except OSError:
             pass
         _failed(venue, root, target, source, e)
-    state[root] = {"content": content, "pending": None, "target": target, "at": time.time(),
-                   "source": source, "folder": folder}
     try:
-        _save_state(state)
+        _put(root, {"content": content, "target": target, "at": time.time(), "source": source,
+                    "folder": nfolder})
     except OSError as e:
         # the file says the new target, the record still has it as pending: not a tamper, but not done
         raise _Unsaved(f"record not saved after the write ({type(e).__name__})") from None
-    guard.audit("ctpro_write", venue=venue, symbol=root, target=target, base=base, source=source)
+    guard.audit("ctpro_write", venue=venue, symbol=root, target=target, base=base, source=source,
+                after_tamper=tampered or None)
     logging.info(f"ctpro: {signal_name(root)}.txt → {target} ({source})")
     return {"written": True, "content": content}
 

@@ -1828,7 +1828,9 @@ def ctpro_bash_denied(cmd, folder=None):
     """The command names a CTPro signal file (or a wildcard after Blave_), or the signal folder — any
     slash, any case, doubled backslashes, /c/ and /mnt/c/, environment references, ~, the 8.3 short name.
     A speed bump: a name built at run time, a relative path or a cd first is not caught
-    (tests/check_cred_guard.py CTPRO_KNOWN_GAPS); lib/ctpro_route.check_tamper is what catches the write."""
+    (tests/check_cred_guard.py CTPRO_KNOWN_GAPS). lib/ctpro_route.check_tamper catches such a write — unless
+    the same command also rewrites Blave's record (credentials/ctpro_signal.json, reachable the same way): a
+    known, accepted limit."""
     cmd = cmd or ""
     if CTPRO_SIGNAL_RE.search(cmd):
         return True

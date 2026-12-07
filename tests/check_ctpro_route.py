@@ -813,6 +813,188 @@ twc.queued_until, ldata._tw_feed_closed = real_q, real_closed
 check(holiday is True and trading is False and night is True,
       f"P3c market shut = outside the session, or a session hour on a holiday-table day ({holiday}, {trading}, {night})")
 
+# ── Q: third re-audit R1–R6 ───────────────────────────────────────────────────
+print("== Q re-audit 3")
+TMF1 = "TMF1,Blave_TMF,0,0,1,0,0,6,0"
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+with open(os.path.join(FOLDER, "Blave_TXF.txt"), "wb") as f:
+    f.write("\ufeffTXF1,Blave_TXF,0,0,5,0,0,2,0".encode("utf-8"))
+with open(cr.signal_path("TMF", FOLDER), "w") as f:
+    f.write("TMF1,Blave_TMF,0,0,5,0,0,6,0")
+try:
+    hit = cr.check_tamper("capital")
+    qe = None
+except Exception as e:  # noqa: BLE001
+    hit, qe = None, e
+check(qe is None and hit == ["TXF", "TMF"] and guard.halted() and target_in_file() == 5
+      and any(n.startswith("Blave_TXF.txt.quarantine-") for n in os.listdir(FOLDER)),
+      f"Q1 a BOM file (non-ASCII) is a tamper, never an error that stops the check: set aside, HALT, and the next "
+      f"product is still checked (TMF found too; not put back, since the HALT just set refuses every write) ({hit}, {qe})")
+guard.clear_halt("test")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+with open(cr.signal_path("TMF", FOLDER), "wb") as f:
+    f.write(TMF1.encode() + "\u00a0".encode("utf-8"))
+try:
+    hit = cr.check_tamper("capital")
+except Exception as e:  # noqa: BLE001
+    hit = repr(e)
+check(hit == ["TMF"] and guard.halted(), f"Q1b Blave's line plus one non-ASCII byte: a tamper, HALT ({hit})")
+guard.clear_halt("test")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+open(cr.signal_path("TMF", FOLDER), "w").write("TMF1,Blave_TMF,0,0,3,0,0,6,0")
+real_t = cr._tampered
+cr._tampered = lambda row, current, folder: (_ for _ in ()).throw(RuntimeError("x")) if current is None else real_t(row, current, folder)
+try:
+    hit = cr.check_tamper("capital")
+    qe = None
+except Exception as e:  # noqa: BLE001
+    hit, qe = None, e
+cr._tampered = real_t
+check(qe is None and hit and hit[0] == "TXF" and "TMF" in hit and guard.halted(),
+      f"Q1c any error checking one product: that product HALTs, the rest are still checked ({hit}, {qe})")
+guard.clear_halt("test")
+# R2: two writers of different products, interleaved — neither loses the other's record
+clear_sig()
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+real_w, fired = cr._write, []
+
+
+def interleave(path, content):
+    if path.endswith("Blave_TXF.txt") and not fired:
+        fired.append(1)
+        cr.write_target("capital", "TMF", 3, base=2, source="reconciler")   # the other process, mid-write
+    return real_w(path, content)
+
+
+cr._write = interleave
+cr.write_target("capital", "TXF", 1, base=0, source="close_symbol")
+cr._write = real_w
+st = json.load(open(cr.STATE_PATH))
+hit = cr.check_tamper("capital")
+check(fired and st["TMF"]["content"].split(",")[4] == "3" and hit == [] and not guard.halted() and target_in_file() == 3,
+      f"Q2 one record file for three products: another product's write in between is kept — no false tamper, "
+      f"no 3 put back to 2 ({st.get('TMF')}, {hit})")
+guard.clear_halt("test")
+holder = subprocess.Popen([sys.executable, "-c", f"""
+import os, sys, time
+sys.path.insert(0, {ROOT!r})
+from lib import ctpro_route
+fd = os.open({os.path.join(cr.LOCK_DIR, "ctpro_signal.lock")!r}, os.O_RDWR | os.O_CREAT, 0o600)
+assert ctpro_route._try_lock(fd)
+print("held", flush=True)
+time.sleep(30)
+"""], stdout=subprocess.PIPE, text=True)
+holder.stdout.readline()
+cr.LOCK_WAIT_S, real_wait = 0.3, cr.LOCK_WAIT_S
+real_sleep, cr._sleep = cr._sleep, time.sleep
+before = sig("TMF")
+try:
+    cr.write_target("capital", "TMF", 4, base=3, source="reconciler")
+    q2b = None
+except cr.WriteFailed as e:
+    q2b = e
+holder.kill()
+holder.wait()
+cr._sleep, cr.LOCK_WAIT_S = real_sleep, real_wait
+check(q2b is not None and sig("TMF") == before,
+      f"Q2b the record's own lock held by another process: nothing written without it, WriteFailed ({q2b!r})")
+# R3: a file CTPro holds open is not a missing file
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+real_rb = cr._read_bytes
+
+
+def held_read(path):
+    if path.endswith("Blave_TMF.txt"):
+        raise PermissionError(32, "being used by another process")
+    return real_rb(path)
+
+
+cr._read_bytes = held_read
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    q3 = None
+except Exception as e:  # noqa: BLE001
+    q3 = e
+q3b = cr.check_tamper("capital")
+cr._read_bytes = real_rb
+check(isinstance(q3, cr.WriteFailed) and not guard.halted() and q3b == [] and target_in_file() == 1,
+      f"Q3 the file held open past the retries: WriteFailed (the lag row), no tamper, no HALT ({q3!r}, {q3b})")
+# R4: a tamper that cannot be put back — the user's close writes 0 and the product is Blave's again
+for found in (None, "TMF1,Blave_TMF,0,0,-1,0,0,6,0"):
+    clear_sig()
+    cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+    if found is None:
+        os.remove(cr.signal_path("TMF", FOLDER))
+    else:
+        open(cr.signal_path("TMF", FOLDER), "w").write(found)
+    cr.check_tamper("capital")
+    info = guard.halt_info() or {}
+    halted_msg = "關閉部位" in info.get("reason", "")
+    try:
+        cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+        blocked = False
+    except guard.Halted:
+        blocked = True
+    guard.clear_halt("test")
+    guard.trip_halt("user request", "web")
+    child = subprocess.run([sys.executable, "-c", f"""
+import sys
+sys.path.insert(0, {ROOT!r})
+from lib import ctpro_route as cr, guard
+cr.ROUTE_PATH, cr.STATE_PATH, cr.LOCK_DIR, cr.B_READY = {cr.ROUTE_PATH!r}, {cr.STATE_PATH!r}, {cr.LOCK_DIR!r}, True
+import lib.portfolio as pf
+pf.load_portfolio_config = lambda: {{"amounts": {{"s1": 2}}, "exchanges": {{"s1": "capital"}}}}
+pf._strategy_key = lambda n: "TMF"
+guard.grant_halt_closes("flatten")
+try:
+    cr.write_target("capital", "TMF", 0, base=1, source="flatten")
+    print("written")
+except Exception as e:
+    print(type(e).__name__)
+"""], capture_output=True, text=True, cwd=TMP)
+    guard.clear_halt("test")
+    after = cr.check_tamper("capital")
+    check(halted_msg and blocked and child.stdout.strip() == "written" and target_in_file() == 0 and after == []
+          and not guard.halted(),
+          f"Q4 file {'removed' if found is None else 'on the other side'}: the HALT names the way out; a strategy "
+          f"write stays blocked; 關閉部位 writes 0 under HALT and the product is Blave's again "
+          f"({child.stdout.strip()} {child.stderr.strip()[-200:]}, {after})")
+# R5: the same folder spelled another way
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+route("capital", folder=FOLDER + os.sep)
+hit = cr.check_tamper("capital")
+check(hit == [] and not guard.halted() and target_in_file() == 1,
+      f"Q5 the route's folder with a trailing separator is the same folder: nothing quarantined ({hit})")
+real_nc = cr._normcase
+cr._normcase = str.lower
+route("capital", folder=FOLDER.upper() if os.path.exists(FOLDER.upper()) else FOLDER)
+st = json.load(open(cr.STATE_PATH))
+st["TMF"]["folder"] = st["TMF"]["folder"].upper()
+json.dump(st, open(cr.STATE_PATH, "w"))
+hit = cr.check_tamper("capital")
+cr._normcase = real_nc
+check(hit == [] and not guard.halted(), f"Q5b case does not make another folder where the file system ignores it ({hit})")
+route("capital")
+guard.clear_halt("test")
+# R6: a pending that never landed is dropped once the round confirms the file
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+st = json.load(open(cr.STATE_PATH))
+st["TMF"]["pending"] = "TMF1,Blave_TMF,0,0,6,0,0,6,0"
+json.dump(st, open(cr.STATE_PATH, "w"))
+cr.check_tamper("capital")
+cleared = "pending" not in json.load(open(cr.STATE_PATH))["TMF"]
+open(cr.signal_path("TMF", FOLDER), "w").write("TMF1,Blave_TMF,0,0,6,0,0,6,0")
+hit = cr.check_tamper("capital")
+check(cleared and hit == ["TMF"] and guard.halted(),
+      f"Q6 a dead writer's pending 6 is dropped after the round sees the file at 1; 6 written later is a tamper ({hit})")
+guard.clear_halt("test")
+
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")
 cr.GRACE_S = 0.3

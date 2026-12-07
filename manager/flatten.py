@@ -994,8 +994,8 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             content = ctpro_route.read_signal(root, folder)
         except Exception:
             content = None
-        if ctpro_route.file_target(content):
-            roots.add(root)
+        if content is not None and ctpro_route.file_target(content) != 0:
+            roots.add(root)   # a position, or a file that is not a Blave line at all
     if ledger is None:
         try:
             rows = acct.get_positions(env)
