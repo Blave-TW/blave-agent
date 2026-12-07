@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.187 — 2026-12-07
+
 - **收集腳本的父行程列進凍住清單(`secret_code.SECRET_CODE_FILES` 加 `lib/collect.py`)**:`lib.collect run`／`try` 的父行程讀 `.env` 每一個值(含交易所金鑰)、把金鑰代入它送出的請求;agent 改得到 collect.py 就能讓它把金鑰送到任何地方(0.1.70 整合稽核)。它 import 的 workspace 檔(`lib/userdata.py`、`lib/winreplace.py`、`lib/data.py`、`lib/__init__.py`)本來就凍住;collect.py 裡原本用名字算出來的 `importlib.import_module` 改成靜態 import,`tests/check_secret_code_graph.py` 把它當入口一起追(先紅後綠)。
 
 - **收集腳本的總開關改看外殼帶的 `BLAVE_USER_DATA`(`command_listener._collect_switch_on`、`_collect_env`)**:`lib/userdata.py` 的 `ENABLED` 改成讀外殼帶的 `BLAVE_USER_DATA=1`(電腦版 0.1.70 `shell/main.js` `USER_DATA_ON` 一處決定),原本讀檔找 `ENABLED = True` 的判法會永遠判關。常駐程式改看自己環境的 `BLAVE_USER_DATA`;起收集的父行程時另外帶上它(`lib.collect` 寫入要它),只給這一條:`_LOCAL_ENV_PASS` 不加,策略與報告跑的程式照舊拿不到(report_runner 父行程本身會繼承,它不 import lib.userdata,起的 run.py 用過濾後的環境)。雲端沒有外殼,照舊不跑。測試 `tests/check_collect_schedule.py`。
