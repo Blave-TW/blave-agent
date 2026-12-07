@@ -395,6 +395,23 @@ def _ctpro_tamper_round():
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — put back, HALT")
 
 
+def _ctpro_tamper_poll():
+    """Every 5-second poll, before the hold / restart-stop / unbound gates (a hold file stops every round
+    while the heartbeat stays fresh): detect a changed CTPro signal file and HALT — nothing is written
+    here; the round's own check (_ctpro_tamper_round) is the one that may put a line back."""
+    try:
+        venue = _hand_wired_routed()
+        if not venue or not _ctpro_routed(venue):
+            return
+        from lib import ctpro_route
+        hit = ctpro_route.check_tamper(venue, act=False)
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro signal-file poll failed ({type(e).__name__}: {e})")
+        return
+    if hit:
+        logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT")
+
+
 def _ctpro_place(venue, root, requested, reduce_only):
     """A TW send while `venue` goes through CTPro (lib/ctpro_route): the target — the book plus this
     leg — goes to the signal file instead of the broker; every hold above has already run. reconcile()
@@ -3944,6 +3961,7 @@ if __name__ == '__main__':
             _on_wake(*_gap)
         if _wake_expired():
             force_next = True  # strategies still not recomputed trade their last target now
+        _ctpro_tamper_poll()
 
         if _update_hold():
             _poll_sleep()

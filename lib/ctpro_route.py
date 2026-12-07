@@ -351,12 +351,12 @@ def _restore_ok(venue, root, recorded, found):
 STUCK_WORDS = "確認 CTPro 這個商品的部位後，按「關閉部位」把它寫成 0，Blave 就會重新對齊。"
 
 
-def _restore(venue, root, folder, row, found):
+def _restore(venue, root, folder, row, found, write=True):
     """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit.
     Not put back (removed, the other side, unreadable): the way out is writing 0 (關閉部位 / closing the
     symbol), which write_target lets through for a tampered file."""
     restored = False
-    if isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
+    if write and isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
         try:
             _write(signal_path(root, folder), row["content"])
             restored = True
@@ -403,19 +403,21 @@ def _tampered(row, current, folder):
     return current not in ok
 
 
-def _quarantine(venue, folder, name):
-    """A Blave_*.txt nobody here wrote: moved aside (kept, never deleted) and HALT."""
+def _quarantine(venue, folder, name, move=True):
+    """A Blave_*.txt nobody here wrote: moved aside (kept, never deleted; move=False: left) and HALT."""
     src = os.path.join(folder, name)
     dst = f"{src}.quarantine-{int(time.time())}"
-    try:
-        os.replace(src, dst)
-        moved = True
-    except OSError:
-        moved = False
+    moved = False
+    if move:
+        try:
+            os.replace(src, dst)
+            moved = True
+        except OSError:
+            moved = False
     guard.audit("ctpro_tamper", venue=venue, file=name, quarantined=moved)
     if not guard.halted():
         guard.trip_halt(f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{name}），"
-                        f"{'已移到旁邊' if moved else '移不走'}並暫停。請先在 CTPro 關掉交易開關再檢查。",
+                        f"{'已移到旁邊' if moved else '移不走' if move else '還在原處'}並暫停。請先在 CTPro 關掉交易開關再檢查。",
                         "reconciler", ctpro_tamper=name)
     return moved
 
@@ -471,10 +473,13 @@ def _halt_unchecked(venue, root, err):
                         + STUCK_WORDS, "reconciler", ctpro_tamper=root)
 
 
-def check_tamper(venue):
+def check_tamper(venue, act=True):
     """Every product file that is not what this module wrote (changed, removed, not a Blave line, or one
     it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
-    set aside, never deleted). One product's error never stops the others. Returns what was hit."""
+    set aside, never deleted). One product's error never stops the others. Returns what was hit.
+    act=False (the reconciler's every poll, also while a hold or the restart stop keeps rounds from
+    running): detect and HALT only — nothing restored, moved, swept or re-recorded, and the busy limit
+    counts time, not polls."""
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -484,7 +489,8 @@ def check_tamper(venue):
     folder = route.get("folder")
     if not isinstance(folder, str) or not folder.strip():
         return []
-    _sweep_temps(folder)
+    if act:
+        _sweep_temps(folder)
     hit = []
     for root in ROOTS:
         try:
@@ -493,20 +499,21 @@ def check_tamper(venue):
                 try:
                     current = _current(root, folder)
                 except _ReadBusy:
-                    if _busy_too_long(root):
+                    if _busy_too_long(root, count_round=act):
                         raise   # → the except below: HALT as a check that cannot finish
                     continue   # held open right now: next round reads it
                 _busy_clear(root)
                 if not _tampered(row, current, folder):
-                    _promote(root, folder, row, current)
+                    if act:
+                        _promote(root, folder, row, current)
                     continue
                 if _recorded(row, folder):
-                    _restore(venue, root, folder, row, current)
+                    _restore(venue, root, folder, row, current, write=act)
                 else:
-                    _quarantine(venue, folder, signal_name(root) + ".txt")
+                    _quarantine(venue, folder, signal_name(root) + ".txt", move=act)
                 hit.append(root)
         except _LockBusy as e:
-            if not _busy_too_long(root):
+            if not _busy_too_long(root, count_round=act):
                 continue   # another Blave writer has it for a moment: next round checks
             _halt_unchecked(venue, root, e)
             hit.append(root)
@@ -520,7 +527,7 @@ def check_tamper(venue):
         names = []
     for name in names:
         if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
-            _quarantine(venue, folder, name)
+            _quarantine(venue, folder, name, move=act)
             hit.append(name)
     return hit
 
@@ -538,15 +545,23 @@ def _save_busy(root, doc):
     """One small file per product, written without any lock (a held lock must not stop the count)."""
     os.makedirs(LOCK_DIR, exist_ok=True)
     tmp = f"{_busy_path(root)}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f)
-    _replace(tmp, _busy_path(root))
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+        _replace(tmp, _busy_path(root))
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
-def _busy_too_long(root):
-    """One more round this product could not be checked (its file held open, or its lock held). True from
-    the BUSY_MAX_ROUNDS-th round in a row, once BUSY_MAX_S have passed since the first, or when the count
-    cannot be saved. A count last seen over BUSY_EXPIRE_S ago (the machine was off) starts over."""
+def _busy_too_long(root, count_round=True):
+    """One more check this product could not finish (its file held open, or its lock held). True from
+    the BUSY_MAX_ROUNDS-th reconcile round in a row (count_round: the 5-second polls count time only), once
+    BUSY_MAX_S have passed since the first, or when the count cannot be saved. A count last seen over
+    BUSY_EXPIRE_S ago (the machine was off) starts over."""
     now = time.time()
     try:
         doc = load_json(_busy_path(root), encoding="utf-8")
@@ -556,7 +571,7 @@ def _busy_too_long(root):
     if now - float(doc.get("last") or 0) > BUSY_EXPIRE_S:
         doc = {}
     since = float(doc.get("since") or now)
-    rounds = int(doc.get("rounds") or 0) + 1
+    rounds = int(doc.get("rounds") or 0) + (1 if count_round else 0)
     try:
         _save_busy(root, {"since": since, "last": now, "rounds": rounds})
     except OSError:
@@ -569,6 +584,8 @@ def _busy_clear(root):
         os.remove(_busy_path(root))
     except FileNotFoundError:
         pass
+    except OSError:
+        pass   # held for a moment: it expires on its own (BUSY_EXPIRE_S)
 
 
 @contextlib.contextmanager

@@ -1114,6 +1114,83 @@ check(unclosed == {"TMF"} and not closed and errs_q and errs_q[-1][0] == "TMF",
       f"Q9 關閉部位, the file held open, the book empty: TMF is still tried (0), and left open with a row — "
       f"never skipped ({closed}, {unclosed}, {errs_q[-1:]})")
 
+# ── Q14–Q17: sixth re-audit R11 — the check outside the reconcile round ─────────
+print("== Q re-audit 6")
+clear_sig()
+route("capital")
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+mine_q = sig("TMF")[0]
+os.makedirs(os.path.dirname(str(rc.UPDATE_HOLD_PATH)), exist_ok=True)
+hold = str(rc.UPDATE_HOLD_PATH) + ".x"
+open(hold, "w").write(str(os.getpid()))
+held_round = rc._update_hold()
+open(cr.signal_path("TMF", FOLDER), "w").write("TMF1,Blave_TMF,0,0,5,0,0,6,0")
+real_hw = rc._hand_wired_routed
+rc._hand_wired_routed = lambda: "capital"
+try:
+    rc._ctpro_tamper_poll()
+    pe = None
+except Exception as e:  # noqa: BLE001
+    pe = e
+rc._hand_wired_routed = real_hw
+os.remove(hold)
+check(held_round and pe is None and guard.halted() and target_in_file() == 5,
+      f"Q14 a hold file keeps every round from running: the poll still sees TMF at 5 and HALTs (detect only — "
+      f"nothing written while the gate is shut) ({held_round}, {pe!r})")
+guard.clear_halt("test")
+main = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read().split("if __name__ == '__main__':")[1]
+loop = main[main.index("while True:"):]
+check("_ctpro_tamper_poll()" in loop and loop.index("_ctpro_tamper_poll()") < loop.index("if _update_hold():")
+      < loop.index("if RESTART_STOP_PATH.exists():"),
+      "Q14b the main loop runs the CTPro check every poll, before the hold and restart-stop gates")
+open(cr.signal_path("TMF", FOLDER), "w").write(mine_q)
+with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
+    f.write("x")
+hit = cr.check_tamper("capital", act=False)
+check(hit == ["Blave_FOO.txt"] and guard.halted() and os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt")),
+      f"Q15 detect-only: a file Blave never wrote HALTs but is not moved ({hit})")
+os.remove(os.path.join(FOLDER, "Blave_FOO.txt"))
+guard.clear_halt("test")
+cr.check_tamper("capital")
+cr._read_bytes = busy
+polls = []
+for _ in range(5):
+    cr.check_tamper("capital", act=False)
+    polls.append(guard.halted())
+bz = json.load(open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json")))
+bz["since"] = time.time() - 61
+json.dump(bz, open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json"), "w"))
+cr.check_tamper("capital", act=False)
+late = guard.halted()
+cr._read_bytes = real_rb
+check(polls == [False] * 5 and late, f"Q16 5-second polls count time only: five quick busy polls do not HALT, "
+                                     f"60 s does ({polls}, {late})")
+guard.clear_halt("test")
+cr.check_tamper("capital")
+# P3: clearing the count when the file is held, a count that cannot be saved leaves no temp file
+cr._read_bytes = busy
+cr.check_tamper("capital")
+cr._read_bytes = real_rb
+real_rm = os.remove
+os.remove = lambda p_, *a, **k: (_ for _ in ()).throw(PermissionError(32, "held")) if "ctpro_busy_" in str(p_) else real_rm(p_, *a, **k)
+try:
+    cr.check_tamper("capital")
+finally:
+    os.remove = real_rm
+check(not guard.halted(), "Q17 the busy count cannot be removed (held for a moment): no HALT, it expires on its own")
+guard.clear_halt("test")
+real_rep = cr._replace
+cr._replace = lambda tmp, dst: (_ for _ in ()).throw(PermissionError(5, "denied")) if "ctpro_busy_" in dst else real_rep(tmp, dst)
+cr._read_bytes = busy
+cr.check_tamper("capital")
+cr._read_bytes, cr._replace = real_rb, real_rep
+check(guard.halted() and not [n for n in os.listdir(cr.LOCK_DIR) if n.startswith("ctpro_busy_") and n.endswith(".tmp")],
+      "Q17b a busy count that cannot be saved HALTs and leaves no temp file behind")
+guard.clear_halt("test")
+for n in os.listdir(cr.LOCK_DIR):
+    if n.startswith("ctpro_busy_"):
+        os.remove(os.path.join(cr.LOCK_DIR, n))
+
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")
 cr.GRACE_S = 0.3
