@@ -956,6 +956,85 @@ def _kick_reconciler():
         logging.warning(f"close-all: reconciler kick failed ({e})")
 
 
+def _ctpro_on(vid):
+    """This TW broker sends through CTPro (lib/ctpro_route): its closes are a written 0, never an order."""
+    if not venue_traits.has(vid, "hand_wired"):
+        return False
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return False
+    return ctpro_route.routed(vid)
+
+
+CTPRO_CHECK = ("CTPro 開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1")
+
+
+def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
+    """Close-all on a venue routed to CTPro: write 0 for every product the bot's book holds or CTPro was
+    last told to hold, then wait for the account to read 0 (every contract month together). Closed only
+    once it reads 0; still open after the grace → left open (the book keeps it), one row per product with
+    the two ways out: 重新檢查 (close-all again) or 改由 Blave 直接平 (route off, then close-all).
+    Returns the error count."""
+    from lib import ctpro_route
+    route = ctpro_route.load_route() or {}
+    roots = {k for k in (ledger or {}) if k in ctpro_route.ROOTS}
+    for root in ctpro_route.ROOTS:
+        try:
+            content = ctpro_route.read_signal(root, route.get("folder"))
+        except OSError:
+            content = None
+        if content and content.split(",")[4:5] != ["0"]:
+            roots.add(root)
+    if ledger is None:
+        try:
+            rows = acct.get_positions(env)
+            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)}
+        except Exception as e:
+            logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
+    errors, written = 0, []
+    for root in sorted(roots):
+        led = (ledger or {}).get(root) or {}
+        size = int(round(float(led.get("size") or 0)))
+        base = size if led.get("side") == "long" else -size if led.get("side") == "short" else 0
+        try:
+            ctpro_route.write_target(vid, root, 0, base=base, source="flatten")
+            written.append(root)
+        except Exception as e:
+            logging.error(f"[{vid}] {root}: CTPro target 0 not written ({type(e).__name__}: {e})")
+            _record_order_error(root, vid, f"close-all: {root} 沒寫進 CTPro 的訊號檔，這次沒有平。"
+                                           f"請再按一次，或在 CTPro 關掉交易開關後到券商平倉。",
+                                {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_write"})
+            unclosed.add(root)
+            _note(vid, root, "ctpro_write")
+            errors += 1
+    if not written:
+        return errors
+    try:
+        order = importlib.import_module(f"lib.order_{vid}")
+        refresh = getattr(order, "_request_snapshot_refresh", None)
+    except Exception:
+        refresh = None
+    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), written, refresh=refresh)
+    for root in written:
+        if root not in left:
+            closed_symbols.add(root)
+            logging.info(f"[{vid}] {root}: CTPro closed it — the account reads 0")
+            continue
+        n = left[root]
+        held = "帳上讀不到" if n is None else f"帳上還有 {n:+d} 口"
+        logging.error(f"[{vid}] {root}: written 0 for CTPro, {held} after {ctpro_route.GRACE_S}s")
+        _record_order_error(root, vid, f"close-all: 已請 CTPro 把 {root} 平掉，{held}。請到 CTPro 確認"
+                                       f"{CTPRO_CHECK}。處理後按「重新檢查」，或先在 CTPro 關掉交易開關，"
+                                       f"再按「改由 Blave 直接平」。",
+                            {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_lag",
+                             "exits": ["recheck", "direct"]})
+        unclosed.add(root)
+        _note(vid, root, "ctpro_lag")
+        errors += 1
+    return errors
+
+
 def flatten():
     """Returns True (flat, no errors), False (ran, hit errors) or
     ALREADY_RUNNING (did nothing — another flatten holds the lock).
@@ -1350,6 +1429,9 @@ def _flatten():
         if isinstance(positions, dict):
             positions = [{"symbol": k, **(v if isinstance(v, dict) else {})}
                          for k, v in positions.items()]
+        if _ctpro_on(vid):
+            errors += _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed)
+            continue
         if positions and not has_order:
             logging.error(f"[{vid}] HAS POSITIONS but no lib/order_{vid}.py — cannot flatten")
             _record_order_error("*", vid, f"close-all: positions exist but no order_{vid} lib")

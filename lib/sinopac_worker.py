@@ -118,6 +118,10 @@ if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and 
     sys.path.append(WORKSPACE)
 
 from lib import events, guard, president_contracts as contracts, sinopac_vault, tw_clock, venue_traits  # noqa: E402
+try:
+    from lib import ctpro_route  # noqa: E402
+except ImportError:  # half-updated workspace (lib/ctpro_route.py not landed): no CTPro route can exist yet
+    ctpro_route = None
 from lib.winreplace import atomic_replace, load_json, read_retry  # noqa: E402
 
 STATE = os.path.join(WORKSPACE, "state")
@@ -867,6 +871,8 @@ def execute(api, acct, req, simulation, timeout=None):
     fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
     try:
         _check_request(fields)
+        if ctpro_route and ctpro_route.routed(venue_traits.SINOPAC):
+            raise UserRefusal("永豐期貨在這台電腦交給 CTPro 送單，這筆沒有從 Blave 送出")
         if time.time() > float(req.get("expires_at") or 0):
             raise ValueError("request expired before the worker took it")
         _wait_settled(req)

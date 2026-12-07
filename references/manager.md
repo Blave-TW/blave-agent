@@ -773,6 +773,16 @@ identical gap after a manual "Flatten Everything") — MultiCharts leaves the
 resync as a manual step the trader must remember to run; this is one call
 built into `flatten()` itself instead.
 
+## CTPro send path (Windows desktop, TW index futures)
+
+A user on the Windows desktop app can hand one TW broker's futures orders (群益 / 統一 / 永豐; TXF / MXF / TMF) to CTPro, a separate Windows order program the user runs. Blave still reads quotes, positions and equity from the broker; only the send leg changes. The setting lives in the app and in a file the runtime owns — you cannot see or change it, and it is off unless the user turned it on in the app.
+
+- **Who sets CTPro's target**: only `lib/ctpro_route.write_target`, called by the reconciler, `manager/flatten.py` (關閉部位) and `manager/close_symbol.py`. It writes one file per product (`Blave_TXF` / `Blave_MXF` / `Blave_TMF`) in the folder the user picked; CTPro sends whatever brings the account to that number. Every gate an order passes runs first (HALT, the restart stop, the account hold, the order lock); a refusal writes nothing.
+- **`RoutedToCTPro`**: while the route is on, `lib/order_capital`, `lib/order_president` and `lib/order_sinopac` raise it from `place_futures_market_order` / `close_position_partial` before any login — nothing reaches the broker. A Type B strategy or a script of yours gets it too: do not work around it, and never write a signal file or anything in that folder (the runtime refuses it). Tell the user their futures go through CTPro.
+- **A write is not a fill.** Say 「已寫給 CTPro，帳上到位後才算成交」, never 「已下單」 or 「已成交」, until the account read shows the lots (`lib/account_<venue>.get_positions`, every contract month of the product added together). The 自動下單 page shows the target and what the account holds.
+- **Closing**: 關閉部位 and closing one symbol write 0 and count as done only once the account reads 0. Not there within the grace: the position is left open with a row giving two ways out — the user checks CTPro (running, trading switch on 「交易進行中」, 「模」 unticked, a group for that product with multiplier 1) and presses 重新檢查, or turns CTPro's trading switch off and lets Blave close directly. Closing one symbol here closes the whole product, the user's own lots in it included.
+- **Paused (HALT)**: Blave stops changing the files; CTPro keeps holding the last numbers and rolls them before expiry. To stop everything the user turns off CTPro's trading switch. Before closing by hand at the broker, CTPro's trading switch goes off first, or CTPro may open it again.
+
 ## Additional Rules
 
 **Before running `manager/manager.py` for weight optimisation:** strategy files always keep `END = None` (see strategy-code.md › END and WARMUP), so there is nothing to edit — but re-run any member whose backtest is stale first, or the optimiser fits on an outdated tail.

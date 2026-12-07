@@ -724,6 +724,74 @@ def run_close(ctx, dry_run=False):
     return OK if ok else FAILED
 
 
+def _ctpro_routed(venue):
+    if not venue_traits.has(venue, "hand_wired"):
+        return False
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return False
+    return ctpro_route.routed(venue)
+
+
+def ctpro_close(venue, symbol, dry_run=False):
+    """A TW broker routed to CTPro (lib/ctpro_route): this product's signal file gets 0, and the
+    close is done only once the account reads 0 across every contract month — CTPro closes the
+    whole product, the user's own lots in it included (the canon exception this script already is).
+    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平)."""
+    from lib import ctpro_route, guard
+    from lib.portfolio import _record_order_error, ledger_positions, zero_ledger_symbols
+    root = canonical_symbol(symbol)
+    if root not in ctpro_route.ROOTS:
+        raise Refused(f"{venue} sends through CTPro here: only TXF / MXF / TMF can be closed this way")
+    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), load_members(),
+                                  venue, None, root, True)
+    if conflicts:
+        raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
+                      f"set CTPro's target again; stop them first")
+    acct = importlib.import_module(f"lib.account_{venue}")
+    env = read_env(".env")
+    try:
+        held = ctpro_route.account_net(acct.get_positions(env), root)
+    except Exception as e:
+        raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
+    row = (ledger_positions(venue) or {}).get(root) or {}
+    size = int(round(float(row.get("size") or 0)))
+    book = size if row.get("side") == "long" else -size if row.get("side") == "short" else 0
+    if not held and not book:
+        print(f"no {root} position — nothing written")
+        return NO_POSITION
+    if dry_run:
+        print("dry run — nothing written")
+        return OK
+    guard.grant_halt_closes("close_symbol")
+    try:
+        ctpro_route.write_target(venue, root, 0, base=book or held, source="close_symbol")
+    except Exception as e:
+        print(f"CTPro target 0 not written: {type(e).__name__}: {e}")
+        _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
+        return FAILED
+    print(f"{root}: CTPro told to hold 0 — waiting for the account")
+    try:
+        refresh = getattr(importlib.import_module(f"lib.order_{venue}"), "_request_snapshot_refresh", None)
+    except Exception:
+        refresh = None
+    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh)
+    if root not in left:
+        zero_ledger_symbols({root}, venue=venue)
+        print(f"{root}: the account reads 0 — closed")
+        return OK
+    n = left[root]
+    still = "帳上讀不到" if n is None else f"帳上還有 {n:+d} 口"
+    print(f"WARNING: {root} not flat after {ctpro_route.GRACE_S}s ({still}) — check CTPro")
+    _record_order_error(root, venue, f"close_symbol: 已請 CTPro 把 {root} 平掉，{still}。請到 CTPro 確認開著、"
+                                     f"交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1。"
+                                     f"處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。",
+                        {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_lag",
+                         "exits": ["recheck", "direct"]})
+    return FAILED
+
+
 def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphrase_name=None,
                  demo_name=None, dry_run=False):
     """Run from the workspace root. Returns an exit code; raises Refused."""
@@ -732,6 +800,8 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
         guard.hold_turn_money()
     except guard.TurnMoneyBusy as e:
         raise Refused(str(e))
+    if _ctpro_routed(venue):
+        return ctpro_close(venue, symbol, dry_run)
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
     return run_close(ctx, dry_run)
 

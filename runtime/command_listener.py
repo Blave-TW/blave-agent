@@ -5279,6 +5279,22 @@ def _unbind_targets(args, cmd):
     return names, drop, dropped_ids
 
 
+# lib/ctpro_route.ROUTE_PATH: which TW broker sends through CTPro (desktop; written by the runtime only)
+CTPRO_ROUTE_PATH = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials", "ctpro_route.json")
+
+
+def _drop_ctpro_route(venue_ids):
+    """Unbinding the broker CTPro sends for ends the route: binding it again starts with Blave sending,
+    never with a folder CTPro may still be watching. The unbind already waited for flat."""
+    try:
+        route = atomic_file.load_json(CTPRO_ROUTE_PATH)
+    except (OSError, ValueError):
+        return
+    if isinstance(route, dict) and route.get("venue") in venue_ids:
+        os.remove(CTPRO_ROUTE_PATH)
+        _log(f"ctpro route dropped with the {route.get('venue')} unbind")
+
+
 @_ctl_locked  # its stop through the membership clear: no hang kill and no start in between
 def _cmd_credentials_remove(args):
     """Unbind: drop exchange keys from the workspace .env.
@@ -5333,6 +5349,10 @@ def _cmd_credentials_remove(args):
         sinopac_service.drop(names, workspace=WORKSPACE)
     except Exception as e:
         _log(f"sinopac vault drop failed: {type(e).__name__}")
+    try:
+        _drop_ctpro_route(dropped_ids)
+    except Exception as e:
+        _log(f"ctpro route drop failed: {type(e).__name__}")
     # P1-2: unbind must shrink the bind manifest too, or an agent hand-writing
     # the SAME venue's keys back into .env after the unbind would still be in
     # the allowed list and route again without any UI bind.

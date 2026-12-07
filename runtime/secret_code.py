@@ -15,7 +15,7 @@ SECRET_CODE_FILES = (
     "lib/__init__.py", "lib/account_binance.py", "lib/account_bingx.py", "lib/account_bitget.py",
     "lib/account_bitunix.py", "lib/account_bybit.py", "lib/account_capital.py", "lib/account_gateio.py", "lib/account_okx.py",
     "lib/account_paper.py", "lib/account_president.py", "lib/account_sinopac.py", "lib/account_stockcoin.py",
-    "lib/bar_ready.py", "lib/capital_quote.py", "lib/collect.py", "lib/capital_vault.py", "lib/capital_worker.py", "lib/costs.py",
+    "lib/bar_ready.py", "lib/capital_quote.py", "lib/collect.py", "lib/capital_vault.py", "lib/capital_worker.py", "lib/costs.py", "lib/ctpro_route.py",
     "lib/data.py", "lib/error_report.py", "lib/events.py", "lib/execute.py", "lib/guard.py", "lib/notify.py",
     "lib/okx_inst.py", "lib/order_binance.py", "lib/order_bingx.py", "lib/order_bitget.py", "lib/order_bitunix.py",
     "lib/order_bybit.py",

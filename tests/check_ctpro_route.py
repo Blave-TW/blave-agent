@@ -1,0 +1,686 @@
+"""CTPro send path (spec ctpro-desktop-2026-11-14 §5.1, §5.2, §5.6): while a TW broker is routed to
+CTPro, no Blave order reaches that broker — the target goes to CTPro's signal file, through the same
+gates an order would pass.
+
+  S  every non-test file that imports the three TW order libs or their workers is listed here, as
+     "writer" (routes through lib/ctpro_route itself) or "lib" (the lib entry refuses for it); every
+     place a broker SDK sends an order is listed too
+  L  routed: each futures entry point of order_capital / order_president / order_sinopac raises
+     RoutedToCTPro before any login or broker call (a spy stands in for both); not routed: the same
+     calls reach the spy (nothing refused by mistake); the 永豐 worker refuses a routed request too
+  R  the reconciler's three TW send paths write the file and never call the lib
+  W  the file: nine columns, atomic replace, a CTPro-held file retried then WriteFailed with its lag
+     clock (never silent), read back
+  G  each gate a write passes (HALT, the restart stop, the turn order lock, the account hold, the
+     clock holds, a parked send, the wake hold): refused → file content and mtime unchanged
+
+No network, no broker, no Windows. Run: cd blave-agent && python3 tests/check_ctpro_route.py
+"""
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+TMP = tempfile.mkdtemp(prefix="ctpro-route-", dir=os.environ.get("SCRATCHPAD") or None)
+os.chdir(TMP)
+os.makedirs("manager", exist_ok=True)
+os.makedirs("state", exist_ok=True)
+FOLDER = os.path.join(TMP, "Blave-CTPro")
+os.makedirs(FOLDER)
+
+from lib import ctpro_route as cr  # noqa: E402
+from lib import guard  # noqa: E402
+
+cr.ROUTE_PATH = os.path.join(TMP, "credentials", "ctpro_route.json")
+cr.STATE_PATH = os.path.join(TMP, "state", "ctpro_signal.json")
+cr._sleep = lambda s: None
+
+red = 0
+
+
+def check(ok, name):
+    global red
+    print(("ok   " if ok else "FAIL ") + name)
+    if not ok:
+        red += 1
+
+
+def route(venue="capital", on=True, folder=FOLDER, raw=None):
+    os.makedirs(os.path.dirname(cr.ROUTE_PATH), exist_ok=True)
+    with open(cr.ROUTE_PATH, "w") as f:
+        f.write(raw if raw is not None else json.dumps({"venue": venue, "on": on, "folder": folder}))
+
+
+def unroute():
+    if os.path.exists(cr.ROUTE_PATH):
+        os.remove(cr.ROUTE_PATH)
+
+
+def audits(event):
+    try:
+        return [r for r in map(json.loads, open(guard.AUDIT_PATH)) if r.get("event") == event]
+    except OSError:
+        return []
+
+
+def sig(root):
+    p = cr.signal_path(root, FOLDER)
+    return (open(p).read(), os.stat(p).st_mtime_ns) if os.path.exists(p) else (None, None)
+
+
+def clear_sig():
+    for f in os.listdir(FOLDER):
+        os.remove(os.path.join(FOLDER, f))
+    if os.path.exists(cr.STATE_PATH):
+        os.remove(cr.STATE_PATH)
+
+
+# ── S: who can reach a TW broker ─────────────────────────────────────────────
+print("== S callers")
+MODS = "order_capital|order_president|order_sinopac|capital_worker|president_worker|sinopac_worker"
+IMPORT_RE = re.compile(
+    r"^\s*(?:from\s+lib\.(?:%s)\b|import\s+lib\.(?:%s)\b|from\s+lib\s+import\s+[^\n#]*\b(?:%s)\b"
+    r"|import\s+(?:%s)\b|from\s+(?:%s)\s+import)" % ((MODS,) * 5), re.M)
+DYNAMIC_RE = re.compile(r"import_module\(\s*f?[\"']lib\.order_\{")
+# the broker SDK's own send calls (SKCOM / unitrade / Shioaji)
+SDK_SEND_RE = re.compile(r"\.SendFutureOrder\w*\(|\.SendStock\w*Order\w*\(|\.dtrade\.order\(|\bapi\.place_order\(")
+CALLERS = {
+    "manager/reconciler.py": "writer",      # _capital/_president/_sinopac_place_order → _ctpro_place
+    "manager/flatten.py": "writer",         # close-all → _ctpro_flatten
+    "manager/close_symbol.py": "writer",    # one product → _ctpro_close (TW refused unless routed)
+    "lib/execute.py": "lib",                # by name: lib.order_<venue>
+    "lib/venue_wiring.py": "lib",
+    "lib/portfolio.py": "lib",
+}
+SDK_SENDERS = {
+    "lib/order_capital.py": "lib",          # place_* refuse first
+    "lib/order_president.py": "lib",
+    "lib/sinopac_worker.py": "worker",      # execute() refuses a routed request; --sim-test is simulation only
+    "runtime/president_test_order.py": "self",   # refuses while 統一 is routed (test host only)
+}
+found, senders = {}, set()
+for base, dirs, files in os.walk(ROOT):
+    dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "__pycache__", "tests", ".venv", "venv")]
+    for f in files:
+        if not f.endswith(".py"):
+            continue
+        path = os.path.join(base, f)
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        src = open(path, encoding="utf-8", errors="replace").read()
+        if rel not in ("lib/order_capital.py", "lib/order_president.py", "lib/order_sinopac.py") and (
+                IMPORT_RE.search(src) or DYNAMIC_RE.search(src)):
+            found[rel] = True
+        if SDK_SEND_RE.search(src):
+            senders.add(rel)
+check(set(found) == set(CALLERS),
+      f"S1 every importer of the TW order libs / workers is listed (new: {sorted(set(found) - set(CALLERS))}, "
+      f"gone: {sorted(set(CALLERS) - set(found))})")
+check(senders == set(SDK_SENDERS),
+      f"S2 every broker SDK send site is listed (new: {sorted(senders - set(SDK_SENDERS))}, "
+      f"gone: {sorted(set(SDK_SENDERS) - senders)})")
+for rel, how in CALLERS.items():
+    if how == "writer":
+        check("ctpro_route" in open(os.path.join(ROOT, rel), encoding="utf-8").read(),
+              f"S3 {rel} is a writer: it routes through lib/ctpro_route")
+
+# ── L: the lib entry points ──────────────────────────────────────────────────
+print("== L lib entry points")
+
+
+class SpyReached(Exception):
+    pass
+
+
+spied = []
+
+
+def spy(name):
+    def _f(*a, **k):
+        spied.append(name)
+        raise SpyReached(name)
+    return _f
+
+
+import lib.order_capital as oc  # noqa: E402
+import lib.order_president as op  # noqa: E402
+import lib.order_sinopac as osj  # noqa: E402
+
+oc._get_session = spy("capital login")
+oc.capital_vault.mark_order_sent = spy("capital mark")
+op._place = spy("president place")
+op._session = spy("president login")
+op._check_window = lambda fields: None
+osj.FUTURES_VERIFIED = True
+osj.tw_clock = types.SimpleNamespace(entry_hold=lambda: None, queued_until=lambda: None)
+osj._worker_alive = spy("sinopac worker")
+osj._write_request = spy("sinopac request")
+
+CALLS = {
+    "capital.place entry": lambda: oc.place_futures_market_order({}, "TM0000", "buy", 1, "entry"),
+    "capital.place reduce": lambda: oc.place_futures_market_order({}, "TM0000", "sell", 1, "reduce"),
+    "capital.close_position_partial": lambda: oc.close_position_partial({}, "TM2612", "long", 1),
+    "president.place entry": lambda: op.place_futures_market_order({}, "TMF", "buy", 1, "entry"),
+    "president.place reduce": lambda: op.place_futures_market_order({}, "TMF", "sell", 1, "reduce"),
+    "president.close_position_partial": lambda: op.close_position_partial({}, "TMF", "long", 1),
+    "sinopac.place entry": lambda: osj.place_futures_market_order({}, "TMF", "buy", 1, "entry"),
+    "sinopac.place reduce": lambda: osj.place_futures_market_order({}, "TMF", "sell", 1, "reduce"),
+    "sinopac.close_position_partial": lambda: osj.close_position_partial({}, "TMF", "long", 1),
+}
+VENUE_OF = {"capital": "capital", "president": "president", "sinopac": "sinopac"}
+
+
+def outcome(fn):
+    try:
+        fn()
+        return "returned"
+    except cr.RoutedToCTPro:
+        return "routed"
+    except SpyReached:
+        return "spy"
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
+for name, fn in CALLS.items():
+    venue = VENUE_OF[name.split(".")[0]]
+    unroute()
+    del spied[:]
+    check(outcome(fn) == "spy" and spied, f"L1 not routed: {name} goes on to the broker ({outcome(fn)})")
+    route(venue)
+    del spied[:]
+    n = len(audits("order_denied_ctpro"))
+    got = outcome(fn)
+    check(got == "routed" and not spied and len(audits("order_denied_ctpro")) == n + 1,
+          f"L2 routed: {name} raises RoutedToCTPro, no login, no broker call, audited ({got}, {spied})")
+    if name.endswith("close_position_partial"):
+        check(audits("order_denied_ctpro")[-1].get("direction") == "long",
+              f"L2b {name} refuses at its own entry, not only through place_futures_market_order")
+    other = "president" if venue != "president" else "capital"
+    route(other)
+    del spied[:]
+    check(outcome(fn) == "spy", f"L3 another venue routed: {name} still goes to its broker")
+route(raw="{not json")
+del spied[:]
+check(outcome(CALLS["capital.place reduce"]) == "routed" and not spied,
+      "L4 a route file that cannot be read refuses (fail closed)")
+route("capital", on=False)
+check(outcome(CALLS["capital.place reduce"]) == "spy", "L5 a route switched off sends as before")
+route("capital")
+check(outcome(lambda: oc.place_stock_order({}, "2330", "buy", 1)) == "spy",
+      "L6 群益 stock orders are not CTPro's: not refused while its futures are routed")
+unroute()
+
+# the 永豐 worker refuses a routed request even if one reached it
+import lib.sinopac_worker as sw  # noqa: E402
+route("sinopac")
+req = {"venue": "sinopac", "market": "futures", "symbol": "TMF", "action": "buy", "qty": 1, "unit": "lots",
+       "intent": "entry", "expires_at": time.time() + 60}
+sent = []
+fake_sj = types.ModuleType("shioaji")
+sys.modules["shioaji"] = fake_sj
+sw.read_account = lambda api, acct: sent.append("read") or {"positions": [], "listed": []}
+resp = sw.execute(types.SimpleNamespace(place_order=lambda *a, **k: sent.append("place")), None, req, False)
+check(resp.get("status") == "rejected" and "CTPro" in str(resp.get("error")) and "place" not in sent,
+      f"L7 永豐 worker: a request for a routed 永豐 is rejected before any read or send ({resp}, {sent})")
+unroute()
+
+# ── R: the reconciler's TW send paths ────────────────────────────────────────
+print("== R reconciler")
+from manager import reconciler as rc  # noqa: E402
+import lib.portfolio as pf  # noqa: E402
+
+BOOK = {}
+pf.own_positions_only = lambda cfg: True
+pf.ledger_positions = lambda venue=None: {k: dict(v) for k, v in BOOK.get(venue, {}).items()}
+pf.load_portfolio_config = lambda: {"amounts": {"s1": 2, "s2": 1}, "exchanges": {"s1": "capital", "s2": "capital"}}
+pf._strategy_key = lambda name: "TMF"
+rc.load_portfolio_config = pf.load_portfolio_config
+rc._tw_entry_held = lambda sym, venue: False
+rc._tw_close_held = lambda sym, venue: False
+rc._tw_halt_close_held = lambda sym, venue: False
+rc._capital_read_after_send = lambda root: True
+rc._capital_nets = spy("capital account read for a send")
+rc._president_nets = spy("president account read for a send")
+rc._sinopac_nets = spy("sinopac account read for a send")
+op.snapshot_caught_up = lambda productid=None: (True, 0, 0)
+rc._sinopac_acct = lambda: types.SimpleNamespace(snapshot_caught_up=lambda: (True, 0, 0))
+pf.book_months = lambda venue=None, config=None: {}
+lib_sends = []
+oc.place_futures_market_order = lambda *a, **k: lib_sends.append(("capital", a)) or {"status": "filled", "fill_qty": a[3]}
+op.place_futures_market_order = lambda *a, **k: lib_sends.append(("president", a)) or {"status": "filled", "fill_qty": a[3]}
+osj.place_futures_market_order = lambda *a, **k: lib_sends.append(("sinopac", a)) or {"status": "filled", "fill_qty": a[3]}
+PLACE = {"capital": rc._capital_place_order, "president": rc._president_place_order,
+         "sinopac": rc._sinopac_place_order}
+
+
+def book(venue, lots):
+    BOOK[venue] = {} if not lots else {"TMF": {"side": "long" if lots > 0 else "short", "size": float(abs(lots)),
+                                                "qty": float(abs(lots))}}
+
+
+def target_in_file(root="TMF"):
+    content = sig(root)[0]
+    return None if content is None else int(content.split(",")[4])
+
+
+for venue, place in PLACE.items():
+    clear_sig()
+    route(venue)
+    del lib_sends[:], spied[:]
+    book(venue, 0)
+    out = place("TMF", 2, {"type": "futures_contracts"})
+    check(out is False and target_in_file() == 2 and not lib_sends and not spied,
+          f"R1 {venue}: an entry of 2 from flat writes target 2, the lib is never called ({sig('TMF')[0]}, {lib_sends}, {spied})")
+    out = place("TMF", 2, {"type": "futures_contracts"})
+    check(target_in_file() == 2, f"R2 {venue}: the next round with the book unchanged writes the same target, never 4")
+    book(venue, 2)
+    place("TMF", -2, {"type": "futures_contracts"}, reduce_only=True)
+    check(target_in_file() == 0 and not lib_sends, f"R3 {venue}: a close of the book's 2 writes 0")
+    place("TMF", -1, {"type": "futures_contracts"})
+    check(target_in_file() == -1 and not lib_sends,
+          f"R4 {venue}: a flip's entry leg (after its close leg) writes the new side's -1, not 1")
+    book(venue, 2)
+    place("TMF", 1, {"type": "futures_contracts"})
+    check(target_in_file() == 3, f"R5 {venue}: an add of 1 on a book of 2 writes 3")
+    unroute()
+    clear_sig()
+    del lib_sends[:]
+    book(venue, 0)
+    try:
+        place("TMF", 2, {"type": "futures_contracts"})
+    except SpyReached:
+        pass
+    check(sig("TMF")[0] is None and (lib_sends or spied),
+          f"R6 {venue}: not routed — no file, the lib (or its account read) is reached as before ({lib_sends}, {spied})")
+check(sig("TMF")[0] is None, "R7 nothing is written while no route is on")
+route("capital")
+pf.own_positions_only = lambda cfg: False
+clear_sig()
+try:
+    rc._capital_place_order("TMF", 2, {"type": "futures_contracts"})
+    refused = False
+except RuntimeError:
+    refused = True
+check(refused and sig("TMF")[0] is None, "R8 no self ledger: refused, nothing written (the target needs the book)")
+pf.own_positions_only = lambda cfg: True
+real_replace = os.replace
+
+
+def always_held(src, dst):
+    if dst.endswith("Blave_TMF.txt"):
+        raise PermissionError(32, "used by another process")
+    return real_replace(src, dst)
+
+
+book("capital", 0)
+del lib_sends[:]
+if os.path.exists("manager/order_errors.json"):
+    os.remove("manager/order_errors.json")
+os.replace = always_held
+try:
+    out = rc._capital_place_order("TMF", 1, {"type": "futures_contracts"})
+finally:
+    os.replace = real_replace
+rows = json.load(open("manager/order_errors.json")) if os.path.exists("manager/order_errors.json") else []
+check(out is False and not lib_sends and rows and rows[-1].get("kind") == "ctpro_lag" and rows[-1].get("p1") is False
+      and rows[-1].get("target") == 1 and rows[-1].get("since") and "leg" not in rows[-1],
+      f"R9 the file stays held: no fill, no lib send, a ctpro_lag row (P2, not a rejection) with target and since "
+      f"({out}, {rows[-1:] if rows else rows})")
+
+# ── W: the file ──────────────────────────────────────────────────────────────
+print("== W file")
+clear_sig()
+route("capital")
+book("capital", 0)
+r = cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+content, m1 = sig("TMF")
+check(r["written"] and content == "TMF1,Blave_TMF,0,0,2,0,0,6,0",
+      f"W1 nine columns: code, name, 0, 0, target, 0, price 0, max lots 2×(2+1)=6, 0 ({content!r})")
+check(not [f for f in os.listdir(FOLDER) if f != "Blave_TMF.txt"], "W2 nothing but the signal file is left in the folder")
+r = cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+check(not r["written"] and sig("TMF")[1] == m1, "W3 the same target again: not rewritten (mtime unchanged)")
+cr.write_target("capital", "TMF", 0, base=2, source="flatten")
+check(sig("TMF")[0] == "TMF1,Blave_TMF,0,0,0,0,0,6,0", "W4 a close to 0 keeps column 8 at the portfolio's 6, not 0")
+real_replace = os.replace
+tries = []
+
+
+def held_open(src, dst):
+    if dst.endswith("Blave_TMF.txt"):
+        tries.append(dst)
+        raise PermissionError(32, "The process cannot access the file because it is being used by another process")
+    return real_replace(src, dst)
+
+
+os.replace = held_open
+before = sig("TMF")
+n = len(audits("ctpro_write_failed"))
+try:
+    cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+    err = None
+except cr.WriteFailed as e:
+    err = e
+os.replace = real_replace
+st = json.load(open(cr.STATE_PATH))
+check(err is not None and len(tries) >= 5 and sig("TMF") == before and len(audits("ctpro_write_failed")) == n + 1
+      and st["TMF"].get("failed_since") and not [f for f in os.listdir(FOLDER) if f.endswith(".tmp")],
+      f"W5 WinError 32 the whole 2 s: retried ({len(tries)}×), then WriteFailed with its lag clock, audited, "
+      f"no temp file left ({err})")
+since = st["TMF"]["failed_since"]
+os.replace = held_open
+try:
+    cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+except cr.WriteFailed as e:
+    err = e
+os.replace = real_replace
+check(err.since == since, "W6 a second failure keeps the first failure's time (the lag clock does not restart)")
+del tries[:]
+flaky = {"n": 0}
+
+
+def held_twice(src, dst):
+    if dst.endswith("Blave_TMF.txt") and flaky["n"] < 2:
+        flaky["n"] += 1
+        raise PermissionError(5, "Access is denied")
+    return real_replace(src, dst)
+
+
+os.replace = held_twice
+r = cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+os.replace = real_replace
+check(r["written"] and target_in_file() == 1 and "failed_since" not in json.load(open(cr.STATE_PATH))["TMF"],
+      "W7 held for two tries, then free: written, the lag clock cleared")
+orig = cr._replace
+
+
+def lands_other(tmp, dst):
+    orig(tmp, dst)
+    with open(dst, "w") as f:
+        f.write("TMF1,Blave_TMF,0,0,9,0,0,6,0")
+
+
+cr._replace = lands_other
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    rb = None
+except cr.WriteFailed as e:
+    rb = e
+cr._replace = orig
+check(rb is not None, "W8 a file that reads back different is a failed write")
+for bad in (dict(source="agent"), dict(source="reconciler", root="BTCUSDT"), dict(source="reconciler", target=1.5)):
+    kw = {"source": bad["source"]}
+    try:
+        cr.write_target("capital", bad.get("root", "TMF"), bad.get("target", 1), base=0, **kw)
+        ok = False
+    except ValueError:
+        ok = True
+    check(ok, f"W9 refused: {bad}")
+route("president")
+try:
+    cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+    ok = False
+except RuntimeError:
+    ok = True
+check(ok, "W10 a venue that is not the routed one: nothing written")
+route("capital")
+
+# ── G: gates ─────────────────────────────────────────────────────────────────
+print("== G gates")
+
+
+def unchanged_after(fn):
+    before = sig("TMF")
+    time.sleep(0.01)
+    try:
+        fn()
+        raised = None
+    except Exception as e:  # noqa: BLE001
+        raised = e
+    return sig("TMF") == before, raised
+
+
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+guard.trip_halt("user request", "web")
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 2, base=1, source="reconciler"))
+check(same and isinstance(e, guard.Halted), f"G1 HALT: an entry write is refused, file untouched ({e})")
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 0, base=1, source="reconciler"))
+check(same and isinstance(e, guard.Halted), f"G2 HALT: a reduce without the user's close pass is refused too ({e})")
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", -1, base=1, source="reconciler"))
+check(same and isinstance(e, guard.Halted), "G3 HALT: a flip (reduce + entry) is refused whole")
+guard.clear_halt("test")
+guard.trip_halt("user request", "web")
+import subprocess  # noqa: E402
+child = subprocess.run([sys.executable, "-c", f"""
+import json, os, sys
+sys.path.insert(0, {ROOT!r})
+from lib import ctpro_route as cr, guard
+cr.ROUTE_PATH, cr.STATE_PATH = {cr.ROUTE_PATH!r}, {cr.STATE_PATH!r}
+import lib.portfolio as pf
+pf.load_portfolio_config = lambda: {{"amounts": {{"s1": 2}}, "exchanges": {{"s1": "capital"}}}}
+pf._strategy_key = lambda n: "TMF"
+guard.grant_halt_closes("flatten")
+out = []
+for t, b in ((0, 1), (2, 0)):
+    try:
+        cr.write_target("capital", "TMF", t, base=b, source="flatten")
+        out.append("written")
+    except guard.Halted:
+        out.append("halted")
+print(" ".join(out))
+"""], capture_output=True, text=True, cwd=TMP)
+check(child.stdout.split() == ["written", "halted"] and target_in_file() == 0,
+      f"G4 HALT + the user's close pass: writing 0 goes, an entry still does not ({child.stdout.strip()} "
+      f"{child.stderr.strip()[-200:]})")
+guard.clear_halt("test")
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+os.makedirs(os.path.dirname(guard.RESTART_STOP_PATH), exist_ok=True)
+open(guard.RESTART_STOP_PATH, "w").write("{}")
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 0, base=1, source="reconciler"))
+check(same and isinstance(e, guard.Halted), f"G5 machine restarted: even a write of 0 is refused ({e})")
+os.remove(guard.RESTART_STOP_PATH)
+json.dump({"book_hold": {"venue": "capital"}}, open(guard.ACCOUNT_GUARD_PATH, "w"))
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 0, base=1, source="reconciler"))
+check(same and isinstance(e, guard.Halted), f"G6 account hold (key changed, account unconfirmed): refused ({e})")
+os.remove(guard.ACCOUNT_GUARD_PATH)
+os.environ["BLAVE_TURN_INTERRUPT_FILE"] = os.path.join(TMP, "turn-a")
+real_try = guard._try_lock
+guard._try_lock = lambda fd: False
+os.makedirs(os.path.dirname(guard.TURN_MONEY_LOCK), exist_ok=True)
+open(guard.TURN_MONEY_LOCK + ".owner", "w").write(os.path.join(TMP, "turn-b"))
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 2, base=1, source="reconciler"))
+check(same and isinstance(e, guard.TurnMoneyBusy), f"G7 another chat holds the order lock: refused, nothing written ({e})")
+guard._try_lock = real_try
+os.remove(guard.TURN_MONEY_LOCK + ".owner")
+del os.environ["BLAVE_TURN_INTERRUPT_FILE"]
+# the reconciler's own holds sit before its CTPro write
+book("capital", 1)
+rc._tw_entry_held = lambda sym, venue: True
+same, _ = unchanged_after(lambda: rc._capital_place_order("TMF", 1, {"type": "futures_contracts"}))
+check(same, "G8 TAIFEX clock / session hold on an entry: nothing written")
+rc._tw_entry_held = lambda sym, venue: False
+rc._tw_close_held = lambda sym, venue: True
+same, _ = unchanged_after(lambda: rc._capital_place_order("TMF", -1, {"type": "futures_contracts"}, reduce_only=True))
+check(same, "G9 TAIFEX clock hold on a close: nothing written")
+rc._tw_close_held = lambda sym, venue: False
+json.dump({"TMF": {"legs": [{"lots": 1, "at": time.time()}]}}, open(rc.CAPITAL_PENDING_PATH, "w"))
+same, _ = unchanged_after(lambda: rc._capital_place_order("TMF", 1, {"type": "futures_contracts"}))
+check(same, "G10 a parked send on the product: no new exposure written")
+os.remove(rc.CAPITAL_PENDING_PATH)
+# woke from sleep: lib.portfolio holds the entry before any place_order is called
+calls = []
+pf.load_portfolio_config = lambda: {"self_ledger": False, "amounts": {"s1": 2}, "exchanges": {"s1": "capital"}}
+json.dump(pf.load_portfolio_config(), open("manager/portfolio_config.json", "w"))
+real_agg = pf.aggregate_portfolio
+ROW = {"side": "long", "size": 2.0, "exchange": "capital", "asset_spec": {"type": "futures_contracts"},
+       "market": "swap", "contributors": [{"strategy": "s1"}], "gated": False}
+for held in (True, False):
+    del calls[:]
+    pf.aggregate_portfolio = lambda: {"TMF": dict(ROW, **({"stale_target": ["s1"], "wake_hold": ["s1"]} if held else {}))}
+    try:
+        pf.reconcile(get_positions_fn=lambda: {}, place_order_fn=lambda *a, **k: calls.append(a) or False, threshold=0)
+    except Exception as e:  # noqa: BLE001
+        calls.append(("raised", repr(e)))
+    if held:
+        check(not calls, f"G11 woke from sleep, not recomputed: the entry never reaches place_order ({calls})")
+    else:
+        check(calls and calls[0][:2] == ("TMF", 2.0), f"G12 …and once recomputed it does ({calls})")
+pf.aggregate_portfolio = real_agg
+
+# ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
+print("== C closes")
+cr.GRACE_S = 0.3
+pf.load_portfolio_config = lambda: {"amounts": {"s1": 2}, "exchanges": {"s1": "capital"}}
+json.dump(pf.load_portfolio_config(), open("manager/portfolio_config.json", "w"))
+sys.path.insert(0, os.path.join(ROOT, "manager"))
+here = os.getcwd()
+import flatten as fl  # noqa: E402  (chdir's to the repo: back to the temp dir before anything writes)
+os.chdir(here)
+import close_symbol as cs  # noqa: E402
+os.chdir(here)
+sends = []
+for m in (oc, op, osj):
+    m.close_position_partial = lambda *a, **k: sends.append(a) or {"status": "filled", "executed_qty": a[3]}
+    m.place_futures_market_order = lambda *a, **k: sends.append(a) or {"status": "filled", "fill_qty": a[3]}
+rows_seq = []
+
+
+class Acct:
+    @staticmethod
+    def get_positions(env, book_months=None):
+        return rows_seq.pop(0) if len(rows_seq) > 1 else rows_seq[0]
+
+
+errs = []
+fl._record_order_error = lambda sym, ex, msg, extra=None, repeat=False: errs.append((sym, ex, msg, extra or {}))
+for venue, held_row in (("capital", [{"symbol": "TM2612", "side": "long", "size": 2},
+                                     {"symbol": "TM2701", "side": "short", "size": 1}]),
+                        ("president", {"TMF": {"side": "long", "size": 1.0}}),
+                        ("sinopac", {"TMF": {"side": "long", "size": 1.0}})):
+    route(venue)
+    clear_sig()
+    cr.write_target(venue, "TMF", 1, base=0, source="reconciler")
+    del sends[:], errs[:]
+    rows_seq[:] = [held_row, held_row, []]
+    closed, unclosed = set(), set()
+    led = {"TMF": {"side": "long", "size": 1.0, "qty": 1.0}}
+    n = fl._ctpro_flatten(venue, {}, Acct, led, closed, unclosed)
+    check(n == 0 and closed == {"TMF"} and not unclosed and target_in_file() == 0 and not sends,
+          f"C1 {venue} 全部平倉: 0 written, closed once the account reads 0 (all months summed), no lib "
+          f"send ({n}, {closed}, {unclosed}, {sends})")
+    del errs[:]
+    cr.write_target(venue, "TMF", 1, base=0, source="reconciler")
+    rows_seq[:] = [held_row]
+    closed, unclosed = set(), set()
+    n = fl._ctpro_flatten(venue, {}, Acct, led, closed, unclosed)
+    row = errs[-1] if errs else ("", "", "", {})
+    check(n == 1 and unclosed == {"TMF"} and not closed and target_in_file() == 0 and not sends
+          and row[3].get("reason") == "ctpro_lag" and row[3].get("exits") == ["recheck", "direct"]
+          and "CTPro" in row[2],
+          f"C2 {venue}: still held after the grace — left open (the book keeps it), one row with both ways out "
+          f"({n}, {unclosed}, {row})")
+clear_sig()
+route("capital")
+rows_seq[:] = [[]]
+closed, unclosed = set(), set()
+cr.write_target("capital", "MXF", 2, base=0, source="reconciler")
+fl._ctpro_flatten("capital", {}, Acct, {}, closed, unclosed)
+check(closed == {"MXF"} and target_in_file("MXF") == 0,
+      "C3 a product CTPro was told to hold but the book does not show yet is set to 0 too")
+src = open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8").read()
+body = src[src.index("def _flatten():"):]
+check(body.index("if _ctpro_on(vid):") < body.index("order.close_position_partial(")
+      and "errors += _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed)\n            continue" in body,
+      "C4 flatten: a routed venue goes to the CTPro close and skips every order-lib close")
+# unbind (command_listener._launch_flatten → close_then_unbind): it unbinds only on a last_flatten with
+# nothing left open, and a CTPro product not yet at 0 is left open (C2)
+cl_src = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
+check('if last.get("unclosed"):' in cl_src and 'return _unbind_hold(marker, "unclosed")' in cl_src,
+      "C5 解除連接 waits for flat: a product CTPro has not closed holds the unbind (unclosed)")
+
+# close_symbol
+route("capital")
+clear_sig()
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+BOOK["capital"] = {"TMF": {"side": "long", "size": 2.0, "qty": 2.0}}
+cs.ledger_positions = pf.ledger_positions
+cs.find_conflicts = lambda *a, **k: ([], [])
+cs.read_schedules = cs.read_processes = lambda: ""
+cs.load_members = lambda: {}
+zeroed = []
+pf.zero_ledger_symbols = lambda syms, venue=None: zeroed.append((set(syms), venue))
+pf._record_order_error = lambda sym, ex, msg, extra=None, repeat=False: errs.append((sym, ex, msg, extra or {}))
+import lib.account_capital as ac  # noqa: E402
+ac.get_positions = Acct.get_positions
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], [{"symbol": "TM2612", "side": "long", "size": 2}], []]
+del sends[:]
+code = cs.close_symbol("capital", "TMF", "long")
+check(code == cs.OK and target_in_file() == 0 and zeroed == [({"TMF"}, "capital")] and not sends,
+      f"C6 close_symbol on a routed 群益: TMF gets 0, the book is zeroed once the account reads 0, no lib send "
+      f"({code}, {zeroed}, {sends})")
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}]]
+del zeroed[:], errs[:]
+code = cs.close_symbol("capital", "TMF", "long")
+check(code == cs.FAILED and target_in_file() == 0 and not zeroed and errs
+      and errs[-1][3].get("exits") == ["recheck", "direct"],
+      f"C7 still held after the grace: FAILED, the book kept, the row with both ways out ({code}, {errs[-1:]})")
+cs.find_conflicts = lambda *a, **k: (["s1"], ["s1"])
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+try:
+    cs.close_symbol("capital", "TMF", "long")
+    refused = False
+except cs.Refused:
+    refused = True
+check(refused and target_in_file() == 2, "C8 a live strategy on the product: refused, the file untouched")
+unroute()
+try:
+    cs.close_symbol("capital", "TMF", "long")
+    refused = False
+except cs.Refused:
+    refused = True
+check(refused, "C9 not routed: close_symbol still refuses a TW broker (perp only), as before")
+
+# 統一's connection test order
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+import president_test_order as pto  # noqa: E402
+route("president")
+pto._ctpro_routed = lambda ws, real=pto._ctpro_routed: real(ws)
+check(pto._ctpro_routed(ROOT) is True, "C10 統一 routed: the test order refuses (ctpro_refused)")
+route("capital")
+check(pto._ctpro_routed(ROOT) is False, "C11 another venue routed: 統一's test order is not refused")
+unroute()
+pto_src = open(os.path.join(ROOT, "runtime", "president_test_order.py"), encoding="utf-8").read()
+run_body = pto_src[pto_src.index("def run(workspace):"):]
+check(run_body.index("_ctpro_routed(workspace)") < run_body.index("pv.login("),
+      "C12 …before any login")
+
+# unbinding the routed broker ends the route (runtime command_listener._cmd_credentials_remove)
+ub = tempfile.mkdtemp(prefix="ctpro-unbind-", dir=TMP)
+os.makedirs(os.path.join(ub, "workspace"))
+os.makedirs(os.path.join(ub, "credentials"))
+child = subprocess.run([sys.executable, "-c", f"""
+import json, os, sys
+sys.path.insert(0, {os.path.join(ROOT, "runtime")!r})
+import command_listener as cl
+assert cl.CTPRO_ROUTE_PATH == {os.path.join(ub, "credentials", "ctpro_route.json")!r}, cl.CTPRO_ROUTE_PATH
+out = []
+for venue, dropped in (("capital", {{"capital"}}), ("president", {{"capital"}}), ("capital", {{"bingx"}})):
+    json.dump({{"venue": venue, "on": True, "folder": "x"}}, open(cl.CTPRO_ROUTE_PATH, "w"))
+    cl._drop_ctpro_route(dropped)
+    out.append(os.path.exists(cl.CTPRO_ROUTE_PATH))
+print(out)
+"""], capture_output=True, text=True, cwd=ub,
+                       env={**os.environ, "BLAVE_AGENT_WORKSPACE": os.path.join(ub, "workspace"),
+                            "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub})
+check(child.stdout.strip().endswith("[False, True, True]"),
+      f"C13 unbinding the routed broker drops the route; another venue's unbind leaves it "
+      f"({child.stdout.strip()[-80:]} {child.stderr.strip()[-300:]})")
+
+print(f"\ncheck_ctpro_route: {red} FAILED" if red else "\ncheck_ctpro_route: all ok")
+sys.exit(1 if red else 0)

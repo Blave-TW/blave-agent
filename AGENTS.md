@@ -217,6 +217,7 @@ Read `references/manager.md` (workflow, CRITICAL rules). Always:
 1. **NEVER manually edit `portfolio_config.json["weights"]`** — run `manager.py`
 2. **`manager.py` is dry-run by default** — show proposed weights, `--apply` only after the user confirms
 3. **`manager/reconciler.py`, `manager/flatten.py` and the official `lib/` order code are read-only for you** — supported venues are wired already; a venue Blave does not support yet needs Blave to ship code (`references/exchange-connect.md` rule 7)
+4. **`RoutedToCTPro` = that broker's futures go through CTPro** — never work around it or touch CTPro's signal files; say 「已寫給 CTPro，帳上到位後才算成交」, never 已下單／已成交 (`references/manager.md` › *CTPro send path*)
 
 Another weighting method is **always a new `allocators/<name>/allocator.py`** (`references/allocator-code.md`), never an edit to `manager/manager.py` or `manager/management_backtest.py`; custom execution → `references/lib.md` › *Custom executors*; TWAP is set on the web 下單設定, never hand-wired.
 

@@ -22,6 +22,11 @@ os.environ.setdefault("BLAVE_AGENT_DB", os.path.join(WS, "session.db"))
 sdk = types.ModuleType("claude_agent_sdk")
 sdk.HookMatcher = lambda matcher=None, hooks=None: {"matcher": matcher, "hooks": hooks}
 sys.modules["claude_agent_sdk"] = sdk
+# CTPro (lib/ctpro_route): the runtime-owned route names the signal folder; agent_turn reads it at import
+CTPRO_FOLDER = r"C:\Blave-CTPro"
+os.makedirs(os.path.join(BASE, "credentials"))
+with open(os.path.join(BASE, "credentials", "ctpro_route.json"), "w") as f:
+    f.write('{"venue": "capital", "on": true, "folder": "C:\\\\Blave-CTPro"}')
 import agent_turn as at  # noqa: E402
 
 fails = []
@@ -103,6 +108,35 @@ t(f"② 放行:{len(ALLOW)} 條日常指令不誤擋", not [c for c in ALLOW if 
   [c for c in ALLOW if at.cred_bash_denied(c)])
 t("② KNOWN_GAPS 現在確實擋不到(擋到了就把它搬進 BLOCK)", not [c for c in KNOWN_GAPS if at.cred_bash_denied(c)])
 
+# ── ④ CTPro:路徑檔與訊號資料夾 ──
+t("④ ctpro_route.json 的 Read + Edit 規則在每個回合的 disallowed 裡",
+  all(f"{tool}({anchor}/ctpro_route*)" in rules for tool in ("Read", "Edit")))
+CT_BLOCK = [r"cat ../credentials/ctpro_route.json", r"type C:\blave-agent\credentials\ctpro_route.json",
+            r"Get-Content ..\credentials\ctpro_route.json",
+            r"python -c \"import json; json.dump({}, open('../credentials/ctpro_route.json','w'))\""]
+t(f"④ 路徑檔:{len(CT_BLOCK)} 條讀／改都擋", not [c for c in CT_BLOCK if not at.cred_bash_denied(c)],
+  [c for c in CT_BLOCK if not at.cred_bash_denied(c)])
+t("④ 路徑檔與 lib 同一個位置(<base>/credentials/ctpro_route.json)",
+  at.CTPRO_ROUTE_PATH == os.path.join(BASE, "credentials", "ctpro_route.json")
+  and 'os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json")'
+  in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read())
+t("④ 讀到路徑檔裡的資料夾", at.ctpro_folder() == CTPRO_FOLDER, at.ctpro_folder())
+t("④ 資料夾的 Read + Edit 規則(錨法同 credentials:Windows 上是 //c/Blave-CTPro/**)",
+  all(f"{tool}({at._abs_rule_path(CTPRO_FOLDER)}/**)" in at.PROTECTED_EDIT_RULES for tool in ("Read", "Edit")))
+F_BLOCK = [r"dir C:\Blave-CTPro", r"type C:\Blave-CTPro\Blave_TMF.txt", r"Get-ChildItem c:/blave-ctpro",
+           r"ls /c/Blave-CTPro", r"echo 2 > C:\BLAVE-CTPRO\x.txt", r"cd C:\Blave-CTPro; type *",
+           r"python -c \"open(r'C:\Blave-CTPro\Blave_MXF.txt','w').write('MXF1,Blave_MXF,0,0,5,0,0,2,0')\"",
+           r"Set-Content Blave_TXF.txt 'TXF1,Blave_TXF,0,0,1,0,0,2,0'", r"cat blave_tmf.txt"]
+F_ALLOW = [r"python lib/president_worker.py --once", r"cat state/capital_account.json", r"dir C:\Blave",
+           r"python3 manager/close_symbol.py --venue capital --symbol TMF --side long",
+           r"grep -n ctpro references/manager.md", r"python3 -c \"from lib import ctpro_route\""]
+t(f"④ 資料夾與訊號檔:{len(F_BLOCK)} 條擋(斜線、大小寫、/c/ 寫法都認)",
+  not [c for c in F_BLOCK if not at.ctpro_bash_denied(c)], [c for c in F_BLOCK if not at.ctpro_bash_denied(c)])
+t(f"④ 資料夾:{len(F_ALLOW)} 條日常指令放行", not [c for c in F_ALLOW if at.ctpro_bash_denied(c)],
+  [c for c in F_ALLOW if at.ctpro_bash_denied(c)])
+t("④ 沒有路徑檔時只擋訊號檔名", at.ctpro_bash_denied(r"dir C:\Blave-CTPro", folder="") is False
+  and at.ctpro_bash_denied("cat Blave_TMF.txt", folder="") is True)
+
 # 原始碼裡出現的 <券商>_vault.json／<券商>.pfx／<券商>_pfx_key.json 都要擋,帶路徑與 cd 進去不帶路徑兩種;
 # 新券商的檔名進了 code、regex 沒跟上就紅。c.pfx 是群益暫存憑證,在 capital_stage/ 底下,歸 capital_stage 那條管
 CRED_NAME_RE = re.compile(r"(?<![\w.])([a-z][a-z0-9_]*_vault\.json|[a-z][a-z0-9_]*\.pfx|[a-z][a-z0-9_]*_pfx_key\.json)\b",
@@ -136,6 +170,9 @@ hs = run(BLOCK[0]).get("hookSpecificOutput") or {}
 t("② deny + 理由(不換方法重試、改看 lib 的狀態)", h["matcher"] == at.SHELL_TOOL_MATCHER and hs.get("permissionDecision") == "deny"
   and hs.get("permissionDecisionReason") == at.CRED_BASH_DENY_REASON and "Do not retry" in at.CRED_BASH_DENY_REASON, hs)
 t("② 放行回空;沒有 command 也回空", run(ALLOW[0]) == {} and asyncio.run(h["hooks"][0]({"tool_input": {}}, "t", None)) == {})
+hs = run(F_BLOCK[0]).get("hookSpecificOutput") or {}
+t("④ 資料夾指令 deny,理由是 CTPro 那句", hs.get("permissionDecision") == "deny"
+  and hs.get("permissionDecisionReason") == at.CTPRO_DENY_REASON and "Do not retry" in at.CTPRO_DENY_REASON, hs)
 
 
 # ── ③ 每個回合都掛 ──

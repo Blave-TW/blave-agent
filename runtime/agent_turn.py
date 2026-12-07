@@ -230,10 +230,29 @@ def _abs_rule_path(path):
 # `//`-anchored rule. Edit is denied too — a written "live": true is how production gets
 # switched on. Bash goes through _cred_bash_guard_hooks.
 CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials")
-CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**")
+CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_route*")
 CREDENTIAL_RULES = [f"{tool}({_abs_rule_path(CREDENTIALS_DIR)}/{g})"
                     for tool in ("Read", "Edit") for g in CREDENTIAL_SECRET_GLOBS]
 PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
+
+# CTPro's signal folder (Windows desktop, lib/ctpro_route): CTPro sends whatever position a file there
+# says, so the agent never reads, writes or lists it. The folder is in <base>/credentials/ctpro_route.json
+# (the runtime writes it; same path as lib/ctpro_route.ROUTE_PATH, tests/check_cred_guard.py pins it).
+CTPRO_ROUTE_PATH = os.path.join(CREDENTIALS_DIR, "ctpro_route.json")
+CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:TXF|MXF|TMF)\b", re.IGNORECASE)
+
+
+def ctpro_folder():
+    try:
+        folder = atomic_file.load_json(CTPRO_ROUTE_PATH, encoding="utf-8").get("folder")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return folder if isinstance(folder, str) and folder.strip() else None
+
+
+_CTPRO_FOLDER = ctpro_folder()
+if _CTPRO_FOLDER:
+    PROTECTED_EDIT_RULES.extend(f"{tool}({_abs_rule_path(_CTPRO_FOLDER)}/**)" for tool in ("Read", "Edit"))
 
 # The frozen code: runtime/secret_code.py (the list, and the shipped-hash check that backs this freeze).
 from secret_code import SECRET_CODE_FILES  # noqa: E402
@@ -1713,6 +1732,7 @@ CRED_BASH_DENY_RE = re.compile(
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
+    r"|\bctpro_route\.json\b"
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
     "Refused by the Blave runtime — the broker vaults, certificates, upload keys and the 統一 SDK logs "
@@ -1756,6 +1776,35 @@ def _copied_from_credentials(cmd):
 def cred_bash_denied(cmd):
     cmd = cmd or ""
     return bool(CRED_BASH_DENY_RE.search(cmd) or _copied_from_credentials(cmd))
+
+
+CTPRO_DENY_REASON = (
+    "Refused by the Blave runtime — CTPro's signal folder and its Blave_TXF / Blave_MXF / Blave_TMF files "
+    "are never read, written or listed from the agent: CTPro sends a real order for whatever a file there "
+    "says. The target changes only through Blave (the reconciler, 關閉部位, closing one symbol); report what "
+    "the account shows. Do not retry it another way."
+)
+
+
+def _path_forms(path):
+    p = path.replace("\\", "/").rstrip("/").lower()
+    forms = {p}
+    m = re.match(r"([a-z]):(/.*)?$", p)
+    if m:
+        forms.add("/" + m.group(1) + (m.group(2) or ""))
+    return forms
+
+
+def ctpro_bash_denied(cmd, folder=None):
+    """The command names a CTPro signal file, or the signal folder (any slash, any case, /c/ form)."""
+    cmd = cmd or ""
+    if CTPRO_SIGNAL_RE.search(cmd):
+        return True
+    folder = folder if folder is not None else ctpro_folder()
+    if not folder:
+        return False
+    flat = cmd.replace("\\", "/").lower()
+    return any(f and f in flat for f in _path_forms(folder))
 
 
 # Bash that names one of SECRET_CODE_FILES and writes, moves, deletes or replaces something.
@@ -1986,10 +2035,14 @@ def _cred_bash_guard_hooks(options):
     """PreToolUse:Bash／PowerShell,任何回合:讀／抄／改 credentials 底下券商密鑰檔的指令拒絕。"""
     async def guard(input_data, _tool_use_id, _context):
         _, cmd, _ps = _shell_input(input_data)
-        if cmd is None or not cred_bash_denied(cmd):
+        if cmd is None:
+            return {}
+        reason = (CRED_BASH_DENY_REASON if cred_bash_denied(cmd)
+                  else CTPRO_DENY_REASON if ctpro_bash_denied(cmd) else None)
+        if reason is None:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": CRED_BASH_DENY_REASON}}
+                                       "permissionDecisionReason": reason}}
 
     return _add_hook(options, "PreToolUse", SHELL_TOOL_MATCHER, guard)
 

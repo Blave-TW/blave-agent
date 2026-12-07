@@ -371,6 +371,41 @@ def _hand_wired_routed():
 _is_capital_routed = _hand_wired_routed
 
 
+def _ctpro_routed(venue):
+    try:
+        from lib import ctpro_route
+    except ImportError:  # half-updated workspace: no CTPro path, and the order lib cannot refuse either
+        return False
+    return ctpro_route.routed(venue)
+
+
+def _ctpro_place(venue, root, requested, reduce_only):
+    """A TW send while `venue` goes through CTPro (lib/ctpro_route): the target — the book plus this
+    leg — goes to the signal file instead of the broker; every hold above has already run. reconcile()
+    splits a flip into its close leg (book → 0) and an entry leg sized from 0, so an entry against
+    the book's side starts from 0. Nothing is booked here: a write is not a fill. Returns False."""
+    from lib import ctpro_route
+    from lib import portfolio as pf
+    if not pf.own_positions_only(load_portfolio_config()):
+        raise RuntimeError(f"{venue}: CTPro needs Blave's own book (self_ledger) to size its target — "
+                           f"{root} not written")
+    row = (pf.ledger_positions(venue) or {}).get(root) or {}
+    size = int(round(float(row.get('size') or 0)))
+    held = size if row.get('side') == 'long' else -size if row.get('side') == 'short' else 0
+    base = 0 if (not reduce_only and held and (requested > 0) != (held > 0)) else held
+    target = base + requested
+    try:
+        ctpro_route.write_target(venue, root, target, base=base, source='reconciler')
+    except ctpro_route.WriteFailed as e:
+        from lib.portfolio import _record_order_error
+        _record_order_error(root, venue, f"{root} 的目標 {target:+d} 口沒寫進 CTPro 的訊號檔（檔案被別的程式佔用）。"
+                                         f"Blave 下一輪會再寫；一直出現請看 CTPro 有沒有卡住。",
+                            extra={'kind': 'ctpro_lag', 'target': target, 'since': e.since, 'p1': False,
+                                   'why': 'write_failed'},
+                            repeat=True)
+    return False
+
+
 
 def _capital_get_positions(claim=False):
     """Actual capital futures positions as {symbol: {'side':'long'|'short',
@@ -781,6 +816,8 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
             return False
         if _tw_entry_held(root, venue_traits.CAPITAL):
             return False
+    if _ctpro_routed(venue_traits.CAPITAL):
+        return _ctpro_place(venue_traits.CAPITAL, root, lots if action == 'buy' else -lots, reduce_only)
     try:
         base = _capital_nets(root)
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
@@ -1937,6 +1974,8 @@ def _president_place_order(symbol, signed_diff, asset_spec=None, reduce_only=Fal
             return False
         if _tw_entry_held(sym, venue_traits.PRESIDENT):
             return False
+    if _ctpro_routed(venue_traits.PRESIDENT):
+        return _ctpro_place(venue_traits.PRESIDENT, sym, lots if action == 'buy' else -lots, reduce_only)
     # net_before must come from a snapshot read AFTER the last send settled — the
     # one the lib's own check (_claim → snapshot_caught_up) will also accept. A
     # flip's entry leg runs seconds after its close: a net read from the older
@@ -2339,6 +2378,8 @@ def _sinopac_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
             return False
         if _tw_entry_held(sym, venue_traits.SINOPAC):
             return False
+    if _ctpro_routed(venue_traits.SINOPAC):
+        return _ctpro_place(venue_traits.SINOPAC, sym, lots if action == 'buy' else -lots, reduce_only)
     ok, _started, _last = _sinopac_acct().snapshot_caught_up()
     if not ok:
         if reduce_only:
