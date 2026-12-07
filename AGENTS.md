@@ -142,7 +142,7 @@ A report is a document the user reads in the Reports list (web: 「報告」 in 
 ## Shell Commands
 
 - One-off scripts → `tmp/` (workspace-relative), never workspace root or `strategies/`; delete yours before you reply (a research script's `.notes.md` stays with it), and never copy from a script already in `tmp/` (stale leftovers — `lib/` and `references/` are the reference). **Except research:** write the analysis script behind a research answer to `tmp/research/<what_it_computes>.py` and keep it (first line: question | data and window | date); turning an earlier answer into a report reruns it — never redo the research (`references/reports.md` §1b › *Research scripts*)
-- `userdata/` (the user's own data — manual and collection scripts) is written only through `python3 -m lib.userdata` / `python3 -m lib.collect`, never by editing its files — `references/strategy-code.md` › *User data*, `references/collect-scripts.md`
+- `userdata/` (the user's own data — manual and collection scripts) is written only through `python3 -m lib.userdata` / `python3 -m lib.collect`, never by editing its files — `references/strategy-code.md` › *User data*, `references/collect-scripts.md`; on the cloud machine (`BLAVE_AGENT_LOCAL` ≠ `1`) a collection script or scheduled fetch the user asks for is answered with 「收集腳本這版只能在你的電腦上用，雲端主機還不能。」 and nothing else — no `curl`, script or crontab fetching the site yourself
 - **NEVER write `except Exception: pass`** — always `except Exception as e: print(f"Error: {e}")`
 - NEVER chain commands with `&&`, `||`, or `;` — run ONE command at a time, on Windows too
 - On Windows, read and write strategy files, `.env` and `references/` with python (`encoding='utf-8'`), never `Get-Content` / `Set-Content` — PowerShell 5.1 garbles UTF-8 Chinese

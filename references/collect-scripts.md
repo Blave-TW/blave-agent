@@ -15,7 +15,7 @@ Use it when the user wants data that is not in Blave and does not want to type i
 
 ## Where it works
 
-`python3 -c "print(__import__('os').environ.get('BLAVE_AGENT_LOCAL'))"` — `1` is the desktop app. Anything else is the cloud machine: `lib.collect` refuses there with 「收集腳本這版只能在你的電腦上用，雲端主機還不能。」 Say that sentence and stop; do not offer a crontab instead. A strategy that uses user data stays on this computer (the cloud machine cannot read it); asked whether it can move to the cloud, say so and add that collection scripts run only on the user's computer in this version.
+`python3 -c "print(__import__('os').environ.get('BLAVE_AGENT_LOCAL'))"` — `1` is the desktop app. Anything else is the cloud machine: `lib.collect` refuses there with 「收集腳本這版只能在你的電腦上用，雲端主機還不能。」 Say that sentence and stop — before writing anything, not after trying; do not offer a crontab instead, and do not fetch the site yourself (`curl`, a Python request, the browser) to stand in for the script. A strategy that uses user data stays on this computer (the cloud machine cannot read it); asked whether it can move to the cloud, say so and add that collection scripts run only on the user's computer in this version.
 
 ## The contract: two pure functions
 
