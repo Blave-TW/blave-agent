@@ -3040,6 +3040,16 @@ def _wait_entry_ok(v):
             and all(_wait_member_ok(m) for m in v['members'].values()))
 
 
+def _wait_book_any(members, fell):
+    # a fall read from the book (not this round's own fills): whose order it was is unknown, so every member with
+    # room sent (left) or a release still out (late) counts it, up to its own — sells less, never twice
+    for n, m in members.items():
+        got = min(m.get('left', 0.0) + m.get('late', 0.0), fell) if fell > 0 else 0.0
+        if got > 0:
+            fl = min(m.get('left', 0.0), got)
+            members[n] = dict(m, released=m['released'] + got, left=m.get('left', 0.0) - fl, late=m.get('late', 0.0) - (got - fl))
+
+
 def _wait_book(members, fell):
     """Book a fall of the key's book to the members: first in proportion to this round's room (left), what
     is over to an older release that has not filled yet (late) — never past either (re-audit r6 P2-A:
@@ -3100,7 +3110,7 @@ def _wait_books(target, gated_keys, book):
             # what the book did since the last round's own fills were booked (_wait_settle): a fall is a
             # late or async fill of a release, or the user's own cut — booked; a growth is not ours — ignored
             ob = float(old['book'])
-            _wait_book(members, abs(ob) if ob * now_book <= 0 else max(0.0, abs(ob) - abs(now_book)))
+            _wait_book_any(members, abs(ob) if ob * now_book <= 0 else max(0.0, abs(ob) - abs(now_book)))
         cur = {}
         for c in target[k].get('contributors') or []:
             if 'wait_position' not in c:

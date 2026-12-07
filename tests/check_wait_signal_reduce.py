@@ -655,6 +655,28 @@ for self_ledger in (True, False):
         seen.append(v.round())
         check(seen[0] == [(B, -1000, True)] and sold(seen) - 1000 == 0 and v.held[B] == 3000,
               f"{tag} P2-M a's and b's one late-filling order, both back at 0.95{', a re-recorded' if rerec else ''}, b shrinks again: nothing twice ({seen}, {v.held[B]})")
+    # Re-audit r9 P2-P: a's late fill lands while b's own release is also out (sent, not filled); the fall from the
+    # book is not booked to b alone, so a's next shrink sends nothing twice (a 500 + b 500 = 1000)
+    v = run({"a": (0.5, {}), "b": (1.0, {}), "c": (1.0, {})}, {"a": 1.0, "b": 1.0, "c": 1.0}, {B: 4000}, self_ledger, fill=0.0)
+    seen = [v.round()]
+    sig("a", 0.95)
+    seen.append(v.round())
+    sig("b", 0.5)
+    seen.append(v.round())
+    v.held[B] -= 500   # a's order fills
+    if v.book is not None:
+        v.book[B] -= 500
+    seen.append(v.round())
+    sig("a", 0.5)
+    seen.append(v.round())
+    rest = sold(seen) - 500
+    v.held[B] -= rest   # b's order (and anything sent since) fills
+    if v.book is not None:
+        v.book[B] -= rest
+    v.fill = 1.0
+    seen += [v.round(), v.round()]
+    check(sold(seen) == 1000 and v.held[B] == 3000,
+          f"{tag} P2-P a's late fill lands while b's release is out, a shrinks again: a 500 + b 500 only ({seen}, {v.held[B]})")
     # B-1g: a broken record holds only what it can no longer vouch for; another key and a new wait trade on
     v = run({"a": (-0.5, {}), "c": (-0.5, {"symbol": "ETHUSDT"})}, {"a": -1.0, "c": -1.0}, {B: -1000, "ETHUSDT": -1000}, self_ledger)
     json.dump({B: "x"}, open("state/signal_gate_books.json", "w"))
@@ -759,7 +781,11 @@ m = books()[B]["members"]
 check(abs(m["a"]["released"] - 300 - 150 * 300 / 650) < 1e-6 and abs(m["c"]["released"] - 500 * 300 / 650) < 1e-6,
       f"a partial fill is shared in proportion to what each had left ({m})")
 R, _ = portfolio._wait_books({B: {"contributors": [mem("a", -1.0, 600, 600, -0.25, 450), mem("c", -1.0, 1000, 1000, -0.5, 500)]}}, {B}, held(-3000))
-check(abs(sum(R[B].values()) - 150) < 1e-6, f"the book fell another 200 on its own (a late fill): booked too, 350 − 200 = 150 left ({R})")
+# a fall read from the book (not this round's own fill) is booked, not ignored. Whose it was is unknown, so each
+# strategy with room counts it up to its own (re-audit r9 P2-P): a 80.8 → 0, c 269.2 − 200 = 69.2. This used to pin
+# the proportional split (150 left), which let a late fill land on another strategy's sent room and sell twice.
+check(abs(R[B]["a"]) < 1e-6 and abs(R[B]["c"] - (500 - 500 * 300 / 650 - 200)) < 1e-6,
+      f"the book fell another 200 on its own (a late fill): each strategy with room counts it, sells less never twice ({R})")
 R, _ = portfolio._wait_books({B: {"contributors": [mem("a", 1.0, 600, 600, 0.25, 0)]}}, {B}, held(-3000))
 check(R == {B: {"a": 0.0}}, f"a start on the other side: nothing it held counts, nothing left to release ({books()[B]['members']['a']})")
 for why, text in (("a malformed entry", json.dumps({B: {"book": "x"}, "ETHUSDT": {"book": -1.0, "members": {}}})),):
