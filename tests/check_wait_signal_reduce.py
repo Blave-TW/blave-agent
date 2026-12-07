@@ -561,6 +561,59 @@ for self_ledger in (True, False):
     check(sold(seen) == 500 and v.held[B] == -2500, f"{tag} P2-1 control: a's 500 fills late with no wobble: nothing more ({seen})")
     rel = {c["strategy"]: c.get("wait_released") for c in snap_row().get("contributors") or []}
     check(rel == {"a": 500.0, "c": 0.0}, f"{tag} r5 P2-2 the snapshot's contributors carry what was released for each (the save dialog's per-strategy room) ({rel})")
+    # Re-audit r6 P2-A: room a strategy had but never sent (held by another's growth, never filled) must
+    # not soak up another strategy's fill later — that fill would leave the releasing one its room again
+    M3, G3 = {"a": (1.0, {}), "b": (1.0, {}), "c": (1.0, {})}, {"a": 1.0, "b": 1.0, "c": 1.0}
+    v = run(M3, G3, {B: 4000}, self_ledger)
+    seen = [v.round()]
+    sig("a", 0.5)
+    sig("c", 1.2)
+    seen.append(v.round())
+    sig("a", 1.0)
+    sig("c", 1.0)
+    seen.append(v.round())
+    sig("b", 0.5)
+    seen += [v.round() for _ in range(6)]
+    check(sold(seen) == 500 and v.held[B] == 3500, f"{tag} P2-A Z1 a's room held by c's growth, a back, then b halves: only b's 500 ({seen})")
+    sig("a", 0.5)
+    seen = [v.round(), v.round()]
+    check(v.held[B] == 3000, f"{tag} P2-A Z1' …then a really halves: its 500 goes, 3000 ({seen})")
+    v = run(M3, G3, {B: 4000}, self_ledger, fill=0.0)
+    seen = [v.round()]
+    sig("a", 0.5)
+    seen.append(v.round())
+    sig("a", 0.95)
+    seen.append(v.round())
+    v.fill = 1.0
+    sig("b", 0.5)
+    seen += [v.round() for _ in range(6)]
+    check(v.held[B] == 3500, f"{tag} P2-A Z2 a's release never fills, a back at 0.95, b halves: b's 500 only ({seen}, {v.held[B]})")
+    v = run(M3, G3, {B: 4000}, self_ledger)
+    seen = [v.round()]
+    sig("a", 0.5)
+    sig("c", 1.2)
+    seen.append(v.round())
+    sig("a", 0.0)
+    sig("c", 1.0)
+    seen.append(v.round())
+    sig("b", 0.5)
+    seen += [v.round() for _ in range(6)]
+    check(v.held[B] == 3500, f"{tag} P2-A Z3 a's room held, a lifts to 0 (b, c still wait), b halves: b's 500 only ({seen}, {v.held[B]})")
+    if not self_ledger:
+        v = run(M3, G3, {B: 4000}, False)
+        seen = [v.round()]
+        sig("a", 0.5)
+        sig("c", 1.2)
+        seen.append(v.round())
+        sig("a", 1.0)
+        sig("c", 1.0)
+        seen.append(v.round())
+        v.held[B] -= 300
+        seen.append(v.round())
+        sig("a", 0.5)
+        seen += [v.round(), v.round()]
+        check(sold(seen) <= 500 and v.held[B] == 3500,
+              f"{tag} P2-A Z4 (account read) the user's own cut of 300 is booked to a's unsent room: a's later 500 sends 200 — fewer, never more (known limit) ({seen}, {v.held[B]})")
     # B-1g: a broken record holds only what it can no longer vouch for; another key and a new wait trade on
     v = run({"a": (-0.5, {}), "c": (-0.5, {"symbol": "ETHUSDT"})}, {"a": -1.0, "c": -1.0}, {B: -1000, "ETHUSDT": -1000}, self_ledger)
     json.dump({B: "x"}, open("state/signal_gate_books.json", "w"))
@@ -656,7 +709,7 @@ check(R == {B: {"a": 0.0, "c": 0.0}} and books()[B]["members"]["a"]["released"] 
 R, _ = portfolio._wait_books({B: {"contributors": [mem("a", -1.0, 1000, 1000, -0.5, 500), mem("c", -1.0, 1000, 1000, -1.0, 0)]}}, {B}, held(-3500))
 check(R == {B: {"a": 0.0, "c": 0.0}}, f"a back at 0.5: its 500 already went (B-1e) ({R})")
 R, _ = portfolio._wait_books({B: {"contributors": [mem("a", -1.0, 600, 600, -0.5, 300), mem("c", -1.0, 1000, 1000, -1.0, 0)]}}, {B}, held(-3500))
-check(R == {B: {"a": 0.0, "c": 0.0}} and books()[B]["members"]["a"] == {"wp": -1.0, "wa": 600.0, "released": 300.0, "left": 0.0},
+check(R == {B: {"a": 0.0, "c": 0.0}} and books()[B]["members"]["a"] == {"wp": -1.0, "wa": 600.0, "released": 300.0, "left": 0.0, "late": 0.0},
       f"a's start re-recorded at 600 (it holds 500, exposure now 300): released = 600 − min(500, 300) — its unreleased 200 counts as used (B-1d) ({books()[B]['members']['a']})")
 R, _ = portfolio._wait_books({B: {"contributors": [mem("a", -1.0, 600, 600, -0.25, 450), mem("c", -1.0, 1000, 1000, -0.5, 500)]}}, {B}, held(-3500))
 check(R == {B: {"a": 150.0, "c": 500.0}}, f"after it: a's further shrink and c's own shrink are each theirs (B-1h, S3) ({R})")

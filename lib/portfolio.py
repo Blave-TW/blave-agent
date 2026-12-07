@@ -3027,7 +3027,8 @@ def _load_gate_amounts():
 
 
 def _wait_member_ok(m):
-    return isinstance(m, dict) and all(_finite(m.get(f)) for f in ('wp', 'wa', 'released', 'left'))
+    return (isinstance(m, dict) and all(_finite(m.get(f)) for f in ('wp', 'wa', 'released', 'left'))
+            and ('late' not in m or _finite(m['late'])))
 
 
 def _wait_entry_ok(v):
@@ -3038,14 +3039,18 @@ def _wait_entry_ok(v):
 
 
 def _wait_book(members, fell):
-    """Book a fall of the key's book to the members, in proportion to what each had left (never past it)."""
-    total = sum(m['left'] for m in members.values())
-    if fell <= 0 or total <= 0:
-        return
-    share = min(1.0, fell / total)
-    for n, m in members.items():
-        if m['left'] > 0:
-            members[n] = dict(m, released=m['released'] + m['left'] * share, left=m['left'] * (1 - share))
+    """Book a fall of the key's book to the members: first in proportion to this round's room (left), what
+    is over to an older release that has not filled yet (late) — never past either (re-audit r6 P2-A:
+    a room never sent must not take another strategy's fill)."""
+    for f in ('left', 'late'):
+        total = sum(m.get(f, 0.0) for m in members.values())
+        if fell <= 0 or total <= 0:
+            continue
+        share = min(1.0, fell / total)
+        for n, m in members.items():
+            if m.get(f, 0.0) > 0:
+                members[n] = dict(m, released=m['released'] + m[f] * share, **{f: m[f] * (1 - share)})
+        fell -= total * share
 
 
 def _wait_write(keep):
@@ -3104,9 +3109,9 @@ def _wait_books(target, gated_keys, book):
         rooms[k] = {}
         for n, m in members.items():
             room = max(0.0, cur[n] - m['released']) if n in cur else 0.0
-            # what a fill can still be booked to never drops with this round's shrink: a release that fills
-            # after its strategy is back within 10% (or reads NaN) is still its own (re-audit r5 P2-1)
-            members[n] = dict(m, left=max(room, m['left']))
+            # this round's room is booked first; what was booked-to before and is over this room waits in late
+            # for a release that fills after its strategy is back within 10% or reads NaN (re-audit r5 P2-1)
+            members[n] = dict(m, left=room, late=max(0.0, m['left'] + m.get('late', 0.0) - room))
             if n in cur:
                 rooms[k][n] = room
         keep[k] = {'book': now_book, 'members': members}
