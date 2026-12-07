@@ -3041,13 +3041,17 @@ def _wait_entry_ok(v):
 
 
 def _wait_book_any(members, fell):
-    # a fall read from the book (not this round's own fills): whose order it was is unknown, so every member with
-    # room sent (left) or a release still out (late) counts it, up to its own — sells less, never twice
+    # a fall read from the book (not this round's own fills): this round's room (left, whether or not its order went
+    # out) takes it in proportion, once in total, as _wait_book; whose earlier release filled is unknown, so each
+    # member with one still out (late) also counts the rest of the fall it did not take through left, up to its own
+    # late — sells less, never twice (re-audit r9 P2-P, r10)
+    total = sum(m.get('left', 0.0) for m in members.values())
+    share = min(1.0, fell / total) if fell > 0 and total > 0 else 0.0
     for n, m in members.items():
-        got = min(m.get('left', 0.0) + m.get('late', 0.0), fell) if fell > 0 else 0.0
-        if got > 0:
-            fl = min(m.get('left', 0.0), got)
-            members[n] = dict(m, released=m['released'] + got, left=m.get('left', 0.0) - fl, late=m.get('late', 0.0) - (got - fl))
+        gl = m.get('left', 0.0) * share
+        gt = min(m.get('late', 0.0), fell - gl) if fell > 0 else 0.0
+        if gl > 0 or gt > 0:
+            members[n] = dict(m, released=m['released'] + gl + gt, left=m.get('left', 0.0) - gl, late=m.get('late', 0.0) - gt)
 
 
 def _wait_book(members, fell):
