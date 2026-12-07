@@ -3028,7 +3028,8 @@ def _load_gate_amounts():
 
 def _wait_member_ok(m):
     return (isinstance(m, dict) and all(_finite(m.get(f)) for f in ('wp', 'wa', 'released', 'left'))
-            and ('late' not in m or _finite(m['late'])))
+            and ('late' not in m or _finite(m['late']))
+            and all(float(m.get(f, 0.0)) >= 0 for f in ('released', 'left', 'late')))
 
 
 def _wait_entry_ok(v):
@@ -3103,7 +3104,7 @@ def _wait_books(target, gated_keys, book):
             elif (m['wp'], m['wa']) != (wp, wa):
                 # a new start: the part it holds stays; a shrink it had not released counts as used (B-1d)
                 held = abs(m['wa'] * m['wp']) - m['released'] if m['wp'] * wp > 0 else start
-                m = {'wp': wp, 'wa': wa, 'released': max(0.0, start - min(held, now)), 'left': m['left']}
+                m = {'wp': wp, 'wa': wa, 'released': max(0.0, start - min(held, now)), 'left': m['left'], 'late': m.get('late', 0.0)}
             cur[c['strategy']] = float(c.get('wait_shrink') or 0)
             members[c['strategy']] = m
         rooms[k] = {}

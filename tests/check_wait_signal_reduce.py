@@ -614,6 +614,23 @@ for self_ledger in (True, False):
         seen += [v.round(), v.round()]
         check(sold(seen) <= 500 and v.held[B] == 3500,
               f"{tag} P2-A Z4 (account read) the user's own cut of 300 is booked to a's unsent room: a's later 500 sends 200 — fewer, never more (known limit) ({seen}, {v.held[B]})")
+    # Re-audit r7 P2-W1: a release still filling (late) when its strategy's start is re-recorded stays booked to it
+    v = run({"a": (-0.5, {}), "c": (-1.0, {})}, {"a": -1.0, "c": -1.0}, {B: -3000}, self_ledger, fill=0.0)
+    seen = [v.round()]
+    v.fill = 1.0
+    sig("a", -0.95)
+    seen.append(v.round())
+    set_amount("a", 900)
+    portfolio._wait_state_loaded = False
+    seen.append(v.round())
+    v.held[B] += 500
+    if v.book is not None:
+        v.book[B] += 500
+    seen.append(v.round())
+    sig("a", -0.5)
+    seen += [v.round(), v.round(), v.round()]
+    check(-2500 <= v.held[B] <= -2450 and sold(seen) <= 550,
+          f"{tag} P2-W1 a's 500 fills late after a wobbled and its start was re-recorded (900): at most a's 50 more, never c's surplus ({seen}, {v.held[B]})")
     # B-1g: a broken record holds only what it can no longer vouch for; another key and a new wait trade on
     v = run({"a": (-0.5, {}), "c": (-0.5, {"symbol": "ETHUSDT"})}, {"a": -1.0, "c": -1.0}, {B: -1000, "ETHUSDT": -1000}, self_ledger)
     json.dump({B: "x"}, open("state/signal_gate_books.json", "w"))
@@ -727,6 +744,9 @@ for why, text in (("a malformed entry", json.dumps({B: {"book": "x"}, "ETHUSDT":
                               {B, "ETHUSDT"}, {**held(-1000), "ETHUSDT": {"side": "short", "size": 1000.0}})
     check(R[B] == {} and books()[B] == {"blocked": True} and R["ETHUSDT"] == {"e": 500.0},
           f"{why}: only that key is blocked, the other key keeps going (B-1g) ({R})")
+json.dump({B: {"book": -1000.0, "members": {"a": {"wp": -1.0, "wa": 1000.0, "released": 0.0, "left": -5.0}}}}, open("state/signal_gate_books.json", "w"))
+R, _ = portfolio._wait_books({B: {"contributors": [mem("a", -1.0, 1000, 1000, -0.5, 500)]}}, {B}, held(-1000))
+check(R[B] == {} and books()[B] == {"blocked": True}, f"a negative left (or late, released) is a malformed entry: that key is blocked (r7 P3) ({R})")
 R, _ = portfolio._wait_books({"ETHUSDT": {"contributors": []}}, {"ETHUSDT"}, {})
 check(B not in books(), "a blocked key that stops waiting is forgotten (the next wait starts clean)")
 open("state/signal_gate_books.json", "w").write("{x")
