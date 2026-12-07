@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.188 — 2026-12-07
+
 - **`stale_backtest` 的快取加上 workspace lib 會不會改名(`strategy_reporter.lib_renames`)**:原本只看 strategy.py 與 index.json 的 mtime／大小,lib 更新翻轉改名支援時,快取的「要重跑」一直留到那支檔案被碰過,選擇策略誤鎖(存檔不走快取,不受影響;整合稽核 rel-0172 B-4)。測試 `tests/check_stale_backtest_report.py`(先紅後綠)。
 - **報告多兩欄給電腦版 0.1.71 留存 P1(spec retention-p1-2026-12-04 §2.2、§4)**:`can_wait_reduce` = workspace 的 `lib/portfolio.py` 有 `WAIT_REDUCE_MIN_SHRINK`(等新訊號時放行減倉的那一版 lib,快照也才有 `wait_reduce`／`wait_position`／`wait_amount`),啟動框的「等新訊號」說明照它換「只減不加」那句;`stale_backtest` = 程式在最後一次成功回測之後改過的策略名單(排序),「選擇策略」在勾選時就標出來。比對抽成 `strategy_reporter.backtest_stale`,存金額的 `STALE_BACKTEST`(`command_listener._stale_backtest_refusal`)與報告用同一支;`_version_code_hash` 改叫 `strategy_reporter.version_code_hash`。報告端照每支的程式檔與 index 的 mtime＋大小快取,沒變的不讀檔;先比 index 的雜湊,都不中才讀目前那一版的 blob。舊 runtime 沒這兩欄:啟動框用舊句、選擇策略不標(存檔照舊擋)。測試 `tests/check_stale_backtest_report.py`(新,報告與存檔逐例對答案)、`tests/check_stale_backtest_gate.py`。
 
