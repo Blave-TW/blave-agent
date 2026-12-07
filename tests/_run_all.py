@@ -60,7 +60,8 @@ RELEASE_EXCLUDE = {
 # 每支上限:check_first_signal_fuzz.py 單獨跑 275 秒、-P 4 load 8 時超過 360 秒(2026-12-04 稽核量到),上限同預設
 RELEASE_TIMEOUT = 600
 # 閘門給測試的環境只留這些(其餘的憑證、token 一律不帶);BLAVE_HOME 一律指到暫存目錄
-RELEASE_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "BLAVE_API_DIR", "BLAVE_WEB_DIR", "BLAVE_SPECS_DIR"}
+RELEASE_ENV = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "BLAVE_API_DIR", "BLAVE_WEB_DIR", "BLAVE_SPECS_DIR",
+               "BLAVE_VENDOR_PYTHON"}   # 隨包直譯器:clone 裡沒有 shell/vendor(gitignore),release.js pythonGate 從 repo 找到就帶進來
 RELEASE_DEPS = ("requests", "pandas", "numpy")
 
 ELECTRON_SKIP = "SKIP (set BLAVE_TEST_WINDOW=1"

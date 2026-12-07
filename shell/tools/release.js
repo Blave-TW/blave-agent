@@ -70,12 +70,25 @@ function lockDecision(existing, isAlive) {
    git 歷史還在;兄弟目錄改用 BLAVE_API_DIR / BLAVE_WEB_DIR / BLAVE_SPECS_DIR 指回 repo 旁邊(有設就照用)。
    直譯器 = PYTHON(同 tests/run_all.sh),沒設就 repo 的 .venv。跑完 repo 的工作樹要還是乾淨的(打包讀的是工作樹)。
    回 { summary } 或 { error }(含紅的是哪幾支)。 */
+// 隨包直譯器(shell/vendor/python-*,gitignore,fetch-python.sh 抓的):repo 裡,或 worktree 的主目錄(git-common-dir 那一層)。找不到 = null
+function vendorPython(repo) {
+  const roots = [path.resolve(repo)];
+  try { roots.push(path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim())); } catch (_) { /* 不是 git repo:只看 repo */ }
+  for (const r of roots) {
+    const v = path.join(r, "shell", "vendor");
+    let names = []; try { names = fs.readdirSync(v).filter((n) => n.startsWith("python-")).sort(); } catch (_) { continue; }
+    for (const n of names) for (const exe of [path.join(v, n, "bin", "python3"), path.join(v, n, "python.exe")]) if (fs.existsSync(exe)) return exe;
+  }
+  return null;
+}
 function pythonGate(repo, env) {
   const py = env.PYTHON || path.join(repo, ".venv", "bin", "python");
   if (!fs.existsSync(py)) return { error: `Python 閘門的直譯器 ${py} 不存在:設 PYTHON=<裝好依賴的 venv>/bin/python,或在 repo 建 .venv` };
   const git = (args, cwd = repo) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   const up = path.dirname(path.resolve(repo)), dirs = { BLAVE_API_DIR: path.join(up, "api"), BLAVE_WEB_DIR: path.join(up, "web"), BLAVE_SPECS_DIR: path.join(up, ".claude", "output", "specs") };
   const childEnv = { ...env }; for (const [k, v] of Object.entries(dirs)) if (!childEnv[k]) childEnv[k] = v;
+  // clone 裡沒有 shell/vendor:收集腳本的測試(tests/_vendor_python.find)要的隨包直譯器從這裡帶進去;找不到就不設,那幾支照樣紅
+  if (!childEnv.BLAVE_VENDOR_PYTHON) { const vp = vendorPython(repo); if (vp) childEnv.BLAVE_VENDOR_PYTHON = vp; }
   const clone = fs.mkdtempSync(path.join(os.tmpdir(), "blave-gate-"));
   try {
     git(["clone", "-q", "--shared", "--no-checkout", repo, clone], os.tmpdir());
@@ -295,4 +308,4 @@ async function main() {
   }
 }
 if (require.main === module) main().catch((e) => die(e && e.stack || String(e)));
-module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, pythonGate, DEFAULTS };
+module.exports = { uploadPlan, publish, newer, semver, mayRelease, resolveTrack, foreignFilesInApps, lockDecision, loadEnvFile, pythonGate, vendorPython, DEFAULTS };

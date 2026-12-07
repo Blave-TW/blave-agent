@@ -81,6 +81,25 @@ try {
     r = pythonGate(root, e);
     t("沒設 PYTHON → 用 repo 的 .venv;沒有 .venv 就停", !!r.error && r.error.includes(path.join(root, ".venv", "bin", "python")), JSON.stringify(r)); }
 
+  // 隨包直譯器(shell/vendor,gitignore)在 --shared clone 裡沒有:閘門從 repo(或 worktree 的主目錄)找到就帶 BLAVE_VENDOR_PYTHON 進去,
+  // _run_all 的白名單放行;測試照舊用 tests/_vendor_python.find()(check_collect、check_collect_gate)。找不到就照樣紅,不放寬
+  { const VENDOR_PROBE = 'import os, sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport _vendor_python\n'
+      + 'p = _vendor_python.find()\nsys.exit(0 if p and os.path.isfile(p) else "FAIL no bundled interpreter")';
+    const vendorSrc = fs.readFileSync(path.join(__dirname, "_vendor_python.py"), "utf8");
+    const withVendor = (root) => { const d = path.join(root, "shell", "vendor", "python-x64", "bin"); fs.mkdirSync(d, { recursive: true }); fs.symlinkSync(PY, path.join(d, "python3")); };
+    const tests = { "check_vendor.py": VENDOR_PROBE, "_vendor_python.py": vendorSrc, "../.gitignore": "shell/vendor/\n" };
+    const e = { ...env }; delete e.BLAVE_VENDOR_PYTHON;
+    let root = fakeRepo(tests); withVendor(root);
+    r = pythonGate(root, e);
+    t("隨包直譯器在 repo 的 shell/vendor(沒進 git):--shared clone 上 --release-gate 照樣找得到", !r.error, JSON.stringify(r).slice(0, 600));
+    root = fakeRepo(tests); withVendor(root);
+    const wt = path.join(path.dirname(root), "wt");
+    cp.execFileSync("git", ["worktree", "add", "-q", "--detach", wt], { cwd: root, stdio: "pipe" });
+    r = pythonGate(wt, e);
+    t("從 worktree 發:隨包直譯器在主目錄(git-common-dir 那一層)也找得到", !r.error, JSON.stringify(r).slice(0, 600));
+    r = pythonGate(fakeRepo(tests), e);
+    t("哪裡都沒有隨包直譯器:照樣紅(不放寬)", !!r.error && /check_vendor\.py/.test(r.error), JSON.stringify(r).slice(0, 300)); }
+
   // 真的排除清單:每一筆都對得到一支檔、每一筆都有理由;live_* / redteam* / 測試網腳本不在計畫裡
   const real = JSON.parse(cp.execFileSync(PY, ["-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import _run_all as R; "
     + "print(json.dumps({'plan': R.plan([], True), 'ex': R.RELEASE_EXCLUDE, 'timeout': R.RELEASE_TIMEOUT}))", __dirname], { encoding: "utf8" }));
