@@ -759,8 +759,8 @@ def ctpro_close(venue, symbol, dry_run=False):
     try:
         content = ctpro_route.read_signal(root)
         told = content is not None and ctpro_route.file_target(content) != 0
-    except Exception as e:
-        raise Refused(f"CTPro's {root} signal file unreadable ({type(e).__name__}) — nothing changed")
+    except Exception:
+        told = True   # cannot be read now: 0 is still tried; a write that fails says so
     if not held and not book and not told:
         # a target CTPro has not filled yet is a position about to open: never "nothing to close"
         print(f"no {root} position and CTPro holds no target for it — nothing written")

@@ -142,11 +142,6 @@ def signal_path(root, folder):
     return os.path.join(folder, signal_name(root) + ".txt")
 
 
-def _read_ascii(path):
-    with open(path, encoding="ascii", errors="replace") as f:
-        return f.read()
-
-
 _LINE_RE = re.compile(r"(TXF|MXF|TMF)1,Blave_\1,0,0,(-?\d+),0,0,\d+,0")
 
 
@@ -322,7 +317,7 @@ def _write(path, content):
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
-        if read_retry(_read_ascii, tmp) != content:
+        if read_retry(_read_bytes, tmp) != content.encode("ascii"):
             raise OSError("temp file reads back different — not moved in")
         _replace(tmp, path)
     finally:
@@ -331,7 +326,7 @@ def _write(path, content):
                 os.remove(tmp)
             except OSError:
                 pass
-    if read_retry(_read_ascii, path) != content:
+    if read_retry(_read_bytes, path) != content.encode("ascii"):
         raise OSError("signal file reads back different from what was written")
 
 
@@ -422,17 +417,25 @@ class _ReadBusy(OSError):
     """The signal file exists but cannot be read now (CTPro / Defender hold it): not a tamper."""
 
 
+UNREADABLE = "\ufffd"   # what _current gives for a path that is there but is no file Blave can read
+
+
 def _current(root, folder):
-    """(content, unreadable): the file's text, None when it is not there. Bytes that are not a Blave
-    line (a BOM, any non-ASCII) come back as text that matches no record and parses as no target —
-    a tamper, never an error that stops the check. Held open past the retries: _ReadBusy."""
+    """The file's text, None when it is not there. Bytes that are not a Blave line (a BOM, any non-ASCII)
+    come back as text that matches no record and parses as no target — a tamper, never an error that
+    stops the check; so does a path that is there and is not a readable file (a folder in its place).
+    Only a file held open (PermissionError on a regular file: CTPro or Defender) is _ReadBusy."""
     path = signal_path(root, folder)
     try:
         raw = read_retry(_read_bytes, path)
     except FileNotFoundError:
         return None
-    except OSError as e:
-        raise _ReadBusy(f"{signal_name(root)}.txt unreadable now ({type(e).__name__})") from None
+    except PermissionError as e:
+        if os.path.isfile(path):
+            raise _ReadBusy(f"{signal_name(root)}.txt held open ({type(e).__name__})") from None
+        return UNREADABLE
+    except OSError:
+        return UNREADABLE
     return raw.decode("ascii", errors="replace")
 
 
@@ -475,7 +478,12 @@ def check_tamper(venue):
                 try:
                     current = _current(root, folder)
                 except _ReadBusy:
+                    if _busy_too_long(root, row):
+                        raise   # → the except below: HALT as a check that cannot finish
                     continue   # held open right now: next round reads it
+                if isinstance(row, dict) and (row.get("unreadable_since") or row.get("unreadable_rounds")):
+                    _patch(root, unreadable_since=None, unreadable_rounds=None)
+                    row = _load_state().get(root)
                 if not _tampered(row, current, folder):
                     _promote(root, folder, row, current)
                     continue
@@ -503,6 +511,23 @@ def check_tamper(venue):
             _quarantine(venue, folder, name)
             hit.append(name)
     return hit
+
+
+BUSY_MAX_ROUNDS = 3
+BUSY_MAX_S = 60
+
+
+def _busy_too_long(root, row):
+    """One more round the file was held open; True from the BUSY_MAX_ROUNDS-th round in a row or once
+    BUSY_MAX_S have passed since the first."""
+    row = row if isinstance(row, dict) else {}
+    since = row.get("unreadable_since") or time.time()
+    rounds = int(row.get("unreadable_rounds") or 0) + 1
+    try:
+        _patch(root, unreadable_since=since, unreadable_rounds=rounds)
+    except OSError:
+        pass
+    return rounds >= BUSY_MAX_ROUNDS or time.time() - since >= BUSY_MAX_S
 
 
 @contextlib.contextmanager
@@ -629,7 +654,7 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     if tampered:
         # the user's close of a product whose file is not Blave's: 0 is always toward flat; it passes the
         # gates a reduce passes (HALT lets it through only under the user's close pass)
-        _gates(venue, root, now if now else (1 if target == 0 else 0), target, source)
+        _gates(venue, root, now or 1, target, source)
     else:
         _gates(venue, root, base if now is None else now, target, source)
     content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)

@@ -446,16 +446,16 @@ cr._replace = orig
 check(rb is not None, "W8 a file that reads back different is a failed write")
 clear_sig()
 cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
-replaced, real_read = [], cr._read_ascii
+replaced, real_read = [], cr._read_bytes
 cr._replace = lambda tmp, dst: (replaced.append(os.path.basename(tmp)) if dst.endswith("Blave_TMF.txt") else None) or orig(tmp, dst)
-cr._read_ascii = lambda path: "garbage" if path.endswith(".tmp") else real_read(path)
+cr._read_bytes = lambda path: b"garbage" if path.endswith(".tmp") else real_read(path)
 before = sig("TMF")
 try:
     cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
     rb = None
 except cr.WriteFailed as e:
     rb = e
-cr._read_ascii = real_read
+cr._read_bytes = real_read
 check(rb is not None and not replaced and sig("TMF") == before,
       "W11 the temp file is read back BEFORE it replaces the signal file: a bad one never lands")
 cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
@@ -994,6 +994,76 @@ hit = cr.check_tamper("capital")
 check(cleared and hit == ["TMF"] and guard.halted(),
       f"Q6 a dead writer's pending 6 is dropped after the round sees the file at 1; 6 written later is a tamper ({hit})")
 guard.clear_halt("test")
+
+# ── Q7–Q9: fourth re-audit R8 — a signal file that cannot be read ─────────────
+print("== Q re-audit 4")
+import shutil  # noqa: E402
+clear_sig()
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+os.remove(cr.signal_path("TMF", FOLDER))
+os.makedirs(cr.signal_path("TMF", FOLDER))
+hit = cr.check_tamper("capital")
+check(hit == ["TMF"] and guard.halted(), f"Q7 the signal file replaced by a folder of the same name: a tamper, HALT ({hit})")
+guard.clear_halt("test")
+shutil.rmtree(cr.signal_path("TMF", FOLDER))
+clear_sig()
+os.makedirs(cr.signal_path("TXF", FOLDER))
+hit = cr.check_tamper("capital")
+check(hit == ["TXF"] and guard.halted(), f"Q7b a folder named Blave_TXF.txt Blave never wrote: a tamper, HALT ({hit})")
+guard.clear_halt("test")
+for n in os.listdir(FOLDER):
+    p_ = os.path.join(FOLDER, n)
+    shutil.rmtree(p_) if os.path.isdir(p_) else os.remove(p_)
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+real_rb = cr._read_bytes
+
+
+def busy(path):
+    if path.endswith("Blave_TMF.txt"):
+        raise PermissionError(32, "being used by another process")
+    return real_rb(path)
+
+
+cr._read_bytes = busy
+rounds = []
+for _ in range(3):
+    cr.check_tamper("capital")
+    rounds.append(guard.halted())
+cr._read_bytes = real_rb
+check(rounds == [False, False, True], f"Q8 held open: skipped twice, the third round in a row HALTs ({rounds})")
+guard.clear_halt("test")
+cr.check_tamper("capital")
+st = json.load(open(cr.STATE_PATH))["TMF"]
+check(not guard.halted() and "unreadable_since" not in st and "unreadable_rounds" not in st,
+      f"Q8b read again: the count starts over ({st})")
+cr._read_bytes = busy
+cr.check_tamper("capital")
+st = json.load(open(cr.STATE_PATH))
+st["TMF"]["unreadable_since"] = time.time() - 61
+json.dump(st, open(cr.STATE_PATH, "w"))
+cr.check_tamper("capital")
+cr._read_bytes = real_rb
+check(guard.halted(), "Q8c held open for over 60 s: HALT even before the third round")
+guard.clear_halt("test")
+cr.check_tamper("capital")
+# 關閉部位 with a file it cannot read: the product is still tried, never skipped quietly
+sys.path.insert(0, os.path.join(ROOT, "manager"))
+here = os.getcwd()
+import flatten as fl  # noqa: E402  (chdir's to the repo: back to the temp dir before anything writes)
+os.chdir(here)
+cr._read_bytes = busy
+errs_q = []
+closed, unclosed = set(), set()
+fl_errs = fl._record_order_error
+fl._record_order_error = lambda sym, ex, msg, extra=None, repeat=False: errs_q.append((sym, msg, extra or {}))
+n = fl._ctpro_flatten("capital", {}, types.SimpleNamespace(get_positions=lambda env, book_months=None: []), {},
+                      closed, unclosed)
+fl._record_order_error = fl_errs
+cr._read_bytes = real_rb
+check(unclosed == {"TMF"} and not closed and errs_q and errs_q[-1][0] == "TMF",
+      f"Q9 關閉部位, the file held open, the book empty: TMF is still tried (0), and left open with a row — "
+      f"never skipped ({closed}, {unclosed}, {errs_q[-1:]})")
 
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")
