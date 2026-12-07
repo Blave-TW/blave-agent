@@ -239,7 +239,7 @@ PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
 # says, so the agent never reads, writes or lists it. The folder is in <base>/credentials/ctpro_route.json
 # (the runtime writes it; same path as lib/ctpro_route.ROUTE_PATH, tests/check_cred_guard.py pins it).
 CTPRO_ROUTE_PATH = os.path.join(CREDENTIALS_DIR, "ctpro_route.json")
-CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:TXF|MXF|TMF)\b", re.IGNORECASE)
+CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:(?:TXF|MXF|TMF)\b|[A-Z]{0,2}[*?\[])", re.IGNORECASE)
 
 
 def ctpro_folder():
@@ -1786,24 +1786,54 @@ CTPRO_DENY_REASON = (
 )
 
 
+_ENV_REF_RE = re.compile(r"\$env:([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_()]*)%|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?",
+                         re.IGNORECASE)
+
+
+def _expand_refs(cmd):
+    """%VAR%, $env:VAR, $VAR / ${VAR} and a leading ~ replaced by this process's values (Windows names are
+    case-insensitive; $HOME / ~ = the user's home): a path spelled through them reads as itself."""
+    env = {k.upper(): v for k, v in os.environ.items()}
+    env.setdefault("HOME", os.path.expanduser("~"))
+
+    def sub(m):
+        name = (m.group(1) or m.group(2) or m.group(3)).upper()
+        return env.get(name, m.group(0))
+    cmd = _ENV_REF_RE.sub(sub, cmd)
+    return re.sub(r"(?<![\w.~])~(?=[\\/\s'\"]|$)", lambda m: env["HOME"], cmd)
+
+
+def _norm_path(text):
+    """Slashes one way, runs of them one (a Python string's \\\\ is one separator), lower case."""
+    return re.sub(r"/+", "/", text.replace("\\", "/")).lower()
+
+
 def _path_forms(path):
-    p = path.replace("\\", "/").rstrip("/").lower()
+    """The folder as a command may spell it: C:/x, /c/x, /mnt/c/x, and its 8.3 short name (C:/BLAVE-~1)."""
+    p = _norm_path(path).rstrip("/")
     forms = {p}
     m = re.match(r"([a-z]):(/.*)?$", p)
     if m:
-        forms.add("/" + m.group(1) + (m.group(2) or ""))
+        forms |= {"/" + m.group(1) + (m.group(2) or ""), "/mnt/" + m.group(1) + (m.group(2) or "")}
+    parent, _, leaf = p.rpartition("/")
+    short = re.sub(r"[\s.]", "", leaf)[:6]
+    if parent and len(re.sub(r"[\s.]", "", leaf)) > 8:
+        forms |= {f + "/" + short + "~" for f in _path_forms(parent) | {parent}}
     return forms
 
 
 def ctpro_bash_denied(cmd, folder=None):
-    """The command names a CTPro signal file, or the signal folder (any slash, any case, /c/ form)."""
+    """The command names a CTPro signal file (or a wildcard after Blave_), or the signal folder — any
+    slash, any case, doubled backslashes, /c/ and /mnt/c/, environment references, ~, the 8.3 short name.
+    A speed bump: a name built at run time, a relative path or a cd first is not caught
+    (tests/check_cred_guard.py CTPRO_KNOWN_GAPS); lib/ctpro_route.check_tamper is what catches the write."""
     cmd = cmd or ""
     if CTPRO_SIGNAL_RE.search(cmd):
         return True
     folder = folder if folder is not None else ctpro_folder()
     if not folder:
         return False
-    flat = cmd.replace("\\", "/").lower()
+    flat = _norm_path(_expand_refs(cmd))
     return any(f and f in flat for f in _path_forms(folder))
 
 

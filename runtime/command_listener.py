@@ -5288,9 +5288,16 @@ def _drop_ctpro_route(venue_ids):
     never with a folder CTPro may still be watching. The unbind already waited for flat."""
     try:
         route = atomic_file.load_json(CTPRO_ROUTE_PATH)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return
-    if isinstance(route, dict) and route.get("venue") in venue_ids:
+    except (OSError, ValueError):
+        route = None   # broken: it refuses every TW broker's orders (fail closed) — a TW unbind is the way out
+    if route is None or not isinstance(route, dict):
+        if any(venue_traits.has(v, "hand_wired") for v in venue_ids):
+            os.replace(CTPRO_ROUTE_PATH, CTPRO_ROUTE_PATH + ".corrupt")
+            _log("ctpro route unreadable — set aside with the TW broker unbind")
+        return
+    if route.get("venue") in venue_ids:
         os.remove(CTPRO_ROUTE_PATH)
         _log(f"ctpro route dropped with the {route.get('venue')} unbind")
 

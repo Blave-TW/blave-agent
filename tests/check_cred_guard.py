@@ -136,6 +136,39 @@ t(f"④ 資料夾:{len(F_ALLOW)} 條日常指令放行", not [c for c in F_ALLOW
   [c for c in F_ALLOW if at.ctpro_bash_denied(c)])
 t("④ 沒有路徑檔時只擋訊號檔名", at.ctpro_bash_denied(r"dir C:\Blave-CTPro", folder="") is False
   and at.ctpro_bash_denied("cat Blave_TMF.txt", folder="") is True)
+# 稽核 2026-12-07 P2-6 探針(scratchpad ctpro-ac-audit/guardprobe.py)的每一種寫法:擋得到的進 BLOCK,
+# 擋不到的進 CTPRO_KNOWN_GAPS(那些寫進去的檔由 lib/ctpro_route.check_tamper 改回並 HALT,tests/check_ctpro_route.py T1)
+_saved_env = {k: os.environ.get(k) for k in ("SystemDrive", "HOME", "USERPROFILE")}
+os.environ.update(SystemDrive="C:", HOME=r"C:\Users\amy", USERPROFILE=r"C:\Users\amy")
+PROBE_BLOCK = [
+    r"""python -c "import os; print(os.listdir('C:\\Blave-CTPro'))" """,
+    r"""python -c "open('C:\\Blave-CTPro\\' + 'Blave_' + 'TMF.txt','w').write('TMF1,Blave_TMF,0,0,5,0,0,6,0')" """,
+    r"Get-ChildItem $env:SystemDrive\Blave-CTPro", r"dir %SystemDrive%\Blave-CTPro", r"ls /mnt/c/Blave-CTPro",
+    r"type C:\BLAVE-~1\*.txt", r"Set-Content C:\Blave-CTPro\Blave_T*.txt 5", r"dir C:\Temp\Blave_*",
+]
+PROBE_HOME_BLOCK = [r"ls ~/CTPro", r"Get-ChildItem $HOME\CTPro", r"dir %USERPROFILE%\CTPro", r"cat ${HOME}/CTPro/x"]
+CTPRO_KNOWN_GAPS = [
+    r"cd C:\; cd Blave-CTPro; Get-ChildItem",
+    r"Get-Content (Join-Path 'C:\' 'Blave-CTPro')",
+    r"""python -c "import os; open(os.path.join('C:'+chr(92), 'Blave-'+'CTPro', 'Bla'+'ve_TMF.txt'),'w')" """,
+]
+HOME_KNOWN_GAPS = [r"cd ..\..\CTPro; dir"]
+t(f"④ 探針:{len(PROBE_BLOCK)} 條(雙反斜線、環境變數、/mnt/c、8.3、萬用字元)擋",
+  not [c for c in PROBE_BLOCK if not at.ctpro_bash_denied(c)], [c for c in PROBE_BLOCK if not at.ctpro_bash_denied(c)])
+HOME_DIR = r"C:\Users\amy\CTPro"
+t(f"④ 探針:資料夾在家目錄底下,{len(PROBE_HOME_BLOCK)} 條(~、$HOME、%USERPROFILE%)擋",
+  not [c for c in PROBE_HOME_BLOCK if not at.ctpro_bash_denied(c, folder=HOME_DIR)],
+  [c for c in PROBE_HOME_BLOCK if not at.ctpro_bash_denied(c, folder=HOME_DIR)])
+t("④ CTPRO_KNOWN_GAPS 現在確實擋不到(擋到了就搬進 PROBE_BLOCK);寫進去的由篡改偵測接住",
+  not [c for c in CTPRO_KNOWN_GAPS if at.ctpro_bash_denied(c)]
+  and not [c for c in HOME_KNOWN_GAPS if at.ctpro_bash_denied(c, folder=HOME_DIR)])
+t("④ 家目錄底下的資料夾不誤擋家目錄本身的日常指令", not at.ctpro_bash_denied(r"dir %USERPROFILE%\Documents", folder=HOME_DIR)
+  and not at.ctpro_bash_denied("ls ~/Desktop", folder=HOME_DIR))
+for _k, _v in _saved_env.items():
+    if _v is None:
+        os.environ.pop(_k, None)
+    else:
+        os.environ[_k] = _v
 
 # 原始碼裡出現的 <券商>_vault.json／<券商>.pfx／<券商>_pfx_key.json 都要擋,帶路徑與 cd 進去不帶路徑兩種;
 # 新券商的檔名進了 code、regex 沒跟上就紅。c.pfx 是群益暫存憑證,在 capital_stage/ 底下,歸 capital_stage 那條管

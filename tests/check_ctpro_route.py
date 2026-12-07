@@ -12,13 +12,17 @@ gates an order would pass.
   W  the file: nine columns, atomic replace, a CTPro-held file retried then WriteFailed with its lag
      clock (never silent), read back
   G  each gate a write passes (HALT, the restart stop, the turn order lock, the account hold, the
-     clock holds, a parked send, the wake hold): refused → file content and mtime unchanged
+     clock holds, a parked send, the wake hold): refused → file content and mtime unchanged; the
+     intents run from the file's current target, not the book
+  B  B_READY: shipped False, and while False no target is written (the entry points still refuse)
+  T  a signal file changed outside Blave (any way the agent's shell guard misses): put back + HALT
 
 No network, no broker, no Windows. Run: cd blave-agent && python3 tests/check_ctpro_route.py
 """
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -38,7 +42,9 @@ from lib import guard  # noqa: E402
 
 cr.ROUTE_PATH = os.path.join(TMP, "credentials", "ctpro_route.json")
 cr.STATE_PATH = os.path.join(TMP, "state", "ctpro_signal.json")
+cr.LOCK_DIR = os.path.join(TMP, "state")
 cr._sleep = lambda s: None
+cr.market_shut = lambda: False   # the session is open unless a check says otherwise
 
 red = 0
 
@@ -79,6 +85,20 @@ def clear_sig():
     if os.path.exists(cr.STATE_PATH):
         os.remove(cr.STATE_PATH)
 
+
+# ── B: the interlock until the book side ships ───────────────────────────────
+print("== B interlock")
+check("\nB_READY = False\n" in open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
+      and cr.B_READY is False, "B0 lib/ctpro_route ships with B_READY = False")
+route("capital")
+try:
+    cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+    b_refused = False
+except RuntimeError as e:
+    b_refused = "B_READY" in str(e)
+check(b_refused and sig("TMF")[0] is None, "B1 B_READY False: write_target refuses, nothing written")
+unroute()
+cr.B_READY = True   # every write below tests the code B turns on
 
 # ── S: who can reach a TW broker ─────────────────────────────────────────────
 print("== S callers")
@@ -331,6 +351,17 @@ check(out is False and not lib_sends and rows and rows[-1].get("kind") == "ctpro
       and rows[-1].get("target") == 1 and rows[-1].get("since") and "leg" not in rows[-1],
       f"R9 the file stays held: no fill, no lib send, a ctpro_lag row (P2, not a rejection) with target and since "
       f"({out}, {rows[-1:] if rows else rows})")
+check(rows and not rows[-1].get("silent"), f"R9b the first failed write is a notice, never silent (§5.6) ({rows[-1:]})")
+os.replace = always_held
+try:
+    rc._capital_place_order("TMF", 1, {"type": "futures_contracts"})
+finally:
+    os.replace = real_replace
+rows2 = json.load(open("manager/order_errors.json"))
+check(len([x for x in rows2 if x.get("kind") == "ctpro_lag" and not x.get("silent")]) == 1
+      and rows2[-1].get("count") == 2,
+      f"R9c the next failure of the same write counts on that row, no second notice ({rows2[-1:]})")
+clear_sig()
 
 # ── W: the file ──────────────────────────────────────────────────────────────
 print("== W file")
@@ -412,6 +443,47 @@ except cr.WriteFailed as e:
     rb = e
 cr._replace = orig
 check(rb is not None, "W8 a file that reads back different is a failed write")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+replaced, real_read = [], cr._read_ascii
+cr._replace = lambda tmp, dst: replaced.append(os.path.basename(tmp)) or orig(tmp, dst)
+cr._read_ascii = lambda path: "garbage" if path.endswith(".tmp") else real_read(path)
+before = sig("TMF")
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    rb = None
+except cr.WriteFailed as e:
+    rb = e
+cr._read_ascii = real_read
+check(rb is not None and not replaced and sig("TMF") == before,
+      "W11 the temp file is read back BEFORE it replaces the signal file: a bad one never lands")
+cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+cr._replace = orig
+check(replaced and str(os.getpid()) in replaced[-1] and replaced[-1].startswith("~Blave_TMF"),
+      f"W12 the temp file is this process's own (pid in its name: {replaced[-1:]})")
+holder = subprocess.Popen([sys.executable, "-c", f"""
+import os, sys, time
+sys.path.insert(0, {ROOT!r})
+from lib import guard
+fd = os.open({os.path.join(cr.LOCK_DIR, "ctpro_TMF.lock")!r}, os.O_RDWR | os.O_CREAT, 0o600)
+assert guard._try_lock(fd)
+print("held", flush=True)
+time.sleep(30)
+"""], stdout=subprocess.PIPE, text=True)
+holder.stdout.readline()
+cr.LOCK_WAIT_S, real_wait = 0.3, cr.LOCK_WAIT_S
+real_sleep, cr._sleep = cr._sleep, time.sleep
+before = sig("TMF")
+try:
+    cr.write_target("capital", "TMF", 3, base=2, source="close_symbol")
+    lk = None
+except cr.WriteFailed as e:
+    lk = e
+holder.kill()
+holder.wait()
+cr._sleep, cr.LOCK_WAIT_S = real_sleep, real_wait
+check(lk is not None and sig("TMF") == before, f"W13 another process writing the same product: this one waits, then "
+                                                f"WriteFailed, nothing written ({lk})")
 for bad in (dict(source="agent"), dict(source="reconciler", root="BTCUSDT"), dict(source="reconciler", target=1.5)):
     kw = {"source": bad["source"]}
     try:
@@ -455,12 +527,11 @@ same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", -1, base=1, 
 check(same and isinstance(e, guard.Halted), "G3 HALT: a flip (reduce + entry) is refused whole")
 guard.clear_halt("test")
 guard.trip_halt("user request", "web")
-import subprocess  # noqa: E402
 child = subprocess.run([sys.executable, "-c", f"""
 import json, os, sys
 sys.path.insert(0, {ROOT!r})
 from lib import ctpro_route as cr, guard
-cr.ROUTE_PATH, cr.STATE_PATH = {cr.ROUTE_PATH!r}, {cr.STATE_PATH!r}
+cr.ROUTE_PATH, cr.STATE_PATH, cr.LOCK_DIR, cr.B_READY = {cr.ROUTE_PATH!r}, {cr.STATE_PATH!r}, {cr.LOCK_DIR!r}, True
 import lib.portfolio as pf
 pf.load_portfolio_config = lambda: {{"amounts": {{"s1": 2}}, "exchanges": {{"s1": "capital"}}}}
 pf._strategy_key = lambda n: "TMF"
@@ -488,6 +559,13 @@ json.dump({"book_hold": {"venue": "capital"}}, open(guard.ACCOUNT_GUARD_PATH, "w
 same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 0, base=1, source="reconciler"))
 check(same and isinstance(e, guard.Halted), f"G6 account hold (key changed, account unconfirmed): refused ({e})")
 os.remove(guard.ACCOUNT_GUARD_PATH)
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+json.dump({"book_hold": {"venue": "capital"}}, open(guard.ACCOUNT_GUARD_PATH, "w"))
+same, e = unchanged_after(lambda: cr.write_target("capital", "TMF", 0, base=0, source="flatten"))
+check(same and isinstance(e, guard.Halted),
+      f"G6b the book says 0, the file says 2: writing 0 is a reduce of 2 for the gates — the account hold refuses it ({e})")
+os.remove(guard.ACCOUNT_GUARD_PATH)
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
 os.environ["BLAVE_TURN_INTERRUPT_FILE"] = os.path.join(TMP, "turn-a")
 real_try = guard._try_lock
 guard._try_lock = lambda fd: False
@@ -531,6 +609,54 @@ for held in (True, False):
     else:
         check(calls and calls[0][:2] == ("TMF", 2.0), f"G12 …and once recomputed it does ({calls})")
 pf.aggregate_portfolio = real_agg
+
+# ── T: a signal file changed outside Blave ───────────────────────────────────
+print("== T tamper")
+clear_sig()
+route("capital")
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+mine = sig("TMF")[0]
+# what a shell command the guard misses would do (a name built at run time: tests/check_cred_guard CTPRO_KNOWN_GAPS)
+with open(os.path.join(FOLDER, "Blave_" + "TM" + "F.txt"), "w") as f:
+    f.write("TMF1,Blave_TMF,0,0,5,0,0,6,0")
+n = len(audits("ctpro_tamper"))
+hit = cr.check_tamper("capital")
+info = guard.halt_info() or {}
+check(hit == ["TMF"] and sig("TMF")[0] == mine and guard.halted() and info.get("source") == "reconciler"
+      and "CTPro" in info.get("reason", "") and len(audits("ctpro_tamper")) == n + 1,
+      f"T1 changed outside Blave: put back to Blave's line, HALT (source reconciler, CTPro reason), audited ({hit}, {info})")
+guard.clear_halt("test")
+os.remove(cr.signal_path("TMF", FOLDER))
+check(cr.check_tamper("capital") == ["TMF"] and sig("TMF")[0] == mine and guard.halted(),
+      "T2 deleted outside Blave: written back, HALT")
+guard.clear_halt("test")
+with open(cr.signal_path("TMF", FOLDER), "w") as f:
+    f.write("TMF1,Blave_TMF,0,0,-3,0,0,6,0")
+try:
+    cr.write_target("capital", "TMF", 2, base=1, source="reconciler")
+    te = None
+except guard.Halted as e:
+    te = e
+check(te is not None and sig("TMF")[0] == mine and guard.halted(),
+      "T3 a write that finds the file changed: puts Blave's line back, HALT, the new target is not written")
+guard.clear_halt("test")
+check(cr.check_tamper("capital") == [], "T4 untouched: nothing found, no HALT")
+other = os.path.join(TMP, "Other-CTPro")
+os.makedirs(other, exist_ok=True)
+route("capital", folder=other)
+check(cr.check_tamper("capital") == [] and not guard.halted(),
+      "T5 the user picked another folder: Blave's record of the old one is not a tamper there")
+route("capital")
+with open(cr.signal_path("TMF", FOLDER), "w") as f:
+    f.write("TMF1,Blave_TMF,0,0,4,0,0,6,0")
+real_hw = rc._hand_wired_routed
+rc._hand_wired_routed = lambda: "capital"
+rc._ctpro_tamper_round()
+rc._hand_wired_routed = real_hw
+check(sig("TMF")[0] == mine and guard.halted(), "T6 the reconciler checks every round (_get_positions_guarded)")
+guard.clear_halt("test")
+check("_ctpro_tamper_round()" in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read().split(
+    "def _get_positions_guarded(")[1].split("def ")[0], "T7 …at the top of _get_positions_guarded")
 
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")
@@ -595,8 +721,33 @@ check(closed == {"MXF"} and target_in_file("MXF") == 0,
 src = open(os.path.join(ROOT, "manager", "flatten.py"), encoding="utf-8").read()
 body = src[src.index("def _flatten():"):]
 check(body.index("if _ctpro_on(vid):") < body.index("order.close_position_partial(")
+      and body.index("if _ctpro_on(vid):") < body.index("acct.get_positions(env, book_months=")
       and "errors += _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed)\n            continue" in body,
-      "C4 flatten: a routed venue goes to the CTPro close and skips every order-lib close")
+      "C4 flatten: a routed venue goes to the CTPro close before the month-filtered read, and skips every order-lib close")
+route(raw="{not json")
+del errs[:]
+closed, unclosed = set(), set()
+try:
+    n = fl._ctpro_flatten("capital", {}, Acct, {"TMF": {"side": "long", "size": 1.0}}, closed, unclosed)
+    crashed = None
+except Exception as e:  # noqa: BLE001
+    n, crashed = None, e
+check(crashed is None and n == 1 and unclosed == {"TMF"} and errs and errs[-1][3].get("reason") == "ctpro_route_unreadable"
+      and errs[-1][3].get("exits") == ["direct"],
+      f"C4b a broken route file: close-all does not crash; the product stays open with one row and the way out ({crashed}, {errs[-1:]})")
+route("capital")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+cr.market_shut = lambda: True
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 1}]]
+del errs[:]
+closed, unclosed = set(), set()
+t0 = time.monotonic()
+fl._ctpro_flatten("capital", {}, Acct, {"TMF": {"side": "long", "size": 1.0}}, closed, unclosed)
+cr.market_shut = lambda: False
+check(unclosed == {"TMF"} and errs and errs[-1][3].get("reason") == "ctpro_queued" and "收盤" in errs[-1][2]
+      and "沒跟上" not in errs[-1][2] and cr.CHECK_WORDS not in errs[-1][2] and time.monotonic() - t0 < 0.25,
+      f"C4c after the close: no grace wait, no 'CTPro not following' — it waits for the open, both ways out ({errs[-1:]})")
 # unbind (command_listener._launch_flatten → close_then_unbind): it unbinds only on a last_flatten with
 # nothing left open, and a CTPro product not yet at 0 is left open (C2)
 cl_src = open(os.path.join(ROOT, "runtime", "command_listener.py"), encoding="utf-8").read()
@@ -630,6 +781,14 @@ code = cs.close_symbol("capital", "TMF", "long")
 check(code == cs.FAILED and target_in_file() == 0 and not zeroed and errs
       and errs[-1][3].get("exits") == ["recheck", "direct"],
       f"C7 still held after the grace: FAILED, the book kept, the row with both ways out ({code}, {errs[-1:]})")
+BOOK["capital"] = {}
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+rows_seq[:] = [[], []]
+del zeroed[:]
+code = cs.close_symbol("capital", "TMF", "long")
+check(code == cs.OK and target_in_file() == 0,
+      f"C7b book 0, account 0, file 2 (CTPro not filled yet): not 'no position' — 0 is written ({code})")
+BOOK["capital"] = {"TMF": {"side": "long", "size": 2.0, "qty": 2.0}}
 cs.find_conflicts = lambda *a, **k: (["s1"], ["s1"])
 cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
 try:
@@ -674,12 +833,20 @@ for venue, dropped in (("capital", {{"capital"}}), ("president", {{"capital"}}),
     json.dump({{"venue": venue, "on": True, "folder": "x"}}, open(cl.CTPRO_ROUTE_PATH, "w"))
     cl._drop_ctpro_route(dropped)
     out.append(os.path.exists(cl.CTPRO_ROUTE_PATH))
+for dropped in ({{"bingx"}}, {{"president"}}):
+    open(cl.CTPRO_ROUTE_PATH, "w").write("{{broken")
+    cl._drop_ctpro_route(dropped)
+    out.append(os.path.exists(cl.CTPRO_ROUTE_PATH))
+out.append(os.path.exists(cl.CTPRO_ROUTE_PATH + ".corrupt"))
+import president_connect as pc
+out.append(pc.test_order_state({{"result": "ctpro_refused", "read_at": 1}}, 2).get("state"))
 print(out)
 """], capture_output=True, text=True, cwd=ub,
                        env={**os.environ, "BLAVE_AGENT_WORKSPACE": os.path.join(ub, "workspace"),
                             "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub})
-check(child.stdout.strip().endswith("[False, True, True]"),
-      f"C13 unbinding the routed broker drops the route; another venue's unbind leaves it "
+check(child.stdout.strip().endswith("[False, True, True, True, False, True, 'ctpro_refused']"),
+      f"C13 unbinding the routed broker drops the route; another venue's unbind leaves it; a broken route is set "
+      f"aside by a TW unbind (the way out), kept by a crypto one; 統一's test order reads ctpro_refused, not unknown "
       f"({child.stdout.strip()[-80:]} {child.stderr.strip()[-300:]})")
 
 print(f"\ncheck_ctpro_route: {red} FAILED" if red else "\ncheck_ctpro_route: all ok")

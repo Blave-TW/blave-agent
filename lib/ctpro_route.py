@@ -22,12 +22,22 @@ order libs behave as before.
                       entry_blocked); a refusal writes nothing. Atomic replace in the folder,
                       retried for a file CTPro holds open, then read back.
 
+  check_tamper(venue) the reconciler's every round (and every write): a signal file that differs
+                      from what this module last wrote was changed by something else — put back,
+                      HALT (source reconciler). The agent's shell guard is a speed bump; this is
+                      the check that does not depend on how the file was written.
+
 A write is not a fill: CTPro sends it and the account read says when it is there.
+
+B_READY: the book side (spec §13 B: parking every write, the widened claim, merged contract months,
+the roll window) is not in this lib yet. Until it is, write_target refuses — a route turned on early
+still keeps every order away from the broker (routed() and refuse() work), but no target reaches
+CTPro. B's delivery sets it True with its tests.
 """
+import contextlib
 import json
 import logging
 import os
-import re
 import time
 
 from lib import guard, venue_traits
@@ -41,9 +51,12 @@ except ImportError:  # half-updated workspace (lib/winreplace.py not landed, or 
         with open(path, **open_kw) as f:
             return json.load(f)
 
+B_READY = False
 _WS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROUTE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json")
 STATE_PATH = os.path.join(_WS, "state", "ctpro_signal.json")
+LOCK_DIR = os.path.join(_WS, "state")
+LOCK_WAIT_S = 10
 
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
@@ -66,11 +79,15 @@ class RoutedToCTPro(Exception):
 
 
 class WriteFailed(Exception):
-    """The signal file could not be replaced or read back. `since` = first failure of this root."""
+    """The signal file could not be replaced or read back. `since` = this root's first failure,
+    `first` = this is it (the caller's row is a new notice, not a repeat)."""
 
-    def __init__(self, msg, since):
+    def __init__(self, msg, since, first=True):
         super().__init__(msg)
-        self.since = since
+        self.since, self.first = since, first
+
+
+CHECK_WORDS = "CTPro 開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1"
 
 
 def load_route():
@@ -89,7 +106,7 @@ def routed(venue):
     try:
         route = load_route()
     except (OSError, ValueError) as e:
-        logging.error(f"ctpro: route unreadable ({type(e).__name__}) — {venue} treated as routed")
+        logging.error(f"ctpro: route unreadable ({type(e).__name__}, pid {os.getpid()}) — {venue} treated as routed")
         return venue in VENUES
     return bool(route) and route.get("on") is True and route.get("venue") == venue
 
@@ -124,6 +141,22 @@ def signal_path(root, folder):
 def _read_ascii(path):
     with open(path, encoding="ascii") as f:
         return f.read()
+
+
+def file_target(content):
+    """Column 5 of a well-formed signal line, None otherwise."""
+    parts = (content or "").strip().split(",")
+    try:
+        return int(parts[4]) if len(parts) == 9 else None
+    except ValueError:
+        return None
+
+
+def book_net(row):
+    """Signed lots of a lib.portfolio.ledger_positions row (None / {} = 0)."""
+    row = row or {}
+    size = int(round(float(row.get("size") or 0)))
+    return size if row.get("side") == "long" else -size if row.get("side") == "short" else 0
 
 
 def read_signal(root, folder=None):
@@ -191,9 +224,34 @@ def _save_state(state):
         tmp = f"{STATE_PATH}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(state, f)
-        os.replace(tmp, STATE_PATH)
+        _replace(tmp, STATE_PATH)
     except OSError as e:
         logging.warning(f"ctpro: {os.path.basename(STATE_PATH)} not written ({type(e).__name__})")
+
+
+@contextlib.contextmanager
+def _root_lock(root):
+    """One writer per product across processes (the reconciler, flatten, close_symbol)."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    fd = os.open(os.path.join(LOCK_DIR, f"ctpro_{root}.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while not guard._try_lock(fd):
+            if time.monotonic() >= deadline:
+                raise WriteFailed(f"another Blave process is writing CTPro's {root} file", time.time())
+            _sleep(0.1)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+    finally:
+        os.close(fd)
 
 
 def _replace(tmp, dst):
@@ -213,12 +271,16 @@ def _replace(tmp, dst):
 
 
 def _write(path, content):
-    tmp = os.path.join(os.path.dirname(path), "~" + os.path.basename(path)[:-4] + ".tmp")
+    """This process's own temp file in the folder, read back BEFORE it replaces the signal file;
+    read again after, so a file something else put there in between is a failed write."""
+    tmp = os.path.join(os.path.dirname(path), f"~{os.path.basename(path)[:-4]}.{os.getpid()}.tmp")
     try:
         with open(tmp, "w", encoding="ascii", newline="") as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+        if read_retry(_read_ascii, tmp) != content:
+            raise OSError("temp file reads back different — not moved in")
         _replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -227,15 +289,68 @@ def _write(path, content):
             except OSError:
                 pass
     if read_retry(_read_ascii, path) != content:
-        raise OSError("read back differs from what was written")
+        raise OSError("signal file reads back different from what was written")
+
+
+def _restore(venue, root, folder, row, found):
+    """The file is not what Blave wrote: put Blave's content back, HALT, audit. Never gated —
+    it undoes a change nobody sent through the gates."""
+    try:
+        _write(signal_path(root, folder), row["content"])
+        restored = True
+    except OSError:
+        restored = False
+    guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
+                found=None if found is None else found[:60])
+    reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
+              f"{'，已改回' if restored else '，改不回去'}並暫停。請先在 CTPro 關掉交易開關再檢查。")
+    if not guard.halted():
+        guard.trip_halt(reason, "reconciler", ctpro_tamper=root)
+    return restored
+
+
+def _tampered(row, current, folder):
+    """Recorded for this folder (a folder the user picked again starts unrecorded) and not what it says."""
+    return (isinstance(row, dict) and isinstance(row.get("content"), str) and row.get("folder") == folder
+            and current != row["content"])
+
+
+def check_tamper(venue):
+    """Every recorded product whose file differs from what this module last wrote (changed,
+    or removed): restored and HALT. Returns those roots. Nothing recorded → nothing to check."""
+    try:
+        route = load_route()
+    except (OSError, ValueError):
+        return []
+    if not route or route.get("on") is not True or route.get("venue") != venue:
+        return []
+    folder = route.get("folder")
+    if not isinstance(folder, str) or not folder.strip():
+        return []
+    hit = []
+    for root in ROOTS:
+        with _root_lock(root):
+            row = _load_state().get(root)
+            try:
+                current = read_signal(root, folder)
+            except OSError:
+                continue
+            if _tampered(row, current, folder):
+                _restore(venue, root, folder, row, current)
+                hit.append(root)
+    return hit
 
 
 def write_target(venue, root, target, *, base, source, lots_cap=None):
-    """Set CTPro's target for `root` to `target` lots (signed). `base` = the position the move
-    starts from (the book), for the gates' intents. Returns {'written': bool, 'content': str}:
-    written False = the file already says it. Raises guard.Halted / guard.TurnMoneyBusy on a
-    gate (nothing written), WriteFailed when the file did not land (audited; the root's first
-    failure time is kept for the lag clock)."""
+    """Set CTPro's target for `root` to `target` lots (signed). `base` = the book, the move's start
+    when the file says nothing; the gates' intents run from the file's current target (what CTPro
+    moves from). Returns {'written': bool, 'content': str}: written False = the file already says
+    it. Raises guard.Halted / guard.TurnMoneyBusy on a gate or a tampered file (nothing written,
+    the tamper put back and HALT), WriteFailed when the file did not land (audited; the root's
+    first failure time is kept for the lag clock)."""
+    if not B_READY:
+        raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
+                           "nothing written")
     if source not in WRITERS:
         raise ValueError(f"ctpro: write_target is for {', '.join(WRITERS)} only, not {source!r}")
     if venue not in VENUES or root not in ROOTS:
@@ -247,29 +362,41 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     if not route or route.get("on") is not True or route.get("venue") != venue:
         raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
     folder = _folder(route)
-    _gates(venue, root, base, target, source)
-    content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
-    path = signal_path(root, folder)
-    try:
-        if read_signal(root, folder) == content:
+    with _root_lock(root):
+        state = _load_state()
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        try:
+            current = read_signal(root, folder)
+        except OSError:
+            current = None
+        if _tampered(row, current, folder):
+            _restore(venue, root, folder, row, current)
+            raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — put back, "
+                               f"trading paused; {target} not written")
+        now = file_target(current)
+        _gates(venue, root, base if now is None else now, target, source)
+        content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
+        if current == content:
+            if row.get("failed_since"):
+                state[root] = {k: v for k, v in row.items() if not k.startswith("failed_")}
+                _save_state(state)
             return {"written": False, "content": content}
-    except OSError:
-        pass
-    state = _load_state()
-    row = state.get(root) if isinstance(state.get(root), dict) else {}
-    try:
-        _write(path, content)
-    except OSError as e:
-        since = row.get("failed_since") or time.time()
-        state[root] = dict(row, failed_since=since, failed_target=target)
+        try:
+            _write(signal_path(root, folder), content)
+        except OSError as e:
+            first = not row.get("failed_since")
+            since = row.get("failed_since") or time.time()
+            state[root] = dict(row, failed_since=since, failed_target=target)
+            _save_state(state)
+            guard.audit("ctpro_write_failed", venue=venue, symbol=root, target=target, source=source,
+                        error=type(e).__name__)
+            code = getattr(e, "winerror", None) or getattr(e, "errno", None) or ""
+            logging.error(f"ctpro: {signal_name(root)}.txt not written ({type(e).__name__} {code})")
+            raise WriteFailed(f"CTPro signal file for {root} not written ({type(e).__name__})", since,
+                              first) from None
+        state[root] = {"content": content, "target": target, "at": time.time(), "source": source,
+                       "folder": folder}
         _save_state(state)
-        guard.audit("ctpro_write_failed", venue=venue, symbol=root, target=target, source=source,
-                    error=type(e).__name__)
-        code = getattr(e, "winerror", None) or getattr(e, "errno", None) or ""
-        logging.error(f"ctpro: {signal_name(root)}.txt not written ({type(e).__name__} {code})")
-        raise WriteFailed(f"CTPro signal file for {root} not written ({type(e).__name__})", since) from None
-    state[root] = {"content": content, "target": target, "at": time.time(), "source": source}
-    _save_state(state)
     guard.audit("ctpro_write", venue=venue, symbol=root, target=target, base=base, source=source)
     logging.info(f"ctpro: {signal_name(root)}.txt → {target} ({source})")
     return {"written": True, "content": content}
@@ -277,13 +404,14 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
 
 def account_net(rows, root):
     """Signed lots of `root` across every contract month in an account lib's get_positions()."""
+    from lib.account_capital import _FUT_RE
     if isinstance(rows, dict):
         rows = [{"symbol": k, **(v if isinstance(v, dict) else {})} for k, v in rows.items()]
     capital = {"TX": "TXF", "MTX": "MXF", "TM": "TMF"}
     net = 0
     for r in rows or []:
-        sym = str(r.get("symbol") or "").upper()
-        m = re.match(r"^(MTX|TX|TM)\d{4}$", sym)
+        sym = str(r.get("symbol") or "").strip().upper()
+        m = _FUT_RE.match(sym)
         if (capital[m.group(1)] if m else sym[:3] if sym[:3] in ROOTS else None) != root:
             continue
         size = int(round(float(r.get("size") or 0)))
@@ -291,10 +419,21 @@ def account_net(rows, root):
     return net
 
 
+def market_shut():
+    """TAIFEX regular session closed (lib/tw_clock): CTPro's order would only queue to the open."""
+    try:
+        from lib import tw_clock
+        return tw_clock.queued_until() is not None
+    except Exception:
+        return False
+
+
 def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None):
     """Poll read() (an account lib's get_positions) until every root in `roots` reads 0 lots, at
-    most grace_s (GRACE_S). Returns the roots still open ({root: lots}, or None for a read that failed)."""
-    deadline = time.monotonic() + (GRACE_S if grace_s is None else grace_s)
+    most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
+    the roots still open ({root: lots}, or None for a read that failed)."""
+    grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
+    deadline = time.monotonic() + grace
     left = {r: None for r in roots}
     while True:
         if refresh:
@@ -311,3 +450,19 @@ def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None):
         if not left or time.monotonic() >= deadline:
             return left
         _sleep(poll_s)
+
+
+def close_row(root, still, source):
+    """(message, extra) for a product written 0 and not flat yet: after hours it waits for the open;
+    in session it is CTPro not following. Both rows give the two ways out."""
+    held = "帳上讀不到" if still is None else f"帳上還有 {still:+d} 口"
+    if market_shut():
+        msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。現在收盤，CTPro 開盤後才會送；"
+               f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+        reason = "ctpro_queued"
+    else:
+        msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。請到 CTPro 確認{CHECK_WORDS}。"
+               f"處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+        reason = "ctpro_lag"
+    return msg, {"kind": "manual_close_required", "symbols": root, "reason": reason,
+                 "exits": ["recheck", "direct"]}

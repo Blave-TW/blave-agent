@@ -755,11 +755,14 @@ def ctpro_close(venue, symbol, dry_run=False):
         held = ctpro_route.account_net(acct.get_positions(env), root)
     except Exception as e:
         raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
-    row = (ledger_positions(venue) or {}).get(root) or {}
-    size = int(round(float(row.get("size") or 0)))
-    book = size if row.get("side") == "long" else -size if row.get("side") == "short" else 0
-    if not held and not book:
-        print(f"no {root} position — nothing written")
+    book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
+    try:
+        told = ctpro_route.file_target(ctpro_route.read_signal(root))
+    except Exception as e:
+        raise Refused(f"CTPro's {root} signal file unreadable ({type(e).__name__}) — nothing changed")
+    if not held and not book and not told:
+        # a target CTPro has not filled yet is a position about to open: never "nothing to close"
+        print(f"no {root} position and CTPro holds no target for it — nothing written")
         return NO_POSITION
     if dry_run:
         print("dry run — nothing written")
@@ -781,14 +784,9 @@ def ctpro_close(venue, symbol, dry_run=False):
         zero_ledger_symbols({root}, venue=venue)
         print(f"{root}: the account reads 0 — closed")
         return OK
-    n = left[root]
-    still = "帳上讀不到" if n is None else f"帳上還有 {n:+d} 口"
-    print(f"WARNING: {root} not flat after {ctpro_route.GRACE_S}s ({still}) — check CTPro")
-    _record_order_error(root, venue, f"close_symbol: 已請 CTPro 把 {root} 平掉，{still}。請到 CTPro 確認開著、"
-                                     f"交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1。"
-                                     f"處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。",
-                        {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_lag",
-                         "exits": ["recheck", "direct"]})
+    msg, extra = ctpro_route.close_row(root, left[root], "close_symbol")
+    print(f"WARNING: {root} not flat yet ({extra['reason']}, {left[root]}) — check CTPro")
+    _record_order_error(root, venue, msg, extra)
     return FAILED
 
 

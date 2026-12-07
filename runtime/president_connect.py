@@ -718,6 +718,8 @@ def test_order_state(obj, exit_code):
     out = {k: obj[k] for k in ("productid", "orderno", "statuscode") if isinstance(obj.get(k), str)}
     if isinstance(obj.get("sent_at"), (int, float)):
         out.update(at=_taipei_iso(obj["sent_at"]), at_ts=int(obj["sent_at"]))
+    if obj.get("result") == "ctpro_refused":
+        return dict(out, state="ctpro_refused")   # 統一 sends through CTPro here: no test order (runtime/president_test_order)
     if obj.get("result") in ("accepted", "rejected", "no_reply", "not_sent", "live_refused"):
         out["state"] = obj["result"]
         out["filled"] = obj.get("filled") is True

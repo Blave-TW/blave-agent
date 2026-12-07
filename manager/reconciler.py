@@ -379,6 +379,22 @@ def _ctpro_routed(venue):
     return ctpro_route.routed(venue)
 
 
+def _ctpro_tamper_round():
+    """Every round on a machine routed to CTPro: a signal file changed outside Blave is put back
+    and HALTs (lib/ctpro_route.check_tamper; spec §5.7 ③) before this round reads or writes."""
+    venue = _hand_wired_routed()
+    if not venue or not _ctpro_routed(venue):
+        return
+    try:
+        from lib import ctpro_route
+        hit = ctpro_route.check_tamper(venue)
+    except Exception as e:  # never the round's reason to fail
+        logging.error(f"[reconciler] CTPro signal-file check failed ({type(e).__name__}: {e})")
+        return
+    if hit:
+        logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — put back, HALT")
+
+
 def _ctpro_place(venue, root, requested, reduce_only):
     """A TW send while `venue` goes through CTPro (lib/ctpro_route): the target — the book plus this
     leg — goes to the signal file instead of the broker; every hold above has already run. reconcile()
@@ -389,9 +405,7 @@ def _ctpro_place(venue, root, requested, reduce_only):
     if not pf.own_positions_only(load_portfolio_config()):
         raise RuntimeError(f"{venue}: CTPro needs Blave's own book (self_ledger) to size its target — "
                            f"{root} not written")
-    row = (pf.ledger_positions(venue) or {}).get(root) or {}
-    size = int(round(float(row.get('size') or 0)))
-    held = size if row.get('side') == 'long' else -size if row.get('side') == 'short' else 0
+    held = ctpro_route.book_net((pf.ledger_positions(venue) or {}).get(root))
     base = 0 if (not reduce_only and held and (requested > 0) != (held > 0)) else held
     target = base + requested
     try:
@@ -402,7 +416,7 @@ def _ctpro_place(venue, root, requested, reduce_only):
                                          f"Blave 下一輪會再寫；一直出現請看 CTPro 有沒有卡住。",
                             extra={'kind': 'ctpro_lag', 'target': target, 'since': e.since, 'p1': False,
                                    'why': 'write_failed'},
-                            repeat=True)
+                            repeat=not e.first)
     return False
 
 
@@ -3183,6 +3197,7 @@ def _get_positions_guarded(now=None):
     the outage events and the account guard. Raises ReadSkipped for a round
     that must place nothing without counting as a failure."""
     _progress()
+    _ctpro_tamper_round()
     try:
         return _get_positions_read(now)
     finally:
