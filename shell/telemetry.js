@@ -500,7 +500,10 @@ const EVENTS = {
     // save_stale = 存檔被 STALE_BACKTEST 擋下、save_stale_ask = 那句後面的〔請 agent 重跑〕;tray_open = 選單列或 Dock 選單打開(主行程送)。都只帶名字
     "start_sig_fail", "start_fail_ask", "bt_vs_lib", "pick_stale", "pick_stale_ask", "save_stale", "save_stale_ask", "tray_open",
     // 0.1.72 自動下單空清單〔新增策略〕卡在雲端視角也出(onb-new-cloud-spec;api 白名單先上):本機照舊 trade_onb_new／trade_onb_cx,雲端視角換這兩個名字
-    "trade_onb_new_c", "trade_onb_cx_c"] },
+    "trade_onb_new_c", "trade_onb_cx_c",
+    // 0.1.74 資料頁待啟用列(設計 data-page-pending-draft-2026-12-06 §9;api 白名單先上):ud_sc_draft_go = 點清單的待啟用列(renderer)、
+    // ud_sc_discard = 設定卡〔刪除〕確認且草稿真的刪掉(主行程)
+    "ud_sc_draft_go", "ud_sc_discard"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

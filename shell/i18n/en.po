@@ -12960,17 +12960,15 @@ msgstr "History"
 msgid "ud.sec.users"
 msgstr "Strategies Using It"
 
-msgid "ud.histSince"
-msgstr "Since {date}."
+# 詳情頁 kv「歷史」的值(不帶句號)
+msgid "ud.kv.histFrom"
+msgstr "Since {date}"
 
-msgid "ud.histForced"
-msgstr "{start}–{end} didn't match; you chose to fill it in anyway."
+# 詳情頁 kv「歷史」的第二段(--ink-2,不帶句號)
+msgid "ud.kv.histForced"
+msgstr "{start}–{end} didn't match; filled anyway"
 
-# 「用它的策略」沒有時寫的值(不是空狀態)
-msgid "ud.none"
-msgstr "None"
-
-# 詳情頁最下面的描邊鈕、刪除框的主鈕
+# 詳情頁動作列最右的文字鈕、刪除框與設定卡小確認框的主鈕
 msgid "ud.del"
 msgstr "Delete"
 
@@ -13205,6 +13203,10 @@ msgstr "{name} · Fill History"
 msgid "ud.del.q"
 msgstr "Delete \"{name}\"?"
 
+# 讀屏:設定卡〔刪除〕刪掉草稿之後念的(srSay)
+msgid "ud.deleted"
+msgstr "Deleted"
+
 msgid "ud.del.body"
 msgstr "Its {n} rows will be deleted too. This can't be undone."
 
@@ -13308,6 +13310,14 @@ msgstr "Failed"
 msgid "ud.st.paused"
 msgstr "Paused"
 
+# 資料頁清單:agent 試跑過、還沒按啟用的收集腳本那一列的狀態(--ink-3 空心圈;設計 data-page-pending-draft §2.2)
+msgid "ud.st.pending"
+msgstr "Not Enabled"
+
+# 資料頁清單:收集腳本剛啟用、第一次正在跑(圓環＋字,不帶「…」;設計 collect-detail-redesign §3)
+msgid "ud.st.running"
+msgstr "Running"
+
 # 新增資料第一步(資料從哪來?):手動更新／收集腳本兩格;即時行情是批 3 那一格
 msgid "ud.src.q"
 msgstr "Where does the data come from?"
@@ -13372,6 +13382,14 @@ msgstr "Enable"
 msgid "sc.reconfirm"
 msgstr "Reconfirm"
 
+# 收集腳本詳情的訊息槽:agent 改好的新版本還沒按重新確認(後面接〔重新確認〕)
+msgid "sc.re.pending"
+msgstr "A new version isn't confirmed yet."
+
+# 設定卡〔刪除〕小確認框的問句(重新確認時):丟掉的是新版本,舊的照跑
+msgid "sc.discard.re"
+msgstr "Delete this new version?"
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "Enable Collection Script"
@@ -13384,6 +13402,13 @@ msgstr "How Often"
 
 msgid "sc.f.time"
 msgstr "Time"
+
+# 設定卡排程:時、分兩個下拉的 aria-label(24 小時制;設計 data-page-pending-draft §7.2)
+msgid "sc.f.hour"
+msgstr "Hour"
+
+msgid "sc.f.min"
+msgstr "Minute"
 
 msgid "sc.f.dow"
 msgstr "Day"
@@ -13488,11 +13513,17 @@ msgstr "Fetches"
 msgid "sc.kv.freq"
 msgstr "How Often"
 
-msgid "sc.kv.lastOk"
-msgstr "Last Success"
+# 收集腳本詳情副標:剛啟用、第一次正在跑(圓環＋字)
+msgid "sc.st.first"
+msgstr "First run"
 
-msgid "sc.kv.next"
-msgstr "Next"
+# 詳情 kv「多久跑一次」的第二段(暫停時不出)
+msgid "sc.kv.nextIn"
+msgstr "Next {t}"
+
+# 詳情 kv「最近 7 次」的第二段(從沒成功過不出)
+msgid "sc.kv.lastOkIn"
+msgstr "Last success {t}"
 
 msgid "sc.kv.recent"
 msgstr "Last 7 Runs"
@@ -13657,10 +13688,14 @@ msgid "tc.st.down"
 msgstr "Not Connected"
 
 msgid "tc.st.starting"
-msgstr "Connecting…"
+msgstr "Connecting"
 
 msgid "tc.d.last"
 msgstr "Latest Bar"
+
+# 達錢詳情 kv「最新一根」的值;時間是第二段
+msgid "tc.d.lastV"
+msgstr "TAIEX futures {price}"
 
 msgid "tc.d.use"
 msgstr "Used For"
@@ -13669,7 +13704,7 @@ msgid "tc.d.useVal"
 msgstr "Live bars, positioning data"
 
 msgid "tc.d.matchAt"
-msgstr " (checked {time})"
+msgstr "checked {time}"
 
 msgid "tc.d.users"
 msgstr "Strategies Using It"
@@ -13737,10 +13772,6 @@ msgstr "No spaces, non-ASCII, single quotes, backslashes or ${"
 # 收集腳本詳情 kv:這支用到的金鑰(來源名＋〔修改〕)
 msgid "sc.kv.keys"
 msgstr "Keys"
-
-# 收集腳本詳情 kv:用到這份資料的策略(跟金鑰區同一個說法)
-msgid "sc.kv.users"
-msgstr "Used By"
 
 # 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
 msgid "sc.bad.nokey"

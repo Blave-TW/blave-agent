@@ -13039,17 +13039,15 @@ msgstr "歷史"
 msgid "ud.sec.users"
 msgstr "用它的策略"
 
-msgid "ud.histSince"
-msgstr "{date} 起。"
+# 詳情頁 kv「歷史」的值(不帶句號)
+msgid "ud.kv.histFrom"
+msgstr "{date} 起"
 
-msgid "ud.histForced"
-msgstr "{start}–{end} 沒對上，你選擇照補。"
+# 詳情頁 kv「歷史」的第二段(--ink-2,不帶句號)
+msgid "ud.kv.histForced"
+msgstr "{start}–{end} 沒對上，你選擇照補"
 
-# 「用它的策略」沒有時寫的值(不是空狀態)
-msgid "ud.none"
-msgstr "沒有"
-
-# 詳情頁最下面的描邊鈕、刪除框的主鈕
+# 詳情頁動作列最右的文字鈕、刪除框與設定卡小確認框的主鈕
 msgid "ud.del"
 msgstr "刪除"
 
@@ -13284,6 +13282,10 @@ msgstr "{name} · 補歷史"
 msgid "ud.del.q"
 msgstr "刪除「{name}」？"
 
+# 讀屏:設定卡〔刪除〕刪掉草稿之後念的(srSay)
+msgid "ud.deleted"
+msgstr "已刪除"
+
 msgid "ud.del.body"
 msgstr "這筆資料的 {n} 筆紀錄會一起刪掉，不能復原。"
 
@@ -13387,6 +13389,14 @@ msgstr "失敗"
 msgid "ud.st.paused"
 msgstr "暫停"
 
+# 資料頁清單:agent 試跑過、還沒按啟用的收集腳本那一列的狀態(--ink-3 空心圈;設計 data-page-pending-draft §2.2)
+msgid "ud.st.pending"
+msgstr "待啟用"
+
+# 資料頁清單:收集腳本剛啟用、第一次正在跑(圓環＋字,不帶「…」;設計 collect-detail-redesign §3)
+msgid "ud.st.running"
+msgstr "正在跑"
+
 # 新增資料第一步(資料從哪來?):手動更新／收集腳本兩格;即時行情是批 3 那一格
 msgid "ud.src.q"
 msgstr "資料從哪來？"
@@ -13451,6 +13461,14 @@ msgstr "啟用"
 msgid "sc.reconfirm"
 msgstr "重新確認"
 
+# 收集腳本詳情的訊息槽:agent 改好的新版本還沒按重新確認(後面接〔重新確認〕)
+msgid "sc.re.pending"
+msgstr "新版本還沒確認。"
+
+# 設定卡〔刪除〕小確認框的問句(重新確認時):丟掉的是新版本,舊的照跑
+msgid "sc.discard.re"
+msgstr "刪除這個新版本？"
+
 # 設定卡標題(mockup sc2)
 msgid "sc.setup"
 msgstr "啟用收集腳本"
@@ -13463,6 +13481,13 @@ msgstr "多久跑一次"
 
 msgid "sc.f.time"
 msgstr "時間"
+
+# 設定卡排程:時、分兩個下拉的 aria-label(24 小時制;設計 data-page-pending-draft §7.2)
+msgid "sc.f.hour"
+msgstr "時"
+
+msgid "sc.f.min"
+msgstr "分"
 
 msgid "sc.f.dow"
 msgstr "星期"
@@ -13567,11 +13592,17 @@ msgstr "抓什麼"
 msgid "sc.kv.freq"
 msgstr "多久跑一次"
 
-msgid "sc.kv.lastOk"
-msgstr "上次成功"
+# 收集腳本詳情副標:剛啟用、第一次正在跑(圓環＋字)
+msgid "sc.st.first"
+msgstr "正在跑第一次"
 
-msgid "sc.kv.next"
-msgstr "下次"
+# 詳情 kv「多久跑一次」的第二段(暫停時不出)
+msgid "sc.kv.nextIn"
+msgstr "下次 {t}"
+
+# 詳情 kv「最近 7 次」的第二段(從沒成功過不出)
+msgid "sc.kv.lastOkIn"
+msgstr "上次成功 {t}"
 
 msgid "sc.kv.recent"
 msgstr "最近 7 次"
@@ -13741,10 +13772,14 @@ msgid "tc.st.down"
 msgstr "沒連上"
 
 msgid "tc.st.starting"
-msgstr "連接中…"
+msgstr "連接中"
 
 msgid "tc.d.last"
 msgstr "最新一根"
+
+# 達錢詳情 kv「最新一根」的值;時間是第二段
+msgid "tc.d.lastV"
+msgstr "台指期 {price}"
 
 msgid "tc.d.use"
 msgstr "用在"
@@ -13753,7 +13788,7 @@ msgid "tc.d.useVal"
 msgstr "實盤 K 線、籌碼"
 
 msgid "tc.d.matchAt"
-msgstr "（{time} 檢查）"
+msgstr "{time} 檢查"
 
 msgid "tc.d.users"
 msgstr "用它的策略"
@@ -13821,10 +13856,6 @@ msgstr "不能有空白、中文、單引號、反斜線或 ${"
 # 收集腳本詳情 kv:這支用到的金鑰(來源名＋〔修改〕)
 msgid "sc.kv.keys"
 msgstr "金鑰"
-
-# 收集腳本詳情 kv:用到這份資料的策略(跟金鑰區同一個說法)
-msgid "sc.kv.users"
-msgstr "用到它的"
 
 # 收集腳本詳情狀態句:執行時這台電腦沒有那把金鑰(鈕是〔加金鑰〕)
 msgid "sc.bad.nokey"

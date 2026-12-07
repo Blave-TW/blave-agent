@@ -229,7 +229,9 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
       .every((c) => JSON.stringify(kind(c)) === JSON.stringify(C.cronKind(c)))); }
   ok("M6:第一步照達錢定稿 M2 的順序:即時行情、收集腳本、手動更新,金鑰放最後(key-in-add-data §2);標題那句只當 sr-only legend", /\[\["rt", tcRtOpen\], \["script", scDescPaint\], \["manual", udAddManual\], \["key", srcKeyNew\]\]/.test(R) && /udEl\("legend", "sr-only", t\("ud\.src\.q"\)\)/.test(R));
   { const body = cut("scPaintDetail");
-    ok("M2:詳情頁不再放第二顆補歷史(頁首那一顆照舊),刪除在資料表之後", !/udFillOpen|ud-fill/.test(body) && body.indexOf('t("ud.del")') > body.indexOf("udTable(D, today, true)")); }
+    ok("M2→0.1.74 詳情骨架(collect-detail-redesign §3):補歷史只有一顆、在動作列(現在跑一次｜暫停｜補歷史……刪除),動作列在資料表之前",
+      (body.match(/udFillBtn\(\)/g) || []).length === 1 && !/udFillOpen|ud-fill/.test(body) && /btns\.push\(udBtn\("btn-out", t\(S\.enabled \? "sc\.pause" : "sc\.resume"\), \(\) => scToggle\(D, S\.enabled\)\), udFillBtn\(\)\);/.test(body)
+      && body.indexOf("udActs(btns, true)") > -1 && body.indexOf("udActs(btns, true)") < body.indexOf("udTable(D, today, true)") && !/t\("ud\.del"\)/.test(body)); }
   ok("M3:設定卡不畫網址列與 DATA_ 名;確認框與缺金鑰用資料來源的名字(scSrc)", !/k\[1\] \+ "="/.test(R) && !/sc\.f\.keyTo|sc\.cf\.keys/.test(R) && /t\("sc\.cf\.key", \{ src: scSrc\(k\)/.test(R) && /t\("sc\.f\.needKey", \{ src: scSrc\(k\) \}\)/.test(R));
   ok("M7:卡按下去先問主行程這份草稿啟用過沒(啟用過開詳情),啟用成功後同一份的卡換成「看資料」", /if \(it\.kind === "collect"\) \{ if \(typeof scCardGo === "function"\) scCardGo\(it, card\.querySelector\("button"\)\); return; \}/.test(RES)
     && /if \(id\) \{ scCardDone\(it\.ref\); await udOpenDetail\(id\); return; \}/.test(R) && /scCardDone\(m\.cd\);\n    udDirty\(\); await udOpenDetail\(r\.id\);/.test(R));
@@ -298,7 +300,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   // 詳情(0.1.71):缺金鑰那句換〔加金鑰〕(不給〔請 agent 修〕);kv「金鑰」列每個名字後面〔修改〕,缺金鑰時只寫名字
   const PD = cut("scPaintDetail");
   ok("詳情缺金鑰:〔加金鑰〕取代〔請 agent 修〕,開 fill(from=script、host 來自 job.json 的 keys)", /if \(S\.state === "fail" && miss\.length\) \{/.test(PD) && /keyBoxOpen\(\{ mode: "fill", from: "script", groups: scKeyGroups\(miss\), hosts: scKeyHosts\(S, miss\)/.test(PD) && /\} else if \(S\.state === "fail"\) p\.appendChild\(udBtn\("btn-quiet", t\("sc\.fix"\)/.test(PD));
-  ok("詳情 kv「金鑰」放在「多久跑一次」之後,只在 job.keys 非空時出;缺金鑰時不放〔修改〕", PD.indexOf('kv("sc.kv.freq"') < PD.indexOf('kv("sc.kv.keys"') && /if \(srcs\.length\) \{/.test(PD) && /if \(!nokey\) \{/.test(PD) && /srcEditOpen\(g\.src, g\.fields, scKeyHosts\(S, names\)/.test(PD));
+  ok("詳情 kv「金鑰」放在「多久跑一次」之後,只在 job.keys 非空時出;缺金鑰時不放〔修改〕", PD.indexOf('[t("sc.kv.freq")') > -1 && PD.indexOf('[t("sc.kv.freq")') < PD.indexOf('[t("sc.kv.keys"), keys]') && /if \(srcs\.length\) \{/.test(PD) && /if \(!nokey\) \{/.test(PD) && /srcEditOpen\(g\.src, g\.fields, scKeyHosts\(S, names\)/.test(PD));
   { const defs = R.match(/^const scSrc = [^\n]*$/m)[0] + "\n" + R.match(/^const scField = [^\n]*$/m)[0] + "\n";
     const g = new Function(defs + cut("scKeyGroups") + "; return scKeyGroups;")();
     ok("scKeyGroups:DATA_ 名照來源分組(介面只出來源名與欄名)", JSON.stringify(g(["DATA_ALPACA_KEY", "DATA_ALPACA_SECRET", "DATA_FINMIND_KEY"])) === '[{"src":"ALPACA","fields":["KEY","SECRET"]},{"src":"FINMIND","fields":["KEY"]}]'); }

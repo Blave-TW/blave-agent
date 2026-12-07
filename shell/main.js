@@ -4958,7 +4958,12 @@ app.whenReady().then(() => {
   udHandle("ud-sc-try", (_e, cd) => collect.tryDraft(cd), scDenied);
   udHandle("ud-sc-cards", (_e, sid) => collect.draftCards(sid), []);
   udHandle("ud-sc-target", (_e, cd) => collect.draftTarget(cd), null);   // 啟用過的草稿 → 那筆資料(對話裡的卡改開詳情)
-  udHandle("ud-sc-discard", (_e, cd) => collect.discard(cd), scDenied);
+  udHandle("ud-sc-drafts", () => collect.draftList(), []);   // 資料頁清單的待啟用列(只是入口:點了開設定卡,外殼照樣重跑試跑)
+  udHandle("ud-sc-discard", async (_e, cd) => {
+    const r = await collect.discard(cd);
+    if (r.ok && r.removed === true) tmSafe(() => tm().track("feature_used", { name: "ud_sc_discard" }));   // 設定卡〔刪除〕真的刪掉才算(已經不在的不算)
+    return r;
+  }, scDenied);
   udHandle("ud-sc-enable", async (_e, cd, choice) => {
     const r = await collect.enable(cd, choice);
     if (r.ok) { tmSafe(() => tm().track("feature_used", { name: "ud_add_script" })); scFirst(r.id); }
