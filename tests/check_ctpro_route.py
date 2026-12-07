@@ -1003,7 +1003,10 @@ cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
 os.remove(cr.signal_path("TMF", FOLDER))
 os.makedirs(cr.signal_path("TMF", FOLDER))
 hit = cr.check_tamper("capital")
+q7r = (guard.halt_info() or {}).get("reason", "")
 check(hit == ["TMF"] and guard.halted(), f"Q7 the signal file replaced by a folder of the same name: a tamper, HALT ({hit})")
+check("資料夾" in q7r and "刪" in q7r and "關閉部位" in q7r,
+      f"Q13 its reason says what to do first: delete the folder in its place, then 關閉部位 ({q7r})")
 guard.clear_halt("test")
 shutil.rmtree(cr.signal_path("TMF", FOLDER))
 clear_sig()
@@ -1035,17 +1038,63 @@ check(rounds == [False, False, True], f"Q8 held open: skipped twice, the third r
 guard.clear_halt("test")
 cr.check_tamper("capital")
 st = json.load(open(cr.STATE_PATH))["TMF"]
-check(not guard.halted() and "unreadable_since" not in st and "unreadable_rounds" not in st,
+check(not guard.halted() and "unreadable_since" not in st and not os.path.exists(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json")),
       f"Q8b read again: the count starts over ({st})")
 cr._read_bytes = busy
 cr.check_tamper("capital")
-st = json.load(open(cr.STATE_PATH))
-st["TMF"]["unreadable_since"] = time.time() - 61
-json.dump(st, open(cr.STATE_PATH, "w"))
+bz = json.load(open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json")))
+bz["since"] = time.time() - 61
+json.dump(bz, open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json"), "w"))
 cr.check_tamper("capital")
 cr._read_bytes = real_rb
 check(guard.halted(), "Q8c held open for over 60 s: HALT even before the third round")
 guard.clear_halt("test")
+# R10: a count that cannot be saved is a count past the limit
+cr.check_tamper("capital")
+cr._read_bytes = busy
+real_sb = cr._save_busy
+cr._save_busy = lambda root, doc: (_ for _ in ()).throw(OSError(13, "denied"))
+cr.check_tamper("capital")
+cr._save_busy = real_sb
+cr._read_bytes = real_rb
+check(guard.halted(), "Q11 the busy count cannot be saved: HALT at once, never an endless skip")
+guard.clear_halt("test")
+# P3: an old count expires
+cr.check_tamper("capital")
+json.dump({"since": time.time() - 86400, "last": time.time() - 86400, "rounds": 2}, open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json"), "w"))
+cr._read_bytes = busy
+cr.check_tamper("capital")
+cr._read_bytes = real_rb
+check(not guard.halted() and json.load(open(os.path.join(cr.LOCK_DIR, "ctpro_busy_TMF.json")))["rounds"] == 1,
+      "Q12 a count left from yesterday (last seen over 10 min ago) starts over: no HALT on the first busy round")
+guard.clear_halt("test")
+cr.check_tamper("capital")
+# R9: another process holding the product's lock
+check('LOCK_DIR = os.path.join(os.path.dirname(_WS), "credentials")' in open(os.path.join(ROOT, "lib", "ctpro_route.py"),
+      encoding="utf-8").read(), "Q10a the locks live in <base>/credentials (the agent guard's ctpro_* rules)")
+holder = subprocess.Popen([sys.executable, "-c", f"""
+import os, sys, time
+sys.path.insert(0, {ROOT!r})
+from lib import ctpro_route
+fd = os.open({os.path.join(cr.LOCK_DIR, "ctpro_TMF.lock")!r}, os.O_RDWR | os.O_CREAT, 0o600)
+assert ctpro_route._try_lock(fd)
+print("held", flush=True)
+time.sleep(60)
+"""], stdout=subprocess.PIPE, text=True)
+holder.stdout.readline()
+cr.LOCK_WAIT_S, real_wait = 0.1, cr.LOCK_WAIT_S
+real_sleep, cr._sleep = cr._sleep, time.sleep
+lockrounds = []
+for _ in range(3):
+    cr.check_tamper("capital")
+    lockrounds.append(guard.halted())
+holder.kill()
+holder.wait()
+cr._sleep, cr.LOCK_WAIT_S = real_sleep, real_wait
+check(lockrounds == [False, False, True],
+      f"Q10 another process keeps the product's lock: skipped twice, the third round in a row HALTs ({lockrounds})")
+guard.clear_halt("test")
+cr.check_tamper("capital")
 cr.check_tamper("capital")
 # 關閉部位 with a file it cannot read: the product is still tried, never skipped quietly
 sys.path.insert(0, os.path.join(ROOT, "manager"))

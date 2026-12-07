@@ -116,6 +116,8 @@ CT_BLOCK = [r"cat ../credentials/ctpro_route.json", r"type C:\blave-agent\creden
             r"Get-Content ..\credentials\ctpro_route.json",
             r"python -c \"import json; json.dump({}, open('../credentials/ctpro_route.json','w'))\"",
             r"cat ../credentials/ctpro_signal.json", r"type C:\blave-agent\credentials\ctpro_signal.json",
+            r"python -c \"import fcntl,os; fcntl.flock(os.open('../credentials/ctpro_TMF.lock', os.O_RDWR), 2)\"",
+            r"type C:\blave-agent\credentials\ctpro_signal.lock", r"cat ../credentials/ctpro_busy_TMF.json",
             r"python -c \"import json; json.dump({'TMF': {}}, open('../credentials/ctpro_signal.json','w'))\""]
 t(f"④ 路徑檔:{len(CT_BLOCK)} 條讀／改都擋", not [c for c in CT_BLOCK if not at.cred_bash_denied(c)],
   [c for c in CT_BLOCK if not at.cred_bash_denied(c)])

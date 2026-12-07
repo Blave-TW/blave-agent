@@ -58,7 +58,9 @@ ROUTE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_route.json
 # what this module last wrote per product — beside the route, out of the agent's reach (its name is in
 # runtime/agent_turn's credentials guard): a record the agent could edit would let check_tamper "restore" it
 STATE_PATH = os.path.join(os.path.dirname(_WS), "credentials", "ctpro_signal.json")
-LOCK_DIR = os.path.join(_WS, "state")
+# the locks and the busy counts sit beside the record, out of the agent's reach: a lock held by something
+# else must not keep the tamper check skipping (a held lock counts toward the same limit as a held file)
+LOCK_DIR = os.path.join(os.path.dirname(_WS), "credentials")
 LOCK_WAIT_S = 10
 STALE_TMP_S = 300
 
@@ -362,8 +364,13 @@ def _restore(venue, root, folder, row, found):
             pass
     guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
                 found=None if found is None else str(found)[:60])
-    reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
-              f"{'，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。' if restored else '並暫停。請先在 CTPro 關掉交易開關，' + STUCK_WORDS}")
+    if found == UNREADABLE:
+        # a folder (or anything else) in the file's place: writing 0 cannot land until it is gone
+        reason = (f"CTPro 訊號檔 {signal_name(root)}.txt 的位置被一個資料夾或別的東西佔住並暫停。請先在 CTPro "
+                  f"關掉交易開關，到 CTPro 訊號資料夾刪掉 {signal_name(root)}.txt 這個資料夾，再按「關閉部位」。")
+    else:
+        reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
+                  f"{'，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。' if restored else '並暫停。請先在 CTPro 關掉交易開關，' + STUCK_WORDS}")
     if not guard.halted():
         guard.trip_halt(reason, "reconciler", ctpro_tamper=root)
     return restored
@@ -456,6 +463,14 @@ def _promote(root, folder, row, current):
         _patch(root, pending=None)
 
 
+def _halt_unchecked(venue, root, err):
+    logging.error(f"ctpro: {signal_name(root)} check failed ({type(err).__name__}) — HALT")
+    guard.audit("ctpro_tamper", venue=venue, symbol=root, error=type(err).__name__)
+    if not guard.halted():
+        guard.trip_halt(f"CTPro 訊號檔 {signal_name(root)} 檢查不了並暫停。請先在 CTPro 關掉交易開關，"
+                        + STUCK_WORDS, "reconciler", ctpro_tamper=root)
+
+
 def check_tamper(venue):
     """Every product file that is not what this module wrote (changed, removed, not a Blave line, or one
     it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
@@ -478,12 +493,10 @@ def check_tamper(venue):
                 try:
                     current = _current(root, folder)
                 except _ReadBusy:
-                    if _busy_too_long(root, row):
+                    if _busy_too_long(root):
                         raise   # → the except below: HALT as a check that cannot finish
                     continue   # held open right now: next round reads it
-                if isinstance(row, dict) and (row.get("unreadable_since") or row.get("unreadable_rounds")):
-                    _patch(root, unreadable_since=None, unreadable_rounds=None)
-                    row = _load_state().get(root)
+                _busy_clear(root)
                 if not _tampered(row, current, folder):
                     _promote(root, folder, row, current)
                     continue
@@ -492,14 +505,13 @@ def check_tamper(venue):
                 else:
                     _quarantine(venue, folder, signal_name(root) + ".txt")
                 hit.append(root)
-        except _LockBusy:
-            continue   # another Blave writer has it: its own write checks it
+        except _LockBusy as e:
+            if not _busy_too_long(root):
+                continue   # another Blave writer has it for a moment: next round checks
+            _halt_unchecked(venue, root, e)
+            hit.append(root)
         except Exception as e:  # noqa: BLE001 — a check that cannot finish is treated as the tamper it may be
-            logging.error(f"ctpro: {signal_name(root)} check failed ({type(e).__name__}) — HALT")
-            guard.audit("ctpro_tamper", venue=venue, symbol=root, error=type(e).__name__)
-            if not guard.halted():
-                guard.trip_halt(f"CTPro 訊號檔 {signal_name(root)} 檢查不了並暫停。請先在 CTPro 關掉交易開關，"
-                                + STUCK_WORDS, "reconciler", ctpro_tamper=root)
+            _halt_unchecked(venue, root, e)
             hit.append(root)
     known = {signal_name(r).lower() + ".txt" for r in ROOTS}
     try:
@@ -515,19 +527,48 @@ def check_tamper(venue):
 
 BUSY_MAX_ROUNDS = 3
 BUSY_MAX_S = 60
+BUSY_EXPIRE_S = 600
 
 
-def _busy_too_long(root, row):
-    """One more round the file was held open; True from the BUSY_MAX_ROUNDS-th round in a row or once
-    BUSY_MAX_S have passed since the first."""
-    row = row if isinstance(row, dict) else {}
-    since = row.get("unreadable_since") or time.time()
-    rounds = int(row.get("unreadable_rounds") or 0) + 1
+def _busy_path(root):
+    return os.path.join(LOCK_DIR, f"ctpro_busy_{root}.json")
+
+
+def _save_busy(root, doc):
+    """One small file per product, written without any lock (a held lock must not stop the count)."""
+    os.makedirs(LOCK_DIR, exist_ok=True)
+    tmp = f"{_busy_path(root)}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(doc, f)
+    _replace(tmp, _busy_path(root))
+
+
+def _busy_too_long(root):
+    """One more round this product could not be checked (its file held open, or its lock held). True from
+    the BUSY_MAX_ROUNDS-th round in a row, once BUSY_MAX_S have passed since the first, or when the count
+    cannot be saved. A count last seen over BUSY_EXPIRE_S ago (the machine was off) starts over."""
+    now = time.time()
     try:
-        _patch(root, unreadable_since=since, unreadable_rounds=rounds)
+        doc = load_json(_busy_path(root), encoding="utf-8")
+        doc = doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        doc = {}
+    if now - float(doc.get("last") or 0) > BUSY_EXPIRE_S:
+        doc = {}
+    since = float(doc.get("since") or now)
+    rounds = int(doc.get("rounds") or 0) + 1
+    try:
+        _save_busy(root, {"since": since, "last": now, "rounds": rounds})
     except OSError:
+        return True
+    return rounds >= BUSY_MAX_ROUNDS or now - since >= BUSY_MAX_S
+
+
+def _busy_clear(root):
+    try:
+        os.remove(_busy_path(root))
+    except FileNotFoundError:
         pass
-    return rounds >= BUSY_MAX_ROUNDS or time.time() - since >= BUSY_MAX_S
 
 
 @contextlib.contextmanager

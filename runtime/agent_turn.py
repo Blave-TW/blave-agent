@@ -1734,7 +1734,7 @@ CRED_BASH_DENY_RE = re.compile(
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
-    r"|\bctpro_(?:route|signal)\.json\b"
+    r"|\bctpro_(?:route|signal)\.json\b|\bctpro_\w+\.lock\b|\bctpro_busy_\w+\.json\b"
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
     "Refused by the Blave runtime — the broker vaults, certificates, upload keys and the 統一 SDK logs "
