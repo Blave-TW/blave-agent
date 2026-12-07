@@ -33,8 +33,8 @@ ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-fla
 
 // ── ud-* IPC ──
 const chans = main.match(/udHandle\("ud-[a-z-]+"/g) || [], plain = main.match(/[^d]handle\("ud-/g) || [];
-ok("26 個 ud-*(批 1 的 16 個＋收集腳本 10 個 ud-sc-*)全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 26 && plain.length === 0
-  && ["try", "cards", "target", "discard", "enable", "reconfirm", "run", "pause", "resume", "log"].every((k) => chans.includes('udHandle("ud-sc-' + k + '"')));
+ok("27 個 ud-*(批 1 的 16 個＋收集腳本 11 個 ud-sc-*;0.1.74 加 ud-sc-drafts 待啟用列)全部經過 udHandle,沒有漏掉直接 handle 的", chans.length === 27 && plain.length === 0
+  && ["try", "cards", "drafts", "target", "discard", "enable", "reconfirm", "run", "pause", "resume", "log"].every((k) => chans.includes('udHandle("ud-sc-' + k + '"')));
 ok("ud_sc_run 的游標掃描在總開關關著時不跑(主行程每分鐘那一支先看 USER_DATA_ON)", /setInterval\(\(\) => \{\n    if \(!USER_DATA_ON \|\| !fs\.existsSync\(WS\)\) return;\n    try \{ for \(const ev of collect\.runEvents/.test(main));
 const mkHandle = (on) => {
   const reg = {};
