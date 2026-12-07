@@ -733,8 +733,8 @@ function udSeen(el, at, list) {
 
 /* ── 結果卡(results.js 叫):回合開始記快照、結束時畫這一輪 agent 寫的列 ── */
 function udResSnap() { try { return window.blave.udSnap().catch(() => null); } catch (_) { return Promise.resolve(null); } }
-async function udResItems(snapP, sid) {
-  const sc = await scResItems(sid);
+async function udResItems(snapP, sid, env, since) {
+  const sc = env === "local" ? await scResItems(sid, since) : [];   // 收集腳本只在這台電腦:雲端那一輪不掛本機草稿的卡
   const snap = await snapP; if (!snap || !sid) return sc;
   let rows = []; try { rows = await window.blave.udTurnRows(snap, sid); } catch (_) { rows = []; }   // 只算這條對話寫的(lib 每一列記 BLAVE_CHAT_SID,稽核 G1)
   if (!Array.isArray(rows) || !rows.length) return sc;
@@ -810,10 +810,13 @@ function scGive(text) {
   try { csStartNew(); submitMessage(t("sc.msgWrite") + s); } catch (_) { /* 送不出去:框已關,用戶照常可以自己講 */ }
 }
 // 結果卡:這條對話的 agent 試跑成功的草稿(主行程從 tmp/collect 找 sid 一樣、有 try.json 的)。手機送出的那一輪 sid 不是這裡的,找不到
-async function scResItems(sid) {
+// 只出這一輪寫出(試跑)的草稿:card.at = try.json 的時間,不早於回合開始(since)。同一條對話之後的每一輪不再重複掛
+async function scResItems(sid, since) {
   if (!sid || !udOn()) return [];
   let cards = []; try { cards = await window.blave.scCards(sid); } catch (_) { cards = []; }
-  if (!Array.isArray(cards) || !cards.length) return [];
+  if (!Array.isArray(cards)) return [];
+  cards = cards.filter((c) => c && typeof c.at === "number" && typeof since === "number" && c.at >= since);
+  if (!cards.length) return [];
   trackEvent("ud_sc_card_shown", {});
   return cards.map((c) => ({ kind: "collect", env: "local", ref: c.draft, ver: c.draft, sub: c.replace ? "reconfirm" : "enable", title: c.name,
     facts: { fields: c.fields, human: c.human, replace: c.replace, missing: Array.isArray(c.missing) ? c.missing : [] }, at: Date.now() }));
