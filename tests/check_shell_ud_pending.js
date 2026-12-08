@@ -365,8 +365,17 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     const blank = run("blank"), ctl = run("ctl");
     ok("S1 點小框外:空白處 → 小框關、焦點回〔刪除〕;點到別的控件 → 小框關、不搶焦點", blank.closed === false && blank.focused === 1 && ctl.closed === false && ctl.focused === 0); }
   ok("M3 兩顆〔刪除〕文字鈕都掛 hit44(熱區 44 高)", /udBtn\("btn-quiet hit44", t\("ud\.del"\), \(\) => scDelAsk\(m, b, w\)\)/.test(ud) && /udBtn\("btn-quiet hit44 ud-del", t\("ud\.del"\)/.test(ud));
-  ok("M1 試跑失敗的短卡 body 撐到 140(小框不被外框切、不蓋標題);S2 清單裡的圓環跟點同寬", /body\.classList\.add\("sc-fail"\);/.test(cut(ud, "scSetupPaint")) && /\.ud-modal \.modal-body\.sc-fail \{ min-height: 140px; \}/.test(css)
-    && /\.ud-tbl \.ud-st \.spin16 \{ width: 8px; height: 8px; \}/.test(css));
+  ok("M1 試跑失敗的短卡 body 撐到 140(小框不被外框切、不蓋標題)", /\.ud-modal \.modal-body\.sc-fail \{ min-height: 140px; \}/.test(css));
+  { const failBody = (err) => setup(ready({ step: "fail", err })).box.querySelector(".modal-body");
+    ok("複查 P3-2 只有畫出〔刪除〕的失敗卡才撐高:試跑失敗有 sc-fail、已經清掉沒有", failBody("sc.err.try").classList.contains("sc-fail") && !failBody("sc.err.expired").classList.contains("sc-fail")); }
+  ok("複查 P2 圓環照 canon 16/2:狀態詞與鈕內都是 16/2、清單不再縮成 8;清單的點左右各 4 補到 16 寬(狀態字左緣對齊)", /\.ud-st \.spin16 \{ width: 16px; height: 16px; border-width: 2px;/.test(css)
+    && /\.ud-body > \.acts \.btn-out \.spin16 \{ width: 16px; height: 16px; border-width: 2px;/.test(css) && !/\.ud-tbl \.ud-st \.spin16/.test(css) && !/1\.5px; color: var\(--ink-2\)|width: 14px/.test(css)
+    && /\.ud-tbl \.ud-st i \{ margin: 0 4px; \}/.test(css));
+  ok("複查 P3-1 兩顆〔刪除〕熱區寬也補到 44", /\.ud-body > \.acts \.ud-del::before, #udm-del::before \{ inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px; transform: translate\(-50%, -50%\); \}/.test(css));
+  { const mid = (lang) => new Function("LANG", cut(ud, "scMidCase") + "\nreturn scMidCase;")(lang);
+    const en = mid("en"), zh = mid("zh");
+    ok("複查 P3-3 英文確認框排程句在句中首字小寫;星期開頭、縮寫、中文照原樣", en("Every trading day at 15:07") === "every trading day at 15:07" && en("Every hour") === "every hour" && en("Wednesdays at 09:00") === "Wednesdays at 09:00"
+      && en("TAIEX close") === "TAIEX close" && zh("每個交易日 15:07") === "每個交易日 15:07" && /t\("sc\.cf\.when", \{ sched: scMidCase\(c\.human\) \}\)/.test(cut(ud, "scConfirm"))); }
   ok("只差金鑰那一步也有〔刪除〕(插在加金鑰框的腳)", /if \(m\.step === "needkey"\) \{ box\.textContent = ""; scKeyPaint\(box\); const f = box\.querySelector\("\.modal-foot"\); if \(f\) scDelSlot\(f, m\); return; \}/.test(ud));
   { const sh = fs.readdirSync(R).filter((f) => /\.(js|html)$/.test(f)).concat(["../main.js", "../collect.js"]).map((f) => fs.readFileSync(path.join(R, f), "utf8")).join("\n");
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }

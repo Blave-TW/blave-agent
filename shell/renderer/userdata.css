@@ -57,9 +57,9 @@
 .ud-st.pend i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
 .ud-tbl tr.ud-row:hover .ud-st.pend { color: var(--ink-2); }
 .ud-tbl tr.ud-row:hover .ud-st.pend i { box-shadow: inset 0 0 0 1.5px var(--ink-2); }
-/* 在等的狀態詞(第一次在跑、連接中):圓環 14/1.5＋字(同 .cn-wait) */
-.ud-st .spin16 { width: 14px; height: 14px; border-width: 1.5px; color: var(--ink-2); }
-.ud-tbl .ud-st .spin16 { width: 8px; height: 8px; }   /* 清單裡跟點同寬:狀態字左緣跟其他列對齊(視覺稽核 0174 S2);詳情頁維持 14 */
+/* 在等的狀態詞(第一次在跑、連接中):圓環照 canon loading 最小 16/2＋字;清單裡的點左右各 4 補到 16 寬,狀態字左緣跟圓環那列對齊 */
+.ud-st .spin16 { width: 16px; height: 16px; border-width: 2px; color: var(--ink-2); }
+.ud-tbl .ud-st i { margin: 0 4px; }
 
 .ud-more { margin-top: var(--space-8); }
 /* 詳情三頁的動作列(設計 collect-detail-redesign §1):kv 到動作列 24、沒有 kv 時頁首到動作列 24、動作列到資料表 32;
@@ -67,8 +67,10 @@
 .ud-body > .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-24); }
 .ud-body > .acts:first-child { margin-top: var(--space-8); }   /* .ud-head 底下已有 16 */
 .ud-body > .acts .ud-del { margin-left: auto; }
+/* 兩顆〔刪除〕熱區 44×44(同 .rp-ho-acts .btn-quiet::before):hit44 只補高,字短時寬度也補到 44 */
+.ud-body > .acts .ud-del::before, #udm-del::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 .ud-body > .acts + .ud-wrap { margin-top: var(--space-32); }
-.ud-body > .acts .btn-out .spin16 { width: 14px; height: 14px; border-width: 1.5px; margin-right: var(--space-6); vertical-align: -2px; }   /* 正在跑…:鈕內圓環 */
+.ud-body > .acts .btn-out .spin16 { width: 16px; height: 16px; border-width: 2px; margin-right: var(--space-6); vertical-align: -3px; }   /* 正在跑…:鈕內圓環 16/2 */
 .ud-log { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
 .ud-log { font-size: 12px; }
 .ud-log li { padding: var(--space-2) 0; }

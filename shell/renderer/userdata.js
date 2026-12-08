@@ -953,9 +953,9 @@ function scSetupPaint() {
   if (m.step === "trying") { const p = udEl("p", "ud-say", t("sc.trying")); p.setAttribute("role", "status"); body.appendChild(p); box.appendChild(body); return; }
   if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); const f = box.querySelector(".modal-foot"); if (f) scDelSlot(f, m); return; }
   if (m.step === "fail") {
-    body.classList.add("sc-fail");   // 短卡:撐到放得下〔刪除〕的小確認框
     const p = udEl("p", "ud-err", t(m.err || "sc.err.generic")); p.setAttribute("role", "alert"); body.appendChild(p); box.appendChild(body);
-    const f = udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)]); if (m.err !== "sc.err.expired") scDelSlot(f, m);   // 已經清掉的沒有東西可刪
+    const f = udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)]);
+    if (m.err !== "sc.err.expired") { scDelSlot(f, m); body.classList.add("sc-fail"); }   // 已經清掉的沒有東西可刪,也就不用撐高放小確認框
     box.appendChild(f); return;
   }
   const S = m.show, R = m.res;
@@ -1081,11 +1081,15 @@ function scChoice(m) {
   if (m.res.needs_publish && m.res.older > 0) c.publish = Number(m.pub);
   return c;
 }
+/* 排程句放進英文句子中間:首字母小寫(Every day → every day);星期、月份開頭與縮寫照原樣 */
+function scMidCase(s) {
+  return LANG !== "en" || /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+}
 /* 確認框(sc3):標題帶資料名;排程、關著時怎樣、只連哪些網站、每把金鑰只送到哪(一把一句)。內容全部來自主行程的試跑與 show-draft */
 function scConfirm(opener) {
   const m = UD.m; if (!m || m.kind !== "sc" || opener.getAttribute("aria-disabled") === "true") return;
   const c = scChoice(m), name = m.replace ? m.show.name : c.name, sep = LANG === "zh" ? "、" : ", ";
-  const lines = [t("sc.cf.when", { sched: c.human }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
+  const lines = [t("sc.cf.when", { sched: scMidCase(c.human) }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
   Object.entries(m.res.keys || {}).forEach(([k, hs]) => lines.push(t("sc.cf.key", { src: scSrc(k), host: hs.join(sep) })));
   udModalClose();
   confirmBox({ title: t(m.replace ? "sc.cf.titleRe" : "sc.cf.title", { name }), lines, ok: t(m.replace ? "sc.reconfirm" : "sc.enable"), opener: null, onOk: async () => {
