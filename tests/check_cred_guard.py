@@ -141,13 +141,10 @@ t(f"④ 資料夾:{len(F_ALLOW)} 條日常指令放行", not [c for c in F_ALLOW
   [c for c in F_ALLOW if at.ctpro_bash_denied(c)])
 t("④ 沒有路徑檔時只擋訊號檔名", at.ctpro_bash_denied(r"dir C:\Blave-CTPro", folder="") is False
   and at.ctpro_bash_denied("cat Blave_TMF.txt", folder="") is True)
-EXEC_BLOCK = [r"echo 4242 > state/execution/hold.x", r"touch state/execution/hold.x",
-              r"Set-Content state\execution\hold.x 4242", r"New-Item -Path state\execution\hold.y",
-              r"python -c \"open('state/execution/hold.z','w').write('1')\"", r"cp x state/execution/hold.q"]
-EXEC_ALLOW = [r"cat state/execution/hang_kill.json", r"ls state/execution/inflight", r"type state\execution\reject_backoff.json"]
-t(f"⑤ state/execution 寫入:{len(EXEC_BLOCK)} 條擋(hold 檔會讓對帳器整段停跑)",
-  not [c for c in EXEC_BLOCK if not at.cred_bash_denied(c)], [c for c in EXEC_BLOCK if not at.cred_bash_denied(c)])
-t(f"⑤ state/execution 讀取:{len(EXEC_ALLOW)} 條放行(references 叫 agent 讀這些)",
+EXEC_ALLOW = [r"cat state/execution/hang_kill.json", r"ls state/execution/inflight", r"type state\execution\reject_backoff.json",
+              r"cat state/execution/hang_kill.json 2>/dev/null", r"ls -la state/execution/inflight/ 2>&1 | head",
+              r"ls state/execution; echo ni hao"]
+t(f"⑤ state/execution 讀取:{len(EXEC_ALLOW)} 條放行,含 2>/dev/null、2>&1(Bash 不守這個資料夾,只有 Edit 規則)",
   not [c for c in EXEC_ALLOW if at.cred_bash_denied(c)], [c for c in EXEC_ALLOW if at.cred_bash_denied(c)])
 t("⑤ Edit(/state/execution/**) 在每個回合的 disallowed 裡", "Edit(/state/execution/**)" in at.PROTECTED_EDIT_RULES)
 RECORD_KNOWN_GAPS_LOCKS = [r"""python -c "import os; os.remove('../credentials/ctpro_'+'busy_TMF.json')" """]

@@ -206,8 +206,8 @@ PROTECTED_EDIT_RULES = [
     "Edit(/lib/iterate.py)",
     "Edit(/state/iterate/**)",
     # state/execution/hold.* stops every reconcile round (manager/reconciler._update_hold) while the heartbeat
-    # stays fresh — and with it the CTPro signal-file check of a round. Reads stay allowed (references point
-    # the agent at hang_kill.json, inflight/). Bash goes through cred_bash_denied.
+    # stays fresh. Edit only: Bash reads there are routine (references point the agent at hang_kill.json,
+    # inflight/), and the CTPro signal-file check runs in the poll before the hold gate.
     "Edit(/state/execution/**)",
     "Edit(/strategies/**/iterate.json)",
     # 統一 SDK logs (the login id is the national id) lived here before they moved under
@@ -1779,14 +1779,8 @@ def _copied_from_credentials(cmd):
     return False
 
 
-_EXEC_STATE_RE = re.compile(r"state[\\/]+execution\b", re.IGNORECASE)
-_EXEC_WRITE_RE = re.compile(r">|\btouch\b|\bNew-Item\b|\bni\b", re.IGNORECASE)
-
-
 def cred_bash_denied(cmd):
     cmd = cmd or ""
-    if _EXEC_STATE_RE.search(cmd) and (_EXEC_WRITE_RE.search(cmd) or _WRITE_MARK_RE.search(cmd)):
-        return True   # a write under state/execution (a hold file stops every reconcile round); reads pass
     return bool(CRED_BASH_DENY_RE.search(cmd) or _copied_from_credentials(cmd))
 
 

@@ -397,8 +397,8 @@ def _ctpro_tamper_round():
 
 def _ctpro_tamper_poll():
     """Every 5-second poll, before the hold / restart-stop / unbound gates (a hold file stops every round
-    while the heartbeat stays fresh): detect a changed CTPro signal file and HALT — nothing is written
-    here; the round's own check (_ctpro_tamper_round) is the one that may put a line back."""
+    while the heartbeat stays fresh): a changed CTPro signal file is put back when safe and HALTs;
+    during the restart stop nothing is written or moved (check_tamper(act=False))."""
     try:
         venue = _hand_wired_routed()
         if not venue or not _ctpro_routed(venue):
@@ -409,7 +409,7 @@ def _ctpro_tamper_poll():
         logging.error(f"[reconciler] CTPro signal-file poll failed ({type(e).__name__}: {e})")
         return
     if hit:
-        logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT")
+        logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
 
 
 def _ctpro_place(venue, root, requested, reduce_only):

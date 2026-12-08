@@ -1134,9 +1134,30 @@ except Exception as e:  # noqa: BLE001
     pe = e
 rc._hand_wired_routed = real_hw
 os.remove(hold)
-check(held_round and pe is None and guard.halted() and target_in_file() == 5,
-      f"Q14 a hold file keeps every round from running: the poll still sees TMF at 5 and HALTs (detect only — "
-      f"nothing written while the gate is shut) ({held_round}, {pe!r})")
+q18r = (guard.halt_info() or {}).get("reason", "")
+check(held_round and pe is None and guard.halted(),
+      f"Q14 a hold file keeps every round from running: the poll still sees TMF at 5 and HALTs ({held_round}, {pe!r})")
+check(target_in_file() == 1 and "已改回" in q18r,
+      f"Q18 the poll puts 1 back (safe toward 0, not yet halted) and says so — CTPro does not keep the 5 ({q18r})")
+guard.clear_halt("test")
+# the restart stop: the poll writes nothing and moves nothing, and says the file is still there
+os.makedirs(os.path.dirname(guard.RESTART_STOP_PATH), exist_ok=True)
+open(guard.RESTART_STOP_PATH, "w").write("{}")
+open(cr.signal_path("TMF", FOLDER), "w").write("TMF1,Blave_TMF,0,0,5,0,0,6,0")
+hit = cr.check_tamper("capital", act=False)
+check(hit == ["TMF"] and guard.halted() and target_in_file() == 5,
+      f"Q14c machine restarted (stopped): the poll HALTs and writes nothing back ({hit})")
+guard.clear_halt("test")
+open(cr.signal_path("TMF", FOLDER), "w").write(mine_q)
+with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
+    f.write("x")
+hit = cr.check_tamper("capital", act=False)
+q14d = (guard.halt_info() or {}).get("reason", "")
+os.remove(guard.RESTART_STOP_PATH)
+check(hit == ["Blave_FOO.txt"] and guard.halted() and os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt"))
+      and "還在原處" in q14d,
+      f"Q14d stopped: a file Blave never wrote stays where it is and the reason says so ({hit}, {q14d})")
+os.remove(os.path.join(FOLDER, "Blave_FOO.txt"))
 guard.clear_halt("test")
 main = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read().split("if __name__ == '__main__':")[1]
 loop = main[main.index("while True:"):]
@@ -1147,9 +1168,12 @@ open(cr.signal_path("TMF", FOLDER), "w").write(mine_q)
 with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
     f.write("x")
 hit = cr.check_tamper("capital", act=False)
-check(hit == ["Blave_FOO.txt"] and guard.halted() and os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt")),
-      f"Q15 detect-only: a file Blave never wrote HALTs but is not moved ({hit})")
-os.remove(os.path.join(FOLDER, "Blave_FOO.txt"))
+check(hit == ["Blave_FOO.txt"] and guard.halted() and not os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt"))
+      and any(n.startswith("Blave_FOO.txt.quarantine-") for n in os.listdir(FOLDER)),
+      f"Q15 the poll (not stopped): a file Blave never wrote is set aside and HALTs ({hit})")
+for n_ in os.listdir(FOLDER):
+    if n_.startswith("Blave_FOO.txt"):
+        os.remove(os.path.join(FOLDER, n_))
 guard.clear_halt("test")
 cr.check_tamper("capital")
 cr._read_bytes = busy

@@ -351,12 +351,12 @@ def _restore_ok(venue, root, recorded, found):
 STUCK_WORDS = "確認 CTPro 這個商品的部位後，按「關閉部位」把它寫成 0，Blave 就會重新對齊。"
 
 
-def _restore(venue, root, folder, row, found, write=True):
+def _restore(venue, root, folder, row, found):
     """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit.
     Not put back (removed, the other side, unreadable): the way out is writing 0 (關閉部位 / closing the
     symbol), which write_target lets through for a tampered file."""
     restored = False
-    if write and isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
+    if isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
         try:
             _write(signal_path(root, folder), row["content"])
             restored = True
@@ -478,8 +478,10 @@ def check_tamper(venue, act=True):
     it never wrote that holds a position) and every other Blave_*.txt in the folder: HALT (restored or
     set aside, never deleted). One product's error never stops the others. Returns what was hit.
     act=False (the reconciler's every poll, also while a hold or the restart stop keeps rounds from
-    running): detect and HALT only — nothing restored, moved, swept or re-recorded, and the busy limit
-    counts time, not polls."""
+    running): no temp sweep, no re-record, and the busy limit counts time, not polls. A line is still put
+    back when _restore_ok (its gates refuse it during the restart stop or after a HALT) and a stray file
+    is still set aside, except during the restart stop — the poll runs first, so a safe put-back skipped
+    here would never happen."""
     try:
         route = load_route()
     except (OSError, ValueError):
@@ -491,6 +493,7 @@ def check_tamper(venue, act=True):
         return []
     if act:
         _sweep_temps(folder)
+    move = act or not guard.restart_stopped()
     hit = []
     for root in ROOTS:
         try:
@@ -508,9 +511,9 @@ def check_tamper(venue, act=True):
                         _promote(root, folder, row, current)
                     continue
                 if _recorded(row, folder):
-                    _restore(venue, root, folder, row, current, write=act)
+                    _restore(venue, root, folder, row, current)
                 else:
-                    _quarantine(venue, folder, signal_name(root) + ".txt", move=act)
+                    _quarantine(venue, folder, signal_name(root) + ".txt", move=move)
                 hit.append(root)
         except _LockBusy as e:
             if not _busy_too_long(root, count_round=act):
@@ -527,7 +530,7 @@ def check_tamper(venue, act=True):
         names = []
     for name in names:
         if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
-            _quarantine(venue, folder, name, move=act)
+            _quarantine(venue, folder, name, move=move)
             hit.append(name)
     return hit
 
