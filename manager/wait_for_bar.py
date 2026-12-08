@@ -648,8 +648,7 @@ def _check_freshness(mod, expected):
     not a "not ready yet".
     """
     global _dead
-    from lib.accounts import platform_env
-    env = platform_env()
+    env = _platform_env()
     hdrs = {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}
 
     # Same closed-bars-only scope as the runner's tick: a forming crypto bar must not count
@@ -1392,6 +1391,17 @@ def _tw_closed_types():
         return None
 
 
+def _platform_env():
+    """The Blave data key (lib.accounts.platform_env). A half-updated workspace whose lib has no
+    lib/accounts.py yet (tests/check_version_matrix.py V6-08) reads it through the old
+    venue_wiring.read_env, which returns the whole .env."""
+    try:
+        from lib.accounts import platform_env
+    except ImportError:
+        from lib.venue_wiring import read_env as platform_env
+    return platform_env()
+
+
 def _tw_holiday(day, unknown=False):
     """True when `day` (a date) is a closed day on the holiday table — TWSE's annual schedule
     plus the ad-hoc (typhoon) closures Blave adds the evening of the day or the next morning;
@@ -1400,9 +1410,8 @@ def _tw_holiday(day, unknown=False):
     the weekday rules still hold)."""
     types = _tw_closed_types()
     try:
-        from lib.accounts import platform_env
         from lib.data import fetch_twstock_holidays
-        env = platform_env()
+        env = _platform_env()
         table = fetch_twstock_holidays({"api-key": env.get("blave_api_key", ""),
                                         "secret-key": env.get("blave_secret_key", "")}, day.year)
     except Exception:

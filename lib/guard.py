@@ -413,7 +413,10 @@ def check_account(venue, env, intent, fields=None):
 
 
 def _check_key_account(venue, env, intent, fields):
-    from lib import accounts
+    try:
+        from lib import accounts
+    except ImportError:  # half-updated workspace: lib/accounts.py not landed yet, one account here
+        return
     process = accounts.current()
     multi = accounts.multi_account()
     if process is None and not multi:

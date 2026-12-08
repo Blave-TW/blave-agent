@@ -797,7 +797,6 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     lib/order_okx.py, lib/order_bingx.py's _floor_to_step) — that
     "never risk more than intended" convention is untouched by this fix."""
     import math
-    from lib.accounts import read as read_env_file
     from lib.order_capital import place_futures_market_order
 
     spec = _CAPITAL_FUTURES_SPEC.get(str(symbol).upper())
@@ -861,7 +860,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
         logging.warning(f"[reconciler/capital] {root}: account read for the park baseline failed ({e})")
         base = None
-    env = read_env_file(dotenv=True)
+    env = _dotenv_env()
     # the Read-Your-Writes mark is written by the order lib, around the send
     try:
         result = place_futures_market_order(env, spec['capital_symbol'], action, lots, intent)
@@ -3187,6 +3186,17 @@ def _president_login_stopped():
 _cap_stop_noted_round = None
 
 
+def _dotenv_env():
+    """python-dotenv's .env through lib.accounts.read; a half-updated workspace whose lib has no
+    lib/accounts.py yet reads it through the old venue_wiring.read_env."""
+    try:
+        from lib.accounts import read
+    except ImportError:
+        from lib.venue_wiring import read_env
+        return read_env()
+    return read(dotenv=True)
+
+
 def _capital_login_stopped():
     """True while 群益 answered 300/307 to this machine's credentials. One audit line per round.
     Not a failed read: counting it would HALT the whole machine three rounds later."""
@@ -3489,7 +3499,10 @@ ACCOUNT_MISSING_PATH = 'state/accounts_runtime_missing'
 
 def _account_missing():
     """True = this reconciler must not start: several accounts here and BLAVE_ACCOUNT not set."""
-    from lib import accounts
+    try:
+        from lib import accounts
+    except ImportError:  # half-updated workspace: an old lib has one account per machine
+        return False
     if accounts.current() or not accounts.multi_account():
         try:
             os.remove(ACCOUNT_MISSING_PATH)

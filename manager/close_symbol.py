@@ -49,7 +49,10 @@ for _p in (ROOT, HERE):
 
 from lib.data import normalize_symbol  # noqa: E402
 from lib import venue_traits  # noqa: E402
-from lib import accounts  # noqa: E402
+try:
+    from lib import accounts  # noqa: E402
+except ImportError:  # half-updated workspace: lib/accounts.py not landed yet, no allocations either
+    accounts = None
 from lib.venue_wiring import read_env  # noqa: E402
 try:
     from lib.winreplace import load_json  # noqa: E402
@@ -217,7 +220,7 @@ def portfolio_members(cfg):
     if isinstance(ex, dict):
         allocations = cfg.get("allocations")
         for k, v in ex.items():
-            if allocations:
+            if allocations and accounts is not None:
                 out[k] = frozenset(accounts.venues(k, cfg.get("amounts") or {}, ex, allocations))
             else:
                 out[k] = v if isinstance(v, str) else None
