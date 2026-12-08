@@ -398,12 +398,19 @@ def _ctpro_tamper_round():
 def _ctpro_tamper_poll():
     """Every 5-second poll, before the hold / restart-stop / unbound gates (a hold file stops every round
     while the heartbeat stays fresh): a changed CTPro signal file is put back when safe and HALTs;
-    during the restart stop nothing is written or moved (check_tamper(act=False))."""
+    during the restart stop nothing is put back or moved (check_tamper's gates). The venue is the route
+    file's own, not portfolio_config's (the agent can edit that one); no route file, nothing to do."""
     try:
-        venue = _hand_wired_routed()
-        if not venue or not _ctpro_routed(venue):
-            return
         from lib import ctpro_route
+    except ImportError:  # half-updated workspace: no CTPro path
+        return
+    try:
+        if not os.path.exists(ctpro_route.ROUTE_PATH):
+            return
+        route = ctpro_route.load_route()
+        venue = route.get("venue") if route else None
+        if not isinstance(venue, str):
+            return
         hit = ctpro_route.check_tamper(venue, act=False)
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro signal-file poll failed ({type(e).__name__}: {e})")

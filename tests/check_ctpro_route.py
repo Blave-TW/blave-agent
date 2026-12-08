@@ -827,10 +827,10 @@ try:
     qe = None
 except Exception as e:  # noqa: BLE001
     hit, qe = None, e
-check(qe is None and hit == ["TXF", "TMF"] and guard.halted() and target_in_file() == 5
+check(qe is None and hit == ["TXF", "TMF"] and guard.halted() and target_in_file() == 1
       and any(n.startswith("Blave_TXF.txt.quarantine-") for n in os.listdir(FOLDER)),
       f"Q1 a BOM file (non-ASCII) is a tamper, never an error that stops the check: set aside, HALT, and the next "
-      f"product is still checked (TMF found too; not put back, since the HALT just set refuses every write) ({hit}, {qe})")
+      f"product is still checked (TMF found too and put back: the one HALT comes after every put-back, R14) ({hit}, {qe})")
 guard.clear_halt("test")
 clear_sig()
 cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
@@ -1214,6 +1214,81 @@ guard.clear_halt("test")
 for n in os.listdir(cr.LOCK_DIR):
     if n.startswith("ctpro_busy_"):
         os.remove(os.path.join(cr.LOCK_DIR, n))
+
+# ── Q18–Q21: eighth re-audit R14, P3-f, P3-h ─────────────────────────────────────
+print("== Q re-audit 8")
+clear_sig()
+route("capital")
+cr.write_target("capital", "MXF", 2, base=0, source="reconciler")
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+mine_m, mine_t = sig("MXF")[0], sig("TMF")[0]
+
+
+def bumped(content, lots):
+    f = content.split(",")
+    f[4] = str(lots)
+    return ",".join(f)
+
+
+open(cr.signal_path("MXF", FOLDER), "w").write(bumped(mine_m, 4))
+open(cr.signal_path("TMF", FOLDER), "w").write(bumped(mine_t, 5))
+hit = cr.check_tamper("capital", act=False)
+q19 = (guard.halt_info() or {}).get("reason", "")
+check(hit == ["MXF", "TMF"] and target_in_file("MXF") == 2 and target_in_file("TMF") == 1 and guard.halted()
+      and "已改回" in q19 and "Blave_MXF" in q19 and "Blave_TMF" in q19,
+      f"Q19 MXF 2→4 and TMF 1→5 in one check: both put back, one HALT naming both ({hit}, {q19})")
+guard.clear_halt("test")
+open(cr.signal_path("MXF", FOLDER), "w").write(bumped(mine_m, 4))
+open(cr.signal_path("TMF", FOLDER), "w").write(bumped(mine_t, -3))
+hit = cr.check_tamper("capital", act=False)
+q19b = (guard.halt_info() or {}).get("reason", "")
+check(target_in_file("MXF") == 2 and target_in_file("TMF") == -3 and "已改回" not in q19b
+      and "Blave_TMF" in q19b and "Blave_MXF" not in q19b and cr.STUCK_WORDS in q19b,
+      f"Q19b one put back, one not (the other side): the reason is the not-put-back one, naming TMF ({q19b})")
+guard.clear_halt("test")
+open(cr.signal_path("TMF", FOLDER), "w").write(mine_t)
+# P3-f: a stray file left during the restart stop, moved after 啟動下單 — the reason follows
+os.makedirs(os.path.dirname(guard.RESTART_STOP_PATH), exist_ok=True)
+open(guard.RESTART_STOP_PATH, "w").write("{}")
+with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
+    f.write("x")
+cr.check_tamper("capital", act=False)
+before = (guard.halt_info() or {}).get("reason", "")
+os.remove(guard.RESTART_STOP_PATH)
+cr.check_tamper("capital", act=False)
+after = guard.halt_info() or {}
+check("還在原處" in before and guard.halted() and not os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt"))
+      and "已移到旁邊" in after.get("reason", "") and "還在原處" not in after.get("reason", "")
+      and "ctpro_left" not in after and after.get("source") == "reconciler",
+      f"Q20 啟動下單 after the restart stop: the stray file is moved and the reason no longer says it is still there "
+      f"({after.get('reason')})")
+guard.clear_halt("test")
+guard.trip_halt("user pause", "user")
+with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
+    f.write("x")
+cr.check_tamper("capital", act=False)
+check((guard.halt_info() or {}).get("reason") == "user pause",
+      "Q20b a HALT someone else set keeps its reason when a stray file is moved")
+guard.clear_halt("test")
+for n_ in os.listdir(FOLDER):
+    if n_.startswith("Blave_FOO.txt"):
+        os.remove(os.path.join(FOLDER, n_))
+# P3-h / P3-d: the poll's venue is the route file's; no route file, portfolio_config is not read
+real_hw = rc._hand_wired_routed
+hw_calls = []
+rc._hand_wired_routed = lambda: hw_calls.append(1) or "sinopac"
+open(cr.signal_path("TMF", FOLDER), "w").write(bumped(mine_t, 5))
+rc._ctpro_tamper_poll()
+q21 = guard.halted() and target_in_file("TMF") == 1
+guard.clear_halt("test")
+unroute()
+rc._ctpro_tamper_poll()
+rc._hand_wired_routed = real_hw
+route("capital")
+check(q21 and not hw_calls and not guard.halted(),
+      f"Q21 the poll checks the route file's venue (portfolio_config pointing elsewhere does not stop it) and "
+      f"does not look the venue up at all without a route file ({q21}, {len(hw_calls)})")
+guard.clear_halt("test")
 
 # ── C: the user's closes (flatten, close_symbol, unbind) and 統一's test order ──
 print("== C closes")

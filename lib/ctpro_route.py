@@ -352,9 +352,9 @@ STUCK_WORDS = "確認 CTPro 這個商品的部位後，按「關閉部位」把�
 
 
 def _restore(venue, root, folder, row, found):
-    """The file is not what Blave wrote: put Blave's line back when _restore_ok, HALT either way, audit.
-    Not put back (removed, the other side, unreadable): the way out is writing 0 (關閉部位 / closing the
-    symbol), which write_target lets through for a tampered file."""
+    """The file is not what Blave wrote: put Blave's line back when _restore_ok, audit; returns the item
+    _trip_tamper HALTs on. Not put back (removed, the other side, unreadable): the way out is writing 0
+    (關閉部位 / closing the symbol), which write_target lets through for a tampered file."""
     restored = False
     if isinstance(row.get("content"), str) and _restore_ok(venue, root, row["content"], found):
         try:
@@ -364,16 +364,9 @@ def _restore(venue, root, folder, row, found):
             pass
     guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
                 found=None if found is None else str(found)[:60])
-    if found == UNREADABLE:
-        # a folder (or anything else) in the file's place: writing 0 cannot land until it is gone
-        reason = (f"CTPro 訊號檔 {signal_name(root)}.txt 的位置被一個資料夾或別的東西佔住並暫停。請先在 CTPro "
-                  f"關掉交易開關，到 CTPro 訊號資料夾刪掉 {signal_name(root)}.txt 這個資料夾，再按「關閉部位」。")
-    else:
-        reason = (f"CTPro 訊號檔 {signal_name(root)} 被 Blave 以外的程式改過"
-                  f"{'，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。' if restored else '並暫停。請先在 CTPro 關掉交易開關，' + STUCK_WORDS}")
-    if not guard.halted():
-        guard.trip_halt(reason, "reconciler", ctpro_tamper=root)
-    return restored
+    # UNREADABLE: a folder (or anything else) in the file's place — writing 0 cannot land until it is gone
+    kind = "occupied" if found == UNREADABLE else "restored" if restored else "stuck"
+    return {"kind": kind, "name": signal_name(root), "tag": root}
 
 
 def _norm_folder(folder):
@@ -404,7 +397,8 @@ def _tampered(row, current, folder):
 
 
 def _quarantine(venue, folder, name, move=True):
-    """A Blave_*.txt nobody here wrote: moved aside (kept, never deleted; move=False: left) and HALT."""
+    """A Blave_*.txt nobody here wrote: moved aside (kept, never deleted; move=False: left); returns the
+    item _trip_tamper HALTs on."""
     src = os.path.join(folder, name)
     dst = f"{src}.quarantine-{int(time.time())}"
     moved = False
@@ -415,11 +409,54 @@ def _quarantine(venue, folder, name, move=True):
         except OSError:
             moved = False
     guard.audit("ctpro_tamper", venue=venue, file=name, quarantined=moved)
+    return {"kind": "quarantine", "name": name, "tag": name, "state": "moved" if moved else "stuck" if move else "left"}
+
+
+# one HALT per check: the sentence of the first kind present, naming every item of that kind
+_KIND_ORDER = ("occupied", "stuck", "unchecked", "quarantine", "restored")
+_QUARANTINE_WORDS = {"stuck": "移不走", "left": "還在原處", "moved": "已移到旁邊"}
+
+
+def _tamper_reason(items):
+    kind = next(k for k in _KIND_ORDER if any(i["kind"] == k for i in items))
+    pick = [i for i in items if i["kind"] == kind]
+    if kind == "quarantine":
+        state = next(st for st in _QUARANTINE_WORDS if any(i["state"] == st for i in pick))
+        pick = [i for i in pick if i["state"] == state]
+    names = "、".join(i["name"] for i in pick)
+    if kind == "occupied":
+        txt = "、".join(f"{i['name']}.txt" for i in pick)
+        reason = (f"CTPro 訊號檔 {txt} 的位置被一個資料夾或別的東西佔住並暫停。請先在 CTPro "
+                  f"關掉交易開關，到 CTPro 訊號資料夾刪掉 {txt} 這個資料夾，再按「關閉部位」。")
+    elif kind == "stuck":
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+    elif kind == "unchecked":
+        reason = f"CTPro 訊號檔 {names} 檢查不了並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+    elif kind == "quarantine":
+        reason = (f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{names}），{_QUARANTINE_WORDS[pick[0]['state']]}"
+                  f"並暫停。請先在 CTPro 關掉交易開關再檢查。")
+    else:
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。"
+    return reason, pick
+
+
+def _trip_tamper(items):
+    """HALT once for everything one check found, after every put-back it could do (a HALT tripped
+    earlier would refuse the later ones). Already halted: kept as is, except a reason this module wrote
+    saying a stray file is still there, which is reworded once that file has been moved aside."""
+    if not items:
+        return
     if not guard.halted():
-        guard.trip_halt(f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{name}），"
-                        f"{'已移到旁邊' if moved else '移不走' if move else '還在原處'}並暫停。請先在 CTPro 關掉交易開關再檢查。",
-                        "reconciler", ctpro_tamper=name)
-    return moved
+        reason, pick = _tamper_reason(items)
+        extra = {"ctpro_tamper": pick[0]["tag"]}
+        if pick[0].get("state") == "left":
+            extra["ctpro_left"] = [i["name"] for i in pick]
+        guard.trip_halt(reason, "reconciler", **extra)
+        return
+    left = (guard.halt_info() or {}).get("ctpro_left")
+    moved = [i for i in items if i.get("state") == "moved"]
+    if isinstance(left, list) and left and set(left) <= {i["name"] for i in moved}:
+        guard.reword_halt(_tamper_reason([i for i in moved if i["name"] in left])[0], ctpro_left=None)
 
 
 class _ReadBusy(OSError):
@@ -465,12 +502,10 @@ def _promote(root, folder, row, current):
         _patch(root, pending=None)
 
 
-def _halt_unchecked(venue, root, err):
+def _unchecked(venue, root, err):
     logging.error(f"ctpro: {signal_name(root)} check failed ({type(err).__name__}) — HALT")
     guard.audit("ctpro_tamper", venue=venue, symbol=root, error=type(err).__name__)
-    if not guard.halted():
-        guard.trip_halt(f"CTPro 訊號檔 {signal_name(root)} 檢查不了並暫停。請先在 CTPro 關掉交易開關，"
-                        + STUCK_WORDS, "reconciler", ctpro_tamper=root)
+    return {"kind": "unchecked", "name": signal_name(root), "tag": root}
 
 
 def check_tamper(venue, act=True):
@@ -494,7 +529,7 @@ def check_tamper(venue, act=True):
     if act:
         _sweep_temps(folder)
     move = act or not guard.restart_stopped()
-    hit = []
+    hit, items = [], []
     for root in ROOTS:
         try:
             with _root_lock(root):
@@ -511,17 +546,17 @@ def check_tamper(venue, act=True):
                         _promote(root, folder, row, current)
                     continue
                 if _recorded(row, folder):
-                    _restore(venue, root, folder, row, current)
+                    items.append(_restore(venue, root, folder, row, current))
                 else:
-                    _quarantine(venue, folder, signal_name(root) + ".txt", move=move)
+                    items.append(_quarantine(venue, folder, signal_name(root) + ".txt", move=move))
                 hit.append(root)
         except _LockBusy as e:
             if not _busy_too_long(root, count_round=act):
                 continue   # another Blave writer has it for a moment: next round checks
-            _halt_unchecked(venue, root, e)
+            items.append(_unchecked(venue, root, e))
             hit.append(root)
         except Exception as e:  # noqa: BLE001 — a check that cannot finish is treated as the tamper it may be
-            _halt_unchecked(venue, root, e)
+            items.append(_unchecked(venue, root, e))
             hit.append(root)
     known = {signal_name(r).lower() + ".txt" for r in ROOTS}
     try:
@@ -530,8 +565,9 @@ def check_tamper(venue, act=True):
         names = []
     for name in names:
         if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
-            _quarantine(venue, folder, name, move=move)
+            items.append(_quarantine(venue, folder, name, move=move))
             hit.append(name)
+    _trip_tamper(items)
     return hit
 
 
@@ -703,10 +739,8 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     current = _current(root, folder)
     tampered = _tampered(row, current, folder)
     if tampered:
-        if _recorded(row, folder):
-            _restore(venue, root, folder, row, current)
-        else:
-            _quarantine(venue, folder, signal_name(root) + ".txt")
+        _trip_tamper([_restore(venue, root, folder, row, current) if _recorded(row, folder)
+                      else _quarantine(venue, folder, signal_name(root) + ".txt")])
         if not (target == 0 and source in USER_CLOSES):
             raise guard.Halted(f"CTPro's {root} signal file was changed outside Blave — trading paused; "
                                f"{target} not written")
