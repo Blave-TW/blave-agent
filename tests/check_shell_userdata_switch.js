@@ -29,7 +29,7 @@ ok("出貨狀態:主行程 USER_DATA_ON 是開的(只有這一個常數決定)",
     && /extraEnv: \{ \.\.\.testHangEnv\(process\.env, app\.isPackaged\), \.\.\.USER_DATA_ENV \},/.test(main)
     && /Object\.assign\(env, opts\.extraEnv\);/.test(fs.readFileSync(path.join(S, "userdata.js"), "utf8"))); }
 ok("畫面起手是關的,只認主行程 feature-flags 回的 userData === true", /^const UD = \{ on: false,/m.test(src) && /UD\.on = !!\(f && f\.userData === true\);/.test(src) && /\.catch\(\(\) => \{ UD\.on = false; srcCat\(false\); \}\)/.test(src));
-ok("feature-flags 多帶 userData(拒收時也是 false)", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\), userData: USER_DATA_ON \}\), \{ cloudHandoff: false, userData: false \}\);/.test(main));
+ok("feature-flags 多帶 userData(拒收時也是 false;0.2.0 另帶團隊開關 team)", /handle\("feature-flags", \(\) => \(\{ cloudHandoff: cloudHandoffOn\(\), userData: USER_DATA_ON, team: TEAM_ON \}\), \{ cloudHandoff: false, userData: false, team: false \}\);/.test(main));
 
 // ── ud-* IPC ──
 const chans = main.match(/udHandle\("ud-[a-z-]+"/g) || [], plain = main.match(/[^d]handle\("ud-/g) || [];
@@ -57,7 +57,8 @@ const mkHandle = (on) => {
     const sent = [];
     const ipc = {}; const ipcMain = { on: (ch, f) => { ipc[ch] = f; } };
     const lines = main.match(/  ipcMain\.on\("track-feature"[^\n]+\n[^\n]*\n  ipcMain\.on\("track-event"[^\n]+/)[0];
-    new Function("ipcMain", "fromOurPage", "USER_DATA_ON", "udTmName", "tm", "require", lines)(ipcMain, () => true, on, udTmName, () => ({ track: (e, p) => sent.push(e + ":" + (p && p.name || "")) }), () => ({ FROM_RENDERER: ["ud_stale_shown", "lib_pick"] }));
+    // TEAM_ON／teamTmName:0.2.0 同一行多一道團隊開關(這裡只驗資料頁那一道,團隊那道在 tests/check_shell_team.js);給開著,不擋這裡的事件
+    new Function("ipcMain", "fromOurPage", "USER_DATA_ON", "udTmName", "TEAM_ON", "teamTmName", "tm", "require", lines)(ipcMain, () => true, on, udTmName, true, () => false, () => ({ track: (e, p) => sent.push(e + ":" + (p && p.name || "")) }), () => ({ FROM_RENDERER: ["ud_stale_shown", "lib_pick"] }));
     if (name) ipc["track-feature"]({}, name); else ipc["track-event"]({}, ev, {});
     return sent;
   };
@@ -87,8 +88,9 @@ const mkUi = (on) => {
   ok("關:自動下單頁那一句同一道擋", /async function udPaintTrade\(force\) \{\n  const n = \$\("tr-ud"\); if \(!n\) return;\n  if \(!udOn\(\) \|\| /.test(src));
   ok("選單「資料」列只在開著時出", /if \(typeof udMenuRow === "function" && udOn\(\)\) \{/.test(app));
   { const keys = ["priv.c.feat.15", "priv.c.feat.16", "priv.c.feat.17"];
-    const line = app.match(/keys\.filter\((\(k\) => k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\))\)\.forEach/);
-    const f = (on) => keys.filter(new Function("udOn", "return " + line[1] + ";")(() => on));
+    // 0.2.0 同一個 filter 多一道團隊開關(第 19 條;tests/check_shell_team.js、check_shell_settings.js 驗),這裡只看資料頁那一道
+    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\))\)\.forEach/);
+    const f = (on) => keys.filter(new Function("udOn", "teamOn", "return " + line[1] + ";")(() => on, () => false));
     ok("隱私清單:關著不列第 16 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.15,priv.c.feat.17" && f(true).length === 3); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);

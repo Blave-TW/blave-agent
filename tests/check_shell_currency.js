@@ -30,7 +30,8 @@ const B_LIB = ["lib.bb.planOk", "lib.bb.planB", "lib.bb.planD", "lib.bb.pay"];  
 const P_LIB = ["lib.price", "lib.buy.price", "lib.bb.loginBuy"];                  // 列表、詳情、登入前的售價(libPriceText)
 const W_LIB = ["lib.pb.doneWallet"];                                              // 從錢包付完那句(外語面 libAmount)
 const ROW_LIB = ["lib.bb.planToday"];                                             // 合計列的左標(方案 + 策略兩個整數),金額在右邊那格寫 TWD
-const B = ["p3.a.okBindPay", "p3.a.okPay", "p3.s.tot", "p3.h.okPay", "p3.h.okDiff", "p3.h.okBind", "p3.w.reopenOk"];
+// team.j.pay:團隊主機同意框的〔付 N TWD〕,金額照 api 原樣(pricing TL;DR #6 團隊頁代付金額例外),同樣只寫 TWD、不換算
+const B = ["p3.a.okBindPay", "p3.a.okPay", "p3.s.tot", "p3.h.okPay", "p3.h.okDiff", "p3.h.okBind", "p3.w.reopenOk", "team.j.pay"];
 const P = ["pv.d.noTrial.m", "pv.d.plan.m", "p3.a.unit", "p3.a.unitNoNum", "p3.a.unitY"];
 const M = ["tr.cfPaperCashOver", "tr.cfPaperCashLeft", "tr.lotsNotionalTip", "tr.txfConfirmRef", "tr.amountAria", "tr.cf.capChanges", "tr.cf.capChangesOne",
   "mg.fxCached", "tr.fxOld", "tr.pick.twdVenue", "lib.currency"];
