@@ -564,7 +564,11 @@ def _venues(env):
     # sweep of the venue that is). The cwd is the workspace (set at import).
     # getattr: a half-updated workspace's venue_traits has no dormant()
     dormant = getattr(venue_traits, "dormant", None)
-    return sorted(set(out) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
+    vids = sorted(set(out) - (dormant(os.getcwd()) if dormant else venue_traits.unverified()))
+    # a flatten for one exchange account: its venue is named by the account id, the key its book has
+    # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
+    account = os.environ.get("BLAVE_ACCOUNT")
+    return [account if account and venue_traits.venue_of(account) == v else v for v in vids]
 
 
 def _flatten_spot(vid, order, env, book=None, parked_held=None):
@@ -661,7 +665,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
         if usd is None:
             usd = amt * (result.get("avg_price") or 0)
         leg = {"signed_diff": -round(result.get("quote_qty") or usd, 2),
-               "reduce_only": True, "exchange": vid}
+               "reduce_only": True, "exchange": venue_traits.venue_of(vid)}
         if result.get("avg_price") is not None:
             leg["fill_price"] = result["avg_price"]
         if result.get("executed_qty") is not None:
@@ -671,7 +675,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             "action": "SELL",
             "symbol": f"{sym}@spot",
             "signed_diff": leg["signed_diff"],
-            "exchange": vid,
+            "exchange": venue_traits.venue_of(vid),
             "asset_spec": None,
             "contributors": [],
             "legs": [leg],
@@ -827,10 +831,10 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
         sign = -1.0 if side == "long" else 1.0
         _append_reconciler_log({
             "action": "SELL" if side == "long" else "BUY", "symbol": key,
-            "signed_diff": round(sign * got * price, 2), "exchange": vid, "asset_spec": None,
+            "signed_diff": round(sign * got * price, 2), "exchange": venue_traits.venue_of(vid), "asset_spec": None,
             "contributors": [],
             "legs": [{"signed_diff": round(sign * got * price, 2), "reduce_only": False,
-                      "exchange": vid, "fill_price": price, "executed_qty": got,
+                      "exchange": venue_traits.venue_of(vid), "fill_price": price, "executed_qty": got,
                       "signed_qty": sign * got, "netted_exit": True}]})
         # the rest of the book row (not netted) is closed by the normal pass; only a
         # row that was wholly netted is done here
@@ -1386,7 +1390,7 @@ def _flatten():
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
     for vid in _venues(env):
-        if SCOPE is not None and vid not in SCOPE:
+        if SCOPE is not None and vid not in SCOPE and venue_traits.venue_of(vid) not in SCOPE:
             continue
         _RUN["venues"].append(vid)
         closed_symbols = closed_by.setdefault(vid, set())
@@ -1691,7 +1695,7 @@ def _flatten():
             notional = done_qty if lots_row or tw_lots else (round(done_qty * (fill_px or price), 2)
                                                              if (fill_px or price) else None)
             leg = {"signed_diff": (-notional if side == "long" else notional) if notional else None,
-                   "reduce_only": True, "exchange": vid}
+                   "reduce_only": True, "exchange": venue_traits.venue_of(vid)}
             if tw_lots:
                 leg["sent_qty"] = int(round(size))  # whole lots sent, as the reconciler's TW legs: 交易歷史 counts lots from it
             if isinstance(result, dict):
@@ -1708,7 +1712,7 @@ def _flatten():
                 "action": "SELL" if side == "long" else "BUY",
                 "symbol": key,
                 "signed_diff": leg["signed_diff"],
-                "exchange": vid,
+                "exchange": venue_traits.venue_of(vid),
                 "asset_spec": None,
                 "contributors": [],
                 "legs": [leg],
@@ -1799,7 +1803,8 @@ def _flatten():
         # every venue this run was asked to close must have been read here: one this flatten does
         # not know (no keys / unverified / no libs) closed nothing, and an unbind on it would drop
         # the keys over open positions
-        for vid in sorted(SCOPE - set(_RUN.get("read") or {})):
+        read = set(_RUN.get("read") or {})
+        for vid in sorted(SCOPE - read - {venue_traits.venue_of(r) for r in read}):
             logging.error(f"[{vid}] close-all: in --venues but its positions were never read — not flat")
             _record_order_error("*", vid, f"close-all: {vid} positions not read here (not bound, unverified "
                                           "or no account/order lib) — not closed")

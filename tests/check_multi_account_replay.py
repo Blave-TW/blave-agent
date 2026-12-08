@@ -1,0 +1,344 @@
+"""Multi-account replays through lib.portfolio.reconcile() (spec multi-account-per-host v3 §5.10, venue-onboarding §6)
+— one process per account, as the reconcilers run. No network, no real order.
+
+Workspace: `binance` (legacy), `binance__a2`, `okx__a3`. Each account's process (BLAVE_ACCOUNT, set before any lib
+import) reads positions through the real wiring (lib.venue_wiring.auto_get_positions, its .env view) from stand-in
+account libs, and fills through a fake place_order. The fake exchange keeps positions by the API KEY that reads or
+fills (fake_exchange.json) — a process that reached another account's key would move that account's positions.
+  ①  a manual BTCUSDT long on A2 is never closed; the strategy going flat closes only A2's own share there, and
+     the legacy account's book and positions are untouched by A2
+  ②  the user closes Blave's position on A2 by hand: A2's book is written off on the second read, no reverse
+     position opens, the legacy book is the same
+  ③  all three flip in the same round: each closes reduce-only first then opens, no order error
+  ④  (a) A2's key now opens another uid: only A2's book is reset; (b, c) SAME_ACCOUNT / ACCOUNT_ID_UNREADABLE
+     refuse before anything is written (.env byte for byte)
+  ⑤  not applicable (no TW broker beside other accounts, §1): the single-account TW replays are
+     tests/check_capital_*.py, unchanged
+  ⑧  manager/flatten.py --account binance__a2 (its flatten() in A2's process): A2 flat, A2 paused, the other two
+     accounts' positions and books unchanged, state/HALT never written
+  ⑪  the multi-account config handed to the lib from before accounts (A0 base, `git archive`): its target is
+     the legacy account's share only
+
+Run: cd blave-agent && .venv/bin/python tests/check_multi_account_replay.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PY = sys.executable
+BASE = tempfile.mkdtemp(prefix="multi-acct-replay-")
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+ENV = ("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+       "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\nblave_api_key=bk\n")
+KEY_OF = {"binance": "LEGACYKEY", "binance__a2": "A2KEY", "okx__a3": "A3KEY"}
+ACCTS = list(KEY_OF)
+
+# one account's process: argv = account, mode, json args
+CHILD = r'''
+import json, os, sys, types
+acct, mode, args = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+os.environ["BLAVE_ACCOUNT"] = acct
+sys.path.insert(0, os.getcwd())
+import socket
+socket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(OSError("no network"))
+PRICE = {"BTCUSDT": 100.0, "ETHUSDT": 50.0}
+EX = "fake_exchange.json"
+UIDS = json.loads(open("uids.json").read()) if os.path.exists("uids.json") else {}
+
+
+def load():
+    return json.load(open(EX)) if os.path.exists(EX) else {}
+
+
+def save(d):
+    json.dump(d, open(EX, "w"))
+
+
+def rows(env, venue):
+    book = load().get(env.get(f"{venue.upper()}_API_KEY"), {})
+    return [{"symbol": s, "side": "long" if q > 0 else "short", "size": abs(q), "mark_price": PRICE[s]}
+            for s, q in book.items() if abs(q) > 1e-12]
+
+
+def fill(env, venue, sym, signed_qty):
+    d = load()
+    k = env.get(f"{venue.upper()}_API_KEY")
+    d.setdefault(k, {})[sym] = round(d.get(k, {}).get(sym, 0.0) + signed_qty, 12)
+    save(d)
+    with open("calls.jsonl", "a") as f:
+        f.write(json.dumps({"acct": acct, "key": k, "sym": sym, "qty": signed_qty}) + "\n")
+
+
+for venue in ("binance", "okx"):
+    a = types.ModuleType(f"lib.account_{venue}")
+    a.get_positions = (lambda v: lambda env, **k: rows(env, v))(venue)
+    a.get_account_id = (lambda v: lambda env: UIDS.get(env.get(f"{v.upper()}_API_KEY")))(venue)
+    a.get_equity = lambda env: {"equity": 1e6}
+    o = types.ModuleType(f"lib.order_{venue}")
+    o.format_qty = lambda env, sym, qty: f"{float(qty):.8f}"
+    o.close_position_partial = (lambda v: lambda env, sym, side, size, client_order_id=None, **k: (
+        fill(env, v, sym, -float(size) if side == "long" else float(size))
+        or {"status": "filled", "executed_qty": float(size), "avg_price": PRICE[sym]}))(venue)
+    o.last_order_at = lambda: 0.0
+    o.get_mark_price = lambda env, sym: PRICE[sym]
+    o.get_contract_rules = lambda env, sym: {"active": True, "step": "0.001", "min_qty": 0.001, "min_notional": 0}
+
+    def market(env, sym, direction, qty, client_order_id=None, reduce_only=False, _v=venue, **k):
+        q = float(qty)
+        if reduce_only:   # never past zero; nothing on that side → the venue refuses it
+            held = load().get(env.get(f"{_v.upper()}_API_KEY"), {}).get(sym, 0.0)
+            if (held > 0) != (direction == "long") or held == 0:
+                raise RuntimeError("ReduceOnly Order is rejected")
+            q = min(q, abs(held))
+        fill(env, _v, sym, (-q if direction == "long" else q) if reduce_only else (q if direction == "long" else -q))
+        return {"status": "filled", "executed_qty": q, "avg_price": PRICE[sym]}
+    o.place_market_order = market
+    sys.modules[f"lib.account_{venue}"], sys.modules[f"lib.order_{venue}"] = a, o
+
+from lib import guard, portfolio, venue_wiring  # noqa: E402
+CALLS = []
+
+
+def get_positions():
+    return venue_wiring.auto_get_positions()
+
+
+def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False, exchange=None, contributors=None):
+    if args.get("wiring"):   # the real wiring's market path (self_ledger reduce sizing, short reads)
+        CALLS.append([symbol, round(signed_diff, 2), reduce_only, exchange])
+        return venue_wiring.auto_place_order(symbol, signed_diff, asset_spec, reduce_only=reduce_only,
+                                             exchange=exchange, contributors=contributors)
+    env = venue_wiring.read_env()
+    venue = venue_wiring.detect_venue(env)
+    qty = abs(signed_diff) / PRICE[symbol]
+    CALLS.append([symbol, round(signed_diff, 2), reduce_only, exchange])
+    if reduce_only:   # the venue's reduce-only: never past zero, refused with nothing to reduce
+        held = load().get(env.get(f"{venue.upper()}_API_KEY"), {}).get(symbol, 0.0)
+        if held * signed_diff >= 0:
+            raise RuntimeError("ReduceOnly Order is rejected")
+        qty = min(qty, abs(held))
+    fill(env, venue, symbol, qty if signed_diff > 0 else -qty)
+    return {"avg_price": PRICE[symbol], "executed_qty": qty, "exchange": venue}
+
+
+out = {}
+if mode == "seed":
+    portfolio.seed_ledger(get_positions)
+elif mode == "round":
+    portfolio._ACCOUNT_SHORT_MIN_S = args.get("short_gap", portfolio._ACCOUNT_SHORT_MIN_S)
+    for _ in range(args.get("rounds", 4)):
+        n = len(CALLS)
+        portfolio.reconcile(get_positions, place_order, threshold=1)
+        if len(CALLS) == n and not args.get("all_rounds"):
+            break
+elif mode == "check":
+    env = venue_wiring.read_env()
+    out["verdict"] = portfolio.book_account_check(env, portfolio.book_venue())[0]
+elif mode == "flatten":
+    sys.path.insert(0, os.path.join(os.getcwd(), "manager"))
+    import flatten
+    os.chdir(args["ws"])
+    flatten._wait_for_inflight = lambda *a, **k: []
+    out["result"] = flatten.flatten()
+out["calls"] = CALLS
+out["book"] = {k: round(v["qty"], 8) for k, v in (portfolio.ledger_book() or {}).items()}
+out["errors"] = [r for r in (json.load(open("manager/order_errors.json")) if os.path.exists("manager/order_errors.json") else [])]
+print("RESULT " + json.dumps(out))
+'''
+
+
+def make_ws(name, lib_root=ROOT):
+    ws = os.path.join(BASE, name)
+    for d in ("manager", "state", "strategies"):
+        os.makedirs(os.path.join(ws, d))
+    for d in ("lib",):
+        os.symlink(os.path.join(lib_root, d), os.path.join(ws, d))
+    shutil.copy(os.path.join(lib_root, "manager", "flatten.py"), os.path.join(ws, "manager", "flatten.py"))
+    with open(os.path.join(ws, ".env"), "w") as f:
+        f.write(ENV)
+    with open(os.path.join(ws, "child.py"), "w") as f:
+        f.write(CHILD)
+    return ws
+
+
+def write(ws, rel, doc):
+    p = os.path.join(ws, rel)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(doc if isinstance(doc, str) else json.dumps(doc))
+
+
+def read(ws, rel):
+    with open(os.path.join(ws, rel)) as f:
+        return json.load(f)
+
+
+def run(ws, acct, mode, **args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0"})
+    r = subprocess.run([PY, "child.py", acct, mode, json.dumps({**args, "ws": ws})], cwd=ws, env=env,
+                       capture_output=True, text=True, timeout=300)
+    line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
+    if line is None:
+        raise SystemExit(f"child {acct} {mode} failed:\n{r.stdout[-1500:]}\n{r.stderr[-3000:]}")
+    return json.loads(line[7:])
+
+
+def position(ws, acct, sym):
+    return round(read(ws, "fake_exchange.json").get(KEY_OF[acct], {}).get(sym, 0.0), 8) \
+        if os.path.exists(os.path.join(ws, "fake_exchange.json")) else 0.0
+
+
+def signal(ws, name, sym, pos):
+    write(ws, f"strategies/{name}/state.json", {"symbol": sym, "position": pos})
+    write(ws, f"strategies/{name}/strategy.py", f"# Type: A\nSYMBOL = '{sym}'\n")
+
+
+def amounts(ws, allocations):
+    legacy = {n: row.get("binance", 0) for n, row in allocations.items()}
+    write(ws, "manager/amounts.ui.json", {"amounts": legacy, "exchanges": {n: "binance" for n in allocations},
+                                          "allocations": allocations})
+    write(ws, "manager/portfolio_config.json", {"amounts": legacy, "exchanges": {n: "binance" for n in allocations}})
+
+
+def seed_all(ws):
+    for a in ACCTS:
+        run(ws, a, "seed")
+
+
+def books(ws):
+    return {a: run(ws, a, "round", rounds=0)["book"] for a in ACCTS}
+
+
+# ── ① a manual position on A2 is the user's ──
+ws = make_ws("r1")
+write(ws, "fake_exchange.json", {"A2KEY": {"BTCUSDT": 5.0}})   # the user's own long on A2, before any seed
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 100}})
+r = {a: run(ws, a, "round") for a in ACCTS}
+check(position(ws, "binance", "BTCUSDT") == 3.0 and position(ws, "binance__a2", "BTCUSDT") == 6.0
+      and r["binance__a2"]["book"] == {"BTCUSDT": 1.0} and r["binance"]["book"] == {"BTCUSDT": 3.0},
+      "① long: legacy buys 3, A2 buys its 1 beside the user's 5; each book is its own share",
+      (read(ws, "fake_exchange.json"), r["binance"]["book"], r["binance__a2"]["book"]))
+check(not r["okx__a3"]["calls"], "① okx__a3 has no cell for btc_trend: nothing sent there", r["okx__a3"]["calls"])
+signal(ws, "btc_trend", "BTCUSDT", 0)
+r2 = run(ws, "binance__a2", "round")
+check(position(ws, "binance__a2", "BTCUSDT") == 5.0 and position(ws, "binance", "BTCUSDT") == 3.0,
+      "① flat on A2: A2 closes min(A2 book, A2 held) = 1 — the user's 5 stay; legacy untouched",
+      read(ws, "fake_exchange.json"))
+check(all(c[2] for c in r2["calls"]) and len(r2["calls"]) == 1, "① …one reduce-only order", r2["calls"])
+calls = [json.loads(l) for l in open(os.path.join(ws, "calls.jsonl"))]
+check(all(c["key"] == KEY_OF[c["acct"]] for c in calls), "① every fill went out with its own account's key",
+      [c for c in calls if c["key"] != KEY_OF[c["acct"]]])
+
+# ── ② the user closes Blave's A2 position by hand ──
+ws = make_ws("r2")
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+for a in ACCTS:
+    run(ws, a, "round")
+legacy_before = run(ws, "binance", "round", rounds=0)["book"]
+ex = read(ws, "fake_exchange.json")
+ex["A2KEY"]["BTCUSDT"] = 0.0                                    # closed on the exchange by the user
+write(ws, "fake_exchange.json", ex)
+signal(ws, "btc_trend", "BTCUSDT", 0)                           # and the signal goes flat too
+seen = [run(ws, "binance__a2", "round", rounds=1, all_rounds=True, short_gap=0, wiring=True) for _ in range(3)]
+check(position(ws, "binance__a2", "BTCUSDT") >= 0 and not any(c[1] < 0 and not c[2] for s in seen for c in s["calls"]),
+      "② A2 manual close: no reverse (short) position is opened on A2", [s["calls"] for s in seen])
+check(seen[-1]["book"].get("BTCUSDT", 0.0) == 0.0, "② …A2's book is written off after the repeated read",
+      [s["book"] for s in seen])
+check(run(ws, "binance", "round", rounds=0)["book"] == legacy_before and position(ws, "binance", "BTCUSDT") == 3.0,
+      "② the legacy book and position are unchanged")
+
+# ── ③ a flip on all three, same round ──
+ws = make_ws("r3")
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200, "okx__a3": 100}})
+for a in ACCTS:
+    run(ws, a, "round")
+signal(ws, "btc_trend", "BTCUSDT", -1)
+flips = {a: run(ws, a, "round") for a in ACCTS}
+want = {"binance": -3.0, "binance__a2": -2.0, "okx__a3": -1.0}
+check({a: position(ws, a, "BTCUSDT") for a in ACCTS} == want, "③ each account ends at its own short",
+      read(ws, "fake_exchange.json"))
+check(all(f["calls"] and f["calls"][0][2] and not f["calls"][-1][2] for f in flips.values()),
+      "③ each closes reduce-only first, then opens", {a: f["calls"] for a, f in flips.items()})
+check(all(not f["errors"] for f in flips.values()), "③ no order error (no false P1)", [f["errors"] for f in flips.values()])
+
+# ── ④ account changes ──
+ws = make_ws("r4")
+write(ws, "uids.json", {"LEGACYKEY": "U-MAIN", "A2KEY": "U-A2", "A3KEY": "U-A3"})
+seed_all(ws)
+for a in ACCTS:
+    run(ws, a, "check")
+seed0 = read(ws, "manager/ledger_seed.json")
+write(ws, "uids.json", {"LEGACYKEY": "U-MAIN", "A2KEY": "U-OTHER", "A3KEY": "U-A3"})
+v = {a: run(ws, a, "check")["verdict"] for a in ACCTS}
+seed1 = read(ws, "manager/ledger_seed.json")
+check(v == {"binance": "ok", "binance__a2": "reset", "okx__a3": "ok"}
+      and set((seed1.get("venue_reset") or {})) == {"binance__a2"}
+      and seed1["venue_account"]["binance"] == seed0["venue_account"]["binance"],
+      "④a A2's key opens another uid: only A2's book is reset, the legacy record is untouched",
+      (v, seed1.get("venue_reset")))
+sys.path.insert(0, ROOT)
+from lib import accounts  # noqa: E402
+before = open(os.path.join(ws, ".env"), "rb").read()
+others = {"binance": {"kind": "normal", "uid": "U-MAIN", "key": "LEGACYKEY"},
+          "binance__a2": {"kind": "normal", "uid": "U-OTHER", "key": "A2KEY"}}
+check(accounts.bind_refusal("binance__a5", "normal", "U-MAIN", "NEWKEY", others) == "SAME_ACCOUNT"
+      and accounts.bind_refusal("binance__a5", "normal", None, "NEWKEY", others) == "ACCOUNT_ID_UNREADABLE"
+      and open(os.path.join(ws, ".env"), "rb").read() == before,
+      "④b/c the legacy uid again → SAME_ACCOUNT; uid unreadable → ACCOUNT_ID_UNREADABLE; .env byte for byte")
+
+# ── ⑧ close A2 only ──
+ws = make_ws("r8")
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200, "okx__a3": 100}})
+for a in ACCTS:
+    run(ws, a, "round")
+before = {a: (position(ws, a, "BTCUSDT"), run(ws, a, "round", rounds=0)["book"]) for a in ACCTS}
+fr = run(ws, "binance__a2", "flatten")
+after = {a: (position(ws, a, "BTCUSDT"), run(ws, a, "round", rounds=0)["book"]) for a in ACCTS}
+check(fr["result"] is True and after["binance__a2"][0] == 0.0, "⑧ flatten --account binance__a2: A2 flat", (fr, after))
+check(after["binance"] == before["binance"] and after["okx__a3"] == before["okx__a3"],
+      "⑧ …the other two accounts' positions and books unchanged", (before, after))
+check(os.path.exists(os.path.join(ws, "state/accounts/binance__a2/HALT"))
+      and not os.path.exists(os.path.join(ws, "state/HALT")),
+      "⑧ …A2 is paused, state/HALT never written")
+check(after["binance__a2"][1].get("BTCUSDT", 0.0) == 0.0, "⑧ …A2's book is zeroed", after["binance__a2"][1])
+
+# ── ⑪ the old lib ──
+old = os.path.join(BASE, "old-lib")
+os.makedirs(old)
+subprocess.run(f"git -C {ROOT} archive 2a6a2c70 lib manager | tar -x -C {old}", shell=True, check=True)
+ws = make_ws("r11", lib_root=old)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+signal(ws, "eth_mr", "ETHUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 100, "okx__a3": 150}, "eth_mr": {"binance__a2": 800}})
+env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+r = subprocess.run([PY, "-c", "import sys, json; sys.path.insert(0, '.'); from lib import portfolio; "
+                    "t = portfolio.aggregate_portfolio(); print(json.dumps({k: round(v['size'], 2) for k, v in t.items()}))"],
+                   cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+tgt = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-500:]
+check(tgt == {"BTCUSDT": 300.0} or tgt == {"BTCUSDT": 300.0, "ETHUSDT": 0.0},
+      "⑪ the lib from before accounts: target = the legacy share only (eth_mr, A2's only, is 0 there)", tgt)
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)

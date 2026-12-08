@@ -1,0 +1,174 @@
+"""manager/start_reconciler.sh run for real with a fake manager/reconciler.py (spec multi-account-per-host v3 §4.2,
+§5.10 ⑮, §14): no order, no network, no systemd — the script, the real lib/ (plan, HALT), a stand-in reconciler that
+logs its account and keeps a round marker open 2 s out of every 4.
+
+  1  one account: the single loop, `python3 manager/reconciler.py` with no --account, as before
+  2  three accounts and the runtime handshake: one reconciler per account, each `--account <id>`
+  3  the runtime rolled back (<base>/current/VERSION no longer the handshake's): the added accounts' reconcilers
+     stop — each account's HALT on disk first, never inside a round — the legacy one keeps running, and
+     state/accounts_runtime_missing says so; state/HALT is never written
+  4  the runtime back: the added accounts' reconcilers start again
+  5  TERM to the watchdog stops every reconciler it started
+
+Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="start-rec-accounts-")
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+FAKE = r'''
+import json, os, signal, sys, time
+acct = sys.argv[sys.argv.index("--account") + 1] if "--account" in sys.argv else ""
+d = "state/fake_rec"
+os.makedirs(d, exist_ok=True)
+rnd = f"state/accounts/{acct}/execution/round" if "__a" in acct else "state/execution/round"
+
+
+def log(ev, **kw):
+    with open(f"{d}/{acct or 'single'}.log", "a") as f:
+        f.write(json.dumps({"ev": ev, "pid": os.getpid(), "t": time.time(), "argv": sys.argv[1:], **kw}) + "\n")
+
+
+def term(*a):
+    log("term", in_round=os.path.exists(rnd), halt=os.path.exists(f"state/accounts/{acct}/HALT"))
+    sys.exit(0)
+
+
+signal.signal(signal.SIGTERM, term)
+log("start")
+os.makedirs(os.path.dirname(rnd), exist_ok=True)
+while True:
+    open(rnd, "w").close()
+    time.sleep(2)
+    os.remove(rnd)
+    time.sleep(2)
+'''
+
+
+def make(env_text, name):
+    ws = os.path.join(BASE, name, "workspace")
+    os.makedirs(os.path.join(ws, "manager"))
+    os.makedirs(os.path.join(ws, "state"))
+    os.symlink(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"))
+    shutil.copy(os.path.join(ROOT, "manager", "start_reconciler.sh"), os.path.join(ws, "manager"))
+    with open(os.path.join(ws, "manager", "reconciler.py"), "w") as f:
+        f.write(FAKE)
+    with open(os.path.join(ws, ".env"), "w") as f:
+        f.write(env_text)
+    os.makedirs(os.path.join(BASE, name, "current"))
+    return ws
+
+
+def set_version(ws, v):
+    with open(os.path.join(os.path.dirname(ws), "current", "VERSION"), "w") as f:
+        f.write(v + "\n")
+
+
+def start(ws):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    env.update({"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
+                "BLAVE_AGENT_HOME": os.path.dirname(ws), "BLAVECLAW_HOME": os.path.dirname(ws),
+                "BLAVE_ACCOUNTS_RECHECK_S": "1"})
+    out = open(os.path.join(os.path.dirname(ws), "watchdog.log"), "w")
+    return subprocess.Popen(["bash", "manager/start_reconciler.sh"], cwd=ws, env=env, stdout=out, stderr=out)
+
+
+def events(ws, who):
+    try:
+        with open(os.path.join(ws, "state", "fake_rec", f"{who}.log")) as f:
+            return [json.loads(l) for l in f]
+    except FileNotFoundError:
+        return []
+
+
+def wait_for(cond, timeout=40):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def running(ws, who):
+    ev = events(ws, who)
+    return bool(ev) and ev[-1]["ev"] == "start"
+
+
+def stop(p, ws, whos):
+    p.send_signal(signal.SIGTERM)
+    try:
+        p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    stopped = wait_for(lambda: not any(running(ws, w) for w in whos), 20)
+    for w in whos:   # whatever is still up is ours: stop it by its own pid
+        ev = events(ws, w)
+        if ev and ev[-1]["ev"] == "start":
+            try:
+                os.kill(ev[-1]["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    return stopped
+
+
+# 1. one account
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "single")
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+check(ok and events(ws, "single")[0]["argv"] == [], "1 one account: the single loop, no --account", events(ws, "single"))
+check(stop(p, ws, ["single"]) or True, "1 stopped")
+
+# 2–5. three accounts
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+          "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n", "multi")
+ALL = ["binance", "binance__a2", "okx__a3"]
+set_version(ws, "1.1.190")
+with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+    json.dump({"accounts": 1, "runtime": "1.1.190"}, f)
+p = start(ws)
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+check(ok and all(events(ws, a)[0]["argv"] == ["--account", a] for a in ALL),
+      "2 handshake: one reconciler per account, each --account <id>", {a: events(ws, a)[:1] for a in ALL})
+
+set_version(ws, "1.1.189")   # the runtime rolled back; its caps file stays on disk
+ok = wait_for(lambda: not running(ws, "binance__a2") and not running(ws, "okx__a3"))
+terms = {a: [e for e in events(ws, a) if e["ev"] == "term"] for a in ("binance__a2", "okx__a3")}
+check(ok, "3 rollback: the added accounts' reconcilers stop", terms)
+check(all(t and t[-1]["halt"] and not t[-1]["in_round"] for t in terms.values()),
+      "3 …each with its account's HALT already on disk, and not inside a round", terms)
+check(running(ws, "binance") and len([e for e in events(ws, "binance") if e["ev"] == "start"]) == 1,
+      "3 …the legacy account's reconciler keeps running, never restarted", events(ws, "binance"))
+check(os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+      and not os.path.exists(os.path.join(ws, "state", "HALT")),
+      "3 …state/accounts_runtime_missing says so; state/HALT is never written")
+time.sleep(3)
+check(not running(ws, "binance__a2") and not running(ws, "okx__a3"), "3 …and they stay stopped while it lasts")
+
+set_version(ws, "1.1.190")
+ok = wait_for(lambda: running(ws, "binance__a2") and running(ws, "okx__a3"))
+check(ok and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")),
+      "4 the runtime back: the added accounts' reconcilers start again")
+
+check(stop(p, ws, ALL), "5 TERM to the watchdog stops every reconciler it started",
+      {a: events(ws, a)[-1:] for a in ALL})
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)

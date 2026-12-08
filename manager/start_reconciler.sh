@@ -165,6 +165,8 @@ run_account() {
 run_accounts() {
     # the parent: every 60 s, the accounts that should have a reconciler get one, the others lose theirs
     local running="" mode want id pair pid keep line told=""
+    # stopped by hand (tmux, kill): each account's loop stops its reconciler too — systemd stops them all anyway
+    trap 'for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; done; exit 0' TERM INT
     while true; do
         line="$(plan)"
         mode="${line%% *}"
