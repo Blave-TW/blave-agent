@@ -244,12 +244,19 @@ check(os.path.normpath(sw.CTPRO_ROUTE_PATH) == os.path.normpath(os.path.join(os.
 sw.CTPRO_ROUTE_PATH = cr.ROUTE_PATH
 twin = []
 for raw in (None, '{"venue": "sinopac", "on": true, "folder": "x"}', '{"venue": "sinopac", "on": false}',
-            '{"venue": "capital", "on": true}', '["sinopac"]', "{broken", '{"venue": "sinopac", "on": "yes"}'):
+            '{"venue": "capital", "on": true}', '["sinopac"]', "{broken", '{"venue": "sinopac", "on": "yes"}',
+            "{}", "null", "\ufeff" + '{"venue": "sinopac", "on": true}', "", "<dir>"):
     unroute()
-    if raw is not None:
-        route(raw=raw)
+    if raw == "<dir>":
+        os.makedirs(cr.ROUTE_PATH)
+    elif raw is not None:
+        with open(cr.ROUTE_PATH, "w", encoding="utf-8") as f:
+            f.write(raw)
     twin.append((raw, sw._ctpro_routed(), cr.routed("sinopac")))
-check(all(a_ == b_ for _, a_, b_ in twin) and [a_ for _, a_, _ in twin] == [False, True, False, False, True, True, False],
+    if raw == "<dir>":
+        os.rmdir(cr.ROUTE_PATH)
+check(all(a_ == b_ for _, a_, b_ in twin)
+      and [a_ for _, a_, _ in twin] == [False, True, False, False, True, True, False, False, True, True, True, True],
       f"L7b the worker's own route read answers as ctpro_route.routed('sinopac') does, unreadable = routed ({twin})")
 unroute()
 route("sinopac")
@@ -1283,6 +1290,11 @@ with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
 cr.check_tamper("capital", act=False)
 check((guard.halt_info() or {}).get("reason") == "user pause",
       "Q20b a HALT someone else set keeps its reason when a stray file is moved")
+guard.clear_halt("test")
+guard.trip_halt("new halt", "user")
+q20c = guard.reword_halt("reworded", only_if=lambda info: bool(info.get("ctpro_left")), ctpro_left=None)
+check(q20c is False and (guard.halt_info() or {}).get("reason") == "new halt",
+      "Q20c reword_halt checks its condition on the HALT it reads: one set in between is left as it is")
 guard.clear_halt("test")
 for n_ in os.listdir(FOLDER):
     if n_.startswith("Blave_FOO.txt"):

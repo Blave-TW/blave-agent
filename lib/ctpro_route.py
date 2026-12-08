@@ -109,6 +109,7 @@ def load_route():
 
 
 def routed(venue):
+    # lib/sinopac_worker._ctpro_routed is this function's twin for 永豐 (it does not import this module): change both
     try:
         route = load_route()
     except (OSError, ValueError) as e:
@@ -453,10 +454,16 @@ def _trip_tamper(items):
             extra["ctpro_left"] = [i["name"] for i in pick]
         guard.trip_halt(reason, "reconciler", **extra)
         return
-    left = (guard.halt_info() or {}).get("ctpro_left")
-    moved = [i for i in items if i.get("state") == "moved"]
-    if isinstance(left, list) and left and set(left) <= {i["name"] for i in moved}:
-        guard.reword_halt(_tamper_reason([i for i in moved if i["name"] in left])[0], ctpro_left=None)
+    moved = {i["name"]: i for i in items if i.get("state") == "moved"}
+
+    def all_left_moved(info):
+        left = info.get("ctpro_left")
+        return isinstance(left, list) and bool(left) and set(left) <= set(moved)
+
+    info = guard.halt_info() or {}
+    if all_left_moved(info):
+        guard.reword_halt(_tamper_reason([moved[n] for n in info["ctpro_left"]])[0], only_if=all_left_moved,
+                          ctpro_left=None)
 
 
 class _ReadBusy(OSError):
