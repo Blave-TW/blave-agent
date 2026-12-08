@@ -169,6 +169,7 @@ function keyBoxPaint(box, K) {
   box.appendChild(udFoot([srcBtn("btn-out", t("del.cancel"), udModalClose), save]));
   if (K.err) keyBoxErr(K, K.err);
   keyBoxGate(K);
+  if (K.onPaint) K.onPaint(box);   // 呼叫端補框裡的東西(設定卡加金鑰那一步的〔刪除〕);每次重畫都會叫
   setTimeout(() => { const f = box.querySelector("#src-name, .src-value, .src-val .btn-quiet"); if (f && f.isConnected && !box.contains(document.activeElement)) f.focus(); }, 60);
 }
 // 值的輸入框(type=password、mono、右側〔顯示〕／〔隱藏〕);已儲存、沒按取代的欄位畫「已儲存〔取代〕」

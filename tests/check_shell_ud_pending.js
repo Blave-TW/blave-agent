@@ -43,7 +43,15 @@ const col = C.createCollect({ ws: WS, python: "/nonexistent", now: () => NOW });
   ok("C1 出列:試跑成功的、只差金鑰的、別條對話(手機)寫的都出,新的在上(try.json 時間)", L.map((x) => x.draft).join() === "cd_okokokokok02,cd_keyonly00001,cd_okokokokok01", L.map((x) => x.draft).join());
   ok("C1 不出列:試跑失敗、沒試跑、draft.json 超過 7 天、replace 草稿、已經啟用過(job.json 的 draft)", !L.some((x) => ["cd_failfail0001", "cd_nottried0001", "cd_expired00001", "cd_replace00001", "cd_enabled00001"].includes(x.draft)));
   ok("C2 列上只有 id、名稱、時間(沒有任何會被當成事實的數字)", L.every((x) => JSON.stringify(Object.keys(x).sort()) === '["at","draft","name"]') && L[2].name === "外資未平倉"); }
-ok("C6 詳情 pending:這筆資料最新那份試跑過的新版本;過期的不算;沒有回 null", col.status("ud_script01", false).pending === "cd_replace00001" && col.status("ud_script02", false).pending === null && col.status("ud_script03", false).pending === null);
+ok("C6 詳情 pending:這筆資料最新那份試跑過的新版本;過期的不算;沒有回 null", col.pendingFor("ud_script01") === "cd_replace00001" && col.pendingFor("ud_script02") === null && col.pendingFor("ud_script03") === null);
+{ // 稽核 S1:status(清單每支腳本各一次)不掃草稿,pending 只由 detail 問;S2:一次讀取只讀一輪 job.json(不是每份草稿各一輪)
+  const reads = { draft: 0, job: 0 }, orig = fs.readFileSync;
+  fs.readFileSync = function (p, ...a) { const s = String(p); if (s.endsWith("draft.json")) reads.draft++; if (s.endsWith("job.json")) reads.job++; return orig.call(this, p, ...a); };
+  let st, L; try { st = col.status("ud_script01", false); const r0 = reads.draft; L = col.draftList(); reads.list = reads.draft - r0; } finally { fs.readFileSync = orig; }
+  const jobs = fs.readdirSync(path.join(WS, "userdata")).filter((n) => fs.existsSync(path.join(WS, "userdata", n, "job.json"))).length;
+  ok("稽核 S1 status 不帶 pending、不讀任何 draft.json;detail 那條才問 pendingFor", !("pending" in st) && reads.list > 0 && reads.draft === reads.list
+    && /if \(sum\.sc && !sum\.sc\.broken && opts\.collect\.pendingFor\) sum\.sc\.pending = opts\.collect\.pendingFor\(id\);/.test(fs.readFileSync(path.join(SHELL, "userdata.js"), "utf8")), JSON.stringify(reads));
+  ok("稽核 S2 draftList 一次只讀一輪 job.json(草稿 " + L.length + "+ 份,job " + jobs + " 支)", reads.job === jobs + 1, JSON.stringify(reads)); }
 ok("對話卡照舊只出這條對話的(draftList 共用的掃描沒改到 draftCards)", col.draftCards("sid_phone").map((c) => c.draft).join() === "cd_okokokokok02" && col.draftCards("sid_a").length === 3);
 fs.rmSync(WS, { recursive: true, force: true });
 
@@ -149,7 +157,7 @@ function paintSc(S, Dx) {
   ok("§3「下次」併進多久跑一次、「上次成功」併進最近 7 次,都是第二段(.sec)", freq.querySelector(".sec") && /^sc\.kv\.nextIn/.test(freq.querySelector(".sec").textContent)
     && recent.querySelector(".sec") && /^sc\.kv\.lastOkIn/.test(recent.querySelector(".sec").textContent) && recent.querySelectorAll(".dot").length === 3);
   ok("§1 kv 不印「—」「沒有」、值不掛 mono;歷史不帶句號", !p.kv.some(([, dd]) => /—|ud\.none|沒有/.test(dd.textContent) || dd.classList.contains("mono")) && p.kv[3][1].textContent === 'ud.kv.histFrom{"date":"2026/11/20"}');
-  ok("§1 動作列:現在跑一次、暫停、補歷史,〔刪除〕是同列最右的文字鈕;頁首第一列只剩返回", p.acts.join() === "sc.runNow,sc.pause,ud.fill,ud.del" && p.actEls[3].className === "btn-quiet hit44 ud-del" && p.actEls[2].id === "ud-fill"
+  ok("§1 動作列:現在跑一次、暫停、補歷史,〔刪除〕是同列最右的文字鈕;頁首第一列只剩返回", p.acts.join() === "sc.runNow,sc.pause,ud.fill,ud.del" && p.actEls[3].className === "btn-quiet hit44sq ud-del" && p.actEls[2].id === "ud-fill"
     && p.root.querySelector(".ud-rhead").children.length === 1 && !p.root.querySelector(".ud-rhead .r"));
   ok("§3 動作列在資料表之前、kv 之後", p.root.children[2].children.map((c) => c.className || c.tagName).join() === "ud-kv,acts,DIV"); }
 { const p = paintSc({ running: true, recent: [], lastOk: null, state: "ok" }, { earliest: null, usedBy: [], rows: [] });
@@ -276,7 +284,20 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     // 有 id 的(補歷史 #ud-fill)照 id 找
     const fb = el("button"); fb.id = "ud-fill"; fb.textContent = "ud.fill"; root.children = []; root.append(h, fb); fb.focus(); const k4 = F.udFocusKey();
     const fb2 = el("button"); fb2.id = "ud-fill"; fb2.textContent = "ud.fill"; const other = el("button"); other.textContent = "ud.fill"; root.children = []; root.append(h, other, fb2); doc.activeElement = null; F.udFocusBack(k4);
-    ok("重讀保留焦點(稽核 B1):同字的鈕照 aria-label 找回原本那顆;沒有標記的照第幾個;有 id 的照 id,不用「標籤加字」比對", byAria && byIdx && doc.activeElement === fb2, JSON.stringify([byAria, byIdx])); }
+    ok("重讀保留焦點(稽核 B1):同字的鈕照 aria-label 找回原本那顆;沒有標記的照第幾個;有 id 的照 id,不用「標籤加字」比對", byAria && byIdx && doc.activeElement === fb2, JSON.stringify([byAria, byIdx]));
+    // 稽核 N1:動作列第一顆〔暫停〕(沒有標記),重讀後前面多出〔請 agent 修〕:同一個 idx 指到它,字不同 → 不給它焦點、交給標題
+    const bar = (labels) => labels.map((x) => { const e = el("button"); e.textContent = x; return e; });
+    let bs = bar(["sc.pause", "ud.del"]); root.children = []; root.append(h, ...bs); bs[0].focus(); const k5 = F.udFocusKey(); const h0 = headed;
+    bs = bar(["sc.fix", "sc.pause", "ud.del"]); root.children = []; root.append(h, ...bs); doc.activeElement = null; F.udFocusBack(k5);
+    ok("稽核 N1 用第幾個找回焦點時字也要相同:鈕數變了(多出〔請 agent 修〕)就不落在別顆、交給標題", doc.activeElement !== bs[0] && headed === h0 + 1 && k5.txt === "sc.pause", JSON.stringify(k5)); }
+  { // 稽核 B5:詳情的資料不在了(NOT_FOUND)回清單,焦點原本在資料頁就交給標題;在別處(對話框)不搶
+    const run = async (active) => { const S = { head: 0, calls: 0 }, udRoot = { hidden: false, contains: (x) => x === "in-ud" };
+      const ctx = { UD: { seq: 0, id: "ud_gone", open: true, list: null, drafts: [] }, $: () => udRoot, TC_ID: "__touchance__", srcLoad: () => {}, udCountSet: () => {}, udPaint: () => {}, udFocusBack: () => {}, udFocusHead: () => { S.head++; },
+        document: { activeElement: active, body: "body" },
+        window: { blave: { udDetail: async () => ({ ok: false, error: "NOT_FOUND" }), udList: async () => { S.calls++; return { ok: true, sets: [] }; }, scDrafts: async () => [] } } };
+      const names = Object.keys(ctx); await new Function(...names, cut(ud, "udLoad") + "\nreturn udLoad;")(...names.map((k) => ctx[k]))(); return [S.head, S.calls, ctx.UD.id]; };
+    const a = await run("in-ud"), b = await run("body"), c = await run("chat");
+    ok("稽核 B5 NOT_FOUND 回清單:焦點在資料頁或已落到 body → 交給標題;在別處 → 不搶", JSON.stringify([a, b, c]) === '[[1,1,null],[1,1,null],[0,1,null]]', JSON.stringify([a, b, c])); }
   { const S = { top: null }, ud0 = { hidden: false, set scrollTop(v) { S.top = v; }, get scrollTop() { return 0; } };
     const ctx = { UD: { seq: 4, id: null, open: true, list: null, drafts: [], keep: { seq: 5, k: null, top: 640 } }, $: () => ud0, TC_ID: "__touchance__", srcLoad: () => {}, udCountSet: () => {}, udPaint: () => { S.painted = S.top; }, udFocusBack: () => {},
       window: { blave: { udList: async () => ({ ok: true, sets: [] }), scDrafts: async () => [] } } };
@@ -320,7 +341,7 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("每小時整組時間藏起來;星期只在每週出", JSON.stringify([a, b, c]) === "[[false,true],[false,false],[true,true]]", JSON.stringify([a, b, c])); }
   { const { box, S, ctx } = setup(ready());
     const foot = box.querySelector(".modal-foot"), w = foot.children[0], del = w && w.children[0];
-    ok("C4〔刪除〕:腳的左邊、文字鈕、帶 aria-haspopup／aria-expanded", w.className === "sc-delw" && del.className === "btn-quiet hit44" && del.textContent === "ud.del" && del.attrs["aria-haspopup"] === "dialog" && del.attrs["aria-expanded"] === "false");
+    ok("C4〔刪除〕:腳的左邊、文字鈕、帶 aria-haspopup／aria-expanded", w.className === "sc-delw" && del.className === "btn-quiet hit44sq" && del.textContent === "ud.del" && del.attrs["aria-haspopup"] === "dialog" && del.attrs["aria-expanded"] === "false");
     box.querySelector("#udm-name").value = "改過的名字"; ctx.UD.m.name = "改過的名字";
     del.click();
     const pop = box.querySelector(".sc-pop");
@@ -337,6 +358,12 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     const err = box.querySelector("#udm-errs");
     ok("discard 失敗(不是已經不在):框留著、錯誤句寫在框裡(role alert)、小框收起焦點回〔刪除〕;不重讀、不念「已刪除」(稽核 B3)", S.closed === 0 && S.loads === 0 && S.said.length === 0
       && !!err && err.textContent === "sc.err.discard" && err.attrs.role === "alert" && !box.querySelector(".sc-pop") && doc.activeElement === box.querySelector("#udm-del")); }
+  { const { box, S } = setup(ready()); S.res = { ok: false };
+    box.querySelector(".modal-body").remove(); const foot = box.querySelector(".modal-foot");
+    box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
+    await new Promise((r) => setImmediate(r));
+    const p = box.querySelector("#udm-errs");
+    ok("稽核 N2 刪除失敗、框裡連 body 都沒有:錯誤句照樣出(放在框腳前面、role alert),不靜默消失", !!p && p.textContent === "sc.err.discard" && p.attrs.role === "alert" && box.children.indexOf(p) === box.children.indexOf(foot) - 1 && S.closed === 0); }
   { const { box, S } = setup(ready({ step: "fail", err: "sc.err.try" })); S.res = null;
     box.querySelector(".sc-delw button").click(); box.querySelector(".sc-pop").querySelectorAll("button")[1].click();
     await new Promise((r) => setImmediate(r));
@@ -364,14 +391,17 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
       lis.pointerdown({ target: { closest: (sel) => (sel === ".sc-delw" ? null : target === "ctl" ? {} : null) } }); return S; };
     const blank = run("blank"), ctl = run("ctl");
     ok("S1 點小框外:空白處 → 小框關、焦點回〔刪除〕;點到別的控件 → 小框關、不搶焦點", blank.closed === false && blank.focused === 1 && ctl.closed === false && ctl.focused === 0); }
-  ok("M3 兩顆〔刪除〕文字鈕都掛 hit44(熱區 44 高)", /udBtn\("btn-quiet hit44", t\("ud\.del"\), \(\) => scDelAsk\(m, b, w\)\)/.test(ud) && /udBtn\("btn-quiet hit44 ud-del", t\("ud\.del"\)/.test(ud));
+  ok("M3 兩顆〔刪除〕文字鈕都掛 hit44sq(熱區 44×44)", /udBtn\("btn-quiet hit44sq", t\("ud\.del"\), \(\) => scDelAsk\(m, b, w\)\)/.test(ud) && /udBtn\("btn-quiet hit44sq ud-del", t\("ud\.del"\)/.test(ud));
   ok("M1 試跑失敗的短卡 body 撐到 140(小框不被外框切、不蓋標題)", /\.ud-modal \.modal-body\.sc-fail \{ min-height: 140px; \}/.test(css));
   { const failBody = (err) => setup(ready({ step: "fail", err })).box.querySelector(".modal-body");
     ok("複查 P3-2 只有畫出〔刪除〕的失敗卡才撐高:試跑失敗有 sc-fail、已經清掉沒有", failBody("sc.err.try").classList.contains("sc-fail") && !failBody("sc.err.expired").classList.contains("sc-fail")); }
   ok("複查 P2 圓環照 canon 16/2:狀態詞與鈕內都是 16/2、清單不再縮成 8;清單的點左右各 4 補到 16 寬(狀態字左緣對齊)", /\.ud-st \.spin16 \{ width: 16px; height: 16px; border-width: 2px;/.test(css)
     && /\.ud-body > \.acts \.btn-out \.spin16 \{ width: 16px; height: 16px; border-width: 2px;/.test(css) && !/\.ud-tbl \.ud-st \.spin16/.test(css) && !/1\.5px; color: var\(--ink-2\)|width: 14px/.test(css)
     && /\.ud-tbl \.ud-st i \{ margin: 0 4px; \}/.test(css));
-  ok("複查 P3-1 兩顆〔刪除〕熱區寬也補到 44", /\.ud-body > \.acts \.ud-del::before, #udm-del::before \{ inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px; transform: translate\(-50%, -50%\); \}/.test(css));
+  { const app = fs.readFileSync(path.join(R, "app.css"), "utf8"), SQ = "{ inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }";
+    const rules = [...(app + "\n" + css).matchAll(/[^\n{}]*\{ inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px;[^}]*\}/g)].map((m) => m[0]);
+    ok("稽核精簡:app.css＋userdata.css 的 44×44 熱區只有一條規則(.hit44sq 與三組既有容器共用),兩顆〔刪除〕不再掛沒作用的 hit44", rules.length === 1 && app.includes(".btn-quiet.hit44sq::before, .rp-ho-acts .btn-quiet::before, .ph-links .btn-quiet::before, .busy-fix::before " + SQ)
+      && !/#udm-del::before|\.ud-del::before/.test(css) && !/"btn-quiet hit44[ "].*ud\.del/.test(ud), JSON.stringify(rules)); }
   { const mid = (lang) => new Function("LANG", line(ud, /^const SC_PROPER = [^\n]+$/m) + "\n" + cut(ud, "scMidCase") + "\nreturn scMidCase;")(lang);
     const en = mid("en"), zh = mid("zh");
     ok("複查 P3-3 英文確認框排程句在句中首字小寫;星期開頭、縮寫照原樣", en("Every trading day at 15:07") === "every trading day at 15:07" && en("Every hour") === "every hour" && en("Wednesdays at 09:00") === "Wednesdays at 09:00"
@@ -389,7 +419,13 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     ok("複查二 P3-1 排程句用 sc.dowL 全名(確認框、詳情頁「多久跑一次」);下拉仍用 sc.dow 縮寫;zh 兩組同字", hum("en", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "Every Wednesday at 09:30" && hum("zh", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "每週三 09:30"
       && full.every((d, i) => STRd.en["sc.dowL." + i] === d && STRd.en["sc.dow." + i] === abbr[i] && STRd.zh["sc.dowL." + i] === STRd.zh["sc.dow." + i])
       && /SC_DOW\.forEach\(\(d\) => \{ const o = udEl\("option", "", t\("sc\.dow\." \+ d\)\)/.test(cut(ud, "scSetupPaint"))); }
-  ok("只差金鑰那一步也有〔刪除〕(插在加金鑰框的腳)", /if \(m\.step === "needkey"\) \{ box\.textContent = ""; scKeyPaint\(box\); const f = box\.querySelector\("\.modal-foot"\); if \(f\) scDelSlot\(f, m\); return; \}/.test(ud));
+  { // 稽核 B4:〔刪除〕由加金鑰框每次重畫時的 onPaint 插回去(srcKeep 自己重畫也在),重畫時 delAsk 歸零
+    const ds = fs.readFileSync(path.join(R, "datasrc.js"), "utf8"), kp = cut(ud, "scKeyPaint");
+    const onPaint = new Function("scDelSlot", "m", "return " + kp.slice(kp.indexOf("onPaint: ") + 9, kp.indexOf("} });") + 1));
+    const S = { slot: 0 }, m = { delAsk: true }, box = el("div"), foot = el("div"); foot.className = "modal-foot"; box.appendChild(foot);
+    onPaint((f, mm) => { S.slot++; S.f = f; S.m = mm; }, m)(box); onPaint((f) => { S.slot++; }, m)(box);
+    ok("稽核 B4 只差金鑰那一步:每次畫框都把〔刪除〕插回框腳、小框旗標歸零;keyBoxPaint 每次都叫 onPaint", S.slot === 2 && S.f === foot && S.m === m && m.delAsk === false
+      && /if \(m\.step === "needkey"\) \{ box\.textContent = ""; scKeyPaint\(box\); return; \}/.test(ud) && /keyBoxGate\(K\);\n  if \(K\.onPaint\) K\.onPaint\(box\);/.test(cut(ds, "keyBoxPaint"))); }
   { const sh = fs.readdirSync(R).filter((f) => /\.(js|html)$/.test(f)).concat(["../main.js", "../collect.js"]).map((f) => fs.readFileSync(path.join(R, f), "utf8")).join("\n");
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }
 

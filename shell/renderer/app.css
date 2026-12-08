@@ -513,6 +513,9 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 .btn-fill, .btn-out { position: relative; }
 /* 單獨一行、上下有空的文字鈕補到 44 高(QA 0158 P3-5;spec p3-0160 §7):只掛在點名的那幾顆,句中、表內緊鄰別的控件的文字鈕不擴,免得蓋到鄰居 */
 .btn-quiet.hit44::before { inset: calc(50% - 22px) -4px; }
+/* 熱區 44×44:置中固定 44 高、寬至少 44(字短也補到 44),不看字的行盒、不改視覺。要的鈕掛 .hit44sq;其餘三組是既有的容器選擇器(同網頁 .busy-fix::before)。
+   .busy-fix 放最後:tests/check_shell_busy_lock.js 從這條讀 */
+.btn-quiet.hit44sq::before, .rp-ho-acts .btn-quiet::before, .ph-links .btn-quiet::before, .busy-fix::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 .btn-fill::before, .btn-out::before { content: ""; position: absolute; inset: -7px; }
 
 /* 聊天欄的空狀態:只有一句話。起手範例鈕在中欄(.main-empty)。 */
@@ -727,7 +730,6 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 /* 搬家的鈕列(handoff.js hoJobPaint):不是 live region;文字鈕之間 12,熱區 44(同 .busy-fix::before)。句子裡不放鈕 */
 .rp-ho-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-12); margin: var(--space-4) 0 0; font-size: 12px; }
 .rp-ho-acts .btn-quiet { font-size: inherit; min-height: 44px; }
-.rp-ho-acts .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 .rp-ho-note .spin16 { vertical-align: -3px; margin-right: var(--space-8); }
 .rp-ho-note.ink { color: var(--ink); }   /* 剛加進策略組合、還沒開始下單那句:給錯過的人看,升正文墨色(先例:自動下單頁重開那條原因行) */
 /* 並排比較(hoCmpTable;spec §4):hidden 容器,〔看兩邊數字〕aria-controls 開合。數字 mono 靠右、不上紅綠;資料來源那格可折行 */
@@ -1042,7 +1044,6 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .ph-nw { white-space: nowrap; }
 .ph-body { grid-column: 2; margin-top: var(--space-8); }
 .ph-links { display: flex; gap: var(--space-16); margin-top: var(--space-8); }
-.ph-links .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 熱區 44,同 .busy-fix::before */
 @media (prefers-reduced-motion: reduce) { .ic-btn, .cv-pill, .up-pill { transition: none; } }
 /* 更新 modal 的「這版改了什麼」:純文字條列 */
 .del-body .up-notes { margin: 0; padding-left: 18px; color: var(--ink); }
@@ -1689,8 +1690,6 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .busy-why[hidden] { display: none; }
 /* 補救連結(停止／查看):主墨＋greyDark 底線(同 mockup .lk、網頁同一顆),跟灰色的原因句分得開;借用別人原因行(版本、轉出、掃描)時同一個樣子 */
 .busy-fix, .busy-fix:hover { margin-left: var(--space-4); color: var(--ink); text-decoration-color: var(--ink-disabled); }
-/* 補救鈕熱區 44×44(全域 .btn-quiet 的 -6 只到約 30×36):置中固定 44 高、寬至少 44,不看字的行盒。只動這一顆,不改視覺(同網頁 .busy-fix::before) */
-.busy-fix::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 /* 熱區要落在原因句自己的盒子裡,不伸進上下鄰列(稽核 0127b1 P1-4:轉出的原因句〔停止〕壓到「進出場紀錄」分頁下緣;側欄的被鄰列擋掉 5px)。
    字的行盒 18、熱區 44:掛了補救鈕的原因句上下各留 13 內距。只在有補救鈕時留,沒有鈕的原因句照舊緊貼 */
 :is(.busy-why, .xp-note, .rp-ho-note, #lib-cta-note, #ver-banner-err, #ver-rerun-busy):has(> .busy-fix) { padding-top: 13px; padding-bottom: 13px; }

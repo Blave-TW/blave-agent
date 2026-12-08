@@ -98,7 +98,13 @@ async function udLoad() {
   if (seq !== UD.seq) return;
   UD.loading = false;
   UD.failed = !(r && r.ok);
-  if (UD.id) { UD.detail = r && r.ok ? r : null; if (r && r.error === "NOT_FOUND") { UD.id = null; return udLoad(); } }
+  if (UD.id) {
+    UD.detail = r && r.ok ? r : null;
+    if (r && r.error === "NOT_FOUND") {   // 資料不在了:回清單;焦點原本在資料頁(重畫後落到 body)就交給標題,在別處(對話框)不搶
+      const a = document.activeElement, mine = !a || a === document.body || $("ud").contains(a);
+      UD.id = null; UD.keep = null; await udLoad(); if (mine) udFocusHead(); return;
+    }
+  }
   else { UD.list = r && r.ok ? r.sets : UD.list; UD.drafts = Array.isArray(drafts) ? drafts : []; if (r && r.ok) udCountSet(r.sets); }
   const keep = UD.keep && UD.keep.seq === seq ? UD.keep : null; UD.keep = null;   // 只認發起這一次讀取的那份(被新的讀取蓋掉就不搶焦點、不動捲軸)
   if (UD.open && !$("ud").hidden) { udPaint(); if (keep) { $("ud").scrollTop = keep.top; if (keep.k) udFocusBack(keep.k); } }
@@ -113,13 +119,13 @@ function udBgReload() {
   return true;
 }
 /* 重畫前記下焦點在哪,重畫後找回同一個:清單列記那一列的資料 id／草稿 id;其他元素依序認 id、data-k、aria-label
-   (同字的鈕,例如每個金鑰來源各一顆〔修改〕,aria-label 帶來源名),都沒有才用同種元素裡的第幾個。那一列不在了就交給標題 */
+   (同字的鈕,例如每個金鑰來源各一顆〔修改〕,aria-label 帶來源名),都沒有才用同種元素裡的第幾個、而且字要相同。找不到或對不上就交給標題 */
 function udFocusKey() {
   const a = document.activeElement, root = $("ud");
   if (!a || a === root || !root.contains(a)) return null;
   const tr = a.closest("tr[data-go], tr[data-draft]"), tag = a.tagName.toLowerCase();
   return { go: tr ? tr.dataset.go || null : null, draft: tr ? tr.dataset.draft || null : null, tag, id: a.id || null, dk: (a.dataset && a.dataset.k) || null,
-    aria: a.getAttribute("aria-label"), idx: [...root.querySelectorAll(tag)].indexOf(a) };
+    aria: a.getAttribute("aria-label"), idx: [...root.querySelectorAll(tag)].indexOf(a), txt: a.textContent };
 }
 function udFocusBack(k) {
   const root = $("ud");
@@ -128,7 +134,7 @@ function udFocusBack(k) {
   else {
     const same = [...root.querySelectorAll(k.tag)];
     el = (k.id && same.find((n) => n.id === k.id)) || (k.dk && same.find((n) => n.dataset && n.dataset.k === k.dk)) || (k.aria && same.find((n) => n.getAttribute("aria-label") === k.aria))
-      || (!k.id && !k.dk && !k.aria && k.idx >= 0 ? same[k.idx] || null : null);
+      || (!k.id && !k.dk && !k.aria && k.idx >= 0 && same[k.idx] && same[k.idx].textContent === k.txt ? same[k.idx] : null);   // 第幾個要連字也一樣:鈕的數量會變(多出〔請 agent 修〕),認錯就按 Enter 開回合
   }
   if (el) el.focus({ preventScroll: true }); else udFocusHead();
 }
@@ -276,7 +282,7 @@ const udUsers = (D) => (D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG
 function udFillBtn() { const b = udBtn("btn-out", t("ud.fill"), () => udFillOpen(b)); b.id = "ud-fill"; b.setAttribute("aria-haspopup", "dialog"); return b; }
 function udActs(btns, del) {
   const a = udEl("div", "acts"); btns.forEach((b) => a.appendChild(b));
-  if (del) { const d = udBtn("btn-quiet hit44 ud-del", t("ud.del"), () => udDelAsk(d)); d.setAttribute("aria-haspopup", "dialog"); a.appendChild(d); }
+  if (del) { const d = udBtn("btn-quiet hit44sq ud-del", t("ud.del"), () => udDelAsk(d)); d.setAttribute("aria-haspopup", "dialog"); a.appendChild(d); }
   return a;
 }
 function udPaintDetail(root) {
@@ -951,7 +957,7 @@ function scSetupPaint() {
   box.appendChild(udModalHead(t(m.replace ? "sc.reconfirm" : "sc.setup")));
   const body = udEl("div", "modal-body ud-mbody sc-setup");
   if (m.step === "trying") { const p = udEl("p", "ud-say", t("sc.trying")); p.setAttribute("role", "status"); body.appendChild(p); box.appendChild(body); return; }
-  if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); const f = box.querySelector(".modal-foot"); if (f) scDelSlot(f, m); return; }
+  if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); return; }   // 〔刪除〕由 scKeyPaint 的 onPaint 插:加金鑰框自己重畫(srcKeep)也會補回
   if (m.step === "fail") {
     const p = udEl("p", "ud-err", t(m.err || "sc.err.generic")); p.setAttribute("role", "alert"); body.appendChild(p); box.appendChild(body);
     const f = udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)]);
@@ -1009,7 +1015,7 @@ function scSetupPaint() {
 /* 設定卡左下的〔刪除〕(設計 data-page-pending-draft §3):文字鈕,按了在鈕上方問一次(canon 貼著控件的小確認框)。
    問句的名稱用輸入框目前的值,空的用草稿原名;重新確認時問「刪除這個新版本？」,不能讓人以為刪的是整筆資料 */
 function scDelSlot(foot, m) {
-  const w = udEl("span", "sc-delw"), b = udBtn("btn-quiet hit44", t("ud.del"), () => scDelAsk(m, b, w));
+  const w = udEl("span", "sc-delw"), b = udBtn("btn-quiet hit44sq", t("ud.del"), () => scDelAsk(m, b, w));
   b.id = "udm-del"; b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
   w.appendChild(b); foot.insertBefore(w, foot.firstChild);
 }
@@ -1040,7 +1046,11 @@ async function scDiscardGo(m, btn) {
   if (!r || !r.ok) {
     scDelClose(true);
     let p = $("udm-errs");
-    if (!p) { const body = $("udm").querySelector(".modal-body"); p = udEl("p", "ud-err"); p.id = "udm-errs"; p.setAttribute("role", "alert"); if (body) body.appendChild(p); }
+    if (!p) {   // 沒有錯誤槽:補一個;連 body 都沒有就放在框腳前面,錯誤句不能靜默消失
+      const box = $("udm"), body = box.querySelector(".modal-body"), foot = box.querySelector(".modal-foot");
+      p = udEl("p", "ud-err"); p.id = "udm-errs"; p.setAttribute("role", "alert");
+      if (body) body.appendChild(p); else box.insertBefore(p, foot);
+    }
     p.textContent = t("sc.err.discard");
     return;
   }
@@ -1054,7 +1064,8 @@ async function scDiscardGo(m, btn) {
    存好不關框:框裡換成「試跑中…」,外殼再試跑一次,接回設定卡(還缺別把就回到這一步;只有存成功才會再試,不會無限迴圈) */
 function scKeyPaint(box) {
   const m = UD.m, groups = (m.need || []).map((g) => ({ src: g.src, fields: g.fields }));
-  if (!m.K) m.K = keyBoxInit({ mode: "fill", from: "script", groups, hosts: [...new Set((m.need || []).flatMap((g) => g.hosts))], saveKey: "src.saveTry", onSaved: () => scKeyRetry(m) });
+  if (!m.K) m.K = keyBoxInit({ mode: "fill", from: "script", groups, hosts: [...new Set((m.need || []).flatMap((g) => g.hosts))], saveKey: "src.saveTry", onSaved: () => scKeyRetry(m),
+    onPaint: (b) => { m.delAsk = false; const f = b.querySelector(".modal-foot"); if (f) scDelSlot(f, m); } });   // 每次畫框都把〔刪除〕插回框腳;重畫拿掉了小框,delAsk 一起歸零
   keyBoxPaint(box, m.K);
 }
 async function scKeyRetry(m) {

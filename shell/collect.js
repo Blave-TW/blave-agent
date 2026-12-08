@@ -202,7 +202,8 @@ function createCollect(opts) {
   function readRuns(id) { try { const p = path.join(ud(id), "runs.jsonl"); const st = fs.lstatSync(p); if (!st.isFile() || st.size > RUNS_MAX) return []; return cleanRuns(fs.readFileSync(p, "utf8")); } catch (_) { return []; } }
   function job(id) { if (!ID_RE.test(id)) return null; try { return cleanJob(readJson(path.join(ud(id), "job.json"), JOB_MAX)); } catch (_) { return null; } }
 
-  // 一筆腳本資料的狀態(清單、詳情、報告舊資料句共用);stale 由 userdata.js 照 freq 算好交進來
+  // 一筆腳本資料的狀態(清單、詳情、報告舊資料句共用);stale 由 userdata.js 照 freq 算好交進來。
+  // 「新版本還沒確認」(pendingFor)只有詳情頁要:由 userdata.js detail 另外問,清單每支腳本不必各掃一次草稿
   function status(id, stale) {
     const j = job(id), runs = readRuns(id);
     if (!j) return { broken: true, state: "fail", why: "changed", runs: [] };
@@ -211,7 +212,7 @@ function createCollect(opts) {
     const okRun = [...runs].reverse().find((r) => r.status === "ok");
     return { ...st, enabled: j.enabled, human: j.human, cron: j.cron, tw: j.tw, what: j.what, domains: j.domains, keys: j.keys,
       lastOk: okRun ? okRun.finished_at : null, next: j.enabled ? cronNext(j.cron, now()) : null,
-      recent: runs.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id), pending: pendingFor(id) };
+      recent: runs.slice(-7).map((r) => (r.status === "ok" ? "ok" : "bad")), running: running.has(id) };
   }
 
   function draftDir(cd) {
@@ -308,7 +309,8 @@ function createCollect(opts) {
     return out.sort((a, b) => b.at - a.at);
   }
   // 還能啟用的:draft.json 沒過 7 天(同 lib show-draft 的 expired 時鐘),也沒有啟用過(啟用會刪草稿;這條只防刪失敗的殘留)
-  const live = (x) => now() - x.born <= DRAFT_KEEP_MS && !draftTarget(x.cd);
+  // used = jobDrafts():一次讀取建一次,不要每份草稿各把 job.json 讀一遍
+  const live = (x, used) => now() - x.born <= DRAFT_KEEP_MS && !used.has(x.cd);
 
   // 對話結果卡:這條對話(sid)的 agent 寫的、已經試跑過的草稿。只是入口:卡上的事實在設定卡由外殼重跑
   function draftCards(sid) {
@@ -321,21 +323,23 @@ function createCollect(opts) {
   }
   // 資料頁清單的待啟用列:不看 sid(手機那一輪寫的也出)、不截支數;replace 草稿放詳情頁(pendingFor),不出列
   function draftList() {
-    return triedDrafts().filter((x) => !x.replace && live(x)).map((x) => ({ draft: x.cd, name: String(x.doc.name || "").slice(0, 40), at: x.at }));
+    const used = jobDrafts();
+    return triedDrafts().filter((x) => !x.replace && live(x, used)).map((x) => ({ draft: x.cd, name: String(x.doc.name || "").slice(0, 40), at: x.at }));
   }
   // 詳情頁:這筆資料最新一份還沒確認的新版本(agent 用 draft --replace <id> 寫的),沒有回 null
   function pendingFor(id) {
-    const x = triedDrafts().find((d) => d.replace === id && live(d));
+    const used = jobDrafts(), x = triedDrafts().find((d) => d.replace === id && live(d, used));
     return x ? x.cd : null;
   }
 
   // 啟用過的草稿 → 那筆資料的 id(job.json 的 draft;對話裡那張卡按下去改開詳情,設計定稿 M7)。只拿來帶路,不當權限
-  function draftTarget(cd) {
-    if (!DRAFT_RE.test(cd)) return null;
-    let ids = []; try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { return null; }
-    for (const id of ids) { try { const d = readJson(path.join(ud(id), "job.json"), JOB_MAX); if (d && d.draft === cd) return id; } catch (_) { /* 下一支 */ } }
-    return null;
+  function jobDrafts() {
+    const out = new Map();
+    let ids = []; try { ids = fs.readdirSync(path.join(opts.ws, "userdata")).filter((n) => ID_RE.test(n)); } catch (_) { return out; }
+    for (const id of ids) { try { const d = readJson(path.join(ud(id), "job.json"), JOB_MAX); if (d && typeof d.draft === "string" && DRAFT_RE.test(d.draft) && !out.has(d.draft)) out.set(d.draft, id); } catch (_) { /* 下一支 */ } }
+    return out;
   }
+  function draftTarget(cd) { return DRAFT_RE.test(cd) ? jobDrafts().get(cd) || null : null; }
   // tmp/collect/ 放超過 7 天的草稿(同 attach.prune 的 tmp/inbound/)
   function prune() {
     let removed = 0;
@@ -372,7 +376,7 @@ function createCollect(opts) {
   }
 
   return {
-    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, draftList, draftTarget, prune, runEvents,
+    status, job, tryDraft, enable, reconfirm, run, stop, draftCards, draftList, draftTarget, pendingFor, prune, runEvents,
     showDraft: (cd) => (DRAFT_RE.test(cd) ? call(["show-draft", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),
     discard: (cd) => { tried.delete(cd); return DRAFT_RE.test(cd) ? call(["discard", cd]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" }); },
     pause: (id) => (ID_RE.test(id) ? call(["pause", id]).then(slim) : Promise.resolve({ ok: false, error: "BAD_ARGS" })),

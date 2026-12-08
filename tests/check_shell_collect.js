@@ -296,7 +296,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
     await retry(UD.m);
     ok("存好之後外殼再試跑一次,接回設定卡;框的狀態(K)丟掉,下次缺金鑰重新建", tries.join() === "cd_aaaaaaaaaaaa" && UD.m.step === "ready" && UD.m.K === null); }
   ok("設定卡缺金鑰那列的〔加金鑰〕就地切到加金鑰這一步,不再跳設定", /udBtn\("btn-quiet", t\("sc\.f\.addKey"\), \(\) => \{ m\.K = null; m\.step = "needkey"; scSetupPaint\(\); \}\)/.test(R) && !/rpGoDataSrc/.test(cut("scSetupPaint")));
-  ok("腳本模式的框:from=script、主鈕「儲存並試跑」、host 只來自外殼那次試跑(m.need)", /keyBoxInit\(\{ mode: "fill", from: "script", groups, hosts: \[\.\.\.new Set\(\(m\.need \|\| \[\]\)\.flatMap\(\(g\) => g\.hosts\)\)\], saveKey: "src\.saveTry", onSaved: \(\) => scKeyRetry\(m\) \}\)/.test(cut("scKeyPaint")));
+  ok("腳本模式的框:from=script、主鈕「儲存並試跑」、host 只來自外殼那次試跑(m.need)", /keyBoxInit\(\{ mode: "fill", from: "script", groups, hosts: \[\.\.\.new Set\(\(m\.need \|\| \[\]\)\.flatMap\(\(g\) => g\.hosts\)\)\], saveKey: "src\.saveTry", onSaved: \(\) => scKeyRetry\(m\),\n/.test(cut("scKeyPaint")));
   // 詳情(0.1.71):缺金鑰那句換〔加金鑰〕(不給〔請 agent 修〕);kv「金鑰」列每個名字後面〔修改〕,缺金鑰時只寫名字
   const PD = cut("scPaintDetail");
   ok("詳情缺金鑰:〔加金鑰〕取代〔請 agent 修〕,開 fill(from=script、host 來自 job.json 的 keys)", /if \(S\.state === "fail" && miss\.length\) \{/.test(PD) && /keyBoxOpen\(\{ mode: "fill", from: "script", groups: scKeyGroups\(miss\), hosts: scKeyHosts\(S, miss\)/.test(PD) && /\} else if \(S\.state === "fail"\) p\.appendChild\(udBtn\("btn-quiet", t\("sc\.fix"\)/.test(PD));

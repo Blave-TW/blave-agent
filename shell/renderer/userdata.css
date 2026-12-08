@@ -63,12 +63,10 @@
 
 .ud-more { margin-top: var(--space-8); }
 /* 詳情三頁的動作列(設計 collect-detail-redesign §1):kv 到動作列 24、沒有 kv 時頁首到動作列 24、動作列到資料表 32;
-   〔刪除〕是灰字文字鈕,同列最右(.hit44 補到 44 高) */
+   〔刪除〕是灰字文字鈕,同列最右(.hit44sq 補到 44×44) */
 .ud-body > .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-24); }
 .ud-body > .acts:first-child { margin-top: var(--space-8); }   /* .ud-head 底下已有 16 */
 .ud-body > .acts .ud-del { margin-left: auto; }
-/* 兩顆〔刪除〕熱區 44×44(同 .rp-ho-acts .btn-quiet::before):hit44 只補高,字短時寬度也補到 44 */
-.ud-body > .acts .ud-del::before, #udm-del::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }
 .ud-body > .acts + .ud-wrap { margin-top: var(--space-32); }
 .ud-body > .acts .btn-out .spin16 { width: 16px; height: 16px; border-width: 2px; margin-right: var(--space-6); vertical-align: -3px; }   /* 正在跑…:鈕內圓環 16/2 */
 .ud-log { margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--ink-2); }
