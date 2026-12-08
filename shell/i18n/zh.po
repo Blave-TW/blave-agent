@@ -13728,7 +13728,7 @@ msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報
 
 # 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
 msgid "priv.c.feat.19"
-msgstr "團隊：建立、同意、移除與共用主機的操作類別，不含人名與金額"
+msgstr "團隊：建立、同意、移除等操作類別，不含人名與金額"
 
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
@@ -14031,9 +14031,6 @@ msgstr "重設邀請連結？"
 msgid "team.resetB"
 msgstr "舊連結馬上失效。已經送出的申請還在。"
 
-msgid "team.inviteNa"
-msgstr "邀請連結暫時讀不到，稍後再看。"
-
 msgid "team.r.noHost"
 msgstr "有一台 Linux 雲端主機，成員才能共用。"
 
@@ -14110,7 +14107,7 @@ msgid "team.loading"
 msgstr "讀取中…"
 
 msgid "team.readFail"
-msgstr "團隊讀不到，稍後再試。"
+msgstr "讀不到團隊。"
 
 msgid "team.retry"
 msgstr "重試"
@@ -14169,9 +14166,9 @@ msgstr "你自己的主機到網站管理"
 msgid "team.payerEmpty"
 msgstr "團隊的 Blave AI 額度用完了，這一輪沒有跑。請{owner}儲值。"
 
-# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1):設計 v2 SPEC 沒寫這句,待設計師核
+# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1);字由設計 SPEC §十定稿
 msgid "team.payerNa"
-msgstr "現在查不到這一輪由誰付費，沒有跑。稍後再試。"
+msgstr "這一輪沒有跑，稍後再送一次。"
 
 msgid "team.j.t"
 msgstr "讓{name}加入？"
@@ -14225,10 +14222,7 @@ msgid "team.j.grantGo"
 msgstr "開放"
 
 msgid "team.j.quoteFail"
-msgstr "現在讀不到金額，稍後再試。"
-
-msgid "team.j.busy"
-msgstr "這筆申請正在處理，稍後再看。"
+msgstr "讀不到金額，稍後再試。"
 
 msgid "team.j.changed"
 msgstr "金額有更新，確認後再按一次。"
@@ -14336,6 +14330,10 @@ msgid "team.lock1"
 msgstr "{name}正在修改團隊主機，1 分鐘內放開。"
 
 msgid "team.lock.force"
+msgstr "強制放開"
+
+# 下單方式那一處(沒有確認框、放開後自動重送)才說「並儲存」;金額確認框與策略組合儲存列用 team.lock.force(設計 SPEC §十)
+msgid "team.lock.forceSave"
 msgstr "強制放開並儲存"
 
 msgid "team.chg"

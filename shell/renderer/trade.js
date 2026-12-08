@@ -4146,8 +4146,9 @@ function trAmountTable(names, stored, states) {
       if (TR.saveStale) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));
       // 團隊主機的拒收:建立者〔強制放開並儲存〕(放開後按同一列的〔儲存〕重送)、〔重新載入〕(renderer/team.js)
       const tb = typeof teamErrBtn === "function" ? teamErrBtn(TR.saveErr, () => {
-        // 〔強制放開並儲存〕:放開之後照常開金額確認框,由建立者自己按〔儲存〕(下單金額的確認一步都不省,不替他按)
-        const sv = (bar.isConnected ? bar : $("po")).querySelector('[data-fk="save"]'); if (sv && !sv.disabled) sv.click(); }, trTeamReload) : null; if (tb) tx.append(" ", tb); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
+        // 〔強制放開〕:放開之後錯誤句收掉、焦點回〔儲存〕,金額由建立者自己按、自己確認(不替他按;設計 SPEC §十)
+        const S = TR_BAGS.cloud; S.save = null; S.saveErr = null; S.sig.cfg = null; if (TR === S) poPaintCfg();
+        const sv = $("po").querySelector('[data-fk="save"]'); if (sv && !sv.disabled) sv.focus(); }, trTeamReload) : null; if (tb) tx.append(" ", tb); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
     else { bar.hidden = !dirty && !routeDirty; bar.appendChild(trEl("span", "txt", cfgBad ? (cloud ? t("tr.cloud.cfgUnread") : t("tr.cfgUnreadLocal")) : stale ? t("tr.cloud.saveStale") : routeDirty ? t("tr.routeSave") : "")); }   // 有改動時只放兩顆鈕(同網頁):「尚未儲存」那句退場
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
@@ -5892,7 +5893,7 @@ function trExecSection(box, r, id) {
   // 分鐘格填錯 = 欄位錯誤:欄位下一行紅字(canon › States › Error,同網頁 .pf-note.err);送出失敗才是 .plan-err 那一行
   if (S.exec.err && S.exec.raw != null) { const p = trEl("p", "pf-note err", S.exec.err); p.id = "tr-exec-err"; box.appendChild(p); }
   else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); box.appendChild(p);
-    const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (S.execLast) trExecSend(S.execLast); }, trTeamReload) : null; if (tb) sp.append(" ", tb); }
+    const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (S.execLast) trExecSend(S.execLast); }, trTeamReload, true) : null; if (tb) sp.append(" ", tb); }
   else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
   // 選單停用要講原因;其餘不掛說明行(設定分頁本身就是組合層級)
   if (tw) box.appendChild(trEl("div", "pf-foot tr-exec-note", t("tr.exec.tw")));

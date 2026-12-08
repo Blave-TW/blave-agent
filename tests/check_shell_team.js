@@ -7,6 +7,7 @@ const fs = require("fs"), path = require("path"), vm = require("vm");
 const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "renderer");
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  ← " + JSON.stringify(d).slice(0, 600))); if (!ok) red++; };
 const read = (p) => fs.readFileSync(p, "utf8");
+const teamSrc0 = () => read(path.join(R, "team.js"));
 
 (async () => { try {
   // ── shell/team.js:op 白名單、欄位形狀、憑證與 app_version 由主行程補、換帳號丟掉回應 ──
@@ -104,6 +105,12 @@ const read = (p) => fs.readFileSync(p, "utf8");
   t("灰點:沒看過才亮;人在雲端那一邊就記成看過", on.teamNewDot(cloudTeam, false) === true);
   t("402 卡:成員看到團隊額度用完那句,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }; on.sysLz = (f) => f(); on.teamPayerEmptyCard(cd); on.teamPayerEmptyCard(cd);
     return !!s && s.text === "團隊的 Blave AI 額度用完了，這一輪沒有跑。請阿哲儲值。" && !s.label && on.tracked === 1; })());
+
+  // ── 〔強制放開〕的鈕字照放開之後會發生什麼(設計 SPEC §十):金額那兩處不說「並儲存」、也不替建立者按儲存;下單方式才說並重送 ──
+  { const tr = read(path.join(R, "trade.js")), cf = /teamErrBtn\(opt\.err, ([^\n]*?)\) : null;/.exec(tr), bar = /teamErrBtn\(TR\.saveErr, ([\s\S]{0,700}?), trTeamReload\) : null;/.exec(tr);
+    t("金額確認框與策略組合儲存列:放開後只收掉錯誤、焦點回〔儲存〕,不 click、鈕字不是「並儲存」;下單方式帶 saveToo", !!cf && !!bar && !/\.click\(\)/.test(cf[1] + bar[1]) && !/, true$/.test(cf[1])
+      && /teamErrBtn\(S\.exec\.err, \(\) => \{ if \(S\.execLast\) trExecSend\(S\.execLast\); \}, trTeamReload, true\)/.test(tr) && STR.zh["team.lock.force"] === "強制放開" && STR.zh["team.lock.forceSave"] === "強制放開並儲存"); }
+  t("沒有共用主機的團隊才出 rm.plain／lv.plain(共用中的框只讀一句)", /if \(!on\) \{ teamSimpleAsk\(\{ title: tt\("team\.rm\.t", \{ name \}\), lines: \[t\("team\.rm\.plain"\)\]/.test(teamSrc0()) && /lines: \[t\(host \? "team\.lv\.key" : "team\.lv\.plain"\)\]/.test(teamSrc0()));
 
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));

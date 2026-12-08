@@ -54,7 +54,7 @@ function teamOpen() { TEAM.msg = null; TEAM.audit.open = false; teamPaint(); tea
 function teamErrText(r, ctx) {
   const c = r && r.code;
   if (c === "UPDATE_APP") return t("team.err.update");
-  if (c === "TRY_AGAIN" || c === "JOIN_BUSY" || c === "RATE_LIMITED" || c === "PLAN_BUSY") return t(ctx === "join" ? "team.j.busy" : "team.err.busy");
+  if (c === "TRY_AGAIN" || c === "JOIN_BUSY" || c === "RATE_LIMITED" || c === "PLAN_BUSY") return t("team.err.busy");
   if (c === "TEAM_FULL") return t("team.j.full", { max: (TEAM.data && TEAM.data.team && TEAM.data.team.member_max) || 20 });
   if (c === "ALREADY_IN_TEAM") return t("team.j.other");
   if (c === "HAS_PENDING") return t("team.err.hasPending");
@@ -107,7 +107,7 @@ function teamOwnerPane(box) {
     const row = teamEl("div", "tm-link"), f = teamEl("input", "f-input ro"); f.readOnly = true; f.value = teamInviteUrl(d.invite.token); f.setAttribute("aria-label", t("team.invite"));
     row.append(f, teamBtn("btn-out", t(TEAM.copied ? "team.copied" : "team.copy"), () => teamCopy(f.value), "copy"), teamBtn("btn-quiet", t("team.reset"), (e) => teamResetAsk(e.currentTarget), "reset"));
     inv.appendChild(row);
-  } else inv.appendChild(teamEl("p", "tm-msg", t("team.inviteNa")));
+  } else inv.appendChild(teamEl("p", "tm-msg", "—"));   // 讀不到:缺值「—」,不出〔複製〕〔重設〕(設計 §十)
   if (why) {
     const p = teamEl("p", "tm-reason", t(why)); p.setAttribute("role", "status");
     if (why === "team.r.card") p.appendChild(teamBtn("btn-quiet", t("team.r.addCard"), () => bindGo("bind_set"), "card"));
@@ -443,15 +443,16 @@ function teamRefusalText(res) {
   return text;
 }
 /* 那一行句尾的鈕。text 要是剛畫的那一句才給(同一句換過就不認):
-   - DEPLOY_LOCKED、建立者:〔強制放開並儲存〕——一下放開(team/lock/release,不另外問),再交給 again:金額照常開確認框由他自己按(不替他按),
-     下單方式(沒有確認框的那一個)直接重送
+   - DEPLOY_LOCKED、建立者:一下放開(team/lock/release,不另外問),再交給 again。鈕字照放開之後會發生什麼(設計 SPEC §十):
+     金額(確認框裡、策略組合儲存列)寫〔強制放開〕,放開後錯誤句收掉、焦點回〔儲存〕,由他自己確認;
+     下單方式(沒有確認框,saveToo)寫〔強制放開並儲存〕,放開後直接重送
    - CONFIG_CHANGED:〔重新載入〕(重讀,丟掉這次沒存的修改) */
-function teamErrBtn(text, again, onReload) {
+function teamErrBtn(text, again, onReload, saveToo) {
   if (!teamOn() || !text || text !== TEAM_ERR.text || !TEAM_ERR.refusal) return null;
   const rf = TEAM_ERR.refusal, st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = teamCloud(st);
   if (rf.code === "CONFIG_CHANGED" && onReload) return teamBtn("btn-quiet", t("team.chg.reload"), () => { teamAct("cfg_reload"); onReload(); });
   if (rf.code !== "DEPLOY_LOCKED" || !c || c.team_host.role !== "owner" || !again) return null;
-  const b = teamBtn("btn-quiet", t("team.lock.force"), async () => {
+  const b = teamBtn("btn-quiet", t(saveToo ? "team.lock.forceSave" : "team.lock.force"), async () => {
     if (b.disabled) return; b.disabled = true;
     const r = await window.blave.team("lock/release", {}).catch(() => null);
     if (!(r && r.ok)) { b.disabled = false; srSay(teamErrText(r)); return; }

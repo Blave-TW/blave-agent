@@ -13648,7 +13648,7 @@ msgstr "TOUCHANCE quotes: the connect check's result type, connecting and discon
 
 # 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
 msgid "priv.c.feat.19"
-msgstr "Team: the type of action when creating, approving, removing or sharing a machine, never names or amounts"
+msgstr "Team: action types such as create, approve and remove, never names or amounts"
 
 msgid "tc.name"
 msgstr "TOUCHANCE"
@@ -13948,9 +13948,6 @@ msgstr "Reset the Invite Link?"
 msgid "team.resetB"
 msgstr "The old link stops working right away. Requests already sent stay."
 
-msgid "team.inviteNa"
-msgstr "The invite link can't be read right now. Check back later."
-
 msgid "team.r.noHost"
 msgstr "Members can share a Linux cloud machine once you have one."
 
@@ -14027,7 +14024,7 @@ msgid "team.loading"
 msgstr "Loading…"
 
 msgid "team.readFail"
-msgstr "Can't load your team right now. Try again later."
+msgstr "Couldn't load your team."
 
 msgid "team.retry"
 msgstr "Retry"
@@ -14086,9 +14083,9 @@ msgstr "Manage your own machine on the website"
 msgid "team.payerEmpty"
 msgstr "Your team's Blave AI credit is used up, so this turn didn't run. Ask {owner} to top up."
 
-# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1):設計 v2 SPEC 沒寫這句,待設計師核
+# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1);字由設計 SPEC §十定稿
 msgid "team.payerNa"
-msgstr "Blave couldn't confirm who pays for this turn, so it didn't run. Try again shortly."
+msgstr "This turn didn't run. Send it again shortly."
 
 msgid "team.j.t"
 msgstr "Add {name} to the Team?"
@@ -14124,7 +14121,7 @@ msgid "team.j.can"
 msgstr "They canceled their plan. Once they join, you renew it."
 
 msgid "team.j.res"
-msgstr "They still have a machine, so it's priced at that machine's rate. You can ask them to terminate it first."
+msgstr "They still have a machine, so you pay its rate. You can ask them to terminate it first."
 
 msgid "team.j.ret"
 msgstr "They join even if this charge fails, and it retries daily."
@@ -14142,10 +14139,7 @@ msgid "team.j.grantGo"
 msgstr "Give Access"
 
 msgid "team.j.quoteFail"
-msgstr "The amount can't be read right now. Try again later."
-
-msgid "team.j.busy"
-msgstr "This request is being processed. Check back shortly."
+msgstr "Couldn't get the amount. Try again later."
 
 msgid "team.j.changed"
 msgstr "The amount changed. Check it and confirm again."
@@ -14235,7 +14229,7 @@ msgid "team.ds.go"
 msgstr "Disband"
 
 msgid "team.err.generic"
-msgstr "Something went wrong. Try again later."
+msgstr "That didn't go through. Try again later."
 
 msgid "team.err.busy"
 msgstr "Still working on it. Try again shortly."
@@ -14253,6 +14247,10 @@ msgid "team.lock1"
 msgstr "{name} is editing the team machine. Free within a minute."
 
 msgid "team.lock.force"
+msgstr "Force Release"
+
+# 下單方式那一處(沒有確認框、放開後自動重送)才說「並儲存」;金額確認框與策略組合儲存列用 team.lock.force(設計 SPEC §十)
+msgid "team.lock.forceSave"
 msgstr "Force Release and Save"
 
 msgid "team.chg"
