@@ -421,7 +421,7 @@ msgid "turn.engineFailed"
 msgstr "Engine setup failed: {msg}"
 
 msgid "AGENT_BIN_MISSING"
-msgstr "The Codex engine isn’t downloaded yet. Open Connect and press Connect"
+msgstr "The Codex engine isn’t downloaded yet. In Settings › Model access, press Sign in on the Codex row."
 
 msgid "AGENT_BIN_DOWNLOADING"
 msgstr "Not sent: the Codex engine is still downloading. Send again when it’s done."

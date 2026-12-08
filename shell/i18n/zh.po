@@ -435,7 +435,7 @@ msgid "turn.engineFailed"
 msgstr "引擎準備失敗：{msg}"
 
 msgid "AGENT_BIN_MISSING"
-msgstr "還沒下載 Codex 引擎，到連結畫面按〔連結〕"
+msgstr "還沒下載 Codex 引擎。到 設定 › 模型接入 的 Codex 那一列按「登入」。"
 
 msgid "AGENT_BIN_DOWNLOADING"
 msgstr "這一輪沒送出：正在下載 Codex 引擎，好了再送一次。"
