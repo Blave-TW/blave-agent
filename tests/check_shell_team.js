@@ -183,6 +183,16 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     t("換帳號時在途的讀取回來不畫上去", T0.data === null); }
   t("每個作廢策略庫快取的地方(登入、登出、換帳號)都一起 teamReset", (() => { const a = read(path.join(R, "app.js")); return (a.match(/libInvalidate\(\); if \(typeof teamReset === "function"\) teamReset\(\);/g) || []).length === (a.match(/libInvalidate\(\)/g) || []).length; })());
 
+  // ── 稽核 P2-4:同意框的金額在外語面寫 TWD 附換算(pricing 外語面幣別第 4 點),zh 不變;鈕字只寫 TWD ──
+  { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, setAttribute() {}, addEventListener() {}, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c); } }; return e; };
+    const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null }, window: { blave: { featureFlags: async () => ({ team: true }) } }, localStorage: { getItem: () => null }, console, Promise, setTimeout };
+    vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx);
+    const unitOf = (well, i) => well.kids[i].kids[1].kids[0].textContent;
+    vm.runInContext("setLang('en')", cx); const en = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx), enS = vm.runInContext("teamWell({ action: 'schedule', amount_twd: 888, next_charge_at: '2026-12-20T00:00:00Z' })", cx);
+    vm.runInContext("setLang('zh')", cx); const zh = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx);
+    t("同意框明細格:en 第一個金額寫 TWD 附換算、第二列不重複;schedule 換算接在每 30 天那一列;zh 只寫 TWD", /^TWD \(about[ \u00a0][0-9.,]+\u00a0USD\)$/.test(unitOf(en, 0)) && unitOf(en, 1) === "TWD"
+      && /^TWD \(about /.test(unitOf(enS, 1)) && unitOf(zh, 0) === "TWD" && unitOf(zh, 1) === "TWD", [unitOf(en, 0), unitOf(en, 1), unitOf(enS, 1), unitOf(zh, 0)]); }
+
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));
   const keys = (lang) => Object.keys(STR[lang]).filter((k) => k.indexOf("team.") === 0);
