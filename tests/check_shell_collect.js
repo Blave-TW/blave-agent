@@ -227,7 +227,7 @@ ok("§10.4:腳本抓不到也出舊資料句(failed 標記),手動資料照舊",
   { const kind = new Function(cut("scCronKind") + "; return scCronKind;")();
     ok("排程下拉:畫面的 scCronKind 跟主行程 cronKind 每一條都一樣", ["30 15 * * 1-5", "0 9 * * *", "5 * * * *", "0 8 * * 3", "0 8 1 * *", "0 8 * * 1,3", "*/5 * * * *", "0 24 * * *"]
       .every((c) => JSON.stringify(kind(c)) === JSON.stringify(C.cronKind(c)))); }
-  ok("M6:第一步照達錢定稿 M2 的順序:即時行情、收集腳本、手動更新,金鑰放最後(key-in-add-data §2);標題那句只當 sr-only legend", /\[\["rt", tcRtOpen\], \["script", scDescPaint\], \["manual", udAddManual\], \["key", srcKeyNew\]\]/.test(R) && /udEl\("legend", "sr-only", t\("ud\.src\.q"\)\)/.test(R));
+  ok("M6:第一步照走查 0174 A3 的順序:收集腳本、手動更新、即時行情,金鑰放最後(key-in-add-data §2);標題那句只當 sr-only legend", /\[\["script", scDescPaint\], \["manual", udAddManual\], \["rt", tcRtOpen\], \["key", srcKeyNew\]\]/.test(R) && /udEl\("legend", "sr-only", t\("ud\.src\.q"\)\)/.test(R));
   { const body = cut("scPaintDetail");
     ok("M2→0.1.74 詳情骨架(collect-detail-redesign §3):補歷史只有一顆、在動作列(現在跑一次｜暫停｜補歷史……刪除),動作列在資料表之前",
       (body.match(/udFillBtn\(\)/g) || []).length === 1 && !/udFillOpen|ud-fill/.test(body) && /btns\.push\(udBtn\("btn-out", t\(S\.enabled \? "sc\.pause" : "sc\.resume"\), \(\) => scToggle\(D, S\.enabled\)\), udFillBtn\(\)\);/.test(body)

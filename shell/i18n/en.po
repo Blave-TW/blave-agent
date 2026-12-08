@@ -1576,10 +1576,10 @@ msgid "cx.note.bitgetUtaOnly"
 msgstr "Bitget Unified Trading Account (UTA) keys only."
 
 msgid "cx.paper"
-msgstr "Paper trading (no keys)"
+msgstr "Paper account (no keys)"
 
 msgid "cx.paperShort"
-msgstr "Paper trading"
+msgstr "Paper account"
 
 msgid "cx.connect"
 msgstr "Connect Account"
@@ -2303,10 +2303,10 @@ msgid "tr.typeCNextHost"
 msgstr "Multi-asset strategies can auto-trade once the machine's software is updated."
 
 msgid "tr.pick.twd"
-msgstr "Paper trading can trade Taiwan stocks once the machine's software is updated"
+msgstr "The paper account can trade Taiwan stocks once the machine's software is updated"
 
 msgid "tr.pick.twdKeep"
-msgstr "Paper trading can trade Taiwan stocks once the machine's software is updated; once unchecked, it can’t be added back"
+msgstr "The paper account can trade Taiwan stocks once the machine's software is updated; once unchecked, it can’t be added back"
 
 msgid "tr.pick.txf"
 msgstr "{venue} only trades Taiwan index futures (TXF / MXF / TMF)"
@@ -2542,7 +2542,7 @@ msgid "tr.unbindWarn"
 msgstr "Login details are removed from this computer and trading stops. Portfolio and amounts are kept; save once after reconnecting."
 
 msgid "tr.unbindWarnPaper"
-msgstr "Reconnecting paper trading makes its equity and positions start over; trade history stays. Your portfolio and amounts are kept; save once after reconnecting."
+msgstr "Reconnecting the paper account makes its equity and positions start over; trade history stays. Your portfolio and amounts are kept; save once after reconnecting."
 
 # 解除綁定確認框(spec unbind-positions-2026-11-05 A 版 §4;混合機器 unbind-consistency §5)。zh 為準,web workspace_pf_ub_* 同字
 msgid "tr.ub.x0"
@@ -8449,7 +8449,7 @@ msgid "pres.noMove"
 msgstr "This computer hasn’t reported progress. Press again; a step that’s still running won’t run twice."
 
 msgid "pres.mac.lead"
-msgstr "President Futures needs a Windows computer. On a Mac, start with paper trading, or use a Windows cloud machine."
+msgstr "President Futures needs a Windows computer. On a Mac, start with a paper account, or use a Windows cloud machine."
 
 
 
@@ -10158,9 +10158,9 @@ msgstr "Keys stay on this computer."
 msgid "cx.fact.keyCloud"
 msgstr "Keys stay on your cloud machine."
 
-# Connect dialog (0.1.52 plan 1, spec connect-account-plan1): quiet button at the left of the footer; binds paper trading and closes
+# Connect dialog (0.1.52 plan 1, spec connect-account-plan1): quiet button at the left of the footer; binds the paper account and closes
 msgid "cx.paperFoot"
-msgstr "Try Paper Trading First"
+msgstr "Try a Paper Account First"
 
 # Quiet button next to the picked venue's name: back to the venue tiles
 msgid "cx.change"
@@ -10192,13 +10192,13 @@ msgstr "IP copied"
 msgid "cx.chk.ipAdd"
 msgstr "If you set an IP whitelist, add this computer’s IP:"
 
-# Opened again with paper trading bound: line above the venue tiles
+# Opened again with the paper account bound: line above the venue tiles
 msgid "cx.replacePaper"
-msgstr "A real account replaces paper trading."
+msgstr "A real account replaces the paper account."
 
 # 已綁模擬、自動下單正在跑、選了一家:主鈕正上方一句(沒在跑不出)
 msgid "cx.replacePaperRun"
-msgstr "Connecting stops paper trading and pauses auto-trading."
+msgstr "Connecting stops the paper account and pauses auto-trading."
 
 # Mac: no futures tiles; this line sits under the "Taiwan futures" label
 msgid "cx.macTw"
@@ -10327,7 +10327,7 @@ msgid "capl.found"
 msgstr "Found a Capital certificate on this computer, expiring {date}. Next, enter your national ID number and trading password."
 
 msgid "capl.mac"
-msgstr "Capital needs Windows. On a Mac, start with paper trading, or use a Windows cloud machine."
+msgstr "Capital needs Windows. On a Mac, start with a paper account, or use a Windows cloud machine."
 
 # 群益本機帳密表單之後(0.1.28;renderer/capital_local.js)。帳密存在哪(主行程 safeStorage)
 msgid "capl.store"
@@ -12009,7 +12009,7 @@ msgid "p3.err.walletShort"
 msgstr "Your balance doesn't cover this."
 
 msgid "p3.c.paperH"
-msgstr "Paper-trade your strategy, no AI needed"
+msgstr "Run your strategy on a paper account, no AI needed"
 
 msgid "p3.c.recent"
 msgstr "Most recent: {name}"

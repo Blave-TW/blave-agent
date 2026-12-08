@@ -63,13 +63,13 @@ msgid "cn.detecting"
 msgstr "偵測中…"
 
 msgid "cn.connect"
-msgstr "連結"
+msgstr "連接"
 
 msgid "cn.use"
 msgstr "使用"
 
 msgid "cn.foot"
-msgstr "連結後可以隨時更換。"
+msgstr "連接後可以隨時更換。"
 
 msgid "cn.mkt.step"
 msgstr "最後一步"
@@ -1591,10 +1591,10 @@ msgid "cx.note.bitgetUtaOnly"
 msgstr "只收 Bitget 統一帳戶（UTA）的金鑰。"
 
 msgid "cx.paper"
-msgstr "模擬交易（免金鑰）"
+msgstr "模擬帳戶（免金鑰）"
 
 msgid "cx.paperShort"
-msgstr "模擬交易"
+msgstr "模擬帳戶"
 
 msgid "cx.connect"
 msgstr "連接帳戶"
@@ -2326,10 +2326,10 @@ msgid "tr.typeCNextHost"
 msgstr "多標的策略要等主機的程式更新後，才能自動下單。"
 
 msgid "tr.pick.twd"
-msgstr "模擬交易要等主機的程式更新後，才能下台股"
+msgstr "模擬帳戶要等主機的程式更新後，才能下台股"
 
 msgid "tr.pick.twdKeep"
-msgstr "模擬交易要等主機的程式更新後才能下台股，取消勾選後不能再加回來"
+msgstr "模擬帳戶要等主機的程式更新後才能下台股，取消勾選後不能再加回來"
 
 msgid "tr.pick.txf"
 msgstr "{venue}只能下台指期（TXF／MXF／TMF）"
@@ -2566,7 +2566,7 @@ msgid "tr.unbindWarn"
 msgstr "登入資料會從這台電腦移除，下單停止。策略組合和金額保留，重新連接後存一次即可。"
 
 msgid "tr.unbindWarnPaper"
-msgstr "重新連接模擬交易後，權益與部位從頭算，成交紀錄保留。策略組合和金額保留，存一次即可。"
+msgstr "重新連接模擬帳戶後，權益與部位從頭算，成交紀錄保留。策略組合和金額保留，存一次即可。"
 
 # 解除綁定確認框(spec unbind-positions-2026-11-05 A 版 §4;混合機器 unbind-consistency §5)。zh 為準,web workspace_pf_ub_* 同字
 msgid "tr.ub.x0"
@@ -8479,7 +8479,7 @@ msgid "pres.noMove"
 msgstr "這台電腦一直沒有回報進度。再按一次，正在跑的話不會跑兩次。"
 
 msgid "pres.mac.lead"
-msgstr "統一期貨要用 Windows 電腦。Mac 上可以先用模擬交易，或改用 Windows 雲端主機。"
+msgstr "統一期貨要用 Windows 電腦。Mac 上可以先用模擬帳戶，或改用 Windows 雲端主機。"
 
 
 
@@ -10200,7 +10200,7 @@ msgstr "金鑰只存在你的雲端主機。"
 
 # 連接框(0.1.52 案一,spec connect-account-plan1):框腳左邊的文字鈕,按了直接綁模擬交易並關框
 msgid "cx.paperFoot"
-msgstr "先用模擬交易"
+msgstr "先用模擬帳戶"
 
 # 選了一家之後頭列名稱旁的文字鈕:回交易所磚
 msgid "cx.change"
@@ -10234,11 +10234,11 @@ msgstr "設了 IP 白名單的話，加進這台電腦的 IP："
 
 # 已綁模擬再打開:交易所磚上方一句
 msgid "cx.replacePaper"
-msgstr "連上真實帳戶會取代模擬交易。"
+msgstr "連上真實帳戶會取代模擬帳戶。"
 
 # 已綁模擬、自動下單正在跑、選了一家:主鈕正上方一句(沒在跑不出)
 msgid "cx.replacePaperRun"
-msgstr "連上後模擬交易停止，自動下單先暫停。"
+msgstr "連上後模擬帳戶停止，自動下單先暫停。"
 
 # Mac 不出期貨磚,「台灣期貨」標籤下這一句,後面接文字鈕 cx.macTwGo(spec p3-0160 §11)
 msgid "cx.macTw"
@@ -10367,7 +10367,7 @@ msgid "capl.found"
 msgstr "這台電腦找到群益憑證，到期 {date}。接著填身分證字號和交易密碼。"
 
 msgid "capl.mac"
-msgstr "群益需要 Windows。可以先用模擬交易，或改用 Windows 雲端主機。"
+msgstr "群益需要 Windows。可以先用模擬帳戶，或改用 Windows 雲端主機。"
 
 # 群益本機帳密表單之後(0.1.28;renderer/capital_local.js)。帳密存在哪(主行程 safeStorage)
 msgid "capl.store"
@@ -12061,7 +12061,7 @@ msgid "p3.err.walletShort"
 msgstr "錢包不夠付這一筆。"
 
 msgid "p3.c.paperH"
-msgstr "策略接模擬交易，不用 AI"
+msgstr "策略接模擬帳戶，不用 AI"
 
 msgid "p3.c.recent"
 msgstr "最近一支：{name}"

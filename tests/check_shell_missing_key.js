@@ -323,8 +323,8 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
 
     addBtn.focus(); K2.udAddOpen(addBtn);
     const o = opts();
-    ok("新增資料框四格,順序:即時行情、收集腳本、手動更新、金鑰;焦點落在第一格", o.map((b) => b.dataset.src).join() === "rt,script,manual,key"
-      && o.map((b) => b.querySelector(".n").textContent).join() === "即時行情,收集腳本,手動更新,金鑰" && doc2.activeElement === o[0], o.map((b) => b.dataset.src).join());
+    ok("新增資料框四格,順序:收集腳本、手動更新、即時行情、金鑰(走查 0174 A3);焦點落在第一格收集腳本", o.map((b) => b.dataset.src).join() === "script,manual,rt,key"
+      && o.map((b) => b.querySelector(".n").textContent).join() === "收集腳本,手動更新,即時行情,金鑰" && doc2.activeElement === o[0], o.map((b) => b.dataset.src).join());
     ok("第四格描述:「存資料商的金鑰，給腳本和策略用。」(en: Store a data provider’s key for scripts and strategies.)",
       o[3].querySelector(".m").textContent === "存資料商的金鑰，給腳本和策略用。" && EN["ud.src.key"] === "Key" && EN["ud.src.keyD"] === "Store a data provider’s key for scripts and strategies.");
     o[3].click();

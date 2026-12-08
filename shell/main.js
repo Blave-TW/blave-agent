@@ -5181,7 +5181,7 @@ function setRestarting(v) {
   try { const st = { ...updater().state(), backup: _officialBackup, restarting: !!v }; for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send("update-state", st); } catch (_) { /* 畫面壞掉不擋重開 */ }
   startStep("tray", traySync);
 }
-let tmLabels = { running: "Auto trading is running", paperVenue: "Paper trading", pause: "Pause Trading (Keep Positions)", open: "Open Blave", quit: "Quit Blave…",
+let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account", pause: "Pause Trading (Keep Positions)", open: "Open Blave", quit: "Quit Blave…",
   notifTitle: "Trading paused", notifBody: "Positions were not touched.", pauseFail: "The pause command didn’t go through. Trading may still be running.",
   phoneHalt: "Trading paused from your phone", phoneHaltFail: "The pause from your phone didn’t go through",
   loginBootTitle: "Auto trading hasn’t resumed", loginBootBody: "Exits and stop orders won’t be sent. Press Start Trading in Auto Trading.",

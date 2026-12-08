@@ -1521,7 +1521,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && get("en", "tr.release") === "Release Pause" && get("en", "tr.releaseClose") === "Close Positions and Release" && get("en", "tr.relCloseGo") === "Close Positions and Release"
       && get("en", "tr.acct.btn") === "Confirm Account" && get("en", "tm.pause") === "Pause Trading (Keep Positions)"
       && get("en", "up.restart") === "Restart to finish updating" && get("en", "cx.connect") === "Connect Account" && get("en", "cx.title") === "Connect Account"
-      && get("en", "cx.paperFoot") === "Try Paper Trading First" && get("en", "cx.keyPage") === "Create a Key on {venue}"
+      && get("en", "cx.paperFoot") === "Try a Paper Account First" && get("en", "cx.keyPage") === "Create a Key on {venue}"
       && /Press Start Trading to resume/.test(get("en", "tr.died")) && /“Pause and Close Positions”/.test(get("en", "tr.stopChoice")) && /press Release Pause/.test(get("en", "tr.startOffNoAmtRelease"))
       && ["Start trading", "Pause trading", "Pause and close positions", "Start and catch up positions", "Start, wait for new signals", "Save and place orders", "Release pause", "Close positions and release", "Add and start trading"]
         .every((x) => enNoRun.indexOf(x) < 0 && enMain.indexOf(x) < 0)

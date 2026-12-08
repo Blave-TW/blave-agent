@@ -846,7 +846,7 @@ function scSrcPaint() {
   box.appendChild(udModalHead(t("ud.add")));
   const body = udEl("div", "modal-body ud-mbody"), fs = udEl("fieldset", "cap-opts ud-src");
   fs.appendChild(udEl("legend", "sr-only", t("ud.src.q")));
-  [["rt", tcRtOpen], ["script", scDescPaint], ["manual", udAddManual], ["key", srcKeyNew]].forEach(([k, go]) => {   // 前三格達錢定稿 M2 的順序;金鑰不是資料、放最後;焦點落在第一格
+  [["script", scDescPaint], ["manual", udAddManual], ["rt", tcRtOpen], ["key", srcKeyNew]].forEach(([k, go]) => {   // 走查 ux-walkthrough-0174 A3:最常用的收集腳本放第一格、焦點落在它;即時行情要先裝行情軟體、排第三;金鑰不是資料、放最後
     const b = udBtn("cap-opt ud-srcopt", null, go), tx = udEl("span", "t"); b.dataset.src = k;   // 列的長相照 mockup add:名稱、下一行描述、右邊 chevron(capital.css .cap-opt)
     tx.append(udEl("span", "n", t("ud.src." + k)), udEl("span", "m", t("ud.src." + k + "D")));
     b.append(tx, udEl("span", "chev"));
