@@ -188,7 +188,7 @@ function tcListRow() {
 }
 function tcStatusCell(d) {
   if (d.state === "down") { const td = udEl("td"), s = udEl("span", "ud-st old"), i = udEl("i"); i.setAttribute("aria-hidden", "true"); s.append(i, t("tc.st.down")); td.appendChild(s); return td; }
-  if (d.state === "starting") return udEl("td", "u", t("tc.st.starting"));
+  if (d.state === "starting") { const td = udEl("td"); td.appendChild(udSpinSt(t("tc.st.starting"))); return td; }   // 在等:圓環＋字(同收集腳本第一次在跑)
   return udStatusCell(false);   // 正常;休市也算正常
 }
 // 「用它的策略」:下單中、口數 > 0 的台指期列(跟自動下單頁那一行同一個判斷)
@@ -196,33 +196,33 @@ function tcUsers() {
   const stored = typeof trStored === "function" ? trStored() || {} : {};
   return Object.keys(stored).filter((n) => stored[n] > 0 && typeof trRowIsLot === "function" && trRowIsLot(n));
 }
-// 詳情頁 d-tc(userdata.js udPaint 在 UD.id === TC_ID 時叫)
+// 詳情頁 d-tc(userdata.js udPaint 在 UD.id === TC_ID 時叫)。骨架同另外兩頁(設計 collect-detail-redesign §5):kv 沒值的列不出、值一律一般字
 function tcPaintDetail(root) {
   const c = tcConn(tcReport()), d = tcDetail(c);
-  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, () => { tcPoll(false); udBackToList(); });
-  back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
-  back.appendChild(udEl("span", "", t("ud.nav")));
-  rhead.append(back, udEl("div", "r")); root.appendChild(rhead);
+  root.appendChild(udBackRow(() => { tcPoll(false); udBackToList(); }));
   const head = udEl("header", "main-head ud-head ud-dhead"), h = udEl("h5", "main-head-name", t("tc.name")); h.tabIndex = -1;
   const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("tc.d.sub")), tcStatusCell(d).firstChild || udEl("span"));
   head.append(h, sub);
   if (d.state === "down" && d.why) head.appendChild(udEl("p", "note", t(TC_FAIL_KEY[d.why] || "tc.fail.absent")));
-  const body = udEl("div", "ud-body"), dl = udEl("dl", "ud-kv");
-  const kv = (k, v) => { const w = udEl("div"); w.append(udEl("dt", "", k), v); dl.appendChild(w); };   // 同 userdata.js 的 .ud-kv 列
-  kv(t("tc.d.last"), udEl("dd", "mono", d.lastAt ? t("tc.ck.price", { price: tcPrice(d.lastClose), time: tcTime(d.lastAt) }) : "—"));
-  kv(t("tc.d.use"), udEl("dd", "", t("tc.d.useVal")));
-  const mdd = udEl("dd");
-  if (d.match) {
-    mdd.append(tcMatchEl(d.match.kind, d.match.n, d.match.rate, "tc-match-why"), " ", udEl("span", "u", t("tc.d.matchAt", { time: tcTime(d.match.at) })));
-  } else mdd.textContent = "—";
-  const re = udBtn("btn-quiet", t("tc.recheck"), () => { tcOpen(); tcCheck().then(() => udPaint()); });
-  re.id = "tc-recheck"; if (c && c.busy === "check") re.disabled = true;
-  mdd.append(" ", re); kv(t("tc.ck.match"), mdd);
+  const body = udEl("div", "ud-body");
+  // K 線比對:連接中整列不出;連上了還沒比對過,值只剩〔重新檢查〕
+  let match = null;
+  if (d.state !== "starting") {
+    const re = udBtn("btn-quiet", t("tc.recheck"), () => { tcOpen(); tcCheck().then(() => udPaint()); });
+    re.id = "tc-recheck"; if (c && c.busy === "check") re.disabled = true;
+    match = d.match ? [tcMatchEl(d.match.kind, d.match.n, d.match.rate, "tc-match-why"), udSec(t("tc.d.matchAt", { time: tcTime(d.match.at) })), re] : [re];
+  }
   const users = tcUsers();
-  kv(t("tc.d.users"), udEl("dd", "", users.length ? users.join(LANG === "zh" ? "、" : ", ") : t("ud.none")));
-  body.appendChild(dl);
-  const acts = udEl("div", "acts"), off = udBtn("btn-out", t("tc.disconnect"), async () => { const r = await tcDisconnect(); if (r && r.code === "OK") { tcPoll(false); udBackToList(); } });
-  acts.appendChild(off); body.appendChild(acts);
+  const kv = udKv([
+    [t("tc.d.last"), d.lastAt ? [t("tc.d.lastV", { price: tcPrice(d.lastClose) }), udSec(tcTime(d.lastAt))] : null],   // 沒連上時照留:讓人知道斷在哪一根
+    [t("tc.d.use"), t("tc.d.useVal")],
+    [t("tc.ck.match"), match],
+    [t("tc.d.users"), users.length ? users.join(LANG === "zh" ? "、" : ", ") : null],
+  ]);
+  if (kv) body.appendChild(kv);
+  // 解除連接可以再連回來、不算不可逆:維持描邊鈕,不降成文字鈕
+  const off = udBtn("btn-out", t("tc.disconnect"), async () => { const r = await tcDisconnect(); if (r && r.code === "OK") { tcPoll(false); udBackToList(); } });
+  body.appendChild(udActs([off], false));
   root.append(head, body);
   tcPoll(true);
 }

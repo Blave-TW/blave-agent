@@ -215,6 +215,7 @@ contextBridge.exposeInMainWorld("blave", {
   scTry: (cd) => ipcRenderer.invoke("ud-sc-try", cd),
   scCards: (sid) => ipcRenderer.invoke("ud-sc-cards", sid),
   scTarget: (cd) => ipcRenderer.invoke("ud-sc-target", cd),
+  scDrafts: () => ipcRenderer.invoke("ud-sc-drafts"),
   scDiscard: (cd) => ipcRenderer.invoke("ud-sc-discard", cd),
   scEnable: (cd, choice) => ipcRenderer.invoke("ud-sc-enable", cd, choice),
   scReconfirm: (id, cd, choice) => ipcRenderer.invoke("ud-sc-reconfirm", id, cd, choice),

@@ -112,6 +112,8 @@ function libRecoCmp(a, b) { return (Number(!!(b.is_official || b.verified)) - Nu
 /* 排序選單(spec library-sort-rows-2026-11-06 §3):key 與順序同網頁公開頁 #mp_sort 的 data-sort,另插 installs。
    數值排序時未過關或樣本未滿 1 年的沉底;官方身分不救(比的是數字可不可信)。同值照推薦決勝、缺值排最後(同 web valueSort) */
 const LIB_SORTS = ["reco", "installs", "sample", "sharpe", "mdd", "annual", "newest"];
+// 選單上看得到的三項(spec usage-reorder-desktop-2026-12-07 §3):其餘四個鍵照留(網站同一組鍵、lib_sort 值域不動),選單選不到
+const LIB_SORTS_MENU = ["reco", "installs", "annual"];
 const LIB_SINK_SORTS = ["sharpe", "mdd", "annual"];
 const LIB_FLOOR_YEARS = 1;
 // 用不捨入的年數:#117 樣本 0.98 年捨入成 1.0,第一格講總報酬卻不沉底就對不上(§3.2)
@@ -789,10 +791,10 @@ function libMktPick(mkt) {
   // 選了哪個市場(0.1.59 海外;lib_mkt_pick 只有名字、api 只收一格屬性,另開單一屬性的事件,同 lib_sort)
   if (typeof trackEvent === "function") trackEvent("lib_mkt", { v: mkt === "all" || LIB_MARKETS.includes(mkt) ? mkt : "all" });
 }
-// 排序選單(§3.4):選中那項、觸發器上的值
+// 排序選單(§3.4):選中那項、觸發器上的值。目前的排序不在選單那三項裡就當推薦(清單也在這之後才畫,同一份值)
 function libPaintSort() {
   const B = libBag();
-  if (!LIB_SORTS.includes(B.sort)) B.sort = "reco";
+  if (!LIB_SORTS_MENU.includes(B.sort)) B.sort = "reco";
   $("lib-sort-menu").querySelectorAll(".ct-mi").forEach((b) => {
     const on = b.dataset.sort === B.sort;
     b.setAttribute("aria-checked", on ? "true" : "false");
@@ -805,7 +807,7 @@ function libSortOpen() { libMenuOpen("lib-sort-menu", "lib-sort-trig"); }
 function libSortPick(by) {
   libSortClose(true);
   const B = libBag();
-  if (by === B.sort || !LIB_SORTS.includes(by)) return;
+  if (by === B.sort || !LIB_SORTS_MENU.includes(by)) return;
   B.sort = by; B.scroll = 0; LIB.gone = false;
   try { if (window.blave && typeof window.blave.trackEvent === "function") window.blave.trackEvent("lib_sort", { by }); } catch (_) { }
   libPaint();

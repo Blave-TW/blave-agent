@@ -156,7 +156,7 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
     "tc.match.ok": ["跟 Blave 一樣（{n} 根）", "Same as Blave ({n} bars)"], "tc.match.bad": ["跟 Blave 只有 {x}% 一樣", "Only {x}% same as Blave"],
     "tc.match.badTip": ["實盤對不上時，會自動改用券商或 Blave 的行情。", "When they don't match in live trading, Blave switches to your broker's or its own quotes."],
     "tc.match.skip": ["沒有 Blave 資料可比", "No Blave data to compare"], "tc.recheck": ["重新檢查", "Check Again"],
-    "tc.st.down": ["沒連上", "Not Connected"], "tc.st.starting": ["連接中…", "Connecting…"], "tc.d.last": ["最新一根", "Latest Bar"],
+    "tc.st.down": ["沒連上", "Not Connected"], "tc.st.starting": ["連接中", "Connecting"], "tc.d.last": ["最新一根", "Latest Bar"],
     "tc.d.use": ["用在", "Used For"], "tc.d.useVal": ["實盤 K 線、籌碼", "Live bars, positioning data"], "tc.d.users": ["用它的策略", "Strategies Using It"],
   };
   const off = Object.keys(FINAL).filter((k) => msg("zh", k) !== FINAL[k][0] || msg("en", k) !== FINAL[k][1]);
@@ -165,8 +165,8 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
   const rsrc = fs.readdirSync(path.join(SHELL, "renderer")).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => fs.readFileSync(path.join(SHELL, "renderer", f), "utf8")).join("\n");
   ok("3c M2／M5:tc.src.*、tc.redetect、tc.d.match 三處都拿掉(po 兩語、strings.js、renderer)", GONE.every((k) => msg("zh", k) === null && msg("en", k) === null && !STR.zh[k] && !STR.en[k] && rsrc.indexOf('"' + k + '"') < 0),
     GONE.filter((k) => msg("zh", k) !== null || STR.zh[k] || rsrc.indexOf('"' + k + '"') >= 0));
-  ok("3c M5:連接框與詳情頁共用 tc.ck.match、tc.recheck;詳情頁最新一根的值用 tc.ck.price", (tcs.match(/t\("tc\.ck\.match"\)/g) || []).length === 2 && (tcs.match(/t\("tc\.recheck"\)/g) || []).length === 2
-    && (tcs.match(/t\("tc\.ck\.price", /g) || []).length === 2);
+  ok("3c M5:連接框與詳情頁共用 tc.ck.match、tc.recheck;0.1.74 詳情頁最新一根改成「台指期 {price}」＋第二段時間(tc.d.lastV;collect-detail-redesign §5),tc.ck.price 只剩連接框", (tcs.match(/t\("tc\.ck\.match"\)/g) || []).length === 2 && (tcs.match(/t\("tc\.recheck"\)/g) || []).length === 2
+    && (tcs.match(/t\("tc\.ck\.price", /g) || []).length === 1 && (tcs.match(/t\("tc\.d\.lastV", /g) || []).length === 1);
   { const css = fs.readFileSync(path.join(SHELL, "renderer", "trade.css"), "utf8");
     ok("3c 停用的達錢磚(Mac、雲端)加 is-off:有框沒有底、字 ink-disabled;共用的 .cx-tile:disabled 不動",
       /b\.disabled = !tile\.enabled; if \(!tile\.enabled\) b\.classList\.add\("is-off"\);/.test(tcs)

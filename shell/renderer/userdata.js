@@ -43,7 +43,7 @@ function udNames(list, t3) { const a = (list || []).filter(Boolean); return a.le
 /* ── 純邏輯到此 ── */
 
 // on = 主行程總開關(main.js USER_DATA_ON,經 feature-flags 拿);起手關,問到 true 才開。關著:選單沒有「資料」、兩頁不出舊資料句、資料頁打不開
-const UD = { on: false, open: false, id: null, list: null, failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
+const UD = { on: false, open: false, id: null, list: null, drafts: [], failed: false, detail: null, shown: UD_SHOW, edit: null, addPub: null, staleN: 0, seq: 0, m: null, opener: null,
   staleCache: new Map(), tradeCache: null, seen: new Set() };
 const udEl = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const udBtn = (cls, text, on) => { const b = udEl("button", cls, text); b.type = "button"; if (on) b.addEventListener("click", on); return b; };
@@ -93,13 +93,50 @@ async function udLoad() {
   let r = null;
   if (UD.id === TC_ID) { UD.loading = false; if (UD.open && !$("ud").hidden) udPaint(); return; }   // 達錢的詳情讀回報,不走 udDetail
   if (!UD.id && typeof srcLoad === "function") srcLoad();   // 金鑰區(renderer/datasrc.js)跟清單一起讀
-  try { r = UD.id ? await window.blave.udDetail(UD.id) : await window.blave.udList(); } catch (_) { r = null; }
+  let drafts = null;   // 清單跟待啟用草稿一起讀、一起畫,不先閃一張沒有草稿的清單
+  try { if (UD.id) r = await window.blave.udDetail(UD.id); else [r, drafts] = await Promise.all([window.blave.udList(), window.blave.scDrafts().catch(() => [])]); } catch (_) { r = null; }
   if (seq !== UD.seq) return;
   UD.loading = false;
   UD.failed = !(r && r.ok);
-  if (UD.id) { UD.detail = r && r.ok ? r : null; if (r && r.error === "NOT_FOUND") { UD.id = null; return udLoad(); } }
-  else { UD.list = r && r.ok ? r.sets : UD.list; if (r && r.ok) udCountSet(r.sets); }
-  if (UD.open && !$("ud").hidden) udPaint();
+  if (UD.id) {
+    UD.detail = r && r.ok ? r : null;
+    if (r && r.error === "NOT_FOUND") {   // 資料不在了:回清單;焦點原本在資料頁(重畫後落到 body)就交給標題,在別處(對話框)不搶
+      const a = document.activeElement, mine = !a || a === document.body || $("ud").contains(a);
+      UD.id = null; UD.keep = null; await udLoad(); if (mine) udFocusHead(); return;
+    }
+  }
+  else { UD.list = r && r.ok ? r.sets : UD.list; UD.drafts = Array.isArray(drafts) ? drafts : []; if (r && r.ok) udCountSet(r.sets); }
+  const keep = UD.keep && UD.keep.seq === seq ? UD.keep : null; UD.keep = null;   // 只認發起這一次讀取的那份(被新的讀取蓋掉就不搶焦點、不動捲軸)
+  if (UD.open && !$("ud").hidden) { udPaint(); if (keep) { $("ud").scrollTop = keep.top; if (keep.k) udFocusBack(keep.k); } }
+}
+/* 背景重讀(回合結束、視窗回到前景;設計 data-page-pending-draft §2.5):資料頁開著、在清單或腳本詳情、沒開框才重讀,焦點留在原處。
+   手動資料詳情有輸入列(重畫會吃掉打到一半的字)、達錢自己輪詢,都不重讀。回 true = 有重讀 */
+function udBgReload() {
+  if (!udOn() || !UD.open || $("ud").hidden || UD.m || !$("udm-scrim").hidden || (typeof delCtx !== "undefined" && delCtx)) return false;
+  if (UD.id && (UD.id === TC_ID || !(UD.detail && UD.detail.kind === "script"))) return false;
+  UD.keep = { seq: UD.seq + 1, k: udFocusKey(), top: $("ud").scrollTop };   // udLoad 第一行就 ++UD.seq;整頁重建後捲軸照原位
+  udLoad();
+  return true;
+}
+/* 重畫前記下焦點在哪,重畫後找回同一個:清單列記那一列的資料 id／草稿 id;其他元素依序認 id、data-k、aria-label
+   (同字的鈕,例如每個金鑰來源各一顆〔修改〕,aria-label 帶來源名),都沒有才用同種元素裡的第幾個、而且字要相同。找不到或對不上就交給標題 */
+function udFocusKey() {
+  const a = document.activeElement, root = $("ud");
+  if (!a || a === root || !root.contains(a)) return null;
+  const tr = a.closest("tr[data-go], tr[data-draft]"), tag = a.tagName.toLowerCase();
+  return { go: tr ? tr.dataset.go || null : null, draft: tr ? tr.dataset.draft || null : null, tag, id: a.id || null, dk: (a.dataset && a.dataset.k) || null,
+    aria: a.getAttribute("aria-label"), idx: [...root.querySelectorAll(tag)].indexOf(a), txt: a.textContent };
+}
+function udFocusBack(k) {
+  const root = $("ud");
+  let el = null;
+  if (k.go || k.draft) el = root.querySelector(k.go ? 'tr[data-go="' + k.go + '"] .ud-go' : 'tr[data-draft="' + k.draft + '"] .ud-go');
+  else {
+    const same = [...root.querySelectorAll(k.tag)];
+    el = (k.id && same.find((n) => n.id === k.id)) || (k.dk && same.find((n) => n.dataset && n.dataset.k === k.dk)) || (k.aria && same.find((n) => n.getAttribute("aria-label") === k.aria))
+      || (!k.id && !k.dk && !k.aria && k.idx >= 0 && same[k.idx] && same[k.idx].textContent === k.txt ? same[k.idx] : null);   // 第幾個要連字也一樣:鈕的數量會變(多出〔請 agent 修〕),認錯就按 Enter 開回合
+  }
+  if (el) el.focus({ preventScroll: true }); else udFocusHead();
 }
 async function udCount() { if (!udOn()) return; try { const r = await window.blave.udList(); if (r && r.ok) udCountSet(r.sets); } catch (_) { /* 讀不到就不改 */ } }
 // 選單列尾「n 筆要處理」:過期或失敗(兩種都中算一筆);暫停不算,達錢不在 udList 裡
@@ -134,11 +171,19 @@ function udPaint() {
   const gateState = udGateFill(gate);
   tb.appendChild(blave);
   const tc = tcListRow(); if (tc) tb.appendChild(tc);   // 達錢(連過才有)
+  // 待啟用:agent 試跑過、還沒按啟用的收集腳本(設計 data-page-pending-draft §2):內建列之後、用戶資料之前,新的在上。
+  // 只是入口(跟對話裡的〔啟用〕卡同級):點了開同一張設定卡,外殼自己再試跑;列上沒有任何數字
+  (UD.drafts || []).forEach((d) => {
+    const tr = udEl("tr", "ud-row"); tr.dataset.draft = d.draft;
+    const nameTd = udEl("td"), go = udBtn("ud-go", d.name, () => { trackFeature("ud_sc_draft_go"); scSetupOpen(d.draft, go, null, d.name); }); nameTd.appendChild(go);
+    tr.append(nameTd, udEl("td", "mono u", "—"), udStatusCell(false, "pending"));
+    tb.appendChild(tr);
+  });
   (UD.list || []).forEach((s) => {
     // 名稱格是按鈕(同報告清單 .rpt-row 用按鈕):::after 把點擊區撐滿整列,可及名稱只有名稱,其餘兩格由表格語意帶出
     const tr = udEl("tr", "ud-row"); tr.dataset.go = s.id;
     const nameTd = udEl("td"), go = udBtn("ud-go", s.name, () => udOpenDetail(s.id)); nameTd.appendChild(go);
-    tr.append(nameTd, udEl("td", "mono", s.latest ? udDay(s.latest.date, udLocalDay()) : ""), udStatusCell(s.stale, scListState(s)));
+    tr.append(nameTd, udEl("td", "mono", s.latest ? udDay(s.latest.date, udLocalDay()) : ""), udStatusCell(s.stale, scFirstRun(s.sc) ? "running" : scListState(s)));
     tb.appendChild(tr);
   });
   tbl.appendChild(tb);
@@ -199,23 +244,51 @@ function udFillGateBox(g, opener) {
     if (done && delCtx) delClose(false);
   } });
 }
-// st = 腳本資料的狀態(fail／stale／paused／ok,spec data-sources-scripts §10.2);手動資料只看 stale
+/* st = 腳本資料的狀態(fail／stale／paused／ok,spec data-sources-scripts §10.2);手動資料只看 stale。
+   過期、失敗、暫停同一個樣式(空心墨圈加墨字,不紅;M1);待啟用淡一階(--ink-3 空心圈,讀成還沒開始);第一次在跑是圓環＋「正在跑」 */
 function udStatusCell(stale, st) {
-  const k = st || (stale ? "stale" : "ok");
-  const td = udEl("td"), s = udEl("span", "ud-st" + (k === "ok" ? "" : " old")), d = udEl("i");   // 過期、失敗、暫停同一個樣式(空心墨圈加墨字,不紅;M1) d.setAttribute("aria-hidden", "true");
+  const k = st || (stale ? "stale" : "ok"), td = udEl("td");
+  if (k === "running") { td.appendChild(udSpinSt(t("ud.st.running"))); return td; }
+  const s = udEl("span", "ud-st" + (k === "ok" ? "" : k === "pending" ? " pend" : " old")), d = udEl("i"); d.setAttribute("aria-hidden", "true");
   s.append(d, t("ud.st." + k)); td.appendChild(s); return td;
 }
+// 在等的狀態詞(收集腳本第一次在跑、達錢連接中):圓環＋字,字不帶「…」(設計 collect-detail-redesign §1)
+function udSpinSt(text) { const s = udEl("span", "ud-st"), sp = udEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); s.append(sp, text); return s; }
 
-/* ── 畫:詳情 ── */
+/* ── 畫:詳情(三頁同一副骨架,設計 collect-detail-redesign-2026-12-07 §1)──
+   返回 → 標題＋類型與狀態 → 狀態句(有才出)→ kv(沒值的列整列不出)→ 動作列(描邊鈕靠左,〔刪除〕是同列最右的文字鈕)→ 資料表 → 修改紀錄 */
+function udBackRow(onBack) {
+  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, onBack);
+  back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  back.appendChild(udEl("span", "", t("ud.nav")));
+  rhead.appendChild(back);
+  return rhead;
+}
+// rows = [[標題, 值]];值是字、節點或兩者的陣列,null／空字串／空陣列 = 整列不出;一列都不剩回 null
+function udKv(rows) {
+  const list = rows.filter(([, v]) => v != null && v !== "" && !(Array.isArray(v) && !v.length));
+  if (!list.length) return null;
+  const dl = udEl("dl", "ud-kv");
+  list.forEach(([k, v]) => { const w = udEl("div"), dd = udEl("dd"); (Array.isArray(v) ? v : [v]).forEach((x) => dd.append(x)); w.append(udEl("dt", "", k), dd); dl.appendChild(w); });
+  return dl;
+}
+const udSec = (text) => udEl("span", "sec", text);   // 值的第二段(時間、補充):--ink-2,放不下整段換行
+function udHistVal(D) {
+  if (!D.earliest) return null;
+  const sp = D.spans || [];
+  return [t("ud.kv.histFrom", { date: udFull(D.earliest) })].concat(sp.length ? [udSec(t("ud.kv.histForced", { start: udFull(sp[0][0]), end: udFull(sp[sp.length - 1][1]) }))] : []);
+}
+const udUsers = (D) => (D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : null);
+function udFillBtn() { const b = udBtn("btn-out", t("ud.fill"), () => udFillOpen(b)); b.id = "ud-fill"; b.setAttribute("aria-haspopup", "dialog"); return b; }
+function udActs(btns, del) {
+  const a = udEl("div", "acts"); btns.forEach((b) => a.appendChild(b));
+  if (del) { const d = udBtn("btn-quiet hit44sq ud-del", t("ud.del"), () => udDelAsk(d)); d.setAttribute("aria-haspopup", "dialog"); a.appendChild(d); }
+  return a;
+}
 function udPaintDetail(root) {
   const D = UD.detail && UD.detail.id === UD.id ? UD.detail : null, today = udToday();
   const head = udEl("header", "main-head ud-head ud-dhead");
-  const rhead = udEl("div", "ud-rhead"), back = udBtn("rpt-back", null, udBackToList);   // 頁首第一列(返回＋補歷史)排在 header 外面:.main-head 的格線把標題釘在第一列
-  back.innerHTML = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
-  back.appendChild(udEl("span", "", t("ud.nav")));
-  const right = udEl("div", "r");
-  if (D) { const fill = udBtn("btn-out", t("ud.fill"), () => udFillOpen(fill)); fill.id = "ud-fill"; fill.setAttribute("aria-haspopup", "dialog"); right.appendChild(fill); }
-  rhead.append(back, right); root.appendChild(rhead);
+  root.appendChild(udBackRow(udBackToList));   // 返回列排在 header 外面:.main-head 的格線把標題釘在第一列
   if (!D) { if (!UD.loading) head.appendChild(udEl("p", "ud-say", t("ud.loadFail"))); root.appendChild(head); return; }   // 讀取中不出「讀不到」(canon Loader:短讀取不畫東西)
   if (D.kind === "script") return scPaintDetail(root, head, D, today);
   const h = udEl("h5", "main-head-name", D.name); h.tabIndex = -1;
@@ -224,6 +297,9 @@ function udPaintDetail(root) {
   const mi = D.stale ? udMissing(D.missing) : null;
   if (mi) head.appendChild(udEl("p", "note", mi.list ? t("ud.missing", { dates: mi.list.map((d) => udDay(d, today)).join(LANG === "zh" ? "、" : ", ") }) : t("ud.missingSince", { start: udDay(mi.start, today), n: String(mi.n) })));
   const body = udEl("div", "ud-body");
+  const kv = udKv([[t("ud.sec.hist"), udHistVal(D)], [t("ud.sec.users"), udUsers(D)]]);
+  if (kv) body.appendChild(kv);
+  body.appendChild(udActs([udFillBtn()], true));
   body.appendChild(udTable(D, today));
   if (D.rows.length > UD.shown) body.appendChild(udEl("div", "acts ud-more")).appendChild(udBtn("btn-quiet", t("ud.more"), () => { UD.after = { more: UD.shown }; UD.shown += UD_MORE; udPaint(); }));
   if (D.revisions.length) {
@@ -232,16 +308,6 @@ function udPaintDetail(root) {
     D.revisions.forEach((r) => { const li = udEl("li"); li.append(udEl("span", "at mono", udStamp(r.at, today)), t("ud.logChange", { date: udDay(r.date, today), from: udVals(D, r.from), to: udVals(D, r.to) })); ul.appendChild(li); });
     body.appendChild(ul);
   }
-  if (D.earliest) {
-    body.appendChild(udEl("div", "pf-sec", t("ud.sec.hist")));
-    let s = t("ud.histSince", { date: udFull(D.earliest) });
-    if (D.spans.length) s += t("ud.histForced", { start: udFull(D.spans[0][0]), end: udFull(D.spans[D.spans.length - 1][1]) });
-    body.appendChild(udEl("p", "", s));
-  }
-  body.appendChild(udEl("div", "pf-sec", t("ud.sec.users")));
-  body.appendChild(udEl("p", "", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none")));
-  const acts = udEl("div", "acts"), del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del)); acts.appendChild(del);
-  body.appendChild(acts);
   root.append(head, body);
   udRestoreFocus(D);
 }
@@ -814,6 +880,7 @@ function scGive(text) {
 async function scResItems(sid, since) {
   if (!sid || !udOn()) return [];
   let cards = []; try { cards = await window.blave.scCards(sid); } catch (_) { cards = []; }
+  if (typeof udBgReload === "function") udBgReload();   // 回合結束:資料頁開著就重讀,別條對話寫好的草稿自己出現在清單(有沒有出卡都讀)
   if (!Array.isArray(cards)) return [];
   cards = cards.filter((c) => c && typeof c.at === "number" && typeof since === "number" && c.at >= since);
   if (!cards.length) return [];
@@ -825,7 +892,7 @@ async function scResItems(sid, since) {
 async function scCardGo(it, btn) {
   let id = null; try { id = await window.blave.scTarget(it.ref); } catch (_) { id = null; }
   if (id) { scCardDone(it.ref); await udOpenDetail(id); return; }
-  scSetupOpen(it.ref, btn, it.facts && it.facts.replace);
+  scSetupOpen(it.ref, btn, it.facts && it.facts.replace, it.title);
 }
 // 啟用之後:對話裡同一份草稿的卡,鈕換成「看資料」(按下去走 scCardGo 開詳情)
 function scCardDone(cd) {
@@ -837,8 +904,9 @@ function scCardDone(cd) {
 }
 
 /* 設定卡(sc2):先畫「試跑中…」,主行程試跑回來才畫內容 */
-async function scSetupOpen(cd, opener, replace) {
-  UD.m = { kind: "sc", cd, replace: replace || null, step: "trying", choice: null, pub: "", name: null };
+// label = 入口上看得到的名字(待啟用列、對話卡):試跑失敗拿不到 show 時,〔刪除〕的問句用它
+async function scSetupOpen(cd, opener, replace, label) {
+  UD.m = { kind: "sc", cd, replace: replace || null, step: "trying", choice: null, pub: "", name: null, label: typeof label === "string" ? label : "" };
   udModalShow(opener); scSetupPaint();
   let r = null; try { r = await window.blave.scTry(cd); } catch (_) { r = null; }
   const m = UD.m; if (!m || m.cd !== cd) return;
@@ -870,23 +938,31 @@ function scErrKey(code) {
     : code === "NEED_PUBLISH" ? "ud.pub.why" : code === "NEED_KEYS" ? "sc.err.keys" : "sc.err.generic";
 }
 function scHm(h, m) { return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0"); }
+// 分鐘下拉:每 5 分一格;agent 寫的分鐘不在格上(例:07)就多插那一格、照順序排,不改 agent 的值(設計 data-page-pending-draft §7.2)
+function scMinutes(cur) {
+  const a = []; for (let v = 0; v < 60; v += 5) a.push(v);
+  if (Number.isInteger(cur) && cur >= 0 && cur < 60 && !a.includes(cur)) a.push(cur);
+  return a.sort((x, y) => x - y);
+}
 function scHuman(c, agentHuman) {
   if (c.kind === "agent") return agentHuman;
   if (c.kind === "hourly") return t("sc.s.hourly");
-  if (c.kind === "weekly") return t("sc.s.weekly", { d: t("sc.dow." + c.dow), hm: scHm(c.hh, c.mm) });
+  if (c.kind === "weekly") return t("sc.s.weekly", { d: t("sc.dowL." + c.dow), hm: scHm(c.hh, c.mm) });   // 句子裡用全名;下拉用 sc.dow 縮寫
   return t("sc.s." + c.kind, { hm: scHm(c.hh, c.mm) });
 }
 /* 由上到下:名稱(重新確認時不出現)→ kv(試跑抓到、最新一筆、舊資料)→ 多久跑一次 → 缺金鑰 → 錯誤槽 → 取消｜啟用。
    「說明」與「會抓的網址」不畫:網站與金鑰只在下一步的確認框講一次(設計定稿 §0、§4) */
 function scSetupPaint() {
-  const m = UD.m, box = $("udm"); if (!m || m.kind !== "sc") return; box.textContent = "";
+  const m = UD.m, box = $("udm"); if (!m || m.kind !== "sc") return; box.textContent = ""; m.delAsk = false;   // 重畫會拿掉〔刪除〕的小框
   box.appendChild(udModalHead(t(m.replace ? "sc.reconfirm" : "sc.setup")));
   const body = udEl("div", "modal-body ud-mbody sc-setup");
   if (m.step === "trying") { const p = udEl("p", "ud-say", t("sc.trying")); p.setAttribute("role", "status"); body.appendChild(p); box.appendChild(body); return; }
-  if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); return; }
+  if (m.step === "needkey") { box.textContent = ""; scKeyPaint(box); return; }   // 〔刪除〕由 scKeyPaint 的 onPaint 插:加金鑰框自己重畫(srcKeep)也會補回
   if (m.step === "fail") {
     const p = udEl("p", "ud-err", t(m.err || "sc.err.generic")); p.setAttribute("role", "alert"); body.appendChild(p); box.appendChild(body);
-    box.appendChild(udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)])); return;
+    const f = udFoot([udBtn("btn-out", t("ud.del.ok"), udModalClose)]);
+    if (m.err !== "sc.err.expired") { scDelSlot(f, m); body.classList.add("sc-fail"); }   // 已經清掉的沒有東西可刪,也就不用撐高放小確認框
+    box.appendChild(f); return;
   }
   const S = m.show, R = m.res;
   if (!m.replace) {
@@ -903,19 +979,26 @@ function scSetupPaint() {
     if (R.needs_publish) { pubSel = udPubSelect(() => { m.pub = pubSel.value; scSetupSync(); }); dd.appendChild(udPubField(pubSel)); }   // 批 1 那一題,不預選
   }
   body.appendChild(dl);
-  // 多久跑一次:四種(每天、每個交易日、每小時、每週),時間與星期另選;agent 寫的對不到四種才在最上面多一個 agent 的選項
-  const sl = udEl("label", "fld"), ss = udEl("select", "f-input");
+  /* 多久跑一次:四種(每天、每個交易日、每小時、每週);agent 寫的對不到四種才在最上面多一個 agent 的選項。
+     同一列:頻率｜星期(只有每週)｜時 : 分(設計 data-page-pending-draft §7)。時分是兩個下拉、24 小時制:原生時間輸入的面板與 12 小時制 CSS 改不到 */
+  const sf = udEl("div", "fld"), sl = udEl("span", "fld-l", t("sc.f.sched")), row = udEl("div", "sc-sched"), ss = udEl("select", "f-input");
+  sl.id = "udm-sched-l"; row.setAttribute("role", "group"); row.setAttribute("aria-labelledby", sl.id); ss.setAttribute("aria-labelledby", sl.id);
   const opts = (m.agentKind ? [] : [["agent", S.schedule.human]]).concat(SC_KINDS.map((k) => [k, t(k === "hourly" ? "sc.s.hourly" : "sc.k." + k)]));
   opts.forEach(([k, label]) => { const o = udEl("option", "", label); o.value = k; o.selected = m.choice.kind === k; ss.appendChild(o); });
-  sl.append(udEl("span", "fld-l", t("sc.f.sched")), udSelw(ss)); body.appendChild(sl);
-  const timeRow = udEl("div", "ud-f2 sc-time"), ti = udEl("input", "f-input mono"), ds = udEl("select", "f-input");
-  ti.type = "time"; ti.value = scHm(m.choice.hh, m.choice.mm); ti.setAttribute("aria-label", t("sc.f.time"));
-  ti.addEventListener("change", () => { const [h, mi] = ti.value.split(":").map(Number); if (Number.isInteger(h) && Number.isInteger(mi)) { m.choice.hh = h; m.choice.mm = mi; } });
+  const ds = udEl("select", "f-input");
   SC_DOW.forEach((d) => { const o = udEl("option", "", t("sc.dow." + d)); o.value = String(d); o.selected = m.choice.dow === d; ds.appendChild(o); });
   ds.setAttribute("aria-label", t("sc.f.dow")); ds.addEventListener("change", () => { m.choice.dow = Number(ds.value); });
-  const dsw = udSelw(ds);
-  const syncRow = () => { timeRow.hidden = m.choice.kind === "agent" || m.choice.kind === "hourly"; dsw.hidden = m.choice.kind !== "weekly"; };
-  timeRow.append(dsw, ti); body.appendChild(timeRow); syncRow();
+  const hs = udEl("select", "f-input"), ms = udEl("select", "f-input"), num = (sel, v) => { const o = udEl("option", "", String(v).padStart(2, "0")); o.value = String(v); sel.appendChild(o); return o; };
+  for (let h = 0; h < 24; h++) num(hs, h).selected = m.choice.hh === h;
+  scMinutes(m.choice.mm).forEach((v) => { num(ms, v).selected = m.choice.mm === v; });
+  hs.setAttribute("aria-label", t("sc.f.hour")); ms.setAttribute("aria-label", t("sc.f.min"));
+  hs.addEventListener("change", () => { m.choice.hh = Number(hs.value); });
+  ms.addEventListener("change", () => { m.choice.mm = Number(ms.value); });
+  const hm = udEl("span", "sc-hm"), colon = udEl("span", "colon", ":"); colon.setAttribute("aria-hidden", "true");
+  hm.setAttribute("role", "group"); hm.setAttribute("aria-label", t("sc.f.time")); hm.append(udSelw(hs), colon, udSelw(ms));
+  const ssw = udSelw(ss), dsw = udSelw(ds); ssw.classList.add("sc-kind"); dsw.classList.add("sc-dow");
+  const syncRow = () => { hm.hidden = m.choice.kind === "agent" || m.choice.kind === "hourly"; dsw.hidden = m.choice.kind !== "weekly"; };
+  row.append(ssw, dsw, hm); sf.append(sl, row); body.appendChild(sf); syncRow();
   ss.addEventListener("change", () => { m.choice.kind = ss.value; syncRow(); });
   (R.missing_keys || []).forEach((k) => {
     const p = udEl("p", "sc-miss"); p.append(t("sc.f.needKey", { src: scSrc(k) }), " ");
@@ -925,15 +1008,64 @@ function scSetupPaint() {
   const err = udEl("p", "ud-err"); err.id = "udm-errs"; err.setAttribute("role", "alert"); body.appendChild(err);
   box.appendChild(body);
   const go = udBtn("btn-fill", t(m.replace ? "sc.reconfirm" : "sc.enable"), () => scConfirm(go)); go.id = "udm-save";
-  box.appendChild(udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), go]));
+  const foot = udFoot([udBtn("btn-out", t("del.cancel"), udModalClose), go]); scDelSlot(foot, m);
+  box.appendChild(foot);
   scSetupSync();
+}
+/* 設定卡左下的〔刪除〕(設計 data-page-pending-draft §3):文字鈕,按了在鈕上方問一次(canon 貼著控件的小確認框)。
+   問句的名稱用輸入框目前的值,空的用草稿原名;重新確認時問「刪除這個新版本？」,不能讓人以為刪的是整筆資料 */
+function scDelSlot(foot, m) {
+  const w = udEl("span", "sc-delw"), b = udBtn("btn-quiet hit44sq", t("ud.del"), () => scDelAsk(m, b, w));
+  b.id = "udm-del"; b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false");
+  w.appendChild(b); foot.insertBefore(w, foot.firstChild);
+}
+function scDelAsk(m, b, w) {
+  if (m.delAsk) { scDelClose(true); return; }
+  const name = (m.name || "").trim() || (m.show && m.show.name) || m.label || "";
+  const pop = udEl("div", "sc-pop"); pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", t("ud.del"));
+  pop.appendChild(udEl("p", "", m.replace ? t("sc.discard.re") : t("ud.del.q", { name })));
+  const no = udBtn("btn-out", t("del.cancel"), () => scDelClose(true)), yes = udBtn("btn-fill", t("ud.del"), () => scDiscardGo(m, yes));
+  const row = udEl("div", "b"); row.append(no, yes); pop.appendChild(row);
+  w.appendChild(pop); b.setAttribute("aria-expanded", "true"); m.delAsk = true;
+  no.focus();
+}
+function scDelClose(refocus) {
+  const box = $("udm"), pop = box.querySelector(".sc-pop"), b = $("udm-del");
+  if (pop) pop.remove();
+  if (UD.m) UD.m.delAsk = false;
+  if (b) { b.setAttribute("aria-expanded", "false"); if (refocus) b.focus(); }
+}
+/* 確認刪除:lib.collect discard;已經不在(removed false,NO_DRAFT)當成刪掉了 → 關框、重讀,焦點交給頁首標題(那一列已經不在了)。
+   其他失敗(python 起不來、路徑被擋):框留著,錯誤句寫進框裡,焦點回〔刪除〕可以再按 */
+async function scDiscardGo(m, btn) {
+  if (m.discarding) return;
+  m.discarding = true; btn.setAttribute("aria-disabled", "true");
+  let r = null; try { r = await window.blave.scDiscard(m.cd); } catch (_) { r = null; }
+  m.discarding = false;
+  if (UD.m !== m) return;
+  if (!r || !r.ok) {
+    scDelClose(true);
+    let p = $("udm-errs");
+    if (!p) {   // 沒有錯誤槽:補一個;連 body 都沒有就放在框腳前面,錯誤句不能靜默消失
+      const box = $("udm"), body = box.querySelector(".modal-body"), foot = box.querySelector(".modal-foot");
+      p = udEl("p", "ud-err"); p.id = "udm-errs"; p.setAttribute("role", "alert");
+      if (body) body.appendChild(p); else box.insertBefore(p, foot);
+    }
+    p.textContent = t("sc.err.discard");
+    return;
+  }
+  udModalClose();
+  await udLoad();
+  udFocusHead();
+  if (r && r.ok) srSay(t("ud.deleted"));
 }
 /* 加金鑰(只差金鑰;設計 data-keys-in-data-page-2026-12-04 §3 腳本模式;框本身在 renderer/datasrc.js):名稱與欄名照程式鎖住、只貼值。
    要加的與「只會送到 {host}」只來自外殼自己那次試跑(m.need,主行程從 lib 的 missing_keys／missing_hosts 算的)。
    存好不關框:框裡換成「試跑中…」,外殼再試跑一次,接回設定卡(還缺別把就回到這一步;只有存成功才會再試,不會無限迴圈) */
 function scKeyPaint(box) {
   const m = UD.m, groups = (m.need || []).map((g) => ({ src: g.src, fields: g.fields }));
-  if (!m.K) m.K = keyBoxInit({ mode: "fill", from: "script", groups, hosts: [...new Set((m.need || []).flatMap((g) => g.hosts))], saveKey: "src.saveTry", onSaved: () => scKeyRetry(m) });
+  if (!m.K) m.K = keyBoxInit({ mode: "fill", from: "script", groups, hosts: [...new Set((m.need || []).flatMap((g) => g.hosts))], saveKey: "src.saveTry", onSaved: () => scKeyRetry(m),
+    onPaint: (b) => { m.delAsk = false; const f = b.querySelector(".modal-foot"); if (f) scDelSlot(f, m); } });   // 每次畫框都把〔刪除〕插回框腳;重畫拿掉了小框,delAsk 一起歸零
   keyBoxPaint(box, m.K);
 }
 async function scKeyRetry(m) {
@@ -960,11 +1092,18 @@ function scChoice(m) {
   if (m.res.needs_publish && m.res.older > 0) c.publish = Number(m.pub);
   return c;
 }
+/* 排程句放進句子中間。en:首字母小寫(Every day → every day),開頭是星期、月份(整個字比對,Monthly 不算)或縮寫照原樣。
+   zh:模板裡 {sched} 直接接中文,排程句結尾是英數字才補一個半形空格(copy.md 第 13 條:每個交易日 15:30 抓一次／每小時抓一次) */
+const SC_PROPER = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mondays|Tuesdays|Wednesdays|Thursdays|Fridays|Saturdays|Sundays|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b|^[A-Z]{2}/;
+function scMidCase(s) {
+  if (LANG === "en") return SC_PROPER.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+  return /[A-Za-z0-9]$/.test(s) ? s + " " : s;
+}
 /* 確認框(sc3):標題帶資料名;排程、關著時怎樣、只連哪些網站、每把金鑰只送到哪(一把一句)。內容全部來自主行程的試跑與 show-draft */
 function scConfirm(opener) {
   const m = UD.m; if (!m || m.kind !== "sc" || opener.getAttribute("aria-disabled") === "true") return;
   const c = scChoice(m), name = m.replace ? m.show.name : c.name, sep = LANG === "zh" ? "、" : ", ";
-  const lines = [t("sc.cf.when", { sched: c.human }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
+  const lines = [t("sc.cf.when", { sched: scMidCase(c.human) }), t("sc.cf.closed"), t("sc.cf.sites", { list: m.show.domains.join(sep) })];
   Object.entries(m.res.keys || {}).forEach(([k, hs]) => lines.push(t("sc.cf.key", { src: scSrc(k), host: hs.join(sep) })));
   udModalClose();
   confirmBox({ title: t(m.replace ? "sc.cf.titleRe" : "sc.cf.title", { name }), lines, ok: t(m.replace ? "sc.reconfirm" : "sc.enable"), opener: null, onOk: async () => {
@@ -975,18 +1114,24 @@ function scConfirm(opener) {
   } });
 }
 
-/* 詳情(d-sc):頁首「‹ 資料」＋補歷史(udPaintDetail 畫的那一顆,這裡不再放);副標下狀態句與鈕;kv;現在跑一次｜暫停;唯讀表;刪除在最下面 */
+/* 詳情(d-sc;設計 collect-detail-redesign §3):副標下的狀態句與鈕;kv;現在跑一次｜暫停｜補歷史……刪除;唯讀表。
+   有 agent 改好、還沒確認的新版本(collect.status 的 pending):狀態句換成「新版本還沒確認。」〔重新確認〕(設計 data-page-pending-draft §4) */
 function scBadKey(S) { return S.why === "blocked" ? (S.host ? "sc.bad.blocked" : "sc.bad.blockedNo") : "sc.bad." + S.why; }
 // 這支腳本的金鑰 → 「只會送到」那句的 host(job.json 的 keys,用戶確認過的)
 const scKeyHosts = (S, names) => [...new Set((S.keys || []).filter((k) => names.includes(k.name)).flatMap((k) => k.hosts || []))];
+// 剛啟用、第一次正在跑(還沒有任何一次跑完):不寫「正常」,寫圓環＋正在跑
+const scFirstRun = (S) => !!S && S.running === true && !(S.recent || []).length;
 function scPaintDetail(root, head, D, today) {
-  const S = D.sc || { state: "fail", why: "changed", recent: [] };
+  const S = D.sc || { state: "fail", why: "changed", recent: [] }, first = scFirstRun(S);
   const h = udEl("h5", "main-head-name", D.name); h.tabIndex = -1;
-  const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("sc.sub")), udStatusCell(D.stale, S.state).firstChild);
+  const sub = udEl("div", "sub"); sub.append(udEl("span", "", t("sc.sub")), first ? udSpinSt(t("sc.st.first")) : udStatusCell(D.stale, S.state).firstChild);
   head.append(h, sub);
-  if (S.state === "fail" || S.state === "stale") {
+  const miss = S.why === "nokey" && Array.isArray(S.missing) ? S.missing : [];
+  if (S.pending && !(S.state === "fail" && miss.length)) {   // 缺金鑰照講缺金鑰:新版本也會因為缺同一把而試跑不過
+    const p = udEl("p", "note sc-bad"), re = udBtn("btn-quiet", t("sc.reconfirm"), () => scSetupOpen(S.pending, re, D.id, D.name));
+    re.setAttribute("aria-haspopup", "dialog"); p.append(t("sc.re.pending"), " ", re); head.appendChild(p);
+  } else if (S.state === "fail" || S.state === "stale") {
     const p = udEl("p", "note sc-bad");
-    const miss = S.why === "nokey" && Array.isArray(S.missing) ? S.missing : [];
     p.append(S.state === "stale" ? t("sc.stale", { n: String(D.n) }) : t(scBadKey(S), { host: S.host || "", src: [...new Set(miss.map(scSrc))].join(LANG === "zh" ? "、" : ", ") }), " ");
     if (S.why === "fail" && S.state === "fail") p.appendChild(udBtn("btn-quiet", t("sc.viewErr"), (e) => scErrView(D, e.currentTarget)));
     // 缺金鑰:agent 碰不到金鑰,叫它修是錯的出口 →〔加金鑰〕取代〔請 agent 修〕
@@ -998,43 +1143,59 @@ function scPaintDetail(root, head, D, today) {
     if (S.state === "fail") scBadSeen(p, S.why);
   }
   const body = udEl("div", "ud-body");
-  const dl = udEl("dl", "ud-kv"), kv = (k, v, cls) => { const w = udEl("div"), dd = udEl("dd", cls || "", v); w.append(udEl("dt", "", t(k)), dd); dl.appendChild(w); return dd; };
   const stamp = (sec) => udStamp(new Date(sec * 1000 + 8 * 3600000).toISOString().replace("Z", "+08:00"), today);
-  kv("sc.kv.what", S.what || "");
-  kv("sc.kv.freq", S.human || "");
-  // 金鑰:來源名(mono、頓號分隔),每個名字後面〔修改〕;缺金鑰時只寫名字(出口是上面那句的〔加金鑰〕,同一件事一顆鈕)
+  // 金鑰:來源名(程式代號,mono、頓號分隔),每個名字後面〔修改〕;缺金鑰時只寫名字(出口是上面那句的〔加金鑰〕,同一件事一顆鈕)。
+  // 整串包在一個 span 裡:dd 是 flex,頓號不能被當成一格拉開
   const srcs = scKeyGroups((S.keys || []).map((k) => k.name));
+  let keys = null;
   if (srcs.length) {
-    const dd = kv("sc.kv.keys", null), nokey = S.why === "nokey" && S.state === "fail";
+    const nokey = S.why === "nokey" && S.state === "fail";
+    keys = udEl("span", "sc-keys");
     srcs.forEach((g, i) => {
-      if (i) dd.append(LANG === "zh" ? "、" : ", ");
-      dd.appendChild(udEl("span", "mono", g.src));
+      if (i) keys.append(LANG === "zh" ? "、" : ", ");
+      keys.appendChild(udEl("span", "mono", g.src));
       if (!nokey) {
         const names = (S.keys || []).map((k) => k.name).filter((k) => scSrc(k) === g.src);
         const ed = udBtn("btn-quiet sc-kedit", t("src.edit"), (e) => srcEditOpen(g.src, g.fields, scKeyHosts(S, names), e.currentTarget));
-        ed.setAttribute("aria-label", t("src.edit") + " " + g.src); ed.setAttribute("aria-haspopup", "dialog"); dd.appendChild(ed);
+        ed.setAttribute("aria-label", t("src.edit") + " " + g.src); ed.setAttribute("aria-haspopup", "dialog"); keys.appendChild(ed);
       }
     });
   }
-  kv("sc.kv.lastOk", S.lastOk ? stamp(S.lastOk) : "—", "mono");
-  kv("sc.kv.next", S.enabled && S.next ? stamp(S.next / 1000) : "—", "mono");
-  const dots = kv("sc.kv.recent", null, "sc-dots");
+  let dots = null;
   if ((S.recent || []).length) {
-    S.recent.forEach((x) => { const i = udEl("i", "dot " + (x === "ok" ? "ok" : "bad")); i.setAttribute("aria-hidden", "true"); dots.appendChild(i); });   // 成功實心、失敗空心圈(不只靠顏色)
+    dots = udEl("span", "sc-dots");
+    S.recent.forEach((x) => { const i = udEl("i", "dot " + (x === "ok" ? "ok" : "bad")); i.setAttribute("aria-hidden", "true"); dots.appendChild(i); });   // 成功實心、失敗空心圈(不只靠顏色);舊到新、最新在右
     dots.appendChild(udEl("span", "sr-only", t("sc.recentSr", { ok: String(S.recent.filter((x) => x === "ok").length), n: String(S.recent.length) })));
-  } else dots.textContent = "—";
-  kv("sc.kv.hist", D.earliest ? t("ud.histSince", { date: udFull(D.earliest) }) : "—");
-  kv("sc.kv.users", D.usedBy.length ? D.usedBy.map((u) => u.label).join(LANG === "zh" ? "、" : ", ") : t("ud.none"));
-  body.appendChild(dl);
-  const acts = udEl("div", "acts");
-  const run = udBtn("btn-out", t(S.running ? "sc.running" : "sc.runNow"), () => scRunNow(D, run)); if (S.running) run.disabled = true;
-  const pr = udBtn("btn-out", t(S.enabled ? "sc.pause" : "sc.resume"), () => scToggle(D, S.enabled));
-  acts.append(run, pr); body.appendChild(acts);
+  }
+  const kv = udKv([
+    [t("sc.kv.what"), S.what || null],
+    [t("sc.kv.freq"), S.human ? [S.human].concat(S.enabled && S.next ? [udSec(t("sc.kv.nextIn", { t: stamp(S.next / 1000) }))] : []) : null],
+    [t("sc.kv.keys"), keys],
+    [t("sc.kv.recent"), dots ? [dots].concat(S.lastOk ? [udSec(t("sc.kv.lastOkIn", { t: stamp(S.lastOk) }))] : []) : null],
+    [t("sc.kv.hist"), udHistVal(D)],
+    [t("ud.sec.users"), udUsers(D)],
+  ]);
+  if (kv) body.appendChild(kv);
+  const btns = [];
+  if (!first) { const run = udBtn("btn-out", null, () => scRunNow(D, run)); scRunLabel(run, S.running); btns.push(run); }   // 第一次在跑時不出
+  btns.push(udBtn("btn-out", t(S.enabled ? "sc.pause" : "sc.resume"), () => scToggle(D, S.enabled)), udFillBtn());
+  body.appendChild(udActs(btns, true));
   if (D.rows.length) body.appendChild(udTable(D, today, true));
-  const end = udEl("div", "acts"), del = udBtn("btn-out", t("ud.del"), () => udDelAsk(del)); end.appendChild(del);
-  body.appendChild(end);
   root.append(head, body);
   udRestoreFocus(D);
+  if (S.running) scRunWatch(D.id);
+}
+// 等待中的鈕:鈕內圓環＋「正在跑…」,真 disabled
+function scRunLabel(btn, busy) {
+  btn.textContent = ""; btn.disabled = !!busy;
+  if (!busy) { btn.textContent = t("sc.runNow"); return; }
+  const sp = udEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); btn.append(sp, t("sc.running"));
+}
+// 外殼自己起的那一次(啟用後第一次)還在跑:每 3 秒試著背景重讀,跑完圓環換回狀態;開著框時下一輪再試
+function scRunWatch(id) {
+  if (UD.scWatch) return;
+  const tick = () => { UD.scWatch = null; if (!UD.open || UD.id !== id) return; if (!udBgReload()) UD.scWatch = setTimeout(tick, 3000); };
+  UD.scWatch = setTimeout(tick, 3000);
 }
 function scBadSeen(el, why) {
   if (typeof IntersectionObserver !== "function") { trackEvent("ud_sc_bad_shown", { why }); return; }
@@ -1043,7 +1204,7 @@ function scBadSeen(el, why) {
 }
 async function scRunNow(D, btn) {
   trackFeature("ud_sc_run_now");
-  btn.disabled = true; btn.textContent = t("sc.running");
+  scRunLabel(btn, true);
   let r = null; try { r = await window.blave.scRun(D.id); } catch (_) { r = null; }
   srSay(t(r && r.ok && r.status === "ok" ? "sc.ranOk" : "sc.ranBad"));
   udDirty(); await udLoad();
@@ -1072,7 +1233,15 @@ async function scFix(D, why) {
 (function udWire() {
   const sc = $("udm-scrim");
   // 點遮罩一律不關(新增、補歷史都一樣;canon 一般確認框 › 有動作的框點遮罩不關,設計稽核 M4):關閉只走 ✕、取消、Esc
-  sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); udModalClose(); return; } trapTab(e, $("udm")); });
+  sc.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); if (UD.m && UD.m.delAsk) scDelClose(true); else udModalClose(); return; } trapTab(e, $("udm")); });
+  // 設定卡〔刪除〕的小確認框:點框外關(焦點留在點到的地方);Esc 先關小框、再按一次才關設定卡(上一行)
+  // 點到的是別的控件:焦點交給它;點到空白處:焦點回〔刪除〕(不然掉到 body,Esc 關不掉設定卡;視覺稽核 0174 S1)
+  // 空白處的 mousedown 會把焦點清到 body,所以等它過了才把焦點交回〔刪除〕
+  $("udm-scrim").addEventListener("pointerdown", (e) => {
+    if (!(UD.m && UD.m.delAsk) || e.target.closest(".sc-delw")) return;
+    scDelClose(false);
+    if (!e.target.closest("button, input, select, textarea, a[href], [tabindex]")) setTimeout(() => { const b = $("udm-del"); if (b && UD.m) b.focus(); }, 0);
+  });
   // 先問總開關;開著才數過期、重畫選單(選單已經開著的話「資料」列這時才出現)
   // 設定 › 資料來源:資料頁在就不出(金鑰在資料頁那一區);總開關關著或問不到才出,金鑰才有地方放
   const srcCat = (on) => { const c = document.querySelector('.set-cat[data-set-cat="src"]'); if (c) c.hidden = on; };
@@ -1084,5 +1253,5 @@ async function scFix(D, why) {
     const m = $("side-menu"); if (m && !m.hidden && typeof amPaint === "function") amPaint();
   }).catch(() => { UD.on = false; srcCat(false); });
   setInterval(() => { udCount(); UD.tradeCache = null; }, UD_COUNT_MS);   // 跨日:列尾的過期數字與自動下單頁那一句要跟著換
-  window.addEventListener("focus", () => udCount());
+  window.addEventListener("focus", () => { udCount(); udBgReload(); });   // 手機那一輪寫的草稿:電腦版沒有回合結束可掛,回到前景時資料頁開著就重讀
 })();

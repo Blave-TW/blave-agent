@@ -47,30 +47,31 @@ ok("① 市場篩選照舊:加密 × Sharpe 只有加密", P.libVisible(LIST, "c
     && [null, [1], [1, 0], [1, -2], [1, "2"], [1, NaN], "x"].every((v) => P.libSparkPath(v, 88, 28, 2) === null) && !!P.libSparkPath([1, 1], 88, 28, 2)); }
 
 // ── ② 選單 ──
-{ const C = { bag: { sort: "reco", scroll: 420 }, sent: [], painted: 0, closed: [], LIB_SORTS: P.LIB_SORTS, LIB: {} };
+{ const C = { bag: { sort: "reco", scroll: 420 }, sent: [], painted: 0, closed: [], LIB_SORTS: P.LIB_SORTS, LIB_SORTS_MENU: P.LIB_SORTS_MENU, LIB: {} };
   vm.createContext(C); vm.runInContext("var window = { blave: { trackEvent: (e, p) => sent.push(e + ':' + p.by) } }, libBag = () => bag, libPaint = () => { painted++; }, libSortClose = (f) => closed.push(f);\n" + cutFn(src, "libSortPick"), C);
-  C.libSortPick("sharpe"); const s1 = C.bag.scroll; C.bag.scroll = 300; C.libSortPick("sharpe"); const s2 = C.bag.scroll; C.libSortPick("bogus"); C.libSortPick("mdd");
-  ok("② 選排序:選了不同的才送 lib_sort { by }(重選同一項、認不得的值都不送不重畫);換了就捲回頂端;每次都 libSortClose(true)",
-    C.sent.join() === "lib_sort:sharpe,lib_sort:mdd" && C.painted === 2 && C.bag.sort === "mdd" && s1 === 0 && s2 === 300 && C.closed.join() === "true,true,true,true", JSON.stringify({ sent: C.sent, painted: C.painted, s1, s2 })); }
+  C.libSortPick("annual"); const s1 = C.bag.scroll; C.bag.scroll = 300; C.libSortPick("annual"); const s2 = C.bag.scroll; C.libSortPick("bogus"); C.libSortPick("sharpe"); C.libSortPick("installs");
+  ok("② 選排序:選了不同的才送 lib_sort { by }(重選同一項、認不得的值、選單上拿掉的鍵都不送不重畫);換了就捲回頂端;每次都 libSortClose(true)",
+    C.sent.join() === "lib_sort:annual,lib_sort:installs" && C.painted === 2 && C.bag.sort === "installs" && s1 === 0 && s2 === 300 && C.closed.join() === "true,true,true,true,true", JSON.stringify({ sent: C.sent, painted: C.painted, s1, s2 })); }
 { const el = (o) => Object.assign({ textContent: "", attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } }, o);
-  const items = P.LIB_SORTS.map((k) => { const l = el({ textContent: "L:" + k }); return el({ dataset: { sort: k }, querySelector: () => l }); });
+  const items = P.LIB_SORTS_MENU.map((k) => { const l = el({ textContent: "L:" + k }); return el({ dataset: { sort: k }, querySelector: () => l }); });
   const dom = { "lib-sort-menu": { querySelectorAll: () => items }, "lib-sort-v": el(), "lib-sort-trig": el() };
-  const C = { LIB_SORTS: P.LIB_SORTS, LIB_SINK_SORTS: P.LIB_SINK_SORTS, $: (id) => dom[id], t: (k) => "T:" + k, bag: { sort: "reco" } };
+  const C = { LIB_SORTS: P.LIB_SORTS, LIB_SORTS_MENU: P.LIB_SORTS_MENU, LIB_SINK_SORTS: P.LIB_SINK_SORTS, $: (id) => dom[id], t: (k) => "T:" + k, bag: { sort: "reco" } };
   vm.createContext(C); vm.runInContext("var libBag = () => bag;\n" + cutFn(src, "libPaintSort"), C);
-  const seen = ["reco", "installs", "sample", "sharpe", "mdd", "annual", "newest", "old"].map((k) => { C.bag.sort = k; C.libPaintSort(); return [k, dom["lib-sort-v"].textContent, items.filter((x) => x.attrs["aria-checked"] === "true").length]; });
-  ok("② 觸發器寫選中那項、恰一項 checked;bag 是舊值就回推薦;不掛 aria-describedby(提示泡整顆拿掉)",
-    seen.every(([k, v, n]) => v === "L:" + (k === "old" ? "reco" : k) && n === 1) && C.bag.sort === "reco" && !("aria-describedby" in dom["lib-sort-trig"].attrs), JSON.stringify(seen)); }
+  const seen = ["reco", "installs", "sample", "sharpe", "mdd", "annual", "newest", "old"].map((k) => { C.bag.sort = k; C.libPaintSort(); return [k, dom["lib-sort-v"].textContent, items.filter((x) => x.attrs["aria-checked"] === "true").length, C.bag.sort]; });
+  ok("② 觸發器寫選中那項、恰一項 checked;bag 是舊值、或是選單上拿掉的四個鍵(usage-reorder-desktop §3.2 退路)就回推薦(清單也跟著照推薦畫);不掛 aria-describedby(提示泡整顆拿掉)",
+    seen.every(([k, v, n, b]) => { const want = ["reco", "installs", "annual"].includes(k) ? k : "reco"; return v === "L:" + want && n === 1 && b === want; }) && !("aria-describedby" in dom["lib-sort-trig"].attrs), JSON.stringify(seen)); }
 { const i = html.indexOf('id="lib-sort-menu"'), menu = html.slice(i, html.indexOf("</div>", i)), btns = menu.match(/<button[^>]*>/g) || [];
   const trigI = html.indexOf('id="lib-sort-trig"');
-  ok("② index.html:排序在市場選單後面、同一個 .lib-tools;data-sort 的順序 = LIB_SORTS;選項全是 menuitemradio、tabindex=-1、只有推薦選中;沒有提示泡:觸發器不帶 aria-describedby、後面直接接面板(app.js tipEsc 認的是 .tip,面板不是,所以 Esc 照舊交給選單)",
+  ok("② index.html:排序在市場選單後面、同一個 .lib-tools;選單只列三項:推薦、安裝最多、年化報酬(usage-reorder-desktop-2026-12-07;LIB_SORTS 仍是七個鍵,網站與 lib_sort 值域不動);選項全是 menuitemradio、tabindex=-1、只有推薦選中;沒有提示泡:觸發器不帶 aria-describedby、後面直接接面板(app.js tipEsc 認的是 .tip,面板不是,所以 Esc 照舊交給選單)",
     html.indexOf('id="lib-sort"') > html.indexOf('id="lib-mkt"') && html.indexOf('id="lib-sort"') < html.indexOf('id="lib-back"')
-    && JSON.stringify((menu.match(/data-sort="(\w+)"/g) || []).map((x) => x.split('"')[1])) === JSON.stringify([...P.LIB_SORTS])
-    && btns.length === 7 && btns.every((x) => /role="menuitemradio"/.test(x) && /tabindex="-1"/.test(x)) && btns.filter((x) => /aria-checked="true"/.test(x)).length === 1 && /aria-checked="true"[^>]*data-sort="reco"/.test(btns[0])
+    && JSON.stringify((menu.match(/data-sort="(\w+)"/g) || []).map((x) => x.split('"')[1])) === '["reco","installs","annual"]' && JSON.stringify([...P.LIB_SORTS_MENU]) === '["reco","installs","annual"]'
+    && P.LIB_SORTS_MENU.every((k) => P.LIB_SORTS.includes(k)) && P.LIB_SORTS.length === 7
+    && btns.length === 3 && btns.every((x) => /role="menuitemradio"/.test(x) && /tabindex="-1"/.test(x)) && btns.filter((x) => /aria-checked="true"/.test(x)).length === 1 && /aria-checked="true"[^>]*data-sort="reco"/.test(btns[0])
     && /<\/button>\s*<div class="ct-menu lib-mkt-menu" id="lib-sort-menu"/.test(html.slice(trigI)) && !html.includes("lib-sort-tip") && !/aria-describedby/.test(html.slice(trigI, html.indexOf(">", trigI)))
-    && P.LIB_SORTS.every((k) => menu.includes('data-i18n="lib.sort.' + k + '"'))); }
+    && P.LIB_SORTS_MENU.every((k) => menu.includes('data-i18n="lib.sort.' + k + '"'))); }
 const WANT = { zh: { "lib.sort.aria": "排序", "lib.sort.reco": "推薦", "lib.sort.installs": "安裝最多", "lib.sort.sample": "樣本期較長", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "最大回撤較淺", "lib.sort.annual": "年化報酬", "lib.sort.newest": "最新上架",
   "lib.sinkHead": "未過關或樣本未滿 1 年", "lib.listedFor": "上架 {n} 天", "lib.desc": "報酬皆為回測。" },
-  en: { "lib.sort.aria": "Sort", "lib.sort.reco": "Recommended", "lib.sort.installs": "Most installed", "lib.sort.sample": "Longest backtest", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "Shallowest drawdown", "lib.sort.annual": "Annual Return", "lib.sort.newest": "Newest",
+  en: { "lib.sort.aria": "Sort", "lib.sort.reco": "Recommended", "lib.sort.installs": "Most Installed", "lib.sort.sample": "Longest backtest", "lib.sort.sharpe": "Sharpe", "lib.sort.mdd": "Shallowest drawdown", "lib.sort.annual": "Annual Return", "lib.sort.newest": "Newest",
   "lib.sinkHead": "Gates Not Passed or Under 1 Year", "lib.listedFor": "Listed {n}d", "lib.desc": "Returns are backtested." } };
 ok("② 字串逐字照 spec §6 與設計稽核第二節第 3 題(zh／en);lib.annLabel、lib.years、提示泡的 lib.sort.tip.reco／.value 沒有呼叫點了,兩語都刪", ["zh", "en"].every((L) => Object.entries(WANT[L]).every(([k, v]) => STR[L][k] === v)) && ["lib.annLabel", "lib.years", "lib.sort.tip.reco", "lib.sort.tip.value"].every((k) => !(k in STR.zh) && !(k in STR.en) && !src.includes('"' + k + '"')));
 ok("② 接線:觸發鈕開關、面板點選 libSortPick、鍵盤與市場選單同一支 menuKeys、點外面(capture)關;清單重畫時焦點在面板裡就還給觸發鈕;離開策略庫收起來;換主題重畫曲線",

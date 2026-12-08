@@ -310,6 +310,7 @@ function createUserData(opts) {
       for (const [d, vs] of byDate) for (let i = 1; i < vs.length; i++) revisions.push({ at: vs[i].known_at, date: d, from: vs[i - 1].values, to: vs[i].values });
       revisions.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       const sum = summary(s, usage([id]).get(id));
+      if (sum.sc && !sum.sc.broken && opts.collect.pendingFor) sum.sc.pending = opts.collect.pendingFor(id);   // 只有詳情頁要「新版本還沒確認」
       return { ok: true, ...sum, rows, revisions: revisions.slice(0, 50), earliest: dates.length ? dates[dates.length - 1] : null, spans: forcedSpans(lv), born: bornDay(s.meta, now()),
         seq: s.rows.reduce((m, r) => Math.max(m, r.seq || 0), 0), today: dayIn(s.meta.tz, now()) };
     },

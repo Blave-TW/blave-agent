@@ -284,9 +284,9 @@ const doc = { activeElement: null, createElement: el, createTextNode: (s) => ({ 
     ok("視覺稽核 M1:暗面框裡的錯誤字走 redBlack", /^\[data-theme="dark"\] \.ud-modal \.ud-err \{ color: var\(--color-redBlack\); \}/m.test(ucss));
     ok("視覺稽核 M4:金鑰列的鈕熱區 44 高、區標題鈕 36 高(只剩設定 fallback 有這顆,範圍縮到 #set-src)且區標題下距 8", /^\.src-row \.acts \.btn-quiet::before \{ inset: calc\(50% - 22px\) -8px; \}/m.test(dcss)
       && /^#set-src \.src-sec-h \.btn-quiet::before \{ inset: calc\(50% - 18px\) -8px; \}/m.test(dcss) && !/^\.src-sec-h \.btn-quiet::before/m.test(dcss) && /^\.src-sec-h \{[^}]*margin-bottom: var\(--space-8\);/m.test(dcss)); }
-  ok("視覺稽核 P5／P6:英文區標題鈕與新增框是 New Key、列上的鈕是 Add Key;腳本詳情 kv 跟金鑰區同一個說法「用到它的」",
-    EN["src.add"] === "New Key" && EN["src.tNew"] === "New Key" && EN["src.addMissing"] === "Add Key" && ZH["sc.kv.users"] === "用到它的" && EN["sc.kv.users"] === "Used By"
-    && /kv\("sc\.kv\.users", D\.usedBy/.test(fs.readFileSync(path.join(R, "userdata.js"), "utf8")));
+  ok("視覺稽核 P5／P6:英文區標題鈕與新增框是 New Key、列上的鈕是 Add Key;0.1.74 起三個詳情頁同一個說法「用它的策略」(collect-detail-redesign §2,sc.kv.users 拿掉)",
+    EN["src.add"] === "New Key" && EN["src.tNew"] === "New Key" && EN["src.addMissing"] === "Add Key" && !("sc.kv.users" in ZH) && !("sc.kv.users" in EN) && ZH["ud.sec.users"] === "用它的策略" && EN["ud.sec.users"] === "Strategies Using It"
+    && /\[t\("ud\.sec\.users"\), udUsers\(D\)\]/.test(fs.readFileSync(path.join(R, "userdata.js"), "utf8")));
   // ================= renderer:新增資料框第四格〔金鑰〕(設計 key-in-add-data-2026-12-05) =================
   // userdata.js 的框(udModalShow／udModalClose／udModalHead／scSrcPaint／Esc 那一行)真的切出來跑,頁面掛在 ROOT 底下,
   // isConnected／offsetParent 照祖先算(藏起來或拔掉就是 null)
