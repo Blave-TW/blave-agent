@@ -14252,7 +14252,7 @@ msgid "team.lock"
 msgstr "{name} is editing the team machine. Free in about {m} min."
 
 msgid "team.lock1"
-msgstr "{name} is editing the team machine. Free within a minute."
+msgstr "{name} is editing the team machine. Free within 1 min."
 
 msgid "team.lock.force"
 msgstr "Force Release"

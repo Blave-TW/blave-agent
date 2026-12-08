@@ -4544,7 +4544,7 @@ const STRINGS = {
     "team.err.update": "This app is out of date. Update and try again.",
     "team.err.hasPending": "You have a request waiting for approval. Cancel it first.",
     "team.lock": "{name} is editing the team machine. Free in about {m} min.",
-    "team.lock1": "{name} is editing the team machine. Free within a minute.",
+    "team.lock1": "{name} is editing the team machine. Free within 1 min.",
     "team.lock.force": "Force Release",
     "team.lock.forceSave": "Force Release and Save",
     "team.chg": "{name} just changed these settings. Reload, then edit.",
