@@ -508,7 +508,43 @@ def _type_market(s):
     return out
 
 
+# {path: (stamp, fallback_name, parsed)} — _parse_source's result while the file is unchanged.
+# web_bridge's watcher calls signature() every 3 seconds and agent_turn after every tool step,
+# and each call read and ast-parsed every strategy file. Rows go out as copies: _scan_sources,
+# scan() and attach_images add keys to them.
+_extract_cache = {}
+# Served from the cache only once the file's mtime is this old (a future mtime never is): a
+# write inside the filesystem's timestamp resolution, 2 s on FAT/exFAT, can keep the stamp.
+_EXTRACT_SETTLE_S = 2
+
+
+def _source_stamp(st):
+    """What tells the parsed file from a rewritten one. lib/strategy.py's rename puts the old
+    mtime back, so a new name of the same byte length leaves mtime and size equal: os.replace
+    gives the file a new inode, and utime moves the POSIX ctime. On Windows st_ctime is the
+    creation time, so the file index carries it there."""
+    stamp = (st.st_ino, st.st_mtime_ns, st.st_size)
+    return stamp if os.name == "nt" else stamp + (st.st_ctime_ns,)
+
+
 def _extract(path, fallback_name):
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        return None
+    stamp = _source_stamp(st)
+    settled = time.time() - st.st_mtime >= _EXTRACT_SETTLE_S
+    hit = _extract_cache.get(path)
+    if settled and hit and hit[0] == stamp and hit[1] == fallback_name:
+        return dict(hit[2])
+    s = _parse_source(path, fallback_name)
+    if s is not None and settled:
+        _extract_cache[path] = (stamp, fallback_name, s)
+        return dict(s)
+    return s
+
+
+def _parse_source(path, fallback_name):
     try:
         # utf-8 explicit: Windows opens with the locale codepage and strategies
         # carry Chinese comments — a UnicodeDecodeError is not OSError and would
@@ -1033,9 +1069,10 @@ def signature(include_newborn=False):
     stats.json is ~4.7MB, and parsing three of them on every step (0.30s vs
     0.004s, measured on uid=32321) lagged every chunk behind for nothing.
 
-    Not free, though: _scan_sources() still reads and ast-parses every strategy
-    file. That is milliseconds against hundreds, but it is not "one stat" — and
-    the deployment registry is read once per call here, not once per strategy."""
+    Not free, though: _scan_sources() reads and ast-parses every strategy file that
+    changed since the last call (_extract_cache), and all of them on the first call in a
+    process — about 0.5 s of CPU for 174 files on a cloud machine. The deployment
+    registry is read once per call here, not once per strategy."""
     deployed = _deployed_names()
     return json.dumps(sorted(
         [s["name"], s["status"], _stats_marker(s["name"], s["status"], deployed),
@@ -1080,12 +1117,14 @@ def _scan_sources(include_newborn=False):
     by_name = {}
     if not os.path.isdir(STRATEGIES_DIR):
         return []
+    read = set()
     for entry in sorted(os.listdir(STRATEGIES_DIR)):
         if entry.startswith(".") or entry == "__pycache__" or entry.startswith("TEMPLATE"):
             continue
         full = os.path.join(STRATEGIES_DIR, entry)
         if os.path.isfile(full) and entry.endswith(".py"):
             src_path = full
+            read.add(full)
             s = _extract(full, entry[:-3])
         elif os.path.isdir(full):
             sp = os.path.join(full, "strategy.py")
@@ -1096,6 +1135,7 @@ def _scan_sources(include_newborn=False):
             if not os.path.isfile(sp):
                 continue
             src_path = sp
+            read.add(sp)
             s = _extract(sp, entry)
         else:
             continue
@@ -1112,6 +1152,9 @@ def _scan_sources(include_newborn=False):
         if prev is None or (prev["status"] != "live" and s["status"] == "live"):
             by_name[s["name"]] = s
     _seen_names.update(by_name)
+    for path in list(_extract_cache):
+        if path not in read:
+            _extract_cache.pop(path, None)  # deleted strategy; pop: concurrent scans
     return list(by_name.values())
 
 

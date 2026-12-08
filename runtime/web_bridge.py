@@ -816,7 +816,8 @@ def _dispatch_loop():
 # ── 變化偵測 thread(治本:不等 reporter 的 2 分鐘 timer)──────────────────────
 # reporter 的 timer 每 2 分鐘一班,回測寫入若卡在兩班之間、或撞上寫一半的半套
 # 狀態,workspace 最壞要等 ~2.5 分鐘才長出資料。這條 thread 每 3 秒用
-# strategy_reporter.signature() 比一次指紋(毫秒級;live 策略它是 existence-only,
+# strategy_reporter.signature() 比一次指紋(策略檔沒變時毫秒級,_extract_cache;行程剛起或
+# 大量檔案剛改時要重讀重 parse,174 支約 0.5 秒;live 策略它是 existence-only,
 # per-bar 重寫零觸發——這是選它、不另造偵測的理由),內容一停穩就立刻 sync,
 # 把延遲從分鐘壓到十幾秒。timer 保留當更慢資產(如 chart export)的兜底。
 _WATCH_POLL_S = 3

@@ -419,12 +419,15 @@ def _kick_portfolio_reporter():
     child within 10s, the report never arrived; blocking here lets it finish).
     By waiting for the POST to complete before we exit, the child runs entirely
     within our lifetime and never meets the teardown — no systemd unit change,
-    no KillMode=process, no sudoers needed. Cost: account.service takes ~1-3s
-    longer per run, well inside its TimeoutStartSec=120, once a minute.
+    no KillMode=process, no sudoers needed. Cost: account.service runs one report
+    longer, once a minute. With the figures cache warm (portfolio_reporter,
+    state/portfolio_figures.json) that report parses no stats.json but the ones
+    rewritten since the last report; before that cache a 176-strategy machine
+    took 14 s, next to this kick's 15 s timeout.
 
-    Best-effort and idempotent: the reporter is stdlib-only — it only reads
-    files and POSTs, writing no local state — so a run racing the timer just
-    sends one more identical report, and it does not write
+    Best-effort and idempotent: the reporter is stdlib-only — it reads files
+    and POSTs, writing only its own caches and the events watermark — so a run
+    racing the timer just sends one more identical report, and it does not write
     account.json/last_reconcile.json, so it can't re-trigger this reader. Run
     under this reader's own interpreter (sys.executable): the reporter needs no
     venue deps, and BLAVE_PROXY_TOKEN is inherited from our environment (both

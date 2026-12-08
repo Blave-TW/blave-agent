@@ -12,6 +12,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **timer 的策略回報只解析要送的那幾支(`strategy_reporter.main` → `scan(outputs=False)`,`report_cache` 送之前才 `_read_outputs`;spec agent-reporter-rescan-cpu-2026-12-08 改動 2)**:marker 本來就不需要解析過的 `stats.json`／`scan.json`／`wf.json`,原本每輪照樣全解析。現在 marker 沒變的不讀;要送的、api 回 `missing` 重送的、圖片上傳失敗要退 base64 量大小的才讀,送出去的內容跟整份 `scan()` 一樣。manifest 每輪照送(TTL 續命)、帳本與 429／`missing`／永久拒絕語意不變、不新增狀態檔;`web_bridge`、`agent_turn` 的 `scan()` 照舊整份。本機合成資料單次 CPU 3.5 秒 → 0.29 秒。測試 `tests/check_strategy_reporter_lazy_outputs.py`(先紅後綠)。
 
+- **策略檔的解析在行程內快取(`strategy_reporter._extract_cache`;spec agent-reporter-rescan-cpu-2026-12-08 改動 3)**:`web_bridge` 的變化偵測每 3 秒、`agent_turn` 每個 tool step 呼叫 `signature()`,每次都把每支策略檔整檔讀進來 `ast.parse`(openclaw-59 一核 18%)。只包 `_extract` 這一層(新生寬限、同名去重、`source.json` 照舊每次算);鑰匙是 `(inode, mtime_ns, size)`,POSIX 再加 `ctime_ns`——`lib/strategy.py` 改名會把舊 mtime 放回去,同長度的新名稱 mtime 與大小都不變;mtime 不到 2 秒舊(或在未來)一律重讀;命中回淺拷貝(呼叫端會往裡面加 `backtest`、`images`);不再出現的路徑清掉。本機合成資料 `signature()` 暖快取 40 毫秒 → 2.1 毫秒。`web_bridge` 與 `account_reader` 兩處成本註解改成帶條件的說法。測試 `tests/check_extract_cache.py`(先紅後綠)。
+
 ## 1.1.188 — 2026-12-07
 
 - **`stale_backtest` 的快取加上 workspace lib 會不會改名(`strategy_reporter.lib_renames`)**:原本只看 strategy.py 與 index.json 的 mtime／大小,lib 更新翻轉改名支援時,快取的「要重跑」一直留到那支檔案被碰過,選擇策略誤鎖(存檔不走快取,不受影響;整合稽核 rel-0172 B-4)。測試 `tests/check_stale_backtest_report.py`(先紅後綠)。
