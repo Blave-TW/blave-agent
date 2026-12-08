@@ -166,13 +166,19 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     && on.teamRefusalText({ team: { code: "CONFIG_CHANGED", name: null, owner: false } }) === "下單設定剛被改過，重新載入後再改。"
     && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: null, owner: false, min: 3 } }) === "有人正在修改團隊主機，約 3 分鐘後放開。");   // 讀不到名字寫「有人」,不寫「建立者」或「隊友」
   t("灰點:沒看過才亮;人在雲端那一邊就記成看過", on.teamNewDot(cloudTeam, false) === true);
-  t("402 卡:成員看到團隊額度用完那句,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }, n0 = on.tracked || 0; on.sysLz = (f) => f(); on.teamPayerEmptyCard(cd); on.teamPayerEmptyCard(cd);
+  t("402 卡:reason 是 TEAM_PAYER_EMPTY 才講請建立者儲值,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }, n0 = on.tracked || 0; on.sysLz = (f) => f(); const r = { reason: "TEAM_PAYER_EMPTY" }; on.teamPayerEmptyCard(cd, r); on.teamPayerEmptyCard(cd, r);
     return !!s && s.text === "團隊的 Blave AI 額度用完了，這一輪沒有跑。請阿哲儲值。" && !s.label && on.tracked - n0 === 1; })());
+  t("402 卡:別的不能跑原因不講儲值、不記 payer_empty 埋點(稽核 P2-5)", (() => { let s = null; const cd = { set(x) { s = x; } }, n0 = on.tracked || 0; on.teamPayerEmptyCard(cd, { reason: "PLAN_REQUIRED" });
+    return !!s && s.text === "這一輪沒有跑，稍後再送一次。" && !s.label && on.tracked === n0; })());
+  t("名字放在最後代入:名字裡寫 {m} 不會被換成分鐘數(稽核 P3-2)", on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "{m}", owner: false, min: 4 } }) === "{m}正在修改團隊主機，約 4 分鐘後放開。");
+  t("讀不到建立者名字:頂列不出空括號、停機句與 402 卡換沒有名字的句子(稽核 P3-3)", on.teamTbLead({ cloud: { code: "OK", team_host: { role: "member", owner_name: null } } }) === "團隊主機"
+    && on.teamStoppedText({ cloud: { code: "OK", team_host: { role: "member", owner_name: "" } } }) === "團隊主機停機中，等建立者開機。");
 
   // ── 〔強制放開〕的鈕字照放開之後會發生什麼(設計 SPEC §十):金額那兩處不說「並儲存」、也不替建立者按儲存;下單方式才說並重送 ──
   { const tr = read(path.join(R, "trade.js")), cf = /teamErrBtn\(opt\.err, ([^\n]*?)\) : null;/.exec(tr), bar = /teamErrBtn\(TR\.saveErr, ([\s\S]{0,700}?), trTeamReload\) : null;/.exec(tr);
     t("金額確認框與策略組合儲存列:放開後只收掉錯誤、焦點回〔儲存〕,不 click、鈕字不是「並儲存」;下單方式帶 saveToo", !!cf && !!bar && !/\.click\(\)/.test(cf[1] + bar[1]) && !/, true$/.test(cf[1])
-      && /teamErrBtn\(S\.exec\.err, \(\) => \{ if \(S\.execLast\) trExecSend\(S\.execLast\); \}, trTeamReload, true\)/.test(tr) && STR.zh["team.lock.force"] === "強制放開" && STR.zh["team.lock.forceSave"] === "強制放開並儲存"); }
+      && /teamErrBtn\(S\.exec\.err, \(\) => \{ if \(!S\.execLast \|\| S\.sending\.execution \|\| ENV\.cur !== S\.env\) return false; trExecSend\(S\.execLast\); return true; \}, trTeamReload, true\)/.test(tr)
+      && /if \(again\(\) === false\) srSay\(t\("team\.err\.busy"\)\);/.test(teamSrc0()) && STR.zh["team.lock.force"] === "強制放開" && STR.zh["team.lock.forceSave"] === "強制放開並儲存"); }
   t("沒有共用主機的團隊才出 rm.plain／lv.plain(共用中的框只讀一句)", /if \(!on\) \{ teamSimpleAsk\(\{ title: tt\("team\.rm\.t", \{ name \}\), lines: \[t\("team\.rm\.plain"\)\]/.test(teamSrc0()) && /lines: \[t\(host \? "team\.lv\.key" : "team\.lv\.plain"\)\]/.test(teamSrc0()));
 
   // ── 稽核 P1-2:成員開著帳號與方案頁、團隊讀取失敗時不可以無限重打(teamPlanRows → teamLoad → planPaint → teamPlanRows)──
@@ -206,6 +212,11 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     vm.runInContext("setLang('zh')", cx); const zh = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx);
     t("同意框明細格:en 第一個金額寫 TWD 附換算、第二列不重複;schedule 換算接在每 30 天那一列;zh 只寫 TWD", /^TWD \(about[ \u00a0][0-9.,]+\u00a0USD\)$/.test(unitOf(en, 0)) && unitOf(en, 1) === "TWD"
       && /^TWD \(about[ \u00a0]/.test(unitOf(enS, 1)) && unitOf(zh, 0) === "TWD" && unitOf(zh, 1) === "TWD", [unitOf(en, 0), unitOf(en, 1), unitOf(enS, 1), unitOf(zh, 0)]); }
+
+  // ── 稽核 S-2:成員的對話欄計費行不寫「從 Blave 餘額扣款」、方案狀態橫幅不出 ──
+  { const a = read(path.join(R, "app.js")), pb = read(path.join(R, "planbanner.js"));
+    t("成員:對話欄計費行換成誰付費、不出餘額;方案狀態橫幅不出", /if \(typeof teamPayer === "function" && teamPayer\(\)\) \{ \$\("mp-bill-rule"\)\.textContent = teamPayerLine\(\); \$\("mp-bill-sep"\)\.hidden = true; \$\("mp-bill-bal"\)\.hidden = true;/.test(a)
+      && /!pbnHidden\(v\) && !\(typeof teamPayer === "function" && teamPayer\(\)\)/.test(pb) && on.teamPayerLine() === "由阿哲付費"); }
 
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));

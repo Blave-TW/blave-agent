@@ -2333,6 +2333,8 @@ function mpBillPaint() {
   const on = cur === "blave", n = on ? balNow() : null;
   $("mp-bill-div").hidden = !on; $("mp-bill").hidden = !on;
   if (!on) return;
+  // 團隊主機的成員:不從他的餘額扣,寫誰付費(同帳號與方案那一列),不出餘額
+  if (typeof teamPayer === "function" && teamPayer()) { $("mp-bill-rule").textContent = teamPayerLine(); $("mp-bill-sep").hidden = true; $("mp-bill-bal").hidden = true; $("mp-bill-bal").textContent = ""; return; }
   $("mp-bill-rule").textContent = t("mp.bill");
   $("mp-bill-sep").hidden = !n; $("mp-bill-bal").hidden = !n;
   $("mp-bill-bal").textContent = n ? t("mp.billBal", { n }) : "";
@@ -5005,7 +5007,7 @@ function acctPaint() {
   }
   if (cur === "blave") creditCards.forEach((card) => {
     const free = !s.can_run && acctCardKind("turn", s) === "turn_free"; card._free = free;
-    if (!s.can_run && typeof teamPayerEmptyCard === "function" && teamPayerEmptyCard(card)) return;   // 團隊的額度用完了(TEAM_PAYER_EMPTY):沒有鈕、沒有帳單網址
+    if (!s.can_run && typeof teamPayerEmptyCard === "function" && teamPayerEmptyCard(card, s)) return;   // 團隊主機的成員:額度用完(TEAM_PAYER_EMPTY)或別的原因,都沒有鈕、沒有帳單網址
     if (s.can_run) card.set(sysLz(() => (resendState(card, () => t("acct.creditIn")))));
     else if (free && typeof p3Live === "function" && p3Live()) p3FreeCardPaint(card, "turn", s);
     else if (s.reason === "NO_CARD") card.set(sysLz(() => ({ text: free ? acctFreeUpText("turn") : t(card.rec && card.rec.kf ? "fault.needCardPart" : "fault.needCard"), sub: acctSub(s), ...acctAction(s, "turn"), second: free ? laiSecond(card) : resendSecond(card), third: acctCrypto(s) })));
@@ -5932,6 +5934,7 @@ function creditFlow(card) {
   // 手上有「不能跑」的狀態就直接畫;沒有就先畫中性句、鈕先鎖著,等 account_status 回來再換——
   // 對從沒綁過卡的人先說「餘額用完了」是錯話,而且讀屏會念兩次(設計師 L3)
   if (acct && !acct.can_run) acctPaint();
+  else if (typeof teamPayer === "function" && teamPayer()) card.set(sysLz(() => ({ calm: true, text: t("fault.checking") })));   // 團隊主機的成員:等狀態時不先畫儲值鈕
   else card.set(sysLz(() => ({ calm: true, text: t("fault.checking"), label: t("fault.noCreditBtn"), disabled: true })));
   // 先照手上(可能過期)的狀態畫,再去問一次最新的
   acctCheck();

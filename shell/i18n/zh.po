@@ -14131,8 +14131,16 @@ msgstr "{name}正在修改"
 msgid "team.hostStopped"
 msgstr "團隊主機停機中，等{owner}開機。"
 
+# 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
+msgid "team.hostStopped0"
+msgstr "團隊主機停機中，等建立者開機。"
+
 msgid "team.mWait"
 msgstr "等{owner}開放團隊主機。"
+
+# 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
+msgid "team.mWait0"
+msgstr "等建立者開放團隊主機。"
 
 msgid "team.ac.plan"
 msgstr "方案"
@@ -14149,6 +14157,10 @@ msgstr "Blave AI"
 msgid "team.ac.aiV"
 msgstr "由{owner}付費"
 
+# 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
+msgid "team.ac.aiV0"
+msgstr "由建立者付費"
+
 msgid "team.ac.ok"
 msgstr "團隊額度正常"
 
@@ -14164,11 +14176,19 @@ msgstr "雲端主機"
 msgid "team.ac.hostV"
 msgstr "用的是{owner}的團隊主機"
 
+# 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
+msgid "team.ac.hostV0"
+msgstr "用的是建立者的團隊主機"
+
 msgid "team.ac.hostOwn"
 msgstr "你自己的主機到網站管理"
 
 msgid "team.payerEmpty"
 msgstr "團隊的 Blave AI 額度用完了，這一輪沒有跑。請{owner}儲值。"
+
+# 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
+msgid "team.payerEmpty0"
+msgstr "團隊的 Blave AI 額度用完了，這一輪沒有跑。請建立者儲值。"
 
 # api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1);字由設計 SPEC §十定稿
 msgid "team.payerNa"

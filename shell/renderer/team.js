@@ -12,7 +12,15 @@ const TEAM_NAME_MAX = 20;
 function teamOn() { return TEAM.on === true; }
 function teamClean(s) { return typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").trim().slice(0, TEAM_NAME_MAX) : ""; }
 function teamZs(s) { return LANG !== "zh" ? s : s.replace(/([一-鿿])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([一-鿿])/g, "$1 $2"); }
-function tt(k, v) { return v ? teamZs(t(k, v)) : t(k); }
+// 名字是別人填的字:代入時排在最後,名字裡寫了 {m} 之類的佔位不會再被換掉(i18n.js t() 依物件順序逐一替換)
+const TEAM_NAME_VARS = ["name", "owner", "team"];
+function tt(k, v) {
+  if (!v) return t(k);
+  const o = {};
+  Object.keys(v).filter((x) => TEAM_NAME_VARS.indexOf(x) < 0).forEach((x) => { o[x] = v[x]; });
+  TEAM_NAME_VARS.filter((x) => x in v).forEach((x) => { o[x] = v[x]; });
+  return teamZs(t(k, o));
+}
 function teamMD(iso) { const d = new Date(iso); return isNaN(d) ? "" : String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); }
 function teamEl(tag, cls, txt) { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
 function teamBtn(cls, label, on, k) { const b = teamEl("button", cls, label); b.type = "button"; if (k) b.dataset.k = k; if (on) b.addEventListener("click", on); return b; }
@@ -393,39 +401,49 @@ function teamPlanRows(box) {
     r.append(teamEl("span", "k", t(k)), val); box.appendChild(r);
   };
   row("team.ac.plan", team ? tt("team.ac.planV", { team }) : "—", pl.paid_until ? t("team.ac.planS", { d: teamMD(pl.paid_until) }) : null);
-  row("team.ac.ai", owner ? tt("team.ac.aiV", { owner }) : "—", st ? t(st) : null);
-  row("team.ac.host", owner ? tt("team.ac.hostV", { owner }) : "—", acct && acct.own_machine === true ? t("team.ac.hostOwn") : null);
+  row("team.ac.ai", owner ? tt("team.ac.aiV", { owner }) : t("team.ac.aiV0"), st ? t(st) : null);
+  row("team.ac.host", owner ? tt("team.ac.hostV", { owner }) : t("team.ac.hostV0"), acct && acct.own_machine === true ? t("team.ac.hostOwn") : null);
   return true;
 }
 
 /* ── 對話:成員碰到 TEAM_PAYER_EMPTY(402)那張卡,沒有鈕、沒有帳單網址 ── */
-function teamPayerEmptyCard(card) {
+// 只有 reason 是 TEAM_PAYER_EMPTY 才講「請建立者儲值」;別的不能跑的原因(付款人方案停了等)講這一輪沒跑、稍後再送(稽核 P2-5)
+function teamPayerEmptyCard(card, s) {
   if (!teamPayer()) return false;
-  const owner = teamPayerName();
-  card.set(sysLz(() => ({ text: tt("team.payerEmpty", { owner }) })));
-  if (!card._teamShown) { card._teamShown = true; trackEvent("team_ai_payer_empty", {}); }
+  const empty = !!s && s.reason === "TEAM_PAYER_EMPTY";
+  card.set(sysLz(() => { const owner = teamPayerName(); return { text: !empty ? t("team.payerNa") : owner ? tt("team.payerEmpty", { owner }) : t("team.payerEmpty0") }; }));
+  if (empty && !card._teamShown) { card._teamShown = true; trackEvent("team_ai_payer_empty", {}); }
   return true;
 }
+// 對話欄計費那一行(app.js mpBillPaint):成員寫誰付費,不寫「從 Blave 餘額扣款」
+function teamPayerLine() { const owner = teamPayerName(); return owner ? tt("team.ac.aiV", { owner }) : t("team.ac.aiV0"); }
 
 /* ── 雲端視角 ── */
 // 頂列狀態字開頭那一段:成員「團隊主機（建立者）」、建立者「團隊主機」;單人主機 null
 function teamTbLead(st) {
   const c = teamCloud(st); if (!c) return null;
-  return c.team_host.role === "member" ? tt("team.tb", { owner: c.team_host.owner_name || "" }) : t("team.tbOwn");
+  const owner = teamClean(c.team_host.owner_name);
+  return c.team_host.role === "member" && owner ? tt("team.tb", { owner }) : t("team.tbOwn");   // 讀不到名字就不寫括號,不出「團隊主機（）」
 }
 // 別人拿著部署鎖時多一格「X正在修改」;拿鎖的是自己時不出
 function teamTbEditing(st) {
   const c = teamCloud(st), l = c && c.deploy_lock; if (!l || l.mine || !l.holder_name) return null;
-  return tt("team.editing", { name: l.holder_name });
+  return tt("team.editing", { name: teamClean(l.holder_name) });
 }
 // 成員看建立者停機的主機:只講等誰開機,沒有開機、付款那類鈕(只有建立者能開)
-function teamStoppedText(st) { const c = teamCloud(st); return c && c.team_host.role === "member" ? tt("team.hostStopped", { owner: c.team_host.owner_name || "" }) : null; }
+function teamStoppedText(st) {
+  const c = teamCloud(st); if (!c || c.team_host.role !== "member") return null;
+  const owner = teamClean(c.team_host.owner_name);
+  return owner ? tt("team.hostStopped", { owner }) : t("team.hostStopped0");
+}
 // 在隊但還不能用團隊主機:雲端起點頂上一句「等 X 開放團隊主機。」;起點原本的開通內容照留
 function teamCloudWait() {
   if (!teamOn()) return null;
   if (!TEAM.data) { teamEnsure(); return null; }   // 雲端起點直接打開時團隊還沒讀過(稽核 S-4):讀一次,回來由 teamLoad 重畫
   if (TEAM.data.role !== "member" || !TEAM.data.team_host) return null;
-  return TEAM.data.team_host_detail && TEAM.data.team_host_detail.member_access ? null : tt("team.mWait", { owner: teamOwnerName() });
+  if (TEAM.data.team_host_detail && TEAM.data.team_host_detail.member_access) return null;
+  const owner = teamOwnerName();
+  return owner ? tt("team.mWait", { owner }) : t("team.mWait0");
 }
 /* 剛被同意:頂列「雲端」那格右上一顆中性灰點,不自動切過去(他可能正在本機做事)。看過(切到雲端那一邊)就清;
    每台團隊主機記一次(localStorage,鍵是建立者 uid;api 還沒帶 uid 時退用建立者名字) */
@@ -451,7 +469,7 @@ function teamRefusalText(res) {
   const rf = teamOn() && res && res.team ? res.team : null; if (!rf) return null;
   const st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = teamCloud(st);
   // 機器寫「建立者」(指令沒帶 actor 的舊路徑)時換成建立者的名字;讀不到名字(機器只寫 uid、或建立者的名字也讀不到)寫「有人」
-  const holder = rf.name || (rf.owner && c ? c.team_host.owner_name || "" : "");
+  const holder = teamClean(rf.name || (rf.owner && c ? c.team_host.owner_name || "" : ""));
   let text = null;
   if (rf.code === "DEPLOY_LOCKED") text = holder ? tt(rf.min > 1 ? "team.lock" : "team.lock1", { name: holder, m: rf.min || 1 }) : t(rf.min > 1 ? "team.lockAnon" : "team.lock1Anon", { m: rf.min || 1 });
   else if (rf.code === "CONFIG_CHANGED") text = holder ? tt("team.chg", { name: holder }) : t("team.chg0");
@@ -475,7 +493,7 @@ function teamErrBtn(text, again, onReload, saveToo) {
     const r = await window.blave.team("lock/release", {}).catch(() => null);
     if (!(r && r.ok)) { b.disabled = false; srSay(teamErrText(r)); return; }
     teamAct("lock_release"); TEAM_ERR.text = null; TEAM_ERR.refusal = null;
-    again();
+    if (again() === false) srSay(t("team.err.busy"));   // 鎖放開了、這一刻重送不了(上一個還在路上、已換了視角):講一聲,不靜默
   });
   return b;
 }

@@ -185,7 +185,8 @@ function pbnSeen() {
 function pbnPaint() {
   const host = $("pbn-stack"); if (!host) return;
   const now = Date.now(), v = pbnView(PBN.active, now, typeof p3Live === "function" && p3Live());
-  const show = v && !pbnHidden(v) ? v : null;
+  // 團隊主機的成員:方案與 AI 由團隊付,續費、繳款、儲值都是建立者的事,橫幅不出(renderer/team.js;設計 team-mvp-d0 v2 §四)
+  const show = v && !pbnHidden(v) && !(typeof teamPayer === "function" && teamPayer()) ? v : null;
   // 簽章含畫出來的字:公開價目晚到時 en 的換算括號從空的變成有,要補畫一次(app.js pubLoad 讀到會叫 pbnPaint)
   const sig = show ? JSON.stringify([show.fp, LANG, [show.title].concat(show.body).map((x) => pbnParts(x, now)), show.label, show.go, show.crit]) : "";
   if (sig === PBN.sig) return;   // 同一則不重畫:role=alert 不會每次回前景再念一次
