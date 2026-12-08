@@ -139,8 +139,8 @@ function interpretAck(res) {
   if (res.status !== 200) return { state: "PENDING" };
   const b = res.body && typeof res.body === "object" ? res.body : {};
   if (b.status !== "done") return { state: "PENDING" };
-  // team_config_version:團隊主機存檔後的新版本(runtime team_host.ack_extra);單人主機沒有這欄。不讀 config_version(api 那個名字是 workspace VERSION)
-  if (b.ok === true && Number.isInteger(b.team_config_version) && b.team_config_version >= 0) return { state: "DONE", ok: true, result: b.result, configVersion: b.team_config_version };
+  // team_config_version:團隊主機存檔後的新版本(runtime team_host.ack_extra;16 位 hex 雜湊,不是整數);單人主機沒有這欄。不讀 config_version(api 那個名字是 workspace VERSION)
+  if (b.ok === true && typeof b.team_config_version === "string" && /^[0-9a-f]{1,64}$/.test(b.team_config_version)) return { state: "DONE", ok: true, result: b.result, configVersion: b.team_config_version };
   return b.ok === true ? { state: "DONE", ok: true, result: b.result }
     : { state: "DONE", ok: false, error: String(b.error || "FAILED") };   // 用戶主機寫的字串,不可信:畫面只能 textContent
 }

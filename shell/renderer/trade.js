@@ -1677,13 +1677,13 @@ function envApi(env, host) {
     o.tradePerformance = async () => null;   // 這台電腦沒有這一份(null = 沒有這個區塊,不是讀不到)
     return o; }
   let last = null;
-  let cvAck = null;
-  /* 團隊主機的存檔版本(spec team-shared-host-mvp §6.1):amounts／execution 帶畫面這一份回報的 team_config_version;
-     自己剛存過、回報還沒跟上時用 ack 帶回來的那一版(同一人連存兩次不被自己擋)。單人主機回報沒這欄 = 不帶 */
+  /* 團隊主機的存檔版本(spec team-shared-host-mvp §6.1):amounts／execution 帶畫面這一份雲端狀態的 team_host.team_config_version
+     (機器設定的 16 位 hex 雜湊;cloud.js teamHostOf 驗過)。同一人連存兩次由機器容許(runtime team_host._check_version),這裡不另記。
+     單人主機沒有 team_host = 不帶 */
   const teamCv = (cmd) => {
     if (typeof teamOn !== "function" || !teamOn() || ["amounts", "execution"].indexOf(cmd) < 0) return null;
-    const v = last && last.report && Number.isInteger(last.report.team_config_version) ? last.report.team_config_version : null;
-    return v == null ? null : cvAck != null && cvAck > v ? cvAck : v;
+    const th = last && last.cloud && last.cloud.team_host;
+    return th && typeof th.team_config_version === "string" && th.team_config_version ? th.team_config_version : null;
   };
   const teamCvNeeded = (cmd) => typeof teamOn === "function" && teamOn() && ["amounts", "execution"].indexOf(cmd) >= 0 && typeof teamCloud === "function" && !!teamCloud(last);
   return {
@@ -1710,9 +1710,7 @@ function envApi(env, host) {
       const cv = teamCv(cmd);
       // 團隊主機、這一份回報讀不到存檔版本(機器讀不到設定檔):不送,送了只會被機器回成「要先更新」;畫面講讀不到並給〔重新載入〕
       if (cv == null && teamCvNeeded(cmd)) return { ok: false, error: "TEAM_CFG_UNREAD", kind: "undelivered", team: { code: "CFG_UNREAD", name: null, owner: false } };
-      const r = await host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null, cv);
-      if (r && r.ok && Number.isInteger(r.configVersion)) cvAck = r.configVersion;
-      return r;
+      return host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null, cv);
     },
   };
 }

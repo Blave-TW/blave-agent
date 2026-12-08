@@ -4684,7 +4684,7 @@ app.whenReady().then(() => {
     if (CLOUD_ONLY.indexOf(cmd) >= 0 ? !require("./cloudcmd").cloudArgsOk(cmd, argsSafe) : !require("./daemon").argsOk(cmd, argsSafe)) return { ok: false, error: "BAD_ARGS", kind: "undelivered" };
     // 團隊主機的存檔版本(spec §6.1 M7):畫面給它看到的那一份回報的 team_config_version,只隨 amounts／execution 帶(形狀驗過之後才加,daemon.argsOk 不認這個鍵)。
     // 參數名是 team_config_version(機器端與 L2 同名):api 的 config_version 是 workspace VERSION,不能混用
-    const cv = TEAM_ON && require("./cloudcmd").TEAM_VERSIONED.indexOf(cmd) >= 0 && Number.isInteger(configVersion) && configVersion >= 0 ? { team_config_version: configVersion } : {};
+    const cv = TEAM_ON && require("./cloudcmd").TEAM_VERSIONED.indexOf(cmd) >= 0 && typeof configVersion === "string" && require("./cloud").TEAM_CV_RE.test(configVersion) ? { team_config_version: configVersion } : {};
     const r = await cloudCmd().send(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd] });
     // 團隊主機的拒收(部署鎖、版本、要先更新):認出來的碼另外帶 team,畫面照碼出字(cloudcmd.teamRefusal)
     if (TEAM_ON && r && !r.ok) { const tf = require("./cloudcmd").teamRefusal(r); if (tf) r.team = tf; }

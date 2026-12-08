@@ -58,8 +58,11 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   const c = rj('RuntimeError: CONFIG_CHANGED: 設定已被 "佳穎" 改過，請重新載入'), u = rj("RuntimeError: UPDATE_APP: 這台是團隊主機，存設定要先更新 App（指令沒帶 config_version）");
   t("機器的 CONFIG_CHANGED、UPDATE_APP", c && c.code === "CONFIG_CHANGED" && c.name === "佳穎" && u && u.code === "UPDATE_APP");
   t("名字截 20 字;別的拒收不認", rj('RuntimeError: CONFIG_CHANGED: 設定已被 "' + "長".repeat(40) + '" 改過').name.length === 20 && rj("ValueError: BAD_ROUTE: x") === null && C.teamRefusal({ ok: true }) === null);
-  t("ack 帶回 team_config_version 才往上交;api 的 config_version(workspace VERSION)不認", C.interpretAck({ status: 200, body: { status: "done", ok: true, result: "x", team_config_version: 5 } }).configVersion === 5
-    && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true } })) && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true, config_version: 5 } })));
+  // 存檔版本是機器設定的內容雜湊(runtime team_host.config_hash = sha256 hexdigest 前 16 位),不是整數
+  const HEX = "a1b2c3d4e5f60718";
+  t("ack 帶回 team_config_version(hex 字串)才往上交;整數、大寫、api 的 config_version(workspace VERSION)都不認", C.interpretAck({ status: 200, body: { status: "done", ok: true, result: "x", team_config_version: HEX } }).configVersion === HEX
+    && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true, team_config_version: 5 } })) && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true, team_config_version: "ABC" } }))
+    && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true } })) && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true, config_version: HEX } })));
 
   // ── 部署鎖分類兩份對得上(有才比):外殼送得出去的雲端指令都要在 LOCK_POLICY 裡、兩邊同值 ──
   const trSrc = read(path.join(R, "trade.js")), envCmds = JSON.parse("[" + /const ENV_CLOUD_CMDS = \[([^\]]*)\]/.exec(trSrc)[1] + "]");
@@ -69,6 +72,12 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     const src = read(rtPy), rt = policy(src), ver = /VERSIONED = \(([^)]*)\)/.exec(src);
     t("外殼的雲端指令每一個都在 runtime LOCK_POLICY 裡", !!rt && envCmds.every((k) => rt[k]), envCmds.filter((k) => !rt || !rt[k]));
     t("要帶 config_version 的指令 = runtime VERSIONED", !!ver && JSON.stringify([...ver[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1])) === JSON.stringify(C.TEAM_VERSIONED));
+    // 用 runtime 真的雜湊跑一次:機器算出來的版本,電腦版的檢查(cloud.js、cloudcmd ack)都收
+    const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "tcv-")); fs.mkdirSync(path.join(tmp, "state"));
+    const py = require("child_process").spawnSync(process.env.PYTHON || "python3", ["-I", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import team_host; print(team_host.config_hash(sys.argv[2]))", path.dirname(rtPy), path.join(tmp, "state")], { encoding: "utf8" });
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const real = (py.stdout || "").trim();
+    t("runtime config_hash 算出的版本(" + real + "),電腦版 cloud.js 與 ack 都收", require(path.join(SHELL, "cloud.js")).TEAM_CV_RE.test(real) && C.interpretAck({ status: 200, body: { status: "done", ok: true, team_config_version: real } }).configVersion === real, py.stderr);
   } else console.log("SKIP  runtime/team_host.py 還不在這棵(L1 批進 main 之後才比;BLAVE_RUNTIME_DIR 可指別棵)");
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "deploy_lock.py");
   if (fs.existsSync(apiPy) && fs.existsSync(rtPy)) {
@@ -80,7 +89,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   const mainSrc = read(path.join(SHELL, "main.js"));
   t("TEAM_ON 預設關", /^const TEAM_ON = false;$/m.test(mainSrc));
   t("team IPC 照開關;feature-flags 帶 team", /handle\("team", \(_e, op, fields\) => \(TEAM_ON \? teamHost\(\)\.call\(op, fields\) : \{ ok: false, code: "TEAM_OFF" \}\)/.test(mainSrc) && /team: TEAM_ON \}\), \{ cloudHandoff: false, userData: false, team: false \}/.test(mainSrc));
-  t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 team_config_version(不是 config_version);拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0 && Number\.isInteger\(configVersion\) && configVersion >= 0 \? \{ team_config_version: configVersion \} : \{\};/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
+  t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 team_config_version(不是 config_version);拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0 && typeof configVersion === "string" && require\("\.\/cloud"\)\.TEAM_CV_RE\.test\(configVersion\) \? \{ team_config_version: configVersion \} : \{\};/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
   t("track-event 開關關著不轉送 team_*", /\(TEAM_ON \|\| !teamTmName\(ev\)\)/.test(mainSrc));
   const html = read(path.join(R, "index.html"));
   t("設定的「團隊」分類預設 hidden、排在帳號與方案與隱私之間", /data-set-cat="plan"[^\n]*\n[\s\S]*?data-set-cat="team" data-i18n="team\.cat" hidden><\/button>\s*\n\s*<!--[^\n]*-->\s*\n\s*<button type="button" class="set-cat" data-set-cat="priv"/.test(html));
@@ -107,16 +116,22 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("自己拿著鎖時不出「正在修改」;單人主機事件列不加操作者欄", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: true } } }) === null && on.teamEvWho({ cloud: { code: "OK", team_host: null } }, { actor_name: "x" }) === null);
   // 團隊主機的回報讀不到存檔版本(team_config_version null):envApi 不呼叫主行程、回 CFG_UNREAD;句子帶〔重新載入〕
   { const trSrc0 = read(path.join(R, "trade.js")), envSrc = trSrc0.slice(trSrc0.indexOf("function envApi("), trSrc0.indexOf("function envCloudList("));
-    const sent = [], status = (cv) => ({ cloud: { code: "OK", team_host: { role: "member", owner_name: "阿哲" } }, report: cv === undefined ? {} : { team_config_version: cv } });
+    // 雲端狀態照 api 真的形狀走 cloud.js 的 interpret:版本在 team_host.team_config_version(api deploy_lock.cloud_state_fields)
+    const CL = require(path.join(SHELL, "cloud.js")), now = Math.floor(Date.now() / 1000);
+    const status = (cv) => { const c = CL.interpret({ status: 200, body: { machine: { state: "running" }, portfolio: { ts: now }, portfolio_stale: false,
+      team_host: { role: "member", owner_name: "阿哲", owner_uid: 7, team_config_version: cv } } }); return { cloud: c, report: c.report }; };
+    const sent = [];
     let cur = null;
     const host = { cloudStatus: async () => cur, cloudSend: async (...a) => { sent.push(a); return { ok: true }; } };
     const ctx = { ENV_CLOUD_CMDS: ["amounts", "execution", "halt"], ENV_API: [], teamOn: on.teamOn, teamCloud: on.teamCloud, srnShown: null };
     vm.createContext(ctx); vm.runInContext(envSrc + "\nthis.api = envApi('cloud', HOST);", Object.assign(ctx, { HOST: host }));
     cur = status(null); await ctx.api.tradeStatus(); const r1 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
     const r2 = await ctx.api.tradeSend("halt", {}, null);
-    cur = status(4); await ctx.api.tradeStatus(); const r3 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
-    t("團隊主機讀不到存檔版本:amounts 不送出、回 CFG_UNREAD;暫停照送;讀得到版本照送並帶上", r1.ok === false && r1.team && r1.team.code === "CFG_UNREAD" && r2.ok === true && r3.ok === true
-      && sent.length === 2 && sent[0][0] === "halt" && sent[1][0] === "amounts" && sent[1][3] === 4, { r1, sent });
+    cur = status(4); await ctx.api.tradeStatus(); const r4 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
+    cur = status(HEX); await ctx.api.tradeStatus(); const r3 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
+    t("cloud.js 留住 team_host 的 owner_uid 與 hex 版本;整數版本當讀不到", cur.cloud.team_host.owner_uid === 7 && cur.cloud.team_host.team_config_version === HEX && status(4).cloud.team_host.team_config_version === null);
+    t("團隊主機讀不到存檔版本(null、整數):amounts 不送出、回 CFG_UNREAD;暫停照送;讀得到版本照送並帶上同一個 hex", r1.ok === false && r1.team && r1.team.code === "CFG_UNREAD" && r4.ok === false && r2.ok === true && r3.ok === true
+      && sent.length === 2 && sent[0][0] === "halt" && sent[1][0] === "amounts" && sent[1][3] === HEX, { r1, sent });
     const tx = on.teamRefusalText(r1);
     t("讀不到存檔版本那句 + 〔重新載入〕", tx === "讀不到主機上的設定，重新載入後再改。" && !!on.teamErrBtn && /rf\.code === "CONFIG_CHANGED" \|\| rf\.code === "CFG_UNREAD"\) && onReload/.test(teamSrc0())); }
   // 策略頁頭〔儲存〕直送失敗(portfolio.js spPaintNote,沒有框可重開):讀不到存檔版本那句旁邊也要有〔重新載入〕,按了清掉那句並重讀
