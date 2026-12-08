@@ -7132,7 +7132,7 @@ def fetch_twfutures_touchance_chips(start=None, end=None):
         (Up + Down + Unch = the bar's volume). Its definition is TOUCHANCE's; it has NOT been compared with Blave's
         own aggressor split (fetch_twfutures_bid_ask_vol), so never treat the two as the same series. Minutes with
         no trade have no row (like the bars). History goes back to TOUCHANCE's first day (2016-10): it is backfilled
-        in the background after the first connect (off-hours only), so it may still be partial — see attrs.
+        in the background after the first connect, so it may still be partial — see attrs.
       total_bid_count, total_bid_volume, total_ask_count, total_ask_volume — the resting order counts / contracts
         TOUCHANCE pushes live, the minute's last value. **No history**: only minutes since this computer connected
         TOUCHANCE; NaN before that and whenever a push was not received.

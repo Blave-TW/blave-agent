@@ -320,24 +320,27 @@ def write_chips(flow=None, book=None):
 
 # ── history backfill of the up / down split (Wei 12-03: "用戶要回測一定要有全部歷史") ──────────────────────
 # Once linked, the worker fills one UTC day at a time — first the days between the newest one done and yesterday (a
-# computer that was off for a while), then older days down to TOUCHANCE's first — **only outside the trading
-# minutes** (13:45–15:00, 05:00–08:45, weekends; a weekday holiday counts once the live feed has had no bar for
-# HOLIDAY_QUIET_S): never a history SUBQUOTE / UNSUBQUOTE while the market trades (audit M2 / M6: a slow old-range
-# request must not stall or reset the live link, and a SUB / UNSUB on the HOT alias next to the live month is
-# unmeasured). One request per step, HIST_GAP_S apart — the main loop waits only until then (Feed.wait_ms), so the gap
-# is real: the 12-03 probe paged ~30 ms a page, one every 0.3 s stays near a tenth of what TOUCHANCE served then.
-# The whole span is ~66,000 requests (~2,600 trading days × ~25, plus ~3 per empty day) ≈ 6 h of off-hours time:
-# a weekday gives ~5 h of it, a weekend ~50 h, so a computer left on over one weekend finishes.
+# computer that was off for a while), then older days down to TOUCHANCE's first — at any hour and with no pause between
+# requests (Wei 12-07). The live tail comes first: one history request per loop turn, never in a turn that polled, and
+# the SUB queue (PING, REALTIME) is drained before each one, so a live poll waits at most one history request. A live
+# failure or stall while it ran inside a feed window keeps it to off-hours for HIST_HOLD_S (Feed._hold): a HOT
+# SUBQUOTE / UNSUBQUOTE next to the live month is unmeasured (audit M6), and each day's SUB / pages / UNSUB cycle stays
+# as it is (a held-over subscription would answer the next day's SUBQUOTE with Already sub, range unknown). Each live
+# bar's delay (received − END) is measured; over LIVE_LAG_WARN_S it is logged, and a summary every LAG_SUMMARY_EVERY
+# bars while backfilling.
 # A request that fails (no reply, refused, unreadable, a file not written) is retried after a growing pause; it never
 # touches the live link (no reset) and never marks the day empty. A day is empty only when the alias and the month
 # contracts both answered OK with no bar after EMPTY_PAGES tries. Progress: chips/_backfill.json (flushed to disk).
 HIST_EARLIEST = datetime(2016, 10, 1, tzinfo=UTC)   # TOUCHANCE: TXF 1K from 2016-10-01 (docs; M11: 10-03 has bars)
-HIST_GAP_S = 0.3
 HIST_RETRY_S = (60, 120, 300, 900)   # pause after a failed request, growing
 HIST_DAY_FAILS = 5            # a day failing this many times in a row is listed in `failed` (a gap) and passed over
 HIST_EMPTY_STOP = 30          # this many calendar days in a row confirmed empty = before the data starts
 HIST_MODE_SWITCH = 3          # weekdays in a row the alias was empty while the month contracts had bars → month mode
-HOLIDAY_QUIET_S = 1800        # a trading minute counts as off-hours once the live feed has had no bar for this long
+HIST_ACTIVE_S = 60            # the backfill counts as running this long after its last request
+HIST_HOLD_S = 3600            # a live failure or stall while it ran in a feed window keeps it to off-hours this long
+LIVE_LAG_WARN_S = 20          # a live bar received later than this after its END is logged (normal: ≤ GRACE_S + POLL_S)
+LIVE_STALE_S = 90             # = lib/data's lag limit
+LAG_SUMMARY_EVERY = 60
 # Continuous near-month alias. M11 (12-03): HOT has 1K with Up / Down / UnchVolume every day from 2016-10-03, rolls
 # after the settlement day's 13:30 close and trades the next month from 15:01 (Blave's rule). The bare root
 # TC.F.TWF.FITX is NOT the near month (no night session, other hours); HOT1 / 00 answer the instrument query but no bar.
@@ -383,7 +386,7 @@ def _day(v):
 
 class Backfill:
     """One request per step() (SUBQUOTE, one GETHISDATA page or UNSUBQUOTE); Feed decides when a step may run
-    (off-hours only). Never raises: a failure only pauses it."""
+    (any hour, unless held after a live failure). Never raises: a failure only pauses it."""
 
     def __init__(self, clock=time.time, now=lambda: datetime.now(UTC), live_symbols=lambda: ()):
         self.clock, self.now, self.live_symbols = clock, now, live_symbols
@@ -434,7 +437,7 @@ class Backfill:
         return self.now().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
 
     def step(self, client):
-        self.delay = HIST_GAP_S
+        self.delay = 0.0
         try:
             if self.gen is None:
                 self.gen = self._run()
@@ -776,12 +779,17 @@ class Feed:
         self.next_try = 0.0
         self.productid = None
         self.sub_end = None           # the EndTime hour the current SUBQUOTE covers
+        self.resub = False            # subscribe the live month again at the next poll (after a stall)
         self.last_poll_at = 0.0
         self.last_poll_ok_at = None
         self.written_at = 0.0
         self.said = None
         self.book = Book()
         self.backfill = Backfill(clock=clock, now=now, live_symbols=self._live_symbols)
+        self.hist_at = None           # clock of the last backfill request
+        self.hist_hold_until = 0.0
+        self.raw_last = None          # the link's newest closed bar END, volume-0 included
+        self.lag = [0, 0.0, 0]        # live bars measured while backfilling: count, max delay, over LIVE_LAG_WARN_S
 
     def _say(self, msg):
         if msg != self.said:
@@ -844,7 +852,8 @@ class Feed:
                 raise TcError(DOWN)
             self._realtime("UNSUBQUOTE", self.productid)
             self.sub_end = None
-        book_sub = self.state == "in" or rolled
+        book_sub = self.state == "in" or rolled or self.resub
+        steady = self.state == "subscribed" and not rolled
         since, prev = self._since(pid, now)
         start, end = utc_hour(since), utc_hour(now + timedelta(hours=1))
         subscribe = self.state == "in" or self.sub_end is None or end > self.sub_end
@@ -857,12 +866,17 @@ class Feed:
         if book_sub:
             self._realtime("SUBQUOTE", pid)
             self.book.symbol = symbol_for(pid)
+            self.resub = False
         self.state, self.productid, self.retries = "subscribed", pid, 0
         self.last_poll_ok_at = self.clock()
         new = to_cache_rows(records, pid, now)
         have = {r[0] for r in (prev.get("rows") or []) if isinstance(r, list) and r}
         raw = raw_last(records, now)
         snap = build_snapshot(prev, new, pid, now, "subscribed", self.last_poll_ok_at, raw_last_label=raw)
+        self.raw_last = snap["raw_last_label"]
+        newest = max((r[0] for r in new if r[0] not in have), default=None)
+        if steady and have and newest is not None and newest > max(have):
+            self._measure(self.now().timestamp() - newest)
         # a new row, or a new volume-0 bar (the link moved on): written at once, not on the heartbeat
         fresh = any(r[0] not in have for r in new) or snap["raw_last_label"] != prev.get("raw_last_label")
         if fresh or prev.get("productid") != pid or not prev.get("ok") or prev.get("paused"):
@@ -900,14 +914,19 @@ class Feed:
                 self.last_poll_at = t
                 polled = True
                 self._poll(now)
-            # history backfill: off-hours only, never in a step that polled; it never raises into this loop
-            if not polled and self.state in ("in", "subscribed") and self.backfill.due(t) and self.off_hours(now):
+                if self._backfilling(t) and self.live_stale(now) and self._hold(now, t, "stalled"):
+                    self.sub_end, self.resub = None, True   # the next poll subscribes the live month (1K, REALTIME) again
+            # history backfill: any hour, never in a step that polled; it never raises into this loop
+            if not polled and self.state in ("in", "subscribed") and self.backfill.due(t) and self._may_backfill(now, t):
+                self.hist_at = t
                 self.backfill.step(self.client)
         except TcError as e:
+            self._hold(now, t, e.code)
             self._reset(e.code)
             if session:
                 self.write(now)
         except Timeout:
+            self._hold(now, t, DOWN)
             self._reset(DOWN)
             if session:
                 self.write(now)
@@ -924,23 +943,47 @@ class Feed:
             out.add(symbol_for(self.productid))
         return out
 
-    def off_hours(self, now):
-        """No trade can print (twf_feed.trading false: 13:45–15:00, 05:00–08:45, weekends), or a weekday holiday: in a
-        trading minute, linked and polling fine, yet no bar for HOLIDAY_QUIET_S."""
-        if not twf_feed.trading(now.astimezone(twf_feed.TAIPEI)):
-            return True
-        if self.state != "subscribed" or not self.last_poll_ok_at or self.clock() - self.last_poll_ok_at > 2 * POLL_S:
+    def _backfilling(self, t):
+        return self.hist_at is not None and t - self.hist_at <= HIST_ACTIVE_S
+
+    def _may_backfill(self, now, t):
+        return t >= self.hist_hold_until or not twf_feed.in_session(now.astimezone(twf_feed.TAIPEI))
+
+    def _hold(self, now, t, why):
+        """The live link failed or stalled while the backfill ran in a feed window: off-hours only for HIST_HOLD_S."""
+        if not self._backfilling(t) or not twf_feed.in_session(now.astimezone(twf_feed.TAIPEI)) \
+                or t < self.hist_hold_until:
             return False
-        snap = twf_feed.read_json(snapshot_path()) or {}
-        last = _newer((snap.get("rows") or [[None]])[-1][0] if snap.get("rows") else None, snap.get("raw_last_label"))
+        self.hist_hold_until = t + HIST_HOLD_S
+        self.log(f"backfill kept to off-hours for {HIST_HOLD_S // 60} min: live {why} while it ran")
+        return True
+
+    def live_stale(self, now):
+        """A trading minute and the link's newest bar (volume-0 included), floored at this session's open, is over
+        LIVE_STALE_S old: the first minutes of a session are not a stall."""
+        if not twf_feed.trading(now.astimezone(twf_feed.TAIPEI)):
+            return False
         op = twf_feed.session_open(now)
-        # nothing can be newer than this session's open: the first minutes of a session are not a holiday
-        floor = _newer(last, int(op.timestamp()) if op is not None else None)
-        return floor is not None and now.timestamp() - floor > HOLIDAY_QUIET_S
+        floor = _newer(self.raw_last, int(op.timestamp()) if op is not None else None)
+        return floor is not None and now.timestamp() - floor > LIVE_STALE_S
+
+    def _measure(self, lag):
+        """A new live bar's delay (received − its END)."""
+        active = self._backfilling(self.clock())
+        if lag > LIVE_LAG_WARN_S:
+            self.log(f"live bar {lag:.1f}s after its close (backfill {'running' if active else 'idle'})")
+        if not active:
+            return
+        n, mx, over = self.lag
+        n, mx, over = n + 1, max(mx, lag), over + (lag > LIVE_LAG_WARN_S)
+        if n >= LAG_SUMMARY_EVERY:
+            self.log(f"live lag while backfilling: {n} bars, max {mx:.1f}s, {over} over {LIVE_LAG_WARN_S}s")
+            n, mx, over = 0, 0.0, 0
+        self.lag = [n, mx, over]
 
     def wait_ms(self):
-        """How long the loop may sleep: 1 s, or less when a backfill request is due sooner (its gap is real)."""
-        if self.backfill.pending() and self.state in ("in", "subscribed") and self.off_hours(self.now()):
+        """How long the loop may sleep: 1 s, or less when a backfill request is due sooner (0 = straight on)."""
+        if self.backfill.pending() and self.state in ("in", "subscribed") and self._may_backfill(self.now(), self.clock()):
             return int(max(0.0, min(1.0, self.backfill.next_at - self.clock())) * 1000)
         return 1000
 
