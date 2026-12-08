@@ -348,7 +348,7 @@ def after_backtest(name, src, stats, version, weights=None):
               + ("baseline" if not k else "kept as best" if rnd["kept"] else
                  "not kept: return fell below the best round's and trails the benchmark" if rnd.get("floor") is False else
                  "not better than the best round beyond noise" if eligible else
-                 f"not eligible ({'fewer than ' + str(MIN_TRADES) + ' trades' if trades < MIN_TRADES else 'exposure went up'})")
+                 f"not eligible ({'fewer than ' + str(MIN_TRADES) + ' position changes' if trades < MIN_TRADES else 'exposure went up'})")
               + f"; best so far v{op.get('best')}, good enough: {'yes' if best and best['good'] else 'no'}; "
               f"parameter sets evaluated on this strategy: {st['params_evaluated']}")
     except Exception as e:

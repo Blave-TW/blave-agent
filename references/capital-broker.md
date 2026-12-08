@@ -714,7 +714,10 @@ Any consumer MUST dedupe on (the row's 13-digit seqs, type idx2, exchange seq id
 
 ## Step 8 — Wire into Portfolio
 
-`portfolio_config.json` — automatic trading through `"capital"` is futures-only (台指期 TXF/MXF/TMF):
+The user does this step: binding 群益 and saving the strategy in 下單設定 on the 自動下單 page writes
+`exchanges` (and `asset_specs`) for them — never write these yourself, even when asked
+(AGENTS.md › Deployment redline; walk them through `references/portfolio-steps.md`). What it
+writes, for reading only — automatic trading through `"capital"` is futures-only (台指期 TXF/MXF/TMF):
 
 ```json
 {

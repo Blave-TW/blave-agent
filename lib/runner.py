@@ -22,7 +22,13 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
     def load_json(path, **open_kw):
         with open(path, **open_kw) as f:
             return json.load(f)
-from lib.analysis import plot_pnl, plot_pnl_portfolio, precise_pnl, compute_stats, count_trades, count_round_trips
+from lib.analysis import plot_pnl, plot_pnl_portfolio, precise_pnl, compute_stats, count_trades
+try:
+    from lib.analysis import count_round_trips
+except ImportError:  # half-updated workspace (lib/analysis.py older than this runner): same definition
+    def count_round_trips(position):
+        side = np.sign(np.round(np.nan_to_num(np.asarray(position, dtype=float)), 4))
+        return int(np.count_nonzero((side[:-1] != 0) & (side[1:] != side[:-1])))
 
 _REPO_ROOT = Path(__file__).parent.parent
 
@@ -2773,7 +2779,8 @@ def _cost_line(fee, total_pct, config):
     try:
         from lib.costs import market_fee_of
         default = market_fee_of(config)
-    except ImportError:  # half-updated workspace (lib/costs.py older than this runner)
+    except Exception as e:  # a label only: a half-updated lib/costs.py or an odd UNIVERSE never stops the backtest
+        logging.warning("cost label: market default unknown (%s)", e)
         default = None
     if config.get('FEE') is None:
         src = 'market default' if default is not None else 'no market default for this symbol — set FEE'

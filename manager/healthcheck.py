@@ -15,13 +15,8 @@ Data model (all under state/, which the nightly config sync never overwrites):
   state/healthcheck_alerts.json  last-alert timestamps (cooldown bookkeeping)
 
 Not installed on any machine (silent machines are watched by the platform instead), and the
-agent never installs it — references/deployment.md › Deployment Healthcheck. Were it scheduled,
-the line would be:
-  */30 * * * * cd $BLAVE_AGENT_HOME/workspace && python3 manager/healthcheck.py
-  (when unset, $BLAVE_AGENT_HOME's default is runtime-dependent — /root/.openclaw on old
-  BlaveClaw machines, /opt/blave-agent on Blave Agent machines; resolve it per
-  references/deployment.md. This script itself only uses workspace-relative paths and
-  lib/notify.py's own resolution, so only the cron entry's cd needs the resolved value.)
+agent never installs it — references/deployment.md › Deployment Healthcheck. It only uses
+workspace-relative paths and lib/notify.py's own $BLAVE_AGENT_HOME resolution.
 
 Self-healing: any `run_strategy.sh <name>` OR `wait_for_bar.py <name>` entry
 found in crontab is auto-registered, so strategies deployed before this

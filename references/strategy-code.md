@@ -169,7 +169,7 @@ The flow is FORK → EDIT → DEPLOY → SWITCH:
 3. Backtest the fork; show the result next to the original's current stats.
    Not satisfied → iterate (AGENTS.md › Iteration Brakes, by tier) or discard the
    fork; the live strategy was never touched.
-4. **Deploy the fork's signal schedule BEFORE switching** and confirm one run
+4. **Have the user pick the fork into 下單設定 (amount 0) BEFORE switching** and confirm one run
    has written `strategies/<fork>/state.json`. A funded strategy with no
    `state.json` contributes NOTHING to the reconciler's target — switch
    without this and the original's position closes while the fork's never

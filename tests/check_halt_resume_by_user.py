@@ -28,19 +28,38 @@ def read(*p):
 
 
 RESUME = "Only the user resumes trading (啟動下單 on the 自動下單 page); never clear the halt for them."
-OLD = re.compile(r"may\s+(\"\s*f?\")?\s*clear the halt", re.I)
+OLD = re.compile(r"may\s+clear the halt|explicit user instruction", re.I)
 
-libs = sorted(glob.glob(os.path.join(ROOT, "lib", "order_*.py"))) + [os.path.join(ROOT, "lib", "guard.py")]
-refusing = [p for p in libs if "Halted(" in open(p, encoding="utf-8").read() and "TEMPLATE" not in p]
-check(len(refusing) == 13, f"13 libs raise Halted (12 order_*.py + guard.py): {len(refusing)}")
-for p in refusing:
-    src = open(p, encoding="utf-8").read()
-    flat = re.sub(r"\"\s*\n\s*f?\"", "", src)
+
+def flat(src):
+    """Adjacent string literals joined, so a sentence split across lines reads as one."""
+    return re.sub(r"\"\s*\n\s*f?\"", "", src)
+
+
+# every Halted( raise in lib/ — no fixed count, so a new order path (a new venue, a router) is held too
+raising = {}
+for p in sorted(glob.glob(os.path.join(ROOT, "lib", "*.py"))):
+    src = flat(open(p, encoding="utf-8").read())
+    for m in re.finditer(r"\bHalted\(", src):
+        if "TEMPLATE" in p or src[max(0, m.start() - 6):m.start()] == "class ":
+            continue
+        raising.setdefault(os.path.relpath(p, ROOT), []).append(src[m.start():m.start() + 700].split("\n    )")[0])
+check(len(raising) >= 13, f"found the Halted( raises in lib/ ({len(raising)} files) — an empty scan is a broken scan")
+for rel, calls in raising.items():
+    for c in calls:
+        if "clear" not in c.lower() and "resume" not in c.lower():
+            continue
+        check(not OLD.search(c) and RESUME in c, f"{rel}: a Halted( that talks about clearing says only the user resumes")
+for p in sorted(glob.glob(os.path.join(ROOT, "lib", "*.py"))):
     rel = os.path.relpath(p, ROOT)
-    check(not OLD.search(flat), f"{rel}: no 'may clear the halt'")
-    check(RESUME in flat, f"{rel}: the refusal says only the user resumes, never cleared for them")
+    check(not re.search(r"may\s+clear the halt", flat(open(p, encoding="utf-8").read()), re.I),
+          f"{rel}: no 'may clear the halt' anywhere (docstrings and comments too)")
 
 import lib.guard as guard  # noqa: E402
+mod = guard.__doc__ or ""
+check("啟動下單" in mod and "explicit user instruction" not in mod and "even when the user asks" in mod.replace("\n", " ")
+      .replace("not even when the user asks it to", "even when the user asks"),
+      "lib/guard.py module docstring: only the user's 啟動下單 clears it, not even when asked (clear_halt_for keeps its own rule)")
 doc = guard.clear_halt.__doc__ or ""
 check("啟動下單" in doc and "never" in doc.lower() and "even when" in doc.lower(),
       f"guard.clear_halt docstring: the user's 啟動下單 only, never the agent even when asked ({doc.strip()[:80]})")

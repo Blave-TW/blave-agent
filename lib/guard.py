@@ -30,8 +30,8 @@ Who trips it: the user (e.g. "全部停止" → agent runs trip_halt), a safety
 check that finds the book or the account in doubt (reconciler, execute,
 portfolio, settings), or anyone creating state/HALT by hand. Every one of
 those wants nothing to move: a close sized off a book in doubt is itself an
-order in doubt. Clearing requires an explicit user instruction — the agent
-must NEVER clear a halt on its own initiative.
+order in doubt. Only the user clears it, by pressing 啟動下單 — the agent never
+clears a halt, not even when the user asks it to.
 
 Audit log: state/audit.jsonl — one JSON line per order attempt, outcome,
 halt denial, and halt change, fsynced per line so it survives a crash.

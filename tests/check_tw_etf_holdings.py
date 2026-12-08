@@ -26,7 +26,7 @@ def check(cond, msg):
     fails += (not cond)
 
 
-def body(n, total=99.6, dup=False, date="20261207"):
+def body(n, total=99.6, dup=False, date="20261207", markcd="0050"):
     w = [total / n] * n
     rows = [{"code": f"{1101 + i}", "name": f"股{i}", "ename": None, "weights": round(w[i], 4), "qty": 1000.0 * (i + 1)}
             for i in range(n)]
@@ -34,7 +34,7 @@ def body(n, total=99.6, dup=False, date="20261207"):
     rows[1]["weights"] -= 5
     if dup:
         rows[2]["code"] = rows[3]["code"]
-    return {"PCF": {"markcd": "0050", "trandate": date}, "FundWeights": {"StockWeights": rows}}
+    return {"PCF": {"markcd": markcd, "trandate": date}, "FundWeights": {"StockWeights": rows}}
 
 
 class _Resp:
@@ -64,6 +64,10 @@ except ImportError as e:
     check(False, f"lib/tw_etf.py imports ({e})")
     print(f"FAILED: {fails}")
     sys.exit(1)
+import tempfile  # noqa: E402
+from pathlib import Path  # noqa: E402
+CACHE = Path(tempfile.mkdtemp(prefix="tw-etf-"))
+tw_etf._CACHE = CACHE   # never the workspace cache/
 
 df = tw_etf.etf_holdings("0050")
 check(list(df.columns) == ["stock_id", "name", "weight", "shares"], f"columns: {list(df.columns)}")
@@ -74,14 +78,23 @@ check("元大投信" in (df.attrs.get("source") or "") and "yuantaetfs.com" in (
       "attrs carry the source line and the issuer's page")
 check(calls and calls[-1][1].get("ticker") == "0050", f"asks the issuer for that ETF: {calls[-1:]}")
 
-answer["data"] = body(100)
+n = len(calls)
+check(len(tw_etf.etf_holdings("0050")) == 50 and len(calls) == n, "same Taipei day again: served from the day's cache, no request")
+answer["data"] = body(100, markcd="0051")
 check(len(tw_etf.etf_holdings("0051")) == 100, "0051: 100 rows")
+for f in CACHE.iterdir():
+    f.unlink()   # the cases below must reach the issuer
 
 for label, data in (("empty answer (wrong code / page changed)", {"PCF": None, "FundWeights": None}),
                     ("short list", body(20)),
                     ("duplicate stock ids", body(50, dup=True)),
                     ("weights that do not add up", body(50, total=40.0)),
-                    ("no trade date", body(50, date=None))):
+                    ("no trade date", body(50, date=None)),
+                    ("another fund answering (0056 is 50 rows too)", body(50, markcd="0056")),
+                    ("a maintenance page answering a list", []),
+                    ("a maintenance page answering a string", "error"),
+                    ("rows that are not objects", {"PCF": {"markcd": "0050", "trandate": "20261207"},
+                                                   "FundWeights": {"StockWeights": ["x"] * 50}})):
     answer["data"] = data
     try:
         tw_etf.etf_holdings("0050")
