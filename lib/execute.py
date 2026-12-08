@@ -7,6 +7,7 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
+from lib.accounts import scoped_total as _scoped_total  # runtime/exec_style has its own copy
 try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
@@ -654,10 +655,8 @@ def portfolio_execution(config):
     allocations = cfg.get("allocations") if isinstance(cfg.get("allocations"), dict) else {}
     weight = {}
     for name, amt in amounts.items():
-        row = allocations.get(name)
         try:
-            amt = float(amt) + sum(float(v) for a, v in (row.items() if isinstance(row, dict) else ())
-                                   if re.fullmatch(r"[a-z0-9]{2,20}__a[0-9]{1,3}", str(a)))
+            amt = float(amt) + _scoped_total(allocations.get(name))
         except (TypeError, ValueError):
             continue
         if not amt > 0 or amt == float("inf"):

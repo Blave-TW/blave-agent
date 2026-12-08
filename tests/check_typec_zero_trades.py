@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 import lib.runner as runner
 
-runner.dotenv_values = lambda *a, **k: {}
+runner.platform_env = lambda: {}
 
 fails = 0
 def check(cond, msg):

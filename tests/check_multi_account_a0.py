@@ -4,6 +4,8 @@ and a one-account machine left as it was. No network, no real order.
 Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part says otherwise.
   0  every crypto order lib's gate calls guard.check_account(<venue>, env, …); none calls
      check_account_hold itself (TW brokers aside)
+  1  allocations only in portfolio_config.json under a valid UI mirror do not count (redline L2); a
+     FOO__A1_API_KEY is nobody's account; the key index reads python-dotenv's values and both Gate.io names
   1  one account, nothing set: an order through order_binance audits exactly what it did before,
      a hand-written Type B key still opens; strategy_amounts / load_portfolio_config / the US gate's
      routing / the reconciler's start are what they were
@@ -13,8 +15,8 @@ Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part s
      and writes BLAVE_ACCOUNT=binance into the dict is still A2's, and a legacy process refuses it
   ⑩d a key that is no account's on a multi-account machine: no entry, stop, leverage; close and cancel go
   ⑭  a strategy funded only on A2 (`amounts` 0) is a member, A2's process sizes it, the legacy's does not
-  ⑮b a reconciler started without BLAVE_ACCOUNT on a multi-account machine exits before any read and
-     logs why; with it, it starts
+  ⑮b a reconciler started without BLAVE_ACCOUNT on a multi-account machine exits before any read with its
+     own code, logs why and leaves state/accounts_runtime_missing; the wrapper says why; with it, it starts
   ⑯  that strategy is live for restore(), lib.iterate.plan(), the agent's facts line and the US gate
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_a0.py
@@ -122,17 +124,36 @@ def send(req, env):
 
 
 # ── 0. every crypto gate asks the key's account ──
-CRYPTO = ("binance", "bingx", "bybit", "gateio", "okx", "stockcoin", "bitget", "bitunix")
-for v in CRYPTO + ("paper",):
+# every lib/order_*.py but the TEMPLATE and the TW brokers (not perp, one account per machine, §1): a new
+# venue lib is red here until its gate calls check_account right after check_restart_stop
+from lib import venue_traits  # noqa: E402
+
+
+def _guard_call(stmt, name):
+    v = stmt.value if isinstance(stmt, ast.Expr) else None
+    return (isinstance(v, ast.Call) and isinstance(v.func, ast.Attribute) and v.func.attr == name
+            and isinstance(v.func.value, ast.Name) and v.func.value.id == "guard")
+
+
+order_libs = sorted(f[len("order_"):-3] for f in os.listdir(os.path.join(ROOT, "lib"))
+                    if f.startswith("order_") and f.endswith(".py") and f != "order_TEMPLATE.py")
+crypto = [v for v in order_libs if venue_traits.get(v, "perp")]
+check({"binance", "okx", "paper"} <= set(crypto) and "capital" not in crypto and "sinopac" not in crypto,
+      "0 the scan finds the crypto order libs and leaves out the TW brokers", crypto)
+for v in crypto:
     tree = ast.parse(open(os.path.join(ROOT, "lib", f"order_{v}.py"), encoding="utf-8").read())
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
              and isinstance(n.func.value, ast.Name) and n.func.value.id == "guard"]
     acct = [c for c in calls if c.func.attr == "check_account"]
     held = [c for c in calls if c.func.attr == "check_account_hold"]
     want_env = "None" if v == "paper" else "env"
+    right_after = any(_guard_call(a, "check_restart_stop") and _guard_call(b, "check_account")
+                      for n in ast.walk(tree) for f in ("body", "orelse") if isinstance(getattr(n, f, None), list)
+                      for a, b in zip(getattr(n, f), getattr(n, f)[1:]))
     check(len(acct) == 1 and isinstance(acct[0].args[0], ast.Constant) and acct[0].args[0].value == v
-          and ast.unparse(acct[0].args[1]) == want_env and not held,
-          f"0 order_{v}: guard.check_account({v!r}, {want_env}, …) once, no direct check_account_hold")
+          and ast.unparse(acct[0].args[1]) == want_env and not held and right_after,
+          f"0 order_{v}: guard.check_account({v!r}, {want_env}, …) once, right after check_restart_stop, "
+          f"no direct check_account_hold")
 
 # ── 1. one account: unchanged ──
 reset_state()
@@ -164,6 +185,34 @@ check(lib_data._us_routed_venues("a") == {"okx"} and lib_data._us_routed_venues(
       "1 the US gate's routing: the mirror's route")
 from manager import reconciler as rec  # noqa: E402
 check(rec._account_missing() is False, "1 the reconciler starts on a one-account machine")
+
+# P1-1: allocations only in portfolio_config.json while a valid mirror has none → not saved (L2)
+write("manager/portfolio_config.json", {**CFG, "allocations": {"a": {"binance__a2": 5000}}})
+write("manager/amounts.ui.json", {"amounts": {"a": 100, "b": 0, "c": 25.5}, "exchanges": CFG["exchanges"]})
+check(not accounts.multi_account(), "1 a config-only allocations under a valid mirror: not multi-account")
+check(portfolio.strategy_amounts() == {"a": 100.0, "b": 0.0, "c": 25.5}
+      and "allocations" not in portfolio.load_portfolio_config(),
+      "1 …and not summed: the config's hand-written allocations are dropped", portfolio.strategy_amounts())
+write("manager/amounts.ui.json", {"amounts": "bad", "exchanges": {}})
+check(accounts.multi_account() and portfolio.strategy_amounts()["a"] == 5100.0,
+      "1 no valid mirror (never saved from the UI): the config's allocations count, as its amounts do")
+os.remove("manager/amounts.ui.json")
+os.remove("manager/portfolio_config.json")
+
+# P2-2: a double-underscore name of no venue is nobody's account
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nFOO__A1_API_KEY=x\nFOO__A1_SECRET_KEY=y\n")
+check(not accounts.multi_account() and accounts.env_accounts(accounts.parse_env()) == {"binance": "LEGACYKEY"},
+      "1 FOO__A1_API_KEY does not make a multi-account machine", accounts.env_accounts(accounts.parse_env()))
+
+# P3: the key index reads both parses and both Gate.io names
+write(".env", "export BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS # mine\nBINANCE__A2_API_KEY=A2KEY  # a2\n"
+              "GATE_API_KEY=GOLD\nGATEIO_API_KEY=GNEW\n")
+check(accounts.key_owners("binance", {"BINANCE_API_KEY": "LEGACYKEY"}) == {"binance"}
+      and accounts.key_owners("binance", {"BINANCE_API_KEY": "A2KEY"}) == {"binance__a2"},
+      "1 `export` and a trailing comment (python-dotenv's reading) still find the account")
+check(accounts.key_owners("gateio", {"GATE_API_KEY": "GOLD"}) == {"gateio"}
+      and accounts.key_owners("gateio", {"GATEIO_API_KEY": "GNEW"}) == {"gateio"},
+      "1 both Gate.io names' values are the legacy account's")
 
 # ── multi-account machine ──
 reset_state()
@@ -306,13 +355,20 @@ def run_reconciler():
 
 runs = [run_reconciler() for _ in range(2)]
 check(all(r.returncode == rec.ACCOUNT_MISSING_EXIT for r in runs),
-      "⑮b no BLAVE_ACCOUNT on a multi-account machine: the reconciler exits (quiet retry code)",
+      "⑮b no BLAVE_ACCOUNT on a multi-account machine: the reconciler exits with its own code (78)",
       [(r.returncode, r.stderr[-300:]) for r in runs])
 check(not os.path.exists(rec.SINGLETON_PATH) and "Reconciler started" not in runs[0].stderr
       and audit_events() == [], "⑮b …before the singleton, the start line and any order")
 check(any("started for none" in r.stderr for r in runs), "⑮b …and says why in its log")
+check(rec.ACCOUNT_MISSING_EXIT not in (0, rec.DUPLICATE_EXIT, rec.CAPITAL_RESTART_EXIT)
+      and os.path.exists(rec.ACCOUNT_MISSING_PATH), "⑮b its own exit code, and the marker file is there")
+sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
+branch = sh[sh.index(f'"$EXIT_CODE" -eq {rec.ACCOUNT_MISSING_EXIT}'):][:600]
+check("another reconciler" not in branch and "BLAVE_ACCOUNT" in branch and "sleep 60" in branch,
+      "⑮b start_reconciler.sh says why for that code and retries slowly")
 with Acct("binance__a2"):
-    check(rec._account_missing() is False, "⑮b with BLAVE_ACCOUNT set it starts")
+    check(rec._account_missing() is False and not os.path.exists(rec.ACCOUNT_MISSING_PATH),
+          "⑮b with BLAVE_ACCOUNT set it starts, and the marker goes")
 
 os.chdir(ROOT)
 shutil.rmtree(BASE, ignore_errors=True)

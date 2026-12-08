@@ -91,6 +91,12 @@ while ($true) {
         Start-Sleep -Seconds 10
         continue
     }
+    if ($ExitCode -eq 78) {
+        # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
+        Write-Output 'several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler - not trading; retrying in 60s'
+        Start-Sleep -Seconds 60
+        continue
+    }
     $Msg = Get-Msg 'watchdog_restart' '⚠️ System restarted (code {code}), resuming in 10s' $ExitCode
     Write-Output $Msg
     if (Test-HangKillRecent) {

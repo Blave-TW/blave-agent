@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import re
+import time
 import unicodedata
 from datetime import datetime, timezone
 
@@ -43,7 +44,7 @@ _NOT_VENUE = ("BLAVE", "DATA_")
 # the second names a venue's libs also read (lib/order_gateio, lib/account_gateio)
 _ALIAS_PREFIXES = {"gateio": ("GATE",)}
 _DEMO_NAMES = {"gateio": ("GATEIO_DEMO", "GATE_DEMO")}
-_PATHS = ("manager/portfolio_config.json", "manager/amounts.ui.json")
+_CONFIG_PATH, _MIRROR_PATH = "manager/portfolio_config.json", "manager/amounts.ui.json"
 
 
 def is_scoped(account_id):
@@ -116,15 +117,25 @@ def _known_venues():
     return known | {"hyperliquid"}
 
 
+def _scoped_key(key, known):
+    """(account id, suffix) when `key` is a scoped account's row (`BINANCE__A2_SECRET_KEY`) of a venue
+    lib knows, else None — `FOO__A1_API_KEY` is nobody's account."""
+    m = _SCOPED_KEY_RE.match(str(key))
+    if not m or m.group(1).lower() not in known:
+        return None
+    acct = f"{m.group(1).lower()}__a{m.group(2)}"
+    return (acct, m.group(3)) if ACCOUNT_RE.match(acct) else None
+
+
 def _cred_prefixes(raw):
     """Upper-case prefixes whose rows are an exchange account's: every venue with a key in `raw`
     that lib knows, every scoped account's venue, and their alias names."""
     known = _known_venues()
     out = set()
     for k in raw:
-        m = _SCOPED_KEY_RE.match(k)
-        if m:
-            out.add(m.group(1).upper())
+        sk = _scoped_key(k, known)
+        if sk:
+            out.add(venue_of(sk[0]).upper())
             continue
         m = _API_KEY_RE.match(k)
         if not m:
@@ -155,11 +166,10 @@ def _own_rows(raw, account_id):
     up = vid.upper()
     out = {}
     if is_scoped(account_id):
-        n = _SCOPED_RE.match(account_id).group(2)
         for k, v in raw.items():
-            m = _SCOPED_KEY_RE.match(k)
-            if m and m.group(1).upper() == up and m.group(2) == n:
-                out[f"{up}_{m.group(3)}"] = v
+            sk = _scoped_key(k, {vid})
+            if sk and sk[0] == account_id:
+                out[f"{up}_{sk[1]}"] = v
         return out
     own = (up,) + _ALIAS_PREFIXES.get(vid, ())
     for k, v in raw.items():
@@ -193,23 +203,36 @@ def _api_key_names(venue):
     return (f"{up}_API_KEY",) + tuple(f"{p}_API_KEY" for p in _ALIAS_PREFIXES.get(venue, ()))
 
 
-def env_accounts(raw):
-    """{account id: its API key value} for every account with a key in `raw`."""
-    known, out = _known_venues(), {}
+def _account_keys(raw):
+    """[(account id, API key value)] for every API key name in `raw` — both of Gate.io's names."""
+    known, out = _known_venues(), []
     for k, v in raw.items():
         if not v:
             continue
-        m = _SCOPED_KEY_RE.match(k)
-        if m:
-            if m.group(3).upper() == "API_KEY":
-                out[f"{m.group(1).lower()}__a{m.group(2)}"] = v
+        sk = _scoped_key(k, known)
+        if sk:
+            if sk[1].upper() == "API_KEY":
+                out.append((sk[0], v))
             continue
         m = _API_KEY_RE.match(k)
-        if m:
+        if m and not _SCOPED_KEY_RE.match(k):
             p = m.group(1).upper()
             vid = next((v_ for v_, al in _ALIAS_PREFIXES.items() if p in al), p.lower())
             if not p.startswith(_NOT_VENUE) and vid in known and ACCOUNT_RE.match(vid):
-                out.setdefault(vid, v)
+                out.append((vid, v))
+    return out
+
+
+def env_accounts(raw):
+    """{account id: its API key value} for every account with a key in `raw` (the standard name
+    before an alias, as the order libs read them)."""
+    out = {}
+    for acct, value in _account_keys(raw):
+        out.setdefault(acct, value)
+    for acct in list(out):
+        std = raw.get(_api_key_names(venue_of(acct))[0]) if not is_scoped(acct) else None
+        if std:
+            out[acct] = std
     return out
 
 
@@ -220,19 +243,30 @@ def fingerprint(value):
 _index = {"stamp": None, "by_fp": {}, "scoped": False}
 
 
+def _dotenv_file(path):
+    try:
+        import dotenv
+        return {k: v for k, v in dotenv.dotenv_values(path).items() if v is not None}
+    except Exception:  # no python-dotenv, or a line it cannot parse: the plain parse still counts
+        return {}
+
+
 def _key_index(path=".env"):
-    """{fingerprint: {account ids}} of .env, recomputed when the file changes."""
+    """{fingerprint: {account ids}} of .env, recomputed when the file changes. Every key value
+    counts under both parses (this one's and python-dotenv's, which a Type B script may use:
+    `export KEY=`, a trailing comment) and both Gate.io names."""
     try:
         st = os.stat(path)
-        stamp = (st.st_mtime_ns, st.st_size)
+        stamp = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
     except OSError:
         stamp = None
     if stamp != _index["stamp"] or stamp is None:
-        by_fp = {}
-        accts = env_accounts(parse_env(path))
-        for acct, value in accts.items():
-            by_fp.setdefault(fingerprint(value), set()).add(acct)
-        _index.update(stamp=stamp, by_fp=by_fp, scoped=any(is_scoped(a) for a in accts))
+        by_fp, scoped = {}, False
+        for raw in (parse_env(path), _dotenv_file(path)):
+            for acct, value in _account_keys(raw):
+                by_fp.setdefault(fingerprint(value), set()).add(acct)
+                scoped = scoped or is_scoped(acct)
+        _index.update(stamp=stamp, by_fp=by_fp, scoped=scoped)
     return _index
 
 
@@ -246,15 +280,41 @@ def key_owners(venue, env):
     return {a for a in owners if venue_of(a) == venue}
 
 
+def mirror_valid(raw):
+    """The UI mirror is the one lib.portfolio._load_ui_mirror takes: amounts and exchanges dicts,
+    numeric amounts, and when present a contracts dict and allocations {name: {account: number}}."""
+    try:
+        if not isinstance(raw.get("amounts"), dict) or not isinstance(raw.get("exchanges"), dict):
+            return False
+        [float(v) for v in raw["amounts"].values()]
+        if "contracts" in raw and not isinstance(raw.get("contracts"), dict):
+            return False
+        if "allocations" in raw:
+            rows = raw.get("allocations")
+            if not isinstance(rows, dict) or not all(isinstance(r, dict) for r in rows.values()):
+                return False
+            [float(v) for r in rows.values() for v in r.values()]
+        return True
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
 def _config_allocations():
-    for path in reversed(_PATHS):  # the UI mirror wins, as in lib.portfolio.load_portfolio_config
-        try:
-            raw = load_json(path)
-        except (OSError, ValueError):
-            continue
-        if isinstance(raw, dict) and isinstance(raw.get("allocations"), dict):
-            return raw["allocations"]
-    return {}
+    """The saved `allocations`, by load_portfolio_config's rule: a valid UI mirror is the only source
+    (one without the key = none); only without one does the config count."""
+    try:
+        ui = load_json(_MIRROR_PATH)
+    except (OSError, ValueError):
+        ui = None
+    if isinstance(ui, dict) and mirror_valid(ui):
+        rows = ui.get("allocations")
+        return rows if isinstance(rows, dict) else {}
+    try:
+        cfg = load_json(_CONFIG_PATH)
+    except (OSError, ValueError):
+        return {}
+    rows = cfg.get("allocations") if isinstance(cfg, dict) else None
+    return rows if isinstance(rows, dict) else {}
 
 
 def multi_account():
@@ -277,6 +337,11 @@ def _scoped_cells(allocations, name):
     if not isinstance(row, dict):
         return {}
     return {a: _float(v) for a, v in row.items() if is_scoped(a)}
+
+
+def scoped_total(row):
+    """The dollars one `allocations` row puts on accounts other than the legacy one (bad cell = 0)."""
+    return sum(_float(v) for a, v in row.items() if is_scoped(a)) if isinstance(row, dict) else 0.0
 
 
 def account_amounts(amounts, allocations, account):
@@ -438,6 +503,38 @@ def _write_accounts(rows, seq):
     atomic_replace(tmp, ACCOUNTS_PATH)
 
 
+ACCOUNTS_LOCK_PATH = "manager/accounts.json.lock"
+ACCOUNTS_LOCK_WAIT_S = 30
+
+
+class _accounts_lock:
+    """Every read-modify-write of accounts.json holds it, across processes: two adds at once would
+    hand out one id twice and the later write drop the other."""
+
+    def __enter__(self):
+        os.makedirs(os.path.dirname(ACCOUNTS_LOCK_PATH), exist_ok=True)
+        self.fh = open(ACCOUNTS_LOCK_PATH, "a+")
+        deadline = time.time() + ACCOUNTS_LOCK_WAIT_S
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except OSError:
+                if time.time() >= deadline:
+                    self.fh.close()
+                    raise TimeoutError(f"{ACCOUNTS_LOCK_PATH} held past {ACCOUNTS_LOCK_WAIT_S}s")
+                time.sleep(0.05)
+
+    def __exit__(self, *exc):
+        self.fh.close()  # closing drops the lock
+        return False
+
+
 def _rows_for_write():
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     listed = _listed()
@@ -455,24 +552,26 @@ def add_account(venue, name=None, kind="normal"):
         raise ValueError(f"not a venue id: {venue!r}")
     if kind not in KINDS:
         raise ValueError(f"kind is one of {KINDS}")
-    rows, now = _rows_for_write()
-    seq = next_seq()
-    acct = f"{venue}__a{seq}"
-    if not ACCOUNT_RE.match(acct):
-        raise ValueError("no account id left on this machine")
-    name = clean_name(name, rows) if name is not None else default_name(venue, rows)
-    rows[acct] = {"venue": venue, "name": name, "kind": kind, "paths": "scoped", "created_at": now}
-    _write_accounts(rows, seq + 1)
+    with _accounts_lock():
+        rows, now = _rows_for_write()
+        seq = next_seq()
+        acct = f"{venue}__a{seq}"
+        if not ACCOUNT_RE.match(acct):
+            raise ValueError("no account id left on this machine")
+        name = clean_name(name, rows) if name is not None else default_name(venue, rows)
+        rows[acct] = {"venue": venue, "name": name, "kind": kind, "paths": "scoped", "created_at": now}
+        _write_accounts(rows, seq + 1)
     return acct
 
 
 def rename_account(account_id, name):
     """A new name for a listed or keyed account (accounts.json is written, nothing else)."""
-    rows, _ = _rows_for_write()
-    if account_id not in rows:
-        raise ValueError(f"no account {account_id!r} here")
-    rows[account_id]["name"] = clean_name(name, rows, except_id=account_id)
-    _write_accounts(rows, next_seq())
+    with _accounts_lock():
+        rows, _ = _rows_for_write()
+        if account_id not in rows:
+            raise ValueError(f"no account {account_id!r} here")
+        rows[account_id]["name"] = clean_name(name, rows, except_id=account_id)
+        _write_accounts(rows, next_seq())
 
 
 # ── per-account files (spec §4.3) ────────────────────────────────────────────

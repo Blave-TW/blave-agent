@@ -45,7 +45,7 @@ import lib.iterate as IT
 import lib.runner as runner
 import lib.strategy as S
 
-runner.dotenv_values = lambda *a, **k: {}
+runner.platform_env = lambda: {}
 
 fails = 0
 

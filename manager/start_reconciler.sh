@@ -60,6 +60,7 @@ EOF
 
 notify "$(get_msg watchdog_started '✅ Auto-trading started')"
 
+ACCOUNT_MISSING_TOLD=""
 while true; do
     python3 manager/reconciler.py
     EXIT_CODE=$?
@@ -67,6 +68,16 @@ while true; do
         # reconciler.py DUPLICATE_EXIT: another reconciler already runs here
         echo "another reconciler is running — retrying in 10s"
         sleep 10
+        continue
+    fi
+    if [ "$EXIT_CODE" -eq 78 ]; then
+        # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
+        echo "several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler — not trading; retrying in 60s"
+        if [ -z "$ACCOUNT_MISSING_TOLD" ]; then
+            notify "⚠️ 這台有好幾個交易所帳戶,自動下單程式沒有指定帳戶,已停止下單。請更新 Blave Agent 或聯絡客服。"
+            ACCOUNT_MISSING_TOLD=1
+        fi
+        sleep 60
         continue
     fi
     MSG="$(get_msg watchdog_restart '⚠️ System restarted (code {code}), resuming in 10s' "$EXIT_CODE")"

@@ -123,6 +123,18 @@ check(rows["binance__a2"]["bound"] is False and rows["binance"]["bound"] is True
       "4 a listed account without keys is unbound")
 check(A.next_seq() == 10, "1 the next id is above the keyed okx__a9", A.next_seq())
 
+# two processes adding at once: one id each, both listed (accounts.json's lock)
+import subprocess  # noqa: E402
+import sys as _sys  # noqa: E402
+job = ("import sys; sys.path.insert(0, %r); from lib import accounts as A\n"
+       "print(' '.join(A.add_account('bybit') for _ in range(25)))" % ROOT)
+procs = [subprocess.Popen([_sys.executable, "-c", job], cwd=BASE, stdout=subprocess.PIPE, text=True)
+         for _ in range(2)]
+got = [x for pr in procs for x in pr.communicate(timeout=120)[0].split()]
+listed = set(json.load(open(A.ACCOUNTS_PATH, encoding="utf-8"))["accounts"])
+check(len(got) == 50 and len(set(got)) == 50 and set(got) <= listed,
+      "1 two processes adding 25 each: 50 different ids, all listed", (got, sorted(listed)))
+
 # ── 5. p() ──
 check(A.p("state/protect_legs.json", "binance") == "state/protect_legs.json"
       and A.p("manager/last_reconcile.json", None) == "manager/last_reconcile.json",

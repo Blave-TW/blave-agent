@@ -3384,10 +3384,11 @@ _UI_EVENT_COOLDOWN_S = 3600
 def _load_ui_mirror():
     """{'amounts': {name: float}, 'exchanges': {name: str}[, 'contracts':
     {name: root}][, 'allocations': {name: {account: float}}]} from the UI mirror,
-    or None when absent/invalid (fail-open — see section comment). `contracts`
-    and `allocations` only when the mirror carries the key: a mirror written by a
-    runtime that predates it must not clear the config's overrides (that would
-    trade the saved TMF lots as TXF lots)."""
+    or None when absent/invalid (fail-open — see section comment; lib.accounts.mirror_valid
+    is the same test). `contracts` only when the mirror carries the key: a mirror
+    written by a runtime that predates it must not clear the config's overrides
+    (that would trade the saved TMF lots as TXF lots). `allocations` likewise only
+    when present, but its absence means none (load_portfolio_config)."""
     try:
         raw = load_json(_UI_MIRROR_PATH)
         amounts = raw.get('amounts')
@@ -3510,14 +3511,18 @@ def load_portfolio_config():
         if config.get('amounts') != ui['amounts'] \
                 or config.get('exchanges') != ui['exchanges'] \
                 or ('contracts' in ui and (config.get('contracts') or {}) != ui['contracts']) \
-                or ('allocations' in ui and (config.get('allocations') or {}) != ui['allocations']):
+                or (config.get('allocations') or {}) != ui.get('allocations', {}):
             _ui_override_alert((config.get('amounts'), config.get('exchanges'), ui))
         config['amounts'] = ui['amounts']
         config['exchanges'] = ui['exchanges']
         if 'contracts' in ui:
             config['contracts'] = ui['contracts']
+        # a new key, never written by an older runtime: a mirror without it saves no allocation,
+        # and one hand-written into the config alone does not count (redline L2)
         if 'allocations' in ui:
             config['allocations'] = ui['allocations']
+        else:
+            config.pop('allocations', None)
     return config
 
 
