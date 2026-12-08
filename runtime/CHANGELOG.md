@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.189 — 2026-12-08
+
 - **策略管理的績效數字快取落到 state 目錄(`portfolio_reporter._manager_strategies`,`state/portfolio_figures.json`;spec agent-reporter-rescan-cpu-2026-12-08 改動 1)**:timer、`.path`、`account_reader` 的 kick 每次都是新行程,行程內的 `_STRATEGY_FIGURES_CACHE` 永遠不中,每份回報都整份解析每支 `stats.json`(openclaw-59 192MB)只為四個數字。鑰匙改成 `stats.json` 的 `(st_mtime_ns, st_size)`,存算好的數字不存回測;策略刪掉就清;檔壞、讀不到、寫不進去都當空快取,回報照送。本機合成資料(174 支、194MB)單次 CPU 2.7 秒 → 0.16 秒(含直譯器啟動)。測試 `tests/check_portfolio_figures_cache.py`(先紅後綠)。
 
 - **timer 的策略回報只解析要送的那幾支(`strategy_reporter.main` → `scan(outputs=False)`,`report_cache` 送之前才 `_read_outputs`;spec agent-reporter-rescan-cpu-2026-12-08 改動 2)**:marker 本來就不需要解析過的 `stats.json`／`scan.json`／`wf.json`,原本每輪照樣全解析。現在 marker 沒變的不讀;要送的、api 回 `missing` 重送的、圖片上傳失敗要退 base64 量大小的才讀,送出去的內容跟整份 `scan()` 一樣。manifest 每輪照送(TTL 續命)、帳本與 429／`missing`／永久拒絕語意不變、不新增狀態檔;`web_bridge`、`agent_turn` 的 `scan()` 照舊整份。本機合成資料單次 CPU 3.5 秒 → 0.29 秒。測試 `tests/check_strategy_reporter_lazy_outputs.py`(先紅後綠)。
