@@ -66,6 +66,7 @@ def credential_codes(venue):
     try:
         import importlib
         from lib import venue_traits
-        return frozenset(str(c) for c in getattr(importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"), "_CREDENTIAL", ()))
+        venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)   # an older venue_traits: one account
+        return frozenset(str(c) for c in getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), "_CREDENTIAL", ()))
     except Exception:
         return frozenset()

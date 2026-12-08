@@ -139,6 +139,7 @@ _ENV_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)_API_KEY\s*=", re.IGNORECASE)
 _RESERVED = {"BLAVE"}
 
 LOCK_PATH = p("state/flatten.lock")  # relative — this module chdir'd to the workspace above
+ALL_LOCK_PATH = "state/flatten_all.lock"  # the machine-wide run on a machine with several accounts (flatten_accounts)
 ALREADY_RUNNING = "already_running"  # flatten()'s return when another one holds the lock
 EXIT_ALREADY_RUNNING = 3  # ...and the exit code for it, distinct from 1 = ran with errors
 _LOCK = None  # the open lock file, pinned for the life of the process (see _singleflight)
@@ -1917,6 +1918,14 @@ def flatten_accounts(account_ids, argv):
     account's book, all at once. After a machine restart this run claims the user's one-time pass
     and hands each account its own copy (guard.relay_close_all_pass): no argument or variable carries
     it. Returns True (every account flat), False, or ALREADY_RUNNING (every one already running)."""
+    global _LOCK
+    # one machine-wide run at a time, before anything is claimed or written: a second press finds it
+    # taken and exits writing nothing (the one-account rule). Not state/flatten.lock: the legacy
+    # account's own flatten holds that one.
+    _LOCK = _singleflight(ALL_LOCK_PATH)
+    if _LOCK is None:
+        logging.info(f"close-all: another machine-wide flatten holds {ALL_LOCK_PATH} — this one exits")
+        return ALREADY_RUNNING
     print("close-all: this machine has several exchange accounts — closing each: " + ", ".join(account_ids))
     logging.info(f"close-all: one flatten per account: {account_ids}")
     if guard.restart_stopped():
@@ -1938,11 +1947,6 @@ def flatten_accounts(account_ids, argv):
     import subprocess
     script = os.path.abspath(__file__)
     started = time.time()
-    try:   # put back as it was when every account's flatten finds another one running (they write nothing)
-        with open(LAST_PATH, "rb") as f:
-            before = f.read()
-    except OSError:
-        before = None
     _write_last(_outcome(False, started, None))   # running: what the page and the unbind wait on
     procs = {}
     for account in account_ids:
@@ -1954,28 +1958,12 @@ def flatten_accounts(account_ids, argv):
             _record_order_error("*", account, f"close-all: {account} was not closed ({type(e).__name__})")
     codes = {a: p.wait() for a, p in procs.items()}
     logging.info(f"close-all: per-account results {codes}")
-    if len(codes) == len(account_ids) and codes and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
-        _restore_last(before)
-        return ALREADY_RUNNING
     ok = len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
+    # always a finished record: an account whose own flatten was already running is `not_run` in it
     _write_last(_merged_outcome(account_ids, codes, started, ok))
+    if codes and len(codes) == len(account_ids) and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
+        return ALREADY_RUNNING
     return ok
-
-
-def _restore_last(before):
-    """LAST_PATH as it was before this run (None = there was none): a run that closed nothing leaves
-    the record of the one that did — the loser of the lock never writes (_singleflight's rule)."""
-    try:
-        if before is None:
-            os.remove(LAST_PATH)
-            return
-        tmp = f"{LAST_PATH}.{os.getpid()}.tmp"
-        with open(tmp, "wb") as f:
-            f.write(before)
-        from lib.winreplace import atomic_replace
-        atomic_replace(tmp, LAST_PATH)
-    except (OSError, ImportError) as e:
-        logging.error(f"close-all: {LAST_PATH} not restored ({type(e).__name__}: {e})")
 
 
 def _merged_outcome(account_ids, codes, started, ok):

@@ -408,48 +408,71 @@ check(r.get("share") == [{"book_cap": 2.0}, 2.0],
       "P1-2 close_symbol --account binance__a2: the park cap and the partial-fill cut read A2's book (2), "
       "not the legacy one (3)", r.get("share"))
 
-# ── audit B R-P2-2: every account's flatten already running → the machine record is left as it was ──
+# ── audit B R-P2-2 / R3-P2: a second machine-wide press writes nothing; accounts already closing are not_run ──
 import fcntl  # noqa: E402
 ws = make_ws("busy")
-held = []
-for rel in ("state/flatten.lock", "state/accounts/binance__a2/flatten.lock", "state/accounts/okx__a3/flatten.lock"):
-    os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
-    fh = open(os.path.join(ws, rel), "a+")
-    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    held.append(fh)
-PREV = {"close_id": "earlier", "done_at": 1.0, "ok": True}
-write(ws, "state/last_flatten.json", PREV)
 env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
 env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0"})
-r = subprocess.run([PY, "manager/flatten.py", "--close-id", "now"], cwd=ws, env=env, capture_output=True, text=True,
-                   timeout=300)
-check(r.returncode == 3 and read(ws, "state/last_flatten.json") == PREV,
-      "R-P2-2 every account's flatten already running: exit 3, state/last_flatten.json left as it was",
-      (r.returncode, read(ws, "state/last_flatten.json"), r.stderr[-400:]))
+
+
+def hold(*rels):
+    out = []
+    for rel in rels:
+        os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
+        fh = open(os.path.join(ws, rel), "a+")
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        out.append(fh)
+    return out
+
+
+def press():
+    return subprocess.run([PY, "manager/flatten.py", "--close-id", "now"], cwd=ws, env=env, capture_output=True,
+                          text=True, timeout=300)
+
+
+PREV = {"close_id": "first", "done_at": None, "ok": None}   # the first press, still running
+write(ws, "state/last_flatten.json", PREV)
+held = hold("state/flatten_all.lock")                       # …and holding the machine-wide lock
+r = press()
+check(r.returncode == 3 and read(ws, "state/last_flatten.json") == PREV and not os.path.exists(os.path.join(ws, "state/HALT")),
+      "R3-P2 a second press while the first machine-wide flatten runs: exit 3, nothing written, nothing tripped",
+      (r.returncode, read(ws, "state/last_flatten.json"), r.stderr[-300:]))
 for fh in held:
     fh.close()
-os.remove(os.path.join(ws, "state/last_flatten.json"))
-r = subprocess.run([PY, "manager/flatten.py", "--close-id", "now"], cwd=ws, env=env, capture_output=True, text=True,
-                   timeout=300)
-check(os.path.exists(os.path.join(ws, "state/last_flatten.json")) is False or
-      read(ws, "state/last_flatten.json").get("done_at") is not None,
-      "R-P2-2 …a machine-wide run that ends always leaves a finished record, never `running`")
+held = hold("state/flatten.lock", "state/accounts/binance__a2/flatten.lock", "state/accounts/okx__a3/flatten.lock")
+r = press()                                                 # every account's own flatten already running
+rec = read(ws, "state/last_flatten.json")
+check(r.returncode == 3 and rec.get("close_id") == "now" and rec.get("done_at") is not None and rec.get("ok") is False
+      and {u["venue"] for u in rec.get("unclosed") or [] if u.get("why") == "not_run"} == set(ACCTS),
+      "R-P2-2 every account's flatten already running: a finished record (not ok, each account not_run), never "
+      "left `running`", (r.returncode, rec))
+for fh in held:
+    fh.close()
 
 # ── ⑪ the old lib ──
-old = os.path.join(BASE, "old-lib")
-os.makedirs(old)
-subprocess.run(f"git -C {ROOT} archive 2a6a2c70 lib manager | tar -x -C {old}", shell=True, check=True)
-ws = make_ws("r11", lib_root=old)
-signal(ws, "btc_trend", "BTCUSDT", 1)
-signal(ws, "eth_mr", "ETHUSDT", 1)
-amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 100, "okx__a3": 150}, "eth_mr": {"binance__a2": 800}})
-env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
-r = subprocess.run([PY, "-c", "import sys, json; sys.path.insert(0, '.'); from lib import portfolio; "
-                    "t = portfolio.aggregate_portfolio(); print(json.dumps({k: round(v['size'], 2) for k, v in t.items()}))"],
-                   cwd=ws, env=env, capture_output=True, text=True, timeout=120)
-tgt = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-500:]
-check(tgt == {"BTCUSDT": 300.0} or tgt == {"BTCUSDT": 300.0, "ETHUSDT": 0.0},
-      "⑪ the lib from before accounts: target = the legacy share only (eth_mr, A2's only, is 0 there)", tgt)
+# The lib from before accounts, exported from the commit it was (the way tests/check_version_matrix.py takes its
+# old lib): a stand-in made from today's files would carry today's allocations handling, the very thing ⑪ checks
+# the old one lacks. A copy without that history (a shallow clone, an export) says SKIP for ⑪ instead of failing.
+OLD_REF = "2a6a2c70"
+have = subprocess.run(["git", "-C", ROOT, "cat-file", "-e", f"{OLD_REF}^{{commit}}"], capture_output=True).returncode == 0
+if not have:
+    print(f"SKIP ⑪ the lib from before accounts: commit {OLD_REF} is not in this copy's history")
+else:
+    old = os.path.join(BASE, "old-lib")
+    os.makedirs(old)
+    subprocess.run(f"git -C {ROOT} archive {OLD_REF} lib manager | tar -x -C {old}", shell=True, check=True)
+    ws = make_ws("r11", lib_root=old)
+    signal(ws, "btc_trend", "BTCUSDT", 1)
+    signal(ws, "eth_mr", "ETHUSDT", 1)
+    amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 100, "okx__a3": 150}, "eth_mr": {"binance__a2": 800}})
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    r = subprocess.run([PY, "-c", "import sys, json; sys.path.insert(0, '.'); from lib import portfolio; "
+                        "t = portfolio.aggregate_portfolio(); "
+                        "print(json.dumps({k: round(v['size'], 2) for k, v in t.items()}))"],
+                       cwd=ws, env=env, capture_output=True, text=True, timeout=120)
+    tgt = json.loads(r.stdout.strip().splitlines()[-1]) if r.returncode == 0 else r.stderr[-500:]
+    check(tgt == {"BTCUSDT": 300.0} or tgt == {"BTCUSDT": 300.0, "ETHUSDT": 0.0},
+          "⑪ the lib from before accounts: target = the legacy share only (eth_mr, A2's only, is 0 there)", tgt)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
