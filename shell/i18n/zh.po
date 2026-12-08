@@ -14090,10 +14090,10 @@ msgid "team.used"
 msgstr "已用 {n}%"
 
 msgid "team.rotating"
-msgstr "連線憑證換新中…"
+msgstr "連線憑證換新中，換完再連接新金鑰。"
 
 msgid "team.stuck"
-msgstr "連線憑證還沒換完，每 10 分鐘重試。"
+msgstr "連線憑證還沒換完，先別在這台連接新金鑰。"
 
 msgid "team.audit"
 msgstr "檢查主機"
@@ -14336,6 +14336,13 @@ msgstr "{name}正在修改團隊主機，約 {m} 分鐘後放開。"
 
 msgid "team.lock1"
 msgstr "{name}正在修改團隊主機，1 分鐘內放開。"
+
+# 讀不到拿鎖的人的名字(機器寫 uid、或建立者經接入碼拿的鎖)寫「有人」,不寫「隊友」(設計 SPEC §十 網站補字);跟網站 workspace_pf_lock_anon／_soon_anon 逐字同
+msgid "team.lockAnon"
+msgstr "有人正在修改團隊主機，約 {m} 分鐘後放開。"
+
+msgid "team.lock1Anon"
+msgstr "有人正在修改團隊主機，1 分鐘內放開。"
 
 msgid "team.lock.force"
 msgstr "強制放開"

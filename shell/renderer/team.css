@@ -67,3 +67,6 @@
 .cf-more-in li:has(> .tm-au-in) { padding-left: 0; }
 .cf-more-in li:has(> .tm-au-in)::before { content: none; }
 .tm-au-in, .tm-au { min-width: 0; max-width: 100%; }
+/* 憑證換新卡住(P1):行首紅記號,同回合失敗卡 */
+.tm-msg.tm-stuck { display: flex; gap: var(--space-8); }
+.tm-msg.tm-stuck .fault-mark { flex: none; width: 8px; height: 2px; margin-top: 9px; background: var(--color-red); }

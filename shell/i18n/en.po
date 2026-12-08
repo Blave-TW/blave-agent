@@ -14007,10 +14007,10 @@ msgid "team.used"
 msgstr "{n}% used"
 
 msgid "team.rotating"
-msgstr "Renewing the machine credential…"
+msgstr "Renewing the machine credential. Connect new keys after it finishes."
 
 msgid "team.stuck"
-msgstr "Credential renewal is stuck. Retrying every 10 minutes."
+msgstr "Credential renewal is stuck. Don't connect new keys here yet."
 
 msgid "team.audit"
 msgstr "Check Machine"
@@ -14253,6 +14253,13 @@ msgstr "{name} is editing the team machine. Free in about {m} min."
 
 msgid "team.lock1"
 msgstr "{name} is editing the team machine. Free within 1 min."
+
+# 讀不到拿鎖的人的名字(機器寫 uid、或建立者經接入碼拿的鎖)寫「有人」,不寫「隊友」(設計 SPEC §十 網站補字);跟網站 workspace_pf_lock_anon／_soon_anon 逐字同
+msgid "team.lockAnon"
+msgstr "Someone is editing the team machine. Free in about {m} min."
+
+msgid "team.lock1Anon"
+msgstr "Someone is editing the team machine. Free within 1 min."
 
 msgid "team.lock.force"
 msgstr "Force Release"

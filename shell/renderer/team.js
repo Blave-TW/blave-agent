@@ -169,7 +169,12 @@ function teamMembers(s, on) {
   }
   // 連線憑證自動換新(移除、退出、關掉時;spec §4.3):api 讀團隊時帶 team_host_detail.rotation(running／stuck),沒帶 = 沒在換。卡住時只換字、不給鈕
   const rot = TEAM.data.team_host_detail.rotation;
-  if (rot === "running" || rot === "stuck") { const p = teamEl("p", "tm-msg", t(rot === "stuck" ? "team.stuck" : "team.rotating")); p.setAttribute("role", "status"); s.appendChild(p); }
+  // 卡住是 P1(金鑰可能外洩):行首加紅記號,同回合失敗卡(設計 SPEC §十 machine_token_rotation_stuck)
+  if (rot === "running" || rot === "stuck") {
+    const p = teamEl("p", "tm-msg" + (rot === "stuck" ? " tm-stuck" : "")); p.setAttribute("role", "status");
+    if (rot === "stuck") { const m = teamEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); p.appendChild(m); }
+    p.appendChild(teamEl("span", "", t(rot === "stuck" ? "team.stuck" : "team.rotating"))); s.appendChild(p);
+  }
 }
 // 成員看到的團隊頁:團隊名、成員名單、〔退出團隊…〕
 function teamMemberPane(box) {
@@ -421,10 +426,10 @@ const TEAM_ERR = { text: null, refusal: null };
 function teamRefusalText(res) {
   const rf = teamOn() && res && res.team ? res.team : null; if (!rf) return null;
   const st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = teamCloud(st);
-  // 機器寫「建立者」(指令沒帶 actor 的舊路徑)時換成建立者的名字;讀不到名字時寫「建立者」
+  // 機器寫「建立者」(指令沒帶 actor 的舊路徑)時換成建立者的名字;讀不到名字(機器只寫 uid、或建立者的名字也讀不到)寫「有人」
   const holder = rf.name || (rf.owner && c ? c.team_host.owner_name || "" : "");
   let text = null;
-  if (rf.code === "DEPLOY_LOCKED") text = tt(rf.min > 1 ? "team.lock" : "team.lock1", { name: holder || t("team.creator"), m: rf.min || 1 });
+  if (rf.code === "DEPLOY_LOCKED") text = holder ? tt(rf.min > 1 ? "team.lock" : "team.lock1", { name: holder, m: rf.min || 1 }) : t(rf.min > 1 ? "team.lockAnon" : "team.lock1Anon", { m: rf.min || 1 });
   else if (rf.code === "CONFIG_CHANGED") text = holder ? tt("team.chg", { name: holder }) : t("team.chg0");
   else if (rf.code === "UPDATE_APP") text = t("team.err.update");
   if (text) { TEAM_ERR.text = text; TEAM_ERR.refusal = rf; }

@@ -374,14 +374,18 @@ for (const lang of ["zh", "en"]) {
 // 讀不到名字的版本兩邊都有(team.chg0 ↔ workspace_pf_cfg_changed_anon)。CONFIRM_ON_DESKTOP 只在網站(TEAM_WEB_ONLY):網站的〔同意〕與〔替他付款〕
 // 在團隊主機開著時改到電腦版確認,電腦版本身就是那個出口、收不到這個碼;登記在 canon cross-surface-parity「團隊主機」那一列
 const TEAM_PAIRS = { "tr.cloud.tokenRotating": "workspace_cx_token_rotating", "team.lock": "workspace_pf_lock", "team.lock1": "workspace_pf_lock_soon",
+  "team.lockAnon": "workspace_pf_lock_anon", "team.lock1Anon": "workspace_pf_lock_soon_anon",
   "team.chg": "workspace_pf_cfg_changed", "team.chg0": "workspace_pf_cfg_changed_anon" };
-const TEAM_WEB_ONLY = { pnl_err_on_desk: "CONFIRM_ON_DESKTOP:叫人到電腦版同意,電腦版就是同意的地方" };
+const TEAM_WEB_ONLY = { pnl_err_on_desk: "CONFIRM_ON_DESKTOP:叫人到電腦版同意,電腦版就是同意的地方",
+  workspace_pf_lock_short: "讀不到分鐘數時用;電腦版的兩個來源(api 409 的 retry_after_min、機器拒收句的「約 N 分鐘」)都一定帶分鐘",
+  workspace_pf_lock_anon_short: "同上,沒有名字的版本",
+  workspace_pf_update_app: "刻意不同:網站的 UPDATE_APP 是這一頁的 JS 舊了、要重新整理;電腦版的是 app 版本舊了、要更新(team.err.update)" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(TEAM_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
-  ok(`團隊主機拒收句 ${lang} 兩邊逐字一致(${Object.keys(TEAM_PAIRS).length} 句:憑證換新中、部署鎖兩句、版本衝突兩句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+  ok(`團隊主機拒收句 ${lang} 兩邊逐字一致(${Object.keys(TEAM_PAIRS).length} 句:憑證換新中、部署鎖四句(有名字／有人 × 約 N 分鐘／1 分鐘內)、版本衝突兩句)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
   const gone = Object.keys(TEAM_WEB_ONLY).filter((k) => typeof wp[k] !== "string" || !wp[k]);
-  ok(`團隊主機 ${lang}:只在網站的句子(${Object.keys(TEAM_WEB_ONLY).join(", ")})網站還在、電腦版沒有同義的 key`, gone.length === 0 && !Object.values(dp).some((v) => v === wp.pnl_err_on_desk), "網站找不到:" + gone.join(", "));
+  ok(`團隊主機 ${lang}:只在網站的句子(${Object.keys(TEAM_WEB_ONLY).join(", ")})網站還在、電腦版沒有同義的 key`, gone.length === 0 && !Object.values(dp).some((v) => v === wp.pnl_err_on_desk || v === wp.workspace_pf_update_app), "網站找不到:" + gone.join(", "));
 }
 // Bitget 換帳戶類型:對不上的暫停句與清單(halt.mismatch)、事件列兩型(venue_mode_switched／venue_stops_missing)——zh / en 逐字一致,
 // 任一邊找不到這個 key 也算紅(稽核 v033-integ 第二輪 R2-P3-3)
