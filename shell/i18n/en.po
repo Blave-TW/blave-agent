@@ -14050,14 +14050,14 @@ msgstr "The team machine is stopped. Waiting for {owner} to start it."
 
 # 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
 msgid "team.hostStopped0"
-msgstr "The team machine is stopped. Waiting for the creator to start it."
+msgstr "The team machine is stopped. Waiting for the team creator to start it."
 
 msgid "team.mWait"
 msgstr "Waiting for {owner} to give you access."
 
 # 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
 msgid "team.mWait0"
-msgstr "Waiting for the creator to give you access."
+msgstr "Waiting for the team creator to give you access."
 
 msgid "team.ac.plan"
 msgstr "Plan"
@@ -14095,7 +14095,7 @@ msgstr "Using {owner}'s team machine"
 
 # 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
 msgid "team.ac.hostV0"
-msgstr "Using the creator's team machine"
+msgstr "Using the team creator's machine"
 
 msgid "team.ac.hostOwn"
 msgstr "Manage your own machine on the website"
@@ -14105,7 +14105,7 @@ msgstr "Your team's Blave AI credit is used up, so this turn didn't run. Ask {ow
 
 # 讀不到建立者名字時用(稽核 P3-3;名字空著句子會缺一塊):工程先寫,待設計師核
 msgid "team.payerEmpty0"
-msgstr "Your team's Blave AI credit is used up, so this turn didn't run. Ask the creator to top up."
+msgstr "Your team's Blave AI credit is used up, so this turn didn't run. Ask the team creator to top up."
 
 # api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1);字由設計 SPEC §十定稿
 msgid "team.payerNa"
