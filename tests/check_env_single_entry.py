@@ -2,8 +2,8 @@
 (spec multi-account-per-host v3 §3.2, audit M1). No network.
 
 1. Scan lib/ and manager/: no dotenv import or call outside lib/accounts.py, and every ".env" string
-   is the entry's own (lib.accounts / venue_wiring.read_env / flatten._read_env / an argument to it) or
-   a listed reader with its reason. A new direct reader is red.
+   is the entry's own (lib/accounts.py, venue_wiring.read_env / flatten._read_env's default, an
+   argument to one of them) or a listed reader with its reason. A new direct reader is red.
 2. Without BLAVE_ACCOUNT, venue_wiring.read_env() is the old parse byte for byte (the parser from
    before this change is copied below), and accounts.read(dotenv=True) is python-dotenv's dict.
 3. With BLAVE_ACCOUNT, the view holds that account's values under the standard names, its DEMO
@@ -34,8 +34,7 @@ def check(cond, msg, detail=None):
 
 # ── 1. scan ──
 ENTRY_CALLS = {"read_env", "_read_env", "read", "parse_env"}
-ENTRY_DEFAULTS = {("lib/accounts.py", "parse_env"), ("lib/accounts.py", "read"), ("lib/accounts.py", "_key_index"),
-                  ("lib/venue_wiring.py", "read_env"), ("manager/flatten.py", "_read_env")}
+ENTRY_DEFAULTS = {("lib/venue_wiring.py", "read_env"), ("manager/flatten.py", "_read_env")}
 ALLOWED = {
     ("lib/collect.py", "_read_env"): "the outbound-request secret scan: it must see every value in .env",
     ("lib/venue.py", "_bound_ids"): "the chat bind lists which venue ids hold keys (names, never values)",
@@ -80,8 +79,8 @@ for d in ("lib", "manager"):
                     fn = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
                     if fn in ("dotenv_values", "load_dotenv", "find_dotenv"):
                         bad_dotenv.append(f"{rel}:{n.lineno}")
-            if not (isinstance(n, ast.Constant) and n.value == ".env"):
-                continue
+            if not (isinstance(n, ast.Constant) and n.value == ".env") or rel == "lib/accounts.py":
+                continue  # lib/accounts.py is the entry itself
             where = (rel, _func(n))
             par = n._parent
             if isinstance(par, ast.arguments) and where in ENTRY_DEFAULTS:

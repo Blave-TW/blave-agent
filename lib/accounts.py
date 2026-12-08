@@ -17,10 +17,14 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
+from datetime import datetime, timezone
 
 try:
-    from lib.winreplace import load_json, read_retry
+    from lib.winreplace import atomic_replace, load_json, read_retry
 except ImportError:  # half-updated workspace (lib/winreplace.py without load_json): no read retry
+    atomic_replace = os.replace
+
     def read_retry(read, *args, **kwargs):
         return read(*args, **kwargs)
 
@@ -28,6 +32,8 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
         with open(path, **open_kw) as f:
             return json.load(f)
 
+# lib that knows accounts; runtime/start_reconciler.sh start one reconciler per account only when it is here
+ACCOUNTS_VERSION = 1
 ENV_ACCOUNT = "BLAVE_ACCOUNT"
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")
 _SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a([0-9]{1,3})$")
@@ -252,9 +258,9 @@ def _config_allocations():
 
 
 def multi_account():
-    """True on a machine with more than its legacy account: a scoped account's key in .env, or
-    `allocations` saved. False on every machine before multi-account."""
-    return bool(_key_index()["scoped"] or _config_allocations())
+    """True on a machine with more than its legacy account: a scoped account's key in .env, two
+    accounts listed, or `allocations` saved. False on every machine before multi-account."""
+    return bool(_key_index()["scoped"] or len(_listed()) >= 2 or _config_allocations())
 
 
 # ── amounts ──────────────────────────────────────────────────────────────────
@@ -308,3 +314,177 @@ def shares(name, amounts, exchanges, allocations):
     if legacy and _float((amounts or {}).get(name)) > 0:
         out[legacy] = _float(amounts[name])
     return out
+
+
+# ── the account list (spec §3.1, §3.3) ───────────────────────────────────────
+# manager/accounts.json, written on the first account added or renamed — a machine with one
+# account never has it, and nothing moves on it:
+#   {"v": 1, "accounts": {id: {venue, name, kind, paths, created_at}}, "next_seq": n}
+# Ids are never reused: one sequence for the whole machine from 2, kept in the file; without a
+# readable file it restarts above the highest one .env, orders.jsonl or ledger_seed.json carry.
+# Names are the user's (1–20 characters, unique ignoring case) and never reach .env or a path.
+
+ACCOUNTS_PATH = "manager/accounts.json"
+_SEEN_PATHS = (".env", "manager/orders.jsonl", "manager/ledger_seed.json")
+_SEQ_RE = re.compile(r"__a([0-9]{1,3})(?![0-9])", re.IGNORECASE)
+_VENUE_ID_RE = re.compile(r"^[a-z0-9]{2,20}$")
+NAME_MAX = 20
+KINDS = ("normal", "lead")
+
+
+def _listed():
+    """{id: row} from accounts.json; {} when it is missing or not readable."""
+    try:
+        doc = load_json(ACCOUNTS_PATH, encoding="utf-8")
+    except (OSError, ValueError):
+        return {}
+    rows = doc.get("accounts") if isinstance(doc, dict) else None
+    if not isinstance(rows, dict):
+        return {}
+    return {a: r for a, r in rows.items() if ACCOUNT_RE.match(str(a)) and isinstance(r, dict)}
+
+
+def _read_text(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def _seen_max_seq():
+    """The highest `__a<n>` any key, order row or seed carries (0 = none)."""
+    top = 0
+    for path in _SEEN_PATHS:
+        try:
+            text = read_retry(_read_text, path)
+        except OSError:
+            continue
+        top = max([top] + [int(n) for n in _SEQ_RE.findall(text)])
+    return top
+
+
+def next_seq():
+    """The `n` the next added account gets: above every one ever handed out, deleted ones included."""
+    seq = 2
+    try:
+        doc = load_json(ACCOUNTS_PATH, encoding="utf-8")
+        if isinstance(doc, dict) and isinstance(doc.get("next_seq"), int) and doc["next_seq"] >= 2:
+            seq = doc["next_seq"]
+    except (OSError, ValueError):
+        pass
+    return max(seq, _seen_max_seq() + 1)
+
+
+def accounts():
+    """{id: {venue, name, kind, paths, bound}} — accounts.json's rows, plus any account with a key in
+    .env the file does not list (default name, `normal`); `bound` = its key is in .env."""
+    keyed = env_accounts(parse_env())
+    out = {}
+    for acct, row in _listed().items():
+        out[acct] = {"venue": venue_of(acct), "name": str(row.get("name") or ""),
+                     "kind": row.get("kind") if row.get("kind") in KINDS else "normal",
+                     "paths": "scoped" if is_scoped(acct) else "legacy", "bound": acct in keyed}
+    for acct in sorted(keyed):
+        if acct not in out:
+            out[acct] = {"venue": venue_of(acct), "name": default_name(venue_of(acct), out), "kind": "normal",
+                         "paths": "scoped" if is_scoped(acct) else "legacy", "bound": True}
+    return out
+
+
+def _label(venue):
+    try:
+        from lib import venue_traits
+        return venue_traits.get(venue_of(venue), "label") or venue
+    except ImportError:
+        return venue
+
+
+def _taken(name, rows, except_id=None):
+    key = name.casefold()
+    return any(a != except_id and str(r.get("name") or "").casefold() == key for a, r in rows.items())
+
+
+def default_name(venue, rows):
+    """The exchange's name; a second account on it `Binance 2`, then the next free number."""
+    label, n = _label(venue), sum(1 for r in rows.values() if r.get("venue", "") == venue) + 1
+    name = label if n == 1 else f"{label} {n}"
+    while _taken(name, rows):
+        n += 1
+        name = f"{label} {n}"
+    return name
+
+
+def clean_name(name, rows, except_id=None):
+    """The name as stored; ValueError when it is empty, over NAME_MAX characters, carries a control
+    character or a line break, or another account here has it (case ignored)."""
+    name = str(name or "").strip()
+    if not 1 <= len(name) <= NAME_MAX:
+        raise ValueError(f"an account name is 1–{NAME_MAX} characters")
+    if any(unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in name):
+        raise ValueError("an account name has no control character or line break")
+    if _taken(name, rows, except_id):
+        raise ValueError("another account on this machine has that name")
+    return name
+
+
+def _write_accounts(rows, seq):
+    doc = {"v": 1, "accounts": {a: {k: r[k] for k in ("venue", "name", "kind", "paths", "created_at")}
+                                for a, r in rows.items()}, "next_seq": seq}
+    os.makedirs(os.path.dirname(ACCOUNTS_PATH), exist_ok=True)
+    tmp = f"{ACCOUNTS_PATH}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=1)
+        f.flush()
+        os.fsync(f.fileno())
+    atomic_replace(tmp, ACCOUNTS_PATH)
+
+
+def _rows_for_write():
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    listed = _listed()
+    rows = {}
+    for acct, r in accounts().items():
+        rows[acct] = {"venue": r["venue"], "name": r["name"], "kind": r["kind"], "paths": r["paths"],
+                      "created_at": str((listed.get(acct) or {}).get("created_at") or now)}
+    return rows, now
+
+
+def add_account(venue, name=None, kind="normal"):
+    """Hand out the next id for a new account on `venue` and list it (the legacy account goes in
+    with it, the first time). Writes accounts.json only; the caller binds the keys. Returns the id."""
+    if not _VENUE_ID_RE.match(str(venue or "")):
+        raise ValueError(f"not a venue id: {venue!r}")
+    if kind not in KINDS:
+        raise ValueError(f"kind is one of {KINDS}")
+    rows, now = _rows_for_write()
+    seq = next_seq()
+    acct = f"{venue}__a{seq}"
+    if not ACCOUNT_RE.match(acct):
+        raise ValueError("no account id left on this machine")
+    name = clean_name(name, rows) if name is not None else default_name(venue, rows)
+    rows[acct] = {"venue": venue, "name": name, "kind": kind, "paths": "scoped", "created_at": now}
+    _write_accounts(rows, seq + 1)
+    return acct
+
+
+def rename_account(account_id, name):
+    """A new name for a listed or keyed account (accounts.json is written, nothing else)."""
+    rows, _ = _rows_for_write()
+    if account_id not in rows:
+        raise ValueError(f"no account {account_id!r} here")
+    rows[account_id]["name"] = clean_name(name, rows, except_id=account_id)
+    _write_accounts(rows, next_seq())
+
+
+# ── per-account files (spec §4.3) ────────────────────────────────────────────
+
+def p(path, account=None):
+    """Where one account's copy of a workspace-relative state/ or manager/ file lives: the legacy
+    account (and a process for none) keeps today's path; `binance__a2` gets
+    state/accounts/binance__a2/… or manager/accounts/binance__a2/…."""
+    account = account if account is not None else current()
+    if not account or not is_scoped(account):
+        return path
+    head, sep, rest = str(path).partition("/")
+    if head not in ("state", "manager") or not sep or not rest:
+        raise ValueError(f"accounts.p: not a state/ or manager/ path: {path!r}")
+    return f"{head}/accounts/{account}/{rest}"

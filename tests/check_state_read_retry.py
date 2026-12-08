@@ -247,6 +247,8 @@ EXEMPT = [
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
     ('lib/accounts.py', 'load_json', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
+    ('lib/accounts.py', '_read_text', 'path',
+     'helper', "the open read_retry wraps (.env, orders.jsonl, ledger_seed.json: the highest account number seen)"),
     ('lib/venue_wiring.py', 'kline_venue', 'os.path.join(folder, f)',
      'code', "strategy sources scanned for their price fetchers; unreadable → 'binance', the old comparison"),
     ('lib/venue_wiring.py', '_lib_public', 'os.path.join(os.path.dirname(os.path.abspath(__file__)), f"{mod}.py")',

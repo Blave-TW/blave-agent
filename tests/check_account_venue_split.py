@@ -1,0 +1,92 @@
+"""A venue lib or a venue trait is looked up by VENUE, never by an account id (spec multi-account-per-host v3 §4.4).
+No network.
+
+`binance__a2` is an account of `binance`: `lib.order_binance__a2` does not exist and venue_traits knows no
+such row, so a lookup handed an account id fails open or silently (S10: portfolio._read_account_id
+turned an import failure into `unsupported` and the account guard was skipped). Every dynamic
+f"lib.order_{x}" / f"lib.account_{x}" and every venue_traits.get / has(x, …) with a variable `x` must
+take accounts.venue_of(x).
+
+Batch A measures and stops it growing: UNWRAPPED is today's count per file — more is red, fewer is red
+too (lower it with the change). Batches B and C take it to zero; runtime/ has its own copy of venue_of
+(it imports no workspace code), so a call named venue_of counts there as well.
+
+Run: cd blave-agent && .venv/bin/python tests/check_account_venue_split.py
+"""
+import ast
+import os
+import warnings
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DIRS = ("lib", "manager", "runtime")
+warnings.simplefilter("ignore", SyntaxWarning)  # a scanned file's own escape warnings
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+# batch A, measured on this tree: lookups that do not go through venue_of, per file
+UNWRAPPED = {
+    "lib/data.py": 2, "lib/execute.py": 2, "lib/portfolio.py": 10, "lib/reject_token.py": 1, "lib/venue.py": 1,
+    "lib/venue_wiring.py": 23, "manager/close_symbol.py": 2, "manager/flatten.py": 19, "manager/reconciler.py": 5,
+    "runtime/account_reader.py": 1, "runtime/command_listener.py": 13, "runtime/portfolio_reporter.py": 3,
+}
+
+
+def _venue_of(node):
+    f = node.func if isinstance(node, ast.Call) else None
+    return (isinstance(f, ast.Attribute) and f.attr == "venue_of") or (isinstance(f, ast.Name) and f.id == "venue_of")
+
+
+def lookups(src):
+    """[(line, what)] of every account-blind lookup in `src`."""
+    out = []
+    for n in ast.walk(ast.parse(src)):
+        if isinstance(n, ast.JoinedStr):
+            head = "".join(v.value for v in n.values if isinstance(v, ast.Constant) and isinstance(v.value, str))
+            first = n.values[0] if n.values else None
+            if (isinstance(first, ast.Constant) and isinstance(first.value, str)
+                    and first.value.endswith(("lib.order_", "lib.account_", "lib/order_", "lib/account_"))):
+                expr = next((v.value for v in n.values if isinstance(v, ast.FormattedValue)), None)
+                if expr is not None and not isinstance(expr, ast.Constant) and not _venue_of(expr):
+                    out.append((n.lineno, head))
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in ("get", "has")
+                and isinstance(n.func.value, ast.Name) and n.func.value.id == "venue_traits" and n.args):
+            a = n.args[0]
+            if not isinstance(a, ast.Constant) and not _venue_of(a):
+                out.append((n.lineno, f"venue_traits.{n.func.attr}"))
+    return out
+
+
+found = {}
+for d in DIRS:
+    for f in sorted(os.listdir(os.path.join(ROOT, d))):
+        if f.endswith(".py"):
+            rel = f"{d}/{f}"
+            n = len(lookups(open(os.path.join(ROOT, rel), encoding="utf-8").read()))
+            if n:
+                found[rel] = n
+
+grew = {k: (v, UNWRAPPED.get(k, 0)) for k, v in found.items() if v > UNWRAPPED.get(k, 0)}
+check(not grew, "no new venue lookup that skips accounts.venue_of (count now, allowed)", grew)
+shrank = {k: (found.get(k, 0), v) for k, v in UNWRAPPED.items() if found.get(k, 0) < v}
+check(not shrank, "UNWRAPPED is not above today's count — lower it with the change (count now, listed)", shrank)
+print(f"venue lookups outside venue_of: {sum(found.values())} in {len(found)} files (batch B / C take this to 0)")
+
+SNIPPETS = [
+    ('importlib.import_module(f"lib.order_{vid}")\n', 1),
+    ('importlib.import_module(f"lib.order_{accounts.venue_of(acct)}")\n', 0),
+    ('venue_traits.get(v, "perp")\n', 1),
+    ('venue_traits.has(venue_of(a), "perp")\n', 0),
+    ('venue_traits.get("capital", "label")\n', 0),
+    ('os.path.isfile(f"lib/account_{vid}.py")\n', 1),
+]
+for src, want in SNIPPETS:
+    check(len(lookups(src)) == want, f"scanner: {src.strip()} → {want}", lookups(src))
+
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)
