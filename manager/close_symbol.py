@@ -422,7 +422,7 @@ def _account_key_names(venue, key_name, secret_name, passphrase_name):
     head = _heads(venue)[0]
     env = read_env(".env")
     secret = next((n for n in (f"{head}_SECRET_KEY", f"{head}_API_SECRET") if env.get(n)), f"{head}_SECRET_KEY")
-    return f"{head}_API_KEY", secret, (f"{head}_PASSPHRASE" if venue == "okx" else None)
+    return f"{head}_API_KEY", secret, (f"{head}_PASSPHRASE" if env.get(f"{head}_PASSPHRASE") else None)
 
 
 def _prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name, exclude):
