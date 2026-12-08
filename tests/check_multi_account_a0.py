@@ -303,8 +303,10 @@ for name, sym in (("eth_mr", "ETHUSDT"), ("btc_trend", "BTCUSDT")):
     write(f"strategies/{name}/strategy.py", "# Type: A\nSYMBOL = 'X'\n")
 check(set(portfolio.strategy_amounts()) == {"btc_trend", "eth_mr", "nvda_x"}, "⑭ eth_mr is a member (amounts key)")
 with Acct("binance__a2"):
-    check(portfolio.strategy_amounts() == {"btc_trend": 1000.0, "eth_mr": 800.0, "nvda_x": 0.0},
-          "⑭ A2's process: A2's dollars", portfolio.strategy_amounts())
+    # batch B (§5.2): an account's members are the strategies with a cell for it — nvda_x (bybit__a5's
+    # only) is none of A2's, so A2 neither trades nor freezes it
+    check(portfolio.strategy_amounts() == {"btc_trend": 1000.0, "eth_mr": 800.0},
+          "⑭ A2's process: A2's dollars, A2's members", portfolio.strategy_amounts())
     t2 = portfolio.aggregate_portfolio()
 with Acct("binance"):
     check(portfolio.strategy_amounts()["eth_mr"] == 0.0, "⑭ the legacy process: eth_mr 0")

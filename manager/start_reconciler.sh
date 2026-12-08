@@ -47,10 +47,14 @@ EOF
 # next reconciler sends the one notice for that, so no "System restarted" on top. A record older
 # than 15 minutes (= manager/reconciler HANG_RECORD_FRESH_S) is a failed respawn's: alert as usual.
 hang_kill_recent() {
-    python3 - <<'EOF'
-import json, sys, time
+    # hang_kill_recent [<account id>]: that account's record (state/accounts/<id>/… for an added one)
+    python3 - "$1" <<'EOF'
+import json, re, sys, time
+acct = sys.argv[1] if len(sys.argv) > 1 else ''
+path = (f'state/accounts/{acct}/execution/hang_kill.json' if re.match(r'^[a-z0-9]{2,20}__a[0-9]{1,3}$', acct)
+        else 'state/execution/hang_kill.json')
 try:
-    with open('state/execution/hang_kill.json') as f:
+    with open(path) as f:
         at = json.load(f).get('at')
 except Exception:
     sys.exit(1)
@@ -58,7 +62,160 @@ sys.exit(0 if isinstance(at, (int, float)) and 0 <= time.time() - at <= 900 else
 EOF
 }
 
+# ── several exchange accounts (spec multi-account-per-host v3 §4.2) ──────────────────────────────
+# One reconciler per account (`--account <id>`), each restarted on a crash like the single one. Only
+# when the runtime in <base>/current says it handles accounts (state/runtime_caps.json, written by
+# that runtime, naming its own version) and the workspace lib does (lib/accounts.ACCOUNTS_VERSION):
+# without that handshake only the original account trades (`--account <its id>`), and an added
+# account's reconciler is stopped — its HALT first, then after its round — so nothing trades it out
+# of sight. Checked every 60 s. A machine with one account runs the loop at the bottom, unchanged.
+plan() {
+    # prints: "single" | "accounts <id>…" (handshake holds) | "legacy [<id>]" (several, no handshake)
+    python3 - <<'EOF'
+import json, os, sys
+sys.path.insert(0, '.')
+try:
+    from lib import accounts
+except ImportError:
+    print('single'); sys.exit(0)
+if not accounts.multi_account():
+    print('single'); sys.exit(0)
+ids = sorted(a for a, r in accounts.accounts().items() if r.get('bound'))
+
+
+def handshake():
+    try:
+        with open('state/runtime_caps.json', encoding='utf-8') as f:
+            caps = json.load(f)
+        with open(os.path.join(os.path.dirname(os.getcwd()), 'current', 'VERSION'), encoding='utf-8') as f:
+            running = f.read().strip()
+    except (OSError, ValueError):
+        return False
+    n = caps.get('accounts') if isinstance(caps, dict) else None
+    return (isinstance(n, int) and not isinstance(n, bool) and n >= 1 and bool(running)
+            and str(caps.get('runtime') or '') == running and getattr(accounts, 'ACCOUNTS_VERSION', 0) >= 1)
+
+
+if handshake():
+    print(' '.join(['accounts'] + ids))
+else:
+    print(' '.join(['legacy'] + [a for a in ids if not accounts.is_scoped(a)]))
+EOF
+}
+
+account_halt() {
+    # account_halt <id>: that account's own pause (lib/guard), source reconciler — an automatic stop
+    BLAVE_ACCOUNT="$1" python3 - <<'EOF'
+import sys
+sys.path.insert(0, '.')
+from lib import guard
+if not guard.account_halted(guard._process_account()):
+    guard.trip_halt("this machine's runtime does not run several exchange accounts (it was rolled back); "
+                    "this account is stopped until the update is back", 'reconciler')
+EOF
+}
+
+round_open() {
+    # round_open <id>: its reconciler is inside a round now (manager/reconciler.py ROUND_MARKER_PATH)
+    python3 - "$1" <<'EOF'
+import os, re, sys, time
+acct = sys.argv[1]
+path = (f'state/accounts/{acct}/execution/round' if re.match(r'^[a-z0-9]{2,20}__a[0-9]{1,3}$', acct)
+        else 'state/execution/round')
+try:
+    sys.exit(0 if time.time() - os.path.getmtime(path) < 900 else 1)
+except OSError:
+    sys.exit(1)
+EOF
+}
+
+run_account() {
+    # run_account <id>: one account's reconciler, restarted like the single one below
+    local id="$1" child="" code stopping=""
+    trap 'stopping=1; [ -n "$child" ] && kill -TERM "$child" 2>/dev/null' TERM
+    while [ -z "$stopping" ]; do
+        python3 manager/reconciler.py --account "$id" &
+        child=$!
+        wait "$child"
+        code=$?
+        while kill -0 "$child" 2>/dev/null; do wait "$child"; code=$?; done
+        child=""
+        [ -n "$stopping" ] && break
+        if [ "$code" -eq 75 ]; then
+            echo "[$id] another reconciler is running for this account — retrying in 10s"
+            sleep 10
+            continue
+        fi
+        if [ "$code" -eq 78 ]; then
+            echo "[$id] reconciler refused to start (accounts) — retrying in 60s"
+            sleep 60
+            continue
+        fi
+        MSG="[$id] $(get_msg watchdog_restart '⚠️ System restarted (code {code}), resuming in 10s' "$code")"
+        echo "$MSG"
+        if hang_kill_recent "$id"; then
+            echo "[$id] killed by the hang watch — the next reconciler sends the notice"
+        else
+            notify "$MSG"
+        fi
+        sleep 10
+    done
+}
+
+run_accounts() {
+    # the parent: every 60 s, the accounts that should have a reconciler get one, the others lose theirs
+    local running="" mode want id pair pid keep line told=""
+    while true; do
+        line="$(plan)"
+        mode="${line%% *}"
+        want="${line#"$mode"}"
+        if [ "$mode" = "single" ]; then
+            for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; wait "${pair#*:}" 2>/dev/null; done
+            exec bash "$0"
+        fi
+        if [ "$mode" = "legacy" ]; then
+            if [ -z "$told" ]; then
+                echo "several exchange accounts, and this machine's runtime does not run them — only the original account trades"
+                notify "⚠️ 這台有好幾個交易所帳戶,但目前的系統版本只能跑原本那個帳戶,其他帳戶已暫停下單。請更新 Blave Agent 或聯絡客服。"
+                told=1
+            fi
+            : > state/accounts_runtime_missing 2>/dev/null
+        else
+            rm -f state/accounts_runtime_missing
+            told=""
+        fi
+        keep=""
+        for pair in $running; do
+            id="${pair%%:*}"; pid="${pair#*:}"
+            if [[ " $want " == *" $id "* ]] && kill -0 "$pid" 2>/dev/null; then
+                keep="$keep $pair"
+                continue
+            fi
+            if kill -0 "$pid" 2>/dev/null; then
+                # its HALT first (a rolled-back runtime: nothing may trade it unseen), then past its round
+                [ "$mode" = "legacy" ] && account_halt "$id"
+                for _ in $(seq 1 24); do round_open "$id" || break; sleep 5; done
+                echo "[$id] stopping its reconciler"
+                kill -TERM "$pid" 2>/dev/null
+                wait "$pid" 2>/dev/null
+            fi
+        done
+        running="$keep"
+        for id in $want; do
+            [[ " $running " == *" $id:"* ]] && continue
+            echo "[$id] starting its reconciler"
+            run_account "$id" &
+            running="$running $id:$!"
+        done
+        sleep "${BLAVE_ACCOUNTS_RECHECK_S:-60}"
+    done
+}
+
 notify "$(get_msg watchdog_started '✅ Auto-trading started')"
+
+if [ "$(plan)" != "single" ]; then
+    run_accounts
+fi
 
 ACCOUNT_MISSING_TOLD=""
 while true; do

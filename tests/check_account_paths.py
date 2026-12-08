@@ -29,12 +29,13 @@ def check(cond, msg, detail=None):
     fails += 0 if cond else 1
 
 
-APPEND, KEYED, ACCOUNT, PASS, MACHINE, ONE_VENUE, CODE = (
+APPEND, KEYED, ACCOUNT, PASS, MACHINE, ONE_VENUE, CODE, ACCOUNT_DIRS = (
     "append-only, shared, rows carry `account`", "shared, keyed by account id", "one copy per account: accounts.p()",
     "close-all pass", "whole machine", "TW broker / paper / desktop: one account per machine (§1, §4.2)",
-    "a script or folder name, not state")
+    "a script or folder name, not state",
+    "the per-account folders themselves (accounts.p's layout; an account's own HALT lives there)")
 CLASSES = [
-    (APPEND, r"manager/orders\.jsonl|state/audit\.jsonl|state/events\.jsonl|manager/order_errors\.json"),
+    (APPEND, r"manager/orders\.jsonl|state/orders_log\.lock|state/audit\.jsonl|state/events\.jsonl|manager/order_errors\.json"),
     (KEYED, r"manager/ledger_seed\.json|state/ledger_seed\.lock|manager/account\.json|manager/flow_state\.json"
             r"|manager/venue_ever_ok\.json"),
     (ACCOUNT, r"manager/last_reconcile\.json|state/venue_account\.json|state/account_id_read\.json"
@@ -61,26 +62,21 @@ CLASSES = [
                 r"|state/sinopac_orders|state/president_logs|state/contract_rollover(_done)?\.json"
                 r"|state/paper_[a-z_]+\.(json|lock)|state/local_(daemon|reconciler)\.(lock|pid)|state/reconciler\.log"),
     (CODE, r"manager/?|manager/[a-z_]+\.(py|sh|ps1)|manager/executors/?"),
+    (ACCOUNT_DIRS, r"(state|manager)/accounts/?"),
 ]
 _CLASS_RE = [(c, re.compile(f"(?:{r})")) for c, r in CLASSES]
 _PATH_RE = re.compile(r"^(state|manager)(/[A-Za-z0-9_.\-]*)*$")
 
-# batch A, measured on this tree: unwrapped ACCOUNT uses per path
+# batch A measured 69 uses of 37 paths; batch B wrapped lib/ and manager/. What is left is runtime/'s
+# (batch C: the runtime imports no workspace code and gets its own p())
 UNWRAPPED = {
-    "manager/last_reconcile.json": 15, "manager/spot_scope.json": 2, "manager/twap/": 2,
-    "state/account_id_read.json": 1, "state/bitget_account_mode.json": 1, "state/bitunix_tpsl": 1,
-    "state/execution/hang_kill.json": 2, "state/execution/hang_kills.json": 1, "state/execution/hold": 3,
-    "state/execution/inflight": 3, "state/execution/kick": 3, "state/execution/reject_backoff.json": 1,
-    "state/execution/round": 3, "state/execution/wake.json": 1, "state/first_signal_wait.json": 1,
-    "state/flatten.lock": 2, "state/flatten.log": 1, "state/heartbeat/reconciler": 1,
-    "state/heartbeat/reconciler.gated": 1, "state/heartbeat/reconciler_progress": 2, "state/last_flatten.json": 1,
-    "state/ledger_account_short.json": 1, "state/order_unconfirmed.json": 1, "state/order_unconfirmed.lock": 1,
-    "state/protect_legs.json": 1, "state/reconciler.pid": 2, "state/reconciler_outage.json": 1,
-    "state/signal_gate.json": 3, "state/signal_gate_amounts.json": 1, "state/signal_gate_books.json": 1,
-    "state/signal_wait_hold.json": 2, "state/stale_share.json": 1, "state/stockcoin_rejected": 1,
-    "state/stockcoin_stop_successors.json": 1, "state/stockcoin_stops": 1, "state/venue_account.json": 2,
-    "state/venue_reset_todo.json": 1,
+    "manager/last_reconcile.json": 9, "state/execution/hang_kill.json": 1, "state/execution/hang_kills.json": 1,
+    "state/execution/hold": 1, "state/execution/inflight": 1, "state/execution/kick": 1, "state/execution/round": 1,
+    "state/flatten.lock": 1, "state/flatten.log": 1, "state/heartbeat/reconciler_progress": 1,
+    "state/reconciler.pid": 1, "state/signal_gate.json": 2,
 }
+# lib/ and manager/ are done: one unwrapped per-account path there is red, whatever UNWRAPPED says
+DONE_DIRS = ("lib", "manager")
 
 
 def _is_p_call(node):
@@ -120,7 +116,7 @@ def classify(path):
     return hit[0] if len(hit) == 1 else None if not hit else "ambiguous"
 
 
-unclassed, ambiguous, unwrapped = set(), set(), {}
+unclassed, ambiguous, unwrapped, done_left = set(), set(), {}, set()
 for d in DIRS:
     for f in sorted(os.listdir(os.path.join(ROOT, d))):
         if not f.endswith(".py"):
@@ -134,8 +130,11 @@ for d in DIRS:
                 ambiguous.add(f"{rel}: {path}")
             elif c == ACCOUNT and not wrapped:
                 unwrapped[path] = unwrapped.get(path, 0) + 1
+                if d in DONE_DIRS:
+                    done_left.add(f"{rel}: {path}")
 
 check(not unclassed, "every state/ and manager/ path is classed (§4.3)", sorted(unclassed))
+check(not done_left, "lib/ and manager/: every per-account path goes through accounts.p() (batch B)", sorted(done_left))
 check(not ambiguous, "no path matches two classes", sorted(ambiguous))
 grew = {k: (v, UNWRAPPED.get(k, 0)) for k, v in unwrapped.items() if v > UNWRAPPED.get(k, 0)}
 check(not grew, "no new per-account path outside accounts.p() (count now, allowed)", grew)

@@ -28,7 +28,7 @@ VENUES = {
     "bitunix": ("API_KEY", "SECRET_KEY"),
 }
 _ELSEWHERE = {
-    **{v: venue_traits.get(v, "reference") for v in
+    **{v: venue_traits.get(venue_traits.venue_of(v), "reference") for v in
        venue_traits.venues("auto_wire", False) | venue_traits.unverified()},
     "paper": "the web 自動下單 page (paper has no keys)",
 }

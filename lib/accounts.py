@@ -574,6 +574,52 @@ def rename_account(account_id, name):
         _write_accounts(rows, next_seq())
 
 
+# ── one exchange account bound once (spec §3.7) ─────────────────────────────
+# Binance (specs/binance-sub-and-lead-accounts-2026-12-08): a sub-account has its own uid, so uids tell
+# it from the main account; a lead trading portfolio is the owner's — its uid, when its key reads one
+# at all, is the main account's, and the public and the private portfolio share it. So the uid only
+# tells two `normal` accounts apart: a lead account is never refused for a uid, and two keys of one
+# lead portfolio are not caught here (live test T-lead ②). The same key value twice always is.
+
+def bind_refusal(account_id, kind, uid, api_key, others):
+    """None, or the code the bind of `account_id` is refused with: SAME_ACCOUNT (its key, or for a
+    `normal` account its uid, is another account's of the same venue) or ACCOUNT_ID_UNREADABLE (a
+    `normal` account whose uid did not read). `others` = {account id: {"kind", "uid", "key"}} — the
+    accounts already bound here (bind_others())."""
+    venue = venue_of(account_id)
+    peers = {a: o for a, o in (others or {}).items() if a != account_id and venue_of(a) == venue}
+    if api_key and any(o.get("key") and str(o["key"]) == str(api_key) for o in peers.values()):
+        return "SAME_ACCOUNT"
+    if kind == "lead":
+        return None
+    if uid is None or str(uid) == "":
+        return "ACCOUNT_ID_UNREADABLE"
+    for o in peers.values():
+        if (o.get("kind") or "normal") == "normal" and o.get("uid") is not None and str(o["uid"]) == str(uid):
+            return "SAME_ACCOUNT"
+    return None
+
+
+def bind_others(path=".env", seed_path="manager/ledger_seed.json"):
+    """{account id: {"kind", "uid", "key"}} of the accounts bound here: kind from accounts.json, the uid
+    each account's book recorded (the seed's `venue_account`, keyed by account id), its key from .env."""
+    raw = parse_env(path)
+    keys = env_accounts(raw)
+    listed = _listed()
+    try:
+        seed = load_json(seed_path)
+    except (OSError, ValueError):
+        seed = {}
+    recs = seed.get("venue_account") if isinstance(seed, dict) else None
+    recs = recs if isinstance(recs, dict) else {}
+    out = {}
+    for acct, key in keys.items():
+        rec = recs.get(acct) if isinstance(recs.get(acct), dict) else {}
+        kind = (listed.get(acct) or {}).get("kind")
+        out[acct] = {"kind": kind if kind in KINDS else "normal", "uid": rec.get("id"), "key": key}
+    return out
+
+
 # ── per-account files (spec §4.3) ────────────────────────────────────────────
 
 def p(path, account=None):

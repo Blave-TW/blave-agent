@@ -934,12 +934,30 @@ def _on_calendar(name, tw_kind, daily, tw_stock=False, us_stock=False):
     return bool(tw_stock or us_stock or (tw_kind and not daily)) or _crypto_only(name)
 
 
-def _exposed_keys(name):
-    """Ledger keys `name` holds a share of that are open on the account, from the reconciler's own
-    last snapshot (manager/last_reconcile.json: no venue module, no exchange call). A snapshot
-    over a day old or unreadable → []: no claim either way. Paper trading is not money."""
+def _snapshot_paths():
+    """manager/last_reconcile.json of every exchange account here (one per reconciler)."""
+    from lib import guard
     try:
-        snap = load_json("manager/last_reconcile.json")
+        from lib import accounts
+        scoped = sorted(a for a in accounts.accounts() if accounts.is_scoped(a))
+    except Exception:  # an older lib, or no account list: the one reconciler's
+        scoped = []
+    return [guard.p("manager/last_reconcile.json", "")] + [guard.p("manager/last_reconcile.json", a) for a in scoped]
+
+
+def _exposed_keys(name):
+    """Ledger keys `name` holds a share of that are open on an account, from the reconcilers' own
+    last snapshots (manager/last_reconcile.json, one per account: no venue module, no exchange
+    call). A snapshot over a day old or unreadable → no claim from it. Paper trading is not money."""
+    out = set()
+    for path in _snapshot_paths():
+        out.update(_exposed_in(path, name))
+    return sorted(out)[:20]
+
+
+def _exposed_in(path, name):
+    try:
+        snap = load_json(path)
         age = (datetime.now(timezone.utc).replace(tzinfo=None) - datetime.fromisoformat(snap["ts"])).total_seconds()
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
@@ -962,7 +980,7 @@ def _exposed_keys(name):
         pos = book.get(key)
         if mine and isinstance(pos, dict) and nonzero(pos.get("size")):
             out.append(str(key))
-    return sorted(out)[:20]
+    return out
 
 
 def _alert_gap(name, keys, minutes):

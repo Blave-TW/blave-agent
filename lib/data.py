@@ -7018,7 +7018,7 @@ def _tw_feed_episode(broker, source, reason, now):
             return
         from lib import venue_traits
         from lib.notify import send_text
-        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(broker, 'label') or '券商'
+        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(venue_traits.venue_of(broker), 'label') or '券商'
         send_text(f'⚠️ {name}的台指期即時行情斷了，訊號改用 Blave 的資料，會慢 1–2 分鐘。行情回來會自動切回。')
     except Exception as e:  # noqa: BLE001 — a notice never fails the tick
         logging.warning(f'[twfutures] feed-outage notice skipped ({e})')
@@ -8893,7 +8893,7 @@ def _us_live_gate(sym):
     from lib import stock_perps, venue_traits
     if not venues:
         raise UsStockNotHere(_us_not_live(f"「{name}」還沒綁交易所"))
-    if any(v != 'paper' and not venue_traits.get(v, 'perp') for v in venues):
+    if any(v != 'paper' and not venue_traits.get(venue_traits.venue_of(v), 'perp') for v in venues):
         raise UsStockNotHere(_us_not_live(f"「{name}」綁的是台灣期貨商,美股訊號只能下加密交易所的股票永續"))
     if symbol is None:
         raise UsStockNotHere(_us_not_live(f"「{name}」沒有單一 SYMBOL,投資組合(Type C)策略還不能用美股訊號下單"))

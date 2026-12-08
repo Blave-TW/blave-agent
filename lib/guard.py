@@ -60,8 +60,19 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
             return json.load(f)
 from datetime import datetime, timezone
 
+try:
+    from lib.accounts import p
+except ImportError:  # half-updated workspace (lib/accounts.py not landed): the same path rule
+    def p(path, account=None):
+        account = account if account is not None else os.environ.get("BLAVE_ACCOUNT")
+        if not account or not re.match(r"^[a-z0-9]{2,20}__a[0-9]{1,3}$", str(account)):
+            return path
+        head, _, rest = str(path).partition("/")
+        return f"{head}/accounts/{account}/{rest}"
+
 HALT_PATH = "state/HALT"
 AUDIT_PATH = "state/audit.jsonl"
+ACCOUNTS_LIST_PATH = "manager/accounts.json"
 
 # In-memory halt flag (2026-08-20 audit): trip_halt's own file write can fail
 # under exactly the condition that most needs a halt — a full disk (measured
@@ -83,8 +94,37 @@ def _now():
     return datetime.now(timezone.utc).isoformat()
 
 
+# Two layers on a machine with several exchange accounts (spec multi-account-per-host v3 §5.4):
+# state/HALT stops every account; state/accounts/<id>/HALT (the legacy account's too) stops one. A
+# process started for one account (BLAVE_ACCOUNT) is halted by either, and its own automatic pauses
+# trip its account's file. A machine with one account trips and reads state/HALT only, as before.
+def account_halt_path(account):
+    return f"state/accounts/{account}/HALT"
+
+
+def _process_account():
+    return os.environ.get("BLAVE_ACCOUNT") or None
+
+
+def account_halted(account):
+    return bool(account) and os.path.exists(account_halt_path(account))
+
+
 def halted():
-    return _halt_flag or os.path.exists(HALT_PATH)
+    return _halt_flag or os.path.exists(HALT_PATH) or account_halted(_process_account())
+
+
+def halt_file():
+    """The HALT this process trips: its account's on a machine with several accounts, else state/HALT.
+    Without lib/accounts.py (half-updated workspace) an account process still trips its own."""
+    account = _process_account()
+    if not account:
+        return HALT_PATH
+    try:
+        from lib import accounts
+    except ImportError:
+        return account_halt_path(account)
+    return account_halt_path(account) if accounts.multi_account() else HALT_PATH
 
 
 # ── netted restore: the one non-reduce order a close pass lets through ─────
@@ -168,6 +208,7 @@ _RESTART_PASS = frozenset({"cancel", "cancel_all", "leverage", "reset"})
 CLOSE_ALL_PASS_PATH = "state/close_all_pass.json"
 CLOSE_ALL_PASS_TTL_S = 120
 _close_all_granted = False
+_close_all_pass_ts = None   # the claimed pass's own stamp: the one flatten hands each account (relay)
 _close_all_relay_local = threading.local()
 
 
@@ -184,10 +225,11 @@ def claim_close_all_pass():
     power it did not already have, and it is reachable through no argument,
     environment variable or public lib path (the 永豐 worker's request field is
     a file the same user writes: the same argument)."""
-    global _close_all_granted
-    claimed = f"{CLOSE_ALL_PASS_PATH}.{os.getpid()}"
+    global _close_all_granted, _close_all_pass_ts
+    path = _close_all_pass_path()
+    claimed = f"{path}.{os.getpid()}"
     try:
-        os.rename(CLOSE_ALL_PASS_PATH, claimed)
+        os.rename(path, claimed)
     except OSError:
         return False
     try:
@@ -202,9 +244,49 @@ def claim_close_all_pass():
         except OSError:
             pass
     if ok:
-        _close_all_granted = True
-    audit("close_all_pass_claimed" if ok else "close_all_pass_void")
+        _close_all_granted, _close_all_pass_ts = True, ts
+    audit("close_all_pass_claimed" if ok else "close_all_pass_void",
+          **({"account": _process_account()} if path != CLOSE_ALL_PASS_PATH else {}))
     return ok
+
+
+# Several exchange accounts (spec multi-account-per-host v3 §5.6): one flatten for the whole machine
+# claims the pass above, then hands each account's flatten its own one-time copy — same stamp, same
+# TTL, claimed by that process the same way (claim_close_all_pass, its account's file). Only a process
+# that has just claimed the machine's pass can write one; nothing else reaches these files.
+def _close_all_pass_path():
+    account = _process_account()
+    if not account:
+        return CLOSE_ALL_PASS_PATH
+    try:
+        from lib import accounts
+        several = accounts.multi_account()
+    except ImportError:
+        several = True
+    return f"state/accounts/{account}/close_all_pass.json" if several else CLOSE_ALL_PASS_PATH
+
+
+def relay_close_all_pass(account_ids):
+    """manager/flatten.py's machine-wide run, right after its claim_close_all_pass(): one pass per
+    account. Returns the ids written; none without a claimed machine pass in this process."""
+    if not _close_all_granted or _close_all_pass_ts is None or _process_account():
+        return []
+    done = []
+    for account in account_ids:
+        if not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", str(account)):
+            continue
+        path = f"state/accounts/{account}/close_all_pass.json"
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp = f"{path}.{os.getpid()}.tmp"
+            with open(tmp, "w") as f:
+                json.dump({"ts": _close_all_pass_ts}, f)
+            atomic_replace(tmp, path)
+            done.append(account)
+        except OSError as e:
+            logging.error(f"guard: close-all pass for {account} not written: {e}")
+    audit("close_all_pass_relayed", accounts=done)
+    return done
 
 
 def close_all_granted():
@@ -317,7 +399,7 @@ def _check_halt_freeze(intent, fields):
         return
     audit("order_denied_halt", **{**fields, "intent": intent})
     raise Halted(
-        f"state/HALT is set ({halt_info()}) — trading is paused: no order of any kind "
+        f"{halt_on_file()} is set ({halt_info()}) — trading is paused: no order of any kind "
         f"(entries, closes, SL/TP) is sent until the user presses 啟動下單. "
         f"{intent} order for {_order_label(fields)} refused before reaching the venue. "
         f"Closing while paused is the user's explicit close (暫停並關閉部位, or "
@@ -354,35 +436,39 @@ def protection_halted_text(symbol, direction, wanted, placed, after_entry):
 # `halt.holds_all` promises, so it is enforced where every order passes: each
 # order lib's gate (check_account_hold), and lib.execute before each child
 # order of a running TWAP / chase. Cancels are not orders and still pass.
-ACCOUNT_GUARD_PATH = "state/venue_account.json"
+ACCOUNT_GUARD_PATH = p("state/venue_account.json")  # this process's account's
 _HOLD_BLOCKS = frozenset(("entry", "reduce", "protective"))
 
 
-def account_held(venue):
+def account_held(venue, account=None):
+    """`account` = the account whose hold counts (the key's owner); None = this process's."""
     if venue == "paper":
         return False  # the simulated account is never someone else's
+    path = ACCOUNT_GUARD_PATH if account in (None, _process_account()) else p("state/venue_account.json", account)
     try:
-        state = load_json(ACCOUNT_GUARD_PATH)
+        state = load_json(path)
     except FileNotFoundError:
         return False
     except (OSError, ValueError):
         return True  # unreadable guard state: fail closed, like HALT
     if not isinstance(state, dict) or not venue:
         return False
+    mine = (venue,) if account is None else (venue, account)
     hold = state.get("book_hold")
-    if isinstance(hold, dict) and hold.get("venue") == venue:
+    if isinstance(hold, dict) and hold.get("venue") in mine:
         return True
     # an account-changed trip (or a bind that found one, before the reconciler
     # took it over) holds while its HALT stands
     pending, mark = state.get("pending"), state.get("bind_reset")
-    return ((isinstance(pending, dict) and pending.get("venue") == venue)
-            or (isinstance(mark, dict) and mark.get("venue") == venue
-                and not mark.get("acked"))) and halted()
+    return ((isinstance(pending, dict) and pending.get("venue") in mine)
+            or (isinstance(mark, dict) and mark.get("venue") in mine
+                and not mark.get("acked"))) and (halted() or account_halted(account))
 
 
-def check_account_hold(venue, intent, fields=None):
-    """Every order-lib gate calls this next to check_restart_stop."""
-    if intent not in _HOLD_BLOCKS or not account_held(venue):
+def check_account_hold(venue, intent, fields=None, account=None):
+    """Every order-lib gate calls this next to check_restart_stop (through check_account, which
+    names the key's account)."""
+    if intent not in _HOLD_BLOCKS or not account_held(venue, account):
         return
     fields = fields or {}
     audit("order_denied_account_hold", **{**fields, "intent": intent, "venue": venue})
@@ -405,26 +491,50 @@ _UNKNOWN_KEY_BLOCKS = frozenset(("entry", "protective", "leverage"))
 
 def check_account(venue, env, intent, fields=None):
     """Every crypto order-lib gate calls this right after check_restart_stop: the key's account,
-    then the venue's account hold."""
+    then that account's HALT and hold."""
     fields = fields or {}
-    if venue != "paper":
-        _check_key_account(venue, env, intent, fields)
-    check_account_hold(venue, intent, fields)
+    owner = _check_key_account(venue, env, intent, fields) if venue != "paper" else None
+    if owner and owner != _process_account():
+        _check_owner_halt(owner, venue, intent, fields)
+    check_account_hold(venue, intent, fields, account=owner)
+
+
+def _check_owner_halt(owner, venue, intent, fields):
+    """A key of an account this process was not started for (an agent script on a machine with several
+    accounts): that account's own HALT freezes it as state/HALT does — the user's close passes."""
+    if intent not in _FREEZE_BLOCKS or not account_halted(owner):
+        return
+    if intent == "reduce" and halt_closes_allowed():
+        audit("order_allowed_halt_close", **{**fields, "intent": intent, "account": owner})
+        return
+    audit("order_denied_halt", **{**fields, "intent": intent, "account": owner})
+    raise Halted(
+        f"account {owner} is paused ({account_halt_path(owner)}) — no order of any kind is sent with its "
+        f"key until the user starts it again. {intent} order for {_order_label(fields)} refused before "
+        f"reaching the venue. Only the user may clear the pause.")
 
 
 def _check_key_account(venue, env, intent, fields):
+    """The account the order's key belongs to (None on a machine with one account, or for a key
+    that is no account's); raises Halted when this process may not send with it."""
     try:
         from lib import accounts
-    except ImportError:  # half-updated workspace: lib/accounts.py not landed yet, one account here
-        return
+    except ImportError:
+        # half-updated workspace: lib/accounts.py not landed yet. An account process, or a machine that
+        # has listed accounts, cannot tell whose key this is: refuse rather than guess
+        if _process_account() or os.path.exists(ACCOUNTS_LIST_PATH):
+            audit("order_denied_accounts_lib_missing", **{**fields, "intent": intent, "venue": venue})
+            raise Halted(f"{venue}: lib/accounts.py is missing on a machine with several exchange accounts "
+                         f"— the {intent} order is refused until the workspace update finishes")
+        return None
     process = accounts.current()
     multi = accounts.multi_account()
     if process is None and not multi:
-        return
+        return None
     owners = accounts.key_owners(venue, env or {})
     if process is not None:
         if process in owners:
-            return
+            return process
         audit("order_denied_account_mismatch", **{**fields, "intent": intent, "venue": venue,
                                                   "account": process, "key_account": sorted(owners)})
         raise Halted(
@@ -436,6 +546,19 @@ def _check_key_account(venue, env, intent, fields):
         raise Halted(
             "這把金鑰不是這台登記的任何帳戶，多帳戶主機上不能用它開倉；請到自動下單頁把它加成帳戶。"
             f"({venue} {intent} refused before reaching the venue; closes and cancels with it still go)")
+    if len(owners) > 1:
+        # one key under two accounts' names: whose HALT counts cannot be told — the strictest one does
+        halted_owner = next((a for a in sorted(owners) if account_halted(a)), None)
+        return halted_owner or sorted(owners)[0]
+    return next(iter(owners), None)
+
+
+def halt_on_file():
+    """The HALT file that halts this process: state/HALT first, then its account's."""
+    if os.path.exists(HALT_PATH):
+        return HALT_PATH
+    account = _process_account()
+    return account_halt_path(account) if account_halted(account) else HALT_PATH
 
 
 def halt_info():
@@ -444,7 +567,7 @@ def halt_info():
     if not halted():
         return None
     try:
-        return load_json(HALT_PATH)
+        return load_json(halt_on_file())
     except Exception:
         return {"reason": "HALT file present but unreadable"}
 
@@ -458,12 +581,14 @@ def trip_halt(reason, source, **extra):
     still propagates so callers know the halt did not persist machine-wide."""
     global _halt_flag
     _halt_flag = True
-    os.makedirs(os.path.dirname(HALT_PATH), exist_ok=True)
-    tmp = HALT_PATH + ".tmp"
+    path = halt_file()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
     with open(tmp, "w") as f:
         json.dump({**extra, "ts": _now(), "reason": reason, "source": source}, f)
-    atomic_replace(tmp, HALT_PATH)
-    audit("halt_tripped", reason=reason, source=source)
+    atomic_replace(tmp, path)
+    audit("halt_tripped", reason=reason, source=source,
+          **({"account": _process_account()} if path != HALT_PATH else {}))
 
 
 UNEXPLAINED_MAX = 5
@@ -474,8 +599,9 @@ def annotate_halt(item):
     ts, reason and source untouched: whoever set it (the user's stop) keeps it, and the platform raises a
     halt P1 per new park_id from this list (api agent_overview). One entry per park_id, the newest
     UNEXPLAINED_MAX kept. Never creates a HALT; False when there is none or it cannot be rewritten."""
+    path = halt_on_file()
     try:
-        info = load_json(HALT_PATH)
+        info = load_json(path)
     except (OSError, ValueError):
         return False
     if not isinstance(info, dict):
@@ -483,13 +609,13 @@ def annotate_halt(item):
     rows = [r for r in info.get("unexplained") or [] if isinstance(r, dict)
             and r.get("park_id") != item.get("park_id")] if isinstance(info.get("unexplained"), list) else []
     info["unexplained"] = (rows + [item])[-UNEXPLAINED_MAX:]
-    tmp = HALT_PATH + ".tmp"
+    tmp = path + ".tmp"
     try:
-        if not os.path.exists(HALT_PATH):  # released in between: never re-create the HALT
+        if not os.path.exists(path):  # released in between: never re-create the HALT
             return False
         with open(tmp, "w") as f:
             json.dump(info, f)
-        atomic_replace(tmp, HALT_PATH)
+        atomic_replace(tmp, path)
     except OSError:
         return False
     audit("halt_annotated", park_id=item.get("park_id"), source=info.get("source"))
@@ -525,14 +651,17 @@ def reword_halt(reason, only_if=None, **extra):
     return True
 
 
-def clear_halt(source):
-    """Remove the kill switch. Called by the user's own 啟動下單 (the runtime's resume command)
-    — never by the agent, even when the user asks: it walks them to that button instead."""
+def clear_halt(source, account=None):
+    """Remove the kill switch — `account`'s pause instead of state/HALT when given. Called by the
+    user's own 啟動下單 (the runtime's resume command) — never by the agent, even when the user asks:
+    it walks them to that button instead."""
     global _halt_flag
-    _halt_flag = False
-    if os.path.exists(HALT_PATH):
-        os.remove(HALT_PATH)
-    audit("halt_cleared", source=source)
+    path = account_halt_path(account) if account else HALT_PATH
+    if not account or account == _process_account():
+        _halt_flag = False
+    if os.path.exists(path):
+        os.remove(path)
+    audit("halt_cleared", source=source, **({"account": account} if account else {}))
 
 
 def release_memory_halt():

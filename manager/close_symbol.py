@@ -43,6 +43,17 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+
+# `--account <id>`: close on one exchange account of a machine with several (spec multi-account-per-host
+# v3 §5.6) — its keys under their standard names (lib.accounts.read), its own book. Set before any lib
+# module computes its per-account paths.
+if __name__ == "__main__" and "--account" in sys.argv[1:]:
+    _i = sys.argv.index("--account")
+    _acct = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
+    if not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"close_symbol: --account needs an account id, got {_acct!r}\n")
+        sys.exit(2)
+    os.environ["BLAVE_ACCOUNT"] = _acct
 for _p in (ROOT, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
@@ -221,7 +232,10 @@ def portfolio_members(cfg):
         allocations = cfg.get("allocations")
         for k, v in ex.items():
             if allocations and accounts is not None:
-                out[k] = frozenset(accounts.venues(k, cfg.get("amounts") or {}, ex, allocations))
+                # every account it has a cell on, 0 included: an account converging to flat still trades it
+                row = allocations.get(k) if isinstance(allocations.get(k), dict) else {}
+                out[k] = frozenset(({v} if isinstance(v, str) and v else set())
+                                   | {accounts.venue_of(a) for a in row})
             else:
                 out[k] = v if isinstance(v, str) else None
     return out
@@ -359,8 +373,8 @@ def validate(venue, symbol, side):
 
 
 def load_venue(venue):
-    return (importlib.import_module(f"lib.account_{venue}"),
-            importlib.import_module(f"lib.order_{venue}"))
+    return (importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"),
+            importlib.import_module(f"lib.order_{venue_traits.venue_of(venue)}"))
 
 
 def wait_inflight(sym):
@@ -395,8 +409,25 @@ def read_before_change(ctx, label):
         raise Refused(f"exchange read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
 
 
+def _account_key_names(venue, key_name, secret_name, passphrase_name):
+    """With --account (BLAVE_ACCOUNT): that account's keys, under the standard names its .env view
+    gives them. Refused when it is not an account of `venue`, or names were passed as well."""
+    account = os.environ.get("BLAVE_ACCOUNT")
+    if not account:
+        return key_name, secret_name, passphrase_name
+    if venue_traits.venue_of(account) != venue:
+        raise Refused(f"--account {account} is not a {venue} account")
+    if key_name or secret_name or passphrase_name:
+        raise Refused("--account names the keys itself — drop --key-name / --secret-name / --passphrase-name")
+    head = _heads(venue)[0]
+    env = read_env(".env")
+    secret = next((n for n in (f"{head}_SECRET_KEY", f"{head}_API_SECRET") if env.get(n)), f"{head}_SECRET_KEY")
+    return f"{head}_API_KEY", secret, (f"{head}_PASSPHRASE" if venue == "okx" else None)
+
+
 def _prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name, exclude):
     sym = validate(venue, symbol, side)
+    key_name, secret_name, passphrase_name = _account_key_names(venue, key_name, secret_name, passphrase_name)
     env, key, generic = resolve_keys(read_env(".env"), venue, key_name, secret_name,
                                      passphrase_name, demo_name)
     conflicts, scanned = find_conflicts("strategies", read_schedules(), read_processes(),
@@ -834,7 +865,11 @@ def main(argv=None):
     ap.add_argument("--side", required=True, choices=("long", "short"))
     add_key_args(ap)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--account", help="exchange account id on a machine with several (its keys, its book)")
     a = ap.parse_args(argv)
+    if a.account and os.environ.get("BLAVE_ACCOUNT") != a.account:
+        print("REFUSED: --account is read when the script starts (python3 manager/close_symbol.py --account …)")
+        return REFUSED
     os.chdir(ROOT)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:

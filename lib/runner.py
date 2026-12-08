@@ -10,7 +10,12 @@ except ImportError:
     msvcrt = None
 import numpy as np
 import pandas as pd
-from lib.accounts import platform_env
+try:
+    from lib.accounts import platform_env
+except ImportError:  # half-updated workspace (lib/accounts.py not landed): the old lib's .env entry
+    def platform_env():
+        from lib.venue_wiring import read_env
+        return {k: v for k, v in read_env().items() if str(k).lower().startswith("blave_")}
 from lib.execute import update_state, load_state, save_state
 try:
     from lib.winreplace import atomic_replace

@@ -82,12 +82,17 @@ function Test-HangKillRecent {
 
 Notify (Get-Msg 'watchdog_started' '✅ Auto-trading started')
 
+$AccountMissingTold = $false
 while ($true) {
     python manager\reconciler.py
     $ExitCode = $LASTEXITCODE
     if ($ExitCode -eq 78) {
         # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
         Write-Output 'several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler - not trading; retrying in 60s'
+        if (-not $AccountMissingTold) {
+            Notify '⚠️ 這台有好幾個交易所帳戶,自動下單程式沒有指定帳戶,已停止下單。請更新 Blave Agent 或聯絡客服。'
+            $AccountMissingTold = $true
+        }
         Start-Sleep -Seconds 60
         continue
     }

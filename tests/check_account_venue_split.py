@@ -29,12 +29,11 @@ def check(cond, msg, detail=None):
     fails += 0 if cond else 1
 
 
-# batch A, measured on this tree: lookups that do not go through venue_of, per file
+# batch A measured 82 in 12 files; batch B took lib/ and manager/ to zero. runtime/'s are batch C's
 UNWRAPPED = {
-    "lib/data.py": 2, "lib/execute.py": 2, "lib/portfolio.py": 10, "lib/reject_token.py": 1, "lib/venue.py": 1,
-    "lib/venue_wiring.py": 23, "manager/close_symbol.py": 2, "manager/flatten.py": 19, "manager/reconciler.py": 5,
     "runtime/account_reader.py": 1, "runtime/command_listener.py": 13, "runtime/portfolio_reporter.py": 3,
 }
+DONE_DIRS = ("lib", "manager")
 
 
 def _venue_of(node):
@@ -71,6 +70,8 @@ for d in DIRS:
             if n:
                 found[rel] = n
 
+done_left = {k: v for k, v in found.items() if k.split("/")[0] in DONE_DIRS}
+check(not done_left, "lib/ and manager/: every venue lookup takes venue_of (batch B)", done_left)
 grew = {k: (v, UNWRAPPED.get(k, 0)) for k, v in found.items() if v > UNWRAPPED.get(k, 0)}
 check(not grew, "no new venue lookup that skips accounts.venue_of (count now, allowed)", grew)
 shrank = {k: (found.get(k, 0), v) for k, v in UNWRAPPED.items() if found.get(k, 0) < v}
