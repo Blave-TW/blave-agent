@@ -14245,6 +14245,10 @@ msgstr "Your machine isn't ready to share yet, so nothing was charged. Try again
 msgid "team.err.update"
 msgstr "This app is out of date. Update and try again."
 
+# api 409 TEAM_HOST_ACCESS_LOST(移除、代付關掉、方案結束後再按;稽核 P2-2):工程先寫,待設計師核
+msgid "team.accessLost"
+msgstr "You can no longer operate this team machine, so this wasn't sent."
+
 msgid "team.err.hasPending"
 msgstr "You have a request waiting for approval. Cancel it first."
 

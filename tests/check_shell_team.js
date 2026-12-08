@@ -51,6 +51,20 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("api 409 DEPLOY_LOCKED 不當成主機沒在跑", lockApi.code === "DEPLOY_LOCKED" && lockApi.lock.name === "小明" && lockApi.lock.min === 4 && C.KIND.DEPLOY_LOCKED === "undelivered");
   t("api 409 TOKEN_ROTATING(憑證換新中擋綁金鑰)不當成主機沒在跑、算沒送出;雲端錯誤句照 api 的字", C.interpret({ status: 409, body: { error_code: "TOKEN_ROTATING", message: "x" } }).code === "TOKEN_ROTATING" && C.KIND.TOKEN_ROTATING === "undelivered"
     && /if \(e === "TOKEN_ROTATING"\) return t\("tr\.cloud\.tokenRotating"\);/.test(read(path.join(R, "trade.js"))) && STR.zh["tr.cloud.tokenRotating"] === "連線憑證換新中，換完再連接。" && STR.en["tr.cloud.tokenRotating"] === "The machine credential is being renewed. Connect after it finishes.");
+  // 稽核 P2-2:TEAM_HOST_ACCESS_LOST 與其他帶碼的 409 不吞成主機沒在跑
+  t("409 TEAM_HOST_ACCESS_LOST 照碼、算沒送出;別的帶碼 409 照碼;MACHINE_NOT_RUNNING 與沒帶碼的照舊", C.interpret({ status: 409, body: { error_code: "TEAM_HOST_ACCESS_LOST" } }).code === "TEAM_HOST_ACCESS_LOST" && C.KIND.TEAM_HOST_ACCESS_LOST === "undelivered"
+    && C.interpret({ status: 409, body: { error_code: "EVICT_PENDING" } }).code === "EVICT_PENDING" && C.interpret({ status: 409, body: { error_code: "MACHINE_NOT_RUNNING", machine_state: "starting" } }).machineState === "starting"
+    && C.interpret({ status: 409, body: { error_code: "<x>" } }).code === "BAD_RESPONSE"
+    && /if \(e === "TEAM_HOST_ACCESS_LOST"\) return t\("team\.accessLost"\);/.test(read(path.join(R, "trade.js"))));
+  // 稽核 P2-3:連接交易所、群益／永豐開通也認團隊拒收(api 409 與機器拒收句),畫面照碼出字
+  { const apiLock = { ok: false, error: "DEPLOY_LOCKED", kind: "undelivered", lock: { name: "小明", owner: false, min: 3 } }, mLock = { ok: false, kind: "rejected", error: 'RuntimeError: DEPLOY_LOCKED: "小明" 正在操作，請稍後再試（約 3 分鐘後自動放開）' };
+    const c1 = C.interpretConnect(apiLock, {}), c2 = C.interpretConnect(mLock, {}), CC = require(path.join(SHELL, "cloud_capital.js"));
+    const k1 = CC.interpret(apiLock), k2 = CC.interpret(mLock);
+    const tr0 = read(path.join(R, "trade.js")), cap0 = read(path.join(R, "capital.js")), sp0 = read(path.join(R, "sinopac.js"));
+    t("連接交易所:部署鎖(api 409／機器拒收句)→ UNDELIVERED 帶 team,不把 runtime 原句塞進框", c1.code === "UNDELIVERED" && c1.detail.team.code === "DEPLOY_LOCKED" && c2.code === "UNDELIVERED" && c2.detail.team.name === "小明"
+      && /machineState: d\.machineState, team: d\.team \}, "connect", "cloud"\)/.test(tr0));
+    t("群益／永豐開通:cloud_capital interpret 同樣帶 team;capMsgText 與永豐框底接上", k1.code === "UNDELIVERED" && k1.team.code === "DEPLOY_LOCKED" && k2.team && k2.team.min === 3
+      && /machineState: m\.machineState, team: m\.team \}, "connect", "cloud"\)/.test(cap0) && /team: r\.team \}\);/.test(sp0) && /tmMsg && view === "f" \? tmMsg/.test(sp0)); }
   t("一般 409 照舊是 MACHINE_NOT_RUNNING", C.interpret({ status: 409, body: { machine_state: "stopped" } }).code === "MACHINE_NOT_RUNNING");
   const rj = (e) => C.teamRefusal({ ok: false, kind: "rejected", error: e });
   const a = rj('RuntimeError: DEPLOY_LOCKED: "Ray \\"R\\"" 正在操作，請稍後再試（約 3 分鐘後自動放開）'), b2 = rj("RuntimeError: DEPLOY_LOCKED: 建立者 正在操作，請稍後再試（約 1 分鐘後自動放開）");

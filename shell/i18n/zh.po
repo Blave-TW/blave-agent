@@ -14328,6 +14328,10 @@ msgstr "主機還沒準備好共用，沒有扣款。稍後再試。"
 msgid "team.err.update"
 msgstr "電腦版版本太舊，更新後再試。"
 
+# api 409 TEAM_HOST_ACCESS_LOST(移除、代付關掉、方案結束後再按;稽核 P2-2):工程先寫,待設計師核
+msgid "team.accessLost"
+msgstr "你已經不能操作這台團隊主機，這一步沒有送出。"
+
 msgid "team.err.hasPending"
 msgstr "你有一筆申請在等確認，先取消再建立。"
 

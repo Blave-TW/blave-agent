@@ -56,6 +56,9 @@ function seal(spkiB64, keyId, pfx, password) {
      UNDELIVERED 確定沒送出(error / machineState 照 cloudcmd 的,畫面走雲端那組句子) */
 function interpret(r) {
   if (r && r.ok) return { code: "OK", result: r.result };
+  // 團隊主機的拒收(群益／永豐開通也走這支):照碼出字,畫面 capMsgText → trSendError 讀 team
+  const tf = require("./cloudcmd").teamRefusal(r);
+  if (tf) return { code: "UNDELIVERED", error: r.error, kind: r.kind || "undelivered", machineState: null, team: tf };
   if (r && r.kind === "rejected") {
     const raw = String(r.error || "");
     if (/unknown command/i.test(raw)) return { code: "NOT_CAPABLE" };

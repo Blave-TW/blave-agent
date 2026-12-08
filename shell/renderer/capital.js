@@ -302,7 +302,7 @@ function capMsgText(m) {
   if (c === "BAD_FORMAT") return t("cap.err.idFormat");
   if (c === "KEY_TIMEOUT" || c === "KEY_EXPIRED" || c === "KEY_INVALID") return t("cap.pfx.errKey");
   if (c === "CRYPTO_MISSING") return t("cap.err.notReady");
-  if (c === "UNDELIVERED") return trSendError({ error: m.error, kind: m.kind || "undelivered", machineState: m.machineState }, "connect", "cloud") || t("side.stopped");
+  if (c === "UNDELIVERED") return trSendError({ error: m.error, kind: m.kind || "undelivered", machineState: m.machineState, team: m.team }, "connect", "cloud") || t("side.stopped");
   return t("cap.err.generic");
 }
 // 送出之後回報一直沒動:灰記號 + 再按一次(新的 request_id;主機那邊同一步在跑的話會回 BUSY,不會跑兩次)

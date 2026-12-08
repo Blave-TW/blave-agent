@@ -56,6 +56,8 @@ const KIND = {
   DEPLOY_LOCKED: "undelivered",
   // 主機連線憑證換新中(api feat/team-tok 88ecb1a3):綁金鑰(credentials、sinopac_pfx)在 api 先擋、不排隊、不寄驗證碼,確定沒送出
   TOKEN_ROTATING: "undelivered",
+  // 團隊主機的成員已經不能操作這台(移除、代付關掉、方案結束;api desktop_auth._write_host):不排隊,確定沒送出
+  TEAM_HOST_ACCESS_LOST: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -82,6 +84,9 @@ function interpret(res) {
   if (s === 401) return { code: b.error_code === "APP_SECRET_REQUIRED" ? "APP_SECRET_REQUIRED" : "INVALID_CREDENTIALS" };
   if (s === 409 && b.error_code === "DEPLOY_LOCKED") return { code: "DEPLOY_LOCKED", lock: lockOf(b) };
   if (s === 409 && b.error_code === "TOKEN_ROTATING") return { code: "TOKEN_ROTATING" };   // 不是主機沒在跑:舊憑證還有效,換完前不收金鑰
+  if (s === 409 && b.error_code === "TEAM_HOST_ACCESS_LOST") return { code: "TEAM_HOST_ACCESS_LOST" };
+  // 別的 409 碼照碼往上交(沒送出),不吞成主機沒在跑;只有 MACHINE_NOT_RUNNING 或沒帶碼的才是下面那條
+  if (s === 409 && b.error_code && b.error_code !== "MACHINE_NOT_RUNNING") return { code: /^[A-Z][A-Z0-9_]{1,48}$/.test(b.error_code) ? b.error_code : "BAD_RESPONSE" };
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
   if (s === 409) return { code: "MACHINE_NOT_RUNNING", machineState: MACHINE_STATES.indexOf(b.machine_state) >= 0 ? b.machine_state : null };
   if (s === 403 && KEY_GATE_403.indexOf(b.error_code) >= 0) return { code: b.error_code, gate: keyGate(b) };
@@ -311,6 +316,9 @@ const CONNECT_CODES = ["TRADING_DISABLED", "INCOMPLETE_PAIR", "IP_OR_KEY", "BAD_
      其他    → UNDELIVERED / CMD_UNKNOWN,detail 帶 error / kind / machineState(畫面走 trSendError 那組雲端句) */
 function interpretConnect(r, secrets) {
   if (r && r.gate) return { ok: false, code: r.error, detail: r.gate };
+  // 團隊主機的拒收(部署鎖、版本、要先更新):api 的 409 與機器的拒收句都認,畫面照碼出字(trSendError 讀 detail.team),不把 runtime 的中文原句塞進框底
+  const tf = teamRefusal(r);
+  if (tf) return { ok: false, code: "UNDELIVERED", detail: { error: r.error, kind: r.kind || "undelivered", machineState: null, team: tf } };
   if (r && r.ok) {
     const b = r.result && typeof r.result === "object" ? r.result.binance : null;
     if (b && typeof b === "object") return { ok: true, code: b.code === "NO_IP_RESTRICT" ? "NO_IP_RESTRICT" : "OK", detail: { spot: b.spot === false ? false : true, futures: b.futures === false ? false : true } };

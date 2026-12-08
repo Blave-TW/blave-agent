@@ -2674,7 +2674,8 @@ function trSendError(res, kind, env) {
       if (m === "stopped") return "";
       if (m === "starting") return t("tr.cloud.startingNow");
       if (m === "none") return t("tr.cloud.noMachine"); }
-    if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");   // 連接交易所框:框不關,這句畫在框底(句子照 api 給的,不改寫)
+    if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");
+    if (e === "TEAM_HOST_ACCESS_LOST") return t("team.accessLost");   // 成員已經不能操作這台團隊主機(api 不排隊)   // 連接交易所框:框不關,這句畫在框底(句子照 api 給的,不改寫)
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
     if (k === "unknown") return t("tr.cloud.cmdUnknown");
@@ -7142,7 +7143,7 @@ function cxChkTextCloud(r) {
       : trErrToken(d.error) === "bitget_uta_unsupported" ? t("cx.err.bitgetUta")
       : trErrToken(d.error) === "bitget_copy_trading_key" ? t("cx.err.bitgetCopyKey") : t("tr.cloud.cmdRejected", { err: String(d.error || "—").slice(0, 200) }))
     : c === "CMD_UNKNOWN" ? t("tr.cloud.cxUnknown")
-    : c === "UNDELIVERED" ? (trSendError({ error: d.error, kind: d.kind || "undelivered", machineState: d.machineState }, "connect", "cloud") || t("side.stopped"))
+    : c === "UNDELIVERED" ? (trSendError({ error: d.error, kind: d.kind || "undelivered", machineState: d.machineState, team: d.team }, "connect", "cloud") || t("side.stopped"))
     : t("cx.chk.unknown");
 }
 /* 改金鑰驗證碼(api key_change_gate:帳號 24 小時內配對過新手機)。關卡擋下時連接框換成驗證碼那一步,雲端連接、雲端群益與雲端永豐共用;
