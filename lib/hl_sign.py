@@ -1,0 +1,801 @@
+"""
+Hyperliquid L1 action signing — Python standard library only, nothing to install.
+
+Signs exactly one thing: an L1 action (order / cancel / cancelByCloid / batchModify / updateLeverage / noop) with the
+user's API wallet ("agent") key. The other scheme, user-signed actions (withdrawals, transfers, approveAgent,
+approveBuilderFee), is signed by the user's own wallet in their browser and has no code here on purpose.
+
+ENTRY: sign_action(env, action, nonce, expires_after, is_mainnet) → {"r", "s", "v"}; is_mainnet is True or False,
+never defaulted. env carries HYPERLIQUID_API_KEY (the main account address) and HYPERLIQUID_SECRET_KEY (the API
+wallet key) and is read once. Before anything is signed (verify_agent):
+  1. offline: the key's own address IS the main address → it is the main wallet's key. Nothing is asked or signed;
+     HlKeyRefused [hl_main_key].
+  2. POST /info userRole of the key's address: agent of this main address → sign. Agent of another address, user,
+     vault, subAccount → HlKeyRefused [hl_agent_foreign]; missing (expired, replaced, account emptied) →
+     HlKeyRefused [hl_agent_gone]. HlKeyRefused is a credential error: the caller halts.
+  3. the lookup itself fails (network, HTTP error, a reply we cannot read) → HlSignUnverified: not signed, retry
+     next round, no halt.
+  Only a pass is cached, per (sha256 of the key, main address, network), for the life of the process.
+Every path ends in _l1_signature, which repeats the checks that need no network (only the six action types, never
+the main wallet's own key), so importing it directly gets around neither.
+Every signature is checked on the way out (r ≠ 0, low s, and recovering it gives the verified agent address);
+otherwise HlSignSelfCheckFailed and nothing is returned. That catches a flipped bit or the wrong key, NOT a wrong k:
+any k gives a valid signature. k is pinned only by tests/check_hl_sign.py comparing r with the SDK's.
+
+SOURCES (copied, not rewritten; tests/check_hl_sign.py ⑦ pins each copied function's text to its upstream hash):
+- hyperliquid-python-sdk 8d8e554faf30b53be91deb69679aba4ee8cdf626 (PyPI 0.24.1), MIT, Copyright (c) 2026 Hyper
+  Foundation: hyperliquid/utils/signing.py (action_hash, construct_phantom_agent, l1_payload, float_to_wire,
+  float_to_int_for_hashing, float_to_int, order_type_to_wire, order_request_to_order_wire,
+  order_wires_to_order_action, address_to_bytes), hyperliquid/utils/types.py (Cloid), and the six action dicts of
+  hyperliquid/exchange.py in their key order (msgpack hashes the order). action_hash calls packb() below instead of
+  msgpack.packb(); that is its only change.
+- eth-keys 0fa3537faca8cd66c6ba6b7504ce75152e6e6838 (main; both files last changed in 9588601), MIT, Copyright (c)
+  2017-2025 The Ethereum Foundation: eth_keys/backends/native/ecdsa.py and jacobian.py, constants.py, utils/padding.py.
+  eth-utils 5.3.1 eth_utils/encoding.py (int_to_big_endian, big_endian_to_int), same license and holder. The
+  functions are verbatim; only the imports became the definitions above them. Not constant-time (known, accepted:
+  spec §11, security-checklist §4).
+- XKCP d789b57c26dd7d5f628f7527c2bd006bc33b6a93 Standalone/CompactFIPS202/Python/CompactFIPS202.py (Keccak team,
+  CC0). Keccak-256 is NOT hashlib.sha3_256 (FIPS 202 padding differs).
+- msgpack: packb() is ours, the subset the six actions use (dict, list, str, int, bool, None), each length class
+  picked as msgpack.packb's defaults pick it; checked byte for byte against msgpack 1.2.4 in the test fixture.
+
+  The MIT License (MIT) — for the parts copied from hyperliquid-python-sdk, eth-keys and eth-utils:
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+  the Software.
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+  WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
+  OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+  OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import urllib.request
+from collections.abc import (
+    Callable,
+)
+from decimal import Decimal
+from typing import (
+    Any,
+)
+
+MAINNET_API_URL = "https://api.hyperliquid.xyz"
+TESTNET_API_URL = "https://api.hyperliquid-testnet.xyz"
+ALLOWED_ACTIONS = ("order", "cancel", "cancelByCloid", "batchModify", "updateLeverage", "noop")
+INFO_TIMEOUT_S = 10
+
+MAIN_KEY_TAG = "[hl_main_key]"
+AGENT_FOREIGN_TAG = "[hl_agent_foreign]"
+AGENT_GONE_TAG = "[hl_agent_gone]"
+# spec §3.5 / §5.5; the tag stays last (notifications.md: the desktop reads the tag, not the words)
+MAIN_KEY_MSG = "Blave 發現存的是主錢包私鑰，已停止下單、沒有簽任何東西。請到 Hyperliquid 產生 API 錢包重新連接，並把這把主錢包當作已外洩。"
+AGENT_FOREIGN_MSG = "這把 API 錢包不是這個 Hyperliquid 帳戶授權的，請重新連接。"
+AGENT_GONE_MSG = "Hyperliquid 的 API 錢包已失效（到期，或在 Hyperliquid 換了同名的新錢包），請產生新的並重新連接；交易所上的部位與停損都還在。"
+FORMAT_MSG = "Hyperliquid 金鑰格式不對：主錢包地址要 0x 加 40 個十六進位字元，API 錢包私鑰要 0x 加 64 個。請從連接框重新連接。"
+
+
+class HlSignError(Exception):
+    """Refused before signing; nothing was signed."""
+
+
+class HlKeyRefused(HlSignError):
+    """The key must not sign for this account (tag: MAIN_KEY_TAG / AGENT_FOREIGN_TAG / AGENT_GONE_TAG, None = the
+    key is malformed). A credential error: halt, do not retry."""
+
+    def __init__(self, msg, tag=None):
+        super().__init__(f"{msg} {tag}" if tag else msg)
+        self.tag = tag
+
+
+class HlSignUnverified(HlSignError):
+    """userRole could not be read: not signed this time, try again next round."""
+
+
+class HlSignSelfCheckFailed(HlSignError):
+    """The signature failed its own check on the way out; nothing was returned to send."""
+
+
+# ---------------------------------------------------------------- Keccak-256 (XKCP CompactFIPS202.py, CC0)
+
+def ROL64(a, n):
+    return ((a >> (64-(n%64))) + (a << (n%64))) % (1 << 64)
+
+
+def KeccakF1600onLanes(lanes):
+    R = 1
+    for round in range(24):
+        # θ
+        C = [lanes[x][0] ^ lanes[x][1] ^ lanes[x][2] ^ lanes[x][3] ^ lanes[x][4] for x in range(5)]
+        D = [C[(x+4)%5] ^ ROL64(C[(x+1)%5], 1) for x in range(5)]
+        lanes = [[lanes[x][y]^D[x] for y in range(5)] for x in range(5)]
+        # ρ and π
+        (x, y) = (1, 0)
+        current = lanes[x][y]
+        for t in range(24):
+            (x, y) = (y, (2*x+3*y)%5)
+            (current, lanes[x][y]) = (lanes[x][y], ROL64(current, (t+1)*(t+2)//2))
+        # χ
+        for y in range(5):
+            T = [lanes[x][y] for x in range(5)]
+            for x in range(5):
+                lanes[x][y] = T[x] ^((~T[(x+1)%5]) & T[(x+2)%5])
+        # ι
+        for j in range(7):
+            R = ((R << 1) ^ ((R >> 7)*0x71)) % 256
+            if (R & 2):
+                lanes[0][0] = lanes[0][0] ^ (1 << ((1<<j)-1))
+    return lanes
+
+
+def load64(b):
+    return sum((b[i] << (8*i)) for i in range(8))
+
+
+def store64(a):
+    return list((a >> (8*i)) % 256 for i in range(8))
+
+
+def KeccakF1600(state):
+    lanes = [[load64(state[8*(x+5*y):8*(x+5*y)+8]) for y in range(5)] for x in range(5)]
+    lanes = KeccakF1600onLanes(lanes)
+    state = bytearray(200)
+    for x in range(5):
+        for y in range(5):
+            state[8*(x+5*y):8*(x+5*y)+8] = store64(lanes[x][y])
+    return state
+
+
+def Keccak(rate, capacity, inputBytes, delimitedSuffix, outputByteLen):
+    outputBytes = bytearray()
+    state = bytearray([0 for i in range(200)])
+    rateInBytes = rate//8
+    blockSize = 0
+    if (((rate + capacity) != 1600) or ((rate % 8) != 0)):
+        return
+    inputOffset = 0
+    # === Absorb all the input blocks ===
+    while(inputOffset < len(inputBytes)):
+        blockSize = min(len(inputBytes)-inputOffset, rateInBytes)
+        for i in range(blockSize):
+            state[i] = state[i] ^ inputBytes[i+inputOffset]
+        inputOffset = inputOffset + blockSize
+        if (blockSize == rateInBytes):
+            state = KeccakF1600(state)
+            blockSize = 0
+    # === Do the padding and switch to the squeezing phase ===
+    state[blockSize] = state[blockSize] ^ delimitedSuffix
+    if (((delimitedSuffix & 0x80) != 0) and (blockSize == (rateInBytes-1))):
+        state = KeccakF1600(state)
+    state[rateInBytes-1] = state[rateInBytes-1] ^ 0x80
+    state = KeccakF1600(state)
+    # === Squeeze out all the output blocks ===
+    while(outputByteLen > 0):
+        blockSize = min(outputByteLen, rateInBytes)
+        outputBytes = outputBytes + state[0:blockSize]
+        outputByteLen = outputByteLen - blockSize
+        if (outputByteLen > 0):
+            state = KeccakF1600(state)
+    return outputBytes
+
+
+def keccak(data: bytes) -> bytes:
+    """Keccak-256 as Ethereum uses it: rate 1088, capacity 512, suffix 0x01."""
+    return bytes(Keccak(1088, 512, data, 0x01, 256 // 8))
+
+
+# ---------------------------------------------------------------- msgpack (ours)
+
+def packb(obj) -> bytes:
+    out = bytearray()
+    _pack(obj, out)
+    return bytes(out)
+
+
+def _head(out, n, small_base, small_max, codes):
+    if n <= small_max:
+        out.append(small_base | n)
+        return
+    for code, width in codes:
+        if n < 1 << (8 * width):
+            out.append(code)
+            out += n.to_bytes(width, "big")
+            return
+    raise OverflowError("msgpack: too long")
+
+
+def _pack(obj, out):
+    if obj is None:
+        out.append(0xC0)
+    elif obj is True:
+        out.append(0xC3)
+    elif obj is False:
+        out.append(0xC2)
+    elif type(obj) is int:
+        if 0 <= obj < 0x80 or -0x20 <= obj < 0:
+            out.append(obj & 0xFF)
+            return
+        for lo, hi, code, width, signed in ((0, 0xFF, 0xCC, 1, False), (-0x80, -1, 0xD0, 1, True),
+                                            (0, 0xFFFF, 0xCD, 2, False), (-0x8000, -1, 0xD1, 2, True),
+                                            (0, 0xFFFFFFFF, 0xCE, 4, False), (-0x80000000, -1, 0xD2, 4, True),
+                                            (0, 2 ** 64 - 1, 0xCF, 8, False), (-2 ** 63, -1, 0xD3, 8, True)):
+            if lo <= obj <= hi:
+                out.append(code)
+                out += obj.to_bytes(width, "big", signed=signed)
+                return
+        raise OverflowError("msgpack: int out of range")
+    elif type(obj) is str:
+        b = obj.encode("utf-8")
+        _head(out, len(b), 0xA0, 31, ((0xD9, 1), (0xDA, 2), (0xDB, 4)))
+        out += b
+    elif type(obj) is list:
+        _head(out, len(obj), 0x90, 15, ((0xDC, 2), (0xDD, 4)))
+        for item in obj:
+            _pack(item, out)
+    elif type(obj) is dict:
+        _head(out, len(obj), 0x80, 15, ((0xDE, 2), (0xDF, 4)))
+        for k, v in obj.items():
+            if type(k) is not str:
+                raise TypeError(f"msgpack: map key {type(k).__name__}")
+            _pack(k, out)
+            _pack(v, out)
+    else:
+        raise TypeError(f"msgpack: {type(obj).__name__} is not used by an L1 action")
+
+
+# ---------------------------------------------------------------- secp256k1 (eth-keys native backend, MIT)
+
+# eth_keys/constants.py
+SECPK1_P: int = 2**256 - 2**32 - 977
+SECPK1_N: int = (
+    115792089237316195423570985008687907852837564279074904382605163141518161494337
+)
+SECPK1_A: int = 0
+SECPK1_B: int = 7
+SECPK1_Gx: int = (
+    55066263022277343669578718895168534326250603453777594175500187360389116729240
+)
+SECPK1_Gy: int = (
+    32670510020758816978083085130507043184471273380659243275938904335757337482424
+)
+SECPK1_G: tuple[int, int] = (SECPK1_Gx, SECPK1_Gy)
+IDENTITY_POINTS = ((0, 0, 0), (0, 0, 1))
+# the names ecdsa.py / jacobian.py import them as
+A, B, G, N, P, Gx, Gy = SECPK1_A, SECPK1_B, SECPK1_G, SECPK1_N, SECPK1_P, SECPK1_Gx, SECPK1_Gy
+
+
+class BadSignature(Exception):  # eth_keys/exceptions.py
+    pass
+
+
+def int_to_big_endian(value: int) -> bytes:
+    return value.to_bytes((value.bit_length() + 7) // 8 or 1, "big")
+
+
+def big_endian_to_int(value: bytes) -> int:
+    return int.from_bytes(value, "big")
+
+
+def pad32(value: bytes) -> bytes:
+    return value.rjust(32, b"\x00")
+
+
+def inv(a: int, n: int) -> int:
+    if a == 0:
+        return 0
+    lm, hm = 1, 0
+    low, high = a % n, n
+    while low > 1:
+        r = high // low
+        nm, new = hm - lm * r, high - low * r
+        lm, low, hm, high = nm, new, lm, low
+    return lm % n
+
+
+def to_jacobian(p: tuple[int, int]) -> tuple[int, int, int]:
+    o = (p[0], p[1], 1)
+    return o
+
+
+def jacobian_double(p: tuple[int, int, int]) -> tuple[int, int, int]:
+    if not p[1]:
+        return (0, 0, 0)
+    ysq = (p[1] ** 2) % P
+    S = (4 * p[0] * ysq) % P
+    M = (3 * p[0] ** 2 + A * p[2] ** 4) % P
+    nx = (M**2 - 2 * S) % P
+    ny = (M * (S - nx) - 8 * ysq**2) % P
+    nz = (2 * p[1] * p[2]) % P
+    return (nx, ny, nz)
+
+
+def jacobian_add(
+    p: tuple[int, int, int], q: tuple[int, int, int]
+) -> tuple[int, int, int]:
+    if not p[1]:
+        return q
+    if not q[1]:
+        return p
+    U1 = (p[0] * q[2] ** 2) % P
+    U2 = (q[0] * p[2] ** 2) % P
+    S1 = (p[1] * q[2] ** 3) % P
+    S2 = (q[1] * p[2] ** 3) % P
+    if U1 == U2:
+        if S1 != S2:
+            return (0, 0, 1)
+        return jacobian_double(p)
+    H = U2 - U1
+    R = S2 - S1
+    H2 = (H * H) % P
+    H3 = (H * H2) % P
+    U1H2 = (U1 * H2) % P
+    nx = (R**2 - H3 - 2 * U1H2) % P
+    ny = (R * (U1H2 - nx) - S1 * H3) % P
+    nz = (H * p[2] * q[2]) % P
+    return (nx, ny, nz)
+
+
+def from_jacobian(p: tuple[int, int, int]) -> tuple[int, int]:
+    z = inv(p[2], P)
+    return ((p[0] * z**2) % P, (p[1] * z**3) % P)
+
+
+def jacobian_multiply(a: tuple[int, int, int], n: int) -> tuple[int, int, int]:
+    if a[1] == 0 or n == 0:
+        return (0, 0, 1)
+    if n == 1:
+        return a
+    if n < 0 or n >= N:
+        return jacobian_multiply(a, n % N)
+    if (n % 2) == 0:
+        return jacobian_double(jacobian_multiply(a, n // 2))
+    elif (n % 2) == 1:
+        return jacobian_add(jacobian_double(jacobian_multiply(a, n // 2)), a)
+    else:
+        raise Exception("Invariant: Unreachable code path")
+
+
+def fast_multiply(a: tuple[int, int], n: int) -> tuple[int, int]:
+    return from_jacobian(jacobian_multiply(to_jacobian(a), n))
+
+
+def fast_add(a: tuple[int, int], b: tuple[int, int]) -> tuple[int, int]:
+    return from_jacobian(jacobian_add(to_jacobian(a), to_jacobian(b)))
+
+
+def is_identity(p: tuple[int, int, int]) -> bool:
+    return p in IDENTITY_POINTS
+
+
+def decode_public_key(public_key_bytes: bytes) -> tuple[int, int]:
+    left = big_endian_to_int(public_key_bytes[0:32])
+    right = big_endian_to_int(public_key_bytes[32:64])
+    return left, right
+
+
+def encode_raw_public_key(raw_public_key: tuple[int, int]) -> bytes:
+    left, right = raw_public_key
+    return b"".join(
+        (
+            pad32(int_to_big_endian(left)),
+            pad32(int_to_big_endian(right)),
+        )
+    )
+
+
+def private_key_to_public_key(private_key_bytes: bytes) -> bytes:
+    private_key_as_num = big_endian_to_int(private_key_bytes)
+
+    if private_key_as_num >= N:
+        raise Exception("Invalid privkey")
+
+    raw_public_key = fast_multiply(G, private_key_as_num)
+    public_key_bytes = encode_raw_public_key(raw_public_key)
+    return public_key_bytes
+
+
+def deterministic_generate_k(
+    msg_hash: bytes,
+    private_key_bytes: bytes,
+    digest_fn: Callable[[], Any] = hashlib.sha256,
+) -> int:
+    v_0 = b"\x01" * 32
+    k_0 = b"\x00" * 32
+
+    k_1 = hmac.new(
+        k_0, v_0 + b"\x00" + private_key_bytes + msg_hash, digest_fn
+    ).digest()
+    v_1 = hmac.new(k_1, v_0, digest_fn).digest()
+    k_2 = hmac.new(
+        k_1, v_1 + b"\x01" + private_key_bytes + msg_hash, digest_fn
+    ).digest()
+    v_2 = hmac.new(k_2, v_1, digest_fn).digest()
+
+    kb = hmac.new(k_2, v_2, digest_fn).digest()
+    k = big_endian_to_int(kb)
+    return k
+
+
+def ecdsa_raw_sign(msg_hash: bytes, private_key_bytes: bytes) -> tuple[int, int, int]:
+    z = big_endian_to_int(msg_hash)
+    msg_hash_mod_n = pad32(int_to_big_endian(z % N))
+    k = deterministic_generate_k(msg_hash_mod_n, private_key_bytes)
+
+    r, y = fast_multiply(G, k)
+    s_raw = inv(k, N) * (z + r * big_endian_to_int(private_key_bytes)) % N
+
+    v = 27 + ((y % 2) ^ (0 if s_raw * 2 < N else 1))
+    s = s_raw if s_raw * 2 < N else N - s_raw
+
+    return v - 27, r, s
+
+
+def ecdsa_raw_recover(msg_hash: bytes, vrs: tuple[int, int, int]) -> bytes:
+    v, r, s = vrs
+
+    if v not in (0, 1):
+        raise BadSignature(f"value of v, aka y-parity, was {v}, must be either 0 or 1")
+
+    v += 27
+    x = r
+
+    xcubedaxb = (x * x * x + A * x + B) % P
+    beta = pow(xcubedaxb, (P + 1) // 4, P)
+    y = beta if v % 2 ^ beta % 2 else (P - beta)
+    # If xcubedaxb is not a quadratic residue, then r cannot be the x coord
+    # for a point on the curve, and so the sig is invalid
+    if (xcubedaxb - y * y) % P != 0 or not (r % N) or not (s % N):
+        raise BadSignature("Invalid signature")
+    z = big_endian_to_int(msg_hash)
+    Gz = jacobian_multiply((Gx, Gy, 1), (N - z) % N)
+    XY = jacobian_multiply((x, y, 1), s)
+    Qr = jacobian_add(Gz, XY)
+    Q = jacobian_multiply(Qr, inv(r, N))
+
+    if is_identity(Q):
+        raise BadSignature("InvalidSignature")
+
+    raw_public_key = from_jacobian(Q)
+
+    return encode_raw_public_key(raw_public_key)
+
+
+def address_from_private_key(private_key_bytes: bytes) -> str:
+    return "0x" + keccak(private_key_to_public_key(private_key_bytes))[-20:].hex()
+
+
+# ---------------------------------------------------------------- Hyperliquid L1 (hyperliquid-python-sdk, MIT)
+
+class Cloid:
+    def __init__(self, raw_cloid: str):
+        self._raw_cloid: str = raw_cloid
+        self._validate()
+
+    def _validate(self):
+        if not self._raw_cloid[:2] == "0x":
+            raise TypeError("cloid is not a hex string")
+        if not len(self._raw_cloid[2:]) == 32:
+            raise TypeError("cloid is not 16 bytes")
+
+    def __str__(self):
+        return str(self._raw_cloid)
+
+    def __repr__(self):
+        return str(self._raw_cloid)
+
+    @staticmethod
+    def from_int(cloid: int) -> Cloid:
+        return Cloid(f"{cloid:#034x}")
+
+    @staticmethod
+    def from_str(cloid: str) -> Cloid:
+        return Cloid(cloid)
+
+    def to_raw(self):
+        return self._raw_cloid
+
+
+def order_type_to_wire(order_type: OrderType) -> OrderTypeWire:
+    if "limit" in order_type:
+        return {"limit": order_type["limit"]}
+    elif "trigger" in order_type:
+        return {
+            "trigger": {
+                "isMarket": order_type["trigger"]["isMarket"],
+                "triggerPx": float_to_wire(order_type["trigger"]["triggerPx"]),
+                "tpsl": order_type["trigger"]["tpsl"],
+            }
+        }
+    raise ValueError("Invalid order type", order_type)
+
+
+def address_to_bytes(address):
+    return bytes.fromhex(address[2:] if address.startswith("0x") else address)
+
+
+def action_hash(action, vault_address, nonce, expires_after):
+    data = packb(action)
+    data += nonce.to_bytes(8, "big")
+    if vault_address is None:
+        data += b"\x00"
+    else:
+        data += b"\x01"
+        data += address_to_bytes(vault_address)
+    if expires_after is not None:
+        data += b"\x00"
+        data += expires_after.to_bytes(8, "big")
+    return keccak(data)
+
+
+def construct_phantom_agent(hash, is_mainnet):
+    return {"source": "a" if is_mainnet else "b", "connectionId": hash}
+
+
+def l1_payload(phantom_agent):
+    return {
+        "domain": {
+            "chainId": 1337,
+            "name": "Exchange",
+            "verifyingContract": "0x0000000000000000000000000000000000000000",
+            "version": "1",
+        },
+        "types": {
+            "Agent": [
+                {"name": "source", "type": "string"},
+                {"name": "connectionId", "type": "bytes32"},
+            ],
+            "EIP712Domain": [
+                {"name": "name", "type": "string"},
+                {"name": "version", "type": "string"},
+                {"name": "chainId", "type": "uint256"},
+                {"name": "verifyingContract", "type": "address"},
+            ],
+        },
+        "primaryType": "Agent",
+        "message": phantom_agent,
+    }
+
+
+def float_to_wire(x: float) -> str:
+    rounded = f"{x:.8f}"
+    if abs(float(rounded) - x) >= 1e-12:
+        raise ValueError("float_to_wire causes rounding", x)
+    if rounded == "-0":
+        rounded = "0"
+    normalized = Decimal(rounded).normalize()
+    return f"{normalized:f}"
+
+
+def float_to_int_for_hashing(x: float) -> int:
+    return float_to_int(x, 8)
+
+
+def float_to_int(x: float, power: int) -> int:
+    with_decimals = x * 10**power
+    if abs(round(with_decimals) - with_decimals) >= 1e-3:
+        raise ValueError("float_to_int causes rounding", x)
+    res: int = round(with_decimals)
+    return res
+
+
+def order_request_to_order_wire(order: OrderRequest, asset: int) -> OrderWire:
+    order_wire: OrderWire = {
+        "a": asset,
+        "b": order["is_buy"],
+        "p": float_to_wire(order["limit_px"]),
+        "s": float_to_wire(order["sz"]),
+        "r": order["reduce_only"],
+        "t": order_type_to_wire(order["order_type"]),
+    }
+    if "cloid" in order and order["cloid"] is not None:
+        order_wire["c"] = order["cloid"].to_raw()
+    return order_wire
+
+
+def order_wires_to_order_action(order_wires: list[OrderWire], builder: Any = None, grouping: Grouping = "na") -> Any:
+    action = {
+        "type": "order",
+        "orders": order_wires,
+        "grouping": grouping,
+    }
+    if builder:
+        action["builder"] = builder
+    return action
+
+
+# the six action dicts as hyperliquid/exchange.py builds them (bulk_orders, bulk_cancel, bulk_cancel_by_cloid,
+# bulk_modify_orders_new, update_leverage, noop), asset ids already resolved
+
+def order_action(order_wires, builder=None, grouping="na"):
+    """builder = {"b": address, "f": tenths of a bp}; the address is lowercased (SDK bulk_orders) on a copy."""
+    if builder:
+        builder = {"b": builder["b"].lower(), "f": builder["f"]}
+    return order_wires_to_order_action(order_wires, builder, grouping)
+
+
+def cancel_action(cancels):
+    """cancels = [(asset, oid), …]"""
+    return {"type": "cancel", "cancels": [{"a": asset, "o": oid} for asset, oid in cancels]}
+
+
+def cancel_by_cloid_action(cancels):
+    """cancels = [(asset, cloid), …], cloid a Cloid or its "0x" + 32 hex digits string"""
+    return {"type": "cancelByCloid",
+            "cancels": [{"asset": asset, "cloid": Cloid.from_str(str(cloid)).to_raw()} for asset, cloid in cancels]}
+
+
+def batch_modify_action(modifies):
+    """modifies = [(oid or Cloid, order wire), …]"""
+    return {"type": "batchModify",
+            "modifies": [{"oid": oid.to_raw() if isinstance(oid, Cloid) else oid, "order": wire}
+                         for oid, wire in modifies]}
+
+
+def update_leverage_action(asset, is_cross, leverage):
+    return {"type": "updateLeverage", "asset": asset, "isCross": is_cross, "leverage": leverage}
+
+
+def noop_action():
+    return {"type": "noop"}
+
+
+# ---------------------------------------------------------------- EIP-712 (what eth_account.encode_typed_data does
+# for l1_payload: atomic field types only, no nested structs)
+
+def _encode_field(kind, value):
+    if kind == "string":
+        return keccak(value.encode("utf-8"))
+    if kind == "bytes32" and isinstance(value, bytes) and len(value) == 32:
+        return value
+    if kind == "uint256" and type(value) is int and 0 <= value < 2 ** 256:
+        return value.to_bytes(32, "big")
+    if kind == "address" and re.fullmatch(r"0x[0-9a-fA-F]{40}", value):
+        return bytes(12) + address_to_bytes(value)
+    raise HlSignError(f"EIP-712: {kind} not supported here")
+
+
+def _hash_struct(types, name, data):
+    fields = types[name]
+    type_hash = keccak(f"{name}({','.join(f['type'] + ' ' + f['name'] for f in fields)})".encode())
+    return keccak(type_hash + b"".join(_encode_field(f["type"], data[f["name"]]) for f in fields))
+
+
+def l1_digest(connection_id: bytes, is_mainnet: bool) -> bytes:
+    payload = l1_payload(construct_phantom_agent(connection_id, is_mainnet))
+    types = payload["types"]
+    return keccak(b"\x19\x01" + _hash_struct(types, "EIP712Domain", payload["domain"])
+                  + _hash_struct(types, payload["primaryType"], payload["message"]))
+
+
+# ---------------------------------------------------------------- signing
+
+def _self_check(msg_hash, vrs, agent):
+    v, r, s = vrs
+    if not all(type(x) is int for x in vrs) or not 0 < r < N or not 0 < s <= N // 2:
+        raise HlSignSelfCheckFailed("簽章自我檢查沒過（r／s 超出範圍），這筆沒有送出。")
+    try:
+        recovered = "0x" + keccak(ecdsa_raw_recover(msg_hash, vrs))[-20:].hex()
+    except Exception as e:  # BadSignature, or an r that is not a curve x
+        raise HlSignSelfCheckFailed(f"簽章自我檢查沒過（還原失敗：{type(e).__name__}），這筆沒有送出。") from None
+    if recovered != agent:
+        raise HlSignSelfCheckFailed("簽章自我檢查沒過（還原出來的地址不是驗證過的 API 錢包），這筆沒有送出。")
+
+
+_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{40}")
+_addresses = {}
+
+
+def _agent_address(private_key_bytes):
+    """address of the key, cached per process by the key's sha256 (one point multiplication saved per signature)"""
+    tag = hashlib.sha256(private_key_bytes).hexdigest()
+    if tag not in _addresses:
+        _addresses[tag] = address_from_private_key(private_key_bytes)
+    return _addresses[tag]
+
+
+def _need_bool(is_mainnet):
+    if type(is_mainnet) is not bool:
+        raise HlSignError("is_mainnet must be True or False")
+
+
+def _uint64(x):
+    return type(x) is int and 0 < x < 2 ** 64
+
+
+def _l1_signature(private_key_bytes, main_address, agent, action, nonce, expires_after, is_mainnet):
+    """Sign one L1 action with the gate that needs no network: only ALLOWED_ACTIONS, never the main wallet's own key,
+    a real bool network. `agent` is the address verify_agent passed; the exit check compares against it.
+    sign_action is the entry (it also asks userRole); this one is where every path ends."""
+    _need_bool(is_mainnet)
+    if not isinstance(action, dict) or action.get("type") not in ALLOWED_ACTIONS:
+        kind = action.get("type") if isinstance(action, dict) else type(action).__name__
+        raise HlSignError(f"hl_sign signs only {', '.join(ALLOWED_ACTIONS)}, not {str(kind)[:40]!r}")
+    if not _uint64(nonce) or expires_after is not None and not _uint64(expires_after):
+        raise HlSignError("hl_sign needs an integer nonce and expiresAfter (ms)")
+    if not (isinstance(main_address, str) and _ADDR_RE.fullmatch(main_address)
+            and isinstance(agent, str) and _ADDR_RE.fullmatch(agent)):
+        raise HlSignError("hl_sign needs the main address and the verified agent address")
+    if _agent_address(private_key_bytes) == main_address.lower():
+        raise HlKeyRefused(MAIN_KEY_MSG, MAIN_KEY_TAG)
+    msg_hash = l1_digest(action_hash(action, None, nonce, expires_after), is_mainnet)
+    vrs = ecdsa_raw_sign(msg_hash, private_key_bytes)
+    _self_check(msg_hash, vrs, agent.lower())
+    v, r, s = vrs
+    return {"r": "0x%064x" % r, "s": "0x%064x" % s, "v": v + 27}
+
+
+def _read_env(env):
+    main, key = env.get("HYPERLIQUID_API_KEY"), env.get("HYPERLIQUID_SECRET_KEY")
+    if not (isinstance(main, str) and _ADDR_RE.fullmatch(main)
+            and isinstance(key, str) and re.fullmatch(r"0x[0-9a-fA-F]{64}", key)):
+        raise HlKeyRefused(FORMAT_MSG)
+    key_bytes = bytes.fromhex(key[2:])
+    if not 0 < int.from_bytes(key_bytes, "big") < N:
+        raise HlKeyRefused(FORMAT_MSG)
+    return main.lower(), key_bytes
+
+
+def _post_info(url, payload, timeout):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+_verified = set()
+
+
+def _verify(main, key_bytes, is_mainnet, cached):
+    _need_bool(is_mainnet)
+    agent = _agent_address(key_bytes)
+    if agent == main:
+        raise HlKeyRefused(MAIN_KEY_MSG, MAIN_KEY_TAG)
+    cache_key = (hashlib.sha256(key_bytes).hexdigest(), main, is_mainnet)
+    if cached and cache_key in _verified:
+        return agent
+    url = (MAINNET_API_URL if is_mainnet else TESTNET_API_URL) + "/info"
+    try:
+        reply = _post_info(url, {"type": "userRole", "user": agent}, INFO_TIMEOUT_S)
+    except Exception as e:
+        raise HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry") from None
+    role = reply.get("role") if isinstance(reply, dict) else None
+    data = reply.get("data") if isinstance(reply, dict) else None
+    if role == "agent" and isinstance(data, dict) and isinstance(data.get("user"), str):
+        if data["user"].lower() == main:
+            _verified.add(cache_key)
+            return agent
+        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+    if role in ("user", "vault", "subAccount"):
+        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+    if role == "missing":
+        raise HlKeyRefused(AGENT_GONE_MSG, AGENT_GONE_TAG)
+    raise HlSignUnverified(f"Hyperliquid userRole reply not understood (role {str(role)[:40]!r}); not signed, will retry")
+
+
+def verify_agent(env, is_mainnet, cached=True):
+    """None = this key may sign for this account; raises HlKeyRefused / HlSignUnverified (see the module doc).
+    is_mainnet: True or False, always written out."""
+    _need_bool(is_mainnet)
+    main, key_bytes = _read_env(env)
+    _verify(main, key_bytes, is_mainnet, cached)
+    return None
+
+
+def sign_action(env, action, nonce, expires_after, is_mainnet):
+    """The L1 signature {"r": 0x + 64 hex, "s": 0x + 64 hex, "v": 27 | 28} for POST /exchange, or an HlSignError.
+    Only ALLOWED_ACTIONS; expiresAfter is required (spec §4.5: every L1 action carries one); is_mainnet is True or
+    False, never defaulted. env is read once: the key that was verified is the key that signs."""
+    _need_bool(is_mainnet)
+    if not isinstance(action, dict) or action.get("type") not in ALLOWED_ACTIONS:
+        kind = action.get("type") if isinstance(action, dict) else type(action).__name__
+        raise HlSignError(f"hl_sign signs only {', '.join(ALLOWED_ACTIONS)}, not {str(kind)[:40]!r}")
+    if not _uint64(nonce) or not _uint64(expires_after):
+        raise HlSignError("hl_sign needs an integer nonce and expiresAfter (ms)")
+    main, key_bytes = _read_env(env)
+    agent = _verify(main, key_bytes, is_mainnet, True)
+    return _l1_signature(key_bytes, main, agent, action, nonce, expires_after, is_mainnet)

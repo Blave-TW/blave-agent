@@ -26,3 +26,11 @@ The desktop installer also redistributes, unmodified, the pip wheel
 developers; it vendors libraries under their own MIT, BSD and Apache-2.0
 licenses). All of those license texts ship inside the wheel's .dist-info
 directory.
+
+lib/hl_sign.py contains code copied from hyperliquid-python-sdk
+(https://github.com/hyperliquid-dex/hyperliquid-python-sdk, MIT License,
+Copyright (c) 2026 Hyper Foundation), eth-keys and eth-utils
+(https://github.com/ethereum/eth-keys, https://github.com/ethereum/eth-utils,
+MIT License, Copyright (c) 2017-2025 The Ethereum Foundation) and the Keccak
+team's CompactFIPS202.py (https://github.com/XKCP/XKCP, CC0). The MIT
+permission notice is reproduced in that file's header.
