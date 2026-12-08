@@ -128,7 +128,7 @@ app.whenReady().then(async () => {
   // 視窗矮到放不下:分類欄自己捲(不縮鈕距、不被 modal 的 overflow: hidden 裁掉最後一顆)
   w.setContentSize(1024, 360); await nap(300);
   const low = await X(`(() => { const conn = document.querySelector('#set-cats .set-cat[data-set-cat="connect"]'); conn.hidden = false;
-    const nav = document.getElementById("set-cats"), cats = [...nav.querySelectorAll(".set-cat")], last = cats[cats.length - 1], body = document.querySelector(".set-body").getBoundingClientRect();
+    const nav = document.getElementById("set-cats"), cats = [...nav.querySelectorAll(".set-cat")].filter((c) => !c.hidden), last = cats[cats.length - 1], body = document.querySelector(".set-body").getBoundingClientRect();
     const o = { vh: innerHeight, oy: getComputedStyle(nav).overflowY, sh: nav.scrollHeight, ch: nav.clientHeight, inBody: Math.round(nav.getBoundingClientRect().bottom) <= Math.round(body.bottom) };
     nav.scrollTop = nav.scrollHeight; const r = last.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     o.lastHit = !!e && e.closest(".set-cat") === last; o.lastIn = r.bottom <= body.bottom; o.pitch = Math.round(r.top - cats[cats.length - 2].getBoundingClientRect().top);

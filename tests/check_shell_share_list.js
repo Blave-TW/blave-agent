@@ -151,7 +151,7 @@ app.whenReady().then(async () => {
 
   // 分類(0.1.32 方案 B:公開連結是帳號與方案裡的一個區段;「連結」只在平台開放手機查看時出,這個假主行程沒開放)
   const cats = await js(`[...document.querySelectorAll("#set-cats .set-cat")].map((b) => b.dataset.setCat + (b.hidden ? "(hidden)" : "")).join()`);
-  ok("④ 設定分類:沒有「公開連結」這一類;平台沒開放手機查看時「連結」不出", cats === "display,model,rules,src,connect(hidden),plan,priv", cats);
+  ok("④ 設定分類:沒有「公開連結」這一類;平台沒開放手機查看時「連結」不出;0.2.0 的「團隊」開關關著(預設)時不出", cats === "display,model,rules,src,connect(hidden),plan,team(hidden),priv", cats);
 
   // 載入中 → 有資料
   await js(`window.__s.listDelay = 700`); await openCat(); await wait(100);
