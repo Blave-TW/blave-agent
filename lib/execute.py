@@ -8,6 +8,17 @@ import threading
 import time
 from datetime import datetime, timezone
 from lib import guard, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 try:
     from lib.accounts import scoped_total as _scoped_total  # runtime/exec_style has its own copy
 except ImportError:  # half-updated workspace (lib/accounts.py not landed): no account but the legacy one
@@ -348,8 +359,8 @@ def load_twap_log(twap_key):
 #     the residual gap re-dispatches fresh on the next round — self-healing.
 
 _EXECUTORS_DIR = "manager/executors"
-_KICK_PATH = guard.p("state/execution/kick")
-_TWAP_DIR = guard.p("manager/twap/")
+_KICK_PATH = p("state/execution/kick")
+_TWAP_DIR = p("manager/twap/")
 _MIN_SLICE_USD = 20.0        # floor only — the real per-venue minimum (min qty
                              # × mark can be $100+ on BTC perps) is looked up at
                              # dispatch via _venue_min_slice_usd
@@ -377,7 +388,7 @@ _inflight_lock = threading.Lock()
 #     HALT + loud message instead of a silent duplicate catch-up buy.
 #   - list_inflight() lets seed_ledger refuse to seed over a running execution
 #     and lets flatten wait for executions to drain after tripping HALT.
-_INFLIGHT_DIR = guard.p("state/execution/inflight")
+_INFLIGHT_DIR = p("state/execution/inflight")
 
 
 def _marker_path(key):
@@ -604,7 +615,7 @@ def _venue_mark_price(symbol):
         vid = vw.detect_venue(env)
         if not vid:
             return None
-        order = _il.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+        order = _il.import_module(f"lib.order_{venue_of(vid)}")
         sym, market = split_key(symbol)
         if market == "spot":
             return float(order.get_spot_price(env, sym))
@@ -764,7 +775,7 @@ def _venue_sizes_usd(symbol, floor):
         vid = vw.detect_venue(env)
         if not vid:
             return floor, 0.0
-        order = _il.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+        order = _il.import_module(f"lib.order_{venue_of(vid)}")
         sym, market = split_key(symbol)
         tw = _paper_tw_sizes(vid, order, env, sym, floor)
         if tw is not None:

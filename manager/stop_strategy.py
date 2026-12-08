@@ -45,11 +45,14 @@ ROOT = os.path.dirname(HERE)
 # `--account <id>` (with --flatten): close on that exchange account of a machine with several, its keys
 # and its book (manager/close_symbol.py); `--venue` alone is the original account. Set before any lib
 # module computes its per-account paths.
-if __name__ == "__main__" and "--account" in sys.argv[1:]:
-    _i = sys.argv.index("--account")
-    _acct = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
-    if not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
-        sys.stderr.write(f"stop_strategy: --account needs an account id, got {_acct!r}\n")
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"stop_strategy: --account needs one account id, got {_acct!r}\n")
         sys.exit(2)
     os.environ["BLAVE_ACCOUNT"] = _acct
 # not `from manager import ...`: with manager/ as the script dir on sys.path,
@@ -299,7 +302,7 @@ def main(argv=None):
             return cs.REFUSED
         if not a.flatten:
             ap.error("--account only applies with --flatten")
-        a.venue = a.venue or cs.venue_traits.venue_of(a.account)
+        a.venue = a.venue or cs.venue_of(a.account)
     key_flags = (a.key_name, a.secret_name, a.passphrase_name, a.demo_name)
     if a.flatten and not (a.venue and a.symbol and a.side):
         ap.error("--flatten needs --venue, --symbol and --side")

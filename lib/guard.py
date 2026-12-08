@@ -657,7 +657,8 @@ def clear_halt(source, account=None):
     it walks them to that button instead."""
     global _halt_flag
     path = account_halt_path(account) if account else HALT_PATH
-    if not account or account == _process_account():
+    # this process's in-memory flag is the pause it trips (halt_file): only clearing that one drops it
+    if (account == _process_account()) if account else halt_file() == HALT_PATH:
         _halt_flag = False
     if os.path.exists(path):
         os.remove(path)

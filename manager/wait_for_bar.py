@@ -937,12 +937,13 @@ def _on_calendar(name, tw_kind, daily, tw_stock=False, us_stock=False):
 def _snapshot_paths():
     """manager/last_reconcile.json of every exchange account here (one per reconciler)."""
     from lib import guard
+    p = getattr(guard, "p", None) or (lambda path, account=None: path)   # an older guard: one account
     try:
         from lib import accounts
-        scoped = sorted(a for a in accounts.accounts() if accounts.is_scoped(a))
+        scoped = sorted(a for a in accounts.accounts() if accounts.is_scoped(a)) if hasattr(guard, "p") else []
     except Exception:  # an older lib, or no account list: the one reconciler's
         scoped = []
-    return [guard.p("manager/last_reconcile.json", "")] + [guard.p("manager/last_reconcile.json", a) for a in scoped]
+    return [p("manager/last_reconcile.json", "")] + [p("manager/last_reconcile.json", a) for a in scoped]
 
 
 def _exposed_keys(name):

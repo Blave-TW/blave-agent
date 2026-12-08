@@ -35,6 +35,8 @@ def check(cond, msg, detail=None):
 FAKE = r'''
 import json, os, signal, sys, time
 acct = sys.argv[sys.argv.index("--account") + 1] if "--account" in sys.argv else ""
+if not acct and "__A" in open(".env").read():
+    sys.exit(78)   # manager/reconciler.py ACCOUNT_MISSING_EXIT: several accounts, none given
 d = "state/fake_rec"
 os.makedirs(d, exist_ok=True)
 rnd = f"state/accounts/{acct}/execution/round" if "__a" in acct else "state/execution/round"
@@ -135,6 +137,38 @@ ok = wait_for(lambda: running(ws, "single"))
 check(ok and events(ws, "single")[0]["argv"] == [], "1 one account: the single loop, no --account", events(ws, "single"))
 check(stop(p, ws, ["single"]) or True, "1 stopped")
 
+# 1b. a second account added while it runs one: 78, then one reconciler per account (audit B P2-1)
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "grow")
+set_version(ws, "1.1.190")
+with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+    json.dump({"accounts": 1, "runtime": "1.1.190"}, f)
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+with open(os.path.join(ws, ".env"), "a") as f:
+    f.write("BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+ev = events(ws, "single")
+if ev:
+    os.kill(ev[-1]["pid"], signal.SIGTERM)   # its own restart: the next start sees two accounts and exits 78
+ok = ok and wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2"), 90)
+check(ok, "1b an account added on a one-account machine: after the 78 the watchdog runs one per account",
+      {a: events(ws, a)[-1:] for a in ("single", "binance", "binance__a2")})
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(log.count("✅ Auto-trading started") <= 1, "1b …without a second 'started' notice")
+stop(p, ws, ["single", "binance", "binance__a2"])
+
+# 1c. plan() itself broken (a half-written lib/accounts.py): the single loop, said once (audit B P2-2)
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "broken")
+os.remove(os.path.join(ws, "lib"))
+shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+with open(os.path.join(ws, "lib", "accounts.py"), "w") as f:
+    f.write("raise RuntimeError('half written')\n")
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(ok and "could not tell how many exchange accounts" in log,
+      "1c plan() broken: the watchdog keeps the single loop running and says why", log[-400:])
+stop(p, ws, ["single"])
+
 # 2–5. three accounts
 ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
           "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n", "multi")
@@ -155,6 +189,8 @@ check(all(t and t[-1]["halt"] and not t[-1]["in_round"] for t in terms.values())
       "3 …each with its account's HALT already on disk, and not inside a round", terms)
 check(running(ws, "binance") and len([e for e in events(ws, "binance") if e["ev"] == "start"]) == 1,
       "3 …the legacy account's reconciler keeps running, never restarted", events(ws, "binance"))
+check(os.path.exists(os.path.join(ws, "state", "accounts", "okx__a3", "HALT")),
+      "3 …an added account is paused whether or not its reconciler was running (audit B P3)")
 check(os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
       and not os.path.exists(os.path.join(ws, "state", "HALT")),
       "3 …state/accounts_runtime_missing says so; state/HALT is never written")

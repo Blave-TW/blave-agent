@@ -103,6 +103,16 @@ from urllib3.exceptions import NewConnectionError
 
 from lib import guard
 
+# half-updated workspace: an older lib/guard.py (the update keeps one the user edited) has no p() —
+# one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+
 guard.mark_money_process()  # Stop in the chat never kills this process (lib/guard)
 
 from lib import account_bitunix as acct  # noqa: E402
@@ -977,7 +987,7 @@ def place_limit_order(env, symbol, direction, qty, price, client_order_id=None, 
 # carries no client id, so this is what tells Blave's from the user's: the same id at the recorded
 # prices and quantities is Blave's; the same id at anything else was changed in the app and is theirs.
 # 'sent' = prices of a POST whose outcome is not known yet (a lost answer, a crash): also Blave's.
-TPSL_DIR = guard.p("state/bitunix_tpsl")
+TPSL_DIR = p("state/bitunix_tpsl")
 TPSL_LOCK_WAIT_S = 30
 TPSL_RECORD_KEEP_S = 7 * 86400
 

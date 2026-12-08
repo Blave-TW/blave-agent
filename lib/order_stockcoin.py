@@ -80,6 +80,16 @@ import requests
 from urllib3.exceptions import NewConnectionError
 
 from lib import guard
+
+# half-updated workspace: an older lib/guard.py (the update keeps one the user edited) has no p() —
+# one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
 from lib.account_stockcoin import multiplier
 try:
     from lib.winreplace import atomic_replace
@@ -984,7 +994,7 @@ def _cancel_stop(env, symbol, order_id):
 # runs only it writes it (_note_successor, prune_successors); a strategy process only reads, so two
 # writers never overwrite each other's update. (A Type B script running without the reconciler
 # writes it through its own resize_protective_orders call.)
-SUCCESSORS_PATH = guard.p("state/stockcoin_stop_successors.json")
+SUCCESSORS_PATH = p("state/stockcoin_stop_successors.json")
 SUCCESSORS_MAX = 500
 # Every stop of ours, one JSON file per orderId (any process adds one without rewriting another's),
 # until it is seen to have ended. kind 'whole' follows the leg, 'part' covers `want` contracts,
@@ -993,9 +1003,9 @@ SUCCESSORS_MAX = 500
 # with nothing executed when it triggers (live 2026-12-01, over available by a lock and over the position itself; one at
 # exactly available filled) — it just leaves the open list, so
 # rejected_stops asks how each missing one ended.
-STOP_RECORDS_DIR = guard.p("state/stockcoin_stops")
+STOP_RECORDS_DIR = p("state/stockcoin_stops")
 # A stop refused at its trigger whose leg is still held, until it is put back or the position goes.
-REJECTED_DIR = guard.p("state/stockcoin_rejected")
+REJECTED_DIR = p("state/stockcoin_rejected")
 REJECT_READS_MAX = 20   # ended stops read per pass
 REJECT_READ_TRIES = 3   # explicit "no such order" answers (a failed read is none), and
 REJECT_READ_MS = 1800 * 1000   # how long they went on, before a record goes: the query side can lag

@@ -329,6 +329,36 @@ check(waited and os.path.exists("manager/orders.jsonl"),
       "D a row waits while another process holds the orders.jsonl lock, then goes in")
 rm("manager/orders.jsonl")
 
+# the bind manifest: an account's process trades only when its own id is listed (audit B P2-4)
+write(".env", ENV3)
+write("manager/credentials.ui.json", {"ids": ["binance"]})
+with Acct("binance__a2"):
+    check(vw.detect_venue(vw.read_env()) is None, "D manifest lists only `binance`: A2's process has no venue")
+with Acct("binance"):
+    check(vw.detect_venue(vw.read_env()) == "binance", "D …the legacy account's has")
+write("manager/credentials.ui.json", {"ids": ["binance", "binance__a2"]})
+with Acct("binance__a2"):
+    check(vw.detect_venue(vw.read_env()) == "binance", "D …and A2's once its id is listed")
+rm("manager/credentials.ui.json")
+# half-updated: a guard.py / venue_traits.py the update kept (edited by the user) predates accounts (audit B P2-5)
+half = os.path.join(BASE, "half")
+os.makedirs(os.path.join(half, "manager"))
+shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(half, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+for name in ("close_symbol.py", "flatten.py", "reconciler.py"):
+    shutil.copy(os.path.join(ROOT, "manager", name), os.path.join(half, "manager", name))
+for name in ("guard.py", "venue_traits.py"):
+    subprocess.run(f"git -C {ROOT} show 2bfedd5d:lib/{name} > {os.path.join(half, 'lib', name)}", shell=True,
+                   check=True)
+IMPORT_ALL = ("import sys, os\nsys.path[:0] = ['.', 'manager']\nimport lib.portfolio, lib.execute, "
+              "lib.venue_wiring, lib.venue\nimport close_symbol, reconciler\nimport flatten\nprint('IMPORTED')")
+r = py(IMPORT_ALL, cwd=half)
+check("IMPORTED" in r.stdout, "D half-updated (old guard, old venue_traits): flatten, reconciler, close_symbol and "
+      "the lib import — 全部平倉 still runs", r.stderr[-400:])
+r = py(IMPORT_ALL, {"BLAVE_ACCOUNT": "binance__a2"}, cwd=half)
+check("IMPORTED" not in r.stdout and "ImportError" in r.stderr,
+      "D …while an account's process refuses to run on them", r.stderr[-300:])
+os.chdir(WS)
+
 # ── E. update_workspace ──
 sys.path.insert(0, os.path.join(ROOT, "manager"))
 import update_workspace as uw  # noqa: E402
@@ -370,13 +400,15 @@ write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
 check(plan() == "single", "F one account: the single loop, as before", plan())
 write(".env", ENV3)
 rm("state/runtime_caps.json")
-check(plan() == "legacy binance", "F several accounts, no handshake: only the legacy account trades", plan())
+check(plan() == "legacy binance | binance__a2 okx__a3",
+      "F several accounts, no handshake: only the legacy account trades (the added ones listed for their HALT)", plan())
 write("state/runtime_caps.json", {"accounts": 1, "runtime": "1.1.190"})
 check(plan() == "accounts binance binance__a2 okx__a3", "F handshake holds: one reconciler per account", plan())
 write(os.path.join(BASE, "current", "VERSION"), "1.1.189\n")
-check(plan() == "legacy binance", "⑮ the runtime rolled back (its version no longer matches): legacy only", plan())
+check(plan() == "legacy binance | binance__a2 okx__a3",
+      "⑮ the runtime rolled back (its version no longer matches): legacy only", plan())
 write("state/runtime_caps.json", {"accounts": True, "runtime": "1.1.189"})
-check(plan() == "legacy binance", "F a caps file whose `accounts` is not a number is no handshake", plan())
+check(plan().startswith("legacy binance |"), "F a caps file whose `accounts` is not a number is no handshake", plan())
 rm("state/runtime_caps.json")
 check("--account \"$id\"" in src and "account_halt \"$id\"" in src and "round_open \"$id\"" in src,
       "⑮ a stopped account's reconciler: its HALT first, then past its round, then TERM")
@@ -418,6 +450,8 @@ check(bind(IPK, cl._BinanceCheckFailed("IP_OR_KEY", "x"))[0] == "IP_OR_KEY",
       "G …and /fapi refusing too is the /sapi refusal as it was")
 check(bind(cl._BinanceCheckFailed("NETWORK", "URLError"), {"canTrade": True}) == ("NETWORK", ["sapi"]),
       "G network, clock, rate limit: no second request")
+check(bind(cl._BinanceCheckFailed("UNKNOWN", "HTTPError 503"), {"canTrade": True}) == ("UNKNOWN", ["sapi"]),
+      "G a /sapi 5xx or unreadable answer is no reason to ask /fapi: refused as before (audit B P2-6)")
 GOOD = {"ipRestrict": True, "enableSpotAndMarginTrading": True, "enableFutures": True}
 check(bind(GOOD, {"canTrade": True}) == ({"checked": True, "code": "OK", "ipRestrict": True, "spot": True,
                                            "futures": True}, ["sapi"]),
@@ -469,9 +503,71 @@ for script in ("reconciler.py", "flatten.py", "close_symbol.py", "stop_strategy.
                        capture_output=True, text=True, timeout=60)
     check(r.returncode == 2 and "--account" in r.stderr, f"H {script} --account BAD!: exits 2 before anything",
           (r.returncode, r.stderr[-200:]))
+for script, argv in (("flatten.py", ["--account=BAD!"]), ("flatten.py", ["--acount=binance__a2"]),
+                     ("flatten.py", ["--account", "binance__a2", "--account", "okx__a3"]),
+                     ("reconciler.py", ["--account=BAD!"])):
+    r = subprocess.run([PY, os.path.join(ROOT, "manager", script), *argv], cwd=WS, capture_output=True,
+                       text=True, timeout=60)
+    check(r.returncode == 2, f"H {script} {' '.join(argv)}: exits 2, nothing closed or started (audit B P2-3)",
+          (r.returncode, r.stderr[-200:]))
+r = py("import os, sys, runpy\nsys.argv = ['flatten.py', '--account=binance__a2', '--bogus']\n"
+       "try:\n    runpy.run_path(os.path.join(sys.argv_root, 'manager', 'flatten.py'), run_name='__main__')\n"
+       "except SystemExit as e:\n    print('EXIT', e.code, os.environ.get('BLAVE_ACCOUNT'))\n".replace(
+           "sys.argv_root", repr(ROOT)))
+check("EXIT 2 binance__a2" in r.stdout, "H flatten --account=<id> is read as the account (then the unknown flag "
+      "stops it)", r.stdout + r.stderr[-300:])
 rec_src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
 check(rec_src.index('os.environ["BLAVE_ACCOUNT"] = _acct') < rec_src.index("from lib import events, guard"),
       "H reconciler: --account is set before the first lib import")
+
+# ── J. a venue name in an account's process is that account's book (audit B P1, every function) ──
+import ast  # noqa: E402
+EXEMPT = {
+    "_seed_key": "builds the key from a venue its callers already resolved",
+    "_resolve_venue": "the rule itself", "_book_key": "the rule itself",
+    "_creds_fp": "venue lib prefix (venue_of): the env view's standard names",
+    "_read_account_id": "imports lib.account_<venue_of>", "_contract_month_fn": "venue trait / lib (venue_of)",
+    "_venue_quantize": "venue lib lookup (venue_of)", "account_changed_reason": "message text",
+    "_book_account_decide": "only from book_account_check, which resolves",
+    "_venue_book_open": "ledger_positions resolves", "_sent_before_reset": "_venue_reset_at resolves",
+    "_bound_venues": "venue names for official_venues, plus the resolved one it is given",
+    "_adopt_row": "callers pass book_venue()", "book_months": "ledger_positions resolves",
+    "ledger_book": "_ledger_walk resolves", "ledger_positions": "ledger_book resolves",
+    "apply_ledger_writeoff": "ledger_book / zero_ledger_symbols resolve",
+    "note_manual_read": "TW brokers only (one account per machine, §1)",
+    "_months_mismatch": "TW brokers only", "_note_months_mismatch": "TW brokers only",
+    "_rebase_to_account": "_rebase_ledger_symbol resolves",
+}
+psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()
+loose = []
+for fn in ast.parse(psrc).body:
+    if isinstance(fn, ast.FunctionDef) and any(a.arg == "venue" for a in fn.args.args) and fn.name not in EXEMPT:
+        calls = {c.func.id for c in ast.walk(fn) if isinstance(c, ast.Call) and isinstance(c.func, ast.Name)}
+        if not calls & {"_resolve_venue", "_book_key"}:
+            loose.append(fn.name)
+check(not loose, "J every lib/portfolio function taking a venue maps it to the book's key (_resolve_venue / "
+                 "_book_key), or is listed with why it need not", loose)
+outside = []
+for d in ("lib", "manager"):
+    for f_ in sorted(os.listdir(os.path.join(ROOT, d))):
+        if f_.endswith(".py") and f"{d}/{f_}" not in ("lib/portfolio.py", "lib/accounts.py"):
+            src_ = open(os.path.join(ROOT, d, f_), encoding="utf-8").read()
+            if "'venue_reset'" in src_ or '"venue_reset"' in src_ or "'venue_account'" in src_ \
+                    or '"venue_account"' in src_:
+                outside.append(f"{d}/{f_}")
+check(not outside, "J the seed's account-keyed maps are read only in lib/portfolio.py (and lib/accounts.py by id)",
+      outside)
+reset()
+write(".env", ENV3)
+write("manager/ledger_seed.json", {"seeded_at": "2026-01-01T00:00:00", "symbols": {},
+                                   "venue_reset": {"binance": "2026-06-01T00:00:00"},
+                                   "pending": {"binance|BTCUSDT": "x", "binance__a2|ETHUSDT": "y"}})
+r = py("import sys, json\nsys.path.insert(0, '.')\nfrom lib import portfolio as p\n"
+       "print(json.dumps([p._venue_reset_at('binance') is None, sorted(p._pending_symbols('binance')), "
+       "p._resolve_venue('binance'), p._resolve_venue('okx')]))", {"BLAVE_ACCOUNT": "binance__a2"})
+check(r.stdout.strip() == json.dumps([True, ["ETHUSDT"], "binance__a2", "okx"]),
+      "J in A2's process `binance` reads A2's reset and pending, never the legacy one's", r.stdout + r.stderr[-300:])
+rm("manager/ledger_seed.json")
 
 # ── I. snapshots, flatten ──
 sys.path.insert(0, os.path.join(ROOT, "manager"))

@@ -17,6 +17,10 @@ import re
 
 from lib import venue_traits
 
+# half-updated workspace: an older lib/venue_traits.py (the update keeps one the user edited) has no
+# venue_of — one exchange account per machine then
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
+
 VENUES = {
     "binance": ("API_KEY", "SECRET_KEY"),
     "bingx": ("API_KEY", "SECRET_KEY"),
@@ -28,7 +32,7 @@ VENUES = {
     "bitunix": ("API_KEY", "SECRET_KEY"),
 }
 _ELSEWHERE = {
-    **{v: venue_traits.get(venue_traits.venue_of(v), "reference") for v in
+    **{v: venue_traits.get(venue_of(v), "reference") for v in
        venue_traits.venues("auto_wire", False) | venue_traits.unverified()},
     "paper": "the web 自動下單 page (paper has no keys)",
 }

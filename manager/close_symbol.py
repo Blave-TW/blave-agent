@@ -47,11 +47,14 @@ ROOT = os.path.dirname(HERE)
 # `--account <id>`: close on one exchange account of a machine with several (spec multi-account-per-host
 # v3 §5.6) — its keys under their standard names (lib.accounts.read), its own book. Set before any lib
 # module computes its per-account paths.
-if __name__ == "__main__" and "--account" in sys.argv[1:]:
-    _i = sys.argv.index("--account")
-    _acct = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
-    if not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
-        sys.stderr.write(f"close_symbol: --account needs an account id, got {_acct!r}\n")
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"close_symbol: --account needs one account id, got {_acct!r}\n")
         sys.exit(2)
     os.environ["BLAVE_ACCOUNT"] = _acct
 for _p in (ROOT, HERE):
@@ -60,6 +63,10 @@ for _p in (ROOT, HERE):
 
 from lib.data import normalize_symbol  # noqa: E402
 from lib import venue_traits  # noqa: E402
+
+# half-updated workspace: an older lib/venue_traits.py (the update keeps one the user edited) has no
+# venue_of — one exchange account per machine then
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 try:
     from lib import accounts  # noqa: E402
 except ImportError:  # half-updated workspace: lib/accounts.py not landed yet, no allocations either
@@ -373,8 +380,8 @@ def validate(venue, symbol, side):
 
 
 def load_venue(venue):
-    return (importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"),
-            importlib.import_module(f"lib.order_{venue_traits.venue_of(venue)}"))
+    return (importlib.import_module(f"lib.account_{venue_of(venue)}"),
+            importlib.import_module(f"lib.order_{venue_of(venue)}"))
 
 
 def wait_inflight(sym):
@@ -415,7 +422,7 @@ def _account_key_names(venue, key_name, secret_name, passphrase_name):
     account = os.environ.get("BLAVE_ACCOUNT")
     if not account:
         return key_name, secret_name, passphrase_name
-    if venue_traits.venue_of(account) != venue:
+    if venue_of(account) != venue:
         raise Refused(f"--account {account} is not a {venue} account")
     if key_name or secret_name or passphrase_name:
         raise Refused("--account names the keys itself — drop --key-name / --secret-name / --passphrase-name")
@@ -558,12 +565,30 @@ def _outcome_unknown(ctx, e, cid):
     return wrap(e, ctx.venue, ctx.sym, cid) if wrap else None
 
 
+def _own_book(ctx):
+    """The bot's book this close is on: with --account that account's (its id is the book's key),
+    else the venue's. Raises when the book cannot be read."""
+    import lib.portfolio as pf
+    if not hasattr(pf, "book_ready"):
+        return pf.ledger_positions()
+    account = os.environ.get("BLAVE_ACCOUNT")
+    key = account if account and venue_of(account) == ctx.venue else ctx.venue
+    return pf.ledger_positions(key)
+
+
+def _own_qty(ctx, sym):
+    """The book's quantity of `sym` (what a partial close may take off it at most); 0 unreadable."""
+    try:
+        return float((_own_book(ctx).get(sym) or {}).get("qty") or 0)
+    except Exception:
+        return 0.0
+
+
 def _book_share(ctx, sym, side, size):
     """(book cost of what this close may have taken, cap kwargs for park_or_halt): the bot's
     own row on that side; no row = (0, cap 0) — the account row was the user's. A row with no
     quantity caps in cost (book_cap_cost). Raises when the book cannot be read."""
-    import lib.portfolio as pf
-    book = pf.ledger_positions(ctx.venue) if hasattr(pf, "book_ready") else pf.ledger_positions()
+    book = _own_book(ctx)
     row = book.get(sym) or {}
     if row.get("side") != side:
         return 0.0, {"book_cap": 0.0}
@@ -725,14 +750,7 @@ def run_close(ctx, dry_run=False):
                     # a canceled-with-fill close (OKX _confirm returns those): what did
                     # not fill is still open, and the bot's share of it stays in the
                     # book — reduced by what filled, at most the book's own quantity
-                    try:
-                        import lib.portfolio as _pf
-                        book = (_pf.ledger_positions(ctx.venue) if hasattr(_pf, "book_ready")
-                                else _pf.ledger_positions())
-                        own = float((book.get(sym) or {}).get("qty") or 0)
-                    except Exception:
-                        own = 0.0
-                    cut = min(float(got), own)
+                    cut = min(float(got), _own_qty(ctx, sym))
                     leg["signed_qty"] = -cut if side == "long" else cut
                     if price:
                         leg["signed_diff"] = round(leg["signed_qty"] * float(r.get("avg_price") or price), 2)

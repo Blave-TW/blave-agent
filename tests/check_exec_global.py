@@ -330,7 +330,7 @@ check(hw == {"capital", "president", "sinopac"} and venue_traits.venues("hand_wi
 src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
 po = src[src.index("def place_order("):]
 po = po[:po.index("\ndef ", 1)]
-check(po.index("venue_traits.has(venue_traits.venue_of(exchange), 'hand_wired')") < po.index("dispatch_order("),
+check(po.index("venue_traits.has(venue_of(exchange), 'hand_wired')") < po.index("dispatch_order("),
       "6 reconciler.place_order:hand_wired 券商在 dispatch_order 之前就轉走(不讀下單方式)")
 calls = []
 from lib import venue_wiring  # noqa: E402

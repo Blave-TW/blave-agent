@@ -146,6 +146,8 @@ elif mode == "round":
 elif mode == "check":
     env = venue_wiring.read_env()
     out["verdict"] = portfolio.book_account_check(env, portfolio.book_venue())[0]
+elif mode == "exec":
+    exec(args["code"])
 elif mode == "flatten":
     sys.path.insert(0, os.path.join(os.getcwd(), "manager"))
     import flatten
@@ -165,7 +167,8 @@ def make_ws(name, lib_root=ROOT):
         os.makedirs(os.path.join(ws, d))
     for d in ("lib",):
         os.symlink(os.path.join(lib_root, d), os.path.join(ws, d))
-    shutil.copy(os.path.join(lib_root, "manager", "flatten.py"), os.path.join(ws, "manager", "flatten.py"))
+    for script in ("flatten.py", "close_symbol.py"):
+        shutil.copy(os.path.join(lib_root, "manager", script), os.path.join(ws, "manager", script))
     with open(os.path.join(ws, ".env"), "w") as f:
         f.write(ENV)
     with open(os.path.join(ws, "child.py"), "w") as f:
@@ -190,10 +193,12 @@ def run(ws, acct, mode, **args):
     env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0"})
     r = subprocess.run([PY, "child.py", acct, mode, json.dumps({**args, "ws": ws})], cwd=ws, env=env,
                        capture_output=True, text=True, timeout=300)
+    extra = {l.split(" ", 1)[0].lower(): json.loads(l.split(" ", 1)[1]) for l in r.stdout.splitlines()
+             if l.startswith(("SHARE ", "LEFT "))}
     line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
     if line is None:
         raise SystemExit(f"child {acct} {mode} failed:\n{r.stdout[-1500:]}\n{r.stderr[-3000:]}")
-    return json.loads(line[7:])
+    return {**json.loads(line[7:]), **extra}
 
 
 def position(ws, acct, sym):
@@ -322,6 +327,86 @@ check(os.path.exists(os.path.join(ws, "state/accounts/binance__a2/HALT"))
       and not os.path.exists(os.path.join(ws, "state/HALT")),
       "⑧ …A2 is paused, state/HALT never written")
 check(after["binance__a2"][1].get("BTCUSDT", 0.0) == 0.0, "⑧ …A2's book is zeroed", after["binance__a2"][1])
+
+# ── §5.2 a strategy routed elsewhere (or nowhere) is no member here: never frozen as unrouted ──
+ws = make_ws("unrouted")
+seed_all(ws)
+signal(ws, "s_legacy", "BTCUSDT", 1)
+signal(ws, "s_a3", "BTCUSDT", 1)
+write(ws, "manager/amounts.ui.json", {"amounts": {"s_legacy": 0, "s_a3": 0}, "exchanges": {"s_legacy": "", "s_a3": ""},
+                                      "allocations": {"s_legacy": {"binance__a2": 0}, "s_a3": {"okx__a3": 100}}})
+write(ws, "manager/portfolio_config.json", {"amounts": {"s_legacy": 0, "s_a3": 0},
+                                            "exchanges": {"s_legacy": "", "s_a3": ""}})
+r = run(ws, "okx__a3", "round")
+check(position(ws, "okx__a3", "BTCUSDT") == 1.0,
+      "§5.2 okx__a3: its own strategy trades BTCUSDT; one with a blank route but no okx__a3 cell does not "
+      "freeze the key there (_unrouted_member_keys)", (r["calls"], read(ws, "fake_exchange.json")))
+
+# ── audit B P1-1: a parked order is judged by its own account's book reset ──
+PARK = ("import time\nentry = {'key': 'BTCUSDT', 'venue': 'binance', 'sign': 1, 'order_id': 'P%s', "
+        "'signed_diff': 100.0, 'reduce_only': False, 'parked_at': time.time() - %d}\n"
+        "portfolio.book_unconfirmed('BTCUSDT', entry, 1.0, 100.0, 'test')\n")
+ws = make_ws("p1")
+write(ws, "uids.json", {"LEGACYKEY": "U-MAIN", "A2KEY": "U-A2", "A3KEY": "U-A3"})
+seed_all(ws)
+for a in ACCTS:
+    run(ws, a, "check")
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+for a in ACCTS:
+    run(ws, a, "round")
+run(ws, "binance", "exec", code="portfolio.reset_venue_book('binance', 'legacy key changed')")
+a2 = run(ws, "binance__a2", "exec", code=PARK % (1, 60))["book"]
+check(a2.get("BTCUSDT") == 3.0, "P1-1 (a) legacy's book reset: A2's parked order that filled is still booked on A2", a2)
+lg = run(ws, "binance", "round", rounds=0)["book"]
+check(lg.get("BTCUSDT", 0.0) == 0.0, "P1-1 (a) …and the legacy book is the one that was reset", lg)
+ws = make_ws("p1b")   # no legacy reset here: A2's own reset alone must decide
+write(ws, "uids.json", {"LEGACYKEY": "U-MAIN", "A2KEY": "U-A2", "A3KEY": "U-A3"})
+seed_all(ws)
+for a in ACCTS:
+    run(ws, a, "check")
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+for a in ACCTS:
+    run(ws, a, "round")
+write(ws, "uids.json", {"LEGACYKEY": "U-MAIN", "A2KEY": "U-OTHER", "A3KEY": "U-A3"})
+check(run(ws, "binance__a2", "check")["verdict"] == "reset", "P1-1 (b) A2's key now opens another uid: A2 reset")
+a2 = run(ws, "binance__a2", "exec", code=PARK % (2, 60))["book"]
+check(a2.get("BTCUSDT", 0.0) == 0.0,
+      "P1-1 (b) …and A2's order parked before that reset is not booked into A2's new book", a2)
+ws = make_ws("p1c")
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+for a in ACCTS:
+    run(ws, a, "round")
+rel = run(ws, "binance__a2", "exec", code=(
+    "from lib import unconfirmed\nimport types, time\n"
+    "err = types.SimpleNamespace(venue='binance', venue_symbol='BTCUSDT', order_id='P3', client_order_id=None)\n"
+    "unconfirmed.park('BTCUSDT', err, 100.0, False, now=time.time() - 30)\n"
+    "portfolio.reset_venue_book('binance', 'unbound')\n"
+    "print('LEFT ' + json.dumps(sorted(unconfirmed.load())))\n"))
+check(rel.get("left") == [], "P1-1 (c) A2's book reset releases A2's own parked orders (_finish_venue_reset)",
+      rel.get("left"))
+seed = read(ws, "manager/ledger_seed.json")
+check(set(seed.get("venue_reset") or {}) == {"binance__a2"}
+      and run(ws, "binance", "round", rounds=0)["book"].get("BTCUSDT") == 3.0,
+      "P1-1 (c) …and resets A2's book only: the legacy book is untouched", seed.get("venue_reset"))
+
+# ── audit B P1-2: close_symbol --account reads its own account's book ──
+ws = make_ws("p2")
+seed_all(ws)
+signal(ws, "btc_trend", "BTCUSDT", 1)
+amounts(ws, {"btc_trend": {"binance": 300, "binance__a2": 200}})
+for a in ACCTS:
+    run(ws, a, "round")
+r = run(ws, "binance__a2", "exec", code=(
+    "sys.path.insert(0, os.path.join(os.getcwd(), 'manager'))\nimport close_symbol as cs\n"
+    "os.chdir(args['ws'])\nctx = types.SimpleNamespace(venue='binance')\n"
+    "print('SHARE ' + json.dumps([cs._book_share(ctx, 'BTCUSDT', 'long', 1.0)[1], cs._own_qty(ctx, 'BTCUSDT')]))\n"))
+check(r.get("share") == [{"book_cap": 2.0}, 2.0],
+      "P1-2 close_symbol --account binance__a2: the park cap and the partial-fill cut read A2's book (2), "
+      "not the legacy one (3)", r.get("share"))
 
 # ── ⑪ the old lib ──
 old = os.path.join(BASE, "old-lib")

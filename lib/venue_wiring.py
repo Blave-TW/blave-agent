@@ -32,6 +32,17 @@ import time
 from datetime import datetime
 
 from lib import guard, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 from lib.portfolio import load_portfolio_config, market_key, split_key, spot_scope
 try:
     from lib.winreplace import load_json, read_retry
@@ -128,7 +139,8 @@ def official_venues(env):
     allowed = _ui_bound_ids()
     account = os.environ.get("BLAVE_ACCOUNT")
     if allowed is not None and account:
-        allowed = set(allowed) | ({venue_traits.venue_of(account)} if account in allowed else set())
+        # an account's process: its own id must be listed — the legacy account's entry does not bind it
+        allowed = {venue_of(account)} if account in allowed else set()
     out = []
     for k in env:
         m = _ENV_KEY_RE.match(k + "=")
@@ -141,7 +153,7 @@ def official_venues(env):
         # (command_listener._DATA_CRED_PREFIX) — even with matching libs on disk
         if m.group(1).upper().startswith("DATA_"):
             continue
-        if os.path.isfile(f"lib/account_{venue_traits.venue_of(vid)}.py") and os.path.isfile(f"lib/order_{venue_traits.venue_of(vid)}.py"):
+        if os.path.isfile(f"lib/account_{venue_of(vid)}.py") and os.path.isfile(f"lib/order_{venue_of(vid)}.py"):
             if allowed is not None and vid not in allowed:
                 _manifest_filtered_alert(vid)
                 continue
@@ -160,7 +172,7 @@ def detect_venue(env):
     if account:
         # a process for one exchange account trades that account's venue, nothing picked
         # (its env is the account's view: spec multi-account-per-host v3 §5.2)
-        v = venue_traits.venue_of(account)
+        v = venue_of(account)
         return v if v in vids else None
     if len(vids) == 1:
         return vids[0]
@@ -193,7 +205,7 @@ def hand_wired_venue():
     routed = venue_traits.hand_wired_routed(
         v for v in (load_portfolio_config().get("exchanges") or {}).values() if v not in asleep)
     bound = sorted(v for v in (_ui_bound_ids() or ())
-                   if venue_traits.has(venue_traits.venue_of(v), "hand_wired") and v not in asleep)
+                   if venue_traits.has(venue_of(v), "hand_wired") and v not in asleep)
     if not bound or routed in bound:
         return routed
     if len(bound) > 1 and tuple(bound) not in _hand_wired_multi_warned:
@@ -295,7 +307,7 @@ _bars_logged = set()
 
 
 def _label(vid):
-    return venue_traits.get(venue_traits.venue_of(vid), "label") or vid
+    return venue_traits.get(venue_of(vid), "label") or vid
 
 
 def _lib_public(mod):
@@ -549,8 +561,8 @@ def kline_venue(contributors):
     names = {str(c.get("strategy")) for c in contributors or () if isinstance(c, dict) and c.get("strategy")}
     if not names:
         return _BARS_DEFAULT
-    native = {venue_traits.get(venue_traits.venue_of(v), "native_kline"): v for v in venue_traits.TRAITS
-              if venue_traits.get(venue_traits.venue_of(v), "native_kline")}
+    native = {venue_traits.get(venue_of(v), "native_kline"): v for v in venue_traits.TRAITS
+              if venue_traits.get(venue_of(v), "native_kline")}
     srcs, local, why = [], set(), []
     try:
         from lib.portfolio import _named_fetchers
@@ -640,19 +652,19 @@ def instrument_gate(symbol, reduce_only=False, contributors=None):
         return
     env = read_env()
     vid = detect_venue(env)
-    klass = venue_traits.get(venue_traits.venue_of(vid), "instrument_class")
+    klass = venue_traits.get(venue_of(vid), "instrument_class")
     if klass not in _CLASS_SETS:
         return  # why this venue is not compared is in its venue_traits row
     if kline_venue(contributors) == vid:
         return
     try:
-        rules = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}").get_contract_rules(env, sym)
+        rules = importlib.import_module(f"lib.order_{venue_of(vid)}").get_contract_rules(env, sym)
     except Exception as e:
         logging.warning(f"[venue_wiring] {symbol}: instrument class unchecked on {vid} ({e})")
         return
     equity, venue_cls = rules.get("equity"), rules.get("category")
     binance = _binance_class(sym)
-    unlisted = binance is None and venue_traits.get(venue_traits.venue_of(vid), "binance_name_gate") and _binance_lists_none_of(sym)
+    unlisted = binance is None and venue_traits.get(venue_of(vid), "binance_name_gate") and _binance_lists_none_of(sym)
     if unlisted:
         # the Binance bars are under another name: a multiple (1000PEPEUSDT for PEPE) or
         # another instrument
@@ -689,7 +701,7 @@ def paused_symbols(keys):
     gets a weekend hold: the strategy's own candles have those bars. Unreadable → not held."""
     env = read_env()
     vid = detect_venue(env)
-    fn = getattr(importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}"), "session_open", None) if vid else None
+    fn = getattr(importlib.import_module(f"lib.order_{venue_of(vid)}"), "session_open", None) if vid else None
     out = set()
     for k in keys if fn else ():
         sym, market = split_key(k)
@@ -713,8 +725,8 @@ def auto_get_positions():
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
-    acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+    acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
 
     # net same-symbol rows (audit M3): hedge-mode accounts can report a long
     # AND a short row for one symbol — clobbering keeps only the last and the
@@ -803,7 +815,7 @@ def _reduce_qty(env, vid, order, sym, direction, qty):
     (measured 2026-09-21 on paper: bought 0.01, sold 0.012 out of a 0.03
     account). A legacy row keeps that exposure until it is first flat."""
     try:
-        acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
+        acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
         positions = acct.get_positions(env)
         held = 0.0
         if isinstance(positions, list):  # list contract: size is BASE units.
@@ -826,7 +838,7 @@ def _held_base(env, vid, sym, direction):
     """Base units the ACCOUNT holds on that side of `sym`, or None when that
     cannot be known (failed read, or the dict contract, which carries USD)."""
     try:
-        acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
+        acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
         positions = acct.get_positions(env)
         if not isinstance(positions, list):
             return None
@@ -1081,7 +1093,7 @@ def auto_position_qty():
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
-    positions = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}").get_positions(env)
+    positions = importlib.import_module(f"lib.account_{venue_of(vid)}").get_positions(env)
     if not isinstance(positions, list):
         return None
     out = {}
@@ -1165,7 +1177,7 @@ def auto_limit_toolkit(symbol, reduce_only=False):
     vid = detect_venue(env)
     if vid is None:
         _no_venue()
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     sym, market = split_key(symbol)
 
     if market == "spot":
@@ -1380,7 +1392,7 @@ def sweep_orphan_orders(on_each=None):
     vid = detect_venue(env)
     if vid is None:
         return 0
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     lanes = []
     if hasattr(order, "get_open_orders") and hasattr(order, "cancel_order"):
         lanes.append((order.get_open_orders,
@@ -1413,7 +1425,7 @@ def sweep_orphan_orders(on_each=None):
     return n
 
 
-PROTECT_LEGS_PATH = guard.p("state/protect_legs.json")
+PROTECT_LEGS_PATH = p("state/protect_legs.json")
 PROTECT_ALERT_EVERY_S = 6 * 3600
 PROTECT_LOCK_TELL_S = 600   # a chase / limit close of ours locks contracts for a moment: not told
 PROTECT_FULL_PASSES = 2     # passes in a row with every contract locked, and
@@ -1555,9 +1567,9 @@ def resize_protection(on_each=None):
     tick = on_each if callable(on_each) else (lambda: None)
     env = read_env()
     vid = detect_venue(env)
-    if vid is None or not venue_traits.has(venue_traits.venue_of(vid), "fixed_qty_stops"):
+    if vid is None or not venue_traits.has(venue_of(vid), "fixed_qty_stops"):
         return []
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     resize = getattr(order, "resize_protective_orders", None)
     if resize is None:
         logging.warning(f"[venue_wiring] {vid} declares fixed_qty_stops but lib.order_{vid} "
@@ -1568,7 +1580,7 @@ def resize_protection(on_each=None):
     if on_hold:
         return []
     tick()
-    acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
+    acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
     now = {f"{p['symbol']}|{p['side']}": float(p.get("size") or 0)
            for p in acct.get_positions(env) if float(p.get("size") or 0) > 0}
     try:
@@ -1756,7 +1768,7 @@ def query_parked_order(entry):
     from lib.unconfirmed import outcome
     venue, sym, oid = entry.get("venue"), entry.get("venue_symbol"), entry.get("order_id")
     try:
-        order = importlib.import_module(f"lib.order_{venue_traits.venue_of(venue)}")
+        order = importlib.import_module(f"lib.order_{venue_of(venue)}")
         if hasattr(order, "resolve_unknown_order"):
             return order.resolve_unknown_order(read_env(), sym, order_id=oid,
                                                client_order_id=entry.get("client_order_id"),
@@ -1780,7 +1792,7 @@ def cancel_parked_order(entry):
     if str(entry.get("key") or "").endswith("@spot"):
         return False  # no spot limit is parked with a venue yet; its cancel is cancel_spot_order
     try:
-        order = importlib.import_module(f"lib.order_{venue_traits.venue_of(venue)}")
+        order = importlib.import_module(f"lib.order_{venue_of(venue)}")
         if oid:
             order.cancel_order(read_env(), sym, order_id=oid)
         elif cid and _takes_kw(order.cancel_order, "client_order_id"):
@@ -1858,7 +1870,7 @@ def auto_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
         logging.warning(f"[venue_wiring] {symbol}: routing label {exchange!r} is "
                         f"not a bound official venue — using {vid} (label goes "
                         f"stale after a rebind; the next amounts save fixes it)")
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}")
+    order = importlib.import_module(f"lib.order_{venue_of(vid)}")
     sym, market = split_key(symbol)
     cid = _cid()
 

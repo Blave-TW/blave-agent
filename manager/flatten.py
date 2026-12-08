@@ -86,12 +86,15 @@ if __name__ == "__main__" and not __package__:
 # `--account <id>`: close one exchange account only (spec multi-account-per-host v3 §5.6) — set before
 # any lib module computes its per-account paths. Without it, a machine with several accounts closes
 # every one of them, one flatten per account (flatten_accounts).
-if __name__ == "__main__" and "--account" in sys.argv[1:]:
-    _i = sys.argv.index("--account")
-    _acct = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
     import re as _re
-    if not _re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
-        sys.stderr.write(f"flatten: --account needs an account id, got {_acct!r}\n")
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not _re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"flatten: --account needs one account id, got {_acct!r}\n")
         sys.exit(2)
     os.environ["BLAVE_ACCOUNT"] = _acct
 
@@ -108,6 +111,17 @@ if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and 
 os.chdir(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib import guard, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 from lib.portfolio import _record_order_error as _pf_record_order_error
 from lib.portfolio import (_append_reconciler_log, _load_ledger_seed,
                            ledger_positions, load_portfolio_config,
@@ -118,7 +132,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 _ENV_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)_API_KEY\s*=", re.IGNORECASE)
 _RESERVED = {"BLAVE"}
 
-LOCK_PATH = guard.p("state/flatten.lock")  # relative — this module chdir'd to the workspace above
+LOCK_PATH = p("state/flatten.lock")  # relative — this module chdir'd to the workspace above
 ALREADY_RUNNING = "already_running"  # flatten()'s return when another one holds the lock
 EXIT_ALREADY_RUNNING = 3  # ...and the exit code for it, distinct from 1 = ran with errors
 _LOCK = None  # the open lock file, pinned for the life of the process (see _singleflight)
@@ -126,7 +140,25 @@ _LOCK = None  # the open lock file, pinned for the life of the process (see _sin
 # The outcome of this run, for the unbind that waits on it (runtime close_then_unbind):
 # rewritten with done_at null when the lock is taken, and again on every exit while it is
 # still held — a loser of the lock never writes, it would erase the holder's result.
-LAST_PATH = guard.p("state/last_flatten.json")
+LAST_PATH = p("state/last_flatten.json")
+
+
+def _account_last_path(account):
+    """One account's result on a machine with several: its own file, the legacy account's too —
+    state/last_flatten.json is then the machine-wide run's, merged (flatten_accounts)."""
+    return f"state/accounts/{account}/last_flatten.json"
+
+
+def _several_here():
+    try:
+        from lib import accounts
+        return accounts.multi_account()
+    except ImportError:
+        return False
+
+
+if os.environ.get("BLAVE_ACCOUNT") and _several_here():
+    LAST_PATH = _account_last_path(os.environ["BLAVE_ACCOUNT"])
 # = manager/reconciler.CAPITAL_PENDING_PATH / QUEUED_HOLD_S (the reconciler is loaded only to park a close: _reconciler)
 CAPITAL_PENDING_PATH = "state/capital_pending_sent.json"
 CAPITAL_QUEUED_HOLD_S = 16 * 60
@@ -391,7 +423,7 @@ def _user_close(fn):
 def _book_months(vid, ledger):
     """{key: contract months | None} the bot's book holds on a TW futures venue,
     or None (no book, not such a venue, a lib.portfolio without months)."""
-    if ledger is None or not venue_traits.has(venue_traits.venue_of(vid), "hand_wired"):
+    if ledger is None or not venue_traits.has(venue_of(vid), "hand_wired"):
         return None
     try:
         from lib.portfolio import book_months_of
@@ -497,7 +529,7 @@ _CAPITAL_FUT_RE = re.compile(r"^(MTX|TX|TM)(\d{2})(0[1-9]|1[0-2])$")
 
 def _book_key(vid, sym):
     """The self-ledger / orders.jsonl key for a venue position row."""
-    if venue_traits.has(venue_traits.venue_of(vid), "resolved_contracts"):
+    if venue_traits.has(venue_of(vid), "resolved_contracts"):
         m = _CAPITAL_FUT_RE.match(sym)
         if m:
             return _CAPITAL_BOOK_KEY[m.group(1)]
@@ -513,7 +545,7 @@ def _unknown_outcome(e, vid, sym, cid):
         return None
     if isinstance(e, u.OrderOutcomeUnknown):
         return e
-    if not venue_traits.has(venue_traits.venue_of(vid), "perp"):
+    if not venue_traits.has(venue_of(vid), "perp"):
         return None  # the TW brokers' unconfirmed fills are their own system (spec 4.7)
     wrap = getattr(u, "as_outcome_unknown", None)
     return wrap(e, vid, sym, cid) if wrap else None
@@ -568,7 +600,7 @@ def _venues(env):
     # a flatten for one exchange account: its venue is named by the account id, the key its book has
     # (lib.portfolio.book_venue) — every venue lib / trait lookup here takes venue_traits.venue_of
     account = os.environ.get("BLAVE_ACCOUNT")
-    return [account if account and venue_traits.venue_of(account) == v else v for v in vids]
+    return [account if account and venue_of(account) == v else v for v in vids]
 
 
 def _flatten_spot(vid, order, env, book=None, parked_held=None):
@@ -665,7 +697,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
         if usd is None:
             usd = amt * (result.get("avg_price") or 0)
         leg = {"signed_diff": -round(result.get("quote_qty") or usd, 2),
-               "reduce_only": True, "exchange": venue_traits.venue_of(vid)}
+               "reduce_only": True, "exchange": venue_of(vid)}
         if result.get("avg_price") is not None:
             leg["fill_price"] = result["avg_price"]
         if result.get("executed_qty") is not None:
@@ -675,7 +707,7 @@ def _flatten_spot(vid, order, env, book=None, parked_held=None):
             "action": "SELL",
             "symbol": f"{sym}@spot",
             "signed_diff": leg["signed_diff"],
-            "exchange": venue_traits.venue_of(vid),
+            "exchange": venue_of(vid),
             "asset_spec": None,
             "contributors": [],
             "legs": [leg],
@@ -699,7 +731,7 @@ def _tw_clock_probe(vid):
     """No clock sample at all: ask the api once (tw_clock.probe) before a 群益 / 統一 close, so 統一's
     lib tells in-window from off-hours on the corrected clock (off hours its login refusal is a
     shut market, not a login stop). Not a gate: the user's close is sent either way."""
-    if not venue_traits.has(venue_traits.venue_of(vid), "native_units"):
+    if not venue_traits.has(venue_of(vid), "native_units"):
         return
     try:
         from lib import tw_clock
@@ -724,7 +756,7 @@ def _refuse_tw_futures(vid, key, exc):
     pages word it in their language. Returns True when handled, None for any other error."""
     name = type(exc).__name__
     shut = ((name == "SessionClosed" or _SESSION_NOT_OPEN_RE.search(str(exc)))
-            and venue_traits.has(venue_traits.venue_of(vid), "native_units")) or name == "PaperMarketClosed"
+            and venue_traits.has(venue_of(vid), "native_units")) or name == "PaperMarketClosed"
     if not shut and name == "CapitalError" and vid == venue_traits.CAPITAL:
         try:
             from lib import tw_clock
@@ -831,10 +863,10 @@ def _restore_netted(vid, order, env, positions, ledger, closed_symbols, unclosed
         sign = -1.0 if side == "long" else 1.0
         _append_reconciler_log({
             "action": "SELL" if side == "long" else "BUY", "symbol": key,
-            "signed_diff": round(sign * got * price, 2), "exchange": venue_traits.venue_of(vid), "asset_spec": None,
+            "signed_diff": round(sign * got * price, 2), "exchange": venue_of(vid), "asset_spec": None,
             "contributors": [],
             "legs": [{"signed_diff": round(sign * got * price, 2), "reduce_only": False,
-                      "exchange": venue_traits.venue_of(vid), "fill_price": price, "executed_qty": got,
+                      "exchange": venue_of(vid), "fill_price": price, "executed_qty": got,
                       "signed_qty": sign * got, "netted_exit": True}]})
         # the rest of the book row (not netted) is closed by the normal pass; only a
         # row that was wholly netted is done here
@@ -914,14 +946,14 @@ class _SnapshotLag(RuntimeError):
 def _refresh_snapshot(vid):
     """Ask the venue's worker for an early re-read (best effort: the worker's own poll still covers it)."""
     try:
-        getattr(importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}"), "_request_snapshot_refresh")()
+        getattr(importlib.import_module(f"lib.order_{venue_of(vid)}"), "_request_snapshot_refresh")()
     except Exception:
         pass
 
 
 def _settle_marker(vid):
     """(ORDER_SETTLE_S, last_order_at) for a venue whose snapshot lags its sends, else None."""
-    if not venue_traits.has(venue_traits.venue_of(vid), "snapshot_settle_wait"):
+    if not venue_traits.has(venue_of(vid), "snapshot_settle_wait"):
         return None
     vault = importlib.import_module(f"lib.{vid}_vault")
     if hasattr(vault, "last_order_at"):
@@ -929,7 +961,7 @@ def _settle_marker(vid):
 
     # 統一 keeps the marker in its order lib; imported per call so a reload is seen
     def last():
-        return importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}").last_order_at()
+        return importlib.import_module(f"lib.order_{venue_of(vid)}").last_order_at()
     return vault.ORDER_SETTLE_S, last
 
 
@@ -1390,7 +1422,7 @@ def _flatten():
     # one settle-wait budget for the whole run when this is an agent turn (TURN_SETTLE_BUDGET_S); None = per venue
     settle_end = time.time() + TURN_SETTLE_BUDGET_S if os.environ.get("BLAVE_TURN_INTERRUPT_FILE") else None
     for vid in _venues(env):
-        if SCOPE is not None and vid not in SCOPE and venue_traits.venue_of(vid) not in SCOPE:
+        if SCOPE is not None and vid not in SCOPE and venue_of(vid) not in SCOPE:
             continue
         _RUN["venues"].append(vid)
         closed_symbols = closed_by.setdefault(vid, set())
@@ -1398,8 +1430,8 @@ def _flatten():
         ledger, spot_book = _venue_book(vid)
         if ledger:
             swept_by[vid] = set(ledger)
-        has_account = os.path.isfile(f"lib/account_{venue_traits.venue_of(vid)}.py")
-        has_order = os.path.isfile(f"lib/order_{venue_traits.venue_of(vid)}.py")
+        has_account = os.path.isfile(f"lib/account_{venue_of(vid)}.py")
+        has_order = os.path.isfile(f"lib/order_{venue_of(vid)}.py")
         if not has_account:
             if has_order:
                 # can trade but can't be read: its positions (and so which book
@@ -1424,7 +1456,7 @@ def _flatten():
             errors += _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed)
             continue
         try:
-            acct = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}")
+            acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
             _wait_snapshot_settled(vid, acct, wait_s=None if settle_end is None else max(0.0, settle_end - time.time()))
             months_by_key = _book_months(vid, ledger)
             if months_by_key is not None and _takes(acct.get_positions, "book_months"):
@@ -1473,7 +1505,7 @@ def _flatten():
             errors += 1
             sweep_ok = False
             continue
-        if venue_traits.has(venue_traits.venue_of(vid), "windows_identity") and positions and not _capital_order_identity_ok():
+        if venue_traits.has(venue_of(vid), "windows_identity") and positions and not _capital_order_identity_ok():
             # never "try and see" under the wrong identity (HALT above still holds).
             # ONE merged row naming every skipped key: order_errors keeps only 5, so
             # a row per position would push real crypto failures out
@@ -1497,10 +1529,10 @@ def _flatten():
                                      "reason": "identity"})
             continue
         try:
-            order = importlib.import_module(f"lib.order_{venue_traits.venue_of(vid)}") if has_order else None
+            order = importlib.import_module(f"lib.order_{venue_of(vid)}") if has_order else None
         except Exception as e:   # one venue's lib failing to load stops only that venue's close
             logging.error(f"[{vid}] lib.order_{vid} failed to load: {e}")
-            _record_order_error("*", vid, f"close-all: lib.order_{venue_traits.venue_of(vid)} failed to load ({type(e).__name__}: "
+            _record_order_error("*", vid, f"close-all: lib.order_{venue_of(vid)} failed to load ({type(e).__name__}: "
                                           f"{str(e)[:200]}) — this venue not closed")
             unclosed |= {_book_key(vid, str(p.get("symbol") or "*").upper()) for p in (positions or [])}
             errors += 1
@@ -1609,7 +1641,7 @@ def _flatten():
                 # Known, accepted (Wei): a non-near-month row is still sent — the
                 # close goes out as the near-month alias, so during a roll it can
                 # open the near month instead of closing the far one.
-                if venue_traits.has(venue_traits.venue_of(vid), "resolved_contracts") and not _CAPITAL_FUT_RE.match(sym):
+                if venue_traits.has(venue_of(vid), "resolved_contracts") and not _CAPITAL_FUT_RE.match(sym):
                     logging.error(f"[{vid}] {sym}: not a TX/MTX/TM futures contract — not sent")
                     _record_order_error(key, vid, f"close-all: 群益非期貨部位({sym}),"
                                                   "請在群益下單軟體手動平倉")
@@ -1620,7 +1652,7 @@ def _flatten():
                 # a lots position (futures_contracts / shares — paper reports it
                 # with unit "contracts") is closed by its lot count: a notional
                 # close would be refused, or sized wrong
-                lots_row = p.get("unit") == "contracts" and not venue_traits.has(venue_traits.venue_of(vid), "lots_close_partial")
+                lots_row = p.get("unit") == "contracts" and not venue_traits.has(venue_of(vid), "lots_close_partial")
                 cid = f"flat{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}"
                 if lots_row:
                     if not hasattr(order, "place_contract_market_order"):
@@ -1691,11 +1723,11 @@ def _flatten():
             fill_px = float(result.get("avg_price") or 0) if isinstance(result, dict) else 0.0
             # a lots book counts lots (qty == cost); 群益／統一 close through close_position_partial
             # (not lots_row) but their book is lots too — a notional here read as 41,906 口 in 交易歷史
-            tw_lots = venue_traits.has(venue_traits.venue_of(vid), "native_units")
+            tw_lots = venue_traits.has(venue_of(vid), "native_units")
             notional = done_qty if lots_row or tw_lots else (round(done_qty * (fill_px or price), 2)
                                                              if (fill_px or price) else None)
             leg = {"signed_diff": (-notional if side == "long" else notional) if notional else None,
-                   "reduce_only": True, "exchange": venue_traits.venue_of(vid)}
+                   "reduce_only": True, "exchange": venue_of(vid)}
             if tw_lots:
                 leg["sent_qty"] = int(round(size))  # whole lots sent, as the reconciler's TW legs: 交易歷史 counts lots from it
             if isinstance(result, dict):
@@ -1712,7 +1744,7 @@ def _flatten():
                 "action": "SELL" if side == "long" else "BUY",
                 "symbol": key,
                 "signed_diff": leg["signed_diff"],
-                "exchange": venue_traits.venue_of(vid),
+                "exchange": venue_of(vid),
                 "asset_spec": None,
                 "contributors": [],
                 "legs": [leg],
@@ -1721,7 +1753,7 @@ def _flatten():
                 _capital_park_close(key, side, int(round(float(size))), result, cap_base)
             if vid == _SINOPAC and isinstance(result, dict) and not lots_row:
                 _sinopac_park_close(key, side, int(round(float(size))), result, sj_base)
-            if venue_traits.has(venue_traits.venue_of(vid), "close_needs_fill") and (
+            if venue_traits.has(venue_of(vid), "close_needs_fill") and (
                     not isinstance(result, dict) or result.get("status") != "filled"
                     or float(result.get("executed_qty") or 0) + 1e-9 < size):
                 # 'sent' = accepted, no fill seen within the timeout — may or
@@ -1735,7 +1767,7 @@ def _flatten():
                 if vid == venue_traits.CAPITAL and status == "sent" and not float(got or 0):
                     _CAP_QUEUED[key] = _capital_hold_until(time.time())
                 logging.error(f"[{vid}] {sym}: close not confirmed filled ({got}/{size})")
-                label = venue_traits.get(venue_traits.venue_of(vid), "label") or vid
+                label = venue_traits.get(venue_of(vid), "label") or vid
                 _record_order_error(key, vid, f"close-all: {label}平倉未確認成交({got or 0}/{size:g} 口),"
                                               f"請到{label}下單軟體確認部位")
                 errors += 1
@@ -1804,7 +1836,7 @@ def _flatten():
         # not know (no keys / unverified / no libs) closed nothing, and an unbind on it would drop
         # the keys over open positions
         read = set(_RUN.get("read") or {})
-        for vid in sorted(SCOPE - read - {venue_traits.venue_of(r) for r in read}):
+        for vid in sorted(SCOPE - read - {venue_of(r) for r in read}):
             logging.error(f"[{vid}] close-all: in --venues but its positions were never read — not flat")
             _record_order_error("*", vid, f"close-all: {vid} positions not read here (not bound, unverified "
                                           "or no account/order lib) — not closed")
@@ -1832,14 +1864,20 @@ _VENUE_ID_RE = re.compile(r"^[a-z0-9_]{1,32}$")
 
 
 def _parse_argv(argv):
-    """--venues a,b and --request-id X (runtime close_then_unbind). A malformed value
+    """--venues a,b and --request-id X (runtime close_then_unbind). Returns what it does not know
+    (the caller exits 2: an unknown flag never turns into closing everything). A malformed value
     closes nothing rather than everything: an unbind of one venue must never sell another's.
     --close-id X (runtime _close_all, every press): only echoed into LAST_PATH, where a page
     pairs it with the HALT the same press wrote."""
     global SCOPE, REQUEST_ID, CLOSE_ID
+    unknown = []
     it = iter(argv)
     for a in it:
-        if a == "--venues":
+        if a == "--account":
+            next(it, None)   # read before the imports (BLAVE_ACCOUNT)
+        elif a.startswith("--account="):
+            pass
+        elif a == "--venues":
             vs = [v for v in str(next(it, "")).lower().split(",") if v]
             SCOPE = {v for v in vs if _VENUE_ID_RE.match(v)} if all(_VENUE_ID_RE.match(v) for v in vs) else set()
         elif a == "--request-id":
@@ -1848,6 +1886,9 @@ def _parse_argv(argv):
         elif a == "--close-id":
             cid = str(next(it, ""))
             CLOSE_ID = cid if _REQUEST_ID_RE.match(cid) else None
+        else:
+            unknown.append(a)
+    return unknown
 
 
 def _several_accounts():
@@ -1887,6 +1928,8 @@ def flatten_accounts(account_ids, argv):
         guard.trip_halt("close all positions", "flatten")
     import subprocess
     script = os.path.abspath(__file__)
+    started = time.time()
+    _write_last(_outcome(False, started, None))   # running: what the page and the unbind wait on
     procs = {}
     for account in account_ids:
         env = {**os.environ, "BLAVE_ACCOUNT": account}
@@ -1899,7 +1942,38 @@ def flatten_accounts(account_ids, argv):
     logging.info(f"close-all: per-account results {codes}")
     if len(codes) == len(account_ids) and codes and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
         return ALREADY_RUNNING
-    return len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
+    ok = len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
+    _write_last(_merged_outcome(account_ids, codes, started, ok))
+    return ok
+
+
+def _merged_outcome(account_ids, codes, started, ok):
+    """The machine-wide record (LAST_PATH) from each account's own: ok only when every account ran
+    this time (its done_at after `started`) and came back flat."""
+    from lib.winreplace import load_json
+    recs = {}
+    for a in account_ids:
+        try:
+            r = load_json(_account_last_path(a), encoding="utf-8")
+        except (OSError, ValueError):
+            r = None
+        recs[a] = r if isinstance(r, dict) and (r.get("done_at") or 0) >= started - 1 else None
+    done = [r for r in recs.values() if r]
+    unclosed = [u for r in done for u in (r.get("unclosed") or [])]
+    missing = sorted(a for a, r in recs.items() if r is None)
+    unclosed += [{"key": "*", "venue": a, "why": "not_run", "msg": f"close-all: {a} did not finish "
+                  f"(exit {codes.get(a)})", "reply": None} for a in missing]
+    return {"request_id": REQUEST_ID, "close_id": CLOSE_ID,
+            "venues": sorted({v for r in done for v in (r.get("venues") or [])} | set(missing)),
+            "started_at": round(started, 3), "done_at": round(time.time(), 3),
+            "ok": bool(ok and not missing and all(r.get("ok") for r in done)),
+            "closed": sorted({k for r in done for k in (r.get("closed") or [])}),
+            "unclosed": unclosed,
+            "unconfirmed": sorted({k for r in done for k in (r.get("unconfirmed") or [])}),
+            "capital_hold_until": {k: t for r in done for k, t in (r.get("capital_hold_until") or {}).items()},
+            "msg": next((r.get("msg") for r in done if r.get("msg")), None) or (unclosed[0]["msg"] if unclosed else ""),
+            "reply": next((r.get("reply") for r in done if r.get("reply")), None),
+            "accounts": {a: r for a, r in recs.items()}}
 
 
 if __name__ == "__main__":
@@ -1910,7 +1984,11 @@ if __name__ == "__main__":
         _twc.probe_enabled = os.environ.get("BLAVE_CLOCK_PROBE") != "0"   # tests/_run_all.py: 0
     except ImportError:
         pass
-    _parse_argv(sys.argv[1:])
+    _unknown = _parse_argv(sys.argv[1:])
+    if _unknown:
+        # a flag this script does not know may have meant "one account only": never close everything on a guess
+        sys.stderr.write(f"flatten: unknown argument(s) {_unknown} — nothing closed\n")
+        sys.exit(2)
     _several = _several_accounts()
     if _several is not None:
         _result = flatten_accounts(_several, sys.argv[1:])

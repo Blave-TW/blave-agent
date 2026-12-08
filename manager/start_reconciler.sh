@@ -70,7 +70,7 @@ EOF
 # account's reconciler is stopped — its HALT first, then after its round — so nothing trades it out
 # of sight. Checked every 60 s. A machine with one account runs the loop at the bottom, unchanged.
 plan() {
-    # prints: "single" | "accounts <id>…" (handshake holds) | "legacy [<id>]" (several, no handshake)
+    # prints: "single" | "accounts <id>…" (handshake holds) | "legacy [<id>] | <added id>…" (no handshake)
     python3 - <<'EOF'
 import json, os, sys
 sys.path.insert(0, '.')
@@ -98,9 +98,28 @@ def handshake():
 
 if handshake():
     print(' '.join(['accounts'] + ids))
-else:
-    print(' '.join(['legacy'] + [a for a in ids if not accounts.is_scoped(a)]))
+else:   # the added accounts after the bar: they get their HALT, running or not
+    print(' '.join(['legacy'] + [a for a in ids if not accounts.is_scoped(a)] + ['|']
+                   + [a for a in ids if accounts.is_scoped(a)]))
 EOF
+}
+
+PLAN_LINE="single"
+PLAN_TOLD=""
+next_plan() {
+    # PLAN_LINE = plan's answer; one it cannot give (a broken lib/accounts.py, a crash) keeps the last good
+    # one — "single" at first — and says so once: never a watchdog that silently runs nothing
+    local l
+    l="$(plan 2>/dev/null)"
+    case "${l%% *}" in
+        single|accounts|legacy) PLAN_LINE="$l"; PLAN_TOLD="" ;;
+        *)
+            echo "could not tell how many exchange accounts this machine has — keeping: $PLAN_LINE"
+            if [ -z "$PLAN_TOLD" ]; then
+                notify "⚠️ 自動下單程式判斷不了這台有幾個交易所帳戶,先照上一次的方式跑。請更新 Blave Agent 或聯絡客服。"
+                PLAN_TOLD=1
+            fi ;;
+    esac
 }
 
 account_halt() {
@@ -168,12 +187,15 @@ run_accounts() {
     # stopped by hand (tmux, kill): each account's loop stops its reconciler too — systemd stops them all anyway
     trap 'for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; done; exit 0' TERM INT
     while true; do
-        line="$(plan)"
+        next_plan
+        line="$PLAN_LINE"
         mode="${line%% *}"
         want="${line#"$mode"}"
+        off=""
+        if [[ "$want" == *"|"* ]]; then off="${want#*|}"; want="${want%%|*}"; fi
         if [ "$mode" = "single" ]; then
             for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; wait "${pair#*:}" 2>/dev/null; done
-            exec bash "$0"
+            BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
         fi
         if [ "$mode" = "legacy" ]; then
             if [ -z "$told" ]; then
@@ -182,6 +204,7 @@ run_accounts() {
                 told=1
             fi
             : > state/accounts_runtime_missing 2>/dev/null
+            for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
         else
             rm -f state/accounts_runtime_missing
             told=""
@@ -196,7 +219,7 @@ run_accounts() {
             if kill -0 "$pid" 2>/dev/null; then
                 # its HALT first (a rolled-back runtime: nothing may trade it unseen), then past its round
                 [ "$mode" = "legacy" ] && account_halt "$id"
-                for _ in $(seq 1 24); do round_open "$id" || break; sleep 5; done
+                for _ in $(seq 1 24); do round_open "$id" || break; sleep 5 & wait $!; done
                 echo "[$id] stopping its reconciler"
                 kill -TERM "$pid" 2>/dev/null
                 wait "$pid" 2>/dev/null
@@ -209,13 +232,15 @@ run_accounts() {
             run_account "$id" &
             running="$running $id:$!"
         done
-        sleep "${BLAVE_ACCOUNTS_RECHECK_S:-60}"
+        sleep "${BLAVE_ACCOUNTS_RECHECK_S:-60}" & wait $!   # a TERM is handled at once, not after the sleep
     done
 }
 
-notify "$(get_msg watchdog_started '✅ Auto-trading started')"
+[ -z "$BLAVE_WATCHDOG_REEXEC" ] && notify "$(get_msg watchdog_started '✅ Auto-trading started')"
+unset BLAVE_WATCHDOG_REEXEC
 
-if [ "$(plan)" != "single" ]; then
+next_plan
+if [ "${PLAN_LINE%% *}" != "single" ]; then
     run_accounts
 fi
 
@@ -226,6 +251,11 @@ while true; do
     if [ "$EXIT_CODE" -eq 78 ]; then
         # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
         echo "several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler — not trading; retrying in 60s"
+        next_plan
+        if [ "${PLAN_LINE%% *}" != "single" ]; then
+            # an account was added while this machine ran one: one reconciler per account from here on
+            BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
+        fi
         if [ -z "$ACCOUNT_MISSING_TOLD" ]; then
             notify "⚠️ 這台有好幾個交易所帳戶,自動下單程式沒有指定帳戶,已停止下單。請更新 Blave Agent 或聯絡客服。"
             ACCOUNT_MISSING_TOLD=1

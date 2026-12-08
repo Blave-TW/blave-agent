@@ -149,7 +149,7 @@ t("flatten:singleflight 之前就 hold_turn_money(等鎖時不佔 flatten.lock);
                      r"(?:\s*(?:if REQUEST_ID is not None:|#[^\n]*|now = time\.time\(\)|_write_last\(_outcome\(False, now, now\)\))\n)*\s*return False", fl)))
 fl2 = body("manager/flatten.py", "def _flatten():", "\nif __name__")
 t("flatten:每家的 order lib 載入包在 try,壞一家只記那一家、照平下一家",
-  bool(re.search(r"try:\n\s*order = importlib\.import_module\(f\"lib\.order_\{venue_traits\.venue_of\(vid\)\}\"\) if has_order else None\n\s*except Exception as e:", fl2))
+  bool(re.search(r"try:\n\s*order = importlib\.import_module\(f\"lib\.order_\{venue_of\(vid\)\}\"\) if has_order else None\n\s*except Exception as e:", fl2))
   and fl2.index("acct.get_positions(env") < fl2.index("order = importlib.import_module"))
 cs = body("manager/close_symbol.py", "def close_symbol(", "\ndef add_key_args(")
 t("close_symbol:prepare(讀任何東西)之前 hold_turn_money,忙 = Refused(exit 2,什麼都沒動)",

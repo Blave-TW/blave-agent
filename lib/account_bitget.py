@@ -51,6 +51,16 @@ import requests
 
 from lib import guard
 
+# half-updated workspace: an older lib/guard.py (the update keeps one the user edited) has no p() —
+# one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+
 try:
     from lib import stock_perps
 except ImportError:  # half-updated workspace: stock swaps read under Bitget's own names
@@ -120,7 +130,7 @@ MODE_UNSUPPORTED = "mode_unsupported"  # ours: an account type this lib does not
 TIMESTAMP_CODES = {"40008", "40004", "40005"}
 RATE_LIMITED = "429"
 
-MODE_PATH = guard.p("state/bitget_account_mode.json")  # cwd = the workspace, as lib/guard's state/
+MODE_PATH = p("state/bitget_account_mode.json")  # cwd = the workspace, as lib/guard's state/
 MODE_TTL_S = 60
 SWITCH_HOLD_S = 120  # the minimum hold; it ends only when the positions read back too
 SWITCH_MAX_S = 1800  # past this a hold stops being TRANSIENT (MODE_STUCK → HALT if it lasts)

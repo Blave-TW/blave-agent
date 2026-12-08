@@ -3,6 +3,17 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
 from lib import guard, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 try:
     from lib.execute import RECONCILE_THRESHOLD
 except ImportError:  # half-updated workspace (lib/execute.py not landed yet): the value it carries
@@ -28,8 +39,8 @@ try:
     import msvcrt as _msvcrt
 except ImportError:  # POSIX
     _msvcrt = None
-_LAST_RECONCILE_PATH = guard.p('manager/last_reconcile.json')
-_WAIT_HOLD_LEFTOVER = guard.p('state/signal_wait_hold.json')
+_LAST_RECONCILE_PATH = p('manager/last_reconcile.json')
+_WAIT_HOLD_LEFTOVER = p('state/signal_wait_hold.json')
 try:
     from lib.winreplace import load_json
 except ImportError:  # half-updated workspace (lib/winreplace.py without load_json): no read retry
@@ -246,7 +257,7 @@ def _order_error_fresh(symbol, error, leg='entry', now=None):
 # unneeded leg, a new reason and a fill end the wait. Kept in a file so a restarted reconciler
 # goes on where it was; a broken or unreadable file, or an entry with a value that cannot be,
 # holds nothing back — and nothing here may stop the round.
-REJECT_BACKOFF_PATH = guard.p('state/execution/reject_backoff.json')
+REJECT_BACKOFF_PATH = p('state/execution/reject_backoff.json')
 REJECT_BACKOFF_STEPS_S = (300, 900, 3600, 21600)
 REJECT_UNTAGGED_FREE = 3
 REJECT_REMIND_AFTER_S = 86400
@@ -1235,12 +1246,20 @@ def book_venue():
         return None
     # a process for one exchange account: its book is keyed by the account id (the legacy
     # account's id is its venue, so a machine with one account keys it as before)
+    return _book_key(venue)
+
+
+def _book_key(venue):
+    """The book's key for `venue` in this process: the process's exchange account when it is one
+    of `venue`'s (the legacy account's id is the venue id), else `venue` as given. Every seed,
+    park and reset lookup by a venue goes through it — a venue name in an account's process means
+    that account's book, never the legacy one (tests/check_multi_account_b.py scans for it)."""
     account = os.environ.get('BLAVE_ACCOUNT')
-    return account if venue and account and venue_traits.venue_of(account) == venue else venue
+    return account if venue and account and venue_of(account) == venue else venue
 
 
 def _resolve_venue(venue):
-    return book_venue() if venue is _CURRENT else venue
+    return book_venue() if venue is _CURRENT else _book_key(venue)
 
 
 def _creds_fp(env, venue):
@@ -1250,7 +1269,7 @@ def _creds_fp(env, venue):
     unreadable id changes nothing), never which account the book is (that is
     the exchange's id)."""
     h = hashlib.sha256()
-    prefix = f"{venue_traits.venue_of(venue).upper()}_"
+    prefix = f"{venue_of(venue).upper()}_"
     for k in sorted(env or {}):
         ku = str(k).upper()
         if not ku.startswith(prefix):
@@ -1266,7 +1285,7 @@ def _read_account_id(venue, env):
     without get_account_id (capital) — nothing to compare."""
     import importlib
     try:
-        mod = importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}")
+        mod = importlib.import_module(f"lib.account_{venue_of(venue)}")
     except ImportError:
         return None, None, False
     fn = getattr(mod, 'get_account_id', None)
@@ -1328,7 +1347,7 @@ def book_account_check(env=None, venue=_CURRENT, account=_CURRENT):
         env = read_env()
     uid, err, transient = _read_account_id(venue, env) if account is _CURRENT else account
     if uid is None and err is None:
-        return 'unsupported', f"lib.account_{venue_traits.venue_of(venue)} has no get_account_id"
+        return 'unsupported', f"lib.account_{venue_of(venue)} has no get_account_id"
     with _seed_lock():
         return _book_account_decide(venue, env, uid, err, transient)
 
@@ -1399,8 +1418,10 @@ def _account_guard_state():
 def book_hold_asking(venue):
     """Is the report asking the user about `venue` right now
     (account_guard.book_hold with `ask`)?"""
+    venue = _book_key(venue)
     hold = _account_guard_state().get('book_hold')
-    return isinstance(hold, dict) and bool(hold.get('ask')) and hold.get('venue') == venue
+    return (isinstance(hold, dict) and bool(hold.get('ask'))
+            and hold.get('venue') in (venue, venue_of(venue)))
 
 
 @_seed_rmw
@@ -1421,7 +1442,7 @@ def book_account_confirm(venue, same, env=None):
     keep — a book.
     A 'same' after a 'different' for the same key is refused: the reset cannot
     be undone. Audited. Returns the outcome string."""
-    venue = str(venue or "").lower()
+    venue = _book_key(str(venue or "").lower())
     if env is None:
         from lib.venue_wiring import read_env
         env = read_env()
@@ -1482,7 +1503,7 @@ _PENDING_SENT_PATHS = {venue_traits.PRESIDENT: 'state/president_pending_sent.jso
                        # getattr: a half-updated workspace's venue_traits has no SINOPAC yet
                        getattr(venue_traits, 'SINOPAC', None): 'state/sinopac_pending_sent.json'}
 # {venue: reset ts}: an unbind's reset whose cleanup (parked orders, pending_sent) is not done yet
-_RESET_TODO_PATH = guard.p('state/venue_reset_todo.json')
+_RESET_TODO_PATH = p('state/venue_reset_todo.json')
 
 
 def _read_reset_todo():
@@ -1513,6 +1534,7 @@ def _finish_venue_reset(venue):
     """The cleanup an unbind's reset owes `venue`: its parked orders released, its
     sent-but-unclaimed file deleted. ([released pids], [what is still left]); the
     todo entry goes only when nothing is left."""
+    venue = _book_key(venue)
     released, left = [], []
     if _unconfirmed is not None:
         try:
@@ -1521,14 +1543,14 @@ def _finish_venue_reset(venue):
             rows = {}
             left.append(f"parked orders unreadable ({type(e).__name__})")
         for pid, entry in rows.items():
-            if isinstance(entry, dict) and (entry.get('venue') == venue
+            if isinstance(entry, dict) and (_book_key(entry.get('venue')) == venue
                                             or str(entry.get('key') or '').startswith(f"{venue}|")):
                 try:
                     if _unconfirmed.release(pid):
                         released.append(pid)
                 except Exception as e:
                     left.append(f"park {pid} not released ({type(e).__name__})")
-    sent = _PENDING_SENT_PATHS.get(venue)
+    sent = _PENDING_SENT_PATHS.get(venue_of(venue))
     # with its side file (lib/president_vault.park_side): left behind, its rows are read as parked
     for path in (sent, sent + '.unsaved') if sent else ():
         try:
@@ -1548,6 +1570,7 @@ def _finish_venue_reset(venue):
 def _venue_reset_at(venue):
     """The seed's venue_reset[venue] as a datetime, None when there is none. Read raw: the
     seed unreadable raises (the caller keeps whatever it was about to book or drop)."""
+    venue = _book_key(venue)
     try:
         raw = load_json(_LEDGER_SEED_PATH)
     except FileNotFoundError:
@@ -1580,6 +1603,7 @@ def _settle_reset_todo(venue):
     left stays owed and is tried again on the next read. A todo entry newer than the
     seed's venue_reset is a reset that never committed: dropped, nothing cleaned; the seed
     unreadable keeps it."""
+    venue = _book_key(venue)
     if not os.path.exists(_RESET_TODO_PATH):
         return
     try:
@@ -1624,7 +1648,7 @@ def reset_venue_book(venue, reason):
     waits on it: a parked order or late fill sent before venue_reset is not booked
     (_sent_before_reset). Returns {'released', 'left'}."""
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
-    venue = str(venue or '').lower()
+    venue = _book_key(str(venue or '').lower())
     if not venue:
         raise ValueError('reset_venue_book needs a venue')
     with _seed_lock():
@@ -1877,7 +1901,7 @@ def _spot_holding(sym):
     import importlib
     from lib.venue_wiring import _spot_base, detect_venue, read_env
     env = read_env()
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(detect_venue(env))}")
+    order = importlib.import_module(f"lib.order_{venue_of(detect_venue(env))}")
     return float(order.get_spot_balances(env).get(_spot_base(sym), 0.0))
 
 
@@ -1930,7 +1954,7 @@ def _venue_quantize(venue, key, qty, lots):
         return float(math.floor(qty + 1e-9))
     from lib.venue_wiring import _lot_base, read_env
     env = read_env()
-    order = importlib.import_module(f"lib.order_{venue_traits.venue_of(venue)}")
+    order = importlib.import_module(f"lib.order_{venue_of(venue)}")
     sym, market = split_key(key)
     if market == 'spot':
         try:
@@ -2183,6 +2207,7 @@ def _strategy_key(name):
 
 def _pending_symbols(venue):
     """Symbols waiting in the seed's `pending` — this venue's (None: every venue's)."""
+    venue = _book_key(venue)
     out = set()
     for pk in (_load_ledger_seed().get('pending') or {}):
         v, sym = pk.split('|', 1) if '|' in pk else (None, pk)
@@ -2471,11 +2496,11 @@ def _ledger_walk(venue=_CURRENT):
 # settlement that left the account holding nothing of that root.
 
 def _contract_month_fn(venue):
-    if not venue_traits.has(venue_traits.venue_of(venue), 'hand_wired'):
+    if not venue_traits.has(venue_of(venue), 'hand_wired'):
         return None
     import importlib
     try:
-        return getattr(importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"), 'contract_month', None)
+        return getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), 'contract_month', None)
     except ImportError:
         return None
 
@@ -2629,7 +2654,7 @@ def ledger_positions(venue=_CURRENT):
 # position. The wiring reports every such read here; only a second one, at
 # least one reconciler poll after the first and with no contradicting read in
 # between, counts. Same file shape and helpers as state/signal_gate.json.
-_ACCOUNT_SHORT_PATH = guard.p('state/ledger_account_short.json')
+_ACCOUNT_SHORT_PATH = p('state/ledger_account_short.json')
 _ACCOUNT_SHORT_MIN_S = 5      # manager/reconciler.py POLL_INTERVAL: never the same round
 _ACCOUNT_SHORT_MAX_S = 900    # unseen for 3 heartbeat rounds = not consecutive any more
 
@@ -2744,7 +2769,7 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
     import importlib
     from lib import president_contracts as tw
     try:
-        listed_fn = getattr(importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"), 'listed_months', None)
+        listed_fn = getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), 'listed_months', None)
     except ImportError:
         listed_fn = None
     changed = set()
@@ -2813,7 +2838,7 @@ def book_late_fill(symbol, venue, contract, lots, park_id=None, ordernos=None):
         return False
     held = (ledger_book(venue).get(symbol) or {}).get('qty') or 0.0
     _append_reconciler_log({'action': 'BUY' if lots > 0 else 'SELL', 'symbol': symbol,
-                            'signed_diff': lots, 'exchange': venue, 'late_fill': True,
+                            'signed_diff': lots, 'exchange': venue_of(venue), 'late_fill': True,
                             'contributors': [],
                             'legs': [{'signed_diff': lots, 'reduce_only': held * lots < 0,
                                       'signed_qty': lots, 'executed_qty': abs(lots),
@@ -2829,6 +2854,7 @@ def _rebase_ledger_symbol(symbol, venue, months, qty=None):
     """One symbol's book restarts now at `months` ({} = flat) — a lots row,
     so its cost is its quantity. With `qty` and months=None the lots have no
     known month (the seed row is then read as a guessed front month)."""
+    venue = _book_key(venue)
     guard.mark_money_process()  # writes the ledger: Stop in the chat never kills this process (lib/guard)
     seed = _load_ledger_seed()
     qty = float(sum(months.values())) if qty is None else float(qty)
@@ -2992,7 +3018,7 @@ def _report_ledger_adoption():
 # included), the gate lifts PERMANENTLY (removed from the file) and the strategy
 # trades normally from then on. MultiCharts-style: the start button never
 # places orders; only a signal change does.
-_SIGNAL_GATE_PATH = guard.p('state/signal_gate.json')
+_SIGNAL_GATE_PATH = p('state/signal_gate.json')
 
 
 def _load_signal_gate():
@@ -3020,7 +3046,7 @@ def _save_signal_gate(gate):
 # under HALT — so an amount changed while stopped is never chased.
 # state/signal_gate_amounts.json = {strategy: amount when the wait started}: a
 # lowered amount is a reduce like a shrunk signal (Wei 2026-12-04)
-_GATE_AMOUNTS_PATH = guard.p('state/signal_gate_amounts.json')
+_GATE_AMOUNTS_PATH = p('state/signal_gate_amounts.json')
 # a signal must be at least this much under its recorded size before the wait
 # reduces (Wei 2026-12-04): a vol-scaled signal wobbling around its record would
 # otherwise send a small reduce on every dip and never buy it back
@@ -3039,7 +3065,7 @@ WAIT_REDUCE_MIN_SHRINK = 0.10
 # older release of one strategy never eats another's (re-audit r4 B-1h, B-1i). A strategy with no
 # record starts at 0 (a new wait). A broken file is kept as .corrupt and every key waiting then is
 # blocked until it stops waiting; a malformed entry blocks only its key (B-1g).
-_GATE_BOOKS_PATH = guard.p('state/signal_gate_books.json')
+_GATE_BOOKS_PATH = p('state/signal_gate_books.json')
 _wait_state_loaded = False
 
 
@@ -3331,7 +3357,7 @@ def spot_symbols():
     return out
 
 
-_SPOT_SCOPE_PATH = guard.p('manager/spot_scope.json')
+_SPOT_SCOPE_PATH = p('manager/spot_scope.json')
 
 
 # threshold default is manager/reconciler.py THRESHOLD (both lib.execute.RECONCILE_THRESHOLD):
@@ -3776,7 +3802,7 @@ def _unrouted_member_keys(amounts, exchanges, states, config, book=None):
 # INTERVAL at most, never longer than FIRST_SIGNAL_WAIT_MAX_S: past that it is reconciled as before
 # (no state = no contribution), so a member that never computes can never park an exit.
 FIRST_SIGNAL_WAIT_MAX_S = 7200
-_FIRST_SIGNAL_WAIT_PATH = guard.p('state/first_signal_wait.json')
+_FIRST_SIGNAL_WAIT_PATH = p('state/first_signal_wait.json')
 _FIRST_SIGNAL_CLOCK_SKEW_S = 300
 _INTERVAL_RE = re.compile(r'^\s*INTERVAL\s*=\s*["\']([^"\']+)["\']', re.M)
 # same rule as the shell's trUniverse (# comments stripped first): what the save dialog can see
@@ -4035,7 +4061,7 @@ def _stale_target_age(name, now=None):
     return age if age > limit else None
 
 
-_STALE_SHARE_PATH = guard.p('state/stale_share.json')
+_STALE_SHARE_PATH = p('state/stale_share.json')
 _stale_share_unsaved = None
 _stale_share_last = {}  # the last book this process read or wrote: stands in for a corrupt file
 
@@ -4795,7 +4821,7 @@ def native_units(asset_spec, *exchanges, actual=None):
     the capital exchange label — or the account row's own unit ("contracts",
     which the paper venue reports) — stands in for it there."""
     return (asset_type(asset_spec) in NATIVE_UNIT_TYPES
-            or any(venue_traits.has(venue_traits.venue_of(e), 'native_units') for e in exchanges)
+            or any(venue_traits.has(venue_of(e), 'native_units') for e in exchanges)
             or (actual or {}).get('unit') == 'contracts')
 
 
@@ -5408,7 +5434,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
         # venue (群益, 統一) reports no unit either: its rows are lots by
         # trait, so the book's venue stands in (native_units reads `exchange`).
         book = book_venue()
-        lots_venue = book if venue_traits.has(venue_traits.venue_of(book), 'native_units') else None
+        lots_venue = book if venue_traits.has(venue_of(book), 'native_units') else None
         for k, row in ledger.items():
             unit = (actual.get(k) or {}).get('unit')
             if unit:
@@ -5828,7 +5854,7 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
 
             cap_writeoff = None
             if (reduce_only and ledger is not None
-                    and venue_traits.has(venue_traits.venue_of(order.get('exchange') or ledger_venue), 'hand_wired')):
+                    and venue_traits.has(venue_of(order.get('exchange') or ledger_venue), 'hand_wired')):
                 capped, cap_writeoff = hand_wired_reduce_cap(
                     symbol, sub_diff, a_signed, actual.get(symbol),
                     venue=order.get('exchange') or ledger_venue, book_row=a)

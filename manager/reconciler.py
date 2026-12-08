@@ -18,11 +18,14 @@ from pathlib import Path
 
 # One reconciler per exchange account on a machine with several (spec multi-account-per-host v3 §4.2):
 # `--account <id>` is this process's account, set before any lib module computes its per-account paths.
-if __name__ == "__main__" and "--account" in sys.argv[1:]:
-    _i = sys.argv.index("--account")
-    _acct = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
-    if not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
-        sys.stderr.write(f"reconciler: --account needs an account id, got {_acct!r}\n")
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"reconciler: --account needs one account id, got {_acct!r}\n")
         sys.exit(2)
     os.environ["BLAVE_ACCOUNT"] = _acct
 
@@ -30,6 +33,17 @@ if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and 
     sys.path.append(str(Path(__file__).parent.parent))
 
 from lib import events, guard, venue_errors, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
 try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
@@ -67,11 +81,11 @@ UNREACHABLE_EVENT_AFTER_S = 1800  # 暫時性錯誤連續這麼久 → exchange_
 # 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
 UNREACHABLE_REPEAT_S = 7200
 UNREACHABLE_REPEAT_VENUES = frozenset({venue_traits.CAPITAL})
-ACCOUNT_GUARD_PATH = guard.p('state/venue_account.json')  # 帳戶守門:交易所帳號 id + 待確認
-ACCOUNT_ID_READ_PATH = guard.p('state/account_id_read.json')  # 最近一次帳號 id 讀取的結果,給平台看
-OUTAGE_PATH = guard.p('state/reconciler_outage.json')
-KICK_PATH = guard.p('state/execution/kick')
-LAST_RECONCILE_PATH = guard.p('manager/last_reconcile.json')  # 進行中的暫時性斷線(重啟後接續計時)
+ACCOUNT_GUARD_PATH = p('state/venue_account.json')  # 帳戶守門:交易所帳號 id + 待確認
+ACCOUNT_ID_READ_PATH = p('state/account_id_read.json')  # 最近一次帳號 id 讀取的結果,給平台看
+OUTAGE_PATH = p('state/reconciler_outage.json')
+KICK_PATH = p('state/execution/kick')
+LAST_RECONCILE_PATH = p('manager/last_reconcile.json')  # 進行中的暫時性斷線(重啟後接續計時)
 OUTAGE_STALE_S = 3600  # 存檔的最後一次失敗比這還舊 → 載入時丟掉(daemon 停過一陣子)
 ERROR_NOTIFY_COOLDOWN_S = 3600  # 對帳失敗通知最多每小時一則。計時是 per-process、
                                # 不分錯誤種類(一小時內換一種失敗也一樣被壓下,
@@ -2535,7 +2549,7 @@ _HAND_WIRED = {venue_traits.CAPITAL: (_capital_get_positions, _capital_place_ord
                venue_traits.PRESIDENT: (_president_get_positions, _president_place_order)}
 # getattr: a half-updated workspace's venue_traits has no SINOPAC (nor the trait)
 _SINOPAC_ID = getattr(venue_traits, 'SINOPAC', None)
-if venue_traits.has(venue_traits.venue_of(_SINOPAC_ID), 'hand_wired'):  # on with the futures gate flip
+if venue_traits.has(venue_of(_SINOPAC_ID), 'hand_wired'):  # on with the futures gate flip
     _HAND_WIRED[_SINOPAC_ID] = (_sinopac_get_positions, _sinopac_place_order)
 # their reads take claim=True
 _CLAIMS = (venue_traits.CAPITAL, venue_traits.PRESIDENT, _SINOPAC_ID)
@@ -2707,13 +2721,13 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     _progress()
     if _TEST_HANG_S is not None and _test_hang_park(symbol):
         return False
-    if venue_traits.has(venue_traits.venue_of(exchange), 'hand_wired') and exchange in _dormant_venues():
+    if venue_traits.has(venue_of(exchange), 'hand_wired') and exchange in _dormant_venues():
         # keys from before the venue's own bind (永豐's odd-lot era): nothing reads it, so nothing
         # is sent to it either (= lib.venue_wiring.hand_wired_venue)
         logging.warning(f"[reconciler] {symbol}: {exchange} was never bound for trading here — not sent")
         return False
     try:
-        if venue_traits.has(venue_traits.venue_of(exchange), 'hand_wired'):
+        if venue_traits.has(venue_of(exchange), 'hand_wired'):
             return _hand_wired_impl(exchange)[1](symbol, signed_diff, asset_spec=asset_spec,
                                                  reduce_only=reduce_only)
         from lib.execute import dispatch_order
@@ -2760,7 +2774,7 @@ def _book_key(venue):
     """The key `venue`'s book has in the seed (lib.portfolio.book_venue): this process's exchange
     account when it is one of `venue`'s — the legacy account's id is the venue id itself."""
     account = os.environ.get('BLAVE_ACCOUNT')
-    return account if venue and account and venue_traits.venue_of(account) == venue else venue
+    return account if venue and account and venue_of(account) == venue else venue
 
 
 def _current_venue():
@@ -2795,9 +2809,9 @@ def _classify(venue, exc):
     fn = None
     if venue:
         try:
-            fn = getattr(importlib.import_module(f"lib.account_{venue_traits.venue_of(venue)}"), 'classify', None)
+            fn = getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), 'classify', None)
         except ImportError as e:
-            logging.warning(f"[reconciler] lib.account_{venue_traits.venue_of(venue)} unavailable for classify ({e})")
+            logging.warning(f"[reconciler] lib.account_{venue_of(venue)} unavailable for classify ({e})")
     try:
         # a lib without venue_errors (partial update) answers None → the floor
         return (fn(exc) if fn else None) or venue_errors.classify(exc)
@@ -3489,7 +3503,7 @@ import atexit as _atexit  # noqa: E402
 _atexit.register(_tg_flush)
 
 
-HEARTBEAT_PATH = Path(guard.p('state/heartbeat/reconciler'))
+HEARTBEAT_PATH = Path(p('state/heartbeat/reconciler'))
 # lib/guard.RESTART_STOP_PATH: written by the runtime when the machine rebooted
 # while trading, removed by 啟動下單. While it exists this daemon runs no round,
 # so it places no order, closes and stops included (Wei 2026-09-22: a reboot is
@@ -3503,7 +3517,7 @@ _restart_stop_logged = False
 # Touched with the heartbeat every round, by this gated version only: the
 # runtime's proof that the RUNNING process honours RESTART_STOP_PATH (a new
 # reconciler.py on disk says nothing about an old process still running).
-GATED_MARKER_PATH = Path(guard.p('state/heartbeat/reconciler.gated'))
+GATED_MARKER_PATH = Path(p('state/heartbeat/reconciler.gated'))
 
 # One reconciler per workspace, whoever started it (systemd, tmux, NSSM, the
 # desktop app, a hand run): two would each place the same diff — every order
@@ -3511,7 +3525,7 @@ GATED_MARKER_PATH = Path(guard.p('state/heartbeat/reconciler.gated'))
 # resting chase orders. The lock lives exactly as long as the process (the OS
 # drops it on any exit, SIGKILL included), so a crash leaves nothing stale.
 # DUPLICATE_EXIT tells the watchdog wrappers to retry quietly, not alert.
-SINGLETON_PATH = guard.p('state/reconciler.pid')
+SINGLETON_PATH = p('state/reconciler.pid')
 DUPLICATE_EXIT = 75
 
 # A machine with several exchange accounts runs one reconciler per account (BLAVE_ACCOUNT). One
@@ -3551,7 +3565,7 @@ def _account_missing():
 # manager/update_workspace.py trading_busy() so a workspace update never
 # restarts this process between a leg and its fill. Cleared at startup too: a
 # process that died mid-round would otherwise leave a marker nobody removes.
-ROUND_MARKER_PATH = Path(guard.p('state/execution/round'))
+ROUND_MARKER_PATH = Path(p('state/execution/round'))
 
 
 # A poll sleep that returns far later than asked = this computer was asleep (a closed laptop on the
@@ -3612,7 +3626,7 @@ def _round_marker(on):
 # cut mid-leg, so while the hold exists no round is started. A hold older than
 # UPDATE_HOLD_STALE_S is a script that died without cleaning up: ignored and
 # removed, never a permanent stop.
-UPDATE_HOLD_PATH = Path(guard.p('state/execution/hold'))
+UPDATE_HOLD_PATH = Path(p('state/execution/hold'))
 UPDATE_HOLD_STALE_S = 900  # the script waits --wait-busy 600 at most, plus the copy
 _hold_logged = False
 
@@ -3714,8 +3728,8 @@ def _hold_singleton():
 # Touched at the top of every loop, around the startup sweep/reap, around every order leg, every
 # position read and every venue-minimum lookup. Not the heartbeat: GATED_MARKER must stay in step
 # with that one.
-PROGRESS_PATH = Path(guard.p('state/heartbeat/reconciler_progress'))
-HANG_KILL_PATH = Path(guard.p('state/execution/hang_kill.json'))  # = runtime/hang_watch.RECORD
+PROGRESS_PATH = Path(p('state/heartbeat/reconciler_progress'))
+HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch.RECORD
 HANG_RECORD_FRESH_S = 900
 _progress_on = False
 _progress_err_logged = False
@@ -3837,7 +3851,7 @@ def _startup_reap(now=None):
 # gap on a machine with real money at stake is told once (machine_woke).
 WAKE_HOLD_MAX_S = 180
 WAKE_NOTIFY_MIN_S = 1800
-WAKE_PATH = Path(guard.p('state/execution/wake.json'))
+WAKE_PATH = Path(p('state/execution/wake.json'))
 _poll_gap = None
 _loop_clock = None
 _wake_until = None
