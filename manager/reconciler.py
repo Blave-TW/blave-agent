@@ -797,7 +797,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     lib/order_okx.py, lib/order_bingx.py's _floor_to_step) — that
     "never risk more than intended" convention is untouched by this fix."""
     import math
-    from dotenv import dotenv_values
+    from lib.accounts import read as read_env_file
     from lib.order_capital import place_futures_market_order
 
     spec = _CAPITAL_FUTURES_SPEC.get(str(symbol).upper())
@@ -861,7 +861,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
         logging.warning(f"[reconciler/capital] {root}: account read for the park baseline failed ({e})")
         base = None
-    env = dotenv_values()
+    env = read_env_file(dotenv=True)
     # the Read-Your-Writes mark is written by the order lib, around the send
     try:
         result = place_futures_market_order(env, spec['capital_symbol'], action, lots, intent)
@@ -3192,9 +3192,8 @@ def _capital_login_stopped():
     Not a failed read: counting it would HALT the whole machine three rounds later."""
     global _cap_stop_noted_round
     try:
-        from dotenv import dotenv_values
-        from lib import capital_vault
-        code = capital_vault.stopped(dotenv_values())
+        from lib import accounts, capital_vault
+        code = capital_vault.stopped(accounts.read(dotenv=True))
     except Exception:
         return False
     if code and _cap_stop_noted_round != _round_no:
@@ -3478,6 +3477,38 @@ GATED_MARKER_PATH = Path('state/heartbeat/reconciler.gated')
 # DUPLICATE_EXIT tells the watchdog wrappers to retry quietly, not alert.
 SINGLETON_PATH = 'state/reconciler.pid'
 DUPLICATE_EXIT = 75
+
+# A machine with several exchange accounts runs one reconciler per account (BLAVE_ACCOUNT). One
+# started without it would trade every account's summed amounts on whichever key it found
+# (spec multi-account-per-host v3 §3.5), so it exits before its first read — quietly for the
+# watchdog wrappers (they retry it like a duplicate); the event tells the user. At most hourly: the
+# wrappers retry every 10 s, and an event per try would spend the day's event quota.
+ACCOUNT_MISSING_EXIT = DUPLICATE_EXIT
+ACCOUNT_MISSING_STAMP = 'state/accounts_runtime_missing'
+ACCOUNT_MISSING_EVERY_S = 3600
+
+
+def _account_missing():
+    """True = this reconciler must not start: several accounts here and BLAVE_ACCOUNT not set."""
+    from lib import accounts
+    if accounts.current() or not accounts.multi_account():
+        return False
+    logging.error("[reconciler] this machine has several exchange accounts and this reconciler "
+                  "was started for none (BLAVE_ACCOUNT) — exiting before any read or order")
+    try:
+        due = time.time() - os.path.getmtime(ACCOUNT_MISSING_STAMP) >= ACCOUNT_MISSING_EVERY_S
+    except OSError:
+        due = True
+    if due:
+        try:
+            os.makedirs(os.path.dirname(ACCOUNT_MISSING_STAMP), exist_ok=True)
+            with open(ACCOUNT_MISSING_STAMP, 'w') as f:
+                f.write(str(time.time()))
+        except OSError as e:
+            logging.warning(f"[reconciler] {ACCOUNT_MISSING_STAMP} not written: {e}")
+        events.emit("accounts_runtime_missing")
+    return True
+
 
 # Present exactly while reconcile() runs — the synchronous order legs live
 # inside that call and leave no in-flight marker (only TWAP/chase do). Read by
@@ -3895,6 +3926,8 @@ if __name__ == '__main__':
     # lib/guard must not hold the turn order lock for this process's whole life
     os.environ.pop("BLAVE_TURN_INTERRUPT_FILE", None)
     os.environ.pop("BLAVE_TURN_PID", None)
+    if _account_missing():
+        sys.exit(ACCOUNT_MISSING_EXIT)
     _singleton_fd = _hold_singleton()
     if _singleton_fd is None:
         logging.warning(f"[reconciler] another reconciler holds {SINGLETON_PATH} — "

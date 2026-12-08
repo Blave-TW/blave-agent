@@ -322,8 +322,8 @@ def headers_from_env():
     references/lib.md: lowercase keys, `api-key` / `secret-key` header names."""
     env = dict(os.environ)
     try:
-        from dotenv import dotenv_values
-        env.update({k: v for k, v in dotenv_values().items() if v is not None})
+        from lib.accounts import platform_env
+        env.update({k: v for k, v in platform_env().items() if v is not None})
     except ImportError:
         pass
     return {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}

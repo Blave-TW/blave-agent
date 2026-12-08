@@ -938,7 +938,7 @@ def _gate(intent, **fields):
     fields["venue"] = VENUE
     fields["intent"] = intent
     guard.check_restart_stop(intent, fields)
-    guard.check_account_hold("paper", intent, fields)
+    guard.check_account("paper", None, intent, fields)
     if intent == "entry" and guard.entry_blocked():
         guard.audit("order_denied_halt", **fields)
         raise guard.Halted(

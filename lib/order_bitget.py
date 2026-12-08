@@ -229,7 +229,7 @@ def _request(method, path, env, params=None, retries=3):
         raise BitgetError(f"Bitget 下單程式還沒通過真帳驗證，{fields.get('symbol')} 的單沒有送出（{intent}）："
                           f"Bitget 目前不能自動或手動下單", code=UNVERIFIED)
     guard.check_restart_stop(intent, fields)
-    guard.check_account_hold("bitget", intent, fields)
+    guard.check_account("bitget", env, intent, fields)
     if intent == "entry" and guard.entry_blocked():
         guard.audit("order_denied_halt", **fields)
         raise guard.Halted(

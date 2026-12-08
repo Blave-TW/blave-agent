@@ -44,10 +44,6 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
             return json.load(f)
 
 
-def _read_lines(path):
-    with open(path) as f:
-        return f.readlines()
-
 _ENV_KEY_RE = re.compile(r"^\s*([A-Za-z0-9_]+)_API_KEY\s*=", re.IGNORECASE)
 _RESERVED_PREFIXES = {"BLAVE"}
 # TW brokers (signed-diff contract) and venues whose libs ship unverified
@@ -55,19 +51,10 @@ _NON_AUTO = venue_traits.venues("auto_wire", False) | venue_traits.unverified()
 
 
 def read_env(path=".env"):
-    """Minimal .env parse — the dict shape every lib takes."""
-    env = {}
-    try:
-        lines = read_retry(_read_lines, path)  # the runtime replaces .env on every bind
-    except OSError:
-        return env
-    for line in lines:
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        env[k.strip()] = v.strip().strip("'\"")
-    return env
+    """Minimal .env parse — the dict shape every lib takes. An account's process gets only that
+    account's keys (lib.accounts.read)."""
+    from lib import accounts
+    return accounts.read(path)
 
 
 # Deployment redline L2 (spec §3.2): manager/credentials.ui.json is written by

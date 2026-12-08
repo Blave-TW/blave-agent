@@ -228,7 +228,7 @@ def _request(method, path, env, body=None, params=None, retries=3):
                   if isinstance(body, dict) and k in body}
         fields["intent"] = intent
         guard.check_restart_stop(intent, fields)
-        guard.check_account_hold("okx", intent, fields)
+        guard.check_account("okx", env, intent, fields)
         if intent == "entry" and guard.entry_blocked():
             guard.audit("order_denied_halt", **fields)
             raise guard.Halted(

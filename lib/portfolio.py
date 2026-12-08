@@ -3383,10 +3383,11 @@ _UI_EVENT_COOLDOWN_S = 3600
 
 def _load_ui_mirror():
     """{'amounts': {name: float}, 'exchanges': {name: str}[, 'contracts':
-    {name: root}]} from the UI mirror, or None when absent/invalid (fail-open —
-    see section comment). `contracts` only when the mirror carries the key: a
-    mirror written by a runtime that predates it must not clear the config's
-    overrides (that would trade the saved TMF lots as TXF lots)."""
+    {name: root}][, 'allocations': {name: {account: float}}]} from the UI mirror,
+    or None when absent/invalid (fail-open — see section comment). `contracts`
+    and `allocations` only when the mirror carries the key: a mirror written by a
+    runtime that predates it must not clear the config's overrides (that would
+    trade the saved TMF lots as TXF lots)."""
     try:
         raw = load_json(_UI_MIRROR_PATH)
         amounts = raw.get('amounts')
@@ -3401,6 +3402,13 @@ def _load_ui_mirror():
             if not isinstance(contracts, dict):
                 return None
             out['contracts'] = {str(k): str(v) for k, v in contracts.items() if v in TXF_FAMILY}
+        if 'allocations' in raw:
+            allocations = raw.get('allocations')
+            if not isinstance(allocations, dict) \
+                    or not all(isinstance(row, dict) for row in allocations.values()):
+                return None
+            out['allocations'] = {str(k): {str(a): float(v) for a, v in row.items()}
+                                  for k, row in allocations.items()}
         return out
     except (OSError, ValueError, TypeError):
         return None
@@ -3501,12 +3509,15 @@ def load_portfolio_config():
     if ui is not None and isinstance(config, dict):
         if config.get('amounts') != ui['amounts'] \
                 or config.get('exchanges') != ui['exchanges'] \
-                or ('contracts' in ui and (config.get('contracts') or {}) != ui['contracts']):
+                or ('contracts' in ui and (config.get('contracts') or {}) != ui['contracts']) \
+                or ('allocations' in ui and (config.get('allocations') or {}) != ui['allocations']):
             _ui_override_alert((config.get('amounts'), config.get('exchanges'), ui))
         config['amounts'] = ui['amounts']
         config['exchanges'] = ui['exchanges']
         if 'contracts' in ui:
             config['contracts'] = ui['contracts']
+        if 'allocations' in ui:
+            config['allocations'] = ui['allocations']
     return config
 
 
@@ -3597,15 +3608,46 @@ def strategy_amounts(config=None):
     Deployment redline (L2): a config loaded via load_portfolio_config already
     carries the UI-authoritative amounts (mirror override, incl. over this
     legacy fallback — the mirror always has an `amounts` dict).
+
+    Several accounts (`allocations`, spec multi-account-per-host v3 §3.5): a
+    process started for one account (BLAVE_ACCOUNT) gets that account's
+    dollars; any other process the sum over every account, so every gate that
+    asks "does this strategy trade" sees a strategy funded on any of them.
     """
     config = config if config is not None else load_portfolio_config()
     amounts = config.get('amounts')
     if isinstance(amounts, dict):
-        return {k: float(v) for k, v in amounts.items()}
+        out = {k: float(v) for k, v in amounts.items()}
+        allocations = config.get('allocations')
+        if not allocations:
+            return out
+        from lib import accounts
+        account = accounts.current()
+        if account:
+            return accounts.account_amounts(out, allocations, account)
+        return accounts.total_amounts(out, allocations)
     account_value = float(config.get('account_value', 0))
     leverage      = float(config.get('leverage', 1.0))
     weights       = config.get('weights', {}) or {}
     return {k: account_value * leverage * float(w) for k, w in weights.items()}
+
+
+def funded_names(config=None):
+    """Members with money on any account — "is it trading", whatever process asks."""
+    config = config if config is not None else load_portfolio_config()
+    amounts = config.get('amounts')
+    if isinstance(amounts, dict):
+        from lib import accounts
+        return accounts.funded({k: float(v) for k, v in amounts.items()}, config.get('allocations'))
+    return {k for k, v in strategy_amounts(config).items() if v > 0}
+
+
+def strategy_venues(name, config=None):
+    """The venues `name` trades on: each funded account's venue, else its `exchanges` route."""
+    config = config if config is not None else load_portfolio_config()
+    from lib import accounts
+    return accounts.venues(name, config.get('amounts') or {}, config.get('exchanges') or {},
+                           config.get('allocations'))
 
 
 def _unrouted_member_keys(amounts, exchanges, states, config, book=None):
@@ -4716,9 +4758,9 @@ def _daily_sigma(symbol):
     path every lib already uses). None when it cannot be had: no Blave key in
     .env (nothing to call with, and no network round-trip from a bare
     workspace), a symbol the feed does not carry, too few bars."""
-    from dotenv import dotenv_values
     from lib import data
-    env = dotenv_values()
+    from lib.accounts import platform_env
+    env = platform_env()
     hdrs = {'api-key': env.get('blave_api_key', ''),
             'secret-key': env.get('blave_secret_key', '')}
     if not hdrs['api-key'] and data._kline_source() != 'binance':

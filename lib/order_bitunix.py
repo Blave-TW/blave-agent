@@ -216,7 +216,7 @@ def _request(method, path, env, params=None, retries=3):
     fields = {k: params[k] for k in _AUDIT_KEYS if k in (params or {})}
     fields["intent"] = intent
     guard.check_restart_stop(intent, fields)
-    guard.check_account_hold("bitunix", intent, fields)
+    guard.check_account("bitunix", env, intent, fields)
     if intent == "entry" and guard.entry_blocked():
         guard.audit("order_denied_halt", **fields)
         raise guard.Halted(

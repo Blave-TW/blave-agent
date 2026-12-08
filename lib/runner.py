@@ -10,7 +10,7 @@ except ImportError:
     msvcrt = None
 import numpy as np
 import pandas as pd
-from dotenv import dotenv_values
+from lib.accounts import platform_env
 from lib.execute import update_state, load_state, save_state
 try:
     from lib.winreplace import atomic_replace
@@ -2584,13 +2584,18 @@ def _ladder_sizing_lines(ladder, config):
     from lib.strategy import ladder_sizing
     from lib.portfolio import load_portfolio_config, native_units, strategy_amounts, txf_root
     name, symbol = config.get('STRATEGY_NAME'), config.get('SYMBOL')
+    from lib import accounts
+    from lib.portfolio import strategy_venues
     try:
         cfg = load_portfolio_config()
         amount = strategy_amounts(cfg).get(name)
         spec = (cfg.get('asset_specs') or {}).get(name)
-        exchange = (cfg.get('exchanges') or {}).get(name)
+        exchange = min(strategy_venues(name, cfg), default=None)
+        # several accounts: each sends its own orders, so each amount gets its own rung check
+        shares = (accounts.shares(name, cfg.get('amounts') or {}, cfg.get('exchanges') or {},
+                                  cfg.get('allocations')) if cfg.get('allocations') else {})
     except Exception:
-        amount, spec, exchange = None, None, None
+        amount, spec, exchange, shares = None, None, None, {}
     lots = native_units(spec, *([exchange] if exchange else []))
     if not lots and not exchange:
         try:
@@ -2630,17 +2635,23 @@ def _ladder_sizing_lines(ladder, config):
              + ") — tell the user before deploying"
              if full['min_amount'] is not None else
              f"Scaling in: the base order is {full['base_frac'] * 100:.2f}% of the strategy's amount ({floor_note})"]
-    if amount:
-        if full['skipped']:
-            first = next((k for k, x in enumerate(full['trades']) if x), None)
+    def at(amount, sized, where=""):
+        if sized['skipped']:
+            first = next((k for k, x in enumerate(sized['trades']) if x), None)
             why = ("it never enters at all" if first is None else
                    f"its first order goes out at rung {first}, later than the backtest" if first else
                    "those rungs merge into the next one that trades")
-            lines.append(f"⚠️ WARNING: at the saved amount {amount:,.2f}{unit} live sends nothing for order(s) "
-                         f"{full['skipped']} (0 = base): {why}, so entries and the average cost differ "
+            lines.append(f"⚠️ WARNING: at the saved amount {amount:,.2f}{unit}{where} live sends nothing for order(s) "
+                         f"{sized['skipped']} (0 = base): {why}, so entries and the average cost differ "
                          f"from the backtest — raise the amount or use fewer / flatter rungs")
         else:
-            lines.append(f"Scaling in: at the saved amount {amount:,.2f}{unit} every order trades")
+            lines.append(f"Scaling in: at the saved amount {amount:,.2f}{unit}{where} every order trades")
+    if len(shares) > 1:
+        for acct, share in sorted(shares.items()):
+            at(share, ladder_sizing(share, devs, mult, min_order=min_order, lots=lots, lot=lot or None,
+                                    lot_floor=lot_floor), f" on account {acct}")
+    elif amount:
+        at(amount, full)
     return lines
 
 
@@ -2890,7 +2901,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                 + '\n❌ Backtest refused — set END = None, then re-run.'
             )
 
-    env  = dotenv_values()
+    env  = platform_env()
     hdrs = {'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_secret_key', '')}
 
     out_dir = _REPO_ROOT / 'strategies' / strategy_name

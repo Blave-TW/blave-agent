@@ -648,8 +648,8 @@ def _check_freshness(mod, expected):
     not a "not ready yet".
     """
     global _dead
-    from dotenv import dotenv_values
-    env = dotenv_values()
+    from lib.accounts import platform_env
+    env = platform_env()
     hdrs = {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}
 
     # Same closed-bars-only scope as the runner's tick: a forming crypto bar must not count
@@ -1400,9 +1400,9 @@ def _tw_holiday(day, unknown=False):
     the weekday rules still hold)."""
     types = _tw_closed_types()
     try:
-        from dotenv import dotenv_values
+        from lib.accounts import platform_env
         from lib.data import fetch_twstock_holidays
-        env = dotenv_values()
+        env = platform_env()
         table = fetch_twstock_holidays({"api-key": env.get("blave_api_key", ""),
                                         "secret-key": env.get("blave_secret_key", "")}, day.year)
     except Exception:

@@ -49,6 +49,7 @@ for _p in (ROOT, HERE):
 
 from lib.data import normalize_symbol  # noqa: E402
 from lib import venue_traits  # noqa: E402
+from lib import accounts  # noqa: E402
 from lib.venue_wiring import read_env  # noqa: E402
 try:
     from lib.winreplace import load_json  # noqa: E402
@@ -201,7 +202,9 @@ def running_pids(name, ps_text):
 
 def portfolio_members(cfg):
     """{strategy: exchange or None} — the key union the reconciler trades off
-    (same as the runtime's delete guard: amounts | weights | exchanges)."""
+    (same as the runtime's delete guard: amounts | weights | exchanges). With
+    several accounts (`allocations`) the value is the set of venues it trades
+    on (lib.accounts.venues), so another account's venue is not missed."""
     out = {}
     if not isinstance(cfg, dict):
         return out
@@ -212,9 +215,18 @@ def portfolio_members(cfg):
                 out.setdefault(k, None)
     ex = cfg.get("exchanges")
     if isinstance(ex, dict):
+        allocations = cfg.get("allocations")
         for k, v in ex.items():
-            out[k] = v if isinstance(v, str) else None
+            if allocations:
+                out[k] = frozenset(accounts.venues(k, cfg.get("amounts") or {}, ex, allocations))
+            else:
+                out[k] = v if isinstance(v, str) else None
     return out
+
+
+def _routed_to(route, venue):
+    """A portfolio_members value names `venue`."""
+    return route == venue or (isinstance(route, frozenset) and venue in route)
 
 
 def canonical_symbol(symbol):
@@ -293,7 +305,7 @@ def find_conflicts(strategies_dir, schedule_text, ps_text, members, venue, key_n
             continue
         live = (any(p.search(l) for p in strategy_line_patterns(name) for l in lines)
                 or bool(running_pids(name, ps_text)))
-        if is_generic and members.get(name) == venue:
+        if is_generic and _routed_to(members.get(name), venue):
             # routing lives in portfolio_config, not in the strategy's files
             live = same_key = True
         elif is_generic:

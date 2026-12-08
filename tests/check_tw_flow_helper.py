@@ -31,7 +31,7 @@ import pandas as pd
 import lib.data as D
 import lib.runner as runner
 
-runner.dotenv_values = lambda *a, **k: {}   # never read the workspace .env
+runner.platform_env = lambda: {}   # never read the workspace .env
 
 fails = 0
 

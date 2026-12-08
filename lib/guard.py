@@ -393,6 +393,48 @@ def check_account_hold(venue, intent, fields=None):
         f"reaching the venue)")
 
 
+# ── which account a key belongs to (spec multi-account-per-host v3 §4.4) ────
+# A machine can hold several accounts of one venue. The account an order goes to is found from the
+# key it is signed with — its value against every account's key in .env — never from a name or a
+# marker the caller could set. A process started for one account (BLAVE_ACCOUNT) sends only with
+# that account's key, cancels included. On a machine with more than one account, a key that is no
+# account's may still close and cancel (a position it opened must stay closable) but never open,
+# protect or change leverage. A machine with one account is not refused here.
+_UNKNOWN_KEY_BLOCKS = frozenset(("entry", "protective", "leverage"))
+
+
+def check_account(venue, env, intent, fields=None):
+    """Every crypto order-lib gate calls this right after check_restart_stop: the key's account,
+    then the venue's account hold."""
+    fields = fields or {}
+    if venue != "paper":
+        _check_key_account(venue, env, intent, fields)
+    check_account_hold(venue, intent, fields)
+
+
+def _check_key_account(venue, env, intent, fields):
+    from lib import accounts
+    process = accounts.current()
+    multi = accounts.multi_account()
+    if process is None and not multi:
+        return
+    owners = accounts.key_owners(venue, env or {})
+    if process is not None:
+        if process in owners:
+            return
+        audit("order_denied_account_mismatch", **{**fields, "intent": intent, "venue": venue,
+                                                  "account": process, "key_account": sorted(owners)})
+        raise Halted(
+            f"{venue}: this process trades account {process}, and the key for this {intent} order "
+            f"is {'account ' + ', '.join(sorted(owners)) if owners else 'no account of this machine'}"
+            f"'s — refused before reaching the venue")
+    if not owners and intent in _UNKNOWN_KEY_BLOCKS:
+        audit("order_denied_unknown_key", **{**fields, "intent": intent, "venue": venue})
+        raise Halted(
+            "這把金鑰不是這台登記的任何帳戶，多帳戶主機上不能用它開倉；請到自動下單頁把它加成帳戶。"
+            f"({venue} {intent} refused before reaching the venue; closes and cancels with it still go)")
+
+
 def halt_info():
     """Attribution dict from the HALT file, or None if not halted.
     Unreadable content still counts as halted — existence is what matters."""

@@ -632,12 +632,6 @@ def _exec_spec_clean(spec):
     return None
 
 
-def _scoped_total(row):
-    """No account but the legacy one until the multi-account lib lands: lib/accounts.py is imported only once a
-    runtime that freezes it (1.1.191) is everywhere."""
-    return 0.0
-
-
 def portfolio_execution(config):
     """The one execution spec every order of this portfolio uses.
 
@@ -660,8 +654,10 @@ def portfolio_execution(config):
     allocations = cfg.get("allocations") if isinstance(cfg.get("allocations"), dict) else {}
     weight = {}
     for name, amt in amounts.items():
+        row = allocations.get(name)
         try:
-            amt = float(amt) + _scoped_total(allocations.get(name))
+            amt = float(amt) + sum(float(v) for a, v in (row.items() if isinstance(row, dict) else ())
+                                   if re.fullmatch(r"[a-z0-9]{2,20}__a[0-9]{1,3}", str(a)))
         except (TypeError, ValueError):
             continue
         if not amt > 0 or amt == float("inf"):
