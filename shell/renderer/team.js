@@ -494,9 +494,9 @@ function teamRefusalText(res) {
 function teamErrBtn(text, again, onReload, saveToo) {
   if (!teamOn() || !text || text !== TEAM_ERR.text || !TEAM_ERR.refusal) return null;
   const rf = TEAM_ERR.refusal, st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = teamCloud(st);
-  if ((rf.code === "CONFIG_CHANGED" || rf.code === "CFG_UNREAD") && onReload) return teamBtn("btn-quiet", t("team.chg.reload"), () => { teamAct("cfg_reload"); onReload(); });
+  if ((rf.code === "CONFIG_CHANGED" || rf.code === "CFG_UNREAD") && onReload) return teamBtn("btn-quiet hit44", t("team.chg.reload"), () => { teamAct("cfg_reload"); onReload(); });
   if (rf.code !== "DEPLOY_LOCKED" || !c || c.team_host.role !== "owner" || !again) return null;
-  const b = teamBtn("btn-quiet", t(saveToo ? "team.lock.forceSave" : "team.lock.force"), async () => {
+  const b = teamBtn("btn-quiet hit44", t(saveToo ? "team.lock.forceSave" : "team.lock.force"), async () => {
     if (b.disabled) return; b.disabled = true;
     const r = await window.blave.team("lock/release", {}).catch(() => null);
     if (!(r && r.ok)) { b.disabled = false; srSay(teamErrText(r)); return; }

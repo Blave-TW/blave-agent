@@ -239,6 +239,9 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     const errNode = { err: 1 }; bc.f({ title: "x", lines: [], ok: "y", more: ["a"], err: errNode, onOk() {} });
     t("M3 框內錯誤行在〔細節〕之後(最後一個),同意框與移除、關掉、退出框都走 err 不走 extra", kids[kids.length - 1] === errNode && kids.indexOf("DETAILS") === kids.length - 2
       && /err: teamBoxErr\(teamErrText\(r\)\), moreOpen, onOk: run/.test(src) && /err: err \? teamBoxErr\(err\) : null, onOk: \(\) => run\(q\)/.test(src) && !/extra: teamBoxErr/.test(src));
+    // 錯誤行句尾的〔強制放開〕〔重新載入〕(teamErrBtn)也帶 hit44;共用的 .btn-quiet 不動
+    { const eb = src.slice(src.indexOf("function teamErrBtn("), src.indexOf("\n}\n", src.indexOf("function teamErrBtn(")));
+      t("錯誤行的〔強制放開〕〔重新載入〕兩顆都帶 hit44", (eb.match(/teamBtn\("btn-quiet hit44"/g) || []).length === 2 && (eb.match(/teamBtn\("btn-quiet"/g) || []).length === 0); }
     // S1:表頭「本期 AI」tooltip 觸發字熱區上下補到 44
     t("S1 本期 AI 的 tooltip 觸發字熱區 44 高", /\.tm-gl \.tipl::before \{[^}]*height: 44px;/.test(css)); }
 
