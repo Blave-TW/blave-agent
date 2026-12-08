@@ -238,6 +238,20 @@ unroute()
 
 # the 永豐 worker refuses a routed request even if one reached it
 import lib.sinopac_worker as sw  # noqa: E402
+check(os.path.normpath(sw.CTPRO_ROUTE_PATH) == os.path.normpath(os.path.join(os.path.dirname(ROOT), "credentials",
+                                                                             "ctpro_route.json")),
+      f"L7a the 永豐 worker reads the same route file as lib/ctpro_route ({sw.CTPRO_ROUTE_PATH})")
+sw.CTPRO_ROUTE_PATH = cr.ROUTE_PATH
+twin = []
+for raw in (None, '{"venue": "sinopac", "on": true, "folder": "x"}', '{"venue": "sinopac", "on": false}',
+            '{"venue": "capital", "on": true}', '["sinopac"]', "{broken", '{"venue": "sinopac", "on": "yes"}'):
+    unroute()
+    if raw is not None:
+        route(raw=raw)
+    twin.append((raw, sw._ctpro_routed(), cr.routed("sinopac")))
+check(all(a_ == b_ for _, a_, b_ in twin) and [a_ for _, a_, _ in twin] == [False, True, False, False, True, True, False],
+      f"L7b the worker's own route read answers as ctpro_route.routed('sinopac') does, unreadable = routed ({twin})")
+unroute()
 route("sinopac")
 req = {"venue": "sinopac", "market": "futures", "symbol": "TMF", "action": "buy", "qty": 1, "unit": "lots",
        "intent": "entry", "expires_at": time.time() + 60}
