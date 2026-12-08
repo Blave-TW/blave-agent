@@ -19,7 +19,13 @@ from lib import venue_traits
 
 # half-updated workspace: an older lib/venue_traits.py (the update keeps one the user edited) has no
 # venue_of — one exchange account per machine then
-venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 
 VENUES = {
     "binance": ("API_KEY", "SECRET_KEY"),

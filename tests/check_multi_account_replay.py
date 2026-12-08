@@ -408,6 +408,33 @@ check(r.get("share") == [{"book_cap": 2.0}, 2.0],
       "P1-2 close_symbol --account binance__a2: the park cap and the partial-fill cut read A2's book (2), "
       "not the legacy one (3)", r.get("share"))
 
+# ── audit B R-P2-2: every account's flatten already running → the machine record is left as it was ──
+import fcntl  # noqa: E402
+ws = make_ws("busy")
+held = []
+for rel in ("state/flatten.lock", "state/accounts/binance__a2/flatten.lock", "state/accounts/okx__a3/flatten.lock"):
+    os.makedirs(os.path.dirname(os.path.join(ws, rel)), exist_ok=True)
+    fh = open(os.path.join(ws, rel), "a+")
+    fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    held.append(fh)
+PREV = {"close_id": "earlier", "done_at": 1.0, "ok": True}
+write(ws, "state/last_flatten.json", PREV)
+env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+env.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_CLOCK_PROBE": "0"})
+r = subprocess.run([PY, "manager/flatten.py", "--close-id", "now"], cwd=ws, env=env, capture_output=True, text=True,
+                   timeout=300)
+check(r.returncode == 3 and read(ws, "state/last_flatten.json") == PREV,
+      "R-P2-2 every account's flatten already running: exit 3, state/last_flatten.json left as it was",
+      (r.returncode, read(ws, "state/last_flatten.json"), r.stderr[-400:]))
+for fh in held:
+    fh.close()
+os.remove(os.path.join(ws, "state/last_flatten.json"))
+r = subprocess.run([PY, "manager/flatten.py", "--close-id", "now"], cwd=ws, env=env, capture_output=True, text=True,
+                   timeout=300)
+check(os.path.exists(os.path.join(ws, "state/last_flatten.json")) is False or
+      read(ws, "state/last_flatten.json").get("done_at") is not None,
+      "R-P2-2 …a machine-wide run that ends always leaves a finished record, never `running`")
+
 # ── ⑪ the old lib ──
 old = os.path.join(BASE, "old-lib")
 os.makedirs(old)

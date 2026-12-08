@@ -121,7 +121,13 @@ def _one_account_path(path, account=None):
 
 
 p = getattr(guard, "p", None) or _one_account_path
-venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 from lib.portfolio import _record_order_error as _pf_record_order_error
 from lib.portfolio import (_append_reconciler_log, _load_ledger_seed,
                            ledger_positions, load_portfolio_config,
@@ -1919,6 +1925,9 @@ def flatten_accounts(account_ids, argv):
                                 "close positions at the exchange yourself (啟動下單 resumes "
                                 "trading, it does not close)")
             logging.info("close-all: restart stop without a close-all pass — nothing closed")
+            if REQUEST_ID is not None:   # as the one-account run: a request of its own gets its result
+                now = time.time()
+                _write_last(_outcome(False, now, now))
             return False
         relayed = guard.relay_close_all_pass(account_ids)
         missing = sorted(set(account_ids) - set(relayed))
@@ -1929,6 +1938,11 @@ def flatten_accounts(account_ids, argv):
     import subprocess
     script = os.path.abspath(__file__)
     started = time.time()
+    try:   # put back as it was when every account's flatten finds another one running (they write nothing)
+        with open(LAST_PATH, "rb") as f:
+            before = f.read()
+    except OSError:
+        before = None
     _write_last(_outcome(False, started, None))   # running: what the page and the unbind wait on
     procs = {}
     for account in account_ids:
@@ -1941,10 +1955,27 @@ def flatten_accounts(account_ids, argv):
     codes = {a: p.wait() for a, p in procs.items()}
     logging.info(f"close-all: per-account results {codes}")
     if len(codes) == len(account_ids) and codes and all(c == EXIT_ALREADY_RUNNING for c in codes.values()):
+        _restore_last(before)
         return ALREADY_RUNNING
     ok = len(codes) == len(account_ids) and all(c == 0 for c in codes.values())
     _write_last(_merged_outcome(account_ids, codes, started, ok))
     return ok
+
+
+def _restore_last(before):
+    """LAST_PATH as it was before this run (None = there was none): a run that closed nothing leaves
+    the record of the one that did — the loser of the lock never writes (_singleflight's rule)."""
+    try:
+        if before is None:
+            os.remove(LAST_PATH)
+            return
+        tmp = f"{LAST_PATH}.{os.getpid()}.tmp"
+        with open(tmp, "wb") as f:
+            f.write(before)
+        from lib.winreplace import atomic_replace
+        atomic_replace(tmp, LAST_PATH)
+    except (OSError, ImportError) as e:
+        logging.error(f"close-all: {LAST_PATH} not restored ({type(e).__name__}: {e})")
 
 
 def _merged_outcome(account_ids, codes, started, ok):

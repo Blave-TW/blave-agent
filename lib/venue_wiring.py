@@ -42,7 +42,13 @@ def _one_account_path(path, account=None):
 
 
 p = getattr(guard, "p", None) or _one_account_path
-venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 from lib.portfolio import load_portfolio_config, market_key, split_key, spot_scope
 try:
     from lib.winreplace import load_json, read_retry

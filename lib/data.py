@@ -8893,7 +8893,11 @@ def _us_live_gate(sym):
     from lib import stock_perps, venue_traits
     if not venues:
         raise UsStockNotHere(_us_not_live(f"「{name}」還沒綁交易所"))
-    venue_of = getattr(venue_traits, 'venue_of', None) or (lambda v: v)   # an older venue_traits: one account
+    venue_of = getattr(venue_traits, 'venue_of', None)
+    if venue_of is None:   # an older venue_traits: one account per machine, or refuse
+        if os.environ.get('BLAVE_ACCOUNT'):
+            raise ImportError("lib/venue_traits.py predates exchange accounts")
+        venue_of = lambda v: v  # noqa: E731
     if any(v != 'paper' and not venue_traits.get(venue_of(v), 'perp') for v in venues):
         raise UsStockNotHere(_us_not_live(f"「{name}」綁的是台灣期貨商,美股訊號只能下加密交易所的股票永續"))
     if symbol is None:

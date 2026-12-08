@@ -340,23 +340,37 @@ write("manager/credentials.ui.json", {"ids": ["binance", "binance__a2"]})
 with Acct("binance__a2"):
     check(vw.detect_venue(vw.read_env()) == "binance", "D …and A2's once its id is listed")
 rm("manager/credentials.ui.json")
-# half-updated: a guard.py / venue_traits.py the update kept (edited by the user) predates accounts (audit B P2-5)
-half = os.path.join(BASE, "half")
-os.makedirs(os.path.join(half, "manager"))
-shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(half, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
-for name in ("close_symbol.py", "flatten.py", "reconciler.py"):
-    shutil.copy(os.path.join(ROOT, "manager", name), os.path.join(half, "manager", name))
-for name in ("guard.py", "venue_traits.py"):
-    subprocess.run(f"git -C {ROOT} show 2bfedd5d:lib/{name} > {os.path.join(half, 'lib', name)}", shell=True,
-                   check=True)
+# half-updated: a guard.py / venue_traits.py the update kept (edited by the user) predates accounts (audit B
+# P2-5, R-P1). The old files are made here from today's (no git history needed): the names they lack removed.
+import re as _re  # noqa: E402
+g_src = open(os.path.join(ROOT, "lib", "guard.py"), encoding="utf-8").read()
+OLD_GUARD = g_src[:g_src.index("try:\n    from lib.accounts import p")] + g_src[g_src.index("HALT_PATH = "):]
+OLD_GUARD = OLD_GUARD.replace('p("state/venue_account.json")', '"state/venue_account.json"').replace(
+    'p("state/venue_account.json", account)', '"state/venue_account.json"')
+vt_src = open(os.path.join(ROOT, "lib", "venue_traits.py"), encoding="utf-8").read()
+OLD_VT = _re.sub(r"\ndef venue_of\(account_id\):.*?\n\n\n", "\n", vt_src, flags=_re.S)
+check("def venue_of" not in OLD_VT and "\ndef p(" not in OLD_GUARD.split("HALT_PATH")[0] and "p(" not in
+      OLD_GUARD[OLD_GUARD.index("ACCOUNT_GUARD_PATH ="):OLD_GUARD.index("ACCOUNT_GUARD_PATH =") + 60],
+      "D fixtures: an old venue_traits without venue_of, an old guard without p")
 IMPORT_ALL = ("import sys, os\nsys.path[:0] = ['.', 'manager']\nimport lib.portfolio, lib.execute, "
               "lib.venue_wiring, lib.venue\nimport close_symbol, reconciler\nimport flatten\nprint('IMPORTED')")
-r = py(IMPORT_ALL, cwd=half)
-check("IMPORTED" in r.stdout, "D half-updated (old guard, old venue_traits): flatten, reconciler, close_symbol and "
-      "the lib import — 全部平倉 still runs", r.stderr[-400:])
-r = py(IMPORT_ALL, {"BLAVE_ACCOUNT": "binance__a2"}, cwd=half)
-check("IMPORTED" not in r.stdout and "ImportError" in r.stderr,
-      "D …while an account's process refuses to run on them", r.stderr[-300:])
+for label, old in (("old guard and venue_traits", {"guard.py": OLD_GUARD, "venue_traits.py": OLD_VT}),
+                   ("only venue_traits old", {"venue_traits.py": OLD_VT}),
+                   ("only guard old", {"guard.py": OLD_GUARD})):
+    half = tempfile.mkdtemp(prefix="half-", dir=BASE)
+    os.makedirs(os.path.join(half, "manager"))
+    shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(half, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("close_symbol.py", "flatten.py", "reconciler.py"):
+        shutil.copy(os.path.join(ROOT, "manager", name), os.path.join(half, "manager", name))
+    for name, text in old.items():
+        with open(os.path.join(half, "lib", name), "w", encoding="utf-8") as f_:
+            f_.write(text)
+    r = py(IMPORT_ALL, cwd=half)
+    check("IMPORTED" in r.stdout, f"D half-updated ({label}): flatten, reconciler, close_symbol and the lib import "
+          "— 全部平倉 still runs", r.stderr[-400:])
+    r = py(IMPORT_ALL, {"BLAVE_ACCOUNT": "binance__a2"}, cwd=half)
+    check("IMPORTED" not in r.stdout and "ImportError" in r.stderr,
+          f"D half-updated ({label}): an account's process refuses to run on them", r.stdout[-200:] + r.stderr[-300:])
 os.chdir(WS)
 
 # ── E. update_workspace ──

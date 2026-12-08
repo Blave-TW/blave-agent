@@ -18,7 +18,13 @@ def _one_account_path(path, account=None):
 
 
 p = getattr(guard, "p", None) or _one_account_path
-venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 try:
     from lib.accounts import scoped_total as _scoped_total  # runtime/exec_style has its own copy
 except ImportError:  # half-updated workspace (lib/accounts.py not landed): no account but the legacy one
