@@ -257,6 +257,12 @@ function spPaintNote(note) {
   // fail 態:句子裡的「設定」做成連結,到自動下單 › 設定分頁(帳戶與金鑰在那裡)
   if (note.go === "set") { const w = t("tr.tab.set"), i = text.indexOf(w);
     if (i >= 0) { const g = trEl("button", "btn-quiet", w); g.type = "button"; g.addEventListener("click", () => trOpen("set")); n.append(text.slice(0, i), g, text.slice(i + w.length)); return; } }
+  // 團隊主機的拒收(讀不到存檔版本、版本衝突):句子講「重新載入後再改」,旁邊就要有〔重新載入〕(同儲存列與確認框,renderer/team.js teamErrBtn)。
+  // 這裡沒有框可重開,不給〔強制放開〕(again = null)
+  if (note.err && note.text != null && typeof teamErrBtn === "function") {
+    const rb = teamErrBtn(note.text, null, () => { TR_BAGS.cloud.spErr = null; trTeamReload(); if (typeof hoPaint === "function") hoPaint(); });
+    if (rb) { n.append(text, " ", rb); return; }
+  }
   if (at < 0) { n.textContent = text; return; }
   const a = trEl("button", "btn-quiet", text.slice(at, at + word.length)); a.type = "button"; a.addEventListener("click", () => poOpen("cfg", true));
   n.append(text.slice(0, at), a, text.slice(at + word.length));

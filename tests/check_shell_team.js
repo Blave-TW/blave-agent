@@ -88,7 +88,8 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   // ── 畫面:開關關著(feature-flags 沒給 team)時,每個入口回「不是團隊」,呼叫點走原本那條 ──
   const mkCtx = (flags) => {
     const el = () => ({ hidden: true, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {}, contains: () => false }, appendChild() {}, append() {}, dataset: {} });
-    const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", can_run: false }, hasToken: true, document: { querySelector: () => el(), activeElement: null },
+    const mkBtn = () => { const b = { listeners: {}, dataset: {}, type: "", className: "", textContent: "", setAttribute() {}, addEventListener(k, f) { b.listeners[k] = f; } }; return b; };
+    const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", can_run: false }, hasToken: true, document: { querySelector: () => el(), activeElement: null, createElement: mkBtn },
       window: { blave: { featureFlags: async () => flags, team: async () => ({ ok: false, code: "TEAM_OFF" }) } }, $: () => el(), localStorage: { getItem: () => null, setItem() {} },
       trackEvent() { ctx.tracked = (ctx.tracked || 0) + 1; }, setCat() {}, console, Promise, setTimeout };
     ctx.t = (k, v) => { let s = (STR.zh && STR.zh[k]) || k; if (v) for (const x in v) s = s.split("{" + x + "}").join(v[x]); return s; };
@@ -118,12 +119,26 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && sent.length === 2 && sent[0][0] === "halt" && sent[1][0] === "amounts" && sent[1][3] === 4, { r1, sent });
     const tx = on.teamRefusalText(r1);
     t("讀不到存檔版本那句 + 〔重新載入〕", tx === "讀不到主機上的設定，重新載入後再改。" && !!on.teamErrBtn && /rf\.code === "CONFIG_CHANGED" \|\| rf\.code === "CFG_UNREAD"\) && onReload/.test(teamSrc0())); }
+  // 策略頁頭〔儲存〕直送失敗(portfolio.js spPaintNote,沒有框可重開):讀不到存檔版本那句旁邊也要有〔重新載入〕,按了清掉那句並重讀
+  { const pf = read(path.join(R, "portfolio.js")), i = pf.indexOf("function spPaintNote("), body = pf.slice(i, pf.indexOf("\nfunction ", i + 10));
+    const tx = on.teamRefusalText({ team: { code: "CFG_UNREAD", name: null, owner: false } }), node = { kids: [], classList: { remove() {}, toggle() {} }, set textContent(v) { node.kids = v ? [v] : []; }, append(...a) { node.kids.push(...a); } };
+    let reloaded = 0, repainted = 0;
+    const pc = { $: () => node, t: on.t, trEl: () => ({}), teamErrBtn: on.teamErrBtn, TR_BAGS: { cloud: { spErr: tx } }, trTeamReload: () => { reloaded++; }, hoPaint: () => { repainted++; }, trOpen() {}, poOpen() {} };
+    vm.createContext(pc); vm.runInContext(body + "\nthis.f = spPaintNote;", pc);
+    pc.f({ text: tx, err: true });
+    const btn = node.kids.find((k) => k && typeof k === "object" && k.listeners);
+    if (btn) btn.listeners.click();
+    t("策略頁頭:讀不到存檔版本那句接〔重新載入〕(同一支 teamErrBtn),按了清掉那句、重讀、重畫頁頭", node.kids[0] === tx && !!btn && btn.textContent === "重新載入"
+      && reloaded === 1 && repainted === 1 && pc.TR_BAGS.cloud.spErr === null, node.kids);
+    const n2 = { kids: [], classList: { remove() {}, toggle() {} }, set textContent(v) { n2.kids = v ? [v] : []; }, append(...a) { n2.kids.push(...a); } };
+    pc.$ = () => n2; pc.f({ text: "別的失敗", err: true });
+    t("策略頁頭:別的失敗句照舊只有字", n2.kids.length === 1 && n2.kids[0] === "別的失敗"); }
   t("拒收句:分鐘 ≥2、1 分鐘內、讀不到名字的版本衝突", on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "小明", min: 4 } }) === "小明正在修改團隊主機，約 4 分鐘後放開。" && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "Ray", min: 1 } }) === "Ray 正在修改團隊主機，1 分鐘內放開。"
     && on.teamRefusalText({ team: { code: "CONFIG_CHANGED", name: null, owner: false } }) === "下單設定剛被改過，重新載入後再改。"
     && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: null, owner: false, min: 3 } }) === "有人正在修改團隊主機，約 3 分鐘後放開。");   // 讀不到名字寫「有人」,不寫「建立者」或「隊友」
   t("灰點:沒看過才亮;人在雲端那一邊就記成看過", on.teamNewDot(cloudTeam, false) === true);
-  t("402 卡:成員看到團隊額度用完那句,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }; on.sysLz = (f) => f(); on.teamPayerEmptyCard(cd); on.teamPayerEmptyCard(cd);
-    return !!s && s.text === "團隊的 Blave AI 額度用完了，這一輪沒有跑。請阿哲儲值。" && !s.label && on.tracked === 1; })());
+  t("402 卡:成員看到團隊額度用完那句,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }, n0 = on.tracked || 0; on.sysLz = (f) => f(); on.teamPayerEmptyCard(cd); on.teamPayerEmptyCard(cd);
+    return !!s && s.text === "團隊的 Blave AI 額度用完了，這一輪沒有跑。請阿哲儲值。" && !s.label && on.tracked - n0 === 1; })());
 
   // ── 〔強制放開〕的鈕字照放開之後會發生什麼(設計 SPEC §十):金額那兩處不說「並儲存」、也不替建立者按儲存;下單方式才說並重送 ──
   { const tr = read(path.join(R, "trade.js")), cf = /teamErrBtn\(opt\.err, ([^\n]*?)\) : null;/.exec(tr), bar = /teamErrBtn\(TR\.saveErr, ([\s\S]{0,700}?), trTeamReload\) : null;/.exec(tr);
