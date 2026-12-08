@@ -4,7 +4,9 @@
    app.js／trade.js 的呼叫點走原本那條,畫面跟 0.1.73 逐字相同。
    名字與團隊名是別人填的字:一律 textContent、截 20 字(spec §3.6 S11);代入後才補中英之間的空格(teamZs)。 */
 const TEAM = { on: false, data: null, usage: null, loading: false, readErr: null, refused: null, msg: null, copied: false,
-  audit: { open: false, data: null, err: false, busy: false } };
+  gen: 0, inflight: false, failAt: 0, audit: { open: false, data: null, err: false, busy: false } };
+// 畫面函式(帳號頁、雲端起點)順手補讀團隊時的節流:同時只一個請求、失敗後隔這麼久才再試(稽核 P1-2:失敗會重畫、重畫又重打)
+const TEAM_RETRY_MS = 60 * 1000;
 const TEAM_NAME_MAX = 20;
 
 function teamOn() { return TEAM.on === true; }
@@ -38,15 +40,33 @@ function teamCatSync() {
 }
 async function teamLoad() {
   if (!teamOn() || !hasToken) return null;
+  const gen = TEAM.gen;
   TEAM.loading = !TEAM.data; if (TEAM.loading) teamPaint();
-  const r = await window.blave.team("team", {}).catch(() => null);
+  TEAM.inflight = true;
+  let r = null;
+  try { r = await window.blave.team("team", {}).catch(() => null); } finally { if (gen === TEAM.gen) TEAM.inflight = false; }
+  if (gen !== TEAM.gen) return null;   // 在途時換了帳號:這一份是上一個人的
   TEAM.loading = false;
-  if (r && r.ok) { TEAM.data = r.body; TEAM.readErr = null; }
-  else if (!r || r.code !== "ACCOUNT_CHANGED") TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail";
-  if (teamSharing()) { const u = await window.blave.team("ai_usage", {}).catch(() => null); TEAM.usage = u && u.ok ? u.body : null; } else TEAM.usage = null;
+  if (r && r.ok) { TEAM.data = r.body; TEAM.readErr = null; TEAM.failAt = 0; }
+  else if (r && r.code === "ACCOUNT_CHANGED") { teamReset(); return null; }
+  else { TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail"; TEAM.failAt = Date.now(); }
+  if (teamSharing()) { const u = await window.blave.team("ai_usage", {}).catch(() => null); if (gen !== TEAM.gen) return null; TEAM.usage = u && u.ok ? u.body : null; } else TEAM.usage = null;
   teamPaint();
   if (!$("set-plan").hidden) planPaint();
+  if (typeof envPlanChanged === "function") envPlanChanged();   // 雲端起點那句「等 X 開放」照新讀到的團隊重畫
   return TEAM.data;
+}
+// 畫面函式裡要團隊資料時叫這支,不直接叫 teamLoad:已有資料、在途、剛失敗過都不打
+function teamEnsure() {
+  if (!teamOn() || !hasToken || TEAM.data || TEAM.inflight || Date.now() - TEAM.failAt < TEAM_RETRY_MS) return;
+  teamLoad();
+}
+// 登出、登入、換帳號(app.js 每個作廢策略庫快取的地方一起叫):上一個帳號的團隊、邀請連結、用量都不能留在畫面上;在途的回應由 gen 丟掉
+function teamReset() {
+  TEAM.gen++; TEAM.data = null; TEAM.usage = null; TEAM.readErr = null; TEAM.refused = null; TEAM.msg = null; TEAM.copied = false;
+  TEAM.inflight = false; TEAM.failAt = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
+  TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
+  teamPaint();
 }
 function teamOpen() { TEAM.msg = null; TEAM.audit.open = false; teamPaint(); teamLoad(); }
 
@@ -362,7 +382,7 @@ const TEAM_BAL = { state: null };
 function teamBalSet(r) { TEAM_BAL.state = r && r.payer === "team" ? r.teamCredit : null; }
 function teamPlanRows(box) {
   if (!teamPayer()) return false;
-  if (!TEAM.data) teamLoad();
+  teamEnsure();
   const owner = teamPayerName(), team = teamName(), pl = (acct && acct.plan) || {};
   const st = { ok: "team.ac.ok", low: "team.ac.low", used_up: "team.ac.up" }[TEAM_BAL.state] || null;
   const row = (k, v, sub) => {
@@ -400,7 +420,9 @@ function teamTbEditing(st) {
 function teamStoppedText(st) { const c = teamCloud(st); return c && c.team_host.role === "member" ? tt("team.hostStopped", { owner: c.team_host.owner_name || "" }) : null; }
 // 在隊但還不能用團隊主機:雲端起點頂上一句「等 X 開放團隊主機。」;起點原本的開通內容照留
 function teamCloudWait() {
-  if (!teamOn() || !TEAM.data || TEAM.data.role !== "member" || !TEAM.data.team_host) return null;
+  if (!teamOn()) return null;
+  if (!TEAM.data) { teamEnsure(); return null; }   // 雲端起點直接打開時團隊還沒讀過(稽核 S-4):讀一次,回來由 teamLoad 重畫
+  if (TEAM.data.role !== "member" || !TEAM.data.team_host) return null;
   return TEAM.data.team_host_detail && TEAM.data.team_host_detail.member_access ? null : tt("team.mWait", { owner: teamOwnerName() });
 }
 /* 剛被同意:頂列「雲端」那格右上一顆中性灰點,不自動切過去(他可能正在本機做事)。看過(切到雲端那一邊)就清;

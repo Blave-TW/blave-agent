@@ -628,7 +628,7 @@ async function acctSignOut() {
   if (typeof wdPaint === "function") wdPaint(); if (typeof udGatePaint === "function") udGatePaint();   // 歡迎頁的資料清單退回沒登入那一版;資料頁 Blave 那一列換回〔登入 Blave〕
   MP.freeOnly = false; if (mpFreeSync()) mpPaint();   // 綁卡前額度的鎖跟著帳號走:登出才清(讀不到狀態不清)
   RPC_CACHE.clear();   // 上一個帳號的雲端報告不能在下一個帳號點同名策略時先畫出來
-  if (typeof libInvalidate === "function") libInvalidate();   // 策略庫的 purchased / 閘門是這個帳號的
+  if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset();   // 策略庫的 purchased / 閘門是這個帳號的
   if (typeof rptInvalidate === "function") rptInvalidate();   // 雲端報告也是
   // 伺服器那顆沒撤到(離線、逾時):本機已經登出,但要講清楚還差一步、去哪裡補
   const warn = () => { if (!r.revoked) setHint({ text: t("cn.blave.signOutLocalOnly") }); };
@@ -680,7 +680,7 @@ async function blaveGoNow(b) {
     // 手上已經有 token:直接切過去,不再開一次瀏覽器。
     if (tok) {
       // 從別的引擎切回來時 hasToken 本來就是 true:只有真的翻轉(登出後再按)才作廢策略庫/報告快取
-      if (!hasToken) { hasToken = true; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); }
+      if (!hasToken) { hasToken = true; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); }
       await window.blave.saveConnection({ kind: "blave" });
     }
   } finally { connectLock(null); }
@@ -696,7 +696,7 @@ async function blaveGoNow(b) {
   try {
     // 同意頁的 <lang> 收 en/zh/cn/…,跟我們的語系代號同一組,直接送。"blave" = 為了用 Blave AI 登入:還不能跑就不搶前景(main.js loginFocus)
     const lr = await oauthStart(LANG, "blave");
-    hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
+    hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
     await window.blave.saveConnection({ kind: "blave" });
     if (!(lr && lr.phoneOff)) setHint(null);   // oauthPending 到 finally 才放,進門那次偵測不會替它清;phoneOff 那句(手機對話已關)要留
     enterWorkspace("blave", {});
@@ -4828,7 +4828,7 @@ function blaveLoginFlow(card) {
     trackFeature("login_click");
     try {
       const lr = await oauthStart(LANG);
-      oauthPending = false; waitChanged(); hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
+      oauthPending = false; waitChanged(); hasToken = true; acct = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint();
       mpInit("blave");                         // 失效期間型錄抓回來是空的
       // 手機對話被關掉那句:setHint 寫不到這張卡,人又正看著它,接在同一行(CJK 句號結尾直接接)
       const okText = () => { const a = t("fault.authOk"); return lr && lr.phoneOff ? a + (/[。！？]$/.test(a) ? "" : " ") + t("ph.offRelogin") : a; };
@@ -5626,7 +5626,7 @@ async function planLogin() {
   // 取消或失敗:留在原地,這裡不報錯;原因回給呼叫端(策略庫要分取消與失敗)。token 換到之後的查帳號失敗不算登入失敗,所以分兩段
   catch (e) { planErr = null; const code = (((e && e.message) || "").match(/\b[A-Z][A-Z_]{3,}\b/) || [])[0] || null; res = { ok: false, code }; }
   if (res.ok) {
-    try { acct = null; balLast = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); acctPaintAcct(); await acctCheck(); balLoad(); }
+    try { acct = null; balLast = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); acctPaintAcct(); await acctCheck(); balLoad(); }
     catch (_) { planErr = null; }
   }
   planLoginBusy = oauthPending = planLoginOut = false; planPaint(); waitChanged();
@@ -5689,7 +5689,7 @@ async function planRelogin() {
   if (oauthPending || planLoginBusy) return;
   oauthPending = true; waitChanged();
   // 可能換了帳號:上一個帳號的數字不能留到花錢確認框
-  try { await oauthStart(LANG); planErr = null; hasToken = true; acct = null; balLast = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint(); await acctCheck(); balLoad(); }
+  try { await oauthStart(LANG); planErr = null; hasToken = true; acct = null; balLast = null; if (typeof libInvalidate === "function") libInvalidate(); if (typeof teamReset === "function") teamReset(); if (typeof rptInvalidate === "function") rptInvalidate(); sideCvPaint(); await acctCheck(); balLoad(); }
   // 取消或失敗:那句話留著,鈕還在
   catch (_) { /* noop */ }
   oauthPending = false; waitChanged();

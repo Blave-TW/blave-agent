@@ -161,6 +161,28 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && /teamErrBtn\(S\.exec\.err, \(\) => \{ if \(S\.execLast\) trExecSend\(S\.execLast\); \}, trTeamReload, true\)/.test(tr) && STR.zh["team.lock.force"] === "強制放開" && STR.zh["team.lock.forceSave"] === "強制放開並儲存"); }
   t("沒有共用主機的團隊才出 rm.plain／lv.plain(共用中的框只讀一句)", /if \(!on\) \{ teamSimpleAsk\(\{ title: tt\("team\.rm\.t", \{ name \}\), lines: \[t\("team\.rm\.plain"\)\]/.test(teamSrc0()) && /lines: \[t\(host \? "team\.lv\.key" : "team\.lv\.plain"\)\]/.test(teamSrc0()));
 
+  // ── 稽核 P1-2:成員開著帳號與方案頁、團隊讀取失敗時不可以無限重打(teamPlanRows → teamLoad → planPaint → teamPlanRows)──
+  { let calls = 0; const node = { hidden: false, setAttribute() {}, querySelector: () => null, classList: { add() {}, remove() {} }, appendChild() {}, append() {}, dataset: {} };
+    const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", plan: {} }, hasToken: true, document: { querySelector: () => node, activeElement: null, createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, appendChild() {}, append() {} }) },
+      window: { blave: { featureFlags: async () => ({ team: true }), team: async () => { calls++; return calls > 5 ? new Promise(() => {}) : { ok: false, code: "OFFLINE" }; } } }, $: () => node, localStorage: { getItem: () => null, setItem() {} },
+      trackEvent() {}, setCat() {}, console, Promise, setTimeout, Date };
+    ctx.t = (k) => k;
+    ctx.planPaint = () => { ctx.teamPlanRows({ appendChild() {} }); };   // 真的 planPaint 也會再走一次 teamPlanRows
+    vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); await new Promise((r) => setTimeout(r, 5));
+    // 舊寫法會一直重打:第 6 次起假的 IPC 不回(不卡住這支測試),照樣看得出打了幾次
+    ctx.planPaint(); for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+    t("帳號與方案頁:團隊讀取失敗後不再自己重打(同時一個請求、失敗後冷卻)", calls === 1, calls);
+    const T0 = vm.runInContext("TEAM", ctx), E0 = vm.runInContext("TEAM_ERR", ctx);
+    T0.failAt = Date.now() - 61 * 1000; ctx.planPaint(); for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+    t("冷卻過了才再試一次", calls === 2, calls);
+    // 稽核 P2-1:換帳號清掉上一個帳號的團隊(含邀請連結),在途的回應回來也丟掉
+    T0.data = { role: "owner", invite: { token: "1.abcdefgh" } }; E0.text = "x"; ctx.teamReset();
+    t("換帳號:teamReset 清掉團隊、用量、拒收句記憶", T0.data === null && T0.usage === null && T0.failAt === 0 && E0.text === null);
+    let release; ctx.window.blave.team = () => new Promise((r) => { release = r; });
+    const p = ctx.teamLoad(); ctx.teamReset(); release({ ok: true, body: { role: "owner", team: { name: "A 的團隊" } } }); await p;
+    t("換帳號時在途的讀取回來不畫上去", T0.data === null); }
+  t("每個作廢策略庫快取的地方(登入、登出、換帳號)都一起 teamReset", (() => { const a = read(path.join(R, "app.js")); return (a.match(/libInvalidate\(\); if \(typeof teamReset === "function"\) teamReset\(\);/g) || []).length === (a.match(/libInvalidate\(\)/g) || []).length; })());
+
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));
   const keys = (lang) => Object.keys(STR[lang]).filter((k) => k.indexOf("team.") === 0);
