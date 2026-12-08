@@ -19,10 +19,12 @@ const posInt = (v) => Number.isInteger(v) && v > 0;
 // op → 這個 op 收的欄位與形狀;不在表上的 op 一律不送。approve = 還不能共用時的〔同意〕(只互看損益,不扣錢)
 const OPS = {
   "team": {}, "ai_usage": {}, "create": { name: (v) => str(v, 40) }, "rename": { name: (v) => str(v, 40) },
-  "invite/reset": {}, "dissolve": {}, "host/enable": {}, "host/disable": {}, "host/audit": {}, "lock/release": {},
+  "invite/reset": {}, "dissolve": {}, "host/disable": {}, "host/audit": {}, "lock/release": {},
   "approve": { request_id: posInt }, "reject": { request_id: posInt },
   "join_confirm": { request_id: posInt, member_key: (v) => typeof v === "string" && KEY_RE.test(v),
-    confirm_twd: (v) => typeof v === "number" && isFinite(v) && v >= 0, confirm_action: (v) => ACTIONS.indexOf(v) >= 0 },
+    confirm_twd: (v) => typeof v === "number" && isFinite(v) && v >= 0, confirm_action: (v) => ACTIONS.indexOf(v) >= 0,
+    // 第一次同意＝同一個請求裡開團隊主機(api S1 818f81fa;中途斷掉不會停在「主機開了、人沒進隊」)。不另開 host/enable
+    enable_host: (v) => v === true },
   "remove": { member_key: (v) => typeof v === "string" && KEY_RE.test(v) }, "leave": {},
 };
 

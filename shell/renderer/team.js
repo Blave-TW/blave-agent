@@ -58,6 +58,7 @@ function teamErrText(r, ctx) {
   if (c === "TEAM_FULL") return t("team.j.full", { max: (TEAM.data && TEAM.data.team && TEAM.data.team.member_max) || 20 });
   if (c === "ALREADY_IN_TEAM") return t("team.j.other");
   if (c === "HAS_PENDING") return t("team.err.hasPending");
+  if (c === "TEAM_HOST_SSH_NOT_READY") return t("team.err.sshNotReady");   // 平台還沒把這台的 SSH 收緊套好:沒開主機、沒扣錢
   if (c === "TEAM_PAY_FAILED") return t({ declined: "team.j.declined", wallet_short: "team.j.short", no_card: "team.j.noFunds" }[r.cause] || "team.err.generic");
   return t("team.err.generic");
 }
@@ -245,9 +246,10 @@ function teamWell(q) {
   }
   return dl;
 }
-/* 同意入隊／〔開放…〕(spec §3.2;設計 v2 §一 1):先打一次不帶確認的 join_confirm 拿報價(api 回 PAY_CONFIRM_REQUIRED + quote),
-   框裡照報價畫;按下帶 confirm_twd＋confirm_action。還沒共用時,同一下先開團隊主機(host/enable)再入隊:
-   開了、入隊沒成也沒有害處,下一次同意直接走 join_confirm。報價變了 → 用新報價重畫、框不關 */
+/* 同意入隊／〔開放…〕(spec §3.2;設計 v2 §一 1):先打一次不帶確認的 join_confirm 拿報價(api 回 PAY_CONFIRM_REQUIRED + quote;
+   團隊主機還沒開也照回),框裡照報價畫;按下帶 confirm_twd＋confirm_action。還沒共用時同一個請求帶 enable_host:true,
+   由 api 一起開團隊主機(S1 818f81fa):試用中或開關一關著只做一般同意(回 approved_only),其他開不了的原因照碼回、什麼都沒動。
+   報價變了 → 用新報價重畫、框不關 */
 async function teamJoinAsk(who, opener) {
   const target = who.request ? { request_id: who.request.request_id } : { member_key: who.member.member_key };
   const name = teamClean(who.request ? who.request.name : who.member.name);
@@ -255,8 +257,7 @@ async function teamJoinAsk(who, opener) {
   const first = await window.blave.team("join_confirm", target).catch(() => null);
   if (!first || first.code === "ACCOUNT_CHANGED") return;
   if (first.code !== "PAY_CONFIRM_REQUIRED" || !first.quote) {
-    if (first.code === "TEAM_HOST_NOT_ENABLED") { const q = await teamQuoteFirst(target); if (q) { draw(q, null); return; } }
-    TEAM.msg = first.ok ? null : teamErrText(first, "join"); if (first.ok) await teamLoad(); else { teamPaint(); srSay(TEAM.msg); } return;
+    TEAM.msg = first.ok ? null : first.code === "BAD_RESPONSE" ? t("team.j.quoteFail") : teamErrText(first, "join"); if (first.ok) await teamLoad(); else { teamPaint(); srSay(TEAM.msg); } return;
   }
   function draw(q, err, moreOpen) {
     const more = [];
@@ -269,32 +270,19 @@ async function teamJoinAsk(who, opener) {
       extra: err ? teamBoxErr(err) : null, onOk: () => run(q) });
   }
   async function run(q) {
-    const moreOpen = !!$("del-body").querySelector("details[open]");
-    if (!teamSharing()) {
-      const en = await teamBoxRun("host/enable", {}); if (!en) return;
-      if (en.code === "ACCOUNT_CHANGED") { delClose(false); return; }
-      if (!en.ok) {
-        const why = en.code === "TEAM_PAY_REFUSED" ? en.reason : en.code;
-        if (TEAM_REFUSE_KEY[why]) { delClose(false); TEAM.refused = why; teamPaint(); return; }   // 不能共用:框關掉,原因句出在邀請連結下面
-        draw(q, teamErrText(en, "join"), moreOpen); return;
-      }
-      teamAct("host_on");
-      if (TEAM.data && TEAM.data.team_host_detail) TEAM.data.team_host_detail.enabled_at = (en.body && en.body.enabled_at) || new Date().toISOString();
+    const moreOpen = !!$("del-body").querySelector("details[open]"), enabling = !teamSharing() && !!who.request;
+    const r = await teamBoxRun("join_confirm", Object.assign({ confirm_twd: q.amount_twd, confirm_action: q.action }, target, enabling ? { enable_host: true } : {})); if (!r) return;
+    if (r.ok && r.body && r.body.approved_only) {   // 試用中或開關一關著:只同意(互看損益,沒開主機、沒扣錢);原因句出在邀請連結下面
+      delClose(false); TEAM.refused = typeof r.body.reason === "string" ? r.body.reason : null; teamAct("approve"); await teamLoad(); return;
     }
-    const r = await teamBoxRun("join_confirm", Object.assign({ confirm_twd: q.amount_twd, confirm_action: q.action }, target)); if (!r) return;
-    if (r.ok) { delClose(false); trackEvent("team_join_confirmed", { action: q.action }); await teamLoad(); return; }
+    if (r.ok) { delClose(false); if (enabling) teamAct("host_on"); trackEvent("team_join_confirmed", { action: q.action }); await teamLoad(); return; }
     if (r.code === "ACCOUNT_CHANGED") { delClose(false); return; }
+    const why = r.code === "TEAM_PAY_REFUSED" ? r.reason : r.code;
+    if (enabling && TEAM_REFUSE_KEY[why]) { delClose(false); TEAM.refused = why; teamPaint(); return; }   // 不能共用:框關掉,原因句出在邀請連結下面
     if (r.code === "PAY_CONFIRM_REQUIRED" && r.quote) { draw(r.quote, t("team.j.changed"), moreOpen); return; }
     draw(q, teamErrText(r, "join"), moreOpen);
   }
   draw(first.quote, null);
-}
-// 還沒共用時拿報價:join_confirm 要求團隊主機開著,報價先問 api 的唯讀報價(team 讀回來的 pending[].quote);沒有就讀不到
-async function teamQuoteFirst(target) {
-  const r = TEAM.data && Array.isArray(TEAM.data.pending) ? TEAM.data.pending.find((x) => x && x.request_id === target.request_id) : null;
-  if (r && r.quote && typeof r.quote.amount_twd === "number") return r.quote;
-  TEAM.msg = t("team.j.quoteFail"); teamPaint(); srSay(TEAM.msg);
-  return null;
 }
 function teamRemoveAsk(m, opener) {
   const on = teamSharing(), name = teamClean(m.name), b = m.billing || {};

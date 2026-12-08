@@ -19,8 +19,10 @@ const teamSrc0 = () => read(path.join(R, "team.js"));
   t("讀團隊打 /oauth/desktop/team,body 帶兩顆憑證與 app_version", r.ok && sent[0].u === "https://api.x/oauth/desktop/team" && sent[0].b.token === "tokA" && sent[0].b.app_secret === "sec" && sent[0].b.app_version === "0.2.0", sent[0]);
   r = await team.call("join_confirm", { request_id: 7, confirm_twd: 888, confirm_action: "start" });
   t("join_confirm 打子路徑、欄位照送", r.ok && sent[1].u.endsWith("/team/join_confirm") && sent[1].b.request_id === 7 && sent[1].b.confirm_action === "start");
+  r = await team.call("join_confirm", { request_id: 8, confirm_twd: 888, confirm_action: "start", enable_host: true });
+  t("join_confirm 收 enable_host:true(第一次同意同一個請求開主機);false 或字串不收", r.ok && sent[2].b.enable_host === true && (await team.call("join_confirm", { request_id: 8, enable_host: "yes" })).code === "BAD_ARGS");
   const n0 = sent.length;
-  t("表外的 op 不送(preview／apply／token 換新都不在 v2 的畫面上)", (await Promise.all(["preview", "apply", "cancel", "token/rotate", "token/cancel", "../plan/start"].map((op) => team.call(op, {})))).every((x) => x.code === "BAD_ARGS") && sent.length === n0);
+  t("表外的 op 不送(preview／apply／token 換新／單獨開主機都不在 v2 的畫面上)", (await Promise.all(["preview", "apply", "cancel", "token/rotate", "token/cancel", "host/enable", "../plan/start"].map((op) => team.call(op, {})))).every((x) => x.code === "BAD_ARGS") && sent.length === n0);
   t("表外的欄位、形狀不對的值不送;憑證欄位畫面塞不進來", (await team.call("remove", { member_key: "m1", token: "evil" })).code === "BAD_ARGS" && (await team.call("join_confirm", { confirm_action: "free" })).code === "BAD_ARGS"
     && (await team.call("remove", { member_key: "x1" })).code === "BAD_ARGS" && (await team.call("rename", { name: "" })).code === "BAD_ARGS" && sent.length === n0);
   const slow = T.createTeam({ apiBase: "", appVersion: "0.2.0", getCreds: () => ({ token: "t" + who, appSecret: "s", who }), post: async () => { who = "B"; return { status: 200, body: { role: "owner" } }; } });

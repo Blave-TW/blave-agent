@@ -14317,6 +14317,10 @@ msgstr "沒有完成，稍後再試。"
 msgid "team.err.busy"
 msgstr "正在處理，稍後再試。"
 
+# api TEAM_HOST_SSH_NOT_READY(開團隊主機前 SSH 收緊還沒套好;S1 team_join):工程先寫,待設計師核
+msgid "team.err.sshNotReady"
+msgstr "主機還沒準備好共用，沒有扣款。稍後再試。"
+
 msgid "team.err.update"
 msgstr "電腦版版本太舊，更新後再試。"
 
