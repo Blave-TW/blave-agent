@@ -13455,7 +13455,7 @@ msgstr "Every hour"
 msgid "sc.s.weekly"
 msgstr "Every {d} at {hm}"
 
-# 排程星期下拉(72 寬)與排程句:en 用三個字母的縮寫,全名放不下(視覺稽核 0174 M2)
+# 排程星期下拉(72 寬):en 用三個字母的縮寫,全名放不下(視覺稽核 0174 M2);排程句用下面 sc.dowL 的全名
 msgid "sc.dow.0"
 msgstr "Sun"
 
@@ -13476,6 +13476,28 @@ msgstr "Fri"
 
 msgid "sc.dow.6"
 msgstr "Sat"
+
+# 排程句裡的星期(scHuman;確認框與詳情頁「多久跑一次」):全名
+msgid "sc.dowL.0"
+msgstr "Sunday"
+
+msgid "sc.dowL.1"
+msgstr "Monday"
+
+msgid "sc.dowL.2"
+msgstr "Tuesday"
+
+msgid "sc.dowL.3"
+msgstr "Wednesday"
+
+msgid "sc.dowL.4"
+msgstr "Thursday"
+
+msgid "sc.dowL.5"
+msgstr "Friday"
+
+msgid "sc.dowL.6"
+msgstr "Saturday"
 
 # 確認框(mockup sc3)
 msgid "sc.cf.title"

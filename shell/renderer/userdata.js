@@ -941,7 +941,7 @@ function scMinutes(cur) {
 function scHuman(c, agentHuman) {
   if (c.kind === "agent") return agentHuman;
   if (c.kind === "hourly") return t("sc.s.hourly");
-  if (c.kind === "weekly") return t("sc.s.weekly", { d: t("sc.dow." + c.dow), hm: scHm(c.hh, c.mm) });
+  if (c.kind === "weekly") return t("sc.s.weekly", { d: t("sc.dowL." + c.dow), hm: scHm(c.hh, c.mm) });   // 句子裡用全名;下拉用 sc.dow 縮寫
   return t("sc.s." + c.kind, { hm: scHm(c.hh, c.mm) });
 }
 /* 由上到下:名稱(重新確認時不出現)→ kv(試跑抓到、最新一筆、舊資料)→ 多久跑一次 → 缺金鑰 → 錯誤槽 → 取消｜啟用。
@@ -1081,9 +1081,12 @@ function scChoice(m) {
   if (m.res.needs_publish && m.res.older > 0) c.publish = Number(m.pub);
   return c;
 }
-/* 排程句放進英文句子中間:首字母小寫(Every day → every day);星期、月份開頭與縮寫照原樣 */
+/* 排程句放進句子中間。en:首字母小寫(Every day → every day),開頭是星期、月份(整個字比對,Monthly 不算)或縮寫照原樣。
+   zh:模板裡 {sched} 直接接中文,排程句結尾是英數字才補一個半形空格(copy.md 第 13 條:每個交易日 15:30 抓一次／每小時抓一次) */
+const SC_PROPER = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mondays|Tuesdays|Wednesdays|Thursdays|Fridays|Saturdays|Sundays|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|January|February|March|April|June|July|August|September|October|November|December)\b|^[A-Z]{2}/;
 function scMidCase(s) {
-  return LANG !== "en" || /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)|^[A-Z]{2}/.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+  if (LANG === "en") return SC_PROPER.test(s) ? s : s.charAt(0).toLowerCase() + s.slice(1);
+  return /[A-Za-z0-9]$/.test(s) ? s + " " : s;
 }
 /* 確認框(sc3):標題帶資料名;排程、關著時怎樣、只連哪些網站、每把金鑰只送到哪(一把一句)。內容全部來自主行程的試跑與 show-draft */
 function scConfirm(opener) {

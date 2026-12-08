@@ -13555,12 +13555,34 @@ msgstr "五"
 msgid "sc.dow.6"
 msgstr "六"
 
+# 排程句裡的星期(scHuman):zh 跟下拉同一組字
+msgid "sc.dowL.0"
+msgstr "日"
+
+msgid "sc.dowL.1"
+msgstr "一"
+
+msgid "sc.dowL.2"
+msgstr "二"
+
+msgid "sc.dowL.3"
+msgstr "三"
+
+msgid "sc.dowL.4"
+msgstr "四"
+
+msgid "sc.dowL.5"
+msgstr "五"
+
+msgid "sc.dowL.6"
+msgstr "六"
+
 # 確認框(mockup sc3)
 msgid "sc.cf.title"
 msgstr "啟用「{name}」？"
 
 msgid "sc.cf.when"
-msgstr "Blave 開著時，{sched} 抓一次。"
+msgstr "Blave 開著時，{sched}抓一次。"
 
 msgid "sc.cf.closed"
 msgstr "關著不抓，下次打開先補抓一次。"

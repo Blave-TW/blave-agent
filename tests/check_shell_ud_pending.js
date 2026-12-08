@@ -372,10 +372,23 @@ ok("CSS:待啟用 --ink-3、hover 一起升 --ink-2;不新增 token", /\.ud-st\.
     && /\.ud-body > \.acts \.btn-out \.spin16 \{ width: 16px; height: 16px; border-width: 2px;/.test(css) && !/\.ud-tbl \.ud-st \.spin16/.test(css) && !/1\.5px; color: var\(--ink-2\)|width: 14px/.test(css)
     && /\.ud-tbl \.ud-st i \{ margin: 0 4px; \}/.test(css));
   ok("複查 P3-1 兩顆〔刪除〕熱區寬也補到 44", /\.ud-body > \.acts \.ud-del::before, #udm-del::before \{ inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px; transform: translate\(-50%, -50%\); \}/.test(css));
-  { const mid = (lang) => new Function("LANG", cut(ud, "scMidCase") + "\nreturn scMidCase;")(lang);
+  { const mid = (lang) => new Function("LANG", line(ud, /^const SC_PROPER = [^\n]+$/m) + "\n" + cut(ud, "scMidCase") + "\nreturn scMidCase;")(lang);
     const en = mid("en"), zh = mid("zh");
-    ok("複查 P3-3 英文確認框排程句在句中首字小寫;星期開頭、縮寫、中文照原樣", en("Every trading day at 15:07") === "every trading day at 15:07" && en("Every hour") === "every hour" && en("Wednesdays at 09:00") === "Wednesdays at 09:00"
-      && en("TAIEX close") === "TAIEX close" && zh("每個交易日 15:07") === "每個交易日 15:07" && /t\("sc\.cf\.when", \{ sched: scMidCase\(c\.human\) \}\)/.test(cut(ud, "scConfirm"))); }
+    ok("複查 P3-3 英文確認框排程句在句中首字小寫;星期開頭、縮寫照原樣", en("Every trading day at 15:07") === "every trading day at 15:07" && en("Every hour") === "every hour" && en("Wednesdays at 09:00") === "Wednesdays at 09:00"
+      && en("Monday 09:00") === "Monday 09:00" && en("TAIEX close") === "TAIEX close" && /t\("sc\.cf\.when", \{ sched: scMidCase\(c\.human\) \}\)/.test(cut(ud, "scConfirm")));
+    ok("複查二 P3-3 星期／月份整個字比對:Monthly、Daily、Marketwide 不會被當成 Mon／Mar 留大寫", en("Monthly on the 1st") === "monthly on the 1st" && en("Sundown check") === "sundown check" && en("Marketwide close") === "marketwide close" && en("May 1 at 09:00") === "May 1 at 09:00");
+    const STRz = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
+    const when = (x) => STRz.zh["sc.cf.when"].split("{sched}").join(zh(x));
+    ok("複查二 P3-2 zh 確認框:{sched} 直接接「抓一次」;排程句結尾是英數字才補一個半形空格", STRz.zh["sc.cf.when"].includes("{sched}抓一次") && when("每小時") === "Blave 開著時，每小時抓一次。"
+      && when("每個交易日 15:30") === "Blave 開著時，每個交易日 15:30 抓一次。" && when("每週 FRED") === "Blave 開著時，每週 FRED 抓一次。" && zh("每天") === "每天"); }
+  { const hum = (lang, c) => { const S = { zh: { "sc.s.weekly": "每週{d} {hm}", "sc.dow.3": "三", "sc.dowL.3": "三" }, en: { "sc.s.weekly": "Every {d} at {hm}", "sc.dow.3": "Wed", "sc.dowL.3": "Wednesday" } }[lang];
+      const tt = (k, v) => { let x = S[k] || k; for (const n in v || {}) x = x.split("{" + n + "}").join(v[n]); return x; };
+      return new Function("t", cut(ud, "scHm") + "\n" + cut(ud, "scHuman") + "\nreturn scHuman;")(tt)(c, ""); };
+    const STRd = (() => { const raw = fs.readFileSync(path.join(R, "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
+    const full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], abbr = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    ok("複查二 P3-1 排程句用 sc.dowL 全名(確認框、詳情頁「多久跑一次」);下拉仍用 sc.dow 縮寫;zh 兩組同字", hum("en", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "Every Wednesday at 09:30" && hum("zh", { kind: "weekly", dow: 3, hh: 9, mm: 30 }) === "每週三 09:30"
+      && full.every((d, i) => STRd.en["sc.dowL." + i] === d && STRd.en["sc.dow." + i] === abbr[i] && STRd.zh["sc.dowL." + i] === STRd.zh["sc.dow." + i])
+      && /SC_DOW\.forEach\(\(d\) => \{ const o = udEl\("option", "", t\("sc\.dow\." \+ d\)\)/.test(cut(ud, "scSetupPaint"))); }
   ok("只差金鑰那一步也有〔刪除〕(插在加金鑰框的腳)", /if \(m\.step === "needkey"\) \{ box\.textContent = ""; scKeyPaint\(box\); const f = box\.querySelector\("\.modal-foot"\); if \(f\) scDelSlot\(f, m\); return; \}/.test(ud));
   { const sh = fs.readdirSync(R).filter((f) => /\.(js|html)$/.test(f)).concat(["../main.js", "../collect.js"]).map((f) => fs.readFileSync(path.join(R, f), "utf8")).join("\n");
     ok("C7 type=\"time\" 在 shell 不再出現", !/type\s*=\s*"time"|\.type = "time"/.test(sh)); }
