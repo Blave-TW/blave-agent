@@ -724,6 +724,73 @@ def run_close(ctx, dry_run=False):
     return OK if ok else FAILED
 
 
+def _ctpro_routed(venue):
+    if not venue_traits.has(venue, "hand_wired"):
+        return False
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return False
+    return ctpro_route.routed(venue)
+
+
+def ctpro_close(venue, symbol, dry_run=False):
+    """A TW broker routed to CTPro (lib/ctpro_route): this product's signal file gets 0, and the
+    close is done only once the account reads 0 across every contract month — CTPro closes the
+    whole product, the user's own lots in it included (the canon exception this script already is).
+    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平)."""
+    from lib import ctpro_route, guard
+    from lib.portfolio import _record_order_error, ledger_positions, zero_ledger_symbols
+    root = canonical_symbol(symbol)
+    if root not in ctpro_route.ROOTS:
+        raise Refused(f"{venue} sends through CTPro here: only TXF / MXF / TMF can be closed this way")
+    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), load_members(),
+                                  venue, None, root, True)
+    if conflicts:
+        raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
+                      f"set CTPro's target again; stop them first")
+    acct = importlib.import_module(f"lib.account_{venue}")
+    env = read_env(".env")
+    try:
+        held = ctpro_route.account_net(acct.get_positions(env), root)
+    except Exception as e:
+        raise Refused(f"account read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
+    book = ctpro_route.book_net((ledger_positions(venue) or {}).get(root))
+    try:
+        content = ctpro_route.read_signal(root)
+        told = content is not None and ctpro_route.file_target(content) != 0
+    except Exception:
+        told = True   # cannot be read now: 0 is still tried; a write that fails says so
+    if not held and not book and not told:
+        # a target CTPro has not filled yet is a position about to open: never "nothing to close"
+        print(f"no {root} position and CTPro holds no target for it — nothing written")
+        return NO_POSITION
+    if dry_run:
+        print("dry run — nothing written")
+        return OK
+    guard.grant_halt_closes("close_symbol")
+    try:
+        ctpro_route.write_target(venue, root, 0, base=book or held, source="close_symbol")
+    except Exception as e:
+        print(f"CTPro target 0 not written: {type(e).__name__}: {e}")
+        _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
+        return FAILED
+    print(f"{root}: CTPro told to hold 0 — waiting for the account")
+    try:
+        refresh = getattr(importlib.import_module(f"lib.order_{venue}"), "_request_snapshot_refresh", None)
+    except Exception:
+        refresh = None
+    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh)
+    if root not in left:
+        zero_ledger_symbols({root}, venue=venue)
+        print(f"{root}: the account reads 0 — closed")
+        return OK
+    msg, extra = ctpro_route.close_row(root, left[root], "close_symbol")
+    print(f"WARNING: {root} not flat yet ({extra['reason']}, {left[root]}) — check CTPro")
+    _record_order_error(root, venue, msg, extra)
+    return FAILED
+
+
 def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphrase_name=None,
                  demo_name=None, dry_run=False):
     """Run from the workspace root. Returns an exit code; raises Refused."""
@@ -732,6 +799,8 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
         guard.hold_turn_money()
     except guard.TurnMoneyBusy as e:
         raise Refused(str(e))
+    if _ctpro_routed(venue):
+        return ctpro_close(venue, symbol, dry_run)
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
     return run_close(ctx, dry_run)
 

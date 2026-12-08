@@ -79,6 +79,10 @@ from hashlib import sha1
 
 from lib import guard, president_vault
 try:
+    from lib import ctpro_route
+except ImportError:  # half-updated workspace (lib/ctpro_route.py not landed): no CTPro route can exist yet
+    ctpro_route = None
+try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
@@ -798,7 +802,10 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     PresidentError on refusal — SessionClosed, before any login, outside the
     trading window (president_vault.session_window). `user_close` (a reduce from the user's
     close-all, manager/flatten): no window — it goes to 統一 whatever the hour (Wei 11-16) and a
-    shut market's refusal, the login's included, is SessionClosed."""
+    shut market's refusal, the login's included, is SessionClosed. Raises
+    ctpro_route.RoutedToCTPro first while 統一 sends through CTPro."""
+    if ctpro_route:
+        ctpro_route.refuse("president", symbol, action=action, qty=lots, intent=intent)
     if action not in ("buy", "sell"):
         raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
     if intent not in ("entry", "reduce"):
@@ -856,6 +863,8 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     """Reduce-only close of `qty` lots of the position held in `symbol` (TXF /
     MXF / TMF, or its month code). `direction` is the position being closed;
     book_months as in place_futures_market_order."""
+    if ctpro_route:
+        ctpro_route.refuse("president", symbol, direction=direction, qty=qty, intent="reduce")
     lots = int(round(float(qty)))
     if lots < 1:
         raise ValueError(f"president: {qty} lots is below the 1-lot minimum")

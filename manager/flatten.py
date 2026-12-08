@@ -956,6 +956,89 @@ def _kick_reconciler():
         logging.warning(f"close-all: reconciler kick failed ({e})")
 
 
+def _ctpro_on(vid):
+    """This TW broker sends through CTPro (lib/ctpro_route): its closes are a written 0, never an order."""
+    if not venue_traits.has(vid, "hand_wired"):
+        return False
+    try:
+        from lib import ctpro_route
+    except ImportError:
+        return False
+    return ctpro_route.routed(vid)
+
+
+def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
+    """Close-all on a venue routed to CTPro: write 0 for every product the bot's book holds or CTPro was
+    last told to hold, then wait for the account to read 0 (every contract month together). Closed only
+    once it reads 0; still open after the grace → left open (the book keeps it), one row per product with
+    the two ways out: 重新檢查 (close-all again) or 改由 Blave 直接平 (route off, then close-all).
+    A route file that cannot be read: nothing written, every product left open with one row (the way
+    out is 改由 Blave 直接平, or unbinding, which drops the broken file). Returns the error count."""
+    from lib import ctpro_route
+    roots = {k for k in (ledger or {}) if k in ctpro_route.ROOTS}
+    try:
+        folder = ctpro_route._folder(ctpro_route.load_route())
+    except Exception as e:
+        logging.error(f"[{vid}] CTPro close-all: route unreadable ({type(e).__name__}) — nothing written")
+        keys = ",".join(sorted(roots)) or "*"
+        _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉交易開關，"
+                                       "再按「改由 Blave 直接平」。",
+                            {"kind": "manual_close_required", "symbols": keys, "reason": "ctpro_route_unreadable",
+                             "exits": ["direct"]})
+        for root in roots or {"*"}:
+            unclosed.add(root)
+            _note(vid, root, "ctpro_route_unreadable")
+        return 1
+    for root in ctpro_route.ROOTS:
+        try:
+            content = ctpro_route.read_signal(root, folder)
+        except Exception:
+            roots.add(root)   # cannot be read now: still tried — a write that fails leaves it open, said
+            continue
+        if content is not None and ctpro_route.file_target(content) != 0:
+            roots.add(root)   # a position, or a file that is not a Blave line at all
+    if ledger is None:
+        try:
+            rows = acct.get_positions(env)
+            roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)}
+        except Exception as e:
+            logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
+    errors, written = 0, []
+    for root in sorted(roots):
+        try:
+            ctpro_route.write_target(vid, root, 0, base=ctpro_route.book_net((ledger or {}).get(root)),
+                                     source="flatten")
+            written.append(root)
+        except Exception as e:
+            logging.error(f"[{vid}] {root}: CTPro target 0 not written ({type(e).__name__}: {e})")
+            _record_order_error(root, vid, f"close-all: {root} 沒寫進 CTPro 的訊號檔，這次沒有平。"
+                                           f"請再按一次，或在 CTPro 關掉交易開關後到券商平倉。",
+                                {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_write"})
+            unclosed.add(root)
+            _note(vid, root, "ctpro_write")
+            errors += 1
+    if not written:
+        return errors
+    try:
+        order = importlib.import_module(f"lib.order_{vid}")
+        refresh = getattr(order, "_request_snapshot_refresh", None)
+    except Exception:
+        refresh = None
+    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), written, refresh=refresh)
+    for root in written:
+        if root not in left:
+            closed_symbols.add(root)
+            logging.info(f"[{vid}] {root}: CTPro closed it — the account reads 0")
+            continue
+        msg, extra = ctpro_route.close_row(root, left[root], "close-all")
+        logging.error(f"[{vid}] {root}: written 0 for CTPro, not flat yet ({extra['reason']}, {left[root]})")
+        _record_order_error(root, vid, msg, extra)
+        unclosed.add(root)
+        _note(vid, root, extra["reason"])
+        errors += 1
+    return errors
+
+
 def flatten():
     """Returns True (flat, no errors), False (ran, hit errors) or
     ALREADY_RUNNING (did nothing — another flatten holds the lock).
@@ -1305,6 +1388,19 @@ def _flatten():
                                               "not closed")
                 errors += 1
                 sweep_ok = False
+            continue
+        if _ctpro_on(vid):
+            # before the month-filtered read: CTPro's product is every contract month together
+            try:
+                acct = importlib.import_module(f"lib.account_{vid}")
+            except Exception as e:
+                logging.error(f"[{vid}] lib.account_{vid} failed to load: {e}")
+                _record_order_error("*", vid, f"close-all: lib.account_{vid} failed to load — not closed")
+                errors += 1
+                sweep_ok = False
+                continue
+            _RUN.setdefault("read", {})[vid] = (acct, None, ledger is not None)
+            errors += _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed)
             continue
         try:
             acct = importlib.import_module(f"lib.account_{vid}")

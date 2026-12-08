@@ -205,6 +205,10 @@ PROTECTED_EDIT_RULES = [
     # Bash goes through iterate_bash_denied; Codex and BYO can still write the workspace (audit M1: misuse only)
     "Edit(/lib/iterate.py)",
     "Edit(/state/iterate/**)",
+    # state/execution/hold.* stops every reconcile round (manager/reconciler._update_hold) while the heartbeat
+    # stays fresh. Edit only: Bash reads there are routine (references point the agent at hang_kill.json,
+    # inflight/), and the CTPro signal-file check runs in the poll before the hold gate.
+    "Edit(/state/execution/**)",
     "Edit(/strategies/**/iterate.json)",
     # 統一 SDK logs (the login id is the national id) lived here before they moved under
     # credentials/; a machine bound before that keeps a copy until the next unbind
@@ -230,10 +234,31 @@ def _abs_rule_path(path):
 # `//`-anchored rule. Edit is denied too — a written "live": true is how production gets
 # switched on. Bash goes through _cred_bash_guard_hooks.
 CREDENTIALS_DIR = os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials")
-CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**")
+CREDENTIAL_SECRET_GLOBS = ("*vault*", "*pfx*", "capital_stage/**", "president_logs/**", "ctpro_*")
 CREDENTIAL_RULES = [f"{tool}({_abs_rule_path(CREDENTIALS_DIR)}/{g})"
                     for tool in ("Read", "Edit") for g in CREDENTIAL_SECRET_GLOBS]
 PROTECTED_EDIT_RULES.extend(CREDENTIAL_RULES)
+
+# CTPro's signal folder (Windows desktop, lib/ctpro_route): CTPro sends whatever position a file there
+# says, so the agent never reads, writes or lists it. The folder is in <base>/credentials/ctpro_route.json
+# (the runtime writes it; same path as lib/ctpro_route.ROUTE_PATH, tests/check_cred_guard.py pins it).
+CTPRO_ROUTE_PATH = os.path.join(CREDENTIALS_DIR, "ctpro_route.json")
+CTPRO_SIGNAL_RE = re.compile(r"\bBlave_(?:TXF|MXF|TMF)\b", re.IGNORECASE)
+# a wildcard after Blave_ — only where a signal folder is set (BLAVE_* env names are everyday commands)
+CTPRO_WILDCARD_RE = re.compile(r"\bBlave_[A-Z]{0,2}[*?\[]", re.IGNORECASE)
+
+
+def ctpro_folder():
+    try:
+        folder = atomic_file.load_json(CTPRO_ROUTE_PATH, encoding="utf-8").get("folder")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return folder if isinstance(folder, str) and folder.strip() else None
+
+
+_CTPRO_FOLDER = ctpro_folder()
+if _CTPRO_FOLDER:
+    PROTECTED_EDIT_RULES.extend(f"{tool}({_abs_rule_path(_CTPRO_FOLDER)}/**)" for tool in ("Read", "Edit"))
 
 # The frozen code: runtime/secret_code.py (the list, and the shipped-hash check that backs this freeze).
 from secret_code import SECRET_CODE_FILES  # noqa: E402
@@ -1713,6 +1738,7 @@ CRED_BASH_DENY_RE = re.compile(
     r"|\b(?:president|sinopac)\.pfx\b"
     r"|\bcapital_stage\b|\bpresident_logs\b"
     r"|(?:credentials|creden~\d)[\\/]+[^\s;&|'\"`<>]*(?:[*?\[]|~\d|\.pfx\b)"
+    r"|\bctpro_(?:route|signal)\.json\b|\bctpro_\w+\.lock\b|\bctpro_busy_\w+\.json\b"
     , re.IGNORECASE)
 CRED_BASH_DENY_REASON = (
     "Refused by the Blave runtime — the broker vaults, certificates, upload keys and the 統一 SDK logs "
@@ -1756,6 +1782,69 @@ def _copied_from_credentials(cmd):
 def cred_bash_denied(cmd):
     cmd = cmd or ""
     return bool(CRED_BASH_DENY_RE.search(cmd) or _copied_from_credentials(cmd))
+
+
+CTPRO_DENY_REASON = (
+    "Refused by the Blave runtime — CTPro's signal folder and its Blave_TXF / Blave_MXF / Blave_TMF files "
+    "are never read, written or listed from the agent: CTPro sends a real order for whatever a file there "
+    "says. The target changes only through Blave (the reconciler, 關閉部位, closing one symbol); report what "
+    "the account shows. Do not retry it another way."
+)
+
+
+_ENV_REF_RE = re.compile(r"\$env:([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_()]*)%|\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?",
+                         re.IGNORECASE)
+
+
+def _expand_refs(cmd):
+    """%VAR%, $env:VAR, $VAR / ${VAR} and a leading ~ replaced by this process's values (Windows names are
+    case-insensitive; $HOME / ~ = the user's home): a path spelled through them reads as itself."""
+    env = {k.upper(): v for k, v in os.environ.items()}
+    env.setdefault("HOME", os.path.expanduser("~"))
+
+    def sub(m):
+        name = (m.group(1) or m.group(2) or m.group(3)).upper()
+        return env.get(name, m.group(0))
+    cmd = _ENV_REF_RE.sub(sub, cmd)
+    return re.sub(r"(?<![\w.~])~(?=[\\/\s'\"]|$)", lambda m: env["HOME"], cmd)
+
+
+def _norm_path(text):
+    """Slashes one way, runs of them one (a Python string's \\\\ is one separator), lower case."""
+    return re.sub(r"/+", "/", text.replace("\\", "/")).lower()
+
+
+def _path_forms(path):
+    """The folder as a command may spell it: C:/x, /c/x, /mnt/c/x, and its 8.3 short name (C:/BLAVE-~1)."""
+    p = _norm_path(path).rstrip("/")
+    forms = {p}
+    m = re.match(r"([a-z]):(/.*)?$", p)
+    if m:
+        forms |= {"/" + m.group(1) + (m.group(2) or ""), "/mnt/" + m.group(1) + (m.group(2) or "")}
+    parent, _, leaf = p.rpartition("/")
+    short = re.sub(r"[\s.]", "", leaf)[:6]
+    if parent and len(re.sub(r"[\s.]", "", leaf)) > 8:
+        forms |= {f + "/" + short + "~" for f in _path_forms(parent) | {parent}}
+    return forms
+
+
+def ctpro_bash_denied(cmd, folder=None):
+    """The command names a CTPro signal file (or a wildcard after Blave_), or the signal folder — any
+    slash, any case, doubled backslashes, /c/ and /mnt/c/, environment references, ~, the 8.3 short name.
+    A speed bump: a name built at run time, a relative path or a cd first is not caught
+    (tests/check_cred_guard.py CTPRO_KNOWN_GAPS). lib/ctpro_route.check_tamper catches such a write — unless
+    the same command also rewrites Blave's record (credentials/ctpro_signal.json, reachable the same way): a
+    known, accepted limit."""
+    cmd = cmd or ""
+    if CTPRO_SIGNAL_RE.search(cmd):
+        return True
+    folder = folder if folder is not None else ctpro_folder()
+    if not folder:
+        return False
+    if CTPRO_WILDCARD_RE.search(cmd):
+        return True
+    flat = _norm_path(_expand_refs(cmd))
+    return any(f and f in flat for f in _path_forms(folder))
 
 
 # Bash that names one of SECRET_CODE_FILES and writes, moves, deletes or replaces something.
@@ -1986,10 +2075,14 @@ def _cred_bash_guard_hooks(options):
     """PreToolUse:Bash／PowerShell,任何回合:讀／抄／改 credentials 底下券商密鑰檔的指令拒絕。"""
     async def guard(input_data, _tool_use_id, _context):
         _, cmd, _ps = _shell_input(input_data)
-        if cmd is None or not cred_bash_denied(cmd):
+        if cmd is None:
+            return {}
+        reason = (CRED_BASH_DENY_REASON if cred_bash_denied(cmd)
+                  else CTPRO_DENY_REASON if ctpro_bash_denied(cmd) else None)
+        if reason is None:
             return {}
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": CRED_BASH_DENY_REASON}}
+                                       "permissionDecisionReason": reason}}
 
     return _add_hook(options, "PreToolUse", SHELL_TOOL_MATCHER, guard)
 

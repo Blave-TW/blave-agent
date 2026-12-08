@@ -71,6 +71,10 @@ import time
 
 from lib import capital_vault, guard
 try:
+    from lib import ctpro_route
+except ImportError:  # half-updated workspace (lib/ctpro_route.py not landed): no CTPro route can exist yet
+    ctpro_route = None
+try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
@@ -628,7 +632,10 @@ def place_futures_market_order(env, symbol, action, lots, intent, confirm_timeou
     (e.g. TM2608) in 'symbol' — reconcile against that, not the alias.
     An order that looks short or unconfirmed after confirm_timeout waits up to
     LATE_REPORT_S more for late fill rows (_late_rows); still 'sent' after that
-    means accepted but unconfirmed — the reconciler records it for the user."""
+    means accepted but unconfirmed — the reconciler records it for the user.
+    Raises ctpro_route.RoutedToCTPro first while 群益 sends through CTPro."""
+    if ctpro_route:
+        ctpro_route.refuse("capital", symbol, action=action, qty=lots, intent=intent)
     if action not in ("buy", "sell"):
         raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
     if intent not in ("entry", "reduce"):
@@ -821,6 +828,8 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     not the alias — translate before calling place_futures_market_order,
     which only accepts near-month aliases. `direction` is the position being
     closed ('long'/'short'); the closing order is the opposite action."""
+    if ctpro_route:
+        ctpro_route.refuse("capital", symbol, direction=direction, qty=qty, intent="reduce")
     alias = _alias_for_resolved(symbol)
     action = "sell" if direction == "long" else "buy"
     lots = int(round(float(qty)))

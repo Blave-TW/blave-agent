@@ -859,6 +859,25 @@ def _check_request(fields):
         raise ValueError(f"qty {qty!r} is not a whole number of lots >= 1 — not sent")
 
 
+# = lib/ctpro_route.ROUTE_PATH. Read here instead of importing lib/ctpro_route: its lazy imports reach most of
+# lib/, and every one of them would have to restart this worker on update (manager/update_workspace
+# SINOPAC_WORKER_FILES). tests/check_ctpro_route.py pins this twin to ctpro_route.routed.
+CTPRO_ROUTE_PATH = os.path.join(os.path.dirname(WORKSPACE), "credentials", "ctpro_route.json")
+
+
+def _ctpro_routed():
+    """ctpro_route.routed(SINOPAC): a route file that cannot be read counts as routed (fail closed)."""
+    try:
+        route = load_json(CTPRO_ROUTE_PATH, encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+    if not isinstance(route, dict):
+        return True
+    return route.get("on") is True and route.get("venue") == venue_traits.SINOPAC
+
+
 def execute(api, acct, req, simulation, timeout=None):
     """One request → response dict. A refusal is 'rejected'; a request that came inside the
     settle window of the previous send is 'deferred' (nothing sent either way)."""
@@ -867,6 +886,8 @@ def execute(api, acct, req, simulation, timeout=None):
     fields = {k: req.get(k) for k in ("venue", "market", "symbol", "action", "qty", "unit", "intent")}
     try:
         _check_request(fields)
+        if _ctpro_routed():
+            raise UserRefusal("永豐期貨在這台電腦交給 CTPro 送單，這筆沒有從 Blave 送出")
         if time.time() > float(req.get("expires_at") or 0):
             raise ValueError("request expired before the worker took it")
         _wait_settled(req)

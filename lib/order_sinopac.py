@@ -21,6 +21,10 @@ import uuid
 from hashlib import sha1
 
 from lib import guard, venue_traits
+try:
+    from lib import ctpro_route
+except ImportError:  # half-updated workspace (lib/ctpro_route.py not landed): no CTPro route can exist yet
+    ctpro_route = None
 from lib.winreplace import atomic_replace
 
 try:
@@ -260,7 +264,9 @@ def place_futures_market_order(env, symbol, action, lots, intent, client_tag=Non
     no fill seen in time (an IOC the market did not take) — never resubmit
     on it. Raises SinopacError on refusal, SnapshotNotSettled inside the previous
     send's settle window, guard.Halted on a gate, OrderNotConfirmed when the
-    outcome is unknown."""
+    outcome is unknown. Raises ctpro_route.RoutedToCTPro first while 永豐 sends through CTPro."""
+    if ctpro_route:
+        ctpro_route.refuse("sinopac", symbol, action=action, qty=lots, intent=intent)
     if action not in ("buy", "sell"):
         raise ValueError(f"action must be 'buy' or 'sell', got {action!r}")
     if intent not in ("entry", "reduce"):
@@ -300,6 +306,8 @@ def close_position_partial(env: dict, symbol: str, direction: str, qty: float,
     (TXF / MXF / TMF); `direction` is the position being closed; book_months as in
     place_futures_market_order (manager/flatten passes the book's). status 'unknown' (as 統一's):
     the worker took it and its outcome never came back — it may have filled."""
+    if ctpro_route:
+        ctpro_route.refuse("sinopac", symbol, direction=direction, qty=qty, intent="reduce")
     lots = math.floor(float(qty) + 0.5)  # round-half-up, as the reconciler; NOT round()
     if lots < 1:
         raise _below_one_lot(qty)

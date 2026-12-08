@@ -106,10 +106,23 @@ def _send(api, order_cls, reports, actno, productid, bs, lots, closing):
     return reports.latest(seq) or {}, None
 
 
+def _ctpro_routed(workspace):
+    """統一 sends through CTPro here: no test order either. A workspace whose lib has no CTPro path
+    cannot be routed; its route file, if one is there, still refuses (fail closed)."""
+    try:
+        from lib import ctpro_route, venue_traits
+    except ImportError:
+        return os.path.exists(os.path.join(os.path.dirname(os.path.abspath(workspace)), "credentials",
+                                           "ctpro_route.json"))
+    return ctpro_route.routed(venue_traits.PRESIDENT)
+
+
 def run(workspace):
     # the vault and contracts by bare name, from <ws>/lib only (audit 2026-11-19 M1; local_daemon._workspace_lib);
     # the vault's own `from events import emit` stays runtime/events.py, as before
     secret_imports.install(workspace, ("president_vault", "president_contracts", "winreplace"))
+    if _ctpro_routed(workspace):
+        return {"result": "ctpro_refused"}
     import president_vault as pv
     from president_contracts import computed_near
 
