@@ -1115,22 +1115,18 @@ def _scan_sources(include_newborn=False):
     return list(by_name.values())
 
 
-def scan(include_newborn=False):
+def scan(include_newborn=False, outputs=True):
     """The full inventory: sources plus each strategy's parsed backtest, parameter
     scan and walk-forward validation (all optional, all absent rather than null when
-    missing)."""
+    missing).
+
+    outputs=False (the timer, main()) leaves the three parsed files and what is judged from
+    them to _read_outputs, which report_cache runs only for the strategies it sends:
+    strategy_marker needs none of them, and parsing every stats.json each round was the
+    timer's whole cost on a machine with many strategies."""
     strategies = _scan_sources(include_newborn)
     renamable = lib_renames()
     for s in strategies:
-        bt = _read_backtest(s["name"])
-        if bt is not None:
-            s["backtest"] = bt
-        sc = _read_scan(s["name"])
-        if sc is not None:
-            s["scan"] = sc
-        wf = _read_wf(s["name"])
-        if wf is not None:
-            s["wf"] = wf
         # Same character limit as the blob upload (canon §9b): the summary list has no
         # limit of its own, but a name the upload path refuses would put 20 entries in
         # front of the user whose blob GET / compare 404 forever — a permanent 「還在
@@ -1145,15 +1141,35 @@ def scan(include_newborn=False):
         tr = _read_transfer(s["name"])
         if tr is not None:
             s["transfer"] = tr
-        # Web-side hint so the 下單設定 picker can grey the checkbox out; the
-        # authoritative block is _cmd_amounts' save-time guard (a stale cache
-        # here must not be the only defense). False when unknown — fail open,
-        # see is_portfolio_stats.
-        s["is_portfolio"] = is_portfolio_stats(bt)
-        s.update(_type_market(s))   # the header wins; no header but a Type C backtest → C
         if renamable and _RENAME_NAME_RE.fullmatch(s.get("name") or ""):
             s["renamable"] = True
+        if outputs:
+            _read_outputs(s)
     return strategies
+
+
+def _read_outputs(s):
+    """One scanned strategy's backtest, parameter scan and walk-forward, and what is judged
+    from them; a strategy that already has them (is_portfolio is always set here) is left
+    as it is."""
+    if "is_portfolio" in s:
+        return s
+    bt = _read_backtest(s["name"])
+    if bt is not None:
+        s["backtest"] = bt
+    sc = _read_scan(s["name"])
+    if sc is not None:
+        s["scan"] = sc
+    wf = _read_wf(s["name"])
+    if wf is not None:
+        s["wf"] = wf
+    # Web-side hint so the 下單設定 picker can grey the checkbox out; the
+    # authoritative block is _cmd_amounts' save-time guard (a stale cache
+    # here must not be the only defense). False when unknown — fail open,
+    # see is_portfolio_stats.
+    s["is_portfolio"] = is_portfolio_stats(bt)
+    s.update(_type_market(s))   # the header wins; no header but a Type C backtest → C
+    return s
 
 
 # Live `strategies` chunks ride the webchat /report channel, capped at REPORT_BODY_MAX
@@ -1396,6 +1412,7 @@ def attach_images(strategies, token=None, force=False):
                 entry["hash"] = h
             else:
                 if b64_left is None:
+                    _read_outputs(s)   # the timer's scan has no backtest yet; it counts here
                     # 這支不含圖片時的序列化長度:api 存得下的量減掉它,才是這一支真正
                     # 還能塞多少 base64。整份一起量而不是用固定值,因為 2.68MB 的策略
                     # 加 3MB 的圖必定超過存檔上限,而 0.1MB 的策略綽綽有餘。
@@ -2076,6 +2093,7 @@ def report_cache(strategies, token=None, image_sigs=None, record=True):
     for name in names:
         if acked.get(name) == markers[name]:
             continue
+        _read_outputs(by_name[name])
         try:
             _send_one(by_name[name], round_id, token, markers[name],
                       image_sigs.get(name), acked, record)
@@ -2129,7 +2147,7 @@ def report_cache(strategies, token=None, image_sigs=None, record=True):
     if missing:
         print(f"[strategy_reporter] api is missing {len(missing)} strategy(ies); resending",
               file=sys.stderr)
-        resend = [by_name[n] for n in missing]
+        resend = [_read_outputs(by_name[n]) for n in missing]
         # force: the api lost these, so send everything about them — including images it
         # may no longer have references for. Without this the workspace's 回測 tab keeps
         # its pictures only by the api refusing to reconcile S3 forever.
@@ -2164,7 +2182,7 @@ def main():
     if not PROXY_TOKEN:
         print("[strategy_reporter] BLAVE_PROXY_TOKEN not set; exiting", file=sys.stderr)
         sys.exit(1)
-    strategies = scan()
+    strategies = scan(outputs=False)   # report_cache reads the outputs of what it sends
     sigs = attach_images(strategies)
     # A failed report used to exit(1) right here, which also skipped the two syncs below
     # — that is how uid=32321 ended up missing three chart chunks while its cache was
