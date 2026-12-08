@@ -10,15 +10,23 @@ const ENDPOINT = "/oauth/desktop/balance";
 const HOLD_MS = 10 * 1000;
 const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
 
+const TEAM_STATES = ["ok", "low", "used_up"];
+// team_ai_credit {state, used_pct?}(api desktop_balance,團隊主機才有):成員只有 state;建立者另有團隊池已用 %
+const teamPool = (v) => (v && typeof v === "object" && !Array.isArray(v) ? v : null);
+const teamPct = (v) => { const p = teamPool(v) ? num(v.used_pct) : null; return p === null ? null : Math.max(0, Math.min(100, Math.round(p))); };
 function interpret(r) {
   const b = r && r.status === 200 && r.body && typeof r.body === "object" ? r.body : null;
+  // 團隊主機的成員(spec team-shared-host-mvp §5.3):api 只回團隊池的狀態,不回建立者的餘額與卡
+  if (b && b.payer === "team") { const p = teamPool(b.team_ai_credit); return { payer: "team", teamCredit: p && TEAM_STATES.indexOf(p.state) >= 0 ? p.state : null,
+    payerName: typeof b.payer_name === "string" && b.payer_name.trim() ? b.payer_name.trim().slice(0, 20) : null }; }
   if (!b || num(b.balance) === null) return null;
   const top = b.last_auto_topup && typeof b.last_auto_topup === "object" ? b.last_auto_topup : null;
   return { balance: b.balance, trial: num(b.trial_ai_credit_left), free: num(b.free_ai_credit_left),
     last4: typeof b.card_last4 === "string" && /^\d{4}$/.test(b.card_last4) ? b.card_last4 : null,
     // 改價 v3(契約 4.3、凍結後修正):本期額度池這一格,與最近一次真的刷成功的自動儲值;舊 api 沒有 = null
     aiGranted: num(b.ai_credit_granted), aiLeft: num(b.ai_credit_left), aiOver: num(b.ai_credit_overage),
-    topup: top && typeof top.at === "string" && !isNaN(Date.parse(top.at)) && num(top.amount_twd) > 0 ? { at: top.at.slice(0, 40), amount: top.amount_twd } : null };
+    topup: top && typeof top.at === "string" && !isNaN(Date.parse(top.at)) && num(top.amount_twd) > 0 ? { at: top.at.slice(0, 40), amount: top.amount_twd } : null,
+    teamPct: teamPct(b.team_ai_credit) };   // 建立者:團隊池已用 %(跟團隊頁同一個數字);不是團隊主機 = null
 }
 
 function createBalance({ apiBase, post, getCreds, now }) {

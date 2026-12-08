@@ -869,12 +869,13 @@ function p3UsedPct(granted, left) {
    條是裝飾(aria-hidden),title／aria／data 都不放 TWD 數字 */
 function p3PlanRows(id) {
   if (!p3Live() || !hasToken) return false;
-  const b = P3.bal, pct = b ? p3UsedPct(b.aiGranted, b.aiLeft) : null;
+  // 團隊主機的建立者(設計 team-mvp-d0 v2 §六 3):這一列換成團隊 AI 額度,數字跟團隊頁同一個(balance.js teamPct;開關關著不看)
+  const b = P3.bal, tm = !!b && b.teamPct != null && typeof teamOn === "function" && teamOn(), pct = tm ? b.teamPct : b ? p3UsedPct(b.aiGranted, b.aiLeft) : null;
   if (pct !== null) {
     const r = p3El("div", "plan-bal is-meter"), m = p3El("span", "v ai-meter"), track = p3El("span", "ai-track"), fill = p3El("span", "ai-fill");
     track.setAttribute("aria-hidden", "true"); fill.style.width = pct + "%"; if (pct > 0) fill.classList.add("on"); track.appendChild(fill);
     m.append(track, p3El("span", "pct", p3T("p3.set.used", { p: pct })));
-    r.append(p3El("span", "l", t("p3.set.ai")), m);
+    r.append(p3El("span", "l", t(tm ? "team.ai" : "p3.set.ai")), m);
     id.appendChild(r);
     if (b.aiOver > 0) id.appendChild(p3El("p", "plan-fine", p3T("p3.set.over", { o: b.aiOver })));
     const ai = acct && acct.ai_credit;

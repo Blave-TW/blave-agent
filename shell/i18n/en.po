@@ -13646,6 +13646,10 @@ msgstr "The collection script of data \"{name}\" ({id}) fails the new check. Rea
 msgid "priv.c.feat.18"
 msgstr "TOUCHANCE quotes: the connect check's result type, connecting and disconnecting, never prices"
 
+# 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
+msgid "priv.c.feat.19"
+msgstr "Team: the type of action when creating, approving, removing or sharing a machine, never names or amounts"
+
 msgid "tc.name"
 msgstr "TOUCHANCE"
 
@@ -13899,3 +13903,363 @@ msgstr "Paused when the account was disconnected; it’s connected again. No ord
 # §6.2 同上,下單程式沒在跑
 msgid "tr.haltUnboundBackOff"
 msgstr "Paused when the account was disconnected; it’s connected again. The order program isn’t running, so no orders go out."
+
+# ── 團隊主機(電腦版 0.2.0;設計 team-mvp-d0-2026-12-08 v2 SPEC §二–§五、spec team-shared-host-mvp-2026-12-08)。
+# Wei 還沒看過設計稿:字句與版面之後可能再調,字都集中在這一段。名字與團隊名是資料,代入後由 team.js 的 teamZs 補中英之間的空格(copy.md 標點 13),.po 裡不手打
+msgid "team.cat"
+msgstr "Team"
+
+msgid "team.create"
+msgstr "Create Team"
+
+msgid "team.defName"
+msgstr "{name}'s Team"
+
+msgid "team.rename"
+msgstr "Rename"
+
+msgid "team.renameT"
+msgstr "Rename Team"
+
+msgid "team.teamName"
+msgstr "Team name"
+
+msgid "team.save"
+msgstr "Save"
+
+msgid "team.creator"
+msgstr "Creator"
+
+msgid "team.invite"
+msgstr "Invite Link"
+
+msgid "team.copy"
+msgstr "Copy"
+
+msgid "team.copied"
+msgstr "Copied"
+
+msgid "team.reset"
+msgstr "Reset"
+
+msgid "team.resetT"
+msgstr "Reset the Invite Link?"
+
+msgid "team.resetB"
+msgstr "The old link stops working right away. Requests already sent stay."
+
+msgid "team.inviteNa"
+msgstr "The invite link can't be read right now. Check back later."
+
+msgid "team.r.noHost"
+msgstr "Members can share a Linux cloud machine once you have one."
+
+msgid "team.r.stopped"
+msgstr "Start your machine so members can share it."
+
+msgid "team.r.trial"
+msgstr "During the trial, members can only share P&L. Machine sharing opens after your first charge."
+
+msgid "team.r.card"
+msgstr "Add a card so members can share your machine."
+
+msgid "team.r.addCard"
+msgstr "Add a Card"
+
+msgid "team.r.off"
+msgstr "Machine sharing is paused. Members can only share P&L for now."
+
+msgid "team.pending"
+msgstr "Waiting for Approval"
+
+msgid "team.decline"
+msgstr "Decline"
+
+msgid "team.approve"
+msgstr "Approve"
+
+msgid "team.approveDlg"
+msgstr "Approve…"
+
+msgid "team.reqAt"
+msgstr "Requested {d}"
+
+msgid "team.members"
+msgstr "Members"
+
+msgid "team.colAi"
+msgstr "AI This Period"
+
+msgid "team.colAiTip"
+msgstr "Share of the team's AI usage since {d}."
+
+msgid "team.remove"
+msgstr "Remove…"
+
+msgid "team.grant"
+msgstr "Give Access…"
+
+msgid "team.ai"
+msgstr "Team AI Credit"
+
+msgid "team.used"
+msgstr "{n}% used"
+
+msgid "team.rotating"
+msgstr "Renewing the machine credential…"
+
+msgid "team.stuck"
+msgstr "Credential renewal is stuck. Retrying every 10 minutes."
+
+msgid "team.audit"
+msgstr "Check Machine"
+
+msgid "team.stopShare"
+msgstr "Stop Sharing…"
+
+msgid "team.disband"
+msgstr "Disband Team…"
+
+msgid "team.leave"
+msgstr "Leave Team…"
+
+msgid "team.loading"
+msgstr "Loading…"
+
+msgid "team.readFail"
+msgstr "Can't load your team right now. Try again later."
+
+msgid "team.retry"
+msgstr "Retry"
+
+msgid "team.newDot"
+msgstr "team machine ready"
+
+msgid "team.tb"
+msgstr "Team Machine ({owner})"
+
+msgid "team.tbOwn"
+msgstr "Team Machine"
+
+msgid "team.editing"
+msgstr "{name} is editing"
+
+msgid "team.hostStopped"
+msgstr "The team machine is stopped. Waiting for {owner} to start it."
+
+msgid "team.mWait"
+msgstr "Waiting for {owner} to give you access."
+
+msgid "team.ac.plan"
+msgstr "Plan"
+
+msgid "team.ac.planV"
+msgstr "Paid by “{team}”"
+
+msgid "team.ac.planS"
+msgstr "Renews {d}"
+
+msgid "team.ac.ai"
+msgstr "Blave AI"
+
+msgid "team.ac.aiV"
+msgstr "Paid by {owner}"
+
+msgid "team.ac.ok"
+msgstr "Team credit OK"
+
+msgid "team.ac.low"
+msgstr "Team credit low"
+
+msgid "team.ac.up"
+msgstr "Team credit used up"
+
+msgid "team.ac.host"
+msgstr "Cloud machine"
+
+msgid "team.ac.hostV"
+msgstr "Using {owner}'s team machine"
+
+msgid "team.ac.hostOwn"
+msgstr "Manage your own machine on the website"
+
+msgid "team.payerEmpty"
+msgstr "Your team's Blave AI credit is used up, so this turn didn't run. Ask {owner} to top up."
+
+# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1):設計 v2 SPEC 沒寫這句,待設計師核
+msgid "team.payerNa"
+msgstr "Blave couldn't confirm who pays for this turn, so it didn't run. Try again shortly."
+
+msgid "team.j.t"
+msgstr "Add {name} to the Team?"
+
+msgid "team.j.gt"
+msgstr "Give {name} Access?"
+
+msgid "team.j.key"
+msgstr "They can operate your machine and read its exchange API keys. You also pay for their AI."
+
+msgid "team.j.today"
+msgstr "Today"
+
+msgid "team.j.retryToday"
+msgstr "Retry today"
+
+msgid "team.j.then"
+msgstr "Then every 30 days"
+
+msgid "team.j.first"
+msgstr "First charge"
+
+msgid "team.j.every"
+msgstr "Every 30 days"
+
+msgid "team.j.hostTier"
+msgstr "Includes {tier} machine"
+
+msgid "team.j.sch"
+msgstr "Their own period runs to {d}. You pay their AI until then, and that period's credit goes unused."
+
+msgid "team.j.can"
+msgstr "They canceled their plan. Once they join, you renew it."
+
+msgid "team.j.res"
+msgstr "They still have a machine, so it's priced at that machine's rate. You can ask them to terminate it first."
+
+msgid "team.j.ret"
+msgstr "They join even if this charge fails, and it retries daily."
+
+msgid "team.j.all"
+msgstr "Their plan's AI credit joins your team credit. Each charge uses your balance first, then your card."
+
+msgid "team.j.pay"
+msgstr "Pay {a} TWD"
+
+msgid "team.j.go"
+msgstr "Approve"
+
+msgid "team.j.grantGo"
+msgstr "Give Access"
+
+msgid "team.j.quoteFail"
+msgstr "The amount can't be read right now. Try again later."
+
+msgid "team.j.busy"
+msgstr "This request is being processed. Check back shortly."
+
+msgid "team.j.changed"
+msgstr "The amount changed. Check it and confirm again."
+
+msgid "team.j.declined"
+msgstr "Your card was declined, so nothing was charged and they haven't joined. Change cards and try again."
+
+msgid "team.j.short"
+msgstr "Your balance doesn't cover this, and they haven't joined. Top up and try again."
+
+msgid "team.j.noFunds"
+msgstr "Balance is short and no card is on file, so they haven't joined. Top up or add a card."
+
+msgid "team.j.full"
+msgstr "The team is full at {max}. Remove a member before approving."
+
+msgid "team.j.other"
+msgstr "They've already joined another team."
+
+msgid "team.rm.t"
+msgstr "Remove {name}?"
+
+msgid "team.rm.key"
+msgstr "They could read the exchange API keys while on the team. Create new keys at each exchange."
+
+msgid "team.rm.1"
+msgstr "They're disconnected at once, and the machine credential is renewed."
+
+msgid "team.rm.2"
+msgstr "Jobs or code they left may still run. Only rebuilding the machine guarantees it's clean."
+
+msgid "team.rm.3"
+msgstr "Their plan runs to {d}. After that they pay themselves."
+
+msgid "team.rm.plain"
+msgstr "They won't see the team's P&L, and the team won't see theirs."
+
+msgid "team.rm.go"
+msgstr "Remove"
+
+msgid "team.au.cron"
+msgstr "Scheduled jobs"
+
+msgid "team.au.files"
+msgstr "Files that differ from the official version"
+
+msgid "team.au.noCron"
+msgstr "No scheduled jobs."
+
+msgid "team.au.noFiles"
+msgstr "Everything matches the official version."
+
+msgid "team.au.fail"
+msgstr "Can't reach the machine. Try again later."
+
+msgid "team.cl.t"
+msgstr "Stop Sharing This Machine?"
+
+msgid "team.cl.key"
+msgstr "All members are disconnected at once. Create new keys at each exchange."
+
+msgid "team.cl.pay"
+msgstr "You keep paying for members. To stop, use the Team page on the website."
+
+msgid "team.cl.go"
+msgstr "Stop Sharing"
+
+msgid "team.lv.t"
+msgstr "Leave Team?"
+
+msgid "team.lv.key"
+msgstr "You lose the team machine, and you pay for your own plan and Blave AI."
+
+msgid "team.lv.plain"
+msgstr "You won't see your teammates' P&L, and they won't see yours."
+
+msgid "team.lv.go"
+msgstr "Leave"
+
+msgid "team.ds.t"
+msgstr "Disband “{team}”?"
+
+msgid "team.ds.1"
+msgstr "Everyone goes back to solo. Each person keeps their P&L records."
+
+msgid "team.ds.go"
+msgstr "Disband"
+
+msgid "team.err.generic"
+msgstr "Something went wrong. Try again later."
+
+msgid "team.err.busy"
+msgstr "Still working on it. Try again shortly."
+
+msgid "team.err.update"
+msgstr "This app is out of date. Update and try again."
+
+msgid "team.err.hasPending"
+msgstr "You have a request waiting for approval. Cancel it first."
+
+msgid "team.lock"
+msgstr "{name} is editing the team machine. Free in about {m} min."
+
+msgid "team.lock1"
+msgstr "{name} is editing the team machine. Free within a minute."
+
+msgid "team.lock.force"
+msgstr "Force Release and Save"
+
+msgid "team.chg"
+msgstr "{name} just changed these settings. Reload, then edit."
+
+msgid "team.chg0"
+msgstr "These settings just changed. Reload, then edit."
+
+msgid "team.chg.reload"
+msgstr "Reload"

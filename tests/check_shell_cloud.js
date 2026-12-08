@@ -118,11 +118,12 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   // blaveCreds 只交給六個 getCreds:cloudHost / cloudCmd(tests/check_shell_cloud_cmd.js)/ balanceHost(tests/check_shell_balance.js)/
   //   shareClient(tests/check_shell_report_share.js)/ mcpCode(tests/check_shell_mcp_code.js)/ mobileView(tests/check_shell_mobileview.js)/ relay(手機對話,tests/check_shell_relay.js)/
   //   mainMkt(主要市場寫帳號,tests/check_shell_main_market.js)/ planV3(0.1.57 改價 v3 付款框,只打 /oauth/desktop/plan/*,tests/check_shell_plan_v3.js)/
-  //   planBannerHost(方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js);
+  //   planBannerHost(方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js)/ teamHost(0.2.0 團隊頁,只打 /oauth/desktop/team*,tests/check_shell_team.js);
   //   另一處是 currentWho(只回 who,不帶憑證)
-  t("main.js:app_secret 的去向沒有變多(loadAppSecret 七處、交給輪替一處、blaveCreds 只進十個 getCreds 與 currentWho(+planBannerHost 方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js);舊 planStart 已刪)",
+  t("main.js:app_secret 的去向沒有變多(loadAppSecret 七處、交給輪替一處、blaveCreds 只進十一個 getCreds 與 currentWho(+planBannerHost 方案狀態橫幅,只打 /oauth/desktop/plan/banner,tests/check_shell_plan_banner.js;+teamHost 團隊頁,只打 /oauth/desktop/team*);舊 planStart 已刪)",
     (mainSrc.match(/loadAppSecret\(/g) || []).length === 7 && (mainSrc.match(/\bloadAppSecret\b/g) || []).length === 8 && (mainSrc.match(/loadSecret: loadAppSecret,/g) || []).length === 1
-    && (mainSrc.match(/\bblaveCreds\b/g) || []).length === 12 && (mainSrc.match(/getCreds: blaveCreds\b/g) || []).length === 10
+    && (mainSrc.match(/\bblaveCreds\b/g) || []).length === 13 && (mainSrc.match(/getCreds: blaveCreds\b/g) || []).length === 11
+    && /createTeam\(\{ apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), getCreds: blaveCreds, appVersion: app\.getVersion\(\) \}\)/.test(mainSrc)
     && /createMobileView\(\{\n    dir: app\.getPath\("userData"\), apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b\), get: \(u\) => getJSON\(u\),\n    getCreds: blaveCreds,/.test(mainSrc)
     && /const currentWho = \(\) => \{ const c = blaveCreds\(\); return c \? c\.who : null; \};/.test(mainSrc)
     && /createShareClient\(\{\n    apiBase: API_BASE, post: \(u, b\) => postJSON\(u, b, [^\n]*\{ timeout: SHARE_UPLOAD_TIMEOUT_MS \} : undefined\), readLocal: reportForShare,\n    logError: rptLogError, log: \(m\) => console\.error\("\[share\] " \+ m\), store: RS\.createShareStore\(path\.join\(BASE, "state", "report-shares\.json"\)\),\n    getCreds: blaveCreds,\n  \}\);/.test(mainSrc)

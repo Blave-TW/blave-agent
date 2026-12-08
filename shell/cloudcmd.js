@@ -52,6 +52,8 @@ const KIND = {
   RATE_LIMITED: "undelivered", OFFLINE: "undelivered", INVALID_CREDENTIALS: "undelivered",
   APP_SECRET_REQUIRED: "undelivered", BAD_RESPONSE: "undelivered", BAD_ARGS: "undelivered",
   NO_LOGIN: "undelivered",
+  // 團隊主機的部署鎖在別人手上(api 事前檢查 openclaw/deploy_lock.refusal):api 不排隊,確定沒送出
+  DEPLOY_LOCKED: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -76,6 +78,7 @@ function interpret(res) {
   if (!res || !res.status) return { code: "OFFLINE" };
   const s = res.status, b = res.body && typeof res.body === "object" ? res.body : {};
   if (s === 401) return { code: b.error_code === "APP_SECRET_REQUIRED" ? "APP_SECRET_REQUIRED" : "INVALID_CREDENTIALS" };
+  if (s === 409 && b.error_code === "DEPLOY_LOCKED") return { code: "DEPLOY_LOCKED", lock: lockOf(b) };
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
   if (s === 409) return { code: "MACHINE_NOT_RUNNING", machineState: MACHINE_STATES.indexOf(b.machine_state) >= 0 ? b.machine_state : null };
   if (s === 403 && KEY_GATE_403.indexOf(b.error_code) >= 0) return { code: b.error_code, gate: keyGate(b) };
@@ -92,6 +95,38 @@ function interpret(res) {
   return { code: "BAD_RESPONSE" };
 }
 
+/* 團隊主機的拒收(spec team-shared-host-mvp §6.1)。api 事前檢查回 409 { error_code: DEPLOY_LOCKED, holder_name, retry_after_min };
+   機器(runtime/team_host.py、deploy_lock.py)在 ack 回 "RuntimeError: DEPLOY_LOCKED: <持有者> 正在操作，請稍後再試（約 N 分鐘後自動放開）"、
+   "…CONFIG_CHANGED: 設定已被 <持有者> 改過，請重新載入"、"…UPDATE_APP: …"。<持有者> 是 JSON 字串(名字當資料)、「建立者」或「uid N」。
+   → { code, name(字串或 null), owner(持有者是建立者), min(DEPLOY_LOCKED 才有) } 或 null。名字截 20 字(spec §3.6 S11),畫面照樣 textContent */
+const TEAM_HOLDER = '("(?:[^"\\\\]|\\\\.)*"|建立者|uid \\d+)';
+const TEAM_LOCK_RE = new RegExp("DEPLOY_LOCKED: " + TEAM_HOLDER + " 正在操作[^約]*約 (\\d+) 分鐘"), TEAM_CHG_RE = new RegExp("CONFIG_CHANGED: 設定已被 " + TEAM_HOLDER + " 改過");
+function holderOf(label) {
+  if (label === "建立者") return { name: null, owner: true };
+  if (/^uid \d+$/.test(label)) return { name: null, owner: false };
+  let n = null; try { n = JSON.parse(label); } catch (_) { n = null; }
+  return { name: typeof n === "string" && n.trim() ? n.trim().slice(0, 20) : null, owner: false };
+}
+function lockOf(b) {
+  const n = typeof b.holder_name === "string" && b.holder_name.trim() ? b.holder_name.trim().slice(0, 20) : null;
+  const m = Number.isInteger(b.retry_after_min) && b.retry_after_min >= 1 ? Math.min(b.retry_after_min, 60) : 1;
+  return { name: n, owner: false, min: m };
+}
+function teamRefusal(r) {
+  if (!r || r.ok) return null;
+  if (r.error === "DEPLOY_LOCKED" && r.lock) return { code: "DEPLOY_LOCKED", name: r.lock.name, owner: !!r.lock.owner, min: r.lock.min };
+  if (r.kind !== "rejected") return null;
+  const e = String(r.error || "");
+  let m = TEAM_LOCK_RE.exec(e);
+  if (m) return Object.assign({ code: "DEPLOY_LOCKED", min: Math.max(1, Math.min(Number(m[2]) || 1, 60)) }, holderOf(m[1]));
+  m = TEAM_CHG_RE.exec(e);
+  if (m) return Object.assign({ code: "CONFIG_CHANGED" }, holderOf(m[1]));
+  if (/^\s*(?:\w+Error: )?UPDATE_APP\b/.test(e)) return { code: "UPDATE_APP", name: null, owner: false };
+  return null;
+}
+// 團隊主機上要帶 config_version 的指令(= runtime/team_host.VERSIONED;tests/check_shell_team.js 比對)
+const TEAM_VERSIONED = ["amounts", "execution", "allocations"];
+
 /* ack 的回應 → { state: "PENDING" | "DONE" | "STOP", ok?, result?, error? }(純函式)。
    指令已經在佇列裡了,所以除了「回條到了」以外一律再問一次:429 / 5xx / 連不上都只是這一次沒問到。
    401(憑證被撤)與 400(id 壞掉)再問幾次也不會變,提早停,結果照樣是不可知。 */
@@ -101,6 +136,8 @@ function interpretAck(res) {
   if (res.status !== 200) return { state: "PENDING" };
   const b = res.body && typeof res.body === "object" ? res.body : {};
   if (b.status !== "done") return { state: "PENDING" };
+  // config_version:團隊主機存檔後的新版本(runtime team_host.ack_extra);單人主機沒有這欄
+  if (b.ok === true && Number.isInteger(b.config_version) && b.config_version >= 0) return { state: "DONE", ok: true, result: b.result, configVersion: b.config_version };
   return b.ok === true ? { state: "DONE", ok: true, result: b.result }
     : { state: "DONE", ok: false, error: String(b.error || "FAILED") };   // 用戶主機寫的字串,不可信:畫面只能 textContent
 }
@@ -165,6 +202,7 @@ function createCloudCmd(opts) {
     if (r.code !== "QUEUED") {
       const out = { ok: false, error: r.code, kind: KIND[r.code] || "undelivered", requestId, machineState: r.machineState || null };
       if (r.gate) out.gate = r.gate;
+      if (r.lock) out.lock = r.lock;
       return out;
     }
 
@@ -183,7 +221,7 @@ function createCloudCmd(opts) {
       if (!ours(mine, me)) return dropped(true);   // 要回結果了才比對現在是誰
       const a = interpretAck(ackRes);
       if (a.state === "DONE")
-        return a.ok ? { ok: true, result: a.result, requestId, id, duplicate }
+        return a.ok ? Object.assign({ ok: true, result: a.result, requestId, id, duplicate }, a.configVersion != null ? { configVersion: a.configVersion } : {})
           : { ok: false, error: a.error, kind: "rejected", requestId, id, duplicate };
       if (a.state === "STOP") break;
       wait = Math.min(Math.round(wait * ACK_FACTOR), ACK_MAX_MS);
@@ -323,4 +361,4 @@ function interpretVenueBind(r, secrets) {
   return { ok: false, code: "SEND_FAILED", detail: { error: shown } };
 }
 
-module.exports = { KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };
+module.exports = { teamRefusal, TEAM_VERSIONED, KEY_CHANGE_CODE_RE, KEY_GATE_CMDS, interpretVenueBind, createCloudCmd, interpret, interpretAck, KIND, CLOUD_ONLY_COMMANDS, cloudArgsOk, connectSecrets, CONNECT_VENUES, BITGET_VERIFIED_MODES, BITUNIX_VERIFIED_MODES, venueOpen, venueEnvNames, interpretConnect, CONNECT_CODES, ENDPOINT, ACK_ENDPOINT, REQUEST_ID_RE, ACK_FIRST_MS, ACK_FACTOR, ACK_MAX_MS, ACK_WINDOW_MS };

@@ -3940,6 +3940,15 @@ const USER_DATA_ENV = USER_DATA_ON ? { BLAVE_USER_DATA: "1" } : {};
 function udOffReply(denied) { return denied && typeof denied === "object" && !Array.isArray(denied) && "error" in denied ? { ...denied, error: "DISABLED" } : denied; }
 // 只屬於資料頁的埋點名(關著時兩條轉送都不送)
 function udTmName(name) { return typeof name === "string" && (name.indexOf("ud_") === 0 || name === "side_menu_data"); }
+/* 團隊主機(電腦版 0.2.0;spec team-shared-host-mvp-2026-12-08)總開關,只在這裡決定。關 = 設定沒有「團隊」、team IPC 一律拒、
+   雲端視角與帳號頁照單人畫(api 回了團隊欄位也不看)、team_* 埋點不送;畫面跟 0.1.73 逐字相同 */
+const TEAM_ON = false;
+let _team = null;
+function teamHost() {
+  if (!_team) _team = require("./team").createTeam({ apiBase: API_BASE, post: (u, b) => postJSON(u, b), getCreds: blaveCreds, appVersion: app.getVersion() });
+  return _team;
+}
+function teamTmName(ev) { return typeof ev === "string" && ev.indexOf("team_") === 0; }
 function cloudHandoffOn() { return CLOUD_HANDOFF || (!(app.isPackaged && require("./package.json").blaveRelease) && process.env.BLAVE_CLOUD_HANDOFF === "1"); }
 /* 接入碼(mcpcode.js):只在主行程的記憶體裡。用帳號 token + app_secret 去換——那兩顆都不進 agent;換出來的碼只經由單次設定檔交給 CLI。 */
 let _mcp = null;
@@ -4536,7 +4545,7 @@ app.whenReady().then(() => {
   };
   const handle = (channel, fn, denied = null) => ipcMain.handle(channel, (e, ...a) => (fromOurPage(e) ? fn(e, ...a) : denied));
   handle("detect-agents", () => detectAgents().then((d) => ({ ...d, apikey: llmKeyInfo() })));
-  handle("feature-flags", () => ({ cloudHandoff: cloudHandoffOn(), userData: USER_DATA_ON }), { cloudHandoff: false, userData: false });   // 畫面只拿得到開關,拿不到碼
+  handle("feature-flags", () => ({ cloudHandoff: cloudHandoffOn(), userData: USER_DATA_ON, team: TEAM_ON }), { cloudHandoff: false, userData: false, team: false });   // 畫面只拿得到開關,拿不到碼
   handle("save-connection", (_e, choice) => saveConnection(choice), false);
   // 開 app 時畫面用它決定進不進工作頁:連的是 apikey 但金鑰讀不到了,就回連結畫面重選,不進一個每句都失敗的工作頁。
   // 只擋在這裡——runTurn 照原紀錄跑、讀不到金鑰就整輪失敗(APIKEY_MISSING),絕不退回去跑別的引擎
@@ -4572,6 +4581,8 @@ app.whenReady().then(() => {
   handle("account-status", () => accountStatus());
   handle("auth-state", () => authState(), "out");   // 登入狀態的單一來源:out／in／revoked(帳號與方案、公開連結、雲端分頁都讀它)
   handle("balance", () => balanceHost().read());
+  // 團隊頁(shell/team.js):op 與欄位在那裡白名單;憑證與 app_version 在主行程補。開關關著一律拒
+  handle("team", (_e, op, fields) => (TEAM_ON ? teamHost().call(op, fields) : { ok: false, code: "TEAM_OFF" }), { ok: false, code: "TEAM_OFF" });
   handle("plan-banner", (_e, force) => planBannerHost().read(force === true), { ok: false });
   handle("public-pricing", () => publicPricing());
   handle("txf-quote", () => txfQuote());
@@ -4665,13 +4676,17 @@ app.whenReady().then(() => {
   // 沒有 update:它開雲端 agent 回合(Wei 09-22),已收掉;更新雲端主機走 workspace_update 直接指令,不開任何回合。
   // 沒有 restart_reconciler:主機重開後對帳器停著的情況,機器端的 resume / resume_wait 自己會把它起來(command_listener._start_after_restart_stop)
   const CLOUD_SHIPPED = ["halt", "close_all", "resume", "resume_wait", "amounts", "execution", "delete_strategy", "credentials_remove", "close_then_unbind", "retest_accounts", "book_account_confirm", "version_restore", "stats_refresh", "manage_optimize", "manage_backtest", "manage_cancel", "rename_strategy", "workspace_update"];
-  handle("cloud-send", async (_e, cmd, args, requestId) => {
+  handle("cloud-send", async (_e, cmd, args, requestId, configVersion) => {
     if (typeof cmd !== "string" || cmd === "credentials" || !(require("./daemon").UI_COMMANDS.has(cmd) || CLOUD_ONLY.indexOf(cmd) >= 0) || CLOUD_SHIPPED.indexOf(cmd) < 0) return cloudDenied;
     const rid = typeof requestId === "string" && require("./cloudcmd").REQUEST_ID_RE.test(requestId) ? requestId : null;
     const argsSafe = !args || typeof args !== "object" || Array.isArray(args) ? {} : args;
     // 形狀先在這裡驗一次(同本機 daemon 那一道):renderer 被攻破時塞不進奇形怪狀的參數,也不白吃一格 api 的速率桶
     if (CLOUD_ONLY.indexOf(cmd) >= 0 ? !require("./cloudcmd").cloudArgsOk(cmd, argsSafe) : !require("./daemon").argsOk(cmd, argsSafe)) return { ok: false, error: "BAD_ARGS", kind: "undelivered" };
-    const r = await cloudCmd().send(cmd, argsSafe, null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd] });
+    // 團隊主機的存檔版本(spec §6.1 M7):畫面給它看到的那一份回報的 team_config_version,只隨 amounts／execution 帶(形狀驗過之後才加,daemon.argsOk 不認這個鍵)
+    const cv = TEAM_ON && require("./cloudcmd").TEAM_VERSIONED.indexOf(cmd) >= 0 && Number.isInteger(configVersion) && configVersion >= 0 ? { config_version: configVersion } : {};
+    const r = await cloudCmd().send(cmd, Object.assign({}, argsSafe, cv), null, { requestId: rid, ackWindowMs: require("./daemon").CMD_TIMEOUT_MS[cmd] });
+    // 團隊主機的拒收(部署鎖、版本、要先更新):認出來的碼另外帶 team,畫面照碼出字(cloudcmd.teamRefusal)
+    if (TEAM_ON && r && !r.ok) { const tf = require("./cloudcmd").teamRefusal(r); if (tf) r.team = tf; }
     // 機器收下了:立刻要一份新狀態(refresh 自己有節流)。不等它——回應不該被多一趟網路拖住
     if (r && r.ok) { cloudHost().start(); cloudHost().refresh(true).catch(() => {}); }
     return r;
@@ -4871,7 +4886,7 @@ app.whenReady().then(() => {
   // 功能被使用(renderer 的 trackFeature):name 由 telemetry.js 對 feature_used 白名單驗,renderer 給的字不可信、不在表上就整則不送
   ipcMain.on("track-feature", (e, name) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(name))) tm().track("feature_used", { name }); });
   // 卡在哪一步(renderer 的 trackEvent):事件要在 FROM_RENDERER 上,屬性值再由 telemetry.js 對列舉驗
-  ipcMain.on("track-event", (e, ev, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(ev)) && require("./telemetry").FROM_RENDERER.includes(ev)) tm().track(ev, props); });
+  ipcMain.on("track-event", (e, ev, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(ev)) && (TEAM_ON || !teamTmName(ev)) && require("./telemetry").FROM_RENDERER.includes(ev)) tm().track(ev, props); });
   /* 內建瀏覽器(renderer/browser.js):畫面只送分頁 id、中欄的 bounds 與用戶的動作;網址只有用戶自己在網址列打的那一條(照樣過網路層政策)。
      頁面物件、token、網頁內容都不進 renderer(縮圖與快照是圖片與文字)。 */
   handle("browser-expand", (_e, id, b) => browser().expand(id, b), null);

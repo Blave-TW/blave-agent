@@ -768,6 +768,7 @@ function setCat(cat) {
   if (cat === "display" && typeof awakeLoad === "function") { themeLoad(); awakeLoad(); rnLoad(); asLoad(); }   // 設定 › 一般的外觀與防睡開關
   if (cat === "display" && typeof ccyPaint === "function") ccyPaint();   // 設定 › 顯示幣別(帳號偏好)
   if (cat === "priv") privLoad();
+  if (cat === "team" && typeof teamOpen === "function") teamOpen();   // 團隊(renderer/team.js;開關 TEAM_ON 關著時這一類的鈕不出)
   if (cat === "connect") { connectPaint(); Promise.all([mvLoad(), phLoad()]).then(() => { connectCatSync(); if (!$("set-connect").hidden) connectPaint(); }); }
   if (cat === "plan" && typeof mvLoad === "function") mvLoad();   // 登出確認框要知道手機查看開著沒
   if (cat === "plan") shlOpen();   // 公開連結區段(renderer/report-sharelist.js):每次切到這一類重抓
@@ -909,7 +910,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 18], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 19], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
 function trackFeature(name) { try { window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
@@ -1225,7 +1226,7 @@ function privPaint() {
   { const col = mk("div"); col.append(mk("h6", "", off ? t("priv.collect.hOff") : t("priv.collect.h")));
     PRIV_COLLECT.forEach(([gh, keys]) => {
       const g = mk("div", "priv-g"), ul = mk("ul"); g.append(mk("p", "priv-gh", t(gh)));
-      keys.filter((k) => k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁:總開關關著不列
+      keys.filter((k) => (k !== "priv.c.feat.16" || (typeof udOn === "function" && udOn())) && (k !== "priv.c.feat.19" || (typeof teamOn === "function" && teamOn()))).forEach((k) => ul.append(mk("li", "", t(k)))); g.append(ul); col.append(g);   // 第 16 條是資料頁、第 19 條是團隊:各自的總開關關著不列
     });
     two.append(col); }
   box.append(two, mk("p", "priv-fine", off ? t("priv.kept") : t("priv.fine")));
@@ -4662,6 +4663,8 @@ function classifyFault(text, o) {
   // 403 是 Claude 那邊拒絕(帳號、組織權限、地區都可能),不一定是沒登入;原文常帶「· Please run /login」尾巴,所以排在沒登入那條前面
   if (cur === "claude" && /^(?:Failed to authenticate\. )?API Error: 403\b/.test(text || "")) return localAuthFault("claude", 403);
   if (cur === "claude" && /^Not logged in\b|Please run \/login/.test(text || "")) return localAuthFault("claude");
+  // 團隊主機的成員:api 查不到這一輪由誰付(503 PAYER_UNAVAILABLE,不退回扣成員)——講稍後再試,不給綁卡、儲值(renderer/team.js)
+  if (cur === "blave" && typeof teamOn === "function" && teamOn() && /^API Error: 503\b/.test(text || "") && /PAYER_UNAVAILABLE/.test(text || "")) return { text: t("team.payerNa") };
   const m = /^(?:Failed to authenticate\. )?API Error: (40[123])\b/.exec(text || "");
   if (!m) return null;
   if (m[1] === "402") return { flow: "credit" };
@@ -4870,6 +4873,7 @@ async function balLoad() {
   if (!hasToken || seq !== balSeq) return;   // 在途時登出了,或後面又讀了一次:這一筆不算
   balLast = r ? balNum(r.balance) : null;
   if (typeof p3BalSet === "function") p3BalSet(r);
+  if (typeof teamBalSet === "function") teamBalSet(r);
   if (typeof mpBillPaint === "function" && $("mp-bill")) mpBillPaint();
   if (!$("set-scrim").hidden && !$("set-plan").hidden) planPaint();
 }
@@ -4993,7 +4997,7 @@ function acctPaint() {
   if (acctGone && !acctGone.back) acctBackTrack(false);
   /* 這兩種卡講的是「Blave AI 能不能跑」:換成本機 AI 以後 can_run 還是 false,照帳號狀態重畫會把換好的卡畫回「額度用完」。
      額度用完那兩種(*_free)第二顆是〔改用 Claude Code 或 Codex〕;回合卡的〔再送一次〕讓位(還沒綁卡時按,只會再拿到一次 402) */
-  if (acctCard && cur === "blave") {
+  if (acctCard && cur === "blave" && !(typeof teamPayer === "function" && teamPayer())) {
     const free = !s.can_run && acctCardKind("pre", s) === "pre_free"; acctCard._free = free;
     if (s.can_run) acctCard.set(sysLz(() => ({ calm: true, text: t("acct.ready") })));
     else if (free && typeof p3Live === "function" && p3Live()) p3FreeCardPaint(acctCard, "pre", s);   // 改價 v3:C 版下一步卡
@@ -5001,6 +5005,7 @@ function acctPaint() {
   }
   if (cur === "blave") creditCards.forEach((card) => {
     const free = !s.can_run && acctCardKind("turn", s) === "turn_free"; card._free = free;
+    if (!s.can_run && typeof teamPayerEmptyCard === "function" && teamPayerEmptyCard(card)) return;   // 團隊的額度用完了(TEAM_PAYER_EMPTY):沒有鈕、沒有帳單網址
     if (s.can_run) card.set(sysLz(() => (resendState(card, () => t("acct.creditIn")))));
     else if (free && typeof p3Live === "function" && p3Live()) p3FreeCardPaint(card, "turn", s);
     else if (s.reason === "NO_CARD") card.set(sysLz(() => ({ text: free ? acctFreeUpText("turn") : t(card.rec && card.rec.kf ? "fault.needCardPart" : "fault.needCard"), sub: acctSub(s), ...acctAction(s, "turn"), second: free ? laiSecond(card) : resendSecond(card), third: acctCrypto(s) })));
@@ -5486,15 +5491,18 @@ function planPaint() {
     const hint = el("p", "cn-hint"); hint.id = "acct-hint"; hint.hidden = !HINT;
     hintFill(hint);
     id.append(who, hint);
-    if (hasToken) {
+    const teamPay = typeof teamPayer === "function" && teamPayer();   // 團隊主機的成員:AI 與方案由團隊付,錢包這一列不出(renderer/team.js)
+    if (hasToken && !teamPay) {
       const n = balNow(), row = el("div", "plan-bal"), val = el("span", "v" + (n ? "" : " na"), n ? n + " " + (typeof fxOn === "function" && fxOn() ? t("lib.currency") : "TWD") : "—");
       if (!n) { val.title = t("plan.balNa"); val.setAttribute("aria-label", t("plan.balNa")); }
       row.append(typeof p3Live === "function" && p3Live() ? p3BalLabel() : el("span", "l", t("plan.bal")), val); id.append(row);
     }
     // 餘額列正下方:自動儲值短句(錢包的事,餘額列是它最近的家;account_status 沒有自動儲值開關旗標,金額有就出)。沒卡的人不出:沒有卡可刷,綁卡那格的底列會講
     // 改價 v3:本期 AI 額度與超額;自動儲值收進餘額標籤的 tooltip(p3BalLabel)
-    if (!(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", typeof fxOn === "function" && fxOn() ? { a: fxWallet(Number(acct.auto_topup_min || ((pub && pub.trial) || {}).auto_topup_min)), b: v.top, fx: fxParen(fxByRate(Number(acct.auto_topup_amount || ((pub && pub.trial) || {}).auto_topup_amount))) } : { a: v.a, b: v.top })));
+    if (!teamPay && !(typeof p3PlanRows === "function" && p3PlanRows(id)) && hasToken && v.a && v.top && !acctNoCard(acct)) id.append(el("p", "plan-fine", t("plan.topupShort", typeof fxOn === "function" && fxOn() ? { a: fxWallet(Number(acct.auto_topup_min || ((pub && pub.trial) || {}).auto_topup_min)), b: v.top, fx: fxParen(fxByRate(Number(acct.auto_topup_amount || ((pub && pub.trial) || {}).auto_topup_amount))) } : { a: v.a, b: v.top })));
     sc.append(id); }
+  // 團隊主機的成員(設計 team-mvp-d0 v2 §四):方案、Blave AI、雲端主機三列;錢包、儲值、綁卡、自動儲值、升級、年繳整頁拿掉
+  if (typeof teamPlanRows === "function" && teamPlanRows(sc)) { box.append(sc); return; }
   const ext = (u) => () => window.blave.openExternal(u);
   const slow = view === "starting" && planSince && Date.now() - planSince > PLAN_SLOW_MS;
   if (slow && !planSlowSaid) { planSlowSaid = true; srSay(t("plan.err.slow")); }   // 錯誤列每次重畫都是新節點,讀屏靠這裡念一次
@@ -5713,6 +5721,7 @@ function planWatchIdle() { if (!$("set-scrim").hidden && !$("set-plan").hidden) 
    語言變了的地方照舊叫這一支:那一頁開著就整頁重畫,沒開就什麼都不做(下次切到那一類 setCat 會畫) */
 function acctPaintAcct() {
   if (!$("set-scrim").hidden && !$("set-plan").hidden) planPaint();
+  if (typeof teamCatSync === "function") teamCatSync();
   againPaint();
   sideCvPaint();   // 登入剛換到 token、acct 清成 null 那一刻這一格先空(§6.3);登出、換語言也從這裡過
   if (typeof shlAuthSync === "function") shlAuthSync();   // 同頁的公開連結區段:沒登入整段不畫
@@ -5736,7 +5745,9 @@ const SIDE_CV_DAY = {};      // 膠囊畫出的埋點每種每天一次(主行�
 const SIDE_CV_FEATURE = { login: "side_cv_login", trial: "side_cv_trial", plan: "side_cv_plan", stopped: "side_cv_stopped" };
 function sideCvPaint() {
   const cv = $("side-cv"), note = $("side-note"); if (!cv || !note) return;
-  const view = sideBooted ? planView() : "unknown", c = SIDE_CV[view], v = planVars();
+  const view = sideBooted ? planView() : "unknown", v = planVars();
+  // 團隊主機的成員:免費試用、升級、已停機都不出(錢是建立者的事);只有「登入」照出(設計 team-mvp-d0 v2 §四)
+  const c = typeof teamPayer === "function" && teamPayer() && view !== "out" && view !== "revoked" ? null : SIDE_CV[view];
   const text = view === "trial" && v.n >= 1 && v.n <= 3 ? t("side.trial", v) : "";
   note.textContent = text; note.hidden = !text;
   cv.hidden = !c;
@@ -5910,6 +5921,7 @@ async function acctPrecheck() {
   if (typeof wdPaint === "function") wdPaint(); if (typeof udGatePaint === "function") udGatePaint();   // 能跑的人不會走到下面的 acctPaint,歡迎頁的清單與資料頁 Blave 那一列在這裡換版
   if (cur !== "blave") return;                // 預檢卡講的是「Blave AI 能不能跑」,自帶 CLI 的人用不到
   if (!acct || acct.can_run) return;
+  if (typeof teamPayer === "function" && teamPayer()) return;   // 團隊主機的成員:不出預檢卡、綁卡卡(錢是建立者的事;用完時那一輪由 402 卡講)
   if (typeof CS !== "undefined" && CS.boot && !CS_BOOTED) { await CS.boot; if (acctCard || cur !== "blave" || !acct || acct.can_run) return; }   // 卡要畫進接回的那條分頁,不是裸的 #chat-scroll
   acctCard = faultCard();
   acctPaint();

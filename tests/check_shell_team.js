@@ -1,0 +1,121 @@
+// 電腦版 0.2.0 團隊主機(spec .claude/output/specs/team-shared-host-mvp-2026-12-08 §3.5、§6;設計 team-mvp-d0-2026-12-08 v2):
+//   shell/team.js 的白名單與憑證、cloudcmd.js 的拒收碼、主行程的開關、畫面 renderer/team.js 在開關關著時一個入口都不開、字串與埋點兩份對得上。
+// 部署鎖的分類另比兩份(有才比,同 api 白名單比對的慣例):runtime/team_host.py 的 LOCK_POLICY／VERSIONED(BLAVE_RUNTIME_DIR 可指到別棵),
+// api openclaw/deploy_lock.py 的 LOCK_POLICY(BLAVE_API_DIR)。不起 Electron、不打網路。
+// 跑法:node tests/check_shell_team.js
+const fs = require("fs"), path = require("path"), vm = require("vm");
+const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "renderer");
+let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  ← " + JSON.stringify(d).slice(0, 600))); if (!ok) red++; };
+const read = (p) => fs.readFileSync(p, "utf8");
+
+(async () => { try {
+  // ── shell/team.js:op 白名單、欄位形狀、憑證與 app_version 由主行程補、換帳號丟掉回應 ──
+  const T = require(path.join(SHELL, "team.js"));
+  const sent = []; let who = "A";
+  const team = T.createTeam({ apiBase: "https://api.x", appVersion: "0.2.0", getCreds: () => ({ token: "tok" + who, appSecret: "sec", who }),
+    post: async (u, b) => { sent.push({ u, b }); return { status: 200, body: { role: "none" } }; } });
+  let r = await team.call("team", {});
+  t("讀團隊打 /oauth/desktop/team,body 帶兩顆憑證與 app_version", r.ok && sent[0].u === "https://api.x/oauth/desktop/team" && sent[0].b.token === "tokA" && sent[0].b.app_secret === "sec" && sent[0].b.app_version === "0.2.0", sent[0]);
+  r = await team.call("join_confirm", { request_id: 7, confirm_twd: 888, confirm_action: "start" });
+  t("join_confirm 打子路徑、欄位照送", r.ok && sent[1].u.endsWith("/team/join_confirm") && sent[1].b.request_id === 7 && sent[1].b.confirm_action === "start");
+  const n0 = sent.length;
+  t("表外的 op 不送(preview／apply／token 換新都不在 v2 的畫面上)", (await Promise.all(["preview", "apply", "cancel", "token/rotate", "token/cancel", "../plan/start"].map((op) => team.call(op, {})))).every((x) => x.code === "BAD_ARGS") && sent.length === n0);
+  t("表外的欄位、形狀不對的值不送;憑證欄位畫面塞不進來", (await team.call("remove", { member_key: "m1", token: "evil" })).code === "BAD_ARGS" && (await team.call("join_confirm", { confirm_action: "free" })).code === "BAD_ARGS"
+    && (await team.call("remove", { member_key: "x1" })).code === "BAD_ARGS" && (await team.call("rename", { name: "" })).code === "BAD_ARGS" && sent.length === n0);
+  const slow = T.createTeam({ apiBase: "", appVersion: "0.2.0", getCreds: () => ({ token: "t" + who, appSecret: "s", who }), post: async () => { who = "B"; return { status: 200, body: { role: "owner" } }; } });
+  who = "A"; t("在途時換了帳號:回應丟掉(ACCOUNT_CHANGED),上一個帳號的團隊不畫給下一個人", (await slow.call("team", {})).code === "ACCOUNT_CHANGED"); who = "A";
+  const it = T.interpret;
+  t("interpret:PAY_CONFIRM_REQUIRED 帶報價、只留畫面要的欄", (() => { const x = it({ status: 409, body: { error_code: "PAY_CONFIRM_REQUIRED", quote: { action: "schedule", amount_twd: 888, next_charge_at: "2026-12-20T00:00:00Z", member_cancelled: true, card_last4: "4242" } } });
+    return x.code === "PAY_CONFIRM_REQUIRED" && x.quote.action === "schedule" && x.quote.amount_twd === 888 && x.quote.member_cancelled === true && !("card_last4" in x.quote); })());
+  t("interpret:TEAM_PAY_FAILED 的 cause、TEAM_PAY_REFUSED 的 reason、UPDATE_APP、401、429、5xx、連不上", it({ status: 402, body: { error_code: "TEAM_PAY_FAILED", cause: "declined" } }).cause === "declined"
+    && it({ status: 403, body: { error_code: "TEAM_PAY_REFUSED", reason: "PAYER_NO_CARD" } }).reason === "PAYER_NO_CARD" && it({ status: 409, body: { error_code: "UPDATE_APP" } }).code === "UPDATE_APP"
+    && it({ status: 401, body: {} }).code === "INVALID_CREDENTIALS" && it({ status: 429 }).code === "RATE_LIMITED" && it({ status: 502 }).code === "OFFLINE" && it(null).code === "OFFLINE"
+    && it({ status: 400, body: { error_code: "<script>" } }).code === "BAD_RESPONSE");
+
+  // ── balance.js:成員只拿到團隊池狀態與付款人名字(不含建立者的錢);建立者多一個團隊池已用 %(api feat/team-ai a533afdd)──
+  const B = require(path.join(SHELL, "balance.js"));
+  const bm = B.interpret({ status: 200, body: { payer: "team", payer_name: "阿哲", team_ai_credit: { state: "low" }, balance: 999, card_last4: "4242" } });
+  const bo = B.interpret({ status: 200, body: { balance: 120, team_ai_credit: { state: "ok", used_pct: 61.6 } } });
+  t("balance:成員 → payer team、狀態、名字,沒有餘額與卡;建立者 → teamPct;沒團隊 → teamPct null", bm.payer === "team" && bm.teamCredit === "low" && bm.payerName === "阿哲" && !("balance" in bm) && !("last4" in bm)
+    && bo.balance === 120 && bo.teamPct === 62 && B.interpret({ status: 200, body: { balance: 1 } }).teamPct === null);
+  const appSrc0 = read(path.join(R, "app.js"));
+  t("503 PAYER_UNAVAILABLE:開關開著才認,給稍後再試那句、沒有綁卡儲值鈕", /typeof teamOn === "function" && teamOn\(\) && \/\^API Error: 503\\b\/\.test\(text \|\| ""\) && \/PAYER_UNAVAILABLE\/\.test\(text \|\| ""\)\) return \{ text: t\("team\.payerNa"\) \};/.test(appSrc0));
+
+  // ── cloudcmd.js:部署鎖與版本的拒收碼(api 事前檢查 + 機器 ack 的字串)──
+  const C = require(path.join(SHELL, "cloudcmd.js"));
+  const lockApi = C.interpret({ status: 409, body: { error_code: "DEPLOY_LOCKED", holder_name: "小明", retry_after_min: 4 } });
+  t("api 409 DEPLOY_LOCKED 不當成主機沒在跑", lockApi.code === "DEPLOY_LOCKED" && lockApi.lock.name === "小明" && lockApi.lock.min === 4 && C.KIND.DEPLOY_LOCKED === "undelivered");
+  t("一般 409 照舊是 MACHINE_NOT_RUNNING", C.interpret({ status: 409, body: { machine_state: "stopped" } }).code === "MACHINE_NOT_RUNNING");
+  const rj = (e) => C.teamRefusal({ ok: false, kind: "rejected", error: e });
+  const a = rj('RuntimeError: DEPLOY_LOCKED: "Ray \\"R\\"" 正在操作，請稍後再試（約 3 分鐘後自動放開）'), b2 = rj("RuntimeError: DEPLOY_LOCKED: 建立者 正在操作，請稍後再試（約 1 分鐘後自動放開）");
+  t("機器的 DEPLOY_LOCKED:名字是 JSON 字串(含跳脫的引號)、建立者、分鐘", a && a.code === "DEPLOY_LOCKED" && a.name === 'Ray "R"' && a.min === 3 && b2 && b2.owner === true && b2.name === null, [a, b2]);
+  const c = rj('RuntimeError: CONFIG_CHANGED: 設定已被 "佳穎" 改過，請重新載入'), u = rj("RuntimeError: UPDATE_APP: 這台是團隊主機，存設定要先更新 App（指令沒帶 config_version）");
+  t("機器的 CONFIG_CHANGED、UPDATE_APP", c && c.code === "CONFIG_CHANGED" && c.name === "佳穎" && u && u.code === "UPDATE_APP");
+  t("名字截 20 字;別的拒收不認", rj('RuntimeError: CONFIG_CHANGED: 設定已被 "' + "長".repeat(40) + '" 改過').name.length === 20 && rj("ValueError: BAD_ROUTE: x") === null && C.teamRefusal({ ok: true }) === null);
+  t("ack 帶回 config_version 才往上交", C.interpretAck({ status: 200, body: { status: "done", ok: true, result: "x", config_version: 5 } }).configVersion === 5 && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true } })));
+
+  // ── 部署鎖分類兩份對得上(有才比):外殼送得出去的雲端指令都要在 LOCK_POLICY 裡、兩邊同值 ──
+  const trSrc = read(path.join(R, "trade.js")), envCmds = JSON.parse("[" + /const ENV_CLOUD_CMDS = \[([^\]]*)\]/.exec(trSrc)[1] + "]");
+  const policy = (src) => { const m = /LOCK_POLICY = \{([\s\S]*?)\n\}/.exec(src); return m ? Object.fromEntries([...m[1].matchAll(/"([a-z_]+)": "(lock|free)"/g)].map((x) => [x[1], x[2]])) : null; };
+  const rtPy = path.join(process.env.BLAVE_RUNTIME_DIR || path.join(__dirname, "..", "runtime"), "team_host.py");
+  if (fs.existsSync(rtPy)) {
+    const src = read(rtPy), rt = policy(src), ver = /VERSIONED = \(([^)]*)\)/.exec(src);
+    t("外殼的雲端指令每一個都在 runtime LOCK_POLICY 裡", !!rt && envCmds.every((k) => rt[k]), envCmds.filter((k) => !rt || !rt[k]));
+    t("要帶 config_version 的指令 = runtime VERSIONED", !!ver && JSON.stringify([...ver[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1])) === JSON.stringify(C.TEAM_VERSIONED));
+  } else console.log("SKIP  runtime/team_host.py 還不在這棵(L1 批進 main 之後才比;BLAVE_RUNTIME_DIR 可指別棵)");
+  const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "deploy_lock.py");
+  if (fs.existsSync(apiPy) && fs.existsSync(rtPy)) {
+    const api = policy(read(apiPy)), rt = policy(read(rtPy));
+    t("外殼的雲端指令在 api LOCK_POLICY(L2)與 runtime 同值", !!api && envCmds.every((k) => api[k] && api[k] === rt[k]), envCmds.filter((k) => !api || api[k] !== rt[k]));
+  } else console.log("SKIP  api openclaw/deploy_lock.py 不在旁邊(L2 批;BLAVE_API_DIR 可指別棵)");
+
+  // ── 主行程:開關預設關;關著時 team IPC 一律拒、cloud-send 不加版本、team_* 埋點不轉送 ──
+  const mainSrc = read(path.join(SHELL, "main.js"));
+  t("TEAM_ON 預設關", /^const TEAM_ON = false;$/m.test(mainSrc));
+  t("team IPC 照開關;feature-flags 帶 team", /handle\("team", \(_e, op, fields\) => \(TEAM_ON \? teamHost\(\)\.call\(op, fields\) : \{ ok: false, code: "TEAM_OFF" \}\)/.test(mainSrc) && /team: TEAM_ON \}\), \{ cloudHandoff: false, userData: false, team: false \}/.test(mainSrc));
+  t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 config_version;拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
+  t("track-event 開關關著不轉送 team_*", /\(TEAM_ON \|\| !teamTmName\(ev\)\)/.test(mainSrc));
+  const html = read(path.join(R, "index.html"));
+  t("設定的「團隊」分類預設 hidden、排在帳號與方案與隱私之間", /data-set-cat="plan"[^\n]*\n[\s\S]*?data-set-cat="team" data-i18n="team\.cat" hidden><\/button>\s*\n\s*<!--[^\n]*-->\s*\n\s*<button type="button" class="set-cat" data-set-cat="priv"/.test(html));
+
+  // ── 畫面:開關關著(feature-flags 沒給 team)時,每個入口回「不是團隊」,呼叫點走原本那條 ──
+  const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", box); return box.S; })();
+  const mkCtx = (flags) => {
+    const el = () => ({ hidden: true, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {}, contains: () => false }, appendChild() {}, append() {}, dataset: {} });
+    const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", can_run: false }, hasToken: true, document: { querySelector: () => el(), activeElement: null },
+      window: { blave: { featureFlags: async () => flags, team: async () => ({ ok: false, code: "TEAM_OFF" }) } }, $: () => el(), localStorage: { getItem: () => null, setItem() {} },
+      trackEvent() { ctx.tracked = (ctx.tracked || 0) + 1; }, setCat() {}, console, Promise, setTimeout };
+    ctx.t = (k, v) => { let s = (STR.zh && STR.zh[k]) || k; if (v) for (const x in v) s = s.split("{" + x + "}").join(v[x]); return s; };
+    vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); return ctx;
+  };
+  const off = mkCtx({ team: false }); await new Promise((r2) => setTimeout(r2, 5));
+  const cloudTeam = { cloud: { code: "OK", team_host: { role: "member", owner_name: "阿哲" }, deploy_lock: { holder_name: "小明", remaining_s: 60, mine: false } } };
+  const card = { set() { card.drawn = true; } };
+  t("開關關著:成員付款、雲端頂列、停機句、事件欄、灰點、拒收句、402 卡全部不接手", off.teamPayer() === false && off.teamTbLead(cloudTeam) === null && off.teamTbEditing(cloudTeam) === null && off.teamStoppedText(cloudTeam) === null
+    && off.teamEvWho(cloudTeam, { actor_name: "x" }) === null && off.teamNewDot(cloudTeam, false) === false && off.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "x", min: 2 } }) === null
+    && off.teamPayerEmptyCard(card) === false && !card.drawn && off.teamPlanRows({}) === false && off.teamCloudWait() === null && !off.tracked);
+  const on = mkCtx({ team: true }); await new Promise((r2) => setTimeout(r2, 5));
+  t("開關開著:成員看到「團隊主機（阿哲）」與「小明正在修改」,名字與中文之間不補多餘空格", on.teamTbLead(cloudTeam) === "團隊主機（阿哲）" && on.teamTbEditing(cloudTeam) === "小明正在修改");
+  t("英數名字代入時補中英之間的空格(copy.md 標點 13)", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: false } } }) === "Ray 正在修改");
+  t("自己拿著鎖時不出「正在修改」;單人主機事件列不加操作者欄", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: true } } }) === null && on.teamEvWho({ cloud: { code: "OK", team_host: null } }, { actor_name: "x" }) === null);
+  t("拒收句:分鐘 ≥2、1 分鐘內、讀不到名字的版本衝突", on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "小明", min: 4 } }) === "小明正在修改團隊主機，約 4 分鐘後放開。" && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "Ray", min: 1 } }) === "Ray 正在修改團隊主機，1 分鐘內放開。"
+    && on.teamRefusalText({ team: { code: "CONFIG_CHANGED", name: null, owner: false } }) === "下單設定剛被改過，重新載入後再改。");
+  t("灰點:沒看過才亮;人在雲端那一邊就記成看過", on.teamNewDot(cloudTeam, false) === true);
+  t("402 卡:成員看到團隊額度用完那句,沒有鈕,只記一次埋點", (() => { let s = null; const cd = { set(x) { s = x; } }; on.sysLz = (f) => f(); on.teamPayerEmptyCard(cd); on.teamPayerEmptyCard(cd);
+    return !!s && s.text === "團隊的 Blave AI 額度用完了，這一輪沒有跑。請阿哲儲值。" && !s.label && on.tracked === 1; })());
+
+  // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
+  const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));
+  const keys = (lang) => Object.keys(STR[lang]).filter((k) => k.indexOf("team.") === 0);
+  t("畫面用到的 team.* 在 zh、en 都有", [...used].every((k) => STR.zh[k] && STR.en[k]), [...used].filter((k) => !STR.zh[k] || !STR.en[k]));
+  t("沒有畫面沒用到的 team.* 字串(v1 退場的字不留)", keys("zh").every((k) => used.has(k)) && keys("en").length === keys("zh").length, keys("zh").filter((k) => !used.has(k)));
+
+  // ── 埋點:畫面送的 team_action 值都在白名單上 ──
+  const { EVENTS, FROM_RENDERER } = require(path.join(SHELL, "telemetry.js"));
+  const acts = [...teamSrc.matchAll(/teamAct\("([a-z_]+)"\)|action: "([a-z_]+)"|teamDo\("[a-z/_]+", [^;\n]*?, "([a-z_]+)"\)/g)].map((m) => m[1] || m[2] || m[3]);
+  t("team_action 的值都在白名單、四個事件都准畫面送", acts.length > 0 && acts.every((x) => EVENTS.team_action.action.includes(x)) && ["team_action", "team_join_confirmed", "team_member_removed", "team_ai_payer_empty"].every((e) => FROM_RENDERER.includes(e) && e in EVENTS), acts.filter((x) => !EVENTS.team_action.action.includes(x)));
+  t("白名單上的 team_action 值畫面都有送出點", EVENTS.team_action.action.every((x) => acts.includes(x)), EVENTS.team_action.action.filter((x) => !acts.includes(x)));
+
+  console.log(red ? `\n${red} 條沒過` : "\n全部通過");
+  process.exit(red ? 1 : 0);
+} catch (e) { console.error(e); process.exit(1); } })();

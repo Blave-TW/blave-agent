@@ -45,9 +45,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      沒有 UI 在用的指令不該是「renderer 被攻破就打得通」的面(稽核 S-2)。 */
   const CMDS = ["halt", "close_all", "resume", "resume_wait", "amounts", "delete_strategy", "credentials_remove", "retest_accounts"];
   const sent = []; for (const c of CMDS) sent.push(await C.tradeSend(c, { reason: "x" }));
-  ok("雲端:白名單內的指令都經過主行程的 cloudSend(帶 cmd / args / requestId 三個參數),回傳原樣往上交",
+  ok("雲端:白名單內的指令都經過主行程的 cloudSend(帶 cmd / args / requestId,第四個是團隊主機的存檔版本:開關關著、單人主機都是 null),回傳原樣往上交",
     sent.every((r) => r && r.ok === true) && sendCalls.length === CMDS.length
-    && sendCalls.map((a) => a[0]).join() === CMDS.join() && sendCalls.every((a) => a.length === 3 && JSON.stringify(a[1]) === '{"reason":"x"}' && a[2] === null) && touched.length === 0);
+    && sendCalls.map((a) => a[0]).join() === CMDS.join() && sendCalls.every((a) => a.length === 4 && JSON.stringify(a[1]) === '{"reason":"x"}' && a[2] === null && a[3] === null) && touched.length === 0);
   const bad = []; for (const c of ["credentials", "", "halt2", null, "strategy_delete", "update", "restart_reconciler"]) bad.push(await C.tradeSend(c, {}));
   ok("雲端:白名單外的指令(含 credentials:金鑰只走 cloud-connect)回 NOT_ALLOWED / undelivered,而且一次都沒碰到 cloudSend",
     bad.every((r) => r && r.ok === false && r.error === "NOT_ALLOWED" && trKindOf(r) === "undelivered")
@@ -187,10 +187,10 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
         !!re && ("../../etc/x" + "-2026-09-22T01:02:03.000Z").replace(re, "_").indexOf("/") < 0 && "1.1.80-2026".replace(re, "_") === "1.1.80-2026"); }
     // 契約 ①:cloudcmd.js 不是 secrets 的信任邊界,閘門在這裡——第三個參數永遠是 null,renderer 塞不進金鑰
     ok("main.js:cloud-send 拒收 secrets(送進 cloudcmd 的第三個參數寫死 null)",
-      /cloudCmd\(\)\.send\(cmd, args[^,]*, null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\] \}\)/.test(h) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
-    ok("main.js:機器收下了才叫一次 refresh(true);preload 只多暴露 cloudSend 一支",
+      /cloudCmd\(\)\.send\(cmd, (?:args[^,]*|Object\.assign\(\{\}, argsSafe, cv\)), null, \{ requestId: rid, ackWindowMs: require\("\.\/daemon"\)\.CMD_TIMEOUT_MS\[cmd\] \}\)/.test(h) && !/secret/i.test(h.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
+    ok("main.js:機器收下了才叫一次 refresh(true);preload 只多暴露 cloudSend 一支(第四個參數 configVersion 只是一個數字,主行程只在 amounts／execution 收)",
       /if \(r && r\.ok\) \{ cloudHost\(\)\.start\(\); cloudHost\(\)\.refresh\(true\)\.catch\(\(\) => \{\}\); \}/.test(h)
-      && /cloudSend: \(cmd, args, requestId\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId\)/.test(pre)); }
+      && /cloudSend: \(cmd, args, requestId, configVersion\) => ipcRenderer\.invoke\("cloud-send", cmd, args, requestId, configVersion\)/.test(pre)); }
   /* 失敗的五種話。409 是**真的沒送出**(api 不排隊、不記稽核):不可沿用本機 daemon 沒跑時 halt 那個「已排隊」,
      也不可沿用本機那組寫死「這台電腦」的句子。已停機不出紅字——整頁會被下一份 state 換成停機態。 */
   { globalThis.t = (k) => k; eval(fn("trSendError"));

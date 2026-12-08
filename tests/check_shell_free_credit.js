@@ -72,7 +72,7 @@ const line = (re) => { const m = app.match(re); if (!m) throw new Error("找不�
     ok("② 帳號與方案:「AI 額度」那一列任何狀態都不出——renderer 沒有一個檔再用 plan.free / balFree / balance 的 free(列舉 " + files.length + " 個檔)", files.length > 10 && hits.length === 0, hits);
     ok("② plan.free 兩個語言都已拿掉", !("plan.free" in zh) && !("plan.free" in en));
     const pp = fn("planPaint");
-    ok("② 帳號列之後直接接 Blave 餘額列", /id\.append\(who, hint\);\n    if \(hasToken\) \{\n      const n = balNow\(\)/.test(pp));
+    ok("② 帳號列之後直接接 Blave 餘額列(團隊主機的成員不出這一列:錢是建立者的事)", /id\.append\(who, hint\);\n    const teamPay = typeof teamPayer === "function" && teamPayer\(\);[^\n]*\n    if \(hasToken && !teamPay\) \{\n      const n = balNow\(\)/.test(pp));
 
     // ③ 用完的卡
     const kind = new Function("return (" + fn("acctCardKind") + ")")();

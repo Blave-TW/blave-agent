@@ -13726,6 +13726,10 @@ msgstr "資料「{name}」（{id}）的收集腳本過不了新的檢查，請�
 msgid "priv.c.feat.18"
 msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報價"
 
+# 0.2.0 團隊主機的埋點(team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty);開關 TEAM_ON 關著時不列(app.js privPaint)
+msgid "priv.c.feat.19"
+msgstr "團隊：建立、同意、移除與共用主機的操作類別，不含人名與金額"
+
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
 msgstr "達錢 TOUCHANCE"
@@ -13982,3 +13986,363 @@ msgstr "解除連接時暫停了，現在已重新連接。什麼單都不送，
 # §6.2 同上,下單程式沒在跑
 msgid "tr.haltUnboundBackOff"
 msgstr "解除連接時暫停了，現在已重新連接。下單程式沒在跑，什麼單都不下。"
+
+# ── 團隊主機(電腦版 0.2.0;設計 team-mvp-d0-2026-12-08 v2 SPEC §二–§五、spec team-shared-host-mvp-2026-12-08)。
+# Wei 還沒看過設計稿:字句與版面之後可能再調,字都集中在這一段。名字與團隊名是資料,代入後由 team.js 的 teamZs 補中英之間的空格(copy.md 標點 13),.po 裡不手打
+msgid "team.cat"
+msgstr "團隊"
+
+msgid "team.create"
+msgstr "建立團隊"
+
+msgid "team.defName"
+msgstr "{name}的團隊"
+
+msgid "team.rename"
+msgstr "改名"
+
+msgid "team.renameT"
+msgstr "團隊改名"
+
+msgid "team.teamName"
+msgstr "團隊名稱"
+
+msgid "team.save"
+msgstr "儲存"
+
+msgid "team.creator"
+msgstr "建立者"
+
+msgid "team.invite"
+msgstr "邀請連結"
+
+msgid "team.copy"
+msgstr "複製"
+
+msgid "team.copied"
+msgstr "已複製"
+
+msgid "team.reset"
+msgstr "重設"
+
+msgid "team.resetT"
+msgstr "重設邀請連結？"
+
+msgid "team.resetB"
+msgstr "舊連結馬上失效。已經送出的申請還在。"
+
+msgid "team.inviteNa"
+msgstr "邀請連結暫時讀不到，稍後再看。"
+
+msgid "team.r.noHost"
+msgstr "有一台 Linux 雲端主機，成員才能共用。"
+
+msgid "team.r.stopped"
+msgstr "主機開機後，成員才能共用。"
+
+msgid "team.r.trial"
+msgstr "試用期間只能互看損益，扣第一期後就能共用主機。"
+
+msgid "team.r.card"
+msgstr "綁卡後，成員才能共用主機。"
+
+msgid "team.r.addCard"
+msgstr "綁卡"
+
+msgid "team.r.off"
+msgstr "共用主機暫停開放，現在只能互看損益。"
+
+msgid "team.pending"
+msgstr "待確認"
+
+msgid "team.decline"
+msgstr "拒絕"
+
+msgid "team.approve"
+msgstr "同意"
+
+msgid "team.approveDlg"
+msgstr "同意…"
+
+msgid "team.reqAt"
+msgstr "{d} 申請"
+
+msgid "team.members"
+msgstr "成員"
+
+msgid "team.colAi"
+msgstr "本期 AI"
+
+msgid "team.colAiTip"
+msgstr "{d} 起，占全隊 AI 用量的比例。"
+
+msgid "team.remove"
+msgstr "移除…"
+
+msgid "team.grant"
+msgstr "開放…"
+
+msgid "team.ai"
+msgstr "團隊 AI 額度"
+
+msgid "team.used"
+msgstr "已用 {n}%"
+
+msgid "team.rotating"
+msgstr "連線憑證換新中…"
+
+msgid "team.stuck"
+msgstr "連線憑證還沒換完，每 10 分鐘重試。"
+
+msgid "team.audit"
+msgstr "檢查主機"
+
+msgid "team.stopShare"
+msgstr "關掉團隊主機…"
+
+msgid "team.disband"
+msgstr "解散團隊…"
+
+msgid "team.leave"
+msgstr "退出團隊…"
+
+msgid "team.loading"
+msgstr "讀取中…"
+
+msgid "team.readFail"
+msgstr "團隊讀不到，稍後再試。"
+
+msgid "team.retry"
+msgstr "重試"
+
+msgid "team.newDot"
+msgstr "團隊主機可以用了"
+
+msgid "team.tb"
+msgstr "團隊主機（{owner}）"
+
+msgid "team.tbOwn"
+msgstr "團隊主機"
+
+msgid "team.editing"
+msgstr "{name}正在修改"
+
+msgid "team.hostStopped"
+msgstr "團隊主機停機中，等{owner}開機。"
+
+msgid "team.mWait"
+msgstr "等{owner}開放團隊主機。"
+
+msgid "team.ac.plan"
+msgstr "方案"
+
+msgid "team.ac.planV"
+msgstr "由「{team}」付款"
+
+msgid "team.ac.planS"
+msgstr "{d} 續扣"
+
+msgid "team.ac.ai"
+msgstr "Blave AI"
+
+msgid "team.ac.aiV"
+msgstr "由{owner}付費"
+
+msgid "team.ac.ok"
+msgstr "團隊額度正常"
+
+msgid "team.ac.low"
+msgstr "團隊額度偏低"
+
+msgid "team.ac.up"
+msgstr "團隊額度用完了"
+
+msgid "team.ac.host"
+msgstr "雲端主機"
+
+msgid "team.ac.hostV"
+msgstr "用的是{owner}的團隊主機"
+
+msgid "team.ac.hostOwn"
+msgstr "你自己的主機到網站管理"
+
+msgid "team.payerEmpty"
+msgstr "團隊的 Blave AI 額度用完了，這一輪沒有跑。請{owner}儲值。"
+
+# api 503 PAYER_UNAVAILABLE(查不到付款人,不退回扣成員;spec §5.1):設計 v2 SPEC 沒寫這句,待設計師核
+msgid "team.payerNa"
+msgstr "現在查不到這一輪由誰付費，沒有跑。稍後再試。"
+
+msgid "team.j.t"
+msgstr "讓{name}加入？"
+
+msgid "team.j.gt"
+msgstr "讓{name}用團隊主機？"
+
+msgid "team.j.key"
+msgstr "他能操作你的主機、讀得到交易所金鑰原文，AI 用量也由你付。"
+
+msgid "team.j.today"
+msgstr "今天扣"
+
+msgid "team.j.retryToday"
+msgstr "今天補扣"
+
+msgid "team.j.then"
+msgstr "之後每 30 天"
+
+msgid "team.j.first"
+msgstr "首次扣款"
+
+msgid "team.j.every"
+msgstr "每 30 天"
+
+msgid "team.j.hostTier"
+msgstr "含 {tier}主機"
+
+msgid "team.j.sch"
+msgstr "他自己付的這一期到 {d}，期間 AI 用量也由你付。他那一期的額度用不到。"
+
+msgid "team.j.can"
+msgstr "他取消過自己的方案，加入後改由你續扣。"
+
+msgid "team.j.res"
+msgstr "他名下還有一台主機，所以照那台的價格算。可以先請他終止。"
+
+msgid "team.j.ret"
+msgstr "沒補扣到也算加入，之後每天重試。"
+
+msgid "team.j.all"
+msgstr "他方案附的 AI 額度併進團隊額度。每期先扣你的錢包，不夠刷你的卡。"
+
+msgid "team.j.pay"
+msgstr "付 {a} TWD"
+
+msgid "team.j.go"
+msgstr "同意加入"
+
+msgid "team.j.grantGo"
+msgstr "開放"
+
+msgid "team.j.quoteFail"
+msgstr "現在讀不到金額，稍後再試。"
+
+msgid "team.j.busy"
+msgstr "這筆申請正在處理，稍後再看。"
+
+msgid "team.j.changed"
+msgstr "金額有更新，確認後再按一次。"
+
+msgid "team.j.declined"
+msgstr "你的卡被拒，沒有扣款，他還沒加入。換卡後再試。"
+
+msgid "team.j.short"
+msgstr "錢包不夠這一筆，他還沒加入。儲值後再試。"
+
+msgid "team.j.noFunds"
+msgstr "錢包不夠，也沒有綁卡，他還沒加入。儲值或綁卡後再試。"
+
+msgid "team.j.full"
+msgstr "團隊已滿 {max} 人，先移除成員才能同意。"
+
+msgid "team.j.other"
+msgstr "對方已加入別的團隊。"
+
+msgid "team.rm.t"
+msgstr "移除{name}？"
+
+msgid "team.rm.key"
+msgstr "他在隊時讀得到交易所金鑰原文，請到各交易所換新金鑰。"
+
+msgid "team.rm.1"
+msgstr "他會立刻斷線，主機的連線憑證也會換新。"
+
+msgid "team.rm.2"
+msgstr "他留下的排程或程式可能還在跑。只有重建主機能保證乾淨。"
+
+msgid "team.rm.3"
+msgstr "他這一期用到 {d}，之後要自己開通。"
+
+msgid "team.rm.plain"
+msgstr "對方看不到團隊的損益，你們也看不到對方的。"
+
+msgid "team.rm.go"
+msgstr "移除"
+
+msgid "team.au.cron"
+msgstr "排程"
+
+msgid "team.au.files"
+msgstr "跟官方版不同的檔"
+
+msgid "team.au.noCron"
+msgstr "沒有排程。"
+
+msgid "team.au.noFiles"
+msgstr "都跟官方版一樣。"
+
+msgid "team.au.fail"
+msgstr "讀不到主機，稍後再試。"
+
+msgid "team.cl.t"
+msgstr "關掉團隊主機？"
+
+msgid "team.cl.key"
+msgstr "所有成員立刻斷線，請到各交易所換新金鑰。"
+
+msgid "team.cl.pay"
+msgstr "代付照常，要停請到網站的團隊頁。"
+
+msgid "team.cl.go"
+msgstr "關掉"
+
+msgid "team.lv.t"
+msgstr "退出團隊？"
+
+msgid "team.lv.key"
+msgstr "退出後連不到團隊主機，方案與 Blave AI 改由你自己付。"
+
+msgid "team.lv.plain"
+msgstr "你看不到隊友的損益，隊友也看不到你的。"
+
+msgid "team.lv.go"
+msgstr "退出"
+
+msgid "team.ds.t"
+msgstr "解散「{team}」？"
+
+msgid "team.ds.1"
+msgstr "所有人回到單人，每個人的損益紀錄都留著。"
+
+msgid "team.ds.go"
+msgstr "解散"
+
+msgid "team.err.generic"
+msgstr "沒有完成，稍後再試。"
+
+msgid "team.err.busy"
+msgstr "正在處理，稍後再試。"
+
+msgid "team.err.update"
+msgstr "電腦版版本太舊，更新後再試。"
+
+msgid "team.err.hasPending"
+msgstr "你有一筆申請在等確認，先取消再建立。"
+
+msgid "team.lock"
+msgstr "{name}正在修改團隊主機，約 {m} 分鐘後放開。"
+
+msgid "team.lock1"
+msgstr "{name}正在修改團隊主機，1 分鐘內放開。"
+
+msgid "team.lock.force"
+msgstr "強制放開並儲存"
+
+msgid "team.chg"
+msgstr "{name}剛改過下單設定，重新載入後再改。"
+
+msgid "team.chg0"
+msgstr "下單設定剛被改過，重新載入後再改。"
+
+msgid "team.chg.reload"
+msgstr "重新載入"

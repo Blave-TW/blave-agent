@@ -1677,6 +1677,14 @@ function envApi(env, host) {
     o.tradePerformance = async () => null;   // 這台電腦沒有這一份(null = 沒有這個區塊,不是讀不到)
     return o; }
   let last = null;
+  let cvAck = null;
+  /* 團隊主機的存檔版本(spec team-shared-host-mvp §6.1):amounts／execution 帶畫面這一份回報的 team_config_version;
+     自己剛存過、回報還沒跟上時用 ack 帶回來的那一版(同一人連存兩次不被自己擋)。單人主機回報沒這欄 = 不帶 */
+  const teamCv = (cmd) => {
+    if (typeof teamOn !== "function" || !teamOn() || ["amounts", "execution"].indexOf(cmd) < 0) return null;
+    const v = last && last.report && Number.isInteger(last.report.team_config_version) ? last.report.team_config_version : null;
+    return v == null ? null : cvAck != null && cvAck > v ? cvAck : v;
+  };
   return {
     env: "cloud",
     tradeStatus: async () => { last = await host.cloudStatus(); return last; },
@@ -1696,9 +1704,12 @@ function envApi(env, host) {
       return ev && ev.code === "OK" && Array.isArray(ev.events) ? { code: "OK", events: ev.events } : { code: "UNREACH", events: [] }; },
     /* requestId:重試時把上一趟回傳那顆原樣帶回來(冪等;不沿用的話 close_all 會跑兩次)。
        回傳形狀同本機的 { ok, error },另外多一個 kind(三桶)與 requestId / machineState——畫面當 optional 讀。 */
-    tradeSend: async (cmd, args, requestId, _intent) => (ENV_CLOUD_CMDS.indexOf(cmd) < 0
-      ? { ok: false, error: "NOT_ALLOWED", kind: "undelivered" }
-      : host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null)),
+    tradeSend: async (cmd, args, requestId, _intent) => {
+      if (ENV_CLOUD_CMDS.indexOf(cmd) < 0) return { ok: false, error: "NOT_ALLOWED", kind: "undelivered" };
+      const r = await host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null, teamCv(cmd));
+      if (r && r.ok && Number.isInteger(r.configVersion)) cvAck = r.configVersion;
+      return r;
+    },
   };
 }
 // 雲端策略清單(strategies_summary)→ 跟本機 listStrategies 同形狀;標的與是不是投資組合直接帶著(沒有 loadStrategy 可問)
@@ -2645,6 +2656,8 @@ function trRejectSentence(rc) {
   return null;
 }
 function trSendError(res, kind, env) {
+  // 團隊主機的拒收(部署鎖、版本對不上、要先更新;renderer/team.js):照碼出字,句尾的鈕由各畫面的錯誤行接(teamErrBtn)
+  const teamTx = typeof teamRefusalText === "function" ? teamRefusalText(res) : null; if (teamTx) return teamTx;
   const e = res && res.error ? String(res.error) : "", k = trKindOf(res);
   const rc = k === "rejected" ? trRejectCode(e) : null;
   // BAD_ROUTE 的前提就是 exchanges 被手改過,key 可能不是合格的策略名、解析不出名字:照樣在地化,只是不點名(不落 runtime 的中文原句)
@@ -2670,6 +2683,15 @@ function trSendError(res, kind, env) {
   if (known) return known;
   if (k === "rejected") return t("tr.cmdRejected", { err: trRejectText(e).slice(0, 200) });
   return kind === "stop" ? t("tr.cmdNotDelivered") : t("tr.cmdFailed");
+}
+/* 〔重新載入〕(CONFIG_CHANGED;設計 team-mvp-d0 §五):重讀雲端,丟掉這次沒存的金額與下單方式修改(同〔還原〕那一組欄位) */
+function trTeamReload() {
+  const S = TR_BAGS.cloud;
+  S.edits = {}; S.bad = {}; S.raw = {}; S.picked = null; S.a1 = null; S.ct.edits = {}; S.ct.basis = {}; delete S.reqIds.amounts;
+  S.saveUnknownAt = 0; S.save = null; S.saveErr = null; S.exec = { edit: null, err: null, raw: null }; S.sig.cfg = null; S.sig.set = null;
+  if (typeof window.blave.cloudRefresh === "function") window.blave.cloudRefresh().catch(() => {});
+  trPollSoon(0);
+  if (TR === S) trPaint();
 }
 function trPendingCheck() {
   const state = trExecState(TR.st), cloud = TR.env === "cloud";
@@ -2882,11 +2904,16 @@ function trPaintHead() {
   // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
   const txt = $("tr-tb-txt");
   // 出事(這一格有紅短劃那種事)時,狀態詞加重;其餘灰字
-  const tbUp = !!tbState && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tsig = LANG + "|" + tbState + "|" + tbUp;
+  // 團隊主機(設計 team-mvp-d0 v2 §四):開頭「團隊主機（建立者）」字重 600,別人拿著部署鎖時尾巴多「X正在修改」;單人主機兩個都是 null
+  const tmLead = ro && typeof teamTbLead === "function" ? teamTbLead(TR.st) : null, tmEdit = ro && typeof teamTbEditing === "function" ? teamTbEditing(TR.st) : null;
+  const tbUp = !!tbState && envCell(TR.env, TR.st, !!TR.pending).dot === "bad", tsig = LANG + "|" + tbState + "|" + tbUp + "|" + tmLead + "|" + tmEdit;
   if (ENV.sig.tb !== tsig) {
     ENV.sig.tb = tsig; txt.textContent = ""; txt.title = tbState;
+    if (tmLead || tmEdit) txt.title = [tmLead, tbState, tmEdit].filter(Boolean).join(" · ");
+    if (tmLead) { txt.append(trEl("b", "tm-lead", tmLead)); if (tbState || tmEdit) txt.append(" · "); }
     if (tbUp) txt.append(trEl("span", "up", tbState));
-    else txt.textContent = tbState;
+    else if (tbState) txt.append(tbState);
+    if (tmEdit) txt.append((tbState ? " · " : "") + tmEdit);
   }
   // 記號排在這一句的最前面(切換器格內不放):看得見的這一邊連的是模擬還是哪一家交易所
   const mny = has ? envMoney(TR.st) : null, tm = $("tr-tb-mode");
@@ -2936,6 +2963,12 @@ function trPaintHead() {
     b = trEl("button", "btn-fill"); b.type = "button"; b.id = "tr-go";
     b.addEventListener("click", () => trGoClick(b));
     act.appendChild(b);
+  }
+  // 團隊主機的成員看建立者停機的主機:沒有開機、付款那類鈕(只有建立者能開);停機句在頁頭(trPaintVerdict)
+  if (ro && stopped && typeof teamCloudMember === "function" && teamCloudMember(TR.st)) {
+    if (document.activeElement === b) $("tr-h").focus(); b.remove();
+    trPaintGoStop(false); trPaintGoRel(false); trPaintNoAmt(pend);
+    return;
   }
   if (ro && stopped) {
     b.textContent = t({ fail: "plan.repay", ended: "plan.resumeWeb", self: "plan.resumeHostWeb" }[planStopKind()] || "plan.addCredit");
@@ -3176,12 +3209,15 @@ function trPaintQuote(state) {
 }
 // 停機:紅記號 + 一段話(數字來自方案頁同一個來源;拿不到數字就用不帶數字的那句,不寫死)
 function trPaintVerdict(on) {
-  const box = $("tr-verdict"), v = on ? planVars() : null, k = on ? planStopKind() : "", sig = LANG + "|" + (on ? v.m + "|" + v.h + "|" + k + "|" + v.gu : "");
+  const tmStop = on && typeof teamStoppedText === "function" ? teamStoppedText(TR.st) : null;
+  const box = $("tr-verdict"), v = on ? planVars() : null, k = on ? planStopKind() : "", sig = LANG + "|" + (on ? v.m + "|" + v.h + "|" + k + "|" + v.gu + "|" + tmStop : "");
   box.hidden = !on;
   if (ENV.sig.verdict === sig) return;
   ENV.sig.verdict = sig; box.textContent = "";
   if (!on) return;
   const row = trEl("div", "verdict"), mark = trEl("span", "fault-mark"); mark.setAttribute("aria-hidden", "true");
+  // 團隊主機的成員:停機的是建立者的主機,付款與刪機的事不歸他;只講等誰開機(設計 team-mvp-d0 v2 §四)
+  if (tmStop) { row.append(mark, trEl("span", "", tmStop)); box.appendChild(row); return; }
   // 方案制:扣款失敗與取消到期都講刪機日(grace_until);用戶自己停的講方案照常;都不講餘額
   const gu = (key) => t(v.gu ? key : key + "NoNum", v);
   const body = trEl("span", "", k === "fail" ? gu("tr.cloud.stoppedPlan") : k === "ended" ? gu("tr.cloud.stoppedEnded") : k === "self" ? t("tr.cloud.stoppedPlanOk") : v.m && v.h ? t("tr.cloud.stoppedBody", v) : t("tr.cloud.stoppedBody0"));
@@ -4107,7 +4143,12 @@ function trAmountTable(names, stored, states) {
       bar.append(trEl("span", "txt", t(goKey)), gb); return;
     }
     if (TR.save === "failed") { const tx = bar.appendChild(trEl("span", "txt err", TR.saveErr || t("tr.cmdFailed")));
-      if (TR.saveStale) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false)); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
+      if (TR.saveStale) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));
+      // 團隊主機的拒收:建立者〔強制放開並儲存〕(放開後按同一列的〔儲存〕重送)、〔重新載入〕(renderer/team.js)
+      const tb = typeof teamErrBtn === "function" ? teamErrBtn(TR.saveErr, () => {
+        // 〔強制放開並儲存〕:重送剛才那次儲存。〔儲存〕會先開確認框(同一份金額他剛按過確認),這裡替他按框裡的〔儲存〕;框擋下(okDisabled)就停在框上
+        const sv = (bar.isConnected ? bar : $("po")).querySelector('[data-fk="save"]'); if (!sv || sv.disabled) return;
+        sv.click(); if (!$("del-scrim").hidden && !$("del-ok").disabled) $("del-ok").click(); }, trTeamReload) : null; if (tb) tx.append(" ", tb); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
     else { bar.hidden = !dirty && !routeDirty; bar.appendChild(trEl("span", "txt", cfgBad ? (cloud ? t("tr.cloud.cfgUnread") : t("tr.cfgUnreadLocal")) : stale ? t("tr.cloud.saveStale") : routeDirty ? t("tr.routeSave") : "")); }   // 有改動時只放兩顆鈕(同網頁):「尚未儲存」那句退場
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
@@ -4768,7 +4809,7 @@ function trCfOpen(o) {
   haltNote = !blocked && mayFire && pausedNow && !frozen;
   if (haltNote) extra.appendChild(trEl("p", "cf-note", t("tr.saveWarnHalted")));
   // 上一次從策略頁存失敗(重開的這個框):原因放框底,主鈕可以再按
-  if (opt.err) extra.appendChild(trEl("p", "cf-block", opt.err));
+  if (opt.err) { const eb = extra.appendChild(trEl("p", "cf-block", opt.err)), tb = typeof teamErrBtn === "function" ? teamErrBtn(opt.err, () => $("del-ok").click(), () => { delClose(false); trTeamReload(); }) : null; if (tb) eb.append(" ", tb); }
   });
   derive();
 
@@ -5851,7 +5892,8 @@ function trExecSection(box, r, id) {
   box.appendChild(row);
   // 分鐘格填錯 = 欄位錯誤:欄位下一行紅字(canon › States › Error,同網頁 .pf-note.err);送出失敗才是 .plan-err 那一行
   if (S.exec.err && S.exec.raw != null) { const p = trEl("p", "pf-note err", S.exec.err); p.id = "tr-exec-err"; box.appendChild(p); }
-  else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); p.append(m, trEl("span", "", S.exec.err)); box.appendChild(p); }
+  else if (S.exec.err) { const p = trEl("p", "plan-err"), m = trEl("span", "fault-mark"), sp = trEl("span", "", S.exec.err); m.setAttribute("aria-hidden", "true"); p.append(m, sp); box.appendChild(p);
+    const tb = typeof teamErrBtn === "function" ? teamErrBtn(S.exec.err, () => { if (S.execLast) trExecSend(S.execLast); }, trTeamReload) : null; if (tb) sp.append(" ", tb); }
   else if (S.env === "cloud" && S.exec.edit != null) box.appendChild(trEl("p", "pf-note", t("tr.cloud.pendRow")));
   // 選單停用要講原因;其餘不掛說明行(設定分頁本身就是組合層級)
   if (tw) box.appendChild(trEl("div", "pf-foot tr-exec-note", t("tr.exec.tw")));
@@ -5869,6 +5911,7 @@ async function trExecSend(key) {
   if (!r || r.config === null || S.sending.execution || ENV.cur !== S.env || key.indexOf("custom:") === 0) return;   // custom 只能跟 agent 設(宿主也拒收)
   const args = trExecArgs(key, (r.config || {}).amounts);
   // 在途時選單停用(trSend 自己掛 S.sending;本機那條這裡掛,連點不送第二次)
+  S.execLast = key;   // 〔強制放開並儲存〕重送這一個(renderer/team.js teamErrBtn)
   const flight = cloud ? trSend(S, "execution", args) : (S.sending.execution = S.api.tradeSend("execution", args));
   S.exec = { edit: key, err: null, raw: null }; S.sig.set = null; trPaintSet();
   let res = null;
@@ -6805,7 +6848,7 @@ function trOvEvents(r, z) {
   const frag = document.createDocumentFragment(), label = trEl("span", "label", t("tr.ov.events")); label.id = "tr-ev-label";
   const from = Date.now() - TR.ov.days * 86400000, rows = [];
   frag.appendChild(trSec(label, trOvFills(r)));
-  const push = (ms, build) => { if (ms != null && ms >= from) rows.push({ ms, build }); };
+  const push = (ms, build, data) => { if (ms != null && ms >= from) rows.push({ ms, build, data }); };   // data:事件的 payload(團隊主機的操作者欄讀 actor_name)
   /* 這台電腦:從這個 app 的畫面做的動作(宿主在指令 ack 成功時記的;聊天裡做的不會有)。
      雲端:平台的事件流(/cloud/events),欄位包在 data 裡、型別也多得多——認不得的型別不畫(沒有文案就是一行代號)。
      有了它,「已暫停下單」那一列在恢復之後不會消失,也才有「已恢復下單 / 已連接 / 已解除」。 */
@@ -6846,7 +6889,7 @@ function trOvEvents(r, z) {
     else if (ev.type === "venue_disconnected" && venue) { head = ["tr.ov.evDisconnected", { venue }]; lv = d !== ev ? 2 : 3; }
     else { const txt = trEvFailRow(ev, d, trEventText(ev.type, d, trEvStrat(d.strategy, ev.strategy_label)), r, failLatest); if (txt) { [head, note, lv, tip, code, tail, strat, pre] = txt; fx = txt; } }   // 雲端才有的型別(交易所連不上…);desktop_action 回 null 不畫
     if (!head) return;
-    push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && fx.recovered ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); });
+    push(ev.ts * 1000, (body) => { trEvBody(body, head, note, fx && fx.recovered ? lv : trEvApiLevel(ev) || lv, tip, ev.count, code, tail, strat, pre); if (fx && fx.ask) trEvFailAskBtn(body, ev, d, strat); }, d);
   });
   // 目前的 HALT(狀態檔的現況):畫面上按的那一次已經在上面了,兩分鐘內的同一件事不重複列;自動暫停、聊天裡的暫停只有這裡看得到
   const halt = r.halt || {}, haltMs = trMs(halt.at);
@@ -6932,6 +6975,9 @@ function trOvEvents(r, z) {
     }
     const row = trEl("div", "ev-row"), body = trEl("span", "body");
     row.append(trEl("span", "ts mono", trHM(x.ms)), body); x.build(body);
+    // 團隊主機:右側多一欄操作者(沒有 actor 的事件留空);單人主機不出這一欄
+    const who = TR.env === "cloud" && typeof teamEvWho === "function" ? teamEvWho(TR.st, x.data) : null;
+    if (who != null) { const w = trEl("span", "who", who); if (who) w.title = who; row.appendChild(w); }
     group.appendChild(row);
   });
   return frag;
@@ -7941,7 +7987,8 @@ function envPaint() {
   const cur = cells[ENV.cur];
   // 視窗標題:{money} 槽放的是交易所名 / 「模擬」(Wei 0.0.6);是空的就連同前面的「 · 」一起省略
   const money = envVenueText(cur.money, cur.venue);
-  document.title = money ? t("env.winTitle", { where: envName(ENV.cur), money }) : t("env.winTitle0", { where: envName(ENV.cur) });
+  const where = (ENV.cur === "cloud" && typeof teamTbLead === "function" ? teamTbLead(C.st) : null) || envName(ENV.cur);   // 團隊主機:{where} 用頂列同一個字
+  document.title = money ? t("env.winTitle", { where, money }) : t("env.winTitle0", { where });
   // 中欄
   $("cv-empty").hidden = !gate;
   if (gate) { envShowMain(); $("tr-tb-txt").textContent = ""; ENV.sig.tb = null; $("tr-tb-mode").hidden = true; envPaintEmpty(kind, pid); return false; }
@@ -7981,16 +8028,20 @@ function envPaintCell(env, c) {
   const mark = envCellMark(c, ENV.seen[env]), w = envCellWords(c);
   // 看得見的那一格:狀態詞跟頂列同一句(設計落地稽核 S1);頂列沒詞(沒連帳戶、未登入…)照 envCell
   const tb = on ? trTbText(envHeadState(TR.st, Date.now())) : "";
-  const sig = LANG + "|" + JSON.stringify([c, on, mark, tb]);
+  // 剛被同意進團隊主機、還沒看過:雲端那格右上一顆中性灰點(renderer/team.js teamNewDot;切到雲端就記成看過)
+  const tmDot = env === "cloud" && typeof teamNewDot === "function" ? teamNewDot(TR_BAGS.cloud.st, on) : false;
+  const sig = LANG + "|" + JSON.stringify([c, on, mark, tb, tmDot]);
   if (ENV.cells[env] === sig) return;
   const first = ENV.cells[env] == null; ENV.cells[env] = sig;
   b.setAttribute("aria-pressed", on ? "true" : "false");
   // 格內 = 圖示 + 至多一個記號(格寬固定 40,不會忽寬忽窄)。名字、錢記號、狀態詞都在 title 與 aria-label:
   // 另一邊的事靠它們讀得到;看得見的這一邊另外寫在切換器右邊那一句
   b.textContent = ""; b.appendChild(envIcon(env));
-  if (mark) { const d = trEl("i", mark === "run" ? "run-dot live" : "dot " + mark); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
+  const dotCls = mark ? (mark === "run" ? "run-dot live" : "dot " + mark) : tmDot ? "dot tm-new" : null;   // 團隊主機的灰點排在既有記號之後:格內至多一個
+  if (dotCls) { const d = trEl("i", dotCls); d.setAttribute("aria-hidden", "true"); b.appendChild(d); }
   const money = w.money ? envMoneyText(c.money) : "", state = tb || (w.state ? t(w.state) : "");
-  const where = envName(env), tip = money && state ? t("env.tip", { where, money, state }) : money || state ? t("env.tip1", { where, x: money || state }) : where;
+  const where = envName(env), tip0 = money && state ? t("env.tip", { where, money, state }) : money || state ? t("env.tip1", { where, x: money || state }) : where;
+  const tip = tmDot && !mark ? tip0 + (LANG === "zh" ? "，" : ", ") + t("team.newDot") : tip0;
   // 快捷鍵由程式接、不進譯文;只接在 title。讀屏會把符號唸出來,所以 aria-label 不接,改用 aria-keyshortcuts
   b.title = tip + "  " + (env === "cloud" ? "\u21e7\u23182" : "\u21e7\u23181");
   b.setAttribute("aria-label", tip); b.setAttribute("aria-keyshortcuts", env === "cloud" ? "Meta+Shift+2" : "Meta+Shift+1");
@@ -8152,7 +8203,8 @@ function envPaintEmpty(kind, pid) {
   }
   const slow = view === "starting" && planSince && Date.now() - planSince > PLAN_SLOW_MS;
   const err = view === "starting" || view === "loading" || view === "unreach" || view === "ready" ? null : planErr;
-  const sig = LANG + "|" + JSON.stringify([view, pid || null, pv, spec, v.p, v.h, v.y, v.x, v.cy, v.pd, v.yd, planMo(), v.d, v.u, v.gu, v.t, v.v, slow, err && err.key, planLoginBusy, cur]);
+  const tmWait = typeof teamCloudWait === "function" ? teamCloudWait() : null;   // 在隊、還不能用團隊主機:起點頂上一句「等 X 開放團隊主機。」
+  const sig = LANG + "|" + JSON.stringify([view, pid || null, pv, spec, v.p, v.h, v.y, v.x, v.cy, v.pd, v.yd, planMo(), v.d, v.u, v.gu, v.t, v.v, slow, err && err.key, planLoginBusy, cur, tmWait]);
   if (ENV.sig.empty === sig) return;
   ENV.sig.empty = sig;
   const box = $("cv-body"), focusK = box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
@@ -8183,6 +8235,7 @@ function envPaintEmpty(kind, pid) {
   } else {
     const c = envOpenCard(view, pv, v, planMo(), err), page = trEl("div", "cv-ce"), card = trEl("div", "cv-card"); box.appendChild(page);
     page.appendChild(trEl("h3", "", t(c.head)));
+    if (tmWait) { const w = trEl("p", "cv-pend", tmWait); w.setAttribute("role", "status"); page.appendChild(w); }
     if (pid) page.appendChild(trEl("p", "cv-pend", t("env.open.pend", { id: typeof hoLabel === "function" ? hoLabel(pid, RP.list) : pid })));   // 寫策略名稱,同上面 ho.ready.body(QA 0159 R5-5)
     if (spec || c.tag || c.more) {
       const top = trEl("div", "cv-top"), right = trEl("div", "cv-prw");

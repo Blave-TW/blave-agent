@@ -1,0 +1,69 @@
+/* 團隊主機(電腦版 0.2.0;renderer/team.js)。版面照設計 team-mvp-d0-2026-12-08 v2 mockup:元件全是既有的(.set-pane、.tag、.f-input、.tip、
+   .btn-*、.del-body、.cf-more、.well 的 inner well recipe),新的只有團隊頁的組合。整頁 0 條線,分組靠 32 間距與 12px 區標題(同資料頁金鑰區) */
+.tm-top { display: flex; align-items: baseline; gap: var(--space-12); }
+.tm-top h5 { margin: 0; min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-sec { margin-top: var(--space-32); }
+.tm-sec.first { margin-top: var(--space-16); }
+.tm-sec.is-top { margin-top: 0; }
+.tm-gl { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; margin: 0 0 var(--space-4); font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.tm-gl.cols, .tm-row.cols { grid-template-columns: minmax(0, 1fr) 56px 112px; column-gap: var(--space-12); }
+:lang(en) .tm-gl.cols, :lang(en) .tm-row.cols { grid-template-columns: minmax(0, 1fr) 104px 112px; }   /* 「AI This Period」在 56 會折行 */
+.tm-gl .c { white-space: nowrap; text-align: right; }
+.tm-gl .tipl { position: relative; cursor: help; text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.tm-gl .tipl .tip { left: auto; right: 0; width: 220px; }
+.tm-gl .tipl:hover .tip, .tm-gl .tipl:focus-visible .tip { display: block; }
+.tm-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-12); align-items: center; min-height: 44px; }
+.tm-n { min-width: 0; display: flex; align-items: center; gap: var(--space-8); font-size: 13px; color: var(--ink); }
+.tm-n .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-n .sub { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.tm-n .tag { flex: none; display: inline-flex; align-items: center; height: 20px; padding: 0 var(--space-6); border-radius: var(--radius-micro); background: var(--tag-neutral-bg); color: var(--tag-neutral-text); font-size: 11px; font-weight: 500; }
+.tm-v { text-align: right; font: 12px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.tm-a { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-16); }
+.tm-meter { display: flex; align-items: center; gap: var(--space-12); min-height: 32px; margin-top: var(--space-4); font-size: 12px; color: var(--ink-2); }
+.tm-meter .lb { flex: 1; min-width: 0; font-size: 13px; }
+.tm-meter .meter { flex: none; width: 120px; height: 6px; border-radius: var(--radius-pill); background: var(--surface-muted); overflow: hidden; }
+.tm-meter .meter i { display: block; height: 100%; min-width: 6px; background: var(--ink-2); border-radius: var(--radius-pill); }
+.tm-meter .pct { min-width: 72px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-link { display: flex; align-items: center; gap: var(--space-8); }
+.tm-link .f-input { flex: 1; min-width: 0; height: 32px; }
+.tm-link .f-input.ro { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); text-overflow: ellipsis; }
+.tm-reason { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.tm-reason .btn-quiet { margin-left: var(--space-8); }
+.tm-foot { margin-top: var(--space-32); display: flex; flex-wrap: wrap; gap: var(--space-24); }
+.tm-msg { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.tm-msg.is-err { color: var(--color-redText); }
+/* 檢查主機:就地展開(頁底下方、移除框的〔細節〕裡) */
+.tm-au { margin-top: var(--space-12); }
+.tm-au .au-h { margin: var(--space-12) 0 var(--space-6); font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.tm-au .au-h:first-child { margin-top: 0; }
+.tm-au .au-list { margin: 0; padding: var(--space-8) var(--space-12); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); list-style: none; font: 12px/1.7 var(--font-mono); color: var(--ink); overflow-x: auto; white-space: nowrap; }
+.tm-au .au-list li::before { content: none; }
+.tm-au .au-list li { padding-left: 0; }
+[data-theme="dark"] .tm-au .au-list { border-color: var(--border-frame); }
+.tm-au .au-none { margin: 0; font-size: 13px; color: var(--ink-2); }
+/* 帳號與方案:成員版三列 */
+.ac-row { display: grid; grid-template-columns: 96px minmax(0, 1fr); column-gap: var(--space-12); align-items: baseline; padding: var(--space-8) 0; }
+.ac-row .k { font-size: 12px; color: var(--ink-3); }
+.ac-row .v { font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.ac-row .v small { display: block; font-size: 12px; color: var(--ink-3); }
+/* 確認框:讀得到金鑰原文那一句提一階(不用紅);金額明細格 = inner well;框內錯誤行 */
+.del-body.lines > p.cf-ink { color: var(--ink); }
+.tm-well { margin: 0 0 var(--space-12); padding: var(--space-4) var(--space-12); border: 1px solid var(--border-hairline); border-radius: var(--radius-md); }
+[data-theme="dark"] .tm-well { border-color: var(--border-frame); }
+.tm-well .r { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-16); padding: var(--space-6) 0; }
+.tm-well .r + .r { border-top: 1px solid var(--border-hairline); }
+.tm-well dt { color: var(--ink-2); }
+.tm-well dt small { display: block; font-size: 12px; color: var(--ink-3); }
+.tm-well dd { margin: 0; color: var(--ink); font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-well dd .u { margin-left: var(--space-4); font-family: var(--font-sans); font-size: 12px; color: var(--ink-3); }
+.del-body .m-err { display: flex; gap: var(--space-8); margin-top: var(--space-12); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.del-body .m-err .fault-mark { margin-top: 9px; }
+/* 雲端視角:頂列開頭「團隊主機（建立者）」字重 600;事件列的操作者欄(最多 8 字截尾) */
+.tb-txt .tm-lead, #tr-tb-txt .tm-lead { font-weight: 600; color: var(--ink-2); }
+.ev-row .who { flex: none; max-width: 8em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
+@media (max-width: 600px) { .tm-link { flex-wrap: wrap; } }
+/* 移除框〔細節〕裡的檢查主機:那一項不是條列句,不吃短劃;清單在框寬內橫捲,不撐破框 */
+.cf-more-in:has(.tm-au-in) > div, .cf-more-in:has(.tm-au-in) ul, .cf-more-in li:has(> .tm-au-in) { min-width: 0; }
+.cf-more-in li:has(> .tm-au-in) { padding-left: 0; }
+.cf-more-in li:has(> .tm-au-in)::before { content: none; }
+.tm-au-in, .tm-au { min-width: 0; max-width: 100%; }

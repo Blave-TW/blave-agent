@@ -113,7 +113,8 @@ contextBridge.exposeInMainWorld("blave", {
   reportPdf: (view, id, ver, lang) => ipcRenderer.invoke("report-pdf", view, id, ver, lang),
   onReportPdfSaving: (fn) => ipcRenderer.on("report-pdf-saving", () => fn()),   // 存檔框按了儲存、開始產
   // 雲端寫入:只有指令名與參數過得來(金鑰不走這支,主行程也拒收);requestId = 重試時沿用上一趟那顆
-  cloudSend: (cmd, args, requestId) => ipcRenderer.invoke("cloud-send", cmd, args, requestId),
+  cloudSend: (cmd, args, requestId, configVersion) => ipcRenderer.invoke("cloud-send", cmd, args, requestId, configVersion),
+  team: (op, fields) => ipcRenderer.invoke("team", op, fields),   // 團隊頁(主行程 shell/team.js):{ ok, body } 或 { ok:false, code, quote?, reason?, cause? }
   // 送上雲端／拉回這台電腦(shell/transfer.js):只給策略資料夾名與提議的新名字;檔與金鑰由主行程讀,這裡拿不到
   transferUp: (name, to, requestId) => ipcRenderer.invoke("transfer-up", name, to, requestId),
   transferUpCheck: (name) => ipcRenderer.invoke("transfer-up-check", name),

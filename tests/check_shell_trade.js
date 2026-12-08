@@ -1923,7 +1923,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         "tr.typecPending",   // 投資組合還沒有權重時表格格子裡的字(機器在算第一輪,Wei 10-15 改「計算中…」),不掛在任何控件上
         "sp.posPending",     // 自動下單 › 部位表底:永豐剛送單、部位還在等回報(trPosPending),不掛在任何控件上
         "ud.h.checking",     // 補歷史框「檢查中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
-        "sc.trying"];        // 收集腳本設定卡「試跑中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
+        "sc.trying",         // 收集腳本設定卡「試跑中」那一步的狀態句(renderer/userdata.js;role=status 的段落),不掛在任何控件上
+        "team.loading", "team.rotating"];   // 團隊頁讀取中、連線憑證換新中(renderer/team.js;role=status 的段落),不掛在任何控件上
         // tc.st.starting 0.1.74 起是「連接中」(圓環已經講在等,不帶「…」;collect-detail-redesign §2),不再是進行式標籤
       const prog = Object.keys(S2.zh).filter((k) => /中…$/.test(S2.zh[k]) && STATUS_ONLY.indexOf(k) < 0);
       const RD = path.join(__dirname, "..", "shell", "renderer");
