@@ -243,7 +243,7 @@ bf.step(fc)
 check(len(fc.log) == 1 and fc.log[0]["Request"] == "SUBQUOTE" and fc.log[0]["Param"]["Symbol"] == "TC.F.TWF.FITX.HOT"
       and fc.log[0]["Param"]["StartTime"] == "2026111800",
       "6 resume: oldest 11-19 / newest 11-20 (= yesterday) → the next request is 11-18 on the HOT alias", fc.log)
-check(not bf.due(clk.t + tq.HIST_GAP_S - 0.01) and bf.due(clk.t + tq.HIST_GAP_S), "6 rate: the next request is due HIST_GAP_S (0.3 s) later")
+check(bf.due(clk.t) and bf.next_at == clk.t, "6 no rate limit (Wei 12-07): the next request is due at once")
 run_until(bf, fc, lambda: bf.oldest.strftime("%Y-%m-%d") == "2026-11-18")
 check([r["Request"] for r in fc.log] == ["SUBQUOTE", "GETHISDATA", "GETHISDATA", "UNSUBQUOTE"],
       "6 one request per step: SUBQUOTE, the pages, UNSUBQUOTE", [r["Request"] for r in fc.log])

@@ -39,8 +39,9 @@ source's overlap match rate).
 
 - **Up / down volume** (`up_volume`, `down_volume`, `unch_volume`, `up_tick`, `down_tick`): from each TOUCHANCE
   1-minute bar; minutes with no trade have no row. **Full history** back to TOUCHANCE's first day (2016-10) is
-  filled in the background after the first connect, only outside the trading minutes (13:45–15:00,
-  05:00–08:45, weekends, holidays) — about 6 hours of such time, so usually a day or a weekend. It reads
+  filled in the background from the first connect, at any hour (the live tail is always served first; if the live
+  feed stalls or fails while it runs, it waits for the market's closed hours for an hour); until it is done the
+  coverage attrs below say how far it got. It reads
   TOUCHANCE's continuous near-month `TC.F.TWF.FITX.HOT` (measured 12-03: 1K with the up / down split every day
   from 2016-10-03, rolling after the settlement day's 13:30 close like Blave's series); a day it does not answer
   is stitched from the month contracts. The bare `TC.F.TWF.FITX` is not the near month (no night session) and is
@@ -52,7 +53,7 @@ source's overlap match rate).
   內外盤 (`fetch_twfutures_bid_ask_vol`).** Say so whenever you use or report it; never mix the two.
 - **Book totals** (`total_bid_count`, `total_bid_volume`, `total_ask_count`, `total_ask_volume`): the resting buy /
   sell orders (count and contracts) TOUCHANCE pushes live, kept as the minute's last value. **There is no history:
-  the data starts the day this computer connected TOUCHANCE.** A backtest over an earlier span has NaN there —
+  the data starts the day this computer connected TOUCHANCE** (TOUCHANCE's history requests carry no such field). A backtest over an earlier span has NaN there —
   say so, do not fill it. The totals restart at every session open; use the `total_*_delta` columns (or the
   `session` column) for per-minute changes.
 - Nothing else from TOUCHANCE is stored: no depth, no buy / sell flag, no open interest.
