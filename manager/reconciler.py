@@ -3481,11 +3481,9 @@ DUPLICATE_EXIT = 75
 # A machine with several exchange accounts runs one reconciler per account (BLAVE_ACCOUNT). One
 # started without it would trade every account's summed amounts on whichever key it found
 # (spec multi-account-per-host v3 §3.5), so it exits before its first read — quietly for the
-# watchdog wrappers (they retry it like a duplicate); the event tells the user. At most hourly: the
-# wrappers retry every 10 s, and an event per try would spend the day's event quota.
+# watchdog wrappers (they retry it like a duplicate). The user-facing event
+# (accounts_runtime_missing) waits for the platform to register it (batch E).
 ACCOUNT_MISSING_EXIT = DUPLICATE_EXIT
-ACCOUNT_MISSING_STAMP = 'state/accounts_runtime_missing'
-ACCOUNT_MISSING_EVERY_S = 3600
 
 
 def _account_missing():
@@ -3495,18 +3493,6 @@ def _account_missing():
         return False
     logging.error("[reconciler] this machine has several exchange accounts and this reconciler "
                   "was started for none (BLAVE_ACCOUNT) — exiting before any read or order")
-    try:
-        due = time.time() - os.path.getmtime(ACCOUNT_MISSING_STAMP) >= ACCOUNT_MISSING_EVERY_S
-    except OSError:
-        due = True
-    if due:
-        try:
-            os.makedirs(os.path.dirname(ACCOUNT_MISSING_STAMP), exist_ok=True)
-            with open(ACCOUNT_MISSING_STAMP, 'w') as f:
-                f.write(str(time.time()))
-        except OSError as e:
-            logging.warning(f"[reconciler] {ACCOUNT_MISSING_STAMP} not written: {e}")
-        events.emit("accounts_runtime_missing")
     return True
 
 

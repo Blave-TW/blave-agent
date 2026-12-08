@@ -13,8 +13,8 @@ Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part s
      and writes BLAVE_ACCOUNT=binance into the dict is still A2's, and a legacy process refuses it
   ⑩d a key that is no account's on a multi-account machine: no entry, stop, leverage; close and cancel go
   ⑭  a strategy funded only on A2 (`amounts` 0) is a member, A2's process sizes it, the legacy's does not
-  ⑮b a reconciler started without BLAVE_ACCOUNT on a multi-account machine exits before any read, once
-     evented; with it, it starts
+  ⑮b a reconciler started without BLAVE_ACCOUNT on a multi-account machine exits before any read and
+     logs why; with it, it starts
   ⑯  that strategy is live for restore(), lib.iterate.plan(), the agent's facts line and the US gate
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_a0.py
@@ -292,10 +292,6 @@ check(lib_data._us_routed_venues("nvda_x") == {"bybit"},
 check(lib_data._us_routed_venues("btc_trend") == {"binance", "okx"}, "⑯(4) btc_trend: both venues it trades on")
 
 # ⑮b
-os.makedirs(os.path.join(BASE, "current"), exist_ok=True)
-EVT = os.path.join(BASE, "events.out")
-write(os.path.join(BASE, "current", "events.py"),
-      "def append(t, p=None, ts=None):\n    open(%r, 'a').write(t + '\\n')\n" % EVT)
 envp = {k: v for k, v in os.environ.items() if k != "BLAVE_ACCOUNT"}
 envp.update({"HTTPS_PROXY": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9", "BLAVE_CLOCK_PROBE": "0"})
 
@@ -314,8 +310,7 @@ check(all(r.returncode == rec.ACCOUNT_MISSING_EXIT for r in runs),
       [(r.returncode, r.stderr[-300:]) for r in runs])
 check(not os.path.exists(rec.SINGLETON_PATH) and "Reconciler started" not in runs[0].stderr
       and audit_events() == [], "⑮b …before the singleton, the start line and any order")
-check(open(EVT).read().split() == ["accounts_runtime_missing"] if os.path.exists(EVT) else False,
-      "⑮b accounts_runtime_missing once for two tries (hourly)")
+check(any("started for none" in r.stderr for r in runs), "⑮b …and says why in its log")
 with Acct("binance__a2"):
     check(rec._account_missing() is False, "⑮b with BLAVE_ACCOUNT set it starts")
 

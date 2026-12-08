@@ -128,7 +128,7 @@ CAPITAL_WORKER_FILES = ("lib/capital_worker.py", "lib/capital_vault.py", "lib/ca
 # one within two minutes; its login ladder spaces that login.
 SINOPAC_UNIT = "blave-agent-sinopac.service"
 SINOPAC_SERVICE = "blave-agent-sinopac"  # = lib/sinopac_worker.SERVICE
-SINOPAC_WORKER_FILES = ("lib/__init__.py", "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/guard.py", "lib/events.py",
+SINOPAC_WORKER_FILES = ("lib/__init__.py", "lib/accounts.py", "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/guard.py", "lib/events.py",
                         "lib/president_contracts.py", "lib/tw_clock.py", "lib/venue_traits.py",
                         "lib/winreplace.py", "lib/secret_imports.py")
 SINOPAC_ORDERS = "state/sinopac_orders"  # = lib/order_sinopac.ORDERS_DIR
