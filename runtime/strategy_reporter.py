@@ -514,8 +514,13 @@ def _type_market(s):
 # scan() and attach_images add keys to them.
 _extract_cache = {}
 # Served from the cache only once the file's mtime is this old (a future mtime never is): a
-# write inside the filesystem's timestamp resolution, 2 s on FAT/exFAT, can keep the stamp.
+# write inside the filesystem's timestamp resolution, 2 s on FAT12/16/32, can keep the stamp.
 _EXTRACT_SETTLE_S = 2
+# Off on the desktop app (its daemon and report turns carry BLAVE_AGENT_LOCAL; agent_turn turns
+# it off for a chat turn): a workspace there may sit on FAT/exFAT or a synced folder, where a
+# same-length rename can keep inode, mtime and size and no ctime tells it apart, and a turn is
+# one process, so the cache saves little.
+_extract_cache_on = os.environ.get("BLAVE_AGENT_LOCAL") != "1"
 
 
 def _source_stamp(st):
@@ -528,6 +533,8 @@ def _source_stamp(st):
 
 
 def _extract(path, fallback_name):
+    if not _extract_cache_on:
+        return _parse_source(path, fallback_name)
     try:
         st = os.stat(path)
     except (OSError, ValueError):
@@ -2042,7 +2049,13 @@ def _send_one(s, round_id, token, marker, image_sig, acked, record=True):
     short-lived writer simply does not write: the cost is the timer re-sending those
     strategies once, within two minutes, and the api storing an identical object. The
     lock would have had to cover the image-signature file too, and getting that wrong
-    loses pictures for good."""
+    loses pictures for good.
+
+    `images` goes last whichever path added it first: the api's `sig` is a sha1 of the
+    object as sent, and the timer (outputs read after attach_images) and web_bridge (before
+    it) must send the same object as the same bytes, or the re-send reads as a change."""
+    if "images" in s:
+        s["images"] = s.pop("images")
     answer = _post_json(ONE_URL, {"strategy": s, "round": round_id, "marker": marker},
                         token)
     acked[s["name"]] = marker

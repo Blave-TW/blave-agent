@@ -6644,6 +6644,7 @@ def main():
         sink = ReportSink(args.session_id)
     elif args.delivery == "local":
         sink = LocalSink(args.session_id)
+        strategy_reporter._extract_cache_on = False   # desktop workspace: see strategy_reporter
     else:
         sink = TelegramSink(telegram_token, args.telegram_chat_id)
 

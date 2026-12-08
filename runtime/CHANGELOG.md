@@ -14,6 +14,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **策略檔的解析在行程內快取(`strategy_reporter._extract_cache`;spec agent-reporter-rescan-cpu-2026-12-08 改動 3)**:`web_bridge` 的變化偵測每 3 秒、`agent_turn` 每個 tool step 呼叫 `signature()`,每次都把每支策略檔整檔讀進來 `ast.parse`(openclaw-59 一核 18%)。只包 `_extract` 這一層(新生寬限、同名去重、`source.json` 照舊每次算);鑰匙是 `(inode, mtime_ns, size)`,POSIX 再加 `ctime_ns`——`lib/strategy.py` 改名會把舊 mtime 放回去,同長度的新名稱 mtime 與大小都不變;mtime 不到 2 秒舊(或在未來)一律重讀;命中回淺拷貝(呼叫端會往裡面加 `backtest`、`images`);不再出現的路徑清掉。本機合成資料 `signature()` 暖快取 40 毫秒 → 2.1 毫秒。`web_bridge` 與 `account_reader` 兩處成本註解改成帶條件的說法。測試 `tests/check_extract_cache.py`(先紅後綠)。
 
+- **稽核 agent-rescan-cpu-fix 的 P2-1、P3-1、P3-2**:`_send_one` 送出前把 `images` 移到最後,timer(先附圖、送前才讀回測)和 web_bridge 收尾同步(先整份掃再附圖)送同一支時序列化結果逐字相同;api 的 `sig` 是 `json.dumps` 的 sha1,順序不同會被當成內容變了(`updated_at` 重蓋、工作頁丟掉那支的明細快取)。電腦版不用 `_extract_cache`:常駐程式與報告回合看 `BLAVE_AGENT_LOCAL`,對話回合(行程裡沒有這個 env)由 `agent_turn` 建 `LocalSink` 時關掉——工作區可能在 FAT／exFAT 或同步資料夾,同長度改名可能連 inode、mtime、大小都不變,又沒有 ctime 可分。`_EXTRACT_SETTLE_S` 註解改成 FAT12/16/32。測試 `tests/check_strategy_reporter_lazy_outputs.py` 第 2、4、5 項改比 `json.dumps` 字串、加第 8 項(兩條路徑字串相同),`tests/check_extract_cache.py` 加第 6 項(電腦版不快取),都先紅後綠。
+
 ## 1.1.188 — 2026-12-07
 
 - **`stale_backtest` 的快取加上 workspace lib 會不會改名(`strategy_reporter.lib_renames`)**:原本只看 strategy.py 與 index.json 的 mtime／大小,lib 更新翻轉改名支援時,快取的「要重跑」一直留到那支檔案被碰過,選擇策略誤鎖(存檔不走快取,不受影響;整合稽核 rel-0172 B-4)。測試 `tests/check_stale_backtest_report.py`(先紅後綠)。

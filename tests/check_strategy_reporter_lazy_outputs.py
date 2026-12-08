@@ -7,8 +7,10 @@ The api is a fake transport that records each /one body and each manifest; the p
   2 a deployed strategy's stats.json rewritten (更新績效): it is sent with the new numbers, only it parsed
   3 a draft's stats.json rewritten: same; a code-only edit is sent complete too
   4 the api says `missing`: that strategy is re-sent complete, then the manifest again
-  5 what the timer sends for a strategy equals scan()'s full entry (backtest, scan, wf, is_portfolio,
-    type / market), so the platform's copy is the same as before the change
+  5 what the timer sends for a strategy serializes to the same string as scan()'s full entry with its
+    images last (backtest, scan, wf, is_portfolio, type / market): the api keys `sig` (updated_at, the
+    workspace's detail-cache drop) on a sha1 of json.dumps, so key order counts, not only content
+  8 the same strategy sent by web_bridge's turn-end sync and then by the timer is the same string
   6 an image whose upload fails falls back to base64 sized against the strategy WITH its backtest:
     an image that only fits beside a strategy without its backtest is left out, not inlined
   7 web_bridge / agent_turn's scan() still carries every strategy's outputs
@@ -63,6 +65,8 @@ def bump(path, secs):
 write_strategy("a_draft", stats={"symbol": "BTCUSDT", "Sharpe Ratio": 1.0, "daily_returns": [0.01, 0.02]},
                scan={"grid": [[1]]}, wf={"oos": [1]})
 write_strategy("b_live", mode="live", stats={"symbol": "ETHUSDT", "Sharpe Ratio": 0.5, "daily_returns": [0.03]})
+with open(os.path.join(WS, "strategies", "b_live", "pnl.png"), "wb") as f:
+    f.write(b"\x89PNG" + b"\0" * 100)
 write_strategy("c_portfolio", stats={"Sharpe Ratio": 2.0, "benchmark_ret": 1.0, "daily_returns": [0.0, 0.1]})
 write_strategy("d_typeb")
 bump(os.path.join(WS, "strategies", "d_typeb", "strategy.py"), -60)   # past the newborn grace
@@ -87,7 +91,7 @@ def fake_request(method, url, body, token, content_encoding=None, timeout=None):
 
 
 R._chart_request = fake_request
-R.put_image = lambda data, mime, token: (None, False)
+R.put_image = lambda data, mime, token: ("h" * 64, False)
 
 parsed = []
 for fn in ("_read_backtest", "_read_scan", "_read_wf"):
@@ -118,13 +122,21 @@ def full(name):
     return entry
 
 
+def same_body(s):
+    """json.dumps of what was sent == json.dumps of scan()'s entry with the sent images last
+    (the order web_bridge's turn-end sync sends: scan(), then attach_images)."""
+    want = full(s["name"])
+    if "images" in s:
+        want["images"] = s["images"]
+    return json.dumps(s) == json.dumps(want)
+
+
 tick()
 check(sorted(s["name"] for s in ones) == ["a_draft", "b_live", "c_portfolio", "d_typeb"] and len(manifests) == 1,
       "first round: every strategy sent once, one manifest")
 for s in ones:
-    want = full(s["name"])
-    got = {k: v for k, v in s.items() if k != "images"}
-    check(got == want, f"5 {s['name']}: what the timer sent equals scan()'s full entry")
+    check(same_body(s), f"5 {s['name']}: what the timer sent serializes like scan()'s full entry, images last")
+check(any(s.get("images") for s in ones), "(fixture: a strategy with an image was sent)")
 check(any(s["name"] == "c_portfolio" and s.get("is_portfolio") is True and s.get("type") for s in ones),
       "5 c_portfolio carries is_portfolio and type, judged from its backtest")
 
@@ -148,8 +160,7 @@ check(sorted(s["name"] for s in ones) == ["b_live", "c_portfolio"]
       and all(s["backtest"]["Sharpe Ratio"] == 9.25 for s in ones),
       "2 deployed strategies' refreshed stats.json are sent with the new numbers")
 check({n for _fn, n in parsed} == {"b_live", "c_portfolio"}, f"2 only those two parsed ({sorted(set(parsed))})")
-check(all({k: v for k, v in s.items() if k != "images"} == full(s["name"]) for s in ones),
-      "2 …and sent complete")
+check(all(same_body(s) for s in ones), "2 …and sent complete (same serialized string)")
 
 # 3
 p = os.path.join(WS, "strategies", "a_draft", "stats.json")
@@ -170,9 +181,8 @@ answer_missing.append("b_live")
 tick()
 check(sorted(s["name"] for s in ones) == ["b_live", "d_typeb"] and len(manifests) == 2,
       "4 api says missing: those re-sent, then the manifest again")
-check(all({k: v for k, v in s.items() if k != "images"} == full(s["name"]) for s in ones)
-      and sent("b_live")[0]["backtest"]["Sharpe Ratio"] == 9.25,
-      "4 …complete, backtest included")
+check(all(same_body(s) for s in ones) and sent("b_live")[0]["backtest"]["Sharpe Ratio"] == 9.25,
+      "4 …complete, backtest included (same serialized string)")
 
 # 6
 d = os.path.join(WS, "strategies", "a_draft")
@@ -181,10 +191,12 @@ with open(os.path.join(d, "pnl.png"), "wb") as f:
 p = os.path.join(d, "stats.json")
 json.dump({"symbol": "BTCUSDT", "Sharpe Ratio": 3.5, "daily_returns": [0.5], "pad": "x" * 60_000}, open(p, "w"))
 bump(p, 10)
+R.put_image = lambda data, mime, token: (None, False)   # the upload fails: base64 fallback
 real_max = R._STRATEGY_STORE_MAX_BYTES
 R._STRATEGY_STORE_MAX_BYTES = 70_000   # the image fits beside the code, not beside the backtest too
 tick()
 R._STRATEGY_STORE_MAX_BYTES = real_max
+R.put_image = lambda data, mime, token: ("h" * 64, False)
 row = sent("a_draft")
 check(row and row[0]["backtest"].get("pad") and not any("b64" in i for i in row[0].get("images") or []),
       "6 an image that does not fit beside the backtest is left out, not inlined")
@@ -195,6 +207,21 @@ check(all("backtest" in everything[n] for n in ("a_draft", "b_live", "c_portfoli
       and everything["a_draft"].get("scan") and everything["a_draft"].get("wf")
       and all("is_portfolio" in s for s in everything.values()),
       "7 scan() (web_bridge, agent_turn) still carries every strategy's outputs")
+
+# 8
+with open(os.path.join(WS, "strategies", "b_live", "pnl.png"), "wb") as f:
+    f.write(b"\x89PNG" + b"\1" * 200)
+bump(os.path.join(WS, "strategies", "b_live", "pnl.png"), 30)
+ones.clear()
+turn_end = R.scan()
+R.report_cache(turn_end, image_sigs=R.attach_images(turn_end), record=False)
+by_bridge = sent("b_live")
+tick()
+by_timer = sent("b_live")
+check(len(by_bridge) == 1 and len(by_timer) == 1 and by_bridge[0].get("images"),
+      "(fixture: both paths sent b_live with its new image)")
+check(by_bridge and by_timer and json.dumps(by_bridge[0]) == json.dumps(by_timer[0]),
+      "8 web_bridge's turn-end sync and the timer send b_live as the same serialized string")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all ok" if not fails else f"{fails} FAILED")

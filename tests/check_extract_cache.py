@@ -11,6 +11,9 @@ agent_turn after every tool step, and each call read and ast-parsed every strate
   3 a new strategy file stays hidden during the newborn grace and shows once it is past it
   4 a file whose mtime is not at least 2 s old, or is in the future, is read again every time
   5 a deleted strategy's parse leaves the cache
+  6 the desktop app does not cache (its workspace may be on FAT/exFAT or a synced folder, where a
+    same-length rename can keep every stamp): BLAVE_AGENT_LOCAL=1 at import, and agent_turn's local chat
+    turn (which has no such env) switching it off
 
 Run: cd blave-agent && .venv/bin/python tests/check_extract_cache.py
 """
@@ -151,6 +154,24 @@ for label, mtime in (("old", OLD), ("young", time.time()), ("future", time.time(
 shutil.rmtree(os.path.join(WS, "strategies", "gamma"))
 rows()
 check(not any("gamma" in p for p in R._extract_cache), "5 a deleted strategy's parse leaves the cache")
+
+# 6
+import importlib  # noqa: E402
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+R = importlib.reload(R)
+os.environ.pop("BLAVE_AGENT_LOCAL")
+R.strategy_consts = counted
+write("zeta", "zeta 一")
+for label in ("BLAVE_AGENT_LOCAL=1", "switched off by agent_turn"):
+    R._extract(path("zeta"), "zeta")
+    R._extract_cache[path("zeta")] = (R._source_stamp(os.stat(path("zeta"))), "zeta", {"display_name": "planted"})
+    check(R._extract(path("zeta"), "zeta")["display_name"] == "zeta 一", f"6 {label}: never served from a cache")
+    R = importlib.reload(R)
+    R.strategy_consts = counted
+    R._extract_cache_on = False
+src = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()
+check('sink = LocalSink(args.session_id)\n        strategy_reporter._extract_cache_on = False' in src,
+      "6 agent_turn turns the cache off right where it builds the desktop's LocalSink")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all ok" if not fails else f"{fails} FAILED")
