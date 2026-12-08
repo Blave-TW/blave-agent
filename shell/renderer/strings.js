@@ -4551,7 +4551,7 @@ const STRINGS = {
     "team.lock.forceSave": "Force Release and Save",
     "team.chg": "{name} just changed these settings. Reload, then edit.",
     "team.chg0": "These settings just changed. Reload, then edit.",
-    "team.cfgUnread": "Couldn't read the settings on the machine. Reload, then edit.",
+    "team.cfgUnread": "Couldn't read the machine's settings. Reload, then edit.",
     "team.chg.reload": "Reload",
   },
   zh: {
@@ -9100,7 +9100,7 @@ const STRINGS = {
     "team.lock.forceSave": "強制放開並儲存",
     "team.chg": "{name}剛改過下單設定，重新載入後再改。",
     "team.chg0": "下單設定剛被改過，重新載入後再改。",
-    "team.cfgUnread": "讀不到主機上的設定，請重新載入。",
+    "team.cfgUnread": "讀不到主機上的設定，重新載入後再改。",
     "team.chg.reload": "重新載入",
   },
 };

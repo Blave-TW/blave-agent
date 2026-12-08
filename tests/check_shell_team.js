@@ -117,7 +117,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     t("團隊主機讀不到存檔版本:amounts 不送出、回 CFG_UNREAD;暫停照送;讀得到版本照送並帶上", r1.ok === false && r1.team && r1.team.code === "CFG_UNREAD" && r2.ok === true && r3.ok === true
       && sent.length === 2 && sent[0][0] === "halt" && sent[1][0] === "amounts" && sent[1][3] === 4, { r1, sent });
     const tx = on.teamRefusalText(r1);
-    t("讀不到存檔版本那句 + 〔重新載入〕", tx === "讀不到主機上的設定，請重新載入。" && !!on.teamErrBtn && /rf\.code === "CONFIG_CHANGED" \|\| rf\.code === "CFG_UNREAD"\) && onReload/.test(teamSrc0())); }
+    t("讀不到存檔版本那句 + 〔重新載入〕", tx === "讀不到主機上的設定，重新載入後再改。" && !!on.teamErrBtn && /rf\.code === "CONFIG_CHANGED" \|\| rf\.code === "CFG_UNREAD"\) && onReload/.test(teamSrc0())); }
   t("拒收句:分鐘 ≥2、1 分鐘內、讀不到名字的版本衝突", on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "小明", min: 4 } }) === "小明正在修改團隊主機，約 4 分鐘後放開。" && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "Ray", min: 1 } }) === "Ray 正在修改團隊主機，1 分鐘內放開。"
     && on.teamRefusalText({ team: { code: "CONFIG_CHANGED", name: null, owner: false } }) === "下單設定剛被改過，重新載入後再改。"
     && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: null, owner: false, min: 3 } }) === "有人正在修改團隊主機，約 3 分鐘後放開。");   // 讀不到名字寫「有人」,不寫「建立者」或「隊友」

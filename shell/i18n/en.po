@@ -14274,9 +14274,9 @@ msgstr "{name} just changed these settings. Reload, then edit."
 msgid "team.chg0"
 msgstr "These settings just changed. Reload, then edit."
 
-# 團隊主機的回報讀不到存檔版本(team_config_version 是 null,機器讀不到設定檔):電腦版不送存檔,旁邊放〔重新載入〕。工程先寫,待設計師核
+# 團隊主機的回報讀不到存檔版本(team_config_version 是 null,機器讀不到設定檔):電腦版不送存檔,旁邊放〔重新載入〕。字由設計 SPEC §十定稿;跟網站 workspace_pf_team_ver_unread 逐字同
 msgid "team.cfgUnread"
-msgstr "Couldn't read the settings on the machine. Reload, then edit."
+msgstr "Couldn't read the machine's settings. Reload, then edit."
 
 msgid "team.chg.reload"
 msgstr "Reload"
