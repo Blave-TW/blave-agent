@@ -210,6 +210,13 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     const unitOf = (well, i) => well.kids[i].kids[1].kids[0].textContent;
     vm.runInContext("setLang('en')", cx); const en = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx), enS = vm.runInContext("teamWell({ action: 'schedule', amount_twd: 888, next_charge_at: '2026-12-20T00:00:00Z' })", cx);
     vm.runInContext("setLang('zh')", cx); const zh = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx);
+    // 稽核 R-P2-1:有手訂價先用手訂價(pricing 外語面幣別:888 → 30 USD),跟方案頁、付款框同一個數字;沒有才 ÷ 匯率
+    { const pv3 = read(path.join(R, "planv3.js")), cutFn = (name) => { const i = pv3.indexOf("function " + name + "("); let d = 0; for (let k = pv3.indexOf("{", i); k < pv3.length; k++) { if (pv3[k] === "{") d++; else if (pv3[k] === "}" && --d === 0) return pv3.slice(i, k + 1); } return ""; };
+      vm.runInContext(cutFn("p3Pv") + "\n" + cutFn("p3Hand") + "\nvar pub = { plan: { v3: { agent: { monthly_twd: 888, annual_twd: 8880 }, addons: [], fx: { USD: { agent: { monthly: 30, annual: 300 }, addons: {} } } } } };", cx);
+      vm.runInContext("setLang('en')", cx);
+      const hand = unitOf(vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx), 0), rate = unitOf(vm.runInContext("teamWell({ action: 'resume', amount_twd: 1440 })", cx), 0);
+      vm.runInContext("setLang('zh')", cx);
+      t("同意框:888 有手訂價寫 about 30 USD(跟方案頁同一個數字);表上沒有的金額才 ÷ 匯率", /^TWD \(about[ \u00a0]30[ \u00a0]USD\)$/.test(hand) && /^TWD \(about[ \u00a0][0-9.]+[ \u00a0]USD\)$/.test(rate) && !/[ \u00a0]30[ \u00a0]/.test(rate), [hand, rate]); }
     t("同意框明細格:en 第一個金額寫 TWD 附換算、第二列不重複;schedule 換算接在每 30 天那一列;zh 只寫 TWD", /^TWD \(about[ \u00a0][0-9.,]+\u00a0USD\)$/.test(unitOf(en, 0)) && unitOf(en, 1) === "TWD"
       && /^TWD \(about[ \u00a0]/.test(unitOf(enS, 1)) && unitOf(zh, 0) === "TWD" && unitOf(zh, 1) === "TWD", [unitOf(en, 0), unitOf(en, 1), unitOf(enS, 1), unitOf(zh, 0)]); }
 

@@ -266,13 +266,14 @@ function teamSimpleAsk(o) {
 }
 // 金額明細格(設計 §三 A):金額照 api 原樣、mono;會當場扣的那一列是「今天扣／今天補扣」
 /* 外語面(pricing.md 外語面幣別第 4 點:團隊頁的代付金額算刷卡那一筆,寫 TWD 附換算):換算接在第一個金額後面,同一個數字只換一次;
+   有手訂價先用手訂價(planv3.js p3Hand:888 → 30 USD,跟方案頁、付款框同一個數字),表上沒有的金額才 ÷ 顯示匯率;
    zh(fxOn 為假)fxParen 回 "",畫面不變。鈕字〔付 N TWD〕照「鈕字只寫 TWD」不帶換算 */
 function teamWell(q) {
   const dl = teamEl("dl", "well tm-well"), row = (k, v, sub, unit, fx) => {
     const r = teamEl("div", "r"), dt = teamEl("dt", "", k); if (sub) dt.appendChild(teamEl("small", "", sub));
     const dd = teamEl("dd", "", v); if (unit) dd.appendChild(teamEl("span", "u", "TWD" + (fx || ""))); r.append(dt, dd); dl.appendChild(r);
   };
-  const n = Number(q.amount_twd), amt = n.toLocaleString("en-US"), fx = typeof fxParen === "function" && typeof fxByRate === "function" ? fxParen(fxByRate(n)) : "";
+  const n = Number(q.amount_twd), amt = n.toLocaleString("en-US"), fx = typeof fxParen === "function" && typeof fxByRate === "function" ? fxParen((typeof p3Hand === "function" && p3Hand(n)) || fxByRate(n)) : "";
   if (q.action === "schedule") { row(t("team.j.first"), teamMD(q.next_charge_at)); row(t("team.j.every"), amt, null, true, fx); }
   else {
     const tierK = q.cap_tier ? "p3.tier." + q.cap_tier : null;
