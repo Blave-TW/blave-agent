@@ -52,7 +52,8 @@ const read = (p) => fs.readFileSync(p, "utf8");
   const c = rj('RuntimeError: CONFIG_CHANGED: 設定已被 "佳穎" 改過，請重新載入'), u = rj("RuntimeError: UPDATE_APP: 這台是團隊主機，存設定要先更新 App（指令沒帶 config_version）");
   t("機器的 CONFIG_CHANGED、UPDATE_APP", c && c.code === "CONFIG_CHANGED" && c.name === "佳穎" && u && u.code === "UPDATE_APP");
   t("名字截 20 字;別的拒收不認", rj('RuntimeError: CONFIG_CHANGED: 設定已被 "' + "長".repeat(40) + '" 改過').name.length === 20 && rj("ValueError: BAD_ROUTE: x") === null && C.teamRefusal({ ok: true }) === null);
-  t("ack 帶回 config_version 才往上交", C.interpretAck({ status: 200, body: { status: "done", ok: true, result: "x", config_version: 5 } }).configVersion === 5 && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true } })));
+  t("ack 帶回 team_config_version 才往上交;api 的 config_version(workspace VERSION)不認", C.interpretAck({ status: 200, body: { status: "done", ok: true, result: "x", team_config_version: 5 } }).configVersion === 5
+    && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true } })) && !("configVersion" in C.interpretAck({ status: 200, body: { status: "done", ok: true, config_version: 5 } })));
 
   // ── 部署鎖分類兩份對得上(有才比):外殼送得出去的雲端指令都要在 LOCK_POLICY 裡、兩邊同值 ──
   const trSrc = read(path.join(R, "trade.js")), envCmds = JSON.parse("[" + /const ENV_CLOUD_CMDS = \[([^\]]*)\]/.exec(trSrc)[1] + "]");
@@ -73,7 +74,7 @@ const read = (p) => fs.readFileSync(p, "utf8");
   const mainSrc = read(path.join(SHELL, "main.js"));
   t("TEAM_ON 預設關", /^const TEAM_ON = false;$/m.test(mainSrc));
   t("team IPC 照開關;feature-flags 帶 team", /handle\("team", \(_e, op, fields\) => \(TEAM_ON \? teamHost\(\)\.call\(op, fields\) : \{ ok: false, code: "TEAM_OFF" \}\)/.test(mainSrc) && /team: TEAM_ON \}\), \{ cloudHandoff: false, userData: false, team: false \}/.test(mainSrc));
-  t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 config_version;拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
+  t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 team_config_version(不是 config_version);拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0 && Number\.isInteger\(configVersion\) && configVersion >= 0 \? \{ team_config_version: configVersion \} : \{\};/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
   t("track-event 開關關著不轉送 team_*", /\(TEAM_ON \|\| !teamTmName\(ev\)\)/.test(mainSrc));
   const html = read(path.join(R, "index.html"));
   t("設定的「團隊」分類預設 hidden、排在帳號與方案與隱私之間", /data-set-cat="plan"[^\n]*\n[\s\S]*?data-set-cat="team" data-i18n="team\.cat" hidden><\/button>\s*\n\s*<!--[^\n]*-->\s*\n\s*<button type="button" class="set-cat" data-set-cat="priv"/.test(html));

@@ -4146,9 +4146,8 @@ function trAmountTable(names, stored, states) {
       if (TR.saveStale) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));
       // 團隊主機的拒收:建立者〔強制放開並儲存〕(放開後按同一列的〔儲存〕重送)、〔重新載入〕(renderer/team.js)
       const tb = typeof teamErrBtn === "function" ? teamErrBtn(TR.saveErr, () => {
-        // 〔強制放開並儲存〕:重送剛才那次儲存。〔儲存〕會先開確認框(同一份金額他剛按過確認),這裡替他按框裡的〔儲存〕;框擋下(okDisabled)就停在框上
-        const sv = (bar.isConnected ? bar : $("po")).querySelector('[data-fk="save"]'); if (!sv || sv.disabled) return;
-        sv.click(); if (!$("del-scrim").hidden && !$("del-ok").disabled) $("del-ok").click(); }, trTeamReload) : null; if (tb) tx.append(" ", tb); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
+        // 〔強制放開並儲存〕:放開之後照常開金額確認框,由建立者自己按〔儲存〕(下單金額的確認一步都不省,不替他按)
+        const sv = (bar.isConnected ? bar : $("po")).querySelector('[data-fk="save"]'); if (sv && !sv.disabled) sv.click(); }, trTeamReload) : null; if (tb) tx.append(" ", tb); }   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
     else { bar.hidden = !dirty && !routeDirty; bar.appendChild(trEl("span", "txt", cfgBad ? (cloud ? t("tr.cloud.cfgUnread") : t("tr.cfgUnreadLocal")) : stale ? t("tr.cloud.saveStale") : routeDirty ? t("tr.routeSave") : "")); }   // 有改動時只放兩顆鈕(同網頁):「尚未儲存」那句退場
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
@@ -4809,7 +4808,7 @@ function trCfOpen(o) {
   haltNote = !blocked && mayFire && pausedNow && !frozen;
   if (haltNote) extra.appendChild(trEl("p", "cf-note", t("tr.saveWarnHalted")));
   // 上一次從策略頁存失敗(重開的這個框):原因放框底,主鈕可以再按
-  if (opt.err) { const eb = extra.appendChild(trEl("p", "cf-block", opt.err)), tb = typeof teamErrBtn === "function" ? teamErrBtn(opt.err, () => $("del-ok").click(), () => { delClose(false); trTeamReload(); }) : null; if (tb) eb.append(" ", tb); }
+  if (opt.err) { const eb = extra.appendChild(trEl("p", "cf-block", opt.err)), tb = typeof teamErrBtn === "function" ? teamErrBtn(opt.err, () => { eb.remove(); const ok = $("del-ok"); if (ok && !ok.disabled) ok.focus(); }, () => { delClose(false); trTeamReload(); }) : null; if (tb) eb.append(" ", tb); }
   });
   derive();
 

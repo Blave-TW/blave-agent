@@ -443,7 +443,8 @@ function teamRefusalText(res) {
   return text;
 }
 /* 那一行句尾的鈕。text 要是剛畫的那一句才給(同一句換過就不認):
-   - DEPLOY_LOCKED、建立者:〔強制放開並儲存〕——一下放開(team/lock/release,不另外問)並重送剛才那次儲存(again)
+   - DEPLOY_LOCKED、建立者:〔強制放開並儲存〕——一下放開(team/lock/release,不另外問),再交給 again:金額照常開確認框由他自己按(不替他按),
+     下單方式(沒有確認框的那一個)直接重送
    - CONFIG_CHANGED:〔重新載入〕(重讀,丟掉這次沒存的修改) */
 function teamErrBtn(text, again, onReload) {
   if (!teamOn() || !text || text !== TEAM_ERR.text || !TEAM_ERR.refusal) return null;
