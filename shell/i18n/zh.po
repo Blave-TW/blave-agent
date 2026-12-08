@@ -441,7 +441,7 @@ msgid "AGENT_BIN_DOWNLOADING"
 msgstr "這一輪沒送出：正在下載 Codex 引擎，好了再送一次。"
 
 msgid "AGENT_BIN_BROKEN"
-msgstr "Codex 引擎無法啟動，到連結畫面按〔再試一次〕"
+msgstr "Codex 引擎無法啟動。到 設定 › 模型接入 的 Codex 那一列按「再試一次」。"
 
 msgid "fault.authInvalid"
 msgstr "這台電腦的 Blave 登入已失效，這一輪沒有跑。"
@@ -2886,7 +2886,7 @@ msgid "tr.spotNoShort"
 msgstr "現貨不放空"
 
 msgid "tr.paperTwNoShort"
-msgstr "模擬盤不放空台股"
+msgstr "模擬帳戶不放空台股"
 
 msgid "tr.ov.evHaltClose"
 msgstr "已暫停下單，並開始關閉部位"
@@ -3654,7 +3654,7 @@ msgid "priv.c.step.2"
 msgstr "app 開著的每一天，含本機自動下單有沒有在跑"
 
 msgid "priv.c.step.3"
-msgstr "完成連結，記哪一種 AI"
+msgstr "完成連接，記哪一種 AI"
 
 msgid "priv.c.step.4"
 msgstr "第一次回測、啟動下單（模擬或真錢）、上雲端運行"
@@ -7981,7 +7981,7 @@ msgid "set.cat.rules"
 msgstr "Agent"
 
 msgid "set.cat.connect"
-msgstr "連結"
+msgstr "連接"
 
 msgid "rules.aria"
 msgstr "Agent 常駐規則"
@@ -8081,7 +8081,7 @@ msgid "ak.edit"
 msgstr "修改"
 
 msgid "ak.titleCn"
-msgstr "用 API 金鑰連結"
+msgstr "用 API 金鑰連接"
 
 msgid "ak.titleSet"
 msgstr "API 金鑰"
@@ -8108,7 +8108,7 @@ msgid "ak.ruleWin"
 msgstr "費用由 {p} 直接向你收。金鑰加密存在這台電腦。"
 
 msgid "ak.testConnect"
-msgstr "連結"
+msgstr "連接"
 
 msgid "ak.testSave"
 msgstr "儲存"
@@ -9273,10 +9273,10 @@ msgid "po.twShare"
 msgstr "{n} 股"
 
 msgid "po.twSharesTip"
-msgstr "以 {d} 收盤價 {px} 換算，照模擬盤整股成交（不足 1 股捨去）"
+msgstr "以 {d} 收盤價 {px} 換算，照模擬帳戶整股成交（不足 1 股捨去）"
 
 msgid "po.twSharesTipEst"
-msgstr "以 {d} 收盤價 {px} 估算：目標變動那天的價格沒記到。照模擬盤整股成交（不足 1 股捨去）"
+msgstr "以 {d} 收盤價 {px} 估算：目標變動那天的價格沒記到。照模擬帳戶整股成交（不足 1 股捨去）"
 
 msgid "po.twSharesZero"
 msgstr "收盤 {px}，不足 1 股"
@@ -11214,7 +11214,7 @@ msgid "ph.err"
 msgstr "沒有開成，請檢查網路後再試。"
 
 msgid "ph.offRelogin"
-msgstr "重新登入後手機對話已關閉，要用請到 設定 › 連結 重新打開。"
+msgstr "重新登入後手機對話已關閉，要用請到 設定 › 連接 重新打開。"
 
 # 0.1.43 設定 › 連結 手機那一組的標籤(取代 ph.group):帳號下配對過的手機,唯讀(mockup-web-only-pairing-2026-11-02 §8)
 msgid "ph.list"

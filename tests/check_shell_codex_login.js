@@ -15,8 +15,8 @@ const constOf = (s, name) => grab(s, new RegExp("^const " + name + " = .*$", "m"
 // ── 字串:新狀態兩張表都有、文案照 mockup ──
 const KEYS = ["row.opened", "row.failed", "row.orCmd", "row.orBrowser", "row.reinstall", "st.cantRun", "st.noResp"];
 t("字串:七個新 key 在 en / zh 都有", KEYS.every((k) => STR.en[k] && STR.zh[k]));
-t("字串:zh「無法啟動」「沒有回應」「已在瀏覽器開啟登入頁」「登入沒有完成。」;「連結」沿用 cn.connect",
-  STR.zh["st.cantRun"] === "無法啟動" && STR.zh["st.noResp"] === "沒有回應" && STR.zh["row.opened"] === "已在瀏覽器開啟登入頁" && STR.zh["row.failed"] === "登入沒有完成。" && STR.zh["cn.connect"] === "連結");
+t("字串:zh「無法啟動」「沒有回應」「已在瀏覽器開啟登入頁」「登入沒有完成。」;「連接」沿用 cn.connect",
+  STR.zh["st.cantRun"] === "無法啟動" && STR.zh["st.noResp"] === "沒有回應" && STR.zh["row.opened"] === "已在瀏覽器開啟登入頁" && STR.zh["row.failed"] === "登入沒有完成。" && STR.zh["cn.connect"] === "連接");
 t("字串:ChatGPT app 那句退路兩語都刪了(row.orApp)", STR.en["row.orApp"] === undefined && STR.zh["row.orApp"] === undefined);
 // 「無法啟動」那一列的退路(設計師稽核 D3,Wei 拍板):重裝那一顆,回前景會自動重新偵測
 t("字串:「無法啟動」退路 zh「重新安裝 {name} 後回到這裡。」、en「Reinstall {name}, then come back.」(不帶 here)", STR.zh["row.reinstall"] === "重新安裝 {name} 後回到這裡。" && STR.en["row.reinstall"] === "Reinstall {name}, then come back.", [STR.zh["row.reinstall"], STR.en["row.reinstall"]]);
@@ -244,13 +244,13 @@ exit 2
   });
   const D = (claude, codex) => ({ claude: { installed: true, ...claude }, codex: { installed: true, via: "pkg", ...codex } });
   R.set("lastDetect", D({ loggedIn: false, why: "claude_nonzero" }, { loggedIn: false, why: "codex_cantrun" })); R.paintRows(R.get("lastDetect"));
-  t("連結畫面:沒登入 → 〔連結〕;127、快照還沒到 → 「無法啟動」、列變灰、沒有鈕,不叫他重新安裝 Codex(自己裝的不看)", JSON.stringify(rows()) === JSON.stringify(["claude|||" + "|連結", "codex|off|無法啟動||"]), rows());
+  t("連結畫面:沒登入 → 〔連接〕;127、快照還沒到 → 「無法啟動」、列變灰、沒有鈕,不叫他重新安裝 Codex(自己裝的不看)", JSON.stringify(rows()) === JSON.stringify(["claude|||" + "|連接", "codex|off|無法啟動||"]), rows());
   R.set("lastDetect", D({ loggedIn: false, why: "claude_cantrun" }, { loggedIn: true })); R.paintRows(R.get("lastDetect"));
   t("…Claude 跑不起來照舊:名字底下一句「重新安裝 Claude Code 後回到這裡。」", rows()[0] === "claude|off|無法啟動|重新安裝 Claude Code 後回到這裡。|", rows());
   R.set("lastDetect", D({ loggedIn: true, why: null }, { loggedIn: false, why: "codex_timeout" })); R.paintRows(R.get("lastDetect"));
-  t("…整次偵測超時(沒有 path)→ 「沒有回應」、沒有鈕;已登入 → 「已登入」+〔連結〕", JSON.stringify(rows()) === JSON.stringify(["claude||已登入||連結", "codex|off|沒有回應||"]), rows());
+  t("…整次偵測超時(沒有 path)→ 「沒有回應」、沒有鈕;已登入 → 「已登入」+〔連接〕", JSON.stringify(rows()) === JSON.stringify(["claude||已登入||連接", "codex|off|沒有回應||"]), rows());
   R.set("lastDetect", D({ loggedIn: false, why: "claude_timeout", path: "/x/claude" }, { loggedIn: false, why: "codex_timeout", path: "/x/codex" })); R.paintRows(R.get("lastDetect"));
-  t("…登入檢查逾時(有 path)→ 不擋路:一句「查不到登入狀態」+〔連結〕,Claude、Codex 同一種", JSON.stringify(rows()) === JSON.stringify(["claude|||查不到登入狀態，送出訊息就知道|連結", "codex|||查不到登入狀態，送出訊息就知道|連結"]), rows());
+  t("…登入檢查逾時(有 path)→ 不擋路:一句「查不到登入狀態」+〔連接〕,Claude、Codex 同一種", JSON.stringify(rows()) === JSON.stringify(["claude|||查不到登入狀態，送出訊息就知道|連接", "codex|||查不到登入狀態，送出訊息就知道|連接"]), rows());
   R.set("lastDetect", D({ installed: false }, { loggedIn: false, why: "codex_nonzero" })); R.set("loginPending", "codex"); R.ROWMSG.codex = "opened"; R.paintRows(R.get("lastDetect"));
   t("…等瀏覽器:那一列名字底下「已在瀏覽器開啟登入頁」、鈕是「取消等待」", JSON.stringify(rows()) === JSON.stringify(["claude|off|未偵測到||安裝(x)", "codex|||已在瀏覽器開啟登入頁|取消等待"]), rows());
   R.set("loginPending", null); R.ROWMSG.codex = "failed"; R.paintRows(R.get("lastDetect"));
@@ -261,7 +261,7 @@ exit 2
   t("…Claude 失敗給 claude auth login;登入成功的那一列訊息清掉", rows()[0] === "claude|||Sign-in didn’t finish. Or run claude auth login in a terminal.|Try Again" && R.ROWMSG.codex === null, rows());
   LANG = "zh"; R.sync(); R.ROWMSG.claude = null;
   R.set("lastDetect", D({ loggedIn: false, why: "claude_nonzero" }, { loggedIn: false, why: "codex_nonzero" })); R.set("loginPending", "claude"); R.paintRows(R.get("lastDetect"));
-  t("…等登入中:別的列的鈕鎖住,只有那一列的「取消等待」能按", JSON.stringify(rows()) === JSON.stringify(["claude||||取消等待", "codex||||連結(x)"]), rows());
+  t("…等登入中:別的列的鈕鎖住,只有那一列的「取消等待」能按", JSON.stringify(rows()) === JSON.stringify(["claude||||取消等待", "codex||||連接(x)"]), rows());
   R.set("loginPending", null);
 
   // 登入指令本身跑不起來(agentLogin 回 cantRun),偵測卻只看到「沒登入」:兩個表面都改「無法啟動」,不出「登入沒有完成」(稽核 P2-4)
