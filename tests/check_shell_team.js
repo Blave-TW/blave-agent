@@ -104,6 +104,20 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("開關開著:成員看到「團隊主機（阿哲）」與「小明正在修改」,名字與中文之間不補多餘空格", on.teamTbLead(cloudTeam) === "團隊主機（阿哲）" && on.teamTbEditing(cloudTeam) === "小明正在修改");
   t("英數名字代入時補中英之間的空格(copy.md 標點 13)", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: false } } }) === "Ray 正在修改");
   t("自己拿著鎖時不出「正在修改」;單人主機事件列不加操作者欄", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: true } } }) === null && on.teamEvWho({ cloud: { code: "OK", team_host: null } }, { actor_name: "x" }) === null);
+  // 團隊主機的回報讀不到存檔版本(team_config_version null):envApi 不呼叫主行程、回 CFG_UNREAD;句子帶〔重新載入〕
+  { const trSrc0 = read(path.join(R, "trade.js")), envSrc = trSrc0.slice(trSrc0.indexOf("function envApi("), trSrc0.indexOf("function envCloudList("));
+    const sent = [], status = (cv) => ({ cloud: { code: "OK", team_host: { role: "member", owner_name: "阿哲" } }, report: cv === undefined ? {} : { team_config_version: cv } });
+    let cur = null;
+    const host = { cloudStatus: async () => cur, cloudSend: async (...a) => { sent.push(a); return { ok: true }; } };
+    const ctx = { ENV_CLOUD_CMDS: ["amounts", "execution", "halt"], ENV_API: [], teamOn: on.teamOn, teamCloud: on.teamCloud, srnShown: null };
+    vm.createContext(ctx); vm.runInContext(envSrc + "\nthis.api = envApi('cloud', HOST);", Object.assign(ctx, { HOST: host }));
+    cur = status(null); await ctx.api.tradeStatus(); const r1 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
+    const r2 = await ctx.api.tradeSend("halt", {}, null);
+    cur = status(4); await ctx.api.tradeStatus(); const r3 = await ctx.api.tradeSend("amounts", { amounts: {} }, null);
+    t("團隊主機讀不到存檔版本:amounts 不送出、回 CFG_UNREAD;暫停照送;讀得到版本照送並帶上", r1.ok === false && r1.team && r1.team.code === "CFG_UNREAD" && r2.ok === true && r3.ok === true
+      && sent.length === 2 && sent[0][0] === "halt" && sent[1][0] === "amounts" && sent[1][3] === 4, { r1, sent });
+    const tx = on.teamRefusalText(r1);
+    t("讀不到存檔版本那句 + 〔重新載入〕", tx === "讀不到主機上的設定，請重新載入。" && !!on.teamErrBtn && /rf\.code === "CONFIG_CHANGED" \|\| rf\.code === "CFG_UNREAD"\) && onReload/.test(teamSrc0())); }
   t("拒收句:分鐘 ≥2、1 分鐘內、讀不到名字的版本衝突", on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "小明", min: 4 } }) === "小明正在修改團隊主機，約 4 分鐘後放開。" && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "Ray", min: 1 } }) === "Ray 正在修改團隊主機，1 分鐘內放開。"
     && on.teamRefusalText({ team: { code: "CONFIG_CHANGED", name: null, owner: false } }) === "下單設定剛被改過，重新載入後再改。"
     && on.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: null, owner: false, min: 3 } }) === "有人正在修改團隊主機，約 3 分鐘後放開。");   // 讀不到名字寫「有人」,不寫「建立者」或「隊友」

@@ -432,6 +432,7 @@ function teamRefusalText(res) {
   if (rf.code === "DEPLOY_LOCKED") text = holder ? tt(rf.min > 1 ? "team.lock" : "team.lock1", { name: holder, m: rf.min || 1 }) : t(rf.min > 1 ? "team.lockAnon" : "team.lock1Anon", { m: rf.min || 1 });
   else if (rf.code === "CONFIG_CHANGED") text = holder ? tt("team.chg", { name: holder }) : t("team.chg0");
   else if (rf.code === "UPDATE_APP") text = t("team.err.update");
+  else if (rf.code === "CFG_UNREAD") text = t("team.cfgUnread");   // 這一份回報沒有存檔版本:沒送出(trade.js envApi 先擋)
   if (text) { TEAM_ERR.text = text; TEAM_ERR.refusal = rf; }
   return text;
 }
@@ -443,7 +444,7 @@ function teamRefusalText(res) {
 function teamErrBtn(text, again, onReload, saveToo) {
   if (!teamOn() || !text || text !== TEAM_ERR.text || !TEAM_ERR.refusal) return null;
   const rf = TEAM_ERR.refusal, st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = teamCloud(st);
-  if (rf.code === "CONFIG_CHANGED" && onReload) return teamBtn("btn-quiet", t("team.chg.reload"), () => { teamAct("cfg_reload"); onReload(); });
+  if ((rf.code === "CONFIG_CHANGED" || rf.code === "CFG_UNREAD") && onReload) return teamBtn("btn-quiet", t("team.chg.reload"), () => { teamAct("cfg_reload"); onReload(); });
   if (rf.code !== "DEPLOY_LOCKED" || !c || c.team_host.role !== "owner" || !again) return null;
   const b = teamBtn("btn-quiet", t(saveToo ? "team.lock.forceSave" : "team.lock.force"), async () => {
     if (b.disabled) return; b.disabled = true;

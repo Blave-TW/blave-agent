@@ -1685,6 +1685,7 @@ function envApi(env, host) {
     const v = last && last.report && Number.isInteger(last.report.team_config_version) ? last.report.team_config_version : null;
     return v == null ? null : cvAck != null && cvAck > v ? cvAck : v;
   };
+  const teamCvNeeded = (cmd) => typeof teamOn === "function" && teamOn() && ["amounts", "execution"].indexOf(cmd) >= 0 && typeof teamCloud === "function" && !!teamCloud(last);
   return {
     env: "cloud",
     tradeStatus: async () => { last = await host.cloudStatus(); return last; },
@@ -1706,7 +1707,10 @@ function envApi(env, host) {
        回傳形狀同本機的 { ok, error },另外多一個 kind(三桶)與 requestId / machineState——畫面當 optional 讀。 */
     tradeSend: async (cmd, args, requestId, _intent) => {
       if (ENV_CLOUD_CMDS.indexOf(cmd) < 0) return { ok: false, error: "NOT_ALLOWED", kind: "undelivered" };
-      const r = await host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null, teamCv(cmd));
+      const cv = teamCv(cmd);
+      // 團隊主機、這一份回報讀不到存檔版本(機器讀不到設定檔):不送,送了只會被機器回成「要先更新」;畫面講讀不到並給〔重新載入〕
+      if (cv == null && teamCvNeeded(cmd)) return { ok: false, error: "TEAM_CFG_UNREAD", kind: "undelivered", team: { code: "CFG_UNREAD", name: null, owner: false } };
+      const r = await host.cloudSend(cmd, args && typeof args === "object" ? args : {}, requestId || null, cv);
       if (r && r.ok && Number.isInteger(r.configVersion)) cvAck = r.configVersion;
       return r;
     },

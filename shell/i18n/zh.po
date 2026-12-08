@@ -14357,5 +14357,9 @@ msgstr "{name}剛改過下單設定，重新載入後再改。"
 msgid "team.chg0"
 msgstr "下單設定剛被改過，重新載入後再改。"
 
+# 團隊主機的回報讀不到存檔版本(team_config_version 是 null,機器讀不到設定檔):電腦版不送存檔,旁邊放〔重新載入〕。工程先寫,待設計師核
+msgid "team.cfgUnread"
+msgstr "讀不到主機上的設定，請重新載入。"
+
 msgid "team.chg.reload"
 msgstr "重新載入"
