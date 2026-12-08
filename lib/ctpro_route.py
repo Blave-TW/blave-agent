@@ -206,7 +206,8 @@ def _gates(venue, root, base, target, source):
         if intent == "entry" and guard.entry_blocked():
             guard.audit("order_denied_halt", **fields)
             raise guard.Halted(f"state/HALT is set ({guard.halt_info()}) — {root} target {target} "
-                               f"not written for CTPro. Only the user may clear the halt.")
+                               f"not written for CTPro. Trading is paused. Only the user resumes trading "
+                               f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
 
 
 def _load_state():

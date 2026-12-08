@@ -221,7 +221,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
             f"state/HALT is set ({guard.halt_info()}) — entry order for "
             f"{fields.get('symbol')} refused before reaching the exchange. "
             f"Trading is paused: only cancels go out (closes on the user's explicit "
-            f"close only). Only the user may clear the halt (guard.clear_halt)."
+            f"close only). Only the user resumes trading "
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them."
         )
     guard.audit("order_attempt", **fields)
     b = body or {}

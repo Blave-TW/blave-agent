@@ -23,6 +23,12 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
         with open(path, **open_kw) as f:
             return json.load(f)
 from lib.analysis import plot_pnl, plot_pnl_portfolio, precise_pnl, compute_stats, count_trades
+try:
+    from lib.analysis import count_round_trips
+except ImportError:  # half-updated workspace (lib/analysis.py older than this runner): same definition
+    def count_round_trips(position):
+        side = np.sign(np.round(np.nan_to_num(np.asarray(position, dtype=float)), 4))
+        return int(np.count_nonzero((side[:-1] != 0) & (side[1:] != side[:-1])))
 
 _REPO_ROOT = Path(__file__).parent.parent
 
@@ -2767,6 +2773,27 @@ def _previous_bh(out_dir, kind, end):
     return {**bh, 'as_of': str(as_of)}
 
 
+def _cost_line(fee, total_pct, config):
+    """The stdout cost line. FEE is the whole per-side cost (commission + tax + slippage) —
+    labelled so, with where it came from, because "Fee Rate" was read as the commission."""
+    try:
+        from lib.costs import market_fee_of
+        default = market_fee_of(config)
+    except Exception as e:  # a label only: a half-updated lib/costs.py or an odd UNIVERSE never stops the backtest
+        logging.warning("cost label: market default unknown (%s)", e)
+        default = None
+    if config.get('FEE') is None:
+        src = 'market default' if default is not None else 'no market default for this symbol — set FEE'
+    elif default is None:
+        src = "strategy's own FEE"
+    elif abs(float(config['FEE']) - default) < 1e-12:
+        src = 'market default'
+    else:
+        src = f"strategy's own FEE; market default {default * 100:.4f}%"
+    return (f"  Cost per side: {fee * 100:.4f}% ({src}; commission + tax + slippage)  "
+            f"Total cost paid: {total_pct:.2f}%")
+
+
 def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     """
     Unified runner for Type A and Type C strategies.
@@ -3125,8 +3152,16 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         # truncation; null (nan/inf via _v) means "no anchor — fall back".
         trades_start_position = _v(pre_positions[0]) if pre_positions else 0.0
 
+        from lib.pnl import daily_returns_typeA
+        d_dates, d_rets = daily_returns_typeA(pf_series)
+        n_round = count_round_trips(w_curr)
+
         print(f"  Total Return: {total_ret:.2f}%  Sharpe: {sharpe:.2f}  MDD: {mdd:.2f}%")
-        print(f"  Fee Rate: {fee*100:.4f}%  Total Fees: {total_fees:.2f}%  Trades: {n_trades}")
+        print(_cost_line(fee, total_fees, config))
+        print(f"  Position changes: {n_trades} (an entry and an exit count once each)  Round trips: {n_round}")
+        if d_dates:
+            print(f"  Benchmark {config.get('SYMBOL') or ''} buy & hold: {bench_ret:.2f}%  "
+                  f"({d_dates[0]} → {d_dates[-1]}, first to last bar computed)")
         if n_trades == 0:
             print("  ⚠️ WARNING: 0 trades — the entry condition never fired; "
                   "all stats are meaningless. Check thresholds against the data's actual range.")
@@ -3171,9 +3206,6 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             'cum':          equity / equity[0],
         }
 
-        from lib.pnl import daily_returns_typeA
-        d_dates, d_rets = daily_returns_typeA(pf_series)
-
         stats = {'strategy': strategy_name, 'symbol': config.get('SYMBOL'), 'interval': interval,
                  'start': config.get('START'), 'end': df.index[-1].strftime('%Y-%m-%d'),
                  'fee [%]': round(fee * 100, 4),
@@ -3186,6 +3218,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
                  'Omega Ratio':          _v(omega),
                  'Total Fees Paid [%]':  round(total_fees, 4),
                  'Trades':               n_trades,
+                 'Round Trips':          n_round,
                  'daily_dates': d_dates, 'daily_returns': d_rets,
                  'trades': trades,
                  'trades_start_position': trades_start_position,
@@ -3359,7 +3392,8 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         print(f"  Ann. Return:   {ann_ret:.1%}")
         print(f"  Sharpe Ratio:  {sharpe:.2f}")
         print(f"  Max Drawdown:  {mdd:.1%}")
-        print(f"  Fee Rate:      {fee*100:.4f}%  Total Fees: {tc_daily.sum()*100:.2f}%  Trades: {n_trades}")
+        print(_cost_line(fee, tc_daily.sum() * 100, config))
+        print(f"  Weight changes: {n_trades} (each change of one asset's weight counts once; not round trips)")
         if n_trades == 0 and mode == 'backtest':
             _refuse_zero_trades_c(strategy_name)
         if n_trades == 0:

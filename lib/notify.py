@@ -25,20 +25,19 @@ import requests
 #
 # The unset-fallback differs by RUNTIME, not just OS: old BlaveClaw machines
 # keep openclaw.json under /root/.openclaw; the newer Blave Agent runtime
-# (runtime='blave-agent') keeps the equivalent files under /opt/blave-agent
-# instead — verified live on uid=1 (openclaw-1, runtime=blave-agent): neither
-# /root/.openclaw nor the env var exist there at all, so the old
-# unconditional "/root/.openclaw" fallback silently degraded every send_text()
-# to a no-op log line, with no error. Prefer /opt/blave-agent when its config
-# file is actually there — not just the directory, since a half-provisioned
-# machine with the dir but no openclaw.json yet would otherwise trade one
-# silent-degradation path for another, just with a different missing-file
-# error underneath; fall back to the old default otherwise.
+# keeps the equivalent files under /opt/blave-agent — verified live on uid=1:
+# neither /root/.openclaw nor the env var exist there, so an unconditional
+# "/root/.openclaw" silently degraded every send_text() to a no-op log line.
+# A Blave Agent machine is told by its runtime payload `<BASE>/current/`, the
+# same test (and BLAVE_AGENT_BASE override) lib/events._resolve uses — not by
+# openclaw.json, which only appears once Telegram is paired: an unpaired
+# machine read as an old one and its cron lines pointed at a missing home.
 def _default_agent_home():
     if platform.system() == "Windows":
         return r"C:\openclaw"
-    if os.path.isfile("/opt/blave-agent/openclaw.json"):
-        return "/opt/blave-agent"
+    base = os.environ.get("BLAVE_AGENT_BASE") or "/opt/blave-agent"
+    if os.path.isdir(os.path.join(base, "current")):
+        return base
     return "/root/.openclaw"
 
 

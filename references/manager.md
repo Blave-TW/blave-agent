@@ -90,7 +90,7 @@ When the user asks about leverage or target volatility:
 
 ## portfolio_config.json — Exchange Routing
 
-`manager.py` writes `weights` and `leverage`. You must manually add (or update) the `"exchanges"` dict whenever a strategy is deployed or moved to a different exchange:
+`manager.py` writes `weights` and `leverage`. The `"exchanges"` dict is the venue binding — the user's own hands (AGENTS.md › Deployment redline): it is written when the user binds a venue and saves 下單設定 on the 自動下單 page, never by you, even when asked; to move a strategy to another exchange, walk the user through `references/portfolio-steps.md`. What it looks like, for reading only:
 
 ```json
 {
@@ -103,7 +103,7 @@ When the user asks about leverage or target volatility:
 
 - Exchange routing is **not** in the strategy file — strategy files have no `EXCHANGE` field.
 - Strategies missing from `"exchanges"` are silently skipped by the reconciler.
-- The same strategy can be pointed at a different exchange by changing only this file.
+- The same strategy is pointed at a different exchange by the user rebinding it on the page — never by editing this file.
 - Valid values: any string the `place_order()` implementation in `reconciler.py` recognises (e.g. `"okx"`, `"taifex"`).
 
 ## reconciler.py
@@ -1091,6 +1091,6 @@ POC guidance about moving the cert to a different account store.
 {"reconciler": {"type": "daemon", "expect_every_minutes": 5,
                 "registered_at": "<UTC now, %Y-%m-%dT%H:%M:%S>"}}
 ```
-The reconciler touches `state/heartbeat/reconciler` on every poll loop; `manager/healthcheck.py` alerts the user if the heartbeat goes stale (see `references/deployment.md` › Deployment Healthcheck). Without this registration the healthcheck cannot see the daemon.
+The reconciler touches `state/heartbeat/reconciler` on every poll loop. `manager/healthcheck.py` is not installed (`references/deployment.md` › Deployment Healthcheck), so a stale heartbeat alerts no one — never tell the user it does.
 
 **Trace the full calculation chain before flagging an inconsistency.** If `state.json` shows a non-zero position but a field in `portfolio_config.json` (e.g. `weight=0`) seems contradictory, read `lib/portfolio.py` first. In a legacy config without `amounts`, `contribution = account_value * leverage * weight * position` — a zero weight zeroes out the contribution by design; with `amounts`, a strategy's size is its `amounts` entry. Do not report a bug until you have followed every variable through the aggregation logic.

@@ -102,13 +102,14 @@ def default_fee(symbol=None, market=None, universe=None, us=False, fx=False):
     return max(rates) if rates else None
 
 
-def fee_of(strategy):
-    """The per-side FEE a strategy (its module, or run()'s config dict) is backtested with:
-    its own FEE, else default_fee for its SYMBOL / MARKET / UNIVERSE, else UNCOVERED_FEE
-    with a warning. Pass it to scan_grid / run_walk_forward / mcpt: fee=fee_of(s)."""
+def market_fee_of(strategy):
+    """default_fee for a strategy (module or run()'s config dict) whatever its own FEE says,
+    or None when no market default covers it — what the backtest output compares FEE with."""
     get = strategy.get if isinstance(strategy, dict) else (lambda k: getattr(strategy, k, None))
-    if get("FEE") is not None:
-        return get("FEE")
+    return _market_fee(get)[0]
+
+
+def _market_fee(get):
     sym, universe = get("SYMBOL"), get("UNIVERSE")
     path, unread = get("__file__"), None
     us = fx = False
@@ -124,8 +125,19 @@ def fee_of(strategy):
             fx = bool(fx_members(_price_fetcher_scan(src, "fetch_forex_price"), members))
         except (OSError, ValueError, SyntaxError) as e:
             unread = f"{path}: {type(e).__name__}"
-    fee = default_fee(sym, get("MARKET"), universe, us, fx)
+    return default_fee(sym, get("MARKET"), universe, us, fx), unread
+
+
+def fee_of(strategy):
+    """The per-side FEE a strategy (its module, or run()'s config dict) is backtested with:
+    its own FEE, else default_fee for its SYMBOL / MARKET / UNIVERSE, else UNCOVERED_FEE
+    with a warning. Pass it to scan_grid / run_walk_forward / mcpt: fee=fee_of(s)."""
+    get = strategy.get if isinstance(strategy, dict) else (lambda k: getattr(strategy, k, None))
+    if get("FEE") is not None:
+        return get("FEE")
+    fee, unread = _market_fee(get)
     if fee is None:
+        sym, universe = get("SYMBOL"), get("UNIVERSE")
         why = "no SYMBOL or UNIVERSE to tell the market" if not (sym or universe) \
             else f"{sym or 'its UNIVERSE'} is not in lib.costs.DEFAULT_FEES"
         if unread:

@@ -944,7 +944,8 @@ def _gate(intent, **fields):
         raise guard.Halted(
             f"state/HALT is set ({guard.halt_info()}) — paper entry order for "
             f"{fields.get('symbol')} refused. Trading is paused: only cancels go out. "
-            f"Only the user may clear the halt (guard.clear_halt).")
+            f"Only the user resumes trading "
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
     guard.audit("order_attempt", **fields)
     return fields
 

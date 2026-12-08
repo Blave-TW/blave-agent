@@ -668,7 +668,8 @@ def _check_halt(fields):
         guard.audit("order_denied_halt", **fields)
         raise guard.Halted(
             f"state/HALT is set ({guard.halt_info()}) — entry order for {fields['symbol']} refused "
-            f"before reaching 統一. Trading is paused. Only the user may clear the halt.")
+            f"before reaching 統一. Trading is paused. Only the user resumes trading "
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
 
 
 def _send(api, obj, reports, fields):

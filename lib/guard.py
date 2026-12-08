@@ -30,8 +30,8 @@ Who trips it: the user (e.g. "全部停止" → agent runs trip_halt), a safety
 check that finds the book or the account in doubt (reconciler, execute,
 portfolio, settings), or anyone creating state/HALT by hand. Every one of
 those wants nothing to move: a close sized off a book in doubt is itself an
-order in doubt. Clearing requires an explicit user instruction — the agent
-must NEVER clear a halt on its own initiative.
+order in doubt. Only the user clears it, by pressing 啟動下單 — the agent never
+clears a halt, not even when the user asks it to.
 
 Audit log: state/audit.jsonl — one JSON line per order attempt, outcome,
 halt denial, and halt change, fsynced per line so it survives a crash.
@@ -321,7 +321,8 @@ def _check_halt_freeze(intent, fields):
         f"(entries, closes, SL/TP) is sent until the user presses 啟動下單. "
         f"{intent} order for {_order_label(fields)} refused before reaching the venue. "
         f"Closing while paused is the user's explicit close (暫停並關閉部位, or "
-        f"closing that one symbol). Only the user may clear the halt.")
+        f"closing that one symbol). Only the user resumes trading "
+        f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
 
 
 def protection_halted_text(symbol, direction, wanted, placed, after_entry):
@@ -480,7 +481,8 @@ def reword_halt(reason, only_if=None, **extra):
 
 
 def clear_halt(source):
-    """Remove the kill switch. Only on explicit user instruction."""
+    """Remove the kill switch. Called by the user's own 啟動下單 (the runtime's resume command)
+    — never by the agent, even when the user asks: it walks them to that button instead."""
     global _halt_flag
     _halt_flag = False
     if os.path.exists(HALT_PATH):

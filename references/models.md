@@ -12,9 +12,9 @@ degrade gracefully:
 
 - **Blave Agent runtime** — primary signal (works on every OS): each turn's system prompt
   carries the runtime-injected 「查詢 / 切換模型（本 runtime 專屬規則）」 section. Layout
-  confirmation: the file `<base>/openclaw.json` exists, where `<base>` is `/opt/blave-agent`
-  on Linux and `C:\blave-agent` on Windows (check the file, not just the directory — same
-  detection as `lib/notify.py` and `references/deployment.md`). On these machines
+  confirmation: the runtime folder `<base>/current/` exists, where `<base>` is `/opt/blave-agent`
+  on Linux and `C:\blave-agent` on Windows (not `openclaw.json`, which only appears once
+  Telegram is paired — same detection as `lib/notify.py` and `references/deployment.md`). On these machines
   `/root/.openclaw` does not exist at all, so `get-api-key.py` and the `openclaw.json` edit
   below can only fail.
 - **Old BlaveClaw runtime** — no injected switching section in the system prompt; workspace
