@@ -8,6 +8,7 @@ const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "rendere
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  ← " + JSON.stringify(d).slice(0, 600))); if (!ok) red++; };
 const read = (p) => fs.readFileSync(p, "utf8");
 const teamSrc0 = () => read(path.join(R, "team.js"));
+const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", box); return box.S; })();
 
 (async () => { try {
   // ── shell/team.js:op 白名單、欄位形狀、憑證與 app_version 由主行程補、換帳號丟掉回應 ──
@@ -48,6 +49,8 @@ const teamSrc0 = () => read(path.join(R, "team.js"));
   const C = require(path.join(SHELL, "cloudcmd.js"));
   const lockApi = C.interpret({ status: 409, body: { error_code: "DEPLOY_LOCKED", holder_name: "小明", retry_after_min: 4 } });
   t("api 409 DEPLOY_LOCKED 不當成主機沒在跑", lockApi.code === "DEPLOY_LOCKED" && lockApi.lock.name === "小明" && lockApi.lock.min === 4 && C.KIND.DEPLOY_LOCKED === "undelivered");
+  t("api 409 TOKEN_ROTATING(憑證換新中擋綁金鑰)不當成主機沒在跑、算沒送出;雲端錯誤句照 api 的字", C.interpret({ status: 409, body: { error_code: "TOKEN_ROTATING", message: "x" } }).code === "TOKEN_ROTATING" && C.KIND.TOKEN_ROTATING === "undelivered"
+    && /if \(e === "TOKEN_ROTATING"\) return t\("tr\.cloud\.tokenRotating"\);/.test(read(path.join(R, "trade.js"))) && STR.zh["tr.cloud.tokenRotating"] === "連線憑證換新中，換完再連接。" && STR.en["tr.cloud.tokenRotating"] === "The machine credential is being renewed. Connect after it finishes.");
   t("一般 409 照舊是 MACHINE_NOT_RUNNING", C.interpret({ status: 409, body: { machine_state: "stopped" } }).code === "MACHINE_NOT_RUNNING");
   const rj = (e) => C.teamRefusal({ ok: false, kind: "rejected", error: e });
   const a = rj('RuntimeError: DEPLOY_LOCKED: "Ray \\"R\\"" 正在操作，請稍後再試（約 3 分鐘後自動放開）'), b2 = rj("RuntimeError: DEPLOY_LOCKED: 建立者 正在操作，請稍後再試（約 1 分鐘後自動放開）");
@@ -83,7 +86,6 @@ const teamSrc0 = () => read(path.join(R, "team.js"));
   t("設定的「團隊」分類預設 hidden、排在帳號與方案與隱私之間", /data-set-cat="plan"[^\n]*\n[\s\S]*?data-set-cat="team" data-i18n="team\.cat" hidden><\/button>\s*\n\s*<!--[^\n]*-->\s*\n\s*<button type="button" class="set-cat" data-set-cat="priv"/.test(html));
 
   // ── 畫面:開關關著(feature-flags 沒給 team)時,每個入口回「不是團隊」,呼叫點走原本那條 ──
-  const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", box); return box.S; })();
   const mkCtx = (flags) => {
     const el = () => ({ hidden: true, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {}, contains: () => false }, appendChild() {}, append() {}, dataset: {} });
     const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", can_run: false }, hasToken: true, document: { querySelector: () => el(), activeElement: null },

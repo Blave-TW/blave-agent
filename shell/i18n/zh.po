@@ -3448,6 +3448,10 @@ msgstr "雲端主機還在啟動，指令沒有送出。開好後再按一次。
 msgid "tr.cloud.tooSoon"
 msgstr "指令送得太密，這一個沒有送出。等一下再按一次。"
 
+# api 409 TOKEN_ROTATING(feat/team-tok 88ecb1a3):主機連線憑證換新中,綁金鑰(credentials、sinopac_pfx)先擋。字照 api 的 message／message_en,不改寫
+msgid "tr.cloud.tokenRotating"
+msgstr "連線憑證換新中，換完再連接。"
+
 msgid "tr.cloud.tooSoonStop"
 msgstr "剛才已經送過暫停了，這一次沒有送出。等一下再按一次。雲端上的狀態以這一頁為準。"
 

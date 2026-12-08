@@ -2672,6 +2672,7 @@ function trSendError(res, kind, env) {
       if (m === "stopped") return "";
       if (m === "starting") return t("tr.cloud.startingNow");
       if (m === "none") return t("tr.cloud.noMachine"); }
+    if (e === "TOKEN_ROTATING") return t("tr.cloud.tokenRotating");   // 連接交易所框:框不關,這句畫在框底(句子照 api 給的,不改寫)
     if (e === "RATE_LIMITED") return kind === "stop" ? t("tr.cloud.tooSoonStop") : t("tr.cloud.tooSoon");
     if (e === "AUDIT_UNAVAILABLE") return t("tr.cloud.notSent");
     if (k === "unknown") return t("tr.cloud.cmdUnknown");

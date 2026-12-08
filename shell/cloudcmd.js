@@ -54,6 +54,8 @@ const KIND = {
   NO_LOGIN: "undelivered",
   // 團隊主機的部署鎖在別人手上(api 事前檢查 openclaw/deploy_lock.refusal):api 不排隊,確定沒送出
   DEPLOY_LOCKED: "undelivered",
+  // 主機連線憑證換新中(api feat/team-tok 88ecb1a3):綁金鑰(credentials、sinopac_pfx)在 api 先擋、不排隊、不寄驗證碼,確定沒送出
+  TOKEN_ROTATING: "undelivered",
   // 改金鑰驗證碼關卡(api app_auth.key_change_gate):api 在佔 request_id 之前就擋,確定沒排進去
   KEY_CHANGE_VERIFY: "undelivered", KEY_CHANGE_CODE_INVALID: "undelivered", KEY_CHANGE_CODE_EXPIRED: "undelivered",
   VERIFY_LOCKED: "undelivered", KEY_CHANGE_CHECK_UNAVAILABLE: "undelivered",
@@ -79,6 +81,7 @@ function interpret(res) {
   const s = res.status, b = res.body && typeof res.body === "object" ? res.body : {};
   if (s === 401) return { code: b.error_code === "APP_SECRET_REQUIRED" ? "APP_SECRET_REQUIRED" : "INVALID_CREDENTIALS" };
   if (s === 409 && b.error_code === "DEPLOY_LOCKED") return { code: "DEPLOY_LOCKED", lock: lockOf(b) };
+  if (s === 409 && b.error_code === "TOKEN_ROTATING") return { code: "TOKEN_ROTATING" };   // 不是主機沒在跑:舊憑證還有效,換完前不收金鑰
   // 409 = 主機沒在跑(`update` 已收掉;更新送的是 workspace_update,api 那兩個 update 專用的 409 碰不到)
   if (s === 409) return { code: "MACHINE_NOT_RUNNING", machineState: MACHINE_STATES.indexOf(b.machine_state) >= 0 ? b.machine_state : null };
   if (s === 403 && KEY_GATE_403.indexOf(b.error_code) >= 0) return { code: b.error_code, gate: keyGate(b) };

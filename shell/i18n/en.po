@@ -3423,6 +3423,10 @@ msgstr "The cloud machine is still starting, so nothing was sent. Press again on
 msgid "tr.cloud.tooSoon"
 msgstr "Commands are coming too fast, so this one was not sent. Wait a moment and press again."
 
+# api 409 TOKEN_ROTATING(feat/team-tok 88ecb1a3):主機連線憑證換新中,綁金鑰(credentials、sinopac_pfx)先擋。字照 api 的 message／message_en,不改寫
+msgid "tr.cloud.tokenRotating"
+msgstr "The machine credential is being renewed. Connect after it finishes."
+
 msgid "tr.cloud.tooSoonStop"
 msgstr "A pause was just sent, so this one was not. Wait a moment and press again. This page shows the cloud’s state."
 
