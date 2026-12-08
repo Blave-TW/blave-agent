@@ -628,40 +628,81 @@ fb.step()
 check(any(m.startswith("live bar 35.0s after its close (backfill running)") for m in logs_b),
       "backfill 12-07: a live bar received 35 s after its close is logged with the delay and the backfill state",
       [m for m in logs_b if "live" in m][-2:])
-# 60 measured bars while backfilling → one summary line
-fb.lag = [tq.LAG_SUMMARY_EVERY - 1, 12.0, 0]
+# LAG_SUMMARY_EVERY measured bars while backfilling → one summary line (bar delay, poll lateness, slowest request)
+fb.lag = dict(tq.Feed._lag0(), bars=tq.LAG_SUMMARY_EVERY - 1, bar_max=12.0, late_max=0.8, req_max=0.03)
 fb.hist_at = cb.t
 fb._measure(8.0)
-check(any(m == f"live lag while backfilling: {tq.LAG_SUMMARY_EVERY} bars, max 12.0s, 0 over {tq.LIVE_LAG_WARN_S}s" for m in logs_b)
-      and fb.lag == [0, 0.0, 0], "backfill 12-07: every LAG_SUMMARY_EVERY bars measured while backfilling, one summary line", logs_b[-1:])
+check(any(m == f"live while backfilling: {tq.LAG_SUMMARY_EVERY} bars, bar delay max 12.0s (0 over {tq.LIVE_LAG_WARN_S}s), "
+               f"poll late max 0.8s (0 over 2s), slowest backfill request 0.0s" for m in logs_b) and fb.lag == tq.Feed._lag0(),
+      "backfill audit P3-3: every LAG_SUMMARY_EVERY bars while backfilling, one summary line with how late the polls started",
+      logs_b[-1:])
+fb.hist_req_s = 5.0
+fb._poll_late(4.2, cb.t)
+check(logs_b[-1] == "live poll 4.2s late (last backfill request 5.0s)",
+      "backfill audit P3-3: a live poll starting more than POLL_LATE_WARN_S after its due time is logged with the request before it",
+      logs_b[-1:])
 
-# a live stall while it ran in a trading minute: held to off-hours, the live month subscribed again
+
+def ping_every_20s(server, clock, last):
+    """TOUCHANCE sends a PING every 20 s (M3); without one the link is dead after PING_DEAD_S."""
+    if clock.t - last[0] >= 20:
+        server.pushes.append({"DataType": "PING"})
+        last[0] = clock.t
+
+
+def run_feed(f, server, clock, nowbox, n, dt, upto=None):
+    last = [clock.t]
+    for _ in range(n):
+        ping_every_20s(server, clock, last)
+        f.step()
+        clock.t += dt
+        nowbox[0] += timedelta(seconds=dt)
+        if upto:
+            LIVE_UPTO[0] = max(LIVE_UPTO[0], (nowbox[0] - timedelta(seconds=tq.GRACE_S)).replace(second=0, microsecond=0))
+
+
+OPEN_1124 = int(datetime(2026, 11, 24, 8, 45, tzinfo=TAIPEI).timestamp())
+# a 1K stall while it ran in a trading minute: held to off-hours until this session ends (saved), the session dropped
 reset_state()
 LIVE_UPTO[0] = U(2026, 11, 24, 1, 59)
 ss = Server(bars=day_hot)
 logs_s = []
 cs, ns = Clock(1_000_000.0), [U(2026, 11, 24, 2, 0, 30)]
 fs = tq.Feed(FakeZmq(ss), clock=cs, now=lambda: ns[0], log=logs_s.append)
-for _ in range(200):   # the live month never moves past 01:59 END (10:00 Taipei): stalled after 90 s
-    fs.step()
-    cs.t += 0.5
-    ns[0] += timedelta(seconds=0.5)
-subs_live = [r for r in ss.reqs("SUBQUOTE") if r["Param"]["Symbol"] == LIVE_SYM and r["Param"]["SubDataType"] == "1K"]
-held = fs.hist_hold_until > cs.t
+run_feed(fs, ss, cs, ns, 200, 0.5)   # the live month never moves past 01:59 END (10:00 Taipei): stalled after 90 s
 n_hist = len(hist_reqs(ss))
-for _ in range(40):
-    fs.step()
-    cs.t += 0.5
-    ns[0] += timedelta(seconds=0.5)
-check(held and any(m.startswith("backfill kept to off-hours for 60 min: live stalled") for m in logs_s)
-      and len(subs_live) >= 2 and len(hist_reqs(ss)) == n_hist,
-      "backfill 12-07: no live bar for LIVE_STALE_S while it ran → held 60 min in the feed window, live month SUBQUOTE again",
-      (held, logs_s[-2:], len(subs_live), len(hist_reqs(ss)) - n_hist))
-ns[0] = U(2026, 11, 24, 6, 30)   # 14:30 Taipei: outside the feed window the hold does not apply
-for _ in range(5):
-    cs.t += 0.5
-    fs.step()
-check(len(hist_reqs(ss)) > n_hist, "backfill 12-07: …but it still runs outside the feed window during the hold")
+run_feed(fs, ss, cs, ns, 40, 0.5)
+check(fs.backfill.held_session == OPEN_1124 and tq.Backfill().held_session == OPEN_1124
+      and any(m == "backfill kept to off-hours until this session ends: live 1K stalled while it ran" for m in logs_s)
+      and len(hist_reqs(ss)) == n_hist,
+      "backfill audit P2-1 / P3-6: a 1K stall while it ran → held until this session ends, saved (a restart keeps it)",
+      (fs.backfill.held_session, logs_s[-3:], len(hist_reqs(ss)) - n_hist))
+check(len(ss.reqs("LOGOUT")) == 1 and len(ss.reqs("LOGIN")) == 2 and sum("link TC_DOWN" in m for m in logs_s) == 1,
+      "backfill audit P2-2: the stall drops the session once (LOGOUT, a fresh LOGIN) — a second SUBQUOTE would only answer Already sub",
+      (len(ss.reqs("LOGOUT")), len(ss.reqs("LOGIN"))))
+ns[0] = U(2026, 11, 24, 6, 30)   # 14:30 Taipei: outside the feed window
+run_feed(fs, ss, cs, ns, 5, 0.5)
+check(len(hist_reqs(ss)) > n_hist, "backfill audit P2-1: …it still runs outside the feed window")
+check(fs._may_backfill(U(2026, 11, 24, 7, 30)) and not fs._may_backfill(U(2026, 11, 24, 3, 0)),
+      "backfill audit P2-1: …and again in the next session (15:30), not in the rest of the held one (11:00)")
+
+# REALTIME silent for BOOK_SILENT_S while it ran (1K fine): held, REALTIME unsubscribed and subscribed again, no reset
+reset_state()
+LIVE_UPTO[0] = U(2026, 11, 24, 2, 0)
+sr = Server(bars=day_hot)
+logs_r = []
+cr, nr = Clock(1_000_000.0), [U(2026, 11, 24, 2, 0, 30)]
+fr = tq.Feed(FakeZmq(sr), clock=cr, now=lambda: nr[0], log=logs_r.append)
+fr.step()
+sr.pushes.append({"DataType": "REALTIME", "Quote": {"Symbol": LIVE_SYM, "TotalBidCount": "1", "TotalBidVolume": "1",
+                                                     "TotalAskCount": "1", "TotalAskVolume": "1", "PreciseTime": "x"}})
+run_feed(fr, sr, cr, nr, 400, 0.1, upto=True)
+rt = [(r["Request"], r["Param"]["SubDataType"]) for r in sr.log if r.get("Param", {}).get("Symbol") == LIVE_SYM]
+check(any(m == "backfill kept to off-hours until this session ends: live REALTIME silent while it ran" for m in logs_r)
+      and rt[-2:] == [("UNSUBQUOTE", "REALTIME"), ("SUBQUOTE", "REALTIME")] and not sr.reqs("LOGOUT")
+      and not any("1K stalled" in m for m in logs_r),
+      "backfill audit P2-3: REALTIME silent 30 s while it ran → held, REALTIME UNSUB + SUB, the 1K link untouched", (logs_r[-2:], rt[-3:]))
+
 # a live poll failing while it ran: held too, the link reset as before
 reset_state()
 LIVE_UPTO[0] = U(2026, 11, 24, 1, 59)
@@ -676,17 +717,85 @@ _orig = sl.on_send
 sl.on_send = lambda sock, obj: None if (obj["Request"] == "GETHISDATA" and obj["Param"]["Symbol"] == LIVE_SYM) else _orig(sock, obj)
 cl_.t += tq.POLL_S
 fl_.step()
-check(fl_.state == "out" and fl_.hist_hold_until > cl_.t and any("live TC_DOWN while it ran" in m for m in logs_l),
+check(fl_.state == "out" and fl_.backfill.held_session == OPEN_1124 and any("live TC_DOWN while it ran" in m for m in logs_l),
       "backfill 12-07: a live poll timeout while it ran → TC_DOWN reset as before, and the backfill held to off-hours", logs_l[-2:])
-# the stall check is floored at the session's open (N2): the first minutes of a session are not a stall
-for t_, last_, want in ((datetime(2026, 11, 24, 8, 45, 10, tzinfo=TAIPEI), datetime(2026, 11, 24, 5, 0, tzinfo=TAIPEI), False),
-                        (datetime(2026, 11, 24, 15, 0, 30, tzinfo=TAIPEI), datetime(2026, 11, 24, 13, 45, tzinfo=TAIPEI), False),
-                        (datetime(2026, 11, 24, 8, 47, 0, tzinfo=TAIPEI), datetime(2026, 11, 24, 5, 0, tzinfo=TAIPEI), True),
-                        (datetime(2026, 11, 24, 10, 0, 0, tzinfo=TAIPEI), datetime(2026, 11, 24, 9, 59, tzinfo=TAIPEI), False),
-                        (datetime(2026, 11, 24, 14, 30, 0, tzinfo=TAIPEI), datetime(2026, 11, 24, 9, 59, tzinfo=TAIPEI), False)):
-    fl_.raw_last = int(last_.timestamp())
-    check(fl_.live_stale(t_.astimezone(UTC)) == want,
-          f"backfill: stall at {t_:%H:%M:%S} with the last bar {last_:%H:%M} → {want} (floored at the session open, quiet hours never)")
+# the stall rule = lib/data._tw_feed_lag: by day a bar with volume, by night the newest bar answered; floored at the
+# session open; only once this session brought a bar (a weekday holiday, the minutes before the first bar: no stall)
+T = lambda *a: datetime(2026, 11, 24, *a, tzinfo=TAIPEI)  # noqa: E731
+for now_, raw_, bar_, want, why in ((T(8, 47), T(5, 0), T(5, 0), False, "no bar yet this session (a holiday, or before the first one)"),
+                                    (T(10, 0), None, None, False, "no bar at all"),
+                                    (T(10, 0), T(9, 59), T(9, 58), True, "day: only empty bars for 2 min (cut upstream)"),
+                                    (T(10, 0), T(9, 59), T(9, 59), False, "day: a bar with volume 1 min ago"),
+                                    (T(23, 0), T(22, 59), T(22, 57), False, "night: an empty bar 1 min ago (quiet night)"),
+                                    (T(23, 0), T(22, 58), T(22, 57), True, "night: nothing answered for 2 min"),
+                                    (T(8, 47), T(8, 46), T(8, 46), False, "the session's first bar"),
+                                    (T(14, 30), T(9, 59), T(9, 59), False, "between the sessions")):
+    fl_.raw_last = int(raw_.timestamp()) if raw_ else None
+    fl_.last_bar = int(bar_.timestamp()) if bar_ else None
+    check(fl_.live_stale(now_.astimezone(UTC)) == want, f"backfill audit P3-1 / P3-2: stall at {now_:%H:%M} → {want}: {why}")
+
+# a history request that times out (5 s) never delays the live poll past one REQ timeout, nor touches the link
+reset_state()
+LIVE_UPTO[0] = U(2026, 11, 24, 2, 0)
+sw = Server(bars=day_hot)
+cw, nw = Clock(1_000_000.0), [U(2026, 11, 24, 2, 0, 30)]
+fw = tq.Feed(FakeZmq(sw), clock=cw, now=lambda: nw[0], log=lambda m: None)
+_orig_w = sw.on_send
+
+
+slow_n = [0]
+
+
+def slow_hot(sock, obj):
+    if obj["Request"] == "GETHISDATA" and obj["Param"]["Symbol"].endswith(".HOT"):
+        slow_n[0] += 1
+        cw.t += tq.REQ_TIMEOUT_MS / 1000.0
+        nw[0] += timedelta(milliseconds=tq.REQ_TIMEOUT_MS)
+        return None
+    return _orig_w(sock, obj)
+
+
+sw.on_send = slow_hot
+polls_w, last_w = [], [cw.t]
+for _ in range(300):
+    ping_every_20s(sw, cw, last_w)
+    n0 = len(sw.log)
+    fw.step()
+    if any(r["Request"] == "GETHISDATA" and r["Param"]["Symbol"] == LIVE_SYM for r in sw.log[n0:]):
+        polls_w.append(cw.t)
+    dt = max(fw.wait_ms() / 1000.0, 0.1)
+    cw.t += dt
+    nw[0] += timedelta(seconds=dt)
+    LIVE_UPTO[0] = max(LIVE_UPTO[0], (nw[0] - timedelta(seconds=tq.GRACE_S)).replace(second=0, microsecond=0))
+gw = [round(b_ - a_, 2) for a_, b_ in zip(polls_w, polls_w[1:])]
+check(slow_n[0] >= 2 and len(gw) >= 3 and max(gw) <= tq.POLL_S + tq.REQ_TIMEOUT_MS / 1000.0 + 0.15 and not sw.reqs("LOGOUT")
+      and fw.state == "subscribed" and fw.backfill.fails >= 1,
+      "backfill audit P3-7: a history request timing out delays the live poll by one REQ timeout at most, the link untouched",
+      (gw, len(sw.reqs("LOGOUT")), slow_n[0]))
+
+# Backfill.step never raises into the live loop, whatever the error (P3-4); nothing to ask for is no busy loop (P3-5)
+reset_state()
+cx = Clock(5000.0)
+bx = tq.Backfill(clock=cx, now=lambda: U(2026, 11, 24, 2, 0))
+
+
+class BadClient:
+    def call(self, obj):
+        raise KeyError("x")
+
+
+try:
+    bx.step(BadClient())
+    raised = False
+except Exception:  # noqa: BLE001
+    raised = True
+check(not raised and bx.next_at - cx.t >= tq.HIST_RETRY_S[0],
+      "backfill audit P3-4: an unexpected error in a backfill request is caught there (retry later), never into the live loop")
+twf_feed.atomic_write(tq.backfill_path(), {"oldest": "2016-10-01", "newest": "2026-11-23", "done": False, "mode": "cont"})
+by = tq.Backfill(clock=cx, now=lambda: U(2026, 11, 24, 2, 0))
+by.step(BadClient())
+check(by.pending() and by.next_at - cx.t >= tq.HIST_IDLE_S,
+      "backfill audit P3-5: pending but no day left to ask for → the step waits HIST_IDLE_S, never a 0 ms busy loop")
 
 # a failing history request never resets the live link
 reset_state()

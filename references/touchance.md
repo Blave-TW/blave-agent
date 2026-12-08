@@ -40,7 +40,7 @@ source's overlap match rate).
 - **Up / down volume** (`up_volume`, `down_volume`, `unch_volume`, `up_tick`, `down_tick`): from each TOUCHANCE
   1-minute bar; minutes with no trade have no row. **Full history** back to TOUCHANCE's first day (2016-10) is
   filled in the background from the first connect, at any hour (the live tail is always served first; if the live
-  feed stalls or fails while it runs, it waits for the market's closed hours for an hour); until it is done the
+  feed fails or stalls while it runs, it waits for the market's closed hours until that session ends); until it is done the
   coverage attrs below say how far it got. It reads
   TOUCHANCE's continuous near-month `TC.F.TWF.FITX.HOT` (measured 12-03: 1K with the up / down split every day
   from 2016-10-03, rolling after the settlement day's 13:30 close like Blave's series); a day it does not answer
