@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **策略管理的績效數字快取落到 state 目錄(`portfolio_reporter._manager_strategies`,`state/portfolio_figures.json`;spec agent-reporter-rescan-cpu-2026-12-08 改動 1)**:timer、`.path`、`account_reader` 的 kick 每次都是新行程,行程內的 `_STRATEGY_FIGURES_CACHE` 永遠不中,每份回報都整份解析每支 `stats.json`(openclaw-59 192MB)只為四個數字。鑰匙改成 `stats.json` 的 `(st_mtime_ns, st_size)`,存算好的數字不存回測;策略刪掉就清;檔壞、讀不到、寫不進去都當空快取,回報照送。本機合成資料(174 支、194MB)單次 CPU 2.7 秒 → 0.16 秒(含直譯器啟動)。測試 `tests/check_portfolio_figures_cache.py`(先紅後綠)。
+
 ## 1.1.188 — 2026-12-07
 
 - **`stale_backtest` 的快取加上 workspace lib 會不會改名(`strategy_reporter.lib_renames`)**:原本只看 strategy.py 與 index.json 的 mtime／大小,lib 更新翻轉改名支援時,快取的「要重跑」一直留到那支檔案被碰過,選擇策略誤鎖(存檔不走快取,不受影響;整合稽核 rel-0172 B-4)。測試 `tests/check_stale_backtest_report.py`(先紅後綠)。

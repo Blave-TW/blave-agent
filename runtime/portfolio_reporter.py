@@ -1858,9 +1858,32 @@ _BUILTIN_CONSTS = ("BUILTIN_METHODS", "DEFAULT_METHOD")
 # owns that window and declares it like any other knob (built-in slope does),
 # and the page offers it. Only a method that declares it gets to receive one.
 _RESERVED_PARAM_KEYS = ("target_vol",)
-# {path: (mtime, size, entry|None)} — a stats.json can be several MB (trades +
-# candles) and this runs every report; only a changed file is parsed again.
+# {path: (mtime_ns, size, entry|None)} — a stats.json can be several MB (trades +
+# candles) and this runs every report; only a changed file is parsed again. A copy sits
+# in the runtime's state dir: the timer, the .path unit and account_reader's kick each
+# start a new process, and without it each one parsed every stats.json. Two reports
+# writing it at once lose one side's new entries, which are then parsed once more.
 _STRATEGY_FIGURES_CACHE = {}
+_figures_cache_loaded = False
+
+
+def _figures_cache_path():
+    import strategy_reporter
+    return os.path.join(strategy_reporter.STATE_DIR, "portfolio_figures.json")
+
+
+def _load_figures_cache():
+    """The state dir's copy into _STRATEGY_FIGURES_CACHE, once per process. A bad file or
+    entry is skipped: it only costs a parse."""
+    global _figures_cache_loaded
+    if _figures_cache_loaded:
+        return
+    _figures_cache_loaded = True
+    import strategy_reporter
+    for path, v in strategy_reporter._load_state_file(_figures_cache_path()).items():
+        if isinstance(v, list) and len(v) == 3 and type(v[0]) is int and type(v[1]) is int \
+                and (v[2] is None or isinstance(v[2], dict)):
+            _STRATEGY_FIGURES_CACHE.setdefault(path, tuple(v))
 
 
 def _strategy_figures(name, path):
@@ -1896,8 +1919,10 @@ def _manager_strategies():
         entries = sorted(os.listdir(root))
     except OSError:
         return []
+    _load_figures_cache()
     out = []
     seen = set()
+    changed = False
     for name in entries:
         path = os.path.join(root, name, "stats.json")
         try:
@@ -1906,11 +1931,12 @@ def _manager_strategies():
             continue
         seen.add(path)
         cached = _STRATEGY_FIGURES_CACHE.get(path)
-        if cached and cached[0] == st.st_mtime and cached[1] == st.st_size:
+        if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
             entry = cached[2]
         else:
             entry = _strategy_figures(name, path)
-            _STRATEGY_FIGURES_CACHE[path] = (st.st_mtime, st.st_size, entry)
+            _STRATEGY_FIGURES_CACHE[path] = (st.st_mtime_ns, st.st_size, entry)
+            changed = True
         if entry:
             row = dict(entry)
             # 績效上次更新時刻 = stats.json 的 mtime(回測、還原的重跑、更新績效
@@ -1922,6 +1948,11 @@ def _manager_strategies():
     for path in list(_STRATEGY_FIGURES_CACHE):
         if path not in seen:
             _STRATEGY_FIGURES_CACHE.pop(path, None)  # deleted strategy; pop: concurrent reports
+            changed = True
+    if changed:
+        import strategy_reporter
+        strategy_reporter._save_state_file(
+            _figures_cache_path(), {p: list(v) for p, v in dict(_STRATEGY_FIGURES_CACHE).items()})
     return out
 
 
