@@ -31,7 +31,6 @@
 .tm-reason .btn-quiet { margin-left: var(--space-8); }
 .tm-foot { margin-top: var(--space-32); display: flex; flex-wrap: wrap; gap: var(--space-24); }
 .tm-msg { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--ink-2); }
-.tm-msg.is-err { color: var(--color-redText); }
 /* 檢查主機:就地展開(頁底下方、移除框的〔細節〕裡) */
 .tm-au { margin-top: var(--space-12); }
 .tm-au .au-h { margin: var(--space-12) 0 var(--space-6); font-size: 12px; font-weight: 400; color: var(--ink-3); }
@@ -56,8 +55,8 @@
 .tm-well dt small { display: block; font-size: 12px; color: var(--ink-3); }
 .tm-well dd { margin: 0; color: var(--ink); font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tm-well dd .u { margin-left: var(--space-4); font-family: var(--font-sans); font-size: 12px; color: var(--ink-3); }
-.del-body .m-err { display: flex; gap: var(--space-8); margin-top: var(--space-12); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
-.del-body .m-err .fault-mark { margin-top: 9px; }
+.del-body .m-err, .tm-pane .m-err { display: flex; gap: var(--space-8); margin-top: var(--space-12); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
+.del-body .m-err .fault-mark, .tm-pane .m-err .fault-mark { margin-top: 9px; }
 /* 雲端視角:頂列開頭「團隊主機（建立者）」字重 600;事件列的操作者欄(最多 8 字截尾) */
 .tb-txt .tm-lead, #tr-tb-txt .tm-lead { font-weight: 600; color: var(--ink-2); }
 .ev-row .who { flex: none; max-width: 8em; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-3); }
@@ -70,3 +69,5 @@
 /* 憑證換新卡住(P1):行首紅記號,同回合失敗卡 */
 .tm-msg.tm-stuck { display: flex; gap: var(--space-8); }
 .tm-msg.tm-stuck .fault-mark { flex: none; width: 8px; height: 2px; margin-top: 9px; background: var(--color-red); }
+/* 表頭「本期 AI」的 tooltip 觸發字:熱區上下補到 44(同 .set-tipl),滑鼠停得上去 */
+.tm-gl .tipl::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }

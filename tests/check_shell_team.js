@@ -225,6 +225,23 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     t("成員:對話欄計費行換成誰付費、不出餘額;方案狀態橫幅不出", /if \(typeof teamPayer === "function" && teamPayer\(\)\) \{ \$\("mp-bill-rule"\)\.textContent = teamPayerLine\(\); \$\("mp-bill-sep"\)\.hidden = true; \$\("mp-bill-bal"\)\.hidden = true;/.test(a)
       && /!pbnHidden\(v\) && !\(typeof teamPayer === "function" && teamPayer\(\)\)/.test(pb) && on.teamPayerLine() === "由阿哲付費"); }
 
+  // ── 設計視覺稽核 M1–M3、S1 ──
+  { const src = teamSrc0(), css = read(path.join(R, "team.css")), body = src.slice(0, src.indexOf("function teamErrBtn("));
+    // M1:團隊頁與框裡的文字鈕熱區 44(app.css .btn-quiet.hit44);錯誤行句尾的鈕(teamErrBtn)在別的頁,不在這一頁的列裡
+    t("M1 團隊頁的每一顆文字鈕都帶 hit44(改名、重設、拒絕、移除、頁底、綁卡、重試、細節裡的檢查主機)", (body.match(/teamBtn\("btn-quiet[^"]*"/g) || []).length >= 10 && (body.match(/teamBtn\("btn-quiet"/g) || []).length === 0);
+    // M2:頁面層錯誤用紅記號＋--ink-2(同框內 .m-err),放在團隊名正下方、新出現時捲到頂;整句紅字那一套拿掉
+    t("M2 頁面錯誤:teamBoxErr(紅記號)插在 .tm-top 之後、新錯誤把內容區捲到頂;.tm-msg.is-err 拿掉", /const p = teamBoxErr\(TEAM\.msg\), top = box\.querySelector\("\.tm-top"\);/.test(src) && /if \(top\) top\.after\(p\); else box\.prepend\(p\);/.test(src)
+      && /if \(TEAM\.msgNew\) \{ TEAM\.msgNew = false; const sc = box\.closest\("\.set-content"\); if \(sc\) sc\.scrollTop = 0; \}/.test(src) && !/is-err/.test(src + css) && /\.tm-pane \.m-err \{ display: flex;/.test(css));
+    // M3:框內錯誤行排在〔細節〕之後、緊貼框腳:真的跑一次 teamBox,看 del-body 的最後一個子節點
+    const kids = [], bodyEl = { appendChild(c) { kids.push(c); return c; }, querySelectorAll: () => [] };
+    const bc = { $: (id) => (id === "del-body" ? bodyEl : null), confirmBox: (o) => { if (o.extra) kids.push(o.extra); if (o.details) kids.push("DETAILS"); } };
+    vm.createContext(bc); vm.runInContext(src.slice(src.indexOf("function teamBox("), src.indexOf("function teamSimpleAsk(")) + "\nthis.f = teamBox;", bc);
+    const errNode = { err: 1 }; bc.f({ title: "x", lines: [], ok: "y", more: ["a"], err: errNode, onOk() {} });
+    t("M3 框內錯誤行在〔細節〕之後(最後一個),同意框與移除、關掉、退出框都走 err 不走 extra", kids[kids.length - 1] === errNode && kids.indexOf("DETAILS") === kids.length - 2
+      && /err: teamBoxErr\(teamErrText\(r\)\), moreOpen, onOk: run/.test(src) && /err: err \? teamBoxErr\(err\) : null, onOk: \(\) => run\(q\)/.test(src) && !/extra: teamBoxErr/.test(src));
+    // S1:表頭「本期 AI」tooltip 觸發字熱區上下補到 44
+    t("S1 本期 AI 的 tooltip 觸發字熱區 44 高", /\.tm-gl \.tipl::before \{[^}]*height: 44px;/.test(css)); }
+
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));
   const keys = (lang) => Object.keys(STR[lang]).filter((k) => k.indexOf("team.") === 0);

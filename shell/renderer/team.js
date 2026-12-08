@@ -108,7 +108,7 @@ function teamPaint() {
   const focusK = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset.k : null;
   box.textContent = "";
   if (!TEAM.data) {
-    if (TEAM.readErr) { const p = teamEl("p", "tm-msg", t(TEAM.readErr)); p.setAttribute("role", "status"); p.append(" ", teamBtn("btn-quiet", t("team.retry"), () => teamLoad(), "retry")); box.appendChild(p); }
+    if (TEAM.readErr) { const p = teamEl("p", "tm-msg", t(TEAM.readErr)); p.setAttribute("role", "status"); p.append(" ", teamBtn("btn-quiet hit44", t("team.retry"), () => teamLoad(), "retry")); box.appendChild(p); }
     else box.appendChild(teamEl("p", "tm-msg", t("team.loading")));
     return;
   }
@@ -116,13 +116,19 @@ function teamPaint() {
   if (role === "owner") teamOwnerPane(box);
   else if (role === "member") teamMemberPane(box);
   else { const s = teamSec(box, true); s.classList.add("is-top"); s.appendChild(teamBtn("btn-out", t("team.create"), () => teamCreate(), "create")); }
-  if (TEAM.msg) { const p = teamEl("p", "tm-msg is-err", TEAM.msg); p.setAttribute("role", "alert"); box.appendChild(p); }
+  // 頁面層的錯誤:一個槽,放在團隊名正下方(會出錯的動作大多在上半部,內容區自己捲),行首紅記號＋--ink-2 字,同框內錯誤(teamBoxErr)
+  if (TEAM.msg) {
+    const p = teamBoxErr(TEAM.msg), top = box.querySelector(".tm-top");
+    p.classList.add("tm-err");
+    if (top) top.after(p); else box.prepend(p);
+    if (TEAM.msgNew) { TEAM.msgNew = false; const sc = box.closest(".set-content"); if (sc) sc.scrollTop = 0; }
+  }
   if (focusK) { const again = [...box.querySelectorAll("[data-k]")].find((x) => x.dataset.k === focusK); if (again) again.focus(); }
 }
 function teamTop(box, own) {
   const top = teamEl("div", "tm-top"), h = teamEl("h5", "", teamName());
   h.title = teamName(); top.appendChild(h);
-  if (own) top.appendChild(teamBtn("btn-quiet", t("team.rename"), (e) => teamRenameAsk(e.currentTarget), "rename"));
+  if (own) top.appendChild(teamBtn("btn-quiet hit44", t("team.rename"), (e) => teamRenameAsk(e.currentTarget), "rename"));
   box.appendChild(top);
 }
 function teamSec(box, first) { const s = teamEl("div", "tm-sec" + (first ? " first" : "")); box.appendChild(s); return s; }
@@ -134,12 +140,12 @@ function teamOwnerPane(box) {
   const inv = teamSec(box, true); inv.appendChild(teamEl("div", "tm-gl", t("team.invite")));
   if (d.invite && typeof d.invite.token === "string") {
     const row = teamEl("div", "tm-link"), f = teamEl("input", "f-input ro"); f.readOnly = true; f.value = teamInviteUrl(d.invite.token); f.setAttribute("aria-label", t("team.invite"));
-    row.append(f, teamBtn("btn-out", t(TEAM.copied ? "team.copied" : "team.copy"), () => teamCopy(f.value), "copy"), teamBtn("btn-quiet", t("team.reset"), (e) => teamResetAsk(e.currentTarget), "reset"));
+    row.append(f, teamBtn("btn-out", t(TEAM.copied ? "team.copied" : "team.copy"), () => teamCopy(f.value), "copy"), teamBtn("btn-quiet hit44", t("team.reset"), (e) => teamResetAsk(e.currentTarget), "reset"));
     inv.appendChild(row);
   } else inv.appendChild(teamEl("p", "tm-msg", "—"));   // 讀不到:缺值「—」,不出〔複製〕〔重設〕(設計 §十)
   if (why) {
     const p = teamEl("p", "tm-reason", t(why)); p.setAttribute("role", "status");
-    if (why === "team.r.card") p.appendChild(teamBtn("btn-quiet", t("team.r.addCard"), () => bindGo("bind_set"), "card"));
+    if (why === "team.r.card") p.appendChild(teamBtn("btn-quiet hit44", t("team.r.addCard"), () => bindGo("bind_set"), "card"));
     inv.appendChild(p);
   }
   const pend = Array.isArray(d.pending) ? d.pending : [];
@@ -149,15 +155,15 @@ function teamOwnerPane(box) {
       const row = teamEl("div", "tm-row"), n = teamEl("span", "tm-n"), nm = teamEl("span", "nm", teamClean(r.name));
       nm.title = teamClean(r.name); n.append(nm, teamEl("span", "sub", t("team.reqAt", { d: teamMD(r.requested_at) })));
       const a = teamEl("span", "tm-a");
-      a.append(teamBtn("btn-quiet", t("team.decline"), () => teamDo("reject", { request_id: r.request_id }, "reject"), "rej:" + r.request_id),
+      a.append(teamBtn("btn-quiet hit44", t("team.decline"), () => teamDo("reject", { request_id: r.request_id }, "reject"), "rej:" + r.request_id),
         teamBtn("btn-out", t(why ? "team.approve" : "team.approveDlg"), (e) => (why ? teamDo("approve", { request_id: r.request_id }, "approve") : teamJoinAsk({ request: r }, e.currentTarget)), "ok:" + r.request_id));
       row.append(n, a); s.appendChild(row);
     });
   }
   teamMembers(teamSec(box), on);
   const foot = teamEl("div", "tm-foot");
-  if (on) foot.append(teamBtn("btn-quiet", t("team.audit"), () => teamAuditToggle(), "audit"), teamBtn("btn-quiet", t("team.stopShare"), (e) => teamCloseAsk(e.currentTarget), "close"));
-  foot.appendChild(teamBtn("btn-quiet", t("team.disband"), (e) => teamDissolveAsk(e.currentTarget), "dissolve"));
+  if (on) foot.append(teamBtn("btn-quiet hit44", t("team.audit"), () => teamAuditToggle(), "audit"), teamBtn("btn-quiet hit44", t("team.stopShare"), (e) => teamCloseAsk(e.currentTarget), "close"));
+  foot.appendChild(teamBtn("btn-quiet hit44", t("team.disband"), (e) => teamDissolveAsk(e.currentTarget), "dissolve"));
   box.appendChild(foot);
   if (on && TEAM.audit.open) box.appendChild(teamAuditList());   // 頁底〔檢查主機〕就地展開;再按一次收起
 }
@@ -183,7 +189,7 @@ function teamMembers(s, on) {
     const a = teamEl("span", "tm-a");
     if (!m.owner) {
       if (on && m.host_access === false) a.appendChild(teamBtn("btn-out", t("team.grant"), (e) => teamJoinAsk({ member: m }, e.currentTarget), "grant:" + m.member_key));
-      else a.appendChild(teamBtn("btn-quiet", t("team.remove"), (e) => teamRemoveAsk(m, e.currentTarget), "rm:" + m.member_key));
+      else a.appendChild(teamBtn("btn-quiet hit44", t("team.remove"), (e) => teamRemoveAsk(m, e.currentTarget), "rm:" + m.member_key));
     }
     row.appendChild(a); s.appendChild(row);
   });
@@ -213,7 +219,7 @@ function teamMemberPane(box) {
     nm.title = teamClean(m.name); n.appendChild(nm); if (m.owner) n.appendChild(teamEl("span", "tag", t("team.creator")));
     row.append(n, teamEl("span", "")); s.appendChild(row);
   });
-  const foot = teamEl("div", "tm-foot"); foot.appendChild(teamBtn("btn-quiet", t("team.leave"), (e) => teamLeaveAsk(e.currentTarget), "leave")); box.appendChild(foot);
+  const foot = teamEl("div", "tm-foot"); foot.appendChild(teamBtn("btn-quiet hit44", t("team.leave"), (e) => teamLeaveAsk(e.currentTarget), "leave")); box.appendChild(foot);
 }
 const teamInviteUrl = (tok) => "https://blave.org/agent/" + LANG + "/pnl/join#" + tok;
 async function teamCopy(v) {
@@ -232,7 +238,7 @@ async function teamDo(op, fields, action) {
   const r = await window.blave.team(op, fields).catch(() => null);
   if (r && r.ok) { if (action) teamAct(action); await teamLoad(); return r; }
   if (r && r.code === "ACCOUNT_CHANGED") return r;
-  TEAM.msg = teamErrText(r); teamPaint(); srSay(TEAM.msg);
+  TEAM.msg = teamErrText(r); TEAM.msgNew = true; teamPaint(); srSay(TEAM.msg);
   return r;
 }
 
@@ -253,6 +259,7 @@ function teamBox(o) {
   confirmBox({ title: o.title, lines: o.lines || [], lead: o.lead || null, ok: o.ok, opener: o.opener, stay: true, extra: o.extra || null,
     details: o.more && o.more.length ? [{ items: o.more }] : null, detailsOpen: !!o.moreOpen, onOk: o.onOk, focus: "del-cancel" });
   if (o.key != null) { const p = $("del-body").querySelectorAll(":scope > p")[o.key]; if (p) p.classList.add("cf-ink"); }
+  if (o.err) $("del-body").appendChild(o.err);   // 框內錯誤行排在〔細節〕之後、緊貼框腳(canon 確認框:失敗原因放框底;extra 會排在細節前面)
 }
 function teamSimpleAsk(o) {
   const run = async () => {
@@ -260,7 +267,7 @@ function teamSimpleAsk(o) {
     const r = await teamBoxRun(o.op, o.fields || {}); if (!r) return;
     if (r.ok) { delClose(false); if (o.action) teamAct(o.action); if (o.done) o.done(r); TEAM.audit.open = false; await teamLoad(); return; }
     if (r.code === "ACCOUNT_CHANGED") { delClose(false); return; }
-    teamBox(Object.assign({}, o, { extra: teamBoxErr(teamErrText(r)), moreOpen, onOk: run }));
+    teamBox(Object.assign({}, o, { err: teamBoxErr(teamErrText(r)), moreOpen, onOk: run }));
   };
   teamBox(Object.assign({}, o, { onOk: run }));
 }
@@ -293,7 +300,7 @@ async function teamJoinAsk(who, opener) {
   const first = await window.blave.team("join_confirm", target).catch(() => null);
   if (!first || first.code === "ACCOUNT_CHANGED") return;
   if (first.code !== "PAY_CONFIRM_REQUIRED" || !first.quote) {
-    TEAM.msg = first.ok ? null : first.code === "BAD_RESPONSE" ? t("team.j.quoteFail") : teamErrText(first, "join"); if (first.ok) await teamLoad(); else { teamPaint(); srSay(TEAM.msg); } return;
+    TEAM.msg = first.ok ? null : first.code === "BAD_RESPONSE" ? t("team.j.quoteFail") : teamErrText(first, "join"); if (first.ok) await teamLoad(); else { TEAM.msgNew = true; teamPaint(); srSay(TEAM.msg); } return;
   }
   function draw(q, err, moreOpen) {
     const more = [];
@@ -303,7 +310,7 @@ async function teamJoinAsk(who, opener) {
     more.push(t("team.j.all"));
     const pay = q.action === "schedule" ? t(who.member ? "team.j.grantGo" : "team.j.go") : t("team.j.pay", { a: Number(q.amount_twd).toLocaleString("en-US") });
     teamBox({ title: tt(who.member ? "team.j.gt" : "team.j.t", { name }), lead: teamWell(q), lines: [t("team.j.key")], key: 0, more, moreOpen, ok: pay, opener,
-      extra: err ? teamBoxErr(err) : null, onOk: () => run(q) });
+      err: err ? teamBoxErr(err) : null, onOk: () => run(q) });
   }
   async function run(q) {
     const moreOpen = !!$("del-body").querySelector("details[open]"), enabling = !teamSharing() && !!who.request;
@@ -325,7 +332,7 @@ function teamRemoveAsk(m, opener) {
   if (!on) { teamSimpleAsk({ title: tt("team.rm.t", { name }), lines: [t("team.rm.plain")], ok: t("team.rm.go"), opener, op: "remove", fields: { member_key: m.member_key }, done: () => trackEvent("team_member_removed", { evicted: "n" }) }); return; }
   // 〔細節〕裡的〔檢查主機〕:就地列出,不另開框
   const audit = teamEl("div", "tm-au-in");
-  const go = teamBtn("btn-quiet", t("team.audit"), () => { go.remove(); audit.appendChild(teamAuditList()); TEAM.audit.inBox = audit; teamAuditLoad(); });
+  const go = teamBtn("btn-quiet hit44", t("team.audit"), () => { go.remove(); audit.appendChild(teamAuditList()); TEAM.audit.inBox = audit; teamAuditLoad(); });
   audit.appendChild(go);
   const more = [t("team.rm.1"), t("team.rm.2")].concat(b.paid_by_owner && b.next_charge_at ? [t("team.rm.3", { d: teamMD(b.next_charge_at) })] : []).concat([audit]);
   teamSimpleAsk({ title: tt("team.rm.t", { name }), lines: [t("team.rm.key")], key: 0, more, ok: t("team.rm.go"), opener, op: "remove", fields: { member_key: m.member_key },
@@ -377,7 +384,7 @@ function teamAuditRepaint() {
 function teamAuditList() {
   const A = TEAM.audit, box = teamEl("div", "tm-au");
   if (A.busy) { box.appendChild(teamEl("p", "au-none", t("team.loading"))); return box; }
-  if (A.err) { const p = teamEl("p", "au-none", t("team.au.fail")); p.setAttribute("role", "status"); p.append(" ", teamBtn("btn-quiet", t("team.retry"), () => teamAuditLoad())); box.appendChild(p); return box; }
+  if (A.err) { const p = teamEl("p", "au-none", t("team.au.fail")); p.setAttribute("role", "status"); p.append(" ", teamBtn("btn-quiet hit44", t("team.retry"), () => teamAuditLoad())); box.appendChild(p); return box; }
   const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, 200).map((x) => x.slice(0, 300)) : []);
   [["team.au.cron", list(A.data && A.data.crontab), "team.au.noCron"], ["team.au.files", list(A.data && A.data.changed_files), "team.au.noFiles"]].forEach(([h, items, none]) => {
     box.appendChild(teamEl("h6", "au-h", t(h)));
