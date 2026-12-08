@@ -64,12 +64,6 @@ ACCOUNT_MISSING_TOLD=""
 while true; do
     python3 manager/reconciler.py
     EXIT_CODE=$?
-    if [ "$EXIT_CODE" -eq 75 ]; then
-        # reconciler.py DUPLICATE_EXIT: another reconciler already runs here
-        echo "another reconciler is running — retrying in 10s"
-        sleep 10
-        continue
-    fi
     if [ "$EXIT_CODE" -eq 78 ]; then
         # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
         echo "several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler — not trading; retrying in 60s"
@@ -78,6 +72,12 @@ while true; do
             ACCOUNT_MISSING_TOLD=1
         fi
         sleep 60
+        continue
+    fi
+    if [ "$EXIT_CODE" -eq 75 ]; then
+        # reconciler.py DUPLICATE_EXIT: another reconciler already runs here
+        echo "another reconciler is running — retrying in 10s"
+        sleep 10
         continue
     fi
     MSG="$(get_msg watchdog_restart '⚠️ System restarted (code {code}), resuming in 10s' "$EXIT_CODE")"

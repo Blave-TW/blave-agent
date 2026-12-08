@@ -363,7 +363,8 @@ check(any("started for none" in r.stderr for r in runs), "⑮b …and says why i
 check(rec.ACCOUNT_MISSING_EXIT not in (0, rec.DUPLICATE_EXIT, rec.CAPITAL_RESTART_EXIT)
       and os.path.exists(rec.ACCOUNT_MISSING_PATH), "⑮b its own exit code, and the marker file is there")
 sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
-branch = sh[sh.index(f'"$EXIT_CODE" -eq {rec.ACCOUNT_MISSING_EXIT}'):][:600]
+branch = sh[sh.index(f'"$EXIT_CODE" -eq {rec.ACCOUNT_MISSING_EXIT}'):]
+branch = branch[:branch.index("\n    fi\n")]  # that branch alone (its own `if` closes at the loop's indent)
 check("another reconciler" not in branch and "BLAVE_ACCOUNT" in branch and "sleep 60" in branch,
       "⑮b start_reconciler.sh says why for that code and retries slowly")
 with Acct("binance__a2"):
