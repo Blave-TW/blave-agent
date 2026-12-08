@@ -3,9 +3,9 @@
 ## Confirmation Required
 CRITICAL: You MUST NEVER deploy a live strategy or set up a cron job without explicit user confirmation.
 
-- **The question names everything the deployment puts on the machine**, in the user's words: the strategy's own schedule (「每小時整點跑一次」) and, when the machine has none yet, the health check that alerts them if a schedule goes quiet (「另外會加一個每 30 分鐘的健康檢查，排程停了會通知你」). Their YES covers exactly what the question named, nothing more.
-- **Do the one thing that was asked.** Anything else you notice is missing or wrong on the machine — no health check, an unset variable, an old file, a package — goes into the reply as a finding with what it would take, and is done only when the user then says so. Never "while I was at it" (「順手補上」).
-- **Every route onto the machine asks the same question.** The desktop agent working on the user's cloud machine (`references/cloud-handoff.md` › *A schedule on the cloud machine*) confirms exactly as the agent on that machine would: a message that already names the schedule (「排程上線，每小時跑一次」, 「做好就排程上線」) is the request, not the YES. From the desktop it puts on the machine only the one schedule the user asked for — never the health check beside it.
+- **The question names everything the deployment puts on the machine**, in the user's words: the strategy's own schedule (「每小時整點跑一次」). Their YES covers exactly what the question named, nothing more. Never install `manager/healthcheck.py` and never promise 「排程停了會通知你」 — see *Deployment Healthcheck*.
+- **Do the one thing that was asked.** Anything else you notice is missing or wrong on the machine — an unset variable, an old file, a package — goes into the reply as a finding with what it would take, and is done only when the user then says so. Never "while I was at it" (「順手補上」).
+- **Every route onto the machine asks the same question.** The desktop agent working on the user's cloud machine (`references/cloud-handoff.md` › *A schedule on the cloud machine*) confirms exactly as the agent on that machine would: a message that already names the schedule (「排程上線，每小時跑一次」, 「做好就排程上線」) is the request, not the YES. From the desktop it puts on the machine only the one schedule the user asked for — nothing beside it.
 
 ## Desktop app (`BLAVE_AGENT_LOCAL=1`) — no system scheduler
 
@@ -13,13 +13,13 @@ Everything in this file about cron and Scheduled Tasks is for cloud machines. Ch
 
 - **Never run `crontab`, `launchctl` / launchd, `schtasks` or any other OS scheduler, and never write a plist or a cron file.** macOS answers with a system prompt (「想要管理你的電腦」) the user never asked for and the command hangs on it; the runtime refuses these commands. Do not look for another way in.
 - **Never tell the user to change a system permission** (Full Disk Access, 「管理你的電腦」) or to schedule it themselves in a terminal.
-- **Type A/C:** the user funds the strategy and presses 「啟動下單」 on the app's 自動下單 page (`references/portfolio-steps.md`); the app runs it on every bar while it is open. None of the schedule steps below apply (Type A step 5, the healthcheck schedule), and there is no "Reply YES and I will schedule it" question — point to the page.
+- **Type A/C:** the user funds the strategy and presses 「啟動下單」 on the app's 自動下單 page (`references/portfolio-steps.md`); the app runs it on every bar while it is open. As on a cloud machine (*Type A (Signal Strategy) / Type C* below) there is no "Reply YES and I will schedule it" question — point to the page.
 - **Type B:** a strategy cannot run on a schedule on this computer yet — only the user's data collection scripts do (`references/collect-scripts.md`), and a strategy is never wrapped as one. Say so in one plain sentence when you deliver the strategy, and offer the two ways out: send it to the user's cloud machine (the app's 送上雲端 button; `references/cloud-handoff.md` moves it and runs it once there — a schedule there is a request of its own, made from the cloud view: that file's *A schedule on the cloud machine*), or run it once by hand now (`python3 strategies/<name>/strategy.py`). Never ask for a YES to deploy it here.
 - Collection scripts are scheduled by the app itself while it is open; never by an OS scheduler.
 
 ## No LLM in the Execution Loop
 
-Strategy execution MUST be scheduled as a system cron job (Linux) or Scheduled Task (Windows) that runs Python directly through `manager/wait_for_bar.py` (Type A/C) or `manager/run_strategy.sh`/direct `strategy.py` (Type B — see its own section below) — NEVER as an OpenClaw agent cron that wakes the agent to "run the strategy and report the result".
+Strategy execution runs Python directly — Type A/C through `manager/wait_for_bar.py` from the runtime's own scheduler (*Type A (Signal Strategy) / Type C* below), Type B from a system cron job (Linux) or Scheduled Task (Windows) through `manager/run_strategy.sh`/direct `strategy.py` (its own section below) — NEVER as an OpenClaw agent cron that wakes the agent to "run the strategy and report the result".
 
 - Every agent wake-up burns the user's LLM credit (a full session trajectory per tick). A `*/5` agent cron costs orders of magnitude more than the identical system cron, for zero added value — the strategy script is deterministic Python and needs no reasoning to run.
 - Failure notification is already handled deterministically: `run_strategy.sh` (Type B) and `wait_for_bar.py` (Type A/C) both catch crashes and report them via `manager/alert_failure.py` (it records a `strategy_failed` event and the platform sends the Telegram alert; the machine sends it itself only when its runtime has no event channel). An agent cron adds no reliability.
@@ -28,24 +28,18 @@ Strategy execution MUST be scheduled as a system cron job (Linux) or Scheduled T
 - If the same strategy has both a system cron AND an agent cron that runs it, that is a bug — remove the agent cron (keep the system one) after telling the user why.
 - If the user explicitly asks you to run the strategy on every tick via agent cron, explain the credit cost first and offer the system-cron path; only proceed if they still insist.
 
-## Type A (Signal Strategy) — mandatory flow:
-1. Write the strategy and run a backtest — show the results. There is no mode constant to set: a run is a backtest until the strategy is in the 下單設定 (`amounts` in `portfolio_config.json`) or the schedule sets `BLAVE_MODE=live`
-2. Ask the user to confirm deployment: "Do you want to deploy this live? Reply YES to confirm."
-3. After YES, ask the following **in a single message** before writing any code:
-   - **Spot or futures/perpetual?** This determines which order API and position sizing logic to use.
-   - **Align positions?** Do you want to reconcile current open positions before the first live run? If YES, fetch current positions from the exchange and align them with what the strategy's initial state expects — place orders for any difference. If NO, the strategy will align naturally over the next few signals.
-4. After all three are answered, confirm portfolio_config.json settings with the user:
-   - **`amounts`**: per-strategy dollar allocation — "what this strategy trades with at position=1", in account currency (contracts for Capital Taiwan futures). `amounts` is canonical (see `lib/portfolio.py` `strategy_amounts`); ask the user for this strategy's amount directly. Legacy configs without `amounts` fall back to `account_value × leverage × weight` — do not create new deployments on the legacy fields.
-   - Show current values from portfolio_config.json if it exists, and ask the user to confirm or update them before proceeding.
-5. Only after all confirmations: update portfolio_config.json (the strategy's key in `amounts` is what makes a run live — no file edit), and set up the schedule (cron on Linux, Scheduled Tasks on Windows — see OS check in `AGENTS.md`):
-   a. Add the strategy schedule entry (see Cron Job Format / Scheduled Task Format below)
-   b. **Add the healthcheck schedule if not already present** and register the deployment — see Deployment Healthcheck below
+## Type A (Signal Strategy) / Type C — mandatory flow:
+Putting a Type A or C strategy live is the user's own hands (AGENTS.md › Deployment redline); the machine schedules it by itself once the user picks it.
+1. Write the strategy and run a backtest — show the results. There is no mode constant to set: a run is a backtest until the strategy is in the 下單設定 (`amounts` in `portfolio_config.json`) or the schedule sets `BLAVE_MODE=live`.
+2. Asked to put it live (or on paper): the benchmark sentence first (AGENTS.md › Strategy Deployment), then walk the user through `references/portfolio-steps.md` — picking it with its amount in the 下單設定, binding a venue (paper included) and pressing 「啟動下單」 are theirs. No YES question: nothing is left for you to do after it. Positions the account already holds are not lined up with the strategy by you: once trading starts the reconciler takes the strategy to its target (`references/manager.md`) — never place orders yourself for it.
+3. **Never, even when asked:** edit `portfolio_config.json` (amounts, weights or any field), add a crontab / Scheduled Task line for a Type A or C strategy, or place orders to align an account with a strategy. Once picked into the 下單設定 the runtime runs a Type A/C strategy on every bar from its own scheduler (no crontab line; an old `wait_for_bar.py` line it finds is migrated away).
+4. **Only signals, no money yet** (「還沒配金額、只想收訊號」): there is no separate path — never hand-write a schedule for it. Say what exists: picked into the 下單設定 with no amount, the strategy still runs on every bar and its signals show in the workspace (and reach Telegram as below); no order goes out until the user sets an amount and starts trading.
+
+**What a live Type A strategy sends on its own (today's behaviour, not a promise):** each entry and each exit sends one Telegram message `Signal: BUY|SELL|SHORT|COVER @ <price>` (a long↔short flip sends two); a resize of the same position sends none. Telegram only — nothing in the workspace event list or email; an unpaired machine only writes it to the strategy's log. Type C sends none. Asked 「有訊號會通知我嗎」: say this, with pairing Telegram as the condition.
 
 Never assume the user wants to go live just because they described a strategy or said "let's try it."
-Even if the user says "deploy it" or "run it", always confirm with one message before touching the schedule or `portfolio_config.json`.
 
 **Before any deployment (Type A, B or C), check for a scoped halt:** `ls state/HALT_<name>` plus any slug the strategy's code checks (`halted_for("…")`, `STRATEGY_SLUG`). One existing means the strategy was stopped (`manager/stop_strategy.py`) or its own breaker fired — tell the user the file's reason and time, and clear it (`lib.guard.clear_halt_for`) only with their explicit consent; code that checks it will never open a position while it exists.
-Once deployed live, send a confirmation message with: strategy name, schedule, amount, and one line noting the healthcheck will alert them if the strategy stops running.
 
 ## Editing a FUNDED Strategy (in the 下單組合)
 
@@ -58,30 +52,13 @@ very next bar; in-place identity changes silently close positions (measured
 2026-08-05).
 
 Also: `strategies/<name>/strategy.py` is the only layout the schedule can
-run — never `strategies/<name>.py` at the top level (healthcheck flags it).
+run — never `strategies/<name>.py` at the top level.
 
 ## Deployment Healthcheck
 
-`manager/healthcheck.py` alerts the user when something that should be running has gone quiet — a lost cron entry, a dead daemon, or a deployment that was registered but never scheduled. It complements `alert_failure.py` (which only fires when a run happened and crashed). Heartbeats are written automatically: `run_strategy.sh` (Type B) and `wait_for_bar.py`'s own launcher (Type A/C — same contract, reimplemented in Python so it works without bash on Windows) both touch `state/heartbeat/<name>` on every successful run, and repo daemons (reconciler) touch their own each loop.
+`manager/healthcheck.py` is **not installed on any machine** and you never install it — no crontab / Scheduled Task line for it, on any route (silent machines are watched by the platform instead). So never tell the user 「排程停了會通知你」 or that a strategy which stops running will be reported: say only what does report — a run that crashes (`manager/alert_failure.py`, *No LLM in the Execution Loop*), a bar that does not arrive (`wait_for_bar.py`, Telegram when paired), and a funded strategy whose target goes stale (`target_stale` — the workspace event list, and Telegram when paired).
 
-At deployment time:
-
-1. **Add the healthcheck schedule once — as part of what the user confirmed** (*Confirmation Required*: the question named it). Check first with `crontab -l | grep healthcheck` (Linux) or `schtasks /query /tn blaveclaw-healthcheck` (Windows):
-```
-*/30 * * * * cd $BLAVE_AGENT_HOME/workspace && python3 manager/healthcheck.py
-```
-```
-schtasks /create /tn "blaveclaw-healthcheck" /tr "cmd /c cd /d %BLAVE_AGENT_HOME%\workspace && python manager\healthcheck.py" /sc minute /mo 30 /ru SYSTEM /f
-```
-(`$BLAVE_AGENT_HOME` / `%BLAVE_AGENT_HOME%` — see the note above "Cron Job Format" below for how to resolve and set this once.)
-2. **Register the deployment** in `state/deployments.json` (create the file if missing):
-```json
-{"<strategy_name>": {"type": "cron", "expect_every_minutes": 60,
-                     "registered_at": "<UTC now, %Y-%m-%dT%H:%M:%S>"}}
-```
-Strategies scheduled through `wait_for_bar.py` (or the older direct `run_strategy.sh`) are also auto-registered by the healthcheck from crontab, so registration is a safety net, not a hard dependency — but daemons (e.g. reconciler, `{"type": "daemon", "expect_every_minutes": 5}`) MUST be registered manually or the healthcheck cannot see them.
-
-Alert behavior: at most one alert per deployment per 6 hours; a one-line recovery message when the heartbeat returns. Weekday-only schedules (day-of-week restricted cron) use a conservative 3-day threshold so weekends never false-alarm.
+Heartbeats are still written: `run_strategy.sh` (Type B) and `wait_for_bar.py`'s own launcher (Type A/C) touch `state/heartbeat/<name>` on every successful run, and repo daemons (reconciler) touch their own each loop; `state/deployments.json` registrations are kept for the same files. Leave an existing healthcheck line in a user's crontab alone unless they ask.
 
 ## Long-running processes — memory discipline
 
@@ -92,7 +69,7 @@ RAM on the machine is limited and shared with the agent runtime itself (check wi
 - NEVER attach large snapshots (full feature caches, candle histories, whole DataFrames) to per-trade/per-signal records. Store IDs or the few fields you need.
 - Keep only the candles a computation needs (e.g. last 50 bars), not the full history.
 - After starting a long-running process, check its memory once (`ps -o rss= -p <pid>`) and tell the user roughly how much it uses; if it grows run over run, treat that as a bug and fix it before leaving it running.
-- Every daemon must heartbeat: touch `state/heartbeat/<name>` at the top of each loop iteration, and register the daemon in `state/deployments.json` so `manager/healthcheck.py` alerts the user when it dies (see *Deployment Healthcheck* above). A daemon nobody watches WILL die silently and the user finds out weeks later.
+- Every daemon must heartbeat: touch `state/heartbeat/<name>` at the top of each loop iteration, and register the daemon in `state/deployments.json`. Nothing alerts the user when a daemon dies (*Deployment Healthcheck* above) — say so when you start one, and tell them how to check it is alive.
 
 ## Long jobs — progress reporting
 
@@ -134,40 +111,31 @@ Formatting lives in `lib/progress.py` (`Progress(tag, total, unit)` + `tick()`);
 ## Cron Job Format (Linux)
 **The `cd` is mandatory in every cron entry — and doubly so now that there are two possible starting points.** Cron starts in the home directory of the user whose crontab the entry lives in, and that user differs by RUNTIME: on old BlaveClaw machines the agent runs as `root`, so its entries land in root's crontab and cron starts from `/root` (workspace: `/root/.openclaw/workspace`); on Blave Agent machines the agent runs as `blaveagent`, so its entries land in that user's crontab and cron starts from `/opt/blave-agent` (workspace: `/opt/blave-agent/workspace`). Neither start directory is the workspace — both sit above it. All scripts in this repo use relative paths (`manager/`, `strategies/`, `lib/`, `cache/`), so without `cd`, every relative path resolves from whichever home cron happened to start in → `FileNotFoundError` → the script crashes silently before sending any Telegram notification. Never write an entry that leans on the start directory being what you expect: with two fleets in play, a hardcoded assumption is guaranteed wrong on one of them.
 
-**Resolve `$BLAVE_AGENT_HOME` before writing any cron entry** — workspace root is `$BLAVE_AGENT_HOME/workspace`, not a fixed path, and the correct value depends on which RUNTIME this machine is (same distinction `AGENTS.md` already has you determine once per session for OS): old BlaveClaw machines default to `/root/.openclaw`; the newer Blave Agent runtime (layout signal: `/opt/blave-agent/openclaw.json` exists — check the file, not just the directory, or a half-provisioned machine reads as this runtime and fails a different way) defaults to `/opt/blave-agent` instead — `lib/notify.py` resolves this same way, so a cron entry that gets it wrong doesn't error, it just silently drops every Telegram alert (measured live on a Blave Agent machine 2026-08-19: `send_text()` degraded to a no-op log line with `/root/.openclaw`, no error surfaced anywhere). If `BLAVE_AGENT_HOME` is already set in your shell environment, trust that over guessing from the layout. Every cron entry below writes `$BLAVE_AGENT_HOME` literally into the line — set it once at the top of the crontab so all entries (present and future) expand it the same way:
+**Resolve `$BLAVE_AGENT_HOME` before writing any cron entry** — workspace root is `$BLAVE_AGENT_HOME/workspace`, not a fixed path, and the correct value depends on which RUNTIME this machine is (same distinction `AGENTS.md` already has you determine once per session for OS): old BlaveClaw machines default to `/root/.openclaw`; the newer Blave Agent runtime (layout signal: its runtime folder `/opt/blave-agent/current/` exists — not `openclaw.json`, which only appears once Telegram is paired, so an unpaired machine would read as an old one) defaults to `/opt/blave-agent` instead — `lib/notify.py` resolves this same way, so a cron entry that gets it wrong doesn't error, it just silently drops every Telegram alert (measured live on a Blave Agent machine 2026-08-19: `send_text()` degraded to a no-op log line with `/root/.openclaw`, no error surfaced anywhere). If `BLAVE_AGENT_HOME` is already set in your shell environment, trust that over guessing from the layout. Every cron entry below writes `$BLAVE_AGENT_HOME` literally into the line — set it once at the top of the crontab so all entries (present and future) expand it the same way:
 ```
 BLAVE_AGENT_HOME=/opt/blave-agent    # or /root/.openclaw — whichever this machine's layout resolved to, see above
-*/30 * * * * cd $BLAVE_AGENT_HOME/workspace && python3 manager/healthcheck.py
-* * * * * cd $BLAVE_AGENT_HOME/workspace && BLAVE_MODE=live python3 manager/wait_for_bar.py <name>
+<M> * * * * cd $BLAVE_AGENT_HOME/workspace && BLAVE_MODE=live bash manager/run_strategy.sh <name>
 ```
 (check `crontab -l` first — if a `BLAVE_AGENT_HOME=` line already exists, don't add a second one and don't assume it's wrong; only replace it if you've confirmed the existing value doesn't match this machine's actual layout.)
 
-**Type A/C: always go through `manager/wait_for_bar.py`, never call `strategy.py` or `run_strategy.sh` straight off the cron.** A fixed "N minutes after the boundary" offset either wastes time on days the data lands fast or isn't enough on days it's slow (and users notice — "why does it always wait 5 minutes"). `wait_for_bar.py` polls every minute, checks whether the bar the strategy actually needs (via the strategy's own `fetch_data`) has landed yet, and only then runs it; once that bar is processed it exits immediately with no fetch and no log until the next bar boundary — see the docstring in `manager/wait_for_bar.py` for the exact freshness check (Type C waits for every symbol in the universe that is still trading, not just the first to update; a Taiwan stock that did not trade that day, or a member over a month behind the rest, is not waited for — the long-dead ones are named once in a Telegram message and in the backtest's warnings, so take delisted symbols out of UNIVERSE). If the bar still hasn't landed after 15 minutes it sends one Telegram alert (not a repeat per minute) and keeps polling — this is a different signal from a crashed run and from the healthcheck (schedule went quiet entirely); a data source that's actually down can trip more than one of the three, and that overlap is expected, not a bug. One exception to "only then runs it": while that bar is not in, a strategy whose data moved since its last run — any member's newest closed bar (Type C: each column's own) — is run at once on that data, new pick or long-running alike, once the furthest-behind member is 5 minutes overdue (a member a minute late is waited for). A TAIFEX contract strategy is only run inside its trading session. The awaited bar still runs when it lands ("Priming" in the `wait_for_bar.py` docstring).
+**Type A/C run through `manager/wait_for_bar.py`, started every minute by the runtime's own scheduler once the user picks the strategy — never a crontab / Scheduled Task line you write** (*Type A (Signal Strategy) / Type C* above). A fixed "N minutes after the boundary" offset either wastes time on days the data lands fast or isn't enough on days it's slow (and users notice — "why does it always wait 5 minutes"). `wait_for_bar.py` polls every minute, checks whether the bar the strategy actually needs (via the strategy's own `fetch_data`) has landed yet, and only then runs it; once that bar is processed it exits immediately with no fetch and no log until the next bar boundary — see the docstring in `manager/wait_for_bar.py` for the exact freshness check (Type C waits for every symbol in the universe that is still trading, not just the first to update; a Taiwan stock that did not trade that day, or a member over a month behind the rest, is not waited for — the long-dead ones are named once in a Telegram message and in the backtest's warnings, so take delisted symbols out of UNIVERSE). If the bar still hasn't landed after 15 minutes it sends one Telegram alert (not a repeat per minute) and keeps polling — this is a different signal from a crashed run; a data source that's actually down can trip both, and that overlap is expected, not a bug. One exception to "only then runs it": while that bar is not in, a strategy whose data moved since its last run — any member's newest closed bar (Type C: each column's own) — is run at once on that data, new pick or long-running alike, once the furthest-behind member is 5 minutes overdue (a member a minute late is waited for). A TAIFEX contract strategy is only run inside its trading session. The awaited bar still runs when it lands ("Priming" in the `wait_for_bar.py` docstring).
 
-**`wait_for_bar.py` does NOT shell out to `manager/run_strategy.sh`** — that script is bash-only, and Capital(群益)/Taiwan-broker strategies run on Windows, which has no bash. Instead `wait_for_bar.py` launches `strategy.py` directly with `sys.executable` (whatever interpreter cron is already using) and reimplements the same crash-safety contract in pure Python: capture output, log + report via `manager/alert_failure.alert()` (event first; Telegram from the platform) on a non-zero exit or a hung run (killed after a timeout), touch the heartbeat on success. This is why it's safe to schedule identically on Linux and Windows — see both cron forms below.
+**`wait_for_bar.py` does NOT shell out to `manager/run_strategy.sh`** — that script is bash-only, and Capital(群益)/Taiwan-broker strategies run on Windows, which has no bash. Instead `wait_for_bar.py` launches `strategy.py` directly with `sys.executable` (whatever interpreter cron is already using) and reimplements the same crash-safety contract in pure Python: capture output, log + report via `manager/alert_failure.alert()` (event first; Telegram from the platform) on a non-zero exit or a hung run (killed after a timeout), touch the heartbeat on success. This is why the runtime runs it the same way on Linux and Windows.
 
-Strategy execution cron (Type A/C):
-```
-* * * * * cd $BLAVE_AGENT_HOME/workspace && BLAVE_MODE=live python3 manager/wait_for_bar.py <name>
-```
-
-Never write `python3 strategies/<name>/strategy.py` or `bash manager/run_strategy.sh <name>` directly in a cron entry for a Type A/C strategy — always go through `manager/wait_for_bar.py <name>`, and the `cd &&` prefix is still not optional. `BLAVE_MODE=live` is part of every schedule entry (Linux and Windows, all types): it is what tells the runner this is a signal tick — no version minted, no MCPT, no chart pushed — independent of what the 下單設定 says at that moment.
+`BLAVE_MODE=live` is part of every schedule entry (Linux and Windows, all types): it is what tells the runner this is a signal tick — no version minted, no MCPT, no chart pushed — independent of what the 下單設定 says at that moment.
 
 ## Scheduled Task Format (Windows)
 Same entry, via `schtasks`. The `cd /d` is mandatory for the same reason as Linux's `cd &&` — all scripts use relative paths. Resolve `%BLAVE_AGENT_HOME%` the same way as Linux (defaults to `C:\openclaw` if unset) rather than assuming a fixed path.
 
-Strategy execution task, Type A/C (every minute — `wait_for_bar.py` itself decides when the real run fires; note this calls `wait_for_bar.py`, not `strategy.py` directly — the old direct-`strategy.py` form had no crash protection on Windows at all, since `run_strategy.sh` never ran there either):
-```
-schtasks /create /tn "blaveclaw-strategy-<name>" /tr "cmd /c cd /d %BLAVE_AGENT_HOME%\workspace && set BLAVE_MODE=live&& python manager\wait_for_bar.py <name>" /sc minute /mo 1 /ru SYSTEM /f
-```
+Type A/C get no Scheduled Task either — the runtime's own scheduler runs them (*Type A (Signal Strategy) / Type C* above). Type B's task is in its flow below.
 
 ## Type B (Everything else) — mandatory flow:
 Cloud machines only — on the desktop app a Type B strategy is never scheduled (*Desktop app* above).
 Type B strategies (screener, grid, arbitrage, a rule-driven execution script, alert bot) have no `INTERVAL`/`fetch_data` contract to poll a bar against, so they do NOT go through `wait_for_bar.py` — they keep a plain fixed-cadence schedule, same as before this mechanism existed.
 1. Skip backtest entirely
 2. Ask the user to confirm before deploying: "Do you want to deploy this live? Reply YES to confirm."
-3. After YES, ask **Spot or futures/perpetual?** and **Align positions?** (same as Type A step 3) before writing any code.
-4. Only after all confirmations: agree a run cadence with the user (there's no bar to wait for, so this is just "how often"), set up the schedule, and add the healthcheck schedule if not already present and the confirmation question named it (*Confirmation Required*):
+3. After YES, ask **Spot or futures/perpetual?** before writing any code (it decides which order API and sizing the script uses). Never place orders to line up an account's existing positions with the script — that is the user's own close on the 自動下單 page.
+4. Only after all confirmations: agree a run cadence with the user (there's no bar to wait for, so this is just "how often") and set up the schedule — that one line, nothing beside it (*Confirmation Required*):
 ```
 <M> * * * * cd $BLAVE_AGENT_HOME/workspace && BLAVE_MODE=live bash manager/run_strategy.sh <name>
 ```

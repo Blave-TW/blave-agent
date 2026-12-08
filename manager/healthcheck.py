@@ -14,7 +14,9 @@ Data model (all under state/, which the nightly config sync never overwrites):
                               or loop tick (daemons)
   state/healthcheck_alerts.json  last-alert timestamps (cooldown bookkeeping)
 
-Cron (add ONCE — see references/deployment.md):
+Not installed on any machine (silent machines are watched by the platform instead), and the
+agent never installs it — references/deployment.md › Deployment Healthcheck. Were it scheduled,
+the line would be:
   */30 * * * * cd $BLAVE_AGENT_HOME/workspace && python3 manager/healthcheck.py
   (when unset, $BLAVE_AGENT_HOME's default is runtime-dependent — /root/.openclaw on old
   BlaveClaw machines, /opt/blave-agent on Blave Agent machines; resolve it per

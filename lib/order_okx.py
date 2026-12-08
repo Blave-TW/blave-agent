@@ -234,8 +234,8 @@ def _request(method, path, env, body=None, params=None, retries=3):
             raise guard.Halted(
                 f"state/HALT is set ({guard.halt_info()}) — entry order for "
                 f"{fields.get('instId')} refused before reaching the exchange. "
-                f"Trading is paused: only cancels go out. Only the user may "
-                f"clear the halt (guard.clear_halt)."
+                f"Trading is paused: only cancels go out. Only the user resumes trading "
+                f"(啟動下單 on the 自動下單 page); never clear the halt for them."
             )
         guard.audit("order_attempt", **fields)
         placing = _MUTATING_PATHS.get((method, path)) == "place"

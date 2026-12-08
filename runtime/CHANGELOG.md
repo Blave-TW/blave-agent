@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **風格規則那句認新舊兩組回測成本標籤(`agent_turn._STYLE_RULES`)**:lib 2026-12-08-b 起回測輸出印 `Cost per side`／`Total cost paid`(舊 lib 印 `Fee Rate`／`Total Fees`),新 runtime 會配到舊 lib,句子兩組都點名;「中文寫「交易成本」,不寫「手續費」」照舊(spec blave-vs-general-fixes §5)。測試 `tests/check_reply_format_plain.py`。
+
 ## 1.1.188 — 2026-12-07
 
 - **`stale_backtest` 的快取加上 workspace lib 會不會改名(`strategy_reporter.lib_renames`)**:原本只看 strategy.py 與 index.json 的 mtime／大小,lib 更新翻轉改名支援時,快取的「要重跑」一直留到那支檔案被碰過,選擇策略誤鎖(存檔不走快取,不受影響;整合稽核 rel-0172 B-4)。測試 `tests/check_stale_backtest_report.py`(先紅後綠)。

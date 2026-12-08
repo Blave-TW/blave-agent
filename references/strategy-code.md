@@ -173,10 +173,10 @@ The flow is FORK → EDIT → DEPLOY → SWITCH:
    has written `strategies/<fork>/state.json`. A funded strategy with no
    `state.json` contributes NOTHING to the reconciler's target — switch
    without this and the original's position closes while the fork's never
-   opens, silently (no healthcheck fires for a never-scheduled strategy). On
-   the Blave Agent runtime the platform schedules a funded strategy on its
-   own within ~a minute of the 下單設定 save; on crontab machines YOU must
-   schedule it per `references/deployment.md` first. Either way, verify
+   opens, silently (nothing alerts on a never-scheduled strategy). The
+   runtime schedules a picked strategy on its own within ~a minute of the
+   下單設定 save — never a crontab line of your own
+   (`references/deployment.md` › *Type A (Signal Strategy) / Type C*). Verify
    `state.json` exists before step 5. On the runtime, the save that picks a
    strategy sets aside (`state.json.prejoin`) a `state.json` written before
    its latest bar closed or before its `strategy.py` last changed — a
@@ -949,16 +949,17 @@ import json, os, platform
 # Same BLAVE_AGENT_HOME resolution as lib/notify.py — the unset-default is
 # runtime-dependent, never a single hardcoded path: old BlaveClaw machines use
 # /root/.openclaw, the Blave Agent runtime uses /opt/blave-agent (detected by
-# its openclaw.json FILE existing — not just the directory, or a half-provisioned
-# machine passes falsely). A wrong home doesn't error here: paired just reads
-# False on a machine that IS paired.
+# its runtime folder <BASE>/current/ — openclaw.json only appears after pairing,
+# so it cannot tell the runtime). A wrong home doesn't error here: paired just
+# reads False on a machine that IS paired.
 def _blaveclaw_home():
     if os.environ.get("BLAVE_AGENT_HOME"):
         return os.environ["BLAVE_AGENT_HOME"]
     if platform.system() == "Windows":
         return r"C:\openclaw"
-    if os.path.isfile("/opt/blave-agent/openclaw.json"):
-        return "/opt/blave-agent"
+    base = os.environ.get("BLAVE_AGENT_BASE") or "/opt/blave-agent"
+    if os.path.isdir(os.path.join(base, "current")):
+        return base
     return "/root/.openclaw"
 
 allow_path = os.path.join(_blaveclaw_home(), "credentials", "telegram-default-allowFrom.json")
@@ -1088,6 +1089,7 @@ next tick rewrites it.
 
 - **WRONG:** `universe = all_stocks.nlargest(100, 'cumulative_net_buy')` — uses full-period data
 - **RIGHT:** hardcode the universe from a historical constituent list, or use all IDs that ever appear in the data source
+- **0050 / 0051 holdings are today's list only** (`references/twstock.md` › *ETF holdings*): using them over past years is survivorship bias — only with the user's consent, and said with the result
 
 Let `compute_signals` do per-rebalance ranking using only the lookback window available at each date.
 

@@ -83,6 +83,15 @@ def count_trades(delta_w):
     return int(np.count_nonzero(np.round(np.nan_to_num(np.asarray(delta_w, dtype=float)), 4)))
 
 
+def count_round_trips(position):
+    """Completed round trips of a Type A position series: a held position that goes back to
+    flat counts one, a long↔short flip counts one (it closes; the new side opens the next),
+    the position still open at the end counts none. Same 4 dp rounding as count_trades, so
+    scaling in and out of one position is one round trip, not several."""
+    side = np.sign(np.round(np.nan_to_num(np.asarray(position, dtype=float)), 4))
+    return int(np.count_nonzero((side[:-1] != 0) & (side[1:] != side[:-1])))
+
+
 def periods_per_year(index, n=None):
     """Bars per year derived from the actual date range of `index` (n bars over
     span_days) — works for any market (crypto 24/7, stocks 252d, futures ~250d,

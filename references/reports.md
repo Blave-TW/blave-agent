@@ -1457,7 +1457,7 @@ chat, and it leads with the **title**, the **lead**, the **first item of the fir
   - *Placebo*: the same method on randomly drawn dates (or a matched unrelated series);
     the real effect has to stand clear of that distribution. State the number of draws and
     report it as "beats N of M random dates". It is not MCPT, so never label it a p-value
-    from MCPT (AGENTS.md › MCPT).
+    from MCPT (AGENTS.md › Shared Library (lib/), the "MCPT" bullet).
   - *Another source or another definition*: re-measure the same claim from a second data
     source, or with a second way of computing the figure (another smoothing, another
     bucketing of the same raw series). Only a same-direction result counts as a pass.

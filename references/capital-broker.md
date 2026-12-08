@@ -807,8 +807,8 @@ the service restarts.
 
 `lib/capital_worker.py` touches `state/heartbeat/capital_worker` at the top of each 60 s loop
 tick (`references/deployment.md`'s daemon heartbeat convention). Register it once in
-`state/deployments.json` so `manager/healthcheck.py` alerts on a dead worker instead of it going
-silently stale:
+`state/deployments.json` (nothing alerts on a stale heartbeat — `references/deployment.md` ›
+Deployment Healthcheck):
 ```json
 {"capital_worker": {"type": "daemon", "expect_every_minutes": 5,
                     "registered_at": "<UTC now, %Y-%m-%dT%H:%M:%S>"}}

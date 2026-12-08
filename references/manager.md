@@ -1081,6 +1081,6 @@ POC guidance about moving the cert to a different account store.
 {"reconciler": {"type": "daemon", "expect_every_minutes": 5,
                 "registered_at": "<UTC now, %Y-%m-%dT%H:%M:%S>"}}
 ```
-The reconciler touches `state/heartbeat/reconciler` on every poll loop; `manager/healthcheck.py` alerts the user if the heartbeat goes stale (see `references/deployment.md` › Deployment Healthcheck). Without this registration the healthcheck cannot see the daemon.
+The reconciler touches `state/heartbeat/reconciler` on every poll loop. `manager/healthcheck.py` is not installed (`references/deployment.md` › Deployment Healthcheck), so a stale heartbeat alerts no one — never tell the user it does.
 
 **Trace the full calculation chain before flagging an inconsistency.** If `state.json` shows a non-zero position but a field in `portfolio_config.json` (e.g. `weight=0`) seems contradictory, read `lib/portfolio.py` first. In a legacy config without `amounts`, `contribution = account_value * leverage * weight * position` — a zero weight zeroes out the contribution by design; with `amounts`, a strategy's size is its `amounts` entry. Do not report a bug until you have followed every variable through the aggregation logic.

@@ -230,6 +230,34 @@ Notes:
 
 ---
 
+### ETF holdings (0050 / 0051 持股)
+
+台灣 50, 中型 100 and their ETFs' members ("0050 成分股", "台灣 50 有哪些") → `lib/tw_etf.py`, ONE call.
+Blave itself has no index constituent list; the sector and theme lists (`fetch_twstock_sector_constituents`,
+`fetch_twstock_theme_constituents`) are not 台灣 50 — never use them, or a market-cap top 50, as a stand-in.
+
+```python
+from lib.tw_etf import etf_holdings, HoldingsUnavailable
+
+df = etf_holdings("0050")        # or "0051"
+# columns: stock_id, name, weight (% of the fund), shares — largest weight first
+df.attrs["as_of"]                # the issuer's trade date, 'YYYY-MM-DD'
+df.attrs["source"]               # attribution line every reply or report citing it carries
+```
+
+- **It is the ETF's holdings today**, read from the issuer's public page (元大投信, `df.attrs["url"]`) — call it
+  "0050 持股", not "台灣 50 指數成分", and give the date and the source line. Desktop app and the user's own cloud
+  machine alike; nothing passes through Blave.
+- **Only today's list exists.** A backtest over past years on it has survivorship bias (stocks that left the
+  index are missing, ones that joined later are in from the start): use it only when the user accepts that, and
+  say it in the reply with the backtest. Never present it as the historical list `references/strategy-code.md` ›
+  *Lookahead Bias Warning* asks for.
+- **`HoldingsUnavailable`** (issuer unreachable, its page changed, the answer does not look like that ETF's list):
+  say it could not be fetched, then offer the market-cap ranking above as the fallback and say plainly it is not
+  the ETF's list. Only 0050 and 0051 are covered (`ValueError` for any other code).
+
+---
+
 ## Government bank trading (八大行庫買賣超)
 
 ```python

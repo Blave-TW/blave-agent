@@ -608,7 +608,8 @@ def _check_halt(fields):
         raise guard.Halted(
             f"state/HALT is set ({guard.halt_info()}) — entry order for "
             f"{fields['symbol']} refused before reaching the broker. Trading is "
-            f"paused. Only the user may clear the halt (guard.clear_halt).")
+            f"paused. Only the user resumes trading "
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
 
 
 # ── futures ──────────────────────────────────────────────────────────────────

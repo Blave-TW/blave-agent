@@ -321,7 +321,8 @@ def _check_halt_freeze(intent, fields):
         f"(entries, closes, SL/TP) is sent until the user presses 啟動下單. "
         f"{intent} order for {_order_label(fields)} refused before reaching the venue. "
         f"Closing while paused is the user's explicit close (暫停並關閉部位, or "
-        f"closing that one symbol). Only the user may clear the halt.")
+        f"closing that one symbol). Only the user resumes trading "
+        f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
 
 
 def protection_halted_text(symbol, direction, wanted, placed, after_entry):
@@ -451,7 +452,8 @@ def annotate_halt(item):
 
 
 def clear_halt(source):
-    """Remove the kill switch. Only on explicit user instruction."""
+    """Remove the kill switch. Called by the user's own 啟動下單 (the runtime's resume command)
+    — never by the agent, even when the user asks: it walks them to that button instead."""
     global _halt_flag
     _halt_flag = False
     if os.path.exists(HALT_PATH):

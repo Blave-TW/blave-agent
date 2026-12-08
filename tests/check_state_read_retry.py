@@ -135,7 +135,7 @@ EXEMPT = [
      'worker', 'polled every 0.25 s while waiting for the turn money lock; a failed read just waits for the next poll'),
     ('lib/guard.py', 'load_json', 'path',
      'helper', "the retry helper's own open, or the half-updated-workspace fallback"),
-    ('lib/costs.py', 'fee_of', 'path',
+    ('lib/costs.py', '_market_fee', 'path',
      'code', 'code / doc / VERSION text, not a state file'),
     ('lib/lint_export.py', '_load', 'os.path.join(DATA_DIR, name)',
      'agent', 'lint export data, agent-time tool'),
