@@ -59,6 +59,8 @@ def resolve(name, here):
     parts = name.split(".")
     if parts[0] == "lib":
         rel = "/".join(parts) + ".py"
+        if len(parts) == 2 and not exists(rel):
+            absent.add(rel)  # imported, not in this checkout yet: a lib a newer runtime freezes before it lands
         return ["lib/__init__.py"] + ([rel] if len(parts) > 1 and exists(rel) else [])
     folder = os.path.dirname(here)
     rel = folder + "/" + "/".join(parts) + ".py"
@@ -131,7 +133,7 @@ def family_files(pattern):
             if not os.path.basename(p).endswith("_TEMPLATE.py")}
 
 
-bare, stray = set(), []
+bare, stray, absent = set(), [], set()
 graph, todo, unknown = set(), list(ENTRIES), []
 seen_families = set()
 while todo:
@@ -167,7 +169,9 @@ import agent_turn as at  # noqa: E402
 frozen = set(at.SECRET_CODE_FILES)
 loaded = {f for f in graph if not f.startswith("runtime/")}  # runtime/ is the runtime's own folder, not the workspace
 t("③ every workspace file the password processes load is frozen", not loaded - frozen, sorted(loaded - frozen))
-t("③ nothing frozen that they no longer load", not frozen - loaded, sorted(frozen - loaded))
+t("③ nothing frozen that they no longer load (or import before the file lands)", not frozen - loaded - absent,
+  sorted(frozen - loaded - absent))
+t("③ a lib file they import that is not here yet is frozen already", absent <= frozen, sorted(absent - frozen))
 t("③ the finder's loader is in the graph and frozen", "lib/secret_imports.py" in loaded & frozen)
 import runpy  # noqa: E402
 

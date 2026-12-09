@@ -8,11 +8,6 @@ import threading
 import time
 from datetime import datetime, timezone
 try:
-    from lib.accounts import scoped_total as _scoped_total  # runtime/exec_style has its own copy
-except ImportError:  # half-updated workspace (lib/accounts.py not landed): no account but the legacy one
-    def _scoped_total(row):
-        return 0.0
-try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
@@ -635,6 +630,12 @@ def _exec_spec_clean(spec):
         if isinstance(module, str) and re.fullmatch(r"[a-z0-9_]{1,64}", module):
             return {"type": "custom", "module": module}
     return None
+
+
+def _scoped_total(row):
+    """No account but the legacy one until the multi-account lib lands: lib/accounts.py is imported only once a
+    runtime that freezes it (1.1.191) is everywhere."""
+    return 0.0
 
 
 def portfolio_execution(config):
