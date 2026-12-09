@@ -8,6 +8,10 @@ logs its account and keeps a round marker open 2 s out of every 4.
      stop — each account's HALT on disk first, never inside a round — the legacy one keeps running, and
      state/accounts_runtime_missing says so; state/HALT is never written
   4  the runtime back: the added accounts' reconcilers start again
+  6  a release swap: <base>/current names the new runtime before its bridge writes the caps — fewer than
+     ROLLBACK_MISSES checks without the handshake pause nothing and stop nothing (multi-account C, B audit R-P2-1)
+  7  the watchdog starting inside that gap (a boot): the legacy account runs, an added one waits unpaused, then
+     starts when the caps land
   5  TERM to the watchdog stops every reconciler it started
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
@@ -82,11 +86,11 @@ def set_version(ws, v):
         f.write(v + "\n")
 
 
-def start(ws):
+def start(ws, recheck="1"):
     env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
     env.update({"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
                 "BLAVE_AGENT_HOME": os.path.dirname(ws), "BLAVECLAW_HOME": os.path.dirname(ws),
-                "BLAVE_ACCOUNTS_RECHECK_S": "1"})
+                "BLAVE_ACCOUNTS_RECHECK_S": recheck})
     out = open(os.path.join(os.path.dirname(ws), "watchdog.log"), "w")
     return subprocess.Popen(["bash", "manager/start_reconciler.sh"], cwd=ws, env=env, stdout=out, stderr=out)
 
@@ -169,10 +173,63 @@ check(ok and "could not tell how many exchange accounts" in log,
       "1c plan() broken: the watchdog keeps the single loop running and says why", log[-400:])
 stop(p, ws, ["single"])
 
-# 2–5. three accounts
-ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
-          "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n", "multi")
+THREE = ("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+         "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n")
 ALL = ["binance", "binance__a2", "okx__a3"]
+
+
+def write_caps(ws, v):
+    with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+        json.dump({"accounts": 1, "runtime": v}, f)
+
+
+def starts(ws, who):
+    return len([e for e in events(ws, who) if e["ev"] == "start"])
+
+
+def nothing_paused(ws):
+    return not any(os.path.exists(os.path.join(ws, "state", "accounts", a, "HALT")) for a in ALL) \
+        and not os.path.exists(os.path.join(ws, "state", "HALT")) \
+        and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+
+
+# 6. a release swap: the new VERSION lands, its caps a moment later
+ws = make(THREE, "swap")
+set_version(ws, "1.1.190")
+write_caps(ws, "1.1.190")
+p = start(ws, recheck="2")
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+set_version(ws, "1.1.191")
+wlog = os.path.join(os.path.dirname(ws), "watchdog.log")
+saw = wait_for(lambda: "no runtime handshake" in open(wlog).read()
+               or os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")), 15)
+write_caps(ws, "1.1.191")
+time.sleep(7)   # three more checks
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(ok and saw and all(running(ws, a) and starts(ws, a) == 1 for a in ALL) and nothing_paused(ws)
+      and "only the original account trades" not in log,
+      "6 a release swap's gap: no account paused or stopped, no rollback notice",
+      {a: events(ws, a)[-2:] for a in ALL})
+stop(p, ws, ALL)
+
+# 7. the watchdog starting inside the gap: no caps for this runtime yet
+ws = make(THREE, "boot")
+set_version(ws, "1.1.191")
+write_caps(ws, "1.1.190")
+p = start(ws, recheck="2")
+ok = wait_for(lambda: running(ws, "binance"))
+time.sleep(1)
+check(ok and not running(ws, "binance__a2") and not running(ws, "okx__a3") and nothing_paused(ws),
+      "7 started in the gap: the legacy account runs, the added ones wait, nothing paused",
+      {a: events(ws, a)[-1:] for a in ALL})
+write_caps(ws, "1.1.191")
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+check(ok and nothing_paused(ws) and starts(ws, "binance") == 1,
+      "7 …the caps land: the added accounts start, nothing was paused, the legacy one never restarted")
+stop(p, ws, ALL)
+
+# 2–5. three accounts
+ws = make(THREE, "multi")
 set_version(ws, "1.1.190")
 with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
     json.dump({"accounts": 1, "runtime": "1.1.190"}, f)

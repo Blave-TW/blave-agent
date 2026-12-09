@@ -69,6 +69,10 @@ EOF
 # without that handshake only the original account trades (`--account <its id>`), and an added
 # account's reconciler is stopped — its HALT first, then after its round — so nothing trades it out
 # of sight. Checked every 60 s. A machine with one account runs the loop at the bottom, unchanged.
+# A missing handshake counts only on ROLLBACK_MISSES checks in a row: a release swap points
+# <base>/current at the new runtime before that runtime's bridge writes its caps, and that gap is not a
+# rollback. Until then nothing is paused or stopped, and an added account not yet running waits.
+ROLLBACK_MISSES="${BLAVE_ACCOUNTS_ROLLBACK_MISSES:-3}"
 plan() {
     # prints: "single" | "accounts <id>…" (handshake holds) | "legacy [<id>] | <added id>…" (no handshake)
     python3 - <<'EOF'
@@ -183,7 +187,7 @@ run_account() {
 
 run_accounts() {
     # the parent: every 60 s, the accounts that should have a reconciler get one, the others lose theirs
-    local running="" mode want id pair pid keep line told=""
+    local running="" mode want id pair pid keep line told="" misses=0
     # stopped by hand (tmux, kill): each account's loop stops its reconciler too — systemd stops them all anyway
     trap 'for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; done; exit 0' TERM INT
     while true; do
@@ -197,6 +201,17 @@ run_accounts() {
             for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; wait "${pair#*:}" 2>/dev/null; done
             BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
         fi
+        if [ "$mode" = "legacy" ]; then misses=$((misses + 1)); else misses=0; fi
+        if [ "$mode" = "legacy" ] && [ "$misses" -lt "$ROLLBACK_MISSES" ]; then
+            # not yet a rollback (ROLLBACK_MISSES): an added account already running keeps running
+            echo "no runtime handshake ($misses of $ROLLBACK_MISSES checks) — not called a rollback yet"
+            for pair in $running; do
+                id="${pair%%:*}"
+                [[ " $off " == *" $id "* ]] && want="$want $id"
+            done
+            off=""
+            mode="wait"
+        fi
         if [ "$mode" = "legacy" ]; then
             if [ -z "$told" ]; then
                 echo "several exchange accounts, and this machine's runtime does not run them — only the original account trades"
@@ -205,7 +220,7 @@ run_accounts() {
             fi
             : > state/accounts_runtime_missing 2>/dev/null
             for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
-        else
+        elif [ "$mode" = "accounts" ]; then
             rm -f state/accounts_runtime_missing
             told=""
         fi
