@@ -503,10 +503,15 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
             return
         extra = dict(extra or {})
         own = extra.pop('_reject_leg', None)   # 'entry' / 'reduce': reconcile's rejection row, stored as `leg`
+        # an exchange account's process (BLAVE_ACCOUNT) stamps its id, as orders.jsonl does: the file is
+        # every account's, and two accounts of one exchange are told apart by it (none = the legacy one)
+        account = os.environ.get('BLAVE_ACCOUNT') or None
+        if isinstance(exchange, str) and account and venue_of(exchange) != exchange:
+            exchange = venue_of(exchange)
         now = datetime.utcnow().isoformat()
         text = _reject_front(error)[:200]
         same = [r for r in rows if isinstance(r, dict) and r.get('symbol') == symbol
-                and r.get('exchange') == exchange
+                and r.get('exchange') == exchange and r.get('account') == account
                 and _order_error_reason(r.get('error', '')) == _order_error_reason(text)] if repeat else []
         if same:
             row = same[-1]
@@ -514,6 +519,8 @@ def _record_order_error(symbol, exchange, error, extra=None, repeat=False):
             row['count'] = int(row.get('count') or 1) + 1
         else:
             row = {**(extra or {}), 'ts': now, 'symbol': symbol, 'exchange': exchange, 'error': text}
+            if account:
+                row['account'] = account
             if own:
                 row['leg'] = own
             if repeat:

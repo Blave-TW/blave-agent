@@ -18,6 +18,7 @@ Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part s
   H  healthcheck: each added account's reconciler heartbeat; its own pause is paused, not lost
   I  machine events from an account process carry `venue` = the exchange and `account` = the account id
   J  state/accounts_runtime_missing ({reason, accounts}) goes out once as the accounts_runtime_missing event
+  K  order_errors.json rows from an account process carry `account` (`exchange` stays the exchange)
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_c.py
 """
@@ -616,6 +617,27 @@ check(pr.accounts_runtime_missing() is False and len(APPENDED) == 5,
       "J another reporter holding the send: this one sends nothing")
 rm(pr.ACCOUNTS_MISSING_SENT + ".lock", pr.ACCOUNTS_MISSING_PATH, pr.ACCOUNTS_MISSING_SENT)
 pr.events.append = _real_append
+
+
+# ── K  order_errors.json: which account ────────────────────────────────────────────────────────────
+rm("manager/order_errors.json")
+portfolio._record_order_error("BTCUSDT", "binance", "code -2019 margin is insufficient")
+with Acct("binance__a2"):
+    portfolio._record_order_error("BTCUSDT", "binance", "code -2019 margin is insufficient")
+    portfolio._record_order_error("ETHUSDT", "binance__a2", "code -2019 margin is insufficient")
+rows = read("manager/order_errors.json")
+check([(r["symbol"], r["exchange"], r.get("account", "-")) for r in rows]
+      == [("BTCUSDT", "binance", "-"), ("BTCUSDT", "binance", "binance__a2"), ("ETHUSDT", "binance", "binance__a2")]
+      and set(rows[0]) == {"ts", "symbol", "exchange", "error"},
+      "K an account process stamps `account`; `exchange` stays the exchange (an account id handed in is split); "
+      "a process for no account writes the row as before", rows)
+portfolio._record_order_error("BTCUSDT", "binance", "code -2019 margin is insufficient")   # the newest match
+with Acct("binance__a2"):
+    portfolio._record_order_error("BTCUSDT", "binance", "code -2019 margin is insufficient", repeat=True)
+rows = read("manager/order_errors.json")
+check(rows[1].get("count") == 2 and not any("count" in r for r in rows[:1] + rows[2:]),
+      "K a throttled repeat counts on its own account's row, not the other Binance account's newer one", rows)
+rm("manager/order_errors.json")
 
 
 shutil.rmtree(BASE, ignore_errors=True)
