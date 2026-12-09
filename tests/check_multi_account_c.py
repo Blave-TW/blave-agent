@@ -240,6 +240,9 @@ check(pr.funded(read("manager/portfolio_config.json")) == ["btc", "eth"],
 write("manager/amounts.ui.json", {"amounts": {"btc": 0, "eth": 0}, "exchanges": {"btc": "binance", "eth": "binance"},
                                   "allocations": {"eth": {"okx__a3": 50}}})
 check(pr.funded(read("manager/portfolio_config.json")) == ["eth"], "C funded: the UI mirror wins over the config")
+write("manager/amounts.ui.json", {"amounts": {"btc": 0}, "allocations": {"btc": {"okx__a3": 50}}})
+check(pr.funded(read("manager/portfolio_config.json")) == ["btc", "eth"],
+      "C funded: a mirror the lib would not take (no exchanges) is not used either")
 rm("manager/amounts.ui.json")
 check(pr.funded({"amounts": {"btc": 300}}) is None, "C funded: absent without allocations (amounts > 0 says it)")
 
