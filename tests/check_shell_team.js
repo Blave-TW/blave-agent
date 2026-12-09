@@ -249,10 +249,11 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   //    名下主機那幾條看 api team_host_detail.machine_refusal;不接任何鈕(runtime 自己更新,〔更新雲端主機〕解不掉)──
   { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, listeners: {}, hidden: false, classList: { add() {}, contains: () => false },
       setAttribute() {}, addEventListener(k, f) { e.listeners[k] = f; }, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c.filter((x) => typeof x === "object")); },
-      querySelector: () => null, querySelectorAll: () => [], contains: () => false, closest: () => null, after() {}, prepend(c) { e.kids.unshift(c); } }; return e; };
+      querySelector: () => null, querySelectorAll: () => [], contains: () => false, closest: () => null, after() {}, prepend(c) { e.kids.unshift(c); }, focus() { cx.document.activeElement = e; } }; return e; };
     const all = (e, out = []) => { out.push(e); (e.kids || []).forEach((k) => all(k, out)); return out; };
     const page = mk("div");
     Object.defineProperty(page, "textContent", { set() { page.kids = []; }, get: () => "" });   // teamPaint 每次先清空再畫
+    page.querySelectorAll = (sel) => (sel === "[data-k]" ? all(page).filter((e) => e !== page && e.dataset.k) : []);
     const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null, activeElement: null }, window: { blave: { featureFlags: async () => ({ team: true }) } },
       localStorage: { getItem: () => null }, console, Promise, setTimeout, Object, $: (id) => (id === "set-team" ? page : mk("div")), hasToken: true,
       TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, bindGo() {}, trackEvent() {}, srSay() {}, planPaint() {} };
@@ -303,11 +304,13 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     // 同意框(開放團隊主機)送出時才被名下主機那幾條 409 擋:框關掉、記在 machine_refusal,一律不進 TEAM.refused(稽核 M16);讀不到 team_host_detail 也一樣
     const join409 = async (code, noDetail) => {
       set({ m: { state: "running" } }); if (noDetail) delete T.data.team_host_detail;
+      T.data.pending = [{ request_id: 5, name: "小明", requested_at: null }, { request_id: 6, name: "小華", requested_at: null }]; cx.document.activeElement = null;
       let closed = 0, box = null; const replies = [{ ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: false, code }];
       Object.assign(cx, { confirmBox: (o) => { box = o; }, delClose: () => { closed++; }, delOkBusy() {}, window: { blave: { featureFlags: async () => ({ team: true }), team: async () => replies.shift() } } });
       const body = mk("div"); cx.$ = (id) => (id === "set-team" ? page : id === "del-body" ? body : mk("div"));
       await vm.runInContext("teamJoinAsk({ request: { request_id: 5, name: '小明' } }, null)", cx); if (box) await box.onOk();
-      return { closed, refused: T.refused, mr: T.data.team_host_detail && T.data.team_host_detail.machine_refusal, key: key(), btns: btns().length };
+      const f = cx.document.activeElement;
+      return { closed, refused: T.refused, mr: T.data.team_host_detail && T.data.team_host_detail.machine_refusal, key: key(), btns: btns().length, focus: f && f.dataset ? f.dataset.k : null, live: !!f && all(page).includes(f) };
     };
     const want = { TEAM_HOST_NO_MACHINE: "team.r.noHost", TEAM_HOST_STOPPED: "team.r.stopped", TEAM_HOST_NO_REPORT: "team.r.noReport", TEAM_HOST_UPDATE_MACHINE: "team.r.update" }, got = {};
     for (const c of Object.keys(want)) got[c] = await join409(c);
@@ -317,6 +320,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       Object.keys(want).every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === want[c] && got[c].btns === 0)
       && got.noDetail.closed === 1 && got.noDetail.refused === null && got.noDetail.mr === "TEAM_HOST_STOPPED"
       && ["TEAM_HOST_OFF", "TEAM_HOST_CUT"].every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === "team.r.off"), got);
+    t("同意框被 409 擋、框關掉後:焦點回到小明那一列的〔同意〕(重畫後的那顆,不是小華的)", Object.values(got).every((g) => g.focus === "ok:5" && g.live), Object.fromEntries(Object.entries(got).map(([k, g]) => [k, g.focus])));
     // 重新進 設定 › 團隊(teamOpen):照 api 現況重讀 machine_refusal,主機好了那句就不再掛著
     { set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT" }); T.refused = "PAYER_NO_CARD"; T.on = true; T.inflight = false;
       cx.window = { blave: { featureFlags: async () => ({ team: true }), team: async (op) => (op === "team" ? { ok: true, body: { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: null } } } : { ok: false }) } };

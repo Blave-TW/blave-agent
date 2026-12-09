@@ -339,7 +339,10 @@ async function teamJoinAsk(who, opener) {
       // 名下主機那幾條記在 api 那一欄:下次讀團隊照 api 現況蓋掉,開機或回報恢復之後不會卡著舊句
       if (TEAM_MACHINE_CODES.indexOf(why) >= 0 || TEAM_SWITCH_CODES.indexOf(why) >= 0) { if (TEAM.data) TEAM.data.team_host_detail = Object.assign({}, TEAM.data.team_host_detail, { machine_refusal: why }); }
       else TEAM.refused = why;
-      teamPaint(); return;
+      teamPaint();
+      // 焦點回到這位申請者那一列的〔同意〕(框關掉、整頁重畫後 opener 已不在)
+      const ok = [...$("set-team").querySelectorAll("[data-k]")].find((x) => x.dataset.k === "ok:" + who.request.request_id); if (ok) ok.focus();
+      return;
     }
     if (r.code === "PAY_CONFIRM_REQUIRED" && r.quote) { draw(r.quote, t("team.j.changed"), moreOpen); return; }
     draw(q, teamErrText(r, "join"), moreOpen);
