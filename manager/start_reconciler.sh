@@ -218,7 +218,9 @@ run_accounts() {
                 notify "⚠️ 這台有好幾個交易所帳戶,但目前的系統版本只能跑原本那個帳戶,其他帳戶已暫停下單。請更新 Blave Agent 或聯絡客服。"
                 told=1
             fi
-            : > state/accounts_runtime_missing 2>/dev/null
+            # {reason, accounts}: runtime/portfolio_reporter sends it once as accounts_runtime_missing (P1)
+            printf '{"reason": "runtime", "accounts": [%s]}' "$(for id in $off; do printf '"%s",' "$id"; done | sed 's/,$//')" \
+                > state/accounts_runtime_missing 2>/dev/null
             for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
         elif [ "$mode" = "accounts" ]; then
             rm -f state/accounts_runtime_missing

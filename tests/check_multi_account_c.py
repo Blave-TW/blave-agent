@@ -5,16 +5,19 @@ Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part s
   A  an account process skips the old-row venue claim (claim_unvenued_rows): it sees its own keys only and
      would take every row for itself (B audit P3); a process for no account still claims
   B  account_reader: each added account read with its own keys under the standard names, written under
-     `trade_accounts` by account id; a one-account machine's account.json is unchanged
+     `venues` by account id (api batch E's contract); a one-account machine's account.json is unchanged
   C  portfolio_reporter: the runtime caps (written only on a Linux cloud machine whose command layer takes
      accounts; reported only when they name this runtime and the lib declares accounts); `trade_accounts`
-     (name, kind, each account's pause, heartbeat, equity, positions, identity_hash — never the uid);
-     `funded`; the merged close-all record kept small (each account's summary, not its whole record)
+     (name, kind, each account's pause with `freeze`, heartbeat, equity, positions, identity_hash — never the
+     uid); `funded`; the top-level `halt` stays the machine's only; the merged close-all record kept small
+     (each account's summary, not its whole record)
   D  agent_turn: an account's own pause is told to the agent
   E  lib.venue.bind on a machine with several accounts: only the original account's key, nothing else written
   F  strategy_transfer carries `allocations` with the strategy
   G  hang_watch per account: each account's progress stamp, kill record and streak
   H  healthcheck: each added account's reconciler heartbeat; its own pause is paused, not lost
+  I  machine events from an account process carry `venue` = the exchange and `account` = the account id
+  J  state/accounts_runtime_missing ({reason, accounts}) goes out once as the accounts_runtime_missing event
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_c.py
 """
@@ -140,8 +143,8 @@ for f in ("account_binance.py", "account_okx.py"):
 ar.main()
 doc = read("manager/account.json")
 by_key = {(r["vid"], r["key"]): r for r in READS}
-check(set(doc["venues"]) == {"binance"} and set(doc.get("trade_accounts") or {}) == {"binance__a2", "okx__a3"},
-      "B the original account under `venues`, each added one under `trade_accounts` by its id", doc)
+check(set(doc["venues"]) == {"binance", "binance__a2", "okx__a3"} and "trade_accounts" not in doc,
+      "B every account under `venues` by its id (the original one's id is its venue)", doc)
 a2, a3 = by_key.get(("binance", "binance__a2")), by_key.get(("okx", "okx__a3"))
 check(a2 and a2["api"] == "A2KEY" and a2["scoped_names"] == [] and a2["demo"] == "false",
       "B A2 is read with A2's key under the standard name, no other account's row, DEMO written out", a2)
@@ -213,8 +216,14 @@ a2 = rows.get("binance__a2", {})
 check(a2.get("name") == "帶單 A" and a2.get("kind") == "lead" and a2.get("venue") == "binance"
       and a2.get("bound") is True, "C A2's name, kind, venue and bound", a2)
 check(a2.get("halt", {}).get("halted") is True and a2["halt"].get("reason") == "key rejected"
-      and rows["binance"]["halt"] == {"halted": False} and rows["okx__a3"]["halt"] == {"halted": False},
-      "C each account's own pause: A2's only", {k: r["halt"] for k, r in rows.items()})
+      and a2["halt"].get("source") == "reconciler" and a2["halt"].get("at") == "t"
+      and not rows["binance"]["halt"]["halted"] and not rows["okx__a3"]["halt"]["halted"]
+      and all(isinstance(r["halt"].get("freeze"), bool) for r in rows.values()),
+      "C each account's own pause (halted, at, reason, source, freeze): A2's only", {k: r["halt"] for k, r in rows.items()})
+_rep = pr.build_report()
+check(_rep["halt"]["halted"] is False and "account" not in _rep["halt"]
+      and next(r for r in _rep["trade_accounts"] if r["id"] == "binance__a2")["halt"]["halted"] is True,
+      "C top-level `halt` stays the machine's: A2's own pause is not mirrored into it", _rep["halt"])
 check(rows["okx__a3"]["alive"] is True and rows["binance__a2"]["alive"] is False,
       "C each account's own heartbeat (state/accounts/<id>/heartbeat)")
 check(a2.get("identity_hash") == hashlib.sha256(UID.encode()).hexdigest()[:12]
@@ -430,6 +439,60 @@ lines, problems = healthcheck.health_report()
 check(problems == {} and not any("reconciler[" in l for l in lines), "H one account: as before", lines)
 write(".env", THREE)
 rm("state/heartbeat", "state/accounts", "state/deployments.json")
+
+
+# ── I  machine events carry the account ───────────────────────────────────────────────────────────
+from lib import events as lib_events  # noqa: E402
+
+SENT_EVENTS = []
+lib_events._appender = lambda t, payload: SENT_EVENTS.append((t, payload)) or 1
+lib_events.emit("exchange_unreachable", venue="binance", minutes=30)
+with Acct("binance__a2"):
+    lib_events.emit("exchange_unreachable", venue="binance", minutes=30)
+    lib_events.emit("venue_unbound", venue="binance__a2")
+lib_events.emit("venue_unbound", venue="okx__a3")
+check(SENT_EVENTS == [("exchange_unreachable", {"venue": "binance", "minutes": 30}),
+                      ("exchange_unreachable", {"venue": "binance", "minutes": 30, "account": "binance__a2"}),
+                      ("venue_unbound", {"venue": "binance", "account": "binance__a2"}),
+                      ("venue_unbound", {"venue": "okx", "account": "okx__a3"})],
+      "I a process for no account: as before; an account process stamps its id; an account id as `venue` is "
+      "split into the exchange and the account", SENT_EVENTS)
+lib_events._appender = None
+
+# ── J  accounts_runtime_missing ────────────────────────────────────────────────────────────────────
+APPENDED = []
+_real_append = pr.events.append
+pr.events.append = lambda t, payload=None, ts=None: APPENDED.append((t, payload)) or 1
+rm(pr.ACCOUNTS_MISSING_PATH, pr.ACCOUNTS_MISSING_SENT)
+write(pr.ACCOUNTS_MISSING_PATH, {"reason": "runtime", "accounts": ["okx__a3", "binance__a2", "../x"]})
+sent = [pr.accounts_runtime_missing() for _ in range(3)]
+check(sent == [True, False, False] and APPENDED == [("accounts_runtime_missing",
+                                                      {"reason": "runtime", "accounts": ["binance__a2", "okx__a3"]})],
+      "J the marker goes out once as accounts_runtime_missing {reason, accounts} (bad ids dropped)", APPENDED)
+write(pr.ACCOUNTS_MISSING_PATH, {"reason": "runtime", "accounts": ["binance__a2"]})
+pr.accounts_runtime_missing()
+rm(pr.ACCOUNTS_MISSING_PATH)
+pr.accounts_runtime_missing()
+write(pr.ACCOUNTS_MISSING_PATH, "")
+pr.accounts_runtime_missing()
+write(pr.ACCOUNTS_MISSING_PATH, {"at": 1})
+pr.accounts_runtime_missing()
+check([p for _, p in APPENDED[1:]] == [{"reason": "runtime", "accounts": ["binance__a2"]},
+                                       {"reason": "runtime", "accounts": []}, {"reason": "unset", "accounts": []}],
+      "J …again when it names other accounts, or clears and comes back; an older watchdog's empty marker is "
+      "`runtime`, an older reconciler's {at} is `unset`", APPENDED)
+rm(pr.ACCOUNTS_MISSING_PATH)
+pr.accounts_runtime_missing()
+write(pr.ACCOUNTS_MISSING_PATH, {"at": 1})
+pr.accounts_runtime_missing()
+check(len(APPENDED) == 5 and APPENDED[-1][1] == {"reason": "unset", "accounts": []},
+      "J …the same marker after it cleared is a new episode: sent again", APPENDED[3:])
+write(pr.ACCOUNTS_MISSING_SENT + ".lock", "")
+write(pr.ACCOUNTS_MISSING_PATH, {"reason": "unset", "accounts": ["okx__a3"]})
+check(pr.accounts_runtime_missing() is False and len(APPENDED) == 5,
+      "J another reporter holding the send: this one sends nothing")
+rm(pr.ACCOUNTS_MISSING_SENT + ".lock", pr.ACCOUNTS_MISSING_PATH, pr.ACCOUNTS_MISSING_SENT)
+pr.events.append = _real_append
 
 
 shutil.rmtree(BASE, ignore_errors=True)

@@ -3537,8 +3537,8 @@ DUPLICATE_EXIT = 75
 # A machine with several exchange accounts runs one reconciler per account (BLAVE_ACCOUNT). One
 # started without it would trade every account's summed amounts on whichever key it found
 # (spec multi-account-per-host v3 §3.5), so it exits before its first read with its own code: the
-# watchdog wrappers say why and retry slowly. ACCOUNT_MISSING_PATH says so while it lasts (the
-# reporter turns it into the accounts_runtime_missing event once the platform registers it, batch E).
+# watchdog wrappers say why and retry slowly. ACCOUNT_MISSING_PATH says so while it lasts
+# ({reason: "unset", accounts}); runtime/portfolio_reporter turns it into one accounts_runtime_missing event.
 ACCOUNT_MISSING_EXIT = 78
 ACCOUNT_MISSING_PATH = 'state/accounts_runtime_missing'
 
@@ -3559,8 +3559,12 @@ def _account_missing():
                   "was started for none (BLAVE_ACCOUNT) — exiting before any read or order")
     try:
         os.makedirs(os.path.dirname(ACCOUNT_MISSING_PATH), exist_ok=True)
+        try:
+            ids = sorted(a for a, r in accounts.accounts().items() if r.get('bound'))
+        except Exception:
+            ids = []
         with open(ACCOUNT_MISSING_PATH, 'w') as f:
-            json.dump({'at': time.time()}, f)
+            json.dump({'at': time.time(), 'reason': 'unset', 'accounts': ids}, f)
     except OSError as e:
         logging.warning(f"[reconciler] {ACCOUNT_MISSING_PATH} not written: {e}")
     return True
@@ -3735,7 +3739,7 @@ def _hold_singleton():
 # position read and every venue-minimum lookup. Not the heartbeat: GATED_MARKER must stay in step
 # with that one.
 PROGRESS_PATH = Path(p('state/heartbeat/reconciler_progress'))
-HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch._record()
+HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch.RECORD
 HANG_RECORD_FRESH_S = 900
 _progress_on = False
 _progress_err_logged = False

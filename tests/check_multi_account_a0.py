@@ -364,6 +364,9 @@ check(not os.path.exists(rec.SINGLETON_PATH) and "Reconciler started" not in run
 check(any("started for none" in r.stderr for r in runs), "⑮b …and says why in its log")
 check(rec.ACCOUNT_MISSING_EXIT not in (0, rec.DUPLICATE_EXIT, rec.CAPITAL_RESTART_EXIT)
       and os.path.exists(rec.ACCOUNT_MISSING_PATH), "⑮b its own exit code, and the marker file is there")
+_mk = json.load(open(rec.ACCOUNT_MISSING_PATH))
+check(_mk.get("reason") == "unset" and any("__a" in a for a in _mk.get("accounts") or []),
+      "⑮b …the marker says why (reason unset) and which accounts (multi-account C: the api's P1)", _mk)
 sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
 branch = sh[sh.index(f'"$EXIT_CODE" -eq {rec.ACCOUNT_MISSING_EXIT}'):]
 branch = branch[:branch.index("\n    fi\n")]  # that branch alone (its own `if` closes at the loop's indent)

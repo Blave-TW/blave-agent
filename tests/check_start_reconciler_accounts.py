@@ -251,6 +251,12 @@ check(os.path.exists(os.path.join(ws, "state", "accounts", "okx__a3", "HALT")),
 check(os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
       and not os.path.exists(os.path.join(ws, "state", "HALT")),
       "3 …state/accounts_runtime_missing says so; state/HALT is never written")
+try:
+    _mk = json.load(open(os.path.join(ws, "state", "accounts_runtime_missing")))
+except (OSError, ValueError) as e:
+    _mk = repr(e)
+check(_mk == {"reason": "runtime", "accounts": ["binance__a2", "okx__a3"]},
+      "3 …the marker names why (runtime) and the accounts nobody trades (multi-account C: the api's P1)", _mk)
 time.sleep(3)
 check(not running(ws, "binance__a2") and not running(ws, "okx__a3"), "3 …and they stay stopped while it lasts")
 

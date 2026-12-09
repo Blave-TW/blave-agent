@@ -24,6 +24,7 @@ append**:id 必須單調遞增、而且要比檔案現有最後一筆大(時鐘�
 """
 import logging
 import os
+import re
 
 _appender = None
 _unavailable_logged = False
@@ -59,6 +60,24 @@ def _resolve():
         return None
 
 
+_SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a[0-9]{1,3}$")
+
+
+def _with_account(payload):
+    """Several exchange accounts (spec multi-account-per-host v3 §9): `venue` is the exchange and
+    `account` the account id. A process started for one account (BLAVE_ACCOUNT) stamps its own; an
+    account id handed in as `venue` (an account process's book key) is split back. Nothing changes in
+    a process for no account."""
+    v = payload.get("venue")
+    m = _SCOPED_RE.match(v) if isinstance(v, str) else None
+    if m:
+        payload = dict(payload, venue=m.group(1), account=payload.get("account") or v)
+    acct = os.environ.get("BLAVE_ACCOUNT")
+    if acct and not payload.get("account"):
+        payload = dict(payload, account=acct)
+    return payload
+
+
 def emit(ev_type, **payload):
     """事件落檔。Best-effort:**永不 raise**——通知不能反過來炸掉下單或策略。
 
@@ -75,7 +94,7 @@ def emit(ev_type, **payload):
                 logging.info("[events] runtime events channel unavailable — "
                              "telegram-only on this machine")
             return None
-        return append(ev_type, {k: v for k, v in payload.items() if v is not None})
+        return append(ev_type, _with_account({k: v for k, v in payload.items() if v is not None}))
     except Exception as e:
         logging.warning(f"[events] emit {ev_type} failed: {e}")
         return None
