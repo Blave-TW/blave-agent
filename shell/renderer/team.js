@@ -76,7 +76,8 @@ function teamReset() {
   TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
   teamPaint();
 }
-function teamOpen() { TEAM.msg = null; TEAM.audit.open = false; teamPaint(); teamLoad(); }
+// 每次進 設定 › 團隊:本機記的拒收碼(同意時 api 回的)丟掉,照 api 現況重讀 machine_refusal
+function teamOpen() { TEAM.msg = null; TEAM.refused = null; TEAM.audit.open = false; teamPaint(); teamLoad(); }
 
 /* ── 錯誤碼 → 句子 ── */
 function teamErrText(r, ctx) {

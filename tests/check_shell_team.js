@@ -318,10 +318,10 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && got.noDetail.closed === 1 && got.noDetail.refused === null && got.noDetail.mr === "TEAM_HOST_STOPPED"
       && ["TEAM_HOST_OFF", "TEAM_HOST_CUT"].every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === "team.r.off"), got);
     // 重新進 設定 › 團隊(teamOpen):照 api 現況重讀 machine_refusal,主機好了那句就不再掛著
-    { set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT" }); T.on = true; T.inflight = false;
+    { set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT" }); T.refused = "PAYER_NO_CARD"; T.on = true; T.inflight = false;
       cx.window = { blave: { featureFlags: async () => ({ team: true }), team: async (op) => (op === "team" ? { ok: true, body: { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: null } } } : { ok: false }) } };
       const before = key(); vm.runInContext("teamOpen()", cx); await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
-      t("重新進 設定 › 團隊:重讀 machine_refusal,回報恢復後原因行消失", before === "team.r.noReport" && key() === null && !reason(), { before, after: key() }); } }
+      t("重新進 設定 › 團隊:重讀 machine_refusal、丟掉本機記的拒收碼(TEAM.refused),回報恢復後原因行消失", before === "team.r.noReport" && key() === null && T.refused === null && !reason(), { before, after: key(), refused: T.refused }); } }
 
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));
