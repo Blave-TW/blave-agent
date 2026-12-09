@@ -14,6 +14,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 - **風格規則那句認新舊兩組回測成本標籤(`agent_turn._STYLE_RULES`)**:lib 2026-12-08-f 起回測輸出印 `Cost per side`／`Total cost paid`(舊 lib 印 `Fee Rate`／`Total Fees`),新 runtime 會配到舊 lib,句子兩組都點名;「中文寫「交易成本」,不寫「手續費」」照舊(spec blave-vs-general-fixes §5)。測試 `tests/check_reply_format_plain.py`。
 
+- **模擬帳戶用語跟外殼對齊(`agent_turn`;走查 0174 TERMS 規則二,Wei 核准)**:外殼 0.1.74 把「模擬交易」改成「模擬帳戶」(`9c3754cf`)、en 記號 `tr.mode.paper` 改 `Paper`(`fddf29f6`),runtime 這邊沒跟。`_VENUE_NAMES` 的 paper 改 `("模擬帳戶", "Paper account")`(zh／en 都是 `cx.paperShort` 的 msgstr;`Paper` 是記號、不當帳戶名);上線現況那行「模擬帳戶:已連接／未連接」、規則句「真倉或模擬帳戶都算」「在模擬帳戶上跑穩的」、導航句「portfolio.venue=連接模擬帳戶或交易所」、`_SUGGEST_RULE`「模擬帳戶已連接」跟著改。「模擬盤」幾處沒動。workspace `references/portfolio-steps.md` 的「先用模擬帳戶」同批(blave-agent VERSION 2026-12-09-b)。測試 `tests/check_strategy_display_names.py`、`tests/check_deploy_prompt_010.py`(本來是紅的)、`tests/check_suggest_rule_026.py`。
+
 ## 1.1.189 — 2026-12-08
 
 - **策略管理的績效數字快取落到 state 目錄(`portfolio_reporter._manager_strategies`,`state/portfolio_figures.json`;spec agent-reporter-rescan-cpu-2026-12-08 改動 1)**:timer、`.path`、`account_reader` 的 kick 每次都是新行程,行程內的 `_STRATEGY_FIGURES_CACHE` 永遠不中,每份回報都整份解析每支 `stats.json`(openclaw-59 192MB)只為四個數字。鑰匙改成 `stats.json` 的 `(st_mtime_ns, st_size)`,存算好的數字不存回測;策略刪掉就清;檔壞、讀不到、寫不進去都當空快取,回報照送。本機合成資料(174 支、194MB)單次 CPU 2.7 秒 → 0.16 秒(含直譯器啟動)。測試 `tests/check_portfolio_figures_cache.py`(先紅後綠)。

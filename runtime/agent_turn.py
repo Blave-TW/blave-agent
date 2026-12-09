@@ -914,10 +914,10 @@ def _deploy_state_line(workspace=None, now=None):
             parts.append("已自動暫停:" + "、".join(map(nm, paused[:15])))
         if notlive:
             parts.append("還沒上線:" + "、".join(notlive))
-        parts.append("模擬交易:" + ("已連接" if paper else "未連接"))
+        parts.append("模擬帳戶:" + ("已連接" if paper else "未連接"))
         # 金額讀不到時「還沒上線」那一列不可信(本來就不列),後半句換成不推斷、請用戶去自動下單頁看(設計稽核 0.1.11 R-P2-3)
-        return ("[上線現況(機器事實,提議前先對照——有金額的策略和「自己排程的策略」都算已上線(真倉或模擬交易都算),不要再建議把它們加進策略組合或設金額;"
-                "在模擬交易上跑穩的,下一步是換真倉小額跑;"
+        return ("[上線現況(機器事實,提議前先對照——有金額的策略和「自己排程的策略」都算已上線(真倉或模擬帳戶都算),不要再建議把它們加進策略組合或設金額;"
+                "在模擬帳戶上跑穩的,下一步是換真倉小額跑;"
                 + ("「還沒上線」裡標了金額 0 的,只建議到「策略組合 › 配置」設金額;" if amounts is not None
                    else "金額讀不到時,不要推斷哪些策略還沒上線,也先不要建議上線;用戶問起,就請他到「策略組合 › 配置」看;")
                 + "講機器狀況時照「下單狀態」講,不是「執行中」就不要說策略正在跑或正在下單):"
@@ -2592,7 +2592,7 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         if not desktop and head.startswith(("帶我看", "带我看", "show me how")):
             parts.append(
                 "[導航句:回覆第一行單獨放 <nav>目標</nav>(portfolio.pos=設金額上線、"
-                "portfolio.venue=連接模擬交易或交易所、portfolio.run=啟動/恢復下單,三選一),"
+                "portfolio.venue=連接模擬帳戶或交易所、portfolio.run=啟動/恢復下單,三選一),"
                 "接著才給步驟。]"
             )
         if nav_topic(message):
@@ -2817,7 +2817,7 @@ _NO_NARRATION = (
 _VENUE_NAMES = {
     venue_traits.PRESIDENT: ("統一期貨", "President Futures"),
     venue_traits.CAPITAL: ("群益期貨", "Capital Futures"),
-    "paper": ("模擬交易", "Paper trading"),
+    "paper": ("模擬帳戶", "Paper account"),
 }
 
 # Telegram uses LEGACY Markdown (single-asterisk bold) and cannot render
@@ -2900,7 +2900,7 @@ _SUGGEST_RULE = (
     "（只管你主動提的建議；用戶自己要求的照做，見 AGENTS.md）；"
     "其他原因 → 挑一個針對它的優化方向\n"
     "- 策略組合裡已有兩支以上策略 → 「幫我跑一次組合優化」或「跑移動窗格回測」\n"
-    "- 已在模擬盤上（上線現況有金額、模擬交易已連接）且穩定跑一段時間、執行無異常 → 不再提「加進策略組合」，依標的分："
+    "- 已在模擬盤上（上線現況有金額、模擬帳戶已連接）且穩定跑一段時間、執行無異常 → 不再提「加進策略組合」，依標的分："
     "加密或台指期 → 「帶我看怎麼把〈策略名〉上小額實盤」；台股（個股、ETF）→ 「到策略組合看〈策略名〉的持股」"
     "（真帳的券商自動下單只接期貨商，股票策略不提實盤、券商）\n"
     "- 想實際跑但還沒綁任何交易所 → 「帶我看怎麼先綁模擬盤帳戶」\n"

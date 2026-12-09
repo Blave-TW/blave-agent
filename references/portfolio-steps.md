@@ -37,7 +37,7 @@ On mobile (narrow screens) the chat fills the screen — prepend one line:
 **Bind the paper venue / an exchange** (a key already pasted in chat: bind it with `lib.venue.bind` per AGENTS.md instead of sending this script):
 1. 點左側「自動下單」
 2. 點「連接帳戶」
-3. 按框底的「先用模擬交易」（real venue: pick its tile, fill in its API keys, then press「連接帳戶」）
+3. 按框底的「先用模擬帳戶」（real venue: pick its tile, fill in its API keys, then press「連接帳戶」）
 
 **Add to the portfolio / set amounts:**
 1. 點左側「策略組合」，切到「配置」分頁
@@ -57,7 +57,7 @@ The switcher at the top of the middle pane picks the side: 「這台電腦」 fo
 **Bind the paper venue / an exchange** (one venue at a time: if one is connected, 「設定」分頁 ›「解除連接」 first):
 1. 點左側「自動下單」
 2. 點「連接帳戶」
-3. 按框底的「先用模擬交易」（real venue: pick its tile, fill in its API keys, then press「連接帳戶」）
+3. 按框底的「先用模擬帳戶」（real venue: pick its tile, fill in its API keys, then press「連接帳戶」）
 
 **Add to the portfolio / set amounts:**
 1. 點左側「策略組合」，切到「配置」分頁

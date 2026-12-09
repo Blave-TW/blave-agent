@@ -47,7 +47,7 @@ for nm_, txt in (("_STYLE_RULES", S), ("_SUGGEST_RULE", at._SUGGEST_RULE), ("_SU
 t("沒有跟退路矛盾的「不寫資料夾名／不寫代號／不寫 STRATEGY_NAME」",
   not any(w in x for w in ("不寫資料夾名", "不寫代號", "STRATEGY_NAME", "底線代號")
           for x in (S, at._SUGGEST_ANCHOR_TAIL)) and "沒有才用 # Strategy:" not in at._SUGGEST_RULE)
-t("風格規則:交易所寫名稱不寫 id,統一／群益／模擬交易都在、中英都有",
+t("風格規則:交易所寫名稱不寫 id,統一／群益／模擬帳戶都在、中英都有",
   "不寫 id" in S and all(f"{k} 寫{zh}(英文 {en})" in S for k, (zh, en) in at._VENUE_NAMES.items())
   and {"president", "capital", "paper"} <= set(at._VENUE_NAMES))
 t("四個表面都掛到:WEB／LOCAL／Telegram 的格式規則都含 _STYLE_RULES",

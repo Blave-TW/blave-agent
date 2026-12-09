@@ -145,8 +145,8 @@ fresh({"a1": 100, "z": 0})
 t("#8 _trading_names 行為不變(下單設定的 key,金額 0 也算)", at._trading_names(WS) == {"a1", "z"}, at._trading_names(WS))
 
 # ── 0.1.11 B8 事實那一行 agent 會原樣講給用戶聽:列舉每一種狀態,內部名稱一個都不能出現(照畫面講「自動下單」) ──
-_RULE0 = ("[上線現況(機器事實,提議前先對照——有金額的策略和「自己排程的策略」都算已上線(真倉或模擬交易都算),不要再建議把它們加進策略組合或設金額;"
-          "在模擬交易上跑穩的,下一步是換真倉小額跑;")
+_RULE0 = ("[上線現況(機器事實,提議前先對照——有金額的策略和「自己排程的策略」都算已上線(真倉或模擬帳戶都算),不要再建議把它們加進策略組合或設金額;"
+          "在模擬帳戶上跑穩的,下一步是換真倉小額跑;")
 _RULE9 = "講機器狀況時照「下單狀態」講,不是「執行中」就不要說策略正在跑或正在下單):"
 HEAD_OK = _RULE0 + "「還沒上線」裡標了金額 0 的,只建議到「策略組合 › 配置」設金額;" + _RULE9
 HEAD_UNREAD = _RULE0 + "金額讀不到時,不要推斷哪些策略還沒上線,也先不要建議上線;用戶問起,就請他到「策略組合 › 配置」看;" + _RULE9
@@ -170,15 +170,15 @@ for name, line in b8:
     t(f"B8 {name}:事實那一行沒有內部名稱", bool(line) and not hits, hits or line)
 fresh(FUNDED)
 line = at._deploy_state_line(WS)
-t("B8 / P1-1 定稿:「自動下單沒在跑」「還沒上線」(金額 0 的加註)「模擬交易:已連接」;段名「[上線現況」、規則句逐字",
+t("B8 / P1-1 定稿:「自動下單沒在跑」「還沒上線」(金額 0 的加註)「模擬帳戶:已連接」;段名「[上線現況」、規則句逐字",
   "下單狀態:自動下單沒在跑(" in line and "還沒上線:eth_ti_1h(在策略組合、金額 0)、undeployed_one;" in line
-  and "模擬交易:已連接" in line and line.startswith(HEAD_OK), line)
+  and "模擬帳戶:已連接" in line and line.startswith(HEAD_OK), line)
 fresh({"a1": 100}, registry={"a1": {"type": "wait_for_bar"}, "typeb_cron": {"type": "cron"}})
 write("strategies/typeb_cron/strategy.py", "# Strategy: b\n")
 os.remove(os.path.join(WS, "state", "paper_ledger.json"))
 line = at._deploy_state_line(WS)
-t("B8 定稿:「自己排程的策略」(名冊與下單狀態的尾句)、「模擬交易:未連接」",
-  "自己排程的策略:typeb_cron" in line and ";「自己排程的策略」照自己的排程跑" in line and "模擬交易:未連接" in line, line)
+t("B8 定稿:「自己排程的策略」(名冊與下單狀態的尾句)、「模擬帳戶:未連接」",
+  "自己排程的策略:typeb_cron" in line and ";「自己排程的策略」照自己的排程跑" in line and "模擬帳戶:未連接" in line, line)
 
 # ── 0.1.11 code 稽核 P1-1:「還沒上線」照畫面的定義(上線中 = 金額 > 0)——金額 0 的算進去、帶註記、不出現在別列 ──
 def rows(line):
@@ -209,8 +209,8 @@ for i in range(20):
 nl = re.split(r"、(?![^()]*\))", rows(at._deploy_state_line(WS)).get("還沒上線", ""))
 t("複驗 R-P2-2 還沒上線超過 15 支:金額 0 的排最前面、註記不會被截掉(照舊最多 15 支)", nl[0] == "zz(在策略組合、金額 0)" and len(nl) == 15, nl[:3])
 src = open(os.path.join(ROOT, "runtime", "agent_turn.py"), encoding="utf-8").read()
-t("P1-1 同段 prompt 的舊詞:導航句「設金額上線 / 連接模擬交易或交易所」、里程碑「有回測、還沒上線」「就不提上線」",
-  "portfolio.pos=設金額上線、" in src and "portfolio.venue=連接模擬交易或交易所、" in src and "一支有回測、還沒上線的策略" in src and "就不提上線、" in src
+t("P1-1 同段 prompt 的舊詞:導航句「設金額上線 / 連接模擬帳戶或交易所」、里程碑「有回測、還沒上線」「就不提上線」",
+  "portfolio.pos=設金額上線、" in src and "portfolio.venue=連接模擬帳戶或交易所、" in src and "一支有回測、還沒上線的策略" in src and "就不提上線、" in src
   and "設金額/部署" not in src and "有回測但未部署" not in src and "就不提部署" not in src)
 t("P1-1 建議句的「加進策略組合」與「先綁模擬盤帳戶」(nav_topic 靠這些字附步驟)",
   "「帶我看怎麼把〈策略名〉加進策略組合」" in at._SUGGEST_RULE and "「帶我看怎麼先綁模擬盤帳戶」" in at._SUGGEST_RULE and at.nav_topic("帶我看怎麼把 BTC 均線交叉加進策略組合")
