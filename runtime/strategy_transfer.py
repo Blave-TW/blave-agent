@@ -302,11 +302,11 @@ def _crontab_lines():
 
 def taken_check(workspace):
     """→ taken(x): the folder or single-file layout exists, x is keyed in the 下單設定 (any of
-    amounts / weights / exchanges, amount 0 included), registered in state/deployments.json, or a
+    amounts / weights / exchanges / allocations, amount 0 included), registered in state/deployments.json, or a
     crontab line names it as a whole word. Reads once; unreadable → Refused, never "free"."""
     cfg = _load_json_or_empty(os.path.join(workspace, "manager", "portfolio_config.json"))
     keyed = set()
-    for k in ("amounts", "weights", "exchanges"):
+    for k in ("amounts", "weights", "exchanges", "allocations"):
         if isinstance(cfg.get(k), dict):
             keyed |= set(cfg[k])
     deployed = _load_json_or_empty(os.path.join(workspace, "state", "deployments.json"))

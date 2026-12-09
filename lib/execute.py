@@ -8,6 +8,11 @@ import threading
 import time
 from datetime import datetime, timezone
 try:
+    from lib.accounts import scoped_total as _scoped_total  # runtime/exec_style has its own copy
+except ImportError:  # half-updated workspace (lib/accounts.py not landed): no account but the legacy one
+    def _scoped_total(row):
+        return 0.0
+try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
     atomic_replace = os.replace
@@ -639,7 +644,8 @@ def portfolio_execution(config):
     hand-written one still reaches dispatch_order's loud market fallback.
     Without it (config last saved by a runtime before the global setting),
     derived from the legacy per-strategy map: each member with an amount > 0
-    weighs in with its amount behind its own spec (no entry = market); the
+    (summed over every account's `allocations`) weighs in with it behind its
+    own spec (no entry = market); the
     heaviest spec wins and a tie is market. Amount-weighted because the old
     rule let the largest contributor decide, so the big strategies' style is
     the one most of the volume already traded with."""
@@ -650,10 +656,11 @@ def portfolio_execution(config):
     amounts = cfg.get("amounts") if isinstance(cfg.get("amounts"), dict) else {}
     if not amounts and isinstance(cfg.get("weights"), dict):
         amounts = cfg["weights"]
+    allocations = cfg.get("allocations") if isinstance(cfg.get("allocations"), dict) else {}
     weight = {}
     for name, amt in amounts.items():
         try:
-            amt = float(amt)
+            amt = float(amt) + _scoped_total(allocations.get(name))
         except (TypeError, ValueError):
             continue
         if not amt > 0 or amt == float("inf"):

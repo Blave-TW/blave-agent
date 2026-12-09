@@ -44,6 +44,7 @@ import sdk_pin
 sdk = sdk_pin.load()
 
 import atomic_file  # noqa: E402
+import exec_style  # noqa: E402
 import model_prefs  # noqa: E402
 import sched_pack  # noqa: E402
 import session_store as ss  # noqa: E402
@@ -795,14 +796,54 @@ def _order_state(workspace, funded, scheduled=(), now=None):
         return "策略組合的金額讀不到,不確定有沒有照金額下單" + own
     if not funded:
         return "沒有策略設金額,不會照金額下單" + own
+    paused, beats, labels = _account_pauses(workspace, os.path.join(st, "heartbeat", "reconciler"))
+    if paused and len(paused) == len(beats):
+        return "每個交易所帳戶都已暫停(" + "、".join(paused) + ";要恢復由用戶按「啟動下單」或帳戶卡的「啟動這個帳戶」)"
+    held = (";這幾個帳戶已暫停、不下單:" + "、".join(paused)) if paused else ""
+    clock = now if now is not None else time.time()
+
+    def age(hb):
+        try:
+            return clock - os.path.getmtime(hb)
+        except OSError:
+            return None
+
+    ages = [a for a in (age(hb) for hb in {os.path.join(st, "heartbeat", "reconciler")} | set(beats.values()))
+            if a is not None]
+    if ages and min(ages) <= _RECONCILER_STALE_S:
+        # one account beating is not every account: a dead one that is not paused is named
+        dead = [labels[a] for a, hb in beats.items() if labels[a] not in paused
+                and (age(hb) is None or age(hb) > _RECONCILER_STALE_S)]
+        return "執行中" + held + ((";這幾個帳戶的自動下單沒在跑:" + "、".join(dead)) if dead else "")
+    return "自動下單沒在跑(照金額下單的策略目前不會下單)" + own + held
+
+
+def _account_pauses(workspace, legacy_beat):
+    """Several exchange accounts (spec multi-account-per-host v3 §5.4): (the names of the accounts whose
+    own pause is on, {account id: its reconciler heartbeat}, {account id: its name}) — ([], {}, {}) on a
+    machine with one. The original account's reconciler beats at `legacy_beat`, as before."""
+    root = os.path.join(workspace, "state", "accounts")
+    rows = _read_state_json(os.path.join(workspace, "manager", "accounts.json")).get("accounts")
+    rows = rows if isinstance(rows, dict) else {}
     try:
-        age = (now if now is not None else time.time()) - os.path.getmtime(
-            os.path.join(st, "heartbeat", "reconciler"))
+        folders = os.listdir(root)
     except OSError:
-        age = None
-    if age is not None and age <= _RECONCILER_STALE_S:
-        return "執行中"
-    return "自動下單沒在跑(照金額下單的策略目前不會下單)" + own
+        folders = []
+    ids = sorted(a for a in set(folders) | set(rows) if _ACCOUNT_DIR_RE.match(str(a)))
+    if not ids:
+        return [], {}, {}
+    beats, paused, labels = {}, [], {}
+    for a in ids:
+        beats[a] = os.path.join(root, a, "heartbeat", "reconciler") if "__a" in a else legacy_beat
+        name = rows.get(a, {}).get("name") if isinstance(rows.get(a), dict) else None
+        name = str(name or "")[:20].translate(_NAME_FOLD)
+        labels[a] = f"{name}({a})" if name and _name_ok(name) else a
+        if os.path.exists(os.path.join(root, a, "HALT")):
+            paused.append(labels[a])
+    return paused, beats, labels
+
+
+_ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")
 
 
 def _paused_one(workspace, names, funded=()):
@@ -3694,7 +3735,8 @@ def _trading_amounts(workspace):
     自己讀**:那個函式刻意相對 cwd,而 runtime 的 cwd 是 /opt/blave-agent/current,呼叫它永遠
     讀到空,每一次實盤 tick 都會被標成「正在跑回測」。讀法同 lib/portfolio:UI 鏡像
     (manager/amounts.ui.json)有效就以它的 amounts 為準,否則 portfolio_config 的 amounts,
-    再否則舊版 weights(值是權重,只拿來分 >0 與 0)。值讀不懂的當 0。
+    再否則舊版 weights(值是權重,只拿來分 >0 與 0)。值讀不懂的當 0。金額是各帳戶加總:同一份來源的
+    `allocations` 裡非原帳戶(`<venue>__a<n>`)的格子加上去,只分到別的帳戶的策略才算在跑。
     portfolio_config.json 在但讀不出來 → None(「讀不到」≠「沒設」;lib.portfolio 這時會 raise)。"""
     bad = object()
 
@@ -3711,20 +3753,21 @@ def _trading_amounts(workspace):
             return float(v)
         except (TypeError, ValueError):
             return 0.0
-    src = None
+    src, alloc = None, None
     ui = load("amounts.ui.json")
     if isinstance(ui, dict) and isinstance(ui.get("amounts"), dict) and isinstance(ui.get("exchanges"), dict):
-        src = ui["amounts"]
+        src, alloc = ui["amounts"], ui.get("allocations")
     else:
         cfg = load("portfolio_config.json")
         if cfg is bad:
             return None
         if isinstance(cfg, dict):
             if isinstance(cfg.get("amounts"), dict):
-                src = cfg["amounts"]
+                src, alloc = cfg["amounts"], cfg.get("allocations")
             elif isinstance(cfg.get("weights"), dict):
                 src = cfg["weights"]
-    return {str(k): num(v) for k, v in (src or {}).items()}
+    alloc = alloc if isinstance(alloc, dict) else {}
+    return {str(k): num(v) + exec_style._scoped_total(alloc.get(k)) for k, v in (src or {}).items()}
 
 
 def _trading_names(workspace):

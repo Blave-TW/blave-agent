@@ -926,6 +926,10 @@ def main():
     ).start()
 
     _clear_stop_flags()
+    try:   # before anything trades: manager/start_reconciler.sh reads it (portfolio_reporter.write_runtime_caps)
+        portfolio_reporter.write_runtime_caps(getattr(command_listener, "ACCOUNTS_CAPS", 0))
+    except Exception as e:
+        print(f"[web_bridge] runtime caps not written: {type(e).__name__}: {e}", file=sys.stderr)
     _resume_queue()
     threading.Thread(target=turn_slots.keep_fresh, args=(_running_slots,), daemon=True,
                      name="turn-slot-keeper").start()

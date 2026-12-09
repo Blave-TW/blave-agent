@@ -17,6 +17,7 @@ machine back from sleep each get the full threshold.
 Import-safe, stdlib only (the cloud updater imports every runtime module as a health check)."""
 import json
 import os
+import re
 import time
 
 import atomic_file
@@ -30,28 +31,57 @@ HALT_RETRY_S = 60        # a HALT that could not be written (full disk) is tried
 HALT_SOURCE = "hang_watch"  # not in api agent_events._HALT_AUTO_SOURCES: reconciler_hang_halted is the P1
 HALT_REASON = "reconciler hung 3 times within 1h — paused; press 啟動下單 to resume"
 
-PROGRESS = os.path.join("state", "heartbeat", "reconciler_progress")
-RECORD = os.path.join("state", "execution", "hang_kill.json")
-KILLS = os.path.join("state", "execution", "hang_kills.json")
-INFLIGHT_DIR = os.path.join("state", "execution", "inflight")
+_SCOPED_RE = re.compile(r"^[a-z0-9]{2,20}__a[0-9]{1,3}$")
+
+
+def p(path, account=None):
+    """One exchange account's copy of a state/ path (= lib/accounts.p; the runtime imports no workspace
+    code): an added account's under state/accounts/<id>/, the original account's (and None's) where it
+    always was."""
+    if not account or not _SCOPED_RE.match(str(account)):
+        return path
+    return os.path.join("state", "accounts", account, os.path.relpath(path, "state"))
+
+
+# the original account's paths (as before; = manager/reconciler's); an added account's: p(<one>, account)
+PROGRESS = p(os.path.join("state", "heartbeat", "reconciler_progress"))
+RECORD = p(os.path.join("state", "execution", "hang_kill.json"))
+KILLS = p(os.path.join("state", "execution", "hang_kills.json"))
+INFLIGHT_DIR = p(os.path.join("state", "execution", "inflight"))
+
+
+def _progress(account=None):
+    return p(PROGRESS, account)
+
+
+def _record(account=None):
+    return p(RECORD, account)
+
+
+def _kills(account=None):
+    return p(KILLS, account)
+
+
+def _inflight_dir(account=None):
+    return p(INFLIGHT_DIR, account)
 
 
 def _pid(v):
     return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
 
 
-def stamp_doc(ws):
+def stamp_doc(ws, account=None):
     """The stamp's content ({pid, ppid, at, v}), None when unreadable."""
     try:
-        doc = atomic_file.load_json(os.path.join(ws, PROGRESS), encoding="utf-8")
+        doc = atomic_file.load_json(os.path.join(ws, _progress(account)), encoding="utf-8")
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None
 
 
-def stamp(ws):
+def stamp(ws, account=None):
     """(pid, mtime, ppid|None) of the progress stamp, None when absent, unreadable or not a pid."""
-    path = os.path.join(ws, PROGRESS)
+    path = os.path.join(ws, _progress(account))
     try:
         mtime = os.path.getmtime(path)
         doc = atomic_file.load_json(path, encoding="utf-8")
@@ -64,8 +94,10 @@ def stamp(ws):
 class Watch:
     """One per watcher; the clock is injectable for tests."""
 
-    def __init__(self, ws, clock=time.time):
-        self.ws, self.clock = ws, clock
+    def __init__(self, ws, clock=time.time, account=None):
+        """`account` = the exchange account whose reconciler this one watches (one each, spec
+        multi-account-per-host v3 §4.2); None = the machine's only one."""
+        self.ws, self.clock, self.account = ws, clock, account
         self._key = self._first_seen = self._last_check = self._gap_end = None
         self.target = None    # the stamp's pid after a matching stall()
         self._done = {}       # key -> until when it is left alone (handled once, or skipped)
@@ -99,7 +131,7 @@ class Watch:
         key = pid if key is None else key
         if key != self._key:
             self._key, self._first_seen = key, now
-        st = stamp(self.ws)
+        st = stamp(self.ws, self.account)
         self.target = None
         if st is None or not (st[0] == pid or (via_parent and st[2] == pid)):
             return None
@@ -107,9 +139,9 @@ class Watch:
         return max(0.0, now - max(st[1], self._first_seen, self._gap_end or 0.0))
 
 
-def recent_kills(ws, now):
+def recent_kills(ws, now, account=None):
     try:
-        ats = atomic_file.load_json(os.path.join(ws, KILLS), encoding="utf-8").get("at")
+        ats = atomic_file.load_json(os.path.join(ws, _kills(account)), encoding="utf-8").get("at")
     except (OSError, ValueError, AttributeError):
         return []
     return [a for a in ats if isinstance(a, (int, float)) and 0 <= now - a <= STREAK_WINDOW_S] \
@@ -123,14 +155,14 @@ def _write(ws, rel, doc):
         json.dump(doc, f)
 
 
-def _inflight_keys(ws):
+def _inflight_keys(ws, account=None):
     try:
-        return sorted(n[:-5] for n in os.listdir(os.path.join(ws, INFLIGHT_DIR)) if n.endswith(".json"))
+        return sorted(n[:-5] for n in os.listdir(os.path.join(ws, _inflight_dir(account))) if n.endswith(".json"))
     except OSError:
         return []
 
 
-def act(ws, pid, kill, trip_halt, log, now=None, audit=None):
+def act(ws, pid, kill, trip_halt, log, now=None, audit=None, account=None):
     """The stall is confirmed and the caller holds its lock: kill `pid` (or not). Returns
     "kill", "halt" (HALT tripped, then killed), "skip" (4th and later in the window),
     "halt_failed" (HALT not written) or "kill_failed" (the kill raised; not counted) — the last
@@ -138,9 +170,12 @@ def act(ws, pid, kill, trip_halt, log, now=None, audit=None):
     trip_halt() returns True when it tripped the HALT, False when one was already on (the
     user's own pause keeps its source) — only the first makes the record say halt, so the next
     reconciler does not announce an automatic pause that is the user's.
-    The record is written before the kill: the next reconciler sends the one notice from it."""
+    The record is written before the kill: the next reconciler sends the one notice from it.
+    `account`: an exchange account's reconciler — its own record and streak (trip_halt is the
+    caller's: that account's pause)."""
     now = time.time() if now is None else now
-    kills = recent_kills(ws, now)
+    record, kills_rel = _record(account), _kills(account)
+    kills = recent_kills(ws, now, account)
     if len(kills) >= HALT_AT:
         log(f"reconciler (pid {pid}) hung again — {len(kills)} kills within the hour, left alone")
         return "skip"
@@ -154,8 +189,8 @@ def act(ws, pid, kill, trip_halt, log, now=None, audit=None):
                 f"({type(e).__name__}: {e}) — not killed")
             return "halt_failed"
     try:
-        _write(ws, RECORD, {"pid": pid, "at": now, "inflight": _inflight_keys(ws), "halt": halt})
-        _write(ws, KILLS, {"at": kills + [now]})
+        _write(ws, record, {"pid": pid, "at": now, "inflight": _inflight_keys(ws, account), "halt": halt})
+        _write(ws, kills_rel, {"at": kills + [now]})
     except OSError as e:
         log(f"hang record not written ({type(e).__name__}: {e}) — killing anyway")
     try:
@@ -166,13 +201,13 @@ def act(ws, pid, kill, trip_halt, log, now=None, audit=None):
         if halt and audit:
             # the HALT is on (source hang_watch, P3) but no reconciler_hang_halted will follow
             audit("hang_kill_failed", pid=pid, halt=True, error=f"{type(e).__name__}: {e}"[:200])
-        for rel, doc in ((KILLS, {"at": kills}),):
+        for rel, doc in ((kills_rel, {"at": kills}),):
             try:
                 _write(ws, rel, doc)
             except OSError:
                 pass
         try:
-            os.remove(os.path.join(ws, RECORD))
+            os.remove(os.path.join(ws, record))
         except OSError:
             pass
         return "kill_failed"

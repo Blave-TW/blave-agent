@@ -207,20 +207,32 @@ def _binance_restrictions(api_key, secret):
     not match this machine" is the single most likely refusal. A RATE_LIMITED
     answer also arms a module-level cooldown (_binance_rl_until) that every
     later call refuses inside, without a request."""
-    import hashlib
-    import hmac
-    global _binance_rl_until
     if time.monotonic() < _binance_rl_until:
         # inside the cooldown: refuse without touching the network. No seconds
         # in the message on purpose — this string is shown to the user as is,
         # and "try again in N seconds" is a promise the exact N would have to
         # earn; the UI says "in a few minutes" instead (audit M-1).
         raise _BinanceCheckFailed("RATE_LIMITED", "backing off from Binance's rate limit")
+    return _binance_signed_get("https://api.binance.com/sapi/v1/account/apiRestrictions", api_key, secret)
+
+
+def _binance_futures_account(api_key, secret):
+    """GET /fapi/v2/account → the USDⓈ-M futures account (its `canTrade`). The second question
+    _binance_bind_check asks a key /sapi refuses: a lead trading portfolio's key "can only be utilized
+    for Futures trading" (Binance's copy-trading key FAQ), so its permissions are read here instead.
+    Same errors, codes and cooldown as _binance_restrictions."""
+    if time.monotonic() < _binance_rl_until:
+        raise _BinanceCheckFailed("RATE_LIMITED", "backing off from Binance's rate limit")
+    return _binance_signed_get("https://fapi.binance.com/fapi/v2/account", api_key, secret)
+
+
+def _binance_signed_get(url, api_key, secret):
+    import hashlib
+    import hmac
+    global _binance_rl_until
     q = f"timestamp={int(time.time() * 1000)}&recvWindow=10000"
     sig = hmac.new(secret.encode(), q.encode(), hashlib.sha256).hexdigest()
-    req = urllib.request.Request(
-        f"https://api.binance.com/sapi/v1/account/apiRestrictions?{q}&signature={sig}",
-        headers={"X-MBX-APIKEY": api_key})
+    req = urllib.request.Request(f"{url}?{q}&signature={sig}", headers={"X-MBX-APIKEY": api_key})
     try:
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.loads(r.read().decode("utf-8"))
@@ -276,6 +288,8 @@ def _binance_bind_check(env):
     try:
         r = _binance_restrictions(key, secret)
     except _BinanceCheckFailed as e:
+        if e.code in _BINANCE_FUTURES_ONLY_CODES:
+            return _binance_futures_only_check(key, secret, e)
         raise ValueError(f"{e.code}: could not verify the key's permissions with "
                          f"Binance ({e}) — not saved")
     except Exception as e:  # urllib raises half a dozen types; none may pass
@@ -295,6 +309,29 @@ def _binance_bind_check(env):
     return {"checked": True, "code": "OK" if r["ipRestrict"] else "NO_IP_RESTRICT",
             "ipRestrict": r["ipRestrict"], "spot": r["enableSpotAndMarginTrading"],
             "futures": r["enableFutures"]}
+
+
+# /sapi refusing the key (-2015: a lead trading portfolio's key is futures-only): the futures account
+# is asked instead. Anything else — a 5xx, an HTML page, network, clock, rate limit, bad secret — is
+# about the request, not the key, and stays the refusal it was.
+_BINANCE_FUTURES_ONLY_CODES = ("IP_OR_KEY",)
+
+
+def _binance_futures_only_check(key, secret, sapi_error):
+    """A key /sapi refuses passes only when the futures account itself reads and says it can trade —
+    the same fail-closed bar: no answer, or no boolean `canTrade`, is the /sapi refusal as it was."""
+    try:
+        acct = _binance_futures_account(key, secret)
+    except Exception:  # noqa: BLE001 — /fapi not answering either: the key fails as /sapi said
+        raise ValueError(f"{sapi_error.code}: could not verify the key's permissions with "
+                         f"Binance ({sapi_error}) — not saved")
+    if not isinstance(acct, dict) or not isinstance(acct.get("canTrade"), bool):
+        raise ValueError("UNKNOWN: Binance's futures account answer could not be read — not saved")
+    if not acct["canTrade"]:
+        raise ValueError("TRADING_DISABLED: 這把金鑰沒有開交易權限(現貨與合約都沒開),沒有儲存 "
+                         "(neither spot nor futures trading is enabled on this key — not saved)")
+    # its whitelist cannot be read from here: neither OK nor NO_IP_RESTRICT is known to be true
+    return {"checked": True, "code": "FUTURES_ONLY", "ipRestrict": None, "spot": False, "futures": True}
 
 
 # The desktop's check for each venue it may bind besides Binance (which has its
@@ -1224,8 +1261,9 @@ def _cmd_credentials(args):
     Withdrawal permission is not gated anywhere (Wei 2026-10-15).
 
     Ack shape (`_send_ack`). Success: `result` = {"credentials": N, "binance":
-    {"checked": true, "code": "OK"|"NO_IP_RESTRICT", "ipRestrict", "spot",
-    "futures"} | null, "book_account"?: {venue: "ok"|"reset"|"unreadable"|
+    {"checked": true, "code": "OK"|"NO_IP_RESTRICT"|"FUTURES_ONLY", "ipRestrict", "spot",
+    "futures"} | null (FUTURES_ONLY: /sapi refused the key and the futures account
+    says it can trade — a lead portfolio's key; ipRestrict null = not readable), "book_account"?: {venue: "ok"|"reset"|"unreadable"|
     "transient"}} — `book_account` = what the bind-time account-id read decided
     for each venue's book (_bind_book_accounts; absent when nothing was read);
     `binance` is null when the payload was not a Binance

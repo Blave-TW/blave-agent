@@ -72,6 +72,7 @@ Protective orders, read by lib.venue_wiring.resize_protection:
 """
 
 import os
+import re
 
 CAPITAL = "capital"
 PRESIDENT = "president"
@@ -207,6 +208,13 @@ TRAITS = {
 }
 
 _DEFAULTS = {"auto_wire": True, "perp": True}
+
+
+def venue_of(account_id):
+    """`binance__a2` → `binance`, an id as given otherwise: an exchange account's venue (lib.accounts.venue_of,
+    here so every lookup by venue can take it without importing lib.accounts)."""
+    m = re.match(r"^([a-z0-9]{2,20})__a[0-9]{1,3}$", account_id) if isinstance(account_id, str) else None
+    return m.group(1) if m else account_id
 
 
 def get(venue, trait):
