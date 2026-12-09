@@ -1980,8 +1980,9 @@ def _merged_outcome(account_ids, codes, started, ok):
     done = [r for r in recs.values() if r]
     unclosed = [u for r in done for u in (r.get("unclosed") or [])]
     missing = sorted(a for a, r in recs.items() if r is None)
-    unclosed += [{"key": "*", "venue": a, "why": "not_run", "msg": f"close-all: {a} did not finish "
-                  f"(exit {codes.get(a)})", "reply": None} for a in missing]
+    # an account that did not finish goes first: the cap below never drops it
+    unclosed = [{"key": "*", "venue": a, "why": "not_run", "msg": f"close-all: {a} did not finish "
+                 f"(exit {codes.get(a)})", "reply": None} for a in missing] + unclosed
     more = max(0, len(unclosed) - MERGED_UNCLOSED_MAX)
     unclosed = [dict(u, msg=_cut(u.get("msg")), reply=_cut(u.get("reply")))
                 for u in unclosed[:MERGED_UNCLOSED_MAX]]
@@ -2000,14 +2001,15 @@ def _merged_outcome(account_ids, codes, started, ok):
             **({"unclosed_more": more} if more else {})}
 
 
-# The reporter ships the merged record only under 64 KB (portfolio_reporter._small_json): the rows and
-# their texts are capped here; each account's own record keeps them whole.
+# The reporter ships the merged record only under 64 KB on disk (portfolio_reporter._small_json; written
+# utf-8, not escaped): the rows and their texts' bytes are capped here; each account's own record keeps
+# them whole.
 MERGED_UNCLOSED_MAX = 150
-MERGED_TEXT_MAX = 100
+MERGED_TEXT_BYTES = 100
 
 
 def _cut(text):
-    return text[:MERGED_TEXT_MAX] if isinstance(text, str) else text
+    return text.encode("utf-8")[:MERGED_TEXT_BYTES].decode("utf-8", "ignore") if isinstance(text, str) else text
 
 
 def _account_summary(rec):

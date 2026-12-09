@@ -710,6 +710,15 @@ def _retry_parks():
     return {a[0] for a, _, _, _ in left}
 
 
+def _this_accounts(row):
+    """Is this row of a file every exchange account writes (order_errors.json, orders.jsonl) this
+    process's? A row without `account`, or with the original account's id, is the original account's;
+    a process with no BLAVE_ACCOUNT, or the original account's, is the original account's."""
+    def key(acct):
+        return acct if isinstance(acct, str) and acct and venue_of(acct) != acct else None
+    return key(row.get('account')) == key(os.environ.get('BLAVE_ACCOUNT'))
+
+
 def mark_inflight_released(ids, interrupted=False):
     """The 全部平倉 rows of in-flight orders (inflight_id = the marker's file name) end in place:
     released once the marker is gone. interrupted = reap_dead_inflight took it (that P1 —
@@ -718,7 +727,7 @@ def mark_inflight_released(ids, interrupted=False):
         path = 'manager/order_errors.json'
         rows = _order_errors_for_update(path)
         hit = [r for r in rows or [] if isinstance(r, dict) and r.get('inflight_id') in ids
-               and not r.get('released')]
+               and not r.get('released') and _this_accounts(r)]
         if not hit:
             return
         now = datetime.utcnow().isoformat()
@@ -737,7 +746,7 @@ def mark_inflight_released(ids, interrupted=False):
 
 
 def _filled_since(symbol, ts):
-    """Did the book get a fill on this symbol at or after ts (orders.jsonl)?"""
+    """Did this account's book get a fill on this symbol at or after ts (orders.jsonl)?"""
     try:
         with open(_ORDERS_LOG_PATH) as f:
             for ln in f:
@@ -747,7 +756,7 @@ def _filled_since(symbol, ts):
                     e = json.loads(ln)
                 except ValueError:
                     continue
-                if e.get('symbol') == symbol and str(e.get('ts') or '') >= str(ts or '') and any(
+                if e.get('symbol') == symbol and _this_accounts(e) and str(e.get('ts') or '') >= str(ts or '') and any(
                         float(l.get('executed_qty') or 0) > 0 for l in e.get('legs') or []):
                     return True
     except OSError:
@@ -756,7 +765,8 @@ def _filled_since(symbol, ts):
 
 
 def _close_inflight_rows():
-    """Each round: 全部平倉 rows whose inflight marker is gone end (mark_inflight_released)."""
+    """Each round: 全部平倉 rows whose inflight marker is gone end (mark_inflight_released, which takes this
+    process's account's rows only: the markers are its own)."""
     try:
         rows = load_json('manager/order_errors.json')
     except (OSError, ValueError):

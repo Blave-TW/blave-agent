@@ -3579,9 +3579,13 @@ def _account_missing():
         except Exception:
             ids = []
         tmp = f"{ACCOUNT_MISSING_PATH}.{os.getpid()}.tmp"   # whole or not at all: the reporter reads it any time
-        with open(tmp, 'w') as f:
-            json.dump({'at': time.time(), 'reason': 'unset', 'accounts': ids}, f)
-        atomic_replace(tmp, ACCOUNT_MISSING_PATH)
+        try:
+            with open(tmp, 'w') as f:
+                json.dump({'at': time.time(), 'reason': 'unset', 'accounts': ids}, f)
+            atomic_replace(tmp, ACCOUNT_MISSING_PATH)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
     except OSError as e:
         logging.warning(f"[reconciler] {ACCOUNT_MISSING_PATH} not written: {e}")
     return True

@@ -12,6 +12,8 @@ logs its account and keeps a round marker open 2 s out of every 4.
      ROLLBACK_MISSES checks without the handshake pause nothing and stop nothing (multi-account C, B audit R-P2-1)
   7  the watchdog starting inside that gap (a boot): the legacy account runs, an added one waits unpaused, then
      starts when the caps land
+  8  the rollback marker lands only by a rename of a whole temp file: with `mv` refused, the reporter never
+     sees one at all (never half of one)
   5  TERM to the watchdog stops every reconciler it started
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
@@ -86,9 +88,10 @@ def set_version(ws, v):
         f.write(v + "\n")
 
 
-def start(ws, recheck="1"):
+def start(ws, recheck="1", path_first=None):
     env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
-    env.update({"PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ["PATH"],
+    env.update({"PATH": (path_first + os.pathsep if path_first else "") + os.path.dirname(sys.executable)
+                + os.pathsep + os.environ["PATH"],
                 "BLAVE_AGENT_HOME": os.path.dirname(ws), "BLAVECLAW_HOME": os.path.dirname(ws),
                 "BLAVE_ACCOUNTS_RECHECK_S": recheck})
     out = open(os.path.join(os.path.dirname(ws), "watchdog.log"), "w")
@@ -140,9 +143,6 @@ _legacy = _sh[_sh.index('        if [ "$mode" = "legacy" ]; then\n            if
 _legacy = _legacy[:_legacy.index('        elif [ "$mode" = "accounts" ]; then')]
 check("notify" not in _legacy and "state/accounts_runtime_missing" in _legacy,
       "0 no handshake: the marker is written and no notify sent (the event is the notice)", _legacy)
-check("> state/accounts_runtime_missing.tmp" in _legacy and "mv -f state/accounts_runtime_missing.tmp "
-      "state/accounts_runtime_missing" in _legacy and "> state/accounts_runtime_missing " not in _legacy,
-      "0 …written whole: a temp file, then mv (the reporter never reads half of it)", _legacy)
 
 # 1. one account
 ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "single")
@@ -239,6 +239,28 @@ check(ok and nothing_paused(ws) and starts(ws, "binance") == 1,
 stop(p, ws, ALL)
 
 # 2–5. three accounts
+# 8. the marker only ever lands by rename: `mv` refused here, so it must never appear
+ws = make(THREE, "atomic")
+set_version(ws, "1.1.191")
+write_caps(ws, "1.1.190")   # no handshake from the start
+shim = os.path.join(os.path.dirname(ws), "shim")
+os.makedirs(shim)
+with open(os.path.join(shim, "mv"), "w") as f:
+    f.write("#!/bin/sh\necho refused >> \"$(dirname \"$0\")/mv.log\"\nexit 1\n")
+os.chmod(os.path.join(shim, "mv"), 0o755)
+p = start(ws, path_first=shim)
+tmp = os.path.join(ws, "state", "accounts_runtime_missing.tmp")
+ok = wait_for(lambda: os.path.exists(os.path.join(shim, "mv.log")), 60)
+try:
+    tmp_doc = json.load(open(tmp))
+except (OSError, ValueError) as e:
+    tmp_doc = repr(e)
+check(ok and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+      and tmp_doc == {"reason": "runtime", "accounts": ["binance__a2", "okx__a3"]},
+      "8 the rollback marker is written whole to a temp file and lands only by rename (mv refused: none at all)",
+      (ok, tmp_doc))
+stop(p, ws, ALL)
+
 ws = make(THREE, "multi")
 set_version(ws, "1.1.190")
 with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:

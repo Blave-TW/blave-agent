@@ -19,6 +19,7 @@ Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part s
   I  machine events from an account process carry `venue` = the exchange and `account` = the account id
   J  state/accounts_runtime_missing ({reason, accounts}) goes out once as the accounts_runtime_missing event
   K  order_errors.json rows from an account process carry `account` (`exchange` stays the exchange)
+  L  each account process ends only its own 全部平倉 in-flight rows, and counts only its own fills
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_c.py
 """
@@ -203,8 +204,28 @@ try:
 finally:
     accounts.env_accounts = _real_env_accounts
 doc = read("manager/account.json")
-check(set(doc["venues"]) == {"binance"} and len(READS) == 1,
-      "B lib/accounts raising: the original account is read and account.json written all the same", doc)
+check(set(doc["venues"]) == {"binance", "binance__a2", "okx__a3"} and len(READS) == 1
+      and doc["venues"]["binance"]["ok"] is True
+      and all(doc["venues"][a]["error"]["stage"] == "accounts_lib" and doc["venues"][a]["ok"] is False
+              for a in ("binance__a2", "okx__a3"))
+      and set(read("manager/flow_state.json")) == {"binance", "binance__a2", "okx__a3"},
+      "B lib/accounts raising: the original account read, the added ones kept as not read (no false unbind), "
+      "their cursors kept", doc)
+import contextlib as _ctx  # noqa: E402
+import io as _io  # noqa: E402
+
+import lib as _lib_pkg  # noqa: E402
+
+_saved_mod, _err_buf = sys.modules.get("lib.accounts"), _io.StringIO()
+sys.modules["lib.accounts"] = None   # a lib from before accounts: the import fails
+del _lib_pkg.accounts
+try:
+    with _ctx.redirect_stderr(_err_buf):
+        _got = ar._scoped_accounts({"BINANCE__A2_API_KEY": "A2KEY"})
+finally:
+    sys.modules["lib.accounts"] = _lib_pkg.accounts = _saved_mod
+check(_got == [] and "lib/accounts failed" not in _err_buf.getvalue(),
+      "B no lib/accounts.py yet: no added account, and nothing logged each minute", _err_buf.getvalue())
 
 write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
 READS.clear()
@@ -325,6 +346,53 @@ check(_h5 and _h5 != a2["identity_hash"] and os.path.exists(pr.IDENTITY_KEY_PATH
       "C only a missing key makes a new one (and so a new hash)")
 write(pr.IDENTITY_KEY_PATH, _good)
 os.chmod(pr.IDENTITY_KEY_PATH, 0o600)
+
+# making the key fails (C recheck P2-S1): no hash, nothing rebuilt — and the report still goes out
+rm(pr.IDENTITY_KEY_PATH)
+os.symlink(os.path.join(BASE, "nowhere", "key"), pr.IDENTITY_KEY_PATH)   # dangling
+_r = pr.build_report()
+_a2 = next(r for r in _r["trade_accounts"] if r["id"] == "binance__a2")
+check(_a2["identity_hash"] is None and os.path.islink(pr.IDENTITY_KEY_PATH),
+      "C a dangling link where the key goes: the report still builds, no hash, the link left alone (no recursion)")
+try:
+    _direct = pr.identity_key()
+except RecursionError as e:
+    _direct = e
+check(_direct is None, "C …identity_key() itself reads once more after making it, then gives up (no recursion)", _direct)
+os.remove(pr.IDENTITY_KEY_PATH)
+_real_link = pr.os.link
+pr.os.link = lambda a, b: (_ for _ in ()).throw(PermissionError("read-only state/"))
+try:
+    _r = pr.build_report()
+finally:
+    pr.os.link = _real_link
+_a2 = next(r for r in _r["trade_accounts"] if r["id"] == "binance__a2")
+check(_a2["identity_hash"] is None and not os.path.exists(pr.IDENTITY_KEY_PATH)
+      and not [f for f in os.listdir("state") if "identity_key" in f],
+      "C the key cannot be made (read-only state/, full disk, no hard links): the report still builds, no hash, "
+      "no temp file left")
+
+# two reporters making it at once (C recheck P3-A): the one that comes second keeps the first one's key
+write(pr.IDENTITY_KEY_PATH, _good)
+os.chmod(pr.IDENTITY_KEY_PATH, 0o600)
+_calls = [0]
+_real_rb2 = pr.atomic_file.read_bytes
+
+
+def _first_missing(path):
+    if path == pr.IDENTITY_KEY_PATH and not _calls[0]:
+        _calls[0] += 1
+        raise FileNotFoundError(path)   # it read before the other reporter's key landed
+    return _real_rb2(path)
+
+
+pr.atomic_file.read_bytes = _first_missing
+try:
+    _k = pr.identity_key()
+finally:
+    pr.atomic_file.read_bytes = _real_rb2
+check(_k == bytes.fromhex(_good.strip()) and open(pr.IDENTITY_KEY_PATH).read() == _good,
+      "C a key made by another reporter in between is kept, never replaced (same hashes from both)")
 check(rows["okx__a3"]["name"] == "OKX" and rows["binance__a2"]["account"]["equity"] == 100.0
       and rows["binance"]["account"]["equity"] == 100.0, "C unlisted account: the exchange's name; each read joined",
       rows["okx__a3"])
@@ -382,6 +450,23 @@ check(len(json.dumps(rec, ensure_ascii=False).encode()) < 64 * 1024 and rec.get(
       and all(len(u["msg"]) <= 100 and len(u["reply"]) <= 100 for u in rec["unclosed"]),
       "C the whole merged record stays under the reporter's 64 KB: rows and texts capped, the rest counted",
       (len(json.dumps(rec)), rec.get("unclosed_more")))
+# the cap is on bytes as written (utf-8): Chinese broker replies are 3 bytes a character (C recheck P3-C)
+cjk = dict(big, unclosed=[{"key": f"K{i}", "venue": "x", "why": "error", "msg": "委託失敗" * 75,
+                           "reply": "保證金不足" * 60} for i in range(60)])
+for a in five:
+    write(flatten._account_last_path(a), cjk)
+rec = flatten._merged_outcome(five, {}, 1e9, True)
+check(len(json.dumps(rec, ensure_ascii=False).encode()) < 64 * 1024
+      and all(len(u["msg"].encode()) <= 100 for u in rec["unclosed"]),
+      "C …with Chinese messages too: capped by bytes, the whole record under 64 KB",
+      len(json.dumps(rec, ensure_ascii=False).encode()))
+# an account that did not finish is never the row the cap drops (C recheck P3-C2)
+for a in five[:4]:
+    write(flatten._account_last_path(a), big)
+rm(flatten._account_last_path(five[4]))
+rec = flatten._merged_outcome(five, {five[4]: 1}, 1e9, True)
+check(rec["unclosed"][0]["why"] == "not_run" and rec["unclosed"][0]["venue"] == five[4] and rec["unclosed_more"] > 0,
+      "C …the not_run row of an account that did not finish comes first, kept when rows are cut", rec["unclosed"][:1])
 _real_cc = pr._capital_closable
 pr._capital_closable = lambda: False
 check(os.path.isfile("manager/flatten.py") and pr.can_flatten({"capital__a2": {"account": True, "order": True}}) is False,
@@ -638,6 +723,48 @@ rows = read("manager/order_errors.json")
 check(rows[1].get("count") == 2 and not any("count" in r for r in rows[:1] + rows[2:]),
       "K a throttled repeat counts on its own account's row, not the other Binance account's newer one", rows)
 rm("manager/order_errors.json")
+
+
+# ── L  in-flight rows: each account its own ───────────────────────────────────────────────────────
+import subprocess as _sp  # noqa: E402
+
+
+def close_round(acct):
+    env = {k: v for k, v in os.environ.items() if k != "BLAVE_ACCOUNT"}
+    if acct:
+        env["BLAVE_ACCOUNT"] = acct
+    r = _sp.run([sys.executable, "-c", "import sys; sys.path.insert(0, '.'); from lib import portfolio; "
+                 "portfolio._close_inflight_rows()"], cwd=WS, env=env, capture_output=True, text=True, timeout=120)
+    return r.returncode, r.stderr[-300:]
+
+
+TS = "2026-12-09T00:00:00"
+rm("manager/order_errors.json", "manager/orders.jsonl", "state/execution", "state/accounts")
+write("manager/order_errors.json", [
+    {"ts": TS, "symbol": "BTCUSDT", "exchange": "binance", "error": "e", "inflight_id": "BTCUSDT_market",
+     "account": "binance"},
+    {"ts": TS, "symbol": "BTCUSDT", "exchange": "binance", "error": "e", "inflight_id": "BTCUSDT_market",
+     "account": "binance__a2"},
+    {"ts": TS, "symbol": "ETHUSDT", "exchange": "binance", "error": "e", "inflight_id": "ETHUSDT_market"}])
+write("state/execution/inflight/BTCUSDT_market.json", {})   # the original account's close still out
+write("manager/orders.jsonl", json.dumps({"ts": "2026-12-09T00:01:00", "symbol": "BTCUSDT", "exchange": "binance",
+                                          "account": "binance__a2", "legs": [{"executed_qty": 0.01}]}) + "\n")
+rc = close_round("binance__a2")
+rows = read("manager/order_errors.json")
+check(rc[0] == 0 and rows[1].get("released") is True and rows[1].get("filled") is True
+      and not rows[0].get("released") and not rows[2].get("released"),
+      "L A2's round ends A2's row (its marker gone, its own fill) — not the original account's, not a row from "
+      "before accounts", (rc, rows))
+rc = close_round("binance")
+rows = read("manager/order_errors.json")
+check(rc[0] == 0 and not rows[0].get("released") and rows[2].get("released") is True,
+      "L the original account's round ends a row from before accounts; its own close still out stays", (rc, rows))
+rm("state/execution/inflight/BTCUSDT_market.json")
+rc = close_round("binance")
+rows = read("manager/order_errors.json")
+check(rc[0] == 0 and rows[0].get("released") is True and rows[0].get("filled") is False,
+      "L …and once its marker is gone it ends with filled false: A2's fill of the same coin is not its", (rc, rows))
+rm("manager/order_errors.json", "manager/orders.jsonl", "state/execution")
 
 
 shutil.rmtree(BASE, ignore_errors=True)

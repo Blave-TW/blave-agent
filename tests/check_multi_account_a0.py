@@ -385,10 +385,29 @@ for who in ("binance", "binance__a2"):
               f"⑮b the watchdog's rollback marker (reason runtime) stays when {who}'s reconciler starts: its one "
               "notice is not re-sent on each restart (C audit P2-1)")
 os.remove(rec.ACCOUNT_MISSING_PATH)
-import inspect  # noqa: E402
-_src = inspect.getsource(rec._account_missing)
-check("atomic_replace(tmp, ACCOUNT_MISSING_PATH)" in _src and "open(ACCOUNT_MISSING_PATH, 'w')" not in _src,
-      "⑮b the marker is written whole (temp file, then replace): the reporter never reads half of it")
+# a write cut off half way (full disk) never leaves half a marker: the one before stays whole
+_before = {"at": 1, "reason": "unset", "accounts": ["binance__a2"]}
+with open(rec.ACCOUNT_MISSING_PATH, "w") as f:
+    json.dump(_before, f)
+_real_dump = rec.json.dump
+
+
+def _half_dump(obj, f, *a, **k):
+    f.write('{"reas')
+    f.flush()
+    raise OSError(28, "No space left on device")
+
+
+rec.json.dump = _half_dump
+try:
+    check(rec._account_missing() is True, "⑮b (a multi-account machine, no BLAVE_ACCOUNT: it refuses)")
+finally:
+    rec.json.dump = _real_dump
+_dir = os.path.dirname(rec.ACCOUNT_MISSING_PATH) or "."
+check(json.load(open(rec.ACCOUNT_MISSING_PATH)) == _before
+      and not [n for n in os.listdir(_dir) if n.startswith(os.path.basename(rec.ACCOUNT_MISSING_PATH) + ".")],
+      "⑮b a marker write cut off half way: the reporter still reads the whole one before, no temp file left")
+os.remove(rec.ACCOUNT_MISSING_PATH)
 
 os.chdir(ROOT)
 shutil.rmtree(BASE, ignore_errors=True)
