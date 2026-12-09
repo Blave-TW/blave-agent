@@ -196,11 +196,20 @@ def _venues(env):
     return sorted(set(out))
 
 
+# = bool(command_listener.ACCOUNTS_CAPS), kept here because this process must not import the listener.
+# Until the command layer declares it, lib/accounts.py is never imported: a machine that comes from a
+# runtime that did not freeze that file may hold one nobody official wrote, and this process holds .env.
+ACCOUNTS_READ = False
+
+
 def _scoped_accounts(env):
     """[(account id, its .env view)] for the accounts added after the first (spec multi-account-per-host
     v3 §3.2): each read with its own keys under the standard names, the way its reconciler sees them.
-    [] when the workspace lib has no lib/accounts.py (no account there is traded either); None when it
-    fails here — the original account is read all the same, and main() keeps the added ones listed."""
+    [] while ACCOUNTS_READ is off or the workspace lib has no lib/accounts.py (no account there is traded
+    either); None when it fails here — the original account is read all the same, and main() keeps the
+    added ones listed."""
+    if not ACCOUNTS_READ:
+        return []
     try:
         from lib import accounts
     except ImportError:   # a lib from before accounts: the usual case until it ships, nothing to say
@@ -401,11 +410,17 @@ class _VenueTimeout(Exception):
     pass
 
 
-# The whole run's reads share one budget: the unit gives the run 120 s (api blave_agent/systemd/
-# blave-agent-account.service TimeoutStartSec) and kills it unwritten past that — the reporter kick at
-# the end takes up to 15 s more. A read with no time left is recorded as a timeout, never skipped.
+# On a Linux cloud machine the whole run's reads share one budget: the unit gives the run 120 s (api
+# blave_agent/systemd/blave-agent-account.service TimeoutStartSec) and kills it unwritten past that — the
+# reporter kick at the end takes up to 15 s more. A read with no time left is recorded as a timeout, never
+# skipped. Windows (no SIGALRM, no per-read clock) and the desktop daemon (its own 180 s, local_daemon
+# ACCOUNT_TIMEOUT_S) read every venue as before: 60 s each where SIGALRM exists, no shared budget.
 READ_SECONDS = 60
 RUN_BUDGET_S = 90
+
+
+def _run_budget():
+    return sys.platform.startswith("linux") and os.environ.get("BLAVE_AGENT_LOCAL") != "1"
 
 
 def _timeout_entry(e):
@@ -414,6 +429,8 @@ def _timeout_entry(e):
 
 
 def _read_budgeted(vid, env, deadline, flow_state, key=None):
+    if deadline is None:
+        return _read_venue_timed(vid, env, seconds=READ_SECONDS, flow_state=flow_state, key=key)
     left = int(deadline - time.monotonic())
     if left < 1:
         return _timeout_entry(_VenueTimeout(f"account_{vid}: this run's {RUN_BUDGET_S}s for reads is spent"))
@@ -501,7 +518,7 @@ def main():
     flow_state = _read_flow_state()  # _pull_flows mutates in place (cursor + window)
     ever_ok = _read_ever_ok()
     out = {"read_at": int(time.time()), "venues": {}}
-    deadline = time.monotonic() + RUN_BUDGET_S
+    deadline = time.monotonic() + RUN_BUDGET_S if _run_budget() else None
     for vid in venues:
         entry = _read_budgeted(vid, env, deadline, flow_state)
         if entry["ok"]:
