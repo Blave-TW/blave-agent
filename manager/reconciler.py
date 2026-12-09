@@ -3543,17 +3543,32 @@ ACCOUNT_MISSING_EXIT = 78
 ACCOUNT_MISSING_PATH = 'state/accounts_runtime_missing'
 
 
+def _missing_marker_is_ours():
+    """The marker is a reconciler's (reason `unset`; `{at}` from before the reason). The watchdog's
+    (`runtime`: no handshake — an unreadable one is taken as that) is the watchdog's to clear: a
+    reconciler of the original account restarting during a rollback must not end its notice."""
+    try:
+        doc = load_json(ACCOUNT_MISSING_PATH)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get('reason') != 'runtime'
+
+
 def _account_missing():
     """True = this reconciler must not start: several accounts here and BLAVE_ACCOUNT not set."""
     try:
         from lib import accounts
     except ImportError:  # half-updated workspace: an old lib has one account per machine
         return False
-    if accounts.current() or not accounts.multi_account():
-        try:
-            os.remove(ACCOUNT_MISSING_PATH)
-        except OSError:
-            pass
+    multi = accounts.multi_account()
+    if accounts.current() or not multi:
+        if not multi or _missing_marker_is_ours():
+            try:
+                os.remove(ACCOUNT_MISSING_PATH)
+            except OSError:
+                pass
         return False
     logging.error("[reconciler] this machine has several exchange accounts and this reconciler "
                   "was started for none (BLAVE_ACCOUNT) — exiting before any read or order")
@@ -3563,8 +3578,10 @@ def _account_missing():
             ids = sorted(a for a, r in accounts.accounts().items() if r.get('bound'))
         except Exception:
             ids = []
-        with open(ACCOUNT_MISSING_PATH, 'w') as f:
+        tmp = f"{ACCOUNT_MISSING_PATH}.{os.getpid()}.tmp"   # whole or not at all: the reporter reads it any time
+        with open(tmp, 'w') as f:
             json.dump({'at': time.time(), 'reason': 'unset', 'accounts': ids}, f)
+        atomic_replace(tmp, ACCOUNT_MISSING_PATH)
     except OSError as e:
         logging.warning(f"[reconciler] {ACCOUNT_MISSING_PATH} not written: {e}")
     return True

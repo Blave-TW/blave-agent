@@ -377,6 +377,18 @@ check("notify" not in branch, "⑮b …and sends no notice of its own: the marke
 with Acct("binance__a2"):
     check(rec._account_missing() is False and not os.path.exists(rec.ACCOUNT_MISSING_PATH),
           "⑮b with BLAVE_ACCOUNT set it starts, and the marker goes")
+with open(rec.ACCOUNT_MISSING_PATH, "w") as f:
+    json.dump({"reason": "runtime", "accounts": ["binance__a2"]}, f)
+for who in ("binance", "binance__a2"):
+    with Acct(who):
+        check(rec._account_missing() is False and json.load(open(rec.ACCOUNT_MISSING_PATH)).get("reason") == "runtime",
+              f"⑮b the watchdog's rollback marker (reason runtime) stays when {who}'s reconciler starts: its one "
+              "notice is not re-sent on each restart (C audit P2-1)")
+os.remove(rec.ACCOUNT_MISSING_PATH)
+import inspect  # noqa: E402
+_src = inspect.getsource(rec._account_missing)
+check("atomic_replace(tmp, ACCOUNT_MISSING_PATH)" in _src and "open(ACCOUNT_MISSING_PATH, 'w')" not in _src,
+      "⑮b the marker is written whole (temp file, then replace): the reporter never reads half of it")
 
 os.chdir(ROOT)
 shutil.rmtree(BASE, ignore_errors=True)

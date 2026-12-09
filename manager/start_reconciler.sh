@@ -220,7 +220,8 @@ run_accounts() {
             # {reason, accounts}: runtime/portfolio_reporter sends it once as accounts_runtime_missing (P1) — the
             # user hears of it through that event alone
             printf '{"reason": "runtime", "accounts": [%s]}' "$(for id in $off; do printf '"%s",' "$id"; done | sed 's/,$//')" \
-                > state/accounts_runtime_missing 2>/dev/null
+                > state/accounts_runtime_missing.tmp 2>/dev/null \
+                && mv -f state/accounts_runtime_missing.tmp state/accounts_runtime_missing   # whole or not at all
             for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
         elif [ "$mode" = "accounts" ]; then
             rm -f state/accounts_runtime_missing

@@ -1982,6 +1982,9 @@ def _merged_outcome(account_ids, codes, started, ok):
     missing = sorted(a for a, r in recs.items() if r is None)
     unclosed += [{"key": "*", "venue": a, "why": "not_run", "msg": f"close-all: {a} did not finish "
                   f"(exit {codes.get(a)})", "reply": None} for a in missing]
+    more = max(0, len(unclosed) - MERGED_UNCLOSED_MAX)
+    unclosed = [dict(u, msg=_cut(u.get("msg")), reply=_cut(u.get("reply")))
+                for u in unclosed[:MERGED_UNCLOSED_MAX]]
     return {"request_id": REQUEST_ID, "close_id": CLOSE_ID,
             "venues": sorted({v for r in done for v in (r.get("venues") or [])} | set(missing)),
             "started_at": round(started, 3), "done_at": round(time.time(), 3),
@@ -1992,7 +1995,19 @@ def _merged_outcome(account_ids, codes, started, ok):
             "capital_hold_until": {k: t for r in done for k, t in (r.get("capital_hold_until") or {}).items()},
             "msg": next((r.get("msg") for r in done if r.get("msg")), None) or (unclosed[0]["msg"] if unclosed else ""),
             "reply": next((r.get("reply") for r in done if r.get("reply")), None),
-            "accounts": {a: _account_summary(r) for a, r in recs.items()}}
+            "accounts": {a: _account_summary(r) for a, r in recs.items()},
+            # rows past MERGED_UNCLOSED_MAX: each account's own record and summary still has every key
+            **({"unclosed_more": more} if more else {})}
+
+
+# The reporter ships the merged record only under 64 KB (portfolio_reporter._small_json): the rows and
+# their texts are capped here; each account's own record keeps them whole.
+MERGED_UNCLOSED_MAX = 150
+MERGED_TEXT_MAX = 100
+
+
+def _cut(text):
+    return text[:MERGED_TEXT_MAX] if isinstance(text, str) else text
 
 
 def _account_summary(rec):

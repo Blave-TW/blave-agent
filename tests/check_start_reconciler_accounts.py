@@ -140,6 +140,9 @@ _legacy = _sh[_sh.index('        if [ "$mode" = "legacy" ]; then\n            if
 _legacy = _legacy[:_legacy.index('        elif [ "$mode" = "accounts" ]; then')]
 check("notify" not in _legacy and "state/accounts_runtime_missing" in _legacy,
       "0 no handshake: the marker is written and no notify sent (the event is the notice)", _legacy)
+check("> state/accounts_runtime_missing.tmp" in _legacy and "mv -f state/accounts_runtime_missing.tmp "
+      "state/accounts_runtime_missing" in _legacy and "> state/accounts_runtime_missing " not in _legacy,
+      "0 …written whole: a temp file, then mv (the reporter never reads half of it)", _legacy)
 
 # 1. one account
 ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "single")

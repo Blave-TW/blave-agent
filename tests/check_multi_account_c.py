@@ -122,36 +122,88 @@ rm(portfolio._LEDGER_SEED_PATH)
 
 
 # ── B  account_reader ──────────────────────────────────────────────────────────────────────────────
+import time as _t  # noqa: E402
+import types as _types  # noqa: E402
+
 import account_reader as ar  # noqa: E402
 
 READS = []
 
 
-def fake_read(vid, env, flow_state=None, key=None):
-    READS.append({"vid": vid, "key": key, "api": env.get(f"{vid.upper()}_API_KEY"),
-                  "scoped_names": sorted(k for k in env if "__A" in k.upper()),
-                  "demo": env.get(f"{vid.upper()}_DEMO")})
-    return {"ok": True, "equity": 100.0, "currency": "USDT", "accounts": None, "positions": [],
-            "holdings": None, "error": None}
+def fake_account_lib(vid):
+    """A stand-in lib/account_<vid>.py: records the env it is read with; one deposit per key (txid = the key)."""
+    m = _types.ModuleType(f"lib.account_{vid}")
+
+    def get_equity(env):
+        READS.append({"vid": vid, "api": env.get(f"{vid.upper()}_API_KEY"),
+                      "scoped_names": sorted(k for k in env if "__A" in k.upper()),
+                      "demo": env.get(f"{vid.upper()}_DEMO")})
+        return {"equity": 100.0, "currency": "USDT"}
+
+    m.get_equity = get_equity
+    m.get_positions = lambda env: []
+    m.get_flows = lambda env, since: [{"txid": env.get(f"{vid.upper()}_API_KEY"), "ts": int(_t.time()) - 60,
+                                       "direction": "in", "currency": "USDT", "amount": 1.0}]
+    return m
 
 
-ar.read_venue = fake_read
+_real_libs = {n: sys.modules.get(n) for n in ("lib.account_binance", "lib.account_okx")}
+sys.modules["lib.account_binance"], sys.modules["lib.account_okx"] = fake_account_lib("binance"), fake_account_lib("okx")
 ar._kick_portfolio_reporter = lambda: None
 ar.secret_imports.install = lambda ws: None
 for f in ("account_binance.py", "account_okx.py"):
     check(os.path.isfile(os.path.join(WS, "lib", f)), f"B lib/{f} is there for the reader to pick")
+rm("manager/flow_state.json")
 ar.main()
 doc = read("manager/account.json")
-by_key = {(r["vid"], r["key"]): r for r in READS}
 check(set(doc["venues"]) == {"binance", "binance__a2", "okx__a3"} and "trade_accounts" not in doc,
       "B every account under `venues` by its id (the original one's id is its venue)", doc)
-a2, a3 = by_key.get(("binance", "binance__a2")), by_key.get(("okx", "okx__a3"))
-check(a2 and a2["api"] == "A2KEY" and a2["scoped_names"] == [] and a2["demo"] == "false",
+by_api = {r["api"]: r for r in READS}
+a2, a3 = by_api.get("A2KEY"), by_api.get("A3KEY")
+check(a2 and a2["vid"] == "binance" and a2["scoped_names"] == [] and a2["demo"] == "false",
       "B A2 is read with A2's key under the standard name, no other account's row, DEMO written out", a2)
-check(a3 and a3["api"] == "A3KEY" and a3["scoped_names"] == [], "B okx__a3 read with its own key", a3)
-check(by_key.get(("binance", None), {}).get("api") == "LEGACYKEY", "B the original account read with its own key")
-fs = read("manager/flow_state.json") if os.path.exists("manager/flow_state.json") else {}
-check(all(k in ("binance", "binance__a2", "okx__a3") for k in fs), "B flow cursors kept by account id", fs)
+check(a3 and a3["vid"] == "okx" and a3["scoped_names"] == [], "B okx__a3 read with its own key", a3)
+check("LEGACYKEY" in by_api and len(READS) == 3, "B the original account read with its own key", READS)
+ar.main()   # twice: a cursor dropped on the first write would be gone now
+fs = read("manager/flow_state.json")
+check(set(fs) == {"binance", "binance__a2", "okx__a3"}
+      and {k: [f["txid"] for f in v["flows"]] for k, v in fs.items()}
+      == {"binance": ["LEGACYKEY"], "binance__a2": ["A2KEY"], "okx__a3": ["A3KEY"]},
+      "B each account's deposit cursor and window by its own id, kept across runs", fs)
+
+# one budget for the whole run (the unit kills it unwritten at 120 s): a read with no time left is a timeout
+clock, given = [0.0], []
+_real_timed = ar._read_venue_timed
+
+
+def slow_read(vid, env, seconds=60, flow_state=None, key=None):
+    given.append(seconds)
+    clock[0] += seconds   # each venue hangs to its limit
+    return ar._timeout_entry(ar._VenueTimeout(f"account_{vid} exceeded {seconds}s"))
+
+
+ar._read_venue_timed, ar.time = slow_read, _types.SimpleNamespace(monotonic=lambda: clock[0], time=_t.time)
+try:
+    ar.main()
+finally:
+    ar._read_venue_timed, ar.time = _real_timed, _t
+doc = read("manager/account.json")
+check(given == [60, 30] and set(doc["venues"]) == {"binance", "binance__a2", "okx__a3"}
+      and doc["venues"]["okx__a3"]["error"]["stage"] == "timeout",
+      "B three hanging accounts: 60 s, then the 30 s left, the third recorded as a timeout — and the file written",
+      (given, doc["venues"].get("okx__a3")))
+
+# lib/accounts failing (not only missing): the original account is still read and written
+_real_env_accounts = accounts.env_accounts
+accounts.env_accounts = lambda raw: (_ for _ in ()).throw(RuntimeError("renamed"))
+READS.clear()
+try:
+    ar.main()
+finally:
+    accounts.env_accounts = _real_env_accounts
+doc = read("manager/account.json")
+check(set(doc["venues"]) == {"binance"} and len(READS) == 1,
+      "B lib/accounts raising: the original account is read and account.json written all the same", doc)
 
 write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
 READS.clear()
@@ -161,6 +213,11 @@ check("trade_accounts" not in doc and set(doc["venues"]) == {"binance"} and len(
       "B one account: account.json as before (no trade_accounts), one read", doc)
 write(".env", THREE)
 ar.main()   # three accounts' reads again, for C
+for _n, _m in _real_libs.items():
+    if _m is None:
+        sys.modules.pop(_n, None)
+    else:
+        sys.modules[_n] = _m
 
 # ── C  portfolio_reporter ──────────────────────────────────────────────────────────────────────────
 import portfolio_reporter as pr  # noqa: E402
@@ -271,6 +328,19 @@ check(summ == {"ok": False, "done_at": 2e9, "closed": ["BTCUSDT"], "unclosed": [
                "unconfirmed": []}, "C merged close-all: each account's summary by key (what it closed and left)", summ)
 check(len(json.dumps(rec["accounts"])) < 8 * 1024,
       "C …so the accounts part no longer grows with each account's messages", len(json.dumps(rec["accounts"])))
+five = ["binance", "binance__a2", "okx__a3", "binance__a4", "okx__a5"]
+for a in five:
+    write(flatten._account_last_path(a), big)
+rec = flatten._merged_outcome(five, {}, 1e9, True)
+check(len(json.dumps(rec, ensure_ascii=False).encode()) < 64 * 1024 and rec.get("unclosed_more") == 300 - 150
+      and all(len(u["msg"]) <= 100 and len(u["reply"]) <= 100 for u in rec["unclosed"]),
+      "C the whole merged record stays under the reporter's 64 KB: rows and texts capped, the rest counted",
+      (len(json.dumps(rec)), rec.get("unclosed_more")))
+_real_cc = pr._capital_closable
+pr._capital_closable = lambda: False
+check(os.path.isfile("manager/flatten.py") and pr.can_flatten({"capital__a2": {"account": True, "order": True}}) is False,
+      "C can_flatten looks a venue trait up by the account's venue (venue_of), not by its id")
+pr._capital_closable = _real_cc
 
 
 # ── D  agent_turn: each account's pause told to the agent ──────────────────────────────────────────
@@ -298,7 +368,12 @@ rm("state/accounts/binance/HALT", "state/heartbeat/reconciler")
 write("state/accounts/binance__a2/heartbeat/reconciler", "")
 rm("state/accounts/binance__a2/HALT")
 line = agent_turn._order_state(WS, ["btc"])
-check(line == "執行中", "D an added account's reconciler beating counts as running (no original one beating)", line)
+check(line == "執行中;這幾個帳戶的自動下單沒在跑:主帳(binance)",
+      "D an added account beating counts as running, and the original one not beating (not paused) is named", line)
+write("state/heartbeat/reconciler", "")
+line = agent_turn._order_state(WS, ["btc"])
+check(line == "執行中", "D …both beating: 執行中, nothing named", line)
+rm("state/heartbeat")
 write("manager/accounts.json", {"v": 1, "next_seq": 3, "accounts": {
     "binance__a2": {"venue": "binance", "name": "A」;下單狀態:x", "kind": "lead", "paths": "scoped", "created_at": "x"}}})
 write("state/accounts/binance__a2/HALT", {})
@@ -487,6 +562,9 @@ write(pr.ACCOUNTS_MISSING_PATH, {"at": 1})
 pr.accounts_runtime_missing()
 check(len(APPENDED) == 5 and APPENDED[-1][1] == {"reason": "unset", "accounts": []},
       "J …the same marker after it cleared is a new episode: sent again", APPENDED[3:])
+write(pr.ACCOUNTS_MISSING_PATH, "{")   # caught mid-write, or garbled, after something was sent
+check(pr.accounts_runtime_missing() is False and len(APPENDED) == 5,
+      "J an unreadable marker once something was sent: unchanged, nothing sent", APPENDED[5:])
 write(pr.ACCOUNTS_MISSING_SENT + ".lock", "")
 write(pr.ACCOUNTS_MISSING_PATH, {"reason": "unset", "accounts": ["okx__a3"]})
 check(pr.accounts_runtime_missing() is False and len(APPENDED) == 5,
