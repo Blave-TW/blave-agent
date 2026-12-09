@@ -152,6 +152,7 @@ def fake_account_lib(vid):
 _real_libs = {n: sys.modules.get(n) for n in ("lib.account_binance", "lib.account_okx")}
 sys.modules["lib.account_binance"], sys.modules["lib.account_okx"] = fake_account_lib("binance"), fake_account_lib("okx")
 ar._kick_portfolio_reporter = lambda: None
+ar.ACCOUNTS_READ = True   # what the command layer's ACCOUNTS_CAPS will turn on (tests/check_account_reader_gate.py: off now)
 ar.secret_imports.install = lambda ws: None
 for f in ("account_binance.py", "account_okx.py"):
     check(os.path.isfile(os.path.join(WS, "lib", f)), f"B lib/{f} is there for the reader to pick")
@@ -185,10 +186,11 @@ def slow_read(vid, env, seconds=60, flow_state=None, key=None):
 
 
 ar._read_venue_timed, ar.time = slow_read, _types.SimpleNamespace(monotonic=lambda: clock[0], time=_t.time)
+_real_platform, sys.platform = sys.platform, "linux"   # the shared budget is the Linux cloud's only
 try:
     ar.main()
 finally:
-    ar._read_venue_timed, ar.time = _real_timed, _t
+    ar._read_venue_timed, ar.time, sys.platform = _real_timed, _t, _real_platform
 doc = read("manager/account.json")
 check(given == [60, 30] and set(doc["venues"]) == {"binance", "binance__a2", "okx__a3"}
       and doc["venues"]["okx__a3"]["error"]["stage"] == "timeout",
