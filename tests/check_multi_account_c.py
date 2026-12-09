@@ -283,9 +283,47 @@ check(_rep["halt"]["halted"] is False and "account" not in _rep["halt"]
       "C top-level `halt` stays the machine's: A2's own pause is not mirrored into it", _rep["halt"])
 check(rows["okx__a3"]["alive"] is True and rows["binance__a2"]["alive"] is False,
       "C each account's own heartbeat (state/accounts/<id>/heartbeat)")
-check(a2.get("identity_hash") == hashlib.sha256(UID.encode()).hexdigest()[:12]
+import hmac as _hmac  # noqa: E402
+import stat as _stat  # noqa: E402
+
+_key = bytes.fromhex(open(pr.IDENTITY_KEY_PATH).read().strip())
+check(a2.get("identity_hash") == _hmac.new(_key, UID.encode(), hashlib.sha256).hexdigest()[:12]
+      and a2["identity_hash"] != hashlib.sha256(UID.encode()).hexdigest()[:12]
       and UID not in json.dumps(pr.trade_accounts(pr.venues()), ensure_ascii=False),
-      "C identity_hash = SHA-256 prefix of the uid; the uid itself never in the report", a2.get("identity_hash"))
+      "C identity_hash = HMAC-SHA256 prefix under this machine's key, not a bare hash; the uid never in the report",
+      a2.get("identity_hash"))
+_near = range(int(UID) - 50000, int(UID) + 50000)   # every uid around the real one, the real one included
+check(not any(hashlib.sha256(str(u).encode()).hexdigest()[:12] == a2["identity_hash"] for u in _near),
+      "C the hash alone gives the uid away to no one trying uids (100 000 around the real one, real one included)")
+check(_stat.S_IMODE(os.stat(pr.IDENTITY_KEY_PATH).st_mode) == 0o600 and len(_key) == 32
+      and [f for f in os.listdir("state") if "identity_key" in f] == ["identity_key"],
+      "C the key: 32 random bytes in state/identity_key, mode 600, no temp file left")
+_h1 = pr.trade_accounts(pr.venues())[1]["identity_hash"]
+_mtime = os.stat(pr.IDENTITY_KEY_PATH).st_mtime_ns
+_h2 = pr.trade_accounts(pr.venues())[1]["identity_hash"]
+check(_h1 == _h2 == a2["identity_hash"] and os.stat(pr.IDENTITY_KEY_PATH).st_mtime_ns == _mtime,
+      "C stable across runs: the same hash, the key file untouched")
+_real_rb = pr.atomic_file.read_bytes
+pr.atomic_file.read_bytes = lambda path: (_ for _ in ()).throw(PermissionError("held by a scanner")) \
+    if path == pr.IDENTITY_KEY_PATH else _real_rb(path)
+try:
+    _h3 = pr.trade_accounts(pr.venues())[1]["identity_hash"]
+finally:
+    pr.atomic_file.read_bytes = _real_rb
+check(_h3 is None and open(pr.IDENTITY_KEY_PATH).read().strip() == _key.hex(),
+      "C a key there but unreadable right now: no hash this time, the key is not replaced (no curve restart)")
+_good = open(pr.IDENTITY_KEY_PATH).read()
+write(pr.IDENTITY_KEY_PATH, "not hex")
+_h4 = pr.trade_accounts(pr.venues())[1]["identity_hash"]
+check(_h4 is None and open(pr.IDENTITY_KEY_PATH).read() == "not hex", "C a malformed key: no hash, never replaced")
+write(pr.IDENTITY_KEY_PATH, _good)
+os.chmod(pr.IDENTITY_KEY_PATH, 0o600)
+rm(pr.IDENTITY_KEY_PATH)
+_h5 = pr.trade_accounts(pr.venues())[1]["identity_hash"]
+check(_h5 and _h5 != a2["identity_hash"] and os.path.exists(pr.IDENTITY_KEY_PATH),
+      "C only a missing key makes a new one (and so a new hash)")
+write(pr.IDENTITY_KEY_PATH, _good)
+os.chmod(pr.IDENTITY_KEY_PATH, 0o600)
 check(rows["okx__a3"]["name"] == "OKX" and rows["binance__a2"]["account"]["equity"] == 100.0
       and rows["binance"]["account"]["equity"] == 100.0, "C unlisted account: the exchange's name; each read joined",
       rows["okx__a3"])
@@ -294,8 +332,15 @@ check(pr.trade_accounts(pr.venues())[1]["account_guard"]["pending"] is True
       and (pr.account_guard() or {}).get("pending") is not True,
       "C each account's guard from its own venue_account.json; the top-level one stays the original account's")
 write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
-rm("manager/accounts.json")
-check(pr.trade_accounts(pr.venues()) is None, "C one account: no trade_accounts")
+rm("manager/accounts.json", pr.IDENTITY_KEY_PATH)
+_cfg_saved = open("manager/portfolio_config.json").read() if os.path.exists("manager/portfolio_config.json") else None
+rm("manager/portfolio_config.json", "manager/amounts.ui.json")
+_one = pr.build_report()
+check(pr.trade_accounts(pr.venues()) is None and "trade_accounts" not in _one
+      and not os.path.exists(pr.IDENTITY_KEY_PATH),
+      "C one account: no trade_accounts, and no identity key is made (a seed with a uid notwithstanding)")
+if _cfg_saved is not None:
+    write("manager/portfolio_config.json", _cfg_saved)
 write(".env", THREE)
 
 write("manager/portfolio_config.json", {"amounts": {"btc": 300, "eth": 0, "sol": 0},
