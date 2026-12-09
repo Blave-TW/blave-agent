@@ -127,7 +127,7 @@ function teamPaint() {
   if (TEAM.msg) {
     const p = teamBoxErr(TEAM.msg), top = box.querySelector(".tm-top");
     p.classList.add("tm-err");
-    if (TEAM.msg === t("team.r.update")) p.appendChild(teamUpdBtn());
+    if (TEAM.msg === t("team.r.update") && teamUpdOk()) p.appendChild(teamUpdBtn());
     if (top) top.after(p); else box.prepend(p);
     if (TEAM.msgNew) { TEAM.msgNew = false; const sc = box.closest(".set-content"); if (sc) sc.scrollTop = 0; }
   }
@@ -139,7 +139,8 @@ function teamTop(box, own) {
   if (own) top.appendChild(teamBtn("btn-quiet hit44", t("team.rename"), (e) => teamRenameAsk(e.currentTarget), "rename"));
   box.appendChild(top);
 }
-// 〔更新雲端主機〕:設定 › 一般 那顆鈕的同一個動作(app.js upCloudUpdate)
+// 〔更新雲端主機〕:設定 › 一般 那顆鈕的同一個動作(app.js upCloudUpdate);那邊沒有連結(版號一樣、只是回報過期)時按了沒反應 → 只出句子
+function teamUpdOk() { const c = typeof upNow === "function" ? upNow().cloud : null; return !!(c && c.link); }
 function teamUpdBtn() { return teamBtn("btn-quiet hit44", t("up.cloud.go"), (e) => upCloudUpdate(e.currentTarget), "upd"); }
 function teamSec(box, first) { const s = teamEl("div", "tm-sec" + (first ? " first" : "")); box.appendChild(s); return s; }
 
@@ -156,7 +157,7 @@ function teamOwnerPane(box) {
   if (why) {
     const p = teamEl("p", "tm-reason", t(why)); p.setAttribute("role", "status");
     if (why === "team.r.card") p.appendChild(teamBtn("btn-quiet hit44", t("team.r.addCard"), () => bindGo("bind_set"), "card"));
-    if (why === "team.r.update") p.appendChild(teamUpdBtn());
+    if (why === "team.r.update" && teamUpdOk()) p.appendChild(teamUpdBtn());
     inv.appendChild(p);
   }
   const pend = Array.isArray(d.pending) ? d.pending : [];

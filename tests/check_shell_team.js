@@ -255,7 +255,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     Object.defineProperty(page, "textContent", { set() { page.kids = []; }, get: () => "" });   // teamPaint 每次先清空再畫
     const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null, activeElement: null }, window: { blave: { featureFlags: async () => ({ team: true }) } },
       localStorage: { getItem: () => null }, console, Promise, setTimeout, $: (id) => (id === "set-team" ? page : mk("div")),
-      TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, upCloudUpdate: (o) => upd.push(o), bindGo() {}, trackEvent() {}, srSay() {} };
+      TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, upCloudUpdate: (o) => upd.push(o), upLink: true, upNow: () => ({ cloud: cx.upLink ? { segs: [], link: { kind: "go", disabled: false } } : { segs: [], link: null } }), bindGo() {}, trackEvent() {}, srSay() {} };
     vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx); vm.runInContext("setLang('zh')", cx);
     const T = vm.runInContext("TEAM", cx), key = () => vm.runInContext("teamRefuseKey()", cx);
     const set = (o) => { cx.TR_BAGS.cloud.st = o.m ? { cloud: { code: "OK", machine: o.m } } : null; T.data = { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: o.mr || null } };
@@ -283,6 +283,12 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && b1.className === "btn-quiet hit44" && upd.length === 1 && upd[0] === b1 && updBtns().length === 1, reason && reason.kids.map((k) => k.textContent));
     set({ m: { state: "running" }, mr: "TEAM_HOST_STOPPED" }); vm.runInContext("teamPaint()", cx);
     t("停機那句不接更新鈕", updBtns().length === 0);
+    // 設定 › 一般 沒有更新連結(版號一樣、只是回報過期):upCloudUpdate 按了沒反應 → 原因行與頁面錯誤行都只出句子
+    { cx.upLink = false; set({ m: { state: "running" }, mr: "TEAM_HOST_UPDATE_MACHINE" }); vm.runInContext("teamPaint()", cx);
+      const r0 = all(page).find((e) => e.className === "tm-reason"); const n1 = updBtns().length;
+      set({ m: { state: "running" } }); T.msg = vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_UPDATE_MACHINE' })", cx); vm.runInContext("teamPaint()", cx); const n2 = updBtns().length;
+      T.msg = null; cx.upLink = true;
+      t("沒有更新連結:太舊那句照出、不接鈕(原因行與頁面錯誤行都是)", !!r0 && r0.textContent === "更新雲端主機後，成員才能共用。" && n1 === 0 && n2 === 0, { n1, n2 }); }
     set({ m: { state: "running" } }); T.msg = vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_UPDATE_MACHINE' })", cx); vm.runInContext("teamPaint()", cx);
     const b2 = updBtns()[0]; if (b2) b2.listeners.click({ currentTarget: b2 });
     t("頁面錯誤行是 409 TEAM_HOST_UPDATE_MACHINE:同一句再接同一顆鈕", !!b2 && upd.length === 2 && upd[1] === b2);
