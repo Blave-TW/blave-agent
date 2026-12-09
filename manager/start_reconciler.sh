@@ -215,10 +215,10 @@ run_accounts() {
         if [ "$mode" = "legacy" ]; then
             if [ -z "$told" ]; then
                 echo "several exchange accounts, and this machine's runtime does not run them — only the original account trades"
-                notify "⚠️ 這台有好幾個交易所帳戶,但目前的系統版本只能跑原本那個帳戶,其他帳戶已暫停下單。請更新 Blave Agent 或聯絡客服。"
                 told=1
             fi
-            # {reason, accounts}: runtime/portfolio_reporter sends it once as accounts_runtime_missing (P1)
+            # {reason, accounts}: runtime/portfolio_reporter sends it once as accounts_runtime_missing (P1) — the
+            # user hears of it through that event alone
             printf '{"reason": "runtime", "accounts": [%s]}' "$(for id in $off; do printf '"%s",' "$id"; done | sed 's/,$//')" \
                 > state/accounts_runtime_missing 2>/dev/null
             for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
@@ -261,7 +261,6 @@ if [ "${PLAN_LINE%% *}" != "single" ]; then
     run_accounts
 fi
 
-ACCOUNT_MISSING_TOLD=""
 while true; do
     python3 manager/reconciler.py
     EXIT_CODE=$?
@@ -273,10 +272,7 @@ while true; do
             # an account was added while this machine ran one: one reconciler per account from here on
             BLAVE_WATCHDOG_REEXEC=1 exec bash "$0"
         fi
-        if [ -z "$ACCOUNT_MISSING_TOLD" ]; then
-            notify "⚠️ 這台有好幾個交易所帳戶,自動下單程式沒有指定帳戶,已停止下單。請更新 Blave Agent 或聯絡客服。"
-            ACCOUNT_MISSING_TOLD=1
-        fi
+        # its marker (state/accounts_runtime_missing, reason unset) goes out as accounts_runtime_missing — the user's one notice
         sleep 60
         continue
     fi

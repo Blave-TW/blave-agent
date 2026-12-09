@@ -134,6 +134,13 @@ def stop(p, ws, whos):
     return stopped
 
 
+# the no-handshake branch: its one notice is the marker's accounts_runtime_missing event (Wei: no second one)
+_sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
+_legacy = _sh[_sh.index('        if [ "$mode" = "legacy" ]; then\n            if [ -z "$told" ]'):]
+_legacy = _legacy[:_legacy.index('        elif [ "$mode" = "accounts" ]; then')]
+check("notify" not in _legacy and "state/accounts_runtime_missing" in _legacy,
+      "0 no handshake: the marker is written and no notify sent (the event is the notice)", _legacy)
+
 # 1. one account
 ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "single")
 p = start(ws)

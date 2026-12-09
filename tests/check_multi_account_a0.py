@@ -372,6 +372,8 @@ branch = sh[sh.index(f'"$EXIT_CODE" -eq {rec.ACCOUNT_MISSING_EXIT}'):]
 branch = branch[:branch.index("\n    fi\n")]  # that branch alone (its own `if` closes at the loop's indent)
 check("another reconciler" not in branch and "BLAVE_ACCOUNT" in branch and "sleep 60" in branch,
       "⑮b start_reconciler.sh says why for that code and retries slowly")
+check("notify" not in branch, "⑮b …and sends no notice of its own: the marker's accounts_runtime_missing event is "
+      "the one (multi-account C, Wei)", branch)
 with Acct("binance__a2"):
     check(rec._account_missing() is False and not os.path.exists(rec.ACCOUNT_MISSING_PATH),
           "⑮b with BLAVE_ACCOUNT set it starts, and the marker goes")

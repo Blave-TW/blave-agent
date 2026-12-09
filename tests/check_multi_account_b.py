@@ -5,7 +5,7 @@ order.
 Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part says otherwise.
   A  half-updated workspace: guard refuses (Halted) when lib/accounts.py does not import and the process has
      an account or accounts.json exists; lib/execute.py and lib/runner.py still import; the Windows watchdog
-     notifies on exit 78
+     logs exit 78 and retries (the user's notice is the accounts_runtime_missing event)
   B  HALT, two layers (§5.4): an account's pause stops that account only (⑥), state/HALT every one (⑦); an
      account process trips its own; a script sending with A2's key is held by A2's pause and A2's hold (⑩c)
   C  全部平倉 after a restart (§5.6, ⑬): the machine pass is claimed once and handed to each account; each
@@ -165,8 +165,9 @@ check(r.returncode == 0 and r.stdout.split()[0] == "0.0",
       "A lib/execute.py and lib/runner.py import without lib/accounts.py", r.stderr[-400:])
 ps1 = open(os.path.join(ROOT, "manager", "start_reconciler_windows.ps1"), encoding="utf-8").read()
 branch = ps1[ps1.index("if ($ExitCode -eq 78)"):ps1.index("if ($ExitCode -eq 75)")]
-check("Notify " in branch and "$AccountMissingTold" in branch,
-      "A Windows watchdog: exit 78 notifies, once (as start_reconciler.sh does)")
+check("Notify" not in branch and "Write-Output" in branch and "Start-Sleep -Seconds 60" in branch,
+      "A Windows watchdog: exit 78 logs and retries slowly; its notice is the accounts_runtime_missing event "
+      "(multi-account C, Wei: no second message)", branch)
 
 # ── B. HALT, two layers ──
 reset()
