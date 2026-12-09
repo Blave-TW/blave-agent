@@ -3735,7 +3735,7 @@ def _hold_singleton():
 # position read and every venue-minimum lookup. Not the heartbeat: GATED_MARKER must stay in step
 # with that one.
 PROGRESS_PATH = Path(p('state/heartbeat/reconciler_progress'))
-HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch.RECORD
+HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch._record()
 HANG_RECORD_FRESH_S = 900
 _progress_on = False
 _progress_err_logged = False

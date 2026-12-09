@@ -29,9 +29,10 @@ def check(cond, msg, detail=None):
     fails += 0 if cond else 1
 
 
-# batch A measured 82 in 12 files; batch B took lib/ and manager/ to zero. runtime/'s are batch C's
+# batch A measured 82 in 12 files; batch B took lib/ and manager/ to zero, batch C every runtime/ file
+# but command_listener.py (not in C's first part: other branches were editing it)
 UNWRAPPED = {
-    "runtime/account_reader.py": 1, "runtime/command_listener.py": 13, "runtime/portfolio_reporter.py": 3,
+    "runtime/command_listener.py": 13,
 }
 DONE_DIRS = ("lib", "manager")
 

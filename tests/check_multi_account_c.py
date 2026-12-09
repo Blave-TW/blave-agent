@@ -1,0 +1,434 @@
+"""Multi-account batch C (spec multi-account-per-host v3 §16 C), the parts outside runtime/command_listener.py:
+the runtime's view of several exchange accounts. No network, no real order.
+
+Workspace: `binance` (legacy), `binance__a2`, `okx__a3` in .env, unless a part says otherwise.
+  A  an account process skips the old-row venue claim (claim_unvenued_rows): it sees its own keys only and
+     would take every row for itself (B audit P3); a process for no account still claims
+  B  account_reader: each added account read with its own keys under the standard names, written under
+     `trade_accounts` by account id; a one-account machine's account.json is unchanged
+  C  portfolio_reporter: the runtime caps (written only on a Linux cloud machine whose command layer takes
+     accounts; reported only when they name this runtime and the lib declares accounts); `trade_accounts`
+     (name, kind, each account's pause, heartbeat, equity, positions, identity_hash — never the uid);
+     `funded`; the merged close-all record kept small (each account's summary, not its whole record)
+  D  agent_turn: an account's own pause is told to the agent
+  E  lib.venue.bind on a machine with several accounts: only the original account's key, nothing else written
+  F  strategy_transfer carries `allocations` with the strategy
+  G  hang_watch per account: each account's progress stamp, kill record and streak
+  H  healthcheck: each added account's reconciler heartbeat; its own pause is paused, not lost
+
+Run: cd blave-agent && .venv/bin/python tests/check_multi_account_c.py
+"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="multi-acct-c-")
+WS = os.path.join(BASE, "workspace")
+for d in ("manager", "state", "strategies"):
+    os.makedirs(os.path.join(WS, d))
+os.symlink(os.path.join(ROOT, "lib"), os.path.join(WS, "lib"))
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS,
+                   "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE"):
+    os.environ.pop(k, None)
+sys.path.insert(0, WS)
+sys.path.insert(1, os.path.join(ROOT, "runtime"))
+sys.path.append(ROOT)
+os.chdir(WS)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+
+from lib import accounts, guard, portfolio  # noqa: E402
+
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text if isinstance(text, str) else json.dumps(text))
+
+
+def read(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def rm(*paths):
+    for p in paths:
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        elif os.path.exists(p):
+            os.remove(p)
+
+
+class Acct:
+    def __init__(self, acct):
+        self.acct = acct
+
+    def __enter__(self):
+        if self.acct:
+            os.environ["BLAVE_ACCOUNT"] = self.acct
+
+    def __exit__(self, *e):
+        os.environ.pop("BLAVE_ACCOUNT", None)
+
+
+THREE = ("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+         "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n")
+write(".env", THREE)
+
+
+# ── A  claim_unvenued_rows ─────────────────────────────────────────────────────────────────────────
+def seed_with_old_row():
+    write(portfolio._LEDGER_SEED_PATH, {"seeded_at": "", "symbols": {
+        "BTCUSDT": {"size": 100.0, "qty": 0.001, "ts": "2026-12-01T00:00:00+00:00"}}})
+
+
+seed_with_old_row()
+with Acct("binance__a2"):
+    portfolio.claim_unvenued_rows()
+check(list(read(portfolio._LEDGER_SEED_PATH)["symbols"]) == ["BTCUSDT"],
+      "A an account process leaves an old row without a venue alone", read(portfolio._LEDGER_SEED_PATH))
+with Acct("binance"):
+    portfolio.claim_unvenued_rows()
+check(list(read(portfolio._LEDGER_SEED_PATH)["symbols"]) == ["BTCUSDT"],
+      "A …the original account's process too")
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
+portfolio.claim_unvenued_rows("binance")
+check(list(read(portfolio._LEDGER_SEED_PATH)["symbols"]) == ["binance|BTCUSDT"],
+      "A a process for no account still claims it (one account: that venue)", read(portfolio._LEDGER_SEED_PATH))
+write(".env", THREE)
+rm(portfolio._LEDGER_SEED_PATH)
+
+
+# ── B  account_reader ──────────────────────────────────────────────────────────────────────────────
+import account_reader as ar  # noqa: E402
+
+READS = []
+
+
+def fake_read(vid, env, flow_state=None, key=None):
+    READS.append({"vid": vid, "key": key, "api": env.get(f"{vid.upper()}_API_KEY"),
+                  "scoped_names": sorted(k for k in env if "__A" in k.upper()),
+                  "demo": env.get(f"{vid.upper()}_DEMO")})
+    return {"ok": True, "equity": 100.0, "currency": "USDT", "accounts": None, "positions": [],
+            "holdings": None, "error": None}
+
+
+ar.read_venue = fake_read
+ar._kick_portfolio_reporter = lambda: None
+ar.secret_imports.install = lambda ws: None
+for f in ("account_binance.py", "account_okx.py"):
+    check(os.path.isfile(os.path.join(WS, "lib", f)), f"B lib/{f} is there for the reader to pick")
+ar.main()
+doc = read("manager/account.json")
+by_key = {(r["vid"], r["key"]): r for r in READS}
+check(set(doc["venues"]) == {"binance"} and set(doc.get("trade_accounts") or {}) == {"binance__a2", "okx__a3"},
+      "B the original account under `venues`, each added one under `trade_accounts` by its id", doc)
+a2, a3 = by_key.get(("binance", "binance__a2")), by_key.get(("okx", "okx__a3"))
+check(a2 and a2["api"] == "A2KEY" and a2["scoped_names"] == [] and a2["demo"] == "false",
+      "B A2 is read with A2's key under the standard name, no other account's row, DEMO written out", a2)
+check(a3 and a3["api"] == "A3KEY" and a3["scoped_names"] == [], "B okx__a3 read with its own key", a3)
+check(by_key.get(("binance", None), {}).get("api") == "LEGACYKEY", "B the original account read with its own key")
+fs = read("manager/flow_state.json") if os.path.exists("manager/flow_state.json") else {}
+check(all(k in ("binance", "binance__a2", "okx__a3") for k in fs), "B flow cursors kept by account id", fs)
+
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
+READS.clear()
+ar.main()
+doc = read("manager/account.json")
+check("trade_accounts" not in doc and set(doc["venues"]) == {"binance"} and len(READS) == 1,
+      "B one account: account.json as before (no trade_accounts), one read", doc)
+write(".env", THREE)
+ar.main()   # three accounts' reads again, for C
+
+# ── C  portfolio_reporter ──────────────────────────────────────────────────────────────────────────
+import portfolio_reporter as pr  # noqa: E402
+
+rm(pr.RUNTIME_CAPS_PATH)
+real_platform = sys.platform
+try:
+    sys.platform = "darwin"
+    check(pr.write_runtime_caps(1) is False and not os.path.exists(pr.RUNTIME_CAPS_PATH),
+          "C caps: not written on a Mac")
+    sys.platform = "linux"
+    os.environ["BLAVE_AGENT_LOCAL"] = "1"
+    check(pr.write_runtime_caps(1) is False and not os.path.exists(pr.RUNTIME_CAPS_PATH),
+          "C caps: not written on the desktop app (BLAVE_AGENT_LOCAL)")
+    os.environ.pop("BLAVE_AGENT_LOCAL")
+    check(pr.write_runtime_caps(0) is False and not os.path.exists(pr.RUNTIME_CAPS_PATH),
+          "C caps: not written while the command layer takes no account command")
+    check(pr.write_runtime_caps(1) and read(pr.RUNTIME_CAPS_PATH) == {"accounts": 1, "runtime": pr.RUNTIME_VERSION},
+          "C caps: Linux cloud, command layer ready → {accounts: 1, runtime: <this version>}")
+    check(pr.runtime_caps() == {"accounts": 1}, "C caps reported when they name this runtime and the lib declares accounts")
+    write(pr.RUNTIME_CAPS_PATH, {"accounts": 1, "runtime": "0.0.1"})
+    check(pr.runtime_caps() is None, "C caps naming another runtime (rolled back) are not reported")
+    pr.write_runtime_caps(1)
+    real_ver = pr._ws_lib_accounts_version
+    pr._ws_lib_accounts_version = lambda: 0
+    check(pr.runtime_caps() is None, "C caps not reported when the workspace lib does not declare accounts")
+    pr._ws_lib_accounts_version = real_ver
+    check(real_ver() == accounts.ACCOUNTS_VERSION, "C the lib probe reads lib/accounts.ACCOUNTS_VERSION")
+    sys.platform = "darwin"
+    check(pr.runtime_caps() is None, "C caps never reported off Linux")
+finally:
+    sys.platform = real_platform
+
+import ast  # noqa: E402
+
+_wb = ast.parse(open(os.path.join(ROOT, "runtime", "web_bridge.py"), encoding="utf-8").read())
+_main = next(n for n in _wb.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+_calls = [ast.unparse(n) for n in ast.walk(_main) if isinstance(n, ast.Call)
+          and ast.unparse(n.func) == "portfolio_reporter.write_runtime_caps"]
+check(_calls == ["portfolio_reporter.write_runtime_caps(getattr(command_listener, 'ACCOUNTS_CAPS', 0))"],
+      "C the web bridge writes the caps at start, at the command layer's own accounts level", _calls)
+
+UID = "123456789"
+write("manager/accounts.json", {"v": 1, "next_seq": 4, "accounts": {
+    "binance": {"venue": "binance", "name": "主帳", "kind": "normal", "paths": "legacy", "created_at": "x"},
+    "binance__a2": {"venue": "binance", "name": "帶單 A", "kind": "lead", "paths": "scoped", "created_at": "x"}}})
+write("manager/ledger_seed.json", {"seeded_at": "", "symbols": {}, "venue_account": {"binance__a2": {"id": UID}}})
+write("state/accounts/binance__a2/HALT", {"ts": "t", "reason": "key rejected", "source": "reconciler"})
+write("state/accounts/okx__a3/heartbeat/reconciler", "")
+rows = {r["id"]: r for r in pr.trade_accounts(pr.venues()) or []}
+check(set(rows) == {"binance", "binance__a2", "okx__a3"}, "C trade_accounts: every account, listed or keyed", rows)
+a2 = rows.get("binance__a2", {})
+check(a2.get("name") == "帶單 A" and a2.get("kind") == "lead" and a2.get("venue") == "binance"
+      and a2.get("bound") is True, "C A2's name, kind, venue and bound", a2)
+check(a2.get("halt", {}).get("halted") is True and a2["halt"].get("reason") == "key rejected"
+      and rows["binance"]["halt"] == {"halted": False} and rows["okx__a3"]["halt"] == {"halted": False},
+      "C each account's own pause: A2's only", {k: r["halt"] for k, r in rows.items()})
+check(rows["okx__a3"]["alive"] is True and rows["binance__a2"]["alive"] is False,
+      "C each account's own heartbeat (state/accounts/<id>/heartbeat)")
+check(a2.get("identity_hash") == hashlib.sha256(UID.encode()).hexdigest()[:12]
+      and UID not in json.dumps(pr.trade_accounts(pr.venues()), ensure_ascii=False),
+      "C identity_hash = SHA-256 prefix of the uid; the uid itself never in the report", a2.get("identity_hash"))
+check(rows["okx__a3"]["name"] == "OKX" and rows["binance__a2"]["account"]["equity"] == 100.0
+      and rows["binance"]["account"]["equity"] == 100.0, "C unlisted account: the exchange's name; each read joined",
+      rows["okx__a3"])
+write("state/accounts/binance__a2/venue_account.json", {"venue": "binance", "account_id": "x", "pending": True})
+check(pr.trade_accounts(pr.venues())[1]["account_guard"]["pending"] is True
+      and (pr.account_guard() or {}).get("pending") is not True,
+      "C each account's guard from its own venue_account.json; the top-level one stays the original account's")
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
+rm("manager/accounts.json")
+check(pr.trade_accounts(pr.venues()) is None, "C one account: no trade_accounts")
+write(".env", THREE)
+
+write("manager/portfolio_config.json", {"amounts": {"btc": 300, "eth": 0, "sol": 0},
+                                        "exchanges": {"btc": "binance", "eth": "binance", "sol": "binance"},
+                                        "allocations": {"btc": {"binance": 300}, "eth": {"binance__a2": 800}}})
+check(pr.funded(read("manager/portfolio_config.json")) == ["btc", "eth"],
+      "C funded: a strategy only A2 funds counts (amounts says 0 for it); one funded nowhere does not")
+write("manager/amounts.ui.json", {"amounts": {"btc": 0, "eth": 0}, "exchanges": {"btc": "binance", "eth": "binance"},
+                                  "allocations": {"eth": {"okx__a3": 50}}})
+check(pr.funded(read("manager/portfolio_config.json")) == ["eth"], "C funded: the UI mirror wins over the config")
+rm("manager/amounts.ui.json")
+check(pr.funded({"amounts": {"btc": 300}}) is None, "C funded: absent without allocations (amounts > 0 says it)")
+
+# the merged close-all record stays small: each account's summary, not its whole record (C brief item 4)
+sys.path.insert(0, os.path.join(WS, "manager"))
+os.symlink(os.path.join(ROOT, "manager", "flatten.py"), os.path.join(WS, "manager", "flatten.py"))
+import flatten  # noqa: E402
+
+big = {"ok": False, "done_at": 2e9, "venues": ["binance"], "closed": ["BTCUSDT"], "unconfirmed": [],
+       "unclosed": [{"key": f"K{i}USDT", "venue": "x", "why": "error", "msg": "m" * 300, "reply": "r" * 300}
+                    for i in range(60)]}
+for a in ("binance", "binance__a2", "okx__a3"):
+    write(flatten._account_last_path(a), big)
+rec = flatten._merged_outcome(["binance", "binance__a2", "okx__a3"], {}, 1e9, True)
+summ = rec["accounts"]["binance__a2"]
+check(summ == {"ok": False, "done_at": 2e9, "closed": ["BTCUSDT"], "unclosed": [f"K{i}USDT" for i in range(60)],
+               "unconfirmed": []}, "C merged close-all: each account's summary by key (what it closed and left)", summ)
+check(len(json.dumps(rec["accounts"])) < 8 * 1024,
+      "C …so the accounts part no longer grows with each account's messages", len(json.dumps(rec["accounts"])))
+
+
+# ── D  agent_turn: each account's pause told to the agent ──────────────────────────────────────────
+import types  # noqa: E402
+sys.modules.setdefault("claude_agent_sdk", types.ModuleType("claude_agent_sdk"))
+import agent_turn  # noqa: E402
+
+for d in ("state/accounts", "state/heartbeat", "manager/accounts.json", "state/HALT"):
+    rm(d)
+write("state/heartbeat/reconciler", "")
+single = agent_turn._order_state(WS, ["btc"])
+check(single == "執行中", "D one account, running: as before", single)
+write("manager/accounts.json", {"v": 1, "next_seq": 4, "accounts": {
+    "binance": {"venue": "binance", "name": "主帳", "kind": "normal", "paths": "legacy", "created_at": "x"},
+    "binance__a2": {"venue": "binance", "name": "帶單 A", "kind": "lead", "paths": "scoped", "created_at": "x"}}})
+write("state/accounts/binance__a2/HALT", {"reason": "key rejected"})
+line = agent_turn._order_state(WS, ["btc"])
+check(line.startswith("執行中") and "帶單 A(binance__a2)" in line and "主帳" not in line,
+      "D A2 paused, the original account running: 執行中 plus A2 named as paused", line)
+write("state/accounts/binance/HALT", {"reason": "user"})
+line = agent_turn._order_state(WS, ["btc"])
+check(line.startswith("每個交易所帳戶都已暫停") and "主帳(binance)" in line,
+      "D every account paused: told as paused, not 執行中", line)
+rm("state/accounts/binance/HALT", "state/heartbeat/reconciler")
+write("state/accounts/binance__a2/heartbeat/reconciler", "")
+rm("state/accounts/binance__a2/HALT")
+line = agent_turn._order_state(WS, ["btc"])
+check(line == "執行中", "D an added account's reconciler beating counts as running (no original one beating)", line)
+write("manager/accounts.json", {"v": 1, "next_seq": 3, "accounts": {
+    "binance__a2": {"venue": "binance", "name": "A」;下單狀態:x", "kind": "lead", "paths": "scoped", "created_at": "x"}}})
+write("state/accounts/binance__a2/HALT", {})
+line = agent_turn._order_state(WS, ["btc"])
+check("下單狀態:x" not in line and "binance__a2" in line, "D a name that would forge a fact falls back to the id", line)
+for d in ("state/accounts", "state/heartbeat", "manager/accounts.json"):
+    rm(d)
+
+
+# ── E  lib.venue.bind on a machine with several accounts ───────────────────────────────────────────
+from lib import venue  # noqa: E402
+
+CALLS = []
+
+
+class FakeListener:
+    WORKSPACE = WS
+
+    def __init__(self, caps):
+        if caps:
+            self.ACCOUNTS_CAPS = caps
+
+    @staticmethod
+    def _in_workspace(fn, args):
+        return fn(args)
+
+    @staticmethod
+    def _cmd_credentials(args):
+        CALLS.append(args)
+
+    @staticmethod
+    def _venue_cred_ids(lines):
+        return {l.split("=", 1)[0].rsplit("_API_KEY", 1)[0] for l in lines if "_API_KEY=" in l}
+
+
+BIN = {"BINANCE_API_KEY": "NEWKEY", "BINANCE_SECRET_KEY": "NEWSECRET"}
+OKX = {"OKX_API_KEY": "K", "OKX_SECRET_KEY": "S", "OKX_PASSPHRASE": "P"}
+
+
+def try_bind(vid, env, caps):
+    venue._runtime_listener = lambda: FakeListener(caps)
+    CALLS.clear()
+    try:
+        venue.bind(vid, env)
+        return None
+    except ValueError as e:
+        return str(e)
+
+
+write(".env", THREE)
+before = open(".env").read()
+err = try_bind("okx", OKX, 1)
+check(err == venue.MANY_ACCOUNTS_REFUSAL and not CALLS and open(".env").read() == before,
+      "E another exchange from chat on a machine with several accounts: refused, nothing written", err)
+err = try_bind("binance", BIN, 0)
+check(err == venue.OLD_RUNTIME_REFUSAL and not CALLS,
+      "E the original account's key while the runtime takes no account: refused (its bind evicts the others)", err)
+err = try_bind("binance", BIN, 1)
+check(err is None and CALLS == [{"env": BIN, "account": "binance"}],
+      "E the original account's key with a runtime that takes accounts: sent with account=<its id>", (err, CALLS))
+write(".env", "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\nOKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\n"
+      "OKX__A3_PASSPHRASE=A3P\n")
+err = try_bind("binance", BIN, 1)
+check(err == venue.MANY_ACCOUNTS_REFUSAL and not CALLS,
+      "E no original account left (deleted): every chat bind refused", err)
+rm("manager/portfolio_config.json")   # `allocations` alone makes a machine one with several accounts
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
+err = try_bind("okx", OKX, 0)
+check(err is None and CALLS == [{"env": OKX}], "E one account: as before, no account sent", (err, CALLS))
+write(".env", THREE)
+
+
+# ── F  strategy_transfer: a name only `allocations` keys is taken ─────────────────────────────────
+import strategy_transfer  # noqa: E402
+
+strategy_transfer._crontab_lines = lambda: []
+write("manager/portfolio_config.json", {"amounts": {}, "exchanges": {}, "allocations": {"eth_mr": {"binance__a2": 800}}})
+taken = strategy_transfer.taken_check(WS)
+check(taken("eth_mr") and not taken("free_name"),
+      "F an import never takes a name `allocations` still keys (its money on another account)")
+rm("manager/portfolio_config.json")
+
+
+# ── G  hang_watch per account ──────────────────────────────────────────────────────────────────────
+import hang_watch  # noqa: E402
+
+rm("state/heartbeat", "state/accounts", "state/execution")
+with Acct("binance__a2"):
+    a2_progress = guard.p("state/heartbeat/reconciler_progress")
+    a2_record = guard.p("state/execution/hang_kill.json")
+    write(guard.p("state/execution/inflight/BTCUSDT.json"), {})
+write(a2_progress, {"pid": 4242, "ppid": 1})
+write("state/heartbeat/reconciler_progress", {"pid": 1111, "ppid": 1})
+check(hang_watch.stamp(WS, "binance__a2")[0] == 4242 and hang_watch.stamp(WS)[0] == 1111
+      and hang_watch.stamp(WS, "binance")[0] == 1111,
+      "G each account's progress stamp where its reconciler writes it (lib p()); the original account's as before")
+t = [1000.0]
+w = hang_watch.Watch(WS, clock=lambda: t[0], account="binance__a2")
+w.stall(4242)
+t[0] += hang_watch.HANG_STALL_S + 1
+check(w.stall(4242) is not None and w.stall(1111) is None, "G a watch for A2 follows A2's reconciler only")
+killed, halts = [], []
+for i in range(hang_watch.HALT_AT):
+    out = hang_watch.act(WS, 4242, killed.append, lambda: halts.append(1) or True, lambda m: None,
+                         now=2000.0 + i, account="binance__a2")
+rec = read(a2_record)
+check(out == "halt" and len(halts) == 1 and rec["pid"] == 4242 and rec["inflight"] == ["BTCUSDT"]
+      and not os.path.exists("state/execution/hang_kill.json") and hang_watch.recent_kills(WS, 2003.0) == [],
+      "G A2's kills, record and 3rd-kill pause are A2's: the original account's streak and record untouched",
+      (out, rec))
+rm("state/heartbeat", "state/accounts", "state/execution")
+
+
+# ── H  healthcheck: each added account's reconciler ────────────────────────────────────────────────
+import time as _time  # noqa: E402
+
+sys.path.insert(0, os.path.join(ROOT, "manager"))
+import healthcheck  # noqa: E402
+
+healthcheck._read_crontab = lambda: ""
+rm("state/heartbeat", "state/accounts", "state/deployments.json")
+write("state/deployments.json", {"reconciler": {"type": "daemon", "expect_every_minutes": 1,
+                                                "registered_at": "2026-01-01T00:00:00"}})
+write("state/heartbeat/reconciler", "")
+write("state/accounts/binance__a2/heartbeat/reconciler", "")
+old = _time.time() - 3600
+os.utime("state/accounts/binance__a2/heartbeat/reconciler", (old, old))
+_, problems = healthcheck.health_report()
+check(set(problems) == {"reconciler[binance__a2]", "reconciler[okx__a3]"},
+      "H an added account's stale (A2) or missing (okx__a3) reconciler heartbeat is a problem; the original's fine",
+      problems)
+write("state/accounts/okx__a3/HALT", {})
+os.utime("state/accounts/binance__a2/heartbeat/reconciler", None)
+_, problems = healthcheck.health_report()
+check(problems == {}, "H …A2 beating again: fine; okx__a3 under its own pause: paused, not a problem", problems)
+write(".env", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n")
+lines, problems = healthcheck.health_report()
+check(problems == {} and not any("reconciler[" in l for l in lines), "H one account: as before", lines)
+write(".env", THREE)
+rm("state/heartbeat", "state/accounts", "state/deployments.json")
+
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)

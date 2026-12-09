@@ -1992,7 +1992,17 @@ def _merged_outcome(account_ids, codes, started, ok):
             "capital_hold_until": {k: t for r in done for k, t in (r.get("capital_hold_until") or {}).items()},
             "msg": next((r.get("msg") for r in done if r.get("msg")), None) or (unclosed[0]["msg"] if unclosed else ""),
             "reply": next((r.get("reply") for r in done if r.get("reply")), None),
-            "accounts": {a: r for a, r in recs.items()}}
+            "accounts": {a: _account_summary(r) for a, r in recs.items()}}
+
+
+def _account_summary(rec):
+    """One account's part of the machine-wide record: what it closed and left, by key — its own record
+    stays in its folder. The whole records nested here outgrew what the reporter ships (64 KB)."""
+    if rec is None:
+        return None
+    return {"ok": rec.get("ok"), "done_at": rec.get("done_at"), "closed": rec.get("closed") or [],
+            "unclosed": [u.get("key") for u in rec.get("unclosed") or [] if isinstance(u, dict)],
+            "unconfirmed": rec.get("unconfirmed") or []}
 
 
 if __name__ == "__main__":

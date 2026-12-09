@@ -76,6 +76,34 @@ def _bound_ids(cl):
     return {i.lower() for i in cl._venue_cred_ids(lines)}
 
 
+MANY_ACCOUNTS_REFUSAL = (
+    "這台有好幾個交易所帳戶,新增或換別家請到自動下單頁的〔新增帳戶〕。"
+    "(this machine has several exchange accounts — add one or bind another exchange on the Auto Trading page)")
+OLD_RUNTIME_REFUSAL = (
+    "這台有好幾個交易所帳戶,目前的系統版本還不能從聊天換金鑰;請到自動下單頁的帳戶卡換。"
+    "(this machine has several exchange accounts and its runtime cannot replace a key from chat yet — "
+    "use the account's card on the Auto Trading page)")
+
+
+def _several_accounts_target(vid, cl):
+    """None on a machine with one exchange account (the bind is as before). With several (spec
+    multi-account-per-host v3 §3.6 M7): the original account's id when `vid` is its exchange — chat only
+    replaces that account's key — else ValueError; also ValueError while the runtime takes no account
+    (its bind would evict every other account's keys)."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return None
+    if not accounts.multi_account():
+        return None
+    legacy = [a for a, r in accounts.accounts().items() if r.get("bound") and not accounts.is_scoped(a)]
+    if legacy != [vid]:
+        raise ValueError(MANY_ACCOUNTS_REFUSAL)
+    if getattr(cl, "ACCOUNTS_CAPS", 0) < 1:
+        raise ValueError(OLD_RUNTIME_REFUSAL)
+    return vid
+
+
 def bind(venue_id, env):
     """Bind `venue_id` with `env` = {"{ID}_API_KEY": ..., "{ID}_SECRET_KEY": ...,
     ("{ID}_PASSPHRASE": ... for okx)}. Exactly this venue's key names, nothing
@@ -117,10 +145,14 @@ def bind(venue_id, env):
             raise ValueError(f"{k}: value must be a single ASCII token (no whitespace)")
 
     cl = _runtime_listener()
+    args = {"env": {k: got[k] for k in want}}
+    account = _several_accounts_target(vid, cl)
+    if account:
+        args["account"] = account
     # bound set from .env pairs, not the manifest: a pre-manifest machine has no
     # manifest yet, but the runtime evicts + halts the old venue all the same
     before = _bound_ids(cl)
-    cl._in_workspace(cl._cmd_credentials, {"env": {k: got[k] for k in want}})
+    cl._in_workspace(cl._cmd_credentials, args)
     bound = _bound_ids(cl)
     return {
         "venue": vid,

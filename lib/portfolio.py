@@ -1741,7 +1741,11 @@ def claim_unvenued_rows(venue=_CURRENT):
         have moved since. No fill, or fills on two venues: the row is parked
         as "?" — no venue's book reads it (the bot's old share there is left
         alone, never sold on the wrong venue) — and said once.
-    A newer row of the same symbol on the claimed venue wins."""
+    A newer row of the same symbol on the claimed venue wins.
+    Not in a process started for one account (BLAVE_ACCOUNT): it sees its own keys only and would claim
+    every row for itself; the rows were claimed before the machine had a second account."""
+    if os.environ.get("BLAVE_ACCOUNT"):
+        return
     venue = _resolve_venue(venue)
     if not venue:
         return

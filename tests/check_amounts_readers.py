@@ -67,6 +67,7 @@ ALLOWED = {
     ("runtime/portfolio_reporter.py", "tw_lots"): "TW futures only (§1)",
     ("runtime/portfolio_reporter.py", "_recomputed_since"): _RUNTIME_C,
     ("runtime/portfolio_reporter.py", "downtime_pause_view"): _RUNTIME_C,
+    ("runtime/portfolio_reporter.py", "funded"): "the report's `funded`: adds every account's allocations (the runtime cannot import lib; = agent_turn._trading_amounts)",
     ("runtime/save_routing.py", "report"): _RUNTIME_C,
     ("runtime/local_daemon.py", "_funded_names"): "desktop only, one account (§3.5: the desktop spec handles it)",
 }
