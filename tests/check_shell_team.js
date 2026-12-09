@@ -245,62 +245,83 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     // S1:表頭「本期 AI」tooltip 觸發字熱區上下補到 44
     t("S1 本期 AI 的 tooltip 觸發字熱區 44 高", /\.tm-gl \.tipl::before \{[^}]*height: 44px;/.test(css)); }
 
-  // ── Wei 第 30 條(設計 D0 §十第六輪):原因句照 沒有 Linux → 停機 → 太舊 → 試用 → 沒卡 → 開關 只出第一句;
-  //    名下主機那幾條看 api team_host_detail.machine_refusal;太舊那句與 409 TEAM_HOST_UPDATE_MACHINE 都接〔更新雲端主機〕(設定 › 一般同一個動作)──
+  // ── Wei 第 30 條(設計 D0 §十第七輪):原因句照 沒有 Linux → 停機 → 沒回報 → 太舊 → 試用 → 沒卡 → 開關 只出第一句;
+  //    名下主機那幾條看 api team_host_detail.machine_refusal;不接任何鈕(runtime 自己更新,〔更新雲端主機〕解不掉)──
   { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, listeners: {}, hidden: false, classList: { add() {}, contains: () => false },
       setAttribute() {}, addEventListener(k, f) { e.listeners[k] = f; }, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c.filter((x) => typeof x === "object")); },
       querySelector: () => null, querySelectorAll: () => [], contains: () => false, closest: () => null, after() {}, prepend(c) { e.kids.unshift(c); } }; return e; };
     const all = (e, out = []) => { out.push(e); (e.kids || []).forEach((k) => all(k, out)); return out; };
-    const page = mk("div"), upd = [];
+    const page = mk("div");
     Object.defineProperty(page, "textContent", { set() { page.kids = []; }, get: () => "" });   // teamPaint 每次先清空再畫
     const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null, activeElement: null }, window: { blave: { featureFlags: async () => ({ team: true }) } },
-      localStorage: { getItem: () => null }, console, Promise, setTimeout, $: (id) => (id === "set-team" ? page : mk("div")),
-      TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, upCloudUpdate: (o) => upd.push(o), upLink: true, upNow: () => ({ cloud: cx.upLink ? { segs: [], link: { kind: "go", disabled: false } } : { segs: [], link: null } }), bindGo() {}, trackEvent() {}, srSay() {} };
+      localStorage: { getItem: () => null }, console, Promise, setTimeout, Object, $: (id) => (id === "set-team" ? page : mk("div")), hasToken: true,
+      TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, bindGo() {}, trackEvent() {}, srSay() {}, planPaint() {} };
     vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx); vm.runInContext("setLang('zh')", cx);
-    const T = vm.runInContext("TEAM", cx), key = () => vm.runInContext("teamRefuseKey()", cx);
+    const T = vm.runInContext("TEAM", cx), key = () => vm.runInContext("teamRefuseKey()", cx), src = read(path.join(R, "team.js"));
     const set = (o) => { cx.TR_BAGS.cloud.st = o.m ? { cloud: { code: "OK", machine: o.m } } : null; T.data = { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: o.mr || null } };
       cx.trial = !!o.trial; cx.noCard = !!o.card; T.refused = o.off ? "TEAM_HOST_OFF" : null; };
-    const map = {}; for (const mr of ["TEAM_HOST_NO_MACHINE", "TEAM_HOST_LINUX_ONLY", "TEAM_HOST_STOPPED", "TEAM_HOST_UPDATE_MACHINE"]) { set({ mr }); map[mr] = key(); }
-    t("machine_refusal 四個碼各對到一句(沒主機與 Linux only 同一句、停機沿用 team.r.stopped、太舊 team.r.update)", map.TEAM_HOST_NO_MACHINE === "team.r.noHost" && map.TEAM_HOST_LINUX_ONLY === "team.r.noHost"
-      && map.TEAM_HOST_STOPPED === "team.r.stopped" && map.TEAM_HOST_UPDATE_MACHINE === "team.r.update", map);
+    const MC = ["TEAM_HOST_NO_MACHINE", "TEAM_HOST_LINUX_ONLY", "TEAM_HOST_STOPPED", "TEAM_HOST_NO_REPORT", "TEAM_HOST_UPDATE_MACHINE"];
+    const map = {}; for (const mr of MC) { set({ mr }); map[mr] = key(); }
+    t("machine_refusal 五個碼各對到一句(沒主機與 Linux only 同一句、停機沿用 team.r.stopped、沒回報 team.r.noReport、太舊 team.r.update)", map.TEAM_HOST_NO_MACHINE === "team.r.noHost" && map.TEAM_HOST_LINUX_ONLY === "team.r.noHost"
+      && map.TEAM_HOST_STOPPED === "team.r.stopped" && map.TEAM_HOST_NO_REPORT === "team.r.noReport" && map.TEAM_HOST_UPDATE_MACHINE === "team.r.update", map);
+    t("TEAM_MACHINE_CODES 就是這五個碼(含 STOPPED、NO_REPORT)", JSON.stringify(vm.runInContext("TEAM_MACHINE_CODES", cx).slice().sort()) === JSON.stringify(MC.slice().sort()));
+    { set({ mr: "constructor" }); const a = key(); set({}); T.refused = "toString"; const b = key(); T.refused = null;
+      t("碼查表只認自己的鍵(Object.hasOwn):constructor／toString 不會變成原因句", a === null && b === null, { a, b }); }
+    // api 的開關碼(share_refusal 先問開關)排在本機看到的主機狀態前面:開關一關著又停機,出的是「暫停開放」不是「開機後」
+    const sw = [];
+    for (const mr of ["TEAM_HOST_OFF", "TEAM_HOST_CUT"]) {
+      set({ m: { state: "running", os_type: "windows" }, mr, trial: true, card: true }); sw.push(key());
+      set({ m: { state: "none" }, mr, trial: true, card: true }); sw.push(key());
+      set({ m: { state: "stopped" }, mr, trial: true, card: true }); sw.push(key());
+      set({ m: { state: "running" }, mr, trial: true, card: true }); sw.push(key()); }
+    t("開關一關著(TEAM_HOST_OFF)與開關二拉下(TEAM_HOST_CUT)都出「暫停開放」那句,排在沒有 Linux／停機／試用／沒卡前面", sw.length === 8 && sw.every((k) => k === "team.r.off"), sw);
     const seq = [];
-    set({ m: { state: "running", os_type: "windows" }, mr: "TEAM_HOST_UPDATE_MACHINE", trial: true, card: true, off: true }); seq.push(key());
-    set({ m: { state: "stopped" }, mr: "TEAM_HOST_UPDATE_MACHINE", trial: true, card: true, off: true }); seq.push(key());
+    set({ m: { state: "stopped" }, mr: "TEAM_HOST_CUT", trial: true, card: true }); seq.push(key());
+    set({ m: { state: "running", os_type: "windows" }, mr: "TEAM_HOST_NO_REPORT", trial: true, card: true, off: true }); seq.push(key());
+    set({ m: { state: "stopped" }, mr: "TEAM_HOST_NO_REPORT", trial: true, card: true, off: true }); seq.push(key());
     set({ mr: "TEAM_HOST_STOPPED", trial: true, card: true, off: true }); seq.push(key());
+    set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT", trial: true, card: true, off: true }); seq.push(key());
     set({ m: { state: "running" }, mr: "TEAM_HOST_UPDATE_MACHINE", trial: true, card: true, off: true }); seq.push(key());
     set({ m: { state: "running" }, trial: true, card: true, off: true }); seq.push(key());
     set({ m: { state: "running" }, card: true, off: true }); seq.push(key());
     set({ m: { state: "running" }, off: true }); seq.push(key());
     set({ m: { state: "running" } }); seq.push(key());
-    t("原因句順序:沒有 Linux → 停機(本機看到的與 api 說的)→ 太舊 → 試用 → 沒卡 → 開關關著 → 都過了不出", JSON.stringify(seq) === JSON.stringify(["team.r.noHost", "team.r.stopped", "team.r.stopped", "team.r.update", "team.r.trial", "team.r.card", "team.r.off", null]), seq);
-    t("409 TEAM_HOST_UPDATE_MACHINE 與 TEAM_HOST_STOPPED 照碼出原因句(不是一般錯誤)", vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_UPDATE_MACHINE' })", cx) === "更新雲端主機後，成員才能共用。"
-      && vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_STOPPED' })", cx) === "主機開機後，成員才能共用。" && STR.en["team.r.update"] === "Update your cloud machine so members can share it.");
-    const updBtns = () => all(page).filter((e) => e.tag === "button" && e.textContent === "更新雲端主機");
-    set({ m: { state: "running" }, mr: "TEAM_HOST_UPDATE_MACHINE", card: true }); vm.runInContext("teamPaint()", cx);
-    const reason = all(page).find((e) => e.className === "tm-reason"), b1 = reason && reason.kids.find((k) => k.tag === "button");
-    if (b1) b1.listeners.click({ currentTarget: b1 });
-    t("太舊那句:原因行接〔更新雲端主機〕(文字鈕、熱區 44),按下就是 upCloudUpdate(同 設定 › 一般 那顆)", !!reason && reason.textContent === "更新雲端主機後，成員才能共用。" && !!b1 && b1.textContent === "更新雲端主機"
-      && b1.className === "btn-quiet hit44" && upd.length === 1 && upd[0] === b1 && updBtns().length === 1, reason && reason.kids.map((k) => k.textContent));
-    set({ m: { state: "running" }, mr: "TEAM_HOST_STOPPED" }); vm.runInContext("teamPaint()", cx);
-    t("停機那句不接更新鈕", updBtns().length === 0);
-    // 設定 › 一般 沒有更新連結(版號一樣、只是回報過期):upCloudUpdate 按了沒反應 → 原因行與頁面錯誤行都只出句子
-    { cx.upLink = false; set({ m: { state: "running" }, mr: "TEAM_HOST_UPDATE_MACHINE" }); vm.runInContext("teamPaint()", cx);
-      const r0 = all(page).find((e) => e.className === "tm-reason"); const n1 = updBtns().length;
-      set({ m: { state: "running" } }); T.msg = vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_UPDATE_MACHINE' })", cx); vm.runInContext("teamPaint()", cx); const n2 = updBtns().length;
-      T.msg = null; cx.upLink = true;
-      t("沒有更新連結:太舊那句照出、不接鈕(原因行與頁面錯誤行都是)", !!r0 && r0.textContent === "更新雲端主機後，成員才能共用。" && n1 === 0 && n2 === 0, { n1, n2 }); }
-    set({ m: { state: "running" } }); T.msg = vm.runInContext("teamErrText({ ok: false, code: 'TEAM_HOST_UPDATE_MACHINE' })", cx); vm.runInContext("teamPaint()", cx);
-    const b2 = updBtns()[0]; if (b2) b2.listeners.click({ currentTarget: b2 });
-    t("頁面錯誤行是 409 TEAM_HOST_UPDATE_MACHINE:同一句再接同一顆鈕", !!b2 && upd.length === 2 && upd[1] === b2);
-    T.msg = "別的錯"; vm.runInContext("teamPaint()", cx); T.msg = null;
-    t("別的頁面錯誤不接更新鈕", updBtns().length === 0);
-    // 同意框(開放團隊主機)送出時才被 409 TEAM_HOST_UPDATE_MACHINE 擋:框關掉、記在 machine_refusal(不卡在 TEAM.refused),原因行出那句＋鈕
-    { set({ m: { state: "running" } }); let closed = 0, box = null; const replies = [{ ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: false, code: "TEAM_HOST_UPDATE_MACHINE" }];
+    t("原因句順序:開關(api)→ 沒有 Linux → 停機(本機看到的與 api 說的)→ 沒回報 → 太舊 → 試用 → 沒卡 → 本機記的開關 → 都過了不出", JSON.stringify(seq) === JSON.stringify(["team.r.off", "team.r.noHost", "team.r.stopped", "team.r.stopped", "team.r.noReport", "team.r.update", "team.r.trial", "team.r.card", "team.r.off", null]), seq);
+    const et = (c) => vm.runInContext(`teamErrText({ ok: false, code: '${c}' })`, cx);
+    t("409 沒回報／太舊／停機照碼出原因句(第七輪字面,兩語)", et("TEAM_HOST_NO_REPORT") === "主機一段時間沒有回報，成員還不能共用。過幾分鐘還是這樣，請聯繫我們。"
+      && et("TEAM_HOST_UPDATE_MACHINE") === "主機程式會自動更新，更新後成員才能共用。" && et("TEAM_HOST_STOPPED") === "主機開機後，成員才能共用。"
+      && STR.en["team.r.noReport"] === "Your machine hasn't reported in a while, so members can't share it yet. If this lasts more than a few minutes, contact us."
+      && STR.en["team.r.update"] === "Your machine's software updates itself. Members can share it after that.");
+    const btns = () => all(page).filter((e) => e.tag === "button" && (e.textContent === "更新雲端主機" || e.dataset.k === "upd"));
+    const reason = () => all(page).find((e) => e.className === "tm-reason");
+    const paintN = {};
+    for (const mr of ["TEAM_HOST_NO_REPORT", "TEAM_HOST_UPDATE_MACHINE"]) { set({ m: { state: "running" }, mr, card: true }); vm.runInContext("teamPaint()", cx); const r = reason(); paintN[mr] = { text: r && r.textContent, kids: r ? r.kids.length : -1, btns: btns().length }; }
+    set({ m: { state: "running" } }); T.msg = et("TEAM_HOST_UPDATE_MACHINE"); vm.runInContext("teamPaint()", cx); paintN.msg = btns().length; T.msg = null;
+    t("沒回報與太舊都只出句子、不接任何鈕(原因行與頁面錯誤行;team.js 不再碰 upCloudUpdate)", paintN.TEAM_HOST_NO_REPORT.text === et("TEAM_HOST_NO_REPORT") && paintN.TEAM_HOST_NO_REPORT.kids === 0 && paintN.TEAM_HOST_NO_REPORT.btns === 0
+      && paintN.TEAM_HOST_UPDATE_MACHINE.text === et("TEAM_HOST_UPDATE_MACHINE") && paintN.TEAM_HOST_UPDATE_MACHINE.kids === 0 && paintN.TEAM_HOST_UPDATE_MACHINE.btns === 0
+      && paintN.msg === 0 && !/upCloudUpdate|teamUpd|up\.cloud\.go/.test(src), paintN);
+    // 同意框(開放團隊主機)送出時才被名下主機那幾條 409 擋:框關掉、記在 machine_refusal,一律不進 TEAM.refused(稽核 M16);讀不到 team_host_detail 也一樣
+    const join409 = async (code, noDetail) => {
+      set({ m: { state: "running" } }); if (noDetail) delete T.data.team_host_detail;
+      let closed = 0, box = null; const replies = [{ ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: false, code }];
       Object.assign(cx, { confirmBox: (o) => { box = o; }, delClose: () => { closed++; }, delOkBusy() {}, window: { blave: { featureFlags: async () => ({ team: true }), team: async () => replies.shift() } } });
       const body = mk("div"); cx.$ = (id) => (id === "set-team" ? page : id === "del-body" ? body : mk("div"));
       await vm.runInContext("teamJoinAsk({ request: { request_id: 5, name: '小明' } }, null)", cx); if (box) await box.onOk();
-      t("同意框被 409 TEAM_HOST_UPDATE_MACHINE 擋:框關掉、記進 machine_refusal 不進 TEAM.refused、原因行出太舊那句與鈕", closed === 1 && T.data.team_host_detail.machine_refusal === "TEAM_HOST_UPDATE_MACHINE"
-        && T.refused === null && key() === "team.r.update" && updBtns().length === 1, { closed, refused: T.refused, d: T.data.team_host_detail }); } }
+      return { closed, refused: T.refused, mr: T.data.team_host_detail && T.data.team_host_detail.machine_refusal, key: key(), btns: btns().length };
+    };
+    const want = { TEAM_HOST_NO_MACHINE: "team.r.noHost", TEAM_HOST_STOPPED: "team.r.stopped", TEAM_HOST_NO_REPORT: "team.r.noReport", TEAM_HOST_UPDATE_MACHINE: "team.r.update" }, got = {};
+    for (const c of Object.keys(want)) got[c] = await join409(c);
+    got.noDetail = await join409("TEAM_HOST_STOPPED", true);
+    for (const c of ["TEAM_HOST_OFF", "TEAM_HOST_CUT"]) got[c] = await join409(c);
+    t("同意框被名下主機或開關擋(NO_MACHINE／STOPPED／NO_REPORT／UPDATE／OFF／CUT):框關掉、記進 machine_refusal、TEAM.refused 一律是 null、原因行出對應那句、沒有鈕",
+      Object.keys(want).every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === want[c] && got[c].btns === 0)
+      && got.noDetail.closed === 1 && got.noDetail.refused === null && got.noDetail.mr === "TEAM_HOST_STOPPED"
+      && ["TEAM_HOST_OFF", "TEAM_HOST_CUT"].every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === "team.r.off"), got);
+    // 重新進 設定 › 團隊(teamOpen):照 api 現況重讀 machine_refusal,主機好了那句就不再掛著
+    { set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT" }); T.on = true; T.inflight = false;
+      cx.window = { blave: { featureFlags: async () => ({ team: true }), team: async (op) => (op === "team" ? { ok: true, body: { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: null } } } : { ok: false }) } };
+      const before = key(); vm.runInContext("teamOpen()", cx); await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
+      t("重新進 設定 › 團隊:重讀 machine_refusal,回報恢復後原因行消失", before === "team.r.noReport" && key() === null && !reason(), { before, after: key() }); } }
 
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));

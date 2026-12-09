@@ -13958,8 +13958,11 @@ msgstr "Members can share a Linux cloud machine once you have one."
 msgid "team.r.stopped"
 msgstr "Start your machine so members can share it."
 
+msgid "team.r.noReport"
+msgstr "Your machine hasn't reported in a while, so members can't share it yet. If this lasts more than a few minutes, contact us."
+
 msgid "team.r.update"
-msgstr "Update your cloud machine so members can share it."
+msgstr "Your machine's software updates itself. Members can share it after that."
 
 msgid "team.r.trial"
 msgstr "During the trial, members can only share P&L. Machine sharing opens after your first charge."
