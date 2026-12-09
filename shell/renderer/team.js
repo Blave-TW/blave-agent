@@ -87,16 +87,23 @@ function teamErrText(r, ctx) {
   if (c === "ALREADY_IN_TEAM") return t("team.j.other");
   if (c === "HAS_PENDING") return t("team.err.hasPending");
   if (c === "TEAM_HOST_SSH_NOT_READY") return t("team.err.sshNotReady");   // 平台還沒把這台的 SSH 收緊套好:沒開主機、沒扣錢
+  if (c === "TEAM_HOST_STOPPED") return t("team.r.stopped");
+  if (c === "TEAM_HOST_UPDATE_MACHINE") return t("team.r.update");   // 頁面那一行接〔更新雲端主機〕(teamPaint)
   if (c === "TEAM_PAY_FAILED") return t({ declined: "team.j.declined", wallet_short: "team.j.short", no_card: "team.j.noFunds" }[r.cause] || "team.err.generic");
   return t("team.err.generic");
 }
-/* 不能共用的原因(設計 v2 §二,照表的順序只出第一句;放在邀請連結下一行)。先看手上知道的,api 拒收的碼補在後面。
+/* 不能共用的原因(設計 v2 §二、§十第六輪,照表的順序只出第一句;放在邀請連結下一行):沒有 Linux 主機 → 停機 → 太舊 → 試用 → 沒卡 → 開關關著。
+   先看手上知道的;名下主機那幾條看 api 的 team_host_detail.machine_refusal,其他 api 拒收的碼補在後面。
    這時〔同意〕照現行:只是互看損益,不開框、不扣錢 */
-const TEAM_REFUSE_KEY = { TEAM_HOST_NO_MACHINE: "team.r.noHost", TEAM_HOST_LINUX_ONLY: "team.r.noHost", TEAM_HOST_TRIAL: "team.r.trial", PAYER_NO_CARD: "team.r.card", TEAM_HOST_OFF: "team.r.off" };
+const TEAM_REFUSE_KEY = { TEAM_HOST_NO_MACHINE: "team.r.noHost", TEAM_HOST_LINUX_ONLY: "team.r.noHost", TEAM_HOST_STOPPED: "team.r.stopped", TEAM_HOST_UPDATE_MACHINE: "team.r.update",
+  TEAM_HOST_TRIAL: "team.r.trial", PAYER_NO_CARD: "team.r.card", TEAM_HOST_OFF: "team.r.off" };
+const TEAM_MACHINE_CODES = ["TEAM_HOST_NO_MACHINE", "TEAM_HOST_LINUX_ONLY", "TEAM_HOST_STOPPED", "TEAM_HOST_UPDATE_MACHINE"];
 function teamRefuseKey() {
   const st = typeof TR_BAGS !== "undefined" ? TR_BAGS.cloud.st : null, c = st && st.cloud && st.cloud.code === "OK" ? st.cloud : null;
   if (c && c.machine && (c.machine.state === "none" || (c.machine.os_type && /windows/i.test(c.machine.os_type)))) return "team.r.noHost";
   if (c && c.machine && c.machine.state === "stopped") return "team.r.stopped";
+  const hd = TEAM.data && TEAM.data.team_host_detail, mr = hd && TEAM_REFUSE_KEY[hd.machine_refusal];
+  if (mr) return mr;
   if (typeof planTrialOn === "function" && acct && planTrialOn(planVars())) return "team.r.trial";
   if (acct && typeof acctNoCard === "function" && acctNoCard(acct)) return "team.r.card";
   return TEAM.refused ? TEAM_REFUSE_KEY[TEAM.refused] || null : null;
@@ -120,6 +127,7 @@ function teamPaint() {
   if (TEAM.msg) {
     const p = teamBoxErr(TEAM.msg), top = box.querySelector(".tm-top");
     p.classList.add("tm-err");
+    if (TEAM.msg === t("team.r.update")) p.appendChild(teamUpdBtn());
     if (top) top.after(p); else box.prepend(p);
     if (TEAM.msgNew) { TEAM.msgNew = false; const sc = box.closest(".set-content"); if (sc) sc.scrollTop = 0; }
   }
@@ -131,6 +139,8 @@ function teamTop(box, own) {
   if (own) top.appendChild(teamBtn("btn-quiet hit44", t("team.rename"), (e) => teamRenameAsk(e.currentTarget), "rename"));
   box.appendChild(top);
 }
+// 〔更新雲端主機〕:設定 › 一般 那顆鈕的同一個動作(app.js upCloudUpdate)
+function teamUpdBtn() { return teamBtn("btn-quiet hit44", t("up.cloud.go"), (e) => upCloudUpdate(e.currentTarget), "upd"); }
 function teamSec(box, first) { const s = teamEl("div", "tm-sec" + (first ? " first" : "")); box.appendChild(s); return s; }
 
 // 團隊名 → 邀請連結(16)→ 待確認(32)→ 成員,含本期 AI 欄與最後一行團隊 AI 額度(32)→ 頁底(32)
@@ -146,6 +156,7 @@ function teamOwnerPane(box) {
   if (why) {
     const p = teamEl("p", "tm-reason", t(why)); p.setAttribute("role", "status");
     if (why === "team.r.card") p.appendChild(teamBtn("btn-quiet hit44", t("team.r.addCard"), () => bindGo("bind_set"), "card"));
+    if (why === "team.r.update") p.appendChild(teamUpdBtn());
     inv.appendChild(p);
   }
   const pend = Array.isArray(d.pending) ? d.pending : [];
@@ -321,7 +332,12 @@ async function teamJoinAsk(who, opener) {
     if (r.ok) { delClose(false); if (enabling) teamAct("host_on"); trackEvent("team_join_confirmed", { action: q.action }); await teamLoad(); return; }
     if (r.code === "ACCOUNT_CHANGED") { delClose(false); return; }
     const why = r.code === "TEAM_PAY_REFUSED" ? r.reason : r.code;
-    if (enabling && TEAM_REFUSE_KEY[why]) { delClose(false); TEAM.refused = why; teamPaint(); return; }   // 不能共用:框關掉,原因句出在邀請連結下面
+    if ((enabling && TEAM_REFUSE_KEY[why]) || (!teamSharing() && TEAM_MACHINE_CODES.indexOf(why) >= 0)) {   // 不能共用:框關掉,原因句(含〔更新雲端主機〕)出在邀請連結下面
+      delClose(false);
+      // 名下主機那幾條記在 api 那一欄:下次讀團隊照 api 現況蓋掉,更新或開機之後不會卡著舊句
+      if (TEAM_MACHINE_CODES.indexOf(why) >= 0 && TEAM.data && TEAM.data.team_host_detail) TEAM.data.team_host_detail.machine_refusal = why; else TEAM.refused = why;
+      teamPaint(); return;
+    }
     if (r.code === "PAY_CONFIRM_REQUIRED" && r.quote) { draw(r.quote, t("team.j.changed"), moreOpen); return; }
     draw(q, teamErrText(r, "join"), moreOpen);
   }

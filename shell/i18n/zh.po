@@ -14041,6 +14041,9 @@ msgstr "有一台 Linux 雲端主機，成員才能共用。"
 msgid "team.r.stopped"
 msgstr "主機開機後，成員才能共用。"
 
+msgid "team.r.update"
+msgstr "更新雲端主機後，成員才能共用。"
+
 msgid "team.r.trial"
 msgstr "試用期間只能互看損益，扣第一期後就能共用主機。"
 
