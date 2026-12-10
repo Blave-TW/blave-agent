@@ -109,7 +109,20 @@ ok("④ 選單順序:旗標 — 改名、移除旗標、送上雲端／拉回、
   const P2 = new Function(...Object.keys(env), src)(...Object.values(env)); Object.assign(P2.SF_LOCAL, local);
   P2.open(wrap, mk("button"), { name: "f" }, false, P2.SF_LOCAL);
   const bare = shown(P2.pop());
-  ok("④ 旗標鈕開的、沒旗標又不能改名:只剩色塊,線一起收", JSON.stringify(bare) === JSON.stringify(["swatch", "swatch", "swatch"]), bare); }
+  ok("④ 旗標鈕開的、沒旗標又不能改名:只剩色塊,線一起收", JSON.stringify(bare) === JSON.stringify(["swatch", "swatch", "swatch"]), bare);
+  P2.open(wrap, mk("button"), { name: "f" }, true, P2.SF_LOCAL);
+  const ctxBare = shown(P2.pop());
+  ok("④ 右鍵開的、沒旗標又不能改名:底下還有送上雲端與移到資料夾,第一條線照出", JSON.stringify(ctxBare) === JSON.stringify(["swatch", "swatch", "swatch", "—", "ho.up.btn", "sg.moveTo", "—", "del"]), ctxBare);
+  env.hoMenuDir = () => null;
+  const P3 = new Function(...Object.keys(env), src)(...Object.values(env)); Object.assign(P3.SF_LOCAL, local);
+  P3.open(wrap, mk("button"), { name: "f" }, true, P3.SF_LOCAL);
+  const mvOnly = shown(P3.pop());
+  ok("④ 右鍵開的、底下只有移到資料夾:第一條線照出", JSON.stringify(mvOnly) === JSON.stringify(["swatch", "swatch", "swatch", "—", "sg.moveTo", "—", "del"]), mvOnly);
+  env.hoMenuDir = () => "up"; env.sgMoveFill = (box) => { box.textContent = ""; return false; };
+  const P4 = new Function(...Object.keys(env), src)(...Object.values(env)); Object.assign(P4.SF_LOCAL, local);
+  P4.open(wrap, mk("button"), { name: "f" }, true, P4.SF_LOCAL);
+  const hoOnly = shown(P4.pop());
+  ok("④ 右鍵開的、底下只有送上雲端:第一條線照出", JSON.stringify(hoOnly) === JSON.stringify(["swatch", "swatch", "swatch", "—", "ho.up.btn", "—", "del"]), hoOnly); }
 ok("④ 選單 aria-label 用 strat.menu", /t\("strat\.menu", \{ name: x\.displayName \|\| x\.name \}\)/.test(fnOf(flags, "sfPopText")));
 ok("④ 停用 = aria-disabled、按了只念原因不開編輯列;機器不會改名就不出", /rn\.getAttribute\("aria-disabled"\) === "true"\) \{ if \(why\.textContent && typeof srSay === "function"\) srSay\(why\.textContent\); return; \}/.test(build) && /rn\.hidden = !canRn/.test(fnOf(flags, "sfPopOpen")));
 // 停用一定講原因(Wei 11-06:回合中別支的〔改名〕也灰,滑過去沒說為什麼):srnLockKey 回哪一句,選單項 title 與 sr-only #sf-rn-why 就寫那一句

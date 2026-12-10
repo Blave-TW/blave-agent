@@ -330,8 +330,8 @@ function sfPopBuild() {
     if (!x.classList.contains("is-armed")) x.click();   // app.js armedDelete:第一下 = 武裝成「移到垃圾桶？」
     x.focus();
   });
-  // 第一條線分開「選顏色」與「對這支做事」(改名、移除旗標、送上雲端／拉回、移到資料夾;旗標鈕開的只有前兩項,Wei 12-10);底下都不出時連線一起收。
-  // 最多兩條線(spec strategy-rename §2):搬家那一項併進這一組、不另畫線(0.1.47 兩支合併時的排法,待設計師看)
+  // 第一條線分開「選顏色」與「對這支做事」(改名、移除旗標;右鍵另有送上雲端／拉回、移到資料夾);底下都不出時連線一起收。
+  // 最多兩條線(spec strategy-rename §2):搬家那一項併進這一組、不另畫線
   const d1 = sep(); d1.dataset.d1 = "1"; rm.dataset.rm = "1";
   // 送上雲端／拉回這台電腦(handoff.js hoMenuDir／hoGo;spec strategy-transfer-desktop §1):畫不出就不出
   const ho = item("item"); ho.dataset.ho = "1";
