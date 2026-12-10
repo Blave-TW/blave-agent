@@ -3,7 +3,7 @@
    跟參數掃描同一副骨架(卡、比較表、網格、legend、frame 值都照 report-robust.css),這裡只寫 wf 自己的類。
    顏色 / 半徑 / 間距一律引 tokens.css 的角色變數,不寫 hex;雲端寫死的 darkCard / darkText / greyMedium /
    greyLightMedium / darkBorder / darkBody 這裡對應 --surface-card / --ink / --ink-3 / --ink-2 /
-   --border-hairline(線)或 --surface-control-on(填色)/ --bg-body。 */
+   --border-hairline(線)或 --surface-muted(卡面上的選中填色)/ --bg-body。 */
 
 /* 間距同雲端:meta → 重跑列 16(.bt > .bt-meta + *)、重跑列 → 卡 → 其餘各塊 24(.bt > * + *) */
 

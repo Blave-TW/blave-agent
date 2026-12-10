@@ -286,7 +286,7 @@
 .chat-input {
   /* 直向:上 textarea、下工具列。外框、半徑、內距都不變,總高約 +36px。 */
   display: flex; flex-direction: column; align-items: stretch; gap: var(--space-4);
-  border: 1px solid var(--border-frame); border-radius: var(--radius-md);
+  border: 1px solid var(--border-field); border-radius: var(--radius-md);
   background: var(--surface-field);
   padding: var(--space-8) var(--space-8) var(--space-8) var(--space-12);
 }
@@ -1416,7 +1416,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 /* 圓鈕跨右欄最多四列:標題、說明、會下的單、情境句 */
 .cf-opt input {
   grid-row: 1 / 5; margin: 1px 0 0; width: 18px; height: 18px; appearance: none; -webkit-appearance: none;
-  border-radius: var(--radius-pill); border: 1px solid var(--check-border); background: transparent; position: relative; cursor: pointer;
+  border-radius: var(--radius-pill); border: 1px solid var(--check-border); background: var(--check-bg); position: relative; cursor: pointer;
 }
 .cf-opt input:checked { background: var(--control-fill); border-color: var(--control-fill); }
 .cf-opt input:checked::after { content: ""; position: absolute; inset: 5px; border-radius: var(--radius-pill); background: var(--control-fill-text); }
@@ -1429,7 +1429,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .cf-opt.off, .cf-opt.off input { cursor: not-allowed; }
 .cf-opt.off, .cf-opt.off:hover, .cf-opt.off:has(input:checked) { background: var(--bg-body); }   /* 鎖住:底一律灰(選中的留框),同網頁 .is-off */
 .cf-opt.off .cf-opt-t, .cf-opt.off .cf-opt-d { color: var(--ink-3); }
-/* 暗色下鎖住那格只靠底色跟框外分開:補一條 hairline(canon Disabled:失效控件要有框,不能只靠填色;設計審 web-0160 第二輪)。選中的照留 --border-frame */
+/* 暗色下鎖住那格只靠底色跟框外分開:補一條 hairline(canon Disabled:失效控件要有框,不能只靠填色;設計審 web-0160 第二輪)。選中的照留 --ink 框 */
 [data-theme="dark"] .cf-opt.off:not(:has(input:checked)) { border-color: var(--border-hairline); }
 /* 補齊等第一個訊號(trAskStart sigWhy):那一句本身就是停用原因,留 --ink-2;Loader inline 階 16/2,框 --border-frame、轉動段 --ink-2 */
 .cf-opt.off .cf-opt-d .cf-wait { color: var(--ink-2); }
@@ -1482,7 +1482,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .set-sel {
   width: 100%; min-width: 0; height: 34px;
   padding: 0 var(--space-24) 0 var(--space-8);
-  border: 1px solid var(--border-frame); border-radius: var(--radius-xs);
+  border: 1px solid var(--border-field); border-radius: var(--radius-xs);
   background: transparent; color: var(--ink);
   font: inherit; font-size: 13px;
   appearance: none; cursor: pointer; color-scheme: light dark;
@@ -1626,7 +1626,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .chat-thread[hidden] { display: none; }
 /* 歷史:搜尋格(高 32)、今天／昨天／更早、列上的狀態字(只用灰階與字重,canon › 對話狀態字) */
 .cs-search { width: 100%; height: 32px; margin-bottom: var(--space-8); padding: 0 var(--space-12); border-radius: var(--radius-sm);
-  border: 1px solid var(--border-hairline); background: var(--surface-card); color: var(--ink); font-size: 13px; }
+  border: 1px solid var(--border-field); background: var(--surface-card); color: var(--ink); font-size: 13px; }
 .cs-search::placeholder { color: var(--ink-3); }
 .cs-search:focus { outline: none; border-color: var(--ink); }   /* 焦點一律灰階(同 .f-area:focus):框本身就是焦點提示,不吃系統強調色 */
 .cs-group { padding: var(--space-8) var(--space-12) var(--space-4); font-size: 12px; color: var(--ink-3); }
@@ -2016,7 +2016,7 @@ html[data-platform="win32"] .mode, html[data-platform="win32"] .envm, html[data-
 .modal-body .fld { margin-top: 0; }   /* trade.css 的 .fld 帶 margin-top 12;這裡 gap 已給間距 */
 .modal-body .fld-l { font-size: 13px; font-weight: 500; color: var(--ink-2); }
 .f-input.txt { padding: 0 var(--space-8); }
-.f-area { display: block; width: 100%; min-height: 64px; padding: var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); background: var(--surface-field); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; -webkit-appearance: none; appearance: none; }
+.f-area { display: block; width: 100%; min-height: 64px; padding: var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs); background: var(--surface-field); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.5; resize: vertical; -webkit-appearance: none; appearance: none; }
 .f-area:focus { outline: none; border-color: var(--ink); }
 .f-input::placeholder, .f-area::placeholder { color: var(--ink-3); }
 .f-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }

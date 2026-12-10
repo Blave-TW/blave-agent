@@ -187,7 +187,7 @@
 /* 「用系統瀏覽器開」在網址列右端、✕ 的正下方:熱區上緣只外擴 1(✕ 的熱區下緣在它上面 2px,不重疊) */
 .ibtn.ext::before { inset: -1px -2px -8px; }
 .ibtn .ic { width: 16px; height: 16px; }
-.url { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); cursor: text; }
+.url { flex: 1; min-width: 0; height: 34px; display: flex; align-items: center; gap: var(--space-8); padding: 0 var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); cursor: text; }
 .url .ic { width: 14px; height: 14px; color: var(--ink-3); }
 .url .u { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .url .u b { font-weight: 600; color: var(--ink); }
