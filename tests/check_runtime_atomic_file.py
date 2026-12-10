@@ -655,6 +655,7 @@ REVIEWED = {
     ("sdk_sync.py", "_save_state"): "$BASE/sdk and $BASE/state: cloud-only job (jobs.json blave-agent-sdk; the desktop has no $BASE/sdk and no sdk_sync), runtime = agent user there; desktop $BASE is outside the Codex sandbox anyway",
     ("sdk_sync.py", "run"): "$BASE/sdk and $BASE/state: cloud-only job (jobs.json blave-agent-sdk; the desktop has no $BASE/sdk and no sdk_sync), runtime = agent user there; desktop $BASE is outside the Codex sandbox anyway",
     ("ws_update.py", "_write_json"): "the `python -I` update child cannot import atomic_file: tempfile.mkstemp (O_EXCL, random name) in the same folder, then os.replace — the listener side goes through atomic_file.replacing",
+    ("deploy_lock.py", "_write"): "verbatim copy of lib/deploy_lock.py (no atomic_file in lib): tempfile.mkstemp (O_EXCL, random name) in state/, then os.replace",
 }
 found = []
 for name in sorted(os.listdir(RUNTIME)):
@@ -716,6 +717,7 @@ WRITE_REVIEWED = {
     ("sdk_sync.py", "_save_state"): "$BASE/sdk and $BASE/state: cloud-only job (jobs.json blave-agent-sdk; the desktop has no $BASE/sdk and no sdk_sync), runtime = agent user there; desktop $BASE is outside the Codex sandbox anyway",
     ("sdk_sync.py", "run"): ".ready marker in $BASE/sdk/<pin>; $BASE/sdk and $BASE/state: cloud-only job (jobs.json blave-agent-sdk; the desktop has no $BASE/sdk and no sdk_sync), runtime = agent user there; desktop $BASE is outside the Codex sandbox anyway",
     ("ws_update.py", "_write_json"): "fd from tempfile.mkstemp (O_EXCL, random name), then os.replace: the `python -I` update child cannot import atomic_file",
+    ("deploy_lock.py", "_write"): "fd from tempfile.mkstemp (O_EXCL, random name), then os.replace: verbatim copy of lib/deploy_lock.py, which has no atomic_file",
 }
 app_found, create_found, write_found = set(), set(), set()
 for name in sorted(os.listdir(RUNTIME)):

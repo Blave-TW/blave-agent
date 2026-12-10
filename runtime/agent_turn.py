@@ -49,6 +49,7 @@ import model_prefs  # noqa: E402
 import sched_pack  # noqa: E402
 import session_store as ss  # noqa: E402
 import strategy_reporter  # noqa: E402
+import team_host  # noqa: E402
 import turn_stop  # noqa: E402
 import venue_traits  # noqa: E402
 
@@ -2157,6 +2158,24 @@ def _bg_guard_hooks(options):
     return _add_hook(options, "PreToolUse", SHELL_TOOL_MATCHER, guard)
 
 
+_DEPLOY_LOCK_MATCHER = "Write|Edit|MultiEdit|NotebookEdit|" + SHELL_TOOL_MATCHER
+
+
+def _deploy_lock_hooks(options):
+    """PreToolUse,團隊主機的回合(只有建立者開):寫 strategies/、manager/ 或跑 manager.py --apply 前以建立者拿部署鎖,
+    被成員拿著就拒絕(runtime/team_host.turn_lock_denial)。"""
+    async def guard(input_data, _tool_use_id, _context):
+        tool_input, cmd, _ps = _shell_input(input_data)
+        reason = team_host.turn_lock_denial(os.path.join(WORKSPACE, "state"), WORKSPACE,
+                                            (input_data or {}).get("tool_name"), tool_input, cmd)
+        if not reason:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+
+    return _add_hook(options, "PreToolUse", _DEPLOY_LOCK_MATCHER, guard)
+
+
 def _mount_turn_hooks(options, sink, lang_msg=None, reply_lang=None):
     # 不分 sink:雲端 blave-agent-web.service 是 KillMode=process,脫離的程序同樣活得過回合,
     # 承諾回報同樣沒人兌現。機隊的 hook 通道以排程回合那道為先例,發版前在 29026 跑一個真實回合確認(runtime/CHANGELOG)。
@@ -2165,6 +2184,8 @@ def _mount_turn_hooks(options, sink, lang_msg=None, reply_lang=None):
     _cred_bash_guard_hooks(options)
     _secret_code_bash_guard_hooks(options)
     _stdlib_shadow_edit_hooks(options)
+    if team_host.team_mode(os.path.join(WORKSPACE, "state")) is not None:
+        _deploy_lock_hooks(options)
     if isinstance(sink, LocalSink):
         # 語言與排程器兩道只在電腦版(實測過本機 CLI);機隊另外驗過再開
         _lang_hooks(options, lang_reminder(lang_msg, reply_lang))

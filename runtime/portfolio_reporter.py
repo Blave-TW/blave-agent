@@ -57,6 +57,7 @@ import exec_style
 import kline_cache_heal
 import save_routing
 import sdk_sync
+import team_host
 import venue_traits
 
 BASE = os.environ.get("BLAVE_AGENT_BASE") or (
@@ -2932,6 +2933,10 @@ def build_report(reporter=None):
     src = _read_json(os.path.join(WORKSPACE_STATE, "twfutures_live_source.json"))
     if isinstance(src, dict):
         report["twfutures_live_source"] = src
+    # 這版 runtime 認得 team_mode:api 只對報 true 的主機開團隊主機(deploy_lock.machine_capable),單人主機也帶
+    report["team_capable"] = True
+    # 團隊主機:team_host、deploy_lock(持有者與放開時間)、team_config_version(存檔版本);單人主機不帶
+    report.update(team_host.report_fields(WORKSPACE_STATE))
     return report
 
 

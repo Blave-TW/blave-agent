@@ -91,6 +91,8 @@ EXEMPT = [
      "an app-written file or the agent's map under tmp/inbound/, read once into memory (hashed and parsed from the same bytes); a failed read refuses the check and it is run again"),
     ('runtime/ws_update.py', '_read_json', 'path', 'helper',
      "the `python -I` update child's plain read (atomic_file is not on its path); the listener side goes through atomic_file.load_json"),
+    ('runtime/deploy_lock.py', '_read', '_path(state_dir)', 'cloud',
+     "state/deploy_lock.json, team hosts only (Linux), read under the flock mutex and written by os.replace: a corrupt file reads as free (the lock is coordination only, not a safety boundary); any other read error propagates and the acquire refuses the command"),
     ('runtime/ws_update.py', 'read_version', 'os.path.join(workspace, "VERSION")', 'code', 'workspace VERSION, written last by the update itself'),
     ('lib/iterate.py', 'plan', '(sdir / "strategy.py").read_bytes', 'code', 'strategy source, read once to classify it'),
     ('lib/iterate.py', '_source', 'p.read_bytes', 'code', 'strategy source, hashed against stats.json code_hash'),

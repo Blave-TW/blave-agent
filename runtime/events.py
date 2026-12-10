@@ -22,6 +22,7 @@
 import json
 import os
 import sys
+import threading
 import time
 
 BASE = os.environ.get("BLAVE_AGENT_BASE") or (
@@ -45,6 +46,13 @@ ROTATE_MIN_LINES = 200
 # 平台長期收不到(壞掉/機器離線很久)時的硬上限:超過就從最舊的丟起。
 # 丟事件很痛,但把用戶機的磁碟寫爆更痛——而且磁碟滿了連交易紀錄都寫不進去。
 HARD_CAP_BYTES = 2 * 1024 * 1024
+
+# 團隊主機分派指令期間,這條執行緒落的事件帶操作者名字(runtime/team_host.dispatch 設、清)
+_actor = threading.local()
+
+
+def set_actor(name):
+    _actor.name = name
 
 
 def _replacing(path, mode="w", **kw):
@@ -110,6 +118,9 @@ def append(ev_type, payload=None, ts=None):
         "type": str(ev_type),
         "payload": payload if isinstance(payload, dict) else {},
     }
+    actor_name = getattr(_actor, "name", None)
+    if actor_name and "actor_name" not in ev["payload"]:
+        ev["payload"] = {**ev["payload"], "actor_name": actor_name}
     try:
         line = json.dumps(ev, ensure_ascii=False, separators=(",", ":")) + "\n"
     except (TypeError, ValueError) as e:

@@ -164,7 +164,7 @@ if os.path.isdir(API):
           {"SDK_VERSION"} | {f"sdk-lock-{k}.txt" for k, _, _ in publish.SDK_TARGETS} <= got,
           sorted(got)[:5])
     check("updater health check imports only .py (locks are not modules)",
-          not [m for m in updater.runtime_modules(rel) if "lock" in m])
+          not [m for m in updater.runtime_modules(rel) if m.startswith("sdk-lock")])
     check("committed locks are for the current pin", publish.stale_locks(pin) == [],
           publish.stale_locks(pin))
     check("a lock for another pin counts as stale", publish.stale_locks("0.2.158") != [])

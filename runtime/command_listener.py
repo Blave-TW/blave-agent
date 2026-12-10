@@ -65,6 +65,7 @@ import tick_gate
 import turn_slots
 import venue_traits
 import strategy_transfer
+import team_host
 import ws_update
 
 try:
@@ -9307,6 +9308,8 @@ HANDLERS.update({
         _n, args, Deferred, lambda: _push(_ON_PROGRESS, "sinopac connect"), _local_mode()))
     for name in sinopac_connect.COMMANDS
 })
+# 團隊主機的平台指令(runtime/team_host):進團隊模式、建立者強制放開部署鎖
+HANDLERS.update(team_host.handlers(WORKSPACE_STATE))
 
 
 def dispatch(command):
@@ -9385,6 +9388,7 @@ def _send_ack(cmd_id, cmd, ok, result=None, error=None):
         payload["result"] = result
     else:
         payload["error"] = error
+    payload.update(team_host.ack_extra(cmd_id))  # 團隊主機存檔後的 team_config_version;單人主機 {}
     try:
         req = urllib.request.Request(
             API_BASE + "/ack",
@@ -9414,6 +9418,13 @@ def _run_deferred(cid, cmd, deferred):
     # push. Portfolio only: the one deferred job (optimize) changes
     # proposal.json and nothing the strategy list shows.
     _push(_ON_PROGRESS, "deferred result")
+
+
+_dispatch_plain = dispatch
+
+
+def dispatch(command):  # noqa: F811  團隊主機的外層(runtime/team_host);單人主機原樣交給 _dispatch_plain
+    return team_host.dispatch(command, _dispatch_plain, WORKSPACE_STATE)
 
 
 def run(on_applied=None, on_progress=None):
