@@ -230,7 +230,7 @@
 .pane-chat {
   width: var(--chat-w, 452px); flex: 0 0 auto;
   background: var(--surface-card);
-  /* light 下 white↔surface 只差一階、幾乎看不出欄界,補一條 hairline(與側欄右緣同語言) */
+  /* light 下地色↔卡面只有 1.13:1,欄界補一條 hairline(與側欄右緣同語言) */
   border-left: 1px solid var(--border-hairline);
   display: flex; flex-direction: column; min-height: 0;
 }
