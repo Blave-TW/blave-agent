@@ -998,8 +998,6 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .mg-ph { font: 600 11px var(--font-sans); color: var(--ink-3); margin-bottom: var(--space-8); }
 .mg-pfld { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-4) 0; font-size: 12px; color: var(--ink-2); }
 .mg-pfld label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 彈窗參數框換欄位框;:where 壓低權重,.amt-in 的 focus／invalid／disabled 照樣蓋過 */
-:where(.mg-pfld) .amt-in { border-color: var(--border-field); }
 .mg-pfld .u { min-width: 2ch; font-size: 12px; color: var(--ink-3); }
 .mg-more { margin: var(--space-12) 0 0; font-size: 12px; color: var(--ink-3); }
 .mg-more .btn-quiet { font-size: 12px; }

@@ -30,7 +30,7 @@
 .pt:hover .pt-bar { background: var(--surface-muted); }
 .pt-st { flex: none; display: flex; align-items: center; color: var(--ink-3); }
 .pt-st .ic { width: 14px; height: 14px; stroke-width: 2.25; color: var(--ink); }
-.pg { position: relative; flex: 1 1 0; min-height: 112px; overflow: hidden; background: var(--surface-card); }
+.pg { position: relative; flex: 1 1 0; min-height: 112px; overflow: hidden; background: var(--bg-body); }
 .pg img { display: block; width: 100%; height: auto; }
 .pt[data-ph="done"] .pg, .pt[data-ph="blocked"] .pg { opacity: .45; transition: opacity var(--motion-base) var(--ease-standard); }
 .pg-layer { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 16 / 10; pointer-events: none; }
