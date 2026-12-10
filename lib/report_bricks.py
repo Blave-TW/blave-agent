@@ -1260,7 +1260,7 @@ def _volume_vs_20d(b, pair, df):
 
 
 LIQ_MAP_BUCKETS = 50    # 200 桶 4 併 1;連續軸讀的是叢集,契約可讀性建議 ≤60(caption 交代口徑)
-_LIQ_MAP_CAPTION = ("已發生爆倉按成交價位分桶(近 24 小時),已外推為全市場估計;單位:百萬 USD。"
+_LIQ_MAP_CAPTION = ("已發生爆倉按成交價位分桶(近 24 小時),為 Blave 自製的全市場估計;單位:百萬 USD。"
                     "綠＝空單爆倉(上漲觸發)、紅＝多單爆倉(下跌觸發);豎虛線＝發稿時現價。"
                     "曲線虛線＝估算的累積清算量,為模型估計、非實際掛單。")
 
@@ -1271,7 +1271,7 @@ def liq_map(b, symbol):
     liquidations that HAPPENED in the last 24 h, each bucket carrying both sides un-netted
     (neg = long liqs/red, pos = short liqs/green); dashed line = the MODEL-ESTIMATED liquidation exposure
     drawn by the web as a cumsum from the current-price refline. Blave-only (needs data
-    access); the caption says the solid bars are a market-wide estimate."""
+    access); the caption says the solid bars are a Blave-built estimate for the whole market."""
     pair = _coin_pair(symbol)
     coin = pair.replace("USDT", "")
     state, m = _cached(b, ("liq_map", pair), lambda: _data.fetch_liquidation_map(pair, b.headers))
@@ -1321,7 +1321,7 @@ def liq_map(b, symbol):
     if pf is None:
         b.notes.append(f"{coin} 爆倉地圖桶形不合法,省略")
         return Brick()
-    return Brick([pf], foot=[("liqmap", "爆倉地圖:實心為已發生爆倉,已外推為全市場估計;虛線為模型估計,非實際掛單。")])
+    return Brick([pf], foot=[("liqmap", "爆倉地圖:實心為已發生爆倉,為 Blave 自製的全市場估計;虛線為模型估計,非實際掛單。")])
 
 
 # Blave 有收的交易所(爆倉矩陣 / 未平倉表 / 資金費率);其他交易所的事件只能講價格與新聞
