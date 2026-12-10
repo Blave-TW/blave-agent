@@ -2224,8 +2224,8 @@ def fetch_liquidation_map(symbol, headers):
     """爆倉地圖 Liquidation map (GET /liquidation/get_map) — one coin, two layers over the same
     200 price buckets (labels, USDT), around the current `price`:
       actual     liquidation['24h']: buy_liq[] / sell_liq[] — liquidations that HAPPENED in
-                 the last 24 h, bucketed by fill price, USD, extrapolated to a market-wide
-                 estimate. buy_liq = short liquidations (above price), sell_liq = long liquidations.
+                 the last 24 h, bucketed by fill price, USD, a Blave-built estimate for the
+                 whole market. buy_liq = short liquidations (above price), sell_liq = long liquidations.
       estimated  oi_value[] / cumsum[] — a MODEL ESTIMATE of where open interest would be
                  liquidated, USD. Not real orders and not actual events; any block built from
                  it must say so.

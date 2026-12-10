@@ -194,7 +194,7 @@ questions*): that probe decides whether there is a report at all.
    `liq_map(symbol)` — a coin's liquidation profile over a continuous price axis (`bar_chart`
    variant `profile`, contract 1.5): solid bars = force orders that happened in the last 24 h
    (each bucket keeps both sides — `neg` = long liquidations/red, `pos` = shorts/green, never
-   netted; extrapolated to a market-wide estimate), dashed line = the model-estimated exposure —
+   netted; a Blave-built estimate for the whole market), dashed line = the model-estimated exposure —
    an estimate, never real orders, and the caption says so. Use it when the story is leverage,
    liquidations or a cascade; any other brick works too (`price_chart` of a Taiwan
    stock, `tw_institutional(symbol=…)`). **At most 3 extras, each one fetch**; at least one of them

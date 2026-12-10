@@ -65,7 +65,7 @@ hdrs = {'api-key': env.get('blave_api_key', ''), 'secret-key': env.get('blave_se
   - Same rolling 5-min-aligned frame as that coin endpoint, so a coin's 24 h total matches on both.
   - `hours` 1–168, `top_n` 1–50 — outside that the API answers 400 (it does not clamp).
   - No local cache (server 5-min cache)
-- `fetch_liquidation_map(symbol, headers)` → dict snapshot: one coin's 爆倉地圖 over 200 price buckets (`labels`, USDT) around the current `price`, two layers — `liquidation['24h']` `buy_liq[]` / `sell_liq[]` = liquidations that HAPPENED in the last 24 h (USD, extrapolated to a market-wide estimate; `buy_liq` = shorts liquidated, `sell_liq` = longs), and `oi_value[]` / `cumsum[]` = a MODEL ESTIMATE of where open interest would be liquidated.
+- `fetch_liquidation_map(symbol, headers)` → dict snapshot: one coin's 爆倉地圖 over 200 price buckets (`labels`, USDT) around the current `price`, two layers — `liquidation['24h']` `buy_liq[]` / `sell_liq[]` = liquidations that HAPPENED in the last 24 h (USD, a Blave-built estimate for the whole market; a taller bucket = more liquidated at that price; `buy_liq` = shorts liquidated, `sell_liq` = longs), and `oi_value[]` / `cumsum[]` = a MODEL ESTIMATE of where open interest would be liquidated.
   - The estimate layer is not orders and not events — say so wherever it is shown. In a report use the `liq_map` brick (`references/reports.md`), which labels it.
   - `symbol` accepts `BTC` / `BTCUSDT`. Needs Blave data access; a snapshot of now — no history to backtest on, no local cache.
 
