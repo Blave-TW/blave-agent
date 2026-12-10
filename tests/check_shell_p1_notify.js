@@ -232,6 +232,10 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   t("冷卻 key:只差數字算同一個原因", st([E({ error: "[order_reject:insufficient_margin] need 7,000.25 have 12" })]).show[0].cool === k0);
   t("冷卻 key:換標的、換交易所、換原因、換帳戶各算各的",
     [E({ symbol: "2317@spot" }), E({ exchange: "okx" }), E({ error: "[order_reject:below_min_size] need 100.5" }), E({ account: "a2" })].every((r) => st([r]).show[0].cool !== k0));
+  t("冷卻 key:同交易所、同原因,兩個帳戶(binance__a1／binance__a2)各算各的(帳戶段不去數字)",
+    st([E({ account: "binance__a1" })]).show[0].cool !== st([E({ account: "binance__a2" })]).show[0].cool);
+  t("冷卻 key:同一個帳戶 id 換交易所各算各的(帳戶段不取代交易所段)",
+    st([E({ account: "binance__a2" })]).show[0].cool !== st([E({ account: "binance__a2", exchange: "okx" })]).show[0].cool);
   t("冷卻 key:同一個帳戶的同一個原因算同一個", st([E({ account: "a2", error: "[order_reject:insufficient_margin] need 9 have 1" })]).show[0].cool === st([E({ account: "a2" })]).show[0].cool);
   const seen = {}, T0 = NOW * 1000;
   t("冷卻:沒叫過不擋", !p1Cooling(seen, k0, T0));
