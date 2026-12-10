@@ -276,7 +276,7 @@ function sfRowActions(wrap, btn, x, store) {
     sfPopOpen(wrap, fb, x, false, sc);
   });
   wrap.appendChild(fb);
-  // 右鍵:同一個面板,底部多一條「移到垃圾桶」(= 把該列的 ✕ 武裝並 focus 到它,之後照兩段式刪除走)
+  // 右鍵:同一個面板,另出送上雲端／拉回、移到資料夾與底部一條「移到垃圾桶」(= 把該列的 ✕ 武裝並 focus 到它,之後照兩段式刪除走)
   wrap.addEventListener("contextmenu", (e) => { e.preventDefault(); if (SF.dragActive) return; sfPopOpen(wrap, fb, x, true, sc); });
 }
 function sfSetFlag(name, id, store) {
@@ -330,7 +330,7 @@ function sfPopBuild() {
     if (!x.classList.contains("is-armed")) x.click();   // app.js armedDelete:第一下 = 武裝成「移到垃圾桶？」
     x.focus();
   });
-  // 第一條線分開「選顏色」與「對這支做事」(改名、移除旗標、送上雲端／拉回、移到資料夾);底下都不出時連線一起收。
+  // 第一條線分開「選顏色」與「對這支做事」(改名、移除旗標、送上雲端／拉回、移到資料夾;旗標鈕開的只有前兩項,Wei 12-10);底下都不出時連線一起收。
   // 最多兩條線(spec strategy-rename §2):搬家那一項併進這一組、不另畫線(0.1.47 兩支合併時的排法,待設計師看)
   const d1 = sep(); d1.dataset.d1 = "1"; rm.dataset.rm = "1";
   // 送上雲端／拉回這台電腦(handoff.js hoMenuDir／hoGo;spec strategy-transfer-desktop §1):畫不出就不出
@@ -374,10 +374,12 @@ function sfPopOpen(wrap, anchor, x, ctx, store) {
   anchor.setAttribute("aria-expanded", "true");
   const cur = sfFlagId(sc.flags()[x.name]);
   sfPop.querySelectorAll("[data-rm]").forEach((n) => { n.hidden = !cur; });
-  const hoDir = typeof hoMenuDir === "function" ? hoMenuDir(sc === SF_CLOUD, x.name) : null, hoIt = sfPop.querySelector(".item[data-ho]");
+  const hoDir = ctx && typeof hoMenuDir === "function" ? hoMenuDir(sc === SF_CLOUD, x.name) : null, hoIt = sfPop.querySelector(".item[data-ho]");
   if (hoDir) { hoIt.dataset.dir = hoDir; hoIt.textContent = t(hoDir === "up" ? "ho.up.btn" : "ho.menu.down"); }
   sfPop.querySelectorAll("[data-ho]").forEach((n) => { n.hidden = !hoDir; });
-  const mv = typeof sgMoveFill === "function" && sgMoveFill(sfPop.querySelector(".sg-moves"), wrap, x, sc);
+  // 旗標鈕開的不給搬家:上次右鍵填的「移到…」要清掉,不然方向鍵會走到藏著的鈕
+  const mvBox = sfPop.querySelector(".sg-moves"); mvBox.textContent = "";
+  const mv = !!ctx && typeof sgMoveFill === "function" && sgMoveFill(mvBox, wrap, x, sc);
   sfPop.querySelectorAll("[data-mv]").forEach((n) => { n.hidden = !mv; });
   const rn = sfPop.querySelector(".item[data-rn]"), canRn = typeof srnAvailable === "function" && srnAvailable(x);
   rn.hidden = !canRn;
