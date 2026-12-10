@@ -315,7 +315,7 @@ html.ws-sc .side-gate { display: none; }
 .amt-inw { display: inline-flex; align-items: center; gap: var(--space-6); }
 /* 九位數(300,000,000)放得下;格子只放數字,單位在區標題(units spec §9.6) */
 .amt-in {
-  width: calc(11ch + 2 * var(--space-8) + 2px); height: 30px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs);
+  width: calc(11ch + 2 * var(--space-8) + 2px); height: 30px; padding: 0 var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs);
   background: transparent; color: var(--ink); font: 13px var(--font-mono); font-variant-numeric: tabular-nums; text-align: right;
 }
 .amt-in:focus { border-color: var(--ink); outline: none; }

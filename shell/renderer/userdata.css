@@ -91,7 +91,7 @@
 .ud-f2 { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: var(--space-12); }
 .ud-grid { display: grid; gap: var(--space-8); margin-top: var(--space-16); align-items: center; }
 .ud-grid .h { font-size: 11px; font-weight: 600; color: var(--ink-3); }
-.ud-grid .h input { width: 100%; height: 26px; border: 1px dashed var(--border-frame); border-radius: var(--radius-micro); background: transparent; padding: 0 var(--space-6); font: inherit; color: inherit; }   /* 欄名是可以改的小格子(mockup) */
+.ud-grid .h input { width: 100%; height: 26px; border: 1px dashed var(--border-field); border-radius: var(--radius-micro); background: transparent; padding: 0 var(--space-6); font: inherit; color: inherit; }   /* 欄名是可以改的小格子(mockup) */
 .ud-grid .h input:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .ud-modal .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8) var(--space-16); margin-top: var(--space-12); }
 .ud-pubwrap[hidden] { display: none; }

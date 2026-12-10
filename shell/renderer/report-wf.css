@@ -276,7 +276,7 @@
   height: 32px;
   width: 72px;
   padding: 0 var(--space-8);
-  border: 1px solid var(--border-frame);
+  border: 1px solid var(--border-field);
   border-radius: var(--radius-xs);
   background: transparent;
   color: var(--ink);
