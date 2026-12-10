@@ -7807,12 +7807,22 @@ function envWire() {
    設定開著可以(envSwitch 自己不搬焦點)。回 true = 有切(或本來就在那一邊)。 */
 // 組字中不切:app 選單有了 ⌘⇧1/⌘⇧2 之後 macOS 先讓選單吃鍵,keydown 上的 isComposing 守門看不到那一次——
 // 所以改成自己記「現在有沒有在組字」,三個入口(點、鍵、選單)都看它。切過去會搬焦點,組到一半的字會丟
-let ENV_COMPOSING = false;
-document.addEventListener("compositionstart", () => { ENV_COMPOSING = true; }, true);
-document.addEventListener("compositionend", () => { ENV_COMPOSING = false; }, true);
+// 記「哪一格在組字」而不是 true/false:compositionend 不一定會來(CDP 實測)——組到一半輸入框被程式寫值(停止回合把句子放回、換分頁)、
+// 那一格被重畫拿掉,都沒有 compositionend。旗標卡住,策略庫〔安裝並回測〕這類鈕就無聲失效到重開 app(0.1.74 Wei 實機)。
+// 真的在組字時,按別處的 mousedown 會先把字提交(compositionend 在 click 之前),所以按別處就放掉;那一格不在畫面上、不是焦點也不算
+let ENV_COMPOSING = null;
+document.addEventListener("compositionstart", (e) => { ENV_COMPOSING = e.target; }, true);
+document.addEventListener("compositionend", () => { ENV_COMPOSING = null; }, true);
+document.addEventListener("mousedown", (e) => { if (ENV_COMPOSING && !ENV_COMPOSING.contains(e.target)) ENV_COMPOSING = null; }, true);
+function envImeReset() { ENV_COMPOSING = null; }   // 程式寫輸入框的值會把組到一半的字丟掉、不發 compositionend:寫值的人叫這支
+function envComposing() {
+  const el = ENV_COMPOSING;
+  if (el && (!el.isConnected || el !== document.activeElement)) ENV_COMPOSING = null;
+  return !!ENV_COMPOSING;
+}
 // 開通頁看得見嗎(稽核 Q1):從這一頁按「綁卡」外開瀏覽器,回來要重查帳號狀態,不然畫面一直停在「綁卡」
 function envOpenVisible() { return ENV.cur === "cloud" && !$("cv-empty").hidden; }
-function envCanSwitch() { return !ENV_COMPOSING && !$("view-ws").hidden && $("del-scrim").hidden && $("cx-scrim").hidden && $("ps-scrim").hidden && $("lb-scrim").hidden && $("ns-scrim").hidden && $("idea-scrim").hidden && $("lai-scrim").hidden && $("rpn-scrim").hidden && $("shr-scrim").hidden && $("mgm-scrim").hidden && (!$("udm-scrim") || $("udm-scrim").hidden); }   // 兩個表單 modal(新增策略 / 新增報告)開著也不切:送出時才讀視角,切了會送去另一台;分享框同理(公開的是開框那一袋的那一份)
+function envCanSwitch() { return !envComposing() && !$("view-ws").hidden && $("del-scrim").hidden && $("cx-scrim").hidden && $("ps-scrim").hidden && $("lb-scrim").hidden && $("ns-scrim").hidden && $("idea-scrim").hidden && $("lai-scrim").hidden && $("rpn-scrim").hidden && $("shr-scrim").hidden && $("mgm-scrim").hidden && (!$("udm-scrim") || $("udm-scrim").hidden); }   // 兩個表單 modal(新增策略 / 新增報告)開著也不切:送出時才讀視角,切了會送去另一台;分享框同理(公開的是開框那一袋的那一份)
 function envSwitchGuarded(env) {
   if ((env !== "local" && env !== "cloud") || !envCanSwitch()) return false;
   envSwitch(env); return true;
