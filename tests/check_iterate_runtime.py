@@ -166,6 +166,85 @@ def _chat_only_same_as_lib():
 
 
 ok("chat-only turn (no session opened): no close-turn subprocess", _chat_only)
+
+
+def _chat_only_case(tid, write):
+    """ledger written by write(path); returns (what iterate_turn_end returned, the close-turn argvs it started)"""
+    path = os.path.join(WS, "state", "iterate", tid + ".json")
+    at.write_iterate_ledger(tid, "full", "嗨")
+    write(path)
+    calls = []
+
+    class R:
+        returncode, stderr, stdout = 0, "", "[]"
+
+    def run(argv, **kw):
+        calls.append(argv)
+        return R
+    real, out = at.subprocess.run, io.StringIO()
+    at.subprocess.run = run
+    try:
+        real_out, sys.stdout = sys.stdout, out
+        try:
+            got = at.iterate_turn_end(local, tid, "done", {})
+        finally:
+            sys.stdout = real_out
+    finally:
+        at.subprocess.run = real
+    return got, calls
+
+
+def _edit(**kw):
+    def write(path):
+        led = json.load(open(path))
+        led.update(kw)
+        for k in [k for k, v in kw.items() if v is _DROP]:
+            del led[k]
+        json.dump(led, open(path, "w"))
+    return write
+
+
+_DROP = object()
+
+
+def _chat_only_flags():
+    """runner rerunning unchanged code opens no session but still flags the backtest (lib/runner _flag_backtest): the skip
+    returns those flags, not []"""
+    got, calls = _chat_only_case("78" * 8, _edit(flags=["no_source"]))
+    return got == [{"type": "bt_flagged", "why": "no_source"}] and calls == [], (got, calls)
+
+
+def _no_strategies_key():
+    got, calls = _chat_only_case("9a" * 8, _edit(strategies=_DROP))
+    return len(calls) == 1 and calls[0][1:4] == ["-m", "lib.iterate", "close-turn"], (got, calls)
+
+
+def _bad_ledger():
+    def corrupt(path):
+        open(path, "w").write("{not json")
+    got, calls = _chat_only_case("bc" * 8, corrupt)
+    return len(calls) == 1 and calls[0][1:4] == ["-m", "lib.iterate", "close-turn"], (got, calls)
+
+
+def _unreadable_ledger():
+    real = at.atomic_file.load_json
+
+    def denied(path, **kw):
+        if path.endswith("de" * 8 + ".json"):
+            raise PermissionError(13, "Permission denied", path)
+        return real(path, **kw)
+    at.atomic_file.load_json = denied
+    try:
+        got, calls = _chat_only_case("de" * 8, lambda path: None)
+    finally:
+        at.atomic_file.load_json = real
+    return len(calls) == 1 and calls[0][1:4] == ["-m", "lib.iterate", "close-turn"], (got, calls)
+
+
+ok("chat-only turn with flags: the skip still returns the turn's bt_flagged, no subprocess", _chat_only_flags)
+ok("ledger without a strategies key: not skipped, lib closes it", _no_strategies_key)
+ok("corrupt ledger JSON: not skipped, lib closes it", _bad_ledger)
+ok("unreadable ledger: not skipped, lib closes it", _unreadable_ledger)
 ok("…and lib's close-turn on that ledger returns [] (skip changes nothing)", _chat_only_same_as_lib)
 
 
