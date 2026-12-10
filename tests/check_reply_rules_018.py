@@ -93,7 +93,7 @@ t("#67 #68 Type B 的檔頭", len(type_b) == 1 and "`# Type:     B (…)` as its
 
 live = section(read("references", "strategy-code.md"), "## Editing a live strategy")
 t("#99 另建的策略:不用版本字命名、用差異命名,例子在;從版本分岔的 {name}_v{n} 是唯一例外",
-  "never with a version word" in live and "`_v2`" in live and "`supertrend_sol_atr5`" in live
+  "never with a version word" in live and "`_v2`" in live and "`btc_sma_cross_fast20`" in live
   and "`{name}_v{n}` says which version the code came from" in live)
 
 tpl = [l for l in agents.splitlines() if l.startswith("- **A request that names a template")]

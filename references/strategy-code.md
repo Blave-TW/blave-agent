@@ -161,9 +161,9 @@ The flow is FORK → EDIT → DEPLOY → SWITCH:
    `DISPLAY_NAME`/`DESCRIPTION`). Edit the fork.
    **Name the fork for what it changes, never with a version word**: no `_v2` /
    `_v3`, no 「v2」 / 「第二版」 in `DISPLAY_NAME`. On this platform 「v2」 means
-   version 2 of the *same* strategy (its 版本 list), so 「Supertrend 趨勢（SOL）v2」
-   reads as the original's second version, not as another strategy. ATR period
-   changed to 5 → `supertrend_sol_atr5` / 「Supertrend 趨勢（SOL）ATR 5」. (The one
+   version 2 of the *same* strategy (its 版本 list), so 「BTC 均線交叉 v2」
+   reads as the original's second version, not as another strategy. Fast SMA
+   changed to 20 → `btc_sma_cross_fast20` / 「BTC 均線交叉 快線 20」. (The one
    name that carries a version is *Forking from a version* below, where
    `{name}_v{n}` says which version the code came from.)
 3. Backtest the fork; show the result next to the original's current stats.
