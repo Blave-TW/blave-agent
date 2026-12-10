@@ -9,7 +9,9 @@ not frozen goes red, and so does a frozen file nothing loads any more.
   ② by name: import_module(f"lib.order_{…}") / f"lib.account_{…}" / f"lib.{…}_vault" → every official file of that
      family in the repo (the *_TEMPLATE.py the agent copies from are never loaded); any other computed import in that
      code is a family nobody decided about → red
-  ③ the list in agent_turn equals ① ∪ ②, both ways
+  ③ the list in agent_turn equals ① ∪ ②, both ways. One exception: a lib file in PENDING_LIB, imported by a runtime/
+     entry before the file lands, is frozen already (the runtime ships first); imported from anywhere else, or not
+     in PENDING_LIB, a missing file is red
 
 Not here, by design — agent-written code these processes load by path, named in BY_PATH so a new one goes red:
 manager/executors/*.py (custom executors), strategies/<name>/strategy.py (paper fills), and the user's own
@@ -39,6 +41,9 @@ FAMILIES = {"lib.order_": "lib/order_*.py", "lib.account_": "lib/account_*.py", 
 BY_PATH = {"executors.": None, "_paper_strat_": None,  # agent-written: custom executors, paper-fill strategies
            "blave_runtime_events": None,  # runtime/events.py, the runtime's own folder
            "_daemon_tw_clock": "lib/tw_clock.py", "_report_tw_clock": "lib/tw_clock.py"}
+# lib files a runtime/ entry imports before the lib half that brings them lands (runtime 1.1.191: account_reader,
+# behind ACCOUNTS_READ). Drop an entry with the commit that adds its file: the last ③ check goes red until then.
+PENDING_LIB = {"lib/accounts.py"}
 fails = []
 
 
@@ -60,7 +65,7 @@ def resolve(name, here):
     if parts[0] == "lib":
         rel = "/".join(parts) + ".py"
         if len(parts) == 2 and not exists(rel):
-            absent.add(rel)  # imported, not in this checkout yet: a lib a newer runtime freezes before it lands
+            absent.setdefault(rel, set()).add(here)  # imported, not in this checkout: PENDING_LIB or a deleted file
         return ["lib/__init__.py"] + ([rel] if len(parts) > 1 and exists(rel) else [])
     folder = os.path.dirname(here)
     rel = folder + "/" + "/".join(parts) + ".py"
@@ -133,7 +138,7 @@ def family_files(pattern):
             if not os.path.basename(p).endswith("_TEMPLATE.py")}
 
 
-bare, stray, absent = set(), [], set()
+bare, stray, absent = set(), [], {}
 graph, todo, unknown = set(), list(ENTRIES), []
 seen_families = set()
 while todo:
@@ -169,9 +174,13 @@ import agent_turn as at  # noqa: E402
 frozen = set(at.SECRET_CODE_FILES)
 loaded = {f for f in graph if not f.startswith("runtime/")}  # runtime/ is the runtime's own folder, not the workspace
 t("③ every workspace file the password processes load is frozen", not loaded - frozen, sorted(loaded - frozen))
-t("③ nothing frozen that they no longer load (or import before the file lands)", not frozen - loaded - absent,
-  sorted(frozen - loaded - absent))
-t("③ a lib file they import that is not here yet is frozen already", absent <= frozen, sorted(absent - frozen))
+t("③ nothing frozen that they no longer load (or import before the file lands)", not frozen - loaded - set(absent),
+  sorted(frozen - loaded - set(absent)))
+early = {f: sorted(by) for f, by in absent.items()
+         if f not in PENDING_LIB or f not in frozen or not all(h.startswith("runtime/") for h in by)}
+t("③ a lib file imported but not here: only from runtime/, in PENDING_LIB, frozen already", not early, early)
+t("③ PENDING_LIB names only files not here yet (drop the entry with its file)",
+  not [f for f in PENDING_LIB if exists(f)], sorted(f for f in PENDING_LIB if exists(f)))
 t("③ the finder's loader is in the graph and frozen", "lib/secret_imports.py" in loaded & frozen)
 import runpy  # noqa: E402
 
