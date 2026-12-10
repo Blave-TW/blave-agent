@@ -8918,7 +8918,7 @@ const STRINGS = {
     "sc.msgFix.gate": "資料「{name}」（{id}）的收集腳本過不了新的檢查，請用 lib.collect log {id} 看錯誤、修好、試跑。",
     "priv.c.feat.18": "達錢行情：連接檢查的結果類別、連上與解除，不含報價",
     "priv.c.feat.19": "團隊：建立、同意、移除等操作類別，不含人名與金額",
-    "priv.c.feat.20": "送出對話時，記怎麼送出的類別，例如打字、按鈕或自動",
+    "priv.c.feat.20": "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動",
     "tc.name": "達錢 TOUCHANCE",
     "tc.off.mac": "達錢只有 Windows 版。在裝了達錢的電腦上開 Blave 就能連。",
     "tc.off.cloud": "切到「這台電腦」才能連達錢。",
