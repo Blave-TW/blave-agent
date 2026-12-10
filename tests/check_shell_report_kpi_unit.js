@@ -18,6 +18,7 @@ if (!process.versions.electron) {
   ok("① .rb-kpi-value 不從中間斷(overflow-wrap / word-break: normal)", /overflow-wrap: normal;/.test(rule(".rb-report .rb-kpi-value")) && /word-break: normal;/.test(rule(".rb-report .rb-kpi-value")), rule(".rb-report .rb-kpi-value"));
   ok("① 欄數跟內容欄寬走:.rb-report 是 container rb,< 600 兩欄網格、焦點格與過長的值獨佔一列", /container: rb \/ inline-size;/.test(css)
     && /@container rb \(max-width: 599px\) \{\s*\.rb-report \.rb-kpi \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);[^}]*\}[\s\S]*?\.rb-report \.rb-kpi-cell\.is-focus,\s*\.rb-report \.rb-kpi-cell\.is-wide \{\s*grid-column: 1 \/ -1;/.test(css));
+  ok("① 焦點格的值 32px(canon 字級階的頁面主讀數;web agent/report.css 同值)", /font-size: 32px;/.test(rule(".rb-report .rb-kpi-cell.is-focus .rb-kpi-value")), rule(".rb-report .rb-kpi-cell.is-focus .rb-kpi-value"));
   ok("① 6 格:焦點格任何寬度都獨佔一列", /flex: 0 0 100%;/.test(rule(".rb-report .rb-kpi.is-n6 .rb-kpi-cell.is-focus")));
   ok("① 過長的單位自己一行(.is-long)", /display: block;/.test(rule(".rb-report .rb-kpi-unit.is-long")) && /white-space: normal;/.test(rule(".rb-report .rb-kpi-unit.is-long")));
   ok("① renderer:非焦點格的值 ≥ 11 字元加 is-wide、單位 > 8 字元加 is-long", /i > 0 && str\(it\.value\)\.length >= 11/.test(js) && /unit\.length > 8 \? " is-long" : ""/.test(js));
@@ -59,7 +60,7 @@ const MEASURE = `(() => { const root = document.querySelector("article.rb-report
       const ug = document.createRange(); ug.selectNodeContents(u); const ng = document.createRange(); ng.setStart(v, 0); ng.setEndBefore(u); const nr = ng.getBoundingClientRect();
       return { focus: c.classList.contains("is-focus"), wide: c.classList.contains("is-wide"), long: u.classList.contains("is-long"), num: ng.toString(), unit: u.textContent,
         numLines: lines(ng), numRects: Math.max(...[...v.childNodes].filter((x) => x !== u).map((x) => { const t = x.nodeType === 3 ? x : x.firstChild, g = document.createRange(); g.selectNodeContents(t); return g.getClientRects().length; })), unitLines: lines(ug), unitBelow: ur.top >= nr.bottom - 1,
-        w: Math.round(cr.width), h: Math.round(cr.height), top: Math.round(cr.top - rr.top), left: Math.round(cr.left - rr.left),
+        w: Math.round(cr.width), h: Math.round(cr.height), vh: Math.round(v.getBoundingClientRect().height * 10) / 10, lh: parseFloat(getComputedStyle(v).lineHeight), top: Math.round(cr.top - rr.top), left: Math.round(cr.left - rr.left),
         over: Math.round((Math.max(ur.right, nr.right) - cr.right) * 10) / 10, out: Math.round((cr.right - rr.right) * 10) / 10 }; }) }); });
   return out; })()`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -110,6 +111,8 @@ app.whenReady().then(async () => {
         const f = m.rows[3].cells[0], rest = m.rows[3].cells.slice(1);
         console.log(`      內容欄 ${m.w}、6 格:焦點格 ${f.w} × ${f.h};其餘五格寬 ${rest.map((x) => x.w).join(" / ")}`);
         ok("② 內容欄 432、6 格、焦點值 1,299,902.47:一行(getClientRects 1 個)、單位同一行、焦點格高 ≤ 69", m.w === 432 && f.num === "1,299,902.47" && f.numRects === 1 && !f.unitBelow && f.h <= 69 && f.w === 432, JSON.stringify(f));
+        console.log(`      焦點值:高 ${f.vh}、行高 ${f.lh}`);
+        ok("② 內容欄 432、6 格、焦點值只佔一行:值的高 < 1.5 × 行高(跟字級無關)", f.lh > 0 && f.vh < 1.5 * f.lh, JSON.stringify(f));
       }
     }
   }
