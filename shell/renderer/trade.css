@@ -863,7 +863,7 @@ html.ws-sc .side-gate { display: none; }
 /* 〔重算權重〕常駐在說明問號左邊:灰字一列,上次計算時間在前、文字鈕在後 */
 .mg-rerun { display: flex; align-items: baseline; gap: var(--space-8); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .mg-rerun .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 熱區 44,同 .busy-fix::before */
-.tb-fld { position: relative; display: inline-flex; align-items: center; gap: var(--space-8); height: 32px; padding: 0 26px 0 var(--space-12); border: 1px solid var(--border-frame);
+.tb-fld { position: relative; display: inline-flex; align-items: center; gap: var(--space-8); height: 32px; padding: 0 26px 0 var(--space-12); border: 1px solid var(--border-field);
   border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); white-space: nowrap; transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
 .tb-fld::after { content: ""; position: absolute; right: 11px; top: 50%; width: 5px; height: 5px; border-right: 1.6px solid var(--ink-3); border-bottom: 1.6px solid var(--ink-3); transform: translateY(-70%) rotate(45deg); }
 .tb-fld .v { color: var(--ink); font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
@@ -871,7 +871,8 @@ html.ws-sc .side-gate { display: none; }
 .tb-fld::before, .mg-szf::before, .mg-bt-head .btn-out::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; bottom: -7px; }   /* 有框的控件 32 高,熱區上下補到 44 */
 .tb-fld > .dot { color: var(--ink-disabled); }
 .tb-fld:hover:not(:disabled) { border-color: var(--ink-3); color: var(--ink-2); }
-.tb-fld:disabled { border-color: var(--border-hairline); background: transparent; color: var(--ink-disabled); cursor: not-allowed; }
+[data-theme="dark"] .tb-fld:hover:not(:disabled) { background: var(--surface-muted); }   /* 暗色框與 hover 框同色,hover 靠填色(canon › Select 觸發鈕) */
+.tb-fld:disabled { border-color: var(--border-hairline); background: var(--field-disabled-bg); color: var(--ink-disabled); cursor: not-allowed; }
 .tb-fld:disabled .v { color: var(--ink-3); }
 .mg-err { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.5; color: var(--color-redText); overflow-wrap: anywhere; }
 .mg-warn { margin: var(--space-16) 0 0; padding: var(--space-12) var(--space-16); border-radius: var(--radius-sm); background: var(--surface-card); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
@@ -884,7 +885,7 @@ html.ws-sc .side-gate { display: none; }
 /* 〔套用金額〕直接接在目標值後面(隔 8),多的寬度留在列尾:同一組的輸入與送出不被拉開(designer desktop-widescreen-2026-11-24 §2.4)。
    預覽與原因句那一列不撐欄寬(contain),原因句的右緣 = 鈕的右緣 */
 .mg-sz { display: grid; grid-template-columns: auto auto auto auto; grid-template-areas: "fund seg t go" "msg msg msg msg"; justify-content: start; column-gap: var(--space-8); align-items: center; }
-.mg-szf { grid-area: fund; position: relative; display: flex; align-items: center; gap: var(--space-8); width: 224px; height: 32px; padding: 0 var(--space-12); border: 1px solid var(--border-frame);
+.mg-szf { grid-area: fund; position: relative; display: flex; align-items: center; gap: var(--space-8); width: 224px; height: 32px; padding: 0 var(--space-12); border: 1px solid var(--border-field);
   border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); white-space: nowrap; cursor: text; transition: border-color var(--motion-fast) var(--ease-standard); }
 .mg-szf:focus-within { border-color: var(--ink); }
 .mg-szf[hidden] { display: none; }
@@ -990,13 +991,15 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 方法框 */
 .mg-fld { display: flex; flex-direction: column; gap: var(--space-6); margin-top: var(--space-12); }
 .mg-fld-l { font-size: 12px; color: var(--ink-3); }
-.mg-sel { height: 32px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); background: var(--bg-body); color: var(--ink); font: 13px var(--font-sans); }
+.mg-sel { height: 32px; padding: 0 var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs); background: transparent; color: var(--ink); font: 13px var(--font-sans); color-scheme: light dark; }   /* 卡上的欄位跟卡面同色、只靠框;color-scheme 讓原生選單跟主題(同 .set-sel) */
 .mg-sel:focus { border-color: var(--ink); outline: none; }   /* 欄位的焦點是墨／白邊框,不是 UA 的橘色 outline(canon › Focus;同 .amt-in;QA 0158 P3-11) */
 .mg-params { margin-top: var(--space-12); border-top: 1px solid var(--border-hairline); padding-top: var(--space-12); }
 .mg-params[hidden] { display: none; }
 .mg-ph { font: 600 11px var(--font-sans); color: var(--ink-3); margin-bottom: var(--space-8); }
 .mg-pfld { display: flex; align-items: center; gap: var(--space-12); padding: var(--space-4) 0; font-size: 12px; color: var(--ink-2); }
 .mg-pfld label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 彈窗參數框換欄位框;:where 壓低權重,.amt-in 的 focus／invalid／disabled 照樣蓋過 */
+:where(.mg-pfld) .amt-in { border-color: var(--border-field); }
 .mg-pfld .u { min-width: 2ch; font-size: 12px; color: var(--ink-3); }
 .mg-more { margin: var(--space-12) 0 0; font-size: 12px; color: var(--ink-3); }
 .mg-more .btn-quiet { font-size: 12px; }

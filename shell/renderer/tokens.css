@@ -123,6 +123,7 @@
   --surface-segment-on: var(--color-pureWhite);  /* segment 選中格(canon 語意角色變數) */
   --border-hairline: var(--color-greyLight);
   --border-frame: var(--color-greyLight);
+  --border-field: var(--color-greyLight);       /* 欄位外框(canon › Input;= web main.css) */
   --active-line: var(--color-black);   /* 選取外框與底線(canon 語意角色;同 web main.css) */
   --ink: var(--color-black);
   --ink-2: var(--color-greyDark);
@@ -199,6 +200,7 @@
   --surface-segment-on: var(--color-greyDark);   /* control-on 的 darkBorder 跟 --surface-muted 同色,當 segment 選中格分不出來 */
   --border-hairline: var(--color-darkBorder);
   --border-frame: var(--color-greyDark);
+  --border-field: var(--color-greyMedium);       /* 對 darkBody 5.49:1、darkCard 4.80:1(WCAG 1.4.11) */
   --active-line: var(--color-darkText);
   --ink: var(--color-darkText);
   --ink-2: var(--color-greyLightMedium);
