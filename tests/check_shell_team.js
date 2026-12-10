@@ -7,6 +7,8 @@ const fs = require("fs"), path = require("path"), vm = require("vm");
 const SHELL = path.join(__dirname, "..", "shell"), R = path.join(SHELL, "renderer");
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  ← " + JSON.stringify(d).slice(0, 600))); if (!ok) red++; };
 const read = (p) => fs.readFileSync(p, "utf8");
+// 畫面裡排的長計時器(團隊資格問失敗後的重問)不讓這支測試多等:1 秒以上的 unref
+const stU = (f, ms) => { const h = setTimeout(f, ms); if (ms >= 1000 && h.unref) h.unref(); return h; };
 const teamSrc0 = () => read(path.join(R, "team.js"));
 const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", box); return box.S; })();
 
@@ -114,7 +116,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     const mkBtn = () => { const b = { listeners: {}, dataset: {}, type: "", className: "", textContent: "", setAttribute() {}, addEventListener(k, f) { b.listeners[k] = f; } }; return b; };
     const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", can_run: false }, hasToken: true, document: { querySelector: () => el(), activeElement: null, createElement: mkBtn },
       window: { blave: { featureFlags: async () => flags, team: async () => ({ ok: false, code: "TEAM_OFF" }) } }, $: () => el(), localStorage: { getItem: () => null, setItem() {} },
-      trackEvent() { ctx.tracked = (ctx.tracked || 0) + 1; }, setCat() {}, console, Promise, setTimeout };
+      trackEvent() { ctx.tracked = (ctx.tracked || 0) + 1; }, setCat() {}, console, Promise, setTimeout: stU };
     ctx.t = (k, v) => { let s = (STR.zh && STR.zh[k]) || k; if (v) for (const x in v) s = s.split("{" + x + "}").join(v[x]); return s; };
     vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); return ctx;
   };
@@ -185,7 +187,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   { let calls = 0; const node = { hidden: false, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {} }, appendChild() {}, append() {}, dataset: {} };
     const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", plan: {} }, hasToken: true, document: { querySelector: () => node, activeElement: null, createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, appendChild() {}, append() {} }) },
       window: { blave: { featureFlags: async () => ({ team: true }), team: async () => { calls++; return calls > 5 ? new Promise(() => {}) : { ok: false, code: "OFFLINE" }; } } }, $: () => node, localStorage: { getItem: () => null, setItem() {} },
-      trackEvent() {}, setCat() {}, console, Promise, setTimeout, Date };
+      trackEvent() {}, setCat() {}, console, Promise, setTimeout: stU, Date };
     ctx.t = (k) => k;
     ctx.planPaint = () => { ctx.teamPlanRows({ appendChild() {} }); };   // 真的 planPaint 也會再走一次 teamPlanRows
     vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); await new Promise((r) => setTimeout(r, 5)); vm.runInContext("TEAM.eligible = true", ctx);
@@ -205,7 +207,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
 
   // ── 稽核 P2-4:同意框的金額在外語面寫 TWD 附換算(pricing 外語面幣別第 4 點),zh 不變;鈕字只寫 TWD ──
   { const mk = (tag) => { const e = { tag, kids: [], textContent: "", className: "", dataset: {}, setAttribute() {}, addEventListener() {}, appendChild(c) { e.kids.push(c); return c; }, append(...c) { e.kids.push(...c); } }; return e; };
-    const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null }, window: { blave: { featureFlags: async () => ({ team: true }) } }, localStorage: { getItem: () => null }, console, Promise, setTimeout };
+    const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null }, window: { blave: { featureFlags: async () => ({ team: true }) } }, localStorage: { getItem: () => null }, console, Promise, setTimeout: stU };
     vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx);
     const unitOf = (well, i) => well.kids[i].kids[1].kids[0].textContent;
     vm.runInContext("setLang('en')", cx); const en = vm.runInContext("teamWell({ action: 'start', amount_twd: 888 })", cx), enS = vm.runInContext("teamWell({ action: 'schedule', amount_twd: 888, next_charge_at: '2026-12-20T00:00:00Z' })", cx);
@@ -255,7 +257,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     Object.defineProperty(page, "textContent", { set() { page.kids = []; }, get: () => "" });   // teamPaint 每次先清空再畫
     page.querySelectorAll = (sel) => (sel === "[data-k]" ? all(page).filter((e) => e !== page && e.dataset.k) : []);
     const cx = { document: { createElement: mk, documentElement: {}, querySelector: () => null, activeElement: null }, window: { blave: { featureFlags: async () => ({ team: true }) } },
-      localStorage: { getItem: () => null }, console, Promise, setTimeout, Object, $: (id) => (id === "set-team" ? page : mk("div")), hasToken: true,
+      localStorage: { getItem: () => null }, console, Promise, setTimeout: stU, Object, $: (id) => (id === "set-team" ? page : mk("div")), hasToken: true,
       TR_BAGS: { cloud: { st: null } }, acct: {}, planVars: () => ({}), planTrialOn: () => cx.trial, acctNoCard: () => cx.noCard, bindGo() {}, trackEvent() {}, srSay() {}, planPaint() {} };
     vm.createContext(cx); vm.runInContext(read(path.join(R, "strings.js")) + "\n" + read(path.join(R, "i18n.js")) + "\n" + read(path.join(R, "team.js")), cx); vm.runInContext("setLang('zh')", cx);
     const T = vm.runInContext("TEAM", cx), key = () => vm.runInContext("teamRefuseKey()", cx), src = read(path.join(R, "team.js"));
@@ -352,7 +354,8 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", plan: {} }, hasToken: true, calls: 0, cats: [],
         document: { querySelector: (sel) => (sel === '.set-cat[data-set-cat="team"]' ? cat : null), activeElement: null, createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, appendChild() {}, append() {} }) },
         window: { blave: { featureFlags: async () => flags, team: async (op) => { ctx.calls++; return typeof reply === "function" ? reply(op) : reply; } } }, $: () => node,
-        localStorage: { getItem: () => null, setItem() {} }, trackEvent() {}, setCat(c) { ctx.cats.push(c); }, console, Promise, setTimeout, Date, cat };
+        localStorage: { getItem: () => null, setItem() {} }, trackEvent() {}, setCat(c) { ctx.cats.push(c); }, console, Promise, Date, cat, timers: [],
+        setTimeout: (f, ms) => (ms >= 1000 ? ctx.timers.push({ f, ms }) : setTimeout(f, ms)) };
       ctx.t = (k) => k; ctx.planPaint = () => {};
       vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); return ctx; };
     const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1)); };
@@ -371,6 +374,16 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     { const c = mkE({ team: true }, { ok: false, code: "OFFLINE" }); await settle(); c.teamCatSync(); await settle(); const n1 = c.calls;
       vm.runInContext("TEAM.failAt = Date.now() - 61 * 1000", c); c.teamCatSync(); await settle();
       t("問不到:60 秒內不重問,冷卻過了才再問一次", n1 === 1 && c.calls === 2, { n1, n2: c.calls }); }
+    { let n = 0; const c = mkE({ team: true }, () => (++n <= 2 ? { ok: false, code: "OFFLINE" } : body({ eligible: true }))); await settle();
+      const t1 = c.timers.length === 1 && c.timers[0].ms > 60 * 1000;
+      vm.runInContext("TEAM.failAt = Date.now() - 61 * 1000", c); (c.timers.shift() || { f() {} }).f(); await settle();
+      const t2 = c.calls === 2 && c.timers.length === 1 && c.timers[0].ms > 120 * 1000;
+      vm.runInContext("TEAM.failAt = Date.now() - 61 * 1000", c); (c.timers.shift() || { f() {} }).f(); await settle();
+      t("問失敗後自己排下一次(1、2…分鐘遞增),不靠別的畫面觸發;問到 eligible:true 後分類出現、不再排", t1 && t2 && c.calls === 3 && c.cat.hidden === false && c.timers.length === 0, { t1, t2, calls: c.calls, timers: c.timers.map((x) => x.ms) });
+      t("eligible:false 之後不排重問", no.timers.length === 0, no.timers.map((x) => x.ms)); }
+    { const c = mkE({ team: true }, { ok: false, code: "OFFLINE" }); await settle(); const tm = c.timers.shift();
+      c.teamReset(); vm.runInContext("TEAM.failAt = 0", c); if (tm) tm.f(); await settle();
+      t("換帳號後,上一個帳號排的重問到點不打", !!tm && c.calls === 1, { calls: c.calls }); }
     const upd = mkE({ team: true }, { ok: false, code: "UPDATE_APP" }); await settle();
     t("UPDATE_APP(api 只回給名單內的人)→ 分類出現,裡面是請更新那句", upd.cat.hidden === false && upd.teamOn() === true && vm.runInContext("TEAM.readErr", upd) === "team.err.update", st(upd));
     const off = mkE({ team: false }, body({ eligible: true })); await settle();

@@ -4,9 +4,14 @@
    eligible: true)時:分類鈕不出、這裡的每個入口回 false/null,app.js／trade.js 的呼叫點走原本那條,畫面跟 0.1.73 逐字相同。
    名字與團隊名是別人填的字:一律 textContent、截 20 字(spec §3.6 S11);代入後才補中英之間的空格(teamZs)。 */
 const TEAM = { on: false, eligible: null, data: null, usage: null, loading: false, readErr: null, refused: null, msg: null, copied: false,
-  gen: 0, inflight: false, failAt: 0, audit: { open: false, data: null, err: false, busy: false } };
+  gen: 0, inflight: false, failAt: 0, askN: 0, audit: { open: false, data: null, err: false, busy: false } };
 // 畫面函式(帳號頁、雲端起點)順手補讀團隊時的節流:同時只一個請求、失敗後隔這麼久才再試(稽核 P1-2:失敗會重畫、重畫又重打)
 const TEAM_RETRY_MS = 60 * 1000;
+// 還不知道能不能用(eligible null)時問失敗:自己排下一次再問,間隔 1、2、4、8、16 分鐘封頂(其他畫面入口在 eligible 確定前都不會補讀)
+function teamAskLater() {
+  const gen = TEAM.gen, wait = TEAM_RETRY_MS * Math.pow(2, Math.min(TEAM.askN, 4)); TEAM.askN++;
+  setTimeout(() => { if (gen === TEAM.gen && TEAM.eligible === null) teamEnsure(); }, wait + 50);
+}
 const TEAM_NAME_MAX = 20;
 
 // eligible:api 讀團隊頁回的 eligible(名單外 false);null = 還沒問到或問失敗,當不能用。UPDATE_APP 只回給名單內的人,算能用
@@ -62,9 +67,9 @@ async function teamLoad() {
   if (gen !== TEAM.gen) return null;   // 在途時換了帳號:這一份是上一個人的
   TEAM.loading = false;
   if (r && r.ok && r.body.eligible === false) { TEAM.eligible = false; TEAM.data = null; TEAM.readErr = null; teamCatPaint(); teamPaint(); return null; }
-  if (r && r.ok && r.body.eligible === true) { TEAM.eligible = true; TEAM.data = r.body; TEAM.readErr = null; TEAM.failAt = 0; }
+  if (r && r.ok && r.body.eligible === true) { TEAM.eligible = true; TEAM.data = r.body; TEAM.readErr = null; TEAM.failAt = 0; TEAM.askN = 0; }
   else if (r && r.code === "ACCOUNT_CHANGED") { teamReset(); return null; }
-  else { if (r && r.code === "UPDATE_APP") TEAM.eligible = true; TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail"; TEAM.failAt = Date.now(); }
+  else { if (r && r.code === "UPDATE_APP") TEAM.eligible = true; TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail"; TEAM.failAt = Date.now(); if (TEAM.eligible === null) teamAskLater(); }
   teamCatPaint();
   if (!teamOn()) return null;
   if (teamSharing()) { const u = await window.blave.team("ai_usage", {}).catch(() => null); if (gen !== TEAM.gen) return null; TEAM.usage = u && u.ok ? u.body : null; } else TEAM.usage = null;
@@ -81,7 +86,7 @@ function teamEnsure() {
 // 登出、登入、換帳號(app.js 每個作廢策略庫快取的地方一起叫):上一個帳號的團隊、邀請連結、用量都不能留在畫面上;在途的回應由 gen 丟掉
 function teamReset() {
   TEAM.gen++; TEAM.eligible = null; TEAM.data = null; TEAM.usage = null; TEAM.readErr = null; TEAM.refused = null; TEAM.msg = null; TEAM.copied = false;
-  TEAM.inflight = false; TEAM.failAt = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
+  TEAM.inflight = false; TEAM.failAt = 0; TEAM.askN = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
   TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
   teamCatPaint();
   teamPaint();
