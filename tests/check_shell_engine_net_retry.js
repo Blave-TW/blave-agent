@@ -124,7 +124,7 @@ const DL = ["Collecting claude-agent-sdk==1.0", "Downloading claude_agent_sdk-1.
     const venvPid = ids[r.calls.findIndex((c) => c.args.includes("venv"))], pipPids = ids.filter((_, i) => r.calls[i].args.includes("pip"));
     ok("Windows:建 venv 與每一條 pip 都降一級(BELOW_NORMAL)", [venvPid, ...pipPids].every((pid) => r.prio.some(([p, v]) => p === pid && v === BELOW)), r.prio); }
   { const r = rig({ win: false, pip: () => ({ code: 0 }) }); await r.S.ensure();
-    ok("mac:venv 與 pip 不調優先序(只有背景編譯那支照舊)", r.prio.every(([pid, v]) => v === undefined && r.calls[pid - 7000].args.includes("compileall")), r.prio); }
+    ok("mac:venv 與 pip 不調優先序(只有背景編譯與背景預熱那兩支照舊)", r.prio.every(([pid, v]) => v === undefined && (r.calls[pid - 7000].args.includes("compileall") || r.calls[pid - 7000].args.includes(E.PREWARM_PY))), r.prio); }
   { const es = fs.readFileSync(path.join(SHELL, "renderer", "engine.js"), "utf8");
     const a = es.indexOf("const ENG_STALL_MS"), b = es.indexOf("/* 完成後留下的那一行 */");
     const engView = new Function(es.slice(a, b) + "\nreturn engView;")();

@@ -229,6 +229,35 @@ function venvCfgMinor(text) {
   const m = /^version(?:_info)?\s*=\s*(\d+)\.(\d+)/m.exec(String(text || ""));
   return m ? m[1] + "." + m[2] : null;
 }
+/* 預熱(warmStart)那支 Python:先熱回合要的(SDK 與隨包 CLI 的 --version),再熱回測要的原生庫。剛裝好的 venv 第一次載入原生庫卡在 dyld
+   (Mac 實測冷 import pandas 24–33 秒、回測那一組 43 秒,CPU 不到 1 秒,推測是系統逐檔掃描),先在背景付掉;回合要的排前面,
+   因為同時載入時回合的庫會排在預熱後面一起等。自己降到最低優先權(Windows 的 venv python 是轉手的 launcher,外面調不到真正那支)。
+   載不起來的模組名印在 stdout,只進 log */
+const PREWARM_MODS = ["numpy", "pandas", "pyarrow", "pyarrow.parquet", "pyarrow.compute", "requests", "matplotlib.pyplot"];
+const PREWARM_PY = [
+  "import os, subprocess",
+  "try:",
+  "    if os.name == 'nt':",
+  "        import ctypes; k = ctypes.windll.kernel32; k.SetPriorityClass(k.GetCurrentProcess(), 0x40)",
+  "    else:",
+  "        os.nice(19)",
+  "except Exception:",
+  "    pass",
+  "bad = []",
+  "try:",
+  "    import claude_agent_sdk",
+  "    cli = os.path.join(os.path.dirname(claude_agent_sdk.__file__), '_bundled', 'claude.exe' if os.name == 'nt' else 'claude')",
+  "    subprocess.run([cli, '--version'], capture_output=True, timeout=120, env=dict(os.environ, DISABLE_AUTOUPDATER='1'), creationflags=0x08000000 if os.name == 'nt' else 0)",
+  "except Exception:",
+  "    bad.append('sdk')",
+  "os.environ.setdefault('MPLBACKEND', 'Agg')",
+  "for m in " + JSON.stringify(PREWARM_MODS) + ":",
+  "    try:",
+  "        __import__(m)",
+  "    except Exception:",
+  "        bad.append(m)",
+  "print(' '.join(bad))",
+].join("\n");
 const STEP_ORDER = ["ws", "engine", "pkgs"];
 const FAIL_LOG_KEEP = 20;
 function createEngineSetup(o) {
@@ -246,6 +275,7 @@ function createEngineSetup(o) {
   // 背景編 .pyc 編完寫的記號;有東西要裝時先刪掉。內容對不上就再編(上次被結束 app 收掉、或舊版 pip 已經編過的既有 venv:
   // compileall 跳過已經是新的 .pyc,第一次也只花幾秒)
   const pycMark = path.join(venvDir, ".blave-pyc");
+  const warmMark = path.join(venvDir, ".blave-warm");   // 背景預熱跑完的記號(warmStart),同一把鑰匙
   const pycKey = o.sdkPins + "\n" + o.deps.join("\n");
   const sdkName = o.sdkPins.split(" ")[0].split("==")[0];
   const read = (f) => { try { return fs.readFileSync(f, "utf8"); } catch (_) { return null; } };
@@ -407,7 +437,7 @@ function createEngineSetup(o) {
   // 回 true = 收掉了正在跑的 pip(背景編譯也一起收,但不算進回傳值)
   function abort() {
     gen++;
-    const pyc = compileStop();
+    const pyc = Promise.all([compileStop(), warmStop()]);
     if (!child) return pyc.then(() => false);
     const c = child, done = childDone;
     c.aborted = true;
@@ -457,7 +487,38 @@ function createEngineSetup(o) {
     try { c.kill(); } catch (_) { /* 已經結束 */ }
     return Promise.race([done, sleep(5000)]);
   }
-  const compiling = () => !!pyc;
+  /* 背景預熱(PREWARM_PY):跟背景編譯同一個時機起、同樣不擋回合(ensure 不等它、不進 busy()),回合也不看它。
+     -I:不吃用戶的 PYTHON* 環境、不把 cwd 放進 sys.path;-B:不寫任何 .pyc,所以 pip 寫 venv 時不會留下壞檔(稽核 enginefast P2-1 那種),不必另外上鎖。
+     abort 與新的一條 pip 開始前跟編譯一起收掉。跑完寫 .blave-warm(跟 .blave-pyc 同一把鑰匙),有東西要裝時刪掉;一個 venv 只預熱一次 */
+  let warm = null, warmDone = null;
+  function warmStart(envPath, my) {
+    if (my !== gen || warm || read(warmMark) === pycKey || !fs.existsSync(o.venvPy)) return;
+    let c, out = "";
+    try {
+      c = spawn(o.venvPy, ["-I", "-B", "-c", PREWARM_PY], { windowsHide: true, env: pyChildEnv(process.env, o.pyEnv, envPath) });
+    } catch (e) { o.log("[engine] prewarm not started: " + ((e && e.message) || e)); return; }
+    warm = c; warmDone = new Promise((r) => c.once("close", r));
+    try { setPriority(c.pid); } catch (_) { /* 它自己也會降 */ }
+    const keep = (d) => { out = (out + d).slice(-2000); };
+    if (c.stdout) c.stdout.on("data", keep);
+    if (c.stderr) c.stderr.on("data", keep);
+    const t0 = now();
+    c.on("error", (e) => { if (warm === c) warm = null; o.log("[engine] prewarm failed: " + ((e && e.code) || e)); });
+    c.on("close", (code) => {
+      if (warm === c) warm = null;
+      if (c.aborted || code !== 0) { o.log(`[engine] prewarm stopped (${c.aborted ? "aborted" : "exit " + code})` + (out ? "\n" + out.trim() : "")); return; }
+      try { fs.writeFileSync(warmMark, pycKey); } catch (_) { /* 下次開 app 再熱一次 */ }
+      o.log(`[engine] prewarmed in ${Math.round((now() - t0) / 1000)}s` + (out.trim() ? "; not loaded: " + out.trim() : ""));
+    });
+  }
+  function warmStop() {
+    if (!warm) return Promise.resolve();
+    const c = warm, done = warmDone;
+    c.aborted = true;
+    try { c.kill(); } catch (_) { /* 已經結束 */ }
+    return Promise.race([done, sleep(5000)]);
+  }
+  const compiling = () => !!pyc || !!warm;
 
   // 子行程:逐行讀 stdout(進度)、stderr 留尾巴(失敗時要)。兩道停:
   //   totalMs = 這一條的總上限(只防真的卡死);idleMs = 多久沒有新的輸出就停(下載中才算;安裝階段 pip 本來就不出聲,不算)
@@ -666,12 +727,13 @@ function createEngineSetup(o) {
       markPy(pyWant); rebuildDone(); sweepRetired();
       // 上一輪失敗、這一輪卻沒事可做(上次死在寫最後那個記號檔之前,其實都裝好了):卡不能一直停在失敗
       if (S.phase === "fail") { Object.assign(S, { phase: "done", tEnd: now(), cur: null, err: null }); emit(); }
+      warmStart(envPath, my);
       compileStart(envPath, my);
       return;
     }
     // 新的 pip 要寫 site-packages:先收掉背景編譯(讀到寫一半的 .py 只會多一堆 SyntaxError log)。只修 venv 連結不必重編
-    await compileStop();
-    if (needSdk || todo.length) { try { fs.unlinkSync(pycMark); } catch (_) { /* 本來就沒有 */ } }
+    await Promise.all([compileStop(), warmStop()]);
+    if (needSdk || todo.length) { for (const f of [pycMark, warmMark]) { try { fs.unlinkSync(f); } catch (_) { /* 本來就沒有 */ } } }
     const keys = [fresh && "ws", (needVenv || needSdk) && "engine", todo.length && "pkgs"].filter(Boolean);
     // 只有 venv 的連結斷了(.app 換了位置):幾秒就修好,不是第一次也不是更新,不出卡
     const kind = fresh ? "first" : !needSdk && !todo.length ? "relink" : read(depsMark) !== null ? "update" : "first";
@@ -759,6 +821,7 @@ function createEngineSetup(o) {
       Object.assign(S, { phase: "done", tEnd: now(), cur: null });
       emit();
       if (S.kind !== "relink") track("engine_setup", kindTag() + "_done");
+      warmStart(envPath, my);
       compileStart(envPath, my);
     } catch (e) {
       const st = S.steps.find((x) => x.st === "run");
@@ -775,4 +838,4 @@ function createEngineSetup(o) {
   return { ensure, snapshot, abort, busy, compiling, retireStale };
 }
 
-module.exports = { createEngineSetup, pyChildEnv, basePyMinor, venvCfgMinor, waitPidLock, pidAlive, procStartOf, pipLine, pipErrLine, PIP_OPTIONAL, pipCurName, pipWheel, pipError, failKind, netRetryOk, NET_RETRY_MS, pipWhy, venvWhy, engineFailWhy, depsTodo, depGroups, lockKey, PIP_INSTALL, FAIL_LOG_KEEP };
+module.exports = { createEngineSetup, pyChildEnv, basePyMinor, venvCfgMinor, waitPidLock, pidAlive, procStartOf, pipLine, pipErrLine, PIP_OPTIONAL, pipCurName, pipWheel, pipError, failKind, netRetryOk, NET_RETRY_MS, pipWhy, venvWhy, engineFailWhy, depsTodo, depGroups, lockKey, PIP_INSTALL, FAIL_LOG_KEEP, PREWARM_PY, PREWARM_MODS };
