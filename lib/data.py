@@ -304,7 +304,7 @@ _CRYPTO_SETTLE_PREFIXES = (
     'kline3', 'bingx_kline', 'okx_kline', 'oi_history', 'holder_concentration', 'funding_rate',
     'taker_intensity',
     'whale_hunter', 'unusual_movement', 'squeeze_momentum', 'liquidation', 'market_direction',
-    'capital_shortage', 'market_sentiment', 'blave_top_trader')
+    'capital_shortage', 'market_sentiment', 'blave_top_trader', 'supertrend')
 _EMPTY_READ_RETRY = timedelta(days=1)   # an answer that does not reach the month's end is doubted this long
 
 
@@ -1912,13 +1912,14 @@ def _fetch_binance_kline_raw(symbol, interval, start, end):
 
 # ── Alpha data ────────────────────────────────────────────────────────────────
 
-def _fetch_alpha_raw(endpoint, params, headers, start, end):
+def _fetch_alpha_raw(endpoint, params, headers, start, end, cols=('alpha',), chunk_days=365):
     from concurrent.futures import ThreadPoolExecutor, as_completed
     s = datetime.strptime(start, '%Y-%m-%d')
     e = datetime.utcnow() if not end else datetime.strptime(end, '%Y-%m-%d')
     chunks, cursor = [], s
     while cursor < e:
-        chunk_end = min(cursor + timedelta(days=365), e)
+        # chunk_days=None: the endpoint has no window cap, the whole span is one request
+        chunk_end = min(cursor + timedelta(days=chunk_days), e) if chunk_days else e
         chunks.append((cursor.strftime('%Y-%m-%d'), chunk_end.strftime('%Y-%m-%d')))
         cursor = chunk_end
 
@@ -1928,30 +1929,31 @@ def _fetch_alpha_raw(endpoint, params, headers, start, end):
             **params, 'start_date': cs, 'end_date': ce,
         }, timeout=60)
         data = r.json().get('data', {})
-        return data.get('timestamp', []), data.get('alpha', [])
+        return data.get('timestamp', []), [data.get(c, []) for c in cols]
 
-    ts_list, alpha_list = [], []
+    ts_list, col_lists = [], [[] for _ in cols]
     progress = Progress(f'fetch {endpoint}', len(chunks), 'chunks')
     with ThreadPoolExecutor(max_workers=10) as pool:
         futures = {pool.submit(_fetch_one, cs, ce): (cs, ce) for cs, ce in chunks}
         for future in as_completed(futures):
-            ts, alpha = future.result()
+            ts, values = future.result()
             ts_list.extend(ts)
-            alpha_list.extend(alpha)
+            for acc, v in zip(col_lists, values):
+                acc.extend(v)
             progress.tick()
 
     df = pd.DataFrame({
         'time':  pd.to_datetime(ts_list, unit='s', utc=True),
-        'alpha': pd.to_numeric(alpha_list, errors='coerce'),
+        **{c: pd.to_numeric(v, errors='coerce') for c, v in zip(cols, col_lists)},
     }).set_index('time').sort_index()
     return df[~df.index.duplicated(keep='first')]
 
 
-def _fetch_alpha(endpoint, params, headers, start, end):
+def _fetch_alpha(endpoint, params, headers, start, end, cols=('alpha',), chunk_days=365, cache_name=None):
     slug = endpoint.split('/')[0]
     return _extend_cache_monthly(
-        slug, params,
-        lambda s, e: _fetch_alpha_raw(endpoint, params, headers, s, e),
+        cache_name or slug, params,
+        lambda s, e: _fetch_alpha_raw(endpoint, params, headers, s, e, cols, chunk_days),
         start, end,
     )
 
@@ -2008,6 +2010,31 @@ def fetch_squeeze_momentum(symbol, start, end, headers):
     """擠壓動能 Squeeze Momentum (period fixed to 1d). Returns DataFrame with 'alpha' column."""
     return _fetch_alpha('squeeze_momentum/get_alpha',
                         {'symbol': symbol, 'period': '1d'}, headers, start, end)
+
+
+# Cache namespace, like kline3: past months are never re-read, so when the api changes the series
+# (its Supertrend.DATA_VERSION, 'st<N>') this number moves with it — otherwise a machine keeps old
+# months under new ones. api tests/check_supertrend.py compares the two.
+_SUPERTREND_CACHE = 'supertrend1'
+
+
+def fetch_supertrend(symbol, start, end, headers, variant='std'):
+    """Supertrend 趨勢方向 — a Blave-built trend indicator for crypto perpetual contracts (the
+    recipe is not public; say what it measures and how to read it, nothing else).
+    Returns DataFrame with 'trend': +1 = uptrend, -1 = downtrend. It changes only when a bar
+    closes; a value holds until the next change, so most rows repeat the previous one.
+    variant picks which Supertrend: 'std' is the one Blave Studio shows, 't1' the one the
+    official trend strategy follows. There is no interval argument. Rows are closed bars only
+    (row label = bar open); the symbol's earliest bars have no row yet. Needs Blave data access.
+    Details: references/lib.md."""
+    params = {'symbol': normalize_symbol(symbol), 'variant': variant}
+    # one request per span: the endpoint has no window cap
+    df = _fetch_alpha('supertrend/get_alpha', params, headers, start, end,
+                      cols=('trend',), chunk_days=None, cache_name=_SUPERTREND_CACHE)
+    # the row of the bar still forming is dropped whatever the caller's scope; the bar size is read
+    # off the rows (fewer than two rows: nothing closed can be told apart yet)
+    step = df.index.to_series().diff().median() if len(df) > 1 else None
+    return _drop_forming_bar(df, step, force=True) if step is not None else df.iloc[:0]
 
 
 def fetch_liquidation(symbol, interval, start, end, headers, timeframe='24h'):
@@ -2338,7 +2365,7 @@ _ALPHA_FETCHERS = (
     'fetch_holder_concentration', 'fetch_funding_rate', 'fetch_taker_intensity',
     'fetch_whale_hunter', 'fetch_unusual_movement', 'fetch_squeeze_momentum',
     'fetch_liquidation', 'fetch_market_direction', 'fetch_capital_shortage',
-    'fetch_market_sentiment', 'fetch_top_trader_exposure',
+    'fetch_market_sentiment', 'fetch_top_trader_exposure', 'fetch_supertrend',
 )
 
 
@@ -9587,6 +9614,9 @@ FEED_TIMING = {
         'holder_concentration', 'funding_rate', 'taker_intensity', 'whale_hunter',
         'unusual_movement', 'squeeze_momentum', 'liquidation', 'market_direction',
         'capital_shortage', 'market_sentiment', 'top_trader_exposure')},
+    'supertrend': {**_alpha(), 'basis': "a bucket's row is final at the bucket's close; "
+                   "fetch_supertrend drops the forming bucket's row. Arrival lag after the close is "
+                   "the same as a kline bar's; the live gate waits for the row."},
     'twstock_price': _tw_daily(
         _same_day_at(17, 35), f"TWSE 每日收盤行情 is produced 14:00 / 15:30 / 17:30 ({_TWSE_ESHOP}"
         "cfec9a1470e448ec91bfde006db361e8); the STOCK_DAY page, TPEx tradingStock and FinMind all "
@@ -10130,7 +10160,8 @@ _NON_PRICE_FETCHERS = frozenset({
     'fetch_liquidation_exchanges', 'fetch_liquidation_map', 'fetch_long_short_ratio_coin',
     'fetch_long_short_ratio_table', 'fetch_market_direction', 'fetch_market_sentiment',
     'fetch_news', 'fetch_open_interest_coin', 'fetch_open_interest_history',
-    'fetch_open_interest_table', 'fetch_squeeze_momentum', 'fetch_stock_futures_ohlcv_symbols',
+    'fetch_open_interest_table', 'fetch_squeeze_momentum', 'fetch_supertrend',
+    'fetch_stock_futures_ohlcv_symbols',
     'fetch_taker_intensity', 'fetch_top_trader_exposure', 'fetch_unusual_movement',
     'fetch_whale_hunter',
     'fetch_userdata',   # the user's own data (資料頁): signal side only, never a trading price

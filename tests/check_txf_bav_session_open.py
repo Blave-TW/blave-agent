@@ -168,9 +168,9 @@ check(portfolio._TW_FUT_SYMBOL_RE.pattern == _w._TW_FUT_SYMBOL_RE.pattern
 # ── the other calendar 'bars' feeds: bars stamped at their open, each waits for its own bucket ──
 BARS_FEEDS = sorted(k for k, v in D.FEED_TIMING.items() if v.get("calendar") == "bars")
 check(BARS_FEEDS == sorted(["capital_shortage", "funding_rate", "holder_concentration", "liquidation",
-                            "market_direction", "market_sentiment", "squeeze_momentum", "taker_intensity",
+                            "market_direction", "market_sentiment", "squeeze_momentum", "supertrend", "taker_intensity",
                             "top_trader_exposure", "unusual_movement", "whale_hunter", SRC]),
-      f"calendar 'bars' feeds are the 11 Blave alphas + {SRC} ({BARS_FEEDS})")
+      f"calendar 'bars' feeds are the 12 Blave alphas + {SRC} ({BARS_FEEDS})")
 HR = pd.date_range("2026-09-23 00:00", periods=10, freq="1h")
 gap_bars = pd.DataFrame(index=HR.drop(HR[5]))                   # no 05:00 bar
 for name in BARS_FEEDS:

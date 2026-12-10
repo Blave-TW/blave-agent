@@ -663,7 +663,7 @@ _BLAVE_DATA = frozenset({
     "fetch_liquidation_map", "fetch_long_short_ratio_coin", "fetch_long_short_ratio_table",
     "fetch_market_direction", "fetch_market_sentiment", "fetch_news",
     "fetch_open_interest_coin", "fetch_open_interest_history", "fetch_open_interest_table",
-    "fetch_squeeze_momentum",
+    "fetch_squeeze_momentum", "fetch_supertrend",
     "fetch_stock_futures_batch_daily", "fetch_stock_futures_ohlcv_symbols",
     "fetch_taker_intensity", "fetch_top_trader_exposure", "fetch_tw_sector_breadth",
     "fetch_unusual_movement",
