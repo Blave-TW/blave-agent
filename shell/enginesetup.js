@@ -232,18 +232,26 @@ function venvCfgMinor(text) {
 /* 預熱(warmStart)那支 Python:先熱回合要的(SDK 與隨包 CLI 的 --version),再熱回測要的原生庫。剛裝好的 venv 第一次載入原生庫卡在 dyld
    (Mac 實測冷 import pandas 24–33 秒、回測那一組 43 秒,CPU 不到 1 秒,推測是系統逐檔掃描),先在背景付掉;回合要的排前面,
    因為同時載入時回合的庫會排在預熱後面一起等。自己降到最低優先權(Windows 的 venv python 是轉手的 launcher,外面調不到真正那支)。
-   載不起來的模組名印在 stdout,只進 log */
+   載不起來的模組名(降不了優先權記 prio)印在 stdout,只進 log */
 const PREWARM_MODS = ["numpy", "pandas", "pyarrow", "pyarrow.parquet", "pyarrow.compute", "requests", "matplotlib.pyplot"];
 const PREWARM_PY = [
   "import os, subprocess",
+  "bad = []",
   "try:",
   "    if os.name == 'nt':",
-  "        import ctypes; k = ctypes.windll.kernel32; k.SetPriorityClass(k.GetCurrentProcess(), 0x40)",
+  "        import ctypes",
+  "        from ctypes import wintypes",
+  "        k = ctypes.WinDLL('kernel32', use_last_error=True)",
+  "        k.GetCurrentProcess.argtypes = []",
+  "        k.GetCurrentProcess.restype = wintypes.HANDLE",
+  "        k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]",
+  "        k.SetPriorityClass.restype = wintypes.BOOL",
+  "        if not k.SetPriorityClass(k.GetCurrentProcess(), 0x40):",
+  "            bad.append('prio')",
   "    else:",
   "        os.nice(19)",
   "except Exception:",
-  "    pass",
-  "bad = []",
+  "    bad.append('prio')",
   "try:",
   "    import claude_agent_sdk",
   "    cli = os.path.join(os.path.dirname(claude_agent_sdk.__file__), '_bundled', 'claude.exe' if os.name == 'nt' else 'claude')",
@@ -488,14 +496,15 @@ function createEngineSetup(o) {
     return Promise.race([done, sleep(5000)]);
   }
   /* 背景預熱(PREWARM_PY):跟背景編譯同一個時機起、同樣不擋回合(ensure 不等它、不進 busy()),回合也不看它。
-     -I:不吃用戶的 PYTHON* 環境、不把 cwd 放進 sys.path;-B:不寫任何 .pyc,所以 pip 寫 venv 時不會留下壞檔(稽核 enginefast P2-1 那種),不必另外上鎖。
+     -s -P:不吃用戶 site、不把 cwd 放進 sys.path;不用 -I,它會連 o.pyEnv 的 PYTHONPYCACHEPREFIX 一起丟,打包版就讀不到 compileall 編好的 .pyc
+     (用戶的 PYTHON* 已經由 pyChildEnv 拔掉)。-B:不寫任何 .pyc,所以 pip 寫 venv 時不會留下壞檔(稽核 enginefast P2-1 那種),不必另外上鎖。
      abort 與新的一條 pip 開始前跟編譯一起收掉。跑完寫 .blave-warm(跟 .blave-pyc 同一把鑰匙),有東西要裝時刪掉;一個 venv 只預熱一次 */
   let warm = null, warmDone = null;
   function warmStart(envPath, my) {
     if (my !== gen || warm || read(warmMark) === pycKey || !fs.existsSync(o.venvPy)) return;
     let c, out = "";
     try {
-      c = spawn(o.venvPy, ["-I", "-B", "-c", PREWARM_PY], { windowsHide: true, env: pyChildEnv(process.env, o.pyEnv, envPath) });
+      c = spawn(o.venvPy, ["-s", "-P", "-B", "-c", PREWARM_PY], { windowsHide: true, env: pyChildEnv(process.env, o.pyEnv, envPath) });
     } catch (e) { o.log("[engine] prewarm not started: " + ((e && e.message) || e)); return; }
     warm = c; warmDone = new Promise((r) => c.once("close", r));
     try { setPriority(c.pid); } catch (_) { /* 它自己也會降 */ }

@@ -471,8 +471,8 @@ const venvDir = (r) => path.join(r.base, "venv");
     await new Promise((x) => setTimeout(x, 5));
     // 接線:結束 app 時編譯中也要先收掉(不然 python 變孤兒);預設用 os 的最低優先權
     const SRC = fs.readFileSync(path.join(SHELL, "enginesetup.js"), "utf8");
-    ok("接線:before-quit 把「編譯中」也算進要先收掉的;預設優先權 = os.constants.priority.PRIORITY_LOW",
-      /installing = !!\(_engineSetup && \(_engineSetup\.busy\(\) \|\| _engineSetup\.compiling\(\)\)\)/.test(MAIN_SRC) && /require\("os"\)\.constants\.priority\.PRIORITY_LOW/.test(SRC)); }
+    ok("接線:before-quit 把「編譯中」也算進要先收掉的(更新重開除外,見預熱段 P3-5);預設優先權 = os.constants.priority.PRIORITY_LOW",
+      /installing = !!\(_engineSetup && \(_engineSetup\.busy\(\) \|\| \(restarting !== "installing" && _engineSetup\.compiling\(\)\)\)\)/.test(MAIN_SRC) && /require\("os"\)\.constants\.priority\.PRIORITY_LOW/.test(SRC)); }
 
   // ── 稽核 enginefast P2-1:背景編譯的鎖、孤兒 compileall、abort 之後不再起子行程 ──
   { const lockOf = (r) => path.join(venvDir(r), ".blave-pyc.lock");
@@ -851,9 +851,16 @@ const venvDir = (r) => path.join(r.base, "venv");
     finally { for (const k of Object.keys(SET)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
     const w = warmCalls(h)[0];
     ok("裝好之後排一支預熱:ensure(送出前那一步)在預熱還沒結束時就回來,不等它;busy() 不算它", t === "ready" && warmCalls(h).length === 1 && !w.child.killed && !h.S.busy(), t);
-    ok("預熱用 venv 的 python、-I -B(不吃用戶 PYTHON*、不寫 .pyc)、windowsHide、調低優先權、環境照 pyChildEnv 洗過",
-      w.bin === h.venvPy && w.args.slice(0, 3).join(" ") === "-I -B -c" && w.hide === true && h.prio.includes(w.child.pid)
-      && !Object.keys(w.env).some((k) => /^(PYTHONPATH|PIP_)/i.test(k)) && w.env.PYTHONUTF8 === "1", w.args.slice(0, 3));
+    ok("預熱用 venv 的 python、-s -P -B(不吃用戶 site、cwd 不進 sys.path、不寫 .pyc;不用 -I／-E,我們的 pyEnv 才進得去)、windowsHide、調低優先權、環境照 pyChildEnv 洗過",
+      w.bin === h.venvPy && w.args.slice(0, 4).join(" ") === "-s -P -B -c" && !w.args.some((a) => a === "-I" || a === "-E") && w.hide === true && h.prio.includes(w.child.pid)
+      && !Object.keys(w.env).some((k) => /^(PYTHONPATH|PIP_)/i.test(k)) && w.env.PYTHONUTF8 === "1", w.args.slice(0, 4));
+    ok("…打包版的 PYTHONPYCACHEPREFIX 經 pyChildEnv 帶進預熱(讀得到 compileall 編在 prefix 的 .pyc)", E.pyChildEnv({ PYTHONPYCACHEPREFIX: "/user/evil" }, { PYTHONPYCACHEPREFIX: "/ours" }, "/bin").PYTHONPYCACHEPREFIX === "/ours");
+    ok("Windows 降優先權:SetPriorityClass／GetCurrentProcess 設好 argtypes 與 restype(HANDLE 不被截成 32 位元),降不了記 prio 進 log",
+      /k\.SetPriorityClass\.argtypes = \[wintypes\.HANDLE, wintypes\.DWORD\]/.test(E.PREWARM_PY) && /k\.GetCurrentProcess\.restype = wintypes\.HANDLE/.test(E.PREWARM_PY)
+      && /k\.SetPriorityClass\.restype = wintypes\.BOOL/.test(E.PREWARM_PY) && (E.PREWARM_PY.match(/bad\.append\('prio'\)/g) || []).length === 2
+      && E.PREWARM_PY.indexOf("bad = []") < E.PREWARM_PY.indexOf("bad.append('prio')"));
+    await new Promise((x) => setImmediate(x)); await new Promise((x) => setImmediate(x));
+    ok("背景編譯收尾了、預熱還在跑:compiling() 照算(結束 app 會先收掉它,不留孤兒)", pycCalls(h).length === 1 && !pycCalls(h)[0].child.killed && h.S.compiling() === true && !w.child.killed);
     ok("預熱先熱回合要的(SDK、隨包 CLI --version),再熱回測的原生庫;自己降優先權", ["numpy", "pandas", "pyarrow"].every((m) => E.PREWARM_MODS.includes(m))
       && E.PREWARM_PY.indexOf("import claude_agent_sdk") >= 0 && E.PREWARM_PY.indexOf("'--version'") < E.PREWARM_PY.indexOf("for m in ")
       && E.PREWARM_PY.indexOf("import claude_agent_sdk") < E.PREWARM_PY.indexOf("for m in ") && /os\.nice\(19\)/.test(E.PREWARM_PY) && /SetPriorityClass/.test(E.PREWARM_PY));
@@ -868,6 +875,26 @@ const venvDir = (r) => path.join(r.base, "venv");
     ok("有新的 pip 要跑:先收掉預熱(pip 開始之前),裝完再排一支", killedBeforePip === true && pipCalls(h).length > pip0 && warmCalls(h).length === 2, { killedBeforePip });
     const ret = await h.S.abort();
     ok("abort():預熱一起收掉、不寫 .blave-warm、留一筆 log", warmCalls(h)[1].child.killed && !h.S.compiling() && ret === false && !fs.existsSync(path.join(venvDir(h), ".blave-warm")) && h.logs.some((l) => /prewarm stopped \(aborted\)/.test(l)));
+
+    // 稽核 P3-1 M8:abort 之後,還在途中(等登入 shell)的那一輪 ensure 不再起預熱(Windows 更新換檔時不能有新的握著 DLL)
+    const g = rig(); await g.S.ensure(); await g.settle(); fs.unlinkSync(path.join(venvDir(g), ".blave-warm"));
+    let open; const slow = new Promise((x) => { open = x; });
+    const g2 = rig({ base: g.base, envPath: () => slow.then(() => "/usr/bin:/bin") });
+    const inflight = g2.S.ensure(); await new Promise((x) => setImmediate(x));
+    await g2.S.abort(); open(); await inflight; await new Promise((x) => setImmediate(x));
+    ok("abort 之後還在途中的那一輪 ensure:不起預熱", warmCalls(g2).length === 0, g2.calls.map((c) => c.args.slice(0, 3)));
+    const g3 = rig({ base: g.base }); await g3.S.ensure(); await g3.settle();
+    ok("…下一輪 ensure 照常熱", warmCalls(g3).length === 1);
+
+    // 稽核 P3-1 M6:同一組 pin 重裝(記號檔被刪、修補)時,pip 之前刪掉 .blave-warm,裝完再熱
+    const p = rig(); await p.S.ensure(); await p.settle();
+    const hadWarm = fs.existsSync(path.join(venvDir(p), ".blave-warm"));
+    fs.unlinkSync(path.join(venvDir(p), ".blave-deps-1"));
+    let warmAtPip = null;
+    const p2 = rig({ base: p.base, behave: (bin, args) => { if (args.includes("pip") && warmAtPip === null) warmAtPip = fs.existsSync(path.join(venvDir(p), ".blave-warm")); return isWarmA(args) ? { hang: true } : { code: 0 }; } });
+    await p2.S.ensure();
+    ok("同一組 pin 重裝:pip 開始前 .blave-warm 已刪、裝完再排一支預熱", hadWarm && warmAtPip === false && warmCalls(p2).length === 1 && !fs.existsSync(path.join(venvDir(p), ".blave-warm")), { hadWarm, warmAtPip });
+    await p2.S.abort();
 
     const d = rig(); await d.S.ensure(); await d.settle();
     ok("預熱跑完寫 .blave-warm(跟 .blave-pyc 同一把鑰匙)、留一筆 log", fs.readFileSync(path.join(venvDir(d), ".blave-warm"), "utf8") === SDK + "\n" + DEPS.join("\n") && d.logs.some((l) => /prewarmed in/.test(l)));
@@ -886,6 +913,13 @@ const venvDir = (r) => path.join(r.base, "venv");
 
     const ES = fs.readFileSync(path.join(SHELL, "enginesetup.js"), "utf8"), MAIN = fs.readFileSync(path.join(SHELL, "main.js"), "utf8");
     ok("回合那條路不等預熱:enginesetup 沒有 await warmStart、main.js 不碰預熱", !/await\s+warmStart/.test(ES) && !/warmStart|PREWARM|prewarm/.test(MAIN));
+    // 稽核 P3-5:更新重開(restarting === "installing")的 before-quit 不因背景編譯／預熱擋下(擋了就是「裝了不重開」);pip(busy)照擋
+    const bq = MAIN.slice(MAIN.indexOf('app.on("before-quit"'));
+    ok("before-quit:更新重開時不看 compiling(),一般結束照看;pip 兩種都看", /installing = !!\(_engineSetup && \(_engineSetup\.busy\(\) \|\| \(restarting !== "installing" && _engineSetup\.compiling\(\)\)\)\)/.test(bq.slice(0, 20000)));
+    ok("…每一條呼叫 updater().install() 的路,之前都先 await engineAbort()(預熱已經收過)", (() => {
+      const at = []; let i = -1; while ((i = MAIN.indexOf("updater().install()", i + 1)) >= 0) at.push(i);
+      return at.length >= 2 && at.every((k) => { const before = MAIN.slice(Math.max(0, k - 400), k); return before.lastIndexOf("await engineAbort()") >= 0; });
+    })());
   }
 
   for (const d of TMPS) fs.rmSync(d, { recursive: true, force: true });

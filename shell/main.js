@@ -6332,8 +6332,9 @@ app.on("before-quit", (e) => {
     quitTelemetry().finally(() => app.quit());
     return;
   }
-  // 常駐程式在跑、或背景安裝的 pip / 背景編 .pyc / Codex 引擎套件下載還在跑:先收掉再結束(pip 不收會變孤兒,下次開 app 跟新的那支一起寫 venv)
-  const daemon = !!(_tradeHost && _tradeHost.isRunning()), installing = !!(_engineSetup && (_engineSetup.busy() || _engineSetup.compiling())) || !!(_codexPkg && _codexPkg.busy());
+  // 常駐程式在跑、或背景安裝的 pip / 背景編 .pyc / 背景預熱 / Codex 引擎套件下載還在跑:先收掉再結束(pip 不收會變孤兒,下次開 app 跟新的那支一起寫 venv)。
+  // 更新重開(installing)不看編譯與預熱:重開前已經 await engineAbort 收過,5 秒內沒收完的那支不寫 venv(預熱)或下次重跑(編譯),不值得擋成「裝了不重開」
+  const daemon = !!(_tradeHost && _tradeHost.isRunning()), installing = !!(_engineSetup && (_engineSetup.busy() || (restarting !== "installing" && _engineSetup.compiling()))) || !!(_codexPkg && _codexPkg.busy());
   /* token 輪替在途:伺服器那邊可能已經換了、回應還沒回來——這時結束,新值就丟了,檔裡那顆只再活 10 分鐘(寬限),
      超過才重開就被登出(Mac e2e 10-14 查登入失效)。等它落地再走,最多 5 秒 */
   const rotating = typeof _rot !== "undefined" && !!(_rot && _rot.state().inflight);
