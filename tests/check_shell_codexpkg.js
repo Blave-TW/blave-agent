@@ -298,7 +298,7 @@ const stagingLeft = (fx) => [...fx.dirs, ...fx.files.keys()].some((k) => k.inclu
     t("回合閘三碼:正在抓 → AGENT_BIN_DOWNLOADING(重抓途中 BAD_BIN 還在,要排前面);上次偵測判隨包跑不起來 → AGENT_BIN_BROKEN;否則 AGENT_BIN_MISSING(三條都在 useCodex 之前)",
       /if \(conn\.kind === "codex" && !codexBin && _codexPkg && _codexPkg\.busy\(\)\) throw new Error\("AGENT_BIN_DOWNLOADING"\);\n\s*if \(conn\.kind === "codex" && !codexBin && BAD_BIN\.codex\) throw new Error\("AGENT_BIN_BROKEN"\);\n\s*if \(conn\.kind === "codex" && !codexBin\) throw new Error\("AGENT_BIN_MISSING"\);/.test(main)
       && main.indexOf('throw new Error("AGENT_BIN_DOWNLOADING")') < main.indexOf("const useCodex = !!codexBin;"));
-    t("結束 app:installing 算上 codexpkg.busy();收工的 Promise.all 帶 codexpkg.abort()", /installing = !!\(_engineSetup && \(_engineSetup\.busy\(\) \|\| _engineSetup\.compiling\(\)\)\) \|\| !!\(_codexPkg && _codexPkg\.busy\(\)\);/.test(main)
+    t("結束 app:installing 算上 codexpkg.busy();收工的 Promise.all 帶 codexpkg.abort()", /installing = !!\(_engineSetup && \(_engineSetup\.busy\(\) \|\| \(restarting !== "installing" && _engineSetup\.compiling\(\)\)\)\) \|\| !!\(_codexPkg && _codexPkg\.busy\(\)\);/.test(main)
       && /engineAbort\(\), _codexPkg \? _codexPkg\.abort\(\)\.catch\(\(\) => false\) : null,/.test(main));
     t("開 app:codexKick 只在拿到單一實例鎖時跑(第二份 app 不起下載、不刪版本);沒有在跑的回合才 sweep;連的是 Codex 才背景 ensure",
       /if \(app\.hasSingleInstanceLock\(\)\) startStep\("codex engine", codexKick\);/.test(main) && /function codexKick\(\) \{\n\s*if \(liveTurnCount\(\) > 0\) return;/.test(main)
