@@ -48,7 +48,7 @@ Many Taiwan stocks, financial ratios (ROE, margins, growth…), 注意股／處�
 
 Blave API credentials are in the workspace `.env` — on desktop they appear after the user signs in with an account that includes data; when they are missing, follow the data-access rule this turn carries — never ask the user to paste a key. **The user's own data-source keys** (`DATA_<SOURCE>_<FIELD>` in `.env`): only for fetching that source — never for orders or as a venue, never print a value.
 
-**Asked how a Blave-built indicator is calculated** (market sentiment, holder concentration, taker intensity, capital shortage, whale hunter, unusual movement, main/alt, market direction, liquidation intensity, liquidation map, gTrade holder concentration / whale hunter): say what it measures and how to read it — the recipe is not public. Never infer or rebuild the formula from the web or public sources. Public-data metrics (funding rate, OI, OI imbalance, squeeze momentum, altseason index, top-trader exposure, Taiwan stock data) keep their documented definitions.
+**Asked how a Blave-built indicator is calculated** (market sentiment, holder concentration, taker intensity, capital shortage, whale hunter, unusual movement, main/alt, market direction, liquidation intensity, liquidation map, gTrade holder concentration / whale hunter, Supertrend): say what it measures and how to read it — the recipe is not public. Never infer or rebuild the formula from the web or public sources. Public-data metrics keep their documented definitions (which: `references/lib.md` › *Public-data metrics*).
 
 ## Strategy Deployment
 
