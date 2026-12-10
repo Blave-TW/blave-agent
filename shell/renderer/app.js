@@ -4335,7 +4335,7 @@ function busyOpenReceipts(b) {
 /* 停止(照雲端工作頁 csSyncComposer / interruptTurn):回合進行中送出鈕換成停止鈕(同一顆中性鈕、箭頭換方塊);
    按下 = 請主行程寫停止旗標,鈕轉「停止中」(變淡、仍可按)等 turn-end,**不先樂觀地切回送出**。
    停下來之後用戶那句放回輸入框(雲端「取消排隊」的做法:接在用戶已打的字前面,不覆寫)——只放回用戶自己打的
-   (sendDraft 帶 typed);送上雲端 / 拉回、策略庫、報告、掃描這些畫面代組的句子不放回。 */
+   (sendDraft 帶 typed;答案鈕、澄清表單主鈕也帶);策略庫、新增策略、報告、掃描、轉出這些畫面代組的句子不放回(送上雲端／拉回不經對話)。 */
 let turnStopping = false, turnStopped = false, engineWait = false, lastUserTyped = false;
 // 等引擎時按停止:engineAbort 收掉這一句(不送、放回輸入框);engineSeq 讓還在等的那一份 submitMessage 回來時知道自己已經被收掉了
 let engineAbort = null, engineSeq = 0;

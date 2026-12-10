@@ -1,4 +1,4 @@
-// Blave 電腦版 — 使用追蹤(主行程用)。契約:blave-canon output/backend/2026-09-21-desktop-telemetry-contract.md
+// Blave 電腦版 — 使用追蹤(主行程用)。每個事件與屬性值的語意、送出點:api/openclaw/desktop_telemetry_registry.json
 //
 // 只回答一件事:「哪一步發生了(或卡在哪一步)、什麼時候、哪個版本」。三十個事件、每個事件的屬性都是列舉——
 // 這個檔**沒有任何自由文字的入口**:對話、策略碼、策略名、標的、金額、部位、金鑰、路徑進不來,
@@ -33,7 +33,7 @@ const EVENTS = {
   first_backtest_done: null,
   trade_started: { venue_kind: ["paper", "real"], mode: ["catch", "wait", "single"], pre: ["catch", "wait"] },   // mode / pre:0.1.58 啟動框(按下哪條、預選哪條)
   cloud_started: null,
-  // 0.1.9 補「卡在哪一步」(研究 desktop-usage-2026-09-29 §5):屬性一律列舉,語意見 canon 登記表
+  // 0.1.9 補「卡在哪一步」(研究 desktop-usage-2026-09-29 §5):屬性一律列舉,語意見 api 登記 JSON
   // *_free(0.1.22):綁卡前 30 TWD 額度用完、還沒綁卡時那組字(spec desktop-precard-credit §5.4);api 端同一份、同順序
   acct_card_shown: { card: ["pre_card", "pre_credit", "turn_card", "turn_credit", "pre_free", "turn_free"] },
   acct_card_click: { card: ["pre_card", "pre_credit", "turn_card", "turn_credit", "pre_free", "turn_free"] },
@@ -82,7 +82,7 @@ const EVENTS = {
   // (shown 第一次畫出來、skip 按跳過、市場值 = 點了那一格),mkt_set = 設定 › 一般改了主要市場
   mkt_q: { act: ["shown", "skip", "crypto", "twstock", "txf", "usstock"] },
   mkt_set: { v: ["all", "crypto", "twstock", "txf", "usstock"] },
-  // 改價 v3 付款框(0.1.57;renderer/planv3.js 送;canon product-telemetry 登記表、api desktop_telemetry 同一份、同順序,api 先上)
+  // 改價 v3 付款框(0.1.57;renderer/planv3.js 送;api desktop_telemetry 白名單與登記 JSON 同一份、同順序,api 先上)
   acct_card_alt: { alt: ["paper", "running", "none"] },
   acct_card_alt_click: { card: ["pre_free", "turn_free"] },
   free_low_shown: null,
@@ -121,7 +121,7 @@ const EVENTS = {
      同網頁 GA4 plan_banner_view／_click／_dismiss(名字放不進 16 字);kind 是 prop 那一格,三個值縮寫(first_period_grace、stopped_cancelled、
      awaiting_activation 超過 16 字),stage／level／action 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶金額、時刻、期別 */
   pbn_shown: PBN_PROPS, pbn_click: PBN_PROPS, pbn_close: PBN_PROPS,
-  // 0.1.15 偵測失敗(renderer 送,只在連結畫面偵測完時):本機那個 CLI 為什麼不能用。值由主行程 detectWhy 判,語意見 canon 登記表
+  // 0.1.15 偵測失敗(renderer 送,只在連結畫面偵測完時):本機那個 CLI 為什麼不能用。值由主行程 detectWhy 判,語意見 api 登記 JSON
   detect_fail: { why: ["claude_none", "claude_timeout", "claude_nonzero", "claude_badjson", "codex_none", "codex_shim", "codex_timeout", "codex_nonzero"] },
   // 本機策略的三步(0.1.18;主行程送,strategySteps):新建、第一次有回測、第一次配了錢(同雲端的 deployed;按下啟動下單另有 trade_started)。
   // 每支策略每步只送一次(本機記策略資料夾名的雜湊,名字不出門),升級那一刻已經在的只記不送。
@@ -197,7 +197,7 @@ const EVENTS = {
     // 內建瀏覽器「用系統瀏覽器開」(renderer/browser.js;0.1.8):按了就記,不記網址
     "browser_open_ext",
     // 建議下一步(0.1.9;renderer/suggest.js):suggest_shown = 0.1.31 起是輸入框灰字第一次真的畫出來(同一句藏了再出現不重送)。不送句子本身。
-    // suggest_clicked 0.1.31 起無送出點(點了就送的建議列拿掉、改成填入),0.1.9–0.1.30 的外殼還在送;等它們退場,外殼、api、canon 三處一起拿
+    // suggest_clicked 0.1.31 起無送出點(點了就送的建議列拿掉、改成填入),0.1.9–0.1.30 的外殼還在送;等它們退場,外殼、api 白名單、登記 JSON 三處一起拿
     "suggest_shown", "suggest_clicked",
     // 設定 › Agent 規則(renderer/rules.js;0.1.9):切到那個分類、新增或編輯存成功、刪除成功、回覆語言改成功。背景同步不埋
     "settings_rules", "rules_save", "rules_delete", "reply_lang_set",
@@ -213,7 +213,7 @@ const EVENTS = {
     "library_note",
     // 內建瀏覽器的交還鈕(0.1.12;renderer/browser.js):聊天那一列那顆按了就記(不管有沒有 need;browser_handoff 照舊)。
     // browser_hb_head(標題列那顆)0.1.20 起無送出點——A 案把鈕搬進請求卡(browser_hb_card,表尾);名字留著,
-    // 0.1.19 以前的外殼還在送、api 要繼續收、兩端順序要一致,等那些外殼退場再三處(外殼、api、canon)一起拿
+    // 0.1.19 以前的外殼還在送、api 要繼續收、兩端順序要一致,等那些外殼退場再三處(外殼、api 白名單、登記 JSON)一起拿
     "browser_hb_head", "browser_hb_chat",
     // 部位表點策略名開那支的進出場紀錄(0.1.12;renderer/trade.js trStratOpen):真的換頁才送,點下去才發現不在的不送
     "trade_strat_open",
@@ -441,7 +441,7 @@ const EVENTS = {
     // 按〔到永豐簽署〕、模擬單送出、讀到已簽(審核通過或一開始就簽了)、下單程式起來、〔重新登入〕後確認登入過了。按〔到永豐建金鑰〕沿用 cx_key_page
     "sinf_form_saved", "sinf_sign_open", "sinf_sim_sent", "sinf_signed", "sinf_ready", "sinf_relogin",
     // 0.1.59 澄清表單主鈕直接送出(renderer/form.js;spec chat-answer-buttons §9,同 api 順序,api 先上):clarify_click = 主鈕送出且回合 started／queued
-    // (canon 的 clarify_sent method:click;一格 prop 放不下 method,fill 那條照舊是 clarify_sent／clarify_sent_ed);clarify_undo = 那輪沒回覆沒收據就被停。
+    // (spec chat-answer-buttons §9 的 clarify_sent method:click;一格 prop 放不下 method,fill 那條照舊是 clarify_sent／clarify_sent_ed);clarify_undo = 那輪沒回覆沒收據就被停。
     // clarify_self 起無送出點(「我自己打」拿掉),api 照收舊版送的
     "clarify_click", "clarify_undo",
     // 0.1.60 報告頁「這一輪沒有產出新報告。」後面的〔查看〕:切回框送出的那一條對話(renderer/reports.js;api 白名單要先上)
