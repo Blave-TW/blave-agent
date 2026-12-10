@@ -45,7 +45,7 @@ function rig(o) {
     updater: () => ({ state: () => ({ phase, version: "0.1.36" }), install: () => { const res = o.installRes || (phase !== "ready" && phase !== "blocked" ? { ok: false, error: "NOT_READY" } : child ? { ok: false, error: "TRADING" } : { ok: true }); log.push("install:" + (res.ok ? "ok" : res.error)); if (o.installThrows) throw new Error("boom"); return res; } }),
     app: { quit: () => log.push("app.quit") },
     _tradeHost: { status: () => ({ report: { venues: o.venues || { binance: READY } } }), noteQuit: () => { log.push("noteQuit"); if (o.noteQuitThrows) throw new Error("note"); },
-      stop: () => { log.push("stop:start"); return new Promise((ok) => setTimeout(() => { child = false; log.push("stop:done"); ok(); }, 30)); } },
+      stop: () => { log.push("stop:start"); if (o.stopThrows) return Promise.reject(new Error("stop")); return new Promise((ok) => setTimeout(() => { child = false; log.push("stop:done"); ok(); }, 30)); } },
     console: { error: () => {} },
     // 0.1.12:背景安裝的 pip 在跑時要先收掉(稽核 0.1.12 P1-1);沒在裝時是立刻回來的 no-op,不進 log
     engineAbort: () => (o.installing ? new Promise((ok) => setTimeout(() => { log.push("engineAbort"); ok(true); }, 10)) : Promise.resolve(false)),
@@ -143,6 +143,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     t("收工後 install 不管回什麼錯(TRADING 也一樣):一律 app.quit()", r.log.slice(-2).join() === "install:TRADING,app.quit" && res.quit === true, r.log); }
   { const r = rig({ trading: true, go: true, noteQuitThrows: true }); let threw = false, res = null; try { res = await r.run(); } catch (_) { threw = true; }
     t("確認後整段拋例外(noteQuit 炸了):不往外拋,改走 app.quit()", !threw && res && res.quit === true && r.log.slice(-1)[0] === "app.quit", r.log); }
+  for (const k of ["noteQuitThrows", "stopThrows"]) { const r = rig({ trading: true, go: true, installing: true, [k]: true }); let threw = false; try { await r.run(); } catch (_) { threw = true; }
+    t("…" + k + ":改走 app.quit() 之前照樣收掉背景編譯／預熱(installing 時 before-quit 不看 compiling(),這裡不收會留孤兒;稽核 rel-020 P3-B)",
+      !threw && r.log.slice(-2).join() === "engineAbort,app.quit" && r.ctx.restarting === "installing", r.log); }
   { const r = rig({ trading: true, go: true, installThrows: true }); let threw = false; try { await r.run(); } catch (_) { threw = true; }
     t("install 拋例外:同上,app.quit()", !threw && r.log.slice(-1)[0] === "app.quit", r.log); }
   { const r = rig({ trading: true, asking: true }), res = await r.run();

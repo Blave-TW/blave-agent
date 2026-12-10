@@ -5484,7 +5484,10 @@ async function restartToUpdate(opts) {
     const res = updater().install();
     if (res.ok) { noteManualTarget(); return res; }
     console.error("[updater] install after stop: " + res.error);
-  } catch (e) { console.error("[updater] restart failed: " + ((e && e.message) || e)); }
+  } catch (e) {
+    console.error("[updater] restart failed: " + ((e && e.message) || e));
+    await engineAbort();   // 停單那步拋了就沒收到引擎;下面設 installing 後 before-quit 不看 compiling(),這裡不收會留下編譯／預熱孤兒
+  }
   // 已經收工(用戶同意停單)卻沒裝成:改走結束 app,不留「停了一半、app 沒重開」。Squirrel 暫存好的話結束時照樣裝上(autoInstallOnAppQuit)
   setRestarting("installing");
   app.quit();
