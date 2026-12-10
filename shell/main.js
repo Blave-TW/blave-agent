@@ -6035,14 +6035,14 @@ function p1HaltPayload(h) {
   const m = unconfirmed ? /^\[order_unconfirmed_unparked\] (\S+?):/.exec(reason) : null;
   return m ? { unconfirmed, symbol: m[1] } : { unconfirmed };
 }
-// 拒單同一個交易所＋標的＋原因 55 分鐘只叫一次(同 api agent_events.SPECS order_error 的 p1_cooldown_s／p1_cool_on):
+// 拒單同一個交易所＋標的＋原因(＋有帶才算的帳戶)55 分鐘只叫一次(同 api agent_events.SPECS order_error 的 p1_cooldown_s／p1_cool_on):
 // order_errors 只留 5 列,失敗超過 5 檔時每輪都被擠成新 ts 的新列,水位線擋不住。原因去掉數字,換了原因的照叫
 const P1_ERR_COOL_S = 3300;
 const p1Str = (v) => (v == null ? "" : String(v));
 const p1ErrCoolKey = (e) => [p1Str(e.exchange), p1Str(e.symbol), p1Str(e.error).replace(/\d[\d.,]*/g, "#")].join("\u0000");
-// 拒單以外有平台冷卻的型別(同 api agent_events.SPECS 的 p1_cooldown_s,鍵同樣是交易所＋標的＋原因去數字):key 前綴型別
+// 拒單以外有平台冷卻的型別(同 api agent_events.SPECS 的 p1_cooldown_s,鍵是交易所＋標的＋原因去數字,不含帳戶):key 前綴型別
 const P1_COOL_S = { tw_clock_unchecked: 3600 };
-const p1CoolKey = (type, e) => (type === "order_error" ? p1ErrCoolKey(e) : P1_COOL_S[type] ? type + "\u0001" + p1ErrCoolKey(e) : null);
+const p1CoolKey = (type, e) => (type === "order_error" ? p1ErrCoolKey(e) + (e.account ? "\u0000" + p1Str(e.account) : "") : P1_COOL_S[type] ? type + "\u0001" + p1ErrCoolKey(e) : null);
 const p1CoolS = (key) => { const i = key.indexOf("\u0001"); return (i > 0 && P1_COOL_S[key.slice(0, i)]) || P1_ERR_COOL_S; };
 const p1Cooling = (seen, key, nowMs) => !!key && nowMs - (seen[key] || 0) < p1CoolS(key) * 1000;
 function p1CoolStamp(seen, key, nowMs) {

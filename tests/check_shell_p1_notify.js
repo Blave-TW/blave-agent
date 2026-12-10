@@ -230,8 +230,9 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   t("silent 只認拒單:帶 kind 的列(停放)照叫", st([E({ silent: true, kind: "order_unconfirmed", park_id: "P1" })]).show.map((e) => e.type).join() === "order_unconfirmed");
   t("冷卻 key 只在 order_error 上,其他型別不帶", !!k0 && st([E({ kind: "order_unconfirmed" })]).show[0].cool === null);
   t("冷卻 key:只差數字算同一個原因", st([E({ error: "[order_reject:insufficient_margin] need 7,000.25 have 12" })]).show[0].cool === k0);
-  t("冷卻 key:換標的、換交易所、換原因各算各的",
-    [E({ symbol: "2317@spot" }), E({ exchange: "okx" }), E({ error: "[order_reject:below_min_size] need 100.5" })].every((r) => st([r]).show[0].cool !== k0));
+  t("冷卻 key:換標的、換交易所、換原因、換帳戶各算各的",
+    [E({ symbol: "2317@spot" }), E({ exchange: "okx" }), E({ error: "[order_reject:below_min_size] need 100.5" }), E({ account: "a2" })].every((r) => st([r]).show[0].cool !== k0));
+  t("冷卻 key:同一個帳戶的同一個原因算同一個", st([E({ account: "a2", error: "[order_reject:insufficient_margin] need 9 have 1" })]).show[0].cool === st([E({ account: "a2" })]).show[0].cool);
   const seen = {}, T0 = NOW * 1000;
   t("冷卻:沒叫過不擋", !p1Cooling(seen, k0, T0));
   p1CoolStamp(seen, k0, T0);
@@ -245,11 +246,11 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "agent_events.py");
   if (!fs.existsSync(apiPy)) console.log("SKIP  api 端拒單冷卻與模擬帳戶降級比對(需要 monorepo 版面或 BLAVE_API_DIR)");
   else { const py = fs.readFileSync(apiPy, "utf8"), spec = (/^    "order_error": \{([\s\S]*?)\n    \S/m.exec(py) || [])[1] || "";
-    t("…api 拒單冷卻同秒數、同三個欄位、同去數字規則;模擬帳戶拒單降 P2(api 還沒上就紅,出貨順序 api 先)",
-      new RegExp('"p1_cooldown_s": ' + P1_ERR_COOL_S + "\\b").test(spec) && /"p1_cool_on": \("exchange", "symbol", "error"\)/.test(spec)
+    t("…api 拒單冷卻同秒數、同四個欄位(多帳戶 api cbe9d791 加 account)、同去數字規則;模擬帳戶拒單降 P2(api 還沒上就紅,出貨順序 api 先)",
+      new RegExp('"p1_cooldown_s": ' + P1_ERR_COOL_S + "\\b").test(spec) && /"p1_cool_on": \("exchange", "symbol", "error", "account"\)/.test(spec)
       // 去數字規則:api 489aa48d 把它搬進 _error_reason(error)(冷卻鍵與舊機退避共用),冷卻鍵的 error 欄要經過它;舊寫法(就地 re.sub 在 v 上)也認
       && (py.includes('re.sub(r"\\d[\\d.,]*", "#", v)')
-        || (/def _error_reason\(error\):\n    return hashlib\.sha256\(re\.sub\(r"\\d\[\\d\.,\]\*", "#", str\(error\)\)/.test(py) && /if f == "error":\n\s+v = _error_reason\(v\)/.test(py)))
+        || (/def _error_reason\(error\):\n    return hashlib\.sha256\(re\.sub\(r"\\d\[\\d\.,\]\*", "#", str\(error\)\)/.test(py) && (/if f == "error":\n\s+v = _error_reason\(v\)/.test(py) || /parts = \[_error_reason\(v\) if f == "error" else v for f, v in zip\(fields, _cause_parts\(fields, data\)\)\]/.test(py))))
       && /if event_type == "order_error" and \(data or \{\}\)\.get\("exchange"\) == "paper":\n\s+return P2/.test(py)); } }
 { // 0.1.58:反覆卡住已暫停(P1)發本機通知;睡醒(P2)也發但不亮紅點(Wei 11-17);卡住已重啟(P2)不發
   o = p1Pick([ev(900, "reconciler_hang_halted", {}), ev(901, "machine_woke", { minutes: 120, held: true }), ev(902, "reconciler_hang_restarted", {})], 899, NOW);
