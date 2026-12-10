@@ -911,7 +911,8 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
 const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 20], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
-/* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
+/* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
+   props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
 function trackFeature(name, props) { try { window.blave.trackFeature(name, props); } catch (_) { } }   // 追蹤永遠不擋功能
 // 卡在哪一步(同一份登記表,0.1.9):事件名 + 一格列舉值,主行程對 FROM_RENDERER 與列舉再驗;不帶內容
@@ -4391,6 +4392,10 @@ function stopRestore(text, attachments) {   // attachments:那一句帶的整份
   autosize(); ta.focus();
 }
 const bootSendParked = () => typeof CS !== "undefined" && CS.bootSend === true;
+/* 畫面把整句放進輸入框(建議填入、表單只填、各頁〔請 agent 查〕…)之後記下整框的字;送出時原樣沒改 = 那一句的 chat_sent 記 button,
+   改過或自己打的記 input(比對同 suggest.js sugSettle 的 msg === filled.trim()) */
+let taPrefill = null;
+function taMarkPrefill() { taPrefill = $("ta").value; }
 // src:送出鈕與 Enter 是 input;建議托盤點了直接送(suggest.js sugSend)是 button
 async function sendDraft(src) {
   if (typeof envInputGate === "function" && envInputGate()) return;
@@ -4402,7 +4407,8 @@ async function sendDraft(src) {
   if (typeof sugSnap === "function") sugSnap(msg); if (typeof formSnap === "function") formSnap(msg); if (typeof ansSnap === "function") ansSnap(msg);   // 清空之前先記這句用沒用建議、澄清表單、答案鈕(renderer/suggest.js、form.js、answers.js;跑起來才結算)
   $("ta").value = ""; autosize();
   // chip 由 submitMessage 在送出去的那一刻清(安裝失敗後按「重試」送出的也走那裡);沒送出去的路(busy / 版本閘 / 引擎起不來)把句子還原到輸入框、檔也留著,不靜默消失
-  await submitMessage(msg, { typed: true, attachments, src });
+  const pre = taPrefill; taPrefill = null;
+  await submitMessage(msg, { typed: true, attachments, src: src === "input" && pre !== null && msg === pre.trim() ? "button" : src });
 }
 /* 每輪狀態歸零。畫面送出的(submitMessage)與畫面外開跑的(手機那一輪,chattabs.js 的 started)都要經過:
    漏了的話 liveBubble 還指著上一輪的回覆泡泡——下一輪一碰工具就把它拔掉,沒碰工具就把新回覆接進那顆舊泡泡(0.1.42 手機實測) */
@@ -4916,7 +4922,7 @@ function planHostGo() { window.blave.openExternal(planWebUrl() + "?from=desktop#
 function cloudPricingGo() { trackFeature("cloud_pricing"); window.blave.openExternal("https://blave.org/landing/" + LANG + "/pricing?from=desktop"); }
 function cloudWebGo() { trackFeature("cloud_open_web"); if (typeof p3Live === "function" && p3Live()) { p3OpenAddon(null, undefined, undefined, "cloud"); return; } window.blave.openExternal("https://blave.org/agent/" + LANG + "?from=desktop"); }
 function apiPlanGo() { trackFeature("api_plan_open"); window.blave.openExternal(apiPlanUrl()); }
-/* 預檢卡 / 402 卡以外的綁卡／儲值入口:按下先記哪個入口(feature_used bind_*／topup_*,canon product-telemetry),再外開。
+/* 預檢卡 / 402 卡以外的綁卡／儲值入口:按下先記哪個入口(feature_used bind_*／topup_*,語意在 api 登記 JSON),再外開。
    直接叫 window.blave.trackFeature:tests/check_shell_telemetry.js 掃送出點只認字面名字,這裡的變數不算送出點,呼叫端那個字面才算 */
 // 改價 v3:綁卡入口改開電腦版自己的付款框(renderer/planv3.js p3Route;儲值 topup_* 照舊外開)
 function bindGo(name) { try { window.blave.trackFeature(name); } catch (_) { } if (typeof p3Route === "function" && p3Route(name)) return; window.blave.openExternal(acctUrl()); }
@@ -4980,7 +4986,7 @@ function acctAction(s, where) {
   // 綁卡走 v3 方案框(同一個預設年繳的框;v3 沒開或回 404 才照舊外開網站精簡綁卡頁,那頁一律月繳);儲值照舊外開
   return { label: t(noCard ? "acct.addCard" : "fault.noCreditBtn"), on: () => { acctClicked(where, s); if (noCard && typeof p3Route === "function" && p3Route("bind_acct")) return; window.blave.openExternal(acctUrl()); } };
 }
-/* 綁卡漏斗(acct_card_shown → acct_card_click → acct_card_back;canon product-telemetry 登記表)。
+/* 綁卡漏斗(acct_card_shown → acct_card_click → acct_card_back;語意在 api 登記 JSON,漏斗算法在 canon product-telemetry 規則)。
    卡的種類跟著句子走(同 acctPaint):預檢卡 NO_CREDIT 講儲值、其餘講綁卡;402 卡 NO_CARD 講綁卡、其餘講儲值。
    back:按過鈕、視窗回前景之後那次重查的結果;還會再重查(藍新回呼延遲)就先不下結論。記過「還不能跑」之後欠一則 ready:
    之後任何一次查到能跑(回合結束、方案頁、重查鈕)就補,不等視窗再回前景。三支是純函式,tests/check_shell_telemetry.js 切出來跑 */
@@ -6057,7 +6063,7 @@ function kfShow(pick, rec, raw) {
     if (ok) { sent = true; paint(false); $("ta").focus(); }
   }
   // 放進輸入框、不送出;框裡已經有字就不蓋,只聚焦
-  const prefill = (text) => { const ta = $("ta"); if (!ta.value.trim()) { ta.value = text; autosize(); } ta.focus(); };
+  const prefill = (text) => { const ta = $("ta"); if (!ta.value.trim()) { ta.value = text; autosize(); if (typeof taMarkPrefill === "function") taMarkPrefill(); } ta.focus(); };
   // 〔縮小範圍再問〕:原句放回輸入框
   function narrow() { trackEvent("fault_act", { on: "narrow" }); prefill(rec.text); }
   // 那一輪的操作對象記不到(手機發起、重開視窗後接上)的〔確認做到哪〕:固定句只放進輸入框,送不送、送去哪一邊由他按(句子照眼前的視角挑)
@@ -6099,7 +6105,7 @@ function draftShow() {
   if (!ACT.textStart) ACT.textStart = now;
   ACT.lastDelta = now;
 }
-/* 回合失敗的原因類別(turn_failed,canon 登記表):402 / 403 跟著 classifyFault 的分類;429 它不分類(照舊出通用句),這裡另外認;
+/* 回合失敗的原因類別(turn_failed,值的語意在 api 登記 JSON):402 / 403 跟著 classifyFault 的分類;429 它不分類(照舊出通用句),這裡另外認;
    其他 API Error 開頭的算 other;自帶 API 金鑰撞到我們自己的每輪上限(這一輪收過 llm_cap)算 cap,跟供應商的 429 分開。
    回 null = 這段不是錯誤(是真回覆)。純函式,tests/check_shell_telemetry.js 切出來跑 */
 function turnFailOf(f, text) {

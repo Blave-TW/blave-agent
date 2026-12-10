@@ -85,7 +85,7 @@ function sugCollapse() {
 function sugFill() {
   const ta = $("ta"), text = SUG.text;
   SUG.used = true; SUG.filledText = text; SUG.direct = false;
-  ta.value = text; autosize();
+  ta.value = text; autosize(); if (typeof taMarkPrefill === "function") taMarkPrefill();
   ta.setSelectionRange(text.length, text.length);
   lsSet(SUG_KEY_MISS, "0");   // 用一次就解除減少狀態
   trackFeature("suggest_filled");

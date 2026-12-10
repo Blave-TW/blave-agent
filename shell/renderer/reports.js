@@ -455,7 +455,7 @@ function rptRender(env, doc, host) {
     e.append(m, libEl("span", "", t("rpt.readErr"))); box.appendChild(e); host.appendChild(box);
   }
 }
-/* 晨報 v2 與新聞管道的用量(product-telemetry 登記表):只在讀本機報告時從報告本身推——雲端的產出量在雲端 runs.jsonl。
+/* 晨報 v2 與新聞管道的用量(語意在 api/openclaw/desktop_telemetry_registry.json):只在讀本機報告時從報告本身推——雲端的產出量在雲端 runs.jsonl。
    id 是 recipe id + 日期(lib/report_bricks.build),v1 與 v2 同 id,所以 morning_* 只說「讀了一份內建範本晨報」、分不出版本;
    自組配方的 id 是任意 slug、跟 agent 自己 write_report 的分不開,不送。讀取時送 = 產出量的下界 */
 function rptTrackKind(rep) {

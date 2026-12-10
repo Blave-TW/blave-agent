@@ -529,22 +529,69 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
         && /trackFeature: \(name, props\) => ipcRenderer\.send\("track-feature", name, props\)/.test(rd("preload.js"))
         && /ipcMain\.on\("track-feature", \(e, name, props\) => \{[^\n]*tm\(\)\.track\("feature_used", \{ name, src: props && typeof props === "object" \? props\.src : undefined \}\)/.test(rd("main.js"))
         && /trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\)/.test(rd("renderer/app.js")));
-      // 每個送出點都要標 src(漏了會記成 other):掃 renderer 原文的 submitMessage(／csSendAway(／sendDraft( 呼叫
-      const PASS = ["submitMessage(msg, opts)", "submitMessage(msg, { typed: true, attachments, src })"];
-      const callEnd = (s, i) => { let d = 0, q = null; for (let j = i; j < s.length; j++) { const ch = s[j];
-        if (q) { if (ch === "\\") j++; else if (ch === q) q = null; continue; }
-        if (ch === '"' || ch === "'" || ch === "`") q = ch; else if (ch === "(") d++; else if (ch === ")" && --d === 0) return j + 1; } return -1; };
-      const scan = (src) => { const code = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")), bad = [], ok = [];
-        for (const m of code.matchAll(/\b(submitMessage|csSendAway|sendDraft)\(/g)) {
-          const ls = code.lastIndexOf("\n", m.index) + 1, pre = code.slice(ls, m.index);
-          if (pre.includes("//") || /function\s+$/.test(pre)) continue;
-          const call = code.slice(m.index, callEnd(code, m.index + m[1].length));
-          const v = m[1] === "sendDraft" ? /^sendDraft\("([a-z]+)"\)$/.exec(call) : /\bsrc: "([a-z]+)"/.exec(call);
-          (PASS.includes(call) || (v && SRC.includes(v[1])) ? ok : bad).push(call); }
+      // 每個送出點都要標 src(漏了會記成 other):掃 renderer 原文的 submitMessage(／csSendAway(／sendDraft( 呼叫。
+      // 只認最後一個引數第一層的 src: "<值>"(或 Object.assign 的最後一個物件);值不准是 other(那是漏標的預設);
+      // 註解與字串用小型 lexer 分(字串裡的 // 不是註解;regex 字面照前一個記號判)
+      const SENT = SRC.filter((v) => v !== "other");
+      // 轉手:原樣帶呼叫端的 opts(submitMessage 開機等分頁、csSendAway、引擎重試帶原句的 opts)、libSend 依 o.src 算好的 src、
+      // sendDraft 帶呼叫端的 src(預填原樣送出改成 button;sendDraft 的呼叫端照樣要字面)
+      const PASS = ["submitMessage(msg, opts)", 'submitMessage(msg, { typed: true, attachments, src: src === "input" && pre !== null && msg === pre.trim() ? "button" : src })', "submitMessage(h.msg, Object.assign({}, h.opts, { bubble: h.bubble }))", "csSendAway(send, Object.assign({}, opts, { src }))"];
+      // 回傳每個位置的類別:c = 程式碼、s = 字串／regex 內、x = 註解
+      const lex = (s) => { const k = new Array(s.length).fill("c"); let i = 0, prev = "";
+        while (i < s.length) { const ch = s[i], nx = s[i + 1];
+          if (ch === "/" && nx === "/") { while (i < s.length && s[i] !== "\n") k[i++] = "x"; continue; }
+          if (ch === "/" && nx === "*") { const e = s.indexOf("*/", i + 2), end = e < 0 ? s.length : e + 2; while (i < end) k[i++] = "x"; continue; }
+          if (ch === '"' || ch === "'" || ch === "`") { i++; while (i < s.length && s[i] !== ch) { if (s[i] === "\\") k[i++] = "s"; if (ch !== "`" && s[i] === "\n") break; k[i++] = "s"; } i++; prev = ch; continue; }
+          if (ch === "/" && (prev === "" || "(,=:[!&|?{};+-*%<>~^".includes(prev))) { k[i++] = "s"; let cls = false;
+            while (i < s.length && s[i] !== "\n" && (cls || s[i] !== "/")) { if (s[i] === "\\") k[i++] = "s"; else if (s[i] === "[") cls = true; else if (s[i] === "]") cls = false; k[i++] = "s"; }
+            i++; prev = "/"; continue; }
+          if (!/\s/.test(ch)) prev = /[A-Za-z0-9_$)\]]/.test(ch) ? "a" : ch;
+          i++; }
+        return k; };
+      // 從 i(左括號)找對應的右括號;split 在第一層的逗號切開(都只看 lexer 的 c 位置)
+      const close = (s, k, i, o, c) => { let d = 0; for (let j = i; j < s.length; j++) { if (k[j] !== "c") continue; if (s[j] === o) d++; else if (s[j] === c && --d === 0) return j; } return -1; };
+      const split = (s, k, a, b) => { const out = []; let d = 0, st = a; for (let j = a; j < b; j++) { if (k[j] !== "c") continue; const ch = s[j];
+        if ("([{".includes(ch)) d++; else if (")]}".includes(ch)) d--; else if (ch === "," && d === 0) { out.push([st, j]); st = j + 1; } } out.push([st, b]); return out; };
+      const trimR = (s, [a, b]) => { while (a < b && /\s/.test(s[a])) a++; while (b > a && /\s/.test(s[b - 1])) b--; return [a, b]; };
+      // 物件字面 [a, b)(含大括號)第一層的 src 值;不是物件或沒有 → null
+      const topSrc = (s, k, [a, b]) => { if (s[a] !== "{" || close(s, k, a, "{", "}") !== b - 1) return null;
+        for (const e of split(s, k, a + 1, b - 1)) { const m = /^\s*src\s*:\s*"([a-z]+)"\s*$/.exec(s.slice(e[0], e[1])); if (m) return m[1]; } return null; };
+      const scan = (src) => { const k = lex(src), bad = [], ok = [];
+        for (const m of src.matchAll(/\b(submitMessage|csSendAway|sendDraft)\(/g)) {
+          const p = m.index + m[1].length; if (k[m.index] !== "c") continue;
+          if (/function\s+$/.test(src.slice(src.lastIndexOf("\n", m.index) + 1, m.index))) continue;
+          const e = close(src, k, p, "(", ")"); if (e < 0) { bad.push(src.slice(m.index, m.index + 60)); continue; }
+          const call = src.slice(m.index, e + 1), args = split(src, k, p + 1, e).map((r) => trimR(src, r)).filter(([a, b]) => b > a);
+          let v = null;
+          if (m[1] === "sendDraft") { const x = args.length === 1 && /^"([a-z]+)"$/.exec(src.slice(...args[0])); v = x ? x[1] : null; }
+          else if (args.length >= 2) { let last = args[args.length - 1]; const oa = /^Object\.assign\(/.exec(src.slice(...last));
+            if (oa) { const q = last[0] + "Object.assign".length, inner = split(src, k, q + 1, close(src, k, q, "(", ")")).map((r) => trimR(src, r)); last = inner[inner.length - 1]; }
+            v = topSrc(src, k, last); }
+          (PASS.includes(call) || (v && SENT.includes(v)) ? ok : bad).push(call); }
         return { ok, bad }; };
-      const self = scan('submitMessage(x);\nsubmitMessage(x, { src: "typed" });\ncsSendAway(t("a(b)"), { src: "auto" });\n// submitMessage(x)\nsendDraft();\nsendDraft("input");');
-      t("送出點掃描自測:沒帶 src、值不在列舉、sendDraft 沒帶值會被抓;註解裡的不算", self.bad.length === 3 && self.ok.length === 2);
-      const all = fs.readdirSync(path.join(SH, "renderer")).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => ({ f, r: scan(rd("renderer/" + f)) }));
+      const self = [
+        ['submitMessage(x, { src: "button" });', 0], ['csSendAway(t("a(b)"), { viewing: { env: "cloud" }, src: "auto" });', 0], ['sendDraft("input");', 0],
+        ['csSendAway(m, Object.assign({}, o, { src: "button" }));', 0], ['const u = "x//y"; // submitMessage(x)\n/* csSendAway(x) */ const r = /submitMessage\\(/;', null],
+        ['submitMessage(x);', 1], ['submitMessage(x, { src: "typed" });', 1], ['submitMessage(x, { src: "other" });', 1], ['sendDraft();', 1],
+        ['csSendAway(msg, { viewing: { env: "cloud", src: "button" } });', 1], ['csSendAway({ src: "button" }, opts);', 1], ['submitMessage(msg, opts, { a: { src: "auto" } });', 1],
+        ['const u = "https://x"; submitMessage(m);', 1], ['const u = \'a//b\'; csSendAway(m, { note: "x" });', 1]];
+      const selfBad = self.filter(([c, want]) => { const r = scan(c); return want === null ? r.ok.length + r.bad.length !== 0 : r.bad.length !== want || r.ok.length !== 1 - want; });
+      t("送出點掃描自測:沒帶 src、值不在列舉或是 other、src 巢在 viewing 裡、src 在訊息參數、字串裡有 // 之後的呼叫都會被抓;註解、字串、regex 裡的不算", !selfBad.length);
+      if (selfBad.length) console.log("  自測沒過:" + selfBad.map(([c]) => c).join(" | "));
+      t("libSend 的 src 只有兩個值:o.src 是 auto 才 auto,其餘 button", /\n  const src = o && o\.src === "auto" \? "auto" : "button";\n  const sent = csSendAway\(send, Object\.assign\(\{\}, opts, \{ src \}\)\), at = CS\.away;/.test(rd("renderer/library.js")));
+      // 預填後原樣送出 = button、改過或自己打的 = input(跑 app.js 的 taMarkPrefill／sendDraft 原文)
+      { const app = rd("renderer/app.js"), i = app.indexOf("let taPrefill = null;"), j = app.indexOf("/* 每輪狀態歸零");
+        const run = new Function("$", "autosize", "attachedFiles", "running", "bootSendParked", "busySendTell", "submitMessage",
+          app.slice(i, j) + "\nreturn { mark: taMarkPrefill, send: sendDraft };");
+        const ta = { value: "" }, got = [], f = run(() => ta, () => {}, [], false, () => false, () => {}, async (m, o) => { got.push(o.src); });
+        ta.value = "請 agent 查 BTC 拒單"; f.mark(); await f.send("input");
+        ta.value = "請 agent 查 BTC 拒單,順便看 ETH"; f.mark(); ta.value = "請 agent 查 BTC 拒單"; await f.send("input");
+        ta.value = "  我自己打的  "; await f.send("input");
+        ta.value = "建議那句"; f.mark(); await f.send("button");
+        ta.value = "預填"; f.mark(); ta.value = "預填 改了"; await f.send("input"); ta.value = "預填"; await f.send("input");
+        t("sendDraft:預填後一字不差送出記 button、改過或自己打的記 input;送一次就清掉記號", JSON.stringify(got) === '["button","input","input","button","input","input"]', got); }
+      const RDIR = path.join(SH, "renderer");
+      const all = fs.readdirSync(RDIR).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => ({ f, r: scan(fs.readFileSync(path.join(RDIR, f), "utf8")) }));
       const bad = all.flatMap(({ f, r }) => r.bad.map((c) => f + ": " + c.slice(0, 80))), n = all.reduce((a, { r }) => a + r.ok.length, 0);
       if (bad.length) console.log("  沒標 src 的送出點:\n  " + bad.join("\n  "));
       t(`renderer 每個 submitMessage／csSendAway／sendDraft 呼叫都帶列舉內的 src 或是轉手(找到 ${n} 個,12-10 是 29 個)`, !bad.length && n >= 29); }

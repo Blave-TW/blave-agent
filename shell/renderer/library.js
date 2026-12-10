@@ -513,7 +513,7 @@ const libBalanceText = (v) => (libFx() && typeof fxWallet === "function" && type
 // 兩句接起來:zh 全形句號後不留空格、en 留一個(brand 全形標點);不在字串表裡塞空格
 function libJoin(a, b) { return b ? a + (LANG === "zh" ? "" : " ") + b : a; }
 function libTrack(name) { try { if (window.blave && typeof window.blave.trackFeature === "function") window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
-// 「想用但被擋」(lib_blocked,canon product-telemetry 登記表):why 只有列舉值,主行程再驗一次
+// 「想用但被擋」(lib_blocked,值的語意在 api/openclaw/desktop_telemetry_registry.json):why 只有列舉值,主行程再驗一次
 function libBlocked(why) { try { if (why && window.blave && typeof window.blave.trackEvent === "function") window.blave.trackEvent("lib_blocked", { why }); } catch (_) { } }
 // 點進詳情時主鈕位置是閘門、不是「使用」→ 被擋的原因;忙碌 / 下載中 / 購買中不算被擋(那是暫時的)
 // why 只在閘門那幾態有值(libCta 的 LIB_GATE_STATES)
@@ -1063,7 +1063,7 @@ async function libLoginGo(id, direct) {
   const c = libCtaOf(s), next = libLoginNext(c, libPlanMo()), m = libCtaMain();
   const dir = next === "box" && c.state === "paid" && c.short && libNeeds(s) === "none" && direct ? direct : null;
   try { window.blave.trackEvent("lib_login_go", { next: dir ? "pay_direct" : next }); } catch (_) { }   // pay = 開網站綁卡頁;pay_direct = 開藍新付款頁
-  if (next === "install") libSend(s, from ? { from } : undefined);
+  if (next === "install") libSend(s, from ? { from, src: "auto" } : { src: "auto" });
   else if (next === "pay") bindGo("bind_lib");
   else if (next === "box" && c.state === "planBuy") libPlanBuy(s, m);
   else if (next === "box") { if (c.short || c.state === "noData") libBindBuy(s, m, dir ? { direct: dir } : undefined); else libBuyBox(s, "confirm", m, {}); }   // noData = 付費、沒卡有試用:報價出框 1
@@ -1338,6 +1338,7 @@ function libAsk(s, opener, o) {
 /* 送出:這條對話還沒講過話就送在這條,否則開新對話;成功(跑起來)才記進行中與 library_use。
    本機先由外殼代下載(§4.2;主行程 libraryDownload 寫 workspace/tmp/library_<id>.py),成功才送 lib.msgLocal——
    那句是 runtime 契約(references/marketplace.md › Desktop-downloaded picks)。雲端照舊送 lib.msg / lib.msgPaid,外殼寫不進雲端主機 */
+// o.src:沒人按的接續(付成功自動安裝 libAutoInstall、登入回來接續 libLoginGo)帶 auto,其餘是按〔用這支〕= button
 async function libSend(s, o) {
   if (libPendingBlocks(s)) return;
   const env = libEnv(), local = env !== "cloud";
@@ -1369,7 +1370,8 @@ async function libSend(s, o) {
     }
     LIB.pending.get(s.id).stage = "turn"; libSync();
   }
-  const sent = csSendAway(send, Object.assign({}, opts, { src: "button" })), at = CS.away;
+  const src = o && o.src === "auto" ? "auto" : "button";
+  const sent = csSendAway(send, Object.assign({}, opts, { src })), at = CS.away;
   if (LIB.pending.has(s.id)) LIB.pending.get(s.id).sid = at.sid;   // 代下載那段的 pending(stage turn)也只認這一條
   sent.then((ok) => {
     if (ok) {
@@ -1735,7 +1737,7 @@ async function libAutoInstall(s) {
   if (eng === "blave") { try { b = await window.blave.balance(); } catch (_) { b = null; } }
   const own = n(a && typeof a === "object" ? a.auto_topup_min : null);   // 帳號狀態那份優先,讀不到用公開價目
   const thr = own !== null ? own : n(typeof pub !== "undefined" && pub && pub.trial ? pub.trial.auto_topup_min : null);
-  if (libTurnFree(eng, b, thr, LIB_TURN_EST) && can()) libSend(s);   // 讀餘額那一下切走或開始裝了就不送
+  if (libTurnFree(eng, b, thr, LIB_TURN_EST) && can()) libSend(s, { src: "auto" });   // 讀餘額那一下切走或開始裝了就不送
 }
 /* 付完(或框 ② 回來)之後:清單的資料狀態與帳號都重問(主行程已作廢快取)。ok = 都成:重拉期間 bbOk 暫態蓋住資料牆,
    兩份都回來才拿掉;試用或方案真的沒開成(資料權限仍是 none)這時才照實出資料牆。焦點給主鈕(安裝並回測就是下一步) */

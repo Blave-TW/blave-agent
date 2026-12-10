@@ -151,7 +151,7 @@ function formUse(el) {
 }
 function formFill(text) {
   const ta = $("ta");
-  ta.value = text; autosize();
+  ta.value = text; autosize(); if (typeof taMarkPrefill === "function") taMarkPrefill();
   ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
   FORM.filled = text;
   trackFeature("clarify_filled");

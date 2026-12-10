@@ -29,6 +29,7 @@ const TAB_KEYS = [
   ["lastUserNote", () => lastUserNote, (v) => { lastUserNote = v; }, () => null],
   ["lastUserText", () => lastUserText, (v) => { lastUserText = v; }, () => ""],
   ["lastUserAttachments", () => lastUserAttachments, (v) => { lastUserAttachments = v; }, () => []],
+  ["taPrefill", () => taPrefill, (v) => { taPrefill = v; }, () => null],   // 預填記號跟著那個分頁的輸入框草稿走
   ["faultShown", () => faultShown, (v) => { faultShown = v; }, () => false],
   ["acctCard", () => acctCard, (v) => { acctCard = v; }, () => null],
   ["creditCards", () => creditCards, (v) => { creditCards = v; }, () => []],

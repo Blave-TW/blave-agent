@@ -124,7 +124,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     return seq.map(([msg, opts]) => { eval(typedLine[1]); lastUserText = msg; return lastUserTyped; }); };
   ok("手打的放回;送上雲端 / 策略庫 / 報告這些代組的句子不放回", JSON.stringify(origin([["嗨", { typed: true }], ["把策略送上雲端", { handoff: "up" }], ["用這支策略", undefined]])) === "[true,false,false]");
   ok("重送同一句:沿用原句的來源(手打的重送仍放回,代組的重送仍不放回)", JSON.stringify(origin([["嗨", { typed: true }], ["嗨", undefined], ["掃描參數", undefined], ["掃描參數", undefined]])) === "[true,true,false,false]");
-  ok("輸入框送出帶 typed(只有這一個呼叫點帶)", /\$\("ta"\)\.value = ""; autosize\(\);\n[^\n]*\n\s*await submitMessage\(msg, \{ typed: true, attachments, src \}\);/.test(appSrc)
+  ok("輸入框送出帶 typed(只有這一個呼叫點帶)", /\$\("ta"\)\.value = ""; autosize\(\);\n[^\n]*\n\s*const pre = taPrefill; taPrefill = null;\n\s*await submitMessage\(msg, \{ typed: true, attachments, src: src === "input" && pre !== null && msg === pre\.trim\(\) \? "button" : src \}\);/.test(appSrc)
     && ["handoff.js", "library.js", "reports.js", "newstrategy.js"].every((f) => !/typed: true/.test(fs.readFileSync(path.join(SH, "renderer", f), "utf8")))
     && (appSrc.match(/typed: true/g) || []).length === 1);
   const html = fs.readFileSync(path.join(SH, "renderer", "index.html"), "utf8"), css = fs.readFileSync(path.join(SH, "renderer", "app.css"), "utf8");

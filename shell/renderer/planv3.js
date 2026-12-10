@@ -200,7 +200,7 @@ function p3Prices(q, pv) {
   if (ag && ag.monthly_twd) return { monthly: ag.monthly_twd, annual: ag.annual_twd || null, verify: (pv.trial && pv.trial.verify_twd) || null };
   return { monthly: null, annual: null, verify: null };
 }
-/* 埋點值(canon product-telemetry):方案框／加購框按主鈕之後的結果。r = IPC 回應、kind = 框的身分或報價種類 */
+/* 埋點值(語意在 api/openclaw/desktop_telemetry_registry.json):方案框／加購框按主鈕之後的結果。r = IPC 回應、kind = 框的身分或報價種類 */
 function p3BoxStep(r, wallet, src) {
   const st = r ? r.status : 0, c = r && r.body ? r.body.error_code : null;
   if (st === 200 && r.opened) return null;   // 開藍新頁另外記(trial_page／pay_page,看是哪一支)
@@ -242,7 +242,7 @@ function p3Card() { const c = faultCard(); c.el.classList.add("p3-line"); return
 // bindGo 的分流:bind_* 在 v3 開框(雲端那顆開加購框)。回 true = 這裡接手了
 function p3Route(name) {
   if (!/^bind_/.test(name) || !p3Live()) return false;
-  // plan_box 的 from:哪一道牆(canon product-telemetry);名字之外的入口都算設定頁
+  // plan_box 的 from:哪一道牆(值的語意在 api 登記 JSON);名字之外的入口都算設定頁
   const from = { bind_data: "data", bind_event: "data", bind_ud: "ud", bind_side: "side", bind_welcome: "welcome", bind_model: "model", bind_lib: "lib", bind_cloud: "cloud", bind_acct: "acct" }[name] || "set";
   if (name === "bind_cloud") p3OpenAddon(null, undefined, undefined, from); else p3OpenAgent(null, null, from);
   return true;
@@ -826,7 +826,7 @@ function p3TurnDraw(b) {
     low: ac.low_threshold_twd, lo: ac.auto_topup_min || (acct && acct.auto_topup_min), amt: ac.auto_topup_amount || (acct && acct.auto_topup_amount) });
   lines.forEach((l) => {
     if (l.id) p3SaidAdd(l.id);
-    // 埋點(canon product-telemetry 的十個 v3 事件;主行程每安裝 × 值 × UTC 日去重)
+    // 埋點(api 登記 JSON 的十個 v3 事件;主行程每安裝 × 值 × UTC 日去重)
     p3TurnEvents(l, acct && acct.ai_credit).forEach(([ev, props]) => { if (ev === "free_low_shown") trackEvent("free_low_shown", {}); else trackEvent("ai_credit_line", { kind: props.kind }); });
     const card = p3Card();
     if (l.cta) card.el.classList.add("p3-inl");   // 30 TWD 快用完那一行:文字鈕接在句尾、同一行(設計稽核 M9;canon「一行安靜文字連結」)

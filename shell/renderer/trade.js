@@ -5095,7 +5095,7 @@ function trErrAsk(sym, err) {
   const ta = $("ta"), text = t(TR.env === "cloud" ? "tr.err.askPromptCloud" : "tr.err.askPrompt", { sym, err: String(err).slice(0, 200) });
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
-  autosize(); ta.focus();
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
   trackFeature("trade_err_ask");
 }
 function trLivePositions(r) {
@@ -5907,7 +5907,7 @@ function trExecSection(box, r, id) {
 function trExecAskCustom() {
   const ta = $("ta"); if (!ta) return;
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
-  if (!ta.value.trim()) ta.value = t(TR.env === "cloud" ? "tr.exec.customPrefillCloud" : "tr.exec.customPrefill");
+  if (!ta.value.trim()) { ta.value = t(TR.env === "cloud" ? "tr.exec.customPrefillCloud" : "tr.exec.customPrefill"); if (typeof taMarkPrefill === "function") taMarkPrefill(); }
   autosize(); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 async function trExecSend(key) {
@@ -6600,7 +6600,7 @@ function trAskFill(text) {
   const ta = $("ta"); if (!ta) return;
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
-  autosize(); ta.focus();
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
 }
 /* 〔請 agent 查原因〕(同 trErrAsk):提示詞填進聊天輸入框、展開聊天欄、焦點進去,不送出。{err} = 遮過的錯誤輸出最後 200 字,
    遮完還帶記號寫「錯誤訊息含敏感字串，請看 strategy.log」,遮不到或沒有輸出寫「沒有留下錯誤訊息」;只失敗一次用不帶次數那句 */
@@ -7175,7 +7175,7 @@ const kcSay = (v) => [kcStatusText(v), v.err ? t(KC_TEXT[v.err]) : "", v.until ?
 const kcReady = (kc) => !!kc && !kc.view.dead && /^\d{6}$/.test(kc.code);
 // 主鈕能不能按;.btn-fill 的 aria-disabled 本身不變灰,這一步碼沒滿／沒有碼可輸時靠 .is-lock 灰掉(送的時候是圓環,不灰)
 function kcGo(go, kc, off) { go.setAttribute("aria-disabled", off || !kcReady(kc) ? "true" : "false"); go.classList.toggle("is-lock", !!kc && !kcReady(kc)); }
-// 埋點 key_verify(canon product-telemetry):step 只有 shown / ok / locked,不帶碼
+// 埋點 key_verify(語意在 api 登記 JSON):step 只有 shown / ok / locked,不帶碼
 function kcTrack(step) { try { window.blave.trackEvent("key_verify", { step }); } catch (_) { } }
 /* 送完之後驗證碼那一步的下一個狀態:關卡回應 → 這一步(碼清空);其他 = 退回原本的流程(null)。
    碼帶著送、回的不是關卡也不是沒送到 = 過了關卡(碼一次性,已經用掉)→ ok */
