@@ -382,7 +382,7 @@ const TEAM_WEB_ONLY = { pnl_err_on_desk: "CONFIRM_ON_DESKTOP:叫人到電腦版�
   workspace_pf_lock_short: "讀不到分鐘數時用;電腦版的兩個來源(api 409 的 retry_after_min、機器拒收句的「約 N 分鐘」)都一定帶分鐘",
   workspace_pf_lock_anon_short: "同上,沒有名字的版本",
   workspace_pf_update_app: "刻意不同:網站的 UPDATE_APP 是這一頁的 JS 舊了、要重新整理;電腦版的是 app 版本舊了、要更新(team.err.update)",
-  workspace_pf_team_ver_unread: "刻意不同:讀不到存檔版本時網站叫人重新整理頁面,電腦版旁邊是〔重新載入〕(team.cfgUnread)" };
+  workspace_pf_team_ver_unread: "網站沒有〔重新載入〕鈕的那幾處(策略組合唯讀說明、套用按不了的原因)叫人重新整理頁面;帶鈕的那句是 workspace_pf_team_ver_unread_reload,跟電腦版 team.cfgUnread 逐字比(TEAM_PAIRS)" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const bad = Object.entries(TEAM_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
