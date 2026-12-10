@@ -124,7 +124,7 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("開關關著:成員付款、雲端頂列、停機句、事件欄、灰點、拒收句、402 卡全部不接手", off.teamPayer() === false && off.teamTbLead(cloudTeam) === null && off.teamTbEditing(cloudTeam) === null && off.teamStoppedText(cloudTeam) === null
     && off.teamEvWho(cloudTeam, { actor_name: "x" }) === null && off.teamNewDot(cloudTeam, false) === false && off.teamRefusalText({ team: { code: "DEPLOY_LOCKED", name: "x", min: 2 } }) === null
     && off.teamPayerEmptyCard(card) === false && !card.drawn && off.teamPlanRows({}) === false && off.teamCloudWait() === null && !off.tracked);
-  const on = mkCtx({ team: true }); await new Promise((r2) => setTimeout(r2, 5));
+  const on = mkCtx({ team: true }); await new Promise((r2) => setTimeout(r2, 5)); vm.runInContext("TEAM.eligible = true", on);   // api 說這個帳號能用(eligible 另測)
   t("開關開著:成員看到「團隊主機（阿哲）」與「小明正在修改」,名字與中文之間不補多餘空格", on.teamTbLead(cloudTeam) === "團隊主機（阿哲）" && on.teamTbEditing(cloudTeam) === "小明正在修改");
   t("英數名字代入時補中英之間的空格(copy.md 標點 13)", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: false } } }) === "Ray 正在修改");
   t("自己拿著鎖時不出「正在修改」;單人主機事件列不加操作者欄", on.teamTbEditing({ cloud: { code: "OK", team_host: { role: "owner" }, deploy_lock: { holder_name: "Ray", remaining_s: 9, mine: true } } }) === null && on.teamEvWho({ cloud: { code: "OK", team_host: null } }, { actor_name: "x" }) === null);
@@ -182,13 +182,13 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
   t("沒有共用主機的團隊才出 rm.plain／lv.plain(共用中的框只讀一句)", /if \(!on\) \{ teamSimpleAsk\(\{ title: tt\("team\.rm\.t", \{ name \}\), lines: \[t\("team\.rm\.plain"\)\]/.test(teamSrc0()) && /lines: \[t\(host \? "team\.lv\.key" : "team\.lv\.plain"\)\]/.test(teamSrc0()));
 
   // ── 稽核 P1-2:成員開著帳號與方案頁、團隊讀取失敗時不可以無限重打(teamPlanRows → teamLoad → planPaint → teamPlanRows)──
-  { let calls = 0; const node = { hidden: false, setAttribute() {}, querySelector: () => null, classList: { add() {}, remove() {} }, appendChild() {}, append() {}, dataset: {} };
+  { let calls = 0; const node = { hidden: false, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {} }, appendChild() {}, append() {}, dataset: {} };
     const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", plan: {} }, hasToken: true, document: { querySelector: () => node, activeElement: null, createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, appendChild() {}, append() {} }) },
       window: { blave: { featureFlags: async () => ({ team: true }), team: async () => { calls++; return calls > 5 ? new Promise(() => {}) : { ok: false, code: "OFFLINE" }; } } }, $: () => node, localStorage: { getItem: () => null, setItem() {} },
       trackEvent() {}, setCat() {}, console, Promise, setTimeout, Date };
     ctx.t = (k) => k;
     ctx.planPaint = () => { ctx.teamPlanRows({ appendChild() {} }); };   // 真的 planPaint 也會再走一次 teamPlanRows
-    vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); await new Promise((r) => setTimeout(r, 5));
+    vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); await new Promise((r) => setTimeout(r, 5)); vm.runInContext("TEAM.eligible = true", ctx);
     // 舊寫法會一直重打:第 6 次起假的 IPC 不回(不卡住這支測試),照樣看得出打了幾次
     ctx.planPaint(); for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
     t("帳號與方案頁:團隊讀取失敗後不再自己重打(同時一個請求、失敗後冷卻)", calls === 1, calls);
@@ -302,13 +302,13 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && paintN.TEAM_HOST_UPDATE_MACHINE.text === et("TEAM_HOST_UPDATE_MACHINE") && paintN.TEAM_HOST_UPDATE_MACHINE.kids === 0 && paintN.TEAM_HOST_UPDATE_MACHINE.btns === 0
       && paintN.msg === 0 && !/upCloudUpdate|teamUpd|up\.cloud\.go/.test(src), paintN);
     // 同意框(開放團隊主機)送出時才被名下主機那幾條 409 擋:框關掉、記在 machine_refusal,一律不進 TEAM.refused(稽核 M16);讀不到 team_host_detail 也一樣
-    const join409 = async (code, noDetail) => {
+    const join409 = async (code, noDetail, rid = 5) => {
       set({ m: { state: "running" } }); if (noDetail) delete T.data.team_host_detail;
       T.data.pending = [{ request_id: 5, name: "小明", requested_at: null }, { request_id: 6, name: "小華", requested_at: null }]; cx.document.activeElement = null;
       let closed = 0, box = null; const replies = [{ ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: false, code }];
       Object.assign(cx, { confirmBox: (o) => { box = o; }, delClose: () => { closed++; }, delOkBusy() {}, window: { blave: { featureFlags: async () => ({ team: true }), team: async () => replies.shift() } } });
       const body = mk("div"); cx.$ = (id) => (id === "set-team" ? page : id === "del-body" ? body : mk("div"));
-      await vm.runInContext("teamJoinAsk({ request: { request_id: 5, name: '小明' } }, null)", cx); if (box) await box.onOk();
+      await vm.runInContext(`teamJoinAsk({ request: { request_id: ${rid}, name: '${rid === 5 ? "小明" : "小華"}' } }, null)`, cx); if (box) await box.onOk();
       const f = cx.document.activeElement;
       return { closed, refused: T.refused, mr: T.data.team_host_detail && T.data.team_host_detail.machine_refusal, key: key(), btns: btns().length, focus: f && f.dataset ? f.dataset.k : null, live: !!f && all(page).includes(f) };
     };
@@ -321,11 +321,74 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       && got.noDetail.closed === 1 && got.noDetail.refused === null && got.noDetail.mr === "TEAM_HOST_STOPPED"
       && ["TEAM_HOST_OFF", "TEAM_HOST_CUT"].every((c) => got[c].closed === 1 && got[c].mr === c && got[c].refused === null && got[c].key === "team.r.off"), got);
     t("同意框被 409 擋、框關掉後:焦點回到小明那一列的〔同意〕(重畫後的那顆,不是小華的)", Object.values(got).every((g) => g.focus === "ok:5" && g.live), Object.fromEntries(Object.entries(got).map(([k, g]) => [k, g.focus])));
+    { const g6 = await join409("TEAM_HOST_STOPPED", false, 6);
+      t("被擋的是第二位申請者(小華):焦點回到小華那一列的〔同意〕,不是清單第一顆(稽核 G-P3-1)", g6.closed === 1 && g6.focus === "ok:6" && g6.live, g6); }
+    // 稽核 G-P3-2:開關一關著時同意 → api 回 approved_only + reason TEAM_HOST_OFF。這個碼不記在本機(api 的 machine_refusal 照現況帶),平台把開關打開後同頁不再卡「暫停開放」
+    { set({ m: { state: "running" } }); T.data.pending = [{ request_id: 5, name: "小明", requested_at: null }]; T.inflight = false;
+      const detail = (mr) => ({ ok: true, body: { eligible: true, role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: mr } } });
+      let box = null; const replies = [{ ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: true, body: { ok: true, approved_only: true, reason: "TEAM_HOST_OFF" } }, detail("TEAM_HOST_OFF")];
+      Object.assign(cx, { confirmBox: (o) => { box = o; }, delClose() {}, delOkBusy() {}, window: { blave: { featureFlags: async () => ({ team: true }), team: async () => replies.shift() } } });
+      await vm.runInContext("teamJoinAsk({ request: { request_id: 5, name: '小明' } }, null)", cx); if (box) await box.onOk();
+      const whileOff = key(), refusedOff = T.refused;
+      cx.window.blave.team = async () => detail(null); T.inflight = false; T.failAt = 0;
+      await vm.runInContext("teamLoad()", cx);
+      t("approved_only 帶開關碼:不記進 TEAM.refused;開關關著時照 api 出「暫停開放」,開關打開後重讀就不再出(稽核 G-P3-2)", whileOff === "team.r.off" && refusedOff === null && key() === null, { whileOff, refusedOff, after: key() });
+      // 試用中的 approved_only 照舊記在本機(api 不帶試用碼)
+      set({ m: { state: "running" } }); T.data.pending = [{ request_id: 5, name: "小明", requested_at: null }]; box = null;
+      replies.splice(0, replies.length, { ok: false, code: "PAY_CONFIRM_REQUIRED", quote: { action: "start", amount_twd: 888 } }, { ok: true, body: { ok: true, approved_only: true, reason: "TEAM_HOST_TRIAL" } }, detail(null));
+      cx.window.blave.team = async () => replies.shift(); T.inflight = false;
+      await vm.runInContext("teamJoinAsk({ request: { request_id: 5, name: '小明' } }, null)", cx); if (box) await box.onOk();
+      t("approved_only 帶試用碼:照舊記在本機,原因行出試用那句", T.refused === "TEAM_HOST_TRIAL" && key() === "team.r.trial", { refused: T.refused, key: key() }); }
     // 重新進 設定 › 團隊(teamOpen):照 api 現況重讀 machine_refusal,主機好了那句就不再掛著
     { set({ m: { state: "running" }, mr: "TEAM_HOST_NO_REPORT" }); T.refused = "PAYER_NO_CARD"; T.on = true; T.inflight = false;
-      cx.window = { blave: { featureFlags: async () => ({ team: true }), team: async (op) => (op === "team" ? { ok: true, body: { role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: null } } } : { ok: false }) } };
+      cx.window = { blave: { featureFlags: async () => ({ team: true }), team: async (op) => (op === "team" ? { ok: true, body: { eligible: true, role: "owner", team: { name: "A 的團隊" }, members: [], pending: [], team_host_detail: { enabled_at: null, machine_refusal: null } } } : { ok: false }) } };
       const before = key(); vm.runInContext("teamOpen()", cx); await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0));
       t("重新進 設定 › 團隊:重讀 machine_refusal、丟掉本機記的拒收碼(TEAM.refused),回報恢復後原因行消失", before === "team.r.noReport" && key() === null && T.refused === null && !reason(), { before, after: key(), refused: T.refused }); } }
+
+  // ── G-P2-1:團隊分類只在 TEAM_ON 開著、而且 api 讀團隊頁明說 eligible: true 時出;錯誤、逾時、舊 api 沒帶欄位一律不出(fail closed)──
+  { const mkE = (flags, reply) => {
+      const cat = { hidden: true, attrs: {}, setAttribute(k, v) { cat.attrs[k] = v; }, getAttribute: (k) => cat.attrs[k] || null };
+      const node = { hidden: true, setAttribute() {}, getAttribute: () => null, querySelector: () => null, classList: { add() {}, remove() {} }, appendChild() {}, append() {}, dataset: {} };
+      const ctx = { LANG: "zh", STRINGS: STR, acct: { payer: "team", payer_name: "阿哲", plan: {} }, hasToken: true, calls: 0, cats: [],
+        document: { querySelector: (sel) => (sel === '.set-cat[data-set-cat="team"]' ? cat : null), activeElement: null, createElement: () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, appendChild() {}, append() {} }) },
+        window: { blave: { featureFlags: async () => flags, team: async (op) => { ctx.calls++; return typeof reply === "function" ? reply(op) : reply; } } }, $: () => node,
+        localStorage: { getItem: () => null, setItem() {} }, trackEvent() {}, setCat(c) { ctx.cats.push(c); }, console, Promise, setTimeout, Date, cat };
+      ctx.t = (k) => k; ctx.planPaint = () => {};
+      vm.createContext(ctx); vm.runInContext(read(path.join(R, "team.js")), ctx); return ctx; };
+    const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 1)); };
+    const st = (c) => ({ calls: c.calls, hidden: c.cat.hidden, on: c.teamOn(), eligible: vm.runInContext("TEAM.eligible", c) });
+    const body = (extra) => ({ ok: true, body: Object.assign({ role: "none", request: null }, extra) });
+    const yes = mkE({ team: true }, body({ eligible: true })); await settle();
+    t("eligible:true → 分類出現、teamOn 為真、讀到的團隊留著(只問一次)", yes.calls === 1 && yes.cat.hidden === false && yes.teamOn() === true && vm.runInContext("TEAM.data && TEAM.data.role", yes) === "none", st(yes));
+    const no = mkE({ team: true }, { ok: true, body: { eligible: false } }); await settle();
+    vm.runInContext("TEAM.failAt = 0", no); no.teamCatSync(); no.teamEnsure(); no.teamCloudWait(); no.teamPlanRows({ appendChild() {} }); await settle();
+    t("eligible:false → 分類不出、各入口都當不是團隊;之後不再打(雲端起點不會每 60 秒打一次)", no.calls === 1 && no.cat.hidden === true && no.teamOn() === false && no.teamPayer() === false && no.teamCloudWait() === null, st(no));
+    const fails = {};
+    for (const [k, rep] of Object.entries({ OFFLINE: { ok: false, code: "OFFLINE" }, NOT_FOUND: { ok: false, code: "NOT_FOUND" }, BAD_RESPONSE: { ok: false, code: "BAD_RESPONSE" },
+      noField: body({}), truthy: body({ eligible: 1 }), RATE_LIMITED: { ok: false, code: "RATE_LIMITED" }, ipcNull: null })) {
+      const c = mkE({ team: true }, rep); await settle(); fails[k] = st(c); }
+    t("讀團隊失敗(連不上／逾時、舊 api 的 404、壞回應、沒帶 eligible、非 true 的真值、限速)→ 分類不出、teamOn 為假", Object.values(fails).every((x) => x.calls === 1 && x.hidden === true && x.on === false && x.eligible === null), fails);
+    { const c = mkE({ team: true }, { ok: false, code: "OFFLINE" }); await settle(); c.teamCatSync(); await settle(); const n1 = c.calls;
+      vm.runInContext("TEAM.failAt = Date.now() - 61 * 1000", c); c.teamCatSync(); await settle();
+      t("問不到:60 秒內不重問,冷卻過了才再問一次", n1 === 1 && c.calls === 2, { n1, n2: c.calls }); }
+    const upd = mkE({ team: true }, { ok: false, code: "UPDATE_APP" }); await settle();
+    t("UPDATE_APP(api 只回給名單內的人)→ 分類出現,裡面是請更新那句", upd.cat.hidden === false && upd.teamOn() === true && vm.runInContext("TEAM.readErr", upd) === "team.err.update", st(upd));
+    const off = mkE({ team: false }, body({ eligible: true })); await settle();
+    t("TEAM_ON 關著:不問 api、分類不出", off.calls === 0 && off.cat.hidden === true && off.teamOn() === false, st(off));
+    { let n = 0; const c = mkE({ team: true }, () => (++n === 1 ? body({ eligible: true }) : { ok: false, code: "OFFLINE" })); await settle();
+      vm.runInContext("TEAM.data = null", c); await c.teamLoad();
+      t("問到 eligible:true 之後某次讀取失敗:分類留著、出讀不到那句加〔重試〕(不踢回別的分類)", c.cat.hidden === false && c.teamOn() === true && vm.runInContext("TEAM.readErr", c) === "team.readFail" && c.cats.length === 0, st(c)); }
+    { let release; const c = mkE({ team: true }, body({ eligible: true })); await settle();
+      const was = c.cat.hidden === false && c.teamOn() === true;
+      c.window.blave.team = () => new Promise((r) => { release = r; }); vm.runInContext("TEAM.data = null", c); c.teamLoad();
+      c.teamReset(); release(body({ eligible: true })); await settle();
+      if (!was) t("換帳號前提:上一個帳號問到 eligible:true", false, st(c));
+      t("換帳號:teamReset 清掉 eligible、藏分類;上一個帳號在途的 eligible:true 回來不算", vm.runInContext("TEAM.eligible", c) === null && c.cat.hidden === true && c.teamOn() === false, st(c)); }
+    { const c = mkE({ team: true }, body({ eligible: true })); await settle(); c.cat.attrs["aria-current"] = "true";
+      c.window.blave.team = async () => ({ ok: true, body: { eligible: false } }); vm.runInContext("TEAM.data = null", c); await c.teamLoad();
+      t("開著團隊分類時 api 改說 eligible:false:分類藏起來、切回 display", c.cat.hidden === true && c.cats.indexOf("display") >= 0, { cats: c.cats, hidden: c.cat.hidden }); }
+    { const T2 = require(path.join(SHELL, "team.js")), tm = T2.createTeam({ apiBase: "", appVersion: "0.2.0", getCreds: () => ({ token: "t", appSecret: "s", who: "A" }), post: async () => { throw new Error("timeout"); } });
+      t("主行程:請求逾時或連不上(postJSON reject)→ OFFLINE(畫面照上面當不能用)", (await tm.call("team", {})).code === "OFFLINE"); } }
 
   // ── 字串:畫面用到的 team.* 兩語都有;.po 裡沒有畫面沒用到的 team.* ──
   const teamSrc = read(path.join(R, "team.js")), used = new Set([...(teamSrc + read(path.join(R, "trade.js")) + read(path.join(R, "app.js")) + read(path.join(R, "planv3.js")) + html).matchAll(/["'](team\.[a-zA-Z0-9.]+)["']/g)].map((m) => m[1]).filter((k) => !/\.(js|css)$/.test(k)));

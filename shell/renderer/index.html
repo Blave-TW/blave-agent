@@ -576,7 +576,7 @@
         <!-- 帳號與方案(原本「資料與雲端方案」與「帳號」兩類併成一類;id 留 plan,舊的 acct 由 setCat 轉過來)。
              聊天裡的情境卡、策略庫、分享的「去登入」都直接開到這裡;「公開連結」是這一類裡的一個區段(舊的 shares 由 setCat 轉過來) -->
         <button type="button" class="set-cat" data-set-cat="plan" data-i18n="set.cat.plan"></button>
-        <!-- 團隊(電腦版 0.2.0 團隊主機;排在帳號與方案與隱私之間)。總開關 main.js TEAM_ON 開著、而且登入了才出(team.js teamCatSync);內容由 team.js 的 teamPaint 畫 -->
+        <!-- 團隊(電腦版 0.2.0 團隊主機;排在帳號與方案與隱私之間)。總開關 main.js TEAM_ON 開著、登入了、而且 api 說這個帳號 eligible 才出(team.js teamCatSync);內容由 team.js 的 teamPaint 畫 -->
         <button type="button" class="set-cat" data-set-cat="team" data-i18n="team.cat" hidden></button>
         <!-- 隱私:使用資料的開關與「會收 / 不收」(排最後;與視角無關)。內容由 app.js 的 privPaint 畫 -->
         <button type="button" class="set-cat" data-set-cat="priv" data-i18n="set.cat.priv"></button>

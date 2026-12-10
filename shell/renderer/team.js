@@ -1,15 +1,17 @@
 /* 團隊主機(電腦版 0.2.0):設定 › 團隊、同意／移除／關掉／退出四個框、帳號與方案的成員版、雲端視角的團隊字。
    設計 .claude/output/designer/team-mvp-d0-2026-12-08(v2 SPEC + mockup-desktop.html);spec team-shared-host-mvp-2026-12-08 §3、§4.4、§5.3、§6、§8。
-   主行程那一半在 shell/team.js(白名單、憑證、app_version)。總開關 main.js TEAM_ON 關著時:分類鈕不出、這裡的每個入口回 false/null,
-   app.js／trade.js 的呼叫點走原本那條,畫面跟 0.1.73 逐字相同。
+   主行程那一半在 shell/team.js(白名單、憑證、app_version)。總開關 main.js TEAM_ON 關著、或 api 沒明說這個帳號能用(讀團隊頁回
+   eligible: true)時:分類鈕不出、這裡的每個入口回 false/null,app.js／trade.js 的呼叫點走原本那條,畫面跟 0.1.73 逐字相同。
    名字與團隊名是別人填的字:一律 textContent、截 20 字(spec §3.6 S11);代入後才補中英之間的空格(teamZs)。 */
-const TEAM = { on: false, data: null, usage: null, loading: false, readErr: null, refused: null, msg: null, copied: false,
+const TEAM = { on: false, eligible: null, data: null, usage: null, loading: false, readErr: null, refused: null, msg: null, copied: false,
   gen: 0, inflight: false, failAt: 0, audit: { open: false, data: null, err: false, busy: false } };
 // 畫面函式(帳號頁、雲端起點)順手補讀團隊時的節流:同時只一個請求、失敗後隔這麼久才再試(稽核 P1-2:失敗會重畫、重畫又重打)
 const TEAM_RETRY_MS = 60 * 1000;
 const TEAM_NAME_MAX = 20;
 
-function teamOn() { return TEAM.on === true; }
+// eligible:api 讀團隊頁回的 eligible(名單外 false);null = 還沒問到或問失敗,當不能用。UPDATE_APP 只回給名單內的人,算能用
+function teamFlag() { return TEAM.on === true; }
+function teamOn() { return teamFlag() && TEAM.eligible === true; }
 function teamClean(s) { return typeof s === "string" ? s.replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").trim().slice(0, TEAM_NAME_MAX) : ""; }
 function teamZs(s) { return LANG !== "zh" ? s : s.replace(/([一-鿿])([A-Za-z0-9])/g, "$1 $2").replace(/([A-Za-z0-9])([一-鿿])/g, "$1 $2"); }
 // 名字是別人填的字:代入時排在最後,名字裡寫了 {m} 之類的佔位不會再被換掉(i18n.js t() 依物件順序逐一替換)
@@ -41,13 +43,17 @@ function teamCloudMember(st) { const c = teamCloud(st); return !!c && c.team_hos
 
 /* ── 分類鈕與載入 ── */
 function teamCatSync() {
+  if (TEAM.eligible === null) teamEnsure();
+  teamCatPaint();
+}
+function teamCatPaint() {
   const b = document.querySelector('.set-cat[data-set-cat="team"]'); if (!b) return;
   const show = teamOn() && hasToken;
   b.hidden = !show;
   if (!show && b.getAttribute("aria-current") === "true") setCat("display");
 }
 async function teamLoad() {
-  if (!teamOn() || !hasToken) return null;
+  if (!teamFlag() || !hasToken || TEAM.eligible === false) return null;
   const gen = TEAM.gen;
   TEAM.loading = !TEAM.data; if (TEAM.loading) teamPaint();
   TEAM.inflight = true;
@@ -55,9 +61,12 @@ async function teamLoad() {
   try { r = await window.blave.team("team", {}).catch(() => null); } finally { if (gen === TEAM.gen) TEAM.inflight = false; }
   if (gen !== TEAM.gen) return null;   // 在途時換了帳號:這一份是上一個人的
   TEAM.loading = false;
-  if (r && r.ok) { TEAM.data = r.body; TEAM.readErr = null; TEAM.failAt = 0; }
+  if (r && r.ok && r.body.eligible === false) { TEAM.eligible = false; TEAM.data = null; TEAM.readErr = null; teamCatPaint(); teamPaint(); return null; }
+  if (r && r.ok && r.body.eligible === true) { TEAM.eligible = true; TEAM.data = r.body; TEAM.readErr = null; TEAM.failAt = 0; }
   else if (r && r.code === "ACCOUNT_CHANGED") { teamReset(); return null; }
-  else { TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail"; TEAM.failAt = Date.now(); }
+  else { if (r && r.code === "UPDATE_APP") TEAM.eligible = true; TEAM.readErr = r && r.code === "UPDATE_APP" ? "team.err.update" : "team.readFail"; TEAM.failAt = Date.now(); }
+  teamCatPaint();
+  if (!teamOn()) return null;
   if (teamSharing()) { const u = await window.blave.team("ai_usage", {}).catch(() => null); if (gen !== TEAM.gen) return null; TEAM.usage = u && u.ok ? u.body : null; } else TEAM.usage = null;
   teamPaint();
   if (!$("set-plan").hidden) planPaint();
@@ -66,14 +75,15 @@ async function teamLoad() {
 }
 // 畫面函式裡要團隊資料時叫這支,不直接叫 teamLoad:已有資料、在途、剛失敗過都不打
 function teamEnsure() {
-  if (!teamOn() || !hasToken || TEAM.data || TEAM.inflight || Date.now() - TEAM.failAt < TEAM_RETRY_MS) return;
+  if (!teamFlag() || !hasToken || TEAM.data || TEAM.inflight || Date.now() - TEAM.failAt < TEAM_RETRY_MS) return;
   teamLoad();
 }
 // 登出、登入、換帳號(app.js 每個作廢策略庫快取的地方一起叫):上一個帳號的團隊、邀請連結、用量都不能留在畫面上;在途的回應由 gen 丟掉
 function teamReset() {
-  TEAM.gen++; TEAM.data = null; TEAM.usage = null; TEAM.readErr = null; TEAM.refused = null; TEAM.msg = null; TEAM.copied = false;
+  TEAM.gen++; TEAM.eligible = null; TEAM.data = null; TEAM.usage = null; TEAM.readErr = null; TEAM.refused = null; TEAM.msg = null; TEAM.copied = false;
   TEAM.inflight = false; TEAM.failAt = 0; TEAM.audit = { open: false, data: null, err: false, busy: false };
   TEAM_BAL.state = null; TEAM_ERR.text = null; TEAM_ERR.refusal = null;
+  teamCatPaint();
   teamPaint();
 }
 // 每次進 設定 › 團隊:本機記的拒收碼(同意時 api 回的)丟掉,照 api 現況重讀 machine_refusal
@@ -329,7 +339,9 @@ async function teamJoinAsk(who, opener) {
     const moreOpen = !!$("del-body").querySelector("details[open]"), enabling = !teamSharing() && !!who.request;
     const r = await teamBoxRun("join_confirm", Object.assign({ confirm_twd: q.amount_twd, confirm_action: q.action }, target, enabling ? { enable_host: true } : {})); if (!r) return;
     if (r.ok && r.body && r.body.approved_only) {   // 試用中或開關一關著:只同意(互看損益,沒開主機、沒扣錢);原因句出在邀請連結下面
-      delClose(false); TEAM.refused = typeof r.body.reason === "string" ? r.body.reason : null; teamAct("approve"); await teamLoad(); return;
+      // 開關與名下主機那幾條不記在本機:api 的 machine_refusal 照現況帶(同下面 409 那條),平台把開關打開後不會卡著「暫停開放」
+      const rs = typeof r.body.reason === "string" ? r.body.reason : null;
+      delClose(false); TEAM.refused = rs && TEAM_SWITCH_CODES.indexOf(rs) < 0 && TEAM_MACHINE_CODES.indexOf(rs) < 0 ? rs : null; teamAct("approve"); await teamLoad(); return;
     }
     if (r.ok) { delClose(false); if (enabling) teamAct("host_on"); trackEvent("team_join_confirmed", { action: q.action }); await teamLoad(); return; }
     if (r.code === "ACCOUNT_CHANGED") { delClose(false); return; }
