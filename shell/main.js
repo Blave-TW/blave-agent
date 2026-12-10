@@ -3942,7 +3942,7 @@ function udOffReply(denied) { return denied && typeof denied === "object" && !Ar
 function udTmName(name) { return typeof name === "string" && (name.indexOf("ud_") === 0 || name === "side_menu_data"); }
 /* 團隊主機(電腦版 0.2.0;spec team-shared-host-mvp-2026-12-08)總開關,只在這裡決定。關 = 設定沒有「團隊」、team IPC 一律拒、
    雲端視角與帳號頁照單人畫(api 回了團隊欄位也不看)、team_* 埋點不送;畫面跟 0.1.73 逐字相同 */
-const TEAM_ON = false;
+const TEAM_ON = true;
 let _team = null;
 function teamHost() {
   if (!_team) _team = require("./team").createTeam({ apiBase: API_BASE, post: (u, b) => postJSON(u, b), getCreds: blaveCreds, appVersion: app.getVersion() });

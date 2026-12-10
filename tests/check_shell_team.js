@@ -101,12 +101,41 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
     t("外殼的雲端指令在 api LOCK_POLICY(L2)與 runtime 同值", !!api && envCmds.every((k) => api[k] && api[k] === rt[k]), envCmds.filter((k) => !api || api[k] !== rt[k]));
   } else console.log("SKIP  api openclaw/deploy_lock.py 不在旁邊(L2 批;BLAVE_API_DIR 可指別棵)");
 
-  // ── 主行程:開關預設關;關著時 team IPC 一律拒、cloud-send 不加版本、team_* 埋點不轉送 ──
+  // ── 主行程:0.2.0 起開關開著(能不能用另看 api eligible);關著時 team IPC 一律拒、cloud-send 不加版本、team_* 埋點不轉送 ──
   const mainSrc = read(path.join(SHELL, "main.js"));
-  t("TEAM_ON 預設關", /^const TEAM_ON = false;$/m.test(mainSrc));
+  t("TEAM_ON 0.2.0 起開著", /^const TEAM_ON = true;$/m.test(mainSrc));
   t("team IPC 照開關;feature-flags 帶 team", /handle\("team", \(_e, op, fields\) => \(TEAM_ON \? teamHost\(\)\.call\(op, fields\) : \{ ok: false, code: "TEAM_OFF" \}\)/.test(mainSrc) && /team: TEAM_ON \}\), \{ cloudHandoff: false, userData: false, team: false \}/.test(mainSrc));
   t("cloud-send 只在開關開著、而且是 amounts／execution 時帶 team_config_version(不是 config_version);拒收碼另帶 team", /const cv = TEAM_ON && require\("\.\/cloudcmd"\)\.TEAM_VERSIONED\.indexOf\(cmd\) >= 0 && typeof configVersion === "string" && require\("\.\/cloud"\)\.TEAM_CV_RE\.test\(configVersion\) \? \{ team_config_version: configVersion \} : \{\};/.test(mainSrc) && /if \(TEAM_ON && r && !r\.ok\)/.test(mainSrc));
   t("track-event 開關關著不轉送 team_*", /\(TEAM_ON \|\| !teamTmName\(ev\)\)/.test(mainSrc));
+  // 開關可注入:把主行程那幾行原樣取出,TEAM_ON 給 true／false 各跑一次(開關兩邊都測,不只看字面)
+  { const line = (re) => { const m = re.exec(mainSrc); if (!m) throw new Error("main.js 找不到 " + re); return m[0]; };
+    const teamLine = line(/  handle\("team", [^\n]+/), flagLine = line(/  handle\("feature-flags", [^\n]+/);
+    const cvLine = line(/    const cv = TEAM_ON && [^\n]+/), rfLine = line(/    if \(TEAM_ON && r && !r\.ok\) [^\n]+/), evLine = line(/  ipcMain\.on\("track-event", [^\n]+/);
+    const C2 = require(path.join(SHELL, "cloudcmd.js")), CL2 = require(path.join(SHELL, "cloud.js"));
+    const req = (m) => (m === "./cloudcmd" ? C2 : m === "./cloud" ? CL2 : m === "./telemetry" ? { FROM_RENDERER: ["team_action", "lib_pick"] } : null);
+    const main = (on) => {
+      const reg = {}, handle = (ch, fn, denied) => { reg[ch] = { fn, denied }; }, calls = [];
+      new Function("handle", "TEAM_ON", "teamHost", "cloudHandoffOn", "USER_DATA_ON", teamLine + "\n" + flagLine)(handle, on, () => ({ call: (op) => (calls.push(op), { ok: true, body: { eligible: true } }) }), () => false, false);
+      const send = new Function("TEAM_ON", "require", "cmd", "configVersion", "r", cvLine + "\n" + rfLine + "\nreturn { cv, r };");
+      const sent = [], ipc = {};
+      new Function("ipcMain", "fromOurPage", "USER_DATA_ON", "udTmName", "TEAM_ON", "teamTmName", "tm", "require", evLine)({ on: (ch, f) => { ipc[ch] = f; } }, () => true, true, () => false, on,
+        (ev) => typeof ev === "string" && ev.indexOf("team_") === 0, () => ({ track: (e) => sent.push(e) }), req);
+      return { reg, calls, send: (cmd, cv, r) => send(on, req, cmd, cv, r), track: (ev) => { ipc["track-event"]({}, ev, {}); return sent.slice(); } };
+    };
+    const lockErr = { ok: false, kind: "rejected", error: 'RuntimeError: DEPLOY_LOCKED: "小明" 正在操作，請稍後再試（約 3 分鐘後自動放開）' };
+    const res = {};
+    for (const on of [true, false]) {
+      const m = main(on), k = on ? "on" : "off";
+      res[k] = { team: m.reg.team.fn(null, "team", {}), calls: m.calls.length, flag: m.reg["feature-flags"].fn().team, denied: m.reg["feature-flags"].denied.team,
+        cv: m.send("amounts", "a1b2c3d4e5f60718", { ok: true }).cv, cvHalt: m.send("halt", "a1b2c3d4e5f60718", { ok: true }).cv,
+        rf: !!m.send("amounts", null, Object.assign({}, lockErr)).r.team, ev: m.track("team_action"), evOther: m.track("lib_pick") };
+    }
+    t("開關開著:team IPC 轉給 api、feature-flags 帶 team:true、amounts 帶 team_config_version(halt 不帶)、拒收碼帶 team、team_* 埋點轉送",
+      res.on.calls === 1 && res.on.team.ok === true && res.on.flag === true && res.on.denied === false && res.on.cv.team_config_version === "a1b2c3d4e5f60718" && !("team_config_version" in res.on.cvHalt)
+      && res.on.rf === true && res.on.ev.indexOf("team_action") >= 0, res.on);
+    t("開關關著:team IPC 回 TEAM_OFF 不打 api、feature-flags 帶 team:false、不帶版本、拒收不帶 team、team_* 埋點不轉送,別的照送",
+      res.off.calls === 0 && res.off.team.code === "TEAM_OFF" && res.off.flag === false && JSON.stringify(res.off.cv) === "{}" && res.off.rf === false
+      && res.off.ev.indexOf("team_action") < 0 && res.off.evOther.indexOf("lib_pick") >= 0, res.off); }
   const html = read(path.join(R, "index.html"));
   t("設定的「團隊」分類預設 hidden、排在帳號與方案與隱私之間", /data-set-cat="plan"[^\n]*\n[\s\S]*?data-set-cat="team" data-i18n="team\.cat" hidden><\/button>\s*\n\s*<!--[^\n]*-->\s*\n\s*<button type="button" class="set-cat" data-set-cat="priv"/.test(html));
 
@@ -381,6 +410,17 @@ const STR = (() => { const box = {}; vm.runInNewContext(read(path.join(R, "strin
       vm.runInContext("TEAM.failAt = Date.now() - 61 * 1000", c); (c.timers.shift() || { f() {} }).f(); await settle();
       t("問失敗後自己排下一次(1、2…分鐘遞增),不靠別的畫面觸發;問到 eligible:true 後分類出現、不再排", t1 && t2 && c.calls === 3 && c.cat.hidden === false && c.timers.length === 0, { t1, t2, calls: c.calls, timers: c.timers.map((x) => x.ms) });
       t("eligible:false 之後不排重問", no.timers.length === 0, no.timers.map((x) => x.ms)); }
+    // 稽核 D-P3-1:遞增封頂 16 分鐘;問到一次之後歸零,下次再問失敗從 1 分鐘重來
+    { const c = mkE({ team: true }, { ok: false, code: "OFFLINE" }); await settle(); const waits = [];
+      for (let i = 0; i < 7; i++) { const x = c.timers.shift(); if (!x) break; waits.push(Math.round(x.ms / 60000)); vm.runInContext("TEAM.failAt = 0", c); x.f(); await settle(); }
+      t("問失敗的重問間隔 1、2、4、8、16 分鐘,之後停在 16", JSON.stringify(waits) === JSON.stringify([1, 2, 4, 8, 16, 16, 16]), waits); }
+    { let ok = false; const c = mkE({ team: true }, () => (ok ? body({ eligible: true }) : { ok: false, code: "OFFLINE" })); await settle();
+      for (let i = 0; i < 3; i++) { const x = c.timers.shift(); vm.runInContext("TEAM.failAt = 0", c); x.f(); await settle(); }
+      ok = true; { const x = c.timers.shift(); vm.runInContext("TEAM.failAt = 0", c); x.f(); await settle(); }
+      const shown = c.cat.hidden === false;
+      ok = false; vm.runInContext("TEAM.eligible = null; TEAM.data = null; TEAM.failAt = 0", c); c.teamCatSync(); await settle();
+      const w = c.timers.length ? Math.round(c.timers[0].ms / 60000) : null;
+      t("問到之後遞增歸零:再一次問失敗從 1 分鐘重來", shown && w === 1, { shown, w }); }
     { const c = mkE({ team: true }, { ok: false, code: "OFFLINE" }); await settle(); const tm = c.timers.shift();
       c.teamReset(); vm.runInContext("TEAM.failAt = 0", c); if (tm) tm.f(); await settle();
       t("換帳號後,上一個帳號排的重問到點不打", !!tm && c.calls === 1, { calls: c.calls }); }
