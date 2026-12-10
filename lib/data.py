@@ -2019,13 +2019,15 @@ _SUPERTREND_CACHE = 'supertrend1'
 
 
 def fetch_supertrend(symbol, start, end, headers, variant='std'):
-    """Supertrend 趨勢方向 — a Blave-built trend indicator for crypto perpetual contracts (the
-    recipe is not public; say what it measures and how to read it, nothing else).
+    """Supertrend 趨勢方向 — a Blave-built trend indicator for crypto perpetual contracts and TXF
+    (台指期) (the recipe is not public; say what it measures and how to read it, nothing else).
     Returns DataFrame with 'trend': +1 = uptrend, -1 = downtrend. It changes only when a bar
     closes; a value holds until the next change, so most rows repeat the previous one.
-    variant picks which Supertrend: 'std' is the one Blave Studio shows, 't1' the one the
-    official trend strategy follows. There is no interval argument. Rows are closed bars only
-    (row label = bar open); the symbol's earliest bars have no row yet. Needs Blave data access.
+    variant picks which Supertrend: 'std' is the one Blave Studio shows for crypto, 't1' the one
+    the official crypto trend strategy follows, 't2' the one the official TXF trend strategy
+    follows. Crypto symbols take 'std' / 't1', symbol='TXF' ('MXF' / 'TMF' read the same series)
+    takes only 't2'. There is no interval argument. Rows are closed bars only (row label = bar
+    open); the symbol's earliest bars have no row yet. Needs Blave data access.
     Details: references/lib.md."""
     params = {'symbol': normalize_symbol(symbol), 'variant': variant}
     # one request per span: the endpoint has no window cap

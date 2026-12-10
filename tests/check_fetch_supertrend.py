@@ -94,6 +94,12 @@ one = D.fetch_supertrend("NEWUSDT", TODAY.strftime("%Y-%m-%d"), None, {"api-key"
 check(one.empty and list(one.columns) == ["trend"], f"a single (forming) row is no closed bar: {len(one)} rows")
 
 calls.clear()
+tx = D.fetch_supertrend("TXF", start, None, {"api-key": "k"}, "t2")
+check(calls and all((p["symbol"], p["variant"]) == ("TXF", "t2") for _, p in calls) and len(tx) == 500
+      and (D._CACHE_DIR / f"{D._SUPERTREND_CACHE}_TXF_t2").is_dir(),
+      f"TXF + t2: symbol sent as is, its own cache dir: {calls[:1]}")
+
+calls.clear()
 hc = D.fetch_holder_concentration("BTCUSDT", "1d", start, None, {"api-key": "k"})
 check(list(hc.columns) == ["alpha"], f"other alpha fetchers keep only alpha: {list(hc.columns)}")
 
