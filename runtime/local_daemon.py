@@ -124,6 +124,8 @@ CLOUD_ONLY = frozenset({
     "strategy_export",
     # 更新雲端主機(runtime/ws_update.py):本機的 workspace 跟著 app 更新
     "workspace_update",
+    # 多帳戶改帳戶名(api 多帳戶 E 批):多帳戶第一版只做 Linux 雲端,電腦版只有原本那個帳戶
+    "account_rename",
 })
 # Not in the api's list at all: the desktop's own 統一期貨 connect flow
 # (runtime/president_connect.local_dispatch). Only the app's main process sends

@@ -10,6 +10,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## 1.1.191 — 2026-12-09
 
+- **電腦版 `local_daemon` 把 `account_rename` 列進 `CLOUD_ONLY`(api 多帳戶 E 批 `cbe9d791` 在 `ALLOWED` 加了它)**:多帳戶第一版只做 Linux 雲端(spec multi-account-per-host §1、§17 第 10 題),電腦版只有原本那個帳戶,收到這個指令照其他雲端限定指令拒收;本機會執行的指令不變。`tests/fixtures/api_agent_command_allowed.json` 同步加這一項,`tests/check_local_daemon.py` 配現在的 api main 轉綠。
+
 - **只聊天的回合不再起 `lib.iterate close-turn`(`agent_turn.iterate_turn_end`)**:這一輪的迭代帳 `strategies` 是空的就直接收場,不起那支 Python。它 import pandas,剛裝好的電腦版第一次載入 numpy／pandas 的原生庫卡在 dyld(實測 `close-turn` 27–53 秒、CPU 不到 1 秒;推測是 macOS 逐檔掃描),回覆存檔與 `done` 都排在它後面:第一句「嗨」從送出到收尾 36.7 秒 → 10.8 秒(編譯中)、67 秒 → 10.0 秒(編完)。開過場的回合照舊交給 lib 收;帳讀不到也照舊。成本是往後挪:第一個要回測的回合仍要付一次冷載入。測試 `tests/check_iterate_runtime.py`。
 
 - **團隊主機 S2／L1／`team_capable` 併進這版、也只出 runtime(Wei 12-10 改裁:跟多帳戶同一輪 canary)**:workspace 那一半——`lib/deploy_lock.py`(SSH 拿鎖與回測槽位的指令列,跟 `runtime/deploy_lock.py` 逐字相同)、`references/cloud-handoff.md` 第 2.6 步、根目錄 `VERSION`——留在分支 `int/team-l1-on-1191`,這版 promote 之後才進 main、VERSION 那時取號。runtime 不 import lib 那份(`team_host`、`agent_turn` 都用 runtime 自己的 `deploy_lock`),2.6 步只在 `get_ssh_access` 回 `deploy_lock` 時才走、而那要 api L2 與開關一,所以缺這一半時團隊主機的指令分派、雲端回合的鎖都照常,只是 SSH 那條還沒有拿鎖的路。`tests/check_deploy_lock.py` 的 `LIB_PENDING`:lib 那份還沒到時 §6 指令列跑 runtime 那份;檔到了還留 True、或沒到卻是 False 都紅,lib 那顆要同時改 False。`tests/check_state_read_retry.py` 的 `lib/deploy_lock.py` 那列跟檔一起進來。
