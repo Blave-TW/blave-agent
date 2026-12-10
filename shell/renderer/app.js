@@ -1982,11 +1982,19 @@ $("btn-send").addEventListener("click", () => (running ? stopTurn() : sendDraft(
 // (workspace.html:21913-21933)的三道守衛:Safari 會在這個 keydown 之前就發
 // compositionend,所以 composing 已經是 false —— 那顆 Enter 帶 keyCode 229
 // (真正的送出 Enter 是 13)。少任何一道,打注音的人每選一次字就誤送一次。
-let composing = false;
-$("ta").addEventListener("compositionstart", () => { composing = true; });
-$("ta").addEventListener("compositionend", () => { composing = false; });
+// composing 記組字的那一格:compositionend 不一定會來(組到一半被程式寫值,同 trade.js ENV_COMPOSING),卡住就 Enter 送不出去。
+// 那一格不在畫面、不是焦點就不算;寫輸入框值的人叫 taImeReset
+let composing = null;
+$("ta").addEventListener("compositionstart", (e) => { composing = e.target; });
+$("ta").addEventListener("compositionend", () => { composing = null; });
+$("ta").addEventListener("blur", () => { composing = null; });
+function taImeReset() { composing = null; }
+function taComposing() {
+  if (composing && (!composing.isConnected || composing !== document.activeElement)) composing = null;
+  return !!composing;
+}
 $("ta").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey && !composing && !e.isComposing && e.keyCode !== 229) {
+  if (e.key === "Enter" && !e.shiftKey && !taComposing() && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     if (running && $("ta").value.trim()) { busySendTell(); return; }   // 沒送出去要講:不然 Enter 按了像壞掉(#71)
     sendDraft();
@@ -4379,7 +4387,7 @@ function stopRestore(text, attachments) {   // attachments:那一句帶的整份
   if (has && !attachedFiles.length) setAttachments(attachments);
   if (!text && !has) return;
   const ta = $("ta");
-  if (text) { ta.value = ta.value.trim() ? text + "\n" + ta.value : text; if (typeof envImeReset === "function") envImeReset(); }
+  if (text) { ta.value = ta.value.trim() ? text + "\n" + ta.value : text; if (typeof envImeReset === "function") envImeReset(); if (typeof taImeReset === "function") taImeReset(); }
   autosize(); ta.focus();
 }
 const bootSendParked = () => typeof CS !== "undefined" && CS.bootSend === true;

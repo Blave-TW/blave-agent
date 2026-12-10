@@ -50,5 +50,34 @@ const body = (s, name) => { const i = s.indexOf("function " + name + "("); retur
 ok("stopRestore 寫回輸入框後放掉組字旗標", /ta\.value = [^\n]*envImeReset\(\)/.test(body(app, "stopRestore")));
 ok("tabShow 換分頁寫輸入框後放掉組字旗標", /\$\("ta"\)\.value = T\.composer\.text[^\n]*envImeReset\(\)/.test(body(tabs, "tabShow")));
 
+// 輸入框自己的 composing(app.js):卡住的話 Enter 送不出去。從 let composing 切到 keydown 那一段結尾,配假的 #ta 跑
+{
+  const i = app.indexOf("let composing"), j = app.indexOf('$("ta").addEventListener("keydown"', i), k = app.indexOf("\n});\n", j);
+  if (i < 0 || j < 0 || k < 0) ok("app.js 找得到 composing 與輸入框的 Enter", false);
+  else {
+    const h = {}, doc = { activeElement: null };
+    const ta = { value: "", isConnected: true, addEventListener(t, f) { (h[t] = h[t] || []).push(f); } };
+    const on = (t, extra) => (h[t] || []).forEach((f) => f(Object.assign({ type: t, target: ta }, extra)));
+    let sent = 0;
+    const T = new Function("document", "$", "sendDraft", "busySendTell", "running",
+      app.slice(i, k + 4) + "\nreturn { reset: typeof taImeReset === 'function' ? taImeReset : null };")(doc, () => ta, () => { sent++; }, () => {}, false);
+    const enter = () => { const n = sent; on("keydown", { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault() {} }); return sent > n; };
+    doc.activeElement = ta;
+    on("compositionstart"); ok("輸入框組字中:Enter 不送(原本的保護)", enter() === false);
+    on("compositionend"); ok("輸入框 compositionend 之後:Enter 送出", enter() === true);
+    on("compositionstart"); on("blur");
+    ok("輸入框組字中失焦(blur)後回來:Enter 送出", enter() === true);
+    on("compositionstart"); doc.activeElement = null;
+    ok("輸入框組字中焦點已不在它身上(沒有 blur):不算組字", enter() === true);
+    doc.activeElement = ta; on("compositionstart"); ta.isConnected = false;
+    ok("輸入框組字中被拿掉:不算組字", enter() === true);
+    ta.isConnected = true; on("compositionstart");
+    ok("輸入框有 taImeReset 給寫值的人叫", !!T.reset);
+    if (T.reset) { T.reset(); ok("輸入框組字中被程式寫值(stopRestore / tabShow)後 taImeReset:Enter 送出", enter() === true); }
+    ok("stopRestore 也放掉輸入框的組字旗標", /taImeReset\(\)/.test(body(app, "stopRestore")));
+    ok("tabShow 也放掉輸入框的組字旗標", /taImeReset\(\)/.test(body(tabs, "tabShow")));
+  }
+}
+
 if (red) { console.log(`${red} FAIL`); process.exit(1); }
 console.log("all pass");
