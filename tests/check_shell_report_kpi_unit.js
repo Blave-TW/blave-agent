@@ -109,7 +109,7 @@ app.whenReady().then(async () => {
       if (c.nk === "七位數" && c.uk === "短" && width === 480) {
         const f = m.rows[3].cells[0], rest = m.rows[3].cells.slice(1);
         console.log(`      內容欄 ${m.w}、6 格:焦點格 ${f.w} × ${f.h};其餘五格寬 ${rest.map((x) => x.w).join(" / ")}`);
-        ok("② 內容欄 432、6 格、焦點值 1,299,902.47:一行(getClientRects 1 個)、單位同一行、焦點格高 ≤ 63", m.w === 432 && f.num === "1,299,902.47" && f.numRects === 1 && !f.unitBelow && f.h <= 63 && f.w === 432, JSON.stringify(f));
+        ok("② 內容欄 432、6 格、焦點值 1,299,902.47:一行(getClientRects 1 個)、單位同一行、焦點格高 ≤ 69", m.w === 432 && f.num === "1,299,902.47" && f.numRects === 1 && !f.unitBelow && f.h <= 69 && f.w === 432, JSON.stringify(f));
       }
     }
   }

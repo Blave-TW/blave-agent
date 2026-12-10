@@ -131,7 +131,7 @@
   word-break: normal;
 }
 .rb-report .rb-kpi-cell.is-focus .rb-kpi-value {
-  font-size: 28px;
+  font-size: 32px;
 }
 .rb-report .rb-kpi-unit {
   font-size: 11px;
@@ -590,7 +590,7 @@
 }
 .rb-report .rb-text code {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink-2);
   background: var(--surface-card);
   border-radius: var(--radius-micro);
@@ -680,7 +680,7 @@
   margin: var(--space-24) 0;
   padding-left: var(--space-16);
   border-left: 2px solid var(--border-frame);
-  font-size: 17px;
+  font-size: 16px;
   line-height: 1.6;
   font-weight: 500;
   color: var(--ink);
