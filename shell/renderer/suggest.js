@@ -1,7 +1,7 @@
 /* 建議下一步 v2(spec suggest-next-step-v2 §0、§1;容器換成輸入框托盤,spec suggest-tray-2026-10-26):
    按托盤鈕(滑鼠、觸控、鍵盤 Enter／空白鍵)= 原句直接送出(當成用戶打的,按停止放回輸入框;designer suggest-direct-send-2026-10-31);
    空輸入框按 → = 只填不送;輸入框裡的 Enter 不送建議;Tab 不攔。一打字、組字或加附件,這句就收掉、刪回空白也不回來。
-   在 app.js 之後載入(用它的 $、sessionId、running、composing、attachedFiles、autosize、scrollChat、srSay、trackFeature、motionBaseMs、escTop、lsGet、lsSet、sendDraft)。
+   在 app.js 之後載入(用它的 $、sessionId、running、taComposing、attachedFiles、autosize、scrollChat、srSay、trackFeature、motionBaseMs、escTop、lsGet、lsSet、sendDraft)。
    runtime 回合收尾把 <suggest> 剝成 {type:"suggestions", items, kind};這裡先收著,回合結束(沒出錯、沒被停)停一拍才畫。
    句子只在記憶體:重開 app、換對話都不留——同雲端(逐字稿裡沒有這段)。開關與沒用計數在 localStorage,各台電腦各自計。 */
 let SUG = { pending: null, timer: null, text: null, kind: null, shownOnce: false, used: false, gone: false, files: 0, filledText: null, inflight: null, direct: false, shownAt: 0, undoable: null };
@@ -52,7 +52,7 @@ function sugTurnEnd(ok) {
 }
 // 在場 = 有一句沒作廢、沒用過、沒被打字收掉,輸入框是空的、沒有附件、不在組字中、沒有回合在跑。不在場就先等,等到在場那一刻才畫
 function sugPresent() {
-  return !!SUG.text && !SUG.used && !SUG.gone && !running && !composing && $("ta").value === "" && !attachedFiles.length;
+  return !!SUG.text && !SUG.used && !SUG.gone && !running && !taComposing() && $("ta").value === "" && !attachedFiles.length;
 }
 // 收掉只設 gone、不清 text:出現過的那句,之後自己打字送出照算一次沒用(v2 §0.3)
 function sugGone() { if (SUG.text && !SUG.used) SUG.gone = true; sugPaint(); }

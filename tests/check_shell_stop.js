@@ -76,7 +76,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const tracked = []; let stopReply = true; const calls = [], stopSids = [];
   const R = new Function("$", "t", "trackFeature", "autosize", "window", "state", `
     let running = false;
-    var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false;
+    var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false; const taImeReset = () => {};
     ${rCut}
     return { sendBtnSync, stopTurn, stopRestore, set running(v) { running = v; }, get stopping() { return turnStopping; },
       get stopped() { return turnStopped; }, set engineWait(v) { engineWait = v; } };`)(
@@ -96,13 +96,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   R.running = false; R.sendBtnSync();
   ok("回合結束:回到送出鈕、aria=送出;輸入框上方那一行(#71)跟著收掉", !b.cls.has("is-stop") && !b.cls.has("is-stopping") && b.attr["aria-label"] === "送出" && els["ta-wait"].textContent === "");
   // 沒送到(主行程沒有回合)→ 還原,讓用戶再按
-  const R2 = new Function("$", "t", "trackFeature", "autosize", "window", `let running = true; var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false;
+  const R2 = new Function("$", "t", "trackFeature", "autosize", "window", `let running = true; var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false; const taImeReset = () => {};
     ${rCut} return { stopTurn, get stopping() { return turnStopping; }, get stopped() { return turnStopped; } };`)(
     (id) => els[id], (k) => k, () => {}, () => {}, { blave: { stopTurn: async () => false } });
   await R2.stopTurn();
   ok("主行程回 false:停止中還原,可以再按", R2.stopping === false && R2.stopped === false);
   // 暖機中(主行程還沒有回合):不還原,submitMessage 暖機完看到 turnStopped 就不送
-  const R3 = new Function("$", "t", "trackFeature", "autosize", "window", `let running = true; var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false;
+  const R3 = new Function("$", "t", "trackFeature", "autosize", "window", `let running = true; var CS = { loaded: null }, sessionId = "desktop-stop0001"; const withTab = (T, fn) => fn(); const tabBg = () => false; const taImeReset = () => {};
     ${rCut} engineWait = true; return { stopTurn, get stopped() { return turnStopped; } };`)(
     (id) => els[id], (k) => k, () => {}, () => {}, { blave: { stopTurn: async () => false } });
   await R3.stopTurn();

@@ -4387,7 +4387,7 @@ function stopRestore(text, attachments) {   // attachments:那一句帶的整份
   if (has && !attachedFiles.length) setAttachments(attachments);
   if (!text && !has) return;
   const ta = $("ta");
-  if (text) { ta.value = ta.value.trim() ? text + "\n" + ta.value : text; if (typeof envImeReset === "function") envImeReset(); if (typeof taImeReset === "function") taImeReset(); }
+  if (text) { ta.value = ta.value.trim() ? text + "\n" + ta.value : text; if (typeof envImeReset === "function") envImeReset(ta); taImeReset(); }
   autosize(); ta.focus();
 }
 const bootSendParked = () => typeof CS !== "undefined" && CS.bootSend === true;

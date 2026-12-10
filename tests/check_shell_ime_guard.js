@@ -28,27 +28,27 @@ ok("組字中:不放行(原本的保護)", G.envCanSwitch() === false);
 fire("compositionend", ta);
 ok("compositionend 之後放行", G.envCanSwitch() === true);
 
-start(ta); fire("mousedown", inner);
-ok("組字中在同一格裡按滑鼠:照樣擋", G.envCanSwitch() === false);
-fire("mousedown", btn, { defaultPrevented: true });
-ok("組字中按到擋掉預設的鈕(焦點沒走、字還在組):照樣擋", G.envCanSwitch() === false);
-fire("mousedown", btn);
-ok("組字中被程式寫值、沒有 compositionend:按別處的鈕就放行", G.envCanSwitch() === true);
+const other = node("sg-name");
+start(ta); fire("mousedown", btn, { button: 2 }); fire("mousedown", btn, { button: 0 });
+ok("組字中按滑鼠但焦點沒走(右鍵、拖捲軸、擋掉預設的鈕):照樣擋", G.envCanSwitch() === false);
+document.activeElement = btn;
+ok("焦點已經不在組字的那一格(點了別的鈕):放行", G.envCanSwitch() === true);
 
 start(ta); ta.isConnected = false;
 ok("組字的那一格被拿掉(重畫):放行", G.envCanSwitch() === true);
 
-start(ta); document.activeElement = btn;
-ok("焦點已經不在組字的那一格:放行", G.envCanSwitch() === true);
-
 start(ta);
 ok("有 envImeReset 給寫值的人叫", !!G.reset);
-if (G.reset) { G.reset(); ok("envImeReset 之後放行(鍵盤、選單入口不經 mousedown)", G.envCanSwitch() === true); }
+if (G.reset) {
+  G.reset(ta); ok("寫輸入框值後 envImeReset(#ta):放行(鍵盤、選單入口)", G.envCanSwitch() === true);
+  start(other); G.reset(ta); ok("別格在組字時 envImeReset(#ta):照樣擋", G.envCanSwitch() === false);
+}
 
 const app = fs.readFileSync(path.join(R, "app.js"), "utf8"), tabs = fs.readFileSync(path.join(R, "chattabs.js"), "utf8");
 const body = (s, name) => { const i = s.indexOf("function " + name + "("); return i < 0 ? "" : s.slice(i, s.indexOf("\n}\n", i)); };
-ok("stopRestore 寫回輸入框後放掉組字旗標", /ta\.value = [^\n]*envImeReset\(\)/.test(body(app, "stopRestore")));
-ok("tabShow 換分頁寫輸入框後放掉組字旗標", /\$\("ta"\)\.value = T\.composer\.text[^\n]*envImeReset\(\)/.test(body(tabs, "tabShow")));
+ok("stopRestore 寫回輸入框後放掉組字旗標(只放 #ta)", /ta\.value = [^\n]*envImeReset\(ta\)/.test(body(app, "stopRestore")));
+ok("tabShow 換分頁寫輸入框後放掉組字旗標(只放 #ta)", /\$\("ta"\)\.value = T\.composer\.text[^\n]*envImeReset\(\$\("ta"\)\)/.test(body(tabs, "tabShow")));
+ok("建議托盤看 taComposing()(輸入框不是焦點就不算組字)", /!taComposing\(\)/.test(fs.readFileSync(path.join(R, "suggest.js"), "utf8")));
 
 // 輸入框自己的 composing(app.js):卡住的話 Enter 送不出去。從 let composing 切到 keydown 那一段結尾,配假的 #ta 跑
 {

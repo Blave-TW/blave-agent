@@ -126,7 +126,7 @@ const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換
   ["chattabs.js", /\(T === CS\.loaded \? running : T\.st\.running\)/, "載入中那條讀全域、其他讀它自己那份(csAnyTurn／csTurnCount／csTabRunning／tabRun)"],
   ["chattabs.js", /const was = running;/, "withTab:這一條 running 翻面才重畫共用畫面"], ["chattabs.js", /const flipped = running !== was;/, "同上"],
   ["engine.js", /h\.sessionId === sessionId && running\)/, "安裝失敗留著的那句:那條在跑就只重裝"],
-  ["suggest.js", /^\s*if \(running\) return;   \/\/ 停一拍之間又送出了一句/, "托盤:這條又送了一句"], ["suggest.js", /!SUG\.gone && !running && !composing/, "托盤在不在場(眼前這條)"],
+  ["suggest.js", /^\s*if \(running\) return;   \/\/ 停一拍之間又送出了一句/, "托盤:這條又送了一句"], ["suggest.js", /!SUG\.gone && !running && !taComposing\(\)/, "托盤在不在場(眼前這條)"],
 ];
 const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
   ["apikey.js", /const cut = cur === "apikey" && busyOn\(\);/, "移除自帶金鑰會中斷回合"],

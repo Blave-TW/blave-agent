@@ -123,7 +123,7 @@ function tabShow(T) {
   CS.cur = T; tabLoad(T); CS.bg = false;
   T.el.hidden = false;
   const was = T.unread; T.unread = null;   // 打開就清掉「要你回來看」(canon › 對話狀態字)
-  $("ta").value = T.composer.text || ""; autosize(); if (typeof envImeReset === "function") envImeReset(); if (typeof taImeReset === "function") taImeReset();   // 寫值會丟掉組到一半的字、不發 compositionend(trade.js)
+  $("ta").value = T.composer.text || ""; autosize(); if (typeof envImeReset === "function") envImeReset($("ta")); if (typeof taImeReset === "function") taImeReset();   // 寫值會丟掉組到一半的字、不發 compositionend(trade.js)
   setAttachments(T.composer.files || []);
   if (typeof engReattach === "function") engReattach();   // 安裝進度卡不屬於哪一條:搬進眼前這條
   // 捲動位置跟著分頁走:跟著捲的(chatStick)捲到底,往上捲著的回到原位;沒做完的那條捲到錯誤卡

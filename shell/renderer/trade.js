@@ -7807,15 +7807,12 @@ function envWire() {
    設定開著可以(envSwitch 自己不搬焦點)。回 true = 有切(或本來就在那一邊)。 */
 // 組字中不切:app 選單有了 ⌘⇧1/⌘⇧2 之後 macOS 先讓選單吃鍵,keydown 上的 isComposing 守門看不到那一次——
 // 所以改成自己記「現在有沒有在組字」,三個入口(點、鍵、選單)都看它。切過去會搬焦點,組到一半的字會丟
-// 記「哪一格在組字」而不是 true/false:compositionend 不一定會來(CDP 實測)——組到一半輸入框被程式寫值(停止回合把句子放回、換分頁)、
-// 那一格被重畫拿掉,都沒有 compositionend。旗標卡住,策略庫〔安裝並回測〕這類鈕就無聲失效到重開 app(0.1.74 Wei 實機)。
-// 真的在組字時,按別處的 mousedown 會先把字提交(compositionend 在 click 之前),所以按別處就放掉;那一格不在畫面上、不是焦點也不算
+// 記組字的那一格:compositionend 不一定會來(組到一半被程式寫值、那一格被拿掉),那一格不在畫面上、不是焦點就不算。
+// 寫輸入框值的人叫 envImeReset(那一格):只放掉同一格的
 let ENV_COMPOSING = null;
 document.addEventListener("compositionstart", (e) => { ENV_COMPOSING = e.target; }, true);
 document.addEventListener("compositionend", () => { ENV_COMPOSING = null; }, true);
-// 冒泡階段、看 defaultPrevented:擋掉預設的 mousedown(資料夾改名旁的鈕)焦點不走、字還在組,不能放
-document.addEventListener("mousedown", (e) => { if (ENV_COMPOSING && !e.defaultPrevented && !ENV_COMPOSING.contains(e.target)) ENV_COMPOSING = null; });
-function envImeReset() { ENV_COMPOSING = null; }   // 程式寫輸入框的值會把組到一半的字丟掉、不發 compositionend:寫值的人叫這支
+function envImeReset(el) { if (ENV_COMPOSING === el) ENV_COMPOSING = null; }
 function envComposing() {
   const el = ENV_COMPOSING;
   if (el && (!el.isConnected || el !== document.activeElement)) ENV_COMPOSING = null;

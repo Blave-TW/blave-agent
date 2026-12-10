@@ -50,7 +50,7 @@ W["sug-tray"].hidden = true;
 Object.assign(W["chat-scroll"], { scrollTop: 0, clientHeight: 400, base: 1000 });
 Object.defineProperty(W["chat-scroll"], "scrollHeight", { get: () => W["chat-scroll"].base + (W["sug-tray"].hidden ? 0 : 36) });
 const LS = new Map();
-const ctx = { $: (id) => W[id], sessionId: "desktop-aaaa", running: false, composing: false, attachedFiles: [], tracked: [], said: [],
+const ctx = { $: (id) => W[id], sessionId: "desktop-aaaa", running: false, composing: false, taComposing: () => ctx.composing, attachedFiles: [], tracked: [], said: [],
   trackFeature: (n) => ctx.tracked.push(n), scrollChat: (force) => { if (force === true) W["chat-scroll"].scrollTop = W["chat-scroll"].scrollHeight; }, srSay: (s) => ctx.said.push(s), autosize: () => {}, motionBaseMs: () => 0,
   escTop: () => ctx.topLayer || null, t: (k, v) => k + (v ? ":" + v.s : ""),
   lsGet: (k) => (LS.has(k) ? LS.get(k) : null), lsSet: (k, v) => LS.set(k, String(v)), setTimeout, clearTimeout, tabBound: (f) => f, tabBg: () => false,

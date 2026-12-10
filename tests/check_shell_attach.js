@@ -255,7 +255,7 @@ try {
       && /if \(!recCan\(card\.rec\)\) return; if \(dataCard === card\) dataCard = null;/.test(appSrc)); }
   { // 停止還原:真的跑 stopRestore 與 turn-end 那一段
     const mk = (chip) => { const els = { ta: { value: "", focused: false, focus() { this.focused = true; } } }, st = { set: [] };
-      const fn = new Function("$", "autosize", "st", "chip", "let attachedFiles = chip; const setAttachments = (list) => { attachedFiles = list; st.set.push(list); }; const tabBg = () => false;\n" + cut("stopRestore") + "\nreturn stopRestore;")((id) => els[id], () => {}, st, chip); return { fn, ta: els.ta, st }; };
+      const fn = new Function("$", "autosize", "st", "chip", "let attachedFiles = chip; const setAttachments = (list) => { attachedFiles = list; st.set.push(list); }; const tabBg = () => false; const taImeReset = () => {};\n" + cut("stopRestore") + "\nreturn stopRestore;")((id) => els[id], () => {}, st, chip); return { fn, ta: els.ta, st }; };
     const list = [{ name: "a.csv" }, { name: "b.png" }], other = [{ name: "c.csv" }];
     const a = mk([]); a.fn("", list); const b2 = mk(other); b2.fn("看一下", list); const c = mk([]); c.fn("看一下", list); const d = mk([]); d.fn("", []);
     t("stopRestore:純附件那句 → 整份清單放回 chip(同一份陣列)、輸入框不動、游標回輸入框", a.st.set.length === 1 && a.st.set[0] === list && a.ta.value === "" && a.ta.focused);
