@@ -178,7 +178,7 @@
   background: var(--surface-card);
 }
 .wf-grid td.is-hit {
-  background: var(--surface-control-on);
+  background: var(--surface-muted);
   color: var(--ink);
   font-weight: 500;
 }

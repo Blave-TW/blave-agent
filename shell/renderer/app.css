@@ -87,8 +87,8 @@
   font-size: 14px; font-weight: 500; text-align: left;
   transition: background var(--motion-fast) var(--ease-standard);
 }
-.mk-opt:hover { background: var(--surface-control-on); border-color: var(--border-frame); }
-.mk-opt[aria-pressed="true"] { background: var(--surface-control-on); border-color: var(--active-line); font-weight: 600; }
+.mk-opt:hover { background: var(--surface-muted); border-color: var(--border-frame); }
+.mk-opt[aria-pressed="true"] { background: var(--surface-muted); border-color: var(--active-line); font-weight: 600; }
 /* 引擎還在連:卡頂一行狀態(14 的圓環＋字＋右側文字鈕);沒有內容時整行不佔位 */
 .cn-wait { display: flex; align-items: center; gap: var(--space-8); margin: 0 0 var(--space-12); font-size: 12px; line-height: 1.5; color: var(--ink-2); }
 .cn-wait:empty { display: none; }
@@ -665,8 +665,8 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
   font-size: 13px; line-height: 1.4; text-align: left; color: var(--ink-2);
   transition: background var(--motion-fast) var(--ease-standard);
 }
-/* canon › Studio 側欄目前項:hover 卡面、目前項 control-on——muted 在亮色比目前項的白底還重,暗色又跟目前項同值 */
-.strat-row:hover { background: var(--surface-card); color: var(--ink); }
+/* canon › Studio 側欄目前項:hover 卡面色半透明、目前項 control-on——muted 在亮色比目前項的白底還重,暗色又跟目前項同值;卡面直接填在亮色跟目前項同值 */
+.strat-row:hover { background: color-mix(in srgb, var(--surface-card) 50%, transparent); color: var(--ink); }
 .strat-row[aria-current="true"], .strat-row[aria-current="page"] { background: var(--surface-control-on); color: var(--ink); font-weight: 600; }   /* 側欄入口(自動下單 / 策略庫 / 報告)用 page:nav 的正確語意 */
 /* 名字是識別字(snake_case),過長截尾;數字靠右、等寬,上下列才對得齊 */
 .strat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1410,9 +1410,9 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
   padding: var(--space-12); min-height: 44px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--bg-body); cursor: pointer;
   transition: background var(--motion-fast) var(--ease-standard);
 }
-/* 同網頁 .cf-opt(canon › Active 亮色白格):未選灰底、hover 白、選中白加框——亮色的白對卡只有 1.05:1,hover 與選中要靠框分開 */
-.cf-opt:hover, .cf-opt:has(input:checked) { background: var(--surface-control-on); }
-.cf-opt:has(input:checked) { border-color: var(--border-frame); }
+/* 同網頁 .cf-opt(canon › Color › Surfaces:卡面上的 hover 與選取用灰填色):hover 只有填色、選中多一圈墨框——兩態同底,靠框分 */
+.cf-opt:hover, .cf-opt:has(input:checked) { background: var(--surface-muted); }
+.cf-opt:has(input:checked) { border-color: var(--ink); }
 /* 圓鈕跨右欄最多四列:標題、說明、會下的單、情境句 */
 .cf-opt input {
   grid-row: 1 / 5; margin: 1px 0 0; width: 18px; height: 18px; appearance: none; -webkit-appearance: none;
@@ -1453,7 +1453,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .cf-more summary::-webkit-details-marker { display: none; }
 .cf-more summary::before { content: ""; position: absolute; left: calc(-1 * var(--space-4)); right: calc(-1 * var(--space-8)); top: -4px; bottom: -4px; }
 .cf-more summary:hover { color: var(--ink); }
-.cf-more-in { margin-top: var(--space-8); padding: var(--space-12); border-radius: var(--radius-sm); background: var(--surface-field); display: grid; gap: var(--space-12); }
+.cf-more-in { margin-top: var(--space-8); padding: var(--space-12); border-radius: var(--radius-sm); background: var(--bg-body); display: grid; gap: var(--space-12); }
 .cf-more-in .lbl { display: block; margin-bottom: var(--space-2); font-size: 12px; font-weight: 600; line-height: 1.6; color: var(--ink-2); }
 .cf-more-in p { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink-2); }
 .cf-more-in ul { margin: 0; padding: 0; list-style: none; }
@@ -1706,12 +1706,12 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
    色條與填色永不相碰;策略列因此比上方導覽項內縮 12,web 已接受的巢狀縮排)。整列即拖拉把手:touch-action none 才不會變成捲動 */
 .strat-wrap { padding-left: var(--space-12); }
 .strat-list .strat-wrap { touch-action: none; }   /* 兩份清單都綁拖拉(整列即把手) */
-.strat-wrap:is(:hover, :has(:focus-visible)) .strat-row { background: var(--surface-card); color: var(--ink); }
+.strat-wrap:is(:hover, :has(:focus-visible)) .strat-row { background: color-mix(in srgb, var(--surface-card) 50%, transparent); color: var(--ink); }
 /* 沒有旗標鈕的列:hover 時名字讓出 ✕ 的位置——只在真的有 ✕ 時讓(回合中 ✕ 收起,不留空白截名字)。
    條件包在 :where 裡不加權重,下面武裝那條才蓋得過它 */
 .strat-wrap:is(:hover, :has(:focus-visible)):where(:has(.cs-del:not(:disabled))) .strat-row { padding-right: 72px; }
 /* .flag-open = 該列的旗標面板開著(焦點已進面板,:has(:focus-visible) 不再成立),靠它撐住填色與雙鈕 */
-.strat-wrap.flag-open .strat-row { background: var(--surface-card); color: var(--ink); }
+.strat-wrap.flag-open .strat-row { background: color-mix(in srgb, var(--surface-card) 50%, transparent); color: var(--ink); }
 .strat-wrap .strat-row[aria-current] { background: var(--surface-control-on); }   /* 目前項滑過也維持目前項的底:權重同上兩條,靠 source order 蓋過 */
 /* 有旗標鈕的列:resting 列尾零保留(名字吃滿);hover 時依列尾有幾顆鈕回流——只有旗標鈕 40、雙鈕 64(= 6+24+4+24+6)。
    不加 transition(名字 ellipsis 逐字重排的動畫比瞬跳更糟)。權重同上面 72 那條,靠 source order 蓋過 */
@@ -1798,10 +1798,10 @@ body.is-dragging { user-select: none; -webkit-user-select: none; }
 .sg-tog::before { content: ""; position: absolute; inset: 6px 0; z-index: -1; border-radius: var(--radius-md); }
 /* 焦點框內縮:切換鈕右緣貼齊清單(overflow-x hidden),外擴的框會被裁掉(同 web、電腦版 .cs-item) */
 .sg-tog:focus-visible { outline-offset: -2px; }
-.sg-head:is(.menu-open, .sg-drop) .sg-tog::before { background: var(--surface-card); }   /* 由 .sg-head 層驅動:滑到 ⋯ 上不熄;當落點時同一個灰階,不畫插入線 */
+.sg-head:is(.menu-open, .sg-drop) .sg-tog::before { background: color-mix(in srgb, var(--surface-card) 50%, transparent); }   /* 由 .sg-head 層驅動:滑到 ⋯ 上不熄;當落點時同一個灰階,不畫插入線 */
 .sg-head.menu-open .sg-tog { color: var(--ink-2); }
 @media (hover: hover) {
-  .sg-head:hover .sg-tog::before { background: var(--surface-card); }
+  .sg-head:hover .sg-tog::before { background: color-mix(in srgb, var(--surface-card) 50%, transparent); }
   .sg-head:hover .sg-tog { color: var(--ink-2); }
 }
 .sg-ic { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; }

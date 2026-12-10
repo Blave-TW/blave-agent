@@ -624,7 +624,7 @@ html.ws-sc .side-gate { display: none; }
   border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--bg-body); text-align: left;
   transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
 }
-.cx-tile:hover:not(:disabled) { background: var(--surface-control-on); border-color: var(--border-frame); }
+.cx-tile:hover:not(:disabled) { background: var(--surface-muted); border-color: var(--border-frame); }
 .cx-tile:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .cx-tile:disabled { cursor: not-allowed; }
 .cx-tile:disabled .n { color: var(--ink-3); }

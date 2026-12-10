@@ -38,10 +38,10 @@
   --color-greyLight: #d5dde4;
   --color-white: #eef1f4;
   --color-pureWhite: #ffffff;
-  --color-surface: #f8fafb;
+  --color-surface: #ffffff;   /* 卡面;跟 pureWhite 同值、角色不同(表面 vs 控件)。卡上的 hover 與選取用灰填色,不用白(canon › Color › Surfaces) */
   /* trading */
   --color-green: #31a86a;
-  --color-red: #d94f5c;        /* crimson — 3.8:1 on surface, 4.5:1 on darkBody */
+  --color-red: #d94f5c;        /* crimson — 4.0:1 on surface, 4.5:1 on darkBody */
   /* 文字用的紅綠(light 加深過 AA;dark 重上回亮值)——自動下單頁的買賣/損益字 */
   --color-greenText: #247b4d;
   --color-redText: #b8434e;
@@ -76,7 +76,7 @@
   /* Setup fog(canon › Components › Setup fog、Color › Surfaces):示意底的模糊與實心遮罩,往頁面地色洗一階
      (light = surface 55%,dark 在下面重映射成 darkBody 55%) */
   --fog-blur: 6px;
-  --fog-mask: rgba(248, 250, 251, .55);
+  --fog-mask: rgba(255, 255, 255, .55);
 
   /* radii */
   --radius-micro: 4px;
@@ -135,7 +135,7 @@
   /* 以下三個 canon 語意角色;dark 值 = 改名前的值 */
   --surface-overlay: var(--color-surface);       /* tooltip 這類暫態浮層的實心底;light 跟卡同值、靠 --shadow-overlay 分開 */
   --chart-band: #818f97;                         /* 隨機帶與它的色票;alpha 由消費端給(.55) */
-  --chart-rest: #aab4bf;                         /* 堆疊圖合併的「其他 N 支」;.85 下對卡面 1.79:1,低於 data-3 */
+  --chart-rest: #a7b1bb;                         /* 堆疊圖合併的「其他 N 支」;.85 下對卡面 1.91:1,低於 data-3 */
   --chart-cutoff: var(--color-greyMedium);       /* 「資料到這裡／上架那天」的分界虛線;同 web main.css */
   --chart-zone-alpha: 0.06;                      /* 策略庫曲線上架後的淡底 = --ink 乘這個透明度(library-oos 方向 A;canon 提案值,同 web) */
   --tag-neutral-bg: var(--surface-muted);      /* Mini tag 中性款(canon 語意角色變數);同在 :root,dark 隨這兩個角色重映射 */
@@ -195,7 +195,7 @@
   --surface-card: var(--color-darkCard);
   --surface-muted: var(--color-darkBorder);
   --surface-row-hover: var(--color-darkBody);
-  --surface-field: var(--color-darkBody);
+  --surface-field: transparent;   /* 欄位在 dark 退成 outlined 控件,靠框分辨(canon 語意角色變數;= web main.css) */
   --field-disabled-bg: var(--color-darkCard);
   --field-hover-bg: var(--surface-muted);
   --surface-control-on: var(--color-darkBorder);
