@@ -589,7 +589,16 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
         ta.value = "  我自己打的  "; await f.send("input");
         ta.value = "建議那句"; f.mark(); await f.send("button");
         ta.value = "預填"; f.mark(); ta.value = "預填 改了"; await f.send("input"); ta.value = "預填"; await f.send("input");
-        t("sendDraft:預填後一字不差送出記 button、改過或自己打的記 input;送一次就清掉記號", JSON.stringify(got) === '["button","input","input","button","input","input"]', got); }
+        t("sendDraft:預填後一字不差送出記 button、改過或自己打的記 input;送一次就清掉記號", JSON.stringify(got) === '["button","input","input","button","input","input"]', got);
+        // 接在框裡原本的字後面(trErrAsk／trAskFill／poAskAgent 的寫法,wdFillText 同理帶寫入前的整框)
+        const append = (text) => { const before = ta.value; ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text; f.mark(before); };
+        got.length = 0;
+        ta.value = "我想先問一下"; append("請 agent 查 BTC 拒單"); await f.send("input");
+        ta.value = ""; append("請 agent 查 BTC 拒單"); await f.send("input");
+        ta.value = ""; append("查 BTC"); append("查 ETH"); await f.send("input");
+        ta.value = ""; append("查 BTC"); ta.value += " 我補一句"; append("查 ETH"); await f.send("input");
+        t("預填接在用戶已打的字後面 → input;框空時接預填原樣送 → button;連接兩次預填仍是 button;中間打過字 → input",
+          JSON.stringify(got) === '["input","button","button","input"]', got); }
       const RDIR = path.join(SH, "renderer");
       const all = fs.readdirSync(RDIR).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => ({ f, r: scan(fs.readFileSync(path.join(RDIR, f), "utf8")) }));
       const bad = all.flatMap(({ f, r }) => r.bad.map((c) => f + ": " + c.slice(0, 80))), n = all.reduce((a, { r }) => a + r.ok.length, 0);

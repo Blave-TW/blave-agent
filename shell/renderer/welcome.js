@@ -118,7 +118,7 @@ function wdFillText(text) {
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
   WD.pre = cur === WD.filled ? WD.pre : cur.replace(/\s+$/, "");
   ta.value = WD.pre ? WD.pre + "\n" + text : text;
-  WD.filled = ta.value; autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
+  WD.filled = ta.value; autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(cur);
 }
 function wdFill(text) { wdFillText(text); trackFeature("welcome_data_row"); }
 const wdWel = (mk) => WD_ROWS.filter((r) => r[1] === mk);

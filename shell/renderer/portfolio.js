@@ -597,8 +597,9 @@ function poFogOver() {
 function poAskAgent(text) {
   const ta = $("ta");
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
+  const before = ta.value;
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
-  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(before);
 }
 
 /* ── 台指期合約下拉(canon › Dropdown menu:安靜觸發器 + Panel + Trailing value;同網頁 ctTrigger / ctMenu)──

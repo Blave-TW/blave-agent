@@ -5094,8 +5094,9 @@ function trNetRows(sym, cs, cell, tb, lot, unit, cols) {
 function trErrAsk(sym, err) {
   const ta = $("ta"), text = t(TR.env === "cloud" ? "tr.err.askPromptCloud" : "tr.err.askPrompt", { sym, err: String(err).slice(0, 200) });
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
+  const before = ta.value;
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
-  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(before);
   trackFeature("trade_err_ask");
 }
 function trLivePositions(r) {
@@ -6599,8 +6600,9 @@ async function trEvFailPrompt(d, n, name) {
 function trAskFill(text) {
   const ta = $("ta"); if (!ta) return;
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
+  const before = ta.value;
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
-  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill();
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(before);
 }
 /* 〔請 agent 查原因〕(同 trErrAsk):提示詞填進聊天輸入框、展開聊天欄、焦點進去,不送出。{err} = 遮過的錯誤輸出最後 200 字,
    遮完還帶記號寫「錯誤訊息含敏感字串，請看 strategy.log」,遮不到或沒有輸出寫「沒有留下錯誤訊息」;只失敗一次用不帶次數那句 */

@@ -4393,9 +4393,10 @@ function stopRestore(text, attachments) {   // attachments:那一句帶的整份
 }
 const bootSendParked = () => typeof CS !== "undefined" && CS.bootSend === true;
 /* 畫面把整句放進輸入框(建議填入、表單只填、各頁〔請 agent 查〕…)之後記下整框的字;送出時原樣沒改 = 那一句的 chat_sent 記 button,
-   改過或自己打的記 input(比對同 suggest.js sugSettle 的 msg === filled.trim()) */
+   改過或自己打的記 input(比對同 suggest.js sugSettle 的 msg === filled.trim())。
+   before = 接在框裡原本的字後面的那幾處,寫入前的整框:框是空的或正是上次預填的原樣才記,裡面有用戶的字就清掉記號(整句都算 input) */
 let taPrefill = null;
-function taMarkPrefill() { taPrefill = $("ta").value; }
+function taMarkPrefill(before) { taPrefill = before === undefined || !before.trim() || before === taPrefill ? $("ta").value : null; }
 // src:送出鈕與 Enter 是 input;建議托盤點了直接送(suggest.js sugSend)是 button
 async function sendDraft(src) {
   if (typeof envInputGate === "function" && envInputGate()) return;
