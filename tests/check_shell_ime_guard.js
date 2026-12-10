@@ -13,7 +13,7 @@ if (a < 0 || b < a || c < 0) { console.log("FAIL  trade.js 找不到 ENV_COMPOSI
 
 const handlers = {};
 const document = { activeElement: null, addEventListener(t, f) { (handlers[t] = handlers[t] || []).push(f); } };
-const fire = (t, target) => (handlers[t] || []).forEach((f) => f({ type: t, target }));
+const fire = (t, target, extra) => (handlers[t] || []).forEach((f) => f(Object.assign({ type: t, target, defaultPrevented: false }, extra)));
 const node = (id) => { const n = { id, isConnected: true, kids: [], contains(x) { return x === n || n.kids.includes(x); } }; return n; };
 const els = {}; const $ = (id) => (els[id] = els[id] || { hidden: true });
 $("view-ws").hidden = false;
@@ -30,6 +30,8 @@ ok("compositionend 之後放行", G.envCanSwitch() === true);
 
 start(ta); fire("mousedown", inner);
 ok("組字中在同一格裡按滑鼠:照樣擋", G.envCanSwitch() === false);
+fire("mousedown", btn, { defaultPrevented: true });
+ok("組字中按到擋掉預設的鈕(焦點沒走、字還在組):照樣擋", G.envCanSwitch() === false);
 fire("mousedown", btn);
 ok("組字中被程式寫值、沒有 compositionend:按別處的鈕就放行", G.envCanSwitch() === true);
 

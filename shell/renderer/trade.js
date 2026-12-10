@@ -7813,7 +7813,8 @@ function envWire() {
 let ENV_COMPOSING = null;
 document.addEventListener("compositionstart", (e) => { ENV_COMPOSING = e.target; }, true);
 document.addEventListener("compositionend", () => { ENV_COMPOSING = null; }, true);
-document.addEventListener("mousedown", (e) => { if (ENV_COMPOSING && !ENV_COMPOSING.contains(e.target)) ENV_COMPOSING = null; }, true);
+// 冒泡階段、看 defaultPrevented:擋掉預設的 mousedown(資料夾改名旁的鈕)焦點不走、字還在組,不能放
+document.addEventListener("mousedown", (e) => { if (ENV_COMPOSING && !e.defaultPrevented && !ENV_COMPOSING.contains(e.target)) ENV_COMPOSING = null; });
 function envImeReset() { ENV_COMPOSING = null; }   // 程式寫輸入框的值會把組到一半的字丟掉、不發 compositionend:寫值的人叫這支
 function envComposing() {
   const el = ENV_COMPOSING;
