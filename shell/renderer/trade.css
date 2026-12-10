@@ -864,14 +864,14 @@ html.ws-sc .side-gate { display: none; }
 .mg-rerun { display: flex; align-items: baseline; gap: var(--space-8); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .mg-rerun .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 熱區 44,同 .busy-fix::before */
 .tb-fld { position: relative; display: inline-flex; align-items: center; gap: var(--space-8); height: 32px; padding: 0 26px 0 var(--space-12); border: 1px solid var(--border-frame);
-  border-radius: var(--radius-xs); font-size: 12px; color: var(--ink-3); white-space: nowrap; transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
+  border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); white-space: nowrap; transition: border-color var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
 .tb-fld::after { content: ""; position: absolute; right: 11px; top: 50%; width: 5px; height: 5px; border-right: 1.6px solid var(--ink-3); border-bottom: 1.6px solid var(--ink-3); transform: translateY(-70%) rotate(45deg); }
 .tb-fld .v { color: var(--ink); font-weight: 600; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .tb-fld .v.unset { color: var(--ink-3); font-weight: 400; }   /* 沒選方法:「未設定」灰字一般字重,不像已填的值(spec portfolio-optimize-lite §8-6) */
 .tb-fld::before, .mg-szf::before, .mg-bt-head .btn-out::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; bottom: -7px; }   /* 有框的控件 32 高,熱區上下補到 44 */
 .tb-fld > .dot { color: var(--ink-disabled); }
 .tb-fld:hover:not(:disabled) { border-color: var(--ink-3); color: var(--ink-2); }
-.tb-fld:disabled { border-color: var(--border-hairline); color: var(--ink-disabled); cursor: not-allowed; }
+.tb-fld:disabled { border-color: var(--border-hairline); background: transparent; color: var(--ink-disabled); cursor: not-allowed; }
 .tb-fld:disabled .v { color: var(--ink-3); }
 .mg-err { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.5; color: var(--color-redText); overflow-wrap: anywhere; }
 .mg-warn { margin: var(--space-16) 0 0; padding: var(--space-12) var(--space-16); border-radius: var(--radius-sm); background: var(--surface-card); font-size: 12px; line-height: 1.6; color: var(--ink-2); }
@@ -885,7 +885,7 @@ html.ws-sc .side-gate { display: none; }
    預覽與原因句那一列不撐欄寬(contain),原因句的右緣 = 鈕的右緣 */
 .mg-sz { display: grid; grid-template-columns: auto auto auto auto; grid-template-areas: "fund seg t go" "msg msg msg msg"; justify-content: start; column-gap: var(--space-8); align-items: center; }
 .mg-szf { grid-area: fund; position: relative; display: flex; align-items: center; gap: var(--space-8); width: 224px; height: 32px; padding: 0 var(--space-12); border: 1px solid var(--border-frame);
-  border-radius: var(--radius-xs); background: var(--bg-body); font-size: 12px; color: var(--ink-3); white-space: nowrap; cursor: text; transition: border-color var(--motion-fast) var(--ease-standard); }
+  border-radius: var(--radius-xs); background: var(--surface-field); font-size: 12px; color: var(--ink-3); white-space: nowrap; cursor: text; transition: border-color var(--motion-fast) var(--ease-standard); }
 .mg-szf:focus-within { border-color: var(--ink); }
 .mg-szf[hidden] { display: none; }
 .mg-szf input { position: relative; flex: 1; min-width: 0; width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ink); font: 13px var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
