@@ -542,7 +542,7 @@ def kline_venue(contributors):
     included) one venue's native fetcher. A function the folder itself defines (the
     template's fetch_data, a helper) is not a fetcher — its body is read like the rest —
     unless it reuses a lib.data fetcher's name. No contributors, anything unreadable, a mix,
-    any other fetch_* name (a Blave alpha is computed from Binance), or a file that could read
+    any other fetch_* name (a Blave alpha aligns to fetch_kline bars), or a file that could read
     bars some other way (_proves_nothing: an import from outside the folder that is not a
     strategy-side lib module's own public name, the standard library or an installed package,
     or one the workspace shadows; a lib module reached through getattr or a private name; a

@@ -424,7 +424,7 @@ check(refused("ONUSDT", contributors=C("tpl_mixed")) is not None
       and refused("PEPEUSDT", contributors=C("tpl_unknown")) is not None,
       "ON / PEPE on OKX, template mixing OKX bars with Binance bars or an unknown fetcher: compared — refused")
 check(refused("ONUSDT", contributors=C("okx_whale")) is not None,
-      "ON on OKX, OKX bars + whale hunter (computed from Binance): compared — refused")
+      "ON on OKX, OKX bars + whale hunter: compared — refused")
 check(refused("XAUUSDT", contributors=C("okx_whale")) is None,
       "XAU on OKX, OKX bars + whale hunter: compared, a commodity on both — allowed")
 msg = refused("PEPEUSDT")
