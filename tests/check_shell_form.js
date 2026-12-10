@@ -171,7 +171,7 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   ok("畫出來 --motion-base(180ms)內按主鈕不算", ctx.sent.length === 0 && ctx.tracked.length === 0);
   ctx.now = F().shownAt + 200; ta.value = "我的草稿";
   btn("btn-fill").fire("click");
-  ok("主鈕:組好的句子直接送出(跟輸入框同一條路、typed)、草稿留著不清不合併、還沒記", J(ctx.sent) === J([[want, { typed: true }]]) && ta.value === "我的草稿" && ctx.tracked.length === 0 && !!F().live);
+  ok("主鈕:組好的句子直接送出(跟輸入框同一條路、typed)、草稿留著不清不合併、還沒記", J(ctx.sent) === J([[want, { typed: true, src: "button" }]]) && ta.value === "我的草稿" && ctx.tracked.length === 0 && !!F().live);
   ctx.formSettle(want);
   ok("回合真的送出去:表單整張收掉、記 clarify_click", !F().live && !all(A).some((n) => /\bcform\b/.test(n.className)) && J(ctx.tracked) === '["clarify_click"]');
   ctx.tracked = [];

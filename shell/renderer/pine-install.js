@@ -174,7 +174,7 @@ async function tvAgentPaste(e) {
   const key = tvKeyOf(e.ctx), id = e.ctx.strategy;
   const msg = tvPasteMsg(id, t("tv.msg.paste")); if (!msg) return;
   if (paneSt.chat.off) paneToggle("chat", false);
-  if (await csSendAway(msg)) trackFeature("tv_agent_paste");
+  if (await csSendAway(msg, { src: "button" })) trackFeature("tv_agent_paste");
 }
 const tvSlotOf = (key) => TV.slots.find((e) => e.ctx.row.isConnected && tvKeyOf(e.ctx) === key) || null;
 

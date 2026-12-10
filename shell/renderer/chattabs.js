@@ -179,12 +179,13 @@ function csStratTurn(name) {
   for (const [sid, ph] of CS.main) if (ph && !CS.tabs.has(sid)) return sid;
   return null;
 }
-/* 同一支的同一件事還在跑就不送第二條(送上雲端、轉出:回合中不上鎖,連按會開兩條分頁做同一件事) */
+/* 同一支的同一件事還在跑就不送第二條(目前只有轉出用:回合中不上鎖,連按會開兩條分頁做同一件事) */
 const CS_ONCE = new Map();   // key → CS.away
 function csOnceLive(key) { const a = CS_ONCE.get(key); if (a && csTurnLive(a.sid, a.seq)) return a; CS_ONCE.delete(key); return null; }
 function csOnceMark(key) { CS_ONCE.set(key, CS.away); }
 
-/* 從別處送一句話(策略頁的掃描／重跑／還原、策略庫〔使用〕、報告〔問〕、歡迎頁的籤、送上雲端…;spec §3 sendAway):
+/* 從別處送一句話(策略頁的掃描與樣本外確認框、分版、策略庫〔使用〕、新增策略、找點子、新增報告、第一次對話框、首開 B 組代送、
+   轉出、TradingView 貼上、群益交給 agent、更新雲端主機…;送上雲端／拉回改走直接指令,不經這裡。spec §3 sendAway):
    眼前分頁閒著而且還沒講過話 → 送進這裡;其他情況開新分頁送,直接跑。兩件事不混在同一串脈絡裡 */
 function csAway() { if (csTitle || running) csStartNew({ force: true, quiet: true }); }
 // CS.away = 剛送出的那一輪是哪一條、第幾輪(submitMessage 的同步段已記好 turnSeqMine):等「這一輪」結束的人(策略庫〔使用〕、

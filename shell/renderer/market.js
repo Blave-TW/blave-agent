@@ -160,7 +160,7 @@ function abFire(a) {
   const go = () => {
     if ((typeof INTRO !== "undefined" && (INTRO.sent || INTRO.done)) || (typeof csTitle !== "undefined" && csTitle) || (typeof busyOn === "function" && busyOn())) return;
     take(false);
-    csSendAway(t("abfr.msg." + a));
+    csSendAway(t("abfr.msg." + a), { src: "auto" });
   };
   if (!(kind === "blave" && tok)) return go();
   // 不能跑或查不到的照 A:不送;第一次對話框照 A 的條件自己判(不能跑不彈、能跑而查得慢的照彈)

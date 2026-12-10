@@ -910,10 +910,10 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 19], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 5], ["strat", 5], ["feat", 20], ["stuck", 11], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(canon .claude/docs/product-telemetry.md):只交一個白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
-function trackFeature(name) { try { window.blave.trackFeature(name); } catch (_) { } }   // 追蹤永遠不擋功能
+function trackFeature(name, props) { try { window.blave.trackFeature(name, props); } catch (_) { } }   // 追蹤永遠不擋功能
 // 卡在哪一步(同一份登記表,0.1.9):事件名 + 一格列舉值,主行程對 FROM_RENDERER 與列舉再驗;不帶內容
 function trackEvent(ev, props) { try { window.blave.trackEvent(ev, props); } catch (_) { } }
 const PRIV_NEVER = ["priv.never.1", "priv.never.2", "priv.never.3", "priv.never.4", "priv.never.5", "priv.never.6"];
@@ -1498,7 +1498,7 @@ function upRelang() { document.querySelectorAll("#chat-scroll .msg.sys").forEach
    (本機回合,不碰雲端 agent);從別處送一句話(csSendAway):眼前這條在跑就開新分頁送 */
 function upView(L) {
   if (L.view === "local") { window.blave.updateShowBackup(); return; }
-  csSendAway(t("up.done.viewMsg", { dir: L.dir || "" }), { viewing: { env: "cloud" } });
+  csSendAway(t("up.done.viewMsg", { dir: L.dir || "" }), { viewing: { env: "cloud" }, src: "button" });
 }
 function upLocalTurn() { try { return typeof csAnyTurn === "function" ? csAnyTurn() : running === true; } catch (_) { return false; } }   // 任何分頁有回合:更新會重開 app(機器層級)。app.js 還沒跑到 `let running` 那一行時讀它會丟 TDZ
 function upCloudTurn() { try { return typeof csCloudTurn === "function" ? csCloudTurn() : null; } catch (_) { return null; } }   // 開機第一次畫時 chattabs.js 還沒載入(同 upLocalTurn)
@@ -1622,7 +1622,7 @@ async function upCloudSend(opener) {
   trackFeature("cloud_upd_legacy");   // 舊 runtime:照舊開本機回合經 MCP(看它歸零再拿掉這條)
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);   // 聊天欄收著就先展開:過程在那裡
   Object.assign(UPD, { done: null, cloudSid: null, session: { startAt: now, lastTurnAt: now, fromCv: c.config_version || null, nv: c.latest_config_version || null } });
-  const sending = csSendAway(t("up.c.msg"), { viewing: { env: "cloud" } }), sid = CS.away.sid;
+  const sending = csSendAway(t("up.c.msg"), { viewing: { env: "cloud" }, src: "button" }), sid = CS.away.sid;
   UPD.cloudSid = sid; UPD.sayTo = sid;   // 舊路:結果行寫進送出那一句的那一條(眼前這條在跑就是新開的那條)
   const sentOk = await sending;
   // 沒送出去(版本被停用等)、或那一條在回來之前就結束了(同步拋錯):不進更新期間。只看送出的那一條,別條在跑不算
@@ -1977,7 +1977,7 @@ function themeShown() { if (document.documentElement.getAttribute("data-theme") 
 window.addEventListener("blave:theme", themeShown);
 $("set-terms").addEventListener("click", () => window.blave.openExternal(legalUrl("terms_of_service")));   // 服務條款:跟版本資訊同一塊(設定 › 一般 › 關於)
 $("set-privacy").addEventListener("click", () => window.blave.openExternal(legalUrl("privacy_policy")));
-$("btn-send").addEventListener("click", () => (running ? stopTurn() : sendDraft()));
+$("btn-send").addEventListener("click", () => (running ? stopTurn() : sendDraft("input")));
 // 注音/日文選字時的 Enter 是「確定候選字」,不是送出。逐字照 web 工作頁
 // (workspace.html:21913-21933)的三道守衛:Safari 會在這個 keydown 之前就發
 // compositionend,所以 composing 已經是 false —— 那顆 Enter 帶 keyCode 229
@@ -1997,7 +1997,7 @@ $("ta").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !taComposing() && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault();
     if (running && $("ta").value.trim()) { busySendTell(); return; }   // 沒送出去要講:不然 Enter 按了像壞掉(#71)
-    sendDraft();
+    sendDraft("input");
   }
 });
 
@@ -2882,7 +2882,7 @@ function rpRobAsk(name, opener, begin, info) {
   const msg = grid ? t(grid.single ? "rob.msgRescan1" : "rob.msgRescan", { display_name, name, start: now.start || D, end: now.end || D, fee: now.fee || D, ...grid.raw }) : t("rob.msgScan", { display_name, name });
   return new Promise((resolve) => confirmBox({ title: t(grid ? "rob.btnRescan" : "rob.btnScan"), lines: grid ? [t(grid.single ? "rob.cfLead1" : "rob.cfLead")] : [], extra, ok: t("rob.cfOk"), opener, env: rpBag() === RPC ? "cloud" : undefined,
     // begin():同樣本外驗證,送出前先記「這一支正在送」(暖機那段不顯示「agent 正在回覆上一則訊息」,稽核 P2-1)
-    onOk: () => { if (typeof begin === "function") begin(); const p = csSendAway(msg), at = CS.away; p.then((ok) => { if (ok) trackFeature("scan_requested"); resolve(ok ? at : false); }, () => resolve(false)); } }));
+    onOk: () => { if (typeof begin === "function") begin(); const p = csSendAway(msg, { src: "button" }), at = CS.away; p.then((ok) => { if (ok) trackFeature("scan_requested"); resolve(ok ? at : false); }, () => resolve(false)); } }));
 }
 /* 回合開始 / 結束:參數掃描分頁的「已送出」跟著換態。就地改鈕;結果頁的「已送出」翻面時模組自己整片重畫(焦點交給分頁鈕) */
 function rpRobSync() {
@@ -2971,7 +2971,7 @@ function rpWfAsk(name, lookback, step, rerun, opener, begin) {
     lines: (behindMaybe ? [t("wf.needUpdate")] : []).concat([t("wf.emptyBoundary"), t("wf.confirmBody")]), ok: t("rob.cfOk"), opener, env: cloud ? "cloud" : undefined,
     // begin():送出前先記「這一支正在送」,暖機那段(running 已 true、還沒回來)畫成已送出而不是「agent 正在回覆上一則訊息」(稽核 P2-1)
     // 新的一次送出:補抓的次數重新起算(不然上一段抓滿 8 次、中間沒切過視窗的話,這一段一次都不抓;0.1.11 code 複驗 R-P2-1)
-    onOk: () => { if (typeof begin === "function") begin(); rpWfAuto.delete(name); const p = csSendAway(t("wf.msgRun", { name, lookback: String(lookback), step: String(step) })), at = CS.away; p.then((ok) => { if (ok) trackFeature("wf_requested"); resolve(ok ? at : false); }, () => resolve(false)); } }));
+    onOk: () => { if (typeof begin === "function") begin(); rpWfAuto.delete(name); const p = csSendAway(t("wf.msgRun", { name, lookback: String(lookback), step: String(step) }), { src: "button" }), at = CS.away; p.then((ok) => { if (ok) trackFeature("wf_requested"); resolve(ok ? at : false); }, () => resolve(false)); } }));
 }
 // 雲端主機太舊:去設定 › 一般、焦點在「更新雲端主機」(同 versions.js verNeedUpdate)——電腦版更新雲端一律開本機回合走 MCP,不觸發雲端回合
 function rpWfUpdate() { setOpen().then(() => { setCat("display"); const b = $("set-upc-btn"); if (b && !b.hidden) b.focus(); }); }
@@ -4391,7 +4391,8 @@ function stopRestore(text, attachments) {   // attachments:那一句帶的整份
   autosize(); ta.focus();
 }
 const bootSendParked = () => typeof CS !== "undefined" && CS.bootSend === true;
-async function sendDraft() {
+// src:送出鈕與 Enter 是 input;建議托盤點了直接送(suggest.js sugSend)是 button
+async function sendDraft(src) {
   if (typeof envInputGate === "function" && envInputGate()) return;
   // 前一句還停在 CS.boot 等分頁接回(還沒設 running):同回合中按 Enter,字留在輸入框。不然接回後這句在 submitMessage 撞 running、無聲不見
   if (bootSendParked() && ($("ta").value.trim() || attachedFiles.length)) { busySendTell(); return; }
@@ -4401,7 +4402,7 @@ async function sendDraft() {
   if (typeof sugSnap === "function") sugSnap(msg); if (typeof formSnap === "function") formSnap(msg); if (typeof ansSnap === "function") ansSnap(msg);   // 清空之前先記這句用沒用建議、澄清表單、答案鈕(renderer/suggest.js、form.js、answers.js;跑起來才結算)
   $("ta").value = ""; autosize();
   // chip 由 submitMessage 在送出去的那一刻清(安裝失敗後按「重試」送出的也走那裡);沒送出去的路(busy / 版本閘 / 引擎起不來)把句子還原到輸入框、檔也留著,不靜默消失
-  await submitMessage(msg, { typed: true, attachments });
+  await submitMessage(msg, { typed: true, attachments, src });
 }
 /* 每輪狀態歸零。畫面送出的(submitMessage)與畫面外開跑的(手機那一輪,chattabs.js 的 started)都要經過:
    漏了的話 liveBubble 還指著上一輪的回覆泡泡——下一輪一碰工具就把它拔掉,沒碰工具就把新回覆接進那顆舊泡泡(0.1.42 手機實測) */
@@ -4411,8 +4412,10 @@ function turnFresh(bubble) {
   turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null; turnEnv = "local"; turnFromKf = null; turnRec = recNew(); turnSeen = true;
   if (!bubble && typeof ansSettle === "function") ansSettle(null);   // 畫面外開跑的一輪(手機、別的裝置):答案鈕收掉(renderer/answers.js)
 }
-/* 真的送出一句話。回傳這一輪有沒有跑起來(「再送一次」要知道)。不碰輸入框的字;這一句帶的檔送出去了就把 chip 清掉。 */
-async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / 拉回」確認框送的那句才有(handoff.js);重送(lastUserText)不帶
+/* 真的送出一句話。回傳這一輪有沒有跑起來(「再送一次」要知道)。不碰輸入框的字;這一句帶的檔送出去了就把 chip 清掉。
+   opts.handoff:目前沒有呼叫點帶(送上雲端／拉回 0.1.47 起改走直接指令,handoff.js 不經這裡);帶了這一輪就算動到雲端主機、失敗卡不給重送。
+   opts.src:這句從哪送出,只給 chat_sent 埋點(值見 shell/telemetry.js FEATURE_EXTRA;沒帶記 other,tests/check_shell_telemetry.js 掃每個送出點都帶) */
+async function submitMessage(msg, opts) {
   rsArm();   // 每個送出入口都經過這裡:回覆音的 AudioContext 先建好
   // 剛進工作頁、tabsRestore 還在讀分頁記憶:等它接回再送,這句才落在接回的那條分頁(沒有 CS.loaded 會在 tabsTrackParallel 炸成「引擎準備失敗」)。
   // csSendAway 的呼叫端裡會同步讀 CS.away 的(策略庫、報告、掃描、雲端更新)在分頁接回前沒有畫面可按,這裡不替它們回填
@@ -4512,7 +4515,7 @@ async function submitMessage(msg, opts) {   // opts.handoff:「送上雲端 / �
       if ((r.started || r.queued) && typeof sugSettle === "function") sugSettle(msg);   // 用了建議 / 沒用建議,回合真的送出去才算(renderer/suggest.js)
       // 送出去了才清 chip(還掛著同一個檔才清:送出途中換掛的不動)。放在這裡不放 sendDraft:安裝失敗後按「重試」送出的那句不經 sendDraft,chip 留著的話下一句會再帶一次同一個檔
       if ((r.started || r.queued) && attachments.length) { if (T === CS.cur && attachedFiles === attachments) setAttachments([]); else if (T.composer.files === attachments) T.composer.files = []; }
-      if (r.started || r.queued) { trackFeature("chat_sent"); for (const k of attachKinds(attachments)) trackFeature(ATTACH_FEATURE[k]); if (attachments.length > 1) trackFeature("attach_multi"); }
+      if (r.started || r.queued) { trackFeature("chat_sent", { src: opts && typeof opts.src === "string" ? opts.src : "other" }); for (const k of attachKinds(attachments)) trackFeature(ATTACH_FEATURE[k]); if (attachments.length > 1) trackFeature("attach_multi"); }
       if (r.started) { busyStart(); return true; }
       if (r.queued) { tabsQueued(T, true); return true; }   // 排隊行＋〔取消排隊〕;輪到時主行程送 started 才亮指示器
       turnSeen = false;   // 這一句沒開跑(busy = 主行程說這條還有一輪在跑):那一輪這個畫面沒有從頭看到
@@ -4764,7 +4767,7 @@ function faultCard() {
 let lastUserText = "", lastUserAttachments = [];   // 上一句的字與它帶的清單(各自記來源 file / paste;沒帶 = [])
 const resendable = () => !!(lastUserText || lastUserAttachments.length);   // 純附件那句(字是空的)也能重送;手機那一輪清空 = 付完款不自動接續
 function canResend() { return !running && resendable(); }
-function resendLast() { return canResend() ? submitMessage(lastUserText, { attachments: lastUserAttachments }) : Promise.resolve(false); }
+function resendLast() { return canResend() ? submitMessage(lastUserText, { attachments: lastUserAttachments, src: "auto" }) : Promise.resolve(false); }
 /* 那一輪出了「中途斷了」或「步驟超限」(card.rec.kf)時,上面那張既有卡的「這一輪沒有跑」換成「沒有跑完」(fault.*Part;回合結束 kfShow 照記錄重畫)。
    卡上的〔再送一次〕送的是那張卡那一輪的記錄(card.rec),不讀分頁當下的 lastUserText:兩輪之後按舊卡,送出的仍是那一輪的句子、附件與操作對象。
    recNew = 不是這個畫面送出的那一輪(手機來的、重載後接上的):沒有可送的原句。kf = 那一輪出了「中途斷了」(part)或「步驟超限」(max),
@@ -4779,7 +4782,7 @@ function recGated(viewing) {
 function resendRec(rec, fromKf) {
   if (running) { busySendTell(); return Promise.resolve(false); }
   if (!recCan(rec) || recGated(rec.viewing)) return Promise.resolve(false);
-  return submitMessage(rec.text, { attachments: rec.attachments, typed: rec.typed, fromKf: fromKf || null, ...(typeof rec.note === "string" ? { note: rec.note } : {}), ...(rec.viewing ? { viewing: rec.viewing } : {}) });
+  return submitMessage(rec.text, { attachments: rec.attachments, typed: rec.typed, src: "resend", fromKf: fromKf || null, ...(typeof rec.note === "string" ? { note: rec.note } : {}), ...(rec.viewing ? { viewing: rec.viewing } : {}) });
 }
 // okText:字或回傳字的函式(函式才跟著換語言,見 sysRelang)
 function resendState(card, okText) {
@@ -6050,7 +6053,7 @@ function kfShow(pick, rec, raw) {
     trackEvent("fault_act", { on: spec.act === "check" ? "check" : kind + "_resend" });
     if (running) { busySendTell(); return; }
     // 〔確認做到哪〕送固定句,對象照那一輪的記錄
-    const ok = spec.act === "check" ? !recGated(rec.viewing) && await submitMessage(t(cloud ? "kf.msgCheck.cloud" : "kf.msgCheck"), { viewing: rec.viewing }) : await resendRec(rec, kind);
+    const ok = spec.act === "check" ? !recGated(rec.viewing) && await submitMessage(t(cloud ? "kf.msgCheck.cloud" : "kf.msgCheck"), { viewing: rec.viewing, src: "button" }) : await resendRec(rec, kind);
     if (ok) { sent = true; paint(false); $("ta").focus(); }
   }
   // 放進輸入框、不送出;框裡已經有字就不蓋,只聚焦

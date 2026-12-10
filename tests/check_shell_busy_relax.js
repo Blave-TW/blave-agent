@@ -105,7 +105,7 @@ function rig(tabs, main) {
   const hoAsk = fnOf(ho, "hoAsk"), xpAsk = fnOf(xp, "xpAsk");
   ok("⑤ 送上雲端:按下先看、框開著的期間再看一次;0.1.47 起同一支同方向還在搬看 HO.jobs(app 直接搬,不開對話分頁)", /const once = hoBlocked\(dir, id\);\n  if \(once\) \{ hoTellBlocked\(once\); return; \}/.test(hoAsk)
     && /const again = hoBlocked\(dir, id\); if \(again\) \{ hoTellBlocked\(again\); return; \}/.test(hoAsk) && /HO\.jobs\.set\(key, job\); hoJobPaint\(\);/.test(ho) && !/csSendAway|csOnceMark/.test(hoAsk));
-  ok("⑤ 轉出:同一支同平台同一套;別的平台照轉", /const onceKey = "xp:" \+ target \+ ":" \+ id/.test(xpAsk) && /const again = csOnceLive\(onceKey\)/.test(xpAsk) && /const sending = csSendAway\(msg\); csOnceMark\(onceKey\);/.test(xpAsk)); }
+  ok("⑤ 轉出:同一支同平台同一套;別的平台照轉", /const onceKey = "xp:" \+ target \+ ":" \+ id/.test(xpAsk) && /const again = csOnceLive\(onceKey\)/.test(xpAsk) && /const sending = csSendAway\(msg, \{ src: "button" \}\); csOnceMark\(onceKey\);/.test(xpAsk)); }
 
 // ── ⑥ ──
 { const inst = [], tr = [], env = { LIB: { pending: new Map(), installed: {}, noNew: null, cloudWait: null }, RP: { list: [] }, sessionId: "s1", libTrack: (n) => tr.push(n), libSync() {}, libEnv: () => env.E, E: "local", wcPaint: undefined,

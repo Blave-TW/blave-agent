@@ -544,7 +544,7 @@ async function rptSend() {
   const before = new Set((RPT.data[env] || []).map(rptKey));
   let ok = false;
   let at = null;
-  try { const sp = csSendAway(msg, { note: rptNote(desc) }); at = CS.away; ok = await sp; } catch (_) { ok = false; }
+  try { const sp = csSendAway(msg, { note: rptNote(desc), src: "form" }); at = CS.away; ok = await sp; } catch (_) { ok = false; }
   RPT.sending = false;
   rptNewLock(false);
   if (!ok) { RPT.fail = true; rptNewPaint(); return; }   // 框留著、欄位不清、鈕回復,腳放那一句:讓人原樣重送

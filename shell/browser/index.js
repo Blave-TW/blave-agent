@@ -270,7 +270,7 @@ function createBrowser(o) {
       if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason }); tabs.failed(t.id, reason); }
     });
     wc.on("render-process-gone", () => { if (t.status === "loading" || t.status === "ready") { emit("page_fail", { id: t.id, reason: "network" }); tabs.failed(t.id, "network"); } });
-    // 接手:用戶在展開的那一頁點或打字(agent 自己的輸入 300ms 內不算)
+    // 接手:用戶在展開的那一頁點或打字(agent 自己的輸入 600ms 內不算)
     wc.on("input-event", (_e, inp) => {
       if (v.agentInputting || Date.now() - v.agentInputAt < 600) return;
       if (inp.type !== "mouseMove") { v.userInputAt = Date.now(); v.userInputs = (v.userInputs || 0) + 1; }   // 用戶 3 秒內碰過這一頁 → 讀取帶不跟著捲;計數給 autoHandback 比前後

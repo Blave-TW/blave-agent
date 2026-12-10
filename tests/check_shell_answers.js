@@ -101,9 +101,9 @@ for (const [name, items, want] of [
   ctx.now = A().shownAt + 100; btns[1].fire("click");
   ok("畫出來 --motion-base(180ms)內按不算", ctx.sent.length === 0);
   ctx.now = A().shownAt + 200; ta.value = "我的草稿"; ctx.sendOk = false; btns[1].fire("click");
-  ok("送不出去:鈕留著、inflight 清掉、不記", !!A().live && A().inflight === null && ctx.events.length === 0 && J(ctx.sent) === J([["先不要", { typed: true }]]));
+  ok("送不出去:鈕留著、inflight 清掉、不記", !!A().live && A().inflight === null && ctx.events.length === 0 && J(ctx.sent) === J([["先不要", { typed: true, src: "button" }]]));
   ctx.sendOk = true; ctx.sent = []; btns[1].fire("click");
-  ok("按鈕:那句原句送出(typed,跟輸入框同一條路)、草稿留著", J(ctx.sent) === J([["先不要", { typed: true }]]) && ta.value === "我的草稿");
+  ok("按鈕:那句原句送出(typed,跟輸入框同一條路;chat_sent 記 src button)、草稿留著", J(ctx.sent) === J([["先不要", { typed: true, src: "button" }]]) && ta.value === "我的草稿");
   ctx.ansSettle("先不要");
   ok("回合真的送出去:整組立刻拿掉、記 answer_sent pos=2、焦點回輸入框", !A().live && live.parentNode === null && J(ctx.events) === J([["answer_sent", { pos: "2" }]]) && focused === "ta");
   ctx.events = [];

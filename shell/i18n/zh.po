@@ -13734,6 +13734,10 @@ msgstr "達錢行情：連接檢查的結果類別、連上與解除，不含報
 msgid "priv.c.feat.19"
 msgstr "團隊：建立、同意、移除等操作類別，不含人名與金額"
 
+# feature_used chat_sent 的 src(值與送出點見 api openclaw/desktop_telemetry_registry.json 的 chat_sent);只記類別,不含句子
+msgid "priv.c.feat.20"
+msgstr "送出對話時，記怎麼送出的類別，例如打字、按鈕或自動"
+
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
 msgstr "達錢 TOUCHANCE"

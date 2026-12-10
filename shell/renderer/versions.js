@@ -401,7 +401,7 @@ async function verLoad(side, n) {
    不經 agent、不展開聊天欄。這台電腦的 lib 跟 app 同包,不出更新框(真的舊了由 ack 的 UPDATE_REQUIRED 接住) */
 function verSend(msg) {
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);   // 聊天欄收著就先展開:過程在那裡
-  return csSendAway(msg);
+  return csSendAway(msg, { src: "button" });
 }
 function verBoxCtx(side, B) {
   const cloud = side === "cloud", display = VER.safeName(B.data.displayName) || B.name;   // 規則只有一份,在 strategy_versions.js(稽核 S4)

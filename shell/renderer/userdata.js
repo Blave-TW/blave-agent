@@ -697,7 +697,7 @@ async function udFillSend(m) {
     csStartNew({ force: true, quiet: true });
     const T = CS.loaded;
     if (T && typeof CS_QUIET !== "undefined") CS_QUIET.add(T.sid);   // 結果在框裡:這一輪做完不標未讀、不播報,通知不放 agent 的話(設計稽核 M8)
-    const p = submitMessage(msg);
+    const p = submitMessage(msg, { src: "button" });
     m.turn = { sid: T ? T.sid : sessionId, seq: turnSeqMine };
     if (prev && prev !== T && typeof tabShow === "function" && !prev.closed && !prev.dead) tabShow(prev);
     if ((await p) === false) udQuietDrop(m);   // 沒開跑:tabsOnEnd 不會來拿掉,不拿掉的話用戶在那條分頁講的第一輪會被靜音
@@ -873,7 +873,7 @@ function scDescPaint() {
 function scGive(text) {
   const s = String(text || "").trim(); if (!s) { const ta = $("udm-desc"); if (ta) ta.focus(); return; }
   udModalClose();
-  try { csStartNew(); submitMessage(t("sc.msgWrite") + s); } catch (_) { /* 送不出去:框已關,用戶照常可以自己講 */ }
+  try { csStartNew(); submitMessage(t("sc.msgWrite") + s, { src: "form" }); } catch (_) { /* 送不出去:框已關,用戶照常可以自己講 */ }
 }
 // 結果卡:這條對話的 agent 試跑成功的草稿(主行程從 tmp/collect 找 sid 一樣、有 try.json 的)。手機送出的那一輪 sid 不是這裡的,找不到
 // 只出這一輪寫出(試跑)的草稿:card.at = try.json 的時間,不早於回合開始(since)。同一條對話之後的每一輪不再重複掛
@@ -1224,7 +1224,7 @@ async function scFix(D, why) {
   const k = ["empty", "blocked", "changed", "gate"].includes(why) ? why : "fail";
   try {
     csStartNew();
-    const sent = await submitMessage(t("sc.msgFix." + k, { name: D.name, id: D.id }));
+    const sent = await submitMessage(t("sc.msgFix." + k, { name: D.name, id: D.id }), { src: "button" });
     if (sent !== false) trackFeature("ud_sc_fix");
   } catch (_) { /* 送不出去就不記 */ }
 }

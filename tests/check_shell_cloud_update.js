@@ -70,7 +70,7 @@ const reset = (s) => { cloudSt = s; TR_BAGS.cloud.st = s; running = false; sent 
   ok("…取消(不叫 onOk):什麼都不送、不進更新期間;onCancel 記 cloud_upd_cancel", sent.length === 0 && UPD.session === null && typeof b.onCancel === "function" && (b.onCancel(), tracked[tracked.length - 1] === "cloud_upd_cancel"));
   tracked = [];
   if (typeof b.onOk === "function") { b.onOk(); await new Promise((r) => setImmediate(r)); }
-  ok("…按「開始更新」(舊 runtime,報告沒有 can_ws_update):照既有路徑在本機聊天送 up.c.msg(viewing env:cloud)、開一段更新期間、記 cloud_upd_legacy", sent.length === 1 && sent[0][0] === "up.c.msg" && JSON.stringify(sent[0][1]) === '{"viewing":{"env":"cloud"}}' && !!UPD.session && UPD.session.fromCv === "2026-10-04-c" && JSON.stringify(tracked) === '["cloud_upd_legacy"]');
+  ok("…按「開始更新」(舊 runtime,報告沒有 can_ws_update):照既有路徑在本機聊天送 up.c.msg(viewing env:cloud)、開一段更新期間、記 cloud_upd_legacy", sent.length === 1 && sent[0][0] === "up.c.msg" && JSON.stringify(sent[0][1]) === '{"viewing":{"env":"cloud"},"src":"button"}' && !!UPD.session && UPD.session.fromCv === "2026-10-04-c" && JSON.stringify(tracked) === '["cloud_upd_legacy"]');
 
   reset(st("unconfirmed", { report: { venue: "paper", reconciler: { stopped: { reason: "machine_restart", gated: false } } } })); await upCloudUpdate();
   ok("重開沒能確認停住(unconfirmed,模擬也算)→ 跳確認;狀態句換成「換成新版後會先停住」那句(不寫用新版重新啟動);lede 照帶版號;footWhere 寫模擬", boxes.length === 1 && sent.length === 0 && /模擬/.test(boxes[0].footWhere || "")

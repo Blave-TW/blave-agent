@@ -4885,7 +4885,7 @@ app.whenReady().then(() => {
   // 切換的當下打一次 account_status:它帶著開關狀態,api 的提醒信立刻知道(沒登入就不打)
   ipcMain.handle("telemetry-set", (e, on) => { if (!fromOurPage(e)) return false; tm().setEnabled(on === true); accountStatus(); return tm().isEnabled(); });
   // 功能被使用(renderer 的 trackFeature):name 由 telemetry.js 對 feature_used 白名單驗,renderer 給的字不可信、不在表上就整則不送
-  ipcMain.on("track-feature", (e, name) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(name))) tm().track("feature_used", { name }); });
+  ipcMain.on("track-feature", (e, name, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(name))) tm().track("feature_used", { name, src: props && typeof props === "object" ? props.src : undefined }); });   // src 只有 telemetry.js FEATURE_EXTRA 點名的 name 收得進去
   // 卡在哪一步(renderer 的 trackEvent):事件要在 FROM_RENDERER 上,屬性值再由 telemetry.js 對列舉驗
   ipcMain.on("track-event", (e, ev, props) => { if (fromOurPage(e) && (USER_DATA_ON || !udTmName(ev)) && (TEAM_ON || !teamTmName(ev)) && require("./telemetry").FROM_RENDERER.includes(ev)) tm().track(ev, props); });
   /* 內建瀏覽器(renderer/browser.js):畫面只送分頁 id、中欄的 bounds 與用戶的動作;網址只有用戶自己在網址列打的那一條(照樣過網路層政策)。

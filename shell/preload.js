@@ -186,7 +186,7 @@ contextBridge.exposeInMainWorld("blave", {
   telemetryGet: () => ipcRenderer.invoke("telemetry-get"),
   telemetrySet: (on) => ipcRenderer.invoke("telemetry-set", on),
   telemetryInstallId: () => ipcRenderer.invoke("telemetry-install-id"),
-  trackFeature: (name) => ipcRenderer.send("track-feature", name),   // 功能被使用:只有白名單裡的名字會落表(主行程驗)
+  trackFeature: (name, props) => ipcRenderer.send("track-feature", name, props),   // 功能被使用:只有白名單裡的名字會落表(主行程驗);props 目前只有 chat_sent 的 src
   trackEvent: (ev, props) => ipcRenderer.send("track-event", ev, props),   // 卡在哪一步:事件與屬性值都由主行程對白名單驗
   featureFlags: () => ipcRenderer.invoke("feature-flags"),
   // 自帶資料來源:金鑰的值只經過 dataSrcSave／dataSrcSaveMany 一次;其餘三支只有名稱

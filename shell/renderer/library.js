@@ -1369,7 +1369,7 @@ async function libSend(s, o) {
     }
     LIB.pending.get(s.id).stage = "turn"; libSync();
   }
-  const sent = csSendAway(send, opts), at = CS.away;
+  const sent = csSendAway(send, Object.assign({}, opts, { src: "button" })), at = CS.away;
   if (LIB.pending.has(s.id)) LIB.pending.get(s.id).sid = at.sid;   // 代下載那段的 pending(stage turn)也只認這一條
   sent.then((ok) => {
     if (ok) {

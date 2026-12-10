@@ -165,8 +165,8 @@ const EVENTS = {
   // 首開 A/B 分到哪一組(renderer/market.js abFirstLoad;mainmarket.js abPick 對半分那段才送;api 先上)。每安裝一次,當分母;
   // 第一個回覆、做出策略照舊看 first_reply_done／strat_created,用 install_id 接這一列分組
   ab_first_reply: { g: ["a", "b"] },
-  // 用了哪個功能:名字是白名單(canon .claude/docs/product-telemetry.md 的登記表;api 端 desktop_telemetry.EVENTS 同一份),
-  // api 每安裝每 name 每 UTC 日去重——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
+  // 用了哪個功能:名字是白名單(每個名字的說明在 api/openclaw/desktop_telemetry_registry.json;api 端 desktop_telemetry.EVENTS 同一份),
+  // api 每安裝每 name 每 UTC 日去重(chat_sent 另分 src,見 FEATURE_EXTRA)——回答「誰、哪天、用過哪些功能」,不做逐點擊計數。library_* 的送出點在 renderer/library.js(libTrack),
   // reports_* 在 renderer/reports.js、strategy_new 在 renderer/newstrategy.js(都經 libTrack)。
   // library_comm:0.1.6 起沒有送出點(社群段平鋪了),但 0.1.5 舊外殼還在送、api 端要繼續收,兩端順序又要一致——等 0.1.5 退場再拿掉
   // settings_datasrc:0.1.71 起停送(設定 › 資料來源那一類拿掉,金鑰搬進資料頁);0.1.70 以前的外殼還在送,同 library_comm 留著
@@ -295,7 +295,9 @@ const EVENTS = {
     // 進出場紀錄的交易地圖(0.1.27;renderer/report-trades.js):點清單一列跳到那段部位、點圖上箭頭、用交易地圖移範圍(拖、點、方向鍵)。取消選取不記
     "trades_row_pick", "trades_mark_pick", "trades_map_move",
     // 回合中的鎖(0.1.27;renderer/busy.js,設計 spec busy-lock-2026-10 §4):點了被鎖的更新／績效刷新或再跑一次／回覆中那條的刪除／切換或新對話／
-    // 送一句話(Enter、送一句的鈕)／還原／刪策略各一個名字;lock_fix = 按了原因句的補救(停止／查看)。lock_switch、lock_send 第二期(多對話並行)起不再送
+    // 送一句話(Enter、送一句的鈕)／還原／刪策略各一個名字;lock_fix = 按了原因句的補救(停止／查看)。lock_switch 第二期(多對話並行)起不再送;
+    // lock_send 仍在送:送一句被擋、寫在輸入框上方那一行(busy.js busySendTell)、回合中按新增報告(reports.js rptBusyTell)、
+    // 更新雲端主機被那條回合擋下(busy.js BUSY_FEATURE 的 cloudUpd)
     "lock_update", "lock_perf", "lock_chat_del", "lock_switch", "lock_send", "lock_fix", "lock_restore", "lock_del",
     // 策略頁首「加到策略組合」(0.1.27;renderer/portfolio.js poAdd,spec tw-holdings-a1 §9):po_add = 按了填色那顆、po_add_go = 已在組合裡的描邊「到策略組合」;
     // po_add_saved = 從那顆進來的草稿存成功(trSaveAmounts);po_save_orders = 存金額框按的是「儲存並下單」且存成功。不帶策略名與金額
@@ -559,6 +561,10 @@ const SID_ON = ["strat_created", "strat_backtested", "strat_deployed"];
 /* update_failed 的 loc／err(Mac 更新卡在唯讀位置的根因;值的意思在 updater.js appLocation／updateErrKind)。api 收在 EXTRA_PROPS,值同一份(tests 比對)。
    選填:整組都對才帶,一個不對整組不帶、事件照送。不進每日去重鍵:一天同一個 stage 仍只送第一則,列數口徑跟以前一樣 */
 const EXTRA = { update_failed: { loc: ["apps", "volume", "translocated", "other_writable", "other_ro", "na"], err: ["readonly", "signature", "permission", "other", "none"] } };
+/* feature_used 單一 name 的第二格。api 收在 EXTRA_PROPS["feature_used:<name>"],值同一份(tests 比對)。選填:不對就不帶、事件照送。
+   跟 EXTRA 不同,這格進每日去重鍵:chat_sent 每個 src 每天各送一則,不然當天先代送了,之後自己打字就量不到。
+   src 的值由 renderer 各送出點給(submitMessage opts.src),意思見 api 登記 JSON 的 chat_sent */
+const FEATURE_EXTRA = { chat_sent: { src: ["input", "button", "form", "resend", "auto", "other"] } };
 const SID_RE = /^[0-9a-f]{16}$/;
 const SID_KEY_RE = /^[0-9a-f]{64}$/;
 // 畫面(track-event)只准送這幾個;里程碑(app_first_open、login_done…)與主行程自己判的(plan_start_res、update_failed)不收
@@ -641,6 +647,8 @@ function createTelemetry(opts) {
       if (once && (s.sent.indexOf(event) >= 0 || inflight.has(event))) return false;
       const b = body(event, props);
       if (!b) return false;
+      const fx = event === "feature_used" ? FEATURE_EXTRA[b.props.name] : null;
+      if (fx && props && Object.keys(fx).every((k) => typeof props[k] === "string" && fx[k].indexOf(props[k]) >= 0)) for (const k of Object.keys(fx)) b.props[k] = props[k];
       // 每日一次的事件:鍵 = 事件 + 那一格屬性值(白名單驗過的那個,不是呼叫端給的原字);今天送過 / 送出中都不再出門
       const daily = DAILY.indexOf(event) >= 0, key = daily && DAILY_ONE.indexOf(event) < 0 ? event + ":" + Object.values(b.props).join(":") : event;
       if (daily && (dailyKeys().indexOf(key) >= 0 || inflight.has(key))) return false;
@@ -812,5 +820,5 @@ function sessionOpen(file) {
 }
 const sessionClose = (file) => sessionMark(file, true);
 
-module.exports = { createTelemetry, EVENTS, EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
+module.exports = { createTelemetry, EVENTS, EXTRA, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
   rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

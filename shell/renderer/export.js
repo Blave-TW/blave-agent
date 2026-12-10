@@ -182,7 +182,7 @@ function xpAsk(target, opener) {
       const msg = xpMsg(target, id, xpTpl(), typeof fixedName === "function" ? fixedName(id) : id); if (!msg) return;
       const again = csOnceLive(onceKey); if (again) { onceTell(again); return; }   // 框開著的期間另一條已經送了
       if (paneSt.chat.off) paneToggle("chat", false);                     // 聊天欄收著就先展開:轉的過程在那裡
-      const sending = csSendAway(msg); csOnceMark(onceKey);
+      const sending = csSendAway(msg, { src: "button" }); csOnceMark(onceKey);
       sending.then((ok) => { if (ok) trackFeature(XP_FEATURE[target]); });   // 跑起來才算用過(同 rpRobAsk)
     } });
   $("del-title").title = title;

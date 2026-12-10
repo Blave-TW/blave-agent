@@ -3460,7 +3460,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait) {
     } else { const sn = trEl("span", "spin16"); sn.setAttribute("aria-hidden", "true"); sp.append(sn, busy); }
     return sp;
   };
-  // 等訊號時有策略在報錯:不轉圈、不等 1 分鐘,直接講是哪支(trStartFail);開框那一刻記一次 start_sig_fail(每天一列)
+  // 等訊號時有策略在報錯:不轉圈、不等 1 分鐘,直接講是哪支(trStartFail);trAskStart 每跑一次都記 start_sig_fail(開框、狀態變了重畫、〔再試一次〕、按下時重算),外殼每日去重,所以每天一列
   const sigFail = sigWait ? trStartFail(r) : null;
   if (sigFail) trackFeature("start_sig_fail");
   const catchWhy = recomputing ? t("tr.cloud.recomputing")

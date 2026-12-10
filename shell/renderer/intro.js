@@ -190,7 +190,7 @@ function introClose(how) {
 function introAsk() {
   introHide();
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
-  csSendAway(t("intro.msg")).then((ok) => { if (ok) trackFeature("intro_send"); });
+  csSendAway(t("intro.msg"), { src: "button" }).then((ok) => { if (ok) trackFeature("intro_send"); });
 }
 $("intro-ask").addEventListener("click", introAsk);
 $("intro-type").addEventListener("click", () => introClose("type"));

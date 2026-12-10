@@ -185,6 +185,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       if ((mm = /^"([a-z_]+)"$/.exec(arg))) names.push(mm[1]);
       else if ((mm = /^[^?]+ \? "([a-z_]+)" : "([a-z_]+)"$/.exec(arg))) names.push(mm[1], mm[2]);
       else if ((mm = /^([A-Z_]+_FEATURE)\[[^\]]+\]$/.exec(arg))) names.push(...(maps[mm[1]] || ["<unknown map " + mm[1] + ">"]));
+      // 第二格只給 FEATURE_EXTRA 點名的 name(chat_sent 的 src),名字照樣要字面
+      else if ((mm = /^"([a-z_]+)", \{ src: [^{}]+ \}$/.exec(arg)) && require("../shell/telemetry.js").FEATURE_EXTRA[mm[1]]) names.push(mm[1]);
       if (!names.length) bad.push(f + ": " + arg);
       for (const n of names) { used.add(n); if (FEATURES.indexOf(n) < 0) bad.push(f + ": " + n); }
     }
@@ -312,15 +314,15 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     && /function trSetTab\(tab, focus\) \{\n\s*TR\.tab = tab; TR\.landed = true;\n\s*trackFeature\(TR_TAB_FEATURE\[tab\]\);/.test(trSrc)
     && /\(!mg && trPickOff\(\)\)\) return;\n\s*psMode = [^\n]*\n\s*if \(!mg\) trackFeature\("strategy_picker"\);/.test(trSrc) && /if \(env === ENV\.cur\) \{ if \(via === "link"\) head\(\); return; \}\n\s*if \(env === "cloud"\) trackFeature\("view_cloud"\);/.test(trSrc)
     && /\.then\(\(ok\) => \{ if \(ok\) trackFeature\("scan_requested"\); resolve\(ok \? at : false\); \}, \(\) => resolve\(false\)\)/.test(appSrc)
-    && /\.then\(\(ok\) => \{ if \(ok\) trackFeature\("wf_requested"\); resolve\(ok \? at : false\); \}, \(\) => resolve\(false\)\)/.test(appSrc) && /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent"\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); \}/.test(appSrc)
+    && /\.then\(\(ok\) => \{ if \(ok\) trackFeature\("wf_requested"\); resolve\(ok \? at : false\); \}, \(\) => resolve\(false\)\)/.test(appSrc) && /if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\); for \(const k of attachKinds\(attachments\)\) trackFeature\(ATTACH_FEATURE\[k\]\); if \(attachments\.length > 1\) trackFeature\("attach_multi"\); \}/.test(appSrc)
     && /turnStopping = true; turnStopped = true; sendBtnSync\(\);\n\s*if \(!\(T && T\.queued\)\) trackFeature\("chat_stop"\);/.test(appSrc)
     && /if \(cat === "src"\) srcLoad\(\);/.test(appSrc) && !/trackFeature\("settings_datasrc"\)/.test(appSrc) && /if \(cat === "plan"\) \{ planPaint\(\); trackFeature\("settings_plan"\);/.test(appSrc)
     && /trackFeature\(dir === "up" \? "handoff_cloud" : "handoff_pull"\);   \/\/ ack 成功才算用過/.test(hoSrc)
     && hoSrc.indexOf('trackFeature(dir === "up" ? "handoff_cloud"') > hoSrc.indexOf("if (!r || !r.ok) {", hoSrc.indexOf("async function hoRun(")));
   // 主行程:preload 只暴露 send、主行程只收自家頁面、名字交給 track()——表外的整則不送、表內的 props 只有 name 一格
-  t("接線:preload trackFeature → send(\"track-feature\");主行程 fromOurPage 才 tm().track(\"feature_used\", { name })",
-    /trackFeature: \(name\) => ipcRenderer\.send\("track-feature", name\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
-    && /ipcMain\.on\("track-feature", \(e, name\) => \{ if \(fromOurPage\(e\) && \(USER_DATA_ON \|\| !udTmName\(name\)\)\) tm\(\)\.track\("feature_used", \{ name \}\); \}\);/.test(mainSrc));   // 0.1.69 資料頁總開關關著時 ud_* 不送(check_shell_userdata_switch.js)
+  t("接線:preload trackFeature → send(\"track-feature\");主行程 fromOurPage 才 tm().track(\"feature_used\", { name, src })(src 由 telemetry.js FEATURE_EXTRA 驗)",
+    /trackFeature: \(name, props\) => ipcRenderer\.send\("track-feature", name, props\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
+    && /ipcMain\.on\("track-feature", \(e, name, props\) => \{ if \(fromOurPage\(e\) && \(USER_DATA_ON \|\| !udTmName\(name\)\)\) tm\(\)\.track\("feature_used", \{ name, src: props && typeof props === "object" \? props\.src : undefined \}\); \}\);/.test(mainSrc));   // 0.1.69 資料頁總開關關著時 ud_* 不送(check_shell_userdata_switch.js)
   { const x = mk(fs.mkdtempSync(path.join(TMP_ROOT, "d-")));
     t("主行程拒絕表外的 name:策略名 / 空字串 / 非字串 / 大小寫不對 / 缺 props 都不送", [{ name: "my alpha v7" }, { name: "" }, { name: ["chat_sent"] }, { name: { toString: () => "chat_sent" } }, { name: "Chat_Sent" }, {}, null].every((p) => x.tm.track("feature_used", p) === false) && x.sent.length === 0);
     t("表內的 name 送;每一個都送得出去;props 只有 name 一格、不帶多塞的欄位", FEATURES.every((n) => x.tm.track("feature_used", { name: n, strategy: "SECRET", symbol: "BTCUSDT" }) === true)); await tick();
@@ -503,6 +505,49 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       if (!fs.existsSync(apiPyU)) console.log("SKIP  api EXTRA_PROPS update_failed 比對(需要 monorepo 版面)");
       else { const m = /"update_failed": \{"loc": \(([^()]*)\),\s*"err": \(([^()]*)\)\}/.exec(fs.readFileSync(apiPyU, "utf8")), vals = (g) => [...g.matchAll(/"([^"]+)"/g)].map((v) => v[1]);
         t("api EXTRA_PROPS[\"update_failed\"] = 外殼這份(loc、err 逐字逐序;api 要先上)", !!m && JSON.stringify(vals(m[1])) === JSON.stringify(U.loc) && JSON.stringify(vals(m[2])) === JSON.stringify(U.err)); } }
+    // chat_sent 的 src(這句從哪送出):FEATURE_EXTRA 只點名 chat_sent;進每日去重鍵(每個 src 每天各一則);api EXTRA_PROPS["feature_used:chat_sent"] 同一份
+    { const { FEATURE_EXTRA } = require("../shell/telemetry.js"), SRC = ["input", "button", "form", "resend", "auto", "other"];
+      t("FEATURE_EXTRA 只有 chat_sent.src,六個值逐序、每個 ≤16 字、不含 ':';chat_sent 在 feature_used 白名單",
+        JSON.stringify(FEATURE_EXTRA) === JSON.stringify({ chat_sent: { src: SRC } }) && SRC.every((v) => v.length <= 16 && !v.includes(":")) && EVENTS.feature_used.name.includes("chat_sent"));
+      const xc = mk(fs.mkdtempSync(path.join(TMP_ROOT, "d-")));
+      const c1 = xc.tm.track("feature_used", { name: "chat_sent", src: "button" }); await tick();
+      const c2 = xc.tm.track("feature_used", { name: "chat_sent", src: "button" }); await tick();
+      const c3 = xc.tm.track("feature_used", { name: "chat_sent", src: "input" }); await tick();
+      const c4 = xc.tm.track("feature_used", { name: "chat_sent" }); await tick();
+      const c5 = xc.tm.track("feature_used", { name: "chat_sent", src: "幫我回測 BTC" }); await tick();
+      const c6 = xc.tm.track("feature_used", { name: "chat_stop", src: "input" }); await tick();
+      const props = xc.sent.map((b) => JSON.stringify(b.props));
+      t("chat_sent 帶 src:照送、只多 src;同日同 src 不重送、換 src 再送一則;不帶或值不對 = 不帶 src 的那一則(同日只一則);別的 name 帶 src 被丟",
+        c1 && !c2 && c3 && c4 && !c5 && c6 && JSON.stringify(props) === JSON.stringify(['{"name":"chat_sent","src":"button"}', '{"name":"chat_sent","src":"input"}', '{"name":"chat_sent"}', '{"name":"chat_stop"}']));
+      const apiPyC = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
+      if (!fs.existsSync(apiPyC)) console.log("SKIP  api EXTRA_PROPS feature_used:chat_sent 比對(需要 monorepo 版面或 BLAVE_API_DIR)");
+      else { const m = /"feature_used:chat_sent": \{"src": \(([^()]*)\)\}/.exec(fs.readFileSync(apiPyC, "utf8"));
+        t("api EXTRA_PROPS[\"feature_used:chat_sent\"] = 外殼這份(src 逐字逐序;api 要先上)", !!m && JSON.stringify([...m[1].matchAll(/"([^"]+)"/g)].map((v) => v[1])) === JSON.stringify(SRC)); }
+      const SH = path.join(__dirname, "..", "shell"), rd = (f) => fs.readFileSync(path.join(SH, f), "utf8");
+      t("src 一路帶到 chat_sent:renderer trackFeature 帶 props → preload 原樣轉 → 主行程只取 src 交給 telemetry.js 驗;submitMessage 沒帶記 other",
+        /function trackFeature\(name, props\) \{ try \{ window\.blave\.trackFeature\(name, props\); \}/.test(rd("renderer/app.js"))
+        && /trackFeature: \(name, props\) => ipcRenderer\.send\("track-feature", name, props\)/.test(rd("preload.js"))
+        && /ipcMain\.on\("track-feature", \(e, name, props\) => \{[^\n]*tm\(\)\.track\("feature_used", \{ name, src: props && typeof props === "object" \? props\.src : undefined \}\)/.test(rd("main.js"))
+        && /trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\)/.test(rd("renderer/app.js")));
+      // 每個送出點都要標 src(漏了會記成 other):掃 renderer 原文的 submitMessage(／csSendAway(／sendDraft( 呼叫
+      const PASS = ["submitMessage(msg, opts)", "submitMessage(msg, { typed: true, attachments, src })"];
+      const callEnd = (s, i) => { let d = 0, q = null; for (let j = i; j < s.length; j++) { const ch = s[j];
+        if (q) { if (ch === "\\") j++; else if (ch === q) q = null; continue; }
+        if (ch === '"' || ch === "'" || ch === "`") q = ch; else if (ch === "(") d++; else if (ch === ")" && --d === 0) return j + 1; } return -1; };
+      const scan = (src) => { const code = src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")), bad = [], ok = [];
+        for (const m of code.matchAll(/\b(submitMessage|csSendAway|sendDraft)\(/g)) {
+          const ls = code.lastIndexOf("\n", m.index) + 1, pre = code.slice(ls, m.index);
+          if (pre.includes("//") || /function\s+$/.test(pre)) continue;
+          const call = code.slice(m.index, callEnd(code, m.index + m[1].length));
+          const v = m[1] === "sendDraft" ? /^sendDraft\("([a-z]+)"\)$/.exec(call) : /\bsrc: "([a-z]+)"/.exec(call);
+          (PASS.includes(call) || (v && SRC.includes(v[1])) ? ok : bad).push(call); }
+        return { ok, bad }; };
+      const self = scan('submitMessage(x);\nsubmitMessage(x, { src: "typed" });\ncsSendAway(t("a(b)"), { src: "auto" });\n// submitMessage(x)\nsendDraft();\nsendDraft("input");');
+      t("送出點掃描自測:沒帶 src、值不在列舉、sendDraft 沒帶值會被抓;註解裡的不算", self.bad.length === 3 && self.ok.length === 2);
+      const all = fs.readdirSync(path.join(SH, "renderer")).filter((f) => f.endsWith(".js") && f !== "strings.js").map((f) => ({ f, r: scan(rd("renderer/" + f)) }));
+      const bad = all.flatMap(({ f, r }) => r.bad.map((c) => f + ": " + c.slice(0, 80))), n = all.reduce((a, { r }) => a + r.ok.length, 0);
+      if (bad.length) console.log("  沒標 src 的送出點:\n  " + bad.join("\n  "));
+      t(`renderer 每個 submitMessage／csSendAway／sendDraft 呼叫都帶列舉內的 src 或是轉手(找到 ${n} 個,12-10 是 29 個)`, !bad.length && n >= 29); }
     const { createUpdater } = require("../shell/updater.js"), stages = [];
     const mkAu = (rejectCheck) => { const h = {}; return { h, on: (ev, fn) => { h[ev] = fn; }, setFeedURL: () => {}, checkForUpdates: () => (rejectCheck ? Promise.reject(new Error("offline")) : Promise.resolve()), quitAndInstall: () => {} }; };
     const au = mkAu(false), nat = { on: (ev, fn) => { au.h["native:" + ev] = fn; } };

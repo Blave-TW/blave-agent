@@ -147,7 +147,7 @@ async function nsSend() {
   busy.append(sp, t("ns.sending")); fm.textContent = ""; fm.appendChild(busy);
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);   // 聊天欄收著就先展開:回覆在那裡
   let ok = false;
-  try { ok = await csSendAway(msg); } catch (_) { ok = false; }
+  try { ok = await csSendAway(msg, { src: "form" }); } catch (_) { ok = false; }
   NS.sending = false;
   nsLock(false);
   if (!ok) { NS.fail = true; nsRefresh(); return; }   // 框留著、欄位不清、鈕回復,腳放那一句
@@ -211,7 +211,7 @@ async function ideaSend() {
   $("idea-submit").textContent = t("ns.sending");
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);   // 聊天欄收著就先展開:回覆在那裡
   let ok = false;
-  try { ok = await csSendAway(msg); } catch (_) { ok = false; }
+  try { ok = await csSendAway(msg, { src: "form" }); } catch (_) { ok = false; }
   IDEA.sending = false;
   ideaLock(false); $("idea-submit").textContent = t("ns.submit");
   if (!ok) { IDEA.fail = true; ideaRefresh(); return; }   // 框留著、方向不清,腳放那一句

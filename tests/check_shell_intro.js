@@ -210,8 +210,8 @@ async function syncCase(reply, patch) {
   ok("首開 B2 接手:introTakeover 記 b2、拆監聽,只有選自己打才寫 introSeen;introInputs 帶 b2;market.js abFirstFire 在選自己打、或真的送出那句時才叫它",
     /INTRO\.b2 = true; introUnwatch\(\);\n\s*if \(seen\) Promise\.resolve\(\)\.then\(\(\) => window\.blave\.introSeen\(\)\)/.test(cutFn(src, "introTakeover")) && /b2: INTRO\.b2,/.test(cutFn(src, "introInputs"))
     && /const take = \(seen\) => \{ if \(typeof introTakeover === "function"\) introTakeover\(seen\); \};\n\s*if \(!MKT_VALUES\.includes\(a\)\) return take\(true\);/.test(cutFn(read(path.join(R, "market.js")), "abFire"))
-    && /take\(false\);\n\s*csSendAway\(t\("abfr\.msg\." \+ a\)\);/.test(cutFn(read(path.join(R, "market.js")), "abFire")));
-  ok("送出句是 intro.msg(文案長度豁免的形狀),鈕字另一個 key", src.includes('csSendAway(t("intro.msg"))') && /data-i18n="intro\.ask"/.test(html) && S.zh["intro.msg"] !== S.zh["intro.ask"]);
+    && /take\(false\);\n\s*csSendAway\(t\("abfr\.msg\." \+ a\), \{ src: "auto" \}\);/.test(cutFn(read(path.join(R, "market.js")), "abFire")));
+  ok("送出句是 intro.msg(文案長度豁免的形狀),鈕字另一個 key", src.includes('csSendAway(t("intro.msg"), { src: "button" })') && /data-i18n="intro\.ask"/.test(html) && S.zh["intro.msg"] !== S.zh["intro.ask"]);
 
   // ⑥ 示範影片
   const MEDIA = ["hero_demo_md.mp4", "hero_demo_zh_md.mp4", "hero_demo_poster.jpg", "hero_demo_zh_poster.jpg"];

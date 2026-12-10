@@ -352,7 +352,7 @@ async function main() {
   ok("未存變更的卡:只有「再試一次」", /if \(s\.tv === "unsaved"\) return ask\(t\("tv\.unsaved\.h"\), t\("tv\.unsaved\.p"\), e \? \[\["tv\.retry", "btn-out", \(\) => tvSend\(e\.ctx\)\]\] : null\);/.test(src));
   ok("只有用戶真的按才動(isTrusted);中欄只在按了送進那一次自己打開", /if \(ev\.isTrusted\) tvPrimary\(e, btn\)/.test(src) && /Number\(ev\.step\) === 1 && TV\.armed && ev\.id\) \{ TV\.armed = false; brExpand/.test(src));
   ok("過期檔 / 舊卡按送進:先開確認框", /if \(\(c\.stale \|\| c\.old\) && c\.at\) \{[^}]*confirmBox\(\{ title: t\("tv\.cf\.stale\.h"\)/.test(src));
-  ok("回合進行中:請 agent 貼另開分頁送(csSendAway,不擋);送進不開回合,不受限", !/\brunning\b/.test(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")) && /if \(await csSendAway\(msg\)\) trackFeature\("tv_agent_paste"\);/.test(src));
+  ok("回合進行中:請 agent 貼另開分頁送(csSendAway,不擋);送進不開回合,不受限", !/\brunning\b/.test(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "")) && /if \(await csSendAway\(msg, \{ src: "button" \}\)\) trackFeature\("tv_agent_paste"\);/.test(src));
   ok("IPC:renderer 只給 ref——不給內容、不給路徑、不給網址", /pineInstall: \(ref\) => ipcRenderer\.invoke\("pine-install", ref \? \{ session: ref\.session, id: ref\.id, strategy: ref\.strategy \} : null\)/.test(pre)
     && /handle\("pine-install", \(_e, ref\) => \{ const job = pineJob\(/.test(mainSrc) && !/pineInstall\([^)]*(content|url|path)/.test(src));
   ok("主行程自己取檔:卡 → exportById 的快照、程式碼分頁 → workspace 那一份(檔名取 exportRef);只收 pine", /const r = exportById\(ref\.session, ref\.id\); if \(!r \|\| r\.target !== "pine"\) return null;/.test(mainSrc) && /const rec = exportRef\(name, "pine"\);/.test(mainSrc) && /if \(!stratNames\(\)\.includes\(name\)\) return null;/.test(mainSrc));

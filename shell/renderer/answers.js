@@ -95,7 +95,7 @@ function ansSend(el, i) {
   if (ANS.live !== el || performance.now() - ANS.shownAt < motionBaseMs()) return;   // 有回合在跑:submitMessage 回 false,鈕留著
   const msg = ANS.items[i];
   ANS.inflight = { msg, pos: i + 1, n: ANS.items.length };
-  submitMessage(msg, { typed: true }).then((ok) => { if (!ok) ansUnsend(); });
+  submitMessage(msg, { typed: true, src: "button" }).then((ok) => { if (!ok) ansUnsend(); });
 }
 
 /* 結算(同 form.js 的三段式):sendDraft 清空輸入框之前記快照,回合真的送出去才收掉並記。msg = null:別的裝置開的回合,只收不記 */

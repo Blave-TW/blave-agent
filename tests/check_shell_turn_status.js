@@ -280,7 +280,7 @@ ok("擋廣告攔截的擋牆頁不算已讀(稽核 B1);正文長的文章提到 
   taWaitShow(true); const on = el.textContent === "<ws.waitTurn>" && el.dataset.i18n === "ws.waitTurn";
   taWaitShow(false);
   ok("Enter 提示行:出現時帶字與 data-i18n(換語言跟著換),收掉時兩個都清", on && el.textContent === "" && !("i18n" in el.dataset));
-  ok("接線:回合中且草稿非空才出、不送(busySendTell = taWaitShow(true) + 記 lock_send);沒在跑照舊送;回合結束(sendBtnSync)收掉", /e\.preventDefault\(\);\n\s*if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}[^\n]*\n\s*sendDraft\(\);/.test(src)
+  ok("接線:回合中且草稿非空才出、不送(busySendTell = taWaitShow(true) + 記 lock_send);沒在跑照舊送;回合結束(sendBtnSync)收掉", /e\.preventDefault\(\);\n\s*if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}[^\n]*\n\s*sendDraft\("input"\);/.test(src)
     && /if \(!running\) taWaitShow\(false\);/.test(cut(src, "function sendBtnSync(", "async function stopTurn(")) && /function busySendTell\(\) \{\n[^\n]*paneToggle\("chat", false\);[^\n]*\n\s*taWaitShow\(true\); busyHit\("send"\);\n\}/.test(fs.readFileSync(path.join(R, "busy.js"), "utf8")));
   const html = fs.readFileSync(path.join(R, "index.html"), "utf8");
   ok("那一行在輸入框上方(中間只隔待送附件 chip,0.1.17 設計稽核把它貼到輸入框)、role=status;12px --ink-2、空的時候不佔位", /<p class="ta-wait" id="ta-wait" role="status"><\/p>\s*(<!--[\s\S]*?-->\s*)?<div class="attach-chips" id="attach-chips" hidden>[\s\S]*?<\/div>\s*<div class="chat-input">/.test(html)

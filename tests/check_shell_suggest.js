@@ -174,7 +174,7 @@ const send = (msg, started = true) => { ctx.sugSnap(msg); W.ta.value = ""; ctx.s
   ctx.motionBaseMs = () => 0;
   reset(); await arm(); let ee = key("Enter");
   ok("輸入框是空的按 Enter:不送建議、不填", !ee.prevented && ctx.sent.length === 0 && W.ta.value === "" && shown());
-  ok("點托盤送進眼前分頁:sugSend 只呼叫 sendDraft,不走 csSendAway／submitMessage", /function sugSend\(\) \{[^}]*\n  sendDraft\(\);\n\}/.test(sugSrc) && !/csSendAway|submitMessage\(/.test(sugSrc.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "")));
+  ok("點托盤送進眼前分頁:sugSend 只呼叫 sendDraft(chat_sent 記 src button),不走 csSendAway／submitMessage", /function sugSend\(\) \{[^}]*\n  sendDraft\("button"\);\n\}/.test(sugSrc) && !/csSendAway|submitMessage\(/.test(sugSrc.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, "")));
 
   // 釘底(§1.4):在底部 → 出現後捲回底部(托盤長高 36);往上捲過 → 不動
   reset(); W["chat-scroll"].scrollTop = 600; await arm();
@@ -278,10 +278,10 @@ const send = (msg, started = true) => { ctx.sugSnap(msg); W.ta.value = ""; ctx.s
 
   // ── 接線(原文) ──
   const sub = cut(app, "async function submitMessage(msg, opts)", "\n/* ── A′ 的標示");
-  const sd = cut(app, "async function sendDraft()", "/* 真的送出一句話。");
+  const sd = cut(app, "async function sendDraft(src)", "/* 真的送出一句話。");
   ok("sendDraft:清空輸入框之前先存快照", /running\) return;\n\s*if \(typeof sugSnap === "function"\) sugSnap\(msg\);[^\n]*\n\s*\$\("ta"\)\.value = "";/.test(sd));
   ok("submitMessage 開頭作廢(任何入口)", /if \(\(!msg && !attachments\.length\) \|\| running\) return false;\n\s*if \(typeof sugCollapse === "function"\) sugCollapse\(\);/.test(sub));
-  ok("送出去了(started／queued)那一支之前結算", /if \(\(r\.started \|\| r\.queued\) && typeof sugSettle === "function"\) sugSettle\(msg\);[^\n]*\n(?:\s*\/\/[^\n]*\n)?\s*if \(\(r\.started \|\| r\.queued\) && attachments\.length[^\n]*\n\s*if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent"\);/.test(sub));
+  ok("送出去了(started／queued)那一支之前結算", /if \(\(r\.started \|\| r\.queued\) && typeof sugSettle === "function"\) sugSettle\(msg\);[^\n]*\n(?:\s*\/\/[^\n]*\n)?\s*if \(\(r\.started \|\| r\.queued\) && attachments\.length[^\n]*\n\s*if \(r\.started \|\| r\.queued\) \{ trackFeature\("chat_sent", \{ src: opts && typeof opts\.src === "string" \? opts\.src : "other" \}\);/.test(sub));
   ok("沒送出去的路都走 unlock:還原填入狀態", /const unlock = \(\) => \{ if \(typeof sugUnsend === "function"\) sugUnsend\(\);/.test(sub) && (sub.match(/unsend\(\); unlock\(\);|unlock\(\); unsend\(\);/g) || []).length >= 4);
   ok("送出帶 suggestMode", /const payload = inT\(\(\) => \(\{ sessionId, suggestMode: typeof sugMode === "function" \? sugMode\(\) : "normal", message: msg,/.test(sub) && /await window\.blave\.sendMessage\(payload\);/.test(sub));
   ok("setAttachments 之後重畫托盤", /box\.hidden = !attachedFiles\.length;\n\s*if \(typeof sugPaint === "function"\) sugPaint\(\);/.test(app));

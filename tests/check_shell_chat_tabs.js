@@ -101,7 +101,7 @@ const topNames = (src) => { const out = []; for (const m of src.matchAll(/^(?:le
 // ── 2. 「有沒有回合」的每一處 ──
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換)
-  ["app.js", /addEventListener\("click", \(\) => \(running \? stopTurn\(\) : sendDraft\(\)\)\)/, "送出鈕＝停止鈕"],
+  ["app.js", /addEventListener\("click", \(\) => \(running \? stopTurn\(\) : sendDraft\("input"\)\)\)/, "送出鈕＝停止鈕"],
   ["app.js", /if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}/, "Enter:這條回覆完才能送出"],
   ["app.js", /if \(C && !csTitle && !running && !\(o && o\.force\)\)/, "眼前那條空著又閒著就用它"],
   ["app.js", /const live = running \? \[\.\.\.chatEl\(\)\.childNodes\] : \[\];/, "背景開的那條已在跑:即時那段接在歷史後面"],

@@ -54,7 +54,7 @@ if (!process.versions.electron) {
   ok("① 有定期字眼:泡泡照樣只有那一句;這一輪帶的指示是 report_recur,沒有定期字眼是 report_once", P.rptCompose("每天早上 5 點 30 分給我一份加密市場晨報", "zh", S("zh")) === "幫我建立報告：「每天早上 5 點 30 分給我一份加密市場晨報」。"
     && P.rptCompose("daily TW brief", "en", S("en")) === 'Write me a report: "daily TW brief".' && P.rptNote("每週一早上給我一份 DOGE 的單標的晨報") === "report_recur" && P.rptNote("daily TW brief") === "report_recur" && P.rptNote("台股晨報") === "report_once");
   { const appSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"), mainSrc2 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), rt = fs.readFileSync(path.join(__dirname, "..", "runtime", "agent_turn.py"), "utf8");
-    ok("① 接線:rptSend 送的是泡泡那一句 + 指示的代號;字串表不再有 msgOnce / msgRecur(沒有東西會把它接回訊息裡)", /const msg = rptCompose\(desc, LANG, t\("rpt\.new\.msgLead"\)\);/.test(src) && /csSendAway\(msg, \{ note: rptNote\(desc\) \}\)/.test(src)
+    ok("① 接線:rptSend 送的是泡泡那一句 + 指示的代號;字串表不再有 msgOnce / msgRecur(沒有東西會把它接回訊息裡)", /const msg = rptCompose\(desc, LANG, t\("rpt\.new\.msgLead"\)\);/.test(src) && /csSendAway\(msg, \{ note: rptNote\(desc\), src: "form" \}\)/.test(src)
       && !("rpt.new.msgOnce" in STR.zh) && !("rpt.new.msgRecur" in STR.zh) && !("rpt.new.msgOnce" in STR.en) && !/msgOnce|msgRecur/.test(src));
     ok("① 指示跟著那一輪存:重送同一句沿用(不從訊息本文推回來);泡泡畫的就是送出去的訊息本文", /lastUserNote = opts && typeof opts\.note === "string" \? opts\.note : msg === lastUserText \? lastUserNote : null;\s*[^\n]*engDropHeld\(\);[^\n]*\n\s*const bubble = opts && opts\.bubble && opts\.bubble\.isConnected \? opts\.bubble : addMsg\("you", msg, attachments\.map\(\(a\) => a\.name\)\);/.test(appSrc)
       && /message: msg, handoff: opts && opts\.handoff, note: lastUserNote,/.test(appSrc));

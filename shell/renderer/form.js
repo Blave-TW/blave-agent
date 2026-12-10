@@ -147,7 +147,7 @@ function formUse(el) {
   if (formFillOnly(text)) { formFill(text); return; }
   // 不經 sendDraft:輸入框的草稿不清、不合併。有回合在跑時 submitMessage 回 false、表單留著。結算(收掉、記 clarify_click)在回合真的送出去那一刻(formSettle)
   FORM.inflight = { msg: text, filled: null, shown: FORM.shown, direct: true };
-  submitMessage(text, { typed: true }).then((ok) => { if (!ok) formUnsend(); });
+  submitMessage(text, { typed: true, src: "button" }).then((ok) => { if (!ok) formUnsend(); });
 }
 function formFill(text) {
   const ta = $("ta");

@@ -13654,6 +13654,10 @@ msgstr "TOUCHANCE quotes: the connect check's result type, connecting and discon
 msgid "priv.c.feat.19"
 msgstr "Team: action types such as create, approve and remove, never names or amounts"
 
+# feature_used chat_sent 的 src(值與送出點見 api openclaw/desktop_telemetry_registry.json 的 chat_sent);只記類別,不含句子
+msgid "priv.c.feat.20"
+msgstr "Sending a message: how it was sent, e.g. typed, by a button or automatically"
+
 msgid "tc.name"
 msgstr "TOUCHANCE"
 

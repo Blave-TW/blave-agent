@@ -98,7 +98,7 @@ function sugSend() {
   SUG.used = true; SUG.filledText = text; SUG.direct = true;
   lsSet(SUG_KEY_MISS, "0");
   ta.value = text; autosize();
-  sendDraft();
+  sendDraft("button");
 }
 // Esc 掛在輸入框與托盤鈕本身(比 document 層的 escTop 與 browser.js 先跑):有 modal / 選單、內建瀏覽器展開層開著讓它們先收;
 // 作廢了就 preventDefault,browser.js 看到便不收瀏覽器
