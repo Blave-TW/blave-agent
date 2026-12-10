@@ -2479,6 +2479,14 @@ def iterate_turn_end(sink, turn_id, stop, env):
     if isinstance(sink, WebSink):
         for chunk in flagged:
             sink._send(dict(chunk))
+    # 這一輪沒開過任何場(只聊天):close-turn 只會印 [],不起它。它 import pandas,剛裝好的電腦版第一次載入
+    # 原生庫卡在 dyld(實測 27–53 秒、CPU 不到 1 秒,推測是 macOS 逐檔掃描),回覆存檔與 done 都排在它後面。帳讀不到照舊交給 lib 收
+    try:
+        led = atomic_file.load_json(os.path.join(WORKSPACE, "state", "iterate", turn_id + ".json"), encoding="utf-8")
+    except (OSError, ValueError):
+        led = None
+    if isinstance(led, dict) and led.get("strategies") == []:
+        return flagged
     interp = sys.executable if _desktop_surface(sink) else ("python" if platform.system() == "Windows" else "python3")
     res = {}
 

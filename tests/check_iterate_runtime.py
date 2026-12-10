@@ -90,7 +90,15 @@ for args, want in [((True, None, False), "user"), ((False, None, True), "time"),
     ok(f"iterate_stop{args} = {want}", lambda args=args, want=want: (at.iterate_stop(*args) == want, ""))
 
 
+def _set_strategies(tid, names):
+    p = os.path.join(WS, "state", "iterate", tid + ".json")
+    led = json.load(open(p))
+    led["strategies"] = names
+    json.dump(led, open(p, "w"))
+
+
 def _close():
+    _set_strategies("cd" * 8, ["btc_ma"])
     seen = {}
 
     class R:
@@ -124,12 +132,50 @@ ok("turn end: lib closes the turn's sessions; one auto_iter chunk each (bucketed
 ok("no ledger → no close, nothing sent", lambda: (at.iterate_turn_end(local, "99" * 8, "done", {}) == [], ""))
 
 
+def _chat_only():
+    """A turn that opened no session (strategies == []) starts no close-turn: that Python imports pandas, and on a fresh
+    desktop install the first load of its native libraries waits ~50 s on the macOS scan, ahead of the reply's save and done."""
+    tid = "34" * 8
+    at.write_iterate_ledger(tid, "full", "嗨")
+    calls = []
+    real = at.subprocess.run
+    at.subprocess.run = lambda argv, **kw: calls.append(argv)
+    try:
+        got = at.iterate_turn_end(local, tid, "done", {})
+    finally:
+        at.subprocess.run = real
+    return got == [] and calls == [], (got, calls)
+
+
+def _chat_only_same_as_lib():
+    """the skip is what lib would have done: close_turn on that ledger closes nothing and reports []"""
+    from pathlib import Path
+    tid = "56" * 8
+    at.write_iterate_ledger(tid, "full", "嗨")
+    real, out = li._root, io.StringIO()
+    li._root = lambda: Path(WS)
+    try:
+        real_out, sys.stdout = sys.stdout, out
+        try:
+            got = li.close_turn(tid, "done")
+        finally:
+            sys.stdout = real_out
+    finally:
+        li._root = real
+    return got == [] and out.getvalue().strip() == "[]", (got, out.getvalue())
+
+
+ok("chat-only turn (no session opened): no close-turn subprocess", _chat_only)
+ok("…and lib's close-turn on that ledger returns [] (skip changes nothing)", _chat_only_same_as_lib)
+
+
 def _flags(close_ok):
     """spec agent-no-synthetic-klines §6: the turn's bt_flagged values (lib/runner → lib.iterate.flag_backtest) leave as one
     chunk each, read before the close (its quiet rerun is not this turn's backtest), sent whether or not the close worked."""
     tid = "12" * 8
     led = at.write_iterate_ledger(tid, "full", "做一支策略")
     led["flags"] = ["no_source", "nomatch", "evil", None, "no_source"] + ["nomatch"] * 30
+    led["strategies"] = ["btc_ma"]   # a session to close: the mocked close below reports one
     json.dump(led, open(os.path.join(WS, "state", "iterate", tid + ".json"), "w"))
     seen_flags = []
 
@@ -174,6 +220,7 @@ def _pings(stop):
     class R:
         returncode, stderr, stdout = 0, "", "[]"
 
+    _set_strategies("cd" * 8, ["btc_ma"])
     real, sent = at.subprocess.run, []
     at.subprocess.run = lambda argv, **kw: (_t.sleep(3.2), R)[1]
     sink = at.LocalSink("desktop-bbbb2222")
