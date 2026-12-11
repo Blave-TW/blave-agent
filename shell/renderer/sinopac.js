@@ -43,7 +43,9 @@ const SP_FEATURE = { form: "sinf_form_saved", sign: "sinf_sign_open", sim: "sinf
    kc:雲端改金鑰驗證碼那一步(trade.js kcNext);碼只在這裡,退回表單、關框、通過就丟,表單的五個值照舊留著 */
 const spBlank = () => ({ phase: "form", fix: null, apiKey: "", secret: "", id: "", caPw: "", capw: false, idBad: false, picked: false,
   busy: false, rekey: false, msg: null, sent: null, info: null, seen: {}, sig: null, started: false, relogin: false, reloginAt: null,
-  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, timer: null, kc: null });
+  setupSent: false, probeSent: false, startSent: false, simClosed: false, openedAt: 0, awaitCert: null, view: null, timer: null, kc: null, pendStep: null });
+/* busy = 在途旗標。清單的畫面看 waitShown("sp")(spec loader-2026-12-11 §一.2:200ms 才出環),表單(連接帳戶／換金鑰,這批不動)照舊看 busy;
+   pendStep = 清單上按的那一步,出環後那一列畫成進行中 */
 let SP = spBlank();
 
 /* ── 純邏輯(tests/check_shell_sinopac_view.js 從原文切出來跑;這一段不准碰 DOM)── */
@@ -89,7 +91,7 @@ function spSimNext(ms) {
 function spcView(sc, ui, ctx) {
   if (ui.phase === "form") return "f";
   const setup = spSec(sc, "setup"), probe = spSec(sc, "probe"), sim = spSec(sc, "sim"), worker = spSec(sc, "worker");
-  const run = spRunning(sc, ui.sent, ctx.now);
+  const run = spRunning(sc, ui.sent || ui.pend, ctx.now);
   if (run === "start") return "w-run";
   if (run === "sim_test") return sim.status === "review" ? "s-review" : "s-run";
   if (run === "probe") return "r-login";
@@ -184,7 +186,7 @@ function spTrack(k) { if (SP_FEATURE[k] && !SP.seen[k]) { SP.seen[k] = true; tra
 function spBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); trPollSoon(1500); }
 function spForget() {
   if (SP.timer) clearTimeout(SP.timer);
-  SP = spBlank();
+  SP = spBlank(); waitDrop("sp");
   // 主行程丟掉這次選的檔(旗標關時那支 IPC 不在,不叫)
   if (SINOPAC_LOCAL_ON) { try { window.blave.sinopacClose().catch(() => {}); } catch (_) { } }
 }
@@ -275,10 +277,12 @@ async function spcGo() {
 }
 async function spStep(name) {
   if (SP.busy || spDown()) return;
-  const sc = spSC();
-  SP.busy = true; SP.msg = null; spPaint();
+  const sc = spSC(), me = SP;
+  SP.busy = true; SP.msg = null; SP.pendStep = name; waitBegin("sp", spPaint); spPaint();
   let r = null; try { r = await (spCloud() ? window.blave.sinopacCloudStep(name) : window.blave.sinopacStep(name)); } catch (_) { }
-  SP.busy = false;
+  if (SP !== me) return;
+  await waitEnd("sp"); if (SP !== me) return;   // 出環過就補滿 300ms 才寫結果
+  SP.busy = false; SP.pendStep = null;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") { SP.sent = { step: name, at: Date.now(), upd: sc ? sc.updated_at : null }; if (name === "sim_test") spTrack("sim"); }
   else if (code === "SIM_CLOSED") SP.simClosed = true;   // 機器用校過的鐘判的:畫面改講 s-closed
@@ -401,7 +405,9 @@ function spFormBody() {
   f.appendChild(s2);
   return f;
 }
-const spOff = (sc) => SP.busy || spDown() || spBusy(sc, Date.now());
+const spShown = () => waitShown("sp");
+const spPend = () => (spShown() && SP.pendStep ? { step: SP.pendStep } : null);
+const spOff = (sc) => spShown() || spDown() || spBusy(sc, Date.now());
 const spRetry = (step, id, off) => capBtn("btn-out", t("pres.retry"), () => spStep(step), id || "sp-retry", off);
 /* 登入那一列的失敗(spec r-*;從〔重新登入〕進來時主鈕是填色的〔確認登入〕):講哪一類、給那一類的出口 */
 function spLoginBody(view, sc) {
@@ -413,8 +419,8 @@ function spLoginBody(view, sc) {
   }
   const calm = view === "r-net";
   const main = SP.relogin ? capBtn("btn-fill", t("sp.confirm"), () => spStep("probe"), "sp-confirm", off) : null;
-  const fixKey = capBtn(SP.relogin || view === "r-unknown" ? "btn-quiet" : "btn-out", t("sp.fixKey"), () => spFix("key"), "sp-fix-key", SP.busy);
-  const fixCert = capBtn(SP.relogin ? "btn-quiet" : "btn-out", t("sp.fixCert"), () => spFix("cert"), "sp-fix-cert", SP.busy);
+  const fixKey = capBtn(SP.relogin || view === "r-unknown" ? "btn-quiet" : "btn-out", t("sp.fixKey"), () => { if (!SP.busy) spFix("key"); }, "sp-fix-key", spShown());
+  const fixCert = capBtn(SP.relogin ? "btn-quiet" : "btn-out", t("sp.fixCert"), () => { if (!SP.busy) spFix("cert"); }, "sp-fix-cert", spShown());
   const acts = view === "r-key" || view === "r-nofut" ? [main, fixKey]
     : view === "r-cert" ? [main, fixCert]
     : view === "r-unknown" ? [main || spRetry("probe", null, off), fixKey]
@@ -461,7 +467,7 @@ function spRows(view, sc) {
   const ol = trEl("ol", "cap-steps"), add = (li) => ol.appendChild(li);
   // ①
   if (view === "r-setup") add(SP.msg && SP.msg.step === "setup" && !SP_FRAME_ERR[SP.msg.code] ? capRow("bad", t("sp.s.setup"), "", capFrag(capErr(t("pres.err.generic")), capActs(spRetry("setup", null, off)))) : runRow(t("sp.s.setup"), t("sp.s.setupRun")));
-  else if (view === "r-setup-fail") add(capRow("bad", t("sp.s.setup"), "", capFrag(capErr(t(sc && sc.login_stop && sc.login_stop.reason === "VERSION" ? "sp.err.version" : "sp.s.setupFail")), capActs(spRetry("setup", null, SP.busy)))));
+  else if (view === "r-setup-fail") add(capRow("bad", t("sp.s.setup"), "", capFrag(capErr(t(sc && sc.login_stop && sc.login_stop.reason === "VERSION" ? "sp.err.version" : "sp.s.setupFail")), capActs(spRetry("setup", null, spShown())))));
   else add(capRow(setup.status === "ok" ? "done" : "todo", t("sp.s.setup")));
   // ②
   const loginErr = view.indexOf("r-") === 0 && ["r-setup", "r-setup-fail", "r-login", "r-ready"].indexOf(view) < 0;
@@ -543,9 +549,11 @@ function spPaint() {
   if ($("cx-scrim").hidden || CXF.venue !== SINOPAC) return;
   if (!SP.openedAt) SP.openedAt = Date.now();
   const sc = spSC(), ctx = { now: Date.now(), cloud: spCloud() };
-  let view = spcView(sc, SP, ctx);
+  // 清單上剛按的那一步:出環之後(pend)才畫成進行中;0–200ms 列不動
+  const ui = () => Object.assign({}, SP, { pend: spPend() });
+  let view = spcView(sc, ui(), ctx);
   spAdvance(view, sc);
-  view = spcView(sc, SP, ctx);
+  view = spcView(sc, ui(), ctx);
   SP.view = view;
   const box = $("cx-body");
   $("cx-title").textContent = t(SP.kc ? "cx.kc.title" : view === "f" && SP.rekey ? "cx.changeKey" : "sp.title");   // 設定列〔換金鑰〕開的表單:標題講這件事
@@ -553,12 +561,13 @@ function spPaint() {
   $("cx-env").hidden = false; $("cx-env").textContent = t(spCloud() ? "env.cloud" : "env.local");
   spFoot(view);
   const eqWait = view === "done" && !!spEqView(spReport(), sc, ctx.now).wait;
-  box.setAttribute("aria-busy", SP.busy || eqWait || ["r-setup", "r-login", "r-ready", "s-run", "s-review", "w-run", "w-ready"].indexOf(view) >= 0 ? "true" : "false");
+  const formBusy = view === "f" || !!SP.kc ? SP.busy : spShown();   // 表單與驗證碼照舊看 busy;清單看已出環
+  box.setAttribute("aria-busy", formBusy || eqWait || ["r-setup", "r-login", "r-ready", "s-run", "s-review", "w-run", "w-ready"].indexOf(view) >= 0 ? "true" : "false");
   // 451 的〔再試一次〕停用到 {time}、時段外的鈕到開窗:到點重畫一次
   if (SP.timer) { clearTimeout(SP.timer); SP.timer = null; }
   const due = spWakeAt(view, sc, SP, ctx);
   if (due && due > Date.now()) SP.timer = setTimeout(() => { SP.sig = null; SP.simClosed = false; spPaint(); }, Math.min(due - Date.now() + 500, 2 ** 31 - 1));
-  const sig = LANG + "|" + JSON.stringify([view, sc, SP.busy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
+  const sig = LANG + "|" + JSON.stringify([view, sc, formBusy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);
   if (SP.sig === sig && box.firstChild) return;
   SP.sig = sig;
@@ -575,8 +584,7 @@ function spPaint() {
     : SP.msg && view !== "f" && SP_FRAME_ERR[SP.msg.code] ? t(SP_FRAME_ERR[SP.msg.code]) : null;
   if (m) slot.appendChild(capErr(m, !spDown() && SP.msg && SP.msg.code === "BUSY"));
   spSyncGo(view);
-  const back = hadId && $(hadId);
-  if (back && !back.disabled) back.focus();
+  capRefocus(box, hadId);
 }
 // 驗證碼那一步按取消／✕／Esc(trade.js cxDismiss):退回表單(五個值留著),焦點回〔連接帳戶〕
 function spKcBack() {

@@ -40,6 +40,10 @@ eval(["UP_SESSION_IDLE_MS", "UP_DIRECT_MAX_MS", "UP_RETRY_MS", "UP_WU_STATES", "
 var UP_CHECKING = false, UP_CLOUD_BUSY = false;
 eval(require("./_tabs_stub").SRC);   // csSendAway／csAnyTurn 的單分頁版本(對話分頁核心不在這個切片裡)
 eval(["upObserve", "upMachineGone", "upWu", "upPlan", "upLocalTurn", "upCloudTurn", "upNow", "upDirect", "upCloudAnchor", "upCloudSay", "upTurnEnded", "upCloudWhere", "upRich"].map((n) => fnOr(n)).join("\n"));
+// 鈕內等待 helper(app.js 原文;const 換 var 才留得在這個作用域)與更新鈕的環(UPC／upcRing*)
+eval(src.slice(src.indexOf("const RP_WAIT_DELAY_MS"), src.indexOf("/* ── 鈕內等待到此 ── */")).replace(/^const /gm, "var "));
+var UPC = { fk: null, btn: null }, btnBusy = () => {};
+eval(src.slice(src.indexOf("function upcRingOn("), src.indexOf("/* o.ring = 要出環的那顆")));   // 三支一行寫完的函式
 eval(["upCheck", "upCloudRefresh", "upCloudUpdate", "upCloudSend", "upCloudDirect"].map((n) => fnOr(n, true)).join("\n"));
 
 // 每個下單狀態對到一份會讓真 trExecState 回出那個值的回報(alive = cloud.js 的「主機在跑而且回報夠新」)

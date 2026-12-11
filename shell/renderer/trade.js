@@ -7433,6 +7433,7 @@ function cxModalPaint() {
     const p = trEl("p", "ps-next", t("cx.venueUpdate", { venue: trVenueLabel(venue, true) }) + " "), b = trEl("button", "btn-quiet", t("up.cloud.go"));
     b.type = "button"; b.dataset.fk = "cx-upd";
     b.addEventListener("click", () => upCloudUpdate(b));
+    if (upcRingOn("cx-upd")) btnBusy(b, true);   // 刷新那一輪會重畫這個框:環照記號畫回來
     p.appendChild(b); box.appendChild(p);
   }
   else if (picked) {
@@ -7745,7 +7746,8 @@ async function psOpen(opener, mode, fresh, opts) {
   if (rows.some((r) => r.note === "typeC")) {
     const p = trEl("p", "ps-next", (cloud ? t("tr.typeCNextHost") : t("tr.typeCNext")) + " "), b = trEl("button", "btn-quiet", cloud ? t("up.cloud.go") : t("minv.btn"));
     b.type = "button";
-    b.addEventListener("click", () => { const o = psOpener; psClose(); if (cloud) upCloudUpdate(o); else setOpen().then(() => { setCat("display"); const u = $("set-up-btn"); if (u && !u.hidden) u.focus(); }); });
+    // 雲端:框留著、這顆出環,刷新回來才關框再分流(opener 按下當下先存:等待中按 Esc 關框會把 psOpener 清掉)
+    b.addEventListener("click", () => { const o = psOpener; if (cloud) upCloudUpdate(o, { ring: b, before: psClose }); else { psClose(); setOpen().then(() => { setCat("display"); const u = $("set-up-btn"); if (u && !u.hidden) u.focus(); }); } });
     p.appendChild(b); list.appendChild(p);
   }
   $("view-ws").inert = true;

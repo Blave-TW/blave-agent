@@ -19,8 +19,10 @@ const CAP_PFX_FILE_ERR = { PFX_INVALID: "cap.pfx.errFile", PFX_TOO_LARGE: "cap.p
 const CAP_PROBE_ERR = { cert_old: "cap.err.certOld", cert_unusable: "cap.err.certUnusable", cert_expired: "cap.err.certExpired",
   timeout: "cap.err.timeout", vehicle_failed: "cap.err.vehicle", api_version: "cap.err.apiVersion", no_credentials: "cap.err.noCreds" };
 
+/* busy = 在途旗標(擋重入、擋自動推進)。清單的畫面不看它,看 waitShown("cap")(spec loader-2026-12-11 §一.2:200ms 才出環);
+   表單與驗證碼那一步(開始開通、確認)照舊看 busy(這批不動)。pendStep = 清單上按的那一步,出環後那一列畫成進行中 */
 const capBlank = () => ({ credsUpd: undefined, base: null, phase: "form", id: "", pw: "", ppw: "", file: null, fileErr: null, route: null, certDismissed: null, sent: null, busy: false, msg: null, notCapable: false,
-  setupSent: false, finishSent: false, signOpened: false, signChecked: false, unlockUsed: false, recheck: false, storeOpen: false, seen: {}, sig: null, kc: null });
+  setupSent: false, finishSent: false, signOpened: false, signChecked: false, unlockUsed: false, recheck: false, storeOpen: false, seen: {}, sig: null, kc: null, pendStep: null });
 let CAP = capBlank();
 
 /* ── 純邏輯(tests/check_shell_capital_view.js 從原文切出來跑;這一段不准碰 DOM)── */
@@ -63,7 +65,7 @@ function capView(cc, ui, ctx) {
   if (ui.notCapable) return "c-handoff";
   if (ui.phase === "form") return "c-form";
   const setup = capSec(cc, "setup"), cert = capSec(cc, "cert"), probe = capSec(cc, "probe"), worker = capSec(cc, "worker");
-  const run = capRunning(cc, ui.sent, ctx.now);
+  const run = capRunning(cc, ui.sent || ui.pend, ctx.now);
   if (run === "finish") return "c-finish";
   if (run === "probe") return "c-probe";
   if (run === "pfx") return "c-importing";
@@ -107,13 +109,15 @@ function capDate(iso) {
 const capCC = () => { const r = TR_BAGS.cloud.st && TR_BAGS.cloud.st.report; const c = r && r.capital_connect; return c && typeof c === "object" ? c : null; };
 const capCtx = () => ({ win: capIsWindows(TR_BAGS.cloud.st && TR_BAGS.cloud.st.report, TR_BAGS.cloud.st && TR_BAGS.cloud.st.cloud), now: Date.now() });
 const capDown = () => envCloudKind(TR_BAGS.cloud.st) !== "running";
+const capShown = () => waitShown("cap");
+const capPend = () => (capShown() && CAP.pendStep ? { step: CAP.pendStep } : null);
 // 埋點(feature_used 白名單,api 與 shell/telemetry.js 同一份):每開一次框每個名字最多一次;失敗不埋、不帶任何內容
 const CAP_FEATURE = { form: "cap_form_saved", setup: "cap_setup_done", pfx: "cap_pfx_upload", sign: "cap_sign_open", ready: "cap_ready", rdp: "cap_rdp_open" };
 function capTrack(k) { if (CAP_FEATURE[k] && !CAP.seen[k]) { CAP.seen[k] = true; trackFeature(CAP_FEATURE[k]); } }
 
 // 開框 / 換交易所 / 關框:欄位與流程狀態全丟,主行程那份 pfx 也歸零。重開時從主機回報的 capital_connect 接回來
 function capForget() {
-  CAP = capBlank();
+  CAP = capBlank(); waitDrop("cap");
   if (window.blave && typeof window.blave.capitalForget === "function") window.blave.capitalForget().catch(() => {});
 }
 // 開框時決定從哪裡開始:主機上開始過(有 capital_connect)而且帳密已經存了 → 直接回到清單
@@ -124,12 +128,16 @@ function capResume() {
 
 /* 送一步(setup / probe / unlock / finish):回條大多等不到,記下 sent,等回報動了才收。
    同步拒收的代號當場講(BUSY、PW_RECHECK_NEEDED…);NOT_CAPABLE = 主機 runtime 還不認得 → 交給 agent */
-async function capStep(name) {
-  if (CAP.busy || capDown()) return;
-  const cc = capCC();
+/* held = 在途記號已由外層立好(重新確認:存帳密 → 確認帳密),這裡不重立、最後一段回來由這裡收 */
+async function capStep(name, held) {
+  if ((CAP.busy && !held) || capDown()) return;
+  const cc = capCC(), me = CAP;
+  if (!held || !waitBusy("cap")) { CAP.pendStep = name; waitBegin("cap", capPaint); }
   CAP.busy = true; CAP.msg = null; capPaint();
   let r = null; try { r = await window.blave.capitalStep(name); } catch (_) { }
-  CAP.busy = false;
+  if (CAP !== me) return;
+  await waitEnd("cap"); if (CAP !== me) return;
+  CAP.busy = false; CAP.pendStep = null;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") CAP.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null };
   else if (code === "NOT_CAPABLE") CAP.notCapable = true;
@@ -138,10 +146,17 @@ async function capStep(name) {
   if (name === "unlock" && (code === "OK" || code === "SENT")) CAP.unlockUsed = true;
   capBurst(); capPaint();
 }
+// 密碼錯那一列的〔重新確認〕(CC3):存帳密 → 確認帳密兩段,在途記號由這裡立、確認帳密回來才收(中途跳驗證碼那一步就收掉)
+async function capRecheck() {
+  if (CAP.busy || capDown() || !CAP.id.trim() || !CAP.pw) return;
+  CAP.pendStep = "probe"; waitBegin("cap", capPaint);
+  const done = await capSaveCreds(() => capStep("probe", true), true);
+  if (!done && waitBusy("cap")) { waitDrop("cap"); CAP.pendStep = null; capPaint(); }   // 換成驗證碼那一步(或退回):不留著環
+}
 function capBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); trPollSoon(1500); }
 
 // 表單 / 重填帳密 → credentials;成功後照順序往下(第一次:裝元件;重填:重新確認帳密)
-async function capSaveCreds(then) {
+async function capSaveCreds(then, held) {
   if (CAP.busy || capDown()) return;
   const before = capCC(), upd = before ? before.updated_at || 0 : null;
   // 改金鑰驗證碼(同連接框,trade.js kcNext):關卡擋下 → 框換成驗證碼那一步,主鈕「確認」用同一個 then 再送。
@@ -155,6 +170,8 @@ async function capSaveCreds(then) {
     r = await send(kc0 && kc0.code);
     if (r && r.code === "KEY_CHANGE_CODE_EXPIRED") { expired = true; r = await send(null); }
   } catch (_) { }
+  // 重新確認那一列(held):沒存成就在這裡收環再寫結果;存成了環留著,接著確認帳密(capStep held)回來才收
+  if (held && !(r && r.code === "OK")) { const me = CAP; await waitEnd("cap"); if (CAP !== me) return false; CAP.pendStep = null; }
   CAP.busy = false;
   // 送碼途中退回了:沒過的結果不上畫面;過了照走(帳密已經存了)
   if (kc0 && CAP.kc !== kc0 && !(r && r.code === "OK")) { capPaint(); return false; }
@@ -199,10 +216,12 @@ async function capPick() {
 }
 async function capUpload() {
   if (CAP.busy || capDown() || !CAP.file || !CAP.ppw) return;
-  const cc = capCC();
-  CAP.busy = true; CAP.msg = null; capPaint();
+  const cc = capCC(), me = CAP;
+  CAP.busy = true; CAP.msg = null; CAP.pendStep = "pfx"; waitBegin("cap", capPaint); capPaint();   // 出環後沿用「匯入中…」那一列
   let r = null; try { r = await window.blave.capitalUpload(CAP.ppw); } catch (_) { }
-  CAP.busy = false;
+  if (CAP !== me) return;
+  await waitEnd("cap"); if (CAP !== me) return;
+  CAP.busy = false; CAP.pendStep = null;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") {
     CAP.ppw = ""; CAP.route = "pfx";
@@ -250,6 +269,7 @@ function capMark(st) {
 // 清單一列:st = done | run | cur | todo | bad;right = 右側短結果(字串,或已經排好字體的節點);x = 展開內容(只有目前那一列)
 function capRow(st, name, right, x) {
   const li = trEl("li", "cap-step" + (st === "cur" || (st === "bad" && x) ? " is-cur" : st === "todo" ? " is-todo" : ""));
+  if (st === "run") { li.tabIndex = -1; li.id = "cap-run-row"; }   // 按了列上的鈕、那一列轉起來時鈕不在了:焦點落在這一列(capRefocus)
   const r = trEl("span", "cap-r"); if (right && typeof right === "object") r.appendChild(right); else r.textContent = right || "";
   li.append(capMark(st), trEl("span", "cap-n", name), r);
   if (x) { const w = trEl("div", "cap-x"); w.appendChild(x); li.appendChild(w); }
@@ -269,6 +289,24 @@ function capBtn(cls, text, on, id, off, busy) {   // busy:只因回合在跑而�
   return b;
 }
 const capActs = (...btns) => { const d = trEl("div", "cap-acts"); btns.filter(Boolean).forEach((b) => d.appendChild(b)); return d; };
+// 框腳主鈕(#cx-go 不重建):字或環變了才重寫,環在字前(同 delOkBusy)
+function capGoLabel(go, label, ring) {
+  if (go.textContent.trim() === label && !!go.querySelector(".spin16") === !!ring) return;
+  go.textContent = "";
+  if (ring) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
+  go.append(label);
+}
+/* 清單整塊重畫後焦點放哪(spec loader-2026-12-11 §一.3 招二):原本那顆還在就還它;不在了 → 進行中那一列 → 目前那一列的第一顆鈕或欄位
+   → 框腳主鈕或取消(整個畫面換了)。hadId = 重畫前焦點在框身裡的那個 id;焦點不在框身裡就不動 */
+function capRefocus(box, hadId) {
+  if (!hadId) return;
+  const back = $(hadId);
+  if (back && !back.disabled && box.contains(back)) { back.focus(); return; }
+  const f = $("cap-run-row") || box.querySelector(".cap-step.is-cur button:not([disabled]):not([aria-disabled='true']), input:not([readonly]):not([disabled]), select");
+  if (f && box.contains(f)) { f.focus(); return; }
+  const go = $("cx-go"), cancel = $("cx-cancel");
+  if (go && !go.hidden && go.getAttribute("aria-disabled") !== "true") go.focus(); else if (cancel && !cancel.hidden) cancel.focus();
+}
 function capField(id, label, key, opts) {
   const o = opts || {}, l = trEl("label", "fld"); l.appendChild(trEl("span", "fld-l", label));
   // 身分證字號明碼(打錯會回 300,再錯可能被鎖 307:看得到自己打了什麼比遮住更要緊);交易密碼照樣遮住
@@ -316,7 +354,7 @@ function capPfxBody(cc, view) {
   const cert = capSec(cc, "cert"), code = view === "c-pfx" && capCertFailed(cert, CAP) ? cert.error : null;
   const fileErrKey = CAP.fileErr ? CAP_PFX_FILE_ERR[CAP.fileErr] || "cap.pfx.errRead" : code && CAP_PFX_FILE_ERR[code];
   const pwErr = code === "PFX_PASSWORD" ? t("cap.pfx.errPw") : null;
-  const setupOk = capSec(cc, "setup").status === "ok", off = CAP.busy || capDown() || !setupOk || !!(cc && cc.busy);
+  const setupOk = capSec(cc, "setup").status === "ok", off = capShown() || capDown() || !setupOk || !!(cc && cc.busy);
   const f = document.createDocumentFragment();
   if (view === "c-cert-bad") f.appendChild(capDo(t(CAP_PROBE_ERR[capSec(cc, "probe").state] || "cap.err.certUnusable")));   // 列已經是紅短劃:這句不再加記號
   const how = trEl("p", "cap-do", t("cap.pfx.how") + " ");
@@ -324,12 +362,12 @@ function capPfxBody(cc, view) {
   f.appendChild(how);
   const fl = trEl("div", "fld"); fl.appendChild(trEl("span", "fld-l", t("cap.pfx.file")));
   const row = trEl("div", "cap-file");
-  row.appendChild(capBtn("btn-out", t("cap.pfx.pick"), capPick, "cap-pick", CAP.busy));
+  row.appendChild(capBtn("btn-out", t("cap.pfx.pick"), capPick, "cap-pick", capShown()));
   if (CAP.file) { const chip = trEl("span", "cx-chip"); chip.appendChild(trEl("span", "v", CAP.file.name)); row.appendChild(chip); }
   fl.appendChild(row);
   if (fileErrKey) { const e = trEl("p", "cap-err", t(fileErrKey)); e.setAttribute("role", "status"); fl.appendChild(e); }
   f.appendChild(fl);
-  f.appendChild(capField("cap-ppw", t("cap.pfx.pw"), "ppw", { hint: t("cap.pfx.pwHint"), err: pwErr, ro: CAP.busy, enter: capUpload }));
+  f.appendChild(capField("cap-ppw", t("cap.pfx.pw"), "ppw", { hint: t("cap.pfx.pwHint"), err: pwErr, ro: capShown(), enter: capUpload }));
   if (code && !fileErrKey && !pwErr) f.appendChild(capErr(t(code === "INTERRUPTED" || code === "KEY_EXPIRED" ? "cap.pfx.errKey" : "cap.pfx.errImport")));
   f.appendChild(trEl("p", "cx-manual-note", t("cap.pfx.replace")));   // 不可逆的後果放在誠實句與鈕正上方
   f.appendChild(trEl("p", "cx-manual-note cap-e2e", t("cap.pfx.e2e")));
@@ -358,7 +396,7 @@ function capRdpBody() {
 /* 態 → 清單各列。列固定四列(安裝元件、憑證、簽署、讀取帳戶),「確認帳密」「連線檢核」只在那一態插入 */
 function capRows(view, cc) {
   const setup = capSec(cc, "setup"), cert = capSec(cc, "cert"), probe = capSec(cc, "probe");
-  const run = capRunning(cc, CAP.sent, Date.now()), off = CAP.busy || capDown() || !!(cc && cc.busy);
+  const run = capRunning(cc, CAP.sent || capPend(), Date.now()), off = capShown() || capDown() || !!(cc && cc.busy);
   const exp = capDate(cert.not_after), certDoneRight = exp ? t("cap.s.certExp", { date: exp }) : "";
   const rows = [], nm = capNoMove();
   // 在跑的那一列:主機一直沒回報(nm)就不轉圈了,改成「輪到你」的靜態點 + 一句 + 再試一次(一列只有一個記號)
@@ -392,9 +430,9 @@ function capRows(view, cc) {
     const noCreds = view === "c-pw-err" && probe.state === "no_credentials" && !CAP.recheck;
     const pwErr = noCreds ? null : view === "c-pw-change" ? t("cap.err.pwChange") : t("cap.err.pw");
     const ready = CAP.id.trim() && CAP.pw && !off;
-    const go = capBtn("btn-fill", t("cap.recheck"), () => capSaveCreds(() => capStep("probe")), "cap-recheck", !ready); go.dataset.need = "id,pw";
-    rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(noCreds ? capDo(t("cap.err.noCreds")) : null, capField("cap-id", t("cap.id"), "id", { plain: true, ro: CAP.busy }),
-      capField("cap-pw", t("cap.pw"), "pw", { ro: CAP.busy, err: pwErr, enter: () => { if (CAP.id.trim() && CAP.pw) capSaveCreds(() => capStep("probe")); } }),
+    const go = capBtn("btn-fill", t("cap.recheck"), capRecheck, "cap-recheck", !ready); go.dataset.need = "id,pw";
+    rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(noCreds ? capDo(t("cap.err.noCreds")) : null, capField("cap-id", t("cap.id"), "id", { plain: true, ro: capShown() }),
+      capField("cap-pw", t("cap.pw"), "pw", { ro: capShown(), err: pwErr, enter: () => { if (CAP.id.trim() && CAP.pw) capRecheck(); } }),
       capActs(go), capStore(cc))));   // 揭露句在鈕之後:不把欄位和它的鈕拆開
   } else if (view === "c-pw-locked") {
     rows.push(capRow("bad", t("cap.s.pw"), "", capFrag(capDo(t("cap.err.pwLocked")), capDo(t("cap.c.unlockDo"), true), capActs(capBtn("btn-fill", t("cap.unlocked"), () => capStep("unlock"), "cap-unlock", off)))));
@@ -462,11 +500,7 @@ function capFoot(view) {
   where.hidden = view === "c-win"; where.textContent = view === "c-win" ? "" : t("tr.cloud.footWhere", { where: t("env.cloud"), money: envMoneyText("real"), venue: t("cap.venue") });
   if (CAP.kc) {   // 驗證碼那一步:取消退回原本那一步,主鈕「確認」
     cancel.hidden = false; cancel.textContent = t("del.cancel"); go.hidden = false;
-    if (go.textContent.trim() !== t("cx.kc.ok") || !!go.querySelector(".spin16") !== CAP.busy) {
-      go.textContent = "";
-      if (CAP.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
-      go.append(t("cx.kc.ok"));
-    }
+    capGoLabel(go, t("cx.kc.ok"), CAP.busy);
     go.classList.toggle("is-busy", CAP.busy);
     return capSyncGo(view);
   }
@@ -474,11 +508,7 @@ function capFoot(view) {
   cancel.textContent = flow || view === "c-handoff" ? t("set.close") : t("del.cancel");
   const done = view === "c-done" || view === "c-done-ts", label = view === "c-form" ? (CAP.busy ? t("cx.connecting") : t("cap.go")) : done ? t("cap.finish") : view === "c-handoff" ? t("cap.ho.go") : null;
   go.hidden = !label;
-  if (label && (go.textContent.trim() !== label || !!go.querySelector(".spin16") !== (view === "c-form" && CAP.busy))) {
-    go.textContent = "";
-    if (view === "c-form" && CAP.busy) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); go.append(sp, " "); }
-    go.append(label);
-  }
+  if (label) capGoLabel(go, label, view === "c-form" && CAP.busy);
   go.classList.toggle("is-busy", view === "c-form" && CAP.busy);
   capSyncGo(view);
 }
@@ -492,7 +522,7 @@ function capSyncGo(view) {
   go.setAttribute("aria-disabled", off ? "true" : "false");
   document.querySelectorAll("#cx-body [data-need]").forEach((b) => {
     const need = b.dataset.need.split(","), miss = need.some((k) => (k === "file" ? !CAP.file : !String(CAP[k] || "").trim()));
-    const busyOff = CAP.busy || down || (b.id === "cap-upload" && capSec(capCC(), "setup").status !== "ok");
+    const busyOff = capShown() || down || (b.id === "cap-upload" && capSec(capCC(), "setup").status !== "ok");
     b.setAttribute("aria-disabled", miss || busyOff ? "true" : "false");
   });
 }
@@ -516,16 +546,19 @@ function capPaint() {
   if ($("cx-scrim").hidden || CXF.venue !== CAPITAL || CXF.env !== "cloud") return;
   if (CAP.msg && CAP.msg.code === "TURN_BUSY") CAP.msg = null;   // 舊版留下的「回合中送不出去」:0.1.37 起不會再有
   const cc = capCC(), ctx = capCtx();
-  let view = capView(cc, CAP, ctx);
+  // 清單上剛按的那一步:出環之後(pend)才畫成進行中;0–200ms 列不動
+  const ui = () => Object.assign({}, CAP, { pend: capPend() });
+  let view = capView(cc, ui(), ctx);
   capAdvance(view, cc);
-  view = capView(cc, CAP, ctx);
+  view = capView(cc, ui(), ctx);
   CAP.view = view;
   if ((view === "c-done" || view === "c-done-ts") && CAP.base && (CAP.base.worker !== "ok" || CAP.finishSent)) capTrack("ready");
   const box = $("cx-body"), down = capDown();
   $("cx-title").textContent = CAP.kc ? t("cx.kc.title") : view === "c-form" || view === "c-win" ? t("cx.title") : t("cap.title");
   capFoot(view);
-  box.setAttribute("aria-busy", CAP.busy || view === "c-finish" || view === "c-probe" || view === "c-importing" ? "true" : "false");
-  const sig = LANG + "|" + JSON.stringify([view, cc, CAP.route, CAP.certDismissed, CAP.busy, CAP.msg, CAP.kc && CAP.kc.view, CAP.file, CAP.fileErr, CAP.signOpened, CAP.unlockUsed, CAP.verifyDl, CAP.verifyChecked, down,
+  const formBusy = view === "c-form" || !!CAP.kc ? CAP.busy : capShown();   // 表單與驗證碼照舊看 busy;清單看已出環
+  box.setAttribute("aria-busy", formBusy || view === "c-finish" || view === "c-probe" || view === "c-importing" ? "true" : "false");
+  const sig = LANG + "|" + JSON.stringify([view, cc, CAP.route, CAP.certDismissed, formBusy, CAP.msg, CAP.kc && CAP.kc.view, CAP.file, CAP.fileErr, CAP.signOpened, CAP.unlockUsed, CAP.verifyDl, CAP.verifyChecked, down,
     CAP.sent && Date.now() - CAP.sent.at >= CAP_NO_MOVE_MS, false]);
   if (CAP.sig === sig && box.firstChild) return;
   CAP.sig = sig;
@@ -548,9 +581,7 @@ function capPaint() {
   const m = down ? t("side.stopped") : capMsgText(CAP.msg);
   if (m) slot.appendChild(capErr(m, !down && CAP.msg && CAP.msg.code === "BUSY"));
   capSyncGo(view);
-  const back = hadId && $(hadId);
-  if (back && !back.disabled) back.focus();
-  else if (hadId || !box.contains(document.activeElement)) { const f = box.querySelector("input:not([readonly]), .cap-step.is-cur button:not([disabled]):not([aria-disabled='true']), select"); if (f && hadId) f.focus(); }
+  capRefocus(box, hadId);
 }
 // 驗證碼那一步按取消／✕／Esc(trade.js cxDismiss):退回表單或重填帳密那一列,焦點回那一步的送出鈕
 function capKcBack() {

@@ -946,6 +946,7 @@ function mgOutdatedBox() {
   box.appendChild(trEl("p", "", t("mg.outdated")));
   const b = trEl("button", "btn-quiet", cloud ? t("up.cloud.go") : t("minv.btn")); b.type = "button"; b.dataset.fk = "mg-upd";
   b.addEventListener("click", () => { if (cloud) upCloudUpdate(b); else setOpen().then(() => { setCat("display"); const u = $("set-up-btn"); if (u && !u.hidden) u.focus(); }); });
+  if (cloud && upcRingOn("mg-upd")) btnBusy(b, true);   // 刷新那一輪會重畫:環照記號畫回來
   box.appendChild(b);
   return box;
 }
@@ -1345,6 +1346,7 @@ function mgWhyFill(el, text, fix, fk) {
   if (fix.go === "login") signInLabel(b, p.link);   // 輪詢重畫:等待中這顆要還是「取消等待」,按了才有反應
   if (fix.go === "pick" || fix.go === "method") b.setAttribute("aria-haspopup", "dialog");
   b.addEventListener("click", () => mgWhyGo(fix, b));
+  if (fix.go === "update" && upcRingOn(fk)) btnBusy(b, true);   // 更新雲端主機刷新中:輪詢重畫時環照記號畫回來
   if (p.pre) el.appendChild(trEl("span", "", p.pre));
   el.appendChild(b);
   if (p.post) el.appendChild(trEl("span", "", p.post));

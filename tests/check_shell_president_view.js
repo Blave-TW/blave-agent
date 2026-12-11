@@ -97,7 +97,7 @@ ok("C-1 BAD_PW / NO_CA_PW(cert)→ 欄位下;BAD_PW(creds)→ slot;LIB_OUTDATED 
 { const cb = src.slice(src.indexOf("function presCertBody("), src.indexOf("function presPwBody("));
   ok("C-1 憑證列:剛沒送出去的錯(PRES.msg)先於狀態檔的 cert.error;密碼類三個碼都掛欄位下", /const code = fresh \|\| \(view === "d-cert-err" \? cert\.error : null\), pwErr = PRES_PFX_ERR\[code\] === "pres\.pfx\.errPw"/.test(cb)
     && /const fileErr = presRowErr\("cert"\) \|\| \(code && !pwErr/.test(cb) && /err: pwErr \? t\("pres\.pfx\.errPw"\) : null/.test(cb));
-  ok("C-2 只有過期憑證那條死路:列裡多一顆「開啟憑證e總管」", /if \(expired\) acts\.push\(capBtn\("btn-quiet", t\("pres\.tcem\.open"\), presOpenTcem, "pres-tcem-renew"/.test(cb));
+  ok("C-2 只有過期憑證那條死路:列裡多一顆「開啟憑證e總管」", /if \(expired\) \{ const rn = capBtn\("btn-quiet", t\("pres\.tcem\.open"\), \(\) => presOpenTcem\("renew"\), "pres-tcem-renew"/.test(cb) && /acts\.push\(rn\); \}/.test(cb));
   const rows = src.slice(src.indexOf("function presRows("), src.indexOf("function presDoneBody("));
   ok("C-1 測試單列:剛沒送出去的錯先於上一次的被拒", /rowErr\("test_order"\) \? capErr\(rowErr\("test_order"\)\) : view === "d-t-order-fail" \? capErr\(t\("pres\.t\.orderFail"\)\) : null/.test(rows));
   const tcem = src.slice(src.indexOf("async function presOpenTcem("), src.indexOf("// 主行程回的錯 + 發生在哪一步"));
@@ -135,7 +135,7 @@ ok("C-1 BAD_PW / NO_CA_PW(cert)→ 欄位下;BAD_PW(creds)→ slot;LIB_OUTDATED 
     capActs: (...xs) => ({ acts: xs }), capFrag: (...xs) => ({ frag: xs }), capDo: (x) => ({ do: x }), capErr: (x) => ({ err: x }), capDate: () => "",
     presDown: () => false, presRowErr: () => null, presBadRow: (name, text, retry, id) => ({ kind: "bad", name, btn: id }),
     presProbeBody: () => ({ body: "probe" }), presPwBody: () => ({ body: "pw" }), presTestHostBody: () => ({ body: "thost" }), presCertBody: () => ({ body: "cert" }), presTestReportBody: () => ({ body: "treport" }),
-    presStep: () => {}, presHost: () => {}, Date };
+    presStep: () => {}, presHost: () => {}, Date, presShown: () => false, presPend: () => null };   // 鈕內等待:沒在途(在途那幾態在 check_shell_broker_wait.js)
   const rctx = Object.assign({}, dom); vm.createContext(rctx);
   vm.runInContext(head + "\nlet PRES = presBlank();\n" + src.slice(a, b) + "\n" + rows + "\nthis.presRows = presRows;", rctx);
   const rowsOf = (c, v) => JSON.stringify(rctx.presRows(v || view(pc(c)), pc(c)));
@@ -169,7 +169,7 @@ ok("C-1 BAD_PW / NO_CA_PW(cert)→ 欄位下;BAD_PW(creds)→ slot;LIB_OUTDATED 
   ok("完成頁權益格走 presEqView;等待時是 aria-hidden 的 .spin16 + .sr-only 念 cap.s.readRun(不帶券商名,不用 sp.posPending);aria-busy 與簽章帶這一態;與永豐共用 .pres-eq-spin",
     /const eq = presEqView\(r, pc, Date\.now\(\)\);/.test(doneB) && /eq\.wait \? presEqWait\(\) : trEl\("div", "v mono", eq\.v !== undefined/.test(doneB)
     && /function presEqWait\(\) \{ const v = trEl\("div", "v"\), b = trEl\("span", "spin16 pres-eq-spin"\); b\.setAttribute\("aria-hidden", "true"\); v\.append\(b, trEl\("span", "sr-only", t\("cap\.s\.readRun"\)\)\); return v; \}/.test(src)
-    && !/sp\.posPending/.test(src) && /PRES\.busy \|\| eqWait \|\|/.test(src) && /presReport\(\)\.account, eqWait\]\);/.test(src)
+    && !/sp\.posPending/.test(src) && /presShown\(\) \|\| eqWait \|\|/.test(src) && /presReport\(\)\.account, eqWait\]\);/.test(src)
     && /\.pres-big \.pres-eq-spin \{ width: 20px; height: 20px; color: var\(--ink-3\); vertical-align: middle; \}/.test(pcss)); }
 // 稽核 integ-0118 B-1:設定 › 帳戶 的「開通中＋繼續」看 worker.ok_at(開通過又停掉的不算開通中),同 trade.js trPresWip
 ok("presWip:worker ok 過(ok_at)就不是開通中", /function presWip\(r\) \{[^\n]*c\.worker\.status === "ok" \|\| c\.worker\.ok_at/.test(src));
@@ -201,7 +201,7 @@ ok("中文字串用全形標點", zhHalf.length === 0, zhHalf);
     && /\.scrim:has\(\.cx-modal\) \{ align-items: flex-start; padding-top: max\(var\(--space-48\), 12vh\); \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.css"), "utf8")));
   ok("主鈕跟著選的路(new → 開啟憑證e總管、have → 選擇憑證檔案、沒選沒有主鈕);presPick 在 prep 選到檔直接進 form、停輪詢;選到不是 .pfx 畫在清單下",
     /view === "d-prep-none" \? \(PRES\.choice === "new" \? t\("pres\.tcem\.open"\) : PRES\.choice === "have" \? t\("pres\.none\.pick"\) : null\)/.test(src)
-    && /if \(v === "d-prep-none"\) return PRES\.choice === "have" \? presPick\(\) : PRES\.choice === "new" \? presOpenTcem\(\) : undefined;/.test(src)
+    && /if \(v === "d-prep-none"\) return PRES\.choice === "have" \? presPick\(\) : PRES\.choice === "new" \? presOpenTcem\("go"\) : undefined;/.test(src)
     && /if \(PRES\.phase === "prep"\) \{ PRES\.waitTcem = false; PRES\.phase = "form"; presWatch\(false\); \}/.test(src)
     && /PRES\.msg\.code === "PFX_INVALID"\) f\.appendChild\(capErr\(t\("pres\.none\.badFile"\)\)\)/.test(have) && /PRES\.tcemMsg, PRES\.choice,/.test(src));
   ok("埋點:按「已經有憑證」記 pres_have_cert(每開一次框一次);帳密頁:選檔過來的講「已選好憑證檔」、存過帳密(改帳號回來)不講",

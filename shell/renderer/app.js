@@ -1582,20 +1582,35 @@ function upCloudWhere(cst) {
 }
 /* 「更新雲端主機」(關於第二行、投資組合被鎖那一行的雲端入口):先刷新一次,還落後才動;自動下單可能在跑就先問,
    已暫停 / 停了 / 沒連帳戶直接送。opener = 確認框關掉後焦點回去的鈕 */
-async function upCloudUpdate(opener) {
-  if (UP_CLOUD_BUSY) return;
+/* 按的那顆鈕出環(spec loader-2026-12-11 §2.6):刷新(一次請求＋一輪輪詢＋最多 3 秒)期間 200ms 起出環,留到結果出來(框打開、更新接手、
+   或收環講原因)。連接框、策略組合警示條、修復鈕那三顆會被輪詢重畫:記 data-fk,建鈕時照 upcRingOn 畫;沒有 data-fk 的(策略清單框那顆)直接套節點 */
+const UPC = { fk: null, btn: null };
+function upcRingOn(fk) { return !!fk && waitShown("upc") && UPC.fk === fk; }
+function upcBtn() { return UPC.fk ? document.querySelector('[data-fk="' + UPC.fk + '"]') : UPC.btn && UPC.btn.isConnected ? UPC.btn : null; }
+function upcRing(on) { const b = upcBtn(); if (b && b.classList.contains("is-busy") !== on) btnBusy(b, on); }
+/* o.ring = 要出環的那顆(預設 opener);o.before = 刷新回來、分流之前先做的(策略清單框:框留著等,回來才關) */
+async function upCloudUpdate(opener, o) {
+  if (UP_CLOUD_BUSY || waitBusy("upc")) return;
+  const r0 = (o && o.ring) || opener, ring = r0 && r0.id === "set-upc-btn" ? null : r0, before = (o && o.before) || null;   // 設定頁那顆照舊由 UP_CLOUD_BUSY 畫(upPaint)
   // 更新是另開一條分頁送一句話:本機回合不相干,只擋對著雲端的回合。在按的那顆鈕下講,〔停止〕只停擋路那一條(關於列、策略組合那一行、版本框都走這裡)
   const cloudSid = upDirect(TR_BAGS.cloud.st) ? null : upCloudTurn();   // 直接指令不開回合:對著雲端的回合在跑也照送
-  if (cloudSid) { busyTell(busySlot("upc-why", upCloudAnchor(opener)), "cloudUpd", cloudSid); return; }
+  if (cloudSid) { if (before) before(); busyTell(busySlot("upc-why", upCloudAnchor(opener)), "cloudUpd", cloudSid); return; }   // 原因句出在 opener 旁,框在前面會擋住:先關框
   upCloudSay(null, opener);
   trackFeature("cloud_upd_open");
+  UPC.fk = ring && ring.dataset ? ring.dataset.fk || null : null; UPC.btn = ring || null;
   UP_CLOUD_BUSY = true; upPaint();
+  waitBegin("upc", () => upcRing(true));
   let fresh = false;
   try { fresh = await upCloudRefresh(); } finally { UP_CLOUD_BUSY = false; upPaint(); }
-  if (!fresh) return;
+  await waitEnd("upc");
+  // 按的那顆被重畫掉了:原因句用 data-fk 找現在那一顆,找不到才退到 upCloudAnchor 的後備
+  const at = opener && opener.isConnected ? opener : UPC.fk ? document.querySelector('[data-fk="' + UPC.fk + '"]') : null;
+  const done = () => { upcRing(false); UPC.fk = null; UPC.btn = null; };
+  if (before) before();
+  if (!fresh) { done(); upCloudSay(t("pres.err.generic"), at); return; }
   const p = upNow(), cl = p.cloud && p.cloud.link;
-  if (!cl || cl.disabled) return;
-  if (!cl.ask) { await upCloudSend(opener); return; }
+  if (!cl || cl.disabled) { done(); return; }   // 已是最新:重畫後鈕本身就不在了,不另出字
+  if (!cl.ask) { const go = upCloudSend(opener); done(); await go; return; }   // 更新接手(更新中那一行出來)才收環
   /* 狀態句三選一(設計師 D 版,同 web 的分支):在跑 → 改到下單程式才在空檔用新版重啟;重開沒確認停住 → 新版下單程式起來會先停住
      (有重開紀錄時,雲端的更新腳本只重啟會先停住的那一版);其餘(回報過期、loading、halted 但不新鮮…)都是讀不到 → 照在跑處理。
      回報不新鮮(alive=false)時裡面的狀態不能信(同 upNow),不走 unconfirmed 那句。lede 帶版號「從 cv 到 lv」,缺一就用不帶號那句。
@@ -1605,6 +1620,7 @@ async function upCloudUpdate(opener) {
   let lead = null; const lines = [t(state)];
   if (cv && lv) { lead = document.createElement("p"); lead.className = "cf-lede"; upRich(lead, "up.cf.lede", { cv, lv }, { mono: ["cv", "lv"] }); }
   else lines.unshift(t("up.cf.ledeBare"));
+  done();
   confirmBox({ title: t("up.cf.title"), lead, lines,
     details: [{ items: ["up.cf.d1", "up.cf.d2", "up.cf.d3", "up.cf.d4", "up.cf.d5"].map((k) => t(k)) }], ok: t("up.cf.ok"),
     opener: opener || $("set-upc-btn"), env: "cloud", footWhere: upCloudWhere(cst), onOk: () => { upCloudSend(opener); }, onCancel: () => { trackFeature("cloud_upd_cancel"); } });

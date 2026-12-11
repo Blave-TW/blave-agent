@@ -35,12 +35,15 @@ const CAPL_PFX_ERR = { PFX_PASSWORD: "cap.pfx.errPw", PFX_INVALID: "cap.pfx.errF
 /* choice = 找不到 / 過期那一頁選的路:"new"(申請新憑證)/ "renew"(展延;過期頁的預設)/ "have"(匯入別台匯出的檔)/ null(還沒選)。
    wiz = 精靈開著(主行程說的);err = 開精靈那一下的失敗(dl / sig / launch / busy);done = 找到能用的那張的到期日(→ 帳密);
    nokey = 新的那張進庫了、但這個 Windows 帳號用不了私鑰(F10:不給再申請——再申請會再撤銷一次);cloud = 開框那一刻雲端主機已連群益 */
+/* busy = 按下到回條收完的在途旗標(擋重入、擋自動推進);畫面不看它,看 waitShown("capl")(spec loader-2026-12-11 §一.2:200ms 才出環)。
+   pendStep = 清單上按的那一步(出環後那一列畫成進行中,回條 SENT 之前);pendBtn = 鈕內等待的是哪一顆(go = 框腳主鈕、anyway、again) */
 /* 帳密之後:flow = 進了開通清單;id / pw = 欄位(送出後清掉);sent = 送出、回報還沒動的那一步;setupSent / probeSent / startSent = 這次開框
    自動送過了;recheck = 重填交易密碼;unlockUsed = 307 解鎖後那一次已經用了;old = 刪舊證的計畫 {n, keep}(null = 還沒問) */
 const caplBlank = () => ({ started: false, scan: null, loc: null, cloud: false, choice: null, wiz: false, err: null, picked: false, ppw: "",
   pfxErr: null, done: null, nokey: false, busy: false, seen: {}, sig: null, view: null,
   flow: false, id: "", pw: "", msg: null, storeOpen: false, sent: null, setupSent: false, probeSent: false, startSent: false,
-  recheck: false, unlockUsed: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false });
+  recheck: false, unlockUsed: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false,
+  pendStep: null, pendBtn: null });
 let CAPL = caplBlank();
 let caplTimer = null;
 
@@ -103,7 +106,7 @@ const CAPL_PROBE_VIEW = { pw_wrong: "l-pw-err", no_credentials: "l-pw-err", pw_l
 /* (capital_local_connect, 畫面自己的狀態, now) → 開通清單的態。順序有意義:在跑的最先(鈕全鎖),再來是要用戶做事的,最後才往下一步 */
 function caplFlowView(cc, ui, now) {
   const setup = caplSec(cc, "setup"), probe = caplSec(cc, "probe"), worker = caplSec(cc, "worker");
-  const run = caplRunning(cc, ui.sent, now);
+  const run = caplRunning(cc, ui.sent || ui.pend, now);
   if (run === "start") return "l-start";
   if (run === "probe" || run === "bind") return "l-probe";
   if (run === "setup") return "l-setup";
@@ -143,13 +146,32 @@ function caplSetupFailMsg(err) {
 function caplCtx() { return { win: window.blave.platform === "win32" }; }
 function caplTrack(k) { if (CAPL_FEATURE[k] && !CAPL.seen[k]) { CAPL.seen[k] = true; trackFeature(CAPL_FEATURE[k]); } }
 function caplForget() {
-  CAPL = caplBlank();
+  CAPL = caplBlank(); waitDrop("capl");
   caplWatch(false);
   // 連接框開關、換交易所都會走到這裡;旗標關時主行程沒註冊 capl-forget,叫了只會記一行 No handler registered
   if (CAPL_LOCAL_ON && window.blave && typeof window.blave.caplForget === "function") window.blave.caplForget().catch(() => {});
 }
 const caplCC = () => { const r = TR_BAGS.local.st && TR_BAGS.local.st.report; const c = r && r.capital_local_connect; return c && typeof c === "object" ? c : null; };
 const caplDown = () => !(TR_BAGS.local.st && TR_BAGS.local.st.running);
+// 鈕內等待:出環了沒、清單上按的那一步(出環後才算進行中)、某一顆鈕要不要畫環
+const caplShown = () => waitShown("capl");
+const caplPend = () => (caplShown() && CAPL.pendStep ? { step: CAPL.pendStep } : null);
+const caplRing = (btn) => caplShown() && CAPL.pendBtn === btn;
+// 按下:只立旗標(busy)與在途記號;畫面 200ms 才變(caplPaint 照 waitShown 畫)。回 false = 已在途
+function caplBegin(o) {
+  if (CAPL.busy) return false;
+  CAPL.busy = true; CAPL.pendStep = (o && o.step) || null; CAPL.pendBtn = (o && o.btn) || null;
+  waitBegin("capl", caplPaint);
+  return true;
+}
+// 回條收完:出環過就補滿 300ms;關框／換交易所(caplForget 換掉 CAPL)回 false,結果不上畫面
+async function caplSettle(me) {
+  if (CAPL !== me) return false;
+  await waitEnd("capl");
+  if (CAPL !== me) return false;
+  CAPL.busy = false; CAPL.pendStep = null; CAPL.pendBtn = null;
+  return true;
+}
 async function caplStart() {
   CAPL.started = true;
   CAPL.cloud = caplCloudOn(TR_BAGS.cloud.st && TR_BAGS.cloud.st.report);
@@ -183,11 +205,12 @@ function caplWatch(on) {
   if (caplTimer) { clearInterval(caplTimer); caplTimer = null; }
   if (on) caplTimer = setInterval(() => { if ($("cx-scrim").hidden || CXF.venue !== CAPITAL || CXF.env !== "local") return caplWatch(false); caplScanNow(); }, CAPL_SCAN_MS);
 }
-async function caplOpenWizard(anyway) {
-  if (CAPL.busy) return;
-  CAPL.busy = true; CAPL.err = null; caplPaint();
+async function caplOpenWizard(anyway, btn) {
+  const me = CAPL;
+  if (!caplBegin({ btn: btn || (anyway ? "anyway" : "go") })) return;
+  CAPL.err = null; caplPaint();
   let r = null; try { r = await window.blave.caplWizard(); } catch (_) { }
-  CAPL.busy = false;
+  if (!(await caplSettle(me))) return;
   const code = r && r.code;
   if (code === "OK") { CAPL.wiz = true; caplTrack("wiz"); if (anyway) caplTrack("anyway"); caplWatch(true); }
   else if (code === "BUSY") { CAPL.wiz = true; CAPL.err = "busy"; caplWatch(true); }   // 精靈還開著(這次或上次開框時開的)
@@ -204,11 +227,11 @@ function caplChoose(c) {
   if (c === "have") caplTrack("have");
   caplPaint();
 }
-async function caplPick() {
-  if (CAPL.busy) return;
-  CAPL.busy = true; caplPaint();
+async function caplPick(btn) {
+  const me = CAPL;
+  if (!caplBegin({ btn: btn || "go" })) return;
   let r = null; try { r = await window.blave.caplPick(); } catch (_) { }
-  CAPL.busy = false;
+  if (!(await caplSettle(me))) return;
   if (r && r.code === "OK") { CAPL.picked = true; CAPL.pfxErr = null; }
   else if (r && r.code !== "CANCELED") CAPL.pfxErr = r.code || "READ_FAILED";
   caplPaint();
@@ -216,9 +239,10 @@ async function caplPick() {
 }
 async function caplImport() {
   if (CAPL.busy || !CAPL.picked || !CAPL.ppw) return;
-  CAPL.busy = true; CAPL.pfxErr = null; caplPaint();
+  const me = CAPL;
+  caplBegin({ btn: "go" }); CAPL.pfxErr = null; caplPaint();
   let r = null; try { r = await window.blave.caplImport(CAPL.ppw); } catch (_) { }
-  CAPL.busy = false;
+  if (!(await caplSettle(me))) return;
   const code = r && r.code;
   if (code === "OK") { CAPL.ppw = ""; CAPL.done = r.expiry || "—"; }
   else if (code === "NO_KEY") { CAPL.ppw = ""; CAPL.nokey = true; }
@@ -232,30 +256,39 @@ function caplRegion() { window.blave.caplRegion().catch(() => {}); }
 const CAPL_ID_RE = /^[A-Z][1289A-D]\d{8}$/;   // = shell/capital_local.js ID_RE
 async function caplGo() {
   if (CAPL.busy || caplDown() || !CAPL_ID_RE.test(CAPL.id.trim()) || !CAPL.pw) return;
-  CAPL.busy = true; CAPL.msg = null; caplPaint();
+  const me = CAPL;
+  caplBegin({ btn: "go" }); CAPL.msg = null; caplPaint();
   let r = null; try { r = await window.blave.caplConnect(CAPL.id.trim(), CAPL.pw); } catch (_) { }
-  CAPL.busy = false;
+  if (!(await caplSettle(me))) return;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") { CAPL.id = ""; CAPL.pw = ""; CAPL.flow = true; caplTrack("form"); const cc = caplCC(); if (code === "SENT") CAPL.sent = { step: "bind", at: Date.now(), upd: cc ? cc.updated_at : null }; }
   else CAPL.msg = { code: code || "FAILED" };
   caplBurst(); caplPaint();
 }
 // 重填交易密碼(群益說不對 / 解鎖後還是不行):身分證用存著的那個(主行程有),只換密碼 → 再確認一次
+// 多段(存密碼 → 確認帳密):在途記號由這一層持有到最後一段回來,中間不收(spec §一.2;收了會閃回原列)
 async function caplRecheck() {
   if (CAPL.busy || caplDown() || !CAPL.pw) return;
-  CAPL.busy = true; CAPL.msg = null; caplPaint();
+  const me = CAPL;
+  caplBegin({ step: "probe" }); CAPL.msg = null; caplPaint();
   let r = null; try { r = await window.blave.caplConnect(null, CAPL.pw); } catch (_) { }
-  CAPL.busy = false;
-  if (!(r && (r.code === "OK" || r.code === "SENT"))) { CAPL.msg = { code: (r && r.code) || "FAILED" }; caplPaint(); return; }
+  if (CAPL !== me) return;
+  if (!(r && (r.code === "OK" || r.code === "SENT"))) { if (!(await caplSettle(me))) return; CAPL.msg = { code: (r && r.code) || "FAILED" }; caplPaint(); return; }
   CAPL.pw = ""; CAPL.recheck = false; CAPL.unlockUsed = false; CAPL.probeSent = true; CAPL.startSent = false;
-  await caplStep("probe");
+  await caplStepSend("probe", null, me);
 }
 async function caplStep(name, o) {
   if (CAPL.busy || caplDown()) return;
+  const me = CAPL;
+  caplBegin({ step: name }); CAPL.msg = null; caplPaint();
+  await caplStepSend(name, o, me);
+}
+// 送一步、收回條(在途記號已由呼叫的那一層立好;這裡收)。settle = 環收了之後、寫結果之前要先做的(刪舊證的框:解鎖、關框)
+async function caplStepSend(name, o, me, settle) {
   const cc = caplCC();
-  CAPL.busy = true; CAPL.msg = null; caplPaint();
   let r = null; try { r = await window.blave.caplStep(name, o || {}); } catch (_) { }
-  CAPL.busy = false;
+  if (!(await caplSettle(me))) return;
+  if (settle) settle();
   const code = r && r.code, unlock = !!(o && o.afterUnlock);
   if (code === "OK" || code === "SENT") { CAPL.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null }; if (unlock) CAPL.unlockUsed = true; }
   else if (code === "PW_RECHECK_NEEDED") { CAPL.recheck = true; if (unlock) CAPL.unlockUsed = true; }
@@ -274,16 +307,36 @@ async function caplOldPlan() {
   caplPaint();
 }
 // 刪舊證:確認框(不出現指紋或身分證)→ 主行程照同一套重算再刪 → 再確認一次帳密(600/604 不是密碼的錯,不會鎖帳號)
+/* 框留著等結果(stay;spec CL6):刪舊證 → 再確認一次帳密,兩段由這裡持有在途記號,最後一段回來才收環、解鎖、關框。
+   200ms 起主鈕出環、取消與 ✕ 鎖住、Esc／框外無效(同 planv3.js p3Lock 的 dataset.lock);刪不掉的那句寫在框裡 */
+function caplOldLock(on) {
+  delOkBusy(on);
+  if (on) $("del-scrim").dataset.lock = "1"; else delete $("del-scrim").dataset.lock;
+  $("del-cancel").disabled = on; $("del-close").disabled = on;
+}
+function caplOldErr(text) {
+  const body = $("del-body"); body.querySelectorAll(".capl-old-err").forEach((x) => x.remove());
+  if (!text) return;
+  const p = trEl("div", "m-err capl-old-err"), mk = trEl("span", "fault-mark"); mk.setAttribute("aria-hidden", "true");
+  p.setAttribute("role", "alert"); p.append(mk, trEl("span", "", text)); body.appendChild(p);
+}
 function caplOldConfirm(opener) {
   const n = CAPL.old ? CAPL.old.n : 0, keep = CAPL.old && CAPL.old.keep;
-  confirmBox({ title: t("capl.oldTitle"), opener, lines: [t("capl.oldBody", { n }), keep ? t("capl.oldKeep", { date: keep }) : null].filter(Boolean), ok: t("capl.oldOk"),
+  confirmBox({ title: t("capl.oldTitle"), opener, stay: true, lines: [t("capl.oldBody", { n }), keep ? t("capl.oldKeep", { date: keep }) : null].filter(Boolean), ok: t("capl.oldOk"),
     onOk: async () => {
-      CAPL.busy = true; caplPaint();
+      if (CAPL.busy) return;
+      const me = CAPL, box = delCtx, mine = () => delCtx === box;   // 這個框還開著(200ms 前就被 Esc 關掉的話,不去鎖別的框)
+      CAPL.busy = true; caplOldErr(null);
+      if (!waitBegin("capl", () => { if (mine()) caplOldLock(true); })) { CAPL.busy = false; return; }
       let r = null; try { r = await window.blave.caplOld(true); } catch (_) { }
-      CAPL.busy = false;
-      if (!(r && r.code === "OK" && r.n === 0)) { CAPL.msg = { code: "OLD_FAILED" }; CAPL.old = r && r.code === "OK" ? { n: r.n, keep: r.keep } : CAPL.old; caplPaint(); return; }
+      if (CAPL !== me) return;
+      if (!(r && r.code === "OK" && r.n === 0)) {
+        await waitEnd("capl"); if (CAPL !== me) return;
+        CAPL.busy = false; if (mine()) { caplOldLock(false); caplOldErr(t("capl.oldFail")); }
+        CAPL.old = r && r.code === "OK" ? { n: r.n, keep: r.keep } : CAPL.old; caplPaint(); return;
+      }
       CAPL.old = null; CAPL.oldAsked = false;
-      await caplStep("probe");
+      await caplStepSend("probe", null, me, () => { if (mine()) { caplOldLock(false); delClose(false); } });
     } });
 }
 /* 看回報推進:sent 在回報動了就收;自動的三步(每開一次框各一次):裝元件 → 第一次確認帳密 → 確認過了啟動讀取。
@@ -320,7 +373,7 @@ function caplSeg(exp) {
   const seg = trEl("div", "pres-seg"), cur = CAPL.choice || (exp ? "renew" : null);
   seg.setAttribute("role", "group"); seg.setAttribute("aria-label", exp ? t("capl.renew") : t("capl.none"));
   const opts = exp ? [["renew", "capl.renew"], ["have", "pres.none.have"]] : [["new", "pres.none.new"], ["have", "pres.none.have"]];
-  opts.forEach(([c, k]) => { const b = capBtn("", t(k), () => caplChoose(c), "capl-seg-" + c); b.setAttribute("aria-pressed", cur === c ? "true" : "false"); seg.appendChild(b); });
+  opts.forEach(([c, k]) => { const b = capBtn("", t(k), () => caplChoose(c), "capl-seg-" + c); b.setAttribute("aria-pressed", cur === c ? "true" : "false"); b.disabled = caplShown(); seg.appendChild(b); });   // 同組:主鈕出環時鎖住
   return seg;
 }
 function caplTodo(items) {
@@ -338,12 +391,13 @@ function caplPickedBody() {
   const f = document.createDocumentFragment(), card = trEl("div", "pres-found");
   const mk = trEl("span", "cap-mk"); mk.appendChild(trEl("span", "cur")); mk.setAttribute("aria-hidden", "true");
   const tx = trEl("div", "capl-tx"); tx.append(trEl("div", "t", t("pres.cert.picked")), trEl("div", "d", t("capl.pickedD")));
-  card.append(mk, tx, capBtn("btn-quiet", t("pres.cert.other"), caplPick, "capl-other", CAPL.busy));
+  card.append(mk, tx, capBtn("btn-quiet", t("pres.cert.other"), () => caplPick("other"), "capl-other", caplShown() && !caplRing("other")));
+  if (caplRing("other")) btnBusy(card.lastChild, true);
   f.appendChild(card);
   const pwErr = CAPL.pfxErr === "PFX_PASSWORD";
   const l = trEl("label", "fld"); l.appendChild(trEl("span", "fld-l", t("cap.pfx.pw")));
   const i = trEl("input", "f-input txt" + (pwErr ? " is-err" : "")); i.id = "capl-ppw"; i.type = "password"; i.autocomplete = "new-password"; i.spellcheck = false;
-  i.setAttribute("autocapitalize", "off"); i.value = CAPL.ppw; i.readOnly = !!CAPL.busy;
+  i.setAttribute("autocapitalize", "off"); i.value = CAPL.ppw; i.readOnly = caplShown();
   i.addEventListener("input", () => { CAPL.ppw = i.value; caplSyncGo(); });
   i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); caplImport(); } });
   const under = pwErr ? trEl("p", "cap-err", t("cap.pfx.errPw")) : caplP("cx-hint", t("cap.pfx.pwHint"));
@@ -362,7 +416,9 @@ function caplBody(view) {
   if (view === "l-wiz" || view === "l-wiz-busy") {
     const row = trEl("div", "pres-wait"), sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true");
     row.append(sp, caplP("cap-lead", t("capl.wait")));
-    f.append(row, caplP("cx-hint", t("capl.waitHint")), capActs(capBtn("btn-quiet", t("capl.again"), () => caplOpenWizard(false), "capl-again", CAPL.busy)));
+    const again = capBtn("btn-quiet", t("capl.again"), () => caplOpenWizard(false, "again"), "capl-again");
+    if (caplRing("again")) btnBusy(again, true);
+    f.append(row, caplP("cx-hint", t("capl.waitHint")), capActs(again));
     if (view === "l-wiz-busy") f.appendChild(capErr(t("capl.busy"), true));   // 不是失敗:灰短劃
     return f;
   }
@@ -386,7 +442,7 @@ function caplBody(view) {
 function caplField(id, label, key, o) {
   const opts = o || {}, l = trEl("label", "fld"); l.appendChild(trEl("span", "fld-l", label));
   const i = trEl("input", "f-input txt" + (opts.plain ? " cap-idf" : "") + (opts.err ? " is-err" : "")); i.id = id; i.type = opts.plain ? "text" : "password";
-  i.autocomplete = opts.plain ? "off" : "new-password"; i.spellcheck = false; i.setAttribute("autocapitalize", "off"); i.value = CAPL[key]; i.readOnly = !!CAPL.busy;
+  i.autocomplete = opts.plain ? "off" : "new-password"; i.spellcheck = false; i.setAttribute("autocapitalize", "off"); i.value = CAPL[key]; i.readOnly = caplShown();
   i.addEventListener("input", () => { if (opts.plain && i.value !== i.value.toUpperCase()) { const p = i.selectionStart; i.value = i.value.toUpperCase(); i.setSelectionRange(p, p); } CAPL[key] = i.value; caplSyncGo(); });
   i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && opts.enter) { e.preventDefault(); opts.enter(); } });
   l.appendChild(i);
@@ -412,12 +468,12 @@ function caplFormBody() {
 const caplMsgText = (m) => (m ? t(CAPL_MSG[m.code] || (m.code === "OLD_FAILED" ? "capl.oldFail" : "capl.generic")) : null);
 // 「確認帳密」那一列要重填交易密碼的時候:欄位 + 重新確認(身分證不用再填,主行程存著)
 function caplPwBody(lead) {
-  const ready = !!CAPL.pw && !CAPL.busy && !caplDown();
+  const ready = !!CAPL.pw && !caplShown() && !caplDown();
   return capFrag(capDo(lead), caplField("capl-pw", t("cap.pw"), "pw", { enter: caplRecheck }), capActs(capBtn("btn-fill", t("cap.recheck"), caplRecheck, "capl-recheck", !ready)));
 }
 function caplFlowRows(view, cc) {
   const setup = caplSec(cc, "setup"), probe = caplSec(cc, "probe"), worker = caplSec(cc, "worker");
-  const off = CAPL.busy || caplDown() || !!(cc && cc.busy), ol = trEl("ol", "cap-steps");
+  const off = caplShown() || caplDown() || !!(cc && cc.busy), ol = trEl("ol", "cap-steps");
   const add = (li) => ol.appendChild(li), retry = (fn, id, label) => capActs(capBtn("btn-fill", t(label || "cap.retry"), fn, id, off));
   // 1 安裝群益元件(第一次缺微軟的 VC++ 2010 會跳一次 Windows 的「使用者帳戶控制」,先講)
   if (setup.status === "ok") add(capRow("done", t("cap.s.setup")));
@@ -481,20 +537,22 @@ function caplFoot(view) {
   let q = $("capl-anyway");
   if (s.anyway && !q) { q = capBtn("btn-quiet lead", t("capl.anyway"), () => caplOpenWizard(true), "capl-anyway"); foot.insertBefore(q, cancel); }
   else if (!s.anyway && q) q.remove();
-  if (q && s.anyway) { q.textContent = t("capl.anyway"); q.disabled = !!CAPL.busy; }
+  if (q && s.anyway) { q.textContent = t("capl.anyway"); q.disabled = caplShown() && !caplRing("anyway"); q.classList.remove("is-busy"); q.removeAttribute("aria-disabled"); if (caplRing("anyway")) btnBusy(q, true); }
   go.hidden = !s.go;
-  if (s.go && go.textContent.trim() !== t(s.go)) go.textContent = t(s.go);
+  // 主鈕出環:字不換,只有開始開通換「連接中…」(雲端那張表單同一顆已是這樣,spec CL3)
+  const ring = !!s.go && caplRing("go");
+  if (s.go) capGoLabel(go, t(ring && s.go === "cap.go" ? "cx.connecting" : s.go), ring);
   cancel.hidden = !s.cancel; if (s.cancel) cancel.textContent = t(s.cancel);
-  go.classList.toggle("is-busy", !!s.go && CAPL.busy);
+  go.classList.toggle("is-busy", ring);
   caplSyncGo(view);
 }
 function caplSyncGo(view) {
   const v = view || CAPL.view, go = $("cx-go");
-  let off = CAPL.busy;
+  let off = caplShown();
   if (v === "l-cert-picked" || v === "l-cert-picked-err") off = off || !CAPL.ppw;
   if (v === "l-form") off = off || caplDown() || !CAPL_ID_RE.test(CAPL.id.trim()) || !CAPL.pw;
   go.setAttribute("aria-disabled", off ? "true" : "false");
-  const rb = $("capl-recheck"); if (rb) rb.setAttribute("aria-disabled", !CAPL.pw || CAPL.busy || caplDown() ? "true" : "false");
+  const rb = $("capl-recheck"); if (rb) rb.setAttribute("aria-disabled", !CAPL.pw || caplShown() || caplDown() ? "true" : "false");
 }
 function caplFootRestore() {
   const q = $("capl-anyway"); if (q) q.remove();
@@ -505,7 +563,7 @@ function caplFootRestore() {
 function caplPrimary() {
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   const s = caplFootSpec(CAPL.view, CAPL);
-  if (s.go === "capl.open") return caplOpenWizard(false);
+  if (s.go === "capl.open") return caplOpenWizard(false, "go");
   if (s.go === "capl.pick") return caplPick();
   if (s.go === "capl.import") return caplImport();
   if (s.go === "cap.go") return caplGo();
@@ -516,15 +574,17 @@ function caplPaint() {
   if ($("cx-scrim").hidden || CXF.venue !== CAPITAL || CXF.env !== "local") return;
   const ctx = caplCtx(), cc = caplCC();
   let view = caplView(CAPL, ctx);
-  if (ctx.win && CAPL.flow) { view = caplFlowView(cc, CAPL, Date.now()); caplAdvance(view, cc); view = caplFlowView(cc, CAPL, Date.now()); }
+  // 清單上剛按的那一步:出環之後(pend)才畫成進行中;回條前 0–200ms 列不動
+  const ui = () => Object.assign({}, CAPL, { pend: caplPend() });
+  if (ctx.win && CAPL.flow) { view = caplFlowView(cc, ui(), Date.now()); caplAdvance(view, cc); view = caplFlowView(cc, ui(), Date.now()); }
   CAPL.view = view;
   const box = $("cx-body");
   $("cx-title").textContent = t("cap.title");
   $("cx-modal").querySelector(".modal-head").classList.remove("cloud");
   $("cx-env").hidden = false; $("cx-env").textContent = t("env.local");
   caplFoot(view);
-  box.setAttribute("aria-busy", CAPL.busy || ["l-cert-load", "l-wiz", "l-setup", "l-probe", "l-start"].indexOf(view) >= 0 ? "true" : "false");
-  const sig = LANG + "|" + JSON.stringify([view, CAPL.scan, CAPL.loc, CAPL.cloud, CAPL.choice, CAPL.err, CAPL.picked, CAPL.pfxErr, CAPL.done, CAPL.busy,
+  box.setAttribute("aria-busy", caplShown() || ["l-cert-load", "l-wiz", "l-setup", "l-probe", "l-start"].indexOf(view) >= 0 ? "true" : "false");
+  const sig = LANG + "|" + JSON.stringify([view, CAPL.scan, CAPL.loc, CAPL.cloud, CAPL.choice, CAPL.err, CAPL.picked, CAPL.pfxErr, CAPL.done, caplShown(), CAPL.pendBtn,
     CAPL.flow && cc, CAPL.msg, CAPL.old, CAPL.signOpened, CAPL.verifyDl, CAPL.verifyChecked, caplDown()]);
   if (CAPL.sig === sig && box.firstChild) return;
   CAPL.sig = sig;
@@ -538,6 +598,5 @@ function caplPaint() {
   const m = CAPL.flow || view === "l-form" ? (caplDown() ? t("side.stopped") : caplMsgText(CAPL.msg)) : null;
   if (m) slot.appendChild(capErr(m, !caplDown() && CAPL.msg && CAPL.msg.code === "BUSY"));
   caplSyncGo(view);
-  const back = hadId && $(hadId);
-  if (back && !back.disabled) back.focus();
+  capRefocus(box, hadId);
 }
