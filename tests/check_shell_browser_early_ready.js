@@ -6,6 +6,7 @@
 //      c. 一次等三頁:兩頁好了、一頁永遠不回應 → 幾秒內回來,好的標 ready、沒好的標 loading 並列在 still_loading
 //      d. browser_open_many 之後直接 browser_read:頁面還在載 → 自己短等,讀得到正文
 //      e. 一頁都還沒好 → 照舊等、照舊回 still_waiting
+//      f. 分頁開了、空文件還沒載完就關 → app 不 SIGTRAP(銷毀途中不掛 debugger)
 // 跑法:node tests/check_shell_browser_early_ready.js(② 要 BLAVE_TEST_WINDOW=1)
 const path = require("path"), fs = require("fs"), os = require("os");
 const BT = require("./_browser_turn");
@@ -31,6 +32,11 @@ if (!process.versions.electron) {
   // 關機途中同步 close 自己事件裡的 webContents 會 SIGTRAP(Electron 結束時 close 同步刪、Chromium 還在通知觀察者):釘住延到下一輪
   const dv = cut(idx, "function destroyView(");
   t("分頁的 webContents 延到下一輪才 close、先查還沒銷毀;沒有同步 close", /setImmediate\(\(\) => \{ try \{ if \(!v\.wc\.isDestroyed\(\)\) v\.wc\.close\(\); \}/.test(dv) && !/^\s*try \{ v\.wc\.close\(\)/m.test(dv), dv);
+  // 空文件還沒載完就關:loadURL 在銷毀途中才失敗,接著掛 debugger 會 CHECK → SIGTRAP。兩道都釘(分頁關了不掛、已銷毀的 attach 直接丟)
+  const cdp = fs.readFileSync(path.join(SHELL, "browser", "cdp.js"), "utf8");
+  t("空文件等完先查這一格還在才掛 debugger;attach 先擋已銷毀的 webContents",
+    /\.then\(\(\) => \(views\.get\(t\.id\) === v \? v\.page\.attach\(\)\.catch\(\(\) => \{\}\) : null\)\)\.then\(primed\);/.test(idx)
+    && /async function attach\(\) \{\n\s+if \(wc\.isDestroyed\(\)\) throw new Error\("page closed"\);/.test(cdp));
   const md = fs.readFileSync(path.join(__dirname, "..", "references", "browser.md"), "utf8"), desc = require(path.join(SHELL, "browser", "tools.js")).TOOLS.find((x) => x.name === "browser_wait").description;
   t("規則與工具說明跟著改:讀得到就算好、先讀好的、browser_read 自己會等;不再叫它 still_waiting 就再等", /\*\*A page is ready as soon as its text is there\*\*/.test(md) && /`still_loading`/.test(md) && /wait once more at most/.test(md)
     && /ready as soon as its text is there/.test(desc) && /still_loading/.test(desc) && !/If it returns still_waiting, call it again/.test(desc));
@@ -97,6 +103,17 @@ if (!process.versions.electron) {
     o = J(await call("browser_open", { url: "http://e1.test/never" }));
     w = await timed("browser_wait", { tab: o.tab, timeout_s: 3 });
     t("e 一頁都還沒好:照舊等到期限、回 still_waiting", w.r.ok === false && w.r.error === "still_waiting" && w.ms >= 2500, w);
+    // f
+    {
+      const before = new Set(electron.webContents.getAllWebContents());
+      const ft = B._tabs.open("http://f1.test/fast", "f1.test", "user").tab;
+      const fwc = electron.webContents.getAllWebContents().find((x) => !before.has(x));
+      const raced = !!fwc && !fwc.debugger.isAttached();
+      B._tabs.close(ft.id);
+      if (fwc) await Promise.race([new Promise((r) => fwc.once("destroyed", r)), new Promise((r) => setTimeout(r, 5000))]);
+      await new Promise((r) => setTimeout(r, 300));
+      t("f 空文件還沒載完就關:分頁銷毀、app 沒掉(還在這裡印得出來)", raced && fwc.isDestroyed(), { raced, destroyed: !!fwc && fwc.isDestroyed() });
+    }
     BT.end(B);
     // 先關分頁、等 webContents 真的銷毀,才斷掉掛著的連線:不然還在載的頁會在 app.exit 途中才載入失敗
     const pages = electron.webContents.getAllWebContents().filter((x) => x !== win.webContents && !x.isDestroyed());

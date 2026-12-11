@@ -292,8 +292,9 @@ function createBrowser(o) {
       v.priming = false;
       try { wc.loadURL(t.url).catch(() => { /* did-fail-load 會處理 */ }); } catch (_) { tabs.failed(t.id, "network"); }
     };
+    // 空文件還沒載完就被關:loadURL 在銷毀途中才失敗,這時掛 debugger 會 CHECK、整個 app SIGTRAP(attach 本身也擋已銷毀的)
     v.primed = new Promise((res) => { setTimeout(res, 1500); try { wc.loadURL("about:blank").then(res, res); } catch (_) { res(); } })
-      .then(() => v.page.attach().catch(() => {})).then(primed);
+      .then(() => (views.get(t.id) === v ? v.page.attach().catch(() => {}) : null)).then(primed);
   }
   /* 還在載、但已經讀得到的頁提早算好(partial)。只管 agent 自己開的一般頁:搜尋分頁(可能是驗證頁)、用戶的頁、
      用戶接手中的頁、agent 不能去的網址都不量——那些頁不在這裡跑任何東西 */

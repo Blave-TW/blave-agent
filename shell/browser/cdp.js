@@ -69,6 +69,7 @@ function createPage(wc) {
   });
 
   async function attach() {
+    if (wc.isDestroyed()) throw new Error("page closed");   // 銷毀途中 dbg.attach 會 CHECK 失敗(SIGTRAP),不是丟例外
     if (!dbg.isAttached()) dbg.attach("1.3");
     await send("DOM.enable"); await send("Page.enable"); await send("Runtime.enable"); await send("Accessibility.enable");
     // 用戶改過欄位的紀錄(inpage.watchEdits)要從文件一開始就聽:裝在同名的 isolated world(worldName 同 world() 的,
