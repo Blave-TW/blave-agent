@@ -313,6 +313,12 @@ try {
   t("app.css:泡泡末行的附件 .msg-attach = inline-flex、flex-start、圖示撐一行高 1.6em、與檔名隔 --space-4(設計稽核 0.1.18,同 web);圖示沿用 .icon-attach(沒有第二份迴紋針)", /\.msg-attach \{ display: inline-flex; align-items: flex-start; gap: var\(--space-4\); max-width: 100%; vertical-align: top; \}\n\.msg-attach \.icon-attach \{ flex: none; height: 1\.6em; \}/.test(css) && (html.match(/class="icon-attach"/g) || []).length === 1);
   t("app.css:拖放落點 = 虛線 + --ink、排在 :focus-within 之後;提示字 --ink-3、與檔名隔 8;沒有沒人用的 .btn-attach:disabled", css.includes(".chat-input.is-drag { border-color: var(--ink); border-style: dashed; }") && css.indexOf(".chat-input:focus-within {") < css.indexOf(".chat-input.is-drag {") && /\.attach-hint \{ flex: none; margin-left: var\(--space-4\); color: var\(--ink-3\);/.test(css) && /\.attach-chip \{[^}]*gap: var\(--space-4\)/.test(css) && !css.includes(".btn-attach:disabled"));
   t("app.css:✕ 看得到的是 20px、熱區用 ::before 外擴 4px = 28×28(桌面下限 24)", /\.attach-clear \{ position: relative; flex: none; width: 20px; height: 20px;/.test(css) && css.includes('.attach-clear::before { content: ""; position: absolute; inset: -4px; }'));
+  { const tok = fs.readFileSync(path.join(R, "tokens.css"), "utf8"), box = (css.match(/\n\.chat-input \{([^}]*)\}/) || [])[1] || "";
+    t("app.css:對話輸入框是凹槽(--bg-body,canon › 對話輸入框);鎖住態走 Input 停用的底與框,聚焦或拖檔時框不被蓋掉;tokens 兩層都有 --field-disabled-border",
+      /background: var\(--bg-body\);/.test(box) && !/background: var\(--surface-field\)/.test(box)
+      && css.includes(".chat-input:has(textarea:disabled) { background: var(--field-disabled-bg); }")
+      && css.includes(".chat-input:has(textarea:disabled):not(:focus-within):not(.is-drag) { border-color: var(--field-disabled-border); }")
+      && (tok.match(/--field-disabled-border: /g) || []).length === 2); }
   t("app.css:.btn-attach / .attach-chip / .attach-name / .attach-clear / 拖放落點提示,不寫死色碼", [".btn-attach {", ".attach-chip {", ".attach-name {", ".attach-clear {", ".chat-input.is-drag {"].every((s) => css.includes(s)) && !/#[0-9a-f]{3,6}\b/i.test(css.split(".btn-attach {")[1].split(".chat-input.is-drag {")[1].split("\n")[0] + css.split(".btn-attach {")[1].split("/* 檔案拖到")[0]));
 } finally { fs.rmSync(TMP, { recursive: true, force: true }); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
