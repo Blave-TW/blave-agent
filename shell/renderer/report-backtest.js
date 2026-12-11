@@ -800,7 +800,7 @@
     const cInk = token("--ink-2");
 
     // 右邊讓出 x 軸單位的寬度:單位跟刻度同一列,不讓的話會壓到最後一個刻度(雲端 xUnitPad)
-    const padL = 38, padT = 30, padB = 22;
+    const padL = 38, padT = 34, padB = 22;   // 34:軸頂單位(基線 12)與實際值標籤(基線 padT − 6)在 12px 下隔開約 4px
     const padR = 10 + Math.ceil(ctx.measureText(labels.xUnit).width) + 8;
     const n = dist.counts.length;
     const lo = Math.min(dist.edges[0], dist.actual);

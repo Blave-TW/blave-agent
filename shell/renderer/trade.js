@@ -6406,9 +6406,9 @@ function trDrawCurve(canvas, pts, isPnl) {
   const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
   ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
   const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3), labels = ticks.map((v) => trFmt2(v, isPnl) || "");
-  // 右軸欄跟著最寬的刻度字走(同 report-wf.js):七位數權益塞不進固定 72;上限三分之一寬
+  // 右軸欄跟著最寬的刻度字走(同 report-wf.js):七位數權益塞不進固定 72;上限四成寬(288 欄放得下 13 字的八位數權益)
   const labelW = labels.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0);
-  const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W / 3)), padT = 12, padB = 22;
+  const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W * 0.4)), padT = 12, padB = 22;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
   const xAt = (tt) => padL + ((tt - t0) / Math.max(1, t1 - t0)) * (W - padL - padR);
   const yAt = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
