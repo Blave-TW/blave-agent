@@ -98,14 +98,19 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL 
   { const { A, ctx } = world({ code: "OK" }, 10);
     const C = (o) => ({ wanted: true, busy: null, check: { at: 100, alive: "ok", quote: "ok", match: "ok" }, worker: { status: "ok" }, ...(o || {}) });
     let rep = null; ctx.trReport = () => ({ touchance_connect: rep });
+    const nowS = Math.floor(ctx.Date.now() / 1000);   // 假時鐘的現在(秒)
     A.TC.act = null; A.TC.sentAt = null; ctx.UD.m = null; ctx.UD.open = false; rep = C();
     const idle = A.tcWaiting();
     A.TC.act = "stop"; const acting = A.tcWaiting(); A.TC.act = null;
-    ctx.UD.m = { kind: "tc", step: "conn" }; A.TC.sentAt = 200; const modalChecking = A.tcWaiting();
+    ctx.UD.m = { kind: "tc", step: "conn" }; A.TC.sentAt = nowS; const modalChecking = A.tcWaiting();
     A.TC.sentAt = 50; const modalDone = A.tcWaiting(); ctx.UD.m = null;
     ctx.UD.open = true; ctx.UD.id = "__touchance__"; rep = C({ worker: { status: "running" } }); const detailStarting = A.tcWaiting();
     rep = C({ busy: "check" }); const detailChecking = A.tcWaiting();
     rep = C(); A.TC.sentAt = 50; const detailOk = A.tcWaiting();
+    // 送出 90 秒後還沒看到這一次的結果(回條 SENT、結果一直沒來):不再當檢查中,不會永遠轉、不會一直快輪詢
+    ctx.UD.open = false; ctx.UD.m = { kind: "tc", step: "conn" }; rep = C(); A.TC.sentAt = nowS - 30; const fresh30 = A.tcWaiting();
+    A.TC.sentAt = nowS - 91; const stale91 = A.tcWaiting(); ctx.UD.m = null;
+    ok("3 檢查送出 30 秒仍算檢查中;過了 90 秒沒結果就放掉(T4 的環與鎖、輪詢都跟著停)", fresh30 && !stale91, { fresh30, stale91 });
     ok("3 tcWaiting:按了在途、框在檢查中、詳情頁連接中／檢查中 → 在等;結果出來、沒開框 → 不等",
       !idle && acting && modalChecking && !modalDone && detailStarting && detailChecking && !detailOk, { idle, acting, modalChecking, modalDone, detailStarting, detailChecking, detailOk });
   }
@@ -125,12 +130,12 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL 
 
   // 5. 畫面接線(DOM 段):鎖與環照 TC.act＋waitShown,不寫在節點上;各句的位置
   ok("5 T1 磚:按下就換到三項檢查、記 fresh(0–200ms 三列未開始)", /if \(TC\.act\) return; m\.step = "conn"; tcOpen\(\); tcPoll\(true\); TC\.fresh = true; TC\.prevAt = null; tcAct\("check", "modal", tcCheck, tcPaintModal\);/.test(tcs)
-    && /const v = pend \? \(TC\.fresh \? tcModal\(null, null\) : tcModal\(c, TC\.prevAt\)\) : tcModal\(c, TC\.sentAt\)/.test(tcs));
+    && /const v = pend \? \(TC\.fresh \? tcModal\(null, null\) : tcModal\(c, TC\.prevAt\)\) : tcModal\(c, tcSentAt\(\)\)/.test(tcs));
   ok("5 T3〔連接〕:TC.act 擋、環照 tcShown(\"start\")、OK 與 SENT 都關框開詳情頁、取消 200ms 才鎖", /if \(TC\.act \|\| go\.getAttribute\("aria-disabled"\) === "true"\) return;/.test(tcs)
     && /tcBtnWait\(go, tcShown\("start"\)\)/.test(tcs) && /if \(r && tcSentOk\("start", r\.code\) && UD\.m && UD\.m\.kind === "tc"\)/.test(tcs) && /if \(tcShown\("start"\)\) cancel\.disabled = true;/.test(tcs));
   ok("5 T1–T3 那一句在清單下方 capErr(role=status)", /if \(TC\.msg && TC\.msg\.where === "modal"\) body\.appendChild\(capErr\(t\(TC\.msg\.key\)\)\);/.test(tcs));
   ok("5 T4 詳情頁〔重新檢查〕:檢查中只剩這顆鈕＋環(回報 busy 也一樣,不再真 disabled);沒送出那句在「{time} 檢查」的位置、role=status",
-    /const checking = tcShown\("check"\) \|\| \(TC\.act !== "check" && tcModal\(c, TC\.sentAt\)\.phase === "checking"\);/.test(tcs) && /match = checking \? \[re\]/.test(tcs)
+    /const checking = tcShown\("check"\) \|\| \(TC\.act !== "check" && tcModal\(c, tcSentAt\(\)\)\.phase === "checking"\);/.test(tcs) && /match = checking \? \[re\]/.test(tcs)
     && /if \(fail\) fail\.setAttribute\("role", "status"\);/.test(tcs) && !/re\.disabled = true/.test(tcs));
   ok("5 T5〔解除連接〕:OK 與 SENT 都回清單;失敗句在那排鈕下方 p.note role=status", /if \(r && tcSentOk\("stop", r\.code\) && UD\.open && UD\.id === TC_ID\)/.test(tcs)
     && /const p = udEl\("p", "note", t\(TC\.msg\.key\)\); p\.setAttribute\("role", "status"\);/.test(tcs));

@@ -588,7 +588,7 @@ function caplPaint() {
     CAPL.flow && cc, CAPL.msg, CAPL.old, CAPL.signOpened, CAPL.verifyDl, CAPL.verifyChecked, caplDown()]);
   if (CAPL.sig === sig && box.firstChild) return;
   CAPL.sig = sig;
-  const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
+  const hadId = capFocusKey(box);
   box.textContent = "";
   if (CAPL_FLOW.indexOf(view) >= 0 && view !== "l-done") box.appendChild(caplFlowRows(view, cc));
   else if (view === "l-done") box.appendChild(caplDoneBody(cc));

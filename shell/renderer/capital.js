@@ -130,7 +130,7 @@ function capResume() {
    同步拒收的代號當場講(BUSY、PW_RECHECK_NEEDED…);NOT_CAPABLE = 主機 runtime 還不認得 → 交給 agent */
 /* held = 在途記號已由外層立好(重新確認:存帳密 → 確認帳密),這裡不重立、最後一段回來由這裡收 */
 async function capStep(name, held) {
-  if ((CAP.busy && !held) || capDown()) return;
+  if ((CAP.busy && !held) || capDown()) { if (held) { waitDrop("cap"); CAP.pendStep = null; capPaint(); } return; }   // 外層立的記號這裡收,不留著轉
   const cc = capCC(), me = CAP;
   if (!held || !waitBusy("cap")) { CAP.pendStep = name; waitBegin("cap", capPaint); }
   CAP.busy = true; CAP.msg = null; capPaint();
@@ -269,7 +269,7 @@ function capMark(st) {
 // 清單一列:st = done | run | cur | todo | bad;right = 右側短結果(字串,或已經排好字體的節點);x = 展開內容(只有目前那一列)
 function capRow(st, name, right, x) {
   const li = trEl("li", "cap-step" + (st === "cur" || (st === "bad" && x) ? " is-cur" : st === "todo" ? " is-todo" : ""));
-  if (st === "run") { li.tabIndex = -1; li.id = "cap-run-row"; }   // 按了列上的鈕、那一列轉起來時鈕不在了:焦點落在這一列(capRefocus)
+  if (st === "run") { li.tabIndex = -1; li.dataset.run = ""; }   // 按了列上的鈕、那一列轉起來時鈕不在了:焦點落在這一列(capRefocus;不用 id,同一框可能有幾列同時在轉)
   const r = trEl("span", "cap-r"); if (right && typeof right === "object") r.appendChild(right); else r.textContent = right || "";
   li.append(capMark(st), trEl("span", "cap-n", name), r);
   if (x) { const w = trEl("div", "cap-x"); w.appendChild(x); li.appendChild(w); }
@@ -298,11 +298,13 @@ function capGoLabel(go, label, ring) {
 }
 /* 清單整塊重畫後焦點放哪(spec loader-2026-12-11 §一.3 招二):原本那顆還在就還它;不在了 → 進行中那一列 → 目前那一列的第一顆鈕或欄位
    → 框腳主鈕或取消(整個畫面換了)。hadId = 重畫前焦點在框身裡的那個 id;焦點不在框身裡就不動 */
+// 重畫前焦點在框身裡的哪裡:有 id 用 id;在進行中那一列上 = "@run"
+function capFocusKey(box) { const a = document.activeElement; return a && box.contains(a) ? a.id || (a.hasAttribute && a.hasAttribute("data-run") ? "@run" : null) : null; }
 function capRefocus(box, hadId) {
   if (!hadId) return;
-  const back = $(hadId);
+  const back = hadId === "@run" ? null : $(hadId);
   if (back && !back.disabled && box.contains(back)) { back.focus(); return; }
-  const f = $("cap-run-row") || box.querySelector(".cap-step.is-cur button:not([disabled]):not([aria-disabled='true']), input:not([readonly]):not([disabled]), select");
+  const f = box.querySelector("[data-run]") || box.querySelector(".cap-step.is-cur button:not([disabled]):not([aria-disabled='true']), input:not([readonly]):not([disabled]), select");
   if (f && box.contains(f)) { f.focus(); return; }
   const go = $("cx-go"), cancel = $("cx-cancel");
   if (go && !go.hidden && go.getAttribute("aria-disabled") !== "true") go.focus(); else if (cancel && !cancel.hidden) cancel.focus();
@@ -562,7 +564,7 @@ function capPaint() {
     CAP.sent && Date.now() - CAP.sent.at >= CAP_NO_MOVE_MS, false]);
   if (CAP.sig === sig && box.firstChild) return;
   CAP.sig = sig;
-  const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
+  const hadId = capFocusKey(box);
   box.textContent = "";
   if (CAP.kc) box.appendChild(kcStep(CAP.kc, CAP.busy, capPrimary, () => capSyncGo()));
   else if (view === "c-form" || view === "c-win") {

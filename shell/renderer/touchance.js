@@ -143,9 +143,9 @@ function tcTick() { tcSeen(tcReport()); if (UD.m && UD.m.kind === "tc") tcPaintM
 function tcWaiting() {
   if (TC.act) return true;
   const c = tcConn(tcReport());
-  if (UD.m && UD.m.kind === "tc" && UD.m.step === "conn" && tcModal(c, TC.sentAt).phase === "checking") return true;
+  if (UD.m && UD.m.kind === "tc" && UD.m.step === "conn" && tcModal(c, tcSentAt()).phase === "checking") return true;
   if (!(UD.open && UD.id === TC_ID)) return false;
-  return tcDetail(c).state === "starting" || tcModal(c, TC.sentAt).phase === "checking";
+  return tcDetail(c).state === "starting" || tcModal(c, tcSentAt()).phase === "checking";
 }
 /* 三個動作共用的送出(spec §2.5):TC.act 擋重入——框與詳情頁每 1.5 秒整塊重建,鎖與環不寫在節點上,建鈕時照 TC.act 與 waitShown("tc") 畫。
    200ms 出環、至少 300ms;結果在環收了之後才寫。where = 框(modal)或詳情頁(detail),決定那一句畫在哪 */
@@ -162,6 +162,9 @@ async function tcAct(act, where, run, paint) {
   paint();
   return r;
 }
+// 送出的檢查算數多久:檢查最久 60 秒,過了 90 秒還沒看到這一次的結果就不再當成檢查中(回條 SENT 之後結果一直沒來,不會永遠轉、鈕也不會一直鎖)
+const TC_CHECK_MAX_S = 90;
+function tcSentAt() { return TC.sentAt != null && Date.now() / 1000 - TC.sentAt < TC_CHECK_MAX_S ? TC.sentAt : null; }
 // 鈕態:這個動作在途而且已出環 → 環＋字不換＋aria-disabled(btnBusy);在途還沒出環 → 不動(點了由 TC.act 擋)
 const tcShown = (act) => TC.act === act && waitShown("tc");
 function tcBtnWait(b, on) { if (on) btnBusy(b, true); return b; }
@@ -199,7 +202,7 @@ function tcPaintModal() {
   box.appendChild(udModalHead(t("tc.conn.title"), () => { tcPoll(false); m.step = "rt"; tcPaintModal(); }));
   /* 檢查剛按下、還沒出環(0–200ms):從磚進來 = 三列未開始;〔重新檢查〕= 照按之前那份畫。出環之後 sentAt 已記 = 三列進行中、上一次結果不出現 */
   const c = tcConn(tcReport()), pend = TC.act === "check" && TC.where === "modal" && !waitShown("tc");
-  const v = pend ? (TC.fresh ? tcModal(null, null) : tcModal(c, TC.prevAt)) : tcModal(c, TC.sentAt), body = udEl("div", "modal-body"), ol = udEl("ol", "cap-steps");
+  const v = pend ? (TC.fresh ? tcModal(null, null) : tcModal(c, TC.prevAt)) : tcModal(c, tcSentAt()), body = udEl("div", "modal-body"), ol = udEl("ol", "cap-steps");
   const st = (x) => (x === "ok" ? "done" : x === "run" ? "run" : x === "fail" ? "bad" : "todo");
   const failMsg = v.why ? t(TC_FAIL_KEY[v.why] || "tc.fail.absent") : "";
   const recheck = () => { if (TC.act) return; TC.fresh = false; TC.prevAt = TC.sentAt; tcAct("check", "modal", tcCheck, tcPaintModal); };
@@ -214,8 +217,8 @@ function tcPaintModal() {
   body.appendChild(ol);
   // 沒送出去那一句(T1–T3):清單下方一格,新句蓋舊句,再按就收
   if (TC.msg && TC.msg.where === "modal") body.appendChild(capErr(t(TC.msg.key)));
+  body.setAttribute("aria-busy", TC.act && waitShown("tc") ? "true" : "false");   // 掛在框身(每次重建),不掛在共用的 #udm
   box.appendChild(body);
-  box.setAttribute("aria-busy", TC.act && waitShown("tc") ? "true" : "false");
   // 〔連接〕:OK 與 SENT 都當成已送出(關框、開詳情頁);其他碼框留著、出那一句
   const go = udBtn("btn-fill", t("tc.connect"), async () => {
     if (TC.act || go.getAttribute("aria-disabled") === "true") return;
@@ -261,7 +264,7 @@ function tcPaintDetail(root) {
   let match = null;
   if (d.state !== "starting") {
     /* 檢查中(按了已出環、或回報說在檢查、或送出了還沒看到這一次的結果):鈕字不換、字前加環,這一列的舊結果與時間收掉、只剩這顆鈕 */
-    const checking = tcShown("check") || (TC.act !== "check" && tcModal(c, TC.sentAt).phase === "checking");
+    const checking = tcShown("check") || (TC.act !== "check" && tcModal(c, tcSentAt()).phase === "checking");
     const re = udBtn("btn-quiet", t("tc.recheck"), () => { if (TC.act || checking) return; tcOpen(); tcAct("check", "detail", tcCheck, tcRepaintDetail); });
     re.id = "tc-recheck"; tcBtnWait(re, checking);
     const fail = TC.msg && TC.msg.where === "detail" && TC.msg.act === "check" ? udSec(t(TC.msg.key)) : null;

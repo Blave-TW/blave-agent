@@ -203,7 +203,7 @@ function paintTc(conn, users) {
     TC_FAIL: { TC_NOT_RUNNING: "absent", TC_DOWN: "absent" } };
   const names = Object.keys(ctx);
   const code = SHARED + "\n" + [line(tcs, /^const TC_FAIL_KEY = [^\n]+$/m), line(tcs, /^const tcConn = [^\n]+$/m), line(tcs, /^const tcReport = [^\n]+$/m), line(tcs, /^const tcPrice = [^\n]+$/m),
-    line(tcs, /^const tcShown = [^\n]+$/m), ...["tcModal", "tcBtnWait", "tcDetail", "tcTime", "tcMatchArgs", "tcMatchEl", "tcStatusCell", "tcUsers", "tcPaintDetail", "tcOpen", "tcCheck"].map((n) => cut(tcs, n))].join("\n");
+    line(tcs, /^const tcShown = [^\n]+$/m), line(tcs, /^const TC_CHECK_MAX_S = [^\n]+$/m), cut(tcs, "tcSentAt"), ...["tcModal", "tcBtnWait", "tcDetail", "tcTime", "tcMatchArgs", "tcMatchEl", "tcStatusCell", "tcUsers", "tcPaintDetail", "tcOpen", "tcCheck"].map((n) => cut(tcs, n))].join("\n");
   const F = new Function(...names, "const TC = { sent: new Set(), sentAt: null, act: null, msg: null };\n" + code + "\nreturn { tcPaintDetail };")(...names.map((k) => ctx[k]));
   const root = el("div"); F.tcPaintDetail(root);
   return { root, kv: kvRows(root), sub: root.querySelector(".sub"), acts: root.querySelector(".acts").children };

@@ -586,7 +586,7 @@ function presPaint() {
     PRES.sent && Date.now() - PRES.sent.at >= PRES_NO_MOVE_MS, presDown(), presReport() && presReport().account, eqWait]);
   if (PRES.sig === sig && box.firstChild) return;
   PRES.sig = sig;
-  const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
+  const hadId = capFocusKey(box);
   box.textContent = "";
   if (view === "d-mac") { box.appendChild(cxVenueField(TR_BAGS.local)); box.append(presP("cx-hint", t("pres.mac.lead"))); }
   else if (view.indexOf("d-prep") === 0) { box.appendChild(cxVenueField(TR_BAGS.local, true)); box.appendChild(presPrepBody(view)); }

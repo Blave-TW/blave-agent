@@ -209,7 +209,7 @@ async function runButton(label, o) {
     ok("四家的 forget 都丟掉自己的在途記號", /CAPL = caplBlank\(\); waitDrop\("capl"\);/.test(capl) && /CAP = capBlank\(\); waitDrop\("cap"\);/.test(cap) && /PRES = presBlank\(\); waitDrop\("pres"\);/.test(pres) && /SP = spBlank\(\); waitDrop\("sp"\);/.test(sp));
     ok("pend 算進 sig(簽章):清單的態由 pend 改,出環那一次一定重畫;主鈕的環另算 shown 與哪一顆", /caplShown\(\), CAPL\.pendBtn,/.test(capl) && /presShown\(\), PRES\.pendBtn,/.test(pres));
     ok("進行中那一列 li tabindex=-1(按了列上的鈕、鈕不在了焦點落在列上);四家重畫後都走 capRefocus(統一、群益本機、永豐補上後備)",
-      /if \(st === "run"\) \{ li\.tabIndex = -1; li\.id = "cap-run-row"; \}/.test(cap) && [capl, cap, pres, sp].every((s) => /capRefocus\(box, hadId\);/.test(s)));
+      /if \(st === "run"\) \{ li\.tabIndex = -1; li\.dataset\.run = ""; \}/.test(cap) && [capl, cap, pres, sp].every((s) => /const hadId = capFocusKey\(box\);/.test(s)) && [capl, cap, pres, sp].every((s) => /capRefocus\(box, hadId\);/.test(s)));
     ok("同組:分段鈕在主鈕出環時鎖住(群益本機、統一)", /b\.disabled = caplShown\(\); seg\.appendChild\(b\);/.test(capl) && /b\.disabled = presShown\(\); seg\.appendChild\(b\);/.test(pres));
     ok("CL3 開始開通出環時字換「連接中…」;P5 照舊「連接中…」、補環", /capGoLabel\(go, t\(ring && s\.go === "cap\.go" \? "cx\.connecting" : s\.go\), ring\)/.test(capl) && /busyRing \? t\("cx\.connecting"\)/.test(pres) && /capGoLabel\(go, label, busyRing\)/.test(pres));
     ok("不要動的:群益雲端開始開通、驗證碼確認;永豐連接帳戶／換金鑰照舊看 busy", /capGoLabel\(go, t\("cx\.kc\.ok"\), CAP\.busy\)/.test(cap) && /if \(label\) capGoLabel\(go, label, view === "c-form" && CAP\.busy\);/.test(cap) && /view === "f" \? \(SP\.busy \? t\("cx\.connecting"\)/.test(sp));

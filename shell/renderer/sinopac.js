@@ -571,7 +571,7 @@ function spPaint() {
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);
   if (SP.sig === sig && box.firstChild) return;
   SP.sig = sig;
-  const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
+  const hadId = capFocusKey(box);
   box.textContent = "";
   if (SP.kc) box.appendChild(kcStep(SP.kc, SP.busy, spPrimary, () => spSyncGo()));
   else if (view === "f") box.appendChild(spFormBody());
