@@ -7999,6 +7999,8 @@ function envPaint() {
     if (inGate) $("ta").setAttribute("aria-describedby", "cv-h"); else $("ta").removeAttribute("aria-describedby");
     sendBtnSync();
   }
+  // 鎖住的樣式(同 web .chat-input.is-locked)只給長時間不能輸入的 gate;loading 只有幾秒,框照常、只有 textarea 停用,不閃一下灰
+  $("ta").closest(".chat-input").classList.toggle("is-locked", inGate && kind !== "loading");
   if (cloud) envPaintSide(kind, C.st);
   if (typeof sgHeadPaint === "function") sgHeadPaint();   // 新增資料夾鈕與上限訊息依目前視角(#strat-head 兩個視角共用)
   const cur = cells[ENV.cur];

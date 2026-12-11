@@ -316,8 +316,9 @@ try {
   { const tok = fs.readFileSync(path.join(R, "tokens.css"), "utf8"), box = (css.match(/\n\.chat-input \{([^}]*)\}/) || [])[1] || "";
     t("app.css:對話輸入框是凹槽(--bg-body,canon › 對話輸入框);鎖住態走 Input 停用的底與框,聚焦或拖檔時框不被蓋掉;tokens 兩層都有 --field-disabled-border",
       /background: var\(--bg-body\);/.test(box) && !/background: var\(--surface-field\)/.test(box)
-      && css.includes(".chat-input:has(textarea:disabled) { background: var(--field-disabled-bg); }")
-      && css.includes(".chat-input:has(textarea:disabled):not(:focus-within):not(.is-drag) { border-color: var(--field-disabled-border); }")
+      && css.includes(".chat-input.is-locked { background: var(--field-disabled-bg); }")
+      && css.includes(".chat-input.is-locked:not(:focus-within):not(.is-drag) { border-color: var(--field-disabled-border); }")
+      && !css.includes(":has(textarea:disabled)")
       && (tok.match(/--field-disabled-border: /g) || []).length === 2); }
   t("app.css:.btn-attach / .attach-chip / .attach-name / .attach-clear / 拖放落點提示,不寫死色碼", [".btn-attach {", ".attach-chip {", ".attach-name {", ".attach-clear {", ".chat-input.is-drag {"].every((s) => css.includes(s)) && !/#[0-9a-f]{3,6}\b/i.test(css.split(".btn-attach {")[1].split(".chat-input.is-drag {")[1].split("\n")[0] + css.split(".btn-attach {")[1].split("/* 檔案拖到")[0]));
 } finally { fs.rmSync(TMP, { recursive: true, force: true }); }

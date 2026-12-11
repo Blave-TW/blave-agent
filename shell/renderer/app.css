@@ -562,10 +562,10 @@ button, textarea, input, a { -webkit-app-region: no-drag; }
 .msg-attach .icon-attach { flex: none; height: 1.6em; }
 /* 檔案拖到輸入框上方:外框改虛線當落點提示(設計稽核:不加色不加底;排在 :focus-within 之後才蓋得過它) */
 .chat-input.is-drag { border-color: var(--ink); border-style: dashed; }
-/* 鎖住態(雲端視角沒有主機可下指示,trade.js envPaint 停用 #ta):底與框照 Input 停用。:has 的權重比上面兩條高,
+/* 鎖住態(雲端視角沒有主機可下指示,trade.js envPaint 掛 .is-locked):底與框照 Input 停用。
    框只在沒聚焦、沒拖檔時換——鎖住時迴紋針照樣能按、檔照樣能拖進來 */
-.chat-input:has(textarea:disabled) { background: var(--field-disabled-bg); }
-.chat-input:has(textarea:disabled):not(:focus-within):not(.is-drag) { border-color: var(--field-disabled-border); }
+.chat-input.is-locked { background: var(--field-disabled-bg); }
+.chat-input.is-locked:not(:focus-within):not(.is-drag) { border-color: var(--field-disabled-border); }
 /* 面板的定位基準是整個輸入框(.chat-input),不是這顆觸發鈕:聊天欄最窄 320,
    寫死 360 寬、從觸發鈕左緣長出去的面板會超出視窗右緣被切掉(Wei 截圖) */
 .mp { min-width: 0; }

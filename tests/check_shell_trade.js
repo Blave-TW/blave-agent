@@ -897,6 +897,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /if \(cloud && \(!\(S\.st && S\.st\.alive\) \|\| trCfgUnread\(trReport\(\)\)\)\) return;/.test(fnOf("trCfOpen")));
     { const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
       const app = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.css"), "utf8");
+      { // 鎖住的樣式(.chat-input.is-locked)只給長時間不能輸入的 gate;loading 那幾秒 textarea 照樣停用、框不換(設計複審裁 5)
+        const ep = fnOf("envPaint"), m = ep.match(/\$\("ta"\)\.closest\("\.chat-input"\)\.classList\.toggle\("is-locked", ([^;]+)\);/);
+        const cond = m ? new Function("inGate", "kind", "return !!(" + m[1] + ");") : null;
+        const kinds = ["loading", "signedOut", "unreach", "none", "starting", "stopped", "running"];
+        const gateOf = (k) => k !== "running" && k !== "stopped";   // = envCloudGated
+        const got = cond ? kinds.map((k) => [k, cond(gateOf(k), k), cond(false, k)]) : [];
+        ok("envPaint:雲端 gate 掛 .is-locked、loading 不掛、不在 gate(或本機視角)一律拿掉;textarea 停用照舊跟著 inGate",
+          !!cond && got.every(([k, onGate, off]) => onGate === (k !== "loading" && gateOf(k)) && off === false) && /\$\("ta"\)\.disabled = inGate;/.test(ep)
+          && ep.indexOf('classList.toggle("is-locked"') < ep.indexOf("if (gate) {"), JSON.stringify(got)); }
       ok("spec-desktop-005 §2:雲端輸入框不再鋪灰底、不另設 placeholder 色——兩個視角同一個 --ink-3(灰底上 --ink-3 過不了 AA)",
         !/data-env="cloud"\][^{]*\.chat-input/.test(css) && !/data-env="cloud"\][^{]*\.chat-input/.test(app)
         && /\.chat-input textarea::placeholder \{ color: var\(--ink-3\); \}/.test(app) && !/\.ho-down/.test(css)); }
