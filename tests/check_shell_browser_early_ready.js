@@ -34,9 +34,10 @@ if (!process.versions.electron) {
   t("分頁的 webContents 延到下一輪才 close、先查還沒銷毀;沒有同步 close", /setImmediate\(\(\) => \{ try \{ if \(!v\.wc\.isDestroyed\(\)\) v\.wc\.close\(\); \}/.test(dv) && !/^\s*try \{ v\.wc\.close\(\)/m.test(dv), dv);
   // 空文件還沒載完就關:loadURL 在銷毀途中才失敗,接著掛 debugger 會 CHECK → SIGTRAP。兩道都釘(分頁關了不掛、已銷毀的 attach 直接丟)
   const cdp = fs.readFileSync(path.join(SHELL, "browser", "cdp.js"), "utf8");
-  t("空文件等完先查這一格還在才掛 debugger;attach 先擋已銷毀的 webContents",
+  t("空文件等完先查這一格還在才掛 debugger;attach 先擋已銷毀的 webContents;primed 遇到已銷毀的(app 結束)不再載真網址",
     /\.then\(\(\) => \(views\.get\(t\.id\) === v \? v\.page\.attach\(\)\.catch\(\(\) => \{\}\) : null\)\)\.then\(primed\);/.test(idx)
-    && /async function attach\(\) \{\n\s+if \(wc\.isDestroyed\(\)\) throw new Error\("page closed"\);/.test(cdp));
+    && /async function attach\(\) \{\n\s+if \(wc\.isDestroyed\(\)\) throw new Error\("page closed"\);/.test(cdp)
+    && /const primed = \(\) => \{\n\s+if \(views\.get\(t\.id\) !== v \|\| wc\.isDestroyed\(\)\) return;/.test(idx));
   const md = fs.readFileSync(path.join(__dirname, "..", "references", "browser.md"), "utf8"), desc = require(path.join(SHELL, "browser", "tools.js")).TOOLS.find((x) => x.name === "browser_wait").description;
   t("規則與工具說明跟著改:讀得到就算好、先讀好的、browser_read 自己會等;不再叫它 still_waiting 就再等", /\*\*A page is ready as soon as its text is there\*\*/.test(md) && /`still_loading`/.test(md) && /wait once more at most/.test(md)
     && /ready as soon as its text is there/.test(desc) && /still_loading/.test(desc) && !/If it returns still_waiting, call it again/.test(desc));
@@ -108,9 +109,10 @@ if (!process.versions.electron) {
       const before = new Set(electron.webContents.getAllWebContents());
       const ft = B._tabs.open("http://f1.test/fast", "f1.test", "user").tab;
       const fwc = electron.webContents.getAllWebContents().find((x) => !before.has(x));
-      const raced = !!fwc && !fwc.debugger.isAttached();
+      const fdbg = fwc && fwc.debugger;
       B._tabs.close(ft.id);
-      if (fwc) await Promise.race([new Promise((r) => fwc.once("destroyed", r)), new Promise((r) => setTimeout(r, 5000))]);
+      // 前提:銷毀時 debugger 還沒掛上(空文件確實還沒載完就關)
+      const raced = !!fwc && await Promise.race([new Promise((r) => fwc.once("destroyed", () => { try { r(!fdbg.isAttached()); } catch (_) { r(false); } })), new Promise((r) => setTimeout(() => r(false), 5000))]);
       await new Promise((r) => setTimeout(r, 300));
       t("f 空文件還沒載完就關:分頁銷毀、app 沒掉(還在這裡印得出來)", raced && fwc.isDestroyed(), { raced, destroyed: !!fwc && fwc.isDestroyed() });
     }

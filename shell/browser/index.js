@@ -288,7 +288,7 @@ function createBrowser(o) {
     // 空文件的那幾個事件不算這一格的載入(v.priming);空文件約 40ms,最多等 1.5 秒
     v.priming = true;
     const primed = () => {
-      if (views.get(t.id) !== v) return;   // 等的期間被關掉了
+      if (views.get(t.id) !== v || wc.isDestroyed()) return;   // 等的期間被關掉了;app 結束、視窗關掉時分頁不經 destroyView 就死
       v.priming = false;
       try { wc.loadURL(t.url).catch(() => { /* did-fail-load 會處理 */ }); } catch (_) { tabs.failed(t.id, "network"); }
     };
