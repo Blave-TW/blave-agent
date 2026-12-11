@@ -32,6 +32,9 @@ const ctx = Object.assign({ Map, Promise }, clock); vm.createContext(ctx);
 vm.runInContext(src.slice(a, b) + "\nthis.W = { waitBegin, waitEnd, waitBusy, waitShown, waitDrop, RP_WAIT_DELAY_MS, RP_WAIT_MIN_MS };", ctx);
 const W = ctx.W;
 
+// 有一支 await 永遠等不到(例如擋重入壞掉、第二次送出卡在假時鐘上)時 node 會直接收工:沒跑到最後一行就算紅
+let finished = false;
+process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL  沒跑完(有一支 await 卡住)"); process.exitCode = 1; } });
 (async () => {
   ok("常數照 canon:200ms 才出、出了留 300ms", W.RP_WAIT_DELAY_MS === 200 && W.RP_WAIT_MIN_MS === 300);
 
@@ -108,6 +111,7 @@ const W = ctx.W;
   ok("trade.css:.is-busy > .spin16 環色 --ink-3、vertical-align -3px", /\.is-busy > \.spin16 \{ color: var\(--ink-3\); vertical-align: -3px; \}/.test(css));
   ok("capital.css:清單列首的環 16px", /\.cap-mk \.spin16 \{ width: 16px; height: 16px;/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "capital.css"), "utf8")));
 
+  finished = true;
   console.log(red ? `\n${red} FAIL` : "\nall pass");
   process.exit(red ? 1 : 0);
 })();

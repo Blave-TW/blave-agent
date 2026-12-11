@@ -132,7 +132,7 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
     && /if \(UD\.id === TC_ID\) \{ UD\.loading = false;/.test(ud) && /if \(!c \|\| !c\.wanted\) return null;/.test(tcs));
   ok("3b 即時行情那一步:Mac／雲端的磚 disabled、底下一句原因;連接框的主鈕只看 canConnect(③ 不擋)",
     /b\.disabled = !tile\.enabled;/.test(tcs) && /t\(tile\.why === "cloud" \? "tc\.off\.cloud" : "tc\.off\.mac"\)/.test(tcs)
-    && /if \(!v\.canConnect\) go\.setAttribute\("aria-disabled", "true"\);/.test(tcs));
+    && /if \(!v\.canConnect \|\| pend \|\| \(TC\.act === "check" && waitShown\("tc"\)\)\) go\.setAttribute\("aria-disabled", "true"\);/.test(tcs));   // 另加的只有檢查在途那兩段(spec loader-2026-12-11 T1)
   ok("3b 關框、返回都停掉重讀回報的計時器", /if \(UD\.m && UD\.m\.kind === "tc" && typeof tcPoll === "function"\) tcPoll\(false\);/.test(ud) && (tcs.match(/tcPoll\(false\)/g) || []).length >= 4);
   ok("3b index.html 載 touchance.js 一次,在 stratrename.js 之後、errreport.js 之前", (html.match(/touchance\.js/g) || []).length === 1
     && /<script src="stratrename\.js"><\/script>\s*<script src="touchance\.js"><\/script>\s*<script src="errreport\.js"><\/script>/.test(html));
@@ -153,6 +153,7 @@ const ok = (name, cond, detail) => { console.log((cond ? "ok    " : "FAIL  ") + 
     "tc.fail.refused": ["達錢沒有接受 Blave 的連線。", "TOUCHANCE refused the connection."],
     "tc.fail.nolib": ["連達錢的元件還沒裝好，重開 Blave 再試。", "The part that connects to TOUCHANCE isn't installed. Restart Blave and try again."],
     "tc.fail.down": ["跟達錢的連線斷了，正在重連。", "The connection to TOUCHANCE dropped. Reconnecting."],
+    "tc.fail.start": ["達錢沒連上，再按一次「連接」。", "TOUCHANCE didn't connect. Press Connect again."],
     "tc.match.ok": ["跟 Blave 一樣（{n} 根）", "Same as Blave ({n} bars)"], "tc.match.bad": ["跟 Blave 只有 {x}% 一樣", "Only {x}% same as Blave"],
     "tc.match.badTip": ["實盤對不上時，會自動改用券商或 Blave 的行情。", "When they don't match in live trading, Blave switches to your broker's or its own quotes."],
     "tc.match.skip": ["沒有 Blave 資料可比", "No Blave data to compare"], "tc.recheck": ["重新檢查", "Check Again"],

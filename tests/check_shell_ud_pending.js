@@ -199,12 +199,12 @@ function paintMan(Dx) {
   ok("§1 kv 一列都不剩:整個 dl 不出,動作列直接接頁首", !p.root.querySelector(".ud-kv") && p.root.children[2].children[0].className === "acts"); }
 // 達錢
 function paintTc(conn, users) {
-  const ctx = { document: doc, t: T, LANG: "zh", trReport: () => ({ touchance_connect: conn }), trStored: () => (users ? { a: 1 } : {}), trRowIsLot: () => true, tcPoll: () => {}, udBackToList: () => {}, udPaint: () => {},
+  const ctx = { document: doc, t: T, LANG: "zh", trReport: () => ({ touchance_connect: conn }), trStored: () => (users ? { a: 1 } : {}), trRowIsLot: () => true, tcPoll: () => {}, udBackToList: () => {}, udPaint: () => {}, waitShown: () => false, btnBusy: () => {},
     TC_FAIL: { TC_NOT_RUNNING: "absent", TC_DOWN: "absent" } };
   const names = Object.keys(ctx);
   const code = SHARED + "\n" + [line(tcs, /^const TC_FAIL_KEY = [^\n]+$/m), line(tcs, /^const tcConn = [^\n]+$/m), line(tcs, /^const tcReport = [^\n]+$/m), line(tcs, /^const tcPrice = [^\n]+$/m),
-    ...["tcDetail", "tcTime", "tcMatchArgs", "tcMatchEl", "tcStatusCell", "tcUsers", "tcPaintDetail", "tcOpen", "tcCheck"].map((n) => cut(tcs, n))].join("\n");
-  const F = new Function(...names, "const TC = { sent: new Set() };\n" + code + "\nreturn { tcPaintDetail };")(...names.map((k) => ctx[k]));
+    line(tcs, /^const tcShown = [^\n]+$/m), ...["tcModal", "tcBtnWait", "tcDetail", "tcTime", "tcMatchArgs", "tcMatchEl", "tcStatusCell", "tcUsers", "tcPaintDetail", "tcOpen", "tcCheck"].map((n) => cut(tcs, n))].join("\n");
+  const F = new Function(...names, "const TC = { sent: new Set(), sentAt: null, act: null, msg: null };\n" + code + "\nreturn { tcPaintDetail };")(...names.map((k) => ctx[k]));
   const root = el("div"); F.tcPaintDetail(root);
   return { root, kv: kvRows(root), sub: root.querySelector(".sub"), acts: root.querySelector(".acts").children };
 }
