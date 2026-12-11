@@ -451,7 +451,7 @@
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
+    ctx.font = "12px " + token("--font-mono");   // 刻度與日期全是數字:canon canvas 字 12px、數字讀 --font-mono
 
     const cLine = token("--color-primary"); // 同雲端版:權益線是這張圖唯一的品牌色
     const cDown = token("--color-red");
@@ -485,7 +485,7 @@
       const a = Math.abs(v);
       ddTicks.push({ v: v, text: v === 0 ? "0%" : MINUS + (a % 1 ? a.toFixed(1) : String(a)) + "%" });
     }
-    // 左邊界跟著最寬的刻度字走(同 report-wf.js):−100%、−1.5% 在 12px 塞不進固定 38;上限三分之一寬
+    // 左邊界 = 最寬刻度字 + 10,下限 38、上限三分之一寬(同 report-wf.js 量字的做法)
     const labelW = eqTicks.concat(ddTicks).reduce(function (w, t) { return Math.max(w, ctx.measureText(t.text).width); }, 0);
     const padL = Math.min(Math.max(38, Math.ceil(labelW) + 10), Math.floor(W / 3)), padR = 10, padT = 12, padB = 22, gap = 4;
     const plotW = W - padL - padR;
@@ -525,13 +525,13 @@
     const pad = (hi - lo) * 0.06 || 0.1;
     lo -= pad; hi += pad;
     const yEq = (v) => eqTop + eqH * (1 - (Math.log(Math.max(v, 1e-6)) - lo) / (hi - lo));
-    // 2× 與 3× 這種相鄰刻度在矮圖上只差幾 px:格線照畫,字離已畫的字不到一個字高就省略;1× 先畫、一定留
+    // 對數軸的相鄰刻度(2× 與 3×)在矮圖上只差幾 px:離已畫的刻度不到一個字高,線與字都不畫(每條格線都標得出值);1× 先排、一定留
     const eqShown = [];
     eqTicks.slice().sort(function (a, b) { return (b.base ? 1 : 0) - (a.base ? 1 : 0); }).forEach(function (t) {
       const y = yEq(t.v);
-      hline(y, t.base);
       if (eqShown.some(function (y0) { return Math.abs(y - y0) < 12; })) return;
       eqShown.push(y);
+      hline(y, t.base);
       ylabel(t.text, y);
     });
     let narrow = false;
@@ -790,7 +790,8 @@
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
+    // canon canvas 字 12px:刻度是數字讀 --font-mono;單位、實際值標籤與 Sharpe 是字(zh 有漢字,mono 沒有 CJK)讀 --font-sans,逐個標籤切
+    const fMono = "12px " + token("--font-mono"), fSans = "12px " + token("--font-sans");
 
     const cBar = token("--color-primary"); // 單一分佈 = 一個序列,用主序列色;不用漲跌色
     /* 實際值的線用中性虛線、不用紅:p < 0.05 時線落在右尾是「好結果」,紅會被讀成虧 */
@@ -799,28 +800,33 @@
     const cText = token("--ink-3");
     const cInk = token("--ink-2");
 
-    // 右邊讓出 x 軸單位的寬度:單位跟刻度同一列,不讓的話會壓到最後一個刻度(雲端 xUnitPad)
-    const padL = 38, padT = 34, padB = 22;   // 34:軸頂單位(基線 12)與實際值標籤(基線 padT − 6)在 12px 下隔開約 4px
-    const padR = 10 + Math.ceil(ctx.measureText(labels.xUnit).width) + 8;
     const n = dist.counts.length;
+    let maxC = 0;
+    for (let i = 0; i < n; i++) if (dist.counts[i] > maxC) maxC = dist.counts[i];
+    const yStep = Math.max(1, niceStep(maxC || 1, 4)); // 次數是整數,步距不小於 1
+    const yMax = Math.max(yStep, Math.ceil(maxC / yStep) * yStep);
+    const yTicks = [];
+    for (let c = 0, k = 0; c <= yMax + 1e-9 && k < 12; c += yStep, k++) yTicks.push(c);
+    // 左邊界 = 最寬次數刻度 + 10,下限 38、上限三分之一寬(同權益圖);右邊讓出 x 軸單位的寬度:單位跟刻度同一列,不讓的話會壓到最後一個刻度(雲端 xUnitPad)
+    ctx.font = fMono;
+    const labelW = yTicks.reduce(function (w, c) { return Math.max(w, ctx.measureText(String(Math.round(c))).width); }, 0);
+    const padL = Math.min(Math.max(38, Math.ceil(labelW) + 10), Math.floor(W / 3)), padT = 34, padB = 22;   // 34:軸頂單位(基線 12)與實際值標籤(基線 padT − 6)隔開約 4px
+    ctx.font = fSans;
+    const padR = 10 + Math.ceil(ctx.measureText(labels.xUnit).width) + 8;
     const lo = Math.min(dist.edges[0], dist.actual);
     const hi = Math.max(dist.edges[n], dist.actual);
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
     const bottom = padT + plotH;
     const xAt = (v) => padL + ((v - lo) / (hi - lo || 1)) * plotW;
-
-    let maxC = 0;
-    for (let i = 0; i < n; i++) if (dist.counts[i] > maxC) maxC = dist.counts[i];
-    const yStep = Math.max(1, niceStep(maxC || 1, 4)); // 次數是整數,步距不小於 1
-    const yMax = Math.max(yStep, Math.ceil(maxC / yStep) * yStep);
     const yAt = (c) => bottom - (c / yMax) * plotH;
 
     // ---- y 格線 + 次數刻度;單位標在軸頂 ----
     ctx.lineWidth = 1;
     ctx.textBaseline = "middle";
     ctx.textAlign = "right";
-    for (let c = 0, k = 0; c <= yMax + 1e-9 && k < 12; c += yStep, k++) {
+    ctx.font = fMono;
+    yTicks.forEach(function (c) {
       ctx.strokeStyle = cGrid;
       ctx.beginPath();
       ctx.moveTo(padL, yAt(c));
@@ -828,10 +834,11 @@
       ctx.stroke();
       ctx.fillStyle = cText;
       ctx.fillText(String(Math.round(c)), padL - 6, yAt(c));
-    }
+    });
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = cText;
+    ctx.font = fSans;
     ctx.fillText(labels.unit, 0, 12);   // 基線 = 字級:12px 的字頂才不被畫布上緣切掉
 
     // ---- bars ----
@@ -864,11 +871,13 @@
     const dp = xStep >= 1 ? 0 : xStep >= 0.1 ? 1 : 2;
     ctx.fillStyle = cText;
     ctx.textAlign = "center";
+    ctx.font = fMono;
     for (let v = Math.ceil(lo / xStep) * xStep, k = 0; v <= hi + 1e-9 && k < 24; v += xStep, k++) {
       const r = Math.abs(v) < xStep / 1e6 ? 0 : v; // 浮點累加出來的 −0.0
       ctx.fillText((r < 0 ? MINUS : "") + Math.abs(r).toFixed(dp), xAt(r), H - 6);
     }
     ctx.textAlign = "right";
+    ctx.font = fSans;
     ctx.fillText(labels.xUnit, W, H - 6);
   }
 

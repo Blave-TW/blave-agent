@@ -9,7 +9,7 @@ let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n
 const STR = vm.runInNewContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS/m, "var STRINGS") + "\nSTRINGS");
 
 const TOK = { "--color-primary": "#ff8a00", "--color-red": "#e5484d", "--border-hairline": "#2a3138", "--ink-3": "#818f97",
-  "--color-greyDark": "#546168", "--chart-band": "#546168", "--color-greyMedium": "#818f97", "--surface-muted": "#1c2228", "--color-green": "#30a46c" };
+  "--color-greyDark": "#546168", "--chart-band": "#546168", "--color-greyMedium": "#818f97", "--surface-muted": "#1c2228", "--color-green": "#30a46c", "--font-mono": "MONO", "--font-sans": "SANS" };
 const BAND_FILL = "rgba(84,97,104,0.55)";
 
 class Node {
@@ -56,6 +56,7 @@ function harness(size) {
     t: (k, vars) => { let s = STR.zh[k]; if (s === undefined) return "<<" + k + ">>"; Object.keys(vars || {}).forEach((v) => { s = s.split("{" + v + "}").join(vars[v]); }); return s; },
   };
   vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(path.join(R, "strategy_versions.js"), "utf8"), sb);   // window.blaveVersions:MCPT 那一列與分佈圖標題的 p 值格式
   vm.runInContext(fs.readFileSync(path.join(R, "report-backtest.js"), "utf8"), sb);
   return { R: sb.window.BlaveReport, calls, size: canvasSize, fireResize: () => roCb && roCb() };
 }
@@ -368,19 +369,46 @@ const EQ_TOP = 12, EQ_H = 320 - 12 - 22 - 4 - Math.round((320 - 12 - 22 - 4) / 3
     && heatRules.every((m) => !/font-size: (\d|1[01])px/.test(m[3])), heatRules.map((m) => m[2].trim() + " " + (m[3].match(/font-size: [^;]+/) || [""])[0]).join(";"));
 }
 
-// canvas 字 12px(canon canvas 下限):左邊界跟著最寬的刻度字走;權益刻度太擠時字省略、格線照畫,1× 一定留
+// canvas 字 12px、數字讀 --font-mono(canon type.md canvas):左邊界跟著最寬的刻度字走;權益刻度太擠時線與字都不畫,1× 一定留
+// 每張圖各畫一段(開頭都 clearRect);hline = moveTo(padL, y) 緊接 lineTo(W − padR, y)
+const segs = (calls) => { const out = []; calls.forEach((c) => { if (c[0] === "clearRect") out.push([]); if (out.length) out[out.length - 1].push(c); }); return out; };
+const withFont = (seg) => { let f = null; return seg.map((c) => { if (c[0] === "=font") f = c[1]; return { c, f }; }); };
+const hlines = (seg, x0, x1) => seg.filter((c, i) => c[0] === "moveTo" && c[1] === x0 && seg[i + 1] && seg[i + 1][0] === "lineTo" && seg[i + 1][1] === x1 && seg[i + 1][2] === c[2]).map((c) => c[2]);
 {
   const deepRets = dates.map((_, i) => (i === 0 ? 0 : i === 100 ? -0.96 : 0.05 + 0.12 * Math.sin(i / 11)));   // 第 100 天 −96%:回撤刻度到 −100%,比固定 38 寬
   const { h } = render({ ...base, daily_returns: deepRets });
-  const fonts = h.calls.filter((c) => c[0] === "=font").map((c) => c[1]);
-  const labs = h.calls.filter((c) => c[0] === "fillText" && /[×%]$/.test(c[1]));
+  const seg = segs(h.calls).find((g) => g.some((c) => c[0] === "fillText" && c[1] === "1×")) || [];
+  const texts = withFont(seg).filter((x) => x.c[0] === "fillText");
+  const labs = texts.map((x) => x.c).filter((c) => /[×%]$/.test(c[1]));
   const eq = labs.filter((c) => /×$/.test(c[1])), zero = labs.find((c) => c[1] === "0%");
-  const wide = labs.reduce((m, c) => Math.max(m, c[1].length * 6), 0);
-  const eqGrid = h.calls.filter((c) => c[0] === "lineTo" && c[1] === 600 - 10 && zero && c[2] < zero[3]).length;
+  const wide = labs.reduce((m, c) => Math.max(m, c[1].length * 6), 0), padL = Math.max(38, wide + 10);
+  const eqGrid = hlines(seg, padL, 600 - 10).filter((y) => zero && y < zero[3]);
   const ys = eq.map((c) => c[3]).sort((a, b) => a - b), gaps = ys.slice(1).map((y, i) => y - ys[i]);
-  ok("權益圖字級 12px(沒有比 12 小的 canvas 字)", fonts.includes("12px sans-serif") && !fonts.some((f) => /(^|\s)(\d|1[01])px /.test(f)), fonts.join(","));
-  ok("刻度字右對齊在 padL − 6、左緣 ≥ 0(padL 跟著最寬的字)", labs.length > 0 && labs.every((c) => c[2] === Math.max(38, wide + 10) - 6 && c[2] - c[1].length * 6 >= 0), JSON.stringify(labs.map((c) => [c[1], c[2]])));
-  ok("權益刻度字兩兩相距 ≥ 12px(擠的省略)、1× 有畫、省略的那幾條格線照畫", eq.some((c) => c[1] === "1×") && gaps.every((g) => g >= 12) && eqGrid > eq.length, JSON.stringify({ eq: eq.map((c) => [c[1], Math.round(c[3])]), eqGrid }));
+  ok("權益圖:每個字都是 12px --font-mono(刻度與日期全是數字)", texts.length > 0 && texts.every((x) => x.f === "12px MONO"), JSON.stringify(texts.map((x) => [x.c[1], x.f])));
+  ok("刻度字右對齊在 padL − 6、左緣 ≥ 0(padL 跟著最寬的字)", labs.length > 0 && labs.every((c) => c[2] === padL - 6 && c[2] - c[1].length * 6 >= 0), JSON.stringify(labs.map((c) => [c[1], c[2]])));
+  ok("權益刻度字兩兩相距 ≥ 12px、1× 有畫;擠掉的刻度線也不畫(權益區格線數 = 刻度字數)", eq.some((c) => c[1] === "1×") && gaps.every((g) => g >= 12) && eqGrid.length === eq.length && !eq.some((c) => c[1] === "3×"),
+    JSON.stringify({ eq: eq.map((c) => [c[1], Math.round(c[3])]), eqGrid: eqGrid.length }));
+}
+{ // 1× 被擠到:先跌到 0.4× 再漲到 10⁵×,0.5×、1×、2× 彼此不到 12px → 留 1×、兩邊的省略
+  const rets = dates.map((_, i) => (i === 0 ? 0 : i <= 30 ? Math.pow(0.4, 1 / 30) - 1 : Math.pow(1e5 / 0.4, 1 / (N - 31)) - 1));
+  const { h } = render({ ...base, daily_returns: rets });
+  const seg = segs(h.calls).find((g) => g.some((c) => c[0] === "fillText" && /×$/.test(c[1]))) || [];
+  const eq = seg.filter((c) => c[0] === "fillText" && /×$/.test(c[1])).map((c) => c[1]);
+  ok("1× 跟 0.5×、2× 擠在一起時留 1×,另外兩個省略", eq.includes("1×") && !eq.includes("0.5×") && !eq.includes("2×"), eq.join(" "));
+}
+{ // MCPT 分佈圖:字 12px;次數刻度 mono、單位與實際值標籤與 Sharpe 是字讀 sans;左邊界放得下五位數次數;單位與實際值標籤上下隔開
+  const counts = Array.from({ length: 30 }, (_, i) => (i === 14 ? 12000 : 200 + i));
+  const edges = Array.from({ length: 31 }, (_, i) => -1.5 + i * 0.1);
+  const { h } = render({ ...base, "MCPT p-value": 0.012, "MCPT Permutations": 20000, "MCPT Distribution": { edges, counts, actual: 0.7 } });
+  const seg = segs(h.calls).find((g) => g.some((c) => c[0] === "fillText" && c[1] === "次")) || [];
+  const texts = withFont(seg).filter((x) => x.c[0] === "fillText");
+  const num = texts.filter((x) => /^[−\d.]+$/.test(x.c[1])), word = texts.filter((x) => !/^[−\d.]+$/.test(x.c[1]));
+  const unit = texts.find((x) => x.c[1] === "次"), act = texts.find((x) => /^實際 Sharpe/.test(x.c[1]));
+  const yLabs = num.filter((x) => x.c[2] === num[0].c[2] && /^\d+$/.test(x.c[1])).map((x) => x.c), widest = yLabs.reduce((m, c) => Math.max(m, c[1].length * 6), 0);
+  ok("MCPT:數字 12px --font-mono、單位/實際值/Sharpe 12px --font-sans", num.length > 4 && num.every((x) => x.f === "12px MONO") && word.length === 3 && word.every((x) => x.f === "12px SANS"),
+    JSON.stringify(texts.map((x) => [x.c[1], x.f])));
+  ok("MCPT:次數刻度右對齊在 padL − 6、左緣 ≥ 0(五位數次數放得下)", yLabs.some((c) => c[1].length >= 5) && yLabs.every((c) => c[2] === Math.max(38, widest + 10) - 6 && c[2] - c[1].length * 6 >= 0), JSON.stringify(yLabs.map((c) => [c[1], c[2]])));
+  ok("MCPT:單位基線 ≥ 字級(字頂不切)、實際值標籤基線比單位低 ≥ 16(一個字高加 4)", !!unit && !!act && unit.c[3] >= 12 && act.c[3] - unit.c[3] >= 16, JSON.stringify([unit && unit.c[3], act && act.c[3]]));
 }
 
 console.log(red ? "\n" + red + " FAILED" : "\nALL PASS");
