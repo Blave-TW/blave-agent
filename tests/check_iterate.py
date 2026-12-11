@@ -531,7 +531,7 @@ import lib.notify as notify
 PH = "itphoto"
 PH_SRC = WS / "strategies" / PH / "strategy.py"
 PH_SIZE = {"# ph 0\nMCPT = False\n": 1.0, "# ph 1\nMCPT = False\n": 0.5,
-           "# ph 2\nMCPT = False\n": 0.8, "# ph 3\nMCPT = False\n": 0.4}
+           "# ph 2\nMCPT = False\n": 0.8, "# ph 3\nMCPT = False\n": 0.4, "# ph 4\nMCPT = False\n": 0.6}
 
 
 def ph_backtest(code):
@@ -604,8 +604,19 @@ try:
     cl_src = Path(ROOT, "runtime", "command_listener.py").read_text(encoding="utf-8")
     check(pushes == [] and tg == [] and "BLAVE_PUSH_CHART" not in cl_src,
           "the restore button's rerun (runtime: BLAVE_QUIET=1, no BLAVE_PUSH_CHART) still pushes nothing", pushes)
-    it._quiet_rerun(PH)
-    check(pushes == [], "finish's exec-test rerun on the same version pushes nothing (no duplicate chart)", pushes)
+    ledger("c3" * 8, "full", 10, deadline=time.time() + 600)
+    ph_backtest("# ph 4\nMCPT = False\n")
+    it.note_params(PH, 4)
+    v5 = strategy.load_index(PH)["current"]
+    no_xt = "exec_test" not in json.loads((PH_SRC.parent / "stats.json").read_text())
+    pushes.clear()
+    tg.clear()
+    finish_out(PH)
+    xt = json.loads((PH_SRC.parent / "stats.json").read_text()).get("exec_test")
+    check(no_xt and strategy.load_index(PH)["current"] == v5 and pushes == [] and tg == [] and isinstance(xt, dict)
+          and strategy.hash_matches(PH_SRC.read_bytes(), xt.get("code_hash")),
+          "finish with nothing to put back: the exec-test rerun fills 成交測試 and pushes nothing (no duplicate chart)",
+          (no_xt, pushes, tg, xt and xt.get("code_hash")))
 
     T_PH2 = "c2" * 8
     ledger(T_PH2, "full", 10, deadline=time.time() + 600)
