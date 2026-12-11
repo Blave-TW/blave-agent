@@ -8,7 +8,7 @@
 .del-body.lines p.p3-t { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .del-body.lines p.p3-ink { color: var(--ink); }
 .p3-price { display: flex; align-items: baseline; gap: var(--space-6); }
-.p3-price .big { font: 600 26px/1.2 var(--font-mono);   /* 26 = 內文 13 × 2(canon Hierarchy display:body ≥ 2×) */
+.p3-price .big { font: 600 24px/1.2 var(--font-mono);   /* 24 = 字級階上離原本 26 最近的一格(canon Type › 字級階) */
   color: var(--ink); font-variant-numeric: tabular-nums; }
 .p3-price .u { font-size: 13px; color: var(--ink-2); }
 .p3-ticks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-4); font-size: 13px; line-height: 1.6; color: var(--ink); }
@@ -33,7 +33,7 @@
 .p3-tipw .tip { left: 0; width: max-content; }
 /* 30 TWD 用完那張卡的下一步卡(第 4 步):回合失敗那一行之下,一句粗體價值、一顆實心主鈕、一顆文字鈕 */
 .p3-offer { margin-top: var(--space-8); padding: var(--space-12) var(--space-16); border-radius: var(--radius-md); background: var(--bg-body); color: var(--ink-2); }
-.p3-offer h4 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.p3-offer h4 { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.5; color: var(--ink); }
 .p3-offer p { margin: var(--space-4) 0 0; font-size: 12px; color: var(--ink-3); }
 .p3-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12) var(--space-16); margin-top: var(--space-12); }
 /* 30 TWD 快用完那一行:文字鈕接在句尾、同一行,放不下才折行(設計稽核 M9) */
@@ -57,5 +57,5 @@
   background: var(--tag-neutral-bg); color: var(--tag-neutral-text); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; line-height: 1; white-space: nowrap; vertical-align: middle; }
 /* 方案框大字前:原值退到內文字級,焦點仍是 26 的新值;放不下時小標整顆換行 */
 .p3-price:has(.trial-tag) { flex-wrap: wrap; }
-.p3-price .trial-was { font: 400 15px/1.2 var(--font-mono); margin-right: var(--space-2); }
+.p3-price .trial-was { font: 400 14px/1.2 var(--font-mono); margin-right: var(--space-2); }
 .p3-price .trial-tag { top: 0; align-self: center; margin-left: var(--space-2); }

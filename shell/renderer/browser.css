@@ -10,7 +10,7 @@
 .br-pulse { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--ink); animation: brPulse 2s ease-in-out infinite; }
 @keyframes brPulse { 0%, 100% { opacity: .25; } 50% { opacity: .7; } }
 .tag-you { display: inline-block; padding: 0 var(--space-6); border-radius: var(--radius-micro); background: var(--control-fill); color: var(--control-fill-text); font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
-.fav { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-micro); background: var(--surface-muted); color: var(--ink-2); font-size: 10px; font-weight: 700; line-height: 1; text-transform: uppercase; }
+.fav { flex: none; width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-micro); background: var(--surface-muted); color: var(--ink-2); font-size: 11px; font-weight: 700; line-height: 1; text-transform: uppercase; }
 .fav.has-img { background: none; overflow: hidden; }
 .fav img { display: block; width: 16px; height: 16px; border-radius: var(--radius-micro); object-fit: contain; }
 /* 深色 favicon 在暗底看不見(主行程算過對比 <3:1 才標 plate):墊一塊淺底,圖內縮 1px */

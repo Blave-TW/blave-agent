@@ -375,12 +375,12 @@ function mark(kind, data, reduced) {
     root = host.attachShadow({ mode: "closed" }); host.__r = root; host.__g = 0;
     const st = document.createElement("style");
     st.textContent = ".o{position:absolute;outline:1.5px solid #111;outline-offset:2px;border-radius:2px;box-shadow:0 0 0 1px #fff}.o.need{outline:2px solid #111;box-shadow:0 0 0 2px #fff}"
-      + ".t{position:absolute;font:600 10px/14px ui-monospace,Menlo,monospace;background:#111;color:#fff;padding:0 4px;border-radius:2px;white-space:nowrap;transform:translateY(-100%);box-shadow:0 0 0 1px #fff}"
+      + ".t{position:absolute;font:600 11px/14px ui-monospace,Menlo,monospace;background:#111;color:#fff;padding:0 4px;border-radius:2px;white-space:nowrap;transform:translateY(-100%);box-shadow:0 0 0 1px #fff}"
       + ".r{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border:2px solid #111;border-radius:50%;box-shadow:0 0 0 1px #fff,inset 0 0 0 1px #fff;animation:k .45s cubic-bezier(.23,1,.32,1) forwards}"
       + "@keyframes k{from{transform:scale(.6);opacity:1}to{transform:scale(1.6);opacity:0}}"
       + ".r.s{animation:none;transform:scale(1);opacity:1}"
       + ".c{position:absolute;left:0;top:0;display:flex;align-items:flex-start;opacity:0;transition:opacity .18s cubic-bezier(.23,1,.32,1);will-change:transform}.c.on{opacity:1}"
-      + ".c svg{display:block}.c span{margin:10px 0 0 2px;padding:0 4px;border-radius:2px;background:#111;color:#fff;box-shadow:0 0 0 1px #fff;font:600 10px/14px ui-monospace,Menlo,monospace}"
+      + ".c svg{display:block}.c span{margin:10px 0 0 2px;padding:0 4px;border-radius:2px;background:#111;color:#fff;box-shadow:0 0 0 1px #fff;font:600 11px/14px ui-monospace,Menlo,monospace}"
       + ".b{position:absolute;background:rgba(128,128,128,.16);border-left:2px solid #111;box-shadow:-1px 0 0 #fff;opacity:0;transition:opacity .18s cubic-bezier(.23,1,.32,1),top .26s cubic-bezier(.23,1,.32,1),height .26s cubic-bezier(.23,1,.32,1)}.b.on{opacity:1}"
       + ".l{position:absolute;width:2px;background:#111;box-shadow:0 0 0 1px #fff}"
       + ".k{position:fixed;right:1px;width:5px;background:#111;box-shadow:0 0 0 1px #fff;border-radius:1px}"

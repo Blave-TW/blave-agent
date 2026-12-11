@@ -121,8 +121,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   const c700 = (css.match(/@container \(max-width: 700px\) \{([\s\S]*?)\n\}/) || [])[1] || "";
   { const fold = css.indexOf("@container (max-width: 400px) {\n  .mg-stats {"), body = fold < 0 ? "" : css.slice(fold, css.indexOf("\n}", fold));
     const bt = cutF(psrc, "mgBacktestSec");
-    ok("移動窗格三格同一級字(18,沒有放大的主指標、沒有補高);中欄 ≤400 才折兩欄、排在 base 之後;雲端與本機同一支 render(不分模式)",
-      /\.mg-stat \.sv \{[^}]*font: 600 18px\/1\.1 var\(--font-mono\)/.test(css) && !/\.mg-stat[^{]*:(first|nth|last)-child[^{]*\.sv|\.mg-stat[^{}]*\.sv \{[^}]*(font-size|min-height)/.test(css)
+    ok("移動窗格三格同一級字(16,沒有放大的主指標、沒有補高);中欄 ≤400 才折兩欄、排在 base 之後;雲端與本機同一支 render(不分模式)",
+      /\.mg-stat \.sv \{[^}]*font: 600 16px\/1\.1 var\(--font-mono\)/.test(css) && !/\.mg-stat[^{]*:(first|nth|last)-child[^{]*\.sv|\.mg-stat[^{}]*\.sv \{[^}]*(font-size|min-height)/.test(css)
       && fold > css.indexOf(".mg-stat .sv {") && /\.mg-stats \{ grid-template-columns: repeat\(2, 1fr\); \}/.test(body) && !/span 2/.test(body)
       && !/ENV\.cur|TR_BAGS|\bRPC\b|\bRP\b|cloud/.test(bt)); }
   ok("移動窗格三格的漲跌色不被 .mg-stat .sv 的墨色蓋掉:.sv.buy／.sv.sell 用 greenText／redText,排在 base 之後",

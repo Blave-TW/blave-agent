@@ -1039,7 +1039,7 @@ ok("全 app 的字串不出現「匿名 / anonymous」(報告分享的掛名選�
     const all = walk(dom["set-plan-main"]), lead = all.filter((n) => n._cls === "plan-lead").map((n) => n.textContent);
     ok("S12 運行中:頁首沒有說明段(Copy 密度 #3;pv.d.running 刪了);標題是 h6、不大於框標題(15/600)", lead.length === 0
       && /sc\.append\(el\("h6", null, t\(V\.h, v\)\)\);/.test(fnSrc("planPaint")) && !/"h5"/.test(fnSrc("planPaint"))
-      && /\.plan-scroll > h6\{margin:0;font-size:15px;font-weight:600;line-height:1\.4;color:var\(--ink\);text-wrap:balance\}/.test(css) && !/\.plan-pane h5/.test(css) && !/\.plan-pane h6/.test(css));
+      && /\.plan-scroll > h6\{margin:0;font-size:14px;font-weight:600;line-height:1\.4;color:var\(--ink\);text-wrap:balance\}/.test(css) && !/\.plan-pane h5/.test(css) && !/\.plan-pane h6/.test(css));
     PV_P = ""; }
   { /* 沒有主機也能買資料(spec-data-without-machine-flow §1 / §4 / §5):資料那一格從兩態(included / plan)變四態。
        真的跑 planView + planPaint;數字(時價)從 account_status 的 data_hourly 來,這裡用 PV_R 模擬 planVars 的 r */
