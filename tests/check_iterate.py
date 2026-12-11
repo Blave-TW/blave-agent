@@ -12,6 +12,8 @@ audit M1, M2, S1–S6, S11, S12). Real runner backtests in a temp workspace; the
   - close_turn reports the sessions for telemetry; a baseline-only session is dropped, a stopped one closed as it stands
   - finish restores an untested edit and skips the rerun when the exec test is there; no second session after finish
   - exposure is measured inside iterate (empty / NaN weights never fail the run or block every round)
+  - finish putting a version back pushes that version's chart into the chat last; the restore button's quiet
+    rerun, the exec-test rerun and close_turn push none
 
 Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_iterate.py
 """
@@ -90,7 +92,8 @@ def ledger(tid, tier, max_rounds, deadline=None, asked=False):
 
 
 reruns = []
-it._quiet_rerun = lambda name: reruns.append(name)
+_real_quiet_rerun = it._quiet_rerun
+it._quiet_rerun = lambda name, chart=False: reruns.append(name)
 
 # ── outside a turn ──
 check(backtest("# a\nMCPT = False\n") is None and not state().get("open"), "outside a turn: nothing counted")
@@ -491,7 +494,7 @@ tc_backtest("tcf16", "# c0\n")
 tc_backtest("tcf16", "# c1\n", scale=0.5)
 reverts = []
 _orig_revert = it.revert_to
-it.revert_to = lambda name, n: reverts.append((name, n))
+it.revert_to = lambda name, n, chart=True: reverts.append((name, n))
 try:
     finish_out("tcf16")
 finally:
@@ -519,6 +522,105 @@ out18 = finish_out("tcf18")
 check(rr[1].get("kept") is False and strategy.load_index("tcf18")["current"] == cur18 != rr[0]["n"] and "put back" not in out18,
       "basic Type C, floor True and not better beyond noise → kept as adopted, no put back (§11)", (rr, out18))
 check(f"final version v{cur18}" in out18, "finish names the version the file actually holds (not the best round)", out18)
+
+# ── the chart put back reaches the chat (uid 29026 12-11: v2's chart was the chat's last, the reply said v1) ──
+import subprocess
+import types
+import lib.notify as notify
+
+PH = "itphoto"
+PH_SRC = WS / "strategies" / PH / "strategy.py"
+PH_SIZE = {"# ph 0\nMCPT = False\n": 1.0, "# ph 1\nMCPT = False\n": 0.5,
+           "# ph 2\nMCPT = False\n": 0.8, "# ph 3\nMCPT = False\n": 0.4}
+
+
+def ph_backtest(code):
+    PH_SRC.parent.mkdir(parents=True, exist_ok=True)
+    PH_SRC.write_text(code, encoding="utf-8")
+    cfg = {"STRATEGY_NAME": PH, "SYMBOL": "BTCUSDT", "INTERVAL": "1h", "START": "2024-01-01", "FEE": 0.0005,
+           "MCPT": False, "__file__": str(PH_SRC)}
+    with contextlib.redirect_stdout(io.StringIO()):
+        runner.run(cfg, lambda hdrs: DF, lambda d: signals(40) * PH_SIZE[code], send_telegram_fn=lambda m: None)
+
+
+def ph_ret():
+    return json.loads((PH_SRC.parent / "stats.json").read_text())["Total Return [%]"]
+
+
+ENV_KEYS = ("BLAVE_QUIET", "BLAVE_MODE", "BLAVE_PUSH_CHART", "BLAVE_EXEC_TEST")
+
+
+def inproc_run(argv, cwd, env, **kw):
+    """_quiet_rerun's subprocess, run in this process with the env it built (the temp workspace has no lib/)"""
+    saved = {k: os.environ.get(k) for k in ENV_KEYS}
+    for k in ENV_KEYS:
+        if k in env:
+            os.environ[k] = env[k]
+        else:
+            os.environ.pop(k, None)
+    try:
+        ph_backtest((Path(cwd) / argv[1]).read_text(encoding="utf-8"))
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    return subprocess.CompletedProcess(argv, 0, "", "")
+
+
+pushes, tg = [], []
+_real_push, _real_tg = notify.report_photo_web, notify.send_photo
+notify.send_photo = lambda path, caption=None: tg.append(Path(path).name)
+notify.report_photo_web = lambda path, caption=None: pushes.append(
+    (Path(path).name, it.S.load_index(PH)["current"], ph_ret()))
+it._quiet_rerun, _stub_rerun = _real_quiet_rerun, it._quiet_rerun
+it.subprocess = types.SimpleNamespace(run=inproc_run)
+try:
+    ledger("c1" * 8, "full", 10, deadline=time.time() + 600)
+    ph_backtest("# ph 0\nMCPT = False\n")
+    v1, ret1 = strategy.load_index(PH)["current"], ph_ret()
+    ph_backtest("# ph 1\nMCPT = False\n")
+    op = json.loads((PH_SRC.parent / "iterate.json").read_text())["open"]
+    v2, ret2 = strategy.load_index(PH)["current"], ph_ret()
+    check(op["best"] == v1 != v2 and ret1 != ret2 and pushes[-1] == ("pnl.png", v2, ret2),
+          "setup: v1 → v2 not better beyond noise, v2's chart is the chat's last", (op["best"], v1, v2, pushes))
+    pushes.clear()
+    tg.clear()
+    out_ph = finish_out(PH)
+    check(strategy.load_index(PH)["current"] == v1 and pushes == [("pnl.png", v1, ret1)] and f"final version v{v1}" in out_ph,
+          "finish puts v1 back in a turn: v1's redrawn chart is pushed once, after v2's (the chat's last chart is v1)",
+          (pushes, ret1, ret2))
+    check(tg == ["pnl.png"], "…and Telegram gets that chart too, like any backtest's", tg)
+
+    pushes.clear()
+    tg.clear()
+    os.environ.update({"BLAVE_QUIET": "1", "BLAVE_MODE": "backtest"})
+    try:
+        ph_backtest(PH_SRC.read_text(encoding="utf-8"))
+    finally:
+        os.environ.pop("BLAVE_QUIET", None)
+        os.environ.pop("BLAVE_MODE", None)
+    cl_src = Path(ROOT, "runtime", "command_listener.py").read_text(encoding="utf-8")
+    check(pushes == [] and tg == [] and "BLAVE_PUSH_CHART" not in cl_src,
+          "the restore button's rerun (runtime: BLAVE_QUIET=1, no BLAVE_PUSH_CHART) still pushes nothing", pushes)
+    it._quiet_rerun(PH)
+    check(pushes == [], "finish's exec-test rerun on the same version pushes nothing (no duplicate chart)", pushes)
+
+    T_PH2 = "c2" * 8
+    ledger(T_PH2, "full", 10, deadline=time.time() + 600)
+    ph_backtest("# ph 2\nMCPT = False\n")
+    v3 = strategy.load_index(PH)["current"]
+    ph_backtest("# ph 3\nMCPT = False\n")
+    pushes.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        it.close_turn(T_PH2, "time")
+    check(strategy.load_index(PH)["current"] == v3 and pushes == [],
+          "close_turn puts the best round back without a chart (the reply is already written)", pushes)
+finally:
+    notify.report_photo_web, notify.send_photo = _real_push, _real_tg
+    it._quiet_rerun = _stub_rerun
+    it.subprocess = subprocess
 
 print()
 print("ALL PASS" if not fails else f"{fails} FAILED")

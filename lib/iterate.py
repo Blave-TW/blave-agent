@@ -473,28 +473,34 @@ def _python():
     return sys.executable
 
 
-def _quiet_rerun(name):
+def _quiet_rerun(name, chart=False):
     """The background-style rerun a restore uses: full backtest, mints nothing on the same code, fills the
-    成交測試 block (lib/runner _exec_test_wanted), pushes nothing into the chat."""
+    成交測試 block (lib/runner _exec_test_wanted), pushes nothing into the chat — unless `chart`: then the
+    redrawn pnl.png goes out like any backtest's (lib/runner PUSH_CHART_ENV)."""
     env = {**os.environ, "BLAVE_QUIET": "1", "BLAVE_MODE": "backtest", "PYTHONPATH": str(_root())}
     env.pop("BLAVE_EXEC_TEST", None)
+    env.pop("BLAVE_PUSH_CHART", None)
+    if chart:
+        env["BLAVE_PUSH_CHART"] = "1"
     r = subprocess.run([_python(), str(Path("strategies") / str(name) / "strategy.py")], cwd=str(_root()),
                        env=env, capture_output=True, text=True, timeout=QUIET_RERUN_TIMEOUT_S)
     if r.returncode != 0:
         raise RuntimeError(f"rerun of {name} failed: {(r.stderr or r.stdout)[-400:]}")
 
 
-def revert_to(name, n):
+def revert_to(name, n, chart=True):
     """Audit S4: version n's code back into strategy.py (lib.strategy.restore: refuses a funded strategy,
     keeps the display name, current → n) and a quiet rerun so stats.json, the chart and the exec test are
-    v<n>'s. Not a round, mints nothing. scan.json is kept: it was scanned on this session's code."""
+    v<n>'s. Not a round, mints nothing. scan.json is kept: it was scanned on this session's code.
+    `chart`: the rerun pushes v<n>'s chart into the chat — the chat's last chart is the round put aside,
+    the reply reports v<n>. close_turn passes False: by then the reply is already written."""
     vdir = S.versions_dir(name)
     out = S.restore(name, n)
     stashed = vdir / "pre-restore" / "scan.json"
     target = _root() / "strategies" / str(name) / "scan.json"
     if stashed.is_file() and not target.exists():
         os.replace(stashed, target)
-    _quiet_rerun(name)
+    _quiet_rerun(name, chart=chart)
     return out
 
 
@@ -509,13 +515,13 @@ def _exec_test_done(name):
     return isinstance(ex, dict) and S.hash_matches(_source(name), ex.get("code_hash"))
 
 
-def finish(name, stop=None):
+def finish(name, stop=None, chart=True):
     """End of the flow for `name`: full tier puts the best round back (revert_to) when the file holds
     another, and so does either tier when the file's round failed the Type C return floor; otherwise an
     edit made after the last backtest is put back to the current version. Both tiers end on one quiet
     rerun so the final version carries its exec test (skipped when stats.json already has it for this
     code); the session closes and walk-forward is allowed again. `stop` is one of STOPS; None infers
-    good / cap / done."""
+    good / cap / done. `chart` goes to revert_to."""
     st = _load(name)
     op = st["open"]
     t = turn()
@@ -533,7 +539,7 @@ def finish(name, stop=None):
     floor_back = swap and cur_r is not None and cur_r.get("floor") is False
     put_back = swap and (op.get("tier") == "full" or floor_back)
     if put_back:
-        revert_to(name, best)
+        revert_to(name, best, chart=chart)
     else:
         if cur is not None and not S.hash_matches(_source(name), cur_hash):
             S.restore(name, cur)   # an edit nobody backtested is not the final version (audit 0.1.59 B-3); restore keeps a copy
@@ -605,7 +611,7 @@ def close_turn(tid, stop):
             elif op and op.get("turn") == tid and stop == "user":
                 _close_as_is(name, st, "user")   # audit 0.1.59 M1: Stop means stop — no revert, no rerun (the shell kills a silent runtime)
             elif op and op.get("turn") == tid:
-                finish(name, stop)
+                finish(name, stop, chart=False)
         except Exception as e:   # the close must not stop the others; the session closes either way
             logging.warning("iterate: close of %s failed: %s", name, e)
             st = _load(name)

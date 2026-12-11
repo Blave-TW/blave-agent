@@ -76,6 +76,9 @@ CHART_LIVE_REFRESH_MIN_AGE = 86400  # performance-refresh rebuild throttle: at m
 # At carried over) and never writes state.json: it is not aligned to a bar close and has no
 # freshness gate (manager/wait_for_bar.py has) — the scheduled tick alone owns the target.
 STATS_REFRESH_ENV = 'BLAVE_STATS_REFRESH'
+# With BLAVE_QUIET=1: lib.iterate put a version back inside an agent turn and the reply reports it,
+# so its redrawn chart goes into the chat (and Telegram) like any backtest's.
+PUSH_CHART_ENV = 'BLAVE_PUSH_CHART'
 
 
 
@@ -2831,8 +2834,9 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
     # BLAVE_QUIET=1: a restore's background re-run (runtime command_listener). Still a full
     # backtest — mints under the same-code rule, MCPT, chart export, pnl.png redrawn — but
     # nothing is pushed: no chart into the chat, no Telegram. The user pressed a button, not
-    # asked the agent for a backtest.
-    muted          = quiet or os.environ.get('BLAVE_QUIET') == '1'
+    # asked the agent for a backtest. PUSH_CHART_ENV lifts only the push.
+    muted          = quiet or (os.environ.get('BLAVE_QUIET') == '1'
+                               and os.environ.get(PUSH_CHART_ENV) != '1')
     strategy_name  = config['STRATEGY_NAME']
     # The code this run executes, read once up front: the version it mints is THIS code, and
     # a backtest whose file changed underneath it writes nothing (_superseded).
