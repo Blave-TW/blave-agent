@@ -106,12 +106,12 @@ html { background: var(--color-pureWhite); }
   margin-top: var(--space-8);
 }
 
-/* news:顏色走角色變數已是 light,這裡只換 Editorial 字階(spec §4.3:15/14/12) */
+/* news:顏色走角色變數已是 light,這裡只換 Editorial 字階(併階後 16/14/12) */
 #rs_content .rb-report .rb-news {
   margin-top: var(--space-12);
 }
 #rs_content .rb-report .rb-news-title {
-  font-size: 15px;
+  font-size: var(--text-16);
 }
 #rs_content .rb-report .rb-news-sum {
   font-size: 14px;
@@ -250,7 +250,7 @@ html { background: var(--color-pureWhite); }
   background: var(--color-surface);
 }
 #rs_content .rb-report .rb-callout-title {
-  font-size: 15px;
+  font-size: var(--text-16);
   color: var(--color-black);
 }
 #rs_content .rb-report .rb-callout-body {
