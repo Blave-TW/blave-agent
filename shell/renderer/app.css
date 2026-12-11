@@ -149,7 +149,7 @@
 .cn-rows { margin-top: var(--space-12); }
 .cn-row {
   display: flex; align-items: center; gap: var(--space-12);
-  min-height: 44px;                  /* Fitts 熱區 */
+  min-height: 52px; padding: var(--space-6) 0;   /* 兩行文字塊 37.5 + 上下各 7.25:相鄰列的字隔 14.5,分得出一列一列(44 只剩 6.5 會黏成一段);border-box,52 已含內距 */
 }
 .cn-row .n { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); }
 .cn-row.off .n { color: var(--ink-3); }
@@ -157,8 +157,8 @@
 .cn-st.on { color: var(--ink-2); }
 .cn-st .dot { width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--color-green); }
 /* 列內訊息(連結畫面登入的等待／失敗句):同 .n small 的字級,錯誤句可換行。錯字照 canon › States › Error——
-   亮面 redText;暗面坐在 darkCard 上,redText 只有 3.97:1,改 redBlack */
-.cn-row .n small.msg { display: block; font-size: 12px; line-height: 1.5; color: var(--ink-3); white-space: normal; overflow: visible; }
+   亮面 redText;暗面坐在 darkCard 上,redText 只有 3.97:1,改 redBlack。margin 歸零:class 跟聊天訊息 .msg 同名,不歸零會吃到它的 24 下距 */
+.cn-row .n small.msg { display: block; margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); white-space: normal; overflow: visible; }
 .cn-row .n small.msg .e { color: var(--color-redText); }
 [data-theme="dark"] .cn-row .n small.msg .e { color: var(--color-redBlack); }
 .cn-row .n small.msg code { font-family: var(--font-mono); color: var(--ink-2); }
@@ -1904,7 +1904,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 /* 改用自己的 AI 的 modal(app.js laiPaint):第一行講誰收錢,底下兩列 .cn-row;腳只有〔重新偵測〕,靠左 */
 .lai-lede { margin: 0 0 var(--space-4); }
 .lai-foot { justify-content: flex-start; }
-#lai-rows .btn-quiet::before { inset: calc(50% - 22px) -4px; }   /* 〔怎麼安裝〕熱區補到整列 44 高(.cn-row min-height),視覺不動 */
+#lai-rows .btn-quiet::before { inset: calc(50% - 22px) -4px; }   /* 〔怎麼安裝〕熱區固定 44 高、對著列中線,視覺不動 */
 
 /* agent 貼的圖(canon chat-shell.md › agent 貼的圖;spec chat-image-strip-0160):圖的底色是 lib 出圖時定的(白),不上 filter／opacity、不跟主題反色。
    一張:限高 280、不超過欄寬、等比、不放大。相鄰兩張以上:橫向膠捲,每張外框高 160,單張寬上限 = 膠捲寬 − 48(下一張至少露 40),張間 8 */
