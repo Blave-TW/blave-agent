@@ -744,7 +744,11 @@ html.ws-sc .side-gate { display: none; }
 /* 確認框標題列多了記號之後:標題貼著記號靠左(.modal-head 是 space-between,三個子元素會把標題擠到中間) */
 #del-mark:not([hidden]) + h6 { margin-right: auto; }
 .modal-head .mode { margin-right: calc(-1 * var(--space-4)); }
-.btn-fill.is-busy { background: var(--surface-muted); color: var(--ink-3); cursor: default; opacity: 1; }
+.btn-fill.is-busy { background: var(--surface-muted); color: var(--ink-3); cursor: not-allowed; opacity: 1; }
+/* 鈕內等待(spec loader-2026-12-11 §一.2,app.js btnBusy):停用色掛在 200ms 才加的 .is-busy,不掛 [aria-disabled];文字鈕、描邊鈕同各自的 :disabled */
+.btn-quiet.is-busy, .btn-quiet.is-busy:hover { color: var(--ink-disabled); text-decoration: none; cursor: not-allowed; }
+.btn-out.is-busy, .btn-out.is-busy:hover { color: var(--ink-disabled); background: transparent; border-color: var(--border-hairline); cursor: not-allowed; }
+.is-busy > .spin16 { color: var(--ink-3); vertical-align: -3px; }   /* 文字鈕與描邊鈕停用字色比環淡:環色固定,不跟字 */
 #cx-go .spin16 { vertical-align: -3px; }   /* 串接中那顆鈕裡的圓環(同 #set-up-btn) */
 .cx-manual-note .btn-quiet { font-size: inherit; }
 /* 連接 Binance:欄位下面那塊說明(spec §5.2):上邊線,權限句 / 白名單+IP+複製 / 這個 IP 是什麼 */

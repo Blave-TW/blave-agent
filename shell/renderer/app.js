@@ -2665,6 +2665,29 @@ const RP_WAIT_DELAY_MS = 200, RP_WAIT_MIN_MS = 300;
 let rpWaitShownAt = 0;
 // 拿到報告時還要再等多久才換掉等待那一行:沒出現過 → 0;出現了 → 補滿 300ms。純函式
 function rpWaitHold(shownAt, now) { return shownAt ? Math.max(0, RP_WAIT_MIN_MS - (now - shownAt)) : 0; }
+/* ── 鈕內等待(spec loader-2026-12-11 §一.2;tests/check_shell_wait.js 從原文切出來跑):同上一套時機,給「照狀態整塊重畫」的畫面用。
+   只記狀態、不碰 DOM:按下記在途(擋重入);200ms 還沒回來標成已出環並叫 repaint();waitEnd 出環過就補滿 300ms 才清。
+   各家建鈕時看 waitShown(key) 決定畫不畫環。waitDrop = 關框／換交易所時丟掉(還在路上的那支回來後自己看狀態物件換了沒) */
+const WAIT_LIVE = new Map();
+function waitBegin(key, repaint) {
+  if (WAIT_LIVE.has(key)) return false;
+  const w = { shownAt: 0, timer: null };
+  w.timer = setTimeout(() => { w.timer = null; if (WAIT_LIVE.get(key) !== w) return; w.shownAt = Date.now(); if (repaint) repaint(); }, RP_WAIT_DELAY_MS);
+  WAIT_LIVE.set(key, w);
+  return true;
+}
+async function waitEnd(key, repaint) {
+  const w = WAIT_LIVE.get(key); if (!w) return;
+  if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+  const hold = rpWaitHold(w.shownAt, Date.now());
+  if (hold) await new Promise((r) => setTimeout(r, hold));
+  if (WAIT_LIVE.get(key) === w) WAIT_LIVE.delete(key);
+  if (repaint) repaint();
+}
+function waitDrop(key) { const w = WAIT_LIVE.get(key); if (w && w.timer) clearTimeout(w.timer); WAIT_LIVE.delete(key); }
+function waitBusy(key) { return WAIT_LIVE.has(key); }
+function waitShown(key) { const w = WAIT_LIVE.get(key); return !!(w && w.shownAt); }
+/* ── 鈕內等待到此 ── */
 function rpBodyPaint(B) {
   const w = $("rp-wait"), pend = B.data && B.data.pending;
   if (!pend) { rpShowTab(rpTab(B)); return; }
@@ -3333,13 +3356,17 @@ function cfSupersede() {
 // stay:按主鈕不關框(驗證碼那一步:送出後留在框裡等結果,由 onOk 自己收)
 /* 主鈕等待中:圓環＋字不換,寫法照 #cx-go。aria-disabled 不用 disabled:焦點留在鈕上 */
 function delOkBusy(on) {
-  const b = $("del-ok"), label = b.textContent.trim();
+  btnBusy($("del-ok"), on);
+  if (on) $("del-modal").setAttribute("aria-busy", "true"); else $("del-modal").removeAttribute("aria-busy");
+}
+// 任一顆文字鈕的等待中(btn-fill／btn-quiet／btn-out 的 .is-busy 長相在 trade.css):環在字前、字不換、aria-disabled
+function btnBusy(b, on) {
+  const label = b.textContent.trim();
   b.textContent = "";
   if (on) { const sp = document.createElement("span"); sp.className = "spin16"; sp.setAttribute("aria-hidden", "true"); b.append(sp, " "); }
   b.append(label);
   b.classList.toggle("is-busy", on);
-  if (on) { b.setAttribute("aria-disabled", "true"); $("del-modal").setAttribute("aria-busy", "true"); }
-  else { b.removeAttribute("aria-disabled"); $("del-modal").removeAttribute("aria-busy"); }
+  if (on) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
 }
 // note:常駐說明縮成一行＋〔細節〕點開的小卡(mockup 03 A 版),小卡只放 details 裡帶 items 的那幾條;帶 text 的那一組(哪些部位算 Blave 的)
 // 留在收合的 <details>、summary 用它的 label(跟網頁同一份);沒有 note 才把全部塞進 <details>。
