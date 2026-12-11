@@ -1493,6 +1493,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const draw = fnS("trDrawCurve");
     ok("曲線不斷線:畫圖不看缺口、沒有孤立點;圖下不再出「沒開著的時段」那一句(Wei 0.1.8)", !/TR_GAP_S|arc\(/.test(draw) && !/TR_GAP_S|gapNote/.test(src)
       && /if \(!isPnl\) \{[\s\S]*?trToken\("--color-data-1"\)[\s\S]*?return;\n\s*\}/.test(draw));
+    ok("曲線 canvas 字 12px(canon canvas 下限);右軸欄跟著最寬的刻度字走,不是固定 72(七位數權益會伸出圖外)",
+      /ctx\.font = "12px "/.test(draw) && !/ctx\.font = "(\d|1[01])px /.test(draw)
+      && /const labelW = labels\.reduce\(\(m, s\) => Math\.max\(m, ctx\.measureText\(s\)\.width\), 0\);/.test(draw)
+      && /padR = Math\.min\(Math\.max\(72, Math\.ceil\(labelW\) \+ 8\), Math\.floor\(W \/ 3\)\)/.test(draw) && /ctx\.fillText\(labels\[i\], W - padR \+ 6, y \+ 4\);/.test(draw));
     ok("PnL 照 drawOvPnl:0 的虛線 [3,4] greyMedium、綠 greenText / 紅 redText、線寬 1.5 圓角;不寫死 hex",
       /ctx\.setLineDash\(\[3, 4\]\); ctx\.strokeStyle = trToken\("--color-greyMedium"\);/.test(draw) && /const zy = Math\.round\(yAt\(0\)\) \+ 0\.5;/.test(draw)
       && /const G = trToken\("--color-greenText"\), Rd = trToken\("--color-redText"\);/.test(draw) && /ctx\.strokeStyle = sg\.pos \? G : Rd;/.test(draw)

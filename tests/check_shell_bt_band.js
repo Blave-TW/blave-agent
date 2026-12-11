@@ -368,5 +368,20 @@ const EQ_TOP = 12, EQ_H = 320 - 12 - 22 - 4 - Math.round((320 - 12 - 22 - 4) / 3
     && heatRules.every((m) => !/font-size: (\d|1[01])px/.test(m[3])), heatRules.map((m) => m[2].trim() + " " + (m[3].match(/font-size: [^;]+/) || [""])[0]).join(";"));
 }
 
+// canvas 字 12px(canon canvas 下限):左邊界跟著最寬的刻度字走;權益刻度太擠時字省略、格線照畫,1× 一定留
+{
+  const deepRets = dates.map((_, i) => (i === 0 ? 0 : i === 100 ? -0.96 : 0.05 + 0.12 * Math.sin(i / 11)));   // 第 100 天 −96%:回撤刻度到 −100%,比固定 38 寬
+  const { h } = render({ ...base, daily_returns: deepRets });
+  const fonts = h.calls.filter((c) => c[0] === "=font").map((c) => c[1]);
+  const labs = h.calls.filter((c) => c[0] === "fillText" && /[×%]$/.test(c[1]));
+  const eq = labs.filter((c) => /×$/.test(c[1])), zero = labs.find((c) => c[1] === "0%");
+  const wide = labs.reduce((m, c) => Math.max(m, c[1].length * 6), 0);
+  const eqGrid = h.calls.filter((c) => c[0] === "lineTo" && c[1] === 600 - 10 && zero && c[2] < zero[3]).length;
+  const ys = eq.map((c) => c[3]).sort((a, b) => a - b), gaps = ys.slice(1).map((y, i) => y - ys[i]);
+  ok("權益圖字級 12px(沒有比 12 小的 canvas 字)", fonts.includes("12px sans-serif") && !fonts.some((f) => /(^|\s)(\d|1[01])px /.test(f)), fonts.join(","));
+  ok("刻度字右對齊在 padL − 6、左緣 ≥ 0(padL 跟著最寬的字)", labs.length > 0 && labs.every((c) => c[2] === Math.max(38, wide + 10) - 6 && c[2] - c[1].length * 6 >= 0), JSON.stringify(labs.map((c) => [c[1], c[2]])));
+  ok("權益刻度字兩兩相距 ≥ 12px(擠的省略)、1× 有畫、省略的那幾條格線照畫", eq.some((c) => c[1] === "1×") && gaps.every((g) => g >= 12) && eqGrid > eq.length, JSON.stringify({ eq: eq.map((c) => [c[1], Math.round(c[3])]), eqGrid }));
+}
+
 console.log(red ? "\n" + red + " FAILED" : "\nALL PASS");
 process.exit(red ? 1 : 0);

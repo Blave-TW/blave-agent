@@ -6402,19 +6402,22 @@ function trDrawCurve(canvas, pts, isPnl) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
   const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
-  const padL = 8, padR = 72, padT = 12, padB = 22;
   let [lo, hi] = trCurveRange(pts.map((p) => p.v), isPnl);
   const span = hi - lo; lo -= span * 0.08; hi += span * 0.08;
+  ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
+  const ticks = [0, 1, 2, 3].map((i) => lo + ((hi - lo) * i) / 3), labels = ticks.map((v) => trFmt2(v, isPnl) || "");
+  // 右軸欄跟著最寬的刻度字走(同 report-wf.js):七位數權益塞不進固定 72;上限三分之一寬
+  const labelW = labels.reduce((m, s) => Math.max(m, ctx.measureText(s).width), 0);
+  const padL = 8, padR = Math.min(Math.max(72, Math.ceil(labelW) + 8), Math.floor(W / 3)), padT = 12, padB = 22;
   const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
   const xAt = (tt) => padL + ((tt - t0) / Math.max(1, t1 - t0)) * (W - padL - padR);
   const yAt = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
   TR.ov.geo = { xAt, yAt, padL, padR, padT, ih: H - padT - padB, W };   // hover 疊圖與小卡定位用
-  ctx.font = "10px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
   ctx.fillStyle = trToken("--ink-3"); ctx.strokeStyle = trToken("--border-hairline"); ctx.lineWidth = 1;
   for (let i = 0; i <= 3; i++) {
-    const v = lo + ((hi - lo) * i) / 3, y = Math.round(yAt(v)) + 0.5;
+    const y = Math.round(yAt(ticks[i])) + 0.5;
     ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
-    ctx.fillText(trFmt2(v, isPnl) || "", W - padR + 6, y + 3);
+    ctx.fillText(labels[i], W - padR + 6, y + 4);   // +4 ≈ 12px 數字字高的一半:字的中線對格線
   }
   ctx.fillText(trStamp(t0), padL, H - 6);
   const endLabel = trStamp(t1); ctx.fillText(endLabel, W - padR - ctx.measureText(endLabel).width, H - 6);

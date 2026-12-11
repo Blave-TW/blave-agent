@@ -451,14 +451,43 @@
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = "10px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
+    ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
 
     const cLine = token("--color-primary"); // 同雲端版:權益線是這張圖唯一的品牌色
     const cDown = token("--color-red");
     const cGrid = token("--border-hairline");
     const cText = token("--ink-3");
 
-    const padL = 38, padR = 10, padT = 12, padB = 22, gap = 4;
+    const band = series.band;
+    const bh = series.bh;
+    let min = 100, max = 100; // 100 = 損益兩平,永遠留在視野內
+    for (let i = 0; i < n; i++) {
+      if (series.equity[i] < min) min = series.equity[i];
+      if (series.equity[i] > max) max = series.equity[i];
+      // p5 / p95 也要進視野,不然寬帶被裁掉看起來像 bug
+      if (band) { if (band.p5[i] < min) min = band.p5[i]; if (band.p95[i] > max) max = band.p95[i]; }
+      // 買進持有基準是第二條權益曲線,不是水平參考線:被裁掉會像 bug
+      if (bh) { if (bh[i] < min) min = bh[i]; if (bh[i] > max) max = bh[i]; }
+    }
+    if (!(min > 0) || min === max) { min = Math.max(min * 0.9, 1e-6); max = max * 1.1 || 1; }
+    const eqTicks = EQ_MULTS.filter(function (m) { return m * 100 >= min && m * 100 <= max; })
+      .map(function (m) { return { v: m * 100, base: m === 1, text: (m < 1 ? m.toFixed(1) : String(m)) + "×" }; });
+    let minV = 0;
+    for (let i = 0; i < n; i++) if (series.drawdown[i] < minV) minV = series.drawdown[i];
+    if (minV === 0) minV = -1; // 全程沒回撤:留一個真刻度,不要 0/0
+    const ddLo = minV * 1.06;
+    let step = DD_STEPS[DD_STEPS.length - 1];
+    for (let i = 0; i < DD_STEPS.length; i++) {
+      if (-ddLo / DD_STEPS[i] <= 4) { step = DD_STEPS[i]; break; }
+    }
+    const ddTicks = [];
+    for (let v = 0, k = 0; v >= ddLo - 1e-9 && k < 24; v -= step, k++) { // 24:髒資料也不會畫到當機
+      const a = Math.abs(v);
+      ddTicks.push({ v: v, text: v === 0 ? "0%" : MINUS + (a % 1 ? a.toFixed(1) : String(a)) + "%" });
+    }
+    // 左邊界跟著最寬的刻度字走(同 report-wf.js):−100%、−1.5% 在 12px 塞不進固定 38;上限三分之一寬
+    const labelW = eqTicks.concat(ddTicks).reduce(function (w, t) { return Math.max(w, ctx.measureText(t.text).width); }, 0);
+    const padL = Math.min(Math.max(38, Math.ceil(labelW) + 10), Math.floor(W / 3)), padR = 10, padT = 12, padB = 22, gap = 4;
     const plotW = W - padL - padR;
     const xAt = (i) => padL + (plotW * i) / (n - 1);
     const availH = H - padT - padB - gap;
@@ -492,27 +521,18 @@
     }
 
     // ---- 權益(對數軸:+100% 與 −50% 在圖上等距,才不會把後段的波動誇大)----
-    const band = series.band;
-    const bh = series.bh;
-    let min = 100, max = 100; // 100 = 損益兩平,永遠留在視野內
-    for (let i = 0; i < n; i++) {
-      if (series.equity[i] < min) min = series.equity[i];
-      if (series.equity[i] > max) max = series.equity[i];
-      // p5 / p95 也要進視野,不然寬帶被裁掉看起來像 bug
-      if (band) { if (band.p5[i] < min) min = band.p5[i]; if (band.p95[i] > max) max = band.p95[i]; }
-      // 買進持有基準是第二條權益曲線,不是水平參考線:被裁掉會像 bug
-      if (bh) { if (bh[i] < min) min = bh[i]; if (bh[i] > max) max = bh[i]; }
-    }
-    if (!(min > 0) || min === max) { min = Math.max(min * 0.9, 1e-6); max = max * 1.1 || 1; }
     let lo = Math.log(min), hi = Math.log(max);
     const pad = (hi - lo) * 0.06 || 0.1;
     lo -= pad; hi += pad;
     const yEq = (v) => eqTop + eqH * (1 - (Math.log(Math.max(v, 1e-6)) - lo) / (hi - lo));
-    EQ_MULTS.forEach(function (m) {
-      const v = m * 100;
-      if (v < min || v > max) return;
-      hline(yEq(v), m === 1);
-      ylabel((m < 1 ? m.toFixed(1) : String(m)) + "×", yEq(v));
+    // 2× 與 3× 這種相鄰刻度在矮圖上只差幾 px:格線照畫,字離已畫的字不到一個字高就省略;1× 先畫、一定留
+    const eqShown = [];
+    eqTicks.slice().sort(function (a, b) { return (b.base ? 1 : 0) - (a.base ? 1 : 0); }).forEach(function (t) {
+      const y = yEq(t.v);
+      hline(y, t.base);
+      if (eqShown.some(function (y0) { return Math.abs(y - y0) < 12; })) return;
+      eqShown.push(y);
+      ylabel(t.text, y);
     });
     let narrow = false;
     if (band) {
@@ -553,20 +573,11 @@
     ctx.stroke();
 
     // ---- 回撤(線性 %,0 貼上緣往下掛)----
-    let minV = 0;
-    for (let i = 0; i < n; i++) if (series.drawdown[i] < minV) minV = series.drawdown[i];
-    if (minV === 0) minV = -1; // 全程沒回撤:留一個真刻度,不要 0/0
-    const ddLo = minV * 1.06;
     const yDd = (v) => ddTop + ddH * (v / ddLo);
-    let step = DD_STEPS[DD_STEPS.length - 1];
-    for (let i = 0; i < DD_STEPS.length; i++) {
-      if (-ddLo / DD_STEPS[i] <= 4) { step = DD_STEPS[i]; break; }
-    }
-    for (let v = 0, k = 0; v >= ddLo - 1e-9 && k < 24; v -= step, k++) { // 24:髒資料也不會畫到當機
-      hline(yDd(v), v === 0);
-      const a = Math.abs(v);
-      ylabel(v === 0 ? "0%" : MINUS + (a % 1 ? a.toFixed(1) : String(a)) + "%", yDd(v));
-    }
+    ddTicks.forEach(function (t) {
+      hline(yDd(t.v), t.v === 0);
+      ylabel(t.text, yDd(t.v));
+    });
     ctx.beginPath();
     ctx.moveTo(xAt(0), yDd(0));
     for (let i = 0; i < n; i++) ctx.lineTo(xAt(i), yDd(series.drawdown[i]));
@@ -779,7 +790,7 @@
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    ctx.font = "10px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
+    ctx.font = "12px " + (getComputedStyle(canvas).fontFamily || "sans-serif");
 
     const cBar = token("--color-primary"); // 單一分佈 = 一個序列,用主序列色;不用漲跌色
     /* 實際值的線用中性虛線、不用紅:p < 0.05 時線落在右尾是「好結果」,紅會被讀成虧 */
@@ -821,7 +832,7 @@
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = cText;
-    ctx.fillText(labels.unit, 0, 10);
+    ctx.fillText(labels.unit, 0, 12);   // 基線 = 字級:12px 的字頂才不被畫布上緣切掉
 
     // ---- bars ----
     ctx.fillStyle = cBar;
