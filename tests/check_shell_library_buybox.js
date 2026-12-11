@@ -36,7 +36,7 @@ function world(o) {
     $: (id) => ids[id],
     t: (k, v) => { let s = STR.zh[k]; if (typeof s !== "string") throw new Error("缺字串 " + k); for (const [a, b] of Object.entries(v || {})) s = s.split("{" + a + "}").join(b); return s; },
     LANG: "zh",
-    LIB: Object.assign({ buying: null, pending: new Map(), bbRes: new Map(), bal: null, last4: null, data: { dataAccess: "included" }, stale: false }, o.LIB || {}),
+    LIB: Object.assign({ buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bal: null, last4: null, data: { dataAccess: "included" }, stale: false }, o.LIB || {}),
     acct: o.acct === undefined ? { has_card: true } : o.acct,
     acctNoCard: (s) => !!s && s.has_card === false,
     hasToken: true,
@@ -70,7 +70,7 @@ function world(o) {
   vm.createContext(sb);
   sb.libBalLoad = async () => { const r = await sb.window.blave.balance(); sb.LIB.bal = r && typeof r.balance === "number" ? r.balance : null; sb.LIB.last4 = r && typeof r.last4 === "string" ? r.last4 : null; };
   // 舊兩段流程只記一筆,不真的跑(這支只驗一鍵框;舊流程在 check_shell_library ④)
-  vm.runInContext(/const LIB_PB_MSG = [^\n]*/.exec(src)[0].replace(/^const/, "var") + "\n" + ["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxUnder", "libBuyBranch", "libBuyResult", "libTwd", "libHasCard", "libBuyOneOpen", "libBuyOneBox", "libBuyOneGo", "libBuyBox"].map((n) => (src.includes("async function " + n + "(") ? "async " : "") + cutFn(src, n)).join("\n"), sb);
+  vm.runInContext(/const LIB_PB_MSG = [^\n]*/.exec(src)[0].replace(/^const/, "var") + "\n" + ["libEl", "libByRate", "libFxRate", "libFxPlan", "libFxUnder", "libBuyBranch", "libBuyResult", "libTwd", "libHasCard", "libBuyOneOpen", "libBuyOneBox", "libBuyOneGo", "libBuyBox", "libInFlight"].map((n) => (src.includes("async function " + n + "(") ? "async " : "") + cutFn(src, n)).join("\n"), sb);
   const realBuyBox = sb.libBuyBox;
   sb.libBuyBox = (s, stage, opener, x) => { if (x && (x.legacy || x.failed)) { log.legacy.push(stage); return; } realBuyBox(s, stage, opener, x); };
   return { sb, ids, log, ok: () => { const c = ctx, go = c && c.onOk; if (!go) return; if (!c.stay) sb.delClose(false); go(); }, cur: () => log.boxes[log.boxes.length - 1] };

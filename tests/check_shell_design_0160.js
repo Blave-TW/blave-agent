@@ -107,7 +107,7 @@ class N {
     && /w\.classList\.add\("has-tip"\); w\.tabIndex = 0; w\.title = t\(v\.tip\); w\.setAttribute\("aria-describedby", d\.id\);/.test(read("portfolio.js"))
     && STR.zh["sp.usWhy"] === "用美股訊號，現在還不能自動下單。" && STR.en["sp.usWhy"] === "Uses a US-stock signal, so it can’t auto-trade yet.");
   ok("⑤ P3-10 Mac 台灣期貨:一句講要 Windows、〔改用雲端主機〕關連接框、開加購框預選 Windows、記 cx_mac_tw_cloud", STR.zh["cx.macTw"] === "群益、統一需要 Windows。" && STR.zh["cx.macTwGo"] === "改用雲端主機"
-    && /cxModalClose\(false\); p3OpenAddon\(null, p3TierOf\("windows", "starter"\), undefined, "cloud"\);/.test(trade) && /trackFeature\("cx_mac_tw_cloud"\)/.test(trade));
+    && /cxModalClose\(false\); p3OpenAddon\(null, p3TierOf\("windows", "starter"\), undefined, "cloud", undefined, true\);/.test(trade) && /trackFeature\("cx_mac_tw_cloud"\)/.test(trade));
   { const css = read("trade.css"), rule = (sel) => { const i = css.indexOf("\n" + sel + " {"); return i < 0 ? null : css.slice(i + sel.length + 3, css.indexOf("}", i)).trim(); }, tl = cutFn(trade, "cxTiles");
     ok("⑤ Mac 台灣期貨說明行(spec mac-tw-row-0160):連結直接 append、不插空字串／空格,間距交給 CSS gap", /const b = trEl\("button", "btn-quiet[^"]*", t\("cx\.macTwGo"\)\);/.test(tl) && /\n      p\.append\(b\); \}/.test(tl) && !/p\.append\([^)]*" "/.test(tl), tl.slice(tl.indexOf("const macTw"), tl.indexOf("const twGroup")));
     const grp = rule(".cx-grp"), note = rule(".cx-macnote"), hit = rule(".cx-tiles + .cx-macnote .btn-quiet::before");

@@ -95,8 +95,8 @@ ok("B1 my_strategies/x 不算", !has({ type: "tool", kind: "file_read", summary:
   const f = new Function("document", "busyOn", "csTabRunning", "busyLock", "busyQuiet", "BUSY_PENDING", fnOf(busy, "busySync") + "\nreturn busySync;")(doc, () => true, (s) => s === "live", () => {}, (x) => quiet.push(x), null);
   f();
   ok("P3 掛 sid 的句子:那條跑完就收,別條還在跑也收;那條還在跑不收", quiet.length === 1 && quiet[0] === els[0], quiet.length); }
-{ const note = { textContent: "", hidden: true }, boxes = [], env = { LIB: { buying: null, pending: new Map([[1, {}]]) }, $: (id) => (id === "lib-cta-note" ? note : {}), t: (k) => k, confirmBox: (o) => boxes.push(o) };
-  const s = fnOf(lib, "libBuyBox"); let thrown = null;
+{ const note = { textContent: "", hidden: true }, boxes = [], env = { LIB: { buying: null, quoting: null, pending: new Map([[1, {}]]) }, $: (id) => (id === "lib-cta-note" ? note : {}), t: (k) => k, confirmBox: (o) => boxes.push(o) };
+  const s = fnOf(lib, "libInFlight") + "\n" + fnOf(lib, "libBuyBox"); let thrown = null;
   try { new Function("env", `with (env) { ${s}\n return libBuyBox; }`)(env)({ id: 2 }, "confirm", null, {}); } catch (e) { thrown = String(e); }
   ok("P3 裝到一半點購買:不開框(碰錢不放寬),鈕下講一句", boxes.length === 0 && note.textContent === "lib.buyWait" && note.hidden === false, { note, thrown }); }
 ok("S1 策略庫回合鎖的死路拿掉:libBusyTell、busyTold、不帶 sid 的〔停止〕", !/libBusyTell|busyTold|busyFixLink\(note, "stop"\)/.test(lib));
