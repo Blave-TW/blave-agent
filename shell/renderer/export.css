@@ -18,7 +18,7 @@
 .xp-chip[aria-disabled="true"] .mp-chev { border-color: var(--ink-disabled); }
 .xp-dd.is-open .mp-chev { transform: rotate(-135deg); margin-bottom: -2px; }
 .xp-menu {
-  position: absolute; top: calc(100% + 8px); right: var(--space-8); z-index: 30; min-width: 264px; padding: var(--space-6);
+  position: absolute; top: calc(100% + 8px); right: var(--space-8); z-index: var(--z-dropdown); min-width: 264px; padding: var(--space-6);
   background: var(--surface-card); border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
 }
 .xp-menu[hidden] { display: none; }

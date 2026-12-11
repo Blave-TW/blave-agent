@@ -198,7 +198,7 @@
   left: 0;
   top: 0;
   bottom: auto;
-  z-index: 60;
+  z-index: var(--z-dropdown);
 }
 .wf-tip.is-on { display: block; }
 

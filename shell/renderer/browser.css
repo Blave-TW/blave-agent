@@ -144,7 +144,7 @@
 }
 
 /* ── 中欄展開層 ── */
-.bw { position: absolute; left: 0; right: 0; bottom: 0; top: 52px; z-index: 20; display: flex; flex-direction: column; min-height: 0; background: var(--bg-body); }
+.bw { position: absolute; left: 0; right: 0; bottom: 0; top: 52px; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg-body); }
 /* 標題列一列:「瀏覽器」後面接狀態句,右端 ✕。.txt 寫死高度、用 center 對齊——用 baseline 時標題區高度會隨狀態句裡有沒有 icon 跳 1px,頁面跟著跳 */
 .bw-head { flex: none; display: flex; align-items: center; gap: var(--space-12); padding: var(--space-16) var(--space-24) var(--space-12); }
 .bw-head .txt { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-12); height: 21px; }

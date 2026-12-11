@@ -3072,7 +3072,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
       ok("CSS:act pend 用 --ink-3、未成交口數 --ink-3;說明氣泡是 fixed 單例 .hist-tip(同 .rob-tip)",
         /\.pf-log-row \.act\.pend \{ color: var\(--ink-3\); \}/.test(css) && /\.pf-log-row\.unfilled \.amt \{ color: var\(--ink-3\); \}/.test(css)
-        && /\.tip\.hist-tip \{ position: fixed;[^}]*z-index: 60; \}/.test(css) && /\.tip\.hist-tip\.is-on \{ display: block; \}/.test(css)
+        && /\.tip\.hist-tip \{ position: fixed;[^}]*z-index: var\(--z-dropdown\); \}/.test(css) && /\.tip\.hist-tip\.is-on \{ display: block; \}/.test(css)
         && /document\.body\.appendChild\(trHistTipEl\)/.test(cutF("trHistTipBox")) && /e\.key === "Escape"/.test(cutF("trHistTipBox"))); }
     { // 說明氣泡的開關:hover / focus 開、Esc / blur 收、觸控 focus 後緊接的 click 不收、之後再點一次收
       const mk = (tag) => { const cls = new Set(); const n = { tag, className: "", kids: [], attrs: {}, dataset: {}, style: {}, on: {}, text: "",

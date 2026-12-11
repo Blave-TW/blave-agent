@@ -249,7 +249,7 @@
   left: 0;
   top: 0;
   bottom: auto;
-  z-index: 60;
+  z-index: var(--z-dropdown);
 }
 .rob-tip.is-on { display: block; }
 .rob-tip .mono { color: var(--ink); }
