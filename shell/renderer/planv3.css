@@ -8,7 +8,7 @@
 .del-body.lines p.p3-t { margin: 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .del-body.lines p.p3-ink { color: var(--ink); }
 .p3-price { display: flex; align-items: baseline; gap: var(--space-6); }
-.p3-price .big { font: 600 24px/1.2 var(--font-mono);   /* 24 = 字級階上離原本 26 最近的一格(canon Type › 字級階) */
+.p3-price .big { font: 600 24px/1.2 var(--font-mono);
   color: var(--ink); font-variant-numeric: tabular-nums; }
 .p3-price .u { font-size: 13px; color: var(--ink-2); }
 .p3-ticks { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-4); font-size: 13px; line-height: 1.6; color: var(--ink); }

@@ -23,6 +23,9 @@ for (const k of ["--ink-disabled", "--surface-overlay", "--chart-band", "--chart
   ok("① " + k + " 淺色有值、深色重映射成不同的值", val(LIGHT, k) !== "UNDEF" && k in block('[data-theme="dark"]') && val(LIGHT, k) !== val(DARK, k), val(LIGHT, k) + " / " + val(DARK, k));
 ok("① 旗標三色 = canon(light 壓明度、dark 照舊)", ["#ad7e1f", "#1f93ad", "#7f4eda"].every((h, i) => val(LIGHT, "--color-flag-" + (i + 1)) === h)
   && ["#c79a3e", "#8ad2e2", "#8d68d4"].every((h, i) => val(DARK, "--color-flag-" + (i + 1)) === h));
+{ const Z = [["--z-sticky", 100], ["--z-dropdown", 1000], ["--z-shell", 1020], ["--z-toast", 1040], ["--z-modal", 1055], ["--z-popover", 1070]], got = Z.map(([k]) => Number(val(LIGHT, k)));
+  ok("① 疊放層六個 --z-* = canon Layering(值同 web main.css)、由低到高、深色不重映射", Z.every(([, v], i) => got[i] === v) && got.every((v, i) => i === 0 || v > got[i - 1])
+    && !Object.keys(block('[data-theme="dark"]')).some((k) => k.startsWith("--z-")), JSON.stringify(got)); }
 ok("① --ink-disabled:淺色 #818f97(對 body 2.94:1,同 dark 重量)、深色 greyDark 的重上值(停用字不按 token 名翻)", val(LIGHT, "--ink-disabled") === "#818f97" && val(DARK, "--ink-disabled") === "#546168");
 // 舊 → 新:深色下必須一字不差(深色零差異的靜態那一半;另一半是逐像素比對,見 0.1.28 交付紀錄)
 const SWAPS = [["--color-greyDark", "--ink-disabled"], ["--color-greyDark", "--border-frame"], ["--color-greyDark", "--surface-segment-on"],
