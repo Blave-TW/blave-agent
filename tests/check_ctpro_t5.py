@@ -161,9 +161,10 @@ def drive(targets, step):
         CLOCK[0] += step
         ctp.run_to(CLOCK[0])
     while True:
-        due = cr.deferred_due()
-        if due is None:
+        dues = cr.deferred_dues()
+        if not dues:
             break
+        due = dues[0]
         CLOCK[0] = max(CLOCK[0], due)
         ctp.run_to(CLOCK[0])
         put(want)
@@ -210,14 +211,14 @@ check(r.get("deferred") and in_file() == 1 and abs(r["due"] - (CLOCK[0] - 1 + cr
       f"H5 a second change 1 s after the first (one CTPro read) waits for MIN_GAP_S ({r})")
 r2 = put(1)
 check(r2.get("written") is False and not r2.get("deferred") and not row().get("deferred")
-      and cr.deferred_due() is None,
+      and cr.deferred_dues() == [],
       f"H6 the target goes back to what the file says: the deferral is dropped, nothing written ({r2})")
 r = put(2)
 check(r.get("deferred") and row()["deferred"]["target"] == 2, "H7 deferred again (2)")
 r = put(3)
 check(r.get("deferred") and row()["deferred"]["target"] == 3 and len(audits("ctpro_deferred")) == 3,
       "H8 a newer target replaces the deferred one: only the latest waits")
-CLOCK[0] = cr.deferred_due()
+CLOCK[0] = cr.deferred_dues()[0]
 r = put(3)
 check(r.get("written") and in_file() == 3 and not row().get("deferred") and len(row().get("hist", [])) >= 2,
       f"H9 at its due time it lands; the record keeps the change history and drops the deferral ({row()})")
@@ -247,8 +248,9 @@ check(put(0).get("written"), "H13 a change recorded far ahead of the clock (the 
 
 rc_src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
 loop = rc_src[rc_src.index("if __name__ == '__main__':"):]
-check("ctpro_due = _ctpro_deferred_due()" in loop and "wake_due = True" in loop[loop.index("ctpro_due ="):]
-      and loop.index("ctpro_due = _ctpro_deferred_due()") < loop.index("if changed or force_next or heartbeat_due"),
+wake_at = loop.find("ctpro_wake, _ctpro_fired = _ctpro_wake(time.time(), _ctpro_fired)")
+check(0 <= wake_at < loop.index("if changed or force_next or heartbeat_due")
+      and "wake_due = wake_due or ctpro_wake" in loop[wake_at:loop.index("if changed or force_next or heartbeat_due")],
       "H14 the reconciler's loop runs a round when a CTPro deferral is due")
 from manager import reconciler as rc  # noqa: E402
 reset()
@@ -257,10 +259,39 @@ CLOCK[0] += 100
 put(1)
 CLOCK[0] += 1
 due = put(0)["due"]
-check(rc._ctpro_deferred_due() == due, "H15 …from the record (it survives a reconciler restart)")
+wake, fired = rc._ctpro_wake(due - 0.1, set())
+check(not wake and not fired, "H15 not due yet: no round")
+wake, fired = rc._ctpro_wake(due, set())
+again, fired2 = rc._ctpro_wake(due + 5, fired)
+check(wake and fired == {due} and not again and fired2 == {due},
+      "H16 due: one round, read from the record (it survives a reconciler restart); not again for the same deferral")
+put(1, root="MXF")
+CLOCK[0] += 1
+due_m = put(0, root="MXF")["due"]
+wake, fired3 = rc._ctpro_wake(due_m, fired2)
+check(wake and due_m in fired3, "H17 a deferral its round did not clear (TMF) does not stand in for another product's (MXF)")
 unroute()
-check(rc._ctpro_deferred_due() is None, "H16 no route file: no deferral read")
+check(rc._ctpro_wake(due_m, set()) == (False, set()), "H18 no route file: no deferral read")
 route()
+
+# a flip goes through _ctpro_place as two legs: book → 0, then 0 → the other side
+import lib.portfolio as pf  # noqa: E402
+pf.own_positions_only = lambda cfg: True
+pf.ledger_positions = lambda venue=None: {"TMF": {"side": "long", "size": 2.0, "qty": 2.0}}
+pf.load_portfolio_config = lambda: {"amounts": {"s1": 2}, "exchanges": {"s1": "capital"}}
+pf._strategy_key = lambda name: "TMF"
+rc.load_portfolio_config = pf.load_portfolio_config
+reset()
+put(0)
+CLOCK[0] += 100
+put(2)
+CLOCK[0] += 100
+t0 = CLOCK[0]
+rc._ctpro_place("capital", "TMF", -2, True)
+rc._ctpro_place("capital", "TMF", -1, False)
+d = row().get("deferred") or {}
+check(in_file() == 0 and d.get("target") == -1 and abs(d.get("due", 0) - (t0 + cr.CHURN_WINDOW_S)) < 1e-6,
+      f"H19 a flip: the close leg's 0 lands, the new side waits a full window ({d}) — flat that long (Wei to rule)")
 
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
@@ -436,6 +467,21 @@ check((os.stat(DB).st_mtime_ns, open(DB, "rb").read(), open(log_path(), "rb").re
       and sorted(os.listdir(os.path.join(HOME, "DB"))) == ["UserStrategy"]
       and sorted(os.listdir(LOGS)) == [os.path.basename(log_path())],
       "D19 CTPro's files are only read: same bytes, same mtime, nothing added beside them")
+
+reset()
+clear_ctpro()
+watch_route()
+cr.LOG_MAX_READ = 500   # Blave started long after CTPro: more new log than one read takes
+for cut in range(len(LOG_WARN.encode())):   # the skip lands at every byte of a line, inside characters too
+    reset()
+    clear_ctpro()
+    watch_route()
+    append_log(LOG_WARN * 20 + "x" * cut + LOG_OFF)
+    hit = [n["root"] for n in cr.check_disabled("capital")]
+    if hit != ["TMF"]:
+        break
+cr.LOG_MAX_READ = 1 << 20
+check(hit == ["TMF"], f"D27 a read that skips ahead starts at a whole line: the line after it is read ({hit})")
 
 real_read_db = cr._read_db
 touched = []

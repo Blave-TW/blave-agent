@@ -438,13 +438,18 @@ def _ctpro_disabled_poll(ctpro_route, venue):
                                    'p1': True, 'why': 'ctpro_disabled'})
 
 
-def _ctpro_deferred_due():
-    """When a CTPro target the throttle held back is due (lib/ctpro_route.deferred_due), None: none."""
+def _ctpro_wake(now, fired):
+    """(run a round now, the dues already run) for the CTPro targets the throttle held back
+    (lib/ctpro_route.deferred_dues): one round per due time, each product's own — a row its round did not
+    clear (a gate refused it, the target moved back to what the file says) never stands in for another's.
+    A round that failed is retried on the loop's own cadence, like any other."""
     try:
         from lib import ctpro_route
-        return ctpro_route.deferred_due()
+        dues = ctpro_route.deferred_dues()
     except Exception:  # ImportError (half-updated workspace), AttributeError (older lib): no throttle there
-        return None
+        return False, set()
+    ripe = {d for d in dues if d <= now} - fired
+    return bool(ripe), (fired & set(dues)) | ripe
 
 
 def _ctpro_place(venue, root, requested, reduce_only):
@@ -3976,7 +3981,7 @@ if __name__ == '__main__':
     last_mtimes = {}
     last_reconcile_at = 0.0
     last_error_notify_at = 0.0  # ERROR_NOTIFY_COOLDOWN_S 的計時起點
-    _ctpro_due_fired = None     # the CTPro deferral whose round already ran (lib/ctpro_route.deferred_due)
+    _ctpro_fired = set()        # the CTPro deferrals whose round already ran (_ctpro_wake)
     force_next = False  # 下單後強制再對帳一輪:把成交後的實際部位寫進快照,
                         # 不然「實際/差額」會停在下單前的狀態直到下次訊號變動
 
@@ -4044,10 +4049,8 @@ if __name__ == '__main__':
         wake_due = _entry_wake_at is not None and time.time() >= _entry_wake_at
         if wake_due:
             _entry_wake_at = None  # an entry held for the session: its round at the open, not up to a heartbeat later
-        ctpro_due = _ctpro_deferred_due()
-        if ctpro_due is not None and time.time() >= ctpro_due and ctpro_due != _ctpro_due_fired:
-            _ctpro_due_fired = ctpro_due   # one round per deferral: a round that defers again sets a new due
-            wake_due = True
+        ctpro_wake, _ctpro_fired = _ctpro_wake(time.time(), _ctpro_fired)
+        wake_due = wake_due or ctpro_wake
 
         if changed or force_next or heartbeat_due or wake_due:
             logging.info(f"State changed: {changed} — running reconciliation")

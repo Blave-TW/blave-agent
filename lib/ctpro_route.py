@@ -33,7 +33,7 @@ Throttle (T5 12-11, CTPro v4.1.83): CTPro reads each file about once a second an
 off for good once its position changed 3 times inside 30 s (「連續下單啟動防呆機制 - 停用策略」);
 every later target is ignored, the close to 0 included. write_target lands at most CHURN_MAX changes
 per CHURN_WINDOW_S and MIN_GAP_S apart; a target that would go past that is deferred (the latest one
-wins) and written once due — the reconciler's round at `deferred_due`, a user close waits for it.
+wins) and written once due — the reconciler's round at `deferred_dues`, a user close waits for it.
 
 A write is not a fill: CTPro sends it and the account read says when it is there.
 
@@ -790,10 +790,10 @@ def _defer(venue, root, row, target, base, source, due, content):
     return {"written": False, "deferred": True, "due": due, "content": content}
 
 
-def deferred_due():
-    """The earliest time a deferred reconciler target is due (None: none, or no route). Read only."""
+def deferred_dues():
+    """The due times of every deferred reconciler target (none: [], also with no route). Read only."""
     if not os.path.exists(ROUTE_PATH):
-        return None
+        return []
     due = []
     for row in _load_state().values():
         d = row.get("deferred") if isinstance(row, dict) else None
@@ -802,7 +802,7 @@ def deferred_due():
                 due.append(float(d["due"]))
             except (KeyError, TypeError, ValueError):
                 continue
-    return min(due) if due else None
+    return sorted(due)
 
 
 USER_CLOSES = ("flatten", "close_symbol")
@@ -993,6 +993,14 @@ def _scan_log(path, offset):
         f.seek(start)
         chunk = f.read(size - start)
     nl = b"\n\x00" if wide else b"\n"
+    if start > offset:
+        # skipped ahead mid-line (maybe mid-character): start after the first whole line break
+        cut = chunk.find(nl)
+        while wide and cut >= 0 and cut % 2:
+            cut = chunk.find(nl, cut + 1)
+        if cut < 0:
+            return set(), start
+        chunk, start = chunk[cut + len(nl):], start + cut + len(nl)
     end = chunk.rfind(nl)
     while wide and end > 0 and end % 2:
         end = chunk.rfind(nl, 0, end)
