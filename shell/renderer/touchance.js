@@ -14,7 +14,7 @@ const TC_FAIL_FEATURE = { absent: "tc_fail_absent", refused: "tc_fail_refused", 
 const TC_MATCH_FEATURE = { bad: "tc_match_bad", skip: "tc_match_skip" };
 // 這一次開框的狀態:送出檢查的時刻(秒)、送過的埋點名字(每次開框每個名字最多一次)、按了連接還沒看到 ok
 const TC = { sentAt: null, sent: new Set(), connecting: false, timer: null,   // timer:畫面開著時重讀回報(全 app 一份,只有一個框／一頁會開)
-  act: null, where: null, fresh: false, prevAt: null, msg: null };   // 按下還沒回條的那一個動作(check／start／stop)、在框還是詳情頁按的、沒送出的那一句(spec loader-2026-12-11 §2.5)
+  act: null, where: null, fresh: false, prevAt: null, msg: null, startSeen: null };   // 按下還沒回條的那一個動作(check／start／stop)、在框還是詳情頁按的、沒送出的那一句(spec loader-2026-12-11 §2.5)
 
 const tcConn = (r) => (r && r.touchance_connect && typeof r.touchance_connect === "object" ? r.touchance_connect : null);
 
@@ -91,7 +91,7 @@ function tcSeen(report) {
 // 主鈕〔連接〕(只有 ① ② 都過才能按)
 async function tcConnect() {
   const r = await window.blave.tcStep("start");
-  if (r && r.code === "OK") TC.connecting = true;
+  if (r && (r.code === "OK" || r.code === "SENT")) TC.connecting = true;   // SENT 也關框開詳情頁(T3),用戶不會再按:兩種都要等 worker ok 記 tc_connected
   return r;
 }
 
@@ -144,8 +144,11 @@ function tcWaiting() {
   if (TC.act) return true;
   const c = tcConn(tcReport());
   if (UD.m && UD.m.kind === "tc" && UD.m.step === "conn" && tcModal(c, tcSentAt()).phase === "checking") return true;
-  if (!(UD.open && UD.id === TC_ID)) return false;
-  return tcDetail(c).state === "starting" || tcModal(c, tcSentAt()).phase === "checking";
+  if (!(UD.open && UD.id === TC_ID)) { TC.startSeen = null; return false; }
+  // 連接中同檢查一樣有上限:worker 卡在 running,看到它起算 90 秒後就回到平常的輪詢
+  const starting = tcDetail(c).state === "starting";
+  if (!starting) TC.startSeen = null; else if (TC.startSeen == null) TC.startSeen = Date.now();
+  return (starting && Date.now() - TC.startSeen < TC_CHECK_MAX_S * 1000) || tcModal(c, tcSentAt()).phase === "checking";
 }
 /* 三個動作共用的送出(spec §2.5):TC.act 擋重入——框與詳情頁每 1.5 秒整塊重建,鎖與環不寫在節點上,建鈕時照 TC.act 與 waitShown("tc") 畫。
    200ms 出環、至少 300ms;結果在環收了之後才寫。where = 框(modal)或詳情頁(detail),決定那一句畫在哪 */
@@ -167,6 +170,8 @@ const TC_CHECK_MAX_S = 90;
 function tcSentAt() { return TC.sentAt != null && Date.now() / 1000 - TC.sentAt < TC_CHECK_MAX_S ? TC.sentAt : null; }
 // 鈕態:這個動作在途而且已出環 → 環＋字不換＋aria-disabled(btnBusy);在途還沒出環 → 不動(點了由 TC.act 擋)
 const tcShown = (act) => TC.act === act && waitShown("tc");
+// 達錢框的出口鎖著(連接送出中):userdata.js udModalClose 看這個
+function tcLocked() { return tcShown("start"); }
 function tcBtnWait(b, on) { if (on) btnBusy(b, true); return b; }
 // 詳情頁整塊重建:焦點在哪顆鈕就還給同 id 的那顆(udPaint 自己不留焦點)
 function tcRepaintDetail() {
@@ -199,7 +204,7 @@ function tcPaintModal() {
     return;
   }
   // 連接達錢:三項檢查
-  box.appendChild(udModalHead(t("tc.conn.title"), () => { tcPoll(false); m.step = "rt"; tcPaintModal(); }));
+  box.appendChild(udModalHead(t("tc.conn.title"), () => { if (TC.act === "start") return; tcPoll(false); m.step = "rt"; tcPaintModal(); }));
   /* 檢查剛按下、還沒出環(0–200ms):從磚進來 = 三列未開始;〔重新檢查〕= 照按之前那份畫。出環之後 sentAt 已記 = 三列進行中、上一次結果不出現 */
   const c = tcConn(tcReport()), pend = TC.act === "check" && TC.where === "modal" && !waitShown("tc");
   const v = pend ? (TC.fresh ? tcModal(null, null) : tcModal(c, TC.prevAt)) : tcModal(c, tcSentAt()), body = udEl("div", "modal-body"), ol = udEl("ol", "cap-steps");
@@ -228,7 +233,8 @@ function tcPaintModal() {
   go.id = "tcm-go"; tcBtnWait(go, tcShown("start"));
   if (!v.canConnect || pend || (TC.act === "check" && waitShown("tc"))) go.setAttribute("aria-disabled", "true");
   const cancel = udBtn("btn-out", t("del.cancel"), () => { if (TC.act === "start") return; tcPoll(false); udModalClose(); });
-  if (tcShown("start")) cancel.disabled = true;   // 連接送出中:取消一起鎖(mockup S2),200ms 才鎖
+  // 連接送出中(start 10 秒有總時限):取消、✕、← 一起真 disabled,Esc 也擋(udModalClose 看 tcLocked);200ms 才鎖(D-2)
+  if (tcShown("start")) { cancel.disabled = true; box.querySelectorAll(".modal-head button").forEach((b) => { b.disabled = true; }); }
   box.appendChild(udFoot([cancel, go]));
   if (keep) { const k = $(keep); if (k && !k.disabled) k.focus(); else if (keep === "tcm-redo" || keep === "tcm-tile") { const f = $("tcm-go"); if (f) f.focus(); } }
 }
@@ -267,6 +273,7 @@ function tcPaintDetail(root) {
     const checking = tcShown("check") || (TC.act !== "check" && tcModal(c, tcSentAt()).phase === "checking");
     const re = udBtn("btn-quiet", t("tc.recheck"), () => { if (TC.act || checking) return; tcOpen(); tcAct("check", "detail", tcCheck, tcRepaintDetail); });
     re.id = "tc-recheck"; tcBtnWait(re, checking);
+    if (tcShown("stop")) re.disabled = true;   // 解除連接在轉:這顆真 disabled,不是「看起來能按、按了沒反應」(D-3)
     const fail = TC.msg && TC.msg.where === "detail" && TC.msg.act === "check" ? udSec(t(TC.msg.key)) : null;
     if (fail) fail.setAttribute("role", "status");   // 沒送出去那一句:放在原本「{time} 檢查」的位置
     match = checking ? [re] : d.match ? [tcMatchEl(d.match.kind, d.match.n, d.match.rate, "tc-match-why"), fail || udSec(t("tc.d.matchAt", { time: tcTime(d.match.at) })), re] : fail ? [fail, re] : [re];
@@ -286,6 +293,7 @@ function tcPaintDetail(root) {
     if (r && tcSentOk("stop", r.code) && UD.open && UD.id === TC_ID) { tcPoll(false); udBackToList(); }   // OK 與 SENT 都回清單
   });
   off.id = "tc-off"; tcBtnWait(off, tcShown("stop"));
+  if (tcShown("check")) off.disabled = true;   // 這台按的檢查在轉:〔解除連接〕真 disabled;回報裡別處起的檢查(busy)照舊不鎖(D-3)
   body.appendChild(udActs([off], false));
   if (TC.msg && TC.msg.where === "detail" && TC.msg.act === "stop") { const p = udEl("p", "note", t(TC.msg.key)); p.setAttribute("role", "status"); body.appendChild(p); }
   body.setAttribute("aria-busy", TC.act && waitShown("tc") ? "true" : "false");

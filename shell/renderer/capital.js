@@ -289,6 +289,13 @@ function capBtn(cls, text, on, id, off, busy) {   // busy:只因回合在跑而�
   return b;
 }
 const capActs = (...btns) => { const d = trEl("div", "cap-acts"); btns.filter(Boolean).forEach((b) => d.appendChild(b)); return d; };
+/* 有總時限(30 秒內)的送出等待中:框腳另一顆鈕與 ✕ 真 disabled,Esc 與點框外也擋(cxDismiss 看 dataset.lock)。設計稽核 loader D-2:
+   CL3 開始開通、P5 開始開通照這條鎖;精靈下載、匯入這種沒有總時限的不鎖,出口全開、關了就丟掉等待 */
+function capFootLock(on) {
+  const sc = $("cx-scrim");
+  if (on) sc.dataset.lock = "1"; else delete sc.dataset.lock;
+  $("cx-cancel").disabled = !!on; $("cx-close").disabled = !!on;
+}
 // 框腳主鈕(#cx-go 不重建):字或環變了才重寫,環在字前(同 delOkBusy)
 function capGoLabel(go, label, ring) {
   if (go.textContent.trim() === label && !!go.querySelector(".spin16") === !!ring) return;

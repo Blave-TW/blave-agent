@@ -1601,7 +1601,8 @@ async function upCloudUpdate(opener, o) {
   UP_CLOUD_BUSY = true; upPaint();
   waitBegin("upc", () => upcRing(true));
   let fresh = false;
-  try { fresh = await upCloudRefresh(); } finally { UP_CLOUD_BUSY = false; upPaint(); }
+  // 刷新那一輪的畫面函式丟例外(trPoll 只有 finally):照「刷新沒回」收,不讓 "upc" 留著把四個入口永遠鎖住
+  try { fresh = await upCloudRefresh(); } catch (_) { fresh = false; } finally { UP_CLOUD_BUSY = false; upPaint(); }
   await waitEnd("upc");
   // 按的那顆被重畫掉了:原因句用 data-fk 找現在那一顆,找不到才退到 upCloudAnchor 的後備
   const at = opener && opener.isConnected ? opener : UPC.fk ? document.querySelector('[data-fk="' + UPC.fk + '"]') : null;

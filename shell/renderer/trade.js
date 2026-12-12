@@ -7056,6 +7056,7 @@ function cxFocusStart() {
 function cxModalClose(connected) {
   const sc = $("cx-scrim"); if (sc.hidden) return;
   sc.classList.remove("open"); sc.hidden = true; $("view-ws").inert = false;
+  if (typeof capFootLock === "function") capFootLock(false);   // 程式關框(完成、換頁)不留著鎖
   cxForget(); $("cx-body").textContent = ""; cxBag().sig.cxm = null;   // 欄位連同 DOM 一起丟:關掉的框裡不留金鑰
   $("cx-go").classList.remove("is-lock");   // 驗證碼那一步的灰鈕不帶到下一次開框(群益本機、統一那兩條不管這個 class)
   const o = cxOpener; cxOpener = null;
@@ -7218,6 +7219,7 @@ function kcStep(holder, busy, ok, sync) {
 function kcFocus(kc) { const f = kc && kc.view.dead ? $("cx-cancel") : $("cx-kc"); if (f) f.focus(); }
 // 取消／✕／Esc:驗證碼那一步開著 → 退回表單(用戶剛填的金鑰還在),焦點回送出鈕;沒開 → 關框
 function cxDismiss() {
+  if ($("cx-scrim").dataset.lock) return;   // 有總時限的送出等待中(capital.js capFootLock):Esc、點框外、取消、✕ 都不關
   if (CXF.env === "cloud" && CXF.venue === CAPITAL && typeof CAP !== "undefined" && CAP.kc) return capKcBack();
   if (CXF.env === "cloud" && CXF.venue === "sinopac" && typeof SP !== "undefined" && SP.kc) return spKcBack();
   if (!CXF.kc) return cxModalClose(false);

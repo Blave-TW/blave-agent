@@ -546,6 +546,7 @@ function presFoot(view) {
   cancel.hidden = view === "d-done";
   cancel.textContent = prep || view === "d-form" ? (view === "d-prep-none" ? t("pres.later") : t("del.cancel")) : t("set.close");
   go.classList.toggle("is-busy", busyRing);
+  capFootLock(busyRing && view === "d-form");   // P5 本機存帳密有總時限:出口一起鎖;P1 e總管下載不鎖(D-2)
   presSyncGo(view);
 }
 function presSyncGo(view) {
@@ -599,7 +600,7 @@ function presPaint() {
   presSyncGo(view);
   capRefocus(box, hadId);
 }
-function presFootRestore() { const go = $("cx-go"); go.classList.remove("is-busy"); }
+function presFootRestore() { const go = $("cx-go"); go.classList.remove("is-busy"); capFootLock(false); }
 
 // 帳戶讀取器的 positions(同主行程 president_local.heldLots);trade.js trStateParts 用它在狀態句尾接「電腦保持清醒」
 function presHeldLots(report) {

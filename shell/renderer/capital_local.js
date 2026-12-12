@@ -287,7 +287,7 @@ async function caplStep(name, o) {
 async function caplStepSend(name, o, me, settle) {
   const cc = caplCC();
   let r = null; try { r = await window.blave.caplStep(name, o || {}); } catch (_) { }
-  if (!(await caplSettle(me))) return;
+  if (!(await caplSettle(me))) { if (settle) settle(); return; }   // 狀態被換掉也要收(刪舊證框的鎖不能留著)
   if (settle) settle();
   const code = r && r.code, unlock = !!(o && o.afterUnlock);
   if (code === "OK" || code === "SENT") { CAPL.sent = { step: name, at: Date.now(), upd: cc ? cc.updated_at : null }; if (unlock) CAPL.unlockUsed = true; }
@@ -329,9 +329,10 @@ function caplOldConfirm(opener) {
       CAPL.busy = true; caplOldErr(null);
       if (!waitBegin("capl", () => { if (mine()) caplOldLock(true); })) { CAPL.busy = false; return; }
       let r = null; try { r = await window.blave.caplOld(true); } catch (_) { }
-      if (CAPL !== me) return;
+      // 解鎖只看這個框還在不在(mine),不看 CAPL:CAPL 被換掉時框的鎖照樣要放掉,不然取消與 ✕ 關不掉
+      if (CAPL !== me) { if (mine()) caplOldLock(false); return; }
       if (!(r && r.code === "OK" && r.n === 0)) {
-        await waitEnd("capl"); if (CAPL !== me) return;
+        await waitEnd("capl"); if (CAPL !== me) { if (mine()) caplOldLock(false); return; }
         CAPL.busy = false; if (mine()) { caplOldLock(false); caplOldErr(t("capl.oldFail")); }
         CAPL.old = r && r.code === "OK" ? { n: r.n, keep: r.keep } : CAPL.old; caplPaint(); return;
       }
@@ -544,6 +545,7 @@ function caplFoot(view) {
   if (s.go) capGoLabel(go, t(ring && s.go === "cap.go" ? "cx.connecting" : s.go), ring);
   cancel.hidden = !s.cancel; if (s.cancel) cancel.textContent = t(s.cancel);
   go.classList.toggle("is-busy", ring);
+  capFootLock(ring && s.go === "cap.go");   // CL3 bind 20 秒有總時限:出口一起鎖;CL1 精靈下載、CL2 匯入不鎖(D-2)
   caplSyncGo(view);
 }
 function caplSyncGo(view) {
@@ -555,6 +557,7 @@ function caplSyncGo(view) {
   const rb = $("capl-recheck"); if (rb) rb.setAttribute("aria-disabled", !CAPL.pw || caplShown() || caplDown() ? "true" : "false");
 }
 function caplFootRestore() {
+  capFootLock(false);
   const q = $("capl-anyway"); if (q) q.remove();
   const where = $("cx-where"); where.classList.remove("is-strong"); where.removeAttribute("role");
   $("cx-go").classList.remove("is-busy");

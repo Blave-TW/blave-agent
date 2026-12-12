@@ -127,6 +127,18 @@ async function runButton(label, o) {
         { ipc: w.ipc, locks, closed });
     }
   }
+  { // 刪舊證框:等待中 CAPL 被換掉(關框／換交易所),框的鎖照樣放掉(稽核 S1)
+    for (const stage of ["old", "probe"]) {
+      const w = world(); vm.runInContext("CAPL.old = { n: 2, keep: null }; CAPL.flow = true;", w.ctx);
+      w.replies.caplOld = { ms: 3000, v: { code: "OK", n: 0 } }; w.replies.caplStep = { code: "SENT", ms: 3000 };
+      const locks = []; w.ctx.delOkBusy = (on) => locks.push(on);
+      vm.runInContext("caplOldConfirm(null)", w.ctx); w.boxes[0].onOk();
+      await w.clock.advance(stage === "old" ? 1000 : 4000);
+      vm.runInContext("CAPL = caplBlank();", w.ctx);   // 不走 caplForget 的 waitDrop:最壞情況
+      await w.clock.advance(6000);
+      ok(`CL6 第 ${stage === "old" ? "一" : "二"} 段等待中 CAPL 被換掉:鎖照樣放掉(取消與 ✕ 不會一直停用)`, locks[0] === true && locks[locks.length - 1] === false && !w.ctx.$("del-scrim").dataset.lock && !w.ctx.$("del-cancel").disabled, { locks });
+    }
+  }
   { // 關框:記號丟掉,晚到的回條不上畫面
     const w = world(); w.replies.caplStep = { code: "SENT", ms: 3000 };
     vm.runInContext("caplStep('probe')", w.ctx); await w.clock.advance(300);
@@ -215,6 +227,28 @@ async function runButton(label, o) {
     ok("不要動的:群益雲端開始開通、驗證碼確認;永豐連接帳戶／換金鑰照舊看 busy", /capGoLabel\(go, t\("cx\.kc\.ok"\), CAP\.busy\)/.test(cap) && /if \(label\) capGoLabel\(go, label, view === "c-form" && CAP\.busy\);/.test(cap) && /view === "f" \? \(SP\.busy \? t\("cx\.connecting"\)/.test(sp));
   }
 
+  /* ── 設計稽核 D-1／D-2／D-3 ── */
+  { const css = read("app.css"), capl = read("capital_local.js"), pres = read("president.js"), tc = read("touchance.js"), trade = read("trade.js"), ud = read("userdata.js");
+    const G = ":is(.cn-lang, .set-seg, .lib-seg, .mp-rail, .rob-seg, .pres-seg, .envsw, .mg-size-seg, .ov-modes, .ov-ranges) > button";
+    ok("D-1 共用分段選擇器:停用(含 hover)= --ink-disabled、not-allowed;選中又停用 = 底透明、1px --ink-disabled 框、字 --ink-disabled、600;不用 opacity",
+      css.includes(G + ":disabled,\n" + G + ":disabled:hover { color: var(--ink-disabled); cursor: not-allowed; }")
+      && css.includes(G + ':disabled:is([aria-pressed="true"], [aria-checked="true"]) {\n  background: transparent; border-color: var(--ink-disabled); color: var(--ink-disabled); font-weight: 600;\n}')
+      && !/:disabled[^{]*\{[^}]*opacity/.test(css.slice(css.indexOf(G + ":disabled"), css.indexOf(G + ":disabled") + 600)));
+    // D-2:capFootLock 真的鎖／解;cxDismiss 鎖著不關
+    const w = world(), c = w.ctx;
+    c.capFootLock(true);
+    const locked = !!c.$("cx-scrim").dataset.lock && c.$("cx-cancel").disabled === true && c.$("cx-close").disabled === true;
+    c.capFootLock(false);
+    ok("D-2 capFootLock:鎖 = 框腳另一顆與 ✕ 真 disabled、框記 lock;解 = 全放", locked && !c.$("cx-scrim").dataset.lock && !c.$("cx-cancel").disabled && !c.$("cx-close").disabled);
+    ok("D-2 鎖著時 Esc、點框外、取消、✕ 都不關(都走 cxDismiss);程式關框與換交易所會解", /function cxDismiss\(\) \{\n  if \(\$\("cx-scrim"\)\.dataset\.lock\) return;/.test(trade)
+      && /if \(typeof capFootLock === "function"\) capFootLock\(false\);/.test(trade) && /function caplFootRestore\(\) \{\n  capFootLock\(false\);/.test(capl) && /function presFootRestore\(\) \{[^\n]*capFootLock\(false\); \}/.test(pres));
+    ok("D-2 有總時限的鎖(CL3、P5、T3),沒有總時限的不鎖(CL1／P1 下載、CL2 匯入)", /capFootLock\(ring && s\.go === "cap\.go"\);/.test(capl) && /capFootLock\(busyRing && view === "d-form"\);/.test(pres)
+      && /if \(tcShown\("start"\)\) \{ cancel\.disabled = true; box\.querySelectorAll\("\.modal-head button"\)\.forEach\(\(b\) => \{ b\.disabled = true; \}\); \}/.test(tc)
+      && /if \(UD\.m && UD\.m\.kind === "tc" && typeof tcLocked === "function" && tcLocked\(\)\) return;/.test(ud) && /if \(TC\.act === "start"\) return; tcPoll\(false\); m\.step = "rt";/.test(tc));
+    ok("D-3 詳情頁:解除連接在轉 → 〔重新檢查〕真 disabled;這台按的檢查在轉 → 〔解除連接〕真 disabled(回報 busy 不鎖)",
+      /if \(tcShown\("stop"\)\) re\.disabled = true;/.test(tc) && /if \(tcShown\("check"\)\) off\.disabled = true;/.test(tc));
+  }
+
   /* ── 〔更新雲端主機〕 ── */
   { const fnOf = (name) => { const i = app.indexOf("function " + name + "("); let d = 0; for (let k = app.indexOf("{", app.indexOf(")", i)); k < app.length; k++) { if (app[k] === "{") d++; else if (app[k] === "}" && --d === 0) return app.slice(i, k + 1); } return ""; };
     const upc = app.slice(app.indexOf("const UPC = "), app.indexOf("/* o.ring = 要出環的那顆"));
@@ -224,7 +258,7 @@ async function runButton(label, o) {
       const ctx = { Map, Promise, console, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: () => clock.now },
         UP_CLOUD_BUSY: false, TR_BAGS: { cloud: { st: { alive: true } } }, upDirect: () => true, upCloudTurn: () => null, busyTell: () => log.say.push("busy"), busySlot: () => ({}), upCloudAnchor: () => null,
         upCloudSay: (txt) => { if (txt) log.say.push(txt); }, trackFeature: () => {}, upPaint: () => {}, t: (k) => k,
-        upCloudRefresh: () => new Promise((res) => clock.setTimeout(() => res(!o.fail), o.ms)), upNow: () => ({ cloud: { link: o.latest ? null : { disabled: false, ask: o.ask } } }),
+        upCloudRefresh: () => { log.refresh = (log.refresh || 0) + 1; return new Promise((res, rej) => clock.setTimeout(() => (o.throws ? rej(new Error("paint threw")) : res(!o.fail)), o.ms)); }, upNow: () => ({ cloud: { link: o.latest ? null : { disabled: false, ask: o.ask } } }),
         upCloudSend: async () => { log.send++; }, confirmBox: () => { log.box++; }, trExecState: () => "running", upRich: () => {}, upCloudWhere: () => "", $: () => null,
         btnBusy: (b, on) => { log.ring.push([clock.now - T0, on]); if (on) b.cls.add("is-busy"); else b.cls.delete("is-busy"); },
         document: { querySelector: () => (o.gone ? null : btn), createElement: () => ({}) } };
@@ -233,6 +267,7 @@ async function runButton(label, o) {
       const opts = o.ps ? { ring: btn, before: () => log.before++ } : undefined;
       ctx.upCloudUpdate(o.ps ? null : btn, opts); await clock.advance(50); ctx.upCloudUpdate(o.ps ? null : btn, opts);
       await clock.advance(o.ms + 800);
+      if (o.again) { log.busyAfter = ctx.waitBusy("upc") || ctx.UP_CLOUD_BUSY; o.throws = false; ctx.upCloudUpdate(btn, opts); await clock.advance(o.ms + 800); }
       return log;
     };
     for (const [tier, ms] of [["0.1 秒", 100], ["0.25 秒", 250], ["3 秒", 3000]]) {
@@ -246,6 +281,9 @@ async function runButton(label, o) {
     ok("2.6 已是最新:收環、不出字", l.ring.length === 2 && !l.ring[1][1] && l.say.length === 0 && l.box === 0 && l.send === 0, l);
     const d = await caseRun({ ms: 3000, ask: false, fk: "cx-upd" });
     ok("2.6 不必問直接送:更新接手才收環", d.send === 1 && d.ring.length === 2 && !d.ring[1][1], d);
+    const th = await caseRun({ ms: 3000, ask: true, fk: "cx-upd", throws: true, again: true });
+    ok("2.6 刷新那一輪丟例外(trPoll 的畫面函式):\"upc\" 清掉、環收掉、講「這一步沒有開始」,之後再按照常刷新(稽核 M1)",
+      th.busyAfter === false && th.say[0] === "pres.err.generic" && th.refresh === 2 && th.box === 1 && th.ring.filter((x) => x[1] === false).length === 2, th);
     const p = await caseRun({ ms: 3000, ask: true, ps: true });
     ok("2.6 策略清單框那顆:直接套節點出環;刷新回來才關框(before)再開確認框", p.before === 1 && p.box === 1 && p.ring.length === 2 && p.ring[0][0] === 200, p);
     ok("2.6 三顆會重畫的鈕建鈕時照記號畫環(連接框、警示條、修復鈕);設定頁那顆照舊由 upPaint 畫", /if \(upcRingOn\("cx-upd"\)\) btnBusy\(b, true\);/.test(read("trade.js"))
