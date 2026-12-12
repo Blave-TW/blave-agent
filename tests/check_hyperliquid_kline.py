@@ -7,7 +7,8 @@ reply's shape (measured 2026-12-12), no network.
     candles (an unknown coin is HTTP 500, which _retry_get would retry for a minute)
   - a reply starts at the bar holding startTime and can hold fewer bars than asked: paging goes
     on from the newest bar, rows outside [start, end) are cut, no duplicate
-  - only the latest 5,000 bars exist: an older start is a shorter series, logged once
+  - only the latest 5,000 bars exist: an older start is a shorter series, logged once; a window
+    wholly before them is an empty frame, logged too
   - every page waits on the limiter for its weight (20 + 1 per 60 bars)
   - fetch_hyperliquid_kline goes through the monthly cache under the dashless SYMBOL
 
@@ -170,6 +171,10 @@ check(len(seen) == 1, "logged once per process")
 check((D._CACHE_DIR / "hyperliquid_kline_1d_BTCUSDT" / "2026-09.parquet").exists(),
       "cached under the dashless SYMBOL")
 check(D._settle_delay("hyperliquid_kline_1d_BTCUSDT") == D._CRYPTO_GRACE, "on the crypto month-settle clock")
+seen.clear()
+none = D.fetch_hyperliquid_kline("BTCUSDT", "1h", "2026-01-01", "2026-03-01")
+check(none.empty and len(seen) == 1 and "nowhere" in seen[0],
+      f"a window wholly before the 5,000 bars: an empty frame and the log says so ({seen})")
 seen.clear()
 D.fetch_hyperliquid_kline("1000PEPEUSDT", "1h", "2026-09-01", "2026-09-03")
 check(not seen and (D._CACHE_DIR / "hyperliquid_kline_1h_1000PEPEUSDT").exists(),

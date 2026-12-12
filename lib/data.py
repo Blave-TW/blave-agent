@@ -1831,7 +1831,8 @@ def fetch_hyperliquid_kline(symbol, interval, start, end):
     """OHLCV for a Hyperliquid main-dex perpetual, straight from Hyperliquid's public API — no key.
 
     `symbol` is the strategy's dashless SYMBOL ('BTCUSDT'); '1000PEPEUSDT' reads Hyperliquid's
-    kPEPE. A name Hyperliquid does not list, or a delisted one, raises. Volume is in coins.
+    kPEPE. A name Hyperliquid does not list, or a delisted one, raises. Volume is in the coin's
+    units (kPEPE: thousands of PEPE, as Binance's 1000PEPEUSDT).
     Hyperliquid keeps only the latest 5,000 bars of each interval (1h ≈ 208 days, 1d ≈ 13.7
     years, 1min ≈ 3.5 days): a start before that window returns a shorter series, and a series
     with a hole (e.g. a 1min cache left alone longer than 3.5 days) keeps it; both are logged once
