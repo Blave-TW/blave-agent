@@ -11,7 +11,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
 if (a < 0 || b < 0) { console.log("FAIL  sinopac.js 找不到純邏輯段的記號"); process.exit(1); }
 const head = src.slice(0, src.indexOf("let SP = spBlank();"));
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed;"
+vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejClosed = spRejClosed; this.spRejView = spRejView; this.spWakeAt = spWakeAt;"
   + " this.spMsgPlace = spMsgPlace; this.spFormReady = spFormReady; this.spHm = spHm; this.spSimRow = spSimRow; this.SP_PROBE_VIEW = SP_PROBE_VIEW; this.SP_STOP_VIEW = SP_STOP_VIEW; this.SP_ERR_KEY = SP_ERR_KEY; this.spAcctErrKey = spAcctErrKey; this.SP_FRAME_ERR = SP_FRAME_ERR; this.SP_REFILL = SP_REFILL;"
   + " this.spEqView = typeof spEqView === \"function\" ? spEqView : null; this.spBusy = typeof spBusy === \"function\" ? spBusy : null; this.SP_EQ_WAIT_MS = typeof SP_EQ_WAIT_MS === \"number\" ? SP_EQ_WAIT_MS : null;", ctx);
 const { spcView: spView, spRunning, spSimOpen, spSimNext, spMsgPlace, spFormReady, spHm, spSimRow } = ctx;
@@ -63,7 +63,25 @@ ok("審核 5 次沒過 → s-notyet;被退 → s-rej", view(sc({ probe: { status
   ok("本機 20:00 後停用、19:59 可按", g(REJ(), T(18, 20, 0)) === true && g(REJ(), T(18, 19, 59)) === false);
   ok("雲端 18:00–20:00 停用;同時段本機可按", g(REJ(), T(18, 18, 30), { cloud: true }) === true && g(REJ(), T(18, 18, 30)) === false);
   ok("機器拒了 SIM_CLOSED、或 next_open_at 還沒到 → 停用;已過的 next_open_at 不擋", g(REJ(), NOW, { ui: { simClosed: true } }) === true
-    && g(REJ({ next_open_at: S + 3600 }), NOW) === true && g(REJ({ next_open_at: S - 60 }), NOW) === false); }
+    && g(REJ({ next_open_at: S + 3600 }), NOW) === true && g(REJ({ next_open_at: S - 60 }), NOW) === false);
+  const rv = (c, now, o) => JSON.stringify(ctx.spRejView(c, Object.assign(ui(), o && o.ui), { now, cloud: !!(o && o.cloud) }));
+  ok("s-rej 的句子:時段內只講被退回(不猜原因);時段外本機講 sp.sim.closed、雲端講 sp.sim.closedCloud,鈕停用",
+    rv(REJ(), NOW) === JSON.stringify({ off: false, key: "sp.sim.rej" }) && rv(REJ(), NOW, { cloud: true }) === JSON.stringify({ off: false, key: "sp.sim.rej" })
+    && rv(REJ(), T(21, 10)) === JSON.stringify({ off: true, key: "sp.sim.closed" }) && rv(REJ(), T(18, 18, 30), { cloud: true }) === JSON.stringify({ off: true, key: "sp.sim.closedCloud" })
+    && rv(REJ(), NOW, { ui: { simClosed: true } }) === JSON.stringify({ off: true, key: "sp.sim.closed" }));
+  const w = (v, c, now, o) => ctx.spWakeAt(v, c, Object.assign(ui(), o && o.ui), { now, cloud: !!(o && o.cloud) });
+  ok("到點重畫:時段外的 s-rej 到下一次開窗(週六 → 週一 08:00、雲端 18:30 → 隔天 08:00);時段內的 s-rej 不排;s-closed／r-451 照舊",
+    w("s-rej", REJ(), T(21, 10)) === T(23, 8) && w("s-rej", REJ(), T(18, 18, 30), { cloud: true }) === T(19, 8)
+    && w("s-rej", REJ(), NOW) === null && w("s-closed", PF("not_signed"), T(21, 10)) === T(23, 8)
+    && w("r-451", PF("too_many", { retry_at: S + 600 }), NOW) === (S + 600) * 1000 && w("s-ask", PF("not_signed"), NOW) === null,
+    [w("s-rej", REJ(), T(21, 10)), T(23, 8)]); }
+// 純邏輯段以外的接線(這支不跑 DOM):s-rej 的鈕停用與句子只照 spRejView、到點重畫只照 spWakeAt,不在 DOM 那一段另判
+{ const body = src.slice(src.indexOf("function spSimBody("), src.indexOf("const spWhy = ")), paint = src.slice(src.indexOf("function spPaint("), src.indexOf("function spKcBack("));
+  const rej = body.slice(body.indexOf("const r = spRejView(sc, SP, { now: Date.now(), cloud: spCloud() });"));
+  ok("s-rej 接線:〔再送一次〕停用 = off || r.off 且指到 sp-why;r.off 時只畫 t(r.key, {when}) 那一句;否則只畫 t(r.key);spPaint 的 due 只取 spWakeAt",
+    rej.length > 0 && body.indexOf("const r = spRejView(") >= 0 && /"sp-sim-again", off \|\| r\.off\), r\.off\)/.test(rej)
+    && /if \(r\.off\) return capFrag\(spWhy\(spP\("cx-hint", t\(r\.key, \{ when: /.test(rej) && /return capFrag\(capErr\(t\(r\.key\)\), notSent, capActs\(again\)\);\s*\}/.test(rej)
+    && /const due = spWakeAt\(view, sc, SP, ctx\);/.test(paint) && (paint.match(/SP\.timer = setTimeout/g) || []).length === 1); }
 ok("審核通過(probe ok)→ w-ready", view(sc({ probe: { status: "ok", state: "ok", at: S - 3 }, sim: { status: "passed", at: S - 3 } })) === "w-ready");
 ok("簽署列:已簽的人看不到;讀到還沒簽之後才畫", spSimRow(sc({ probe: { status: "ok", state: "ok", at: S } }), "w-ready") === false
   && spSimRow(sc({ sim: { status: "ask", at: S } }), "s-ask") === true && spSimRow(sc({ sim: { status: "passed", at: S } }), "w-run") === true);

@@ -607,8 +607,12 @@ check(_sent == [("--sim-test", False)] and _rv == {"sim": "rejected"} and _s["st
       and _s["state"] == "rejected" and "next_open_at" not in _s,
       "8 in the window a rejected simulation order is rejected as before", (_sent, _rv, _s))
 sc._update("sim", reset=True, status="ask")
+_rv = _sim_at(_MON + 10 * 3600, True)
+check(_sent[1:] == [("--sim-test", True)] and _rv == {"sim": "rejected"} and sc.read_status()["sim"]["state"] == "rejected",
+      "8 desktop 10:00: a rejected simulation order is rejected (tw_ip only from 18:00)", (_sent, _rv))
+sc._update("sim", reset=True, status="ask")
 _rv = _sim_at(_MON + 18 * 3600 + 1800, True)
-check(_sent[1:] == [("--sim-test", True)] and _rv == {"sim": "tw_ip"}
+check(_sent[2:] == [("--sim-test", True)] and _rv == {"sim": "tw_ip"}
       and sc.read_status()["sim"].get("next_open_at") == _MON + 86400 + 8 * 3600,
       "8 desktop 18:00–20:00 still sends; a rejection there is still tw_ip", (_sent, _rv))
 sc._run_worker = _real_run
