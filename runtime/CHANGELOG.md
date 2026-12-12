@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **`strategy_reporter._PRICE_FETCHERS` 補上 `fetch_hyperliquid_kline`(加密)**:跟 lib 新增的 Hyperliquid 公開 K 線同批(lib／manager 走 blave-agent VERSION);沒補的話只用 Hyperliquid K 線的策略會被判成「沒有價格 fetcher」、市場欄位缺。
+
 ## 1.1.191 — 2026-12-09
 
 - **電腦版 `local_daemon` 把 `account_rename` 列進 `CLOUD_ONLY`(api 多帳戶 E 批 `cbe9d791` 在 `ALLOWED` 加了它)**:多帳戶第一版只做 Linux 雲端(spec multi-account-per-host §1、§17 第 10 題),電腦版只有原本那個帳戶,收到這個指令照其他雲端限定指令拒收;本機會執行的指令不變。`tests/fixtures/api_agent_command_allowed.json` 同步加這一項,`tests/check_local_daemon.py` 配現在的 api main 轉綠。

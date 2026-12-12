@@ -380,7 +380,7 @@ def ladder_roll_findings(filepath: str) -> list[dict]:
 _PRICE_OR_META_FETCHERS = {
     "fetch_data",  # the strategy's own entry point
     "fetch_kline", "fetch_kline_batch", "fetch_bingx_kline", "fetch_okx_kline", "fetch_bitunix_kline",
-    "fetch_db_kline",
+    "fetch_hyperliquid_kline", "fetch_db_kline",
     "fetch_twstock_price", "fetch_twstock_price_adj",
     "fetch_twstock_price_batch", "fetch_twstock_price_adj_batch", "fetch_twstock_wide",
     "fetch_twstock_ohlcv", "fetch_twstock_quote", "fetch_twstock_quote_batch", "fetch_usstock_price",
@@ -649,7 +649,7 @@ _DESKTOP_PUBLIC_DATA = frozenset({
     "align_feed", "feed_available_at", "join_tw_flow", "normalize_symbol",
     "settlement_signals_from_db", "tw_not_trading", "twstock_industry_name", "txf_settlement_mask",
     "us_market_closed",
-    "fetch_okx_kline",
+    "fetch_okx_kline", "fetch_hyperliquid_kline",
     # the user's own manual data (lib/userdata.py): local files, never Blave
     "fetch_userdata", "align_userdata",
     # 達錢籌碼:本機 worker 寫的檔,不打 Blave(沒有檔就是空表)

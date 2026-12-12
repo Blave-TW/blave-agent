@@ -301,7 +301,7 @@ _OPEN_META = {b'blave_month_open': b'1'}
 # month's closing bar as soon as it exists. db_* (CME via its own vendor) has not been looked at.
 _CRYPTO_GRACE = timedelta(minutes=30)
 _CRYPTO_SETTLE_PREFIXES = (
-    'kline3', 'bingx_kline', 'okx_kline', 'oi_history', 'holder_concentration', 'funding_rate',
+    'kline3', 'bingx_kline', 'okx_kline', 'hyperliquid_kline', 'oi_history', 'holder_concentration', 'funding_rate',
     'taker_intensity',
     'whale_hunter', 'unusual_movement', 'squeeze_momentum', 'liquidation', 'market_direction',
     'capital_shortage', 'market_sentiment', 'blave_top_trader', 'supertrend')
@@ -1744,6 +1744,120 @@ def fetch_okx_kline(symbol, interval, start, end, market='swap'):
         start, end,
     )
     return _drop_forming_bar(_sanity_check_ohlc(df, f'{inst} {interval} okx_kline'), interval)
+
+
+_HL_INFO = 'https://api.hyperliquid.xyz/info'
+
+# Hyperliquid's 3d bars start on other days than Binance's and its 1w bars open on Thursday
+# (measured 2026-12-12), and it has no 6h: left out rather than silently differ.
+_HL_INTERVALS = {
+    '1min': '1m', '3min': '3m', '5min': '5m', '15min': '15m', '30min': '30m',
+    '1h': '1h', '2h': '2h', '4h': '4h', '8h': '8h', '12h': '12h', '1d': '1d',
+}
+
+# Docs: only the most recent 5000 candles of an interval exist; a time-range reply holds at most
+# 500 elements (one reply held all 5000, measured 2026-12-12), paged on from the last timestamp.
+# Weight per IP is 1200 / minute, shared with every order the machine sends; candleSnapshot is
+# 20 plus more per 60 candles returned, budgeted here as 1 per 60 — and only half the minute.
+_HL_KEEP = 5000
+_HL_LIMITER = _RateLimiter(600, 60)
+_hl_universe = {}
+_hl_noted = set()
+
+
+def _hl_coin(symbol):
+    """The strategy's dashless SYMBOL → Hyperliquid main-dex coin: 'BTCUSDT' → 'BTC',
+    '1000PEPEUSDT' → 'kPEPE' (k = 1000 units, only when that k coin is listed). An unknown name
+    is refused here: candleSnapshot answers an unknown coin with HTTP 500, not an error body."""
+    sym = normalize_symbol(symbol)
+    if not sym.endswith('USDT') or len(sym) <= 4:
+        raise ValueError(f"fetch_hyperliquid_kline: pass the strategy's dashless SYMBOL ('BTCUSDT', "
+                         f"'1000PEPEUSDT'), not {symbol!r}")
+    if not _hl_universe:
+        body = _retry_get(_HL_INFO, _method='post', json={'type': 'meta'}, timeout=30).json()
+        _hl_universe.update({u['name']: bool(u.get('isDelisted')) for u in body['universe']})
+    base = sym[:-4]
+    coin = 'k' + base[4:] if base.startswith('1000') else base
+    if coin not in _hl_universe:
+        hint = (f"; Hyperliquid lists k{base} = 1000 {base} per unit, a different contract "
+                f"(its Binance-style name is 1000{base}USDT)") if 'k' + base in _hl_universe else ''
+        raise ValueError(f"fetch_hyperliquid_kline: {sym} is not listed on Hyperliquid's main perp dex{hint}")
+    if _hl_universe[coin]:
+        raise ValueError(f"fetch_hyperliquid_kline: {coin} is delisted on Hyperliquid — no bars")
+    return coin
+
+
+def _fetch_hyperliquid_kline_raw(coin, interval, start, end):
+    hl_interval = _HL_INTERVALS.get(interval)
+    if hl_interval is None:
+        raise ValueError(f"fetch_hyperliquid_kline: unsupported interval {interval!r} "
+                         f"(supported: {', '.join(_HL_INTERVALS)})")
+    step_ms = int(pd.Timedelta(interval).total_seconds() * 1000)
+    to_ms = lambda s: int((datetime.strptime(s, '%Y-%m-%d') - _EPOCH).total_seconds() * 1000)
+    start_ms = to_ms(start)
+    end_ms = to_ms(end) if end else int(
+        (datetime.now(timezone.utc).replace(tzinfo=None) - _EPOCH).total_seconds() * 1000)
+
+    bars, cursor_ms = {}, start_ms
+    while cursor_ms < end_ms:
+        for _ in range(20 + min(_HL_KEEP, (end_ms - cursor_ms) // step_ms + 1) // 60):
+            _HL_LIMITER.acquire()
+        page = _retry_get(_HL_INFO, _method='post', json={'type': 'candleSnapshot', 'req': {
+            'coin': coin, 'interval': hl_interval, 'startTime': cursor_ms, 'endTime': end_ms - 1,
+        }}, timeout=30).json()
+        if not isinstance(page, list):
+            raise RuntimeError(f"Hyperliquid kline {coin} {hl_interval}: unexpected reply {str(page)[:200]}")
+        if not page:
+            break
+        for r in page:
+            bars[int(r['t'])] = r
+        newest = max(int(r['t']) for r in page)
+        if newest + step_ms <= cursor_ms:
+            break            # no progress — stop instead of spinning forever
+        cursor_ms = newest + step_ms
+
+    cols = ['Open', 'High', 'Low', 'Close', 'Volume']
+    # the reply starts at the bar holding startTime, which can open before start
+    rows = [bars[t] for t in sorted(bars) if start_ms <= t < end_ms]
+    if not rows:
+        return pd.DataFrame(columns=cols)
+    df = pd.DataFrame([[r['t'], r['o'], r['h'], r['l'], r['c'], r['v']] for r in rows],
+                      columns=['time'] + cols)
+    df['time'] = pd.to_datetime(df['time'].astype('int64'), unit='ms', utc=True)
+    return df.set_index('time').sort_index()[cols].astype(float)
+
+
+def fetch_hyperliquid_kline(symbol, interval, start, end):
+    """OHLCV for a Hyperliquid main-dex perpetual, straight from Hyperliquid's public API — no key.
+
+    `symbol` is the strategy's dashless SYMBOL ('BTCUSDT'); '1000PEPEUSDT' reads Hyperliquid's
+    kPEPE. A name Hyperliquid does not list, or a delisted one, raises. Volume is in coins.
+    Hyperliquid keeps only the latest 5,000 bars of each interval (1h ≈ 208 days, 1d ≈ 13.7
+    years, 1min ≈ 3.5 days): a start before that window returns a shorter series, and a series
+    with a hole (e.g. a 1min cache left alone longer than 3.5 days) keeps it; both are logged once
+    per process — say so wherever the result is reported. No '6h' / '3d' / '1w'.
+    """
+    coin = _hl_coin(symbol)
+    sym = normalize_symbol(symbol)
+    df = _extend_cache_monthly(
+        'hyperliquid_kline', {'symbol': sym, 'period': interval},
+        lambda s, e: _fetch_hyperliquid_kline_raw(coin, interval, s, e),
+        start, end,
+    )
+    if (sym, interval, _ymd(start)) not in _hl_noted:
+        _hl_noted.add((sym, interval, _ymd(start)))
+        idx = pd.DatetimeIndex(df.index)
+        idx = idx.tz_convert('UTC').tz_localize(None) if idx.tz is not None else idx
+        step = pd.Timedelta(interval)
+        if not len(idx) or idx[0] > pd.Timestamp(_ymd(start)) + step:
+            logging.warning(f"Hyperliquid {coin} {interval}: asked from {_ymd(start)}, bars start "
+                            f"{f'{idx[0]:%Y-%m-%d %H:%M} UTC' if len(idx) else 'nowhere'} — Hyperliquid "
+                            f"serves only its latest {_HL_KEEP:,} bars (or the coin listed later)")
+        holes = _kline_holes([t.value // 10**6 for t in idx], step.value // 10**6)
+        if holes:
+            logging.warning(f"Hyperliquid {coin} {interval}: {len(holes)} hole(s) in the series, first after "
+                            f"{pd.Timestamp(holes[0][0], unit='ms'):%Y-%m-%d %H:%M} UTC")
+    return _drop_forming_bar(_sanity_check_ohlc(df, f'{coin} {interval} hyperliquid_kline'), interval)
 
 
 # ── BYO kline source: Binance fapi, no key ────────────────────────────────────
@@ -10142,7 +10256,8 @@ def join_tw_flow(df, kind, interval, start, end, headers, id=None, prefix=None):
 # one of the two — tests/check_price_fetchers.py fails on a new one left out.
 _PRICE_FETCHERS = {
     'fetch_kline': 'crypto', 'fetch_kline_batch': 'crypto', 'fetch_bingx_kline': 'crypto',
-    'fetch_okx_kline': 'crypto', 'fetch_bitunix_kline': 'crypto', 'fetch_binance_ticker_24h': 'crypto',
+    'fetch_okx_kline': 'crypto', 'fetch_bitunix_kline': 'crypto', 'fetch_hyperliquid_kline': 'crypto',
+    'fetch_binance_ticker_24h': 'crypto',
     'fetch_twstock_price': 'tw', 'fetch_twstock_price_adj': 'tw',
     'fetch_twstock_price_batch': 'tw', 'fetch_twstock_price_adj_batch': 'tw', 'fetch_twstock_wide': 'tw',
     'fetch_twstock_ohlcv': 'tw', 'fetch_twstock_quote': 'tw', 'fetch_twstock_quote_batch': 'tw',
