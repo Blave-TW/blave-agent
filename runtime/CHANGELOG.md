@@ -9,7 +9,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **`strategy_reporter._PRICE_FETCHERS` 補上 `fetch_hyperliquid_kline`(加密)**:跟 lib 新增的 Hyperliquid 公開 K 線同批(lib／manager 走 blave-agent VERSION);沒補的話只用 Hyperliquid K 線的策略會被判成「沒有價格 fetcher」、市場欄位缺。
-- **永豐模擬單在收單時段外不送(`sinopac_connect.run_sim_test`)**:時段外(週一到五 08:00 前、雲端 18:00 後、電腦版 20:00 後、週末)直接回 `{"sim": "closed"}`、只寫 `sim.next_open_at`,不送單、不動 `sim.status`。兩個分派器(雲端 `dispatch`、電腦版 `sinopac_local`)本來就先回 `SIM_CLOSED`,這裡是最後一道,擋其他路徑。被退回時 `sim` 段多 `sent_at`(送出時間),電腦版 0.2.2 用它分辨「送在時段外」與真的被退回;舊畫面不讀這欄。測試 `tests/check_sinopac_local.py` 8(週末、電腦版 20:00 後、雲端 18:00–20:00 都不送;時段內退回與電腦版 18–20 點 `tw_ip` 照舊)。
+- **永豐模擬單在收單時段外不送(`sinopac_connect.run_sim_test`)**:時段外(週一到五 08:00 前、雲端 18:00 後、電腦版 20:00 後、週末)直接回 `{"sim": "closed"}`、只寫 `sim.next_open_at`,不送單、不動 `sim.status`。兩個分派器(雲端 `dispatch`、電腦版 `sinopac_local`)本來就先回 `SIM_CLOSED`,這裡是最後一道,擋其他路徑。測試 `tests/check_sinopac_local.py` 8(週末、電腦版 20:00 後、雲端 18:00–20:00 都不送;時段內退回與電腦版 18–20 點 `tw_ip` 照舊)。
 
 ## 1.1.191 — 2026-12-09
 

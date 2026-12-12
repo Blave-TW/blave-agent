@@ -346,7 +346,6 @@ const SINO_DESKTOP_ONLY = {
   "sp.err.hostOld": "引的是各表面自己的更新鈕(同 SINO_WEB_ONLY.workspace_sino_err_host_old)",
   "sp.perm": "本機視角:權限句寫「不設 IP」;雲端是 sp.permCloud", "sp.store": "本機視角的存放句;雲端是 sp.storeCloud", "sp.storeTip": "本機視角;雲端是 sp.storeTipCloud",
   "sp.sim.closed": "本機視角 08:00–20:00;雲端是 sp.sim.closedCloud", "sp.sim.twIp": "本機才有 s-twip(18:00 後只收台灣網路),網頁單主機沒有",
-  "sp.sim.late": "s-rej 那一筆送在收單時段外(sim.sent_at)才出;網頁的 s-rej 還沒有時段判斷,待前端跟",
   "sp.err.clock": "「這台電腦的時間」只在本機;雲端落 r-unknown", "sp.err.clockHint": "同 sp.err.clock",
   "sp.err.noSeal": "這台電腦的加密儲存(本機 safeStorage)", "sp.err.rebound": "這台電腦存的那組對不上(本機 sinopac_local)",
   "sp.rekeyNote": "設定列〔換金鑰〕只在本機視角", "sp.done.n1": "完成頁「關機就不下單」只在本機(雲端 done 沒有 n1)", "sp.acct.down": "本機:講重開 Blave",

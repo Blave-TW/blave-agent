@@ -346,7 +346,7 @@ def run_sim_test(local=False, push=None):
             # the refusal's shape was never seen; a refusal in that hour on this computer is read as it
             state = "tw_ip"
         fields = {"next_open_at": next_sim_open(local)} if state == "tw_ip" else {}
-        _update("sim", status="failed", state=state, sent_at=int(started + 1), **fields)
+        _update("sim", status="failed", state=state, **fields)
         return {"sim": state}
     _update("sim", status="review", sent_at=int(time.time()), checks=0)
     if push:

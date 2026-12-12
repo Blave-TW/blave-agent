@@ -115,11 +115,10 @@ function spcView(sc, ui, ctx) {
   if (probe.status === "ok") return "w-ready";
   return "r-ready";
 }
-// 被退回那一列(s-rej):closed = 現在時段外,〔再送一次〕停用;late = 那一筆送在時段外(sim.sent_at,runtime 只在退回時寫),講時段、不講被退回
-function spRejGate(sc, ui, ctx) {
-  const close = ctx.cloud ? SP_SIM_CLOSE_CLOUD : SP_SIM_CLOSE, sim = spSec(sc, "sim"), nxo = sim.next_open_at;
-  return { closed: !!ui.simClosed || (typeof nxo === "number" && nxo * 1000 > ctx.now) || !spSimOpen(ctx.now, close),
-    late: typeof sim.sent_at === "number" && !spSimOpen(sim.sent_at * 1000, close) };
+// 被退回那一列(s-rej)現在在不在收單時段外:在就停用〔再送一次〕、只講時段與下一次開放(runtime run_sim_test 時段外也不送)
+function spRejClosed(sc, ui, ctx) {
+  const nxo = spSec(sc, "sim").next_open_at;
+  return !!ui.simClosed || (typeof nxo === "number" && nxo * 1000 > ctx.now) || !spSimOpen(ctx.now, ctx.cloud ? SP_SIM_CLOSE_CLOUD : SP_SIM_CLOSE);
 }
 // 第 ③ 列畫不畫:登入讀到過「還沒簽」(sim 段不再是 idle),或現在就在簽署那幾態
 const spSimRow = (sc, view) => view.indexOf("s-") === 0 || ["ask", "running", "review", "passed", "failed"].indexOf(spSec(sc, "sim").status) >= 0;
@@ -429,12 +428,11 @@ function spSimBody(view, sc) {
   // 18:00 後被擋(sim.state tw_ip):〔再送一次〕停用到機器說的下一次開窗(next_open_at)
   if (view === "s-twip") { const nxo = spSec(sc, "sim").next_open_at, wait = typeof nxo !== "number" || nxo * 1000 > Date.now();
     return capFrag(spWhy(capErr(t("sp.sim.twIp"), true)), notSent, capActs(spDesc(capBtn("btn-out", t("sp.sim.again"), () => spStep("sim_test"), "sp-sim-again", off || wait), wait))); }
-  // 時段外:〔再送一次〕停用、講下一次開放;送在時段外的那一筆講時段,時段內被退回才講退回與最常見的原因
-  const g = spRejGate(sc, SP, { now: Date.now(), cloud: spCloud() });
-  const why = g.closed ? spWhy(spP("cx-hint", t(spCloud() ? "sp.sim.closedCloud" : "sp.sim.closed", { when: spWhen(spNextOpen(sc, Date.now())) }))) : null;
-  const again = spDesc(capBtn("btn-out", t("sp.sim.again"), () => spStep("sim_test"), "sp-sim-again", off || g.closed), g.closed);
-  if (g.late) return capFrag(why || capErr(t("sp.sim.late"), true), notSent, capActs(again));
-  return capFrag(capErr(t("sp.sim.rej")), spP("cx-hint", t("sp.sim.notYetHint")), why, notSent, capActs(again, sign));
+  // 時段外:〔再送一次〕停用、只講時段與下一次開放;時段內才講退回與最常見的原因
+  const closed = spRejClosed(sc, SP, { now: Date.now(), cloud: spCloud() });
+  const again = spDesc(capBtn("btn-out", t("sp.sim.again"), () => spStep("sim_test"), "sp-sim-again", off || closed), closed);
+  if (closed) return capFrag(spWhy(spP("cx-hint", t(spCloud() ? "sp.sim.closedCloud" : "sp.sim.closed", { when: spWhen(spNextOpen(sc, Date.now())) }))), notSent, capActs(again, sign));
+  return capFrag(capErr(t("sp.sim.rej")), spP("cx-hint", t("sp.sim.notYetHint")), notSent, capActs(again, sign));
 }
 // 停用的鈕指到原因那一句(copy.md 文案密度 #5;設計稽核 S3)
 const spWhy = (el) => { el.id = "sp-why"; return el; };
@@ -549,7 +547,7 @@ function spPaint() {
   box.setAttribute("aria-busy", SP.busy || eqWait || ["r-setup", "r-login", "r-ready", "s-run", "s-review", "w-run", "w-ready"].indexOf(view) >= 0 ? "true" : "false");
   // 451 的〔再試一次〕停用到 {time}、時段外的鈕到開窗:到點重畫一次
   if (SP.timer) { clearTimeout(SP.timer); SP.timer = null; }
-  const due = view === "r-451" ? (spSec(sc, "probe").retry_at || 0) * 1000 : view === "s-closed" || view === "s-twip" ? spNextOpen(sc, Date.now()) : null;
+  const due = view === "r-451" ? (spSec(sc, "probe").retry_at || 0) * 1000 : view === "s-closed" || view === "s-twip" || (view === "s-rej" && spRejClosed(sc, SP, ctx)) ? spNextOpen(sc, Date.now()) : null;
   if (due && due > Date.now()) SP.timer = setTimeout(() => { SP.sig = null; SP.simClosed = false; spPaint(); }, Math.min(due - Date.now() + 500, 2 ** 31 - 1));
   const sig = LANG + "|" + JSON.stringify([view, sc, SP.busy, SP.msg, SP.kc && SP.kc.view, SP.fix, SP.capw, SP.idBad, SP.picked, SP.info, SP.relogin,
     SP.sent && Date.now() - SP.sent.at >= SP_NO_MOVE_MS, spDown(), view === "done" && spReport() && spReport().account, eqWait]);

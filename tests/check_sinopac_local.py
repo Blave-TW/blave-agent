@@ -598,15 +598,14 @@ for name, t, local in (("sat cloud", _MON + 5 * 86400 + 10 * 3600, False), ("sat
     _closed[name] = (_rv, _s["status"], _s.get("next_open_at") == sc.next_sim_open(local, t))
 check(_sent == [] and all(v == ({"sim": "closed"}, "ask", True) for v in _closed.values()),
       "8 run_sim_test outside the window: nothing sent, sim stays as it was, next_open_at written", (_sent, _closed))
-# inside the window: sent as before. A rejection carries the send time (sent_at: the page tells a send
-# outside the window from a real rejection); 18:00–20:00 on the desktop is still tw_ip
+# inside the window: sent and rejected as before; 18:00–20:00 on the desktop is still tw_ip
 sc._update("sim", reset=True, status="ask")
 _t = _MON + 10 * 3600
 _rv = _sim_at(_t)
 _s = sc.read_status()["sim"]
 check(_sent == [("--sim-test", False)] and _rv == {"sim": "rejected"} and _s["status"] == "failed"
-      and _s["state"] == "rejected" and _s.get("sent_at") == _t and "next_open_at" not in _s,
-      "8 in the window a rejected simulation order is rejected as before, with sent_at", (_sent, _rv, _s))
+      and _s["state"] == "rejected" and "next_open_at" not in _s,
+      "8 in the window a rejected simulation order is rejected as before", (_sent, _rv, _s))
 sc._update("sim", reset=True, status="ask")
 _rv = _sim_at(_MON + 18 * 3600 + 1800, True)
 check(_sent[1:] == [("--sim-test", True)] and _rv == {"sim": "tw_ip"}
