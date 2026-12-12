@@ -324,7 +324,7 @@ html, body { margin: 0; height: 100%; background: var(--bg-body); font-family: v
    紅綠燈只在左邊,側欄與中欄自己留 52px;右邊那欄沒有東西要避。pointer-events: none
    讓底下的按鈕照常收到滑鼠(拖曳區是系統層的,不靠 DOM 事件)。 */
 #view-ws { position: relative; }
-.ws-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 6; pointer-events: none; }   /* 版面上的 6–9:.ws-bar 與 .bw 6、頂列鈕 7、欄縫 8、聊天頂列 ☰ 9,都壓過欄內內容的 1–5;浮層一律走 --z-* */
+.ws-bar { position: absolute; top: 0; left: 0; right: 0; z-index: 6; pointer-events: none; }   /* 版面上的 6–9:.ws-bar 與 .bw 6、頂列鈕 7、欄縫 8、聊天頂列 ☰ 9,都壓過欄內內容的 1–5(.cs-menu 跟 ☰ 同為 9,位置不重疊);浮層一律走 --z-* */
 .pane-strategies, .pane-main { padding-top: 52px; }
 /* 互動元素要能點:整條 drag 之外的東西一律退出拖曳區 */
 button, textarea, input, a { -webkit-app-region: no-drag; }
@@ -1929,7 +1929,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .img-strip-fade[hidden] { display: none; }
 
 /* 圖片放大:整個遮罩都是「點了就關」,游標照實說;上一張／下一張、張數、說明字點了不關 */
-.lb-scrim { cursor: zoom-out; z-index: var(--z-popover); }   /* 圖片放大檢視走 popover 層(canon Layering) */
+.lb-scrim { cursor: zoom-out; }
 .lb-fig { margin: 0; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; align-items: center; gap: var(--space-8); min-height: 0; }
 .lb-img {
   max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; cursor: default;

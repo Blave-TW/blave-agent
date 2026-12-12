@@ -550,10 +550,14 @@ html.ws-sc .side-gate { display: none; }
 @container (max-width: 600px) {
   .pf-tbl th { white-space: normal; vertical-align: bottom; }
 }
+/* 總覽 stat 條(焦點格 32):13 字＋單位要 286 寬,四欄裡的焦點格要 .trv ≥ 695(含 win32 捲軸)才放得下,≤720 改兩欄、焦點格自己一列(同 web)。
+   圓角那兩條用 :where 不加特異度,單格時 :only-child 那條照樣贏;組合績效六格的一般格 16 放得下,仍在 520 才改 */
+@container (max-width: 720px) {
+  .bt-stats.ov-stats:not(.perf-stats) { grid-template-columns: repeat(2, 1fr); }
+  .ov-stats:where(:not(.perf-stats)) .stat:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .ov-stats:where(:not(.perf-stats)) .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+}
 @container (max-width: 520px) {
-  .bt-stats.ov-stats { grid-template-columns: repeat(2, 1fr); }
-  .ov-stats .stat:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
-  .ov-stats .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
   .bt-stats.ov-stats.perf-stats { grid-template-columns: repeat(2, 1fr); }
   .perf-stats .stat:first-child, .perf-stats .stat:last-child, .perf-stats .stat:nth-child(3), .perf-stats .stat:nth-child(4) { border-radius: 0; }
   .perf-stats .stat:nth-child(1) { border-top-left-radius: var(--radius-lg); }

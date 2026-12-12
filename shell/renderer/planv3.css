@@ -55,7 +55,7 @@
 .trial-was { color: var(--ink-3); text-decoration: line-through; text-decoration-thickness: 1px; font-weight: 400; margin-right: 0.3em; }
 .trial-tag { position: relative; top: -1px; display: inline-flex; align-items: center; height: 18px; padding: 0 var(--space-6); margin-left: var(--space-4); border-radius: var(--radius-micro);
   background: var(--tag-neutral-bg); color: var(--tag-neutral-text); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; line-height: 1; white-space: nowrap; vertical-align: middle; }
-/* 方案框大字前:原值退到內文字級,焦點仍是 26 的新值;放不下時小標整顆換行 */
+/* 方案框大字前:原值退到內文字級,焦點仍是 24 的新值;放不下時小標整顆換行 */
 .p3-price:has(.trial-tag) { flex-wrap: wrap; }
 .p3-price .trial-was { font: 400 14px/1.2 var(--font-mono); margin-right: var(--space-2); }
 .p3-price .trial-tag { top: 0; align-self: center; margin-left: var(--space-2); }

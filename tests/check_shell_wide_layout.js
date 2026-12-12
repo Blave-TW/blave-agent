@@ -62,6 +62,14 @@ ok("5 組合績效:預設 3 欄;@container (min-width: 1000px) 改 repeat(6, 1fr
   /\.bt-stats\.ov-stats\.perf-stats \{ grid-template-columns: repeat\(3, 1fr\); \}/.test(trade)
   && /@container \(min-width: 1000px\) \{\s*\.bt-stats\.ov-stats\.perf-stats \{ grid-template-columns: repeat\(6, 1fr\); \}[^@]*\.perf-stats \.stat:nth-child\(1\) \{ border-radius: var\(--radius-lg\) 0 0 var\(--radius-lg\); \}[^@]*\.perf-stats \.stat:nth-child\(6\) \{ border-radius: 0 var\(--radius-lg\) var\(--radius-lg\) 0; \}/.test(trade)
   && /@container \(max-width: 520px\) \{[^@]*\.bt-stats\.ov-stats\.perf-stats \{ grid-template-columns: repeat\(2, 1fr\); \}/.test(trade));
+// 5b. 總覽 stat 條(焦點格 32,設計稽核 type20-z 必改 1):四欄時焦點格佔兩欄,要放下 13 字等寬數字＋單位(數字 0.6em × 13、單位與間距約 36、格內距 32),
+//     .trv 要 ≥ 2 × 那格 + .pf 內距 48 + 框線格縫 3 + win32 捲軸 8;斷點在這之上才改兩欄。組合績效不跟,仍是 520
+{ const bp = /@container \(max-width: (\d+)px\) \{\s*\.bt-stats\.ov-stats:not\(\.perf-stats\) \{ grid-template-columns: repeat\(2, 1fr\); \}/.exec(trade),
+    hero = /\.ov-stats \.stat\.hero \.sv \{ font-size: (\d+)px; \}/.exec(trade), need = hero ? 2 * (13 * 0.6 * +hero[1] + 36 + 32) + 48 + 3 + 8 : Infinity;
+  ok("5b 總覽 stat 條:焦點格 " + (hero && hero[1]) + " 時 .trv ≤ " + (bp && bp[1]) + " 改兩欄(需要 ≥ " + Math.ceil(need) + "),圓角兩條走 :where 不壓過 :only-child;沒有不分 perf 的 520 兩欄規則",
+    !!bp && +bp[1] >= need && /\.ov-stats:where\(:not\(\.perf-stats\)\) \.stat:first-child \{ border-radius: var\(--radius-lg\) var\(--radius-lg\) 0 0; \}/.test(trade)
+    && /\.ov-stats:where\(:not\(\.perf-stats\)\) \.stat:last-child \{ border-radius: 0 0 var\(--radius-lg\) var\(--radius-lg\); \}/.test(trade)
+    && !/\.bt-stats\.ov-stats \{ grid-template-columns: repeat\(2, 1fr\); \}/.test(trade), JSON.stringify({ bp: bp && bp[1], need })); }
 // 6. 44 熱區(設計稽核「其他」:form.css 拿掉 .cform-self::before 那條)。「我自己打」那顆鈕整個拿掉了(form.js 只剩主鈕 .btn-fill.cform-use),
 //    熱區規則跟著走是對的;剩下的鈕各自有 44:主鈕 32 高 + ::before 上下各 7 = 46;答案鈕最小 32 + ::before 上下各 7 = 46
 { const app6 = css("app.css"), form6 = css("form.css"), ans6 = css("answers.css"), formJs = fs.readFileSync(path.join(R, "form.js"), "utf8");
