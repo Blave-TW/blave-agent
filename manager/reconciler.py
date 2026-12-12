@@ -417,6 +417,34 @@ def _ctpro_tamper_poll():
         return
     if hit:
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
+    _ctpro_disabled_poll(ctpro_route, venue)
+
+
+def _ctpro_disabled_poll(ctpro_route, venue):
+    """CTPro switched off one of Blave's strategies (lib/ctpro_route.check_disabled): its file is followed
+    no more — a ctpro_lag row, P1 at once (spec §5.5; T5 measured CTPro's own notice gone on one click)."""
+    check = getattr(ctpro_route, 'check_disabled', None)   # a half-updated workspace's lib lacks it
+    if check is None:
+        return
+    try:
+        new = check(venue)
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro strategy-state check failed ({type(e).__name__}: {e})")
+        return
+    from lib.portfolio import _record_order_error
+    for item in new:
+        _record_order_error(item['root'], venue, ctpro_route.disabled_words(item),
+                            extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
+                                   'p1': True, 'why': 'ctpro_disabled'})
+
+
+def _ctpro_deferred_due():
+    """When a CTPro target the throttle held back is due (lib/ctpro_route.deferred_due), None: none."""
+    try:
+        from lib import ctpro_route
+        return ctpro_route.deferred_due()
+    except Exception:  # ImportError (half-updated workspace), AttributeError (older lib): no throttle there
+        return None
 
 
 def _ctpro_place(venue, root, requested, reduce_only):
@@ -3948,6 +3976,7 @@ if __name__ == '__main__':
     last_mtimes = {}
     last_reconcile_at = 0.0
     last_error_notify_at = 0.0  # ERROR_NOTIFY_COOLDOWN_S 的計時起點
+    _ctpro_due_fired = None     # the CTPro deferral whose round already ran (lib/ctpro_route.deferred_due)
     force_next = False  # 下單後強制再對帳一輪:把成交後的實際部位寫進快照,
                         # 不然「實際/差額」會停在下單前的狀態直到下次訊號變動
 
@@ -4015,6 +4044,10 @@ if __name__ == '__main__':
         wake_due = _entry_wake_at is not None and time.time() >= _entry_wake_at
         if wake_due:
             _entry_wake_at = None  # an entry held for the session: its round at the open, not up to a heartbeat later
+        ctpro_due = _ctpro_deferred_due()
+        if ctpro_due is not None and time.time() >= ctpro_due and ctpro_due != _ctpro_due_fired:
+            _ctpro_due_fired = ctpro_due   # one round per deferral: a round that defers again sets a new due
+            wake_due = True
 
         if changed or force_next or heartbeat_due or wake_due:
             logging.info(f"State changed: {changed} — running reconciliation")

@@ -102,6 +102,8 @@ EXEMPT = [
      'helper', "the half-updated-workspace fallback (lib/winreplace.py without load_json)"),
     ('lib/ctpro_route.py', '_read_bytes', 'path',
      'helper', "the open read_retry wraps (CTPro's signal file as bytes: _current and the write's read-back)"),
+    ('lib/ctpro_route.py', '_scan_log', 'path',
+     'worker', "CTPro's own day log, read only from the last offset: OSError keeps the offset and the next 5-second poll reads again"),
     ('lib/account_bitget.py', '_read_lines', 'path',
      'helper', "the open read_retry wraps (state/audit.jsonl, _our_stop_legs)"),
     ('lib/account_capital.py', 'load_json', 'path',

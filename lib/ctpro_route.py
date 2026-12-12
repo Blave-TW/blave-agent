@@ -26,6 +26,14 @@ order libs behave as before.
                       from what this module last wrote was changed by something else — put back,
                       HALT (source reconciler). The agent's shell guard is a speed bump; this is
                       the check that does not depend on how the file was written.
+  check_disabled(venue) the reconciler's every poll: CTPro's own record of our strategies (UserStrategy,
+                      else today's log) says one is off — CTPro follows that file no more (a lag, P1).
+
+Throttle (T5 12-11, CTPro v4.1.83): CTPro reads each file about once a second and switches a strategy
+off for good once its position changed 3 times inside 30 s (「連續下單啟動防呆機制 - 停用策略」);
+every later target is ignored, the close to 0 included. write_target lands at most CHURN_MAX changes
+per CHURN_WINDOW_S and MIN_GAP_S apart; a target that would go past that is deferred (the latest one
+wins) and written once due — the reconciler's round at `deferred_due`, a user close waits for it.
 
 A write is not a fill: CTPro sends it and the account read says when it is there.
 
@@ -68,6 +76,11 @@ VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
 GRACE_S = 60
+CTPRO_READ_S = 1.0      # T5: reads at 0.5–1.03 s gaps
+MIN_GAP_S = 3.0         # every landed value is there for at least two of CTPro's reads
+CHURN_WINDOW_S = 35.0   # CTPro's 30 s, plus its read lag and _replace's retries (the clocks are not CTPro's)
+CHURN_MAX = 2           # CTPro disabled the strategy on the 3rd change inside its window
+_now = time.time
 RETRY_FIRST_S = 0.05
 RETRY_TOTAL_S = 2.0
 _sleep = time.sleep
@@ -362,6 +375,7 @@ def _restore(venue, root, folder, row, found):
         try:
             _write(signal_path(root, folder), row["content"])
             restored = True
+            _patch(root, hist=(_hist(row) + [[_now(), file_target(row["content"])]])[-(CHURN_MAX + 2):])
         except OSError:
             pass
     guard.audit("ctpro_tamper", venue=venue, symbol=root, restored=restored,
@@ -705,15 +719,90 @@ def write_target(venue, root, target, *, base, source, lots_cap=None):
     if not route or route.get("on") is not True or route.get("venue") != venue:
         raise RuntimeError(f"ctpro: {venue} is not routed to CTPro — nothing written")
     folder = _folder(route)
-    try:
-        with _root_lock(root):
-            return _write_locked(venue, root, target, base, source, lots_cap, folder)
-    except (_LockBusy, _Unsaved, _ReadBusy) as e:
-        _failed(venue, root, target, source, e)
+    deadline = _now() + CHURN_WINDOW_S + MIN_GAP_S + 5
+    while True:
+        try:
+            with _root_lock(root):
+                res = _write_locked(venue, root, target, base, source, lots_cap, folder)
+        except (_LockBusy, _Unsaved, _ReadBusy) as e:
+            _failed(venue, root, target, source, e)
+        if not res.get("deferred") or source not in USER_CLOSES:
+            return res
+        # the user's close holds the HALT close pass in this process only: it waits here (outside the
+        # product's lock, which check_tamper needs) rather than leave the 0 to the reconciler
+        if _now() >= deadline:
+            _failed(venue, root, target, source, _Deferred(f"still deferred at {res['due']:.0f}"))
+        _sleep(max(0.0, min(res["due"], deadline) - _now()))
 
 
 class _Unsaved(OSError):
     pass
+
+
+class _Deferred(OSError):
+    pass
+
+
+def _hist(row):
+    """[[landed at, target], …] of the position changes this module wrote, oldest first."""
+    h = row.get("hist") if isinstance(row, dict) else None
+    out = []
+    for e in h if isinstance(h, list) else []:
+        try:
+            out.append([float(e[0]), int(e[1])])
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out
+
+
+def churn_due(hist, shown, target, now):
+    """None when CTPro may see `shown` → `target` now, else the time it may. Counts every change of the
+    position, not only a turn: T5 measured CHURN_MAX + 1 changes back and forth, and whether CTPro also
+    counts a one-way run (1 → 2 → 3) is not measured. A move away from 0 leaves the window's last change
+    free, so a close is never the one waiting a full window behind two entries. A time over a window
+    ahead of `now` (the clock went back) is dropped: kept, it would hold every write until the clock
+    caught up."""
+    times = sorted(t for t, _ in hist if -CHURN_WINDOW_S <= now - t < CHURN_WINDOW_S)
+    due = []
+    if times and now - times[-1] < MIN_GAP_S:
+        due.append(times[-1] + MIN_GAP_S)
+    cap = CHURN_MAX - 1 if "entry" in legs(shown, target) else CHURN_MAX
+    if len(times) >= cap:
+        due.append(times[len(times) - cap] + CHURN_WINDOW_S)
+    due = max(due) if due else None
+    return due if due is not None and due > now else None
+
+
+def _defer(venue, root, row, target, base, source, due, content):
+    """The target waits for `due`; the latest one replaces any earlier one. A user close drops the
+    reconciler's (the close is the one that lands). Raises _Unsaved: a deferral not on record would
+    never be written."""
+    old = row.get("deferred") if isinstance(row.get("deferred"), dict) else {}
+    rec = None if source in USER_CLOSES else {"target": target, "base": base, "due": due, "source": source}
+    if old.get("target") != target or old.get("due") != due or rec is None:
+        try:
+            _patch(root, deferred=rec)
+        except OSError as e:
+            raise _Unsaved(f"deferral not saved ({type(e).__name__})") from None
+        if old.get("target") != target:
+            guard.audit("ctpro_deferred", venue=venue, symbol=root, target=target, source=source,
+                        wait_s=round(due - _now(), 1))
+    return {"written": False, "deferred": True, "due": due, "content": content}
+
+
+def deferred_due():
+    """The earliest time a deferred reconciler target is due (None: none, or no route). Read only."""
+    if not os.path.exists(ROUTE_PATH):
+        return None
+    due = []
+    for row in _load_state().values():
+        d = row.get("deferred") if isinstance(row, dict) else None
+        if isinstance(d, dict):
+            try:
+                due.append(float(d["due"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return min(due) if due else None
 
 
 USER_CLOSES = ("flatten", "close_symbol")
@@ -763,12 +852,17 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
     mine = row.get("content") if _recorded(row, folder) else None
     if current == content and not tampered:
-        if row.get("failed_since"):
+        if row.get("failed_since") or row.get("deferred"):
             try:
-                _patch(root, failed_since=None, failed_target=None)
+                _patch(root, failed_since=None, failed_target=None, deferred=None)
             except OSError:
                 pass
         return {"written": False, "content": content}
+    shown = base if now is None else now
+    hist = _hist(row) if _recorded(row, folder) else []
+    due = churn_due(hist, shown, target, _now()) if target != shown else None
+    if due is not None:
+        return _defer(venue, root, row, target, base, source, due, content)
     # recoverable order: the target about to be written is on record first, so a writer killed after the
     # file landed leaves a file check_tamper knows (pending), never one it would "restore" over
     nfolder = _norm_folder(folder)
@@ -784,9 +878,12 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         except OSError:
             pass
         _failed(venue, root, target, source, e)
+    at = _now()
+    if target != shown:
+        hist = (hist + [[at, target]])[-(CHURN_MAX + 2):]
     try:
         _put(root, {"content": content, "target": target, "at": time.time(), "source": source,
-                    "folder": nfolder})
+                    "folder": nfolder, "hist": hist})
     except OSError as e:
         # the file says the new target, the record still has it as pending: not a tamper, but not done
         raise _Unsaved(f"record not saved after the write ({type(e).__name__})") from None
@@ -794,6 +891,185 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
                 after_tamper=tampered or None)
     logging.info(f"ctpro: {signal_name(root)}.txt → {target} ({source})")
     return {"written": True, "content": content}
+
+
+# CTPro's own files, read only. T5 12-11 measured the field names and the message, not the XML around them:
+# the parse takes the fields as attributes or as child elements (待確認 against a copy of the real files)
+CTPRO_HOME = r"C:\Program Files\CTPro"
+USER_STRATEGY_PATH = CTPRO_HOME + r"\DB\UserStrategy"
+LOG_DIR = CTPRO_HOME + r"\Log"
+STATUS_FIELD, NOTE_FIELD = "狀態Status", "狀態備註"
+_DISABLED_RE = re.compile(r"停用策略\s*[:：]\s*(Blave_(?:TXF|MXF|TMF))(?![A-Za-z0-9_])")
+DB_MAX_BYTES = 5 << 20
+LOG_MAX_READ = 1 << 20
+_WATCH = "_watch"
+
+
+def _codec(head):
+    """An XML file's codec from its first bytes: a BOM, else the declaration's encoding; None: neither."""
+    import codecs
+    for bom, codec in ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16")):   # .NET writes LE
+        if head.startswith(bom):
+            return codec
+    m = re.match(rb"<\?xml[^>]*encoding=.([A-Za-z0-9_.-]+)", head[:200])
+    if m:
+        try:
+            return codecs.lookup(m.group(1).decode("ascii")).name
+        except LookupError:
+            pass
+    return None
+
+
+def _decode(raw, codec):
+    """`codec`, or with none known UTF-8 if the bytes are UTF-8, else Big5 (cp950: a zh-TW Windows)."""
+    if codec:
+        return raw.decode(codec, errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp950", errors="replace")
+
+
+def strategy_status(raw):
+    """{strategy name: (on, note)} for Blave's names in UserStrategy's bytes; None when it does not parse.
+    A record is any element carrying 狀態Status; its name is whichever field equals a Blave name."""
+    import xml.etree.ElementTree as ET
+    text = _decode(raw, _codec(raw))
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:
+        return None   # a CTPro DB has none; an entity is the one way ElementTree is made to blow up
+    text = re.sub(r"^\ufeff?\s*<\?xml[^>]*\?>", "", text)
+    try:
+        tree = ET.fromstring(text)
+    except ET.ParseError:
+        return None
+    names = {signal_name(r) for r in ROOTS}
+    out = {}
+    for el in tree.iter():
+        fields = {k.split("}")[-1]: v for k, v in el.attrib.items()}
+        for ch in el:
+            if len(ch) == 0:
+                fields.setdefault(ch.tag.split("}")[-1], ch.text or "")
+        status = str(fields.get(STATUS_FIELD, "")).strip().lower()
+        if status not in ("true", "false"):
+            continue
+        for v in fields.values():
+            if str(v).strip() in names:
+                out[str(v).strip()] = (status == "true", str(fields.get(NOTE_FIELD) or "").strip())
+    return out
+
+
+def _read_db(path):
+    try:
+        if os.path.getsize(path) > DB_MAX_BYTES:
+            return None
+        return strategy_status(read_retry(_read_bytes, path))
+    except OSError:
+        return None
+
+
+def _log_file(log_dir, now):
+    day = time.strftime("%Y%m%d", time.localtime(now))
+    for name in (day, day + ".xml"):
+        p = os.path.join(log_dir, name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _scan_log(path, offset):
+    """(names CTPro logged as disabled, the new offset) in `path` from `offset`: whole lines only (the one
+    being written is read next time), at most LOG_MAX_READ (older lines are skipped; UserStrategy keeps
+    the state)."""
+    size = os.path.getsize(path)
+    if offset > size:
+        offset = 0   # a new file under the same name
+    with open(path, "rb") as f:
+        codec = _codec(f.read(200))
+        wide = codec == "utf-16"
+        start = max(offset, size - LOG_MAX_READ)
+        if wide:
+            start -= start % 2
+            start = max(start, 2)   # the BOM
+        f.seek(start)
+        chunk = f.read(size - start)
+    nl = b"\n\x00" if wide else b"\n"
+    end = chunk.rfind(nl)
+    while wide and end > 0 and end % 2:
+        end = chunk.rfind(nl, 0, end)
+    if end < 0:
+        return set(), start
+    chunk = chunk[:end + len(nl)]
+    text = _decode(chunk, "utf-16-le" if wide else codec)
+    return set(_DISABLED_RE.findall(text)), start + len(chunk)
+
+
+def check_disabled(venue):
+    """CTPro switched off a strategy Blave writes (its anti-churn guard, or anyone): CTPro follows that file
+    no more, so its target is a lag from now on (spec §5.5, straight to P1). UserStrategy decides; today's
+    log counts only for a name UserStrategy does not show (missing, unreadable). One report per time off:
+    a name stays reported until UserStrategy shows it on again. Paths from the route (`ctpro_user_strategy`,
+    `ctpro_log_dir`), read only. Returns the newly off: [{root, name, note, by, since, target}]."""
+    if not B_READY:
+        return []
+    try:
+        route = load_route()
+    except (OSError, ValueError):
+        return []
+    if not route or route.get("on") is not True or route.get("venue") != venue:
+        return []
+    db = _read_db(route.get("ctpro_user_strategy") or USER_STRATEGY_PATH) or {}
+    now = _now()
+    with _state_lock():
+        state = _load_state()
+        watch = state.get(_WATCH) if isinstance(state.get(_WATCH), dict) else {}
+        off = dict(watch.get("off") or {})
+        logged, path, offset = set(), watch.get("log"), int(watch.get("offset") or 0)
+        today = _log_file(route.get("ctpro_log_dir") or LOG_DIR, now)
+        if path != today:
+            try:
+                if path and os.path.isfile(path):
+                    logged |= _scan_log(path, offset)[0]   # the rest of yesterday's file
+            except OSError:
+                pass
+            path, offset = today, 0
+        try:
+            if path:
+                hits, offset = _scan_log(path, offset)
+                logged |= hits
+        except OSError:
+            pass
+        new, back = [], []
+        for root in ROOTS:
+            name = signal_name(root)
+            if name in db:
+                is_off, note, by = not db[name][0], db[name][1], "db"
+            else:
+                is_off, note, by = name in logged or name in off, (off.get(name) or {}).get("note", ""), "log"
+            if is_off and name not in off:
+                row = state.get(root) if isinstance(state.get(root), dict) else {}
+                off[name] = {"since": now, "note": note, "by": by}
+                new.append({"root": root, "name": name, "note": note, "by": by, "since": now,
+                            "target": row.get("target")})
+            elif not is_off and name in off:
+                del off[name]
+                back.append(root)
+        if {"off": off, "log": path, "offset": offset} != watch:
+            state[_WATCH] = {"off": off, "log": path, "offset": offset}
+            _save_state(state)
+    for n in new:
+        guard.audit("ctpro_disabled", venue=venue, symbol=n["root"], note=n["note"], by=n["by"],
+                    target=n["target"])
+        logging.error(f"ctpro: CTPro switched {n['name']} off ({n['note'] or n['by']}) — it follows the file no more")
+    for root in back:
+        guard.audit("ctpro_enabled", venue=venue, symbol=root)
+    return new
+
+
+def disabled_words(item):
+    """The order_errors text for check_disabled's item."""
+    why = f"（{item['note']}）" if item.get("note") else ""
+    return (f"CTPro 停用了 {item['name']}{why}。之後它不會照 Blave 改的口數下單。"
+            f"請到 CTPro〔策略〕頁查看並核對 {item['root']} 部位。畫面上的開關可能仍顯示開著。")
 
 
 def account_net(rows, root):
