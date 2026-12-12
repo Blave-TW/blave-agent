@@ -2,7 +2,7 @@
 
   1. lib/execute 與 runtime/exec_style 的兩支共用函式逐字相同(runtime 不 import workspace lib)
   2. 遷移規則(portfolio_execution):有 execution_default 照它;沒有 → 舊 per-strategy map 依金額加權、
-     最重的勝、平手市價;金額 0 / 表外 entry 不算
+     最重的勝、平手市價;金額 0 / 表外 entry 不算;別的帳戶在 allocations 的格子加進那支的金額
   3. resolve_execution 一律回組合設定,不看最大貢獻者是誰;設定檔讀不到回 None(延後那一腿)
   4. runtime _cmd_execution:新格式寫 execution_default + 展開 map;舊格式逐支跟存著的 map 比(沒變 → 維持現值、
      變的都同一種 → 它、否則金額加權;混雜設定原封重送不改);
@@ -90,10 +90,19 @@ CASES = [
      {"type": "custom", "module": "my_exec"}),
     ("custom 模組名不合法當市價", {"execution": {"a": {"type": "custom", "module": "../x"}}, "amounts": {"a": 1}}, MK),
     ("config 不是 dict → 市價", None, MK),
+    ("別的帳戶分到的金額也算票(a 加總 300 贏過 b 的 150)",
+     {"execution": {"a": CH}, "amounts": {"a": 100, "b": 150}, "allocations": {"a": {"binance__a2": 200}}}, CH),
+    ("同一組沒有 allocations → b 比較重,市價",
+     {"execution": {"a": CH}, "amounts": {"a": 100, "b": 150}}, MK),
 ]
 for name, cfg, want in CASES:
     got_lib, got_rt = ex.portfolio_execution(cfg), exec_style.portfolio_execution(cfg)
     check(got_lib == want and got_rt == want, f"2 {name}: {got_lib}")
+from lib import accounts  # noqa: E402
+
+# a later `def _scoped_total` in lib/execute.py (the 1.1.191 split's stub) would shadow the import and drop every
+# other account's allocation without a sound
+check(ex._scoped_total is accounts.scoped_total, "2 lib.execute._scoped_total is lib.accounts.scoped_total")
 
 # ── 3. resolve_execution 不看最大貢獻者 ──
 cfg = {"execution_default": MK, "execution": {"big": TW30}, "amounts": {"big": 900, "small": 10}}

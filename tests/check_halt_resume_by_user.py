@@ -72,6 +72,9 @@ libmd = read("references", "lib.md")
 g = [l for l in libmd.splitlines() if "`clear_halt(source)`" in l]
 check(len(g) == 1 and "even when the user asks" in g[0] and "only on explicit user instruction" not in g[0].lower(),
       "references/lib.md › lib/guard.py: never clear_halt, even when asked")
+trap = [l for l in libmd.splitlines() if l.startswith("| `lib/guard.py` |")]
+check(len(trap) == 1 and "even when the user asks" in trap[0] and "Clear only on explicit user instruction" not in trap[0],
+      "references/lib.md › pitfalls: the lib/guard.py row says never clear it, even when asked")
 
 print("all checks passed" if not fails else f"FAILED: {fails}")
 sys.exit(1 if fails else 0)

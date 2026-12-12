@@ -28,6 +28,9 @@ VALUE_METHODS = {"get", "values", "items", "pop", "setdefault"}
 _RECONCILER = "the reconciler's own routing: B batch makes `exchanges` the process's account (§5.2)"
 _RUNTIME_C = ("runtime command / report path: C batch carries `allocations` through it (§16 C); no machine "
               "has a second account before C ships the writer")
+# TW brokers may sit beside other accounts (spec §17 Q6): these rows were written for one account per machine
+_TW_COEXIST = ("pending the TW-broker coexistence rewrite: "
+               ".claude/output/specs/multi-account-tw-broker-coexist-2026-12-12.md")
 ALLOWED = {
     ("lib/accounts.py", "account_amounts"): "the per-account read itself",
     ("lib/accounts.py", "total_amounts"): "the sum over accounts itself",
@@ -48,7 +51,7 @@ ALLOWED = {
     ("lib/portfolio.py", "_funded_states_unreadable"): _RECONCILER,
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
     ("lib/venue_wiring.py", "hand_wired_venue"): "TW brokers only, never beside another account (§1)",
-    ("lib/ctpro_route.py", "max_lots"): "統一 through CTPro: a TW broker, never beside another account (§1)",
+    ("lib/ctpro_route.py", "max_lots"): "統一 through CTPro reads `exchanges` itself; " + _TW_COEXIST,
     ("manager/reconciler.py", "_funded"): _RECONCILER,
     ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, lib.accounts.venues",
     ("lib/execute.py", "portfolio_execution"): "weights add every account's allocations (copy of runtime/exec_style)",
@@ -178,6 +181,14 @@ SNIPPETS = [
 ]
 for src, want, what in SNIPPETS:
     check(bool(value_reads(src)) == want, f"2 scanner: {what} {'is' if want else 'is not'} a value read")
+
+# ── 3. CTPro sends for TW brokers only ──
+# the ctpro_route rows above were written for hand_wired venues; CTPro reaching another venue goes red here
+import sys  # noqa: E402
+sys.path.insert(0, ROOT)
+from lib import ctpro_route, venue_traits  # noqa: E402
+check(ctpro_route.VENUES and all(venue_traits.has(v, "hand_wired") for v in ctpro_route.VENUES),
+      "3 every lib/ctpro_route.VENUES venue is a hand_wired TW broker", ctpro_route.VENUES)
 
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

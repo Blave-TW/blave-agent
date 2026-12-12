@@ -35,6 +35,9 @@ def check(cond, msg, detail=None):
 # ── 1. scan ──
 ENTRY_CALLS = {"read_env", "_read_env", "read", "parse_env"}
 ENTRY_DEFAULTS = {("lib/venue_wiring.py", "read_env"), ("manager/flatten.py", "_read_env")}
+# TW brokers may sit beside other accounts (spec §17 Q6): these rows were written for one account per machine
+_TW_COEXIST = ("pending the TW-broker coexistence rewrite: "
+               ".claude/output/specs/multi-account-tw-broker-coexist-2026-12-12.md")
 ALLOWED = {
     ("lib/collect.py", "_read_env"): "the outbound-request secret scan: it must see every value in .env",
     ("lib/venue.py", "_bound_ids"): "the chat bind lists which venue ids hold keys (names, never values)",
@@ -44,8 +47,8 @@ ALLOWED = {
     ("lib/sinopac_worker.py", "_bound_key"): "永豐 worker (stdlib-only process): TW broker, one account (§1)",
     ("lib/capital_worker.py", "_parse_env"): "群益 worker (stdlib-only process): TW broker, one account (§1)",
     ("lib/president_vault.py", "<module>"): "統一: TW broker, one account (§1)",
-    ("lib/ctpro_route.py", "market_shut"): "the Blave data keys through read_env (the entry) at the workspace's .env; "
-                                           "統一 through CTPro: TW broker, one account (§1)",
+    ("lib/ctpro_route.py", "market_shut"): "the Blave data keys through read_env (the entry) at the workspace's "
+                                           ".env; " + _TW_COEXIST,
     ("manager/close_symbol.py", "<module>"): "file extensions its key scan reads (_SCAN_EXT), not a read",
     ("manager/close_symbol.py", "_read_text"): "a file-name test (startswith), not a read",
 }
