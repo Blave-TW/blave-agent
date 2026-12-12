@@ -11,7 +11,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
 if (a < 0 || b < 0) { console.log("FAIL  sinopac.js 找不到純邏輯段的記號"); process.exit(1); }
 const head = src.slice(0, src.indexOf("let SP = spBlank();"));
 const ctx = {}; vm.createContext(ctx);
-vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext;"
+vm.runInContext(head + "\n" + src.slice(a, b) + "\nthis.spcView = spcView; this.spBlank = spBlank; this.spRunning = spRunning; this.spSimOpen = spSimOpen; this.spSimNext = spSimNext; this.spRejGate = spRejGate;"
   + " this.spMsgPlace = spMsgPlace; this.spFormReady = spFormReady; this.spHm = spHm; this.spSimRow = spSimRow; this.SP_PROBE_VIEW = SP_PROBE_VIEW; this.SP_STOP_VIEW = SP_STOP_VIEW; this.SP_ERR_KEY = SP_ERR_KEY; this.spAcctErrKey = spAcctErrKey; this.SP_FRAME_ERR = SP_FRAME_ERR; this.SP_REFILL = SP_REFILL;"
   + " this.spEqView = typeof spEqView === \"function\" ? spEqView : null; this.spBusy = typeof spBusy === \"function\" ? spBusy : null; this.SP_EQ_WAIT_MS = typeof SP_EQ_WAIT_MS === \"number\" ? SP_EQ_WAIT_MS : null;", ctx);
 const { spcView: spView, spRunning, spSimOpen, spSimNext, spMsgPlace, spFormReady, spHm, spSimRow } = ctx;
@@ -54,6 +54,22 @@ ok("not_signed、時段內 → s-ask;時段外(週六)→ s-closed", view(PF("no
 ok("機器說時段外(SIM_CLOSED)→ s-closed", view(PF("not_signed"), ui({ simClosed: true })) === "s-closed");
 ok("審核 5 次沒過 → s-notyet;被退 → s-rej", view(sc({ probe: { status: "failed", state: "not_signed", at: S - 3 }, sim: { status: "failed", state: "not_yet", at: S - 3 } })) === "s-notyet"
   && view(sc({ probe: { status: "failed", state: "not_signed", at: S - 3 }, sim: { status: "failed", state: "rejected", at: S - 3 } })) === "s-rej");
+// 被退回那一列:〔再送一次〕照時段停用(週末、本機 20:00 後、雲端 18:00 後);送在時段外的那一筆講時段(sim.sent_at)
+{ const REJ = (sim) => sc({ probe: { status: "failed", state: "not_signed", at: S - 3 }, sim: Object.assign({ status: "failed", state: "rejected", at: S - 3 }, sim || {}) });
+  const g = (c, now, o) => JSON.stringify(ctx.spRejGate(c, Object.assign(ui(), o && o.ui), { now, cloud: !!(o && o.cloud) }));
+  const T = (d, h, m) => Date.UTC(2026, 10, d, h - 8, m || 0);   // 2026-11-d 台北 h:m(18 = 週三、21 = 週六)
+  const IN = { closed: false, late: false };
+  ok("時段內被退回:view 仍是 s-rej,鈕可按、講退回(不是時段)", view(REJ({ sent_at: S - 60 })) === "s-rej" && g(REJ({ sent_at: S - 60 }), NOW) === JSON.stringify(IN)
+    && g(REJ(), NOW) === JSON.stringify(IN));
+  ok("週六:鈕停用", JSON.parse(g(REJ({ sent_at: S - 60 }), T(21, 10))).closed === true && JSON.parse(g(REJ(), T(21, 10), { cloud: true })).closed === true);
+  ok("本機 20:00 後停用、19:59 可按", JSON.parse(g(REJ(), T(18, 20, 0))).closed === true && JSON.parse(g(REJ(), T(18, 19, 59))).closed === false);
+  ok("雲端 18:00–20:00 停用;同時段本機可按", JSON.parse(g(REJ(), T(18, 18, 30), { cloud: true })).closed === true && JSON.parse(g(REJ(), T(18, 18, 30))).closed === false);
+  ok("機器拒了 SIM_CLOSED、或 next_open_at 還沒到 → 停用", JSON.parse(g(REJ(), NOW, { ui: { simClosed: true } })).closed === true
+    && JSON.parse(g(REJ({ next_open_at: S + 3600 }), NOW)).closed === true && JSON.parse(g(REJ({ next_open_at: S - 60 }), NOW)).closed === false);
+  ok("送在時段外(週六、本機 20:00 後、雲端 18:00 後)→ late;時段內送的不是;沒有 sent_at(舊 runtime)不猜",
+    JSON.parse(g(REJ({ sent_at: T(21, 10) / 1000 }), NOW)).late === true && JSON.parse(g(REJ({ sent_at: T(18, 20, 1) / 1000 }), NOW)).late === true
+    && JSON.parse(g(REJ({ sent_at: T(18, 18, 30) / 1000 }), NOW, { cloud: true })).late === true && JSON.parse(g(REJ({ sent_at: T(18, 18, 30) / 1000 }), NOW)).late === false
+    && JSON.parse(g(REJ({ at: T(21, 10) / 1000 }), NOW)).late === false); }
 ok("審核通過(probe ok)→ w-ready", view(sc({ probe: { status: "ok", state: "ok", at: S - 3 }, sim: { status: "passed", at: S - 3 } })) === "w-ready");
 ok("簽署列:已簽的人看不到;讀到還沒簽之後才畫", spSimRow(sc({ probe: { status: "ok", state: "ok", at: S } }), "w-ready") === false
   && spSimRow(sc({ sim: { status: "ask", at: S } }), "s-ask") === true && spSimRow(sc({ sim: { status: "passed", at: S } }), "w-run") === true);

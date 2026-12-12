@@ -326,7 +326,11 @@ def sim_window_open(local, now=None):
 
 def run_sim_test(local=False, push=None):
     """The simulation order, then the signing review: SIM_CHECKS production probes, SIM_CHECK_EVERY_S
-    apart, until one reads signed (spec s-review → passed, else s-notyet)."""
+    apart, until one reads signed (spec s-review → passed, else s-notyet). Outside the window nothing
+    is sent, whoever called (the dispatchers refuse SIM_CLOSED first; this is the last stop)."""
+    if not sim_window_open(local):
+        _update("sim", next_open_at=next_sim_open(local))
+        return {"sim": "closed"}
     _update("sim", status="running", reset=True)
     if push:
         push()
@@ -342,7 +346,7 @@ def run_sim_test(local=False, push=None):
             # the refusal's shape was never seen; a refusal in that hour on this computer is read as it
             state = "tw_ip"
         fields = {"next_open_at": next_sim_open(local)} if state == "tw_ip" else {}
-        _update("sim", status="failed", state=state, **fields)
+        _update("sim", status="failed", state=state, sent_at=int(started + 1), **fields)
         return {"sim": state}
     _update("sim", status="review", sent_at=int(time.time()), checks=0)
     if push:

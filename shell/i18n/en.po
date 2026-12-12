@@ -12450,6 +12450,9 @@ msgstr "Usually the agreement isn’t signed, or was signed after the test."
 msgid "sp.sim.rej"
 msgstr "SinoPac rejected the test order."
 
+msgid "sp.sim.late"
+msgstr "The last test order was sent outside SinoPac’s hours."
+
 msgid "sp.sim.again"
 msgstr "Send Again"
 

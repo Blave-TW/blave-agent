@@ -12502,6 +12502,9 @@ msgstr "最常見是聲明書沒簽，或簽在送單之後。"
 msgid "sp.sim.rej"
 msgstr "模擬單被永豐退回。"
 
+msgid "sp.sim.late"
+msgstr "上一筆模擬單送在永豐收單時段外。"
+
 msgid "sp.sim.again"
 msgstr "再送一次"
 
