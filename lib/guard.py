@@ -511,7 +511,8 @@ def _check_owner_halt(owner, venue, intent, fields):
     raise Halted(
         f"account {owner} is paused ({account_halt_path(owner)}) — no order of any kind is sent with its "
         f"key until the user starts it again. {intent} order for {_order_label(fields)} refused before "
-        f"reaching the venue. Only the user may clear the pause.")
+        f"reaching the venue. Only the user resumes trading (啟動下單 on the 自動下單 page); "
+        f"never clear the halt for them.")
 
 
 def _check_key_account(venue, env, intent, fields):

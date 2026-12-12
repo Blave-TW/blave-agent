@@ -1018,7 +1018,7 @@ def _kick_reconciler():
 
 def _ctpro_on(vid):
     """This TW broker sends through CTPro (lib/ctpro_route): its closes are a written 0, never an order."""
-    if not venue_traits.has(vid, "hand_wired"):
+    if not venue_traits.has(venue_of(vid), "hand_wired"):
         return False
     try:
         from lib import ctpro_route
@@ -1080,7 +1080,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
     if not written:
         return errors
     try:
-        order = importlib.import_module(f"lib.order_{vid}")
+        order = importlib.import_module(f"lib.order_{venue_of(vid)}")
         refresh = getattr(order, "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
@@ -1452,10 +1452,10 @@ def _flatten():
         if _ctpro_on(vid):
             # before the month-filtered read: CTPro's product is every contract month together
             try:
-                acct = importlib.import_module(f"lib.account_{vid}")
+                acct = importlib.import_module(f"lib.account_{venue_of(vid)}")
             except Exception as e:
-                logging.error(f"[{vid}] lib.account_{vid} failed to load: {e}")
-                _record_order_error("*", vid, f"close-all: lib.account_{vid} failed to load — not closed")
+                logging.error(f"[{vid}] lib.account_{venue_of(vid)} failed to load: {e}")
+                _record_order_error("*", vid, f"close-all: lib.account_{venue_of(vid)} failed to load — not closed")
                 errors += 1
                 sweep_ok = False
                 continue

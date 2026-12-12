@@ -48,6 +48,7 @@ ALLOWED = {
     ("lib/portfolio.py", "_funded_states_unreadable"): _RECONCILER,
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
     ("lib/venue_wiring.py", "hand_wired_venue"): "TW brokers only, never beside another account (§1)",
+    ("lib/ctpro_route.py", "max_lots"): "統一 through CTPro: a TW broker, never beside another account (§1)",
     ("manager/reconciler.py", "_funded"): _RECONCILER,
     ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, lib.accounts.venues",
     ("lib/execute.py", "portfolio_execution"): "weights add every account's allocations (copy of runtime/exec_style)",

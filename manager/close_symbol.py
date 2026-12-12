@@ -795,7 +795,7 @@ def run_close(ctx, dry_run=False):
 
 
 def _ctpro_routed(venue):
-    if not venue_traits.has(venue, "hand_wired"):
+    if not venue_traits.has(venue_of(venue), "hand_wired"):
         return False
     try:
         from lib import ctpro_route
@@ -819,7 +819,7 @@ def ctpro_close(venue, symbol, dry_run=False):
     if conflicts:
         raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
                       f"set CTPro's target again; stop them first")
-    acct = importlib.import_module(f"lib.account_{venue}")
+    acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
     env = read_env(".env")
     try:
         held = ctpro_route.account_net(acct.get_positions(env), root)
@@ -847,7 +847,7 @@ def ctpro_close(venue, symbol, dry_run=False):
         return FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
     try:
-        refresh = getattr(importlib.import_module(f"lib.order_{venue}"), "_request_snapshot_refresh", None)
+        refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
     left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh)
