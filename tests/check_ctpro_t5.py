@@ -449,13 +449,16 @@ check(raised is not None and seq[0] == 1 and seq[1:] == [1, 1]
       and len([a for a in landed_at if CLOCK[0] - a < cr.CHURN_WINDOW_S]) <= cr.CHURN_MAX,
       f"H24 2 → 1 lands but its record is not saved: the next 2 and 1 inside the window wait, never a third "
       f"change in 10 s ({seq}, {row().get('hist')})")
-while cr.deferred_dues():
+for _ in range(10):
+    if not cr.deferred_dues():
+        break
     CLOCK[0] = max(CLOCK[0], cr.deferred_dues()[0])
     ctp.run_to(CLOCK[0])
     put(1)
 CLOCK[0] += 60
 ctp.run_to(CLOCK[0])
-check(in_file() == 1 and not ctp.off, f"H25 …and CTPro never trips on the way ({ctp.changes})")
+check(in_file() == 1 and not ctp.off and not cr.deferred_dues(),
+      f"H25 …and CTPro never trips on the way; nothing left waiting ({ctp.changes})")
 
 
 def write_fails(path, content):
