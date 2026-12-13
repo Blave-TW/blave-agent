@@ -1938,6 +1938,8 @@ def _account_halt(account_id, freeze):
     info = _read_json(path, {}) or {}
     info = info if isinstance(info, dict) else {}
     return {"halted": True, "freeze": freeze, "at": info.get("ts"),
+            # the user paused it (or added it, not started yet): the machine's 啟動下單 leaves it on
+            "user_paused": os.path.exists(os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")),
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None}
 

@@ -686,16 +686,21 @@ def _guard_audit(event, **kw):
         _log(f"audit {event} not written ({type(e).__name__})")
 
 
+def _user_pause_path(acct):
+    """state/accounts/<id>/USER_PAUSE: the user paused this account (or added it, not started yet). Its own
+    file, not a field of the HALT: the account's reconciler rewrites that HALT whole (lib/guard.trip_halt)
+    on an automatic pause and would drop it — then a whole-machine start would lift the user's (M5)."""
+    return os.path.join(WORKSPACE_STATE, "accounts", acct, "USER_PAUSE")
+
+
 def _trip_account_halt(acct, reason, source, keep=False, **extra):
-    """One account's pause (lib/guard's shape: ts, reason, source). keep=True: one already on stays as
-    written — reason, source, ts — and only `user: true` is added when the user's own act (source web)
-    met it, so a whole-machine start leaves it on (_auto_paused); False returned. Raises when the file
-    cannot be written — nothing was paused then."""
+    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web,
+    account_added) also writes USER_PAUSE first. keep=True: a pause already on stays as written (False
+    returned). Raises when a file cannot be written — nothing was paused then."""
     path = _account_halt_path(acct)
+    if source in _ACCOUNT_PAUSE_KEPT:
+        _write_atomic(_user_pause_path(acct), json.dumps({"source": source, "at": int(_clock())}))
     if keep and os.path.exists(path):
-        info = _account_halt_info(acct)
-        if source == "web" and info and not info.get("user"):
-            _write_atomic(path, json.dumps({**info, "user": True}))
         return False
     from datetime import datetime, timezone
     _write_atomic(path, json.dumps({**extra, "ts": datetime.now(timezone.utc).isoformat(),
@@ -705,6 +710,10 @@ def _trip_account_halt(acct, reason, source, keep=False, **extra):
 
 
 def _clear_account_halt(acct, source):
+    try:
+        os.remove(_user_pause_path(acct))
+    except FileNotFoundError:
+        pass
     try:
         os.remove(_account_halt_path(acct))
     except FileNotFoundError:
@@ -743,7 +752,7 @@ def _auto_paused(acct):
     """The account's pause is one a whole-machine start lifts (_resume_auto_paused_accounts)."""
     info = _account_halt_info(acct)
     m = _read_unbind_marker()
-    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not info.get("user")
+    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not os.path.exists(_user_pause_path(acct))
             and not _account_book_hold(acct) and not (m and m.get("account") == acct))
 
 

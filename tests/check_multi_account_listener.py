@@ -238,13 +238,16 @@ check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {
 # ── B halt / resume ──────────────────────────────────────────────────────────────────────────────
 r = run("halt", {"account": "okx__a3", "reason": "user"})
 h = read("state", "accounts", "okx__a3", "HALT") or {}
-check(r == "halted account=okx__a3" and h.get("source") == "reconciler" and h.get("user") is True
-      and not os.path.exists(P("state", "HALT")),
-      "B1 halt {account} on an automatic pause: kept as written, marked the user's", (r, h))
+check(r == "halted account=okx__a3" and h.get("source") == "reconciler"
+      and os.path.exists(P("state", "accounts", "okx__a3", "USER_PAUSE")) and not os.path.exists(P("state", "HALT")),
+      "B1 halt {account} on an automatic pause: kept as written, the user's pause recorded beside it", (r, h))
+# its reconciler's own automatic pause rewrites the HALT whole (lib/guard.trip_halt): the user's stays recorded
+write("state/accounts/okx__a3/HALT", {"reason": "key refused", "source": "reconciler", "ts": "t9"})
 r = run("halt", {"account": "okx__a4x"} if False else {"account": "binance", "reason": "mine"})
 check((read("state", "accounts", "binance", "HALT") or {}).get("source") == "web",
       "B1 halt {account} on a running account: its own pause, source web", r)
-os.remove(P("state", "accounts", "binance", "HALT"))
+run("resume", {"accounts": ["binance"]})
+check(not os.path.exists(P("state", "accounts", "binance", "USER_PAUSE")), "B1 …its start drops the user's mark with it")
 write("state/HALT", {"reason": "user request", "source": "web"})
 write("state/accounts/binance/HALT", {"reason": "key refused", "source": "reconciler"})
 write("state/accounts/okx__a8/HALT", "not json")
@@ -252,7 +255,7 @@ r = run("resume", {})
 check(isinstance(r, str) and r.startswith("resumed") and not os.path.exists(P("state", "HALT"))
       and not os.path.exists(P("state", "accounts", "binance", "HALT")),
       "B2 whole-machine resume: the machine's HALT and the automatic account pause go (M5)", r)
-check((read("state", "accounts", "okx__a3", "HALT") or {}).get("user") is True
+check((read("state", "accounts", "okx__a3", "HALT") or {}).get("ts") == "t9"
       and (read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added"
       and os.path.exists(P("state", "accounts", "okx__a8", "HALT")),
       "B2 …the user's own account pause, a new account's and an unreadable one stay (M5)")
@@ -316,7 +319,7 @@ write("state/accounts/okx__a3/HALT", {"reason": "key refused", "source": "reconc
 r = run("close_all", {"account": "okx__a3"})
 h = read("state", "accounts", "okx__a3", "HALT") or {}
 run("resume", {})
-check(h.get("reason") == "key refused" and h.get("user") is True
+check(h.get("reason") == "key refused" and os.path.exists(P("state", "accounts", "okx__a3", "USER_PAUSE"))
       and os.path.exists(P("state", "accounts", "okx__a3", "HALT")),
       "C3 close_all {account} on an automatic pause: kept as written, the user's now — a machine start leaves it", (r, h))
 os.remove(P("state", "accounts", "okx__a3", "HALT"))
