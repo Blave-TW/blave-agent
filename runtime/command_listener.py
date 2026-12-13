@@ -550,7 +550,8 @@ _ACCOUNT_ARG_RE = re.compile(r"[a-z0-9]{2,20}(?:__a[0-9]{1,3})?")
 _SCOPED_ARG_RE = re.compile(r"([a-z0-9]{2,20})__a[0-9]{1,3}")
 # the exchanges an account can be added on (spec §1): auto-wired crypto. A TW broker, paper or an
 # agent-built exchange stays one per machine until its own batch (specs/multi-account-tw-broker-coexist)
-_ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix"))
+_ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix",
+                             "hyperliquid"))   # HL: Wei 12-13 second ruling, as every other crypto exchange
 UPDATE_APP_REFUSAL = ("UPDATE_APP: 這台主機有好幾個交易所帳戶,這個版本的畫面存不了;請更新 app,或改用網頁的自動下單頁 "
                       "(this machine has several exchange accounts — update the app or use the web page)")
 
@@ -1917,24 +1918,6 @@ def _new_account_refusal(venue, rows):
 HL = "hyperliquid"
 
 
-def _hl_refusal(account, venue):
-    """Hyperliquid stays a machine's only exchange unless it is the original account (Wei 12-13, HL v6 Q6:
-    an HL machine may add other exchanges, another machine may not add HL). HL_SINGLE_ACCOUNT: an account
-    added on HL, or HL's keys replaced on an id while another account is bound and the original one is
-    not HL. Nothing is written then."""
-    target = venue_traits.venue_of(account) if account != "new" else str(venue or "").lower()
-    if target != HL:
-        return
-    if account == "new":
-        raise ValueError("HL_SINGLE_ACCOUNT: Hyperliquid is never added beside another account — "
-                         "it can only be this machine's original exchange")
-    rows = _account_rows()
-    others = [a for a, r in rows.items() if r.get("bound") and a != account]
-    legacy = [r.get("venue") for a, r in rows.items() if r.get("bound") and not _SCOPED_ARG_RE.fullmatch(a)]
-    if others and legacy != [HL]:
-        raise ValueError("HL_SINGLE_ACCOUNT: Hyperliquid is bound only on a machine whose original exchange it is")
-
-
 def _same_account_peer(venue, kind, uid, key, others, self_id):
     """The account the refused key or uid is already bound as (lib/accounts.bind_refusal's rule)."""
     for a, o in sorted(others.items()):
@@ -1989,7 +1972,6 @@ def _cmd_account_credentials(args, env, channel):
         # an id is never made here: one this machine does not have is refused before anything else
         if account not in _account_rows() or not _account_rows()[account].get("bound"):
             raise ValueError(f"NO_ACCOUNT: {account} is not an account on this machine — add it as a new one")
-    _hl_refusal(account, args.get("venue"))
     if account != "new" and not _multi_account():
         # one account here: replacing its key is the bind as before (its own venue's names only)
         if any((m := _cred_match(k)) is None or m[0] != venue_traits.venue_of(account).upper() for k in env):
