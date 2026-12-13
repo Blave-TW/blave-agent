@@ -718,12 +718,41 @@ real_lib = cl._accounts_lib
 cl._accounts_lib = lambda: types.SimpleNamespace()   # a workspace lib from before add_refusal
 crypto_rows = {"binance": {"venue": "binance", "bound": True}}
 tw_rows = {"sinopac": {"venue": "sinopac", "bound": True}}
-got = [cl._new_account_refusal("sinopac", crypto_rows), cl._new_account_refusal("paper", crypto_rows),
-       cl._new_account_refusal("okx", crypto_rows), cl._new_account_refusal("okx", tw_rows)]
-cl._accounts_lib = real_lib
+try:
+    got = [cl._new_account_refusal("sinopac", crypto_rows), cl._new_account_refusal("paper", crypto_rows),
+           cl._new_account_refusal("okx", crypto_rows), cl._new_account_refusal("okx", tw_rows)]
+except Exception as e:   # a crash is a refusal nobody can read: a FAIL of its own
+    got = [repr(e)] * 4
+finally:
+    cl._accounts_lib = real_lib
 check(str(got[0]).startswith("SINGLE_ONLY") and str(got[1]).startswith("SINGLE_ONLY") and got[2] is None
       and str(got[3]).startswith("SINGLE_ONLY"),
       "M1 an old workspace lib: no 永豐 or paper added, no crypto beside a TW broker; crypto beside crypto goes", got)
+# end to end with the lib accounts.py of base b0af9368 (before add_refusal): 永豐 is refused, nothing written
+import subprocess  # noqa: E402
+old = subprocess.run(["git", "-C", ROOT, "show", "b0af9368:lib/accounts.py"], capture_output=True, text=True)
+if old.returncode != 0:
+    print("SKIP M1b no git history here (b0af9368:lib/accounts.py)")
+else:
+    lib_acc = P("lib", "accounts.py")
+    os.remove(lib_acc)
+    with open(lib_acc, "w") as f:
+        f.write(old.stdout)
+    def forget_accounts():   # `from lib import accounts` reads the package attribute as well as sys.modules
+        sys.modules.pop("lib.accounts", None)
+        if "lib" in sys.modules and hasattr(sys.modules["lib"], "accounts"):
+            delattr(sys.modules["lib"], "accounts")
+    forget_accounts()
+    check(not hasattr(cl._accounts_lib(), "add_refusal"), "M1b premise: the base lib is the one loaded")
+    before = snap()
+    try:
+        r = store({"env": SIN, "venue": "sinopac", "account": "new"})
+    finally:
+        os.remove(lib_acc)
+        os.symlink(os.path.join(ROOT, "lib", "accounts.py"), lib_acc)
+        forget_accounts()
+    check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY") and snap() == before,
+          "M1b the base lib (no add_refusal), end to end: 永豐 added → SINGLE_ONLY, nothing written", r)
 with open(P(".env"), "w") as f:
     f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n"
             "sinopac_api_key=old\nsinopac_secret_key=old\n")
@@ -745,6 +774,15 @@ r2 = run("close_all", {"account": "binance"})
 os.chmod(P(".env"), 0o600)
 check(r1 == "halted" and had and r2 == "close_all=halted_only" and os.path.exists(P("state", "HALT")),
       "M3 .env unreadable: a stop of one account stops the whole machine instead of failing", (r1, r2))
+write("state/HALT", {"reason": "key refused", "source": "reconciler", "ts": "t0"})
+os.chmod(P(".env"), 0)
+r1 = run("halt", {"account": "binance"})
+r2 = run("close_all", {"account": "binance"})
+os.chmod(P(".env"), 0o600)
+h = read("state", "HALT") or {}
+check(r1 == "halted" and r2 == "close_all=halted_only" and h.get("reason") == "key refused" and h.get("ts") == "t0"
+      and h.get("already_halted") is True,
+      "M3 …a machine pause already on is kept as written, only the press recorded (as _close_all)", h)
 os.remove(P("state", "HALT"))
 
 # ── N the TXF-family switch on several accounts (tw-coexist audit M1): every account's process marks its own
@@ -793,6 +831,70 @@ for label, (envtext, listed, tw) in LAYOUTS.items():
         write(f"state/accounts/{a}/contract_rollover_done.json", {"tx": "r1"})
     check(cl._contracts_start_block() is None, f"N2 {label}: …every account's own mark finishes it")
     os.remove(P("state", "HALT"))
+
+# ── O the rest of the third re-audit: crypto-only switches, unrunnable ids, the multi-account rule ─────────
+def setup(envtext, listed, cfg=None, mirror=None):
+    with open(P(".env"), "w") as f:
+        f.write("blave_api_key=data\n" + envtext)
+    if listed is None:
+        if os.path.exists(P("manager", "accounts.json")):
+            os.remove(P("manager", "accounts.json"))
+    else:
+        write("manager/accounts.json", {"v": 1, "next_seq": 9, "accounts": {
+            a: {"venue": v, "name": a, "kind": "normal", "paths": "scoped" if "__a" in a else "legacy",
+                "created_at": "t"} for a, v in listed.items()}})
+    for f, doc in (("manager/portfolio_config.json", cfg), ("manager/amounts.ui.json", mirror)):
+        if doc is None:
+            if os.path.exists(P(*f.split("/"))):
+                os.remove(P(*f.split("/")))
+        else:
+            write(f, doc)
+    shutil.rmtree(P("state", "accounts"), ignore_errors=True)
+
+
+setup("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\nOKX__A2_API_KEY=k\nOKX__A2_SECRET_KEY=s\nOKX__A2_PASSPHRASE=p\n",
+      {"binance": "binance", "okx__a2": "okx"})
+write("state/contract_rollover.json", {"tx": {"from": "TXF", "to": "MXF", "id": "r1", "at": "t"}})
+check(cl._multi_account() and cl._rollover_done() == {"tx": "r1"},
+      "O1 several accounts, crypto only: every switch counts as finished (nothing there can hold the family)",
+      cl._rollover_done())
+setup("BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\nPAPER__A5_API_KEY=paper\nPAPER__A5_SECRET_KEY=paper\n"
+      "PAPER__A6_API_KEY=paper2\nPAPER__A6_SECRET_KEY=paper2\n", {"binance": "binance", "paper__a5": "paper"})
+check(cl._unrunnable(["binance", "paper__a5", "paper__a6"]) == {"paper__a6"},
+      "O2 premise: a hand-written second paper account gets no reconciler", cl._unrunnable(["binance", "paper__a5", "paper__a6"]))
+write("state/accounts/paper__a5/contract_rollover_done.json", {"tx": "r1"})
+check(cl._rollover_done() == {"tx": "r1"}, "O2 a switch does not wait on an account no reconciler runs for", cl._rollover_done())
+write("state/accounts/paper__a6/HALT", {"reason": "x", "source": "reconciler"})
+r = run("resume", {"accounts": ["paper__a6"]})
+check(isinstance(r, str) and "skipped paper__a6" in r and os.path.exists(P("state", "accounts", "paper__a6", "HALT")),
+      "O2 resume {accounts} skips an account no reconciler runs for", r)
+os.remove(P("state", "contract_rollover.json"))
+acc_lib = cl._accounts_lib()
+SC = [
+    ("one account", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", None, None, None),
+    ("an added key", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\nOKX__A2_API_KEY=k\nOKX__A2_SECRET_KEY=s\n", None, None, None),
+    ("two listed, one keyed", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", {"binance": "binance", "okx__a2": "okx"}, None, None),
+    ("allocations in the mirror", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", None, None,
+     {"amounts": {"s": 1}, "exchanges": {"s": "binance"}, "allocations": {"s": {"okx__a2": 1}}}),
+    ("empty allocations", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", None, None,
+     {"amounts": {"s": 1}, "exchanges": {"s": "binance"}, "allocations": {}}),
+    ("an invalid mirror, allocations in the config", "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\n", None,
+     {"amounts": {"s": 1}, "allocations": {"s": {"okx__a2": 1}}}, {"amounts": {"s": "x"}, "exchanges": {}}),
+    ("only sinopac__a2 left, no allocations", "sinopac_api_key=vault:x\nsinopac_secret_key=vault:s\n",
+     {"sinopac__a2": "sinopac"}, None, {"amounts": {"s": 1}, "exchanges": {"s": "sinopac"}, "allocations": {}}),
+    ("only sinopac__a2 left, dormant", "sinopac_api_key=vault:x\nsinopac_secret_key=vault:s\n",
+     {"sinopac__a2": "sinopac"}, None, None),
+]
+for label, envtext, listed, cfg, mirror in SC:
+    for marker in (True, False):
+        if marker:
+            write("state/sinopac_futures_enabled.json", {"at": 1})
+        elif os.path.exists(P("state", "sinopac_futures_enabled.json")):
+            os.remove(P("state", "sinopac_futures_enabled.json"))
+        setup(envtext, listed, cfg, mirror)
+        time.sleep(0.01)   # the lib's key index is keyed by the file's stat
+        mine, lib = cl._multi_account(), cl._in_workspace(acc_lib.multi_account)
+        check(mine == lib, f"O3 runtime and lib agree on several accounts ({label}, 永豐 bound {marker}): {lib}", (mine, lib))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

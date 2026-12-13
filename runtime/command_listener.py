@@ -580,8 +580,8 @@ def _multi_account():
         ui = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json"))
     except (OSError, ValueError):
         ui = None
-    if isinstance(ui, dict) and isinstance(ui.get("amounts"), dict) and isinstance(ui.get("exchanges"), dict):
-        return bool(ui.get("allocations"))
+    if isinstance(ui, dict) and _mirror_valid(ui):   # = lib/accounts._config_allocations
+        return isinstance(ui.get("allocations"), dict) and bool(ui["allocations"])
     try:
         cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
     except (OSError, ValueError):
@@ -600,6 +600,37 @@ def _known_account_venues():
     except OSError:
         pass
     return known
+
+
+def _mirror_valid(raw):
+    """= lib/accounts.mirror_valid: the UI mirror lib.portfolio takes (numeric amounts, well-formed keys)."""
+    try:
+        if not isinstance(raw.get("amounts"), dict) or not isinstance(raw.get("exchanges"), dict):
+            return False
+        [float(v) for v in raw["amounts"].values()]
+        if "contracts" in raw and not isinstance(raw.get("contracts"), dict):
+            return False
+        if "allocations" in raw:
+            rows = raw.get("allocations")
+            if not isinstance(rows, dict) or not all(isinstance(r, dict) for r in rows.values()):
+                return False
+            [float(v) for r in rows.values() for v in r.values()]
+        return True
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _unrunnable(ids):
+    """The ids no reconciler is started for (lib/accounts.unrunnable: a hand-edited second account of a
+    one-per-machine venue, a broker this OS cannot run, a second bare id); none with an older lib."""
+    acc = _accounts_lib()
+    if acc is None or not hasattr(acc, "unrunnable"):
+        return set()
+    try:
+        return set(_in_workspace(acc.unrunnable, sorted(ids)))
+    except Exception as e:
+        _log(f"unrunnable accounts not read ({type(e).__name__})")
+        return set()
 
 
 def _account_rows():
@@ -803,6 +834,12 @@ def _resume_accounts(ids, wait):
         raise RuntimeError("RESTART_STOPPED: the machine restarted — start it with 啟動下單 first")
     for acct in ids:
         _known_account(acct)
+    off = _unrunnable([a for a, r in _account_rows().items() if r.get("bound")]) & set(ids)
+    if off:   # no reconciler runs for them (a hand edit of .env): starting them would start nothing
+        _log(f"resume: {','.join(sorted(off))} skipped — no reconciler runs for them")
+        ids = [a for a in ids if a not in off]
+        if not ids:
+            return f"resumed accounts= (skipped {','.join(sorted(off))}: no reconciler)"
     m = _read_unbind_marker()
     if m and not m.get("held") and m.get("account") in ids:
         raise RuntimeError(f"close_then_unbind is closing {m['account']} — resume once it finishes or stops")
@@ -864,6 +901,9 @@ def _cmd_halt(args):
             return _cmd_account_halt(acct, args.get("reason") or "user request")
         if multi is None:   # cannot tell whose it is: a stop never fails — the whole machine stops
             _log(f"halt {acct}: .env unreadable — the whole machine is paused instead")
+            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
+                return "halted"
     trip_halt(args.get("reason") or "user request", "web")
     return "halted"
 
@@ -4689,7 +4729,10 @@ def _rollover_done():
     marks = []
     # only the accounts that can hold a TW futures family (a TW broker, paper): a crypto account never
     # trades one, and one not running would never mark it
-    for acct in sorted(a for a, r in _account_rows().items() if r.get("bound") and _one_per_machine(venue_traits.venue_of(a))):
+    rows = _account_rows()
+    off = _unrunnable([a for a, r in rows.items() if r.get("bound")])   # no reconciler marks for these
+    for acct in sorted(a for a, r in rows.items() if r.get("bound") and a not in off
+                       and _one_per_machine(venue_traits.venue_of(a))):
         m = _read_state_json(os.path.join("accounts", acct, ROLLOVER_DONE_NAME))
         if m is None:
             return None
@@ -7160,8 +7203,11 @@ def _cmd_close_all(args):
         multi = _multi_account_or_none()
         if multi is None:
             # cannot tell whose it is: never a failed stop, never a close of the wrong account — paused whole
-            from lib.guard import trip_halt
-            trip_halt(f"close {acct}: .env unreadable — the whole machine is paused, nothing closed", "web")
+            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
+            else:
+                from lib.guard import trip_halt
+                trip_halt(f"close {acct}: .env unreadable — the whole machine is paused, nothing closed", "web")
             return "close_all=halted_only"
         if multi:
             return _close_account(acct, "close_all")
