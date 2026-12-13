@@ -593,6 +593,14 @@ before = snap()
 r = store({"env": SIN, "venue": "sinopac", "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("ONE_PER_MACHINE") and snap() == before,
       "L2 a second 永豐: ONE_PER_MACHINE, nothing written", r)
+check(str(cl._new_account_refusal("sinopac", cl._account_rows())).startswith("ONE_PER_MACHINE"),
+      "L2 the venue check asks the lib's rule (add_refusal) before anything is read")
+real_pre = cl._new_account_refusal
+cl._new_account_refusal = lambda venue, rows: None   # taken between the check and the list's lock
+r = store({"env": SIN, "venue": "sinopac", "account": "new"})
+cl._new_account_refusal = real_pre
+check(isinstance(r, ValueError) and str(r).startswith("ONE_PER_MACHINE") and snap() == before,
+      "L2 …and add_account's own refusal under the lock comes back as its code (AccountRefused.code)", r)
 r = run("credentials", {"venue": "capital", "env": {"capital_api_key": "x", "capital_password": "y"}, "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("OS_UNSUPPORTED") and snap() == before,
       "L2 群益 off Windows: OS_UNSUPPORTED, nothing written", r)
