@@ -548,10 +548,11 @@ ACCOUNT_ADDED = "account_added"   # the HALT source of an account added and not 
 _ACCOUNT_PAUSE_KEPT = frozenset(("web", ACCOUNT_ADDED))
 _ACCOUNT_ARG_RE = re.compile(r"[a-z0-9]{2,20}(?:__a[0-9]{1,3})?")
 _SCOPED_ARG_RE = re.compile(r"([a-z0-9]{2,20})__a[0-9]{1,3}")
-# the exchanges an account can be added on (spec §1): auto-wired crypto. A TW broker, paper or an
-# agent-built exchange stays one per machine until its own batch (specs/multi-account-tw-broker-coexist)
+# the crypto exchanges an account can be added on (spec §1; Hyperliquid too, Wei 12-13 second ruling). A TW
+# broker and paper take one each where the workspace lib rules it (lib/accounts.add_refusal, coexist spec);
+# an agent-built exchange never does (_new_account_refusal)
 _ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix",
-                             "hyperliquid"))   # HL: Wei 12-13 second ruling, as every other crypto exchange
+                             "hyperliquid"))
 UPDATE_APP_REFUSAL = ("UPDATE_APP: 這台主機有好幾個交易所帳戶,這個版本的畫面存不了;請更新 app,或改用網頁的自動下單頁 "
                       "(this machine has several exchange accounts — update the app or use the web page)")
 
@@ -618,6 +619,8 @@ def _account_rows():
         # fail-closed: read as "no account", an old-shape bind would evict every account here
         raise RuntimeError(f".env unreadable ({type(e).__name__}) — nothing changed; try again") from None
     known = _known_account_venues()
+    # a dormant venue's bare keys (永豐's odd-lot era, no futures bind here) are nobody's account:
+    # nothing reads, routes or flattens them (lib/accounts.asleep)
     bound = {a for a in bound if _ACCOUNT_ARG_RE.fullmatch(a) and venue_traits.venue_of(a) in known}
 
     def owner(a):
@@ -628,6 +631,9 @@ def _account_rows():
         ids = [x for x in listed if venue_traits.venue_of(x) == a and _ACCOUNT_ARG_RE.fullmatch(str(x))]
         return max(ids, key=lambda x: int(x.rsplit("__a", 1)[1]) if "__a" in x else 1) if ids else a
     bound = {owner(a) for a in bound if _SCOPED_ARG_RE.fullmatch(a) is None or not _fixed_names(a)}
+    # still bare after that (no account listed for it) and dormant: not an account (lib/accounts.asleep)
+    asleep = venue_traits.dormant(WORKSPACE)
+    bound = {a for a in bound if _SCOPED_ARG_RE.fullmatch(a) or a not in asleep}
     out = {}
     for a in sorted(set(listed) | bound):
         if not _ACCOUNT_ARG_RE.fullmatch(str(a)):
@@ -637,6 +643,14 @@ def _account_rows():
                   "kind": r.get("kind") if r.get("kind") in ("normal", "lead") else "normal",
                   "bound": a in bound, "listed": a in listed}
     return out
+
+
+def _multi_account_or_none():
+    """_multi_account, or None when .env cannot be read (a stop then stops the whole machine)."""
+    try:
+        return _multi_account()
+    except RuntimeError:
+        return None
 
 
 def _account_arg(value):
@@ -845,8 +859,11 @@ def _cmd_halt(args):
 
     if "account" in args:
         acct = _account_arg(args.get("account"))
-        if _multi_account():
+        multi = _multi_account_or_none()
+        if multi:
             return _cmd_account_halt(acct, args.get("reason") or "user request")
+        if multi is None:   # cannot tell whose it is: a stop never fails — the whole machine stops
+            _log(f"halt {acct}: .env unreadable — the whole machine is paused instead")
     trip_halt(args.get("reason") or "user request", "web")
     return "halted"
 
@@ -1908,10 +1925,17 @@ def _new_account_refusal(venue, rows):
     (lib/accounts.add_refusal: ONE_PER_MACHINE — a TW broker or paper already here; OS_UNSUPPORTED — a
     broker this OS cannot run). add_account asks it again under its lock."""
     tw = {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC}
+    acc = _accounts_lib()
+    if acc is None or not hasattr(acc, "add_refusal"):
+        # a workspace lib from before TW brokers and paper may sit beside others (this runtime ships first):
+        # crypto only, and never beside a TW broker — that lib's reconcilers would read the broker for all
+        legacy = [r.get("venue") for a, r in rows.items() if r.get("bound") and not _SCOPED_ARG_RE.fullmatch(a)]
+        if venue not in _ACCOUNT_VENUES or any(_fixed_names(v) for v in legacy):
+            return f"SINGLE_ONLY: {venue} cannot be added here until blave agent is updated"
+        return None
     if venue not in _ACCOUNT_VENUES | tw | {"paper"}:
         return f"SINGLE_ONLY: {venue} stays the only account on its machine in this version"
-    acc = _accounts_lib()
-    code = _in_workspace(acc.add_refusal, venue) if acc is not None and hasattr(acc, "add_refusal") else None
+    code = _in_workspace(acc.add_refusal, venue)
     return f"{code}: {venue}" if code else None
 
 
@@ -1931,6 +1955,17 @@ def _same_account_peer(venue, kind, uid, key, others, self_id):
         if (o.get("kind") or "normal") == "normal" and o.get("uid") is not None and str(o["uid"]) == str(uid):
             return a
     return None
+
+
+def _keys_landed(lines_in):
+    """Any of these names in .env now (read again: a failure after the replace leaves them there, and then
+    the account stays listed and paused, as written). Unreadable counts as landed — nothing is undone."""
+    try:
+        with open(os.path.join(WORKSPACE, ".env")) as f:
+            have = {l.split("=", 1)[0].strip().casefold() for l in f.read().splitlines() if "=" in l}
+    except OSError:
+        return True
+    return any(k.casefold() in have for k in lines_in)
 
 
 def _write_account_env(lines_in):
@@ -2067,7 +2102,8 @@ def _cmd_account_credentials(args, env, channel):
     try:
         kept = _write_account_env(lines_in)
     except BaseException:
-        if new:   # no keys landed: the listed row and its pause go too — a retry starts clean (same name)
+        if new and not _keys_landed(lines_in):
+            # no keys landed: the listed row and its pause go too — a retry starts clean (same name)
             _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
             _clear_account_halt(account, "web")
         raise
@@ -4636,17 +4672,21 @@ def _rollover_done():
     """{strategy: record id} of the switches finished — the lib's done-marks. One account: state/'s file.
     Several (coexist spec §6 Q3): each account's process marks its own (state/accounts/<id>/, the
     original account's too — an account that holds nothing of a strategy marks it at once), and a record
-    is finished only when every bound account's mark names it. None = a mark file unreadable."""
+    is finished when every bound account that can hold a TW futures family (a TW broker, paper) marks it;
+    with none such, every record is. None = a mark file unreadable."""
     if not _multi_account():
         return _read_state_json(ROLLOVER_DONE_NAME)
     marks = []
-    for acct in sorted(a for a, r in _account_rows().items() if r.get("bound")):
+    # only the accounts that can hold a TW futures family (a TW broker, paper): a crypto account never
+    # trades one, and one not running would never mark it
+    for acct in sorted(a for a, r in _account_rows().items() if r.get("bound") and _one_per_machine(venue_traits.venue_of(a))):
         m = _read_state_json(os.path.join("accounts", acct, ROLLOVER_DONE_NAME))
         if m is None:
             return None
         marks.append(m)
-    if not marks:
-        return {}
+    if not marks:   # no account here can hold one: every open record has nothing left to roll
+        recs = _read_state_json(ROLLOVER_PATH_NAME) or {}
+        return {n: r.get("id", r.get("at")) for n, r in recs.items() if isinstance(r, dict)}
     return {n: v for n, v in marks[0].items() if all(m.get(n) == v for m in marks[1:])}
 
 
@@ -7107,7 +7147,13 @@ def _cmd_close_all(args):
     e.g. `close_all=restart_stopped:started`."""
     if "account" in args:
         acct = _account_arg(args.get("account"))
-        if _multi_account():
+        multi = _multi_account_or_none()
+        if multi is None:
+            # cannot tell whose it is: never a failed stop, never a close of the wrong account — paused whole
+            from lib.guard import trip_halt
+            trip_halt(f"close {acct}: .env unreadable — the whole machine is paused, nothing closed", "web")
+            return "close_all=halted_only"
+        if multi:
             return _close_account(acct, "close_all")
         _only_account(acct)   # one account here: it is the machine's close — only for that account's id
     return _close_all("close_all")
@@ -7727,16 +7773,20 @@ def _remove_account(acct, clear_book):
                 f.write("\n".join(kept) + "\n")
             _sweep_env_temps()
     _write_ui_cred_manifest(kept)
+    left = []
     if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records, CTPro route
         names = sorted(drop)
-        for fn in (lambda: capital_connect.drop_vault(names), lambda: president_connect.drop_vault(names),
-                   lambda: capital_local.drop_local(names), lambda: sinopac_local.drop_local(names),
-                   lambda: sinopac_service.drop(names, workspace=WORKSPACE),
-                   lambda: _drop_ctpro_route({venue_traits.venue_of(acct)})):
+        for what, fn in (("capital_vault", lambda: capital_connect.drop_vault(names)),
+                         ("president_vault", lambda: president_connect.drop_vault(names)),
+                         ("capital_local", lambda: capital_local.drop_local(names)),
+                         ("sinopac_local", lambda: sinopac_local.drop_local(names)),
+                         ("sinopac_files", lambda: sinopac_service.drop(names, workspace=WORKSPACE)),
+                         ("ctpro_route", lambda: _drop_ctpro_route({venue_traits.venue_of(acct)}))):
             try:
                 fn()
             except Exception as e:
-                _log(f"account {acct}: broker files not dropped ({type(e).__name__})")
+                left.append(what)
+                _log(f"account {acct}: broker files not dropped ({what}: {type(e).__name__})")
     _drop_account_allocations(acct)   # cells first: a failure here leaves it listed, to be deleted again
     _in_workspace(acc.remove_account, acct)
     _release_account_close_rows(acct)
@@ -7757,7 +7807,8 @@ def _remove_account(acct, clear_book):
     if _SCOPED_ARG_RE.fullmatch(acct):
         shutil.rmtree(os.path.join(WORKSPACE, "manager", "accounts", acct), ignore_errors=True)
     _guard_audit("account_removed", account=acct)
-    return f"credentials_remove account={acct}"
+    # the keys are gone either way; what could not be cleaned is said, so it is not taken for done
+    return f"credentials_remove account={acct}" + (f"; broker files left: {','.join(left)}" if left else "")
 
 
 def _promote_account_halt(acct):

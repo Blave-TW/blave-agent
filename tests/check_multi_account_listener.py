@@ -446,6 +446,8 @@ check((a4.get("unbind_after_close") or {}).get("request_id") == "r9" and rep.get
 check([u.get("park_id") for u in a4.get("order_unconfirmed") or []] == ["p1"]
       and (ta.get("binance") or {}).get("order_unconfirmed") == [],
       "H1 its own orders of unknown outcome", a4.get("order_unconfirmed"))
+check((a4.get("halt") or {}).get("user") is True and (a4.get("halt") or {}).get("user_paused") is True,
+      "H1 an account added and not started: halt.user (the web's name) and user_paused both say the user's", a4.get("halt"))
 check(a4.get("deferred_close") == [] and "signals_frozen" in a4, "H1 deferred_close / signals_frozen per account", a4)
 check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a4"]
       and [o.get("account") for o in rep.get("order_errors") or []] == ["binance"],
@@ -580,10 +582,16 @@ def store(a):
         sinopac_service._PENDING["env"] = None
 
 
-r = store(args)
-sid = r.get("account") if isinstance(r, dict) else None
+# the connect flow's own store (runtime/sinopac_service.store): vault and certificate, then the bind
+BUNDLE = {"api_key": "ak", "secret_key": "sk", "ca_password": "cp", "person_id": "A1", "live": False}
+try:
+    r = sinopac_service.store(BUNDLE, b"PFX", local=False, workspace=WS)
+except Exception as e:
+    r = e
+sid = next((a for a in ((read("manager", "accounts.json") or {}).get("accounts") or {}) if a.startswith("sinopac")), None)
 env_text = open(P(".env")).read()
-check(isinstance(sid, str) and sid.startswith("sinopac__a") and "sinopac_api_key=pw:fp" in env_text
+SIN = {k: v for k, v in (l.split("=", 1) for l in env_text.splitlines() if l.startswith("sinopac_"))}
+check(not isinstance(r, Exception) and isinstance(sid, str) and sid.startswith("sinopac__a") and "sinopac_api_key=" + sinopac_service.PW_PREFIX in env_text
       and "SINOPAC__A" not in env_text and "BINANCE_API_KEY=b-key" in env_text
       and (read("state", "accounts", sid, "HALT") or {}).get("source") == "account_added",
       "L1 its keys under their fixed names, its own pause, the others untouched", (r, env_text))
@@ -622,12 +630,14 @@ r = run("amounts", {"allocations": {"tx": {"binance": 0, sid: 1}}})
 cl._sinopac_trades = real_trades
 check(isinstance(r, ValueError) and str(r).startswith("NOT_TXF"),
       "L5 a cell on the 永豐 account is judged as 永豐 (each cell by its account's venue)", r)
-bound = sorted(a for a, rr in cl._account_rows().items() if rr.get("bound"))
-for a in bound[:-1]:
-    write(f"state/accounts/{a}/contract_rollover_done.json", {"tx": "id1"})
-check(cl._rollover_done() == {}, "L6 a switch is finished only when every account marked it", cl._rollover_done())
-write(f"state/accounts/{bound[-1]}/contract_rollover_done.json", {"tx": "id1"})
-check(cl._rollover_done() == {"tx": "id1"}, "L6 …every account marked it: finished", cl._rollover_done())
+bound = sorted(a for a, rr in cl._account_rows().items() if rr.get("bound") and rr["venue"] in ("sinopac", "paper"))
+check(len(bound) == 2, "L6 premise: a 永豐 and a paper account here", bound)
+write(f"state/accounts/{bound[0]}/contract_rollover_done.json", {"tx": "id1"})
+check(cl._rollover_done() == {}, "L6 a switch is finished only when every account that can hold one marked it",
+      cl._rollover_done())
+write(f"state/accounts/{bound[1]}/contract_rollover_done.json", {"tx": "id1"})
+check(cl._rollover_done() == {"tx": "id1"}, "L6 …both marked it: finished (the crypto accounts are not waited on)",
+      cl._rollover_done())
 sent = []
 real_append = pr.events.append
 pr.events.append = lambda kind, payload: sent.append((kind, payload)) or 1
@@ -638,13 +648,74 @@ check(sent and sent[-1][1].get("reason") == "venue", "L7 the watchdog's reason v
 os.remove(P("state", "accounts_runtime_missing"))
 DROPPED = []
 real_drop = sinopac_service.drop
-sinopac_service.drop = lambda names=None, workspace=None: DROPPED.append(sorted(names or []))
+
+
+def _drop_then_fail(names=None, workspace=None):
+    DROPPED.append(sorted(names or []))
+    raise OSError("busy")
+
+
+sinopac_service.drop = _drop_then_fail
 r = run("credentials_remove", {"account": sid})
 sinopac_service.drop = real_drop
 env_text = open(P(".env")).read()
 check(isinstance(r, str) and "sinopac_" not in env_text and "BINANCE_API_KEY" in env_text and DROPPED
       and "sinopac_api_key" in DROPPED[-1] and sid not in ((read("manager", "accounts.json") or {}).get("accounts") or {}),
-      "L8 永豐 removed: its fixed-name keys out, its vault and worker files dropped, off the list", (r, DROPPED))
+      "L8 永豐 removed: its fixed-name keys out, its vault and worker files asked to go, off the list", (r, DROPPED))
+check(isinstance(r, str) and "broker files left: sinopac_files" in r,
+      "L8 …files that could not be removed are said in the ack, not taken for done", r)
+
+real_write = cl._write_account_env
+
+
+def _write_then_fail(lines):
+    real_write(lines)
+    raise OSError("fsync")
+
+
+cl._write_account_env = _write_then_fail
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-4"), "account": "new", "name": "Late"})
+cl._write_account_env = real_write
+late = [a for a, rr in ((read("manager", "accounts.json") or {}).get("accounts") or {}).items() if rr.get("name") == "Late"]
+check(isinstance(r, OSError) and late and os.path.exists(P("state", "accounts", late[0], "HALT")),
+      "L9 a failure after the keys landed: nothing undone (the account stays listed and paused)", (r, late))
+if late:
+    run("credentials_remove", {"account": late[0]})
+
+# ── M 複稽 B, C, the stop fallback ──────────────────────────────────────────────────────────────
+import types  # noqa: E402
+real_lib = cl._accounts_lib
+cl._accounts_lib = lambda: types.SimpleNamespace()   # a workspace lib from before add_refusal
+crypto_rows = {"binance": {"venue": "binance", "bound": True}}
+tw_rows = {"sinopac": {"venue": "sinopac", "bound": True}}
+got = [cl._new_account_refusal("sinopac", crypto_rows), cl._new_account_refusal("paper", crypto_rows),
+       cl._new_account_refusal("okx", crypto_rows), cl._new_account_refusal("okx", tw_rows)]
+cl._accounts_lib = real_lib
+check(str(got[0]).startswith("SINGLE_ONLY") and str(got[1]).startswith("SINGLE_ONLY") and got[2] is None
+      and str(got[3]).startswith("SINGLE_ONLY"),
+      "M1 an old workspace lib: no 永豐 or paper added, no crypto beside a TW broker; crypto beside crypto goes", got)
+with open(P(".env"), "w") as f:
+    f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n"
+            "sinopac_api_key=old\nsinopac_secret_key=old\n")
+for f in ("manager/accounts.json", "manager/amounts.ui.json", "manager/portfolio_config.json"):
+    if os.path.exists(P(*f.split("/"))):
+        os.remove(P(*f.split("/")))
+write("manager/portfolio_config.json", {"amounts": {"s1": 1}, "exchanges": {"s1": "binance"}})
+check("sinopac" in cl.venue_traits.dormant(WS) and set(a for a, r_ in cl._account_rows().items() if r_.get("bound")) == {"binance"},
+      "M2 永豐's dormant odd-lot keys are no account", cl._account_rows())
+r = run("amounts", {"allocations": {"s1": {"binance": 10}}})
+check(isinstance(r, str) and (read("manager", "portfolio_config.json") or {}).get("amounts") == {"s1": 10.0},
+      "M2 …so a save beside them goes (no BAD_ROUTE)", r)
+os.chmod(P(".env"), 0)
+r1 = run("halt", {"account": "binance"})
+had = os.path.exists(P("state", "HALT"))
+if had:
+    os.remove(P("state", "HALT"))
+r2 = run("close_all", {"account": "binance"})
+os.chmod(P(".env"), 0o600)
+check(r1 == "halted" and had and r2 == "close_all=halted_only" and os.path.exists(P("state", "HALT")),
+      "M3 .env unreadable: a stop of one account stops the whole machine instead of failing", (r1, r2))
+os.remove(P("state", "HALT"))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

@@ -378,6 +378,8 @@ EXEMPT = [
      'own', 'read-back of the .handoff temp this call just wrote with O_EXCL, before renaming it'),
     ('runtime/command_listener.py', '_account_rows', 'os.path.join(WORKSPACE, ".env")',
      'env', '.env read by its only replacer (key names only); a failed read counts no account bound here'),
+    ('runtime/command_listener.py', '_keys_landed', 'os.path.join(WORKSPACE, ".env")',
+     'env', '.env read by its only replacer; unreadable counts as landed (nothing undone)'),
     ('runtime/command_listener.py', '_write_account_env', 'path',
      'env', 'the .env command_listener itself replaces (only writer), read under _env_lock; a failed read fails loudly'),
     ('runtime/command_listener.py', '_remove_account', 'path',
