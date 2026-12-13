@@ -8,20 +8,24 @@ included. Its notice goes away on one click.
   H  the throttle: the measured sequence (2 / -1 every 0.3 s, last 0) lands at most CHURN_MAX changes
      per window; a CTPro that reads every second and disables on its 3rd change inside 30 s never
      trips on any sequence the writer is handed; the last target always lands (deferred, never
-     dropped); a close is never the one stuck behind two entries; MIN_GAP_S over CTPro's read
+     dropped); a close is never the one stuck behind two entries; MIN_GAP_S over CTPro's read; a flip
+     lands 0 first and the other side a full window later, never in one write (Wei 12-13)
   U  a user close (flatten / close_symbol) waits for its turn outside the product's lock and lands
   D  UserStrategy (the primary) / today's log say a Blave strategy is off: reported once per time off,
      audited, a ctpro_lag P1 row from the reconciler; on again in UserStrategy ends it; read only;
      nothing read while the route is off
-  K  GRACE_S still covers a missed read and the follow time T5 measured
+  K  GRACE_S still covers a missed read and the follow time T5 measured; the CTPro model below trips no
+     later than the real one did on the reads in its log
 
-The XML around the measured field names and message is not measured (待確認 against a copy of the real
-files): the fixtures carry the measured text verbatim inside two plausible shapes.
+Fixtures: tests/fixtures/ctpro_t5 holds CTPro's own UserStrategy and log of 12-11, copied from the test
+box byte for byte (the log's account number and equity replaced by same-length fakes). Every other DB or
+log shape below is made from those bytes; an attribute shape, UTF-16 and Big5 are tolerance, not measured.
 No network, no broker, no Windows. Run: cd blave-agent && python3 tests/check_ctpro_t5.py
 """
 import json
 import os
 import random
+import re
 import sys
 import tempfile
 import time
@@ -39,6 +43,9 @@ os.makedirs(os.path.join(HOME, "DB"))
 os.makedirs(os.path.join(HOME, "Log"))
 DB = os.path.join(HOME, "DB", "UserStrategy")
 LOGS = os.path.join(HOME, "Log")
+FIX = os.path.join(ROOT, "tests", "fixtures", "ctpro_t5")
+REAL_DB = open(os.path.join(FIX, "UserStrategy"), "rb").read()
+REAL_LOG = open(os.path.join(FIX, "20261211"), "rb").read()
 
 from lib import ctpro_route as cr  # noqa: E402
 from lib import guard  # noqa: E402
@@ -135,18 +142,48 @@ class CTPro:
     def __init__(self):
         self.seen, self.changes, self.off, self.next_read = None, [], False, CLOCK[0] + random.random()
 
+    def see(self, at, v):
+        if self.off or v is None or v == self.seen:
+            return
+        if self.seen is not None:
+            self.changes.append(at)
+            if len([c for c in self.changes if at - c < 30]) >= 3:
+                self.off = at
+        self.seen = v
+
     def run_to(self, t):
         while self.next_read <= t:
-            if not self.off:
-                v = in_file()
-                if v is not None and v != self.seen:
-                    if self.seen is not None:
-                        self.changes.append(self.next_read)
-                        recent = [c for c in self.changes if self.next_read - c < 30]
-                        if len(recent) >= 3:
-                            self.off = True
-                    self.seen = v
+            self.see(self.next_read, in_file())
             self.next_read += random.uniform(0.49, 1.03)
+
+
+def real_reads():
+    """[(seconds of the day, position)] of every 策略[讀檔] in the real log, and the time of 停用策略."""
+    reads, off = [], None
+    for rec in re.findall(r"<Log>(.*?)</Log>", REAL_LOG.decode("utf-8"), re.S):
+        h, m, sec = re.search(r"<時間>(\d+):(\d+):([\d.]+)</時間>", rec).groups()
+        t = int(h) * 3600 + int(m) * 60 + float(sec)
+        hit = re.search(r"策略\[讀檔\]:Blave_TMF，價格:0 ，部位:(-?\d+)", rec)
+        if hit:
+            reads.append((t, int(hit.group(1))))
+        if "停用策略: Blave_TMF" in rec and off is None:
+            off = t
+    return reads, off
+
+
+reads, real_off = real_reads()
+model = CTPro()
+model.seen = 0
+for t, v in reads:
+    model.see(t, v)
+check([v for _, v in reads] == [1, 2, -1, 2, -1] and real_off is not None
+      and model.off is not False and model.off <= real_off,
+      f"K4 the real log's reads (0 → 1 → 2, then 2 ↔ -1 three times): CTPro switched it off at {real_off}, "
+      f"the model by {model.off}")
+warn = re.search(r"最近 (\d+) 秒內.*?共 (\d+) 次變化", REAL_LOG.decode("utf-8"))
+check(warn and cr.CHURN_WINDOW_S > int(warn.group(1)) and cr.CHURN_MAX < int(warn.group(2)),
+      f"K5 CTPro's own warning in the real log ({warn and warn.group(0)}): the window is longer and the "
+      f"changes fewer ({cr.CHURN_WINDOW_S:g} s, {cr.CHURN_MAX})")
 
 
 def drive(targets, step):
@@ -287,11 +324,70 @@ CLOCK[0] += 100
 put(2)
 CLOCK[0] += 100
 t0 = CLOCK[0]
+if os.path.exists("manager/order_errors.json"):
+    os.remove("manager/order_errors.json")
+ctp = CTPro()
+ctp.seen = 2
 rc._ctpro_place("capital", "TMF", -2, True)
 rc._ctpro_place("capital", "TMF", -1, False)
 d = row().get("deferred") or {}
 check(in_file() == 0 and d.get("target") == -1 and abs(d.get("due", 0) - (t0 + cr.CHURN_WINDOW_S)) < 1e-6,
-      f"H19 a flip: the close leg's 0 lands, the new side waits a full window ({d}) — flat that long (Wei to rule)")
+      f"H19 a flip: the close leg's 0 lands, the new side waits a full window ({d}) — flat that long (Wei 12-13)")
+CLOCK[0] = d["due"] - 0.1
+ctp.run_to(CLOCK[0])
+wake, fired = rc._ctpro_wake(CLOCK[0], set())
+held = in_file()
+CLOCK[0] = d["due"]
+ctp.run_to(CLOCK[0])
+wake2, fired = rc._ctpro_wake(CLOCK[0], fired)
+if wake2:
+    rc._ctpro_place("capital", "TMF", -1, False)
+CLOCK[0] += 60
+ctp.run_to(CLOCK[0])
+check(not wake and held == 0 and wake2 and in_file() == -1 and not row().get("deferred") and not ctp.off
+      and not os.path.exists("manager/order_errors.json"),
+      f"H20 …0 until the due round, -1 at it; CTPro never trips, no lag row while flat "
+      f"({held}, {in_file()}, {ctp.changes})")
+
+
+def flip_direct(start, to, gap):
+    """A flip handed to write_target in one call (base 0, as _ctpro_place sizes an entry) `gap` s after
+    `start` landed: what the file shows right after, the deferral, and the file at its due round."""
+    reset()
+    put(0)
+    CLOCK[0] += 100
+    put(start)
+    CLOCK[0] += gap
+    ctp = CTPro()
+    ctp.seen = start
+    first = put(to)
+    after = in_file()
+    seen = [after]
+    for _ in range(4):
+        dues = cr.deferred_dues()
+        if not dues:
+            break
+        CLOCK[0] = dues[0] - 0.1
+        ctp.run_to(CLOCK[0])
+        seen.append(in_file())
+        CLOCK[0] = dues[0]
+        ctp.run_to(CLOCK[0])
+        put(to)
+        seen.append(in_file())
+    CLOCK[0] += 60
+    ctp.run_to(CLOCK[0])
+    return first, after, seen, ctp
+
+
+for start, to in ((2, -1), (-2, 1)):
+    first, after, seen, ctp = flip_direct(start, to, 100)
+    check(first.get("deferred") and after == 0 and seen == [0, 0, to] and not ctp.off
+          and [t for _, t in row()["hist"]][-2:] == [0, to]
+          and abs(row()["hist"][-1][0] - row()["hist"][-2][0] - cr.CHURN_WINDOW_S) < 1e-6,
+          f"H21 {start} → {to} in one write_target: 0 lands at once, {to} a full window later ({seen})")
+first, after, seen, ctp = flip_direct(2, -1, 1)
+check(first.get("deferred") and after == 2 and seen == [2, 2, 0, 0, -1] and not ctp.off,
+      f"H22 …with the 0 itself held by MIN_GAP_S: still 0 first, then -1 a window after it ({seen})")
 
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
@@ -323,52 +419,63 @@ check(not row().get("deferred"), "U2 …and the reconciler's deferred target is 
 
 # ── D: CTPro switched a strategy off ─────────────────────────────────────────
 print("== D CTPro strategy state")
-# measured: the field names and values; the wrapper elements are a guess (待確認)
-DB_ELEMENTS = """<?xml version="1.0" standalone="yes"?>
-<NewDataSet>
-  <UserStrategy>
-    <Name>Blave_TMF</Name>
-    <狀態Status>{tmf}</狀態Status>
-    <狀態備註>{note}</狀態備註>
-  </UserStrategy>
-  <UserStrategy>
-    <Name>Blave_TXF</Name>
-    <狀態Status>true</狀態Status>
-    <狀態備註 />
-  </UserStrategy>
-  <UserStrategy>
-    <Name>MyOwn_TMF</Name>
-    <狀態Status>false</狀態Status>
-    <狀態備註>連續下單</狀態備註>
-  </UserStrategy>
-</NewDataSet>
-"""
-DB_ATTRS = """<?xml version="1.0" encoding="utf-8"?>
-<Strategies><Item 策略="Blave_MXF" 狀態Status="False" 狀態備註="連續下單" /></Strategies>
-"""
-# measured message text (T5 log 20261211); the element around it is a guess (待確認)
-LOG_READ = "<Log Time=\"08:40:53.450\" Type=\"策略\">策略[讀檔]:Blave_TMF，價格:0 ，部位:2</Log>\n"
-LOG_WARN = ("<Log Time=\"08:40:55.492\" Type=\"異常\">偵測到策略【Blave_TMF】出現規律部位震盪。最近 30 秒內，"
-            "部位在【2 ↔ -1】之間反覆切換，共 3 次變化，平均間隔約 0.8 秒</Log>\n")
-LOG_OFF = "<Log Time=\"08:40:55.493\" Type=\"異常\">連續下單啟動防呆機制 - 停用策略: Blave_TMF</Log>\n"
+# UserStrategy as CTPro wrote it (12-11: Blave_TMF off by 連續下單); the other states are made from it
+DB_REC = REAL_DB[REAL_DB.index(b"  <ST_Strategy>"):REAL_DB.index(b"</DocumentElement>")]
+DB_HEAD, DB_TAIL = REAL_DB[:REAL_DB.index(b"  <ST_Strategy>")], REAL_DB[REAL_DB.index(b"</DocumentElement>"):]
+OFF_FIELDS = "<狀態Status>false</狀態Status>\r\n    <狀態備註>連續下單</狀態備註>".encode()
+assert DB_REC.count(b"<\xe7\xad\x96\xe7\x95\xa5>Blave_TMF<") == 1 and DB_REC.count(OFF_FIELDS) == 1
 
 
-def write_db(text, codec="utf-8"):
+def db_rec(name, on=False, note="連續下單"):
+    fields = (f"<狀態Status>{'true' if on else 'false'}</狀態Status>\r\n    "
+              + (f"<狀態備註>{note}</狀態備註>" if note else "<狀態備註 />")).encode()
+    return (DB_REC.replace("<策略>Blave_TMF<".encode(), f"<策略>{name}<".encode())
+            .replace(OFF_FIELDS, fields))
+
+
+def db_bytes(tmf_on=False, note="連續下單"):
+    """Blave_TMF as given, Blave_TXF on, someone's own MyOwn_TMF off: the real record three times."""
+    return DB_HEAD + db_rec("Blave_TMF", tmf_on, note) + db_rec("Blave_TXF", True, "") \
+        + db_rec("MyOwn_TMF", False) + DB_TAIL
+
+
+# the log as CTPro wrote it: a DataSet it rewrites whole, a new <Log> going in before </NewDataSet>
+LOG_HEAD = REAL_LOG[:REAL_LOG.index(b"  <Log>")]
+LOG_TAIL = b"</NewDataSet>"
+assert REAL_LOG.endswith(LOG_TAIL) and REAL_LOG.count(b"\r\n") == REAL_LOG.count(b"\n")
+LOG_RECS = re.findall(rb"  <Log>\r\n.*?  </Log>\r\n", REAL_LOG[len(LOG_HEAD):], re.S)
+assert LOG_HEAD + b"".join(LOG_RECS) + LOG_TAIL == REAL_LOG
+
+
+def rec_with(text):
+    hits = [i for i, r in enumerate(LOG_RECS) if text.encode() in r]
+    assert len(hits) == 1, text
+    return hits[0]
+
+
+OFF_AT = rec_with("連續下單啟動防呆機制 - 停用策略: Blave_TMF")
+WARN = LOG_RECS[rec_with("出現規律部位震盪")]
+OFF = LOG_RECS[OFF_AT]
+READ = LOG_RECS[rec_with("部位:1<")]
+
+
+def log_bytes(recs):
+    return LOG_HEAD + b"".join(recs) + LOG_TAIL
+
+
+def write_db(raw):
     with open(DB, "wb") as f:
-        f.write(text.encode(codec))
+        f.write(raw)
 
 
 def log_path(day=None):
     return os.path.join(LOGS, time.strftime("%Y%m%d", time.localtime(day or CLOCK[0])))
 
 
-def append_log(text, codec="utf-8", path=None):
-    p = path or log_path()
-    new = not os.path.exists(p)
-    with open(p, "ab") as f:
-        if new and codec == "utf-16":
-            f.write(b"\xff\xfe")
-        f.write(text.encode("utf-16-le" if codec == "utf-16" else codec))
+def write_log(raw, path=None):
+    """CTPro's rewrite of the whole file (replaced in place, as a DataSet's WriteXml does)."""
+    with open(path or log_path(), "wb") as f:
+        f.write(raw)
 
 
 def clear_ctpro():
@@ -381,16 +488,26 @@ def watch_route(venue="capital"):
     route(venue, ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
 
 
-st = cr.strategy_status(DB_ELEMENTS.format(tmf="false", note="連續下單").encode())
+st = cr.strategy_status(REAL_DB)
+check(st == {"Blave_TMF": (False, "連續下單")},
+      f"D1 the real UserStrategy (12-11, after CTPro's guard): Blave_TMF off, note 連續下單 ({st})")
+st = cr.strategy_status(db_bytes())
 check(st == {"Blave_TMF": (False, "連續下單"), "Blave_TXF": (True, "")},
-      f"D1 UserStrategy as child elements: Blave's names only, 狀態Status / 狀態備註 read ({st})")
+      f"D1b …three records made from it: Blave's names only, an empty note read as '' ({st})")
+DB_ATTRS = """<?xml version="1.0" encoding="utf-8"?>
+<DocumentElement><ST_Strategy 策略="Blave_MXF" 狀態Status="False" 狀態備註="連續下單" /></DocumentElement>
+"""
 st = cr.strategy_status(DB_ATTRS.encode("utf-8"))
-check(st == {"Blave_MXF": (False, "連續下單")}, f"D2 …as attributes, False in any case ({st})")
-check(cr.strategy_status(DB_ELEMENTS.format(tmf="false", note="連續下單").encode("utf-16")) is not None
-      and cr.strategy_status(DB_ATTRS.replace("utf-8", "big5").encode("cp950")) == {"Blave_MXF": (False, "連續下單")},
-      "D3 …UTF-16 with a BOM, Big5 by its declaration")
+check(st == {"Blave_MXF": (False, "連續下單")}, f"D2 tolerance: the fields as attributes, False in any case ({st})")
+real_text = REAL_DB.decode("utf-8")
+check(cr.strategy_status(b"\xff\xfe" + real_text.encode("utf-16-le")) == {"Blave_TMF": (False, "連續下單")}
+      and cr.strategy_status(real_text.replace('standalone="yes"', 'encoding="big5" standalone="yes"')
+                             .encode("cp950")) == {"Blave_TMF": (False, "連續下單")},
+      "D3 tolerance: the real file as UTF-16 with a BOM, and as Big5 by its declaration")
 check(cr.strategy_status(b'<!DOCTYPE x [<!ENTITY a "aaaa">]><x>&a;</x>') is None
-      and cr.strategy_status(b"<not xml") is None, "D4 a DOCTYPE / entity or broken XML: no verdict")
+      and cr.strategy_status(b"<not xml") is None
+      and cr.strategy_status(REAL_DB[:len(REAL_DB) // 2]) is None,
+      "D4 a DOCTYPE / entity, broken XML or the real file cut in half: no verdict")
 
 reset()
 clear_ctpro()
@@ -398,68 +515,84 @@ watch_route()
 put(0)
 CLOCK[0] += 100
 put(-1)
-write_db(DB_ELEMENTS.format(tmf="false", note="連續下單"))
+write_db(REAL_DB)
 new = cr.check_disabled("capital")
 check([(n["root"], n["note"], n["by"], n["target"]) for n in new] == [("TMF", "連續下單", "db", -1)]
       and len(audits("ctpro_disabled")) == 1,
-      f"D5 UserStrategy 狀態Status=false for Blave_TMF: reported with its note and Blave's last target ({new})")
+      f"D5 the real UserStrategy: Blave_TMF reported with its note and Blave's last target ({new})")
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_disabled")) == 1,
       "D6 …once per time off (the next poll reports nothing)")
-write_db(DB_ELEMENTS.format(tmf="true", note=""))
+write_db(db_bytes(tmf_on=True, note=""))
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1, "D7 on again: ended, audited")
-write_db(DB_ELEMENTS.format(tmf="false", note="連續下單"))
+write_db(REAL_DB)
 check([n["root"] for n in cr.check_disabled("capital")] == ["TMF"], "D8 off a second time: reported again")
 
 reset()
 clear_ctpro()
 watch_route()
-append_log(LOG_READ + LOG_WARN)
-check(cr.check_disabled("capital") == [], "D9 the log's read lines and the oscillation warning alone: nothing")
-append_log(LOG_OFF)
+write_log(log_bytes(LOG_RECS[:OFF_AT]))
+check(cr.check_disabled("capital") == [],
+      "D9 the real log up to the 停用 entry (its reads, orders and the oscillation warning): nothing")
+write_log(REAL_LOG)
 new = cr.check_disabled("capital")
 check([(n["root"], n["by"]) for n in new] == [("TMF", "log")],
-      f"D10 no UserStrategy: today's log 「連續下單啟動防呆機制 - 停用策略: Blave_TMF」 reports it ({new})")
+      f"D10 no UserStrategy: CTPro rewrites the log with 「停用策略: Blave_TMF」 in it — reported ({new})")
 check(cr.check_disabled("capital") == [], "D11 …once (the log is read from where it stopped)")
-write_db(DB_ELEMENTS.format(tmf="true", note=""))
+write_db(db_bytes(tmf_on=True, note=""))
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1,
       "D12 UserStrategy shows it on: ended (UserStrategy decides)")
-append_log(LOG_OFF.replace("55.493", "59.000"))
-check(cr.check_disabled("capital") == [], "D13 UserStrategy on, a new log line says off: UserStrategy wins")
+write_log(REAL_LOG[:-len(LOG_TAIL)] + OFF + LOG_TAIL)
+check(cr.check_disabled("capital") == [], "D13 UserStrategy on, a new 停用 entry in the log: UserStrategy wins")
 
 reset()
 clear_ctpro()
 watch_route()
-append_log(LOG_READ + "<Log Type=\"異常\">連續下單啟動防呆機制 - 停用策略: Blave_TMFX</Log>\n"
-           + "<Log Type=\"異常\">連續下單啟動防呆機制 - 停用策略: Other_TMF</Log>\n")
+write_db(REAL_DB)
+write_log(REAL_LOG)
+check([(n["root"], n["by"]) for n in cr.check_disabled("capital")] == [("TMF", "db")],
+      "D13b both real files: one report, UserStrategy's")
+
+reset()
+clear_ctpro()
+watch_route()
+recs = [READ, OFF.replace(b"Blave_TMF<", b"Blave_TMFX<"), OFF.replace(b"Blave_TMF<", b"Other_TMF<")]
+write_log(log_bytes(recs))
 check(cr.check_disabled("capital") == [], "D14 another strategy's name (or a longer one): nothing")
-append_log("<Log Type=\"異常\">連續下單啟動防呆機制 - 停用策略: Blave_MXF")   # the line is still being written
-check(cr.check_disabled("capital") == [], "D15 a line without its end yet is left for the next read")
-append_log("</Log>\n")
+mxf = OFF.replace(b"Blave_TMF<", b"Blave_MXF<")
+cut = mxf.index("停用策略".encode()) + 10
+write_log(log_bytes(recs)[:-len(LOG_TAIL)] + mxf[:cut])   # CTPro caught mid-rewrite
+check(cr.check_disabled("capital") == [], "D15 an entry whose line has no end yet is left for the next read")
+write_log(log_bytes(recs + [mxf]))
 check([n["root"] for n in cr.check_disabled("capital")] == ["MXF"], "D16 …and read once it ends")
 
 for codec in ("utf-16", "cp950"):
     reset()
     clear_ctpro()
     watch_route()
-    append_log(LOG_READ * 3 + LOG_OFF.replace("TMF", "TXF"), codec=codec)
-    check([n["root"] for n in cr.check_disabled("capital")] == ["TXF"], f"D17 a {codec} log reads the same")
+    text = log_bytes([READ] * 3 + [OFF.replace(b"Blave_TMF<", b"Blave_TXF<")]).decode("utf-8")
+    if codec == "utf-16":
+        raw = b"\xff\xfe" + text.encode("utf-16-le")
+    else:
+        raw = text.replace('standalone="yes"', 'encoding="big5" standalone="yes"').encode("cp950", "replace")
+    write_log(raw)
+    check([n["root"] for n in cr.check_disabled("capital")] == ["TXF"], f"D17 tolerance: a {codec} log reads the same")
 
 reset()
 clear_ctpro()
 watch_route()
 yesterday = log_path()
-append_log(LOG_READ, path=yesterday)
+write_log(log_bytes(LOG_RECS[:OFF_AT]), path=yesterday)
 cr.check_disabled("capital")
-append_log(LOG_OFF, path=yesterday)
+write_log(REAL_LOG, path=yesterday)
 CLOCK[0] += 86400
-append_log(LOG_READ)
+write_log(log_bytes([READ]))
 check([n["root"] for n in cr.check_disabled("capital")] == ["TMF"],
       "D18 past midnight: the rest of yesterday's log is read before today's")
 
 reset()
 clear_ctpro()
-write_db(DB_ELEMENTS.format(tmf="false", note="連續下單"))
-append_log(LOG_OFF)
+write_db(REAL_DB)
+write_log(REAL_LOG)
 before = os.stat(DB).st_mtime_ns, open(DB, "rb").read(), open(log_path(), "rb").read()
 watch_route()
 cr.check_disabled("capital")
@@ -468,20 +601,19 @@ check((os.stat(DB).st_mtime_ns, open(DB, "rb").read(), open(log_path(), "rb").re
       and sorted(os.listdir(LOGS)) == [os.path.basename(log_path())],
       "D19 CTPro's files are only read: same bytes, same mtime, nothing added beside them")
 
-reset()
-clear_ctpro()
-watch_route()
 cr.LOG_MAX_READ = 500   # Blave started long after CTPro: more new log than one read takes
-for cut in range(len(LOG_WARN.encode())):   # the skip lands at every byte of a line, inside characters too
+assert len(OFF) + len(LOG_TAIL) < cr.LOG_MAX_READ < len(WARN) + len(OFF)
+for cut in range(len(WARN)):   # the skip lands at every byte of the warning entry, inside characters too
     reset()
     clear_ctpro()
     watch_route()
-    append_log(LOG_WARN * 20 + "x" * cut + LOG_OFF)
+    write_log(log_bytes(LOG_RECS[:OFF_AT - 1] + [WARN] * 20)[:-len(LOG_TAIL)] + b" " * cut + OFF + LOG_TAIL)
     hit = [n["root"] for n in cr.check_disabled("capital")]
     if hit != ["TMF"]:
         break
 cr.LOG_MAX_READ = 1 << 20
-check(hit == ["TMF"], f"D27 a read that skips ahead starts at a whole line: the line after it is read ({hit})")
+check(hit == ["TMF"], f"D27 a read that skips ahead starts at a whole line: the real 停用 entry after it is read "
+                      f"({hit}, skip at byte {cut})")
 
 real_read_db = cr._read_db
 touched = []
@@ -518,7 +650,7 @@ watch_route()
 put(0)
 CLOCK[0] += 100
 put(2)
-write_db(DB_ELEMENTS.format(tmf="false", note="連續下單"))
+write_db(REAL_DB)
 if os.path.exists("manager/order_errors.json"):
     os.remove("manager/order_errors.json")
 rc._ctpro_tamper_poll()

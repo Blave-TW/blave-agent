@@ -29,11 +29,13 @@ order libs behave as before.
   check_disabled(venue) the reconciler's every poll: CTPro's own record of our strategies (UserStrategy,
                       else today's log) says one is off — CTPro follows that file no more (a lag, P1).
 
-Throttle (T5 12-11, CTPro v4.1.83): CTPro reads each file about once a second and switches a strategy
-off for good once its position changed 3 times inside 30 s (「連續下單啟動防呆機制 - 停用策略」);
-every later target is ignored, the close to 0 included. write_target lands at most CHURN_MAX changes
-per CHURN_WINDOW_S and MIN_GAP_S apart; a target that would go past that is deferred (the latest one
-wins) and written once due — the reconciler's round at `deferred_dues`, a user close waits for it.
+Throttle (T5 12-11, CTPro v4.1.83, its log in tests/fixtures/ctpro_t5): CTPro reads each file about once
+a second and switches a strategy off for good once it sees the position go back and forth 3 times inside
+30 s (it logged 1 → 2, then 2 ↔ -1 three times, as 「共 3 次變化」 and 「停用策略」); every later target is
+ignored, the close to 0 included. write_target lands at most CHURN_MAX changes of any kind per
+CHURN_WINDOW_S and MIN_GAP_S apart; a target that would go past that is deferred (the latest one wins)
+and written once due — the reconciler's round at `deferred_dues`, a user close waits for it. A flip
+lands 0 first and the other side about CHURN_WINDOW_S later (Wei 12-13).
 
 A write is not a fill: CTPro sends it and the account read says when it is there.
 
@@ -757,8 +759,8 @@ def _hist(row):
 
 def churn_due(hist, shown, target, now):
     """None when CTPro may see `shown` → `target` now, else the time it may. Counts every change of the
-    position, not only a turn: T5 measured CHURN_MAX + 1 changes back and forth, and whether CTPro also
-    counts a one-way run (1 → 2 → 3) is not measured. A move away from 0 leaves the window's last change
+    position, not only a turn: T5's log shows CTPro counting CHURN_MAX + 1 changes back and forth (the
+    1 → 2 before them left out), and a one-way run (1 → 2 → 3) alone is not measured. A move away from 0 leaves the window's last change
     free, so a close is never the one waiting a full window behind two entries. A time over a window
     ahead of `now` (the clock went back) is dropped: kept, it would hold every write until the clock
     caught up."""
@@ -860,6 +862,13 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         return {"written": False, "content": content}
     shown = base if now is None else now
     hist = _hist(row) if _recorded(row, folder) else []
+    if shown and target and (shown > 0) != (target > 0):
+        # a flip never lands in one write: 0 first, the other side once an entry from 0 is due
+        due = churn_due(hist, shown, 0, _now())
+        if due is not None:
+            return _defer(venue, root, row, target, base, source, due, content)
+        _write_locked(venue, root, 0, base, source, lots_cap, folder)
+        return _write_locked(venue, root, target, base, source, lots_cap, folder)
     due = churn_due(hist, shown, target, _now()) if target != shown else None
     if due is not None:
         return _defer(venue, root, row, target, base, source, due, content)
@@ -893,8 +902,9 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     return {"written": True, "content": content}
 
 
-# CTPro's own files, read only. T5 12-11 measured the field names and the message, not the XML around them:
-# the parse takes the fields as attributes or as child elements (待確認 against a copy of the real files)
+# CTPro's own files, read only. T5 12-11's copies (tests/fixtures/ctpro_t5): UserStrategy is a .NET DataSet,
+# one <ST_Strategy> per strategy with the fields as child elements (the name in <策略>); the log is a DataSet
+# CTPro rewrites whole, one <Log> per entry, the text in <訊息> on one line. Attributes are read as well.
 CTPRO_HOME = r"C:\Program Files\CTPro"
 USER_STRATEGY_PATH = CTPRO_HOME + r"\DB\UserStrategy"
 LOG_DIR = CTPRO_HOME + r"\Log"
@@ -978,8 +988,8 @@ def _log_file(log_dir, now):
 
 def _scan_log(path, offset):
     """(names CTPro logged as disabled, the new offset) in `path` from `offset`: whole lines only (the one
-    being written is read next time), at most LOG_MAX_READ (older lines are skipped; UserStrategy keeps
-    the state)."""
+    being written, and the closing </NewDataSet> CTPro moves down on each rewrite, are read next time), at
+    most LOG_MAX_READ (older lines are skipped; UserStrategy keeps the state)."""
     size = os.path.getsize(path)
     if offset > size:
         offset = 0   # a new file under the same name

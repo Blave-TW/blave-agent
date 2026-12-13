@@ -1,0 +1,23 @@
+<?xml version="1.0" standalone="yes"?>
+<DocumentElement>
+  <ST_Strategy>
+    <選取Img>iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABGdBTUEAALGPC/xhBQAAAE9JREFUSEtjGAUkgfbeaQeA+D9FuG/afqhxmACrBjIw1DhMQFABATBqAUEwagFBMGoBQTBqAUEweCygFEONwwRAScorHKAZUONGATGAgQEAxO1TlL+APAgAAAAASUVORK5CYII=</選取Img>
+    <選取>0</選取>
+    <商品>TMF1</商品>
+    <策略>Blave_TMF</策略>
+    <進場日期>0</進場日期>
+    <進場均價>0</進場均價>
+    <當前部位>-1</當前部位>
+    <目前損益>0</目前損益>
+    <報價>0</報價>
+    <最大口數>2</最大口數>
+    <Path>C:\Blave-CTPro\</Path>
+    <績效值>0</績效值>
+    <狀態Status>false</狀態Status>
+    <狀態備註>連續下單</狀態備註>
+    <狀態Img>iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAAABGdBTUEAALGPC/xhBQAAAOlJREFUSEvdlMsRwjAMRNWDk7qgBDqCDqCjpANycNIGSJ4NNo7Gn2R8gJ3ZS/y0msgf+n/Zni6zofvc0cB+wYP7ZugErF6LoTMHPINQ3cwIi7IyWUM3NSxh29EV5WntCV8ttYjR5caiFNY4OS4GprggNDDh1HVn3hNg33KnRSsIDDTdgK3+xdLTQ4NDA8034CygXrwwxmBsoNkG7AGolwJtDLSK/UiDYgPd3SA7ogqPiPUq2eRSq5vc/JiKePH4ReMMYFs1fypETR+7Vbue69LwVRhXck/gKTuWlKQYRzi8J6N8OxT8IyJ6A9Z8Woy6iABPAAAAAElFTkSuQmCC</狀態Img>
+    <更新時間>1211084055</更新時間>
+    <Blave>Blave</Blave>
+    <BlaveRanking>1</BlaveRanking>
+  </ST_Strategy>
+</DocumentElement>
