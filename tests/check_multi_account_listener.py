@@ -5,7 +5,7 @@ lib/account_okx / account_binance (uid by key), a flatten launch is recorded, no
 Workspace: `binance` (legacy, uid B1) bound; accounts are added through the command channel.
   A  credentials {account:"new"}: next id, keys under it, its own pause (source account_added) and no machine
      HALT, the ack carries `account`; refusals (SAME_ACCOUNT: <id>, ACCOUNT_ID_UNREADABLE, ACCOUNT_LIMIT,
-     SINGLE_ONLY, NO_ACCOUNT first of all, HL_SINGLE_ACCOUNT, UPDATE_APP, not through the channel) leave .env, the manifest and accounts.json
+     SINGLE_ONLY, NO_ACCOUNT first of all, UPDATE_APP, not through the channel) leave .env, the manifest and accounts.json
      byte for byte; a key replaced on one account touches only its lines
   B  halt {account}; resume (whole machine) lifts the machine's HALT and the automatic account pauses only
      (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
@@ -36,12 +36,12 @@ WS = os.path.join(BASE, "workspace")
 LIB = os.path.join(WS, "lib")
 for d in ("manager", "state", "strategies", "lib"):
     os.makedirs(os.path.join(WS, d))
-FAKE = {"account_okx.py", "account_binance.py"}
+FAKE = {"account_okx.py", "account_binance.py", "account_hyperliquid.py"}
 for n in os.listdir(os.path.join(ROOT, "lib")):
     if n not in FAKE and n != "__pycache__":
         os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
-UIDS = {"b-key": "B1", "o-key-1": "O1", "o-key-2": "O2", "o-key-1b": "O1", "o-key-3": "O3", "o-key-4": "O4", "o-key-9": "O9"}
-for v in ("okx", "binance"):
+UIDS = {"b-key": "B1", "o-key-1": "O1", "o-key-2": "O2", "o-key-1b": "O1", "o-key-3": "O3", "o-key-4": "O4", "o-key-9": "O9", "0xabc": "H1"}
+for v in ("okx", "binance", "hyperliquid"):
     with open(os.path.join(LIB, f"account_{v}.py"), "w") as f:
         f.write(f"UIDS = {UIDS!r}\n"
                 "def get_account_id(env):\n"
@@ -170,31 +170,11 @@ HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "0xdef"}
 for label, args, code in [
         ("an id not here, before any other check", {"venue": "nope!", "env": {"X": "1"}, "account": "okx__a9"},
          "NO_ACCOUNT"),
-        ("Hyperliquid added", {"venue": "hyperliquid", "env": HLK, "account": "new"}, "HL_SINGLE_ACCOUNT"),
         ("Hyperliquid on an id not here", {"venue": "hyperliquid", "env": HLK, "account": "hyperliquid"},
          "NO_ACCOUNT")]:
     r = run("credentials", args)
     check(isinstance(r, ValueError) and str(r).startswith(code) and snap() == before,
           f"A2 refused ({label}): {code}, nothing written", r)
-real_rows = cl._account_rows
-for label, rows, want in [
-        ("HL bound beside a Binance original", {"binance": {"venue": "binance", "bound": True},
-                                                "hyperliquid__a2": {"venue": "hyperliquid", "bound": True}}, True),
-        ("HL the only account", {"hyperliquid": {"venue": "hyperliquid", "bound": True}}, False),
-        ("HL the only account, under an added id", {"hyperliquid__a2": {"venue": "hyperliquid", "bound": True}},
-         False),
-        ("HL the original account, others added", {"hyperliquid": {"venue": "hyperliquid", "bound": True},
-                                                   "okx__a2": {"venue": "okx", "bound": True}}, False)]:
-    cl._account_rows = lambda rows=rows: rows
-    acct = next(a for a in rows if a.startswith("hyperliquid"))
-    try:
-        cl._hl_refusal(acct, "hyperliquid")
-        got = None
-    except ValueError as e:
-        got = e
-    cl._account_rows = real_rows
-    check((isinstance(got, ValueError) and str(got).startswith("HL_SINGLE_ACCOUNT")) == want,
-          f"A2 Hyperliquid key replaced ({label}): {'HL_SINGLE_ACCOUNT' if want else 'taken'}", got)
 real_max = cl.MAX_ACCOUNTS
 cl.MAX_ACCOUNTS = 2
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new"})
@@ -503,6 +483,11 @@ check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a
       "I2 .env not written for a new account: its row and pause rolled back", r)
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
 check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with the same name goes (the id is never reused)", r)
+
+r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
+check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
+      and (read("state", "accounts", r["account"], "HALT") or {}).get("source") == "account_added",
+      "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second ruling)", r)
 
 # ── J a reconciler for no account on a machine that has just got a second account (稽核 must-fix 1) ──────
 import ast  # noqa: E402
