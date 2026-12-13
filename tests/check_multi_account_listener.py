@@ -477,6 +477,34 @@ check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchan
       "I1 the original account deleted: every amount 0, every route \"\", the added cells kept, data keys kept",
       (r, cfg))
 
+# ── J a reconciler for no account on a machine that has just got a second account (稽核 must-fix 1) ──────
+import ast  # noqa: E402
+sys.path.append(ROOT)
+from manager import reconciler as rec  # noqa: E402
+check(rec._accounts_appeared() is True, "J1 a second account appeared: the reconciler for no account exits at its next round")
+os.environ["BLAVE_ACCOUNT"] = "okx__a4"
+check(rec._accounts_appeared() is False, "J1 …a reconciler started for an account carries on")
+os.environ.pop("BLAVE_ACCOUNT")
+keep = {f: raw(*f.split("/")) for f in (".env", "manager/accounts.json", "manager/amounts.ui.json",
+                                        "manager/portfolio_config.json")}
+with open(P(".env"), "w") as f:
+    f.write("BINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n")
+for f in ("manager/accounts.json", "manager/amounts.ui.json", "manager/portfolio_config.json"):
+    os.remove(P(*f.split("/")))
+check(rec._accounts_appeared() is False, "J1 …one account: carries on")
+for f, b in keep.items():
+    if b is not None:
+        with open(P(*f.split("/")), "wb") as fh:
+            fh.write(b)
+loop = None
+for n in ast.walk(ast.parse(open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read())):
+    if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test):
+        loop = next((w for w in ast.walk(n) if isinstance(w, ast.While)), None)
+calls = [ast.unparse(c.func) for st in (loop.body if loop else []) for c in ast.walk(st) if isinstance(c, ast.Call)]
+check("_accounts_appeared" in calls and calls.index("_accounts_appeared") < min(
+          [i for i, c in enumerate(calls) if c.endswith("reconcile")] or [len(calls)]),
+      "J2 the main loop asks every round, before any reconcile", calls[:12])
+
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

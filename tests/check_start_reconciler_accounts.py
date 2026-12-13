@@ -62,6 +62,8 @@ signal.signal(signal.SIGTERM, term)
 log("start")
 os.makedirs(os.path.dirname(rnd), exist_ok=True)
 while True:
+    if not acct and "__A" in open(".env").read():
+        sys.exit(78)   # manager/reconciler._accounts_appeared: checked every round, not only at the start
     open(rnd, "w").close()
     time.sleep(2)
     os.remove(rnd)
@@ -160,9 +162,6 @@ p = start(ws)
 ok = wait_for(lambda: running(ws, "single"))
 with open(os.path.join(ws, ".env"), "a") as f:
     f.write("BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
-ev = events(ws, "single")
-if ev:
-    os.kill(ev[-1]["pid"], signal.SIGTERM)   # its own restart: the next start sees two accounts and exits 78
 ok = ok and wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2"), 90)
 check(ok, "1b an account added on a one-account machine: after the 78 the watchdog runs one per account",
       {a: events(ws, a)[-1:] for a in ("single", "binance", "binance__a2")})

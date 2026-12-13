@@ -3591,6 +3591,23 @@ def _account_missing():
     return True
 
 
+def _accounts_appeared():
+    """Every round, before it reads or orders: a reconciler started for no account (a machine with one)
+    while the machine has since got a second account (spec §3.5: it would trade every account's summed
+    amounts with the original account's key, and the added account would have no reconciler). True =
+    exit ACCOUNT_MISSING_EXIT now; the watchdog's one-account loop then starts one reconciler per account.
+    No marker: this is an account just added, not a runtime that cannot run accounts (the start check)."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return False
+    if accounts.current() or not accounts.multi_account():
+        return False
+    logging.warning("[reconciler] a second exchange account was added — exiting so the watchdog starts "
+                    "one reconciler per account")
+    return True
+
+
 # Present exactly while reconcile() runs — the synchronous order legs live
 # inside that call and leave no in-flight marker (only TWAP/chase do). Read by
 # manager/update_workspace.py trading_busy() so a workspace update never
@@ -4070,6 +4087,8 @@ if __name__ == '__main__':
             logging.warning("[reconciler] 群益 refused further logins in this process (9997) — "
                             "exiting for a fresh reconciler")
             sys.exit(CAPITAL_RESTART_EXIT)
+        if _accounts_appeared():
+            sys.exit(ACCOUNT_MISSING_EXIT)
         # heartbeat for manager/healthcheck.py — a stale file means this daemon died.
         # Touched BEFORE the idle gate below on purpose: an idling daemon is alive
         # and healthy, and must not look dead to the healthcheck.
