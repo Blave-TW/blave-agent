@@ -110,6 +110,11 @@ ws_nomani = workspace("b_s_nomani", BINANCE_ROWS + SINOPAC_ROWS, accounts=["bina
                       manifest=["binance"])
 got = run(ws_nomani, "sinopac__a4", HW)
 check(got.get("hw") is None, "1 永豐's process whose id the bind manifest does not list: None", got)
+ws_bare = workspace("b_s_baremani", BINANCE_ROWS + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"],
+                    manifest=["binance", "sinopac"])
+got = run(ws_bare, "sinopac__a4", HW)
+check(got.get("hw") == "sinopac", "1 …a manifest naming 永豐 by its bare id (the fixed-name rows: what the "
+      "listener's manifest writer derives) lists it", got)
 ws_paper = workspace("b_p", BINANCE_ROWS + "PAPER__A3_API_KEY=paper\nPAPER__A3_SECRET_KEY=paper\n",
                      accounts=["binance", "binance__a2", "paper__a3"], manifest=["binance", "binance__a2", "paper__a3"])
 for acct in (None, "binance", "paper__a3"):

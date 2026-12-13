@@ -207,7 +207,8 @@ def hand_wired_venue():
     neither: its old manifest id or routing would pull the reconciler off the crypto venue.
 
     Always a bare venue id (coexist spec §2.2): a process for one exchange account gets its own
-    account's venue when that is a TW broker (listed in the manifest, when there is one), else None —
+    account's venue when that is a TW broker (the manifest, when there is one, lists it by its id or
+    its bare venue), else None —
     a Binance account's process never reads or sends to the 永豐 account beside it."""
     # getattr: a half-updated workspace's venue_traits has no dormant()
     dormant = getattr(venue_traits, "dormant", None)
@@ -215,8 +216,9 @@ def hand_wired_venue():
     account = os.environ.get("BLAVE_ACCOUNT")
     if account:
         v, listed = venue_of(account), _ui_bound_ids()
+        # the manifest names a TW broker by its bare id (its rows keep the fixed names): one per machine
         if (not venue_traits.has(venue_of(account), "hand_wired") or v in asleep
-                or (listed is not None and account not in listed)):
+                or (listed is not None and account not in listed and v not in listed)):
             return None
         return v
     routed = venue_traits.hand_wired_routed(
