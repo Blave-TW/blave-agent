@@ -130,7 +130,7 @@ def get_equity(env: dict) -> dict:
                                "not_implemented")
     equity = _num(_state(env)["marginSummary"].get("accountValue"))
     spot = sum(_num(r.get("total")) for r in _spot_balances(env) if r["coin"] == CURRENCY)
-    return {"equity": equity, "currency": CURRENCY, "accounts": {"perp": equity, "spot": spot}}
+    return {"equity": equity, "currency": "USDC", "accounts": {"perp": equity, "spot": spot}}
 
 
 def canonical_symbol(coin):
