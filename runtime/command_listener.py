@@ -1454,7 +1454,8 @@ def _cmd_book_account_confirm(args):
     Never places or cancels an order; idempotent; audited
     (lib.portfolio.book_account_confirm). Clears the hold and kicks a running
     reconciler so it re-checks now; a HALT stays for the user's 啟動下單."""
-    venue = str(args.get("venue") or "").strip().lower()
+    # the account pages send {account, same} (spec §5.4 S1); the original account's id is its venue
+    venue = str(args.get("account", args.get("venue")) or "").strip().lower()
     if _SCOPED_ARG_RE.fullmatch(venue):
         return _account_book_confirm(venue, args.get("same"))
     if not re.fullmatch(r"[a-z0-9]{2,20}", venue):

@@ -427,6 +427,12 @@ check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT"), "G1 …an u
 r = run("book_account_confirm", {"venue": "okx__a4", "same": True})
 check(isinstance(r, dict) and r.get("venue") == "okx__a4" and isinstance(r.get("outcome"), str),
       "G1 book_account_confirm takes an added account (answered in its own view)", r)
+r = run("book_account_confirm", {"account": "okx__a4", "same": True})
+check(isinstance(r, dict) and r.get("venue") == "okx__a4" and isinstance(r.get("outcome"), str),
+      "G1 …in the account pages' shape {account, same}", r)
+r = run("book_account_confirm", {"account": "binance", "same": True})
+check(isinstance(r, dict) and r.get("venue") == "binance" and isinstance(r.get("outcome"), str),
+      "G1 …the original account in that shape too", r)
 check(cl.ACCOUNTS_CAPS == 1 and account_reader.ACCOUNTS_READ is True,
       "G2 ACCOUNTS_CAPS declared; account_reader reads every account with it")
 
