@@ -511,6 +511,43 @@ check("_accounts_appeared" in calls and calls.index("_accounts_appeared") < min(
           [i for i, c in enumerate(calls) if c.endswith("reconcile")] or [len(calls)]),
       "J2 the main loop asks every round, before any reconcile", calls[:12])
 
+# ── K a machine with one account: commands naming an account (稽核 must-fix 3, 4) ────────────────────
+with open(P(".env"), "w") as f:
+    f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n")
+for f in ("manager/accounts.json",):
+    os.remove(P(*f.split("/")))
+write("manager/portfolio_config.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
+write("manager/amounts.ui.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
+for f in ("state/HALT", "state/unbind_after_close.json"):
+    if os.path.exists(P(*f.split("/"))):
+        os.remove(P(*f.split("/")))
+shutil.rmtree(P("state", "accounts"), ignore_errors=True)
+check(not cl._multi_account(), "K0 one account here")
+del LAUNCHED[:]
+r = run("close_all", {"account": "okx__a9"})
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT") and not LAUNCHED
+      and not os.path.exists(P("state", "HALT")), "K1 close_all {another id} on one account: NO_ACCOUNT, nothing closed", r)
+r = run("close_all", {"account": "binance"})
+check(isinstance(r, str) and LAUNCHED and "--account" not in LAUNCHED[-1] and os.path.exists(P("state", "HALT")),
+      "K1 close_all {its id}: the machine's close, as before", (r, LAUNCHED))
+os.remove(P("state", "HALT"))
+before = snap()
+for cmd in ("credentials_remove", "close_then_unbind"):
+    r = run(cmd, {"account": "binance"})
+    check(isinstance(r, ValueError) and str(r).startswith("NOT_MULTI_ACCOUNT") and snap() == before,
+          f"K2 {cmd} {{account}} on one account: NOT_MULTI_ACCOUNT, nothing changed", r)
+r = run("credentials", {"venue": "binance", "env": {"BINANCE_API_KEY": "b-key2", "BINANCE_SECRET_KEY": "s"},
+                        "account": "binance"})
+check(isinstance(r, dict) and r.get("account") == "binance" and "BINANCE_API_KEY=b-key2" in open(P(".env")).read()
+      and not os.path.exists(P("manager", "accounts.json")) and not os.path.exists(P("state", "accounts")),
+      "K3 credentials {its id} on one account: the bind as before, no account list, no account pause", r)
+cfg_before = raw("manager", "portfolio_config.json")
+os.chmod(P(".env"), 0)
+r = run("amounts", {"amounts": {"s1": 5}})
+os.chmod(P(".env"), 0o600)
+check(isinstance(r, RuntimeError) and ".env unreadable" in str(r) and raw("manager", "portfolio_config.json") == cfg_before,
+      "K4 .env unreadable: fail-closed, nothing saved (never read as no account)", r)
+
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

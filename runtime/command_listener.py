@@ -611,8 +611,11 @@ def _account_rows():
     try:
         with open(os.path.join(WORKSPACE, ".env")) as f:
             bound = {i.lower() for i in _venue_cred_ids(f.read().splitlines())}
-    except OSError:
-        bound = set()
+    except FileNotFoundError:
+        bound = set()   # a fresh machine: nothing bound
+    except OSError as e:
+        # fail-closed: read as "no account", an old-shape bind would evict every account here
+        raise RuntimeError(f".env unreadable ({type(e).__name__}) — nothing changed; try again") from None
     known = _known_account_venues()
     bound = {a for a in bound if _ACCOUNT_ARG_RE.fullmatch(a) and venue_traits.venue_of(a) in known}
     out = {}
@@ -650,6 +653,13 @@ def _accounts_list_arg(args):
             or not all(isinstance(a, str) and _ACCOUNT_ARG_RE.fullmatch(a) for a in ids)):
         raise ValueError("bad accounts")
     return ids
+
+
+def _only_account(acct):
+    """On a machine with one account, a command naming one acts as the machine's only for its id."""
+    bound = [a for a, r in _account_rows().items() if r.get("bound")]
+    if bound != [acct]:
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
 
 
 def _account_halt_path(acct):
@@ -1922,6 +1932,12 @@ def _cmd_account_credentials(args, env, channel):
         if account not in _account_rows() or not _account_rows()[account].get("bound"):
             raise ValueError(f"NO_ACCOUNT: {account} is not an account on this machine — add it as a new one")
     _hl_refusal(account, args.get("venue"))
+    if account != "new" and not _multi_account():
+        # one account here: replacing its key is the bind as before (its own venue's names only)
+        if any((m := _cred_match(k)) is None or m[0] != venue_traits.venue_of(account).upper() for k in env):
+            raise ValueError("bad venue")
+        out = _cmd_credentials({"env": env})
+        return {**out, "account": account} if isinstance(out, dict) else out
     if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
         raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
                          "自動下單 page — not from chat or a script")
@@ -5989,6 +6005,8 @@ def _cmd_credentials_remove(args):
     with clear_book (the page told the user; desktop ≥0.1.48 and the web send it).
     """
     if "account" in args:
+        if not _multi_account():
+            raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — unbind it as before")
         return _cmd_account_unbind(_account_arg(args.get("account")), args)
     if _multi_account():
         raise ValueError(UPDATE_APP_REFUSAL)
@@ -7019,6 +7037,7 @@ def _cmd_close_all(args):
         acct = _account_arg(args.get("account"))
         if _multi_account():
             return _close_account(acct, "close_all")
+        _only_account(acct)   # one account here: it is the machine's close — only for that account's id
     return _close_all("close_all")
 
 
@@ -7798,6 +7817,8 @@ def _cmd_close_then_unbind(args):
       unsupported      — the workspace's flatten.py predates this: nothing done
     plus close_all's own states through the same path (restart_stopped: prefix included)."""
     if "account" in args:
+        if not _multi_account():
+            raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — unbind it as before")
         return _cmd_account_close_then_unbind(_account_arg(args.get("account")), args)
     if _multi_account():
         raise ValueError(UPDATE_APP_REFUSAL)
