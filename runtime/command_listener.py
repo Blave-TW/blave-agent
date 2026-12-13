@@ -567,14 +567,63 @@ def _accounts_lib():
 
 
 def _multi_account():
-    acc = _accounts_lib()
-    return acc is not None and bool(_in_workspace(acc.multi_account))
+    """lib/accounts.multi_account's rule, read as files only (no workspace code runs on the save path):
+    an added account's key pair in .env, two accounts listed in manager/accounts.json, or `allocations`
+    saved (the valid UI mirror's, else the config's)."""
+    rows = _account_rows()
+    if any(_SCOPED_ARG_RE.fullmatch(a) and r.get("bound") for a, r in rows.items()) \
+            or sum(1 for r in rows.values() if r.get("listed")) >= 2:
+        return True
+    try:
+        ui = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json"))
+    except (OSError, ValueError):
+        ui = None
+    if isinstance(ui, dict) and isinstance(ui.get("amounts"), dict) and isinstance(ui.get("exchanges"), dict):
+        return bool(ui.get("allocations"))
+    try:
+        cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(cfg, dict) and bool(cfg.get("allocations"))
+
+
+def _known_account_venues():
+    """= lib/accounts._known_venues: venue_traits' rows, every lib/account_<id>.py / order_<id>.py here, HL."""
+    known = set(venue_traits.TRAITS) | {HL, "paper"}
+    try:
+        for f in os.listdir(os.path.join(WORKSPACE, "lib")):
+            m = re.match(r"^(?:account|order)_([a-z0-9]+)\.py$", f)
+            if m and m.group(1) != "TEMPLATE":
+                known.add(m.group(1))
+    except OSError:
+        pass
+    return known
 
 
 def _account_rows():
-    """{id: {venue, name, kind, paths, bound}} (lib/accounts.accounts); {} without the lib."""
-    acc = _accounts_lib()
-    return _in_workspace(acc.accounts) if acc is not None else {}
+    """{id: {venue, name, kind, bound, listed}}: manager/accounts.json's rows plus every key pair in .env
+    (lib/accounts.accounts as files: an added account's id is <venue>__a<n> of an exchange it may be on)."""
+    try:
+        doc = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "accounts.json"))
+    except (OSError, ValueError):
+        doc = None
+    listed = doc.get("accounts") if isinstance(doc, dict) and isinstance(doc.get("accounts"), dict) else {}
+    try:
+        with open(os.path.join(WORKSPACE, ".env")) as f:
+            bound = {i.lower() for i in _venue_cred_ids(f.read().splitlines())}
+    except OSError:
+        bound = set()
+    known = _known_account_venues()
+    bound = {a for a in bound if _ACCOUNT_ARG_RE.fullmatch(a) and venue_traits.venue_of(a) in known}
+    out = {}
+    for a in sorted(set(listed) | bound):
+        if not _ACCOUNT_ARG_RE.fullmatch(str(a)):
+            continue
+        r = listed.get(a) if isinstance(listed.get(a), dict) else {}
+        out[a] = {"venue": venue_traits.venue_of(a), "name": str(r.get("name") or ""),
+                  "kind": r.get("kind") if r.get("kind") in ("normal", "lead") else "normal",
+                  "bound": a in bound, "listed": a in listed}
+    return out
 
 
 def _account_arg(value):
