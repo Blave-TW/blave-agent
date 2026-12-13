@@ -2076,7 +2076,9 @@ def accounts_runtime_missing():
         return False   # caught mid-write, or garbled: what was sent stands
     # an empty marker = an older watchdog's (no handshake); {"at"} only = an older reconciler's (exit 78)
     reason = doc.get("reason") if isinstance(doc, dict) else "runtime"
-    reason = reason if reason in ("runtime", "unset") else "unset"
+    # venue: an account no reconciler is started for (a second TW broker / paper, a broker this OS cannot
+    # run, a second bare id — lib/accounts.unrunnable, the watchdog writes it)
+    reason = reason if reason in ("runtime", "unset", "venue") else "unset"
     ids = doc.get("accounts") if isinstance(doc, dict) else None
     ids = sorted({a for a in ids if isinstance(a, str) and _ACCOUNT_ID_RE.match(a)}) if isinstance(ids, list) else []
     payload = {"reason": reason, "accounts": ids[:_ACCOUNTS_MISSING_MAX]}

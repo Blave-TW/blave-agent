@@ -157,10 +157,10 @@ for label, args, code in [
         ("same key", {"venue": "okx", "env": OKX("o-key-1"), "account": "new"}, "SAME_ACCOUNT: okx__a2"),
         ("same uid", {"venue": "okx", "env": OKX("o-key-1b"), "account": "new"}, "SAME_ACCOUNT: okx__a2"),
         ("uid unreadable", {"venue": "okx", "env": OKX("o-unreadable"), "account": "new"}, "ACCOUNT_ID_UNREADABLE"),
-        ("paper", {"venue": "paper", "env": {"PAPER_API_KEY": "x", "PAPER_SECRET_KEY": "y"}, "account": "new"},
-         "SINGLE_ONLY"),
-        ("TW broker", {"venue": "sinopac", "env": {"SINOPAC_API_KEY": "x", "SINOPAC_SECRET_KEY": "y"},
-                       "account": "new"}, "SINGLE_ONLY"),
+        ("an agent-built exchange", {"venue": "myex", "env": {"MYEX_API_KEY": "x", "MYEX_SECRET_KEY": "y"},
+                                     "account": "new"}, "SINGLE_ONLY"),
+        ("永豐 outside its connect flow", {"venue": "sinopac", "env": {"sinopac_api_key": "x", "sinopac_secret_key": "y"},
+                                        "account": "new"}, "永豐期貨只能從連接帳戶的流程綁定"),
         ("no such id", {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a9"}, "NO_ACCOUNT"),
         ("old shape", {"env": OKX("o-key-3")}, "UPDATE_APP")]:
     r = run("credentials", args)
@@ -568,6 +568,90 @@ r = run("amounts", {"amounts": {"s1": 5}})
 os.chmod(P(".env"), 0o600)
 check(isinstance(r, RuntimeError) and ".env unreadable" in str(r) and raw("manager", "portfolio_config.json") == cfg_before,
       "K4 .env unreadable: fail-closed, nothing saved (never read as no account)", r)
+
+# ── L TW brokers and paper beside other accounts (int/multi-account-c: coexist spec, the listener's side) ──
+import sinopac_service  # noqa: E402
+with open(P(".env"), "w") as f:
+    f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n")
+for f in ("manager/accounts.json", "state/HALT"):
+    if os.path.exists(P(*f.split("/"))):
+        os.remove(P(*f.split("/")))
+shutil.rmtree(P("state", "accounts"), ignore_errors=True)
+SIN = {"sinopac_api_key": "pw:fp", "sinopac_secret_key": "pw:secret", "sinopac_ca_passwd": "pw:ca",
+       "sinopac_person_id": "pw:id", "sinopac_ca_path": "/x/sinopac.pfx"}
+check(cl.broker_store_args("sinopac", SIN) == {"env": SIN}, "L0 one account: 永豐's connect flow binds as before")
+run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
+args = cl.broker_store_args("sinopac", SIN)
+check(args.get("account") == "new" and args.get("venue") == "sinopac", "L1 several: 永豐 is added as an account", args)
+
+
+def store(a):
+    sinopac_service._PENDING["env"] = {k.casefold(): v for k, v in SIN.items()}
+    try:
+        return cl._in_workspace(cl._cmd_credentials, a, _channel=True)
+    except Exception as e:
+        return e
+    finally:
+        sinopac_service._PENDING["env"] = None
+
+
+r = store(args)
+sid = r.get("account") if isinstance(r, dict) else None
+env_text = open(P(".env")).read()
+check(isinstance(sid, str) and sid.startswith("sinopac__a") and "sinopac_api_key=pw:fp" in env_text
+      and "SINOPAC__A" not in env_text and "BINANCE_API_KEY=b-key" in env_text
+      and (read("state", "accounts", sid, "HALT") or {}).get("source") == "account_added",
+      "L1 its keys under their fixed names, its own pause, the others untouched", (r, env_text))
+check((cl._account_rows().get(sid) or {}).get("bound") is True and "sinopac" not in cl._account_rows(),
+      "L1 the fixed-name keys are the listed account's (no second bare sinopac)", cl._account_rows())
+before = snap()
+r = store({"env": SIN, "venue": "sinopac", "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("ONE_PER_MACHINE") and snap() == before,
+      "L2 a second 永豐: ONE_PER_MACHINE, nothing written", r)
+r = run("credentials", {"venue": "capital", "env": {"capital_api_key": "x", "capital_password": "y"}, "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("OS_UNSUPPORTED") and snap() == before,
+      "L2 群益 off Windows: OS_UNSUPPORTED, nothing written", r)
+r = run("credentials", {"venue": "paper", "env": {"PAPER_API_KEY": "paper", "PAPER_SECRET_KEY": "paper"},
+                        "account": "new"})
+check(isinstance(r, dict) and str(r.get("account", "")).startswith("paper__a"), "L3 paper is added beside them", r)
+check(cl.broker_store_args("sinopac", SIN).get("account") == sid, "L3 永豐 reconnected: its own account rekeyed")
+write("state/accounts/sinopac/HALT", {"reason": "worker", "source": "reconciler"})
+run("resume", {})
+check(not os.path.exists(P("state", "accounts", "sinopac", "HALT")),
+      "L4 the machine's start lifts an automatic pause under the bare 永豐 id (state/accounts/sinopac/HALT)")
+r = run("resume", {"accounts": [sid]})
+check(isinstance(r, str) and not os.path.exists(P("state", "accounts", sid, "HALT")), "L4 its own start lifts its pause", r)
+os.makedirs(P("strategies", "tx"), exist_ok=True)
+write("strategies/tx/stats.json", {"symbol": "BTCUSDT"})
+real_trades = cl._sinopac_trades
+cl._sinopac_trades = lambda: True
+r = run("amounts", {"allocations": {"tx": {"binance": 0, sid: 1}}})
+cl._sinopac_trades = real_trades
+check(isinstance(r, ValueError) and str(r).startswith("NOT_TXF"),
+      "L5 a cell on the 永豐 account is judged as 永豐 (each cell by its account's venue)", r)
+bound = sorted(a for a, rr in cl._account_rows().items() if rr.get("bound"))
+for a in bound[:-1]:
+    write(f"state/accounts/{a}/contract_rollover_done.json", {"tx": "id1"})
+check(cl._rollover_done() == {}, "L6 a switch is finished only when every account marked it", cl._rollover_done())
+write(f"state/accounts/{bound[-1]}/contract_rollover_done.json", {"tx": "id1"})
+check(cl._rollover_done() == {"tx": "id1"}, "L6 …every account marked it: finished", cl._rollover_done())
+sent = []
+real_append = pr.events.append
+pr.events.append = lambda kind, payload: sent.append((kind, payload)) or 1
+write("state/accounts_runtime_missing", {"reason": "venue", "accounts": ["sinopac"]})
+pr.accounts_runtime_missing()
+pr.events.append = real_append
+check(sent and sent[-1][1].get("reason") == "venue", "L7 the watchdog's reason venue goes out as such", sent)
+os.remove(P("state", "accounts_runtime_missing"))
+DROPPED = []
+real_drop = sinopac_service.drop
+sinopac_service.drop = lambda names=None, workspace=None: DROPPED.append(sorted(names or []))
+r = run("credentials_remove", {"account": sid})
+sinopac_service.drop = real_drop
+env_text = open(P(".env")).read()
+check(isinstance(r, str) and "sinopac_" not in env_text and "BINANCE_API_KEY" in env_text and DROPPED
+      and "sinopac_api_key" in DROPPED[-1] and sid not in ((read("manager", "accounts.json") or {}).get("accounts") or {}),
+      "L8 永豐 removed: its fixed-name keys out, its vault and worker files dropped, off the list", (r, DROPPED))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

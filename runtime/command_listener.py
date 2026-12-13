@@ -618,6 +618,15 @@ def _account_rows():
         raise RuntimeError(f".env unreadable ({type(e).__name__}) — nothing changed; try again") from None
     known = _known_account_venues()
     bound = {a for a in bound if _ACCOUNT_ARG_RE.fullmatch(a) and venue_traits.venue_of(a) in known}
+
+    def owner(a):
+        """A TW broker's fixed-name keys belong to the account listed for it (lib/accounts.owner_of):
+        the newest one, else the bare id."""
+        if _SCOPED_ARG_RE.fullmatch(a) or not _fixed_names(a):
+            return a
+        ids = [x for x in listed if venue_traits.venue_of(x) == a and _ACCOUNT_ARG_RE.fullmatch(str(x))]
+        return max(ids, key=lambda x: int(x.rsplit("__a", 1)[1]) if "__a" in x else 1) if ids else a
+    bound = {owner(a) for a in bound if _SCOPED_ARG_RE.fullmatch(a) is None or not _fixed_names(a)}
     out = {}
     for a in sorted(set(listed) | bound):
         if not _ACCOUNT_ARG_RE.fullmatch(str(a)):
@@ -1871,17 +1880,38 @@ def _account_child(code, stdin_doc, account=None):
     return json.loads(line[len(_ACCOUNT_ID_MARK):])
 
 
+def _fixed_names(venue):
+    """A TW broker: its keys keep their fixed names (`sinopac_api_key`) whichever account owns them
+    (lib/accounts._fixed_names) — its worker, vault and connect flow resolve them by that name."""
+    return venue_traits.has(venue_traits.venue_of(venue), "hand_wired")
+
+
+def _one_per_machine(venue):
+    """= lib/accounts.one_per_machine: a TW broker or paper."""
+    return venue == "paper" or _fixed_names(venue)
+
+
+def broker_store_args(venue, env):
+    """The credentials args a TW broker's connect flow binds with (runtime/sinopac_service.store): on a
+    machine with several accounts the broker is an account of its own — the one it already is, else a new
+    one (its pause on until the user starts it); on a machine with one, the bind as before."""
+    if not _multi_account():
+        return {"env": env}
+    bound = [a for a, r in _account_rows().items() if r.get("bound") and venue_traits.venue_of(a) == venue]
+    return {"env": env, "venue": venue, "account": bound[0] if bound else "new"}
+
+
 def _new_account_refusal(venue, rows):
-    """Why an account cannot be added on `venue` here, or None — the one place the venues an added account
-    may be on are decided (TW brokers and paper: specs/multi-account-tw-broker-coexist, their batch widens
-    this). SINGLE_ONLY: not one of the auto-wired crypto exchanges, or this machine's original account is
-    a TW broker (its reconciler reads the broker for every account until that batch)."""
-    if venue not in _ACCOUNT_VENUES:
+    """Why an account cannot be added on `venue` here, or None. SINGLE_ONLY: an exchange no account is
+    added on (an agent-built one, a venue not shipped); then the workspace lib's own rule
+    (lib/accounts.add_refusal: ONE_PER_MACHINE — a TW broker or paper already here; OS_UNSUPPORTED — a
+    broker this OS cannot run). add_account asks it again under its lock."""
+    tw = {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC}
+    if venue not in _ACCOUNT_VENUES | tw | {"paper"}:
         return f"SINGLE_ONLY: {venue} stays the only account on its machine in this version"
-    legacy = [r.get("venue") for a, r in rows.items() if r.get("bound") and not _SCOPED_ARG_RE.fullmatch(a)]
-    if any(venue_traits.has(venue_traits.venue_of(v), "hand_wired") for v in legacy):
-        return "SINGLE_ONLY: this machine trades a TW futures broker — it stays the only account here"
-    return None
+    acc = _accounts_lib()
+    code = _in_workspace(acc.add_refusal, venue) if acc is not None and hasattr(acc, "add_refusal") else None
+    return f"{code}: {venue}" if code else None
 
 
 HL = "hyperliquid"
@@ -1979,7 +2009,13 @@ def _cmd_account_credentials(args, env, channel):
     if not re.fullmatch(r"[a-z0-9]{2,20}", venue) or (account != "new" and venue_traits.venue_of(account) != venue):
         raise ValueError("bad venue")
     up = venue.upper()
-    if any((m := _cred_match(k)) is None or m[0] != up for k in env):
+    fixed = _fixed_names(venue)
+    if fixed:   # its values come only from its own connect flow (sinopac_service.store), every mode
+        if any(not k.casefold().startswith(venue + "_") for k in env):
+            raise ValueError(f"credentials for {venue} take its own key names only")
+        if venue == venue_traits.SINOPAC:
+            sinopac_service.bind_gate(env)
+    elif any((m := _cred_match(k)) is None or m[0] != up for k in env):
         raise ValueError(f"credentials for {venue} take its own key names only ({up}_API_KEY …)")
     kind = args.get("kind") or "normal"
     if kind not in ("normal", "lead"):
@@ -2005,12 +2041,18 @@ def _cmd_account_credentials(args, env, channel):
     if not _venue_cred_ids([k + "=" for k in env]) & {up}:
         raise ValueError(f"INCOMPLETE_PAIR: {venue} needs its key and secret together — not saved")
     binance = _binance_bind_check(env) if venue == "binance" else None
-    read = _account_child(_ACCOUNT_KEY_ID_PY, {"venue": venue, "env": env})
-    if not (isinstance(read, list) and len(read) == 3):
-        read = [None, f"account id read: {str(read)[:80]}", False]
-    others = _in_workspace(acc.bind_others)
-    probe = account if account != "new" else f"{venue}__a0"   # no account is ever a0: next_seq starts at 2
-    code = _in_workspace(acc.bind_refusal, probe, kind, read[0], env.get(f"{up}_API_KEY"), others)
+    others, code = {}, None
+    if _one_per_machine(venue):
+        # one per machine (ONE_PER_MACHINE above): no other account of it to tell apart — and a TW
+        # broker's account read is a login, never made from here
+        read = [None, None, False]
+    else:
+        read = _account_child(_ACCOUNT_KEY_ID_PY, {"venue": venue, "env": env})
+        if not (isinstance(read, list) and len(read) == 3):
+            read = [None, f"account id read: {str(read)[:80]}", False]
+        others = _in_workspace(acc.bind_others)
+        probe = account if account != "new" else f"{venue}__a0"   # no account is ever a0: next_seq starts at 2
+        code = _in_workspace(acc.bind_refusal, probe, kind, read[0], env.get(f"{up}_API_KEY"), others)
     if code == "SAME_ACCOUNT":
         peer = _same_account_peer(venue, kind, read[0], env.get(f"{up}_API_KEY"), others, probe)
         raise ValueError(f"SAME_ACCOUNT: {peer} — this exchange account is bound here already" if peer
@@ -2021,6 +2063,8 @@ def _cmd_account_credentials(args, env, channel):
     if new:
         try:
             account = _in_workspace(acc.add_account, venue, args.get("name"), kind)
+        except getattr(acc, "AccountRefused", ()) as e:   # its rule under the list's lock
+            raise ValueError(f"{e.code}: {venue}") from None
         except ValueError as e:
             raise ValueError(f"BAD_NAME: {e}") from None
         try:
@@ -2037,7 +2081,7 @@ def _cmd_account_credentials(args, env, channel):
             _trip_account_halt(account, f"{account}: the new key opens another exchange account — its "
                                         "positions start empty; start it again to trade", "reconciler", keep=True)
     prefix = account.upper() if _SCOPED_ARG_RE.fullmatch(account) else up
-    lines_in = {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
+    lines_in = dict(env) if fixed else {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
     try:
         kept = _write_account_env(lines_in)
     except BaseException:
@@ -2048,7 +2092,8 @@ def _cmd_account_credentials(args, env, channel):
     _write_ui_cred_manifest(kept)
     out = {"credentials": len(env), "binance": binance, "account": account}
     try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
-        verdict = _account_child(_ACCOUNT_BOOK_PY, {"venue": venue, "read": read}, account=account)
+        # (not a TW broker's: its account read is a login — its reconciler records it)
+        verdict = None if fixed else _account_child(_ACCOUNT_BOOK_PY, {"venue": venue, "read": read}, account=account)
         verdict = verdict[0] if isinstance(verdict, list) and verdict else None
         if verdict:
             out["book_account"] = {account: verdict}
@@ -3219,7 +3264,7 @@ def _contracts_start_block():
         # a start that keeps HALT (restart_reconciler, boot) with a rollover open:
         # code without the freeze would close the old contract and open nothing
         recs = _read_state_json(ROLLOVER_PATH_NAME)
-        done = _read_state_json(ROLLOVER_DONE_NAME) or {}
+        done = _rollover_done() or {}
         rolling = recs is None or any(
             isinstance(r, dict) and r.get("to") and done.get(n) != r.get("id", r.get("at"))
             for n, r in recs.items())
@@ -4605,6 +4650,24 @@ def _read_state_json(name):
     return raw if isinstance(raw, dict) else None
 
 
+def _rollover_done():
+    """{strategy: record id} of the switches finished — the lib's done-marks. One account: state/'s file.
+    Several (coexist spec §6 Q3): each account's process marks its own (state/accounts/<id>/, the
+    original account's too — an account that holds nothing of a strategy marks it at once), and a record
+    is finished only when every bound account's mark names it. None = a mark file unreadable."""
+    if not _multi_account():
+        return _read_state_json(ROLLOVER_DONE_NAME)
+    marks = []
+    for acct in sorted(a for a, r in _account_rows().items() if r.get("bound")):
+        m = _read_state_json(os.path.join("accounts", acct, ROLLOVER_DONE_NAME))
+        if m is None:
+            return None
+        marks.append(m)
+    if not marks:
+        return {}
+    return {n: v for n, v in marks[0].items() if all(m.get(n) == v for m in marks[1:])}
+
+
 def _record_rollovers(prev, new, clean, prev_amounts):
     """state/contract_rollover.json = {strategy: {from, to, at}}: the switches
     whose old contract may still hold the strategy's lots. This runtime is its
@@ -4622,7 +4685,7 @@ def _record_rollovers(prev, new, clean, prev_amounts):
       - a save that changes nothing leaves it (`at` too)
     Unreadable record or done file: refused, the files left as they are (the lib
     holds every family entry meanwhile)."""
-    recs, done = _read_state_json(ROLLOVER_PATH_NAME), _read_state_json(ROLLOVER_DONE_NAME)
+    recs, done = _read_state_json(ROLLOVER_PATH_NAME), _rollover_done()
     if recs is None or done is None:
         touches = any((prev.get(n) or "") != (new.get(n) or "") for n in clean) or any(
             n not in clean and prev.get(n) for n in prev_amounts)
@@ -7571,6 +7634,10 @@ def _account_env_names(acct, lines):
     """The .env names of one account's rows: an added account's `<ID>_…`; the legacy account's its
     venue's own (standard names, Gate.io's GATE_ too, venue_traits cred_env), never an added one's."""
     up, vid = acct.upper(), venue_traits.venue_of(acct)
+    if _fixed_names(vid):   # its fixed names, whichever id owns them (lib/accounts.owner_of)
+        return [l.split("=", 1)[0].strip() for l in lines if "=" in l and (
+            l.split("=", 1)[0].strip().casefold().startswith(vid + "_")
+            or (venue_traits.cred_env(l.split("=", 1)[0].strip()) or (None,))[0] == vid.upper())]
     heads = (up + "_",) if _SCOPED_ARG_RE.fullmatch(acct) else tuple(
         p + "_" for p in (vid.upper(),) + (("GATE",) if vid == "gateio" else ()))
     out = []
@@ -7678,6 +7745,16 @@ def _remove_account(acct, clear_book):
                 f.write("\n".join(kept) + "\n")
             _sweep_env_temps()
     _write_ui_cred_manifest(kept)
+    if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records, CTPro route
+        names = sorted(drop)
+        for fn in (lambda: capital_connect.drop_vault(names), lambda: president_connect.drop_vault(names),
+                   lambda: capital_local.drop_local(names), lambda: sinopac_local.drop_local(names),
+                   lambda: sinopac_service.drop(names, workspace=WORKSPACE),
+                   lambda: _drop_ctpro_route({venue_traits.venue_of(acct)})):
+            try:
+                fn()
+            except Exception as e:
+                _log(f"account {acct}: broker files not dropped ({type(e).__name__})")
     _drop_account_allocations(acct)   # cells first: a failure here leaves it listed, to be deleted again
     _in_workspace(acc.remove_account, acct)
     _release_account_close_rows(acct)

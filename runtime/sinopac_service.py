@@ -148,7 +148,12 @@ def store(bundle, pfx, local=False, workspace=None):
         import command_listener
         _PENDING["env"] = env
         try:
-            command_listener._cmd_credentials({"env": env})
+            # several accounts: added as an account of its own (or its own one rekeyed), never evicting
+            args = command_listener.broker_store_args("sinopac", env)
+            if "account" in args:
+                command_listener._in_workspace(command_listener._cmd_credentials, args, _channel=True)
+            else:
+                command_listener._cmd_credentials(args)
         finally:
             _PENDING["env"] = None
     except BaseException:
