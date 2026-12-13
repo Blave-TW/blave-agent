@@ -717,6 +717,53 @@ check(r1 == "halted" and had and r2 == "close_all=halted_only" and os.path.exist
       "M3 .env unreadable: a stop of one account stops the whole machine instead of failing", (r1, r2))
 os.remove(P("state", "HALT"))
 
+# ── N the TXF-family switch on several accounts (tw-coexist audit M1): every account's process marks its own
+#    done file (state/accounts/<id>/, the legacy one's too); the runtime reads those, never the root one ─────────
+import portfolio_reporter as _pr  # noqa: E402
+_pr._ws_lib_rollover_halt_freeze = lambda: False
+os.makedirs(P("strategies", "tx"), exist_ok=True)
+write("strategies/tx/stats.json", {"symbol": "TXF"})
+write("state/sinopac_futures_enabled.json", {"at": 1})
+LAYOUTS = {
+    "crypto original + 永豐 + paper added": (
+        "BINANCE_API_KEY=b\nBINANCE_SECRET_KEY=s\nsinopac_api_key=vault:x\nsinopac_secret_key=vault:s\n"
+        "PAPER__A5_API_KEY=paper\nPAPER__A5_SECRET_KEY=paper\n",
+        {"binance": "binance", "sinopac__a4": "sinopac", "paper__a5": "paper"}, ["sinopac__a4", "paper__a5"]),
+    "永豐 original + crypto added": (
+        "sinopac_api_key=vault:x\nsinopac_secret_key=vault:s\nOKX__A2_API_KEY=k\nOKX__A2_SECRET_KEY=s\n"
+        "OKX__A2_PASSPHRASE=p\n", {"sinopac": "sinopac", "okx__a2": "okx"}, ["sinopac"]),
+}
+for label, (envtext, listed, tw) in LAYOUTS.items():
+    with open(P(".env"), "w") as f:
+        f.write("blave_api_key=data\n" + envtext)
+    write("manager/accounts.json", {"v": 1, "next_seq": 6, "accounts": {
+        a: {"venue": v, "name": a, "kind": "normal", "paths": "scoped" if "__a" in a else "legacy", "created_at": "t"}
+        for a, v in listed.items()}})
+    shutil.rmtree(P("state", "accounts"), ignore_errors=True)
+    for f in ("state/contract_rollover_done.json", "state/HALT"):
+        if os.path.exists(P(*f.split("/"))):
+            os.remove(P(*f.split("/")))
+    bound = sorted(a for a, rr in cl._account_rows().items() if rr.get("bound"))
+    check(cl._multi_account() and bound == sorted(listed), f"N0 {label}: premise, accounts {bound}")
+    for to, want in (("TMF", {"from": "MXF", "to": "TMF"}), ("TXF", {"from": "MXF", "to": "TXF"})):
+        write("state/contract_rollover.json", {"tx": {"from": "TXF", "to": "MXF", "id": "r1", "at": "t"}})
+        for a in tw:   # TXF→MXF finished on every account that can hold the family (crypto ones never do)
+            write(f"state/accounts/{a}/contract_rollover_done.json", {"tx": "r1"})
+        cl._record_rollovers({"tx": "MXF"}, {"tx": to}, {"tx": 1.0}, {"tx": 1.0})
+        rec = (read("state", "contract_rollover.json") or {}).get("tx") or {}
+        check({k: rec.get(k) for k in ("from", "to")} == want,
+              f"N1 {label}: MXF→{to} after TXF→MXF finished on each account starts from MXF", rec)
+    write("state/contract_rollover.json", {"tx": {"from": "TXF", "to": "MXF", "id": "r1", "at": "t"}})
+    write("state/HALT", {"reason": "user", "source": "web"})
+    shutil.rmtree(P("state", "accounts"), ignore_errors=True)
+    write("state/contract_rollover_done.json", {"tx": "r1"})   # the root file: no account process writes it here
+    check(str(cl._contracts_start_block() or "").startswith("CONTRACT_NEEDS_UPDATE"),
+          f"N2 {label}: the root done file does not finish an open switch (each account's does)")
+    for a in tw:
+        write(f"state/accounts/{a}/contract_rollover_done.json", {"tx": "r1"})
+    check(cl._contracts_start_block() is None, f"N2 {label}: …every account's own mark finishes it")
+    os.remove(P("state", "HALT"))
+
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)
