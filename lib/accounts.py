@@ -495,6 +495,20 @@ def os_supported(venue):
     return venue not in windows_only or os.name == "nt"
 
 
+def _dormant():
+    try:
+        from lib import venue_traits
+        return venue_traits.dormant(os.getcwd())
+    except (ImportError, AttributeError):
+        return frozenset()
+
+
+def asleep(account_id):
+    """A bare id of a dormant venue (永豐's odd-lot-era keys, no futures bind here): nothing reads,
+    flattens or routes it, so no reconciler runs for it and it takes no account's place."""
+    return not is_scoped(account_id) and account_id in _dormant()
+
+
 def add_refusal(venue):
     """None, or why another account on `venue` is not added here: OS_UNSUPPORTED (this OS cannot run
     that broker) or ONE_PER_MACHINE (a TW broker or paper already has a bound account here; a bare
@@ -503,13 +517,7 @@ def add_refusal(venue):
         return "OS_UNSUPPORTED"
     if not one_per_machine(venue):
         return None
-    try:
-        from lib import venue_traits
-        asleep = venue_traits.dormant(os.getcwd())
-    except (ImportError, AttributeError):
-        asleep = frozenset()
-    taken = [a for a, r in accounts().items() if r.get("venue") == venue and r.get("bound")
-             and not (not is_scoped(a) and venue in asleep)]
+    taken = [a for a, r in accounts().items() if r.get("venue") == venue and r.get("bound") and not asleep(a)]
     return "ONE_PER_MACHINE" if taken else None
 
 
@@ -520,11 +528,18 @@ class AccountRefused(ValueError):
 
 
 def unrunnable(ids):
-    """The ids among `ids` (bound accounts) no reconciler is started for: a second account of a
-    one-per-machine venue — only a hand edit of .env gets one, the original keeps running (Wei
-    12-12, coexist spec §6 Q5) — and a broker this OS cannot run."""
+    """The ids among `ids` (bound accounts, none asleep) no reconciler is started for — only a hand
+    edit of .env gets one, the original keeps running (Wei 12-12, coexist spec §6 Q5): a second
+    account of a one-per-machine venue, a broker this OS cannot run, and a second bare id (two would
+    share every legacy path, the reconciler's lock included) — the one accounts.json lists runs,
+    else the first by name."""
     out, seen = [], set()
-    for a in sorted(ids, key=lambda a: (venue_of(a), _seq(a))):
+    bare = sorted(a for a in ids if not is_scoped(a))
+    if len(bare) > 1:
+        listed = [a for a in bare if a in _listed()]
+        keep = listed[0] if len(listed) == 1 else bare[0]
+        out += [a for a in bare if a != keep]
+    for a in sorted((a for a in ids if a not in out), key=lambda a: (venue_of(a), _seq(a))):
         v = venue_of(a)
         if not os_supported(v) or (one_per_machine(v) and v in seen):
             out.append(a)

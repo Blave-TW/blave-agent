@@ -18,6 +18,7 @@ logs its account and keeps a round marker open 2 s out of every 4.
   9  a hand edit of .env past the listener (coexist spec §6 Q5, Wei 12-12): a second paper account gets no reconciler,
      the original paper and Binance accounts run as before, nothing is paused, and state/accounts_runtime_missing
      names it (reason venue) — gone again once the edit is undone
+ 10  odd-lot-era 永豐 keys (dormant) beside two Binance accounts: no reconciler for them and no marker
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -333,6 +334,19 @@ ok = wait_for(lambda: not os.path.exists(marker), 15)
 check(ok and all(running(ws, a) and starts(ws, a) == 1 for a in RUN),
       "9 the edit undone: the marker goes, the two accounts never restarted")
 stop(p, ws, RUN + ["paper__a3"])
+
+# 10. odd-lot-era 永豐 keys (no futures marker) beside two Binance accounts: no reconciler for them, no P1
+ws = make(THREE.split("OKX__A3")[0] + "sinopac_api_key=vault:a\nsinopac_secret_key=vault:b\n", "dormant")
+set_version(ws, "1.1.192")
+write_caps(ws, "1.1.192")
+p = start(ws)
+B2 = ["binance", "binance__a2"]
+ok = wait_for(lambda: all(running(ws, a) for a in B2))
+time.sleep(3)
+check(ok and not events(ws, "sinopac") and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")),
+      "10 dormant 永豐 keys: the two Binance accounts run, no reconciler for `sinopac` (it would share the legacy "
+      "lock), no marker", {a: events(ws, a)[-1:] for a in B2 + ["sinopac"]})
+stop(p, ws, B2 + ["sinopac"])
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

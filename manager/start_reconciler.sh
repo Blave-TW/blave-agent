@@ -85,7 +85,9 @@ except ImportError:
     print('single'); sys.exit(0)
 if not accounts.multi_account():
     print('single'); sys.exit(0)
-ids = sorted(a for a, r in accounts.accounts().items() if r.get('bound'))
+# a dormant venue's bare id (永豐's odd-lot-era keys) is read, flattened and routed by nothing: no reconciler
+ids = sorted(a for a, r in accounts.accounts().items()
+             if r.get('bound') and not (hasattr(accounts, 'asleep') and accounts.asleep(a)))
 
 
 def handshake():

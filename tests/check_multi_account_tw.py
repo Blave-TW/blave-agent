@@ -14,7 +14,8 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
      Windows (OS_UNSUPPORTED), writing nothing; a paper machine takes Binance; odd-lot-era 永豐 keys (dormant)
      do not block a 永豐 add; a second paper bind with the same marker is SAME_ACCOUNT
   4  ⑲ the legacy Binance process's view has no member routed to 永豐 or paper; an empty or missing route stays
-  5  unrunnable(): a hand-written second paper account and a Windows-only broker get no reconciler
+  5  unrunnable(): a hand-written second paper account, a Windows-only broker and a second bare id get no
+     reconciler; asleep(): odd-lot-era 永豐 keys are no account to run
 
 永豐
   6  contract rollover per account (Wei 12-12 Q3): one TXF strategy on 永豐 and paper; each account's process
@@ -24,6 +25,8 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
      user's close passes; a machine with 永豐 alone behaves as before; reword_halt rewrites the account HALT
   8  runtime/account_reader reads 永豐 once, under the account that owns its fixed-name keys (not again as a
      bare `sinopac`); a machine with 永豐 alone as before
+  9  ⑳ through manager/reconciler.get_positions: 永豐's reconciler reads its own block, the Binance one never
+     reads 永豐 (the full reconcile() replays of ① ③ ⑤ on 永豐 are not here yet)
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_tw.py
 """
@@ -207,12 +210,30 @@ check(got.get("amounts") == ["blank", "loose", "p1", "s1", "tx"],
 got = run(ws_sl, "sinopac", "from lib import portfolio\nout = sorted(portfolio.load_portfolio_config().get('amounts') or {})")
 check(got == [], "4 永豐 legacy with no config: an empty view, no error", got)
 
+# the shape the listener writes today (feat/multi-account-listener _cmd_amounts): a member funded only on an added
+# account is routed to the original account's venue, its share 0 — it stays in the Binance view at 0 (flat there)
+ws_ls = workspace("listener_shape", BINANCE_ROWS + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"],
+                  config={"amounts": {"s1": 100, "tx": 0}, "exchanges": {"s1": "binance", "tx": "binance"},
+                          "allocations": {"tx": {"sinopac__a4": 2}}})
+got = run(ws_ls, "binance", "from lib import portfolio\nc = portfolio.load_portfolio_config()\n"
+                            "out = portfolio.strategy_amounts(c)")
+check(got == {"s1": 100.0, "tx": 0.0}, "4 the listener's shape (tx routed to Binance at 0): in the Binance view at 0", got)
+
 # ── 5. unrunnable ──
 got = run(ws, None, "from lib import accounts\n"
-                    "out = accounts.unrunnable(['paper', 'paper__a3', 'binance', 'sinopac__a4', 'capital'])")
-want = ["paper__a3"] + (["capital"] if os.name != "nt" else [])
+                    "out = accounts.unrunnable(['paper', 'paper__a3', 'binance__a2', 'sinopac__a4', 'capital__a5'])")
+want = ["paper__a3"] + (["capital__a5"] if os.name != "nt" else [])
 check(sorted(got) == sorted(want) if isinstance(got, list) else False,
       "5 unrunnable: the second paper (and 群益 off Windows); the first paper, Binance, 永豐 run", got)
+
+got = run(ws_b1, None, "from lib import accounts\nout = accounts.unrunnable(['binance', 'sinopac', 'binance__a2'])")
+check(got == ["sinopac"], "5 two bare ids (hand-written 永豐 rows beside the original Binance): one runs, by name "
+      "when accounts.json lists neither", got)
+ws_two = workspace("two_bare", "BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS, accounts=["sinopac"])
+got = run(ws_two, None, "from lib import accounts\nout = accounts.unrunnable(['binance', 'sinopac'])")
+check(got == ["binance"], "5 …the one accounts.json lists when it lists one", got)
+got = run(ws_dorm, None, "from lib import accounts\nout = [accounts.asleep(a) for a in ('sinopac', 'binance')]")
+check(got == [True, False], "5 asleep(): odd-lot-era 永豐 keys (no futures marker) are no account to run", got)
 
 # ── 6. contract rollover, per account (Wei 12-12 Q3) ──
 # one TXF strategy on 永豐 (sinopac__a4) and paper (paper__a3), switched TXF → MXF: the records are the machine's,
@@ -258,6 +279,10 @@ check(got_b.get("open") == [], "6 the legacy Binance process (tx not in its view
 got_a2 = run(ws_r, "binance__a2", "BOOK = {}\n" + ROLL)
 check(got_a2.get("open") == [] and got_a2.get("hold") == {},
       "6 an added Binance account (tx not in its view) finishes it at once: nothing of it to roll there", got_a2)
+check(not os.path.exists(os.path.join(ws_r, "state", "contract_rollover_done.json"))
+      and done("binance") == {"tx": "r1"},
+      "6 …the legacy account's process too keeps its own (state/accounts/binance/): the bare file, the one the "
+      "runtime reads as the machine's, is never written on a machine with several accounts", done("binance"))
 got_n = run(ws_r, None, "BOOK = {}\n" + ROLL)
 check(got_n.get("path") == "state/contract_rollover_done.json",
       "6 a process for no account (a machine with one account) keeps today's done file", got_n)
@@ -414,6 +439,34 @@ w8s = workspace("reader_single", SINOPAC_ROWS)
 got = reader(w8s)
 check(got.get("venues") == ["sinopac"] and len(got.get("reads", [])) == 1,
       "8 a machine with 永豐 alone: read as `sinopac`, as before", got)
+
+# ── 9. ⑳ the reconciler of each account reads its own venue (manager/reconciler.get_positions) ──
+REC = (f"sys.path.append({ROOT!r})\n"
+       "import types\nSEEN = []\n"
+       "fake = types.SimpleNamespace(SnapshotLag=RuntimeError, snapshot_caught_up=lambda: (True, 0.0, 0.0),\n"
+       "    get_positions=lambda env, book_months=None: SEEN.append('sinopac') or "
+       "{'TXF': {'side': 'long', 'size': 2, 'productid': 'TXFA6'}},\n"
+       "    split_position_rows=lambda book_months=None: ([], [], []), contract_month=lambda code: '2026-01')\n"
+       "b = types.ModuleType('lib.account_binance')\n"
+       "b.get_positions = lambda env, **k: SEEN.append('binance:' + str(env.get('BINANCE_API_KEY'))) or "
+       "[{'symbol': 'BTCUSDT', 'side': 'long', 'size': 1.0, 'mark_price': 100.0}]\n"
+       "sys.modules['lib.account_binance'] = b\n"
+       "from manager import reconciler as r\n"
+       "r._sinopac_acct = lambda: fake\n"
+       "try:\n    pos = r.get_positions()\n    out = {'keys': sorted(pos), 'venue': r._current_venue(), 'seen': SEEN}\n"
+       "except Exception as e:\n    out = {'error': f'{type(e).__name__}: {e}'[:200], 'seen': SEEN}\n")
+w9 = workspace("rec", "BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"],
+               manifest=["binance", "sinopac__a4"], config={"amounts": {"s1": 100}, "exchanges": {"s1": "binance"},
+                                                            "allocations": {"tx": {"sinopac__a4": 2}}})
+got = run(w9, "sinopac__a4", REC)
+check(got.get("keys") == ["TXF"] and got.get("venue") == "sinopac" and got.get("seen") == ["sinopac"],
+      "9 ⑳ 永豐's reconciler (sinopac__a4) reads 永豐 through its own block — no 'no block for sinopac__a4' stop", got)
+got = run(w9, "binance", REC)
+check(got.get("venue") == "binance" and "sinopac" not in got.get("seen", []) and "TXF" not in got.get("keys", []),
+      "9 ⑳ the Binance reconciler reads Binance only, never 永豐's lots", got)
+got = run(w9, None, REC)
+check(got.get("venue") == "sinopac" and "error" not in got,
+      "9 a process for no account on that machine (a script): the bare 永豐 block, never an account id", got)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

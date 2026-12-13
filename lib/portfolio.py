@@ -5148,7 +5148,11 @@ _ROLLOVER_PATH = 'state/contract_rollover.json'
 # The records are the machine's (one `contracts` map); the done-marks are each
 # account's (Wei 12-12, coexist spec §6 Q3): one TXF strategy on 永豐 and paper
 # rolls on each account's own book, and one finishing never marks the other's.
-_ROLLOVER_DONE_PATH = p('state/contract_rollover_done.json')
+# Every account's process keeps its own under state/accounts/<id>/, the legacy
+# one's too: the bare file is what the runtime reads as the machine's, so a
+# legacy account finishing there would close the record for the others.
+_ROLLOVER_DONE_PATH = (f"state/accounts/{os.environ['BLAVE_ACCOUNT']}/contract_rollover_done.json"
+                       if os.environ.get('BLAVE_ACCOUNT') else p('state/contract_rollover_done.json'))
 
 
 def _read_json_state(path):
