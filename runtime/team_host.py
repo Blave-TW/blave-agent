@@ -44,7 +44,7 @@ LOCK_POLICY = {
     "report_edit_pending": "free", "stats_refresh": "free",
     "preferences_set": "free", "reply_lang_set": "free", "tz_set": "free", "telegram_reset": "free",
     "resume": "lock", "resume_wait": "lock", "amounts": "lock", "execution": "lock",
-    "credentials": "lock", "credentials_remove": "lock",
+    "credentials": "lock", "credentials_remove": "lock", "account_rename": "lock",
     "delete_strategy": "lock", "rename_strategy": "lock", "version_restore": "lock",
     "strategy_import": "lock", "strategy_export": "lock",
     "manage_optimize": "lock", "manage_backtest": "lock", "manage_cancel": "lock",

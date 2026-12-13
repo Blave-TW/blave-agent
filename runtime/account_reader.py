@@ -199,7 +199,7 @@ def _venues(env):
 # = bool(command_listener.ACCOUNTS_CAPS), kept here because this process must not import the listener.
 # Until the command layer declares it, lib/accounts.py is never imported: a machine that comes from a
 # runtime that did not freeze that file may hold one nobody official wrote, and this process holds .env.
-ACCOUNTS_READ = False
+ACCOUNTS_READ = True
 
 
 def _scoped_accounts(env):

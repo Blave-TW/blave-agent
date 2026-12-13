@@ -1,0 +1,388 @@
+"""Multi-account batch C, the command-listener part (spec multi-account-per-host v3 §3.5, §3.6, §5.4–§5.6; Wei
+12-13 M5; web F audit 「要後端補」). No network, no real order: the exchange account id comes from fake
+lib/account_okx / account_binance (uid by key), a flatten launch is recorded, not run.
+
+Workspace: `binance` (legacy, uid B1) bound; accounts are added through the command channel.
+  A  credentials {account:"new"}: next id, keys under it, its own pause (source account_added) and no machine
+     HALT, the ack carries `account`; refusals (SAME_ACCOUNT: <id>, ACCOUNT_ID_UNREADABLE, ACCOUNT_LIMIT,
+     SINGLE_ONLY, NO_ACCOUNT first of all, HL_SINGLE_ACCOUNT, UPDATE_APP, not through the channel) leave .env, the manifest and accounts.json
+     byte for byte; a key replaced on one account touches only its lines
+  B  halt {account}; resume (whole machine) lifts the machine's HALT and the automatic account pauses only
+     (M5), resume {accounts} lifts only those; resume_wait {accounts} writes that account's gate first
+  C  close_all {account}: its own pause and `flatten.py --account <id>`, never state/HALT; refused restart-stopped
+  D  amounts {allocations}: amounts / exchanges derived, allocations written; one account left → no allocations;
+     the old shape refused on several accounts; an unknown account refused
+  E  credentials_remove {account}: keys out, off the list, cells gone, its unknown close rows released, pause and
+     folder gone, no machine HALT; UNBIND_BUSY while another account's close-then-unbind runs
+  F  close_then_unbind {account}: the close, then (its own result file flat) the account is removed by the tick
+  G  account_rename; ACCOUNTS_CAPS declared (account_reader reads every account with it)
+  H  portfolio_reporter: each trade_accounts entry carries its own last_reconcile, unbind_after_close,
+     order_unconfirmed, deferred_close, signals_frozen; orders / order_errors carry `account`
+
+Run: cd blave-agent && .venv/bin/python tests/check_multi_account_listener.py
+"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="multi-acct-listener-")
+WS = os.path.join(BASE, "workspace")
+LIB = os.path.join(WS, "lib")
+for d in ("manager", "state", "strategies", "lib"):
+    os.makedirs(os.path.join(WS, d))
+FAKE = {"account_okx.py", "account_binance.py"}
+for n in os.listdir(os.path.join(ROOT, "lib")):
+    if n not in FAKE and n != "__pycache__":
+        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
+UIDS = {"b-key": "B1", "o-key-1": "O1", "o-key-2": "O2", "o-key-1b": "O1", "o-key-3": "O3", "o-key-4": "O4"}
+for v in ("okx", "binance"):
+    with open(os.path.join(LIB, f"account_{v}.py"), "w") as f:
+        f.write(f"UIDS = {UIDS!r}\n"
+                "def get_account_id(env):\n"
+                f"    key = env.get('{v.upper()}_API_KEY')\n"
+                "    if key == 'o-unreadable':\n"
+                "        raise RuntimeError('no id')\n"
+                "    return UIDS.get(key)\n"
+                "def get_equity(env):\n"
+                "    return 0.0\n")
+for d in ("manager", "state"):
+    pass
+os.environ.update({"BLAVE_AGENT_BASE": BASE, "BLAVE_AGENT_WORKSPACE": WS,
+                   "BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE})
+for k in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL", "BLAVE_TURN_PID", "BLAVE_TURN_INTERRUPT_FILE"):
+    os.environ.pop(k, None)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+os.chdir(WS)
+
+
+def _no_network(*a, **k):
+    raise OSError("no network in this test")
+
+
+socket.socket.connect = _no_network
+
+import command_listener as cl  # noqa: E402
+import account_reader  # noqa: E402
+import portfolio_reporter as pr  # noqa: E402
+
+cl._workspace_python = lambda: sys.executable
+cl._sync_strategy_crons = lambda names: None
+cl._binance_bind_check = lambda env: {"checked": True, "code": "OK"}
+cl._ensure_reconciler_running = lambda: "reconciler already running"
+cl._push = lambda *a, **k: None
+LAUNCHED = []
+cl._launch_flatten = lambda prefix, argv=(): LAUNCHED.append(list(argv)) or prefix + "started"
+
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+def P(*a):
+    return os.path.join(WS, *a)
+
+
+def read(*a):
+    try:
+        with open(P(*a), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def raw(*a):
+    try:
+        with open(P(*a), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def write(rel, doc):
+    os.makedirs(os.path.dirname(P(rel)), exist_ok=True)
+    with open(P(rel), "w", encoding="utf-8") as f:
+        f.write(doc if isinstance(doc, str) else json.dumps(doc))
+
+
+def run(cmd, args):
+    try:
+        return cl.dispatch({"cmd": cmd, "args": args})
+    except Exception as e:
+        return e
+
+
+def snap():
+    return {f: hashlib.sha256(raw(*f.split("/")) or b"").hexdigest()
+            for f in (".env", "manager/credentials.ui.json", "manager/accounts.json")}
+
+
+OKX = lambda key: {"OKX_API_KEY": key, "OKX_SECRET_KEY": "s", "OKX_PASSPHRASE": "p"}  # noqa: E731
+
+with open(P(".env"), "w") as f:
+    f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n")
+write("manager/ledger_seed.json", {"venue_account": {"binance": {"id": "B1"}}})
+write("manager/portfolio_config.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
+write("manager/amounts.ui.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
+
+# ── A credentials {account: "new"} ──────────────────────────────────────────────────────────────
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-1"), "account": "new", "name": "帶單 A"})
+env_text = open(P(".env")).read()
+halt = read("state", "accounts", "okx__a2", "HALT") or {}
+listed = (read("manager", "accounts.json") or {}).get("accounts") or {}
+check(isinstance(r, dict) and r.get("account") == "okx__a2", "A1 new account: ack result.account = its id", r)
+check("OKX__A2_API_KEY=o-key-1" in env_text and "OKX__A2_PASSPHRASE=p" in env_text
+      and "BINANCE_API_KEY=b-key" in env_text and "OKX_API_KEY" not in env_text,
+      "A1 its keys under its id; the original account's untouched", env_text)
+check(halt.get("source") == "account_added" and not os.path.exists(P("state", "HALT")),
+      "A1 its own pause (source account_added), no machine HALT", halt)
+check(set(listed) == {"binance", "okx__a2"} and listed["okx__a2"]["name"] == "帶單 A",
+      "A1 listed with its name", listed)
+check(set((read("manager", "credentials.ui.json") or {}).get("ids") or ()) == {"binance", "okx__a2"},
+      "A1 the manifest lists account ids", read("manager", "credentials.ui.json"))
+check(((read("manager", "ledger_seed.json") or {}).get("venue_account") or {}).get("okx__a2", {}).get("id") == "O1",
+      "A1 its exchange uid recorded under its id (its own book)", read("manager", "ledger_seed.json"))
+
+before = snap()
+for label, args, code in [
+        ("same key", {"venue": "okx", "env": OKX("o-key-1"), "account": "new"}, "SAME_ACCOUNT: okx__a2"),
+        ("same uid", {"venue": "okx", "env": OKX("o-key-1b"), "account": "new"}, "SAME_ACCOUNT: okx__a2"),
+        ("uid unreadable", {"venue": "okx", "env": OKX("o-unreadable"), "account": "new"}, "ACCOUNT_ID_UNREADABLE"),
+        ("paper", {"venue": "paper", "env": {"PAPER_API_KEY": "x", "PAPER_SECRET_KEY": "y"}, "account": "new"},
+         "SINGLE_ONLY"),
+        ("TW broker", {"venue": "sinopac", "env": {"SINOPAC_API_KEY": "x", "SINOPAC_SECRET_KEY": "y"},
+                       "account": "new"}, "SINGLE_ONLY"),
+        ("no such id", {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a9"}, "NO_ACCOUNT"),
+        ("old shape", {"env": OKX("o-key-3")}, "UPDATE_APP")]:
+    r = run("credentials", args)
+    check(isinstance(r, ValueError) and str(r).startswith(code) and snap() == before,
+          f"A2 refused ({label}): {code}, .env / manifest / accounts.json byte for byte", r)
+HLK = {"HYPERLIQUID_API_KEY": "0xabc", "HYPERLIQUID_SECRET_KEY": "0xdef"}
+for label, args, code in [
+        ("an id not here, before any other check", {"venue": "nope!", "env": {"X": "1"}, "account": "okx__a9"},
+         "NO_ACCOUNT"),
+        ("Hyperliquid added", {"venue": "hyperliquid", "env": HLK, "account": "new"}, "HL_SINGLE_ACCOUNT"),
+        ("Hyperliquid on an id not here", {"venue": "hyperliquid", "env": HLK, "account": "hyperliquid"},
+         "NO_ACCOUNT")]:
+    r = run("credentials", args)
+    check(isinstance(r, ValueError) and str(r).startswith(code) and snap() == before,
+          f"A2 refused ({label}): {code}, nothing written", r)
+real_rows = cl._account_rows
+for label, rows, want in [
+        ("HL bound beside a Binance original", {"binance": {"venue": "binance", "bound": True},
+                                                "hyperliquid__a2": {"venue": "hyperliquid", "bound": True}}, True),
+        ("HL the only account", {"hyperliquid": {"venue": "hyperliquid", "bound": True}}, False),
+        ("HL the original account, others added", {"hyperliquid": {"venue": "hyperliquid", "bound": True},
+                                                   "okx__a2": {"venue": "okx", "bound": True}}, False)]:
+    cl._account_rows = lambda rows=rows: rows
+    acct = next(a for a in rows if a.startswith("hyperliquid"))
+    try:
+        cl._hl_refusal(acct, "hyperliquid")
+        got = None
+    except ValueError as e:
+        got = e
+    cl._account_rows = real_rows
+    check((isinstance(got, ValueError) and str(got).startswith("HL_SINGLE_ACCOUNT")) == want,
+          f"A2 Hyperliquid key replaced ({label}): {'HL_SINGLE_ACCOUNT' if want else 'taken'}", got)
+real_max = cl.MAX_ACCOUNTS
+cl.MAX_ACCOUNTS = 2
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new"})
+cl.MAX_ACCOUNTS = real_max
+check(isinstance(r, ValueError) and str(r).startswith("ACCOUNT_LIMIT") and snap() == before,
+      "A2 refused at the limit: ACCOUNT_LIMIT, nothing written", r)
+try:
+    cl._in_workspace(cl._cmd_credentials, {"venue": "okx", "env": OKX("o-key-3"), "account": "new"})
+    r = None
+except Exception as e:
+    r = e
+check(isinstance(r, ValueError) and "自動下單" in str(r) and snap() == before,
+      "A3 a direct call (chat, a script) cannot add an account", r)
+try:
+    cl._in_workspace(cl._cmd_credentials, {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a2"})
+    r = None
+except Exception as e:
+    r = e
+check(isinstance(r, ValueError) and snap() == before, "A3 …nor replace an added account's key", r)
+
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new", "name": "B"})
+check(isinstance(r, dict) and r.get("account") == "okx__a3", "A4 a second added account gets the next id", r)
+env_before = open(P(".env")).read()
+r = run("credentials", {"venue": "okx", "env": {**OKX("o-key-1"), "OKX_SECRET_KEY": "s2"}, "account": "okx__a2"})
+env_after = open(P(".env")).read()
+check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_SECRET_KEY=s2" in env_after
+      and [l for l in env_after.splitlines() if not l.startswith("OKX__A2_")]
+      == [l for l in env_before.splitlines() if not l.startswith("OKX__A2_")],
+      "A5 a key replaced on one account: only its lines change", (r, env_after))
+check((read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added",
+      "A5 …same exchange account: its pause is not touched")
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-4"), "account": "okx__a3"})
+check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "reconciler"
+      and not os.path.exists(P("state", "HALT")),
+      "A5 …another exchange account under the id: that account paused (automatic), not the machine", r)
+
+# ── B halt / resume ──────────────────────────────────────────────────────────────────────────────
+r = run("halt", {"account": "okx__a3", "reason": "user"})
+check(r == "halted account=okx__a3" and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "web"
+      and not os.path.exists(P("state", "HALT")), "B1 halt {account}: its own pause, the user's", r)
+write("state/HALT", {"reason": "user request", "source": "web"})
+write("state/accounts/binance/HALT", {"reason": "key refused", "source": "reconciler"})
+write("state/accounts/okx__a9x/HALT", "not json")
+r = run("resume", {})
+check(isinstance(r, str) and r.startswith("resumed") and not os.path.exists(P("state", "HALT"))
+      and not os.path.exists(P("state", "accounts", "binance", "HALT")),
+      "B2 whole-machine resume: the machine's HALT and the automatic account pause go (M5)", r)
+check((read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "web"
+      and (read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added"
+      and os.path.exists(P("state", "accounts", "okx__a9x", "HALT")),
+      "B2 …the user's own account pause, a new account's and an unreadable one stay (M5)")
+write("state/HALT", {"reason": "user request", "source": "web"})
+r = run("resume", {"accounts": ["okx__a3"]})
+check(isinstance(r, RuntimeError) and "MACHINE_HALTED" in str(r) and os.path.exists(P("state", "accounts", "okx__a3", "HALT")),
+      "B3 resume {accounts} while the machine is paused: refused, nothing lifted", r)
+os.remove(P("state", "HALT"))
+r = run("resume", {"accounts": ["okx__a3"]})
+check(isinstance(r, str) and "accounts=okx__a3" in r and not os.path.exists(P("state", "accounts", "okx__a3", "HALT"))
+      and os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+      "B3 resume {accounts}: only that account's pause goes, whatever its source", r)
+os.makedirs(P("strategies", "s1"), exist_ok=True)
+write("strategies/s1/state.json", {"position": 1})
+write("manager/amounts.ui.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"},
+                                  "allocations": {"s1": {"binance": 100, "okx__a2": 50}}})
+order = []
+real_clear = cl._clear_account_halt
+cl._clear_account_halt = lambda a, s: order.append(("clear", os.path.exists(P("state", "accounts", a, "signal_gate.json"))))\
+    or real_clear(a, s)
+r = run("resume_wait", {"accounts": ["okx__a2"]})
+cl._clear_account_halt = real_clear
+check(isinstance(r, str) and read("state", "accounts", "okx__a2", "signal_gate.json") == {"s1": 1.0}
+      and order == [("clear", True)] and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+      "B4 resume_wait {accounts}: that account's gate written before its pause goes", (r, order))
+
+# ── C close_all {account} ──────────────────────────────────────────────────────────────────────
+del LAUNCHED[:]
+with open(P("manager", "flatten.py"), "w") as f:
+    f.write('# "--account" "--request-id" "--venues" last_flatten.json\n')
+r = run("close_all", {"account": "okx__a2"})
+check(r == "close_all=started" and LAUNCHED and LAUNCHED[-1][:2] == ["--account", "okx__a2"]
+      and (read("state", "accounts", "okx__a2", "HALT") or {}).get("closing") is True
+      and not os.path.exists(P("state", "HALT")),
+      "C1 close_all {account}: its pause, flatten --account, no machine HALT", (r, LAUNCHED))
+write("state/reconciler_stopped.json", {"reason": "machine_restart"})
+del LAUNCHED[:]
+r = run("close_all", {"account": "okx__a3"})
+os.remove(P("state", "reconciler_stopped.json"))
+check(isinstance(r, RuntimeError) and "RESTART_STOPPED" in str(r) and not LAUNCHED,
+      "C2 after a machine restart one account is not closed (the pass is the whole machine's)", r)
+os.remove(P("state", "accounts", "okx__a2", "HALT"))
+
+# ── D amounts {allocations} ─────────────────────────────────────────────────────────────────────
+r = run("amounts", {"allocations": {"s1": {"binance": 100, "okx__a2": 50}, "s2": {"okx__a3": 30}}})
+cfg, mir = read("manager", "portfolio_config.json") or {}, read("manager", "amounts.ui.json") or {}
+check(isinstance(r, dict) and cfg.get("amounts") == {"s1": 100.0, "s2": 0.0}
+      and cfg.get("exchanges") == {"s1": "binance", "s2": "binance"}
+      and mir.get("allocations") == {"s1": {"binance": 100.0, "okx__a2": 50.0}, "s2": {"okx__a3": 30.0}}
+      and cfg.get("allocations") == mir.get("allocations"),
+      "D1 allocations: amounts = the original account's share (0 when only added ones), route, cells written", (r, cfg, mir))
+check(isinstance(r, dict) and r.get("allocations") == mir.get("allocations"),
+      "D1 …the ack carries what was saved (the page's base before the report catches up, M4)", r)
+before_cfg = raw("manager", "portfolio_config.json")
+for label, args, code in [("old shape", {"amounts": {"s1": 1}}, "UPDATE_APP"),
+                          ("unknown account", {"allocations": {"s1": {"okx__a9": 1}}}, "NO_ACCOUNT")]:
+    r = run("amounts", args)
+    check(isinstance(r, ValueError) and str(r).startswith(code) and raw("manager", "portfolio_config.json") == before_cfg,
+          f"D2 refused ({label}): {code}, config unchanged", r)
+check(cl._routing_block() is None, "D3 a member only an added account trades is routed (start not blocked)")
+
+# ── E credentials_remove {account} ────────────────────────────────────────────────────────────────
+write("manager/order_errors.json", [{"account": "okx__a3", "inflight_id": "x1", "symbol": "BTCUSDT"},
+                                    {"account": "okx__a2", "inflight_id": "x2", "symbol": "BTCUSDT"}])
+write("state/unbind_after_close.json", {"env": [], "account": "okx__a2", "venues": ["okx__a2"], "held": False,
+                                        "request_id": "r0", "at": time.time()})
+before = snap()
+r = run("credentials_remove", {"account": "okx__a3"})
+check(isinstance(r, RuntimeError) and "UNBIND_BUSY" in str(r) and snap() == before,
+      "E1 another account being closed-then-unbound: UNBIND_BUSY, nothing changed", r)
+os.remove(P("state", "unbind_after_close.json"))
+os.makedirs(P("state", "accounts", "okx__a3", "x"), exist_ok=True)
+r = run("credentials_remove", {"account": "okx__a3"})
+env_text = open(P(".env")).read()
+mir = read("manager", "amounts.ui.json") or {}
+rows = read("manager", "order_errors.json") or []
+check(isinstance(r, str) and "OKX__A3" not in env_text and "OKX__A2_API_KEY" in env_text and "BINANCE_API_KEY" in env_text,
+      "E2 its keys out, every other account's in", (r, env_text))
+check("okx__a3" not in ((read("manager", "accounts.json") or {}).get("accounts") or {})
+      and set((read("manager", "credentials.ui.json") or {}).get("ids") or ()) == {"binance", "okx__a2"},
+      "E2 off the list and the manifest")
+check(mir.get("allocations") == {"s1": {"binance": 100.0, "okx__a2": 50.0}, "s2": {}},
+      "E2 its allocation cells gone, the others kept", mir)
+check([r_.get("released") for r_ in rows] == [True, None], "E2 its unknown close rows released, the others' not (P3-2)", rows)
+check(not os.path.exists(P("state", "accounts", "okx__a3")) and not os.path.exists(P("state", "HALT")),
+      "E2 its pause and folder gone, no machine HALT")
+
+# ── F close_then_unbind {account} ───────────────────────────────────────────────────────────────
+del LAUNCHED[:]
+r = run("close_then_unbind", {"account": "okx__a2", "request_id": "rq1"})
+m = read("state", "unbind_after_close.json") or {}
+check(r == "close_then_unbind=started" and m.get("account") == "okx__a2" and LAUNCHED
+      and "--account" in LAUNCHED[-1] and "rq1" in LAUNCHED[-1] and not os.path.exists(P("state", "HALT")),
+      "F1 close_then_unbind {account}: its close started, the marker names it", (r, m, LAUNCHED))
+r = run("resume", {})
+check(isinstance(r, str) and os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
+      "F1 a whole-machine start meanwhile goes, the closing account's pause stays", r)
+write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at": time.time(), "ok": True})
+cl._UNBIND_TICK.update(next=0.0, probed=0.0)
+r = cl.unbind_after_close_tick()
+check(isinstance(r, str) and "okx__a2" in r and "OKX__A2" not in open(P(".env")).read()
+      and not os.path.exists(P("state", "unbind_after_close.json"))
+      and not ((read("manager", "amounts.ui.json") or {}).get("allocations")),
+      "F2 flat: the tick removes the account; none added left → no allocations", r)
+
+# ── G rename, caps ─────────────────────────────────────────────────────────────────────────────
+run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
+r = run("account_rename", {"account": "okx__a4", "name": "Desk 2"})
+check(isinstance(r, dict) and ((read("manager", "accounts.json") or {}).get("accounts") or {}).get("okx__a4", {}).get("name")
+      == "Desk 2", "G1 account_rename writes the name", r)
+r = run("account_rename", {"account": "okx__a9", "name": "x"})
+check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT"), "G1 …an unknown id refused", r)
+check(cl.ACCOUNTS_CAPS == 1 and account_reader.ACCOUNTS_READ is True,
+      "G2 ACCOUNTS_CAPS declared; account_reader reads every account with it")
+
+# ── H report ───────────────────────────────────────────────────────────────────────────────────
+write("manager/accounts/okx__a4/last_reconcile.json", {"ts": 1, "positions": {}})
+write("state/accounts/okx__a4/order_unconfirmed.json", {"p1": {"key": "BTCUSDT", "venue_symbol": "BTC-USDT-SWAP",
+                                                               "parked_at": 5, "manual": False}})
+write("state/unbind_after_close.json", {"env": [], "account": "okx__a4", "venues": ["okx__a4"], "held": True,
+                                        "request_id": "r9", "at": 1})
+with open(P("manager", "orders.jsonl"), "w") as f:
+    f.write(json.dumps({"ts": 1, "exchange": "binance", "symbol": "BTCUSDT"}) + "\n")
+    f.write(json.dumps({"ts": 2, "exchange": "okx", "account": "okx__a4", "symbol": "BTCUSDT"}) + "\n")
+write("manager/order_errors.json", [{"ts": 1, "venue": "binance", "symbol": "ETHUSDT"}])
+rep = pr.build_report()
+ta = {e["id"]: e for e in rep.get("trade_accounts") or []}
+a4 = ta.get("okx__a4") or {}
+check(a4.get("last_reconcile") == {"ts": 1, "positions": {}} and (ta.get("binance") or {}).get("last_reconcile") is None,
+      "H1 each account's own last_reconcile", {k: v.get("last_reconcile") for k, v in ta.items()})
+check((a4.get("unbind_after_close") or {}).get("request_id") == "r9" and rep.get("unbind_after_close") is None
+      and (ta.get("binance") or {}).get("unbind_after_close") is None,
+      "H1 its unbind_after_close under it only (the top level is the machine's)", (a4.get("unbind_after_close"), rep.get("unbind_after_close")))
+check([u.get("park_id") for u in a4.get("order_unconfirmed") or []] == ["p1"]
+      and (ta.get("binance") or {}).get("order_unconfirmed") == [],
+      "H1 its own orders of unknown outcome", a4.get("order_unconfirmed"))
+check(a4.get("deferred_close") == [] and "signals_frozen" in a4, "H1 deferred_close / signals_frozen per account", a4)
+check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a4"]
+      and [o.get("account") for o in rep.get("order_errors") or []] == ["binance"],
+      "H2 orders / order_errors carry account (a row without one is the original account's)",
+      (rep.get("orders"), rep.get("order_errors")))
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)

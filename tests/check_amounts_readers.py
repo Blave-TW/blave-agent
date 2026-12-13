@@ -63,9 +63,12 @@ ALLOWED = {
     ("runtime/command_listener.py", "_cmd_delete_strategy"): "a writer (§3.5 S8)",
     ("runtime/command_listener.py", "_cmd_credentials"): "a writer: the bind's re-routing (§3.6)",
     ("runtime/command_listener.py", "_route_first_bind"): "a writer: the first bind's routing",
-    ("runtime/command_listener.py", "_routing_block"): _RUNTIME_C,
-    ("runtime/command_listener.py", "_cmd_resume_wait"): _RUNTIME_C,
-    ("runtime/command_listener.py", "_save_read_jobs"): _RUNTIME_C,
+    ("runtime/command_listener.py", "_routing_block"): "a member with an added account's cell is routed there; "
+                                                       "`exchanges` is the original account's route (§3.5)",
+    ("runtime/command_listener.py", "_cmd_resume_wait"): "the lib/downtime branch only, never shipped "
+                                                         "(_downtime_lib(optional=True) is None)",
+    ("runtime/command_listener.py", "_signal_gate_baseline"): "the gate's members: the original account's route or "
+                                                              "an added account's cell, dollars summed (§5.5)",
     ("runtime/command_listener.py", "_restart_reconciler"): "Windows service setup only; Windows has one account (§4.2)",
     ("runtime/command_listener.py", "_contracts_start_block"): "TW futures only (§3.5, out of the first version)",
     ("runtime/portfolio_reporter.py", "tw_lots"): "TW futures only (§1)",

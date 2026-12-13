@@ -29,13 +29,10 @@ def check(cond, msg, detail=None):
     fails += 0 if cond else 1
 
 
-# batch A measured 82 in 12 files; batch B took lib/ and manager/ to zero, batch C every runtime/ file
-# but command_listener.py (not in C's first part: other branches were editing it). 14, not C's 13: the CTPro
-# unbind (_drop_ctpro_route, runtime 1.1.190) added one, already shipped; the listener part takes it to 0
-UNWRAPPED = {
-    "runtime/command_listener.py": 14,
-}
-DONE_DIRS = ("lib", "manager")
+# batch A measured 82 in 12 files; batch B took lib/ and manager/ to zero, batch C every runtime/ file but
+# command_listener.py, and the listener part (multi-account-lib-021 S1) that one's 14: none is left anywhere
+UNWRAPPED = {}
+DONE_DIRS = ("lib", "manager", "runtime")
 
 
 def _venue_of(node):

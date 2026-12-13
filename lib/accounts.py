@@ -574,6 +574,18 @@ def rename_account(account_id, name):
         _write_accounts(rows, next_seq())
 
 
+def remove_account(account_id):
+    """Take a deleted account off the list once its keys are out of .env (the runtime's unbind). Its id
+    is never handed out again: next_seq stays. False when it was not listed."""
+    with _accounts_lock():
+        if account_id not in _listed():
+            return False
+        rows, _ = _rows_for_write()
+        rows.pop(account_id, None)
+        _write_accounts(rows, next_seq())
+    return True
+
+
 # ── one exchange account bound once (spec §3.7) ─────────────────────────────
 # Binance (specs/binance-sub-and-lead-accounts-2026-12-08): a sub-account has its own uid, so uids tell
 # it from the main account; a lead trading portfolio is the owner's — its uid, when its key reads one
