@@ -181,6 +181,8 @@ for label, rows, want in [
         ("HL bound beside a Binance original", {"binance": {"venue": "binance", "bound": True},
                                                 "hyperliquid__a2": {"venue": "hyperliquid", "bound": True}}, True),
         ("HL the only account", {"hyperliquid": {"venue": "hyperliquid", "bound": True}}, False),
+        ("HL the only account, under an added id", {"hyperliquid__a2": {"venue": "hyperliquid", "bound": True}},
+         False),
         ("HL the original account, others added", {"hyperliquid": {"venue": "hyperliquid", "bound": True},
                                                    "okx__a2": {"venue": "okx", "bound": True}}, False)]:
     cl._account_rows = lambda rows=rows: rows
@@ -300,7 +302,14 @@ for label, args, code in [("old shape", {"amounts": {"s1": 1}}, "UPDATE_APP"),
     r = run("amounts", args)
     check(isinstance(r, ValueError) and str(r).startswith(code) and raw("manager", "portfolio_config.json") == before_cfg,
           f"D2 refused ({label}): {code}, config unchanged", r)
-check(cl._routing_block() is None, "D3 a member only an added account trades is routed (start not blocked)")
+saved_mirror = raw("manager", "amounts.ui.json")
+write("manager/amounts.ui.json", {"amounts": {"s9": 0}, "exchanges": {"s9": ""},
+                                  "allocations": {"s9": {"okx__a2": 5}}})
+check(cl._routing_block() is None, "D3 a member only an added account trades (no original route) is routed")
+write("manager/amounts.ui.json", {"amounts": {"s9": 0}, "exchanges": {"s9": ""}, "allocations": {"s9": {}}})
+check(str(cl._routing_block() or "").startswith("NEEDS_ROUTING"), "D3 …one on no account at all still blocks the start")
+with open(P("manager", "amounts.ui.json"), "wb") as f:
+    f.write(saved_mirror)
 
 # ── E credentials_remove {account} ────────────────────────────────────────────────────────────────
 write("manager/order_errors.json", [{"account": "okx__a3", "inflight_id": "x1", "symbol": "BTCUSDT"},
