@@ -40,7 +40,7 @@ FAKE = {"account_okx.py", "account_binance.py"}
 for n in os.listdir(os.path.join(ROOT, "lib")):
     if n not in FAKE and n != "__pycache__":
         os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
-UIDS = {"b-key": "B1", "o-key-1": "O1", "o-key-2": "O2", "o-key-1b": "O1", "o-key-3": "O3", "o-key-4": "O4"}
+UIDS = {"b-key": "B1", "o-key-1": "O1", "o-key-2": "O2", "o-key-1b": "O1", "o-key-3": "O3", "o-key-4": "O4", "o-key-9": "O9"}
 for v in ("okx", "binance"):
     with open(os.path.join(LIB, f"account_{v}.py"), "w") as f:
         f.write(f"UIDS = {UIDS!r}\n"
@@ -335,6 +335,12 @@ check(isinstance(r, dict) and cfg.get("amounts") == {"s1": 100.0, "s2": 0.0}
       "D1 allocations: amounts = the original account's share (0 when only added ones), route, cells written", (r, cfg, mir))
 check(isinstance(r, dict) and r.get("allocations") == mir.get("allocations"),
       "D1 …the ack carries what was saved (the page's base before the report catches up, M4)", r)
+write("state/accounts/okx__a2/signal_gate.json", {"s1": 1.0, "s2": 1.0})
+run("amounts", {"allocations": {"s1": {"binance": 100, "okx__a2": 50}, "s2": {"okx__a3": 30}}})
+check(read("state", "accounts", "okx__a2", "signal_gate.json") == {"s1": 1.0},
+      "D1 a save drops from an added account's gate what that account no longer funds (§5.5)",
+      read("state", "accounts", "okx__a2", "signal_gate.json"))
+os.remove(P("state", "accounts", "okx__a2", "signal_gate.json"))
 before_cfg = raw("manager", "portfolio_config.json")
 for label, args, code in [("old shape", {"amounts": {"s1": 1}}, "UPDATE_APP"),
                           ("unknown account", {"allocations": {"s1": {"okx__a9": 1}}}, "NO_ACCOUNT")]:
@@ -485,6 +491,18 @@ check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchan
       and "blave_api_key=data" in open(P(".env")).read(),
       "I1 the original account deleted: every amount 0, every route \"\", the added cells kept, data keys kept",
       (r, cfg))
+
+real_write = cl._write_account_env
+cl._write_account_env = lambda lines: (_ for _ in ()).throw(OSError("disk full"))
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
+cl._write_account_env = real_write
+check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a4"
+                                         for a in ((read("manager", "accounts.json") or {}).get("accounts") or {}))
+      and not os.path.exists(P("state", "accounts", "okx__a5", "HALT"))
+      and "OKX__A5" not in open(P(".env")).read(),
+      "I2 .env not written for a new account: its row and pause rolled back", r)
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
+check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with the same name goes (the id is never reused)", r)
 
 # ── J a reconciler for no account on a machine that has just got a second account (稽核 must-fix 1) ──────
 import ast  # noqa: E402

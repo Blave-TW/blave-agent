@@ -1920,6 +1920,25 @@ def _same_account_peer(venue, kind, uid, key, others, self_id):
     return None
 
 
+def _write_account_env(lines_in):
+    """These lines replace their names in .env (nothing else moves); the new lines returned. Raises with
+    .env as it was."""
+    path = os.path.join(WORKSPACE, ".env")
+    with _env_lock():
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            raise RuntimeError(f".env unreadable ({type(e).__name__}) — try again")
+        keys_cf = {k.casefold() for k in lines_in}
+        kept = [l for l in lines if l.split("=", 1)[0].strip().casefold() not in keys_cf]
+        kept += [f"{k}={v}" for k, v in lines_in.items()]
+        with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
+            f.write("\n".join(kept) + "\n")
+        _sweep_env_temps()
+    return kept
+
+
 def _cmd_account_credentials(args, env, channel):
     """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
 
@@ -1998,7 +2017,8 @@ def _cmd_account_credentials(args, env, channel):
                          else "SAME_ACCOUNT: this exchange account is bound here already")
     if code:
         raise ValueError(f"{code}: the exchange account id did not read ({read[1] or 'no id'}) — not saved")
-    if account == "new":
+    new = account == "new"
+    if new:
         try:
             account = _in_workspace(acc.add_account, venue, args.get("name"), kind)
         except ValueError as e:
@@ -2018,19 +2038,13 @@ def _cmd_account_credentials(args, env, channel):
                                         "positions start empty; start it again to trade", "reconciler", keep=True)
     prefix = account.upper() if _SCOPED_ARG_RE.fullmatch(account) else up
     lines_in = {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
-    path = os.path.join(WORKSPACE, ".env")
-    with _env_lock():
-        try:
-            with open(path) as f:
-                lines = f.read().splitlines()
-        except OSError as e:
-            raise RuntimeError(f".env unreadable ({type(e).__name__}) — try again")
-        keys_cf = {k.casefold() for k in lines_in}
-        kept = [l for l in lines if l.split("=", 1)[0].strip().casefold() not in keys_cf]
-        kept += [f"{k}={v}" for k, v in lines_in.items()]
-        with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
-            f.write("\n".join(kept) + "\n")
-        _sweep_env_temps()
+    try:
+        kept = _write_account_env(lines_in)
+    except BaseException:
+        if new:   # no keys landed: the listed row and its pause go too — a retry starts clean (same name)
+            _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
+            _clear_account_halt(account, "web")
+        raise
     _write_ui_cred_manifest(kept)
     out = {"credentials": len(env), "binance": binance, "account": account}
     try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
@@ -5662,19 +5676,23 @@ def _cmd_amounts(args):
     # the reconciler may lift an entry concurrently, so never write back a
     # copy that didn't change)。Best-effort:gate 是輔助狀態,清理失敗絕不能
     # 反過來讓 amounts 儲存 fail。
-    try:
-        gate_path = os.path.join(WORKSPACE_STATE, "signal_gate.json")
-        gate = atomic_file.load_json(gate_path, encoding="utf-8")
-        if isinstance(gate, dict):
-            kept = {n: v for n, v in gate.items()
-                    if totals.get(n, 0) > 0 and n not in newly_funded}
-            if kept != gate:
-                with atomic_file.replacing(gate_path) as f:  # atomic, same convention as _cmd_resume_wait
-                    json.dump(kept, f, indent=2)
-    except FileNotFoundError:
-        pass  # no gate = nothing to clean
-    except (OSError, ValueError, TypeError) as e:
-        _log(f"signal_gate cleanup failed: {type(e).__name__}")
+    # each account's reconciler reads its own gate (spec §5.5): an added account's is cleaned on its cells
+    gates = [(os.path.join(WORKSPACE_STATE, "signal_gate.json"), clean)] + [
+        (_gate_path(a), {n: float(((allocations or {}).get(n) or {}).get(a) or 0) for n in clean})
+        for a in _account_halt_dirs() if _SCOPED_ARG_RE.fullmatch(a)]
+    for gate_path, share in gates:
+        try:
+            gate = atomic_file.load_json(gate_path, encoding="utf-8")
+            if isinstance(gate, dict):
+                kept = {n: v for n, v in gate.items()
+                        if share.get(n, 0) > 0 and n not in newly_funded}
+                if kept != gate:
+                    with atomic_file.replacing(gate_path) as f:  # atomic, same convention as _cmd_resume_wait
+                        json.dump(kept, f, indent=2)
+        except FileNotFoundError:
+            pass  # no gate = nothing to clean
+        except (OSError, ValueError, TypeError) as e:
+            _log(f"signal_gate cleanup failed: {type(e).__name__}")
     _sync_strategy_crons(set(clean))  # 選到就跑:picked = scheduled,不看金額
     # 勾好=在跑:新選入的立刻背景跑一次,不等下一個 cron 整點——訊號一分鐘
     # 內就新鮮,sidebar 的點跟著亮。detached + DEVNULL:跑多久、成敗都不能
@@ -7660,8 +7678,8 @@ def _remove_account(acct, clear_book):
                 f.write("\n".join(kept) + "\n")
             _sweep_env_temps()
     _write_ui_cred_manifest(kept)
+    _drop_account_allocations(acct)   # cells first: a failure here leaves it listed, to be deleted again
     _in_workspace(acc.remove_account, acct)
-    _drop_account_allocations(acct)
     _release_account_close_rows(acct)
     if not _SCOPED_ARG_RE.fullmatch(acct):
         if clear_book and _reset_unbound_books({acct}):
