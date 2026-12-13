@@ -16,6 +16,8 @@ fills (fake_exchange.json) — a process that reached another account's key woul
      tests/check_capital_*.py, unchanged
   ⑧  manager/flatten.py --account binance__a2 (its flatten() in A2's process): A2 flat, A2 paused, the other two
      accounts' positions and books unchanged, state/HALT never written
+  P  paper beside Binance, both ways (Binance + `paper__a4`, paper + `binance__a2`; coexist spec §5.1): each buys
+     its own share, ③ flips on both, ⑧ flattening the paper account leaves Binance alone, the books never mix
   ⑪  the multi-account config handed to the lib from before accounts (A0 base, `git archive`): its target is
      the legacy account's share only
 
@@ -54,6 +56,8 @@ sys.path.insert(0, os.getcwd())
 import socket
 socket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(OSError("no network"))
 PRICE = {"BTCUSDT": 100.0, "ETHUSDT": 50.0}
+import lib.paper_data as _paper_data   # the paper account's real libs, its prices frozen (before order_paper binds them)
+_paper_data.current_price = lambda symbol, env, max_age=None: (PRICE[symbol], None)
 EX = "fake_exchange.json"
 UIDS = json.loads(open("uids.json").read()) if os.path.exists("uids.json") else {}
 
@@ -116,7 +120,7 @@ def get_positions():
 
 
 def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False, exchange=None, contributors=None):
-    if args.get("wiring"):   # the real wiring's market path (self_ledger reduce sizing, short reads)
+    if args.get("wiring") or acct.split("__")[0] == "paper":   # paper: its own lib, its own ledger   # the real wiring's market path (self_ledger reduce sizing, short reads)
         CALLS.append([symbol, round(signed_diff, 2), reduce_only, exchange])
         return venue_wiring.auto_place_order(symbol, signed_diff, asset_spec, reduce_only=reduce_only,
                                              exchange=exchange, contributors=contributors)
@@ -155,13 +159,17 @@ elif mode == "flatten":
     flatten._wait_for_inflight = lambda *a, **k: []
     out["result"] = flatten.flatten()
 out["calls"] = CALLS
+if acct.split("__")[0] == "paper":
+    from lib import order_paper
+    out["paper"] = {p["symbol"]: round(p["size"] if p["side"] == "long" else -p["size"], 8)
+                    for p in order_paper.snapshot(venue_wiring.read_env())["positions"]}
 out["book"] = {k: round(v["qty"], 8) for k, v in (portfolio.ledger_book() or {}).items()}
 out["errors"] = [r for r in (json.load(open("manager/order_errors.json")) if os.path.exists("manager/order_errors.json") else [])]
 print("RESULT " + json.dumps(out))
 '''
 
 
-def make_ws(name, lib_root=ROOT):
+def make_ws(name, lib_root=ROOT, env_text=None):
     ws = os.path.join(BASE, name)
     for d in ("manager", "state", "strategies"):
         os.makedirs(os.path.join(ws, d))
@@ -170,7 +178,7 @@ def make_ws(name, lib_root=ROOT):
     for script in ("flatten.py", "close_symbol.py"):
         shutil.copy(os.path.join(lib_root, "manager", script), os.path.join(ws, "manager", script))
     with open(os.path.join(ws, ".env"), "w") as f:
-        f.write(ENV)
+        f.write(ENV if env_text is None else env_text)
     with open(os.path.join(ws, "child.py"), "w") as f:
         f.write(CHILD)
     return ws
@@ -211,11 +219,12 @@ def signal(ws, name, sym, pos):
     write(ws, f"strategies/{name}/strategy.py", f"# Type: A\nSYMBOL = '{sym}'\n")
 
 
-def amounts(ws, allocations):
-    legacy = {n: row.get("binance", 0) for n, row in allocations.items()}
-    write(ws, "manager/amounts.ui.json", {"amounts": legacy, "exchanges": {n: "binance" for n in allocations},
-                                          "allocations": allocations})
-    write(ws, "manager/portfolio_config.json", {"amounts": legacy, "exchanges": {n: "binance" for n in allocations}})
+def amounts(ws, allocations, legacy_venue="binance"):
+    legacy = {n: row.get(legacy_venue, 0) for n, row in allocations.items()}
+    allocations = {n: {a: v for a, v in row.items() if a != legacy_venue} for n, row in allocations.items()}
+    routes = {n: legacy_venue for n in allocations}
+    write(ws, "manager/amounts.ui.json", {"amounts": legacy, "exchanges": routes, "allocations": allocations})
+    write(ws, "manager/portfolio_config.json", {"amounts": legacy, "exchanges": routes})
 
 
 def seed_all(ws):
@@ -448,6 +457,52 @@ check(r.returncode == 3 and rec.get("close_id") == "now" and rec.get("done_at") 
       "left `running`", (r.returncode, rec))
 for fh in held:
     fh.close()
+
+# ── paper beside a crypto account, both ways (coexist spec §5.1 P; Wei 12-12) ──
+# The paper account trades through its real libs (lib/order_paper, lib/account_paper; prices frozen), its
+# ledger state/paper_ledger.json; Binance through the stand-in. ③ a flip on both, ⑧ flatten the paper account only,
+# and the two books never mix.
+PAPER_KEYS = "PAPER_API_KEY=paper\nPAPER_SECRET_KEY=paper\nPAPER_BOUND_TS=1700000000\n"
+for legacy, added, env_text in (
+        ("binance", "paper__a4", "BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n"
+         "PAPER__A4_API_KEY=paper\nPAPER__A4_SECRET_KEY=paper\nPAPER__A4_BOUND_TS=1700000000\nblave_api_key=bk\n"),
+        ("paper", "binance__a2", PAPER_KEYS + "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\nblave_api_key=bk\n")):
+    pair = [legacy, added]
+    tag = f"{legacy} + {added}"
+    crypto = next(a for a in pair if a.split("__")[0] == "binance")
+    paper = next(a for a in pair if a.split("__")[0] == "paper")
+    ws = make_ws(f"paper-{legacy}", env_text=env_text)
+    for a in pair:
+        run(ws, a, "seed")
+    signal(ws, "btc_trend", "BTCUSDT", 1)
+    amounts(ws, {"btc_trend": {crypto: 300, paper: 200}}, legacy_venue=legacy)
+    first = {a: run(ws, a, "round") for a in pair}
+    check(position(ws, crypto, "BTCUSDT") == 3.0 and first[paper].get("paper") == {"BTCUSDT": 2.0},
+          f"P {tag}: each account buys its own share (Binance 3, the paper ledger 2)",
+          (read(ws, "fake_exchange.json"), first[paper].get("paper")))
+    check(first[crypto]["book"] == {"BTCUSDT": 3.0} and first[paper]["book"] == {"BTCUSDT": 2.0},
+          f"P {tag}: …and each book is its own", {a: first[a]["book"] for a in pair})
+    signal(ws, "btc_trend", "BTCUSDT", -1)
+    flips = {a: run(ws, a, "round") for a in pair}
+    check(position(ws, crypto, "BTCUSDT") == -3.0 and flips[paper].get("paper") == {"BTCUSDT": -2.0},
+          f"P ③ {tag}: the flip ends each account at its own short",
+          (read(ws, "fake_exchange.json"), flips[paper].get("paper")))
+    check(all(f["calls"] and f["calls"][0][2] and not f["calls"][-1][2] and not f["errors"] for f in flips.values()),
+          f"P ③ {tag}: each closes reduce-only first, then opens, no order error",
+          {a: (f["calls"], f["errors"]) for a, f in flips.items()})
+    before = position(ws, crypto, "BTCUSDT"), run(ws, crypto, "round", rounds=0)["book"]
+    fr = run(ws, paper, "flatten")
+    after_paper = run(ws, paper, "round", rounds=0)
+    check(fr["result"] is True and after_paper.get("paper") == {} and after_paper["book"].get("BTCUSDT", 0.0) == 0.0,
+          f"P ⑧ {tag}: flatten --account {paper}: the paper ledger and book are flat", (fr, after_paper))
+    check((position(ws, crypto, "BTCUSDT"), run(ws, crypto, "round", rounds=0)["book"]) == before
+          and os.path.exists(os.path.join(ws, f"state/accounts/{paper}/HALT"))
+          and not os.path.exists(os.path.join(ws, "state/HALT")),
+          f"P ⑧ {tag}: …Binance's position and book unchanged; only the paper account paused", before)
+    calls = [json.loads(l) for l in open(os.path.join(ws, "calls.jsonl"))] \
+        if os.path.exists(os.path.join(ws, "calls.jsonl")) else []
+    check(calls and all(c["acct"] == crypto for c in calls),
+          f"P {tag}: no paper process ever filled on the Binance stand-in", calls)
 
 # ── ⑪ the old lib ──
 # The lib from before accounts, exported from the commit it was (the way tests/check_version_matrix.py takes its

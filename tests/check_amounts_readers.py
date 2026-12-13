@@ -28,9 +28,6 @@ VALUE_METHODS = {"get", "values", "items", "pop", "setdefault"}
 _RECONCILER = "the reconciler's own routing: B batch makes `exchanges` the process's account (§5.2)"
 _RUNTIME_C = ("runtime command / report path: C batch carries `allocations` through it (§16 C); no machine "
               "has a second account before C ships the writer")
-# TW brokers may sit beside other accounts (spec §17 Q6): these rows were written for one account per machine
-_TW_COEXIST = ("pending the TW-broker coexistence rewrite: "
-               ".claude/output/specs/multi-account-tw-broker-coexist-2026-12-12.md")
 ALLOWED = {
     ("lib/accounts.py", "account_amounts"): "the per-account read itself",
     ("lib/accounts.py", "total_amounts"): "the sum over accounts itself",
@@ -50,8 +47,13 @@ ALLOWED = {
     ("lib/portfolio.py", "_strategy_key"): _RECONCILER,
     ("lib/portfolio.py", "_funded_states_unreadable"): _RECONCILER,
     ("lib/venue_wiring.py", "detect_venue"): "picks among bound venues; B batch returns venue_of(BLAVE_ACCOUNT) (§5.2)",
-    ("lib/venue_wiring.py", "hand_wired_venue"): "TW brokers only, never beside another account (§1)",
-    ("lib/ctpro_route.py", "max_lots"): "統一 through CTPro reads `exchanges` itself; " + _TW_COEXIST,
+    ("lib/venue_wiring.py", "hand_wired_venue"): "a process for no account only (an account's process returns its "
+                                                  "own venue); TW brokers one per machine (coexist spec §2.1)",
+    ("lib/portfolio.py", "account_config"): "the per-account view itself: the legacy account's drops members "
+                                            "routed to another venue (coexist spec §2.2 (3))",
+    ("lib/ctpro_route.py", "max_lots"): "reads load_portfolio_config() — in an account process that account's view "
+                                        "(exchanges all its venue, its own amounts); TW brokers one per machine "
+                                        "(coexist spec §2.1); part 4 pins it",
     ("manager/reconciler.py", "_funded"): _RECONCILER,
     ("manager/close_symbol.py", "portfolio_members"): "the legacy route when there is no `allocations`; with it, lib.accounts.venues",
     ("lib/execute.py", "portfolio_execution"): "weights add every account's allocations (copy of runtime/exec_style)",
@@ -186,12 +188,36 @@ for src, want, what in SNIPPETS:
     check(bool(value_reads(src)) == want, f"2 scanner: {what} {'is' if want else 'is not'} a value read")
 
 # ── 3. CTPro sends for TW brokers only ──
-# the ctpro_route rows above were written for hand_wired venues; CTPro reaching another venue goes red here
 import sys  # noqa: E402
 sys.path.insert(0, ROOT)
 from lib import ctpro_route, venue_traits  # noqa: E402
 check(ctpro_route.VENUES and all(venue_traits.has(v, "hand_wired") for v in ctpro_route.VENUES),
       "3 every lib/ctpro_route.VENUES venue is a hand_wired TW broker", ctpro_route.VENUES)
+
+# ── 4. max_lots reads the account's own view (coexist spec §4) ──
+# Binance (legacy) + 永豐 `sinopac__a2`: `tx` (TXF) funded 2 lots on 永豐 only. 永豐's process caps at 2 × 2;
+# the Binance process never counts it (its view drops the member routed to 永豐)
+import json  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+ws = tempfile.mkdtemp(prefix="maxlots-")
+os.makedirs(os.path.join(ws, "manager"))
+os.makedirs(os.path.join(ws, "strategies", "tx"))
+with open(os.path.join(ws, "strategies", "tx", "stats.json"), "w") as f:
+    json.dump({"symbol": "TXF"}, f)
+with open(os.path.join(ws, "manager", "portfolio_config.json"), "w") as f:
+    json.dump({"amounts": {"s1": 100, "tx": 0}, "exchanges": {"s1": "binance", "tx": "sinopac"},
+               "allocations": {"tx": {"sinopac__a2": 2}}, "asset_specs": {}}, f)
+with open(os.path.join(ws, "manager", "accounts.json"), "w") as f:
+    json.dump({"v": 1, "accounts": {"binance": {"venue": "binance", "name": "Binance"},
+                                    "sinopac__a2": {"venue": "sinopac", "name": "永豐"}}, "next_seq": 3}, f)
+_PROBE = ("import sys; sys.path.insert(0, sys.argv[1]); from lib import ctpro_route; "
+          "print(ctpro_route.max_lots('sinopac', 'TXF'))")
+for acct, want in (("sinopac__a2", 4), ("binance", 1)):
+    r = subprocess.run([sys.executable, "-c", _PROBE, ROOT], cwd=ws, capture_output=True, text=True,
+                       env=dict(os.environ, BLAVE_ACCOUNT=acct))
+    check(r.stdout.strip() == str(want), f"4 max_lots('sinopac', 'TXF') in {acct}'s process is {want}",
+          (r.stdout.strip(), r.stderr[-400:]))
 
 print(f"\n{fails} failure(s)")
 raise SystemExit(1 if fails else 0)

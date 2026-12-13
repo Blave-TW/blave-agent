@@ -31,7 +31,8 @@ def check(cond, msg, detail=None):
 
 APPEND, KEYED, ACCOUNT, PASS, MACHINE, ONE_VENUE, CODE, ACCOUNT_DIRS = (
     "append-only, shared, rows carry `account`", "shared, keyed by account id", "one copy per account: accounts.p()",
-    "close-all pass", "whole machine", "TW broker / paper / desktop: one account per machine (§1, §4.2)",
+    "close-all pass", "whole machine",
+    "TW broker / paper: one account per venue per machine (coexist spec §2.1); desktop: one account (§4.2)",
     "a script or folder name, not state",
     "the per-account folders themselves (accounts.p's layout; an account's own HALT lives there)")
 CLASSES = [
@@ -46,7 +47,8 @@ CLASSES = [
               r"|state/venue_reset_todo\.json|state/last_flatten\.json|state/flatten\.(lock|log)|state/bitunix_tpsl"
               r"|state/stockcoin_(rejected|stops|stop_successors\.json)|state/bitget_account_mode\.json"
               r"|state/heartbeat/reconciler(\.gated|_progress)?|state/reconciler\.pid|manager/spot_scope\.json"
-              r"|state/downtime_pause\.json|state/signals_frozen\.json|state/unbound_account_state\.json"),
+              r"|state/downtime_pause\.json|state/signals_frozen\.json|state/unbound_account_state\.json"
+              r"|state/contract_rollover_done\.json"),
     (PASS, r"state/close_all_pass\.json"),
     (MACHINE, r"state/HALT|state/flatten_all\.lock|state/reconciler_stopped\.json|manager/portfolio_config\.json|manager/amounts\.ui\.json"
               r"|manager/credentials\.ui\.json|manager/accounts\.json(\.lock)?|state/deployments\.json"
@@ -57,9 +59,9 @@ CLASSES = [
               r"|state/bar_wait/?|state/iterate|state/preferences\.md|state/reply_lang|state/timezone"
               r"|state/transfer_in|state/version_events\.jsonl|state/watcher_heartbeat|state/data_access\.json"
               r"|state/clock_skew\.json|state/error_reports\.jsonl|manager/proposal\.json|manager/mgmt_progress\.json"
-              r"|manager/ledger_migration\.json"),
+              r"|manager/ledger_migration\.json|state/contract_rollover\.json"),
     (ONE_VENUE, r"state/(capital|president|sinopac|touchance)_[A-Za-z0-9_.]+|state/heartbeat/sinopac_worker"
-                r"|state/sinopac_orders|state/president_logs|state/contract_rollover(_done)?\.json"
+                r"|state/sinopac_orders|state/president_logs"
                 r"|state/paper_[a-z_]+\.(json|lock)|state/local_(daemon|reconciler)\.(lock|pid)|state/reconciler\.log"),
     (CODE, r"manager/?|manager/[a-z_]+\.(py|sh|ps1)|manager/executors/?"),
     (ACCOUNT_DIRS, r"(state|manager)/accounts/?"),

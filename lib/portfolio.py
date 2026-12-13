@@ -1262,9 +1262,7 @@ def book_venue():
     try:
         from lib.venue_wiring import detect_venue, hand_wired_venue, read_env
         hand_wired = hand_wired_venue()
-        if hand_wired:
-            return hand_wired
-        venue = detect_venue(read_env())
+        venue = hand_wired or detect_venue(read_env())
     except Exception:
         return None
     # a process for one exchange account: its book is keyed by the account id (the legacy
@@ -3625,12 +3623,21 @@ def account_config(config, account):
     """The config as one exchange account's process trades it (spec multi-account-per-host v3 §5.2):
     `amounts` = that account's dollars, `exchanges` = its venue, `allocations` spent. The legacy
     account keeps `amounts` and `exchanges` as saved — every member, routed to it, its share (0 =
-    converge to flat). Another account's members are those with a cell for it (0 included); a
+    converge to flat) — less a member whose `exchanges` names another venue (coexist spec §2.2 (3):
+    the TW broker or paper account beside it trades that one; an empty or missing route stays, it
+    follows the bound venue). Another account's members are those with a cell for it (0 included); a
     strategy funded only elsewhere is no member here, so neither traded nor frozen as unrouted."""
     from lib import accounts
     config = dict(config)
     allocations = config.pop('allocations', None)
     if not accounts.is_scoped(account):
+        routes = config.get('exchanges')
+        if isinstance(routes, dict):
+            other = {n for n, v in routes.items() if v and accounts.venue_of(str(v)) != account}
+            if other:
+                config['exchanges'] = {n: v for n, v in routes.items() if n not in other}
+                if isinstance(config.get('amounts'), dict):
+                    config['amounts'] = {n: v for n, v in config['amounts'].items() if n not in other}
         return config
     amounts = config.get('amounts')
     rows = allocations if isinstance(allocations, dict) else {}
@@ -5138,7 +5145,14 @@ _ROLLOVER_PATH = 'state/contract_rollover.json'
 # One writer per file, so neither can lose the other's update: the runtime alone
 # writes the records (at the save), this lib alone writes which of them it saw
 # finished ({strategy: the record's `id`}); a record whose `id` matches is done.
-_ROLLOVER_DONE_PATH = 'state/contract_rollover_done.json'
+# The records are the machine's (one `contracts` map); the done-marks are each
+# account's (Wei 12-12, coexist spec §6 Q3): one TXF strategy on 永豐 and paper
+# rolls on each account's own book, and one finishing never marks the other's.
+# Every account's process keeps its own under state/accounts/<id>/, the legacy
+# one's too: the bare file is what the runtime reads as the machine's, so a
+# legacy account finishing there would close the record for the others.
+_ROLLOVER_DONE_PATH = (f"state/accounts/{os.environ['BLAVE_ACCOUNT']}/contract_rollover_done.json"
+                       if os.environ.get('BLAVE_ACCOUNT') else p('state/contract_rollover_done.json'))
 
 
 def _read_json_state(path):
@@ -5198,13 +5212,15 @@ def _rollover_strategy_moved(name, rec, config):
     """This round's config already trades `name` where the record says (or, with
     `to` None, no longer has it as a member). A round that read the config
     before the save still targets the old contract — its book matching that
-    target says nothing about the switch, so it must not finish the record."""
+    target says nothing about the switch, so it must not finish the record.
+    An account's process whose view does not have `name` holds nothing of it
+    to roll: done there (its own done-mark; the others keep theirs)."""
     amounts = (config or {}).get('amounts')
     member = isinstance(amounts, dict) and name in amounts
     if rec.get('to') is None:
         return not member
     if not member:
-        return False
+        return bool(os.environ.get('BLAVE_ACCOUNT'))
     sym = None
     for fname in ('state.json', 'stats.json'):
         try:

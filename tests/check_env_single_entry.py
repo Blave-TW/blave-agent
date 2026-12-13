@@ -35,20 +35,18 @@ def check(cond, msg, detail=None):
 # ── 1. scan ──
 ENTRY_CALLS = {"read_env", "_read_env", "read", "parse_env"}
 ENTRY_DEFAULTS = {("lib/venue_wiring.py", "read_env"), ("manager/flatten.py", "_read_env")}
-# TW brokers may sit beside other accounts (spec §17 Q6): these rows were written for one account per machine
-_TW_COEXIST = ("pending the TW-broker coexistence rewrite: "
-               ".claude/output/specs/multi-account-tw-broker-coexist-2026-12-12.md")
+_ONE = "one per machine; its fixed-name rows are that account's (coexist spec §2.1, accounts.owner_of)"
 ALLOWED = {
     ("lib/collect.py", "_read_env"): "the outbound-request secret scan: it must see every value in .env",
     ("lib/venue.py", "_bound_ids"): "the chat bind lists which venue ids hold keys (names, never values)",
     ("lib/portfolio.py", "_reject_backoff_fingerprint"): "an mtime (os.stat), never the contents",
-    ("lib/account_sinopac.py", "<module>"): "永豐: a TW broker, never beside another account (§1)",
-    ("lib/sinopac_worker.py", "creds"): "永豐 worker (stdlib-only process): TW broker, one account (§1)",
-    ("lib/sinopac_worker.py", "_bound_key"): "永豐 worker (stdlib-only process): TW broker, one account (§1)",
-    ("lib/capital_worker.py", "_parse_env"): "群益 worker (stdlib-only process): TW broker, one account (§1)",
-    ("lib/president_vault.py", "<module>"): "統一: TW broker, one account (§1)",
-    ("lib/ctpro_route.py", "market_shut"): "the Blave data keys through read_env (the entry) at the workspace's "
-                                           ".env; " + _TW_COEXIST,
+    ("lib/account_sinopac.py", "<module>"): "永豐: TW broker, " + _ONE,
+    ("lib/sinopac_worker.py", "creds"): "永豐 worker (stdlib-only process): TW broker, " + _ONE,
+    ("lib/sinopac_worker.py", "_bound_key"): "永豐 worker (stdlib-only process): TW broker, " + _ONE,
+    ("lib/capital_worker.py", "_parse_env"): "群益 worker (stdlib-only process): TW broker, " + _ONE,
+    ("lib/president_vault.py", "<module>"): "統一: TW broker, " + _ONE,
+    ("lib/ctpro_route.py", "market_shut"): "Blave data keys through read_env (the entry); `blave_*` lines are no "
+                                           "account's and stay in every account view",
     ("manager/close_symbol.py", "<module>"): "file extensions its key scan reads (_SCAN_EXT), not a read",
     ("manager/close_symbol.py", "_read_text"): "a file-name test (startswith), not a read",
 }

@@ -7,6 +7,10 @@ turned an import failure into `unsupported` and the account guard was skipped). 
 f"lib.order_{x}" / f"lib.account_{x}" and every venue_traits.get / has(x, …) with a variable `x` must
 take accounts.venue_of(x).
 
+The same for the tables keyed by a bare venue id (coexist spec §2.2 (2): _HAND_WIRED, _CLAIMS,
+_dormant_venues(), UNREACHABLE_REPEAT_VENUES, portfolio._PENDING_SENT_PATHS): a lookup by a variable takes
+venue_of(x) — a TW broker's account id `sinopac__a2` would miss its row.
+
 Batch A measures and stops it growing: UNWRAPPED is today's count per file — more is red, fewer is red
 too (lower it with the change). Batches B and C take it to zero; runtime/ has its own copy of venue_of
 (it imports no workspace code), so a call named venue_of counts there as well.
@@ -57,8 +61,41 @@ def lookups(src):
             a = n.args[0]
             if not isinstance(a, ast.Constant) and not _venue_of(a):
                 out.append((n.lineno, f"venue_traits.{n.func.attr}"))
+        # the tables keyed by a bare venue id (coexist spec §2.2 (2)): `T.get(x)`, `T[x]`, `x in T`
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "get"
+                and _bare_table(n.func.value) and n.args and _account_blind(n.args[0])):
+            out.append((n.lineno, f"{_bare_table(n.func.value)}.get"))
+        if isinstance(n, ast.Subscript) and _bare_table(n.value) and _account_blind(n.slice):
+            out.append((n.lineno, f"{_bare_table(n.value)}[]"))
+        if (isinstance(n, ast.Compare) and any(isinstance(o, (ast.In, ast.NotIn)) for o in n.ops)
+                and any(_bare_table(c) for c in n.comparators) and _account_blind(n.left)):
+            out.append((n.lineno, f"in {next(_bare_table(c) for c in n.comparators if _bare_table(c))}"))
     return out
 
+
+BARE_TABLES = ("_HAND_WIRED", "_CLAIMS", "UNREACHABLE_REPEAT_VENUES", "_PENDING_SENT_PATHS", "_dormant_venues")
+
+
+def _bare_table(node):
+    if isinstance(node, ast.Call):
+        node = node.func
+    name = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else None
+    return name if name in BARE_TABLES else None
+
+
+def _account_blind(node):
+    """Not a constant (a literal, `venue_traits.SINOPAC`, a module's `_SINOPAC_ID`) and not venue_of(…)."""
+    if isinstance(node, ast.Name) and node.id.lstrip("_").isupper():
+        return False
+    return not isinstance(node, (ast.Constant, ast.Attribute)) and not _venue_of(node)
+
+
+# the scanner itself: an account-blind lookup in a bare-id table is found, a wrapped or constant one is not
+for src_, want in (("x = _HAND_WIRED.get(venue)", 1), ("x = _HAND_WIRED.get(venue_of(venue))", 0),
+                   ("x = v in _CLAIMS", 1), ("x = venue_of(v) in _CLAIMS", 0), ("x = v in _dormant_venues()", 1),
+                   ("x = venue_traits.SINOPAC in _CLAIMS", 0), ("x = _PENDING_SENT_PATHS[v]", 1),
+                   ("x = v not in UNREACHABLE_REPEAT_VENUES", 1)):
+    check(len(lookups(src_)) == want, f"scanner: {src_!r} is {'a' if want else 'no'} bare-table lookup")
 
 found = {}
 for d in DIRS:
