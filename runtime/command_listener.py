@@ -1743,6 +1743,8 @@ def _cmd_credentials(args, _channel=False):
     # exactly as it was — no half-written .env, no eviction of the venue the
     # user is currently trading on, no manifest, no rebind halt.
     binance = _binance_bind_check(env) if "BINANCE" in writing else None
+    if any(i.startswith(HL.upper()) for i in writing):
+        _hyperliquid_bind_check(env)   # every mode, before the write (spec hyperliquid §3.2)
     # 群益 on a cloud Windows box: real values → a separate Administrator-only
     # file for the 群益 order code, sentinels → .env (spec §6-B)
     env = capital_connect.divert_credentials(env, local=_local_mode())
@@ -1982,11 +1984,39 @@ def _new_account_refusal(venue, rows):
 HL = "hyperliquid"
 
 
+# The Hyperliquid bind check, run by the workspace interpreter: lib/account_hyperliquid.bind_check needs lib/hl_sign
+# (the key's address, userRole) and a process handed a key never keeps the workspace on its own path
+# (lib/secret_imports). The pair comes on stdin, never argv.
+_HL_BIND_PY = (
+    "import json, sys\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    from lib.account_hyperliquid import bind_check\n"
+    "    out = bind_check(req['env'])\n"
+    "except Exception as e:\n"
+    "    out = 'UNKNOWN: the Hyperliquid bind check could not run (' + type(e).__name__ + ') — not saved'\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+_HL_BIND_CODES = frozenset(("INCOMPLETE_PAIR", "BAD_FORMAT", "MAIN_KEY", "AGENT_MISSING", "AGENT_FOREIGN",
+                            "NOT_MAIN_ACCOUNT", "MODE_UNSUPPORTED", "UNKNOWN"))
+
+
 def _hyperliquid_bind_check(env):
-    """Hyperliquid's bind gate (spec hyperliquid v8 §3.2: a main-wallet private key is refused, MAIN_KEY).
-    TODO(hyperliquid C batch): the gate itself lands with that batch; this is its call point for an added
-    account, beside the original account's in _cmd_credentials. Raises ValueError to refuse."""
-    return None
+    """Hyperliquid's bind gate (spec hyperliquid v9 §3.2), every mode, before anything is read or written. Two call
+    points: _cmd_credentials (the original account) and _cmd_account_credentials (an added one). Only the
+    Hyperliquid names go to the child; it answers None (bind) or "<CODE>: <text>" (lib/account_hyperliquid.bind_check:
+    the main wallet's own key, an API wallet not approved by this address, not a main account, a mode not
+    verified). No answer, or one we cannot read, refuses: there is no way to skip it. Raises ValueError to refuse."""
+    pair = {k: v for k, v in env.items() if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")}
+    try:
+        out = _account_child(_HL_BIND_PY, {"env": pair})
+    except Exception as e:
+        raise ValueError(f"UNKNOWN: the Hyperliquid bind check did not answer ({type(e).__name__}) — not saved") from None
+    if out is None:
+        return None
+    if isinstance(out, str) and out.split(":", 1)[0] in _HL_BIND_CODES and ": " in out:
+        raise ValueError(out[:400])
+    raise ValueError("UNKNOWN: the Hyperliquid bind check's answer could not be read — not saved")
 
 
 def _same_account_peer(venue, kind, uid, key, others, self_id):

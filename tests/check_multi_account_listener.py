@@ -486,6 +486,9 @@ check(isinstance(r, OSError) and not any(a.startswith("okx__a") and a != "okx__a
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new", "name": "Z"})
 check(isinstance(r, dict) and r.get("account") == "okx__a6", "I2 …a retry with the same name goes (the id is never reused)", r)
 
+# the real Hyperliquid bind gate asks Hyperliquid (tests/check_hl_bind_check.py); I3–I4 test the account rules behind it
+real_hl_gate = cl._hyperliquid_bind_check
+cl._hyperliquid_bind_check = lambda env: None
 r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
       and (read("state", "accounts", r["account"], "HALT") or {}).get("source") == "account_added",
@@ -502,6 +505,7 @@ check(acc_lib.bind_refusal("hyperliquid__a9", "lead", None, "0xabc",
                            {"hyperliquid": {"key": "0xAbC", "kind": "normal", "uid": None}}) == "SAME_ACCOUNT"
       and acc_lib.bind_refusal("okx__a9", "lead", None, "abc", {"okx": {"key": "ABC", "kind": "normal"}}) is None,
       "I4 lib: an original 0xAbC and an added 0xabc are one Hyperliquid account (lead too); other venues keep case")
+cl._hyperliquid_bind_check = real_hl_gate
 HL_CALLS, CHILD = [], []
 real_hl, real_child = cl._hyperliquid_bind_check, cl._account_child
 
