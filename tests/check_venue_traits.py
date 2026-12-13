@@ -126,13 +126,19 @@ import importlib, json, subprocess  # noqa: E401,E402
 
 SHIPPED = {"binance", "bingx", "bitget", "bitunix", "bybit", "capital", "gateio", "okx", "paper", "president",
            "sinopac", "stockcoin"}
-tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py"], capture_output=True,
+tracked = subprocess.run(["git", "-C", ROOT, "ls-files", "lib/order_*.py", "lib/account_*.py"], capture_output=True,
                          text=True, check=True).stdout.split()
-order_ids = {os.path.basename(f)[len("order_"):-3] for f in tracked} - {"TEMPLATE"}
+order_ids = {os.path.basename(f)[len("order_"):-3] for f in tracked if "/order_" in f} - {"TEMPLATE"}
+lib_ids = {os.path.basename(f).split("_", 1)[1][:-3] for f in tracked} - {"TEMPLATE"}
 unverified = set(venue_traits.unverified())
-check(order_ids and order_ids == SHIPPED | unverified and not SHIPPED & unverified,
-      "every shipped lib/order_<id>.py is in SHIPPED or declares no verified account type (and not both)",
-      (sorted(order_ids - SHIPPED - unverified), sorted(SHIPPED & unverified)))
+# a locked venue may ship its account lib before its order lib (Hyperliquid: C batch reads, D batch orders); it
+# still has to ship one of them, and every order lib is classified one way or the other
+check(order_ids and order_ids <= SHIPPED | unverified and SHIPPED <= order_ids and unverified <= lib_ids
+      and not SHIPPED & unverified,
+      "every shipped lib/order_<id>.py is in SHIPPED or declares no verified account type (and not both); "
+      "a locked venue ships at least one of its libs",
+      (sorted(order_ids - SHIPPED - unverified), sorted(SHIPPED - order_ids), sorted(unverified - lib_ids),
+       sorted(SHIPPED & unverified)))
 check(venue_traits.verified_modes("bitget") == ("classic", "uta") and "bitget" not in unverified,
       "bitget ships verified for classic and UTA accounts")
 # futures only (the odd-lot path is gone, Wei 2026-11-17); real-account runs 2026-11-23
