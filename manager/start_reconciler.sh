@@ -109,8 +109,11 @@ if handshake():
     skip = accounts.unrunnable(ids) if hasattr(accounts, 'unrunnable') else []
     print(' '.join(['accounts'] + [a for a in ids if a not in skip] + (['|'] + skip if skip else [])))
 else:   # the added accounts after the bar: they get their HALT, running or not
-    print(' '.join(['legacy'] + [a for a in ids if not accounts.is_scoped(a)] + ['|']
-                   + [a for a in ids if accounts.is_scoped(a)]))
+    bare = [a for a in ids if not accounts.is_scoped(a)]
+    # two bare ids share every legacy path (the reconciler's lock too): only the one accounts.json or the bind
+    # manifest names runs, none when neither does — the same rule as above (audit S2); not paused, not started
+    bare = [a for a in bare if a not in (accounts.unrunnable(bare) if hasattr(accounts, 'unrunnable') else [])]
+    print(' '.join(['legacy'] + bare + ['|'] + [a for a in ids if accounts.is_scoped(a)]))
 EOF
 }
 
