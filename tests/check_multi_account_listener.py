@@ -227,31 +227,45 @@ check(isinstance(r, dict) and r.get("account") == "okx__a2" and "OKX__A2_SECRET_
 check((read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added",
       "A5 …same exchange account: its pause is not touched")
 r = run("credentials", {"venue": "okx", "env": OKX("o-key-4"), "account": "okx__a3"})
+check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "account_added",
+      "A5 …another exchange account on one not started yet: its account_added pause stays as written", r)
+os.remove(P("state", "accounts", "okx__a3", "HALT"))   # started
+r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "okx__a3"})
 check(isinstance(r, dict) and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "reconciler"
       and not os.path.exists(P("state", "HALT")),
       "A5 …another exchange account under the id: that account paused (automatic), not the machine", r)
 
 # ── B halt / resume ──────────────────────────────────────────────────────────────────────────────
 r = run("halt", {"account": "okx__a3", "reason": "user"})
-check(r == "halted account=okx__a3" and (read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "web"
-      and not os.path.exists(P("state", "HALT")), "B1 halt {account}: its own pause, the user's", r)
+h = read("state", "accounts", "okx__a3", "HALT") or {}
+check(r == "halted account=okx__a3" and h.get("source") == "reconciler" and h.get("user") is True
+      and not os.path.exists(P("state", "HALT")),
+      "B1 halt {account} on an automatic pause: kept as written, marked the user's", (r, h))
+r = run("halt", {"account": "okx__a4x"} if False else {"account": "binance", "reason": "mine"})
+check((read("state", "accounts", "binance", "HALT") or {}).get("source") == "web",
+      "B1 halt {account} on a running account: its own pause, source web", r)
+os.remove(P("state", "accounts", "binance", "HALT"))
 write("state/HALT", {"reason": "user request", "source": "web"})
 write("state/accounts/binance/HALT", {"reason": "key refused", "source": "reconciler"})
-write("state/accounts/okx__a9x/HALT", "not json")
+write("state/accounts/okx__a8/HALT", "not json")
 r = run("resume", {})
 check(isinstance(r, str) and r.startswith("resumed") and not os.path.exists(P("state", "HALT"))
       and not os.path.exists(P("state", "accounts", "binance", "HALT")),
       "B2 whole-machine resume: the machine's HALT and the automatic account pause go (M5)", r)
-check((read("state", "accounts", "okx__a3", "HALT") or {}).get("source") == "web"
+check((read("state", "accounts", "okx__a3", "HALT") or {}).get("user") is True
       and (read("state", "accounts", "okx__a2", "HALT") or {}).get("source") == "account_added"
-      and os.path.exists(P("state", "accounts", "okx__a9x", "HALT")),
+      and os.path.exists(P("state", "accounts", "okx__a8", "HALT")),
       "B2 …the user's own account pause, a new account's and an unreadable one stay (M5)")
 write("state/HALT", {"reason": "user request", "source": "web"})
 r = run("resume", {"accounts": ["okx__a3"]})
 check(isinstance(r, RuntimeError) and "MACHINE_HALTED" in str(r) and os.path.exists(P("state", "accounts", "okx__a3", "HALT")),
       "B3 resume {accounts} while the machine is paused: refused, nothing lifted", r)
 os.remove(P("state", "HALT"))
+shutil.rmtree(P("state", "accounts", "okx__a8"))
+ENSURED = []
+cl._ensure_reconciler_running = lambda: ENSURED.append(1) or "reconciler already running"
 r = run("resume", {"accounts": ["okx__a3"]})
+check(not ENSURED, "B3 an account's start restarts no reconciler unit (the other accounts' orders in flight)", r)
 check(isinstance(r, str) and "accounts=okx__a3" in r and not os.path.exists(P("state", "accounts", "okx__a3", "HALT"))
       and os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
       "B3 resume {accounts}: only that account's pause goes, whatever its source", r)
@@ -268,6 +282,20 @@ cl._clear_account_halt = real_clear
 check(isinstance(r, str) and read("state", "accounts", "okx__a2", "signal_gate.json") == {"s1": 1.0}
       and order == [("clear", True)] and not os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
       "B4 resume_wait {accounts}: that account's gate written before its pause goes", (r, order))
+r = run("resume_wait", {})
+check(isinstance(r, str) and ENSURED and read("state", "signal_gate.json") == {"s1": 1.0}
+      and read("state", "accounts", "okx__a3", "signal_gate.json") == {"s1": 1.0},
+      "B5 whole-machine resume_wait: every account it sets trading gets the gate", r)
+r = run("resume", {})
+check(isinstance(r, str) and not os.path.exists(P("state", "signal_gate.json"))
+      and not os.path.exists(P("state", "accounts", "okx__a2", "signal_gate.json"))
+      and not os.path.exists(P("state", "accounts", "okx__a3", "signal_gate.json")),
+      "B5 whole-machine resume (catch up): every trading account's gate goes", r)
+hb = P("state", "accounts", "okx__a3", "heartbeat", "reconciler")
+os.makedirs(os.path.dirname(hb), exist_ok=True)
+open(hb, "w").close()
+check(cl._reconciler_life() is not None, "B6 the unit is alive while an added account's reconciler is (no legacy beat)")
+os.remove(hb)
 
 # ── C close_all {account} ──────────────────────────────────────────────────────────────────────
 del LAUNCHED[:]
@@ -284,6 +312,14 @@ r = run("close_all", {"account": "okx__a3"})
 os.remove(P("state", "reconciler_stopped.json"))
 check(isinstance(r, RuntimeError) and "RESTART_STOPPED" in str(r) and not LAUNCHED,
       "C2 after a machine restart one account is not closed (the pass is the whole machine's)", r)
+write("state/accounts/okx__a3/HALT", {"reason": "key refused", "source": "reconciler", "ts": "t0"})
+r = run("close_all", {"account": "okx__a3"})
+h = read("state", "accounts", "okx__a3", "HALT") or {}
+run("resume", {})
+check(h.get("reason") == "key refused" and h.get("user") is True
+      and os.path.exists(P("state", "accounts", "okx__a3", "HALT")),
+      "C3 close_all {account} on an automatic pause: kept as written, the user's now — a machine start leaves it", (r, h))
+os.remove(P("state", "accounts", "okx__a3", "HALT"))
 os.remove(P("state", "accounts", "okx__a2", "HALT"))
 
 # ── D amounts {allocations} ─────────────────────────────────────────────────────────────────────
@@ -347,13 +383,39 @@ check(r == "close_then_unbind=started" and m.get("account") == "okx__a2" and LAU
 r = run("resume", {})
 check(isinstance(r, str) and os.path.exists(P("state", "accounts", "okx__a2", "HALT")),
       "F1 a whole-machine start meanwhile goes, the closing account's pause stays", r)
+def tick():
+    cl._UNBIND_TICK.update(next=0.0, probed=0.0)
+    return cl.unbind_after_close_tick()
+
+
+def unhold():
+    m_ = read("state", "unbind_after_close.json")
+    m_.update(held=False)
+    write("state/unbind_after_close.json", m_)
+
+
+write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at": time.time(), "ok": False})
+r = tick()
+check(r == "held:error" and "OKX__A2" in open(P(".env")).read(), "F2 its close failed: held, keys kept", r)
+unhold()
 write("state/accounts/okx__a2/last_flatten.json", {"request_id": "rq1", "done_at": time.time(), "ok": True})
-cl._UNBIND_TICK.update(next=0.0, probed=0.0)
-r = cl.unbind_after_close_tick()
+h = read("state", "accounts", "okx__a2", "HALT")
+write("state/accounts/okx__a2/HALT", dict(h, ts="another"))
+r = tick()
+check(r == "held:resumed" and "OKX__A2" in open(P(".env")).read(),
+      "F2 its pause changed since the close (it may have traded): held, keys kept", r)
+write("state/accounts/okx__a2/HALT", h)
+unhold()
+write("state/accounts/binance/HALT", {"reason": "mine", "source": "web", "ts": "t1"})
+r = tick()
 check(isinstance(r, str) and "okx__a2" in r and "OKX__A2" not in open(P(".env")).read()
       and not os.path.exists(P("state", "unbind_after_close.json"))
       and not ((read("manager", "amounts.ui.json") or {}).get("allocations")),
       "F2 flat: the tick removes the account; none added left → no allocations", r)
+check((read("state", "HALT") or {}).get("reason") == "mine" and not os.path.exists(P("state", "accounts", "binance", "HALT")),
+      "F3 back to one account: the original account's own pause became the machine's (its reconciler reads only that)",
+      read("state", "HALT"))
+os.remove(P("state", "HALT"))
 
 # ── G rename, caps ─────────────────────────────────────────────────────────────────────────────
 run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
@@ -362,6 +424,9 @@ check(isinstance(r, dict) and ((read("manager", "accounts.json") or {}).get("acc
       == "Desk 2", "G1 account_rename writes the name", r)
 r = run("account_rename", {"account": "okx__a9", "name": "x"})
 check(isinstance(r, ValueError) and str(r).startswith("NO_ACCOUNT"), "G1 …an unknown id refused", r)
+r = run("book_account_confirm", {"venue": "okx__a4", "same": True})
+check(isinstance(r, dict) and r.get("venue") == "okx__a4" and isinstance(r.get("outcome"), str),
+      "G1 book_account_confirm takes an added account (answered in its own view)", r)
 check(cl.ACCOUNTS_CAPS == 1 and account_reader.ACCOUNTS_READ is True,
       "G2 ACCOUNTS_CAPS declared; account_reader reads every account with it")
 
@@ -391,6 +456,26 @@ check([o.get("account") for o in rep.get("orders") or []] == ["binance", "okx__a
       and [o.get("account") for o in rep.get("order_errors") or []] == ["binance"],
       "H2 orders / order_errors carry account (a row without one is the original account's)",
       (rep.get("orders"), rep.get("order_errors")))
+
+write("state/paper_tw_close.json", {"keys": ["2330@spot"]})
+write("state/signals_frozen.json", {"since": 7})
+rep = pr.build_report()
+ta = {e["id"]: e for e in rep.get("trade_accounts") or []}
+check((ta.get("binance") or {}).get("deferred_close") == ["2330@spot"] and (ta.get("okx__a4") or {}).get("deferred_close") == []
+      and (ta.get("okx__a4") or {}).get("signals_frozen", {}).get("since") == 7,
+      "H3 deferred paper closes are the original account's only; frozen signals are the machine's, on every account",
+      {k: (v.get("deferred_close"), v.get("signals_frozen")) for k, v in ta.items()})
+
+# ── I deleting the original account ────────────────────────────────────────────────────────────
+run("amounts", {"allocations": {"s1": {"binance": 100, "okx__a4": 20}}})
+os.remove(P("state", "unbind_after_close.json"))
+r = run("credentials_remove", {"account": "binance"})
+cfg = read("manager", "portfolio_config.json") or {}
+check(isinstance(r, str) and cfg.get("amounts") == {"s1": 0} and cfg.get("exchanges") == {"s1": ""}
+      and cfg.get("allocations") == {"s1": {"okx__a4": 20.0}} and "BINANCE_" not in open(P(".env")).read()
+      and "blave_api_key=data" in open(P(".env")).read(),
+      "I1 the original account deleted: every amount 0, every route \"\", the added cells kept, data keys kept",
+      (r, cfg))
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

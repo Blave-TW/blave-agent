@@ -772,7 +772,7 @@ def backtest_previews(cfg, states, now=None):
     return out
 
 
-def signals_frozen(cfg, state_dir=None):
+def signals_frozen(cfg):
     """{since, pending} while the scheduler holds every Type A/C signal still
     (command_listener._signals_frozen: no venue bound, an unbind's reconciler
     may still be running), else None. `since` is when it froze; `pending` the
@@ -780,7 +780,7 @@ def signals_frozen(cfg, state_dir=None):
     so they have no row in `states`, and a page must draw them as "no signal
     yet", never as a 0 position. Type B has no signal to draw and is never listed. Rows already in `states` keep the value and
     updated_at of the moment it froze."""
-    doc = _read_json(os.path.join(state_dir or WORKSPACE_STATE, "signals_frozen.json"))
+    doc = _read_json(os.path.join(WORKSPACE_STATE, "signals_frozen.json"))
     if not isinstance(doc, dict):
         return None
     try:
@@ -1998,12 +1998,13 @@ def trade_accounts(vens, freeze=True, cfg=None):
             # its reconciler's snapshot (manager/accounts/<id>/ for an added one); None = not read yet
             "last_reconcile": _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", a))),
             # the top-level fields of the same names, this account's own (the top-level ones are the original
-            # account's): its close-then-unbind, its orders of unknown outcome, its deferred closes, its
-            # frozen signals
+            # account's): its close-then-unbind, its orders of unknown outcome, its deferred paper closes
+            # (paper is only ever the original account: [] for an added one). signals_frozen is the
+            # machine's (the scheduler freezes every signal at once), repeated so each account reads whole
             "unbind_after_close": unbind_after_close_view(a),
             "order_unconfirmed": _order_unconfirmed(st),
             "deferred_close": deferred_close(st),
-            "signals_frozen": signals_frozen(cfg, st),
+            "signals_frozen": signals_frozen(cfg),
         })
     return out
 

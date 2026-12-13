@@ -71,7 +71,7 @@ _PATH_RE = re.compile(r"^(state|manager)(/[A-Za-z0-9_.\-]*)*$")
 # (batch C: the runtime imports no workspace code and gets its own p())
 UNWRAPPED = {
     "manager/last_reconcile.json": 9,
-    "state/execution/hold": 1, "state/execution/kick": 1, "state/execution/round": 1,
+    "state/execution/hold": 1, "state/execution/round": 1,
     "state/flatten.lock": 1, "state/flatten.log": 1,
     "state/reconciler.pid": 1, "state/signal_gate.json": 2,
 }

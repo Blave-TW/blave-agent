@@ -629,9 +629,14 @@ def _guard_audit(event, **kw):
 
 def _trip_account_halt(acct, reason, source, keep=False, **extra):
     """One account's pause (lib/guard's shape: ts, reason, source). keep=True: one already on stays as
-    it is (False returned). Raises when the file cannot be written — nothing was paused then."""
+    written — reason, source, ts — and only `user: true` is added when the user's own act (source web)
+    met it, so a whole-machine start leaves it on (_auto_paused); False returned. Raises when the file
+    cannot be written — nothing was paused then."""
     path = _account_halt_path(acct)
     if keep and os.path.exists(path):
+        info = _account_halt_info(acct)
+        if source == "web" and info and not info.get("user"):
+            _write_atomic(path, json.dumps({**info, "user": True}))
         return False
     from datetime import datetime, timezone
     _write_atomic(path, json.dumps({**extra, "ts": datetime.now(timezone.utc).isoformat(),
@@ -678,7 +683,9 @@ def _resume_auto_paused_accounts():
 def _auto_paused(acct):
     """The account's pause is one a whole-machine start lifts (_resume_auto_paused_accounts)."""
     info = _account_halt_info(acct)
-    return bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not _account_book_hold(acct)
+    m = _read_unbind_marker()
+    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not info.get("user")
+            and not _account_book_hold(acct) and not (m and m.get("account") == acct))
 
 
 def _gate_path(acct):
@@ -724,14 +731,15 @@ def _resume_accounts(ids, wait):
             except FileNotFoundError:
                 pass
     done = [a for a in ids if _clear_account_halt(a, "web")]
-    _kick_reconciler()
+    for a in ids:
+        _kick_reconciler(a)
     return f"{'resumed_wait' if wait else 'resumed'} accounts={','.join(ids)}" + ("" if done else " (none paused)")
 
 
 def _cmd_account_halt(acct, reason):
     """暫停這個帳戶: its own pause, source web (the user's — the whole-machine start leaves it on)."""
     _known_account(acct, bound=False)
-    _trip_account_halt(acct, reason, "web")
+    _trip_account_halt(acct, reason, "web", keep=True)
     return f"halted account={acct}"
 
 
@@ -1398,6 +1406,8 @@ def _cmd_book_account_confirm(args):
     (lib.portfolio.book_account_confirm). Clears the hold and kicks a running
     reconciler so it re-checks now; a HALT stays for the user's 啟動下單."""
     venue = str(args.get("venue") or "").strip().lower()
+    if _SCOPED_ARG_RE.fullmatch(venue):
+        return _account_book_confirm(venue, args.get("same"))
     if not re.fullmatch(r"[a-z0-9]{2,20}", venue):
         raise ValueError("bad venue")
     same = args.get("same")
@@ -1424,11 +1434,12 @@ def _cmd_book_account_confirm(args):
     return {"venue": venue, "same": same, "outcome": outcome}
 
 
-def _kick_reconciler():
+def _kick_reconciler(account=None):
     """Touch state/execution/kick (a mtime the reconciler watches): a round
-    follows within one poll instead of at the 5-minute heartbeat. Best-effort."""
+    follows within one poll instead of at the 5-minute heartbeat. Best-effort.
+    `account`: that account's reconciler's (an added one's under state/accounts/<id>/)."""
     try:
-        kick = os.path.join(WORKSPACE, "state", "execution", "kick")
+        kick = os.path.join(WORKSPACE, hang_watch.p("state/execution/kick", account))
         os.makedirs(os.path.dirname(kick), exist_ok=True)
         atomic_file.touch(kick)
     except OSError:
@@ -1864,8 +1875,9 @@ def _cmd_account_credentials(args, env, channel):
     if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
         raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
                          "自動下單 page — not from chat or a script")
-    if _local_mode():
-        raise ValueError("SINGLE_ONLY: the desktop app has one exchange account in this version")
+    if _local_mode() or platform.system() == "Windows":
+        # one reconciler per account is Linux cloud only (spec §4.2): the desktop and Windows keep one
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     acc = _accounts_lib()
     if acc is None:
         raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave agent first")
@@ -1928,7 +1940,7 @@ def _cmd_account_credentials(args, env, channel):
             # another exchange account under this id: paused before the key lands, its book restarts
             # below (book_account_check 'reset') — nothing trades the new account on it before 啟動
             _trip_account_halt(account, f"{account}: the new key opens another exchange account — its "
-                                        "positions start empty; start it again to trade", "reconciler")
+                                        "positions start empty; start it again to trade", "reconciler", keep=True)
     prefix = account.upper() if _SCOPED_ARG_RE.fullmatch(account) else up
     lines_in = {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
     path = os.path.join(WORKSPACE, ".env")
@@ -2656,8 +2668,12 @@ def _ctl_locked(fn):
 
 def _reconciler_life():
     """reconciler_presence.last_sign_of_life on this file's paths: heartbeat or progress stamp."""
-    t = [x for x in (_mtime_or_none(RECONCILER_HEARTBEAT),
-                     _mtime_or_none(os.path.join(os.path.dirname(RECONCILER_HEARTBEAT), "reconciler_progress")))
+    hb_dirs = [os.path.dirname(RECONCILER_HEARTBEAT)] + [
+        os.path.join(WORKSPACE_STATE, "accounts", a, "heartbeat") for a in _account_halt_dirs()]
+    # several accounts: the unit is alive while any account's reconciler is — restarting it for the original
+    # account alone (deleted, or not running) would cut every other account's orders in flight
+    t = [x for d in hb_dirs for x in (_mtime_or_none(os.path.join(d, os.path.basename(RECONCILER_HEARTBEAT))),
+                                      _mtime_or_none(os.path.join(d, "reconciler_progress")))
          if x is not None]
     return max(t) if t else None
 # A full unbind on a workspace lib without reset_venue_book parks the old
@@ -7546,6 +7562,12 @@ def _remove_account(acct, clear_book):
     if acc is None or not hasattr(acc, "remove_account"):
         raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
     _trip_account_halt(acct, "account removed", "web", keep=True)
+    rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
+    if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):
+        # back to one account: its reconciler runs for no account and reads state/HALT only — its own
+        # pause becomes the machine's first, or it would start trading by itself
+        for a in rest:
+            _promote_account_halt(a)
     path = os.path.join(WORKSPACE, ".env")
     with _env_lock():
         try:
@@ -7581,6 +7603,61 @@ def _remove_account(acct, clear_book):
         shutil.rmtree(os.path.join(WORKSPACE, "manager", "accounts", acct), ignore_errors=True)
     _guard_audit("account_removed", account=acct)
     return f"credentials_remove account={acct}"
+
+
+def _promote_account_halt(acct):
+    info = _account_halt_info(acct)
+    if info is None:
+        return
+    machine = os.path.join(WORKSPACE_STATE, "HALT")
+    if not os.path.exists(machine):
+        _write_atomic(machine, json.dumps(info or {"reason": f"{acct}: paused (unreadable pause carried over)",
+                                                   "source": "reconciler"}))
+    _clear_account_halt(acct, "account_promoted")
+
+
+_ACCOUNT_CONFIRM_PY = (
+    "import json, sys\n"
+    "from lib.portfolio import book_account_confirm\n"
+    "from lib.venue_wiring import read_env\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    out = [book_account_confirm(req['venue'], req['same'], env=read_env('.env'))]\n"
+    "except ValueError as e:\n"
+    "    out = {'refused': str(e)[:300]}\n"
+    "except Exception as e:\n"
+    "    out = type(e).__name__\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+
+
+def _account_book_confirm(acct, same):
+    """book_account_confirm {venue: <added account id>, same}: answered in that account's own process view
+    (BLAVE_ACCOUNT: its keys, its book), its own hold cleared — as the original account's, below."""
+    if not isinstance(same, bool):
+        raise ValueError("same must be true or false")
+    _known_account(acct)
+    if not _ws_lib_resets_by_account():
+        raise ValueError("this workspace lib keeps no per-account book — update the workspace")
+    out = _account_child(_ACCOUNT_CONFIRM_PY, {"venue": venue_traits.venue_of(acct), "same": same}, account=acct)
+    if isinstance(out, dict) and out.get("refused"):
+        raise ValueError(out["refused"])
+    if not (isinstance(out, list) and out and isinstance(out[0], str)):
+        raise RuntimeError(f"book_account_confirm for {acct} failed ({str(out)[:80]})")
+    outcome = out[0]
+    if outcome in ("kept", "reset"):
+        path = os.path.join(WORKSPACE, hang_watch.p("state/venue_account.json", acct))
+        try:
+            state = atomic_file.load_json(path)
+            hold = state.get("book_hold") if isinstance(state, dict) else None
+            if isinstance(hold, dict) and hold.get("venue") in (acct, venue_traits.venue_of(acct)):
+                state.pop("book_hold")
+                _write_atomic(path, json.dumps(state))
+        except (OSError, ValueError):
+            pass
+    _kick_reconciler(acct)
+    _log(f"book account on {acct}: {'same' if same else 'different'} → {outcome}")
+    return {"venue": acct, "same": same, "outcome": outcome}
 
 
 def _cmd_account_unbind(acct, args):
@@ -10189,7 +10266,9 @@ def dispatch(command):
         result = fn(args)
     # a start held for an unanswered account question changed nothing: the
     # restart-stop record and a stopped reconciler stay as they are
-    if cmd in ("resume", "resume_wait") and args.get("strategies") is None \
+    # an account's start (`accounts`) restarts nothing: the watchdog runs every account's reconciler, and a
+    # unit restart would cut the other accounts' orders in flight
+    if cmd in ("resume", "resume_wait") and args.get("strategies") is None and args.get("accounts") is None \
             and not str(result).startswith("held:"):
         if os.path.exists(RESTART_STOP_PATH):
             result = f"{result}; {_start_after_restart_stop()}"
