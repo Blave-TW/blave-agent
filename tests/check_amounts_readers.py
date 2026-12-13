@@ -37,6 +37,7 @@ ALLOWED = {
     ("lib/portfolio.py", "funded_names"): "the sanctioned reader (§3.5)",
     ("lib/portfolio.py", "_load_ui_mirror"): "parses the UI mirror into the config",
     ("lib/accounts.py", "mirror_valid"): "the same validity test as _load_ui_mirror (numeric amounts)",
+    ("runtime/command_listener.py", "_mirror_valid"): "= lib/accounts.mirror_valid (the runtime imports no lib on the save path)",
     ("lib/portfolio.py", "load_portfolio_config"): "applies the UI mirror over the config",
     ("lib/portfolio.py", "aggregate_portfolio"): _RECONCILER,
     ("lib/portfolio.py", "_unrouted_member_keys"): _RECONCILER,
