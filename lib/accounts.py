@@ -9,6 +9,11 @@ read() is the one way lib/ and manager/ read .env (tests/check_env_single_entry.
 for one account (BLAVE_ACCOUNT) gets that account's keys only, under the standard names; any other
 process gets the whole file, as before. platform_env() is the Blave data key, whatever the account.
 
+A TW broker (a hand_wired venue) and paper are one per machine (coexist spec §2.1). A TW broker's
+rows keep their fixed names (`sinopac_api_key`: its worker and connect flow resolve the vault from
+them) and belong to the one account accounts.json lists for that venue, else to the bare id; a
+hand-written `<TW broker>__A<n>_*` row is nobody's account.
+
 Amounts: `amounts` keeps every member, valued at the legacy account's share; `allocations`
 {name: {account: dollars}} carries the other accounts' shares. A machine with one account has no
 `allocations` and every function here returns what `amounts` says.
@@ -117,11 +122,21 @@ def _known_venues():
     return known | {"hyperliquid"}
 
 
+def _fixed_names(venue):
+    """A TW broker: its rows keep their fixed names whichever account owns them."""
+    try:
+        from lib import venue_traits
+        return venue_traits.has(venue_of(venue), "hand_wired")
+    except ImportError:
+        return False
+
+
 def _scoped_key(key, known):
     """(account id, suffix) when `key` is a scoped account's row (`BINANCE__A2_SECRET_KEY`) of a venue
-    lib knows, else None — `FOO__A1_API_KEY` is nobody's account."""
+    lib knows, else None — `FOO__A1_API_KEY` is nobody's account, nor is `SINOPAC__A2_API_KEY` (a TW
+    broker's rows keep their fixed names)."""
     m = _SCOPED_KEY_RE.match(str(key))
-    if not m or m.group(1).lower() not in known:
+    if not m or m.group(1).lower() not in known or _fixed_names(m.group(1).lower()):
         return None
     acct = f"{m.group(1).lower()}__a{m.group(2)}"
     return (acct, m.group(3)) if ACCOUNT_RE.match(acct) else None
@@ -133,9 +148,9 @@ def _cred_prefixes(raw):
     known = _known_venues()
     out = set()
     for k in raw:
-        sk = _scoped_key(k, known)
-        if sk:
-            out.add(venue_of(sk[0]).upper())
+        m = _SCOPED_KEY_RE.match(str(k))
+        if m and m.group(1).lower() in known:
+            out.add(m.group(1).upper())
             continue
         m = _API_KEY_RE.match(k)
         if not m:
@@ -165,6 +180,16 @@ def _own_rows(raw, account_id):
     vid = venue_of(account_id)
     up = vid.upper()
     out = {}
+    if _fixed_names(vid):
+        if owner_of(vid) != account_id:
+            return out
+        try:
+            from lib import venue_traits
+            mine = lambda k: (venue_traits.cred_env(k) or ("",))[0] == up  # noqa: E731
+        except ImportError:
+            mine = lambda k: False  # noqa: E731
+        return {k: v for k, v in raw.items() if not _SCOPED_KEY_RE.match(str(k))
+                and (str(k).upper().startswith(up + "_") or mine(k))}
     if is_scoped(account_id):
         for k, v in raw.items():
             sk = _scoped_key(k, {vid})
@@ -219,7 +244,7 @@ def _account_keys(raw):
             p = m.group(1).upper()
             vid = next((v_ for v_, al in _ALIAS_PREFIXES.items() if p in al), p.lower())
             if not p.startswith(_NOT_VENUE) and vid in known and ACCOUNT_RE.match(vid):
-                out.append((vid, v))
+                out.append((owner_of(vid) if _fixed_names(vid) else vid, v))
     return out
 
 
@@ -230,7 +255,8 @@ def env_accounts(raw):
     for acct, value in _account_keys(raw):
         out.setdefault(acct, value)
     for acct in list(out):
-        std = raw.get(_api_key_names(venue_of(acct))[0]) if not is_scoped(acct) else None
+        legacy_names = not is_scoped(acct) or _fixed_names(venue_of(acct))
+        std = raw.get(_api_key_names(venue_of(acct))[0]) if legacy_names else None
         if std:
             out[acct] = std
     return out
@@ -255,11 +281,14 @@ def _key_index(path=".env"):
     """{fingerprint: {account ids}} of .env, recomputed when the file changes. Every key value
     counts under both parses (this one's and python-dotenv's, which a Type B script may use:
     `export KEY=`, a trailing comment) and both Gate.io names."""
-    try:
-        st = os.stat(path)
-        stamp = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
-    except OSError:
-        stamp = None
+    stamp = []
+    for f in (path, ACCOUNTS_PATH):   # accounts.json names a TW broker's owner
+        try:
+            st = os.stat(f)
+            stamp.append((st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size))
+        except OSError:
+            stamp.append(None)
+    stamp = None if stamp[0] is None else tuple(stamp)
     if stamp != _index["stamp"] or stamp is None:
         by_fp, scoped = {}, False
         for raw in (parse_env(path), _dotenv_file(path)):
@@ -438,6 +467,71 @@ def next_seq():
     return max(seq, _seen_max_seq() + 1)
 
 
+def _seq(account_id):
+    m = _SCOPED_RE.match(str(account_id or ""))
+    return int(m.group(2)) if m else 1
+
+
+def owner_of(venue):
+    """The account a TW broker's fixed-name rows (and its worker, vault and state files) belong to:
+    the one accounts.json lists for `venue`, the newest when an unbound one lingers; none listed =
+    the bare id."""
+    ids = [a for a in _listed() if venue_of(a) == venue]
+    return max(ids, key=_seq) if ids else venue
+
+
+def one_per_machine(venue):
+    """A TW broker (one worker and one vault per machine) and paper (one ledger file)."""
+    return venue == "paper" or _fixed_names(venue)
+
+
+def os_supported(venue):
+    """群益 and 統一 log in through Windows-only SDKs (capital_connect / president_connect: NOT_WINDOWS)."""
+    try:
+        from lib import venue_traits
+        windows_only = (venue_traits.CAPITAL, venue_traits.PRESIDENT)
+    except (ImportError, AttributeError):
+        return True
+    return venue not in windows_only or os.name == "nt"
+
+
+def add_refusal(venue):
+    """None, or why another account on `venue` is not added here: OS_UNSUPPORTED (this OS cannot run
+    that broker) or ONE_PER_MACHINE (a TW broker or paper already has a bound account here; a bare
+    id of a dormant venue — 永豐's odd-lot-era keys — does not count)."""
+    if not os_supported(venue):
+        return "OS_UNSUPPORTED"
+    if not one_per_machine(venue):
+        return None
+    try:
+        from lib import venue_traits
+        asleep = venue_traits.dormant(os.getcwd())
+    except (ImportError, AttributeError):
+        asleep = frozenset()
+    taken = [a for a, r in accounts().items() if r.get("venue") == venue and r.get("bound")
+             and not (not is_scoped(a) and venue in asleep)]
+    return "ONE_PER_MACHINE" if taken else None
+
+
+class AccountRefused(ValueError):
+    def __init__(self, code, venue):
+        super().__init__(f"{code}: {venue}")
+        self.code = code
+
+
+def unrunnable(ids):
+    """The ids among `ids` (bound accounts) no reconciler is started for: a second account of a
+    one-per-machine venue — only a hand edit of .env gets one, the original keeps running (Wei
+    12-12, coexist spec §6 Q5) — and a broker this OS cannot run."""
+    out, seen = [], set()
+    for a in sorted(ids, key=lambda a: (venue_of(a), _seq(a))):
+        v = venue_of(a)
+        if not os_supported(v) or (one_per_machine(v) and v in seen):
+            out.append(a)
+        seen.add(v)
+    return out
+
+
 def accounts():
     """{id: {venue, name, kind, paths, bound}} — accounts.json's rows, plus any account with a key in
     .env the file does not list (default name, `normal`); `bound` = its key is in .env."""
@@ -547,13 +641,17 @@ def _rows_for_write():
 
 def add_account(venue, name=None, kind="normal"):
     """Hand out the next id for a new account on `venue` and list it (the legacy account goes in
-    with it, the first time). Writes accounts.json only; the caller binds the keys. Returns the id."""
+    with it, the first time). Writes accounts.json only; the caller binds the keys. Returns the id;
+    AccountRefused(.code = add_refusal's) when that venue takes no other account here."""
     if not _VENUE_ID_RE.match(str(venue or "")):
         raise ValueError(f"not a venue id: {venue!r}")
     if kind not in KINDS:
         raise ValueError(f"kind is one of {KINDS}")
     with _accounts_lock():
         rows, now = _rows_for_write()
+        code = add_refusal(venue)
+        if code:
+            raise AccountRefused(code, venue)
         seq = next_seq()
         acct = f"{venue}__a{seq}"
         if not ACCOUNT_RE.match(acct):

@@ -31,7 +31,8 @@ def check(cond, msg, detail=None):
 
 APPEND, KEYED, ACCOUNT, PASS, MACHINE, ONE_VENUE, CODE, ACCOUNT_DIRS = (
     "append-only, shared, rows carry `account`", "shared, keyed by account id", "one copy per account: accounts.p()",
-    "close-all pass", "whole machine", "TW broker / paper / desktop: one account per machine (§1, §4.2)",
+    "close-all pass", "whole machine",
+    "TW broker / paper: one account per venue per machine (coexist spec §2.1); desktop: one account (§4.2)",
     "a script or folder name, not state",
     "the per-account folders themselves (accounts.p's layout; an account's own HALT lives there)")
 CLASSES = [

@@ -204,14 +204,26 @@ def hand_wired_venue():
     keep going to that broker's snapshot while the manifest still binds it.
 
     A dormant venue (venue_traits.dormant: 永豐's odd-lot-era keys, no futures bind here) is
-    neither: its old manifest id or routing would pull the reconciler off the crypto venue."""
+    neither: its old manifest id or routing would pull the reconciler off the crypto venue.
+
+    Always a bare venue id (coexist spec §2.2): a process for one exchange account gets its own
+    account's venue when that is a TW broker (listed in the manifest, when there is one), else None —
+    a Binance account's process never reads or sends to the 永豐 account beside it."""
     # getattr: a half-updated workspace's venue_traits has no dormant()
     dormant = getattr(venue_traits, "dormant", None)
     asleep = dormant(os.getcwd()) if dormant else frozenset()
+    account = os.environ.get("BLAVE_ACCOUNT")
+    if account:
+        v, listed = venue_of(account), _ui_bound_ids()
+        if (not venue_traits.has(venue_of(account), "hand_wired") or v in asleep
+                or (listed is not None and account not in listed)):
+            return None
+        return v
     routed = venue_traits.hand_wired_routed(
-        v for v in (load_portfolio_config().get("exchanges") or {}).values() if v not in asleep)
-    bound = sorted(v for v in (_ui_bound_ids() or ())
-                   if venue_traits.has(venue_of(v), "hand_wired") and v not in asleep)
+        venue_of(v) for v in (load_portfolio_config().get("exchanges") or {}).values()
+        if venue_of(v) not in asleep)
+    bound = sorted({venue_of(v) for v in (_ui_bound_ids() or ())
+                    if venue_traits.has(venue_of(v), "hand_wired") and venue_of(v) not in asleep})
     if not bound or routed in bound:
         return routed
     if len(bound) > 1 and tuple(bound) not in _hand_wired_multi_warned:

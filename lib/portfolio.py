@@ -1262,9 +1262,7 @@ def book_venue():
     try:
         from lib.venue_wiring import detect_venue, hand_wired_venue, read_env
         hand_wired = hand_wired_venue()
-        if hand_wired:
-            return hand_wired
-        venue = detect_venue(read_env())
+        venue = hand_wired or detect_venue(read_env())
     except Exception:
         return None
     # a process for one exchange account: its book is keyed by the account id (the legacy
@@ -3625,12 +3623,21 @@ def account_config(config, account):
     """The config as one exchange account's process trades it (spec multi-account-per-host v3 §5.2):
     `amounts` = that account's dollars, `exchanges` = its venue, `allocations` spent. The legacy
     account keeps `amounts` and `exchanges` as saved — every member, routed to it, its share (0 =
-    converge to flat). Another account's members are those with a cell for it (0 included); a
+    converge to flat) — less a member whose `exchanges` names another venue (coexist spec §2.2 (3):
+    the TW broker or paper account beside it trades that one; an empty or missing route stays, it
+    follows the bound venue). Another account's members are those with a cell for it (0 included); a
     strategy funded only elsewhere is no member here, so neither traded nor frozen as unrouted."""
     from lib import accounts
     config = dict(config)
     allocations = config.pop('allocations', None)
     if not accounts.is_scoped(account):
+        routes = config.get('exchanges')
+        if isinstance(routes, dict):
+            other = {n for n, v in routes.items() if v and accounts.venue_of(str(v)) != account}
+            if other:
+                config['exchanges'] = {n: v for n, v in routes.items() if n not in other}
+                if isinstance(config.get('amounts'), dict):
+                    config['amounts'] = {n: v for n, v in config['amounts'].items() if n not in other}
         return config
     amounts = config.get('amounts')
     rows = allocations if isinstance(allocations, dict) else {}
