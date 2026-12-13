@@ -564,9 +564,9 @@ def hand_wired_owner(venue):
     else the bare id. None on a machine with one account (its gate is the one it always was)."""
     try:
         from lib import accounts
-    except ImportError:
+        return accounts.owner_of(venue) if accounts.multi_account() else None
+    except (ImportError, AttributeError):   # half-updated workspace: an accounts.py without owner_of
         return None
-    return accounts.owner_of(venue) if accounts.multi_account() else None
 
 
 def hand_wired_halted(venue):

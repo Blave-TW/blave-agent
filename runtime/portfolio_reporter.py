@@ -2056,7 +2056,8 @@ def _stamp_accounts(rows):
 
 
 # Added accounts nobody trades (spec multi-account-per-host v3 §4.2, §9): the watchdog (no runtime
-# handshake: reason "runtime") or a reconciler started for no account (reason "unset") writes the
+# handshake: reason "runtime"; an account a hand edit of .env added: "venue") or a reconciler started
+# for no account (reason "unset") writes the
 # marker while it lasts; it goes out once as the accounts_runtime_missing machine event (P1), again only
 # when it clears and comes back or names other accounts.
 ACCOUNTS_MISSING_PATH = os.path.join(WORKSPACE_STATE, "accounts_runtime_missing")
@@ -2078,8 +2079,7 @@ def accounts_runtime_missing():
         return False   # caught mid-write, or garbled: what was sent stands
     # an empty marker = an older watchdog's (no handshake); {"at"} only = an older reconciler's (exit 78)
     reason = doc.get("reason") if isinstance(doc, dict) else "runtime"
-    # venue: an account no reconciler is started for (a second TW broker / paper, a broker this OS cannot
-    # run, a second bare id — lib/accounts.unrunnable, the watchdog writes it)
+    # venue: the watchdog runs no reconciler for an account a hand edit of .env added (coexist spec Q5)
     reason = reason if reason in ("runtime", "unset", "venue") else "unset"
     ids = doc.get("accounts") if isinstance(doc, dict) else None
     ids = sorted({a for a in ids if isinstance(a, str) and _ACCOUNT_ID_RE.match(a)}) if isinstance(ids, list) else []

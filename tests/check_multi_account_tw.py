@@ -15,7 +15,8 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
      do not block a 永豐 add; a second paper bind with the same marker is SAME_ACCOUNT
   4  ⑲ the legacy Binance process's view has no member routed to 永豐 or paper; an empty or missing route stays
   5  unrunnable(): a hand-written second paper account, a Windows-only broker and a second bare id get no
-     reconciler; asleep(): odd-lot-era 永豐 keys are no account to run
+     reconciler — the original told by accounts.json, then the bind manifest, never by name or number (audit
+     A, C); none when neither tells; asleep(): odd-lot-era 永豐 keys are no account to run
 
 永豐
   6  contract rollover per account (Wei 12-12 Q3): one TXF strategy on 永豐 and paper; each account's process
@@ -27,6 +28,8 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
      bare `sinopac`); a machine with 永豐 alone as before
   9  ⑳ through manager/reconciler.get_positions: 永豐's reconciler reads its own block, the Binance one never
      reads 永豐 (the full reconcile() replays of ① ③ ⑤ on 永豐 are not here yet)
+ 10  Q5's P1 once: the watchdog's `venue` marker goes out as reason venue, and an account's reconciler starting
+     (the real _account_missing) does not clear it, so it is not sent again
 
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_tw.py
 """
@@ -110,6 +113,10 @@ ws_nomani = workspace("b_s_nomani", BINANCE_ROWS + SINOPAC_ROWS, accounts=["bina
                       manifest=["binance"])
 got = run(ws_nomani, "sinopac__a4", HW)
 check(got.get("hw") is None, "1 永豐's process whose id the bind manifest does not list: None", got)
+ws_sleep = workspace("b_s_dormant", BINANCE_ROWS + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"],
+                     manifest=["binance", "sinopac__a4"], sinopac_enabled=False)
+got = run(ws_sleep, "sinopac__a4", HW)
+check(got.get("hw") is None, "1 永豐's process on a machine that never had 永豐 futures (dormant): None", got)
 ws_bare = workspace("b_s_baremani", BINANCE_ROWS + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"],
                     manifest=["binance", "sinopac"])
 got = run(ws_bare, "sinopac__a4", HW)
@@ -225,18 +232,25 @@ got = run(ws_ls, "binance", "from lib import portfolio\nc = portfolio.load_portf
 check(got == {"s1": 100.0, "tx": 0.0}, "4 the listener's shape (tx routed to Binance at 0): in the Binance view at 0", got)
 
 # ── 5. unrunnable ──
-got = run(ws, None, "from lib import accounts\n"
-                    "out = accounts.unrunnable(['paper', 'paper__a3', 'binance__a2', 'sinopac__a4', 'capital__a5'])")
-want = ["paper__a3"] + (["capital__a5"] if os.name != "nt" else [])
-check(sorted(got) == sorted(want) if isinstance(got, list) else False,
-      "5 unrunnable: the second paper (and 群益 off Windows); the first paper, Binance, 永豐 run", got)
+got = run(ws_paper, None, "from lib import accounts\n"
+                          "out = accounts.unrunnable(['binance', 'paper__a1', 'paper__a3', 'binance__a2', 'capital__a5'])")
+want = ["paper__a1"] + (["capital__a5"] if os.name != "nt" else [])
+check(got == sorted(want), "5 audit C: Binance + paper__a3 (listed) + a hand-written PAPER__A1_*: the hand-written "
+      "one gets no reconciler, the listed one runs (not the lower number); 群益 off Windows none", got)
 
-got = run(ws_b1, None, "from lib import accounts\nout = accounts.unrunnable(['binance', 'sinopac', 'binance__a2'])")
-check(got == ["sinopac"], "5 two bare ids (hand-written 永豐 rows beside the original Binance): one runs, by name "
-      "when accounts.json lists neither", got)
+HAND_B = "BINANCE_API_KEY=HK\nBINANCE_SECRET_KEY=HS\nBINANCE__A2_API_KEY=A2K\nBINANCE__A2_SECRET_KEY=A2S\n"
+UNRUN = "from lib import accounts\nout = accounts.unrunnable(sorted(a for a, r in accounts.accounts().items() if r['bound']))"
+ws_a = workspace("audit_a", SINOPAC_ROWS + HAND_B, manifest=["sinopac"])
+got = run(ws_a, None, UNRUN)
+check(got == ["binance"], "5 audit A: 永豐 legacy (no accounts.json, bound from the UI) + hand-written bare Binance "
+      "and BINANCE__A2_*: the original 永豐 runs, the hand-written Binance does not (the manifest tells)", got)
+ws_a2 = workspace("audit_a_norecord", SINOPAC_ROWS + HAND_B)
+got = run(ws_a2, None, UNRUN)
+check(got == ["binance", "sinopac"], "5 …with nothing recorded (no accounts.json, no manifest): neither bare id runs "
+      "— no guess by name", got)
 ws_two = workspace("two_bare", "BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS, accounts=["sinopac"])
 got = run(ws_two, None, "from lib import accounts\nout = accounts.unrunnable(['binance', 'sinopac'])")
-check(got == ["binance"], "5 …the one accounts.json lists when it lists one", got)
+check(got == ["binance"], "5 …accounts.json first: the one it lists runs", got)
 got = run(ws_dorm, None, "from lib import accounts\nout = [accounts.asleep(a) for a in ('sinopac', 'binance')]")
 check(got == [True, False], "5 asleep(): odd-lot-era 永豐 keys (no futures marker) are no account to run", got)
 
@@ -399,6 +413,10 @@ ANNOUNCE = ("from lib import sinopac_worker as w\nsent = []\n"
 check(run(w7h, None, ANNOUNCE) == [], "7 the worker announces no outage while 永豐's account HALT is on", )
 check(run(w7, None, ANNOUNCE) == ["exchange_unreachable"] * 2, "7 …and does with nothing paused (control)")
 
+_wsrc = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
+check("guard.halted()" not in _wsrc and _wsrc.count("_halted()") >= 4,
+      "7 every worker announcement asks _halted() (永豐's account HALT included), none guard.halted() alone")
+
 # reword_halt rewrites the HALT that halts this process (CTPro's tamper note in an account process)
 RW = ("from lib import guard\n"
       "ok = guard.reword_halt('moved aside', only_if=lambda i: i.get('source') == 'test')\n"
@@ -445,6 +463,14 @@ got = reader(w8s)
 check(got.get("venues") == ["sinopac"] and len(got.get("reads", [])) == 1,
       "8 a machine with 永豐 alone: read as `sinopac`, as before", got)
 
+got = run(w7, None, "import types, lib\nm = types.ModuleType('lib.accounts')\nm.p = lambda path, account=None: path\n"
+                    "m.multi_account = lambda: True\nsys.modules['lib.accounts'] = lib.accounts = m\n"
+                    "from lib import guard\nout = guard.hand_wired_owner('sinopac')")
+check(got is None, "7 a half-updated workspace (accounts.py without owner_of): hand_wired_owner is None, no raise", got)
+got = run(ws_r, "../etc", "from lib import portfolio\nout = portfolio._ROLLOVER_DONE_PATH")
+check(got == "state/contract_rollover_done.json", "6 BLAVE_ACCOUNT that is no account id: never a path built from it",
+      got)
+
 # ── 9. ⑳ the reconciler of each account reads its own venue (manager/reconciler.get_positions) ──
 REC = (f"sys.path.append({ROOT!r})\n"
        "import types\nSEEN = []\n"
@@ -472,6 +498,39 @@ check(got.get("venue") == "binance" and "sinopac" not in got.get("seen", []) and
 got = run(w9, None, REC)
 check(got.get("venue") == "sinopac" and "error" not in got,
       "9 a process for no account on that machine (a script): the bare 永豐 block, never an account id", got)
+
+# ── 10. Q5's P1 goes out once: an account's reconciler restarting never clears the watchdog's `venue` marker ──
+MARK = os.path.join(ws_paper, "state", "accounts_runtime_missing")
+Q5 = (f"sys.path.append({ROOT!r})\nsys.path.insert(0, {os.path.join(ROOT, 'runtime')!r})\n"
+      "import portfolio_reporter as pr\nSENT = []\n"
+      "pr.events.append = lambda t, payload=None, ts=None: SENT.append(payload) or 1\n"
+      "from manager import reconciler as r\n"
+      "out = {'sent': [pr.accounts_runtime_missing()], 'missing': r._account_missing()}\n"
+      "out['kept'] = os.path.exists(r.ACCOUNT_MISSING_PATH)\n"
+      "out['sent'].append(pr.accounts_runtime_missing())\n"
+      "out['payloads'] = SENT\n")
+
+
+def q5(account):
+    os.environ["BLAVE_AGENT_WORKSPACE"] = ws_paper
+    try:
+        return run(ws_paper, account, Q5)
+    finally:
+        os.environ.pop("BLAVE_AGENT_WORKSPACE", None)
+
+
+with open(MARK, "w") as f:
+    json.dump({"reason": "venue", "accounts": ["paper__a4"]}, f)
+got = q5("binance")
+check(got.get("missing") is False and got.get("kept") is True and got.get("sent") == [True, False]
+      and got.get("payloads") == [{"reason": "venue", "accounts": ["paper__a4"]}],
+      "10 the watchdog's venue marker: sent once as reason venue; Binance's reconciler starting (the real "
+      "_account_missing) leaves it, so the next report sends nothing again", got)
+with open(MARK, "w") as f:
+    json.dump({"reason": "unset", "accounts": []}, f)
+got = q5("binance")
+check(got.get("kept") is False, "10 …a reconciler's own `unset` marker is still cleared by the next one started for "
+      "an account", got)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

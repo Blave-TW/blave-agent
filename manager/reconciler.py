@@ -3545,15 +3545,16 @@ ACCOUNT_MISSING_PATH = 'state/accounts_runtime_missing'
 
 def _missing_marker_is_ours():
     """The marker is a reconciler's (reason `unset`; `{at}` from before the reason). The watchdog's
-    (`runtime`: no handshake — an unreadable one is taken as that) is the watchdog's to clear: a
-    reconciler of the original account restarting during a rollback must not end its notice."""
+    (`runtime`: no handshake; `venue`: an account a hand edit of .env added gets no reconciler — an
+    unreadable one is taken as the watchdog's) is the watchdog's to clear: an account's reconciler
+    restarting meanwhile must not end its notice (the reporter would send it again)."""
     try:
         doc = load_json(ACCOUNT_MISSING_PATH)
     except FileNotFoundError:
         return True
     except (OSError, ValueError):
         return False
-    return isinstance(doc, dict) and doc.get('reason') != 'runtime'
+    return isinstance(doc, dict) and doc.get('reason') in (None, 'unset')
 
 
 def _account_missing():
