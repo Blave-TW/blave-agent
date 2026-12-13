@@ -255,8 +255,7 @@ def env_accounts(raw):
     for acct, value in _account_keys(raw):
         out.setdefault(acct, value)
     for acct in list(out):
-        legacy_names = not is_scoped(acct) or _fixed_names(venue_of(acct))
-        std = raw.get(_api_key_names(venue_of(acct))[0]) if legacy_names else None
+        std = raw.get(_api_key_names(venue_of(acct))[0]) if not is_scoped(acct) else None
         if std:
             out[acct] = std
     return out
@@ -527,24 +526,46 @@ class AccountRefused(ValueError):
         self.code = code
 
 
+_MANIFEST_PATH = "manager/credentials.ui.json"   # = lib/venue_wiring._CRED_MANIFEST_PATH (the UI's binds)
+
+
+def _manifest_ids():
+    try:
+        ids = load_json(_MANIFEST_PATH).get("ids")
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return {str(i).lower() for i in ids} if isinstance(ids, list) else set()
+
+
+def _original(candidates):
+    """The one of `candidates` that is this machine's own, by what the machine recorded — accounts.json
+    first, then the UI's bind manifest; None when neither tells one (no guess by name or number)."""
+    pool = list(candidates)
+    for known in (set(_listed()), _manifest_ids()):
+        hit = [a for a in pool if a in known]
+        if len(hit) == 1:
+            return hit[0]
+        if hit:
+            pool = hit
+    return None
+
+
 def unrunnable(ids):
     """The ids among `ids` (bound accounts, none asleep) no reconciler is started for — only a hand
-    edit of .env gets one, the original keeps running (Wei 12-12, coexist spec §6 Q5): a second
-    account of a one-per-machine venue, a broker this OS cannot run, and a second bare id (two would
-    share every legacy path, the reconciler's lock included) — the one accounts.json lists runs,
-    else the first by name."""
-    out, seen = [], set()
-    bare = sorted(a for a in ids if not is_scoped(a))
-    if len(bare) > 1:
-        listed = [a for a in bare if a in _listed()]
-        keep = listed[0] if len(listed) == 1 else bare[0]
-        out += [a for a in bare if a != keep]
-    for a in sorted((a for a in ids if a not in out), key=lambda a: (venue_of(a), _seq(a))):
-        v = venue_of(a)
-        if not os_supported(v) or (one_per_machine(v) and v in seen):
-            out.append(a)
-        seen.add(v)
-    return out
+    edit of .env gets one, the original keeps running (Wei 12-12, coexist spec §6 Q5): a broker this
+    OS cannot run, a second bare id (two would share every legacy path, the reconciler's lock
+    included) and a second account of a one-per-machine venue. Which one is the original comes from
+    accounts.json, then the bind manifest (_original); when neither tells, none of them runs: a
+    guess could stop the account that has been trading and start the hand-written one."""
+    out = [a for a in ids if not os_supported(venue_of(a))]
+    for group in ([a for a in ids if not is_scoped(a) and a not in out],
+                  *([a for a in ids if venue_of(a) == v and a not in out]
+                    for v in sorted({venue_of(a) for a in ids if one_per_machine(venue_of(a))}))):
+        group = [a for a in group if a not in out]
+        if len(group) > 1:
+            keep = _original(group)
+            out += [a for a in group if a != keep]
+    return sorted(out)
 
 
 def accounts():

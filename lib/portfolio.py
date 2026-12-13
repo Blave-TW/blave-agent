@@ -5151,8 +5151,14 @@ _ROLLOVER_PATH = 'state/contract_rollover.json'
 # Every account's process keeps its own under state/accounts/<id>/, the legacy
 # one's too: the bare file is what the runtime reads as the machine's, so a
 # legacy account finishing there would close the record for the others.
-_ROLLOVER_DONE_PATH = (f"state/accounts/{os.environ['BLAVE_ACCOUNT']}/contract_rollover_done.json"
-                       if os.environ.get('BLAVE_ACCOUNT') else p('state/contract_rollover_done.json'))
+def _rollover_done_path():
+    acct = os.environ.get('BLAVE_ACCOUNT') or ''
+    if re.match(r'^[a-z0-9]{2,20}(__a[0-9]{1,3})?$', acct):   # = lib/accounts.ACCOUNT_RE
+        return f"state/accounts/{acct}/contract_rollover_done.json"
+    return p('state/contract_rollover_done.json')
+
+
+_ROLLOVER_DONE_PATH = _rollover_done_path()
 
 
 def _read_json_state(path):

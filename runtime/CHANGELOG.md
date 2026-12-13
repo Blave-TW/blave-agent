@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **`portfolio_reporter.accounts_runtime_missing` 照原樣送 `reason: "venue"`(coexist spec 第 5 題;稽核 multi-account-tw-coexist-2026-12-13 M3 (b))**:看門狗對手改 `.env` 多出的帳戶不起對帳器時寫的 `venue`,原本被改寫成 `unset`,用戶會收到「按更新雲端主機」那句錯的出口。現在 `runtime`／`unset`／`venue` 照送,其他仍當 `unset`。api 的文案在 `feat/multi-account-tw-api`,舊 api 收到 `venue` 怎麼處理以那邊為準。workspace 那一半(對帳器不再清掉 `venue` 標記)在 blave-agent VERSION 2026-12-13-g。測試 `tests/check_multi_account_tw.py` 10。
+
 - **台灣券商並存(coexist spec multi-account-tw-broker-coexist-2026-12-12 §2.2「讀帳」;Wei 12-12 一次全上)**:`account_reader` 的新增帳戶裡有台灣券商(`sinopac__a<n>`)時,它的固定名金鑰(`sinopac_*`)只在那個帳戶 id 下讀一次,不再另外當成裸 `sinopac` 讀(`_owned_elsewhere`;固定名歸哪個帳戶照 workspace `lib/accounts.owner_of`,那一半在 blave-agent VERSION 2026-12-13-c)。`ACCOUNTS_READ` 關著(這版)時新增帳戶本來就不讀,結果不變;單帳戶機器逐位元組不變。測試 `tests/check_multi_account_tw.py` 8。
 
 ## 1.1.191 — 2026-12-09

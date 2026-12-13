@@ -307,6 +307,8 @@ check(stop(p, ws, ALL), "5 TERM to the watchdog stops every reconciler it starte
 # 9. a hand-written second paper account
 PAPERS = ("PAPER_API_KEY=paper\nPAPER_SECRET_KEY=paper\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
 ws = make(PAPERS + "PAPER__A3_API_KEY=paper\nPAPER__A3_SECRET_KEY=paper\n", "paper2")
+with open(os.path.join(ws, "manager", "credentials.ui.json"), "w") as f:
+    json.dump({"ids": ["binance__a2", "paper"]}, f)   # what the UI bound: the hand-written paper__a3 is not there
 set_version(ws, "1.1.192")
 write_caps(ws, "1.1.192")
 p = start(ws)
