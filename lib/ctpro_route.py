@@ -903,8 +903,9 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
 
 
 # CTPro's own files, read only. T5 12-11's copies (tests/fixtures/ctpro_t5): UserStrategy is a .NET DataSet,
-# one <ST_Strategy> per strategy with the fields as child elements (the name in <策略>); the log is a DataSet
-# CTPro rewrites whole, one <Log> per entry, the text in <訊息> on one line. Attributes are read as well.
+# one <ST_Strategy> per strategy with the fields as child elements (the name in <策略>); the log is a DataSet,
+# one <Log> per entry, the text in <訊息> on one line, ending in </NewDataSet> with no newline — so CTPro
+# rewrites it whole rather than appending (推, from the shape). Attributes are read as well.
 CTPRO_HOME = r"C:\Program Files\CTPro"
 USER_STRATEGY_PATH = CTPRO_HOME + r"\DB\UserStrategy"
 LOG_DIR = CTPRO_HOME + r"\Log"
@@ -988,7 +989,7 @@ def _log_file(log_dir, now):
 
 def _scan_log(path, offset):
     """(names CTPro logged as disabled, the new offset) in `path` from `offset`: whole lines only (the one
-    being written, and the closing </NewDataSet> CTPro moves down on each rewrite, are read next time), at
+    being written, and the closing </NewDataSet> a rewrite moves down (推), are read next time), at
     most LOG_MAX_READ (older lines are skipped; UserStrategy keeps the state)."""
     size = os.path.getsize(path)
     if offset > size:

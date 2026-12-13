@@ -347,7 +347,8 @@ CLOCK[0] += 60
 ctp.run_to(CLOCK[0])
 check(not wake and held == 0 and wake2 and in_file() == -1 and not row().get("deferred") and not ctp.off
       and not os.path.exists("manager/order_errors.json"),
-      f"H20 …0 until the due round, -1 at it; CTPro never trips, no lag row while flat "
+      f"H20 …0 until the due round, -1 at it; CTPro never trips; the hold writes no ctpro_lag row (on this "
+      f"branch only a failed write or CTPro's switch-off does; the grace lag is B's) "
       f"({held}, {in_file()}, {ctp.changes})")
 
 
@@ -443,7 +444,7 @@ def db_bytes(tmf_on=False, note="連續下單"):
         + db_rec("MyOwn_TMF", False) + DB_TAIL
 
 
-# the log as CTPro wrote it: a DataSet it rewrites whole, a new <Log> going in before </NewDataSet>
+# the log as CTPro wrote it; a new <Log> going in before </NewDataSet> on a whole rewrite is 推 from its shape
 LOG_HEAD = REAL_LOG[:REAL_LOG.index(b"  <Log>")]
 LOG_TAIL = b"</NewDataSet>"
 assert REAL_LOG.endswith(LOG_TAIL) and REAL_LOG.count(b"\r\n") == REAL_LOG.count(b"\n")
@@ -477,7 +478,7 @@ def log_path(day=None):
 
 
 def write_log(raw, path=None):
-    """CTPro's rewrite of the whole file (replaced in place, as a DataSet's WriteXml does)."""
+    """CTPro's rewrite of the whole file (推: the real log ends in </NewDataSet>, so it is not appended to)."""
     with open(path or log_path(), "wb") as f:
         f.write(raw)
 
