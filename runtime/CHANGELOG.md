@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **台灣券商並存(coexist spec multi-account-tw-broker-coexist-2026-12-12 §2.2「讀帳」;Wei 12-12 一次全上)**:`account_reader` 的新增帳戶裡有台灣券商(`sinopac__a<n>`)時,它的固定名金鑰(`sinopac_*`)只在那個帳戶 id 下讀一次,不再另外當成裸 `sinopac` 讀(`_owned_elsewhere`;固定名歸哪個帳戶照 workspace `lib/accounts.owner_of`,那一半在 blave-agent VERSION 2026-12-13-c)。`ACCOUNTS_READ` 關著(這版)時新增帳戶本來就不讀,結果不變;單帳戶機器逐位元組不變。測試 `tests/check_multi_account_tw.py` 8。
+
 ## 1.1.191 — 2026-12-09
 
 - **電腦版 `local_daemon` 把 `account_rename` 列進 `CLOUD_ONLY`(api 多帳戶 E 批 `cbe9d791` 在 `ALLOWED` 加了它)**:多帳戶第一版只做 Linux 雲端(spec multi-account-per-host §1、§17 第 10 題),電腦版只有原本那個帳戶,收到這個指令照其他雲端限定指令拒收;本機會執行的指令不變。`tests/fixtures/api_agent_command_allowed.json` 同步加這一項,`tests/check_local_daemon.py` 配現在的 api main 轉綠。

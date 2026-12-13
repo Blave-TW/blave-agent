@@ -554,6 +554,46 @@ def _check_key_account(venue, env, intent, fields):
     return next(iter(owners), None)
 
 
+# ── a TW broker's account (coexist spec §2.2, §4.4) ─────────────────────────
+# Its secret is in the vault, not .env, so no key value tells whose an order is: the owner is the one
+# account of that broker on this machine (lib.accounts.owner_of; one per machine). Its order lib checks
+# it in the caller's process, its worker again before the send (the worker runs for no account).
+
+def hand_wired_owner(venue):
+    """The account `venue`'s orders are on a machine with several accounts: the one accounts.json lists,
+    else the bare id. None on a machine with one account (its gate is the one it always was)."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return None
+    return accounts.owner_of(venue) if accounts.multi_account() else None
+
+
+def hand_wired_halted(venue):
+    """Machine HALT, this process's own, or the broker account's."""
+    return halted() or account_halted(hand_wired_owner(venue))
+
+
+def check_hand_wired_account(venue, intent, fields=None):
+    """A TW broker's order gate, next to check_restart_stop (in the worker inside the user's close
+    passes): a process started for another account is refused, the broker account's HALT freezes the
+    order as state/HALT does (the user's close passes), and its hold holds it."""
+    fields = fields or {}
+    owner = hand_wired_owner(venue)
+    if owner is None:
+        check_account_hold(venue, intent, fields)
+        return
+    process = _process_account()
+    if process is not None and process != owner:
+        audit("order_denied_account_mismatch", **{**fields, "intent": intent, "venue": venue,
+                                                  "account": process, "key_account": [owner]})
+        raise Halted(f"{venue}: this process trades account {process}, and {venue} is account {owner}'s — "
+                     f"the {intent} order is refused before reaching the broker")
+    if owner != process:
+        _check_owner_halt(owner, venue, intent, fields)
+    check_account_hold(venue, intent, fields, account=owner)
+
+
 def halt_on_file():
     """The HALT file that halts this process: state/HALT first, then its account's."""
     if os.path.exists(HALT_PATH):
@@ -627,8 +667,9 @@ def reword_halt(reason, only_if=None, **extra):
     """Replace the reason (and `extra` fields; None drops one) of the HALT already on — ts and source
     untouched. `only_if(info)`: checked on the HALT as read here, so a HALT set in between is never
     reworded. Never creates a HALT; False when there is none, only_if says no, or it cannot be rewritten."""
+    path = halt_on_file()   # an account process's own HALT when that is the one on (coexist spec §4)
     try:
-        info = load_json(HALT_PATH)
+        info = load_json(path)
     except (OSError, ValueError):
         return False
     if not isinstance(info, dict) or (only_if is not None and not only_if(info)):
@@ -639,13 +680,13 @@ def reword_halt(reason, only_if=None, **extra):
             info.pop(k, None)
         else:
             info[k] = v
-    tmp = HALT_PATH + ".tmp"
+    tmp = path + ".tmp"
     try:
-        if not os.path.exists(HALT_PATH):  # released in between: never re-create the HALT
+        if not os.path.exists(path):  # released in between: never re-create the HALT
             return False
         with open(tmp, "w") as f:
             json.dump(info, f)
-        atomic_replace(tmp, HALT_PATH)
+        atomic_replace(tmp, path)
     except OSError:
         return False
     audit("halt_reworded", reason=reason, source=info.get("source"))

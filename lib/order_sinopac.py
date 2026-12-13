@@ -198,7 +198,9 @@ def _submit_futures(fields, client_tag, timeout, book_months=None):
         raise SinopacError(f"永豐期貨下單程式還沒通過真帳驗證，{fields['symbol']} 的單沒有送出"
                            f"（{fields['intent']}）", code=UNVERIFIED)
     guard.check_restart_stop(fields["intent"], fields)
-    guard.check_account_hold("sinopac", fields["intent"], fields)
+    # the 永豐 account's own HALT and hold, from any process (coexist spec §4.4 ⑰): its secret is in the vault,
+    # so the owner is the machine's one 永豐 account, not a key's
+    guard.check_hand_wired_account("sinopac", fields["intent"], fields)
     if fields["intent"] == "entry" and guard.entry_blocked():
         guard.audit("order_denied_halt", **fields)
         raise guard.Halted(

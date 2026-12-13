@@ -16,6 +16,15 @@ G0 (lib/accounts, lib/venue_wiring, lib/portfolio)
   4  ⑲ the legacy Binance process's view has no member routed to 永豐 or paper; an empty or missing route stays
   5  unrunnable(): a hand-written second paper account and a Windows-only broker get no reconciler
 
+永豐
+  6  contract rollover per account (Wei 12-12 Q3): one TXF strategy on 永豐 and paper; each account's process
+     finishes the machine's record in its own done file — paper's finish never releases 永豐's hold
+  7  ⑰ ⑱ 永豐's account HALT and hold reach order_sinopac from any process and the worker (which runs for no
+     account); another account's process is refused (order_denied_account_mismatch, no request file); the
+     user's close passes; a machine with 永豐 alone behaves as before; reword_halt rewrites the account HALT
+  8  runtime/account_reader reads 永豐 once, under the account that owns its fixed-name keys (not again as a
+     bare `sinopac`); a machine with 永豐 alone as before
+
 Run: cd blave-agent && .venv/bin/python tests/check_multi_account_tw.py
 """
 import json
@@ -204,6 +213,207 @@ got = run(ws, None, "from lib import accounts\n"
 want = ["paper__a3"] + (["capital"] if os.name != "nt" else [])
 check(sorted(got) == sorted(want) if isinstance(got, list) else False,
       "5 unrunnable: the second paper (and 群益 off Windows); the first paper, Binance, 永豐 run", got)
+
+# ── 6. contract rollover, per account (Wei 12-12 Q3) ──
+# one TXF strategy on 永豐 (sinopac__a4) and paper (paper__a3), switched TXF → MXF: the records are the machine's,
+# each account finishes its own. 永豐 still holds its TXF lot; paper is flat on TXF
+ws_r = workspace("roll", "BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS
+                 + "PAPER__A3_API_KEY=paper\nPAPER__A3_SECRET_KEY=paper\n",
+                 accounts=["binance", "binance__a2", "sinopac__a4", "paper__a3"],
+                 manifest=["binance", "binance__a2", "sinopac__a4", "paper__a3"],
+                 config={"amounts": {"tx": 0, "s1": 100}, "exchanges": {"tx": "binance", "s1": "binance"},
+                         "contracts": {"tx": "MXF"},
+                         "allocations": {"tx": {"sinopac__a4": 1, "paper__a3": 1}, "s1": {"binance__a2": 9}}})
+os.makedirs(os.path.join(ws_r, "strategies", "tx"))
+os.makedirs(os.path.join(ws_r, "strategies", "s1"))
+with open(os.path.join(ws_r, "strategies", "tx", "stats.json"), "w") as f:
+    json.dump({"symbol": "TXF"}, f)
+with open(os.path.join(ws_r, "strategies", "s1", "stats.json"), "w") as f:
+    json.dump({"symbol": "BTCUSDT"}, f)
+with open(os.path.join(ws_r, "state", "contract_rollover.json"), "w") as f:
+    json.dump({"tx": {"from": "TXF", "to": "MXF", "at": "t", "id": "r1"}}, f)
+ROLL = ("from lib import portfolio\n"
+        "rows, hold = portfolio._rollovers_this_round({'MXF': {'side': 'long', 'size': 4}}, BOOK, True,"
+        " portfolio.load_portfolio_config())\n"
+        "out = {'hold': hold, 'open': [r['strategy'] for r in rows], 'path': portfolio._ROLLOVER_DONE_PATH}")
+TXF_LOT = "{'TXF': {'side': 'long', 'size': 1}}"
+got_p = run(ws_r, "paper__a3", "BOOK = {}\n" + ROLL)
+got_s = run(ws_r, "sinopac__a4", f"BOOK = {TXF_LOT}\n" + ROLL)
+
+
+def done(a):
+    path = os.path.join(ws_r, "state", "accounts", a, "contract_rollover_done.json")
+    return json.load(open(path)) if os.path.exists(path) else None
+check(got_p.get("open") == [] and done("paper__a3") == {"tx": "r1"},
+      "6 paper (flat on TXF) finishes the rollover in its own done file", (got_p, done("paper__a3")))
+check(got_s.get("open") == ["tx"] and got_s.get("hold") == {"MXF": ["TXF"]} and done("sinopac__a4") is None,
+      "6 永豐 (its TXF lot not closed) still holds MXF: paper's finish is not 永豐's", (got_s, done("sinopac__a4")))
+check(not os.path.exists(os.path.join(ws_r, "state", "contract_rollover_done.json")),
+      "6 the legacy done file is untouched by the two accounts' processes")
+got_s = run(ws_r, "sinopac__a4", "BOOK = {}\n" + ROLL)
+check(got_s.get("open") == [] and done("sinopac__a4") == {"tx": "r1"},
+      "6 永豐 flat on TXF: it finishes in its own file", (got_s, done("sinopac__a4")))
+got_b = run(ws_r, "binance", "BOOK = {}\n" + ROLL)
+check(got_b.get("open") == [], "6 the legacy Binance process (tx not in its view) holds nothing for it", got_b)
+got_a2 = run(ws_r, "binance__a2", "BOOK = {}\n" + ROLL)
+check(got_a2.get("open") == [] and got_a2.get("hold") == {},
+      "6 an added Binance account (tx not in its view) finishes it at once: nothing of it to roll there", got_a2)
+got_n = run(ws_r, None, "BOOK = {}\n" + ROLL)
+check(got_n.get("path") == "state/contract_rollover_done.json",
+      "6 a process for no account (a machine with one account) keeps today's done file", got_n)
+
+# ── 7. 永豐's account HALT and hold reach its order lib and its worker (⑰ ⑱) ──
+CLEAN = "if os.path.exists('state/audit.jsonl'):\n    os.remove('state/audit.jsonl')\n"
+ORDER = (CLEAN + "import types\nfrom lib import guard, order_sinopac as o\n"
+         "o.FUTURES_VERIFIED = True\n"
+         "o.tw_clock = types.SimpleNamespace(entry_hold=lambda: None, queued_until=lambda: None)\n"
+         "o.guard.entry_blocked = guard.entry_blocked\n"
+         "if GRANT:\n    guard.grant_halt_closes('test')\n"
+         "f = {'venue': 'sinopac', 'market': 'futures', 'symbol': 'TXF', 'action': 'buy', 'qty': 1,"
+         " 'unit': 'lots', 'intent': INTENT}\n"
+         "try:\n    o._submit_futures(f, 'rc1', 5)\n    out = {'r': 'sent'}\n"
+         "except guard.Halted as e:\n    out = {'r': 'halted', 'e': str(e)[:160]}\n"
+         "except o.WorkerUnavailable:\n    out = {'r': 'past_gate'}\n"
+         "out['req'] = os.listdir('state/sinopac_orders') if os.path.isdir('state/sinopac_orders') else []\n"
+         "out['audit'] = [json.loads(l).get('event') for l in open('state/audit.jsonl')] "
+         "if os.path.exists('state/audit.jsonl') else []\n")
+
+
+def order(ws_, account, intent="entry", grant=False):
+    return run(ws_, account, f"INTENT = {intent!r}\nGRANT = {grant}\n" + ORDER)
+
+
+def fresh(name, accounts=("binance", "sinopac__a4"), halt=None, hold=None, env=None):
+    ws_ = workspace(name, env or ("BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS),
+                    accounts=list(accounts) if accounts else None, manifest=list(accounts) if accounts else None)
+    if halt:
+        os.makedirs(os.path.join(ws_, os.path.dirname(halt)), exist_ok=True)
+        with open(os.path.join(ws_, halt), "w") as f:
+            json.dump({"reason": "test", "source": "test"}, f)
+    if hold:
+        d, body = hold
+        os.makedirs(os.path.join(ws_, d), exist_ok=True)
+        with open(os.path.join(ws_, d, "venue_account.json"), "w") as f:
+            json.dump(body, f)
+    return ws_
+
+
+w7 = fresh("o_mismatch")
+got = order(w7, "binance")
+check(got.get("r") == "halted" and "order_denied_account_mismatch" in got.get("audit", []) and not got.get("req"),
+      "7 ⑰ the Binance account's process calls order_sinopac: refused, order_denied_account_mismatch, "
+      "no request for the worker", got)
+got = order(w7, "sinopac__a4")
+check(got.get("r") == "past_gate", "7 永豐's own process passes the gate (nothing paused)", got)
+got = order(w7, None)
+check(got.get("r") == "past_gate", "7 a process for no account (a script) passes it while 永豐 runs", got)
+w7h = fresh("o_halt", halt="state/accounts/sinopac__a4/HALT")
+got = order(w7h, None)
+check(got.get("r") == "halted" and "order_denied_halt" in got.get("audit", []) and not got.get("req"),
+      "7 永豐's account HALT stops a script's entry (no account of its own)", got)
+got = order(w7h, None, intent="reduce", grant=True)
+check(got.get("r") == "past_gate", "7 …the user's close (flatten / close_symbol's pass) still goes", got)
+got = order(w7h, "sinopac__a4")
+check(got.get("r") == "halted", "7 …and 永豐's own process is halted by it", got)
+got = order(fresh("o_halt_b", halt="state/accounts/binance/HALT"), None)
+check(got.get("r") == "past_gate", "7 the Binance account's HALT does not stop 永豐", got)
+w7k = fresh("o_hold", hold=("state/accounts/sinopac__a4", {"book_hold": {"venue": "sinopac"}}))
+got = order(w7k, None)
+check(got.get("r") == "halted" and "order_denied_account_hold" in got.get("audit", []),
+      "7 永豐's account hold (its own venue_account.json) stops a script's order", got)
+w7s = fresh("o_single", accounts=None, env=SINOPAC_ROWS, hold=("state", {"book_hold": {"venue": "sinopac"}}))
+got = order(w7s, None)
+check(got.get("r") == "halted" and "order_denied_account_hold" in got.get("audit", []),
+      "7 a machine with 永豐 alone: its hold (state/venue_account.json) holds as before", got)
+os.remove(os.path.join(w7s, "state", "venue_account.json"))
+os.makedirs(os.path.join(w7s, "state", "accounts", "sinopac"))
+with open(os.path.join(w7s, "state", "accounts", "sinopac", "HALT"), "w") as f:
+    f.write("{}")   # left from a time it had several accounts: a machine with one reads state/HALT only
+got = order(w7s, None)
+check(got.get("r") == "past_gate", "7 …and without it the order passes as before (a stale account HALT unread)", got)
+check(run(w7s, None, "from lib import sinopac_worker as w\nout = w._halted()") is False,
+      "7 …nor does the worker read that stale account HALT")
+
+WORKER = (CLEAN + "import types\nsys.modules['shioaji'] = types.ModuleType('shioaji')\n"
+          "from lib import sinopac_worker as w\n"
+          "import time\n"
+          "req = {'venue': 'sinopac', 'market': 'futures', 'symbol': 'TXF', 'action': 'buy', 'qty': 1,"
+          " 'unit': 'lots', 'intent': INTENT, 'expires_at': time.time() + 60, 'client_tag': 'rc1',"
+          " 'halt_close_pass': PASS}\n"
+          "res = w.execute(None, None, req, simulation=True)\n"
+          "out = {'status': res.get('status'), 'error': res.get('error'),\n"
+          "       'audit': [json.loads(l).get('event') for l in open('state/audit.jsonl')]}")
+
+
+def worker(ws_, intent="entry", pass_=False):
+    return run(ws_, None, f"INTENT = {intent!r}\nPASS = {pass_}\n" + WORKER)
+
+
+got = worker(w7h)
+check(got.get("status") == "rejected" and "order_denied_halt" in got.get("audit", []),
+      "7 ⑱ the worker (no account) does not send an entry while 永豐's account HALT is on", got)
+got = worker(w7h, intent="reduce", pass_=True)
+check(got.get("status") == "rejected" and "order_denied_halt" not in got.get("audit", []),
+      "7 …a relayed close with the user's pass gets past that gate (then fails on the fake session here)", got)
+got = worker(w7k)
+check("order_denied_account_hold" in got.get("audit", []), "7 ⑱ the worker holds on 永豐's account hold", got)
+got = worker(w7)
+check(got.get("status") == "rejected" and not {"order_denied_halt", "order_denied_account_hold"} & set(got.get("audit", [])),
+      "7 …and with nothing paused it gets past the gates", got)
+
+ANNOUNCE = ("from lib import sinopac_worker as w\nsent = []\n"
+            "w.events.emit = lambda ev, **k: sent.append(ev)\n"
+            "w._announce_outage({'since': 0, 'announced_at': None}, 10 ** 9)\n"
+            "w._announce_if_due({'since': 0, 'announced_at': None, 'failures': 1}, 10 ** 9)\n"
+            "out = sent")
+check(run(w7h, None, ANNOUNCE) == [], "7 the worker announces no outage while 永豐's account HALT is on", )
+check(run(w7, None, ANNOUNCE) == ["exchange_unreachable"] * 2, "7 …and does with nothing paused (control)")
+
+# reword_halt rewrites the HALT that halts this process (CTPro's tamper note in an account process)
+RW = ("from lib import guard\n"
+      "ok = guard.reword_halt('moved aside', only_if=lambda i: i.get('source') == 'test')\n"
+      "out = {'ok': ok, 'acct': json.load(open('state/accounts/sinopac__a4/HALT')).get('reason'),"
+      " 'machine': os.path.exists('state/HALT')}")
+got = run(w7h, "sinopac__a4", RW)
+check(got == {"ok": True, "acct": "moved aside", "machine": False},
+      "7 reword_halt in 永豐's process rewrites its account HALT and never creates state/HALT", got)
+
+# ── 8. account_reader reads 永豐 once, under the account that owns its fixed-name keys ──
+READER = (f"sys.path.insert(0, {os.path.join(ROOT, 'runtime')!r})\n"
+          "import types\nREADS = []\n"
+          "def lib(vid):\n"
+          "    m = types.ModuleType('lib.account_' + vid)\n"
+          "    m.get_equity = lambda env: READS.append((vid, sorted(k for k in env if k.lower().startswith(vid)))) "
+          "or {'equity': 1.0, 'currency': 'USD'}\n"
+          "    m.get_positions = lambda env: []\n"
+          "    m.get_flows = lambda env, since: []\n"
+          "    return m\n"
+          "sys.modules['lib.account_binance'], sys.modules['lib.account_sinopac'] = lib('binance'), lib('sinopac')\n"
+          "import account_reader as ar\n"
+          "ar.ACCOUNTS_READ = True\nar._kick_portfolio_reporter = lambda: None\n"
+          "ar.secret_imports.install = lambda ws: None\n"
+          "ar.main()\n"
+          "out = {'venues': sorted(json.load(open('manager/account.json'))['venues']), 'reads': READS}")
+
+
+def reader(ws_):
+    os.environ["BLAVE_AGENT_WORKSPACE"] = ws_
+    try:
+        return run(ws_, None, READER)
+    finally:
+        os.environ.pop("BLAVE_AGENT_WORKSPACE", None)
+
+
+w8 = workspace("reader", "BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + SINOPAC_ROWS, accounts=["binance", "sinopac__a4"])
+got = reader(w8)
+sin = [r for r in got.get("reads", []) if r[0] == "sinopac"]
+check(got.get("venues") == ["binance", "sinopac__a4"] and len(sin) == 1 and "sinopac_api_key" in sin[0][1],
+      "8 Binance + 永豐 sinopac__a4: account.json has binance and sinopac__a4 — 永豐 read once, with its fixed rows, "
+      "never as a bare `sinopac`", got)
+w8s = workspace("reader_single", SINOPAC_ROWS)
+got = reader(w8s)
+check(got.get("venues") == ["sinopac"] and len(got.get("reads", [])) == 1,
+      "8 a machine with 永豐 alone: read as `sinopac`, as before", got)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")

@@ -2570,7 +2570,7 @@ def _president_credentials_ready():
 
 
 def _hand_wired_impl(venue):
-    impl = _HAND_WIRED.get(venue)
+    impl = _HAND_WIRED.get(venue_of(venue))
     if impl is None:
         # never fall through to the crypto auto-wire with a TW broker's lots
         raise RuntimeError(f"{venue}: marked hand_wired in lib/venue_traits.py but the "
@@ -2612,7 +2612,7 @@ def get_positions():
     hand_wired = _hand_wired_routed()
     if hand_wired:
         read = _hand_wired_impl(hand_wired)[0]
-        return read(claim=True) if _claim_parked and hand_wired in _CLAIMS else read()
+        return read(claim=True) if _claim_parked and venue_of(hand_wired) in _CLAIMS else read()
     from lib.venue_wiring import auto_get_positions
     return auto_get_positions()
 
@@ -2727,7 +2727,7 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     _progress()
     if _TEST_HANG_S is not None and _test_hang_park(symbol):
         return False
-    if venue_traits.has(venue_of(exchange), 'hand_wired') and exchange in _dormant_venues():
+    if venue_traits.has(venue_of(exchange), 'hand_wired') and venue_of(exchange) in _dormant_venues():
         # keys from before the venue's own bind (永豐's odd-lot era): nothing reads it, so nothing
         # is sent to it either (= lib.venue_wiring.hand_wired_venue)
         logging.warning(f"[reconciler] {symbol}: {exchange} was never bound for trading here — not sent")
@@ -2953,7 +2953,7 @@ def _on_read_failure(venue, exc, kind, now):
                         f"the outage) — round skipped: {exc}")
         # not while halted: that event tells the user trading resumes by itself
         due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
-            _outage['announced'] and venue in UNREACHABLE_REPEAT_VENUES
+            _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
             and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
         if due and not guard.halted():
             _outage.update(announced=True, venue=venue, announced_at=now)

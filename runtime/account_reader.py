@@ -227,6 +227,14 @@ def _scoped_accounts(env):
         return None
 
 
+def _owned_elsewhere(venues, scoped):
+    """`venues` less a TW broker an added account owns: its fixed-name keys (sinopac_*) are that account's
+    (lib/accounts.owner_of, one per machine), read once under its id, never again as the bare venue."""
+    taken = {venue_traits.venue_of(a) for a, _ in scoped or ()
+             if venue_traits.has(venue_traits.venue_of(a), "hand_wired")}
+    return [v for v in venues if v not in taken]
+
+
 _ENV_VALUES = []  # set in main(); used to scrub secrets out of error strings
 
 
@@ -514,7 +522,8 @@ def main():
     secret_imports.install(WORKSPACE)  # lib only from <ws>/lib, no workspace folder on sys.path (audit 2026-11-19 M1)
     env = _read_env(os.path.join(WORKSPACE, ".env"))
     _ENV_VALUES.extend(sorted((v for v in env.values() if v), key=len, reverse=True))
-    venues = _venues(env)
+    scoped = _scoped_accounts(env)
+    venues = _owned_elsewhere(_venues(env), scoped)
     flow_state = _read_flow_state()  # _pull_flows mutates in place (cursor + window)
     ever_ok = _read_ever_ok()
     out = {"read_at": int(time.time()), "venues": {}}
@@ -527,7 +536,6 @@ def main():
         out["venues"][vid] = entry
         _log(f"{vid}: {'ok' if entry['ok'] else entry['error']['stage'] + ' failed'}")
     # the accounts added after the first, under `venues` by account id (the original one's id is its venue id)
-    scoped = _scoped_accounts(env)
     if scoped is None:
         scoped = []
         # the added accounts of the last file stay, as not read: a key gone from `venues` is an unbind to

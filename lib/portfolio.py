@@ -5145,7 +5145,10 @@ _ROLLOVER_PATH = 'state/contract_rollover.json'
 # One writer per file, so neither can lose the other's update: the runtime alone
 # writes the records (at the save), this lib alone writes which of them it saw
 # finished ({strategy: the record's `id`}); a record whose `id` matches is done.
-_ROLLOVER_DONE_PATH = 'state/contract_rollover_done.json'
+# The records are the machine's (one `contracts` map); the done-marks are each
+# account's (Wei 12-12, coexist spec §6 Q3): one TXF strategy on 永豐 and paper
+# rolls on each account's own book, and one finishing never marks the other's.
+_ROLLOVER_DONE_PATH = p('state/contract_rollover_done.json')
 
 
 def _read_json_state(path):
@@ -5205,13 +5208,15 @@ def _rollover_strategy_moved(name, rec, config):
     """This round's config already trades `name` where the record says (or, with
     `to` None, no longer has it as a member). A round that read the config
     before the save still targets the old contract — its book matching that
-    target says nothing about the switch, so it must not finish the record."""
+    target says nothing about the switch, so it must not finish the record.
+    An account's process whose view does not have `name` holds nothing of it
+    to roll: done there (its own done-mark; the others keep theirs)."""
     amounts = (config or {}).get('amounts')
     member = isinstance(amounts, dict) and name in amounts
     if rec.get('to') is None:
         return not member
     if not member:
-        return False
+        return bool(os.environ.get('BLAVE_ACCOUNT'))
     sym = None
     for fname in ('state.json', 'stats.json'):
         try:
