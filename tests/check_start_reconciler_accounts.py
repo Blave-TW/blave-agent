@@ -19,6 +19,8 @@ logs its account and keeps a round marker open 2 s out of every 4.
      the original paper and Binance accounts run as before, nothing is paused, and state/accounts_runtime_missing
      names it (reason venue) — gone again once the edit is undone
  10  odd-lot-era 永豐 keys (dormant) beside two Binance accounts: no reconciler for them and no marker
+ 11  no handshake (legacy mode), two bare ids from a hand edit: only the one the bind manifest names runs; with
+     nothing recorded neither does (audit S2)
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -349,6 +351,27 @@ check(ok and not events(ws, "sinopac") and not os.path.exists(os.path.join(ws, "
       "10 dormant 永豐 keys: the two Binance accounts run, no reconciler for `sinopac` (it would share the legacy "
       "lock), no marker", {a: events(ws, a)[-1:] for a in B2 + ["sinopac"]})
 stop(p, ws, B2 + ["sinopac"])
+
+# 11. no handshake (legacy mode) and two bare ids from a hand edit: only the recorded original runs (audit S2)
+TWO = ("sinopac_api_key=vault:a\nsinopac_secret_key=vault:b\nBINANCE_API_KEY=HK\nBINANCE_SECRET_KEY=HS\n"
+       "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+for name, manifest, want in (("legacy2", ["sinopac"], ["sinopac"]), ("legacy2none", None, [])):
+    ws = make(TWO, name)
+    os.makedirs(os.path.join(ws, "state"), exist_ok=True)
+    open(os.path.join(ws, "state", "sinopac_futures_enabled.json"), "w").close()   # 永豐 futures bound here
+    if manifest:
+        with open(os.path.join(ws, "manager", "credentials.ui.json"), "w") as f:
+            json.dump({"ids": manifest}, f)
+    set_version(ws, "1.1.192")
+    write_caps(ws, "1.1.191")   # no handshake
+    p = start(ws)
+    ok = wait_for(lambda: all(running(ws, a) for a in want)) if want else True
+    time.sleep(4)
+    check(ok and [a for a in ("sinopac", "binance") if events(ws, a)] == want and not events(ws, "binance__a2"),
+          f"11 legacy mode, two bare ids, {'the manifest names 永豐' if want else 'nothing recorded'}: "
+          f"{'only 永豐 runs' if want else 'neither runs'} (never the hand-written Binance)",
+          {a: events(ws, a)[-1:] for a in ("sinopac", "binance", "binance__a2")})
+    stop(p, ws, ["sinopac", "binance", "binance__a2"])
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
