@@ -286,6 +286,12 @@ del CHILD[:]
 r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY, upper=False)})
 check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before,
       "C …key names in lower case are checked too", r)
+del CHILD[:]
+r = run({"env": {**pair(main=MAIN_OF_KEY, key=MAIN_KEY), "OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s",
+                 "OKX_PASSPHRASE": "not-a-real-p"}})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and len(CHILD) == 1
+      and set(CHILD[0][1]["env"]) == {"HYPERLIQUID_API_KEY", "HYPERLIQUID_SECRET_KEY"},
+      "C …a bind carrying another venue's keys too: the child is handed the Hyperliquid pair only", (r, CHILD[:1]))
 r = run({"env": {"HYPERLIQUID__A2_API_KEY": MAIN_OF_KEY, "HYPERLIQUID__A2_SECRET_KEY": MAIN_KEY}})
 check(isinstance(r, ValueError) and snap() == before, "C …an account-scoped pair on the old shape is refused, nothing written", r)
 
