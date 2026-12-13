@@ -509,9 +509,10 @@ def _current(root, folder):
     return raw.decode("ascii", errors="replace")
 
 
-def _read_bytes(path):
+def _read_bytes(path, start=0, end=None):
     with open(path, "rb") as f:
-        return f.read()
+        f.seek(start)
+        return f.read() if end is None else f.read(max(0, end - start))
 
 
 def _promote(root, folder, row, current):
@@ -854,9 +855,13 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     content = line(root, target, max_lots(venue, root) if lots_cap is None else lots_cap)
     mine = row.get("content") if _recorded(row, folder) else None
     if current == content and not tampered:
-        if row.get("failed_since") or row.get("deferred"):
+        # a deferral for another target stays until its due: a flip's close leg finding the 0 already
+        # there must not drop the entry leg's waiting target
+        d = row.get("deferred") if isinstance(row.get("deferred"), dict) else None
+        done = d is not None and (d.get("target") == target or _now() >= float(d.get("due") or 0))
+        if row.get("failed_since") or done:
             try:
-                _patch(root, failed_since=None, failed_target=None, deferred=None)
+                _patch(root, failed_since=None, failed_target=None, **({"deferred": None} if done else {}))
             except OSError:
                 pass
         return {"written": False, "content": content}
@@ -875,8 +880,12 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
     # recoverable order: the target about to be written is on record first, so a writer killed after the
     # file landed leaves a file check_tamper knows (pending), never one it would "restore" over
     nfolder = _norm_folder(folder)
+    # the change goes into hist before the write: a write that lands with its record unsaved still counts
+    # (one that fails counts too — over, never under, what CTPro saw)
+    if target != shown:
+        hist = (hist + [[_now(), target]])[-(CHURN_MAX + 2):]
     try:
-        _patch(root, content=mine, pending=content, folder=nfolder)   # an open failure clock stays
+        _patch(root, content=mine, pending=content, folder=nfolder, hist=hist)   # an open failure clock stays
     except OSError as e:
         raise _Unsaved(f"record not saved before the write ({type(e).__name__})") from None
     try:
@@ -887,9 +896,6 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         except OSError:
             pass
         _failed(venue, root, target, source, e)
-    at = _now()
-    if target != shown:
-        hist = (hist + [[at, target]])[-(CHURN_MAX + 2):]
     try:
         _put(root, {"content": content, "target": target, "at": time.time(), "source": source,
                     "folder": nfolder, "hist": hist})
@@ -994,15 +1000,13 @@ def _scan_log(path, offset):
     size = os.path.getsize(path)
     if offset > size:
         offset = 0   # a new file under the same name
-    with open(path, "rb") as f:
-        codec = _codec(f.read(200))
-        wide = codec == "utf-16"
-        start = max(offset, size - LOG_MAX_READ)
-        if wide:
-            start -= start % 2
-            start = max(start, 2)   # the BOM
-        f.seek(start)
-        chunk = f.read(size - start)
+    codec = _codec(read_retry(_read_bytes, path, 0, 200))
+    wide = codec == "utf-16"
+    start = max(offset, size - LOG_MAX_READ)
+    if wide:
+        start -= start % 2
+        start = max(start, 2)   # the BOM
+    chunk = read_retry(_read_bytes, path, start, size)
     nl = b"\n\x00" if wide else b"\n"
     if start > offset:
         # skipped ahead mid-line (maybe mid-character): start after the first whole line break
@@ -1088,7 +1092,7 @@ def disabled_words(item):
     """The order_errors text for check_disabled's item."""
     why = f"（{item['note']}）" if item.get("note") else ""
     return (f"CTPro 停用了 {item['name']}{why}。之後它不會照 Blave 改的口數下單。"
-            f"請到 CTPro〔策略〕頁查看並核對 {item['root']} 部位。畫面上的開關可能仍顯示開著。")
+            f"請到 CTPro「策略」頁查看並核對 {item['root']} 部位。畫面上的開關可能仍顯示開著。")
 
 
 def account_net(rows, root):

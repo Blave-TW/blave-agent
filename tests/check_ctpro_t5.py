@@ -191,6 +191,7 @@ def drive(targets, step):
     """The reconciler: each target at `step` s apart, then a round whenever a deferral comes due
     (manager/reconciler's main loop), CTPro reading all along. Returns (CTPro, rounds)."""
     ctp = CTPro()
+    ctp.seen = 0   # every run starts from put(0): the first change counts, as it does for CTPro
     want = None
     rounds = 0
     for t in targets:
@@ -248,9 +249,15 @@ r = put(0)
 check(r.get("deferred") and in_file() == 1 and abs(r["due"] - (CLOCK[0] - 1 + cr.MIN_GAP_S)) < 1e-6,
       f"H5 a second change 1 s after the first (one CTPro read) waits for MIN_GAP_S ({r})")
 r2 = put(1)
-check(r2.get("written") is False and not r2.get("deferred") and not row().get("deferred")
-      and cr.deferred_dues() == [],
-      f"H6 the target goes back to what the file says: the deferral is dropped, nothing written ({r2})")
+due0 = r["due"]
+check(r2.get("written") is False and not r2.get("deferred") and in_file() == 1
+      and (row().get("deferred") or {}).get("target") == 0 and cr.deferred_dues() == [due0],
+      f"H6 the target goes back to what the file says: nothing written; the deferral for another target "
+      f"waits for its due (a flip's close leg must not drop the entry leg's) ({r2})")
+CLOCK[0] = due0
+r2 = put(1)
+check(r2.get("written") is False and in_file() == 1 and not row().get("deferred") and cr.deferred_dues() == [],
+      "H6b …its due round, still wanting what the file says: the deferral is dropped, nothing written")
 r = put(2)
 check(r.get("deferred") and row()["deferred"]["target"] == 2, "H7 deferred again (2)")
 r = put(3)
@@ -393,6 +400,96 @@ check(first.get("deferred") and after == 2 and seen == [2, 2, 0, 0, -1] and not 
       and [t for _, t in h] == [2, 0, -1] and abs(h[1][0] - h[0][0] - cr.MIN_GAP_S) < 1e-6
       and abs(h[2][0] - h[1][0] - cr.CHURN_WINDOW_S) < 1e-6,
       f"H22 …with the 0 itself held by MIN_GAP_S: 0 once that gap is up, -1 a window after the 0 ({seen}, {h})")
+
+# the flip's next round runs only its close leg (the entry leg held elsewhere): the 0 is already there
+reset()
+put(0)
+CLOCK[0] += 100
+put(2)
+CLOCK[0] += 100
+cr.write_target("capital", "TMF", 0, base=2, source="reconciler", lots_cap=4)    # round 1: close leg
+cr.write_target("capital", "TMF", -1, base=0, source="reconciler", lots_cap=4)   # …entry leg, deferred
+dues = cr.deferred_dues()
+CLOCK[0] += 10
+r = cr.write_target("capital", "TMF", 0, base=2, source="reconciler", lots_cap=4)
+check(dues and r.get("written") is False and cr.deferred_dues() == dues
+      and (row().get("deferred") or {}).get("target") == -1,
+      f"H23 a flip's close leg alone in a later round finds the 0 there: the entry leg's -1 still waits ({dues})")
+
+# a write that landed with its record unsaved still counts (auditor's probe_unsaved_osc2)
+reset()
+put(0)
+CLOCK[0] += 100
+put(2)
+CLOCK[0] += 105
+ctp = CTPro()
+ctp.seen = 2
+real_put = cr._put
+
+
+def put_fails(root, row_):
+    raise OSError("state file held")
+
+
+cr._put = put_fails
+try:
+    put(1)
+    raised = None
+except cr.WriteFailed as e:
+    raised = e
+cr._put = real_put
+seq = [in_file()]
+for t in (2, 1):
+    CLOCK[0] += 5
+    ctp.run_to(CLOCK[0])
+    put(t)
+    seq.append(in_file())
+landed_at = [at for at, _ in row().get("hist", [])]
+check(raised is not None and seq[0] == 1 and seq[1:] == [1, 1]
+      and len([a for a in landed_at if CLOCK[0] - a < cr.CHURN_WINDOW_S]) <= cr.CHURN_MAX,
+      f"H24 2 → 1 lands but its record is not saved: the next 2 and 1 inside the window wait, never a third "
+      f"change in 10 s ({seq}, {row().get('hist')})")
+while cr.deferred_dues():
+    CLOCK[0] = max(CLOCK[0], cr.deferred_dues()[0])
+    ctp.run_to(CLOCK[0])
+    put(1)
+CLOCK[0] += 60
+ctp.run_to(CLOCK[0])
+check(in_file() == 1 and not ctp.off, f"H25 …and CTPro never trips on the way ({ctp.changes})")
+
+
+def write_fails(path, content):
+    raise OSError("held")
+
+
+reset()
+put(0)
+CLOCK[0] += 100
+real_write = cr._write
+cr._write = write_fails
+try:
+    put(1)
+except cr.WriteFailed:
+    pass
+cr._write = real_write
+check(in_file() == 0 and [t for _, t in row().get("hist", [])] == [1],
+      "H26 a write that fails still counts in hist (over, never under, what CTPro saw)")
+
+# a line put back after a tamper counts as a change too
+reset()
+put(0)
+CLOCK[0] += 100
+put(1)
+CLOCK[0] += 100
+with open(cr.signal_path("TMF", FOLDER), "w") as f:
+    f.write(cr.line("TMF", 2, 4))
+hit = cr.check_tamper("capital")
+back_at = CLOCK[0]
+guard.clear_halt("test")
+CLOCK[0] += 5
+r = put(2)
+check(hit == ["TMF"] and in_file() == 1 and row()["hist"][-1] == [back_at, 1] and r.get("deferred"),
+      f"H27 a tamper put back (2 → 1) is in hist: an entry 5 s later waits ({row().get('hist')}, {r})")
 
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
@@ -542,7 +639,9 @@ write_log(REAL_LOG)
 new = cr.check_disabled("capital")
 check([(n["root"], n["by"]) for n in new] == [("TMF", "log")],
       f"D10 no UserStrategy: CTPro rewrites the log with 「停用策略: Blave_TMF」 in it — reported ({new})")
-check(cr.check_disabled("capital") == [], "D11 …once (the log is read from where it stopped)")
+check(cr.check_disabled("capital") == [] and not audits("ctpro_enabled")
+      and "Blave_TMF" in cr._load_state()["_watch"]["off"],
+      "D11 …once (the log is read from where it stopped); with no UserStrategy it stays off, not ended")
 write_db(db_bytes(tmf_on=True, note=""))
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1,
       "D12 UserStrategy shows it on: ended (UserStrategy decides)")
@@ -619,6 +718,15 @@ for cut in range(len(WARN)):   # the skip lands at every byte of the warning ent
 cr.LOG_MAX_READ = 1 << 20
 check(hit == ["TMF"], f"D27 a read that skips ahead starts at a whole line: the real 停用 entry after it is read "
                       f"({hit}, skip at byte {cut})")
+
+reset()
+clear_ctpro()
+watch_route()
+write_log(log_bytes(LOG_RECS[:OFF_AT]))
+cr.check_disabled("capital")
+write_log(log_bytes([READ, OFF]))   # a new file under the same name, shorter than where the read stopped
+check([n["root"] for n in cr.check_disabled("capital")] == ["TMF"],
+      "D28 the log replaced by a shorter one: read from its start, the 停用 entry in it found")
 
 real_read_db = cr._read_db
 touched = []
