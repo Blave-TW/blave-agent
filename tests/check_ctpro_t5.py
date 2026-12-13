@@ -176,10 +176,11 @@ model = CTPro()
 model.seen = 0
 for t, v in reads:
     model.see(t, v)
+tripping_read = max(t for t, _ in reads if t <= real_off) if real_off else None
 check([v for _, v in reads] == [1, 2, -1, 2, -1] and real_off is not None
-      and model.off is not False and model.off <= real_off,
-      f"K4 the real log's reads (0 → 1 → 2, then 2 ↔ -1 three times): CTPro switched it off at {real_off}, "
-      f"the model by {model.off}")
+      and model.off is not False and model.off < tripping_read,
+      f"K4 the real log's reads (0 → 1 → 2, then 2 ↔ -1 three times): CTPro switched it off on the read at "
+      f"{tripping_read}; the model, counting the 1 → 2 too, a read earlier ({model.off}) — stricter, never looser")
 warn = re.search(r"最近 (\d+) 秒內.*?共 (\d+) 次變化", REAL_LOG.decode("utf-8"))
 check(warn and cr.CHURN_WINDOW_S > int(warn.group(1)) and cr.CHURN_MAX < int(warn.group(2)),
       f"K5 CTPro's own warning in the real log ({warn and warn.group(0)}): the window is longer and the "
@@ -386,8 +387,11 @@ for start, to in ((2, -1), (-2, 1)):
           and abs(row()["hist"][-1][0] - row()["hist"][-2][0] - cr.CHURN_WINDOW_S) < 1e-6,
           f"H21 {start} → {to} in one write_target: 0 lands at once, {to} a full window later ({seen})")
 first, after, seen, ctp = flip_direct(2, -1, 1)
-check(first.get("deferred") and after == 2 and seen == [2, 2, 0, 0, -1] and not ctp.off,
-      f"H22 …with the 0 itself held by MIN_GAP_S: still 0 first, then -1 a window after it ({seen})")
+h = row()["hist"][-3:]
+check(first.get("deferred") and after == 2 and seen == [2, 2, 0, 0, -1] and not ctp.off
+      and [t for _, t in h] == [2, 0, -1] and abs(h[1][0] - h[0][0] - cr.MIN_GAP_S) < 1e-6
+      and abs(h[2][0] - h[1][0] - cr.CHURN_WINDOW_S) < 1e-6,
+      f"H22 …with the 0 itself held by MIN_GAP_S: 0 once that gap is up, -1 a window after the 0 ({seen}, {h})")
 
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
