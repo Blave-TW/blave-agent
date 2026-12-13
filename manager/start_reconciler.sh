@@ -74,7 +74,8 @@ EOF
 # rollback. Until then nothing is paused or stopped, and an added account not yet running waits.
 ROLLBACK_MISSES="${BLAVE_ACCOUNTS_ROLLBACK_MISSES:-3}"
 plan() {
-    # prints: "single" | "accounts <id>…" (handshake holds) | "legacy [<id>] | <added id>…" (no handshake)
+    # prints: "single" | "accounts <id>… [| <id it starts no reconciler for>…]" (handshake holds)
+    #         | "legacy [<id>] | <added id>…" (no handshake)
     python3 - <<'EOF'
 import json, os, sys
 sys.path.insert(0, '.')
@@ -101,7 +102,10 @@ def handshake():
 
 
 if handshake():
-    print(' '.join(['accounts'] + ids))
+    # one a hand edit of .env added past the listener (a second paper, a broker this OS cannot run): no reconciler,
+    # the others run as they did (coexist spec §6 Q5, Wei 12-12)
+    skip = accounts.unrunnable(ids) if hasattr(accounts, 'unrunnable') else []
+    print(' '.join(['accounts'] + [a for a in ids if a not in skip] + (['|'] + skip if skip else [])))
 else:   # the added accounts after the bar: they get their HALT, running or not
     print(' '.join(['legacy'] + [a for a in ids if not accounts.is_scoped(a)] + ['|']
                    + [a for a in ids if accounts.is_scoped(a)]))
@@ -187,7 +191,7 @@ run_account() {
 
 run_accounts() {
     # the parent: every 60 s, the accounts that should have a reconciler get one, the others lose theirs
-    local running="" mode want id pair pid keep line told="" misses=0
+    local running="" mode want id pair pid keep line mark told="" misses=0
     # stopped by hand (tmux, kill): each account's loop stops its reconciler too — systemd stops them all anyway
     trap 'for pair in $running; do kill -TERM "${pair#*:}" 2>/dev/null; done; exit 0' TERM INT
     while true; do
@@ -223,6 +227,14 @@ run_accounts() {
                 > state/accounts_runtime_missing.tmp 2>/dev/null \
                 && mv -f state/accounts_runtime_missing.tmp state/accounts_runtime_missing   # whole or not at all
             for id in $off; do account_halt "$id"; done   # not running here either: an agent script is held too
+        elif [ "$mode" = "accounts" ] && [ -n "${off// /}" ]; then
+            # reason venue: accounts.unrunnable's — the same marker, the same one P1 (written only when it changes)
+            mark="$(printf '{"reason": "venue", "accounts": [%s]}' "$(for id in $off; do printf '"%s",' "$id"; done | sed 's/,$//')")"
+            if [ "$(cat state/accounts_runtime_missing 2>/dev/null)" != "$mark" ]; then
+                printf '%s' "$mark" > state/accounts_runtime_missing.tmp 2>/dev/null \
+                    && mv -f state/accounts_runtime_missing.tmp state/accounts_runtime_missing
+            fi
+            told=""
         elif [ "$mode" = "accounts" ]; then
             rm -f state/accounts_runtime_missing
             told=""

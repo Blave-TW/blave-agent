@@ -15,6 +15,9 @@ logs its account and keeps a round marker open 2 s out of every 4.
   8  the rollback marker lands only by a rename of a whole temp file: with `mv` refused, the reporter never
      sees one at all (never half of one)
   5  TERM to the watchdog stops every reconciler it started
+  9  a hand edit of .env past the listener (coexist spec §6 Q5, Wei 12-12): a second paper account gets no reconciler,
+     the original paper and Binance accounts run as before, nothing is paused, and state/accounts_runtime_missing
+     names it (reason venue) — gone again once the edit is undone
 
 Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
 """
@@ -299,6 +302,37 @@ check(ok and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_miss
 
 check(stop(p, ws, ALL), "5 TERM to the watchdog stops every reconciler it started",
       {a: events(ws, a)[-1:] for a in ALL})
+
+# 9. a hand-written second paper account
+PAPERS = ("PAPER_API_KEY=paper\nPAPER_SECRET_KEY=paper\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+ws = make(PAPERS + "PAPER__A3_API_KEY=paper\nPAPER__A3_SECRET_KEY=paper\n", "paper2")
+set_version(ws, "1.1.192")
+write_caps(ws, "1.1.192")
+p = start(ws)
+RUN = ["paper", "binance__a2"]
+ok = wait_for(lambda: all(running(ws, a) for a in RUN))
+time.sleep(3)
+marker = os.path.join(ws, "state", "accounts_runtime_missing")
+try:
+    _mk = json.load(open(marker))
+except (OSError, ValueError) as e:
+    _mk = repr(e)
+check(ok and not events(ws, "paper__a3") and all(starts(ws, a) == 1 for a in RUN)
+      and not os.path.exists(os.path.join(ws, "state", "HALT"))
+      and not any(os.path.exists(os.path.join(ws, "state", "accounts", a, "HALT")) for a in RUN + ["paper__a3"]),
+      "9 a second paper account from a hand edit: no reconciler for it, the original two run, nothing paused",
+      {a: events(ws, a)[-1:] for a in RUN + ["paper__a3"]})
+check(_mk == {"reason": "venue", "accounts": ["paper__a3"]}, "9 …the marker names it (reason venue)", _mk)
+st = os.stat(marker).st_mtime_ns if os.path.exists(marker) else None
+time.sleep(3)
+check(st is not None and os.path.exists(marker) and os.stat(marker).st_mtime_ns == st,
+      "9 …rewritten only when it changes (the reporter's one P1 is not re-armed every check)")
+with open(os.path.join(ws, ".env"), "w") as f:
+    f.write(PAPERS)
+ok = wait_for(lambda: not os.path.exists(marker), 15)
+check(ok and all(running(ws, a) and starts(ws, a) == 1 for a in RUN),
+      "9 the edit undone: the marker goes, the two accounts never restarted")
+stop(p, ws, RUN + ["paper__a3"])
 
 shutil.rmtree(BASE, ignore_errors=True)
 print(f"\n{fails} failure(s)")
