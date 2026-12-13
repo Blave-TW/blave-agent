@@ -728,31 +728,33 @@ finally:
 check(str(got[0]).startswith("SINGLE_ONLY") and str(got[1]).startswith("SINGLE_ONLY") and got[2] is None
       and str(got[3]).startswith("SINGLE_ONLY"),
       "M1 an old workspace lib: no 永豐 or paper added, no crypto beside a TW broker; crypto beside crypto goes", got)
-# end to end with the lib accounts.py of base b0af9368 (before add_refusal): 永豐 is refused, nothing written
-import subprocess  # noqa: E402
-old = subprocess.run(["git", "-C", ROOT, "show", "b0af9368:lib/accounts.py"], capture_output=True, text=True)
-if old.returncode != 0:
-    print("SKIP M1b no git history here (b0af9368:lib/accounts.py)")
-else:
-    lib_acc = P("lib", "accounts.py")
+# end to end with the lib accounts.py of base b0af9368 (before add_refusal; tests/fixtures/accounts_b0af9368.py.txt,
+# a byte copy of `git show b0af9368:lib/accounts.py`): 永豐 is refused, nothing written
+with open(os.path.join(ROOT, "tests", "fixtures", "accounts_b0af9368.py.txt"), encoding="utf-8") as _f:
+    OLD_ACCOUNTS = _f.read()
+lib_acc = P("lib", "accounts.py")
+os.remove(lib_acc)
+with open(lib_acc, "w") as f:
+    f.write(OLD_ACCOUNTS)
+
+
+def forget_accounts():   # `from lib import accounts` reads the package attribute as well as sys.modules
+    sys.modules.pop("lib.accounts", None)
+    if "lib" in sys.modules and hasattr(sys.modules["lib"], "accounts"):
+        delattr(sys.modules["lib"], "accounts")
+
+
+forget_accounts()
+check(not hasattr(cl._accounts_lib(), "add_refusal"), "M1b premise: the base lib is the one loaded")
+before = snap()
+try:
+    r = store({"env": SIN, "venue": "sinopac", "account": "new"})
+finally:
     os.remove(lib_acc)
-    with open(lib_acc, "w") as f:
-        f.write(old.stdout)
-    def forget_accounts():   # `from lib import accounts` reads the package attribute as well as sys.modules
-        sys.modules.pop("lib.accounts", None)
-        if "lib" in sys.modules and hasattr(sys.modules["lib"], "accounts"):
-            delattr(sys.modules["lib"], "accounts")
+    os.symlink(os.path.join(ROOT, "lib", "accounts.py"), lib_acc)
     forget_accounts()
-    check(not hasattr(cl._accounts_lib(), "add_refusal"), "M1b premise: the base lib is the one loaded")
-    before = snap()
-    try:
-        r = store({"env": SIN, "venue": "sinopac", "account": "new"})
-    finally:
-        os.remove(lib_acc)
-        os.symlink(os.path.join(ROOT, "lib", "accounts.py"), lib_acc)
-        forget_accounts()
-    check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY") and snap() == before,
-          "M1b the base lib (no add_refusal), end to end: 永豐 added → SINGLE_ONLY, nothing written", r)
+check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY") and snap() == before,
+      "M1b the base lib (no add_refusal), end to end: 永豐 added → SINGLE_ONLY, nothing written", r)
 with open(P(".env"), "w") as f:
     f.write("blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n"
             "sinopac_api_key=old\nsinopac_secret_key=old\n")
