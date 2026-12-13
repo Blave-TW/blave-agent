@@ -490,6 +490,36 @@ r = run("credentials", {"venue": "hyperliquid", "env": HLK, "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("hyperliquid__a")
       and (read("state", "accounts", r["account"], "HALT") or {}).get("source") == "account_added",
       "I3 Hyperliquid is added beside other exchanges like any crypto exchange (Wei 12-13 second ruling)", r)
+hl_id = r.get("account") if isinstance(r, dict) else None
+before = snap()
+for kind in ("normal", "lead"):
+    r = run("credentials", {"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xABC"},
+                            "account": "new", "kind": kind})
+    check(isinstance(r, ValueError) and str(r).startswith(f"SAME_ACCOUNT: {hl_id}") and snap() == before,
+          f"I4 Hyperliquid: the same address in another case is the same account ({kind}): SAME_ACCOUNT, nothing written", r)
+acc_lib = cl._accounts_lib()
+check(acc_lib.bind_refusal("hyperliquid__a9", "lead", None, "0xabc",
+                           {"hyperliquid": {"key": "0xAbC", "kind": "normal", "uid": None}}) == "SAME_ACCOUNT"
+      and acc_lib.bind_refusal("okx__a9", "lead", None, "abc", {"okx": {"key": "ABC", "kind": "normal"}}) is None,
+      "I4 lib: an original 0xAbC and an added 0xabc are one Hyperliquid account (lead too); other venues keep case")
+HL_CALLS, CHILD = [], []
+real_hl, real_child = cl._hyperliquid_bind_check, cl._account_child
+
+
+def _hl_gate(env):
+    HL_CALLS.append(sorted(env))
+    raise ValueError("MAIN_KEY: a main-wallet key")
+
+
+cl._hyperliquid_bind_check = _hl_gate
+cl._account_child = lambda *a, **k: CHILD.append(a) or real_child(*a, **k)
+r = run("credentials", {"venue": "hyperliquid", "env": {**HLK, "HYPERLIQUID_API_KEY": "0xfeed"}, "account": "new"})
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and HL_CALLS and not CHILD and snap() == before,
+      "I5 an added Hyperliquid account passes its bind gate before any read, list or write", (r, HL_CALLS, CHILD))
+del HL_CALLS[:]
+run("credentials", {"venue": "okx", "env": OKX("o-key-9"), "account": "new"})
+check(not HL_CALLS, "I5 …only Hyperliquid's")
+cl._hyperliquid_bind_check, cl._account_child = real_hl, real_child
 
 # ── J a reconciler for no account on a machine that has just got a second account (稽核 must-fix 1) ──────
 import ast  # noqa: E402

@@ -706,6 +706,12 @@ def remove_account(account_id):
 # tells two `normal` accounts apart: a lead account is never refused for a uid, and two keys of one
 # lead portfolio are not caught here (live test T-lead ②). The same key value twice always is.
 
+def same_key(venue, a, b):
+    """Two keys of `venue` are one: Hyperliquid's is an address, hex in either case (`0xAbC…` = `0xabc…`)."""
+    a, b = str(a), str(b)
+    return a.lower() == b.lower() if venue == "hyperliquid" else a == b
+
+
 def bind_refusal(account_id, kind, uid, api_key, others):
     """None, or the code the bind of `account_id` is refused with: SAME_ACCOUNT (its key, or for a
     `normal` account its uid, is another account's of the same venue) or ACCOUNT_ID_UNREADABLE (a
@@ -713,7 +719,7 @@ def bind_refusal(account_id, kind, uid, api_key, others):
     accounts already bound here (bind_others())."""
     venue = venue_of(account_id)
     peers = {a: o for a, o in (others or {}).items() if a != account_id and venue_of(a) == venue}
-    if api_key and any(o.get("key") and str(o["key"]) == str(api_key) for o in peers.values()):
+    if api_key and any(o.get("key") and same_key(venue, o["key"], api_key) for o in peers.values()):
         return "SAME_ACCOUNT"
     if kind == "lead":
         return None

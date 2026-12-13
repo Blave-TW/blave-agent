@@ -1942,12 +1942,20 @@ def _new_account_refusal(venue, rows):
 HL = "hyperliquid"
 
 
+def _hyperliquid_bind_check(env):
+    """Hyperliquid's bind gate (spec hyperliquid v8 §3.2: a main-wallet private key is refused, MAIN_KEY).
+    TODO(hyperliquid C batch): the gate itself lands with that batch; this is its call point for an added
+    account, beside the original account's in _cmd_credentials. Raises ValueError to refuse."""
+    return None
+
+
 def _same_account_peer(venue, kind, uid, key, others, self_id):
     """The account the refused key or uid is already bound as (lib/accounts.bind_refusal's rule)."""
     for a, o in sorted(others.items()):
         if a == self_id or venue_traits.venue_of(a) != venue:
             continue
-        if key and o.get("key") and str(o["key"]) == str(key):
+        if key and o.get("key") and (str(o["key"]).lower() == str(key).lower() if venue == HL
+                                     else str(o["key"]) == str(key)):   # = lib/accounts.same_key
             return a
     for a, o in sorted(others.items()):
         if a == self_id or venue_traits.venue_of(a) != venue or kind == "lead":
@@ -2058,6 +2066,8 @@ def _cmd_account_credentials(args, env, channel):
     if not _venue_cred_ids([k + "=" for k in env]) & {up}:
         raise ValueError(f"INCOMPLETE_PAIR: {venue} needs its key and secret together — not saved")
     binance = _binance_bind_check(env) if venue == "binance" else None
+    if venue == HL:
+        _hyperliquid_bind_check(env)   # before any read or write: an added account refuses a main-wallet key too
     others, code = {}, None
     if _one_per_machine(venue):
         # one per machine (ONE_PER_MACHINE above): no other account of it to tell apart — and a TW
