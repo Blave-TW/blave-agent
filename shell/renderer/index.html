@@ -155,6 +155,8 @@
           <div class="txt">
             <h5 class="main-head-name" id="tr-h" tabindex="-1" data-i18n="tr.nav"></h5>
             <div class="main-head-desc" id="tr-desc"></div>
+            <!-- 全頁唯一的紅字槽:有字時佔用狀態句那一格(#tr-desc 收起;spec trade-header-simplify §2-5),不另開一行 -->
+            <p class="pf-alert" id="tr-alert" hidden></p>
             <!-- Bitget 換帳戶類型後對不上的倉位(halt.mismatch;trade.js trPaintMismatch) -->
             <div class="tr-mm" id="tr-mm" hidden></div>
             <!-- 台指期實盤行情來源(統一綁定的這台電腦,狀態句正下方自己一行;設計 spec desktop-live-source-line):
@@ -166,7 +168,6 @@
             <p class="tr-ro-note" id="tr-ro-note" hidden></p>
             <!-- 主機停機:講的是整頁的事,放在標題描述下、分頁列上(停機時上面那行說明本來就不出) -->
             <div id="tr-verdict" hidden></div>
-            <p class="pf-alert" id="tr-alert" hidden></p>
           </div>
           <div class="act" id="tr-act"></div>
         </div>

@@ -577,14 +577,15 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
   { const rep = (venues, ex) => ({ venues, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
-    const run = (r) => { ctx.TR = bag({}); ctx.TR.st.report = r; ctx.TR.edits = {}; return vm.runInContext("TR = this.TR; ({ z: trNoAmounts(TR.st.report), un: trUnrouted(TR.st.report), rd: trRouteDirty(TR.st.report), f: trTradableFunded(TR.st.report) })", ctx); };
+    const run = (r) => { ctx.TR = bag({}); ctx.TR.st.report = r; ctx.TR.edits = {}; return vm.runInContext("TR = this.TR; ({ z: trNoAmounts(TR.st.report), un: trUnrouted(TR.st.report), rd: trRouteDirty(TR.st.report), f: trTradableFunded(TR.st.report), rr: trReroute(TR.st.report), zero: trReroute(Object.assign({}, TR.st.report, { config: Object.assign({}, TR.st.report.config, { amounts: { btc: 0, tw: 0 } }) })) })", ctx); };
     const unbound = run(rep({}, { btc: "", tw: "" })), rebound = run(rep(P, { btc: "", tw: "" }));
     vm.runInContext('envHeadState = () => "dead";', ctx);
     const bar = flat(vm.runInContext("trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx));
     const saved = run(rep(P, { btc: "paper", tw: "paper" }));
     vm.runInContext('envHeadState = () => "running";', ctx);
-    ok("解除 → 重新綁定:路由是空的 → Z(啟動停用、原因行 tr.startOffNoRoute);配置頁的存檔鈕出現(沒改金額也能存,講 tr.routeSave);存一次(runtime 繼承現在這家)→ 不是 Z、可以啟動",
-      J(rebound.un) === J(["btc", "tw"]) && rebound.z === true && rebound.rd === true && rebound.f === 0
+    // spec trade-header-simplify §3.1:金額還在 → 不是 Z、啟動下單能按(trReroute:啟動框先照原金額存一次再啟動);金額全是 0 才是 Z
+    ok("解除 → 重新綁定:路由是空的、金額還在 → trReroute(不是 Z,啟動框先存再啟動);金額全是 0 不算;配置頁的存檔鈕出現(沒改金額也能存,講 tr.routeSave);存一次(runtime 繼承現在這家)→ 不是 Z、可以啟動",
+      J(rebound.un) === J(["btc", "tw"]) && rebound.z === false && rebound.rr === true && rebound.zero === false && rebound.rd === true && rebound.f === 0 && saved.rr === false && unbound.rr === false
       && bar.some((n) => n.dataset && n.dataset.fk === "save") && bar.some((n) => n.text === "tr.routeSave")
       && saved.z === false && saved.un.length === 0 && saved.rd === false && saved.f === 1 && unbound.un.length === 0, J({ unbound, rebound, saved }));
     ok("舊 runtime(config 沒有 exchanges)不判;NEEDS_ROUTING 翻成句子;原因行的 Z 句在路由空的時候講「先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。」(0.1.56 綁定改連接)——第一次連接被拒時也會出,不寫「重新綁定」",
@@ -1261,7 +1262,10 @@ ok("剛選進、還沒回報、清單沒寫市場:金額表與部位表都不先
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   const V2 = { paper: { credentials: true, pair: true, order: true, account: true } };
   const z = (amounts, ex) => vm.runInContext("trNoAmounts(" + J({ venues: V2, config: { amounts, exchanges: ex }, states: {} }) + ")", ctx);
-  ok("有交易所綁著、任何成員沒路由(金額 0 也算)→ 落 Z;都路由好了 → 照金額判", z({ a: 100, b: 0 }, { a: "paper", b: "" }) === true && z({ a: 100, b: 0 }, { a: "paper", b: "paper" }) === false); }
+  // 有能沿用的金額(trReroute)時不落 Z:啟動框那一次存檔把沒路由的成員(金額 0 也算)一起路由好
+  ok("有交易所綁著、成員沒路由:有能沿用的金額 → 不是 Z(先存再啟動);金額都是 0 → 落 Z;都路由好了 → 照金額判",
+    z({ a: 100, b: 0 }, { a: "paper", b: "" }) === false && z({ a: 0, b: 0 }, { a: "paper", b: "" }) === true && z({ a: 100, b: 0 }, { a: "paper", b: "paper" }) === false
+    && z({ a: 0, b: 0 }, { a: "paper", b: "paper" }) === true); }
 // 網頁 8fb666c2:回測等更新績效、還沒送出時卡片寫「等更新績效…」,不畫進度條;最大回撤不支援時方法鈕真的停用、原因常駐
 ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不寫回測進行中);主機給不出的口徑是灰的(aria-disabled)、點了原因寫進鈕下(spec §8-3)",
   /if \(G\.btWaiting\) \{[\s\S]{0,400}t\("mg\.btWaitPerf"\)[\s\S]{0,400}return frag;\n    \}/.test(psrc) && /if \(prop && !mgSzMethodOk\(b\.dataset\.m\)\) b\.setAttribute\("aria-disabled", "true"\)/.test(cutF(psrc, "mgSzRecalc"))

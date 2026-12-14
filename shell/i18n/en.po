@@ -9749,6 +9749,51 @@ msgstr "“{name}”{more}: this exchange can’t trade its market. Taiwan index
 msgid "tr.startOffNoRoute"
 msgstr "Save your order settings once in Portfolio first, so your strategies trade on the linked account."
 
+msgid "tr.head.pausedAll"
+msgstr "Paused. Stops won’t run either"
+
+msgid "tr.head.pausedAllZ"
+msgstr "Paused. Stops won’t run either · No strategy has an amount yet"
+
+msgid "tr.head.pausedKeep"
+msgstr "Paused · No new positions; exits and stops still run"
+
+msgid "tr.head.acct"
+msgstr "Paused. Stops won’t run either · Can’t tell if this is the same account"
+
+msgid "tr.head.selfOnly"
+msgstr "Paused · Orders from your own strategy code are blocked too"
+
+msgid "tr.head.stopTip"
+msgstr "Stop orders on the exchange stay active."
+
+msgid "tr.head.recTip"
+msgstr "Last reconciled {t}"
+
+msgid "tr.reuse.unbind"
+msgstr "Using the amounts from before you disconnected"
+
+msgid "tr.reuse.saved"
+msgstr "Using your saved amounts"
+
+msgid "tr.reuse.edit"
+msgstr "Edit Amounts"
+
+msgid "tr.reuse.stack"
+msgstr "The {syms} position on the account now counts as yours. Catching up may open a second one."
+
+msgid "tr.opt.catchAfterSave"
+msgstr "Orders are listed once the amounts are saved."
+
+msgid "tr.setup.ok"
+msgstr "Save and Start"
+
+msgid "tr.setup.zero"
+msgstr "Enter an amount above 0 for at least one strategy."
+
+msgid "tr.reroute.half"
+msgstr "Amounts saved, but the start didn’t go through: {why}"
+
 msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."
 

@@ -10,6 +10,7 @@
 const fs = require("fs"), path = require("path");
 const R = path.join(__dirname, "..", "shell", "renderer");
 const app = fs.readFileSync(path.join(R, "app.js"), "utf8"), trade = fs.readFileSync(path.join(R, "trade.js"), "utf8"), strings = fs.readFileSync(path.join(R, "strings.js"), "utf8");
+const J = JSON.stringify;
 let red = 0; const ok = (n, c, d) => { console.log((c ? "PASS  " : "FAIL  ") + n + (c ? "" : "  " + JSON.stringify(d))); if (!c) red++; };
 const fn = (src, name) => { const i = src.indexOf("function " + name + "("); if (i < 0) throw new Error("找不到 " + name); let d = 0; for (let k = src.indexOf("{", src.indexOf(")", i)); k < src.length; k++) { if (src[k] === "{") d++; else if (src[k] === "}" && --d === 0) return src.slice(i, k + 1); } throw new Error("切不出 " + name); };
 const okClick = (app.match(/\$\("del-ok"\)\.addEventListener\("click", (async \(e\) => \{[\s\S]*?\n\})\);/) || [])[1];
@@ -21,6 +22,7 @@ Object.assign(El.prototype, {
   appendChild(k) { this.kids.push(k); return k; }, append(...k) { k.forEach((x) => this.kids.push(x)); },
   setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
   addEventListener(k, f) { (this.on[k] = this.on[k] || []).push(f); }, focus() { El.focus = this; }, querySelector() { return new El("x"); },
+  querySelectorAll(sel) { const tags = sel.split(",").map((x) => x.trim()); return this.all().filter((n) => tags.includes(n.tag)); },
   all(out = []) { for (const k of this.kids) if (k instanceof El) { out.push(k); k.all(out); } return out; },
   fire(k) { return Promise.all((this.on[k] || []).map((f) => f())); },
 });
@@ -28,6 +30,8 @@ Object.defineProperty(El.prototype, "className", { get() { return [...this.cls].
 Object.defineProperty(El.prototype, "classList", { get() { const c = this.cls; return { add: (...a) => a.forEach((x) => c.add(x)), remove: (...a) => a.forEach((x) => c.delete(x)), contains: (x) => c.has(x), toggle: (x, on) => { (on === undefined ? !c.has(x) : on) ? c.add(x) : c.delete(x); } }; } });
 Object.defineProperty(El.prototype, "textContent", { get() { return this.text + this.kids.map((k) => (k instanceof El ? k.textContent : String(k))).join(""); }, set(v) { this.kids = []; this.text = v == null ? "" : String(v); } });
 const ids = {}; const $ = (id) => ids[id] || (ids[id] = new El("div"));
+// 設了 id 的節點 $() 找得到(同 getElementById):confirmBox 的 focus 參數才落得到框裡的輸入格
+Object.defineProperty(El.prototype, "id", { get() { return this._id; }, set(v) { this._id = v; ids[v] = this; } });
 // 可控的時鐘:armAt(重畫後 600ms 內不算)要能往前撥
 let CLOCK = 1_800_000_000_000; class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [CLOCK])); } static now() { return CLOCK; } }
 
@@ -40,7 +44,11 @@ function world(o) {
     // 0.1.71 留存 P1 §1(策略報錯):顯示名、資料閘門、遮蔽(照原文)、聊天欄
     trDisplay: (n) => (o.names || {})[n] || n, dataGateAction: (kind, x) => (o.gate ? o.gate(kind, x) : null), trEvRedacted: (x) => Promise.resolve(x), TR_EV_SENSITIVE: {},
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
-    trReport: () => report, trZView: () => ({ off: !!env.zoff }), envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
+    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute,
+    // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
+    trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: () => "USDT", trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
+    trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
+    alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
     trPlanLine: () => o.plan || null, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => o.amounts || ({}),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
@@ -59,8 +67,8 @@ function world(o) {
     AWAKE: o.awake, account: o.account, firstRead: o.firstRead, catchPlan: o.catch === undefined ? null : o.catch, recomputing: !!o.recomputing, hows: [], tracked: [], switched: [], trackFeature: (n) => env.tracked.push(n), laiOn: () => false, envSwitchGuarded: (e) => { env.switched.push(e); return true; },
   };
   const names = Object.keys(env);
-  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n
-    const click = ${okClick};\n return { trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
+  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trStackSyms")}\n${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
+    const click = ${okClick};\n return { trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
   const M = new Function(...names, body)(...names.map((k) => env[k]));
   env.unread = M.trPosUnknown;
   Object.keys(ids).forEach((k) => delete ids[k]);
@@ -555,5 +563,87 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     ok("§1 tr.opt.catchFailedMany:zh 用 {n}(總數)、en 用 {more}(其餘),同 tr.ov.evStratMany", /\{n\} 支/.test(g(zh, "tr.opt.catchFailedMany")) && !/\{more\}/.test(g(zh, "tr.opt.catchFailedMany"))
       && /\{more\} more/.test(g(en, "tr.opt.catchFailedMany")) && !/\{n\}/.test(g(en, "tr.opt.catchFailedMany")) && /\{n\} 支/.test(g(zh, "tr.ov.evStratMany")) && /\{more\} more/.test(g(en, "tr.ov.evStratMany")),
       [g(zh, "tr.opt.catchFailedMany"), g(en, "tr.opt.catchFailedMany")]); }
+  // ---- 頁首簡化(spec trade-header-simplify-2026-12-14 §3.1、§3.2、§3.4、§9):解除連接後又連回來,啟動框先存金額再啟動 ----
+  { const flush = () => new Promise((r) => setTimeout(r, 5));
+    const UNB = { halted: true, reason: "exchange unbound (binance)", source: "web" };
+    const tv = (k, v) => k + (v ? " " + JSON.stringify(v) : "");
+    const rw = (o) => { const w = world(Object.assign({ reroute: true, money: "real", t: tv, amounts: { trend: 500, grid: 0 }, report: Object.assign({ halt: UNB, unbind_clears_book: true }, (o || {}).rep) }, o));
+      w.env.TR.sig = {}; w.env.TR.reqIds = {}; w.env.TR.reqFor = {}; w.args = [];
+      w.env.TR.api = { tradeSend: (cmd, args) => { w.sent.push(cmd); w.args.push(args); return Promise.resolve(o && o.reply ? o.reply(cmd) : { ok: true }); } };
+      return w; };
+    const nodes = (w) => w.body.all(), cls = (w, c) => nodes(w).find((n) => n.cls.has(c)), inputs = (w) => nodes(w).filter((n) => n.tag === "input" && /^ss-in-/.test(n.id || ""));
+    const optsOf = (w) => nodes(w).filter((n) => n.cls.has("cf-opt")).map((row) => ({ input: row.kids.find((k) => k.tag === "input"), d: row.kids.find((k) => k.cls && k.cls.has("cf-opt-d")) }));
+    const evt = { preventDefault() {}, stopPropagation() {} };
+    { const w = rw({});
+      const reuse = cls(w, "cf-reuse"), o2 = optsOf(w);
+      ok("§3.1 金額還在:〔啟動下單〕開的是啟動框,計畫句下多一行「沿用解除連接前的金額 · 名 金額」＋〔改金額〕;只列有金額的那支",
+        w.open() && !!reuse && /^tr\.reuse\.unbind · trend 500 USDT /.test(reuse.textContent) && reuse.textContent.indexOf("grid") < 0 && /tr\.reuse\.edit$/.test(reuse.textContent), reuse && reuse.textContent);
+      ok("§3.1 清過帳本(unbind_clears_book):對帳快照的帳本還是解除前那份,補齊列不準 → 停用、講 tr.opt.catchAfterSave,預選等新訊號、主鈕可按",
+        o2[0].input.disabled === true && o2[0].d.textContent === "tr.opt.catchAfterSave" && o2[1].input.checked === true && w.okb.disabled === false && w.okb.textContent === "tr.startWait");
+      await w.press(); await flush();
+      ok("§3.1 按主鈕:先送 amounts(金額照原樣,含金額 0 那支)、ack 成功再送 resume_wait;本機對帳器沒在跑再補 restart_reconciler;框關、記 start_reroute",
+        J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]) && J(w.args[0]) === J({ amounts: { trend: 500, grid: 0 } }) && !w.open() && w.env.tracked.includes("start_reroute")
+        && w.env.hows.includes("start:wait:wait") && w.env.TR.pending && w.env.TR.pending.want === "running", [w.sent, w.args]); }
+    { const w = rw({ reply: (cmd) => (cmd === "amounts" ? { ok: false, kind: "rejected", error: "RuntimeError: MARKET_VENUE: 「trend」" } : { ok: true }) });
+      await w.press(); await flush();
+      const err = cls(w, "cf-err");
+      ok("§3.4 amounts 被拒:什麼都沒啟動(不送 resume)、框留著、原因寫框底(role=alert)、頁首不出紅字、pending 收掉",
+        J(w.sent) === J(["amounts"]) && w.open() && !!err && err.textContent === "err:save:RuntimeError: MARKET_VENUE: 「trend」" && err.getAttribute("role") === "alert"
+        && !w.env.alerts.some((a) => a[0]) && w.env.TR.pending === null, [w.sent, err && err.textContent]); }
+    { let n = 0; const w = rw({ reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      await w.press(); await flush();
+      const err = cls(w, "cf-err");
+      ok("§3.4 只成功一半(金額存了、啟動沒成):框底「金額已存，啟動沒有成功：{原因}」,沿用那一行不再出",
+        J(w.sent) === J(["amounts", "resume_wait"]) && w.open() && !!err && /^tr\.reroute\.half /.test(err.textContent) && !cls(w, "cf-reuse") && !!w.env.TR.rerouted, [w.sent, err && err.textContent]);
+      CLOCK += 1000; await w.press(); await flush();
+      ok("§3.4 …再按只送啟動(不再存一次金額)", J(w.sent) === J(["amounts", "resume_wait", "resume_wait", "restart_reconciler"]) && !w.open(), w.sent); }
+    { const w = rw({ reply: () => new Promise(() => {}) });
+      w.press(); await flush();
+      ok("§3.4 等待中:主鈕轉圈「啟動中…」、框內控件停用、〔取消〕改〔關閉〕", w.okb.cls.has("is-busy") && /tr\.starting/.test(w.okb.textContent) && $("del-cancel").textContent === "set.close"
+        && optsOf(w).every((x) => x.input.disabled) && w.env.TR.pending && w.env.TR.pending.want === "running"); }
+    { let release; const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? new Promise((r) => { release = r; }) : { ok: true }) });
+      w.press(); await flush();
+      w.M.delClose(false);
+      release({ ok: false, error: "TIMEOUT" }); await flush();
+      ok("§3.4 等待中按〔關閉〕:框關、之後的失敗落在頁首狀態句那一格(trAlert,want running);不算取消(不叫 spStartClosed)",
+        !w.open() && w.env.alerts.some((a) => /^tr\.reroute\.half /.test(a[0]) && a[1] === "running") && w.env.closed === 0, w.env.alerts); }
+    { const w = rw({});
+      cls(w, "cf-reuse").kids.find((k) => k.tag === "button").on.click[0](evt);
+      const ins = inputs(w);
+      ok("§3.1〔改金額〕:框不換、那一行換成每支一格(原值帶入,0 留空),焦點落在第一格;記 amt_inline_start",
+        w.open() && !cls(w, "cf-reuse") && ins.length === 2 && ins[0].value === "500" && ins[1].value === "" && El.focus === ins[0] && w.env.tracked.includes("amt_inline_start"));
+      ok("§3.1 改過金額:補齊的單列不準 → 停用講 catchAfterSave、預選等新訊號", optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchAfterSave" && optsOf(w)[1].input.checked);
+      ins[0].value = "12abc"; ins[0].on.input[0]();
+      ok("看不懂的字:主鈕停用、那一格 aria-invalid", w.okb.disabled === true && ins[0].getAttribute("aria-invalid") === "true");
+      ins[0].value = "800"; ins[0].on.input[0](); ins[1].value = "1,200"; ins[1].on.input[0]();
+      await w.press(); await flush();
+      ok("…改成 800／1,200:送出的是改過的金額,接著啟動", w.okb.disabled === false && J(w.args[0]) === J({ amounts: { trend: 800, grid: 1200 } }) && J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]), [w.args, w.sent]); }
+    { const w = rw({ rep: { unbind_clears_book: false }, catch: { text: "BUY SOL", n: 1, key: "+SOL", items: [{ k: "+SOLUSDT", q: 300, exact: false }] }, fresh: true });
+      const o2 = optsOf(w);
+      ok("沒清帳本(舊 lib):帳本還在、補齊列得出單 → 照現行可選、預選補齊", o2[0].input.disabled === false && o2[0].input.checked === true && w.okb.textContent === "tr.startCatchUp");
+      await w.press(); await flush();
+      ok("…按補齊:amounts → resume(補齊)→ restart_reconciler", J(w.sent) === J(["amounts", "resume", "restart_reconciler"]) && w.env.hows.includes("start:catch:catch"), w.sent); }
+    { const w = rw({ contribs: { "SOLUSDT": [{ name: "trend" }] } });
+      w.env.TR.st.report.account = { read_at: 1, venues: { binance: { ok: true, positions: { SOLUSDT: { size: 3.6 } } } } };
+      w.M.trAskSaveStart(null, "reroute");
+      const stackLine = nodes(w).find((n) => n.tag === "p" && /^tr\.reuse\.stack/.test(n.textContent));
+      ok("§9 清過帳本、帳上還有策略在交易的標的:選項上方加疊倉句(點名標的)、預選等新訊號", !!stackLine && /SOLUSDT/.test(stackLine.textContent) && optsOf(w)[1].input.checked, stackLine && stackLine.textContent); }
+    { const w = rw({ rep: { halt: { halted: true, reason: "desktop ui", source: "desktop" } } });
+      ok("路由空著但不是解除連接造成的:那一行寫 tr.reuse.saved(不講「解除連接前」)", /^tr\.reuse\.saved · /.test(cls(w, "cf-reuse").textContent)); }
+    // §3.2 金額全是 0:〔設定金額〕開的框
+    { const w = rw({ amounts: { trend: 0, grid: 0 }, reroute: false });
+      w.M.trAskSaveStart(null, "setup");
+      const ins = inputs(w);
+      ok("§3.2 設定金額框:標題 po.goAmounts、每支一格(空白)、焦點在第一格;補齊停用講 catchAfterSave、預選等新訊號;主鈕「存金額並啟動」但一格都沒填前停用",
+        w.open() && $("del-title").textContent === "po.goAmounts" && ins.length === 2 && ins.every((x) => x.value === "") && El.focus === ins[0]
+        && optsOf(w)[0].input.disabled && optsOf(w)[1].input.checked && w.okb.textContent === "tr.setup.ok" && w.okb.disabled === true);
+      ins[1].value = "300"; ins[1].on.input[0]();
+      await w.press(); await flush();
+      ok("…填了一格:先存 {trend:0, grid:300} 再 resume_wait;設定框不記 start_reroute", J(w.args[0]) === J({ amounts: { trend: 0, grid: 300 } }) && J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]) && !w.env.tracked.includes("start_reroute"), [w.args, w.sent]); }
+    // 雲端:amounts 也走 trSend(request_id 沿用),不另補 restart_reconciler
+    { const w = rw({ env: "cloud" });
+      await w.press(); await flush();
+      ok("雲端:amounts、resume_wait 都經 trSend,不補 restart_reconciler", J(w.sent) === J(["amounts", "resume_wait"]) && w.args.length === 0, [w.sent, w.args]); }
+  }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

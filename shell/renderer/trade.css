@@ -223,6 +223,12 @@ html.ws-sc .side-gate { display: none; }
 /* 全頁唯一的紅字槽:指令沒送到 */
 .pf-alert { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--color-redText); white-space: normal; overflow-wrap: anywhere; }
 .pf-alert[hidden] { display: none; }
+/* 頁首那一格(spec trade-header-simplify §2-5):紅字出現時狀態句收起、紅字就站在它的位置,間距跟著有沒有鈕走 */
+.main-head-desc.is-taken { display: none; }
+.main-head .pf-alert { margin-top: var(--space-4); }
+.main-head:has(.act > button:not([hidden])) .pf-alert { margin-top: var(--space-12); }
+/* 狀態句與頂列狀態詞上的 tooltip(title＋可聚焦):虛線底標出「滑上去有說明」 */
+.main-head-desc .has-tip, .tb-txt.has-tip { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
 
 /* 兩層(同 app.css .rp-tabs / .rp-tabs-scroll):外層只畫 hairline(inset shadow 當 1px 線,畫在 padding box 內),內層橫捲。
    .main-tab 是 padding 0 的純文字分頁,ring 往內畫會壓在字上——改由捲動段四邊各留 4、等量負 margin 抵銷,ring 外擴也不被裁(spec-0.1.19 §2.3) */

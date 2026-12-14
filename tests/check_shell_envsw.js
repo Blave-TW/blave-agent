@@ -127,7 +127,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // psApply 不在這裡:0.1.26 起 picker 的勾選是草稿,儲存才走 trCfOpen 送出;trExecSend:下單方式(0.1.26)
   // trPvRequest:存金額框請機器重算草稿的預覽(stats_refresh,0.1.27;同 perf.js 不帶 request_id,重送 = 機器回 BUSY)
   // trUbKeep / trUbClose(解除綁定,0.1.45):雲端都走 trSend(沿用 request_id);本機的 tradeSend 不看 request_id
-  const entries = ["trSend", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "cdelRun"];
+  // trSaveStart(頁首簡化,先存金額再啟動):本機那步 amounts 直送(同 trCfOpen),雲端走 trSend、request_id 照 reqFor.amounts 換;啟動那步一律 trSend
+  const entries = ["trSend", "trSaveStart", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "cdelRun"];
   const users = code.split(/\n(?:async )?function /).filter((b) => /S\.api\.tradeSend\(/.test(b)).map((b) => b.slice(0, b.indexOf("(")));
   ok("用 S.api 送指令的函式就是這幾個(多一個就要有人看過它的 request_id 有沒有沿用):" + users.join(), users.length === entries.length && users.every((n) => entries.indexOf(n) >= 0));
   // 會改變執行狀態的那三個指令一律經過 trSend(冪等:重試沿用同一顆 request_id);直接叫 S.api.tradeSend 會繞過它
@@ -213,8 +214,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      送完指令那一步緊接著就 trPaint(),所以**重畫不可以無條件清空那一格**——清了的話,畫面上一句話都不會出現過
      (只有 srSay 播一次:讀屏聽得到、看得見的人什麼都沒有)。反過來,「讀不到雲端」那一則仍然要自己收。
      這一段真的把 trAlert / trAlertShow 與 trPaintHead 裡那一段原文跑起來,不是看 regex。 */
-  { const node = { hidden: true, textContent: "" };
-    var ENV = { cur: "cloud" }, srSay = () => {}, $ = () => node;
+  { const node = { hidden: true, textContent: "" }, desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } };
+    var ENV = { cur: "cloud" }, srSay = () => {}, $ = (id) => (id === "tr-desc" ? desc : node);
     var TR = { alertText: "", alertWant: null, alertSrc: null }, TR_BAGS = { cloud: TR, local: {} };
     globalThis.t = (k) => k;
     eval(fn("trAlert") + "\n" + fn("trAlertShow"));
@@ -227,10 +228,11 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     repaint(okNow);
     ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在(畫面上真的看得到,不是只有讀屏聽得到)",
       TR.alertText === "tr.cloud.tooSoonStop" && node.textContent === "tr.cloud.tooSoonStop" && node.hidden === false);
+    ok("紅字佔用狀態句那一格(spec trade-header-simplify §2-5):有紅字時狀態句收起(is-taken)", desc.cls.has("is-taken"));
     repaint(lost);
     ok("B-1 讀不到雲端時照樣寫自己那一則(這一行不可以被整個刪掉)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach");
     repaint(okNow);
-    ok("B-1 讀得到了,自己寫的那一則自己收掉", TR.alertText === "" && node.hidden === true);
+    ok("B-1 讀得到了,自己寫的那一則自己收掉", TR.alertText === "" && node.hidden === true && !desc.cls.has("is-taken"));
     /* 稽核 B-2:逾時 = 這個意圖到此為止(Wei 拍板),`reqIds` 要一起清。不清的話下一次按會沿用同一顆,
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };
@@ -405,7 +407,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   const autoH = { halt: { halted: true, source: "reconciler", at: "t1" } }, userH = { halt: { halted: true, source: "web", at: "t1" } };
   ok("R2-1 三處同一個詞:自動暫停(雲端 / 這台電腦)、已停機;人按的暫停與下單中都沒有特別的詞", [cloudSt(okc("running"), rep(autoH)), { alive: true, report: rep(autoH) }, cloudSt(okc("stopped", { stale: true }), rep(), false), cloudSt(okc("running"), rep(userH)), cloudSt(okc("running")), { alive: true, report: rep() }].every(same)
     && envHeadWord("halted", cloudSt(okc("running"), rep(autoH))) === "env.st.autoPaused" && envHeadWord("halted", cloudSt(okc("running"), rep(userH))) === null && envHeadWord("dead", cloudSt(okc("stopped"), rep(), false)) === "side.stopped");
-  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /envHeadWord\(state, TR\.st\) !== "env\.st\.autoPaused" \? t\("tr\.halted"\) : t\("env\.st\.autoPaused"\); p = P\(w, w, /.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
+  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /envHeadWord\(state, TR\.st\) !== "env\.st\.autoPaused" \? t\("tr\.halted"\) : t\("env\.st\.autoPaused"\);\n(?:\s*\/\*[\s\S]*?\*\/\n)?\s*const hs = trHeadSimple\(r, TR\.acctDone\), hc = [^\n]*\n\s*p = !hs \? P\(w, w, trHaltReasonText[^\n]*\? P\(w, w, hc\[1\]\) : P\(w, null, hs\.text\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
   ok("側欄頂不再寫「雲端 / 這台電腦」(Wei):DOM、CSS、程式、字串都沒有 envhead 與「主機運行中」", !/envhead/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8")) && !/side\.cloud\.(running|headAria|stopped)/.test(code + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   const cellSrc = fn("envPaintCell");
   ok("A 格內不再放錢記號與狀態詞(只 append 圖示與一個記號);詞進 title 與 aria-label", (cellSrc.match(/b\.appendChild\(/g) || []).length === 2 && !/"mode |"w"|"w /.test(cellSrc) && /b\.title = tip \+/.test(cellSrc) && /setAttribute\("aria-label", tip\)/.test(cellSrc) && /aria-keyshortcuts/.test(cellSrc));
