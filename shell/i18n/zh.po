@@ -2725,7 +2725,7 @@ msgstr "口數檔改成 0，CTPro 會平掉{rows}。"
 msgid "ctp.close2"
 msgstr "CTPro 要在「交易進行中」才會平。"
 
-# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;待設計)
+# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
 msgstr "有策略程式正在跑這個商品，停掉再按一次。"
 
@@ -2737,9 +2737,13 @@ msgstr "CTPro 還沒平完，還沒解除連接"
 msgid "ctp.ubFailWrite"
 msgstr "口數檔沒寫進去，CTPro 不會平。按「重新檢查」再寫一次。"
 
-# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable;review-e3 C)
+# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable),後接 ctp.ubFailPathDo(review-e3 複看定稿;一句上限 40 字,拆成兩個 key)
 msgid "ctp.ubFailPath"
-msgstr "送單設定讀不到，口數檔沒寫。先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。"
+msgstr "送單設定讀不到，口數檔沒寫，Blave 也平不了。"
+
+# 平不掉的框:送單設定讀不到的出口(review-e3 複看定稿後半)
+msgid "ctp.ubFailPathDo"
+msgstr "先在 CTPro 關掉「交易進行中」，按「自己處理並解除」，再到券商平倉。"
 
 # 平不掉的框:沒收到寫檔結果(review-e3 C)
 msgid "ctp.ubFailAck"

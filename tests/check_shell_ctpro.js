@@ -303,8 +303,8 @@ const mkCtx = (brokers) => {
       /run = ct \? \(x\) => \(closed\.has\(trTwFutCanon\(x\.sym\)\) \|\| closed\.has\(x\.sym\) \? \{ text: t\("tr\.ub\.stDone"\), done: true \} : \{ text: t\("ctp\.ubSt"\) \}\)/.test(tradeSrc)
       && /const same = \(x, k\) => x\.sym === k \|\| \(ct && trTwFutCanon\(x\.sym\) === k\);/.test(tradeSrc)
       && /lines: \[t\(ct \? "ctp\.ubRun" : "tr\.ub\.runLine"\)\]/.test(tradeSrc) && /if \(ct\) \{ trCtpUbFail\(S, u, rows, closed, unclosed, onCancel\); return; \}/.test(tradeSrc)
-      && /const rep0 = trReport\(\) \|\| \{\}, ct = S\.env === "local" && \(trCtpLive\(rep0\) === u\.id \|\| u\.ctWarn === true\);/.test(tradeSrc));
-    ok("2 R10 逾時:路徑已經關了(trCtpLive 不再是這一家)也照 CTPro 版平不掉框畫(ctWarn),不退回一般版", /\|\| u\.ctWarn === true\)/.test(tradeSrc));
+      && /const rep0 = trReport\(\) \|\| \{\}, ct = S\.env === "local" && \(trCtpLive\(rep0\) === u\.id \|\| u\.ctWarn === true\n\s+\|\| \(lf\.unclosed \|\| \[\]\)\.some\(\(x\) => x && x\.why === "ctpro_route_unreadable"\)\);/.test(tradeSrc));
+    ok("2 R10 逾時:路徑已經關了(trCtpLive 不再是這一家)也照 CTPro 版平不掉框畫(ctWarn),不退回一般版", /\|\| u\.ctWarn === true\n/.test(tradeSrc));
     const c = mkCtx(["capital"]), sent = [], closes = [];
     let polls = 0, lastBack = null;
     const alt = { disabled: false, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } }, halts = [], dom = { "del-alt": alt, "del-scrim": { dataset: {} }, "del-cancel": { disabled: false }, "del-close": { disabled: false } };
@@ -313,7 +313,7 @@ const mkCtx = (brokers) => {
     Object.assign(c, { TR_UB_OPENER: "ub", trUbMark: (o) => o, trUbRowsEl: (rows, at, st) => ({ rows: rows.map((x) => [x.sym, st(x)]) }), $: (id) => dom[id] || null,
       trUbClose: (...a) => closes.push(a), trUbShow: () => c.boxes.push({ title: "fail-again" }), CTP: { sent: null }, TR_CTP_LIB_CODES: ["MISMATCH", "FAILED"],
       trCtpSend: async (op) => { sent.push(op); return { code: "SENT" }; }, trPoll: async () => { polls++; if (c.pollBoom) throw new Error("poll"); }, trCtpLast: () => { seen.push(locked()); c.pollAtLast = polls; return lastBack; }, setTimeout: (f) => f(), Promise });
-    c.trReport = () => c.rep; c.trVenueLabel = (v) => v; c.trCanonKey = (k) => k; c.srSay = () => {};
+    c.trReport = () => c.rep; c.trVenueLabel = (v) => v; c.trCanonKey = (k) => k; c.srSay = () => {}; c.LANG = "zh";
     c.paused = true; c.trCtpPaused = () => c.paused; c.trSend = async (S0, cmd, a) => { halts.push([cmd, a]); c.paused = true; return { ok: true }; };
     vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpHeldText", "trCtpUbCase", "trCtpUbFail", "trCtpUbDirect", "trCtpUbDirectRun", "trCtpErrText"].map(cf).join("\n")
       + "\n" + [/const TR_CTP_FAIL = \[[\s\S]*?\]\];/, /const TR_CTP_FAIL_LINE = [^\n]*/].map((re) => re.exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n")
@@ -351,7 +351,14 @@ const mkCtx = (brokers) => {
       J(f3.lines) === J(["ctp.ubFailWrite", "ctp.ubFailRead", "ctp.ubFailShut"]) && f3.title === 'ctp.ubFailTitle{"n":3}'
       && J(f3.lead.rows.map((r) => r[1].text)) === J(["ctp.stWaitOpen", "ctp.stNotWritten", "tr.ub.stUnconf"]) && f3.lead.rows[0][1].bad === false, [f3.lines, f3.lead.rows]);
     f3 = F([{ key: "TMF", why: "ctpro_route_unreadable" }]);
-    ok("2 失敗框:送單設定讀不到 → ubFailPath(出口只有直接平),列上「沒寫入」", J(f3.lines) === J(["ctp.ubFailPath"]) && f3.title === "ctp.ubFailTitle1");
+    ok("2 失敗框:送單設定讀不到 → ubFailPath;次鈕換〔自己處理並解除〕(back 讀不到路徑檔走不通),重新檢查照留(review-e3 複看)",
+      J(f3.lines) === J(["ctp.ubFailPathctp.ubFailPathDo"]) && f3.title === "ctp.ubFailTitle1" && f3.alt.label === "tr.ub.keepGo" && f3.ok === "ctp.recheck", [f3.lines, f3.alt]);
+    c.trUbKeep = (S0, id) => closes.push(["keep", id]); f3.alt.onOk();
+    ok("2 〔自己處理並解除〕接 trUbKeep(credentials_remove)", J(closes.pop()) === J(["keep", "capital"]));
+    f3 = F([{ key: "TMF", why: "ctpro_route_unreadable" }, { key: "MXF", why: "ctpro_lag" }]);
+    ok("2 只要有一列送單設定讀不到,整個框的次鈕就換〔自己處理並解除〕", f3.alt.label === "tr.ub.keepGo" && J(f3.lines) === J(["ctp.ubFailPathctp.ubFailPathDo", "ctp.ubFail"]), [f3.lines, f3.alt.label]);
+    f3 = F([{ key: "TMF", why: "ctpro_lag" }]);
+    ok("2 沒有讀不到設定的列:次鈕照舊〔改由 Blave 直接平〕", f3.alt.label === "ctp.ubDirect");
     const u4 = { id: "capital", rows: rows3, at: 1, lf: null };
     c.fail(S, u4, rows3, new Set(), new Set(), () => {}); f3 = c.boxes.pop();
     ok("2 失敗框:沒等到這一筆的 last_flatten(確認逾時)→ ubFailAck、全部未確認、沒有數字的標題 ubFailTitleN(n=0)",

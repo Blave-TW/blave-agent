@@ -6675,7 +6675,9 @@ function trUbShow(S, opener) {
   const closed = new Set((lf.closed || []).map(keyOf)), unconf = new Set((lf.unconfirmed || []).map(keyOf));
   const unclosed = new Set((lf.unclosed || []).map((x) => keyOf(x && x.key)));
   // CTPro 模式(12-07 §2.8):平倉是寫 0、等 CTPro 送單,不是 Blave 下單
-  const rep0 = trReport() || {}, ct = S.env === "local" && (trCtpLive(rep0) === u.id || u.ctWarn === true);
+  // 送單設定讀不到(路徑檔壞了):回報裡沒有路徑(trCtpLive 是 null),但這一筆是 CTPro 的平倉——照 CTPro 版畫,出口才對
+  const rep0 = trReport() || {}, ct = S.env === "local" && (trCtpLive(rep0) === u.id || u.ctWarn === true
+    || (lf.unclosed || []).some((x) => x && x.why === "ctpro_route_unreadable"));
   // CTPro 的平倉結果按商品記(TMF),列上是帳上的合約(TM2612):照商品對,不另外補一列零口的
   const same = (x, k) => x.sym === k || (ct && trTwFutCanon(x.sym) === k);
   const rows = u.rows.slice();
@@ -6746,13 +6748,16 @@ function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
   };
   const present = TR_CTP_FAIL.map((f) => f[0]).filter((c) => open.some((k) => cases[k] === c));
   // ctWarn:直接平等不到 back 的結果,路徑可能已經切回——〔重新檢查〕前先講關 CTPro(不然兩邊都平)
-  const lines = (u.ctWarn === true ? [t("ctp.back1")] : []).concat(present.map((c) => (c === "off" ? trCtproOffText(offRows) : t(TR_CTP_FAIL_LINE[c]))));
+  const lines = (u.ctWarn === true ? [t("ctp.back1")] : []).concat(present.map((c) => (c === "off" ? trCtproOffText(offRows)
+    : c === "path" ? t("ctp.ubFailPath") + (LANG === "zh" ? "" : " ") + t("ctp.ubFailPathDo") : t(TR_CTP_FAIL_LINE[c]))));
   const n = unclosed.size - (unclosed.has("*") ? 1 : 0);
   // 標題:只剩未確認(n=0)用沒有數字的那一個(同非 CTPro 的 tr.ub.failTitleN)
   const title = n > 1 ? t("ctp.ubFailTitle", { n }) : n === 1 ? t("ctp.ubFailTitle1") : t("ctp.ubFailTitleN");
+  // 送單設定讀不到:改回(back)讀不到路徑檔一定被擋,直接平走不通——次鈕換〔自己處理並解除〕(review-e3 複看;解除時 runtime 把壞掉的路徑檔移開)
+  const alt = present.indexOf("path") >= 0 ? { label: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, u.id) }
+    : { label: t("ctp.ubDirect"), stay: true, onOk: () => trCtpUbDirect(S, u, rows, null) };
   confirmBox(trUbMark({ title, opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
-    ok: t("ctp.recheck"), onOk: () => trUbClose(S, u.id, u.rows, u.at, true), onCancel,
-    alt: { label: t("ctp.ubDirect"), stay: true, onOk: () => trCtpUbDirect(S, u, rows, null) } }));
+    ok: t("ctp.recheck"), onOk: () => trUbClose(S, u.id, u.rows, u.at, true), onCancel, alt }));
   u.box = true;
 }
 /* 改由 Blave 直接平(m-ub-direct):真錢框,先講關 CTPro(不然兩邊都平)、再講口數與完成條件;danger「市價平倉並解除」,沒有主鈕(焦點在〔取消〕)。

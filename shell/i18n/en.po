@@ -2702,9 +2702,9 @@ msgstr "Blave sets the lot files to 0, and CTPro closes {rows}."
 msgid "ctp.close2"
 msgstr "CTPro closes them only while on “交易進行中” (trading on)."
 
-# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;待設計)
+# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
-msgstr "A strategy program is running on this product. Stop it, then try again."
+msgstr "A strategy program is trading this product. Stop it, then try again."
 
 # 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
 msgid "ctp.ubFailTitleN"
@@ -2714,9 +2714,13 @@ msgstr "CTPro hasn’t finished closing. Still connected."
 msgid "ctp.ubFailWrite"
 msgstr "Blave couldn’t write the lot file, so CTPro won’t close it. Press Check Again to retry."
 
-# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable;review-e3 C)
+# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable),後接 ctp.ubFailPathDo(review-e3 複看定稿;一句上限 40 字,拆成兩個 key)
 msgid "ctp.ubFailPath"
-msgstr "Blave can’t read the order routing settings, so the lot file wasn’t written. Turn off “交易進行中” (trading on) in CTPro, then press Close Directly with Blave."
+msgstr "Blave can’t read the order routing settings, so the lot file wasn’t written and Blave can’t close it."
+
+# 平不掉的框:送單設定讀不到的出口(review-e3 複看定稿後半)
+msgid "ctp.ubFailPathDo"
+msgstr "Turn off “交易進行中” (trading on) in CTPro, press “Disconnect without closing”, then close it at your broker."
 
 # 平不掉的框:沒收到寫檔結果(review-e3 C)
 msgid "ctp.ubFailAck"
