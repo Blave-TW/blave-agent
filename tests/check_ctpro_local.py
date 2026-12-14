@@ -295,6 +295,19 @@ out, err = send({"op": "start"})
 ctl._run_lib = real_inline
 check(err == "NOT_HALTED" and route()["on"] is False, "4 trading resumed while the start was checking: NOT_HALTED, stays off", err)
 pause()
+# R10: a close-all running → start refused too (switching to CTPro mid-close splits that close between Blave and CTPro)
+for k in ("lock", "procs"):
+    FLAT[k] = True
+    n0 = len(RAN)
+    out, err = send({"op": "start"})
+    check(err == "FLATTEN_BUSY" and route()["on"] is False and len(RAN) == n0,
+          f"4 start while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), stays off", (err, RAN[n0:]))
+    FLAT[k] = False
+ctl._run_lib = lambda op, venue: (FLAT.__setitem__("procs", True), real_inline(op, venue))[1]
+out, err = send({"op": "start"})
+check(err == "FLATTEN_BUSY" and route()["on"] is False and ctl._LAST["start"]["code"] == "FLATTEN_BUSY",
+      "4 a close started during start's verify: FLATTEN_BUSY before the route write, stays off", (err, ctl._LAST.get("start")))
+ctl._run_lib, FLAT["procs"] = real_inline, False
 out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")

@@ -65,8 +65,9 @@ def _refuse(code, text=""):
 
 def _flattening():
     """A close-all is running (command_listener's flatten lock probe, or a flatten this daemon launched): switching
-    the route back mid-close would hand the rest of that close to Blave while the files still say 0 to CTPro — both
-    would close, the second reopening the other way (audit ctpro-e-full round 4 R10). Cannot tell → busy."""
+    the route either way mid-close splits that close between Blave and CTPro — back hands the rest to Blave while the
+    files still say 0 to CTPro, start hands it to files the close never wrote; both can close, the second reopening
+    the other way (audit ctpro-e-full round 4 R10). Cannot tell → busy."""
     cl = _cl()
     try:
         return bool(cl._flatten_already_running() or cl.flatten_running())
@@ -265,7 +266,7 @@ def _step(op, venue, folder):
     if res["code"] == "OK" and op in ("start", "back"):
         if not _halted():
             res = {"code": "NOT_HALTED"}
-        elif op == "back" and _flattening():
+        elif _flattening():
             res = {"code": "FLATTEN_BUSY"}   # a close started while the lib checked: again right before the write
         else:
             route = read_route() or {}
@@ -307,7 +308,7 @@ def local_dispatch(args, deferred_cls, push=None):
     if op == "start" and route.get("on") is True or op == "back" and route.get("on") is not True:
         _LAST[op] = {"code": "OK", "at": int(time.time())}   # already there: the app reads its result from the status
         return {"code": "OK", "on": route.get("on") is True}
-    if op == "back" and _flattening():
+    if op in ("start", "back") and _flattening():
         _refuse("FLATTEN_BUSY", "a close-all is running")
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", "a CTPro step is running")
