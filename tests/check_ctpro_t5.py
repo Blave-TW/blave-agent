@@ -1102,6 +1102,9 @@ def lag_rows():
         return []
 
 
+# the account snapshot and the env stay fakes in this section too (D-section restored the real ones above): the real
+# path is relative — on a clean checkout it would write the repo's own state/ (code-auditor round 9 R18)
+acct_mod._SNAPSHOT, rc._read_env = os.path.join(TMP, "state", "capital_snapshot_test.json"), (lambda: {})
 _ls0, _ms0 = cr._load_state, cr.market_shut
 T0 = time.time()
 LST = {"TMF": {"target": 2, "at": T0 - 500}}
@@ -1194,7 +1197,49 @@ rc._CTPRO_LAG.clear()
 tick[0] += 11
 rc._ctpro_lag_check(cr, "capital", True, now=tick[0])
 check(not lag_rows(), "L17 a snapshot without the worker's query start: nothing judged (S14)")
+# U4 / S30: an open write_failed row → not judged, and a P2 written before it ends (superseded)
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 2, "at": T0}
+lagpoll(1, T0 + 60 * 80)
+check(len(lag_rows()) == 1 and not lag_rows()[0].get("released"), "L19 P2 written")
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "write_failed", "p1": False, "target": 2})
+lagpoll(1, T0 + 60 * 81)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("released") is True and lr[0].get("ended") == "superseded",
+      f"L20 a write_failed row now open: not judged as 沒跟上, the earlier P2 ends superseded (audit round 9 U4, S30) ({lr})")
+for i in range(82, 100):
+    lagpoll(1, T0 + 60 * i)
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()), "L21 …and nothing more while it stays open (no P2, no P1)")
+# S31: the 0 written by a close (〔關閉部位〕, 全部平倉, 解除連接) is not a strategy target
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 0, "at": T0, "source": "close_symbol"}
+for i in range(100, 115):
+    lagpoll(1, T0 + 60 * i)
+check(not lag_rows(), "L22 a close's 0 (source close_symbol), the account still 1 for 15 minutes: no 沒跟上 row (the close reports its own result; S31)")
+LST["TMF"] = {"target": 0, "at": T0, "source": "flatten"}
+lagpoll(1, T0 + 60 * 116)
+check(not lag_rows(), "L22b …nor a 全部平倉's 0 (source flatten)")
+# R19 (Wei 12-14): the strategy changes its target every 3 minutes, CTPro sends nothing — the open-market count carries on
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+B = T0 + 60 * 200
+for i in range(0, 16):
+    if i % 3 == 0:
+        LST["TMF"] = {"target": 2 + i // 3, "at": B + 60 * i - 1, "source": "reconciler"}
+    lagpoll(1, B + 60 * i)
+lr = lag_rows()
+p1 = [r for r in lr if r.get("p1")]
+check(len(p1) == 1, f"L23 targets every 3 minutes, CTPro never fills: open-market time behind carries across targets → one P1 (R19) ({[(r.get('target'), r.get('p1'), r.get('ended')) for r in lr]})")
+check(all(r.get("ended") == "retarget" for r in lr) and len({r.get("target") for r in lr if not r.get("p1")}) >= 3,
+      "L24 each new target: its own P2 after its own grace, the old one ended retarget (the last target is still inside its grace)")
+LST["TMF"] = {"target": 7, "at": B + 60 * 16, "source": "reconciler"}
+lagpoll(7, B + 60 * 18)
+rc_seg = rc._CTPRO_LAG.get("TMF")
+check(rc_seg is None, "L25 the account at the target once: the count starts over")
 cr._load_state, cr.market_shut = _ls0, _ms0
+acct_mod._SNAPSHOT, rc._read_env = real_snap, real_env
 check("_ctpro_lag_check(ctpro_route, venue, on)" in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read(),
       "L18 the poll runs the lag check after the recovery check")
 

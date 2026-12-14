@@ -529,11 +529,13 @@ def _ctpro_lag_rows(rows, venue):
 def _ctpro_lag_check(ctpro_route, venue, on, now=None):
     """CTPro 沒跟上 (spec §5.5, review-e3 R11 必改 3): the account against what Blave last wrote into each product's file.
     A target that has been in the file a grace (GRACE_S) before the snapshot's read began, and the account still not at
-    it, while the market is open: a P2 row (why "lag"); 10 minutes of open-market time behind in the same segment (same
-    target): one P1 row. The account at the target on a snapshot read after the row: released. A new target ends the old
-    segment's rows (ended retarget); the route off ends them (route_off). Shut market: nothing counts, nothing is written
-    (CTPro sends after the open). Order: a product CTPro switched off or a recovered_short row open for it is not judged
-    here (停用 > 恢復後對不上 > 沒跟上); a write_failed row has its own words.
+    it, while the market is open: a P2 row (why "lag"); 10 minutes of open-market time with the account not at the file —
+    across target changes (Wei 12-14, audit R19), started over only once the account is at the target — one P1 row. The
+    account at the target on a snapshot read after the row: released. A new target ends the old target's rows (ended
+    retarget) and its P2 waits its own grace; the route off ends them (route_off). Shut market: nothing counts, nothing is
+    written (CTPro sends after the open). Order: a product CTPro switched off, or with a recovered_short or write_failed row
+    open, is not judged here and its P2 ends (superseded; 停用 > 恢復後對不上 > 沒跟上); a 0 written by a close
+    (〔關閉部位〕, 全部平倉, 解除連接) is not judged either — the close reports its own result.
     TODO(ctpro multi-account): one process only — see the note above _ctpro_disabled_poll; two reconcilers would each
     count and write their own rows."""
     from lib.portfolio import _record_order_error, mark_rows_released
@@ -569,7 +571,8 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
     skip = {r.get('symbol') for r in rows if isinstance(r, dict) and not r.get('released') and r.get('exchange') == venue
             and (is_off(r) or (r.get('kind') == 'ctpro_lag' and r.get('why') in ('recovered_short', 'write_failed')))}
     open_rows = _ctpro_lag_rows(rows, venue)
-    released, retargeted = set(), set()
+    released, retargeted, superseded = set(), set(), set()
+    user_closes = getattr(ctpro_route, 'USER_CLOSES', ('flatten', 'close_symbol'))
     for root in ctpro_route.ROOTS:
         row = state.get(root) if isinstance(state.get(root), dict) else {}
         target, at = row.get('target'), row.get('at')
@@ -581,20 +584,43 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         if any(r.get('target') != target for r in mine):
             retargeted.add(root)   # Blave wrote another target: that segment is over, a new one starts below
         seg = _CTPRO_LAG.get(root)
-        if seg is None or seg['target'] != target:
-            seg = _CTPRO_LAG[root] = {'target': target, 'acc': 0.0, 'tick': None, 'p2': False, 'p1': False}
+        if seg is None:
+            seg = _CTPRO_LAG[root] = {'target': target, 'acc': 0.0, 'tick': None, 'p2': False, 'p1': False, 'carry': False}
+        elif seg['target'] != target:
+            # Wei 12-14 (audit R19): a new target starts a new P2 (its own grace), but the open-market time behind carries
+            # on — a strategy changing its target every few minutes while CTPro sends nothing still reaches the P1. Only
+            # the account at the target once (below) starts the count over
+            seg.update(target=target, p2=False)
         if held == target:
             if any(r.get('target') == target and read_began > float(r.get('since') or 0) for r in mine):
                 released.add(root)
             _CTPRO_LAG.pop(root, None)
             continue
-        if root in skip or shut or at >= read_began - ctpro_route.GRACE_S:
-            seg['tick'] = None   # not counted: switched off / recovering / market shut / a target too new for this snapshot
+        if root in skip:
+            # 停用／恢復後對不上／寫不進檔 has its own row now: this one's P2 ends (audit round 9 S30)
+            if mine:
+                superseded.add(root)
+            seg['tick'] = None
+            continue
+        if row.get('source') in user_closes:
+            # the 0 is a close's (〔關閉部位〕, 全部平倉, 解除連接), not a strategy target: the close reports its own result
+            # (close_row / last_flatten), no 沒跟上 row next to it (audit round 9 S31)
+            seg['tick'] = None
+            continue
+        if shut:
+            seg['tick'] = None   # not counted: market shut
+            continue
+        settled = at < read_began - ctpro_route.GRACE_S
+        if not settled and not seg['carry']:
+            seg['tick'] = None   # a fresh target not a grace old yet, and nothing behind before it: normal fill latency
             continue
         if seg['tick'] is not None and read_began > seg['tick']:
             seg['acc'] += min(read_began - seg['tick'], _CTPRO_LAG_STEP_MAX_S)
         if seg['tick'] is None or read_began > seg['tick']:
             seg['tick'] = read_began
+        seg['carry'] = True
+        if not settled:
+            continue   # behind since an earlier target: counted, but this target's P2 waits for its own grace
         has = {bool(r.get('p1')) for r in mine if r.get('target') == target}
         name = ctpro_route.signal_name(root)
         if not seg['p2'] and False not in has and True not in has:
@@ -612,6 +638,10 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
             seg['p1'] = True
         elif True in has:
             seg['p1'] = True
+    if superseded:
+        mark_rows_released(lambda r: {'filled': False, 'ended': 'superseded'}
+                           if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue
+                               and r.get('symbol') in superseded) else None)
     if released or retargeted:
         mark_rows_released(lambda r: (True if r.get('symbol') in released else {'filled': False, 'ended': 'retarget'})
                            if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue
