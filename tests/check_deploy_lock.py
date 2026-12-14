@@ -40,11 +40,6 @@ os.makedirs(os.path.join(WS, "strategies", "momo"))
 os.makedirs(STATE)
 shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(WS, "lib"),
                 ignore=shutil.ignore_patterns("__pycache__"))
-# runtime 1.1.191 先出、lib/deploy_lock.py 跟 workspace 那一半後到:還沒到時 SSH 指令列(§6)跑逐字相同的 runtime 那份
-LIB_PENDING = True
-LIB_DL = os.path.join(ROOT, "lib", "deploy_lock.py")
-if not os.path.exists(LIB_DL):
-    shutil.copy(os.path.join(RUNTIME, "deploy_lock.py"), os.path.join(WS, "lib", "deploy_lock.py"))
 os.environ.update({"BLAVE_AGENT_HOME": BASE, "BLAVECLAW_HOME": BASE, "BLAVE_AGENT_BASE": BASE,
                    "BLAVE_AGENT_WORKSPACE": WS, "BLAVE_AGENT_STATE": os.path.join(BASE, "state"),
                    "BLAVE_AGENT_DB": os.path.join(BASE, "session.db"),
@@ -70,12 +65,8 @@ def check(cond, msg):
 
 
 # ── 1 ──
-if os.path.exists(LIB_DL):
-    with open(LIB_DL, "rb") as a, open(os.path.join(RUNTIME, "deploy_lock.py"), "rb") as b:
-        check(a.read() == b.read(), "lib/deploy_lock.py 與 runtime/deploy_lock.py 逐字相同")
-    check(not LIB_PENDING, "lib/deploy_lock.py 到了:LIB_PENDING 改 False(跟那個檔同一顆)")
-else:
-    check(LIB_PENDING, "lib/deploy_lock.py 不在:只有 LIB_PENDING 時容許(誤刪會紅)")
+with open(os.path.join(ROOT, "lib", "deploy_lock.py"), "rb") as a, open(os.path.join(RUNTIME, "deploy_lock.py"), "rb") as b:
+    check(a.read() == b.read(), "lib/deploy_lock.py 與 runtime/deploy_lock.py 逐字相同")
 
 NOW = [1_000_000.0]
 dl._clock = lambda: NOW[0]

@@ -509,7 +509,7 @@ LOGIN_ID, ACCOUNT_NO. Manual warns 可資沖/可券沖 were swapped in v2.13.42�
 component version before trusting those two. Do NOT use `GetBalanceQuery` — no longer provided
 after v2.13.54, `GetRealBalanceReport` is its replacement. Futures open interest is a different call
 (`GetOpenInterest(bstrLogInID, bstrAccount)`, account = the full `TF` OnAccount string e.g.
-`F0200001603963`, rows via `OnOpenInterest`) — verified 2026-08-13 on an empty account: call
+`F0000000000001`, rows via `OnOpenInterest`) — verified 2026-08-13 on an empty account: call
 returns 0; an empty account delivers one `001,查無資料,<account>` row and the report — like the other reports — ends with a comma-padded `##` terminator row (observed live 2026-08-13; wait for it, don't stop at the first row). The message field is Big5/CP950
 in console redirects — inside Python the BSTR is proper unicode; the mojibake is console-encoding
 only. Non-empty row fields (official manual V2.13.59 §4-2-x, comma-separated): 市場別, 帳號, 商品,

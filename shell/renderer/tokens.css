@@ -92,6 +92,10 @@
   --space-12: 12px; --space-16: 16px; --space-24: 24px; --space-32: 32px;
   --space-48: 48px; --space-64: 64px;
 
+  /* type scale:值逐一同 web main.css 的 --text-*(canon type.md › 字級階;以 px 值命名) */
+  --text-11: 11px; --text-12: 12px; --text-13: 13px; --text-14: 14px; --text-16: 16px;
+  --text-20: 20px; --text-24: 24px; --text-32: 32px; --text-40: 40px;
+
   /* motion */
   --motion-fast: 0.15s;
   --motion-tooltip-delay: 0.5s;   /* 問號外連的氣泡:滑鼠停這麼久才出(canon 頂列互動 ⑥,同 web main.css) */

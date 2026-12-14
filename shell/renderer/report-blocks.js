@@ -609,7 +609,7 @@
   }
 
   // 縱軸標籤區寬 = 繪圖區左界。最寬的刻度標(含詞單位那一行)決定它:五位數帶
-  // 千分位是 36px,固定 36 的舊 gutter 只剩 30px 給標籤,45,000 會被 viewBox
+  // 千分位約 40px(39.6),固定 36 的舊 gutter 只剩 30px 給標籤,45,000 會被 viewBox
   // 切成 5,000。標籤到格線 6px、到 viewBox 左緣 2px;窄標籤維持原本 36 不動
   function yGutter(scale, unit, signed) {
     if (signed == null) signed = scale.lo <= 0;

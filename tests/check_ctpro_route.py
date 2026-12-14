@@ -44,6 +44,8 @@ cr.ROUTE_PATH = os.path.join(TMP, "credentials", "ctpro_route.json")
 cr.STATE_PATH = os.path.join(TMP, "state", "ctpro_signal.json")
 cr.LOCK_DIR = os.path.join(TMP, "state")
 cr._sleep = lambda s: None
+_clock = iter(range(10 ** 9))
+cr._now = lambda: 4e9 + 100.0 * next(_clock)   # a window apart, after any real clock a child writes with: the throttle is check_ctpro_t5.py's
 real_market_shut = cr.market_shut
 cr.market_shut = lambda: False   # the session is open unless a check says otherwise
 

@@ -2742,6 +2742,9 @@ def _pick_benchmark(close_df, strategy_name, interval, hdrs):
         if set(price) == {'fetch_bitunix_kline'}:  # Bitunix-only: BTC from Bitunix too
             return (CRYPTO_BENCHMARK, 'BTC_bh', False,
                     lambda s, e: D.fetch_bitunix_kline(CRYPTO_BENCHMARK, interval, s, e)['Close'])
+        if set(price) == {'fetch_hyperliquid_kline'}:  # Hyperliquid-only: BTC from Hyperliquid too
+            return (CRYPTO_BENCHMARK, 'BTC_bh', False,
+                    lambda s, e: D.fetch_hyperliquid_kline(CRYPTO_BENCHMARK, interval, s, e)['Close'])
         return (CRYPTO_BENCHMARK, 'BTC_bh', False,
                 lambda s, e: D.fetch_kline(CRYPTO_BENCHMARK, interval, s, e, hdrs)['Close'])
     if markets == {'us'}:
