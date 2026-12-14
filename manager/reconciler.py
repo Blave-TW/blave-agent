@@ -519,6 +519,7 @@ _CTPRO_LAG_EVERY_S = 10.0     # the account read at most this often for the chec
 _CTPRO_LAG_P1_S = 600         # 10 minutes of open market behind → a P1 row (a TW future has no broker-side stop)
 _CTPRO_LAG_STEP_MAX_S = 60    # one count step at most: a machine asleep in between is not "open market behind"
 _CTPRO_LAG_LAST = [0.0]
+_CTPRO_LAG_CLOSE_S = 300      # a close's own 0 is left to the close this long (its runtime limit); after that, judged (S33)
 
 
 def _ctpro_lag_rows(rows, venue):
@@ -602,9 +603,10 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
                 superseded.add(root)
             seg['tick'] = None
             continue
-        if row.get('source') in user_closes:
+        if row.get('source') in user_closes and read_began - at < _CTPRO_LAG_CLOSE_S:
             # the 0 is a close's (〔關閉部位〕, 全部平倉, 解除連接), not a strategy target: the close reports its own result
-            # (close_row / last_flatten), no 沒跟上 row next to it (audit round 9 S31)
+            # (close_row / last_flatten), no 沒跟上 row next to it (audit round 9 S31) — for the close's own run only
+            # (300 s, ctpro_local.CLOSE_TIMEOUT_S): a 0 still not reached after that is judged as any target (audit S33)
             seg['tick'] = None
             continue
         if shut:

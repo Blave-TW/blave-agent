@@ -1214,13 +1214,18 @@ check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()), "L21 �
 # S31: the 0 written by a close (〔關閉部位〕, 全部平倉, 解除連接) is not a strategy target
 os.remove("manager/order_errors.json")
 rc._CTPRO_LAG.clear()
-LST["TMF"] = {"target": 0, "at": T0, "source": "close_symbol"}
-for i in range(100, 115):
-    lagpoll(1, T0 + 60 * i)
-check(not lag_rows(), "L22 a close's 0 (source close_symbol), the account still 1 for 15 minutes: no 沒跟上 row (the close reports its own result; S31)")
-LST["TMF"] = {"target": 0, "at": T0, "source": "flatten"}
-lagpoll(1, T0 + 60 * 116)
+C0 = T0 + 60 * 100
+LST["TMF"] = {"target": 0, "at": C0, "source": "close_symbol"}
+for k in range(2, 5):
+    lagpoll(1, C0 + 60 * k)          # 2–4 minutes after the close wrote its 0
+check(not lag_rows(), "L22 a close's 0 (source close_symbol), the account still 1 during the close's own 300 s: no 沒跟上 row (S31)")
+LST["TMF"] = {"target": 0, "at": C0, "source": "flatten"}
+lagpoll(1, C0 + 60 * 4 + 30)
 check(not lag_rows(), "L22b …nor a 全部平倉's 0 (source flatten)")
+lagpoll(1, C0 + 60 * 6)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("target") == 0 and lr[0].get("p1") is False,
+      f"L22c the close's 0 still not reached past 300 s: judged as any target — P2 (audit S33) ({lr})")
 # R19 (Wei 12-14): the strategy changes its target every 3 minutes, CTPro sends nothing — the open-market count carries on
 os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
 rc._CTPRO_LAG.clear()
