@@ -14,7 +14,7 @@ included. Its notice goes away on one click.
   D  UserStrategy (the primary) / today's log say a Blave strategy is off: reported once per time off,
      audited, a ctpro_lag P1 row from the reconciler; on again in UserStrategy ends it; read only;
      nothing read while the route is off
-  X  a close CTPro will not send because it switched the strategy off: close_row says so (not the four checks)
+  X  a close CTPro will not send because it switched the strategy off: close_row says so (not the five checks)
   K  GRACE_S still covers a missed read and the follow time T5 measured; the CTPro model below trips no
      later than the real one did on the reads in its log
 
@@ -517,6 +517,14 @@ r = put(0)
 check(landed == [t0 + 4, 1] and r.get("deferred") and in_file() == 1 and abs(r["due"] - (t0 + 4 + cr.MIN_GAP_S)) < 1e-6,
       f"H28 a write that took 4 s: hist has it when it landed; a close 2 s after that waits for MIN_GAP_S "
       f"({landed}, {r})")
+CLOCK[0] += 100
+before = row()["hist"]
+cr._write = slow_write
+r = cr.write_target("capital", "TMF", 1, base=0, source="reconciler", lots_cap=3)   # same target, new lots cap
+cr._write = real_write
+check(r.get("written") and in_file() == 1 and "0,3,0" in open(cr.signal_path("TMF", FOLDER)).read()
+      and row()["hist"] == before,
+      f"H29 the same target rewritten (lots cap changed): no change in hist, the last one's time kept ({row()['hist']})")
 
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
@@ -841,8 +849,13 @@ cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連續下單）" in msg
       and "「策略」" in msg and "「重新檢查」" in msg and "「改由 Blave 直接平」" in msg
-      and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"],
-      f"X2 CTPro switched it off: the row says so (not the four checks), both ways out kept ({msg})")
+      and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"]
+      and "先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」" in msg,
+      f"X2 CTPro switched it off: the row says so (not the five checks), both ways out kept, the direct close "
+      f"only after CTPro's trading switch is off (once the strategy is back, CTPro would trade its old -1) ({msg})")
+src = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
+check(re.search(r"^B_READY = False$", src, re.M) is not None or "待補" not in cr.DISABLED_CLOSE_WORDS,
+      "X6 B_READY turned True only once the placeholder close sentence (恢復步驟待補) is worded")
 cr.market_shut = lambda: True
 msg2, extra2 = cr.close_row("TMF", 2, "close-all")
 cr.market_shut = lambda: False

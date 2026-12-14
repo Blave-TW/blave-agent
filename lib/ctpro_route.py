@@ -1172,7 +1172,7 @@ def close_row(root, still, source):
     off = (watch.get("off") if isinstance(watch, dict) else None) or {}
     name = signal_name(root)
     if isinstance(off, dict) and name in off:
-        # CTPro switched the strategy off (check_disabled): the four checks would all look fine on its screen
+        # CTPro switched the strategy off (check_disabled): the five checks would all look fine on its screen
         note = (off.get(name) or {}).get("note") if isinstance(off.get(name), dict) else ""
         msg = f"{source}: 已請 CTPro 把 {root} 平掉，{held}。" + DISABLED_CLOSE_WORDS.format(
             name=name, why=f"（{note}）" if note else "")
