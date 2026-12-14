@@ -6593,7 +6593,7 @@ function trUbShow(S, opener) {
   [...unclosed, ...unconf].forEach((k) => { if (k !== "*" && !rows.some((x) => x.sym === k)) rows.push({ sym: k, v: 0, lots: false }); });
   const onCancel = () => { u.box = false; if (TR === S && S.open) trPaintSet(); }, pending = u.state === "run";
   // CTPro 模式(12-07 §2.8):平倉是寫 0、等 CTPro 送單,不是 Blave 下單
-  const rep0 = trReport() || {}, ct = S.env === "local" && trCtpLive(rep0) === u.id;
+  const rep0 = trReport() || {}, ct = S.env === "local" && (trCtpLive(rep0) === u.id || u.ctWarn === true);
   if (pending) {
     const busyLabel = t("tr.ub.runningBtn"), run = ct ? (x) => (closed.has(x.sym) ? { text: t("tr.ub.stDone"), done: true } : { text: t("ctp.ubSt") })
       : manual.indexOf(u.id) >= 0 ? () => ({ text: t("tr.ub.stManual") }) : () => ({ text: t("tr.ub.running"), spin: true });
@@ -6629,7 +6629,8 @@ function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
   const n = unclosed.size - (unclosed.has("*") ? 1 : 0), rep = trReport() || {};
   const st = (x) => (closed.has(x.sym) ? { text: t("tr.ub.stDone"), done: true } : { text: t("ctp.lagCt"), bad: true });
   const off = trCtproOffRows(rep).filter((e) => e.exchange === u.id);
-  const lines = [t("ctp.ubFail")].concat(off.length ? [trCtproOffText(off)] : []);
+  // ctWarn:直接平等不到 back 的結果,路徑可能已經切回——〔重新檢查〕前先講關 CTPro(不然兩邊都平)
+  const lines = (u.ctWarn === true ? [t("ctp.back1")] : []).concat([t("ctp.ubFail")]).concat(off.length ? [trCtproOffText(off)] : []);
   confirmBox(trUbMark({ title: n > 1 ? t("ctp.ubFailTitle", { n }) : t("ctp.ubFailTitle1"), opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
     ok: t("ctp.recheck"), onOk: () => trUbClose(S, u.id, u.rows, u.at, true), onCancel,
     alt: { label: t("ctp.ubDirect"), stay: true, onOk: () => trCtpUbDirect(S, u, rows, null) } }));
@@ -6652,17 +6653,18 @@ async function trCtpUbDirectRun(S, u, rows) {
   // 會在路徑已經切回時由 Blave 平倉、CTPro 也照檔案的 0 平——兩邊都平、第二筆反手(稽核 ctpro-e-full 第四輪 R10)
   u.ctDir = true; $("del-alt").disabled = true; CTP.sent = { op: "back", at: Date.now() };
   const sc = $("del-scrim"); sc.dataset.lock = "1"; $("del-cancel").disabled = true; $("del-close").disabled = true;
-  let code = null, back = null;
+  let code = null, back = null, late = false;
   try {
     const r = await trCtpSend("back");
     code = r && r.code;
     if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
-      const until = Date.now() + 130000; code = "FAILED";
+      const until = Date.now() + 130000; code = "FAILED"; late = true;
       while (Date.now() < until) {
         await new Promise((res) => setTimeout(res, 1500)); await trPoll();
         const l = trCtpLast("back");
-        if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; break; }
+        if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; late = false; break; }
       }
+      if (late) await trPoll();   // 逾時:再讀一次路徑,下面照它畫
     }
   } finally {
     CTP.sent = null; u.ctDir = false;
@@ -6670,6 +6672,9 @@ async function trCtpUbDirectRun(S, u, rows) {
   }
   if (S.ub !== u) return;
   if (code === "OK") { trackFeature("ctpro_back"); trUbClose(S, u.id, u.rows, u.at, true); return; }
+  /* 等不到 back 的結果(130 秒):不知道路徑切了沒,不當成一般失敗。回平不掉的框,不管路徑還開著或已經關了都照 CTPro 版畫、
+     帶「先關 CTPro」那句(u.ctWarn);路徑已經關了,〔重新檢查〕就是 Blave 直接平,由用戶看過那句自己按(R10 逾時邊角) */
+  if (late) { u.ctWarn = true; trUbShow(S); return; }
   const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];
   const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ")
     : code === "NOT_HALTED" ? t("ctp.ubNotHalted") : trCtpErrText(code || "FAILED");   // 解除流程裡用戶不會去按暫停(S18)

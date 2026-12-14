@@ -279,7 +279,8 @@ const mkCtx = (brokers) => {
     ok("2 平倉中:CTPro 版列上寫「等 CTPro」(平掉的寫已平)、說明句換 ctp.ubRun;平不掉交給 trCtpUbFail",
       /run = ct \? \(x\) => \(closed\.has\(x\.sym\) \? \{ text: t\("tr\.ub\.stDone"\), done: true \} : \{ text: t\("ctp\.ubSt"\) \}\)/.test(tradeSrc)
       && /lines: \[t\(ct \? "ctp\.ubRun" : "tr\.ub\.runLine"\)\]/.test(tradeSrc) && /if \(ct\) \{ trCtpUbFail\(S, u, rows, closed, unclosed, onCancel\); return; \}/.test(tradeSrc)
-      && /const rep0 = trReport\(\) \|\| \{\}, ct = S\.env === "local" && trCtpLive\(rep0\) === u\.id;/.test(tradeSrc));
+      && /const rep0 = trReport\(\) \|\| \{\}, ct = S\.env === "local" && \(trCtpLive\(rep0\) === u\.id \|\| u\.ctWarn === true\);/.test(tradeSrc));
+    ok("2 R10 逾時:路徑已經關了(trCtpLive 不再是這一家)也照 CTPro 版平不掉框畫(ctWarn),不退回一般版", /\|\| u\.ctWarn === true\)/.test(tradeSrc));
     const c = mkCtx(["capital"]), sent = [], closes = [];
     let polls = 0, lastBack = null;
     const alt = { disabled: false }, dom = { "del-alt": alt, "del-scrim": { dataset: {} }, "del-cancel": { disabled: false }, "del-close": { disabled: false } };
@@ -287,7 +288,7 @@ const mkCtx = (brokers) => {
     const seen = [];   // 每次讀 back 結果時框鎖了沒(back 跑的時候取消、✕、Esc 都不能關)
     Object.assign(c, { TR_UB_OPENER: "ub", trUbMark: (o) => o, trUbRowsEl: (rows, at, st) => ({ rows: rows.map((x) => [x.sym, st(x)]) }), $: (id) => dom[id] || null,
       trUbClose: (...a) => closes.push(a), trUbShow: () => c.boxes.push({ title: "fail-again" }), CTP: { sent: null }, TR_CTP_LIB_CODES: ["MISMATCH", "FAILED"],
-      trCtpSend: async (op) => { sent.push(op); return { code: "SENT" }; }, trPoll: async () => { polls++; if (c.pollBoom) throw new Error("poll"); }, trCtpLast: () => { seen.push(locked()); return lastBack; }, setTimeout: (f) => f(), Promise });
+      trCtpSend: async (op) => { sent.push(op); return { code: "SENT" }; }, trPoll: async () => { polls++; if (c.pollBoom) throw new Error("poll"); }, trCtpLast: () => { seen.push(locked()); c.pollAtLast = polls; return lastBack; }, setTimeout: (f) => f(), Promise });
     c.trReport = () => c.rep; c.trVenueLabel = (v) => v;
     vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpHeldText", "trCtpUbFail", "trCtpUbDirect", "trCtpUbDirectRun", "trCtpErrText"].map(cf).join("\n")
       + "\nthis.fail = trCtpUbFail; this.dir = trCtpUbDirect; this.dirRun = trCtpUbDirectRun;", c);
@@ -325,7 +326,18 @@ const mkCtx = (brokers) => {
       c.pollBoom = true; alt.disabled = false;
       try { await c.dirRun(S, u, u.rows); } catch (_) {}
       ok("2 讀回報丟例外也放開框(不會永遠關不掉)", !locked() && dom["del-scrim"].dataset.lock === undefined && u.ctDir === false);
-      c.pollBoom = false; alt.disabled = false; lastBack = { code: "NOT_HALTED" }; S.ub = null; await c.dirRun(S, u, u.rows);
+      c.pollBoom = false;
+      // 130 秒等不到結果:fake 時鐘每次讀快 2 秒;逾時後再讀一次回報,回平不掉的框(CTPro 版、帶先關 CTPro),不平倉、不開直接平的錯誤框
+      { const D0 = vm.runInContext("Date", c); let fake = 0; c.Date = { now: () => (fake += 2000) };
+        alt.disabled = false; lastBack = { code: "RUNNING" }; const p0 = polls; c.boxes.length = 0;
+        await c.dirRun(S, u, u.rows); c.Date = D0;
+        ok("2 R10 逾時:不當一般失敗——記 ctWarn、回平不掉的框(trUbShow)、逾時後多讀一次回報、沒有平倉、框放開",
+          u.ctWarn === true && c.boxes.length === 1 && c.boxes[0].title === "fail-again" && closes.length === 0 && polls - p0 >= 2 && polls > c.pollAtLast && !locked(), [u.ctWarn, c.boxes, polls - p0, c.pollAtLast]);
+        c.boxes.length = 0;
+        c.fail(S, u, u.rows, new Set(), new Set(["TMF"]), () => {}); const wb = c.boxes.pop();
+        ok("2 R10 逾時後的平不掉框:第一句先講關 CTPro(ctp.back1),鈕照舊〔重新檢查〕〔改由 Blave 直接平〕", wb.lines[0] === "ctp.back1" && wb.lines[1] === "ctp.ubFail" && wb.ok === "ctp.recheck" && wb.alt.label === "ctp.ubDirect", wb.lines);
+        u.ctWarn = false; }
+      alt.disabled = false; lastBack = { code: "NOT_HALTED" }; S.ub = null; await c.dirRun(S, u, u.rows);
       ok("2 跑完時這一筆已經不在(解除完了或換一筆):不再開框、不平倉", closes.length === 0 && c.boxes.length === 0);
     })());
   }
