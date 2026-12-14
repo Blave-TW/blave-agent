@@ -332,6 +332,19 @@ check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and not os.pa
       "book check (python -I, lib through secret_imports)", open(MARK).read() if os.path.exists(MARK) else r)
 for name in ("json.py", "runpy.py"):
     os.remove(P(name))
+# -I is pinned too: a .pth in the user site or a PYTHON* variable is what it keeps out, and neither exists on this box
+# (the venv has no user site; the cloud allowlist drops PYTHON*), so the marker above cannot show it
+ARGV = []
+real_run = cl.subprocess.run
+cl.subprocess.run = lambda argv, **kw: ARGV.append(argv) or real_run(argv, **kw)
+try:
+    real_child(cl._HL_BIND_PY, {"env": pair()})
+except Exception:
+    pass
+cl.subprocess.run = real_run
+check(ARGV and ARGV[0][1:3] == ["-I", "-c"] and ARGV[0][3].startswith(cl._child_bootstrap())
+      and "secret_imports.py" in ARGV[0][3].split("\n")[1],
+      "C the child is `python -I -c` with the secret_imports bootstrap first", [a[:3] for a in ARGV])
 
 # every refusal code, both call points: nothing written (audit S2); runtime and lib list the same codes
 check(cl._HL_BIND_CODES == A.BIND_CODES, "C runtime's refusal codes = lib/account_hyperliquid.BIND_CODES",
