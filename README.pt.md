@@ -4,8 +4,8 @@
 
 # Blave Agent
 
-**De ideias de trading a estratégias quant com IA**<br>
-Crie, faça backtest e opere estratégias ao vivo com Claude Code ou Codex. Grátis e de código aberto.
+**Infraestrutura quant para agentes de IA**<br>
+Use o Claude Code, o Codex ou a IA integrada, com paper trading e ordens reais prontos. Grátis e de código aberto.
 
 <a href="https://github.com/Blave-TW/blave-agent/releases"><img src="https://img.shields.io/github/v/release/Blave-TW/blave-agent?filter=desktop-*&label=latest&color=555" alt="Versão mais recente"></a>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 ## O que você ganha
 
 - **Todas as suas estratégias em um só app.** Backtest, operações, varredura de parâmetros e versões de cada uma.
-- **Backtests que apontam overfitting.** p-valor MCPT, platô de parâmetros e walk-forward.
+- **Cada estratégia nova, conferida do mesmo jeito.** Checagem de look-ahead, p-valor MCPT (ativo único), platô de parâmetros e walk-forward.
 - **Taxas reais por padrão.** Uma taxa de 0 gera um aviso.
 - **Trading automático já conectado.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix e futuros de índice de Taiwan: SinoPac Futures no Mac e no Windows; Capital Futures e President Futures no Windows.
 - **Paper trading.** Sem chaves.

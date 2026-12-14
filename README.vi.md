@@ -4,8 +4,8 @@
 
 # Blave Agent
 
-**Từ ý tưởng giao dịch đến chiến lược định lượng bằng AI**<br>
-Xây dựng chiến lược, backtest và giao dịch thật với Claude Code hoặc Codex. Miễn phí, mã nguồn mở.
+**Hạ tầng giao dịch định lượng cho AI Agent**<br>
+Dùng Claude Code, Codex hoặc AI có sẵn, tài khoản paper trading và đặt lệnh đã sẵn sàng. Miễn phí, mã nguồn mở.
 
 <a href="https://github.com/Blave-TW/blave-agent/releases"><img src="https://img.shields.io/github/v/release/Blave-TW/blave-agent?filter=desktop-*&label=latest&color=555" alt="Phiên bản mới nhất"></a>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 ## Bạn nhận được gì
 
 - **Mọi chiến lược trong một ứng dụng.** Mỗi chiến lược có backtest, giao dịch, quét tham số và các phiên bản đã lưu.
-- **Backtest cảnh báo overfitting.** p-value MCPT, vùng phẳng tham số và walk-forward.
+- **Mọi chiến lược mới, cùng một thước đo.** Kiểm tra look-ahead, p-value MCPT (một mã), vùng phẳng tham số và walk-forward.
 - **Mặc định tính phí thật.** Phí bằng 0 sẽ bị cảnh báo.
 - **Giao dịch tự động đã nối sẵn.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, cùng hợp đồng tương lai chỉ số Đài Loan: SinoPac Futures trên Mac và Windows; Capital Futures và President Futures trên Windows.
 - **Giao dịch mô phỏng.** Không cần khóa.

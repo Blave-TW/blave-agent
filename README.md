@@ -4,8 +4,8 @@
 
 # Blave Agent
 
-**Turn Trading Ideas Into Quant Strategies with AI**<br>
-Build, backtest and trade strategies live with Claude Code or Codex. Free and open source.
+**Quant Infrastructure for AI Agents**<br>
+Use Claude Code, Codex or the built-in AI, with paper trading and live orders ready. Free and open source.
 
 <a href="https://github.com/Blave-TW/blave-agent/releases"><img src="https://img.shields.io/github/v/release/Blave-TW/blave-agent?filter=desktop-*&label=latest&color=555" alt="Latest release"></a>
 
@@ -22,7 +22,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 ## What You Get
 
 - **All your strategies in one app.** Backtest, trades, parameter scan and saved versions for each.
-- **Backtests that flag overfitting.** MCPT p-value, parameter plateau and walk-forward.
+- **Every new strategy, checked the same way.** Look‑ahead check, MCPT p-value (single-symbol), parameter plateau and walk-forward.
 - **Real fees by default.** A fee of 0 gets a warning.
 - **Auto-trading already wired up.** Binance, OKX, Bybit, BingX, Gate.io, Bitget, StockCoin, Bitunix, plus Taiwan index futures: SinoPac Futures on Mac and Windows, Capital Futures and President Futures on Windows.
 - **Paper trading.** No keys needed.

@@ -4,8 +4,8 @@
 
 # Blave Agent
 
-**AI で取引アイデアをクオンツ戦略に**<br>
-Claude Code や Codex で、戦略を書き、バックテストして自動売買まで動かす。無料・オープンソース。
+**AI エージェント向けのクオンツ取引基盤**<br>
+Claude Code でも Codex でも内蔵の AI でも、ペーパートレード口座と発注がすぐ使えます。無料・オープンソース。
 
 <a href="https://github.com/Blave-TW/blave-agent/releases"><img src="https://img.shields.io/github/v/release/Blave-TW/blave-agent?filter=desktop-*&label=latest&color=555" alt="最新リリース"></a>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 ## できること
 
 - **すべての戦略を 1 つのアプリに。** 戦略ごとにバックテスト、取引履歴、パラメータ探索、保存済みバージョン。
-- **過剰最適化を見抜くバックテスト。** MCPT の p 値、パラメータの平坦域、ウォークフォワード。
+- **新しい戦略は、すべて同じ物差しで検証。** 先読みチェック、MCPT の p 値（単一銘柄）、パラメータの平坦域、ウォークフォワード。
 - **手数料は最初から実費。** 手数料 0 には警告が出ます。
 - **自動売買はもう組み込み済み。** Binance、OKX、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix、台湾指数先物も（永豐期貨は Mac・Windows、群益期貨・統一期貨は Windows）。
 - **ペーパートレード。** キーは不要です。

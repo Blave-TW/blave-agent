@@ -4,8 +4,8 @@
 
 # Blave Agent
 
-**用 AI 把交易想法做成量化策略**<br>
-用 Claude Code 或 Codex 写策略、跑回测、上线自动交易。免费开源。
+**为 AI Agent 备好的量化交易环境**<br>
+用 Claude Code、Codex 或内置 AI，模拟账户和下单都接好了。免费开源。
 
 <a href="https://github.com/Blave-TW/blave-agent/releases"><img src="https://img.shields.io/github/v/release/Blave-TW/blave-agent?filter=desktop-*&label=latest&color=555" alt="最新版本"></a>
 
@@ -24,7 +24,7 @@ https://github.com/user-attachments/assets/66c747e9-b068-4da9-a372-84d9afa7cb0d
 ## 你会得到
 
 - **所有策略都在一个 app 里。** 每支都有回测、成交、参数扫描、版本。
-- **回测会抓过拟合。** MCPT p 值、参数平台、样本外验证。
+- **每支新策略，用同一把尺验。** 前视检查、MCPT p 值（单标的）、参数平台、样本外验证。
 - **默认按真实手续费算。** 手续费填 0 会警告。
 - **自动交易已经接好。** Binance、OKX、Bybit、BingX、Gate.io、Bitget、StockCoin、Bitunix，以及台指期（永丰期货 Mac、Windows 都能接；群益期货、统一期货仅限 Windows）。
 - **模拟交易。** 不需要密钥。
