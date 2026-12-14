@@ -102,8 +102,8 @@ for status, tag in (("gone", "[hl_agent_gone]"), ("main_key", "[hl_main_key]"), 
     r = ar._hl_wallet("hyperliquid", ENV1, state, T0)
     h = halt()
     check(r["agent_check"] == status and isinstance(h, dict) and h.get("source") == "portfolio"
-          and h.get("reason", "").endswith(tag) and SECRET[2:] not in json.dumps(h) and h.get("account") == "hyperliquid",
-          f"① {status}: the machine's HALT (its only account), source portfolio, reason ends {tag}, no key", h)
+          and h.get("reason", "").endswith(tag) and SECRET[2:] not in json.dumps(h) and "account" not in h,
+          f"① {status}: the machine's HALT (its only account), source portfolio, reason ends {tag}, no key, no extra field", h)
     from lib import guard
     check(guard._halt_flag is False and os.environ.get("BLAVE_ACCOUNT") is None,
           f"① {status}: …this reader process is not left halted or tagged with the account")
@@ -123,6 +123,21 @@ with open(P("state", "HALT"), "w") as fh:
 answer({"agent_check": "gone", "valid_until": None})
 ar._hl_wallet("hyperliquid", ENV1, {}, T0)
 check(halt() == {"ts": "x", "reason": "user stop", "source": "web"}, "① a pause already on stays as it was", halt())
+
+# a pause that could not be written: the refusal is not kept, so the next run asks again and trips it then (W1)
+reset(ONE)
+from lib import guard  # noqa: E402
+real_trip = guard.trip_halt
+guard.trip_halt = lambda *a, **k: (_ for _ in ()).throw(OSError("disk full"))
+state = {}
+answer({"agent_check": "gone", "valid_until": None})
+ar._hl_wallet("hyperliquid", ENV1, state, T0)
+guard.trip_halt = real_trip
+check("hyperliquid" not in state and halt() is None, "① the pause could not be written: the refusal is not kept", state)
+del ASKED[:]
+ar._hl_wallet("hyperliquid", ENV1, state, T0 + 60)
+check(len(ASKED) == 1 and (halt() or {}).get("source") == "portfolio" and "hyperliquid" in state,
+      "① …the next run (well inside 30 minutes) asks again and trips the pause", (ASKED, halt()))
 
 # ── ② several accounts ─────────────────────────────────────────────────────────────────────────────────────────
 TWO = ONE + f"HYPERLIQUID__A2_API_KEY=0x{'cd' * 20}\nHYPERLIQUID__A2_SECRET_KEY=0x{'6' * 64}\n"

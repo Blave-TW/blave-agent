@@ -269,7 +269,7 @@ def _halt_hl_account(acct, status):
     try:
         if os.path.exists(guard.halt_file()):
             return False
-        guard.trip_halt(f"Hyperliquid ({acct}): {msg} {tag}", "portfolio", account=acct)
+        guard.trip_halt(f"Hyperliquid ({acct}): {msg} {tag}", "portfolio")
         return True
     finally:
         guard._halt_flag = False   # this process trades nothing; the file is what stops the account
@@ -295,13 +295,14 @@ def _hl_wallet(acct, env, state, now):
     rec = {"agent_check": check, "valid_until": until, "checked_at": now}
     if check == "unknown":
         return rec   # not kept: asked again on the next run
-    state[acct] = rec
     if check in _HL_REFUSED:
         try:
             if _halt_hl_account(acct, check):
                 _log(f"{acct}: Hyperliquid API wallet refused ({_HL_REFUSED[check]}) — that account halted")
         except Exception as e:
             _log(f"{acct}: Hyperliquid wallet refused but the halt failed ({type(e).__name__})")
+            return rec   # not kept: the next run asks again and trips the pause then
+    state[acct] = rec
     return rec
 
 
