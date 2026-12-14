@@ -369,6 +369,8 @@ _spr = ctl.subprocess.run
 for rc, word in ((0, "OK"), (1, "FAILED"), (2, "REFUSED"), (4, "NO_POSITION"), (5, "RESUMED"), (9, "FAILED")):
     ctl.subprocess.run = lambda cmd, **kw: (RUNS.append(cmd), types.SimpleNamespace(returncode=rc))[1]
     check(_rc0("capital", "TMF") == {"code": word}, f"5c close_symbol exit {rc} → {word}")
+ctl.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=7)
+check(_rc0("capital", "TMF") == {"code": "NOT_WRITTEN"}, "5c close_symbol exit 7 (the 0 not written) → NOT_WRITTEN, not FAILED (audit R17)")
 ctl.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=6)
 check(_rc0("capital", "TMF") == {"code": "QUEUED"}, "5c close_symbol exit 6 (shut market) → its own code QUEUED, not FAILED (audit R14)")
 check(RUNS[0][1:] == [os.path.join("manager", "close_symbol.py"), "--venue", "capital", "--symbol", "TMF", "--side", "long",

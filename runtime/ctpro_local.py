@@ -44,7 +44,8 @@ LIB_TIMEOUT_S = 120
 CLOSE_TIMEOUT_S = 300
 # manager/close_symbol exit codes. 6 = written 0, the market is shut: its own code (not FAILED), so a close that came back
 # within the app's ask timeout is still told apart from "not flat" (audit R14)
-CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION", 5: "RESUMED", 6: "QUEUED"}
+# 7 = the 0 never reached the file (held): the app keeps 〔關閉部位〕 to write it again (audit R17); FAILED = waited it out, not flat
+CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION", 5: "RESUMED", 6: "QUEUED", 7: "NOT_WRITTEN"}
 # Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
 SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟", "Shared drives", "共用雲端硬碟",
               ".shortcut-targets-by-id")

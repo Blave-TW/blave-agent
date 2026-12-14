@@ -1553,6 +1553,19 @@ cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if member
 check(_seen_wf == [cs.PAUSED_WAIT_S, cs.PAUSED_WAIT_S, None] and cs.PAUSED_WAIT_S < 300 and got_p == cs.FAILED and got_q == cs.QUEUED and got_n == cs.FAILED,
       f"C8j paused close waits {cs.PAUSED_WAIT_S}s (< the runtime's 300 s), the plain close the grace; shut market + paused → QUEUED "
       f"({_seen_wf}, {got_p}, {got_q}, {got_n})")
+# C8k the paused close's 0 not written (file held): NOT_WRITTEN (7), not FAILED — the app keeps 〔關閉部位〕 (audit R17)
+_wt0 = cr.write_target
+def _held(*a, **k):
+    raise cr.WriteFailed("held", time.time(), True)
+cr.write_target = _held
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}]]
+got_w = _try(ctpro_paused=True)
+cs.find_conflicts = lambda *a, **k: ([], [])
+got_w2 = _try()
+cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if members else []) + (["proc"] if ps else []), [])
+cr.write_target = _wt0
+check(got_w == cs.NOT_WRITTEN and got_w2 == cs.FAILED, f"C8k 0 not written: paused close → NOT_WRITTEN, the plain close FAILED as before ({got_w}, {got_w2})")
 cs.read_processes = lambda: "python strategies/x.py"
 got = _try(ctpro_paused=True)
 check(str(got).startswith("REFUSED:live strategies"), f"C8f a running strategy process still refuses the paused close ({got})")

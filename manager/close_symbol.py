@@ -91,6 +91,7 @@ RESUMED = 5   # the paused close stopped waiting: trading resumed (HALT gone) wh
 QUEUED = 6    # the paused close: written 0, the market is shut — CTPro closes it after the open (close_row ctpro_queued)
 # the paused close waits for CTPro this long, not the 60 s grace: the user turns 交易進行中 back on in CTPro after
 # pressing 〔關閉部位〕 (designer R12), and the desktop's box waits for the runtime's 300 s anyway (ctpro_local CLOSE_TIMEOUT_S)
+NOT_WRITTEN = 7   # the paused close: the 0 did not reach the file (held by another program) — press again, not "not flat" (audit R17)
 PAUSED_WAIT_S = 240   # under ctpro_local.CLOSE_TIMEOUT_S (300) with room for the reads, the write and a slow start (audit S28)
 
 # lib/account_gateio + order_gateio accept both spellings
@@ -858,7 +859,7 @@ def ctpro_close(venue, symbol, dry_run=False, paused=False):
     except Exception as e:
         print(f"CTPro target 0 not written: {type(e).__name__}: {e}")
         _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
-        return FAILED
+        return NOT_WRITTEN if paused else FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
     try:
         refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
