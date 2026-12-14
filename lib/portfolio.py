@@ -832,6 +832,25 @@ def mark_rows_released(pick):
         logging.warning(f'failed to mark rows released: {e}')
 
 
+def annotate_rows(pick):
+    """Set fields on order_errors rows, released or not: pick(row) → None (leave it) or a dict of fields. Best-effort
+    (the reconciler's CTPro recovery check marks the released switch-off row it has judged)."""
+    try:
+        path = 'manager/order_errors.json'
+        rows = _order_errors_for_update(path)
+        hit = [(r, f) for r in rows or [] if isinstance(r, dict) for f in (pick(r),) if f]
+        if not hit:
+            return
+        for r, fields in hit:
+            r.update(fields)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(_keep_order_error_rows(rows), f, indent=2)
+        atomic_replace(tmp, path)
+    except Exception as e:
+        logging.warning(f'failed to annotate rows: {e}')
+
+
 def _booked_park_ids(field='unconfirmed_park_id'):
     """Park ids already in orders.jsonl under `field` ('unconfirmed_park_id': lib/unconfirmed;
     'late_fill_park_id': the reconciler's hand-wired parks). An unreadable file raises."""

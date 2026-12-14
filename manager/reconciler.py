@@ -433,6 +433,10 @@ def _ctpro_tamper_round():
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — put back, HALT")
 
 
+# the no-route sweep is due: at this process's first poll, and again once a route was seen (it may disappear next)
+_CTPRO_SWEEP = [True]
+
+
 def _ctpro_tamper_poll():
     """Every 5-second poll, before the hold / restart-stop / unbound gates (a hold file stops every round
     while the heartbeat stays fresh): a changed CTPro signal file is put back when safe and HALTs;
@@ -445,10 +449,14 @@ def _ctpro_tamper_poll():
     try:
         if not os.path.exists(ctpro_route.ROUTE_PATH):
             # no route (unbound: the runtime deleted it): a CTPro switch-off row left from before ends here, so a
-            # later bind does not show it (code-auditor ctpro-e-part1 A3)
-            _ctpro_end_off_rows(ctpro_route, None, False, set())
-            _ctpro_short_check(ctpro_route, None, False, time.time())
+            # later bind does not show it (code-auditor ctpro-e-part1 A3). Once per reconciler process and once after a
+            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11)
+            if _CTPRO_SWEEP[0]:
+                _CTPRO_SWEEP[0] = False
+                _ctpro_end_off_rows(ctpro_route, None, False, set())
+                _ctpro_short_check(ctpro_route, None, False)
             return
+        _CTPRO_SWEEP[0] = True
         route = ctpro_route.load_route()
         venue = route.get("venue") if route else None
         if not isinstance(venue, str):
@@ -488,65 +496,72 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
         return
-    back = _ctpro_back_roots(ctpro_route, venue, off) if on else []
+    poll_began = time.time()
     _ctpro_end_off_rows(ctpro_route, venue, on, set(off))
     if on:
         _ctpro_off_rows_back(ctpro_route, venue, off)
     # Wei 12-14: re-enabled with trading off, CTPro sets the group to the file's value and sends nothing, then never fills
-    # the difference. Not judged in this poll (an order CTPro may have sent on the way back is still in flight): the
-    # first account read after it decides (D2 review e2 「恢復第 4–6 步」)
-    now = time.time()
-    for root in back:
-        _CTPRO_RECOVERED[(venue, root)] = now
-    _ctpro_short_check(ctpro_route, venue, on, now)
+    # the difference. Judged on the first account snapshot whose read began after the recovery (D2 review e2; code-auditor
+    # R7: a worker snapshot is up to 60 s old, and one from before the recovery misses an order CTPro sent on the way back)
+    _ctpro_short_check(ctpro_route, venue, on, poll_began)
 
 
-# (venue, root) → when CTPro followed the file again: a later poll's account read decides recovered_short. In memory
-# only: a reconciler restarted in between misses it, and the ordinary lag clock still catches the difference later
-_CTPRO_RECOVERED = {}
-
-
-def _ctpro_back_roots(ctpro_route, venue, off):
-    """The products CTPro follows again this poll: an unreleased switch-off row whose name is no longer off."""
-    is_off = _ctpro_disabled_test(ctpro_route)
+def _iso_ts(v):
+    """An order_errors ISO time (UTC, lib/portfolio's datetime.utcnow().isoformat()) → epoch seconds, None if not one."""
     try:
-        rows = read_retry(load_json, 'manager/order_errors.json')
-    except (OSError, ValueError):
-        return []
-    return sorted({r.get('symbol') for r in rows if isinstance(r, dict) and is_off(r) and not r.get('released')
-                   and r.get('exchange') == venue and r.get('symbol') in ctpro_route.ROOTS
-                   and ctpro_route.signal_name(r.get('symbol')) not in off})
+        from datetime import datetime, timezone
+        return datetime.fromisoformat(str(v)).replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
-def _ctpro_short_rows():
-    try:
-        rows = read_retry(load_json, 'manager/order_errors.json')
-    except (OSError, ValueError):
-        return []
+def _ctpro_short_rows(rows):
     return [r for r in rows if isinstance(r, dict) and r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short'
             and not r.get('released')]
 
 
-def _ctpro_short_check(ctpro_route, venue, on, now):
-    """recovered_short (Wei 12-14, P1 at once): a product CTPro followed again before this poll whose account differs
-    from what Blave last wrote into the file gets a ctpro_lag row; an open one ends once the account matches the file
-    (its 已跟上 row), or when Blave no longer sends this venue through CTPro (route_off). An account that cannot be
-    read decides nothing: the next poll reads again."""
-    from lib.portfolio import _record_order_error, mark_rows_released
+def _ctpro_pending_recoveries(ctpro_route, rows, venue, before):
+    """{root: recovered at} from disk (code-auditor R8): a switch-off row CTPro ended (released, not route_off) that the
+    recovery check has not judged yet (no short_checked). A reconciler restarted in between finds it again."""
+    out = {}
+    is_off = _ctpro_disabled_test(ctpro_route)
+    for r in rows:
+        if (isinstance(r, dict) and is_off(r) and r.get('released') is True and r.get('ended') != 'route_off'
+                and not r.get('short_checked') and r.get('exchange') == venue and r.get('symbol') in ctpro_route.ROOTS):
+            at = _iso_ts(r.get('released_at'))
+            if at is not None and at < before:   # ended in an earlier poll: never judged in the poll that saw it
+                out[r['symbol']] = max(at, out.get(r['symbol'], 0))
+    return out
+
+
+def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
+    """recovered_short (Wei 12-14, P1 at once): a product CTPro followed again whose account — on a snapshot whose read
+    began after the recovery — differs from what Blave last wrote into the file gets a ctpro_lag row, and the switch-off
+    row is marked short_checked either way; an open one ends once a snapshot read after it shows the file's lots (its
+    已跟上 row), or when Blave no longer sends this venue through CTPro (route_off). A snapshot not caught up yet, or an
+    account that cannot be read, decides nothing: the next poll reads again. No other ctpro_lag writer exists on this
+    branch yet: a recovery this check never judges (its row pushed out of the 5 before it) stays 等 CTPro, no notice."""
+    from lib.portfolio import _record_order_error, annotate_rows, mark_rows_released
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        return
+    open_rows = {r.get('symbol'): r for r in _ctpro_short_rows(rows) if venue is None or r.get('exchange') == venue}
     if not on:
-        for k in [k for k in _CTPRO_RECOVERED if venue is None or k[0] == venue]:
-            _CTPRO_RECOVERED.pop(k, None)
-        if _ctpro_short_rows():
+        if open_rows:
             mark_rows_released(lambda r: {'filled': False, 'ended': 'route_off'}
                                if r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short' else None)
         return
-    open_rows = {r.get('symbol'): r for r in _ctpro_short_rows() if r.get('exchange') == venue}
-    due = sorted(root for (v, root), at in _CTPRO_RECOVERED.items() if v == venue and at < now)
+    due = _ctpro_pending_recoveries(ctpro_route, rows, venue, poll_began if poll_began is not None else time.time())
     if not due and not open_rows:
         return
     try:
         state = ctpro_route._load_state()
-        positions = importlib.import_module(f"lib.account_{venue}").get_positions(_read_env())
+        acct = importlib.import_module(f"lib.account_{venue}")
+        positions = acct.get_positions(_read_env())
+        read_began = float(acct.get_query_started_at())
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro recovery check: account read failed ({type(e).__name__}) — next poll")
         return
@@ -554,18 +569,25 @@ def _ctpro_short_check(ctpro_route, venue, on, now):
     def written(root):
         row = state.get(root) if isinstance(state.get(root), dict) else {}
         return row.get('target') if isinstance(row.get('target'), int) else None
-    for root in due:
-        _CTPRO_RECOVERED.pop((venue, root), None)
+    judged = set()
+    for root, at in due.items():
+        if read_began <= at:
+            continue   # this snapshot's read began before the recovery: wait for the next one
+        judged.add(root)
         target, held = written(root), ctpro_route.account_net(positions, root)
         if target is None or held == target or root in open_rows:
             continue
         _record_order_error(root, venue,
                             f"CTPro 恢復跟 {ctpro_route.signal_name(root)} 了，但帳上 {held:+d} 口、檔案是 {target:+d} 口。"
                             f"到 CTPro 帳戶區那一列按「補」，或改回 Blave 直接送單。",
-                            extra={'kind': 'ctpro_lag', 'target': target, 'since': now, 'p1': True,
+                            extra={'kind': 'ctpro_lag', 'target': target, 'since': time.time(), 'p1': True,
                                    'why': 'recovered_short', 'held': held})
-    done = {root for root in open_rows if written(root) is not None
-            and ctpro_route.account_net(positions, root) == written(root)}
+    if judged:
+        is_off = _ctpro_disabled_test(ctpro_route)
+        annotate_rows(lambda r: {'short_checked': True} if (is_off(r) and r.get('released') is True and not r.get('short_checked')
+                                                             and r.get('exchange') == venue and r.get('symbol') in judged) else None)
+    done = {root for root, r in open_rows.items() if written(root) is not None
+            and read_began > float(r.get('since') or 0) and ctpro_route.account_net(positions, root) == written(root)}
     if done:
         mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short'
                                               and r.get('exchange') == venue and r.get('symbol') in done) else None)
