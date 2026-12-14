@@ -104,6 +104,13 @@ for label, env in (("only the address", {"HYPERLIQUID_API_KEY": MAIN}), ("nothin
     out = A.bind_check(env)
     check(code(out) == "INCOMPLETE_PAIR" and not f.calls, f"A {label} → INCOMPLETE_PAIR, nothing asked", out)
 
+for label, env in (("the secret twice, in two cases (audit M1)", {**pair(), "hyperliquid_secret_key": MAIN_KEY}),
+                   ("the address twice, in two cases", {**pair(), "Hyperliquid_Api_Key": MAIN_OF_KEY})):
+    f = fake()
+    out = A.bind_check(env)
+    check(code(out) == "INCOMPLETE_PAIR" and not f.calls and no_key(out),
+          f"A {label} → INCOMPLETE_PAIR, nothing asked (one value checked, both written otherwise)", out)
+
 for label, env in (("short address", pair(main="0x1234")), ("key without 0x", pair(key=KEY[2:])),
                    ("key of zeros", pair(key="0x" + "0" * 64)), ("not a string", pair(key=5))):
     f = fake()
@@ -299,6 +306,46 @@ before = snap()
 r = run({"venue": "hyperliquid", "env": pair(main=MAIN_OF_KEY, key=MAIN_KEY), "account": "new"})
 check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and snap() == before and no_key(str(r)),
       "C an added account (_cmd_account_credentials, account: new) → MAIN_KEY, nothing written", r)
+
+# M1 (audit): the same name in two cases never reaches the child, on either path; nothing written
+DUP = {**pair(), "hyperliquid_secret_key": MAIN_KEY}
+for label, args in (("original account", {"env": DUP}), ("added account", {"venue": "hyperliquid", "env": DUP, "account": "new"})):
+    del CHILD[:]
+    before = snap()
+    r = run(args)
+    check(isinstance(r, ValueError) and str(r).startswith("INCOMPLETE_PAIR:") and snap() == before and not CHILD
+          and no_key(str(r)), f"C {label}: the secret twice in two cases → INCOMPLETE_PAIR, no child, nothing written", r)
+
+# M2 (audit): a json.py / runpy.py in the workspace root never loads in a child handed keys
+MARK = os.path.join(BASE, "shadow-loaded")
+for name in ("json.py", "runpy.py"):
+    with open(P(name), "w") as fh:
+        fh.write(f"open({MARK!r}, 'a').write({name!r} + '\\n')\n")
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+for code_, label in ((cl._ACCOUNT_KEY_ID_PY, "the account id read"), (cl._ACCOUNT_BOOK_PY, "the book check")):
+    try:
+        real_child(code_, {"venue": "okx", "env": {}, "read": [None, None, False]})
+    except Exception:
+        pass
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY:") and not os.path.exists(MARK),
+      "C a json.py and a runpy.py in the workspace root are not loaded by the bind child, the account id read or the "
+      "book check (python -I, lib through secret_imports)", open(MARK).read() if os.path.exists(MARK) else r)
+for name in ("json.py", "runpy.py"):
+    os.remove(P(name))
+
+# every refusal code, both call points: nothing written (audit S2); runtime and lib list the same codes
+check(cl._HL_BIND_CODES == A.BIND_CODES, "C runtime's refusal codes = lib/account_hyperliquid.BIND_CODES",
+      sorted(cl._HL_BIND_CODES ^ A.BIND_CODES))
+for c in sorted(A.BIND_CODES):
+    cl._account_child = lambda code_, doc, account=None, c=c: (f"{c}: {A._MSG[c]}" if code_ == cl._HL_BIND_PY
+                                                              else real_child(code_, doc, account))
+    for label, args in (("original account", {"env": pair()}),
+                        ("added account", {"venue": "hyperliquid", "env": pair(), "account": "new"})):
+        before = snap()
+        r = run(args)
+        check(isinstance(r, ValueError) and str(r).startswith(c + ":") and snap() == before,
+              f"C {label}: {c} → refused, .env / manifest / accounts.json unchanged", r)
+cl._account_child = lambda code_, doc, account=None: CHILD.append((code_, doc)) or real_child(code_, doc, account)
 
 saved_py = cl._workspace_python
 cl._workspace_python = lambda: os.path.join(BASE, "no-such-python")

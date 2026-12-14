@@ -245,8 +245,10 @@ def bind_check(env):
     (any case) and nothing else Hyperliquid's. In order: format; the key is not the main wallet's (offline, then
     userRole of its address: an agent of this main address, spec §3.2 item 2–3); the main address is a main account
     (item 4); its mode is verified (item 5). Every failure to ask or to read refuses (fail-closed)."""
-    got = {k.upper(): v for k, v in (env or {}).items() if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")}
-    if set(got) != set(_KEY_NAMES):
+    raw = [k for k in (env or {}) if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")]
+    got = {k.upper(): env[k] for k in raw}
+    # exactly two names as sent: the same name in two cases would check one value and write both (audit M1)
+    if len(raw) != len(_KEY_NAMES) or set(got) != set(_KEY_NAMES):
         return _refuse("INCOMPLETE_PAIR")
     pair = {k: got[k] for k in _KEY_NAMES}
     try:

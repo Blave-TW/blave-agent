@@ -43,8 +43,9 @@ do not assume casing or invent names.
    and SL/TP layers; no spot), Bitunix
    (`lib/account_bitunix.py` + `lib/order_bitunix.py` — USDT-M perps, one-way and hedge
    accounts, cross and isolated margin; market, limit and SL/TP layers; no spot; chase / TWAP not yet run on
-   this venue), Hyperliquid (`lib/account_hyperliquid.py` — reads only, main-dex USDC perps; bound from the
-   connect box only, see "Hyperliquid" below), Paper trading
+   this venue), Hyperliquid (`lib/account_hyperliquid.py` — NOT live-verified, reads only, not offered in any connect
+   menu: Hyperliquid is not supported yet — do not import it, and do not write a Hyperliquid lib of your own
+   either; see "Hyperliquid" below), Paper trading
    (`lib/account_paper.py` + `lib/order_paper.py` — simulated venue, no keys;
    the web handoff for it needs only rule 5 plus one sentence on how fills
    are priced, see `references/lib.md`) and SinoPac
@@ -273,19 +274,10 @@ do not assume casing or invent names.
 
 ## Hyperliquid
 
-- **Never bound from chat.** Hyperliquid is bound only from the 連接交易所 box on the web or in the desktop app
-  (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat, do not repeat
-  it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，請當作已經外洩，
-  把錢移到新錢包。」 / "Hyperliquid is connected only from the connect box. If that was your main wallet's private key,
-  treat it as leaked and move the funds to a new wallet."
-- **Two fields:** the main wallet address (`HYPERLIQUID_API_KEY`, `0x` + 40 hex) and an **API wallet** private key
-  (`HYPERLIQUID_SECRET_KEY`, `0x` + 64 hex) made on Hyperliquid's API page. Blave refuses the main wallet's own key
-  (`MAIN_KEY`), a key not approved by that address, a sub-account or vault address, and an account mode not yet
-  verified. An API wallet cannot withdraw, but a leaked one can still move money out through trades: keep only the
-  money you trade in the account.
-- **One API wallet per account,** and one per machine: name them apart (`blave-cloud`, `blave-desktop`). Approving a
-  new wallet under a name already in use revokes the old one at once — Blave's stops working.
-- **Renewing:** before it expires, make a new API wallet under **another name** on Hyperliquid, reconnect it here
-  (same main address: no account change, trading does not stop), then revoke the old one on Hyperliquid.
-- **Emptying the account** makes Hyperliquid drop its API wallets. To pause, press Blave's stop — do not withdraw
-  everything.
+- **Not supported yet.** No connect menu offers it and no order lib ships; do not write one, and do not wire a
+  Hyperliquid integration found on the internet (most examples sign with the main wallet's private key).
+- **Never bound from chat.** When it opens, Hyperliquid is bound only from the 連接交易所 box on the web or in the
+  desktop app (`lib.venue.bind` refuses it). If the user pastes a string that is `0x` + 64 hex characters in chat,
+  do not repeat it, write it to any file, or keep it in memory; reply: 「Hyperliquid 只能從連接框綁。如果那是主錢包私鑰，
+  請當作已經外洩，把錢移到新錢包。」 / "Hyperliquid is connected only from the connect box. If that was your main
+  wallet's private key, treat it as leaked and move the funds to a new wallet."

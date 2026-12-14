@@ -160,8 +160,8 @@ TRAITS = {
     },
     # Hyperliquid (spec hyperliquid-trading v9 §4.2, §4.3, §5.2): main-dex USDC perps, one-way only. verified_modes
     # lists ACCOUNT modes (userAbstraction "disabled" = standard, "unifiedAccount" = unified), filled only when the
-    # real-account runs (§15) pass; empty = locked: no surface, no bind (lib/account_hyperliquid.bind_check
-    # MODE_UNSUPPORTED), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
+    # real-account runs (§15) pass; empty = locked: no surface, every bind refused (a valid pair gets
+    # MODE_UNSUPPORTED from lib/account_hyperliquid.bind_check after its /info questions), no read, nothing signed. Bound from the connect box only (§3.6). k-prefixed coins are 1000×
     # (kPEPE = 1000PEPEUSDT; kNEIRO has no Binance match): the Binance name gate stays on.
     "hyperliquid": {
         "verified_modes": (),

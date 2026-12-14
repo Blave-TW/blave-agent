@@ -1925,13 +1925,24 @@ _ACCOUNT_BOOK_PY = (
 )
 
 
+def _child_bootstrap():
+    """The first lines of every _account_child: the child is started with -I (no cwd, no PYTHON* variables, no user
+    site on sys.path), then lib/secret_imports is run by its absolute path and its finder answers `lib` from
+    <workspace>/lib only — a json.py or a lib-shadowing package in the workspace root never loads where a key is
+    on stdin (Hyperliquid C audit M2; workers and the reconciler start the same way)."""
+    return (f"import runpy\n_si = runpy.run_path({os.path.join(WORKSPACE, 'lib', 'secret_imports.py')!r})\n"
+            f"_si['install']({WORKSPACE!r})\ndel runpy, _si\n")
+
+
 def _account_child(code, stdin_doc, account=None):
-    """Run `code` under the workspace interpreter (cwd = workspace) with `stdin_doc` as one JSON line;
-    its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that account's .env view)."""
+    """Run `code` under the workspace interpreter (cwd = workspace, `python -I`, lib through secret_imports' finder)
+    with `stdin_doc` as one JSON line; its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that
+    account's .env view)."""
     env = _strategy_subprocess_env()
     if account:
         env["BLAVE_ACCOUNT"] = account
-    r = subprocess.run([_workspace_python(), "-c", code], cwd=WORKSPACE, env=env, capture_output=True,
+    r = subprocess.run([_workspace_python(), "-I", "-c", _child_bootstrap() + code], cwd=WORKSPACE, env=env,
+                       capture_output=True,
                        encoding="utf-8", errors="replace", timeout=_ACCOUNT_ID_TIMEOUT_S,
                        **_child_kw(input=json.dumps(stdin_doc) + "\n"))
     line = next((x for x in reversed((r.stdout or "").splitlines()) if x.startswith(_ACCOUNT_ID_MARK)), None)
@@ -2008,6 +2019,10 @@ def _hyperliquid_bind_check(env):
     the main wallet's own key, an API wallet not approved by this address, not a main account, a mode not
     verified). No answer, or one we cannot read, refuses: there is no way to skip it. Raises ValueError to refuse."""
     pair = {k: v for k, v in env.items() if isinstance(k, str) and k.upper().startswith("HYPERLIQUID")}
+    if len(pair) != 2 or len({k.upper() for k in pair}) != 2:
+        # the same name in two cases: the child would check one value and both lines would be written (audit M1)
+        raise ValueError("INCOMPLETE_PAIR: 綁定 Hyperliquid 只收主錢包地址與 API 錢包私鑰各一格,沒有儲存 "
+                         "(a Hyperliquid bind takes the address and the API wallet key once each — not saved)")
     try:
         out = _account_child(_HL_BIND_PY, {"env": pair})
     except Exception as e:
