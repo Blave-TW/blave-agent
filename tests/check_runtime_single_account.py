@@ -1,5 +1,5 @@
 """A machine with one exchange account and a workspace lib without lib/accounts.py (every machine until the
-multi-account lib ships): the command layer that declares ACCOUNTS_CAPS answers every old-shape command as
+multi-account lib ships; the lib of 69a2bbc6, read with git archive — no history is a FAIL, not a SKIP): the command layer that declares ACCOUNTS_CAPS answers every old-shape command as
 before, and the few account-carrying ones by their refusal codes. No network, no real order (fake account
 libs, a recorded flatten launch). runtime 1.1.192 audit (runtime-1192-2026-12-14).
 
@@ -20,6 +20,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 
@@ -27,13 +28,19 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = tempfile.mkdtemp(prefix="rt-single-account-")
 WS = os.path.join(BASE, "workspace")
 LIB = os.path.join(WS, "lib")
-for d in ("manager", "state", "strategies/s1", "lib"):
+for d in ("manager", "state", "strategies/s1"):
     os.makedirs(os.path.join(WS, d))
+# the lib as every machine has it before the multi-account half: the lib of OLD_LIB_REF (runtime 1.1.192
+# shipped beside it), not today's lib minus a file — today's lib imports lib.accounts from other modules
+OLD_LIB_REF = "69a2bbc6"
+try:
+    _tar = subprocess.run(["git", "-C", ROOT, "archive", OLD_LIB_REF, "lib"], capture_output=True, check=True).stdout
+    subprocess.run(["tar", "-x", "-C", WS], input=_tar, check=True)
+except (OSError, subprocess.CalledProcessError) as e:
+    print(f"FAIL the old lib of {OLD_LIB_REF} cannot be read from git ({e}); this test needs the repo's history")
+    shutil.rmtree(BASE, ignore_errors=True)
+    sys.exit(1)
 FAKE = {"account_okx.py", "account_binance.py"}
-for n in os.listdir(os.path.join(ROOT, "lib")):
-    # the lib as every machine has it before the multi-account half: no lib/accounts.py
-    if n not in FAKE and n not in ("__pycache__", "accounts.py"):
-        os.symlink(os.path.join(ROOT, "lib", n), os.path.join(LIB, n))
 for v in ("okx", "binance"):
     with open(os.path.join(LIB, f"account_{v}.py"), "w") as f:
         f.write("def get_account_id(env):\n    return 'U1'\ndef get_equity(env):\n    return 0.0\n")
