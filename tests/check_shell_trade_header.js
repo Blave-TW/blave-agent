@@ -81,9 +81,9 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
 
 // ── trZView:頁首不再出〔解除暫停〕(Wei 12-15 裁示 8)──
 { const zr = { venues: V, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, states: {}, halt: { halted: true, source: "desktop" } };
-  ok("Z + 暫停:不出〔解除暫停〕(有沒有 selfOrdering／self_ordering 都一樣),原因照 Z 那句;只剩沒有交易所的重開停止(B0)留著它",
+  ok("Z + 暫停:不出〔解除暫停〕(有沒有 selfOrdering／self_ordering 都一樣),原因照 Z 那句;沒有交易所的重開停止(B0)也不出(設計簡化複看 §1)",
     [zr, Object.assign({}, zr, { selfOrdering: true }), Object.assign({}, zr, { self_ordering: true })].every((x) => JSON.stringify(trZView("halted", x)) === JSON.stringify({ off: true, release: false, reason: "tr.startOffNoAmt" }))
-    && trZView("noaccount", { venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }).release === true
+    && trZView("noaccount", { venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }).release === false
     && typeof trSelfOrdering === "undefined"); }
 
 // ── trRecTip / trRefillGo(純邏輯區外,照原文切) ──
@@ -130,6 +130,8 @@ ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到
   && JSON.stringify(trDescSegsF("", "失敗")) === JSON.stringify([{ t: "失敗", c: "danger" }])
   && trHeadAlertF({ alertText: "x", alertSrc: "cmd" }) === "x" && trHeadAlertF({ alertText: "x", alertSrc: "unreach" }) === "" && trHeadAlertF({ alertText: "x", alertSrc: "ctpro" }) === ""
   && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(head) && /if \(alc\) \{ tx\.textContent = ""; trDescSegs\(vis, alc\)\.forEach/.test(head));
+ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照頓號(設計簡化複看 §4)",
+  /return LANG === "zh" \? x : x\.charAt\(0\)\.toUpperCase\(\) \+ x\.slice\(1\);/.test(cutF("trCatchPlan")) && /const bare = bareArr\.slice\(0, 3\)\.join\(LANG === "zh" \? "、" : ", "\) \+ more;/.test(cutF("trCatchPlan")));
 // 紅字:佔狀態句那一格、原因不在就清(真的跑 trAlert／trAlertShow／trPendingCheck 那兩行)
 { const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "" };
   const env = { $: (id) => (id === "tr-desc" ? desc : alert), srSay: () => {}, ENV: { cur: "local" } };
@@ -154,7 +156,10 @@ ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到
     "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "env.st.autoPaused": "已暫停",
     "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。",
     "tr.goCfgSet": "到策略組合設定", "tr.reroute.half": "金額已存，啟動沒有成功：{why}", "tr.reuse.plan": "沿用解除連接前的金額，合計 {total}，下到{venue}。", "tr.reuse.toPo": "到策略組合改",
-    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "現在不下單", "tr.opt.noOrdersNow": "現在不會下單。" };
-  const GONE = ["tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
-  ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
+    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所", "tr.opt.noOrdersNow": "現在不會下單。" };
+  const GONE = ["tr.reuse.planN", "tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
+  ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
+    && g(en, "tr.reuse.plan") === "Using your amounts from before you disconnected: {total} in total, on {venue}." && g(en, "tr.reuse.waitOnly") === "No orders now. Trading starts on the next signal."
+    && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips" && g(en, "tr.opt.noOrdersNow") === "No orders will be placed now."
+    && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

@@ -46,7 +46,7 @@ function world(o) {
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
     trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, zgo: [], trZGo: (k) => { env.zgo.push(k); }, trPlanTotal: (m) => { const v = Object.values(m || {}).reduce((a, x) => a + (Number(x) || 0), 0); return { n: Object.values(m || {}).filter((x) => x > 0).length, ok: true, text: String(v), ccy: "USDT" }; }, trUnrouted: () => (o.unrouted !== undefined ? o.unrouted : o.reroute ? ["trend"] : []), trCfgUnread: (r) => !!(r && r.cfgUnread), trExecState: () => o.execState || "halted",
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
-    trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: () => "USDT", trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
+    trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: (n) => ((o.zones || {})[n] !== undefined ? o.zones[n] : "USDT"), trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
     trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
@@ -67,7 +67,7 @@ function world(o) {
     AWAKE: o.awake, account: o.account, firstRead: o.firstRead, catchPlan: o.catch === undefined ? null : o.catch, recomputing: !!o.recomputing, hows: [], tracked: [], switched: [], trackFeature: (n) => env.tracked.push(n), laiOn: () => false, envSwitchGuarded: (e) => { env.switched.push(e); return true; },
   };
   const names = Object.keys(env);
-  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStartKeepToDetails")}\n${fn(trade, "trCatchFlat")}\n${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
+  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStartKeepToDetails")}\n${fn(trade, "trReuseTotals")}\n${fn(trade, "trLotsKey")}\n${(trade.match(/^const TR_ZONE_LOTS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchFlat")}\n${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
     const click = ${okClick};\n return { trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
   const M = new Function(...names, body)(...names.map((k) => env[k]));
   env.unread = M.trPosUnknown;
@@ -165,9 +165,9 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       ok("§1.4 Blave 重開過(訊號舊):單照列、掛 catchStale,但預選等新訊號", c[0].d.textContent === "tr.opt.catchNow" && c[0].w.textContent === "tr.opt.catchStale" && sel() === "wait" && w.okb.textContent === "tr.startWait"); }
     // 第 5 列:讀過帳、沒有要補的單
     { const w = world({ money: "real", catch: P(null, 0) }), c = cur();
-      ok("§1.4 讀過帳沒有單:說明後接「現在沒有要補的單。」(zh 不墊空格)、不出單那行、預選等新訊號", c[0].d.textContent === "tr.opt.catchNone" && !c[0].l && sel() === "wait" && w.okb.textContent === "tr.startWait"); }
+      ok("§1.4 讀過帳沒有單:說明後接「現在沒有要補的單。」(zh 不墊空格)、不出單那行、預選等新訊號", c[0].d.textContent === "tr.opt.catchNoneNow" && !c[0].l && sel() === "wait" && w.okb.textContent === "tr.startWait"); }
     { const w = world({ money: "real", catch: P(null, 0), fresh: false });
-      ok("讀過帳沒有單、資料舊:照樣接「沒有要補的單」(讀過帳就講,同網頁)", cur()[0].d.textContent === "tr.opt.catchNone" && sel() === "wait"); }
+      ok("讀過帳沒有單、資料舊:照樣接「沒有要補的單」(讀過帳就講,同網頁)", cur()[0].d.textContent === "tr.opt.catchNoneNow" && sel() === "wait"); }
     // 第 6 列:還沒讀過帳／沒連交易所(trCatchPlan 回 null)。Wei 裁定稽核 R1:讀到帳之前補齊停用、講原因,什麼都送不出補齊
     for (const [name, o] of [["還沒讀過帳", { firstRead: true }], ["沒連交易所", { account: false }]]) {
       const w = world({ money: "real", catch: null, ...o }), c = cur();
@@ -583,12 +583,21 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       const reuse = cls(w, "cf-reuse"), list = cls(w, "cf-reuse-l"), link = reuse && reuse.kids.find((k) => k.tag === "button");
       ok("簡化稽核 #6:沿用句＝計畫句(合計、交易所),句尾〔到策略組合改〕;下一行列有金額的策略(最多三支＋和另外 N 支);框裡沒有金額格",
         w.open() && !!reuse && /^tr\.reuse\.plan \{"total":"1050 USDT","venue":" binance "\}/.test(reuse.textContent) && !!link && link.textContent === "tr.reuse.toPo"
-        && !!list && list.textContent === 'trend 500 USDT、a3 200 USDT、a4 300 USDTtr.rejMore {"n":1}' && !nodes(w).some((n) => n.tag === "input" && n.type === "text"), [reuse && reuse.textContent, list && list.textContent]);
+        && !!list && list.textContent === 'trend 500 USDT、a3 200 USDT、a4 300 USDT tr.rejMore {"n":1}' && !nodes(w).some((n) => n.tag === "input" && n.type === "text"), [reuse && reuse.textContent, list && list.textContent]);
       ok("簡化稽核 #5:只有一條路(等新訊號)——不出選項、不出疊倉句;「現在不會下單，等新訊號才進場。」;主鈕「啟動，等新訊號」可按",
         optsOf(w).length === 0 && w.body.textContent.indexOf("tr.reuse.waitOnly") >= 0 && w.body.textContent.indexOf("tr.reuse.stack") < 0 && w.okb.textContent === "tr.startWait" && w.okb.disabled === false);
       ok("簡化稽核 #2:兩條提醒(只動 Blave 自己那一份…)收進〔細節〕,框內不常駐(沒有 cf-keep)", !cls(w, "cf-keep"));
       link.on.click[0](evt);
       ok("〔到策略組合改〕:關框、跳策略組合並落在第一個金額格(trZGo amt);不算取消(不叫 spStartClosed)", !w.open() && J(w.env.zgo) === J(["amt"]) && w.env.closed === 0, w.env.zgo); }
+    { const w = rw({ amounts: { trend: 1000, txf: 5 }, lots: { txf: true } });
+      const reuse = cls(w, "cf-reuse"), list = cls(w, "cf-reuse-l");
+      ok("設計簡化複看必改 1、2:幣別混用時合計分幣並列(1000 USDT、5 tr.lotsUnit);清單每支都寫「名稱 金額 幣別」",
+        /"total":"1000 USDT、5 tr\.lotsUnit"/.test(reuse.textContent) && list.textContent === "trend 1000 USDT、txf 5 tr.lotsUnit" && w.okb.disabled === false, [reuse.textContent, list.textContent]); }
+    { const w = rw({ zones: { grid: "?" }, amounts: { trend: 500, grid: 200 } });
+      ok("有策略看不出幣別、合計算不出來:不准啟動(主鈕停用、aria-describedby 指原因句 tr.reuse.noTotal),不拿猜的幣別湊合計",
+        w.okb.disabled === true && w.body.textContent.indexOf("tr.reuse.noTotal") >= 0 && w.okb.getAttribute("aria-describedby") === "del-ok-why");
+      await w.press(); await flush();
+      ok("…硬按也不送任何指令", J(w.sent) === "[]", w.sent); }
     { const w = rw({});
       await w.press(); await flush();
       ok("§3.1 按主鈕:先送 amounts(金額照原樣,含金額 0 那支)、ack 成功再送 resume_wait;本機對帳器沒在跑再補 restart_reconciler;框關、記 start_reroute",
@@ -666,7 +675,7 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       ok("…按下送 resume(空手時兩種模式之後一樣,照補齊送)", w.sent[0] === "resume" && w.env.hows.includes("start:single:catch"), w.sent); }
     { const w = world({ money: "real", catch: NONE0, fresh: true, amounts: { trend: 500 }, report: { states: { trend: { symbol: "SOLUSDT", position: 1 } } } });
       ok("…沒有要補的單、但有策略帶著同方向訊號:等新訊號會擋住之後同方向的加碼,兩者不同——照舊出兩個選項(補齊說「現在沒有要補的單。」)",
-        optsOf(w).length === 2 && optsOf(w)[0].d.textContent === "tr.opt.catchNone"); }
+        optsOf(w).length === 2 && optsOf(w)[0].d.textContent === "tr.opt.catchNoneNow" && optsOf(w)[1].d.textContent === "tr.opt.waitNow" && optsOf(w)[1].input.checked === true); }
   }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });

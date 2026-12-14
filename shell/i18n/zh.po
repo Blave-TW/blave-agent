@@ -2178,8 +2178,6 @@ msgstr "交易歷史"
 msgid "tr.tab.set"
 msgstr "設定"
 
-msgid "tr.onboard"
-msgstr "先連接下單帳戶，再按上方「解除暫停」、設金額。"
 
 msgid "tr.onboard.cloud"
 msgstr "下單金額是從交易所的淨值算出來的，這台雲端主機還沒接交易所。"
@@ -9833,9 +9831,6 @@ msgstr "要先設定金額"
 msgid "tr.reuse.plan"
 msgstr "沿用解除連接前的金額，合計 {total}，下到{venue}。"
 
-# 同上,合計算不出來(缺報價)時
-msgid "tr.reuse.planN"
-msgstr "沿用解除連接前的金額，下到{venue}。"
 
 # 沿用句句尾的文字鈕:關框、跳策略組合、焦點在第一個金額格(Wei 12-15 裁示 10:金額一律在策略組合改)
 msgid "tr.reuse.toPo"
@@ -9851,11 +9846,23 @@ msgstr "現在{orders}"
 
 # 等新訊號選項底下那一句(機制說明收進〔細節〕)
 msgid "tr.opt.waitNow"
-msgstr "現在不下單"
+msgstr "訊號換方向前不下單"
 
 # 沒有要補的單、每支訊號都空手:不出兩個選項,計畫句後面接這句,主鈕「啟動下單」(簡化稽核 #4)
 msgid "tr.opt.noOrdersNow"
 msgstr "現在不會下單。"
+
+# 有策略持倉、但沒有要補的單:補齊選項底下那一句(設計簡化複看 §2)
+msgid "tr.opt.catchNoneNow"
+msgstr "現在沒有要補的單"
+
+# 沒有交易所、主機重開後停住(B0):頁首狀態句,出口是〔連接交易所〕(設計簡化複看 §1;不再出〔解除暫停〕)
+msgid "tr.head.noVenue"
+msgstr "已暫停 · 還沒連接交易所"
+
+# 沿用金額那一態有策略看不出幣別、合計算不出來:不准啟動的原因(工程師稿,待設計師定)
+msgid "tr.reuse.noTotal"
+msgstr "有策略看不出幣別，算不出合計。到策略組合確認後再啟動。"
 
 # 框底:金額存好了、啟動那步沒送到(不是被拒);再按只送啟動
 msgid "tr.reroute.halfNotSent"

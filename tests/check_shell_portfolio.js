@@ -576,7 +576,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     // 0.1.58(spec 0158-catchup-intro §1.2):會下的單從說明句後面搬到選項的 list(另起一行),資料夠新才出;行為在 check_shell_start_box.js 跑
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
     // Wei 12-15 簡化稽核 #3:要下的單寫進補齊選項底下那一句(「現在買進 …」),不另起一行;舊 lib 單一鈕那條照舊接在 lines 最後
-    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\) : t\("tr\.opt\.catchNone"\),\n\s*list: null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
+    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
   { const rep = (venues, ex) => ({ venues, can_wait_start: true, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
@@ -940,8 +940,9 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
     S.includes('"pres.venue": "統一期貨"') && S.includes('"pres.venue": "President Futures"') && /if \(id === "president"\) return t\("pres\.venue"\);/.test(src)
     && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), gone = ["tr.unsaved", "tr.exchPositions", "tr.noPositions", "tr.net.foot", "tr.unmanaged", "tr.threshold", "tr.cloud.saveIdle", "tr.cloud.saveLag",
-    "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies"];
-  ok("退場的 key 兩語都刪了(設計稽核偏離 #8);還在用的 tr.onboard / tr.pick.noneChosen / tr.noStrategies 留著", gone.every((k) => S.indexOf('"' + k + '":') < 0) && ["tr.onboard", "tr.pick.noneChosen", "tr.noStrategies"].every((k) => S.indexOf('"' + k + '":') >= 0)); }
+    "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies", "tr.onboard"];
+  // tr.onboard(「再按上方解除暫停」)跟著 B0 的〔解除暫停〕一起退場(設計簡化複看 §1:B0 走沒連接交易所的霧)
+  ok("退場的 key 兩語都刪了(設計稽核偏離 #8、簡化複看 §1);還在用的 tr.pick.noneChosen / tr.noStrategies 留著", gone.every((k) => S.indexOf('"' + k + '":') < 0) && ["tr.pick.noneChosen", "tr.noStrategies"].every((k) => S.indexOf('"' + k + '":') >= 0)); }
 // Wei 10-14:「載入中」只留一個;第一次安裝引擎時講在等什麼(engine.js 的 ENG.snap = enginesetup 快照)
 { const ctx = vm.createContext({ t: (k) => k }); vm.runInContext(cutF(src, "trLoadingText"), ctx);
   const L = (env, snap) => { ctx.TR = { env }; ctx.ENG = { snap }; return vm.runInContext("trLoadingText()", ctx); };

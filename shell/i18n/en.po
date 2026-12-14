@@ -2157,8 +2157,6 @@ msgstr "Order History"
 msgid "tr.tab.set"
 msgstr "Settings"
 
-msgid "tr.onboard"
-msgstr "Connect a trading account, then press Release Pause above and set amounts."
 
 msgid "tr.onboard.cloud"
 msgstr "Order sizes are derived from your exchange equity, and this cloud machine has no exchange connected yet."
@@ -9784,25 +9782,32 @@ msgid "tr.head.needAmt"
 msgstr "Set amounts first"
 
 msgid "tr.reuse.plan"
-msgstr "Using the amounts from before you disconnected: {total} in total, trading on {venue}."
+msgstr "Using your amounts from before you disconnected: {total} in total, on {venue}."
 
-msgid "tr.reuse.planN"
-msgstr "Using the amounts from before you disconnected, trading on {venue}."
 
 msgid "tr.reuse.toPo"
-msgstr "Change in Portfolio"
+msgstr "Edit in Portfolio"
 
 msgid "tr.reuse.waitOnly"
-msgstr "No orders now; trading starts on the next new signal."
+msgstr "No orders now. Trading starts on the next signal."
 
 msgid "tr.opt.catchNow"
 msgstr "Now: {orders}"
 
 msgid "tr.opt.waitNow"
-msgstr "No orders now"
+msgstr "No orders until the signal flips"
 
 msgid "tr.opt.noOrdersNow"
 msgstr "No orders will be placed now."
+
+msgid "tr.opt.catchNoneNow"
+msgstr "Nothing to catch up on now"
+
+msgid "tr.head.noVenue"
+msgstr "Paused · No exchange connected"
+
+msgid "tr.reuse.noTotal"
+msgstr "Can't total the amounts: a strategy's currency is unknown. Check it in Portfolio, then start."
 
 msgid "tr.reroute.halfNotSent"
 msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."

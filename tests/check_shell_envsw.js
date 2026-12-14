@@ -477,7 +477,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && envHeadState(repAged(0.5, { last_ok_at: NOW + 3 * 3600e3 - 1000, fetched_at: NOW + 3 * 3600e3 - 1000 }), NOW + 3 * 3600e3) === "running");
   ok("R3 拿到之後又擱了很久也算進去(50 分鐘前的回報 + 擱了 20 分鐘);沒有 server_time 就只看連線那一條", envHeadState(repAged(50 / 60, { last_ok_at: NOW - 20 * MIN, fetched_at: NOW - 20 * MIN, server_time: (NOW - 20 * MIN) / 1000, reported_at: (NOW - 70 * MIN) / 1000 }), NOW) === "unknown"
     && envHeadState(repAged(2, { server_time: null }), NOW) === "running");
-  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); trPaintGoRel\(b0, b0\); return; \}/.test(fn("trPaintHead")) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
+  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); trPaintGoRel\(false\); return; \}/.test(fn("trPaintHead")) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
   // ── 稽核 N2:紅字看「多久沒成功」,不是畫面讀了幾次 ──
   const T = 1e12, snap = { transient: "OFFLINE", last_ok_at: T };
   ok("N2 同一份 snapshot 讀三次(一次網路抖動)不出紅字;超過三個週期才出;讀得到就收", [0, 16000, 32000].every((d) => envUnreachAlert(snap, T + d) === false) && envUnreachAlert(snap, T + ENV_UNREACH_MS + 1) === true
@@ -507,11 +507,12 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     ok("S5 雲端 noaccount:主鈕換回「連接交易所」(同一顆 #tr-connect);送出之後換成「已存到、等回報」那一態、沒有鈕",
       !/plan\.openWs/.test(ob) && /b\.id = "tr-connect"/.test(ob) && /const saved = TR\.env === "cloud" \? TR\.cxSaved : null, savedStale = trCxSavedStale\(saved, Date\.now\(\)\);/.test(ob) && /tr\.cloud\.cxSavedBn/.test(ob));
     // 批次 ② §6 / §8.4:那一句只講「還沒接交易所」+「這台電腦連的不會帶過來」,出口是下面那顆「前往工作頁」;不再寫「只能看」(啟動 / 暫停按得動了)
-    ok("雲端 noaccount:說明換成雲端專屬那兩句(這台電腦仍是 tr.onboard);不再講「只能看」",
-      /cloud \? t\("tr\.onboard\.cloud"\) \+ \(LANG === "zh" \? "" : " "\) \+ t\("tr\.cloud\.onboardExtra"\) : t\("tr\.onboard"\)/.test(ob)
+    // 這台電腦的 B0 改走霧(設計簡化複看 §1),pf-onboard 只剩雲端用:不再有 tr.onboard 那一支
+    ok("雲端 noaccount:說明換成雲端專屬那兩句(這台電腦走霧);不再講「只能看」",
+      /ob\.appendChild\(trEl\("p", "", t\("tr\.onboard\.cloud"\) \+ \(LANG === "zh" \? "" : " "\) \+ t\("tr\.cloud\.onboardExtra"\)\)\);/.test(ob) && /if \(!saved\) \{/.test(ob)
       && /"tr\.onboard\.cloud": "下單金額是從交易所的淨值算出來的，這台雲端主機還沒接交易所。"/.test(S) && /"tr\.onboard\.cloud": "Order sizes are derived from your exchange equity, and this cloud machine has no exchange connected yet\."/.test(S)
       && /"tr\.cloud\.onboardExtra": "[^"]*不會帶過來/.test(S) && /"tr\.cloud\.onboardExtra": "[^"]*doesn’t carry over/.test(S) && !/"tr\.onboard\.cloud": "[^"]*(只能看|can only view)/.test(S));
-    ok("這台電腦 noaccount 不變:填色的「選擇下單帳戶」(cx.title,同連接框標題)直接開連接框", /else \{\s*const b = trEl\("button", trNoAccountStopped\(trReport\(\)\) \? "btn-out" : "btn-fill", t\("cx\.title"\)\); b\.type = "button"; b\.id = "tr-connect"; b\.addEventListener\("click", \(\) => cxModalOpen\(b\)\); ob\.appendChild\(b\); \}/.test(ob));
+    ok("這台電腦 noaccount 不變:填色的「選擇下單帳戶」(cx.title,同連接框標題)直接開連接框;B0 也一樣(不再有解除暫停,設計簡化複看 §1)", /else \{\s*const b = trEl\("button", "btn-fill", t\("cx\.title"\)\); b\.type = "button"; b\.id = "tr-connect"; b\.addEventListener\("click", \(\) => cxModalOpen\(b\)\); ob\.appendChild\(b\); \}/.test(ob));
     // 批次 ②:整頁級的「只能看」退場(啟動 / 暫停按得動之後那一句就是假話);#tr-ro-note 這個槽留著給停機態的 .verdict 用
     ok("整頁級的唯讀說明不再畫;tr.ro.note / tr.ro.noteEmpty 都沒有人叫",
       /trPaintRoNote\(null\);/.test(src) && !/"tr\.ro\.note"|tr\.ro\.noteEmpty/.test(src)); }
