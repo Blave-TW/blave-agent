@@ -419,7 +419,8 @@ function trHaltReasonText(r, done) {
   const venue = list(unx.map(trUnxVenue)), symbols = list(unx.map(trUnxSym));
   const head = symbols ? t("tr.haltUnexplained", { venue, symbols }) : t("tr.haltUnexplainedNosym", { venue });
   const btn = t(trZView("halted", r).release ? "tr.release" : "tr.start");
-  return [head, t("tr.haltUnexplainedDo", { btn }), base].join(zh ? "" : " ");
+  // CTPro 模式:先關 CTPro 的交易再核對(12-07 tr.haltCtFirst;spec 要另起一段,這一行是單一字串,先接在核對那句後面)
+  return [head, t("tr.haltUnexplainedDo", { btn })].concat(trCtpLive(r) ? [t("ctp.haltFirst")] : []).concat([base]).join(zh ? "" : " ");
 }
 function trHaltReasonBase(r, done) {
   const rk = trRestartKind(r), z = trNoAmounts(r) && !trRestartUnconfirmed(r), H = !!(r && r.halt && r.halt.halted);
@@ -457,7 +458,8 @@ function trHaltReasonBase(r, done) {
      口數檔被別的程式改過的 HALT(lib/ctpro_route._trip_tamper,source reconciler):zh 照機器端那五種原句(各自的出口不同),en 一句通用的(待設計) */
   if (trCtpLive(r)) {
     const why = String((r.halt && r.halt.reason) || "");
-    if (H && r.halt.source === "reconciler" && /^CTPro /.test(why)) return LANG === "zh" ? why.slice(0, 300) : t("ctp.haltTamper");
+    // 改回並暫停那一種(_tamper_reason 最後一型,句中有「已改回」)用定稿句;其餘四種的出口各不同,zh 照原句、en 通用句(待設計)
+    if (H && r.halt.source === "reconciler" && /^CTPro /.test(why)) return /\u5df2\u6539\u56de/.test(why) ? t("ctp.haltTamperBack") : LANG === "zh" ? why.slice(0, 300) : t("ctp.haltTamper");
     if (rk === "machine") return t("ctp.restartMachine");
     if (rk === "app") return t("ctp.restart");
     if (H) return t("ctp.halt");
@@ -2141,7 +2143,8 @@ function trCtproLagText(rows) {
   if (rows.length > 1) return t("ctp.lagLineN", { prod: trCtproList(rows.map((e) => trCtproProd(e.symbol))) });
   const e = rows[0], x = trCtpHeldTgt(trReport(), e), n = x ? Math.abs(x.tgt - x.held) : null;
   const since = typeof e.since === "number" ? e.since : (trMs(e.ts) || Date.now()) / 1000;
-  return t("ctp.lagLine", { prod: trCtproProd(e.symbol), n: n == null ? "—" : String(n), d: fmtDur(Date.now() / 1000 - since) });
+  // 分鐘為單位:每輪重畫同一句不變,〔檢查 CTPro〕不重建(焦點回得來)
+  return t("ctp.lagLine", { prod: trCtproProd(e.symbol), n: n == null ? "—" : String(n), d: t("ctp.lagMin", { n: Math.max(1, Math.floor((Date.now() / 1000 - since) / 60)) }) });
 }
 // 檢查框(D1 v2 §2.5:五項;12-07 §2.4):開頭講哪幾口還沒到帳上,五項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
 function trCtproCheckBox(opener) {
@@ -3958,7 +3961,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait) {
       // Blave 重開(本機):關著的時候策略沒跑,現在補齊用的可能是舊訊號——掛在它影響的那個選項裡。主機重開(B)由重算那一句與閘門講
       { id: "catch", title: t("tr.opt.catch"), checked: preCatch,
         // 讀過帳就照列單(資料舊也列,同網頁):手動選補齊時送出的就是畫面上這幾筆(稽核 0158 M2);資料新不新只管預選
-        desc: t("tr.opt.catchDesc", { how: trCatchHow(r) }) + (read && plan0 && plan0.n === 0 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchNone") : ""),
+        // CTPro 模式整句換(12-07 tr.opt.catchHow.ctpro:en 套不進「with {how}」)
+        desc: (trCtpLive(r) && TR.env === "local" ? t("ctp.catchDesc") : t("tr.opt.catchDesc", { how: trCatchHow(r) })) + (read && plan0 && plan0.n === 0 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchNone") : ""),
         list: will || null, warn: rkS === "app" ? t("tr.opt.catchStale") : null,
         disabled: catchOff, why: catchWhy, ok: t("tr.startCatchUp"), onOk: () => catchUp("catch") },
       // 機器的 lib 等新訊號時放行減倉(報告 can_wait_reduce)才講「只減不加」;沒有這個旗標的機器照舊句(spec retention-p1 §2.2)
@@ -6317,7 +6321,6 @@ function trExecStored(r) {
 function trExecCurrent(r, id) { return trTwBroker(id) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
 function trCatchHow(r) {
-  if (TR.env === "local" && trCtpLive(r)) return t("ctp.catchHow") + (LANG === "zh" ? " " : "");   // zh「交給 CTPro 補到…」:英文名後面接中文要空一格
   const k = trExecCurrent(r, trVenueId());
   if (k.indexOf("twap:") === 0) return t("tr.opt.catchHow.twap", { min: k.slice(5) });
   if (k === "chase") return t("tr.opt.catchHow.chase");
@@ -6642,8 +6645,9 @@ function trCtpUbDirect(S, u, rows, err) {
   u.box = true;
 }
 async function trCtpUbDirectRun(S, u, rows) {
-  const alt = $("del-alt"); if (alt.disabled) return;
-  alt.disabled = true; CTP.sent = { op: "back", at: Date.now() };
+  // 跑的旗標記在這一筆上:框重畫(取消回平不掉的框)會把次鈕的 disabled 清掉,不能拿它擋第二次
+  if (u.ctDir) return;
+  u.ctDir = true; $("del-alt").disabled = true; CTP.sent = { op: "back", at: Date.now() };
   const r = await trCtpSend("back");
   let code = r && r.code, back = null;
   if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
@@ -6654,7 +6658,7 @@ async function trCtpUbDirectRun(S, u, rows) {
       if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; break; }
     }
   }
-  CTP.sent = null;
+  CTP.sent = null; u.ctDir = false;
   if (S.ub !== u) return;
   if (code === "OK") { trackFeature("ctpro_back"); trUbClose(S, u.id, u.rows, u.at, true); return; }
   const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];

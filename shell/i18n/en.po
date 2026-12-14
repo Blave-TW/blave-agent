@@ -2482,10 +2482,6 @@ msgstr "Trading just stopped. You can change order routing in a few minutes."
 msgid "ctp.retryRoute"
 msgstr "Trading is retrying after a crash. Press Pause Trading, then change order routing."
 
-# 啟動框補齊說明的 {how}(CTPro 模式;12-07 tr.opt.catchHow.ctpro)
-msgid "ctp.catchHow"
-msgstr "through CTPro"
-
 # 啟動框補齊列單第一筆(CTPro 模式;12-07 tr.opt.catchWillCt)
 msgid "ctp.catchWill"
 msgstr "CTPro will {side} {sym} {n}"
@@ -2633,6 +2629,22 @@ msgstr "Close at Market and Disconnect"
 # 設定框第 3 步:螢幕太矮、縮放大於 100%(D1 v2 §2.2 ct.small)
 msgid "ctp.small"
 msgstr "On this screen, CTPro’s “建立或加入群組” button is cut off at the bottom. Lower the display scale to see it."
+
+# 啟動框補齊說明(CTPro 模式;12-07 tr.opt.catchHow.ctpro,en 整句)
+msgid "ctp.catchDesc"
+msgstr "CTPro catches up to the current signal now; you may join mid-trade."
+
+# 頁首原因行:口數檔被改過、已改回並暫停(12-07 tr.haltCtTamper)
+msgid "ctp.haltTamperBack"
+msgstr "A lot file was changed outside Blave, so Blave restored it and paused. Turn off “交易進行中” (trading on) in CTPro before checking."
+
+# 頁首原因行:帳戶對不上那兩句後面(12-07 tr.haltCtFirst)
+msgid "ctp.haltFirst"
+msgstr "Turn off “交易進行中” (trading on) in CTPro first."
+
+# 沒跟上那句的 {d}:幾分鐘(待設計)
+msgid "ctp.lagMin"
+msgstr "{n} min"
 
 # 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
 msgid "ctp.smallB"

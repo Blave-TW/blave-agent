@@ -209,7 +209,7 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       && fill(ST.en["tr.opt.catchDesc"], { how: ST.en["tr.opt.catchHow.market"] }) === "Catches up to the current signal now with market orders; you may join mid-trade."
       && !/tr\.opt\.(catchDesc|waitDesc|catchHow\.\w+)Real/.test(S + trade)
       && fill(ST.zh["tr.opt.catchDesc"], { how: fill(ST.zh["tr.opt.catchHow.twap"], { min: 30 }) }).startsWith("現在用 TWAP 30 分鐘分批補到目前訊號")
-      && /desc: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)/.test(trade)); }
+      && /: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)\)/.test(trade)); }   // CTPro 模式整句另換(check_shell_ctpro.js)
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

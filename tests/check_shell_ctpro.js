@@ -200,7 +200,7 @@ const mkCtx = (brokers) => {
     ok("2 沒跟上:開關空、沒有路徑不算;開關空但這台走 CTPro 照算(Wei 12-14)", shut.lagRows(Object.assign({}, R, { ctpro_local: {} })).length === 0 && shut.lagRows(R).length === 1);
     on.trReport = () => R; on.trCtpRoute = (r) => r.ctpro_local.route; on.TR_BAGS = { local: { st: { report: R } } };
     const lt = on.lagText([Object.assign({}, L[0], { since: Date.now() / 1000 - 60 })]);
-    ok("2 沒跟上那句:還差幾口＝寫進檔案的目標減帳上(每輪讀),時長從 since 算", /^ctp\.lagLine\{"prod":"tr\.txfProd\.tmf","n":"2","d":"6[01]s"\}$/.test(lt), lt);
+    ok("2 沒跟上那句:還差幾口＝寫進檔案的目標減帳上(每輪讀),時長從 since 算", /^ctp\.lagLine\{"prod":"tr\.txfProd\.tmf","n":"2","d":"ctp\.lagMin\{\\"n\\":1\}"\}$/.test(lt), lt);
     ok("2 沒跟上那句:好幾個商品只列名(待設計)", /^ctp\.lagLineN\{"prod":"tr\.txfProd\.mxfctp\.listAndtr\.txfProd\.tmf"\}$/.test(on.lagText([lg("MXF", 1), lg("TMF", 2)])));
     on.checkBox("opener"); const cb = on.boxes.pop();
     ok("2 〔檢查 CTPro〕的框:開頭講哪幾口沒到帳、五項(檔名、資料夾照路徑檔)、最後手動平倉提醒、一顆〔關閉〕",
@@ -243,7 +243,7 @@ const mkCtx = (brokers) => {
       && c.live({ ctpro_local: { route: null } }) === null && c.live(null) === null && c.live({ ctpro_local: { route: { on: true, venue: 1 } } }) === null);
     const st = tradeSrc.slice(tradeSrc.indexOf("function trStartNotes("), tradeSrc.indexOf("function trStartNotes(") + 400);
     ok("2 啟動框:只有這台電腦、這台走 CTPro 才換;補齊的「怎麼下」與第一筆主詞、等新訊號那句跟著換",
-      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /if \(TR\.env === "local" && trCtpLive\(r\)\) return t\("ctp\.catchHow"\) \+ \(LANG === "zh" \? " " : ""\);/.test(tradeSrc)
+      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /desc: \(trCtpLive\(r\) && TR\.env === "local" \? t\("ctp\.catchDesc"\) : t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)\)/.test(tradeSrc)
       && /t\(i \? "tr\.opt\.catchWillMore" : ct \? "ctp\.catchWill" : "tr\.opt\.catchWill", o\)/.test(tradeSrc) && !!st);
     // 頁首原因行:把 CTPro 那段拿出來跑
     const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpLive(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));
@@ -251,12 +251,16 @@ const mkCtx = (brokers) => {
       return vm.runInContext("(function (r, rk, H) {\n" + blk + "\nreturn 'generic'; })", x)(r, rk, !!(r.halt && r.halt.halted)); };
     const RT = { ctpro_local: { route: { on: true, venue: "capital" } } };
     const tam = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，到這裡。";
+    const back = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。";
     ok("2 原因行:走 CTPro 暫停中 → ctp.halt;Blave 重開 → ctp.restart;電腦重開 → ctp.restartMachine",
       hr(Object.assign({ halt: { halted: true, source: "web", reason: "desktop ui" } }, RT), null) === "ctp.halt" && hr(RT, "app") === "ctp.restart" && hr(RT, "machine") === "ctp.restartMachine");
     ok("2 原因行:口數檔被改的 HALT,zh 照機器端原句(各種出口不同)、en 一句通用的",
       hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: tam } }, RT), null) === tam
       && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: tam } }, RT), null, "en") === "ctp.haltTamper"
-      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: "positions read back empty" } }, RT), null) === "ctp.halt");
+      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: "positions read back empty" } }, RT), null) === "ctp.halt"
+      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: back } }, RT), null) === "ctp.haltTamperBack"
+      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: back } }, RT), null, "en") === "ctp.haltTamperBack");
+    ok("2 原因行:帳戶對不上那兩句後面,走 CTPro 才接「先關 CTPro 的交易」", /\[head, t\("tr\.haltUnexplainedDo", \{ btn \}\)\]\.concat\(trCtpLive\(r\) \? \[t\("ctp\.haltFirst"\)\] : \[\]\)\.concat\(\[base\]\)/.test(tradeSrc));
     ok("2 原因行:沒走 CTPro(路徑關著)照舊句", hr({ halt: { halted: true, source: "web" }, ctpro_local: { route: { on: false, venue: "capital" } } }, null) === "generic");
     // 暫停框
     on.TR_BAGS = { local: { st: { report: {} } } };
@@ -308,8 +312,9 @@ const mkCtx = (brokers) => {
       alt.disabled = false; lastBack = { code: "MISMATCH", rows: [{ root: "TMF", book: 2, held: 1 }, { root: "MXF", book: 0, held: 0 }] }; await c.dirRun(S, u, u.rows);
       const eb = c.boxes.pop();
       ok("2 back 被擋(帳本跟帳上對不上):不平倉,框裡講哪個商品對不上", closes.length === 0 && /ctp\.backBlock\{"prod":"tr\.txfProd\.tmf","a":"\+2","b":"\+1"\}/.test(eb.lines.join("|")) && eb.lines.length === 2, eb.lines);
-      alt.disabled = true; sent.length = 0; await c.dirRun(S, u, u.rows);
-      ok("2 已經在跑(次鈕停用中)再按不重送", sent.length === 0);
+      alt.disabled = false; u.ctDir = true; sent.length = 0; await c.dirRun(S, u, u.rows);
+      ok("2 已經在跑(這一筆記著)再按不重送——就算框重畫把次鈕的 disabled 清掉", sent.length === 0);
+      u.ctDir = false;
       alt.disabled = false; lastBack = { code: "NOT_HALTED" }; S.ub = null; await c.dirRun(S, u, u.rows);
       ok("2 跑完時這一筆已經不在(解除完了或換一筆):不再開框、不平倉", closes.length === 0 && c.boxes.length === 0);
     })());
