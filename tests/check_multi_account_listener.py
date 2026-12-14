@@ -596,10 +596,20 @@ for f in ("manager/accounts.json", "state/HALT"):
 shutil.rmtree(P("state", "accounts"), ignore_errors=True)
 SIN = {"sinopac_api_key": "pw:fp", "sinopac_secret_key": "pw:secret", "sinopac_ca_passwd": "pw:ca",
        "sinopac_person_id": "pw:id", "sinopac_ca_path": "/x/sinopac.pfx"}
-check(cl.broker_store_args("sinopac", SIN) == {"env": SIN}, "L0 one account: 永豐's connect flow binds as before")
-run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
-args = cl.broker_store_args("sinopac", SIN)
-check(args.get("account") == "new" and args.get("venue") == "sinopac", "L1 several: 永豐 is added as an account", args)
+check(cl.broker_store_args("sinopac", SIN) == {"env": SIN},
+      "L0 one account, no `account` (an app from before accounts): 永豐 binds as before")
+check(cl.broker_store_args("sinopac", SIN, "new") == {"env": SIN, "venue": "sinopac", "account": "new"},
+      "L0 one account, account \"new\": added as an account of its own, multi-account or not (coexist spec S2)")
+import sinopac_connect  # noqa: E402
+_g, _s = sinopac_connect.gate, sinopac_connect.start_step
+sinopac_connect.gate, sinopac_connect.start_step = (lambda: None), (lambda cmd, job, d: "started")
+try:
+    r = sinopac_connect.dispatch("sinopac_pfx", {"key_id": "0" * 32, "envelope": {
+        "v": 1, "alg": __import__("capital_connect").ALG, "ek": "e", "iv": "i", "ct": "c"}}, object)
+except ValueError as e:
+    r = e
+sinopac_connect.gate, sinopac_connect.start_step = _g, _s
+check(r == "started", "L0 one account: sinopac_pfx with no account starts as before (no UPDATE_APP)", r)
 
 
 def store(a):
@@ -612,19 +622,37 @@ def store(a):
         sinopac_service._PENDING["env"] = None
 
 
-# the connect flow's own store (runtime/sinopac_service.store): vault and certificate, then the bind
+# the connect flow's own store (runtime/sinopac_service.store): vault and certificate, then the bind — on a
+# machine with Binance only, with the command's account "new" (coexist spec S2: Binance stays as it is)
 BUNDLE = {"api_key": "ak", "secret_key": "sk", "ca_password": "cp", "person_id": "A1", "live": False}
 try:
-    r = sinopac_service.store(BUNDLE, b"PFX", local=False, workspace=WS)
+    r = sinopac_service.store(BUNDLE, b"PFX", local=False, workspace=WS, account="new")
 except Exception as e:
     r = e
 sid = next((a for a in ((read("manager", "accounts.json") or {}).get("accounts") or {}) if a.startswith("sinopac")), None)
 env_text = open(P(".env")).read()
 SIN = {k: v for k, v in (l.split("=", 1) for l in env_text.splitlines() if l.startswith("sinopac_"))}
 check(not isinstance(r, Exception) and isinstance(sid, str) and sid.startswith("sinopac__a") and "sinopac_api_key=" + sinopac_service.PW_PREFIX in env_text
-      and "SINOPAC__A" not in env_text and "BINANCE_API_KEY=b-key" in env_text
+      and "SINOPAC__A" not in env_text and "BINANCE_API_KEY=b-key" in env_text and not os.path.exists(P("state", "HALT"))
       and (read("state", "accounts", sid, "HALT") or {}).get("source") == "account_added",
-      "L1 its keys under their fixed names, its own pause, the others untouched", (r, env_text))
+      "L1 Binance + 永豐 (S2): its keys under their fixed names, its own pause; Binance not evicted, no machine HALT",
+      (r, env_text))
+run("credentials", {"venue": "okx", "env": OKX("o-key-2"), "account": "new"})
+r = None
+try:
+    cl.broker_store_args("sinopac", SIN)
+except ValueError as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("UPDATE_APP"),
+      "L1 several accounts, no `account` (an old app): UPDATE_APP — its bind would evict the others", r)
+for other in ("okx__a2", "sinopac__a99"):
+    r = None
+    try:
+        cl.broker_store_args("sinopac", SIN, other)
+    except ValueError as e:
+        r = e
+    check(isinstance(r, ValueError) and str(r).startswith("ACCOUNT_MISMATCH"),
+          f"L1 an account that is not 永豐's here ({other}): ACCOUNT_MISMATCH", r)
 check((cl._account_rows().get(sid) or {}).get("bound") is True and "sinopac" not in cl._account_rows(),
       "L1 the fixed-name keys are the listed account's (no second bare sinopac)", cl._account_rows())
 before = snap()
@@ -645,7 +673,41 @@ check(isinstance(r, ValueError) and str(r).startswith("OS_UNSUPPORTED") and snap
 r = run("credentials", {"venue": "paper", "env": {"PAPER_API_KEY": "paper", "PAPER_SECRET_KEY": "paper"},
                         "account": "new"})
 check(isinstance(r, dict) and str(r.get("account", "")).startswith("paper__a"), "L3 paper is added beside them", r)
-check(cl.broker_store_args("sinopac", SIN).get("account") == sid, "L3 永豐 reconnected: its own account rekeyed")
+check(cl.broker_store_args("sinopac", SIN, sid).get("account") == sid, "L3 永豐 reconnected with its own id: rekeyed")
+import sinopac_connect  # noqa: E402
+import capital_connect  # noqa: E402
+ENV_OK = {"key_id": "0" * 32, "envelope": {"v": 1, "alg": capital_connect.ALG, "ek": "e", "iv": "i", "ct": "c"}}
+real_gate, real_step = sinopac_connect.gate, sinopac_connect.start_step
+sinopac_connect.gate = lambda: None
+STEPS = []
+sinopac_connect.start_step = lambda cmd, job, d: STEPS.append(job) or "started"
+try:
+    r = sinopac_connect.dispatch("sinopac_pfx", dict(ENV_OK), object)
+except ValueError as e:
+    r = e
+check(isinstance(r, ValueError) and str(r).startswith("UPDATE_APP") and not STEPS,
+      "L3 sinopac_pfx with no account on several accounts: UPDATE_APP before anything starts", r)
+GOT = []
+real_open, real_store_cert = sinopac_connect.open_envelope, sinopac_connect.store_cert
+sinopac_connect.open_envelope = lambda k, e, p: (b"PFX", dict(BUNDLE))
+sinopac_connect.store_cert = lambda pfx, b, local, push=None, account=None: GOT.append(account) or {}
+r = sinopac_connect.dispatch("sinopac_pfx", dict(ENV_OK, account=sid), object)
+STEPS[-1]()
+check(r == "started" and GOT == [sid], "L3 sinopac_pfx {account}: the command's account reaches the store", (r, GOT))
+for bad in ({"account": "Bad!"}, {"account": 5}):
+    try:
+        r = sinopac_connect.dispatch("sinopac_pfx", dict(ENV_OK, **bad), object)
+    except ValueError as e:
+        r = e
+    check(isinstance(r, ValueError) and str(r).startswith("BAD_ARGS"), f"L3 sinopac_pfx with a bad account {bad}: BAD_ARGS", r)
+try:
+    capital_connect.check_pfx_args(dict(ENV_OK, account="new"))
+    r = None
+except ValueError as e:
+    r = e
+check(isinstance(r, ValueError), "L3 群益／統一's pfx args still take no account", r)
+sinopac_connect.gate, sinopac_connect.start_step = real_gate, real_step
+sinopac_connect.open_envelope, sinopac_connect.store_cert = real_open, real_store_cert
 write("state/accounts/sinopac/HALT", {"reason": "worker", "source": "reconciler"})
 run("resume", {})
 check(not os.path.exists(P("state", "accounts", "sinopac", "HALT")),

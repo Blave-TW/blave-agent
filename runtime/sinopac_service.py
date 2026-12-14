@@ -124,7 +124,7 @@ def _write_private(path, data):
         f.write(data)
 
 
-def store(bundle, pfx, local=False, workspace=None):
+def store(bundle, pfx, local=False, workspace=None, account=None):
     """Bind 永豐 from a checked bundle {api_key, secret_key, person_id, ca_password, live} and the
     certificate bytes (opened with the CA password by the caller, before this). Certificate (and on
     a cloud box the vault) first, then .env through _cmd_credentials; a failure there drops the
@@ -149,7 +149,7 @@ def store(bundle, pfx, local=False, workspace=None):
         _PENDING["env"] = env
         try:
             # several accounts: added as an account of its own (or its own one rekeyed), never evicting
-            args = command_listener.broker_store_args("sinopac", env)
+            args = command_listener.broker_store_args("sinopac", env, account)
             if "account" in args:
                 command_listener._in_workspace(command_listener._cmd_credentials, args, _channel=True)
             else:

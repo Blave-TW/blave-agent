@@ -489,10 +489,15 @@ def _b64(s, what):
         _refuse("ENVELOPE_INVALID", f"{what} is not base64")
 
 
-def check_pfx_args(args):
-    """Shape only (the api checks the same); runs before a Deferred is built."""
-    if not isinstance(args, dict) or set(args) != {"key_id", "envelope"}:
+def check_pfx_args(args, account_ok=False):
+    """Shape only (the api checks the same); runs before a Deferred is built. account_ok: an optional
+    `account` ("new" or an account id) — 永豐's connect flow on a machine with several accounts."""
+    keys = {"key_id", "envelope"} | ({"account"} if account_ok and isinstance(args, dict) and "account" in args else set())
+    if not isinstance(args, dict) or set(args) != keys:
         _refuse("BAD_ARGS", "needs key_id and envelope")
+    if "account" in keys and not (args["account"] == "new" or (
+            isinstance(args["account"], str) and re.fullmatch(r"[a-z0-9]{2,20}(__a[0-9]{1,3})?", args["account"]))):
+        _refuse("BAD_ARGS", "bad account")
     if not isinstance(args["key_id"], str) or not re.fullmatch(r"[0-9a-f]{32}", args["key_id"]):
         _refuse("BAD_ARGS", "bad key_id")
     env = args["envelope"]

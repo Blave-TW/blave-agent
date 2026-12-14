@@ -53,7 +53,7 @@ def check(cond, msg, detail=None):
 cl = types.ModuleType("command_listener")
 cl._local_child_env = lambda **extra: dict(os.environ, **extra)
 cl._child_kw = lambda **kw: dict({"stdin": subprocess.DEVNULL}, **kw)
-cl.broker_store_args = lambda venue, env: {"env": env}   # a machine with one account: the bind as before
+cl.broker_store_args = lambda venue, env, account=None: {"env": env}   # one account, no `account`: the bind as before
 sys.modules["command_listener"] = cl
 
 import sinopac_local as sl  # noqa: E402

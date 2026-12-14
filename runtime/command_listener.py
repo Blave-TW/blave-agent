@@ -1949,14 +1949,23 @@ def _one_per_machine(venue):
     return venue == "paper" or _fixed_names(venue)
 
 
-def broker_store_args(venue, env):
-    """The credentials args a TW broker's connect flow binds with (runtime/sinopac_service.store): on a
-    machine with several accounts the broker is an account of its own — the one it already is, else a new
-    one (its pause on until the user starts it); on a machine with one, the bind as before."""
-    if not _multi_account():
-        return {"env": env}
+def broker_store_args(venue, env, account=None):
+    """The credentials args a TW broker's connect flow binds with (runtime/sinopac_service.store).
+    `account` = the command's (api feat/multi-account-tw-api): "new" adds the broker as an account of its own
+    beside whatever is bound, one account or several (coexist spec S2: Binance stays as it is); its own id
+    replaces its key, and an id that is not the broker's account here is refused (ACCOUNT_MISMATCH). None
+    (an app from before accounts): the bind as before on a machine with one account, UPDATE_APP on several."""
     bound = [a for a, r in _account_rows().items() if r.get("bound") and venue_traits.venue_of(a) == venue]
-    return {"env": env, "venue": venue, "account": bound[0] if bound else "new"}
+    if account is None:
+        if _multi_account():
+            raise ValueError(UPDATE_APP_REFUSAL)
+        return {"env": env}
+    if account == "new":
+        return {"env": env, "venue": venue, "account": "new"}
+    if bound != [account]:
+        raise ValueError(f"ACCOUNT_MISMATCH: {account} is not this machine's {venue} account"
+                         f" ({bound[0] if bound else 'none bound'})")
+    return {"env": env, "venue": venue, "account": account}
 
 
 def _new_account_refusal(venue, rows):
