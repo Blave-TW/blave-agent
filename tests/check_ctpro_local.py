@@ -79,7 +79,9 @@ def lib_inline(op, venue):
 
 
 ctl._run_lib = lib_inline
-ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw)
+ABSENT = [False]
+ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw,
+                                        reconciler_absent=lambda: ABSENT[0], _local_child_env=lambda: dict(os.environ))
 red = 0
 
 
@@ -152,6 +154,10 @@ check(send({"op": "check", "x": 1})[1] == "BAD_ARGS" and send({"op": "folder"})[
 pause(False)
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "NOT_HALTED" and route() is None,
       "1 trading not paused: NOT_HALTED, no route written")
+ABSENT[0] = True
+check(send({"op": "check"})[1] == "NO_ROUTE",
+      "1 never started (no HALT, no reconciler): let through (the setup's own checks answer) — D2 e2 必改 5")
+ABSENT[0] = False
 pause()
 check(send({"op": "check"})[1] == "NO_ROUTE", "1 check before a folder: NO_ROUTE")
 

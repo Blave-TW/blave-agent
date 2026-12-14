@@ -4,7 +4,8 @@
 One command only the app's main process sends (local_daemon.LOCAL_ONLY, shell/daemon.js
 MAIN_ONLY_COMMANDS). This module owns <base>/credentials/ctpro_route.json — the agent cannot read or
 write it (runtime/agent_turn) and the order libs fail closed on it (lib/ctpro_route.routed). Every op
-runs only while trading is paused (state/HALT): the route never changes under a running reconciler.
+runs only while trading is paused (state/HALT) or no reconciler runs at all: the route never changes under a
+running reconciler.
 
   folder  {venue, folder}: the signal folder, refused when the agent, a sync client or the network can
           reach it (spec §5.7). Writes the route with `on: false`; another folder or broker drops Blave's
@@ -60,7 +61,15 @@ def _cl():
 
 
 def _halted():
-    return os.path.exists(os.path.join(WORKSPACE, "state", "HALT"))
+    """Paused, or no reconciler at all: a workspace never started has no state/HALT (nothing trips it on bind), and
+    nothing sends orders there either — the first-time CTPro setup must not wait for a pause button it cannot see
+    (D2 review e2 必改 5). A running reconciler without HALT is trading: refused."""
+    if os.path.exists(os.path.join(WORKSPACE, "state", "HALT")):
+        return True
+    try:
+        return _cl().reconciler_absent() is True
+    except Exception:
+        return False
 
 
 def read_route():

@@ -2398,6 +2398,34 @@ msgstr "CTPro disabled these strategies. They now ignore lot changes, including 
 msgid "ctp.off3N"
 msgstr "The “狀態” (status) switch on the “策略” (strategies) page still looks on, but they are disabled."
 
+# 停用框恢復步驟 1(第 0 關跟指示同一行、主墨)
+msgid "ctp.rec1"
+msgstr "In the top-left corner, press “交易進行中” to switch to “已停止交易” (trading off). Re-enabling with trading on may place an order."
+
+# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)
+msgid "ctp.rec2"
+msgstr "On the home page’s strategy area, press “清” (list) on the row of {file}’s group. Not “清倉” (liquidate) in the account area."
+
+# 恢復步驟 2 小字(多檔才出)
+msgid "ctp.rec2subN"
+msgstr "Repeat steps 2 and 3 for each group"
+
+# 停用框恢復步驟 3
+msgid "ctp.rec3"
+msgstr "Check {file}, right-click, and choose “【恢復】手動恢復異常狀態” (restore abnormal state)"
+
+# 恢復步驟 3 小字:做對了會看到什麼
+msgid "ctp.rec3sub"
+msgstr "Its status turns to a green check"
+
+# 停用框恢復步驟 4
+msgid "ctp.rec4"
+msgstr "Back on the home page, check the group’s position matches Blave’s target lots"
+
+# 停用框恢復步驟 5
+msgid "ctp.rec5"
+msgstr "In the top-left corner, press “已停止交易” to switch back to “交易進行中” (trading on)"
+
 # 設定 › 送單:區標題與選單名
 msgid "ctp.route"
 msgstr "Order Routing"
@@ -2642,21 +2670,13 @@ msgstr "Disabled in CTPro"
 msgid "ctp.off3"
 msgstr "The “狀態” (status) switch on the “策略” (strategies) page still looks on, but the strategy is disabled."
 
-# 停用框 ④(主墨):只在連續下單時出;廠商回覆恢復步驟後換成 1–3 步、這句拿掉(TODO ctpro-vendor)
-msgid "ctp.offWait"
-msgstr "Nothing we’ve tried brings this strategy back yet. Please contact us."
-
-# 停用框 ⑤(.cf-note):停用時想自己平倉的人先做什麼
-msgid "ctp.chkManual"
-msgstr "Before closing it yourself, turn off “交易進行中” (trading on), or CTPro may reopen it."
-
 # 事件列與本機通知標題:CTPro 停用了訊號檔(P1)
 msgid "ctp.evOff"
 msgstr "CTPro disabled {file}"
 
 # 事件列停用那列的附註
 msgid "ctp.evOffNote"
-msgstr "{prod} no longer follows lot changes, including exits. Please contact us."
+msgstr "{prod} no longer follows lot changes, including exits."
 
 # 本機通知內文:事件列附註的第一句
 msgid "ctp.notifOffNote"

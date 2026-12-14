@@ -2061,9 +2061,9 @@ function trCtproOffBox(opener) {
   });
   if (churn) lines.push(t(many ? "ctp.off3N" : "ctp.off3"));
   const extra = document.createDocumentFragment();
-  // TODO(ctpro-vendor): 廠商回覆恢復步驟後換成 1–3 步的 .pres-todo,ctp.offWait 同時拿掉(D1 v2 §2.3 ④)
-  if (churn) extra.appendChild(trEl("p", "cf-ink", t("ctp.offWait")));
-  extra.appendChild(trEl("p", "cf-note", t("ctp.chkManual")));
+  // 廠商的恢復步驟(12-14 在模擬環境、交易關著時實測可用;D2 稽核二必改 1)。只在連續下單時出:別的原因的停用沒測過【恢復】有沒有用
+  const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
+  if (churn) extra.appendChild(caplTodo([[t("ctp.rec1")], [t("ctp.rec2", { file: files }), many ? t("ctp.rec2subN") : null], [t("ctp.rec3", { file: files }), t("ctp.rec3sub")], [t("ctp.rec4")], [t("ctp.rec5")]]));
   const file = rows.map((e) => "Blave_" + e.symbol).join(t("ctp.listSep"));
   confirmBox({ title: t("ctp.offTitle", { file }), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
@@ -2079,6 +2079,8 @@ const trCtpRoute = (r) => { const c = trCtpInfo(r); return c && c.route && typeo
 function trCtpOn(r, venue) { const rt = trCtpRoute(r); return !!rt && rt.on === true && rt.venue === venue; }
 function trCtpShown(id) { return TR.env === "local" && window.blave.platform === "win32" && trCtproOn(id); }
 const trCtpHalted = (r) => !!(r && r.halt && r.halt.halted);
+// 能改送單:已暫停,或下單程式根本沒在跑(從沒按過〔啟動下單〕的 workspace 沒有 HALT 檔;runtime ctpro_local._paused 同一個判斷)
+const trCtpPaused = (r) => trCtpHalted(r) || trExecState(TR.st) === "dead";
 const trCtpSign = (n) => (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : "0");
 // 上一步的結果:送出之後(sent)才算,早於送出的那份是舊的
 function trCtpLast(op) {
@@ -2105,7 +2107,7 @@ function trCtproSection(box, r, id) {
   sel.addEventListener("change", () => {
     const want = sel.value;
     // 只有暫停中能改(同「自訂,跟 agent 說」選了會彈回):下單中選了 → 彈回、下一行講原因
-    if (!trCtpHalted(trReport())) { sel.value = on ? "c" : "d"; TR.ctpNote = true; TR.sig.set = null; trPaintSet(); srSay(t("ctp.needPause")); return; }
+    if (!trCtpPaused(trReport())) { sel.value = on ? "c" : "d"; TR.ctpNote = true; TR.sig.set = null; trPaintSet(); srSay(t("ctp.needPause")); return; }
     TR.ctpNote = false; sel.value = on ? "c" : "d";
     if (want === "c" && !on) trCtpOpen(sel, id);
     else if (want === "d" && on) trCtpBack(sel);
@@ -2255,7 +2257,7 @@ function trCtpAsk(row) {
   autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(before);
 }
 /* 部位表 CTPro 模式(D1 v2 §2.3、12-07 §2.3):差額不上買賣的綠紅,顏色只留給出事;優先序 停用 > 沒跟上 > 等 CTPro;
-   暫停中只灰字(檔案沒改,CTPro 不會去補);「只減不加」在前(那一格已經掛了就不再寫等 CTPro)。寫入時間只在差額不是 0 的列出 */
+   暫停中照常判斷;「只減不加」在前(那一格已經掛了就不再寫等 CTPro)。寫入時間只在差額不是 0 的列出 */
 function trCtpCells(sym, d, tc, dc, waitMarked) {
   const r = trReport(), id = trVenueId();
   if (!trCtproOn(id) || !trCtpOn(r, id)) return;
@@ -2269,11 +2271,11 @@ function trCtpCells(sym, d, tc, dc, waitMarked) {
   const errs = Array.isArray(r.order_errors) ? r.order_errors : [];
   const off = trCtproOffRows(r).some((e) => e.symbol === root);
   const lag = !off && errs.some((e) => e && e.kind === "ctpro_lag" && !trCtproOff(e) && e.released !== true && e.exchange === id && e.symbol === root);
-  const paused = trCtpHalted(r);
   [...dc.querySelectorAll(".sub")].forEach((x) => { if (!waitMarked) x.remove(); });
   if (off || lag) { dc.className = "n ct-bad"; dc.appendChild(trEl("span", "sub ct-sub", t(off ? "ctp.offCt" : "ctp.lagCt"))); return; }
   dc.className = "n hold";
-  if (!paused && !waitMarked) dc.appendChild(trEl("span", "sub ct-sub", t("ctp.waitCt")));
+  // 暫停中照樣掛:Blave 不再改檔,但 CTPro 照最後寫的口數守著,交易開著就會去補這一段(D2 稽核二必改 3)
+  if (!waitMarked) dc.appendChild(trEl("span", "sub ct-sub", t("ctp.waitCt")));
 }
 // ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
 function trCtpBack(opener, code, rows) {

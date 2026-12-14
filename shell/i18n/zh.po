@@ -2421,6 +2421,34 @@ msgstr "CTPro 停用了這些策略，之後口數改了它們不會跟，平倉
 msgid "ctp.off3N"
 msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
 
+# 停用框恢復步驟 1(第 0 關跟指示同一行、主墨)
+msgid "ctp.rec1"
+msgstr "左上角按「交易進行中」，切到「已停止交易」。開著恢復可能直接下單。"
+
+# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)
+msgid "ctp.rec2"
+msgstr "首頁策略區，在 {file} 的群組那一列按「清」。不是帳戶區的「清倉」。"
+
+# 恢復步驟 2 小字(多檔才出)
+msgid "ctp.rec2subN"
+msgstr "有幾個群組，第 2、3 步就做幾次"
+
+# 停用框恢復步驟 3
+msgid "ctp.rec3"
+msgstr "勾選 {file}，按右鍵選「【恢復】手動恢復異常狀態」"
+
+# 恢復步驟 3 小字:做對了會看到什麼
+msgid "ctp.rec3sub"
+msgstr "狀態會變成綠色打勾"
+
+# 停用框恢復步驟 4
+msgid "ctp.rec4"
+msgstr "回首頁，確認群組的部位跟 Blave 的目標口數一樣"
+
+# 停用框恢復步驟 5
+msgid "ctp.rec5"
+msgstr "左上角按「已停止交易」，切回「交易進行中」"
+
 # 設定 › 送單:區標題與選單名
 msgid "ctp.route"
 msgstr "送單"
@@ -2665,21 +2693,13 @@ msgstr "CTPro 已停用"
 msgid "ctp.off3"
 msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
 
-# 停用框 ④(主墨):只在連續下單時出;廠商回覆恢復步驟後換成 1–3 步、這句拿掉(TODO ctpro-vendor)
-msgid "ctp.offWait"
-msgstr "目前試過的做法都救不回這個策略，請聯繫我們。"
-
-# 停用框 ⑤(.cf-note):停用時想自己平倉的人先做什麼
-msgid "ctp.chkManual"
-msgstr "自己去平倉前，先關掉「交易進行中」，不然 CTPro 可能開回來。"
-
 # 事件列與本機通知標題:CTPro 停用了訊號檔(P1)
 msgid "ctp.evOff"
 msgstr "CTPro 停用了 {file}"
 
 # 事件列停用那列的附註
 msgid "ctp.evOffNote"
-msgstr "{prod}不會再跟口數，平倉也一樣。請聯繫我們。"
+msgstr "{prod}不會再跟口數，平倉也一樣。"
 
 # 本機通知內文:事件列附註的第一句
 msgid "ctp.notifOffNote"

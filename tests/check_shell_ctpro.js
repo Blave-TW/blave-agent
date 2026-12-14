@@ -65,6 +65,7 @@ const mkCtx = (brokers) => {
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
   vm.createContext(c);
   c.trVenueIds = (r) => Object.keys((r && r.venues) || {});
+  c.caplTodo = (items) => Object.assign(el("ol", "pres-todo"), { items: items.map(([a, b]) => [typeof a === "string" ? a : a.text, b || null]) });
   c.trLiveEntry = (r, id) => (r && r.live && r.live[id]) || null;
   c.trTwFutCanon = (k) => ({ TM2701: "TMF", MTX2701: "MXF" })[k] || k;
   c.trSigned = (p) => (p.side === "short" ? -p.size : p.size);
@@ -91,8 +92,10 @@ const mkCtx = (brokers) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: {} } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); let bx = on.boxes.pop();
   const extraText = (b) => b.extra.kids.map((k) => k.className + "|" + k.text);
-  ok("2 停用框(連續下單):①off1 ③off3,④ offWait 主墨、⑤ chkManual 最淡;只有一顆〔關閉〕",
-    J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && J(extraText(bx)) === J(["cf-ink|ctp.offWait", "cf-note|ctp.chkManual"]) && bx.single === true && bx.ok === "set.close"
+  const steps = (b) => { const ol = b.extra.kids.find((k) => k.className === "pres-todo"); return ol ? ol.items : null; };
+  ok("2 停用框(連續下單):①off1 ③off3,接廠商恢復五步(.pres-todo);不再有「救不回」與 chkManual;只有一顆〔關閉〕",
+    J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && J(steps(bx)) === J([["ctp.rec1", null], ['ctp.rec2{"file":"Blave_TMF"}', null], ['ctp.rec3{"file":"Blave_TMF"}', "ctp.rec3sub"], ["ctp.rec4", null], ["ctp.rec5", null]])
+    && extraText(bx).length === 1 && bx.single === true && bx.ok === "set.close"
     && bx.title === 'ctp.offTitle{"file":"Blave_TMF"}', bx);
   const L2 = { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 } } }, president: { ok: true, positions: { TM2701: { side: "long", size: 5 } } } };
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, order_errors: [off("TMF", 10, { target: 0 })] } } } };
@@ -106,20 +109,21 @@ const mkCtx = (brokers) => {
   ok("2 停用框 ②:帳戶讀不到 → 不出(不講成 0 口)", J(bx.lines) === J(["ctp.off1", "ctp.off3"]), bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "log" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框:日誌認出的(by log、沒有 note)只會是防呆那行 → 照連續下單出完整框", J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && extraText(bx).length === 2, bx.lines);
+  ok("2 停用框:日誌認出的(by log、沒有 note)只會是防呆那行 → 照連續下單出完整框", J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && steps(bx) && steps(bx).length === 5, bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框好幾個檔:①③ 用複數句,④⑤ 照出", J(bx.lines) === J(["ctp.off1N", "ctp.off3N"]) && extraText(bx).length === 2, bx.lines);
+  ok("2 停用框好幾個檔:①③ 用複數句;恢復步驟的檔名串起來、第 2 步多一句「做幾次」", J(bx.lines) === J(["ctp.off1N", "ctp.off3N"])
+    && J(steps(bx)[1]) === J(['ctp.rec2{"file":"Blave_MXFctp.listAndBlave_TMF"}', "ctp.rec2subN"]), [bx.lines, steps(bx)]);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "db" }), off("MXF", 11, { note: "", by: "db" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框好幾個檔、原因不是連續下單:①b 複數句", J(bx.lines) === J(["ctp.off1bN"]), bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "db" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框(原因不是連續下單):①換 off1b,不出 ③ 與 ④(沒測過),⑤ 照出", J(bx.lines) === J(["ctp.off1b"]) && J(extraText(bx)) === J(["cf-note|ctp.chkManual"]), bx);
+  ok("2 停用框(原因不是連續下單):①換 off1b,不出 ③ 與恢復步驟(沒測過)", J(bx.lines) === J(["ctp.off1b"]) && extraText(bx).length === 0, bx);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [] } } } };
   on.box("opener");
   ok("2 已經恢復了才按〔怎麼處理〕:不開框", on.boxes.length === 0);
-  ok("2 停用框留著廠商恢復步驟的 TODO", /TODO\(ctpro-vendor\)/.test(cut("function trCtproOffBox(", "let trCtproOffSeen")));
+  ok("2 停用框不再有「救不回」的過渡句與 TODO(廠商步驟已落地)", !/ctp\.offWait|TODO\(ctpro-vendor\)/.test(tradeSrc) && !/TODO\(ctpro-vendor\)|救不回/.test(fs.readFileSync(path.join(SHELL, "..", "lib", "ctpro_route.py"), "utf8")));
   // 頁首:那段原文拿出來跑(假的 trAlert)
   const head = cut("  // CTPro 停用了策略(本機視角)", "  trAlertShow();\n");
   const runHead = (brokers, env, alertSrc, report) => {
@@ -199,7 +203,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   r = run(base({ order_errors: [{ kind: "ctpro_lag", why: "ctpro_disabled", symbol: "TMF", exchange: "capital", p1: true }, { kind: "ctpro_lag", symbol: "TMF", exchange: "capital" }] }), -2);
   ok("6 部位表:停用蓋過沒跟上 → 小字 CTPro 已停用", J(r.dc) === J(["n ct-bad", "ctp.offCt"]), r);
   r = run(base({ halt: { halted: true } }), 1);
-  ok("6 部位表:暫停中 → 灰字、不掛等 CTPro(檔案沒改,CTPro 不會去補)", J(r.dc) === J(["n hold"]), r);
+  ok("6 部位表:暫停中照常判斷 → 等 CTPro(Blave 不改檔,CTPro 照最後寫的口數守著)", J(r.dc) === J(["n hold", "ctp.waitCt"]), r);
+  r = run(base({ halt: { halted: true }, order_errors: [{ kind: "ctpro_lag", symbol: "TMF", exchange: "capital", p1: false }] }), 1);
+  ok("6 部位表:暫停中沒跟上照樣紅", J(r.dc) === J(["n ct-bad", "ctp.lagCt"]), r);
   r = run(base(), 0);
   ok("6 部位表:差額 0 → na,不寫寫入時間", J(r.dc) === J(["n na"]) && r.tc.length === 0, r);
   r = run(Object.assign(base(), { ctpro_local: { route: { venue: "capital", on: false } } }), 1);
@@ -212,8 +218,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 結果比送出早 → 不算(等新的那份)", vm.runInContext("trCtpLast('check')", c1) === null);
   c1.CTP.sent = { op: "check", at: 100000 };
   ok("6 結果比送出晚 → 算", vm.runInContext("trCtpLast('check')", c1).code === "OK");
-  ok("6 送單選單:不是暫停中選了 → 彈回、下一行講原因;暫停中才開設定框／切回框",
-    /if \(!trCtpHalted\(trReport\(\)\)\) \{ sel\.value = on \? "c" : "d"; TR\.ctpNote = true;/.test(tradeSrc)
+  ok("6 送單選單:不是暫停中(也不是下單程式沒在跑)選了 → 彈回、下一行講原因;暫停中才開設定框／切回框",
+    /if \(!trCtpPaused\(trReport\(\)\)\) \{ sel\.value = on \? "c" : "d"; TR\.ctpNote = true;/.test(tradeSrc)
+    && /const trCtpPaused = \(r\) => trCtpHalted\(r\) \|\| trExecState\(TR\.st\) === "dead";/.test(tradeSrc)
     && /if \(want === "c" && !on\) trCtpOpen\(sel, id\);\n\s+else if \(want === "d" && on\) trCtpBack\(sel\);/.test(tradeSrc));
   ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",
     /if \(CTP\.step === 4 && !CTP\.busy\) \{ ok\.removeAttribute\("aria-disabled"\); ok\.removeAttribute\("title"\); \}\n\s+else \{ ok\.setAttribute\("aria-disabled", "true"\); ok\.title = t\("ctp\.goWhy"\); \}/.test(tradeSrc)

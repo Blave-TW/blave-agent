@@ -111,11 +111,10 @@ class WriteFailed(Exception):
 
 CHECK_WORDS = ("：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
                "「策略」頁這個策略沒有被停用")
-# TODO(ctpro-vendor): how a strategy CTPro's guard switched off comes back is with the vendor (12-13／12-14: the switch,
-# the group's simulation toggle, restarting CTPro, deleting and re-importing it did not); its steps replace 「目前試過的
-# 做法都救不回，請聯繫我們」 then (D1 v2 §7 item 7, the desktop's ctp.offWait says the same)
-DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。目前試過的做法都救不回，請聯繫我們。"
-                        "要現在平，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+# The vendor's way back (12-14, tested on ctpro-test) is on the desktop's 停用 box; this row's user wants the position
+# closed now, and the sure way out is Blave closing it directly (D2 review e2 必改 2)
+DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"
+                        "要現在平，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
 
 
 def load_route():
@@ -1224,11 +1223,11 @@ def close_row(root, still, source):
         reason = "ctpro_disabled"
     elif market_shut():
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。現在收盤，CTPro 開盤後才會送；"
-               f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+               f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
         reason = "ctpro_queued"
     else:
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。請到 CTPro 確認{CHECK_WORDS}。"
-               f"處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+               f"處理後按「重新檢查」，或先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
         reason = "ctpro_lag"
     return msg, {"kind": "manual_close_required", "symbols": root, "reason": reason,
                  "exits": ["recheck", "direct"]}

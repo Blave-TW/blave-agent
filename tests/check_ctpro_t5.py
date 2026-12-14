@@ -679,6 +679,11 @@ write_log(log_bytes([OFF, READ]))
 d2_, r2_, _ = cr._scan_log(log_path(), 0)
 check(d_ == {"Blave_TMF"} and r_ == set() and d2_ == {"Blave_TMF"} and r2_ == {"Blave_TMF"},
       f"D7b a read logged before the 停用 line is not after it; one after it is ({r_}, {r2_})")
+RESTORE = OFF.replace("連續下單啟動防呆機制 - 停用策略: Blave_TMF".encode("utf-8"), "手動恢復異常狀態，策略:Blave_TMF，備註:連續下單".encode("utf-8"))
+write_log(log_bytes([OFF, RESTORE, READ]))
+d3_, r3_, _ = cr._scan_log(log_path(), 0)
+check(RESTORE != OFF and d3_ == {"Blave_TMF"} and r3_ == {"Blave_TMF"},
+      f"D7c the vendor's way back (12-14 ctpro-test): its 「手動恢復異常狀態」 line is no switch-off, the read after it counts ({d3_}, {r3_})")
 os.remove(log_path())
 
 reset()
@@ -941,16 +946,16 @@ write_db(REAL_DB)
 cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連續下單）" in msg
-      and "請聯繫我們" in msg and "「改由 Blave 直接平」" in msg
+      and "請聯繫我們" not in msg and "救不回" not in msg and "「改由 Blave 直接平」" in msg
       and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"]
-      and "先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」" in msg,
+      and "先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」" in msg,
       f"X2 CTPro switched it off: the row says so (not the five checks), both ways out kept, the direct close "
       f"only after CTPro's trading switch is off (once the strategy is back, CTPro would trade its old -1) ({msg})")
-check(cr.DISABLED_CLOSE_WORDS == ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。目前試過的做法都救不回，請聯繫我們。"
-                                  "要現在平，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+check(cr.DISABLED_CLOSE_WORDS == ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"
+                                  "要現在平，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
       and "待補" not in cr.DISABLED_CLOSE_WORDS and "處理後按「重新檢查」" not in cr.DISABLED_CLOSE_WORDS,
-      "X6 the close sentence is D1 v2 §7 item 7's interim one: no placeholder, nothing to 處理 then 重新檢查 "
-      "(nothing brings the strategy back yet), contact us, the trading switch off before the direct close")
+      "X6 the close sentence (D2 e2 必改 2): the vendor's way back is on the desktop's box; here only the sure way out, "
+      "with CTPro's own word 「交易進行中」")
 cr.market_shut = lambda: True
 msg2, extra2 = cr.close_row("TMF", 2, "close-all")
 cr.market_shut = lambda: False
