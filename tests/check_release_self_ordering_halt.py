@@ -1,4 +1,4 @@
-"""guard.release_self_ordering_halt (Wei 2026-12-15): the agent's one way to lift the machine's pause,
+"""lib/halt_release.release_self_ordering_halt (Wei 2026-12-15): the agent's one way to lift the machine's pause,
 for the user's OWN order program. It lifts state/HALT and the restart stop only while nothing of Blave's
 can trade after it, the pause is one the user set, and the audit line lands; any refusal changes nothing.
 
@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -26,13 +27,14 @@ BASE = tempfile.mkdtemp(prefix="release-own-halt-")
 os.chdir(BASE)
 os.environ.pop("BLAVE_ACCOUNT", None)
 
-from lib import guard  # noqa: E402
+from lib import guard, halt_release  # noqa: E402
 
 
 def _no_process(*a, **k):
     raise AssertionError("release_self_ordering_halt started a process")
 
 
+_real_run, _real_popen = subprocess.run, subprocess.Popen
 subprocess.Popen = subprocess.run = subprocess.call = _no_process
 
 red = 0
@@ -87,8 +89,8 @@ def events():
 def attempt():
     """(released dict | None, refusal text | None)."""
     try:
-        return guard.release_self_ordering_halt(), None
-    except guard.HaltReleaseRefused as e:
+        return halt_release.release_self_ordering_halt(), None
+    except halt_release.HaltReleaseRefused as e:
         return None, str(e)
 
 
@@ -111,8 +113,9 @@ def refused_cleanly(label, needle=None, restart=False):
     check(snapshot() == before and (before["state/HALT"] is not None or restart)
           and (not restart or before["state/reconciler_stopped.json"] is not None),
           f"{label}: the pause is still on, untouched")
-    check(any(e["event"] == "halt_release_refused" and e.get("source") == guard.RELEASE_SOURCE for e in evs)
-          and not any(e["event"] in ("halt_cleared", "halt_released") for e in evs),
+    check(any(e["event"] == "halt_release_refused" and e.get("source") == halt_release.RELEASE_SOURCE for e in evs)
+          and not any(e["event"] in ("halt_cleared", "halt_released") and e.get("source") == halt_release.RELEASE_SOURCE
+                      for e in evs),
           f"{label}: the refusal is audited, nothing cleared")
 
 
@@ -127,6 +130,9 @@ case(amounts={"btc_trend": "abc"})
 refused_cleanly("A3 an amount that cannot be read", "could not be read")
 case(amounts={"btc_trend": -50})
 refused_cleanly("A4 a negative amount still trades", "btc_trend")
+case(config={"amounts": {"btc_trend": 100}, "exchanges": {"btc_trend": "binance"},
+             "allocations": {"btc_trend": {"binance__a2": -100}}})
+refused_cleanly("A4b +100 here and -100 on an added account do not sum to 'no amount'", "btc_trend@binance__a2")
 case(config={"account_value": 1000, "leverage": 1, "weights": {"btc_trend": 0.5}, "exchanges": {}})
 refused_cleanly("A5 a pre-amounts config (weights × account value)", "btc_trend")
 case(files={"manager/amounts.ui.json": {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}}})
@@ -172,7 +178,7 @@ check(not os.path.exists("state/signal_gate.json"), "C1 the stale signal gate we
 names = [e["event"] for e in evs]
 check(names[:1] == ["halt_release_requested"] and "halt_cleared" in names and names[-1] == "halt_released",
       f"C1 audit: requested before, cleared, released ({names})")
-check(all(e.get("source") == guard.RELEASE_SOURCE for e in evs), "C1 every line names the agent's release")
+check(all(e.get("source") == halt_release.RELEASE_SOURCE for e in evs), "C1 every line names the agent's release")
 check(evs and evs[0].get("halt") == USER_HALT, "C1 the requested line carries the pause it lifted")
 check(not guard.halted(), "C1 this process is not halted either")
 
@@ -210,6 +216,9 @@ check(out and out["released"] == ["halt"], f"B16 an automatic pause the user alr
 case()
 guard.audit("halt_annotated", park_id="p1", source="web")
 refused_cleanly("B17 the machine annotated the user's pause (unexplained dropped since)", "halt_annotated")
+case()
+guard.audit("halt_cleared", source="account_promoted", account="binance__a2")
+refused_cleanly("B17b an account's pause carried onto the machine's (no trip line for it)", "carried onto")
 case(halt=None)
 write("state/HALT", USER_HALT)
 refused_cleanly("B18 a pause not in the audit log", "not in state/audit.jsonl")
@@ -227,7 +236,7 @@ check(not os.path.exists("state/reconciler_stopped.json"), "D1 record gone")
 check([e["event"] for e in events()] == ["halt_release_requested", "halt_released"], "D1 audited")
 case(restart=RESTART)
 out, why = attempt()
-check(out and out["released"] == ["restart_stop", "halt"], f"D2 restart stop + the user's pause: both go ({why})")
+check(out and out["released"] == ["halt", "restart_stop"], f"D2 restart stop + the user's pause: both go, in the resume's order ({why})")
 check(not os.path.exists("state/HALT") and not os.path.exists("state/reconciler_stopped.json"), "D2 no half state")
 case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"}, restart=RESTART)
 refused_cleanly("D3 restart stop + an automatic pause", "automatic pause", restart=True)
@@ -238,15 +247,22 @@ case(halt=None, restart="{oops")
 refused_cleanly("D5 an unreadable restart record", "not a plain machine restart", restart=True)
 case(halt=None, restart={"reason": "update_hold", "at": 1})
 refused_cleanly("D6 a stop record that is not a machine restart", "not a plain machine restart", restart=True)
-case(halt=None, restart={k: v for k, v in RESTART.items() if k != "stopped_at"})
-refused_cleanly("D7 the restart's kill never confirmed (no stopped_at)", "never confirmed stopped", restart=True)
+case(halt=None, restart={"reason": "machine_restart", "at": 1})
+refused_cleanly("D7 a restart record with no stop time", "no stop time", restart=True)
 case(halt=None, restart=RESTART, files={"state/heartbeat/reconciler": ""})
-refused_cleanly("D8 a reconciler beat after the restart stop", "has run since", restart=True)
+refused_cleanly("D8 a reconciler beating now, since the restart stop", "running since", restart=True)
+case(halt=None, restart=RESTART, files={"state/accounts/binance__a2/heartbeat/reconciler": ""})
+refused_cleanly("D8b an added account's reconciler beating now", "binance__a2", restart=True)
 case(halt=None, restart=RESTART, files={"state/heartbeat/reconciler": ""})
-os.utime("state/heartbeat/reconciler", (1, 1))
+old = time.time() - 3600
+os.utime("state/heartbeat/reconciler", (old, old))
 out, why = attempt()
-check(out and out["released"] == ["restart_stop"], f"D9 a heartbeat from before the stop is the killed one ({why})")
+check(out and out["released"] == ["restart_stop"], f"D9 a beat after the stop but stale is no reconciler now ({why})")
 check(order_passes(), "D9 the user's program's order passes the order gate")
+case(halt=None, restart={k: v for k, v in RESTART.items() if k != "stopped_at"})
+out, why = attempt()
+check(out and out["released"] == ["restart_stop"],
+      f"D10 a kill never confirmed (no stopped_at) and nothing beating: down_to is the stop, as the page reads it ({why})")
 
 # ── E: Blave's own book ──────────────────────────────────────────────────────
 case(files={"manager/orders.jsonl": json.dumps({
@@ -296,6 +312,18 @@ os.environ["BLAVE_ACCOUNT"] = "binance__a2"
 refused_cleanly("H2 run from an account's process", "BLAVE_ACCOUNT")
 os.environ.pop("BLAVE_ACCOUNT")
 
+# ── CLI: what the agent runs ─────────────────────────────────────────────────
+subprocess.Popen, subprocess.run = _real_popen, _real_run   # every in-process case above is done
+env = {**os.environ, "PYTHONPATH": ROOT}
+case(amounts={"btc_trend": 100})
+r = _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and "btc_trend" in r.stdout and os.path.exists("state/HALT"),
+      f"CLI1 refused: exit 1, REFUSED: <reasons>, HALT kept ({r.stdout.strip()[:80]} {r.stderr.strip()[-80:]})")
+case()
+r = _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env)
+check(r.returncode == 0 and json.loads(r.stdout.strip().splitlines()[-1]) == {"released": ["halt"], "account_pauses_kept": []}
+      and not os.path.exists("state/HALT"), f"CLI2 released: exit 0, the result as JSON ({r.stdout.strip()[-80:]})")
+
 # ── K: the rule text ─────────────────────────────────────────────────────────
 os.chdir(BASE)
 
@@ -306,18 +334,19 @@ def read(*p):
 
 agents = read("AGENTS.md")
 kill = agents[agents.index("## Kill Switch"):agents.index("\n## ", agents.index("## Kill Switch") + 1)]
-check("Never clear it (`clear_halt`), even when the user asks" in kill and "release_self_ordering_halt" in kill,
+check("Never clear it (`clear_halt`), even when the user asks" in kill and "python3 -m lib.halt_release" in kill
+      and "explicitly" in kill,
       "K1 AGENTS.md › Kill Switch: still never clear_halt, the one exception named with its function")
 red_line = [l for l in agents.splitlines() if l.startswith("**Deployment redline")]
 check(len(red_line) == 1 and "never by you, even when asked" in red_line[0] and "Kill Switch" in red_line[0],
       "K2 AGENTS.md › Deployment redline: still the user's hands, points at the Kill Switch exception")
 libmd = read("references", "lib.md")
-check("release_self_ordering_halt()" in libmd and "HaltReleaseRefused" in libmd,
+check("python3 -m lib.halt_release" in libmd and "HaltReleaseRefused" in libmd,
       "K3 references/lib.md › lib/guard.py documents the function and its refusal")
 trap = [l for l in libmd.splitlines() if l.startswith("| `lib/guard.py` |")]
-check(len(trap) == 1 and "release_self_ordering_halt" in trap[0], "K4 references/lib.md › pitfalls row names the one way")
+check(len(trap) == 1 and "lib.halt_release" in trap[0], "K4 references/lib.md › pitfalls row names the one way")
 steps = read("references", "portfolio-steps.md")
-check(steps.count("release_self_ordering_halt") >= 1 and "own" in steps, "K5 references/portfolio-steps.md names the exception")
+check("python3 -m lib.halt_release" in steps and "OWN" in steps, "K5 references/portfolio-steps.md names the exception")
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all checks passed" if not red else f"FAILED: {red}")
