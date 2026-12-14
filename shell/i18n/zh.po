@@ -2761,9 +2761,9 @@ msgstr "口數檔已寫 0，現在收盤。開盤後到 CTPro 帳戶區那一列
 msgid "ctp.closeAck"
 msgstr "沒收到結果，不確定口數檔是不是 0。再按一次「關閉部位」。"
 
-# 〔關閉部位〕回來:0 沒寫進口數檔(檔案被別的程式佔用;close_symbol NOT_WRITTEN;稽核第九輪 R17;待設計)
+# 〔關閉部位〕回來:0 沒寫進口數檔(檔案被別的程式佔用;close_symbol NOT_WRITTEN;稽核第九輪 R17;定稿)
 msgid "ctp.closeNotWritten"
-msgstr "口數檔沒寫進去，什麼都沒改。再按一次「關閉部位」。"
+msgstr "口數檔沒寫進去，部位沒動。稍等一下再按一次「關閉部位」。"
 
 # 直接平:改回前替用戶按了暫停、改回又被擋時接在擋下那句後面(稽核第六輪 S26;R12 定稿)
 msgid "ctp.ubPausedNote"
