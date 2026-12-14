@@ -1566,7 +1566,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /disabled: catchOff, why: catchWhy, ok: t\("tr\.startCatchUp"\), onOk: \(\) => catchUp\("catch"\) \},/.test(start)
       // 0.1.58:按下去再查一次,重算中或單變了就不送、框留著重畫(行為在 check_shell_start_box.js)
       && /if \(trRecomputing\(r2\) \|\| !p2 \|\| !trCatchSame\(p2, plan0\)\) \{ trackFeature\("start_catch_chg"\); trAskStart\(opener, true, true, pre\); return; \}/.test(start)
-      && /desc: t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ shut\(\); go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
+      && /desc: t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
       && /\.concat\(catchOff \? \[catchWhy\] : \[\]\)\.concat\(\[t\("tr\.startWarn1"\)\]\)/.test(start)
       && /ok: t\("tr\.startCatchUp"\), okDisabled: catchOff, okWhy: catchOff \? catchWhy : null, onOk: \(\) => catchUp\("single"\),/.test(start));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
@@ -1613,7 +1613,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 淨值快照(確認框倍數跟表上一致)隨確認框不再列合計與淨值倍數退場(0.1.27,canon 確認 modal):倍數在自動下單 › 部位的合計列
     ok("確認框不再算淨值倍數:trShownEquity／TR.eqShown 退場", !/trShownEquity|eqShown/.test(src) && /const zt = trZoneSum\(am, eq\)/.test(src)); }
   { // 0.0.3 實機:按下啟動之後,啟動前的失敗不再講成現在式
-    ok("按下啟動記時間(表底紅字只給這之後的失敗)", /const go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trRunStart\(cmd, how\); \};/.test(fnS("trAskStart")));
+    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trSaveStart\(TR, \{ sending: null, cmd, how, redraw:/.test(fnS("trAskStart")));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     ok("本機重開的啟動框那一句(zh / en):講 Blave 關著時訊號沒有更新,不講「暫停期間照常更新」", /msgid "tr\.opt\.catchStale"\nmsgstr "Blave 關著時訊號沒更新，/.test(po("zh")) && /msgid "tr\.opt\.catchStale"\nmsgstr "Signals didn’t update while Blave was closed/.test(po("en"))
       && /msgid "po\.orderFailedLast"\nmsgstr "上次下單失敗：\{err\}"/.test(po("zh")) && !/msgid "tr\.orderFailedLastWhy"/.test(po("zh"))); }   // 0.1.24:列下面那句不帶標的(同網頁)
@@ -1748,7 +1748,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && relAuto({ halted: true, freeze: false, holds_all: true, source: "reconciler" }) && relAuto({ halted: true, freeze: false, holds_all: true, source: "web" })
         && !relAuto({ halted: true, freeze: false, holds_all: false, source: "web" })); }
     ok("§8 接線:主鈕 disabled 帶 zv.off、aria-describedby 指原因行、title 不讓「連不上」蓋掉原因;原因行與解除暫停鈕每次畫", /b\.disabled = flying \|\| zv\.off \|\| \(!busy && !usable\);/.test(head)
-      && /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(head) && /b\.title = zv\.off \? "" :/.test(head) && /else trPaintNoAmt\(pend \|\| zv\.reason, zv\.book \? \{ n: trBookQty\(zv\.book\) \} : null\);\n\s*trPaintGoRel\(zv\.release, zv\.noStart \|\| \(zv\.off && !zv\.close\), zv\.close\);/.test(head)
+      && /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(head) && /b\.title = zv\.off \? "" :/.test(head) && /else trPaintNoAmt\(pend \|\| zv\.reason, zv\.book \? \{ n: trBookQty\(zv\.book\) \} : null\);\n\s*trPaintGoRel\(zv\.release, zv\.noStart \|\| \(zv\.off && !zv\.close && !setupGo\), zv\.close\);/.test(head)
       && /const zv0 = trZView\(envHeadState\(TR\.st, Date\.now\(\)\), r\);\n\s*if \(zv0\.off\) \{/.test(fnS("trAskStart")) && /\n    return;\n  \}/.test(fnS("trAskStart")));
     ok("§8 / §13-1 解除暫停鈕:B0 實心、其餘描邊;插在主鈕左邊(主鈕守住最右);在途「解除中…」停用、通道不通也停用;停用時焦點先交給標題、放開再還回來;原因行的「部位」是切分頁的連結",
       /u\.classList\.toggle\("btn-fill", !!solid\); u\.classList\.toggle\("btn-out", !solid\);/.test(gorel) && /\$\("tr-act"\)\.insertBefore\(u, \$\("tr-go"\)\)/.test(gorel)
@@ -1787,7 +1787,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     { /* 陷阱的行為版:把 trPaintHead 裡那個 wrap 判斷式逐字切出來,對每一種 Z 狀態真的算一次。
          只比 regex 的話,改成 `trNoAmounts(r) && false` 之類照樣綠 */
       const expr = head.slice(head.indexOf('desc.classList.toggle("wrap", ') + 'desc.classList.toggle("wrap", '.length, head.indexOf(");   //", head.indexOf('desc.classList.toggle("wrap", '))).replace(/\);\s*$/, "");
-      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "return " + expr + ";");   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
+      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "alc", "return " + expr + ";");   // alc = 頁首指令失敗那一句(這裡沒有)   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
       const Vw = { paper: { credentials: true, pair: true, order: true, account: true } };
       const zCases = [["Z+主機重開", { venues: Vw, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }],
         ["Z+自動暫停", { venues: Vw, config: { amounts: {} }, halt: { halted: true, source: "reconciler" }, reconciler: { alive: true } }],
@@ -3518,7 +3518,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const headP = fnC("trPaintHead");
     ok("trPaintHead:看得到的那一段 = fail + tail + 最後更新(頂列講了那個詞才去);去完沒字才 hidden(本來就空的照舊);title 與讀屏用整句;頂列與切換器那格同一支 trTbText",
       /const vis = tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = trTbText\(state, hp\);/.test(headP)
-      && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && !!full;/.test(headP)
+      && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && !!full && !alc;/.test(headP)
       && /desc\.appendChild\(tx\); desc\.title = full;/.test(headP) && /srSay\(text\)/.test(headP) && /else tx\.textContent = vis;/.test(headP)
       && headP.indexOf("const vis =") < headP.indexOf("desc.textContent = \"\"") && !/trShortState|trStateText/.test(headP)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

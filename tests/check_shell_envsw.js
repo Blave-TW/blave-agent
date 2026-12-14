@@ -132,11 +132,12 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   const users = code.split(/\n(?:async )?function /).filter((b) => /S\.api\.tradeSend\(/.test(b)).map((b) => b.slice(0, b.indexOf("(")));
   ok("用 S.api 送指令的函式就是這幾個(多一個就要有人看過它的 request_id 有沒有沿用):" + users.join(), users.length === entries.length && users.every((n) => entries.indexOf(n) >= 0));
   // 會改變執行狀態的那三個指令一律經過 trSend(冪等:重試沿用同一顆 request_id);直接叫 S.api.tradeSend 會繞過它
-  ok("啟動 / 暫停 / 全部平倉都經過 trSend", ["halt", "close_all", "resume", "restart_reconciler"].every((c) => new RegExp('trSend\\(S, (cmd|"' + c + '")').test(fn("trAskStop") + fn("trAskStart")))
+  // 啟動那一側 0.1.75 起走 trSaveStart(框裡等 ack,頁首簡化 §3.4):resume / resume_wait 與 restart_reconciler 都在那裡經 trSend
+  ok("啟動 / 暫停 / 全部平倉都經過 trSend", ["halt", "close_all", "resume", "restart_reconciler"].every((c) => new RegExp('trSend\\(S, (cmd|o\\.cmd|"' + c + '")').test(fn("trAskStop") + fn("trAskStart") + fn("trSaveStart")))
     && !/S\.api\.tradeSend\(/.test(fn("trAskStop") + fn("trAskStart") + fn("trRun")));
   // R2-1:每一次 trRun 都要把 cmd 記進意圖(平倉那趟的結果永遠要講,靠的就是這個標記);漏標的話 close_all 的失敗會被 B-4 的守衛吞掉
-  ok("trRun 的三個呼叫點都帶 cmd:halt / close_all 字面、啟動那邊帶 go(cmd) 的 cmd",
-    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /\], cmd\);/.test(fn("trAskStart"))
+  ok("trRun 的呼叫點都帶 cmd:halt / close_all 字面;啟動那邊(trSaveStart)的意圖帶 o.cmd",
+    /\], "halt"\)/.test(fn("trAskStop")) && /\], "close_all"\)/.test(fn("trAskStop")) && /S\.pending = \{ want: "running", cmd: o\.cmd,/.test(fn("trSaveStart"))
     && /if \(mine\.cmd === "close_all" && !\(res && res\.ok\)\) trAlert\(trSendError\(res, "stop", S\.env\), null, S\);/.test(fn("trRun")));
   // R2-5:兩層白名單是刻意的雙層防守(主行程一層、renderer 一層),但兩份要逐項相等——漂移了得有人紅
   { const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
@@ -227,8 +228,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     trAlert("tr.cloud.tooSoonStop", "halted", TR, "cmd");
     repaint(okNow);
     ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在(畫面上真的看得到,不是只有讀屏聽得到)",
-      TR.alertText === "tr.cloud.tooSoonStop" && node.textContent === "tr.cloud.tooSoonStop" && node.hidden === false);
-    ok("紅字佔用狀態句那一格(spec trade-header-simplify §2-5):有紅字時狀態句收起(is-taken)", desc.cls.has("is-taken"));
+      TR.alertText === "tr.cloud.tooSoonStop" && /alc = AS\.alertText && AS\.alertSrc !== "unreach" \? AS\.alertText : ""/.test(fn("trPaintHead")));
+    // 頁首簡化(設計實作審查必改 1):指令的失敗畫在狀態句的原因那一段(trPaintHead 的 alc),#tr-alert 那一行只給讀不到雲端
+    ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true && !desc.cls.has("is-taken"));
     repaint(lost);
     ok("B-1 讀不到雲端時照樣寫自己那一則(這一行不可以被整個刪掉)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach");
     repaint(okNow);
@@ -306,8 +308,9 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       && /p\.unknown \? t\("tr\.cmdUnknown"\) : p\.want === "halted" \? t\("tr\.cmdNotDelivered"\) : t\("tr\.cmdFailed"\)/.test(timeout)); }
   /* 雲端啟動**不順帶送 restart_reconciler**(規格 §4.2-2):那份報告可能是一分鐘前的,照它判等於瞎猜——
      多吃一格速率桶、多一筆稽核。本機那條不動。 */
-  ok("trAskStart:雲端只送 resume / resume_wait;這台電腦照舊視 trRecRunning 補 restart_reconciler",
-    /cloud \? \[\(S\) => trSend\(S, cmd, \{\}\)\] : \[/.test(fn("trAskStart")) && /trRecRunning\(S\.st\) \? \{ ok: true \} : trSend\(S, "restart_reconciler", \{\}\)/.test(fn("trAskStart")));
+  ok("啟動(trSaveStart):雲端只送 resume / resume_wait;這台電腦照舊視 trRecRunning 補 restart_reconciler",
+    /res = cloud \? await trSend\(S, o\.cmd, \{\}\) : await trSend\(S, o\.cmd, \{\}, o\.how\);/.test(fn("trSaveStart"))
+    && /if \(!cloud && res && res\.ok && !trHeldVenue\(res\) && S\.pending === mine && !trRecRunning\(S\.st\)\) res = await trSend\(S, "restart_reconciler", \{\}\);/.test(fn("trSaveStart")));
   /* 緊急停止不可以被自己的過場態鎖住(規格 §1.3,Wei 拍板):前一個指令還在路上不是「不能停」的理由。
      重複送 halt 是安全的(api 有自己的速率桶、本機 daemon 沒跑時照樣排隊 daemon.js:149,而且重試沿用同一顆 request_id)。
      啟動方向照舊鎖住——那個重複送就是真的多開一次倉。 */

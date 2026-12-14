@@ -44,14 +44,14 @@ function world(o) {
     // 0.1.71 留存 P1 §1(策略報錯):顯示名、資料閘門、遮蔽(照原文)、聊天欄
     trDisplay: (n) => (o.names || {})[n] || n, dataGateAction: (kind, x) => (o.gate ? o.gate(kind, x) : null), trEvRedacted: (x) => Promise.resolve(x), TR_EV_SENSITIVE: {},
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
-    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute,
+    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, trUnrouted: () => (o.reroute ? ["trend"] : []),
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: () => "USDT", trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
     trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
-    trPlanLine: () => o.plan || null, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => o.amounts || ({}),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
+    trPlanLine: (m) => (typeof o.plan === "function" ? o.plan(m) : o.plan || null), trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => o.amounts || ({}),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
@@ -67,7 +67,7 @@ function world(o) {
     AWAKE: o.awake, account: o.account, firstRead: o.firstRead, catchPlan: o.catch === undefined ? null : o.catch, recomputing: !!o.recomputing, hows: [], tracked: [], switched: [], trackFeature: (n) => env.tracked.push(n), laiOn: () => false, envSwitchGuarded: (e) => { env.switched.push(e); return true; },
   };
   const names = Object.keys(env);
-  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trStackSyms")}\n${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
+  const body = `let delCtx = null; ${fn(app, "cfSupersede")}\n${fn(app, "delOkBusy")}\n${fn(app, "confirmBox")}\n${fn(app, "cfPopToggle")}\n${fn(app, "cfPopEsc")}\n${fn(app, "delClose")}\n${fn(trade, "trCloudBox")}\n${fn(trade, "trTwBroker")}\n${fn(trade, "trExecKey")}\n${fn(trade, "trExecStored")}\n${fn(trade, "trExecCurrent")}\n${fn(trade, "trCatchHow")}\n${fn(trade, "trPadLatin")}\n${fn(trade, "trTidyZh")}\n${fn(trade, "trStartNotes")}\n${fn(trade, "trAwakeCloudGo")}\n${fn(trade, "trDeferredCloseLine")}\n${(trade.match(/^const TR_CHANGED_ARM_MS = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_START_POLL_MS = [^\n]*\n/m) || [""])[0]}${fn(trade, "trCatchSame")}\n${fn(trade, "trPosPending")}\n${fn(trade, "trPosUnread")}\n${fn(trade, "trMs")}\n${fn(trade, "trCfBookBad")}\n${fn(trade, "trPosErrId")}\n${fn(trade, "trPosUnknown")}\n${fn(trade, "trStartKind")}\n${fn(trade, "trStrategyFailedNoteKey")}\n${(trade.match(/^const trEvPayload = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trEvFailCode = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const trStartFailKey = [^\n]*\n/m) || [""])[0]}${fn(trade, "trStartFail")}\nasync ${fn(trade, "trEvFailPrompt")}\n${fn(trade, "trAskFill")}\n${fn(trade, "trStartFailWhy")}\n${fn(trade, "trStartWaitOn")}\n${fn(trade, "trStartReadRefresh")}\n${fn(trade, "trAskStart")}\n${fn(trade, "trRerouted")}\n${fn(trade, "trBookReset")}\n${fn(trade, "trStackSyms")}\n${fn(trade, "trAskSaveStart")}\nasync ${fn(trade, "trSaveStart")}\n${fn(trade, "trBtnLocked")}\n${fn(trade, "trAmountsKey")}\n${fn(trade, "trParseAmount")}\n${fn(trade, "trParseLots")}\n${(trade.match(/^const TR_AMOUNT_MAX = [^\n]*\n/m) || [""])[0]}${(trade.match(/^const TR_LOTS_RE = [^\n]*\n/m) || [""])[0]}
     const click = ${okClick};\n return { trAskSaveStart, trAskStart, trStartNotes, trStartReadRefresh, trStartWaitOn, trPosUnread, trPosUnknown, delClose, click, ctx: () => delCtx };`;
   const M = new Function(...names, body)(...names.map((k) => env[k]));
   env.unread = M.trPosUnknown;
@@ -593,20 +593,27 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     { let n = 0; const w = rw({ reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
       await w.press(); await flush();
       const err = cls(w, "cf-err");
-      ok("§3.4 只成功一半(金額存了、啟動沒成):框底「金額已存，啟動沒有成功：{原因}」,沿用那一行不再出",
-        J(w.sent) === J(["amounts", "resume_wait"]) && w.open() && !!err && /^tr\.reroute\.half /.test(err.textContent) && !cls(w, "cf-reuse") && !!w.env.TR.rerouted, [w.sent, err && err.textContent]);
+      ok("§3.4 只成功一半(金額存了、啟動那步沒送到):框底講啟動沒送到(tr.reroute.halfNotSent,不接「什麼都沒有改變」),沿用那一行不再出",
+        J(w.sent) === J(["amounts", "resume_wait"]) && w.open() && !!err && err.textContent === "tr.reroute.halfNotSent" && !cls(w, "cf-reuse") && !!w.env.TR.rerouted, [w.sent, err && err.textContent]);
       CLOCK += 1000; await w.press(); await flush();
       ok("§3.4 …再按只送啟動(不再存一次金額)", J(w.sent) === J(["amounts", "resume_wait", "resume_wait", "restart_reconciler"]) && !w.open(), w.sent); }
-    { const w = rw({ reply: () => new Promise(() => {}) });
+    { const rel = []; const w = rw({ reply: () => new Promise((r) => rel.push(r)) });
       w.press(); await flush();
       ok("§3.4 等待中:主鈕轉圈「啟動中…」、框內控件停用、〔取消〕改〔關閉〕", w.okb.cls.has("is-busy") && /tr\.starting/.test(w.okb.textContent) && $("del-cancel").textContent === "set.close"
-        && optsOf(w).every((x) => x.input.disabled) && w.env.TR.pending && w.env.TR.pending.want === "running"); }
+        && optsOf(w).every((x) => x.input.disabled) && w.env.TR.pending && w.env.TR.pending.want === "running");
+      rel.forEach((r) => r({ ok: true })); await flush(); rel.forEach((r) => r({ ok: true })); await flush(); }   // 收掉這一輪(ack 回來就清掉等待上限的計時器,行程不掛著)
     { let release; const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? new Promise((r) => { release = r; }) : { ok: true }) });
       w.press(); await flush();
       w.M.delClose(false);
       release({ ok: false, error: "TIMEOUT" }); await flush();
       ok("§3.4 等待中按〔關閉〕:框關、之後的失敗落在頁首狀態句那一格(trAlert,want running);不算取消(不叫 spStartClosed)",
-        !w.open() && w.env.alerts.some((a) => /^tr\.reroute\.half /.test(a[0]) && a[1] === "running") && w.env.closed === 0, w.env.alerts); }
+        !w.open() && w.env.alerts.some((a) => a[0] === "tr.reroute.halfNotSent" && a[1] === "running") && w.env.closed === 0, w.env.alerts); }
+    { const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? { ok: false, kind: "rejected", error: "RuntimeError: BUSY" } : { ok: true }) });
+      await w.press(); await flush();
+      const err = cls(w, "cf-err");
+      ok("§3.4 只成功一半、機器明確拒絕:框底「金額已存，啟動沒有成功：{機器的原因}」;主鈕字照預選(啟動，等新訊號)",
+        !!err && /^tr\.reroute\.half \{"why":"err:start:RuntimeError: BUSY"\}$/.test(err.textContent) && w.okb.textContent === "tr.startWait", [err && err.textContent, w.okb.textContent]); }
+
     { const w = rw({});
       cls(w, "cf-reuse").kids.find((k) => k.tag === "button").on.click[0](evt);
       const ins = inputs(w);
@@ -640,6 +647,21 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       ins[1].value = "300"; ins[1].on.input[0]();
       await w.press(); await flush();
       ok("…填了一格:先存 {trend:0, grid:300} 再 resume_wait;設定框不記 start_reroute", J(w.args[0]) === J({ amounts: { trend: 0, grid: 300 } }) && J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]) && !w.env.tracked.includes("start_reroute"), [w.args, w.sent]); }
+    { const w = rw({ reroute: false, rep: { unbind_clears_book: true } });
+      ok("§9 路由已經補上、但清過帳本還沒重新啟動(trBookReset):照樣開這個框,補齊停用、不出沿用那一行", w.open() && !cls(w, "cf-reuse") && optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchAfterSave");
+      await w.press(); await flush();
+      ok("…不再存一次金額,只送啟動", J(w.sent) === J(["resume_wait", "restart_reconciler"]), w.sent); }
+    { const w = rw({ plan: (m) => { const n = Object.keys(m || {}).filter((k) => m[k] > 0); return n.length ? "plan:" + n.map((k) => k + "=" + m[k]).join(",") : null; } });
+      const planP = () => nodes(w).find((n) => n.cls.has("cf-plan-live"));
+      cls(w, "cf-reuse").kids.find((k) => k.tag === "button").on.click[0](evt);
+      const ins = inputs(w); ins[1].value = "300"; ins[1].on.input[0]();
+      const after = planP().textContent; ins[0].value = ""; ins[1].value = ""; ins[0].on.input[0](); ins[1].on.input[0]();
+      ok("設計實作審查必改 4:改金額時計畫句跟著輸入重算;合計 0 時那一段收起、主鈕停用", after === "plan:trend=500,grid=300" && planP().textContent === "" && w.okb.disabled === true, after); }
+    { const w = world({ money: "real", reply: (cmd) => (cmd === "resume_wait" ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      w.env.TR.sig = {}; w.env.TR.reqIds = {}; w.env.TR.reqFor = {};
+      await w.press(); await new Promise((r) => setTimeout(r, 5));
+      const err = nodes(w).find((n) => n.cls.has("cf-err"));
+      ok("§3.4 一般的啟動框也在框裡等 ack:沒送到 → 框留著、原因寫框底、主鈕字照預選", w.open() && !!err && err.textContent === "err:start:TIMEOUT" && w.okb.textContent === "tr.startWait", [w.sent, err && err.textContent]); }
     // 雲端:amounts 也走 trSend(request_id 沿用),不另補 restart_reconciler
     { const w = rw({ env: "cloud" });
       await w.press(); await flush();

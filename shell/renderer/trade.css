@@ -223,10 +223,6 @@ html.ws-sc .side-gate { display: none; }
 /* 全頁唯一的紅字槽:指令沒送到 */
 .pf-alert { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--color-redText); white-space: normal; overflow-wrap: anywhere; }
 .pf-alert[hidden] { display: none; }
-/* 頁首那一格(spec trade-header-simplify §2-5):紅字出現時狀態句收起、紅字就站在它的位置,間距跟著有沒有鈕走 */
-.main-head-desc.is-taken { display: none; }
-.main-head .pf-alert { margin-top: var(--space-4); }
-.main-head:has(.act > button:not([hidden])) .pf-alert { margin-top: var(--space-12); }
 /* 狀態句與頂列狀態詞上的 tooltip(title＋可聚焦):虛線底標出「滑上去有說明」 */
 .main-head-desc .has-tip, .tb-txt.has-tip { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
 
@@ -1051,6 +1047,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 啟動框〔改金額〕與設定金額框的金額格(spec trade-header-simplify §3.1、§3.2):每支一列,名字｜金額格｜單位,格子對齊成一欄 */
 .cf-amts { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: var(--space-8); align-items: center; margin: var(--space-4) 0; }
 .cf-amt-row { display: contents; }
-.cf-amt-row > label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-amt-row > label { min-width: 0; overflow-wrap: anywhere; }   /* 錢的框:名字是辨認要下哪支的唯一依據,折行、不截斷(設計實作審查必改 3) */
 .cf-amt-row > .amt-in { width: 100%; }
 .cf-amt-row > .cf-in-unit { color: var(--ink-3); }
+/* 框裡送出的指令失敗那一句:light 照 cf-block 的 --color-redText;dark 在框身上 redText 對比不夠(3.97:1),換 redBlack(設計實作審查必改 2) */
+[data-theme="dark"] #del-body .cf-err { color: var(--color-redBlack); }

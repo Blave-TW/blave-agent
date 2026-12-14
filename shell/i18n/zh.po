@@ -9844,6 +9844,10 @@ msgstr "至少一支策略填大於 0 的金額。"
 msgid "tr.reroute.half"
 msgstr "金額已存，啟動沒有成功：{why}"
 
+# 框底:金額存好了、啟動那步沒送到(不是被拒);再按只送啟動
+msgid "tr.reroute.halfNotSent"
+msgstr "金額已存，啟動指令沒有送到。再按一次只送啟動。"
+
 msgid "tr.routeSave"
 msgstr "按儲存，策略就下到目前連接的帳戶。"
 

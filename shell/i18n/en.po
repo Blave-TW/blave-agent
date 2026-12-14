@@ -9794,6 +9794,9 @@ msgstr "Enter an amount above 0 for at least one strategy."
 msgid "tr.reroute.half"
 msgstr "Amounts saved, but the start didn’t go through: {why}"
 
+msgid "tr.reroute.halfNotSent"
+msgstr "Amounts saved, but the start command didn’t go through. Press again to send only the start."
+
 msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."
 

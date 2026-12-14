@@ -51,13 +51,20 @@ ok("換金鑰後要確認帳戶:「…認不出是不是原來的帳戶」優先
 ok("自己按的凍結暫停:「已暫停，停損也不執行」;不凍結、平倉照走:「已暫停 · 不開新倉，平倉停損照常」",
   hs(Object.assign({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedAll"
   && hs(Object.assign({ halt: { halted: true, source: "desktop" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedKeep");
-ok("只剩自己的策略程式:「已暫停 · 你的策略程式下的單也被擋著」;機器上沒有自己下單的策略(selfOrdering false)不出這句",
-  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }).text === "tr.head.selfOnly"
-  && (hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, selfOrdering: false }) || {}).text === "tr.head.pausedAllZ");
-ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、換帳戶、Bitget 跟單金鑰、結果不明、讀帳是空的、卡住三次、剛答完帳戶確認",
+ok("選了策略、金額全是 0(有沒有自己下單的策略都一樣):「已暫停，停損也不執行 · 還沒有策略設定金額」(主鈕〔設定金額〕,設計實作審查必改 6)",
+  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAllZ"
+  && hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, selfOrdering: false }).text === "tr.head.pausedAllZ");
+ok("一支策略都沒選、機器上有自己下單的策略:「已暫停 · 你的策略程式下的單也被擋著」;沒有自己下單的策略不出這句",
+  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} } }).text === "tr.head.selfOnly"
+  && (hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} }, selfOrdering: false }) || {}).text !== "tr.head.selfOnly");
+ok("換帳戶(venue rebind)同重新連接:下單程式沒在跑 → 已暫停，停損也不執行;在跑、沒凍結 → 平倉停損照常",
+  hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAll"
+  && hs(Object.assign({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedKeep");
+ok("台灣期貨券商(群益、統一、永豐)沒有券商端停損單:不掛「交易所上的停損單照常有效」",
+  ["capital", "president", "sinopac"].every((v) => hs({ venues: { [v]: V.binance }, config: { amounts: { a: 5 }, exchanges: { a: v } }, states: { a: { symbol: "TXF" } }, halt: { halted: true, source: "desktop", freeze: true } }).tip === null));
+ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、Bitget 跟單金鑰、結果不明、讀帳是空的、卡住三次、剛答完帳戶確認",
   [hs({ reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }),
     hs({ halt: Object.assign({}, UNB, { unexplained: [{ park_id: "p1" }] }) }),
-    hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" } }),
     hs({ halt: { halted: true, reason: "[bitget_copy_trading_key] x", source: "reconciler" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }),
     hs({ halt: { halted: true, reason: "[order_unconfirmed_unparked] BTCUSDT: x", source: "reconciler" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }),
     hs(Object.assign({ halt: { halted: true, reason: "positions read back empty", source: "reconciler", holds_all: false }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)),
@@ -87,34 +94,44 @@ ok("selfOrdering(本機主行程)優先;雲端看 self_ordering;都沒有 = 照�
   R0 = z; const yes = g("halted", zv, null);
   R0 = Object.assign({}, z, { can_wait_start: false }); const oldLib = g("halted", zv, null);
   R0 = z;
-  ok("〔設定金額〕開本頁的框:暫停中、金額全是 0、沒有解除暫停、不在等回報、機器懂等新訊號;其餘(尚未啟動、有解除暫停、等回報、舊 lib)照舊",
-    yes === true && oldLib === false && g("dead", zv, null) === false && g("halted", { off: true, release: true }, null) === false && g("halted", zv, "tr.cloud.startPendAmounts") === false); }
+  ok("〔設定金額〕開本頁的框:暫停中、金額全是 0、不在等回報、機器懂等新訊號(有解除暫停也一樣,它退成次鈕);其餘(尚未啟動、會平倉那顆、等回報、舊 lib)照舊",
+    yes === true && oldLib === false && g("dead", zv, null) === false && g("halted", { off: true, release: true }, null) === true && g("halted", { off: true, release: true, close: true }, null) === false && g("halted", zv, "tr.cloud.startPendAmounts") === false); }
 
 // ── 頁首接線(原文) ──
 const head = cutF("trPaintHead");
 ok("最多一顆主鈕:啟動停用、旁邊有解除暫停(不會平倉的那顆)或導引鈕時,停用的啟動下單藏起來;焦點先交給標題",
   /const lone = zv\.off && \(\(zv\.release && !zv\.close\) \|\| !!zg\.btn\);\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
-  && /trPaintGoRel\(zv\.release, zv\.noStart \|\| \(zv\.off && !zv\.close\), zv\.close\);/.test(head) && /b\.disabled = false; b\.hidden = false;/.test(head));
+  && /trPaintGoRel\(zv\.release, zv\.noStart \|\| \(zv\.off && !zv\.close && !setupGo\), zv\.close\);/.test(head) && /b\.disabled = false; b\.hidden = false;/.test(head)
+  && /const cfgB = \$\("tr-go-cfg"\); if \(cfgB\) cfgB\.disabled = setupGo && \(ubRun \|\| busy \|\| !usable\);/.test(head));
 ok("〔設定金額〕在本頁開框:trSetupGo 成立時頁首鈕換 po.goAmounts(實心)、原因行收掉;trZGo('setup') 開 trAskSaveStart 並記 amt_inline_setup",
-  /if \(trSetupGo\(state, zv, pend\)\) \{ zg\.btn = "po\.goAmounts"; zg\.fill = true; zg\.zc = "setup"; zg\.reason = null; \}/.test(head)
-  && /if \(kind === "setup"\) \{ trackFeature\("amt_inline_setup"\); trAskSaveStart\(from, "setup"\); return; \}/.test(cutF("trZGo")));
+  /const setupGo = trSetupGo\(state, zv, pend\);\n  if \(setupGo\) \{ zg\.btn = "po\.goAmounts"; zg\.fill = true; zg\.zc = "setup"; zg\.reason = null; \}/.test(head)
+  && /if \(TR\.pending \|\| \(TR\.ub && TR\.ub\.state === "run"\) \|\| \(from && from\.disabled\)\) return;\n\s*trackFeature\("amt_inline_setup"\);\n\s*if \(typeof presFirstGate === "function"\) presFirstGate\(\(\) => trAskSaveStart\(from, "setup"\), from\); else trAskSaveStart\(from, "setup"\);/.test(cutF("trZGo")));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
   /if \(hp\.tip && !TR\.pending\) \{ tx\.title = hp\.tip; tx\.tabIndex = 0; tx\.classList\.add\("has-tip"\); \}/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
   && /const hs = trHeadSimple\(r, TR\.acctDone\), hc = hs \? trLeadCut\(hs\.text\) : null;\n\s*p = !hs \? P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\) : hc\[0\] === t\("tr\.halted"\) \? P\(w, w, hc\[1\]\) : P\(w, null, hs\.text\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
-ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過 → 開先存再啟動的框",
-  /if \(trReroute\(r\) && !trRerouted\(TR\)\) \{ trAskSaveStart\(opener, "reroute"\); return; \}/.test(cutF("trAskStart")));
+ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
+  /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener, "reroute"\); return; \}/.test(cutF("trAskStart"))
+  && /return trSaveStart\(TR, \{ sending: null, cmd, how,/.test(cutF("trAskStart")) && !/trRun\(/.test(cutF("trAskStart")));
+ok("trBookReset:HALT 還是解除連接那一筆、機器解除就清帳本 → true;舊 lib、別的暫停、沒暫停 → false",
+  trBookReset(rep({ unbind_clears_book: true })) === true && trBookReset(rep({ unbind_clears_book: false })) === false && trBookReset(rep({ halt: { halted: true, source: "desktop" }, unbind_clears_book: true })) === false && trBookReset(rep({ halt: {}, unbind_clears_book: true })) === false);
+ok("下單程式在跑(沒暫停)、路由空著:不算 reroute(照舊 Z 那句,不講「執行中」)", trReroute(rep({ halt: {}, reconciler: { alive: true } })) === false);
+ok("頁首失敗句只換原因那一段:狀態詞與後果照留(vis 的第一段 · 紅字);讀不到雲端那一則另起一行",
+  /const AS = TR_BAGS\[ENV\.cur\], alc = AS\.alertText && AS\.alertSrc !== "unreach" \? AS\.alertText : "";/.test(head)
+  && /if \(alc\) \{ const keep = vis\.split\(" · "\)\[0\]; tx\.textContent = ""; if \(keep\) tx\.append\(keep, " · "\); tx\.appendChild\(trEl\("span", "danger", alc\)\); \}/.test(head));
 // 紅字:佔狀態句那一格、原因不在就清(真的跑 trAlert／trAlertShow／trPendingCheck 那兩行)
 { const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "" };
   const env = { $: (id) => (id === "tr-desc" ? desc : alert), srSay: () => {}, ENV: { cur: "local" } };
   const TRb = { alertText: "", alertWant: null, alertSrc: null, alertCode: null }; env.TR_BAGS = { local: TRb };
   const fns = new Function(...Object.keys(env), "TR", "trKindOf", "trRejectCode", cutF("trAlert") + cutF("trAlertCode") + cutF("trAlertShow") + "; return { trAlert, trAlertCode };")(...Object.values(env), TRb, trKindOf, trRejectCode);
   fns.trAlert("tr.needsRouting.rejected", "running", TRb); fns.trAlertCode(TRb, { ok: false, kind: "rejected", error: "RuntimeError: NEEDS_ROUTING: 「a」 還沒有對應的交易所" });
-  ok("紅字出現:狀態句那一格收起(is-taken)、紅字記著被拒的碼", desc.cls.has("is-taken") && alert.hidden === false && TRb.alertCode === "NEEDS_ROUTING");
+  ok("指令失敗:不另開 #tr-alert 那一行(畫在狀態句的原因那一段)、紅字記著被拒的碼", alert.hidden === true && TRb.alertCode === "NEEDS_ROUTING");
   const pc = cutF("trPendingCheck"), line = pc.split("\n").find((l) => /alertCode === "NEEDS_ROUTING"/.test(l));
   const clear = (r) => new Function("TR", "trAlert", "trUnrouted", "trReport", line)(TRb, (x) => fns.trAlert(x, null, TRb), trUnrouted, () => r);
   clear(rep()); const still = TRb.alertText;
   clear(rep({ config: { amounts: { trend: 500 }, exchanges: { trend: "binance" } } }));
-  ok("§5 ②:缺路由被拒的那句,路由還空著就留著;補上之後自己清(狀態句回來)", still === "tr.needsRouting.rejected" && TRb.alertText === "" && !desc.cls.has("is-taken"));
+  ok("§5 ②:缺路由被拒的那句,路由還空著就留著;補上之後自己清", still === "tr.needsRouting.rejected" && TRb.alertText === "");
+  fns.trAlert("tr.cloud.unreach", null, TRb, "unreach");
+  ok("讀不到雲端那一則照舊自己一行(#tr-alert)", alert.hidden === false && alert.textContent === "tr.cloud.unreach"); fns.trAlert("", null, TRb);
   fns.trAlert("tr.cmdFailed", "running", TRb); fns.trAlertCode(TRb, { ok: false, error: "TIMEOUT" });
   clear(rep({ config: { amounts: { trend: 500 }, exchanges: { trend: "binance" } } }));
   ok("…別的失敗不歸這條清(沒有碼)", TRb.alertText === "tr.cmdFailed" && TRb.alertCode === null); }
