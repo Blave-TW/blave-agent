@@ -149,7 +149,7 @@
 .cn-rows { margin-top: var(--space-12); }
 .cn-row {
   display: flex; align-items: center; gap: var(--space-12);
-  min-height: 52px; padding: var(--space-6) 0;   /* 兩行文字塊 37.5 + 上下各 7.25:相鄰列的字隔 14.5,分得出一列一列(44 只剩 6.5 會黏成一段);border-box,52 已含內距 */
+  min-height: 52px; padding: var(--space-6) 0;   /* 兩行文字塊 37.5 + 上下各 7.25:相鄰列的字隔 14.5,分得出一列一列(44 只剩 6.5 會黏成一段);border-box,52 已含內距。「改用自己的 AI」框行高較大,兩行文字塊約 40、列 52.09,上下各留 6 */
 }
 .cn-row .n { flex: 1; min-width: 0; font-size: 13px; color: var(--ink); }
 .cn-row.off .n { color: var(--ink-3); }

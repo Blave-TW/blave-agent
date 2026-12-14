@@ -780,6 +780,9 @@ ok("頂列三段同高(" + [...new Set(bars.map((b) => b[1]))].join("/") + "):" 
 ok("紅綠燈對到那條帶子的中線(帶子 52 → 中線 26 → 燈 y=19)", /trafficLightPosition: \{ x: 12, y: 19 \}/.test(fs.readFileSync(path.join(R, "..", "main.js"), "utf8")));
 ok("不該跟著動的 44 還在:側欄細軌的寬、收合後的寬、選項列與分類鈕的熱區下限", /html\.ws-sc \.pane-strategies \{ width: 44px;/.test(css) && /off: 44/.test(src) && /\.cn-opt\{[^}]*min-height:44px/.test(css) && /\.mdl-row\{[^}]*min-height:44px/.test(css));
 ok("引擎列(.cn-row)52 高含上下各 6 內距,列內小字 small.msg 的 margin 歸零(class 跟聊天 .msg 同名,會吃到 24 下距;spec engine-pick-row-height)", /\.cn-row \{[\s\S]{0,120}min-height: 52px; padding: var\(--space-6\) 0;/.test(css) && /\.cn-row \.n small\.msg \{[^}]*margin: 0;/.test(css));
+{ const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sels: m[1].split(",").map((x) => x.trim()), body: m[2] }));
+  const rowSets = rules.filter((r) => r.sels.some((x) => /\.cn-row$/.test(x)) && /(min-height|height|padding)\s*:/.test(r.body)), msgSets = rules.filter((r) => r.sels.some((x) => /small\.msg$/.test(x)) && /margin/.test(r.body));
+  ok("引擎列的高與小字下距只有上面那兩條在設:app.css 別處沒有另一條 .cn-row 改高／內距、沒有另一條 small.msg 改 margin(檔尾補一條蓋掉、同一條裡 margin: 0 後再寫 margin-bottom 都會紅)", rowSets.length === 1 && rowSets[0].sels.join() === ".cn-row" && msgSets.length === 1 && /^\s*display: block; margin: 0; /.test(msgSets[0].body) && (msgSets[0].body.match(/margin/g) || []).length === 1); }
 
 // 頂列底線
 ok("中欄頂列與聊天頭沒有底線;雲端那兩條 transparent 跟著退場(沒有線可以透明)", !/\.pane-main > \.tb \{[^}]*border-bottom/.test(trcss) && !/\.chat-head \{[^}]*border-bottom/.test(css) && !/border-bottom-color: transparent/.test(trcss.split("html\[data-env")[1] || ""));
