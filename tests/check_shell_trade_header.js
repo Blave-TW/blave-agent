@@ -3,7 +3,7 @@
 //   trHeadSimple                         §7 那幾態寫成一行「狀態詞(含後果)· 原因」、tooltip 掛什麼;其餘各態照舊(null)
 //   trZView                              只剩自己的策略程式要放行:原因併進狀態句,不另起原因行
 //   trSelfOrdering                       本機主行程的 selfOrdering 優先,雲端看 runtime 回報的 self_ordering(R3)
-//   trRecTip / trSetupGo / 頁首接線      執行中的對帳時間進 tooltip;〔設定金額〕開本頁的框;最多一顆主鈕;紅字佔狀態句那一格、原因不在就清
+//   trRecTip / trRefillGo / 頁首接線     執行中的對帳時間進 tooltip;金額全是 0、要重新設定金額時〔到策略組合設定〕(Wei 12-14 裁示 7);最多一顆主鈕;紅字佔狀態句那一格、原因不在就清
 // 跑法:node tests/check_shell_trade_header.js
 const fs = require("fs"), path = require("path");
 const R = path.join(__dirname, "..", "shell", "renderer");
@@ -42,8 +42,8 @@ ok("重新連接後、金額還在、下單程式沒在跑:「已暫停，停損
     trRestartKind(rep(appR)) === "app" && hs(appR).text === "tr.head.pausedAll"
     && hs(Object.assign({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, appR)) === null); }
 ok("…模擬帳戶:沒有交易所端停損單,不出 tooltip", hs({ venues: P }).tip === null && hs({ venues: P }).text === "tr.head.pausedAll");
-ok("…凍結:同一句;對帳器還活著時不算補路由(稽核 B12),照舊那句(null)",
-  hs({ halt: Object.assign({}, UNB, { freeze: true }) }).text === "tr.head.pausedAll" && hs(live) === null && trReroute(rep(live)) === false);
+ok("…凍結:同一句;對帳器還活著時不算補路由(稽核 B12),改講要重新設定金額(平倉停損照走就不講停損也不執行)",
+  hs({ halt: Object.assign({}, UNB, { freeze: true }) }).text === "tr.head.pausedAll" && hs(live).text === "tr.halted · tr.head.needAmt" && trReroute(rep(live)) === false);
 ok("trExitsRun(稽核 M-3):對帳器活著、沒凍結、不是全停(holds_all)才算平倉停損照走;換帳戶在 holds_all 時寫停損也不執行",
   trExitsRun(rep(Object.assign({ halt: { halted: true, source: "desktop" } }, live))) === true
   && trExitsRun(rep(Object.assign({ halt: { halted: true, source: "desktop", holds_all: true } }, live))) === false
@@ -52,19 +52,18 @@ ok("trExitsRun(稽核 M-3):對帳器活著、沒凍結、不是全停(holds_all)
   && hs(Object.assign({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web", holds_all: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedAll");
 ok("舊 lib(沒有等新訊號)不算補路由:照舊停用、到策略組合存一次;多帳戶主機不算清過帳本(trBookReset)",
   trReroute(rep({ can_wait_start: false })) === false && trBookReset(rep({ unbind_clears_book: true, trade_accounts: [] })) === false);
-ok("重新連接後、金額全是 0:「已暫停，停損也不執行 · 還沒有策略設定金額」;還沒連回來(沒有交易所)照舊那句(null)",
-  hs({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } }).text === "tr.head.pausedAllZ" && hs({ venues: {} }) === null);
+ok("重新連接後、金額全是 0:「已暫停，停損也不執行 · 要先設定金額」(Wei 12-15 簡化稽核 #1);還沒連回來(沒有交易所)照舊那句(null)",
+  hs({ config: { amounts: { trend: 0 }, exchanges: { trend: "" } } }).text === "tr.head.pausedAll · tr.head.needAmt" && hs({ venues: {} }) === null);
 ok("換金鑰後要確認帳戶:「…認不出是不是原來的帳戶」優先(重新連接也一樣)",
   hs({ account_guard: { book_hold: { venue: "binance", reason: "x", since: 1 } } }).text === "tr.head.acct");
 ok("自己按的凍結暫停:「已暫停，停損也不執行」;不凍結、平倉照走:「已暫停 · 不開新倉，平倉停損照常」",
   hs(Object.assign({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedAll"
   && hs(Object.assign({ halt: { halted: true, source: "desktop" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedKeep");
-ok("選了策略、金額全是 0(有沒有自己下單的策略都一樣):「已暫停，停損也不執行 · 還沒有策略設定金額」(主鈕〔設定金額〕,設計實作審查必改 6)",
-  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAllZ"
-  && hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, selfOrdering: false }).text === "tr.head.pausedAllZ");
-ok("一支策略都沒選、機器上有自己下單的策略:「已暫停 · 你的策略程式下的單也被擋著」;沒有自己下單的策略不出這句",
-  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} } }).text === "tr.head.selfOnly"
-  && (hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} }, selfOrdering: false }) || {}).text !== "tr.head.selfOnly");
+ok("選了策略、金額全是 0:「已暫停，停損也不執行 · 要先設定金額」(主鈕〔到策略組合設定〕);有沒有 selfOrdering 都一樣",
+  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAll · tr.head.needAmt"
+  && hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, selfOrdering: true }).text === "tr.head.pausedAll · tr.head.needAmt");
+ok("一支策略都沒選:不再有「你的策略程式下的單也被擋著」那句(Wei 12-15 裁示 8;空狀態照現行走〔選擇策略〕)",
+  hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} } }) === null && hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: {} }, selfOrdering: true }) === null);
 ok("換帳戶(venue rebind)同重新連接:下單程式沒在跑 → 已暫停，停損也不執行;在跑、沒凍結 → 平倉停損照常",
   hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }).text === "tr.head.pausedAll"
   && hs(Object.assign({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, live)).text === "tr.head.pausedKeep");
@@ -80,30 +79,31 @@ ok("其餘各態照舊(null):重開停住、帳戶對不上(unexplained)、Bitge
     hs({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, { venue: "binance", outcome: "kept" })].every((x) => x === null));
 ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
 
-// ── trZView:只剩自己的策略程式 → 原因併進狀態句 ──
+// ── trZView:頁首不再出〔解除暫停〕(Wei 12-15 裁示 8)──
 { const zr = { venues: V, config: { amounts: { a: 0 }, exchanges: { a: "binance" } }, states: {}, halt: { halted: true, source: "desktop" } };
-  ok("Z + 暫停 + 有自己下單的策略:出〔解除暫停〕、不另起原因行(reason null);沒有自己下單的策略:不出、原因行照舊",
-    JSON.stringify(trZView("halted", zr)) === JSON.stringify({ off: true, release: true, reason: null })
-    && JSON.stringify(trZView("halted", Object.assign({}, zr, { selfOrdering: false }))) === JSON.stringify({ off: true, release: false, reason: "tr.startOffNoAmt" })); }
+  ok("Z + 暫停:不出〔解除暫停〕(有沒有 selfOrdering／self_ordering 都一樣),原因照 Z 那句;只剩沒有交易所的重開停止(B0)留著它",
+    [zr, Object.assign({}, zr, { selfOrdering: true }), Object.assign({}, zr, { self_ordering: true })].every((x) => JSON.stringify(trZView("halted", x)) === JSON.stringify({ off: true, release: false, reason: "tr.startOffNoAmt" }))
+    && trZView("noaccount", { venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }).release === true
+    && typeof trSelfOrdering === "undefined"); }
 
-// ── trSelfOrdering ──
-ok("selfOrdering(本機主行程)優先;雲端看 self_ordering;都沒有 = 照現行(true);只認嚴格 false",
-  trSelfOrdering({ self_ordering: false }) === false && trSelfOrdering({ self_ordering: true }) === true && trSelfOrdering({ selfOrdering: true, self_ordering: false }) === true
-  && trSelfOrdering({ selfOrdering: false, self_ordering: true }) === false && trSelfOrdering({}) === true && trSelfOrdering({ self_ordering: 0 }) === true && trSelfOrdering(null) === true);
-
-// ── trRecTip / trSetupGo(純邏輯區外,照原文切) ──
+// ── trRecTip / trRefillGo(純邏輯區外,照原文切) ──
 { const ctx = { t: globalThis.t, trMs, trStamp: (s) => "T" + s };
   const f = new Function(...Object.keys(ctx), cutF("trRecTip") + "; return trRecTip;")(...Object.values(ctx));
   ok("執行中:頂列 tooltip「上次對帳 {t}」;不是執行中、沒有快照不出", f("running", { last_reconcile: { ts: 1700000000 } }) === 'tr.head.recTip{"t":"T1700000000"}'
     && f("halted", { last_reconcile: { ts: 1700000000 } }) === "" && f("running", {}) === ""); }
-{ let R0 = null; const ctx = { trReport: () => R0, trSetupZ };
-  const g = new Function(...Object.keys(ctx), cutF("trSetupGo") + "; return trSetupGo;")(...Object.values(ctx));
-  const z = { config: { amounts: { a: 0 } }, can_wait_start: true }, zv = { off: true, release: false };
-  R0 = z; const yes = g("halted", zv, null);
-  R0 = Object.assign({}, z, { can_wait_start: false }); const oldLib = g("halted", zv, null);
-  R0 = z;
-  ok("〔設定金額〕開本頁的框:暫停中、金額全是 0、不在等回報、機器懂等新訊號(有解除暫停也一樣,它退成次鈕);其餘(尚未啟動、會平倉那顆、等回報、舊 lib)照舊",
-    yes === true && oldLib === false && g("dead", zv, null) === false && g("halted", { off: true, release: true }, null) === true && g("halted", { off: true, release: true, close: true }, null) === false && g("halted", zv, "tr.cloud.startPendAmounts") === false); }
+{ let R0 = null; const ctx = { trReport: () => R0, trSetupZ, trUnrouted, trReroute };
+  const g = new Function(...Object.keys(ctx), cutF("trRefillGo") + "; return trRefillGo;")(...Object.values(ctx));
+  const zv = { off: true, release: false };
+  const at = (r, z0, p) => { R0 = r; return g("halted", z0 || zv, p || null); };
+  const zero = rep({ config: { amounts: { a: 0 }, exchanges: { a: "binance" } } }), rebind = rep({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" } });
+  ok("Wei 12-14 裁示 7:〔到策略組合設定〕出在金額全是 0(舊 lib 也一樣,只是跳頁)、換交易所／缺路由要重新設定金額;重新連接後金額還在(trReroute)不出;有解除暫停也出(它退成次鈕)",
+    at(zero) === true && at(Object.assign({}, zero, { can_wait_start: false })) === true && at(rebind) === true && at(rep()) === false
+    && at(zero, { off: true, release: true }) === true && at(zero, { off: true, release: true, close: true }) === false
+    && at(zero, zv, "tr.cloud.startPendAmounts") === false && (R0 = zero, g("dead", zv, null)) === false && at(Object.assign({}, zero, { trade_accounts: [] })) === false);
+  ok("換交易所／缺路由要重新設定金額:狀態句「已暫停，停損也不執行 · 換了帳戶，金額要重新設定」;其他缺路由講還沒有對應的交易所",
+    hs({ halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" } }).text === "tr.head.pausedAll · tr.head.needAmt"
+    && hs({ halt: { halted: true, source: "desktop", freeze: true } }).text === "tr.head.pausedAll · tr.head.needAmt"
+    && trReroute(rebind) === false && trNoAmounts(rebind) === true); }
 
 // ── 頁首接線(原文) ──
 const trDescSegsF = new Function(cutF("trDescSegs") + "; return trDescSegs;")(), trHeadAlertF = new Function(cutF("trHeadAlert") + "; return trHeadAlert;")();
@@ -111,15 +111,16 @@ const head = cutF("trPaintHead");
 ok("最多一顆主鈕:啟動停用、旁邊有解除暫停(不會平倉的那顆)或導引鈕時,停用的啟動下單藏起來;焦點先交給標題",
   /const lone = zv\.off && \(\(zv\.release && !zv\.close\) \|\| !!zg\.btn\);\n  if \(lone && document\.activeElement === b\) \$\("tr-h"\)\.focus\(\);\n  b\.hidden = lone;/.test(head)
   && /trPaintGoRel\(zv\.release, zv\.noStart \|\| \(zv\.off && !zv\.close && !setupGo\), zv\.close\);/.test(head) && /b\.disabled = false; b\.hidden = false;/.test(head)
-  && /const cfgB = \$\("tr-go-cfg"\); if \(cfgB\) cfgB\.disabled = setupGo && \(ubRun \|\| busy \|\| !usable\);/.test(head));
-ok("〔設定金額〕在本頁開框:trSetupGo 成立時頁首鈕換 po.goAmounts(實心)、原因行收掉;trZGo('setup') 開 trAskSaveStart 並記 amt_inline_setup",
-  /const setupGo = trSetupGo\(state, zv, pend\);\n  if \(setupGo\) \{ zg\.btn = "po\.goAmounts"; zg\.fill = true; zg\.zc = "setup"; zg\.reason = null; \}/.test(head)
-  && /if \(TR\.pending \|\| \(TR\.ub && TR\.ub\.state === "run"\) \|\| \(from && from\.disabled\)\) return;\n\s*trackFeature\("amt_inline_setup"\);\n\s*if \(typeof presFirstGate === "function"\) presFirstGate\(\(\) => trAskSaveStart\(from, "setup"\), from\); else trAskSaveStart\(from, "setup"\);/.test(cutF("trZGo")));
+  && !/cfgB/.test(head));   // 〔到策略組合設定〕只跳頁,不送指令:不跟啟動鈕共用停用條件
+ok("〔到策略組合設定〕:trRefillGo 成立時頁首鈕換 tr.goCfgSet(實心)、按了走 trZGo('amt')(到策略組合、焦點在第一個金額格)、原因行收掉;本頁設定金額框與它的字拿掉",
+  /const setupGo = trRefillGo\(state, zv, pend\);\n  if \(setupGo\) \{ zg\.btn = "tr\.goCfgSet"; zg\.fill = true; zg\.zc = "amt"; zg\.reason = null; \}/.test(head)
+  && /if \(kind === "amt" \|\| kind === "draft"\) \{ trFocusFirstAmt\(\); return; \}/.test(cutF("trZGo")) && !/"setup"/.test(cutF("trZGo"))
+  && !/trAskSaveStart\(from/.test(src) && !/tr\.setup\.ok|amt_inline_setup/.test(src.replace(/\/\/[^\n]*/g, "")) && !/"tr\.setup\.ok"/.test(S));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
   /if \(hp\.tip && !TR\.pending\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
   && /const hs = trHeadSimple\(r, TR\.acctDone\);\n\s*p = hs \? P\(w, null, hs\.text\) : P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
-  /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener, "reroute"\); return; \}/.test(cutF("trAskStart"))
+  /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener\); return; \}/.test(cutF("trAskStart"))
   && /return trSaveStart\(TR, \{ sending: null, cmd, how,/.test(cutF("trAskStart")) && !/trRun\(/.test(cutF("trAskStart")));
 ok("trBookReset:HALT 還是解除連接那一筆、機器解除就清帳本 → true;舊 lib、別的暫停、沒暫停 → false",
   trBookReset(rep({ unbind_clears_book: true })) === true && trBookReset(rep({ unbind_clears_book: false })) === false && trBookReset(rep({ halt: { halted: true, source: "desktop" }, unbind_clears_book: true })) === false && trBookReset(rep({ halt: {}, unbind_clears_book: true })) === false);
@@ -149,9 +150,11 @@ ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到
 // 字串:兩語都在、zh 照 spec §7 逐字
 { const zh = S.slice(S.indexOf("\n  zh: {")), en = S.slice(S.indexOf("\n  en: {"), S.indexOf("\n  zh: {"));
   const g = (blk, k) => (blk.match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1];
-  const ZH = { "tr.head.pausedAll": "已暫停，停損也不執行", "tr.head.pausedAllZ": "已暫停，停損也不執行 · 還沒有策略設定金額", "tr.head.pausedKeep": "已暫停 · 不開新倉，平倉停損照常",
-    "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.selfOnly": "已暫停 · 你的策略程式下的單也被擋著", "tr.head.stopTip": "交易所上的停損單照常有效。",
-    "tr.reuse.unbind": "沿用解除連接前的金額", "env.st.autoPaused": "已暫停", "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。",
-    "tr.setup.zero": "至少一支策略要填大於 0 的金額。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。", "tr.reuse.edit": "改金額", "tr.setup.ok": "存金額並啟動", "tr.reroute.half": "金額已存，啟動沒有成功：{why}" };
-  ok("spec §7、§3 的句子逐字(zh),en 也都有;tr.reuse.saved 已拿掉(Wei 12-14 裁示 B3:只有解除連接才沿用)", !/tr\.reuse\.saved/.test(src) && !/"tr\.reuse\.saved"/.test(S) && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
+  const ZH = { "tr.head.pausedAll": "已暫停，停損也不執行", "tr.head.pausedKeep": "已暫停 · 不開新倉，平倉停損照常", "tr.head.needAmt": "要先設定金額",
+    "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "env.st.autoPaused": "已暫停",
+    "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。",
+    "tr.goCfgSet": "到策略組合設定", "tr.reroute.half": "金額已存，啟動沒有成功：{why}", "tr.reuse.plan": "沿用解除連接前的金額，合計 {total}，下到{venue}。", "tr.reuse.toPo": "到策略組合改",
+    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "現在不下單", "tr.opt.noOrdersNow": "現在不會下單。" };
+  const GONE = ["tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
+  ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

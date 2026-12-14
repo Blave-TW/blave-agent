@@ -1044,12 +1044,8 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .cf-in-ref[hidden], .cf-in-err[hidden] { display: none; }
 .cf-in-ref .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }   /* 確認框在 .app 外面,吃不到 .app .mono */
 .cx-body .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 連接框文字鈕熱區 44(設計稽核 sinopac M8,同 .ph-links) */
-/* 啟動框〔改金額〕與設定金額框的金額格(spec trade-header-simplify §3.1、§3.2):每支一列,名字｜金額格｜單位,格子對齊成一欄 */
-.cf-amts { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: var(--space-8); align-items: center; margin: var(--space-4) 0; }
-.cf-amt-row { display: contents; }
-.cf-amt-row > label { min-width: 0; overflow-wrap: anywhere; }   /* 錢的框:名字是辨認要下哪支的唯一依據,折行、不截斷(設計實作審查必改 3) */
-.cf-amt-row > .amt-in { width: 100%; }
-.cf-amt-row > .cf-in-unit { color: var(--ink-3); }
+/* 啟動框沿用金額那一態(簡化稽核 #6):策略清單在沿用句下面一行,次要墨色;名字照列、不截斷 */
+#del-body .cf-reuse-l { color: var(--ink-2); overflow-wrap: anywhere; }
 /* 框裡送出的指令失敗那一句:light 照 cf-block 的 --color-redText;dark 在框身上 redText 對比不夠(3.97:1),換 redBlack(設計實作審查必改 2) */
 [data-theme="dark"] #del-body .cf-err { color: var(--color-redBlack); }
 /* 自動下單頁的標題只是程式移焦的落點(tabindex=-1:停用的鈕放掉焦點時交給它),不是可操作的元件:不畫焦點框(設計複看必改 1) */

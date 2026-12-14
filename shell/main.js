@@ -1588,36 +1588,6 @@ function stratLogic(code) {
   return !t || t.startsWith("[") ? null : { text: cut(t, 2000) };
 }
 
-/* 這支策略程式會不會自己下單(Type B 那一種:AGENTS.md 規定交易所下單一律走 lib/order_*、執行走 lib/execute,
-   Type A/C 只 import lib.runner / lib.data,單由對帳器下)。看的是 import 與 `lib.order_x` / `lib.execute` 的點呼叫,
-   註解剝掉再比。只回布林,不執行任何東西。 */
-const SELF_ORDER_RE = /\bfrom\s+lib\.(?:order_[a-z0-9_]+|execute)\s+import\b|\bimport\s+lib\.(?:order_[a-z0-9_]+|execute)\b|\blib\.(?:order_[a-z0-9_]+|execute)\.|\bfrom\s+lib\s+import\s+[^\n]*\b(?:execute|order_[a-z0-9_]+)\b/;
-function stratSelfOrdering(code) {
-  // 先剝註解,再把 `\` 續行與 `import (\n execute,\n)` 這種 black 排的多行 import 收成一行,regex 才對得到
-  const src = String(code || "").replace(/#[^\n]*/g, "").replace(/\\\n/g, " ").replace(/\bimport\s*\(([^)]*)\)/g, (_m, inner) => "import " + inner.replace(/\s+/g, " "));
-  return SELF_ORDER_RE.test(src);
-}
-// 全部策略資料夾(strategies/<name>/*.py,含 helper 檔——同 stratDataSources 掃整個資料夾)有沒有任何一支自己下單。
-// 每輪狀態輪詢(4–15 秒)都會問:按檔案 mtime 快取,沒改就不重讀
-const selfOrdCache = new Map();   // 檔案路徑 → { mtime, hit }
-function stratSelfOrderingAny() {
-  for (const name of stratNames()) {
-    const dir = path.join(STRAT_DIR(), name);
-    let files = []; try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".py")); } catch (_) { continue; }
-    for (const f of files) {
-      const p = path.join(dir, f);
-      let mtime = 0; try { mtime = fs.statSync(p).mtimeMs; } catch (_) { continue; }
-      const c = selfOrdCache.get(p);
-      if (c && c.mtime === mtime) { if (c.hit) return true; continue; }
-      let code; try { code = fs.readFileSync(p, "utf8"); } catch (_) { return true; }   // 讀不到就當「有」、也不快取:偏向藏鈕會把最需要「解除暫停」的 Type B 用戶的出口藏掉
-      const hit = stratSelfOrdering(code);
-      selfOrdCache.set(p, { mtime, hit });
-      if (hit) return true;
-    }
-  }
-  return false;
-}
-
 /* 側欄順序 = 最近被人或 agent 動過的在上面:程式碼、明確回測(stats 的 Generated At,秒)、參數掃描。
    不看 stats.json 的 mtime——上線中的策略每次「更新績效」(手動或每天報告前自動一次)都重寫它(Generated At 不動),
    那一支會跳回第一,重開 app、切語言重畫時順序就跟著變。舊 stats 沒有 Generated At 才退回檔案時間;同時間照資料夾名,順序才固定 */
@@ -4602,7 +4572,7 @@ app.whenReady().then(() => {
   handle("strategy-data-need", (_e, name) => strategyDataNeed(name), null);
   /* 本機交易:狀態是唯讀的檔案內容;指令由 daemon.js 簽章後寫進佇列(secret 不出主行程)。
      daemon 在引擎裝好之後才起(它要 workspace 與 venv),而且**不會自己啟動對帳器**——要用戶按「啟動下單」。 */
-  handle("trade-status", () => { const st = tradeHost().status(); if (st.report && typeof st.report === "object") st.report.selfOrdering = stratSelfOrderingAny(); return st; });
+  handle("trade-status", () => tradeHost().status());   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
   handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && Number(q.days) }));
   ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略

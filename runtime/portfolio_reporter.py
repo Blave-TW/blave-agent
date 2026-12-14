@@ -2908,9 +2908,6 @@ def build_report(reporter=None):
         # strategies whose code changed after their last successful backtest (the save refuses to
         # fund them, STALE_BACKTEST): the picker marks them before the save. Absent = old runtime
         "stale_backtest": stale_backtests(),
-        # a strategy here places its own orders (lib.order_* / lib.execute): the pages offer
-        # 解除暫停 (resume without the reconciler) only then. Absent = old runtime: offered as before
-        "self_ordering": _self_ordering_safe(),
         # downtime pause (lib/downtime.py): a stop that crossed a bar close
         # froze every live strategy; the exit is the whole-machine start
         # (resume / resume_wait), which ends every pause. `downtime_pause` is
@@ -3165,69 +3162,6 @@ def _workspace_can_wait_reduce():
             return b"WAIT_REDUCE_MIN_SHRINK" in f.read()
     except OSError:
         return False
-
-
-# Same detector as the desktop's main.js stratSelfOrdering / SELF_ORDER_RE (tests/check_self_ordering_report.py
-# runs both on one case list): comments stripped, `\` continuations and a parenthesised import joined to one line.
-_SELF_ORDER_RE = re.compile(
-    r"\bfrom\s+lib\.(?:order_[a-z0-9_]+|execute)\s+import\b|\bimport\s+lib\.(?:order_[a-z0-9_]+|execute)\b"
-    r"|\blib\.(?:order_[a-z0-9_]+|execute)\.|\bfrom\s+lib\s+import\s+[^\n]*\b(?:execute|order_[a-z0-9_]+)\b", re.ASCII)   # \b 照 JS(只認 ASCII 字)
-
-
-def self_ordering_code(code):
-    src = re.sub(r"#[^\n]*", "", code or "")
-    src = src.replace("\\\n", " ")
-    src = re.sub(r"\bimport\s*\(([^)]*)\)", lambda m: "import " + re.sub(r"\s+", " ", m.group(1)), src)
-    return bool(_SELF_ORDER_RE.search(src))
-
-
-_SELF_ORDER_CACHE = {}
-
-
-def _self_ordering_safe():
-    """self_ordering_any, but a failure never costs the whole report: None = unknown (the pages offer
-    解除暫停 as before)."""
-    try:
-        return self_ordering_any()
-    except Exception as e:
-        print(f"[portfolio_reporter] self_ordering check failed: {type(e).__name__}", file=sys.stderr)
-        return None
-
-
-def self_ordering_any():
-    """Whether any strategy folder (strategies/<name>/ holding strategy.py; every *.py in it, helpers
-    too) places orders itself. Cached per file on mtime and size. A file that cannot be read counts as
-    ordering, uncached: hiding 解除暫停 would strand the user whose own code is paused."""
-    root = os.path.join(WORKSPACE, "strategies")
-    try:
-        names = sorted(n for n in os.listdir(root) if not n.startswith((".", "_"))
-                       and os.path.isfile(os.path.join(root, n, "strategy.py")))
-    except OSError:
-        return False
-    for name in names:
-        folder = os.path.join(root, name)
-        try:
-            files = sorted(f for f in os.listdir(folder) if f.endswith(".py"))
-        except OSError:
-            continue
-        for f in files:
-            path = os.path.join(folder, f)
-            try:
-                st = os.stat(path)
-            except OSError:
-                continue
-            key = (st.st_mtime_ns, st.st_size)
-            hit = _SELF_ORDER_CACHE.get(path)
-            if hit is None or hit[0] != key:
-                try:
-                    code = atomic_file.read_bytes(path).decode("utf-8", "replace")
-                except OSError:
-                    return True
-                hit = (key, self_ordering_code(code))
-                _SELF_ORDER_CACHE[path] = hit
-            if hit[1]:
-                return True
-    return False
 
 
 _STALE_CACHE = {}

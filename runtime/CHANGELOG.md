@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **portfolio 回報帶 `self_ordering`(spec trade-header-simplify-2026-12-14 §4 R3;Wei 12-14 裁示 3)**:機器上有沒有自己下單的策略程式——`strategies/<name>/`(有 `strategy.py` 的資料夾,`.`／`_` 開頭不算)底下任一個 `*.py` 有 `lib.order_*`／`lib.execute` 的 import 或點呼叫。判法跟電腦版 `main.js` 的 `stratSelfOrdering` 同一條(剝註解、`\` 續行與括號多行 import 收成一行、同一個 regex,`\b` 照 JS 只認 ASCII),`tests/check_self_ordering_report.py` 拿同一組案例跑兩邊;讀不到的檔算「有」、不快取(藏鈕會讓自己寫下單程式的用戶沒有出口);每個檔照 mtime 與大小快取,沒改不重讀。web 在它不是 false 時出〔解除暫停〕(沒有這欄或檢查失敗回 null 都照出),電腦版的雲端視角讀同一欄(本機視角照舊用主行程掃的 `selfOrdering`)。舊 api 原樣存回報、多這欄照收,不必先上 api;沒這欄的舊 runtime,兩邊照現行出鈕。
+- **`self_ordering` 回報欄位不做(Wei 12-15 裁示 8)**:這一輪原本要在 portfolio 回報加 `self_ordering`(機器上有沒有自己下單的策略程式),給頁首決定〔解除暫停〕出不出;裁示 8 頁首拿掉〔解除暫停〕之後沒有人用,還沒發版就整段拿掉,回報形狀跟 1.1.192 一樣。web 讀這欄的那段讀到沒有這欄 = 照舊(null)。
 
 ## 1.1.192 — 2026-12-14
 

@@ -209,7 +209,8 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       && fill(ST.en["tr.opt.catchDesc"], { how: ST.en["tr.opt.catchHow.market"] }) === "Catches up to the current signal now with market orders; you may join mid-trade."
       && !/tr\.opt\.(catchDesc|waitDesc|catchHow\.\w+)Real/.test(S + trade)
       && fill(ST.zh["tr.opt.catchDesc"], { how: fill(ST.zh["tr.opt.catchHow.twap"], { min: 30 }) }).startsWith("現在用 TWAP 30 分鐘分批補到目前訊號")
-      && /desc: t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)/.test(trade)); }
+      // 頁首簡化(Wei 12-15 簡化稽核 #3):機制那句收進〔細節〕,選項底下只講「現在會怎樣」
+      && /items\.unshift\(t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)/.test(trade)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

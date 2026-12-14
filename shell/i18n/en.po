@@ -4786,14 +4786,10 @@ msgstr "Waiting for the machine to confirm, usually a minute or two. This page s
 msgid "tr.startOffNoAmt"
 msgstr "No strategy has an amount yet. Set one under Portfolio."
 
-msgid "tr.startOffNoAmtRelease"
-msgstr "No strategy has an amount, so there’s nothing to start. To let your own strategy code place orders again, press Release Pause."
 
 msgid "tr.releaseClose"
 msgstr "Close Positions and Release"
 
-msgid "tr.startOffNoAmtReleaseClose"
-msgstr "No strategy has an amount, so there's nothing to start. To let your own strategy code place orders again, press Close Positions and Release."
 
 msgid "tr.startOnBook"
 msgstr "The ledger still holds {n} in positions. Once started, the order program closes them first, following the current amounts (0)."
@@ -4909,8 +4905,6 @@ msgstr "The machine restarted, so no orders are going out — nothing is managin
 msgid "tr.restartStoppedLocalZ"
 msgstr "Blave was restarted and the order program isn’t running."
 
-msgid "tr.restartStoppedLocalZH"
-msgstr "Blave was restarted, the order program isn’t running, and new positions are blocked, including orders from your own strategy code."
 
 msgid "tr.haltReasonAllZ"
 msgstr "No orders are going out — exits and stops won’t run either. If you’re not sure what caused it, ask the agent in chat."
@@ -9752,8 +9746,11 @@ msgstr "Save your order settings once in Portfolio first, so your strategies tra
 msgid "tr.head.pausedAll"
 msgstr "Paused. Stops won’t run either"
 
-msgid "tr.head.pausedAllZ"
-msgstr "Paused. Stops won’t run either · No strategy has an amount yet"
+
+
+
+msgid "tr.goCfgSet"
+msgstr "Set Up in Portfolio"
 
 msgid "tr.head.pausedKeep"
 msgstr "Paused · No new positions; exits and stops still run"
@@ -9761,8 +9758,6 @@ msgstr "Paused · No new positions; exits and stops still run"
 msgid "tr.head.acct"
 msgstr "Paused. Stops won’t run either · Can’t tell if this is the same account"
 
-msgid "tr.head.selfOnly"
-msgstr "Paused · Orders from your own strategy code are blocked too"
 
 msgid "tr.head.stopTip"
 msgstr "Stop orders on the exchange stay active."
@@ -9770,15 +9765,9 @@ msgstr "Stop orders on the exchange stay active."
 msgid "tr.head.recTip"
 msgstr "Last reconciled {t}"
 
-msgid "tr.reuse.unbind"
-msgstr "Using the amounts from before you disconnected"
 
 
-msgid "tr.reuse.edit"
-msgstr "Edit Amounts"
 
-msgid "tr.reuse.stack"
-msgstr "The {syms} position on the account now counts as yours. Catching up may open a second one."
 
 msgid "tr.opt.catchAfterSave"
 msgstr "Orders are listed once the amounts are saved."
@@ -9786,14 +9775,34 @@ msgstr "Orders are listed once the amounts are saved."
 msgid "tr.opt.catchBookReset"
 msgstr "The book was cleared on disconnect, so there are no catch-up orders to list."
 
-msgid "tr.setup.ok"
-msgstr "Save and Start"
 
-msgid "tr.setup.zero"
-msgstr "Enter an amount above 0 for at least one strategy."
 
 msgid "tr.reroute.half"
 msgstr "Amounts saved, but the start didn’t go through: {why}"
+
+msgid "tr.head.needAmt"
+msgstr "Set amounts first"
+
+msgid "tr.reuse.plan"
+msgstr "Using the amounts from before you disconnected: {total} in total, trading on {venue}."
+
+msgid "tr.reuse.planN"
+msgstr "Using the amounts from before you disconnected, trading on {venue}."
+
+msgid "tr.reuse.toPo"
+msgstr "Change in Portfolio"
+
+msgid "tr.reuse.waitOnly"
+msgstr "No orders now; trading starts on the next new signal."
+
+msgid "tr.opt.catchNow"
+msgstr "Now: {orders}"
+
+msgid "tr.opt.waitNow"
+msgstr "No orders now"
+
+msgid "tr.opt.noOrdersNow"
+msgstr "No orders will be placed now."
 
 msgid "tr.reroute.halfNotSent"
 msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."
