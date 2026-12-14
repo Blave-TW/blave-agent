@@ -141,6 +141,9 @@ contextBridge.exposeInMainWorld("blave", {
   // CTPro 送單(ctpro_local.js):folder({ venue, pick })／check／start／back;長步驟的結果看回報的 ctpro_local.last
   ctpStep: (op, o) => ipcRenderer.invoke("ctp-step", op, o || {}),
   ctpOpen: () => ipcRenderer.invoke("ctp-open"),
+  // 設定框第 3 步螢幕太矮:{ h: 主螢幕可用高度(DIP), scale } | null(不是 Windows);ctpDisplay 開 Windows 顯示設定
+  ctpScreen: () => ipcRenderer.invoke("ctp-screen"),
+  ctpDisplay: () => ipcRenderer.invoke("ctp-display"),
   // 達錢行情連接(touchance_local.js):check／start／stop;結果看回報的 touchance_connect
   tcStep: (op) => ipcRenderer.invoke("tc-step", op),
   // 群益本機的憑證那一段(capital_local.js):拿得回來的只有代號、張數、到期日

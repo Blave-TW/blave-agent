@@ -4784,6 +4784,13 @@ app.whenReady().then(() => {
       return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true) });
     }, ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);
+    // 設定框第 3 步「螢幕太矮」(D1 v2 §2.2):主螢幕可用高度(DIP)與縮放;只有 Windows 有 CTPro。顯示設定只開這一個固定網址
+    handle("ctp-screen", () => {
+      if (process.platform !== "win32") return null;
+      const d = require("electron").screen.getPrimaryDisplay();
+      return { h: d.workAreaSize.height, scale: d.scaleFactor };
+    }, null);
+    handle("ctp-display", () => (process.platform === "win32" ? shell.openExternal("ms-settings:display").then(() => true, () => false) : false), false);
   }
   // 達錢行情連接(touchance_local.js):check／start／stop 三個字,其他一律 BAD_ARGS;非 Windows 回 NOT_WINDOWS
   handle("tc-step", (_e, op) => touchance().step(String(op || "")), { code: "NOT_ALLOWED" });

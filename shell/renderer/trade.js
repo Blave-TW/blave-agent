@@ -2179,6 +2179,13 @@ const trCtpWhyNot = () => {
   return d && d.wanted === true ? "ctp.retryRoute" : "ctp.waitRoute";
 };
 // 這台有沒有已經開著的 CTPro 路徑(隱私清單第 21 條、開關清空時照舊畫狀態用)
+/* 設定框第 3 步螢幕太矮(D1 v2 §2.2;門檻與算法是推的,T12 驗):CTPro 視窗約 1280×800(截圖量)。CTPro 照 Windows 縮放放大,
+   可用高度(DIP)放得下 800 就不講;放不下但乘上縮放(＝縮放 100% 時的實體像素)放得下 → "a"(調小縮放);100% 也放不下 → "b"(換螢幕) */
+const TR_CTPRO_WIN_H = 800;
+function trCtpSmall(s) {
+  if (!s || !(s.h > 0) || !(s.scale > 0) || s.h >= TR_CTPRO_WIN_H) return null;
+  return s.h * s.scale >= TR_CTPRO_WIN_H ? "a" : "b";
+}
 function trCtpAnyRouted() { const rt = trCtpRoute(TR_BAGS.local.st && TR_BAGS.local.st.report); return !!rt && rt.on === true; }
 const trCtpSign = (n) => (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : "0");
 // 上一步的結果:送出之後(sent)才算,早於送出的那份是舊的
@@ -2217,6 +2224,8 @@ function trCtpOpen(opener, venue) {
   const r = trReport(), rt = trCtpRoute(r);
   Object.assign(CTP, { open: true, venue, step: rt && rt.venue === venue && rt.folder ? 2 : 1, picked: null, err: null, app: null, sent: null, busy: false, miss: false, opener });
   CTP.box = trEl("div", "ctp-setup");
+  CTP.scr = null;
+  window.blave.ctpScreen().then((s) => { CTP.scr = s; if (CTP.open && CTP.step === 3) trCtpPaint(); }).catch(() => {});
   trackFeature("ctpro_pick");
   confirmBox({ title: t("ctp.title"), lines: [], extra: CTP.box, ok: t("ctp.goBtn"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
     onOk: () => trCtpFoot(), onCancel: () => { CTP.open = false; trCtpClose(); } });
@@ -2322,7 +2331,10 @@ function trCtpPaint() {
     const warn = trEl("span", "", t("ctp.cfg3") + (LANG === "zh" ? "" : " ") + t("ctp.cfg3warn"));
     // 寫初始檔時移走了不是 Blave 寫的檔:唯一看得到「有人寫過這個資料夾」的地方(稽核 ctpro-e-full D1)
     const movedP = CTP.moved && CTP.moved.length ? capDo(t("ctp.moved", { files: CTP.moved.join(t("ctp.listSep")) })) : null;
-    x3 = capFrag(movedP, caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn, t("ctp.cfg3sub", { list: sub3 })], [t("ctp.cfg4")]]),
+    // 螢幕太矮:清單上方一句,A 句接〔開啟顯示設定〕,B 句不出鈕(D1 v2 §2.2)
+    const small = trCtpSmall(CTP.scr), smallP = small ? capFrag(capDo(t(small === "a" ? "ctp.small" : "ctp.smallB")),
+      small === "a" ? capActs(capBtn("btn-quiet", t("ctp.openDisplay"), () => window.blave.ctpDisplay().catch(() => {}), "ctp-display")) : null) : null;
+    x3 = capFrag(smallP, movedP, caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn, t("ctp.cfg3sub", { list: sub3 })], [t("ctp.cfg4")]]),
       CTP.miss ? capDo(t("ctp.notSeenDo")) : null,
       capActs(capBtn("btn-out", t("ctp.cfgDone"), () => { trackFeature("ctpro_seen"); CTP.step = 4; CTP.miss = false; trCtpPaint(); }, "ctp-done"),
         CTP.miss ? capBtn("btn-quiet", t("ctp.openDir"), () => window.blave.ctpOpen().catch(() => {}), "ctp-open")

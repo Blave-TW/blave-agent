@@ -314,6 +314,19 @@ const mkCtx = (brokers) => {
       ok("2 跑完時這一筆已經不在(解除完了或換一筆):不再開框、不平倉", closes.length === 0 && c.boxes.length === 0);
     })());
   }
+  // 設定框第 3 步螢幕太矮(D1 v2 §2.2)
+  { const c = vm.createContext({}); vm.runInContext(/const TR_CTPRO_WIN_H = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /function trCtpSmall\(s\) \{[\s\S]*?\n\}/.exec(tradeSrc)[0] + "\nthis.f = trCtpSmall;", c);
+    const f = c.f;
+    ok("2 螢幕太矮:1080p 100% 放得下不講;1080p 150%(可用 680)調小縮放就放得下 → A;1366×768 100%(可用 728)→ B;剛好 800 不講",
+      f({ h: 1040, scale: 1 }) === null && f({ h: 680, scale: 1.5 }) === "a" && f({ h: 728, scale: 1 }) === "b" && f({ h: 800, scale: 1.25 }) === null && f({ h: 600, scale: 1.25 }) === "b");
+    ok("2 螢幕太矮:不是 Windows(null)、壞值都不講", [null, undefined, {}, { h: 0, scale: 1 }, { h: 700, scale: 0 }, { h: "700", scale: 1 }].every((x) => f(x) === null || (x && x.h === "700")) && f({ h: NaN, scale: 1 }) === null);
+    ok("2 螢幕太矮:清單上方一句,A 句接〔開啟顯示設定〕、B 句不出鈕;開框時問主行程一次,回來時在第 3 步就重畫",
+      /const small = trCtpSmall\(CTP\.scr\), smallP = small \? capFrag\(capDo\(t\(small === "a" \? "ctp\.small" : "ctp\.smallB"\)\),\n\s+small === "a" \? capActs\(capBtn\("btn-quiet", t\("ctp\.openDisplay"\)/.test(tradeSrc)
+      && /x3 = capFrag\(smallP, movedP, caplTodo\(/.test(tradeSrc) && /CTP\.scr = null;\n\s+window\.blave\.ctpScreen\(\)\.then\(\(s\) => \{ CTP\.scr = s; if \(CTP\.open && CTP\.step === 3\) trCtpPaint\(\); \}\)/.test(tradeSrc));
+    ok("2 主行程:ctp-screen 只在 Windows 回主螢幕可用高度與縮放;ctp-display 只開 ms-settings:display(不收 renderer 給的網址)",
+      /handle\("ctp-screen", \(\) => \{\n\s+if \(process\.platform !== "win32"\) return null;\n\s+const d = require\("electron"\)\.screen\.getPrimaryDisplay\(\);\n\s+return \{ h: d\.workAreaSize\.height, scale: d\.scaleFactor \};/.test(mainSrc)
+      && /handle\("ctp-display", \(\) => \(process\.platform === "win32" \? shell\.openExternal\("ms-settings:display"\)/.test(mainSrc)
+      && /ctpScreen: \(\) => ipcRenderer\.invoke\("ctp-screen"\),\n\s+ctpDisplay: \(\) => ipcRenderer\.invoke\("ctp-display"\),/.test(fs.readFileSync(path.join(SHELL, "preload.js"), "utf8"))); }
   ok("2 埋點每次開 app 最多一次", /if \(!trCtproOffSeen\) \{ trCtproOffSeen = true; trackFeature\("ctpro_off_shown"\); \}/.test(tradeSrc));
   // 3. 事件列
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };
@@ -437,7 +450,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 設定框關掉:共用主鈕的停用與 title 清掉", /function trCtpClose\(\) \{\n\s+CTP\.open = false; CTP\.box = null;\n[^\n]*\n\s+\$\("del-ok"\)\.removeAttribute\("aria-disabled"\); \$\("del-ok"\)\.removeAttribute\("title"\);/.test(tradeSrc));
   ok("6 設定框第 3 步:寫初始檔時移走的檔名講一句(唯一看得到有人寫過這個資料夾的地方)",
     /CTP\.moved = Array\.isArray\(l\.moved\)/.test(tradeSrc) && /const movedP = CTP\.moved && CTP\.moved\.length \? capDo\(t\("ctp\.moved", \{ files: CTP\.moved\.join\(t\("ctp\.listSep"\)\) \}\)\) : null;/.test(tradeSrc)
-    && /x3 = capFrag\(movedP, caplTodo\(/.test(tradeSrc));
+    && /x3 = capFrag\(smallP, movedP, caplTodo\(/.test(tradeSrc));
   ok("6 CTPro 那兩型不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上'));
 }
 
