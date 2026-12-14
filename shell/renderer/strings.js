@@ -792,7 +792,7 @@ const STRINGS = {
     "ctp.routeCt": "Via CTPro",
     "ctp.needPause": "Press Pause Trading before changing order routing.",
     "ctp.waitRoute": "Trading just stopped. You can change order routing in a few minutes.",
-    "ctp.retryRoute": "Trading is retrying after a crash. Pause trading, then change order routing.",
+    "ctp.retryRoute": "Trading is retrying after a crash. Press Pause Trading, then change order routing.",
     "ctp.stuck": "Blave couldn’t move a file it didn’t write in this folder: {files}. Close the app that has it open and check again.",
     "ctp.openDir": "Open Folder",
     "ctp.title": "Send Orders via CTPro",
