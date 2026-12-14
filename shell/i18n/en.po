@@ -2418,13 +2418,41 @@ msgstr "Check {file}, right-click, and choose “【恢復】手動恢復異常�
 msgid "ctp.rec3sub"
 msgstr "Its status turns to a green check"
 
-# 停用框恢復步驟 4
-msgid "ctp.rec4"
-msgstr "Back on the home page, check the group’s position matches Blave’s target lots"
-
 # 停用框恢復步驟 5
 msgid "ctp.rec5"
 msgstr "In the top-left corner, press “已停止交易” to switch back to “交易進行中” (trading on)"
+
+# 停用框恢復第 5 步／恢復後那一框第 2 步(只在 ② 出現時出)。原字:帳戶區表格欄名「補單」、每列按鈕「補」(12-14 ctpro-test 截圖)
+msgid "ctp.rec6"
+msgstr "The group row matching the target doesn’t mean it filled. Go by the account. Press “補” (fill) on its row in CTPro’s account area to bring the account to the target."
+
+# rec6 小字:補了還對不上的出路
+msgid "ctp.rec6sub"
+msgstr "If it still doesn’t match, switch back to Blave Direct in Settings › Order Routing"
+
+# 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
+msgid "ctp.alertShort"
+msgstr "CTPro is back, but {prod} holds {held} lots against a target of {tgt}."
+
+# 頁首紅字槽:同上,好幾個檔
+msgid "ctp.alertShortN"
+msgstr "CTPro is back, but {prod} don’t match the target."
+
+# 恢復後對不上那一框的標題
+msgid "ctp.shortTitle"
+msgstr "Account Doesn’t Match Target"
+
+# 事件列與本機通知標題:恢復後帳上跟目標不同(P1)
+msgid "ctp.evShort"
+msgstr "{prod} doesn’t match the target after CTPro restore"
+
+# 事件列附註(寫入當下的數字)
+msgid "ctp.evShortNote"
+msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) in CTPro’s account area."
+
+# 本機通知內文:附註第一句
+msgid "ctp.notifShortNote"
+msgstr "Holds {held} lots, target {tgt}."
 
 # 設定 › 送單:區標題與選單名
 msgid "ctp.route"

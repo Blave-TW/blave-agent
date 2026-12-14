@@ -164,6 +164,17 @@ function trCtproOffRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
+// CTPro 恢復後帳上跟寫進檔案的口數不同(manager/reconciler,ctpro_lag + why recovered_short;Wei 12-14):每個商品最新那列,停用中的商品不算
+function trCtproShortRows(r) {
+  const by = new Map(), bound = trVenueIds(r), offs = new Set(trCtproOffRows(r).map((e) => e.symbol));
+  (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
+    if (!e || e.kind !== "ctpro_lag" || e.why !== "recovered_short" || e.released === true || !trCtpVisible(r, e.exchange)
+      || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0 || offs.has(e.symbol)) return;
+    const prev = by.get(e.symbol);
+    if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
+  });
+  return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
+}
 // CTPro 防呆停用的原因字(lib/ctpro_route.check_disabled 的 note,UserStrategy 的「狀態備註」)。日誌認出的(by log)只會是防呆那行
 const TR_CTPRO_CHURN = "\u9023\u7e8c\u4e0b\u55ae";
 const trCtproChurn = (e) => !!e && (e.note === TR_CTPRO_CHURN || (e.by === "log" && !e.note));
@@ -2052,25 +2063,48 @@ function trCtproOffBox(opener) {
   // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)。帳上只算那一家、讀不到就不講(不把讀不到講成 0 口);
   // 目標取 Blave 最後寫進檔案的口數(ctpro_local.written,runtime 讀 ctpro_signal.json 的 target,單位是口;停用之後 Blave 照樣改檔),
   // 沒有才用停用當下那個(稽核 ctpro-e-part1 A4、ctpro-e-full C7:last_reconcile.target 是組合的目標,單位不一定是口)
-  const rep = TR_BAGS.local.st.report, sg = (n) => (n > 0 ? "+" + n : String(n));
-  const lastTgt = {}; Object.entries(((rep && rep.ctpro_local) || {}).written || {}).forEach(([k, w]) => { if (w && typeof w.target === "number") lastTgt[k] = w.target; });
-  rows.forEach((e) => {
-    const le = trLiveEntry(rep, e.exchange);
-    if (!le || !le.ok || !le.positions) return;
-    let held = 0;
-    Object.keys(le.positions).forEach((k) => { if (trTwFutCanon(k) === e.symbol) held += trSigned(le.positions[k]); });
-    const t0 = typeof lastTgt[e.symbol] === "number" ? lastTgt[e.symbol] : e.target;
-    if (typeof t0 !== "number") return;
-    held = Math.round(held); const tgt = Math.round(t0);
-    if (held !== tgt) lines.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: sg(held), tgt: sg(tgt) }));
-  });
+  const rep = TR_BAGS.local.st.report;
+  const off2 = trCtpDiffLines(rep, rows);
+  lines.push(...off2);
   if (churn) lines.push(t(many ? "ctp.off3N" : "ctp.off3"));
   const extra = document.createDocumentFragment();
-  // 廠商的恢復步驟(12-14 在模擬環境、交易關著時實測可用;D2 稽核二必改 1)。只在連續下單時出:別的原因的停用沒測過【恢復】有沒有用
+  // 廠商的恢復步驟(12-14 在模擬環境、交易關著時實測可用;D2 稽核二必改 1)。只在連續下單時出:別的原因的停用沒測過【恢復】有沒有用。
+  // 順序甲版(先開交易再補;設計師 12-14):第 4 步開交易,第 5 步 rec6 只在 ② 出現時出(帳上跟目標不同)
   const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
-  if (churn) extra.appendChild(caplTodo([[t("ctp.rec1")], [t("ctp.rec2", { file: files }), many ? t("ctp.rec2subN") : null], [t("ctp.rec3", { file: files }), t("ctp.rec3sub")], [t("ctp.rec4")], [t("ctp.rec5")]]));
+  if (churn) extra.appendChild(caplTodo([[t("ctp.rec1")], [t("ctp.rec2", { file: files }), many ? t("ctp.rec2subN") : null], [t("ctp.rec3", { file: files }), t("ctp.rec3sub")], [t("ctp.rec5")]]
+    .concat(off2.length ? [[t("ctp.rec6"), t("ctp.rec6sub")]] : [])));
   const file = rows.map((e) => "Blave_" + e.symbol).join(t("ctp.listSep"));
   confirmBox({ title: t("ctp.offTitle", { file }), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
+}
+/* ② 帳上與目標(停用框、恢復後那一框共用):只有兩者不同時才出(第 0 關:這筆部位的錢)。帳上只算那一家、讀不到就不講(不把讀不到講成 0 口);
+   目標取 Blave 最後寫進檔案的口數(ctpro_local.written,單位是口),沒有才用那一列記的(稽核 ctpro-e-part1 A4、ctpro-e-full C7) */
+function trCtpHeldTgt(rep, e) {
+  const w = (((rep && rep.ctpro_local) || {}).written || {})[e.symbol];
+  const le = trLiveEntry(rep, e.exchange);
+  if (!le || !le.ok || !le.positions) return null;
+  let held = 0;
+  Object.keys(le.positions).forEach((k) => { if (trTwFutCanon(k) === e.symbol) held += trSigned(le.positions[k]); });
+  const t0 = w && typeof w.target === "number" ? w.target : e.target;
+  return typeof t0 === "number" ? { held: Math.round(held), tgt: Math.round(t0) } : null;
+}
+const trCtpSg = (n) => (n > 0 ? "+" + n : String(n));
+function trCtpDiffLines(rep, rows) {
+  const out = [];
+  rows.forEach((e) => { const x = trCtpHeldTgt(rep, e); if (x && x.held !== x.tgt) out.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: trCtpSg(x.held), tgt: trCtpSg(x.tgt) })); });
+  return out;
+}
+// 恢復後帳上跟目標不同(why recovered_short):頁首那句,數字每輪從帳上與寫入的口數重算(設計 12-14「恢復第 4–6 步」)
+function trCtproShortText(rows) {
+  if (rows.length > 1) return t("ctp.alertShortN", { prod: trCtproList(rows.map((e) => trCtproProd(e.symbol))) });
+  const e = rows[0], x = trCtpHeldTgt(trReport(), e) || { held: e.held, tgt: e.target };
+  return t("ctp.alertShort", { prod: trCtproProd(e.symbol), held: trCtpSg(x.held), tgt: trCtpSg(x.tgt) });
+}
+// 〔怎麼處理〕打開的那一框:② 每檔一句,接兩步(甲版:開交易、補)
+function trCtproShortBox(opener) {
+  const rep = TR_BAGS.local.st && TR_BAGS.local.st.report, rows = trCtproShortRows(rep);
+  if (!rows.length) return;
+  const lines = trCtpDiffLines(rep, rows);
+  confirmBox({ title: t("ctp.shortTitle"), lines, extra: caplTodo([[t("ctp.rec5")], [t("ctp.rec6"), t("ctp.rec6sub")]]), ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
 let trCtproOffSeen = false;
 /* ── CTPro 送單:設定 › 送單、設定框五步、改回直接送單(spec ctpro-desktop §4、§6;D1 v2 §2.1、12-07 §2.1／§2.7)──────────
@@ -2518,6 +2552,7 @@ function trPushLabels() {
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
     ev_ctpro_off: t("ctp.evOff", { file: "{file}" }), ev_ctpro_off_n: t("ctp.notifOffNote", { prod: "{prod}" }),
     ev_ctpro_lag: t("ctp.evLag1"), ev_ctpro_lag_n: t("ctp.notifLagNote", { prod: "{prod}" }),
+    ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
@@ -2944,9 +2979,10 @@ function trAlertShow() {
   const key = (S.alertSrc || "") + "\u0000" + S.alertText;
   if (a.dataset.k === key && a.textContent.indexOf(S.alertText) === 0) return;
   a.dataset.k = key; a.textContent = S.alertText;
-  if (S.alertSrc === "ctpro" && S.alertText) {   // CTPro 停用那句後面接〔怎麼處理〕開停用框
-    const b = trEl("button", "btn-quiet hit44sq", t("ctp.offHow")); b.type = "button"; b.id = "tr-ctp-off";
-    b.addEventListener("click", () => trCtproOffBox(b));
+  if ((S.alertSrc === "ctpro" || S.alertSrc === "ctpro_short") && S.alertText) {   // CTPro 停用／恢復後對不上那句後面接〔怎麼處理〕,各開各的框
+    const short = S.alertSrc === "ctpro_short";
+    const b = trEl("button", "btn-quiet hit44sq", t("ctp.offHow")); b.type = "button"; b.id = short ? "tr-ctp-short" : "tr-ctp-off";
+    b.addEventListener("click", () => (short ? trCtproShortBox(b) : trCtproOffBox(b)));
     a.append(" ", b);
   }
 }
@@ -3233,6 +3269,10 @@ function trPaintHead() {
       trAlert(trCtproOffText(off), null, TR, "ctpro");
       if (!trCtproOffSeen) { trCtproOffSeen = true; trackFeature("ctpro_off_shown"); }
     } else if (!off.length && TR.alertSrc === "ctpro") trAlert("");
+    // 停用 > 恢復後帳上跟目標不同(recovered_short)> 沒跟上 > 等:停用那句不在時才講這句,另一個 src,〔怎麼處理〕開自己的框
+    const short = off.length ? [] : trCtproShortRows(trReport());
+    if (short.length && TR.alertSrc !== "cmd") trAlert(trCtproShortText(short), null, TR, "ctpro_short");
+    else if (!short.length && TR.alertSrc === "ctpro_short") trAlert("");
   }
   trAlertShow();
   // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
@@ -7196,6 +7236,11 @@ function trCtproEvRow(body, e, back) {
     return;
   }
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
+  if (e.why === "recovered_short") {   // 恢復後帳上跟目標不同:接在「CTPro 恢復跟…」後面,不寫成「沒跟上」(記的是寫入當下的數字)
+    const n = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
+    body.append(trEl("span", "err", t("ctp.evShort", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evShortNote", { held: n(e.held), tgt: n(e.target) })));
+    return;
+  }
   body.append(trEl("span", e.p1 === true ? "err" : "hl", t(e.p1 === true ? "ctp.evLag1" : "ctp.evLag")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod));
   if (e.p1 === true) body.append(" ", trEl("span", "dim", "— " + t("ctp.evLag1Note")));
 }

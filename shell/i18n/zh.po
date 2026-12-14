@@ -2441,13 +2441,41 @@ msgstr "勾選 {file}，按右鍵選「【恢復】手動恢復異常狀態」"
 msgid "ctp.rec3sub"
 msgstr "狀態會變成綠色打勾"
 
-# 停用框恢復步驟 4
-msgid "ctp.rec4"
-msgstr "回首頁，確認群組的部位跟 Blave 的目標口數一樣"
-
 # 停用框恢復步驟 5
 msgid "ctp.rec5"
 msgstr "左上角按「已停止交易」，切回「交易進行中」"
+
+# 停用框恢復第 5 步／恢復後那一框第 2 步(只在 ② 出現時出)。原字:帳戶區表格欄名「補單」、每列按鈕「補」(12-14 ctpro-test 截圖)
+msgid "ctp.rec6"
+msgstr "群組那一列等於目標不代表成交，以帳上為準。到 CTPro 帳戶區那一列按「補」，讓帳上跟目標一樣。"
+
+# rec6 小字:補了還對不上的出路
+msgid "ctp.rec6sub"
+msgstr "沒對上，就到設定 › 送單改回 Blave 直接送"
+
+# 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
+msgid "ctp.alertShort"
+msgstr "CTPro 已恢復，但{prod}帳上 {held} 口，目標 {tgt} 口。"
+
+# 頁首紅字槽:同上,好幾個檔
+msgid "ctp.alertShortN"
+msgstr "CTPro 已恢復，但{prod}帳上跟目標不一樣。"
+
+# 恢復後對不上那一框的標題
+msgid "ctp.shortTitle"
+msgstr "帳上跟目標不一樣"
+
+# 事件列與本機通知標題:恢復後帳上跟目標不同(P1)
+msgid "ctp.evShort"
+msgstr "CTPro 恢復後{prod}帳上跟目標不同"
+
+# 事件列附註(寫入當下的數字)
+msgid "ctp.evShortNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。到 CTPro 帳戶區按「補」。"
+
+# 本機通知內文:附註第一句
+msgid "ctp.notifShortNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。"
 
 # 設定 › 送單:區標題與選單名
 msgid "ctp.route"

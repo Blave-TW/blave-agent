@@ -5293,6 +5293,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_tw_entry_hold: "New entries paused", ev_tw_entry_hold_n: "TAIEX futures entries are paused; closes still run. Open Blave to see what to check.",
   ev_ctpro_off: "CTPro disabled {file}", ev_ctpro_off_n: "{prod} no longer follows lot changes, including exits.",
   ev_ctpro_lag: "CTPro behind for 10 minutes", ev_ctpro_lag_n: "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile.",
+  ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held} lots, target {tgt}.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",
@@ -5989,7 +5990,7 @@ function traySync() {
 // machine_restart_stopped 取代 downtime_paused(api 已改;設計定稿:不講時間,講部位沒人管、平倉停損不會執行、按啟動下單)
 const P1_TYPES = ["halt", "order_error", "execution_interrupted", "execution_fallback_market", "execution_stuck", "machine_restart_stopped",
   "venue_stops_missing", "venue_login_blocked", "order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "data_gap_exposed", "reconciler_hang_halted",
-  "ctpro_lag", "ctpro_off"];   // 全部十六型(標籤用)
+  "ctpro_lag", "ctpro_off", "ctpro_short"];   // 全部十七型(標籤用)
 // order_unconfirmed、台指期那三種(manager/reconciler KIND_*)與 CTPro 那兩型跟拒單同一個來源:order_errors[] 帶 kind 的那列,不在 events 裡
 const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "tw_clock_unchecked", "ctpro_lag", "ctpro_off"];
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
@@ -5999,7 +6000,8 @@ const p1CtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_l
    再寫一次的停用列(again:送單路徑關掉又打開、被 5 列擠掉後補回)同一次停用已經叫過 */
 const p1CtproRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
 const p1CtproType = (e, r) => {
-  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" ? (e.p1 === true ? "ctpro_lag" : "quiet") : null;
+  // why recovered_short:CTPro 恢復後帳上跟寫進檔案的口數不同(Wei 12-14,P1),標題與內文另一組
+  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" ? (e.p1 !== true ? "quiet" : e.why === "recovered_short" ? "ctpro_short" : "ctpro_lag") : null;
   return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
 };
 const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
@@ -6052,7 +6054,9 @@ function p1Fill(note, p, venue) {
   const sym = String(p.symbol || "").replace(/@spot$/, "").slice(0, 40), side = (p.side === "long" ? tmLabels.side_long : p.side === "short" ? tmLabels.side_short : uiLang === "zh" ? "" : tmLabels.side_none) || "";
   // CTPro 那兩型:{file} = 訊號檔名(Blave_TMF)、{prod} = 商品名(微台);root 不是 TXF／MXF／TMF 就沒有 root,兩格留空
   const root = typeof p.root === "string" ? p.root : "", prod = (root && tmLabels["prod_" + root]) || root;
-  note = note.replace(/\{file\}/g, () => (root ? "Blave_" + root : "")).replace(/\{prod\}/g, () => prod);
+  const sgn = (n) => (Number.isInteger(n) ? (n > 0 ? "+" + n : String(n)) : "");
+  note = note.replace(/\{file\}/g, () => (root ? "Blave_" + root : "")).replace(/\{prod\}/g, () => prod)
+    .replace(/\{held\}/g, () => sgn(p.held)).replace(/\{tgt\}/g, () => sgn(p.target));
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
     .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }
@@ -6135,7 +6139,8 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
       out.show.push({ type, ts, cool: type === "order_error" && typeof e.since === "string" ? null : p1CoolKey(type, e),
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}),
-          ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}) } });
+          ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}),
+          ...(ct === "ctpro_short" && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}) } });
     }
   }
   out.err = top < 0 ? 0 : top;
@@ -6179,7 +6184,7 @@ function p1Sync() {
     if (!p2Notify(e)) p1Badge++;
     // CTPro 那兩型照商品分:同一輪兩個商品被停用,兩則都要叫(稽核 ctpro-e-part1 A2)
     const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
-      : (e.type === "ctpro_off" || e.type === "ctpro_lag") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+      : (e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫
@@ -6203,7 +6208,7 @@ function p1Sync() {
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
     const title = p1UnreachLong(e) && head ? head.replace("{hours}", () => String(Math.floor(e.payload.minutes / 60)))
-      : e.type === "ctpro_off" || e.type === "ctpro_lag" ? p1Fill(head, e.payload) : head;
+      : e.type === "ctpro_off" || e.type === "ctpro_lag" || e.type === "ctpro_short" ? p1Fill(head, e.payload) : head;
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason

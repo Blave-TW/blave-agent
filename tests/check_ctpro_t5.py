@@ -862,28 +862,57 @@ def fake_positions(env=None):
 
 acct_mod.get_positions = fake_positions
 saved = open("manager/order_errors.json").read()
+HELD[0] = 1
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
-check(len(rows) == 1 and not rows[0].get("released"),
-      f"D44 back on but the account cannot be read: the off row stays (P1), checked again next poll ({rows})")
+check(len(rows) == 1 and rows[0].get("released") is True and not [r for r in rows if r.get("why") == "recovered_short"],
+      f"D43 back on: the off row ends; the difference is not judged in the same poll (an order may be in flight) ({rows})")
+HELD[0] = None
+rc._ctpro_tamper_poll()
+check(not [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"],
+      "D44 the next poll cannot read the account: nothing decided, still pending")
 HELD[0] = 1
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 short = [r for r in rows if r.get("why") == "recovered_short"]
-check(len(rows) == 2 and rows[0].get("released") is True and len(short) == 1 and short[0].get("kind") == "ctpro_lag"
-      and short[0].get("p1") is True and short[0].get("held") == 1 and short[0].get("target") == 2 and not short[0].get("released")
-      and not short[0].get("again"),
-      f"D43 back on, the account 1 lot short of the file (CTPro set its group to the file, sent nothing): a ctpro_lag P1 at once, "
-      f"why recovered_short (Wei 12-14) ({rows})")
+check(len(short) == 1 and short[0].get("kind") == "ctpro_lag" and short[0].get("p1") is True and short[0].get("held") == 1
+      and short[0].get("target") == 2 and not short[0].get("released") and not short[0].get("again"),
+      f"D45 the first account read after the recovery: 1 lot short of the file → ctpro_lag P1, why recovered_short (Wei 12-14) ({rows})")
 rc._ctpro_tamper_poll()
 check(len([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]) == 1,
-      "D45 …once (the next poll has no switch-off row left to end)")
-open("manager/order_errors.json", "w").write(saved)
+      "D46 …once")
+rc._CTPRO_RECOVERED[("capital", "TMF")] = 0
+rc._ctpro_tamper_poll()
+check(len([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]) == 1,
+      "D46b back on again while one is open: no second row for the same product")
 HELD[0] = 2
+rc._ctpro_tamper_poll()
+short = [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]
+check(len(short) == 1 and short[0].get("released") is True and not short[0].get("ended"),
+      f"D47 the account reaches the file's lots: the row ends (已跟上) ({short})")
+HELD[0] = 1
+rc._ctpro_tamper_poll()
+check(len([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]) == 1,
+      "D47b a later difference is no recovery's (the ordinary lag clock's): no new recovered_short row")
+HELD[0] = 2
+open("manager/order_errors.json", "w").write(saved)
+rc._CTPRO_RECOVERED.clear()
+rc._ctpro_tamper_poll()
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at") and rows[0].get("filled") is False,
       f"D31 on again in CTPro, the account at the file's lots: the row is released, nothing filled, no lag row ({rows})")
+before_d48 = json.dumps(rows)
+rows.append({"ts": "2026-12-14T00:00:00", "symbol": "TMF", "exchange": "capital", "kind": "ctpro_lag", "p1": True,
+             "why": "recovered_short", "held": 1, "target": 2, "error": "x"})
+json.dump(rows, open("manager/order_errors.json", "w"))
+route("capital", on=False, ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+short = [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]
+check(short and short[0].get("released") is True and short[0].get("ended") == "route_off",
+      f"D48 the route turned off: an open recovered_short row ends too (route_off) ({short})")
+watch_route()
+open("manager/order_errors.json", "w").write(before_d48)
 acct_mod.get_positions, rc._read_env = real_gp, real_env
 write_db(REAL_DB)
 rc._ctpro_tamper_poll()

@@ -27,7 +27,7 @@ o = p1Pick([ev(36, "exchange_unreachable", { venue: "sinopac", minutes: 25 }), e
   ev(38, "exchange_unreachable", { venue: "sinopac", minutes: 145 })], 35, NOW);
 t("永豐連不上同一條(= api level_for):≥150 分升 P1 發通知;25、145 分那兩則不發", types(o) === "exchange_unreachable:37" && o.mark === 38);
 t("群益讀不到的通知:走 _capital 那組字、標題代入小時", /ev_exchange_unreachable_capital: "Capital account unreadable for \{hours\} h"/.test(src)
-  && /\|\| p1UnreachLong\(e\);/.test(src) && /const title = p1UnreachLong\(e\) && head \? head\.replace\("\{hours\}", \(\) => String\(Math\.floor\(e\.payload\.minutes \/ 60\)\)\)\n\s+: e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \? p1Fill\(head, e\.payload\) : head;/.test(src)
+  && /\|\| p1UnreachLong\(e\);/.test(src) && /const title = p1UnreachLong\(e\) && head \? head\.replace\("\{hours\}", \(\) => String\(Math\.floor\(e\.payload\.minutes \/ 60\)\)\)\n\s+: e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \? p1Fill\(head, e\.payload\) : head;/.test(src)
   && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
 { // 群益讀不到升 P1 的門檻:main.js(本機通知)、trade.js(事件列顏色)、api level_for 三份同一個數字
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
