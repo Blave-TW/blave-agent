@@ -168,10 +168,10 @@ ok("埋點四個名字都在 feature_used 白名單、都 ≤16 字", Object.val
   ok("capl_wiz_open / capl_wiz_anyway 只在主行程回 OK 時記(失敗不埋)", /if \(code === "OK"\) \{ CAPL\.wiz = true; caplTrack\("wiz"\); if \(anyway\) caplTrack\("anyway"\);/.test(ow) && (ow.match(/caplTrack\(/g) || []).length === 2);
   ok("「還是要開」走 caplOpenWizard(true),主鈕走 caplOpenWizard(false)", /caplOpenWizard\(true\)/.test(src.slice(src.indexOf("function caplFoot("), src.indexOf("function caplSyncGo(")))
     && /if \(s\.go === "capl\.open"\) return caplOpenWizard\(false\);/.test(src)); }
-{ const sc = src.slice(src.indexOf("async function caplScanNow("), src.indexOf("function caplWatch("));
+{ const sc = src.slice(src.indexOf("function caplNotBroken("), src.indexOf("function caplWatch("));
   ok("新證而且私鑰用得了才記 capl_cert_new;用不了 → nokey(不記)", /if \(r\.keyOk\) \{ CAPL\.done = r\.expiry \|\| "—"; caplTrack\("fresh"\); \} else CAPL\.nokey = true;/.test(sc));
-  ok("精靈關了、這次沒認出新證(快照丟過),但庫裡有能用的 → 到帳密(不讓他再申請一次)", /CAPL\.wiz = false; CAPL\.err = null; caplWatch\(false\);\n[^\n]*\n\s+if \(ok && r\.usable > 0 && !CAPL\.broken\) CAPL\.done = r\.expiry \|\| "—";/.test(sc));
-  ok("找到能用的憑證就直接到帳密、停止輪詢(不用「我完成了」鈕)", /else if \(!CAPL\.wiz && ok && r\.usable > 0 && !CAPL\.broken\) \{ CAPL\.done = r\.expiry \|\| "—"; caplWatch\(false\); \}/.test(sc)); }
+  ok("精靈關了、這次沒認出新證(快照丟過),但庫裡有能用的 → 到帳密(不讓他再申請一次)", /CAPL\.wiz = false; CAPL\.err = null; caplWatch\(false\);\n[^\n]*\n\s+if \(ok && r\.usable > 0 && caplNotBroken\(r\)\) CAPL\.done = r\.expiry \|\| "—";/.test(sc));
+  ok("找到能用的憑證就直接到帳密、停止輪詢(不用「我完成了」鈕)", /else if \(!CAPL\.wiz && ok && r\.usable > 0 && caplNotBroken\(r\)\) \{ CAPL\.done = r\.expiry \|\| "—"; caplWatch\(false\); \}/.test(sc)); }
 ok("主行程列不出憑證庫(LIST_FAILED)→ 畫面講那一句、不當成別的失敗", /LIST_FAILED: "list"/.test(src) && /list: "capl\.errList"/.test(src));
 ok("輪詢:框關了或換交易所 / 換視角就停", /if \(\$\("cx-scrim"\)\.hidden \|\| CXF\.venue !== CAPITAL \|\| CXF\.env !== "local"\) return caplWatch\(false\);/.test(src));
 ok("畫面這層碰不到 thumbprint / 身分證 / 檔名(沒有那些欄位)", !/thumb|\.cn\b|subject|filePath|\.name\b/i.test(src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "")));
@@ -204,17 +204,18 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
 
 // 之前能用的憑證私鑰壞了(l-cert-nokey,D1 v2 §2.6):兩條路回到找憑證那頁、壞的那張不算能用(不繞回同一列);三顆鈕的順序與種類
 { const fnSrc = (name) => { const i = src.indexOf(name), j = src.indexOf("\n}\n", i); return src.slice(i, j + 2); };
-  const run = async (choice, scan, wiz) => {
+  const run = async (choice, scan, wiz, later) => {
     // 焦點:畫完後的框裡有一顆按下的分段鈕;原本按的那顆已經不在(activeElement 在框外)
     const focused = [], seg = { focus: () => focused.push("seg") }, first = { focus: () => focused.push("first") };
     const body = { contains: () => false, querySelector: (q) => (q.indexOf("aria-pressed") >= 0 ? seg : first) };
     const c = { CAPL: null, tracked: [], painted: 0, watch: [], focused, $: () => body, document: { activeElement: null } };
     vm.createContext(c);
     vm.runInContext(head + "\nCAPL = caplBlank();\n" + "function caplTrack(k) { tracked.push(k); }\nfunction caplPaint() { painted++; }\nfunction caplWatch(on) { watch.push(on); }\n"
-      + "var window = { blave: { caplScan: async () => SCAN } };\n" + fnSrc("async function caplScanNow(") + fnSrc("function caplLeaveBroken(") + fnSrc("function caplFocusSeg(")
+      + "var window = { blave: { caplScan: async () => SCAN } };\n" + fnSrc("function caplNotBroken(") + fnSrc("async function caplScanNow(") + fnSrc("function caplLeaveBroken(") + fnSrc("function caplFocusSeg(")
       + "\nthis.go = caplLeaveBroken; this.get = () => CAPL;", Object.assign(c, { SCAN: scan }));
     if (wiz) { c.get().wiz = true; }
     c.go(choice); await new Promise((r) => setImmediate(r));
+    if (later) { c.SCAN = later; await vm.runInContext("caplScanNow()", c); }
     return { s: c.get(), tracked: c.tracked, focused: c.focused };
   };
   (async () => {
@@ -226,6 +227,13 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
       n.s.choice === "new" && !n.s.done && caplView(n.s, W) === "l-cert-new" && caplView(Object.assign({}, n.s, { cloud: true }), W) === "l-cloud-warn" && n.tracked.length === 0, JSON.stringify(n));
     ok("按了匯入備份／重新申請:畫完後焦點給按下的那顆分段鈕(不掉回 body);〔再試一次〕同一條路",
       h.focused.join() === "seg" && n.focused.join() === "seg" && /CAPL = Object\.assign\(caplBlank\(\), keep\); caplScanNow\(\)\.then\(caplFocusSeg\); \}/.test(src), JSON.stringify([h.focused, n.focused]));
+    const more = await run("new", BROKEN, false, Object.assign({}, BROKEN, { usable: 2, expiry: "2028/01/02" })), same = await run("new", BROKEN, false, BROKEN);
+    ok("壞掉那條路:之後掃到比進來時多一張(自己去群益申請、沒經過精靈)→ 到帳密;張數沒變 → 留在原頁(稽核 A5)",
+      more.s.done === "2028/01/02" && !same.s.done && same.s.brokenBase === 1, JSON.stringify([more.s.done, same.s.done, same.s.brokenBase]));
+    ok("壞掉那條路匯入備份還是 NO_KEY:回到 l-cert-nokey 那列(caplBackToBroken),不落到 F10 的 l-nokey",
+      /else if \(code === "NO_KEY" && CAPL\.broken\) \{ caplBackToBroken\(\); return; \}\n\s+else if \(code === "NO_KEY"\) \{ CAPL\.ppw = ""; CAPL\.nokey = true; \}/.test(src)
+      && /function caplBackToBroken\(\) \{\n\s+const keep = \{ started: true, loc: CAPL\.loc, cloud: CAPL\.cloud, seen: CAPL\.seen, flow: true, probeSent: true, setupSent: true \};/.test(src)
+      && ctx.caplFlowView({ setup: { status: "ok" }, probe: { status: "failed", state: "cert_unusable" }, worker: {} }, Object.assign(ctx.caplBlank(), { flow: true, probeSent: true, setupSent: true }), Date.now()) === "l-cert-nokey");
     ok("分段鈕群組名:壞掉那條路固定 capl.s.cert,不跟著選項變、不用 capl.none",
       src.includes('CAPL.broken ? t("capl.s.cert") : t("capl.none"));'));
     const ctl = Object.assign(ctx.caplBlank(), { started: true });

@@ -39,7 +39,7 @@ const CAPL_PFX_ERR = { PFX_PASSWORD: "cap.pfx.errPw", PFX_INVALID: "cap.pfx.errF
 /* 帳密之後:flow = 進了開通清單;id / pw = 欄位(送出後清掉);sent = 送出、回報還沒動的那一步;setupSent / probeSent / startSent = 這次開框
    自動送過了;recheck = 重填交易密碼;unlockUsed = 307 解鎖後那一次已經用了;old = 刪舊證的計畫 {n, keep}(null = 還沒問) */
 const caplBlank = () => ({ started: false, scan: null, loc: null, cloud: false, choice: null, wiz: false, err: null, picked: false, ppw: "",
-  pfxErr: null, done: null, nokey: false, broken: false, busy: false, seen: {}, sig: null, view: null,
+  pfxErr: null, done: null, nokey: false, broken: false, brokenBase: null, busy: false, seen: {}, sig: null, view: null,
   flow: false, id: "", pw: "", msg: null, storeOpen: false, sent: null, setupSent: false, probeSent: false, startSent: false,
   recheck: false, unlockUsed: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false });
 let CAPL = caplBlank();
@@ -165,6 +165,8 @@ async function caplStart() {
   }
   await caplScanNow();
 }
+// 掃描到的能用張數算不算數:沒從壞掉那列來 = 算;從那列來 = 比進來時多出一張才算(壞的那張不能把人送回帳密、繞回同一列)
+function caplNotBroken(r) { return !CAPL.broken || (CAPL.brokenBase != null && r.usable > CAPL.brokenBase); }
 async function caplScanNow() {
   let r = null; try { r = await window.blave.caplScan(); } catch (_) { }
   const ok = !!r && r.code === "OK";
@@ -175,8 +177,9 @@ async function caplScanNow() {
     // 精靈關了、沒有新的那張(取消、簡訊碼錯、群益拒絕):回到原本那一頁,分段鈕停在原本選的路(l-wiz-none)
     CAPL.wiz = false; CAPL.err = null; caplWatch(false);
     // 快照丟過(關框重開、Blave 重開)就分不出新舊:庫裡有能用的就到帳密(spec F12/F13),不讓他再開一次精靈、再撤銷一次
-    if (ok && r.usable > 0 && !CAPL.broken) CAPL.done = r.expiry || "—";
-  } else if (!CAPL.wiz && ok && r.usable > 0 && !CAPL.broken) { CAPL.done = r.expiry || "—"; caplWatch(false); }
+    if (ok && r.usable > 0 && caplNotBroken(r)) CAPL.done = r.expiry || "—";
+  } else if (!CAPL.wiz && ok && r.usable > 0 && caplNotBroken(r)) { CAPL.done = r.expiry || "—"; caplWatch(false); }
+  if (ok && CAPL.broken && CAPL.brokenBase == null) CAPL.brokenBase = r.usable;
   CAPL.scan = ok ? { usable: r.usable, expiry: r.expiry, expired: r.expired } : { usable: 0, expiry: null, expired: null };
   caplPaint();
 }
@@ -222,6 +225,8 @@ async function caplImport() {
   CAPL.busy = false;
   const code = r && r.code;
   if (code === "OK") { CAPL.ppw = ""; CAPL.done = r.expiry || "—"; }
+  // 從「之前能用、現在用不了」那列來的:備份也救不回私鑰 → 回到那列(三條路照給),不落到 F10 的 l-nokey(那頁不給重新申請)
+  else if (code === "NO_KEY" && CAPL.broken) { caplBackToBroken(); return; }
   else if (code === "NO_KEY") { CAPL.ppw = ""; CAPL.nokey = true; }
   else CAPL.pfxErr = CAPL_PFX_ERR[code] ? code : "IMPORT_FAILED";
   caplPaint();
@@ -275,10 +280,17 @@ function caplFocusSeg() {
   const b = box.querySelector('.pres-seg [aria-pressed="true"]') || box.querySelector("button:not([disabled])");
   if (b) b.focus();
 }
+// 匯入的備份私鑰也用不了:回到開通清單,回報裡的 probe 還是 cert_unusable,畫回 l-cert-nokey;焦點給那列第一顆鈕
+function caplBackToBroken() {
+  const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen, flow: true, probeSent: true, setupSent: true };
+  CAPL = Object.assign(caplBlank(), keep);
+  caplPaint(); caplFocusSeg();
+}
 // 之前能用的那張私鑰壞了(l-cert-nokey):帶著選好的路回到找憑證那頁——"have" 匯入備份(不撤銷別台)、"new" 重新申請;埋點同那頁的分段鈕
 function caplLeaveBroken(choice) {
   const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen };
-  CAPL = Object.assign(caplBlank(), keep, { choice, broken: true });
+  // base:進來那一刻庫裡能用的張數(壞的那張也算在內);之後多出來的才是新的那張(自己去群益申請、沒經過精靈也認得,稽核 A5)
+  CAPL = Object.assign(caplBlank(), keep, { choice, broken: true, brokenBase: null });
   if (choice === "have") caplTrack("have");
   caplScanNow().then(caplFocusSeg);
 }

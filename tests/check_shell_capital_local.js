@@ -239,6 +239,10 @@ let store = [], sigOut = REAL_SIG, keyOut = "ok", acp = "    ACP    REG_SZ    95
     && /X509Store\('My', 'CurrentUser'\)/.test(L.PS_IMPORT) && /X509Store\('CA', 'CurrentUser'\)/.test(L.PS_IMPORT)
     && /if \(\$x\.Thumbprint -eq \$th\) \{ \$my\.Add\(\$x\) \} elseif \(\$x\.Subject -ne \$x\.Issuer\) \{ \$ca\.Add\(\$x\) \}/.test(L.PS_IMPORT)
     && /'PersistKeySet,UserKeySet'/.test(L.PS_IMPORT));
+  ok("5 同一張已經在:私鑰真的簽得出來才不重匯(HasPrivateKey 在 Windows 密碼被重設過時照樣是真);匯入後同一個 Signs 再驗一次",
+    /function Signs\(\$c\) \{ try \{ \$rsa = [^\n]*GetRSAPrivateKey\(\$c\); if \(-not \$rsa\) \{ return \$false \}/.test(L.PS_IMPORT)
+    && L.PS_IMPORT.includes("if (-not ($same.Count -and $same[0].HasPrivateKey -and (Signs $same[0]))) { ")
+    && L.PS_IMPORT.includes("if (-not (Signs $got)) { Done 'NO_KEY' $exp }; "));
   ok("5 匯入腳本只輸出 code / exp(cn 只拿來跟庫裡的比)", [...L.PS_IMPORT.matchAll(/Done '([A-Z_]+)' (\$exp|0)/g)].length >= 10 && /ConvertTo-Json -Compress -InputObject @\{ code = \$c; exp = \$e \}/.test(L.PS_IMPORT)
     && [...L.PS_IMPORT.matchAll(/ConvertTo-Json/g)].length === 1 && !/Write-(Host|Output)/.test(L.PS_IMPORT));
   ok("5 檔案與密碼從 stdin 讀、匯入前先驗(密碼、群益發的、沒過期、比這台的舊)", /\[Console\]::In\.ReadLine\(\)/.test(L.PS_IMPORT)
