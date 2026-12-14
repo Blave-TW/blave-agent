@@ -635,6 +635,14 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     { const w = rw({ unrouted: ["trend"], reply: (cmd) => (cmd === "resume_wait" ? { ok: false, error: "TIMEOUT" } : { ok: true }), rep: { unbind_clears_book: false }, catch: { text: "BUY SOL", n: 1, key: "+SOL", items: [{ k: "+SOLUSDT", q: 300, exact: false }] }, fresh: true });
       await w.press(); await flush();
       ok("…只成功一半後重畫、回報還沒帶回路由:補齊照樣停用、不列單", optsOf(w)[0].input.disabled === true && !nodes(w).some((n) => n.cls.has("cf-opt-l")) && !!cls(w, "cf-err")); }
+    { let n = 0; const w = rw({ rep: { unbind_clears_book: false }, fresh: true, catch: { text: "SELL BTC 400", n: 1, key: "-BTC", items: [{ k: "-BTCUSDT", q: 400, exact: false }] },
+        reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      await w.press(); await flush();
+      w.M.delClose(false);   // 只成功一半、關框
+      CLOCK += 1000; w.M.trAskStart(null);   // 回報還沒帶回路由前,從頁首再按〔啟動下單〕:走一般的啟動框(trRerouted)
+      const o3 = optsOf(w);
+      ok("複稽:只成功一半、關框後從頁首再按〔啟動下單〕(回報還沒帶回路由):一般的啟動框也一筆補齊單都不列、補齊停用、講 catchAfterSave、預選等新訊號",
+        w.open() && !cls(w, "cf-reuse") && o3[0].input.disabled === true && !nodes(w).some((x) => x.cls.has("cf-opt-l")) && o3[0].d.textContent === "tr.opt.catchAfterSave" && o3[1].input.checked === true, o3.map((x) => x.d && x.d.textContent)); }
     { const rel = []; const w = rw({ reply: (cmd) => (cmd === "amounts" ? new Promise((r) => rel.push(r)) : { ok: true }) });
       w.press(); await flush();
       w.env.TR.pending = { want: "halted", cmd: "halt" };   // 等 amounts 的時候按了暫停(新的意圖蓋掉這一顆)

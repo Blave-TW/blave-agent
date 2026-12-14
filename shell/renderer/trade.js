@@ -3537,7 +3537,8 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 補齊會送出的單(post-connect-flow 第 8 列):口數或金額取自部位表的差額,最多三檔,其餘「等 N 檔」
-  const plan0 = trCatchPlan(r), will = plan0 ? plan0.text : null;
+  // 路由還空著(只成功一半之後、回報還沒帶回路由):trCatchPlan 把沒路由的成員當 0 算、列出平倉單——不列(頁首簡化複稽)
+  const plan0 = trUnrouted(r).length ? null : trCatchPlan(r), will = plan0 ? plan0.text : null;
   /* 預選補齊(spec 0158-catchup-intro §1.3):補齊可選、讀過帳而且部位資料不超過 10 分鐘、算得出至少一筆單、訊號不是 Blave 關著時的舊訊號。
      少一條就預選等新訊號。保護靠單攤在選項裡、主鈕寫明補齊、焦點停在取消(confirmBox 預設) */
   const kind = trStartKind(r), read = trHasAccount(r) && !trPosUnknown(r), known = read && trBookFresh(r);
@@ -3567,6 +3568,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   const sigFail = sigWait ? trStartFail(r) : null;
   if (sigFail) trackFeature("start_sig_fail");
   const catchWhy = recomputing ? t("tr.cloud.recomputing")
+    : trUnrouted(r).length ? t("tr.opt.catchAfterSave")
     : kind === "err" ? trTidyZh(t("tr.opt.catchReadErr", { venue: vName(trPosErrId(r)) }))
     : posWait ? waitWhy(t("sp.posPending"), trTidyZh(t("tr.opt.catchPosLate", { venue: vName(lagId) })))
     : !read ? t("tr.opt.catchNeedRead") : sigFail ? trStartFailWhy(sigFail) : sigWait ? waitWhy(t("tr.opt.catchComputing"), t("tr.opt.catchLate")) : null;
@@ -3748,7 +3750,7 @@ async function trSaveStart(S, o) {
     } finally { S.saveStartOn = false; }
     return { res, fail, half };
   })();
-  // 等 ack 的上限(§3.4):本機 TR_START_WAIT_MS、雲端 TR_CONFIRM_CLOUD_MS。到了框留著、講結果不明;pending 留著,照狀態收斂或逾時(trPendingCheck)
+  // 等 ack 的上限(§3.4):本機 TR_START_WAIT_MS、雲端 TR_CONFIRM_CLOUD_MS。到了一律收框(裁示 B4,見 unsure);pending 留著,照狀態收斂或逾時(trPendingCheck)
   let timer = null; const LATE = {};
   const out = await Promise.race([run, new Promise((r) => { timer = setTimeout(() => r(LATE), cloud ? TR_CONFIRM_CLOUD_MS : TR_START_WAIT_MS); })]);
   clearTimeout(timer);
@@ -3758,7 +3760,7 @@ async function trSaveStart(S, o) {
     mine.unknown = true; if (open()) delClose(false);
     if (trExecState(S.st) !== "running") trAlert(t("tr.startUnsure"), "running", S);
   };
-  if (out === LATE) { if (S.pending === mine) unsure(); trPaint(); return; }
+  if (out === LATE) { if (S.pending === mine) unsure(); else if (open()) delClose(false); trPaint(); return; }   // pending 已被逾時清掉:框也收掉,不停在轉圈
   const { res, half } = out; let fail = out.fail;
   if (S.pending !== mine) { if (open()) delClose(false); trPaint(); return; }   // 被暫停蓋掉了:結果不歸這裡講
   const held = !fail && trHeldVenue(res);

@@ -3220,8 +3220,7 @@ def self_ordering_any():
             hit = _SELF_ORDER_CACHE.get(path)
             if hit is None or hit[0] != key:
                 try:
-                    with open(path, "rb") as fh:
-                        code = fh.read().decode("utf-8", "replace")
+                    code = atomic_file.read_bytes(path).decode("utf-8", "replace")
                 except OSError:
                     return True
                 hit = (key, self_ordering_code(code))
