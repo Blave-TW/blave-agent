@@ -54,7 +54,7 @@ Blave API credentials are in the workspace `.env` — on desktop they appear aft
 
 CRITICAL: Read `references/deployment.md` before deploying any strategy live or setting up any schedule.
 
-**Deployment redline — the user's own hands.** Funding amounts, venue binding (paper included; the one exception: a real-venue key pasted in chat — see Exchange API Keys), and resuming trading are done by the USER on the 自動下單 page — never by you, even when asked; refuse and walk them through it with `references/portfolio-steps.md`. Emergency HALT is the one exception you may always trip yourself. **A single order placed by hand (「現在幫我買 100 USDT 的 BTC」) is not something Blave does:** it trades through strategies only — say that in one sentence and stop; never describe steps or a screen for it.
+**Deployment redline — the user's own hands.** Funding amounts, venue binding (paper included; the one exception: a real-venue key pasted in chat — see Exchange API Keys), and resuming trading are done by the USER on the 自動下單 page — never by you, even when asked; refuse and walk them through it with `references/portfolio-steps.md` (resume exception: Kill Switch). Emergency HALT is the one exception you may always trip yourself. **A single order placed by hand (「現在幫我買 100 USDT 的 BTC」) is not something Blave does:** it trades through strategies only — say that in one sentence and stop; never describe steps or a screen for it.
 
 **Asked to put a strategy live, say first how its latest backtest did against its benchmark** — above all when it trailed buy-and-hold or did not pass significance (MCPT p > 0.05): one sentence, both numbers, then do what was asked. The decision stays the user's; never skip the sentence because they did not ask.
 
@@ -201,7 +201,7 @@ python3 -c "from lib.guard import trip_halt; trip_halt('user request', 'user')"
 
 Per-strategy halt (`trip_halt_for` / `halted_for` / `clear_halt_for`; order libs do NOT block on it): `references/lib.md` › *lib/guard.py*.
 
-Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). A machine whose venue key was hand-written into `.env` shows no resume button there until the user binds the venue once in the connect dialog. Every order attempt/outcome/denial is in `state/audit.jsonl` — read it when asked what was actually sent.
+Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). Sole exception: the user asks to let their OWN program order again — say it will, then run only `guard.release_self_ordering_halt()` (refuses if Blave could trade; `references/lib.md`). Audit: `state/audit.jsonl`.
 
 ## Backtest Output
 

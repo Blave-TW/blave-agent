@@ -1,0 +1,265 @@
+"""guard.release_self_ordering_halt (Wei 2026-12-15): the agent's one way to lift the machine's pause,
+for the user's OWN order program. It lifts state/HALT and the restart stop only while nothing of Blave's
+can trade after it, the pause is one the user set, and the audit line lands; any refusal changes nothing.
+
+  A  a Blave amount (legacy amounts, an account's cell, an unreadable one) → refused, pause kept
+  B  automatic pauses (reconciler, unbind, open order outcome, unreadable, account checks) → refused
+  C  the user's pause, no amount, empty book → released, audited, gate gone, nothing started
+  D  the machine-restart stop: alone, with the user's pause, with an automatic one, malformed
+  E  Blave's own book still holds a position / reads the whole account → refused
+  G  the audit line cannot be written → refused
+  H  an account the user paused stays paused
+  K  AGENTS.md, references/lib.md and references/portfolio-steps.md name the exception and its script
+
+No network, no process. Run: .venv/bin/python tests/check_release_self_ordering_halt.py
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+BASE = tempfile.mkdtemp(prefix="release-own-halt-")
+os.chdir(BASE)
+os.environ.pop("BLAVE_ACCOUNT", None)
+
+from lib import guard  # noqa: E402
+
+
+def _no_process(*a, **k):
+    raise AssertionError("release_self_ordering_halt started a process")
+
+
+subprocess.Popen = subprocess.run = subprocess.call = _no_process
+
+red = 0
+
+
+def check(ok, name):
+    global red
+    print(("ok   " if ok else "FAIL ") + name)
+    red += (not ok)
+
+
+def write(path, obj):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "w") as f:
+        f.write(obj if isinstance(obj, str) else json.dumps(obj))
+
+
+USER_HALT = {"ts": "2026-12-15T00:00:00+00:00", "reason": "user request", "source": "web"}
+RESTART = {"reason": "machine_restart", "at": 1, "down_from": 1, "down_to": 2, "stopped_at": 2}
+case_n = 0
+
+
+def case(halt=USER_HALT, amounts=None, config=None, restart=None, files=None):
+    """A fresh workspace: manager/portfolio_config.json, state/HALT, the restart record, `files`."""
+    global case_n
+    case_n += 1
+    os.chdir(BASE)
+    d = os.path.join(BASE, f"c{case_n}")
+    os.makedirs(d)
+    os.chdir(d)
+    guard._halt_flag = False
+    write("manager/portfolio_config.json", config if config is not None
+          else {"amounts": amounts if amounts is not None else {"btc_trend": 0, "eth_mr": 0},
+                "exchanges": {"btc_trend": "binance", "eth_mr": "binance"}})
+    if halt is not None:
+        write("state/HALT", halt)
+    if restart is not None:
+        write("state/reconciler_stopped.json", restart)
+    for path, obj in (files or {}).items():
+        write(path, obj)
+
+
+def events():
+    try:
+        return [json.loads(l) for l in open("state/audit.jsonl")]
+    except FileNotFoundError:
+        return []
+
+
+def attempt():
+    """(released dict | None, refusal text | None)."""
+    try:
+        return guard.release_self_ordering_halt(), None
+    except guard.HaltReleaseRefused as e:
+        return None, str(e)
+
+
+def snapshot():
+    out = {}
+    for path in ("state/HALT", "state/reconciler_stopped.json", "state/signal_gate.json"):
+        try:
+            out[path] = open(path).read()
+        except FileNotFoundError:
+            out[path] = None
+    return out
+
+
+def refused_cleanly(label, needle=None, restart=False):
+    before = snapshot()
+    out, why = attempt()
+    evs = events()
+    check(out is None and why and (needle is None or needle in why),
+          f"{label}: refused ({(why or 'released')[:110]})")
+    check(snapshot() == before and (before["state/HALT"] is not None or restart)
+          and (not restart or before["state/reconciler_stopped.json"] is not None),
+          f"{label}: the pause is still on, untouched")
+    check(any(e["event"] == "halt_release_refused" and e.get("source") == guard.RELEASE_SOURCE for e in evs)
+          and not any(e["event"] in ("halt_cleared", "halt_released") for e in evs),
+          f"{label}: the refusal is audited, nothing cleared")
+
+
+# ── A: a Blave amount ────────────────────────────────────────────────────────
+case(amounts={"btc_trend": 500, "eth_mr": 0})
+refused_cleanly("A1 a strategy has 500", "btc_trend")
+check(os.path.exists("state/HALT"), "A1 HALT kept")
+case(config={"amounts": {"btc_trend": 0}, "exchanges": {"btc_trend": "binance"},
+             "allocations": {"btc_trend": {"binance__a2": 200}}})
+refused_cleanly("A2 0 on the legacy account, 200 on an added one", "binance__a2")
+case(amounts={"btc_trend": "abc"})
+refused_cleanly("A3 an amount that cannot be read", "unreadable amount")
+case(amounts={"btc_trend": -50})
+refused_cleanly("A4 a negative amount still trades", "btc_trend")
+case(config={"account_value": 1000, "leverage": 1, "weights": {"btc_trend": 0.5}, "exchanges": {}})
+refused_cleanly("A5 a pre-amounts config (weights × account value)", "btc_trend")
+case(files={"manager/amounts.ui.json": {"amounts": {"btc_trend": 300}, "exchanges": {"btc_trend": "binance"}}})
+refused_cleanly("A6 the UI mirror's amount wins over a 0 in portfolio_config.json", "btc_trend")
+
+# ── B: automatic pauses ──────────────────────────────────────────────────────
+case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"})
+refused_cleanly("B1 the reconciler's pause", "automatic pause")
+case(halt={"ts": "t", "reason": "exchange unbound (binance)", "source": "web"})
+refused_cleanly("B2 the unbind's pause (source web, written by the machine)", "automatic pause")
+case(halt={"ts": "t", "reason": "venue rebind (paper evicted)", "source": "web"})
+refused_cleanly("B3 a rebind's pause", "automatic pause")
+case(halt={**USER_HALT, "unexplained": [{"park_id": "p1"}]})
+refused_cleanly("B4 the user's pause with an order of unknown outcome on it", "unexplained")
+case(halt={"ts": "t", "reason": "orders.jsonl write failed", "source": "portfolio"})
+refused_cleanly("B5 the book-write failure pause", "automatic pause")
+case(halt="{not json")
+refused_cleanly("B6 an unreadable HALT", "cannot be read")
+case(halt={"ts": "t", "reason": "reconciler hung 3 times", "source": "hang_watch"})
+refused_cleanly("B7 hang watch", "automatic pause")
+case(halt={"ts": "t", "reason": "close all positions", "source": "flatten"})
+refused_cleanly("B8 a close-all", "automatic pause")
+case(files={"state/venue_account.json": {"pending": {"venue": "binance"}}})
+refused_cleanly("B9 an account change waiting to be confirmed", "waiting to be confirmed")
+case(files={"state/venue_account.json": {"bind_reset": {"venue": "binance", "acked": False}}})
+refused_cleanly("B10 an unacked bind reset", "waiting to be confirmed")
+case(files={"state/order_unconfirmed.json": {"p1": {"key": "BTCUSDT"}}})
+refused_cleanly("B11 a parked order", "outcome is unknown")
+case(files={"state/execution/inflight/x1.json": {"id": "x1"}})
+refused_cleanly("B12 an execution that did not finish", "did not finish")
+case(files={"state/accounts/binance__a2/HALT": {"ts": "t", "reason": "key rejected", "source": "reconciler"}})
+refused_cleanly("B13 an added account's automatic pause", "binance__a2")
+case(files={"state/accounts/binance__a2/venue_account.json": {"book_hold": {"venue": "binance__a2"}}})
+refused_cleanly("B14 an added account's book hold", "waiting to be confirmed")
+
+# ── C: the user's pause, nothing of Blave's to trade → released ─────────────
+case(files={"state/signal_gate.json": {"btc_trend": 1}})
+out, why = attempt()
+evs = events()
+check(out == {"released": ["halt"], "account_pauses_kept": []} and why is None, f"C1 released ({why})")
+check(not os.path.exists("state/HALT"), "C1 HALT gone")
+check(not os.path.exists("state/signal_gate.json"), "C1 the stale signal gate went with it (as the runtime's resume)")
+names = [e["event"] for e in evs]
+check(names[:1] == ["halt_release_requested"] and "halt_cleared" in names and names[-1] == "halt_released",
+      f"C1 audit: requested before, cleared, released ({names})")
+check(all(e.get("source") == guard.RELEASE_SOURCE for e in evs), "C1 every line names the agent's release")
+check(evs and evs[0].get("halt") == USER_HALT, "C1 the requested line carries the pause it lifted")
+check(not guard.halted(), "C1 this process is not halted either")
+case(halt={"ts": "t", "reason": "user request", "source": "user"})
+out, _ = attempt()
+check(out and out["released"] == ["halt"], "C2 the agent's own trip_halt('user request', 'user') is the user's")
+case(halt={**USER_HALT, "close_id": "ca1", "already_halted": True})
+out, _ = attempt()
+check(out and out["released"] == ["halt"], "C3 a pause a close press only marked is still the user's")
+case(halt=None)
+out, why = attempt()
+check(out is None and "not paused" in (why or ""), "C4 nothing paused → refused")
+
+# ── D: the machine-restart stop ──────────────────────────────────────────────
+case(halt=None, restart=RESTART)
+out, why = attempt()
+check(out == {"released": ["restart_stop"], "account_pauses_kept": []}, f"D1 restart stop alone released ({why})")
+check(not os.path.exists("state/reconciler_stopped.json"), "D1 record gone")
+check([e["event"] for e in events()] == ["halt_release_requested", "halt_released"], "D1 audited")
+case(restart=RESTART)
+out, why = attempt()
+check(out and out["released"] == ["restart_stop", "halt"], f"D2 restart stop + the user's pause: both go ({why})")
+check(not os.path.exists("state/HALT") and not os.path.exists("state/reconciler_stopped.json"), "D2 no half state")
+case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"}, restart=RESTART)
+refused_cleanly("D3 restart stop + an automatic pause", "automatic pause", restart=True)
+check(os.path.exists("state/HALT") and os.path.exists("state/reconciler_stopped.json"), "D3 neither cleared")
+case(halt=None, restart=RESTART, amounts={"btc_trend": 100})
+refused_cleanly("D4 restart stop with a Blave amount", "btc_trend", restart=True)
+case(halt=None, restart="{oops")
+refused_cleanly("D5 an unreadable restart record", "not a plain machine restart", restart=True)
+case(halt=None, restart={"reason": "update_hold", "at": 1})
+refused_cleanly("D6 a stop record that is not a machine restart", "not a plain machine restart", restart=True)
+
+# ── E: Blave's own book ──────────────────────────────────────────────────────
+case(files={"manager/orders.jsonl": json.dumps({
+    "ts": "2026-12-01T00:00:00+00:00", "symbol": "BTCUSDT", "exchange": "binance",
+    "legs": [{"signed_diff": 100.0, "signed_qty": 0.001}]}) + "\n"})
+refused_cleanly("E1 every amount 0 but the book holds BTCUSDT (the reconciler would close it)", "BTCUSDT")
+case(config={"amounts": {"btc_trend": 0}, "exchanges": {"btc_trend": "binance"}, "self_ledger": False})
+refused_cleanly("E2 account-read mode (would close the user's own positions)", "self_ledger")
+
+# ── G: the audit line ────────────────────────────────────────────────────────
+case()
+saved = guard.AUDIT_PATH
+os.makedirs("state/audit_dir.jsonl")
+guard.AUDIT_PATH = "state/audit_dir.jsonl"
+out, why = attempt()
+guard.AUDIT_PATH = saved
+check(out is None and "audit" in (why or "") and os.path.exists("state/HALT"),
+      f"G1 audit cannot be written → refused, HALT kept ({why})")
+
+# ── H: an account the user paused ────────────────────────────────────────────
+case(files={"state/accounts/binance__a2/HALT": {"ts": "t", "reason": "user request", "source": "web"},
+            "state/accounts/binance__a2/USER_PAUSE": "",
+            "state/accounts/binance__a2/signal_gate.json": {"x": 1},
+            "state/accounts/okx__a3/signal_gate.json": {"x": 1}})
+out, why = attempt()
+check(out == {"released": ["halt"], "account_pauses_kept": ["binance__a2"]}, f"H1 machine released, account kept ({why})")
+check(os.path.exists("state/accounts/binance__a2/HALT"), "H1 the account's own pause stays")
+check(os.path.exists("state/accounts/binance__a2/signal_gate.json")
+      and not os.path.exists("state/accounts/okx__a3/signal_gate.json"),
+      "H1 gates: kept on the paused account, gone on the trading one (as the runtime's resume)")
+case()
+os.environ["BLAVE_ACCOUNT"] = "binance__a2"
+refused_cleanly("H2 run from an account's process", "BLAVE_ACCOUNT")
+os.environ.pop("BLAVE_ACCOUNT")
+
+# ── K: the rule text ─────────────────────────────────────────────────────────
+os.chdir(BASE)
+
+
+def read(*p):
+    return open(os.path.join(ROOT, *p), encoding="utf-8").read()
+
+
+agents = read("AGENTS.md")
+kill = agents[agents.index("## Kill Switch"):agents.index("\n## ", agents.index("## Kill Switch") + 1)]
+check("Never clear it (`clear_halt`), even when the user asks" in kill and "release_self_ordering_halt" in kill,
+      "K1 AGENTS.md › Kill Switch: still never clear_halt, the one exception named with its function")
+red_line = [l for l in agents.splitlines() if l.startswith("**Deployment redline")]
+check(len(red_line) == 1 and "never by you, even when asked" in red_line[0] and "Kill Switch" in red_line[0],
+      "K2 AGENTS.md › Deployment redline: still the user's hands, points at the Kill Switch exception")
+libmd = read("references", "lib.md")
+check("release_self_ordering_halt()" in libmd and "HaltReleaseRefused" in libmd,
+      "K3 references/lib.md › lib/guard.py documents the function and its refusal")
+trap = [l for l in libmd.splitlines() if l.startswith("| `lib/guard.py` |")]
+check(len(trap) == 1 and "release_self_ordering_halt" in trap[0], "K4 references/lib.md › pitfalls row names the one way")
+steps = read("references", "portfolio-steps.md")
+check(steps.count("release_self_ordering_halt") >= 1 and "own" in steps, "K5 references/portfolio-steps.md names the exception")
+
+shutil.rmtree(BASE, ignore_errors=True)
+print("all checks passed" if not red else f"FAILED: {red}")
+sys.exit(1 if red else 0)

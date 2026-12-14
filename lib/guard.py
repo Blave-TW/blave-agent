@@ -32,6 +32,8 @@ portfolio, settings), or anyone creating state/HALT by hand. Every one of
 those wants nothing to move: a close sized off a book in doubt is itself an
 order in doubt. Only the user clears it, by pressing 啟動下單 — the agent never
 clears a halt, not even when the user asks it to.
+The one exception (Wei 2026-12-15): release_self_ordering_halt, for the user's
+own order program, which refuses whenever anything of Blave's could trade.
 
 Audit log: state/audit.jsonl — one JSON line per order attempt, outcome,
 halt denial, and halt change, fsynced per line so it survives a crash.
@@ -696,7 +698,7 @@ def reword_halt(reason, only_if=None, **extra):
 def clear_halt(source, account=None):
     """Remove the kill switch — `account`'s pause instead of state/HALT when given. Called by the
     user's own 啟動下單 (the runtime's resume command) — never by the agent, even when the user asks:
-    it walks them to that button instead."""
+    it walks them to that button instead. The agent's one exception is release_self_ordering_halt."""
     global _halt_flag
     path = account_halt_path(account) if account else HALT_PATH
     # this process's in-memory flag is the pause it trips (halt_file): only clearing that one drops it
@@ -717,6 +719,169 @@ def release_memory_halt():
     be released this way."""
     global _halt_flag
     _halt_flag = False
+
+
+# ── the user's own order program, released by the agent (Wei 2026-12-15) ─────
+# The pages lost their 解除暫停 button: a user whose own script orders through lib/order_* asks the agent
+# instead. release_self_ordering_halt lifts the machine's pause only when nothing of Blave's can trade
+# after it — every check fails closed, and a refusal changes nothing. It never starts the reconciler.
+class HaltReleaseRefused(Exception):
+    """release_self_ordering_halt changed nothing; str() lists every reason."""
+
+
+RELEASE_SOURCE = "agent_self_ordering"
+_RELEASE_HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted"))
+# source "web" is also what the machine writes on an unbind, a rebind and a close press
+_MACHINE_WEB_REASON = re.compile(r"^(?:exchange unbound|venue rebind|close all positions)|\.env unreadable")
+_ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")
+
+
+def _manual_halt_refusal(info):
+    if not isinstance(info, dict):
+        return "the pause file cannot be read, so whose pause it is cannot be told"
+    extra = sorted(set(info) - _RELEASE_HALT_KEYS)
+    if extra:
+        return f"the pause carries {', '.join(extra)} (an order outcome or an account check is open)"
+    source, reason = info.get("source"), str(info.get("reason") or "")
+    if source == "user" or (source == "web" and not _MACHINE_WEB_REASON.search(reason)):
+        return None
+    return f"automatic pause (source {source!r}: {reason[:120]})"
+
+
+def _account_dirs():
+    try:
+        return sorted(a for a in os.listdir("state/accounts") if _ACCOUNT_DIR_RE.match(a))
+    except FileNotFoundError:
+        return []
+
+
+def _read_or_refuse(path, refusals):
+    """The JSON at `path`; None when it does not exist; an unreadable one is a refusal."""
+    try:
+        return load_json(path)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        refusals.append(f"{path} unreadable ({type(e).__name__})")
+        return None
+
+
+def _blave_can_trade(refusals):
+    """Every reason Blave's reconciler could send an order once the pause is gone."""
+    try:
+        from lib import portfolio
+        cfg = portfolio.load_portfolio_config()
+        if not portfolio.own_positions_only(cfg):
+            refusals.append("the reconciler reads the whole account (self_ledger false): "
+                            "it would close positions it did not open")
+        amounts = cfg.get("amounts")
+        if isinstance(amounts, dict):
+            cells = list(amounts.items())
+            for name, row in (cfg.get("allocations") or {}).items():
+                cells += [(f"{name}@{a}", v) for a, v in (row.items() if isinstance(row, dict) else [("?", row)])]
+        else:
+            cells = list(portfolio.strategy_amounts(cfg).items())
+        funded = []
+        for name, v in cells:
+            try:
+                if float(v or 0) != 0:
+                    funded.append(name)
+            except (TypeError, ValueError):
+                funded.append(f"{name} (unreadable amount)")
+        if funded:
+            refusals.append(f"Blave strategies have an amount: {', '.join(sorted(funded)[:10])}")
+        held = sorted(portfolio.ledger_book(None))
+        if held:
+            refusals.append(f"Blave's own book still holds {', '.join(held[:10])}: the reconciler would close it")
+    except Exception as e:
+        refusals.append(f"Blave's amounts or book could not be read ({type(e).__name__}: {str(e)[:120]})")
+
+
+def _release_refusals():
+    """(refusals, the HALT as read, the restart record as read, account pauses kept)."""
+    refusals = []
+    if os.environ.get("BLAVE_ACCOUNT"):
+        refusals.append("run it from the workspace, not from an account's process (BLAVE_ACCOUNT is set)")
+    halt_on, restart_on = os.path.exists(HALT_PATH), restart_stopped()
+    if not (halt_on or restart_on):
+        refusals.append("the machine is not paused")
+    info = None
+    if halt_on:
+        try:
+            info = load_json(HALT_PATH)
+        except Exception:
+            info = None
+        why = _manual_halt_refusal(info)
+        if why:
+            refusals.append(why)
+    record = None
+    if restart_on:
+        record = _read_or_refuse(RESTART_STOP_PATH, refusals)
+        if not (isinstance(record, dict) and record.get("reason") == "machine_restart"):
+            refusals.append("the restart stop record is not a plain machine restart")
+    kept = []
+    for acct in [None] + _account_dirs():
+        base = f"state/accounts/{acct}/" if acct else "state/"
+        if acct and os.path.exists(base + "HALT"):
+            if os.path.exists(base + "USER_PAUSE"):
+                kept.append(acct)
+            else:
+                refusals.append(f"account {acct} has an automatic pause")
+        state = _read_or_refuse(base + "venue_account.json", refusals)
+        if isinstance(state, dict):
+            mark = state.get("bind_reset")
+            if (isinstance(state.get("book_hold"), dict) or isinstance(state.get("pending"), dict)
+                    or (isinstance(mark, dict) and not mark.get("acked"))):
+                refusals.append(f"{base}venue_account.json: an exchange account is waiting to be confirmed")
+        if _read_or_refuse(base + "order_unconfirmed.json", refusals):
+            refusals.append(f"{base}order_unconfirmed.json: an order's outcome is unknown")
+        try:
+            if any(n.endswith(".json") for n in os.listdir(base + "execution/inflight")):
+                refusals.append(f"{base}execution/inflight: an execution did not finish")
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            refusals.append(f"{base}execution/inflight unreadable ({type(e).__name__})")
+    _blave_can_trade(refusals)
+    return refusals, info, record, kept
+
+
+def release_self_ordering_halt():
+    """The agent's one way to lift the machine's pause — for the user's OWN order program, after the user
+    asked for exactly that and was told the consequence (AGENTS.md › Kill Switch). Lifts state/HALT and the
+    machine-restart stop together, as the runtime's resume lifts them, and starts nothing. Raises
+    HaltReleaseRefused, changing nothing, while any Blave strategy has an amount, Blave's own book holds a
+    position, the pause is an automatic one (account check, rejected key, order outcome unknown, a pause
+    whose source cannot be told), or the audit line cannot be written. Account pauses the user set stay
+    on; they are returned under `account_pauses_kept`."""
+    refusals, info, record, kept = _release_refusals()
+    if not refusals and not audit("halt_release_requested", source=RELEASE_SOURCE, halt=info, restart=record):
+        refusals.append("state/audit.jsonl could not be written")
+    if not refusals:
+        try:
+            now = load_json(HALT_PATH) if os.path.exists(HALT_PATH) else None
+        except Exception:
+            now = "unreadable"
+        if now != info or (record is not None) != restart_stopped():
+            refusals.append("the pause changed while it was being checked — run it again")
+    if refusals:
+        audit("halt_release_refused", source=RELEASE_SOURCE, reasons=refusals)
+        raise HaltReleaseRefused("; ".join(refusals))
+    # gate first, then the pause (runtime _cmd_resume): a stale 等新訊號 gate must not outlive this start
+    for acct in [None] + [a for a in _account_dirs() if not os.path.exists(f"state/accounts/{a}/HALT")]:
+        try:
+            os.remove(f"state/accounts/{acct}/signal_gate.json" if acct else "state/signal_gate.json")
+        except FileNotFoundError:
+            pass
+    released = []
+    if record is not None:
+        os.remove(RESTART_STOP_PATH)  # a failure raises: the machine stays stopped, nothing reported done
+        released.append("restart_stop")
+    if info is not None:
+        clear_halt(RELEASE_SOURCE)
+        released.append("halt")
+    audit("halt_released", source=RELEASE_SOURCE, released=released, account_pauses_kept=kept)
+    return {"released": released, "account_pauses_kept": kept}
 
 
 # ── Per-strategy halt (scoped kill switch) ───────────────────────────────────

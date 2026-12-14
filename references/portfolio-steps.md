@@ -10,6 +10,13 @@ the only sanctioned agent-side writer is `lib.venue.bind` for a real-venue key t
 user pasted in chat — AGENTS.md › Exchange API Keys). Emergency HALT is the other
 exception: you may always trip it.
 
+Resuming has one narrow exception (Wei 2026-12-15): the user explicitly asks to let their OWN
+order program trade again (their script ordering through `lib/order_*`, not a Blave strategy).
+Tell them first that their program will order again and Blave's strategies stay off, then run
+`lib.guard.release_self_ordering_halt()` — nothing else (`references/lib.md` › lib/guard.py). It
+refuses on its own while any Blave strategy has an amount, Blave's book holds a position, or the
+pause is automatic; then say its reason and use the scripts below. Any other resume stays the user's.
+
 ## Refusal formula (three parts, in this order, user's language)
 
 1. **One design fact + reason** — e.g. "部署這類動作設計上由你親手按——涉及資金設定，
