@@ -80,8 +80,19 @@ def lib_inline(op, venue):
 
 ctl._run_lib = lib_inline
 ABSENT = [False]
+FLAT = {"lock": False, "procs": False}   # a close-all running: the lock probe / a flatten this daemon launched
+
+
+def _flat_probe(k):
+    if FLAT[k] == "boom":
+        raise OSError("probe failed")
+    return FLAT[k]
+
+
 ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw,
-                                        reconciler_absent=lambda: ABSENT[0], _local_child_env=lambda: dict(os.environ))
+                                        reconciler_absent=lambda: ABSENT[0], _local_child_env=lambda: dict(os.environ),
+                                        _flatten_already_running=lambda: _flat_probe("lock"),
+                                        flatten_running=lambda: _flat_probe("procs"))
 red = 0
 
 
@@ -305,6 +316,25 @@ pause()
 out, err = send({"op": "back"})
 check(err == "MISMATCH" and route()["on"] is True, "5 back while the book trails the account: MISMATCH, still on", err)
 BOOK["TMF"] = 3
+# R10: a close-all running → back refused, the route stays on (a switch mid-close would make Blave and CTPro both close)
+for k in ("lock", "procs"):
+    FLAT[k] = True
+    n0 = len(RAN)
+    out, err = send({"op": "back"})
+    check(err == "FLATTEN_BUSY" and route()["on"] is True and len(RAN) == n0,
+          f"5 back while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), still on", (err, RAN[n0:]))
+    FLAT[k] = False
+FLAT["lock"] = "boom"
+out, err = send({"op": "back"})
+check(err == "FLATTEN_BUSY" and route()["on"] is True, "5 back when the flatten probe fails: treated as running, still on", err)
+FLAT["lock"] = False
+# a close starting while the lib checked: the second look right before the write
+_lib0 = ctl._run_lib
+ctl._run_lib = lambda op, venue: (FLAT.__setitem__("procs", True), _lib0(op, venue))[1]
+out, err = send({"op": "back"})
+check(err == "FLATTEN_BUSY" and route()["on"] is True and ctl._LAST["back"]["code"] == "FLATTEN_BUSY",
+      "5 a close started during back's lib check: FLATTEN_BUSY before the route write", (err, ctl._LAST.get("back")))
+ctl._run_lib, FLAT["procs"] = _lib0, False
 out, err = send({"op": "back"})
 check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
 check(send({"op": "back"}) == ({"code": "OK", "on": False}, None) and ctl._LAST["back"]["code"] == "OK",
