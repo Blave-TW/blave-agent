@@ -805,11 +805,22 @@ rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json")) if os.path.exists("manager/order_errors.json") else []
 check(len(rows) == 1 and rows[0].get("kind") == "ctpro_lag" and rows[0].get("p1") is True
       and rows[0].get("why") == "ctpro_disabled" and rows[0].get("symbol") == "TMF" and rows[0].get("target") == 2
-      and "Blave_TMF" in rows[0].get("error", "") and "連續下單" in rows[0].get("error", ""),
-      f"D25 the reconciler's poll writes one ctpro_lag row, p1 at once ({rows})")
+      and "Blave_TMF" in rows[0].get("error", "") and "連續下單" in rows[0].get("error", "")
+      and rows[0].get("note") == "連續下單",
+      f"D25 the reconciler's poll writes one ctpro_lag row, p1 at once, CTPro's reason as note ({rows})")
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
-check(len(rows) == 1, "D26 …and not again on the next poll")
+check(len(rows) == 1 and not rows[0].get("released"), "D26 …and not again on the next poll, still not released")
+write_db(db_bytes(tmf_on=True, note=""))
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at"),
+      f"D31 on again in CTPro: the row is released (the desktop's alert ends, its event list says so) ({rows})")
+write_db(REAL_DB)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 2 and rows[0].get("released") is True and not rows[1].get("released"),
+      f"D32 off again: a new row, the released one stays released ({rows})")
 
 # CTPro holding its log while it rewrites it: every read of it goes through read_retry
 from lib import winreplace  # noqa: E402
@@ -848,14 +859,16 @@ write_db(REAL_DB)
 cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連續下單）" in msg
-      and "「策略」" in msg and "「重新檢查」" in msg and "「改由 Blave 直接平」" in msg
+      and "請聯繫我們" in msg and "「改由 Blave 直接平」" in msg
       and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"]
       and "先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」" in msg,
       f"X2 CTPro switched it off: the row says so (not the five checks), both ways out kept, the direct close "
       f"only after CTPro's trading switch is off (once the strategy is back, CTPro would trade its old -1) ({msg})")
-src = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-check(re.search(r"^B_READY = False$", src, re.M) is not None or "待補" not in cr.DISABLED_CLOSE_WORDS,
-      "X6 B_READY turned True only once the placeholder close sentence (恢復步驟待補) is worded")
+check(cr.DISABLED_CLOSE_WORDS == ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。目前試過的做法都救不回，請聯繫我們。"
+                                  "要現在平，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+      and "待補" not in cr.DISABLED_CLOSE_WORDS and "處理後按「重新檢查」" not in cr.DISABLED_CLOSE_WORDS,
+      "X6 the close sentence is D1 v2 §7 item 7's interim one: no placeholder, nothing to 處理 then 重新檢查 "
+      "(nothing brings the strategy back yet), contact us, the trading switch off before the direct close")
 cr.market_shut = lambda: True
 msg2, extra2 = cr.close_row("TMF", 2, "close-all")
 cr.market_shut = lambda: False

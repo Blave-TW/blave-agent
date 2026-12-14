@@ -469,11 +469,22 @@ def _ctpro_disabled_poll(ctpro_route, venue):
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state check failed ({type(e).__name__}: {e})")
         return
-    from lib.portfolio import _record_order_error
+    from lib.portfolio import _record_order_error, mark_rows_released
     for item in new:
+        # note: CTPro's own reason (「連續下單」 for its anti-churn guard) — the desktop's 停用 box words by it
         _record_order_error(item['root'], venue, ctpro_route.disabled_words(item),
                             extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
-                                   'p1': True, 'why': 'ctpro_disabled'})
+                                   'p1': True, 'why': 'ctpro_disabled', 'note': item.get('note') or ''})
+    # back on in CTPro (check_disabled's ctpro_enabled): its row is released — the desktop's alert ends, its
+    # event list says CTPro follows the file again
+    try:
+        off = ctpro_route.off_names()
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
+        return
+    mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled'
+                                           and r.get('exchange') == venue
+                                           and ctpro_route.signal_name(r.get('symbol')) not in off) else None)
 
 
 def _ctpro_wake(now, fired):

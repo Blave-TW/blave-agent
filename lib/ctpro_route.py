@@ -110,10 +110,11 @@ class WriteFailed(Exception):
 
 CHECK_WORDS = ("：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
                "「策略」頁這個策略沒有被停用")
-# TODO(ctpro-vendor): how a strategy CTPro's guard switched off comes back is with the vendor (T5 恢復段: deleting
-# and re-creating it, restarting CTPro did not); this sentence is a placeholder until the designer and Wei word it
-DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。請到 CTPro「策略」頁看這個策略的狀態"
-                        "（恢復步驟待補）。處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+# TODO(ctpro-vendor): how a strategy CTPro's guard switched off comes back is with the vendor (12-13／12-14: the switch,
+# the group's simulation toggle, restarting CTPro, deleting and re-importing it did not); its steps replace 「目前試過的
+# 做法都救不回，請聯繫我們」 then (D1 v2 §7 item 7, the desktop's ctp.offWait says the same)
+DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。目前試過的做法都救不回，請聯繫我們。"
+                        "要現在平，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
 
 
 def load_route():
@@ -1093,6 +1094,13 @@ def check_disabled(venue):
     for root in back:
         guard.audit("ctpro_enabled", venue=venue, symbol=root)
     return new
+
+
+def off_names():
+    """The strategy names check_disabled last saw off (its record, not CTPro's files)."""
+    watch = _load_state().get(_WATCH)
+    off = (watch.get("off") if isinstance(watch, dict) else None) or {}
+    return set(off) if isinstance(off, dict) else set()
 
 
 def disabled_words(item):
