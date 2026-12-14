@@ -65,7 +65,7 @@ source's overlap match rate).
 | `not_ok:TC_NOT_RUNNING` | TOUCHANCE not open, or open but not signed in | Open TOUCHANCE and sign in |
 | `not_ok:TC_LOGIN_REFUSED` | TOUCHANCE refused Blave's session | Report it from the data page (〔回報問題〕) |
 | `not_ok:TC_NO_QUOTE` | The account answered no 1K bars: no Python API plan, or it expired | Enable the plan with TOUCHANCE |
-| `not_ok:TC_DOWN` | The link dropped; the worker reconnects by itself (5 → 60 s) | Nothing; it comes back |
+| `not_ok:TC_DOWN` | The link dropped, or TOUCHANCE answered no 1-minute bar at all for 3½ minutes in a trading minute (two minutes with no trade never trigger it); the worker reconnects by itself (5 → 60 s; after a stall it opens a new session, at most once every five minutes) | Nothing; it comes back |
 | `stale` | The worker has not written for over 90 s (stopped or stuck) | Re-check on the data page |
 | `lag` | Linked, but TOUCHANCE's newest 1-minute bar (volume-0 no-trade bars included, `raw_last_label`) is over 90 s old in a trading minute | If it persists, re-check |
 | `label_mismatch` | Its bars do not match Blave's over the overlap (labels or month off) | Report it; the tick uses the broker or Blave meanwhile |

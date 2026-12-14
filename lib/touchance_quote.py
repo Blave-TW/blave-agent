@@ -92,7 +92,7 @@ NO_LIB = "TC_NO_LIB"
 
 
 def _log(msg):
-    print(f"[touchance_quote] {msg}", flush=True)
+    print(f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ} [touchance_quote] {msg}", flush=True)
 
 
 def snapshot_path(root=ROOT):
@@ -325,10 +325,13 @@ def write_chips(flow=None, book=None):
 # the SUB queue (PING, REALTIME) is drained before each one, so a live poll waits at most one history request. A HOT
 # SUBQUOTE / UNSUBQUOTE next to the live month is unmeasured (audit M6), so while the backfill runs in a trading minute
 # the live side is watched: a live failure, a 1K stall (Feed.live_stale) or REALTIME silent for BOOK_SILENT_S keeps the
-# backfill to off-hours until that session ends (Backfill.held_session, kept across restarts). A 1K stall also drops
-# the session (LOGOUT, a fresh LOGIN: TOUCHANCE answers a second SUBQUOTE with Already sub and changes nothing); a
-# silent REALTIME is unsubscribed and subscribed again (the 1K bars are left alone). Each day's SUB / pages / UNSUB
-# cycle stays as it is (a held-over subscription would answer the next day's SUBQUOTE with Already sub, range unknown).
+# backfill to off-hours until that session ends (Backfill.held_session, kept across restarts); a silent REALTIME is
+# unsubscribed and subscribed again (the 1K bars are left alone). Each day's SUB / pages / UNSUB cycle stays as it is.
+# A SUBQUOTE answered Already sub is not a no-op for the range: GETHISDATA stops bringing new 1K bars once the polled
+# range is not the subscribed one (A) or starts in the current UTC hour (B) — which of the two is not known; Feed._poll
+# keeps to both. A backfill walk of a month the live feed uses sends its own range, so the live SUBQUOTE is re-sent once
+# that walk ends (live_touched), never in the middle of one (Feed._live_settled). Drop _live_settled (and its wait_ms
+# condition) once a live re-send is shown not to change the pages a walk is reading.
 # Measured while it runs: how late each live poll started and how long the backfill request before it took (logged
 # over POLL_LATE_WARN_S), each live bar's received − END (logged over LIVE_LAG_WARN_S), a summary every
 # LAG_SUMMARY_EVERY bars.
@@ -345,6 +348,9 @@ HIST_IDLE_S = 1.0             # a step that sent nothing waits this long (never 
 LIVE_LAG_WARN_S = 20          # a live bar received later than this after its END is logged (normal: ≤ GRACE_S + POLL_S)
 POLL_LATE_WARN_S = 2.0        # a live poll starting this much after its due time is logged (the loop sleeps ≤ 1 s)
 LIVE_STALE_S = 90             # = lib/data._TOUCHANCE_LAG_S, same rule as lib/data._tw_feed_lag
+STALL_S = 210                 # no bar at all (volume-0 included) this long = the link stopped (new session, TC_DOWN):
+#                               two minutes with no bar bring the next one ≤ 180 + GRACE_S + POLL_S = 195 s after the last
+STALL_RESET_EVERY_S = 300     # a stalled 1K drops the session at most this often (a new one may bring no bar either)
 BOOK_SILENT_S = 30            # REALTIME silent this long in a trading minute (M1: longest gap 1.38 s)
 LAG_SUMMARY_EVERY = 60
 # Continuous near-month alias. M11 (12-03): HOT has 1K with Up / Down / UnchVolume every day from 2016-10-03, rolls
@@ -418,6 +424,7 @@ class Backfill:
         hs = prog.get("held_session")
         # the session (its open, epoch) a live failure or stall held the backfill out of
         self.held_session = hs if isinstance(hs, int) and not isinstance(hs, bool) else None
+        self.live_touched = False   # a walk of a month the live feed uses ended: Feed re-sends the live SUBQUOTE
 
     def status(self):
         f = lambda d: d.strftime("%Y-%m-%d") if d else None  # noqa: E731
@@ -494,6 +501,14 @@ class Backfill:
         """Generator: SUBQUOTE, the pages (an empty first page retried EMPTY_PAGES times, EMPTY_WAIT_MS apart, like
         the probe), UNSUBQUOTE (never a month the live feed uses, judged right before it); yields before each
         request. Returns the records ([] = OK and empty); raises _HistFail when TOUCHANCE did not answer cleanly."""
+        live = symbol in set(self.live_symbols())
+        try:
+            return (yield from self._walk(symbol, start, end))
+        finally:   # a walk that failed or was dropped half-way sent its SUBQUOTE too
+            if live or symbol in set(self.live_symbols()):
+                self.live_touched = True
+
+    def _walk(self, symbol, start, end):
         client = yield
         d = client.call({"Request": "SUBQUOTE", "Param": {"Symbol": symbol, "SubDataType": "1K",
                                                         "StartTime": start, "EndTime": end}})
@@ -793,7 +808,8 @@ class Feed:
         self.retries = 0
         self.next_try = 0.0
         self.productid = None
-        self.sub_end = None           # the EndTime hour the current SUBQUOTE covers
+        self.sub_range = None         # (StartTime, EndTime) of the live 1K SUBQUOTE last sent
+        self.stall_reset_at = None    # clock of the last session dropped for a 1K stall
         self.last_poll_at = 0.0
         self.last_poll_ok_at = None
         self.written_at = 0.0
@@ -816,7 +832,9 @@ class Feed:
         if self.client is not None:
             self.client.close()
         self.client, self.state, self.error = None, "out", code
-        self.sub_end = None
+        self.sub_range = None
+        self.backfill.gen = None      # its next page would read a subscription of the closed session
+        self.backfill.live_touched = False   # set by dropping that walk; the day starts over with its own SUBQUOTE
         d = BACKOFF_S[min(self.retries, len(BACKOFF_S) - 1)]
         self.retries += 1
         self.next_try = self.clock() + d
@@ -868,18 +886,21 @@ class Feed:
             except Timeout:
                 raise TcError(DOWN)
             self._realtime("UNSUBQUOTE", self.productid)
-            self.sub_end = None
+            self.sub_range = None
         book_sub = self.state == "in" or rolled
         steady = self.state == "subscribed" and not rolled
         since, prev = self._since(pid, now)
-        start, end = utc_hour(since), utc_hour(now + timedelta(hours=1))
-        subscribe = self.state == "in" or self.sub_end is None or end > self.sub_end
+        # StartTime never later than the hour before: all hour long the range is the one sent at the hour's first
+        # poll, and it never starts in the current hour (A and B, comment above Backfill)
+        start = min(utc_hour(since), utc_hour(now - timedelta(hours=1)))
+        end = utc_hour(now + timedelta(hours=1))
+        subscribe = self.state == "in" or self.sub_range != (start, end)
         try:
             records = fetch(self.client, symbol_for(pid), start, end, subscribe)
         except Timeout:
             raise TcError(DOWN)
         if subscribe:
-            self.sub_end = end
+            self.sub_range = (start, end)
         if book_sub:
             self._realtime("SUBQUOTE", pid)
             self.book.symbol = symbol_for(pid)
@@ -891,12 +912,14 @@ class Feed:
         snap = build_snapshot(prev, new, pid, now, "subscribed", self.last_poll_ok_at, raw_last_label=raw)
         self.raw_last = snap["raw_last_label"]
         self.last_bar = snap["latest"]
+        if self.live_stalled_long(now):
+            snap["ok"], snap["error"] = False, DOWN
         newest = max((r[0] for r in new if r[0] not in have), default=None)
         if steady and have and newest is not None and newest > max(have):
             self._measure(self.now().timestamp() - newest)
         # a new row, or a new volume-0 bar (the link moved on): written at once, not on the heartbeat
         fresh = any(r[0] not in have for r in new) or snap["raw_last_label"] != prev.get("raw_last_label")
-        if fresh or prev.get("productid") != pid or not prev.get("ok") or prev.get("paused"):
+        if fresh or prev.get("productid") != pid or not prev.get("ok") or not snap["ok"] or prev.get("paused"):
             write_snapshot(snap)
             self.written_at = self.clock()
         if any(r[0] not in have for r in new):
@@ -912,7 +935,10 @@ class Feed:
         prev = twf_feed.read_json(snapshot_path())
         pid = self.productid or pc.series_contract(ROOT, now)
         conn = self.state if self.state == "subscribed" else "down"
-        return write_snapshot(build_snapshot(prev, [], pid, now, conn, self.last_poll_ok_at, self.error))
+        error = self.error
+        if error is None and conn == "subscribed" and self.live_stalled_long(now):
+            error = DOWN
+        return write_snapshot(build_snapshot(prev, [], pid, now, conn, self.last_poll_ok_at, error))
 
     def step(self):
         now, t = self.now(), self.clock()
@@ -933,17 +959,27 @@ class Feed:
                 self.last_poll_at = t
                 polled = True
                 self._poll(now)
+                if self._backfilling(t) and self.live_stale(now):
+                    self._hold(now, "1K stalled")
+                if self.live_stalled_long(now) and self._stall_reset_due(t):
+                    self._hold(now, "1K stalled")
+                    self.stall_reset_at = t
+                    last = max(self.last_bar or 0, self.raw_last or 0)
+                    self.log(f"1K stalled since {datetime.fromtimestamp(last, UTC):%Y-%m-%dT%H:%M:%SZ}: new session")
+                    raise TcError(DOWN)
                 if self._backfilling(t):
-                    if self.live_stale(now) and self._hold(now, "1K stalled"):
-                        raise TcError(DOWN)   # a fresh session: a second SUBQUOTE only answers Already sub
                     if self.book_silent(now) and self._hold(now, "REALTIME silent"):
                         self._realtime("UNSUBQUOTE", self.productid)
                         self._realtime("SUBQUOTE", self.productid)
             # history backfill: any hour, never in a step that polled; it never raises into this loop
-            if not polled and self.state in ("in", "subscribed") and self.backfill.due(t) and self._may_backfill(now):
+            if not polled and self.state in ("in", "subscribed") and self.backfill.due(t) and self._may_backfill(now) \
+                    and self._live_settled(now):
                 self.hist_at = t0 = self.clock()
                 self.backfill.step(self.client)
                 self.hist_req_s = self.clock() - t0
+                if self.backfill.live_touched:
+                    self.backfill.live_touched = False
+                    self.sub_range = None
         except TcError as e:
             self._hold(now, e.code)
             self._reset(e.code)
@@ -967,6 +1003,9 @@ class Feed:
             out.add(symbol_for(self.productid))
         return out
 
+    def _stall_reset_due(self, t):
+        return self.stall_reset_at is None or t - self.stall_reset_at >= STALL_RESET_EVERY_S
+
     def _backfilling(self, t):
         return self.hist_at is not None and t - self.hist_at <= HIST_ACTIVE_S
 
@@ -981,6 +1020,11 @@ class Feed:
         op = self._open_ts(now)
         return op is None or op != self.backfill.held_session
 
+    def _live_settled(self, now):
+        """In a feed window the next backfill request waits for the live SUBQUOTE a walk of a live month made due:
+        sent mid-walk instead, it would move the walk's own range (A, comment above Backfill; drop it with that)."""
+        return self.sub_range is not None or not twf_feed.in_session(now.astimezone(twf_feed.TAIPEI))
+
     def _hold(self, now, why):
         """The live side failed or stalled while the backfill ran in a feed window: off-hours only until this session
         ends (saved, so a restart keeps it)."""
@@ -992,20 +1036,42 @@ class Feed:
         self.log(f"backfill kept to off-hours until this session ends: live {why} while it ran")
         return True
 
+    def _stall_floor(self, now):
+        """This session's open (epoch) when a stall can be judged now — a trading minute, not past the settlement
+        day's 13:30 close of the series month (twf_feed.in_gap), and this session brought a bar — else None."""
+        tpe = now.astimezone(twf_feed.TAIPEI)
+        if not twf_feed.trading(tpe):
+            return None
+        pid = self.productid or pc.series_contract(ROOT, now)
+        if tpe.date() == pc.settlement_at(*pc.month_of(pid)).date() and twf_feed.SETTLE_CUT <= (tpe.hour, tpe.minute):
+            return None
+        op = twf_feed.session_open(now)
+        if op is None or not self.raw_last or self.raw_last <= op.timestamp():
+            return None
+        return op.timestamp()
+
+    def live_stalled_long(self, now):
+        """The link itself stopped: no bar at all, volume-0 bars included, for STALL_S (a new session, TC_DOWN). Wider
+        than live_stale so a minute with no trade is never taken for a dead link."""
+        op = self._stall_floor(now)
+        if op is None:
+            return False
+        return now.timestamp() - max(self.last_bar or 0, self.raw_last or 0, op) > STALL_S
+
     def live_stale(self, now):
         """lib/data._tw_feed_lag's rule: a trading minute and the newest bar over LIVE_STALE_S old, floored at this
         session's open — by day a bar with volume (empty bars from a link cut upstream do not count), by night the
         newest bar TOUCHANCE answered. Only once this session brought a bar: a weekday holiday or the minutes before
-        the first bar are not a stall."""
-        if not twf_feed.trading(now.astimezone(twf_feed.TAIPEI)):
-            return False
-        op = twf_feed.session_open(now)
-        if op is None or not self.raw_last or self.raw_last <= op.timestamp():
+        the first bar are not a stall. The series month's settlement day ends at 13:30 (twf_feed.in_gap). Holds the
+        backfill; the session and the snapshot go by live_stalled_long."""
+        op = self._stall_floor(now)
+        if op is None:
             return False
         last = self.last_bar or 0
-        if (op.hour, op.minute) == twf_feed.NIGHT_OPEN:
+        tpe = datetime.fromtimestamp(op, twf_feed.TAIPEI)
+        if (tpe.hour, tpe.minute) == twf_feed.NIGHT_OPEN:
             last = max(last, self.raw_last)
-        return now.timestamp() - max(last, op.timestamp()) > LIVE_STALE_S
+        return now.timestamp() - max(last, op) > LIVE_STALE_S
 
     def book_silent(self, now):
         """A trading minute and no REALTIME push for BOOK_SILENT_S, once this session brought one."""
@@ -1048,7 +1114,8 @@ class Feed:
 
     def wait_ms(self):
         """How long the loop may sleep: 1 s, or less when a backfill request is due sooner (0 = straight on)."""
-        if self.backfill.pending() and self.state in ("in", "subscribed") and self._may_backfill(self.now()):
+        if self.backfill.pending() and self.state in ("in", "subscribed") and self._may_backfill(self.now()) \
+                and self._live_settled(self.now()):
             return int(max(0.0, min(1.0, self.backfill.next_at - self.clock())) * 1000)
         return 1000
 
@@ -1184,7 +1251,8 @@ def check_snapshot(now=None, cache_dir=None):
     if not snap:
         out["why"] = NOT_RUNNING
         return out
-    if not snap.get("ok"):
+    stalled = snap.get("conn") == "subscribed" and snap.get("error") == DOWN   # linked, but the 1K stopped
+    if not snap.get("ok") and not stalled:
         out["why"] = str(snap.get("error") or NOT_RUNNING)[:32]
         return out
     out["alive"] = "ok"

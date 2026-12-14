@@ -382,7 +382,9 @@ check(srv.key not in text and tq.SERVICE_KEY not in text, "A4 neither SessionKey
 check([r["Request"] for r in srv.log][:3] == ["LOGIN", "SUBQUOTE", "GETHISDATA"], "A5 order: LOGIN → SUBQUOTE → GETHISDATA")
 start0 = srv.reqs("SUBQUOTE")[0]["Param"]["StartTime"]
 check(start0 == "2026112202", "A5 the first walk reaches back KEEP_DAYS (2 days) in UTC hours", start0)
-# next poll: no new SUBQUOTE in the same hour; a new row is written at once (not on the heartbeat)
+# next poll: the range moved from the first walk's (2 days back) to the steady one (the hour before → the hour after),
+# so SUBQUOTE is sent again with it (the polled range is always the subscribed one); the new row is
+# written at once (not on the heartbeat)
 n_sub = len(srv.reqs("SUBQUOTE"))
 srv.bars = lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 75)
 nowbox[0] = NOW + timedelta(seconds=40)
@@ -391,22 +393,34 @@ before = snap()["written_at"]
 os.utime(tq.snapshot_path(), (0, 0))
 f.step()
 sn = snap()
-check(len(srv.reqs("SUBQUOTE")) == n_sub and sn["rows"][-1][0] == ep(2026, 11, 24, 2, 0)
+sq = [(r["Param"]["StartTime"], r["Param"]["EndTime"]) for r in srv.reqs("SUBQUOTE") if r["Param"]["SubDataType"] == "1K"]
+check(len(srv.reqs("SUBQUOTE")) == n_sub + 1 and sq[-1] == ("2026112401", "2026112403") and sn["rows"][-1][0] == ep(2026, 11, 24, 2, 0)
       and os.path.getmtime(tq.snapshot_path()) > 0,
-      "A5 the next poll: only GETHISDATA (no second SUBQUOTE in the same hour) and the new row written in that same step",
-      (len(srv.reqs("SUBQUOTE")), sn["rows"][-1][0]))
-check(srv.reqs("GETHISDATA")[-1]["Param"]["StartTime"] == "2026112401", "A5 the steady walk starts at the last row's hour")
-# EndTime crosses the subscribed hour → SUBQUOTE again
+      "A5 the next poll: the range moved (2 days back → the hour before), so SUBQUOTE goes again with it; the new row written in that same step",
+      (sq, sn["rows"][-1][0]))
+check(srv.reqs("GETHISDATA")[-1]["Param"]["StartTime"] == "2026112401", "A5 the steady walk starts at the hour before (here also the last row's hour)")
+
+
+def upto_now(sym, s_, e_):
+    """The 11-24 day bars up to the last minute closed at nowbox (the fixture follows the clock: no false stall)."""
+    n = int((nowbox[0] - timedelta(seconds=tq.GRACE_S) - U(2026, 11, 24, 0, 45)).total_seconds() // 60)
+    return minute_bars(U(2026, 11, 24, 0, 46), n)
+
+
+srv.bars = upto_now
+# the same range all hour → no SUBQUOTE; EndTime crosses the subscribed hour → SUBQUOTE again with the new range
 nowbox[0] = U(2026, 11, 24, 2, 59, 50)
 clock.t += 10
 f.step()
+check(len(srv.reqs("SUBQUOTE")) == n_sub + 1, "A5 no SUBQUOTE while the range stays the same (all hour)")
 nowbox[0] = U(2026, 11, 24, 3, 0, 20)
 clock.t += 10
 f.step()
 check(f.state == "subscribed" and snap()["ok"] and snap()["error"] is None,
       "A5 the re-sent SUBQUOTE answers Success: Fail, ErrMsg: Already sub — harmless (M2), the link stays ok")
-check(len(srv.reqs("SUBQUOTE")) == n_sub + 1, "A5 SUBQUOTE again only once EndTime passes the subscribed hour",
-      [r["Param"].get("EndTime") for r in srv.reqs("SUBQUOTE")])
+sq = [(r["Param"]["StartTime"], r["Param"]["EndTime"]) for r in srv.reqs("SUBQUOTE") if r["Param"]["SubDataType"] == "1K"]
+check(len(srv.reqs("SUBQUOTE")) == n_sub + 2 and sq[-1] == ("2026112402", "2026112404"),
+      "A5 SUBQUOTE again once the hour turns, with the new range (the hour before → the hour after)", sq)
 # heartbeat: nothing new for 15 s → written_at refreshed, still ok
 mt = os.path.getmtime(tq.snapshot_path())
 os.utime(tq.snapshot_path(), (0, 0))
@@ -451,7 +465,7 @@ srv.mode = "up"
 # outside the session: every state writes paused
 for state_mode in ("up", "absent_recv", "absent_send", "refuse"):
     reset_state()
-    s3 = Server(state_mode, bars=lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 10))
+    s3 = Server(state_mode, bars=lambda sym, s, e: minute_bars(U(2026, 11, 24, 0, 46), 74))
     f3, c3, n3 = feed_at(s3, U(2026, 11, 24, 2, 0, 30))
     f3.step()
     n3[0] = U(2026, 11, 24, 6, 30)   # 14:30 Taipei: between the sessions
@@ -671,7 +685,7 @@ cs, ns = Clock(1_000_000.0), [U(2026, 11, 24, 2, 0, 30)]
 fs = tq.Feed(FakeZmq(ss), clock=cs, now=lambda: ns[0], log=logs_s.append)
 run_feed(fs, ss, cs, ns, 200, 0.5)   # the live month never moves past 01:59 END (10:00 Taipei): stalled after 90 s
 n_hist = len(hist_reqs(ss))
-run_feed(fs, ss, cs, ns, 40, 0.5)
+run_feed(fs, ss, cs, ns, 80, 0.5)   # to 02:03:10: the last bar (01:59 END) is past STALL_S, the session dropped
 check(fs.backfill.held_session == OPEN_1124 and tq.Backfill().held_session == OPEN_1124
       and any(m == "backfill kept to off-hours until this session ends: live 1K stalled while it ran" for m in logs_s)
       and len(hist_reqs(ss)) == n_hist,
@@ -809,6 +823,350 @@ for _ in range(4):
 check(ff.state == "in" and not any(r["Request"] == "LOGOUT" for r in sf.log) and len(sf.reqs("LOGIN")) == 1
       and ff.backfill.next_at - cf.t >= 60,
       "backfill: its timeout is caught inside it — no LOGOUT, no new LOGIN, the live link untouched; it pauses ≥ 60 s")
+
+# ── the hourly stall (spec touchance-1k-hourly-stall v2) ───────────────────────
+# A live 1K froze at :02 of every hour: the polled range moved into the current hour without a SUBQUOTE. Two readings
+# fit what was seen and are not told apart: A — GETHISDATA only brings new bars for the last SUBQUOTE's range of that
+# symbol (Already sub and the backfill's own SUBQUOTE included); B — a StartTime in the current UTC hour never brings
+# new bars. RangeServer plays either; every scenario below runs under both. Keep only the right model once it is
+# measured or the users' worker logs settle it.
+def _hour(s_):
+    return datetime.strptime(s_, "%Y%m%d%H").replace(tzinfo=UTC)
+
+
+class RangeServer(Server):
+    """Bars exist for every trading minute (END labels) from `first` up to the last one closed at now(); a GETHISDATA
+    that the model says sees nothing new answers the bars that existed when that symbol's last 1K SUBQUOTE was sent.
+    `freeze_at`: nothing newer than this ever (an upstream stall); `vol0` / `missing`: END times answered with
+    volume 0 / not answered at all (a minute with no trade, with or without TOUCHANCE's empty bar)."""
+
+    def __init__(self, model, now, first, freeze_at=None, vol0=(), missing=()):
+        super().__init__()
+        self.model, self.now, self.first, self.freeze_at = model, now, first, freeze_at
+        self.vol0, self.missing = set(vol0), set(missing)
+        self.sub_range, self.sub_at = {}, {}
+        self.bars = self._bars
+
+    def on_send(self, sock, obj):
+        req, p_ = obj.get("Request"), obj.get("Param") or {}
+        if self.mode == "up" and obj.get("Request") != self.timeout_on:
+            if req == "LOGIN":
+                self.sub_range, self.sub_at = {}, {}
+            elif req == "SUBQUOTE" and p_.get("SubDataType") == "1K" and not self.sub_fail:
+                # any SUBQUOTE moves the range, Already sub too (the M1 question; never assumed a no-op)
+                self.sub_range[p_["Symbol"]] = (p_["StartTime"], p_["EndTime"])
+                self.sub_at[p_["Symbol"]] = self.now()
+            elif req == "UNSUBQUOTE" and p_.get("SubDataType") == "1K":
+                self.sub_range.pop(p_["Symbol"], None)
+                self.sub_at.pop(p_["Symbol"], None)
+        return super().on_send(sock, obj)
+
+    def asof(self, sym, s_, e_):
+        now = self.now()
+        if self.model == "A":
+            live = self.sub_range.get(sym) == (s_, e_)
+        else:
+            live = s_ < tq.utc_hour(now)
+        at = now if live else self.sub_at.get(sym, now if self.model == "B" else None)
+        if at is not None and self.freeze_at is not None:
+            at = min(at, self.freeze_at)
+        return at
+
+    def _bars(self, sym, s_, e_):
+        at = self.asof(sym, s_, e_)
+        if at is None:
+            return []
+        lo, hi = max(_hour(s_), self.first), min(_hour(e_) + timedelta(hours=1), at)
+        out, t = [], lo.replace(second=0, microsecond=0)
+        while t <= hi:
+            if t >= lo and twf_feed.trading(t - timedelta(minutes=1)) and t not in self.missing:
+                out.append({"Date": t.strftime("%Y%m%d"), "Time": str(int(t.strftime("%H%M%S"))), "Open": "100",
+                            "High": "101", "Low": "99", "Close": "100", "Volume": "0" if t in self.vol0 else "5", "UpVolume": "2",
+                            "DownVolume": "2", "UnchVolume": "1", "QryIndex": str(int(t.timestamp()))})
+            t += timedelta(minutes=1)
+        return out
+
+
+# the fake itself, before trusting it: the old request order (SUBQUOTE (H−1, H+1) at H:00, then GETHISDATA (H, H+1)
+# with no SUBQUOTE) stops at H:00 under both models; the range the fix polls, (H−1, H+1) as subscribed, keeps moving
+for model in ("A", "B"):
+    nb_ = [U(2026, 11, 24, 2, 0, 10)]
+    rs = RangeServer(model, lambda: nb_[0], U(2026, 11, 24, 0, 45))
+    rs.on_send(None, {"Request": "LOGIN"})
+    rs.on_send(None, {"Request": "SUBQUOTE", "Param": {"Symbol": LIVE_SYM, "SubDataType": "1K", "StartTime": "2026112401", "EndTime": "2026112403"}})
+    nb_[0] = U(2026, 11, 24, 2, 5, 10)
+    last_old = rs.bars(LIVE_SYM, "2026112402", "2026112403")[-1]["Time"]
+    last_new = rs.bars(LIVE_SYM, "2026112401", "2026112403")[-1]["Time"]
+    check(last_old == "20000" and last_new == "20500",
+          f"stall fake {model}: the old order (range moved into the hour, no SUBQUOTE) stops at H:00; the subscribed (H−1, H+1) moves", (last_old, last_new))
+nb_ = [U(2026, 11, 24, 2, 0, 10)]
+rs = RangeServer("A", lambda: nb_[0], U(2026, 11, 24, 0, 45))
+rs.on_send(None, {"Request": "LOGIN"})
+for rng in (("2026112401", "2026112403"), ("2026112323", "2026112403")):
+    rep_ = rs.on_send(None, {"Request": "SUBQUOTE", "Param": {"Symbol": LIVE_SYM, "SubDataType": "1K", "StartTime": rng[0], "EndTime": rng[1]}})
+nb_[0] = U(2026, 11, 24, 2, 5, 10)
+check(rep_.get("ErrMsg") == "Already sub" and rs.bars(LIVE_SYM, "2026112323", "2026112403")[-1]["Time"] == "20500"
+      and rs.bars(LIVE_SYM, "2026112401", "2026112403")[-1]["Time"] == "20000",
+      "stall fake A: a SUBQUOTE answered Already sub still moves the range (the earlier range now sees nothing new)")
+
+
+def walk_cuts(rs):
+    """Backfill walks of the live month (a one-day SUBQUOTE → its last page, before the next walk starts) and every
+    other 1K SUBQUOTE of that month sent inside one: → (walk count, [(walk range, cutting range)])."""
+    reqs_ = [(i, r["Request"], (r["Param"].get("StartTime"), r["Param"].get("EndTime"))) for i, r in enumerate(rs.log)
+             if (r.get("Param") or {}).get("Symbol") == LIVE_SYM and r["Param"].get("SubDataType") == "1K"]
+    day_subs = [(i, rg) for i, q, rg in reqs_ if q == "SUBQUOTE" and _hour(rg[1]) - _hour(rg[0]) == timedelta(days=1)]
+    cut = []
+    for k, (i, rg) in enumerate(day_subs):
+        nxt = day_subs[k + 1][0] if k + 1 < len(day_subs) else len(rs.log)
+        pages = [j for j, q, r2 in reqs_ if q == "GETHISDATA" and r2 == rg and i < j < nxt]
+        if pages:
+            cut += [(rg, r2) for j, q, r2 in reqs_ if i < j < max(pages) and q == "SUBQUOTE"]
+    return len(day_subs), cut
+
+
+def stall_run(model, now0, minutes, first=None, freeze_at=None, backfill=None, step_s=1.0, backfill_after=0,
+              vol0=(), missing=(), hook=None):
+    """The worker loop on RangeServer from now0 for `minutes`; PING every 20 s; the backfill (progress `backfill`)
+    starts `backfill_after` seconds in; `hook(feed, server)` before each step. → (feed, server, trace, logs, now box);
+    trace rows (now, latest, ok, error, conn)."""
+    reset_state()
+    if backfill is not None:
+        twf_feed.atomic_write(tq.backfill_path(), backfill)
+    nb_ = [now0]
+    rs = RangeServer(model, lambda: nb_[0], first or now0 - timedelta(days=3), freeze_at, vol0, missing)
+    cs_ = Clock(1_000_000.0)
+    logs_ = []
+    f_ = tq.Feed(FakeZmq(rs), clock=cs_, now=lambda: nb_[0], log=logs_.append)
+    if backfill is None:
+        f_.backfill.done = True
+    f_.backfill.next_at = cs_.t + backfill_after
+    trace, last = [], [cs_.t]
+    for _ in range(int(minutes * 60 / step_s)):
+        ping_every_20s(rs, cs_, last)
+        if hook:
+            hook(f_, rs)
+        f_.step()
+        sn_ = snap()
+        trace.append((nb_[0], sn_.get("latest"), sn_.get("ok"), sn_.get("error"), sn_.get("conn")))
+        cs_.t += step_s
+        nb_[0] += timedelta(seconds=step_s)
+    return f_, rs, trace, logs_, nb_
+
+
+def max_lag(trace, frm):
+    """Worst (now − latest bar END) over trading minutes from `frm` on: ≤ 60 + GRACE_S + POLL_S + 1 when every
+    minute arrives; a stall makes it grow to the next hour."""
+    lags = [(n_ - datetime.fromtimestamp(lt, UTC)).total_seconds() for n_, lt, ok_, er_, cn_ in trace
+            if n_ >= frm and lt and twf_feed.trading(n_)]
+    return max(lags) if lags else None
+
+
+LAG_OK = 60 + tq.GRACE_S + tq.POLL_S + 1
+
+
+def sub_1k(rs, sym=LIVE_SYM):
+    return [(r["Param"]["StartTime"], r["Param"]["EndTime"]) for r in rs.reqs("SUBQUOTE")
+            if r["Param"]["Symbol"] == sym and r["Param"]["SubDataType"] == "1K"]
+
+
+for model in ("A", "B"):
+    # 1. across the hour: 09:55 → 10:10 Taipei (01:55 → 02:10 UTC), first connected at 09:55
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 1, 55), 15)
+    subs = sub_1k(rs)
+    after = [r for r in rs.log if r["Request"] == "SUBQUOTE" and r["Param"]["SubDataType"] == "1K"]
+    check(max_lag(tr, U(2026, 11, 24, 1, 55, 20)) <= LAG_OK and all(x[2] for x in tr) and not rs.reqs("LOGOUT")
+          and tr[-1][1] == ep(2026, 11, 24, 2, 9),
+          f"stall {model}: across the hour (09:55 → 10:10) the latest bar moves every minute, ok all along — past :02 too",
+          (max_lag(tr, U(2026, 11, 24, 1, 55, 20)), tr[-1][1]))
+    check(subs == [("2026112201", "2026112402"), ("2026112400", "2026112402"), ("2026112401", "2026112403")],
+          f"stall {model}: SUBQUOTE at login, once the range settles (the hour before), at the hour — none at :02 or after", subs)
+    # 2. first connected at a half hour (10:30): from the third poll on it keeps moving
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 30), 10)
+    check(max_lag(tr, U(2026, 11, 24, 2, 30, 20)) <= LAG_OK and all(x[2] for x in tr),
+          f"stall {model}: first connected at 10:30, the bars keep coming for 10 minutes", max_lag(tr, U(2026, 11, 24, 2, 30, 20)))
+    # 3. the 08:45 open (00:45 UTC): 08:46, 08:47 … keep coming
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 0, 40), 12)
+    check(max_lag(tr, U(2026, 11, 24, 0, 47, 20)) <= LAG_OK and tr[-1][1] == ep(2026, 11, 24, 0, 51) and all(x[2] for x in tr),
+          f"stall {model}: the 08:45 open — 08:46 and every minute after arrive (the range never starts in the current hour)",
+          (max_lag(tr, U(2026, 11, 24, 0, 47, 20)), tr[-1][1]))
+    # 4. the 15:00 night open (07:00 UTC, the hour turns too): 15:01, 15:02 … keep coming
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 6, 56), 10)
+    check(max_lag(tr, U(2026, 11, 24, 7, 2, 20)) <= LAG_OK and tr[-1][1] == ep(2026, 11, 24, 7, 5) and all(x[2] for x in tr),
+          f"stall {model}: the 15:00 night open — 15:01, 15:02 and on arrive", (max_lag(tr, U(2026, 11, 24, 7, 2, 20)), tr[-1][1]))
+    # 5. a backfill walking the live month's yesterday in a trading minute (month mode): its SUBQUOTE moves the live
+    # range (A), so the live SUBQUOTE is sent again once the walk ends; the walk itself is never cut short. It starts
+    # 30 s in, after the live range has settled (else the live range's own change would hide a missing re-send)
+    prog = {"oldest": "2016-10-01", "newest": "2026-11-22", "done": True, "mode": "month", "empty_run": 0, "alias_miss": 0}
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 0, 30), 3, backfill=prog, step_s=0.5, backfill_after=30)
+    bf = [i for i, r in enumerate(rs.log) if r["Request"] == "SUBQUOTE" and r["Param"].get("StartTime") == "2026112300"]
+    live_after = [r for r in rs.log[bf[0]:] if r["Request"] == "SUBQUOTE" and r["Param"]["SubDataType"] == "1K"
+                  and r["Param"]["StartTime"] != "2026112300"] if bf else []
+    chips_ = (twf_feed.read_json(tq.chip_path(U(2026, 11, 23).date())) or {}).get("rows") or []
+    want_n = sum(1 for k in range(1, 24 * 60 + 1) if twf_feed.trading(U(2026, 11, 23) + timedelta(minutes=k - 1)))
+    check(bf and live_after and live_after[0]["Param"]["Symbol"] == LIVE_SYM and tq.Backfill().newest == U(2026, 11, 23)
+          and max_lag(tr, U(2026, 11, 24, 2, 0, 40)) <= LAG_OK and not rs.reqs("LOGOUT"),
+          f"stall {model}: a backfill walking the live month in a trading minute — the live SUBQUOTE is sent again after the walk, the bars keep coming",
+          (bool(bf), len(live_after), max_lag(tr, U(2026, 11, 24, 2, 0, 40))))
+    check(len(chips_) == want_n, f"stall {model}: …and that walk is not cut short: every minute of 11-23 lands in the chip file",
+          (len(chips_), want_n))
+    # several live-month days in a row (11-21 → 11-23): the live SUBQUOTE never lands inside a backfill walk (A: it would
+    # move the walk's range half-way) — the next walk waits for the live re-send
+    prog3 = dict(prog, newest="2026-11-20")
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 0, 30), 4, backfill=prog3, step_s=0.5, backfill_after=30)
+    walks, cut = walk_cuts(rs)
+    check(walks == 3 and tq.Backfill().newest == U(2026, 11, 23) and not cut,
+          f"stall {model}: three live-month days backfilled in a row — no live SUBQUOTE inside any walk", (walks, cut[:3]))
+    # 6. settlement day 2026-12-16: the expiring month's series ends at 13:30 (its own bars go on to 13:45): no stall
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 12, 16, 5, 28), 16)
+    check(not rs.reqs("LOGOUT") and not any("1K stalled" in m for m in lg) and all(x[2] for x in tr)
+          and tr[-1][1] == ep(2026, 12, 16, 5, 30) and f_.productid == "TXFL6",
+          f"stall {model}: settlement day 13:28 → 13:44 — the series ends at 13:30, 13:35 is no stall, the snapshot stays ok",
+          (len(rs.reqs("LOGOUT")), [m for m in lg if "stall" in m][:2], tr[-1][1:4]))
+    # 7. the day and night closes, a weekday holiday: no stall, no new session
+    for now0, mins, first, why in ((U(2026, 11, 24, 5, 40), 12, None, "the 13:45 close → 13:52"),
+                                   (U(2026, 11, 24, 20, 55), 12, None, "the 05:00 close → 05:07"),
+                                   (U(2026, 11, 24, 0, 40), 15, U(2026, 11, 24, 0, 46), "a weekday holiday: no bar this session")):
+        f_, rs, tr, lg, nb_ = stall_run(model, now0, mins, first=first)
+        check(not rs.reqs("LOGOUT") and not any("1K stalled" in m for m in lg) and all(x[3] != "TC_DOWN" for x in tr),
+              f"stall {model}: {why} — no stall, never TC_DOWN", [m for m in lg if "stall" in m][:2])
+
+    # 8. a stall that is not the range (nothing newer upstream after 10:03): a new session, at most once in 300 s
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 0, 30), 10, freeze_at=U(2026, 11, 24, 2, 3))
+    order = [r["Request"] for r in rs.log if r["Request"] != "PONG"]
+    lo_ = order.index("LOGOUT") if "LOGOUT" in order else -1
+    check(lo_ > 0 and order[lo_ + 1:lo_ + 3] == ["LOGIN", "SUBQUOTE"]
+          and "1K stalled since 2026-11-24T02:03:00Z: new session" in lg,
+          f"stall {model}: stalled, not backfilling → LOGOUT, LOGIN, SUBQUOTE; logged with the last bar's UTC time", order[lo_ - 2:lo_ + 4])
+    check(1 <= len(rs.reqs("LOGIN")) - 1 <= 2, f"stall {model}: a stall that lasts 10 minutes drops the session at most twice (300 s apart)",
+          len(rs.reqs("LOGIN")) - 1)
+    stalled_rows = [x for x in tr if x[0] >= U(2026, 11, 24, 2, 6, 40)]
+    sn = snap()
+    check(stalled_rows and all(x[2] is False and x[3] == "TC_DOWN" and x[1] == ep(2026, 11, 24, 2, 3) for x in stalled_rows)
+          and sn.get("conn") == "subscribed" and sn["rows"],
+          f"stall {model}: while stalled the snapshot is ok false, TC_DOWN, rows and latest kept (also between new sessions)",
+          sorted({(x[2], x[3], x[4]) for x in stalled_rows}))
+    f_.write(nb_[0])
+    check(snap()["ok"] is False and snap()["error"] == "TC_DOWN" and snap()["conn"] == "subscribed",
+          f"stall {model}: …a heartbeat write while stalled says TC_DOWN too (never an ok over a stall)", (snap()["ok"], snap()["error"]))
+    out = tq.check_snapshot(now=nb_[0])
+    check(out["alive"] == "ok" and out["quote"] == "ok" and out["price_at"] == ep(2026, 11, 24, 2, 3),
+          f"stall {model}: 〔重新檢查〕 while stalled — ① TOUCHANCE found, ② the last bar (not 'TOUCHANCE not detected')", out)
+    rs.freeze_at = None
+    run_feed(f_, rs, f_.clock, nb_, 12, 1.0)
+    check(snap()["ok"] is True and snap()["error"] is None and snap()["latest"] > ep(2026, 11, 24, 2, 3),
+          f"stall {model}: the bars back → the next poll writes ok again", (snap()["ok"], snap()["error"]))
+
+    # 9. a minute with no trade is not a dead link (STALL_S 210 on any bar, volume-0 included; live_stale's 90 s on
+    # bars with volume only holds the backfill): no new session, never TC_DOWN
+    for now0, kw, why in ((U(2026, 11, 24, 2, 0, 30), {"missing": {U(2026, 11, 24, 2, 5)}}, "day, 10:04 → 10:05 no trade, no bar at all"),
+                          (U(2026, 11, 24, 2, 0, 30), {"vol0": {U(2026, 11, 24, 2, 5), U(2026, 11, 24, 2, 6), U(2026, 11, 24, 2, 7)}},
+                           "day, three minutes of volume-0 bars"),
+                          (U(2026, 11, 24, 15, 0, 30), {"missing": {U(2026, 11, 24, 15, 5)}}, "night, one minute with no bar")):
+        f_, rs, tr, lg, nb_ = stall_run(model, now0, 10, **kw)
+        check(not rs.reqs("LOGOUT") and not any("1K stalled" in m for m in lg) and all(x[3] != "TC_DOWN" for x in tr),
+              f"stall {model}: {why} — no new session, never TC_DOWN", [m for m in lg if "stall" in m][:2])
+    # two whole minutes with no bar at all, day and night: the next bar can land up to 195 s after the last one, so
+    # whichever second the polls fall on (connected at :30 … :39), no new session and no TC_DOWN
+    for base, sess in ((U(2026, 11, 24, 2, 3), "day"), (U(2026, 11, 24, 15, 3), "night")):
+        hit = []
+        for sec in range(30, 40):
+            gap = {base + timedelta(minutes=2), base + timedelta(minutes=3)}
+            f_, rs, tr, lg, nb_ = stall_run(model, base + timedelta(seconds=sec), 6, missing=gap)
+            if rs.reqs("LOGOUT") or any("1K stalled" in m for m in lg) or any(x[3] == "TC_DOWN" for x in tr):
+                hit.append(sec)
+        check(not hit, f"stall {model}: {sess}, two minutes with no bar at all, polls at any second (:30–:39) — no new session, never TC_DOWN",
+              hit)
+
+    # 10. the poll that first finds the link stalled writes TC_DOWN itself (session reset held back by the rate limit,
+    # heartbeat kept out of the way)
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 0, 30), 2)
+    rs.freeze_at = nb_[0] - timedelta(seconds=30)
+    f_.stall_reset_at = f_.clock.t
+    first_down = None
+    for _ in range(400):
+        f_.written_at = f_.clock.t
+        n_get = len(rs.reqs("GETHISDATA"))
+        f_.step()
+        if len(rs.reqs("GETHISDATA")) > n_get and f_.live_stalled_long(nb_[0]):
+            first_down = (snap()["ok"], snap()["error"])
+            break
+        f_.clock.t += 1
+        nb_[0] += timedelta(seconds=1)
+        if int(f_.clock.t) % 20 == 0:
+            rs.pushes.append({"DataType": "PING"})
+    check(first_down == (False, "TC_DOWN"), f"stall {model}: the poll that finds the stall writes TC_DOWN in that step", first_down)
+
+    # 11. a session dropped without _hold (Feed.wait's drain failing) in the middle of a live-month walk: the dropped
+    # walk's live_touched does not survive the reset, so the day's restarted walk is not cut by a live SUBQUOTE
+    done_ = [False]
+
+    def drop_mid_walk(f_, rs_):
+        day_pages = [r for r in rs_.reqs("GETHISDATA") if r["Param"]["Symbol"] == LIVE_SYM
+                     and _hour(r["Param"]["EndTime"]) - _hour(r["Param"]["StartTime"]) == timedelta(days=1)]
+        if not done_[0] and len(day_pages) >= 5:
+            done_[0] = True
+            f_._reset("TC_DOWN")
+
+    f_, rs, tr, lg, nb_ = stall_run(model, U(2026, 11, 24, 2, 0, 30), 4, backfill=dict(prog, newest="2026-11-20"),
+                                    step_s=0.5, backfill_after=30, hook=drop_mid_walk)
+    walks, cut = walk_cuts(rs)
+    check(done_[0] and f_.backfill.held_session is None and walks >= 4 and not cut and tq.Backfill().newest == U(2026, 11, 23),
+          f"stall {model}: a reset without _hold mid-walk — the restarted walks have no live SUBQUOTE inside", (done_[0], walks, cut[:2]))
+
+# stalled at 13:40 and still at the 13:45 close: the TC_DOWN is not carried into the closed hours (pause keeps ok / error)
+f_, rs, tr, lg, nb_ = stall_run("A", U(2026, 11, 24, 5, 37), 15, freeze_at=U(2026, 11, 24, 5, 40))
+check(any(x[3] == "TC_DOWN" for x in tr) and snap().get("paused") == "closed" and snap()["ok"] is True and snap()["error"] is None,
+      "stall: stalled into the 13:45 close — the snapshot is ok again before 13:50, so the closed hours do not say TC_DOWN",
+      (snap().get("paused"), snap()["ok"], snap()["error"]))
+# a stall while the backfill runs: held to off-hours by live_stale (90 s) before the session is dropped (STALL_S)
+f_, rs, tr, lg, nb_ = stall_run("A", U(2026, 11, 24, 2, 0, 30), 5, freeze_at=U(2026, 11, 24, 2, 3),
+                                backfill={"oldest": "2026-11-01", "newest": "2026-11-01", "done": False, "mode": "cont"})
+check(f_.backfill.held_session == OPEN_1124 and not rs.reqs("LOGOUT") and not any("1K stalled since" in m for m in lg),
+      "stall: 150 s into a stall while backfilling — the backfill is already held (live_stale), the session not yet dropped",
+      (f_.backfill.held_session, len(rs.reqs("LOGOUT")), lg[-2:]))
+# the stall line names the bar the rule went by: the newest one answered, volume-0 included (02:03), not the last
+# bar with volume (02:01)
+f_, rs, tr, lg, nb_ = stall_run("A", U(2026, 11, 24, 2, 0, 30), 7, freeze_at=U(2026, 11, 24, 2, 3),
+                                vol0={U(2026, 11, 24, 2, 2), U(2026, 11, 24, 2, 3)})
+check("1K stalled since 2026-11-24T02:03:00Z: new session" in lg, "stall: the log names the newest bar answered (volume-0 included)",
+      [m for m in lg if "stall" in m])
+# settlement day: the expiring month's series ends at 13:30, so a last bar at 13:30 is no stall at 13:36 — for the
+# backfill hold (live_stale) and the session / TC_DOWN (live_stalled_long) alike; the day before it is one for both
+fq = tq.Feed(FakeZmq(Server()), clock=Clock(1.0), log=lambda m: None)
+fq.productid = "TXFL6"
+got_ = []
+for day in (16, 15):
+    fq.raw_last = fq.last_bar = int(datetime(2026, 12, day, 13, 30, tzinfo=TAIPEI).timestamp())
+    at_ = datetime(2026, 12, day, 13, 36, tzinfo=TAIPEI).astimezone(UTC)
+    got_.append((fq.live_stale(at_), fq.live_stalled_long(at_)))
+check(got_ == [(False, False), (True, True)],
+      "stall: settlement day 13:36 with the last bar at 13:30 is no stall (either rule); the day before it is", got_)
+tq.write_snapshot(tq.build_snapshot(None, [[ep(2026, 11, 24, 2, 3), 1, 1, 1, 1, 1]], "TXFL6", U(2026, 11, 24, 2, 9), "down", 1, "TC_DOWN"))
+check(tq.check_snapshot(now=U(2026, 11, 24, 2, 9))["why"] == "TC_DOWN", "stall: TC_DOWN while the link is really down still fails ①")
+fz = tq.Feed(FakeZmq(Server()), clock=Clock(1.0), log=lambda m: None)
+fz.backfill.gen = iter(())
+fz._reset("TC_DOWN")
+check(fz.backfill.gen is None and fz.sub_range is None,
+      "stall: a dropped session drops the backfill's half-walked day too (its next page belonged to the old session)")
+# wait_ms while a backfill request waits for the live re-send: the loop still sleeps (no 0 ms busy loop)
+reset_state()
+twf_feed.atomic_write(tq.backfill_path(), {"oldest": "2026-11-01", "newest": "2026-11-20", "done": False, "mode": "month"})
+fw2 = tq.Feed(FakeZmq(Server()), clock=Clock(1_000_000.0), now=lambda: U(2026, 11, 24, 2, 0, 30), log=lambda m: None)
+fw2.state, fw2.backfill.next_at = "subscribed", 0.0
+fw2.sub_range = None
+w_wait = fw2.wait_ms()
+fw2.sub_range = ("2026112401", "2026112403")
+check(w_wait == 1000 and fw2.wait_ms() == 0,
+      "stall: a backfill waiting for the live re-send sleeps 1 s a turn (no busy loop); once settled it goes straight on",
+      (w_wait, fw2.wait_ms()))
+import contextlib  # noqa: E402
+import io  # noqa: E402
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    tq._log("x")
+check(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ \[touchance_quote\] x\n", buf.getvalue()),
+      "stall: the worker log lines carry a UTC time stamp", buf.getvalue())
 
 # --check, own session
 reset_state()
@@ -1015,6 +1373,11 @@ check(s["source"] == "blave" and s["reason"] == "not_ok:TC_NOT_RUNNING" and s["b
 write_feed("touchance", range(20, -1, -1))
 out = tail(["touchance", "president"])
 check(source()["source"] == "touchance", "A2 達錢 back → the very next tick reads it (no hysteresis)")
+write_feed("touchance", range(20, -1, -1), ok=False, error="TC_DOWN")
+out = tail(["touchance", "president"])
+check(source()["source"] != "touchance" and source()["reason"] == "not_ok:TC_DOWN",
+      "A2 a stalled 1K (ok false, TC_DOWN) in a trading minute → the next source, reason not_ok:TC_DOWN", source())
+write_feed("touchance", range(20, -1, -1))
 write_feed("president", range(20, 0, -1))
 write_feed("touchance", [1, 0])
 out = tail(["touchance", "president"])
