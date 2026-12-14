@@ -237,6 +237,73 @@ def _owned_elsewhere(venues, scoped):
 
 _ENV_VALUES = []  # set in main(); used to scrub secrets out of error strings
 
+# Hyperliquid's API wallet, asked every 30 minutes (spec hyperliquid-trading v9 §3.5, §9): a read needs only the
+# address, so a wallet Hyperliquid dropped (expired, replaced under the same name, account emptied) or a key that is
+# not this account's would otherwise show up only when an exit fails to send. Refused → that account's HALT
+# (source portfolio, the machine's own on a one-account machine): only it stops, every other account trades on
+# (Wei 2026-12-14). Asking fails → nothing happens, the next run asks again. Locked (verified_modes empty) = never
+# read, never asked.
+HL_WALLET_CHECK_S = 1800
+HL_WALLET_PATH = os.path.join(WORKSPACE, "manager", "hl_wallet_check.json")
+_HL_REFUSED = {"gone": "AGENT_GONE", "main_key": "MAIN_KEY", "foreign": "AGENT_FOREIGN"}
+
+
+def _read_hl_wallet_state():
+    try:
+        doc = atomic_file.load_json(HL_WALLET_PATH)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _halt_hl_account(acct, status):
+    """That account's pause — state/accounts/<id>/HALT on a machine with several accounts, state/HALT on one with one
+    (lib/guard.halt_file for a process of that account). A pause already on is left as it is (the user's own stays
+    the user's). True when this run tripped it."""
+    from lib import guard, hl_sign
+    msg, tag = {"gone": (hl_sign.AGENT_GONE_MSG, hl_sign.AGENT_GONE_TAG),
+                "main_key": (hl_sign.MAIN_KEY_MSG, hl_sign.MAIN_KEY_TAG),
+                "foreign": (hl_sign.AGENT_FOREIGN_MSG, hl_sign.AGENT_FOREIGN_TAG)}[status]
+    saved = os.environ.get("BLAVE_ACCOUNT")
+    os.environ["BLAVE_ACCOUNT"] = acct
+    try:
+        if os.path.exists(guard.halt_file()):
+            return False
+        guard.trip_halt(f"Hyperliquid ({acct}): {msg} {tag}", "portfolio", account=acct)
+        return True
+    finally:
+        guard._halt_flag = False   # this process trades nothing; the file is what stops the account
+        if saved is None:
+            os.environ.pop("BLAVE_ACCOUNT", None)
+        else:
+            os.environ["BLAVE_ACCOUNT"] = saved
+
+
+def _hl_wallet(acct, env, state, now):
+    """{agent_check, valid_until, checked_at} for a Hyperliquid account, asked at most every HL_WALLET_CHECK_S
+    (the answer is kept in `state`, persisted by main()). Never raises."""
+    prev = state.get(acct) if isinstance(state.get(acct), dict) else {}
+    if isinstance(prev.get("checked_at"), (int, float)) and 0 <= now - prev["checked_at"] < HL_WALLET_CHECK_S:
+        return prev
+    try:
+        st = importlib.import_module("lib.account_hyperliquid").api_wallet_status(env)
+        check = st.get("agent_check") if st.get("agent_check") in ("ok", "unknown", *_HL_REFUSED) else "unknown"
+        until = st.get("valid_until") if isinstance(st.get("valid_until"), int) else None
+    except Exception as e:
+        _log(f"{acct}: Hyperliquid wallet check failed ({type(e).__name__})")
+        check, until = "unknown", None
+    rec = {"agent_check": check, "valid_until": until, "checked_at": now}
+    if check == "unknown":
+        return rec   # not kept: asked again on the next run
+    state[acct] = rec
+    if check in _HL_REFUSED:
+        try:
+            if _halt_hl_account(acct, check):
+                _log(f"{acct}: Hyperliquid API wallet refused ({_HL_REFUSED[check]}) — that account halted")
+        except Exception as e:
+            _log(f"{acct}: Hyperliquid wallet refused but the halt failed ({type(e).__name__})")
+    return rec
+
 
 def _err(stage, e):
     # This string ends up in a report the web displays and the platform stores.
@@ -526,10 +593,13 @@ def main():
     venues = _owned_elsewhere(_venues(env), scoped)
     flow_state = _read_flow_state()  # _pull_flows mutates in place (cursor + window)
     ever_ok = _read_ever_ok()
+    hl_state = _read_hl_wallet_state()
     out = {"read_at": int(time.time()), "venues": {}}
     deadline = time.monotonic() + RUN_BUDGET_S if _run_budget() else None
     for vid in venues:
         entry = _read_budgeted(vid, env, deadline, flow_state)
+        if vid == "hyperliquid":
+            entry["api_wallet"] = _hl_wallet(vid, env, hl_state, int(time.time()))
         if entry["ok"]:
             ever_ok[vid] = True  # one-way ratchet — never reset back to False
         entry["ever_ok"] = ever_ok.get(vid, False)
@@ -555,6 +625,8 @@ def main():
             continue
         vid = venue_traits.venue_of(acct)
         entry = _read_budgeted(vid, view, deadline, flow_state, key=acct)
+        if vid == "hyperliquid":
+            entry["api_wallet"] = _hl_wallet(acct, view, hl_state, int(time.time()))
         if entry["ok"]:
             ever_ok[acct] = True
         entry["ever_ok"] = ever_ok.get(acct, False)
@@ -570,6 +642,12 @@ def main():
     # ever_ok is a permanent record, unlike flow_state — do NOT prune unbound venues;
     # a Capital user who unbinds/rebinds must not lose "already finished onboarding".
     _write_ever_ok(ever_ok)
+    try:
+        if hl_state or os.path.exists(HL_WALLET_PATH):   # no Hyperliquid here: no file
+            with atomic_file.replacing(HL_WALLET_PATH) as f:
+                json.dump({a: hl_state[a] for a in keep if a in hl_state}, f)
+    except OSError as e:
+        _log(f"Hyperliquid wallet check state not written ({type(e).__name__})")
     _log(f"wrote {len(venues)} venue(s)" + (f", {len(scoped)} added account(s)" if scoped else ""))
     # Kick only after all durable writes (account.json, flow_state, ever_ok) have landed —
     # this blocking best-effort push must never risk a systemd SIGTERM eating a cursor/ratchet.
