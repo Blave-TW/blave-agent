@@ -243,7 +243,7 @@ const mkCtx = (brokers) => {
       && c.live({ ctpro_local: { route: null } }) === null && c.live(null) === null && c.live({ ctpro_local: { route: { on: true, venue: 1 } } }) === null);
     const st = tradeSrc.slice(tradeSrc.indexOf("function trStartNotes("), tradeSrc.indexOf("function trStartNotes(") + 400);
     ok("2 啟動框:只有這台電腦、這台走 CTPro 才換;補齊的「怎麼下」與第一筆主詞、等新訊號那句跟著換",
-      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /if \(TR\.env === "local" && trCtpLive\(r\)\) return t\("ctp\.catchHow"\);/.test(tradeSrc)
+      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /if \(TR\.env === "local" && trCtpLive\(r\)\) return t\("ctp\.catchHow"\) \+ \(LANG === "zh" \? " " : ""\);/.test(tradeSrc)
       && /t\(i \? "tr\.opt\.catchWillMore" : ct \? "ctp\.catchWill" : "tr\.opt\.catchWill", o\)/.test(tradeSrc) && !!st);
     // 頁首原因行:把 CTPro 那段拿出來跑
     const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpLive(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));

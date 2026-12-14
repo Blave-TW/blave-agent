@@ -6317,7 +6317,7 @@ function trExecStored(r) {
 function trExecCurrent(r, id) { return trTwBroker(id) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
 function trCatchHow(r) {
-  if (TR.env === "local" && trCtpLive(r)) return t("ctp.catchHow");
+  if (TR.env === "local" && trCtpLive(r)) return t("ctp.catchHow") + (LANG === "zh" ? " " : "");   // zh「交給 CTPro 補到…」:英文名後面接中文要空一格
   const k = trExecCurrent(r, trVenueId());
   if (k.indexOf("twap:") === 0) return t("tr.opt.catchHow.twap", { min: k.slice(5) });
   if (k === "chase") return t("tr.opt.catchHow.chase");
