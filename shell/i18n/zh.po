@@ -13850,6 +13850,10 @@ msgstr "團隊：建立、同意、移除等操作類別，不含人名與金額
 msgid "priv.c.feat.20"
 msgstr "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動"
 
+# 隱私 › 用了哪些功能:CTPro 送單(feature_used ctpro_off_shown 等;值與送出點見 api openclaw/desktop_telemetry_registry.json);CTPRO_BROKERS 空時不列
+msgid "priv.c.feat.21"
+msgstr "CTPro 送單：提示有沒有出現、設定到哪一步，不含資料夾與口數"
+
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
 msgstr "達錢 TOUCHANCE"

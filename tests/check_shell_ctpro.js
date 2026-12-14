@@ -160,5 +160,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("4 畫面用到的 ctp.* 字串兩語都有", keys.length >= 15 && miss.length === 0, miss);
   ok("4 前綴不用 ct.(那是換合約)", !/t\("ct\.(?:off|ev|alert|chk)/.test(tradeSrc)); }
 
+{ const app = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), po = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8");
+  ok("4 隱私清單第 21 條講 CTPro 送單、開關空時不列", /msgid "priv\.c\.feat\.21"\nmsgstr "CTPro 送單：/.test(po)
+    && app.includes('(k !== "priv.c.feat.21" || (typeof CTPRO_BROKERS !== "undefined" && CTPRO_BROKERS.length > 0))')); }
+
 console.log(red ? `\n${red} FAILED` : "\nall passed");
 process.exit(red ? 1 : 0);

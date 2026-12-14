@@ -13770,6 +13770,10 @@ msgstr "Team: action types such as create, approve and remove, never names or am
 msgid "priv.c.feat.20"
 msgstr "Sending a message: how it was sent, e.g. typed, by a button or automatically"
 
+# 隱私 › 用了哪些功能:CTPro 送單(feature_used ctpro_off_shown 等;值與送出點見 api openclaw/desktop_telemetry_registry.json);CTPRO_BROKERS 空時不列
+msgid "priv.c.feat.21"
+msgstr "CTPro routing: whether a notice was shown and which setup step you reached, never folders or lots"
+
 msgid "tc.name"
 msgstr "TOUCHANCE"
 

@@ -89,7 +89,7 @@ const mkUi = (on) => {
   ok("選單「資料」列只在開著時出", /if \(typeof udMenuRow === "function" && udOn\(\)\) \{/.test(app));
   { const keys = ["priv.c.feat.15", "priv.c.feat.16", "priv.c.feat.17"];
     // 0.2.0 同一個 filter 多一道團隊開關(第 19 條;tests/check_shell_team.js、check_shell_settings.js 驗),這裡只看資料頁那一道
-    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\))\)\.forEach/);
+    const line = app.match(/keys\.filter\((\(k\) => \(k !== "priv\.c\.feat\.16" \|\| \(typeof udOn === "function" && udOn\(\)\)\) && \(k !== "priv\.c\.feat\.19" \|\| \(typeof teamOn === "function" && teamOn\(\)\)\)) && \(k !== "priv\.c\.feat\.21" \|\| [^\n]*?\)\)\.forEach/);
     const f = (on) => keys.filter(new Function("udOn", "teamOn", "return " + line[1] + ";")(() => on, () => false));
     ok("隱私清單:關著不列第 16 條(資料頁),開著照列", line && f(false).join() === "priv.c.feat.15,priv.c.feat.17" && f(true).length === 3); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
