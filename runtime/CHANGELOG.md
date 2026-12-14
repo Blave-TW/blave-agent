@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+## 1.1.193 — 2026-12-14
+
 - **永豐模擬單在收單時段外不送(`sinopac_connect.run_sim_test`)**:時段外(週一到五 08:00 前、雲端 18:00 後、電腦版 20:00 後、週末)直接回 `{"sim": "closed"}`、只寫 `sim.next_open_at`,不送單、不動 `sim.status`。兩個分派器(雲端 `dispatch`、電腦版 `sinopac_local`)本來就先回 `SIM_CLOSED`,這裡是最後一道,擋其他路徑。測試 `tests/check_sinopac_local.py` 8(週末、電腦版 20:00 後、雲端 18:00–20:00 都不送;時段內退回與電腦版 18–20 點 `tw_ip` 照舊)。
 
 ## 1.1.192 — 2026-12-14
