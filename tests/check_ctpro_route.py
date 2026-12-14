@@ -1572,15 +1572,30 @@ for dropped in ({{"bingx"}}, {{"president"}}):
 out.append(os.path.exists(cl.CTPRO_ROUTE_PATH + ".corrupt"))
 import president_connect as pc
 out.append(pc.test_order_state({{"result": "ctpro_refused", "read_at": 1}}, 2).get("state"))
+# review-e3 複看:失敗框「送單設定讀不到」的出口是〔自己處理並解除〕(credentials_remove)——停在平倉失敗(held)、路徑檔壞掉時真的解除得掉
+open(os.path.join(cl.WORKSPACE, ".env"), "w").write("CAPITAL_API_KEY=x\\nCAPITAL_PASSWORD=y\\n")
+open(cl.CTPRO_ROUTE_PATH, "w").write("{{broken")
+for p in (cl.CTPRO_ROUTE_PATH + ".corrupt",):
+    if os.path.exists(p):
+        os.remove(p)
+cl._write_unbind_marker({{"env": ["capital_api_key", "capital_password"], "venues": ["capital"], "closing": ["capital"], "manual": [],
+                          "at": 1.0, "request_id": "r1", "held": True}})
+res = cl.dispatch({{"cmd": "credentials_remove", "args": {{"env": ["capital_api_key", "capital_password"]}}}})
+env_left = open(os.path.join(cl.WORKSPACE, ".env")).read()
+out.append([res, "CAPITAL" in env_left, os.path.exists(cl.CTPRO_ROUTE_PATH),
+            os.path.exists(cl.CTPRO_ROUTE_PATH + ".corrupt")])
 print(out)
 """], capture_output=True, text=True, cwd=ub,
                        env={**os.environ, "BLAVE_AGENT_WORKSPACE": os.path.join(ub, "workspace"),
                             "BLAVE_AGENT_BASE": ub, "BLAVE_AGENT_HOME": ub, "BLAVECLAW_HOME": ub})
-check(child.stdout.strip().endswith("[False, True, True, False, True, False, True, 'ctpro_refused']"),
+check("[False, True, True, False, True, False, True, 'ctpro_refused'," in child.stdout,
       f"C13 unbinding the routed broker drops the route and Blave's record of the folder; another venue's unbind leaves "
       f"it; a broken route is set "
       f"aside by a TW unbind (the way out), kept by a crypto one; 統一's test order reads ctpro_refused, not unknown "
       f"({child.stdout.strip()[-80:]} {child.stderr.strip()[-300:]})")
+check(child.stdout.strip().endswith("'ctpro_refused', ['credentials_remove=2', False, False, True]]"),
+      f"C14 〔自己處理並解除〕 from the held fail box with a broken route file: the unbind succeeds, the keys leave .env, "
+      f"the route is set aside ({child.stdout.strip()[-80:]} {child.stderr.strip()[-300:]})")
 
 print(f"\ncheck_ctpro_route: {red} FAILED" if red else "\ncheck_ctpro_route: all ok")
 sys.exit(1 if red else 0)
