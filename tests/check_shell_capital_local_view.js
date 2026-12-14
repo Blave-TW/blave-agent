@@ -205,14 +205,17 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
 // 之前能用的憑證私鑰壞了(l-cert-nokey,D1 v2 §2.6):兩條路回到找憑證那頁、壞的那張不算能用(不繞回同一列);三顆鈕的順序與種類
 { const fnSrc = (name) => { const i = src.indexOf(name), j = src.indexOf("\n}\n", i); return src.slice(i, j + 2); };
   const run = async (choice, scan, wiz) => {
-    const c = { CAPL: null, tracked: [], painted: 0, watch: [] };
+    // 焦點:畫完後的框裡有一顆按下的分段鈕;原本按的那顆已經不在(activeElement 在框外)
+    const focused = [], seg = { focus: () => focused.push("seg") }, first = { focus: () => focused.push("first") };
+    const body = { contains: () => false, querySelector: (q) => (q.indexOf("aria-pressed") >= 0 ? seg : first) };
+    const c = { CAPL: null, tracked: [], painted: 0, watch: [], focused, $: () => body, document: { activeElement: null } };
     vm.createContext(c);
     vm.runInContext(head + "\nCAPL = caplBlank();\n" + "function caplTrack(k) { tracked.push(k); }\nfunction caplPaint() { painted++; }\nfunction caplWatch(on) { watch.push(on); }\n"
-      + "var window = { blave: { caplScan: async () => SCAN } };\n" + fnSrc("async function caplScanNow(") + fnSrc("function caplLeaveBroken(")
+      + "var window = { blave: { caplScan: async () => SCAN } };\n" + fnSrc("async function caplScanNow(") + fnSrc("function caplLeaveBroken(") + fnSrc("function caplFocusSeg(")
       + "\nthis.go = caplLeaveBroken; this.get = () => CAPL;", Object.assign(c, { SCAN: scan }));
     if (wiz) { c.get().wiz = true; }
     c.go(choice); await new Promise((r) => setImmediate(r));
-    return { s: c.get(), tracked: c.tracked };
+    return { s: c.get(), tracked: c.tracked, focused: c.focused };
   };
   (async () => {
     const BROKEN = { code: "OK", usable: 1, expiry: "2027/10/20", expired: null, fresh: false };
@@ -221,6 +224,10 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
       h.s.choice === "have" && h.s.broken === true && !h.s.done && caplView(h.s, W) === "l-cert-have" && h.tracked.join() === "have", JSON.stringify(h));
     ok("私鑰壞了 → 重新申請:choice new、不跳回帳密、落在 l-cert-new(雲端已連 → l-cloud-warn),不記 have",
       n.s.choice === "new" && !n.s.done && caplView(n.s, W) === "l-cert-new" && caplView(Object.assign({}, n.s, { cloud: true }), W) === "l-cloud-warn" && n.tracked.length === 0, JSON.stringify(n));
+    ok("按了匯入備份／重新申請:畫完後焦點給按下的那顆分段鈕(不掉回 body);〔再試一次〕同一條路",
+      h.focused.join() === "seg" && n.focused.join() === "seg" && /CAPL = Object\.assign\(caplBlank\(\), keep\); caplScanNow\(\)\.then\(caplFocusSeg\); \}/.test(src), JSON.stringify([h.focused, n.focused]));
+    ok("分段鈕群組名:壞掉那條路固定 capl.s.cert,不跟著選項變、不用 capl.none",
+      src.includes('CAPL.broken ? t("capl.s.cert") : t("capl.none"));'));
     const ctl = Object.assign(ctx.caplBlank(), { started: true });
     ok("對照:一般回到找憑證那頁(沒帶 broken)庫裡有能用的照舊到帳密", (() => { const s = Object.assign({}, ctl, { scan: { usable: 1 }, done: "2027/10/20" }); return caplView(s, W) === "l-form"; })());
     ok("私鑰壞那列的腳:匯入備份 btn-fill 在前、重新申請 btn-out、再查一次 btn-quiet 最後;原因句與撤銷句在鈕上方",

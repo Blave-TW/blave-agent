@@ -75,7 +75,9 @@ const mkCtx = (brokers) => {
   ok("2 開關有群益:每個商品取最新那列、解除的不算、別家券商不算、一般沒跟上不算;照 TXF／MXF／TMF 排",
     J(rows.map((e) => e.symbol + ":" + e.ts)) === J(["MXF:15", "TMF:20"]), rows.map((e) => e.symbol + ":" + e.ts));
   ok("2 解除連接了(券商不在已連接的帳戶):停用列不算", on.rows(Object.assign({}, rep, { venues: { president: {} } })).length === 0);
-  ok("2 頁首那句:好幾個檔名與商品各自串成一句", on.text(rows) === 'ctp.alertOff{"file":"Blave_MXFctp.listSepBlave_TMF","prod":"tr.txfProd.mxfctp.listSeptr.txfProd.tmf"}', on.text(rows));
+  ok("2 頁首那句:好幾個檔用複數句,最後一項前接 listAnd;一個檔用單數句", on.text(rows) === 'ctp.alertOffN{"file":"Blave_MXFctp.listAndBlave_TMF","prod":"tr.txfProd.mxfctp.listAndtr.txfProd.tmf"}'
+    && on.text(rows.slice(1)) === 'ctp.alertOff{"file":"Blave_TMF","prod":"tr.txfProd.tmf"}', on.text(rows));
+  ok("2 三項:前兩項用 listSep、最後一項前 listAnd", vm.runInContext("trCtproList(['A','B','C'])", on) === "Actp.listSepBctp.listAndC");
   // 停用框
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { TMF: 0 }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); let bx = on.boxes.pop();
@@ -89,6 +91,12 @@ const mkCtx = (brokers) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "log" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框:日誌認出的(by log、沒有 note)只會是防呆那行 → 照連續下單出完整框", J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && extraText(bx).length === 2, bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框好幾個檔:①③ 用複數句,④⑤ 照出", J(bx.lines) === J(["ctp.off1N", "ctp.off3N"]) && extraText(bx).length === 2, bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "db" }), off("MXF", 11, { note: "", by: "db" })] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框好幾個檔、原因不是連續下單:①b 複數句", J(bx.lines) === J(["ctp.off1bN"]), bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "db" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框(原因不是連續下單):①換 off1b,不出 ③ 與 ④(沒測過),⑤ 照出", J(bx.lines) === J(["ctp.off1b"]) && J(extraText(bx)) === J(["cf-note|ctp.chkManual"]), bx);
@@ -115,7 +123,7 @@ const mkCtx = (brokers) => {
   ok("2 頁首:恢復了 → 收掉自己那句", h.alerts.length === 1 && h.alerts[0][0] === "", h.alerts);
   h = runHead(["capital"], "local", "unreach", { order_errors: [] });
   ok("2 頁首:沒有停用 → 不動別人的句子", h.alerts.length === 0);
-  ok("2 〔怎麼處理〕只接在 CTPro 那句後面、開停用框", /if \(S\.alertSrc === "ctpro" && S\.alertText\) \{[^\n]*\n\s+const b = trEl\("button", "btn-quiet", t\("ctp\.offHow"\)\);[^\n]*\n\s+b\.addEventListener\("click", \(\) => trCtproOffBox\(b\)\);/.test(tradeSrc));
+  ok("2 〔怎麼處理〕只接在 CTPro 那句後面、熱區 44(.hit44sq)、開停用框", /if \(S\.alertSrc === "ctpro" && S\.alertText\) \{[^\n]*\n\s+const b = trEl\("button", "btn-quiet hit44sq", t\("ctp\.offHow"\)\);[^\n]*\n\s+b\.addEventListener\("click", \(\) => trCtproOffBox\(b\)\);/.test(tradeSrc));
   { // 紅字槽每輪重畫:同一句同一來源不重建〔怎麼處理〕(停用框關掉時焦點要回到同一顆鈕)
     const slot = el("p"); slot.dataset = {}; let tc = "";
     Object.defineProperty(slot, "textContent", { get: () => tc + slot.kids.map(flatText).join(""), set: (v) => { tc = String(v); slot.kids = []; } });

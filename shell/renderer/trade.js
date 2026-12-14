@@ -2030,22 +2030,25 @@ const cxCaplListed = () => CAPL_LOCAL_ON || CXF.venue === CAPITAL;
 const SINOPAC_LOCAL_ON = true;
 const TR_CTPRO_PROD = { TXF: "tr.txfProd.txf", MXF: "tr.txfProd.mxf", TMF: "tr.txfProd.tmf" };
 const trCtproProd = (root) => (TR_CTPRO_PROD[root] ? t(TR_CTPRO_PROD[root]) : String(root));
-// 頁首那句:好幾個檔同時停用時檔名與商品各自用頓號串成一句(D1 v2 §2.3)
+// 並列:zh 一律頓號;en 最後一項前用 and(D2 稽核一 #4)
+function trCtproList(xs) {
+  return xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(t("ctp.listSep")) + t("ctp.listAnd") + xs[xs.length - 1];
+}
+// 頁首那句:好幾個檔同時停用時檔名與商品各自串成一句,用複數句(D1 v2 §2.3、D2 稽核一 #4)
 function trCtproOffText(rows) {
-  const sep = t("ctp.listSep");
-  return t("ctp.alertOff", { file: rows.map((e) => "Blave_" + e.symbol).join(sep), prod: rows.map((e) => trCtproProd(e.symbol)).join(sep) });
+  return t(rows.length > 1 ? "ctp.alertOffN" : "ctp.alertOff", { file: trCtproList(rows.map((e) => "Blave_" + e.symbol)), prod: trCtproList(rows.map((e) => trCtproProd(e.symbol))) });
 }
 // 停用框(m-off):原因與後果、開關會騙人、目前救不回請聯繫我們、自己平倉前先關交易。③④ 只在原因是「連續下單」時出(只量過這一種)
 function trCtproOffBox(opener) {
   const rows = trCtproOffRows(TR_BAGS.local.st && TR_BAGS.local.st.report);
   if (!rows.length) return;
-  const churn = rows.every(trCtproChurn);
-  const lines = [t(churn ? "ctp.off1" : "ctp.off1b")];
+  const churn = rows.every(trCtproChurn), many = rows.length > 1;   // 好幾個檔:①③ 用複數句(D2 稽核一 #5)
+  const lines = [t((churn ? "ctp.off1" : "ctp.off1b") + (many ? "N" : ""))];
   // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)
   const live = trLivePositions(TR_BAGS.local.st.report), sg = (n) => (n > 0 ? "+" + n : String(n));
   rows.forEach((e) => { const held = Math.round(live[e.symbol] || 0), tgt = Math.round(Number(e.target) || 0);
     if (typeof e.target === "number" && held !== tgt) lines.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: sg(held), tgt: sg(tgt) })); });
-  if (churn) lines.push(t("ctp.off3"));
+  if (churn) lines.push(t(many ? "ctp.off3N" : "ctp.off3"));
   const extra = document.createDocumentFragment();
   // TODO(ctpro-vendor): 廠商回覆恢復步驟後換成 1–3 步的 .pres-todo,ctp.offWait 同時拿掉(D1 v2 §2.3 ④)
   if (churn) extra.appendChild(trEl("p", "cf-ink", t("ctp.offWait")));
@@ -2689,7 +2692,7 @@ function trAlertShow() {
   if (a.dataset.k === key && a.textContent.indexOf(S.alertText) === 0) return;
   a.dataset.k = key; a.textContent = S.alertText;
   if (S.alertSrc === "ctpro" && S.alertText) {   // CTPro 停用那句後面接〔怎麼處理〕開停用框
-    const b = trEl("button", "btn-quiet", t("ctp.offHow")); b.type = "button"; b.id = "tr-ctp-off";
+    const b = trEl("button", "btn-quiet hit44sq", t("ctp.offHow")); b.type = "button"; b.id = "tr-ctp-off";
     b.addEventListener("click", () => trCtproOffBox(b));
     a.append(" ", b);
   }

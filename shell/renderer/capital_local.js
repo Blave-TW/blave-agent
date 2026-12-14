@@ -267,13 +267,20 @@ function caplBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_M
 function caplSign() { window.blave.openExternal(CAP_SIGN_URL); CAPL.signOpened = true; caplTrack("sign"); caplPaint(); }
 function caplVerifyDl() { window.blave.openExternal(CAP_VERIFY_URL); CAPL.verifyDl = true; caplPaint(); }
 // 憑證過期／被撤銷、也沒有舊的可以刪:回到找憑證那一段(申請新的或匯入)
-function caplBackToCert() { const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen }; CAPL = Object.assign(caplBlank(), keep); caplScanNow(); }
+function caplBackToCert() { const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen }; CAPL = Object.assign(caplBlank(), keep); caplScanNow().then(caplFocusSeg); }
+// 換了一頁、原本那顆鈕不在了:焦點給按下的那顆分段鈕(讀屏念出走到哪條路),沒有分段鈕就給第一顆鈕;都沒有才留在原處(D2 稽核一 #2)
+function caplFocusSeg() {
+  const box = $("cx-body");
+  if (!box || box.contains(document.activeElement)) return;
+  const b = box.querySelector('.pres-seg [aria-pressed="true"]') || box.querySelector("button:not([disabled])");
+  if (b) b.focus();
+}
 // 之前能用的那張私鑰壞了(l-cert-nokey):帶著選好的路回到找憑證那頁——"have" 匯入備份(不撤銷別台)、"new" 重新申請;埋點同那頁的分段鈕
 function caplLeaveBroken(choice) {
   const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen };
   CAPL = Object.assign(caplBlank(), keep, { choice, broken: true });
   if (choice === "have") caplTrack("have");
-  caplScanNow();
+  caplScanNow().then(caplFocusSeg);
 }
 async function caplOldPlan() {
   CAPL.oldAsked = true;
@@ -326,7 +333,7 @@ function caplWithMono(cls, k, name, val) {
 }
 function caplSeg(exp) {
   const seg = trEl("div", "pres-seg"), cur = CAPL.choice || (exp ? "renew" : null);
-  seg.setAttribute("role", "group"); seg.setAttribute("aria-label", exp ? t("capl.renew") : CAPL.broken ? t(cur === "have" ? "capl.importBak" : "capl.reapply") : t("capl.none"));
+  seg.setAttribute("role", "group"); seg.setAttribute("aria-label", exp ? t("capl.renew") : CAPL.broken ? t("capl.s.cert") : t("capl.none"));
   const opts = exp ? [["renew", "capl.renew"], ["have", "pres.none.have"]] : [["new", "pres.none.new"], ["have", "pres.none.have"]];
   opts.forEach(([c, k]) => { const b = capBtn("", t(k), () => caplChoose(c), "capl-seg-" + c); b.setAttribute("aria-pressed", cur === c ? "true" : "false"); seg.appendChild(b); });
   return seg;

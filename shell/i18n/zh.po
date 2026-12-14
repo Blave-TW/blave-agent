@@ -2401,6 +2401,26 @@ msgstr "CTPro 停用了這個策略，之後口數改了它不會跟，平倉也
 msgid "ctp.off2"
 msgstr "{prod}帳上還有 {held} 口，目標是 {tgt} 口。"
 
+# CTPro 那幾句並列時最後一項前的連接(zh 同頓號;en “ and ”)
+msgid "ctp.listAnd"
+msgstr "、"
+
+# 頁首紅字槽:好幾個訊號檔同時被停用(複數;file、prod 已串好)
+msgid "ctp.alertOffN"
+msgstr "CTPro 停用了 {file}，{prod}不會再跟口數。"
+
+# 停用框 ①(好幾個檔、連續下單)
+msgid "ctp.off1N"
+msgstr "CTPro 判定這些策略連續下單，停用了它們。之後口數改了它們不會跟，平倉也一樣。"
+
+# 停用框 ①(好幾個檔、原因不是連續下單)
+msgid "ctp.off1bN"
+msgstr "CTPro 停用了這些策略，之後口數改了它們不會跟，平倉也一樣。"
+
+# 停用框 ③(好幾個檔;只在連續下單時出)
+msgid "ctp.off3N"
+msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
+
 # 停用框 ③:只在連續下單時出(實測:停用時開關仍亮、按了沒反應)
 msgid "ctp.off3"
 msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
