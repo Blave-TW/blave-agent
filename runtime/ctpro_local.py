@@ -36,7 +36,7 @@ ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
 SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive")
-LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED")
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED")   # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -244,6 +244,7 @@ def local_dispatch(args, deferred_cls, push=None):
     if not route or route.get("venue") not in VENUES or not route.get("folder"):
         _refuse("NO_ROUTE", "pick the signal folder first")
     if op == "start" and route.get("on") is True or op == "back" and route.get("on") is not True:
+        _LAST[op] = {"code": "OK", "at": int(time.time())}   # already there: the app reads its result from the status
         return {"code": "OK", "on": route.get("on") is True}
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", "a CTPro step is running")

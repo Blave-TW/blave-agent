@@ -240,7 +240,16 @@ check(err == "MISMATCH" and route()["on"] is True, "5 back while the book trails
 BOOK["TMF"] = 3
 out, err = send({"op": "back"})
 check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
-check(send({"op": "back"}) == ({"code": "OK", "on": False}, None), "5 back again: already off")
+check(send({"op": "back"}) == ({"code": "OK", "on": False}, None) and ctl._LAST["back"]["code"] == "OK",
+      "5 back again: already off (and the status says so: the app reads its result there)")
+BOOK["TMF"] = 1
+ACCOUNT["TMF"] = 1
+send({"op": "folder", "venue": "capital", "folder": FOLDER})
+out, err = send({"op": "check"})
+check(err is None and cr.file_target(open(os.path.join(FOLDER, "Blave_TMF.txt")).read()) == 1
+      and cr.check_tamper("capital", act=False) == [],
+      "5 set up again on the same folder after the book moved: the old file set aside, the book written (not judged as an entry)",
+      (err, ctl._LAST.get("check")))
 
 # ── 6. the CLI line and the status doc ───────────────────────────────────────
 ws2 = os.path.join(BASE, "ws2")

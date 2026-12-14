@@ -1305,8 +1305,10 @@ def write_initial(venue, rows):
                     _put(root, {})
     for r in rows:
         with _root_lock(r["root"]):
-            row = _load_state().get(r["root"])
-            if _tampered(row, _current(r["root"], folder), folder):
+            row, current = _load_state().get(r["root"]), _current(r["root"], folder)
+            # not Blave's, or Blave's from an earlier setup at another target (the book moved since 改回): set aside and
+            # written fresh — the setup's file is the account, never a move the gates would have to judge
+            if _tampered(row, current, folder) or file_target(current) not in (None, int(r["book"])):
                 _quarantine(venue, folder, signal_name(r["root"]) + ".txt")
                 _put(r["root"], {})
             _write_locked(venue, r["root"], int(r["book"]), int(r["book"]), SETUP, None, folder)

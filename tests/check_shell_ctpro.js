@@ -222,6 +222,17 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 埋點四個送出點:pick 開框、seen〔都設好了〕、start 機器 ack、back 機器 ack",
     /trackFeature\("ctpro_pick"\)/.test(tradeSrc) && /trackFeature\("ctpro_seen"\)/.test(tradeSrc) && /else if \(op === "start"\) \{ trackFeature\("ctpro_start"\);/.test(tradeSrc)
     && /if \(code === "OK"\) \{ trackFeature\("ctpro_back"\);/.test(tradeSrc));
+  { // 長步驟幾秒內就跑完、回條直接帶 lib 代碼:照樣等回報裡那一份(對不上的列在那裡)
+    const c = mkC(base({ ctpro_local: { route: {}, last: {} } }));
+    c.trCtpPaint = () => {}; c.trPollSoon = () => {}; c.Date = Date;
+    vm.runInContext(/const TR_CTP_LIB_CODES = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("async function trCtpStep(") + cutF("function trCtpTick(") + "\nvar trCtpSend = async () => ({ code: 'MISMATCH' });", c);
+    c.CTP = { open: true, step: 2 };
+    vm.runInContext("trCtpStep('check')", c).then(() => {
+      c.rep.ctpro_local.last = { check: { code: "MISMATCH", rows: [{ root: "TMF", book: 2, held: 3 }], at: Math.floor(Date.now() / 1000) } };
+      vm.runInContext("trCtpTick()", c);
+      ok("6 回條直接帶 MISMATCH:留著等回報,拿到對不上的列", c.CTP.err === "MISMATCH" && Array.isArray(c.CTP.rows) && c.CTP.rows.length === 1, c.CTP);
+    }); }
+  ok("6 設定框關掉:共用主鈕的停用與 title 清掉", /function trCtpClose\(\) \{\n\s+CTP\.open = false; CTP\.box = null;\n[^\n]*\n\s+\$\("del-ok"\)\.removeAttribute\("aria-disabled"\); \$\("del-ok"\)\.removeAttribute\("title"\);/.test(tradeSrc));
   ok("6 CTPro 那兩型不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上'));
 }
 

@@ -2121,7 +2121,12 @@ function trCtpOpen(opener, venue) {
     onOk: () => trCtpFoot(), onCancel: () => { CTP.open = false; trCtpClose(); } });
   if (CTP.step === 2) trCtpStep("check"); else trCtpPaint();
 }
-function trCtpClose() { CTP.open = false; CTP.box = null; TR.sig.set = null; trPaintSet(); }
+function trCtpClose() {
+  CTP.open = false; CTP.box = null;
+  // 框是共用的(#del-ok):停用狀態與「先完成前三步」不留給下一個用這個框的人
+  $("del-ok").removeAttribute("aria-disabled"); $("del-ok").removeAttribute("title");
+  TR.sig.set = null; trPaintSet();
+}
 async function trCtpFolder(pick) {
   if (CTP.busy) return;
   CTP.busy = true; CTP.err = null; trCtpPaint();
@@ -2136,13 +2141,17 @@ async function trCtpStep(op) {
   CTP.busy = true; CTP.err = null; CTP.sent = { op, at: Date.now() }; trCtpPaint();
   let r = null; r = await trCtpSend(op);
   const code = r && r.code;
-  if (code !== "OK" && code !== "SENT") { CTP.busy = false; CTP.err = code || "FAILED"; CTP.sent = null; trCtpPaint(); return; }
-  trPollSoon(800);
+  // 長步驟幾秒內就跑完時,回條直接帶 lib 的代碼(沒有 rows):照樣等回報裡那一份(有對不上的列)
+  if (code !== "OK" && code !== "SENT" && TR_CTP_LIB_CODES.indexOf(code) < 0) { CTP.busy = false; CTP.err = code || "FAILED"; CTP.sent = null; trCtpPaint(); return; }
+  trPollSoon(code === "SENT" ? 800 : 100);
 }
+// runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
+const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
   const l = trCtpLast(CTP.sent.op);
+  if ((!l || l.code === "RUNNING") && Date.now() - CTP.sent.at > 150000) { CTP.busy = false; CTP.sent = null; CTP.err = "FAILED"; trCtpPaint(); return; }   // runtime 的上限 120 秒過了還沒有結果
   if (!l || l.code === "RUNNING") return;
   const op = CTP.sent.op; CTP.busy = false; CTP.sent = null;
   if (l.code !== "OK") {
@@ -2280,7 +2289,7 @@ async function trCtpBackRun(opener) {
   CTP.sent = { op: "back", at: Date.now() }; delOkBusy(true);
   let r = null; r = await trCtpSend("back");
   let code = r && r.code, rows = null;
-  if (code === "SENT" || code === "OK") {
+  if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
     const until = Date.now() + 130000; code = "FAILED";
     while (Date.now() < until) {
       await new Promise((res) => setTimeout(res, 1500)); await trPoll();
