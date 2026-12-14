@@ -2959,7 +2959,7 @@ function trPaintHead() {
   desc.classList.toggle("fail", failStop);
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
-  if (hp.tip && !TR.pending) { tx.title = hp.tip; tx.tabIndex = 0; tx.classList.add("has-tip"); }
+  if (hp.tip && !TR.pending && !alc) { tx.title = hp.tip; tx.tabIndex = 0; tx.classList.add("has-tip"); }
   trPaintMismatch(state === "halted" && !TR.pending ? trHaltMismatch(hr) : null);
   // 帶著出口的句子(「請重開 Blave」「按『啟動下單』重新開始」)不能被截斷:這時候狀態行可以換行
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——

@@ -107,7 +107,7 @@ ok("〔設定金額〕在本頁開框:trSetupGo 成立時頁首鈕換 po.goAmoun
   /const setupGo = trSetupGo\(state, zv, pend\);\n  if \(setupGo\) \{ zg\.btn = "po\.goAmounts"; zg\.fill = true; zg\.zc = "setup"; zg\.reason = null; \}/.test(head)
   && /if \(TR\.pending \|\| \(TR\.ub && TR\.ub\.state === "run"\) \|\| \(from && from\.disabled\)\) return;\n\s*trackFeature\("amt_inline_setup"\);\n\s*if \(typeof presFirstGate === "function"\) presFirstGate\(\(\) => trAskSaveStart\(from, "setup"\), from\); else trAskSaveStart\(from, "setup"\);/.test(cutF("trZGo")));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
-  /if \(hp\.tip && !TR\.pending\) \{ tx\.title = hp\.tip; tx\.tabIndex = 0; tx\.classList\.add\("has-tip"\); \}/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
+  /if \(hp\.tip && !TR\.pending && !alc\) \{ tx\.title = hp\.tip; tx\.tabIndex = 0; tx\.classList\.add\("has-tip"\); \}/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
   && /const hs = trHeadSimple\(r, TR\.acctDone\), hc = hs \? trLeadCut\(hs\.text\) : null;\n\s*p = !hs \? P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\) : hc\[0\] === t\("tr\.halted"\) \? P\(w, w, hc\[1\]\) : P\(w, null, hs\.text\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
   /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener, "reroute"\); return; \}/.test(cutF("trAskStart"))
