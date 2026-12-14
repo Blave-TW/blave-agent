@@ -505,7 +505,10 @@ const EVENTS = {
     "trade_onb_new_c", "trade_onb_cx_c",
     // 0.1.74 資料頁待啟用列(設計 data-page-pending-draft-2026-12-06 §9;api 白名單先上):ud_sc_draft_go = 點清單的待啟用列(renderer)、
     // ud_sc_discard = 設定卡〔刪除〕確認且草稿真的刪掉(主行程)
-    "ud_sc_draft_go", "ud_sc_discard"] },
+    "ud_sc_draft_go", "ud_sc_discard",
+    // CTPro 送單(spec ctpro-desktop D1 v2 §2.3;renderer/trade.js,api 白名單先上):自動下單頁首「CTPro 停用了…」那句第一次畫出(每次開 app 最多一次)。
+    // 只在 CTPRO_BROKERS 有券商時才可能送
+    "ctpro_off_shown"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

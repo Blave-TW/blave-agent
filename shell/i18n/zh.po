@@ -2373,6 +2373,78 @@ msgstr "小台"
 msgid "tr.txfProd.txf"
 msgstr "大台"
 
+# CTPro 那幾句裡好幾個檔名／商品並列時的分隔(D1 v2 §2.3:用頓號串成一句)
+msgid "ctp.listSep"
+msgstr "、"
+
+# 頁首紅字槽(tr.ctOff):CTPro 停用了訊號檔,file = Blave_TMF(好幾個用頓號串)、prod = 微台
+msgid "ctp.alertOff"
+msgstr "CTPro 停用了 {file}，{prod}不會再跟口數。"
+
+# 頁首那句後面的鈕(btn-quiet),開停用框。舊字「怎麼恢復」是假話:目前救不回
+msgid "ctp.offHow"
+msgstr "怎麼處理"
+
+# 停用框標題
+msgid "ctp.offTitle"
+msgstr "CTPro 停用了 {file}"
+
+# 停用框 ①:原因是「連續下單」(CTPro 防呆)時;第 0 關:平倉也不會跟
+msgid "ctp.off1"
+msgstr "CTPro 判定這個策略連續下單，停用了它。之後口數改了它不會跟，平倉也一樣。"
+
+# 停用框 ①:原因不是「連續下單」時(只講量得到的事實)
+msgid "ctp.off1b"
+msgstr "CTPro 停用了這個策略，之後口數改了它不會跟，平倉也一樣。"
+
+# 停用框 ③:只在連續下單時出(實測:停用時開關仍亮、按了沒反應)
+msgid "ctp.off3"
+msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
+
+# 停用框 ④(主墨):只在連續下單時出;廠商回覆恢復步驟後換成 1–3 步、這句拿掉(TODO ctpro-vendor)
+msgid "ctp.offWait"
+msgstr "目前試過的做法都救不回這個策略，請聯繫我們。"
+
+# 停用框 ⑤(.cf-note):停用時想自己平倉的人先做什麼
+msgid "ctp.chkManual"
+msgstr "自己去平倉前，先關掉「交易進行中」，不然 CTPro 可能開回來。"
+
+# 事件列與本機通知標題:CTPro 停用了訊號檔(P1)
+msgid "ctp.evOff"
+msgstr "CTPro 停用了 {file}"
+
+# 事件列停用那列的附註
+msgid "ctp.evOffNote"
+msgstr "{prod}不會再跟口數，平倉也一樣。請聯繫我們。"
+
+# 本機通知內文:事件列附註的第一句
+msgid "ctp.notifOffNote"
+msgstr "{prod}不會再跟口數，平倉也一樣。"
+
+# 事件列:CTPro 重新啟用了訊號檔(機器把停用那列標 released)
+msgid "ctp.evOn"
+msgstr "CTPro 恢復跟 {file}"
+
+# 事件列:寫檔後過寬限帳上沒到目標(ctpro_lag,P2)
+msgid "ctp.evLag"
+msgstr "CTPro 沒跟上"
+
+# 事件列與本機通知標題:累計開盤 10 分鐘還沒到位(ctpro_lag p1,P1)
+msgid "ctp.evLag1"
+msgstr "CTPro 10 分鐘沒跟上"
+
+# 事件列 10 分鐘那列的附註(D1 evLag1N 的後半;前半的口數要等部位表那批)
+msgid "ctp.evLag1Note"
+msgstr "停損靠改檔，這段時間沒有出場。"
+
+# 本機通知內文:10 分鐘沒跟上(口數要等部位表那批,先講商品)
+msgid "ctp.notifLagNote"
+msgstr "{prod}過了 10 分鐘還沒到帳上。停損靠改檔，這段時間沒有出場。"
+
+# 事件列:CTPro 跟上了(那列 released)
+msgid "ctp.evLagOk"
+msgstr "CTPro 已跟上"
+
 msgid "tr.revert"
 msgstr "還原"
 
