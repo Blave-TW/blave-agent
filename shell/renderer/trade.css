@@ -306,6 +306,9 @@ html.ws-sc .side-gate { display: none; }
 .trv .sell { color: var(--color-redText); }
 .pf-tbl td.na { color: var(--ink-disabled); }
 .pf-tbl td.hold { color: var(--ink-3); }
+.pf-tbl td.ct-bad { color: var(--color-redText); }   /* CTPro 停用／沒跟上:差額與「CTPro 已停用」都紅(D1 v2 §2.3);小字的紅在 .pf-tbl td.n .sub 之後 */
+[data-theme="dark"] .pf-tbl td.ct-bad { color: var(--color-redBlack); }
+.ct-dir { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); margin-top: var(--space-8); font-size: 13px; color: var(--ink-2); }
 .pf-tbl td.unmanaged { font-family: var(--font-sans); font-size: 12px; }   /* 「不歸 Blave 管」是字不是數:Han 不進 mono */
 .trv .ccy, .del-body .ccy { margin-left: var(--space-4); font-size: 11px; color: var(--ink-3); font-family: var(--font-sans); }
 .mkt-tag { margin-left: var(--space-8); white-space: nowrap; font-size: 11px; color: var(--ink-3); font-family: var(--font-sans); }
@@ -796,6 +799,9 @@ html.ws-sc .side-gate { display: none; }
 /* 「策略外」跟「合約」同一階(ink-3、一般字重,同網頁):它是解釋,不搶標的 */
 .pf-tbl .mkt-tag.own-tag { color: var(--ink-3); font-weight: 400; }
 .pf-tbl td.n .sub { display: block; font-size: 11px; color: var(--ink-3); }
+.pf-tbl td.n .sub.ct-sub { font-family: var(--font-sans); }   /* 「等 CTPro」「12:31 寫入」是字不是數:Han 不進 mono */
+.pf-tbl td.n.ct-bad .sub { color: var(--color-redText); }
+[data-theme="dark"] .pf-tbl td.n.ct-bad .sub { color: var(--color-redBlack); }
 
 /* Setup fog(canon › Components › Setup fog):示意底本身模糊 + 實心遮罩,上面一張 CTA 卡;霧區內不能捲動 */
 /* .pf 是區塊:不開 flex 的話霧只有內容那麼高,遮罩停在半路,底下露出沒有遮罩的主區(亮色看得到一條接縫) */

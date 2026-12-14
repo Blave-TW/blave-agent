@@ -1527,6 +1527,7 @@ function trLiveOrderErrs(errs, pending, ctx) {
   });
   errs.forEach((e) => {
     if (!e || typeof e !== "object" || e.released === true) return;   // 已解除的停車單(lib/portfolio.mark_park_released)不是現況
+    if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上／停用:差額格與頁首講,不掛「上次下單失敗」(不是一筆單)
     const closeAll = trIsCloseAll(e.error), tw = trTwFutVenue(e.exchange);
     const k = tw && (closeAll || e.exchange !== "capital") ? trTwFutCanon(e.symbol) : trCanonKey(e.symbol);
     if (closeAll) {
@@ -2067,6 +2068,230 @@ function trCtproOffBox(opener) {
   confirmBox({ title: t("ctp.offTitle", { file }), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
 let trCtproOffSeen = false;
+/* ── CTPro 送單:設定 › 送單、設定框五步、改回直接送單(spec ctpro-desktop §4、§6;D1 v2 §2.1、12-07 §2.1／§2.7)──────────
+   只在這台電腦(Windows)、券商在 CTPRO_BROKERS 裡時出。路徑檔只有 runtime 寫(ctpro_local):這裡送 folder／check／start／back,
+   長步驟的結果看回報的 ctpro_local.last。每一步都只在暫停中能做(runtime 也擋)。 */
+const CTP = { open: false, step: 1, picked: null, err: null, app: null, sent: null, busy: false, miss: false, opener: null, box: null };
+// 主行程那一支(main.js ctp-step):回 { code, ... };叫不到(開關空、主行程沒註冊)當 FAILED
+async function trCtpSend(op, o) { try { return await window.blave.ctpStep(op, o); } catch (_) { return null; } }
+const trCtpInfo = (r) => (r && r.ctpro_local && typeof r.ctpro_local === "object" ? r.ctpro_local : null);
+const trCtpRoute = (r) => { const c = trCtpInfo(r); return c && c.route && typeof c.route === "object" ? c.route : null; };
+function trCtpOn(r, venue) { const rt = trCtpRoute(r); return !!rt && rt.on === true && rt.venue === venue; }
+function trCtpShown(id) { return TR.env === "local" && window.blave.platform === "win32" && trCtproOn(id); }
+const trCtpHalted = (r) => !!(r && r.halt && r.halt.halted);
+const trCtpSign = (n) => (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : "0");
+// 上一步的結果:送出之後(sent)才算,早於送出的那份是舊的
+function trCtpLast(op) {
+  const c = trCtpInfo(trReport()), l = c && c.last && c.last[op];
+  if (!l || typeof l !== "object") return null;
+  if (CTP.sent && CTP.sent.op === op && (l.at || 0) * 1000 < CTP.sent.at - 2000) return null;
+  return l;
+}
+function trCtproSection(box, r, id) {
+  if (!trCtpShown(id)) return;
+  const on = trCtpOn(r, id), rt = trCtpRoute(r);
+  box.appendChild(trSec(trEl("span", "label", t("ctp.route"))));
+  const row = trEl("div", "tr-exec"), w = trEl("span", "f-selw"), sel = trEl("select", "f-input"); sel.id = "tr-ctp-sel";
+  sel.setAttribute("aria-label", t("ctp.route"));
+  [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
+  sel.value = on ? "c" : "d";
+  w.appendChild(sel); row.appendChild(w); box.appendChild(row);
+  if (TR.ctpNote) { const p = trEl("p", "pf-note", t("ctp.needPause")); p.setAttribute("role", "status"); box.appendChild(p); }
+  if (on && rt && typeof rt.folder === "string") {
+    const d = trEl("div", "ct-dir"), b = trEl("button", "btn-quiet hit44sq", t("ctp.openDir")); b.type = "button"; b.id = "tr-ctp-dir";
+    b.addEventListener("click", () => window.blave.ctpOpen().catch(() => {}));
+    d.append(trEl("span", "mono", rt.folder), " ", b); box.appendChild(d);
+  }
+  sel.addEventListener("change", () => {
+    const want = sel.value;
+    // 只有暫停中能改(同「自訂,跟 agent 說」選了會彈回):下單中選了 → 彈回、下一行講原因
+    if (!trCtpHalted(trReport())) { sel.value = on ? "c" : "d"; TR.ctpNote = true; TR.sig.set = null; trPaintSet(); srSay(t("ctp.needPause")); return; }
+    TR.ctpNote = false; sel.value = on ? "c" : "d";
+    if (want === "c" && !on) trCtpOpen(sel, id);
+    else if (want === "d" && on) trCtpBack(sel);
+  });
+}
+// ── 設定框 ──
+function trCtpOpen(opener, venue) {
+  const r = trReport(), rt = trCtpRoute(r);
+  Object.assign(CTP, { open: true, venue, step: rt && rt.venue === venue && rt.folder ? 2 : 1, picked: null, err: null, app: null, sent: null, busy: false, miss: false, opener });
+  CTP.box = trEl("div", "ctp-setup");
+  trackFeature("ctpro_pick");
+  confirmBox({ title: t("ctp.title"), lines: [], extra: CTP.box, ok: t("ctp.goBtn"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
+    onOk: () => trCtpFoot(), onCancel: () => { CTP.open = false; trCtpClose(); } });
+  if (CTP.step === 2) trCtpStep("check"); else trCtpPaint();
+}
+function trCtpClose() { CTP.open = false; CTP.box = null; TR.sig.set = null; trPaintSet(); }
+async function trCtpFolder(pick) {
+  if (CTP.busy) return;
+  CTP.busy = true; CTP.err = null; trCtpPaint();
+  let r = null; r = await trCtpSend("folder", { venue: CTP.venue, pick });
+  CTP.busy = false;
+  const code = r && r.code;
+  if (code === "CANCELED") { trCtpPaint(); return; }
+  if (code === "OK") { CTP.picked = r.folder; CTP.step = 2; trCtpStep("check"); return; }
+  CTP.picked = r && r.folder ? r.folder : CTP.picked; CTP.err = code || "FAILED"; CTP.app = r && r.app ? r.app : null; trCtpPaint();
+}
+async function trCtpStep(op) {
+  CTP.busy = true; CTP.err = null; CTP.sent = { op, at: Date.now() }; trCtpPaint();
+  let r = null; r = await trCtpSend(op);
+  const code = r && r.code;
+  if (code !== "OK" && code !== "SENT") { CTP.busy = false; CTP.err = code || "FAILED"; CTP.sent = null; trCtpPaint(); return; }
+  trPollSoon(800);
+}
+// 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
+function trCtpTick() {
+  if (!CTP.open || !CTP.sent) return;
+  const l = trCtpLast(CTP.sent.op);
+  if (!l || l.code === "RUNNING") return;
+  const op = CTP.sent.op; CTP.busy = false; CTP.sent = null;
+  if (l.code !== "OK") {
+    CTP.err = l.code; CTP.rows = Array.isArray(l.rows) ? l.rows : CTP.rows;
+    if (op === "start" && (l.code === "MISMATCH" || l.code === "NOT_WRITTEN")) CTP.step = 2;   // 交出去前再驗沒過:回到核對口數
+    trCtpPaint(); return;
+  }
+  if (op === "check") { CTP.rows = l.rows || []; CTP.step = 3; }
+  else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; }
+  trCtpPaint();
+}
+const trCtpLots = (rows) => (rows || []).map((x) => trCtproProd(x.root) + " " + trCtpSign(x.book)).join(t("ctp.listSep")) || t("ctp.lotsNone");
+const trCtpFiles = (rows) => trCtproList((rows || []).map((x) => "Blave_" + x.root));
+function trCtpErrText(code) {
+  const venue = trVenueLabel(CTP.venue, true);
+  if (code === "FOLDER_SYNC") return t("ctp.rejSync", { app: CTP.app || "OneDrive" });
+  if (code === "FOLDER_WS") return t("ctp.rejWs");
+  if (code === "FOLDER_NET") return t("ctp.rejNet");
+  if (code === "FOLDER_WRITE" || code === "FOLDER_BAD") return t("ctp.rejWrite");
+  if (code === "NOT_HALTED") return t("ctp.needPause");
+  if (code === "READ_FAILED") return t("ctp.readFail", { venue });
+  if (code === "MISMATCH") return t("ctp.mismatch");
+  if (code === "NOT_WRITTEN") return t("ctp.notWritten");
+  if (code === "LIB_OUTDATED") return t("ctp.libOld");
+  if (code === "NO_BOOK") return t("ctp.noBook");
+  return t("ctp.stepFail");
+}
+function trCtpPaint() {
+  if (!CTP.open || !CTP.box) return;
+  const box = CTP.box, had = box.contains(document.activeElement) ? document.activeElement.id : null;
+  box.textContent = "";
+  const n = (i) => t(["", "ctp.st.1", "ctp.st.2", "ctp.st.3", "ctp.st.4", "ctp.st.5"][i]), st = (i) => (CTP.step > i ? "done" : CTP.step === i ? (CTP.busy ? "run" : "cur") : "todo");
+  const rt = trCtpRoute(trReport()), dir = CTP.picked || (rt && rt.folder) || "C:\\Blave-CTPro", err = CTP.err ? capErr(trCtpErrText(CTP.err)) : null;
+  const ol = trEl("ol", "cap-steps");
+  // 1 訊號資料夾
+  let x1 = null;
+  if (CTP.step === 1) {
+    const found = trEl("div", "pres-found"); found.appendChild(trEl("span", "t mono", dir));
+    const rej = CTP.err && CTP.err.indexOf("FOLDER_") === 0;
+    x1 = capFrag(found, err, capActs(capBtn("btn-out", rej ? t("ctp.useDefault") : t("ctp.useDir"), () => trCtpFolder(false), "ctp-use", CTP.busy),
+      capBtn("btn-quiet", t("ctp.otherDir"), () => trCtpFolder(true), "ctp-other", CTP.busy)));
+  }
+  ol.appendChild(capRow(st(1), n(1), CTP.step > 1 ? trEl("span", "mono", dir) : "", x1));
+  // 2 核對口數(對上就自動寫檔)
+  let x2 = null;
+  if (CTP.step === 2 && !CTP.busy && CTP.err) {
+    if (CTP.err === "MISMATCH" && CTP.rows) {
+      const tb = trEl("table", "pf-tbl"), hd = trEl("tr", ""), th = trEl("thead", ""), body = trEl("tbody", "");
+      [[t("tr.col.symbol"), ""], [t("ctp.colBook"), "n"], [t("tr.col.held"), "n"]].forEach(([s, c]) => hd.appendChild(trEl("th", c, s)));
+      th.appendChild(hd); tb.appendChild(th);
+      CTP.rows.filter((x) => x.book !== x.held).forEach((x) => { const tr = trEl("tr", ""); tr.append(trEl("td", "", trCtproProd(x.root)), trEl("td", "n", trCtpSign(x.book)), trEl("td", "n", trCtpSign(x.held))); body.appendChild(tr); });
+      tb.appendChild(body);
+      const bad = CTP.rows.find((x) => x.book !== x.held);
+      x2 = capFrag(capDo(t("ctp.mismatch")), tb, capDo(t("ctp.mismatchDo", { venue: trVenueLabel(CTP.venue, true) })),
+        capActs(capBtn("btn-out", t("ctp.recheck"), () => trCtpStep("check"), "ctp-recheck"),
+          capBtn("btn-quiet", t("ctp.askAgent"), () => trCtpAsk(bad), "ctp-ask")));
+    } else x2 = capFrag(err, capActs(capBtn("btn-out", t("ctp.recheck"), () => trCtpStep("check"), "ctp-recheck")));
+  }
+  ol.appendChild(capRow(CTP.step === 2 && CTP.err && !CTP.busy ? "cur" : st(2), n(2), CTP.step > 2 ? trCtpLots(CTP.rows) : "", x2));
+  // 3 在 CTPro 設定(四項,CTPro 畫面上的原字)
+  let x3 = null;
+  if (CTP.step === 3) {
+    const roots = (CTP.rows || []).map((x) => x.root), files = trCtpFiles(CTP.rows);
+    const sub3 = roots.map((k) => t("ctp.cfgPick", { file: "Blave_" + k, prod: trCtproProd(k) })).join(t("ctp.listSep"));
+    const warn = trEl("span", "", t("ctp.cfg3") + (LANG === "zh" ? "" : " ") + t("ctp.cfg3warn"));
+    x3 = capFrag(caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn, t("ctp.cfg3sub", { list: sub3 })], [t("ctp.cfg4")]]),
+      CTP.miss ? capDo(t("ctp.notSeenDo")) : null,
+      capActs(capBtn("btn-out", t("ctp.cfgDone"), () => { trackFeature("ctpro_seen"); CTP.step = 4; CTP.miss = false; trCtpPaint(); }, "ctp-done"),
+        CTP.miss ? capBtn("btn-quiet", t("ctp.openDir"), () => window.blave.ctpOpen().catch(() => {}), "ctp-open")
+          : capBtn("btn-quiet", t("ctp.notSeen"), () => { CTP.miss = true; trCtpPaint(); }, "ctp-miss")));
+  }
+  ol.appendChild(capRow(st(3), n(3), "", x3));
+  // 4 交給 CTPro
+  const prods = trCtproList((CTP.rows || []).map((x) => trCtproProd(x.root)));
+  ol.appendChild(capRow(st(4), n(4), "", CTP.step === 4 ? capFrag(capDo(t("ctp.goDo")), capDo(t("ctp.goCost", { prods })), CTP.err ? err : null) : null));
+  // 5 在 CTPro 開始交易
+  ol.appendChild(capRow(CTP.step === 5 ? "cur" : "todo", n(5), "", CTP.step === 5 ? caplTodo([[t("ctp.on1")], [t("ctp.on2")]]) : null));
+  box.appendChild(ol);
+  // 框腳:1–4 步〔取消〕〔開始交給 CTPro〕(第 4 步才能按);第 5 步〔關閉〕〔啟動下單〕
+  const ok = $("del-ok"), cancel = $("del-cancel");
+  if (CTP.step === 5) { ok.textContent = t("tr.start"); ok.removeAttribute("aria-disabled"); ok.removeAttribute("title"); cancel.textContent = t("set.close"); }
+  else {
+    ok.textContent = t("ctp.goBtn"); cancel.textContent = t("del.cancel");
+    if (CTP.step === 4 && !CTP.busy) { ok.removeAttribute("aria-disabled"); ok.removeAttribute("title"); }
+    else { ok.setAttribute("aria-disabled", "true"); ok.title = t("ctp.goWhy"); }
+  }
+  // 換了一步、原本那顆鈕不在了:焦點給這一步的第一顆鈕;這一步沒有鈕(第 4、5 步)就給框腳主鈕
+  const back = had && $(had);
+  if (back && !back.disabled) back.focus();
+  else if (had) { const f = box.querySelector(".cap-x button:not([disabled])") || (ok.getAttribute("aria-disabled") === "true" ? cancel : ok); f.focus(); }
+}
+function trCtpFoot() {
+  if ($("del-ok").getAttribute("aria-disabled") === "true") return;
+  if (CTP.step === 4) { trCtpStep("start"); return; }
+  if (CTP.step === 5) { const o = CTP.opener; delClose(false); trCtpClose(); trAskStart(o && o.isConnected ? o : $("tr-tab-set")); }
+}
+function trCtpAsk(row) {
+  const ta = $("ta"); if (!ta || !row) return;
+  const before = ta.value, text = t("ctp.askPrompt", { prod: trCtproProd(row.root), book: trCtpSign(row.book), held: trCtpSign(row.held) });
+  ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + text : text;
+  autosize(); ta.focus(); if (typeof taMarkPrefill === "function") taMarkPrefill(before);
+}
+/* 部位表 CTPro 模式(D1 v2 §2.3、12-07 §2.3):差額不上買賣的綠紅,顏色只留給出事;優先序 停用 > 沒跟上 > 等 CTPro;
+   暫停中只灰字(檔案沒改,CTPro 不會去補);「只減不加」在前(那一格已經掛了就不再寫等 CTPro)。寫入時間只在差額不是 0 的列出 */
+function trCtpCells(sym, d, tc, dc, waitMarked) {
+  const r = trReport(), id = trVenueId();
+  if (!trCtproOn(id) || !trCtpOn(r, id)) return;
+  const root = trTwFutCanon(sym);
+  if (TR_CTPRO_ROOTS.indexOf(root) < 0) return;
+  tc.title = [tc.title, t("ctp.tgtTip")].filter(Boolean).join("\n");
+  const n = Math.round(d);
+  if (!n) { dc.className = "n na"; return; }
+  const w = (trCtpInfo(r).written || {})[root];
+  if (w && w.at) { const dt = new Date(w.at * 1000); tc.appendChild(trEl("span", "sub ct-sub", t("ctp.written", { t: tr2(dt.getHours()) + ":" + tr2(dt.getMinutes()) }))); }
+  const errs = Array.isArray(r.order_errors) ? r.order_errors : [];
+  const off = trCtproOffRows(r).some((e) => e.symbol === root);
+  const lag = !off && errs.some((e) => e && e.kind === "ctpro_lag" && !trCtproOff(e) && e.released !== true && e.exchange === id && e.symbol === root);
+  const paused = trCtpHalted(r);
+  [...dc.querySelectorAll(".sub")].forEach((x) => { if (!waitMarked) x.remove(); });
+  if (off || lag) { dc.className = "n ct-bad"; dc.appendChild(trEl("span", "sub ct-sub", t(off ? "ctp.offCt" : "ctp.lagCt"))); return; }
+  dc.className = "n hold";
+  if (!paused && !waitMarked) dc.appendChild(trEl("span", "sub ct-sub", t("ctp.waitCt")));
+}
+// ── 改回 Blave 直接送單(m-back／m-back-block):runtime 先核對帳本等於帳上才關路徑 ──
+function trCtpBack(opener, code, rows) {
+  const venue = trVenueLabel(trVenueId(), true);
+  const bad = code === "MISMATCH" && Array.isArray(rows) ? rows.filter((x) => x.book !== x.held) : [];
+  const lines = code === "MISMATCH" ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).concat([t("ctp.backBlockDo", { venue })])
+    : code ? [trCtpErrText(code)] : [t("ctp.back1"), t("ctp.back2")];
+  confirmBox({ title: t("ctp.backTitle"), lines, ok: code ? t("ctp.recheck") : t("ctp.backGo"), opener, stay: true, mark: t("tr.mode.real"), markKind: "real",
+    onOk: () => trCtpBackRun(opener) });
+}
+async function trCtpBackRun(opener) {
+  if ($("del-ok").classList.contains("is-busy")) return;
+  CTP.sent = { op: "back", at: Date.now() }; delOkBusy(true);
+  let r = null; r = await trCtpSend("back");
+  let code = r && r.code, rows = null;
+  if (code === "SENT" || code === "OK") {
+    const until = Date.now() + 130000; code = "FAILED";
+    while (Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 1500)); await trPoll();
+      const l = trCtpLast("back");
+      if (l && l.code !== "RUNNING") { code = l.code; rows = l.rows; break; }
+    }
+  }
+  CTP.sent = null; delOkBusy(false);
+  if (code === "OK") { trackFeature("ctpro_back"); delClose(false); TR.sig.set = null; trPaintSet(); return; }
+  trCtpBack(opener, code || "FAILED", rows);
+}
 // 不在 CX_VENUES 裡的帳戶(lib/account_paper.py、account_capital.py、account_president.py;永豐旗標開才算)
 const TR_VENUE_CCY_OTHER = Object.assign({ paper: "USDT", capital: "TWD", president: "TWD" }, SINOPAC_LOCAL_ON ? { sinopac: "TWD" } : {});
 // 讀不到帳戶幣時的退路:那家的固定幣別;自訂交易所查不到 = null(畫面不帶幣別、不出倍數,改講 tr.ccyUnknown)
@@ -3725,6 +3950,7 @@ function trSetTab(tab, focus) {
 }
 function trPaint() {
   trUbTick();
+  trCtpTick();   // CTPro 設定框在等的那一步(回報到了才往下走)
   trStartReadRefresh();
   if (!envPaint()) return;                         // 雲端沒有主機可看(沒主機 / 未登入 / 啟動中 / 讀不到):中欄是空態,這一頁不畫
   trPaintHead();
@@ -5396,6 +5622,7 @@ function poSigTable(r, stored, states, mode) {
            wait_reduce → 只減不加;gated 而且機器的 lib 不會放行減倉(舊 lib,can_wait_reduce 不是真)→ 等新訊號;新 lib 的 gated 沒有 wait_reduce = 別的原因擋著(訊號 NaN、沒路由),不標 */
         const wMark = Math.round(Math.abs(d)) > 0 ? (wr ? "tr.opt.waitMark" : gated && !canWR ? "tr.opt.waitMarkOld" : null) : null;
         if (wMark) dc.appendChild(trEl("span", "sub", t(wMark)));
+        if (lot) trCtpCells(sym, d, tc, dc, !!wMark);
         row.append(trEl("td", "n", numText(lot, as)), dc);
         if (acts) pending.add(sym);   // 不看 running:沒在跑時灰字「上次下單失敗」也要掛得上(丙案)
       }
@@ -5798,7 +6025,7 @@ function trPaintSet() {
     || (id === "sinopac" && (typeof trSpHeldRun === "function" && trSpHeldRun(envHeadState(TR.st, Date.now()), r)));
   // 永豐(spec §1.3、§6.1):開通中 = 實心點＋「開通中」＋〔繼續〕;登入停了 = 紅記號＋「登入已停止」、下一行講原因;重試中 = 灰記號＋「重試登入中」、沒有鈕
   const spW = (typeof trSpWip === "function" && trSpWip(r, id)), spLogin = !spW && (typeof trSpLoginHeld === "function" && trSpLoginHeld(r, id)), spRetry = !spW && !spLogin && (typeof trSpRetryAt === "function" ? trSpRetryAt(r, id) : null) !== null;
-  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)]])) return;
+  if (!trShould("set", box, [headRelogin, spW, spLogin, spRetry, id, TR.unbinding, TR.ub && TR.ub.state, TR.ub && TR.ub.box, ro, TR.cx.retest, TR.cx.err, e && [e.ok, e.error], bn && [bn.verdict, bn.last && [bn.last.code, bn.last.detail]], pend && pend.what, ro && trCapWip(r, id), trExecStored(r), TR.exec, !!TR.sending.execution, !ro && id === "president" && [presWip(r), trPresStopped(r, id), trPresLoginStopped(r, id), trPresLoginHeld(r, id)], !ro && id === CAPITAL && [trCapWip(r, id), trCaplStopped(r, id)], CTPRO_BROKERS.length && [trCtpRoute(r), TR.ctpNote]])) return;
   const hadFocus = box.contains(document.activeElement) ? document.activeElement.id : null;
   box.textContent = "";
   box.appendChild(trSec(trEl("span", "label", t("tr.account"))));
@@ -5897,6 +6124,7 @@ function trPaintSet() {
   }
   if (TR.cx.err) box.appendChild(errLine(TR.cx.err));
   trExecSection(box, r, id);
+  trCtproSection(box, r, id);
   const back = hadFocus && $(hadFocus); if (back && !back.disabled) back.focus(); else if (hadFocus) $("tr-tab-set").focus();
 }
 /* ── 設定 › 下單方式:整個組合一種(0.1.26;機器端 runtime/exec_style.py)───────────────

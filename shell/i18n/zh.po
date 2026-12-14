@@ -2421,6 +2421,246 @@ msgstr "CTPro 停用了這些策略，之後口數改了它們不會跟，平倉
 msgid "ctp.off3N"
 msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"
 
+# 設定 › 送單:區標題與選單名
+msgid "ctp.route"
+msgstr "送單"
+
+# 送單選單:Blave 直接送
+msgid "ctp.routeDirect"
+msgstr "Blave 直接送"
+
+# 送單選單:還沒設定時(會開設定框)
+msgid "ctp.routeCtPick"
+msgstr "交給 CTPro…"
+
+# 送單選單:設定好了
+msgid "ctp.routeCt"
+msgstr "交給 CTPro"
+
+# 下單中改送單:選單彈回,這一行講原因
+msgid "ctp.needPause"
+msgstr "先暫停下單，才能改送單。"
+
+# 鈕:打開訊號資料夾
+msgid "ctp.openDir"
+msgstr "打開資料夾"
+
+# 設定框標題
+msgid "ctp.title"
+msgstr "交給 CTPro 送單"
+
+# 設定框步驟 1
+msgid "ctp.st.1"
+msgstr "訊號資料夾"
+
+# 設定框步驟 2
+msgid "ctp.st.2"
+msgstr "核對口數"
+
+# 設定框步驟 3
+msgid "ctp.st.3"
+msgstr "在 CTPro 設定"
+
+# 設定框步驟 4
+msgid "ctp.st.4"
+msgstr "交給 CTPro"
+
+# 設定框步驟 5
+msgid "ctp.st.5"
+msgstr "在 CTPro 開始交易"
+
+# 鈕
+msgid "ctp.useDir"
+msgstr "用這個資料夾"
+
+# 鈕
+msgid "ctp.otherDir"
+msgstr "選擇其他資料夾"
+
+# 鈕:被拒之後改用預設資料夾
+msgid "ctp.useDefault"
+msgstr "改用 C:\\Blave-CTPro"
+
+# 資料夾被拒:同步軟體(app = OneDrive／Dropbox／Google Drive／iCloudDrive)
+msgid "ctp.rejSync"
+msgstr "{app} 會同步這個資料夾，口數檔可能延遲或被改。"
+
+# 資料夾被拒:agent 寫得到(workspace、上層、家目錄、TEMP)
+msgid "ctp.rejWs"
+msgstr "agent 改得到這個資料夾，換一個。"
+
+# 資料夾被拒:網路磁碟
+msgid "ctp.rejNet"
+msgstr "網路磁碟上的資料夾不能用。"
+
+# 資料夾被拒:寫不進去或不存在
+msgid "ctp.rejWrite"
+msgstr "這個資料夾寫不進去。"
+
+# 核對口數:對不上
+msgid "ctp.mismatch"
+msgstr "帳上跟 Blave 記的口數不同，對上才能繼續。"
+
+# 核對口數對不上:兩條出路
+msgid "ctp.mismatchDo"
+msgstr "差的口數是你手動下的，就到{venue}處理。不是的話，請 agent 核對。"
+
+# 對不上那張表的欄名
+msgid "ctp.colBook"
+msgstr "Blave 記的"
+
+# 核對口數:讀不到帳戶
+msgid "ctp.readFail"
+msgstr "讀不到{venue}的部位，讀到才能繼續。"
+
+# 鈕
+msgid "ctp.recheck"
+msgstr "重新檢查"
+
+# 鈕:把一句話帶進聊天框,不送出
+msgid "ctp.askAgent"
+msgstr "請 agent 核對"
+
+# 帶進聊天框的那句(不送出)
+msgid "ctp.askPrompt"
+msgstr "CTPro 設定卡在核對口數：{prod} Blave 記 {book}，帳上 {held}。"
+
+# 核對口數做完:組合裡沒有部位
+msgid "ctp.lotsNone"
+msgstr "沒有部位"
+
+# 第 3 步 ①(CTPro 原字照中文)
+msgid "ctp.cfg1"
+msgstr "到「策略」頁，「策略訊號資料夾位置」選 {dir}，按重新整理"
+
+# 第 3 步 ① 小字
+msgid "ctp.cfg1sub"
+msgstr "會出現 {files}"
+
+# 第 3 步 ②
+msgid "ctp.cfg2"
+msgstr "每個檔按「建立或加入群組」，一個檔建一個群組"
+
+# 第 3 步 ② 小字
+msgid "ctp.cfg2sub"
+msgstr "建好後「狀態」開關會自己亮起"
+
+# 第 3 步 ③
+msgid "ctp.cfg3"
+msgstr "每個群組先勾「模」，再按齒輪設商品。"
+
+# 第 3 步 ③ 第 0 關(主墨,同一項)
+msgid "ctp.cfg3warn"
+msgstr "沒勾「模」就設好商品，可能直接下真單。"
+
+# 第 3 步 ③ 小字(list = 每個檔選哪個商品)
+msgid "ctp.cfg3sub"
+msgstr "交易所 TAIFEX，{list}"
+
+# 第 3 步 ③ 小字裡的一項
+msgid "ctp.cfgPick"
+msgstr "{file} 選{prod}"
+
+# 第 3 步 ④
+msgid "ctp.cfg4"
+msgstr "倍數 1，換倉照自動帶出的設定"
+
+# 鈕
+msgid "ctp.cfgDone"
+msgstr "都設好了"
+
+# 鈕
+msgid "ctp.notSeen"
+msgstr "沒看到檔案"
+
+# 沒看到檔案:為什麼
+msgid "ctp.notSeenDo"
+msgstr "兩邊的資料夾要一樣。打開資料夾，看檔案在不在。"
+
+# 第 4 步:按下後會怎樣
+msgid "ctp.goDo"
+msgstr "按下後 Blave 不再自己送單，改寫口數檔給 CTPro。現在檔案跟帳上一樣，CTPro 不會下單。"
+
+# 第 4 步:手動交易的代價(prods = 商品名)
+msgid "ctp.goCost"
+msgstr "之後別手動交易{prods}。手動的口數會被算成策略的，也可能被 CTPro 校正掉。"
+
+# 框腳主鈕
+msgid "ctp.goBtn"
+msgstr "開始交給 CTPro"
+
+# 主鈕停用時的 title
+msgid "ctp.goWhy"
+msgstr "先完成前三步"
+
+# 第 5 步 ①
+msgid "ctp.on1"
+msgstr "每個群組取消勾選「模」"
+
+# 第 5 步 ②
+msgid "ctp.on2"
+msgstr "左上角按「已停止交易」，切到「交易進行中」"
+
+# 交出去前再驗:口數檔在核對之後變了
+msgid "ctp.notWritten"
+msgstr "口數檔在核對之後變了，重新核對一次。"
+
+# 機器上的 Blave 程式還沒有這一步
+msgid "ctp.libOld"
+msgstr "先請 agent 更新這台電腦的 Blave。"
+
+# Blave 沒有自己的帳本(self_ledger)
+msgid "ctp.noBook"
+msgstr "Blave 還沒記自己的部位，先請 agent 開啟。"
+
+# 其他失敗
+msgid "ctp.stepFail"
+msgstr "這一步沒有完成，再試一次。"
+
+# 切回框標題
+msgid "ctp.backTitle"
+msgstr "改回 Blave 直接送單"
+
+# 切回框 ①
+msgid "ctp.back1"
+msgstr "先到 CTPro 關掉「交易進行中」，不然兩邊都會下單。"
+
+# 切回框 ②
+msgid "ctp.back2"
+msgstr "改回後仍在暫停中，按「啟動下單」才由 Blave 送單。"
+
+# 切回框主鈕
+msgid "ctp.backGo"
+msgstr "改回直接送單"
+
+# 切回被擋:帳本跟帳上對不上
+msgid "ctp.backBlock"
+msgstr "{prod} Blave 記 {a} 口，帳上 {b} 口，對上才能改回。"
+
+# 切回被擋:出路
+msgid "ctp.backBlockDo"
+msgstr "等 CTPro 補上，或到{venue}處理後再檢查。"
+
+# 部位表目標格的 tooltip(CTPro 模式)
+msgid "ctp.tgtTip"
+msgstr "寫給 CTPro 的口數"
+
+# 部位表目標格小字:寫入時間
+msgid "ctp.written"
+msgstr "{t} 寫入"
+
+# 部位表差額小字:寫檔後還在寬限內
+msgid "ctp.waitCt"
+msgstr "等 CTPro"
+
+# 部位表差額小字:過了寬限
+msgid "ctp.lagCt"
+msgstr "沒跟上"
+
+# 部位表差額小字:CTPro 停用了這個策略
+msgid "ctp.offCt"
+msgstr "CTPro 已停用"
+
 # 停用框 ③:只在連續下單時出(實測:停用時開關仍亮、按了沒反應)
 msgid "ctp.off3"
 msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用。"

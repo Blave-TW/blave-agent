@@ -180,6 +180,51 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("4 隱私清單第 21 條講 CTPro 送單、開關空時不列", /msgid "priv\.c\.feat\.21"\nmsgstr "CTPro 送單：/.test(po)
     && app.includes('(k !== "priv.c.feat.21" || (typeof CTPRO_BROKERS !== "undefined" && CTPRO_BROKERS.length > 0))')); }
 
+// 6. 設定框與部位表(畫面這層;純函式切出來跑,DOM 換成假的)
+{ const cutF = (name) => { const i = tradeSrc.indexOf(name), j = tradeSrc.indexOf("\n}\n", i); return tradeSrc.slice(i, j + 3); };
+  const mkC = (rep, brokers) => {
+    const c = mkCtx(brokers || ["capital"]); c.rep = rep; c.trReport = () => c.rep; c.trVenueId = () => "capital"; c.tr2 = (n) => String(n).padStart(2, "0");
+    c.trTwFutCanon = (k) => k; c.CTP = { open: false };
+    vm.runInContext([/const trCtpInfo = [^\n]*/, /const trCtpRoute = [^\n]*/, /const trCtpHalted = [^\n]*/].map((re) => re.exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n")
+      + "\n" + /function trCtpOn\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtpCells(") + cutF("function trCtpLast(") + "\nthis.cells = trCtpCells;", c);
+    return c;
+  };
+  const cell = () => { const n = el("td", "n buy"); n.querySelectorAll = () => n.kids.filter((k) => k.className && k.className.indexOf("sub") >= 0).map((k) => Object.assign(k, { remove: () => { n.kids.splice(n.kids.indexOf(k), 1); } })); return n; };
+  const base = (extra) => Object.assign({ venues: { capital: {} }, halt: { halted: false }, order_errors: [], ctpro_local: { route: { venue: "capital", on: true, folder: "C:\\x" }, written: { TMF: { target: 3, at: 1797000000 } } } }, extra || {});
+  const run = (rep, d, wait) => { const c = mkC(rep), tc = cell(), dc = cell(); c.cells("TMF", d, tc, dc, !!wait); return { tc: tc.kids.map((k) => k.text), dc: [dc.className].concat(dc.kids.map((k) => k.text)) }; };
+  let r = run(base(), 1);
+  ok("6 部位表:寫檔後還在寬限內 → 差額灰字、不上買賣綠紅,小字等 CTPro;目標格小字寫入時間", J(r.dc) === J(["n hold", "ctp.waitCt"]) && /^ctp\.written/.test(r.tc[0]), r);
+  r = run(base({ order_errors: [{ kind: "ctpro_lag", symbol: "TMF", exchange: "capital", p1: false }] }), 1);
+  ok("6 部位表:沒跟上 → 紅(ct-bad)、小字沒跟上", J(r.dc) === J(["n ct-bad", "ctp.lagCt"]), r);
+  r = run(base({ order_errors: [{ kind: "ctpro_lag", why: "ctpro_disabled", symbol: "TMF", exchange: "capital", p1: true }, { kind: "ctpro_lag", symbol: "TMF", exchange: "capital" }] }), -2);
+  ok("6 部位表:停用蓋過沒跟上 → 小字 CTPro 已停用", J(r.dc) === J(["n ct-bad", "ctp.offCt"]), r);
+  r = run(base({ halt: { halted: true } }), 1);
+  ok("6 部位表:暫停中 → 灰字、不掛等 CTPro(檔案沒改,CTPro 不會去補)", J(r.dc) === J(["n hold"]), r);
+  r = run(base(), 0);
+  ok("6 部位表:差額 0 → na,不寫寫入時間", J(r.dc) === J(["n na"]) && r.tc.length === 0, r);
+  r = run(Object.assign(base(), { ctpro_local: { route: { venue: "capital", on: false } } }), 1);
+  ok("6 部位表:送單路徑沒開 → 照舊(不動格子)", J(r.dc) === J(["n buy"]), r);
+  const c0 = mkC(base(), []); const tc0 = cell(), dc0 = cell(); c0.cells("TMF", 1, tc0, dc0, false);
+  ok("6 部位表:開關空 → 照舊", dc0.className === "n buy" && !dc0.kids.length);
+  // 上一步的結果:送出之後的才算
+  const c1 = mkC(base({ ctpro_local: { route: {}, last: { check: { code: "OK", at: 100 } } } }));
+  c1.CTP.sent = { op: "check", at: 200000 };
+  ok("6 結果比送出早 → 不算(等新的那份)", vm.runInContext("trCtpLast('check')", c1) === null);
+  c1.CTP.sent = { op: "check", at: 100000 };
+  ok("6 結果比送出晚 → 算", vm.runInContext("trCtpLast('check')", c1).code === "OK");
+  ok("6 送單選單:不是暫停中選了 → 彈回、下一行講原因;暫停中才開設定框／切回框",
+    /if \(!trCtpHalted\(trReport\(\)\)\) \{ sel\.value = on \? "c" : "d"; TR\.ctpNote = true;/.test(tradeSrc)
+    && /if \(want === "c" && !on\) trCtpOpen\(sel, id\);\n\s+else if \(want === "d" && on\) trCtpBack\(sel\);/.test(tradeSrc));
+  ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",
+    /if \(CTP\.step === 4 && !CTP\.busy\) \{ ok\.removeAttribute\("aria-disabled"\); ok\.removeAttribute\("title"\); \}\n\s+else \{ ok\.setAttribute\("aria-disabled", "true"\); ok\.title = t\("ctp\.goWhy"\); \}/.test(tradeSrc)
+    && /if \(CTP\.step === 5\) \{ ok\.textContent = t\("tr\.start"\);/.test(tradeSrc));
+  ok("6 設定框只在這台電腦、Windows、開關裡的券商出", /function trCtpShown\(id\) \{ return TR\.env === "local" && window\.blave\.platform === "win32" && trCtproOn\(id\); \}/.test(tradeSrc));
+  ok("6 埋點四個送出點:pick 開框、seen〔都設好了〕、start 機器 ack、back 機器 ack",
+    /trackFeature\("ctpro_pick"\)/.test(tradeSrc) && /trackFeature\("ctpro_seen"\)/.test(tradeSrc) && /else if \(op === "start"\) \{ trackFeature\("ctpro_start"\);/.test(tradeSrc)
+    && /if \(code === "OK"\) \{ trackFeature\("ctpro_back"\);/.test(tradeSrc));
+  ok("6 CTPro 那兩型不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上'));
+}
+
 // 5. 主行程這一側(shell/ctpro_local.js、daemon.js 的形狀、main.js 的 IPC 只在開關有券商時註冊)
 (async () => {
   const CL = require("../shell/ctpro_local.js"), D = require("../shell/daemon.js");

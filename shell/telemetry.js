@@ -508,7 +508,11 @@ const EVENTS = {
     "ud_sc_draft_go", "ud_sc_discard",
     // CTPro 送單(spec ctpro-desktop D1 v2 §2.3;renderer/trade.js,api 白名單先上):自動下單頁首「CTPro 停用了…」那句第一次畫出(每次開 app 最多一次)。
     // 只在 CTPRO_BROKERS 有券商時才可能送
-    "ctpro_off_shown"] },
+    "ctpro_off_shown",
+    // CTPro 送單設定(spec ctpro-desktop §9;renderer/trade.js trCtp*,api 白名單先上):pick = 選了「交給 CTPro…」、設定框畫出;
+    // seen = 第 3 步按〔都設好了〕(用戶自己回報,不是驗證過);start = 〔開始交給 CTPro〕機器 ack;back = 改回直接送單機器 ack。
+    // 「沒跟上」那兩個(ctpro_lag_shown／ctpro_lag_check)跟頁首〔檢查 CTPro〕一起上,還沒有送出點
+    "ctpro_pick", "ctpro_seen", "ctpro_start", "ctpro_back"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
