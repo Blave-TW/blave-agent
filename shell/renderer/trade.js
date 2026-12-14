@@ -153,7 +153,7 @@ const trCtpVisible = (r, venue) => trCtproOn(venue) || trCtpRouted(r, venue);
 // 這台現在走 CTPro(路徑開著,不看開關——開關清空後已經走的人照舊,Wei 12-14):回那一家,不是就 null
 // 這台的送單照 CTPro 那套講(頁首原因行、主墨、帳戶對不上那一行):走 CTPro,或路徑檔讀不到而這一家是台灣期貨券商——讀不到時 lib 一張單都不送
 // (routed() fail-closed),直接送單那句「平倉與停損停利照常執行」是假話;CTPro 照最後的口數守著仍成立(設計 補／清 shots8 必改)
-function trCtpHaltMode(r) { return !!trCtpLive(r) || (!!r && !!r.ctpro_local && r.ctpro_local.route === "unreadable" && trTwBroker(trVenueIds(r)[0] || null)); }
+function trCtpHaltMode(r) { return !!trCtpLive(r) || (!!r && !!r.ctpro_local && r.ctpro_local.route === "unreadable" && trVenueIds(r).some(trTwBroker)); }
 function trCtpLive(r) { const rt = r && r.ctpro_local && r.ctpro_local.route; return rt && typeof rt === "object" && rt.on === true && typeof rt.venue === "string" ? rt.venue : null; }
 // CTPro 停用了策略:機器端寫 kind ctpro_lag + why ctpro_disabled(manager/reconciler),將來改名 ctpro_off 也認(D1 v2 §4)。= main.js p1CtproOff
 const trCtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
@@ -3717,8 +3717,7 @@ async function trCtpCloseRun(opener, roots) {
         while (Date.now() < until) {
           await new Promise((res) => setTimeout(res, 1500)); await trPoll();
           const c = trCtpInfo(trReport()), l = c && c.last && c.last.close;
-          // 收盤沒平:runtime 帶 close_row 的 reason(ctpro_queued),講開盤後才平(R12)
-          if (l && l.root === root && l.code !== "RUNNING" && (l.at || 0) * 1000 >= at - 2000) { code = l.code === "FAILED" && l.reason === "ctpro_queued" ? "QUEUED" : l.code; break; }
+          if (l && l.root === root && l.code !== "RUNNING" && (l.at || 0) * 1000 >= at - 2000) { code = l.code; break; }
         }
       }
       if (code !== "OK" && code !== "NO_POSITION") { bad = code || "FAILED"; break; }
@@ -6762,7 +6761,9 @@ function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
     const c = TR_CTP_FAIL.find((f) => f[0] === (cases[k] || "ack"));
     return { text: t(c[1]), bad: c[2] };
   };
-  const present = TR_CTP_FAIL.map((f) => f[0]).filter((c) => open.some((k) => cases[k] === c));
+  // 帳本沒有 CTPro 商品時 flatten 記的是 "*"(不對到任何商品):它的 why 照樣算一種情況,不然句子是空的、出口留在走不通的直接平(稽核第七輪 R15)
+  const star = lf ? (lf.unclosed || []).filter((x) => x && x.key === "*").map((x) => trCtpUbCase({ unclosed: [Object.assign({}, x, { key: "*" })] }, "*", [])) : [];
+  const present = TR_CTP_FAIL.map((f) => f[0]).filter((c) => open.some((k) => cases[k] === c) || star.indexOf(c) >= 0);
   // ctWarn:直接平等不到 back 的結果,路徑可能已經切回——〔重新檢查〕前先講關 CTPro(不然兩邊都平)
   // 停用句點名每個停用的商品(停用列不在的那幾個照商品補一列)
   const offAll = open.filter((k) => cases[k] === "off").map((k) => offRows.find((e) => e.symbol === k) || { symbol: k });

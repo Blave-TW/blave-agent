@@ -270,6 +270,7 @@ const mkCtx = (brokers) => {
     const UR = (venue) => ({ venues: { [venue]: {} }, ctpro_local: { route: "unreadable" }, halt: { halted: true, source: "web", reason: "desktop ui" } });
     ok("2 路徑檔讀不到、這一家是台灣期貨券商:頁首走 CTPro 那套(ctp.halt),不退回「平倉與停損停利照常執行」(補／清 shots8 必改)",
       hr(UR("capital"), null) === "ctp.halt" && hr(UR("president"), null) === "ctp.halt" && hr(UR("okx"), null) === "generic"
+      && hr(Object.assign(UR("okx"), { venues: { okx: {}, capital: {} } }), null) === "ctp.halt"   // 不只看第一家(稽核第七輪 S29)
       && hr({ venues: { capital: {} }, ctpro_local: { route: null }, halt: { halted: true, source: "web" } }, null) === "generic");
     const tam = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，到這裡。";
     const back = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。";
@@ -378,6 +379,10 @@ const mkCtx = (brokers) => {
     c.trUbKeep = (S0, id) => closes.push(["keep", id]); f3.alt.onOk();
     ok("2 〔自己處理並解除〕接 trUbKeep(credentials_remove)", J(closes.pop()) === J(["keep", "capital"]));
     f3 = F([{ key: "TMF", why: "ctpro_route_unreadable" }, { key: "MXF", why: "ctpro_lag" }]);
+    { const u5 = { id: "capital", rows: rows3, at: 1, lf: { closed: [], unclosed: [{ key: "*", why: "ctpro_route_unreadable" }] } };
+      c.fail(S, u5, rows3, new Set(), new Set(["*"]), () => {}); const f5 = c.boxes.pop();
+      ok("2 帳本沒有 CTPro 商品(key *)、送單設定讀不到:照樣出那句、次鈕換〔自己處理並解除〕(稽核第七輪 R15)",
+        J(f5.lines) === J(["ctp.ubFailPathctp.ubFailPathDo"]) && f5.alt.label === "tr.ub.keepGo", [f5.lines, f5.alt.label]); }
     ok("2 只要有一列送單設定讀不到,整個框的次鈕就換〔自己處理並解除〕", f3.alt.label === "tr.ub.keepGo" && J(f3.lines) === J(["ctp.ubFailPathctp.ubFailPathDo", "ctp.ubFail"]), [f3.lines, f3.alt.label]);
     f3 = F([{ key: "TMF", why: "ctpro_lag" }]);
     ok("2 沒有讀不到設定的列:次鈕照舊〔改由 Blave 直接平〕", f3.alt.label === "ctp.ubDirect");
@@ -480,7 +485,11 @@ const mkCtx = (brokers) => {
       await c.run("op", ["MXF", "TMF"]); const eb = c.boxes.pop();
       ok("2 好幾個商品一個一個送;擋下就停、框裡講原因(REFUSED → closeRefused)、不收框", J(sends) === J([["close", "MXF"], ["close", "TMF"]]) && c.closed === 1
         && eb && eb.lines[eb.lines.length - 1] === "ctp.closeRefused" && dom["del-scrim"].dataset.lock === undefined, [sends, eb && eb.lines]);
-      for (const [reply, key] of [[{ code: "FAILED" }, "ctp.closeLag"], [{ code: "FAILED", reason: "ctpro_queued" }, "ctp.closeShut"], [{ code: "UNCONFIRMED" }, "ctp.closeAck"],
+      // 5 秒內就跑完的 close:主行程直接回那個代碼(不是 SENT),畫面不讀 last——收盤也要講開盤後才平(稽核第七輪 R14)
+      { const send0 = c.trCtpSend; c.trCtpSend = async (op, o) => { sends.push([op, o && o.root]); return { code: "QUEUED" }; };
+        sends.length = 0; await c.run("op", ["TMF"]); const qb = c.boxes.pop(); c.trCtpSend = send0;
+        ok("2 〔關閉部位〕收盤、5 秒內就回來(主行程直接回 QUEUED):講 closeShut,不講沒平(R14)", qb && qb.lines[qb.lines.length - 1] === "ctp.closeShut", qb && qb.lines); }
+      for (const [reply, key] of [[{ code: "FAILED" }, "ctp.closeLag"], [{ code: "QUEUED" }, "ctp.closeShut"], [{ code: "UNCONFIRMED" }, "ctp.closeAck"],
         [{ code: "RESUMED" }, "ctp.closeResumed"], [{ code: "NOT_HALTED" }, "ctp.ubNotHalted"], [{ code: "FLATTEN_BUSY" }, "ctp.flattenBusy"], [{ code: "BUSY" }, "ctp.flattenBusy"]]) {
         c.reply = (root) => Object.assign({ root }, reply); sends.length = 0;
         await c.run("op", ["TMF"]); const xb = c.boxes.pop();
