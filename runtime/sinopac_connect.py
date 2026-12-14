@@ -327,7 +327,11 @@ def sim_window_open(local, now=None):
 
 def run_sim_test(local=False, push=None):
     """The simulation order, then the signing review: SIM_CHECKS production probes, SIM_CHECK_EVERY_S
-    apart, until one reads signed (spec s-review → passed, else s-notyet)."""
+    apart, until one reads signed (spec s-review → passed, else s-notyet). Outside the window nothing
+    is sent, whoever called (the dispatchers refuse SIM_CLOSED first; this is the last stop)."""
+    if not sim_window_open(local):
+        _update("sim", next_open_at=next_sim_open(local))
+        return {"sim": "closed"}
     _update("sim", status="running", reset=True)
     if push:
         push()

@@ -523,12 +523,37 @@ def _push():
     pushed.append((st["probe"].get("status"), st["sim"].get("status")))
 
 
+class _Clock:
+    """sinopac_connect's clock pinned at `t` (its window checks read time.time()); real time elsewhere."""
+
+    def __init__(self, t):
+        self.t = t
+        self.gmtime = time.gmtime
+
+    def time(self):
+        return self.t
+
+    def sleep(self, s):
+        pass
+
+
+_MON = 1763337600 - 8 * 3600  # 2025-11-17 00:00 Taipei, a Monday
+
+
+def _sim_at(t, local=False, push=None):
+    sc.time = _Clock(t)
+    try:
+        return sc.run_sim_test(local, push)
+    finally:
+        sc.time = time
+
+
 sc._run_worker = _fake_review
 _every, sc.SIM_CHECK_EVERY_S = sc.SIM_CHECK_EVERY_S, 0
 sc._update("probe", reset=True, status="failed", state="not_signed", retry_at=1)
 sc._update("sim", reset=True, status="ask")
 answers.extend(["NOT_SIGNED", "TIMEOUT", None])
-_rv = sc.run_sim_test(push=_push)
+_rv = _sim_at(_MON + 10 * 3600, push=_push)
 _pr = sc.read_status()["probe"]
 check(_rv == {"sim": "passed"} and seen == ["failed", "failed", "failed"] and "running" not in [p for p, _ in pushed]
       and [s for _, s in pushed] == ["running", "review"] and _pr["status"] == "ok" and "retry_at" not in _pr,
@@ -550,6 +575,48 @@ check([sc.sim_window_open(False, _mon + h * 3600) for h in (7, 8, 17, 18)] == [F
 check(sc.next_sim_open(False, _mon + 4 * 86400 + 19 * 3600) == _mon + 7 * 86400 + 8 * 3600
       and sc.next_sim_open(True, _mon + 7 * 3600) == _mon + 8 * 3600,
       "8 sim.next_open_at: the next weekday 08:00 Taipei")
+# run_sim_test itself sends nothing outside the window (the dispatchers refuse SIM_CLOSED first; this
+# covers any other caller): Saturday, after 20:00 on the desktop, 18:00–20:00 on a cloud host
+_sent = []
+
+
+def _fake_sim(answer):
+    def run(flag, timeout, local):
+        _sent.append((flag, local))
+        with open(sc._paths()["sim"], "w") as f:
+            json.dump(dict(answer, read_at=time.time()), f)
+        return 0 if answer.get("ok") else 2
+    return run
+
+
+sc._run_worker = _fake_sim({"ok": False, "broker_status": "Failed"})
+_closed = {}
+for name, t, local in (("sat cloud", _MON + 5 * 86400 + 10 * 3600, False), ("sat desktop", _MON + 5 * 86400 + 10 * 3600, True),
+                       ("desktop 20:30", _MON + 20 * 3600 + 1800, True), ("cloud 18:30", _MON + 18 * 3600 + 1800, False)):
+    sc._update("sim", reset=True, status="ask")
+    _rv = _sim_at(t, local)
+    _s = sc.read_status()["sim"]
+    _closed[name] = (_rv, _s["status"], _s.get("next_open_at") == sc.next_sim_open(local, t))
+check(_sent == [] and all(v == ({"sim": "closed"}, "ask", True) for v in _closed.values()),
+      "8 run_sim_test outside the window: nothing sent, sim stays as it was, next_open_at written", (_sent, _closed))
+# inside the window: sent and rejected as before; 18:00–20:00 on the desktop is still tw_ip
+sc._update("sim", reset=True, status="ask")
+_t = _MON + 10 * 3600
+_rv = _sim_at(_t)
+_s = sc.read_status()["sim"]
+check(_sent == [("--sim-test", False)] and _rv == {"sim": "rejected"} and _s["status"] == "failed"
+      and _s["state"] == "rejected" and "next_open_at" not in _s,
+      "8 in the window a rejected simulation order is rejected as before", (_sent, _rv, _s))
+sc._update("sim", reset=True, status="ask")
+_rv = _sim_at(_MON + 10 * 3600, True)
+check(_sent[1:] == [("--sim-test", True)] and _rv == {"sim": "rejected"} and sc.read_status()["sim"]["state"] == "rejected",
+      "8 desktop 10:00: a rejected simulation order is rejected (tw_ip only from 18:00)", (_sent, _rv))
+sc._update("sim", reset=True, status="ask")
+_rv = _sim_at(_MON + 18 * 3600 + 1800, True)
+check(_sent[2:] == [("--sim-test", True)] and _rv == {"sim": "tw_ip"}
+      and sc.read_status()["sim"].get("next_open_at") == _MON + 86400 + 8 * 3600,
+      "8 desktop 18:00–20:00 still sends; a rejection there is still tw_ip", (_sent, _rv))
+sc._run_worker = _real_run
 # the desktop's confirm-login: the worker gets the credentials as its first stdin line
 mode("exit:0")
 bind()
