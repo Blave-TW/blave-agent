@@ -1094,5 +1094,109 @@ ctpro_reads_again()
 cr.check_disabled("capital")
 check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy and read again: the lag row")
 
+# ── L: CTPro 沒跟上 (spec §5.5; review-e3 R11 必改 3): past the grace P2, 10 open-market minutes P1, released when caught up
+def lag_rows():
+    try:
+        return [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "lag"]
+    except FileNotFoundError:
+        return []
+
+
+_ls0, _ms0 = cr._load_state, cr.market_shut
+T0 = time.time()
+LST = {"TMF": {"target": 2, "at": T0 - 500}}
+cr._load_state = lambda: LST
+cr.market_shut = lambda: False
+if os.path.exists("manager/order_errors.json"):
+    os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+tick = [T0]
+
+
+def lagpoll(lots, began, step=11.0, on=True):
+    tick[0] += step
+    snapshot(lots, began)
+    rc._ctpro_lag_check(cr, "capital", on, now=tick[0])
+
+
+lagpoll(1, T0 - 600)
+check(not lag_rows(), "L1 a snapshot whose read began before the target was a grace old: nothing written")
+lagpoll(1, T0)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("p1") is False and lr[0].get("target") == 2 and lr[0].get("held") == 1 and lr[0].get("kind") == "ctpro_lag"
+      and "Blave_TMF" in lr[0].get("error", "") and cr.CHECK_WORDS in lr[0].get("error", ""),
+      f"L2 the target in the file a grace before the read, the account still 1 of 2, market open: one P2 row ({lr})")
+lagpoll(1, T0 + 5, step=4)
+check(len(lag_rows()) == 1, "L3 polled again within 10 s: the account is not read again, no new row")
+for i in range(1, 9):
+    lagpoll(1, T0 + 60 * i)
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()), "L4 eight minutes behind: still the one P2 row, no P1 yet")
+cr.market_shut = lambda: True
+for i in range(9, 20):
+    lagpoll(1, T0 + 60 * i)
+cr.market_shut = lambda: False
+check(not any(r.get("p1") for r in lag_rows()), "L5 the market shut: the minutes after the close are not counted (no P1)")
+lagpoll(1, T0 + 60 * 20)            # re-opened: the clock restarts its step here
+lagpoll(1, T0 + 60 * 21)
+check(not any(r.get("p1") for r in lag_rows()), "L5b back open: 9 counted minutes, still no P1")
+lagpoll(1, T0 + 60 * 22 + 30)
+lr = lag_rows()
+check(sum(1 for r in lr if r.get("p1")) == 1 and sum(1 for r in lr if not r.get("p1")) == 1,
+      f"L6 ten open-market minutes behind in the same segment: one P1 row, the P2 kept ({lr})")
+lagpoll(1, T0 + 60 * 24)
+check(sum(1 for r in lag_rows() if r.get("p1")) == 1, "L7 …and no second P1")
+rc._CTPRO_LAG.clear()               # a restarted reconciler: its rows found on disk, not written again
+lagpoll(1, T0 + 60 * 25)
+check(len(lag_rows()) == 2, "L8 a restarted reconciler finds the rows on disk: nothing written again")
+lagpoll(2, T0 + 60 * 26)
+lr = lag_rows()
+check(len(lr) == 2 and all(r.get("released") is True and r.get("filled") is True for r in lr),
+      f"L9 the account at the target on a later snapshot: both rows released (已跟上) ({lr})")
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 3, "at": T0 + 60 * 26}
+lagpoll(2, T0 + 60 * 26 + 30)
+check(not lag_rows(), "L10 a new target written less than a grace before the read: not judged yet")
+lagpoll(2, T0 + 60 * 28)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("target") == 3, f"L11 …a grace later: P2 for the new target ({lr})")
+LST["TMF"] = {"target": 4, "at": T0 + 60 * 28 + 1}
+lagpoll(2, T0 + 60 * 28 + 20)
+lr = lag_rows()
+check(lr and lr[0].get("released") is True and lr[0].get("ended") == "retarget",
+      f"L12 Blave wrote another target: the old segment's row ends (retarget), not 已跟上 ({lr})")
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 2, "at": T0}
+from lib.portfolio import _record_order_error as _roe  # noqa: E402
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "ctpro_disabled", "p1": True, "target": 2})
+lagpoll(1, T0 + 60 * 30)
+check(not lag_rows(), "L13 CTPro switched the product off (an open 停用 row): not judged as 沒跟上 (停用 > 沒跟上)")
+os.remove("manager/order_errors.json")
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "recovered_short", "p1": True, "target": 2})
+lagpoll(1, T0 + 60 * 31)
+check(not lag_rows(), "L14 an open recovered_short row: not judged as 沒跟上 either (恢復後對不上 > 沒跟上)")
+os.remove("manager/order_errors.json")
+lagpoll(1, T0 + 60 * 32)
+check(len(lag_rows()) == 1, "L15 nothing else open: P2")
+lagpoll(1, T0 + 60 * 33, on=False)
+lr = lag_rows()
+check(lr and lr[0].get("released") is True and lr[0].get("ended") == "route_off", f"L16 the route off: the row ends (route_off) ({lr})")
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+lagpoll(1, T0 + 60 * 40)
+lagpoll(1, T0 + 60 * 70)            # the machine slept 30 minutes between two snapshots
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()),
+      "L16b a 30-minute gap between two snapshots (asleep) counts one step at most: no P1")
+snapshot(1, T0 + 60 * 34, with_start=False)
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+tick[0] += 11
+rc._ctpro_lag_check(cr, "capital", True, now=tick[0])
+check(not lag_rows(), "L17 a snapshot without the worker's query start: nothing judged (S14)")
+cr._load_state, cr.market_shut = _ls0, _ms0
+check("_ctpro_lag_check(ctpro_route, venue, on)" in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read(),
+      "L18 the poll runs the lag check after the recovery check")
+
 print(f"\ncheck_ctpro_t5: {red} FAILED" if red else "\ncheck_ctpro_t5: all ok")
 sys.exit(1 if red else 0)
