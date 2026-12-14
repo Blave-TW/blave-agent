@@ -339,6 +339,14 @@ const mkCtx = (brokers) => {
     c.rep.order_errors = [off("TMF", 10), off("MXF", 11)];
     u.lf = { closed: ["TMF"], unclosed: [{ key: "MXF", why: "ctpro_disabled" }] };
     c.fail(S, u, u.rows, new Set(["TMF"]), new Set(["MXF"]), () => {}); fb = c.boxes.pop();
+    c.rep.order_errors = [];
+    u.lf = { closed: [], unclosed: [{ key: "TMF", why: "ctpro_disabled" }, { key: "MXF", why: "ctpro_lag" }] };
+    { c.fail(S, u, u.rows, new Set(), new Set(["TMF", "MXF"]), () => {}); const f25 = c.boxes.pop();
+      ok("2 flatten 說停用(why ctpro_disabled)但停用列不在:照停用講(稽核第六輪 S25)", J(f25.lines) === J(['ctp.alertOff{"file":"Blave_TMF","prod":"tr.txfProd.tmf"}', "ctp.ubFail"])
+        && f25.lead.rows.find((r) => r[0] === "TMF")[1].text === "ctp.offCt", [f25.lines, f25.lead.rows]); }
+    c.rep.order_errors = [off("TMF", 10), off("MXF", 11)];
+    u.lf = { closed: ["TMF"], unclosed: [{ key: "MXF", why: "ctpro_disabled" }] };
+    c.fail(S, u, u.rows, new Set(["TMF"]), new Set(["MXF"]), () => {}); fb = c.boxes.pop();
     ok("2 兩個檔都停用、其中一個已經平掉:停用句只點名還沒平的那個", J(fb.lines) === J(['ctp.alertOff{"file":"Blave_MXF","prod":"tr.txfProd.mxf"}']), fb.lines);
     // 七種情況:每個沒平的商品照它的情況一句、列上狀態跟著換,好幾種照順序各一句
     c.rep.order_errors = [];
@@ -385,6 +393,10 @@ const mkCtx = (brokers) => {
       u.busyBack = false;
       alt.disabled = false; lastBack = { code: "NOT_HALTED" }; await c.dirRun(S, u, u.rows);
       { const nb = c.boxes.pop(); ok("2 S18 解除流程裡 back 被擋成 NOT_HALTED:不叫人暫停,講解除流程還沒停住(待設計)", nb && nb.lines.indexOf("ctp.ubNotHalted") >= 0 && nb.lines.indexOf("ctp.needPause") < 0, nb && nb.lines); }
+      c.paused = false; alt.disabled = false; lastBack = { code: "MISMATCH", rows: [] }; await c.dirRun(S, u, u.rows);
+      { const nb = c.boxes.pop(); ok("2 S26 這次是 Blave 先替用戶暫停、改回又被擋:擋下那句後面接 ctp.ubPausedNote", nb && /ctp\.ubPausedNote$/.test(nb.lines[nb.lines.length - 1]), nb && nb.lines); }
+      c.paused = true; alt.disabled = false; lastBack = { code: "MISMATCH", rows: [] }; await c.dirRun(S, u, u.rows);
+      { const nb = c.boxes.pop(); ok("2 S26 本來就暫停著(沒替他按):不出那句", nb && !/ubPausedNote/.test(nb.lines.join("|")), nb && nb.lines); }
       alt.disabled = false; lastBack = { code: "FLATTEN_BUSY" }; await c.dirRun(S, u, u.rows);
       { const nb = c.boxes.pop(); ok("2 平倉還在跑(FLATTEN_BUSY):框裡講平倉還在跑、不平倉", nb && nb.lines.indexOf("ctp.flattenBusy") >= 0 && closes.length === 0, nb && nb.lines); }
       c.pollBoom = true; alt.disabled = false;
@@ -454,6 +466,13 @@ const mkCtx = (brokers) => {
       await c.run("op", ["MXF", "TMF"]); const eb = c.boxes.pop();
       ok("2 好幾個商品一個一個送;擋下就停、框裡講原因(REFUSED → closeRefused)、不收框", J(sends) === J([["close", "MXF"], ["close", "TMF"]]) && c.closed === 1
         && eb && eb.lines[eb.lines.length - 1] === "ctp.closeRefused" && dom["del-scrim"].dataset.lock === undefined, [sends, eb && eb.lines]);
+      for (const [reply, key] of [[{ code: "FAILED" }, "ctp.closeLag"], [{ code: "FAILED", reason: "ctpro_queued" }, "ctp.closeShut"], [{ code: "UNCONFIRMED" }, "ctp.closeAck"],
+        [{ code: "RESUMED" }, "ctp.closeResumed"], [{ code: "NOT_HALTED" }, "ctp.ubNotHalted"], [{ code: "FLATTEN_BUSY" }, "ctp.flattenBusy"], [{ code: "BUSY" }, "ctp.flattenBusy"]]) {
+        c.reply = (root) => Object.assign({ root }, reply); sends.length = 0;
+        await c.run("op", ["TMF"]); const xb = c.boxes.pop();
+        ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", xb && xb.lines[xb.lines.length - 1] === key, xb && xb.lines);
+      }
+      ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note)", J(box.lines.slice(-1)) === J(["ctp.close2"]));
       c.CTP.busyClose = true; sends.length = 0; await c.run("op", ["TMF"]);
       ok("2 已經在跑再按不重送", sends.length === 0); c.CTP.busyClose = false;
       const b0 = dom["tr-ctp-close"]; b0.remove = () => { act.kids.splice(act.kids.indexOf(b0), 1); delete dom["tr-ctp-close"]; };

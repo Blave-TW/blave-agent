@@ -2721,13 +2721,33 @@ msgstr "關閉部位"
 msgid "ctp.close1"
 msgstr "口數檔改成 0，CTPro 會平掉{rows}。"
 
-# 〔關閉部位〕確認框 ②(第 0 關;review-e3 A)
+# 〔關閉部位〕確認框 ②(第 0 關,主墨;R12 定稿)
 msgid "ctp.close2"
-msgstr "CTPro 要在「交易進行中」才會平。"
+msgstr "按下後，回 CTPro 打開「交易進行中」，它才會照 0 平掉。"
 
 # 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
 msgstr "有策略程式正在跑這個商品，停掉再按一次。"
+
+# 〔關閉部位〕回來:寫了 0、CTPro 還沒平(FAILED;R12 定稿)
+msgid "ctp.closeLag"
+msgstr "口數檔已寫 0，CTPro 還沒平。打開「交易進行中」後，再按一次「關閉部位」。"
+
+# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;R12 定稿)
+msgid "ctp.closeShut"
+msgstr "口數檔已寫 0，現在收盤，CTPro 開盤後才會平。"
+
+# 〔關閉部位〕回來:沒收到結果(UNCONFIRMED;R12 定稿)
+msgid "ctp.closeAck"
+msgstr "沒收到結果，不確定口數檔是不是 0。再按一次「關閉部位」。"
+
+# 直接平:改回前替用戶按了暫停、改回又被擋時接在擋下那句後面(稽核第六輪 S26;R12 定稿)
+msgid "ctp.ubPausedNote"
+msgstr "已替你暫停下單。"
+
+# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED;稽核第六輪 S23;待設計)
+msgid "ctp.closeResumed"
+msgstr "下單在 CTPro 平完前恢復了，Blave 沒再等。先暫停下單再按一次。"
 
 # 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
 msgid "ctp.ubFailTitleN"

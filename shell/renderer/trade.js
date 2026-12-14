@@ -3684,7 +3684,7 @@ function trCtpCloseAsk(opener, err) {
     ok: t("ctp.closeTitle"), onOk: () => {}, stay: true,
     alt: { label: t("ctp.closeTitle"), danger: true, stay: true, onOk: () => trCtpCloseRun(opener, roots) } });
 }
-const TR_CTP_CLOSE_ERR = { FAILED: "ctp.ubFail", UNCONFIRMED: "ctp.ubFailAck", REFUSED: "ctp.closeRefused", NOT_HALTED: "ctp.ubNotHalted", FLATTEN_BUSY: "ctp.flattenBusy", BUSY: "ctp.flattenBusy" };
+const TR_CTP_CLOSE_ERR = { QUEUED: "ctp.closeShut", RESUMED: "ctp.closeResumed", FAILED: "ctp.closeLag", UNCONFIRMED: "ctp.closeAck", REFUSED: "ctp.closeRefused", NOT_HALTED: "ctp.ubNotHalted", FLATTEN_BUSY: "ctp.flattenBusy", BUSY: "ctp.flattenBusy" };
 // 一個一個商品送 close、等結果(最多 330 秒);跑的時候框鎖住(同直接平),次鈕換等待樣式。平完收框;擋下或沒平在框裡講
 async function trCtpCloseRun(opener, roots) {
   if (CTP.busyClose) return;
@@ -3703,7 +3703,8 @@ async function trCtpCloseRun(opener, roots) {
         while (Date.now() < until) {
           await new Promise((res) => setTimeout(res, 1500)); await trPoll();
           const c = trCtpInfo(trReport()), l = c && c.last && c.last.close;
-          if (l && l.root === root && l.code !== "RUNNING" && (l.at || 0) * 1000 >= at - 2000) { code = l.code; break; }
+          // 收盤沒平:runtime 帶 close_row 的 reason(ctpro_queued),講開盤後才平(R12)
+          if (l && l.root === root && l.code !== "RUNNING" && (l.at || 0) * 1000 >= at - 2000) { code = l.code === "FAILED" && l.reason === "ctpro_queued" ? "QUEUED" : l.code; break; }
         }
       }
       if (code !== "OK" && code !== "NO_POSITION") { bad = code || "FAILED"; break; }
@@ -6726,6 +6727,7 @@ function trCtpUbCase(lf, root, offRoots) {
   if (offRoots.indexOf(root) >= 0) return "off";
   if (!lf) return "ack";
   const e = (lf.unclosed || []).find((x) => x && trCanonKey(String(x.key || "")).replace(/@spot$/, "") === root) || {};
+  if (e.why === "ctpro_disabled") return "off";   // 停用列被擠掉或還沒偵測到:flatten 自己說是停用,照停用講(稽核第六輪 S25)
   if (e.why === "ctpro_write") return "write";
   if (e.why === "ctpro_route_unreadable") return "path";
   if ((lf.unconfirmed || []).indexOf(root) >= 0 || e.why === "unconfirmed") return "ack";
@@ -6748,7 +6750,9 @@ function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
   };
   const present = TR_CTP_FAIL.map((f) => f[0]).filter((c) => open.some((k) => cases[k] === c));
   // ctWarn:直接平等不到 back 的結果,路徑可能已經切回——〔重新檢查〕前先講關 CTPro(不然兩邊都平)
-  const lines = (u.ctWarn === true ? [t("ctp.back1")] : []).concat(present.map((c) => (c === "off" ? trCtproOffText(offRows)
+  // 停用句點名每個停用的商品(停用列不在的那幾個照商品補一列)
+  const offAll = open.filter((k) => cases[k] === "off").map((k) => offRows.find((e) => e.symbol === k) || { symbol: k });
+  const lines = (u.ctWarn === true ? [t("ctp.back1")] : []).concat(present.map((c) => (c === "off" ? trCtproOffText(offAll)
     : c === "path" ? t("ctp.ubFailPath") + (LANG === "zh" ? "" : " ") + t("ctp.ubFailPathDo") : t(TR_CTP_FAIL_LINE[c]))));
   const n = unclosed.size - (unclosed.has("*") ? 1 : 0);
   // 標題:只剩未確認(n=0)用沒有數字的那一個(同非 CTPro 的 tr.ub.failTitleN)
@@ -6779,10 +6783,10 @@ async function trCtpUbDirectRun(S, u, rows) {
   // 鎖住時鈕換等待樣式(review-e3 必改 10,同〔平倉中…〕):aria-disabled、焦點留在鈕上、念一次
   const alt = $("del-alt"); alt.disabled = true; alt.textContent = t("ctp.backing"); alt.setAttribute("aria-disabled", "true"); srSay(t("ctp.backing"));
   const sc = $("del-scrim"); sc.dataset.lock = "1"; $("del-cancel").disabled = true; $("del-close").disabled = true;
-  let code = null, back = null, late = false;
+  let code = null, back = null, late = false, pausedHere = false;
   try {
     // 下單沒停(按過〔啟動下單〕、或解除流程撤了自己的暫停):runtime 的 back 要有暫停才放行——先送一次暫停,再改回(要平倉並解除的人本來就要停)
-    if (!trCtpPaused(trReport())) { await trSend(S, "halt", { reason: "desktop ui" }); await trPoll(); }
+    if (!trCtpPaused(trReport())) { pausedHere = true; await trSend(S, "halt", { reason: "desktop ui" }); await trPoll(); }
     const r = await trCtpSend("back");
     code = r && r.code;
     if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
@@ -6806,7 +6810,8 @@ async function trCtpUbDirectRun(S, u, rows) {
   const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];
   const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ")
     : code === "NOT_HALTED" ? t("ctp.ubNotHalted") : trCtpErrText(code || "FAILED");   // 解除流程裡用戶不會去按暫停(S18)
-  trCtpUbDirect(S, u, rows, err);
+  // 改回前替用戶按了暫停、改回又被擋:下單停在暫停,框裡要講(稽核第六輪 S26)
+  trCtpUbDirect(S, u, rows, pausedHere ? err + (LANG === "zh" ? "" : " ") + t("ctp.ubPausedNote") : err);
 }
 
 /* ── 總覽:PnL 條 + 權益曲線 + 事件時間軸 ─────────────────────────

@@ -2698,13 +2698,33 @@ msgstr "Close Positions"
 msgid "ctp.close1"
 msgstr "Blave sets the lot files to 0, and CTPro closes {rows}."
 
-# 〔關閉部位〕確認框 ②(第 0 關;review-e3 A)
+# 〔關閉部位〕確認框 ②(第 0 關,主墨;R12 定稿)
 msgid "ctp.close2"
-msgstr "CTPro closes them only while on “交易進行中” (trading on)."
+msgstr "After you press it, turn “交易進行中” (trading on) back on in CTPro so it closes to 0."
 
 # 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
 msgstr "A strategy program is trading this product. Stop it, then try again."
+
+# 〔關閉部位〕回來:寫了 0、CTPro 還沒平(FAILED;R12 定稿)
+msgid "ctp.closeLag"
+msgstr "The lot file says 0, but CTPro hasn’t closed it. Turn “交易進行中” (trading on) on, then press Close Positions again."
+
+# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;R12 定稿)
+msgid "ctp.closeShut"
+msgstr "The lot file says 0. The market is closed, so CTPro closes it after the open."
+
+# 〔關閉部位〕回來:沒收到結果(UNCONFIRMED;R12 定稿)
+msgid "ctp.closeAck"
+msgstr "Blave got no result, so the lot file may not say 0. Press Close Positions again."
+
+# 直接平:改回前替用戶按了暫停、改回又被擋時接在擋下那句後面(稽核第六輪 S26;R12 定稿)
+msgid "ctp.ubPausedNote"
+msgstr "Blave paused trading for you."
+
+# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED;稽核第六輪 S23;待設計)
+msgid "ctp.closeResumed"
+msgstr "Trading resumed before CTPro closed it, so Blave stopped waiting. Pause trading, then try again."
 
 # 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
 msgid "ctp.ubFailTitleN"
