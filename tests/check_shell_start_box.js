@@ -19,7 +19,7 @@ if (!okClick) throw new Error("找不到主鈕的 click");
 // ---- 假 DOM(只夠 confirmBox 用) ----
 function El(tag) { this.tag = tag; this.kids = []; this.attrs = {}; this.on = {}; this.cls = new Set(); this.hidden = false; this.disabled = false; this.text = ""; this.dataset = {}; }
 Object.assign(El.prototype, {
-  appendChild(k) { this.kids.push(k); return k; }, append(...k) { k.forEach((x) => this.kids.push(x)); },
+  appendChild(k) { this.kids.push(k); if (k instanceof El) k.parentNode = this; return k; }, append(...k) { k.forEach((x) => { this.kids.push(x); if (x instanceof El) x.parentNode = this; }); },
   setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
   addEventListener(k, f) { (this.on[k] = this.on[k] || []).push(f); }, focus() { El.focus = this; }, querySelector() { return new El("x"); },
   querySelectorAll(sel) { const tags = sel.split(",").map((x) => x.trim()); return this.all().filter((n) => tags.includes(n.tag)); },
@@ -578,8 +578,8 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       const reuse = cls(w, "cf-reuse"), o2 = optsOf(w);
       ok("§3.1 金額還在:〔啟動下單〕開的是啟動框,計畫句下多一行「沿用解除連接前的金額 · 名 金額」＋〔改金額〕;只列有金額的那支",
         w.open() && !!reuse && /^tr\.reuse\.unbind · trend 500 USDT /.test(reuse.textContent) && reuse.textContent.indexOf("grid") < 0 && /tr\.reuse\.edit$/.test(reuse.textContent), reuse && reuse.textContent);
-      ok("§3.1 清過帳本(unbind_clears_book):對帳快照的帳本還是解除前那份,補齊列不準 → 停用、講 tr.opt.catchAfterSave,預選等新訊號、主鈕可按",
-        o2[0].input.disabled === true && o2[0].d.textContent === "tr.opt.catchAfterSave" && o2[1].input.checked === true && w.okb.disabled === false && w.okb.textContent === "tr.startWait");
+      ok("§3.1 清過帳本(unbind_clears_book):對帳快照的帳本還是解除前那份,補齊列不準 → 停用、講 tr.opt.catchBookReset(設計複看定稿),預選等新訊號、主鈕可按",
+        o2[0].input.disabled === true && o2[0].d.textContent === "tr.opt.catchBookReset" && o2[1].input.checked === true && w.okb.disabled === false && w.okb.textContent === "tr.startWait");
       await w.press(); await flush();
       ok("§3.1 按主鈕:先送 amounts(金額照原樣,含金額 0 那支)、ack 成功再送 resume_wait;本機對帳器沒在跑再補 restart_reconciler;框關、記 start_reroute",
         J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]) && J(w.args[0]) === J({ amounts: { trend: 500, grid: 0 } }) && !w.open() && w.env.tracked.includes("start_reroute")
@@ -619,7 +619,7 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       const ins = inputs(w);
       ok("§3.1〔改金額〕:框不換、那一行換成每支一格(原值帶入,0 留空),焦點落在第一格;記 amt_inline_start",
         w.open() && !cls(w, "cf-reuse") && ins.length === 2 && ins[0].value === "500" && ins[1].value === "" && El.focus === ins[0] && w.env.tracked.includes("amt_inline_start"));
-      ok("§3.1 改過金額:補齊的單列不準 → 停用講 catchAfterSave、預選等新訊號", optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchAfterSave" && optsOf(w)[1].input.checked);
+      ok("§3.1 改過金額(清過帳本那一態):補齊停用、原因照舊講帳本清過(catchBookReset)、預選等新訊號", optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchBookReset" && optsOf(w)[1].input.checked);
       ins[0].value = "12abc"; ins[0].on.input[0]();
       ok("看不懂的字:主鈕停用、那一格 aria-invalid", w.okb.disabled === true && ins[0].getAttribute("aria-invalid") === "true");
       ins[0].value = "800"; ins[0].on.input[0](); ins[1].value = "1,200"; ins[1].on.input[0]();
@@ -644,11 +644,14 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       ok("§3.2 設定金額框:標題 po.goAmounts、每支一格(空白)、焦點在第一格;補齊停用講 catchAfterSave、預選等新訊號;主鈕「存金額並啟動」但一格都沒填前停用",
         w.open() && $("del-title").textContent === "po.goAmounts" && ins.length === 2 && ins.every((x) => x.value === "") && El.focus === ins[0]
         && optsOf(w)[0].input.disabled && optsOf(w)[1].input.checked && w.okb.textContent === "tr.setup.ok" && w.okb.disabled === true);
+      const zl = $("ss-zero");
+      ok("設計複看 parity:合計 0 時「至少一支策略要填大於 0 的金額。」常駐在金額格下方,停用的主鈕 aria-describedby 指它", zl.textContent === "tr.setup.zero" && zl.parentNode && zl.parentNode.hidden === false && w.okb.getAttribute("aria-describedby") === "ss-zero");
       ins[1].value = "300"; ins[1].on.input[0]();
+      ok("…填了金額:那一句收起、主鈕可按、不再指它", zl.parentNode.hidden === true && w.okb.disabled === false && w.okb.getAttribute("aria-describedby") === null);
       await w.press(); await flush();
       ok("…填了一格:先存 {trend:0, grid:300} 再 resume_wait;設定框不記 start_reroute", J(w.args[0]) === J({ amounts: { trend: 0, grid: 300 } }) && J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]) && !w.env.tracked.includes("start_reroute"), [w.args, w.sent]); }
     { const w = rw({ reroute: false, rep: { unbind_clears_book: true } });
-      ok("§9 路由已經補上、但清過帳本還沒重新啟動(trBookReset):照樣開這個框,補齊停用、不出沿用那一行", w.open() && !cls(w, "cf-reuse") && optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchAfterSave");
+      ok("§9 路由已經補上、但清過帳本還沒重新啟動(trBookReset):照樣開這個框,補齊停用(catchBookReset)、不出沿用那一行", w.open() && !cls(w, "cf-reuse") && optsOf(w)[0].input.disabled && optsOf(w)[0].d.textContent === "tr.opt.catchBookReset");
       await w.press(); await flush();
       ok("…不再存一次金額,只送啟動", J(w.sent) === J(["resume_wait", "restart_reconciler"]), w.sent); }
     { const w = rw({ plan: (m) => { const n = Object.keys(m || {}).filter((k) => m[k] > 0); return n.length ? "plan:" + n.map((k) => k + "=" + m[k]).join(",") : null; } });

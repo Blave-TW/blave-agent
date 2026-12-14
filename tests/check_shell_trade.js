@@ -1043,7 +1043,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), hc = hs \? trLeadCut\(hs\.text\) : null;\n\s*p = !hs \? P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\) : hc\[0\] === t\("tr\.halted"\) \? P\(w, w, hc\[1\]\) : P\(w, null, hs\.text\); p\.tip = hs \? hs\.tip : null; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? \(H && trSelfOrdering\(r\) \? "tr\.restartStoppedLocalZH" : "tr\.restartStoppedLocalZ"\) : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\);\n\s*p = hs \? P\(w, null, hs\.text\) : P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\); p\.tip = hs \? hs\.tip : null; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? \(H && trSelfOrdering\(r\) \? "tr\.restartStoppedLocalZH" : "tr\.restartStoppedLocalZ"\) : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
       && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -3472,11 +3472,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const got = Object.fromEntries(Object.entries(T).map(([k, v]) => [k, [v[0], v[1]]]));
     const E = {
       run: [Z("tr.s.on"), ""], runLots: [Z("tr.s.on"), Z("tr.presAwake", { n: 2 })], runZ: [Z("tr.s.on"), Z("tr.runningZ").split(" · ")[1]],
-      halt: [Z("tr.halted"), Z("tr.head.pausedKeep").split(" · ")[1]], unc: [Z("tr.cloud.mayTrade"), Z("tr.cloud.restartUnconfirmed")],
+      halt: [Z("tr.halted"), Z("tr.head.pausedKeep")], unc: [Z("tr.cloud.mayTrade"), Z("tr.cloud.restartUnconfirmed")],
       offLast: [Z("tr.s.off"), Z("tr.lastRun", { t: "11/24 09:12" })], offNever: [Z("tr.s.off"), ""],
       died: [Z("tr.s.died"), Z("tr.died", { t: "11/24 09:12" })], pend: [Z("tr.stopping"), ""],
-      failHalt: [Z("cx.failShort") + " · " + Z("tr.halted"), Z("cx.failShort") + " · " + Z("tr.head.pausedKeep").split(" · ")[1]],
-      cloudHalt: [Z("tr.halted"), Z("tr.head.pausedKeep").split(" · ")[1]], cloudStop: [Z("side.stopped"), ""], noAcct: ["", Z("tr.noAccount")], boot: [Z("tr.presBooting"), ""] };
+      failHalt: [Z("cx.failShort") + " · " + Z("tr.halted"), Z("cx.failShort") + " · " + Z("tr.head.pausedKeep")],
+      cloudHalt: [Z("tr.halted"), Z("tr.head.pausedKeep")], /* 頁首簡化(設計複看必改 3):一行的那幾態整句照寫,句首的「已暫停」不拆掉 */ cloudStop: [Z("side.stopped"), ""], noAcct: ["", Z("tr.noAccount")], boot: [Z("tr.presBooting"), ""] };
     ok("§2.3 逐態:頂列詞與標題下看得到的那一段(執行中／在倉／Z／已暫停／可能仍在下單／尚未啟動兩種／異常停止整句／過場／串接失敗＋已暫停／雲端已暫停／已停機／沒連帳戶)",
       Object.keys(E).every((k) => J(got[k]) === J(E[k])), J(Object.keys(E).filter((k) => J(got[k]) !== J(E[k])).map((k) => [k, got[k], E[k]])));
     ok("§2.3 已自動暫停:頂列「已自動暫停」、標題下只剩原因(不以狀態詞開頭);整句仍是「已自動暫停 · 原因」(讀屏與 title 用)",

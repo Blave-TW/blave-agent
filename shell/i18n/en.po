@@ -3244,7 +3244,7 @@ msgid "env.st.none"
 msgstr "Not started"
 
 msgid "env.st.autoPaused"
-msgstr "Auto-paused"
+msgstr "Paused"
 
 msgid "env.st.sending"
 msgstr "Sending a command"
@@ -9785,6 +9785,9 @@ msgstr "The {syms} position on the account now counts as yours. Catching up may 
 msgid "tr.opt.catchAfterSave"
 msgstr "Orders are listed once the amounts are saved."
 
+msgid "tr.opt.catchBookReset"
+msgstr "The book was cleared on disconnect, so there are no catch-up orders to list."
+
 msgid "tr.setup.ok"
 msgstr "Save and Start"
 
@@ -9795,7 +9798,7 @@ msgid "tr.reroute.half"
 msgstr "Amounts saved, but the start didn’t go through: {why}"
 
 msgid "tr.reroute.halfNotSent"
-msgstr "Amounts saved, but the start command didn’t go through. Press again to send only the start."
+msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."
 
 msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."

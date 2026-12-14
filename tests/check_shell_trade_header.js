@@ -107,8 +107,8 @@ ok("〔設定金額〕在本頁開框:trSetupGo 成立時頁首鈕換 po.goAmoun
   /const setupGo = trSetupGo\(state, zv, pend\);\n  if \(setupGo\) \{ zg\.btn = "po\.goAmounts"; zg\.fill = true; zg\.zc = "setup"; zg\.reason = null; \}/.test(head)
   && /if \(TR\.pending \|\| \(TR\.ub && TR\.ub\.state === "run"\) \|\| \(from && from\.disabled\)\) return;\n\s*trackFeature\("amt_inline_setup"\);\n\s*if \(typeof presFirstGate === "function"\) presFirstGate\(\(\) => trAskSaveStart\(from, "setup"\), from\); else trAskSaveStart\(from, "setup"\);/.test(cutF("trZGo")));
 ok("狀態句的 tooltip:title＋可聚焦(過場中不掛);頂列執行中掛上次對帳",
-  /if \(hp\.tip && !TR\.pending && !alc\) \{ tx\.title = hp\.tip; tx\.tabIndex = 0; tx\.classList\.add\("has-tip"\); \}/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
-  && /const hs = trHeadSimple\(r, TR\.acctDone\), hc = hs \? trLeadCut\(hs\.text\) : null;\n\s*p = !hs \? P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\) : hc\[0\] === t\("tr\.halted"\) \? P\(w, w, hc\[1\]\) : P\(w, null, hs\.text\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
+  /if \(hp\.tip && !TR\.pending\) \{ const hw = t\("tr\.halted"\), f0 = tx\.firstChild;\n\s*if \(f0 && f0\.nodeType === 3 && f0\.nodeValue\.indexOf\(hw\) === 0\) \{ const s0 = trEl\("span", "has-tip", hw\); s0\.title = hp\.tip; s0\.tabIndex = 0;/.test(head) && /tbTip = trRecTip\(state, hr\)/.test(head)
+  && /const hs = trHeadSimple\(r, TR\.acctDone\);\n\s*p = hs \? P\(w, null, hs\.text\) : P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\); p\.tip = hs \? hs\.tip : null;/.test(cutF("trStateParts")));
 ok("啟動下單框:路由空著又有金額(trReroute)、這一輪還沒存過,或清過帳本還沒重新啟動(trBookReset)→ 開先存再啟動的框;一般的框也在框裡等 ack(trSaveStart)",
   /if \(\(trReroute\(r\) && !trRerouted\(TR\)\) \|\| trBookReset\(r\)\) \{ trAskSaveStart\(opener, "reroute"\); return; \}/.test(cutF("trAskStart"))
   && /return trSaveStart\(TR, \{ sending: null, cmd, how,/.test(cutF("trAskStart")) && !/trRun\(/.test(cutF("trAskStart")));
@@ -140,6 +140,7 @@ ok("頁首失敗句只換原因那一段:狀態詞與後果照留(vis 的第一�
   const g = (blk, k) => (blk.match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1];
   const ZH = { "tr.head.pausedAll": "已暫停，停損也不執行", "tr.head.pausedAllZ": "已暫停，停損也不執行 · 還沒有策略設定金額", "tr.head.pausedKeep": "已暫停 · 不開新倉，平倉停損照常",
     "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.selfOnly": "已暫停 · 你的策略程式下的單也被擋著", "tr.head.stopTip": "交易所上的停損單照常有效。",
-    "tr.reuse.unbind": "沿用解除連接前的金額", "tr.reuse.edit": "改金額", "tr.setup.ok": "存金額並啟動", "tr.reroute.half": "金額已存，啟動沒有成功：{why}" };
+    "tr.reuse.unbind": "沿用解除連接前的金額", "env.st.autoPaused": "已暫停", "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。",
+    "tr.setup.zero": "至少一支策略要填大於 0 的金額。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.reuse.saved": "沿用已存的金額", "tr.reuse.edit": "改金額", "tr.setup.ok": "存金額並啟動", "tr.reroute.half": "金額已存，啟動沒有成功：{why}" };
   ok("spec §7、§3 的句子逐字(zh),en 也都有", Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

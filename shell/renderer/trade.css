@@ -1052,3 +1052,5 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .cf-amt-row > .cf-in-unit { color: var(--ink-3); }
 /* 框裡送出的指令失敗那一句:light 照 cf-block 的 --color-redText;dark 在框身上 redText 對比不夠(3.97:1),換 redBlack(設計實作審查必改 2) */
 [data-theme="dark"] #del-body .cf-err { color: var(--color-redBlack); }
+/* 自動下單頁的標題只是程式移焦的落點(tabindex=-1:停用的鈕放掉焦點時交給它),不是可操作的元件:不畫焦點框(設計複看必改 1) */
+.main-head-name[tabindex="-1"]:focus-visible { outline: none; }

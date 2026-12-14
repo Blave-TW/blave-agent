@@ -2636,10 +2636,9 @@ function trStateParts(state) {
     // 解除連接後又連回來、金額全是 0:對帳器被停掉的樣子像剛重開,但這是暫停、要講停損也不跑(spec trade-header-simplify §7),不落「尚未啟動」
     if (!ask && !done && trAppRestartQuiet(r) && !(trHeadSimple(r, TR.acctDone) && /^exchange unbound/.test(String((r.halt && r.halt.reason) || "")))) p = P(t("tr.s.off"), t("tr.notStarted"));
     else { const w = ask ? t("env.st.autoPaused") : done || rk || envHeadWord(state, TR.st) !== "env.st.autoPaused" ? t("tr.halted") : t("env.st.autoPaused");
-      /* 一行的那幾態(trHeadSimple):「已暫停 · 原因」照舊拆成狀態詞＋原因(頂列講了狀態詞,標題下只留原因);
-         「已暫停，停損也不執行(· 原因)」的後果黏在狀態詞上,拆了就掉,整句放 tail */
-      const hs = trHeadSimple(r, TR.acctDone), hc = hs ? trLeadCut(hs.text) : null;
-      p = !hs ? P(w, w, trHaltReasonText(r, TR.acctDone)) : hc[0] === t("tr.halted") ? P(w, w, hc[1]) : P(w, null, hs.text); p.tip = hs ? hs.tip : null; } }
+      // 一行的那幾態(trHeadSimple):整句放 tail,狀態詞「已暫停」照寫在句首(同網頁,設計複看必改 3),後果黏在它後面不拆
+      const hs = trHeadSimple(r, TR.acctDone);
+      p = hs ? P(w, null, hs.text) : P(w, w, trHaltReasonText(r, TR.acctDone)); p.tip = hs ? hs.tip : null; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
@@ -2959,7 +2958,10 @@ function trPaintHead() {
   desc.classList.toggle("fail", failStop);
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
   // 不改決定的說明掛在狀態句上(spec trade-header-simplify §2-4:title＋可聚焦);會停下的保護(停損不執行)照舊寫在句子裡
-  if (hp.tip && !TR.pending && !alc) { tx.title = hp.tip; tx.tabIndex = 0; tx.classList.add("has-tip"); }
+  // 虛線只畫在句首的狀態詞「已暫停」上(設計複看必改 2);句首不是它就只掛 title
+  if (hp.tip && !TR.pending) { const hw = t("tr.halted"), f0 = tx.firstChild;
+    if (f0 && f0.nodeType === 3 && f0.nodeValue.indexOf(hw) === 0) { const s0 = trEl("span", "has-tip", hw); s0.title = hp.tip; s0.tabIndex = 0; f0.nodeValue = f0.nodeValue.slice(hw.length); tx.insertBefore(s0, f0); }
+    else tx.title = hp.tip; }
   trPaintMismatch(state === "halted" && !TR.pending ? trHaltMismatch(hr) : null);
   // 帶著出口的句子(「請重開 Blave」「按『啟動下單』重新開始」)不能被截斷:這時候狀態行可以換行
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——
@@ -3633,9 +3635,13 @@ function trAskSaveStart(opener, mode, st) {
   const sendingNow = () => (saved ? null : edit ? Object.fromEntries(names.map((n) => [n, parseOf(n, edit[n]) || 0])) : Object.assign({}, stored));
   const editBad = () => (edit ? (names.some((n) => parseOf(n, edit[n]) == null) ? "bad" : names.some((n) => parseOf(n, edit[n]) > 0) ? null : "zero") : null);
   const redraw = (x) => { if (delCtx) delCtx.acted = true; trAskSaveStart(opener, mode, Object.assign({ edit }, x)); };
+  // 金額格的狀態 → 主鈕:看不懂的字或合計 0 都停用;合計 0 那句只在合計 0 時出,主鈕的 aria-describedby 指它
+  const zeroPaint = () => { const why = editBad(), z = $("ss-zero"); $("del-ok").disabled = !!why;
+    if (z && z.parentNode) z.parentNode.hidden = why !== "zero";
+    if (why === "zero") $("del-ok").setAttribute("aria-describedby", "ss-zero"); else $("del-ok").removeAttribute("aria-describedby"); };
   const listable = !edit && !clears && !setup, plan0 = listable ? trCatchPlan(r) : null, recomputing = trRecomputing(r), read = trHasAccount(r) && !trPosUnknown(r);
   const catchOff = !listable || recomputing || !plan0;
-  const catchWhy = !listable ? t("tr.opt.catchAfterSave") : recomputing ? t("tr.cloud.recomputing") : !read ? t("tr.opt.catchNeedRead") : t("tr.opt.catchComputing");
+  const catchWhy = clears && !setup ? t("tr.opt.catchBookReset") : !listable ? t("tr.opt.catchAfterSave") : recomputing ? t("tr.cloud.recomputing") : !read ? t("tr.opt.catchNeedRead") : t("tr.opt.catchComputing");
   const preCatch = !catchOff && !o.changed && read && trBookFresh(r) && plan0.n > 0 && !stack.length, pre = preCatch ? "catch" : "wait";
   const press = (cmd, how) => () => {
     const why = editBad(); if (why) { redraw({ err: t(why === "bad" ? "tr.badAmount" : "tr.setup.zero") }); return; }
@@ -3659,12 +3665,13 @@ function trAskSaveStart(opener, mode, st) {
     names.forEach((n, i) => {
       const row = trEl("div", "cf-amt-row"), lab = trEl("label", "", trDisplay(n)), inp = trEl("input", "amt-in"), un = unitOf(n);
       inp.id = "ss-in-" + i; lab.htmlFor = inp.id; inp.type = "text"; inp.inputMode = trRowIsLot(n) ? "numeric" : "decimal"; inp.autocomplete = "off"; inp.spellcheck = false; inp.placeholder = "0"; inp.value = edit[n] || "";
-      inp.addEventListener("input", () => { edit[n] = inp.value; inp.setAttribute("aria-invalid", parseOf(n, inp.value) == null ? "true" : "false"); planPaint(); if (delCtx && delCtx.ssBox) $("del-ok").disabled = !!editBad(); });
+      inp.addEventListener("input", () => { edit[n] = inp.value; inp.setAttribute("aria-invalid", parseOf(n, inp.value) == null ? "true" : "false"); planPaint(); if (delCtx && delCtx.ssBox) zeroPaint(); });
       inp.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) e.preventDefault(); });   // 動錢的框:Enter 不等於按主鈕
       row.append(lab, inp); if (un) row.appendChild(trEl("span", "cf-in-unit", un)); box.appendChild(row);
     });
     lines.push(box);
   }
+  if (edit) { const zl = trEl("span", "cf-zero", t("tr.setup.zero")); zl.id = "ss-zero"; lines.push(zl); }   // 合計 0 時常駐在金額格下方,主鈕停用時 aria-describedby 指它(設計複看 parity)
   if (stack.length) lines.push(t("tr.reuse.stack", { syms: stack.slice(0, 3).join(LANG === "zh" ? "、" : ", ") }));
   const dc = trDeferredCloseLine(r); if (dc) lines.push(dc);
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
@@ -3690,7 +3697,7 @@ function trAskSaveStart(opener, mode, st) {
   })));
   delCtx.startBox = true; delCtx.ssBox = true;
   planPaint();   // 進了框才有那一段 <p>:合計 0 時整段收起
-  if (edit && editBad()) $("del-ok").disabled = true;
+  if (edit) zeroPaint();
   if (o.err) { const p = trEl("p", "cf-block cf-err", o.err); p.setAttribute("role", "alert"); $("del-body").appendChild(p); }   // 框裡送出的指令失敗:寫在框底、主鈕上方,框留著
 }
 /* 框裡按下主鈕之後(§3.4):主鈕轉圈「啟動中…」、其他控件停用、〔取消〕改〔關閉〕;關了框照頁首「啟動中…」等。

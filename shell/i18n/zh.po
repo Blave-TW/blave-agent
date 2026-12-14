@@ -3268,8 +3268,9 @@ msgstr "未登入"
 msgid "env.st.none"
 msgstr "未啟動"
 
+# 頂列／切換器／系統匣的狀態詞:不是人按的暫停也寫「已暫停」(設計複看 12-14:一個概念一個詞),是誰暫停的交給紅記號與事件列
 msgid "env.st.autoPaused"
-msgstr "已自動暫停"
+msgstr "已暫停"
 
 msgid "env.st.sending"
 msgstr "指令送出中"
@@ -9832,13 +9833,17 @@ msgstr "帳上的 {syms} 部位現在算你的，補齊可能再開一份。"
 msgid "tr.opt.catchAfterSave"
 msgstr "存好金額後列出要下的單。"
 
+# 補齊停用的原因:解除連接時清過帳本(對帳快照還是解除前那份),設計複看定稿;取代「存好金額後列出要下的單」
+msgid "tr.opt.catchBookReset"
+msgstr "解除連接時清過帳本，算不出要補的單。"
+
 # 在本頁設定金額的框:主鈕
 msgid "tr.setup.ok"
 msgstr "存金額並啟動"
 
 # 設定金額框:一格都沒有填大於 0 的金額時主鈕停用的原因
 msgid "tr.setup.zero"
-msgstr "至少一支策略填大於 0 的金額。"
+msgstr "至少一支策略要填大於 0 的金額。"
 
 # 框底:金額存好了、啟動沒成功;再按只送啟動
 msgid "tr.reroute.half"
@@ -9846,7 +9851,7 @@ msgstr "金額已存，啟動沒有成功：{why}"
 
 # 框底:金額存好了、啟動那步沒送到(不是被拒);再按只送啟動
 msgid "tr.reroute.halfNotSent"
-msgstr "金額已存，啟動指令沒有送到。再按一次只送啟動。"
+msgstr "金額已存，啟動沒有成功：指令沒有送到。"
 
 msgid "tr.routeSave"
 msgstr "按儲存，策略就下到目前連接的帳戶。"
