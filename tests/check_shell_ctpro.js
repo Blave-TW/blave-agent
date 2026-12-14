@@ -217,8 +217,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("4 前綴不用 ct.(那是換合約)", !/t\("ct\.(?:off|ev|alert|chk)/.test(tradeSrc)); }
 
 { const app = fs.readFileSync(path.join(SHELL, "renderer", "app.js"), "utf8"), po = fs.readFileSync(path.join(SHELL, "i18n", "zh.po"), "utf8");
-  ok("4 隱私清單第 21 條講 CTPro 送單、開關空時不列", /msgid "priv\.c\.feat\.21"\nmsgstr "CTPro 送單：/.test(po)
-    && app.includes('(k !== "priv.c.feat.21" || (typeof CTPRO_BROKERS !== "undefined" && CTPRO_BROKERS.length > 0))')); }
+  ok("4 隱私清單第 21 條講 CTPro 送單;開關非空、或這台路徑還開著(開關清空後照樣會埋點)才列", /msgid "priv\.c\.feat\.21"\nmsgstr "CTPro 送單：/.test(po)
+    && app.includes('(k !== "priv.c.feat.21" || (typeof CTPRO_BROKERS !== "undefined" && (CTPRO_BROKERS.length > 0 || trCtpAnyRouted())))')
+    && /function trCtpAnyRouted\(\) \{ const rt = trCtpRoute\(TR_BAGS\.local\.st && TR_BAGS\.local\.st\.report\); return !!rt && rt\.on === true; \}/.test(tradeSrc)); }
 
 // 6. 設定框與部位表(畫面這層;純函式切出來跑,DOM 換成假的)
 { const cutF = (name) => { const i = tradeSrc.indexOf(name), j = tradeSrc.indexOf("\n}\n", i); return tradeSrc.slice(i, j + 3); };
@@ -261,10 +262,32 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 結果比送出早 → 不算(等新的那份)", vm.runInContext("trCtpLast('check')", c1) === null);
   c1.CTP.sent = { op: "check", at: 100000 };
   ok("6 結果比送出晚 → 算", vm.runInContext("trCtpLast('check')", c1).code === "OK");
-  ok("6 送單選單:不是暫停中(也不是下單程式沒在跑)選了 → 彈回、下一行講原因;暫停中才開設定框／切回框",
-    /if \(!trCtpPaused\(trReport\(\)\)\) \{ sel\.value = on \? "c" : "d"; TR\.ctpNote = true;/.test(tradeSrc)
-    && /const trCtpPaused = \(r\) => trCtpHalted\(r\) \|\| trExecState\(TR\.st\) === "dead";/.test(tradeSrc)
-    && /if \(want === "c" && !on\) trCtpOpen\(sel, id\);\n\s+else if \(want === "d" && on\) trCtpBack\(sel\);/.test(tradeSrc));
+  { // 送單選單(行為):照 runtime 交的 can_route 放行;擋下時下單程式在跑講先暫停、沒在跑講等幾分鐘(稽核第二輪 R2、S7)
+    const pick = (rep, state, brokers, want) => {
+      const c = mkC(rep, brokers); const box = el("div"); const sels = [], calls = [];
+      c.TR = { env: "local", sig: {}, ctpNote: null }; c.window = { blave: { platform: "win32" } };
+      c.trSec = (x) => x; c.trExecState = () => state; c.trPaintSet = () => {}; c.srSay = () => {};
+      c.trCtpOpen = () => calls.push("open"); c.trCtpBack = () => calls.push("back");
+      const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.setAttribute = () => {}; if (tag === "select") sels.push(n); return n; };
+      vm.runInContext([/const trCtpPaused = [^\n]*/, /const trCtpWhyNot = [^\n]*/].map((re) => re.exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n")
+        + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(") + "\nthis.sec = trCtproSection;", c);
+      c.sec(box, rep, "capital");
+      const sel = sels[0]; if (!sel) return { shown: false };
+      sel.value = want; sel.on();
+      return { shown: true, calls, note: c.TR.ctpNote, value: sel.value };
+    };
+    const routed = (extra) => Object.assign(base(), { halt: { halted: false } }, { ctpro_local: Object.assign({ route: { venue: "capital", on: true, folder: "C:\\x" } }, extra) });
+    let r6 = pick(routed({ can_route: true }), "halted", [], "d");
+    ok("6 開關清空、app 重開(畫面「已暫停」、沒有 HALT 檔)、路徑開著:選 Blave 直接送 → 開改回框(runtime can_route 放行)",
+      r6.shown && J(r6.calls) === J(["back"]) && !r6.note, r6);
+    r6 = pick(routed({ can_route: false }), "halted", [], "d");
+    ok("6 runtime 還沒確定(重開後幾分鐘、當機重試中):彈回,講等幾分鐘,不叫人按不存在的暫停鈕", r6.calls.length === 0 && r6.note === "ctp.waitRoute" && r6.value === "c", r6);
+    r6 = pick(routed({ can_route: false }), "running", ["capital"], "d");
+    ok("6 下單程式在跑:彈回,講先暫停", r6.calls.length === 0 && r6.note === "ctp.needPause", r6);
+    r6 = pick(Object.assign(base(), { ctpro_local: { route: null, can_route: true } }), "dead", ["capital"], "c");
+    ok("6 從沒啟動過(runtime 放行):選交給 CTPro → 開設定框", J(r6.calls) === J(["open"]), r6);
+    r6 = pick(Object.assign(base(), { halt: { halted: true }, ctpro_local: { route: null } }), "halted", ["capital"], "c");
+    ok("6 舊 runtime 沒有 can_route:退回看 HALT", J(r6.calls) === J(["open"]), r6); }
   ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",
     /if \(CTP\.step === 4 && !CTP\.busy\) \{ ok\.removeAttribute\("aria-disabled"\); ok\.removeAttribute\("title"\); \}\n\s+else \{ ok\.setAttribute\("aria-disabled", "true"\); ok\.title = t\("ctp\.goWhy"\); \}/.test(tradeSrc)
     && /if \(CTP\.step === 5\) \{ ok\.textContent = t\("tr\.start"\);/.test(tradeSrc));
@@ -309,10 +332,29 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   r = await mk({ ok: false, error: "UNKNOWN_RESULT" }).step("check");
   ok("5 長步驟收走了:SENT(結果看回報)", r.code === "SENT" && sent[2][1].op === "check" && Object.keys(sent[2][1]).length === 1, r);
   ok("5 不是 Windows:NOT_WINDOWS,不送", (await mk({ ok: true }, false).step("check")).code === "NOT_WINDOWS" && sent.length === 3);
-  ok("5 main.js:開新路徑(folder／check／start)只給開關裡的券商;back 與打開資料夾一律給(開關清空後已走 CTPro 的人改得回來);打開資料夾只開路徑檔那一個",
-    /const ctNew = \(op, o\) => \(op === "folder" \? CTPRO_BROKERS\.indexOf\(o && o\.venue\) >= 0 : CTPRO_BROKERS\.indexOf\(ctproVenue\(\)\) >= 0\);/.test(mainSrc)
-    && /handle\("ctp-step", \(_e, op, o\) => \(op !== "back" && !ctNew\(op, o\) \? ctDenied/.test(mainSrc)
-    && /handle\("ctp-open", \(\) => ctpro\(\)\.open\(ctproFolder\(\)\), false\);/.test(mainSrc));
+  { // main 的 ctp-step 閘門(行為):讀路徑檔、不讀狀態檔快取;op 先正規化(稽核第二輪 R1、S5)
+    const fsx = require("fs"), osx = require("os"), base0 = fsx.mkdtempSync(path.join(osx.tmpdir(), "ctpmain-"));
+    fsx.mkdirSync(path.join(base0, "credentials"));
+    const i = mainSrc.indexOf("const ctproRouteFile = "), j = mainSrc.indexOf("\n", mainSrc.indexOf("const ctproVenue = "));
+    const blk = mainSrc.slice(mainSrc.indexOf("  {\n    const ctDenied = { code: \"NOT_ALLOWED\" };"), mainSrc.indexOf("    handle(\"ctp-open\""));
+    const H = {}, steps = [];
+    const cm = { fs: fsx, path, BASE: base0, CTPRO_BROKERS: ["capital"], handle: (n, fn) => { H[n] = fn; },
+      ctpro: () => ({ step: async (op, o) => { steps.push([op, o.venue]); return { code: "OK" }; } }),
+      _tradeHost: { status: () => ({ report: { ctpro_local: { route: null } } }) } };   // 狀態檔還沒重建:route 還是 null
+    vm.createContext(cm); vm.runInContext(mainSrc.slice(i, j).replace(/^const /gm, "var ") + "\n" + blk + "\n}", cm);
+    fsx.writeFileSync(path.join(base0, "credentials", "ctpro_route.json"), JSON.stringify({ venue: "capital", on: false, folder: "C:\\x" }));
+    let g = await H["ctp-step"]({}, "check", {});
+    ok("5 folder 剛回 OK、狀態檔還沒重建:check 照路徑檔的券商過閘(第一次設定不先失敗一次)", g.code === "OK" && J(steps.pop()) === J(["check", undefined]), g);
+    g = await H["ctp-step"]({}, ["folder"], { venue: "okx" });
+    ok("5 op 不是字串(陣列 folder):先正規化,不能借路徑檔的券商過閘", g.code === "NOT_ALLOWED" && steps.length === 0, g);
+    g = await H["ctp-step"]({}, "folder", { venue: "president" });
+    ok("5 folder 只收開關裡的券商", g.code === "NOT_ALLOWED");
+    cm.CTPRO_BROKERS = [];
+    g = await H["ctp-step"]({}, "start", {});
+    ok("5 開關清空:start 擋", g.code === "NOT_ALLOWED");
+    g = await H["ctp-step"]({}, "back", {});
+    ok("5 開關清空:back 照給(已走 CTPro 的人改得回來)", g.code === "OK" && J(steps.pop()) === J(["back", undefined]));
+    ok("5 打開資料夾只開路徑檔那一個", /handle\("ctp-open", \(\) => ctpro\(\)\.open\(ctproFolder\(\)\), false\);/.test(mainSrc)); }
   console.log(red ? `\n${red} FAILED` : "\nall passed");
   process.exit(red ? 1 : 0);
 })();

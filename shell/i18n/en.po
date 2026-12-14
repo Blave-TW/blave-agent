@@ -2474,6 +2474,14 @@ msgstr "Via CTPro"
 msgid "ctp.needPause"
 msgstr "Press Pause Trading before changing order routing."
 
+# 送單選單:下單程式沒在跑,但 runtime 還沒確定(app 剛重開、當機重試中)
+msgid "ctp.waitRoute"
+msgstr "Trading just stopped. You can change order routing in a few minutes."
+
+# 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
+msgid "ctp.stuck"
+msgstr "Blave couldn’t move a file it didn’t write in this folder: {files}. Close the app that has it open and check again."
+
 # 鈕:打開訊號資料夾
 msgid "ctp.openDir"
 msgstr "Open Folder"

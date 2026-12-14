@@ -1273,6 +1273,14 @@ def lots_check(venue):
     return out
 
 
+class SetupStuck(OSError):
+    """A Blave_*.txt in the setup folder that is not Blave's could not be moved aside (held open)."""
+
+    def __init__(self, name):
+        super().__init__(f"ctpro: {name} could not be moved aside")
+        self.name = name
+
+
 def write_initial(venue, rows):
     """Each product's file at the book (= the account: lots_check passed), recorded like every write so the
     tamper check knows it. Only while the route names this venue and folder and is not on yet; no target moves
@@ -1294,27 +1302,31 @@ def write_initial(venue, rows):
             raise ValueError(f"ctpro: {r['root']} book {r['book']} ≠ account {r['held']} — nothing written")
     known = {signal_name(x).lower() + ".txt" for x in ROOTS}
     moved = []
+
+    def aside(name):
+        # only a file that really moved is reported moved: one still there (CTPro has it open) stops the setup —
+        # an unknown Blave_*.txt left in the folder may be read by CTPro as another strategy (code-auditor R5)
+        if _quarantine(venue, folder, name).get("state") != "moved":
+            raise SetupStuck(name)
+        moved.append(name)
     for name in os.listdir(folder):
         if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
-            _quarantine(venue, folder, name)
-            moved.append(name)
+            aside(name)
     mine = {r["root"] for r in rows}
     for root in ROOTS:   # a product the portfolio does not trade: a file there that is not Blave's goes aside too
         if root not in mine:
             with _root_lock(root):
                 if _tampered(_load_state().get(root), _current(root, folder), folder):
-                    _quarantine(venue, folder, signal_name(root) + ".txt")
+                    aside(signal_name(root) + ".txt")
                     _put(root, {})
-                    moved.append(signal_name(root) + ".txt")
     for r in rows:
         with _root_lock(r["root"]):
             row, current = _load_state().get(r["root"]), _current(r["root"], folder)
             # not Blave's, or Blave's from an earlier setup at another target (the book moved since 改回): set aside and
             # written fresh — the setup's file is the account, never a move the gates would have to judge
             if _tampered(row, current, folder) or file_target(current) not in (None, int(r["book"])):
-                _quarantine(venue, folder, signal_name(r["root"]) + ".txt")
+                aside(signal_name(r["root"]) + ".txt")
                 _put(r["root"], {})
-                moved.append(signal_name(r["root"]) + ".txt")
             _write_locked(venue, r["root"], int(r["book"]), int(r["book"]), SETUP, None, folder)
         names.append(signal_name(r["root"]))
     return names, moved
@@ -1334,15 +1346,21 @@ def files_at_book(rows):
 
 
 def _setup_paused():
-    """state/HALT, or no reconciler beating (state/heartbeat/reconciler older than 300 s or older than the runtime's stop
-    mark) — runtime ctpro_local._halted's test, read from files here (lib imports no runtime)."""
+    """state/HALT, or no sign of a reconciler (its heartbeat and progress stamp both older than 300 s, or older than the
+    runtime's stop mark). Weaker than the runtime's own gate (ctpro_local._halted asks the daemon's supervisor, which
+    knows a process just spawned): this one only reads files, so a reconciler that started and has not beaten yet passes.
+    It guards the agent running `check` itself, which writes only the account's own lots with the route off."""
     if guard.halted():
         return True
-    hb = os.path.join(_WS, "state", "heartbeat", "reconciler")
-    try:
-        beat = os.path.getmtime(hb)
-    except OSError:
+    beats = []
+    for name in ("reconciler", "reconciler_progress"):   # = runtime reconciler_presence.last_sign_of_life
+        try:
+            beats.append(os.path.getmtime(os.path.join(_WS, "state", "heartbeat", name)))
+        except OSError:
+            pass
+    if not beats:
         return True
+    beat = max(beats)
     if time.time() - beat > 300:
         return True
     try:
@@ -1369,6 +1387,8 @@ def _setup_cli(argv):
     if op == "check":
         try:
             out["files"], out["moved"] = write_initial(venue, rows)
+        except SetupStuck as e:
+            return {**out, "code": "FILE_STUCK", "stuck": [e.name]}
         except Exception as e:
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     elif op == "verify" and not files_at_book(rows):

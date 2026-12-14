@@ -3663,7 +3663,10 @@ function ctpro() {
   });
   return _ctpro;
 }
-const ctproVenue = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route ? c.route.venue : null; };
+/* 路徑檔本身(= runtime ctpro_local 寫的 <base>/credentials/ctpro_route.json):check／start 的閘門讀它,不讀狀態檔——
+   folder 才剛回 OK,狀態檔可能還沒重建,讀快取會讓第一次設定先失敗一次(稽核 ctpro-e-full 第二輪 R1) */
+const ctproRouteFile = () => { try { const r = JSON.parse(fs.readFileSync(path.join(BASE, "credentials", "ctpro_route.json"), "utf8")); return r && typeof r === "object" ? r : null; } catch (_) { return null; } };
+const ctproVenue = () => { const r = ctproRouteFile(); return r && typeof r.venue === "string" ? r.venue : null; };
 const ctproFolder = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route && typeof c.route.folder === "string" ? c.route.folder : null; };
 /* 達錢 TOUCHANCE 行情連接(touchance_local.js;畫面 renderer/touchance.js):只有 Windows 本機走得到,沒有憑證 */
 let _touchance = null;
@@ -4775,8 +4778,11 @@ app.whenReady().then(() => {
   {
     const ctDenied = { code: "NOT_ALLOWED" };
     const ctNew = (op, o) => (op === "folder" ? CTPRO_BROKERS.indexOf(o && o.venue) >= 0 : CTPRO_BROKERS.indexOf(ctproVenue()) >= 0);
-    handle("ctp-step", (_e, op, o) => (op !== "back" && !ctNew(op, o) ? ctDenied
-      : ctpro().step(String(op || ""), { venue: o && o.venue, pick: !!(o && o.pick === true) })), ctDenied);
+    handle("ctp-step", (_e, op0, o) => {
+      const op = typeof op0 === "string" ? op0 : "";   // 先正規化再比:["folder"] 這種值不能用別的名字過閘(稽核 S5)
+      if (["folder", "check", "start", "back"].indexOf(op) < 0) return ctDenied;
+      return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true) });
+    }, ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);
   }
   // 達錢行情連接(touchance_local.js):check／start／stop 三個字,其他一律 BAD_ARGS;非 Windows 回 NOT_WINDOWS

@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **CTPro 送單的設定指令 `ctpro_local`(新檔 `runtime/ctpro_local.py`;跟電腦版 0.2.4 出貨)**:電腦版主行程專用(`local_daemon.LOCAL_ONLY`、`shell/daemon.js` MAIN_ONLY),只在 Windows 本機、而且下單暫停中(或下單程式根本沒在跑:從沒啟動過的 workspace 沒有 HALT 檔)才收。`folder` 寫 `credentials/ctpro_route.json`(`on: false`),資料夾在 workspace 裡面或上層、家目錄本身、TEMP、同步資料夾(OneDrive／Dropbox／Google Drive／iCloudDrive)、網路磁碟一律拒;`check`／`start`／`back` 是 Deferred,各跑一次 `python -m lib.ctpro_route check|verify|back <venue>`(核對 Blave 的帳本與帳上、寫初始檔;開始前再驗一次;改回前帳本要等於帳上),結果進狀態檔 `ctpro_local`(只帶代碼、口數、檔名;設定時移到旁邊的檔名也帶,設定框講一句)。lib 子行程帶 `_local_child_env()`;`folder` 跟長步驟同一把鎖,`start`／`back` 寫路徑檔前比對資料夾沒換;同步資料夾另認 Google Drive 的 `My Drive`／`我的雲端硬碟`,資料夾解析後(junction)指到網路磁碟也拒。舊 workspace 沒有那支 CLI → `LIB_OUTDATED`。電腦版開關 `CTPRO_BROKERS` 空、lib `B_READY` 關時行為不變。測試 `tests/check_ctpro_local.py`。
+- **CTPro 送單的設定指令 `ctpro_local`(新檔 `runtime/ctpro_local.py`;跟電腦版 0.2.4 出貨)**:電腦版主行程專用(`local_daemon.LOCAL_ONLY`、`shell/daemon.js` MAIN_ONLY),只在 Windows 本機、而且下單暫停中(或下單程式根本沒在跑:從沒啟動過的 workspace 沒有 HALT 檔)才收。`folder` 寫 `credentials/ctpro_route.json`(`on: false`),資料夾在 workspace 裡面或上層、家目錄本身、TEMP、同步資料夾(OneDrive／Dropbox／Google Drive／iCloudDrive)、網路磁碟一律拒;`check`／`start`／`back` 是 Deferred,各跑一次 `python -m lib.ctpro_route check|verify|back <venue>`(核對 Blave 的帳本與帳上、寫初始檔;開始前再驗一次;改回前帳本要等於帳上),結果進狀態檔 `ctpro_local`(只帶代碼、口數、檔名;設定時移到旁邊的檔名也帶,設定框講一句;移不走回 `FILE_STUCK`),另帶 `can_route`(這支 daemon 自己的閘門結果,畫面照它判能不能改送單)。lib 子行程帶 `_local_child_env()`;`folder` 跟長步驟同一把鎖,`start`／`back` 寫路徑檔前比對資料夾沒換;同步資料夾另認 Google Drive 的 `My Drive`／`我的雲端硬碟`,資料夾解析後(junction)指到網路磁碟也拒。舊 workspace 沒有那支 CLI → `LIB_OUTDATED`。電腦版開關 `CTPRO_BROKERS` 空、lib `B_READY` 關時行為不變。測試 `tests/check_ctpro_local.py`。
 
 ## 1.1.192 — 2026-12-14
 

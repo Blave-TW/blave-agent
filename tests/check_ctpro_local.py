@@ -158,6 +158,12 @@ ABSENT[0] = True
 check(send({"op": "check"})[1] == "NO_ROUTE",
       "1 never started (no HALT, no reconciler): let through (the setup's own checks answer) — D2 e2 必改 5")
 ABSENT[0] = False
+real_cl = ctl._cl
+ctl._cl = lambda: types.SimpleNamespace(reconciler_absent=lambda: (_ for _ in ()).throw(OSError("probe failed")))
+pause(False)
+check(send({"op": "check"})[1] == "NOT_HALTED", "1 the reconciler probe itself fails: not let through (M1)")
+ctl._cl = real_cl
+pause()
 # lib's own gate (the agent can run the CLI): a reconciler beating and no HALT → NOT_HALTED before any read
 cr._WS = WS
 hb = os.path.join(WS, "state", "heartbeat")
@@ -165,9 +171,22 @@ os.makedirs(hb, exist_ok=True)
 open(os.path.join(hb, "reconciler"), "w").close()
 pause(False)
 check(cr._setup_cli(["check", "capital"]) == {"code": "NOT_HALTED"}, "1 lib check with a live reconciler, no HALT: NOT_HALTED")
-open(os.path.join(WS, "state", "reconciler_stop_mark"), "w").close()
-os.utime(os.path.join(hb, "reconciler"), (1, 1))
-check(cr._setup_cli(["check", "capital"]).get("code") != "NOT_HALTED", "1 …a stale heartbeat (or one before the stop mark): past the gate")
+import time as _t  # noqa: E402
+old = _t.time() - 1000
+os.utime(os.path.join(hb, "reconciler"), (old, old))
+check(cr._setup_cli(["check", "capital"]).get("code") != "NOT_HALTED", "1 …a heartbeat older than 300 s, no stop mark: past the gate (M6)")
+os.utime(os.path.join(hb, "reconciler"), None)
+open(os.path.join(hb, "reconciler_progress"), "w").close()
+os.utime(os.path.join(hb, "reconciler"), (old, old))
+check(cr._setup_cli(["check", "capital"]) == {"code": "NOT_HALTED"},
+      "1 …the heartbeat old but the progress stamp fresh (a long round): still NOT_HALTED (S1)")
+os.remove(os.path.join(hb, "reconciler_progress"))
+os.utime(os.path.join(hb, "reconciler"), None)
+mark = os.path.join(WS, "state", "reconciler_stop_mark")
+open(mark, "w").close()
+os.utime(mark, (_t.time() + 5, _t.time() + 5))
+check(cr._setup_cli(["check", "capital"]).get("code") != "NOT_HALTED", "1 …a fresh heartbeat older than the stop mark: past the gate (M7)")
+os.remove(mark)
 os.remove(os.path.join(hb, "reconciler"))
 pause()
 pause()
@@ -186,6 +205,9 @@ check(ctl.folder_refusal(os.path.join(BASE, "Google Drive", "x")) == ("SYNC", "G
 check(ctl.folder_refusal(os.path.join(BASE, "My Drive", "ctpro")) == ("SYNC", "Google Drive")
       and ctl.folder_refusal(os.path.join(BASE, "我的雲端硬碟", "ctpro")) == ("SYNC", "Google Drive"),
       "2 Google Drive for desktop's own folder names (G:\\My Drive, 我的雲端硬碟) are Google Drive too")
+check(all(ctl.folder_refusal(os.path.join(BASE, n, "ctpro")) == ("SYNC", "Google Drive")
+          for n in ("Shared drives", "共用雲端硬碟", ".shortcut-targets-by-id")),
+      "2 …and its shared drives and shortcut targets (S3)")
 real_norm = ctl._norm
 ctl._norm = lambda p: "\\\\srv\\share\\sig" if p == os.path.join(BASE, "sig") else real_norm(p)
 check(ctl.folder_refusal(os.path.join(BASE, "sig")) == ("NET", None),
@@ -241,6 +263,15 @@ check(err is None and moved == ["Blave_TMF.txt", "Blave_TXF.txt", "Blave_X1.txt"
       "4 checking again: the edited file and a stray Blave file are moved aside (kept), the book written in place",
       (err, os.listdir(FOLDER)))
 check(cr.check_tamper("capital", act=False) == [], "4 …and the tamper check is quiet on what the setup wrote")
+open(os.path.join(FOLDER, "Blave_X2.txt"), "w").write("x")
+real_q = cr._quarantine
+cr._quarantine = lambda venue, folder, name, move=True: {"kind": "quarantine", "name": name, "tag": name, "state": "stuck"}
+out, err = send({"op": "check"})
+cr._quarantine = real_q
+check(err == "FILE_STUCK" and ctl._LAST["check"].get("stuck") == ["Blave_X2.txt"] and os.path.exists(os.path.join(FOLDER, "Blave_X2.txt")),
+      "4 a file Blave did not write that cannot be moved (held open): FILE_STUCK with its name, never reported moved (R5)",
+      (err, ctl._LAST.get("check")))
+os.remove(os.path.join(FOLDER, "Blave_X2.txt"))
 real_inline = ctl._run_lib
 moved_route = dict(route(), folder=os.path.join(BASE, "Other"))
 ctl._run_lib = lambda op, venue: (json.dump(moved_route, open(cr.ROUTE_PATH, "w")), {"code": "OK", "rows": [], "files": []})[1]
@@ -308,22 +339,27 @@ def fake_cli(body):
 fake_cli('import json\nprint("noise")\nprint(json.dumps({"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1, '
          '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "error": "C:/Users/me"}))\n')
 got = ctl._run_lib("check", "capital")
-check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": []},
+check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": [], "stuck": []},
       "6 the CLI's last line: codes, known roots and file names only (no path, no error text)", got)
 check(ENVS, "6 the lib child runs with the daemon's clean child env (command_listener._local_child_env)")
 fake_cli('import json, os\nprint(json.dumps({"code": "OK" if os.environ.get("BLAVE_CLEAN") == "1" else "FAILED", '
-         '"moved": ["Blave_XYZ.txt", "../../etc/passwd", "Blave_TMF.txt"]}))\n')
+         '"moved": ["Blave_XYZ.txt", "../../etc/passwd", "Blave_TMF.txt", "Blave_TXF - \u8907\u88fd.txt", "Blave_TXF (1).txt", '
+         '"Blave_a/b.txt", "Blave_\\u0007.txt"]}))\n')
 got = ctl._run_lib("check", "capital")
-check(got["code"] == "OK" and got["moved"] == ["Blave_XYZ.txt", "Blave_TMF.txt"],
-      "6 …the env reaches the child; set-aside names pass only in the Blave_*.txt shape", got)
+check(got["code"] == "OK" and got["moved"] == ["Blave_XYZ.txt", "Blave_TMF.txt", "Blave_TXF - 複製.txt", "Blave_TXF (1).txt"],
+      "6 …the env reaches the child; set-aside names: Blave_*.txt incl. Explorer's copies, no path or control characters (R5)", got)
 fake_cli('print("{\\"code\\": \\"WHATEVER\\"}")\n')
 check(ctl._run_lib("check", "capital")["code"] == "FAILED", "6 an unknown code: FAILED")
 os.remove(os.path.join(ws2, "lib", "ctpro_route.py"))
 check(ctl._run_lib("check", "capital")["code"] == "LIB_OUTDATED", "6 a workspace without the CLI: LIB_OUTDATED")
 ctl.WORKSPACE = real_ws
+ctl._cl = lambda: types.SimpleNamespace(reconciler_absent=lambda: True)
 info = ctl.local_info()
-check(info["route"] == {"venue": "capital", "on": False, "folder": FOLDER} and "TMF" in info["written"],
-      "6 local_info: the route and Blave's written targets", info)
+check(info["route"] == {"venue": "capital", "on": False, "folder": FOLDER} and "TMF" in info["written"] and info["can_route"] is True,
+      "6 local_info: the route, Blave's written targets, and can_route = this daemon's own gate (the app reads it, R2)", info)
+ctl._cl = lambda: types.SimpleNamespace(reconciler_absent=lambda: False)
+check(ctl.local_info()["can_route"] is (os.path.exists(os.path.join(ctl.WORKSPACE, "state", "HALT"))),
+      "6 …no reconciler certainty: can_route only with HALT")
 lds = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
 check('doc["ctpro_local"] = self.ctpl.local_info()' in lds, "6 the status doc carries ctpro_local")
 src = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()

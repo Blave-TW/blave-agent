@@ -38,9 +38,13 @@ ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
 # Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
-SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟")
-SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive"}
-LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED")   # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES
+SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟", "Shared drives", "共用雲端硬碟",
+              ".shortcut-targets-by-id")
+SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive", "Shared drives": "Google Drive", "共用雲端硬碟": "Google Drive",
+            ".shortcut-targets-by-id": "Google Drive"}
+# + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES, except NOT_HALTED (the app shows it at once: the runtime's own refusal of
+# that name is never in the status, so the app must not wait for one)
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK")
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -220,8 +224,19 @@ def _run_lib(op, venue):
             and isinstance(x.get("book"), int) and isinstance(x.get("held"), int)]
     files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
     # the Blave_*.txt the setup set aside (someone else wrote them): names only, the shape lib's quarantine matches
-    moved = [f for f in d.get("moved") or [] if isinstance(f, str) and re.fullmatch(r"(?i)blave_[A-Za-z0-9_.-]{0,40}\.txt", f)][:5]
-    return {"code": code, "rows": rows, "files": files, "moved": moved}
+    return {"code": code, "rows": rows, "files": files, "moved": _names(d.get("moved")), "stuck": _names(d.get("stuck"))}
+
+
+def _names(v):
+    """Blave_*.txt names for the app (shown as text): a copy's name too (`Blave_TXF - 複製.txt`, `Blave_TXF (1).txt`),
+    without path separators or control characters, at most 5 of 80 characters."""
+    out = []
+    for f in v if isinstance(v, list) else []:
+        if not isinstance(f, str) or len(f) > 80 or re.search(r"[\\/\x00-\x1f\x7f]", f):
+            continue
+        if f.lower().startswith("blave_") and f.lower().endswith(".txt"):
+            out.append(f)
+    return out[:5]
 
 
 def _step(op, venue, folder):
@@ -292,9 +307,10 @@ def local_info():
     except (OSError, ValueError):
         return {"route": "unreadable"}
     if not route:
-        return {"route": None, "last": dict(_LAST)}
+        # can_route: this daemon's own gate (_halted) — the app shows the same answer instead of guessing from its state
+        return {"route": None, "last": dict(_LAST), "can_route": _halted()}
     return {"route": {"venue": route.get("venue"), "on": route.get("on") is True, "folder": route.get("folder")},
-            "written": _written(), "last": dict(_LAST)}
+            "written": _written(), "last": dict(_LAST), "can_route": _halted()}
 
 
 def _written():

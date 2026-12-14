@@ -2118,8 +2118,13 @@ const trCtpRoute = (r) => { const c = trCtpInfo(r); return c && c.route && typeo
 function trCtpOn(r, venue) { return trCtpRouted(r, venue); }
 function trCtpShown(id) { return TR.env === "local" && window.blave.platform === "win32" && trCtpVisible(trReport(), id); }
 const trCtpHalted = (r) => !!(r && r.halt && r.halt.halted);
-// 能改送單:已暫停,或下單程式根本沒在跑(從沒按過〔啟動下單〕的 workspace 沒有 HALT 檔;runtime ctpro_local._paused 同一個判斷)
-const trCtpPaused = (r) => trCtpHalted(r) || trExecState(TR.st) === "dead";
+/* 能改送單:照 runtime 自己的閘門(ctpro_local._halted:有 HALT,或 daemon 的 supervisor 確定沒有對帳器)交出來的 can_route,不在畫面另猜一份
+   (稽核 ctpro-e-full 第二輪 R2、S7:app 重開後畫面寫「已暫停」卻沒有 HALT 檔、當機重試中 supervisor 還想重啟)。舊 runtime 沒有這欄才退回 HALT */
+const trCtpPaused = (r) => { const c = trCtpInfo(r); return c && typeof c.can_route === "boolean" ? c.can_route : trCtpHalted(r); };
+// 擋下時講哪一句:下單程式真的在跑 → 先暫停;沒在跑(重開後、當機重試中)只是 runtime 還沒確定 → 等幾分鐘
+const trCtpWhyNot = () => (["running", "unconfirmed"].indexOf(trExecState(TR.st)) >= 0 ? "ctp.needPause" : "ctp.waitRoute");
+// 這台有沒有已經開著的 CTPro 路徑(隱私清單第 21 條、開關清空時照舊畫狀態用)
+function trCtpAnyRouted() { const rt = trCtpRoute(TR_BAGS.local.st && TR_BAGS.local.st.report); return !!rt && rt.on === true; }
 const trCtpSign = (n) => (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : "0");
 // 上一步的結果:送出之後(sent)才算,早於送出的那份是舊的
 function trCtpLast(op) {
@@ -2137,7 +2142,7 @@ function trCtproSection(box, r, id) {
   [["d", t("ctp.routeDirect")], ["c", t(on ? "ctp.routeCt" : "ctp.routeCtPick")]].forEach(([v, s]) => { const o = trEl("option", "", s); o.value = v; sel.appendChild(o); });
   sel.value = on ? "c" : "d";
   w.appendChild(sel); row.appendChild(w); box.appendChild(row);
-  if (TR.ctpNote) { const p = trEl("p", "pf-note", t("ctp.needPause")); p.setAttribute("role", "status"); box.appendChild(p); }
+  if (TR.ctpNote) { const p = trEl("p", "pf-note", t(TR.ctpNote)); p.setAttribute("role", "status"); box.appendChild(p); }
   if (on && rt && typeof rt.folder === "string") {
     const d = trEl("div", "ct-dir"), b = trEl("button", "btn-quiet hit44sq", t("ctp.openDir")); b.type = "button"; b.id = "tr-ctp-dir";
     b.addEventListener("click", () => window.blave.ctpOpen().catch(() => {}));
@@ -2146,7 +2151,7 @@ function trCtproSection(box, r, id) {
   sel.addEventListener("change", () => {
     const want = sel.value;
     // 只有暫停中能改(同「自訂,跟 agent 說」選了會彈回):下單中選了 → 彈回、下一行講原因
-    if (!trCtpPaused(trReport())) { sel.value = on ? "c" : "d"; TR.ctpNote = true; TR.sig.set = null; trPaintSet(); srSay(t("ctp.needPause")); return; }
+    if (!trCtpPaused(trReport())) { sel.value = on ? "c" : "d"; TR.ctpNote = trCtpWhyNot(); TR.sig.set = null; trPaintSet(); srSay(t(TR.ctpNote)); return; }
     TR.ctpNote = false; sel.value = on ? "c" : "d";
     if (want === "c" && !on) trCtpOpen(sel, id);
     else if (want === "d" && on) trCtpBack(sel);
@@ -2187,7 +2192,7 @@ async function trCtpStep(op) {
   trPollSoon(code === "SENT" ? 800 : 100);
 }
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
-const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED"];
+const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "FILE_STUCK"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
@@ -2197,6 +2202,7 @@ function trCtpTick() {
   const op = CTP.sent.op; CTP.busy = false; CTP.sent = null;
   if (l.code !== "OK") {
     CTP.err = l.code; CTP.rows = Array.isArray(l.rows) ? l.rows : CTP.rows;
+    CTP.stuck = Array.isArray(l.stuck) ? l.stuck.filter((x) => typeof x === "string").slice(0, 5) : [];
     if (op === "start" && (l.code === "MISMATCH" || l.code === "NOT_WRITTEN")) CTP.step = 2;   // 交出去前再驗沒過:回到核對口數
     trCtpPaint(); return;
   }
@@ -2218,6 +2224,7 @@ function trCtpErrText(code) {
   if (code === "NOT_WRITTEN") return t("ctp.notWritten");
   if (code === "LIB_OUTDATED") return t("ctp.libOld");
   if (code === "NO_BOOK") return t("ctp.noBook");
+  if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }
 function trCtpPaint() {

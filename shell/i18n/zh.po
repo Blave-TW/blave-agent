@@ -2497,6 +2497,14 @@ msgstr "交給 CTPro"
 msgid "ctp.needPause"
 msgstr "先暫停下單，才能改送單。"
 
+# 送單選單:下單程式沒在跑,但 runtime 還沒確定(app 剛重開、當機重試中)
+msgid "ctp.waitRoute"
+msgstr "下單程式剛停下，幾分鐘後才能改送單。"
+
+# 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
+msgid "ctp.stuck"
+msgstr "資料夾裡有 Blave 沒寫過的檔移不走：{files}。關掉開著它的程式再檢查。"
+
 # 鈕:打開訊號資料夾
 msgid "ctp.openDir"
 msgstr "打開資料夾"
