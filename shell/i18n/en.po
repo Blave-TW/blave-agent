@@ -10327,6 +10327,22 @@ msgstr "The wizard didn't open. On a work computer, a security policy may have b
 msgid "capl.noKey"
 msgstr "The certificate is installed, but this Windows account can't use its private key."
 
+# 之前能用的群益憑證現在私鑰用不了(l-cert-nokey;D1 v2 §2.6):原因。「Windows 密碼被重設過」是推論(DPAPI)
+msgid "capl.certNoKey"
+msgstr "The Capital certificate on this computer can’t be used, often because the Windows password was reset."
+
+# 同一列、鈕上方:兩條路的差別(重新申請會撤銷別台;同 capl.cloudWarn 的機制)
+msgid "capl.reapplyCost"
+msgstr "A new certificate revokes your Capital certificate on other computers and your cloud machine."
+
+# 鈕:回到找憑證那頁、預選「已經有憑證」(主鈕:不撤銷別台)
+msgid "capl.importBak"
+msgstr "Import a .pfx Backup"
+
+# 鈕:回到找憑證那頁、預選「申請新憑證」(en 不用 Apply for…,避開下一頁分段鈕同字)
+msgid "capl.reapply"
+msgstr "Get a New Certificate"
+
 msgid "capl.found"
 msgstr "Found a Capital certificate on this computer, expiring {date}. Next, enter your national ID number and trading password."
 

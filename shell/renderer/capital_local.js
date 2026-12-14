@@ -34,11 +34,12 @@ const CAPL_PFX_ERR = { PFX_PASSWORD: "cap.pfx.errPw", PFX_INVALID: "cap.pfx.errF
 
 /* choice = 找不到 / 過期那一頁選的路:"new"(申請新憑證)/ "renew"(展延;過期頁的預設)/ "have"(匯入別台匯出的檔)/ null(還沒選)。
    wiz = 精靈開著(主行程說的);err = 開精靈那一下的失敗(dl / sig / launch / busy);done = 找到能用的那張的到期日(→ 帳密);
-   nokey = 新的那張進庫了、但這個 Windows 帳號用不了私鑰(F10:不給再申請——再申請會再撤銷一次);cloud = 開框那一刻雲端主機已連群益 */
+   nokey = 新的那張進庫了、但這個 Windows 帳號用不了私鑰(F10:不給再申請——再申請會再撤銷一次);cloud = 開框那一刻雲端主機已連群益;
+   broken = 從「之前能用、現在私鑰用不了」那列(l-cert-nokey)選路回來:庫裡那張壞的不算能用,不然掃描直接跳回帳密、繞回同一列 */
 /* 帳密之後:flow = 進了開通清單;id / pw = 欄位(送出後清掉);sent = 送出、回報還沒動的那一步;setupSent / probeSent / startSent = 這次開框
    自動送過了;recheck = 重填交易密碼;unlockUsed = 307 解鎖後那一次已經用了;old = 刪舊證的計畫 {n, keep}(null = 還沒問) */
 const caplBlank = () => ({ started: false, scan: null, loc: null, cloud: false, choice: null, wiz: false, err: null, picked: false, ppw: "",
-  pfxErr: null, done: null, nokey: false, busy: false, seen: {}, sig: null, view: null,
+  pfxErr: null, done: null, nokey: false, broken: false, busy: false, seen: {}, sig: null, view: null,
   flow: false, id: "", pw: "", msg: null, storeOpen: false, sent: null, setupSent: false, probeSent: false, startSent: false,
   recheck: false, unlockUsed: false, signOpened: false, signChecked: false, verifyDl: false, verifyChecked: false, old: null, oldAsked: false, base: null, readyBurst: false });
 let CAPL = caplBlank();
@@ -174,8 +175,8 @@ async function caplScanNow() {
     // 精靈關了、沒有新的那張(取消、簡訊碼錯、群益拒絕):回到原本那一頁,分段鈕停在原本選的路(l-wiz-none)
     CAPL.wiz = false; CAPL.err = null; caplWatch(false);
     // 快照丟過(關框重開、Blave 重開)就分不出新舊:庫裡有能用的就到帳密(spec F12/F13),不讓他再開一次精靈、再撤銷一次
-    if (ok && r.usable > 0) CAPL.done = r.expiry || "—";
-  } else if (!CAPL.wiz && ok && r.usable > 0) { CAPL.done = r.expiry || "—"; caplWatch(false); }
+    if (ok && r.usable > 0 && !CAPL.broken) CAPL.done = r.expiry || "—";
+  } else if (!CAPL.wiz && ok && r.usable > 0 && !CAPL.broken) { CAPL.done = r.expiry || "—"; caplWatch(false); }
   CAPL.scan = ok ? { usable: r.usable, expiry: r.expiry, expired: r.expired } : { usable: 0, expiry: null, expired: null };
   caplPaint();
 }
@@ -267,6 +268,13 @@ function caplSign() { window.blave.openExternal(CAP_SIGN_URL); CAPL.signOpened =
 function caplVerifyDl() { window.blave.openExternal(CAP_VERIFY_URL); CAPL.verifyDl = true; caplPaint(); }
 // 憑證過期／被撤銷、也沒有舊的可以刪:回到找憑證那一段(申請新的或匯入)
 function caplBackToCert() { const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen }; CAPL = Object.assign(caplBlank(), keep); caplScanNow(); }
+// 之前能用的那張私鑰壞了(l-cert-nokey):帶著選好的路回到找憑證那頁——"have" 匯入備份(不撤銷別台)、"new" 重新申請;埋點同那頁的分段鈕
+function caplLeaveBroken(choice) {
+  const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen };
+  CAPL = Object.assign(caplBlank(), keep, { choice, broken: true });
+  if (choice === "have") caplTrack("have");
+  caplScanNow();
+}
 async function caplOldPlan() {
   CAPL.oldAsked = true;
   let r = null; try { r = await window.blave.caplOld(false); } catch (_) { }
@@ -318,7 +326,7 @@ function caplWithMono(cls, k, name, val) {
 }
 function caplSeg(exp) {
   const seg = trEl("div", "pres-seg"), cur = CAPL.choice || (exp ? "renew" : null);
-  seg.setAttribute("role", "group"); seg.setAttribute("aria-label", exp ? t("capl.renew") : t("capl.none"));
+  seg.setAttribute("role", "group"); seg.setAttribute("aria-label", exp ? t("capl.renew") : CAPL.broken ? t(cur === "have" ? "capl.importBak" : "capl.reapply") : t("capl.none"));
   const opts = exp ? [["renew", "capl.renew"], ["have", "pres.none.have"]] : [["new", "pres.none.new"], ["have", "pres.none.have"]];
   opts.forEach(([c, k]) => { const b = capBtn("", t(k), () => caplChoose(c), "capl-seg-" + c); b.setAttribute("aria-pressed", cur === c ? "true" : "false"); seg.appendChild(b); });
   return seg;
@@ -367,7 +375,8 @@ function caplBody(view) {
     return f;
   }
   const exp = !!(CAPL.scan && CAPL.scan.expired), choice = CAPL.choice || (exp ? "renew" : null);
-  f.appendChild(exp ? caplWithMono("cap-lead", "capl.expired", "date", CAPL.scan.expired) : caplP("cap-lead", t("capl.none")));
+  // 從私鑰壞掉那列來的:不講「還沒有群益憑證」(不是事實,上一頁講過原因)
+  if (!CAPL.broken) f.appendChild(exp ? caplWithMono("cap-lead", "capl.expired", "date", CAPL.scan.expired) : caplP("cap-lead", t("capl.none")));
   f.appendChild(caplSeg(exp));
   if (!choice) return f;
   if (choice === "have") {
@@ -428,7 +437,11 @@ function caplFlowRows(view, cc) {
   if (exp) right.appendChild(trEl("span", "mono", exp));
   if (view === "l-old-row") add(capRow("bad", t("capl.s.cert"), "", capFrag(capDo(t("capl.old")), capActs(capBtn("btn-out", t("capl.oldRm"), () => caplOldConfirm($("capl-old-rm")), "capl-old-rm", off)))));
   else if (view === "l-cert-bad") add(capRow("bad", t("capl.s.cert"), "", capFrag(capDo(t("capl.certBad")), capActs(capBtn("btn-out", t("capl.certAgain"), caplBackToCert, "capl-cert-again", off)))));
-  else if (view === "l-cert-nokey") add(capRow("bad", t("capl.s.cert"), "", capFrag(capDo(t("capl.noKey")), retry(() => caplStep("probe"), "capl-probe"))));
+  // 之前能用、現在私鑰用不了(D1 v2 §2.6):原因、重新申請的代價,匯入備份在前(不撤銷別台),再查一次留著(原因句只講常見的那種)
+  else if (view === "l-cert-nokey") add(capRow("bad", t("capl.s.cert"), "", capFrag(capDo(t("capl.certNoKey")), capDo(t("capl.reapplyCost")),
+    capActs(capBtn("btn-fill", t("capl.importBak"), () => caplLeaveBroken("have"), "capl-import-bak", off),
+      capBtn("btn-out", t("capl.reapply"), () => caplLeaveBroken("new"), "capl-reapply", off),
+      capBtn("btn-quiet", t("cap.retry"), () => caplStep("probe"), "capl-probe", off)))));
   else add(capRow("done", t("capl.s.cert"), right));
   // 3 確認帳密(登入一次);3′ 連線檢核(321 才出現)
   if (view === "l-probe") add(capRow("run", t("cap.s.pw"), t("cap.s.probe")));
