@@ -1097,8 +1097,16 @@ def check_disabled(venue):
 
 
 def off_names():
-    """The strategy names check_disabled last saw off (its record, not CTPro's files)."""
-    watch = _load_state().get(_WATCH)
+    """The strategy names check_disabled last saw off (its record, not CTPro's files). No record = none.
+    Raises OSError / ValueError when the record is there but unreadable: the caller must not take that
+    for "all back on" (it would end a P1 that still holds)."""
+    try:
+        state = read_retry(load_json, STATE_PATH, encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    if not isinstance(state, dict):
+        raise ValueError("ctpro signal record is not an object")
+    watch = state.get(_WATCH)
     off = (watch.get("off") if isinstance(watch, dict) else None) or {}
     return set(off) if isinstance(off, dict) else set()
 

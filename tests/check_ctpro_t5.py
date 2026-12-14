@@ -811,6 +811,16 @@ check(len(rows) == 1 and rows[0].get("kind") == "ctpro_lag" and rows[0].get("p1"
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 1 and not rows[0].get("released"), "D26 …and not again on the next poll, still not released")
+real_state = open(cr.STATE_PATH, encoding="utf-8").read()
+open(cr.STATE_PATH, "w", encoding="utf-8").write("{not json")
+real_check = cr.check_disabled
+cr.check_disabled = lambda venue: []
+rc._ctpro_tamper_poll()
+cr.check_disabled = real_check
+open(cr.STATE_PATH, "w", encoding="utf-8").write(real_state)
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 1 and not rows[0].get("released"),
+      f"D33 Blave's record unreadable: the off row is not released (that would end a P1 that still holds) ({rows})")
 write_db(db_bytes(tmf_on=True, note=""))
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
