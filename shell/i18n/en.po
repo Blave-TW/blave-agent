@@ -2646,6 +2646,14 @@ msgstr "Turn off “交易進行中” (trading on) in CTPro first."
 msgid "ctp.lagMin"
 msgstr "{n} min"
 
+# 改送單被擋:平倉還在跑(runtime FLATTEN_BUSY;待設計)
+msgid "ctp.flattenBusy"
+msgstr "A close is still running. Change order routing after it finishes."
+
+# 改由 Blave 直接平被擋:解除流程還沒停住下單(back 回 NOT_HALTED;S18 待設計)
+msgid "ctp.ubNotHalted"
+msgstr "The disconnect hasn’t stopped trading yet. Wait a moment, then try again."
+
 # 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
 msgid "ctp.smallB"
 msgstr "This screen is too short, so CTPro’s “建立或加入群組” button is cut off. Set up on a taller screen."

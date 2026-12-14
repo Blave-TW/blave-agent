@@ -2286,6 +2286,7 @@ function trCtpErrText(code) {
   if (code === "FOLDER_NET") return t("ctp.rejNet");
   if (code === "FOLDER_WRITE" || code === "FOLDER_BAD") return t("ctp.rejWrite");
   if (code === "NOT_HALTED") return t("ctp.needPause");
+  if (code === "FLATTEN_BUSY") return t("ctp.flattenBusy");
   if (code === "READ_FAILED") return t("ctp.readFail", { venue });
   if (code === "MISMATCH") return t("ctp.mismatch");
   if (code === "NOT_WRITTEN") return t("ctp.notWritten");
@@ -6645,24 +6646,33 @@ function trCtpUbDirect(S, u, rows, err) {
   u.box = true;
 }
 async function trCtpUbDirectRun(S, u, rows) {
-  // 跑的旗標記在這一筆上:框重畫(取消回平不掉的框)會把次鈕的 disabled 清掉,不能拿它擋第二次
+  // 跑的旗標記在這一筆上:框重畫會把次鈕的 disabled 清掉,不能拿它擋第二次
   if (u.ctDir) return;
+  // back 跑的時候框鎖住(〔取消〕、✕、Esc、框外都不關;同策略庫扣款的 dataset.lock):取消回平不掉的框再按〔重新檢查〕,
+  // 會在路徑已經切回時由 Blave 平倉、CTPro 也照檔案的 0 平——兩邊都平、第二筆反手(稽核 ctpro-e-full 第四輪 R10)
   u.ctDir = true; $("del-alt").disabled = true; CTP.sent = { op: "back", at: Date.now() };
-  const r = await trCtpSend("back");
-  let code = r && r.code, back = null;
-  if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
-    const until = Date.now() + 130000; code = "FAILED";
-    while (Date.now() < until) {
-      await new Promise((res) => setTimeout(res, 1500)); await trPoll();
-      const l = trCtpLast("back");
-      if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; break; }
+  const sc = $("del-scrim"); sc.dataset.lock = "1"; $("del-cancel").disabled = true; $("del-close").disabled = true;
+  let code = null, back = null;
+  try {
+    const r = await trCtpSend("back");
+    code = r && r.code;
+    if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
+      const until = Date.now() + 130000; code = "FAILED";
+      while (Date.now() < until) {
+        await new Promise((res) => setTimeout(res, 1500)); await trPoll();
+        const l = trCtpLast("back");
+        if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; break; }
+      }
     }
+  } finally {
+    CTP.sent = null; u.ctDir = false;
+    delete sc.dataset.lock; $("del-cancel").disabled = false; $("del-close").disabled = false;
   }
-  CTP.sent = null; u.ctDir = false;
   if (S.ub !== u) return;
   if (code === "OK") { trackFeature("ctpro_back"); trUbClose(S, u.id, u.rows, u.at, true); return; }
   const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];
-  const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ") : trCtpErrText(code || "FAILED");
+  const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ")
+    : code === "NOT_HALTED" ? t("ctp.ubNotHalted") : trCtpErrText(code || "FAILED");   // 解除流程裡用戶不會去按暫停(S18)
   trCtpUbDirect(S, u, rows, err);
 }
 

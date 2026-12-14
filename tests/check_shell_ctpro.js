@@ -282,12 +282,14 @@ const mkCtx = (brokers) => {
       && /const rep0 = trReport\(\) \|\| \{\}, ct = S\.env === "local" && trCtpLive\(rep0\) === u\.id;/.test(tradeSrc));
     const c = mkCtx(["capital"]), sent = [], closes = [];
     let polls = 0, lastBack = null;
-    const alt = { disabled: false };
-    Object.assign(c, { TR_UB_OPENER: "ub", trUbMark: (o) => o, trUbRowsEl: (rows, at, st) => ({ rows: rows.map((x) => [x.sym, st(x)]) }), $: (id) => (id === "del-alt" ? alt : null),
+    const alt = { disabled: false }, dom = { "del-alt": alt, "del-scrim": { dataset: {} }, "del-cancel": { disabled: false }, "del-close": { disabled: false } };
+    const locked = () => dom["del-scrim"].dataset.lock === "1" && dom["del-cancel"].disabled === true && dom["del-close"].disabled === true;
+    const seen = [];   // 每次讀 back 結果時框鎖了沒(back 跑的時候取消、✕、Esc 都不能關)
+    Object.assign(c, { TR_UB_OPENER: "ub", trUbMark: (o) => o, trUbRowsEl: (rows, at, st) => ({ rows: rows.map((x) => [x.sym, st(x)]) }), $: (id) => dom[id] || null,
       trUbClose: (...a) => closes.push(a), trUbShow: () => c.boxes.push({ title: "fail-again" }), CTP: { sent: null }, TR_CTP_LIB_CODES: ["MISMATCH", "FAILED"],
-      trCtpSend: async (op) => { sent.push(op); return { code: "SENT" }; }, trPoll: async () => { polls++; }, trCtpLast: () => lastBack, setTimeout: (f) => f(), Promise });
-    c.trReport = () => c.rep;
-    vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpHeldText", "trCtpUbFail", "trCtpUbDirect", "trCtpUbDirectRun"].map(cf).join("\n")
+      trCtpSend: async (op) => { sent.push(op); return { code: "SENT" }; }, trPoll: async () => { polls++; if (c.pollBoom) throw new Error("poll"); }, trCtpLast: () => { seen.push(locked()); return lastBack; }, setTimeout: (f) => f(), Promise });
+    c.trReport = () => c.rep; c.trVenueLabel = (v) => v;
+    vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + ["trCtpHeldText", "trCtpUbFail", "trCtpUbDirect", "trCtpUbDirectRun", "trCtpErrText"].map(cf).join("\n")
       + "\nthis.fail = trCtpUbFail; this.dir = trCtpUbDirect; this.dirRun = trCtpUbDirectRun;", c);
     c.rep = { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 } } } }, order_errors: [] };
     const S = { env: "local" }, u = { id: "capital", rows: [{ sym: "MXF" }, { sym: "TMF" }], at: 5 }; S.ub = u;
@@ -308,6 +310,7 @@ const mkCtx = (brokers) => {
     db.onCancel(); ok("2 直接平的框按〔取消〕回平不掉那個框", c.boxes.pop().title === "fail-again");
     later.push((async () => {
       lastBack = { code: "OK" }; await c.dirRun(S, u, u.rows);
+      ok("2 R10 back 跑的時候框鎖住:〔取消〕、✕ 停用,Esc／框外不關(dataset.lock);回來就放開", seen.length > 0 && seen.every(Boolean) && !locked() && dom["del-scrim"].dataset.lock === undefined, seen);
       ok("2 按下直接平:先送 back(切回送單路徑),成功才走原本的平倉並解除(retry)、記 ctpro_back", J(sent) === J(["back"]) && J(closes.pop().slice(1)) === J(["capital", u.rows, 5, true]) && c.tracked.indexOf("ctpro_back") >= 0);
       alt.disabled = false; lastBack = { code: "MISMATCH", rows: [{ root: "TMF", book: 2, held: 1 }, { root: "MXF", book: 0, held: 0 }] }; await c.dirRun(S, u, u.rows);
       const eb = c.boxes.pop();
@@ -315,7 +318,14 @@ const mkCtx = (brokers) => {
       alt.disabled = false; u.ctDir = true; sent.length = 0; await c.dirRun(S, u, u.rows);
       ok("2 已經在跑(這一筆記著)再按不重送——就算框重畫把次鈕的 disabled 清掉", sent.length === 0);
       u.ctDir = false;
-      alt.disabled = false; lastBack = { code: "NOT_HALTED" }; S.ub = null; await c.dirRun(S, u, u.rows);
+      alt.disabled = false; lastBack = { code: "NOT_HALTED" }; await c.dirRun(S, u, u.rows);
+      { const nb = c.boxes.pop(); ok("2 S18 解除流程裡 back 被擋成 NOT_HALTED:不叫人暫停,講解除流程還沒停住(待設計)", nb && nb.lines.indexOf("ctp.ubNotHalted") >= 0 && nb.lines.indexOf("ctp.needPause") < 0, nb && nb.lines); }
+      alt.disabled = false; lastBack = { code: "FLATTEN_BUSY" }; await c.dirRun(S, u, u.rows);
+      { const nb = c.boxes.pop(); ok("2 平倉還在跑(FLATTEN_BUSY):框裡講平倉還在跑、不平倉", nb && nb.lines.indexOf("ctp.flattenBusy") >= 0 && closes.length === 0, nb && nb.lines); }
+      c.pollBoom = true; alt.disabled = false;
+      try { await c.dirRun(S, u, u.rows); } catch (_) {}
+      ok("2 讀回報丟例外也放開框(不會永遠關不掉)", !locked() && dom["del-scrim"].dataset.lock === undefined && u.ctDir === false);
+      c.pollBoom = false; alt.disabled = false; lastBack = { code: "NOT_HALTED" }; S.ub = null; await c.dirRun(S, u, u.rows);
       ok("2 跑完時這一筆已經不在(解除完了或換一筆):不再開框、不平倉", closes.length === 0 && c.boxes.length === 0);
     })());
   }
