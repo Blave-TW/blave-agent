@@ -108,7 +108,12 @@ class WriteFailed(Exception):
         self.since, self.first = since, first
 
 
-CHECK_WORDS = "：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1"
+CHECK_WORDS = ("：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
+               "「策略」頁這個策略沒有被停用")
+# TODO(ctpro-vendor): how a strategy CTPro's guard switched off comes back is with the vendor (T5 恢復段: deleting
+# and re-creating it, restarting CTPro did not); this sentence is a placeholder until the designer and Wei word it
+DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。請到 CTPro「策略」頁看這個策略的狀態"
+                        "（恢復步驟待補）。處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
 
 
 def load_route():
@@ -896,6 +901,8 @@ def _write_locked(venue, root, target, base, source, lots_cap, folder):
         except OSError:
             pass
         _failed(venue, root, target, source, e)
+    if target != shown:
+        hist[-1] = [_now(), target]   # the change dates from when the file landed: a slow replace counts late
     try:
         _put(root, {"content": content, "target": target, "at": time.time(), "source": source,
                     "folder": nfolder, "hist": hist})
@@ -1157,10 +1164,20 @@ def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None):
 
 
 def close_row(root, still, source):
-    """(message, extra) for a product written 0 and not flat yet: after hours it waits for the open;
-    in session it is CTPro not following. Both rows give the two ways out."""
+    """(message, extra) for a product written 0 and not flat yet: CTPro switched its strategy off
+    (check_disabled's record) — it will not send at all; after hours it waits for the open; in session it
+    is CTPro not following. Every row gives the two ways out."""
     held = "帳上讀不到" if still is None else f"帳上還有 {still:+d} 口"
-    if market_shut():
+    watch = _load_state().get(_WATCH)
+    off = (watch.get("off") if isinstance(watch, dict) else None) or {}
+    name = signal_name(root)
+    if isinstance(off, dict) and name in off:
+        # CTPro switched the strategy off (check_disabled): the four checks would all look fine on its screen
+        note = (off.get(name) or {}).get("note") if isinstance(off.get(name), dict) else ""
+        msg = f"{source}: 已請 CTPro 把 {root} 平掉，{held}。" + DISABLED_CLOSE_WORDS.format(
+            name=name, why=f"（{note}）" if note else "")
+        reason = "ctpro_disabled"
+    elif market_shut():
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。現在收盤，CTPro 開盤後才會送；"
                f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
         reason = "ctpro_queued"

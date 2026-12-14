@@ -14,6 +14,7 @@ included. Its notice goes away on one click.
   D  UserStrategy (the primary) / today's log say a Blave strategy is off: reported once per time off,
      audited, a ctpro_lag P1 row from the reconciler; on again in UserStrategy ends it; read only;
      nothing read while the route is off
+  X  a close CTPro will not send because it switched the strategy off: close_row says so (not the four checks)
   K  GRACE_S still covers a missed read and the follow time T5 measured; the CTPro model below trips no
      later than the real one did on the reads in its log
 
@@ -494,6 +495,29 @@ r = put(2)
 check(hit == ["TMF"] and in_file() == 1 and row()["hist"][-1] == [back_at, 1] and r.get("deferred"),
       f"H27 a tamper put back (2 → 1) is in hist: an entry 5 s later waits ({row().get('hist')}, {r})")
 
+# a change dates from when the file landed, not from before the write (a replace retried for seconds)
+reset()
+put(0)
+CLOCK[0] += 100
+real_write = cr._write
+
+
+def slow_write(path, content):
+    CLOCK[0] += 4
+    return real_write(path, content)
+
+
+cr._write = slow_write
+t0 = CLOCK[0]
+put(1)
+cr._write = real_write
+landed = row()["hist"][-1]
+CLOCK[0] += 2
+r = put(0)
+check(landed == [t0 + 4, 1] and r.get("deferred") and in_file() == 1 and abs(r["due"] - (t0 + 4 + cr.MIN_GAP_S)) < 1e-6,
+      f"H28 a write that took 4 s: hist has it when it landed; a close 2 s after that waits for MIN_GAP_S "
+      f"({landed}, {r})")
+
 # ── U: a user's close ────────────────────────────────────────────────────────
 print("== U user close")
 reset()
@@ -778,6 +802,56 @@ check(len(rows) == 1 and rows[0].get("kind") == "ctpro_lag" and rows[0].get("p1"
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 1, "D26 …and not again on the next poll")
+
+# CTPro holding its log while it rewrites it: every read of it goes through read_retry
+from lib import winreplace  # noqa: E402
+real_bytes, real_delays, real_wsleep = cr._read_bytes, winreplace.REPLACE_RETRY_DELAYS, winreplace.time.sleep
+winreplace.REPLACE_RETRY_DELAYS = (0.05, 0.1)   # Windows' retry (empty on this OS)
+winreplace.time.sleep = lambda s: None
+for label, held_part in (("D29 the codec read", (0, 200)), ("D30 the new lines' read", None)):
+    reset()
+    clear_ctpro()
+    watch_route()
+    write_log(REAL_LOG)
+    held = []
+
+    def held_once(path, start=0, end=None):
+        part = (start, end)
+        if path.startswith(LOGS) and not held and (part == held_part or (held_part is None and part != (0, 200))):
+            held.append(part)
+            raise PermissionError(13, "held by CTPro")
+        return real_bytes(path, start, end)
+
+    cr._read_bytes = held_once
+    hit = [n["root"] for n in cr.check_disabled("capital")]
+    cr._read_bytes = real_bytes
+    check(held and hit == ["TMF"], f"{label} of the log held once (PermissionError): retried, the 停用 entry read ({held}, {hit})")
+winreplace.REPLACE_RETRY_DELAYS, winreplace.time.sleep = real_delays, real_wsleep
+
+# a close CTPro will not send: the strategy is switched off
+reset()
+clear_ctpro()
+watch_route()
+msg, extra = cr.close_row("TMF", 2, "close-all")
+check(extra.get("reason") == "ctpro_lag" and cr.CHECK_WORDS in msg and "停用" in cr.CHECK_WORDS
+      and extra.get("exits") == ["recheck", "direct"],
+      f"X1 not known off: the lag row, its checks now include the strategy not switched off ({msg})")
+write_db(REAL_DB)
+cr.check_disabled("capital")
+msg, extra = cr.close_row("TMF", 2, "close-all")
+check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連續下單）" in msg
+      and "「策略」" in msg and "「重新檢查」" in msg and "「改由 Blave 直接平」" in msg
+      and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"],
+      f"X2 CTPro switched it off: the row says so (not the four checks), both ways out kept ({msg})")
+cr.market_shut = lambda: True
+msg2, extra2 = cr.close_row("TMF", 2, "close-all")
+cr.market_shut = lambda: False
+check(extra2.get("reason") == "ctpro_disabled", "X3 …after hours too: waiting for the open would not help")
+msg3, extra3 = cr.close_row("MXF", 1, "close-all")
+check(extra3.get("reason") == "ctpro_lag", "X4 another product, not off: the lag row")
+write_db(db_bytes(tmf_on=True, note=""))
+cr.check_disabled("capital")
+check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy: the lag row")
 
 print(f"\ncheck_ctpro_t5: {red} FAILED" if red else "\ncheck_ctpro_t5: all ok")
 sys.exit(1 if red else 0)
