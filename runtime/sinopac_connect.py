@@ -195,14 +195,15 @@ def open_pfx(pfx, b):
         raise
 
 
-def store_cert(pfx, b, local, push=None):
-    """Checked certificate + bundle → the store. A rebind starts the flow over."""
+def store_cert(pfx, b, local, push=None, account=None):
+    """Checked certificate + bundle → the store. A rebind starts the flow over. `account`: the
+    command's own (several accounts: "new" or 永豐's id), handed to the bind as is."""
     _update("cert", status="importing", error=None, reset=False)
     if push:
         push()
     try:
         meta, pw = open_pfx(pfx, b)
-        sinopac_service.store(dict(b, ca_password=pw), pfx, local=local, workspace=WORKSPACE)
+        sinopac_service.store(dict(b, ca_password=pw), pfx, local=local, workspace=WORKSPACE, account=account)
     except Exception as e:
         _update("cert", status="failed", error=cc._code(e, "IMPORT_FAILED"),
                 not_after=getattr(e, "not_after", None))
@@ -513,7 +514,13 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
     if cmd == "sinopac_pfx_key":
         return cc.cmd_pfx_key(args, key_path=_paths()["key"])
     if cmd == "sinopac_pfx":
-        cc.check_pfx_args(args)
+        cc.check_pfx_args(args, account_ok=True)
+        account = args.get("account")
+        if account is None:
+            import command_listener as cl
+            if cl._multi_account():
+                # an app from before accounts: its bind would evict every other account here
+                _refuse("UPDATE_APP", "this machine has several exchange accounts — update the app or use the web page")
 
         def job():
             try:
@@ -521,7 +528,7 @@ def dispatch(cmd, args, deferred_cls, push=None, local=False):
             except Exception as e:
                 _update("cert", status="failed", error=cc._code(e, "IMPORT_FAILED"))
                 raise
-            return store_cert(pfx, b, local=False, push=push)
+            return store_cert(pfx, b, local=False, push=push, account=account)
         return start_step(cmd, job, deferred_cls)
     if args:
         _refuse("BAD_ARGS", f"{cmd} takes no arguments")

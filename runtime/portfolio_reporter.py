@@ -404,11 +404,12 @@ def tw_trading_day():
 _TW_FUT_ROOTS = ("TXF", "MXF", "TMF")
 
 
-def deferred_close():
+def deferred_close(state_dir=None):
     """Keys a 0.1.53 close-all deferred to the session open (state/paper_tw_close.json; a 0.1.54
     lib drops them at its first round) — paper TW stocks and 台指期 roots — sorted; [] when none.
-    啟動下單 (resume or resume_wait) cancels them, so the start box lists them first."""
-    rec = _read_json(os.path.join(WORKSPACE_STATE, "paper_tw_close.json"))
+    啟動下單 (resume or resume_wait) cancels them, so the start box lists them first. `state_dir` = one
+    account's state folder (trade_accounts); default the original account's."""
+    rec = _read_json(os.path.join(state_dir or WORKSPACE_STATE, "paper_tw_close.json"))
     keys = rec.get("keys") if isinstance(rec, dict) else None
     if not isinstance(keys, list):
         return []
@@ -1286,9 +1287,11 @@ def _small_json(path, limit=64 * 1024):
     return d if isinstance(d, dict) else None
 
 
-def unbind_after_close_view():
+def unbind_after_close_view(account=None):
+    """The close_then_unbind marker. One account's (it names `account`) only under that account in
+    trade_accounts; the top-level field is the machine's (no `account`), as before."""
     m = _small_json(os.path.join(WORKSPACE_STATE, "unbind_after_close.json"))
-    if not m:
+    if not m or m.get("account") != account:
         return None
     return {k: m.get(k) for k in ("venues", "closing", "manual", "at", "request_id", "held", "why", "held_at")}
 
@@ -1935,6 +1938,10 @@ def _account_halt(account_id, freeze):
     info = _read_json(path, {}) or {}
     info = info if isinstance(info, dict) else {}
     return {"halted": True, "freeze": freeze, "at": info.get("ts"),
+            # the user paused it (or added it, not started yet): the machine's 啟動下單 leaves it on
+            "user_paused": os.path.exists(os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")),
+            # = user_paused, the name the web reads (pfAcctState: h.user)
+            "user": os.path.exists(os.path.join(WORKSPACE_STATE, "accounts", account_id, "USER_PAUSE")),
             "reason": str(info["reason"])[:300] if isinstance(info.get("reason"), str) else None,
             "source": str(info["source"])[:64] if isinstance(info.get("source"), str) else None}
 
@@ -1953,7 +1960,7 @@ def _account_read(account_id, acct_json):
             "error": err if isinstance(err, dict) else None}
 
 
-def trade_accounts(vens, freeze=True):
+def trade_accounts(vens, freeze=True, cfg=None):
     """[{id, venue, name, kind, bound, halt, heartbeat_at, alive, account, account_guard, identity_hash,
     last_flatten}] on a machine with several exchange accounts; None on a machine with one."""
     ids = account_ids(vens)
@@ -1992,12 +1999,65 @@ def trade_accounts(vens, freeze=True):
             "identity_hash": identity_hash(book.get("id"), key),
             # this account's own close (close_all {account}, an unbind): flatten --account writes it here
             "last_flatten": _small_json(os.path.join(WORKSPACE_STATE, "accounts", a, "last_flatten.json")),
+            # its reconciler's snapshot (manager/accounts/<id>/ for an added one); None = not read yet
+            "last_reconcile": _read_json(os.path.join(WORKSPACE, p("manager/last_reconcile.json", a))),
+            # the top-level fields of the same names, this account's own (the top-level ones are the original
+            # account's): its close-then-unbind, its orders of unknown outcome, its deferred paper closes
+            # (paper is only ever the original account: [] for an added one). signals_frozen is the
+            # machine's (the scheduler freezes every signal at once), repeated so each account reads whole
+            "unbind_after_close": unbind_after_close_view(a),
+            "order_unconfirmed": _order_unconfirmed(st),
+            "deferred_close": deferred_close(st),
+            "signals_frozen": signals_frozen(cfg),
         })
     return out
 
 
+def p(rel, account_id):
+    """= lib/accounts.p(rel, id): an added account's copy under state|manager/accounts/<id>/ (the reporter
+    imports no workspace code)."""
+    if not _SCOPED_ACCOUNT_RE.match(account_id):
+        return rel
+    head, _, rest = rel.partition("/")
+    return os.path.join(head, "accounts", account_id, rest)
+
+
+_UNCONFIRMED_MAX = 20
+
+
+def _order_unconfirmed(state_dir):
+    """The account's orders of unknown outcome (lib/unconfirmed: state/order_unconfirmed.json), newest
+    last: [{park_id, key, venue_symbol, parked_at, manual}]; [] none; None unreadable."""
+    path = os.path.join(state_dir, "order_unconfirmed.json")
+    if not os.path.exists(path):
+        return []
+    rows = _small_json(path)
+    if rows is None:
+        return None
+    out = [{"park_id": str(pid)[:80], "key": e.get("key"), "venue_symbol": e.get("venue_symbol"),
+            "parked_at": e.get("parked_at"), "manual": bool(e.get("manual"))}
+           for pid, e in rows.items() if isinstance(e, dict)]
+    out.sort(key=lambda r: r["parked_at"] if isinstance(r["parked_at"], (int, float)) else 0)
+    return out[-_UNCONFIRMED_MAX:]
+
+
+def _stamp_accounts(rows):
+    """Rows of orders.jsonl / order_errors.json on a machine with several accounts: each carries
+    `account` — an added account's process writes it; a row without one is the original account's (its
+    venue is its id, spec §3.4)."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and not r.get("account"):
+            v = r.get("exchange") or r.get("venue")
+            if isinstance(v, str) and _ACCOUNT_ID_RE.match(v):
+                r = dict(r, account=v)
+        out.append(r)
+    return out
+
+
 # Added accounts nobody trades (spec multi-account-per-host v3 §4.2, §9): the watchdog (no runtime
-# handshake: reason "runtime") or a reconciler started for no account (reason "unset") writes the
+# handshake: reason "runtime"; an account a hand edit of .env added: "venue") or a reconciler started
+# for no account (reason "unset") writes the
 # marker while it lasts; it goes out once as the accounts_runtime_missing machine event (P1), again only
 # when it clears and comes back or names other accounts.
 ACCOUNTS_MISSING_PATH = os.path.join(WORKSPACE_STATE, "accounts_runtime_missing")
@@ -2019,7 +2079,8 @@ def accounts_runtime_missing():
         return False   # caught mid-write, or garbled: what was sent stands
     # an empty marker = an older watchdog's (no handshake); {"at"} only = an older reconciler's (exit 78)
     reason = doc.get("reason") if isinstance(doc, dict) else "runtime"
-    reason = reason if reason in ("runtime", "unset") else "unset"
+    # venue: the watchdog runs no reconciler for an account a hand edit of .env added (coexist spec Q5)
+    reason = reason if reason in ("runtime", "unset", "venue") else "unset"
     ids = doc.get("accounts") if isinstance(doc, dict) else None
     ids = sorted({a for a in ids if isinstance(a, str) and _ACCOUNT_ID_RE.match(a)}) if isinstance(ids, list) else []
     payload = {"reason": reason, "accounts": ids[:_ACCOUNTS_MISSING_MAX]}
@@ -2756,6 +2817,7 @@ def build_report(reporter=None):
         # page must show a failed order, not sit silently on an empty 實際欄
         "order_errors": _read_json(os.path.join(WORKSPACE, "manager", "order_errors.json"), []),
         "orders": recent_orders(),
+        # the original account's reconciler (several accounts: see trade_accounts below)
         "reconciler": {
             # heartbeat or progress stamp, whichever is newer: a long round is not a dead one
             "heartbeat_at": life,
@@ -2922,9 +2984,17 @@ def build_report(reporter=None):
     caps = runtime_caps()
     if caps:
         report["caps"] = caps
-    accts = trade_accounts(vens, report["halt"].get("freeze", True))
+    accts = trade_accounts(vens, report["halt"].get("freeze", True), cfg)
     if accts is not None:
         report["trade_accounts"] = accts
+        report["orders"] = _stamp_accounts(report["orders"])
+        report["order_errors"] = _stamp_accounts(report["order_errors"])
+        # top-level `reconciler` = the original account's reconciler; with none left, the first listed
+        # account's (spec §8). Each account's own is trade_accounts[].alive / heartbeat_at
+        if not any(e["bound"] and not _SCOPED_ACCOUNT_RE.match(e["id"]) for e in accts) and accts:
+            first = next((e for e in accts if e["bound"]), accts[0])
+            report["reconciler"] = dict(report["reconciler"], heartbeat_at=first["heartbeat_at"],
+                                        alive=first["alive"] and report["reconciler"]["stopped"] is None)
     fnd = funded(cfg)
     if fnd is not None:
         report["funded"] = fnd

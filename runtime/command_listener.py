@@ -397,16 +397,16 @@ def _local_real_key_gate(venue_id, env):
     got = {k.upper(): v for k, v in env.items()}
     if not all(got.get(k) for k in need):
         raise ValueError(f"INCOMPLETE_PAIR: {venue} needs {' + '.join(need)} together — not saved")
-    mod_name = f"lib.account_{venue}"
+    mod_name = f"lib.account_{venue_traits.venue_of(venue)}"
     try:
-        mod = __import__(f"lib.account_{venue}", fromlist=["get_equity"])
+        mod = __import__(f"lib.account_{venue_traits.venue_of(venue)}", fromlist=["get_equity"])
     except ModuleNotFoundError as e:
         if e.name not in ("lib", mod_name):
-            raise ValueError(f"LIB_BROKEN: lib/account_{venue}.py could not load "
+            raise ValueError(f"LIB_BROKEN: lib/account_{venue_traits.venue_of(venue)}.py could not load "
                              f"({_scrub(e, got.values())}) — not saved") from None
         mod = None
     except Exception as e:  # the lib is there but will not load: updating cannot fix that
-        raise ValueError(f"LIB_BROKEN: lib/account_{venue}.py could not load "
+        raise ValueError(f"LIB_BROKEN: lib/account_{venue_traits.venue_of(venue)}.py could not load "
                          f"({_scrub(e, got.values())}) — not saved") from None
     getter = getattr(mod, "get_equity", None)
     if getter is None:
@@ -536,11 +536,374 @@ def _in_workspace(fn, *a, **kw):
             pass
 
 
+# ── several exchange accounts on one machine (spec multi-account-per-host v3 §3.6, §5.4–§5.6) ──────────
+# Declared: this runtime takes the account commands below. web_bridge then writes state/runtime_caps.json
+# (Linux cloud only, portfolio_reporter.write_runtime_caps), manager/start_reconciler.sh starts one
+# reconciler per account, and account_reader reads every account (its ACCOUNTS_READ is this, as a bool).
+ACCOUNTS_CAPS = 1
+MAX_ACCOUNTS = 5   # = api openclaw/accounts.MAX_ACCOUNTS: the fuse until spec §4.5 is measured
+ACCOUNT_ADDED = "account_added"   # the HALT source of an account added and not started yet
+# An account's pause the whole-machine start leaves on (Wei 12-13, M5): the user's own and a new account's.
+# Every other source is an automatic pause, and goes with the machine's HALT.
+_ACCOUNT_PAUSE_KEPT = frozenset(("web", ACCOUNT_ADDED))
+_ACCOUNT_ARG_RE = re.compile(r"[a-z0-9]{2,20}(?:__a[0-9]{1,3})?")
+_SCOPED_ARG_RE = re.compile(r"([a-z0-9]{2,20})__a[0-9]{1,3}")
+# the crypto exchanges an account can be added on (spec §1; Hyperliquid too, Wei 12-13 second ruling). A TW
+# broker and paper take one each where the workspace lib rules it (lib/accounts.add_refusal, coexist spec);
+# an agent-built exchange never does (_new_account_refusal)
+_ACCOUNT_VENUES = frozenset(("binance", "bingx", "okx", "gateio", "bybit", "stockcoin", "bitget", "bitunix",
+                             "hyperliquid"))
+UPDATE_APP_REFUSAL = ("UPDATE_APP: 這台主機有好幾個交易所帳戶,這個版本的畫面存不了;請更新 app,或改用網頁的自動下單頁 "
+                      "(this machine has several exchange accounts — update the app or use the web page)")
+
+
+def _accounts_lib():
+    """The workspace's lib/accounts, or None (a lib from before accounts: every machine is one account)."""
+    def imp():
+        from lib import accounts
+        return accounts
+    try:
+        return _in_workspace(imp)
+    except ImportError:
+        return None
+
+
+def _multi_account():
+    """lib/accounts.multi_account's rule, read as files only (no workspace code runs on the save path):
+    an added account's key pair in .env, two accounts listed in manager/accounts.json, or `allocations`
+    saved (the valid UI mirror's, else the config's)."""
+    rows = _account_rows()
+    if any(_SCOPED_ARG_RE.fullmatch(a) and r.get("bound") for a, r in rows.items()) \
+            or sum(1 for r in rows.values() if r.get("listed")) >= 2:
+        return True
+    try:
+        ui = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "amounts.ui.json"))
+    except (OSError, ValueError):
+        ui = None
+    if isinstance(ui, dict) and _mirror_valid(ui):   # = lib/accounts._config_allocations
+        return isinstance(ui.get("allocations"), dict) and bool(ui["allocations"])
+    try:
+        cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(cfg, dict) and bool(cfg.get("allocations"))
+
+
+def _known_account_venues():
+    """= lib/accounts._known_venues: venue_traits' rows, every lib/account_<id>.py / order_<id>.py here, HL."""
+    known = set(venue_traits.TRAITS) | {HL, "paper"}
+    try:
+        for f in os.listdir(os.path.join(WORKSPACE, "lib")):
+            m = re.match(r"^(?:account|order)_([a-z0-9]+)\.py$", f)
+            if m and m.group(1) != "TEMPLATE":
+                known.add(m.group(1))
+    except OSError:
+        pass
+    return known
+
+
+def _mirror_valid(raw):
+    """= lib/accounts.mirror_valid: the UI mirror lib.portfolio takes (numeric amounts, well-formed keys)."""
+    try:
+        if not isinstance(raw.get("amounts"), dict) or not isinstance(raw.get("exchanges"), dict):
+            return False
+        [float(v) for v in raw["amounts"].values()]
+        if "contracts" in raw and not isinstance(raw.get("contracts"), dict):
+            return False
+        if "allocations" in raw:
+            rows = raw.get("allocations")
+            if not isinstance(rows, dict) or not all(isinstance(r, dict) for r in rows.values()):
+                return False
+            [float(v) for r in rows.values() for v in r.values()]
+        return True
+    except (AttributeError, TypeError, ValueError):
+        return False
+
+
+def _unrunnable(ids):
+    """The ids no reconciler is started for (lib/accounts.unrunnable: a hand-edited second account of a
+    one-per-machine venue, a broker this OS cannot run, a second bare id); none with an older lib."""
+    acc = _accounts_lib()
+    if acc is None or not hasattr(acc, "unrunnable"):
+        return set()
+    try:
+        return set(_in_workspace(acc.unrunnable, sorted(ids)))
+    except Exception as e:
+        _log(f"unrunnable accounts not read ({type(e).__name__})")
+        return set()
+
+
+def _account_rows():
+    """{id: {venue, name, kind, bound, listed}}: manager/accounts.json's rows plus every key pair in .env
+    (lib/accounts.accounts as files: an added account's id is <venue>__a<n> of an exchange it may be on)."""
+    try:
+        doc = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "accounts.json"))
+    except (OSError, ValueError):
+        doc = None
+    listed = doc.get("accounts") if isinstance(doc, dict) and isinstance(doc.get("accounts"), dict) else {}
+    try:
+        with open(os.path.join(WORKSPACE, ".env")) as f:
+            bound = {i.lower() for i in _venue_cred_ids(f.read().splitlines())}
+    except FileNotFoundError:
+        bound = set()   # a fresh machine: nothing bound
+    except OSError as e:
+        # fail-closed: read as "no account", an old-shape bind would evict every account here
+        raise RuntimeError(f".env unreadable ({type(e).__name__}) — nothing changed; try again") from None
+    known = _known_account_venues()
+    # a dormant venue's bare keys (永豐's odd-lot era, no futures bind here) are nobody's account:
+    # nothing reads, routes or flattens them (lib/accounts.asleep)
+    bound = {a for a in bound if _ACCOUNT_ARG_RE.fullmatch(a) and venue_traits.venue_of(a) in known}
+
+    def owner(a):
+        """A TW broker's fixed-name keys belong to the account listed for it (lib/accounts.owner_of):
+        the newest one, else the bare id."""
+        if _SCOPED_ARG_RE.fullmatch(a) or not _fixed_names(a):
+            return a
+        ids = [x for x in listed if venue_traits.venue_of(x) == a and _ACCOUNT_ARG_RE.fullmatch(str(x))]
+        return max(ids, key=lambda x: int(x.rsplit("__a", 1)[1]) if "__a" in x else 1) if ids else a
+    bound = {owner(a) for a in bound if _SCOPED_ARG_RE.fullmatch(a) is None or not _fixed_names(a)}
+    # still bare after that (no account listed for it) and dormant: not an account (lib/accounts.asleep)
+    asleep = venue_traits.dormant(WORKSPACE)
+    bound = {a for a in bound if _SCOPED_ARG_RE.fullmatch(a) or a not in asleep}
+    out = {}
+    for a in sorted(set(listed) | bound):
+        if not _ACCOUNT_ARG_RE.fullmatch(str(a)):
+            continue
+        r = listed.get(a) if isinstance(listed.get(a), dict) else {}
+        out[a] = {"venue": venue_traits.venue_of(a), "name": str(r.get("name") or ""),
+                  "kind": r.get("kind") if r.get("kind") in ("normal", "lead") else "normal",
+                  "bound": a in bound, "listed": a in listed}
+    return out
+
+
+def _multi_account_or_none():
+    """_multi_account, or None when .env cannot be read (a stop then stops the whole machine)."""
+    try:
+        return _multi_account()
+    except RuntimeError:
+        return None
+
+
+def _account_arg(value):
+    if not isinstance(value, str) or not _ACCOUNT_ARG_RE.fullmatch(value):
+        raise ValueError("bad account")
+    return value
+
+
+def _known_account(acct, bound=True):
+    """The account's row; ValueError NO_ACCOUNT when this machine has no such account (bound=True: with
+    its keys in .env)."""
+    row = _account_rows().get(acct)
+    if row is None or (bound and not row.get("bound")):
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+    return row
+
+
+def _accounts_list_arg(args):
+    """`accounts` of resume / resume_wait: None (the whole machine) or the validated ids."""
+    ids = args.get("accounts")
+    if ids is None:
+        return None
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 32 or len(set(ids)) != len(ids)
+            or not all(isinstance(a, str) and _ACCOUNT_ARG_RE.fullmatch(a) for a in ids)):
+        raise ValueError("bad accounts")
+    return ids
+
+
+def _only_account(acct):
+    """On a machine with one account, a command naming one acts as the machine's only for its id."""
+    bound = [a for a, r in _account_rows().items() if r.get("bound")]
+    if bound != [acct]:
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+
+
+def _account_halt_path(acct):
+    """state/accounts/<id>/HALT — the legacy account's too (lib/guard.account_halt_path); never p()."""
+    return os.path.join(WORKSPACE_STATE, "accounts", acct, "HALT")
+
+
+def _account_halt_info(acct):
+    """None = not paused; {} = paused, content unreadable (it counts, as lib/guard reads it)."""
+    path = _account_halt_path(acct)
+    if not os.path.exists(path):
+        return None
+    try:
+        info = atomic_file.load_json(path)
+    except (OSError, ValueError):
+        return {}
+    return info if isinstance(info, dict) else {}
+
+
+def _guard_audit(event, **kw):
+    try:
+        _in_workspace(_hang_audit, event, **kw)
+    except Exception as e:
+        _log(f"audit {event} not written ({type(e).__name__})")
+
+
+def _user_pause_path(acct):
+    """state/accounts/<id>/USER_PAUSE: the user paused this account (or added it, not started yet). Its own
+    file, not a field of the HALT: the account's reconciler rewrites that HALT whole (lib/guard.trip_halt)
+    on an automatic pause and would drop it — then a whole-machine start would lift the user's (M5)."""
+    return os.path.join(WORKSPACE_STATE, "accounts", acct, "USER_PAUSE")
+
+
+def _trip_account_halt(acct, reason, source, keep=False, **extra):
+    """One account's pause (lib/guard's shape: ts, reason, source). The user's own (source web,
+    account_added) also writes USER_PAUSE first. keep=True: a pause already on stays as written (False
+    returned). Raises when a file cannot be written — nothing was paused then."""
+    path = _account_halt_path(acct)
+    if source in _ACCOUNT_PAUSE_KEPT:
+        _write_atomic(_user_pause_path(acct), json.dumps({"source": source, "at": int(_clock())}))
+    if keep and os.path.exists(path):
+        return False
+    from datetime import datetime, timezone
+    _write_atomic(path, json.dumps({**extra, "ts": datetime.now(timezone.utc).isoformat(),
+                                    "reason": reason, "source": source}))
+    _guard_audit("halt_tripped", reason=reason, source=source, account=acct)
+    return True
+
+
+def _clear_account_halt(acct, source):
+    try:
+        os.remove(_user_pause_path(acct))
+    except FileNotFoundError:
+        pass
+    try:
+        os.remove(_account_halt_path(acct))
+    except FileNotFoundError:
+        return False
+    _guard_audit("halt_cleared", source=source, account=acct)
+    return True
+
+
+def _account_book_hold(acct):
+    """The account's own unanswered book question (its state/…/venue_account.json `book_hold`)."""
+    path = os.path.join(WORKSPACE, hang_watch.p("state/venue_account.json", acct))
+    try:
+        hold = (atomic_file.load_json(path) or {}).get("book_hold")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return hold if isinstance(hold, dict) and hold.get("ask") and hold.get("venue") else None
+
+
+def _account_halt_dirs():
+    try:
+        return sorted(a for a in os.listdir(os.path.join(WORKSPACE_STATE, "accounts"))
+                      if _ACCOUNT_ARG_RE.fullmatch(a))
+    except OSError:
+        return []
+
+
+def _resume_auto_paused_accounts():
+    """The whole-machine start (Wei 12-13, M5): every account's automatic pause goes with state/HALT.
+    Kept: the user's own pause of an account, an account added and not started (_ACCOUNT_PAUSE_KEPT), one
+    whose content cannot be read (whose it is cannot be told), one asking its book question. Returns
+    the ids whose pause was lifted."""
+    return [a for a in _account_halt_dirs() if _auto_paused(a) and _clear_account_halt(a, "web")]
+
+
+def _auto_paused(acct):
+    """The account's pause is one a whole-machine start lifts (_resume_auto_paused_accounts)."""
+    info = _account_halt_info(acct)
+    m = _read_unbind_marker()
+    return (bool(info) and info.get("source") not in _ACCOUNT_PAUSE_KEPT and not os.path.exists(_user_pause_path(acct))
+            and not _account_book_hold(acct) and not (m and m.get("account") == acct))
+
+
+def _gate_path(acct):
+    """An account's signal gate (state/signal_gate.json for the legacy account, as lib/accounts.p)."""
+    return os.path.join(WORKSPACE, hang_watch.p("state/signal_gate.json", acct))
+
+
+def _scoped_trading():
+    """The added accounts bound here with no pause of their own: what a whole-machine start sets trading."""
+    return sorted(a for a, r in _account_rows().items()
+                  if r.get("bound") and _SCOPED_ARG_RE.fullmatch(a) and _account_halt_info(a) is None)
+
+
+def _resume_accounts(ids, wait):
+    """啟動這個帳戶: `resume {accounts}` / `resume_wait {accounts}` — only these accounts' pauses go,
+    whatever their source. The machine's own stop is the whole-machine start's: refused while state/HALT
+    or the restart record is on. An account asking its book question is held as the machine is."""
+    if not _multi_account():
+        raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — use the machine's 啟動下單")
+    if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+        raise RuntimeError("MACHINE_HALTED: the whole machine is paused — start it with 啟動下單 first")
+    if os.path.exists(RESTART_STOP_PATH):
+        raise RuntimeError("RESTART_STOPPED: the machine restarted — start it with 啟動下單 first")
+    for acct in ids:
+        _known_account(acct)
+    off = _unrunnable([a for a, r in _account_rows().items() if r.get("bound")]) & set(ids)
+    if off:   # no reconciler runs for them (a hand edit of .env): starting them would start nothing
+        _log(f"resume: {','.join(sorted(off))} skipped — no reconciler runs for them")
+        ids = [a for a in ids if a not in off]
+        if not ids:
+            return f"resumed accounts= (skipped {','.join(sorted(off))}: no reconciler)"
+    m = _read_unbind_marker()
+    if m and not m.get("held") and m.get("account") in ids:
+        raise RuntimeError(f"close_then_unbind is closing {m['account']} — resume once it finishes or stops")
+    held = [a for a in ids if _account_book_hold(a)]
+    if held:
+        return f"held: {','.join(held)} await book_account_confirm"
+    # gate first, then the pause: a round landing between the two must see the gate (as _cmd_resume_wait)
+    gate = _signal_gate_baseline() if wait else None
+    for acct in ids:
+        path = _gate_path(acct)
+        if wait:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with atomic_file.replacing(path) as f:
+                json.dump(gate, f, indent=2)
+        else:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+    done = [a for a in ids if _clear_account_halt(a, "web")]
+    for a in ids:
+        _kick_reconciler(a)
+    return f"{'resumed_wait' if wait else 'resumed'} accounts={','.join(ids)}" + ("" if done else " (none paused)")
+
+
+def _cmd_account_halt(acct, reason):
+    """暫停這個帳戶: its own pause, source web (the user's — the whole-machine start leaves it on)."""
+    _known_account(acct, bound=False)
+    _trip_account_halt(acct, reason, "web", keep=True)
+    return f"halted account={acct}"
+
+
+def _cmd_account_rename(args):
+    """{account, name}: accounts.json only — no order, no key, no pause (spec §3.6)."""
+    acct = _account_arg(args.get("account"))
+    acc = _accounts_lib()
+    if acc is None:
+        raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no account list — update blave agent first")
+    if acct not in _account_rows():
+        raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+    try:
+        _in_workspace(acc.rename_account, acct, args.get("name"))
+    except ValueError as e:
+        raise ValueError(f"BAD_NAME: {e}") from None
+    return {"account": acct, "name": _account_rows().get(acct, {}).get("name")}
+
+
 # ── handlers ─────────────────────────────────────────────────────────────────
 
 def _cmd_halt(args):
+    """args.account: that account's pause only (multi-account machine). On a machine with one account
+    its pause is the machine's: state/HALT, as without it."""
     from lib.guard import trip_halt
 
+    if "account" in args:
+        acct = _account_arg(args.get("account"))
+        multi = _multi_account_or_none()
+        if multi:
+            return _cmd_account_halt(acct, args.get("reason") or "user request")
+        if multi is None:   # cannot tell whose it is: a stop never fails — the whole machine stops
+            _log(f"halt {acct}: .env unreadable — the whole machine is paused instead")
+            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
+                return "halted"
     trip_halt(args.get("reason") or "user request", "web")
     return "halted"
 
@@ -639,10 +1002,13 @@ def _routing_block():
     src = mirror if isinstance(mirror, dict) and isinstance(mirror.get("amounts"), dict) else cfg
     amounts = src.get("amounts") if isinstance(src.get("amounts"), dict) else {}
     exchanges = src.get("exchanges") if isinstance(src.get("exchanges"), dict) else {}
+    # several accounts: a member with a cell on an added account is routed there (the cell is its route)
+    alloc = src.get("allocations") if isinstance(src.get("allocations"), dict) else {}
     # every unrouted member, amount 0 included: lib/portfolio holds an unrouted member's key
     # whole, so a 0-amount one sharing a key with a routed one would freeze that one's exit too
     # — and one 下單設定 save routes them all
-    missing = [name for name in sorted(amounts) if not exchanges.get(name)]
+    missing = [name for name in sorted(amounts) if not exchanges.get(name)
+               and not any(_SCOPED_ARG_RE.fullmatch(str(a)) for a in (alloc.get(name) or {}))]
     if not missing:
         return None
     # the NOT_TXF shape (`CODE: 「name」…`, every name listed) — the pages match the first
@@ -658,6 +1024,9 @@ def _cmd_resume(args):
         # one strategy's decision never touches the machine-wide HALT
         done = _downtime_lib().decide(names, "sync")
         return f"resumed strategies={len(done)}"
+    ids = _accounts_list_arg(args)
+    if ids is not None:
+        return _resume_accounts(ids, wait=False)
     hold = _book_hold_asking()
     if hold:
         return _held_for_book(hold)
@@ -679,8 +1048,16 @@ def _cmd_resume(args):
     if downtime is not None:
         downtime.clear_all()
     _ack_bind_reset()
+    # several accounts: the automatic pauses go with the machine's (M5), and the accounts left trading
+    # start without a gate of their own too — each account's reconciler reads its own (spec §5.5)
+    lifted = _resume_auto_paused_accounts()
+    for acct in _scoped_trading():
+        try:
+            os.remove(_gate_path(acct))
+        except FileNotFoundError:
+            pass
     clear_halt("web")
-    return "resumed"
+    return "resumed" + (f" accounts={','.join(lifted)}" if lifted else "")
 
 
 def _cmd_downtime_hold(args):
@@ -704,31 +1081,33 @@ def _cmd_resume_wait(args):
     landing between the two must see the gate already in place.
     An old workspace without gate support ignores the file entirely, which
     degrades to plain resume (catch-up) — the web only offers this option
-    when the reporter says the workspace supports it (can_wait_start)."""
-    import json as _json
-
+    when the reporter says the workspace supports it (can_wait_start).
+    Several accounts: each account's reconciler reads its own gate (spec §5.5) — the same baseline is
+    written for every account this start sets trading; `accounts` starts only those (_resume_accounts)."""
     from lib.guard import clear_halt
-    from lib.portfolio import load_portfolio_config, strategy_amounts
 
     names = _strategy_names_arg(args)
     if names is not None:
         done = _downtime_lib().decide(names, "wait")
         return f"resumed_wait strategies={len(done)}"
+    ids = _accounts_list_arg(args)
+    if ids is not None:
+        return _resume_accounts(ids, wait=True)
     hold = _book_hold_asking()
     if hold:
         return _held_for_book(hold)
     block = _routing_block()
     if block:
         raise RuntimeError(block)
-    cfg = load_portfolio_config()
-    amounts = strategy_amounts(cfg)
-    exchanges = cfg.get("exchanges", {})
     downtime = _downtime_lib(optional=True)
     if downtime is not None:
         # A strategy paused by a stop still has its PRE-stop state.json: a
         # baseline taken now lifts on the first recompute and chases the stale
         # signal. lib/downtime marks those 'wait' and writes their baseline
         # after they recompute; everything else gets its baseline here, as ever.
+        from lib.portfolio import load_portfolio_config, strategy_amounts
+        cfg = load_portfolio_config()
+        amounts, exchanges = strategy_amounts(cfg), cfg.get("exchanges", {})
         funded = [n for n, amt in amounts.items()
                   if exchanges.get(n) and float(amt) != 0]
         try:
@@ -740,9 +1119,37 @@ def _cmd_resume_wait(args):
         _ack_bind_reset()
         clear_halt("web")
         return f"resumed_wait gated={gated} waiting={waiting}"
+    gate = _signal_gate_baseline()
+    # the automatic account pauses lifted only after every gate is down (M5); a failed write leaves
+    # them and the machine's HALT on, as a failed state.json read does
+    trading = [a for a, r in _account_rows().items() if r.get("bound") and _SCOPED_ARG_RE.fullmatch(a)
+               and (_account_halt_info(a) is None or _auto_paused(a))]
+    for path in [os.path.join("state", "signal_gate.json")] + [_gate_path(a) for a in sorted(trading)]:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with atomic_file.replacing(path) as f:
+            json.dump(gate, f, indent=2)
+    _ack_bind_reset()
+    lifted = _resume_auto_paused_accounts()
+    clear_halt("web")
+    return f"resumed_wait gated={len(gate)}" + (f" accounts={','.join(lifted)}" if lifted else "")
+
+
+def _signal_gate_baseline():
+    """{strategy: the value its signal must change from} for every strategy with money on any account
+    and a state.json (a Type C's rebalance_at, else its position). A state.json that cannot be read
+    raises: the start is refused, its HALT stays, the user presses start again — a strategy silently
+    left ungated would catch up at market against the user's choice. Run inside the workspace."""
+    from lib.portfolio import load_portfolio_config, strategy_amounts
+
+    cfg = load_portfolio_config()
+    amounts = strategy_amounts(cfg)   # no BLAVE_ACCOUNT here: every account's dollars summed
+    exchanges = cfg.get("exchanges", {})
+    allocations = cfg.get("allocations") if isinstance(cfg.get("allocations"), dict) else {}
     gate = {}
     for name, amt in amounts.items():
-        if not exchanges.get(name) or float(amt) == 0:
+        # routed = the legacy account's route, or a cell on an added account (its route is the cell)
+        row = allocations.get(name) if isinstance(allocations.get(name), dict) else {}
+        if not (exchanges.get(name) or any(_SCOPED_ARG_RE.fullmatch(str(a)) for a in row)) or float(amt) == 0:
             continue
         state_path = os.path.join("strategies", name, "state.json")
         if not os.path.exists(state_path):
@@ -755,20 +1162,10 @@ def _cmd_resume_wait(args):
             gate[name] = float(st.get("rebalance_at") or 0) if isinstance(st.get("weights"), dict) \
                 else float(st.get("position", 0))
         except (ValueError, TypeError, OSError) as e:
-            # A CORRUPT/mid-write state.json is not "nothing to gate" — silently
-            # skipping would leave this strategy un-gated and it would catch up
-            # at market against the user's explicit choice. Fail the whole
-            # command loudly: HALT stays set, the user presses start again.
             raise RuntimeError(
                 f"resume_wait: could not read {state_path} ({e}) — not resuming; "
                 f"press start again in a few seconds") from e
-    gate_path = os.path.join("state", "signal_gate.json")
-    os.makedirs(os.path.dirname(gate_path), exist_ok=True)
-    with atomic_file.replacing(gate_path) as f:
-        _json.dump(gate, f, indent=2)
-    _ack_bind_reset()
-    clear_halt("web")
-    return f"resumed_wait gated={len(gate)}"
+    return gate
 
 
 # credential-name parsing is shared with the reporter (save_routing; it must not import us)
@@ -829,7 +1226,8 @@ def _env_lock_nt():
         os.close(fd)
 
 
-def _write_ui_amounts_mirror(amounts, exchanges, only_if_present=False, contracts=None, strict=False):
+def _write_ui_amounts_mirror(amounts, exchanges, only_if_present=False, contracts=None, strict=False,
+                             allocations=None):
     """manager/amounts.ui.json — the LAST UI-confirmed amounts/exchanges
     (deployment redline L2, spec §3.1). lib/portfolio's load_portfolio_config
     prefers this file over portfolio_config.json when it exists, so an agent
@@ -849,7 +1247,9 @@ def _write_ui_amounts_mirror(amounts, exchanges, only_if_present=False, contract
     下單設定 (the guard is fail-open until that first save). Best-effort but
     loud: a failed mirror leaves the guard reading stale values.
     contracts: {strategy: TXF|MXF|TMF} (_cmd_amounts); None leaves the key out,
-    which lib/portfolio reads as "keep the config's" — never as {}."""
+    which lib/portfolio reads as "keep the config's" — never as {}.
+    allocations: {strategy: {account id: dollars}} on a machine with several accounts; None leaves the
+    key out — a one-account mirror, byte for byte as before (lib/accounts.mirror_valid: none here = none)."""
     path = os.path.join(WORKSPACE, "manager", "amounts.ui.json")
     if only_if_present and not os.path.isfile(path):
         return
@@ -860,6 +1260,8 @@ def _write_ui_amounts_mirror(amounts, exchanges, only_if_present=False, contract
                "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())}
         if isinstance(contracts, dict):
             doc["contracts"] = contracts
+        if isinstance(allocations, dict):
+            doc["allocations"] = allocations
         with atomic_file.replacing(path) as f:  # atomic, same convention as portfolio_config
             json.dump(doc, f, indent=2)
     except OSError as e:
@@ -1087,7 +1489,7 @@ def _bind_book_accounts(venue_ids):
         need_child = []
         for v in ids:
             try:
-                importlib.import_module(f"lib.account_{v}")
+                importlib.import_module(f"lib.account_{venue_traits.venue_of(v)}")
             except ImportError:
                 need_child.append(v)
             except Exception:
@@ -1138,7 +1540,10 @@ def _cmd_book_account_confirm(args):
     Never places or cancels an order; idempotent; audited
     (lib.portfolio.book_account_confirm). Clears the hold and kicks a running
     reconciler so it re-checks now; a HALT stays for the user's 啟動下單."""
-    venue = str(args.get("venue") or "").strip().lower()
+    # the account pages send {account, same} (spec §5.4 S1); the original account's id is its venue
+    venue = str(args.get("account", args.get("venue")) or "").strip().lower()
+    if _SCOPED_ARG_RE.fullmatch(venue):
+        return _account_book_confirm(venue, args.get("same"))
     if not re.fullmatch(r"[a-z0-9]{2,20}", venue):
         raise ValueError("bad venue")
     same = args.get("same")
@@ -1165,11 +1570,12 @@ def _cmd_book_account_confirm(args):
     return {"venue": venue, "same": same, "outcome": outcome}
 
 
-def _kick_reconciler():
+def _kick_reconciler(account=None):
     """Touch state/execution/kick (a mtime the reconciler watches): a round
-    follows within one poll instead of at the 5-minute heartbeat. Best-effort."""
+    follows within one poll instead of at the 5-minute heartbeat. Best-effort.
+    `account`: that account's reconciler's (an added one's under state/accounts/<id>/)."""
     try:
-        kick = os.path.join(WORKSPACE, "state", "execution", "kick")
+        kick = os.path.join(WORKSPACE, hang_watch.p("state/execution/kick", account))
         os.makedirs(os.path.dirname(kick), exist_ok=True)
         atomic_file.touch(kick)
     except OSError:
@@ -1226,7 +1632,7 @@ def _clear_evicted_in_ui_mirror(evicted_ids):
                                  contracts=mirror.get("contracts"))
 
 
-def _cmd_credentials(args):
+def _cmd_credentials(args, _channel=False):
     """Write exchange keys into the workspace .env.
 
     Merge for everything EXCEPT other venues' credentials: .env also holds
@@ -1290,6 +1696,12 @@ def _cmd_credentials(args):
         # here (e.g. a fresh BLAVE_API_KEY= line)
         if not isinstance(v, str) or "\n" in v or "\r" in v:
             raise ValueError("bad env value")
+    # several accounts (spec §3.6): a command naming one goes its own way; the old shape on a machine
+    # with several would evict every other account and pause the whole machine — refused
+    if "account" in args:
+        return _cmd_account_credentials(args, env, _channel)
+    if _multi_account():
+        raise ValueError(UPDATE_APP_REFUSAL)
     writing = {m[0] for k in env if (m := _cred_match(k))}
     # the remove side refuses to drop BLAVE_*; the write side must refuse to
     # overwrite it too, or a custom exchange named "Blave" clobbers the
@@ -1482,6 +1894,290 @@ def _route_first_bind():
     except Exception as e:
         # a refusal writes nothing; a raise after the save (crons, kickoff) leaves it written
         _log(f"first-bind save raised: {type(e).__name__}: {str(e)[:200]}")
+
+
+# A key's exchange account id, read by the workspace interpreter from keys that are not in .env yet (the
+# bind refuses SAME_ACCOUNT / ACCOUNT_ID_UNREADABLE before anything is written). The keys come on stdin,
+# never argv. Then the same child shape records the book's account id under the account's own key (as its
+# reconciler would: BLAVE_ACCOUNT set, lib.portfolio keys the seed by the account).
+_ACCOUNT_KEY_ID_PY = (
+    "import json, sys\n"
+    "from lib.portfolio import _read_account_id\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    out = list(_read_account_id(req['venue'], req['env']))\n"
+    "except Exception as e:\n"
+    "    out = type(e).__name__\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+_ACCOUNT_BOOK_PY = (
+    "import json, sys\n"
+    "from lib.portfolio import book_account_check\n"
+    "from lib.venue_wiring import read_env\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    out = list(book_account_check(read_env('.env'), req['venue'], account=tuple(req['read'])))\n"
+    "except Exception as e:\n"
+    "    out = type(e).__name__\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+
+
+def _account_child(code, stdin_doc, account=None):
+    """Run `code` under the workspace interpreter (cwd = workspace) with `stdin_doc` as one JSON line;
+    its marked result, or RuntimeError. `account` = BLAVE_ACCOUNT for it (that account's .env view)."""
+    env = _strategy_subprocess_env()
+    if account:
+        env["BLAVE_ACCOUNT"] = account
+    r = subprocess.run([_workspace_python(), "-c", code], cwd=WORKSPACE, env=env, capture_output=True,
+                       encoding="utf-8", errors="replace", timeout=_ACCOUNT_ID_TIMEOUT_S,
+                       **_child_kw(input=json.dumps(stdin_doc) + "\n"))
+    line = next((x for x in reversed((r.stdout or "").splitlines()) if x.startswith(_ACCOUNT_ID_MARK)), None)
+    if line is None:
+        raise RuntimeError(f"account child exited {r.returncode}")
+    return json.loads(line[len(_ACCOUNT_ID_MARK):])
+
+
+def _fixed_names(venue):
+    """A TW broker: its keys keep their fixed names (`sinopac_api_key`) whichever account owns them
+    (lib/accounts._fixed_names) — its worker, vault and connect flow resolve them by that name."""
+    return venue_traits.has(venue_traits.venue_of(venue), "hand_wired")
+
+
+def _one_per_machine(venue):
+    """= lib/accounts.one_per_machine: a TW broker or paper."""
+    return venue == "paper" or _fixed_names(venue)
+
+
+def broker_store_args(venue, env, account=None):
+    """The credentials args a TW broker's connect flow binds with (runtime/sinopac_service.store).
+    `account` = the command's (api feat/multi-account-tw-api): "new" adds the broker as an account of its own
+    beside whatever is bound, one account or several (coexist spec S2: Binance stays as it is); its own id
+    replaces its key, and an id that is not the broker's account here is refused (ACCOUNT_MISMATCH). None
+    (an app from before accounts): the bind as before on a machine with one account, UPDATE_APP on several."""
+    bound = [a for a, r in _account_rows().items() if r.get("bound") and venue_traits.venue_of(a) == venue]
+    if account is None:
+        if _multi_account():
+            raise ValueError(UPDATE_APP_REFUSAL)
+        return {"env": env}
+    if account == "new":
+        return {"env": env, "venue": venue, "account": "new"}
+    if bound != [account]:
+        raise ValueError(f"ACCOUNT_MISMATCH: {account} is not this machine's {venue} account"
+                         f" ({bound[0] if bound else 'none bound'})")
+    return {"env": env, "venue": venue, "account": account}
+
+
+def _new_account_refusal(venue, rows):
+    """Why an account cannot be added on `venue` here, or None. SINGLE_ONLY: an exchange no account is
+    added on (an agent-built one, a venue not shipped); then the workspace lib's own rule
+    (lib/accounts.add_refusal: ONE_PER_MACHINE — a TW broker or paper already here; OS_UNSUPPORTED — a
+    broker this OS cannot run). add_account asks it again under its lock."""
+    tw = {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC}
+    acc = _accounts_lib()
+    if acc is None or not hasattr(acc, "add_refusal"):
+        # a workspace lib from before TW brokers and paper may sit beside others (this runtime ships first):
+        # crypto only, and never beside a TW broker — that lib's reconcilers would read the broker for all
+        legacy = [r.get("venue") for a, r in rows.items() if r.get("bound") and not _SCOPED_ARG_RE.fullmatch(a)]
+        if venue not in _ACCOUNT_VENUES or any(_fixed_names(v) for v in legacy):
+            return f"SINGLE_ONLY: {venue} cannot be added here until blave agent is updated"
+        return None
+    if venue not in _ACCOUNT_VENUES | tw | {"paper"}:
+        return f"SINGLE_ONLY: {venue} stays the only account on its machine in this version"
+    code = _in_workspace(acc.add_refusal, venue)
+    return f"{code}: {venue}" if code else None
+
+
+HL = "hyperliquid"
+
+
+def _hyperliquid_bind_check(env):
+    """Hyperliquid's bind gate (spec hyperliquid v8 §3.2: a main-wallet private key is refused, MAIN_KEY).
+    TODO(hyperliquid C batch): the gate itself lands with that batch; this is its call point for an added
+    account, beside the original account's in _cmd_credentials. Raises ValueError to refuse."""
+    return None
+
+
+def _same_account_peer(venue, kind, uid, key, others, self_id):
+    """The account the refused key or uid is already bound as (lib/accounts.bind_refusal's rule)."""
+    for a, o in sorted(others.items()):
+        if a == self_id or venue_traits.venue_of(a) != venue:
+            continue
+        if key and o.get("key") and (str(o["key"]).lower() == str(key).lower() if venue == HL
+                                     else str(o["key"]) == str(key)):   # = lib/accounts.same_key
+            return a
+    for a, o in sorted(others.items()):
+        if a == self_id or venue_traits.venue_of(a) != venue or kind == "lead":
+            continue
+        if (o.get("kind") or "normal") == "normal" and o.get("uid") is not None and str(o["uid"]) == str(uid):
+            return a
+    return None
+
+
+def _keys_landed(lines_in):
+    """Any of these names in .env now (read again: a failure after the replace leaves them there, and then
+    the account stays listed and paused, as written). Unreadable counts as landed — nothing is undone."""
+    try:
+        with open(os.path.join(WORKSPACE, ".env")) as f:
+            have = {l.split("=", 1)[0].strip().casefold() for l in f.read().splitlines() if "=" in l}
+    except OSError:
+        return True
+    return any(k.casefold() in have for k in lines_in)
+
+
+def _write_account_env(lines_in):
+    """These lines replace their names in .env (nothing else moves); the new lines returned. Raises with
+    .env as it was."""
+    path = os.path.join(WORKSPACE, ".env")
+    with _env_lock():
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            raise RuntimeError(f".env unreadable ({type(e).__name__}) — try again")
+        keys_cf = {k.casefold() for k in lines_in}
+        kept = [l for l in lines if l.split("=", 1)[0].strip().casefold() not in keys_cf]
+        kept += [f"{k}={v}" for k, v in lines_in.items()]
+        with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
+            f.write("\n".join(kept) + "\n")
+        _sweep_env_temps()
+    return kept
+
+
+def _cmd_account_credentials(args, env, channel):
+    """credentials {venue, env (standard names), account: "new" | <id>, name?, kind?} (spec §3.6, §3.7).
+
+    "new": the next id (lib/accounts.add_account) on this venue, its keys under that id in .env, its own
+    pause (source account_added) on before they land — nothing trades it until the user starts it; no
+    other account is touched, no machine HALT. A machine with no account at all binds as before (the
+    original account). <id>: only that account's keys are replaced, nothing evicted.
+    Refused, with .env, the manifest and accounts.json untouched: SINGLE_ONLY (_new_account_refusal),
+    ACCOUNT_LIMIT, SAME_ACCOUNT: <id> (its key, or a normal account's uid, is that account's),
+    ACCOUNT_ID_UNREADABLE (a normal account whose uid did not read), NO_ACCOUNT (no such id here — an id
+    is never made from this command), and the bind's own (Binance's permission check). An added account
+    and an added one's keys come only through the command channel (dispatch); lib.venue.bind reaches
+    the original account only.
+    Ack: {"credentials": n, "binance", "account": <id>, "book_account"?: {<id>: verdict}}."""
+    account = args.get("account")
+    if account != "new":
+        _account_arg(account)
+        # an id is never made here: one this machine does not have is refused before anything else
+        if account not in _account_rows() or not _account_rows()[account].get("bound"):
+            raise ValueError(f"NO_ACCOUNT: {account} is not an account on this machine — add it as a new one")
+    if account != "new" and not _multi_account():
+        # one account here: replacing its key is the bind as before (its own venue's names only)
+        if any((m := _cred_match(k)) is None or m[0] != venue_traits.venue_of(account).upper() for k in env):
+            raise ValueError("bad venue")
+        out = _cmd_credentials({"env": env})
+        return {**out, "account": account} if isinstance(out, dict) else out
+    if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
+        raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
+                         "自動下單 page — not from chat or a script")
+    if _local_mode() or platform.system() == "Windows":
+        # one reconciler per account is Linux cloud only (spec §4.2): the desktop and Windows keep one
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
+    acc = _accounts_lib()
+    if acc is None:
+        raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave agent first")
+    venue = str(args.get("venue") or (venue_traits.venue_of(account) if account != "new" else "")).lower()
+    if not re.fullmatch(r"[a-z0-9]{2,20}", venue) or (account != "new" and venue_traits.venue_of(account) != venue):
+        raise ValueError("bad venue")
+    up = venue.upper()
+    fixed = _fixed_names(venue)
+    if fixed:   # its values come only from its own connect flow (sinopac_service.store), every mode
+        if any(not k.casefold().startswith(venue + "_") for k in env):
+            raise ValueError(f"credentials for {venue} take its own key names only")
+        if venue == venue_traits.SINOPAC:
+            sinopac_service.bind_gate(env)
+    elif any((m := _cred_match(k)) is None or m[0] != up for k in env):
+        raise ValueError(f"credentials for {venue} take its own key names only ({up}_API_KEY …)")
+    kind = args.get("kind") or "normal"
+    if kind not in ("normal", "lead"):
+        raise ValueError("bad kind")
+    rows = _account_rows()
+    if account == "new":
+        if not any(r.get("bound") for r in rows.values()):
+            # nothing bound here: the first bind is the original account, as before (spec §3.1)
+            out = _cmd_credentials({"env": env})
+            return {**out, "account": venue} if isinstance(out, dict) else out
+        why = _new_account_refusal(venue, rows)
+        if why:
+            raise ValueError(why)
+        if sum(1 for r in rows.values() if r.get("bound")) >= MAX_ACCOUNTS:
+            raise ValueError(f"ACCOUNT_LIMIT: {MAX_ACCOUNTS} accounts is this machine's limit")
+        if "name" in args:
+            try:
+                _in_workspace(acc.clean_name, args.get("name"), rows)
+            except ValueError as e:
+                raise ValueError(f"BAD_NAME: {e}") from None
+    else:
+        kind = rows[account].get("kind") or "normal"
+    if not _venue_cred_ids([k + "=" for k in env]) & {up}:
+        raise ValueError(f"INCOMPLETE_PAIR: {venue} needs its key and secret together — not saved")
+    binance = _binance_bind_check(env) if venue == "binance" else None
+    if venue == HL:
+        _hyperliquid_bind_check(env)   # before any read or write: an added account refuses a main-wallet key too
+    others, code = {}, None
+    if _one_per_machine(venue):
+        # one per machine (ONE_PER_MACHINE above): no other account of it to tell apart — and a TW
+        # broker's account read is a login, never made from here
+        read = [None, None, False]
+    else:
+        read = _account_child(_ACCOUNT_KEY_ID_PY, {"venue": venue, "env": env})
+        if not (isinstance(read, list) and len(read) == 3):
+            read = [None, f"account id read: {str(read)[:80]}", False]
+        others = _in_workspace(acc.bind_others)
+        probe = account if account != "new" else f"{venue}__a0"   # no account is ever a0: next_seq starts at 2
+        code = _in_workspace(acc.bind_refusal, probe, kind, read[0], env.get(f"{up}_API_KEY"), others)
+    if code == "SAME_ACCOUNT":
+        peer = _same_account_peer(venue, kind, read[0], env.get(f"{up}_API_KEY"), others, probe)
+        raise ValueError(f"SAME_ACCOUNT: {peer} — this exchange account is bound here already" if peer
+                         else "SAME_ACCOUNT: this exchange account is bound here already")
+    if code:
+        raise ValueError(f"{code}: the exchange account id did not read ({read[1] or 'no id'}) — not saved")
+    new = account == "new"
+    if new:
+        try:
+            account = _in_workspace(acc.add_account, venue, args.get("name"), kind)
+        except getattr(acc, "AccountRefused", ()) as e:   # its rule under the list's lock
+            raise ValueError(f"{e.code}: {venue}") from None
+        except ValueError as e:
+            raise ValueError(f"BAD_NAME: {e}") from None
+        try:
+            # paused before its keys exist: the watchdog starts its reconciler halted
+            _trip_account_halt(account, "added — not started yet", ACCOUNT_ADDED)
+        except Exception:
+            _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
+            raise
+    else:
+        rec = (others.get(account) or {}).get("uid")
+        if read[0] is not None and rec not in (None, "") and str(rec) != str(read[0]):
+            # another exchange account under this id: paused before the key lands, its book restarts
+            # below (book_account_check 'reset') — nothing trades the new account on it before 啟動
+            _trip_account_halt(account, f"{account}: the new key opens another exchange account — its "
+                                        "positions start empty; start it again to trade", "reconciler", keep=True)
+    prefix = account.upper() if _SCOPED_ARG_RE.fullmatch(account) else up
+    lines_in = dict(env) if fixed else {f"{prefix}{k[len(up):]}": v for k, v in env.items()}
+    try:
+        kept = _write_account_env(lines_in)
+    except BaseException:
+        if new and not _keys_landed(lines_in):
+            # no keys landed: the listed row and its pause go too — a retry starts clean (same name)
+            _in_workspace(getattr(acc, "remove_account", lambda a: None), account)
+            _clear_account_halt(account, "web")
+        raise
+    _write_ui_cred_manifest(kept)
+    out = {"credentials": len(env), "binance": binance, "account": account}
+    try:   # as its reconciler would (BLAVE_ACCOUNT): its own book and seed record, the legacy one's too
+        # (not a TW broker's: its account read is a login — its reconciler records it)
+        verdict = None if fixed else _account_child(_ACCOUNT_BOOK_PY, {"venue": venue, "read": read}, account=account)
+        verdict = verdict[0] if isinstance(verdict, list) and verdict else None
+        if verdict:
+            out["book_account"] = {account: verdict}
+    except Exception as e:
+        _log(f"book account not recorded for {account} ({type(e).__name__})")
+    _kick_reconciler()
+    return out
 
 
 # ── strategy signal-refresh scheduling(選到就跑,2026-08-03 拍板)────────────
@@ -2183,8 +2879,12 @@ def _ctl_locked(fn):
 
 def _reconciler_life():
     """reconciler_presence.last_sign_of_life on this file's paths: heartbeat or progress stamp."""
-    t = [x for x in (_mtime_or_none(RECONCILER_HEARTBEAT),
-                     _mtime_or_none(os.path.join(os.path.dirname(RECONCILER_HEARTBEAT), "reconciler_progress")))
+    hb_dirs = [os.path.dirname(RECONCILER_HEARTBEAT)] + [
+        os.path.join(WORKSPACE_STATE, "accounts", a, "heartbeat") for a in _account_halt_dirs()]
+    # several accounts: the unit is alive while any account's reconciler is — restarting it for the original
+    # account alone (deleted, or not running) would cut every other account's orders in flight
+    t = [x for d in hb_dirs for x in (_mtime_or_none(os.path.join(d, os.path.basename(RECONCILER_HEARTBEAT))),
+                                      _mtime_or_none(os.path.join(d, "reconciler_progress")))
          if x is not None]
     return max(t) if t else None
 # A full unbind on a workspace lib without reset_venue_book parks the old
@@ -2641,7 +3341,7 @@ def _contracts_start_block():
         # a start that keeps HALT (restart_reconciler, boot) with a rollover open:
         # code without the freeze would close the old contract and open nothing
         recs = _read_state_json(ROLLOVER_PATH_NAME)
-        done = _read_state_json(ROLLOVER_DONE_NAME) or {}
+        done = _rollover_done() or {}
         rolling = recs is None or any(
             isinstance(r, dict) and r.get("to") and done.get(n) != r.get("id", r.get("at"))
             for n, r in recs.items())
@@ -4027,6 +4727,31 @@ def _read_state_json(name):
     return raw if isinstance(raw, dict) else None
 
 
+def _rollover_done():
+    """{strategy: record id} of the switches finished — the lib's done-marks. One account: state/'s file.
+    Several (coexist spec §6 Q3): each account's process marks its own (state/accounts/<id>/, the
+    original account's too — an account that holds nothing of a strategy marks it at once), and a record
+    is finished when every bound account that can hold a TW futures family (a TW broker, paper) marks it;
+    with none such, every record is. None = a mark file unreadable."""
+    if not _multi_account():
+        return _read_state_json(ROLLOVER_DONE_NAME)
+    marks = []
+    # only the accounts that can hold a TW futures family (a TW broker, paper): a crypto account never
+    # trades one, and one not running would never mark it
+    rows = _account_rows()
+    off = _unrunnable([a for a, r in rows.items() if r.get("bound")])   # no reconciler marks for these
+    for acct in sorted(a for a, r in rows.items() if r.get("bound") and a not in off
+                       and _one_per_machine(venue_traits.venue_of(a))):
+        m = _read_state_json(os.path.join("accounts", acct, ROLLOVER_DONE_NAME))
+        if m is None:
+            return None
+        marks.append(m)
+    if not marks:   # no account here can hold one: every open record has nothing left to roll
+        recs = _read_state_json(ROLLOVER_PATH_NAME) or {}
+        return {n: r.get("id", r.get("at")) for n, r in recs.items() if isinstance(r, dict)}
+    return {n: v for n, v in marks[0].items() if all(m.get(n) == v for m in marks[1:])}
+
+
 def _record_rollovers(prev, new, clean, prev_amounts):
     """state/contract_rollover.json = {strategy: {from, to, at}}: the switches
     whose old contract may still hold the strategy's lots. This runtime is its
@@ -4044,7 +4769,7 @@ def _record_rollovers(prev, new, clean, prev_amounts):
       - a save that changes nothing leaves it (`at` too)
     Unreadable record or done file: refused, the files left as they are (the lib
     holds every family entry meanwhile)."""
-    recs, done = _read_state_json(ROLLOVER_PATH_NAME), _read_state_json(ROLLOVER_DONE_NAME)
+    recs, done = _read_state_json(ROLLOVER_PATH_NAME), _rollover_done()
     if recs is None or done is None:
         touches = any((prev.get(n) or "") != (new.get(n) or "") for n in clean) or any(
             n not in clean and prev.get(n) for n in prev_amounts)
@@ -4211,7 +4936,7 @@ def _us_job(name, venue):
         # UsStockNotHere while the page shows it live
         return (f"US_SYMBOL: 「{name}」是 Type B 策略,美股訊號只能用 Type A 單一標的策略下單"
                 "——請取消勾選後再儲存"), None
-    crypto = venue if venue and venue != "paper" and venue_traits.get(venue, "perp") else None
+    crypto = venue if venue and venue != "paper" and venue_traits.get(venue_traits.venue_of(venue), "perp") else None
     return None, {"kind": "us", "key": name, "symbol": symbol, "venue": crypto,
                   "tickers": sorted(strategy_reporter.usstock_tickers(src) or ())}
 
@@ -4437,7 +5162,7 @@ def _save_read_line(raw):
 def _listing_job(name, venue):
     """The listing read _venue_symbol_refusal needs for a newly funded strategy, or None (paper,
     no route, no symbols yet: nothing to judge)."""
-    if not venue or venue == "paper" or not venue_traits.get(venue, "perp"):
+    if not venue or venue == "paper" or not venue_traits.get(venue_traits.venue_of(venue), "perp"):
         return None
     syms, market = _venue_symbols(name)
     if not syms or market not in ("swap", "spot"):
@@ -4446,11 +5171,17 @@ def _listing_job(name, venue):
             "renaming": market == "swap" and venue in _STOCK_RENAMING_VENUES}
 
 
-def _save_read_jobs(clean, newly_funded, exchanges):
-    """_SaveReads' job list for one save: the US reads first (asked first), then the listings."""
-    us = [_us_job(k, exchanges.get(k))[1] for k in clean]
-    return [j for j in us if j] + [j for j in (_listing_job(k, exchanges.get(k))
-                                               for k in sorted(newly_funded)) if j]
+def _save_read_jobs(pairs, newly_funded):
+    """_SaveReads' job list for one save, `pairs` = [(strategy, venue)] (one per strategy unless it is
+    split across accounts): the US reads first (asked first), then the listings; each job once."""
+    us = [_us_job(k, v)[1] for k, v in pairs]
+    listing = [_listing_job(k, v) for k, v in sorted(pairs, key=lambda p: (p[0], str(p[1]))) if k in newly_funded]
+    out, seen = [], set()
+    for j in us + listing:
+        if j and (j["kind"], j["key"]) not in seen:
+            seen.add((j["kind"], j["key"]))
+            out.append(j)
+    return out
 
 
 def _venue_symbol_refusal(name, venue, reads):
@@ -4763,6 +5494,59 @@ def _stale_backtest_refusal(name):
             "——到「選擇策略」取消勾選後再儲存,或請 agent 重跑回測")
 
 
+def _scoped_sum(allocations, name):
+    """The dollars `name` has on added accounts (`allocations` cells of a `<venue>__aN` id; bad = 0)."""
+    row = (allocations or {}).get(name) if isinstance(allocations, dict) else None
+    total = 0.0
+    for a, v in (row.items() if isinstance(row, dict) else ()):
+        if _SCOPED_ARG_RE.fullmatch(str(a)):
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                continue
+            total += f if f > 0 else 0.0
+    return total
+
+
+def _allocations_save(raw):
+    """`amounts {allocations}` → (amounts, exchanges, allocations | None) (spec §3.5). Every account named
+    must be bound here (NO_ACCOUNT otherwise). `amounts` = the original account's share (0 for a strategy
+    only other accounts trade, so it stays a member); `exchanges` = its venue, "" with no original
+    account. `allocations` is written only while an added account is bound: with one account left the
+    save is a one-account config, as before (the shape the pages send then too)."""
+    if not isinstance(raw, dict) or len(raw) > 200:
+        raise ValueError("allocations needs a {strategy: {account: dollars}} mapping")
+    rows = _account_rows()
+    bound = {a for a, r in rows.items() if r.get("bound")}
+    legacy = sorted(a for a in bound if not _SCOPED_ARG_RE.fullmatch(a))
+    if len(legacy) > 1:
+        raise ValueError("BAD_ROUTE: two exchanges are bound here as the original account "
+                         f"({', '.join(legacy)}) — remove one on the 自動下單 page first")
+    legacy = legacy[0] if legacy else None
+    amounts, exchanges, cells = {}, {}, {}
+    for name, row in raw.items():
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+            raise ValueError("bad strategy name")
+        if not isinstance(row, dict) or len(row) > 32:
+            raise ValueError("allocations needs a {strategy: {account: dollars}} mapping")
+        clean_row = {}
+        for acct, v in row.items():
+            if acct not in bound:
+                raise ValueError(f"NO_ACCOUNT: {acct} is not an account on this machine")
+            try:
+                f = float(v)
+            except (TypeError, ValueError):
+                raise ValueError("amounts must be numbers")
+            if isinstance(v, bool) or not (0 <= f < 1e12):
+                raise ValueError("amounts must be finite and >= 0")
+            clean_row[acct] = round(f, 2)
+        cells[name] = clean_row
+        amounts[name] = clean_row.get(legacy, 0.0) if legacy else 0.0
+        exchanges[name] = venue_traits.venue_of(legacy) if legacy else ""
+    keep = any(_SCOPED_ARG_RE.fullmatch(a) for a in bound)
+    return amounts, exchanges, (cells if keep else None)
+
+
 def _cmd_amounts(args):
     """策略下單金額 — the 下單設定 page's save button.
 
@@ -4786,15 +5570,29 @@ def _cmd_amounts(args):
     the venue to even query/flatten the position it's supposed to zero out
     (bug hit 2026-08-14: pausing a strategy at amount=0 wiped `exchanges` and
     stranded the reconciler with no venue to reconcile against).
+
+    Several accounts (spec §3.5): `{"allocations": {strategy: {account: dollars}}}` instead — `amounts`
+    and `exchanges` are derived (_allocations_save: the original account's share and route, 0 / "" for
+    a strategy on other accounts only), every market rule runs once per (strategy, venue it trades on),
+    and funding is judged on the sum. The old `{"amounts"}` shape is refused there (UPDATE_APP).
     """
-    amounts = args.get("amounts")
+    alloc_in = args.get("allocations") if "allocations" in args else None
+    alloc_routes = allocations = None
+    if "allocations" in args:
+        amounts, alloc_routes, allocations = _allocations_save(alloc_in)
+    elif _multi_account():
+        raise ValueError(UPDATE_APP_REFUSAL)
+    else:
+        amounts = args.get("amounts")
     # empty dict is legal: "the portfolio is empty" (every strategy unpicked)
     if not isinstance(amounts, dict):
         raise ValueError("amounts needs a {strategy: dollars} mapping")
-    prev_amounts = {}
+    prev_amounts, prev_alloc = {}, {}
     try:
-        a = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json")).get("amounts")
+        _prev = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
+        a = _prev.get("amounts")
         prev_amounts = a if isinstance(a, dict) else {}
+        prev_alloc = _prev.get("allocations") if isinstance(_prev.get("allocations"), dict) else {}
     except (OSError, ValueError, AttributeError):
         pass  # kickoff/guard detection only — the main read below fail-closes properly
     prev = set(prev_amounts)
@@ -4834,11 +5632,13 @@ def _cmd_amounts(args):
     # regardless — never lock a stock config out of its own save button — and
     # _strategy_is_portfolio fail-opens on anything ambiguous.
     newly_funded = set()  # unfunded→funded this save — the gate cleanup below reuses it
-    for k, amt in clean.items():
+    # funded = money on any account: the original one's `amounts` plus the added accounts' cells
+    totals = {k: v + _scoped_sum(allocations, k) for k, v in clean.items()}
+    for k, amt in totals.items():
         if amt <= 0:
             continue
         try:
-            was_funded = float(prev_amounts.get(k, 0)) > 0
+            was_funded = float(prev_amounts.get(k, 0)) + _scoped_sum(prev_alloc, k) > 0
         except (TypeError, ValueError):
             was_funded = False  # a garbage stored value is not a funded config
         if was_funded:
@@ -4892,15 +5692,27 @@ def _cmd_amounts(args):
     # plan() read it as "no route" here — the strategy would inherit the default, a real-money venue
     # the user never picked (稽核 v029-028bugs r3 P1-1); the mirror stays, the reconciler trades as before
     bad = [k for k, v in (cfg.get("exchanges") or {}).items() if v is not None and not isinstance(v, str)] \
-        if isinstance(cfg.get("exchanges"), dict) else []
+        if isinstance(cfg.get("exchanges"), dict) and alloc_routes is None else []
     if bad:
         raise ValueError("BAD_ROUTE: " + "、".join(f"「{k}」" for k in sorted(map(str, bad)))
                          + " 的交易所設定壞了(不是交易所代號),沒有儲存;請 agent 修好 manager/portfolio_config.json 的 exchanges")
-    bound = save_routing.bound_ids(WORKSPACE)
-    old, default_venue = save_routing.plan(cfg.get("exchanges") or {}, bound)
-    cfg["exchanges"] = {
-        n: (old.get(n) or default_venue) for n in clean
-    }
+    if alloc_routes is not None:
+        cfg["exchanges"] = alloc_routes
+        if allocations is not None:
+            cfg["allocations"] = allocations
+        else:   # one account left: a one-account config again (lib/accounts.multi_account reads the key)
+            cfg.pop("allocations", None)
+    else:
+        bound = save_routing.bound_ids(WORKSPACE)
+        old, default_venue = save_routing.plan(cfg.get("exchanges") or {}, bound)
+        cfg["exchanges"] = {
+            n: (old.get(n) or default_venue) for n in clean
+        }
+    # (strategy, venue, dollars there): what every market rule below judges — one route per strategy on
+    # a machine with one account; on several, the original route and each added account's cell
+    routes = [(k, cfg["exchanges"].get(k), clean[k]) for k in clean] + [
+        (k, venue_traits.venue_of(a), v) for k in clean for a, v in sorted((allocations or {}).get(k, {}).items())
+        if _SCOPED_ARG_RE.fullmatch(a)]
     # 統一 / 群益 / 永豐 trade TW index futures only (TXF / MXF / TMF): a member routed there whose
     # SYMBOL is anything else (BTCUSDT…), or a portfolio (Type C, no symbol to judge), is
     # refused at save time, by name, instead of blowing up in the reconciler's first round.
@@ -4911,8 +5723,7 @@ def _cmd_amounts(args):
     tw_brokers = {venue_traits.PRESIDENT: "統一期貨", venue_traits.CAPITAL: "群益期貨"}
     if _sinopac_trades():
         tw_brokers[venue_traits.SINOPAC] = "永豐期貨"
-    for k in clean:
-        venue = cfg["exchanges"].get(k)
+    for k, venue, amt in routes:
         if not venue or venue == "paper":
             continue
         if venue in tw_brokers:
@@ -4927,20 +5738,20 @@ def _cmd_amounts(args):
                 raise ValueError(
                     f"{code}: 「{k}」的標的是 {sym},{label}只能下台指期(TXF／MXF／TMF)"
                     "——請取消勾選後再儲存")
-        elif venue_traits.get(venue, "perp"):   # a crypto exchange
+        elif venue_traits.get(venue_traits.venue_of(venue), "perp"):   # a crypto exchange
             # amount 0 makes no reconcile row (lib skips it), so a parked TW member keeps its
             # inherited route instead of failing the whole save; the TW broker branch above still refuses
-            if clean[k] <= 0:
+            if amt <= 0:
                 continue
             market = _strategy_market_of(k)
             if market in _TW_MARKETS:
                 raise ValueError(
                     f"MARKET_VENUE: 「{k}」是{_TW_MARKETS[market]}策略,{venue} 是加密貨幣交易所、下不了"
                     "——請改綁台灣期貨商,或取消勾選後再儲存")
-    reads = _SaveReads(lambda: _save_read_jobs(clean, newly_funded, cfg["exchanges"]),
-                       _VENUE_SYMBOL_BUDGET_S)
-    for k in clean:
-        why = _fx_refusal(k) or _us_signal_refusal(k, cfg["exchanges"].get(k), reads)
+    pairs = list(dict.fromkeys((k, v) for k, v, _amt in routes))
+    reads = _SaveReads(lambda: _save_read_jobs(pairs, newly_funded), _VENUE_SYMBOL_BUDGET_S)
+    for k, venue in pairs:
+        why = _fx_refusal(k) or _us_signal_refusal(k, venue, reads)
         if why:
             raise ValueError(why)
     for k in sorted(newly_funded):
@@ -4949,8 +5760,8 @@ def _cmd_amounts(args):
             raise ValueError(why)
     # only on unfunded→funded: a venue delisting a running member must not lock its config out of
     # the save button (the tick's instrument_gate and backoff handle that one)
-    for k in sorted(newly_funded):
-        why = _venue_symbol_refusal(k, cfg["exchanges"].get(k), reads)
+    for k, venue in sorted((p for p in pairs if p[0] in newly_funded), key=lambda p: (p[0], str(p[1]))):
+        why = _venue_symbol_refusal(k, venue, reads)
         if why:
             raise ValueError(why)
     prev_contracts = _saved_contracts(cfg)
@@ -4969,7 +5780,7 @@ def _cmd_amounts(args):
     # and every order and margin check would be sized for the old one — any
     # funded save rewrites it (a manual margin edit on the right contract is
     # kept: only contract_value is compared).
-    for k, amt in clean.items():
+    for k, amt in totals.items():
         if amt <= 0:
             continue
         sym = contracts.get(k) or _strategy_futures_symbol(k)  # the contract it trades
@@ -4997,7 +5808,8 @@ def _cmd_amounts(args):
     cfg["contracts"] = contracts
     _save_amounts_all_or_nothing(
         path, cfg, lambda: _record_rollovers(prev_contracts, contracts, clean, prev_amounts),
-        lambda: _write_ui_amounts_mirror(clean, cfg["exchanges"], contracts=contracts, strict=True))
+        lambda: _write_ui_amounts_mirror(clean, cfg["exchanges"], contracts=contracts, strict=True,
+                                         allocations=allocations))
     # signal_gate 殘留清理:resume_wait 寫下的 baseline 只有在「訊號變動」時由
     # lib/portfolio 的 lift 路徑清掉,但金額歸 0 / 取消勾選的策略在 aggregate
     # 提前 continue,永遠走不到那條路——之後重新 fund 會拿作廢的 baseline 誤
@@ -5011,19 +5823,23 @@ def _cmd_amounts(args):
     # the reconciler may lift an entry concurrently, so never write back a
     # copy that didn't change)。Best-effort:gate 是輔助狀態,清理失敗絕不能
     # 反過來讓 amounts 儲存 fail。
-    try:
-        gate_path = os.path.join(WORKSPACE_STATE, "signal_gate.json")
-        gate = atomic_file.load_json(gate_path, encoding="utf-8")
-        if isinstance(gate, dict):
-            kept = {n: v for n, v in gate.items()
-                    if clean.get(n, 0) > 0 and n not in newly_funded}
-            if kept != gate:
-                with atomic_file.replacing(gate_path) as f:  # atomic, same convention as _cmd_resume_wait
-                    json.dump(kept, f, indent=2)
-    except FileNotFoundError:
-        pass  # no gate = nothing to clean
-    except (OSError, ValueError, TypeError) as e:
-        _log(f"signal_gate cleanup failed: {type(e).__name__}")
+    # each account's reconciler reads its own gate (spec §5.5): an added account's is cleaned on its cells
+    gates = [(os.path.join(WORKSPACE_STATE, "signal_gate.json"), clean)] + [
+        (_gate_path(a), {n: float(((allocations or {}).get(n) or {}).get(a) or 0) for n in clean})
+        for a in _account_halt_dirs() if _SCOPED_ARG_RE.fullmatch(a)]
+    for gate_path, share in gates:
+        try:
+            gate = atomic_file.load_json(gate_path, encoding="utf-8")
+            if isinstance(gate, dict):
+                kept = {n: v for n, v in gate.items()
+                        if share.get(n, 0) > 0 and n not in newly_funded}
+                if kept != gate:
+                    with atomic_file.replacing(gate_path) as f:  # atomic, same convention as _cmd_resume_wait
+                        json.dump(kept, f, indent=2)
+        except FileNotFoundError:
+            pass  # no gate = nothing to clean
+        except (OSError, ValueError, TypeError) as e:
+            _log(f"signal_gate cleanup failed: {type(e).__name__}")
     _sync_strategy_crons(set(clean))  # 選到就跑:picked = scheduled,不看金額
     # 勾好=在跑:新選入的立刻背景跑一次,不等下一個 cron 整點——訊號一分鐘
     # 內就新鮮,sidebar 的點跟著亮。detached + DEVNULL:跑多久、成敗都不能
@@ -5047,6 +5863,8 @@ def _cmd_amounts(args):
                 )
             except OSError as e:
                 _log(f"kickoff run failed for {n}: {type(e).__name__}")
+    if allocations is not None:
+        return {"amounts": len(clean), "allocations": allocations}
     return f"amounts={len(clean)}"
 
 
@@ -5334,7 +6152,7 @@ def _drop_ctpro_route(venue_ids):
     except (OSError, ValueError):
         route = None   # broken: it refuses every TW broker's orders (fail closed) — a TW unbind is the way out
     if route is None or not isinstance(route, dict):
-        if not any(venue_traits.has(v, "hand_wired") for v in venue_ids):
+        if not any(venue_traits.has(venue_traits.venue_of(v), "hand_wired") for v in venue_ids):
             return
         os.replace(CTPRO_ROUTE_PATH, CTPRO_ROUTE_PATH + ".corrupt")
         _log("ctpro route unreadable — set aside with the TW broker unbind")
@@ -5360,6 +6178,12 @@ def _cmd_credentials_remove(args):
     args: {"env": [names], "clear_book"?: true} — the venue's book is emptied only
     with clear_book (the page told the user; desktop ≥0.1.48 and the web send it).
     """
+    if "account" in args:
+        if not _multi_account():
+            raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — unbind it as before")
+        return _cmd_account_unbind(_account_arg(args.get("account")), args)
+    if _multi_account():
+        raise ValueError(UPDATE_APP_REFUSAL)
     names, drop, dropped_ids = _unbind_targets(args, "credentials_remove")
     marker = _read_unbind_marker()
     if (marker and not marker.get("held") and not marker.get("unbinding")
@@ -5945,7 +6769,7 @@ def _restart_reconciler(args):
         # through this machine), which is plausibly the more common path and
         # was silently skipped by an earlier version of this function.
         admin_pw = (_capital_admin_password()
-                    if any(venue_traits.has(v, "windows_identity") for v in routed) else None)
+                    if any(venue_traits.has(venue_traits.venue_of(v), "windows_identity") for v in routed) else None)
 
         # Self-bootstrap: a machine where the agent never set up auto-trading
         # has no service yet — install it here (references/manager.md
@@ -6145,7 +6969,12 @@ def _flatten_already_running():
 
     Unreadable / no lock primitive → False: never let this probe be the reason
     a panic close isn't launched."""
-    path = os.path.join(WORKSPACE, "state", "flatten.lock")
+    return _lock_held(os.path.join(WORKSPACE, "state", "flatten.lock")) \
+        or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
+
+
+def _lock_held(path):
+    """Another process holds this flatten lock file now (False when it does not exist or cannot be told)."""
     if not os.path.isfile(path):
         return False
     try:
@@ -6378,6 +7207,20 @@ def _cmd_close_all(args):
     flatten gets a one-time close-only pass (lib/guard.claim_close_all_pass) and
     every state above carries a `restart_stopped:` prefix instead of the halt —
     e.g. `close_all=restart_stopped:started`."""
+    if "account" in args:
+        acct = _account_arg(args.get("account"))
+        multi = _multi_account_or_none()
+        if multi is None:
+            # cannot tell whose it is: never a failed stop, never a close of the wrong account — paused whole
+            if os.path.exists(os.path.join(WORKSPACE_STATE, "HALT")):
+                _mark_halt_press(already_halted=True)   # paused already: kept as written (as _close_all)
+            else:
+                from lib.guard import trip_halt
+                trip_halt(f"close {acct}: .env unreadable — the whole machine is paused, nothing closed", "web")
+            return "close_all=halted_only"
+        if multi:
+            return _close_account(acct, "close_all")
+        _only_account(acct)   # one account here: it is the machine's close — only for that account's id
     return _close_all("close_all")
 
 
@@ -6623,7 +7466,7 @@ def _capital_admin_scope(argv):
         args = list(argv)
         scope = (set(args[args.index("--venues") + 1].split(",")) if "--venues" in args
                  else set(portfolio_reporter.venues()))
-        return any(venue_traits.has(v, "windows_identity") for v in scope)
+        return any(venue_traits.has(venue_traits.venue_of(v), "windows_identity") for v in scope)
     except Exception:
         return False
 
@@ -6783,7 +7626,7 @@ def _tw_positions_held(vid):
         if own and _pf.book_ready(cfg):
             book = _pf.ledger_positions(vid)
             return any(float(r.get("size") or 0) > 0 or float(r.get("qty") or 0) > 0 for r in book.values())
-        rows = importlib.import_module(f"lib.account_{vid}").get_positions({})
+        rows = importlib.import_module(f"lib.account_{venue_traits.venue_of(vid)}").get_positions({})
         rows = rows.values() if isinstance(rows, dict) else rows
         return any(float((r or {}).get("size") or 0) > 0 for r in rows)
     except Exception as e:
@@ -6796,7 +7639,7 @@ def _txf_closed_for(scope):
     IOC now is refused (9902) or, in the pre-open, queued to the open. Holidays are not known
     (lib/tw_clock) — the broker's refusal comes back as a held result then."""
     import importlib
-    tw = sorted(v for v in scope if venue_traits.has(v, "hand_wired"))
+    tw = sorted(v for v in scope if venue_traits.has(venue_traits.venue_of(v), "hand_wired"))
     if not tw:
         return False
     try:
@@ -6820,7 +7663,7 @@ def _manual_venues(scope):
     """The venues in `scope` this machine can't close: only a password-logon Administrator can
     trade them (群益) and this identity isn't one — the same identity test close_all's
     flatten skips them by (portfolio_reporter.manual_close_venues, the report's side)."""
-    gated = {v for v in scope if venue_traits.has(v, "windows_identity")}
+    gated = {v for v in scope if venue_traits.has(venue_traits.venue_of(v), "windows_identity")}
     if not gated:
         return set()
     try:
@@ -6828,6 +7671,330 @@ def _manual_venues(scope):
         return set() if portfolio_reporter._capital_closable() else gated
     except Exception:
         return gated
+
+
+# ── one account's close and unbind (spec multi-account-per-host v3 §3.6 M4, §5.6) ───────────────────
+# Never the machine's HALT: that account's own pause, then `flatten.py --account <id>` (the workspace's
+# flatten closes that account only, with its own lock and result file). One account unbinding at a time
+# (UNBIND_BUSY): its close-then-unbind uses the machine's one marker, with `account` in it.
+
+def _flatten_takes_account():
+    try:
+        with open(os.path.join(WORKSPACE, "manager", "flatten.py"), encoding="utf-8") as f:
+            return '"--account"' in f.read()
+    except OSError:
+        return False
+
+
+def _account_last_flatten_path(acct):
+    """flatten.py --account's result file on a machine with several accounts (the legacy one's too)."""
+    return os.path.join(WORKSPACE_STATE, "accounts", acct, "last_flatten.json")
+
+
+def _account_flatten_busy(acct):
+    """Its own flatten holds its lock, or the machine-wide close-all is running."""
+    own = os.path.join(WORKSPACE, hang_watch.p("state/flatten.lock", acct))
+    return _lock_held(own) or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
+
+
+def _close_account(acct, label, argv=()):
+    """`close_all {account}` (暫停並平倉這個帳戶) and the close of `close_then_unbind {account}`: its own
+    pause (an existing one stays as written), then its flatten. After a machine restart nothing closes
+    here — the one-time pass is the whole machine's (the 全部平倉 button), refused by name."""
+    _known_account(acct)
+    p = f"{label}="
+    if os.path.exists(RESTART_STOP_PATH):
+        raise RuntimeError("RESTART_STOPPED: the machine restarted — one account cannot be closed now; "
+                           "use 全部平倉 for the whole machine")
+    close_id = f"ca{int(time.time() * 1000)}"
+    own = _trip_account_halt(acct, "close all positions", "web", keep=True, close_id=close_id)
+    if not _flatten_takes_account():
+        return p + "halted_only"
+    if _account_flatten_busy(acct):
+        return p + "already_running"
+    result = _launch_flatten(p, tuple(argv) + ("--account", acct, "--close-id", close_id))
+    if own and result.endswith("started"):
+        info = _account_halt_info(acct)
+        if info and info.get("close_id") == close_id:
+            try:
+                _write_atomic(_account_halt_path(acct), json.dumps({**info, "closing": True}))
+            except OSError as e:
+                _log(f"close_all {acct}: HALT closing mark failed ({type(e).__name__})")
+    return result
+
+
+def _account_env_names(acct, lines):
+    """The .env names of one account's rows: an added account's `<ID>_…`; the legacy account's its
+    venue's own (standard names, Gate.io's GATE_ too, venue_traits cred_env), never an added one's."""
+    up, vid = acct.upper(), venue_traits.venue_of(acct)
+    if _fixed_names(vid):   # its fixed names, whichever id owns them (lib/accounts.owner_of)
+        return [l.split("=", 1)[0].strip() for l in lines if "=" in l and (
+            l.split("=", 1)[0].strip().casefold().startswith(vid + "_")
+            or (venue_traits.cred_env(l.split("=", 1)[0].strip()) or (None,))[0] == vid.upper())]
+    heads = (up + "_",) if _SCOPED_ARG_RE.fullmatch(acct) else tuple(
+        p + "_" for p in (vid.upper(),) + (("GATE",) if vid == "gateio" else ()))
+    out = []
+    for line in lines:
+        k = line.split("=", 1)[0].strip()
+        ku = k.upper()
+        if "=" not in line or ku.startswith("BLAVE_"):
+            continue
+        if ku.startswith(heads) and (_SCOPED_ARG_RE.fullmatch(acct) or not re.match(r"[A-Z0-9]+__A[0-9]", ku)):
+            out.append(k)
+        elif not _SCOPED_ARG_RE.fullmatch(acct) and (venue_traits.cred_env(k) or (None,))[0] == up:
+            out.append(k)
+    return out
+
+
+def _drop_account_allocations(acct):
+    """The account's cells out of `allocations` (mirror first, then config — the P2-2 order). The legacy
+    account: its share is `amounts` — every value 0, every route "" (spec §3.1: no original account
+    left). No added account left: `allocations` goes, and the config is a one-account config again."""
+    legacy = not _SCOPED_ARG_RE.fullmatch(acct)
+
+    def prune(doc):
+        rows = doc.get("allocations") if isinstance(doc.get("allocations"), dict) else {}
+        rows = {n: {a: v for a, v in r.items() if a != acct} if isinstance(r, dict) else r
+                for n, r in rows.items()}
+        if legacy and isinstance(doc.get("amounts"), dict):
+            doc["amounts"] = {n: 0 for n in doc["amounts"]}
+            if isinstance(doc.get("exchanges"), dict):
+                doc["exchanges"] = {n: "" for n in doc["exchanges"]}
+        if any(_SCOPED_ARG_RE.fullmatch(str(a)) for r in rows.values() if isinstance(r, dict) for a in r):
+            doc["allocations"] = rows
+        else:
+            doc.pop("allocations", None)
+        return doc
+
+    mpath = os.path.join(WORKSPACE, "manager", "amounts.ui.json")
+    try:
+        mirror = atomic_file.load_json(mpath)
+    except FileNotFoundError:
+        mirror = None
+    if isinstance(mirror, dict):
+        m = prune(mirror)
+        _write_ui_amounts_mirror(m.get("amounts"), m.get("exchanges"), contracts=m.get("contracts"),
+                                 allocations=m.get("allocations"), strict=True)
+    cpath = os.path.join(WORKSPACE, "manager", "portfolio_config.json")
+    try:
+        cfg = atomic_file.load_json(cpath)
+    except FileNotFoundError:
+        return
+    if isinstance(cfg, dict):
+        with atomic_file.replacing(cpath) as f:
+            json.dump(prune(cfg), f, indent=2)
+
+
+def _release_account_close_rows(acct):
+    """Its 全部平倉 rows of unknown outcome (order_errors.json, `account` = it, an inflight marker) end
+    with it: only its own reconciler releases them, and it is gone (C final audit P3-2)."""
+    path = os.path.join(WORKSPACE, "manager", "order_errors.json")
+    try:
+        rows = atomic_file.load_json(path)
+    except FileNotFoundError:
+        return 0
+    except (OSError, ValueError) as e:
+        _log(f"account {acct}: close rows not released ({type(e).__name__})")
+        return 0
+    hit = [r for r in rows if isinstance(r, dict) and r.get("account") == acct and r.get("inflight_id")
+           and not r.get("released")] if isinstance(rows, list) else []
+    if hit:
+        now = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())
+        for r in hit:
+            r.update(released=True, released_at=now, account_removed=True)
+        with atomic_file.replacing(path) as f:
+            json.dump(rows, f, indent=2)
+    return len(hit)
+
+
+def _remove_account(acct, clear_book):
+    """Delete one account (spec §3.6 M4): its pause on, its keys out of .env (its reconciler is stopped by
+    the watchdog, which runs bound accounts only), off the list, its allocation cells gone, its unknown
+    close rows released, its pause and state folder gone. The others trade on throughout; no machine
+    HALT. The legacy account's book is emptied only with clear_book (as credentials_remove); an added
+    account's id is never reused, so its book is never read again."""
+    _known_account(acct, bound=False)
+    acc = _accounts_lib()
+    if acc is None or not hasattr(acc, "remove_account"):
+        raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
+    _trip_account_halt(acct, "account removed", "web", keep=True)
+    rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
+    if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):
+        # back to one account: its reconciler runs for no account and reads state/HALT only — its own
+        # pause becomes the machine's first, or it would start trading by itself
+        for a in rest:
+            _promote_account_halt(a)
+    path = os.path.join(WORKSPACE, ".env")
+    with _env_lock():
+        try:
+            with open(path) as f:
+                lines = f.read().splitlines()
+        except OSError as e:
+            raise RuntimeError(f".env unreadable ({type(e).__name__}) — try again")
+        drop = {n.casefold() for n in _account_env_names(acct, lines)}
+        kept = [l for l in lines if l.split("=", 1)[0].strip().casefold() not in drop]
+        if len(kept) != len(lines):
+            with atomic_file.replacing(path, perm=0o600, prepare=_env_acl) as f:
+                f.write("\n".join(kept) + "\n")
+            _sweep_env_temps()
+    _write_ui_cred_manifest(kept)
+    left = []
+    if _fixed_names(venue_traits.venue_of(acct)):   # its vault, certificate, worker records, CTPro route
+        names = sorted(drop)
+        for what, fn in (("capital_vault", lambda: capital_connect.drop_vault(names)),
+                         ("president_vault", lambda: president_connect.drop_vault(names)),
+                         ("capital_local", lambda: capital_local.drop_local(names)),
+                         ("sinopac_local", lambda: sinopac_local.drop_local(names)),
+                         ("sinopac_files", lambda: sinopac_service.drop(names, workspace=WORKSPACE)),
+                         ("ctpro_route", lambda: _drop_ctpro_route({venue_traits.venue_of(acct)}))):
+            try:
+                fn()
+            except Exception as e:
+                left.append(what)
+                _log(f"account {acct}: broker files not dropped ({what}: {type(e).__name__})")
+    _drop_account_allocations(acct)   # cells first: a failure here leaves it listed, to be deleted again
+    _in_workspace(acc.remove_account, acct)
+    _release_account_close_rows(acct)
+    if not _SCOPED_ARG_RE.fullmatch(acct):
+        if clear_book and _reset_unbound_books({acct}):
+            _drop_account_state({acct}, whole=False)
+    try:
+        apath = os.path.join(WORKSPACE, "manager", "account.json")
+        doc = atomic_file.load_json(apath)
+        if isinstance(doc, dict) and isinstance(doc.get("venues"), dict) and doc["venues"].pop(acct, None) is not None:
+            with atomic_file.replacing(apath) as f:
+                json.dump(doc, f)
+    except (OSError, ValueError):
+        pass
+    _clear_account_halt(acct, "web")
+    # its folders (the legacy account's state/accounts/<id>/ holds only its pause and close result)
+    shutil.rmtree(os.path.join(WORKSPACE_STATE, "accounts", acct), ignore_errors=True)
+    if _SCOPED_ARG_RE.fullmatch(acct):
+        shutil.rmtree(os.path.join(WORKSPACE, "manager", "accounts", acct), ignore_errors=True)
+    _guard_audit("account_removed", account=acct)
+    # the keys are gone either way; what could not be cleaned is said, so it is not taken for done
+    return f"credentials_remove account={acct}" + (f"; broker files left: {','.join(left)}" if left else "")
+
+
+def _promote_account_halt(acct):
+    info = _account_halt_info(acct)
+    if info is None:
+        return
+    machine = os.path.join(WORKSPACE_STATE, "HALT")
+    if not os.path.exists(machine):
+        _write_atomic(machine, json.dumps(info or {"reason": f"{acct}: paused (unreadable pause carried over)",
+                                                   "source": "reconciler"}))
+    _clear_account_halt(acct, "account_promoted")
+
+
+_ACCOUNT_CONFIRM_PY = (
+    "import json, sys\n"
+    "from lib.portfolio import book_account_confirm\n"
+    "from lib.venue_wiring import read_env\n"
+    "req = json.loads(sys.stdin.readline())\n"
+    "try:\n"
+    "    out = [book_account_confirm(req['venue'], req['same'], env=read_env('.env'))]\n"
+    "except ValueError as e:\n"
+    "    out = {'refused': str(e)[:300]}\n"
+    "except Exception as e:\n"
+    "    out = type(e).__name__\n"
+    f"print({_ACCOUNT_ID_MARK!r} + json.dumps(out))\n"
+)
+
+
+def _account_book_confirm(acct, same):
+    """book_account_confirm {venue: <added account id>, same}: answered in that account's own process view
+    (BLAVE_ACCOUNT: its keys, its book), its own hold cleared — as the original account's, below."""
+    if not isinstance(same, bool):
+        raise ValueError("same must be true or false")
+    _known_account(acct)
+    if not _ws_lib_resets_by_account():
+        raise ValueError("this workspace lib keeps no per-account book — update the workspace")
+    out = _account_child(_ACCOUNT_CONFIRM_PY, {"venue": venue_traits.venue_of(acct), "same": same}, account=acct)
+    if isinstance(out, dict) and out.get("refused"):
+        raise ValueError(out["refused"])
+    if not (isinstance(out, list) and out and isinstance(out[0], str)):
+        raise RuntimeError(f"book_account_confirm for {acct} failed ({str(out)[:80]})")
+    outcome = out[0]
+    if outcome in ("kept", "reset"):
+        path = os.path.join(WORKSPACE, hang_watch.p("state/venue_account.json", acct))
+        try:
+            state = atomic_file.load_json(path)
+            hold = state.get("book_hold") if isinstance(state, dict) else None
+            if isinstance(hold, dict) and hold.get("venue") in (acct, venue_traits.venue_of(acct)):
+                state.pop("book_hold")
+                _write_atomic(path, json.dumps(state))
+        except (OSError, ValueError):
+            pass
+    _kick_reconciler(acct)
+    _log(f"book account on {acct}: {'same' if same else 'different'} → {outcome}")
+    return {"venue": acct, "same": same, "outcome": outcome}
+
+
+def _cmd_account_unbind(acct, args):
+    """credentials_remove {account} (解除,部位留著): refused while another account's close-then-unbind runs."""
+    m = _read_unbind_marker()
+    if m and not m.get("held") and not m.get("unbinding"):
+        if m.get("account") == acct:
+            raise RuntimeError("close_then_unbind is closing this account's positions — unbind once it finishes")
+        raise RuntimeError(f"UNBIND_BUSY: {m.get('account') or 'another unbind'} is being removed — one at a time")
+    out = _remove_account(acct, args.get("clear_book") is True)
+    if m and m.get("account") == acct:
+        _drop_unbind_marker()
+    return out
+
+
+def _account_stop_stands(marker):
+    """Nothing traded the account since its flatten: the pause its close tripped is still the one on."""
+    info = _account_halt_info(marker.get("account"))
+    return bool(info) and info.get("ts") == marker.get("halt_ts")
+
+
+def _small_doc(path):
+    try:
+        r = atomic_file.load_json(path)
+    except (OSError, ValueError):
+        return None
+    return r if isinstance(r, dict) else None
+
+
+def _cmd_account_close_then_unbind(acct, args):
+    """close_then_unbind {account}: its pause, its flatten; once flat (unbind_after_close_tick reads its
+    own result file) the account is removed (_remove_account). Acks as close_then_unbind's."""
+    rid = args.get("request_id")
+    if rid is not None and (not isinstance(rid, str) or not _UNBIND_RID_RE.match(rid)):
+        raise ValueError("request_id must be 1-64 of [A-Za-z0-9_-]")
+    _known_account(acct)
+    p = "close_then_unbind="
+    if not (_flatten_supports_unbind() and _flatten_takes_account()):
+        return p + "unsupported"
+    cur = _read_unbind_marker()
+    if cur and not cur.get("held"):
+        if cur.get("account") != acct:
+            raise RuntimeError(f"UNBIND_BUSY: {cur.get('account') or 'another unbind'} is being removed — one at a time")
+        return p + "already_running"
+    if cur and rid and cur.get("request_id") == rid and cur.get("account") == acct:
+        return p + "held"
+    if _account_flatten_busy(acct):
+        return p + "flatten_busy"
+    rid = rid or uuid.uuid4().hex[:16]
+    _UNBIND_TICK["probed"] = 0.0
+    _write_unbind_marker({"env": [], "account": acct, "venues": [acct], "closing": [acct], "manual": [],
+                          "at": round(time.time(), 3), "request_id": rid, "held": False,
+                          **({"clear_book": True} if args.get("clear_book") is True else {})})
+    try:
+        result = _close_account(acct, "close_then_unbind", ("--request-id", rid))
+    except BaseException:
+        _drop_unbind_marker()
+        raise
+    if not result.endswith("started"):
+        _drop_unbind_marker()
+        return p + ("flatten_busy" if result.endswith("already_running") else result.split("=", 1)[1])
+    m = _read_unbind_marker()
+    if m and m.get("request_id") == rid:
+        m["halt_ts"] = (_account_halt_info(acct) or {}).get("ts")
+        _write_unbind_marker(m)
+    return result
 
 
 def _cmd_close_then_unbind(args):
@@ -6851,6 +8018,12 @@ def _cmd_close_then_unbind(args):
       not_bound        — none of these venues is bound (already unbound): nothing done
       unsupported      — the workspace's flatten.py predates this: nothing done
     plus close_all's own states through the same path (restart_stopped: prefix included)."""
+    if "account" in args:
+        if not _multi_account():
+            raise ValueError("NOT_MULTI_ACCOUNT: this machine has one exchange account — unbind it as before")
+        return _cmd_account_close_then_unbind(_account_arg(args.get("account")), args)
+    if _multi_account():
+        raise ValueError(UPDATE_APP_REFUSAL)
     names, _drop, ids = _unbind_targets(args, "close_then_unbind")
     rid = args.get("request_id")
     if rid is not None and (not isinstance(rid, str) or not _UNBIND_RID_RE.match(rid)):
@@ -7076,7 +8249,13 @@ def unbind_after_close_tick():
     marker = _read_unbind_marker()
     if not marker or marker.get("held"):
         return None
-    last = _read_last_flatten()
+    acct = marker.get("account")   # one account's (_cmd_account_close_then_unbind): its own result and lock
+    if acct:
+        busy = lambda: _account_flatten_busy(acct)  # noqa: E731
+        reread = lambda: _small_doc(_account_last_flatten_path(acct))  # noqa: E731
+    else:
+        busy, reread = _flatten_already_running, _read_last_flatten
+    last = reread()
     if not last or last.get("request_id") != marker.get("request_id"):
         if now - float(marker.get("at") or 0) < _UNBIND_START_GRACE_S or flatten_running():
             return None
@@ -7085,27 +8264,32 @@ def unbind_after_close_tick():
         if flatten_running() or now - _UNBIND_TICK["probed"] < _UNBIND_PROBE_EVERY_S:
             return None
         _UNBIND_TICK["probed"] = now
-        if _flatten_already_running():
+        if busy():
             return None
-        last = _read_last_flatten() or {}
+        last = reread() or {}
         if last.get("request_id") != marker.get("request_id") or last.get("done_at") is None:
             return _unbind_hold(marker, "interrupted")
-    if _flatten_already_running():
+    if busy():
         return None   # the result is written while the lock is still held; it goes a moment later
     if last.get("unconfirmed"):
         return _unbind_hold(marker, "unconfirmed")
     if last.get("unclosed"):
-        if _lift_own_halt(marker, last):
+        if not acct and _lift_own_halt(marker, last):
             marker["halt_lifted"] = True
             _word_refusals_lifted(marker["halt_own"])
         return _unbind_hold(marker, "unclosed")
     if last.get("ok") is not True:
         return _unbind_hold(marker, "error")
-    if not _stop_still_stands(marker):
+    if not (_account_stop_stands(marker) if acct else _stop_still_stands(marker)):
         return _unbind_hold(marker, "resumed")
     try:
         marker["unbinding"] = True   # this unbind is the one the request waits for
         _write_unbind_marker(marker)
+        if acct:
+            result = _in_workspace(_remove_account, acct, marker.get("clear_book") is True)
+            _drop_unbind_marker()
+            _push(_ON_APPLIED, "close_then_unbind done")
+            return result
         result = _in_workspace(_cmd_credentials_remove, {"env": marker["env"],
                                                           "clear_book": marker.get("clear_book") is True})
     except Exception as e:
@@ -9276,6 +10460,7 @@ HANDLERS = {
     "strategy_import": _cmd_strategy_import,
     "strategy_export": lambda args: _cmd_strategy_export(args, None),
     "workspace_update": lambda args: _cmd_workspace_update(args, None),
+    "account_rename": _cmd_account_rename,
 }
 # 群益 cloud connect (runtime/capital_connect.py): long steps come back as Deferred
 HANDLERS.update({
@@ -9333,13 +10518,19 @@ def dispatch(command):
         raise RuntimeError(ws_update.ERR_UPDATE_RUNNING)
     if cmd in ("resume", "resume_wait") and args.get("strategies") is None:
         m = _read_unbind_marker()
-        if m and not m.get("held"):
+        # an account's close-then-unbind holds only that account (its own pause, which a whole-machine
+        # start leaves on; _resume_accounts refuses it by name)
+        if m and not m.get("held") and not m.get("account"):
             # 平倉後解除進行中:解除暫停會讓 flatten 結束時 kick 的那一輪照策略把部位開回來,
             # 接著金鑰被刪、部位沒人管——這個指令要防的正是這個。HALT 原樣留著
             raise RuntimeError("close_then_unbind is closing positions — resume once it finishes or stops")
     if cmd in ("halt", "resume", "resume_wait", "downtime_hold", "close_all", "close_then_unbind",
-               "credentials", "credentials_remove", "book_account_confirm"):
+               "credentials_remove", "book_account_confirm", "account_rename"):
         result = _in_workspace(fn, args)
+    elif cmd == "credentials":
+        # the channel flag: an account is added or an added one's keys replaced only from here (spec
+        # §3.6) — lib/venue.bind calls _cmd_credentials directly and gets the original account at most
+        result = _in_workspace(fn, args, _channel=True)
     elif cmd == "strategy_export":  # the staging slot is keyed by this command's id
         result = _cmd_strategy_export(args, command.get("id"))
     elif cmd == "workspace_update":
@@ -9348,7 +10539,9 @@ def dispatch(command):
         result = fn(args)
     # a start held for an unanswered account question changed nothing: the
     # restart-stop record and a stopped reconciler stay as they are
-    if cmd in ("resume", "resume_wait") and args.get("strategies") is None \
+    # an account's start (`accounts`) restarts nothing: the watchdog runs every account's reconciler, and a
+    # unit restart would cut the other accounts' orders in flight
+    if cmd in ("resume", "resume_wait") and args.get("strategies") is None and args.get("accounts") is None \
             and not str(result).startswith("held:"):
         if os.path.exists(RESTART_STOP_PATH):
             result = f"{result}; {_start_after_restart_stop()}"

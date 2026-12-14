@@ -678,7 +678,7 @@ check(len(found) >= 6, f"enumeration found the reviewed sites (found {len(found)
 # appends and in-place creates: open(..., "a…"), os.O_APPEND, os.open(O_CREAT) without O_EXCL / O_NOFOLLOW
 APPEND_REVIEWED = {
     ("events.py", "append"): "inlined O_NOFOLLOW append (strategy processes load events.py by path, no atomic_file)",
-    ("command_listener.py", "_flatten_already_running"): '"a+" lock probe on an existing flatten.lock, writes nothing',
+    ("command_listener.py", "_lock_held"): '"a+" lock probe on an existing flatten lock file, writes nothing',
     ("ws_update.py", "lock_free"): '"a+b" lock probe on state/workspace_update.lock (shared with manager/update_workspace.py), writes nothing',
 }
 CREATE_REVIEWED = {
