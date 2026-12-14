@@ -177,6 +177,17 @@ function trCtproShortRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
+// CTPro 沒跟上(ctpro_lag,不是停用、不是恢復後對不上、不是檔案被佔用寫不進去 write_failed——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
+function trCtproLagRows(r) {
+  const by = new Map(), bound = trVenueIds(r), skip = new Set(trCtproOffRows(r).concat(trCtproShortRows(r)).map((e) => e.symbol));
+  (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
+    if (!e || e.kind !== "ctpro_lag" || trCtproOff(e) || e.why === "recovered_short" || e.why === "write_failed" || e.released === true || !trCtpVisible(r, e.exchange)
+      || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0 || skip.has(e.symbol)) return;
+    const prev = by.get(e.symbol);
+    if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
+  });
+  return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
+}
 // CTPro 防呆停用的原因字(lib/ctpro_route.check_disabled 的 note,UserStrategy 的「狀態備註」)。日誌認出的(by log)只會是防呆那行
 const TR_CTPRO_CHURN = "\u9023\u7e8c\u4e0b\u55ae";
 const trCtproChurn = (e) => !!e && (e.note === TR_CTPRO_CHURN || (e.by === "log" && !e.note));
@@ -2125,6 +2136,26 @@ function trCtproShortBox(opener) {
   const lines = trCtpDiffLines(rep, rows);
   confirmBox({ title: t("ctp.shortTitle"), lines, extra: caplTodo([[t("ctp.rec5")], [t("ctp.rec6"), t("ctp.rec6sub")]]), ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
+// 沒跟上那句:單一商品講還差幾口與時長(帳上每輪從帳戶讀、目標從寫進檔案的口數;時長從那列的 since),好幾個商品只列名(待設計)
+function trCtproLagText(rows) {
+  if (rows.length > 1) return t("ctp.lagLineN", { prod: trCtproList(rows.map((e) => trCtproProd(e.symbol))) });
+  const e = rows[0], x = trCtpHeldTgt(trReport(), e), n = x ? Math.abs(x.tgt - x.held) : null;
+  const since = typeof e.since === "number" ? e.since : (trMs(e.ts) || Date.now()) / 1000;
+  return t("ctp.lagLine", { prod: trCtproProd(e.symbol), n: n == null ? "—" : String(n), d: fmtDur(Date.now() / 1000 - since) });
+}
+// 檢查框(D1 v2 §2.5:五項;12-07 §2.4):開頭講哪幾口還沒到帳上,五項 .pres-todo,最後手動平倉提醒;只有〔關閉〕
+function trCtproCheckBox(opener) {
+  const rep = TR_BAGS.local.st && TR_BAGS.local.st.report, rows = trCtproLagRows(rep);
+  if (!rows.length) return;
+  const rt = trCtpRoute(rep) || {}, dir = typeof rt.folder === "string" ? rt.folder : "";
+  const lines = rows.map((e) => { const x = trCtpHeldTgt(rep, e); return t("ctp.chkLead", { prod: trCtproProd(e.symbol), n: x ? String(Math.abs(x.tgt - x.held)) : "—" }); });
+  const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
+  const extra = document.createDocumentFragment();
+  extra.appendChild(caplTodo([[t("ctp.chk1")], [t("ctp.chk2")], [t("ctp.chk3")], [t("ctp.chk4", { file: files })], [t("ctp.chk5", { dir })]]));
+  extra.appendChild(trEl("p", "cf-note", t("ctp.chkManual")));
+  confirmBox({ title: t("ctp.checkBtn"), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
+}
+let trCtproLagSeen = false;
 let trCtproOffSeen = false;
 /* ── CTPro 送單:設定 › 送單、設定框五步、改回直接送單(spec ctpro-desktop §4、§6;D1 v2 §2.1、12-07 §2.1／§2.7)──────────
    只在這台電腦(Windows)、券商在 CTPRO_BROKERS 裡時出。路徑檔只有 runtime 寫(ctpro_local):這裡送 folder／check／start／back,
@@ -3010,10 +3041,10 @@ function trAlertShow() {
   const key = (S.alertSrc || "") + "\u0000" + S.alertText;
   if (a.dataset.k === key && a.textContent.indexOf(S.alertText) === 0) return;
   a.dataset.k = key; a.textContent = S.alertText;
-  if ((S.alertSrc === "ctpro" || S.alertSrc === "ctpro_short") && S.alertText) {   // CTPro 停用／恢復後對不上那句後面接〔怎麼處理〕,各開各的框
-    const short = S.alertSrc === "ctpro_short";
-    const b = trEl("button", "btn-quiet hit44sq", t("ctp.offHow")); b.type = "button"; b.id = short ? "tr-ctp-short" : "tr-ctp-off";
-    b.addEventListener("click", () => (short ? trCtproShortBox(b) : trCtproOffBox(b)));
+  if ((S.alertSrc === "ctpro" || S.alertSrc === "ctpro_short" || S.alertSrc === "ctpro_lag") && S.alertText) {   // CTPro 停用／恢復後對不上〔怎麼處理〕、沒跟上〔檢查 CTPro〕,各開各的框
+    const short = S.alertSrc === "ctpro_short", lag = S.alertSrc === "ctpro_lag";
+    const b = trEl("button", "btn-quiet hit44sq", t(lag ? "ctp.checkBtn" : "ctp.offHow")); b.type = "button"; b.id = lag ? "tr-ctp-check" : short ? "tr-ctp-short" : "tr-ctp-off";
+    b.addEventListener("click", () => { if (lag) { trackFeature("ctpro_lag_check"); trCtproCheckBox(b); } else if (short) trCtproShortBox(b); else trCtproOffBox(b); });
     a.append(" ", b);
   }
 }
@@ -3304,6 +3335,12 @@ function trPaintHead() {
     const short = off.length ? [] : trCtproShortRows(trReport());
     if (short.length && TR.alertSrc !== "cmd") trAlert(trCtproShortText(short), null, TR, "ctpro_short");
     else if (!short.length && TR.alertSrc === "ctpro_short") trAlert("");
+    // 沒跟上(12-07 §2.4):停用與恢復後對不上都不在時才講;〔檢查 CTPro〕開檢查框。第一次畫出記 ctpro_lag_shown(每次開 app 一次)
+    const lag = off.length || short.length ? [] : trCtproLagRows(trReport());
+    if (lag.length && TR.alertSrc !== "cmd") {
+      trAlert(trCtproLagText(lag), null, TR, "ctpro_lag");
+      if (!trCtproLagSeen) { trCtproLagSeen = true; trackFeature("ctpro_lag_shown"); }
+    } else if (!lag.length && TR.alertSrc === "ctpro_lag") trAlert("");
   }
   trAlertShow();
   // 切換器右邊那一句(tbState,上面跟標題下同一份 hp 算):這一邊的狀態
