@@ -1275,6 +1275,14 @@ LOOKAHEAD_BUDGET_S = 30.0      # stop adding cuts past this; the verdict says ho
 # random pool reached such a cut by luck.
 LOOKAHEAD_RTOL     = 1e-6
 LOOKAHEAD_ATOL     = 1e-9
+# OOS dedicated machine only (coord sets these; nothing in the fleet does): the daily re-run of a
+# listed strategy draws its cuts from the bars since the listing date first, more of them and on a
+# longer budget, and writes the verdict where coord's collect step can read it.
+LOOKAHEAD_FROM_ENV      = 'BLAVE_LOOKAHEAD_FROM'      # YYYY-MM-DD listing date
+LOOKAHEAD_FROM_CUTS     = 20
+LOOKAHEAD_FROM_BUDGET_S = 120.0
+LOOKAHEAD_VERDICT_ENV   = 'BLAVE_LOOKAHEAD_VERDICT'   # verdict file path (relative = workspace root)
+SKIP_MCPT_ENV           = 'BLAVE_SKIP_MCPT'           # '1': no automatic MCPT on this backtest
 _LOOKAHEAD_PATTERNS = (
     ('shift(-',             'negative shift reads a later bar'),
     ('bfill',               'backward fill copies a later value onto earlier bars'),
@@ -1984,7 +1992,8 @@ def _lookahead_source_hints(config):
     return hints[:8]
 
 
-def _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data, result, recorder, compute_s=0.0):
+def _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data, result, recorder, compute_s=0.0,
+                     meta=None):
     """Truncation-invariance verdict for this backtest:
       ('pass', detail) | ('partial', detail) | ('skip', reason) |
       ('leak', (cut, ts, col, full_v, part_v, how, missing)) — `missing`: columns of the full
@@ -1995,11 +2004,20 @@ def _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data, result, reco
     output. A mode is used only if its untruncated replay reproduces the real result
     exactly — that control is what separates a look-ahead from a nondeterministic strategy
     or a fetch_data the replay cannot stand in for. Checker trouble never refuses a
-    backtest ('skip'); only a reproduced, cut-dependent difference does ('leak')."""
+    backtest ('skip'); only a reproduced, cut-dependent difference does ('leak').
+    `meta` (a dict) receives 'cuts': how many truncated runs completed."""
     import contextlib, io
-    if compute_s > 2 * LOOKAHEAD_BUDGET_S:
+    meta = {} if meta is None else meta
+    meta['cuts'] = 0
+    since, budget, n_cuts = None, LOOKAHEAD_BUDGET_S, LOOKAHEAD_CUTS
+    if os.environ.get(LOOKAHEAD_FROM_ENV):
+        since = pd.Timestamp(os.environ[LOOKAHEAD_FROM_ENV])   # malformed → 'skip' (checker error)
+        if since is pd.NaT:
+            raise ValueError(f'{LOOKAHEAD_FROM_ENV} is not a date')
+        budget, n_cuts = LOOKAHEAD_FROM_BUDGET_S, LOOKAHEAD_FROM_CUTS
+    if compute_s > 2 * budget:
         return 'skip', (f'compute_signals took {compute_s:.0f}s — the check re-runs it at least '
-                        f'twice, over the {LOOKAHEAD_BUDGET_S:.0f}s budget')
+                        f'twice, over the {budget:.0f}s budget')
     warmup = int(config.get('WARMUP', 0) or 0)
     full   = _lookahead_positions(result, warmup)
     if full is None or len(full) == 0:
@@ -2064,13 +2082,20 @@ def _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data, result, reco
         # fixed cuts, and a leak that shows only on the newest bar needs this one
         always = fixed + ([n - 1] if not skip[n - 2] and n - 1 not in fixed else [])
         rng  = np.random.default_rng(LOOKAHEAD_SEED)
-        pool = [n - 1] + list(rng.permutation(np.arange(lo, n - 1)))
-        cuts = fixed + [k for k in pool if not skip[k - 1] and k not in fixed][:LOOKAHEAD_CUTS]
+        if since is not None:
+            if index.tz is not None:
+                since = since.tz_localize(index.tz) if since.tz is None else since.tz_convert(index.tz)
+            k0 = min(max(lo, int(index.searchsorted(since))), n - 1)
+            pool = ([n - 1] + list(rng.permutation(np.arange(k0, n - 1)))
+                    + list(rng.permutation(np.arange(lo, k0))))
+        else:
+            pool = [n - 1] + list(rng.permutation(np.arange(lo, n - 1)))
+        cuts = fixed + [k for k in pool if not skip[k - 1] and k not in fixed][:n_cuts]
         if not cuts:
             return 'skip', 'every candidate cut sits on a settlement bar'
         ran, errors, fixed_ran, fixed_dropped, fixed_err = 0, [], 0, 0, []
         for k in cuts:
-            if k not in always and ran and time.monotonic() - started > LOOKAHEAD_BUDGET_S:
+            if k not in always and ran and time.monotonic() - started > budget:
                 break
             cut = index[k]
             err = None
@@ -2088,6 +2113,7 @@ def _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data, result, reco
                     fixed_err.append(err)
                 continue
             ran += 1
+            meta['cuts'] = ran
             missing = (list(full.columns.difference(part.columns, sort=False))
                        if isinstance(full, pd.DataFrame) and isinstance(part, pd.DataFrame) else [])
             if k in fixed:
@@ -2122,11 +2148,14 @@ def _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, re
     stats.json / version / chart is written — same shape as the settlement-mask guard): the
     numbers of a strategy that reads the future are fiction, and a version frozen from them
     would be the one that gets deployed. Anything short of a proven difference only warns."""
+    meta = {}
     try:
         verdict, info = _lookahead_check(config, fetch_data_fn, compute_fn, hdrs, data,
-                                         result, recorder, compute_s)
+                                         result, recorder, compute_s, meta)
     except Exception as e:  # the checker itself broke — never take the backtest down with it
         verdict, info = 'skip', f'checker error: {e}'
+    _write_lookahead_verdict('fail' if verdict == 'leak' else verdict,
+                             cuts=meta.get('cuts', 0), compute_s=compute_s)
     if verdict == 'pass':
         logging.info("look-ahead check passed: %s", info)
         print(f"  Look-ahead check: passed ({info})")
@@ -2172,6 +2201,26 @@ def _enforce_lookahead(config, fetch_data_fn, compute_fn, hdrs, data, result, re
     msg = '\n'.join(lines)
     logging.error(msg)
     raise SystemExit(msg)
+
+
+def _write_lookahead_verdict(verdict, cuts=0, compute_s=None, guard=None):
+    """OOS dedicated machine: the look-ahead verdict (pass / partial / skip / fail) or a guard's
+    refusal (guard_refused) as JSON at $BLAVE_LOOKAHEAD_VERDICT — printed lines are all a fleet
+    run gets. Fixed fields only, no free text: coord's collect step parses this file."""
+    path = os.environ.get(LOOKAHEAD_VERDICT_ENV)
+    if not path:
+        return
+    path = Path(path)
+    if not path.is_absolute():
+        path = _REPO_ROOT / path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write_json_atomic(path, {
+        'verdict':   verdict,
+        'guard':     guard,
+        'cuts':      int(cuts),
+        'compute_s': None if compute_s is None else round(float(compute_s), 3),
+        'from':      os.environ.get(LOOKAHEAD_FROM_ENV) or None,
+    })
 
 
 def _refuse_zero_trades_c(name):
@@ -2871,6 +2920,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             txf_settlement_findings = None
         problems = txf_settlement_findings(config['__file__']) if txf_settlement_findings else []
         if problems:
+            _write_lookahead_verdict('guard_refused', guard='txf_settlement')
             raise SystemExit(
                 '\n'.join(f"❌ Line {p['line']}: {p['msg']}" for p in problems)
                 + '\n❌ Backtest refused — apply txf_settlement_mask, then re-run.'
@@ -2888,6 +2938,7 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             end_pinned_findings = None
         problems = end_pinned_findings(config['__file__']) if end_pinned_findings else []
         if problems:
+            _write_lookahead_verdict('guard_refused', guard='end_pinned')
             raise SystemExit(
                 '\n'.join(f"❌ Line {p['line']}: {p['msg']}" for p in problems)
                 + '\n❌ Backtest refused — set END = None, then re-run.'
@@ -3238,7 +3289,9 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         candles = _build_candles(df)
         if candles:  # optional field — same absent-not-empty convention as panes
             stats['candles'] = candles
-        if mode == 'backtest':  # automatic MCPT — backtest only; a live tick carries it over below
+        if mode == 'backtest' and os.environ.get(SKIP_MCPT_ENV) == '1':
+            logging.info("MCPT skipped: %s=1", SKIP_MCPT_ENV)
+        elif mode == 'backtest':  # automatic MCPT — backtest only; a live tick carries it over below
             mcpt_fields = _auto_mcpt(config, close_v, pos, df.index, fee, n_trades)
             if mcpt_fields:
                 stats.update(mcpt_fields)
