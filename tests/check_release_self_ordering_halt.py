@@ -69,6 +69,8 @@ def case(halt=USER_HALT, amounts=None, config=None, restart=None, files=None):
                 "exchanges": {"btc_trend": "binance", "eth_mr": "binance"}})
     if halt is not None:
         write("state/HALT", halt)
+        if isinstance(halt, dict):   # as trip_halt leaves it
+            guard.audit("halt_tripped", reason=halt.get("reason"), source=halt.get("source"))
     if restart is not None:
         write("state/reconciler_stopped.json", restart)
     for path, obj in (files or {}).items():
@@ -120,9 +122,9 @@ refused_cleanly("A1 a strategy has 500", "btc_trend")
 check(os.path.exists("state/HALT"), "A1 HALT kept")
 case(config={"amounts": {"btc_trend": 0}, "exchanges": {"btc_trend": "binance"},
              "allocations": {"btc_trend": {"binance__a2": 200}}})
-refused_cleanly("A2 0 on the legacy account, 200 on an added one", "binance__a2")
+refused_cleanly("A2 0 on the legacy account, 200 on an added one", "btc_trend")
 case(amounts={"btc_trend": "abc"})
-refused_cleanly("A3 an amount that cannot be read", "unreadable amount")
+refused_cleanly("A3 an amount that cannot be read", "could not be read")
 case(amounts={"btc_trend": -50})
 refused_cleanly("A4 a negative amount still trades", "btc_trend")
 case(config={"account_value": 1000, "leverage": 1, "weights": {"btc_trend": 0.5}, "exchanges": {}})
@@ -163,7 +165,7 @@ refused_cleanly("B14 an added account's book hold", "waiting to be confirmed")
 # ── C: the user's pause, nothing of Blave's to trade → released ─────────────
 case(files={"state/signal_gate.json": {"btc_trend": 1}})
 out, why = attempt()
-evs = events()
+evs = events()[1:]   # [0] is the user's trip this case set up
 check(out == {"released": ["halt"], "account_pauses_kept": []} and why is None, f"C1 released ({why})")
 check(not os.path.exists("state/HALT"), "C1 HALT gone")
 check(not os.path.exists("state/signal_gate.json"), "C1 the stale signal gate went with it (as the runtime's resume)")
@@ -173,6 +175,17 @@ check(names[:1] == ["halt_release_requested"] and "halt_cleared" in names and na
 check(all(e.get("source") == guard.RELEASE_SOURCE for e in evs), "C1 every line names the agent's release")
 check(evs and evs[0].get("halt") == USER_HALT, "C1 the requested line carries the pause it lifted")
 check(not guard.halted(), "C1 this process is not halted either")
+
+
+def order_passes():
+    try:
+        guard.check_restart_stop("entry", {"symbol": "BTCUSDT"})
+        return True
+    except guard.Halted:
+        return False
+
+
+check(order_passes(), "C1 the user's program's order now passes the order gate")
 case(halt={"ts": "t", "reason": "user request", "source": "user"})
 out, _ = attempt()
 check(out and out["released"] == ["halt"], "C2 the agent's own trip_halt('user request', 'user') is the user's")
@@ -182,6 +195,29 @@ check(out and out["released"] == ["halt"], "C3 a pause a close press only marked
 case(halt=None)
 out, why = attempt()
 check(out is None and "not paused" in (why or ""), "C4 nothing paused → refused")
+
+# ── B (history): the HALT file keeps only the newest trip ────────────────────
+case(halt=None)
+guard.trip_halt("binance: API key rejected", "reconciler")
+guard.trip_halt("user request", "web")
+refused_cleanly("B15 the user's 停 written over an automatic pause", "earlier automatic pause")
+case(halt=None)
+guard.trip_halt("key rejected", "reconciler")
+guard.clear_halt("web")
+guard.trip_halt("user request", "web")
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B16 an automatic pause the user already started out of does not count ({why})")
+case()
+guard.audit("halt_annotated", park_id="p1", source="web")
+refused_cleanly("B17 the machine annotated the user's pause (unexplained dropped since)", "halt_annotated")
+case(halt=None)
+write("state/HALT", USER_HALT)
+refused_cleanly("B18 a pause not in the audit log", "not in state/audit.jsonl")
+case()
+guard.audit("halt_tripped", reason="x", source="reconciler", account="binance__a2")
+guard.audit("halt_tripped", reason="x", source="s1", scope="s1")
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B19 an account's or a strategy's own trip is not the machine's ({why})")
 
 # ── D: the machine-restart stop ──────────────────────────────────────────────
 case(halt=None, restart=RESTART)
@@ -202,6 +238,15 @@ case(halt=None, restart="{oops")
 refused_cleanly("D5 an unreadable restart record", "not a plain machine restart", restart=True)
 case(halt=None, restart={"reason": "update_hold", "at": 1})
 refused_cleanly("D6 a stop record that is not a machine restart", "not a plain machine restart", restart=True)
+case(halt=None, restart={k: v for k, v in RESTART.items() if k != "stopped_at"})
+refused_cleanly("D7 the restart's kill never confirmed (no stopped_at)", "never confirmed stopped", restart=True)
+case(halt=None, restart=RESTART, files={"state/heartbeat/reconciler": ""})
+refused_cleanly("D8 a reconciler beat after the restart stop", "has run since", restart=True)
+case(halt=None, restart=RESTART, files={"state/heartbeat/reconciler": ""})
+os.utime("state/heartbeat/reconciler", (1, 1))
+out, why = attempt()
+check(out and out["released"] == ["restart_stop"], f"D9 a heartbeat from before the stop is the killed one ({why})")
+check(order_passes(), "D9 the user's program's order passes the order gate")
 
 # ── E: Blave's own book ──────────────────────────────────────────────────────
 case(files={"manager/orders.jsonl": json.dumps({
@@ -210,16 +255,30 @@ case(files={"manager/orders.jsonl": json.dumps({
 refused_cleanly("E1 every amount 0 but the book holds BTCUSDT (the reconciler would close it)", "BTCUSDT")
 case(config={"amounts": {"btc_trend": 0}, "exchanges": {"btc_trend": "binance"}, "self_ledger": False})
 refused_cleanly("E2 account-read mode (would close the user's own positions)", "self_ledger")
+case(files={"manager/ledger_seed.json": {"seeded_at": "", "symbols": {}, "pending": {"binance|BTCUSDT|x": {"ts": "t"}}}})
+refused_cleanly("E3 an order sent and not yet booked", "not yet booked")
+case(files={"manager/orders.jsonl": json.dumps({
+    "ts": "2026-12-01T00:00:00+00:00", "symbol": "BTCUSDT", "exchange": "binance",
+    "legs": [{"signed_diff": 100.0, "signed_qty": 0.001}]}) + "\n",
+    "manager/ledger_seed.json": {"seeded_at": "", "symbols": {},
+                                 "venue_reset": {"binance": "2026-12-02T00:00:00"}}})
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"E4 a fill from before the venue's book reset (unbind) is not Blave's any more ({why})")
+case(files={"manager/orders.jsonl": json.dumps({
+    "ts": "2026-12-01T00:00:00+00:00", "symbol": "ETHUSDT", "exchange": "okx",
+    "legs": [{"signed_diff": 50.0, "signed_qty": 0.02}]}) + "\n",
+    "manager/ledger_seed.json": {"seeded_at": "", "symbols": {},
+                                 "venue_reset": {"binance": "2026-12-02T00:00:00"}}})
+refused_cleanly("E5 another venue's book still holds ETHUSDT", "ETHUSDT")
 
 # ── G: the audit line ────────────────────────────────────────────────────────
 case()
-saved = guard.AUDIT_PATH
-os.makedirs("state/audit_dir.jsonl")
-guard.AUDIT_PATH = "state/audit_dir.jsonl"
+real_audit = guard.audit
+guard.audit = lambda event, **f: False if event == "halt_release_requested" else real_audit(event, **f)
 out, why = attempt()
-guard.AUDIT_PATH = saved
-check(out is None and "audit" in (why or "") and os.path.exists("state/HALT"),
-      f"G1 audit cannot be written → refused, HALT kept ({why})")
+guard.audit = real_audit
+check(out is None and "could not be written" in (why or "") and os.path.exists("state/HALT"),
+      f"G1 the audit line cannot be written → refused, HALT kept ({why})")
 
 # ── H: an account the user paused ────────────────────────────────────────────
 case(files={"state/accounts/binance__a2/HALT": {"ts": "t", "reason": "user request", "source": "web"},

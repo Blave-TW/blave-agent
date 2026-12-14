@@ -734,6 +734,7 @@ _RELEASE_HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_h
 # source "web" is also what the machine writes on an unbind, a rebind and a close press
 _MACHINE_WEB_REASON = re.compile(r"^(?:exchange unbound|venue rebind|close all positions)|\.env unreadable")
 _ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")
+_RELEASE_AUDIT_SCAN = 32 << 20   # bytes of state/audit.jsonl read back to find when the pause began
 
 
 def _manual_halt_refusal(info):
@@ -746,6 +747,45 @@ def _manual_halt_refusal(info):
     if source == "user" or (source == "web" and not _MACHINE_WEB_REASON.search(reason)):
         return None
     return f"automatic pause (source {source!r}: {reason[:120]})"
+
+
+def _halt_history_refusal():
+    """The HALT file keeps only the newest trip: the user's 停 on top of an automatic pause rewrites it.
+    Every machine-wide trip since the last machine-wide clear must be the user's as well."""
+    try:
+        with open(AUDIT_PATH, "rb") as f:
+            f.seek(0, 2)
+            start = max(0, f.tell() - _RELEASE_AUDIT_SCAN)
+            f.seek(start)
+            lines = f.read().split(b"\n")[1 if start else 0:]
+    except FileNotFoundError:
+        lines, start = [], 0
+    except OSError as e:
+        return f"state/audit.jsonl unreadable ({type(e).__name__})"
+    trips = 0
+    for raw in reversed(lines):
+        try:
+            e = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(e, dict) or e.get("account") or e.get("scope"):
+            continue
+        event = e.get("event")
+        if event == "halt_cleared":
+            break
+        if event in ("halt_annotated", "halt_reworded"):
+            return f"the machine changed this pause since it was set ({event})"
+        if event == "halt_tripped":
+            trips += 1
+            why = _manual_halt_refusal({"source": e.get("source"), "reason": e.get("reason")})
+            if why:
+                return f"under the user's pause there is an earlier {why}"
+    else:
+        if start:
+            return "state/audit.jsonl is too long to find when this pause began"
+    if not trips:
+        return "this pause is not in state/audit.jsonl, so whose it is cannot be told"
+    return None
 
 
 def _account_dirs():
@@ -774,23 +814,16 @@ def _blave_can_trade(refusals):
         if not portfolio.own_positions_only(cfg):
             refusals.append("the reconciler reads the whole account (self_ledger false): "
                             "it would close positions it did not open")
-        amounts = cfg.get("amounts")
-        if isinstance(amounts, dict):
-            cells = list(amounts.items())
-            for name, row in (cfg.get("allocations") or {}).items():
-                cells += [(f"{name}@{a}", v) for a, v in (row.items() if isinstance(row, dict) else [("?", row)])]
-        else:
-            cells = list(portfolio.strategy_amounts(cfg).items())
-        funded = []
-        for name, v in cells:
-            try:
-                if float(v or 0) != 0:
-                    funded.append(name)
-            except (TypeError, ValueError):
-                funded.append(f"{name} (unreadable amount)")
+        # every account's dollars summed (no BLAVE_ACCOUNT here); an amount that is not a number raises
+        funded = [n for n, v in portfolio.strategy_amounts(cfg).items() if v != 0]
         if funded:
             refusals.append(f"Blave strategies have an amount: {', '.join(sorted(funded)[:10])}")
-        held = sorted(portfolio.ledger_book(None))
+        seed = portfolio._load_ledger_seed()
+        if seed.get("pending"):
+            refusals.append("Blave has orders sent and not yet booked (ledger_seed pending)")
+        venues = {r.get("venue") for r in seed["symbols"].values()} | set().union(*portfolio._fill_venues().values())
+        venues.discard(None)
+        held = sorted({s for v in (venues or [None]) for s in portfolio.ledger_book(v)})
         if held:
             refusals.append(f"Blave's own book still holds {', '.join(held[:10])}: the reconciler would close it")
     except Exception as e:
@@ -811,7 +844,7 @@ def _release_refusals():
             info = load_json(HALT_PATH)
         except Exception:
             info = None
-        why = _manual_halt_refusal(info)
+        why = _manual_halt_refusal(info) or _halt_history_refusal()
         if why:
             refusals.append(why)
     record = None
@@ -819,29 +852,42 @@ def _release_refusals():
         record = _read_or_refuse(RESTART_STOP_PATH, refusals)
         if not (isinstance(record, dict) and record.get("reason") == "machine_restart"):
             refusals.append("the restart stop record is not a plain machine restart")
+        elif not isinstance(record.get("stopped_at"), (int, float)):
+            refusals.append("after the restart the reconciler was never confirmed stopped")
     kept = []
     for acct in [None] + _account_dirs():
-        base = f"state/accounts/{acct}/" if acct else "state/"
-        if acct and os.path.exists(base + "HALT"):
-            if os.path.exists(base + "USER_PAUSE"):
+        if acct and account_halted(acct):
+            if os.path.exists(os.path.join(os.path.dirname(account_halt_path(acct)), "USER_PAUSE")):
                 kept.append(acct)
             else:
                 refusals.append(f"account {acct} has an automatic pause")
-        state = _read_or_refuse(base + "venue_account.json", refusals)
+        path = p("state/venue_account.json", acct or "")
+        state = _read_or_refuse(path, refusals)
         if isinstance(state, dict):
             mark = state.get("bind_reset")
             if (isinstance(state.get("book_hold"), dict) or isinstance(state.get("pending"), dict)
                     or (isinstance(mark, dict) and not mark.get("acked"))):
-                refusals.append(f"{base}venue_account.json: an exchange account is waiting to be confirmed")
-        if _read_or_refuse(base + "order_unconfirmed.json", refusals):
-            refusals.append(f"{base}order_unconfirmed.json: an order's outcome is unknown")
+                refusals.append(f"{path}: an exchange account is waiting to be confirmed")
+        path = p("state/order_unconfirmed.json", acct or "")
+        if _read_or_refuse(path, refusals):
+            refusals.append(f"{path}: an order's outcome is unknown")
+        path = p("state/execution/inflight", acct or "")
         try:
-            if any(n.endswith(".json") for n in os.listdir(base + "execution/inflight")):
-                refusals.append(f"{base}execution/inflight: an execution did not finish")
+            if any(n.endswith(".json") for n in os.listdir(path)):
+                refusals.append(f"{path}: an execution did not finish")
         except FileNotFoundError:
             pass
         except OSError as e:
-            refusals.append(f"{base}execution/inflight unreadable ({type(e).__name__})")
+            refusals.append(f"{path} unreadable ({type(e).__name__})")
+        if isinstance(record, dict) and isinstance(record.get("stopped_at"), (int, float)):
+            path = p("state/heartbeat/reconciler", acct or "")
+            try:   # as runtime's _reconciler_gated: a beat after the stop is a reconciler started since
+                if int(os.path.getmtime(path)) > record["stopped_at"]:
+                    refusals.append(f"a reconciler has run since the restart stop ({path})")
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                refusals.append(f"{path} unreadable ({type(e).__name__})")
     _blave_can_trade(refusals)
     return refusals, info, record, kept
 
@@ -868,9 +914,9 @@ def release_self_ordering_halt():
         audit("halt_release_refused", source=RELEASE_SOURCE, reasons=refusals)
         raise HaltReleaseRefused("; ".join(refusals))
     # gate first, then the pause (runtime _cmd_resume): a stale 等新訊號 gate must not outlive this start
-    for acct in [None] + [a for a in _account_dirs() if not os.path.exists(f"state/accounts/{a}/HALT")]:
+    for acct in [None] + [a for a in _account_dirs() if not account_halted(a)]:
         try:
-            os.remove(f"state/accounts/{acct}/signal_gate.json" if acct else "state/signal_gate.json")
+            os.remove(p("state/signal_gate.json", acct or ""))
         except FileNotFoundError:
             pass
     released = []

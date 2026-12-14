@@ -201,7 +201,7 @@ python3 -c "from lib.guard import trip_halt; trip_halt('user request', 'user')"
 
 Per-strategy halt (`trip_halt_for` / `halted_for` / `clear_halt_for`; order libs do NOT block on it): `references/lib.md` › *lib/guard.py*.
 
-Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). Sole exception: the user asks to let their OWN program order again — say it will, then run only `guard.release_self_ordering_halt()` (refuses if Blave could trade; `references/lib.md`). Audit: `state/audit.jsonl`.
+Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). Exception: the user explicitly asks to let their OWN program trade — say it will, then run only `guard.release_self_ordering_halt()` (refuses if Blave could trade; `references/lib.md`). Audit: `state/audit.jsonl`.
 
 ## Backtest Output
 
