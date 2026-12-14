@@ -187,6 +187,44 @@ const mkCtx = (brokers) => {
     c.TR_BAGS.local = { alertSrc: "cmd", alertText: "Z" }; c.show();
     ok("2 紅字槽:同一句重畫不換掉〔怎麼處理〕;句子變了才重建;別的來源不接鈕", !!b1 && b1 === b2 && !!b3 && b3 !== b1 && b1.id === "tr-ctp-off"
       && !slot.kids.some((k) => k.tag === "button") && slot.textContent === "Z"); }
+  // 啟動框、頁首原因行、暫停框的 CTPro 版(12-07 §2.5／§2.6)
+  { const cf = (name) => { const i = tradeSrc.indexOf("function " + name + "("); let d = 0, j = tradeSrc.indexOf("{", i);
+      for (; j < tradeSrc.length; j++) { if (tradeSrc[j] === "{") d++; else if (tradeSrc[j] === "}" && --d === 0) break; } return tradeSrc.slice(i, j + 1); };
+    const c = vm.createContext({ t: (k, v) => k + (v ? J(v) : ""), trTidyZh: (x) => x, LANG: "zh" });
+    vm.runInContext(/function trCtpLive[^\n]*/.exec(tradeSrc)[0] + "\n" + cf("trStartNotes") + "\nthis.N = trStartNotes; this.live = trCtpLive;", c);
+    const n = c.N({ ctpro: true, real: true, own: true, book: "none", venue: "群益", awake: true });
+    ok("2 啟動框 CTPro 版:常駐句講 CTPro 要開著、同月份手動那句不出;說明行換 CTPro 守著;細節三句(真錢才有券商端停損那句)",
+      J(n.keep) === J(["ctp.keep"]) && n.note === "ctp.meansLine" && J(n.details) === J([{ items: ["ctp.means1", "ctp.means3", 'ctp.meansStop{"venue":"群益"}'] }]), n);
+    ok("2 啟動框 CTPro 版:模擬帳戶沒有券商端停損那句", J(c.N({ ctpro: true, real: false }).details[0].items) === J(["ctp.means1", "ctp.means3"]));
+    ok("2 trCtpLive:路徑開著才回那一家(不看開關);關著、沒路徑、壞值都 null",
+      c.live({ ctpro_local: { route: { on: true, venue: "capital" } } }) === "capital" && c.live({ ctpro_local: { route: { on: false, venue: "capital" } } }) === null
+      && c.live({ ctpro_local: { route: null } }) === null && c.live(null) === null && c.live({ ctpro_local: { route: { on: true, venue: 1 } } }) === null);
+    const st = tradeSrc.slice(tradeSrc.indexOf("function trStartNotes("), tradeSrc.indexOf("function trStartNotes(") + 400);
+    ok("2 啟動框:只有這台電腦、這台走 CTPro 才換;補齊的「怎麼下」與第一筆主詞、等新訊號那句跟著換",
+      /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /if \(TR\.env === "local" && trCtpLive\(r\)\) return t\("ctp\.catchHow"\);/.test(tradeSrc)
+      && /t\(i \? "tr\.opt\.catchWillMore" : ct \? "ctp\.catchWill" : "tr\.opt\.catchWill", o\)/.test(tradeSrc) && !!st);
+    // 頁首原因行:把 CTPro 那段拿出來跑
+    const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpLive(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));
+    const hr = (r, rk, lang) => { const x = vm.createContext({ t: (k) => k, LANG: lang || "zh", String, trCtpLive: c.live });
+      return vm.runInContext("(function (r, rk, H) {\n" + blk + "\nreturn 'generic'; })", x)(r, rk, !!(r.halt && r.halt.halted)); };
+    const RT = { ctpro_local: { route: { on: true, venue: "capital" } } };
+    const tam = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，到這裡。";
+    ok("2 原因行:走 CTPro 暫停中 → ctp.halt;Blave 重開 → ctp.restart;電腦重開 → ctp.restartMachine",
+      hr(Object.assign({ halt: { halted: true, source: "web", reason: "desktop ui" } }, RT), null) === "ctp.halt" && hr(RT, "app") === "ctp.restart" && hr(RT, "machine") === "ctp.restartMachine");
+    ok("2 原因行:口數檔被改的 HALT,zh 照機器端原句(各種出口不同)、en 一句通用的",
+      hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: tam } }, RT), null) === tam
+      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: tam } }, RT), null, "en") === "ctp.haltTamper"
+      && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: "positions read back empty" } }, RT), null) === "ctp.halt");
+    ok("2 原因行:沒走 CTPro(路徑關著)照舊句", hr({ halt: { halted: true, source: "web" }, ctpro_local: { route: { on: false, venue: "capital" } } }, null) === "generic");
+    // 暫停框
+    on.TR_BAGS = { local: { st: { report: {} } } };
+    const RS = { live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 }, BTC: { side: "long", size: 1 } } } } };
+    vm.runInContext(/const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cf("trCtpHeldText") + "\nthis.held = trCtpHeldText;", on);
+    ok("2 暫停框 ③ 的 {rows}:帳上那一欄(小台 −1、微台 +2;不是台指期的不算;讀不到 → 空,③ 不出)",
+      on.held(RS, "capital") === "tr.txfProd.mxf −1ctp.listSeptr.txfProd.tmf +2" && on.held({ live: { capital: { ok: false } } }, "capital") === "", on.held(RS, "capital"));
+    ok("2 暫停框 CTPro 版:① ② 兩句,有部位才接 ③;閉部位的警告句照舊接在最後",
+      /lines: \(ct \? \[t\("ctp\.stop1"\), t\("ctp\.stop2"\)\]\.concat\(ctRows \? \[t\("ctp\.stop3", \{ rows: ctRows \}\)\] : \[\]\) : /.test(tradeSrc)
+      && /const ct = TR\.env === "local" && trCtpLive\(r\), ctRows = ct \? trCtpHeldText\(r, ct\) : "";/.test(tradeSrc)); }
   ok("2 埋點每次開 app 最多一次", /if \(!trCtproOffSeen\) \{ trCtproOffSeen = true; trackFeature\("ctpro_off_shown"\); \}/.test(tradeSrc));
   // 3. 事件列
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };

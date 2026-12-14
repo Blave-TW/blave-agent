@@ -2482,6 +2482,166 @@ msgstr "Trading just stopped. You can change order routing in a few minutes."
 msgid "ctp.retryRoute"
 msgstr "Trading is retrying after a crash. Press Pause Trading, then change order routing."
 
+# 啟動框補齊說明的 {how}(CTPro 模式;12-07 tr.opt.catchHow.ctpro)
+msgid "ctp.catchHow"
+msgstr "through CTPro"
+
+# 啟動框補齊列單第一筆(CTPro 模式;12-07 tr.opt.catchWillCt)
+msgid "ctp.catchWill"
+msgstr "CTPro will {side} {sym} {n}"
+
+# 啟動框等新訊號說明(CTPro 模式,機器放行減倉;12-07 tr.opt.waitDescCt)
+msgid "ctp.waitDesc"
+msgstr "Lot files stay as they are. After that, reduce only until the signal flips."
+
+# 啟動框等新訊號說明(CTPro 模式,舊 lib;12-07 §7 提醒)
+msgid "ctp.waitDescOld"
+msgstr "Lot files stay as they are until the next signal."
+
+# 啟動框常駐句(CTPro 模式;12-07 tr.keep.ctpro)
+msgid "ctp.keep"
+msgstr "CTPro must be open and on “交易進行中” (trading on) for lots to reach your account."
+
+# 啟動框說明行(CTPro 模式;12-07 tr.means.ctpro)
+msgid "ctp.meansLine"
+msgstr "If the computer sleeps or Blave closes, CTPro holds the last lots."
+
+# 啟動框細節 1(CTPro 模式;12-07 tr.means.ct1)
+msgid "ctp.means1"
+msgstr "Lots change only while the computer is awake, Blave is open and online."
+
+# 啟動框細節 2(CTPro 模式;12-07 tr.means.ct3)
+msgid "ctp.means3"
+msgstr "After restarting Blave, press Start Trading again."
+
+# 啟動框細節 3(CTPro 模式;12-07 tr.means.ctStop)
+msgid "ctp.meansStop"
+msgstr "{venue} has no broker-side stops, so nothing exits while Blave is stopped."
+
+# 頁首原因行:CTPro 模式暫停中(12-07 tr.haltCtpro)
+msgid "ctp.halt"
+msgstr "Blave no longer changes lots. CTPro keeps the last lots and still rolls them before expiry. To stop fully, turn off “交易進行中” (trading on) in CTPro."
+
+# 頁首原因行:CTPro 模式 Blave 重開過(12-07 tr.restartCtpro)
+msgid "ctp.restart"
+msgstr "Blave restarted and isn’t changing lots. If CTPro is open, it trades to the last lots. Press Start Trading to resume."
+
+# 頁首原因行:CTPro 模式電腦重開過(12-07 tr.restartCtproMachine)
+msgid "ctp.restartMachine"
+msgstr "This computer restarted and Blave isn’t changing lots. If CTPro is open, it trades to the last lots. Press Start Trading to resume."
+
+# 頁首原因行:口數檔被別的程式改過的 HALT,英文介面(zh 照機器端那五種原句;待設計)
+msgid "ctp.haltTamper"
+msgstr "A lot file was changed outside Blave and trading paused. Turn off “交易進行中” (trading on) in CTPro before checking."
+
+# 暫停框 ①(CTPro 模式;12-07 tr.stopCt1)
+msgid "ctp.stop1"
+msgstr "After pausing, Blave stops changing lots. CTPro keeps the last lots and still rolls them before expiry."
+
+# 暫停框 ②(CTPro 模式;12-07 tr.stopCt2)
+msgid "ctp.stop2"
+msgstr "To stop fully, turn off “交易進行中” (trading on) in CTPro."
+
+# 暫停框 ③(CTPro 模式;rows = 帳上口數,例:小台 −1、微台 +2;12-07 tr.stopCt3)
+msgid "ctp.stop3"
+msgstr "“Pause and Close Positions” sets the lot files to 0. CTPro then closes {rows}."
+
+# 頁首紅字槽:CTPro 沒跟上(n = 還差幾口,d = 時長;12-07 tr.ctLag)
+msgid "ctp.lagLine"
+msgstr "CTPro is behind: {prod} {n} lot(s) not filled for {d}."
+
+# 頁首紅字槽:好幾個商品沒跟上(待設計)
+msgid "ctp.lagLineN"
+msgstr "CTPro is behind on {prod}."
+
+# 頁首鈕:開檢查框(12-07 tr.ctCheck)
+msgid "ctp.checkBtn"
+msgstr "Check CTPro"
+
+# 檢查框開頭(12-07 ct.chkLead;D1 v2 五項)
+msgid "ctp.chkLead"
+msgstr "{prod} {n} lot(s) hasn’t reached your account. Check these in CTPro:"
+
+# 檢查框第 1 項(D1 v2 ct.chk.1)
+msgid "ctp.chk1"
+msgstr "CTPro is open, top-left shows “交易進行中” (trading on)"
+
+# 檢查框第 2 項(D1 v2 ct.chk.2)
+msgid "ctp.chk2"
+msgstr "Home page “訊號狀態” (signal status) shows “連線”"
+
+# 檢查框第 3 項(12-07 ct.chk.2)
+msgid "ctp.chk3"
+msgstr "“模” (simulation) is unchecked"
+
+# 檢查框第 4 項(12-07 ct.chk.3)
+msgid "ctp.chk4"
+msgstr "{file} has a strategy group, multiplier 1"
+
+# 檢查框第 5 項(12-07 ct.chk.4)
+msgid "ctp.chk5"
+msgstr "The “策略” page folder is {dir}"
+
+# 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
+msgid "ctp.chkManual"
+msgstr "Before closing it yourself, turn off “交易進行中” (trading on), or CTPro may reopen it."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.closeCt)
+msgid "ctp.ubClose"
+msgstr "“Close and disconnect” sets the lot files to 0 and disconnects once CTPro closes them."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt)
+msgid "ctp.ubKeep"
+msgstr "After “Disconnect without closing”, the files keep the last lots and CTPro keeps holding them."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt2)
+msgid "ctp.ubKeep2"
+msgstr "To stop that, turn off “交易進行中” (trading on) in CTPro."
+
+# 解除連接平倉中(CTPro 模式;12-07 tr.ub.runLineCt)
+msgid "ctp.ubRun"
+msgstr "Disconnects once CTPro closes them. Closing this window won’t stop it."
+
+# 解除連接列上的狀態:等 CTPro(12-07 tr.ub.stCt)
+msgid "ctp.ubSt"
+msgstr "Waiting for CTPro"
+
+# 平不掉的框標題(n 個;12-07 tr.ub.ctFailTitle1 的通用版)
+msgid "ctp.ubFailTitle"
+msgstr "CTPro hasn’t closed {n} positions. Still connected."
+
+# 平不掉的框標題(1 個;12-07 tr.ub.ctFailTitle1)
+msgid "ctp.ubFailTitle1"
+msgstr "CTPro hasn’t closed 1 position. Still connected."
+
+# 平不掉的框(12-07 tr.ub.ctFail)
+msgid "ctp.ubFail"
+msgstr "The lot file says 0, but the position is still there after 1 minute. Check “交易進行中” and “模” in CTPro."
+
+# 平不掉的框次鈕(12-07 tr.ub.ctDirect)
+msgid "ctp.ubDirect"
+msgstr "Close Directly with Blave"
+
+# 改由 Blave 直接平的確認框(rows 同暫停框;12-07 tr.ub.ctDir2)
+msgid "ctp.ubDir2"
+msgstr "Blave market-closes {rows} and disconnects once all fill."
+
+# 改由 Blave 直接平的確認框主鈕(danger;12-07 tr.ub.ctDirGo)
+msgid "ctp.ubDirGo"
+msgstr "Close at Market and Disconnect"
+
+# 設定框第 3 步:螢幕太矮、縮放大於 100%(D1 v2 §2.2 ct.small)
+msgid "ctp.small"
+msgstr "On this screen, CTPro’s “建立或加入群組” button is cut off at the bottom. Lower the display scale to see it."
+
+# 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
+msgid "ctp.smallB"
+msgstr "This screen is too short, so CTPro’s “建立或加入群組” button is cut off. Set up on a taller screen."
+
+# 鈕:開 Windows 顯示設定(D1 v2 ct.openDisplay)
+msgid "ctp.openDisplay"
+msgstr "Open Display Settings"
+
 # 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
 msgid "ctp.stuck"
 msgstr "Blave couldn’t move a file it didn’t write in this folder: {files}. Close the app that has it open and check again."

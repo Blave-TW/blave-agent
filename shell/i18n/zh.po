@@ -2505,6 +2505,166 @@ msgstr "下單程式剛停下，幾分鐘後才能改送單。"
 msgid "ctp.retryRoute"
 msgstr "下單程式正在重試，先暫停下單再改送單。"
 
+# 啟動框補齊說明的 {how}(CTPro 模式;12-07 tr.opt.catchHow.ctpro)
+msgid "ctp.catchHow"
+msgstr "交給 CTPro"
+
+# 啟動框補齊列單第一筆(CTPro 模式;12-07 tr.opt.catchWillCt)
+msgid "ctp.catchWill"
+msgstr "會請 CTPro {side}{sym} {n}"
+
+# 啟動框等新訊號說明(CTPro 模式,機器放行減倉;12-07 tr.opt.waitDescCt)
+msgid "ctp.waitDesc"
+msgstr "口數檔先不改。之後只減不加，訊號換方向才恢復。"
+
+# 啟動框等新訊號說明(CTPro 模式,舊 lib;12-07 §7 提醒)
+msgid "ctp.waitDescOld"
+msgstr "口數檔先不改，等下一個訊號才動。"
+
+# 啟動框常駐句(CTPro 模式;12-07 tr.keep.ctpro)
+msgid "ctp.keep"
+msgstr "CTPro 要開著、在「交易進行中」，口數才會到帳上。"
+
+# 啟動框說明行(CTPro 模式;12-07 tr.means.ctpro)
+msgid "ctp.meansLine"
+msgstr "電腦睡眠或關掉 Blave，CTPro 照最後的口數守著。"
+
+# 啟動框細節 1(CTPro 模式;12-07 tr.means.ct1)
+msgid "ctp.means1"
+msgstr "只在電腦醒著、Blave 開著、有網路時改口數。"
+
+# 啟動框細節 2(CTPro 模式;12-07 tr.means.ct3)
+msgid "ctp.means3"
+msgstr "重開 Blave 後要再按「啟動下單」。"
+
+# 啟動框細節 3(CTPro 模式;12-07 tr.means.ctStop)
+msgid "ctp.meansStop"
+msgstr "{venue}沒有券商端停損單，Blave 停著時沒有出場。"
+
+# 頁首原因行:CTPro 模式暫停中(12-07 tr.haltCtpro)
+msgid "ctp.halt"
+msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。要完全停，請在 CTPro 關掉「交易進行中」。"
+
+# 頁首原因行:CTPro 模式 Blave 重開過(12-07 tr.restartCtpro)
+msgid "ctp.restart"
+msgstr "Blave 重開過，先不改口數，CTPro 若開著會照最後的口數運作。按「啟動下單」繼續。"
+
+# 頁首原因行:CTPro 模式電腦重開過(12-07 tr.restartCtproMachine)
+msgid "ctp.restartMachine"
+msgstr "電腦重開過，Blave 先不改口數，CTPro 若開著會照最後的口數運作。按「啟動下單」繼續。"
+
+# 頁首原因行:口數檔被別的程式改過的 HALT,英文介面(zh 照機器端那五種原句;待設計)
+msgid "ctp.haltTamper"
+msgstr "口數檔被別的程式改過，Blave 已暫停。先到 CTPro 關掉「交易進行中」再檢查。"
+
+# 暫停框 ①(CTPro 模式;12-07 tr.stopCt1)
+msgid "ctp.stop1"
+msgstr "暫停後 Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。"
+
+# 暫停框 ②(CTPro 模式;12-07 tr.stopCt2)
+msgid "ctp.stop2"
+msgstr "要完全停，請在 CTPro 關掉「交易進行中」。"
+
+# 暫停框 ③(CTPro 模式;rows = 帳上口數,例:小台 −1、微台 +2;12-07 tr.stopCt3)
+msgid "ctp.stop3"
+msgstr "「暫停並關閉部位」把口數檔改成 0，CTPro 會平掉{rows}。"
+
+# 頁首紅字槽:CTPro 沒跟上(n = 還差幾口,d = 時長;12-07 tr.ctLag)
+msgid "ctp.lagLine"
+msgstr "CTPro 沒跟上：{prod}還差 {n} 口，已 {d}。"
+
+# 頁首紅字槽:好幾個商品沒跟上(待設計)
+msgid "ctp.lagLineN"
+msgstr "CTPro 沒跟上：{prod}。"
+
+# 頁首鈕:開檢查框(12-07 tr.ctCheck)
+msgid "ctp.checkBtn"
+msgstr "檢查 CTPro"
+
+# 檢查框開頭(12-07 ct.chkLead;D1 v2 五項)
+msgid "ctp.chkLead"
+msgstr "{prod} {n} 口還沒到帳上。到 CTPro 看這五項："
+
+# 檢查框第 1 項(D1 v2 ct.chk.1)
+msgid "ctp.chk1"
+msgstr "CTPro 開著，左上角是「交易進行中」"
+
+# 檢查框第 2 項(D1 v2 ct.chk.2)
+msgid "ctp.chk2"
+msgstr "首頁「訊號狀態」是「連線」"
+
+# 檢查框第 3 項(12-07 ct.chk.2)
+msgid "ctp.chk3"
+msgstr "「模」沒有勾"
+
+# 檢查框第 4 項(12-07 ct.chk.3)
+msgid "ctp.chk4"
+msgstr "{file} 有策略群組，倍數 1"
+
+# 檢查框第 5 項(12-07 ct.chk.4)
+msgid "ctp.chk5"
+msgstr "「策略」頁的資料夾是 {dir}"
+
+# 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
+msgid "ctp.chkManual"
+msgstr "自己去平倉前，先關掉「交易進行中」，不然 CTPro 可能開回來。"
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.closeCt)
+msgid "ctp.ubClose"
+msgstr "「平倉並解除」把口數檔改成 0，CTPro 平完、帳上歸零才解除。"
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt)
+msgid "ctp.ubKeep"
+msgstr "「自己處理並解除」後檔案停在最後的口數，CTPro 會繼續守著。"
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt2)
+msgid "ctp.ubKeep2"
+msgstr "要停就到 CTPro 關掉「交易進行中」。"
+
+# 解除連接平倉中(CTPro 模式;12-07 tr.ub.runLineCt)
+msgid "ctp.ubRun"
+msgstr "CTPro 平完後自動解除。關掉這個框不會中斷。"
+
+# 解除連接列上的狀態:等 CTPro(12-07 tr.ub.stCt)
+msgid "ctp.ubSt"
+msgstr "等 CTPro"
+
+# 平不掉的框標題(n 個;12-07 tr.ub.ctFailTitle1 的通用版)
+msgid "ctp.ubFailTitle"
+msgstr "CTPro 還沒平掉 {n} 個部位，還沒解除連接"
+
+# 平不掉的框標題(1 個;12-07 tr.ub.ctFailTitle1)
+msgid "ctp.ubFailTitle1"
+msgstr "CTPro 還沒平掉 1 個部位，還沒解除連接"
+
+# 平不掉的框(12-07 tr.ub.ctFail)
+msgid "ctp.ubFail"
+msgstr "口數檔已寫 0，過了 1 分鐘帳上還在。到 CTPro 檢查「交易進行中」與「模」。"
+
+# 平不掉的框次鈕(12-07 tr.ub.ctDirect)
+msgid "ctp.ubDirect"
+msgstr "改由 Blave 直接平"
+
+# 改由 Blave 直接平的確認框(rows 同暫停框;12-07 tr.ub.ctDir2)
+msgid "ctp.ubDir2"
+msgstr "Blave 會用市價平掉{rows}，全部成交才解除連接。"
+
+# 改由 Blave 直接平的確認框主鈕(danger;12-07 tr.ub.ctDirGo)
+msgid "ctp.ubDirGo"
+msgstr "市價平倉並解除"
+
+# 設定框第 3 步:螢幕太矮、縮放大於 100%(D1 v2 §2.2 ct.small)
+msgid "ctp.small"
+msgstr "螢幕太矮，CTPro 底部的「建立或加入群組」會被切掉。把縮放調小就看得到。"
+
+# 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
+msgid "ctp.smallB"
+msgstr "這個螢幕太矮，CTPro 底部的「建立或加入群組」會被切掉。接一個更高的螢幕再設定。"
+
+# 鈕:開 Windows 顯示設定(D1 v2 ct.openDisplay)
+msgid "ctp.openDisplay"
+msgstr "開啟顯示設定"
+
 # 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
 msgid "ctp.stuck"
 msgstr "資料夾裡有 Blave 沒寫過的檔移不走：{files}。關掉開著它的程式再檢查。"

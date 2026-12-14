@@ -150,6 +150,8 @@ const trCtproOn = (venue) => CTPRO_BROKERS.indexOf(venue) >= 0;
    開關只擋新的人開路徑(Wei 12-14,稽核 ctpro-e-full 必改 6) */
 const trCtpRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
 const trCtpVisible = (r, venue) => trCtproOn(venue) || trCtpRouted(r, venue);
+// 這台現在走 CTPro(路徑開著,不看開關——開關清空後已經走的人照舊,Wei 12-14):回那一家,不是就 null
+function trCtpLive(r) { const rt = r && r.ctpro_local && r.ctpro_local.route; return rt && typeof rt === "object" && rt.on === true && typeof rt.venue === "string" ? rt.venue : null; }
 // CTPro 停用了策略:機器端寫 kind ctpro_lag + why ctpro_disabled(manager/reconciler),將來改名 ctpro_off 也認(D1 v2 §4)。= main.js p1CtproOff
 const trCtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
 const TR_CTPRO_ROOTS = ["TXF", "MXF", "TMF"];
@@ -439,6 +441,15 @@ function trHaltReasonBase(r, done) {
   if (H && rk !== "machine" && /^venue rebind/.test(String((r.halt && r.halt.reason) || ""))) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     return t(alive ? (trHaltFreeze(r) ? "tr.haltRebindFreeze" : "tr.haltRebind") : "tr.haltRebindOff");
+  }
+  /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也轉倉;重開那兩句同理。
+     口數檔被別的程式改過的 HALT(lib/ctpro_route._trip_tamper,source reconciler):zh 照機器端那五種原句(各自的出口不同),en 一句通用的(待設計) */
+  if (trCtpLive(r)) {
+    const why = String((r.halt && r.halt.reason) || "");
+    if (H && r.halt.source === "reconciler" && /^CTPro /.test(why)) return LANG === "zh" ? why.slice(0, 300) : t("ctp.haltTamper");
+    if (rk === "machine") return t("ctp.restartMachine");
+    if (rk === "app") return t("ctp.restart");
+    if (H) return t("ctp.halt");
   }
   // ZH(「新倉也被擋著——包含你自己的策略程式下的單」)只在真的有自己下單的策略時講;沒有就退回 Z 那一句
   return rk === "machine" ? t(z ? "tr.cloud.restartStoppedZ" : "tr.cloud.restartStopped")
@@ -2088,6 +2099,14 @@ function trCtpHeldTgt(rep, e) {
   return typeof t0 === "number" ? { held: Math.round(held), tgt: Math.round(t0) } : null;
 }
 const trCtpSg = (n) => (n > 0 ? "+" + n : String(n));
+// 帳上那一欄的寫法:「小台 −1、微台 +2」(那一家、讀得到才講;12-07 §7 {rows})
+function trCtpHeldText(rep, venue) {
+  const le = trLiveEntry(rep, venue);
+  if (!le || !le.ok || !le.positions) return "";
+  const by = {};
+  Object.keys(le.positions).forEach((k) => { const root = trTwFutCanon(k); if (TR_CTPRO_ROOTS.indexOf(root) >= 0) by[root] = (by[root] || 0) + trSigned(le.positions[k]); });
+  return TR_CTPRO_ROOTS.filter((k) => Math.round(by[k] || 0)).map((k) => trCtproProd(k) + " " + trCtpSign(Math.round(by[k]))).join(t("ctp.listSep"));
+}
 function trCtpDiffLines(rep, rows) {
   const out = [];
   rows.forEach((e) => { const x = trCtpHeldTgt(rep, e); if (x && x.held !== x.tgt) out.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: trCtpSg(x.held), tgt: trCtpSg(x.tgt) })); });
@@ -3633,13 +3652,16 @@ function trStopAfterStartLead() {
 // 模擬帳戶沒有交易所、也沒有你手動開的單:暫停框用模擬那組(不講「交易所上的停損單」;spec retention-p1 §6.1)
 function trAskStop(opener) {
   const r = trReport() || {}, freeze = trHaltFreeze(r), choice = (trIsPaper() ? "tr.stopChoicePaper" : r.self_ledger === true ? "tr.stopChoiceSelf" : "tr.stopChoice") + (freeze ? "Freeze" : "");
+  const ct = TR.env === "local" && trCtpLive(r), ctRows = ct ? trCtpHeldText(r, ct) : "";
   if (trStartPending(TR.pending)) trackFeature("trade_stop_start");
   confirmBox(trCloudBox({
     title: t("tr.stop"), mark: trIsPaper() ? t("tr.mode.paper") : null, opener,
     lead: trStartPending(TR.pending) ? trStopAfterStartLead() : null,
     // 重開沒停住(C):沒有啟動鈕,「之後按啟動下單」要先更新(audit S1)
     // 凍結時選句只講暫停期間不送單,「暫停並關閉部位」那句另起一行(<選句>2)
-    lines: [t(choice), ...(freeze ? [t(choice + "2")] : []), trRestartUnconfirmed(r) ? t("tr.cloud.closeAllWarn2Unconfirmed") : t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")],
+    // CTPro 模式(12-07 §2.6):暫停只停改檔、CTPro 照最後的口數守著,怎麼完全停,「暫停並關閉部位」會平掉的口數(照帳上那一欄)
+    lines: (ct ? [t("ctp.stop1"), t("ctp.stop2")].concat(ctRows ? [t("ctp.stop3", { rows: ctRows })] : []) : [t(choice), ...(freeze ? [t(choice + "2")] : [])])
+      .concat([trRestartUnconfirmed(r) ? t("tr.cloud.closeAllWarn2Unconfirmed") : t(trNoAmounts(r) ? "tr.closeAllWarn2Z" : "tr.closeAllWarn2")]),
     ok: t("tr.stopKeep"), onOk: () => trRun("halted", [(S) => trSend(S, "halt", { reason: "desktop ui" })], "halt"),
     // 沒有平倉層的 workspace 不給「看起來成功但沒平」的鈕(同雲端 can_flatten)
     alt: r.can_flatten === true ? { label: t("tr.stopFlat"), danger: true, onOk: () => trRun("halted", [(S) => trSend(S, "close_all", {})], "close_all") } : null,
@@ -3672,6 +3694,13 @@ function trBookBaseline(r) {
    講了會讓人以為手動部位抵掉了目標、實際曝險比預期大);讀不到 → 只講兩種情況都成立的那半句 */
 function trStartNotes(o) {
   const keep = [], items = [], details = [];
+  // CTPro 模式(12-07 §2.5):口數交給 CTPro,常駐句講 CTPro 要開著;同月份手動交易那句不出(CTPro 按商品記帳、不分月份);電腦停了 CTPro 照最後的口數守著
+  if (o.ctpro) {
+    keep.push(t("ctp.keep"));
+    items.push(t("ctp.means1"), t("ctp.means3"));
+    if (o.real) items.push(trTidyZh(t("ctp.meansStop", { venue: o.venue })));
+    return { keep, note: t("ctp.meansLine"), details: [{ items }] };
+  }
   if (o.own && o.real) {
     // 統一(這台電腦):同月份手動交易分不清那一句取代加密口吻的三種說法(完成頁那段說明搬過來的,設計師裁定)
     keep.push(t(o.pres ? "tr.keep.pres" : o.book === "none" ? "tr.keep.ownFirst" : o.book === "built" ? "tr.keep.ownBuilt" : "tr.keep.own"));
@@ -3813,7 +3842,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait) {
     (S) => { return trRecRunning(S.st) ? { ok: true } : trSend(S, "restart_reconciler", {}); },
   ], cmd);
   const recomputing = trRecomputing(r), rkS = trRestartKind(r);
-  const notes = trStartNotes({ awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
+  const notes = trStartNotes({ ctpro: !cloud && !!trCtpLive(r), awake: typeof AWAKE === "undefined" || AWAKE !== false, cloud, paper, real, own: r.self_ledger === true, book: trBookBaseline(r), v: cloud ? planVars() : null, mo: cloud && planMo(), venue: paper ? "" : trPadLatin(trVenueLabel(trVenueId(), true)), tw: trTwBroker(trVenueId()), pres: !cloud && trVenueId() === "president", win: window.blave.platform === "win32" });
   if (!cloud) notes.details[notes.details.length - 1].items.push(trAwakeCloudGo());   // 要 24 小時跑:去雲端那一袋(K4)
   // 補齊會送出的單(post-connect-flow 第 8 列):口數或金額取自部位表的差額,最多三檔,其餘「等 N 檔」
   const plan0 = trCatchPlan(r), will = plan0 ? plan0.text : null;
@@ -3884,7 +3913,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait) {
         list: will || null, warn: rkS === "app" ? t("tr.opt.catchStale") : null,
         disabled: catchOff, why: catchWhy, ok: t("tr.startCatchUp"), onOk: () => catchUp("catch") },
       // 機器的 lib 等新訊號時放行減倉(報告 can_wait_reduce)才講「只減不加」;沒有這個旗標的機器照舊句(spec retention-p1 §2.2)
-      { id: "wait", title: t("tr.opt.wait"), checked: !preCatch, desc: t(r.can_wait_reduce === true ? "tr.opt.waitDesc" : "tr.opt.waitDescOld"), warn: stranded ? t("tr.opt.waitStranded", { n: stranded }) : null,
+      { id: "wait", title: t("tr.opt.wait"), checked: !preCatch, desc: t((trCtpLive(r) && TR.env === "local" ? "ctp." : "tr.opt.") + (r.can_wait_reduce === true ? "waitDesc" : "waitDescOld")), warn: stranded ? t("tr.opt.waitStranded", { n: stranded }) : null,
         ok: t("tr.startWait"), onOk: () => { shut(); go("resume_wait", "start:wait:" + pre); } },
     ],
     ok: t("tr.start"),
@@ -3955,7 +3984,8 @@ function trCatchPlan(r) {
   out.push(...later);
   if (!out.length) return notYet ? null : { text: null, n: 0, key: "", items: [] };
   // 「會」／Will 只寫在第一筆,其餘用 catchWillMore,不每筆重複(設計稽核 0158 S3,同網頁 pfCatchWillMore)
-  out.forEach((o, i) => { out[i] = t(i ? "tr.opt.catchWillMore" : "tr.opt.catchWill", o); });
+  const ct = TR.env === "local" && !!trCtpLive(trReport());   // CTPro 模式:主詞改成「會請 CTPro」(12-07 §2.5)
+  out.forEach((o, i) => { out[i] = t(i ? "tr.opt.catchWillMore" : ct ? "ctp.catchWill" : "tr.opt.catchWill", o); });
   // 模擬盤休市不收台股的單(lib/order_paper._check_session),對帳器留到開盤:「現在就下單」對台股那幾筆不成立。zh 句號後不墊空格(設計稽核 0158 S2)
   const closed = anyTw && twShut ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchTwClosed") : "";
   return { key: keys.sort().join("|"), items, text: out.slice(0, 3).join(LANG === "zh" ? "、" : "; ") + (out.length > 3 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchMore", { n: out.length - 3 }) : "") + (LANG === "zh" ? "。" : ".") + closed, n: out.length };
@@ -6238,6 +6268,7 @@ function trExecStored(r) {
 function trExecCurrent(r, id) { return trTwBroker(id) ? "market" : TR.exec.edit != null ? TR.exec.edit : trExecStored(r) || "market"; }
 // 啟動框「補齊部位」說明的「怎麼下」(spec portfolio-help-icon §4):跟設定分頁同一個值
 function trCatchHow(r) {
+  if (TR.env === "local" && trCtpLive(r)) return t("ctp.catchHow");
   const k = trExecCurrent(r, trVenueId());
   if (k.indexOf("twap:") === 0) return t("tr.opt.catchHow.twap", { min: k.slice(5) });
   if (k === "chase") return t("tr.opt.catchHow.chase");
