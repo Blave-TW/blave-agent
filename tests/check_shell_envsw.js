@@ -213,7 +213,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
      送完指令那一步緊接著就 trPaint(),所以**重畫不可以無條件清空那一格**——清了的話,畫面上一句話都不會出現過
      (只有 srSay 播一次:讀屏聽得到、看得見的人什麼都沒有)。反過來,「讀不到雲端」那一則仍然要自己收。
      這一段真的把 trAlert / trAlertShow 與 trPaintHead 裡那一段原文跑起來,不是看 regex。 */
-  { const node = { hidden: true, textContent: "" };
+  { const node = { hidden: true, textContent: "", dataset: {} };   // dataset:紅字槽記著上一句與來源(CTPro 那幾句的鈕同一句不重建)
     var ENV = { cur: "cloud" }, srSay = () => {}, $ = () => node;
     var TR = { alertText: "", alertWant: null, alertSrc: null }, TR_BAGS = { cloud: TR, local: {} };
     globalThis.t = (k) => k;

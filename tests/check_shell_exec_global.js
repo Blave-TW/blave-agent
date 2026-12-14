@@ -71,7 +71,7 @@ const sent = [], said = [], tracked = [];
 const ctx = vm.createContext({ LANG: "zh", J, document: { createElement: mk, createDocumentFragment: () => mk("#frag"), createTextNode: (s) => ({ tag: "#text", textContent: s, children: [] }) }, sent, said, tracked,
   t: (k, p) => k + (p ? J(p) : ""), srSay: (m) => said.push(m), trackFeature: (n) => tracked.push(n), trPollSoon() {}, trPaint() {}, trPaintSet() {},
   trTwBroker: (id) => id === "capital" || id === "president" || (id === "sinopac" && ctx.SINOPAC_LOCAL_ON), ENV: { cur: "local" }, trSendError: (res) => "ERR:" + (res && res.error),
-  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; } });
+  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trCtpLive: () => null });   // CTPro 版的「怎麼下」另由 tests/check_shell_ctpro.js 驗
 const TA = { value: "", focused: 0, sel: null, focus() { this.focused++; }, setSelectionRange(a, b) { this.sel = [a, b]; } };
 Object.assign(ctx, { $: (id) => (id === "ta" ? TA : null), autosize() {}, paneSt: { chat: { off: true } }, paneToggle(n, off) { ctx.paneSt.chat.off = off; } });
 ["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
