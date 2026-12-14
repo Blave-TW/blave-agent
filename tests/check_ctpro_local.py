@@ -158,6 +158,18 @@ ABSENT[0] = True
 check(send({"op": "check"})[1] == "NO_ROUTE",
       "1 never started (no HALT, no reconciler): let through (the setup's own checks answer) — D2 e2 必改 5")
 ABSENT[0] = False
+# lib's own gate (the agent can run the CLI): a reconciler beating and no HALT → NOT_HALTED before any read
+cr._WS = WS
+hb = os.path.join(WS, "state", "heartbeat")
+os.makedirs(hb, exist_ok=True)
+open(os.path.join(hb, "reconciler"), "w").close()
+pause(False)
+check(cr._setup_cli(["check", "capital"]) == {"code": "NOT_HALTED"}, "1 lib check with a live reconciler, no HALT: NOT_HALTED")
+open(os.path.join(WS, "state", "reconciler_stop_mark"), "w").close()
+os.utime(os.path.join(hb, "reconciler"), (1, 1))
+check(cr._setup_cli(["check", "capital"]).get("code") != "NOT_HALTED", "1 …a stale heartbeat (or one before the stop mark): past the gate")
+os.remove(os.path.join(hb, "reconciler"))
+pause()
 pause()
 check(send({"op": "check"})[1] == "NO_ROUTE", "1 check before a folder: NO_ROUTE")
 
@@ -171,6 +183,14 @@ cases = {os.path.join(WS, "ctpro"): "FOLDER_WS", WS: "FOLDER_WS", BASE: "FOLDER_
 got = {p: send({"op": "folder", "venue": "capital", "folder": p})[1] for p in cases}
 check(got == cases and route() is None, "2 refused: workspace / above it / home / TEMP / OneDrive / Dropbox / network / relative", got)
 check(ctl.folder_refusal(os.path.join(BASE, "Google Drive", "x")) == ("SYNC", "Google Drive"), "2 the sync app is named")
+check(ctl.folder_refusal(os.path.join(BASE, "My Drive", "ctpro")) == ("SYNC", "Google Drive")
+      and ctl.folder_refusal(os.path.join(BASE, "我的雲端硬碟", "ctpro")) == ("SYNC", "Google Drive"),
+      "2 Google Drive for desktop's own folder names (G:\\My Drive, 我的雲端硬碟) are Google Drive too")
+real_norm = ctl._norm
+ctl._norm = lambda p: "\\\\srv\\share\\sig" if p == os.path.join(BASE, "sig") else real_norm(p)
+check(ctl.folder_refusal(os.path.join(BASE, "sig")) == ("NET", None),
+      "2 a local path that resolves to a share (junction / symlink): NET")
+ctl._norm = real_norm
 check(send({"op": "folder", "venue": "okx", "folder": FOLDER})[1] == "BAD_ARGS", "2 a venue CTPro does not send for: BAD_ARGS")
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "FOLDER_WRITE", "2 a folder that is not there (not the default): FOLDER_WRITE")
 os.makedirs(FOLDER)
@@ -213,14 +233,21 @@ open(os.path.join(FOLDER, "Blave_TMF.txt"), "w").write(cr.line("TMF", 5, 10))
 out, err = send({"op": "start"})
 check(err == "NOT_WRITTEN" and route()["on"] is False, "4 a file edited since the check: NOT_WRITTEN, stays off", err)
 open(os.path.join(FOLDER, "Blave_TXF.txt"), "w").write(cr.line("TXF", 9, 10))
+open(os.path.join(FOLDER, "Blave_X1.txt"), "w").write("x")
 out, err = send({"op": "check"})
 moved = sorted(f.split(".quarantine-")[0] for f in os.listdir(FOLDER) if ".quarantine-" in f)
-check(err is None and moved == ["Blave_TMF.txt", "Blave_TXF.txt"]
+check(err is None and moved == ["Blave_TMF.txt", "Blave_TXF.txt", "Blave_X1.txt"] and sorted(out.get("moved") or []) == moved
       and cr.file_target(open(os.path.join(FOLDER, "Blave_TMF.txt")).read()) == 2,
       "4 checking again: the edited file and a stray Blave file are moved aside (kept), the book written in place",
       (err, os.listdir(FOLDER)))
 check(cr.check_tamper("capital", act=False) == [], "4 …and the tamper check is quiet on what the setup wrote")
 real_inline = ctl._run_lib
+moved_route = dict(route(), folder=os.path.join(BASE, "Other"))
+ctl._run_lib = lambda op, venue: (json.dump(moved_route, open(cr.ROUTE_PATH, "w")), {"code": "OK", "rows": [], "files": []})[1]
+real_route = route()
+out, err = send({"op": "start"})
+check(err == "NO_ROUTE" and route()["on"] is False, "4 the route moved to another folder while the start checked the old one: NO_ROUTE, stays off", err)
+json.dump(real_route, open(cr.ROUTE_PATH, "w"))
 ctl._run_lib = lambda op, venue: (pause(False), real_inline(op, venue))[1]
 out, err = send({"op": "start"})
 ctl._run_lib = real_inline
@@ -230,6 +257,9 @@ out, err = send({"op": "start"})
 check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
 check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")
 check(send({"op": "start"}) == ({"code": "OK", "on": True}, None), "4 start again: already on, nothing run")
+ctl._busy.acquire()
+check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "BUSY", "4 a folder change while a step runs: BUSY")
+ctl._busy.release()
 
 # ── 5. the flow on: a signal moves, CTPro fills, back ────────────────────────
 check(cr.routed("capital"), "5 the order libs see the route (they refuse to send)")
@@ -266,7 +296,9 @@ ctl.WORKSPACE = ws2
 import importlib  # noqa: E402
 importlib.reload(ctl)   # the real _run_lib
 ctl.WORKSPACE = ws2
-ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw)
+ENVS = []
+ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw,
+                                        _local_child_env=lambda: ENVS.append(1) or dict(os.environ, BLAVE_CLEAN="1"))
 
 
 def fake_cli(body):
@@ -276,8 +308,14 @@ def fake_cli(body):
 fake_cli('import json\nprint("noise")\nprint(json.dumps({"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1, '
          '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "error": "C:/Users/me"}))\n')
 got = ctl._run_lib("check", "capital")
-check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"]},
+check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"], "moved": []},
       "6 the CLI's last line: codes, known roots and file names only (no path, no error text)", got)
+check(ENVS, "6 the lib child runs with the daemon's clean child env (command_listener._local_child_env)")
+fake_cli('import json, os\nprint(json.dumps({"code": "OK" if os.environ.get("BLAVE_CLEAN") == "1" else "FAILED", '
+         '"moved": ["Blave_XYZ.txt", "../../etc/passwd", "Blave_TMF.txt"]}))\n')
+got = ctl._run_lib("check", "capital")
+check(got["code"] == "OK" and got["moved"] == ["Blave_XYZ.txt", "Blave_TMF.txt"],
+      "6 …the env reaches the child; set-aside names pass only in the Blave_*.txt shape", got)
 fake_cli('print("{\\"code\\": \\"WHATEVER\\"}")\n')
 check(ctl._run_lib("check", "capital")["code"] == "FAILED", "6 an unknown code: FAILED")
 os.remove(os.path.join(ws2, "lib", "ctpro_route.py"))

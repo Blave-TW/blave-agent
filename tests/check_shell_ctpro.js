@@ -240,6 +240,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       ok("6 回條直接帶 MISMATCH:留著等回報,拿到對不上的列", c.CTP.err === "MISMATCH" && Array.isArray(c.CTP.rows) && c.CTP.rows.length === 1, c.CTP);
     }); }
   ok("6 設定框關掉:共用主鈕的停用與 title 清掉", /function trCtpClose\(\) \{\n\s+CTP\.open = false; CTP\.box = null;\n[^\n]*\n\s+\$\("del-ok"\)\.removeAttribute\("aria-disabled"\); \$\("del-ok"\)\.removeAttribute\("title"\);/.test(tradeSrc));
+  ok("6 設定框第 3 步:寫初始檔時移走的檔名講一句(唯一看得到有人寫過這個資料夾的地方)",
+    /CTP\.moved = Array\.isArray\(l\.moved\)/.test(tradeSrc) && /const movedP = CTP\.moved && CTP\.moved\.length \? capDo\(t\("ctp\.moved", \{ files: CTP\.moved\.join\(t\("ctp\.listSep"\)\) \}\)\) : null;/.test(tradeSrc)
+    && /x3 = capFrag\(movedP, caplTodo\(/.test(tradeSrc));
   ok("6 CTPro 那兩型不掛在列下當「上次下單失敗」", tradeSrc.includes('if (e.kind === "ctpro_lag" || e.kind === "ctpro_off") return;   // CTPro 沒跟上'));
 }
 

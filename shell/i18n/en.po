@@ -2582,6 +2582,10 @@ msgstr "No Files There"
 msgid "ctp.notSeenDo"
 msgstr "Both apps must use the same folder. Open it and check the files are there."
 
+# 設定框第 3 步上方:寫初始檔時移走了不是 Blave 寫的檔(files = 檔名)
+msgid "ctp.moved"
+msgstr "Files Blave didn’t write were moved aside in this folder: {files}."
+
 # 第 4 步:按下後會怎樣
 msgid "ctp.goDo"
 msgstr "Blave then stops sending orders and writes lot files for CTPro. The files match your account now, so CTPro won’t trade."

@@ -1279,7 +1279,8 @@ def write_initial(venue, rows):
     (base = target), so no gate has an intent to refuse — HALT included (spec §4 step 4). A Blave_*.txt there that
     is not what Blave last wrote is moved aside first (kept, audited ctpro_tamper) without a HALT: the route is off
     and the file written in its place says what the account holds, so CTPro reading it sends nothing (T4) — this
-    write is the way out of a setup folder someone else wrote to. Returns the names written."""
+    write is the way out of a setup folder someone else wrote to. Returns (the names written, the file names set
+    aside) — the second goes to the setup box, the user's only sign someone else wrote there."""
     if not B_READY:
         raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
                            "nothing written")
@@ -1292,9 +1293,11 @@ def write_initial(venue, rows):
         if r["book"] != r["held"]:
             raise ValueError(f"ctpro: {r['root']} book {r['book']} ≠ account {r['held']} — nothing written")
     known = {signal_name(x).lower() + ".txt" for x in ROOTS}
+    moved = []
     for name in os.listdir(folder):
         if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
             _quarantine(venue, folder, name)
+            moved.append(name)
     mine = {r["root"] for r in rows}
     for root in ROOTS:   # a product the portfolio does not trade: a file there that is not Blave's goes aside too
         if root not in mine:
@@ -1302,6 +1305,7 @@ def write_initial(venue, rows):
                 if _tampered(_load_state().get(root), _current(root, folder), folder):
                     _quarantine(venue, folder, signal_name(root) + ".txt")
                     _put(root, {})
+                    moved.append(signal_name(root) + ".txt")
     for r in rows:
         with _root_lock(r["root"]):
             row, current = _load_state().get(r["root"]), _current(r["root"], folder)
@@ -1310,9 +1314,10 @@ def write_initial(venue, rows):
             if _tampered(row, current, folder) or file_target(current) not in (None, int(r["book"])):
                 _quarantine(venue, folder, signal_name(r["root"]) + ".txt")
                 _put(r["root"], {})
+                moved.append(signal_name(r["root"]) + ".txt")
             _write_locked(venue, r["root"], int(r["book"]), int(r["book"]), SETUP, None, folder)
         names.append(signal_name(r["root"]))
-    return names
+    return names, moved
 
 
 def files_at_book(rows):
@@ -1328,10 +1333,30 @@ def files_at_book(rows):
     return True
 
 
+def _setup_paused():
+    """state/HALT, or no reconciler beating (state/heartbeat/reconciler older than 300 s or older than the runtime's stop
+    mark) — runtime ctpro_local._halted's test, read from files here (lib imports no runtime)."""
+    if guard.halted():
+        return True
+    hb = os.path.join(_WS, "state", "heartbeat", "reconciler")
+    try:
+        beat = os.path.getmtime(hb)
+    except OSError:
+        return True
+    if time.time() - beat > 300:
+        return True
+    try:
+        return os.path.getmtime(os.path.join(_WS, "state", "reconciler_stop_mark")) >= beat
+    except OSError:
+        return False
+
+
 def _setup_cli(argv):
     """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
     One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
     op, venue = (argv + ["", ""])[:2]
+    if op == "check" and not _setup_paused():
+        return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
     try:
         rows = lots_check(venue)
     except RuntimeError as e:
@@ -1343,7 +1368,7 @@ def _setup_cli(argv):
         return {**out, "code": "MISMATCH"}
     if op == "check":
         try:
-            out["files"] = write_initial(venue, rows)
+            out["files"], out["moved"] = write_initial(venue, rows)
         except Exception as e:
             return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     elif op == "verify" and not files_at_book(rows):

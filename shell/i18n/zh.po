@@ -2605,6 +2605,10 @@ msgstr "沒看到檔案"
 msgid "ctp.notSeenDo"
 msgstr "兩邊的資料夾要一樣。打開資料夾，看檔案在不在。"
 
+# 設定框第 3 步上方:寫初始檔時移走了不是 Blave 寫的檔(files = 檔名)
+msgid "ctp.moved"
+msgstr "這個資料夾有 Blave 沒寫過的檔，已移到旁邊：{files}。"
+
 # 第 4 步:按下後會怎樣
 msgid "ctp.goDo"
 msgstr "按下後 Blave 不再自己送單，改寫口數檔給 CTPro。現在檔案跟帳上一樣，CTPro 不會下單。"

@@ -21,6 +21,7 @@ workspace's lib/ (the daemon process is in tests/check_secret_code_graph.py's cl
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -36,8 +37,10 @@ VENUES = ("capital", "president", "sinopac")   # = lib/ctpro_route.VENUES
 ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
-SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive")
-LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED")   # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES
+# Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
+SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟")
+SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive"}
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED")   # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}
@@ -129,6 +132,9 @@ def folder_refusal(folder):
     if not os.path.isabs(folder):
         return ("BAD", None)
     p = _norm(folder)
+    # a junction / symlink to a share resolves to one: checked again on the resolved path
+    if p.startswith(("\\\\", "//")) or _remote_drive(p):
+        return ("NET", None)
     if _inside(p, WORKSPACE) or _inside(_norm(WORKSPACE), p) or p == _norm(os.path.expanduser("~")):
         return ("WS", None)
     if any(_inside(p, t) for t in _temp_dirs()):
@@ -139,7 +145,7 @@ def folder_refusal(folder):
     parts = [x.lower() for x in p.replace("\\", "/").split("/")]
     for app in SYNC_NAMES:
         if any(app.lower() in x for x in parts):
-            return ("SYNC", app)
+            return ("SYNC", SYNC_APP.get(app, app))
     return None
 
 
@@ -193,9 +199,10 @@ def _run_lib(op, venue):
     """`python -m lib.ctpro_route <op> <venue>` → its JSON line (codes and numbers only)."""
     cl = _cl()
     try:
+        # the same clean env every workspace child of the desktop daemon gets (command_listener._local_child_env)
         r = subprocess.run([cl._workspace_python(), "-m", "lib.ctpro_route", op, venue], cwd=WORKSPACE,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=LIB_TIMEOUT_S, **cl._child_kw())
+                           timeout=LIB_TIMEOUT_S, env=cl._local_child_env(), **cl._child_kw())
     except subprocess.TimeoutExpired:
         return {"code": "READ_FAILED"}
     except OSError:
@@ -212,10 +219,12 @@ def _run_lib(op, venue):
             for x in d.get("rows") or [] if isinstance(x, dict) and x.get("root") in ROOTS
             and isinstance(x.get("book"), int) and isinstance(x.get("held"), int)]
     files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
-    return {"code": code, "rows": rows, "files": files}
+    # the Blave_*.txt the setup set aside (someone else wrote them): names only, the shape lib's quarantine matches
+    moved = [f for f in d.get("moved") or [] if isinstance(f, str) and re.fullmatch(r"(?i)blave_[A-Za-z0-9_.-]{0,40}\.txt", f)][:5]
+    return {"code": code, "rows": rows, "files": files, "moved": moved}
 
 
-def _step(op, venue):
+def _step(op, venue, folder):
     _LAST[op] = {"code": "RUNNING", "at": int(time.time())}
     res = _run_lib({"start": "verify"}.get(op, op), venue)
     if res["code"] == "OK" and op in ("start", "back"):
@@ -223,8 +232,8 @@ def _step(op, venue):
             res = {"code": "NOT_HALTED"}
         else:
             route = read_route() or {}
-            if route.get("venue") != venue:
-                res = {"code": "NO_ROUTE"}
+            if route.get("venue") != venue or route.get("folder") != folder:
+                res = {"code": "NO_ROUTE"}   # the route moved while the lib checked the old one
             else:
                 route["on"] = op == "start"
                 _write_route(route)
@@ -245,7 +254,13 @@ def local_dispatch(args, deferred_cls, push=None):
     if not _halted():
         _refuse("NOT_HALTED", "pause trading first")
     if op == "folder":
-        return _set_folder(args.get("venue"), args.get("folder"))
+        # one step at a time: a folder change while a start still verifies the old one would open the route on the new
+        if not _busy.acquire(blocking=False):
+            _refuse("BUSY", "a CTPro step is running")
+        try:
+            return _set_folder(args.get("venue"), args.get("folder"))
+        finally:
+            _busy.release()
     try:
         route = read_route()
     except (OSError, ValueError):
@@ -257,10 +272,10 @@ def local_dispatch(args, deferred_cls, push=None):
         return {"code": "OK", "on": route.get("on") is True}
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", "a CTPro step is running")
-    venue = route["venue"]
+    venue, folder = route["venue"], route["folder"]
 
     def job():
-        res = _step(op, venue)
+        res = _step(op, venue, folder)
         if push:
             push()
         if res["code"] != "OK":

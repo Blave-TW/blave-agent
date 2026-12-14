@@ -2161,7 +2161,7 @@ function trCtpTick() {
     if (op === "start" && (l.code === "MISMATCH" || l.code === "NOT_WRITTEN")) CTP.step = 2;   // 交出去前再驗沒過:回到核對口數
     trCtpPaint(); return;
   }
-  if (op === "check") { CTP.rows = l.rows || []; CTP.step = 3; }
+  if (op === "check") { CTP.rows = l.rows || []; CTP.moved = Array.isArray(l.moved) ? l.moved.filter((x) => typeof x === "string").slice(0, 5) : []; CTP.step = 3; }
   else if (op === "start") { trackFeature("ctpro_start"); CTP.step = 5; }
   trCtpPaint();
 }
@@ -2219,7 +2219,9 @@ function trCtpPaint() {
     const roots = (CTP.rows || []).map((x) => x.root), files = trCtpFiles(CTP.rows);
     const sub3 = roots.map((k) => t("ctp.cfgPick", { file: "Blave_" + k, prod: trCtproProd(k) })).join(t("ctp.listSep"));
     const warn = trEl("span", "", t("ctp.cfg3") + (LANG === "zh" ? "" : " ") + t("ctp.cfg3warn"));
-    x3 = capFrag(caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn, t("ctp.cfg3sub", { list: sub3 })], [t("ctp.cfg4")]]),
+    // 寫初始檔時移走了不是 Blave 寫的檔:唯一看得到「有人寫過這個資料夾」的地方(稽核 ctpro-e-full D1)
+    const movedP = CTP.moved && CTP.moved.length ? capDo(t("ctp.moved", { files: CTP.moved.join(t("ctp.listSep")) })) : null;
+    x3 = capFrag(movedP, caplTodo([[t("ctp.cfg1", { dir }), t("ctp.cfg1sub", { files })], [t("ctp.cfg2"), t("ctp.cfg2sub")], [warn, t("ctp.cfg3sub", { list: sub3 })], [t("ctp.cfg4")]]),
       CTP.miss ? capDo(t("ctp.notSeenDo")) : null,
       capActs(capBtn("btn-out", t("ctp.cfgDone"), () => { trackFeature("ctpro_seen"); CTP.step = 4; CTP.miss = false; trCtpPaint(); }, "ctp-done"),
         CTP.miss ? capBtn("btn-quiet", t("ctp.openDir"), () => window.blave.ctpOpen().catch(() => {}), "ctp-open")
