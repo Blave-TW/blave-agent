@@ -467,7 +467,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ok("trAppRestartQuiet:沒金額、帳本空、沒暫停 → true;有金額 / 帳本有部位 / 暫停中又有自己下單的策略 → false;暫停但 selfOrdering:false → true",
       q(R()) === true && q(R({ config: { amounts: { a: 1 } } })) === false && q(R({ last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) === false
       && q(R({ halt: { halted: true } })) === false && q(R({ halt: { halted: true }, selfOrdering: false })) === true && q(R({ daemon: { reconciler: { running: true } } })) === false);
-    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開)", /if \(!ask && !done && trAppRestartQuiet\(r\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
+    // 頁首簡化 §7:解除連接後又連回來(金額全是 0)不落這條,講「已暫停，停損也不執行 · 還沒有策略設定金額」
+    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開);解除連接後又連回來那一態除外", /if \(!ask && !done && trAppRestartQuiet\(r\) && !\(trHeadSimple\(r, TR\.acctDone\) && \/\^exchange unbound\/\.test\(String\(\(r\.halt && r\.halt\.reason\) \|\| ""\)\)\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
   // 第 8 列:補齊會送出的單(取自部位表的差額)
   { ctx.TR = bag({ binance: V }); ctx.TR.st.report.account.read_at = Math.floor(Date.now() / 1000);
     const w = vm.runInContext("TR = this.TR; ((trCatchPlan(TR.st.report) || {}).text || null)", ctx);

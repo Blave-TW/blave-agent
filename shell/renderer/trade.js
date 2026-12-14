@@ -415,19 +415,21 @@ function trHaltReasonBase(r, done) {
    回 { text, tip }(tip = 掛在狀態句上的 tooltip,不改決定的說明;模擬帳戶沒有交易所端停損單,不出),其餘各態回 null、照 trHaltReasonText。
    判斷順序照 trHaltReasonBase:前面那幾種專屬原因(結果不明、Bitget、換帳戶、讀帳是空的、卡住三次、重開)一律 null;帳戶對不上(unexplained)要先做的那兩句也不併 */
 function trHeadSimple(r, done) {
-  const h = r && r.halt; if (!h || !h.halted || trRestartKind(r) || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
-  const tip = trVenueIds(r)[0] === "paper" ? null : t("tr.head.stopTip"), reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r);
+  const h = r && r.halt; if (!h || !h.halted || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
+  const tip = trVenueIds(r)[0] === "paper" ? null : t("tr.head.stopTip"), reason = String(h.reason || ""), z = trNoAmounts(r), sz = trSetupZ(r), rk = trRestartKind(r);
   const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
   const bh = trBookHold(r);
   if (bh && bh.ask !== false) return { text: t("tr.head.acct"), tip };
   if (!bh && done && (done.outcome === "kept" || done.outcome === "reset")) return null;
-  if (trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason) || /^venue rebind/.test(reason)) return null;
+  if (rk === "machine" || trHaltUnconfirmedSym(h) !== null || trHaltMismatch(r) || /\[bitget_copy_trading_key\]/.test(reason) || /^venue rebind/.test(reason)) return null;
   const all = trHaltFreeze(r) || !alive;   // 停損也不執行:凍結、或下單程式沒在跑
+  // 解除連接那一種跟 trHaltReasonBase 一樣排在 Blave 重開(app)之前:解除時對帳器被停掉,報告看起來就像重開過
   if (/^exchange unbound/.test(reason)) {
     if (!trHasAccount(r)) return null;
     if (trReroute(r)) return all ? { text: t("tr.head.pausedAll"), tip } : { text: t("tr.head.pausedKeep"), tip: null };
     return sz && all ? { text: t("tr.head.pausedAllZ"), tip } : null;
   }
+  if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
   if (trZView("halted", r).release && !trZView("halted", r).close) return { text: t("tr.head.selfOnly"), tip: null };
   if (trHaltFreeze(r) && trHaltByUser(h)) return sz ? { text: t("tr.head.pausedAllZ"), tip } : z ? null : { text: t("tr.head.pausedAll"), tip };
@@ -2619,7 +2621,8 @@ function trStateParts(state) {
   else if (state === "halted" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president")) p = P(t("tr.halted"), t("tr.halted"), t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStoppedHalted"));
   else if (state === "halted" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpLoginHeld === "function" && trSpLoginHeld(r, "sinopac")) p = P(t("tr.halted"), t("tr.halted"), t("sp.head.stoppedHalted"));   // 永豐登入停了:平倉也送不出去,不接 HALT 那句「平倉照常」
   else if (state === "halted") { const rk = trRestartKind(r), ask = trAcctAsk(r), done = !trBookHold(r) && TR.acctDone && (TR.acctDone.outcome === "kept" || TR.acctDone.outcome === "reset");
-    if (!ask && !done && trAppRestartQuiet(r)) p = P(t("tr.s.off"), t("tr.notStarted"));
+    // 解除連接後又連回來、金額全是 0:對帳器被停掉的樣子像剛重開,但這是暫停、要講停損也不跑(spec trade-header-simplify §7),不落「尚未啟動」
+    if (!ask && !done && trAppRestartQuiet(r) && !(trHeadSimple(r, TR.acctDone) && /^exchange unbound/.test(String((r.halt && r.halt.reason) || "")))) p = P(t("tr.s.off"), t("tr.notStarted"));
     else { const w = ask ? t("env.st.autoPaused") : done || rk || envHeadWord(state, TR.st) !== "env.st.autoPaused" ? t("tr.halted") : t("env.st.autoPaused");
       /* 一行的那幾態(trHeadSimple):「已暫停 · 原因」照舊拆成狀態詞＋原因(頂列講了狀態詞,標題下只留原因);
          「已暫停，停損也不執行(· 原因)」的後果黏在狀態詞上,拆了就掉,整句放 tail */

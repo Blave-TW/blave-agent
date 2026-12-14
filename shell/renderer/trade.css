@@ -1048,3 +1048,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .cf-in-ref[hidden], .cf-in-err[hidden] { display: none; }
 .cf-in-ref .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }   /* 確認框在 .app 外面,吃不到 .app .mono */
 .cx-body .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 連接框文字鈕熱區 44(設計稽核 sinopac M8,同 .ph-links) */
+/* 啟動框〔改金額〕與設定金額框的金額格(spec trade-header-simplify §3.1、§3.2):每支一列,名字｜金額格｜單位,格子對齊成一欄 */
+.cf-amts { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: var(--space-8); align-items: center; margin: var(--space-4) 0; }
+.cf-amt-row { display: contents; }
+.cf-amt-row > label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-amt-row > .amt-in { width: 100%; }
+.cf-amt-row > .cf-in-unit { color: var(--ink-3); }

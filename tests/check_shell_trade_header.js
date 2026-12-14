@@ -37,6 +37,10 @@ ok("trSetupZ:選了策略、金額全是 0(含路由空著的)→ true;有金額
 const hs = (o, done) => trHeadSimple(rep(o), done || null);
 ok("重新連接後、金額還在、下單程式沒在跑:「已暫停，停損也不執行」,tooltip 交易所停損單照常(真錢)",
   JSON.stringify(hs()) === JSON.stringify({ text: "tr.head.pausedAll", tip: "tr.head.stopTip" }), hs());
+{ const appR = { reconciler: { alive: false, heartbeat_at: 9 }, daemon: { reconciler: { running: false, wanted: false } } };
+  ok("…解除時對帳器被停掉、報告看起來像 Blave 重開過(rk app):照樣是這一行(排在重開之前,同 trHaltReasonBase);一般暫停遇到重開照舊(null)",
+    trRestartKind(rep(appR)) === "app" && hs(appR).text === "tr.head.pausedAll"
+    && hs(Object.assign({ halt: { halted: true, source: "desktop", freeze: true }, config: { amounts: { a: 5 }, exchanges: { a: "binance" } } }, appR)) === null); }
 ok("…模擬帳戶:沒有交易所端停損單,不出 tooltip", hs({ venues: P }).tip === null && hs({ venues: P }).text === "tr.head.pausedAll");
 ok("…凍結:同一句;下單程式活著又沒凍結:「已暫停 · 不開新倉，平倉停損照常」、沒有 tooltip",
   hs({ halt: Object.assign({}, UNB, { freeze: true }) }).text === "tr.head.pausedAll" && JSON.stringify(hs(live)) === JSON.stringify({ text: "tr.head.pausedKeep", tip: null }));
