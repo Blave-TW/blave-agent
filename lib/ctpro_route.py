@@ -77,6 +77,7 @@ STALE_TMP_S = 300
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
+SETUP = "setup"   # write_initial: the desktop's setup writes each product's file at the book, before the route is on
 GRACE_S = 60
 CTPRO_READ_S = 1.0      # T5: reads at 0.5–1.03 s gaps
 MIN_GAP_S = 3.0         # every landed value is there for at least two of CTPro's reads
@@ -1231,3 +1232,126 @@ def close_row(root, still, source):
         reason = "ctpro_lag"
     return msg, {"kind": "manual_close_required", "symbols": root, "reason": reason,
                  "exits": ["recheck", "direct"]}
+
+
+def portfolio_roots(venue):
+    """The products a strategy routed to `venue` trades, in ROOTS order."""
+    from lib import portfolio
+    cfg = portfolio.load_portfolio_config()
+    exchanges = cfg.get("exchanges") or {}
+    out = set()
+    for name in portfolio.strategy_amounts(cfg):
+        if str(exchanges.get(name) or "").lower() != venue:
+            continue
+        try:
+            root = portfolio.txf_root(portfolio._strategy_key(name))
+        except Exception:
+            root = None
+        if root in ROOTS:
+            out.add(root)
+    return [r for r in ROOTS if r in out]
+
+
+def lots_check(venue):
+    """The setup's 核對口數 (spec §4 step 3): per product the portfolio trades or anything holds, Blave's book
+    and the account (every contract month). Returns [{root, book, held}]; raises when the account or the book
+    cannot be read — a failed read never passes."""
+    import importlib
+    from lib import portfolio
+    from lib.venue_wiring import read_env
+    if venue not in VENUES:
+        raise ValueError(f"ctpro: {venue} is not a TW broker CTPro sends for")
+    ledger = portfolio.ledger_positions(venue)
+    if ledger is None:
+        raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
+    rows = importlib.import_module(f"lib.account_{venue}").get_positions(read_env(os.path.join(_WS, ".env")))
+    roots = set(portfolio_roots(venue))
+    out = []
+    for root in ROOTS:
+        book, held = book_net(ledger.get(root)), account_net(rows, root)
+        if root in roots or book or held:
+            out.append({"root": root, "book": book, "held": held})
+    return out
+
+
+def write_initial(venue, rows):
+    """Each product's file at the book (= the account: lots_check passed), recorded like every write so the
+    tamper check knows it. Only while the route names this venue and folder and is not on yet; no target moves
+    (base = target), so no gate has an intent to refuse — HALT included (spec §4 step 4). A Blave_*.txt there that
+    is not what Blave last wrote is moved aside first (kept, audited ctpro_tamper) without a HALT: the route is off
+    and the file written in its place says what the account holds, so CTPro reading it sends nothing (T4) — this
+    write is the way out of a setup folder someone else wrote to. Returns the names written."""
+    if not B_READY:
+        raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
+                           "nothing written")
+    route = load_route()
+    if not route or route.get("venue") != venue or route.get("on") is True:
+        raise RuntimeError(f"ctpro: the setup writes only while {venue}'s route is set and not on yet")
+    folder = _folder(route)
+    names = []
+    for r in rows:
+        if r["book"] != r["held"]:
+            raise ValueError(f"ctpro: {r['root']} book {r['book']} ≠ account {r['held']} — nothing written")
+    known = {signal_name(x).lower() + ".txt" for x in ROOTS}
+    for name in os.listdir(folder):
+        if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
+            _quarantine(venue, folder, name)
+    mine = {r["root"] for r in rows}
+    for root in ROOTS:   # a product the portfolio does not trade: a file there that is not Blave's goes aside too
+        if root not in mine:
+            with _root_lock(root):
+                if _tampered(_load_state().get(root), _current(root, folder), folder):
+                    _quarantine(venue, folder, signal_name(root) + ".txt")
+                    _put(root, {})
+    for r in rows:
+        with _root_lock(r["root"]):
+            row = _load_state().get(r["root"])
+            if _tampered(row, _current(r["root"], folder), folder):
+                _quarantine(venue, folder, signal_name(r["root"]) + ".txt")
+                _put(r["root"], {})
+            _write_locked(venue, r["root"], int(r["book"]), int(r["book"]), SETUP, None, folder)
+        names.append(signal_name(r["root"]))
+    return names
+
+
+def files_at_book(rows):
+    """Every product's file says its book, and Blave's record says Blave wrote it (the hand-over's last check)."""
+    route = load_route()
+    folder = _folder(route)
+    state = _load_state()
+    for r in rows:
+        row = state.get(r["root"])
+        content = _current(r["root"], folder)
+        if not _recorded(row, folder) or row.get("content") != content or file_target(content) != r["book"]:
+            return False
+    return True
+
+
+def _setup_cli(argv):
+    """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
+    op, venue = (argv + ["", ""])[:2]
+    try:
+        rows = lots_check(venue)
+    except RuntimeError as e:
+        return {"code": "NO_BOOK" if "self_ledger" in str(e) else "FAILED", "error": str(e)[:200]}
+    except Exception as e:
+        return {"code": "READ_FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    out = {"rows": rows}
+    if any(r["book"] != r["held"] for r in rows):
+        return {**out, "code": "MISMATCH"}
+    if op == "check":
+        try:
+            out["files"] = write_initial(venue, rows)
+        except Exception as e:
+            return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    elif op == "verify" and not files_at_book(rows):
+        return {**out, "code": "NOT_WRITTEN"}
+    elif op not in ("verify", "back"):
+        return {"code": "FAILED", "error": "unknown op"}
+    return {**out, "code": "OK"}
+
+
+if __name__ == "__main__":
+    import sys
+    print(json.dumps(_setup_cli(sys.argv[1:]), ensure_ascii=False))

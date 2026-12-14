@@ -54,6 +54,7 @@ import exec_style
 import president_connect
 import capital_local
 import touchance_local
+import ctpro_local
 import hang_watch
 import sinopac_connect
 import sinopac_local
@@ -10484,6 +10485,9 @@ HANDLERS["capital_local"] = lambda args: capital_local.local_dispatch(
 # 達錢 TOUCHANCE on the desktop app (runtime/touchance_local.py): quotes only, Windows only
 HANDLERS["touchance_local"] = lambda args: touchance_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "touchance local"))
+# CTPro 送單 on the desktop app (runtime/ctpro_local.py): the route file, Windows only
+HANDLERS["ctpro_local"] = lambda args: ctpro_local.local_dispatch(
+    args, Deferred, lambda: _push(_ON_PROGRESS, "ctpro local"))
 # 永豐 on the desktop app (runtime/sinopac_local.py): the credential handover (bind, secrets)
 HANDLERS["sinopac_local"] = lambda args: sinopac_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "sinopac local"))

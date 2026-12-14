@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 送單的設定指令 `ctpro_local`(新檔 `runtime/ctpro_local.py`;跟電腦版 0.2.4 出貨)**:電腦版主行程專用(`local_daemon.LOCAL_ONLY`、`shell/daemon.js` MAIN_ONLY),只在 Windows 本機、而且下單暫停中才收。`folder` 寫 `credentials/ctpro_route.json`(`on: false`),資料夾在 workspace 裡面或上層、家目錄本身、TEMP、同步資料夾(OneDrive／Dropbox／Google Drive／iCloudDrive)、網路磁碟一律拒;`check`／`start`／`back` 是 Deferred,各跑一次 `python -m lib.ctpro_route check|verify|back <venue>`(核對 Blave 的帳本與帳上、寫初始檔;開始前再驗一次;改回前帳本要等於帳上),結果進狀態檔 `ctpro_local`(只帶代碼、口數、檔名)。舊 workspace 沒有那支 CLI → `LIB_OUTDATED`。電腦版開關 `CTPRO_BROKERS` 空、lib `B_READY` 關時行為不變。測試 `tests/check_ctpro_local.py`。
+
 ## 1.1.192 — 2026-12-14
 
 - **只出 runtime(多帳戶 C 的 listener 段與台灣券商並存的 runtime 一半;lib／manager 那一半在 `int/multi-account-c`,這版 promote、全機隊換上之後才推)**:配現在 main 的 lib(沒有 `lib/accounts.py`)這版照單帳戶跑——指令層宣告 `ACCOUNTS_CAPS`,Linux 雲端的 `web_bridge` 會寫 `state/runtime_caps.json`,但現在 main 的 `start_reconciler.sh` 不讀它(只有單帳戶迴圈),回報的 `caps` 也只在 lib 宣告 `ACCOUNTS_VERSION` 時才帶,所以看門狗照舊只起一支、web 不出〔新增帳戶〕;lib 那一半到的時候握手檔已經在,不會有換版空窗;`account_reader` 遇到 `lib/accounts` 不存在只讀原本那個帳戶;listener 判多帳戶只讀檔(清單、`.env`、分配),都沒有就是單帳戶。單帳戶主機上舊形狀的指令照舊;帶 account 的指令:`credentials {account:"new"}` 回 `UPDATE_WORKSPACE`(lib 沒有帳戶),`credentials_remove`／`close_then_unbind {account}` 與 `resume {accounts}` 回 `NOT_MULTI_ACCOUNT`,`close_all {別的 id}` 回 `NO_ACCOUNT`,`halt`／`close_all {它自己的 id}` 照整機的做。`.env` 讀不到時,`amounts`、`resume`、`resume_wait`、`sinopac_pfx` 改成拒收(fail-closed),停單類(`halt`、`close_all`)照舊拉整機暫停。單帳戶機器的回報除了 `reported_at` 與 `runtime_version`(版號本身)逐位元組不變(切版時量過);測試 `tests/check_runtime_single_account.py`(新,舊 lib 配這版的指令序列:幣安單帳戶,以及永豐 legacy——固定名 `sinopac_*`、不帶 account 的 `sinopac_pfx` 照舊綁)。下面幾條是這批的全部內容,lib 那一半到了才全部生效。

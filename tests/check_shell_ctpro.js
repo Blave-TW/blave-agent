@@ -180,5 +180,29 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("4 隱私清單第 21 條講 CTPro 送單、開關空時不列", /msgid "priv\.c\.feat\.21"\nmsgstr "CTPro 送單：/.test(po)
     && app.includes('(k !== "priv.c.feat.21" || (typeof CTPRO_BROKERS !== "undefined" && CTPRO_BROKERS.length > 0))')); }
 
-console.log(red ? `\n${red} FAILED` : "\nall passed");
-process.exit(red ? 1 : 0);
+// 5. 主行程這一側(shell/ctpro_local.js、daemon.js 的形狀、main.js 的 IPC 只在開關有券商時註冊)
+(async () => {
+  const CL = require("../shell/ctpro_local.js"), D = require("../shell/daemon.js");
+  ok("5 ctpro_local 只准主行程送(MAIN_ONLY,不在 UI_COMMANDS)", D.MAIN_ONLY_COMMANDS.has("ctpro_local") && !D.UI_COMMANDS.has("ctpro_local"));
+  ok("5 daemon 形狀:folder 帶券商與路徑;其餘只帶 op;壞路徑、別的券商、多一格一律不收",
+    D.argsOk("ctpro_local", { op: "folder", venue: "capital", folder: "C:\\Blave-CTPro" }) && D.argsOk("ctpro_local", { op: "check" })
+    && !D.argsOk("ctpro_local", { op: "folder", venue: "okx", folder: "C:\\x" }) && !D.argsOk("ctpro_local", { op: "folder", venue: "capital", folder: "C:\\x\n" })
+    && !D.argsOk("ctpro_local", { op: "folder", venue: "capital" }) && !D.argsOk("ctpro_local", { op: "check", folder: "x" }) && !D.argsOk("ctpro_local", { op: "nope" }));
+  const sent = [];
+  const mk = (reply, win = true, picked = "D:\\CT") => CL.createCtpro({ host: () => ({ send: async (cmd, args, o) => { sent.push([cmd, args, o]); return reply; } }),
+    win: () => win, pickDir: async () => picked, openDir: async () => "" });
+  let r = await mk({ ok: true, result: { folder: "C:\\Blave-CTPro" } }).step("folder", { venue: "capital" });
+  ok("5 folder 沒選:送預設資料夾、trusted", r.code === "OK" && sent[0][1].folder === CL.DEFAULT_FOLDER && sent[0][2].trusted === true, r);
+  r = await mk({ ok: false, error: "FOLDER_SYNC: OneDrive" }).step("folder", { venue: "capital", pick: true });
+  ok("5 folder 選了別的:送選的那條;被拒帶原因碼與同步軟體名", r.code === "FOLDER_SYNC" && r.app === "OneDrive" && r.folder === "D:\\CT" && sent[1][1].folder === "D:\\CT", r);
+  r = await mk({ ok: true }, true, null).step("folder", { venue: "capital", pick: true });
+  ok("5 選擇器取消:不送", r.code === "CANCELED" && sent.length === 2);
+  r = await mk({ ok: false, error: "UNKNOWN_RESULT" }).step("check");
+  ok("5 長步驟收走了:SENT(結果看回報)", r.code === "SENT" && sent[2][1].op === "check" && Object.keys(sent[2][1]).length === 1, r);
+  ok("5 不是 Windows:NOT_WINDOWS,不送", (await mk({ ok: true }, false).step("check")).code === "NOT_WINDOWS" && sent.length === 3);
+  ok("5 main.js:CTPRO_BROKERS 空就不註冊 ctp-step／ctp-open;folder 只收名單裡的券商;打開資料夾只開路徑檔那一個",
+    /if \(CTPRO_BROKERS\.length\) \{\n\s+const ctDenied = \{ code: "NOT_ALLOWED" \};\n\s+handle\("ctp-step", \(_e, op, o\) => \(op === "folder" && CTPRO_BROKERS\.indexOf\(o && o\.venue\) < 0 \? ctDenied/.test(mainSrc)
+    && /handle\("ctp-open", \(\) => ctpro\(\)\.open\(ctproFolder\(\)\), false\);/.test(mainSrc));
+  console.log(red ? `\n${red} FAILED` : "\nall passed");
+  process.exit(red ? 1 : 0);
+})();

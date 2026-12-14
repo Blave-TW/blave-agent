@@ -1,0 +1,290 @@
+"""CTPro send path on the Windows desktop app: the machine side of `ctpro_local` (spec ctpro-desktop
+§4 steps 2–7 and 10, §5.7 ①; design D1 v2 §2.1).
+
+One command only the app's main process sends (local_daemon.LOCAL_ONLY, shell/daemon.js
+MAIN_ONLY_COMMANDS). This module owns <base>/credentials/ctpro_route.json — the agent cannot read or
+write it (runtime/agent_turn) and the order libs fail closed on it (lib/ctpro_route.routed). Every op
+runs only while trading is paused (state/HALT): the route never changes under a running reconciler.
+
+  folder  {venue, folder}: the signal folder, refused when the agent, a sync client or the network can
+          reach it (spec §5.7). Writes the route with `on: false`; another folder or broker drops Blave's
+          record of what it wrote (the tamper check compares one folder only).
+  check   Deferred: `python -m lib.ctpro_route check <venue>` — the book against the account per product,
+          and on a match each product's file written at the book (not an order: nothing moves).
+  start   Deferred: `… verify` (still matched, files still at the book), then the route `on: true`.
+  back    Deferred: `… back` (book = account), then the route `on: false` — Blave sends again.
+
+The last result of each op is kept in memory and shown as the status doc's `ctpro_local` (rows and codes,
+never the folder of another op). Not Windows → NOT_WINDOWS. This module imports nothing from the
+workspace's lib/ (the daemon process is in tests/check_secret_code_graph.py's closure).
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+import atomic_file
+
+WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace")
+IS_WINDOWS = os.name == "nt"
+LOCAL_OPS = ("folder", "check", "start", "back")
+VENUES = ("capital", "president", "sinopac")   # = lib/ctpro_route.VENUES
+ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
+DEFAULT_FOLDER = r"C:\Blave-CTPro"
+LIB_TIMEOUT_S = 120
+SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive")
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED")
+
+_busy = threading.Lock()
+_LAST = {}   # op → {code, rows, files, at}
+
+
+def _route_path():
+    return os.path.join(os.path.dirname(os.path.abspath(WORKSPACE)), "credentials", "ctpro_route.json")
+
+
+def _signal_state_path():
+    return os.path.join(os.path.dirname(_route_path()), "ctpro_signal.json")
+
+
+def _refuse(code, text=""):
+    raise ValueError(f"{code}: {text}" if text else code)
+
+
+def _cl():
+    import command_listener
+    return command_listener
+
+
+def _halted():
+    return os.path.exists(os.path.join(WORKSPACE, "state", "HALT"))
+
+
+def read_route():
+    """The route dict, None when absent. Raises on a file that is there but unreadable."""
+    try:
+        route = atomic_file.load_json(_route_path(), encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    if not isinstance(route, dict):
+        raise ValueError("ctpro route is not an object")
+    return route
+
+
+def _write_route(route):
+    path = _route_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with atomic_file.replacing(path, encoding="utf-8") as f:
+        json.dump(route, f)
+
+
+# ── the folder (spec §5.7 選資料夾時拒絕) ─────────────────────────────────────
+
+def _norm(p):
+    return os.path.normcase(os.path.normpath(os.path.realpath(p)))
+
+
+def _inside(path, top):
+    top = _norm(top)
+    return path == top or path.startswith(top.rstrip(os.sep) + os.sep)
+
+
+def _remote_drive(path):
+    """A drive letter mapped to a network share (GetDriveTypeW DRIVE_REMOTE). False off Windows."""
+    if not IS_WINDOWS:
+        return False
+    try:
+        import ctypes
+        drive = os.path.splitdrive(path)[0]
+        return bool(drive) and ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4
+    except Exception:
+        return False
+
+
+def _temp_dirs():
+    """TEMP / TMP: Codex's Windows sandbox lets the agent write there (spec §5.7, A＋C audit P2-6)."""
+    return [d for d in (os.environ.get("TEMP"), os.environ.get("TMP"), tempfile.gettempdir()) if d]
+
+
+def folder_refusal(folder):
+    """None when `folder` can be the signal folder, else (code, sync app name or None):
+    WS — the agent can write there (the workspace, any folder above it, the home folder itself, TEMP);
+    NET — a network share; SYNC — a sync client's folder; BAD — not an absolute folder path."""
+    if not isinstance(folder, str) or not folder.strip() or len(folder) > 260:
+        return ("BAD", None)
+    if folder.startswith(("\\\\", "//")) or _remote_drive(folder):
+        return ("NET", None)
+    if not os.path.isabs(folder):
+        return ("BAD", None)
+    p = _norm(folder)
+    if _inside(p, WORKSPACE) or _inside(_norm(WORKSPACE), p) or p == _norm(os.path.expanduser("~")):
+        return ("WS", None)
+    if any(_inside(p, t) for t in _temp_dirs()):
+        return ("WS", None)
+    for var in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer"):
+        if os.environ.get(var) and _inside(p, os.environ[var]):
+            return ("SYNC", "OneDrive")
+    parts = [x.lower() for x in p.replace("\\", "/").split("/")]
+    for app in SYNC_NAMES:
+        if any(app.lower() in x for x in parts):
+            return ("SYNC", app)
+    return None
+
+
+def _writable(folder):
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".blave-ctpro-", dir=folder)
+        os.close(fd)
+        os.remove(tmp)
+        return True
+    except OSError:
+        return False
+
+
+def _set_folder(venue, folder):
+    if venue not in VENUES:
+        _refuse("BAD_ARGS", "not a TW broker CTPro sends for")
+    bad = folder_refusal(folder)
+    if bad:
+        _refuse(f"FOLDER_{bad[0]}", bad[1] or "")
+    if not os.path.isdir(folder):
+        if _norm(folder) != _norm(DEFAULT_FOLDER):
+            _refuse("FOLDER_WRITE", "the folder is not there")
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError:
+            _refuse("FOLDER_WRITE", "the folder could not be made")
+    if not _writable(folder):
+        _refuse("FOLDER_WRITE", "nothing can be written there")
+    try:
+        old = read_route()
+    except (OSError, ValueError):
+        old = None   # a broken route file: this write replaces it (it already refuses every TW order)
+    if old and old.get("on") is True:
+        _refuse("ROUTE_ON", "switch back to Blave Direct first")
+    route = dict(old or {})
+    route.update(venue=venue, on=False, folder=os.path.normpath(folder))
+    # another folder or broker: Blave's record of the old one means nothing here (the tamper check compares one folder)
+    if old and (_norm(str(old.get("folder") or "")) != _norm(folder) or old.get("venue") != venue):
+        try:
+            os.remove(_signal_state_path())
+        except FileNotFoundError:
+            pass
+    _write_route(route)
+    _LAST.clear()
+    return {"folder": route["folder"]}
+
+
+# ── the lib steps ────────────────────────────────────────────────────────────
+
+def _run_lib(op, venue):
+    """`python -m lib.ctpro_route <op> <venue>` → its JSON line (codes and numbers only)."""
+    cl = _cl()
+    try:
+        r = subprocess.run([cl._workspace_python(), "-m", "lib.ctpro_route", op, venue], cwd=WORKSPACE,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=LIB_TIMEOUT_S, **cl._child_kw())
+    except subprocess.TimeoutExpired:
+        return {"code": "READ_FAILED"}
+    except OSError:
+        return {"code": "FAILED"}
+    line = (r.stdout or "").strip().splitlines()[-1:] or [""]
+    try:
+        d = json.loads(line[0])
+    except ValueError:
+        d = None
+    if not isinstance(d, dict):
+        return {"code": "LIB_OUTDATED" if "No module named" in (r.stderr or "") or r.returncode else "FAILED"}
+    code = d.get("code") if d.get("code") in LIB_CODES else "FAILED"
+    rows = [{"root": x["root"], "book": int(x["book"]), "held": int(x["held"])}
+            for x in d.get("rows") or [] if isinstance(x, dict) and x.get("root") in ROOTS
+            and isinstance(x.get("book"), int) and isinstance(x.get("held"), int)]
+    files = [f for f in d.get("files") or [] if f in tuple(f"Blave_{r}" for r in ROOTS)]
+    return {"code": code, "rows": rows, "files": files}
+
+
+def _step(op, venue):
+    _LAST[op] = {"code": "RUNNING", "at": int(time.time())}
+    res = _run_lib({"start": "verify"}.get(op, op), venue)
+    if res["code"] == "OK" and op in ("start", "back"):
+        if not _halted():
+            res = {"code": "NOT_HALTED"}
+        else:
+            route = read_route() or {}
+            if route.get("venue") != venue:
+                res = {"code": "NO_ROUTE"}
+            else:
+                route["on"] = op == "start"
+                _write_route(route)
+    _LAST[op] = {**res, "at": int(time.time())}
+    return res
+
+
+def local_dispatch(args, deferred_cls, push=None):
+    """command_listener's handler for `ctpro_local` (Windows desktop only)."""
+    if os.environ.get("BLAVE_AGENT_LOCAL") != "1":
+        _refuse("NOT_LOCAL", "ctpro_local runs on the desktop app only")
+    op = args.get("op") if isinstance(args, dict) else None
+    allowed = {"op", "venue", "folder"} if op == "folder" else {"op"}
+    if op not in LOCAL_OPS or set(args) != allowed:
+        _refuse("BAD_ARGS", "unknown ctpro_local shape")
+    if not IS_WINDOWS:
+        _refuse("NOT_WINDOWS", "CTPro runs on Windows only")
+    if not _halted():
+        _refuse("NOT_HALTED", "pause trading first")
+    if op == "folder":
+        return _set_folder(args.get("venue"), args.get("folder"))
+    try:
+        route = read_route()
+    except (OSError, ValueError):
+        _refuse("ROUTE_UNREADABLE", "the route file cannot be read")
+    if not route or route.get("venue") not in VENUES or not route.get("folder"):
+        _refuse("NO_ROUTE", "pick the signal folder first")
+    if op == "start" and route.get("on") is True or op == "back" and route.get("on") is not True:
+        return {"code": "OK", "on": route.get("on") is True}
+    if not _busy.acquire(blocking=False):
+        _refuse("BUSY", "a CTPro step is running")
+    venue = route["venue"]
+
+    def job():
+        res = _step(op, venue)
+        if push:
+            push()
+        if res["code"] != "OK":
+            _refuse(res["code"])
+        return res
+
+    return deferred_cls(job, cleanup=_busy.release)
+
+
+def local_info():
+    """The status doc's `ctpro_local`: the route as the app shows it and the last op results."""
+    try:
+        route = read_route()
+    except (OSError, ValueError):
+        return {"route": "unreadable"}
+    if not route:
+        return {"route": None, "last": dict(_LAST)}
+    return {"route": {"venue": route.get("venue"), "on": route.get("on") is True, "folder": route.get("folder")},
+            "written": _written(), "last": dict(_LAST)}
+
+
+def _written():
+    """{root: {target, at}} of Blave's record — the 部位 tab's 目標 cell shows when it was written."""
+    try:
+        st = atomic_file.load_json(_signal_state_path(), encoding="utf-8")
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for root in ROOTS:
+        row = st.get(root) if isinstance(st, dict) else None
+        if isinstance(row, dict) and isinstance(row.get("target"), int) and isinstance(row.get("at"), (int, float)):
+            out[root] = {"target": row["target"], "at": int(row["at"])}
+    return out
+
+
+if __name__ == "__main__":
+    print(json.dumps(local_info()), file=sys.stdout)

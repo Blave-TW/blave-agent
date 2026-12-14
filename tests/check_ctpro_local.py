@@ -1,0 +1,281 @@
+"""CTPro 送單 setup on the desktop (spec ctpro-desktop-2026-11-14 §4 steps 2–10, §5.7 ①, §13 E; design D1 v2 §2.1):
+runtime/ctpro_local.py (the route file) and the lib side it runs (lib/ctpro_route lots_check / write_initial /
+files_at_book / the CLI). No Windows, no CTPro, no broker: a fake CTPro reads the signal files and moves a fake
+account to them; IS_WINDOWS is seamed, B_READY is set True here only (the lib ships it False).
+
+  1. dispatch: off the desktop / off Windows / wrong shape refused; only while paused; local-only, main-process-only
+  2. folder: refused inside the workspace, above it, the home folder, TEMP, a sync client's folder, a network share,
+     not absolute; the default folder made when missing; a new folder drops the old signal record; not while on
+  3. check: book ≠ account → MISMATCH and nothing written; a failed read → READ_FAILED; a match writes each product's
+     file at the book, recorded (the tamper check sees no tamper)
+  4. start: verify (book = account = files) then on; an edited file → NOT_WRITTEN, stays off
+  5. the §4 flow end to end: folder → check → start → the reconciler writes a new target → the fake CTPro fills →
+     back refused while the account trails the book, then back → route off
+  6. the CLI's JSON line through _run_lib (codes, rows, files only); local_info (route, written times, last op)
+Run: cd blave-agent && .venv/bin/python tests/check_ctpro_local.py
+"""
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import types
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = os.path.realpath(tempfile.mkdtemp(prefix="ctplocal-", dir=os.environ.get("SCRATCHPAD") or None))
+WS = os.path.join(BASE, "workspace")
+for d in ("state", "manager", "lib"):
+    os.makedirs(os.path.join(WS, d))
+FOLDER = os.path.join(BASE, "Blave-CTPro")
+os.environ["BLAVE_AGENT_WORKSPACE"] = WS
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "runtime"))
+os.chdir(WS)
+
+# the broker: one fake account the fake CTPro moves (positions as account_capital returns them)
+ACCOUNT = {"TMF": 0, "MXF": 0}
+fake_acct = types.ModuleType("lib.account_capital")
+fake_acct._FUT_RE = re.compile(r"^(MTX|TX|TM)(\d{2})(0[1-9]|1[0-2])$")
+READ_FAIL = [False]
+
+
+def _positions(env=None):
+    if READ_FAIL[0]:
+        raise ConnectionError("broker down")
+    code = {"TMF": "TM2701", "MXF": "MTX2701"}
+    return [{"symbol": code[k], "side": "long" if n > 0 else "short", "size": abs(n)} for k, n in ACCOUNT.items() if n]
+
+
+fake_acct.get_positions = _positions
+sys.modules["lib.account_capital"] = fake_acct
+
+from lib import ctpro_route as cr  # noqa: E402
+from lib import guard, portfolio  # noqa: E402
+import ctpro_local as ctl  # noqa: E402
+import local_daemon as ld  # noqa: E402
+
+cr.ROUTE_PATH = os.path.join(BASE, "credentials", "ctpro_route.json")
+cr.STATE_PATH = os.path.join(BASE, "credentials", "ctpro_signal.json")
+cr.LOCK_DIR = os.path.join(BASE, "credentials")
+cr.B_READY = True
+cr.market_shut = lambda: False
+cr.max_lots = lambda venue, root: 10
+BOOK = {"TMF": 0, "MXF": 0}
+portfolio.ledger_positions = lambda venue=None: {k: {"side": "long" if n > 0 else "short", "size": abs(n)}
+                                                 for k, n in BOOK.items() if n}
+cr.portfolio_roots = lambda venue: ["MXF", "TMF"]
+ctl.IS_WINDOWS = True
+FAKE_TEMP = os.path.join(BASE, "Temp")
+ctl._temp_dirs = lambda: [FAKE_TEMP]   # this test's own folders sit under the OS temp dir
+# the runtime runs `python -m lib.ctpro_route <op> <venue>`; here the same CLI in this process (section 6 runs the parse)
+RAN = []
+
+
+def lib_inline(op, venue):
+    RAN.append(op)
+    return json.loads(json.dumps(cr._setup_cli([op, venue])))
+
+
+ctl._run_lib = lib_inline
+ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw)
+red = 0
+
+
+def check(ok, name, got=None):
+    global red
+    print(("ok   " if ok else "FAIL ") + name + ("" if ok or got is None else f"  got: {got!r}"))
+    if not ok:
+        red += 1
+
+
+class Deferred:
+    def __init__(self, fn, cleanup=None):
+        self.fn, self._cleanup = fn, cleanup
+
+    def run(self):
+        try:
+            return self.fn()
+        finally:
+            if self._cleanup:
+                self._cleanup()
+
+
+def send(args):
+    """One command the way command_listener runs it: (result, error code)."""
+    try:
+        out = ctl.local_dispatch(args, Deferred)
+        if isinstance(out, Deferred):
+            out = out.run()
+        return out, None
+    except ValueError as e:
+        return None, str(e).split(":")[0]
+
+
+def pause(on=True):
+    halt = os.path.join(WS, "state", "HALT")
+    if on:
+        open(halt, "w").write("{}")
+    elif os.path.exists(halt):
+        os.remove(halt)
+
+
+def ctpro_reads():
+    """The fake CTPro: each Blave_*.txt in the folder is the position it sends the account to."""
+    for root in ("TXF", "MXF", "TMF"):
+        p = os.path.join(FOLDER, f"Blave_{root}.txt")
+        if os.path.exists(p):
+            t = cr.file_target(open(p, encoding="ascii").read())
+            if t is not None and root in ACCOUNT:
+                ACCOUNT[root] = t
+
+
+def route():
+    return json.load(open(cr.ROUTE_PATH)) if os.path.exists(cr.ROUTE_PATH) else None
+
+
+# ── 1. dispatch ──────────────────────────────────────────────────────────────
+check("ctpro_local" in ld.LOCAL_ONLY and "ctpro_local" not in ld.ALLOWED | ld.CLOUD_ONLY,
+      "1 ctpro_local is local-only, never in the api's lists")
+djs = open(os.path.join(ROOT, "shell", "daemon.js"), encoding="utf-8").read()
+check(re.search(r'MAIN_ONLY_COMMANDS = new Set\(\[[^\]]*"ctpro_local"', djs) is not None
+      and not re.search(r'UI_COMMANDS = new Set\(\[[^\]]*"ctpro_local"', djs), "1 shell/daemon.js: main process only")
+os.environ["BLAVE_AGENT_LOCAL"] = "0"
+check(send({"op": "check"})[1] == "NOT_LOCAL", "1 off the desktop: NOT_LOCAL")
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+ctl.IS_WINDOWS = False
+check(send({"op": "check"})[1] == "NOT_WINDOWS", "1 off Windows: NOT_WINDOWS")
+ctl.IS_WINDOWS = True
+check(send({"op": "check", "x": 1})[1] == "BAD_ARGS" and send({"op": "folder"})[1] == "BAD_ARGS"
+      and send({"op": "nope"})[1] == "BAD_ARGS", "1 any other shape: BAD_ARGS")
+pause(False)
+check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "NOT_HALTED" and route() is None,
+      "1 trading not paused: NOT_HALTED, no route written")
+pause()
+check(send({"op": "check"})[1] == "NO_ROUTE", "1 check before a folder: NO_ROUTE")
+
+# ── 2. folder ────────────────────────────────────────────────────────────────
+home = os.path.expanduser("~")
+os.environ["OneDrive"] = os.path.join(BASE, "od")
+cases = {os.path.join(WS, "ctpro"): "FOLDER_WS", WS: "FOLDER_WS", BASE: "FOLDER_WS", home: "FOLDER_WS",
+         os.path.join(FAKE_TEMP, "x"): "FOLDER_WS",
+         os.path.join(BASE, "od", "Docs"): "FOLDER_SYNC", os.path.join(BASE, "Dropbox", "c"): "FOLDER_SYNC",
+         "\\\\nas\\share\\ctpro": "FOLDER_NET", "//nas/share": "FOLDER_NET", "relative\\dir": "FOLDER_BAD"}
+got = {p: send({"op": "folder", "venue": "capital", "folder": p})[1] for p in cases}
+check(got == cases and route() is None, "2 refused: workspace / above it / home / TEMP / OneDrive / Dropbox / network / relative", got)
+check(ctl.folder_refusal(os.path.join(BASE, "Google Drive", "x")) == ("SYNC", "Google Drive"), "2 the sync app is named")
+check(send({"op": "folder", "venue": "okx", "folder": FOLDER})[1] == "BAD_ARGS", "2 a venue CTPro does not send for: BAD_ARGS")
+check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "FOLDER_WRITE", "2 a folder that is not there (not the default): FOLDER_WRITE")
+os.makedirs(FOLDER)
+ctl.DEFAULT_FOLDER = os.path.join(BASE, "Default-CTPro")
+out, err = send({"op": "folder", "venue": "capital", "folder": ctl.DEFAULT_FOLDER})
+check(err is None and os.path.isdir(ctl.DEFAULT_FOLDER) and route() == {"venue": "capital", "on": False, "folder": ctl.DEFAULT_FOLDER},
+      "2 the default folder is made when missing; the route is written off", (out, err, route()))
+os.makedirs(os.path.dirname(cr.STATE_PATH), exist_ok=True)
+json.dump({"TMF": {"folder": "x"}}, open(cr.STATE_PATH, "w"))
+out, err = send({"op": "folder", "venue": "capital", "folder": FOLDER})
+check(err is None and route()["folder"] == FOLDER and not os.path.exists(cr.STATE_PATH),
+      "2 another folder: route moved, the old signal record dropped", (err, route()))
+json.dump({"TMF": {"folder": FOLDER}}, open(cr.STATE_PATH, "w"))
+send({"op": "folder", "venue": "capital", "folder": FOLDER})
+check(os.path.exists(cr.STATE_PATH), "2 the same folder again: the record stays")
+os.remove(cr.STATE_PATH)
+
+# ── 3. check ─────────────────────────────────────────────────────────────────
+BOOK.update(TMF=2, MXF=-1)
+ACCOUNT.update(TMF=3, MXF=-1)
+out, err = send({"op": "check"})
+check(err == "MISMATCH" and ctl._LAST["check"]["rows"] == [{"root": "MXF", "book": -1, "held": -1}, {"root": "TMF", "book": 2, "held": 3}]
+      and not os.listdir(FOLDER), "3 book ≠ account: MISMATCH with the rows, nothing written", (err, ctl._LAST.get("check"), os.listdir(FOLDER)))
+READ_FAIL[0] = True
+check(send({"op": "check"})[1] == "READ_FAILED" and not os.listdir(FOLDER), "3 the account cannot be read: READ_FAILED")
+READ_FAIL[0] = False
+ACCOUNT["TMF"] = 2
+out, err = send({"op": "check"})
+check(err is None and out["files"] == ["Blave_MXF", "Blave_TMF"]
+      and sorted(os.listdir(FOLDER)) == ["Blave_MXF.txt", "Blave_TMF.txt"]
+      and cr.file_target(open(os.path.join(FOLDER, "Blave_TMF.txt")).read()) == 2
+      and cr.file_target(open(os.path.join(FOLDER, "Blave_MXF.txt")).read()) == -1,
+      "3 a match: each product's file written at the book", (out, err))
+check(cr.check_tamper("capital", act=False) == [] and not guard.halted() or os.path.exists(guard.HALT_PATH),
+      "3 the files are on Blave's record: the tamper check finds nothing")
+check(route()["on"] is False, "3 still off after the check")
+
+# ── 4. start ─────────────────────────────────────────────────────────────────
+open(os.path.join(FOLDER, "Blave_TMF.txt"), "w").write(cr.line("TMF", 5, 10))
+out, err = send({"op": "start"})
+check(err == "NOT_WRITTEN" and route()["on"] is False, "4 a file edited since the check: NOT_WRITTEN, stays off", err)
+open(os.path.join(FOLDER, "Blave_TXF.txt"), "w").write(cr.line("TXF", 9, 10))
+out, err = send({"op": "check"})
+moved = sorted(f.split(".quarantine-")[0] for f in os.listdir(FOLDER) if ".quarantine-" in f)
+check(err is None and moved == ["Blave_TMF.txt", "Blave_TXF.txt"]
+      and cr.file_target(open(os.path.join(FOLDER, "Blave_TMF.txt")).read()) == 2,
+      "4 checking again: the edited file and a stray Blave file are moved aside (kept), the book written in place",
+      (err, os.listdir(FOLDER)))
+check(cr.check_tamper("capital", act=False) == [], "4 …and the tamper check is quiet on what the setup wrote")
+real_inline = ctl._run_lib
+ctl._run_lib = lambda op, venue: (pause(False), real_inline(op, venue))[1]
+out, err = send({"op": "start"})
+ctl._run_lib = real_inline
+check(err == "NOT_HALTED" and route()["on"] is False, "4 trading resumed while the start was checking: NOT_HALTED, stays off", err)
+pause()
+out, err = send({"op": "start"})
+check(err is None and route()["on"] is True and RAN[-1] == "verify", "4 verified: the route is on", (err, route()))
+check(send({"op": "folder", "venue": "capital", "folder": FOLDER})[1] == "ROUTE_ON", "4 the folder cannot move while on")
+check(send({"op": "start"}) == ({"code": "OK", "on": True}, None), "4 start again: already on, nothing run")
+
+# ── 5. the flow on: a signal moves, CTPro fills, back ────────────────────────
+check(cr.routed("capital"), "5 the order libs see the route (they refuse to send)")
+pause(False)
+res = cr.write_target("capital", "TMF", 3, base=2, source="reconciler")
+check(res["written"] and cr.file_target(open(os.path.join(FOLDER, "Blave_TMF.txt")).read()) == 3,
+      "5 the reconciler writes the new target", res)
+ctpro_reads()
+check(ACCOUNT == {"TMF": 3, "MXF": -1}, "5 the fake CTPro fills it", ACCOUNT)
+check(ctl._written().get("TMF", {}).get("target") == 3, "5 local_info shows the written target and time", ctl._written())
+pause()
+out, err = send({"op": "back"})
+check(err == "MISMATCH" and route()["on"] is True, "5 back while the book trails the account: MISMATCH, still on", err)
+BOOK["TMF"] = 3
+out, err = send({"op": "back"})
+check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
+check(send({"op": "back"}) == ({"code": "OK", "on": False}, None), "5 back again: already off")
+
+# ── 6. the CLI line and the status doc ───────────────────────────────────────
+ws2 = os.path.join(BASE, "ws2")
+os.makedirs(os.path.join(ws2, "lib"))
+open(os.path.join(ws2, "lib", "__init__.py"), "w").close()
+real_ws, real_run = ctl.WORKSPACE, ctl.__dict__.get("_run_lib")
+ctl.WORKSPACE = ws2
+import importlib  # noqa: E402
+importlib.reload(ctl)   # the real _run_lib
+ctl.WORKSPACE = ws2
+ctl._cl = lambda: types.SimpleNamespace(_workspace_python=lambda: sys.executable, _child_kw=lambda **kw: kw)
+
+
+def fake_cli(body):
+    open(os.path.join(ws2, "lib", "ctpro_route.py"), "w").write(body)
+
+
+fake_cli('import json\nprint("noise")\nprint(json.dumps({"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1, '
+         '"folder": "C:/x"}, {"root": "ETH", "book": 1, "held": 1}], "files": ["Blave_TMF", "../evil"], "error": "C:/Users/me"}))\n')
+got = ctl._run_lib("check", "capital")
+check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "files": ["Blave_TMF"]},
+      "6 the CLI's last line: codes, known roots and file names only (no path, no error text)", got)
+fake_cli('print("{\\"code\\": \\"WHATEVER\\"}")\n')
+check(ctl._run_lib("check", "capital")["code"] == "FAILED", "6 an unknown code: FAILED")
+os.remove(os.path.join(ws2, "lib", "ctpro_route.py"))
+check(ctl._run_lib("check", "capital")["code"] == "LIB_OUTDATED", "6 a workspace without the CLI: LIB_OUTDATED")
+ctl.WORKSPACE = real_ws
+info = ctl.local_info()
+check(info["route"] == {"venue": "capital", "on": False, "folder": FOLDER} and "TMF" in info["written"],
+      "6 local_info: the route and Blave's written targets", info)
+lds = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
+check('doc["ctpro_local"] = self.ctpl.local_info()' in lds, "6 the status doc carries ctpro_local")
+src = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()
+check(not re.search(r"^\s*(from lib|import lib)", src, re.M), "6 runtime/ctpro_local imports nothing from lib/")
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\ncheck_ctpro_local: {red} FAILED" if red else "\ncheck_ctpro_local: all ok")
+sys.exit(1 if red else 0)

@@ -3652,6 +3652,18 @@ function capitalLocal() {
   });
   return _capitalLocal;
 }
+/* CTPro 送單(ctpro_local.js;畫面 renderer/trade.js trCtp*):只有 Windows 本機、CTPRO_BROKERS 有券商時才註冊。
+   打開資料夾只開路徑檔裡那一個(從狀態檔讀),renderer 給不了別的路徑 */
+let _ctpro = null;
+function ctpro() {
+  if (!_ctpro) _ctpro = require("./ctpro_local").createCtpro({
+    host: () => _tradeHost, win: () => WIN,
+    pickDir: async () => { const w = BrowserWindow.getAllWindows()[0]; const r = await dialog.showOpenDialog(w, { properties: ["openDirectory", "createDirectory"] }); return r.canceled ? null : r.filePaths[0]; },
+    openDir: (p) => shell.openPath(p),
+  });
+  return _ctpro;
+}
+const ctproFolder = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route && typeof c.route.folder === "string" ? c.route.folder : null; };
 /* 達錢 TOUCHANCE 行情連接(touchance_local.js;畫面 renderer/touchance.js):只有 Windows 本機走得到,沒有憑證 */
 let _touchance = null;
 function touchance() {
@@ -4756,6 +4768,13 @@ app.whenReady().then(() => {
     handle("capl-connect", (_e, a) => capitalLocal().connect({ id: a && (a.id === null || typeof a.id === "string") ? a.id : "", pw: a && a.pw }), caplDenied);
     handle("capl-step", (_e, name, o) => capitalLocal().step(String(name || ""), { afterUnlock: !!(o && o.afterUnlock === true) }), caplDenied);
     handle("capl-old", (_e, remove) => capitalLocal().oldCerts(remove === true), caplDenied);
+  }
+  // CTPro 送單(ctpro_local.js):開關空 = 不註冊(renderer 被注入腳本也叫不動)。folder 帶 { venue, pick };check／start／back 不帶參數
+  if (CTPRO_BROKERS.length) {
+    const ctDenied = { code: "NOT_ALLOWED" };
+    handle("ctp-step", (_e, op, o) => (op === "folder" && CTPRO_BROKERS.indexOf(o && o.venue) < 0 ? ctDenied
+      : ctpro().step(String(op || ""), { venue: o && o.venue, pick: !!(o && o.pick === true) })), ctDenied);
+    handle("ctp-open", () => ctpro().open(ctproFolder()), false);
   }
   // 達錢行情連接(touchance_local.js):check／start／stop 三個字,其他一律 BAD_ARGS;非 Windows 回 NOT_WINDOWS
   handle("tc-step", (_e, op) => touchance().step(String(op || "")), { code: "NOT_ALLOWED" });
