@@ -41,9 +41,9 @@ FAMILIES = {"lib.order_": "lib/order_*.py", "lib.account_": "lib/account_*.py", 
 BY_PATH = {"executors.": None, "_paper_strat_": None,  # agent-written: custom executors, paper-fill strategies
            "blave_runtime_events": None,  # runtime/events.py, the runtime's own folder
            "_daemon_tw_clock": "lib/tw_clock.py", "_report_tw_clock": "lib/tw_clock.py"}
-# lib files a runtime/ entry imports before the lib half that brings them lands (runtime 1.1.191: account_reader,
-# behind ACCOUNTS_READ). Drop an entry with the commit that adds its file: the last ③ check goes red until then.
-PENDING_LIB = {"lib/accounts.py"}
+# lib files a runtime/ entry imports before the lib half that brings them lands. Drop an entry with the commit that
+# adds its file: the last ③ check goes red until then.
+PENDING_LIB = set()
 fails = []
 
 

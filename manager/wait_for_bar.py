@@ -648,8 +648,7 @@ def _check_freshness(mod, expected):
     not a "not ready yet".
     """
     global _dead
-    from dotenv import dotenv_values
-    env = dotenv_values()
+    env = _platform_env()
     hdrs = {"api-key": env.get("blave_api_key", ""), "secret-key": env.get("blave_secret_key", "")}
 
     # Same closed-bars-only scope as the runner's tick: a forming crypto bar must not count
@@ -935,12 +934,31 @@ def _on_calendar(name, tw_kind, daily, tw_stock=False, us_stock=False):
     return bool(tw_stock or us_stock or (tw_kind and not daily)) or _crypto_only(name)
 
 
-def _exposed_keys(name):
-    """Ledger keys `name` holds a share of that are open on the account, from the reconciler's own
-    last snapshot (manager/last_reconcile.json: no venue module, no exchange call). A snapshot
-    over a day old or unreadable → []: no claim either way. Paper trading is not money."""
+def _snapshot_paths():
+    """manager/last_reconcile.json of every exchange account here (one per reconciler)."""
+    from lib import guard
+    p = getattr(guard, "p", None) or (lambda path, account=None: path)   # an older guard: one account
     try:
-        snap = load_json("manager/last_reconcile.json")
+        from lib import accounts
+        scoped = sorted(a for a in accounts.accounts() if accounts.is_scoped(a)) if hasattr(guard, "p") else []
+    except Exception:  # an older lib, or no account list: the one reconciler's
+        scoped = []
+    return [p("manager/last_reconcile.json", "")] + [p("manager/last_reconcile.json", a) for a in scoped]
+
+
+def _exposed_keys(name):
+    """Ledger keys `name` holds a share of that are open on an account, from the reconcilers' own
+    last snapshots (manager/last_reconcile.json, one per account: no venue module, no exchange
+    call). A snapshot over a day old or unreadable → no claim from it. Paper trading is not money."""
+    out = set()
+    for path in _snapshot_paths():
+        out.update(_exposed_in(path, name))
+    return sorted(out)[:20]
+
+
+def _exposed_in(path, name):
+    try:
+        snap = load_json(path)
         age = (datetime.now(timezone.utc).replace(tzinfo=None) - datetime.fromisoformat(snap["ts"])).total_seconds()
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
@@ -963,7 +981,7 @@ def _exposed_keys(name):
         pos = book.get(key)
         if mine and isinstance(pos, dict) and nonzero(pos.get("size")):
             out.append(str(key))
-    return sorted(out)[:20]
+    return out
 
 
 def _alert_gap(name, keys, minutes):
@@ -1392,6 +1410,17 @@ def _tw_closed_types():
         return None
 
 
+def _platform_env():
+    """The Blave data key (lib.accounts.platform_env). A half-updated workspace whose lib has no
+    lib/accounts.py yet (tests/check_version_matrix.py V6-08) reads it through the old
+    venue_wiring.read_env, which returns the whole .env."""
+    try:
+        from lib.accounts import platform_env
+    except ImportError:
+        from lib.venue_wiring import read_env as platform_env
+    return platform_env()
+
+
 def _tw_holiday(day, unknown=False):
     """True when `day` (a date) is a closed day on the holiday table — TWSE's annual schedule
     plus the ad-hoc (typhoon) closures Blave adds the evening of the day or the next morning;
@@ -1400,9 +1429,8 @@ def _tw_holiday(day, unknown=False):
     the weekday rules still hold)."""
     types = _tw_closed_types()
     try:
-        from dotenv import dotenv_values
         from lib.data import fetch_twstock_holidays
-        env = dotenv_values()
+        env = _platform_env()
         table = fetch_twstock_holidays({"api-key": env.get("blave_api_key", ""),
                                         "secret-key": env.get("blave_secret_key", "")}, day.year)
     except Exception:

@@ -7133,7 +7133,8 @@ def _tw_feed_episode(broker, source, reason, now):
             return
         from lib import venue_traits
         from lib.notify import send_text
-        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(broker, 'label') or '券商'
+        venue_of = getattr(venue_traits, 'venue_of', None) or (lambda v: v)   # an older venue_traits: one account
+        name = _TW_FEED_NAMES.get(broker) or venue_traits.get(venue_of(broker), 'label') or '券商'
         send_text(f'⚠️ {name}的台指期即時行情斷了，訊號改用 Blave 的資料，會慢 1–2 分鐘。行情回來會自動切回。')
     except Exception as e:  # noqa: BLE001 — a notice never fails the tick
         logging.warning(f'[twfutures] feed-outage notice skipped ({e})')
@@ -8964,24 +8965,30 @@ def _us_request_gate():
     raise UsStockNotHere(_us_not_live("美股資料只在對話、回測、報告,與綁在加密交易所的股票永續策略上用得到"))
 
 
-def _us_routed_venue(name):
-    """The venue the 下單設定 routes `name` to — the UI mirror when it is valid, as
-    lib.portfolio.load_portfolio_config reads it (not imported: lib.data stays out of the
-    order-placing import closure, tests/check_sched_bash_guard.py); None when unrouted."""
+def _us_routed_venues(name):
+    """The venues the 下單設定 sends `name` to (lib.accounts.venues: each funded account's, else
+    its `exchanges` route) — the UI mirror when it is valid, as lib.portfolio.load_portfolio_config
+    reads it (not imported: lib.data stays out of the order-placing import closure,
+    tests/check_sched_bash_guard.py); empty when unrouted."""
+    from lib import accounts
+    src = None
     try:
         ui = json.loads(_read_text(Path('manager/amounts.ui.json'), encoding='utf-8'))
         if isinstance(ui.get('amounts'), dict) and isinstance(ui.get('exchanges'), dict):
-            return ui['exchanges'].get(name) or None
+            src = ui
     except FileNotFoundError:
         pass
     except (ValueError, AttributeError):
         pass  # a malformed mirror is ignored, as load_portfolio_config does
     # any other OSError (still locked after the retries) raises: the config's routing may differ
-    try:
-        cfg = json.loads(_read_text(Path('manager/portfolio_config.json'), encoding='utf-8'))
-    except FileNotFoundError:
-        return None
-    return (cfg.get('exchanges') or {}).get(name) or None
+    if src is None:
+        try:
+            src = json.loads(_read_text(Path('manager/portfolio_config.json'), encoding='utf-8'))
+        except FileNotFoundError:
+            return set()
+    allocations = src.get('allocations')
+    return accounts.venues(name, src.get('amounts') or {}, src.get('exchanges') or {},
+                           allocations if isinstance(allocations, dict) else None)
 
 
 def _us_live_gate(sym):
@@ -8995,14 +9002,19 @@ def _us_live_gate(sym):
         raise UsStockNotHere(_us_not_live("這次執行沒有標明是哪一支策略,請更新 blave agent"))
     name, symbol = _US_LIVE
     try:
-        venue = _us_routed_venue(name)
+        venues = _us_routed_venues(name)
     except (OSError, ValueError, AttributeError) as e:
         raise UsStockUnavailable(f"{name}: the 下單設定 is unreadable this round ({type(e).__name__}) — "
                                  f"US bars not fetched, the position is left as it is") from e
     from lib import stock_perps, venue_traits
-    if not venue:
+    if not venues:
         raise UsStockNotHere(_us_not_live(f"「{name}」還沒綁交易所"))
-    if venue != 'paper' and not venue_traits.get(venue, 'perp'):
+    venue_of = getattr(venue_traits, 'venue_of', None)
+    if venue_of is None:   # an older venue_traits: one account per machine, or refuse
+        if os.environ.get('BLAVE_ACCOUNT'):
+            raise ImportError("lib/venue_traits.py predates exchange accounts")
+        venue_of = lambda v: v  # noqa: E731
+    if any(v != 'paper' and not venue_traits.get(venue_of(v), 'perp') for v in venues):
         raise UsStockNotHere(_us_not_live(f"「{name}」綁的是台灣期貨商,美股訊號只能下加密交易所的股票永續"))
     if symbol is None:
         raise UsStockNotHere(_us_not_live(f"「{name}」沒有單一 SYMBOL,投資組合(Type C)策略還不能用美股訊號下單"))

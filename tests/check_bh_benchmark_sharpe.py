@@ -26,7 +26,7 @@ import lib.runner as runner
 from lib.analysis import bh_benchmark, compute_stats
 import strategy_reporter as sr  # noqa: E402
 
-runner.dotenv_values = lambda *a, **k: {}   # never read the workspace .env
+runner.platform_env = lambda: {}   # never read the workspace .env
 
 fails = 0
 

@@ -17,6 +17,16 @@ import re
 
 from lib import venue_traits
 
+# half-updated workspace: an older lib/venue_traits.py (the update keeps one the user edited) has no
+# venue_of — one exchange account per machine then
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
+
 VENUES = {
     "binance": ("API_KEY", "SECRET_KEY"),
     "bingx": ("API_KEY", "SECRET_KEY"),
@@ -28,7 +38,7 @@ VENUES = {
     "bitunix": ("API_KEY", "SECRET_KEY"),
 }
 _ELSEWHERE = {
-    **{v: venue_traits.get(v, "reference") for v in
+    **{v: venue_traits.get(venue_of(v), "reference") for v in
        venue_traits.venues("auto_wire", False) | venue_traits.unverified()},
     "paper": "the web 自動下單 page (paper has no keys)",
 }
@@ -64,6 +74,34 @@ def _bound_ids(cl):
     except OSError:
         return set()
     return {i.lower() for i in cl._venue_cred_ids(lines)}
+
+
+MANY_ACCOUNTS_REFUSAL = (
+    "這台有好幾個交易所帳戶,新增或換別家請到自動下單頁的〔新增帳戶〕。"
+    "(this machine has several exchange accounts — add one or bind another exchange on the Auto Trading page)")
+OLD_RUNTIME_REFUSAL = (
+    "這台有好幾個交易所帳戶,目前的系統版本還不能從聊天換金鑰;請到自動下單頁的帳戶卡換。"
+    "(this machine has several exchange accounts and its runtime cannot replace a key from chat yet — "
+    "use the account's card on the Auto Trading page)")
+
+
+def _several_accounts_target(vid, cl):
+    """None on a machine with one exchange account (the bind is as before). With several (spec
+    multi-account-per-host v3 §3.6 M7): the original account's id when `vid` is its exchange — chat only
+    replaces that account's key — else ValueError; also ValueError while the runtime takes no account
+    (its bind would evict every other account's keys)."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return None
+    if not accounts.multi_account():
+        return None
+    legacy = [a for a, r in accounts.accounts().items() if r.get("bound") and not accounts.is_scoped(a)]
+    if legacy != [vid]:
+        raise ValueError(MANY_ACCOUNTS_REFUSAL)
+    if getattr(cl, "ACCOUNTS_CAPS", 0) < 1:
+        raise ValueError(OLD_RUNTIME_REFUSAL)
+    return vid
 
 
 def bind(venue_id, env):
@@ -107,10 +145,14 @@ def bind(venue_id, env):
             raise ValueError(f"{k}: value must be a single ASCII token (no whitespace)")
 
     cl = _runtime_listener()
+    args = {"env": {k: got[k] for k in want}}
+    account = _several_accounts_target(vid, cl)
+    if account:
+        args["account"] = account
     # bound set from .env pairs, not the manifest: a pre-manifest machine has no
     # manifest yet, but the runtime evicts + halts the old venue all the same
     before = _bound_ids(cl)
-    cl._in_workspace(cl._cmd_credentials, {"env": {k: got[k] for k in want}})
+    cl._in_workspace(cl._cmd_credentials, args)
     bound = _bound_ids(cl)
     return {
         "venue": vid,

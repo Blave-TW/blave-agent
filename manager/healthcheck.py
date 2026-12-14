@@ -164,11 +164,11 @@ def _autoregister(registry, cron_entries):
     return changed
 
 
-def _check_entry(name, entry, cron_entries, now):
+def _check_entry(name, entry, cron_entries, now, hb_path=None):
     """Return a problem string, or None if the deployment looks healthy."""
     expect_min = entry.get("expect_every_minutes", 60)
     threshold_s = (2 * expect_min + GRACE_MINUTES) * 60
-    hb_path = os.path.join(HEARTBEAT_DIR, name)
+    hb_path = hb_path or os.path.join(HEARTBEAT_DIR, name)
 
     # cron-type: the schedule entry itself must still exist
     if entry.get("type") == "cron" and cron_entries is not None and name not in cron_entries:
@@ -237,12 +237,35 @@ def health_report():
         else:
             lines.append(f"  {name:<20} 🕐 registered, waiting for first run")
 
+    # several exchange accounts (spec multi-account-per-host v3 §4.2): each added account's reconciler
+    # beats in its own folder; one its own pause stopped is paused, not lost
+    if "reconciler" in registry:
+        for acct in _added_accounts():
+            name, hb = f"reconciler[{acct}]", f"state/accounts/{acct}/heartbeat/reconciler"
+            problem = _check_entry(name, registry["reconciler"], cron_entries, now, hb_path=hb)
+            if problem and (paused or os.path.exists(f"state/accounts/{acct}/HALT")):
+                lines.append(f"  {name:<20} ⏸ paused")
+            elif problem:
+                problems[name] = problem
+                lines.append(f"  {name:<20} ⚠️ {problem}")
+            else:
+                lines.append(f"  {name:<20} ✅ running")
+
     # orphan heartbeats: shown for information, never alerted
     if os.path.isdir(HEARTBEAT_DIR):
         for fn in sorted(os.listdir(HEARTBEAT_DIR)):
             if fn not in registry and not fn.endswith(".gated"):  # reconciler.gated = a proof marker
                 lines.append(f"  {fn:<20} ▫️ runs but not registered as a deployment")
     return lines, problems
+
+
+def _added_accounts():
+    """The added exchange accounts bound here (`binance__a2`…); [] on a machine with one."""
+    try:
+        from lib import accounts
+        return sorted(a for a, r in accounts.accounts().items() if r.get("bound") and accounts.is_scoped(a))
+    except Exception:
+        return []
 
 
 def main():

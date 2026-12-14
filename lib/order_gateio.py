@@ -245,7 +245,7 @@ def _request(method, path, env, body=None, query="", retries=3):
         fields = _audit_fields(body)
         fields["intent"] = intent
         guard.check_restart_stop(intent, fields)
-        guard.check_account_hold("gateio", intent, fields)
+        guard.check_account("gateio", env, intent, fields)
         fields["demo"] = _demo(env)
         if intent == "entry" and guard.entry_blocked():
             guard.audit("order_denied_halt", **fields)

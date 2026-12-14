@@ -921,7 +921,7 @@ fns = [n for n in ast.parse(fsrc).body if isinstance(n, ast.FunctionDef) and n.n
 recorded, noted, replied = [], [], []
 from lib import venue_traits  # noqa: E402
 ns = {"logging": __import__("logging"), "_record_order_error": lambda *a: recorded.append(a),
-      "venue_traits": venue_traits, "_note": lambda *a: noted.append(a),
+      "venue_traits": venue_traits, "venue_of": venue_traits.venue_of, "_note": lambda *a: noted.append(a),
       "_note_reply": lambda *a: replied.append(a), "_SESSION_NOT_OPEN_RE": re.compile(re.search(r'_SESSION_NOT_OPEN_RE = re.compile\(r"([^"]+)"\)', fsrc).group(1))}
 exec(compile(ast.Module(fns, []), "flatten._refuse_tw_futures", "exec"), ns)
 check(ns["_refuse_tw_futures"]("binance", "BTCUSDT", op.SessionClosed("x")) is None,

@@ -41,7 +41,7 @@ import pandas as pd
 import lib.data as D
 import lib.runner as runner
 
-runner.dotenv_values = dotenv.dotenv_values
+runner.platform_env = lambda: {}
 
 fails = 0
 

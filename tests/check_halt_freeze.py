@@ -396,10 +396,14 @@ def _pass_shape():
         else:
             withs.add(w)
     for w in withs:
-        # exactly the two pass ifs, then the check: a third `if` before it would hide here (audit N-D)
-        if ([type(b) for b in w.body] != [ast.If, ast.If, ast.Expr]
-                or ast.unparse(w.body[-1].value) != "guard.check_restart_stop(fields['intent'], fields)"):
-            errs.append("the with body is more than the passes and guard.check_restart_stop")
+        # exactly the two pass ifs, then the two gates — the restart stop, then the 永豐 account's HALT and hold
+        # (coexist spec ⑱): a third `if` before them would hide here (audit N-D)
+        if ([type(b) for b in w.body] != [ast.If, ast.If, ast.Expr, ast.Expr]
+                or [ast.unparse(b.value) for b in w.body[2:]]
+                != ["guard.check_restart_stop(fields['intent'], fields)",
+                    "guard.check_hand_wired_account(venue_traits.SINOPAC, fields['intent'], fields)"]):
+            errs.append("the with body is more than the passes, guard.check_restart_stop and "
+                        "guard.check_hand_wired_account")
     if len(withs) != 1:
         errs.append(f"the passes sit in {len(withs)} with blocks, not one")
     osrc = open(os.path.join(ROOT, "lib", "order_sinopac.py"), encoding="utf-8").read()

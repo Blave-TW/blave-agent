@@ -43,12 +43,40 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+
+# `--account <id>`: close on one exchange account of a machine with several (spec multi-account-per-host
+# v3 §5.6) — its keys under their standard names (lib.accounts.read), its own book. Set before any lib
+# module computes its per-account paths.
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"close_symbol: --account needs one account id, got {_acct!r}\n")
+        sys.exit(2)
+    os.environ["BLAVE_ACCOUNT"] = _acct
 for _p in (ROOT, HERE):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 from lib.data import normalize_symbol  # noqa: E402
 from lib import venue_traits  # noqa: E402
+
+# half-updated workspace: an older lib/venue_traits.py (the update keeps one the user edited) has no
+# venue_of — one exchange account per machine then
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
+try:
+    from lib import accounts  # noqa: E402
+except ImportError:  # half-updated workspace: lib/accounts.py not landed yet, no allocations either
+    accounts = None
 from lib.venue_wiring import read_env  # noqa: E402
 try:
     from lib.winreplace import load_json  # noqa: E402
@@ -201,7 +229,9 @@ def running_pids(name, ps_text):
 
 def portfolio_members(cfg):
     """{strategy: exchange or None} — the key union the reconciler trades off
-    (same as the runtime's delete guard: amounts | weights | exchanges)."""
+    (same as the runtime's delete guard: amounts | weights | exchanges). With
+    several accounts (`allocations`) the value is the set of venues it trades
+    on (lib.accounts.venues), so another account's venue is not missed."""
     out = {}
     if not isinstance(cfg, dict):
         return out
@@ -212,9 +242,21 @@ def portfolio_members(cfg):
                 out.setdefault(k, None)
     ex = cfg.get("exchanges")
     if isinstance(ex, dict):
+        allocations = cfg.get("allocations")
         for k, v in ex.items():
-            out[k] = v if isinstance(v, str) else None
+            if allocations and accounts is not None:
+                # every account it has a cell on, 0 included: an account converging to flat still trades it
+                row = allocations.get(k) if isinstance(allocations.get(k), dict) else {}
+                out[k] = frozenset(({v} if isinstance(v, str) and v else set())
+                                   | {accounts.venue_of(a) for a in row})
+            else:
+                out[k] = v if isinstance(v, str) else None
     return out
+
+
+def _routed_to(route, venue):
+    """A portfolio_members value names `venue`."""
+    return route == venue or (isinstance(route, frozenset) and venue in route)
 
 
 def canonical_symbol(symbol):
@@ -293,7 +335,7 @@ def find_conflicts(strategies_dir, schedule_text, ps_text, members, venue, key_n
             continue
         live = (any(p.search(l) for p in strategy_line_patterns(name) for l in lines)
                 or bool(running_pids(name, ps_text)))
-        if is_generic and members.get(name) == venue:
+        if is_generic and _routed_to(members.get(name), venue):
             # routing lives in portfolio_config, not in the strategy's files
             live = same_key = True
         elif is_generic:
@@ -344,8 +386,8 @@ def validate(venue, symbol, side):
 
 
 def load_venue(venue):
-    return (importlib.import_module(f"lib.account_{venue}"),
-            importlib.import_module(f"lib.order_{venue}"))
+    return (importlib.import_module(f"lib.account_{venue_of(venue)}"),
+            importlib.import_module(f"lib.order_{venue_of(venue)}"))
 
 
 def wait_inflight(sym):
@@ -380,8 +422,25 @@ def read_before_change(ctx, label):
         raise Refused(f"exchange read failed ({type(e).__name__}: {str(e)[:200]}) — nothing changed")
 
 
+def _account_key_names(venue, key_name, secret_name, passphrase_name):
+    """With --account (BLAVE_ACCOUNT): that account's keys, under the standard names its .env view
+    gives them. Refused when it is not an account of `venue`, or names were passed as well."""
+    account = os.environ.get("BLAVE_ACCOUNT")
+    if not account:
+        return key_name, secret_name, passphrase_name
+    if venue_of(account) != venue:
+        raise Refused(f"--account {account} is not a {venue} account")
+    if key_name or secret_name or passphrase_name:
+        raise Refused("--account names the keys itself — drop --key-name / --secret-name / --passphrase-name")
+    head = _heads(venue)[0]
+    env = read_env(".env")
+    secret = next((n for n in (f"{head}_SECRET_KEY", f"{head}_API_SECRET") if env.get(n)), f"{head}_SECRET_KEY")
+    return f"{head}_API_KEY", secret, (f"{head}_PASSPHRASE" if env.get(f"{head}_PASSPHRASE") else None)
+
+
 def _prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name, exclude):
     sym = validate(venue, symbol, side)
+    key_name, secret_name, passphrase_name = _account_key_names(venue, key_name, secret_name, passphrase_name)
     env, key, generic = resolve_keys(read_env(".env"), venue, key_name, secret_name,
                                      passphrase_name, demo_name)
     conflicts, scanned = find_conflicts("strategies", read_schedules(), read_processes(),
@@ -512,12 +571,30 @@ def _outcome_unknown(ctx, e, cid):
     return wrap(e, ctx.venue, ctx.sym, cid) if wrap else None
 
 
+def _own_book(ctx):
+    """The bot's book this close is on: with --account that account's (its id is the book's key),
+    else the venue's. Raises when the book cannot be read."""
+    import lib.portfolio as pf
+    if not hasattr(pf, "book_ready"):
+        return pf.ledger_positions()
+    account = os.environ.get("BLAVE_ACCOUNT")
+    key = account if account and venue_of(account) == ctx.venue else ctx.venue
+    return pf.ledger_positions(key)
+
+
+def _own_qty(ctx, sym):
+    """The book's quantity of `sym` (what a partial close may take off it at most); 0 unreadable."""
+    try:
+        return float((_own_book(ctx).get(sym) or {}).get("qty") or 0)
+    except Exception:
+        return 0.0
+
+
 def _book_share(ctx, sym, side, size):
     """(book cost of what this close may have taken, cap kwargs for park_or_halt): the bot's
     own row on that side; no row = (0, cap 0) — the account row was the user's. A row with no
     quantity caps in cost (book_cap_cost). Raises when the book cannot be read."""
-    import lib.portfolio as pf
-    book = pf.ledger_positions(ctx.venue) if hasattr(pf, "book_ready") else pf.ledger_positions()
+    book = _own_book(ctx)
     row = book.get(sym) or {}
     if row.get("side") != side:
         return 0.0, {"book_cap": 0.0}
@@ -679,14 +756,7 @@ def run_close(ctx, dry_run=False):
                     # a canceled-with-fill close (OKX _confirm returns those): what did
                     # not fill is still open, and the bot's share of it stays in the
                     # book — reduced by what filled, at most the book's own quantity
-                    try:
-                        import lib.portfolio as _pf
-                        book = (_pf.ledger_positions(ctx.venue) if hasattr(_pf, "book_ready")
-                                else _pf.ledger_positions())
-                        own = float((book.get(sym) or {}).get("qty") or 0)
-                    except Exception:
-                        own = 0.0
-                    cut = min(float(got), own)
+                    cut = min(float(got), _own_qty(ctx, sym))
                     leg["signed_qty"] = -cut if side == "long" else cut
                     if price:
                         leg["signed_diff"] = round(leg["signed_qty"] * float(r.get("avg_price") or price), 2)
@@ -725,7 +795,7 @@ def run_close(ctx, dry_run=False):
 
 
 def _ctpro_routed(venue):
-    if not venue_traits.has(venue, "hand_wired"):
+    if not venue_traits.has(venue_of(venue), "hand_wired"):
         return False
     try:
         from lib import ctpro_route
@@ -749,7 +819,7 @@ def ctpro_close(venue, symbol, dry_run=False):
     if conflicts:
         raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
                       f"set CTPro's target again; stop them first")
-    acct = importlib.import_module(f"lib.account_{venue}")
+    acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
     env = read_env(".env")
     try:
         held = ctpro_route.account_net(acct.get_positions(env), root)
@@ -777,7 +847,7 @@ def ctpro_close(venue, symbol, dry_run=False):
         return FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
     try:
-        refresh = getattr(importlib.import_module(f"lib.order_{venue}"), "_request_snapshot_refresh", None)
+        refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
     left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh)
@@ -819,7 +889,11 @@ def main(argv=None):
     ap.add_argument("--side", required=True, choices=("long", "short"))
     add_key_args(ap)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--account", help="exchange account id on a machine with several (its keys, its book)")
     a = ap.parse_args(argv)
+    if a.account and os.environ.get("BLAVE_ACCOUNT") != a.account:
+        print("REFUSED: --account is read when the script starts (python3 manager/close_symbol.py --account …)")
+        return REFUSED
     os.chdir(ROOT)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:

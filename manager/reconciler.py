@@ -16,10 +16,40 @@ if __name__ == "__main__" and not __package__:
 import hashlib, importlib, json, logging, re, time
 from pathlib import Path
 
+# One reconciler per exchange account on a machine with several (spec multi-account-per-host v3 §4.2):
+# `--account <id>` is this process's account, set before any lib module computes its per-account paths.
+_acct_args = ([i for i, a in enumerate(sys.argv) if i and (a == "--account" or a.startswith("--account="))]
+              if __name__ == "__main__" else [])
+if _acct_args:
+    _i = _acct_args[0]
+    _acct = (sys.argv[_i].split("=", 1)[1] if "=" in sys.argv[_i]
+             else sys.argv[_i + 1] if _i + 1 < len(sys.argv) else "")
+    if len(_acct_args) > 1 or not re.match(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$", _acct):
+        sys.stderr.write(f"reconciler: --account needs one account id, got {_acct!r}\n")
+        sys.exit(2)
+    os.environ["BLAVE_ACCOUNT"] = _acct
+
 if not any(type(f).__name__ == "WorkspaceLibFinder" for f in sys.meta_path) and str(Path(__file__).parent.parent) not in sys.path:  # imported by a test; a run has the finder
     sys.path.append(str(Path(__file__).parent.parent))
 
 from lib import events, guard, venue_errors, venue_traits
+
+# half-updated workspace: an older lib/guard.py or lib/venue_traits.py (the update keeps one the user
+# edited) has neither name — one exchange account per machine then; an account's process does not run
+def _one_account_path(path, account=None):
+    if account or os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/guard.py predates exchange accounts: this account's process cannot run on it")
+    return path
+
+
+p = getattr(guard, "p", None) or _one_account_path
+def _one_account_venue_of():
+    if os.environ.get("BLAVE_ACCOUNT"):
+        raise ImportError("lib/venue_traits.py predates exchange accounts: this account's process cannot run on it")
+    return lambda v: v
+
+
+venue_of = getattr(venue_traits, "venue_of", None) or _one_account_venue_of()
 try:
     from lib.winreplace import atomic_replace
 except ImportError:  # half-updated workspace (lib/winreplace.py not landed): plain replace
@@ -57,9 +87,11 @@ UNREACHABLE_EVENT_AFTER_S = 1800  # 暫時性錯誤連續這麼久 → exchange_
 # 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
 UNREACHABLE_REPEAT_S = 7200
 UNREACHABLE_REPEAT_VENUES = frozenset({venue_traits.CAPITAL})
-ACCOUNT_GUARD_PATH = 'state/venue_account.json'  # 帳戶守門:交易所帳號 id + 待確認
-ACCOUNT_ID_READ_PATH = 'state/account_id_read.json'  # 最近一次帳號 id 讀取的結果,給平台看
-OUTAGE_PATH = 'state/reconciler_outage.json'  # 進行中的暫時性斷線(重啟後接續計時)
+ACCOUNT_GUARD_PATH = p('state/venue_account.json')  # 帳戶守門:交易所帳號 id + 待確認
+ACCOUNT_ID_READ_PATH = p('state/account_id_read.json')  # 最近一次帳號 id 讀取的結果,給平台看
+OUTAGE_PATH = p('state/reconciler_outage.json')
+KICK_PATH = p('state/execution/kick')
+LAST_RECONCILE_PATH = p('manager/last_reconcile.json')  # 進行中的暫時性斷線(重啟後接續計時)
 OUTAGE_STALE_S = 3600  # 存檔的最後一次失敗比這還舊 → 載入時丟掉(daemon 停過一陣子)
 ERROR_NOTIFY_COOLDOWN_S = 3600  # 對帳失敗通知最多每小時一則。計時是 per-process、
                                # 不分錯誤種類(一小時內換一種失敗也一樣被壓下,
@@ -249,6 +281,11 @@ def _venue_bound():
         return False
 
 
+def _account_halt_path():
+    account = os.environ.get('BLAVE_ACCOUNT')
+    return guard.account_halt_path(account) if account else None
+
+
 def _active_state_mtimes():
     """{strategy: state.json mtime} for funded strategies, plus the config
     itself — a reconcile is due when a SIGNAL moved or when the user changed
@@ -260,11 +297,12 @@ def _active_state_mtimes():
         mtimes['__config__'] = os.path.getmtime(cfg_path)
     # HALT tripping/clearing must also trigger a round: 啟動下單 clears the
     # flag and the user expects orders within seconds, not at the next tick.
-    halt_path = 'state/HALT'
-    mtimes['__halt__'] = os.path.getmtime(halt_path) if os.path.exists(halt_path) else 0
+    # an account's own pause too (lib/guard two layers): its 啟動 must start a round the same way
+    for key, halt_path in (('__halt__', guard.HALT_PATH), ('__halt_account__', _account_halt_path())):
+        mtimes[key] = os.path.getmtime(halt_path) if halt_path and os.path.exists(halt_path) else 0
     # an async execution (TWAP/custom, lib.execute) touches this on completion
     # so the residual gap converges within one poll, not the 5-min heartbeat
-    kick_path = 'state/execution/kick'
+    kick_path = KICK_PATH
     mtimes['__execution__'] = os.path.getmtime(kick_path) if os.path.exists(kick_path) else 0
     for name, amt in strategy_amounts().items():
         if amt <= 0:
@@ -830,7 +868,6 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     lib/order_okx.py, lib/order_bingx.py's _floor_to_step) — that
     "never risk more than intended" convention is untouched by this fix."""
     import math
-    from dotenv import dotenv_values
     from lib.order_capital import place_futures_market_order
 
     spec = _CAPITAL_FUTURES_SPEC.get(str(symbol).upper())
@@ -894,7 +931,7 @@ def _capital_place_order(symbol, signed_diff, asset_spec=None, reduce_only=False
     except Exception as e:  # a close still goes; a 'sent' below then parks with no baseline
         logging.warning(f"[reconciler/capital] {root}: account read for the park baseline failed ({e})")
         base = None
-    env = dotenv_values()
+    env = _dotenv_env()
     # the Read-Your-Writes mark is written by the order lib, around the send
     try:
         result = place_futures_market_order(env, spec['capital_symbol'], action, lots, intent)
@@ -2551,7 +2588,7 @@ _HAND_WIRED = {venue_traits.CAPITAL: (_capital_get_positions, _capital_place_ord
                venue_traits.PRESIDENT: (_president_get_positions, _president_place_order)}
 # getattr: a half-updated workspace's venue_traits has no SINOPAC (nor the trait)
 _SINOPAC_ID = getattr(venue_traits, 'SINOPAC', None)
-if venue_traits.has(_SINOPAC_ID, 'hand_wired'):  # on with the futures gate flip
+if venue_traits.has(venue_of(_SINOPAC_ID), 'hand_wired'):  # on with the futures gate flip
     _HAND_WIRED[_SINOPAC_ID] = (_sinopac_get_positions, _sinopac_place_order)
 # their reads take claim=True
 _CLAIMS = (venue_traits.CAPITAL, venue_traits.PRESIDENT, _SINOPAC_ID)
@@ -2566,7 +2603,7 @@ def _president_credentials_ready():
 
 
 def _hand_wired_impl(venue):
-    impl = _HAND_WIRED.get(venue)
+    impl = _HAND_WIRED.get(venue_of(venue))
     if impl is None:
         # never fall through to the crypto auto-wire with a TW broker's lots
         raise RuntimeError(f"{venue}: marked hand_wired in lib/venue_traits.py but the "
@@ -2608,7 +2645,7 @@ def get_positions():
     hand_wired = _hand_wired_routed()
     if hand_wired:
         read = _hand_wired_impl(hand_wired)[0]
-        return read(claim=True) if _claim_parked and hand_wired in _CLAIMS else read()
+        return read(claim=True) if _claim_parked and venue_of(hand_wired) in _CLAIMS else read()
     from lib.venue_wiring import auto_get_positions
     return auto_get_positions()
 
@@ -2723,13 +2760,13 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
     _progress()
     if _TEST_HANG_S is not None and _test_hang_park(symbol):
         return False
-    if venue_traits.has(exchange, 'hand_wired') and exchange in _dormant_venues():
+    if venue_traits.has(venue_of(exchange), 'hand_wired') and venue_of(exchange) in _dormant_venues():
         # keys from before the venue's own bind (永豐's odd-lot era): nothing reads it, so nothing
         # is sent to it either (= lib.venue_wiring.hand_wired_venue)
         logging.warning(f"[reconciler] {symbol}: {exchange} was never bound for trading here — not sent")
         return False
     try:
-        if venue_traits.has(exchange, 'hand_wired'):
+        if venue_traits.has(venue_of(exchange), 'hand_wired'):
             return _hand_wired_impl(exchange)[1](symbol, signed_diff, asset_spec=asset_spec,
                                                  reduce_only=reduce_only)
         from lib.execute import dispatch_order
@@ -2772,6 +2809,13 @@ def _read_env():
     return read_env()
 
 
+def _book_key(venue):
+    """The key `venue`'s book has in the seed (lib.portfolio.book_venue): this process's exchange
+    account when it is one of `venue`'s — the legacy account's id is the venue id itself."""
+    account = os.environ.get('BLAVE_ACCOUNT')
+    return account if venue and account and venue_of(account) == venue else venue
+
+
 def _current_venue():
     """Venue id for classification, events and the account guard. Resolved
     only on failure / guard rounds: detect_venue logs a WARNING per call on a
@@ -2804,9 +2848,9 @@ def _classify(venue, exc):
     fn = None
     if venue:
         try:
-            fn = getattr(importlib.import_module(f"lib.account_{venue}"), 'classify', None)
+            fn = getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), 'classify', None)
         except ImportError as e:
-            logging.warning(f"[reconciler] lib.account_{venue} unavailable for classify ({e})")
+            logging.warning(f"[reconciler] lib.account_{venue_of(venue)} unavailable for classify ({e})")
     try:
         # a lib without venue_errors (partial update) answers None → the floor
         return (fn(exc) if fn else None) or venue_errors.classify(exc)
@@ -2844,7 +2888,8 @@ def _halt(reason, message, retrip=False, notify=True):
 
 
 def _sync_halt_flag(halt_mtime):
-    """Called every poll with state/HALT's mtime (0 = absent). trip_halt in
+    """Called every poll with the mtime of the HALT that stands (state/HALT, else this account's;
+    0 = neither). trip_halt in
     THIS process also sets guard's in-memory flag, and the web resume clears
     only the file (it runs in the command listener) — so once the file this
     process saw is gone, drop our copy too, or 啟動下單 on a live daemon
@@ -2941,7 +2986,7 @@ def _on_read_failure(venue, exc, kind, now):
                         f"the outage) — round skipped: {exc}")
         # not while halted: that event tells the user trading resumes by itself
         due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
-            _outage['announced'] and venue in UNREACHABLE_REPEAT_VENUES
+            _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
             and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
         if due and not guard.halted():
             _outage.update(announced=True, venue=venue, announced_at=now)
@@ -3042,7 +3087,7 @@ def _last_actual():
     """The previous round's actual: reconcile() writes it before placing and a
     skipped round never reaches that write, so this is the last GOOD read."""
     try:
-        return load_json('manager/last_reconcile.json').get('actual') or {}
+        return load_json(LAST_RECONCILE_PATH).get('actual') or {}
     except (OSError, ValueError, AttributeError):
         return {}
 
@@ -3220,14 +3265,24 @@ def _president_login_stopped():
 _cap_stop_noted_round = None
 
 
+def _dotenv_env():
+    """python-dotenv's .env through lib.accounts.read; a half-updated workspace whose lib has no
+    lib/accounts.py yet reads it through the old venue_wiring.read_env."""
+    try:
+        from lib.accounts import read
+    except ImportError:
+        from lib.venue_wiring import read_env
+        return read_env()
+    return read(dotenv=True)
+
+
 def _capital_login_stopped():
     """True while 群益 answered 300/307 to this machine's credentials. One audit line per round.
     Not a failed read: counting it would HALT the whole machine three rounds later."""
     global _cap_stop_noted_round
     try:
-        from dotenv import dotenv_values
-        from lib import capital_vault
-        code = capital_vault.stopped(dotenv_values())
+        from lib import accounts, capital_vault
+        code = capital_vault.stopped(accounts.read(dotenv=True))
     except Exception:
         return False
     if code and _cap_stop_noted_round != _round_no:
@@ -3328,7 +3383,7 @@ def _get_positions_read(now=None):
     if venue:
         from lib import portfolio as _pf
         try:
-            verdict, detail = _pf.book_account_check(env, venue, account=account)
+            verdict, detail = _pf.book_account_check(env, _book_key(venue), account=account)
         except Exception as e:
             verdict, detail = 'unreadable', (f"{venue} book account check failed "
                                              f"({type(e).__name__}: {e})")
@@ -3487,7 +3542,7 @@ import atexit as _atexit  # noqa: E402
 _atexit.register(_tg_flush)
 
 
-HEARTBEAT_PATH = Path('state/heartbeat/reconciler')
+HEARTBEAT_PATH = Path(p('state/heartbeat/reconciler'))
 # lib/guard.RESTART_STOP_PATH: written by the runtime when the machine rebooted
 # while trading, removed by 啟動下單. While it exists this daemon runs no round,
 # so it places no order, closes and stops included (Wei 2026-09-22: a reboot is
@@ -3501,7 +3556,7 @@ _restart_stop_logged = False
 # Touched with the heartbeat every round, by this gated version only: the
 # runtime's proof that the RUNNING process honours RESTART_STOP_PATH (a new
 # reconciler.py on disk says nothing about an old process still running).
-GATED_MARKER_PATH = Path('state/heartbeat/reconciler.gated')
+GATED_MARKER_PATH = Path(p('state/heartbeat/reconciler.gated'))
 
 # One reconciler per workspace, whoever started it (systemd, tmux, NSSM, the
 # desktop app, a hand run): two would each place the same diff — every order
@@ -3509,15 +3564,90 @@ GATED_MARKER_PATH = Path('state/heartbeat/reconciler.gated')
 # resting chase orders. The lock lives exactly as long as the process (the OS
 # drops it on any exit, SIGKILL included), so a crash leaves nothing stale.
 # DUPLICATE_EXIT tells the watchdog wrappers to retry quietly, not alert.
-SINGLETON_PATH = 'state/reconciler.pid'
+SINGLETON_PATH = p('state/reconciler.pid')
 DUPLICATE_EXIT = 75
+
+# A machine with several exchange accounts runs one reconciler per account (BLAVE_ACCOUNT). One
+# started without it would trade every account's summed amounts on whichever key it found
+# (spec multi-account-per-host v3 §3.5), so it exits before its first read with its own code: the
+# watchdog wrappers say why and retry slowly. ACCOUNT_MISSING_PATH says so while it lasts
+# ({reason: "unset", accounts}); runtime/portfolio_reporter turns it into one accounts_runtime_missing event.
+ACCOUNT_MISSING_EXIT = 78
+ACCOUNT_MISSING_PATH = 'state/accounts_runtime_missing'
+
+
+def _missing_marker_is_ours():
+    """The marker is a reconciler's (reason `unset`; `{at}` from before the reason). The watchdog's
+    (`runtime`: no handshake; `venue`: an account a hand edit of .env added gets no reconciler — an
+    unreadable one is taken as the watchdog's) is the watchdog's to clear: an account's reconciler
+    restarting meanwhile must not end its notice (the reporter would send it again)."""
+    try:
+        doc = load_json(ACCOUNT_MISSING_PATH)
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return isinstance(doc, dict) and doc.get('reason') in (None, 'unset')
+
+
+def _account_missing():
+    """True = this reconciler must not start: several accounts here and BLAVE_ACCOUNT not set."""
+    try:
+        from lib import accounts
+    except ImportError:  # half-updated workspace: an old lib has one account per machine
+        return False
+    multi = accounts.multi_account()
+    if accounts.current() or not multi:
+        if not multi or _missing_marker_is_ours():
+            try:
+                os.remove(ACCOUNT_MISSING_PATH)
+            except OSError:
+                pass
+        return False
+    logging.error("[reconciler] this machine has several exchange accounts and this reconciler "
+                  "was started for none (BLAVE_ACCOUNT) — exiting before any read or order")
+    try:
+        os.makedirs(os.path.dirname(ACCOUNT_MISSING_PATH), exist_ok=True)
+        try:
+            ids = sorted(a for a, r in accounts.accounts().items() if r.get('bound'))
+        except Exception:
+            ids = []
+        tmp = f"{ACCOUNT_MISSING_PATH}.{os.getpid()}.tmp"   # whole or not at all: the reporter reads it any time
+        try:
+            with open(tmp, 'w') as f:
+                json.dump({'at': time.time(), 'reason': 'unset', 'accounts': ids}, f)
+            atomic_replace(tmp, ACCOUNT_MISSING_PATH)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+    except OSError as e:
+        logging.warning(f"[reconciler] {ACCOUNT_MISSING_PATH} not written: {e}")
+    return True
+
+
+def _accounts_appeared():
+    """Every round, before it reads or orders: a reconciler started for no account (a machine with one)
+    while the machine has since got a second account (spec §3.5: it would trade every account's summed
+    amounts with the original account's key, and the added account would have no reconciler). True =
+    exit ACCOUNT_MISSING_EXIT now; the watchdog's one-account loop then starts one reconciler per account.
+    No marker: this is an account just added, not a runtime that cannot run accounts (the start check)."""
+    try:
+        from lib import accounts
+    except ImportError:
+        return False
+    if accounts.current() or not accounts.multi_account():
+        return False
+    logging.warning("[reconciler] a second exchange account was added — exiting so the watchdog starts "
+                    "one reconciler per account")
+    return True
+
 
 # Present exactly while reconcile() runs — the synchronous order legs live
 # inside that call and leave no in-flight marker (only TWAP/chase do). Read by
 # manager/update_workspace.py trading_busy() so a workspace update never
 # restarts this process between a leg and its fill. Cleared at startup too: a
 # process that died mid-round would otherwise leave a marker nobody removes.
-ROUND_MARKER_PATH = Path('state/execution/round')
+ROUND_MARKER_PATH = Path(p('state/execution/round'))
 
 
 # A poll sleep that returns far later than asked = this computer was asleep (a closed laptop on the
@@ -3578,7 +3708,7 @@ def _round_marker(on):
 # cut mid-leg, so while the hold exists no round is started. A hold older than
 # UPDATE_HOLD_STALE_S is a script that died without cleaning up: ignored and
 # removed, never a permanent stop.
-UPDATE_HOLD_PATH = Path('state/execution/hold')
+UPDATE_HOLD_PATH = Path(p('state/execution/hold'))
 UPDATE_HOLD_STALE_S = 900  # the script waits --wait-busy 600 at most, plus the copy
 _hold_logged = False
 
@@ -3680,8 +3810,8 @@ def _hold_singleton():
 # Touched at the top of every loop, around the startup sweep/reap, around every order leg, every
 # position read and every venue-minimum lookup. Not the heartbeat: GATED_MARKER must stay in step
 # with that one.
-PROGRESS_PATH = Path('state/heartbeat/reconciler_progress')
-HANG_KILL_PATH = Path('state/execution/hang_kill.json')  # = runtime/hang_watch.RECORD
+PROGRESS_PATH = Path(p('state/heartbeat/reconciler_progress'))
+HANG_KILL_PATH = Path(p('state/execution/hang_kill.json'))  # = runtime/hang_watch.RECORD
 HANG_RECORD_FRESH_S = 900
 _progress_on = False
 _progress_err_logged = False
@@ -3803,7 +3933,7 @@ def _startup_reap(now=None):
 # gap on a machine with real money at stake is told once (machine_woke).
 WAKE_HOLD_MAX_S = 180
 WAKE_NOTIFY_MIN_S = 1800
-WAKE_PATH = Path('state/execution/wake.json')
+WAKE_PATH = Path(p('state/execution/wake.json'))
 _poll_gap = None
 _loop_clock = None
 _wake_until = None
@@ -3850,7 +3980,7 @@ def _real_money_at_stake(cfg):
     if any(v != 'paper' for v in _funded(cfg).values()):
         return True
     try:
-        snap = load_json('manager/last_reconcile.json')
+        snap = load_json(LAST_RECONCILE_PATH)
     except (OSError, ValueError):
         return False
     target = (snap.get('target') or {}) if isinstance(snap, dict) else {}
@@ -3928,6 +4058,8 @@ if __name__ == '__main__':
     # lib/guard must not hold the turn order lock for this process's whole life
     os.environ.pop("BLAVE_TURN_INTERRUPT_FILE", None)
     os.environ.pop("BLAVE_TURN_PID", None)
+    if _account_missing():
+        sys.exit(ACCOUNT_MISSING_EXIT)
     _singleton_fd = _hold_singleton()
     if _singleton_fd is None:
         logging.warning(f"[reconciler] another reconciler holds {SINGLETON_PATH} — "
@@ -3990,6 +4122,8 @@ if __name__ == '__main__':
             logging.warning("[reconciler] 群益 refused further logins in this process (9997) — "
                             "exiting for a fresh reconciler")
             sys.exit(CAPITAL_RESTART_EXIT)
+        if _accounts_appeared():
+            sys.exit(ACCOUNT_MISSING_EXIT)
         # heartbeat for manager/healthcheck.py — a stale file means this daemon died.
         # Touched BEFORE the idle gate below on purpose: an idling daemon is alive
         # and healthy, and must not look dead to the healthcheck.
@@ -4043,7 +4177,7 @@ if __name__ == '__main__':
             logging.error(f"[reconciler] state scan failed: {e}")
             _poll_sleep()
             continue
-        _sync_halt_flag(current_mtimes.get('__halt__', 0))
+        _sync_halt_flag(current_mtimes.get('__halt__', 0) or current_mtimes.get('__halt_account__', 0))
         changed = [k for k in current_mtimes if current_mtimes[k] != last_mtimes.get(k)]
         heartbeat_due = time.time() - last_reconcile_at > RECONCILE_EVERY_S
         wake_due = _entry_wake_at is not None and time.time() >= _entry_wake_at

@@ -40,8 +40,13 @@ except ImportError:  # half-updated workspace
         with open(path, **open_kw) as f:
             return json.load(f)
 
-PATH = "state/order_unconfirmed.json"
-LOCK_PATH = "state/order_unconfirmed.lock"
+try:
+    from lib.accounts import p
+except ImportError:  # half-updated workspace (lib/accounts.py not landed): lib.guard's copy of the rule
+    from lib.guard import p
+
+PATH = p("state/order_unconfirmed.json")
+LOCK_PATH = p("state/order_unconfirmed.lock")
 REMIND_AFTER_S = 3600
 REMIND_EVERY_S = 86400
 # how long a reconciler / agent call waits for the park lock (a 全部平倉 holds it for its whole

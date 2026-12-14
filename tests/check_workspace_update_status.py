@@ -190,7 +190,7 @@ try:
     check(execute._INFLIGHT_DIR == uw.INFLIGHT_DIR,
           "the in-flight folder is lib/execute's own string (the script never imports the workspace)")
     rec_src = read(os.path.join(ROOT, "manager", "reconciler.py"))
-    check(f"ROUND_MARKER_PATH = Path('{uw.ROUND_MARKER}')" in rec_src,
+    check(f"ROUND_MARKER_PATH = Path(p('{uw.ROUND_MARKER}'))" in rec_src,
           "the round marker path is manager/reconciler's own string")
 
     # ── 2. the reconciler's round marker
@@ -324,7 +324,7 @@ try:
 
     # ── 8. the update hold: on disk from before the copy until after the restart, gone however the run ends
     check(uw.UPDATE_HOLD == "state/execution/hold"
-          and f"UPDATE_HOLD_PATH = Path('{uw.UPDATE_HOLD}')" in rec_src,
+          and f"UPDATE_HOLD_PATH = Path(p('{uw.UPDATE_HOLD}'))" in rec_src,
           "the hold path is manager/reconciler's own string")
     ws8 = make_workspace(repo, v1)
     uw8 = load_script(repo)

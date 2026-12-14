@@ -85,6 +85,13 @@ Notify (Get-Msg 'watchdog_started' '✅ Auto-trading started')
 while ($true) {
     python manager\reconciler.py
     $ExitCode = $LASTEXITCODE
+    if ($ExitCode -eq 78) {
+        # reconciler.py ACCOUNT_MISSING_EXIT: several exchange accounts, none given to this reconciler
+        Write-Output 'several exchange accounts on this machine and no BLAVE_ACCOUNT for this reconciler - not trading; retrying in 60s'
+        # its marker (state\accounts_runtime_missing, reason unset) goes out as accounts_runtime_missing - the user's one notice
+        Start-Sleep -Seconds 60
+        continue
+    }
     if ($ExitCode -eq 75) {
         # reconciler.py DUPLICATE_EXIT: another reconciler already runs here
         Write-Output 'another reconciler is running - retrying in 10s'

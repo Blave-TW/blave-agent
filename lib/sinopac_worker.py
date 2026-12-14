@@ -899,7 +899,8 @@ def execute(api, acct, req, simulation, timeout=None):
             if fields["intent"] == "reduce" and req.get("close_all_pass") is True:
                 passes.enter_context(guard.close_all_relay(fields["symbol"], "sinopac_worker"))
             guard.check_restart_stop(fields["intent"], fields)
-        guard.check_account_hold("sinopac", fields["intent"], fields)
+            # this worker runs for no account: the 永豐 account's own HALT and hold (⑱), inside the user's passes
+            guard.check_hand_wired_account(venue_traits.SINOPAC, fields["intent"], fields)
         if fields["intent"] == "entry":
             _check_entry_hold(fields)
         tag = req.get("client_tag")
@@ -1232,10 +1233,15 @@ def next_announce_at(since, announced_at):
     return announced_at + UNREACHABLE_REPEAT_S
 
 
+def _halted():
+    """HALT for this machine's 永豐 account: state/HALT, or its own (the worker runs for no account)."""
+    return guard.hand_wired_halted(venue_traits.SINOPAC)
+
+
 def _announce_if_due(st, now):
     """exchange_unreachable for this streak when due (never while HALT is set); the time it went
     out is kept in st and on disk, so a restart does not send it twice."""
-    if not announce_due(st["since"], st["announced_at"], now) or guard.halted():
+    if not announce_due(st["since"], st["announced_at"], now) or _halted():
         return
     events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60), code="login")
     st["announced_at"] = now
@@ -1342,7 +1348,7 @@ def _login_with_retry(c, bound_key=None, streak=None):
             if not retryable(e):
                 _login_stopped(err, _login_reason(e))
             now = time.time()
-            if announce_due(st["since"], st["announced_at"], now) and not guard.halted():
+            if announce_due(st["since"], st["announced_at"], now) and not _halted():
                 events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60),
                             code="login")
                 st["announced_at"] = now
@@ -1662,7 +1668,7 @@ def _serve(c=None):
 
 def _announce_outage(outage, now):
     """exchange_unreachable for an account unreadable since outage['since'] (never under HALT)."""
-    if not announce_due(outage["since"], outage["announced_at"], now) or guard.halted():
+    if not announce_due(outage["since"], outage["announced_at"], now) or _halted():
         return
     events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - outage["since"]) // 60),
                 code="session")

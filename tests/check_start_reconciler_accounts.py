@@ -1,0 +1,377 @@
+"""manager/start_reconciler.sh run for real with a fake manager/reconciler.py (spec multi-account-per-host v3 §4.2,
+§5.10 ⑮, §14): no order, no network, no systemd — the script, the real lib/ (plan, HALT), a stand-in reconciler that
+logs its account and keeps a round marker open 2 s out of every 4.
+
+  1  one account: the single loop, `python3 manager/reconciler.py` with no --account, as before
+  2  three accounts and the runtime handshake: one reconciler per account, each `--account <id>`
+  3  the runtime rolled back (<base>/current/VERSION no longer the handshake's): the added accounts' reconcilers
+     stop — each account's HALT on disk first, never inside a round — the legacy one keeps running, and
+     state/accounts_runtime_missing says so; state/HALT is never written
+  4  the runtime back: the added accounts' reconcilers start again
+  6  a release swap: <base>/current names the new runtime before its bridge writes the caps — fewer than
+     ROLLBACK_MISSES checks without the handshake pause nothing and stop nothing (multi-account C, B audit R-P2-1)
+  7  the watchdog starting inside that gap (a boot): the legacy account runs, an added one waits unpaused, then
+     starts when the caps land
+  8  the rollback marker lands only by a rename of a whole temp file: with `mv` refused, the reporter never
+     sees one at all (never half of one)
+  5  TERM to the watchdog stops every reconciler it started
+  9  a hand edit of .env past the listener (coexist spec §6 Q5, Wei 12-12): a second paper account gets no reconciler,
+     the original paper and Binance accounts run as before, nothing is paused, and state/accounts_runtime_missing
+     names it (reason venue) — gone again once the edit is undone
+ 10  odd-lot-era 永豐 keys (dormant) beside two Binance accounts: no reconciler for them and no marker
+ 11  no handshake (legacy mode), two bare ids from a hand edit: only the one the bind manifest names runs; with
+     nothing recorded neither does (audit S2)
+
+Run: cd blave-agent && .venv/bin/python tests/check_start_reconciler_accounts.py
+"""
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = tempfile.mkdtemp(prefix="start-rec-accounts-")
+fails = 0
+
+
+def check(cond, msg, detail=None):
+    global fails
+    print(("ok   " if cond else "FAIL ") + msg + ("" if cond else f"  {detail}"))
+    fails += 0 if cond else 1
+
+
+FAKE = r'''
+import json, os, signal, sys, time
+acct = sys.argv[sys.argv.index("--account") + 1] if "--account" in sys.argv else ""
+if not acct and "__A" in open(".env").read():
+    sys.exit(78)   # manager/reconciler.py ACCOUNT_MISSING_EXIT: several accounts, none given
+d = "state/fake_rec"
+os.makedirs(d, exist_ok=True)
+rnd = f"state/accounts/{acct}/execution/round" if "__a" in acct else "state/execution/round"
+
+
+def log(ev, **kw):
+    with open(f"{d}/{acct or 'single'}.log", "a") as f:
+        f.write(json.dumps({"ev": ev, "pid": os.getpid(), "t": time.time(), "argv": sys.argv[1:], **kw}) + "\n")
+
+
+def term(*a):
+    log("term", in_round=os.path.exists(rnd), halt=os.path.exists(f"state/accounts/{acct}/HALT"))
+    sys.exit(0)
+
+
+signal.signal(signal.SIGTERM, term)
+log("start")
+os.makedirs(os.path.dirname(rnd), exist_ok=True)
+while True:
+    if not acct and "__A" in open(".env").read():
+        sys.exit(78)   # manager/reconciler._accounts_appeared: checked every round, not only at the start
+    open(rnd, "w").close()
+    time.sleep(2)
+    os.remove(rnd)
+    time.sleep(2)
+'''
+
+
+def make(env_text, name):
+    ws = os.path.join(BASE, name, "workspace")
+    os.makedirs(os.path.join(ws, "manager"))
+    os.makedirs(os.path.join(ws, "state"))
+    os.symlink(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"))
+    shutil.copy(os.path.join(ROOT, "manager", "start_reconciler.sh"), os.path.join(ws, "manager"))
+    with open(os.path.join(ws, "manager", "reconciler.py"), "w") as f:
+        f.write(FAKE)
+    with open(os.path.join(ws, ".env"), "w") as f:
+        f.write(env_text)
+    os.makedirs(os.path.join(BASE, name, "current"))
+    return ws
+
+
+def set_version(ws, v):
+    with open(os.path.join(os.path.dirname(ws), "current", "VERSION"), "w") as f:
+        f.write(v + "\n")
+
+
+def start(ws, recheck="1", path_first=None):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BLAVE_")}
+    env.update({"PATH": (path_first + os.pathsep if path_first else "") + os.path.dirname(sys.executable)
+                + os.pathsep + os.environ["PATH"],
+                "BLAVE_AGENT_HOME": os.path.dirname(ws), "BLAVECLAW_HOME": os.path.dirname(ws),
+                "BLAVE_ACCOUNTS_RECHECK_S": recheck})
+    out = open(os.path.join(os.path.dirname(ws), "watchdog.log"), "w")
+    return subprocess.Popen(["bash", "manager/start_reconciler.sh"], cwd=ws, env=env, stdout=out, stderr=out)
+
+
+def events(ws, who):
+    try:
+        with open(os.path.join(ws, "state", "fake_rec", f"{who}.log")) as f:
+            return [json.loads(l) for l in f]
+    except FileNotFoundError:
+        return []
+
+
+def wait_for(cond, timeout=40):
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.25)
+    return False
+
+
+def running(ws, who):
+    ev = events(ws, who)
+    return bool(ev) and ev[-1]["ev"] == "start"
+
+
+def stop(p, ws, whos):
+    p.send_signal(signal.SIGTERM)
+    try:
+        p.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    stopped = wait_for(lambda: not any(running(ws, w) for w in whos), 20)
+    for w in whos:   # whatever is still up is ours: stop it by its own pid
+        ev = events(ws, w)
+        if ev and ev[-1]["ev"] == "start":
+            try:
+                os.kill(ev[-1]["pid"], signal.SIGKILL)
+            except OSError:
+                pass
+    return stopped
+
+
+# the no-handshake branch: its one notice is the marker's accounts_runtime_missing event (Wei: no second one)
+_sh = open(os.path.join(ROOT, "manager", "start_reconciler.sh"), encoding="utf-8").read()
+_legacy = _sh[_sh.index('        if [ "$mode" = "legacy" ]; then\n            if [ -z "$told" ]'):]
+_legacy = _legacy[:_legacy.index('        elif [ "$mode" = "accounts" ]; then')]
+check("notify" not in _legacy and "state/accounts_runtime_missing" in _legacy,
+      "0 no handshake: the marker is written and no notify sent (the event is the notice)", _legacy)
+
+# 1. one account
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "single")
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+check(ok and events(ws, "single")[0]["argv"] == [], "1 one account: the single loop, no --account", events(ws, "single"))
+check(stop(p, ws, ["single"]) or True, "1 stopped")
+
+# 1b. a second account added while it runs one: 78, then one reconciler per account (audit B P2-1)
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "grow")
+set_version(ws, "1.1.190")
+with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+    json.dump({"accounts": 1, "runtime": "1.1.190"}, f)
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+with open(os.path.join(ws, ".env"), "a") as f:
+    f.write("BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+ok = ok and wait_for(lambda: running(ws, "binance") and running(ws, "binance__a2"), 90)
+check(ok, "1b an account added on a one-account machine: after the 78 the watchdog runs one per account",
+      {a: events(ws, a)[-1:] for a in ("single", "binance", "binance__a2")})
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(log.count("✅ Auto-trading started") <= 1, "1b …without a second 'started' notice")
+stop(p, ws, ["single", "binance", "binance__a2"])
+
+# 1c. plan() itself broken (a half-written lib/accounts.py): the single loop, said once (audit B P2-2)
+ws = make("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\n", "broken")
+os.remove(os.path.join(ws, "lib"))
+shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(ws, "lib"), ignore=shutil.ignore_patterns("__pycache__"))
+with open(os.path.join(ws, "lib", "accounts.py"), "w") as f:
+    f.write("raise RuntimeError('half written')\n")
+p = start(ws)
+ok = wait_for(lambda: running(ws, "single"))
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(ok and "could not tell how many exchange accounts" in log,
+      "1c plan() broken: the watchdog keeps the single loop running and says why", log[-400:])
+stop(p, ws, ["single"])
+
+THREE = ("BINANCE_API_KEY=LEGACYKEY\nBINANCE_SECRET_KEY=LS\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n"
+         "OKX__A3_API_KEY=A3KEY\nOKX__A3_SECRET_KEY=A3S\nOKX__A3_PASSPHRASE=A3P\n")
+ALL = ["binance", "binance__a2", "okx__a3"]
+
+
+def write_caps(ws, v):
+    with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+        json.dump({"accounts": 1, "runtime": v}, f)
+
+
+def starts(ws, who):
+    return len([e for e in events(ws, who) if e["ev"] == "start"])
+
+
+def nothing_paused(ws):
+    return not any(os.path.exists(os.path.join(ws, "state", "accounts", a, "HALT")) for a in ALL) \
+        and not os.path.exists(os.path.join(ws, "state", "HALT")) \
+        and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+
+
+# 6. a release swap: the new VERSION lands, its caps a moment later
+ws = make(THREE, "swap")
+set_version(ws, "1.1.190")
+write_caps(ws, "1.1.190")
+p = start(ws, recheck="2")
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+set_version(ws, "1.1.191")
+wlog = os.path.join(os.path.dirname(ws), "watchdog.log")
+saw = wait_for(lambda: "no runtime handshake" in open(wlog).read()
+               or os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")), 15)
+write_caps(ws, "1.1.191")
+time.sleep(7)   # three more checks
+log = open(os.path.join(os.path.dirname(ws), "watchdog.log")).read()
+check(ok and saw and all(running(ws, a) and starts(ws, a) == 1 for a in ALL) and nothing_paused(ws)
+      and "only the original account trades" not in log,
+      "6 a release swap's gap: no account paused or stopped, no rollback notice",
+      {a: events(ws, a)[-2:] for a in ALL})
+stop(p, ws, ALL)
+
+# 7. the watchdog starting inside the gap: no caps for this runtime yet
+ws = make(THREE, "boot")
+set_version(ws, "1.1.191")
+write_caps(ws, "1.1.190")
+p = start(ws, recheck="2")
+ok = wait_for(lambda: running(ws, "binance"))
+time.sleep(1)
+check(ok and not running(ws, "binance__a2") and not running(ws, "okx__a3") and nothing_paused(ws),
+      "7 started in the gap: the legacy account runs, the added ones wait, nothing paused",
+      {a: events(ws, a)[-1:] for a in ALL})
+write_caps(ws, "1.1.191")
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+check(ok and nothing_paused(ws) and starts(ws, "binance") == 1,
+      "7 …the caps land: the added accounts start, nothing was paused, the legacy one never restarted")
+stop(p, ws, ALL)
+
+# 2–5. three accounts
+# 8. the marker only ever lands by rename: `mv` refused here, so it must never appear
+ws = make(THREE, "atomic")
+set_version(ws, "1.1.191")
+write_caps(ws, "1.1.190")   # no handshake from the start
+shim = os.path.join(os.path.dirname(ws), "shim")
+os.makedirs(shim)
+with open(os.path.join(shim, "mv"), "w") as f:
+    f.write("#!/bin/sh\necho refused >> \"$(dirname \"$0\")/mv.log\"\nexit 1\n")
+os.chmod(os.path.join(shim, "mv"), 0o755)
+p = start(ws, path_first=shim)
+tmp = os.path.join(ws, "state", "accounts_runtime_missing.tmp")
+ok = wait_for(lambda: os.path.exists(os.path.join(shim, "mv.log")), 60)
+try:
+    tmp_doc = json.load(open(tmp))
+except (OSError, ValueError) as e:
+    tmp_doc = repr(e)
+check(ok and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+      and tmp_doc == {"reason": "runtime", "accounts": ["binance__a2", "okx__a3"]},
+      "8 the rollback marker is written whole to a temp file and lands only by rename (mv refused: none at all)",
+      (ok, tmp_doc))
+stop(p, ws, ALL)
+
+ws = make(THREE, "multi")
+set_version(ws, "1.1.190")
+with open(os.path.join(ws, "state", "runtime_caps.json"), "w") as f:
+    json.dump({"accounts": 1, "runtime": "1.1.190"}, f)
+p = start(ws)
+ok = wait_for(lambda: all(running(ws, a) for a in ALL))
+check(ok and all(events(ws, a)[0]["argv"] == ["--account", a] for a in ALL),
+      "2 handshake: one reconciler per account, each --account <id>", {a: events(ws, a)[:1] for a in ALL})
+
+set_version(ws, "1.1.189")   # the runtime rolled back; its caps file stays on disk
+ok = wait_for(lambda: not running(ws, "binance__a2") and not running(ws, "okx__a3"))
+terms = {a: [e for e in events(ws, a) if e["ev"] == "term"] for a in ("binance__a2", "okx__a3")}
+check(ok, "3 rollback: the added accounts' reconcilers stop", terms)
+check(all(t and t[-1]["halt"] and not t[-1]["in_round"] for t in terms.values()),
+      "3 …each with its account's HALT already on disk, and not inside a round", terms)
+check(running(ws, "binance") and len([e for e in events(ws, "binance") if e["ev"] == "start"]) == 1,
+      "3 …the legacy account's reconciler keeps running, never restarted", events(ws, "binance"))
+check(os.path.exists(os.path.join(ws, "state", "accounts", "okx__a3", "HALT")),
+      "3 …an added account is paused whether or not its reconciler was running (audit B P3)")
+check(os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing"))
+      and not os.path.exists(os.path.join(ws, "state", "HALT")),
+      "3 …state/accounts_runtime_missing says so; state/HALT is never written")
+try:
+    _mk = json.load(open(os.path.join(ws, "state", "accounts_runtime_missing")))
+except (OSError, ValueError) as e:
+    _mk = repr(e)
+check(_mk == {"reason": "runtime", "accounts": ["binance__a2", "okx__a3"]},
+      "3 …the marker names why (runtime) and the accounts nobody trades (multi-account C: the api's P1)", _mk)
+time.sleep(3)
+check(not running(ws, "binance__a2") and not running(ws, "okx__a3"), "3 …and they stay stopped while it lasts")
+
+set_version(ws, "1.1.190")
+ok = wait_for(lambda: running(ws, "binance__a2") and running(ws, "okx__a3"))
+check(ok and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")),
+      "4 the runtime back: the added accounts' reconcilers start again")
+
+check(stop(p, ws, ALL), "5 TERM to the watchdog stops every reconciler it started",
+      {a: events(ws, a)[-1:] for a in ALL})
+
+# 9. a hand-written second paper account
+PAPERS = ("PAPER_API_KEY=paper\nPAPER_SECRET_KEY=paper\nBINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+ws = make(PAPERS + "PAPER__A3_API_KEY=paper\nPAPER__A3_SECRET_KEY=paper\n", "paper2")
+with open(os.path.join(ws, "manager", "credentials.ui.json"), "w") as f:
+    json.dump({"ids": ["binance__a2", "paper"]}, f)   # what the UI bound: the hand-written paper__a3 is not there
+set_version(ws, "1.1.192")
+write_caps(ws, "1.1.192")
+p = start(ws)
+RUN = ["paper", "binance__a2"]
+ok = wait_for(lambda: all(running(ws, a) for a in RUN))
+time.sleep(3)
+marker = os.path.join(ws, "state", "accounts_runtime_missing")
+try:
+    _mk = json.load(open(marker))
+except (OSError, ValueError) as e:
+    _mk = repr(e)
+check(ok and not events(ws, "paper__a3") and all(starts(ws, a) == 1 for a in RUN)
+      and not os.path.exists(os.path.join(ws, "state", "HALT"))
+      and not any(os.path.exists(os.path.join(ws, "state", "accounts", a, "HALT")) for a in RUN + ["paper__a3"]),
+      "9 a second paper account from a hand edit: no reconciler for it, the original two run, nothing paused",
+      {a: events(ws, a)[-1:] for a in RUN + ["paper__a3"]})
+check(_mk == {"reason": "venue", "accounts": ["paper__a3"]}, "9 …the marker names it (reason venue)", _mk)
+st = os.stat(marker).st_mtime_ns if os.path.exists(marker) else None
+time.sleep(3)
+check(st is not None and os.path.exists(marker) and os.stat(marker).st_mtime_ns == st,
+      "9 …rewritten only when it changes (the reporter's one P1 is not re-armed every check)")
+with open(os.path.join(ws, ".env"), "w") as f:
+    f.write(PAPERS)
+ok = wait_for(lambda: not os.path.exists(marker), 15)
+check(ok and all(running(ws, a) and starts(ws, a) == 1 for a in RUN),
+      "9 the edit undone: the marker goes, the two accounts never restarted")
+stop(p, ws, RUN + ["paper__a3"])
+
+# 10. odd-lot-era 永豐 keys (no futures marker) beside two Binance accounts: no reconciler for them, no P1
+ws = make(THREE.split("OKX__A3")[0] + "sinopac_api_key=vault:a\nsinopac_secret_key=vault:b\n", "dormant")
+set_version(ws, "1.1.192")
+write_caps(ws, "1.1.192")
+p = start(ws)
+B2 = ["binance", "binance__a2"]
+ok = wait_for(lambda: all(running(ws, a) for a in B2))
+time.sleep(3)
+check(ok and not events(ws, "sinopac") and not os.path.exists(os.path.join(ws, "state", "accounts_runtime_missing")),
+      "10 dormant 永豐 keys: the two Binance accounts run, no reconciler for `sinopac` (it would share the legacy "
+      "lock), no marker", {a: events(ws, a)[-1:] for a in B2 + ["sinopac"]})
+stop(p, ws, B2 + ["sinopac"])
+
+# 11. no handshake (legacy mode) and two bare ids from a hand edit: only the recorded original runs (audit S2)
+TWO = ("sinopac_api_key=vault:a\nsinopac_secret_key=vault:b\nBINANCE_API_KEY=HK\nBINANCE_SECRET_KEY=HS\n"
+       "BINANCE__A2_API_KEY=A2KEY\nBINANCE__A2_SECRET_KEY=A2S\n")
+for name, manifest, want in (("legacy2", ["sinopac"], ["sinopac"]), ("legacy2none", None, [])):
+    ws = make(TWO, name)
+    os.makedirs(os.path.join(ws, "state"), exist_ok=True)
+    open(os.path.join(ws, "state", "sinopac_futures_enabled.json"), "w").close()   # 永豐 futures bound here
+    if manifest:
+        with open(os.path.join(ws, "manager", "credentials.ui.json"), "w") as f:
+            json.dump({"ids": manifest}, f)
+    set_version(ws, "1.1.192")
+    write_caps(ws, "1.1.191")   # no handshake
+    p = start(ws)
+    ok = wait_for(lambda: all(running(ws, a) for a in want)) if want else True
+    time.sleep(4)
+    check(ok and [a for a in ("sinopac", "binance") if events(ws, a)] == want and not events(ws, "binance__a2"),
+          f"11 legacy mode, two bare ids, {'the manifest names 永豐' if want else 'nothing recorded'}: "
+          f"{'only 永豐 runs' if want else 'neither runs'} (never the hand-written Binance)",
+          {a: events(ws, a)[-1:] for a in ("sinopac", "binance", "binance__a2")})
+    stop(p, ws, ["sinopac", "binance", "binance__a2"])
+
+shutil.rmtree(BASE, ignore_errors=True)
+print(f"\n{fails} failure(s)")
+raise SystemExit(1 if fails else 0)

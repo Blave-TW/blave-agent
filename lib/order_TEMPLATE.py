@@ -28,7 +28,9 @@
 #                    BEFORE the entry check: it refuses every order after a
 #                    machine restart and under state/HALT (closes included;
 #                    cancels pass) — tests/check_restart_stop_order_gate.py
-#                    fails for any lib/order_*.py that skips it.
+#                    fails for any lib/order_*.py that skips it. Right after
+#                    it, guard.check_account("<venue>", env, intent, fields):
+#                    the key's own account and its hold (tests/check_multi_account_a0.py).
 #   STOP-SAFE        right after `from lib import guard`, call
 #                    guard.mark_money_process(): the chat's Stop then never kills
 #                    a process that loaded this lib (tests/check_turn_stop.py fails

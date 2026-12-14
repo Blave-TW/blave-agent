@@ -213,7 +213,7 @@ def _request(env, method, path, params=None, body=None, retries=3):
     fields = {k: (body or {})[k] for k in _AUDIT_KEYS if k in (body or {})}
     fields["intent"] = intent
     guard.check_restart_stop(intent, fields)
-    guard.check_account_hold("bybit", intent, fields)
+    guard.check_account("bybit", env, intent, fields)
     fields["demo"] = _demo(env)
     if intent == "entry" and guard.entry_blocked():
         guard.audit("order_denied_halt", **fields)

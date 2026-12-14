@@ -441,7 +441,7 @@ from lib.param_scan import scan_grid
 from lib.walk_forward import run_walk_forward
 import lib.validation as V
 
-runner.dotenv_values = lambda *a, **k: {}
+runner.platform_env = lambda: {}
 WS = Path(tempfile.mkdtemp(prefix="exitlv-ws-", dir=os.environ.get("SCRATCHPAD") or None))
 os.chdir(WS)
 runner._REPO_ROOT = WS

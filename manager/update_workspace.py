@@ -95,6 +95,28 @@ import subprocess
 import sys
 import time
 
+# Several exchange accounts on one machine (spec multi-account-per-host v3 §4.3, §13): an account other
+# than the legacy one keeps its own state under state/accounts/<id>/ and manager/accounts/<id>/. p() is
+# lib/accounts.p's rule (this script imports nothing from the workspace); account_dirs() lists them.
+_SCOPED_ID_RE = re.compile(r"^[a-z0-9]{2,20}__a[0-9]{1,3}$")
+
+
+def p(path, account=None):
+    if not account:
+        return path
+    head, _, rest = path.partition("/")
+    return f"{head}/accounts/{account}/{rest}"
+
+
+def account_dirs(workspace):
+    """[None (the legacy account, today's paths), each other account with a state folder]."""
+    try:
+        names = sorted(os.listdir(os.path.join(workspace, "state", "accounts")))
+    except OSError:
+        names = []
+    return [None] + [n for n in names if _SCOPED_ID_RE.match(n)]
+
+
 OFFICIAL_DIRS = ("lib", "manager", "references", "examples", "allocators")
 OFFICIAL_FILES = ("AGENTS.md", "CLAUDE.md", "strategies/TEMPLATE_A.py", "strategies/TEMPLATE_C.py")
 CODE_DIRS = ("lib", "manager")  # a change here needs the reconciler restarted
@@ -103,11 +125,12 @@ CODE_DIRS = ("lib", "manager")  # a change here needs the reconciler restarted
 # or errors to every other, and "changed here" on the rest would block VERSION.
 NEVER = ("manager/portfolio_config.json", "manager/amounts.ui.json",
          "manager/credentials.ui.json", "manager/account.json", "manager/order_errors.json",
-         "manager/orders.jsonl", "manager/last_reconcile.json", "manager/ledger_seed.json",
-         "manager/ledger_migration.json", "manager/spot_scope.json", "manager/flow_state.json",
+         "manager/orders.jsonl", p("manager/last_reconcile.json"), "manager/ledger_seed.json",
+         "manager/ledger_migration.json", p("manager/spot_scope.json"), "manager/flow_state.json",
          "manager/venue_ever_ok.json", "manager/proposal.json", "manager/mgmt_progress.json")
 # user modules, and data files with no official counterpart (manager/ ships code only)
-NEVER_PREFIXES = ("manager/executors/",)
+# manager/accounts/<id>/: another exchange account's copies of the machine state above
+NEVER_PREFIXES = ("manager/executors/", "manager/accounts/")
 MANAGER_STATE_RE = re.compile(r"^manager/[^/]+\.(json|jsonl|tmp)$")
 ORIGIN = "https://github.com/Blave-TW/blave-agent"
 PATH_RE = re.compile(r"^[A-Za-z0-9_./-]{1,160}$")
@@ -128,7 +151,7 @@ CAPITAL_WORKER_FILES = ("lib/capital_worker.py", "lib/capital_vault.py", "lib/ca
 # one within two minutes; its login ladder spaces that login.
 SINOPAC_UNIT = "blave-agent-sinopac.service"
 SINOPAC_SERVICE = "blave-agent-sinopac"  # = lib/sinopac_worker.SERVICE
-SINOPAC_WORKER_FILES = ("lib/__init__.py", "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/guard.py", "lib/events.py",
+SINOPAC_WORKER_FILES = ("lib/__init__.py", "lib/accounts.py", "lib/sinopac_worker.py", "lib/sinopac_vault.py", "lib/guard.py", "lib/events.py",
                         "lib/president_contracts.py", "lib/tw_clock.py", "lib/venue_traits.py",
                         "lib/winreplace.py", "lib/secret_imports.py")
 SINOPAC_ORDERS = "state/sinopac_orders"  # = lib/order_sinopac.ORDERS_DIR
@@ -139,13 +162,13 @@ STALE_MARGIN_S = 2            # /proc start times are whole seconds off the boot
 IS_WINDOWS = platform.system() == "Windows"
 # String twins of lib/execute._INFLIGHT_DIR and manager/reconciler.ROUND_MARKER_PATH:
 # this script runs from the clone and never imports the workspace's own code.
-INFLIGHT_DIR = "state/execution/inflight"
-ROUND_MARKER = "state/execution/round"
+INFLIGHT_DIR = p("state/execution/inflight")
+ROUND_MARKER = p("state/execution/round")
 ROUND_STALE_S = 900  # a marker older than this is a crashed round, not a live one.
                      # Assumes a round ends inside 15 min: one that runs longer (many
                      # legs on a slow broker API) is taken for crashed and the restart
                      # goes ahead in the middle of it.
-UPDATE_HOLD = "state/execution/hold"
+UPDATE_HOLD = p("state/execution/hold")
 # String twins of lib/portfolio._PAPER_TW_CLOSE_PATH and lib/guard.HALT_PATH.
 TW_DEFERRED = "state/paper_tw_close.json"
 HALT = "state/HALT"
@@ -433,22 +456,27 @@ def drop_sinopac_pending(workspace):
 
 def trading_busy(workspace):
     """Why a restart would cut an order right now, or None: an async execution
-    in flight, or the reconciler inside reconcile() (its synchronous legs)."""
+    in flight, or a reconciler inside reconcile() (its synchronous legs) — on
+    any exchange account of the machine."""
     keys = []
-    try:
-        names = os.listdir(os.path.join(workspace, INFLIGHT_DIR))
-    except OSError:
-        names = []
-    for name in sorted(names):
-        if name.endswith(".json"):
-            keys.append(name[:-5])
+    for account in account_dirs(workspace):
+        try:
+            names = os.listdir(os.path.join(workspace, p(INFLIGHT_DIR, account)))
+        except OSError:
+            names = []
+        for name in sorted(names):
+            if name.endswith(".json"):
+                keys.append(name[:-5] if account is None else f"{account}:{name[:-5]}")
     if keys:
         return "execution in flight: " + ", ".join(keys[:8])
-    try:
-        age = time.time() - os.path.getmtime(os.path.join(workspace, ROUND_MARKER))
-    except OSError:
-        return None
-    return "reconciler mid-round" if age < ROUND_STALE_S else None
+    for account in account_dirs(workspace):
+        try:
+            age = time.time() - os.path.getmtime(os.path.join(workspace, p(ROUND_MARKER, account)))
+        except OSError:
+            continue
+        if age < ROUND_STALE_S:
+            return "reconciler mid-round" + ("" if account is None else f" ({account})")
+    return None
 
 
 def wait_not_busy(workspace, seconds, busy=trading_busy):
@@ -647,13 +675,14 @@ def set_hold(workspace):
     the reconciler ignores and removes one older than its own limit (15 min),
     so a killed script cannot stop trading for good. Best effort, like the
     status file: without it the restart still happens, with the old window."""
-    try:
-        p = os.path.join(workspace, UPDATE_HOLD)
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            f.write("%d %d" % (os.getpid(), int(time.time())))
-    except OSError:
-        pass
+    for account in account_dirs(workspace):
+        try:
+            path = os.path.join(workspace, p(UPDATE_HOLD, account))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("%d %d" % (os.getpid(), int(time.time())))
+        except OSError:
+            pass
 
 
 def drop_tw_deferred(clone, workspace):
@@ -702,10 +731,11 @@ def drop_tw_deferred(clone, workspace):
 
 
 def drop_hold(workspace):
-    try:
-        os.remove(os.path.join(workspace, UPDATE_HOLD))
-    except OSError:
-        pass
+    for account in account_dirs(workspace):
+        try:
+            os.remove(os.path.join(workspace, p(UPDATE_HOLD, account)))
+        except OSError:
+            pass
 
 
 def write_status(workspace, doc):

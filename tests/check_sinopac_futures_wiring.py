@@ -422,7 +422,7 @@ osj._worker_alive = lambda: None
 osj._write_request = lambda req: None
 RESP = {}
 osj._await_response = lambda rid, timeout: dict(RESP)
-osj.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, check_account_hold=lambda *a: None,
+osj.guard = types.SimpleNamespace(check_restart_stop=lambda *a: None, check_hand_wired_account=lambda *a: None,
                                   entry_blocked=lambda: False, audit=lambda *a, **k: None,
                                   halt_closes_allowed=lambda: False, close_all_granted=lambda: False)
 osj.tw_clock = types.SimpleNamespace(entry_hold=lambda now=None: None, queued_until=lambda now=None: None)

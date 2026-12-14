@@ -65,6 +65,8 @@ def credential_codes(venue):
     empty if that lib can't be imported — the message then just goes untagged."""
     try:
         import importlib
-        return frozenset(str(c) for c in getattr(importlib.import_module(f"lib.account_{venue}"), "_CREDENTIAL", ()))
+        from lib import venue_traits
+        venue_of = getattr(venue_traits, "venue_of", None) or (lambda v: v)   # an older venue_traits: one account
+        return frozenset(str(c) for c in getattr(importlib.import_module(f"lib.account_{venue_of(venue)}"), "_CREDENTIAL", ()))
     except Exception:
         return frozenset()
