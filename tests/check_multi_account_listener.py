@@ -708,6 +708,15 @@ except ValueError as e:
 check(isinstance(r, ValueError), "L3 群益／統一's pfx args still take no account", r)
 sinopac_connect.gate, sinopac_connect.start_step = real_gate, real_step
 sinopac_connect.open_envelope, sinopac_connect.store_cert = real_open, real_store_cert
+STORED = []
+real_open_pfx, real_svc_store = sinopac_connect.open_pfx, sinopac_service.store
+sinopac_connect.open_pfx = lambda pfx, b: ({"not_after": 1}, "pw")
+sinopac_service.store = lambda bundle, pfx, local=False, workspace=None, account=None: STORED.append(account)
+try:
+    sinopac_connect.store_cert(b"PFX", dict(BUNDLE), local=False, account=sid)
+finally:
+    sinopac_connect.open_pfx, sinopac_service.store = real_open_pfx, real_svc_store
+check(STORED == [sid], "L3 store_cert hands the command's account to sinopac_service.store", STORED)
 write("state/accounts/sinopac/HALT", {"reason": "worker", "source": "reconciler"})
 run("resume", {})
 check(not os.path.exists(P("state", "accounts", "sinopac", "HALT")),
