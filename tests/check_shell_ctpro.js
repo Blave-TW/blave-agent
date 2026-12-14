@@ -36,6 +36,8 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   ok("1 沒跟上:過寬限那列(P2)不叫、滿 10 分鐘那列叫 ctpro_lag", s.length === 1 && s[0].type === "ctpro_lag" && s[0].payload.root === "MXF", s);
   s = pick([Object.assign({}, off, { released: true, released_at: "x" })]);
   ok("1 已解除(CTPro 重新啟用)的那列不叫", s.length === 0, s);
+  s = pick([{ ts: NOW - 5, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: true, why: "recovered_short", held: 1, target: 2 }]);
+  ok("1 恢復後帳上跟檔案不同(why recovered_short,Wei 12-14):當場叫 ctpro_lag P1", s.length === 1 && s[0].type === "ctpro_lag" && s[0].payload.root === "TMF", s);
   s = pick([Object.assign({}, off, { again: true })]);
   ok("1 再寫一次的停用列(again:路徑關掉又打開、被擠掉後補回)不再叫", s.length === 0, s);
   c.CTPRO_BROKERS = [];

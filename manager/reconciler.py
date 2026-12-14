@@ -487,9 +487,55 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
         return
+    short = _ctpro_back_short(ctpro_route, venue, off) if on else []
+    if short is None:
+        return   # a strategy is back but the account cannot be read now: keep its row (P1) and look again next poll
     _ctpro_end_off_rows(ctpro_route, venue, on, set(off))
     if on:
         _ctpro_off_rows_back(ctpro_route, venue, off)
+    for root, held, target in short:
+        # Wei 12-14: re-enabled with trading off, CTPro sets the group to the file's value and sends nothing, then never
+        # fills the difference — a lag at once, P1, not after the grace
+        _record_order_error(root, venue,
+                            f"CTPro 恢復跟 {ctpro_route.signal_name(root)} 了，但帳上 {held:+d} 口、檔案是 {target:+d} 口。"
+                            f"CTPro 不會自己補，到 CTPro 按「補」，或改回 Blave 直接送單。",
+                            extra={'kind': 'ctpro_lag', 'target': target, 'since': time.time(), 'p1': True,
+                                   'why': 'recovered_short', 'held': held})
+
+
+def _ctpro_back_short(ctpro_route, venue, off):
+    """The products CTPro follows again this poll (an unreleased switch-off row, its name no longer off) whose account
+    position differs from what Blave last wrote into the file: [(root, held, target)]. None = such a product exists
+    but the account (or Blave's record) cannot be read now — the caller keeps the rows rather than end the P1 blind."""
+    is_off = _ctpro_disabled_test(ctpro_route)
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    back = sorted({r.get('symbol') for r in rows if isinstance(r, dict) and is_off(r) and not r.get('released')
+                   and r.get('exchange') == venue and r.get('symbol') in ctpro_route.ROOTS
+                   and ctpro_route.signal_name(r.get('symbol')) not in off})
+    if not back:
+        return []
+    try:
+        state = ctpro_route._load_state()
+        acct = importlib.import_module(f"lib.account_{venue}")
+        positions = acct.get_positions(_read_env())
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro back on, account read failed ({type(e).__name__}) — checking again next poll")
+        return None
+    out = []
+    for root in back:
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        target = row.get('target')
+        if not isinstance(target, int):
+            continue   # nothing written for it: nothing to compare
+        held = ctpro_route.account_net(positions, root)
+        if held != target:
+            out.append((root, held, target))
+    return out
 
 
 def _ctpro_disabled_test(ctpro_route):
