@@ -169,9 +169,36 @@ def spy(name):
     return _f
 
 
+_STATE_DIRS = [os.path.join(ROOT, "state", "execution", "money_pids"), os.path.join(ROOT, "state", "execution"), os.path.join(ROOT, "state")]
+_HAD_STATE = [os.path.exists(d) for d in _STATE_DIRS]
+
+
+def _drop_state_dirs():
+    """The money-process markers (lib/guard anchors them to the checkout, not the cwd) leave empty dirs once their
+    processes exit: take away the ones this run made, only while empty (R18: a run must not leave the repo's state/).
+    Registered before anything marks, so it runs after every marker's own atexit removal."""
+    for d, had in zip(_STATE_DIRS, _HAD_STATE):
+        if not had:
+            try:
+                os.rmdir(d)
+            except OSError:
+                pass
+
+
+import atexit  # noqa: E402
+atexit.register(_drop_state_dirs)
 import lib.order_capital as oc  # noqa: E402
 import lib.order_president as op  # noqa: E402
 import lib.order_sinopac as osj  # noqa: E402
+from lib import guard as _g  # noqa: E402
+# the order libs' snapshot-refresh flags and the money-pid dir are anchored to the repo, not the cwd: point them at TMP,
+# or a run writes the checkout's own state/ (code-auditor round 9 R18, the same for this file)
+oc._REFRESH_FLAG = os.path.join(TMP, "state", "capital_refresh")
+op._REFRESH_FLAG = os.path.join(TMP, "state", "president_refresh")
+osj.REFRESH_FLAG = os.path.join(TMP, "state", "sinopac_refresh")
+_g.MONEY_PID_DIR = os.path.join(TMP, "state", "execution", "money_pids")
+_g.TURN_MONEY_LOCK = os.path.join(TMP, "state", "execution", "turn_money.lock")
+os.makedirs(os.path.join(TMP, "state", "execution"), exist_ok=True)
 
 oc._get_session = spy("capital login")
 oc.capital_vault.mark_order_sent = spy("capital mark")
@@ -1605,6 +1632,10 @@ os.makedirs(os.path.join(ub, "credentials"))
 child = subprocess.run([sys.executable, "-c", f"""
 import json, os, sys
 sys.path.insert(0, {os.path.join(ROOT, "runtime")!r})
+sys.path.insert(0, {ROOT!r})
+from lib import guard as _cg
+_cg.MONEY_PID_DIR = os.path.join({ub!r}, "state", "execution", "money_pids")   # not the checkout's state/ (R18)
+_cg.TURN_MONEY_LOCK = os.path.join({ub!r}, "state", "execution", "turn_money.lock")
 import command_listener as cl
 assert cl.CTPRO_ROUTE_PATH == {os.path.join(ub, "credentials", "ctpro_route.json")!r}, cl.CTPRO_ROUTE_PATH
 out = []
