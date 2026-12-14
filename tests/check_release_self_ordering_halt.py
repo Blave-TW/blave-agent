@@ -312,6 +312,40 @@ os.environ["BLAVE_ACCOUNT"] = "binance__a2"
 refused_cleanly("H2 run from an account's process", "BLAVE_ACCOUNT")
 os.environ.pop("BLAVE_ACCOUNT")
 
+# ── R: after a release, Blave's reconciler sends nothing and adopts nothing ──
+# The users this is for have mostly never let Blave trade: no ledger seed. reconcile's first rounds
+# on such a book write its baseline (_auto_baseline); with every amount 0 nothing may be bought, sold
+# or taken into Blave's book — the user's own position stays theirs.
+import dotenv  # noqa: E402
+dotenv.dotenv_values = lambda *a, **k: {}   # never the repo's .env
+from lib import portfolio, stock_perps  # noqa: E402
+stock_perps.binance_class = lambda sym: "COIN"
+USER_POS = {"BTCUSDT": {"side": "long", "size": 300.0, "exchange": "binance"},
+            "ETHUSDT": {"side": "short", "size": 80.0, "exchange": "binance"}}
+
+
+def place_never(*a, **k):
+    raise AssertionError(f"reconcile placed an order after the release: {a} {k}")
+
+
+for label, config in (("R1 config saved, every amount 0", None), ("R2 no portfolio_config.json at all", "none")):
+    case()
+    if config == "none":
+        os.remove("manager/portfolio_config.json")
+    out, why = attempt()
+    try:
+        for _ in range(4):   # the baseline waits for two rounds that saw the same positions
+            portfolio.reconcile(get_positions_fn=lambda: {k: dict(v) for k, v in USER_POS.items()},
+                                place_order_fn=place_never, threshold=10)
+        sent = None
+    except AssertionError as e:
+        sent = str(e)
+    book = {v: portfolio.ledger_book(v) for v in ("binance", None)}
+    check(out and sent is None and not any(book.values()),
+          f"{label}: released, then 4 reconcile rounds send nothing and Blave's book stays empty "
+          f"({why or ''}{sent or ''} {book})")
+    check(not os.path.exists("state/HALT"), f"{label}: …and nothing re-paused the machine")
+
 # ── CLI: what the agent runs ─────────────────────────────────────────────────
 subprocess.Popen, subprocess.run = _real_popen, _real_run   # every in-process case above is done
 env = {**os.environ, "PYTHONPATH": ROOT}
