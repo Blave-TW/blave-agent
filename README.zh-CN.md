@@ -15,7 +15,7 @@
 
 </div>
 
-> 本文译自英文版 README 的 commit [`f969b58`](https://github.com/Blave-TW/blave-agent/blob/f969b58/README.md)。内容有出入时，以英文原文为准。
+> 本文译自英文版 README 的 commit [`20fa7f3`](https://github.com/Blave-TW/blave-agent/blob/20fa7f3/README.md)。内容有出入时，以英文原文为准。
 
 https://github.com/user-attachments/assets/66c747e9-b068-4da9-a372-84d9afa7cb0d
 

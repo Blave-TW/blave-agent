@@ -15,7 +15,7 @@ Claude Code でも Codex でも内蔵の AI でも、ペーパートレード口
 
 </div>
 
-> この文書は英語版 README の commit [`f969b58`](https://github.com/Blave-TW/blave-agent/blob/f969b58/README.md) から翻訳したものです。食い違いがある場合は英語の原文が優先されます。
+> この文書は英語版 README の commit [`20fa7f3`](https://github.com/Blave-TW/blave-agent/blob/20fa7f3/README.md) から翻訳したものです。食い違いがある場合は英語の原文が優先されます。
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 

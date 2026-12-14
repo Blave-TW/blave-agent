@@ -15,7 +15,7 @@ Use o Claude Code, o Codex ou a IA integrada, com paper trading e ordens reais p
 
 </div>
 
-> Traduzido do README em inglês no commit [`f969b58`](https://github.com/Blave-TW/blave-agent/blob/f969b58/README.md). Se algo divergir, vale o original em inglês.
+> Traduzido do README em inglês no commit [`20fa7f3`](https://github.com/Blave-TW/blave-agent/blob/20fa7f3/README.md). Se algo divergir, vale o original em inglês.
 
 https://github.com/user-attachments/assets/7b33edb7-9c65-4e19-854a-40295c6e8b74
 
