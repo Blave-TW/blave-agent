@@ -2122,7 +2122,12 @@ const trCtpHalted = (r) => !!(r && r.halt && r.halt.halted);
    (稽核 ctpro-e-full 第二輪 R2、S7:app 重開後畫面寫「已暫停」卻沒有 HALT 檔、當機重試中 supervisor 還想重啟)。舊 runtime 沒有這欄才退回 HALT */
 const trCtpPaused = (r) => { const c = trCtpInfo(r); return c && typeof c.can_route === "boolean" ? c.can_route : trCtpHalted(r); };
 // 擋下時講哪一句:下單程式真的在跑 → 先暫停;沒在跑(重開後、當機重試中)只是 runtime 還沒確定 → 等幾分鐘
-const trCtpWhyNot = () => (["running", "unconfirmed"].indexOf(trExecState(TR.st)) >= 0 ? "ctp.needPause" : "ctp.waitRoute");
+// 當機重試中(supervisor 還想重啟,daemon.reconciler.wanted):不會幾分鐘內自己好,講另一句(S16;字待設計)
+const trCtpWhyNot = () => {
+  if (["running", "unconfirmed"].indexOf(trExecState(TR.st)) >= 0) return "ctp.needPause";
+  const d = TR.st && TR.st.report && TR.st.report.daemon && TR.st.report.daemon.reconciler;
+  return d && d.wanted === true ? "ctp.retryRoute" : "ctp.waitRoute";
+};
 // 這台有沒有已經開著的 CTPro 路徑(隱私清單第 21 條、開關清空時照舊畫狀態用)
 function trCtpAnyRouted() { const rt = trCtpRoute(TR_BAGS.local.st && TR_BAGS.local.st.report); return !!rt && rt.on === true; }
 const trCtpSign = (n) => (n > 0 ? "+" + n : n < 0 ? "\u2212" + Math.abs(n) : "0");

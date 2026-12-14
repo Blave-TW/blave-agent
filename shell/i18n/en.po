@@ -2478,6 +2478,10 @@ msgstr "Press Pause Trading before changing order routing."
 msgid "ctp.waitRoute"
 msgstr "Trading just stopped. You can change order routing in a few minutes."
 
+# 送單選單:下單程式當機、正在重試(supervisor 還想重啟)時改送單被擋。待設計
+msgid "ctp.retryRoute"
+msgstr "Trading is retrying after a crash. Pause trading, then change order routing."
+
 # 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
 msgid "ctp.stuck"
 msgstr "Blave couldn’t move a file it didn’t write in this folder: {files}. Close the app that has it open and check again."

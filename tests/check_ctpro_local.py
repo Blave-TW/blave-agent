@@ -344,22 +344,34 @@ check(got == {"code": "OK", "rows": [{"root": "TMF", "book": 1, "held": 1}], "fi
 check(ENVS, "6 the lib child runs with the daemon's clean child env (command_listener._local_child_env)")
 fake_cli('import json, os\nprint(json.dumps({"code": "OK" if os.environ.get("BLAVE_CLEAN") == "1" else "FAILED", '
          '"moved": ["Blave_XYZ.txt", "../../etc/passwd", "Blave_TMF.txt", "Blave_TXF - \u8907\u88fd.txt", "Blave_TXF (1).txt", '
-         '"Blave_a/b.txt", "Blave_\\u0007.txt"]}))\n')
+         '"Blave_a/b.txt", "Blave_\\u0007.txt", "Blave_\\u202eTXF.txt", "Blave_\\u2066x.txt"]}))\n')
 got = ctl._run_lib("check", "capital")
 check(got["code"] == "OK" and got["moved"] == ["Blave_XYZ.txt", "Blave_TMF.txt", "Blave_TXF - 複製.txt", "Blave_TXF (1).txt"],
-      "6 …the env reaches the child; set-aside names: Blave_*.txt incl. Explorer's copies, no path or control characters (R5)", got)
+      "6 …the env reaches the child; set-aside names: Blave_*.txt incl. Explorer's copies, no path, control or direction characters (R5, S17)", got)
 fake_cli('print("{\\"code\\": \\"WHATEVER\\"}")\n')
 check(ctl._run_lib("check", "capital")["code"] == "FAILED", "6 an unknown code: FAILED")
 os.remove(os.path.join(ws2, "lib", "ctpro_route.py"))
 check(ctl._run_lib("check", "capital")["code"] == "LIB_OUTDATED", "6 a workspace without the CLI: LIB_OUTDATED")
 ctl.WORKSPACE = real_ws
+ctl.IS_WINDOWS = False
 ctl._cl = lambda: types.SimpleNamespace(reconciler_absent=lambda: True)
+check(ctl.local_info()["can_route"] is False, "6 can_route off Windows: false, the supervisor not asked (S15)")
+ctl.IS_WINDOWS = True
 info = ctl.local_info()
 check(info["route"] == {"venue": "capital", "on": False, "folder": FOLDER} and "TMF" in info["written"] and info["can_route"] is True,
       "6 local_info: the route, Blave's written targets, and can_route = this daemon's own gate (the app reads it, R2)", info)
 ctl._cl = lambda: types.SimpleNamespace(reconciler_absent=lambda: False)
-check(ctl.local_info()["can_route"] is (os.path.exists(os.path.join(ctl.WORKSPACE, "state", "HALT"))),
-      "6 …no reconciler certainty: can_route only with HALT")
+halt_file = os.path.join(ctl.WORKSPACE, "state", "HALT")
+had_halt = os.path.exists(halt_file)
+if had_halt:
+    os.remove(halt_file)
+check(ctl.read_route() and ctl.local_info()["can_route"] is False,
+      "6 a route, no HALT, a reconciler not certainly absent: can_route false (P1)")
+open(halt_file, "w").write("{}")
+check(ctl.local_info()["can_route"] is True, "6 …with HALT: true")
+if not had_halt:
+    os.remove(halt_file)
+ctl.IS_WINDOWS = False
 lds = open(os.path.join(ROOT, "runtime", "local_daemon.py"), encoding="utf-8").read()
 check('doc["ctpro_local"] = self.ctpl.local_info()' in lds, "6 the status doc carries ctpro_local")
 src = open(os.path.join(ROOT, "runtime", "ctpro_local.py"), encoding="utf-8").read()

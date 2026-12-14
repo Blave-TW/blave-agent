@@ -2501,6 +2501,10 @@ msgstr "先暫停下單，才能改送單。"
 msgid "ctp.waitRoute"
 msgstr "下單程式剛停下，幾分鐘後才能改送單。"
 
+# 送單選單:下單程式當機、正在重試(supervisor 還想重啟)時改送單被擋。待設計
+msgid "ctp.retryRoute"
+msgstr "下單程式正在重試，先暫停下單再改送單。"
+
 # 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
 msgid "ctp.stuck"
 msgstr "資料夾裡有 Blave 沒寫過的檔移不走：{files}。關掉開著它的程式再檢查。"

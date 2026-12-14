@@ -263,13 +263,13 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   c1.CTP.sent = { op: "check", at: 100000 };
   ok("6 結果比送出晚 → 算", vm.runInContext("trCtpLast('check')", c1).code === "OK");
   { // 送單選單(行為):照 runtime 交的 can_route 放行;擋下時下單程式在跑講先暫停、沒在跑講等幾分鐘(稽核第二輪 R2、S7)
-    const pick = (rep, state, brokers, want) => {
+    const pick = (rep, state, brokers, want, daemon) => {
       const c = mkC(rep, brokers); const box = el("div"); const sels = [], calls = [];
-      c.TR = { env: "local", sig: {}, ctpNote: null }; c.window = { blave: { platform: "win32" } };
+      c.TR = { env: "local", sig: {}, ctpNote: null, st: { report: { daemon: daemon || {} } } }; c.window = { blave: { platform: "win32" } };
       c.trSec = (x) => x; c.trExecState = () => state; c.trPaintSet = () => {}; c.srSay = () => {};
       c.trCtpOpen = () => calls.push("open"); c.trCtpBack = () => calls.push("back");
       const realEl = c.trEl; c.trEl = (tag, cls, text) => { const n = realEl(tag, cls, text); n.setAttribute = () => {}; if (tag === "select") sels.push(n); return n; };
-      vm.runInContext([/const trCtpPaused = [^\n]*/, /const trCtpWhyNot = [^\n]*/].map((re) => re.exec(tradeSrc)[0].replace(/^const /, "var ")).join("\n")
+      vm.runInContext(/const trCtpPaused = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + cutF("const trCtpWhyNot = () => {").replace(/^const /, "var ")
         + "\n" + /function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\n" + cutF("function trCtproSection(") + "\nthis.sec = trCtproSection;", c);
       c.sec(box, rep, "capital");
       const sel = sels[0]; if (!sel) return { shown: false };
@@ -282,6 +282,8 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
       r6.shown && J(r6.calls) === J(["back"]) && !r6.note, r6);
     r6 = pick(routed({ can_route: false }), "halted", [], "d");
     ok("6 runtime 還沒確定(重開後幾分鐘、當機重試中):彈回,講等幾分鐘,不叫人按不存在的暫停鈕", r6.calls.length === 0 && r6.note === "ctp.waitRoute" && r6.value === "c", r6);
+    r6 = pick(routed({ can_route: false }), "dead", [], "d", { reconciler: { wanted: true } });
+    ok("6 當機重試中(supervisor 還想重啟):彈回,講另一句(不是「幾分鐘」)", r6.calls.length === 0 && r6.note === "ctp.retryRoute", r6);
     r6 = pick(routed({ can_route: false }), "running", ["capital"], "d");
     ok("6 下單程式在跑:彈回,講先暫停", r6.calls.length === 0 && r6.note === "ctp.needPause", r6);
     r6 = pick(Object.assign(base(), { ctpro_local: { route: null, can_route: true } }), "dead", ["capital"], "c");

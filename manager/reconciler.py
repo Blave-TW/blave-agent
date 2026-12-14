@@ -560,8 +560,16 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
     try:
         state = ctpro_route._load_state()
         acct = importlib.import_module(f"lib.account_{venue}")
+        # the time first, the positions after (S13): a snapshot replaced in between only makes the time older — the
+        # safe side. The worker's own query start only (S14): a 群益 worker too old to write it falls back to read_at,
+        # which can be after the recovery for a read that began before it — wait instead
+        snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else {}
+        read_began = snap.get("query_started_at") if isinstance(snap, dict) else None
+        if not isinstance(read_began, (int, float)):
+            logging.warning("[reconciler] CTPro recovery check: the account snapshot has no query start — next poll")
+            return
+        read_began = float(read_began)
         positions = acct.get_positions(_read_env())
-        read_began = float(acct.get_query_started_at())
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro recovery check: account read failed ({type(e).__name__}) — next poll")
         return
@@ -569,10 +577,17 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
     def written(root):
         row = state.get(root) if isinstance(state.get(root), dict) else {}
         return row.get('target') if isinstance(row.get('target'), int) else None
+
+    def settled(root):
+        # S12: the target must have been in the file a grace before this snapshot's read began — one Blave wrote since
+        # (a bar closed) has not reached the account yet, and judging on it would tell the user to fill a lot CTPro will send
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        at = row.get('at')
+        return isinstance(at, (int, float)) and at < read_began - ctpro_route.GRACE_S
     judged = set()
     for root, at in due.items():
-        if read_began <= at:
-            continue   # this snapshot's read began before the recovery: wait for the next one
+        if read_began <= at or not settled(root):
+            continue   # this snapshot's read began before the recovery, or the target is too new: wait for the next one
         judged.add(root)
         target, held = written(root), ctpro_route.account_net(positions, root)
         if target is None or held == target or root in open_rows:

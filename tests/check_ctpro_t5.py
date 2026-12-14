@@ -853,14 +853,20 @@ rc._read_env = lambda: {}
 acct_mod._SNAPSHOT = os.path.join(TMP, "state", "capital_snapshot_test.json")
 
 
-def snapshot(lots, began):
+def snapshot(lots, began, with_start=True):
     """The 群益 worker's snapshot (lib/account_capital reads it): TMF lots, its read began at `began` (real clock)."""
     if lots is None:
         if os.path.exists(acct_mod._SNAPSHOT):
             os.remove(acct_mod._SNAPSHOT)
         return
     pos = [{"symbol": "TM2701", "side": "buy" if lots > 0 else "sell", "lots": abs(lots)}] if lots else []
-    json.dump({"ok": True, "read_at": time.time(), "query_started_at": began, "positions": pos}, open(acct_mod._SNAPSHOT, "w"))
+    doc = {"ok": True, "read_at": time.time(), "positions": pos}
+    if with_start:
+        doc["query_started_at"] = began
+    json.dump(doc, open(acct_mod._SNAPSHOT, "w"))
+
+
+AFTER = cr.GRACE_S + 30   # a snapshot read this long after now: after the recovery, and the file's target older than the grace
 
 
 def shorts():
@@ -882,7 +888,17 @@ rc._ctpro_tamper_poll()
 check(not shorts() and not json.load(open("manager/order_errors.json"))[0].get("short_checked"),
       "D44b a snapshot whose read began before the recovery (the worker reads every 60 s): not judged, it may miss "
       "an order CTPro sent on the way back (code-auditor R7)")
-snapshot(1, time.time() + 1)
+snapshot(1, time.time() + AFTER, with_start=False)
+rc._ctpro_tamper_poll()
+check(not shorts(), "D44c a 群益 snapshot without its query start (worker older than this lib; read_at only): not judged (S14)")
+st0 = json.load(open(cr.STATE_PATH))
+fresh = dict(st0, TMF=dict(st0["TMF"], at=time.time() + AFTER - 5))
+json.dump(fresh, open(cr.STATE_PATH, "w"))
+snapshot(1, time.time() + AFTER)
+rc._ctpro_tamper_poll()
+check(not shorts(), "D44d the file's target written within the grace before the snapshot's read (a bar just closed): not judged (S12)")
+json.dump(st0, open(cr.STATE_PATH, "w"))
+snapshot(1, time.time() + AFTER)
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 short = shorts()
@@ -900,16 +916,16 @@ check(len(shorts()) == 1, "D46b judged again while one is open: no second row fo
 snapshot(2, float(shorts()[0]["since"]) - 1)
 rc._ctpro_tamper_poll()
 check(not shorts()[0].get("released"), "D47a the file's lots on a snapshot read before the row was written: not ended yet")
-snapshot(2, time.time() + 2)
+snapshot(2, time.time() + AFTER + 2)
 rc._ctpro_tamper_poll()
 short = shorts()
 check(len(short) == 1 and short[0].get("released") is True and not short[0].get("ended"),
       f"D47 a snapshot read after it shows the file's lots: the row ends (已跟上) ({short})")
-snapshot(1, time.time() + 3)
+snapshot(1, time.time() + AFTER + 3)
 rc._ctpro_tamper_poll()
 check(len(shorts()) == 1, "D47b a later difference is no recovery's: no new recovered_short row (this branch has no other lag writer yet)")
 open("manager/order_errors.json", "w").write(saved)
-snapshot(2, time.time() + 4)
+snapshot(2, time.time() + AFTER + 4)
 rc._ctpro_tamper_poll()
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
@@ -926,6 +942,17 @@ short = shorts()
 check(short and short[0].get("released") is True and short[0].get("ended") == "route_off",
       f"D48 the route turned off: an open recovered_short row ends too (route_off) ({short})")
 watch_route()
+open("manager/order_errors.json", "w").write(before_d48)
+# P6: 改回 then handed to CTPro again — the old switch-off row ended route_off is no recovery
+rows = json.load(open("manager/order_errors.json"))
+rows[0]["ended"] = "route_off"
+rows[0].pop("short_checked", None)
+json.dump(rows, open("manager/order_errors.json", "w"))
+snapshot(1, time.time() + AFTER + 5)
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+check(not shorts() and not json.load(open("manager/order_errors.json"))[0].get("short_checked"),
+      "D48b a switch-off row ended route_off (改回, then CTPro again): no recovery judged on it (P6)")
 open("manager/order_errors.json", "w").write(before_d48)
 acct_mod._SNAPSHOT, rc._read_env = real_snap, real_env
 sweeps = []

@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 
 import atomic_file
 
@@ -77,6 +78,12 @@ def _halted():
         return _cl().reconciler_absent() is True
     except Exception:
         return False
+
+
+def _can_route():
+    """The status doc's can_route: _halted() on Windows (the only place a route can exist); elsewhere false without asking
+    the supervisor — its probe can wait on the reconciler lock and delay every status write (S15)."""
+    return _halted() if IS_WINDOWS else False
 
 
 def read_route():
@@ -234,6 +241,8 @@ def _names(v):
     for f in v if isinstance(v, list) else []:
         if not isinstance(f, str) or len(f) > 80 or re.search(r"[\\/\x00-\x1f\x7f]", f):
             continue
+        if any(unicodedata.category(ch) == "Cf" for ch in f):
+            continue   # format characters (U+202A–202E, U+2066–2069 …) would flip how the name reads on screen (S17)
         if f.lower().startswith("blave_") and f.lower().endswith(".txt"):
             out.append(f)
     return out[:5]
@@ -308,9 +317,9 @@ def local_info():
         return {"route": "unreadable"}
     if not route:
         # can_route: this daemon's own gate (_halted) — the app shows the same answer instead of guessing from its state
-        return {"route": None, "last": dict(_LAST), "can_route": _halted()}
+        return {"route": None, "last": dict(_LAST), "can_route": _can_route()}
     return {"route": {"venue": route.get("venue"), "on": route.get("on") is True, "folder": route.get("folder")},
-            "written": _written(), "last": dict(_LAST), "can_route": _halted()}
+            "written": _written(), "last": dict(_LAST), "can_route": _can_route()}
 
 
 def _written():
