@@ -169,8 +169,9 @@ ok("spec-0.1.13 #4 單複數:顯示的數 |n| = 1 用單數;0、0.5、1.2、2、
   // 凍結那兩組把「暫停並關閉部位」拆到 <選句>2 另起一行(文案清長句):四種組合畫出來的框都要有鈕上的字
   ok("0.1.27 稽核 s18 暫停框:四種組合的引號裡寫的是鈕上的字「暫停並關閉部位」(tr.stopFlat;凍結那組在 Freeze2);重建句講照金額重建、不寫「下單機會」",
     has("tr.stopFlat", "暫停並關閉部位") && ["tr.stopChoice", "tr.stopChoiceFreeze2", "tr.stopChoiceSelf", "tr.stopChoiceSelfFreeze2"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*「暫停並關閉部位」').test(S3))
-    // 0.1.27 s18 禁的是引號指向不存在的鈕;review-e3 必改 1 起暫停中真的有〔關閉部位〕,只准點名它的那兩句(篡改暫停 occupied 與出口句)用
-    && !S3.replace(/"ctp\.tamper(?:Occupied|CloseDo)": "[^"]*"/g, "").includes("「關閉部位」") && !S3.includes("下單機會") && ["tr.closeAllWarn2", "tr.cloud.closeAllWarn2Unconfirmed"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*照金額重建部位').test(S3)));
+    // 0.1.27 s18 禁的是引號指向不存在的鈕;review-e3 必改 1 起暫停中真的有〔關閉部位〕,只准點名它的那三句用
+    // (篡改暫停 occupied 與出口句;〔關閉部位〕確認框裡沒收到結果那句——框上就是那顆鈕,R12)
+    && !S3.replace(/"ctp\.(?:tamperOccupied|tamperCloseDo|closeAck)": "[^"]*"/g, "").includes("「關閉部位」") && !S3.includes("下單機會") && ["tr.closeAllWarn2", "tr.cloud.closeAllWarn2Unconfirmed"].every((k) => new RegExp(J(k).replace(/\./g, "\\.") + ': "[^"]*照金額重建部位').test(S3)));
   ok("0.1.27 完全凍結:暫停框照 halt.freeze 換句(Freeze 那組講什麼單都不送);freeze 那兩句不提照常執行",
     /freeze = trHaltFreeze\(r\), choice = \(trIsPaper\(\) \? "tr\.stopChoicePaper" : r\.self_ledger === true \? "tr\.stopChoiceSelf" : "tr\.stopChoice"\) \+ \(freeze \? "Freeze" : ""\);/.test(src)
     && /: \[t\(choice\), \.\.\.\(freeze \? \[t\(choice \+ "2"\)\] : \[\]\)\]\)/.test(src)
@@ -1463,7 +1464,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("0.1.27 凍結:trMayFire 為 false(暫停中存金額不會立刻下單);舊 lib 的單純 HALT 照舊 true",
       trMayFire(F("web"), null) === false && trMayFire(H("web"), null) === true);
     const head = fnS("trPaintHead");
-    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(\(trCtpLive\(hr\) && hr\.halt && hr\.halt\.halted\) \|\| trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone\) : state === "noaccount" && trNoAccountStopped\(hr\) \? t\("tr\.cloud\.restartNoAccountZ"\) : "";/.test(head)
+    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(\(trCtpHaltMode\(hr\) && hr\.halt && hr\.halt\.halted\) \|\| trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone\) : state === "noaccount" && trNoAccountStopped\(hr\) \? t\("tr\.cloud\.restartNoAccountZ"\) : "";/.test(head)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
       /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d\) : closes \|\| trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(src)

@@ -2425,9 +2425,9 @@ msgstr "「策略」頁的「狀態」開關看起來還開著，但已經停用
 msgid "ctp.rec1"
 msgstr "左上角按「交易進行中」，切到「已停止交易」。開著恢復可能直接下單。"
 
-# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)
+# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)。帳戶區那顆也寫「清」(表頭「清倉」),用欄名分開(12-14 ctpro-test 截圖)
 msgid "ctp.rec2"
-msgstr "首頁策略區，在 {file} 的群組那一列按「清」。不是帳戶區的「清倉」。"
+msgstr "首頁策略區，在 {file} 的群組那一列按「清」。不是帳戶區那一列的「清」（清倉欄）。"
 
 # 恢復步驟 2 小字(多檔才出)
 msgid "ctp.rec2subN"
@@ -2445,13 +2445,25 @@ msgstr "狀態會變成綠色打勾"
 msgid "ctp.rec5"
 msgstr "左上角按「已停止交易」，切回「交易進行中」"
 
-# 停用框恢復第 5 步／恢復後那一框第 2 步(只在 ② 出現時出)。原字:帳戶區表格欄名「補單」、每列按鈕「補」(12-14 ctpro-test 截圖)
+# 停用框／恢復後那一框:一個商品、目標不是 0,接在 ctp.rec6Lead 後(diff = 目標減帳上,帶正負號;原字:表頭「補單」、列上鈕「補」;補／清 12-14 定稿,一句上限 40 字拆兩個 key)
 msgid "ctp.rec6"
-msgstr "群組那一列等於目標不代表成交，以帳上為準。到 CTPro 帳戶區那一列按「補」，讓帳上跟目標一樣。"
+msgstr "到 CTPro 帳戶區那一列按「補」，確認視窗的「補單口數」要是 {diff}。"
+
+# 停用框／恢復後那一框:好幾個商品、任一個目標不是 0,接在 ctp.rec6Lead 後(補／清 12-14 定稿)
+msgid "ctp.rec6N"
+msgstr "到 CTPro 帳戶區每一列按「補」，「補單口數」要等於目標減帳上。"
+
+# 停用框／恢復後那一框:目標是 0(補／清 12-14 定稿)
+msgid "ctp.rec6Zero"
+msgstr "群組那一列是 0 不代表平掉了，以帳上為準。到 CTPro 帳戶區那一列按「清」（清倉欄）平掉。"
 
 # rec6 小字:補了還對不上的出路
 msgid "ctp.rec6sub"
 msgstr "沒對上，就到設定 › 送單改回 Blave 直接送"
+
+# ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
+msgid "ctp.rec6Lead"
+msgstr "群組那一列等於目標不代表成交，以帳上為準。"
 
 # 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
 msgid "ctp.alertShort"
@@ -2469,9 +2481,13 @@ msgstr "帳上跟目標不一樣"
 msgid "ctp.evShort"
 msgstr "CTPro 恢復後{prod}帳上跟目標不同"
 
-# 事件列附註(寫入當下的數字)
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
 msgid "ctp.evShortNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。到 CTPro 帳戶區按「補」。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。到 CTPro 帳戶區那一列按「補」。"
+
+# 事件列附註:目標是 0(補／清 12-14 定稿)
+msgid "ctp.evShortNoteZero"
+msgstr "帳上 {held} 口，目標 0 口。到 CTPro 帳戶區那一列按「清」（清倉欄）。"
 
 # 本機通知內文:附註第一句
 msgid "ctp.notifShortNote"
@@ -2721,21 +2737,21 @@ msgstr "關閉部位"
 msgid "ctp.close1"
 msgstr "口數檔改成 0，CTPro 會平掉{rows}。"
 
-# 〔關閉部位〕確認框 ②(第 0 關,主墨;R12 定稿)
+# 〔關閉部位〕確認框 ②(第 0 關,主墨;補／清 12-14 定稿:交易關著時讀到 0 不會送單,平倉靠帳戶區那一列的「清」;原字:表頭「清倉」、列上鈕「清」)
 msgid "ctp.close2"
-msgstr "按下後，回 CTPro 打開「交易進行中」，它才會照 0 平掉。"
+msgstr "按下後，到 CTPro 帳戶區那一列按「清」（清倉欄）平掉。"
 
 # 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
 msgstr "有策略程式正在跑這個商品，停掉再按一次。"
 
-# 〔關閉部位〕回來:寫了 0、CTPro 還沒平(FAILED;R12 定稿)
+# 〔關閉部位〕回來:寫了 0、帳上還在(FAILED;補／清 12-14 定稿)
 msgid "ctp.closeLag"
-msgstr "口數檔已寫 0，CTPro 還沒平。打開「交易進行中」後，再按一次「關閉部位」。"
+msgstr "口數檔已寫 0，帳上還在。到 CTPro 帳戶區那一列按「清」（清倉欄）平掉。"
 
-# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;R12 定稿)
+# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;補／清 12-14 定稿)
 msgid "ctp.closeShut"
-msgstr "口數檔已寫 0，現在收盤，CTPro 開盤後才會平。"
+msgstr "口數檔已寫 0，現在收盤。開盤後到 CTPro 帳戶區那一列按「清」（清倉欄）平掉。"
 
 # 〔關閉部位〕回來:沒收到結果(UNCONFIRMED;R12 定稿)
 msgid "ctp.closeAck"
@@ -2745,9 +2761,9 @@ msgstr "沒收到結果，不確定口數檔是不是 0。再按一次「關閉�
 msgid "ctp.ubPausedNote"
 msgstr "已替你暫停下單。"
 
-# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED;稽核第六輪 S23;待設計)
+# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED);框裡只留〔關閉〕(設計 closeResumed 12-14 定稿)
 msgid "ctp.closeResumed"
-msgstr "下單在 CTPro 平完前恢復了，Blave 沒再等。先暫停下單再按一次。"
+msgstr "平完前下單恢復了，Blave 沒再等，部位可能還在。還要平，就按「暫停下單」，選「暫停並關閉部位」。"
 
 # 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
 msgid "ctp.ubFailTitleN"

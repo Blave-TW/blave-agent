@@ -2402,9 +2402,9 @@ msgstr "The “狀態” (status) switch on the “策略” (strategies) page s
 msgid "ctp.rec1"
 msgstr "In the top-left corner, press “交易進行中” to switch to “已停止交易” (trading off). Re-enabling with trading on may place an order."
 
-# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)
+# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)。帳戶區那顆也寫「清」(表頭「清倉」),用欄名分開(12-14 ctpro-test 截圖)
 msgid "ctp.rec2"
-msgstr "On the home page’s strategy area, press “清” (list) on the row of {file}’s group. Not “清倉” (liquidate) in the account area."
+msgstr "On the home page’s strategy area, press “清” (list) on the row of {file}’s group. Not the “清” in the “清倉” (close out) column of the account area."
 
 # 恢復步驟 2 小字(多檔才出)
 msgid "ctp.rec2subN"
@@ -2422,13 +2422,25 @@ msgstr "Its status turns to a green check"
 msgid "ctp.rec5"
 msgstr "In the top-left corner, press “已停止交易” to switch back to “交易進行中” (trading on)"
 
-# 停用框恢復第 5 步／恢復後那一框第 2 步(只在 ② 出現時出)。原字:帳戶區表格欄名「補單」、每列按鈕「補」(12-14 ctpro-test 截圖)
+# 停用框／恢復後那一框:一個商品、目標不是 0,接在 ctp.rec6Lead 後(diff = 目標減帳上,帶正負號;原字:表頭「補單」、列上鈕「補」;補／清 12-14 定稿,一句上限 40 字拆兩個 key)
 msgid "ctp.rec6"
-msgstr "The group row matching the target doesn’t mean it filled. Go by the account. Press “補” (fill) on its row in CTPro’s account area to bring the account to the target."
+msgstr "Press “補” (fill) on its row in CTPro’s account area; the confirm window’s “補單口數” (fill lots) should be {diff}."
+
+# 停用框／恢復後那一框:好幾個商品、任一個目標不是 0,接在 ctp.rec6Lead 後(補／清 12-14 定稿)
+msgid "ctp.rec6N"
+msgstr "Press “補” (fill) on each row in CTPro’s account area; “補單口數” (fill lots) should equal target minus held."
+
+# 停用框／恢復後那一框:目標是 0(補／清 12-14 定稿)
+msgid "ctp.rec6Zero"
+msgstr "The group row showing 0 doesn’t mean it closed. Go by the account. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
 # rec6 小字:補了還對不上的出路
 msgid "ctp.rec6sub"
 msgstr "If it still doesn’t match, switch back to Blave Direct in Settings › Order Routing"
+
+# ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
+msgid "ctp.rec6Lead"
+msgstr "The group row matching the target doesn’t mean it filled. Go by the account."
 
 # 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
 msgid "ctp.alertShort"
@@ -2446,9 +2458,13 @@ msgstr "Account Doesn’t Match Target"
 msgid "ctp.evShort"
 msgstr "{prod} doesn’t match the target after CTPro restore"
 
-# 事件列附註(寫入當下的數字)
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
 msgid "ctp.evShortNote"
-msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) in CTPro’s account area."
+msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row in CTPro’s account area."
+
+# 事件列附註:目標是 0(補／清 12-14 定稿)
+msgid "ctp.evShortNoteZero"
+msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
 # 本機通知內文:附註第一句
 msgid "ctp.notifShortNote"
@@ -2698,21 +2714,21 @@ msgstr "Close Positions"
 msgid "ctp.close1"
 msgstr "Blave sets the lot files to 0, and CTPro closes {rows}."
 
-# 〔關閉部位〕確認框 ②(第 0 關,主墨;R12 定稿)
+# 〔關閉部位〕確認框 ②(第 0 關,主墨;補／清 12-14 定稿:交易關著時讀到 0 不會送單,平倉靠帳戶區那一列的「清」;原字:表頭「清倉」、列上鈕「清」)
 msgid "ctp.close2"
-msgstr "After you press it, turn “交易進行中” (trading on) back on in CTPro so it closes to 0."
+msgstr "After you press it, press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
 # 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
 msgid "ctp.closeRefused"
 msgstr "A strategy program is trading this product. Stop it, then try again."
 
-# 〔關閉部位〕回來:寫了 0、CTPro 還沒平(FAILED;R12 定稿)
+# 〔關閉部位〕回來:寫了 0、帳上還在(FAILED;補／清 12-14 定稿)
 msgid "ctp.closeLag"
-msgstr "The lot file says 0, but CTPro hasn’t closed it. Turn “交易進行中” (trading on) on, then press Close Positions again."
+msgstr "The lot file says 0, but the position is still there. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
-# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;R12 定稿)
+# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;補／清 12-14 定稿)
 msgid "ctp.closeShut"
-msgstr "The lot file says 0. The market is closed, so CTPro closes it after the open."
+msgstr "The lot file says 0, and the market is closed. After the open, press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
 # 〔關閉部位〕回來:沒收到結果(UNCONFIRMED;R12 定稿)
 msgid "ctp.closeAck"
@@ -2722,9 +2738,9 @@ msgstr "Blave got no result, so the lot file may not say 0. Press Close Position
 msgid "ctp.ubPausedNote"
 msgstr "Blave paused trading for you."
 
-# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED;稽核第六輪 S23;待設計)
+# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED);框裡只留〔關閉〕(設計 closeResumed 12-14 定稿)
 msgid "ctp.closeResumed"
-msgstr "Trading resumed before CTPro closed it, so Blave stopped waiting. Pause trading, then try again."
+msgstr "Trading resumed before CTPro finished, so Blave stopped waiting. The position may still be open. To close it, press Pause Trading and choose Pause and Close Positions."
 
 # 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
 msgid "ctp.ubFailTitleN"

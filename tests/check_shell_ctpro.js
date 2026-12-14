@@ -68,7 +68,7 @@ const flatText = (n) => (n.text || "") + (n.kids || []).map(flatText).join("");
 const cut = (start, endMark) => { const i = tradeSrc.indexOf(start); const j = tradeSrc.indexOf(endMark, i); return tradeSrc.slice(i, j); };
 const mkCtx = (brokers) => {
   const c = { t: (k, v) => k + (v ? J(v) : ""), trEl: el, document: { createDocumentFragment: () => el("frag") }, boxes: [], tracked: [], alerts: [],
-    trMs: (x) => (typeof x === "number" ? x * 1000 : null), fmtDur: (sec) => Math.round(sec) + "s" };
+    trMs: (x) => (typeof x === "number" ? x * 1000 : null), fmtDur: (sec) => Math.round(sec) + "s", LANG: "zh" };
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
   vm.createContext(c);
   c.trVenueIds = (r) => Object.keys((r && r.venues) || {});
@@ -79,7 +79,7 @@ const mkCtx = (brokers) => {
   c.trSigned = (p) => (p.side === "short" ? -p.size : p.size);
   const pure = cut("/* CTPro 送單(只在 Windows 電腦版", "\nconst TR_CTPRO_CHURN") + "\n" + /const TR_CTPRO_CHURN = [^\n]*/.exec(tradeSrc)[0] + "\n" + /const trCtproChurn = [^\n]*/.exec(tradeSrc)[0];
   vm.runInContext(pure.replace(/const CTPRO_BROKERS = \[[^\]]*\];/, "var CTPRO_BROKERS = " + J(brokers) + ";").replace(/^const /gm, "var ")
-    + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n"
+    + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n" + /const trCtpSign = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n"
     + cut("function trCtproEvRow(", "function trOvEvents(") + "\nthis.lagRows = trCtproLagRows; this.lagText = trCtproLagText; this.checkBox = trCtproCheckBox; this.rows = trCtproOffRows; this.box = trCtproOffBox; this.text = trCtproOffText; this.ev = trCtproEvRow; this.short = trCtproShortRows; this.shortBox = trCtproShortBox; this.shortText = trCtproShortText;", c);
   return c;
 };
@@ -109,11 +109,20 @@ const mkCtx = (brokers) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:帳上跟目標不同才出,帶正負號;只算那一家(別家的口數不加進來)", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
-  ok("2 停用框:② 出現時恢復步驟最後多一步 rec6(＋小字 rec6sub),在開交易 rec5 之後(甲版)",
-    J(steps(bx).slice(-2)) === J([["ctp.rec5", null], ["ctp.rec6", "ctp.rec6sub"]]), steps(bx));
+  ok("2 停用框:② 出現時恢復步驟最後多一步,在開交易 rec5 之後(甲版);目標是 0 → 帳戶區按「清」rec6Zero(補／清 12-14)",
+    J(steps(bx).slice(-2)) === J([["ctp.rec5", null], ["ctp.rec6Zero", "ctp.rec6sub"]]), steps(bx));
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, last_reconcile: { target: { TMF: 45000 } }, ctpro_local: { written: { TMF: { target: 1, at: 1 } } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:目標取 Blave 最後寫進檔案的口數(ctpro_local.written),不讀 last_reconcile.target(單位不是口)", bx.lines[1] === 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"+1"}', bx.lines);
+  ok("2 停用框:一個商品、目標不是 0 → 按「補」並核對補單口數 {diff}(目標減帳上,帶正負號)", J(steps(bx).slice(-1)) === J([['ctp.rec6Leadctp.rec6{"diff":"−1"}', "ctp.rec6sub"]]), steps(bx));
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 } } } },
+    ctpro_local: { written: { TMF: { target: 1, at: 1 }, MXF: { target: 0, at: 1 } } }, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框:目標不是 0 與是 0 的商品都有 → 兩句都出(補在前、清在後)", J(steps(bx).slice(-2)) === J([['ctp.rec6Leadctp.rec6{"diff":"−1"}', "ctp.rec6sub"], ["ctp.rec6Zero", "ctp.rec6sub"]]), steps(bx));
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 }, MTX2701: { side: "short", size: 1 } } } },
+    ctpro_local: { written: { TMF: { target: 3, at: 1 }, MXF: { target: -2, at: 1 } } }, order_errors: [off("TMF", 10), off("MXF", 11)] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框:好幾個商品目標都不是 0 → 通則句 rec6N(不逐一列 diff)", J(steps(bx).slice(-1)) === J([["ctp.rec6Leadctp.rec6N", "ctp.rec6sub"]]), steps(bx));
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: false } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:帳戶讀不到 → 不出(不講成 0 口)", J(bx.lines) === J(["ctp.off1", "ctp.off3"]), bx.lines);
@@ -169,7 +178,7 @@ const mkCtx = (brokers) => {
     on.TR_BAGS = { local: { st: { report: R } } };
     on.shortBox("opener"); const sb = on.boxes.pop();
     ok("2 〔怎麼處理〕打開的框:標題 shortTitle、② 一句、兩步(甲版:開交易 rec5、補 rec6＋rec6sub)、一顆〔關閉〕",
-      sb.title === "ctp.shortTitle" && J(sb.lines) === J(['ctp.off2{"prod":"tr.txfProd.tmf","held":"+1","tgt":"+3"}']) && J(sb.extra.items) === J([["ctp.rec5", null], ["ctp.rec6", "ctp.rec6sub"]])
+      sb.title === "ctp.shortTitle" && J(sb.lines) === J(['ctp.off2{"prod":"tr.txfProd.tmf","held":"+1","tgt":"+3"}']) && J(sb.extra.items) === J([["ctp.rec5", null], ['ctp.rec6Leadctp.rec6{"diff":"+2"}', "ctp.rec6sub"]])
       && sb.single === true, sb);
     const hs = runHead(["capital"], "local", null, R);
     ok("2 頁首:有停用就只講停用(停用 > 恢復後對不上)", hs.alerts.length === 1 && hs.alerts[0][1] === "ctpro", hs.alerts);
@@ -248,15 +257,20 @@ const mkCtx = (brokers) => {
       /trStartNotes\(\{ ctpro: !cloud && !!trCtpLive\(r\),/.test(tradeSrc) && /desc: \(trCtpLive\(r\) && TR\.env === "local" \? t\("ctp\.catchDesc"\) : t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)\)/.test(tradeSrc)
       && /t\(i \? "tr\.opt\.catchWillMore" : ct \? "ctp\.catchWill" : "tr\.opt\.catchWill", o\)/.test(tradeSrc) && !!st);
     // 頁首原因行:把 CTPro 那段拿出來跑
-    const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpLive(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));
+    const hb = cf("trHaltReasonBase"), blk = hb.slice(hb.indexOf("  if (trCtpHaltMode(r)) {"), hb.indexOf("  // ZH(「新倉也被擋著"));
     const tamperSrc = /const TR_CTP_TAMPER = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ") + "\n" + /const trCtpTamperKind = [^\n]*/.exec(tradeSrc)[0].replace(/^const /, "var ")
-      + "\n" + cf("trCtpTamperText") + "\n" + cf("trCtpCloseRoots");
+      + "\n" + cf("trCtpTamperText") + "\n" + cf("trCtpCloseRoots") + "\n" + cf("trCtpHaltMode");
     const mkX = (lang) => { const x = vm.createContext({ t: (k, v) => k + (v ? J(v) : ""), LANG: lang || "zh", String, Array, trCtpLive: c.live, TR_CTPRO_ROOTS: ["TXF", "MXF", "TMF"],
+      trTwBroker: (id) => id === "capital" || id === "president", trVenueIds: (r) => Object.keys((r && r.venues) || {}),
       trCtproList: (a) => a.join(lang === "en" ? " and " : "、") });
       vm.runInContext(tamperSrc + "\nthis.text = trCtpTamperText; this.roots = trCtpCloseRoots;", x); return x; };
     const hr = (r, rk, lang, z) => { const x = mkX(lang);
       return vm.runInContext("(function (r, rk, H, z) {\n" + blk + "\nreturn 'generic'; })", x)(r, rk, !!(r.halt && r.halt.halted), !!z); };
     const RT = { ctpro_local: { route: { on: true, venue: "capital" } } };
+    const UR = (venue) => ({ venues: { [venue]: {} }, ctpro_local: { route: "unreadable" }, halt: { halted: true, source: "web", reason: "desktop ui" } });
+    ok("2 路徑檔讀不到、這一家是台灣期貨券商:頁首走 CTPro 那套(ctp.halt),不退回「平倉與停損停利照常執行」(補／清 shots8 必改)",
+      hr(UR("capital"), null) === "ctp.halt" && hr(UR("president"), null) === "ctp.halt" && hr(UR("okx"), null) === "generic"
+      && hr({ venues: { capital: {} }, ctpro_local: { route: null }, halt: { halted: true, source: "web" } }, null) === "generic");
     const tam = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，到這裡。";
     const back = "CTPro 訊號檔 Blave_TMF 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。";
     ok("2 原因行:走 CTPro 暫停中 → ctp.halt;Blave 重開 → ctp.restart;電腦重開 → ctp.restartMachine",
@@ -283,7 +297,7 @@ const mkCtx = (brokers) => {
       && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: back } }, RT), null) === "ctp.haltTamperBack"
       && hr(Object.assign({ halt: { halted: true, source: "reconciler", reason: back } }, RT), null, "en") === "ctp.haltTamperBack");
     ok("2 原因行:帳戶對不上加 CTPro:「先關 CTPro 的交易」放最前面,底句換短版(不再講第二次關交易;review-e3〈可以〉)",
-      /if \(trCtpLive\(r\)\) return \[t\("ctp\.haltFirst"\), head, t\("tr\.haltUnexplainedDo", \{ btn \}\), base === t\("ctp\.halt"\) \? t\("ctp\.haltShort"\) : base\]\.join/.test(tradeSrc));
+      /if \(trCtpHaltMode\(r\)\) return \[t\("ctp\.haltFirst"\), head, t\("tr\.haltUnexplainedDo", \{ btn \}\), base === t\("ctp\.halt"\) \? t\("ctp\.haltShort"\) : base\]\.join/.test(tradeSrc));
     ok("2 原因行:沒走 CTPro(路徑關著)照舊句", hr({ halt: { halted: true, source: "web" }, ctpro_local: { route: { on: false, venue: "capital" } } }, null) === "generic");
     // 暫停框
     on.TR_BAGS = { local: { st: { report: {} } } };
@@ -473,6 +487,8 @@ const mkCtx = (brokers) => {
         ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", xb && xb.lines[xb.lines.length - 1] === key, xb && xb.lines);
       }
       ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note)", J(box.lines.slice(-1)) === J(["ctp.close2"]));
+      c.reply = (root) => ({ code: "RESUMED", root }); sends.length = 0; await c.run("op", ["TMF"]); const rb = c.boxes.pop();
+      ok("2 〔關閉部位〕等的時候下單恢復了:框裡只留 closeResumed 與〔關閉〕(再按只會被擋;設計 closeResumed)", rb && J(rb.lines) === J(["ctp.closeResumed"]) && rb.single === true && !rb.alt, rb);
       c.CTP.busyClose = true; sends.length = 0; await c.run("op", ["TMF"]);
       ok("2 已經在跑再按不重送", sends.length === 0); c.CTP.busyClose = false;
       const b0 = dom["tr-ctp-close"]; b0.remove = () => { act.kids.splice(act.kids.indexOf(b0), 1); delete dom["tr-ctp-close"]; };
@@ -500,7 +516,9 @@ const mkCtx = (brokers) => {
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };
   { const r0 = { ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: true, why: "recovered_short", held: 1, target: 2 };
     ok("3 恢復後對不上:另一組標題與附註(記的是寫入當下的數字),不寫成「沒跟上」;對上那列照用「已跟上」",
-      J(evRow(r0, false)) === J(['err:ctp.evShort{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evShortNote{"held":"+1","tgt":"+2"}']) && evRow(r0, true)[0] === "ctp.evLagOk", evRow(r0, false)); }
+      J(evRow(r0, false)) === J(['err:ctp.evShort{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evShortNote{"held":"+1","tgt":"+2"}']) && evRow(r0, true)[0] === "ctp.evLagOk", evRow(r0, false));
+    const r00 = Object.assign({}, r0, { target: 0 });
+    ok("3 恢復後對不上、目標是 0:附註換成按「清」那一版(evShortNoteZero;補／清 12-14)", evRow(r00, false)[2] === 'dim:— ctp.evShortNoteZero{"held":"+1"}', evRow(r00, false)); }
   ok("3 停用:紅字標題、附註講後果與請聯繫我們", J(evRow(off("TMF", 10), false)) === J(['err:ctp.evOff{"file":"Blave_TMF"}', " ", 'dim:— ctp.evOffNote{"prod":"tr.txfProd.tmf"}']), evRow(off("TMF", 10), false));
   ok("3 恢復:強調色一列「CTPro 恢復跟 Blave_TMF」", J(evRow(off("TMF", 10), true)) === J(['hl:ctp.evOn{"file":"Blave_TMF"}']));
   const lag = (p1) => ({ ts: 1, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", p1 });

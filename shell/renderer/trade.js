@@ -151,6 +151,9 @@ const trCtproOn = (venue) => CTPRO_BROKERS.indexOf(venue) >= 0;
 const trCtpRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
 const trCtpVisible = (r, venue) => trCtproOn(venue) || trCtpRouted(r, venue);
 // 這台現在走 CTPro(路徑開著,不看開關——開關清空後已經走的人照舊,Wei 12-14):回那一家,不是就 null
+// 這台的送單照 CTPro 那套講(頁首原因行、主墨、帳戶對不上那一行):走 CTPro,或路徑檔讀不到而這一家是台灣期貨券商——讀不到時 lib 一張單都不送
+// (routed() fail-closed),直接送單那句「平倉與停損停利照常執行」是假話;CTPro 照最後的口數守著仍成立(設計 補／清 shots8 必改)
+function trCtpHaltMode(r) { return !!trCtpLive(r) || (!!r && !!r.ctpro_local && r.ctpro_local.route === "unreadable" && trTwBroker(trVenueIds(r)[0] || null)); }
 function trCtpLive(r) { const rt = r && r.ctpro_local && r.ctpro_local.route; return rt && typeof rt === "object" && rt.on === true && typeof rt.venue === "string" ? rt.venue : null; }
 // CTPro 停用了策略:機器端寫 kind ctpro_lag + why ctpro_disabled(manager/reconciler),將來改名 ctpro_off 也認(D1 v2 §4)。= main.js p1CtproOff
 const trCtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
@@ -421,7 +424,7 @@ function trHaltReasonText(r, done) {
   const btn = t(trZView("halted", r).release ? "tr.release" : "tr.start");
   // CTPro 模式:先關 CTPro 的交易再核對(12-07 tr.haltCtFirst;spec 要另起一段,這一行是單一字串,先接在核對那句後面)
   // CTPro 模式:「先關 CTPro 的交易」放最前面,底句換短版、不再講第二次關交易(review-e3〈可以〉)
-  if (trCtpLive(r)) return [t("ctp.haltFirst"), head, t("tr.haltUnexplainedDo", { btn }), base === t("ctp.halt") ? t("ctp.haltShort") : base].join(zh ? "" : " ");
+  if (trCtpHaltMode(r)) return [t("ctp.haltFirst"), head, t("tr.haltUnexplainedDo", { btn }), base === t("ctp.halt") ? t("ctp.haltShort") : base].join(zh ? "" : " ");
   return [head, t("tr.haltUnexplainedDo", { btn }), base].join(zh ? "" : " ");
 }
 /* 篡改暫停(lib/ctpro_route._tamper_extra → halt_state):kind 與檔名。occupied／stuck／unchecked 的出口是〔關閉部位〕(trPaintCtpClose) */
@@ -474,7 +477,7 @@ function trHaltReasonBase(r, done) {
   }
   /* CTPro 模式(12-07 §2.6):暫停只讓 Blave 不改口數,CTPro 照最後的口數守著、到期前也轉倉;重開那兩句同理。
      口數檔被別的程式改過的 HALT(lib/ctpro_route._trip_tamper,source reconciler):zh 照機器端那五種原句(各自的出口不同),en 一句通用的(待設計) */
-  if (trCtpLive(r)) {
+  if (trCtpHaltMode(r)) {
     const why = String((r.halt && r.halt.reason) || "");
     // 篡改暫停:照 HALT 帶的 kind 出字(review-e3 A),不印機器句。舊 runtime 沒有 kind:改回那一種(句中「已改回」)用定稿句,其餘通用句
     if (H && r.halt.source === "reconciler" && trCtpTamperKind(r.halt)) return trCtpTamperText(r.halt);
@@ -2116,7 +2119,7 @@ function trCtproOffBox(opener) {
   // 順序甲版(先開交易再補;設計師 12-14):第 4 步開交易,第 5 步 rec6 只在 ② 出現時出(帳上跟目標不同)
   const files = trCtproList(rows.map((e) => "Blave_" + e.symbol));
   if (churn) extra.appendChild(caplTodo([[t("ctp.rec1")], [t("ctp.rec2", { file: files }), many ? t("ctp.rec2subN") : null], [t("ctp.rec3", { file: files }), t("ctp.rec3sub")], [t("ctp.rec5")]]
-    .concat(off2.length ? [[t("ctp.rec6"), t("ctp.rec6sub")]] : [])));
+    .concat(off2.length ? trCtpRec6(rep, rows) : [])));
   const file = rows.map((e) => "Blave_" + e.symbol).join(t("ctp.listSep"));
   confirmBox({ title: t("ctp.offTitle", { file }), lines, extra, ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
@@ -2145,6 +2148,15 @@ function trCtpDiffLines(rep, rows) {
   rows.forEach((e) => { const x = trCtpHeldTgt(rep, e); if (x && x.held !== x.tgt) out.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: trCtpSg(x.held), tgt: trCtpSg(x.tgt) })); });
   return out;
 }
+/* 恢復步驟的最後一步(補／清 12-14 定稿):照目標挑——目標不是 0 按「補」並核對確認視窗的「補單口數」(一個商品寫出 {diff}、好幾個用通則),
+   目標是 0 按帳戶區的「清」;兩種都有兩句都出。只算帳上跟目標不同的商品(同 ②) */
+function trCtpRec6(rep, rows) {
+  const xs = rows.map((e) => trCtpHeldTgt(rep, e)).filter((x) => x && x.held !== x.tgt);
+  const fill = xs.filter((x) => x.tgt !== 0), zero = xs.some((x) => x.tgt === 0), sp = LANG === "zh" ? "" : " ", out = [];
+  if (fill.length) out.push([t("ctp.rec6Lead") + sp + (fill.length > 1 ? t("ctp.rec6N") : t("ctp.rec6", { diff: trCtpSign(fill[0].tgt - fill[0].held) })), t("ctp.rec6sub")]);
+  if (zero) out.push([t("ctp.rec6Zero"), t("ctp.rec6sub")]);
+  return out;
+}
 // 恢復後帳上跟目標不同(why recovered_short):頁首那句,數字每輪從帳上與寫入的口數重算(設計 12-14「恢復第 4–6 步」)
 function trCtproShortText(rows) {
   if (rows.length > 1) return t("ctp.alertShortN", { prod: trCtproList(rows.map((e) => trCtproProd(e.symbol))) });
@@ -2156,7 +2168,7 @@ function trCtproShortBox(opener) {
   const rep = TR_BAGS.local.st && TR_BAGS.local.st.report, rows = trCtproShortRows(rep);
   if (!rows.length) return;
   const lines = trCtpDiffLines(rep, rows);
-  confirmBox({ title: t("ctp.shortTitle"), lines, extra: caplTodo([[t("ctp.rec5")], [t("ctp.rec6"), t("ctp.rec6sub")]]), ok: t("set.close"), single: true, opener, onOk: () => {} });
+  confirmBox({ title: t("ctp.shortTitle"), lines, extra: caplTodo([[t("ctp.rec5")]].concat(trCtpRec6(rep, rows))), ok: t("set.close"), single: true, opener, onOk: () => {} });
 }
 // 沒跟上那句:單一商品講還差幾口與時長(帳上每輪從帳戶讀、目標從寫進檔案的口數;時長從那列的 since),好幾個商品只列名(待設計)
 // 每個商品還差幾口(寫進檔案的目標減帳上,每輪讀;讀不到寫「—」)
@@ -3340,7 +3352,7 @@ function trPaintHead() {
   const hr = trReport() || {};
   // 帳戶對不上(halt.unexplained):用戶自己按的暫停也升,那兩句是按啟動前要先做的事(designer halt-unexplained-copy-review §一「顏色」,同網頁 warn)
   // CTPro 模式的暫停句也升(CTPro 還照最後的口數守著、要自己去關:review-e3 必改 5)
-  const inkReason = state === "halted" && ((trCtpLive(hr) && hr.halt && hr.halt.halted) || trRestartKind(hr) || (trHaltStopsAll(hr.halt) && !(trHaltFreeze(hr) && trHaltByUser(hr.halt))) || trAcctAsk(hr) || trHaltUnexplained(hr.halt).length) ? trHaltReasonText(hr, TR.acctDone) : state === "noaccount" && trNoAccountStopped(hr) ? t("tr.cloud.restartNoAccountZ") : "";
+  const inkReason = state === "halted" && ((trCtpHaltMode(hr) && hr.halt && hr.halt.halted) || trRestartKind(hr) || (trHaltStopsAll(hr.halt) && !(trHaltFreeze(hr) && trHaltByUser(hr.halt))) || trAcctAsk(hr) || trHaltUnexplained(hr.halt).length) ? trHaltReasonText(hr, TR.acctDone) : state === "noaccount" && trNoAccountStopped(hr) ? t("tr.cloud.restartNoAccountZ") : "";
   const inkAt = inkReason ? vis.indexOf(inkReason) : -1;
   /* 「可能仍在下單」那一條原因行用紅字(錢可能還在外面暴露、而用戶以為停了);狀態詞本身一般墨色。
      紅的只有原因那一句本身:前面可能有「串接失敗 · 」、後面可能接「 · 最後更新…」(回報過舊),兩種都不能讓紅字消失 */
@@ -3675,8 +3687,10 @@ function trPaintCtpClose(on) {
   c.textContent = t("ctp.closeTitle");
 }
 // 確認框:真錢、〔取消〕＋ danger〔關閉部位〕(主鈕藏起來,.ctp-dir),焦點停在〔取消〕;①口數照部位表帳上那欄 ②CTPro 要在交易進行中才會平(第 0 關)
-function trCtpCloseAsk(opener, err) {
+function trCtpCloseAsk(opener, err, resumed) {
   const r = trReport() || {}, venue = trCtpLive(r), roots = trCtpCloseRoots(r);
+  // 等的時候下單恢復了(RESUMED):再按只會被擋(要暫停),框裡只留那句與〔關閉〕;出口是暫停框的〔暫停並關閉部位〕(設計 closeResumed 12-14)
+  if (resumed) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: [t("ctp.closeResumed")], ok: t("set.close"), single: true, onOk: () => {} }); return; }
   if (!venue || !roots.length) return;
   const held = trCtpHeldText(r, venue, roots);
   const lines = (held ? [t("ctp.close1", { rows: held })] : []).concat([t("ctp.close2")]).concat(err ? [err] : []);
@@ -3714,7 +3728,7 @@ async function trCtpCloseRun(opener, roots) {
     delete sc.dataset.lock; $("del-cancel").disabled = false; $("del-close").disabled = false; alt.removeAttribute("aria-disabled");
   }
   if (!bad) { delClose(false); trPollSoon(300); return; }
-  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"));
+  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"), bad === "RESUMED");
 }
 function trPaintGoStop(on) {
   let s = $("tr-go-stop"), hint = $("tr-go-hint");
@@ -7532,7 +7546,7 @@ function trCtproEvRow(body, e, back) {
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
   if (e.why === "recovered_short") {   // 恢復後帳上跟目標不同:接在「CTPro 恢復跟…」後面,不寫成「沒跟上」(記的是寫入當下的數字)
     const n = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
-    body.append(trEl("span", "err", t("ctp.evShort", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evShortNote", { held: n(e.held), tgt: n(e.target) })));
+    body.append(trEl("span", "err", t("ctp.evShort", { prod })), " ", trEl("span", "dim", "— " + (e.target === 0 ? t("ctp.evShortNoteZero", { held: n(e.held) }) : t("ctp.evShortNote", { held: n(e.held), tgt: n(e.target) }))));
     return;
   }
   body.append(trEl("span", e.p1 === true ? "err" : "hl", t(e.p1 === true ? "ctp.evLag1" : "ctp.evLag")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod));
