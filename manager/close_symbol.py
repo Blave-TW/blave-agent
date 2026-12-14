@@ -91,7 +91,7 @@ RESUMED = 5   # the paused close stopped waiting: trading resumed (HALT gone) wh
 QUEUED = 6    # the paused close: written 0, the market is shut — CTPro closes it after the open (close_row ctpro_queued)
 # the paused close waits for CTPro this long, not the 60 s grace: the user turns 交易進行中 back on in CTPro after
 # pressing 〔關閉部位〕 (designer R12), and the desktop's box waits for the runtime's 300 s anyway (ctpro_local CLOSE_TIMEOUT_S)
-PAUSED_WAIT_S = 270
+PAUSED_WAIT_S = 240   # under ctpro_local.CLOSE_TIMEOUT_S (300) with room for the reads, the write and a slow start (audit S28)
 
 # lib/account_gateio + order_gateio accept both spellings
 _HEADS = {"gateio": ("GATEIO", "GATE")}

@@ -38,8 +38,13 @@ VENUES = ("capital", "president", "sinopac")   # = lib/ctpro_route.VENUES
 ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
-CLOSE_TIMEOUT_S = 300   # close_symbol's paused close: the account read, the 0, CTPro's grace (60 s) and its polls
-CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION", 5: "RESUMED", 6: "FAILED"}   # manager/close_symbol exit codes
+# close_symbol's paused close: the account read, the 0, its own wait for CTPro (close_symbol.PAUSED_WAIT_S = 240 s) and the
+# last poll — about a minute of room for a slow cold Python start on Windows (a kill between "account reads 0" and the book's
+# zeroing would leave the book holding lots the account no longer has; audit S28)
+CLOSE_TIMEOUT_S = 300
+# manager/close_symbol exit codes. 6 = written 0, the market is shut: its own code (not FAILED), so a close that came back
+# within the app's ask timeout is still told apart from "not flat" (audit R14)
+CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION", 5: "RESUMED", 6: "QUEUED"}
 # Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
 SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟", "Shared drives", "共用雲端硬碟",
               ".shortcut-targets-by-id")
@@ -376,8 +381,7 @@ def _run_close(venue, root):
         return {"code": "UNCONFIRMED"}   # it may have written the 0: the app says not known, never "not closed"
     except OSError:
         return {"code": "FAILED"}
-    # 6 = not flat because the market is shut: FAILED with close_row's reason, so the app says it waits for the open
-    return {"code": CLOSE_CODES.get(r.returncode, "FAILED"), **({"reason": "ctpro_queued"} if r.returncode == 6 else {})}
+    return {"code": CLOSE_CODES.get(r.returncode, "FAILED")}
 
 
 def local_info():

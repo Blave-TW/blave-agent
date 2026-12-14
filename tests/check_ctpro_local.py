@@ -354,6 +354,10 @@ check(err is None and CLOSES == [("capital", "TMF")] and ctl._LAST["close"]["cod
       and route()["on"] is True and not ctl._busy.locked(),
       "5c close: close_symbol run for that one product on the route's broker, result in the status, route untouched, lock released",
       (err, CLOSES, ctl._LAST.get("close")))
+ctl._run_close = lambda venue, root: {"code": "QUEUED"}
+out, err = send({"op": "close", "root": "MXF"})
+check(err == "QUEUED" and ctl._LAST["close"]["code"] == "QUEUED",
+      "5c close back within the app's ask timeout while the market is shut: QUEUED to the app at once and in the status (R14)", (err, ctl._LAST.get("close")))
 ctl._run_close = lambda venue, root: {"code": "FAILED"}
 out, err = send({"op": "close", "root": "MXF"})
 check(err == "FAILED" and ctl._LAST["close"] == {"code": "FAILED", "root": "MXF", "at": ctl._LAST["close"]["at"]},
@@ -366,7 +370,7 @@ for rc, word in ((0, "OK"), (1, "FAILED"), (2, "REFUSED"), (4, "NO_POSITION"), (
     ctl.subprocess.run = lambda cmd, **kw: (RUNS.append(cmd), types.SimpleNamespace(returncode=rc))[1]
     check(_rc0("capital", "TMF") == {"code": word}, f"5c close_symbol exit {rc} → {word}")
 ctl.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=6)
-check(_rc0("capital", "TMF") == {"code": "FAILED", "reason": "ctpro_queued"}, "5c close_symbol exit 6 (shut market) → FAILED with reason ctpro_queued")
+check(_rc0("capital", "TMF") == {"code": "QUEUED"}, "5c close_symbol exit 6 (shut market) → its own code QUEUED, not FAILED (audit R14)")
 check(RUNS[0][1:] == [os.path.join("manager", "close_symbol.py"), "--venue", "capital", "--symbol", "TMF", "--side", "long",
                       "--ctpro-paused-close"], f"5c the paused close's command line ({RUNS[0][1:]})")
 def _late(cmd, **kw):

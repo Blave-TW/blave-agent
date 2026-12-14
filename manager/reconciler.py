@@ -470,6 +470,10 @@ def _ctpro_tamper_poll():
     _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
 
 
+# TODO(ctpro multi-account): CTPro may be watched by ONE process only. The desktop with several accounts would start a
+# reconciler per account (multi-account lib, 75dafeac), each running these CTPro polls (disabled / tamper / recovery) on
+# the same signal folder and state file — duplicate order_errors rows at best. Before the desktop turns several accounts on,
+# keep these polls in one reconciler (the account the route belongs to) — audit ctpro-e-full round 7.
 def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     """CTPro switched off one of Blave's strategies (lib/ctpro_route.check_disabled): its file is followed
     no more — a ctpro_lag row, P1 at once (spec §5.5; T5 measured CTPro's own notice gone on one click)."""
