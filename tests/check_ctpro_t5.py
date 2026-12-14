@@ -906,6 +906,11 @@ check(len(short) == 1 and short[0].get("kind") == "ctpro_lag" and short[0].get("
       and short[0].get("target") == 2 and not short[0].get("released") and not short[0].get("again") and rows[0].get("short_checked") is True,
       f"D45 the first snapshot read after the recovery: 1 lot short of the file → ctpro_lag P1, why recovered_short; the off row "
       f"marked short_checked on disk (code-auditor R8: a restarted reconciler would find it pending, not lose it) ({rows})")
+check("按「補」，按確定前看「補單口數」對不對" in (short[0].get("error") or short[0].get("msg") or json.dumps(short[0], ensure_ascii=False)),
+      f"D45b target not 0: the row tells to press 「補」 and check 「補單口數」 (補／清 12-14) ({short[0]})")
+_rsrc = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
+check(re.search(r'way = \("到 CTPro 帳戶區那一列按「清」（清倉欄），或改回 Blave 直接送單。" if target == 0 else', _rsrc) is not None,
+      "D45c target 0: the row tells to press the account area's 「清」 (清倉欄) instead of 「補」")
 rc._ctpro_tamper_poll()
 check(len(shorts()) == 1, "D46 …once")
 rows = json.load(open("manager/order_errors.json"))

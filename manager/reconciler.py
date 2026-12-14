@@ -592,9 +592,11 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
         target, held = written(root), ctpro_route.account_net(positions, root)
         if target is None or held == target or root in open_rows:
             continue
+        # 目標不是 0 按「補」並核對「補單口數」;目標是 0 按帳戶區的「清」(清倉欄)(設計 補／清 12-14)
+        way = ("到 CTPro 帳戶區那一列按「清」（清倉欄），或改回 Blave 直接送單。" if target == 0 else
+               "到 CTPro 帳戶區那一列按「補」，按確定前看「補單口數」對不對，或改回 Blave 直接送單。")
         _record_order_error(root, venue,
-                            f"CTPro 恢復跟 {ctpro_route.signal_name(root)} 了，但帳上 {held:+d} 口、檔案是 {target:+d} 口。"
-                            f"到 CTPro 帳戶區那一列按「補」，或改回 Blave 直接送單。",
+                            f"CTPro 恢復跟 {ctpro_route.signal_name(root)} 了，但帳上 {held:+d} 口、檔案是 {target:+d} 口。" + way,
                             extra={'kind': 'ctpro_lag', 'target': target, 'since': time.time(), 'p1': True,
                                    'why': 'recovered_short', 'held': held})
     if judged:
