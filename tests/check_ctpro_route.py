@@ -1515,6 +1515,44 @@ rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], []]
 got = _try(ctpro_paused=True)
 check(got == cs.OK and target_in_file() == 0 and guard.halted(),
       f"C8e a tampered file under HALT: the user's 0 passes (write_target lets a close's 0 through), still paused ({got})")
+# C8h the HALT lifted while the paused close waits for CTPro (audit S23): the wait ends at once, RESUMED, not judged
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+_g0, cr.GRACE_S = cr.GRACE_S, 600
+_reads = []
+_gp0 = ac.get_positions
+def _lift_then_hold(env, book_months=None):
+    _reads.append(1)
+    if len(_reads) == 2:
+        guard.clear_halt("test")   # 啟動下單 from the tray, mid-wait
+    return [{"symbol": "TM2612", "side": "long", "size": 2}]
+ac.get_positions = _lift_then_hold
+t0 = time.monotonic()
+got = _try(ctpro_paused=True)
+ac.get_positions, cr.GRACE_S = _gp0, _g0
+check(got == cs.RESUMED and time.monotonic() - t0 < 20 and len(_reads) <= 3,
+      f"C8h HALT lifted mid-wait: RESUMED at once (not after the grace), no 'not flat' verdict ({got}, {len(_reads)} reads)")
+guard.trip_halt("user pause", "user")
+_stops = iter([False, True])
+left = cr.wait_flat(lambda: [{"symbol": "TM2612", "side": "long", "size": 1}], ["TMF"], grace_s=600, poll_s=0, stop=lambda: next(_stops))
+check(left == {"TMF": 1}, f"C8i wait_flat(stop=…): stop() true ends the wait at once with what it last read ({left})")
+# C8j the paused close waits PAUSED_WAIT_S for CTPro (the user turns 交易進行中 back on after pressing; designer R12),
+# the plain close keeps the 60 s grace; shut market + paused → QUEUED (the app says it waits for the open)
+_wf0, _seen_wf = cr.wait_flat, []
+cr.wait_flat = lambda read, roots, **kw: (_seen_wf.append(kw.get("grace_s")), {"TMF": 2})[1]
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+got_p = _try(ctpro_paused=True)
+cr.market_shut = lambda: True
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+got_q = _try(ctpro_paused=True)
+cr.market_shut = lambda: False
+cs.find_conflicts = lambda *a, **k: ([], [])
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 2, 10))
+got_n = _try()
+cr.wait_flat = _wf0
+cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if members else []) + (["proc"] if ps else []), [])
+check(_seen_wf == [cs.PAUSED_WAIT_S, cs.PAUSED_WAIT_S, None] and cs.PAUSED_WAIT_S < 300 and got_p == cs.FAILED and got_q == cs.QUEUED and got_n == cs.FAILED,
+      f"C8j paused close waits {cs.PAUSED_WAIT_S}s (< the runtime's 300 s), the plain close the grace; shut market + paused → QUEUED "
+      f"({_seen_wf}, {got_p}, {got_q}, {got_n})")
 cs.read_processes = lambda: "python strategies/x.py"
 got = _try(ctpro_paused=True)
 check(str(got).startswith("REFUSED:live strategies"), f"C8f a running strategy process still refuses the paused close ({got})")

@@ -1194,14 +1194,17 @@ def market_shut():
         return False
 
 
-def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None):
+def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
     """Poll read() (an account lib's get_positions) until every root in `roots` reads 0 lots, at
     most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
-    the roots still open ({root: lots}, or None for a read that failed)."""
+    the roots still open ({root: lots}, or None for a read that failed). stop(): checked before each
+    read — true ends the wait at once with what is known (close_symbol's paused close: HALT lifted)."""
     grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
     deadline = time.monotonic() + grace
     left = {r: None for r in roots}
     while True:
+        if stop and stop():
+            return left
         if refresh:
             try:
                 refresh()

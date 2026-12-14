@@ -345,7 +345,9 @@ check(send({"op": "close", "root": "TMF"})[1] == "FLATTEN_BUSY" and not CLOSES a
       "5c close while a close-all runs: FLATTEN_BUSY (in the status too), nothing run")
 FLAT["procs"] = False
 ctl._busy.acquire()
-check(send({"op": "close", "root": "TMF"})[1] == "BUSY" and not CLOSES, "5c close while another CTPro step runs: BUSY")
+ctl._LAST.pop("close", None)
+check(send({"op": "close", "root": "TMF"})[1] == "BUSY" and not CLOSES and ctl._LAST.get("close", {}).get("code") == "BUSY",
+      "5c close while another CTPro step runs: BUSY, in the status too (audit S27, as S22)")
 ctl._busy.release()
 out, err = send({"op": "close", "root": "TMF"})
 check(err is None and CLOSES == [("capital", "TMF")] and ctl._LAST["close"]["code"] == "OK" and ctl._LAST["close"]["root"] == "TMF"
@@ -360,9 +362,11 @@ check(err == "FAILED" and ctl._LAST["close"] == {"code": "FAILED", "root": "MXF"
 RUNS = []
 import subprocess as _sp
 _spr = ctl.subprocess.run
-for rc, word in ((0, "OK"), (1, "FAILED"), (2, "REFUSED"), (4, "NO_POSITION"), (9, "FAILED")):
+for rc, word in ((0, "OK"), (1, "FAILED"), (2, "REFUSED"), (4, "NO_POSITION"), (5, "RESUMED"), (9, "FAILED")):
     ctl.subprocess.run = lambda cmd, **kw: (RUNS.append(cmd), types.SimpleNamespace(returncode=rc))[1]
     check(_rc0("capital", "TMF") == {"code": word}, f"5c close_symbol exit {rc} → {word}")
+ctl.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=6)
+check(_rc0("capital", "TMF") == {"code": "FAILED", "reason": "ctpro_queued"}, "5c close_symbol exit 6 (shut market) → FAILED with reason ctpro_queued")
 check(RUNS[0][1:] == [os.path.join("manager", "close_symbol.py"), "--venue", "capital", "--symbol", "TMF", "--side", "long",
                       "--ctpro-paused-close"], f"5c the paused close's command line ({RUNS[0][1:]})")
 def _late(cmd, **kw):

@@ -39,7 +39,7 @@ ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
 CLOSE_TIMEOUT_S = 300   # close_symbol's paused close: the account read, the 0, CTPro's grace (60 s) and its polls
-CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION"}   # manager/close_symbol exit codes
+CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION", 5: "RESUMED", 6: "FAILED"}   # manager/close_symbol exit codes
 # Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
 SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟", "Shared drives", "共用雲端硬碟",
               ".shortcut-targets-by-id")
@@ -347,6 +347,7 @@ def _close_dispatch(root, route, deferred_cls, push):
         _LAST["close"] = {"code": "FLATTEN_BUSY", "at": int(time.time())}
         _refuse("FLATTEN_BUSY", "a close-all is running")
     if not _busy.acquire(blocking=False):
+        _LAST["close"] = {"code": "BUSY", "root": root, "at": int(time.time())}   # in the status too, as S22 (audit S27)
         _refuse("BUSY", "a CTPro step is running")
     venue = route["venue"]
 
@@ -375,7 +376,8 @@ def _run_close(venue, root):
         return {"code": "UNCONFIRMED"}   # it may have written the 0: the app says not known, never "not closed"
     except OSError:
         return {"code": "FAILED"}
-    return {"code": CLOSE_CODES.get(r.returncode, "FAILED")}
+    # 6 = not flat because the market is shut: FAILED with close_row's reason, so the app says it waits for the open
+    return {"code": CLOSE_CODES.get(r.returncode, "FAILED"), **({"reason": "ctpro_queued"} if r.returncode == 6 else {})}
 
 
 def local_info():
