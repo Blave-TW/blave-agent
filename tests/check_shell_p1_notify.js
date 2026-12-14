@@ -294,7 +294,7 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
       [{ reason: "partial", venue: "bitunix" }, "_partial"], [{ reason: "rejected", replaced: false, past: false }, "_rejected"], [{ reason: "rejected", past: true }, "_rejected_past"],
       [{ reason: "rejected", replaced: true, past: true }, "_rejected_replaced"], [{ reason: "rejected_gave_up" }, "_rejected_gave_up"], [{ reason: "locked_full" }, "_locked_full"], [{ reason: "locked" }, "_locked"]].every(([p, v]) => protectVariant(p) === v)
     && /\|\| \(protect && tmLabels\["ev_" \+ e\.type \+ "_" \+ e\.payload\.reason\]\) \|\| tmLabels\["ev_" \+ e\.type\];/.test(src)
-    && /e\.type === "protect_not_resized" && e\.payload \? ":" \+ e\.payload\.reason : ""\)/.test(src)
+    && /e\.type === "protect_not_resized" && e\.payload \? ":" \+ e\.payload\.reason\n/.test(src)
     && /p1Fill\(tmLabels\["ev_" \+ e\.type \+ \(variant \|\| protect\) \+ "_n"\] \|\| tmLabels\["ev_" \+ e\.type \+ "_n"\], e\.payload, protect && venueName\(e\.payload\.venue\)\)/.test(src));
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const keys = ["ev_protect_not_resized", "ev_protect_not_resized_up_n", "ev_protect_not_resized_down_n", "ev_protect_not_resized_partial_n", "side_long", "side_short",

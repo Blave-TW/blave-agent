@@ -5973,7 +5973,11 @@ const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
    = renderer/trade.js trCtproOff(tests/check_shell_ctpro.js 釘兩處相同)。偵測到就 P1;其他 ctpro_lag 只有 p1 那列叫(過寬限那列 P2,只進事件列) */
 const p1CtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
-const p1CtproType = (e) => (p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" ? (e.p1 === true ? "ctpro_lag" : "quiet") : null);
+// 開關名單外的券商(CTPRO_BROKERS)不叫;再寫一次的停用列(again:送單路徑關掉又打開、被 5 列擠掉後補回)同一次停用已經叫過
+const p1CtproType = (e) => {
+  const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" ? (e.p1 === true ? "ctpro_lag" : "quiet") : null;
+  return k && (CTPRO_BROKERS.indexOf(e.exchange) < 0 || e.again === true) ? "quiet" : k;
+};
 const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
 const P1_CLOCK_CASES = ["unmeasured", "far", "far_halt"];
@@ -6149,7 +6153,9 @@ function p1Sync() {
   for (const e of show) {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
     if (!p2Notify(e)) p1Badge++;
-    const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
+    // CTPro 那兩型照商品分:同一輪兩個商品被停用,兩則都要叫(稽核 ctpro-e-part1 A2)
+    const throttle = e.type + (e.type === "halt" && e.payload && e.payload.unexplained ? ":unexplained" : e.type === "protect_not_resized" && e.payload ? ":" + e.payload.reason
+      : (e.type === "ctpro_off" || e.type === "ctpro_lag") && e.payload && e.payload.root ? ":" + e.payload.root : "");   // 跟同一刻的自動 HALT 分開算;停損那型照 reason 分,P2 不壓掉 P1
     if (Date.now() - (p1LastShown[throttle] || 0) < 60000) continue;
     p1LastShown[throttle] = Date.now();
     p1CoolStamp(p1ErrCool, e.cool, Date.now());   // 被 60 秒節流吃掉的那則不算叫過,下一列同因照叫

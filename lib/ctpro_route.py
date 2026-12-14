@@ -925,6 +925,10 @@ USER_STRATEGY_PATH = CTPRO_HOME + r"\DB\UserStrategy"
 LOG_DIR = CTPRO_HOME + r"\Log"
 STATUS_FIELD, NOTE_FIELD = "狀態Status", "狀態備註"
 _DISABLED_RE = re.compile(r"停用策略\s*[:：]\s*(Blave_(?:TXF|MXF|TMF))(?![A-Za-z0-9_])")
+# CTPro reading a strategy's file (T5: 「策略[讀檔]:Blave_TMF，價格:0 ，部位:2」). A switched-off strategy is read no more,
+# so one of these after the switch-off is the proof it follows the file again — UserStrategy's Status alone is not
+# (a strategy deleted and imported under the same name stays off for CTPro; what its DB then says is unmeasured)
+_READ_RE = re.compile(r"策略\[讀檔\]\s*[:：]\s*(Blave_(?:TXF|MXF|TMF))(?![A-Za-z0-9_])")
 DB_MAX_BYTES = 5 << 20
 LOG_MAX_READ = 1 << 20
 _WATCH = "_watch"
@@ -1002,7 +1006,7 @@ def _log_file(log_dir, now):
 
 
 def _scan_log(path, offset):
-    """(names CTPro logged as disabled, the new offset) in `path` from `offset`: whole lines only (the one
+    """(names CTPro logged as disabled, names it logged reading, the new offset) in `path` from `offset`: whole lines only (the one
     being written, and the closing </NewDataSet> a rewrite moves down (推), are read next time), at
     most LOG_MAX_READ (older lines are skipped; UserStrategy keeps the state)."""
     size = os.path.getsize(path)
@@ -1022,23 +1026,29 @@ def _scan_log(path, offset):
         while wide and cut >= 0 and cut % 2:
             cut = chunk.find(nl, cut + 1)
         if cut < 0:
-            return set(), start
+            return set(), set(), start
         chunk, start = chunk[cut + len(nl):], start + cut + len(nl)
     end = chunk.rfind(nl)
     while wide and end > 0 and end % 2:
         end = chunk.rfind(nl, 0, end)
     if end < 0:
-        return set(), start
+        return set(), set(), start
     chunk = chunk[:end + len(nl)]
     text = _decode(chunk, "utf-16-le" if wide else codec)
-    return set(_DISABLED_RE.findall(text)), start + len(chunk)
+    # a read logged before a switch-off in the same chunk is not after it: only reads past a name's last off line count
+    read = set()
+    for m in _READ_RE.finditer(text):
+        last_off = max((d.start() for d in _DISABLED_RE.finditer(text) if d.group(1) == m.group(1)), default=-1)
+        if m.start() > last_off:
+            read.add(m.group(1))
+    return set(_DISABLED_RE.findall(text)), read, start + len(chunk)
 
 
 def check_disabled(venue):
     """CTPro switched off a strategy Blave writes (its anti-churn guard, or anyone): CTPro follows that file
     no more, so its target is a lag from now on (spec §5.5, straight to P1). UserStrategy decides; today's
     log counts only for a name UserStrategy does not show (missing, unreadable). One report per time off:
-    a name stays reported until UserStrategy shows it on again. Paths from the route (`ctpro_user_strategy`,
+    a name stays reported until UserStrategy shows it on again and today's log shows CTPro reading its file since. Paths from the route (`ctpro_user_strategy`,
     `ctpro_log_dir`), read only. Returns the newly off: [{root, name, note, by, since, target}]."""
     if not B_READY:
         return []
@@ -1054,19 +1064,20 @@ def check_disabled(venue):
         state = _load_state()
         watch = state.get(_WATCH) if isinstance(state.get(_WATCH), dict) else {}
         off = dict(watch.get("off") or {})
-        logged, path, offset = set(), watch.get("log"), int(watch.get("offset") or 0)
+        logged, read, path, offset = set(), set(), watch.get("log"), int(watch.get("offset") or 0)
         today = _log_file(route.get("ctpro_log_dir") or LOG_DIR, now)
         if path != today:
             try:
                 if path and os.path.isfile(path):
-                    logged |= _scan_log(path, offset)[0]   # the rest of yesterday's file
+                    d, r, _ = _scan_log(path, offset)   # the rest of yesterday's file
+                    logged, read = logged | d, read | r
             except OSError:
                 pass
             path, offset = today, 0
         try:
             if path:
-                hits, offset = _scan_log(path, offset)
-                logged |= hits
+                hits, reads, offset = _scan_log(path, offset)
+                logged, read = logged | hits, read | reads
         except OSError:
             pass
         new, back = [], []
@@ -1081,9 +1092,14 @@ def check_disabled(venue):
                 off[name] = {"since": now, "note": note, "by": by}
                 new.append({"root": root, "name": name, "note": note, "by": by, "since": now,
                             "target": row.get("target")})
-            elif not is_off and name in off:
-                del off[name]
-                back.append(root)
+            elif name in off:
+                # back on = UserStrategy says on AND CTPro logged reading the file since the switch-off (kept across polls:
+                # the two may land in different rounds). Status alone is no proof (code-auditor ctpro-e-part1 必改 5)
+                if name in read and not (off[name] or {}).get("read"):
+                    off[name] = {**(off[name] or {}), "read": True}
+                if not is_off and (off[name] or {}).get("read"):
+                    del off[name]
+                    back.append(root)
         if {"off": off, "log": path, "offset": offset} != watch:
             state[_WATCH] = {"off": off, "log": path, "offset": offset}
             _save_state(state)
@@ -1096,19 +1112,31 @@ def check_disabled(venue):
     return new
 
 
-def off_names():
-    """The strategy names check_disabled last saw off (its record, not CTPro's files). No record = none.
-    Raises OSError / ValueError when the record is there but unreadable: the caller must not take that
-    for "all back on" (it would end a P1 that still holds)."""
+def off_record():
+    """{name: {since, note, by}} of the strategies check_disabled last saw off (its record, not CTPro's files).
+    No record = none. Raises OSError / ValueError when the record is there but unreadable: the caller must not
+    take that for "all back on" (it would end a P1 that still holds)."""
     try:
         state = read_retry(load_json, STATE_PATH, encoding="utf-8")
     except FileNotFoundError:
-        return set()
+        return {}
     if not isinstance(state, dict):
         raise ValueError("ctpro signal record is not an object")
     watch = state.get(_WATCH)
     off = (watch.get("off") if isinstance(watch, dict) else None) or {}
-    return set(off) if isinstance(off, dict) else set()
+    return {k: (v if isinstance(v, dict) else {}) for k, v in off.items()} if isinstance(off, dict) else {}
+
+
+def off_names():
+    """off_record's names."""
+    return set(off_record())
+
+
+def disabled_row(r):
+    """An order_errors row saying CTPro switched a strategy off — the desktop's own test (renderer trCtproOff,
+    main p1CtproOff): kind ctpro_off, or ctpro_lag with why ctpro_disabled."""
+    return isinstance(r, dict) and (r.get("kind") == "ctpro_off"
+                                     or (r.get("kind") == "ctpro_lag" and r.get("why") == "ctpro_disabled"))
 
 
 def disabled_words(item):

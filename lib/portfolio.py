@@ -551,6 +551,10 @@ def _keep_order_error_rows(rows, row=None):
     `row`, just written, goes last in its budget."""
     fresh = (datetime.utcnow() - timedelta(seconds=REJECT_NOTIFY_WINDOW_S)).isoformat()
     rej = lambda r: isinstance(r, dict) and r.get('leg') in ('entry', 'reduce') and not r.get('kind')  # noqa: E731
+    # CTPro switched a strategy off and it is not back (lib/ctpro_route.disabled_row, not released): the row is the
+    # desktop's standing alert and there is no other copy of it — the other rows go first
+    held = lambda r: (isinstance(r, dict) and not r.get('released') and (r.get('kind') == 'ctpro_off'  # noqa: E731
+                      or (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled')))
     told = lambda r: r.get('since') is not None and not r.get('silent') and str(r.get('ts') or '') >= fresh  # noqa: E731
     for mine in (True, False):
         while True:
@@ -563,7 +567,7 @@ def _keep_order_error_rows(rows, row=None):
                 drop = ([i for i in pool if rows[i].get('silent') is True] or pool
                         or [i for i in idx if rows[i] is row and not told(row)] or others)
             else:
-                drop = others
+                drop = [i for i in others if not held(rows[i])] or others
             del rows[drop[0]]
     return rows
 

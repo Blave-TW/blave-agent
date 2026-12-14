@@ -22,7 +22,7 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
 
 // 1. 本機通知
 { const a = mainSrc.indexOf("const P1_TYPES"), b = mainSrc.indexOf("function p1Sync()");
-  const c = { app: { getPath: () => "/nonexistent" }, path, uiLang: "zh", tmLabels: { prod_TMF: "微台", prod_MXF: "小台" } };
+  const c = { app: { getPath: () => "/nonexistent" }, path, uiLang: "zh", tmLabels: { prod_TMF: "微台", prod_MXF: "小台" }, CTPRO_BROKERS: ["capital"] };
   vm.createContext(c); vm.runInContext(mainSrc.slice(a, b).replace(/^const /gm, "var ").replace(/^let /gm, "var "), c);
   const NOW = 1_800_000_000, R = (errs) => ({ halt: { halted: false }, order_errors: errs, venues: {} });
   const pick = (errs) => c.p1FromState(R(errs), { halt: 0, err: 0 }, NOW).show;
@@ -36,6 +36,13 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   ok("1 沒跟上:過寬限那列(P2)不叫、滿 10 分鐘那列叫 ctpro_lag", s.length === 1 && s[0].type === "ctpro_lag" && s[0].payload.root === "MXF", s);
   s = pick([Object.assign({}, off, { released: true, released_at: "x" })]);
   ok("1 已解除(CTPro 重新啟用)的那列不叫", s.length === 0, s);
+  s = pick([Object.assign({}, off, { again: true })]);
+  ok("1 再寫一次的停用列(again:路徑關掉又打開、被擠掉後補回)不再叫", s.length === 0, s);
+  c.CTPRO_BROKERS = [];
+  s = pick([off, { ts: NOW - 15, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", p1: true }]);
+  ok("1 開關名單外的券商:停用與沒跟上都不叫(也不落成一般拒單)", s.length === 0, s);
+  c.CTPRO_BROKERS = ["capital"];
+  ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
   ok("1 對照:一般拒單照舊 order_error", s.length === 1 && s[0].type === "order_error", s);
   ok("1 兩型是 P1 型別、但不從 events 來", ["ctpro_lag", "ctpro_off"].every((ty) => c.P1_TYPES.includes(ty) && !c.P1_EVENT_TYPES.includes(ty)));
@@ -58,7 +65,9 @@ const mkCtx = (brokers) => {
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
   vm.createContext(c);
   c.trVenueIds = (r) => Object.keys((r && r.venues) || {});
-  c.trLivePositions = (r) => (r && r.live) || {};
+  c.trLiveEntry = (r, id) => (r && r.live && r.live[id]) || null;
+  c.trTwFutCanon = (k) => ({ TM2701: "TMF", MTX2701: "MXF" })[k] || k;
+  c.trSigned = (p) => (p.side === "short" ? -p.size : p.size);
   const pure = cut("/* CTPro 送單(只在 Windows 電腦版", "\nconst TR_CTPRO_CHURN") + "\n" + /const TR_CTPRO_CHURN = [^\n]*/.exec(tradeSrc)[0] + "\n" + /const trCtproChurn = [^\n]*/.exec(tradeSrc)[0];
   vm.runInContext(pure.replace(/const CTPRO_BROKERS = \[[^\]]*\];/, "var CTPRO_BROKERS = " + J(brokers) + ";").replace(/^const /gm, "var ")
     + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n"
@@ -79,15 +88,22 @@ const mkCtx = (brokers) => {
     && on.text(rows.slice(1)) === 'ctp.alertOff{"file":"Blave_TMF","prod":"tr.txfProd.tmf"}', on.text(rows));
   ok("2 三項:前兩項用 listSep、最後一項前 listAnd", vm.runInContext("trCtproList(['A','B','C'])", on) === "Actp.listSepBctp.listAndC");
   // 停用框
-  on.TR_BAGS = { local: { st: { report: { venues: V, live: { TMF: 0 }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: true, positions: {} } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); let bx = on.boxes.pop();
   const extraText = (b) => b.extra.kids.map((k) => k.className + "|" + k.text);
   ok("2 停用框(連續下單):①off1 ③off3,④ offWait 主墨、⑤ chkManual 最淡;只有一顆〔關閉〕",
     J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && J(extraText(bx)) === J(["cf-ink|ctp.offWait", "cf-note|ctp.chkManual"]) && bx.single === true && bx.ok === "set.close"
     && bx.title === 'ctp.offTitle{"file":"Blave_TMF"}', bx);
-  on.TR_BAGS = { local: { st: { report: { venues: V, live: { TMF: 2 }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  const L2 = { capital: { ok: true, positions: { TM2701: { side: "long", size: 2 } } }, president: { ok: true, positions: { TM2701: { side: "long", size: 5 } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框 ②:帳上跟目標不同才出,帶正負號", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
+  ok("2 停用框 ②:帳上跟目標不同才出,帶正負號;只算那一家(別家的口數不加進來)", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, last_reconcile: { target: { TMF: 1 } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框 ②:目標取最近一輪對帳的(停用之後 Blave 照樣改檔)", bx.lines[1] === 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"+1"}', bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: false } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框 ②:帳戶讀不到 → 不出(不講成 0 口)", J(bx.lines) === J(["ctp.off1", "ctp.off3"]), bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "log" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框:日誌認出的(by log、沒有 note)只會是防呆那行 → 照連續下單出完整框", J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && extraText(bx).length === 2, bx.lines);

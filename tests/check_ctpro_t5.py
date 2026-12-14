@@ -615,6 +615,13 @@ def write_log(raw, path=None):
         f.write(raw)
 
 
+def ctpro_reads_again():
+    """CTPro logs reading Blave_TMF again (its 「策略[讀檔]」 line, the real one from 12-11) at the end of today's log."""
+    p = log_path()
+    cur = open(p, "rb").read() if os.path.exists(p) else log_bytes([])
+    write_log(cur[:-len(LOG_TAIL)] + READ + LOG_TAIL)
+
+
 def clear_ctpro():
     for d in (os.path.join(HOME, "DB"), LOGS):
         for f in os.listdir(d):
@@ -660,9 +667,19 @@ check([(n["root"], n["note"], n["by"], n["target"]) for n in new] == [("TMF", "�
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_disabled")) == 1,
       "D6 …once per time off (the next poll reports nothing)")
 write_db(db_bytes(tmf_on=True, note=""))
-check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1, "D7 on again: ended, audited")
+check(cr.check_disabled("capital") == [] and not audits("ctpro_enabled") and "Blave_TMF" in cr.off_names(),
+      "D7a UserStrategy says on but CTPro has not read the file since: not ended (Status alone is no proof)")
+ctpro_reads_again()
+check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1, "D7 on and read again: ended, audited")
 write_db(REAL_DB)
 check([n["root"] for n in cr.check_disabled("capital")] == ["TMF"], "D8 off a second time: reported again")
+write_log(log_bytes([READ, OFF]))
+d_, r_, _ = cr._scan_log(log_path(), 0)
+write_log(log_bytes([OFF, READ]))
+d2_, r2_, _ = cr._scan_log(log_path(), 0)
+check(d_ == {"Blave_TMF"} and r_ == set() and d2_ == {"Blave_TMF"} and r2_ == {"Blave_TMF"},
+      f"D7b a read logged before the 停用 line is not after it; one after it is ({r_}, {r2_})")
+os.remove(log_path())
 
 reset()
 clear_ctpro()
@@ -678,8 +695,9 @@ check(cr.check_disabled("capital") == [] and not audits("ctpro_enabled")
       and "Blave_TMF" in cr._load_state()["_watch"]["off"],
       "D11 …once (the log is read from where it stopped); with no UserStrategy it stays off, not ended")
 write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1,
-      "D12 UserStrategy shows it on: ended (UserStrategy decides)")
+      "D12 UserStrategy shows it on and CTPro reads it again: ended")
 write_log(REAL_LOG[:-len(LOG_TAIL)] + OFF + LOG_TAIL)
 check(cr.check_disabled("capital") == [], "D13 UserStrategy on, a new 停用 entry in the log: UserStrategy wins")
 
@@ -822,6 +840,7 @@ rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 1 and not rows[0].get("released"),
       f"D33 Blave's record unreadable: the off row is not released (that would end a P1 that still holds) ({rows})")
 write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at") and rows[0].get("filled") is False,
@@ -839,6 +858,51 @@ check(rows[1].get("released") is True and rows[1].get("filled") is False and row
       and "ended" not in rows[0],
       f"D35 the route turned off (Blave no longer sends through CTPro): the off row is released ({rows})")
 watch_route()
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+live = [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")]
+check(len(live) == 1 and live[0].get("again") is True and live[0].get("symbol") == "TMF" and live[0].get("note") == "連續下單",
+      f"D36 the route on again, CTPro still has it off: the row is written again (again: the desktop does not notify twice) ({rows})")
+rc._ctpro_tamper_poll()
+check(len([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "ctpro_disabled" and not r.get("released")]) == 1,
+      "D37 …once, not every poll")
+from lib import portfolio as pf2  # noqa: E402
+for i in range(6):
+    pf2._record_order_error("MXF", "capital", f"close-all: MXF 沒平 {i}", extra={"kind": "manual_close_required", "symbols": "MXF"})
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) <= 5 and [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      f"D38 six other rows after it: the off row that still holds is not pushed out of the 5 ({[r.get('kind') for r in rows]})")
+rows = [r for r in rows if not (r.get("why") == "ctpro_disabled")]
+json.dump(rows, open("manager/order_errors.json", "w"))
+rc._ctpro_tamper_poll()
+check([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      "D39 the off row gone anyway (an older lib pushed it out): the next poll writes it again")
+rows = json.load(open("manager/order_errors.json"))
+rows.append({"ts": "2026-12-14T00:00:00", "symbol": "MXF", "exchange": "capital", "kind": "ctpro_off", "error": "x"})
+json.dump(rows, open("manager/order_errors.json", "w"))
+route("president", ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(all(r.get("released") is True and r.get("ended") == "route_off" for r in rows if r.get("exchange") == "capital"
+          and (r.get("why") == "ctpro_disabled" or r.get("kind") == "ctpro_off")),
+      f"D40 the route moved to another broker: the old broker's off rows end (route_off), kind ctpro_off too ({rows})")
+watch_route()
+rc._ctpro_tamper_poll()
+unroute()
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(not [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      f"D41 no route at all (unbound): no off row is left unreleased ({rows})")
+watch_route()
+real_state = open(cr.STATE_PATH, encoding="utf-8").read()
+open(cr.STATE_PATH, "w", encoding="utf-8").write("[1, 2]")
+try:
+    cr.off_names()
+    m1 = False
+except ValueError:
+    m1 = True
+open(cr.STATE_PATH, "w", encoding="utf-8").write(real_state)
+check(m1, "D42 the record is JSON but not an object: off_names raises (never 'all back on')")
 
 # CTPro holding its log while it rewrites it: every read of it goes through read_retry
 from lib import winreplace  # noqa: E402
@@ -894,8 +958,9 @@ check(extra2.get("reason") == "ctpro_disabled", "X3 …after hours too: waiting 
 msg3, extra3 = cr.close_row("MXF", 1, "close-all")
 check(extra3.get("reason") == "ctpro_lag", "X4 another product, not off: the lag row")
 write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
 cr.check_disabled("capital")
-check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy: the lag row")
+check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy and read again: the lag row")
 
 print(f"\ncheck_ctpro_t5: {red} FAILED" if red else "\ncheck_ctpro_t5: all ok")
 sys.exit(1 if red else 0)

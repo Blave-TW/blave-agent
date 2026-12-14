@@ -2044,10 +2044,20 @@ function trCtproOffBox(opener) {
   if (!rows.length) return;
   const churn = rows.every(trCtproChurn), many = rows.length > 1;   // 好幾個檔:①③ 用複數句(D2 稽核一 #5)
   const lines = [t((churn ? "ctp.off1" : "ctp.off1b") + (many ? "N" : ""))];
-  // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)
-  const live = trLivePositions(TR_BAGS.local.st.report), sg = (n) => (n > 0 ? "+" + n : String(n));
-  rows.forEach((e) => { const held = Math.round(live[e.symbol] || 0), tgt = Math.round(Number(e.target) || 0);
-    if (typeof e.target === "number" && held !== tgt) lines.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: sg(held), tgt: sg(tgt) })); });
+  // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)。帳上只算那一家、讀不到就不講(不把讀不到講成 0 口);
+  // 目標取最近一輪對帳的(停用之後 Blave 照樣改檔),沒有才用停用當下那個(稽核 ctpro-e-part1 A4)
+  const rep = TR_BAGS.local.st.report, sg = (n) => (n > 0 ? "+" + n : String(n));
+  const lastTgt = (rep && rep.last_reconcile && rep.last_reconcile.target) || {};
+  rows.forEach((e) => {
+    const le = trLiveEntry(rep, e.exchange);
+    if (!le || !le.ok || !le.positions) return;
+    let held = 0;
+    Object.keys(le.positions).forEach((k) => { if (trTwFutCanon(k) === e.symbol) held += trSigned(le.positions[k]); });
+    const t0 = typeof lastTgt[e.symbol] === "number" ? lastTgt[e.symbol] : e.target;
+    if (typeof t0 !== "number") return;
+    held = Math.round(held); const tgt = Math.round(t0);
+    if (held !== tgt) lines.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: sg(held), tgt: sg(tgt) }));
+  });
   if (churn) lines.push(t(many ? "ctp.off3N" : "ctp.off3"));
   const extra = document.createDocumentFragment();
   // TODO(ctpro-vendor): 廠商回覆恢復步驟後換成 1–3 步的 .pres-todo,ctp.offWait 同時拿掉(D1 v2 §2.3 ④)

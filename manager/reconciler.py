@@ -444,6 +444,9 @@ def _ctpro_tamper_poll():
         return
     try:
         if not os.path.exists(ctpro_route.ROUTE_PATH):
+            # no route (unbound: the runtime deleted it): a CTPro switch-off row left from before ends here, so a
+            # later bind does not show it (code-auditor ctpro-e-part1 A3)
+            _ctpro_end_off_rows(ctpro_route, None, False, set())
             return
         route = ctpro_route.load_route()
         venue = route.get("venue") if route else None
@@ -469,7 +472,7 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state check failed ({type(e).__name__}: {e})")
         return
-    from lib.portfolio import _record_order_error, mark_rows_released
+    from lib.portfolio import _record_order_error
     for item in new:
         # note: CTPro's own reason (「連續下單」 for its anti-churn guard) — the desktop's 停用 box words by it
         # by: where Blave saw it ("log" = CTPro's guard line 「停用策略: Blave_X」, the only one its log pattern matches)
@@ -480,17 +483,68 @@ def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     # back on in CTPro (check_disabled's ctpro_enabled), or Blave no longer sends this venue through CTPro (the
     # route turned off, another venue): its row is released — the desktop's alert ends, the event list says so
     try:
-        off = ctpro_route.off_names() if on else set()
+        off = ctpro_route.off_record() if on else {}
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
         return
+    _ctpro_end_off_rows(ctpro_route, venue, on, set(off))
+    if on:
+        _ctpro_off_rows_back(ctpro_route, venue, off)
+
+
+def _ctpro_disabled_test(ctpro_route):
+    return getattr(ctpro_route, 'disabled_row', None) or (
+        lambda r: r.get('kind') == 'ctpro_off' or (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled'))
+
+
+def _ctpro_end_off_rows(ctpro_route, venue, on, off):
+    """Release the switch-off rows that no longer hold: CTPro follows the file again (not in `off`), or Blave no
+    longer sends this venue through CTPro (route off, another venue, no route) — those carry ended route_off, so the
+    desktop draws no 恢復 row for them."""
+    from lib.portfolio import mark_rows_released
+    is_off = _ctpro_disabled_test(ctpro_route)
+
     def ended(r):
-        if r.get('kind') != 'ctpro_lag' or r.get('why') != 'ctpro_disabled':
+        if not is_off(r):
             return None
         if not on or r.get('exchange') != venue:
-            return {'filled': False, 'ended': 'route_off'}   # not CTPro switching it back on: no 恢復 row
+            return {'filled': False, 'ended': 'route_off'}
         return False if ctpro_route.signal_name(r.get('symbol')) not in off else None
     mark_rows_released(ended)
+
+
+def _ctpro_off_rows_back(ctpro_route, venue, off):
+    """Every strategy CTPro still has off keeps one unreleased row (the desktop's standing alert): one released by a
+    route turned off and on again, or pushed out of the 5 rows before, is written again — marked `again`, the desktop
+    does not notify twice for the same switch-off (code-auditor ctpro-e-part1 必改 3, 4)."""
+    if not off:
+        return
+    from lib.portfolio import _record_order_error
+    is_off = _ctpro_disabled_test(ctpro_route)
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except FileNotFoundError:
+        rows = []
+    except (OSError, ValueError):
+        return   # unreadable now: the next poll tries again (lib/portfolio sets a broken file aside)
+    shown = {r.get('symbol') for r in rows if isinstance(r, dict) and is_off(r) and not r.get('released')
+             and r.get('exchange') == venue}
+    try:
+        state = ctpro_route._load_state()
+    except Exception:
+        state = {}
+    for root in ctpro_route.ROOTS:
+        name = ctpro_route.signal_name(root)
+        if name not in off or root in shown:
+            continue
+        rec = off[name]
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        item = {'root': root, 'name': name, 'note': rec.get('note') or '', 'by': rec.get('by') or '',
+                'since': rec.get('since'), 'target': row.get('target')}
+        _record_order_error(root, venue, ctpro_route.disabled_words(item),
+                            extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
+                                   'p1': True, 'why': 'ctpro_disabled', 'note': item['note'], 'by': item['by'],
+                                   'again': True})
 
 
 def _ctpro_wake(now, fired):
