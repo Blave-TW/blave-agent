@@ -3687,12 +3687,15 @@ function trPaintCtpClose(on) {
   c.textContent = t("ctp.closeTitle");
 }
 // 確認框:真錢、〔取消〕＋ danger〔關閉部位〕(主鈕藏起來,.ctp-dir),焦點停在〔取消〕;①口數照部位表帳上那欄 ②CTPro 要在交易進行中才會平(第 0 關)
-function trCtpCloseAsk(opener, err, resumed) {
+function trCtpCloseAsk(opener, err, resumed, done) {
   const r = trReport() || {}, venue = trCtpLive(r), roots = trCtpCloseRoots(r);
   // 等的時候下單恢復了(RESUMED):再按只會被擋(要暫停),框裡只留那句與〔關閉〕;出口是暫停框的〔暫停並關閉部位〕(設計 closeResumed 12-14)
   if (resumed) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: [t("ctp.closeResumed")], ok: t("set.close"), single: true, onOk: () => {} }); return; }
   if (!venue || !roots.length) return;
   const held = trCtpHeldText(r, venue, roots);
+  // 回報是沒平(closeLag)或收盤(closeShut):檔案已經是 0,再按不會有事——只留 ① 與回報句、鈕只剩〔關閉〕(R11 最終 必改 2);
+  // 沒收到結果(closeAck)與被擋的那幾種照舊留〔關閉部位〕(再寫一次 0、擋下的解了能再按)
+  if (done) { confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines: (held ? [t("ctp.close1", { rows: held })] : []).concat([err]), ok: t("set.close"), single: true, onOk: () => {} }); return; }
   const lines = (held ? [t("ctp.close1", { rows: held })] : []).concat([t("ctp.close2")]).concat(err ? [err] : []);
   confirmBox({ title: t("ctp.closeTitle"), mark: t("tr.mode.real"), markKind: "real", opener, lines, extra: trEl("span", "ctp-dir"),
     ok: t("ctp.closeTitle"), onOk: () => {}, stay: true,
@@ -3727,7 +3730,7 @@ async function trCtpCloseRun(opener, roots) {
     delete sc.dataset.lock; $("del-cancel").disabled = false; $("del-close").disabled = false; alt.removeAttribute("aria-disabled");
   }
   if (!bad) { delClose(false); trPollSoon(300); return; }
-  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"), bad === "RESUMED");
+  trCtpCloseAsk(opener, t(TR_CTP_CLOSE_ERR[bad] || "tr.cmdFailed"), bad === "RESUMED", bad === "FAILED" || bad === "QUEUED");
 }
 function trPaintGoStop(on) {
   let s = $("tr-go-stop"), hint = $("tr-go-hint");
@@ -7589,7 +7592,9 @@ function trOvEvents(r, z) {
     // halt 的字照 source(trEvLevel);顏色在 push 那裡讓 api 的 level 蓋過
     if (ev.type === "halt" && d.unexplained === true) { head = t("tr.ov.evHaltUnexplained"); lv = 1; code = trUnxSym(d) || null; note = t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(d) }); tip = typeof d.reason === "string" && d.reason ? d.reason : null; unxSeen.add(String(d.park_id || "")); }
     // 這次平倉什麼都沒平、只有台指期休市留著:照一般暫停寫,台指期由緊接的 kept 列講
-    else if (ev.type === "halt" || ev.type === "halt_close") { lv = trEvLevel(ev.type, d); const closes = lv !== 1 && trHaltCloses(ev.type, trHaltNow(ev, d, r)); head = t(lv === 1 || d.source === "hang_watch" ? "tr.ov.evHaltAuto" : closes ? "tr.ov.evHaltClose" : d.by === "phone" ? "tr.ov.evHaltPhone" : "tr.ov.evHalt"); note = d.source === "hang_watch" ? t("tr.ov.evHaltHangNote") : trHaltUnconfirmedSym(d) != null ? trHaltUnconfirmedNote(d) : closes || trHaltStopsAll(d) || trHaltFreeze(r) ? null : t("tr.ov.evHaltNote"); uiHalts.push(ev.ts * 1000); lastRun = "halt"; }
+    // CTPro 模式的暫停:附註寫 CTPro 照最後的口數守著——「平倉與停損停利照常執行」不是事實(12-07 事件表、R11 最終 必改 4)
+    else if (ev.type === "halt" || ev.type === "halt_close") { lv = trEvLevel(ev.type, d); const closes = lv !== 1 && trHaltCloses(ev.type, trHaltNow(ev, d, r)); head = t(lv === 1 || d.source === "hang_watch" ? "tr.ov.evHaltAuto" : closes ? "tr.ov.evHaltClose" : d.by === "phone" ? "tr.ov.evHaltPhone" : "tr.ov.evHalt"); note = d.source === "hang_watch" ? t("tr.ov.evHaltHangNote") : trHaltUnconfirmedSym(d) != null ? trHaltUnconfirmedNote(d) : closes ? null
+      : trCtpHaltMode(r) ? t("ctp.evHaltNote") : trHaltStopsAll(d) || trHaltFreeze(r) ? null : t("tr.ov.evHaltNote"); uiHalts.push(ev.ts * 1000); lastRun = "halt"; }
     // 前一筆是暫停才叫「恢復」;第一次啟動(或之前的暫停不在紀錄裡,例如對帳器自動暫停)寫「已啟動下單」。標題已經講完,不帶說明
     else if (ev.type === "resume" || ev.type === "resume_wait") { head = t(lastRun === "halt" ? "tr.ov.evResume" : "tr.ov.evStart"); lastRun = "resume"; }
     else if (ev.type === "venue_connected" && venue) head = ["tr.ov.evConnected", { venue }];
@@ -7610,6 +7615,7 @@ function trOvEvents(r, z) {
     // 平倉那一列標題已經講完,不帶說明(設計稽核 S2);什麼單都不送的暫停也只留標題(0.1.62 Wei:「已暫停下單」就夠,說明在頁首原因行)
     if (halt.source === "hang_watch") body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evHaltHangNote")));   // 下單程式反覆卡住(0.1.58)
     else if (trHaltUnconfirmedSym(halt) != null) body.append(" ", trEl("span", "dim", "— " + trHaltUnconfirmedNote(halt)));
+    else if (!closes && trCtpHaltMode(r)) body.append(" ", trEl("span", "dim", "— " + t("ctp.evHaltNote")));   // CTPro 模式(R11 必改 4)
     else if (!closes && !trHaltStopsAll(halt) && !trHaltFreeze(r)) body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evHaltNote")));   // 凍結時平倉停損也不走,不能講照常執行
   });
   // 帳戶對不上(halt.unexplained):平台已記成事件的(雲端,同 park_id)上面畫過了;這台電腦沒有平台事件,從狀態檔畫

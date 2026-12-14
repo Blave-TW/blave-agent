@@ -496,6 +496,14 @@ const mkCtx = (brokers) => {
         ok("2 〔關閉部位〕回來 " + J(reply) + " → " + key + "(R12:不再借失敗框的句子;收盤要 reason 才分得出)", xb && xb.lines[xb.lines.length - 1] === key, xb && xb.lines);
       }
       ok("2 〔關閉部位〕確認框的第 0 關句是 ctp.close2(主墨,在 lines 裡、不在 .cf-note)", J(box.lines.slice(-1)) === J(["ctp.close2"]));
+      for (const [code, key] of [["FAILED", "ctp.closeLag"], ["QUEUED", "ctp.closeShut"]]) {
+        c.reply = (root) => ({ code, root }); sends.length = 0; await c.run("op", ["TMF"]); const db2 = c.boxes.pop();
+        ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
+          db2 && db2.lines.length === 2 && /^ctp\.close1\{/.test(db2.lines[0]) && db2.lines[1] === key && db2.single === true && !db2.alt, db2);
+      }
+      c.reply = (root) => ({ code: "UNCONFIRMED", root }); sends.length = 0; await c.run("op", ["TMF"]);
+      { const ab = c.boxes.pop(); ok("2 〔關閉部位〕回 UNCONFIRMED:照舊留〔關閉部位〕與第 0 關句(再寫一次 0 是對的出口)", ab && ab.alt && ab.alt.label === "ctp.closeTitle"
+          && ab.lines.length === 3 && /^ctp\.close1\{/.test(ab.lines[0]) && J(ab.lines.slice(1)) === J(["ctp.close2", "ctp.closeAck"]), ab && ab.lines); }
       c.reply = (root) => ({ code: "RESUMED", root }); sends.length = 0; await c.run("op", ["TMF"]); const rb = c.boxes.pop();
       ok("2 〔關閉部位〕等的時候下單恢復了:框裡只留 closeResumed 與〔關閉〕(再按只會被擋;設計 closeResumed)", rb && J(rb.lines) === J(["ctp.closeResumed"]) && rb.single === true && !rb.alt, rb);
       c.CTP.busyClose = true; sends.length = 0; await c.run("op", ["TMF"]);
@@ -521,6 +529,9 @@ const mkCtx = (brokers) => {
     u.busyBack = false; c.show({ ub: u, env: "local" });
     ok("2 S21 back 跑的時候 trUbShow 不開框;跑完照常開", blocked && boxes.length === 1, boxes); }
   ok("2 埋點每次開 app 最多一次", /if \(!trCtproOffSeen\) \{ trCtproOffSeen = true; trackFeature\("ctpro_off_shown"\); \}/.test(tradeSrc));
+  ok("3 總覽事件列:CTPro 模式(含路徑檔讀不到)暫停的附註寫 CTPro 守住最後的口數,不寫「平倉與停損停利照常執行」;紀錄的那列與畫面補的那列都換(R11 最終 必改 4)",
+    /closes \? null\n\s+: trCtpHaltMode\(r\) \? t\("ctp\.evHaltNote"\) : trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(tradeSrc)
+    && /else if \(!closes && trCtpHaltMode\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("ctp\.evHaltNote"\)\)\);[^\n]*\n\s*else if \(!closes && !trHaltStopsAll\(halt\) && !trHaltFreeze\(r\)\)/.test(tradeSrc));
   // 3. 事件列
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };
   { const r0 = { ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: true, why: "recovered_short", held: 1, target: 2 };

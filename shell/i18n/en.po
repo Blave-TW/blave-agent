@@ -2466,6 +2466,10 @@ msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row in CT
 msgid "ctp.evShortNoteZero"
 msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
 
+# 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
+msgid "ctp.evHaltNote"
+msgstr "CTPro keeps the last lots"
+
 # 本機通知內文:附註第一句
 msgid "ctp.notifShortNote"
 msgstr "Holds {held} lots, target {tgt}."
@@ -2710,9 +2714,9 @@ msgstr "Turn off “交易進行中” (trading on) in CTPro and move that file 
 msgid "ctp.closeTitle"
 msgstr "Close Positions"
 
-# 〔關閉部位〕確認框 ①(rows 同部位表帳上那欄;review-e3 A)
+# 〔關閉部位〕確認框 ①(rows 同部位表帳上那欄;R11 最終定稿:交易關著時 CTPro 不會自己平,不講它會平)
 msgid "ctp.close1"
-msgstr "Blave sets the lot files to 0, and CTPro closes {rows}."
+msgstr "Blave sets the lot files to 0 for {rows}."
 
 # 〔關閉部位〕確認框 ②(第 0 關,主墨;補／清 12-14 定稿:交易關著時讀到 0 不會送單,平倉靠帳戶區那一列的「清」;原字:表頭「清倉」、列上鈕「清」)
 msgid "ctp.close2"
