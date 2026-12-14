@@ -149,18 +149,20 @@ const trCtproOn = (venue) => CTPRO_BROKERS.indexOf(venue) >= 0;
 // CTPro 停用了策略:機器端寫 kind ctpro_lag + why ctpro_disabled(manager/reconciler),將來改名 ctpro_off 也認(D1 v2 §4)。= main.js p1CtproOff
 const trCtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
 const TR_CTPRO_ROOTS = ["TXF", "MXF", "TMF"];
-// 本機回報裡還停用著的那幾個商品(每個商品最新那列;CTPro 重新啟用時機器把那列標 released)
+// 本機回報裡還停用著的那幾個商品(每個商品最新那列)。CTPro 重新啟用、送單路徑關掉時機器把那列標 released;
+// 解除連接會連路徑檔一起刪、對帳器不再看那家,所以券商不在已連接的帳戶裡就不算
 function trCtproOffRows(r) {
-  const by = new Map();
+  const by = new Map(), bound = trVenueIds(r);
   (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
-    if (!trCtproOff(e) || e.released === true || !trCtproOn(e.exchange) || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0) return;
+    if (!trCtproOff(e) || e.released === true || !trCtproOn(e.exchange) || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0) return;
     const prev = by.get(e.symbol);
     if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
-// CTPro 防呆停用的原因字(lib/ctpro_route.check_disabled 的 note,UserStrategy 的「狀態備註」)
+// CTPro 防呆停用的原因字(lib/ctpro_route.check_disabled 的 note,UserStrategy 的「狀態備註」)。日誌認出的(by log)只會是防呆那行
 const TR_CTPRO_CHURN = "\u9023\u7e8c\u4e0b\u55ae";
+const trCtproChurn = (e) => !!e && (e.note === TR_CTPRO_CHURN || (e.by === "log" && !e.note));
 /* 收盤後按的全部平倉延到開盤(kind market_closed_deferred)、開盤前按啟動下單取消延後(沒帶 kind,認整句開頭):用戶自己按的,
    不是下單失敗(P3,同 api agent_overview._close_deferred、main.js p1CloseDeferred;regex 寫成 \u 跳脫,renderer 不放中文字面)。回 null = 別的列;fut = 台指期(券商或代號) */
 const TR_DEFER_CANCEL_RE = /^close-all: (?:\u958b\u76e4\u524d\u5df2\u6309\u555f\u52d5\u4e0b\u55ae|\u6a5f\u5668\u91cd\u958b\u5f8c\u6309\u4e86\u555f\u52d5\u4e0b\u55ae).*?\u5ef6\u5f8c\u7684(?:\u53f0\u80a1|\u53f0\u6307\u671f)\u5e73\u5009(?:\u4e00\u4f75)?\u53d6\u6d88/;
@@ -1547,8 +1549,8 @@ function trUnconfirmedRows(errs) {
     const id = e.kind === "order_unconfirmed" ? (e.park_id || (e.inflight_id ? "i:" + e.inflight_id : null)) : null;
     if (!id) {
       out.push({ e, ms: trMs(e.ts) });
-      // CTPro 那兩型解除了(跟上、重新啟用):另一列畫在解除的時間
-      if (e.kind === "ctpro_lag" && e.released === true && trMs(e.released_at)) out.push({ e, ms: trMs(e.released_at), back: true });
+      // CTPro 那兩型解除了(跟上、重新啟用):另一列畫在解除的時間。送單路徑關掉而解除的(ended route_off)不是恢復,不畫
+      if (e.kind === "ctpro_lag" && e.released === true && e.ended !== "route_off" && trMs(e.released_at)) out.push({ e, ms: trMs(e.released_at), back: true });
       return;
     }
     if (!groups.has(id)) groups.set(id, []);
@@ -2037,8 +2039,12 @@ function trCtproOffText(rows) {
 function trCtproOffBox(opener) {
   const rows = trCtproOffRows(TR_BAGS.local.st && TR_BAGS.local.st.report);
   if (!rows.length) return;
-  const churn = rows.every((e) => e.note === TR_CTPRO_CHURN);
+  const churn = rows.every(trCtproChurn);
   const lines = [t(churn ? "ctp.off1" : "ctp.off1b")];
+  // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)
+  const live = trLivePositions(TR_BAGS.local.st.report), sg = (n) => (n > 0 ? "+" + n : String(n));
+  rows.forEach((e) => { const held = Math.round(live[e.symbol] || 0), tgt = Math.round(Number(e.target) || 0);
+    if (typeof e.target === "number" && held !== tgt) lines.push(t("ctp.off2", { prod: trCtproProd(e.symbol), held: sg(held), tgt: sg(tgt) })); });
   if (churn) lines.push(t("ctp.off3"));
   const extra = document.createDocumentFragment();
   // TODO(ctpro-vendor): 廠商回覆恢復步驟後換成 1–3 步的 .pres-todo,ctp.offWait 同時拿掉(D1 v2 §2.3 ④)
@@ -2677,7 +2683,11 @@ function trAlert(text, want, bag, src) {
   if (text && text !== was) srSay(text);
 }
 function trAlertShow() {
-  const S = TR_BAGS[ENV.cur], a = $("tr-alert"); a.hidden = !S.alertText; a.textContent = S.alertText;
+  const S = TR_BAGS[ENV.cur], a = $("tr-alert"); a.hidden = !S.alertText;
+  // 每一輪都會重畫:同一句、同一個來源就不動,〔怎麼處理〕才不會被換掉(停用框關掉時焦點要回得去那顆鈕)
+  const key = (S.alertSrc || "") + "\u0000" + S.alertText;
+  if (a.dataset.k === key && a.textContent.indexOf(S.alertText) === 0) return;
+  a.dataset.k = key; a.textContent = S.alertText;
   if (S.alertSrc === "ctpro" && S.alertText) {   // CTPro 停用那句後面接〔怎麼處理〕開停用框
     const b = trEl("button", "btn-quiet", t("ctp.offHow")); b.type = "button"; b.id = "tr-ctp-off";
     b.addEventListener("click", () => trCtproOffBox(b));

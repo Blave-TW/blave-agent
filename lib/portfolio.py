@@ -807,8 +807,8 @@ def mark_park_released(pid, filled):
 
 
 def mark_rows_released(pick):
-    """mark_park_released for rows with no park id: pick(row) → None (leave it) or its
-    `filled`. Best-effort."""
+    """mark_park_released for rows with no park id: pick(row) → None (leave it), its `filled`, or a
+    dict of fields to set with it (`filled` among them). Best-effort."""
     try:
         path = 'manager/order_errors.json'
         rows = _order_errors_for_update(path)
@@ -818,7 +818,8 @@ def mark_rows_released(pick):
             return
         now = datetime.utcnow().isoformat()
         for r, filled in hit:
-            r.update(released=True, released_at=now, filled=bool(filled))
+            more = dict(filled) if isinstance(filled, dict) else {'filled': filled}
+            r.update(released=True, released_at=now, **{**more, 'filled': bool(more.get('filled'))})
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w') as f:
             json.dump(_keep_order_error_rows(rows), f, indent=2)

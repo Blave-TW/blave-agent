@@ -824,13 +824,21 @@ check(len(rows) == 1 and not rows[0].get("released"),
 write_db(db_bytes(tmf_on=True, note=""))
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
-check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at"),
-      f"D31 on again in CTPro: the row is released (the desktop's alert ends, its event list says so) ({rows})")
+check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at") and rows[0].get("filled") is False,
+      f"D31 on again in CTPro: the row is released, nothing filled (the desktop's alert ends, its event list says so) ({rows})")
 write_db(REAL_DB)
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
 check(len(rows) == 2 and rows[0].get("released") is True and not rows[1].get("released"),
       f"D32 off again: a new row, the released one stays released ({rows})")
+check(rows[1].get("by") in ("db", "log"), f"D34 the row says where Blave saw it (db / log) ({rows[1]})")
+route("capital", on=False, ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(rows[1].get("released") is True and rows[1].get("filled") is False and rows[1].get("ended") == "route_off"
+      and "ended" not in rows[0],
+      f"D35 the route turned off (Blave no longer sends through CTPro): the off row is released ({rows})")
+watch_route()
 
 # CTPro holding its log while it rewrites it: every read of it goes through read_retry
 from lib import winreplace  # noqa: E402

@@ -57,7 +57,9 @@ const mkCtx = (brokers) => {
     trMs: (x) => (typeof x === "number" ? x * 1000 : null) };
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
   vm.createContext(c);
-  const pure = cut("/* CTPro 送單(只在 Windows 電腦版", "\nconst TR_CTPRO_CHURN") + "\n" + /const TR_CTPRO_CHURN = [^\n]*/.exec(tradeSrc)[0];
+  c.trVenueIds = (r) => Object.keys((r && r.venues) || {});
+  c.trLivePositions = (r) => (r && r.live) || {};
+  const pure = cut("/* CTPro 送單(只在 Windows 電腦版", "\nconst TR_CTPRO_CHURN") + "\n" + /const TR_CTPRO_CHURN = [^\n]*/.exec(tradeSrc)[0] + "\n" + /const trCtproChurn = [^\n]*/.exec(tradeSrc)[0];
   vm.runInContext(pure.replace(/const CTPRO_BROKERS = \[[^\]]*\];/, "var CTPRO_BROKERS = " + J(brokers) + ";").replace(/^const /gm, "var ")
     + "\n" + cut("const TR_CTPRO_PROD = ", "let trCtproOffSeen").replace(/^const /gm, "var ") + "\nvar trCtproOffSeen = false;\n"
     + cut("function trCtproEvRow(", "function trOvEvents(") + "\nthis.rows = trCtproOffRows; this.box = trCtproOffBox; this.text = trCtproOffText; this.ev = trCtproEvRow;", c);
@@ -65,24 +67,32 @@ const mkCtx = (brokers) => {
 };
 { const off = (sym, ts, extra) => Object.assign({ ts, symbol: sym, exchange: "capital", kind: "ctpro_lag", why: "ctpro_disabled", p1: true, note: "連續下單" }, extra || {});
   const shut = mkCtx([]), on = mkCtx(["capital"]);
-  const rep = { order_errors: [off("TMF", 10), off("TMF", 20, { note: "" }), off("MXF", 15), off("TXF", 5, { released: true }),
+  const V = { capital: {}, president: {} };
+  const rep = { venues: V, order_errors: [off("TMF", 10), off("TMF", 20, { note: "" }), off("MXF", 15), off("TXF", 5, { released: true }),
     off("TMF", 30, { exchange: "president" }), { ts: 40, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", p1: true }] };
   ok("2 開關空:停用列一列都不算(頁首、停用框都不出)", shut.rows(rep).length === 0);
   const rows = on.rows(rep);
   ok("2 開關有群益:每個商品取最新那列、解除的不算、別家券商不算、一般沒跟上不算;照 TXF／MXF／TMF 排",
     J(rows.map((e) => e.symbol + ":" + e.ts)) === J(["MXF:15", "TMF:20"]), rows.map((e) => e.symbol + ":" + e.ts));
+  ok("2 解除連接了(券商不在已連接的帳戶):停用列不算", on.rows(Object.assign({}, rep, { venues: { president: {} } })).length === 0);
   ok("2 頁首那句:好幾個檔名與商品各自串成一句", on.text(rows) === 'ctp.alertOff{"file":"Blave_MXFctp.listSepBlave_TMF","prod":"tr.txfProd.mxfctp.listSeptr.txfProd.tmf"}', on.text(rows));
   // 停用框
-  on.TR_BAGS = { local: { st: { report: { order_errors: [off("TMF", 10)] } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { TMF: 0 }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); let bx = on.boxes.pop();
   const extraText = (b) => b.extra.kids.map((k) => k.className + "|" + k.text);
   ok("2 停用框(連續下單):①off1 ③off3,④ offWait 主墨、⑤ chkManual 最淡;只有一顆〔關閉〕",
     J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && J(extraText(bx)) === J(["cf-ink|ctp.offWait", "cf-note|ctp.chkManual"]) && bx.single === true && bx.ok === "set.close"
     && bx.title === 'ctp.offTitle{"file":"Blave_TMF"}', bx);
-  on.TR_BAGS = { local: { st: { report: { order_errors: [off("TMF", 10, { note: "" })] } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: { TMF: 2 }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框 ②:帳上跟目標不同才出,帶正負號", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "log" })] } } } };
+  on.box("opener"); bx = on.boxes.pop();
+  ok("2 停用框:日誌認出的(by log、沒有 note)只會是防呆那行 → 照連續下單出完整框", J(bx.lines) === J(["ctp.off1", "ctp.off3"]) && extraText(bx).length === 2, bx.lines);
+  on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [off("TMF", 10, { note: "", by: "db" })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框(原因不是連續下單):①換 off1b,不出 ③ 與 ④(沒測過),⑤ 照出", J(bx.lines) === J(["ctp.off1b"]) && J(extraText(bx)) === J(["cf-note|ctp.chkManual"]), bx);
-  on.TR_BAGS = { local: { st: { report: { order_errors: [] } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, order_errors: [] } } } };
   on.box("opener");
   ok("2 已經恢復了才按〔怎麼處理〕:不開框", on.boxes.length === 0);
   ok("2 停用框留著廠商恢復步驟的 TODO", /TODO\(ctpro-vendor\)/.test(cut("function trCtproOffBox(", "let trCtproOffSeen")));
@@ -92,7 +102,7 @@ const mkCtx = (brokers) => {
     const c = mkCtx(brokers); c.TR = { alertSrc }; c.ro = env === "cloud"; c.trReport = () => report;
     c.trAlert = (text, want, bag, src) => { c.alerts.push([text, src || null]); c.TR.alertSrc = text ? src || "cmd" : null; };
     vm.runInContext("(function () { const ro = this.ro;\n" + head + "\n}).call(this);", c); return c; };
-  const R1 = { order_errors: [off("TMF", 10)] };
+  const R1 = { venues: V, order_errors: [off("TMF", 10)] };
   let h = runHead([], "local", null, R1);
   ok("2 頁首:開關空 → 不寫、不埋", h.alerts.length === 0 && h.tracked.length === 0);
   h = runHead(["capital"], "local", null, R1);
@@ -101,11 +111,21 @@ const mkCtx = (brokers) => {
   ok("2 頁首:指令失敗那句在 → 讓它(不蓋)", h.alerts.length === 0);
   h = runHead(["capital"], "cloud", null, R1);
   ok("2 頁首:雲端視角不出(CTPro 只在這台電腦)", h.alerts.length === 0);
-  h = runHead(["capital"], "local", "ctpro", { order_errors: [off("TMF", 10, { released: true })] });
+  h = runHead(["capital"], "local", "ctpro", { venues: V, order_errors: [off("TMF", 10, { released: true })] });
   ok("2 頁首:恢復了 → 收掉自己那句", h.alerts.length === 1 && h.alerts[0][0] === "", h.alerts);
   h = runHead(["capital"], "local", "unreach", { order_errors: [] });
   ok("2 頁首:沒有停用 → 不動別人的句子", h.alerts.length === 0);
   ok("2 〔怎麼處理〕只接在 CTPro 那句後面、開停用框", /if \(S\.alertSrc === "ctpro" && S\.alertText\) \{[^\n]*\n\s+const b = trEl\("button", "btn-quiet", t\("ctp\.offHow"\)\);[^\n]*\n\s+b\.addEventListener\("click", \(\) => trCtproOffBox\(b\)\);/.test(tradeSrc));
+  { // 紅字槽每輪重畫:同一句同一來源不重建〔怎麼處理〕(停用框關掉時焦點要回到同一顆鈕)
+    const slot = el("p"); slot.dataset = {}; let tc = "";
+    Object.defineProperty(slot, "textContent", { get: () => tc + slot.kids.map(flatText).join(""), set: (v) => { tc = String(v); slot.kids = []; } });
+    const c = mkCtx(["capital"]); c.$ = () => slot; c.ENV = { cur: "local" }; c.TR_BAGS = { local: { alertSrc: "ctpro", alertText: "X" } };
+    vm.runInContext(cut("function trAlertShow() {", "\n/* kind:") + "\nthis.show = trAlertShow;", c);
+    c.show(); const b1 = slot.kids.find((k) => k.tag === "button"); c.show(); const b2 = slot.kids.find((k) => k.tag === "button");
+    c.TR_BAGS.local.alertText = "Y"; c.show(); const b3 = slot.kids.find((k) => k.tag === "button");
+    c.TR_BAGS.local = { alertSrc: "cmd", alertText: "Z" }; c.show();
+    ok("2 紅字槽:同一句重畫不換掉〔怎麼處理〕;句子變了才重建;別的來源不接鈕", !!b1 && b1 === b2 && !!b3 && b3 !== b1 && b1.id === "tr-ctp-off"
+      && !slot.kids.some((k) => k.tag === "button") && slot.textContent === "Z"); }
   ok("2 埋點每次開 app 最多一次", /if \(!trCtproOffSeen\) \{ trCtproOffSeen = true; trackFeature\("ctpro_off_shown"\); \}/.test(tradeSrc));
   // 3. 事件列
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };
@@ -114,6 +134,12 @@ const mkCtx = (brokers) => {
   const lag = (p1) => ({ ts: 1, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", p1 });
   ok("3 沒跟上:P2 強調色、P1 紅字加附註、跟上一般字", evRow(lag(false), false)[0] === "hl:ctp.evLag" && evRow(lag(true), false)[0] === "err:ctp.evLag1"
     && evRow(lag(true), false).slice(-1)[0] === "dim:— ctp.evLag1Note" && evRow(lag(false), true)[0] === "ctp.evLagOk");
+  { const c = { trMs: (x) => (typeof x === "number" ? x * 1000 : null) }; vm.createContext(c);
+    vm.runInContext(cut("function trUnconfirmedRows(errs) {", "\n/* 列下面那一句") + "\nthis.f = trUnconfirmedRows;", c);
+    const marks = (e) => c.f([e]).map((x) => (x.back ? "back" : "row"));
+    ok("3 解除的停用列:CTPro 重新啟用多畫一列恢復;送單路徑關掉而解除的(ended route_off)不畫恢復",
+      J(marks(off("TMF", 10, { released: true, released_at: 20 }))) === J(["row", "back"]) && J(marks(off("TMF", 10, { released: true, released_at: 20, ended: "route_off" }))) === J(["row"])
+      && J(marks(off("TMF", 10))) === J(["row"])); }
   ok("3 事件列:CTPro 那兩型只在開關裡的券商才走自己的列;解除那列(back)別家照舊不畫",
     tradeSrc.includes("if ((trCtproOff(e) || e.kind === \"ctpro_lag\") && trCtproOn(e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }\n    if (back) return;")); }
 

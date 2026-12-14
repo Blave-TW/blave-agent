@@ -2374,6 +2374,10 @@ msgstr "CTPro flagged this strategy for rapid repeat orders and disabled it. It 
 msgid "ctp.off1b"
 msgstr "CTPro disabled this strategy. It now ignores lot changes, including exits."
 
+# 停用框 ②:帳上口數與目標(只有兩者不同時才出;第 0 關)
+msgid "ctp.off2"
+msgstr "{prod} holds {held} lots, and the target is {tgt}."
+
 # 停用框 ③:只在連續下單時出(實測:停用時開關仍亮、按了沒反應)
 msgid "ctp.off3"
 msgstr "The “狀態” switch on the “策略” page still looks on, but the strategy is disabled."

@@ -455,10 +455,10 @@ def _ctpro_tamper_poll():
         return
     if hit:
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
-    _ctpro_disabled_poll(ctpro_route, venue)
+    _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
 
 
-def _ctpro_disabled_poll(ctpro_route, venue):
+def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     """CTPro switched off one of Blave's strategies (lib/ctpro_route.check_disabled): its file is followed
     no more — a ctpro_lag row, P1 at once (spec §5.5; T5 measured CTPro's own notice gone on one click)."""
     check = getattr(ctpro_route, 'check_disabled', None)   # a half-updated workspace's lib lacks it
@@ -472,19 +472,25 @@ def _ctpro_disabled_poll(ctpro_route, venue):
     from lib.portfolio import _record_order_error, mark_rows_released
     for item in new:
         # note: CTPro's own reason (「連續下單」 for its anti-churn guard) — the desktop's 停用 box words by it
+        # by: where Blave saw it ("log" = CTPro's guard line 「停用策略: Blave_X」, the only one its log pattern matches)
         _record_order_error(item['root'], venue, ctpro_route.disabled_words(item),
                             extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
-                                   'p1': True, 'why': 'ctpro_disabled', 'note': item.get('note') or ''})
-    # back on in CTPro (check_disabled's ctpro_enabled): its row is released — the desktop's alert ends, its
-    # event list says CTPro follows the file again
+                                   'p1': True, 'why': 'ctpro_disabled', 'note': item.get('note') or '',
+                                   'by': item.get('by') or ''})
+    # back on in CTPro (check_disabled's ctpro_enabled), or Blave no longer sends this venue through CTPro (the
+    # route turned off, another venue): its row is released — the desktop's alert ends, the event list says so
     try:
-        off = ctpro_route.off_names()
+        off = ctpro_route.off_names() if on else set()
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
         return
-    mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled'
-                                           and r.get('exchange') == venue
-                                           and ctpro_route.signal_name(r.get('symbol')) not in off) else None)
+    def ended(r):
+        if r.get('kind') != 'ctpro_lag' or r.get('why') != 'ctpro_disabled':
+            return None
+        if not on or r.get('exchange') != venue:
+            return {'filled': False, 'ended': 'route_off'}   # not CTPro switching it back on: no 恢復 row
+        return False if ctpro_route.signal_name(r.get('symbol')) not in off else None
+    mark_rows_released(ended)
 
 
 def _ctpro_wake(now, fired):
