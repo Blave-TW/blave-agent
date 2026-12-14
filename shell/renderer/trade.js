@@ -2046,9 +2046,10 @@ function trCtproOffBox(opener) {
   const churn = rows.every(trCtproChurn), many = rows.length > 1;   // 好幾個檔:①③ 用複數句(D2 稽核一 #5)
   const lines = [t((churn ? "ctp.off1" : "ctp.off1b") + (many ? "N" : ""))];
   // ② 帳上與目標:只有兩者不同時才出(第 0 關:這筆部位的錢)。帳上只算那一家、讀不到就不講(不把讀不到講成 0 口);
-  // 目標取最近一輪對帳的(停用之後 Blave 照樣改檔),沒有才用停用當下那個(稽核 ctpro-e-part1 A4)
+  // 目標取 Blave 最後寫進檔案的口數(ctpro_local.written,runtime 讀 ctpro_signal.json 的 target,單位是口;停用之後 Blave 照樣改檔),
+  // 沒有才用停用當下那個(稽核 ctpro-e-part1 A4、ctpro-e-full C7:last_reconcile.target 是組合的目標,單位不一定是口)
   const rep = TR_BAGS.local.st.report, sg = (n) => (n > 0 ? "+" + n : String(n));
-  const lastTgt = (rep && rep.last_reconcile && rep.last_reconcile.target) || {};
+  const lastTgt = {}; Object.entries(((rep && rep.ctpro_local) || {}).written || {}).forEach(([k, w]) => { if (w && typeof w.target === "number") lastTgt[k] = w.target; });
   rows.forEach((e) => {
     const le = trLiveEntry(rep, e.exchange);
     if (!le || !le.ok || !le.positions) return;

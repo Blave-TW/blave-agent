@@ -101,9 +101,9 @@ const mkCtx = (brokers) => {
   on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:帳上跟目標不同才出,帶正負號;只算那一家(別家的口數不加進來)", J(bx.lines) === J(["ctp.off1", 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"0"}', "ctp.off3"]), bx.lines);
-  on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, last_reconcile: { target: { TMF: 1 } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
+  on.TR_BAGS = { local: { st: { report: { venues: V, live: L2, last_reconcile: { target: { TMF: 45000 } }, ctpro_local: { written: { TMF: { target: 1, at: 1 } } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
-  ok("2 停用框 ②:目標取最近一輪對帳的(停用之後 Blave 照樣改檔)", bx.lines[1] === 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"+1"}', bx.lines);
+  ok("2 停用框 ②:目標取 Blave 最後寫進檔案的口數(ctpro_local.written),不讀 last_reconcile.target(單位不是口)", bx.lines[1] === 'ctp.off2{"prod":"tr.txfProd.tmf","held":"+2","tgt":"+1"}', bx.lines);
   on.TR_BAGS = { local: { st: { report: { venues: V, live: { capital: { ok: false } }, order_errors: [off("TMF", 10, { target: 0 })] } } } };
   on.box("opener"); bx = on.boxes.pop();
   ok("2 停用框 ②:帳戶讀不到 → 不出(不講成 0 口)", J(bx.lines) === J(["ctp.off1", "ctp.off3"]), bx.lines);
