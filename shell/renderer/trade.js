@@ -6474,9 +6474,12 @@ function trUnbind(opener) {
     confirmBox(trUbMark(Object.assign({ title: trUbTitle("tr.ub.closedTitle", p.n), opener, lead, lines: head.concat(lines) }, keep)));
     return;
   }
+  // CTPro 模式(12-07 §2.8):部位列、讀取時間、按鈕照舊,只換三句後果(平倉＝口數檔改 0、自己處理＝檔案停在最後的口數、怎麼停)
+  const ct = !cloud && trCtpLive(r) === id;
   confirmBox(trUbMark(Object.assign({
     title: trUbTitle("tr.ub.askTitle", p.n), opener, lead,
-    lines: head.concat([t(r.self_ledger === true ? "tr.ub.closeSelf" : "tr.ub.closeAll"), trUbSay(r.unbind_clears_book === true ? "tr.ub.keep" : "tr.ub.keepAskOld", { venue })]),
+    lines: head.concat(ct ? [t("ctp.ubClose"), t("ctp.ubKeep"), t("ctp.ubKeep2")].concat(r.unbind_clears_book === true ? [t("tr.ub.keepRejoin")] : [])
+      : [t(r.self_ledger === true ? "tr.ub.closeSelf" : "tr.ub.closeAll"), trUbSay(r.unbind_clears_book === true ? "tr.ub.keep" : "tr.ub.keepAskOld", { venue })]),
     // stay:按了不關框,原地換成「平倉中」(設計稽核 M7)
     alt: { label: t("tr.ub.closeGo"), danger: true, stay: true, onOk: () => trUbClose(S, id, p.rows || [], p.at, false) },
   }, keep)));
@@ -6573,10 +6576,13 @@ function trUbShow(S, opener) {
   const rows = u.rows.slice();
   [...unclosed, ...unconf].forEach((k) => { if (k !== "*" && !rows.some((x) => x.sym === k)) rows.push({ sym: k, v: 0, lots: false }); });
   const onCancel = () => { u.box = false; if (TR === S && S.open) trPaintSet(); }, pending = u.state === "run";
+  // CTPro 模式(12-07 §2.8):平倉是寫 0、等 CTPro 送單,不是 Blave 下單
+  const rep0 = trReport() || {}, ct = S.env === "local" && trCtpLive(rep0) === u.id;
   if (pending) {
-    const busyLabel = t("tr.ub.runningBtn"), run = manual.indexOf(u.id) >= 0 ? { text: t("tr.ub.stManual") } : { text: t("tr.ub.running"), spin: true };
+    const busyLabel = t("tr.ub.runningBtn"), run = ct ? (x) => (closed.has(x.sym) ? { text: t("tr.ub.stDone"), done: true } : { text: t("ctp.ubSt") })
+      : manual.indexOf(u.id) >= 0 ? () => ({ text: t("tr.ub.stManual") }) : () => ({ text: t("tr.ub.running"), spin: true });
     // 焦點留在「平倉中…」(同 web focusOk,設計稽核 M5)
-    confirmBox(trUbMark({ title: t("tr.ub.runTitle"), opener: TR_UB_OPENER, lead: trUbRowsEl(rows, null, () => run), lines: [t("tr.ub.runLine")],
+    confirmBox(trUbMark({ title: t("tr.ub.runTitle"), opener: TR_UB_OPENER, lead: trUbRowsEl(rows, null, run), lines: [t(ct ? "ctp.ubRun" : "tr.ub.runLine")],
       cancel: t("tr.ub.close"), ok: busyLabel, onOk: () => {}, stay: true, onCancel, focus: "del-ok" }));
     delOkBusy(true);   // 等待樣式:aria-disabled、焦點留在鈕上(同 delOkBusy 的刪除中)
     u.box = true;
@@ -6586,6 +6592,7 @@ function trUbShow(S, opener) {
   const n = unclosed.size - (unclosed.has("*") ? 1 : 0), venue = trUbVenue(u.id), app = trPadLatin(trUbApp(u.id));
   const st = (x) => unconf.has(x.sym) ? { text: t("tr.ub.stUnconf"), bad: true } : unclosed.has(x.sym) ? { text: t("tr.ub.stNoFill"), bad: true }
     : closed.has(x.sym) ? { text: t("tr.ub.stDone"), done: true } : manual.indexOf(u.id) >= 0 ? { text: t("tr.ub.stManual") } : null;
+  if (ct) { trCtpUbFail(S, u, rows, closed, unclosed, onCancel); return; }
   const lines = [];
   // 只放券商真的回的話(last_flatten.reply);我們自己的原因(msg:逾時、帳本沒基準…)不冒充成券商回覆(設計稽核 S3)
   if (lf.reply) lines.push(trEl("span", "ub-reply", trUbSay("tr.ub.failReply", { venue, msg: String(lf.reply).slice(0, 300) })));
@@ -6598,6 +6605,49 @@ function trUbShow(S, opener) {
     ok: t("tr.ub.keepGo"), onOk: () => trUbKeep(S, u.id), onCancel,
     alt: { label: t("tr.ub.retryGo"), danger: true, stay: true, disabled: hasUnconf, why: hasUnconf ? "ub-unconf" : null, onOk: () => trUbClose(S, u.id, u.rows, u.at, true) } }));
   u.box = true;
+}
+
+/* CTPro 模式平不掉(m-ub-fail,12-07 §2.8):口數檔已寫 0、過了寬限帳上還在。列上沒平的寫「沒跟上」(紅);CTPro 停用了那幾個檔就加停用那句
+   (tr.ctOff,停用時寫 0 也不會送)。〔取消〕〔改由 Blave 直接平〕〔重新檢查〕:重新檢查＝再寫一次 0 再等;直接平開第二個框 */
+function trCtpUbFail(S, u, rows, closed, unclosed, onCancel) {
+  const n = unclosed.size - (unclosed.has("*") ? 1 : 0), rep = trReport() || {};
+  const st = (x) => (closed.has(x.sym) ? { text: t("tr.ub.stDone"), done: true } : { text: t("ctp.lagCt"), bad: true });
+  const off = trCtproOffRows(rep).filter((e) => e.exchange === u.id);
+  const lines = [t("ctp.ubFail")].concat(off.length ? [trCtproOffText(off)] : []);
+  confirmBox(trUbMark({ title: n > 1 ? t("ctp.ubFailTitle", { n }) : t("ctp.ubFailTitle1"), opener: TR_UB_OPENER, lead: rows.length ? trUbRowsEl(rows, null, st) : null, lines,
+    ok: t("ctp.recheck"), onOk: () => trUbClose(S, u.id, u.rows, u.at, true), onCancel,
+    alt: { label: t("ctp.ubDirect"), stay: true, onOk: () => trCtpUbDirect(S, u, rows, null) } }));
+  u.box = true;
+}
+/* 改由 Blave 直接平(m-ub-direct):真錢框,先講關 CTPro(不然兩邊都平)、再講口數與完成條件;danger「市價平倉並解除」,沒有主鈕(焦點在〔取消〕)。
+   按下:送單路徑切回(ctpro_local back,跟設定裡〔改回〕同一條、同一組閘門)→ 成功才走原本的平倉並解除;擋下就在框裡講為什麼,〔取消〕回平不掉那個框 */
+function trCtpUbDirect(S, u, rows, err) {
+  const held = trCtpHeldText(trReport(), u.id), lead = trEl("p", "lead ctp-dir", t("ctp.back1"));
+  const lines = (held ? [t("ctp.ubDir2", { rows: held })] : []).concat(err ? [err] : []);
+  confirmBox(trUbMark({ title: t("ctp.ubDirect"), opener: TR_UB_OPENER, lead, lines, ok: t("ctp.ubDirGo"), onOk: () => {}, stay: true,
+    onCancel: () => { if (S.ub === u) trUbShow(S); },
+    alt: { label: t("ctp.ubDirGo"), danger: true, stay: true, onOk: () => trCtpUbDirectRun(S, u, rows) } }));
+  u.box = true;
+}
+async function trCtpUbDirectRun(S, u, rows) {
+  const alt = $("del-alt"); if (alt.disabled) return;
+  alt.disabled = true; CTP.sent = { op: "back", at: Date.now() };
+  const r = await trCtpSend("back");
+  let code = r && r.code, back = null;
+  if (code === "SENT" || code === "OK" || TR_CTP_LIB_CODES.indexOf(code) >= 0) {
+    const until = Date.now() + 130000; code = "FAILED";
+    while (Date.now() < until) {
+      await new Promise((res) => setTimeout(res, 1500)); await trPoll();
+      const l = trCtpLast("back");
+      if (l && l.code !== "RUNNING") { code = l.code; back = l.rows; break; }
+    }
+  }
+  CTP.sent = null;
+  if (S.ub !== u) return;
+  if (code === "OK") { trackFeature("ctpro_back"); trUbClose(S, u.id, u.rows, u.at, true); return; }
+  const bad = code === "MISMATCH" && Array.isArray(back) ? back.filter((x) => x.book !== x.held) : [];
+  const err = bad.length ? bad.map((x) => t("ctp.backBlock", { prod: trCtproProd(x.root), a: trCtpSign(x.book), b: trCtpSign(x.held) })).join(" ") : trCtpErrText(code || "FAILED");
+  trCtpUbDirect(S, u, rows, err);
 }
 
 /* ── 總覽:PnL 條 + 權益曲線 + 事件時間軸 ─────────────────────────
