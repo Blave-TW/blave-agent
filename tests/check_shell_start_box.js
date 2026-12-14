@@ -44,14 +44,14 @@ function world(o) {
     // 0.1.71 留存 P1 §1(策略報錯):顯示名、資料閘門、遮蔽(照原文)、聊天欄
     trDisplay: (n) => (o.names || {})[n] || n, dataGateAction: (kind, x) => (o.gate ? o.gate(kind, x) : null), trEvRedacted: (x) => Promise.resolve(x), TR_EV_SENSITIVE: {},
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
-    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, trUnrouted: () => (o.reroute ? ["trend"] : []),
+    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, trUnrouted: () => (o.unrouted !== undefined ? o.unrouted : o.reroute ? ["trend"] : []), trCfgUnread: (r) => !!(r && r.cfgUnread), trExecState: () => o.execState || "halted",
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: () => "USDT", trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
     trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
-    trPlanLine: (m) => (typeof o.plan === "function" ? o.plan(m) : o.plan || null), trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => o.amounts || ({}),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
+    trPlanLine: (m) => (typeof o.plan === "function" ? o.plan(m) : o.plan || null), trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
@@ -627,16 +627,41 @@ const NONE = { text: null, n: 0, key: "", items: [] };
       ok("…改成 800／1,200:送出的是改過的金額,接著啟動", w.okb.disabled === false && J(w.args[0]) === J({ amounts: { trend: 800, grid: 1200 } }) && J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]), [w.args, w.sent]); }
     { const w = rw({ rep: { unbind_clears_book: false }, catch: { text: "BUY SOL", n: 1, key: "+SOL", items: [{ k: "+SOLUSDT", q: 300, exact: false }] }, fresh: true });
       const o2 = optsOf(w);
-      ok("沒清帳本(舊 lib):帳本還在、補齊列得出單 → 照現行可選、預選補齊", o2[0].input.disabled === false && o2[0].input.checked === true && w.okb.textContent === "tr.startCatchUp");
+      // 稽核 M-1:路由還空著時 trCatchPlan 把沒路由的成員當 0 算,列的是平倉單(跟機器存檔後實際下的相反)。這裡 stub 回一份單,斷言框上一筆都不列
+      ok("沒清帳本、路由還空著(稽核 M-1):補齊停用、不列任何單(講 tr.opt.catchAfterSave)、預選等新訊號",
+        o2[0].input.disabled === true && !o2[0].input.checked && o2[0].d.textContent === "tr.opt.catchAfterSave" && !nodes(w).some((n) => n.cls.has("cf-opt-l")) && o2[1].input.checked && w.okb.textContent === "tr.startWait");
       await w.press(); await flush();
-      ok("…按補齊:amounts → resume(補齊)→ restart_reconciler", J(w.sent) === J(["amounts", "resume", "restart_reconciler"]) && w.env.hows.includes("start:catch:catch"), w.sent); }
+      ok("…按下:amounts → resume_wait → restart_reconciler(不送補齊)", J(w.sent) === J(["amounts", "resume_wait", "restart_reconciler"]), w.sent); }
+    { const w = rw({ unrouted: ["trend"], reply: (cmd) => (cmd === "resume_wait" ? { ok: false, error: "TIMEOUT" } : { ok: true }), rep: { unbind_clears_book: false }, catch: { text: "BUY SOL", n: 1, key: "+SOL", items: [{ k: "+SOLUSDT", q: 300, exact: false }] }, fresh: true });
+      await w.press(); await flush();
+      ok("…只成功一半後重畫、回報還沒帶回路由:補齊照樣停用、不列單", optsOf(w)[0].input.disabled === true && !nodes(w).some((n) => n.cls.has("cf-opt-l")) && !!cls(w, "cf-err")); }
+    { const rel = []; const w = rw({ reply: (cmd) => (cmd === "amounts" ? new Promise((r) => rel.push(r)) : { ok: true }) });
+      w.press(); await flush();
+      w.env.TR.pending = { want: "halted", cmd: "halt" };   // 等 amounts 的時候按了暫停(新的意圖蓋掉這一顆)
+      rel.forEach((r) => r({ ok: true })); await flush();
+      ok("等 amounts 時按了暫停:amounts 回來也不送啟動(稽核 B2)", J(w.sent) === J(["amounts"]), w.sent); }
+    { let now = { trend: 500, grid: 0 }; const w = rw({ amounts: () => now });
+      now = { trend: 500, grid: 0, added: 100 };   // 框開著時 agent 加了一支
+      await w.press(); await flush();
+      ok("稽核 M-2:按下當下重讀金額;組合變了(多一支)就不送、框重畫成新的那份(看過再按)", J(w.sent) === "[]" && w.open() && /tr\.opt\.catchChanged/.test(w.body.textContent), w.sent);
+      now = null; CLOCK += 1000; await w.press(); await flush();
+      ok("…讀不到設定(null):不送,框底講原因", J(w.sent) === "[]" && !!cls(w, "cf-err") && cls(w, "cf-err").textContent === "tr.cfgNull", w.sent); }
+    { const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? { ok: false, kind: "unknown", error: "UNKNOWN_RESULT" } : { ok: true }) });
+      await w.press(); await flush();
+      ok("Wei 12-14 裁示 B4:回條結果不明、主機還沒在跑:不講沒送到,收框、頁首原因段寫還不確定;pending 留著繼續等",
+        !w.open() && w.env.alerts.some((a) => a[0] === "tr.startUnsure" && a[1] === "running") && w.env.TR.pending && w.env.TR.pending.unknown === true, w.env.alerts); }
+    { const w = rw({ execState: "running", reply: (cmd) => (cmd === "resume_wait" ? { ok: false, kind: "unknown", error: "UNKNOWN_RESULT" } : { ok: true }) });
+      await w.press(); await flush();
+      ok("…主機已經在跑:收框、不出那一句", !w.open() && !w.env.alerts.some((a) => a[0] === "tr.startUnsure")); }
     { const w = rw({ contribs: { "SOLUSDT": [{ name: "trend" }] } });
       w.env.TR.st.report.account = { read_at: 1, venues: { binance: { ok: true, positions: { SOLUSDT: { size: 3.6 } } } } };
       w.M.trAskSaveStart(null, "reroute");
       const stackLine = nodes(w).find((n) => n.tag === "p" && /^tr\.reuse\.stack/.test(n.textContent));
       ok("§9 清過帳本、帳上還有策略在交易的標的:選項上方加疊倉句(點名標的)、預選等新訊號", !!stackLine && /SOLUSDT/.test(stackLine.textContent) && optsOf(w)[1].input.checked, stackLine && stackLine.textContent); }
-    { const w = rw({ rep: { halt: { halted: true, reason: "desktop ui", source: "desktop" } } });
-      ok("路由空著但不是解除連接造成的:那一行寫 tr.reuse.saved(不講「解除連接前」)", /^tr\.reuse\.saved · /.test(cls(w, "cf-reuse").textContent)); }
+    { const w = rw({ rep: { halt: { halted: true, reason: "venue rebind (paper evicted)", source: "web" } } });
+      const ins = inputs(w);
+      ok("路由空著但不是解除連接造成的(換交易所、模擬被擠掉):不沿用金額,在本頁重新填(格子空著、沒有沿用那一行,Wei 12-14 裁示 B3)",
+        !cls(w, "cf-reuse") && ins.length === 2 && ins.every((x) => x.value === "") && w.okb.disabled === true && $("ss-zero").parentNode.hidden === false); }
     // §3.2 金額全是 0:〔設定金額〕開的框
     { const w = rw({ amounts: { trend: 0, grid: 0 }, reroute: false });
       w.M.trAskSaveStart(null, "setup");

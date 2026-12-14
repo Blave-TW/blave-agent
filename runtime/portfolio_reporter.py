@@ -2910,7 +2910,7 @@ def build_report(reporter=None):
         "stale_backtest": stale_backtests(),
         # a strategy here places its own orders (lib.order_* / lib.execute): the pages offer
         # 解除暫停 (resume without the reconciler) only then. Absent = old runtime: offered as before
-        "self_ordering": self_ordering_any(),
+        "self_ordering": _self_ordering_safe(),
         # downtime pause (lib/downtime.py): a stop that crossed a bar close
         # froze every live strategy; the exit is the whole-machine start
         # (resume / resume_wait), which ends every pause. `downtime_pause` is
@@ -3171,7 +3171,7 @@ def _workspace_can_wait_reduce():
 # runs both on one case list): comments stripped, `\` continuations and a parenthesised import joined to one line.
 _SELF_ORDER_RE = re.compile(
     r"\bfrom\s+lib\.(?:order_[a-z0-9_]+|execute)\s+import\b|\bimport\s+lib\.(?:order_[a-z0-9_]+|execute)\b"
-    r"|\blib\.(?:order_[a-z0-9_]+|execute)\.|\bfrom\s+lib\s+import\s+[^\n]*\b(?:execute|order_[a-z0-9_]+)\b")
+    r"|\blib\.(?:order_[a-z0-9_]+|execute)\.|\bfrom\s+lib\s+import\s+[^\n]*\b(?:execute|order_[a-z0-9_]+)\b", re.ASCII)   # \b 照 JS(只認 ASCII 字)
 
 
 def self_ordering_code(code):
@@ -3182,6 +3182,16 @@ def self_ordering_code(code):
 
 
 _SELF_ORDER_CACHE = {}
+
+
+def _self_ordering_safe():
+    """self_ordering_any, but a failure never costs the whole report: None = unknown (the pages offer
+    解除暫停 as before)."""
+    try:
+        return self_ordering_any()
+    except Exception as e:
+        print(f"[portfolio_reporter] self_ordering check failed: {type(e).__name__}", file=sys.stderr)
+        return None
 
 
 def self_ordering_any():

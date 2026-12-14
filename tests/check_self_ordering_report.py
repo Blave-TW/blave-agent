@@ -47,6 +47,7 @@ CASES = [
     ("import lib.orders\n", False),
     ("s = 'nothing here'\n", False),
     ("", False),
+    ("x = 1\n中lib.execute.run()\n", True),   # \b 只認 ASCII(同 JS):中文字緊貼也算詞界
 ]
 
 node = shutil.which("node")
@@ -96,7 +97,11 @@ try:
     os.chmod(bad, 0o644)
     check(pr.self_ordering_any() is False, "readable again: False")
     src = open(os.path.join(ROOT, "runtime", "portfolio_reporter.py"), encoding="utf-8").read()
-    check('"self_ordering": self_ordering_any(),' in src, "build_report writes self_ordering")
+    check('"self_ordering": _self_ordering_safe(),' in src, "build_report writes self_ordering")
+    orig = pr.self_ordering_any
+    pr.self_ordering_any = lambda: (_ for _ in ()).throw(MemoryError())
+    check(pr._self_ordering_safe() is None, "a failing check reports None (unknown), never breaks the report")
+    pr.self_ordering_any = orig
     r = pr.build_report()
     check(r.get("self_ordering") is False, f"report field present ({r.get('self_ordering')!r})")
     put("own", {"strategy.py": "from lib.execute import run\n"})

@@ -219,7 +219,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     var ENV = { cur: "cloud" }, srSay = () => {}, $ = (id) => (id === "tr-desc" ? desc : node);
     var TR = { alertText: "", alertWant: null, alertSrc: null }, TR_BAGS = { cloud: TR, local: {} };
     globalThis.t = (k) => k;
-    eval(fn("trAlert") + "\n" + fn("trAlertShow"));
+    eval(fn("trAlert") + "\n" + fn("trAlertShow") + "\n" + fn("trHeadAlert") + "\n" + fn("trDescSegs"));
     const head = fn("trPaintHead"), i0 = head.indexOf("if (ro) {");
     const seg = head.slice(i0, head.indexOf("\n  }", i0) + 4);
     const repaint = (c) => new Function("ro", "c", "TR", "trAlert", "envUnreachAlert", "t", "trStamp", seg)(true, c, TR, trAlert, envUnreachAlert, t, () => "x");
@@ -227,14 +227,17 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     if (i0 < 0 || seg.indexOf("envUnreachAlert") < 0) throw new Error("找不到 trPaintHead 裡的紅字槽那一段");
     trAlert("tr.cloud.tooSoonStop", "halted", TR, "cmd");
     repaint(okNow);
-    ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在(畫面上真的看得到,不是只有讀屏聽得到)",
-      TR.alertText === "tr.cloud.tooSoonStop" && /alc = AS\.alertText && AS\.alertSrc !== "unreach" \? AS\.alertText : ""/.test(fn("trPaintHead")));
-    // 頁首簡化(設計實作審查必改 1):指令的失敗畫在狀態句的原因那一段(trPaintHead 的 alc),#tr-alert 那一行只給讀不到雲端
-    ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true && !desc.cls.has("is-taken"));
+    /* 頁首簡化(設計實作審查必改 1):指令的失敗畫在狀態句的原因那一段——trPaintHead 拿 trHeadAlert 的字、照 trDescSegs 的段落畫進 #tr-desc。
+       這裡真的跑那兩支:重畫之後失敗句還在、是 danger 那一段,狀態詞與後果(第一段)照留;#tr-alert 那一行不出 */
+    const segs = trDescSegs("已暫停，停損也不執行 · 原因", trHeadAlert(TR));
+    ok("B-1 送完指令寫的那一則錯誤,下一次重畫還在、畫在狀態句的原因那一段(紅字),狀態詞與後果照留",
+      TR.alertText === "tr.cloud.tooSoonStop" && JSON.stringify(segs) === JSON.stringify([{ t: "已暫停，停損也不執行" }, { t: " · " }, { t: "tr.cloud.tooSoonStop", c: "danger" }])
+      && /const alc = trHeadAlert\(TR_BAGS\[ENV\.cur\]\);/.test(fn("trPaintHead")) && /trDescSegs\(vis, alc\)\.forEach/.test(fn("trPaintHead")));
+    ok("指令的失敗不另開 #tr-alert 那一行", node.hidden === true);
     repaint(lost);
-    ok("B-1 讀不到雲端時照樣寫自己那一則(這一行不可以被整個刪掉)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach");
+    ok("B-1 讀不到雲端時照樣寫自己那一則、自己一行(#tr-alert;不畫進狀態句)", TR.alertText === "tr.cloud.unreach" && TR.alertSrc === "unreach" && node.hidden === false && trHeadAlert(TR) === "");
     repaint(okNow);
-    ok("B-1 讀得到了,自己寫的那一則自己收掉", TR.alertText === "" && node.hidden === true && !desc.cls.has("is-taken"));
+    ok("B-1 讀得到了,自己寫的那一則自己收掉", TR.alertText === "" && node.hidden === true);
     /* 稽核 B-2:逾時 = 這個意圖到此為止(Wei 拍板),`reqIds` 要一起清。不清的話下一次按會沿用同一顆,
        而 api 的佔位還在(900 秒)→ 回 duplicate、不再排一次 → 畫面說「結果不明」,機器繼續用真錢跑。 */
     TR = { env: "cloud", st: cloudSt(okc("running")), pending: { want: "halted", until: Date.now() - 1 }, reqIds: { halt: "R1" }, alertText: "", alertWant: null, alertSrc: null };

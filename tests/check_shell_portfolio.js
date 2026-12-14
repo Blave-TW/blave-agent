@@ -576,7 +576,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
     ok("補齊的單掛在 catch 選項的 list(另起一行、讀過帳就列);舊 lib 單一鈕那條接在 lines 最後", /list: will \|\| null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
-  { const rep = (venues, ex) => ({ venues, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
+  { const rep = (venues, ex) => ({ venues, can_wait_start: true, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
     const run = (r) => { ctx.TR = bag({}); ctx.TR.st.report = r; ctx.TR.edits = {}; return vm.runInContext("TR = this.TR; ({ z: trNoAmounts(TR.st.report), un: trUnrouted(TR.st.report), rd: trRouteDirty(TR.st.report), f: trTradableFunded(TR.st.report), rr: trReroute(TR.st.report), zero: trReroute(Object.assign({}, TR.st.report, { config: Object.assign({}, TR.st.report.config, { amounts: { btc: 0, tw: 0 } }) })) })", ctx); };
     const unbound = run(rep({}, { btc: "", tw: "" })), rebound = run(rep(P, { btc: "", tw: "" }));
@@ -1262,7 +1262,7 @@ ok("剛選進、還沒回報、清單沒寫市場:金額表與部位表都不先
 { const ctx = vm.createContext({ TR: { list: [] } }); const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   const V2 = { paper: { credentials: true, pair: true, order: true, account: true } };
-  const z = (amounts, ex) => vm.runInContext("trNoAmounts(" + J({ venues: V2, config: { amounts, exchanges: ex }, states: {} }) + ")", ctx);
+  const z = (amounts, ex) => vm.runInContext("trNoAmounts(" + J({ venues: V2, can_wait_start: true, config: { amounts, exchanges: ex }, states: {} }) + ")", ctx);
   // 有能沿用的金額(trReroute)時不落 Z:啟動框那一次存檔把沒路由的成員(金額 0 也算)一起路由好
   ok("有交易所綁著、成員沒路由:有能沿用的金額 → 不是 Z(先存再啟動);金額都是 0 → 落 Z;都路由好了 → 照金額判",
     z({ a: 100, b: 0 }, { a: "paper", b: "" }) === false && z({ a: 0, b: 0 }, { a: "paper", b: "" }) === true && z({ a: 100, b: 0 }, { a: "paper", b: "paper" }) === false

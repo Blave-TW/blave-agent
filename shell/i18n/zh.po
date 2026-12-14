@@ -9817,9 +9817,6 @@ msgstr "上次對帳 {t}"
 msgid "tr.reuse.unbind"
 msgstr "沿用解除連接前的金額"
 
-# 啟動框:路由空著但不是解除連接造成的(第一次連接時存檔被拒等),金額沿用;待設計師定稿
-msgid "tr.reuse.saved"
-msgstr "沿用已存的金額"
 
 # 啟動框那一行行尾的文字鈕:原地換成金額格
 msgid "tr.reuse.edit"
@@ -9852,6 +9849,10 @@ msgstr "金額已存，啟動沒有成功：{why}"
 # 框底:金額存好了、啟動那步沒送到(不是被拒);再按只送啟動
 msgid "tr.reroute.halfNotSent"
 msgstr "金額已存，啟動沒有成功：指令沒有送到。"
+
+# 頁首原因那一段:啟動的回條等不到或結果不明、主機還沒在跑(Wei 12-14 裁示 B4);頁首照「啟動中…」繼續等
+msgid "tr.startUnsure"
+msgstr "還不確定有沒有啟動。"
 
 msgid "tr.routeSave"
 msgstr "按儲存，策略就下到目前連接的帳戶。"

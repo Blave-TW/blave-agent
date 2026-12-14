@@ -9773,8 +9773,6 @@ msgstr "Last reconciled {t}"
 msgid "tr.reuse.unbind"
 msgstr "Using the amounts from before you disconnected"
 
-msgid "tr.reuse.saved"
-msgstr "Using your saved amounts"
 
 msgid "tr.reuse.edit"
 msgstr "Edit Amounts"
@@ -9799,6 +9797,9 @@ msgstr "Amounts saved, but the start didn’t go through: {why}"
 
 msgid "tr.reroute.halfNotSent"
 msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."
+
+msgid "tr.startUnsure"
+msgstr "Not sure yet whether trading started."
 
 msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."

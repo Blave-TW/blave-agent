@@ -1467,7 +1467,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
       /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d\) : closes \|\| trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(src)
-      && /else if \(!closes && !trHaltStopsAll\(halt\) && !trHaltFreeze\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)
+      && /else if \(!closes && trExitsRun\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)   // 頁首簡化稽核 B6:同頁首 trExitsRun(對帳器沒在跑也不講照常)
       && (src.match(/"tr\.ov\.evRestartStoppedNote"/g) || []).length === 1 && /ev_halt_n: t\("tr\.ov\.evRestartStoppedNote"\)/.test(src)); }   // 只剩 P1 通知內文用(範圍外,照舊)
   { // audit 2-1(B0):沒有交易所 + 重開停止
     const B0 = (o) => ({ alive: true, report: { venues: {}, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1, ...o } } } });
@@ -2843,7 +2843,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("§1.4 N = 交易歷史的列數:區間外(31 天前)的單也算,兩邊對得上", hist7 === 2 && !!f && f.kids[0].kids.some((k) => k && k.className === "mono" && k.textContent === "2"), J([hist7, f && f.textContent])); }
       { const f = paintEv({ orders: [CAP, { ...CAP, ts: now - 50, fill_state: "unconfirmed" }, { ...CAP, ts: now - 40, fill_state: "unfilled" }, { ...CAP, ts: now - 30, fill_state: "late" }] }).find((n) => n.className === "pf-acts ev-fills");
         ok("§1.4 N 不算送出未確認／未成交的列(fill_state),補記成交照算", !!f && f.kids[0].kids.some((k) => k && k.className === "mono" && k.textContent === "2"), J(f && f.textContent)); }
-      { const evRows = (ui, halt) => { ctx.TR = { st: { report: { orders: [], halt } }, list: [], ov: { days: 30, ui, uiErr: false } };
+      { const evRows = (ui, halt, extra) => { ctx.TR = { st: { report: { orders: [], halt, ...extra } }, list: [], ov: { days: 30, ui, uiErr: false } };
           return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((n) => n.className === "ev-row").map((x) => x.textContent); };
         const rc = evRows([{ ts: now - 60, type: "halt_close", closing: true }]), rh = evRows([{ ts: now - 60, type: "halt_close", closing: false }]), rp = evRows([{ ts: now - 60, type: "halt" }]);
         const rn = evRows([], { halted: true, at: new Date((now - 600) * 1000).toISOString(), source: "web", reason: "close all positions" });
@@ -2870,9 +2870,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const fu = evRows([], { halted: true, freeze: true, at: iso(now - 600), source: "unbound", reason: "venue unbound" });
         // 現在的 HALT、沒有畫面紀錄:freeze:true 卻沒 holds_all(人按的 web 暫停)不能講「平倉與停損停利照常執行」;沒凍結的舊 lib 照講
         const fw = evRows([], { halted: true, freeze: true, at: iso(now - 600), source: "web", reason: "user request" });
-        const fo = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" });
-        ok("現在的 HALT:凍結的一般暫停不帶 evHaltNote(只留標題);沒凍結照帶", fw.length === 1 && /tr\.ov\.evHalt/.test(fw[0]) && !/evHaltNote|evRestartStoppedNote|—/.test(fw[0])
-          && fo.length === 1 && /evHaltNote/.test(fo[0]), J([fw, fo]));
+        // 頁首簡化稽核 B6:「照常執行」還要下單程式真的在跑(trExitsRun,同頁首);舊 lib 對帳器停掉時不講
+        const fo = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" }, { reconciler: { alive: true } });
+        const fd = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" }, { reconciler: { alive: false } });
+        ok("現在的 HALT:凍結的一般暫停不帶 evHaltNote(只留標題);沒凍結、下單程式在跑照帶;沒凍結但下單程式沒在跑也不帶", fw.length === 1 && /tr\.ov\.evHalt/.test(fw[0]) && !/evHaltNote|evRestartStoppedNote|—/.test(fw[0])
+          && fo.length === 1 && /evHaltNote/.test(fo[0]) && fd.length === 1 && !/evHaltNote/.test(fd[0]), J([fw, fo, fd]));
         ok("凍結／holds_all 下的暫停並關閉部位:寫 evHaltClose、不帶 evRestartStoppedNote;凍結的一般暫停、解除連接的自動暫停(0.1.62)也不帶,只留標題",
           fc.length === 1 && /evHaltClose/.test(fc[0]) && !/evRestartStoppedNote/.test(fc[0]) && fa.length === 1 && /evHaltClose/.test(fa[0]) && !/evRestartStoppedNote/.test(fa[0])
           && fp.length === 1 && /tr\.ov\.evHalt/.test(fp[0]) && !/evRestartStoppedNote|evHaltNote|—/.test(fp[0])
