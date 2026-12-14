@@ -1260,6 +1260,10 @@ q19 = (guard.halt_info() or {}).get("reason", "")
 check(hit == ["MXF", "TMF"] and target_in_file("MXF") == 2 and target_in_file("TMF") == 1 and guard.halted()
       and "已改回" in q19 and "Blave_MXF" in q19 and "Blave_TMF" in q19,
       f"Q19 MXF 2→4 and TMF 1→5 in one check: both put back, one HALT naming both ({hit}, {q19})")
+q19i = guard.halt_info() or {}
+check(q19i.get("ctpro_tamper_kind") == "restored" and q19i.get("ctpro_files") == ["Blave_MXF", "Blave_TMF"]
+      and "ctpro_state" not in q19i and "交易開關" not in q19 and "「交易進行中」" in q19,
+      f"Q19i the HALT carries kind and files for the desktop (review-e3 必改 1); the words say 交易進行中 ({q19i})")
 guard.clear_halt("test")
 open(cr.signal_path("MXF", FOLDER), "w").write(bumped(mine_m, 4))
 open(cr.signal_path("TMF", FOLDER), "w").write(bumped(mine_t, -3))
@@ -1268,6 +1272,9 @@ q19b = (guard.halt_info() or {}).get("reason", "")
 check(target_in_file("MXF") == 2 and target_in_file("TMF") == -3 and "已改回" not in q19b
       and "Blave_TMF" in q19b and "Blave_MXF" not in q19b and cr.STUCK_WORDS in q19b,
       f"Q19b one put back, one not (the other side): the reason is the not-put-back one, naming TMF ({q19b})")
+q19bi = guard.halt_info() or {}
+check(q19bi.get("ctpro_tamper_kind") == "stuck" and q19bi.get("ctpro_files") == ["Blave_TMF"],
+      f"Q19bi the not-put-back kind and only its file in the HALT ({q19bi})")
 guard.clear_halt("test")
 open(cr.signal_path("TMF", FOLDER), "w").write(mine_t)
 # P3-f: a stray file left during the restart stop, moved after 啟動下單 — the reason follows
@@ -1276,13 +1283,17 @@ open(guard.RESTART_STOP_PATH, "w").write("{}")
 with open(os.path.join(FOLDER, "Blave_FOO.txt"), "w") as f:
     f.write("x")
 cr.check_tamper("capital", act=False)
-before = (guard.halt_info() or {}).get("reason", "")
+before_i = guard.halt_info() or {}
+before = before_i.get("reason", "")
 os.remove(guard.RESTART_STOP_PATH)
 cr.check_tamper("capital", act=False)
 after = guard.halt_info() or {}
 check("還在原處" in before and guard.halted() and not os.path.exists(os.path.join(FOLDER, "Blave_FOO.txt"))
       and "已移到旁邊" in after.get("reason", "") and "還在原處" not in after.get("reason", "")
-      and "ctpro_left" not in after and after.get("source") == "reconciler",
+      and "ctpro_left" not in after and after.get("source") == "reconciler"
+      and before_i.get("ctpro_tamper_kind") == "quarantine" and before_i.get("ctpro_state") == "left"
+      and before_i.get("ctpro_files") == ["Blave_FOO.txt"]
+      and after.get("ctpro_tamper_kind") == "quarantine" and after.get("ctpro_state") == "moved" and after.get("ctpro_files") == ["Blave_FOO.txt"],
       f"Q20 啟動下單 after the restart stop: the stray file is moved and the reason no longer says it is still there "
       f"({after.get('reason')})")
 guard.clear_halt("test")
@@ -1370,6 +1381,23 @@ for venue, held_row in (("capital", [{"symbol": "TM2612", "side": "long", "size"
           and "CTPro" in row[2],
           f"C2 {venue}: still held after the grace — left open (the book keeps it), one row with both ways out "
           f"({n}, {unclosed}, {row})")
+# C2b the account cannot be read after the 0 is written: held_known false on the row and in last_flatten's unclosed entry
+route("capital")
+clear_sig()
+cr.write_target("capital", "TMF", 1, base=0, source="reconciler")
+_gp = Acct.get_positions
+Acct.get_positions = staticmethod(lambda env, book_months=None: (_ for _ in ()).throw(ConnectionError("down")))
+_g0, cr.GRACE_S = cr.GRACE_S, 0
+del errs[:]
+fl._RUN.pop("unread", None)
+closed, unclosed = set(), set()
+fl._ctpro_flatten("capital", {}, Acct, {"TMF": {"side": "long", "size": 1.0}}, closed, unclosed)
+Acct.get_positions, cr.GRACE_S = _gp, _g0
+check(unclosed == {"TMF"} and errs and errs[-1][3].get("held_known") is False and ("capital", "TMF") in fl._RUN.get("unread", set()),
+      f"C2b the account unreadable after the 0: the row says held_known false, the run remembers it ({errs[-1:]})")
+fl._RUN.pop("unread", None)
+_m, _e = cr.close_row("TMF", 2, "x")
+check("held_known" not in _e, "C2c a read that worked: no held_known on the row")
 clear_sig()
 route("capital")
 rows_seq[:] = [[]]
@@ -1457,6 +1485,46 @@ try:
 except cs.Refused:
     refused = True
 check(refused and target_in_file() == 2, "C8 a live strategy on the product: refused, the file untouched")
+# C8b–g the desktop's paused 〔關閉部位〕 (review-e3 必改 1): measured first — the plain close is refused under HALT
+# by the portfolio's own member (find_conflicts treats a member routed here as live); the paused close skips only that
+cs.find_conflicts = lambda sd, sch, ps, members, *a, **k: ((["member"] if members else []) + (["proc"] if ps else []), [])
+cs.load_members = lambda: {"member": "capital"}
+cs.read_schedules = cs.read_processes = lambda: ""
+def _try(**kw):
+    try:
+        return cs.close_symbol("capital", "TMF", "long", **kw)
+    except cs.Refused as e:
+        return "REFUSED:" + str(e)[:60]
+route("capital")
+clear_sig()
+cr.write_target("capital", "TMF", 2, base=0, source="reconciler")
+guard.trip_halt("user pause", "user")
+got = _try()
+check(str(got).startswith("REFUSED:live strategies") and target_in_file() == 2,
+      f"C8b measured: under HALT the plain close is refused by the portfolio member — 〔關閉部位〕 cannot use it as is ({got})")
+guard.clear_halt("test")
+got = _try(ctpro_paused=True)
+check(str(got).startswith("REFUSED:the paused close") and target_in_file() == 2,
+      f"C8c the paused close without HALT: refused, the file untouched ({got})")
+guard.trip_halt("user pause", "user")
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], []]
+got = _try(ctpro_paused=True)
+check(got == cs.OK and target_in_file() == 0, f"C8d paused close under HALT: the member does not refuse it, 0 written, closed ({got})")
+open(cr.signal_path("TMF", FOLDER), "w").write(cr.line("TMF", 5, 10))   # changed outside Blave (stuck: not put back)
+rows_seq[:] = [[{"symbol": "TM2612", "side": "long", "size": 2}], []]
+got = _try(ctpro_paused=True)
+check(got == cs.OK and target_in_file() == 0 and guard.halted(),
+      f"C8e a tampered file under HALT: the user's 0 passes (write_target lets a close's 0 through), still paused ({got})")
+cs.read_processes = lambda: "python strategies/x.py"
+got = _try(ctpro_paused=True)
+check(str(got).startswith("REFUSED:live strategies"), f"C8f a running strategy process still refuses the paused close ({got})")
+cs.read_processes = lambda: ""
+unroute()
+got = _try(ctpro_paused=True)
+check(str(got).startswith("REFUSED:capital does not send through CTPro"), f"C8g not routed: the paused flag is refused ({got})")
+guard.clear_halt("test")
+route("capital")
+cs.find_conflicts = lambda *a, **k: (["s1"], ["s1"])
 unroute()
 try:
     cs.close_symbol("capital", "TMF", "long")

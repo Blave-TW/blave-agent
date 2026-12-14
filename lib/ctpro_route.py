@@ -109,7 +109,7 @@ class WriteFailed(Exception):
         self.since, self.first = since, first
 
 
-CHECK_WORDS = ("：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
+CHECK_WORDS = ("：程式開著、左上角是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
                "「策略」頁這個策略沒有被停用")
 # The vendor's way back (12-14, tested on ctpro-test) is on the desktop's 停用 box; this row's user wants the position
 # closed now, and the sure way out is Blave closing it directly (D2 review e2 必改 2)
@@ -451,17 +451,30 @@ def _tamper_reason(items):
     if kind == "occupied":
         txt = "、".join(f"{i['name']}.txt" for i in pick)
         reason = (f"CTPro 訊號檔 {txt} 的位置被一個資料夾或別的東西佔住並暫停。請先在 CTPro "
-                  f"關掉交易開關，到 CTPro 訊號資料夾刪掉 {txt} 這個資料夾，再按「關閉部位」。")
+                  f"關掉「交易進行中」，到 CTPro 訊號資料夾刪掉 {txt} 這個資料夾，再按「關閉部位」。")
     elif kind == "stuck":
-        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉「交易進行中」，" + STUCK_WORDS
     elif kind == "unchecked":
-        reason = f"CTPro 訊號檔 {names} 檢查不了並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+        reason = f"CTPro 訊號檔 {names} 檢查不了並暫停。請先在 CTPro 關掉「交易進行中」，" + STUCK_WORDS
     elif kind == "quarantine":
         reason = (f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{names}），{_QUARANTINE_WORDS[pick[0]['state']]}"
-                  f"並暫停。請先在 CTPro 關掉交易開關再檢查。")
+                  f"並暫停。請先在 CTPro 關掉「交易進行中」再檢查。")
     else:
-        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。"
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉「交易進行中」再檢查。"
     return reason, pick
+
+
+def _tamper_extra(pick):
+    """The HALT's fields the desktop words its reason from (review-e3 必改 1): which kind, the quarantine
+    state, the file names — so the app never prints this module's sentence. ctpro_left: the stray files
+    still in the folder, reworded to moved once they are gone."""
+    extra = {"ctpro_tamper": pick[0]["tag"], "ctpro_tamper_kind": pick[0]["kind"],
+             "ctpro_files": [i["name"] for i in pick][:5]}
+    if pick[0]["kind"] == "quarantine":
+        extra["ctpro_state"] = pick[0]["state"]
+    if pick[0].get("state") == "left":
+        extra["ctpro_left"] = [i["name"] for i in pick]
+    return extra
 
 
 def _trip_tamper(items):
@@ -472,10 +485,7 @@ def _trip_tamper(items):
         return
     if not guard.halted():
         reason, pick = _tamper_reason(items)
-        extra = {"ctpro_tamper": pick[0]["tag"]}
-        if pick[0].get("state") == "left":
-            extra["ctpro_left"] = [i["name"] for i in pick]
-        guard.trip_halt(reason, "reconciler", **extra)
+        guard.trip_halt(reason, "reconciler", **_tamper_extra(pick))
         return
     moved = {i["name"]: i for i in items if i.get("state") == "moved"}
 
@@ -485,8 +495,9 @@ def _trip_tamper(items):
 
     info = guard.halt_info() or {}
     if all_left_moved(info):
-        guard.reword_halt(_tamper_reason([moved[n] for n in info["ctpro_left"]])[0], only_if=all_left_moved,
-                          ctpro_left=None)
+        now = [moved[n] for n in info["ctpro_left"]]
+        guard.reword_halt(_tamper_reason(now)[0], only_if=all_left_moved, ctpro_left=None,
+                          **{k: v for k, v in _tamper_extra(now).items() if k != "ctpro_left"})
 
 
 class _ReadBusy(OSError):
@@ -1229,8 +1240,9 @@ def close_row(root, still, source):
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。請到 CTPro 確認{CHECK_WORDS}。"
                f"處理後按「重新檢查」，或先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
         reason = "ctpro_lag"
+    # held_known false: the account could not be read — "still there" is not known (review-e3 必改 3)
     return msg, {"kind": "manual_close_required", "symbols": root, "reason": reason,
-                 "exits": ["recheck", "direct"]}
+                 "exits": ["recheck", "direct"], **({"held_known": False} if still is None else {})}
 
 
 def portfolio_roots(venue):

@@ -622,5 +622,16 @@ check(_seen[0] == [dict(_u, reason=_u["reason"][:200])]
       and [r["park_id"] for r in _seen[1]] == ["p2", "p3", "p4", "p5", "p6"] and _seen[2:] == ["absent", "absent"],
       f"F9 halt_state carries unexplained parks with a park_id, newest 5, reason ≤ 200 ({_seen[1:]})")
 
+# F10 a CTPro tamper HALT (lib/ctpro_route._tamper_extra): kind, quarantine state and file names reach the desktop;
+# a stray file's name that could break the line (separators, control or format characters) is dropped
+_c = pr._halt_ctpro({"ctpro_tamper_kind": "quarantine", "ctpro_state": "left",
+                     "ctpro_files": ["Blave_FOO.txt", "a/b.txt", "x\u202ey.txt", "z\n.txt", 7, "ok.txt"]})
+check(_c == {"ctpro_tamper_kind": "quarantine", "ctpro_state": "left", "ctpro_files": ["Blave_FOO.txt", "ok.txt"]}
+      and pr._halt_ctpro({"ctpro_tamper_kind": "nope", "ctpro_files": ["Blave_TMF"]}) == {}
+      and pr._halt_ctpro({}) == {}
+      and pr._halt_ctpro({"ctpro_tamper_kind": "stuck", "ctpro_state": "weird", "ctpro_files": "Blave_TMF"})
+      == {"ctpro_tamper_kind": "stuck", "ctpro_files": []},
+      f"F10 halt_state carries the CTPro tamper kind, state and safe file names ({_c})")
+
 print(f"\ncheck_halt_freeze: {red} FAILED" if red else "\ncheck_halt_freeze: all ok")
 sys.exit(1 if red else 0)

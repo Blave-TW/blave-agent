@@ -1041,7 +1041,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
     except Exception as e:
         logging.error(f"[{vid}] CTPro close-all: route unreadable ({type(e).__name__}) — nothing written")
         keys = ",".join(sorted(roots)) or "*"
-        _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉交易開關，"
+        _record_order_error(keys, vid, "close-all: CTPro 的送單設定讀不到，這次沒有平。先在 CTPro 關掉「交易進行中」，"
                                        "再按「改由 Blave 直接平」。",
                             {"kind": "manual_close_required", "symbols": keys, "reason": "ctpro_route_unreadable",
                              "exits": ["direct"]})
@@ -1072,7 +1072,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         except Exception as e:
             logging.error(f"[{vid}] {root}: CTPro target 0 not written ({type(e).__name__}: {e})")
             _record_order_error(root, vid, f"close-all: {root} 沒寫進 CTPro 的訊號檔，這次沒有平。"
-                                           f"請再按一次，或在 CTPro 關掉交易開關後到券商平倉。",
+                                           f"請再按一次，或在 CTPro 關掉「交易進行中」後到券商平倉。",
                                 {"kind": "manual_close_required", "symbols": root, "reason": "ctpro_write"})
             unclosed.add(root)
             _note(vid, root, "ctpro_write")
@@ -1095,6 +1095,8 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         _record_order_error(root, vid, msg, extra)
         unclosed.add(root)
         _note(vid, root, extra["reason"])
+        if extra.get("held_known") is False:
+            _RUN.setdefault("unread", set()).add((vid, root))
         errors += 1
     return errors
 
@@ -1188,7 +1190,9 @@ def _outcome(ok, started_at, done_at):
                 continue
             unclosed.append({"key": k, "venue": vid, "why": _RUN["why"].get((vid, k), "error"),
                              "msg": _RUN["err"].get((vid, k)) or "",
-                             "reply": _RUN["reply"].get((vid, k))})
+                             "reply": _RUN["reply"].get((vid, k)),
+                             # CTPro: written 0 but the account could not be read after (lib/ctpro_route.close_row)
+                             **({"held_known": False} if (vid, k) in (_RUN.get("unread") or ()) else {})})
     msg = next((u["msg"] for u in unclosed if u["msg"]), None)
     if msg is None:
         msg = next((m for (v, k), m in _RUN["err"].items() if k in unconf), None)

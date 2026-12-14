@@ -804,17 +804,24 @@ def _ctpro_routed(venue):
     return ctpro_route.routed(venue)
 
 
-def ctpro_close(venue, symbol, dry_run=False):
+def ctpro_close(venue, symbol, dry_run=False, paused=False):
     """A TW broker routed to CTPro (lib/ctpro_route): this product's signal file gets 0, and the
     close is done only once the account reads 0 across every contract month — CTPro closes the
     whole product, the user's own lots in it included (the canon exception this script already is).
-    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平)."""
+    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平).
+
+    paused (the desktop's 〔關閉部位〕 on a tampered file, ctpro_local `close`; review-e3 必改 1): only under
+    HALT, and the portfolio's own members do not refuse it — the reconciler writes no entry while paused, so
+    nothing sets this product's target again until 啟動下單 (which shows the catch-up first, as after 全部平倉).
+    A scheduled or running strategy process naming the product still refuses: it is not held by the HALT."""
     from lib import ctpro_route, guard
     from lib.portfolio import _record_order_error, ledger_positions, zero_ledger_symbols
     root = canonical_symbol(symbol)
     if root not in ctpro_route.ROOTS:
         raise Refused(f"{venue} sends through CTPro here: only TXF / MXF / TMF can be closed this way")
-    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), load_members(),
+    if paused and not guard.halted():
+        raise Refused("the paused close runs only while trading is paused (state/HALT)")
+    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), {} if paused else load_members(),
                                   venue, None, root, True)
     if conflicts:
         raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
@@ -862,7 +869,7 @@ def ctpro_close(venue, symbol, dry_run=False):
 
 
 def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphrase_name=None,
-                 demo_name=None, dry_run=False):
+                 demo_name=None, dry_run=False, ctpro_paused=False):
     """Run from the workspace root. Returns an exit code; raises Refused."""
     from lib import guard
     try:   # before anything is read: another agent turn's close on this machine finishes first (lib/guard)
@@ -870,7 +877,9 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
     except guard.TurnMoneyBusy as e:
         raise Refused(str(e))
     if _ctpro_routed(venue):
-        return ctpro_close(venue, symbol, dry_run)
+        return ctpro_close(venue, symbol, dry_run, paused=ctpro_paused)
+    if ctpro_paused:
+        raise Refused(f"{venue} does not send through CTPro: --ctpro-paused-close is for a CTPro product only")
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
     return run_close(ctx, dry_run)
 
@@ -890,6 +899,8 @@ def main(argv=None):
     add_key_args(ap)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--account", help="exchange account id on a machine with several (its keys, its book)")
+    # the desktop's 〔關閉部位〕 under HALT (ctpro_local `close`): a CTPro product only, see ctpro_close
+    ap.add_argument("--ctpro-paused-close", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.account and os.environ.get("BLAVE_ACCOUNT") != a.account:
         print("REFUSED: --account is read when the script starts (python3 manager/close_symbol.py --account …)")
@@ -898,7 +909,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         return close_symbol(a.venue, a.symbol, a.side, a.key_name, a.secret_name,
-                            a.passphrase_name, a.demo_name, a.dry_run)
+                            a.passphrase_name, a.demo_name, a.dry_run, ctpro_paused=a.ctpro_paused_close)
     except Refused as e:
         print(f"REFUSED: {e}")
         return REFUSED
