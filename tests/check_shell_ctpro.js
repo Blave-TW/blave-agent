@@ -354,6 +354,17 @@ const mkCtx = (brokers) => {
       /handle\("ctp-screen", \(\) => \{\n\s+if \(process\.platform !== "win32"\) return null;\n\s+const d = require\("electron"\)\.screen\.getPrimaryDisplay\(\);\n\s+return \{ h: d\.workAreaSize\.height, scale: d\.scaleFactor \};/.test(mainSrc)
       && /handle\("ctp-display", \(\) => \(process\.platform === "win32" \? shell\.openExternal\("ms-settings:display"\)/.test(mainSrc)
       && /ctpScreen: \(\) => ipcRenderer\.invoke\("ctp-screen"\),\n\s+ctpDisplay: \(\) => ipcRenderer\.invoke\("ctp-display"\),/.test(fs.readFileSync(path.join(SHELL, "preload.js"), "utf8"))); }
+  { // S21:直接平的 back 還在跑(u.ctDir)時,trUbTick 換狀態叫 trUbShow 也不准蓋框
+    const i = tradeSrc.indexOf("function trUbShow("), body = tradeSrc.slice(i, tradeSrc.indexOf("\n}\n", i) + 2);
+    const boxes = []; const c = vm.createContext({ confirmBox: (o) => boxes.push(o), trCanonKey: (k) => k, trCtpLive: () => "capital", trReport: () => ({}), t: (k) => k,
+      trUbMark: (o) => o, trUbRowsEl: () => null, delOkBusy() {}, trCtpUbFail: () => boxes.push("ctfail"), TR_UB_OPENER: null, trPaintSet() {}, TR: {},
+      trUbVenue: (v) => v, trPadLatin: (x) => x, trUbApp: (v) => v, trUbSay: (k) => k, trUbTitle: (k) => k, trEl: () => ({}), trUbFailStateKey: () => "k", trUbKeep() {}, trUbClose() {} });
+    vm.runInContext(body + "\nthis.show = trUbShow;", c);
+    const u = { id: "capital", rows: [], state: "fail", lf: {}, m: {}, ctDir: true };
+    c.show({ ub: u, env: "local" });
+    const blocked = boxes.length === 0;
+    u.ctDir = false; c.show({ ub: u, env: "local" });
+    ok("2 S21 back 跑的時候 trUbShow 不開框;跑完照常開", blocked && boxes.length === 1, boxes); }
   ok("2 埋點每次開 app 最多一次", /if \(!trCtproOffSeen\) \{ trCtproOffSeen = true; trackFeature\("ctpro_off_shown"\); \}/.test(tradeSrc));
   // 3. 事件列
   const evRow = (e, back) => { const b = el("div"); on.ev(b, e, back); return b.kids.map((k) => (k.className ? k.className + ":" : "") + k.text); };

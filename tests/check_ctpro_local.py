@@ -299,8 +299,9 @@ pause()
 for k in ("lock", "procs"):
     FLAT[k] = True
     n0 = len(RAN)
+    ctl._LAST.pop("start", None)
     out, err = send({"op": "start"})
-    check(err == "FLATTEN_BUSY" and route()["on"] is False and len(RAN) == n0,
+    check(err == "FLATTEN_BUSY" and route()["on"] is False and len(RAN) == n0 and ctl._LAST.get("start", {}).get("code") == "FLATTEN_BUSY",
           f"4 start while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), stays off", (err, RAN[n0:]))
     FLAT[k] = False
 ctl._run_lib = lambda op, venue: (FLAT.__setitem__("procs", True), real_inline(op, venue))[1]
@@ -333,9 +334,11 @@ BOOK["TMF"] = 3
 for k in ("lock", "procs"):
     FLAT[k] = True
     n0 = len(RAN)
+    ctl._LAST.pop("back", None)
     out, err = send({"op": "back"})
-    check(err == "FLATTEN_BUSY" and route()["on"] is True and len(RAN) == n0,
-          f"5 back while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), still on", (err, RAN[n0:]))
+    check(err == "FLATTEN_BUSY" and route()["on"] is True and len(RAN) == n0 and ctl._LAST.get("back", {}).get("code") == "FLATTEN_BUSY",
+          f"5 back while a close-all runs ({k}): FLATTEN_BUSY at once (no lib run), still on, and the status says so (S22)",
+          (err, RAN[n0:], ctl._LAST.get("back")))
     FLAT[k] = False
 FLAT["lock"] = "boom"
 out, err = send({"op": "back"})

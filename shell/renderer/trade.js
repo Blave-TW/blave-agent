@@ -6585,6 +6585,7 @@ function trUbTick() {
 function trUbFailStateKey(r) { return (r.halt && r.halt.halted) || trRestartKind(r) ? "tr.ub.failState" : "tr.ub.failStateRun"; }
 function trUbShow(S, opener) {
   const u = S.ub; if (!u) return;
+  if (u.ctDir) return;   // 直接平的 back 還在跑:框鎖著,別的框不能蓋上來(confirmBox 不看 lock;稽核第五輪 S21)
   const lf = u.lf || {}, m = u.m || {}, manual = Array.isArray(m.manual) ? m.manual : [];
   const keyOf = (k) => trCanonKey(k).replace(/@spot$/, "");
   const closed = new Set((lf.closed || []).map(keyOf)), unconf = new Set((lf.unconfirmed || []).map(keyOf));

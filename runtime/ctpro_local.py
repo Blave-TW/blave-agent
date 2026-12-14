@@ -67,7 +67,8 @@ def _flattening():
     """A close-all is running (command_listener's flatten lock probe, or a flatten this daemon launched): switching
     the route either way mid-close splits that close between Blave and CTPro — back hands the rest to Blave while the
     files still say 0 to CTPro, start hands it to files the close never wrote; both can close, the second reopening
-    the other way (audit ctpro-e-full round 4 R10). Cannot tell → busy."""
+    the other way (audit ctpro-e-full round 4 R10). Cannot tell → busy. The lock probe takes flatten.lock for an
+    instant (trade-off in command_listener._flatten_already_running's docstring, S20)."""
     cl = _cl()
     try:
         return bool(cl._flatten_already_running() or cl.flatten_running())
@@ -309,6 +310,8 @@ def local_dispatch(args, deferred_cls, push=None):
         _LAST[op] = {"code": "OK", "at": int(time.time())}   # already there: the app reads its result from the status
         return {"code": "OK", "on": route.get("on") is True}
     if op in ("start", "back") and _flattening():
+        # the status gets it too: a probe slower than the app's ask timeout leaves the app polling the status (S22)
+        _LAST[op] = {"code": "FLATTEN_BUSY", "at": int(time.time())}
         _refuse("FLATTEN_BUSY", "a close-all is running")
     if not _busy.acquire(blocking=False):
         _refuse("BUSY", "a CTPro step is running")

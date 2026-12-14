@@ -6969,7 +6969,13 @@ def _flatten_already_running():
     running either way, which is what the user asked for.
 
     Unreadable / no lock primitive → False: never let this probe be the reason
-    a panic close isn't launched."""
+    a panic close isn't launched.
+
+    The probe takes the lock for an instant (flock here; on Windows msvcrt.locking): a flatten starting in that
+    same instant sees it held, exits as already-running and closes nothing — why flatten_running() never probes.
+    ctpro_local._flattening() still calls this, twice per start/back press (a window of microseconds), because it
+    is the only way to see a flatten.py an agent ran by hand, which flatten_running() cannot see (audit
+    ctpro-e-full round 5 S20)."""
     return _lock_held(os.path.join(WORKSPACE, "state", "flatten.lock")) \
         or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
 
