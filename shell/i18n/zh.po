@@ -2501,9 +2501,9 @@ msgstr "先暫停下單，才能改送單。"
 msgid "ctp.waitRoute"
 msgstr "下單程式剛停下，幾分鐘後才能改送單。"
 
-# 送單選單:下單程式當機、正在重試(supervisor 還想重啟)時改送單被擋。待設計
+# 送單選單:下單程式當機、正在自動重啟(supervisor 還想重啟)時改送單被擋;後面接〔暫停下單〕(review-e3 B 定稿)
 msgid "ctp.retryRoute"
-msgstr "下單程式正在重試，先暫停下單再改送單。"
+msgstr "下單程式停了、正在自動重啟，先暫停下單才能改送單。"
 
 # 啟動框補齊列單第一筆(CTPro 模式;12-07 tr.opt.catchWillCt)
 msgid "ctp.catchWill"
@@ -2565,21 +2565,17 @@ msgstr "要完全停，請在 CTPro 關掉「交易進行中」。"
 msgid "ctp.stop3"
 msgstr "「暫停並關閉部位」把口數檔改成 0，CTPro 會平掉{rows}。"
 
-# 頁首紅字槽:CTPro 沒跟上(n = 還差幾口,d = 時長;12-07 tr.ctLag)
+# 頁首紅字槽:CTPro 沒跟上;list = ctp.lagItem 用 trCtproList 串(review-e3 D 定稿,拿掉時長)
 msgid "ctp.lagLine"
-msgstr "CTPro 沒跟上：{prod}還差 {n} 口，已 {d}。"
-
-# 頁首紅字槽:好幾個商品沒跟上(待設計)
-msgid "ctp.lagLineN"
-msgstr "CTPro 沒跟上：{prod}。"
+msgstr "CTPro 沒跟上：{list}。"
 
 # 頁首鈕:開檢查框(12-07 tr.ctCheck)
 msgid "ctp.checkBtn"
 msgstr "檢查 CTPro"
 
-# 檢查框開頭(12-07 ct.chkLead;D1 v2 五項)
+# 檢查框開頭;list = ctp.chkItem 用 trCtproList 串(review-e3 D 定稿)
 msgid "ctp.chkLead"
-msgstr "{prod} {n} 口還沒到帳上。到 CTPro 看這五項："
+msgstr "{list}還沒到帳上。到 CTPro 看這五項："
 
 # 檢查框第 1 項(D1 v2 ct.chk.1)
 msgid "ctp.chk1"
@@ -2633,9 +2629,9 @@ msgstr "CTPro 還沒平掉 {n} 個部位，還沒解除連接"
 msgid "ctp.ubFailTitle1"
 msgstr "CTPro 還沒平掉 1 個部位，還沒解除連接"
 
-# 平不掉的框(12-07 tr.ub.ctFail)
+# 平不掉的框:沒跟上(review-e3 C 定稿,拿掉「過了 1 分鐘」)
 msgid "ctp.ubFail"
-msgstr "口數檔已寫 0，過了 1 分鐘帳上還在。到 CTPro 檢查「交易進行中」與「模」。"
+msgstr "口數檔已寫 0，帳上還在。到 CTPro 檢查「交易進行中」與「模」。"
 
 # 平不掉的框次鈕(12-07 tr.ub.ctDirect)
 msgid "ctp.ubDirect"
@@ -2665,17 +2661,113 @@ msgstr "口數檔被別的程式改過，Blave 已改回並暫停。先到 CTPro
 msgid "ctp.haltFirst"
 msgstr "請先在 CTPro 關掉「交易進行中」。"
 
-# 沒跟上那句的 {d}:幾分鐘(待設計)
-msgid "ctp.lagMin"
-msgstr "{n} 分鐘"
-
-# 改送單被擋:平倉還在跑(runtime FLATTEN_BUSY;待設計)
+# 改送單／直接平／關閉部位被擋:平倉還在跑(runtime FLATTEN_BUSY;review-e3 F 定稿)
 msgid "ctp.flattenBusy"
-msgstr "平倉還在跑，平完再改送單。"
+msgstr "上一筆平倉還沒跑完，跑完再按一次。"
 
-# 改由 Blave 直接平被擋:解除流程還沒停住下單(back 回 NOT_HALTED;S18 待設計)
+# ctp.lagLine 的一項(review-e3 D)
+msgid "ctp.lagItem"
+msgstr "{prod}還差 {n} 口"
+
+# ctp.chkLead 的一項(review-e3 D)
+msgid "ctp.chkItem"
+msgstr "{prod} {n} 口"
+
+# 帳戶對不上那一行:先關 CTPro 那句之後的短版底句(review-e3〈可以〉)
+msgid "ctp.haltShort"
+msgstr "Blave 不再改口數，CTPro 會守住最後的口數，到期前也會轉倉。"
+
+# 頁首原因行:CTPro 模式 Blave 重開過、沒有策略設金額(review-e3 E)
+msgid "ctp.restartZ"
+msgstr "Blave 重開過，先不改口數，CTPro 若開著會照最後的口數運作。"
+
+# 頁首原因行:CTPro 模式電腦重開過、沒有策略設金額(review-e3 E)
+msgid "ctp.restartMachineZ"
+msgstr "電腦重開過，Blave 先不改口數，CTPro 若開著會照最後的口數運作。"
+
+# 篡改暫停 occupied(files = 檔名串;review-e3 A)
+msgid "ctp.tamperOccupied"
+msgstr "{files}.txt 的位置被一個資料夾佔住，Blave 已暫停。先到 CTPro 關掉「交易進行中」，刪掉那個資料夾，再按「關閉部位」。"
+
+# 篡改暫停 stuck,後接 ctp.tamperCloseDo(review-e3 A)
+msgid "ctp.tamperStuck"
+msgstr "{files} 被 Blave 以外的程式改過，改不回去，Blave 已暫停。"
+
+# 篡改暫停 unchecked,後接 ctp.tamperCloseDo(review-e3 A)
+msgid "ctp.tamperUnchecked"
+msgstr "Blave 檢查不了 {files}，已暫停。"
+
+# 篡改暫停 stuck／unchecked 的出口(review-e3 A)
+msgid "ctp.tamperCloseDo"
+msgstr "先到 CTPro 關掉「交易進行中」，確認部位後按「關閉部位」。"
+
+# 篡改暫停 quarantine moved(review-e3 A)
+msgid "ctp.tamperMoved"
+msgstr "訊號資料夾多了 Blave 沒寫過的檔（{files}），已移到旁邊並暫停。先到 CTPro 關掉「交易進行中」，確認部位沒被動過。"
+
+# 篡改暫停 quarantine stuck／left,後接 ctp.tamperLeftDo(review-e3 A;一句上限 40 字,拆成兩個 key)
+msgid "ctp.tamperLeft"
+msgstr "訊號資料夾多了 Blave 沒寫過的檔（{files}），還在資料夾裡，Blave 已暫停。"
+
+# 篡改暫停 quarantine stuck／left 的出口(review-e3 A 後半句)
+msgid "ctp.tamperLeftDo"
+msgstr "先到 CTPro 關掉「交易進行中」，把這個檔移出資料夾。"
+
+# 暫停中〔關閉部位〕的鈕名與確認框標題(review-e3 A)
+msgid "ctp.closeTitle"
+msgstr "關閉部位"
+
+# 〔關閉部位〕確認框 ①(rows 同部位表帳上那欄;review-e3 A)
+msgid "ctp.close1"
+msgstr "口數檔改成 0，CTPro 會平掉{rows}。"
+
+# 〔關閉部位〕確認框 ②(第 0 關;review-e3 A)
+msgid "ctp.close2"
+msgstr "CTPro 要在「交易進行中」才會平。"
+
+# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;待設計)
+msgid "ctp.closeRefused"
+msgstr "有策略程式正在跑這個商品，停掉再按一次。"
+
+# 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
+msgid "ctp.ubFailTitleN"
+msgstr "CTPro 還沒平完，還沒解除連接"
+
+# 平不掉的框:口數檔沒寫進去(reason ctpro_write;review-e3 C)
+msgid "ctp.ubFailWrite"
+msgstr "口數檔沒寫進去，CTPro 不會平。按「重新檢查」再寫一次。"
+
+# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable;review-e3 C)
+msgid "ctp.ubFailPath"
+msgstr "送單設定讀不到，口數檔沒寫。先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。"
+
+# 平不掉的框:沒收到寫檔結果(review-e3 C)
+msgid "ctp.ubFailAck"
+msgstr "沒收到寫檔結果，不確定口數檔是不是 0。按「重新檢查」再寫一次。"
+
+# 平不掉的框:讀不到帳上(last_flatten held_known false;review-e3 C)
+msgid "ctp.ubFailRead"
+msgstr "口數檔已寫 0，但讀不到帳上，不知道平了沒。按「重新檢查」再讀一次。"
+
+# 平不掉的框:收盤(reason ctpro_queued;review-e3 C)
+msgid "ctp.ubFailShut"
+msgstr "口數檔已寫 0，現在收盤，CTPro 開盤後才會平。開盤後按「重新檢查」。"
+
+# 平不掉的框列上狀態:沒寫入(review-e3 C)
+msgid "ctp.stNotWritten"
+msgstr "沒寫入"
+
+# 平不掉的框列上狀態:等開盤(review-e3 C)
+msgid "ctp.stWaitOpen"
+msgstr "等開盤"
+
+# 直接平的框鎖住時的鈕字(review-e3 必改 10)
+msgid "ctp.backing"
+msgstr "改回中…"
+
+# 改由 Blave 直接平被擋:下單還沒停(back 回 NOT_HALTED;review-e3 F 定稿)
 msgid "ctp.ubNotHalted"
-msgstr "解除流程還沒停住下單，稍等一下再按一次。"
+msgstr "下單還沒停下來，稍等一下再按一次。"
 
 # 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
 msgid "ctp.smallB"

@@ -514,7 +514,9 @@ const EVENTS = {
     "ctpro_pick", "ctpro_seen", "ctpro_start", "ctpro_back",
     // CTPro 沒跟上(spec ctpro-desktop §9;renderer/trade.js,api 白名單先上):lag_shown = 頁首「CTPro 沒跟上」那句第一次畫出(每次開 app 一次)、
     // lag_check = 按〔檢查 CTPro〕。只帶名字
-    "ctpro_lag_shown", "ctpro_lag_check"] },
+    "ctpro_lag_shown", "ctpro_lag_check",
+    // CTPro 暫停中〔關閉部位〕確認框按下 danger 那顆(ctpro_close)、送單選單當機重試中那句後面的〔暫停下單〕(ctpro_halt)(review-e3 必改 1／2;api 白名單先上)。只帶名字
+    "ctpro_close", "ctpro_halt"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
