@@ -4780,7 +4780,9 @@ app.whenReady().then(() => {
     const ctNew = (op, o) => (op === "folder" ? CTPRO_BROKERS.indexOf(o && o.venue) >= 0 : CTPRO_BROKERS.indexOf(ctproVenue()) >= 0);
     handle("ctp-step", (_e, op0, o) => {
       const op = typeof op0 === "string" ? op0 : "";   // 先正規化再比:["folder"] 這種值不能用別的名字過閘(稽核 S5)
-      if (["folder", "check", "start", "back"].indexOf(op) < 0) return ctDenied;
+      if (["folder", "check", "start", "back", "close"].indexOf(op) < 0) return ctDenied;
+      // close(暫停中〔關閉部位〕,一個商品)跟 back 一樣不看開關:已經走 CTPro 的人照樣平得掉;runtime 另要路徑開著、有 HALT
+      if (op === "close") return ctpro().step("close", { root: o && typeof o.root === "string" ? o.root : "" });
       return op !== "back" && !ctNew(op, o) ? ctDenied : ctpro().step(op, { venue: o && o.venue, pick: !!(o && o.pick === true) });
     }, ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);

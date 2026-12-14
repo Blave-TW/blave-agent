@@ -33,11 +33,13 @@ import atomic_file
 
 WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace")
 IS_WINDOWS = os.name == "nt"
-LOCAL_OPS = ("folder", "check", "start", "back")
+LOCAL_OPS = ("folder", "check", "start", "back", "close")
 VENUES = ("capital", "president", "sinopac")   # = lib/ctpro_route.VENUES
 ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
+CLOSE_TIMEOUT_S = 300   # close_symbol's paused close: the account read, the 0, CTPro's grace (60 s) and its polls
+CLOSE_CODES = {0: "OK", 1: "FAILED", 2: "REFUSED", 4: "NO_POSITION"}   # manager/close_symbol exit codes
 # Google Drive for desktop mounts G:\My Drive (or mirrors to <home>\My Drive): no folder there says "Google Drive"
 SYNC_NAMES = ("OneDrive", "Dropbox", "Google Drive", "iCloudDrive", "My Drive", "我的雲端硬碟", "Shared drives", "共用雲端硬碟",
               ".shortcut-targets-by-id")
@@ -285,7 +287,7 @@ def local_dispatch(args, deferred_cls, push=None):
     if os.environ.get("BLAVE_AGENT_LOCAL") != "1":
         _refuse("NOT_LOCAL", "ctpro_local runs on the desktop app only")
     op = args.get("op") if isinstance(args, dict) else None
-    allowed = {"op", "venue", "folder"} if op == "folder" else {"op"}
+    allowed = {"op", "venue", "folder"} if op == "folder" else {"op", "root"} if op == "close" else {"op"}
     if op not in LOCAL_OPS or set(args) != allowed:
         _refuse("BAD_ARGS", "unknown ctpro_local shape")
     if not IS_WINDOWS:
@@ -309,6 +311,8 @@ def local_dispatch(args, deferred_cls, push=None):
     if op == "start" and route.get("on") is True or op == "back" and route.get("on") is not True:
         _LAST[op] = {"code": "OK", "at": int(time.time())}   # already there: the app reads its result from the status
         return {"code": "OK", "on": route.get("on") is True}
+    if op == "close":
+        return _close_dispatch(args.get("root"), route, deferred_cls, push)
     if op in ("start", "back") and _flattening():
         # the status gets it too: a probe slower than the app's ask timeout leaves the app polling the status (S22)
         _LAST[op] = {"code": "FLATTEN_BUSY", "at": int(time.time())}
@@ -326,6 +330,52 @@ def local_dispatch(args, deferred_cls, push=None):
         return res
 
     return deferred_cls(job, cleanup=_busy.release)
+
+
+def _close_dispatch(root, route, deferred_cls, push):
+    """〔關閉部位〕 on the paused page (review-e3 必改 1, Wei 12-14): one product's signal file to 0 through
+    manager/close_symbol's paused CTPro close — never close_all: one changed file must not close the products
+    that are fine. Only while the route is on, under a real HALT (not merely no reconciler: close_symbol refuses
+    without one), with no close-all running and no other CTPro step."""
+    if root not in ROOTS:
+        _refuse("BAD_ARGS", "root must be TXF, MXF or TMF")
+    if route.get("on") is not True:
+        _refuse("NO_ROUTE", "this product does not go through CTPro")
+    if not os.path.exists(os.path.join(WORKSPACE, "state", "HALT")):
+        _refuse("NOT_HALTED", "pause trading first")
+    if _flattening():
+        _LAST["close"] = {"code": "FLATTEN_BUSY", "at": int(time.time())}
+        _refuse("FLATTEN_BUSY", "a close-all is running")
+    if not _busy.acquire(blocking=False):
+        _refuse("BUSY", "a CTPro step is running")
+    venue = route["venue"]
+
+    def job():
+        _LAST["close"] = {"code": "RUNNING", "root": root, "at": int(time.time())}
+        res = {**_run_close(venue, root), "root": root}
+        _LAST["close"] = {**res, "at": int(time.time())}
+        if push:
+            push()
+        if res["code"] not in ("OK", "NO_POSITION"):
+            _refuse(res["code"])
+        return res
+
+    return deferred_cls(job, cleanup=_busy.release)
+
+
+def _run_close(venue, root):
+    """`python manager/close_symbol.py … --ctpro-paused-close` → its exit code as a word (nothing else is passed on)."""
+    cl = _cl()
+    try:
+        r = subprocess.run([cl._workspace_python(), os.path.join("manager", "close_symbol.py"), "--venue", venue,
+                            "--symbol", root, "--side", "long", "--ctpro-paused-close"], cwd=WORKSPACE,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=CLOSE_TIMEOUT_S, env=cl._local_child_env(), **cl._child_kw())
+    except subprocess.TimeoutExpired:
+        return {"code": "UNCONFIRMED"}   # it may have written the 0: the app says not known, never "not closed"
+    except OSError:
+        return {"code": "FAILED"}
+    return {"code": CLOSE_CODES.get(r.returncode, "FAILED")}
 
 
 def local_info():

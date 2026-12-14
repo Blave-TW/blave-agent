@@ -4,10 +4,11 @@
    這裡只等幾秒,收走了就回 SENT,結果看回報的 ctpro_local.last。路徑檔只有 runtime 寫(spec §5.7 ①)。
    資料夾的守門在 runtime(寫路徑檔的那一邊):這裡只開選擇器,選了什麼原樣交過去。
    不依賴 electron(tests/check_shell_ctpro.js 直接 require)。 */
-const OPS = ["folder", "check", "start", "back"];   // = runtime ctpro_local.LOCAL_OPS
+const OPS = ["folder", "check", "start", "back", "close"];   // = runtime ctpro_local.LOCAL_OPS
 const VENUES = ["capital", "president", "sinopac"];  // = runtime ctpro_local.VENUES
 const DEFAULT_FOLDER = "C:\\Blave-CTPro";            // = runtime ctpro_local.DEFAULT_FOLDER
-const TIMEOUT_MS = { folder: 15000, check: 5000, start: 5000, back: 5000 };
+const TIMEOUT_MS = { folder: 15000, check: 5000, start: 5000, back: 5000, close: 5000 };
+const ROOTS = ["TXF", "MXF", "TMF"];                 // = runtime ctpro_local.ROOTS(close:暫停中〔關閉部位〕只平那一個商品)
 const codeOf = (err) => { const m = /^(?:\w+: )?([A-Z][A-Z_]+)(?::\s*(.*))?$/.exec(String(err || "")); return m ? { code: m[1], why: (m[2] || "").slice(0, 40) } : { code: "FAILED", why: "" }; };
 
 function createCtpro({ host, win, pickDir, openDir }) {
@@ -23,6 +24,7 @@ function createCtpro({ host, win, pickDir, openDir }) {
   async function step(op, o) {
     if (!win()) return { code: "NOT_WINDOWS" };
     if (OPS.indexOf(op) < 0) return { code: "BAD_ARGS" };
+    if (op === "close") return ROOTS.indexOf(o && o.root) < 0 ? { code: "BAD_ARGS" } : send("close", { root: o.root });
     if (op !== "folder") return send(op);
     const venue = o && o.venue;
     if (VENUES.indexOf(venue) < 0) return { code: "BAD_ARGS" };
@@ -40,4 +42,4 @@ function createCtpro({ host, win, pickDir, openDir }) {
   }
   return { step, open };
 }
-module.exports = { createCtpro, OPS, VENUES, DEFAULT_FOLDER, TIMEOUT_MS, codeOf };
+module.exports = { createCtpro, OPS, VENUES, ROOTS, DEFAULT_FOLDER, TIMEOUT_MS, codeOf };

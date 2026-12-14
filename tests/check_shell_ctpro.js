@@ -519,7 +519,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     const blk = mainSrc.slice(mainSrc.indexOf("  {\n    const ctDenied = { code: \"NOT_ALLOWED\" };"), mainSrc.indexOf("    handle(\"ctp-open\""));
     const H = {}, steps = [];
     const cm = { fs: fsx, path, BASE: base0, CTPRO_BROKERS: ["capital"], handle: (n, fn) => { H[n] = fn; },
-      ctpro: () => ({ step: async (op, o) => { steps.push([op, o.venue]); return { code: "OK" }; } }),
+      ctpro: () => ({ step: async (op, o) => { steps.push(op === "close" ? [op, o.root] : [op, o.venue]); return { code: "OK" }; } }),
       _tradeHost: { status: () => ({ report: { ctpro_local: { route: null } } }) } };   // 狀態檔還沒重建:route 還是 null
     vm.createContext(cm); vm.runInContext(mainSrc.slice(i, j).replace(/^const /gm, "var ") + "\n" + blk + "\n}", cm);
     fsx.writeFileSync(path.join(base0, "credentials", "ctpro_route.json"), JSON.stringify({ venue: "capital", on: false, folder: "C:\\x" }));
@@ -534,7 +534,16 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
     ok("5 開關清空:start 擋", g.code === "NOT_ALLOWED");
     g = await H["ctp-step"]({}, "back", {});
     ok("5 開關清空:back 照給(已走 CTPro 的人改得回來)", g.code === "OK" && J(steps.pop()) === J(["back", undefined]));
+    g = await H["ctp-step"]({}, "close", { root: "TMF", venue: "okx" });
+    ok("5 close(暫停中〔關閉部位〕)開關清空也給,只帶商品", g.code === "OK" && J(steps.pop()) === J(["close", "TMF"]));
+    g = await H["ctp-step"]({}, "close", { root: ["TMF"] });
+    ok("5 close 的商品不是字串:交空字串(主行程那一側再擋)", J(steps.pop()) === J(["close", ""]));
     ok("5 打開資料夾只開路徑檔那一個", /handle\("ctp-open", \(\) => ctpro\(\)\.open\(ctproFolder\(\)\), false\);/.test(mainSrc)); }
+  { // 主行程那一側的 ctpro_local.js:close 只收三個商品,只帶 root 給 daemon
+    const { createCtpro } = require(path.join(SHELL, "ctpro_local.js")), sent = [];
+    const ct = createCtpro({ host: () => ({ send: async (cmd, args) => { sent.push([cmd, args]); return { ok: true, result: {} }; } }), win: () => true });
+    const a = await ct.step("close", { root: "BTC" }), b = await ct.step("close", { root: "TMF", venue: "x" });
+    ok("5 ctpro_local.js:close 商品不對 BAD_ARGS、不送;對的只送 { op, root }", a.code === "BAD_ARGS" && b.code === "OK" && J(sent) === J([["ctpro_local", { op: "close", root: "TMF" }]]), sent); }
   await Promise.all(later);
   console.log(red ? `\n${red} FAILED` : "\nall passed");
   process.exit(red ? 1 : 0);

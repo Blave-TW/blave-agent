@@ -327,6 +327,49 @@ ctpro_reads()
 check(ACCOUNT == {"TMF": 3, "MXF": -1}, "5 the fake CTPro fills it", ACCOUNT)
 check(ctl._written().get("TMF", {}).get("target") == 3, "5 local_info shows the written target and time", ctl._written())
 pause()
+# 5c 〔關閉部位〕 (review-e3 必改 1): the paused close of one product through close_symbol — gates first, then the run
+CLOSES = []
+_rc0 = ctl._run_close
+ctl._run_close = lambda venue, root: (CLOSES.append((venue, root)), {"code": "OK"})[1]
+check(send({"op": "close", "root": "BTC"})[1] == "BAD_ARGS" and send({"op": "close"})[1] == "BAD_ARGS"
+      and send({"op": "close", "root": "TMF", "venue": "capital"})[1] == "BAD_ARGS" and not CLOSES,
+      "5c close: a product that is not TXF / MXF / TMF, or any other shape: BAD_ARGS, nothing run")
+pause(False)
+ABSENT[0] = True   # no reconciler: _halted lets setup through, but the close needs a real HALT (close_symbol refuses without one)
+check(send({"op": "close", "root": "TMF"})[1] == "NOT_HALTED" and not CLOSES, "5c close without a HALT file: NOT_HALTED, nothing run")
+ABSENT[0] = False
+pause()
+FLAT["procs"] = True
+ctl._LAST.pop("close", None)
+check(send({"op": "close", "root": "TMF"})[1] == "FLATTEN_BUSY" and not CLOSES and ctl._LAST.get("close", {}).get("code") == "FLATTEN_BUSY",
+      "5c close while a close-all runs: FLATTEN_BUSY (in the status too), nothing run")
+FLAT["procs"] = False
+ctl._busy.acquire()
+check(send({"op": "close", "root": "TMF"})[1] == "BUSY" and not CLOSES, "5c close while another CTPro step runs: BUSY")
+ctl._busy.release()
+out, err = send({"op": "close", "root": "TMF"})
+check(err is None and CLOSES == [("capital", "TMF")] and ctl._LAST["close"]["code"] == "OK" and ctl._LAST["close"]["root"] == "TMF"
+      and route()["on"] is True and not ctl._busy.locked(),
+      "5c close: close_symbol run for that one product on the route's broker, result in the status, route untouched, lock released",
+      (err, CLOSES, ctl._LAST.get("close")))
+ctl._run_close = lambda venue, root: {"code": "FAILED"}
+out, err = send({"op": "close", "root": "MXF"})
+check(err == "FAILED" and ctl._LAST["close"] == {"code": "FAILED", "root": "MXF", "at": ctl._LAST["close"]["at"]},
+      "5c close that did not get flat: FAILED to the app and in the status", (err, ctl._LAST.get("close")))
+# _run_close itself: the exact command (paused flag, one product) and close_symbol's exit codes as words
+RUNS = []
+import subprocess as _sp
+_spr = ctl.subprocess.run
+for rc, word in ((0, "OK"), (1, "FAILED"), (2, "REFUSED"), (4, "NO_POSITION"), (9, "FAILED")):
+    ctl.subprocess.run = lambda cmd, **kw: (RUNS.append(cmd), types.SimpleNamespace(returncode=rc))[1]
+    check(_rc0("capital", "TMF") == {"code": word}, f"5c close_symbol exit {rc} → {word}")
+check(RUNS[0][1:] == [os.path.join("manager", "close_symbol.py"), "--venue", "capital", "--symbol", "TMF", "--side", "long",
+                      "--ctpro-paused-close"], f"5c the paused close's command line ({RUNS[0][1:]})")
+def _late(cmd, **kw):
+    raise _sp.TimeoutExpired(cmd, 1)
+ctl.subprocess.run = _late
+check(_rc0("capital", "TMF") == {"code": "UNCONFIRMED"}, "5c close_symbol past its timeout: UNCONFIRMED (it may have written the 0), never FAILED")
+ctl.subprocess.run, ctl._run_close = _spr, _rc0
 out, err = send({"op": "back"})
 check(err == "MISMATCH" and route()["on"] is True, "5 back while the book trails the account: MISMATCH, still on", err)
 BOOK["TMF"] = 3
@@ -355,6 +398,7 @@ out, err = send({"op": "back"})
 check(err is None and route()["on"] is False and not cr.routed("capital"), "5 back: the route off, Blave sends again", (err, route()))
 check(send({"op": "back"}) == ({"code": "OK", "on": False}, None) and ctl._LAST["back"]["code"] == "OK",
       "5 back again: already off (and the status says so: the app reads its result there)")
+check(send({"op": "close", "root": "TMF"})[1] == "NO_ROUTE", "5c close with the route off: NO_ROUTE (the product goes to the broker directly)")
 BOOK["TMF"] = 1
 ACCOUNT["TMF"] = 1
 send({"op": "folder", "venue": "capital", "folder": FOLDER})
