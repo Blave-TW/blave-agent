@@ -3701,7 +3701,7 @@ function trCtpCloseAsk(opener, err, resumed, done) {
     ok: t("ctp.closeTitle"), onOk: () => {}, stay: true,
     alt: { label: t("ctp.closeTitle"), danger: true, stay: true, onOk: () => trCtpCloseRun(opener, roots) } });
 }
-const TR_CTP_CLOSE_ERR = { QUEUED: "ctp.closeShut", RESUMED: "ctp.closeResumed", FAILED: "ctp.closeLag", UNCONFIRMED: "ctp.closeAck", REFUSED: "ctp.closeRefused", NOT_HALTED: "ctp.ubNotHalted", FLATTEN_BUSY: "ctp.flattenBusy", BUSY: "ctp.flattenBusy" };
+const TR_CTP_CLOSE_ERR = { NOT_WRITTEN: "ctp.closeNotWritten", QUEUED: "ctp.closeShut", RESUMED: "ctp.closeResumed", FAILED: "ctp.closeLag", UNCONFIRMED: "ctp.closeAck", REFUSED: "ctp.closeRefused", NOT_HALTED: "ctp.ubNotHalted", FLATTEN_BUSY: "ctp.flattenBusy", BUSY: "ctp.flattenBusy" };
 // 一個一個商品送 close、等結果(最多 330 秒);跑的時候框鎖住(同直接平),次鈕換等待樣式。平完收框;擋下或沒平在框裡講
 async function trCtpCloseRun(opener, roots) {
   if (CTP.busyClose) return;

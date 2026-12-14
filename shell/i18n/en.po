@@ -2738,6 +2738,10 @@ msgstr "The lot file says 0, and the market is closed. After the open, press “
 msgid "ctp.closeAck"
 msgstr "Blave got no result, so the lot file may not say 0. Press Close Positions again."
 
+# 〔關閉部位〕回來:0 沒寫進口數檔(檔案被別的程式佔用;close_symbol NOT_WRITTEN;稽核第九輪 R17;待設計)
+msgid "ctp.closeNotWritten"
+msgstr "Blave couldn’t write the lot file, so nothing changed. Press Close Positions again."
+
 # 直接平:改回前替用戶按了暫停、改回又被擋時接在擋下那句後面(稽核第六輪 S26;R12 定稿)
 msgid "ctp.ubPausedNote"
 msgstr "Blave paused trading for you."

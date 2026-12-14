@@ -501,6 +501,9 @@ const mkCtx = (brokers) => {
         ok("2 〔關閉部位〕回 " + code + ":只留 ① 與回報句、鈕只剩〔關閉〕(檔案已是 0,再按沒事;R11 最終 必改 2)",
           db2 && db2.lines.length === 2 && /^ctp\.close1\{/.test(db2.lines[0]) && db2.lines[1] === key && db2.single === true && !db2.alt, db2);
       }
+      c.reply = (root) => ({ code: "NOT_WRITTEN", root }); sends.length = 0; await c.run("op", ["TMF"]);
+      { const nb2 = c.boxes.pop(); ok("2 〔關閉部位〕回 NOT_WRITTEN(0 沒寫進檔):講沒寫進去、留〔關閉部位〕再按(稽核第九輪 R17)",
+          nb2 && nb2.alt && nb2.alt.label === "ctp.closeTitle" && nb2.lines[nb2.lines.length - 1] === "ctp.closeNotWritten", nb2 && nb2.lines); }
       c.reply = (root) => ({ code: "UNCONFIRMED", root }); sends.length = 0; await c.run("op", ["TMF"]);
       { const ab = c.boxes.pop(); ok("2 〔關閉部位〕回 UNCONFIRMED:照舊留〔關閉部位〕與第 0 關句(再寫一次 0 是對的出口)", ab && ab.alt && ab.alt.label === "ctp.closeTitle"
           && ab.lines.length === 3 && /^ctp\.close1\{/.test(ab.lines[0]) && J(ab.lines.slice(1)) === J(["ctp.close2", "ctp.closeAck"]), ab && ab.lines); }
