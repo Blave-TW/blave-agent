@@ -146,6 +146,10 @@ const TR_TW_NOTICE = { clock_skew_hold: "tr.ov.evClockHold", tw_entry_hold: "tr.
    空 = 全關:CTPro 的頁首句、停用框、事件列一律不出,畫面跟沒有這段時一樣。過了實測的券商才列進來 */
 const CTPRO_BROKERS = [];
 const trCtproOn = (venue) => CTPRO_BROKERS.indexOf(venue) >= 0;
+/* 這台已經走 CTPro 的券商(狀態檔 ctpro_local.route,= runtime 寫的路徑檔):開關清空之後,狀態、部位表、停用句與〔改回直接送單〕照舊;
+   開關只擋新的人開路徑(Wei 12-14,稽核 ctpro-e-full 必改 6) */
+const trCtpRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
+const trCtpVisible = (r, venue) => trCtproOn(venue) || trCtpRouted(r, venue);
 // CTPro 停用了策略:機器端寫 kind ctpro_lag + why ctpro_disabled(manager/reconciler),將來改名 ctpro_off 也認(D1 v2 §4)。= main.js p1CtproOff
 const trCtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
 const TR_CTPRO_ROOTS = ["TXF", "MXF", "TMF"];
@@ -154,7 +158,7 @@ const TR_CTPRO_ROOTS = ["TXF", "MXF", "TMF"];
 function trCtproOffRows(r) {
   const by = new Map(), bound = trVenueIds(r);
   (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
-    if (!trCtproOff(e) || e.released === true || !trCtproOn(e.exchange) || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0) return;
+    if (!trCtproOff(e) || e.released === true || !trCtpVisible(r, e.exchange) || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0) return;
     const prev = by.get(e.symbol);
     if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
   });
@@ -2077,8 +2081,8 @@ const CTP = { open: false, step: 1, picked: null, err: null, app: null, sent: nu
 async function trCtpSend(op, o) { try { return await window.blave.ctpStep(op, o); } catch (_) { return null; } }
 const trCtpInfo = (r) => (r && r.ctpro_local && typeof r.ctpro_local === "object" ? r.ctpro_local : null);
 const trCtpRoute = (r) => { const c = trCtpInfo(r); return c && c.route && typeof c.route === "object" ? c.route : null; };
-function trCtpOn(r, venue) { const rt = trCtpRoute(r); return !!rt && rt.on === true && rt.venue === venue; }
-function trCtpShown(id) { return TR.env === "local" && window.blave.platform === "win32" && trCtproOn(id); }
+function trCtpOn(r, venue) { return trCtpRouted(r, venue); }
+function trCtpShown(id) { return TR.env === "local" && window.blave.platform === "win32" && trCtpVisible(trReport(), id); }
 const trCtpHalted = (r) => !!(r && r.halt && r.halt.halted);
 // 能改送單:已暫停,或下單程式根本沒在跑(從沒按過〔啟動下單〕的 workspace 沒有 HALT 檔;runtime ctpro_local._paused 同一個判斷)
 const trCtpPaused = (r) => trCtpHalted(r) || trExecState(TR.st) === "dead";
@@ -2263,7 +2267,7 @@ function trCtpAsk(row) {
    暫停中照常判斷;「只減不加」在前(那一格已經掛了就不再寫等 CTPro)。寫入時間只在差額不是 0 的列出 */
 function trCtpCells(sym, d, tc, dc, waitMarked) {
   const r = trReport(), id = trVenueId();
-  if (!trCtproOn(id) || !trCtpOn(r, id)) return;
+  if (!trCtpOn(r, id)) return;   // 路徑開著才畫(開關清空之後也照畫,Wei 12-14)
   const root = trTwFutCanon(sym);
   if (TR_CTPRO_ROOTS.indexOf(root) < 0) return;
   tc.title = [tc.title, t("ctp.tgtTip")].filter(Boolean).join("\n");
@@ -3223,7 +3227,7 @@ function trPaintHead() {
     else if (TR.alertSrc === "unreach") trAlert("");
   }
   // CTPro 停用了策略(本機視角):狀態句,每一輪從回報算;指令失敗那句(src cmd)在的時候讓它,清掉後回來(D1 v2 §2.7)
-  if (!ro && CTPRO_BROKERS.length) {
+  if (!ro && (CTPRO_BROKERS.length || trCtpRouted(trReport(), trVenueId()))) {
     const off = trCtproOffRows(trReport());
     if (off.length && TR.alertSrc !== "cmd") {
       trAlert(trCtproOffText(off), null, TR, "ctpro");
@@ -7259,7 +7263,7 @@ function trOvEvents(r, z) {
   trHaltUnexplained(halt).filter((u) => !unxSeen.has(u.park_id)).forEach((u) => push(trMs(u.at), (body) => trEvBody(body, t("tr.ov.evHaltUnexplained"),
     t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null)));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms, back }) => {
-    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtproOn(e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }
+    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }
     if (back) return;
     push(ms, (body) => {
       const sym = String(e.symbol || "").replace(/@spot$/, ""), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);

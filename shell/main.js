@@ -3663,6 +3663,7 @@ function ctpro() {
   });
   return _ctpro;
 }
+const ctproVenue = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route ? c.route.venue : null; };
 const ctproFolder = () => { const c = _tradeHost && (_tradeHost.status().report || {}).ctpro_local; return c && c.route && typeof c.route.folder === "string" ? c.route.folder : null; };
 /* 達錢 TOUCHANCE 行情連接(touchance_local.js;畫面 renderer/touchance.js):只有 Windows 本機走得到,沒有憑證 */
 let _touchance = null;
@@ -4769,10 +4770,12 @@ app.whenReady().then(() => {
     handle("capl-step", (_e, name, o) => capitalLocal().step(String(name || ""), { afterUnlock: !!(o && o.afterUnlock === true) }), caplDenied);
     handle("capl-old", (_e, remove) => capitalLocal().oldCerts(remove === true), caplDenied);
   }
-  // CTPro 送單(ctpro_local.js):開關空 = 不註冊(renderer 被注入腳本也叫不動)。folder 帶 { venue, pick };check／start／back 不帶參數
-  if (CTPRO_BROKERS.length) {
+  /* CTPro 送單(ctpro_local.js)。開新路徑(folder／check／start)只給開關裡的券商;〔改回直接送單〕(back)與打開資料夾一律給:
+     開關清空之後,已經走 CTPro 的人照樣改得回來(Wei 12-14,稽核 ctpro-e-full 必改 6)。back 對沒開的路徑 runtime 回「已經關著」 */
+  {
     const ctDenied = { code: "NOT_ALLOWED" };
-    handle("ctp-step", (_e, op, o) => (op === "folder" && CTPRO_BROKERS.indexOf(o && o.venue) < 0 ? ctDenied
+    const ctNew = (op, o) => (op === "folder" ? CTPRO_BROKERS.indexOf(o && o.venue) >= 0 : CTPRO_BROKERS.indexOf(ctproVenue()) >= 0);
+    handle("ctp-step", (_e, op, o) => (op !== "back" && !ctNew(op, o) ? ctDenied
       : ctpro().step(String(op || ""), { venue: o && o.venue, pick: !!(o && o.pick === true) })), ctDenied);
     handle("ctp-open", () => ctpro().open(ctproFolder()), false);
   }
@@ -5992,10 +5995,12 @@ const P1_ERR_KINDS = ["order_unconfirmed", "clock_skew_hold", "tw_entry_hold", "
 /* CTPro 停用了策略(lib/ctpro_route.check_disabled):機器端寫 kind ctpro_lag + why ctpro_disabled,將來改名 ctpro_off 也認(D1 v2 §4)。
    = renderer/trade.js trCtproOff(tests/check_shell_ctpro.js 釘兩處相同)。偵測到就 P1;其他 ctpro_lag 只有 p1 那列叫(過寬限那列 P2,只進事件列) */
 const p1CtproOff = (e) => !!e && (e.kind === "ctpro_off" || (e.kind === "ctpro_lag" && e.why === "ctpro_disabled"));
-// 開關名單外的券商(CTPRO_BROKERS)不叫;再寫一次的停用列(again:送單路徑關掉又打開、被 5 列擠掉後補回)同一次停用已經叫過
-const p1CtproType = (e) => {
+/* 開關名單外、而且這台也沒在走 CTPro 的券商不叫(開關清空之後已經走 CTPro 的人照樣叫,Wei 12-14);
+   再寫一次的停用列(again:送單路徑關掉又打開、被 5 列擠掉後補回)同一次停用已經叫過 */
+const p1CtproRouted = (r, venue) => { const rt = r && r.ctpro_local && r.ctpro_local.route; return !!rt && typeof rt === "object" && rt.on === true && rt.venue === venue; };
+const p1CtproType = (e, r) => {
   const k = p1CtproOff(e) ? "ctpro_off" : e && e.kind === "ctpro_lag" ? (e.p1 === true ? "ctpro_lag" : "quiet") : null;
-  return k && (CTPRO_BROKERS.indexOf(e.exchange) < 0 || e.again === true) ? "quiet" : k;
+  return k && ((CTPRO_BROKERS.indexOf(e.exchange) < 0 && !p1CtproRouted(r, e.exchange)) || e.again === true) ? "quiet" : k;
 };
 const CTPRO_ROOT_RE = /^(TXF|MXF|TMF)$/;
 // 時鐘量不到那型的情境(列上的 clock,manager/reconciler):內文照它選三句之一(far 才講新倉暫停),同 api _CLOCK_UNCHECKED_EN
@@ -6117,7 +6122,7 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
     if (!(ts > (mark.err == null ? -1 : mark.err))) continue;
     if (ts > top) top = ts;
     // manual 停車的第一列不叫:同一刻的 HALT 已經叫了(只有部位表那句用它)
-    const ct = p1CtproType(e);
+    const ct = p1CtproType(e, r);
     if (mark.err != null && nowS - ts <= 900 && !(e.kind === "order_unconfirmed" && e.manual === true && e.stuck !== true) && !p1CloseDeferred(e) && !p1Quiet(e) && ct !== "quiet" && !(ct && e.released === true)) {
       const mc = p1ManualClose(e), type = ct || (mc ? "manual_close_required" : P1_ERR_KINDS.indexOf(e.kind) >= 0 ? e.kind : "order_error");
       // 模擬帳戶的拒單、休市被拒且這次暫停已撤回(halt_lifted)的列是 P2(api level_for),本機不叫、只進事件列;帶 kind 的那幾型照舊 P1

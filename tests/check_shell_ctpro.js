@@ -41,6 +41,9 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   c.CTPRO_BROKERS = [];
   s = pick([off, { ts: NOW - 15, symbol: "MXF", exchange: "capital", kind: "ctpro_lag", p1: true }]);
   ok("1 開關名單外的券商:停用與沒跟上都不叫(也不落成一般拒單)", s.length === 0, s);
+  const routedR = { halt: { halted: false }, order_errors: [off], venues: {}, ctpro_local: { route: { venue: "capital", on: true } } };
+  s = c.p1FromState(routedR, { halt: 0, err: 0 }, NOW).show;
+  ok("1 開關清空、這台已經走 CTPro(路徑開著):停用照叫(Wei 12-14)", s.length === 1 && s[0].type === "ctpro_off", s);
   c.CTPRO_BROKERS = ["capital"];
   ok("1 通知 60 秒節流照商品分:同一輪兩個商品停用兩則都叫", /\(e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag"\) && e\.payload && e\.payload\.root \? ":" \+ e\.payload\.root : ""\);/.test(mainSrc));
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
@@ -65,6 +68,7 @@ const mkCtx = (brokers) => {
   c.confirmBox = (o) => c.boxes.push(o); c.trackFeature = (n) => c.tracked.push(n);
   vm.createContext(c);
   c.trVenueIds = (r) => Object.keys((r && r.venues) || {});
+  c.trVenueId = () => "capital";
   c.caplTodo = (items) => Object.assign(el("ol", "pres-todo"), { items: items.map(([a, b]) => [typeof a === "string" ? a : a.text, b || null]) });
   c.trLiveEntry = (r, id) => (r && r.live && r.live[id]) || null;
   c.trTwFutCanon = (k) => ({ TM2701: "TMF", MTX2701: "MXF" })[k] || k;
@@ -132,7 +136,9 @@ const mkCtx = (brokers) => {
     vm.runInContext("(function () { const ro = this.ro;\n" + head + "\n}).call(this);", c); return c; };
   const R1 = { venues: V, order_errors: [off("TMF", 10)] };
   let h = runHead([], "local", null, R1);
-  ok("2 頁首:開關空 → 不寫、不埋", h.alerts.length === 0 && h.tracked.length === 0);
+  ok("2 頁首:開關空、沒有路徑 → 不寫、不埋", h.alerts.length === 0 && h.tracked.length === 0);
+  h = runHead([], "local", null, Object.assign({}, R1, { ctpro_local: { route: { venue: "capital", on: true } } }));
+  ok("2 頁首:開關空、這台已經走 CTPro → 照寫停用句(Wei 12-14)", h.alerts.length === 1 && h.alerts[0][1] === "ctpro", h.alerts);
   h = runHead(["capital"], "local", null, R1);
   ok("2 頁首:開關有群益、有停用 → 寫狀態句(src ctpro)、埋 ctpro_off_shown", h.alerts.length === 1 && h.alerts[0][1] === "ctpro" && J(h.tracked) === J(["ctpro_off_shown"]), h.alerts);
   h = runHead(["capital"], "local", "cmd", R1);
@@ -168,8 +174,8 @@ const mkCtx = (brokers) => {
     ok("3 解除的停用列:CTPro 重新啟用多畫一列恢復;送單路徑關掉而解除的(ended route_off)不畫恢復",
       J(marks(off("TMF", 10, { released: true, released_at: 20 }))) === J(["row", "back"]) && J(marks(off("TMF", 10, { released: true, released_at: 20, ended: "route_off" }))) === J(["row"])
       && J(marks(off("TMF", 10))) === J(["row"])); }
-  ok("3 事件列:CTPro 那兩型只在開關裡的券商才走自己的列;解除那列(back)別家照舊不畫",
-    tradeSrc.includes("if ((trCtproOff(e) || e.kind === \"ctpro_lag\") && trCtproOn(e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }\n    if (back) return;")); }
+  ok("3 事件列:CTPro 那兩型只在開關裡、或這台已經走 CTPro 的券商才走自己的列;解除那列(back)別家照舊不畫",
+    tradeSrc.includes("if ((trCtproOff(e) || e.kind === \"ctpro_lag\") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }\n    if (back) return;")); }
 
 // 4. 埋點與字串
 const tel = fs.readFileSync(path.join(SHELL, "telemetry.js"), "utf8");
@@ -211,7 +217,14 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   r = run(Object.assign(base(), { ctpro_local: { route: { venue: "capital", on: false } } }), 1);
   ok("6 部位表:送單路徑沒開 → 照舊(不動格子)", J(r.dc) === J(["n buy"]), r);
   const c0 = mkC(base(), []); const tc0 = cell(), dc0 = cell(); c0.cells("TMF", 1, tc0, dc0, false);
-  ok("6 部位表:開關空 → 照舊", dc0.className === "n buy" && !dc0.kids.length);
+  ok("6 部位表:開關空、這台已經走 CTPro → 照畫 CTPro 模式(Wei 12-14)", dc0.className === "n hold" && dc0.kids.some((k) => k.text === "ctp.waitCt"), dc0.className);
+  { const cn = mkC(Object.assign(base(), { ctpro_local: { route: { venue: "capital", on: false } } }), []); const t1 = cell(), d1 = cell(); cn.cells("TMF", 1, t1, d1, false);
+    ok("6 部位表:開關空、路徑沒開 → 照舊", d1.className === "n buy" && !d1.kids.length); }
+  { const vis = (brokers, rep) => { const c = mkC(rep, brokers); c.TR = { env: "local" }; c.window = { blave: { platform: "win32" } };
+      vm.runInContext(/function trCtpShown\([^\n]*/.exec(tradeSrc)[0] + "\nthis.shown = trCtpShown;", c); return c.shown("capital"); };
+    ok("6 設定 › 送單:開關空時,有路徑的人看得到(才改得回來)、沒路徑的人看不到;開關有券商時都看得到",
+      vis([], base()) === true && vis([], Object.assign(base(), { ctpro_local: { route: { venue: "capital", on: false } } })) === false
+      && vis([], Object.assign(base(), { ctpro_local: { route: null } })) === false && vis(["capital"], Object.assign(base(), { ctpro_local: { route: null } })) === true); }
   // 上一步的結果:送出之後的才算
   const c1 = mkC(base({ ctpro_local: { route: {}, last: { check: { code: "OK", at: 100 } } } }));
   c1.CTP.sent = { op: "check", at: 200000 };
@@ -225,7 +238,7 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   ok("6 設定框:第 4 步才能按〔開始交給 CTPro〕(aria-disabled + title 先完成前三步);第 5 步換〔關閉〕〔啟動下單〕",
     /if \(CTP\.step === 4 && !CTP\.busy\) \{ ok\.removeAttribute\("aria-disabled"\); ok\.removeAttribute\("title"\); \}\n\s+else \{ ok\.setAttribute\("aria-disabled", "true"\); ok\.title = t\("ctp\.goWhy"\); \}/.test(tradeSrc)
     && /if \(CTP\.step === 5\) \{ ok\.textContent = t\("tr\.start"\);/.test(tradeSrc));
-  ok("6 設定框只在這台電腦、Windows、開關裡的券商出", /function trCtpShown\(id\) \{ return TR\.env === "local" && window\.blave\.platform === "win32" && trCtproOn\(id\); \}/.test(tradeSrc));
+  ok("6 設定框只在這台電腦、Windows、開關裡(或已經走 CTPro)的券商出", /function trCtpShown\(id\) \{ return TR\.env === "local" && window\.blave\.platform === "win32" && trCtpVisible\(trReport\(\), id\); \}/.test(tradeSrc));
   ok("6 埋點四個送出點:pick 開框、seen〔都設好了〕、start 機器 ack、back 機器 ack",
     /trackFeature\("ctpro_pick"\)/.test(tradeSrc) && /trackFeature\("ctpro_seen"\)/.test(tradeSrc) && /else if \(op === "start"\) \{ trackFeature\("ctpro_start"\);/.test(tradeSrc)
     && /if \(code === "OK"\) \{ trackFeature\("ctpro_back"\);/.test(tradeSrc));
@@ -266,8 +279,9 @@ ok("4 ctpro_off_shown 在外殼 feature_used 白名單、≤16 字", tel.include
   r = await mk({ ok: false, error: "UNKNOWN_RESULT" }).step("check");
   ok("5 長步驟收走了:SENT(結果看回報)", r.code === "SENT" && sent[2][1].op === "check" && Object.keys(sent[2][1]).length === 1, r);
   ok("5 不是 Windows:NOT_WINDOWS,不送", (await mk({ ok: true }, false).step("check")).code === "NOT_WINDOWS" && sent.length === 3);
-  ok("5 main.js:CTPRO_BROKERS 空就不註冊 ctp-step／ctp-open;folder 只收名單裡的券商;打開資料夾只開路徑檔那一個",
-    /if \(CTPRO_BROKERS\.length\) \{\n\s+const ctDenied = \{ code: "NOT_ALLOWED" \};\n\s+handle\("ctp-step", \(_e, op, o\) => \(op === "folder" && CTPRO_BROKERS\.indexOf\(o && o\.venue\) < 0 \? ctDenied/.test(mainSrc)
+  ok("5 main.js:開新路徑(folder／check／start)只給開關裡的券商;back 與打開資料夾一律給(開關清空後已走 CTPro 的人改得回來);打開資料夾只開路徑檔那一個",
+    /const ctNew = \(op, o\) => \(op === "folder" \? CTPRO_BROKERS\.indexOf\(o && o\.venue\) >= 0 : CTPRO_BROKERS\.indexOf\(ctproVenue\(\)\) >= 0\);/.test(mainSrc)
+    && /handle\("ctp-step", \(_e, op, o\) => \(op !== "back" && !ctNew\(op, o\) \? ctDenied/.test(mainSrc)
     && /handle\("ctp-open", \(\) => ctpro\(\)\.open\(ctproFolder\(\)\), false\);/.test(mainSrc));
   console.log(red ? `\n${red} FAILED` : "\nall passed");
   process.exit(red ? 1 : 0);
