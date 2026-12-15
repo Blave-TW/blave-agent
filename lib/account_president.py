@@ -39,17 +39,31 @@ _manual_logged = set()  # (productid, net) already logged by this process
 ROOTS = ("TXF", "MXF", "TMF")
 
 
+class SnapshotUnavailable(RuntimeError):
+    """No snapshot, or none newer than _STALE_S: the worker is down or backing off (its backoff
+    reaches 5 min). classify() → TRANSIENT."""
+
+
+class WorkerError(RuntimeError):
+    """The worker's snapshot says its read failed. `error_class` is the class it wrote
+    (lib/president_worker.error_class); None from a worker that predates the field."""
+
+    def __init__(self, msg, error_class=None):
+        super().__init__(msg)
+        self.error_class = error_class
+
+
 def _read_snapshot():
     try:
         snap = load_json(_SNAPSHOT, encoding="utf-8")
     except FileNotFoundError:
-        raise RuntimeError("president snapshot missing — is the 統一期貨 worker "
-                           "(lib/president_worker.py) running?")
+        raise SnapshotUnavailable("president snapshot missing — is the 統一期貨 worker "
+                                  "(lib/president_worker.py) running?")
     age = time.time() - snap.get("read_at", 0)
     if age > _STALE_S:
-        raise RuntimeError(f"president snapshot stale ({int(age)}s old) — 統一期貨 worker down?")
+        raise SnapshotUnavailable(f"president snapshot stale ({int(age)}s old) — 統一期貨 worker down?")
     if not snap.get("ok"):
-        raise RuntimeError(f"president worker error: {snap.get('error')}")
+        raise WorkerError(f"president worker error: {snap.get('error')}", snap.get("error_class"))
     return snap
 
 
@@ -136,9 +150,14 @@ def listed_months(root):
 
 def classify(exc):
     """lib.venue_errors class of a failed read: an unread contract list past a
-    settlement is TRANSIENT (skip the round, never halt); anything else falls
-    to the reconciler's floor."""
-    if venue_errors is not None and isinstance(exc, _contracts.ListUnknown):
+    settlement, a missing or stale snapshot, and a worker error the worker
+    classed transient are TRANSIENT (skip the round, never halt); anything
+    else falls to the reconciler's floor."""
+    if venue_errors is None:
+        return None
+    if isinstance(exc, (_contracts.ListUnknown, SnapshotUnavailable)):
+        return venue_errors.TRANSIENT
+    if isinstance(exc, WorkerError) and exc.error_class == venue_errors.TRANSIENT:
         return venue_errors.TRANSIENT
     return None
 

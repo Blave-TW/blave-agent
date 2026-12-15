@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **狀態檔帶讀持倉失敗的斷線(spec desktop-halt-silent-2026-12-15 批次 A／D,Wei 12-15)**:`portfolio_reporter.read_outage` 讀對帳器的 `state/reconciler_outage.json`,放進 `reconciler.read_outage` 與每個 `trade_accounts[]` 列:`{since, last, venue, kind, minutes, long}`,`long` = 連續失敗滿 30 分(畫面不再講執行中);比對帳器自己留的 3600 秒還舊就不報。`.env` 在但讀不到時 `venues` 照舊是 `{}`、另帶 `venues_unread: true`(電腦版 twHeld 不把它當沒綁)。`account_reader` 讀到統一「查無資料」的空部位時帶 `positions_no_data`;對帳器的帳本或上一次讀成功的有統一部位時另帶 `positions_untrusted`(同 `reconciler._president_no_data_held`)。三個都是新增欄位,舊外殼與平台不讀。
+
 ## 1.1.193 — 2026-12-14
 
 - **永豐模擬單在收單時段外不送(`sinopac_connect.run_sim_test`)**:時段外(週一到五 08:00 前、雲端 18:00 後、電腦版 20:00 後、週末)直接回 `{"sim": "closed"}`、只寫 `sim.next_open_at`,不送單、不動 `sim.status`。兩個分派器(雲端 `dispatch`、電腦版 `sinopac_local`)本來就先回 `SIM_CLOSED`,這裡是最後一道,擋其他路徑。測試 `tests/check_sinopac_local.py` 8(週末、電腦版 20:00 後、雲端 18:00–20:00 都不送;時段內退回與電腦版 18–20 點 `tw_ip` 照舊)。

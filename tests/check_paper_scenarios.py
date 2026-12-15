@@ -2370,14 +2370,12 @@ def ed18(w):
     _long(w)
     good = open("state/paper_ledger.json").read()
     open("state/paper_ledger.json", "w").write("{")
-    outs = [w.round() for _ in range(3)]
+    outs = [w.round() for _ in range(5)]
     w.check(all(o.startswith("error") for o in outs), f"unreadable account: each round fails ({outs[0][:60]})")
-    h = w.halt_info() or {}
-    w.eq(h.get("source"), "reconciler", "3 unclassified read failures → auto-HALT")
+    w.eq(w.halt_info(), None, "unclassified read failures never HALT (Wei 12-15): the reads go on")
     open("state/paper_ledger.json", "w").write(good)
-    w.start()
     w.sig("a1", 0)
-    w.eq(w.settle(), [(B, "sell", 0.02, True)], "fixed + 啟動下單: trades again")
+    w.eq(w.settle(), [(B, "sell", 0.02, True)], "fixed: the next good read passes the account guard and trades again")
 
 
 @scenario("ED-19")

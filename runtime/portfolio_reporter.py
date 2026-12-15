@@ -1086,6 +1086,9 @@ _ENV_CRED_RE = re.compile(
 _RESERVED_PREFIXES = {"BLAVE"}
 
 
+_venues_unread = False  # the last venues() call found .env but could not read it
+
+
 def venues():
     """{venue_id: {credentials, pair, order, account}} discovered from the workspace .env.
 
@@ -1106,10 +1109,17 @@ def venues():
     shows up and its account-read failure is visible instead of the venue
     silently vanishing.
     """
+    global _venues_unread
     path = os.path.join(WORKSPACE, ".env")
+    _venues_unread = False
     try:
         lines = atomic_file.read_retry(_read_lines, path)  # command_listener replaces .env on every bind
+    except FileNotFoundError:
+        return {}
     except OSError:
+        # there but unreadable (locked on Windows past the retries): {} as before, and build_report
+        # says so — the desktop must not read it as "nothing bound" (twHeld)
+        _venues_unread = True
         return {}
     lib_root = os.path.join(WORKSPACE, "lib")
     suffixes = {}
@@ -1841,6 +1851,38 @@ def _book_hold(hold):
             "since": hold.get("since")}
 
 
+# = manager/reconciler UNREACHABLE_EVENT_AFTER_S / OUTAGE_STALE_S
+READ_OUTAGE_LONG_S = 1800
+READ_OUTAGE_STALE_S = 3600
+
+
+def read_outage(state_dir=None, now=None):
+    """The reconciler's position reads failing without a HALT (blave-agent manager/reconciler.py
+    _on_read_failure, state/reconciler_outage.json; a good read deletes the file): {since, last,
+    venue, kind, minutes, long}, None = reads are fine, or the record is older than the
+    reconciler itself keeps (its process is gone). kind = the latest failure's class, "transient"
+    or "unknown". long = failing READ_OUTAGE_LONG_S or more: nothing has traded since `since` and
+    the reconciler keeps retrying — the pages must not say 執行中 (Wei 2026-12-15). Also true under
+    a HALT: the HALT reads first. `state_dir` as in account_guard."""
+    now = time.time() if now is None else now
+    doc = _read_json(os.path.join(state_dir or WORKSPACE_STATE, "reconciler_outage.json"))
+    if not isinstance(doc, dict):
+        return None
+    try:
+        since = float(doc["since"])
+        last = float(doc.get("last") or since)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (math.isfinite(since) and math.isfinite(last)) or now - last > READ_OUTAGE_STALE_S:
+        return None
+    venue = doc.get("venue")
+    return {"since": int(since), "last": int(last),
+            "venue": venue[:32] if isinstance(venue, str) else None,
+            "kind": "unknown" if doc.get("kind") == "unknown" else "transient",
+            "minutes": max(0, int((now - since) // 60)),
+            "long": now - since >= READ_OUTAGE_LONG_S}
+
+
 # ── several exchange accounts (spec multi-account-per-host v3 §8, §9a) ───────────────────────────────
 # Read as JSON and file names only, like the rest of this reporter: the workspace's lib/accounts.py is not
 # imported. The top-level fields stay the machine's (state/HALT) and the original account's; each
@@ -1996,6 +2038,7 @@ def trade_accounts(vens, freeze=True, cfg=None):
             "alive": _fresh(life),
             "account": _account_read(a, acct_json),
             "account_guard": account_guard(st),
+            "read_outage": read_outage(st),
             "identity_hash": identity_hash(book.get("id"), key),
             # this account's own close (close_all {account}, an unbind): flatten --account writes it here
             "last_flatten": _small_json(os.path.join(WORKSPACE_STATE, "accounts", a, "last_flatten.json")),
@@ -2773,6 +2816,7 @@ def build_report(reporter=None):
     last = _read_json(os.path.join(WORKSPACE, "manager", "last_reconcile.json"))
     sched = scheduled_strategies()
     vens = venues()
+    vens_unread = _venues_unread
     stopped = restart_stop(hb, cfg if isinstance(cfg, dict) else {}, vens)
     configured = portfolio_configured(cfg_path, hb, last)
 
@@ -2825,6 +2869,8 @@ def build_report(reporter=None):
             # fresh heartbeat but sends nothing
             "alive": _fresh(life) and stopped is None,
             "stopped": stopped,
+            # position reads failing, no HALT: retrying, nothing traded since `since` (read_outage)
+            "read_outage": read_outage(),
         },
         # Whether the stop button will work at all. A listener that died leaves
         # a button that looks fine and does nothing — the page disables it
@@ -2844,6 +2890,9 @@ def build_report(reporter=None):
         # this as venues[id] (web/.../workspace.html cxSupport()) — id present
         # with order/account both false = key saved, modules not built yet.
         "venues": vens,
+        # True = .env is there but this build could not read it: `venues` is {} for that reason, not
+        # because nothing is bound. Absent otherwise
+        **({"venues_unread": True} if vens_unread else {}),
         # where each member routes after the next 下單設定 save (save_routing.report, the same
         # rule _cmd_amounts runs): {bound, default, routes}; the save dialog lists its orders from it
         "save_routing": _save_routing(cfg),

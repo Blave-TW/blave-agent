@@ -6,7 +6,10 @@ manager/reconciler.py asks this after every failed get_positions():
                50013 used to trip HALT and block entries for four days).
   CREDENTIAL — the venue rejected the key (revoked, expired, IP, permission).
                Only a human fixes that, so the reconciler halts at once.
-  UNKNOWN    — anything else. Fail closed: the old three-strikes halt.
+  UNKNOWN    — anything else. The round fails and the reads go on; no halt
+               (Wei 2026-12-15: a 503 page the old three-strikes rule could not
+               classify halted a 統一 account for four days). The next good
+               read resumes behind the reconciler's account guard.
 
 Each lib/account_<venue>.py owns its code table in its own classify(exc); this
 module is the venue-agnostic floor they all sit on. Tables come from the

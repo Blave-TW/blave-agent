@@ -80,9 +80,8 @@ MIN_ORDER_TTL_S = 60  # how long a symbol's venue minimum stays cached: the LOT
                       # is not (it is the lot valued at mark). Shorter than the
                       # heartbeat on purpose — this dedupes the lookups WITHIN
                       # a round, it is not a cross-round cache
-DISCONNECT_HALT_AFTER = 3  # 連續 N 次「認不得」的讀持倉失敗 → 自動 HALT
-                           # (暫時性錯誤不計、金鑰被拒立刻 HALT,見 _on_read_failure)
-UNREACHABLE_EVENT_AFTER_S = 1800  # 暫時性錯誤連續這麼久 → exchange_unreachable 事件
+UNREACHABLE_EVENT_AFTER_S = 1800  # 讀持倉連續失敗(暫時性或認不得)這麼久 → exchange_unreachable 事件;
+                                  # 狀態檔 reconciler.read_outage.long 同一個門檻(畫面不再講執行中)
 # 群益的 TRANSIENT 含 worker 自訂的 timeout(查詢等不到回覆,重啟不一定修得好),一直讀不到也不 HALT:
 # 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
 UNREACHABLE_REPEAT_S = 7200
@@ -368,9 +367,8 @@ _CAPITAL_OPTION_RE = re.compile(r"^TX[O1245UVXYZ]\d{3,6}[A-X]\d$")
 class CapitalCacheLagError(Exception):
     """state/capital_account.json has not yet been refreshed since this
     machine's last capital order — a Read-Your-Writes guard, NOT a
-    connectivity failure. Must not count toward DISCONNECT_HALT_AFTER (see
-    _get_positions_guarded) or be treated as a "state consumed" round in the
-    main loop (see __main__)."""
+    connectivity failure. Must not open an outage (see _on_read_failure) or be
+    treated as a "state consumed" round in the main loop (see __main__)."""
 
 
 def _capital_check_snapshot_caught_up(query_started_at):
@@ -2781,12 +2779,15 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
 # 基礎設施,交易所無關——實作 get_positions() 時不用碰它。
 #
 # 失敗分三類(lib/venue_errors,各 lib/account_<venue>.classify 帶自己的碼表):
-# TRANSIENT 跳過本輪、計數器不動、不 HALT(uid 8232 2026-09-09:OKX 50001/50013
-# 十五分鐘就被舊的「任何失敗連三次」HALT,擋了四天進場);CREDENTIAL 立刻 HALT;
-# UNKNOWN 照舊連續 DISCONNECT_HALT_AFTER 次才 HALT。HALT 只掛不解,只有用戶能 resume。
+# TRANSIENT 跳過本輪、不 HALT(uid 8232 2026-09-09:OKX 50001/50013 十五分鐘就被舊的
+# 「任何失敗連三次」HALT,擋了四天進場);CREDENTIAL 立刻 HALT;UNKNOWN 這一輪失敗、
+# 一直重讀、不 HALT(Wei 12-15:統一一段 503 被連三次 HALT,停了四天沒人發現)。
+# TRANSIENT 與 UNKNOWN 共用斷線計時(_outage):滿 UNREACHABLE_EVENT_AFTER_S 發
+# exchange_unreachable,狀態檔 reconciler.read_outage 讓畫面改講「讀不到、重試中、沒在下單」。
+# HALT 只掛不解,只有用戶能 resume。
 #
 # 舊的「任何失敗都算」同時擋掉一個真危險:讀到空持倉(金鑰換到另一個帳戶/空帳戶),
-# reconcile 會把整份 target 重新買一次。暫時性錯誤不再 HALT 之後,這個危險改由帳戶
+# reconcile 會把整份 target 重新買一次。讀取失敗不再 HALT 之後(金鑰被拒除外),這個危險改由帳戶
 # 守門明確擋:在「啟動、斷線後第一次讀成功、金鑰指紋變了」這三個時點,讀數通過
 # 守門之前本輪不下任何單。
 _consecutive_failures = 0
@@ -2906,7 +2907,9 @@ def _sync_halt_flag(halt_mtime):
 
 
 def _blank_outage():
-    return {"since": None, "venue": None, "announced": False, "last": None, "announced_at": None}
+    # kind: the class of the latest failure in the streak (venue_errors TRANSIENT / UNKNOWN)
+    return {"since": None, "venue": None, "announced": False, "last": None, "announced_at": None,
+            "kind": None}
 
 
 def _load_outage(now=None):
@@ -2931,8 +2934,12 @@ def _load_outage(now=None):
     except (KeyError, TypeError, ValueError):
         # a save from before the field: its one event went out at the 30-minute mark
         at = since + UNREACHABLE_EVENT_AFTER_S
+    kind = doc.get('kind')
     return {"since": since, "venue": doc.get('venue'), "announced": announced, "last": last,
-            "announced_at": at if announced else None}
+            "announced_at": at if announced else None,
+            # a save from before the field: only a transient failure opened an outage then
+            "kind": kind if kind in (venue_errors.TRANSIENT, venue_errors.UNKNOWN)
+            else venue_errors.TRANSIENT}
 
 
 _outage = _load_outage()
@@ -2975,25 +2982,6 @@ def _on_read_failure(venue, exc, kind, now):
     if code is None:
         code = venue_errors.http_status(exc)
     what = f"{venue or '?'} {type(exc).__name__} code={code}"
-    if kind == venue_errors.TRANSIENT:
-        # only a transient error is an "outage": that clock is what
-        # exchange_unreachable ("will pick up by itself") reports on
-        if _outage['since'] is None:
-            _outage.update(since=now, venue=venue)
-        _outage['last'] = now
-        minutes = int((now - _outage['since']) // 60)
-        logging.warning(f"get_positions transient failure ({what}, {minutes} min into "
-                        f"the outage) — round skipped: {exc}")
-        # not while halted: that event tells the user trading resumes by itself
-        due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
-            _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
-            and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
-        if due and not guard.halted():
-            _outage.update(announced=True, venue=venue, announced_at=now)
-            events.emit("exchange_unreachable", venue=venue, minutes=minutes,
-                        code=None if code is None else str(code))
-        _save_outage()
-        return
     if kind == venue_errors.CREDENTIAL:
         logging.error(f"get_positions: the venue rejected the API key ({what}): {exc}")
         if _BITGET_COPY_KEY in str(exc):
@@ -3008,17 +2996,31 @@ def _on_read_failure(venue, exc, kind, now):
               f"🚨 HALT engaged: the exchange rejected the API key / permission "
               f"({venue} {code}) — fix or rebind the key, then resume")
         return
-    _consecutive_failures += 1
-    # every unclassified error is logged with venue + class + code: this line is
-    # where a venue's TRANSIENT/CREDENTIAL table grows from
-    logging.error(f"get_positions failed ({_consecutive_failures}/{DISCONNECT_HALT_AFTER}), "
-                  f"unclassified {what}: {exc}")
-    if _consecutive_failures >= DISCONNECT_HALT_AFTER:
-        last = f"{venue or '?'} {code if code is not None else type(exc).__name__}: {exc}"[:120]
-        _halt(f"{_consecutive_failures} consecutive position-read errors the bot could "
-              f"not classify (last: {last})",
-              f"🚨 HALT engaged: {_consecutive_failures} consecutive position-read errors "
-              f"the bot could not classify (last: {last}) — check the error, then resume")
+    # TRANSIENT and UNKNOWN: nothing trades this round, the reads go on, the next good read
+    # resumes behind the account guard (_guard_due above). One outage clock for both: that
+    # clock is what exchange_unreachable and the report's read_outage are about
+    if _outage['since'] is None:
+        _outage.update(since=now, venue=venue)
+    _outage.update(last=now, kind=kind if kind == venue_errors.TRANSIENT else venue_errors.UNKNOWN)
+    minutes = int((now - _outage['since']) // 60)
+    if kind == venue_errors.TRANSIENT:
+        logging.warning(f"get_positions transient failure ({what}, {minutes} min into "
+                        f"the outage) — round skipped: {exc}")
+    else:
+        _consecutive_failures += 1
+        # every unclassified error is logged with venue + class + code: this line is
+        # where a venue's TRANSIENT/CREDENTIAL table grows from
+        logging.error(f"get_positions failed ({_consecutive_failures} unclassified since the last good "
+                      f"read, {minutes} min into the outage), unclassified {what}: {exc}")
+    # not while halted: that event tells the user trading resumes by itself
+    due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
+        _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
+        and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
+    if due and not guard.halted():
+        _outage.update(announced=True, venue=venue, announced_at=now)
+        events.emit("exchange_unreachable", venue=venue, minutes=minutes,
+                    code=None if code is None else str(code))
+    _save_outage()
 
 
 def _on_read_success(now):

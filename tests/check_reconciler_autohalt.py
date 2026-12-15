@@ -255,20 +255,44 @@ check(guard.halted() and "50111" in guard.halt_info()["reason"]
 check(len(sent) == 1 and "rejected the API key / permission (okx 50111)" in sent[0],
       "one Telegram, naming the key rejection and its code")
 
-# 3.3 unknown: three strikes; transient in between neither counts nor resets
+# 3.3 unknown: never HALTs (Wei 12-15, spec desktop-halt-silent §4-1). The round fails, the reads go on,
+# the outage clock runs for unknown and transient alike, the next good read passes the account guard first
 reset()
 rnd(0)
 weird = RuntimeError("something new")
-rnd(60, weird)
+out = rnd(60, weird)
+check(out is weird and rec._guard_due, "an unknown read error fails the round (nothing trades) and re-arms the guard")
 rnd(360, busy)
 rnd(660, weird)
 check(rec._consecutive_failures == 2 and not guard.halted(),
       "unknown, transient, unknown → counter 2, not halted")
-rnd(960, weird)
-check(guard.halted(), "third unknown halts")
-check("could not classify (last: okx RuntimeError: something new)" in guard.halt_info()["reason"]
-      and sent and "could not classify" in sent[-1] and "unreachable" not in sent[-1],
-      "unknown halt names the unclassified error, never 'unreachable'")
+outs = [rnd(t, weird) for t in range(960, 1860, 300)]  # 960 … 1560: up to 25 min into the outage
+check(all(o is weird for o in outs) and not guard.halted() and rec._consecutive_failures == 5,
+      "third, fourth, fifth unknown: still no HALT")
+check(not [p for t, p in emitted if t == "exchange_unreachable"] and not sent,
+      "under 30 min: no exchange_unreachable, no Telegram")
+check(rec._outage["since"] == 60 and rec._outage["kind"] == "unknown",
+      "one outage clock from the first failure, its kind the latest failure's")
+rnd(60 + 1799, weird)
+check(not [p for t, p in emitted if t == "exchange_unreachable"], "29:59 into the outage: nothing yet")
+rnd(60 + 1800, weird)
+ups = [p for t, p in emitted if t == "exchange_unreachable"]
+check(ups == [{"venue": "okx", "minutes": 30, "code": None}] and not guard.halted(),
+      f"30 min of unknown read errors: exchange_unreachable once, still no HALT: {ups}")
+saved = json.load(open(rec.OUTAGE_PATH))
+check(saved["since"] == 60 and saved["kind"] == "unknown" and saved["announced"] is True,
+      f"the outage (since, kind, announced) is on disk for the report and a restart: {saved}")
+rec._outage.update(rec._load_outage(now=60 + 1900))
+check(rec._outage["since"] == 60 and rec._outage["kind"] == "unknown" and rec._outage["announced"],
+      "a restarted reconciler keeps the outage's start and kind")
+S["acct"] = "B"
+check(rnd(60 + 2100) == "skip" and guard.halted() and "another okx account" in guard.halt_info()["reason"],
+      "the first good read after it still goes through the account guard (here: another account → HALT)")
+check(not os.path.exists(rec.OUTAGE_PATH) and rec._outage["since"] is None and rec._consecutive_failures == 0,
+      "a good read ends the outage: file gone, counter 0")
+check([p for t, p in emitted if t == "exchange_recovered"] == [{"venue": "okx", "minutes": 35}],
+      "exchange_recovered after the announced outage")
+S["acct"] = "A"
 
 # 3.3b in-memory HALT release — the path uid 8232 takes once the fix ships. The
 # web resume runs clear_halt in the command listener, so only the FILE goes;
@@ -573,18 +597,21 @@ check(rnd(120) == "skip" and guard.halt_info()["source"] == "reconciler"
       and "another okx account" in guard.halt_info()["reason"],
       "the reconciler's own HALT is re-tripped with the account reason")
 
-# 3.10 only a transient error is an outage; no "resumes by itself" while halted
+# 3.10 a transient or an unknown error is an outage, a credential error is not; no "resumes by itself"
+# while halted (Wei 12-15: unknown joined the outage clock when it stopped halting)
 reset()
 rnd(0)
-rnd(60, weird)
-check(rec._outage["since"] is None, "unknown error does not start the outage clock")
-rnd(120, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+rnd(60, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
 check(rec._outage["since"] is None and not os.path.exists(rec.OUTAGE_PATH),
-      "credential error does not start it either")
+      "credential error does not start the outage clock")
+rnd(120, weird)
+check(rec._outage["since"] == 120 and rec._outage["kind"] == "unknown",
+      "unknown error starts it (it no longer halts, so it is what the page reports)")
 for t in range(180, 2400, 300):
     rnd(t, busy)
-check(rec._outage["since"] == 180 and not [e for e in emitted if e[0] == "exchange_unreachable"],
-      "transient outage under a HALT: clock runs, no exchange_unreachable")
+check(rec._outage["since"] == 120 and rec._outage["kind"] == "transient"
+      and not [e for e in emitted if e[0] == "exchange_unreachable"],
+      "outage under a HALT: clock runs on, kind follows the latest failure, no exchange_unreachable")
 
 # 3.11 restart mid-outage: the clock and the announcement survive
 reset()

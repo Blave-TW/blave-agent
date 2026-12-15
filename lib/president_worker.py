@@ -184,6 +184,23 @@ class RateLimited(RuntimeError):
     """Unitrade's per-minute query cap — skip the tick, keep the last snapshot."""
 
 
+class BrokerRefused(RuntimeError):
+    """The broker answered a query with not-ok (_check). The SDK hands over its text only, no
+    HTTP status: a gateway's 503 page arrives as that text (2026-12-11)."""
+
+
+# the snapshot's error_class: lib.venue_errors.TRANSIENT / UNKNOWN, read by lib/account_president.classify
+ERROR_TRANSIENT, ERROR_UNKNOWN = "transient", "unknown"
+
+
+def error_class(exc):
+    """Class of a read that failed again right after a fresh, good login. Decided by where it failed,
+    never by the broker's text: a refused query or a failed link (OSError covers requests' and socket
+    errors) is the broker's side — the login just passed, so the credentials are not it — and the
+    reconciler skips the round; anything else (a row this lib cannot read) is unknown."""
+    return ERROR_TRANSIENT if isinstance(exc, (BrokerRefused, RateLimited, OSError)) else ERROR_UNKNOWN
+
+
 def _atomic_write(path, payload):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".tmp", "w", encoding="utf-8") as f:
@@ -202,7 +219,7 @@ def _check(resp, call):
         err = str(getattr(resp, "error", "") or "")
         if _RATE_LIMITED in err:
             raise RateLimited(f"{call}: {err}")
-        raise RuntimeError(f"{call} failed: {president_vault.sanitize(err) or 'no answer'}")
+        raise BrokerRefused(f"{call} failed: {president_vault.sanitize(err) or 'no answer'}")
     return resp
 
 
@@ -362,9 +379,10 @@ def _backoff_state():
     return failures, strikes, first_at
 
 
-def _backoff_and_exit(error, no_account=None, first_at=None):
+def _backoff_and_exit(error, no_account=None, first_at=None, error_class=None):
     """no_account / first_at: the run of logins that found no futures account (None = keep
-    the stored run: a login that failed outright saw no account list either way)."""
+    the stored run: a login that failed outright saw no account list either way).
+    error_class: written into the snapshot when the caller knows it (see error_class())."""
     n, stored, stored_at = _backoff_state()
     if no_account is None:
         no_account, first_at = stored, stored_at
@@ -373,7 +391,10 @@ def _backoff_and_exit(error, no_account=None, first_at=None):
                                      "first_at": first_at if no_account else None})
     except OSError:
         pass
-    _write_snapshot({"ok": False, "error": president_vault.sanitize(error)})
+    snap = {"ok": False, "error": president_vault.sanitize(error)}
+    if error_class:
+        snap["error_class"] = error_class
+    _write_snapshot(snap)
     time.sleep(min(30 * 2 ** n, BACKOFF_MAX_S))
     sys.exit(1)
 
@@ -577,7 +598,7 @@ def main():
                     err = president_vault.sanitize(f"{type(e2).__name__}: {e2}")
                     _log(f"tick failed: {first} / retry: {err}")
                     drop()
-                    _backoff_and_exit(err, no_account=0)
+                    _backoff_and_exit(err, no_account=0, error_class=error_class(e2))
             if not read_once:
                 read_once = True
                 # only a read clears the backoff: a login that passes while the account query

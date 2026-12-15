@@ -239,9 +239,12 @@ rec.get_positions = lambda: account_capital.get_positions({})
 
 reset()
 write({"ok": False, "error": "RuntimeError: GetOpenInterest: unknown 買賣別 'X'"})
-for t in (0, 300, 600):
-    rnd(t)
-check(guard.halted(), "an unclassified worker error still HALTs on the third round")
+outs = [rnd(t) for t in range(0, 2100, 300)]  # 0 … 1800
+check(all(isinstance(o, RuntimeError) for o in outs) and not guard.halted() and rec._consecutive_failures == 7,
+      "an unclassified worker error fails every round and never HALTs (Wei 12-15) — counted, not skipped as transient")
+check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": None}]
+      and rec._outage["kind"] == "unknown",
+      f"…its 30 minutes run on the same outage clock: one exchange_unreachable, kind unknown: {emitted}")
 guard.clear_halt("test")
 
 print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")
