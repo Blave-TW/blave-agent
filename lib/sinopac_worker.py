@@ -140,8 +140,9 @@ WANTED_PATH = os.path.join(STATE, "sinopac_worker_wanted.json")
 POLL_S = 60
 # waits after the 1st..5th unanswered login in a row, then LOGIN_RETRY_LONG_S for good (Wei 11-17:
 # retry like 群益, never a STOP). Each failed login logs out, so no connection is held meanwhile.
-# The streak's notice is exchange_unreachable UNREACHABLE_AFTER_S in (the 6th failure, 25 min), then every
-# UNREACHABLE_REPEAT_S; the reconciler skips those rounds (`waiting` snapshot), so it sends none.
+# The streak's notice is exchange_unreachable UNREACHABLE_AFTER_S in (the 6th failure, 25 min, P2), again at
+# UNREACHABLE_P1_AT_S (30 min, P1), then every UNREACHABLE_REPEAT_S; the reconciler skips those rounds (`waiting`
+# snapshot), so it sends none.
 LOGIN_RETRY_S = (60, 120, 240, 480, 600)
 LOGIN_RETRY_LONG_S = 1800
 UNREACHABLE_AFTER_S = 1500
@@ -1275,7 +1276,7 @@ def announce_due(since, announced_at, now):
     if announced_at is None:
         return True
     if now - since < UNREACHABLE_P1_AT_S:
-        return False  # the second one waits for the mark: a 145-minute repeat would be P2 again
+        return False  # the second one waits for the 30-minute P1 mark: not a second one between 25 and 30 min
     if _p1_pending(since, announced_at):
         return True
     return now - announced_at >= UNREACHABLE_REPEAT_S

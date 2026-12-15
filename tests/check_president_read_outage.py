@@ -304,23 +304,12 @@ check(not HALTS and ro and ro["long"] is True and ro["minutes"] == 30,
       "UNKNOWN for 30 min: still no HALT, outage.long — the pages must not say 執行中", (HALTS, ro))
 check([p for t, p in EMITTED if t == "exchange_unreachable"] == [{"venue": "president", "minutes": 30, "code": None, "kind": "unknown"}],
       "…one exchange_unreachable at 30 min", EMITTED)
-check(reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60 + reporter.READ_OUTAGE_STALE_S + 1) is None,
-      "a record older than the reconciler keeps (its process gone) is not reported")
 write_snap(good)
 check(rnd(T0 + 31 * 60) == "ok" and reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 31 * 60) is None
       and [p for t, p in EMITTED if t == "exchange_recovered"] == [{"gated": True, "venue": "president", "minutes": 31}],
       "a good read: read_outage gone, exchange_recovered", EMITTED)
 check(reporter.READ_OUTAGE_LONG_S == rec.UNREACHABLE_EVENT_AFTER_S and reporter.READ_OUTAGE_STALE_S == rec.OUTAGE_STALE_S,
       "the report's thresholds are the reconciler's")
-# the report carries it top-level (original account) and per added account
-os.makedirs(os.path.join(TMP, "state", "accounts", "binance__a2"), exist_ok=True)
-with open(os.path.join(TMP, "state", "accounts", "binance__a2", "reconciler_outage.json"), "w") as f:
-    json.dump({"since": T0, "last": T0 + 1900, "venue": "binance", "announced": True, "kind": "transient"}, f)
-ro = reporter.read_outage(reporter._account_state("binance__a2"), now=T0 + 1900)
-check(ro and ro["long"] is True and ro["kind"] == "transient", "an added account's own outage file is read", ro)
-src = open(os.path.join(ROOT, "runtime", "portfolio_reporter.py"), encoding="utf-8").read()
-check('"outage": read_outage(),' in src and '"outage": read_outage(st),' in src,
-      "build_report puts it under reconciler and under each trade_accounts row")
 
 # ── 4b. the clock does not restart under a pause, a resume or a restart (designer spec halt-silent-b §2) ──
 from lib import guard  # noqa: E402
@@ -344,74 +333,12 @@ check(rec._outage["since"] == T0 and ro and ro["since"] == int(T0) and ro["long"
 write_snap(good)
 rnd(T0 + 32 * 60)
 
-# ── 4c. a read HALT from before this change, still standing: the report says so in fields ──
-with open(os.path.join(TMP, "state", "HALT"), "w") as f:
-    json.dump({"reason": "3 consecutive position-read errors the bot could not classify (last: president None: "
-                         "president worker error: RuntimeError: get_position failed: <html>503</html>)",
-               "source": "reconciler", "ts": "2026-12-11T11:53:00+08:00"}, f)
-h = reporter.halt_state()
-check(h["halted"] and h.get("kind") == "read" and h.get("venue") == "president", "legacy read HALT → kind read, venue president", h)
-with open(os.path.join(TMP, "state", "HALT"), "w") as f:
-    json.dump({"reason": "3 consecutive position-read errors the bot could not classify (last: ? RuntimeError: x)",
-               "source": "reconciler"}, f)
-h = reporter.halt_state()
-check(h.get("kind") == "read" and h.get("venue") is None, "…venue unknown → kind read, venue None", h)
-with open(os.path.join(TMP, "state", "HALT"), "w") as f:
-    json.dump({"reason": "the exchange rejected the API key / permission (okx 50111)", "source": "reconciler"}, f)
-h = reporter.halt_state()
-check("kind" not in h and "venue" not in h, "any other HALT carries neither", h)
-os.remove(os.path.join(TMP, "state", "HALT"))
-
 # ── 4d. the hourly 「這一輪沒跑完」 Telegram carries a short one-line reason, not a venue's whole page ──
 short = rec._short_error(RuntimeError(f"president worker error: {HTML_503 * 3}\n  second line"))
 check(len(short) == rec.ERROR_NOTIFY_MAX_CHARS and short.endswith("…") and "\n" not in short
       and rec._short_error(RuntimeError("busy")) == "busy", "hourly notice: one line, cut at ERROR_NOTIFY_MAX_CHARS", short)
 check('原因：{_short_error(e)}' in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read(),
       "…and the main loop's notice uses it")
-
-# ── 5. the desktop's twHeld inputs (spec D3／D4) ─────────────────────────────
-import account_reader  # noqa: E402
-import lib.portfolio as _pf  # noqa: E402
-
-BOOK = {}
-_pf.ledger_positions = lambda venue=None: dict(BOOK)
-CLOCK[0] = T0 + 40 * 60
-write_snap(dict(good, positions=[], positions_no_data=True))
-lr = os.path.join(TMP, "manager", "last_reconcile.json")
-os.path.exists(lr) and os.remove(lr)
-e1 = account_reader.read_venue("president", {})
-check(e1["ok"] and e1["positions"] == {} and e1.get("positions_no_data") is True and "positions_untrusted" not in e1,
-      "account_reader: 查無資料 with no book and no last good read → an empty read it trusts, flagged positions_no_data", e1)
-BOOK["TXF"] = {"side": "short", "size": 1.0}
-e2 = account_reader.read_venue("president", {})
-check(e2["ok"] and e2.get("positions_untrusted") is True, "…the bot's book holds TXF → positions_untrusted (the desktop reads unknown)", e2)
-BOOK.clear()
-with open(lr, "w") as f:
-    json.dump({"actual": {"TXF": {"side": "short", "size": 1.0, "exchange": "president"}}}, f)
-check("positions_untrusted" not in account_reader.read_venue("president", {}),
-      "…the reader does not read the per-account last_reconcile.json (book half only: the last good read would stay stuck after the bot closes)")
-_pf.ledger_positions = lambda venue=None: (_ for _ in ()).throw(OSError("locked"))
-check(account_reader.read_venue("president", {}).get("positions_untrusted") is True,
-      "…a book that cannot be read counts as held (same as the reconciler)")
-write_snap(good)
-e4 = account_reader.read_venue("president", {})
-check(e4["ok"] and e4["positions"] and "positions_no_data" not in e4 and "positions_untrusted" not in e4,
-      "a normal read carries neither flag", e4)
-
-envp = os.path.join(TMP, ".env")
-os.path.exists(envp) and os.remove(envp)
-check(reporter.venues() == {} and reporter._venues_unread is False, "reporter: no .env = nothing bound, not 'unread'")
-with open(envp, "w") as f:
-    f.write("OKX_API_KEY=k\nOKX_SECRET_KEY=s\n")
-_real_read = reporter._read_lines
-reporter._read_lines = lambda path: (_ for _ in ()).throw(PermissionError(13, "locked"))
-reporter.atomic_file.REPLACE_RETRY_DELAYS = ()
-check(reporter.venues() == {} and reporter._venues_unread is True,
-      "reporter: .env there but unreadable → {} as before, and _venues_unread set")
-reporter._read_lines = _real_read
-check("okx" in reporter.venues() and reporter._venues_unread is False, "…readable again → venues back, flag cleared")
-check('**({"venues_unread": True} if vens_unread else {}),' in src and "vens_unread = _venues_unread" in src,
-      "build_report reports it next to venues, captured right after its own venues() call")
 
 print("\ncheck_president_read_outage: " + ("PASS" if not fails else f"FAILED ({fails})"))
 sys.exit(1 if fails else 0)

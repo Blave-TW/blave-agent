@@ -1492,8 +1492,9 @@ try:
           "Wei 12-16: notices at 25 (P2), 30 (P1, as every venue), then 150, 270, 390 min — a retry is moved onto "
           "the 30-min mark", _sched)
     _sched451 = _streak(RuntimeError("451 Too Many Connections"))
-    check(len(_sched451) >= 2 and _sched451[0] == 25 and _sched451[1] >= 30,
-          "…a 451 streak still gets its first notice at 25 min and one at or past 30 min", _sched451)
+    check(len(_sched451) >= 2 and _sched451[0] == 25 and 30 <= _sched451[1] < 150,
+          "…a 451 streak still gets its first notice at 25 min and its P1 between 30 and 150 min (not slid to the "
+          "next 2-hour mark)", _sched451)
     check(all(w.retry_wait_s(n, RuntimeError("451 Too Many Connections")) >= w.LOGIN_451_WAIT_S for n in range(1, 12)),
           "…and every login after a 451 still waits at least LOGIN_451_WAIT_S (the notice moves, the login does not)")
     # the real wait: a notice due while logged out goes out inside _wait_retry, once, and is kept on disk
