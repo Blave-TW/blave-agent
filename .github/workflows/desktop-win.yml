@@ -46,7 +46,7 @@ jobs:
   # 還會 import 真的 fcntl 來比 POSIX 分支;check_shell_daemon.js 靠 symlink + chmod 000;Electron 測試經 node_modules/.bin/electron
   # 這個 sh shim 起 Electron),搬到 Windows 上跑等於半套 SKIP,不是更嚴。
   test:
-    runs-on: macos-latest
+    runs-on: macos-15-intel  # arm64 runner 容量不足、12-15 連三次派不到機器;Intel 也跑得了這些 POSIX 測試
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
