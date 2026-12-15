@@ -290,9 +290,37 @@ check(rnd(60 + 2100) == "skip" and guard.halted() and "another okx account" in g
       "the first good read after it still goes through the account guard (here: another account → HALT)")
 check(not os.path.exists(rec.OUTAGE_PATH) and rec._outage["since"] is None and rec._consecutive_failures == 0,
       "a good read ends the outage: file gone, counter 0")
-check([p for t, p in emitted if t == "exchange_recovered"] == [{"venue": "okx", "minutes": 35}],
-      "exchange_recovered after the announced outage")
+check(not [p for t, p in emitted if t == "exchange_recovered"],
+      "…the guard tripped: no exchange_recovered — the HALT is the notice, never 'trading resumed' first (Wei 12-15)")
 S["acct"] = "A"
+
+# 3.3c the same outage, the guard passes: exchange_recovered once, only after the guard
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30], "announced at 30 min")
+_order = []
+_real_decide = rec.account_guard_decide
+rec.account_guard_decide = lambda *a, **k: (_order.append("guard"), _real_decide(*a, **k))[1]
+_real_emit = rec.events.emit
+rec.events.emit = lambda t, **p: (_order.append(t), emitted.append((t, p)))
+check(rnd(60 + 2100) == "ok" and not guard.halted(), "read back, same account: the round goes on")
+rec.account_guard_decide, rec.events.emit = _real_decide, _real_emit
+check([p for t, p in emitted if t == "exchange_recovered"] == [{"venue": "okx", "minutes": 35}]
+      and _order == ["guard", "exchange_recovered"],
+      f"…exchange_recovered once, after the account guard passed: {_order}")
+check(rnd(60 + 2400) == "ok" and len([1 for t, p in emitted if t == "exchange_recovered"]) == 1,
+      "…and not again on the next good read")
+# a read that fails again before the guard passes drops it (a new outage, nothing resumed)
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+rec._on_read_success(60 + 2000)
+rnd(60 + 2010, weird)
+check(rec._recovered_pending is None and not [p for t, p in emitted if t == "exchange_recovered"],
+      "a failure right after the good read and before the guard: no exchange_recovered")
 
 # 3.3b in-memory HALT release — the path uid 8232 takes once the fix ships. The
 # web resume runs clear_halt in the command listener, so only the FILE goes;

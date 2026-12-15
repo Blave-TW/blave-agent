@@ -2880,6 +2880,8 @@ def _halt(reason, message, retrip=False, notify=True):
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
         # the page pairs it with last_flatten.close_id
         keep = {k: info[k] for k in ('close_id', 'already_halted') if k in info}
+    global _recovered_pending
+    _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it
     guard.trip_halt(reason, 'reconciler', **keep)  # raises if the file did not land
     _halt_file_seen = True
     if notify:
@@ -2977,6 +2979,8 @@ def _on_read_failure(venue, exc, kind, now):
         logging.info(f"[reconciler/{venue or '?'}] {exc}")
         return
     _guard_due = True  # the next good read is checked before anything trades on it
+    global _recovered_pending
+    _recovered_pending = None  # read again failed before the guard passed: no 'resumed'
     code = getattr(exc, 'code', None)
     if code is None:
         code = venue_errors.http_status(exc)
@@ -3031,13 +3035,30 @@ def _short_error(e):
     return s if len(s) <= ERROR_NOTIFY_MAX_CHARS else s[:ERROR_NOTIFY_MAX_CHARS - 1] + "…"
 
 
+_recovered_pending = None  # exchange_recovered held until the account guard passes (_recovered_send)
+
+
 def _on_read_success(now):
-    global _consecutive_failures
+    """A good read ends the outage. An announced one is answered with exchange_recovered only once the
+    account guard has passed this read (the desktop's N4 and the platform's, same rule: Wei 12-15) — a
+    guard that trips sends its HALT instead, never 'trading resumed' first."""
+    global _consecutive_failures, _recovered_pending
     if _outage['announced']:
-        events.emit("exchange_recovered", venue=_outage['venue'],
-                    minutes=int((now - _outage['since']) // 60))
+        _recovered_pending = {"venue": _outage['venue'], "minutes": int((now - _outage['since']) // 60)}
     _consecutive_failures = 0
     _reset_outage()
+
+
+def _recovered_send_drop():
+    global _recovered_pending
+    _recovered_pending = None
+
+
+def _recovered_send():
+    global _recovered_pending
+    if _recovered_pending:
+        events.emit("exchange_recovered", **_recovered_pending)
+    _recovered_pending = None
 
 
 def _load_account_guard():
@@ -3382,6 +3403,7 @@ def _get_positions_read(now=None):
         raise ReadSkipped(f"president read not trusted — round skipped ({e})", original=e) from e
     _on_read_success(now)
     if not check:
+        _recovered_send()
         return result
     venue = None
     try:
@@ -3443,7 +3465,9 @@ def _get_positions_read(now=None):
                 # resuming now also confirms the account
                 send_telegram(f"⚠️ {reason} (trading is already stopped — resuming "
                               f"confirms this account)")
+        _recovered_send_drop()
         raise ReadSkipped(f"account guard: {reason}")
+    _recovered_send()
     return result
 
 
