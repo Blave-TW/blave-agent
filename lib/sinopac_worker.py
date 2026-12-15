@@ -1243,7 +1243,9 @@ def _announce_if_due(st, now):
     out is kept in st and on disk, so a restart does not send it twice."""
     if not announce_due(st["since"], st["announced_at"], now) or _halted():
         return
-    events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60), code="login")
+    # kind: the worker retries only what it can wait out (timeouts, 451, a dropped link): transient, as the reconciler's
+    events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60), code="login",
+                kind="transient")
     st["announced_at"] = now
     try:
         _atomic_write(RETRY_PATH, st)
@@ -1350,7 +1352,7 @@ def _login_with_retry(c, bound_key=None, streak=None):
             now = time.time()
             if announce_due(st["since"], st["announced_at"], now) and not _halted():
                 events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60),
-                            code="login")
+                            code="login", kind="transient")
                 st["announced_at"] = now
             wait = p1_aligned_wait(retry_wait_s(st["failures"], e), st["since"], st["announced_at"], now,
                                    LOGIN_451_WAIT_S if too_many_connections(e) else 0.0)
@@ -1671,7 +1673,7 @@ def _announce_outage(outage, now):
     if not announce_due(outage["since"], outage["announced_at"], now) or _halted():
         return
     events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - outage["since"]) // 60),
-                code="session")
+                code="session", kind="transient")
     outage["announced_at"] = now
 
 

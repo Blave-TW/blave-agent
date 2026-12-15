@@ -1443,7 +1443,8 @@ try:
     check(holder["api"].logins == 9 and not os.path.exists(w.STOP_PATH)
           and _rec().get("failures") == 9
           and [t for t, _ in emitted] == ["exchange_unreachable"]
-          and emitted[0][1]["venue"] == "sinopac" and emitted[0][1]["code"] == "login",
+          and emitted[0][1]["venue"] == "sinopac" and emitted[0][1]["code"] == "login"
+          and emitted[0][1].get("kind") == "transient",
           "S7: eight unanswered logins in a row — no STOP, one exchange_unreachable once the streak is old "
           "enough, the ninth login gets in", (holder["api"].logins, emitted))
     _drop(w.RETRY_PATH)
@@ -1501,7 +1502,7 @@ try:
            "announced_at": None}
     w._wait_retry(time.time() + 0.1, 3, "451", [], _st)
     check([t for t, _ in emitted] == ["exchange_unreachable"] and emitted[0][1]["venue"] == "sinopac"
-          and emitted[0][1]["minutes"] == 25 and _st["announced_at"] and _rec().get("announced_at") == _st["announced_at"],
+          and emitted[0][1]["minutes"] == 25 and emitted[0][1].get("kind") == "transient" and _st["announced_at"] and _rec().get("announced_at") == _st["announced_at"],
           "_wait_retry: the 25-minute notice goes out during the wait (not at the next login), once, recorded",
           (emitted, _st))
     emitted.clear()
@@ -1520,6 +1521,13 @@ try:
     os.remove("state/HALT")
     w.UNREACHABLE_AFTER_S = 3600
     check(emitted == [], "S7: no exchange_unreachable while HALT is set", emitted)
+    # the session-lost outage (code session) carries kind too: every exchange_unreachable does (canon notifications)
+    emitted.clear()
+    _o = {"since": time.time() - w.UNREACHABLE_AFTER_S - 1, "announced_at": None}
+    w._announce_outage(_o, time.time())
+    check(len(emitted) == 1 and emitted[0][1].get("code") == "session" and emitted[0][1].get("kind") == "transient",
+          "session outage: exchange_unreachable with kind transient", emitted)
+    emitted.clear()
     # a credential-class failure in the middle of a retry streak stops at once
     holder["api"] = _FlakyApi([TimeoutError("t"), _sdk_err("CaPasswordError", CaError)])
     e = raises(SystemExit, lambda: w._login_with_retry(_c))

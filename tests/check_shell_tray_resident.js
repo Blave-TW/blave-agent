@@ -186,14 +186,20 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
 
 // ── 關視窗:留不留在背景照舊(有東西在跑才留),跟圖示常駐無關 ──
 { const CLOSE = cut('app.on("browser-window-created", (_e, win) =>');
-  const run = (trading, turn, restarting) => {
+  const run = (trading, turn, restarting, report) => {
     let handler = null, prevented = false, hidden = false;
+    const shown = [];
     const ctx = { app: { on: (_ev, f) => f(null, { on: (ev, h) => { if (ev === "close") handler = h; }, hide: () => { hidden = true; } }) },
-      phoneOn: () => false, bgHidden: false, draftOk: true, _tradeHost: null, tradeMaybeLive: () => trading, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: turn ? {} : null, turnStarting: false, quitting: false, quitConfirmed: !!restarting, restarting: restarting || null, hiddenSaid: true, tmLabels: {}, Notification: { isSupported: () => false } };
+      phoneOn: () => false, bgHidden: false, draftOk: true, _tradeHost: report ? { status: () => ({ report }) } : null, TT: require("../shell/traytext.js"), tradeMaybeLive: () => trading, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: turn ? {} : null, turnStarting: false, quitting: false, quitConfirmed: !!restarting, restarting: restarting || null, hiddenSaid: !report, tmLabels: { hidden: "Blave 還開著，自動下單照常執行。", running: "Auto trading is running" },
+      notifWatch: (n) => n, Notification: Object.assign(function (o) { this.o = o; this.show = () => shown.push(o.body); }, { isSupported: () => true }) };
     new Function("ctx", "with (ctx) { " + CLOSE + "); }")(ctx);
     handler({ preventDefault: () => { prevented = true; } });
-    return { prevented, hidden };
+    return report ? { prevented, hidden, shown } : { prevented, hidden };
   };
+  // 稽核 r2 S3(M4 的行為):讀不到滿 30 分(outage.long)時收進背景,攔照舊、不發「照常執行」;讀得到照發
+  { const OK = { venues: {}, reconciler: { alive: true } }, RF = { venues: {}, reconciler: { alive: true, outage: { since: 1, long: true } } };
+    t("M4 讀不到滿 30 分:關視窗照樣只收起來,但不發「自動下單照常執行」", j(run({ venue: "binance" }, false, null, RF)) === '{"prevented":true,"hidden":true,"shown":[]}');
+    t("M4 反面:讀得到、在下單:照發那一則", j(run({ venue: "binance" }, false, null, OK)) === '{"prevented":true,"hidden":true,"shown":["Blave 還開著，自動下單照常執行。"]}'); }
   t("沒在下單、沒有回合:關視窗不攔(視窗關掉 → window-all-closed → 結束),就算圖示常駐", j(run(null, false)) === '{"prevented":false,"hidden":false}');
   t("下單中 / 回合中:只把視窗收起來", j(run({ venue: "binance" }, false)) === '{"prevented":true,"hidden":true}' && j(run(null, true)) === '{"prevented":true,"hidden":true}');
   t("更新重開收工中(restarting = stopping,quitConfirmed 已是 true):紅燈只收視窗;交給 quitAndInstall 之後(installing)放行", j(run(null, false, "stopping")) === '{"prevented":true,"hidden":true}' && j(run(null, false, "installing")) === '{"prevented":false,"hidden":false}');

@@ -9,8 +9,8 @@ Asserts, with no Windows and no network:
 2. account_capital raises the snapshot's code; reconciler._classify: 1000/1041/1108/1109 and
    the query timeout → TRANSIENT; 602, an unknown code, no code → UNKNOWN.
 3. _get_positions_guarded on real snapshot files: link-lost rounds are skipped without counting
-   and never HALT; one that never ends re-sends exchange_unreachable every 2 hours (群益 only,
-   persisted across a restart); an unclassified worker error still HALTs on the third round.
+   and never HALT; one that never ends re-sends exchange_unreachable every 2 hours (every venue,
+   persisted across a restart); an unclassified worker error fails its rounds and never HALTs.
 The transient code table equals order_capital.SESSION_LOST_CODES plus the timeout marker.
 
 Run: cd blave-agent && python3 tests/check_capital_read_classify.py
@@ -217,7 +217,7 @@ rnd(3 * 3600)
 check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [180],
       "announced without a time: the next round re-sends instead of never repeating")
 
-# other venues keep their one notice per outage
+# other venues repeat the same way (Wei 12-15: every venue)
 reset()
 real_classify = rec._classify
 rec._current_venue = lambda: "okx"

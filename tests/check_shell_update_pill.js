@@ -10,6 +10,9 @@ const pre = fs.readFileSync(path.join(SHELL, "preload.js"), "utf8");
 const cut = (s, head) => { const i = s.indexOf(head); if (i < 0) throw new Error("找不到 " + head); let d = 0; for (let k = s.indexOf("{", s.indexOf(")", i)); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("切不出 " + head); };
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  " + JSON.stringify(d))); if (!ok) red++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// scheduledInstall 樣板每次建的 main.log 資料夾,結束時收掉
+const LOG_DIRS = [];
+process.on("exit", () => { for (const d of LOG_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) { /* 收不掉就留著 */ } } });
 // 有一個 promise 永遠沒回(取消沒接上)時 node 會靜默結束:當成紅
 let finished = false;
 process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完:有一個等待永遠沒回(取消沒接上)"); process.exitCode = 1; } });
@@ -140,7 +143,8 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     const rig = (o) => {
       const log = [], prefs = {}, lines = [];   // lines:寫進 main.log 的那一行(spec desktop-halt-silent D2),at = 寫的時候 log 有幾筆
       // console 照 main.js 那樣經 mainLog.hook:只有真的進 main.log 的才算(打包版 Windows 沒有 stdout)
-      const logDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "sched-mainlog-")), con = { log() {}, error: (m) => lines.push({ m, at: log.length }) };
+      const logDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "sched-mainlog-")); LOG_DIRS.push(logDir);
+      const con = { log() {}, error: (m) => lines.push({ m, at: log.length }) };
       require(path.join(SHELL, "mainlog")).createMainLog({ dir: logDir }).hook(con);
       const at6 = new Date(2026, 9, 29, 6, 5).getTime();
       const ctx = { _schedRunning: false, draftOk: false, quitAsking: false, moveAsking: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, installWatch: () => {}, bgEligible: () => !!o.bg, bgAuto: false, lastTurnAt: 0, quitConfirmed: false, quitting: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, _engineRun: null,

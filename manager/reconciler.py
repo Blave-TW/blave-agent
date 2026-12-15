@@ -2916,7 +2916,7 @@ def _blank_outage():
 def _load_outage(now=None):
     """The outage a restarted process inherits: its start and whether
     exchange_unreachable last went out — so a watchdog restart mid-outage
-    neither re-emits it early (群益's 2-hour repeat keeps its clock) nor loses
+    neither re-emits it early (the 2-hour repeat keeps its clock) nor loses
     the exchange_recovered that should follow.
     A save whose last failure is older than OUTAGE_STALE_S is dropped: the
     daemon was down, and the link state since then is unknown."""
