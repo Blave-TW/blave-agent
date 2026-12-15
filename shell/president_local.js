@@ -51,7 +51,7 @@ function heldLots(report, venue = "president") {
    對帳器下單前要先讀到部位,從沒讀到帳的帳戶不可能是策略開的倉;不這樣做,開通放棄或被 300/307 擋住的機器
    會一直防睡眠(B 條不看開關)、每次結束都跳框。沒有 ever_ok 欄位(舊 runtime)照保守。
    以下也算讀不到(spec desktop-halt-silent D3／D4):狀態檔說 .env 在但這一輪讀不到(venues_unread:venues 是空的不代表沒綁,記憶不清);
-   帳戶讀取器的 positions_untrusted(統一回「查無資料」、對帳器的帳本或上一次讀成功的有部位,同 reconciler._president_no_data_held);
+   統一回「查無資料」的空讀,而對帳器的帳本有部位(positions_untrusted)或這次啟動上一次讀成功的有口數(同 reconciler._president_no_data_held);
    帳戶讀取器那份超過 TW_READ_STALE_S 沒更新(讀取器子行程一直失敗時,吃的是舊的 ok:true)。 */
 const venueBound = (v) => !!(v && typeof v === "object" && v.credentials && v.pair && v.order && v.account);
 const TW_READ_STALE_S = 600;   // 帳戶讀取器每 60 秒一輪(runtime local_daemon ACCOUNT_EVERY_S):十輪沒有新的一份 = 不新鮮
@@ -63,7 +63,9 @@ function twHeld(report, venue, memo, nowMs = Date.now()) {
     memo.bound = true;
     const a = r.account && r.account.venues && r.account.venues[venue], at = r.account && typeof r.account.read_at === "number" ? r.account.read_at : NaN;
     const fresh = !Number.isFinite(at) || nowMs / 1000 - at <= TW_READ_STALE_S;   // 讀取器一直都寫 read_at;沒有這欄的不判新舊
-    if (a && a.ok === true && fresh && a.positions_untrusted !== true && a.positions && typeof a.positions === "object") { memo.lots = heldLots(r, venue); return { lots: memo.lots, known: true }; }
+    // 查無資料的空讀:帳本有部位(positions_untrusted),或這次啟動上一次讀成功的有口數,都不信(同 reconciler._president_no_data_held 的帳本＋上一次讀成功)
+    const untrusted = !!a && (a.positions_untrusted === true || (a.positions_no_data === true && memo.lots > 0));
+    if (a && a.ok === true && fresh && !untrusted && a.positions && typeof a.positions === "object") { memo.lots = heldLots(r, venue); return { lots: memo.lots, known: true }; }
     if (a && a.ever_ok === false && !memo.lots) return { lots: 0, known: true };
     return { lots: memo.lots || 0, known: false };
   }

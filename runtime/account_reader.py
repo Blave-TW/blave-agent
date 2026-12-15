@@ -399,8 +399,8 @@ def read_venue(vid, env, flow_state=None, key=None):
         # 統一 answered 查無資料 (the worker takes it as flat only with no margin in use)
         entry["positions_no_data"] = True
         if _no_data_held(vid):
-            # the bot's book or its last good read holds rows there: not a flat to trust — the same
-            # rule as manager/reconciler._president_no_data_held. The desktop reads it as unknown
+            # the bot's book holds rows there: not a flat to trust (manager/reconciler._president_no_data_held;
+            # its other half, the last good read, the desktop keeps itself). The desktop reads it as unknown
             entry["positions_untrusted"] = True
     # Display-only coin holdings (spot/funding wallets) — optional in the
     # module contract and best-effort here: a holdings hiccup must not take
@@ -430,20 +430,12 @@ def _from_no_data(mod):
 
 
 def _no_data_held(vid):
-    """True when the bot believes it holds rows on `vid`: its book, or the reconciler's last good
-    read (manager/last_reconcile.json actual). A book that cannot be read counts as held."""
+    """True when the bot's book holds rows on `vid`; a book that cannot be read counts as held."""
     try:
         from lib.portfolio import ledger_positions
-        if any(isinstance(v, dict) and float(v.get("size") or 0) for v in (ledger_positions(vid) or {}).values()):
-            return True
+        return any(isinstance(v, dict) and float(v.get("size") or 0) for v in (ledger_positions(vid) or {}).values())
     except Exception:
         return True
-    try:
-        actual = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "last_reconcile.json")).get("actual") or {}
-        return any(isinstance(v, dict) and v.get("exchange") == vid and float(v.get("size") or 0)
-                   for v in actual.values())
-    except (OSError, ValueError, TypeError, AttributeError):
-        return False
 
 
 class _VenueTimeout(Exception):

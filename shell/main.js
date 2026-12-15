@@ -5749,8 +5749,8 @@ async function scheduledInstall(now = Date.now()) {
     // 問畫面那段時間狀態可能變了:全部重判一次再動(報告與長工作也重讀,遠端可能剛按了全部平倉)
     const now2 = Date.now(), host2 = _tradeHost ? _tradeHost.status() : null;
     bg = bgEligible();
-    const last = { ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), trading: !!tradeMaybeLive(), ...S.schedHeld(host2 && host2.report, HALT_AUTO_SOURCES),
-      turn: anyTurnOrQueued(), asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting),
+    const last = { ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), ...S.schedHeld(host2 && host2.report, HALT_AUTO_SOURCES),
+      trading: !!tradeMaybeLive(), turn: anyTurnOrQueued(), asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting),
       phase: updater().state().phase, dirty: dirty === null ? null : dirty, uiBusy: idle === null ? null : !idle };
     d = S.schedPlan(last);
     if (!d.go) return d;
