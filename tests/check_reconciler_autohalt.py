@@ -239,7 +239,7 @@ check(len(ups) == 1 and ups[0] == {"venue": "okx", "minutes": 30, "code": "50001
       f"exchange_unreachable exactly once at 30 min: {ups}")
 check(rnd(2400) == "ok", "first good read after the outage passes the guard")
 downs = [p for t, p in emitted if t == "exchange_recovered"]
-check(downs == [{"venue": "okx", "minutes": 39}], f"exchange_recovered after the event: {downs}")
+check(downs == [{"gated": True, "venue": "okx", "minutes": 39}], f"exchange_recovered after the event: {downs}")
 del emitted[:]
 rnd(2700, busy)
 rnd(2760)
@@ -307,7 +307,7 @@ _real_emit = rec.events.emit
 rec.events.emit = lambda t, **p: (_order.append(t), emitted.append((t, p)))
 check(rnd(60 + 2100) == "ok" and not guard.halted(), "read back, same account: the round goes on")
 rec.account_guard_decide, rec.events.emit = _real_decide, _real_emit
-check([p for t, p in emitted if t == "exchange_recovered"] == [{"venue": "okx", "minutes": 35}]
+check([p for t, p in emitted if t == "exchange_recovered"] == [{"gated": True, "venue": "okx", "minutes": 35}]
       and _order == ["guard", "exchange_recovered"],
       f"…exchange_recovered once, after the account guard passed: {_order}")
 check(rnd(60 + 2400) == "ok" and len([1 for t, p in emitted if t == "exchange_recovered"]) == 1,
@@ -659,7 +659,7 @@ check(ups == [{"venue": "okx", "minutes": 30, "code": "50001", "kind": "transien
       f"exchange_unreachable once across restarts: {ups}")
 rnd(2400)
 downs = [p for t, p in emitted if t == "exchange_recovered"]
-check(downs == [{"venue": "okx", "minutes": 39}] and not os.path.exists(rec.OUTAGE_PATH),
+check(downs == [{"gated": True, "venue": "okx", "minutes": 39}] and not os.path.exists(rec.OUTAGE_PATH),
       f"exchange_recovered after a restart, state file removed: {downs}")
 reset()
 rnd(0)

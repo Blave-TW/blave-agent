@@ -308,7 +308,7 @@ check(reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60 + report
       "a record older than the reconciler keeps (its process gone) is not reported")
 write_snap(good)
 check(rnd(T0 + 31 * 60) == "ok" and reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 31 * 60) is None
-      and [p for t, p in EMITTED if t == "exchange_recovered"] == [{"venue": "president", "minutes": 31}],
+      and [p for t, p in EMITTED if t == "exchange_recovered"] == [{"gated": True, "venue": "president", "minutes": 31}],
       "a good read: read_outage gone, exchange_recovered", EMITTED)
 check(reporter.READ_OUTAGE_LONG_S == rec.UNREACHABLE_EVENT_AFTER_S and reporter.READ_OUTAGE_STALE_S == rec.OUTAGE_STALE_S,
       "the report's thresholds are the reconciler's")
