@@ -171,10 +171,10 @@ function trSpBooting(r, id, nowMs) {
   const since = sl.worker_running === true && typeof sl.worker_started_at === "number" ? sl.worker_started_at * 1000 : TR_SP_T0;
   return nowMs - since < TR_SP_BOOT_MS;
 }
-/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.read_outage.long,runtime portfolio_reporter.read_outage):一直重試、
+/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long,runtime portfolio_reporter.read_outage):一直重試、
    讀到自動接回、接回後先過帳戶守門,這段時間什麼單都沒送——不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1)。不是已暫停:沒有東西要按。
    字由設計師定(批次 B);定之前狀態詞先用「讀不到狀態」。同 main 行程 traytext.readFailing */
-function trReadFailRun(state, r) { const o = state === "running" && r && r.reconciler && r.reconciler.read_outage; return !!o && typeof o === "object" && o.long === true; }
+function trReadFailRun(state, r) { const o = state === "running" && r && r.reconciler && r.reconciler.outage; return !!o && typeof o === "object" && o.long === true; }
 function trPresHeldRun(state, r) { return state === "running" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president"); }
 /* 統一下單程式剛起來(worker ok、或 wanted 著還在 running)、帳戶讀取器還沒讀到它之後的那一輪(account.read_at 早於那一刻、或還沒有 account):
    這時掛著的是上一輪的舊失敗,不是串接失敗(10-13 乾淨機模擬 發現 2:開通成功回到頁面頭幾秒紅字「串接失敗」)。
@@ -1780,7 +1780,7 @@ function envCell(env, st, pending) {
   if (!pending && st && trPresHeldRun(state, st.report)) { const pc = st.report.president_connect, stop = pc.login_stop; out.dot = "bad"; out.word = "tr.s.presStopped"; out.sig = "pres-stop:" + String((stop && stop.at) || (pc.worker && pc.worker.at) || ""); return out; }
   // 永豐登入停了:同一級(spec §6.1 p-stop)
   if (!pending && st && (typeof trSpHeldRun === "function" && trSpHeldRun(state, st.report))) { const ls = st.report.sinopac_connect.login_stop; out.dot = "bad"; out.word = "sp.st.stopped"; out.sig = "sp-stop:" + String(ls.at || ""); return out; }
-  if (!pending && st && trReadFailRun(state, st.report)) { out.dot = "bad"; out.word = "tm.stUnknown"; out.sig = "read-fail:" + String(st.report.reconciler.read_outage.since || ""); return out; }
+  if (!pending && st && trReadFailRun(state, st.report)) { out.dot = "bad"; out.word = "tm.stUnknown"; out.sig = "read-fail:" + String(st.report.reconciler.outage.since || ""); return out; }
   out.run = state === "running" && !pending && !trFailedIds(st.report).length && !trKeyBad(env);
   return out;
 }

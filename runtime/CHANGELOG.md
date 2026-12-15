@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **狀態檔帶讀持倉失敗的斷線(spec desktop-halt-silent-2026-12-15 批次 A／D,Wei 12-15)**:`portfolio_reporter.read_outage` 讀對帳器的 `state/reconciler_outage.json`,放進 `reconciler.read_outage` 與每個 `trade_accounts[]` 列:`{since, last, venue, kind, minutes, long}`,`long` = 連續失敗滿 30 分(畫面不再講執行中);比對帳器自己留的 3600 秒還舊就不報。`.env` 在但讀不到時 `venues` 照舊是 `{}`、另帶 `venues_unread: true`(電腦版 twHeld 不把它當沒綁)。`account_reader` 讀到統一「查無資料」的空部位時帶 `positions_no_data`;對帳器的帳本或上一次讀成功的有統一部位時另帶 `positions_untrusted`(同 `reconciler._president_no_data_held`)。三個都是新增欄位,舊外殼與平台不讀。
+- **狀態檔帶讀持倉失敗的斷線(spec desktop-halt-silent-2026-12-15 批次 A／D,Wei 12-15)**:`portfolio_reporter.read_outage` 讀對帳器的 `state/reconciler_outage.json`,放進 `reconciler.outage` 與每個 `trade_accounts[]` 列:`{since, last, venue, kind, minutes, long}`,`long` = 連續失敗滿 30 分(畫面不再講執行中);比對帳器自己留的 3600 秒還舊就不報。`.env` 在但讀不到時 `venues` 照舊是 `{}`、另帶 `venues_unread: true`(電腦版 twHeld 不把它當沒綁)。`account_reader` 讀到統一「查無資料」的空部位時帶 `positions_no_data`;對帳器的帳本或上一次讀成功的有統一部位時另帶 `positions_untrusted`(同 `reconciler._president_no_data_held`)。`halt_state` 遇到 0.2.3 以前「未分類讀持倉錯誤連 3 次」那種還掛著的 HALT,另帶 `kind: "read"`、`venue`(從原因解析,只在這裡解析一次)。都是新增欄位,舊外殼與平台不讀。
 
 ## 1.1.193 — 2026-12-14
 

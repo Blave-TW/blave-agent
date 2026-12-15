@@ -81,7 +81,7 @@ MIN_ORDER_TTL_S = 60  # how long a symbol's venue minimum stays cached: the LOT
                       # heartbeat on purpose — this dedupes the lookups WITHIN
                       # a round, it is not a cross-round cache
 UNREACHABLE_EVENT_AFTER_S = 1800  # 讀持倉連續失敗(暫時性或認不得)這麼久 → exchange_unreachable 事件;
-                                  # 狀態檔 reconciler.read_outage.long 同一個門檻(畫面不再講執行中)
+                                  # 狀態檔 reconciler.outage.long 同一個門檻(畫面不再講執行中)
 # 群益的 TRANSIENT 含 worker 自訂的 timeout(查詢等不到回覆,重啟不一定修得好),一直讀不到也不 HALT:
 # 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
 UNREACHABLE_REPEAT_S = 7200
@@ -2783,7 +2783,7 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
 # 「任何失敗連三次」HALT,擋了四天進場);CREDENTIAL 立刻 HALT;UNKNOWN 這一輪失敗、
 # 一直重讀、不 HALT(Wei 12-15:統一一段 503 被連三次 HALT,停了四天沒人發現)。
 # TRANSIENT 與 UNKNOWN 共用斷線計時(_outage):滿 UNREACHABLE_EVENT_AFTER_S 發
-# exchange_unreachable,狀態檔 reconciler.read_outage 讓畫面改講「讀不到、重試中、沒在下單」。
+# exchange_unreachable,狀態檔 reconciler.outage 讓畫面改講「讀不到、重試中、沒在下單」。
 # HALT 只掛不解,只有用戶能 resume。
 #
 # 舊的「任何失敗都算」同時擋掉一個真危險:讀到空持倉(金鑰換到另一個帳戶/空帳戶),
@@ -2998,7 +2998,7 @@ def _on_read_failure(venue, exc, kind, now):
         return
     # TRANSIENT and UNKNOWN: nothing trades this round, the reads go on, the next good read
     # resumes behind the account guard (_guard_due above). One outage clock for both: that
-    # clock is what exchange_unreachable and the report's read_outage are about
+    # clock is what exchange_unreachable and the report's reconciler.outage are about
     if _outage['since'] is None:
         _outage.update(since=now, venue=venue)
     _outage.update(last=now, kind=kind if kind == venue_errors.TRANSIENT else venue_errors.UNKNOWN)

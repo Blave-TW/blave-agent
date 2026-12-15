@@ -82,7 +82,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       reports: { running: false, next_due_at: null }, dirty: false, uiBusy: false };
     const go = (x) => schedPlan({ ...ok, ...x });
     t("§5.2 全部成立 → 重開", go({}).go === true);
-    { const AUTO = ["reconciler", "portfolio"], J = JSON.stringify, RO = (long) => ({ reconciler: { alive: true, read_outage: { since: 1, last: 2, kind: "transient", minutes: 31, long } } });
+    { const AUTO = ["reconciler", "portfolio"], J = JSON.stringify, RO = (long) => ({ reconciler: { alive: true, outage: { since: 1, last: 2, kind: "transient", minutes: 31, long } } });
       t("D1 schedHeld:自動急停看 source 在不在名單;人按的、hang_watch、沒 source 都不算;讀不到滿 30 分另一格;狀態檔讀不到兩格都 false(交給 trading／twHeld)",
         J(schedHeld({ halt: { halted: true, source: "reconciler" } }, AUTO)) === J({ autoHalt: true, readFailing: false })
         && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) }, AUTO)) === J({ autoHalt: true, readFailing: true })
@@ -209,7 +209,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     { const r = rig({}); r.ctx._schedRunning = true; const res = await r.run();
       t("上一輪還在問畫面:這一輪不疊", res.why === "running" && r.log.length === 0); }
     // spec desktop-halt-silent D1(Wei 12-15):自動急停、讀不到券商帳戶重試中 → 不自動重開(背景閒著那條也一樣);人按的暫停照舊可以
-    const RO = (long) => ({ alive: true, read_outage: { since: T - 3600, last: T - 60, venue: "president", kind: "unknown", minutes: long ? 60 : 20, long } });
+    const RO = (long) => ({ alive: true, outage: { since: T - 3600, last: T - 60, venue: "president", kind: "unknown", minutes: long ? 60 : 20, long } });
     for (const [why, o, code] of [["對帳器自動急停(source reconciler)", { halt: { halted: true, source: "reconciler", at: "2026-12-11T11:53:00+08:00" } }, "auto_halt"],
       ["portfolio 自動急停", { halt: { halted: true, source: "portfolio" } }, "auto_halt"], ["…背景閒著那條", { bg: true, halt: { halted: true, source: "reconciler" } }, "auto_halt"],
       ["讀不到券商帳戶滿 30 分、重試中", { reconciler: RO(true) }, "read_failing"], ["…背景閒著那條", { bg: true, reconciler: RO(true) }, "read_failing"]]) {

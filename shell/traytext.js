@@ -61,10 +61,10 @@ function presLoginStopped(r) {
   const c = r && r.venues && r.venues.president && r.president_connect, w = c && c.worker;
   return !!c && !!((c.login_stop && typeof c.login_stop === "object") || (w && w.status === "failed" && String(w.error || "").indexOf("LOGIN_FAILED") === 0));
 }
-/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.read_outage.long;runtime portfolio_reporter.read_outage):
+/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long;runtime portfolio_reporter.read_outage):
    一直重試、讀到自動接回,這段時間什麼單都沒送。不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1);也不是已暫停,沒有東西要按 */
 function readFailing(r) {
-  const o = r && r.reconciler && r.reconciler.read_outage;
+  const o = r && r.reconciler && r.reconciler.outage;
   return !!o && typeof o === "object" && o.long === true;
 }
 function localLine(st, lastVenue) {

@@ -1758,6 +1758,7 @@ def halt_state(hb=None, last=None):
         **({"already_halted": info["already_halted"]} if isinstance(info.get("already_halted"), bool) else {}),
         **({"mismatch": mismatch} if mismatch else {}),
         **({"unexplained": unexplained} if unexplained else {}),
+        **_halt_read_kind(info.get("reason")),
         "blocked": _halt_denials(info.get("ts")),
         # true = no Blave order of any kind, closes and exits included: every
         # HALT on a freezing lib (`freeze`), or on an older one an account-guard
@@ -1770,6 +1771,19 @@ def halt_state(hb=None, last=None):
         or bool(isinstance(mark, dict) and mark.get("venue") and not mark.get("acked"))
         or bool(isinstance(hold, dict) and hold.get("venue")),
     }
+
+
+# the reconciler before 0.2.3 halted after three position reads it could not classify; it no longer
+# does (spec desktop-halt-silent §4-1), but such a HALT can still be standing. Read once, here, so the
+# pages key off fields: {"kind": "read", "venue": id or None}
+_READ_HALT_RE = re.compile(r"^\d+ consecutive position-read errors the bot could not classify \(last: ([a-z0-9_]{1,40}|\?)[ :]")
+
+
+def _halt_read_kind(reason):
+    m = _READ_HALT_RE.match(reason) if isinstance(reason, str) else None
+    if not m:
+        return {}
+    return {"kind": "read", "venue": None if m.group(1) == "?" else m.group(1)}
 
 
 def _halt_num(x):
@@ -2038,7 +2052,7 @@ def trade_accounts(vens, freeze=True, cfg=None):
             "alive": _fresh(life),
             "account": _account_read(a, acct_json),
             "account_guard": account_guard(st),
-            "read_outage": read_outage(st),
+            "outage": read_outage(st),
             "identity_hash": identity_hash(book.get("id"), key),
             # this account's own close (close_all {account}, an unbind): flatten --account writes it here
             "last_flatten": _small_json(os.path.join(WORKSPACE_STATE, "accounts", a, "last_flatten.json")),
@@ -2869,8 +2883,8 @@ def build_report(reporter=None):
             # fresh heartbeat but sends nothing
             "alive": _fresh(life) and stopped is None,
             "stopped": stopped,
-            # position reads failing, no HALT: retrying, nothing traded since `since` (read_outage)
-            "read_outage": read_outage(),
+            # position reads failing, no HALT: retrying, nothing traded since `since` (read_outage())
+            "outage": read_outage(),
         },
         # Whether the stop button will work at all. A listener that died leaves
         # a button that looks fine and does nothing — the page disables it

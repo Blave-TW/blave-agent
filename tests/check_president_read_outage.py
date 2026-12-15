@@ -10,7 +10,7 @@ tripped a HALT that stood for four days after 統一 was back.
    the round, no HALT; when 統一 is back the first read goes through the account guard before any order.
 3. A snapshot that is missing or stale is TRANSIENT (A2); a worker that predates error_class is UNKNOWN.
 4. UNKNOWN for 29 minutes: no HALT, the report's read_outage is not long; 30 minutes: still no HALT,
-   read_outage.long (the pages stop saying 執行中). A good read clears it.
+   outage.long (the pages stop saying 執行中). A good read clears it.
 
 Run: cd blave-agent && python3 tests/check_president_read_outage.py
 """
@@ -301,7 +301,7 @@ write_snap(unknown)
 rnd(T0 + 30 * 60)
 ro = reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60)
 check(not HALTS and ro and ro["long"] is True and ro["minutes"] == 30,
-      "UNKNOWN for 30 min: still no HALT, read_outage.long — the pages must not say 執行中", (HALTS, ro))
+      "UNKNOWN for 30 min: still no HALT, outage.long — the pages must not say 執行中", (HALTS, ro))
 check([p for t, p in EMITTED if t == "exchange_unreachable"] == [{"venue": "president", "minutes": 30, "code": None}],
       "…one exchange_unreachable at 30 min", EMITTED)
 check(reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60 + reporter.READ_OUTAGE_STALE_S + 1) is None,
@@ -319,8 +319,48 @@ with open(os.path.join(TMP, "state", "accounts", "binance__a2", "reconciler_outa
 ro = reporter.read_outage(reporter._account_state("binance__a2"), now=T0 + 1900)
 check(ro and ro["long"] is True and ro["kind"] == "transient", "an added account's own outage file is read", ro)
 src = open(os.path.join(ROOT, "runtime", "portfolio_reporter.py"), encoding="utf-8").read()
-check('"read_outage": read_outage(),' in src and '"read_outage": read_outage(st),' in src,
+check('"outage": read_outage(),' in src and '"outage": read_outage(st),' in src,
       "build_report puts it under reconciler and under each trade_accounts row")
+
+# ── 4b. the clock does not restart under a pause, a resume or a restart (designer spec halt-silent-b §2) ──
+from lib import guard  # noqa: E402
+fresh()
+for m in range(0, 10):
+    write_snap(unknown)
+    rnd(T0 + 60 * m)
+guard.trip_halt("user pressed pause", "web")
+for m in range(10, 20):
+    write_snap(unknown)
+    rnd(T0 + 60 * m)
+check(rec._outage["since"] == T0 and not [p for t, p in EMITTED if t == "exchange_unreachable"],
+      "paused: failed reads keep the clock from the first failure (and send no 'resumes by itself')", rec._outage)
+guard.clear_halt("test")
+rec._outage = rec._load_outage(now=T0 + 20 * 60)  # 啟動下單 restarts the reconciler
+write_snap(unknown)
+rnd(T0 + 21 * 60)
+ro = reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 31 * 60)
+check(rec._outage["since"] == T0 and ro and ro["since"] == int(T0) and ro["long"] is True,
+      "resumed and restarted, still unreadable: the same clock, long at 31 min — straight to 重試中, no 執行中 in between", ro)
+write_snap(good)
+rnd(T0 + 32 * 60)
+
+# ── 4c. a read HALT from before this change, still standing: the report says so in fields ──
+with open(os.path.join(TMP, "state", "HALT"), "w") as f:
+    json.dump({"reason": "3 consecutive position-read errors the bot could not classify (last: president None: "
+                         "president worker error: RuntimeError: get_position failed: <html>503</html>)",
+               "source": "reconciler", "ts": "2026-12-11T11:53:00+08:00"}, f)
+h = reporter.halt_state()
+check(h["halted"] and h.get("kind") == "read" and h.get("venue") == "president", "legacy read HALT → kind read, venue president", h)
+with open(os.path.join(TMP, "state", "HALT"), "w") as f:
+    json.dump({"reason": "3 consecutive position-read errors the bot could not classify (last: ? RuntimeError: x)",
+               "source": "reconciler"}, f)
+h = reporter.halt_state()
+check(h.get("kind") == "read" and h.get("venue") is None, "…venue unknown → kind read, venue None", h)
+with open(os.path.join(TMP, "state", "HALT"), "w") as f:
+    json.dump({"reason": "the exchange rejected the API key / permission (okx 50111)", "source": "reconciler"}, f)
+h = reporter.halt_state()
+check("kind" not in h and "venue" not in h, "any other HALT carries neither", h)
+os.remove(os.path.join(TMP, "state", "HALT"))
 
 # ── 5. the desktop's twHeld inputs (spec D3／D4) ─────────────────────────────
 import account_reader  # noqa: E402
