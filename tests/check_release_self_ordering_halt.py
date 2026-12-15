@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import re
 import tempfile
 import time
 
@@ -480,6 +481,43 @@ os.chmod("state", 0o755)
 check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and "Traceback" not in r.stdout + r.stderr,
       f"CLI6 an OSError mid-release is one REFUSED line ({r.stdout.strip()[:100]} {r.stderr.strip()[-100:]})")
 
+# ── S: every trip the release counts as the user's is one of the known five (source web / user / flatten) ──
+# source web is what the runtime writes for the user's 暫停 AND for its own unbind / rebind / close pauses; the
+# release tells them apart by reason. A new machine-written web pause must be classed here before it ships.
+import ast  # noqa: E402
+import glob  # noqa: E402
+import warnings  # noqa: E402
+USERISH = {"'web'", "'user'", "'flatten'"}
+KNOWN = {
+    ("runtime/command_listener.py", "'web'", "args.get('reason') or 'user request'"): True,
+    ("runtime/command_listener.py", "'web'", "f\"exchange unbound ({'/'.join(sorted(dropped_ids))})\""): True,
+    ("runtime/command_listener.py", "'web'", "f\"venue rebind ({'/'.join(sorted(evicted_ids))} evicted)\""): True,
+    ("runtime/command_listener.py", "'web'", "'close all positions'"): True,
+    ("runtime/command_listener.py", "'web'",
+     "f'close {acct}: .env unreadable — the whole machine is paused, nothing closed'"): False,
+    ("manager/flatten.py", "'flatten'", "'close all positions'"): True,
+}
+seen, sources = set(), set()
+for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib", "manager", "runtime")), [])):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        tree = ast.parse(open(path, encoding="utf-8").read())
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) == "trip_halt" \
+                and len(n.args) >= 2:
+            src = ast.unparse(n.args[1])
+            sources.add(src)
+            if src in USERISH:
+                seen.add((os.path.relpath(path, ROOT), src, ast.unparse(n.args[0])))
+check(seen == set(KNOWN), f"S1 the trips with source web / user / flatten are exactly the known ones ({sorted(seen ^ set(KNOWN))})")
+check(sources <= USERISH | {"'reconciler'", "'execute'", "'portfolio'", "'close_symbol'", "hang_watch.HALT_SOURCE"},
+      f"S2 every trip_halt source is a known constant, none built at run time ({sorted(sources)})")
+for (rel, src, reason), passes in KNOWN.items():
+    sample = {"args.get('reason') or 'user request'": "user request"}.get(reason) or \
+        re.sub(r"\{[^}]*\}", "x", reason.strip("f'\""))
+    got = halt_release._manual_refusal({"ts": "t", "source": src.strip("'"), "reason": sample}) is None
+    check(got == passes, f"S3 {rel} {src} {sample[:50]!r}: {'passes' if passes else 'refused'}")
+
 # ── K: the rule text ─────────────────────────────────────────────────────────
 os.chdir(BASE)
 
@@ -496,7 +534,7 @@ check("Never clear it (`clear_halt`), even when the user asks" in kill and "pyth
       "K1 AGENTS.md › Kill Switch: still never clear_halt, the one exception named with its function")
 red_line = [l for l in agents.splitlines() if l.startswith("**Deployment redline")]
 check(len(red_line) == 1 and "never by you, even when asked" in red_line[0] and "Kill Switch" in red_line[0]
-      and "trip yourself (source `'agent'`)" in red_line[0],
+      and "Your own emergency trip: source `'agent'`." in kill,
       "K2 AGENTS.md › Deployment redline: still the user's hands, points at the Kill Switch exception")
 libmd = read("references", "lib.md")
 check("python3 -m lib.halt_release" in libmd and "HaltReleaseRefused" in libmd,
