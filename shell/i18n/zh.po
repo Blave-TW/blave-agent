@@ -3638,7 +3638,7 @@ msgid "priv.switch"
 msgstr "傳送使用資料"
 
 msgid "priv.lead"
-msgstr "用來找出大家卡在哪一步。登入後，也用來決定要不要寄提醒信。"
+msgstr "用來找出大家卡在哪一步、真錢接哪幾家。登入後，也用來決定要不要寄提醒信。"
 
 msgid "priv.collect.h"
 msgstr "會收"
@@ -3669,7 +3669,7 @@ msgstr "首次開啟時，記開始流程分到哪一版"
 
 # 0.2.3 live_venue(真錢啟動下單接哪一家);同一句塞進 step.4 會超過 25 字
 msgid "priv.c.step.6"
-msgstr "真錢下單時，記接哪一家交易所或期貨商，不含帳戶與金額"
+msgstr "啟動真錢下單時，記接哪一家交易所或期貨商，不含帳戶、金額"
 
 msgid "priv.c.strat.h"
 msgstr "每支策略"

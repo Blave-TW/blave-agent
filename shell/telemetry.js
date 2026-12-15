@@ -1,6 +1,6 @@
 // Blave 電腦版 — 使用追蹤(主行程用)。每個事件與屬性值的語意、送出點:api/openclaw/desktop_telemetry_registry.json
 //
-// 只回答一件事:「哪一步發生了(或卡在哪一步)、什麼時候、哪個版本」。三十個事件、每個事件的屬性都是列舉——
+// 只回答一件事:「哪一步發生了(或卡在哪一步)、什麼時候、哪個版本」;啟動真錢下單另記接的是哪一家(live_venue)。三十個事件、每個事件的屬性都是列舉——
 // 這個檔**沒有任何自由文字的入口**:對話、策略碼、策略名、標的、金額、部位、金鑰、路徑進不來,
 // 不是靠呼叫端自律,是 track() 只認下面這張表(api 端還有同一張白名單再擋一次)。唯一的表外屬性是 strat_* 的 sid:
 // 只收 16 hex、由 strategySteps 用本機秘密對資料夾名算出(sidOf),名字本身照樣不出門。
@@ -532,7 +532,7 @@ const EVENTS = {
   team_join_confirmed: { action: ["start", "schedule", "resume", "retry"] },   // 同意入隊或〔確認並開放〕付款確認成功;action = api 報價的動作
   team_member_removed: { evicted: ["y", "n"] },   // y = 團隊主機開著時移除(會斷線、換憑證);n = 只是每日損益的團隊
   team_ai_payer_empty: null,   // 成員看到 TEAM_PAYER_EMPTY 那張對話卡
-  // 0.2.3 真錢下單接哪一家(spec desktop-live-venue-telemetry-2026-12-15;主行程在〔啟動下單〕送出成功時送,清單由 liveVenues 判;api 白名單同一份、要先上)。
+  // 0.2.3 真錢下單接哪一家(spec desktop-live-venue-telemetry-2026-12-15;主行程在〔啟動下單〕送出成功時送,清單由 liveVenues 判;api 白名單同一份)。被帳戶確認擋下(held)不送
   // 不帶帳戶、金額、策略
   live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] },
 };

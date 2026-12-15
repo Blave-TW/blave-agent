@@ -967,14 +967,18 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     // 送出點:把 main.js trade-send 裡那段 .then 回呼原文切出來跑(換掉狀態檔、track 與周邊步驟)
     const i0 = mainLv.indexOf('if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {');
     const b0 = mainLv.indexOf("{", mainLv.indexOf("then((r) =>", i0)) + 1, b1 = mainLv.indexOf("\n    }).catch(() => {});", b0);
-    const run = (r, report, intent = "start:catch:catch", cmd = "resume") => { const got = [];
+    const runAll = (r, report, intent = "start:catch:catch", cmd = "resume") => { const got = [];
       new Function("r", "_tradeHost", "venueReady", "tm", "uiPrefsPatch", "startStep", "autostartAuto", "intent", "cmd", "require", mainLv.slice(b0, b1))(
         r, { status: () => ({ report }) }, venueReady, () => ({ track: (e, p) => got.push(e + (p && p.v ? ":" + p.v : "")) }), () => {}, () => {}, () => {}, intent, cmd,
         (m) => (m === "./telemetry" ? require("../shell/telemetry.js") : null));
-      return got.filter((e) => e !== "trade_started").join(); };
+      return got; };
+    const run = (...a) => runAll(...a).filter((e) => e !== "trade_started").join();
     const multi = { venues: { binance: RD, paper: RD }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] };
     t("送出點:啟動送出成功 → 每家一則(binance、okx__a2 → okx),模擬不送", i0 > 0 && b1 > b0 && run({ ok: true }, multi) === "live_venue:binance,live_venue:okx");
     t("送出點:只剩後加帳戶也送(不包在 trade_started 的 ids.length 裡)", run({ ok: true }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === "live_venue:okx");
+    t("送出點:被帳戶確認擋下(result = held: …)時 trade_started 與 live_venue 都不記;result 是別的字照記",
+      runAll({ ok: true, result: "held: binance awaits book_account_confirm" }, multi).length === 0 && runAll({ ok: true, result: "held: okx awaits book_account_confirm" }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }).length === 0
+      && runAll({ ok: true, result: "resumed" }, multi).join() === "trade_started,live_venue:binance,live_venue:okx" && runAll({ ok: true, result: "not held: x" }, multi).length === 3);
     t("送出點:指令沒成功、只有模擬都不送", run({ ok: false }, multi) === "" && run(null, multi) === "" && run({ ok: true }, { venues: { paper: RD } }) === "");
     t("送出點:「解除暫停」(intent=release)與其他指令走不到這段;main.js 全檔只有這一處送 live_venue",
       mainLv.slice(i0 - 200, i0).indexOf("// 「解除暫停」") >= 0 && (mainLv.match(/"live_venue"/g) || []).length === 1);

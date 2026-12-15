@@ -3613,7 +3613,7 @@ msgid "priv.switch"
 msgstr "Send usage data"
 
 msgid "priv.lead"
-msgstr "Shows us where people get stuck. Once you sign in, it also decides whether to send reminder emails."
+msgstr "Shows us where people get stuck and which venues real-money trading uses. Once you sign in, it also decides whether to send reminder emails."
 
 msgid "priv.collect.h"
 msgstr "Collected"
@@ -3644,7 +3644,7 @@ msgstr "On first open, which version of the start flow you got"
 
 # 0.2.3 live_venue (which venue real-money trading uses)
 msgid "priv.c.step.6"
-msgstr "Trading with real money: which exchange or futures broker, never the account or amounts"
+msgstr "Starting real-money trading: which exchange or futures broker, never the account or amounts"
 
 msgid "priv.c.strat.h"
 msgstr "Each strategy"

@@ -4619,6 +4619,7 @@ app.whenReady().then(() => {
     // 「解除暫停」(§8)送的也是 resume,但它不啟動對帳器、也不照策略下單:不可以記成開始下單(稽核 B1)
     if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;
+      if (/^held: /.test(String(r.result || ""))) return;   // 帳戶還沒確認、機器擋下沒啟動(trade.js trHeldOf):不是開始下單,兩個事件都不記
       const rep = (_tradeHost && _tradeHost.status().report) || {}, v = rep.venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜
       const how = /^start:(catch|wait|single):(catch|wait)$/.exec(typeof intent === "string" ? intent : "") || [null, cmd === "resume_wait" ? "wait" : "catch", cmd === "resume_wait" ? "wait" : "catch"];
