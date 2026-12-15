@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **agent 解除暫停的窄例外，每輪提示改字（Wei 12-15，trade-header-simplify 第 9、12 條）**：`agent_turn` 每輪紅線錨，在 workspace 有 `lib/halt_release.py` 時加一句「用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release（先 --dry-run 講後果，被拒就停）」。`_order_state` 遇到金額全是 0 的暫停或重開停住，不再說「由用戶按『啟動下單』」（頁首已沒有這顆鈕），改講 Blave 要下單得先到策略組合設金額，有那支模組時再補一句用戶自己的程式走 `lib.halt_release`；有金額時不變。`mcp_rule`（電腦版經 SSH 對雲端）開放 cloud-handoff.md 列的那一條解除，其餘照舊不准清 HALT。舊 workspace 沒有那支模組時，紅線錨與 `_order_state` 都不提它。測試 `tests/check_runtime_halt_release_text.py`。
+
 ## 1.1.193 — 2026-12-14
 
 - **永豐模擬單在收單時段外不送(`sinopac_connect.run_sim_test`)**:時段外(週一到五 08:00 前、雲端 18:00 後、電腦版 20:00 後、週末)直接回 `{"sim": "closed"}`、只寫 `sim.next_open_at`,不送單、不動 `sim.status`。兩個分派器(雲端 `dispatch`、電腦版 `sinopac_local`)本來就先回 `SIM_CLOSED`,這裡是最後一道,擋其他路徑。測試 `tests/check_sinopac_local.py` 8(週末、電腦版 20:00 後、雲端 18:00–20:00 都不送;時段內退回與電腦版 18–20 點 `tw_ip` 照舊)。
