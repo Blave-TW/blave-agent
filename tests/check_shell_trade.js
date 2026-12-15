@@ -2292,7 +2292,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && J(trPickPrefs({ env: "cloud", st: null }, SFm)) === J({ order: [], flags: {} }) && J(trPickPrefs({ env: "local" }, null)) === J({ order: [], flags: {} })
         && J(trPickPrefs({ env: "cloud", st: { cloud: { strat_order: "a", strat_flags: [1] } } }, null)) === J({ order: [], flags: {} }));
       ok("接線:psOpen 先 trPickPrefs(S, SF)、list 過 sfApplyOrder(沒載入就原序)再進 trPickRows,旗標當第六個參數",
-        /prefs = trPickPrefs\(S, typeof SF !== "undefined" \? SF : null\);\n[^\n]*\n\s*const rows = mg \? trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, true, false, false, prefs\.flags\)\n\s*: trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, [^\n]*trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\)\);/.test(src));
+        /prefs = trPickPrefs\(S, typeof SF !== "undefined" \? SF : null\);\n[^\n]*\n\s*const rows = mg \? trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, true, false, false, prefs\.flags\)\n\s*: psAmountRows\(S, names, prefs\);/.test(src)
+        // 配置用途的列另放 psAmountRows(框開著時 psLive 重算同一份):旗標第六、stale 第九、自動重跑回測(trAutoFor)第十
+        && /return trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, [^\n]*trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\), trAutoFor\(S, Date\.now\(\)\)\);/.test(cutF("psAmountRows")));
       const tcss = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
       ok("CSS:.ps-flag 同側欄色條 2×16 pill、每列都佔位;只有 .ps-row[data-flag] 的上色,色走 app.css 的 [data-flag] → --flag(不另寫色)",
         /\.ps-flag \{ flex: none; width: 2px; height: 16px; border-radius: var\(--radius-pill\); \}/.test(tcss) && /\.ps-row\[data-flag\] \.ps-flag \{ background: var\(--flag\); \}/.test(tcss)
@@ -2309,7 +2311,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("台幣計價的判別:TXF / MXF / TMF、台股代號(2330、00878、00631L、2330.TW);加密與美股代號不算;組合看 UNIVERSE", ["TXF", "mxf", "TMF", "2330", "00878", "00631L", "2330.TW", "6488.TWO"].every((s) => trIsTwd(s)) && ["BTCUSDT", "1000PEPEUSDT", "AAPL", "ETH", "", null, 2330, "TXFF", "123", "1234567"].every((s) => !trIsTwd(s))
         && trIsTwd([null, "BTCUSDT", "2317"]) && !trIsTwd(["BTCUSDT", "ETHUSDT"]) && J(trUniverse("X = 1\nUNIVERSE = ['2330', \"2317\",\n  '2454']\n")) === J(["2330", "2317", "2454"]) && trUniverse("UNIVERSE = load()\n").length === 0 && trUniverse(null).length === 0);
       ok("接線:框看的是連接的對象(模擬交易)、不是視角;金額表的存量列講原因、加金額被擋(可以減、可以移出);機器端 order_paper 的口數支援沒有動",
-        /const cloud = S\.env === \"cloud\", names = mg \? mgMembers\(\) : trNames\(\), prefs = [^\n]*\n[^\n]*\n[^\n]*\n\s*: trPickRows\([^\n]*, names, \(trReport\(\) \|\| \{\}\)\.can_trade_portfolio === true, trVenueId\(\) === PAPER && !trPaperTwOk\(\), trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\)\);/.test(src) && /const twdRow = trPaperTw\(n\);/.test(src) && /function trPaperTw\(n\) \{ const x = TR\.list\.find\(\(y\) => y\.name === n\); return trVenueId\(\) === PAPER && !!x && x\.twd === true && !trTxfSpec\(x\.symbol\) && !trPaperTwOk\(\); \}/.test(src)
+        /const cloud = S\.env === \"cloud\", names = mg \? mgMembers\(\) : trNames\(\), prefs = [^\n]*\n[^\n]*\n[^\n]*\n\s*: psAmountRows\(S, names, prefs\);/.test(src)
+        && /return trPickRows\([^\n]*, names, \(trReport\(\) \|\| \{\}\)\.can_trade_portfolio === true, trVenueId\(\) === PAPER && !trPaperTwOk\(\), trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\), trAutoFor\(S, Date\.now\(\)\)\);/.test(src) && /const twdRow = trPaperTw\(n\);/.test(src) && /function trPaperTw\(n\) \{ const x = TR\.list\.find\(\(y\) => y\.name === n\); return trVenueId\(\) === PAPER && !!x && x\.twd === true && !trTxfSpec\(x\.symbol\) && !trPaperTwOk\(\); \}/.test(src)
         && /\(twdRow && parse\(inp\.value\) > \(stored\[n\] \|\| 0\) \? "twd" : null\)/.test(src) && /whole lots|WHOLE LOTS/.test(fs.readFileSync(path.join(__dirname, "..", "lib", "order_paper.py"), "utf8"))); }
     // 0.1.18 Bug 2:統一期貨只下台指期——標的不是 TXF / MXF / TMF 的在 picker 就鎖(runtime _cmd_amounts 存的時候也擋 NOT_TXF)
     { const T = [N({ name: "txf", displayName: "台指期", symbol: "TXF" }), N({ name: "mxf", displayName: "小台", symbol: "mxf" }), N({ name: "btc", displayName: "BTC", symbol: "BTCUSDT" }), N({ name: "tsmc", displayName: "台積電", symbol: "2330" }), N({ name: "pf", displayName: "組合", portfolio: true }), N({ name: "r1", displayName: "R1", symbol: "TXFR1" })];
@@ -2325,7 +2328,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const q = Object.fromEntries(trPickRows(TC, ["pf"], false, false, true).map((r) => [r.name, r]));
         ok("統一:已勾的投資組合不鎖(能取消勾選)、標 txfKeep;沒勾的投資組合鎖住不能新勾;各種組合下,已勾的列一律不鎖",
           q.pf.checked && !q.pf.locked && q.pf.note === "txfKeep" && q.pf2.locked && !q.pf2.checked && all.filter((r) => r.checked).every((r) => !r.locked), J(q)); }
-      ok("接線:第五個參數 = 連接的是台灣期貨券商(統一或群益,trTwBroker);psRow 畫 tr.pick.txf / txfKeep", /trVenueId\(\) === PAPER && !trPaperTwOk\(\), trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\)\);/.test(src)
+      ok("接線:第五個參數 = 連接的是台灣期貨券商(統一或群益,trTwBroker);psRow 畫 tr.pick.txf / txfKeep", /trVenueId\(\) === PAPER && !trPaperTwOk\(\), trTwBroker\(trVenueId\(\)\), prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\), trAutoFor\(S, Date\.now\(\)\)\);/.test(src)
         && /else if \(r\.note === "txf" \|\| r\.note === "txfKeep"\) note = nm\.appendChild\(trEl\("span", "ps-note", t\(r\.note === "txf" \? "tr\.pick\.txf" : "tr\.pick\.txfKeep", \{ venue: trTwVenueName\(trVenueId\(\)\) \}\)\)\);/.test(src)); }
     const stored = { a: 100, z: 0, gone: 50 };
     // 0.1.26(Wei):picker 的勾選是草稿,儲存才寫——草稿跟已存的差 = 新勾的 + 被取消勾選的(金額 0 也算)
@@ -2553,8 +2556,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("§4 picker 裡的〔請 agent 重跑〕:先收 picker(等同取消),提示詞填進輸入框(顯示名)、不送出、焦點在輸入框、記 pick_stale_ask",
         J(log) === J(["close", "track:pick_stale_ask", "focus"]) && ta.value === 'tr.pick.rerunPrompt {"name":"B_NEW"}', J([log, ta.value]));
       const po = cutF("psOpen");
-      ok("§4 psOpen:只在下單用的 picker 傳報告的 stale_backtest(優化分頁的 picker 不傳);有要重跑的列記 pick_stale",
-        /prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\)\);/.test(po) && /trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, true, false, false, prefs\.flags\)\n/.test(po)
+      ok("§4 psOpen:只在下單用的 picker 傳報告的 stale_backtest 與自動重跑回測(psAmountRows;優化分頁的 picker 不傳);有要重跑的列記 pick_stale、有自動重跑的列走 psAutoTrack",
+        /: psAmountRows\(S, names, prefs\);/.test(po) && /prefs\.flags, trTwdVenueLock\(\), trTwStockSelf\(\), trStaleBacktest\(trReport\(\)\), trAutoFor\(S, Date\.now\(\)\)\);/.test(cutF("psAmountRows")) && /if \(!mg\) psAutoTrack\(rows\);/.test(po) && /trPickRows\(typeof sfApplyOrder === "function" \? sfApplyOrder\(S\.list, prefs\.order\) : S\.list, names, true, false, false, prefs\.flags\)\n/.test(po)
         && /if \(!mg && rows\.some\(\(r\) => r\.note === "stale" \|\| r\.note === "staleKeep"\)\) trackFeature\("pick_stale"\);/.test(po)); }
     { const node = (tag) => ({ tag, id: "", className: "", kids: [], text: "", attrs: {}, hidden: false, disabled: false, value: "", parentNode: null, dataset: {},
         classList: { toggle() {} }, appendChild(c) { this.kids.push(c); return c; }, append(...c) { c.forEach((x) => this.kids.push(x)); }, insertAdjacentElement() {}, remove() {},

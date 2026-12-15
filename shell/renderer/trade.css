@@ -705,23 +705,29 @@ html.ws-sc .side-gate { display: none; }
 .ps-list { margin-top: var(--space-8); }
 .ps-body .pf-state { padding: var(--space-16) 0; }   /* modal 內 24 太空 */
 /* 列:整列是 label,點哪裡都切換;列與列之間不畫線(44 高的列靠間距分得開) */
-.ps-row { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; cursor: pointer; }
+.ps-row { display: flex; align-items: center; gap: var(--space-8); min-height: 44px; padding: var(--space-6) 0; box-sizing: border-box; cursor: pointer; }   /* 上下 6:名稱加原因兩行的列連著幾列時才分得開(設計 auto-rebacktest-2026-12-16) */
 .ps-row.is-locked { cursor: not-allowed; }
-/* 要重跑回測的那列(psRow;spec retention-p1 §4):label 外面包一層放〔請 agent 重跑〕。鈕看起來是一行字(12px),熱區溢出補到 36px 以上、不撐高列 */
+/* 列尾有鈕或圓環的列(psRow;spec retention-p1 §4、auto-rebacktest):label 外面包一層。鈕看起來是一行字(12px),熱區 44(同 .hit44;modal 清單在 390 也是觸控),列高 ≥44 不蓋到鄰列 */
 .ps-rw { display: flex; align-items: center; gap: var(--space-8); }
 .ps-rw .ps-row { flex: 1; min-width: 0; }
 .ps-rw .ps-rerun { position: relative; flex: none; font-size: 12px; }
-.ps-rw .ps-rerun::before { content: ""; position: absolute; inset: -10px -4px; }
+.ps-rw .ps-rerun::before { content: ""; position: absolute; inset: calc(50% - 22px) -4px; }
+.ps-tail { flex: none; display: flex; align-items: center; }
+.ps-tail:empty { display: none; }
+.ps-tail .spin16 { color: var(--ink-3); }   /* canon Loader 最小階 16/2;一次只跑一支,框裡最多一個 */
 /* translateY(-1px):CJK 字墨中心比 checkbox 低 1px 的光學校正(照雲端抄,落地後截圖再看要不要留) */
 /* 名字前的旗標色塊:同側欄 .strat-wrap[data-flag]::before 那條 2×16 pill(色由 app.css 的 [data-flag] → --flag 來);每列都佔位,沒旗標就透明,名字才對得齊 */
 .ps-flag { flex: none; width: 2px; height: 16px; border-radius: var(--radius-pill); }
 .ps-row[data-flag] .ps-flag { background: var(--flag); }
 .ps-name { min-width: 0; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; transform: translateY(-1px); }
-.ps-cb:disabled ~ .ps-name { color: var(--ink-disabled); cursor: not-allowed; }
+.ps-cb:disabled ~ .ps-name { color: var(--ink-3); cursor: not-allowed; }   /* canon states.md › Disabled:控件豁免,label 照常過 AA(--ink-disabled 量到 light 3.3、dark 2.5) */
 /* 「已不存在」是資訊不是錯誤(用戶沒做錯事):--ink-2,不用 11px 紅字(darkCard 上 4.0:1 過不了小字 AA;§13-2) */
 /* inline-block:長名填滿一行時整段註記一起換行,不會第一個字掛在名字尾(設計稽核 should-fix) */
 .ps-gone { display: inline-block; margin-left: var(--space-8); font-size: 11px; color: var(--ink-2); }
-.ps-note { display: inline-block; margin-left: var(--space-8); font-size: 11px; color: var(--ink-3); }
+.ps-note { display: inline-block; margin-left: var(--space-8); font-size: 11px; color: var(--ink-3); word-break: keep-all; }   /* 只在標點後折行,不切斷詞 */
+/* 自動重跑回測被擋:深一階的字 + 8×2 紅短橫;不用紅字(darkCard 上小字過不了 AA,同策略版本第 6 條) */
+.ps-note.is-block { color: var(--ink-2); }
+.ps-note .fault-mark { display: inline-block; margin: 0 var(--space-6) 0 0; vertical-align: .3em; }
 /* checkbox(canon › Components › Checkbox):18 方、--radius-micro;off = 透明底 + --check-border 框;checked = 墨色底、勾號取 --control-fill-text(同分享框的 radio;勾的形狀拿 --check-indicator 當遮罩,data-URI 裡的色換不了主題);
    disabled 未勾 = card 底 + hairline 框、已勾 = muted 底 + greyDark 勾(勾號兩個變數在 tokens.css) */
 .ps-cb {

@@ -153,11 +153,12 @@ function argsOk(cmd, a, trusted) {
      display_name 這一層只擋形狀,名稱規則(1–60 字、不收的字、包在 [ ] 裡、同名)由機器端 lib.strategy.rename 判 */
   if (cmd === "rename_strategy") return keys.length === 2 && typeof a.name === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(a.name)
     && typeof a.display_name === "string" && a.display_name.length <= 400;
-  // 更新績效(renderer/perf.js):names,1–50 支、不重複,名字規則同 version_restore;成交測試那顆多帶 exec_test,只能是 true、只配一支
-  // (= runtime _stats_refresh_args、api _stats_refresh_args_error)
-  if (cmd === "stats_refresh") return keys.every((k) => k === "names" || k === "exec_test") && Array.isArray(a.names) && a.names.length >= 1 && a.names.length <= 50
+  // 更新績效(renderer/perf.js):names,1–50 支、不重複,名字規則同 version_restore;成交測試那顆多帶 exec_test,只能是 true、只配一支;
+  // 選擇策略的〔再跑一次〕多帶 retry,只能是 true、只配一支、不跟 exec_test 一起(= runtime _stats_refresh_args、api _stats_refresh_args_error)
+  if (cmd === "stats_refresh") return keys.every((k) => k === "names" || k === "exec_test" || k === "retry") && Array.isArray(a.names) && a.names.length >= 1 && a.names.length <= 50
     && a.names.every((n) => typeof n === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(n)) && new Set(a.names).size === a.names.length
-    && (a.exec_test === undefined || (a.exec_test === true && a.names.length === 1)) && keys.indexOf("names") >= 0;
+    && (a.exec_test === undefined || (a.exec_test === true && a.names.length === 1))
+    && (a.retry === undefined || (a.retry === true && a.names.length === 1 && a.exec_test === undefined)) && keys.indexOf("names") >= 0;
   // 拉回:= runtime strategy_transfer.import_args 的暫存形狀;檔的內容由 daemon 讀暫存時再驗一次
   if (cmd === "strategy_import") {
     const T = require("./transfer");

@@ -1479,7 +1479,7 @@ let psPromise = null;
     const c = vm.createContext({ TR: TR0, TR_BAGS: { local: TR0 }, ENV: { cur: "local" }, $: E, t: (k) => k, trEl: (g, cl, x) => mkEl(g, cl, x), psLoading: false, psMode: null, psOpener: null, psFromWhy: false, psToAmt: false, requestAnimationFrame: () => {},
       trLoadStrategies: async () => {}, trPickOff: () => false, mgMembers: () => ["a"], trNames: () => ["kept", "tx"], trackFeature: () => {}, trPickPrefs: () => ({ flags: {}, order: [] }), trReport: () => ({ can_trade_portfolio: true }), trVenueId: () => "okx", PAPER: "paper", trPaperTwOk: () => true, trTwBroker: () => false, trTwdVenueLock: () => (n) => n === "b" || n === "tx", trTwStockSelf: () => null,
       envDotsUp: () => false, envRunDot: () => false, psRow: (r) => { rowsSeen.push(r); return mkEl("label"); }, trTxfSpec: () => null, trTwNameEl: () => null });
-    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
+    vm.runInContext(cutF(src, "trPickRows") + "\n" + cutF(src, "trStaleBacktest") + "\n" + cutF(src, "psAmountRows") + "\nvar trAutoFor = () => null, psAutoTrack = () => {};\nasync " + cutF(src, "psOpen") + "\nthis.run = psOpen;", c);
     const mem = (ns) => { c.mgMembers = () => ns; }; mem(["a", "b"]);
     psPromise = c.run(mkEl("button"), "amounts", true, { check: ["a", "b"] }).then(() => {
       const by = {}; rowsSeen.forEach((r) => { by[r.name] = r; });

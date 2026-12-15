@@ -1090,7 +1090,10 @@ function trDirty(names, stored, edits) { return names.some((n) => edits[n] != nu
 /* twStock = 綁的是真帳戶時的判斷函式(名字 → 策略市場是不是 tw_stock,trTwStockSelf),其餘 null:台股不自動下單,鎖住那一列換成講出路的那句(spec paper-tw-cash-short §4 A 案) */
 /* stale = 名字 → 回測後改過程式碼(報告 stale_backtest,trStaleBacktest;spec retention-p1 §4),其餘 null:新勾的鎖住、已在表裡的照樣能取消勾選;
    別的鎖同時成立時只講那一條(重跑也沒用)。runtime 存金額時照樣擋(STALE_BACKTEST) */
-function trPickRows(list, names, canTrade, paper, txfOnly, flags, twdVenue, twStock, stale) {
+/* auto = 名字 → 機器端自動重跑回測的狀態(trAutoOf,報告帶 can_auto_backtest 才有;spec auto-rebacktest-stale-2026-12-15、設計 auto-rebacktest-2026-12-16),
+   其餘 null 走上面 stale 那條舊句。列多帶 auto(trAutoState 的形狀):fund = 有金額不自動跑,不寫字不放鈕、照常可取消;
+   其餘(更新績效中、沒取到資料、被擋)新勾的鎖住,已在表裡(金額 0)的照樣能取消勾選 */
+function trPickRows(list, names, canTrade, paper, txfOnly, flags, twdVenue, twStock, stale, auto) {
   const by = {}; list.forEach((x) => { by[x.name] = x; });
   const fl = flags && typeof flags === "object" && !Array.isArray(flags) ? flags : {};
   const seen = new Set(); list.forEach((x) => { if (x.hasBacktest || names.indexOf(x.name) >= 0) seen.add(x.name); }); names.forEach((n) => seen.add(n));
@@ -1102,10 +1105,63 @@ function trPickRows(list, names, canTrade, paper, txfOnly, flags, twdVenue, twSt
     // 投資組合例外(稽核第三輪 P1-A,同網頁 pfTxfOnly):成分不是台指期,統一下不了——鎖
     const twd = paper === true && !!x && x.twd === true && !trTxfSpec(x.symbol), txf = txfOnly === true && !!x && (x.portfolio === true || (!!x.symbol && !trTxfSpec(x.symbol))), typeC = !!x && !!x.portfolio && !inCur && !canTrade;
     const twv = typeof twdVenue === "function" && !!x && twdVenue(n) === true, tws = !inCur && (txf || twv) && typeof twStock === "function" && twStock(n) === true;
-    const sb = !twd && !txf && !twv && !typeC && !!x && typeof stale === "function" && stale(n) === true;
+    const ab = !twd && !txf && !twv && !typeC && !!x && typeof auto === "function" ? auto(n) : null;
+    const sb = !ab && !twd && !txf && !twv && !typeC && !!x && typeof auto !== "function" && typeof stale === "function" && stale(n) === true;
+    const abLock = !!ab && ab.k !== "fund";
     // 已勾的(在表裡)一律不鎖:runtime 會擋「路由到統一／群益的 Type C」存任何金額,出路只有取消勾選——鎖了就卡死(稽核)。只擋新勾
-    return { name: n, display: x && x.displayName ? x.displayName : n, checked: inCur, gone: !x, locked: !inCur && (typeC || twd || txf || twv || sb),
-      note: twd ? (inCur ? "twdKeep" : "twd") : tws ? "twStockSelf" : txf ? (inCur ? "txfKeep" : "txf") : twv ? "twdVenue" : typeC ? "typeC" : sb ? (inCur ? "staleKeep" : "stale") : null, flag: Number.isInteger(f) && f >= 1 && f <= 3 ? f : null }; });
+    return { name: n, display: x && x.displayName ? x.displayName : n, checked: inCur, gone: !x, locked: !inCur && (typeC || twd || txf || twv || sb || abLock),
+      note: twd ? (inCur ? "twdKeep" : "twd") : tws ? "twStockSelf" : txf ? (inCur ? "txfKeep" : "txf") : twv ? "twdVenue" : typeC ? "typeC" : sb ? (inCur ? "staleKeep" : "stale") : abLock ? "auto" : null,
+      auto: ab, flag: Number.isInteger(f) && f >= 1 && f <= 3 ? f : null }; });
+}
+/* 一列的自動重跑回測狀態(設計 auto-rebacktest-2026-12-16 的 7 態與「7 態以外的碼」表),純函式:
+   rec = 報告 auto_backtest[name](trAutoRec 驗過形狀)、stale = 在 stale_backtest 名單、funded = 已存的金額 > 0、
+   seenMs = 這邊第一次看到它 stale 而沒有紀錄的時刻(trAutoSeen)。回 null(不 stale)或
+   { k: "fund" } 有金額:runtime 不自動跑,框裡不寫字不放鈕(Wei 12-16 裁 3)/ { k: "wait", spin } 更新績效中,spin = 正在跑的那一支 /
+   { k: "data" } 沒取到資料、還在自動重試 / { k: "fix", code } 被擋要 agent 修 / { k: "retry", code } 給〔再跑一次〕/ { k: "noData", why } 沒有 Blave 資料 */
+const TR_AUTO_FIX = ["LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK", "REFUSED", "NO_TRADES"];
+const TR_AUTO_RETRY = ["DATA_STOP", "EXIT", "TIMEOUT", "MINT_FAILED"];
+const TR_AUTO_ERRS = TR_AUTO_FIX.concat(TR_AUTO_RETRY, ["DATA", "NO_DATA"]);   // = runtime AUTO_BT_ERRS
+const TR_AUTO_NO_RECORD_MS = 10 * 60 * 1000;
+function trAutoState(rec, stale, funded, seenMs, nowMs) {
+  if (!stale) return null;
+  if (funded) return { k: "fund" };
+  if (!rec) return typeof seenMs === "number" && nowMs - seenMs >= TR_AUTO_NO_RECORD_MS ? { k: "retry", code: "NO_RECORD" } : { k: "wait", spin: false };
+  if (rec.status !== "failed") return { k: "wait", spin: rec.status === "running" };
+  if (rec.err === "DATA") return { k: "data" };
+  if (rec.err === "NO_DATA") return { k: "noData", why: rec.why || null };
+  if (TR_AUTO_FIX.indexOf(rec.err) >= 0) return { k: "fix", code: rec.err };
+  return { k: "retry", code: TR_AUTO_RETRY.indexOf(rec.err) >= 0 ? rec.err : "EXIT" };
+}
+// 報告的 auto_backtest[name],逐欄驗型別(雲端那份是機器上的 reporter 寫的):壞形狀 = null(當作還沒有紀錄)
+function trAutoRec(r, n) {
+  const a = r && r.auto_backtest && typeof r.auto_backtest === "object" && !Array.isArray(r.auto_backtest) ? r.auto_backtest : null;
+  const x = a && Object.prototype.hasOwnProperty.call(a, n) ? a[n] : null;
+  if (!x || typeof x !== "object" || ["queued", "waiting", "running", "failed"].indexOf(x.status) < 0) return null;
+  const out = { status: x.status };
+  if (x.status === "failed") out.err = TR_AUTO_ERRS.indexOf(x.err) >= 0 ? x.err : "EXIT";
+  if (out.err === "NO_DATA" && typeof x.why === "string") out.why = x.why;
+  return out;
+}
+// 已存的金額 > 0(原本那個帳戶的 amounts 加新增帳戶的 allocations 格;同 runtime _funded_names)
+function trFundedOf(r) {
+  const c = (r && r.config) || {}, am = c.amounts && typeof c.amounts === "object" ? c.amounts : {}, al = c.allocations && typeof c.allocations === "object" ? c.allocations : {};
+  const num = (v) => { const f = Number(v); return isFinite(f) && f > 0 ? f : 0; };
+  return (n) => num(am[n]) + Object.values(al[n] && typeof al[n] === "object" ? al[n] : {}).reduce((a, v) => a + num(v), 0) > 0;
+}
+/* trPickRows 的 auto:報告帶 can_auto_backtest(runtime 會自己重跑)才回判斷函式,舊 runtime = null(照舊 stale 那條)。seen = 這一袋的 trAutoSeen 表 */
+function trAutoOf(r, seen, nowMs) {
+  if (!r || r.can_auto_backtest !== true || !Array.isArray(r.stale_backtest)) return null;
+  const st = r.stale_backtest, funded = trFundedOf(r);
+  return (n) => st.indexOf(n) < 0 ? null : trAutoState(trAutoRec(r, n), true, funded(n), seen ? seen[n] : undefined, nowMs);
+}
+/* 「沒有紀錄超過 10 分鐘」的起點:每輪輪詢記下這一袋第一次看到「stale、沒金額、沒有紀錄」的時刻,有紀錄或不 stale 就刪(runtime 一分鐘內就會寫 queued,
+   10 分鐘還沒有代表它沒在處理這一支) */
+function trAutoSeen(S, nowMs) {
+  const r = (S.st && S.st.report) || null, seen = (S.autoSeen = S.autoSeen || {});
+  if (!r || r.can_auto_backtest !== true || !Array.isArray(r.stale_backtest)) { S.autoSeen = {}; return; }
+  const funded = trFundedOf(r);
+  Object.keys(seen).forEach((n) => { if (r.stale_backtest.indexOf(n) < 0 || trAutoRec(r, n)) delete seen[n]; });
+  r.stale_backtest.forEach((n) => { if (typeof n === "string" && !funded(n) && !trAutoRec(r, n) && !(n in seen)) seen[n] = nowMs; });
 }
 // trPickRows 的 stale:報告帶 stale_backtest 名單才回判斷函式;舊 runtime 沒這欄 = null(不標,存檔時照舊擋)
 function trStaleBacktest(r) { const a = r && Array.isArray(r.stale_backtest) ? r.stale_backtest : null; return a ? (n) => a.indexOf(n) >= 0 : null; }
@@ -2308,8 +2364,10 @@ async function trPoll() {
        連接交易所(只設 cxSaved)、解除綁定、重新測試(只設 cxPend)——窗一開就被下一輪當場關掉,等於沒開。
        要早收就得把每一種寫入的「等到了」訊號逐一列進來,漏一個就是靜默失效。窗本來就有到期日(30 秒 / 上限 90 秒),
        那才是保證;多幾個請求換「每一種寫入都真的被加速」,划算。 */
+    trAutoSeen(L, now); trAutoSeen(C, now);   // 「沒有紀錄超過 10 分鐘」的起點,兩邊各自記
     trPaint();
     envPaintLocalDots();
+    if (!$("ps-scrim").hidden) psLive();
     trCfTick();   // 存金額的框開著:會不會送單翻面了就換標題
     if (TR_TWN.wanted) trTwNamesWant();   // 名字表上次沒拿到:表的簽章沒變就不會再走 trTwName,輪詢這裡補問
     if (typeof poAddSync === "function") poAddSync();   // 策略頁首「加到策略組合」↔「到策略組合」
@@ -2648,7 +2706,9 @@ function trRejectSentence(rc) {
   if (rc.code === "US_SYMBOL") return t("tr.usSymbol.rejected", { name, more });   // 美股訊號策略(runtime _us_signal_refusal),同網頁一碼一句
   if (rc.code === "US_VENUE") return t("tr.usVenue.rejected", { name, more });
   if (rc.code === "FX_NO_LIVE") return t("tr.fxNoLive.rejected", { name, more });   // 外匯策略(runtime _fx_refusal),同網頁一碼一句
-  if (rc.code === "STALE_BACKTEST") return t("tr.staleBacktest.rejected", { name });   // 程式在最後一次成功回測之後改過(runtime _stale_backtest_refusal),同網頁一碼一句
+  // 程式在最後一次成功回測之後改過(runtime _stale_backtest_refusal),同網頁一碼一句;機器會自己重跑(can_auto_backtest)時分「還在更新」與「被擋下」兩句
+  if (rc.code === "STALE_BACKTEST") { const af = typeof trAutoFor === "function" ? trAutoFor(TR, Date.now()) : null, a = af && rc.name ? af(rc.name) : null;
+    return t(a && (a.k === "wait" || a.k === "data") ? "tr.staleBacktest.running" : a && a.k !== "fund" ? "tr.staleBacktest.blocked" : "tr.staleBacktest.rejected", { name }); }
   // 綁的加密交易所沒有這支的下單標的(runtime _venue_symbol_refusal):合約／現貨各一句,標的與交易所照原句填;超過五檔列五檔再接「等 N 檔」(同網頁);原句形狀對不上就照原文那句
   const vs = rc.code === "VENUE_SYMBOL" ? rc.venueSymbol : null;
   if (vs) { const n = vs.total && vs.total > vs.syms.length ? vs.total : vs.syms.length;
@@ -4147,7 +4207,7 @@ function trAmountTable(names, stored, states) {
       bar.append(trEl("span", "txt", t(goKey)), gb); return;
     }
     if (TR.save === "failed") { const tx = bar.appendChild(trEl("span", "txt err", TR.saveErr || t("tr.cmdFailed")));
-      if (TR.saveStale) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動
+      if (TR.saveStale && !trAutoFor(TR, Date.now())) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動;機器會自己重跑時句尾不接鈕(〔請 agent 修正〕在框裡那一列)
       // 團隊主機的拒收(renderer/team.js teamErrBtn):建立者〔強制放開〕——放開之後錯誤句收掉、焦點回〔儲存〕,金額由建立者自己按、自己確認
       // (不替他按;設計 SPEC §十);版本衝突、讀不到版本是〔重新載入〕
       const tb = typeof teamErrBtn === "function" ? teamErrBtn(TR.saveErr, () => {
@@ -7688,13 +7748,132 @@ function psRow(r, cloud, i) {
   else if (r.note === "twStockSelf") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twStockSelf")));
   else if (r.note === "twdVenue") note = nm.appendChild(trEl("span", "ps-note", t("tr.pick.twdVenue", { venue: trVenueLabel(trVenueId(), true) })));
   else if (r.note === "stale" || r.note === "staleKeep") note = nm.appendChild(trEl("span", "ps-note", t(r.note === "stale" ? "tr.pick.stale" : "tr.pick.staleKeep")));
-  else if (r.locked) note = nm.appendChild(trEl("span", "ps-note", cloud ? t("tr.typeCHost") : t("tr.typeC")));
+  else if (r.locked && r.note !== "auto") note = nm.appendChild(trEl("span", "ps-note", cloud ? t("tr.typeCHost") : t("tr.typeC")));
   if (note) { note.id = "ps-why-" + i; note.setAttribute("aria-hidden", "true"); cb.setAttribute("aria-describedby", note.id); }
   row.append(cb, fg, nm);
+  if (r.auto && r.auto.k !== "fund") {
+    // 自動重跑回測那幾列:列尾格先建好(就算現在空著),框開著時 psLive 只換附註、列尾、disabled,勾選格不搬家
+    const w = trEl("div", "ps-rw"), tail = trEl("span", "ps-tail"); w.dataset.auto = r.name; w.dataset.i = String(i);
+    w.append(row, tail); psAutoPaint(w, r); return w;
+  }
   if (r.note !== "stale" && r.note !== "staleKeep") return row;
   // 要重跑的那列:〔請 agent 重跑〕在列尾。鈕不能放進 label(互動元素不巢狀),外面包一層;點 label 照舊切勾選格。Tab:勾選格 → 這顆 → 下一列
   const w = trEl("div", "ps-rw"); w.append(row, trRerunAskBtn(r.name, true)); return w;
 }
+/* 自動重跑回測那一列的附註與列尾(設計 auto-rebacktest-2026-12-16):等待 = 灰字「更新績效中」,在跑那支列尾 16 的圓環;
+   被擋 = 8×2 紅短橫 + 深一階的字 + 一顆文字鈕;資料錯誤還在重試 = 灰字、沒有鈕。r.auto = null 是跑完了:附註與列尾收掉 */
+const TR_AUTO_NOTE = {
+  LOOKAHEAD: (v) => t("tr.pick.auto.LOOKAHEAD", v), END_PINNED: (v) => t("tr.pick.auto.END_PINNED", v), SETTLEMENT_MASK: (v) => t("tr.pick.auto.SETTLEMENT_MASK", v),
+  REFUSED: (v) => t("tr.pick.auto.REFUSED", v), NO_TRADES: (v) => t("tr.pick.auto.NO_TRADES", v), EXIT: (v) => t("tr.pick.auto.EXIT", v),
+  TIMEOUT: (v) => t("tr.pick.auto.TIMEOUT", v), MINT_FAILED: (v) => t("tr.pick.auto.MINT_FAILED", v), DATA_STOP: (v) => t("tr.pick.auto.DATA_STOP", v),
+  NO_RECORD: (v) => t("tr.pick.auto.NO_RECORD", v),
+};
+const TR_AUTO_WHY = {
+  LOOKAHEAD: (v) => t("tr.pick.fixWhy.LOOKAHEAD", v), END_PINNED: (v) => t("tr.pick.fixWhy.END_PINNED", v), SETTLEMENT_MASK: (v) => t("tr.pick.fixWhy.SETTLEMENT_MASK", v),
+  REFUSED: (v) => t("tr.pick.fixWhy.REFUSED", v), NO_TRADES: (v) => t("tr.pick.fixWhy.NO_TRADES", v),
+};
+function psAutoPaint(w, r) {
+  const row = w.querySelector(".ps-row"), cb = row.querySelector(".ps-cb"), nm = row.querySelector(".ps-name"), tail = w.querySelector(".ps-tail"), a = r.auto;
+  const hadFocus = tail.contains(document.activeElement);
+  let note = nm.querySelector(".ps-note");
+  if (note) note.remove();
+  tail.textContent = "";
+  cb.disabled = r.locked; row.classList.toggle("is-locked", r.locked);
+  if (!a || a.k === "fund") { cb.removeAttribute("aria-describedby"); w.dataset.k = ""; if (hadFocus) cb.focus(); return; }
+  const block = a.k === "fix" || a.k === "retry" || a.k === "noData";
+  note = trEl("span", "ps-note" + (block ? " is-block" : ""));
+  if (block) { const m = trEl("span", "fault-mark"); note.appendChild(m); }
+  note.append(a.k === "wait" ? t("tr.pick.autoWait") : a.k === "data" ? t("tr.pick.autoData") : a.k === "noData" ? t("tr.pick.autoNoData") : TR_AUTO_NOTE[a.code]());
+  note.id = "ps-why-" + w.dataset.i; note.setAttribute("aria-hidden", "true"); cb.setAttribute("aria-describedby", note.id);
+  nm.appendChild(note);
+  w.dataset.k = a.k + ":" + (a.code || "") + (a.spin ? ":spin" : "");
+  if (a.k === "wait" && a.spin) { const sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); tail.appendChild(sp); }
+  else if (a.k === "fix") tail.appendChild(psFixBtn(r));
+  else if (a.k === "retry") tail.appendChild(psRetryBtn(r));
+  else if (a.k === "noData" && typeof dataGateAction === "function") {
+    let b = null;
+    const g = dataGateAction("event", { btn: () => b });
+    if (g) { b = trEl("button", "btn-quiet ps-rerun", g.label); b.type = "button"; if (g.idle) b.dataset.signin = g.idle;
+      b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); psClose(); g.on(); }); tail.appendChild(b); }
+  }
+  // 焦點在剛被收掉的列尾鈕上(按了〔再跑一次〕、或那一列換態):落回同一列的勾選格,不掉到 BODY
+  if (hadFocus && !tail.contains(document.activeElement)) { const nb = tail.querySelector("button"); (nb || (cb.disabled ? $("ps-cancel") : cb)).focus(); }
+}
+// 〔請 agent 修正〕:收框、帶原因的提示詞填進輸入框、不送出(同〔請 agent 重跑〕trAskFill)
+function psFixBtn(r) {
+  const b = trEl("button", "btn-quiet ps-rerun", t("tr.pick.fix")); b.type = "button"; b.dataset.fk = "fix:" + r.name;
+  b.setAttribute("aria-label", t("tr.pick.fixAria", { name: r.display }));
+  b.addEventListener("click", (e) => {
+    e.preventDefault(); e.stopPropagation(); psClose(); trackFeature("pick_fix_ask");
+    trAskFill(t("tr.pick.fixPrompt", { name: r.display, why: TR_AUTO_WHY[r.auto.code]() }));
+  });
+  return b;
+}
+/* 〔再跑一次〕:送 stats_refresh {names:[name], retry:true}(runtime 忘掉這次失敗、排到最前面),當下就換成「更新績效中」不等 ack;
+   ack 沒說排進去(auto 沒有這支)就退回原樣,附註換成沒排進去那句 */
+function psRetryBtn(r) {
+  const b = trEl("button", "btn-quiet ps-rerun", t("ver.rerunRetry")); b.type = "button"; b.dataset.fk = "retry:" + r.name;
+  b.setAttribute("aria-label", t("tr.pick.retryAria", { name: r.display }));
+  b.addEventListener("click", async (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const S = TR, w = b.closest(".ps-rw"), was = r.auto;
+    trackEvent("pick_auto_retry", { code: trAutoCode(was.code) });
+    S.autoAsk = S.autoAsk || {}; S.autoAsk[r.name] = Date.now();
+    r.auto = { k: "wait", spin: false }; if (w) psAutoPaint(w, r);
+    let res = null;
+    try { res = await S.api.tradeSend("stats_refresh", { names: [r.name], retry: true }); } catch (_) { res = null; }
+    const ok = res && res.ok && res.result && Array.isArray(res.result.auto) && res.result.auto.indexOf(r.name) >= 0;
+    if (ok) return;
+    delete S.autoAsk[r.name];
+    if (!w || !w.isConnected) return;
+    r.auto = was; psAutoPaint(w, r);
+    const n = w.querySelector(".ps-note"); if (n) { n.lastChild.textContent = t("tr.pick.autoRetryFail"); }
+  });
+  return b;
+}
+// 埋點的碼:runtime 的大寫碼轉小寫,SETTLEMENT_MASK 超過 16 字縮成 settle_mask(api desktop_telemetry pick_auto_block／pick_auto_retry)
+function trAutoCode(code) { return code === "SETTLEMENT_MASK" ? "settle_mask" : String(code || "EXIT").toLowerCase(); }
+// 框打開與框開著換態時各記一次(外殼每日去重):有列在等 → pick_auto_wait;有列被擋 → pick_auto_block 帶碼
+function psAutoTrack(rows) {
+  if (rows.some((r) => r.auto && (r.auto.k === "wait" || r.auto.k === "data"))) trackFeature("pick_auto_wait");
+  const seen = new Set();
+  rows.forEach((r) => { const a = r.auto; const c = a && (a.k === "fix" || a.k === "retry") ? a.code : a && a.k === "noData" ? "NO_DATA" : null; if (c && !seen.has(c)) { seen.add(c); trackEvent("pick_auto_block", { code: trAutoCode(c) }); } });
+}
+// 配置用途的列(psOpen 開框、psLive 框開著時重算同一份)
+function psAmountRows(S, names, prefs) {
+  return trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), prefs.flags, trTwdVenueLock(), trTwStockSelf(), trStaleBacktest(trReport()), trAutoFor(S, Date.now()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
+}
+// 這一袋的自動重跑判斷函式;剛按〔再跑一次〕的那支,報告還沒跟上(兩分鐘內)照「更新績效中」畫,不閃回原樣
+const PS_RETRY_HOLD_MS = 120000;
+function trAutoFor(S, nowMs) {
+  const f = trAutoOf((S.st && S.st.report) || null, S.autoSeen, nowMs);
+  if (!f) return null;
+  return (n) => { const a = f(n), at = S.autoAsk && S.autoAsk[n]; return a && a.k === "retry" && at && nowMs - at < PS_RETRY_HOLD_MS ? { k: "wait", spin: false } : a; };
+}
+/* 框開著、輪詢拿到新報告(trPoll):只動自動重跑回測那幾列的附註、列尾、disabled——不重建清單、不動任何勾選、不搶焦點(設計 §行為 1)。
+   跑完或被擋時,框裡的 role=status 念一句;同一輪好幾支跑完只念「N 支績效已更新」 */
+function psLive() {
+  const S = TR;
+  if ($("ps-scrim").hidden || psMode !== "amounts" || S !== TR_BAGS[ENV.cur]) return;
+  const ws = [...$("ps-list").querySelectorAll(".ps-rw[data-auto]")];
+  if (!ws.length || !trAutoFor(S, Date.now())) return;
+  const rows = psAmountRows(S, psNames || [], trPickPrefs(S, typeof SF !== "undefined" ? SF : null)), by = {};
+  rows.forEach((r) => { by[r.name] = r; });
+  const done = [], blocked = [], changed = [];
+  ws.forEach((w) => {
+    const r = by[w.dataset.auto]; if (!r) return;
+    const a = r.auto, k = !a || a.k === "fund" ? "" : a.k + ":" + (a.code || "") + (a.spin ? ":spin" : "");
+    if (k === w.dataset.k) return;
+    const was = w.dataset.k;
+    psAutoPaint(w, r); changed.push(r);
+    if (!k && was) done.push(r.display);
+    else if (a && (a.k === "fix" || a.k === "retry" || a.k === "noData") && !/^(fix|retry|noData):/.test(was)) blocked.push(r.display);
+  });
+  if (changed.length) psAutoTrack(changed);
+  const say = done.length > 1 ? t("tr.pick.liveMany", { n: done.length }) : done.length ? t("tr.pick.liveDone", { name: done[0] }) : blocked.length ? t("tr.pick.liveBlock", { name: blocked[0] }) : "";
+  if (say) { const lv = $("ps-live"); if (lv) { lv.textContent = ""; setTimeout(() => { lv.textContent = say; }, 50); } }
+}
+let psNames = null;   // 開框那一刻表上的名字(psLive 用同一份判「已在表裡」)
 let psLoading = false;
 /* fresh = 呼叫端剛重讀過清單(poAdd 鎖住那條),不再讀一次 */
 // opts.check:優化分頁〔改配置〕來的,預勾優化這組。鎖照配置算(下單鎖只放過已在配置裡的),鎖住的那支勾不上;框頭講改的是配置
@@ -7712,10 +7891,15 @@ async function psOpen(opener, mode, fresh, opts) {
   const cloud = S.env === "cloud", names = mg ? mgMembers() : trNames(), prefs = trPickPrefs(S, typeof SF !== "undefined" ? SF : null);
   // 優化只是試算、不下單:下單才有的鎖(模擬交易的台幣標的、統一只下台指期、舊 lib 的投資組合)不套
   const rows = mg ? trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, true, false, false, prefs.flags)
-    : trPickRows(typeof sfApplyOrder === "function" ? sfApplyOrder(S.list, prefs.order) : S.list, names, (trReport() || {}).can_trade_portfolio === true, trVenueId() === PAPER && !trPaperTwOk(), trTwBroker(trVenueId()), prefs.flags, trTwdVenueLock(), trTwStockSelf(), trStaleBacktest(trReport()));   // 台灣期貨券商(統一、群益)只下台指期:非台指期的列鎖住,已勾的可以取消
+    : psAmountRows(S, names, prefs);
   const dotsUp = envDotsUp(S.env, S.st), now = Date.now();
   rows.forEach((r) => { r.live = dotsUp && envRunDot(r.name, S.st, now, S.just); });
   if (!mg && rows.some((r) => r.note === "stale" || r.note === "staleKeep")) trackFeature("pick_stale");
+  if (!mg) psAutoTrack(rows);
+  psNames = mg ? null : names;
+  let lv = $("ps-live");   // 跑完／被擋時念一句的地方(psLive);框裡只建一次
+  if (!lv) { lv = trEl("div", "sr-only"); lv.id = "ps-live"; lv.setAttribute("role", "status"); lv.setAttribute("aria-live", "polite"); $("ps-modal").appendChild(lv); }
+  lv.textContent = "";
   psFromWhy = !!(opts && opts.check);
   if (psFromWhy) { rows.forEach((r) => { r.checked = !r.locked && opts.check.indexOf(r.name) >= 0; }); $("ps-title").textContent = t("mg.why.pickTitle"); }
   psOpener = opener || null;

@@ -9905,6 +9905,13 @@ msgstr "“{name}”{more}: this exchange doesn’t list its symbol as a stock p
 msgid "tr.staleBacktest.rejected"
 msgstr "“{name}” changed after its last backtest. Rerun it or uncheck it to save."
 
+# 機器會自己重跑回測(can_auto_backtest)時存檔被 STALE_BACKTEST 擋下:還在更新 / 被擋下兩句,句尾不接鈕
+msgid "tr.staleBacktest.running"
+msgstr "“{name}” is still updating its results. Save once it finishes."
+
+msgid "tr.staleBacktest.blocked"
+msgstr "“{name}” was blocked. Uncheck it to save."
+
 # runtime _venue_symbol_refusal(VENUE_SYMBOL):綁的加密交易所沒有這支的下單標的,合約／現貨照原句分兩句。{venue} 是交易所品牌名(runtime 原句的那個),{symbol} 用 wf.listSep 接好(同網頁 workspace_pf_rej_venue_symbol／_spot)
 msgid "tr.venueSymbol.rejected"
 msgstr "“{name}”: {venue} has no tradable contract for {symbol}. Ask the agent to switch to a symbol {venue} lists, or uncheck it in Pick Strategies, then save."
@@ -11536,7 +11543,7 @@ msgid "ho.err.slow"
 msgstr "Saved {at} as {dest}. The backtest is still running after 20 minutes."
 
 msgid "ho.why.REFUSED"
-msgstr "stopped by the look-ahead check"
+msgstr "blocked: it uses future data"
 
 msgid "ho.why.DATA"
 msgstr "couldn’t get the data"
@@ -13658,6 +13665,10 @@ msgstr "Team: action types such as create, approve and remove, never names or am
 msgid "priv.c.feat.20"
 msgstr "Sending a message: how it was sent, e.g. typed, by a button or automatically"
 
+# 0.2.3 選擇策略的自動重跑回測(api desktop_telemetry pick_auto_block／pick_auto_retry 的 code、feature_used 的 pick_auto_wait／pick_fix_ask);只記原因類別,不含策略名
+msgid "priv.c.feat.21"
+msgstr "Pick Strategies: why an automatic backtest update was blocked and Run Again presses, never strategy names"
+
 msgid "tc.name"
 msgstr "TOUCHANCE"
 
@@ -13871,6 +13882,94 @@ msgstr "Ask the agent to rerun"
 # §4 那顆鈕填進輸入框的提示詞({name} = 顯示名)
 msgid "tr.pick.rerunPrompt"
 msgstr "Rerun the backtest for “{name}” without changing the code."
+
+# 自動重跑回測(設計 auto-rebacktest-2026-12-16 七態;spec auto-rebacktest-stale-2026-12-15):排隊、在跑、等對話結束、還沒有紀錄
+msgid "tr.pick.autoWait"
+msgstr "Updating results"
+
+# 資料錯誤還在退避重試(runtime DATA),不是錯誤:灰字、沒有鈕
+msgid "tr.pick.autoData"
+msgstr "No data yet. Retrying automatically"
+
+# 這台電腦沒有資料權限(runtime NO_DATA);列尾是資料權限那顆鈕
+msgid "tr.pick.autoNoData"
+msgstr "No Blave data. Results not updated"
+
+# 被擋的原因(列尾〔請 agent 修正〕或〔再跑一次〕);碼 = runtime auto_backtest.err
+msgid "tr.pick.auto.LOOKAHEAD"
+msgstr "Uses future data. Results unreliable"
+
+msgid "tr.pick.auto.END_PINNED"
+msgstr "END date is fixed. Signals stop there"
+
+msgid "tr.pick.auto.SETTLEMENT_MASK"
+msgstr "Futures roll gaps not masked"
+
+msgid "tr.pick.auto.REFUSED"
+msgstr "Failed the backtest checks"
+
+msgid "tr.pick.auto.NO_TRADES"
+msgstr "No trades in the backtest"
+
+msgid "tr.pick.auto.EXIT"
+msgstr "Backtest hit an error"
+
+msgid "tr.pick.auto.TIMEOUT"
+msgstr "Backtest ran too long"
+
+msgid "tr.pick.auto.MINT_FAILED"
+msgstr "Results didn’t finish updating"
+
+msgid "tr.pick.auto.DATA_STOP"
+msgstr "No data. Results not updated"
+
+# 沒金額、改過程式碼超過 10 分鐘還沒有任何自動回測紀錄
+msgid "tr.pick.auto.NO_RECORD"
+msgstr "Results not updated"
+
+# 〔再跑一次〕送出後主機沒有排進去(ack 沒帶這支)
+msgid "tr.pick.autoRetryFail"
+msgstr "Not queued. Try again"
+
+# 被擋那一列的列尾鈕;Aria 版帶策略名,同框好幾顆時讀屏分得出來
+msgid "tr.pick.fix"
+msgstr "Ask the Agent to Fix"
+
+msgid "tr.pick.fixAria"
+msgstr "Ask the Agent to Fix: {name}"
+
+# 〔再跑一次〕(ver.rerunRetry)的可及名稱
+msgid "tr.pick.retryAria"
+msgstr "Run Again: {name}"
+
+# 〔請 agent 修正〕填進輸入框的提示詞({why} = 下面 fixWhy 其中一句)
+msgid "tr.pick.fixPrompt"
+msgstr "The backtest of “{name}” was blocked: {why}. Fix it, then rerun the backtest."
+
+msgid "tr.pick.fixWhy.LOOKAHEAD"
+msgstr "it uses future data"
+
+msgid "tr.pick.fixWhy.END_PINNED"
+msgstr "the END date is fixed"
+
+msgid "tr.pick.fixWhy.SETTLEMENT_MASK"
+msgstr "futures roll gaps aren’t masked"
+
+msgid "tr.pick.fixWhy.REFUSED"
+msgstr "it failed the backtest checks"
+
+msgid "tr.pick.fixWhy.NO_TRADES"
+msgstr "it made no trades in the backtest period"
+
+# 框開著時那一列跑完或被擋,讀屏念的一句(role=status;畫面不出字)
+msgid "tr.pick.liveDone"
+msgstr "{name}: results updated. You can pick it now."
+
+msgid "tr.pick.liveBlock"
+msgstr "{name} was blocked"
+
+msgid "tr.pick.liveMany"
+msgstr "Results updated for {n} strategies"
 
 # §5 選單列狀態行尾:當日損益(同總覽 tr.ov.day 那個數;{v} = 帶號數字＋幣別)
 msgid "tm.stDayPnl"
