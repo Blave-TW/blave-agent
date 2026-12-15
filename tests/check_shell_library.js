@@ -734,7 +734,7 @@ if (!process.versions.electron) {
       var window = { blave: { libraryReport: (id, lang) => { calls.req.push(id + ":" + lang); return new Promise((res) => wait.push(res)); } } };
       ` + cutFn(src, "libReportLoad"), F);
     const tick = () => new Promise((r) => setTimeout(r, 0));
-    const back = async (rep) => { F.wait.shift()(rep); await tick(); };
+    const back = async (rep) => { const w = F.wait.shift(); if (w) w(rep); await tick(); };   // 沒有在等的請求(該重問卻沒問)就只等一拍,讓斷言講話
     const reset = () => { F.LIB.reports.clear(); F.calls.req.length = 0; F.calls.apply.length = 0; F.wait.length = 0; F.T = 0; };
     const L = { updated_to: "2026-12-13", listed_at: "2026-09-29" }, S = (o) => ({ id: 124, report: Object.assign({}, L, o) }), R = (tag, o) => Object.assign({ tag }, L, o);
     F.detail = 124;
