@@ -723,6 +723,58 @@ if (!process.versions.electron) {
     ok("⑥ 購買框的資料費那一行跟確認框用同一支 libFeeLine", /if \(libFeeLine\(libEnv\(\), LIB\.data \? LIB\.data\.dataAccess : null, libNeeds\(s\)\)\) extra\.appendChild\(libEl\("p", "cf-note", t\("lib\.note\.billed"\)\)\);/.test(cutFn(src, "libBuyBox")));
   })());
 
+  // ── ⑦ 詳情報告的畫面端暫存(desktop-library-report-cache SPEC §4、§5;不起 Electron:libReportLoad 切出來,時間、IPC、套用全是替身)──
+  ASYNC.push((async () => {
+    const MIN = 60 * 1000, fresh = src.match(/^const LIB_REPORT_FRESH_MS = 5 \* 60 \* 1000;/m), acct = mainSrc.match(/^const ACCT_FRESH_MS = 5 \* 60 \* 1000;/m);
+    ok("⑦ 時效常數 LIB_REPORT_FRESH_MS = 5 分鐘,同 main.js ACCT_FRESH_MS", !!fresh && !!acct);
+    const F = { calls: { req: [], apply: [] }, T: 0, wait: [], detail: null };
+    vm.createContext(F);
+    vm.runInContext(`var Date = { now: () => T }, LANG = "zh", LIB_REPORT_FRESH_MS = 5 * 60 * 1000, LIB = { reports: new Map() };
+      var $ = () => ({ hidden: false }), libBag = () => ({ detail }), libReportApply = (rep, s) => calls.apply.push(rep.tag + "@" + s.id);
+      var window = { blave: { libraryReport: (id, lang) => { calls.req.push(id + ":" + lang); return new Promise((res) => wait.push(res)); } } };
+      ` + cutFn(src, "libReportLoad"), F);
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const back = async (rep) => { F.wait.shift()(rep); await tick(); };
+    const reset = () => { F.LIB.reports.clear(); F.calls.req.length = 0; F.calls.apply.length = 0; F.wait.length = 0; F.T = 0; };
+    const L = { updated_to: "2026-12-13", listed_at: "2026-09-29" }, S = (o) => ({ id: 124, report: Object.assign({}, L, o) }), R = (tag, o) => Object.assign({ tag }, L, o);
+    F.detail = 124;
+    // 1. 5 分鐘內再進:不重問,套同一份
+    reset(); F.libReportLoad(S()); await back(R("a")); F.T = 4 * MIN; F.libReportLoad(S()); await tick();
+    const one = { req: F.calls.req.join(), apply: F.calls.apply.join() };
+    ok("⑦ 5 分鐘內第二次:libraryReport 只叫一次、兩次套的都是同一份", one.req === "124:zh" && one.apply === "a@124,a@124", JSON.stringify(one));
+    // 2. 滿 5 分鐘再進:重問,套第二份
+    F.T = 5 * MIN; F.libReportLoad(S()); await tick(); const two0 = F.calls.apply.length; await back(R("b"));
+    const two = { req: F.calls.req.length, before: two0, apply: F.calls.apply.join() };
+    ok("⑦ 滿 5 分鐘再進:libraryReport 叫第二次、回來前不套舊的、回來套第二份", two.req === 2 && two.before === 2 && two.apply === "a@124,a@124,b@124", JSON.stringify(two));
+    // 3. 暫存那份跟清單不一致(清單先換新):不到 5 分鐘也重問;重問回來仍不一致 → 不套
+    const three = [];
+    for (const o of [{ updated_to: "2026-12-14" }, { listed_at: "2026-09-30" }]) {
+      reset(); F.libReportLoad(S()); await back(R("a")); F.T = 1 * MIN; F.libReportLoad(S(o)); await tick(); const req = F.calls.req.length; await back(R("old"));
+      F.T = 2 * MIN; F.libReportLoad(S(o)); await tick(); const req2 = F.calls.req.length; await back(R("new", o));
+      three.push([req, req2, F.calls.apply.join()].join("/"));
+    }
+    ok("⑦ 跟清單的 updated_to / listed_at 不一致:不到 5 分鐘也重問;回來仍不一致不套(圖留 spark),一致了才套", three.join() === "2/3/a@124,new@124,2/3/a@124,new@124", three.join());
+    reset(); F.libReportLoad({ id: 124, report: {} }); await back({ tag: "n", updated_to: null, listed_at: null }); F.libReportLoad({ id: 124, report: {} }); await tick();
+    ok("⑦ 兩邊都沒有這兩欄(舊 api / null vs 沒欄位)算一致:照套、不重問", F.calls.req.length === 1 && F.calls.apply.join() === "n@124,n@124", JSON.stringify(F.calls));
+    // 4. 過期後重問失敗:不套、條目刪掉,不退回過期那份
+    reset(); F.libReportLoad(S()); await back(R("a")); F.T = 6 * MIN; F.libReportLoad(S()); await back(null);
+    const four = { apply: F.calls.apply.join(), has: F.LIB.reports.has(124) };
+    ok("⑦ 第二次回 null:libReportApply 不被叫(不退回過期那份)、條目刪掉", four.apply === "a@124" && !four.has, JSON.stringify(four));
+    // 5. 進行中的不算過期、不重發(時間過多久都一樣)
+    reset(); F.libReportLoad(S()); F.T = 10 * MIN; F.libReportLoad(S()); await tick(); const five = F.calls.req.length; await back(R("a"));
+    ok("⑦ 請求還沒回來再進一次:不發第二個請求;回來後兩次都套", five === 1 && F.calls.apply.join() === "a@124,a@124", JSON.stringify([five, F.calls.apply]));
+    // 時間在回來時記:t=0 發出、4 分才回來、6 分再進 → 才過 2 分,不重問
+    reset(); F.libReportLoad(S()); F.T = 4 * MIN; await back(R("a")); F.T = 6 * MIN; F.libReportLoad(S()); await tick();
+    ok("⑦ 時效從成功回來那刻算,不是發出時(0 分發、4 分回、6 分再進不重問)", F.calls.req.length === 1 && F.LIB.reports.get(124).at === 4 * MIN, JSON.stringify(F.calls.req));
+    // 6. 換語言清掉後,舊請求失敗回來不刪後來的新條目
+    reset(); F.libReportLoad(S()); F.LIB.reports.clear(); F.libReportLoad(S()); const mine = F.LIB.reports.get(124); await back(null);
+    const six = { kept: F.LIB.reports.get(124) === mine }; F.libReportLoad(S()); await tick(); six.req = F.calls.req.length; await back(R("b")); six.apply = F.calls.apply.join();
+    ok("⑦ 舊請求失敗回來:只刪自己那筆,後來放進去的新條目留著、不重發", six.kept && six.req === 2 && six.apply === "b@124,b@124", JSON.stringify(six));
+    // 回來時人已換看別支:不套
+    reset(); F.libReportLoad(S()); F.detail = 72; await back(R("a")); F.detail = 124;
+    ok("⑦ 回來時已換看別支:不套", F.calls.apply.length === 0, JSON.stringify(F.calls.apply));
+  })());
+
   // ── ④ 交給 Electron ──
   Promise.all(ASYNC).catch((e) => ok("非同步段落丟例外", false, e && e.stack)).then(() => {
     const bin = GATE.bin(SHELL, "④");
