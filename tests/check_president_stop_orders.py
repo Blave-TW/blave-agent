@@ -8,7 +8,7 @@ and the real login gate (only the broker session is faked; World: check_capital_
      worker's session outlives an order's failed login): a flipped signal sends nothing, closes
      included, no login, no HALT however many rounds; agent scripts are refused too. Confirmed
      login: the book converges to the current target once, and stays there. Worker gone with no
-     stop: the stale read HALTs on the third round (that P1 already speaks).
+     stop: the stale snapshot skips the round, never a HALT (the outage clock speaks at 30 min).
   N  venue_login_blocked: one event per stop, class and held rows only (never the broker's text),
      not for the user's own 「確認登入」, not again on a later STOPPED; an append that failed, or a stop
      file from before this notice, is sent from the reconciler's round, once, past the writer's minute.
@@ -153,8 +153,8 @@ check(w.rows == {"TXFK6": -2} and len(w.sent) == 3,
 w.signal(1)
 skew[0] += 400
 results = [round_() for _ in range(3)]
-check(all(not r[1] for r in results) and guard.halted(),
-      "worker gone with no stop file: nothing sent, the stale read HALTs on the third round", results)
+check(all(r[0] == "skipped" and not r[1] for r in results) and not guard.halted(),
+      "worker gone with no stop file: nothing sent, the stale snapshot is a skipped round, never a HALT (Wei 12-15)", results)
 guard.clear_halt("test")
 
 # ── N ────────────────────────────────────────────────────────────────────────

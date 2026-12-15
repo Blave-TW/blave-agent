@@ -375,8 +375,9 @@ for _ in range(4):
         rec._get_positions_guarded(now=CLOCKS[0].timestamp())
     except Exception:  # noqa: BLE001
         pass
-check(HALTS and HALTS[0].startswith("3 consecutive"), "a real failed read (no `waiting`) still counts and HALTs on the third — only the planned gap is skipped",
-      HALTS)
+check(not HALTS and rec._consecutive_failures == 4 and rec._outage["since"] is not None,
+      "a real failed read (no `waiting`) still counts and runs the outage clock, and never HALTs (Wei 12-15) — only the "
+      "planned gap is skipped", (HALTS, rec._consecutive_failures))
 
 print("\ncheck_president_login_drop: " + ("PASS" if not fails else f"FAILED ({fails})"))
 sys.exit(1 if fails else 0)

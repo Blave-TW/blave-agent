@@ -113,11 +113,12 @@ skew[0] += 120
 round_()
 check(len(EMITS) == 1, "N: no second notice for the same block from the reconciler's retry", EMITS)
 
-# the user re-entered the password (runtime clears the block): the old path is back, and a real
-# outage still HALTs on the third round
+# the user re-entered the password (runtime clears the block): the old path is back — a real failed read
+# is counted again and fails the round, and never HALTs (Wei 12-15, spec desktop-halt-silent §4-1)
 cv.clear_block("A1", "trade-pw")
 results = [round_() for _ in range(3)]
-check(guard.halted(), "O: no block, ok=false three rounds: HALT as before (a real outage still speaks)", results)
+check(not guard.halted() and rec._consecutive_failures == 3 and all(r[0].startswith("RuntimeError") and not r[1] for r in results),
+      "O: no block, ok=false three rounds: counted failures, nothing sent, no HALT (the outage clock speaks at 30 min)", results)
 guard.clear_halt("test")
 rec._consecutive_failures = 0
 
