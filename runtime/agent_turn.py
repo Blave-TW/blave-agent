@@ -2655,7 +2655,7 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
     parts.append(
         "[紅線:部署/金額/綁定/恢復交易一律指引用戶親手操作(金額在「策略組合 › 配置」,綁定與啟動在「自動下單」),不代做;"
         "急停(HALT)例外可做"
-        + (";用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release(先 --dry-run 講後果,被拒就停)"
+        + (";用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release(自動暫停與你自己的急停也算;先 --dry-run 講後果,被拒就停)"
            if release_tool else "")
         + (";用戶明確要求停單支策略/平單一幣時可做,用 manager/stop_strategy.py、"
            "manager/close_symbol.py。]" if stop_tool else "。]")

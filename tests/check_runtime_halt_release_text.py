@@ -78,7 +78,8 @@ rm("state/reconciler_stopped.json")
 agent_turn.WORKSPACE = WS
 anchor = lambda: next(l for l in agent_turn.build_prompt("", [], "hi").split("\n") if l.startswith("[紅線:部署"))  # noqa: E731
 a = anchor()
-check("lib.halt_release" in a and "--dry-run" in a and "被拒就停" in a and "急停(HALT)例外可做" in a,
+check("lib.halt_release" in a and "--dry-run" in a and "被拒就停" in a and "急停(HALT)例外可做" in a
+      and "自動暫停與你自己的急停也算" in a,
       "A1 the anchor names the release, dry run first, stop when refused", a)
 rm(RELEASE)
 a = anchor()
