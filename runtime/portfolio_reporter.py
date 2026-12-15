@@ -2971,6 +2971,10 @@ def build_report(reporter=None):
         # strategies whose code changed after their last successful backtest (the save refuses to
         # fund them, STALE_BACKTEST): the picker marks them before the save. Absent = old runtime
         "stale_backtest": stale_backtests(),
+        # the runtime re-backtests an unfunded stale strategy by itself (command_listener._auto_bt_*):
+        # the picker reads auto_backtest for why a row cannot be ticked yet. Absent = old runtime
+        "can_auto_backtest": True,
+        "auto_backtest": auto_backtests(stale_backtests()),   # cached: two stats per strategy
         # downtime pause (lib/downtime.py): a stop that crossed a bar close
         # froze every live strategy; the exit is the whole-machine start
         # (resume / resume_wait), which ends every pause. `downtime_pause` is
@@ -3228,6 +3232,46 @@ def _workspace_can_wait_reduce():
 
 
 _STALE_CACHE = {}
+AUTO_BT_FILE = "auto_bt.json"   # = command_listener.AUTO_BT_FILE
+AUTO_BT_STATUSES = ("queued", "waiting", "running", "failed")
+AUTO_BT_ERRS = ("LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK", "REFUSED", "NO_TRADES", "DATA_STOP",
+                "TIMEOUT", "EXIT", "MINT_FAILED", "DATA", "NO_DATA")   # = command_listener.AUTO_BT_ERRS
+AUTO_BT_WHY = ("signed_out", "no_card", "no_balance", "no_plan", "plan_failed", "unknown", "relogin")   # = command_listener._DATA_ACCESS_VALUES
+
+
+def auto_backtests(stale):
+    """{name: {status, at, err?, why?, est_s?}} for the `stale` names whose automatic re-backtest
+    record (strategies/<name>/auto_bt.json, command_listener) is about the file as it is now (its
+    raw hash): an edit since makes the record moot until the watcher writes a new one. `err` only
+    when failed, from AUTO_BT_ERRS (else EXIT); `why` only with NO_DATA; `est_s` = the strategy's
+    last measured run (.perf_cost.json) while it waits or runs. Gone on success."""
+    import strategy_reporter as sr
+    import refresh_capacity
+    out = {}
+    for name in stale:
+        sdir = os.path.join(WORKSPACE, "strategies", name)
+        try:
+            doc = atomic_file.load_json(os.path.join(sdir, AUTO_BT_FILE), encoding="utf-8")
+            with open(os.path.join(sdir, "strategy.py"), "rb") as f:
+                h = sr.raw_code_hash(f.read())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict) or doc.get("hash") != h:
+            continue
+        status, at = doc.get("status"), doc.get("at")
+        if status not in AUTO_BT_STATUSES or isinstance(at, bool) or not isinstance(at, int):
+            continue
+        row = {"status": status, "at": at}
+        if status == "failed":
+            row["err"] = doc.get("err") if doc.get("err") in AUTO_BT_ERRS else "EXIT"
+            if row["err"] == "NO_DATA" and doc.get("why") in AUTO_BT_WHY:
+                row["why"] = doc["why"]
+        else:
+            est = refresh_capacity.last_seconds(sdir)
+            if est:
+                row["est_s"] = max(1, int(round(est)))
+        out[name] = row
+    return out
 
 
 def stale_backtests():
