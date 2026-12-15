@@ -206,7 +206,8 @@ def _submit_futures(fields, client_tag, timeout, book_months=None):
         raise guard.Halted(
             f"state/HALT is set ({guard.halt_info()}) — entry order for {fields['symbol']} refused "
             f"before reaching 永豐. Only the user resumes trading "
-            f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+            f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
     if fields["intent"] == "entry":
         hold = tw_clock.entry_hold() if tw_clock else {"why": "clock", "skew": float("nan")}
         if hold is not None:

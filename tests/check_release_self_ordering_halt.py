@@ -141,10 +141,11 @@ refused_cleanly("A6 the UI mirror's amount wins over a 0 in portfolio_config.jso
 # ── B: automatic pauses ──────────────────────────────────────────────────────
 case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"})
 refused_cleanly("B1 the reconciler's pause", "automatic pause")
-case(halt={"ts": "t", "reason": "exchange unbound (binance)", "source": "web"})
-refused_cleanly("B2 the unbind's pause (source web, written by the machine)", "automatic pause")
-case(halt={"ts": "t", "reason": "venue rebind (paper evicted)", "source": "web"})
-refused_cleanly("B3 a rebind's pause", "automatic pause")
+case(halt={"ts": "t", "reason": "close binance__a2: .env unreadable — the whole machine is paused, nothing closed",
+           "source": "web"})
+refused_cleanly("B2 a close press that fell back to the whole machine (.env unreadable)", "automatic pause")
+case(halt={"ts": "t", "reason": "emergency: failed orders x5", "source": "agent"})
+refused_cleanly("B3 the agent's own emergency stop (source agent, Wei 12-15)", "agent's own emergency stop")
 case(halt={**USER_HALT, "unexplained": [{"park_id": "p1"}]})
 refused_cleanly("B4 the user's pause with an order of unknown outcome on it", "unexplained")
 case(halt={"ts": "t", "reason": "orders.jsonl write failed", "source": "portfolio"})
@@ -153,8 +154,39 @@ case(halt="{not json")
 refused_cleanly("B6 an unreadable HALT", "cannot be read")
 case(halt={"ts": "t", "reason": "reconciler hung 3 times", "source": "hang_watch"})
 refused_cleanly("B7 hang watch", "automatic pause")
-case(halt={"ts": "t", "reason": "close all positions", "source": "flatten"})
-refused_cleanly("B8 a close-all", "automatic pause")
+case(halt={"ts": "t", "reason": "close all positions", "source": "flatten"},
+     files={"state/last_flatten.json": {"close_id": None, "done_at": None, "unconfirmed": []}})
+refused_cleanly("B8 a close-all still closing (done_at None)", "still closing")
+case(halt={"ts": "t", "reason": "close all positions", "source": "web", "close_id": "ca1", "closing": True},
+     files={"state/last_flatten.json": {"close_id": "ca1", "done_at": 5.0, "unconfirmed": ["BTCUSDT"]}})
+refused_cleanly("B8b a close-all that left closes of unknown outcome", "outcome is unknown")
+case(halt={"ts": "t", "reason": "close all positions", "source": "web", "close_id": "ca2", "closing": True})
+refused_cleanly("B8c a close-all whose outcome is not in yet", "not reported")
+case(files={"state/workspace_update_job.json": {"pid": 123, "started_at": time.time()}})
+refused_cleanly("B20 a workspace update running (job)", "updating")
+case(files={"state/execution/hold": ""})
+refused_cleanly("B21 a workspace update swapping files (execution/hold)", "updating")
+case(files={"state/unbind_after_close.json": {"env": [], "venue": "binance"}})
+refused_cleanly("B22 a close-then-unbind closing positions", "close-then-unbind")
+case(files={"state/unbind_after_close.json": {"env": [], "account": "binance__a2"}})
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B22b an account's close-then-unbind holds only that account ({why})")
+case(files={"state/workspace_update_job.json": {"pid": 123, "started_at": time.time() - 7200}})
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B20b a job file from a run long dead does not hold ({why})")
+
+# ── W: the pauses the user caused that Wei opened (12-15), still only with no amount and an empty book ──
+for label, halt in (("W1 an unbind's pause", {"ts": "t", "reason": "exchange unbound (binance)", "source": "web"}),
+                    ("W2 a rebind's pause", {"ts": "t", "reason": "venue rebind (paper evicted)", "source": "web"}),
+                    ("W3 暫停並關閉部位, no closing field (M7)", {"ts": "t", "reason": "close all positions", "source": "web"}),
+                    ("W4 flatten's own close-all", {"ts": "t", "reason": "close all positions", "source": "flatten"}),
+                    ("W5 a close-all that finished", {"ts": "t", "reason": "close all positions", "source": "web",
+                                                      "close_id": "ca9", "closing": True})):
+    case(halt=halt, files={"state/last_flatten.json": {"close_id": "ca9", "done_at": 9.0, "unconfirmed": []}})
+    out, why = attempt()
+    check(out and out["released"] == ["halt"], f"{label}: released ({why})")
+case(halt={"ts": "t", "reason": "exchange unbound (binance)", "source": "web"}, amounts={"btc_trend": 100})
+refused_cleanly("W6 an unbind's pause with an amount still set", "btc_trend")
 case(files={"state/venue_account.json": {"pending": {"venue": "binance"}}})
 refused_cleanly("B9 an account change waiting to be confirmed", "waiting to be confirmed")
 case(files={"state/venue_account.json": {"bind_reset": {"venue": "binance", "acked": False}}})
@@ -296,6 +328,67 @@ guard.audit = real_audit
 check(out is None and "could not be written" in (why or "") and os.path.exists("state/HALT"),
       f"G1 the audit line cannot be written → refused, HALT kept ({why})")
 
+# ── T: the pause changes between the checks and the release (M6) ──────────────
+case()
+real_audit = guard.audit
+
+
+def swap_on_request(event, **f):
+    if event == "halt_release_requested":   # a reconciler trips its own pause right now
+        write("state/HALT", {"ts": "t2", "reason": "key rejected", "source": "reconciler"})
+    return real_audit(event, **f)
+
+
+guard.audit = swap_on_request
+out, why = attempt()
+guard.audit = real_audit
+check(out is None and "changed while it was being checked" in (why or "")
+      and json.load(open("state/HALT")).get("source") == "reconciler",
+      f"T1 a pause set between the check and the release is re-read and kept ({why})")
+
+# ── F: a file that cannot be changed mid-release ──────────────────────────────
+import contextlib  # noqa: E402
+import io  # noqa: E402
+case()
+os.chmod("state", 0o555)
+out, why = attempt()
+os.chmod("state", 0o755)
+check(out is None and "already lifted: nothing" in (why or "") and os.path.exists("state/HALT")
+      and any(e["event"] == "halt_release_failed" for e in events()),
+      f"F1 the HALT cannot be removed: a refusal that says what was lifted, audited halt_release_failed ({why})")
+real_release = halt_release.release_self_ordering_halt
+
+
+def disk_gone():
+    raise OSError(28, "No space left on device")
+
+
+halt_release.release_self_ordering_halt = disk_gone
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    rc = halt_release.main([])
+halt_release.release_self_ordering_halt = real_release
+check(rc == 1 and buf.getvalue().startswith("REFUSED: ") and halt_release.REFUSED_TAIL in buf.getvalue(),
+      f"F2 any OSError reaching the CLI is one REFUSED line ({buf.getvalue().strip()[:80]})")
+
+# ── L: a long audit log (no size cap) ────────────────────────────────────────
+case()
+line = (json.dumps({"ts": "2026-12-15T01:00:00+00:00", "event": "order_denied_halt", "symbol": "ETHUSDT",
+                    "intent": "entry", "pad": "x" * 400}) + "\n").encode()
+with open(guard.AUDIT_PATH, "ab") as f:
+    f.write(line * ((33 << 20) // len(line) + 1))
+check(os.path.getsize(guard.AUDIT_PATH) > 33 << 20, "L1 the audit log is over 32 MB after the user's pause")
+t0 = time.time()
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"L1 the user's pause is still found past 32 MB of refused orders ({why})")
+check(time.time() - t0 < 30, f"L1 …in reasonable time ({time.time() - t0:.1f}s)")
+case(halt=None)
+guard.trip_halt("binance: API key rejected", "reconciler")
+guard.trip_halt("user request", "web")
+with open(guard.AUDIT_PATH, "ab") as f:
+    f.write(line * ((33 << 20) // len(line) + 1))
+refused_cleanly("L2 an automatic pause under the user's, 33 MB further back", "earlier automatic pause")
+
 # ── H: an account the user paused ────────────────────────────────────────────
 case(files={"state/accounts/binance__a2/HALT": {"ts": "t", "reason": "user request", "source": "web"},
             "state/accounts/binance__a2/USER_PAUSE": "",
@@ -355,8 +448,37 @@ check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and "btc_trend" in 
       f"CLI1 refused: exit 1, REFUSED: <reasons>, HALT kept ({r.stdout.strip()[:80]} {r.stderr.strip()[-80:]})")
 case()
 r = _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env)
-check(r.returncode == 0 and json.loads(r.stdout.strip().splitlines()[-1]) == {"released": ["halt"], "account_pauses_kept": []}
+last = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+check(r.returncode == 0 and last.startswith("RELEASED: ")
+      and json.loads(last[len("RELEASED: "):]) == {"released": ["halt"], "account_pauses_kept": []}
       and not os.path.exists("state/HALT"), f"CLI2 released: exit 0, the result as JSON ({r.stdout.strip()[-80:]})")
+check("Tell the user this reason and stop; never edit anything under state/ to get past it." in
+      _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env).stdout,
+      "CLI3 every REFUSED line ends with the fixed stop sentence")
+case(files={"state/deployments.json": {"reconciler": {"type": "daemon"}, "my_grid_bot": {"type": "cron"},
+                                       "eth_monitor": {"type": "daemon"}, "btc_trend": {"type": "schedule"},
+                                       "capital_worker": {"type": "daemon"}}})
+guard.audit("order_denied_halt", symbol="ETHUSDT", intent="entry")
+guard.audit("order_denied_halt", symbol="ETHUSDT", intent="entry")
+r = _real_run([sys.executable, "-m", "lib.halt_release", "--dry-run"], capture_output=True, text=True, env=env)
+line = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
+pv = json.loads(line.split(": ", 1)[1]) if line.startswith("WOULD RELEASE") else {}
+check(r.returncode == 0 and os.path.exists("state/HALT")
+      and [x["name"] for x in pv.get("programs", [])] == ["eth_monitor", "my_grid_bot"]
+      and pv.get("refused_orders_since_pause") == {"ETHUSDT": 2} and pv.get("would_release") == ["halt"]
+      and "without another 啟動下單" in pv.get("also", ""),
+      f"CLI4 --dry-run lists the programs that order again (not Blave's own), what was refused, changes nothing ({line[:160]})")
+check(not any(e["event"].startswith("halt_release") for e in events()), "CLI4 a dry run writes no release line")
+case(amounts={"btc_trend": 5})
+r = _real_run([sys.executable, "-m", "lib.halt_release", "--dry-run"], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and os.path.exists("state/HALT"),
+      f"CLI5 --dry-run refuses the same way ({r.stdout.strip()[:80]})")
+case()
+os.chmod("state", 0o555)   # the HALT cannot be removed: one REFUSED line, never a traceback
+r = _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env)
+os.chmod("state", 0o755)
+check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and "Traceback" not in r.stdout + r.stderr,
+      f"CLI6 an OSError mid-release is one REFUSED line ({r.stdout.strip()[:100]} {r.stderr.strip()[-100:]})")
 
 # ── K: the rule text ─────────────────────────────────────────────────────────
 os.chdir(BASE)
@@ -368,11 +490,13 @@ def read(*p):
 
 agents = read("AGENTS.md")
 kill = agents[agents.index("## Kill Switch"):agents.index("\n## ", agents.index("## Kill Switch") + 1)]
-check("Never clear it (`clear_halt`), even when the user asks" in kill and "python3 -m lib.halt_release" in kill
-      and "explicitly" in kill,
+check("Never clear it (`clear_halt`), even when the user asks" in kill and "python3 -m lib.halt_release --dry-run" in kill
+      and "explicitly" in kill and "orders again" in kill and "without 啟動下單" in kill
+      and "Audit (what was really sent): `state/audit.jsonl`" in kill,
       "K1 AGENTS.md › Kill Switch: still never clear_halt, the one exception named with its function")
 red_line = [l for l in agents.splitlines() if l.startswith("**Deployment redline")]
-check(len(red_line) == 1 and "never by you, even when asked" in red_line[0] and "Kill Switch" in red_line[0],
+check(len(red_line) == 1 and "never by you, even when asked" in red_line[0] and "Kill Switch" in red_line[0]
+      and "trip yourself (source `'agent'`)" in red_line[0],
       "K2 AGENTS.md › Deployment redline: still the user's hands, points at the Kill Switch exception")
 libmd = read("references", "lib.md")
 check("python3 -m lib.halt_release" in libmd and "HaltReleaseRefused" in libmd,

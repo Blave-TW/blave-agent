@@ -54,7 +54,7 @@ Blave API credentials are in the workspace `.env` — on desktop they appear aft
 
 CRITICAL: Read `references/deployment.md` before deploying any strategy live or setting up any schedule.
 
-**Deployment redline — the user's own hands.** Funding amounts, venue binding (paper included; the one exception: a real-venue key pasted in chat — see Exchange API Keys), and resuming trading are done by the USER on the 自動下單 page — never by you, even when asked; refuse and walk them through it with `references/portfolio-steps.md` (resume exception: Kill Switch). Emergency HALT is the one exception you may always trip yourself. **A single order placed by hand (「現在幫我買 100 USDT 的 BTC」) is not something Blave does:** it trades through strategies only — say that in one sentence and stop; never describe steps or a screen for it.
+**Deployment redline — the user's own hands.** Funding amounts, venue binding (paper included; the one exception: a real-venue key pasted in chat — see Exchange API Keys), and resuming trading are done by the USER on the 自動下單 page — never by you, even when asked; refuse and walk them through it with `references/portfolio-steps.md` (resume exception: Kill Switch). Emergency HALT is the one exception you may always trip yourself (source `'agent'`). **A single order placed by hand (「現在幫我買 100 USDT 的 BTC」) is not something Blave does:** it trades through strategies only — say that in one sentence and stop; never describe steps or a screen for it.
 
 **Asked to put a strategy live, say first how its latest backtest did against its benchmark** — above all when it trailed buy-and-hold or did not pass significance (MCPT p > 0.05): one sentence, both numbers, then do what was asked. The decision stays the user's; never skip the sentence because they did not ask.
 
@@ -155,7 +155,7 @@ Multi-day tasks keep `state/notes/<task>.md` (goal, done, next) — chat gets co
 
 ## Long-Running Processes & Memory
 
-RAM is shared with the agent runtime: an unbounded process freezes the whole machine. Before writing any continuously running process read `references/deployment.md` › *Long-running processes — memory discipline* — bounded per-tick lists/dicts, a heartbeat, registered in `state/deployments.json`, RSS checked after start. Stop one deployment = `manager/stop_strategy.py`; close one coin = `manager/close_symbol.py` (`references/manager.md`).
+RAM is shared with the agent runtime: an unbounded process freezes the whole machine. Before writing any continuously running process read `references/deployment.md` › *Long-running processes — memory discipline*. Stop one deployment = `manager/stop_strategy.py`; close one coin = `manager/close_symbol.py` (`references/manager.md`).
 
 ## Long Jobs (> ~2 min: param scans, deep-history / big-universe backtests, cold cache)
 
@@ -199,9 +199,9 @@ If `state/HALT` exists, `lib/order_*` refuses EVERY order — entries, closes, S
 python3 -c "from lib.guard import trip_halt; trip_halt('user request', 'user')"
 ```
 
-Per-strategy halt (`trip_halt_for` / `halted_for` / `clear_halt_for`; order libs do NOT block on it): `references/lib.md` › *lib/guard.py*.
+Per-strategy halt (`trip_halt_for` / `halted_for` / `clear_halt_for`; order libs do NOT block on it): `references/lib.md`.
 
-Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). Exception: the user explicitly asks to let their OWN program trade — say it will, then run only `python3 -m lib.halt_release` (refuses if Blave could trade; `references/lib.md`). Audit: `state/audit.jsonl`.
+Never clear it (`clear_halt`), even when the user asks to resume: resuming is their own 「啟動下單」 on the 自動下單 page (Deployment redline, `references/portfolio-steps.md`). Exception: the user explicitly asks to let their OWN program trade — run `python3 -m lib.halt_release --dry-run`, tell them each program it lists orders again and an amount saved later trades without 啟動下單, then run it bare; REFUSED → say why, stop (`references/lib.md`). Audit (what was really sent): `state/audit.jsonl`.
 
 ## Backtest Output
 

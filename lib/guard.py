@@ -406,7 +406,8 @@ def _check_halt_freeze(intent, fields):
         f"{intent} order for {_order_label(fields)} refused before reaching the venue. "
         f"Closing while paused is the user's explicit close (暫停並關閉部位, or "
         f"closing that one symbol). Only the user resumes trading "
-        f"(啟動下單 on the 自動下單 page); never clear the halt for them.")
+        f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+        f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
 
 
 def protection_halted_text(symbol, direction, wanted, placed, after_entry):
@@ -514,7 +515,8 @@ def _check_owner_halt(owner, venue, intent, fields):
         f"account {owner} is paused ({account_halt_path(owner)}) — no order of any kind is sent with its "
         f"key until the user starts it again. {intent} order for {_order_label(fields)} refused before "
         f"reaching the venue. Only the user resumes trading (啟動下單 on the 自動下單 page); "
-        f"never clear the halt for them.")
+        f"never clear the halt for them. "
+        f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
 
 
 def _check_key_account(venue, env, intent, fields):

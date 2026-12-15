@@ -254,7 +254,8 @@ def _request(method, path, env, body=None, query="", retries=3):
                 f"{fields.get('contract') or fields.get('currency_pair')} refused "
                 f"before reaching the exchange. Trading is paused: only cancels go "
                 f"out. Only the user resumes trading "
-                f"(啟動下單 on the 自動下單 page); never clear the halt for them."
+                f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+                f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch)."
             )
         guard.audit("order_attempt", **fields)
         placing = method == "POST" and path in _PLACING_PATHS

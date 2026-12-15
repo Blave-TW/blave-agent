@@ -59,7 +59,7 @@ CLASSES = [
               r"|state/bar_wait/?|state/iterate|state/preferences\.md|state/reply_lang|state/timezone"
               r"|state/transfer_in|state/version_events\.jsonl|state/watcher_heartbeat|state/data_access\.json"
               r"|state/clock_skew\.json|state/error_reports\.jsonl|manager/proposal\.json|manager/mgmt_progress\.json"
-              r"|manager/ledger_migration\.json|state/contract_rollover\.json"),
+              r"|manager/ledger_migration\.json|state/contract_rollover\.json|state/unbind_after_close\.json"),
     (ONE_VENUE, r"state/(capital|president|sinopac|touchance)_[A-Za-z0-9_.]+|state/heartbeat/sinopac_worker"
                 r"|state/sinopac_orders|state/president_logs"
                 r"|state/paper_[a-z_]+\.(json|lock)|state/local_(daemon|reconciler)\.(lock|pid)|state/reconciler\.log"),

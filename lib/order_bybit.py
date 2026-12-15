@@ -222,7 +222,8 @@ def _request(env, method, path, params=None, body=None, retries=3):
             f"{fields.get('symbol')} refused before reaching the exchange. "
             f"Trading is paused: only cancels go out (closes on the user's explicit "
             f"close only). Only the user resumes trading "
-            f"(啟動下單 on the 自動下單 page); never clear the halt for them."
+            f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+            f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch)."
         )
     guard.audit("order_attempt", **fields)
     b = body or {}
