@@ -8,8 +8,6 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **`self_ordering` 回報欄位不做(Wei 12-15 裁示 8)**:這一輪原本要在 portfolio 回報加 `self_ordering`(機器上有沒有自己下單的策略程式),給頁首決定〔解除暫停〕出不出;裁示 8 頁首拿掉〔解除暫停〕之後沒有人用,還沒發版就整段拿掉,回報形狀跟 1.1.192 一樣。web 讀這欄的那段讀到沒有這欄 = 照舊(null)。
-
 ## 1.1.192 — 2026-12-14
 
 - **只出 runtime(多帳戶 C 的 listener 段與台灣券商並存的 runtime 一半;lib／manager 那一半在 `int/multi-account-c`,這版 promote、全機隊換上之後才推)**:配現在 main 的 lib(沒有 `lib/accounts.py`)這版照單帳戶跑——指令層宣告 `ACCOUNTS_CAPS`,Linux 雲端的 `web_bridge` 會寫 `state/runtime_caps.json`,但現在 main 的 `start_reconciler.sh` 不讀它(只有單帳戶迴圈),回報的 `caps` 也只在 lib 宣告 `ACCOUNTS_VERSION` 時才帶,所以看門狗照舊只起一支、web 不出〔新增帳戶〕;lib 那一半到的時候握手檔已經在,不會有換版空窗;`account_reader` 遇到 `lib/accounts` 不存在只讀原本那個帳戶;listener 判多帳戶只讀檔(清單、`.env`、分配),都沒有就是單帳戶。單帳戶主機上舊形狀的指令照舊;帶 account 的指令:`credentials {account:"new"}` 回 `UPDATE_WORKSPACE`(lib 沒有帳戶),`credentials_remove`／`close_then_unbind {account}` 與 `resume {accounts}` 回 `NOT_MULTI_ACCOUNT`,`close_all {別的 id}` 回 `NO_ACCOUNT`,`halt`／`close_all {它自己的 id}` 照整機的做。`.env` 讀不到時,`amounts`、`resume`、`resume_wait`、`sinopac_pfx` 改成拒收(fail-closed),停單類(`halt`、`close_all`)照舊拉整機暫停。單帳戶機器的回報除了 `reported_at` 與 `runtime_version`(版號本身)逐位元組不變(切版時量過);測試 `tests/check_runtime_single_account.py`(新,舊 lib 配這版的指令序列:幣安單帳戶,以及永豐 legacy——固定名 `sinopac_*`、不帶 account 的 `sinopac_pfx` 照舊綁)。下面幾條是這批的全部內容,lib 那一半到了才全部生效。

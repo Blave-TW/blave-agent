@@ -211,7 +211,7 @@ const START_PAIRS = { "tr.start": "workspace_pf_start", "tr.opt.legend": "worksp
   "tr.deferTxfCancel": "workspace_pf_defer_txf_cancel",   // 稽核 0153 Y2:延後的台指期平倉會被啟動取消(zh 是 Wei 核准原文)
   "tr.closeAllWarn2Z": "workspace_pf_close_all_warn2_z",   // 停止框後果句沒有策略設金額那一版(稽核 release-0154 S1)
   // 0.1.58 補齊排第一(spec 0158-catchup-intro §1.6):讀過帳沒有單、按下時單變了
-  "tr.opt.catchNone": "workspace_pf_opt_catch_none", "tr.opt.catchChanged": "workspace_pf_opt_catch_changed",
+  "tr.opt.catchNoneNow": "workspace_pf_opt_catch_none", "tr.opt.catchChanged": "workspace_pf_opt_catch_changed",
   // 單那一行「會」只寫第一筆(設計稽核 0158 S3)
   "tr.opt.catchWill": "workspace_pf_catch_will", "tr.opt.catchWillMore": "workspace_pf_catch_will_more",
   // 讀到帳之前補齊停用的原因(Wei 裁定稽核 0158 R1)
@@ -1202,12 +1202,16 @@ for (const lang of ["zh", "en"]) {
   const EVS = ["unbind_keep", "unbind_close", "unbind_retry"];
   const miss = EVS.filter((e) => tradeSrc.indexOf('"' + e + '"') === -1 || web.indexOf('"' + e + '"') === -1);
   ok("解除綁定埋點事件名兩邊同一組(" + EVS.join("／") + ")", miss.length === 0 && web.indexOf("unbind_close_retry") === -1, miss.join(", "));
-  // ④ 期間(平倉後解除還在跑)兩邊頁首都停用〔啟動下單〕〔解除暫停〕,原因同一句 runLine(close-then-unbind 第五輪 S2)
-  const dGate = (tradeSrc.match(/ubRun \? t\("tr\.ub\.runLine"\)/g) || []).length >= 2;
+  // ④ 期間(平倉後解除還在跑)兩邊頁首都停用〔啟動下單〕,原因同一句 runLine(close-then-unbind 第五輪 S2);
+  // 頁首不出〔解除暫停〕(Wei 12-15 裁示 8):兩邊都沒有那顆鈕,也就沒有它要停用
+  const dGate = /if \(ubRun\) b\.disabled = true;/.test(tradeSrc) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test(tradeSrc);
+  const dNoRel = !/tr-go-rel|trPaintGoRel|trAskRelease/.test(tradeSrc) && !/"tr\.release"/.test(tradeSrc);
   const wFn = /function pfUbGateExec\(node\) \{[\s\S]*?\n        \}/.exec(web);
-  const wGate = !!wFn && /I18N\.pfStart/.test(wFn[0]) && /I18N\.pfRelease\b/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
+  const wGate = !!wFn && /const gated = \[I18N\.pfStart\];/.test(wFn[0]) && /b\.disabled = true;\s*b\.title = I18N\.ubRunLine;/.test(wFn[0]) &&
     /if \(ctrl && pfUbClosing\(\)\) pfUbGateExec\(ctrl\);/.test(web);
-  ok("平倉後解除進行中:兩邊頁首〔啟動下單〕〔解除暫停〕都停用、原因 runLine", dGate && wGate, "電腦版 " + dGate + " / 網頁 " + wGate);
+  const wNoRel = !/I18N\.pfRelease\b/.test(web);
+  ok("平倉後解除進行中:兩邊頁首〔啟動下單〕都停用、原因 runLine;兩邊都沒有〔解除暫停〕", dGate && wGate && dNoRel && wNoRel,
+    "電腦版停用 " + dGate + "、沒有解除暫停 " + dNoRel + " / 網頁停用 " + wGate + "、沒有解除暫停 " + wNoRel);
   // 關框之後才停住(設計稽核 S3):兩邊在〔解除綁定〕下方都有一行 failTitleN,點了開回平倉失敗那一態
   ok("解除綁定停住時,頁面在〔解除綁定〕下方有「平倉沒有完成」那一行、點了開回 ⑤(兩邊都有)",
     /trEl\("p", "pf-note ub-held"\)[^\n]*t\("tr\.ub\.failTitleN"\)[\s\S]{0,200}addEventListener\("click", \(\) => trUnbind\(a\)\)/.test(tradeSrc)

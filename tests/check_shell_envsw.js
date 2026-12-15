@@ -300,7 +300,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // 等的過程中主機停機:人要看到的是「它停了」,不是「我按的那個不知道怎樣」
   ok("trPendingCheck:雲端停機 → 直接清過場、不出「結果不明」;收斂了就把 request_id 一起清掉",
     /if \(cloud && envCloudKind\(TR\.st\) === "stopped"\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); return; \}/.test(fn("trPendingCheck"))
-    && /if \(state === p\.want \|\| relDone \|\| acctDone \|\| autoHalted\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); \}/.test(fn("trPendingCheck")));
+    && /if \(state === p\.want \|\| acctDone \|\| autoHalted\) \{ TR\.pending = null; trClearRunIds\(TR\.reqIds\); trAlert\(""\); \}/.test(fn("trPendingCheck")));
   /* 逾時還沒收斂:雲端的 ack 只代表機器收下了,沒收斂多半是那份回報還沒送出來。
      這一條**只准**出「結果不明」——說「沒送到」就是叫一個暫停其實已經生效的人去交易所撤 key(規格 §1.3)。 */
   { const timeout = fn("trPendingCheck").slice(fn("trPendingCheck").indexOf("else if (Date.now() > p.until)"));
@@ -413,7 +413,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   const autoH = { halt: { halted: true, source: "reconciler", at: "t1" } }, userH = { halt: { halted: true, source: "web", at: "t1" } };
   ok("R2-1 三處同一個詞:自動暫停(雲端 / 這台電腦)、已停機;人按的暫停與下單中都沒有特別的詞", [cloudSt(okc("running"), rep(autoH)), { alive: true, report: rep(autoH) }, cloudSt(okc("stopped", { stale: true }), rep(), false), cloudSt(okc("running"), rep(userH)), cloudSt(okc("running")), { alive: true, report: rep() }].every(same)
     && envHeadWord("halted", cloudSt(okc("running"), rep(autoH))) === "env.st.autoPaused" && envHeadWord("halted", cloudSt(okc("running"), rep(userH))) === null && envHeadWord("dead", cloudSt(okc("stopped"), rep(), false)) === "side.stopped");
-  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /envHeadWord\(state, TR\.st\) !== "env\.st\.autoPaused" \? t\("tr\.halted"\) : t\("env\.st\.autoPaused"\);\s*const hs = trHeadSimple\(r, TR\.acctDone\);\n\s*p = hs \? P\(w, null, hs\.text\) : P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
+  ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /envHeadWord\(state, TR\.st\) !== "env\.st\.autoPaused" \? t\("tr\.halted"\) : t\("env\.st\.autoPaused"\);\s*const hs = trHeadSimple\(r, TR\.acctDone\);\n\s*p = hs \? P\(w, null, hs\.text\) : P\(w, w, trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\)\);/.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
   ok("側欄頂不再寫「雲端 / 這台電腦」(Wei):DOM、CSS、程式、字串都沒有 envhead 與「主機運行中」", !/envhead/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8")) && !/side\.cloud\.(running|headAria|stopped)/.test(code + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   const cellSrc = fn("envPaintCell");
   ok("A 格內不再放錢記號與狀態詞(只 append 圖示與一個記號);詞進 title 與 aria-label", (cellSrc.match(/b\.appendChild\(/g) || []).length === 2 && !/"mode |"w"|"w /.test(cellSrc) && /b\.title = tip \+/.test(cellSrc) && /setAttribute\("aria-label", tip\)/.test(cellSrc) && /aria-keyshortcuts/.test(cellSrc));
@@ -477,7 +477,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && envHeadState(repAged(0.5, { last_ok_at: NOW + 3 * 3600e3 - 1000, fetched_at: NOW + 3 * 3600e3 - 1000 }), NOW + 3 * 3600e3) === "running");
   ok("R3 拿到之後又擱了很久也算進去(50 分鐘前的回報 + 擱了 20 分鐘);沒有 server_time 就只看連線那一條", envHeadState(repAged(50 / 60, { last_ok_at: NOW - 20 * MIN, fetched_at: NOW - 20 * MIN, server_time: (NOW - 20 * MIN) / 1000, reported_at: (NOW - 70 * MIN) / 1000 }), NOW) === "unknown"
     && envHeadState(repAged(2, { server_time: null }), NOW) === "running");
-  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); trPaintGoRel\(false\); return; \}/.test(fn("trPaintHead")) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
+  ok("雲端不知道現況:不放主鈕(鈕字不替它下結論)、標題用中性那句", /\(ro && state === "unknown"\)\)\) \{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test(fn("trPaintHead")) && /state === "unknown"\) return P\(null, null, t\("tr\.cloud\.unknown"\)\)/.test(fn("trStateParts")));
   // ── 稽核 N2:紅字看「多久沒成功」,不是畫面讀了幾次 ──
   const T = 1e12, snap = { transient: "OFFLINE", last_ok_at: T };
   ok("N2 同一份 snapshot 讀三次(一次網路抖動)不出紅字;超過三個週期才出;讀得到就收", [0, 16000, 32000].every((d) => envUnreachAlert(snap, T + d) === false) && envUnreachAlert(snap, T + ENV_UNREACH_MS + 1) === true
@@ -548,7 +548,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     && !/"env\.empty\.(p1|plan)"/.test(fs.readFileSync(path.join(R, "strings.js"), "utf8") + code));
 
   // ── 最低版本閘 / 交給主行程的字 ──
-  ok("UPDATE_REQUIRED:確定沒執行(不留過場)、講更新那一句,不叫人重按", trErrorKind("UPDATE_REQUIRED") === "undelivered" && /if \(e === "UPDATE_REQUIRED"\) return t\(kind === "release" \? "minv\.release" : "minv\.trade"\);/.test(fn("trSendError")));
+  ok("UPDATE_REQUIRED:確定沒執行(不留過場)、講更新那一句,不叫人重按;頁首不出解除暫停,沒有 minv.release 那句", trErrorKind("UPDATE_REQUIRED") === "undelivered" && /if \(e === "UPDATE_REQUIRED"\) return t\("minv\.trade"\);/.test(fn("trSendError")) && !/minv\.release/.test(fn("trSendError")));
   ok("聊天被擋:不再誤畫成「上一輪還在跑」", /if \(r\.blocked === "UPDATE_REQUIRED"\) \{[\s\S]{0,400}t\("minv\.chat"\)[\s\S]{0,300}unlock\(\); return false;\s*\}\s*unsend\(\); addMsg\("sys", t\("turn\.busy"\)\)/.test(app));
   const labels = fn("trPushLabels");
   const trSrcAll = fs.readFileSync(path.join(R, "trade.js"), "utf8");   // app 選單的字改成整份 TR_MENU_KEYS 交(spec-desktop-005 §1)

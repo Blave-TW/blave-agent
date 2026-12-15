@@ -68,18 +68,18 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
     && cloudLine(S({ credentials: true, order: true, account: true })) === null && cloudLine(S({ credentials: true, pair: false, order: true, account: true })) === null
     && /const venueReady = \(v\) => !!\(v && v\.credentials && v\.pair && v\.order && v\.account\);/.test(mainSrc)
     && !/pair !== false/.test(mainSrc) && !/pair !== false/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "traytext.js"), "utf8"))); }
-{ // 稽核 B1:「解除暫停」送的也是 resume,但不是開始下單——不可以記成 trade_started(污染開機漏斗)
+{ // 頁首不出〔解除暫停〕(Wei 12-15 裁示 8):release 那條例外整段拿掉;trade_started 只有一處,啟動框的 intent 照傳
   const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
   const preload = fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8");
   const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
-  t("B1 解除暫停不記「開始下單」:主行程看 intent、preload 帶得過去、renderer 送 resume 時標 release",
-    /if \(\(cmd === "resume" \|\| cmd === "resume_wait"\) && intent !== "release"\) Promise\.resolve\(out\)/.test(mainSrc)
+  t("解除暫停退場:主行程不再看 release、renderer 不送 release;preload 照帶 intent、trade_started 只記一處",
+    /if \(cmd === "resume" \|\| cmd === "resume_wait"\) Promise\.resolve\(out\)/.test(mainSrc) && !/"release"/.test(mainSrc)
     && /tradeSend: \(cmd, args, requestId, intent\) => ipcRenderer\.invoke\("trade-send", cmd, args, requestId, intent\),/.test(preload)
     && /ipcMain\.handle\("trade-send", async \(e, cmd, args, _requestId, intent\) =>/.test(mainSrc)
-    && /trSend\(S, "resume", \{\}, "release"\)/.test(tr) && (mainSrc.match(/trade_started/g) || []).length === 1); }
-{ /* 稽核 R1:整條鏈一段都不 mock —— trAskRelease → trSend → envApi(local)→ **真的 preload.js** → main.js 的遙測判斷式。
-     上一版從 preload 起跳,漏掉 envApi 那一段(`o[k] = (...a) => host[k](...a)`):把它改成只轉兩個參數,35 支測試照樣全綠,
-     行為卻退回 B1(解除暫停被記成開始下單)。起點往上搬一層,那一段就被蓋住了 */
+    && !/"release"\)/.test(tr) && !/trAskRelease/.test(tr) && (mainSrc.match(/trade_started/g) || []).length === 1); }
+{ /* 稽核 R1:整條鏈一段都不 mock —— trSend → envApi(local)→ **真的 preload.js** → main.js 的遙測判斷式與 mode／pre 解析。
+     上一版從 preload 起跳,漏掉 envApi 那一段(`o[k] = (...a) => host[k](...a)`):把它改成只轉兩個參數,測試照樣全綠,
+     trade_started 的 mode／pre 卻全退成照指令猜。起點往上搬一層,那一段就被蓋住了 */
   const vm = require("vm"), R = path.join(__dirname, "..", "shell");
   const trSrc = fs.readFileSync(path.join(R, "renderer", "trade.js"), "utf8"), mainSrc = fs.readFileSync(path.join(R, "main.js"), "utf8");
   // ① 真的 preload.js,只把 electron 換成記錄器
@@ -87,31 +87,27 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   const pctx = { require: (m) => (m === "electron" ? { contextBridge: { exposeInMainWorld: (_k, o) => { api = o; } }, ipcRenderer: { invoke: (...a) => { invoked.push(a); return Promise.resolve({ ok: true }); }, on: () => {}, send: () => {} } } : require(m)), console };
   pctx.process = { platform: process.platform, argv: [] };   // preload 讀 process.platform(Windows 捲軸記號)與 process.argv(附件檔名上限);vm 裡沒有 Node 的 process
   vm.createContext(pctx); vm.runInContext(fs.readFileSync(path.join(R, "preload.js"), "utf8"), pctx);
-  // ② 真的 renderer:ENV_API / envApi / trSend / trAskRelease,其餘依賴給最小替身
+  // ② 真的 renderer:ENV_API / envApi / trSend,其餘依賴給最小替身
   const body = (n) => { const i2 = trSrc.indexOf("function " + n + "("); let d = 0, k = trSrc.indexOf("{", i2); for (; k < trSrc.length; k++) { if (trSrc[k] === "{") d++; else if (trSrc[k] === "}" && --d === 0) break; } return trSrc.slice(i2, k + 1); };
   const pick = (re) => trSrc.match(re)[0];
-  const env = { console, t: (k) => k, srSay: () => {}, trCloudBox: (o) => o, confirmBox: (o) => { env.box = o; }, host: api,
-    trReport: () => ({ halt: { halted: true }, venues: { paper: { credentials: 1, pair: 1, order: 1, account: 1 } } }),
-    trRun: (want, steps, cmd) => { env.ran = { want, cmd }; return Promise.all(steps.map((f) => f(env.TR))); } };
+  const env = { console, t: (k) => k, host: api };
   vm.createContext(env);
   vm.runInContext([pick(/const ENV_API = \[[^\]]*\];/), pick(/const ENV_CLOUD_CMDS = \[[^\]]*\];/), body("envApi"), body("envCloudList"),
-    trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令")),
-    body("trHaltStopsAll"), body("trReleaseKind"), body("trRestartStopped"), body("trRestartUnconfirmed"), body("trNoAccountStopped"),
-    body("trHasAccount"), body("trCanonKey"), body("trMs"), body("trAskRelease")].join("\n"), env);
+    trSrc.slice(trSrc.indexOf("async function trSend("), trSrc.indexOf("\n/* 送「會改變執行狀態」的指令"))].join("\n"), env);
   vm.runInContext("TR = { env: 'local', pending: null, sending: {}, reqIds: {}, api: envApi('local', host) }", env);
-  vm.runInContext("trAskRelease(null)", env);
-  // ③ main.js 的參數表與遙測判斷式,逐字切出來跑
+  // ③ main.js 的參數表、遙測判斷式與 mode／pre 解析,逐字切出來跑
   const params = mainSrc.match(/ipcMain\.handle\("trade-send", async \(([^)]*)\) =>/)[1];
-  const i0 = mainSrc.indexOf('if ((cmd === "resume"');
-  const cond = mainSrc.slice(i0, mainSrc.indexOf(") Promise.resolve(out)", i0) + 1).replace(/^if /, "");
-  const tracks = new Function(params, "return !!" + cond + ";");
-  const fires = (a) => tracks.apply(null, [{}].concat((a || []).slice(1)));
-  after.push(Promise.resolve(env.box && env.box.onOk()).then(() => {
-    const rel = invoked[0]; invoked.length = 0;
+  const i0 = mainSrc.indexOf('if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out)');
+  const cond = mainSrc.slice(i0, mainSrc.indexOf(" Promise.resolve(out)", i0)).replace(/^if /, "");
+  const h0 = mainSrc.indexOf("const how = /^start:", i0), howSrc = mainSrc.slice(h0 + "const how = ".length, mainSrc.indexOf(";\n", h0));
+  const tracks = new Function(params, "return !!" + cond + ";"), howOf = new Function(params, "const h = " + howSrc + "; return h[1] + \":\" + h[2];");
+  const fires = (a) => tracks.apply(null, [{}].concat((a || []).slice(1))), how = (a) => howOf.apply(null, [{}].concat((a || []).slice(1)));
+  after.push(vm.runInContext("trSend(TR, 'resume_wait', {}, 'start:wait:catch')", env).then(() => {
+    const st = invoked[0]; invoked.length = 0;
     return vm.runInContext("trSend(TR, 'resume', {})", env).then(() => {
-      t("R1 全鏈(trAskRelease → trSend → envApi → 真的 preload → main 判斷式):解除暫停帶著 release 送到主行程、不記「開始下單」;啟動下單照記",
-        JSON.stringify(rel) === '["trade-send","resume",{},null,"release"]' && fires(rel) === false
-        && JSON.stringify(invoked[0]) === '["trade-send","resume",{},null,null]' && fires(invoked[0]) === true);
+      t("R1 全鏈(trSend → envApi → 真的 preload → main 判斷式):啟動框的 intent 原樣送到主行程、記 mode／pre;沒帶 intent 的舊路照指令猜,兩條都記「開始下單」",
+        JSON.stringify(st) === '["trade-send","resume_wait",{},null,"start:wait:catch"]' && fires(st) === true && how(st) === "wait:catch"
+        && JSON.stringify(invoked[0]) === '["trade-send","resume",{},null,null]' && fires(invoked[0]) === true && how(invoked[0]) === "catch:catch", [st, invoked[0]]);
     });
   })); }
 { /* 選單列的更新那一行(v4 §4 / mockup §4):只有 app 新版已暫存好時多一行「重新啟動以完成更新」(不可點、沒有點、沒有徽章),

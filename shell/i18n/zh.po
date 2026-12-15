@@ -4813,24 +4813,9 @@ msgid "tr.startOffNoAmt"
 msgstr "還沒有策略設定金額，先到策略組合設定。"
 
 
-msgid "tr.releaseClose"
-msgstr "平倉並解除暫停"
-
 
 msgid "tr.startOnBook"
 msgstr "帳本上還有 {n}的部位。啟動後下單程式會先照目前金額（0）平掉。"
-
-msgid "tr.release"
-msgstr "解除暫停"
-
-msgid "tr.releasing"
-msgstr "解除中…"
-
-msgid "tr.releaseHint"
-msgstr "解除暫停的指令送出了，主機回報後這裡會更新。"
-
-msgid "tr.relTitle"
-msgstr "解除暫停？"
 
 msgid "tr.acct.reason"
 msgstr "換了金鑰後，Blave 認不出這是不是原來的 {v} 帳戶。回答前什麼單都不下，平倉與停損也不執行。"
@@ -4871,21 +4856,6 @@ msgstr "已確認是同一個 {v} 帳戶：Blave 的部位照舊管理。按「�
 msgid "tr.acct.doneDiff"
 msgstr "{v} 已從零開始，之前的部位交給你處理、Blave 不再動。按「啟動下單」後策略會重新開部位。"
 
-msgid "tr.relBody"
-msgstr "暫停時擋下的單會恢復放行，含你自己的策略程式下的單。沒有策略設金額，不會照策略下單。"
-
-msgid "tr.relAuto"
-msgstr "這次暫停是系統自動觸發的（例如金鑰被拒、讀帳連續失敗、帳戶變更）。確定問題處理好了再解除。"
-
-msgid "tr.relX1Title"
-msgstr "解除暫停會平掉這 {n} 個部位"
-
-msgid "tr.relX1Lead"
-msgstr "沒有策略設金額，所以合約部位會市價平掉，含你手動開的單："
-
-msgid "tr.relX2Lead"
-msgstr "沒有策略設金額，所以這些部位會市價平掉，手動開的單不動："
-
 msgid "tr.relReadAt"
 msgstr "{time} 讀到的部位"
 
@@ -4897,30 +4867,6 @@ msgstr "多"
 
 msgid "tr.rel.short"
 msgstr "空"
-
-msgid "tr.relSelfCode"
-msgstr "你自己的策略程式下的單也會恢復放行。"
-
-msgid "tr.relX1TitleN"
-msgstr "解除暫停可能會平掉部位"
-
-msgid "tr.relX2TitleN"
-msgstr "解除暫停可能會平掉自動下單的部位"
-
-msgid "tr.relX2BodyN"
-msgstr "讀不到自動下單的帳本。沒有策略設金額，帳本上若有部位會市價平掉，手動開的單不動。"
-
-msgid "tr.relX1BodyN"
-msgstr "讀不到帳戶部位。沒有策略設金額，帳上若有合約部位會市價平掉，含你手動開的單。"
-
-msgid "tr.relX2Title"
-msgstr "解除暫停會平掉自動下單的部位"
-
-msgid "tr.relNotNow"
-msgstr "先不要"
-
-msgid "tr.relCloseGo"
-msgstr "平倉並解除暫停"
 
 msgid "tr.diedZ"
 msgstr "下單停了，不是你按的，停在 {t}。"
@@ -4940,9 +4886,6 @@ msgstr "主機重開過，什麼單都不下，連你自己的策略程式下的
 
 msgid "tr.hostRetryZ"
 msgstr "這台電腦的下單機停了，正在重新啟動，這段時間不會下單。起來之後看這裡的狀態。"
-
-msgid "minv.release"
-msgstr "這個版本的 Blave 需要更新，才能送出「解除暫停」。到 設定 › 一般 最下面更新。"
 
 msgid "tr.cloud.cxSavedStalePaper"
 msgstr "模擬帳戶已送出，雲端主機一直沒有回報。可以再試一次，或在聊天請 agent 看看主機。"
@@ -12658,9 +12601,6 @@ msgstr "這段時間永豐策略不下單，也不平倉。要處理部位就直
 
 msgid "up.btn"
 msgstr "更新"
-
-msgid "tr.opt.catchNone"
-msgstr "現在沒有要補的單。"
 
 msgid "tr.opt.catchChanged"
 msgstr "要下的單變了，看過再按一次。"

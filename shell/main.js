@@ -4580,14 +4580,13 @@ app.whenReady().then(() => {
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
     if (require("./minversion").START_CMDS.has(cmd)) { await minGate().ensureFresh(); if (!minGate().tradeAllowed(cmd)) return { ok: false, error: "UPDATE_REQUIRED" }; }
     const out = tradeHost().send(cmd, args && typeof args === "object" ? args : {});
-    if ((require("./minversion").START_CMDS.has(cmd) && intent !== "release") || cmd === "restart_reconciler") {
+    if (require("./minversion").START_CMDS.has(cmd) || cmd === "restart_reconciler") {
       const at = awakeStartAt = Date.now(); startStep("awake", awakeSync);
       Promise.resolve(out).then((r) => { if ((!r || !r.ok) && awakeStartAt === at) { awakeStartAt = 0; startStep("awake", awakeSync); } }).catch(() => {});   // 沒送成:不是「剛按啟動」
     }
     else if (cmd === "halt") { awakeStartAt = 0; Promise.resolve(out).finally(() => startStep("awake", awakeSync)); }
     if (cmd === "credentials_remove" || cmd === "credentials") Promise.resolve(out).then((r) => { if (r && r.ok) binanceLink().recheck(); }).catch(() => {});   // 解除綁定、或改綁模擬交易把 Binance 擠掉:.env 沒有金鑰了 → 重查那一輪會把比對基準清掉
-    // 「解除暫停」(§8)送的也是 resume,但它不啟動對帳器、也不照策略下單:不可以記成開始下單(稽核 B1)
-    if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {
+    if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {
       if (!r || !r.ok) return;
       const v = (_tradeHost && _tradeHost.status().report || {}).venues || {}, ids = Object.keys(v).filter((k) => venueReady(v[k]));
       // mode = 按下的那條、pre = 開框時預選的那條(啟動框帶 "start:<mode>:<pre>",spec 0158-catchup-intro §1.8);沒帶的舊路照指令猜

@@ -72,10 +72,12 @@ const lineOf = (src, re) => { const m = re.exec(src); return m ? src.slice(0, m.
   const startOwnLine = /own: r\.self_ledger === true, book: trBookBaseline\(r\),/.test(trade) && /if \(o\.own && o\.real\) \{\n    \/\/ 統一[^\n]*\n    keep\.push\(t\(o\.pres \? "tr\.keep\.pres" : o\.book === "none" \? "tr\.keep\.ownFirst"/.test(trade);
   ok("V5-02", "啟動框「只碰 Blave 自己的部位」那句只在 self_ledger === true 時出現(原文)", startOwnLine);
   const V = { binance: { credentials: true, pair: true, order: true, account: true } };
-  const X = (self_ledger) => ({ venues: V, self_ledger, portfolio_configured: true,
-    reconciler: { stopped: { reason: "machine_restart", gated: true } }, last_reconcile: { actual: { BTCUSDT: { side: "long", size: 50 } } } });
-  ok("V5-02", "解除暫停框:舊回報(沒有 self_ledger)→ x1(帳上的部位會被平,照舊警告)", trReleaseKind(X(undefined)).kind === "x1" && trReleaseKind(X(1)).kind === "x1" && trReleaseKind(X("true")).kind === "x1");
-  ok("V5-02", "解除暫停框:新回報 self_ledger:true → x2(只講機器人的部位)", trReleaseKind(X(true)).kind === "x2");
+  // 解除暫停框(trReleaseKind)隨頁首〔解除暫停〕退場(Wei 12-15 裁示 8);同一條 self_ledger 判準留在解除綁定框(trUbPositions)
+  const trUbPositions = eval("(" + fnSrc(trade, "trUbPositions") + ")");
+  const X = (self_ledger) => ({ venues: V, self_ledger, last_reconcile: { ts: 1, ledger: { BTCUSDT: { side: "long", size: 10 } } },
+    account: { read_at: Date.now() / 1000, venues: { binance: { ok: true, positions: { BTCUSDT: { side: "long", size: 50 } } } } } });
+  ok("V5-02", "解除綁定框:舊回報(沒有 self_ledger)、1、\"true\" → 列帳上讀到的部位(會被平,照舊警告)", [undefined, 1, "true"].every((v) => trUbPositions(X(v), "binance").rows[0].v === 50));
+  ok("V5-02", "解除綁定框:新回報 self_ledger:true → 只列機器人帳本上的部位", trUbPositions(X(true), "binance").rows[0].v === 10);
   note("V5-02", "部位分頁的舊 lib 畫法(整個帳戶畫成要平)由 tests/check_shell_own_positions.js §4 釘住,這裡不重複");
 }
 

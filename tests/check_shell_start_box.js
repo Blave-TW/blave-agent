@@ -676,6 +676,21 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     { const w = world({ money: "real", catch: NONE0, fresh: true, amounts: { trend: 500 }, report: { states: { trend: { symbol: "SOLUSDT", position: 1 } } } });
       ok("…沒有要補的單、但有策略帶著同方向訊號:等新訊號會擋住之後同方向的加碼,兩者不同——照舊出兩個選項(補齊說「現在沒有要補的單。」)",
         optsOf(w).length === 2 && optsOf(w)[0].d.textContent === "tr.opt.catchNoneNow" && optsOf(w)[1].d.textContent === "tr.opt.waitNow" && optsOf(w)[1].input.checked === true); }
+    // r2 稽核 M6:noChoice 的 plan0.n === 0 那一條——訊號全部空手、但帳本上有要平的單:補齊跟等新訊號現在的結果不同,照舊兩個選項、列出那幾張單
+    { const tv = (k, v) => k + (v ? " " + JSON.stringify(v) : "");
+      const CLOSE = { text: "會賣出 BTC 400", bare: "賣出 BTC 400", n: 1, key: "-BTC", items: [{ k: "-BTCUSDT", q: 400, exact: false }] };
+      const w = world({ money: "real", t: tv, catch: CLOSE, fresh: true, amounts: { trend: 500 }, report: { states: { trend: { symbol: "SOLUSDT", position: 0 } } } });
+      const o = optsOf(w);
+      ok("r2 M6:訊號全部空手、帳本上有要平的單:不收成一顆鈕,照舊兩個選項;補齊底下列出那幾張單(現在賣出 BTC 400)、預選補齊",
+        o.length === 2 && o[0].d.textContent === 'tr.opt.catchNow {"orders":"賣出 BTC 400"}' && o[1].d.textContent === "tr.opt.waitNow" && o[0].input.checked === true
+        && w.body.textContent.indexOf("tr.opt.noOrdersNow") < 0, o.map((x) => x.d.textContent)); }
+    // r2 稽核 M5(補回 ca0dc647 拿掉的那一條):一般的啟動框也在框裡等 ack——沒送到 → 框留著、原因寫在框底、主鈕字照預選
+    { const w = world({ money: "real", reply: (cmd) => (cmd === "resume_wait" ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      w.env.TR.sig = {}; w.env.TR.reqIds = {}; w.env.TR.reqFor = {};
+      await w.press(); await new Promise((r) => setTimeout(r, 5));
+      const err = w.body.all().find((n) => n.cls.has("cf-err"));
+      ok("§3.4 一般的啟動框也在框裡等 ack:沒送到 → 框留著、原因寫框底(role=alert)、主鈕字照預選",
+        J(w.sent) === J(["resume_wait"]) && w.open() && !!err && err.textContent === "err:start:TIMEOUT" && err.getAttribute("role") === "alert" && w.okb.textContent === "tr.startWait", [w.sent, err && err.textContent]); }
   }
   console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);
 })().catch((e) => { console.log("FAIL  " + (e && e.stack)); process.exit(1); });
