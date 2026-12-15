@@ -225,10 +225,12 @@ def _close_all_refusals(info, refusals):
     """A close-all (暫停並關閉部位, flatten.py), read from its own locks and records whatever the HALT's reason
     says — the user may have paused first and pressed it after (the HALT keeps `user request` and gains only
     the press's close_id), or pressed it during a restart stop (no HALT at all). Refused while one runs (a
-    flatten lock held, or a record with done_at null), when the HALT's press has no record yet, or when one
-    run since the last machine-wide start left closes of unknown outcome."""
+    flatten lock held), when the HALT's press has no record yet, or when one
+    run since the last machine-wide start left closes of unknown outcome or stopped part-way (done_at null, no
+    lock held: killed mid-run)."""
     locks = [FLATTEN_ALL_LOCK_PATH] + [p("state/flatten.lock", a or "") for a in [None] + _account_dirs()]
-    if any(_lock_held(path) for path in dict.fromkeys(locks)):
+    running = any(_lock_held(path) for path in dict.fromkeys(locks))
+    if running:
         refusals.append("a close-all is running — run it again once it finishes")
     since = _last_clear()
     paths = [p("state/last_flatten.json", "")] + \
@@ -239,11 +241,19 @@ def _close_all_refusals(info, refusals):
         last = _read_or_refuse(path, refusals)
         if not isinstance(last, dict):
             continue
-        seen_press = seen_press or (pressed is not None and last.get("close_id") == pressed)
-        if "done_at" in last and last["done_at"] is None:   # a record from before done_at is a finished run
-            refusals.append(f"a close-all is still closing positions ({path})")
-            continue
+        mine = pressed is not None and last.get("close_id") == pressed
+        seen_press = seen_press or mine
         started = last.get("started_at")
+        if "done_at" in last and last["done_at"] is None:   # a record from before done_at is a finished run
+            # no lock held = no flatten running: this run died part-way (closed, killed, slept) — finally never
+            # wrote done_at. One from before the user's last start is history; any other is an unknown outcome
+            if not running and not mine and since is not None and isinstance(started, (int, float)) \
+                    and started < since:
+                continue
+            if not running:
+                refusals.append(f"the last close-all stopped part-way, so what it closed is unknown — the user "
+                                f"checks the positions at the exchange ({path})")
+            continue
         this_pause = (pressed is not None and last.get("close_id") == pressed) or since is None or \
             (isinstance(started, (int, float)) and started >= since)
         if this_pause and last.get("unconfirmed"):

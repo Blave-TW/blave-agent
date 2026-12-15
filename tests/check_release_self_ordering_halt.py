@@ -199,7 +199,7 @@ case(halt="{not json")
 refused_cleanly("B6 an unreadable HALT", "cannot be read")
 case(halt={"ts": "t", "reason": "close all positions", "source": "flatten"},
      files={"state/last_flatten.json": {"close_id": None, "done_at": None, "unconfirmed": []}})
-refused_cleanly("B8 a close-all still closing (done_at None)", "still closing")
+refused_cleanly("B8 a close-all record with done_at null, no flatten running", "stopped part-way")
 case(halt={"ts": "t", "reason": "close all positions", "source": "web", "close_id": "ca1", "closing": True},
      files={"state/last_flatten.json": {"close_id": "ca1", "done_at": 5.0, "unconfirmed": ["BTCUSDT"]}})
 refused_cleanly("B8b a close-all that left closes of unknown outcome", "outcome is unknown")
@@ -209,14 +209,14 @@ refused_cleanly("B8c a close-all whose outcome is not in yet", "not reported")
 NOW_ISO = datetime.now(timezone.utc).isoformat()
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca1", "already_halted": True},
      files={"state/last_flatten.json": {"close_id": "ca1", "started_at": time.time(), "done_at": None, "unconfirmed": []}})
-refused_cleanly("B8d (a) paused first, then 暫停並關閉部位: still closing", "still closing")
+refused_cleanly("B8d (a) paused first, then 暫停並關閉部位, its record done_at null", "stopped part-way")
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca1", "already_halted": True},
      files={"state/last_flatten.json": {"close_id": "ca1", "started_at": time.time(), "done_at": time.time(),
                                         "unconfirmed": ["BTCUSDT"]}})
 refused_cleanly("B8e (b) paused first, then a close-all that left a close of unknown outcome", "outcome is unknown")
 case(halt=None, restart={**RESTART, "down_to": int(time.time()) - 60, "stopped_at": int(time.time()) - 50},
      files={"state/last_flatten.json": {"close_id": "ca7", "started_at": time.time(), "done_at": None, "unconfirmed": []}})
-refused_cleanly("B8f (c) a close-all pressed during a restart stop, still closing", "still closing", restart=True)
+refused_cleanly("B8f (c) a close-all pressed during a restart stop, done_at null", "stopped part-way", restart=True)
 case(halt=None, restart={**RESTART, "down_to": int(time.time()) - 60, "stopped_at": int(time.time()) - 50},
      files={"state/last_flatten.json": {"close_id": "ca7", "started_at": time.time(), "done_at": time.time(),
                                         "unconfirmed": ["TXF"]}})
@@ -225,7 +225,39 @@ refused_cleanly("B8g a close-all after the restart stop that left a close of unk
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
      files={"state/accounts/binance__a2/last_flatten.json": {"close_id": None, "started_at": time.time(),
                                                             "done_at": None, "unconfirmed": []}})
-refused_cleanly("B8h an account's close-all still closing", "still closing")
+refused_cleanly("B8h an account's close-all, done_at null", "stopped part-way")
+# a flatten killed mid-run never writes done_at (manager/flatten.py writes it in `finally`) — r3 audit must-fix 1
+DEAD = {"close_id": "ca9x", "started_at": time.time() - 86400 * 40, "done_at": None, "unconfirmed": []}
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"}, files={"state/last_flatten.json": DEAD})
+guard.audit("halt_cleared", source="web")                               # the user started trading since
+guard.audit("halt_tripped", reason="user request", source="web")        # and paused again
+out, why = attempt()
+check(out and out["released"] == ["halt"],
+      f"B8r a close-all killed 40 days ago, the user started trading since: history, lifts ({why})")
+case(halt=None, files={"state/last_flatten.json": {**DEAD, "started_at": time.time() + 1}})
+guard.audit("halt_cleared", source="web")
+guard.audit("halt_tripped", reason="user request", source="web")
+write("state/HALT", USER_HALT)
+before = snapshot()
+out, why = attempt()
+check(out is None and "stopped part-way" in (why or "") and "outcome is unknown" not in (why or "").split("stopped")[0]
+      and "still closing" not in (why or "") and "exchange" in (why or "") and snapshot() == before,
+      f"B8s a close-all killed after the last start: refused, says it stopped part-way and to check the exchange ({why})")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca9x"},
+     files={"state/last_flatten.json": DEAD})
+guard.audit("halt_cleared", source="web")
+guard.audit("halt_tripped", reason="user request", source="web")
+refused_cleanly("B8t the HALT's own press, killed part-way, even if it began before the last start", "stopped part-way")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
+     files={"state/last_flatten.json": {**DEAD, "started_at": time.time()}})
+fh = open("state/flatten.lock", "a+b")
+fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+before = snapshot()
+out, why = attempt()
+fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+fh.close()
+check(out is None and "is running" in (why or "") and "stopped part-way" not in (why or "") and snapshot() == before,
+      f"B8u done_at null with the flatten lock held: it is running, not dead ({why})")
 OLD = {"close_id": "ca0", "started_at": time.time() - 86400 * 30, "done_at": time.time() - 86400 * 30,
        "unconfirmed": ["BTCUSDT"]}
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"}, files={"state/last_flatten.json": OLD})
