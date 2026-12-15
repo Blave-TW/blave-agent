@@ -16,7 +16,8 @@ Run `python3 -m lib.halt_release --dry-run` first and tell them what it lists: e
 will order again (and any other script through `lib/order_*`), and that Blave's strategies trade
 nothing now but an amount saved later trades without another 啟動下單; then run
 `python3 -m lib.halt_release` — nothing else (`references/lib.md` › lib/guard.py). It refuses on its
-own while any Blave strategy has an amount, Blave's book holds a position, or the pause is automatic;
+own while any Blave strategy has an amount, Blave's book holds a position, an order's outcome or an
+account is unconfirmed, or a close-all is unfinished;
 then say its reason and stop. Any other resume stays the user's.
 
 ## Refusal formula (three parts, in this order, user's language)

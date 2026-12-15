@@ -516,7 +516,8 @@ def _check_owner_halt(owner, venue, intent, fields):
         f"key until the user starts it again. {intent} order for {_order_label(fields)} refused before "
         f"reaching the venue. Only the user resumes trading (啟動下單 on the 自動下單 page); "
         f"never clear the halt for them. "
-        f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch).")
+        f"This is the account's own pause: lib.halt_release does not lift it — the user starts this account "
+        f"again on the 自動下單 page.")
 
 
 def _check_key_account(venue, env, intent, fields):
@@ -633,7 +634,8 @@ def trip_halt(reason, source, **extra):
         json.dump({**extra, "ts": _now(), "reason": reason, "source": source}, f)
     atomic_replace(tmp, path)
     audit("halt_tripped", reason=reason, source=source,
-          **({"account": _process_account()} if path != HALT_PATH else {}))
+          **({"account": _process_account()} if path != HALT_PATH else {}),
+          **({"fields": sorted(extra)} if extra else {}))   # what the HALT carried (lib/halt_release reads it)
 
 
 UNEXPLAINED_MAX = 5

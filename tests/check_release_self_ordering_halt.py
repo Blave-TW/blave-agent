@@ -20,6 +20,7 @@ import subprocess
 import sys
 import re
 import tempfile
+from datetime import datetime, timezone
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -140,21 +141,61 @@ case(files={"manager/amounts.ui.json": {"amounts": {"btc_trend": 300}, "exchange
 refused_cleanly("A6 the UI mirror's amount wins over a 0 in portfolio_config.json", "btc_trend")
 
 # ── B: automatic pauses ──────────────────────────────────────────────────────
-case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"})
-refused_cleanly("B1 the reconciler's pause", "automatic pause")
-case(halt={"ts": "t", "reason": "close binance__a2: .env unreadable — the whole machine is paused, nothing closed",
-           "source": "web"})
-refused_cleanly("B2 a close press that fell back to the whole machine (.env unreadable)", "automatic pause")
-case(halt={"ts": "t", "reason": "emergency: failed orders x5", "source": "agent"})
-refused_cleanly("B3 the agent's own emergency stop (source agent, Wei 12-15)", "agent's own emergency stop")
-case(halt={**USER_HALT, "unexplained": [{"park_id": "p1"}]})
-refused_cleanly("B4 the user's pause with an order of unknown outcome on it", "unexplained")
-case(halt={"ts": "t", "reason": "orders.jsonl write failed", "source": "portfolio"})
-refused_cleanly("B5 the book-write failure pause", "automatic pause")
+# Wei 12-15 ruling 13: every automatic pause and the agent's own emergency trip lift too (amounts 0, empty book,
+# dry run first) — except an order whose outcome is unknown, an account waiting to be confirmed, an unfinished
+# close-all. One case per kind the machine writes.
+EN_UNVERIFIED = ("SinoPac TXF: an order with no fill report may not be booked. All trading paused, closes and "
+                 "stops too. Check the TXF position in the SinoPac app, then press Start Trading.")
+ZH_UNEXPLAINED = "群益 TXF 買 1 口沒回報成交，帳戶讀了 3 次都對不上（送單前 0 口、現在 1 口）。自動下單已全部暫停。"
+ZH_OVERFILL = "永豐回報 TXF 成交 2 口，比送出的 1 口多。Blave 沒有記這筆。自動下單已全部暫停。"
+EN_OVERFILL = "Capital reported 2 lots filled on TXF, 1 sent. Not booked. All trading paused, closes and stops too."
+EN_LATE = "SinoPac TXF: a late 1-lot fill wasn't recorded. All trading paused, closes and stops too."
+ZH_LATE = "永豐 TXF 有 1 口晚到的成交記不進帳本。自動下單已全部暫停。"
+LIFTS = (   # (label, source, reason, extra fields)
+    ("Z1 the exchange rejected the API key", "reconciler", "the exchange rejected the API key (binance -2015)", {}),
+    ("Z2 position reads kept failing", "reconciler", "5 consecutive position-read errors the bot could not read", {}),
+    ("Z3 the reconciler hung (hang watch)", "hang_watch", "reconciler hung 3 times within 1h — paused", {}),
+    ("Z4 the agent's own emergency trip (source agent)", "agent", "failed orders x5", {}),
+    ("Z5 the desktop agent's trip on the cloud machine (source desktop-agent)", "desktop-agent", "failed orders x5", {}),
+    ("Z6 a close press that fell back to the whole machine (.env unreadable)", "web",
+     "close binance__a2: .env unreadable — the whole machine is paused, nothing closed", {}),
+    ("Z7 a strategy's own machine-wide trip (source = its name)", "btc_grid", "drawdown limit", {}),
+    ("Z8 the user's pause carrying the close press's id", "web", "user request", {"close_id": "ca1", "already_halted": True}),
+)
+for label, source, reason, extra in LIFTS:
+    case(halt={"ts": "t", "reason": reason, "source": source, **extra})
+    out, why = attempt()
+    check(out and out["released"] == ["halt"], f"{label}: released ({why})")
+HELD = (    # (label, source, reason, extra fields, the refusal's words)
+    ("Z9 an account waiting to be confirmed (runtime book hold)", "reconciler", "binance: account unconfirmed", {},
+     "still unconfirmed"),
+    ("Z10 an order with no fill report (reconciler, en)", "reconciler", EN_UNVERIFIED, {}, "still unconfirmed"),
+    ("Z11 a parked send the account did not explain (zh)", "reconciler", ZH_UNEXPLAINED, {}, "still unconfirmed"),
+    ("Z12 more lots reported than sent (zh)", "reconciler", ZH_OVERFILL, {}, "still unconfirmed"),
+    ("Z13 more lots reported than sent (en)", "reconciler", EN_OVERFILL, {}, "still unconfirmed"),
+    ("Z14 a late fill not recorded (en)", "reconciler", EN_LATE, {}, "still unconfirmed"),
+    ("Z15 a late fill not recorded (zh)", "reconciler", ZH_LATE, {}, "still unconfirmed"),
+    ("Z16 an order of unknown outcome parked by reconcile", "reconciler", "binance timeout", {"unconfirmed": {"symbol": "BTCUSDT"}},
+     "outcome is unknown"),
+    ("Z17 the user's pause with an unexplained park noted on it", "web", "user request", {"unexplained": [{"park_id": "p1"}]},
+     "outcome is unknown"),
+    ("Z18 positions differ after a Bitget account switch", "reconciler", "[bitget-mode] positions differ", {"mismatch": {"kind": "x"}},
+     "account needs checking"),
+    ("Z19 the same, from a guard without extra fields (words only)", "reconciler",
+     "[bitget-mode] Bitget account switched to UTA; 1 position(s) differ from before the switch: BTC", {}, "still unconfirmed"),
+    ("Z20 CTPro signal files changed outside Blave", "reconciler", "CTPro 訊號檔 TXF 被 Blave 以外的程式改過並暫停。",
+     {"ctpro_tamper": "stuck"}, "CTPro"),
+    ("Z21 an execution died mid-flight", "execute", "an order or async execution died mid-flight (x)", {}, "fills may be missing"),
+    ("Z22 a fill could not be written to the book", "portfolio", "orders.jsonl write failed (x)", {}, "could not be written"),
+    ("Z23 a close's outcome is unknown (close_symbol)", "close_symbol", "close BTCUSDT: a close's outcome is unknown", {},
+     "close's outcome is unknown"),
+    ("Z24 a field this tool does not know", "web", "user request", {"something_new": 1}, "does not know"),
+)
+for label, source, reason, extra, words in HELD:
+    case(halt={"ts": "t", "reason": reason, "source": source, **extra})
+    refused_cleanly(label, words)
 case(halt="{not json")
 refused_cleanly("B6 an unreadable HALT", "cannot be read")
-case(halt={"ts": "t", "reason": "reconciler hung 3 times", "source": "hang_watch"})
-refused_cleanly("B7 hang watch", "automatic pause")
 case(halt={"ts": "t", "reason": "close all positions", "source": "flatten"},
      files={"state/last_flatten.json": {"close_id": None, "done_at": None, "unconfirmed": []}})
 refused_cleanly("B8 a close-all still closing (done_at None)", "still closing")
@@ -163,8 +204,48 @@ case(halt={"ts": "t", "reason": "close all positions", "source": "web", "close_i
 refused_cleanly("B8b a close-all that left closes of unknown outcome", "outcome is unknown")
 case(halt={"ts": "t", "reason": "close all positions", "source": "web", "close_id": "ca2", "closing": True})
 refused_cleanly("B8c a close-all whose outcome is not in yet", "not reported")
+# the close-all read from its own record, whatever the HALT says (r2 audit, must-fix 1)
+NOW_ISO = datetime.now(timezone.utc).isoformat()
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca1", "already_halted": True},
+     files={"state/last_flatten.json": {"close_id": "ca1", "started_at": time.time(), "done_at": None, "unconfirmed": []}})
+refused_cleanly("B8d (a) paused first, then 暫停並關閉部位: still closing", "still closing")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca1", "already_halted": True},
+     files={"state/last_flatten.json": {"close_id": "ca1", "started_at": time.time(), "done_at": time.time(),
+                                        "unconfirmed": ["BTCUSDT"]}})
+refused_cleanly("B8e (b) paused first, then a close-all that left a close of unknown outcome", "outcome is unknown")
+case(halt=None, restart={**RESTART, "down_to": int(time.time()) - 60, "stopped_at": int(time.time()) - 50},
+     files={"state/last_flatten.json": {"close_id": "ca7", "started_at": time.time(), "done_at": None, "unconfirmed": []}})
+refused_cleanly("B8f (c) a close-all pressed during a restart stop, still closing", "still closing", restart=True)
+case(halt=None, restart={**RESTART, "down_to": int(time.time()) - 60, "stopped_at": int(time.time()) - 50},
+     files={"state/last_flatten.json": {"close_id": "ca7", "started_at": time.time(), "done_at": time.time(),
+                                        "unconfirmed": ["TXF"]}})
+refused_cleanly("B8g a close-all after the restart stop that left a close of unknown outcome", "outcome is unknown",
+                restart=True)
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
+     files={"state/accounts/binance__a2/last_flatten.json": {"close_id": None, "started_at": time.time(),
+                                                            "done_at": None, "unconfirmed": []}})
+refused_cleanly("B8h an account's close-all still closing", "still closing")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
+     files={"state/last_flatten.json": {"close_id": "ca0", "started_at": time.time() - 86400 * 30,
+                                        "done_at": time.time() - 86400 * 30, "unconfirmed": ["BTCUSDT"]}})
+out, why = attempt()
+check(out and out["released"] == ["halt"],
+      f"B8i an old close-all from before this pause (another close_id) does not hold it forever ({why})")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
+     files={"state/last_flatten.json": {"close_id": None, "ok": True}})
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B8j a record from before done_at existed is a finished run ({why})")
 case(files={"state/workspace_update_job.json": {"pid": 123, "started_at": time.time()}})
 refused_cleanly("B20 a workspace update running (job)", "updating")
+case()
+import fcntl  # noqa: E402
+lock_fh = open("state/workspace_update.lock", "a+b")
+fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)   # manager/update_workspace.py mid-apply
+refused_cleanly("B20c the update lock is held (the chat path's apply)", "updating")
+fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
+lock_fh.close()
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B20d the same lock file, free: no hold ({why})")
 case(files={"state/execution/hold": ""})
 refused_cleanly("B21 a workspace update swapping files (execution/hold)", "updating")
 case(files={"state/unbind_after_close.json": {"env": [], "venue": "binance"}})
@@ -237,9 +318,25 @@ check(out is None and "not paused" in (why or ""), "C4 nothing paused → refuse
 
 # ── B (history): the HALT file keeps only the newest trip ────────────────────
 case(halt=None)
-guard.trip_halt("binance: API key rejected", "reconciler")
+guard.trip_halt(EN_UNVERIFIED, "reconciler")
 guard.trip_halt("user request", "web")
-refused_cleanly("B15 the user's 停 written over an automatic pause", "earlier automatic pause")
+refused_cleanly("B15 the user's 停 written over a pause with an order of unknown outcome", "earlier one")
+case(halt=None)
+guard.trip_halt("binance timeout", "reconciler", unconfirmed={"symbol": "BTCUSDT"})
+guard.trip_halt("user request", "web")
+refused_cleanly("B15b …over one that carried `unconfirmed` (its trip line names the field)", "earlier one")
+check(any(e.get("fields") == ["unconfirmed"] for e in events() if e["event"] == "halt_tripped"),
+      "B15b guard.trip_halt's audit line names the fields the HALT carried")
+case(halt=None)
+guard.trip_halt("failed orders x5", "agent")
+guard.trip_halt("user request", "web")
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B15c the user's 停 over the agent's own emergency trip lifts (ruling 13) ({why})")
+case(halt=None)
+guard.trip_halt("the exchange rejected the API key (binance -2015)", "reconciler")
+guard.trip_halt("user request", "web")
+out, why = attempt()
+check(out and out["released"] == ["halt"], f"B15d the user's 停 over a rejected-key pause lifts (ruling 13) ({why})")
 case(halt=None)
 guard.trip_halt("key rejected", "reconciler")
 guard.clear_halt("web")
@@ -272,7 +369,7 @@ out, why = attempt()
 check(out and out["released"] == ["halt", "restart_stop"], f"D2 restart stop + the user's pause: both go, in the resume's order ({why})")
 check(not os.path.exists("state/HALT") and not os.path.exists("state/reconciler_stopped.json"), "D2 no half state")
 case(halt={"ts": "t", "reason": "binance: account unconfirmed", "source": "reconciler"}, restart=RESTART)
-refused_cleanly("D3 restart stop + an automatic pause", "automatic pause", restart=True)
+refused_cleanly("D3 restart stop + an account waiting to be confirmed", "still unconfirmed", restart=True)
 check(os.path.exists("state/HALT") and os.path.exists("state/reconciler_stopped.json"), "D3 neither cleared")
 case(halt=None, restart=RESTART, amounts={"btc_trend": 100})
 refused_cleanly("D4 restart stop with a Blave amount", "btc_trend", restart=True)
@@ -384,11 +481,11 @@ out, why = attempt()
 check(out and out["released"] == ["halt"], f"L1 the user's pause is still found past 32 MB of refused orders ({why})")
 check(time.time() - t0 < 30, f"L1 …in reasonable time ({time.time() - t0:.1f}s)")
 case(halt=None)
-guard.trip_halt("binance: API key rejected", "reconciler")
+guard.trip_halt(EN_UNVERIFIED, "reconciler")
 guard.trip_halt("user request", "web")
 with open(guard.AUDIT_PATH, "ab") as f:
     f.write(line * ((33 << 20) // len(line) + 1))
-refused_cleanly("L2 an automatic pause under the user's, 33 MB further back", "earlier automatic pause")
+refused_cleanly("L2 an order of unknown outcome under the user's pause, 33 MB further back", "earlier one")
 
 # ── H: an account the user paused ────────────────────────────────────────────
 case(files={"state/accounts/binance__a2/HALT": {"ts": "t", "reason": "user request", "source": "web"},
@@ -457,6 +554,8 @@ check("Tell the user this reason and stop; never edit anything under state/ to g
       _real_run([sys.executable, "-m", "lib.halt_release"], capture_output=True, text=True, env=env).stdout,
       "CLI3 every REFUSED line ends with the fixed stop sentence")
 case(files={"state/deployments.json": {"reconciler": {"type": "daemon"}, "my_grid_bot": {"type": "cron"},
+                                       "my_worker": {"type": "daemon"}, "sinopac_worker": {"type": "daemon"},
+                                       "president_worker": {"type": "daemon"}, "eth_ac": {"type": "wait_for_bar"},
                                        "eth_monitor": {"type": "daemon"}, "btc_trend": {"type": "schedule"},
                                        "capital_worker": {"type": "daemon"}}})
 guard.audit("order_denied_halt", symbol="ETHUSDT", intent="entry")
@@ -465,7 +564,8 @@ r = _real_run([sys.executable, "-m", "lib.halt_release", "--dry-run"], capture_o
 line = r.stdout.strip().splitlines()[-1] if r.stdout.strip() else ""
 pv = json.loads(line.split(": ", 1)[1]) if line.startswith("WOULD RELEASE") else {}
 check(r.returncode == 0 and os.path.exists("state/HALT")
-      and [x["name"] for x in pv.get("programs", [])] == ["eth_monitor", "my_grid_bot"]
+      and [x["name"] for x in pv.get("programs", [])] == ["eth_monitor", "my_grid_bot", "my_worker"]
+      and pv.get("pause") == {"reason": "user request", "source": "web", "at": USER_HALT["ts"]}
       and pv.get("refused_orders_since_pause") == {"ETHUSDT": 2} and pv.get("would_release") == ["halt"]
       and "without another 啟動下單" in pv.get("also", ""),
       f"CLI4 --dry-run lists the programs that order again (not Blave's own), what was refused, changes nothing ({line[:160]})")
@@ -481,23 +581,49 @@ os.chmod("state", 0o755)
 check(r.returncode == 1 and r.stdout.startswith("REFUSED: ") and "Traceback" not in r.stdout + r.stderr,
       f"CLI6 an OSError mid-release is one REFUSED line ({r.stdout.strip()[:100]} {r.stderr.strip()[-100:]})")
 
-# ── S: every trip the release counts as the user's is one of the known five (source web / user / flatten) ──
-# source web is what the runtime writes for the user's 暫停 AND for its own unbind / rebind / close pauses; the
-# release tells them apart by reason. A new machine-written web pause must be classed here before it ships.
+# ── S: every trip_halt in lib/ manager/ runtime/ is classed — lifts, refused by its words / fields, or refused by
+# the state file it leaves (venue_account.json, a park). A new call site turns this red until it is classed here.
 import ast  # noqa: E402
 import glob  # noqa: E402
 import warnings  # noqa: E402
-USERISH = {"'web'", "'user'", "'flatten'"}
-KNOWN = {
-    ("runtime/command_listener.py", "'web'", "args.get('reason') or 'user request'"): True,
-    ("runtime/command_listener.py", "'web'", "f\"exchange unbound ({'/'.join(sorted(dropped_ids))})\""): True,
-    ("runtime/command_listener.py", "'web'", "f\"venue rebind ({'/'.join(sorted(evicted_ids))} evicted)\""): True,
-    ("runtime/command_listener.py", "'web'", "'close all positions'"): True,
-    ("runtime/command_listener.py", "'web'",
-     "f'close {acct}: .env unreadable — the whole machine is paused, nothing closed'"): False,
-    ("manager/flatten.py", "'flatten'", "'close all positions'"): True,
+TEXT, STATE, LIFT = "text", "state", "lift"
+SITES = {   # (file, source, reason expression, keyword fields) → (class, sample reasons for TEXT / LIFT)
+    ("lib/account_bitget.py", "'reconciler'", "reason", ("mismatch",)): (TEXT, ["x"]),
+    ("lib/account_bitget.py", "'reconciler'", "reason", ()): (TEXT, ["[m] 1 position(s) differ from before the switch: BTC"]),
+    ("lib/ctpro_route.py", "'reconciler'", "reason", ("**extra",)): (TEXT, ["CTPro 訊號檔 TXF 檢查不了並暫停。"]),
+    ("lib/execute.py", "'execute'", "f'an order or async execution died mid-flight ({labels}) — ledger may be missing fills; "
+     "verify positions before resuming'", ()): (TEXT, ["an order died"]),
+    ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
+     "verify positions before resuming'", ()): (TEXT, ["TWAP crashed"]),
+    ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
+    ("lib/portfolio.py", "'portfolio'", "f'orders.jsonl write failed ({e}) — the ledger just missed a real fill; verify "
+     "positions before resuming'", ()): (TEXT, ["orders.jsonl write failed"]),
+    ("manager/close_symbol.py", "'close_symbol'", "f\"{tag} {sym}: a close's outcome is unknown and Blave cannot track it — "
+     "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
+    ("manager/flatten.py", "'flatten'", "'close all positions'", ()): (LIFT, ["close all positions"]),
+    ("manager/reconciler.py", "'reconciler'", "msg", ()): (TEXT, [ZH_UNEXPLAINED, ZH_OVERFILL, EN_OVERFILL, ZH_LATE, EN_LATE]),
+    ("manager/reconciler.py", "'reconciler'", "reason", ("**keep",)): (LIFT, [   # _halt: key rejected, read errors —
+        "the exchange rejected the API key (binance -2015)",                   # its account trips leave
+        "5 consecutive position-read errors the bot could not read"]),         # venue_account.json pending / book_hold
+    ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, 'TXF/MXF/TMF' if what == '?' else what)", ()):
+        (TEXT, [EN_UNVERIFIED, "永豐 TXF 有一筆沒回報成交，Blave 確認不了它記帳了沒。"]),
+    ("manager/reconciler.py", "'reconciler'", "_unverified_words(venue, pid)", ()): (TEXT, [EN_UNVERIFIED]),
+    ("runtime/command_listener.py", "'web'", "args.get('reason') or 'user request'", ()): (LIFT, ["user request", "phone"]),
+    ("runtime/command_listener.py", "'reconciler'", "hold.get('reason') or f\"{hold['venue']}: account unconfirmed\"", ()):
+        (STATE, ["state/venue_account.json book_hold"]),
+    ("runtime/command_listener.py", "'reconciler'", "reason", ()): (STATE, ["state/venue_account.json bind_reset"]),
+    ("runtime/command_listener.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
+    ("runtime/command_listener.py", "'web'", "f\"exchange unbound ({'/'.join(sorted(dropped_ids))})\"", ()):
+        (LIFT, ["exchange unbound (binance)"]),
+    ("runtime/command_listener.py", "'web'", "'close all positions'", ()): (LIFT, ["close all positions"]),
+    ("runtime/command_listener.py", "'web'", "f'close {acct}: .env unreadable — the whole machine is paused, nothing closed'", ()):
+        (LIFT, ["close binance__a2: .env unreadable — the whole machine is paused, nothing closed"]),
+    ("runtime/command_listener.py", "'web'", "f\"venue rebind ({'/'.join(sorted(evicted_ids))} evicted)\"", ()):
+        (LIFT, ["venue rebind (paper evicted)"]),
+    ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
-seen, sources = set(), set()
+FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**extra": ["ctpro_tamper"], "**keep": []}
+seen = set()
 for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib", "manager", "runtime")), [])):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -505,18 +631,18 @@ for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib"
     for n in ast.walk(tree):
         if isinstance(n, ast.Call) and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) == "trip_halt" \
                 and len(n.args) >= 2:
-            src = ast.unparse(n.args[1])
-            sources.add(src)
-            if src in USERISH:
-                seen.add((os.path.relpath(path, ROOT), src, ast.unparse(n.args[0])))
-check(seen == set(KNOWN), f"S1 the trips with source web / user / flatten are exactly the known ones ({sorted(seen ^ set(KNOWN))})")
-check(sources <= USERISH | {"'reconciler'", "'execute'", "'portfolio'", "'close_symbol'", "hang_watch.HALT_SOURCE"},
-      f"S2 every trip_halt source is a known constant, none built at run time ({sorted(sources)})")
-for (rel, src, reason), passes in KNOWN.items():
-    sample = {"args.get('reason') or 'user request'": "user request"}.get(reason) or \
-        re.sub(r"\{[^}]*\}", "x", reason.strip("f'\""))
-    got = halt_release._manual_refusal({"ts": "t", "source": src.strip("'"), "reason": sample}) is None
-    check(got == passes, f"S3 {rel} {src} {sample[:50]!r}: {'passes' if passes else 'refused'}")
+            kws = tuple(k.arg or "**" + ast.unparse(k.value) for k in n.keywords)
+            seen.add((os.path.relpath(path, ROOT), ast.unparse(n.args[1]), ast.unparse(n.args[0]), kws))
+check(seen == set(SITES), f"S1 every trip_halt call site is classed ({sorted(seen ^ set(SITES))})")
+for (rel, src, _expr, kws), (kind, samples) in SITES.items():
+    source = {"hang_watch.HALT_SOURCE": "hang_watch"}.get(src, src.strip("'"))
+    fields = sum((FIELDS_OF.get(k, [k]) for k in kws), [])
+    if kind == STATE:
+        continue   # refused by the file it writes: B9 / B10 / B14 / Z9
+    for sample in samples:
+        info = {"ts": "t", "source": source, "reason": sample, **{f: 1 for f in fields}}
+        held = halt_release._pause_refusal(info) is not None
+        check(held == (kind == TEXT), f"S2 {rel} {source} {sample[:40]!r}: {'refused' if kind == TEXT else 'lifts'}")
 
 # ── K: the rule text ─────────────────────────────────────────────────────────
 os.chdir(BASE)
@@ -541,6 +667,10 @@ check("python3 -m lib.halt_release" in libmd and "HaltReleaseRefused" in libmd,
       "K3 references/lib.md › lib/guard.py documents the function and its refusal")
 trap = [l for l in libmd.splitlines() if l.startswith("| `lib/guard.py` |")]
 check(len(trap) == 1 and "lib.halt_release" in trap[0], "K4 references/lib.md › pitfalls row names the one way")
+handoff = read("references", "cloud-handoff.md")
+check("`No module named lib.halt_release` → that machine's workspace is too old" in handoff
+      and "python3 -m lib.halt_release --dry-run" in handoff,
+      "K6 cloud-handoff.md: the release over SSH, and what an old cloud workspace answers")
 steps = read("references", "portfolio-steps.md")
 check("python3 -m lib.halt_release" in steps and "OWN" in steps, "K5 references/portfolio-steps.md names the exception")
 

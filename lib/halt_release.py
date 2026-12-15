@@ -2,9 +2,11 @@
 
 The pages lost their 解除暫停 button; a user whose own script orders through lib/order_* asks the agent
 instead. release_self_ordering_halt() lifts state/HALT and the machine-restart stop only when nothing of
-Blave's can trade after it and the pause is one the user caused (their 暫停, an unbind, a rebind, their
-暫停並關閉部位 — Wei 12-15). Every check fails closed and a refusal changes nothing. It never starts the
-reconciler (the runtime's resume does; Blave has no money here).
+Blave's can trade after it, and the pause does not stand over an order whose outcome is unknown, an account
+waiting to be confirmed or an unfinished close-all (Wei 12-15, trade-header-simplify rulings 9, 12, 13 — the
+user's own 暫停, an unbind, a rebind, a close-all, a hang, the agent's emergency trip and the other automatic
+pauses all qualify). Every check fails closed and a refusal changes nothing. It never starts the reconciler
+(the runtime's resume does; Blave has no money here).
 
 Run from the workspace root:
     python3 -m lib.halt_release --dry-run   what would resume, changing nothing (always first)
@@ -39,14 +41,36 @@ class HaltReleaseRefused(Exception):
 RELEASE_SOURCE = "agent_self_ordering"
 REFUSED_TAIL = "Tell the user this reason and stop; never edit anything under state/ to get past it."
 _HALT_KEYS = frozenset(("ts", "reason", "source", "close_id", "already_halted", "closing"))
-# the pauses the user caused (Wei 12-15): source web = their own 暫停 (web / desktop / phone / menu bar), an
-# unbind, a rebind and their 暫停並關閉部位 — all but a close press that fell back to the whole machine
-# because .env was unreadable; source flatten = 暫停並關閉部位 run by flatten itself
-_CLOSE_ALL = "close all positions"
+# What a pause may NOT be lifted over (Wei 12-15 ruling 13: every other pause — the user's, an unbind, a rebind,
+# a close-all, a hang, the agent's own emergency trip, any other automatic one — is liftable when the rest holds):
+#   an order whose outcome is unknown, an account waiting to be confirmed, a close-all not finished. Those
+#   states are read from their own files below too; these are the words the pause itself carries.
+_HELD_FIELDS = {   # a field on the HALT (or named in its halt_tripped line)
+    "unexplained": "an order's outcome is unknown (a parked order the account did not explain)",
+    "unconfirmed": "an order's outcome is unknown",
+    "mismatch": "positions differ after an exchange account switch — the account needs checking",
+    "ctpro_tamper": "CTPro signal files were changed outside Blave — what CTPro sent is unknown",
+    "ctpro_left": "CTPro signal files were changed outside Blave — what CTPro sent is unknown",
+}
+_HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome is unknown
+    "execute": "an order or execution died mid-flight — fills may be missing",
+    "portfolio": "a fill could not be written to Blave's book",
+    "close_symbol": "a close's outcome is unknown",
+}
+# source reconciler: the trips manager/reconciler and runtime write with an unknown fill or an account in doubt,
+# in both of their languages
+_HELD_WORDS = re.compile(
+    r"no fill report|沒回報成交|may not be booked|確認不了它記帳了沒|Not booked\.|沒有記這筆|wasn't recorded|記不進帳本"
+    r"|account unconfirmed|differ from before the switch|CTPro 訊號檔")
 _ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")
 _AUDIT_BLOCK = 1 << 20
 _HALT_EVENT = (b'"event": "halt_', b'"event":"halt_')
 _DENIED_EVENT = (b'"event": "order_denied_', b'"event":"order_denied_')
+# Blave's own order daemons in state/deployments.json (lib/sinopac_worker, lib/president_worker,
+# runtime/capital_connect, runtime/command_listener) and the Type A/C schedule entries, which order only through
+# the reconciler — every one trades by amount, and every amount is 0 here
+BLAVE_DEPLOYMENTS = frozenset(("reconciler", "capital_worker", "sinopac_worker", "president_worker"))
+TYPE_AC_DEPLOY = "wait_for_bar"   # runtime command_listener._AC_DEPLOY_TYPE
 HEARTBEAT_STALE_S = 300       # runtime portfolio_reporter / reconciler_presence: a beat older is no reconciler
 UPDATE_HOLD_STALE_S = 900     # = runtime reconciler_presence.UPDATE_HOLD_STALE_S
 UPDATE_JOB_MAX_S = 1800       # a workspace_update job file older than this is a dead run's
@@ -55,19 +79,23 @@ UPDATE_LOCK_PATH = "state/workspace_update.lock"        # runtime ws_update.LOCK
 UPDATE_JOB_PATH = "state/workspace_update_job.json"     # runtime ws_update.JOB_REL
 
 
-def _manual_refusal(info):
+def _pause_refusal(info, fields=()):
+    """Why this pause (the HALT's content, or a halt_tripped line: its source, reason and `fields`) may not
+    be lifted, or None."""
     if not isinstance(info, dict):
-        return "the pause file cannot be read, so whose pause it is cannot be told"
-    extra = sorted(set(info) - _HALT_KEYS)
+        return "the pause file cannot be read, so what stopped trading cannot be told"
+    extra = sorted(set(info) - _HALT_KEYS) + sorted(fields or ())
+    held = [_HELD_FIELDS[k] for k in extra if k in _HELD_FIELDS]
+    if held:
+        return held[0]
     if extra:
-        return f"the pause carries {', '.join(extra)} (an order outcome or an account check is open)"
-    source, reason = info.get("source"), str(info.get("reason") or "")
-    if source == "agent":
-        return "the agent's own emergency stop — only the user resumes from it"
-    if source == "user" or (source == "web" and ".env unreadable" not in reason) \
-            or (source == "flatten" and reason == _CLOSE_ALL):
-        return None
-    return f"automatic pause (source {source!r}: {reason[:120]})"
+        return f"the pause carries {', '.join(extra)}, which this tool does not know"
+    source, reason = str(info.get("source") or ""), str(info.get("reason") or "")
+    if source in _HELD_SOURCES:
+        return f"{_HELD_SOURCES[source]} (source {source}: {reason[:120]})"
+    if _HELD_WORDS.search(reason):
+        return f"an order's outcome or an account is still unconfirmed (source {source}: {reason[:120]})"
+    return None
 
 
 def _audit_lines(needles):
@@ -119,9 +147,10 @@ def _history_refusal():
                 return f"the machine changed this pause since it was set ({event})"
             if event == "halt_tripped":
                 trips += 1
-                why = _manual_refusal({"source": e.get("source"), "reason": e.get("reason")})
+                fields = e.get("fields") if isinstance(e.get("fields"), list) else ()
+                why = _pause_refusal({"source": e.get("source"), "reason": e.get("reason")}, fields)
                 if why:
-                    return f"under this pause there is an earlier {why}"
+                    return f"under this pause there is an earlier one: {why}"
     except FileNotFoundError:
         pass
     except OSError as e:
@@ -173,9 +202,46 @@ def _update_lock_held():
         fh.close()
 
 
+def _epoch(iso):
+    try:
+        return datetime.fromisoformat(str(iso)).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _close_all_refusal(info, record, acct, refusals):
+    """A close-all (暫停並關閉部位, flatten.py) read from its own record, whatever the HALT's reason says — the
+    user may have paused first and pressed it after (the HALT keeps `user request` and only gains the press's
+    close_id), or pressed it during a restart stop (no HALT at all). Refused while it runs (done_at null) or
+    when the one for this pause left closes of unknown outcome. This pause's = the HALT's close_id, or one
+    started after the pause began (the HALT's ts, the restart's down_to)."""
+    path = p("state/last_flatten.json", acct or "")
+    if acct and path == p("state/last_flatten.json", ""):
+        return   # the legacy account's record is the machine's path, read once
+    last = _read_or_refuse(path, refusals)
+    if not isinstance(last, dict):
+        if acct is None and isinstance(info, dict) and info.get("closing"):
+            refusals.append("the close-all has not reported its outcome yet")
+        return
+    if "done_at" in last and last["done_at"] is None:   # a record from before done_at is a finished run
+        refusals.append(f"a close-all is still closing positions ({path})")
+        return
+    began = [t for t in (_epoch(info.get("ts")) if isinstance(info, dict) else None,
+                         record.get("down_to") if isinstance(record, dict) else None)
+             if isinstance(t, (int, float))]
+    started = last.get("started_at")
+    mine = (isinstance(info, dict) and info.get("close_id") and last.get("close_id") == info.get("close_id")) or \
+        (began and isinstance(started, (int, float)) and started >= min(began))
+    if acct is None and isinstance(info, dict) and info.get("closing") and info.get("close_id") \
+            and last.get("close_id") != info.get("close_id"):
+        refusals.append("the close-all has not reported its outcome yet")
+    elif mine and last.get("unconfirmed"):
+        refusals.append(f"the close-all left closes whose outcome is unknown: "
+                        f"{', '.join(map(str, last['unconfirmed'][:10]))}")
+
+
 def _in_progress(info, refusals):
-    """What the runtime's resume waits for: a workspace update, a close-then-unbind, a close-all still
-    closing (its outcome not in yet)."""
+    """What the runtime's resume waits for: a workspace update, a close-then-unbind."""
     job = _read_or_refuse(UPDATE_JOB_PATH, refusals)
     started = job.get("started_at") if isinstance(job, dict) else None
     if _update_lock_held() or (isinstance(started, (int, float)) and time.time() - started < UPDATE_JOB_MAX_S):
@@ -183,15 +249,6 @@ def _in_progress(info, refusals):
     marker = _read_or_refuse(UNBIND_MARKER_PATH, refusals)
     if isinstance(marker, dict) and not marker.get("held") and not marker.get("account"):
         refusals.append("a close-then-unbind is closing positions — run it again once it finishes or stops")
-    if isinstance(info, dict) and info.get("reason") == _CLOSE_ALL:
-        last = _read_or_refuse(p("state/last_flatten.json", ""), refusals)
-        mine = isinstance(last, dict) and (not info.get("close_id") or last.get("close_id") == info.get("close_id"))
-        if info.get("closing") and not mine:
-            refusals.append("the close-all has not reported its outcome yet")
-        elif mine and last.get("done_at") is None:
-            refusals.append("the close-all is still closing positions")
-        elif mine and last.get("unconfirmed"):
-            refusals.append(f"the close-all left closes whose outcome is unknown: {', '.join(map(str, last['unconfirmed'][:10]))}")
 
 
 def _blave_can_trade(refusals):
@@ -237,7 +294,7 @@ def _refusals():
             info = load_json(guard.HALT_PATH)
         except Exception:
             info = None
-        why = _manual_refusal(info) or _history_refusal()
+        why = _pause_refusal(info) or _history_refusal()
         if why:
             refusals.append(why)
     record = None
@@ -251,6 +308,7 @@ def _refusals():
     _in_progress(info, refusals)
     kept = []
     for acct in [None] + _account_dirs():
+        _close_all_refusal(info, record, acct, refusals)
         if acct and guard.account_halted(acct):
             if os.path.exists(os.path.join(os.path.dirname(guard.account_halt_path(acct)), "USER_PAUSE")):
                 kept.append(acct)
@@ -311,7 +369,7 @@ def _programs():
         members = set()
     out = []
     for name, entry in sorted((reg if isinstance(reg, dict) else {}).items()):
-        if name == "reconciler" or name in members or name.endswith("_worker") or name.startswith("blave-agent-"):
+        if name in BLAVE_DEPLOYMENTS or name in members or (isinstance(entry, dict) and entry.get("type") == TYPE_AC_DEPLOY):
             continue
         out.append({"name": name, "type": entry.get("type") if isinstance(entry, dict) else None})
     return out
@@ -345,6 +403,10 @@ def preview():
     if refusals:
         return {"refused": refusals}
     return {"would_release": (["halt"] if info is not None else []) + (["restart_stop"] if record is not None else []),
+            "pause": {"reason": info.get("reason"), "source": info.get("source"), "at": info.get("ts")}
+            if isinstance(info, dict) else None,
+            "restart_stop": {"down_from": record.get("down_from"), "down_to": record.get("down_to")}
+            if isinstance(record, dict) else None,
             "programs": _programs(),
             "refused_orders_since_pause": _refused_since(info, record),
             "account_pauses_kept": kept,
@@ -357,9 +419,9 @@ def release_self_ordering_halt():
     exactly that and was told the consequence from preview() (AGENTS.md › Kill Switch). Lifts state/HALT and
     the machine-restart stop together, in the runtime resume's order, and starts nothing. Raises
     HaltReleaseRefused, changing nothing, while any Blave strategy has an amount, Blave's own book holds a
-    position, the pause is an automatic one or sits on one (account check, rejected key, order outcome
-    unknown, the agent's own emergency stop, a pause whose source cannot be told), something the runtime's
-    resume waits for is running, or the audit line cannot be written. Account pauses the user set stay on;
+    position, the pause (or one under it) stands over an order whose outcome is unknown or an account waiting
+    to be confirmed, a close-all has not finished, something the runtime's resume waits for is running, or
+    the audit line cannot be written. Account pauses the user set stay on;
     they are returned under `account_pauses_kept`."""
     refusals, info, record, kept = _refusals()
     if not refusals and not guard.audit("halt_release_requested", source=RELEASE_SOURCE, halt=info,
