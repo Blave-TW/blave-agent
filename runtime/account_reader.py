@@ -395,6 +395,13 @@ def read_venue(vid, env, flow_state=None, key=None):
     except Exception as e:
         entry["error"] = _err("get_positions", e)
         return entry
+    if not entry["positions"] and _from_no_data(mod):
+        # 統一 answered 查無資料 (the worker takes it as flat only with no margin in use)
+        entry["positions_no_data"] = True
+        if _no_data_held(vid):
+            # the bot's book holds rows there: not a flat to trust (the book half of
+            # manager/reconciler._president_no_data_held). The desktop reads it as unknown
+            entry["positions_untrusted"] = True
     # Display-only coin holdings (spot/funding wallets) — optional in the
     # module contract and best-effort here: a holdings hiccup must not take
     # equity/positions down with it. None = not supported or failed this tick.
@@ -412,6 +419,23 @@ def read_venue(vid, env, flow_state=None, key=None):
             entry["flows"] = flows
     entry["ok"] = True
     return entry
+
+
+def _from_no_data(mod):
+    fn = getattr(mod, "positions_from_no_data", None)
+    try:
+        return callable(fn) and bool(fn())
+    except Exception:
+        return False
+
+
+def _no_data_held(vid):
+    """True when the bot's book holds rows on `vid`; a book that cannot be read counts as held."""
+    try:
+        from lib.portfolio import ledger_positions
+        return any(isinstance(v, dict) and float(v.get("size") or 0) for v in (ledger_positions(vid) or {}).values())
+    except Exception:
+        return True
 
 
 class _VenueTimeout(Exception):
