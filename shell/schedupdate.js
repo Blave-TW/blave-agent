@@ -14,12 +14,13 @@ function reportsClear(reports, now) {
   const t = typeof reports.next_due_at === "string" ? Date.parse(reports.next_due_at) : NaN;
   return Number.isFinite(t) && t - now > REPORT_AHEAD_MS;
 }
-/* 下單停著、用戶可能還不知道:自動急停(source 在 autoSources = main.js HALT_AUTO_SOURCES),或對帳器讀不到券商帳戶滿 30 分、
+/* 下單停著、用戶可能還不知道:自動急停(source 不是用戶按的 web／user／flatten,同 renderer envAutoHalt;含 hang_watch、execute、close_symbol),或對帳器讀不到券商帳戶滿 30 分、
    一直重試(traytext.readFailing)。這兩種都不自動重開:照設計重開不改變下單,但會把那則通知的脈絡帶走,讓人以為是更新弄停的(spec desktop-halt-silent D1,Wei 12-15)。
    狀態檔讀不到(沒報告、這一輪 build 失敗)= 兩個都 false,交給 trading / twHeld 那兩條保守判 */
-function schedHeld(report, autoSources) {
+const USER_HALT_SOURCES = ["web", "user", "flatten"];
+function schedHeld(report) {
   const r = report && typeof report === "object" && !report.error ? report : null, h = r && r.halt;
-  return { autoHalt: !!(h && h.halted && Array.isArray(autoSources) && autoSources.indexOf(h.source) >= 0), readFailing: !!r && readFailing(r) };
+  return { autoHalt: !!(h && h.halted && typeof h.source === "string" && h.source && USER_HALT_SOURCES.indexOf(h.source) < 0), readFailing: !!r && readFailing(r) };
 }
 /* o:{ now, on, background, phase, version, failed, trading, turn, idleSec, dirty, uiBusy, twHeld, autoHalt, readFailing, asking, engineBusy, reports, backtesting, optimizing, exectesting, refreshing, rerunning, closing }
    dirty / uiBusy:畫面回的值;逾時、出錯傳 null(= 有東西,不重開)。回 { go, why } */

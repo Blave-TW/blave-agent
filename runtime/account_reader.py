@@ -399,8 +399,8 @@ def read_venue(vid, env, flow_state=None, key=None):
         # 統一 answered 查無資料 (the worker takes it as flat only with no margin in use)
         entry["positions_no_data"] = True
         if _no_data_held(vid):
-            # the bot's book holds rows there: not a flat to trust (manager/reconciler._president_no_data_held;
-            # its other half, the last good read, the desktop keeps itself). The desktop reads it as unknown
+            # the bot's book holds rows there: not a flat to trust (the book half of
+            # manager/reconciler._president_no_data_held). The desktop reads it as unknown
             entry["positions_untrusted"] = True
     # Display-only coin holdings (spot/funding wallets) — optional in the
     # module contract and best-effort here: a holdings hiccup must not take

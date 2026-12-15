@@ -82,15 +82,16 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       reports: { running: false, next_due_at: null }, dirty: false, uiBusy: false };
     const go = (x) => schedPlan({ ...ok, ...x });
     t("§5.2 全部成立 → 重開", go({}).go === true);
-    { const AUTO = ["reconciler", "portfolio"], J = JSON.stringify, RO = (long) => ({ reconciler: { alive: true, outage: { since: 1, last: 2, kind: "transient", minutes: 31, long } } });
-      t("D1 schedHeld:自動急停看 source 在不在名單;人按的、hang_watch、沒 source 都不算;讀不到滿 30 分另一格;狀態檔讀不到兩格都 false(交給 trading／twHeld)",
-        J(schedHeld({ halt: { halted: true, source: "reconciler" } }, AUTO)) === J({ autoHalt: true, readFailing: false })
-        && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) }, AUTO)) === J({ autoHalt: true, readFailing: true })
-        && !schedHeld({ halt: { halted: true, source: "web" } }, AUTO).autoHalt && !schedHeld({ halt: { halted: true, source: "hang_watch" } }, AUTO).autoHalt
-        && !schedHeld({ halt: { halted: true } }, AUTO).autoHalt && !schedHeld({ halt: { halted: false, source: "reconciler" } }, AUTO).autoHalt
-        && J(schedHeld(RO(true), AUTO)) === J({ autoHalt: false, readFailing: true }) && !schedHeld(RO(false), AUTO).readFailing
-        && J(schedHeld({ error: "build failed", halt: { halted: true, source: "reconciler" } }, AUTO)) === J({ autoHalt: false, readFailing: false })
-        && J(schedHeld(null, AUTO)) === J({ autoHalt: false, readFailing: false }) && !schedHeld({ halt: { halted: true, source: "reconciler" } }, undefined).autoHalt);
+    { const J = JSON.stringify, RO = (long) => ({ reconciler: { alive: true, outage: { since: 1, last: 2, kind: "transient", minutes: 31, long } } });
+      t("D1 schedHeld:自動急停 = source 不是用戶按的(web／user／flatten),同 renderer envAutoHalt——hang_watch、execute、close_symbol 也算;沒 source 不算;讀不到滿 30 分另一格;狀態檔讀不到兩格都 false",
+        J(schedHeld({ halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: true, readFailing: false })
+        && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) })) === J({ autoHalt: true, readFailing: true })
+        && ["hang_watch", "execute", "close_symbol"].every((x) => schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && ["web", "user", "flatten"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && !schedHeld({ halt: { halted: true } }).autoHalt && !schedHeld({ halt: { halted: false, source: "reconciler" } }).autoHalt
+        && J(schedHeld(RO(true))) === J({ autoHalt: false, readFailing: true }) && !schedHeld(RO(false)).readFailing
+        && J(schedHeld({ error: "build failed", halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: false, readFailing: false })
+        && J(schedHeld(null)) === J({ autoHalt: false, readFailing: false }));
       t("D1 自動急停與讀不到各回自己的 why;背景閒著那條也擋", go({ autoHalt: true }).why === "auto_halt" && go({ readFailing: true }).why === "read_failing"
         && go({ background: true, autoHalt: true }).why === "auto_halt" && go({ background: true, readFailing: true }).why === "read_failing"); }
     const NO = [
@@ -146,7 +147,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
         STRAT_DIR: () => "/S", path, fs: { readdirSync: (d) => { log.push("collect"); if (d !== "/S") throw new Error("dir"); return [...new Set([...Object.keys(o.perf || {}), ...Object.keys(o.rerun || {})])]; },
           readFileSync: (f) => { const g = f.replace(/\\/g, "/"), m = /^\/S\/([^/]+)\/perf_refresh\.json$/.exec(g), v = /^\/S\/([^/]+)\/versions\/rerun\.json$/.exec(g);
             const doc = m ? (o.perf || {})[m[1]] : v ? (o.rerun || {})[v[1]] : null; if (!doc) throw new Error("ENOENT"); return JSON.stringify(doc); } },
-        HALT_AUTO_SOURCES: new Function("return " + /const HALT_AUTO_SOURCES = (\[[^\]]*\])/.exec(src)[1])(), updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { held: !!o.twHeld, ...(o.tw || {}) }; },
+        updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { held: !!o.twHeld, ...(o.tw || {}) }; },
         engineSetup: () => ({ busy: () => false }), require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => { log.push("collect"); return o.idle === undefined ? 900 : o.idle; } } } : require(path.join(SHELL, m))),
         pageAsk: async (expr) => { log.push(/trUnsavedAny/.test(expr) ? "ask:draft" : "ask:ui"); if (o.onAsk) o.onAsk(ctx); return /trUnsavedAny/.test(expr) ? (o.dirty === undefined ? false : o.dirty) : o.idleUi === undefined ? true : o.idleUi; },
         tm: () => ({ track: (ev, p) => log.push("track:" + ev + ":" + (p.name || p.stage)) }), engineAbort: async () => { log.push("engineAbort"); if (o.onAbort) o.onAbort(ctx); },
@@ -211,11 +212,11 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
     // spec desktop-halt-silent D1(Wei 12-15):自動急停、讀不到券商帳戶重試中 → 不自動重開(背景閒著那條也一樣);人按的暫停照舊可以
     const RO = (long) => ({ alive: true, outage: { since: T - 3600, last: T - 60, venue: "president", kind: "unknown", minutes: long ? 60 : 20, long } });
     for (const [why, o, code] of [["對帳器自動急停(source reconciler)", { halt: { halted: true, source: "reconciler", at: "2026-12-11T11:53:00+08:00" } }, "auto_halt"],
-      ["portfolio 自動急停", { halt: { halted: true, source: "portfolio" } }, "auto_halt"], ["…背景閒著那條", { bg: true, halt: { halted: true, source: "reconciler" } }, "auto_halt"],
+      ["portfolio 自動急停", { halt: { halted: true, source: "portfolio" } }, "auto_halt"], ["下單程式卡住三次(hang_watch)", { halt: { halted: true, source: "hang_watch" } }, "auto_halt"], ["…背景閒著那條", { bg: true, halt: { halted: true, source: "reconciler" } }, "auto_halt"],
       ["讀不到券商帳戶滿 30 分、重試中", { reconciler: RO(true) }, "read_failing"], ["…背景閒著那條", { bg: true, reconciler: RO(true) }, "read_failing"]]) {
       const r = rig(o), res = await r.run();
       t("D1 " + why + " → 不重開、不問畫面、不寫 log 行", res.go === false && res.why === code && !r.log.includes("install") && !r.log.some((x) => /^ask:/.test(x)) && !r.lines.length, [res, r.log]); }
-    for (const [why, o] of [["人按的暫停(web)", { halt: { halted: true, source: "web" } }], ["hang_watch 的暫停(不在自動名單)", { halt: { halted: true, source: "hang_watch" } }],
+    for (const [why, o] of [["人按的暫停(web)", { halt: { halted: true, source: "web" } }], ["暫停並全部平倉(flatten)", { halt: { halted: true, source: "flatten" } }],
       ["讀不到但還不滿 30 分", { reconciler: RO(false) }]]) {
       const r = rig(o), res = await r.run();
       t("D1 反面:" + why + " → 照常重開", res.go === true && r.log.includes("install"), [res, r.log]); }

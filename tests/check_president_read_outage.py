@@ -382,7 +382,7 @@ BOOK.clear()
 with open(lr, "w") as f:
     json.dump({"actual": {"TXF": {"side": "short", "size": 1.0, "exchange": "president"}}}, f)
 check("positions_untrusted" not in account_reader.read_venue("president", {}),
-      "…the reader does not read the per-account last_reconcile.json (the desktop's own last good read covers that half)")
+      "…the reader does not read the per-account last_reconcile.json (book half only: the last good read would stay stuck after the bot closes)")
 _pf.ledger_positions = lambda venue=None: (_ for _ in ()).throw(OSError("locked"))
 check(account_reader.read_venue("president", {}).get("positions_untrusted") is True,
       "…a book that cannot be read counts as held (same as the reconciler)")

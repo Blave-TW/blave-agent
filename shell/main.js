@@ -5738,7 +5738,7 @@ async function scheduledInstall(now = Date.now()) {
     if (!S.inWindow(now) && !bg) return { go: false, why: "window" };
     const st = updater().state(), host = _tradeHost ? _tradeHost.status() : null, tw = twLots();
     const base = { now, on, background: bg, phase: st.phase, version: st.version, failed: updSchedRec().failed, trading: !!tradeMaybeLive(),
-      ...S.schedHeld(host && host.report, HALT_AUTO_SOURCES),
+      ...S.schedHeld(host && host.report),
       turn: anyTurnOrQueued(), idleSec: require("electron").powerMonitor.getSystemIdleTime(), twHeld: tw.held,
       asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting), engineBusy: !!(engineSetup().busy() || _engineRun),
       reports: updSchedReports(host), ...updSchedJobs(host, now) };
@@ -5749,7 +5749,7 @@ async function scheduledInstall(now = Date.now()) {
     // 問畫面那段時間狀態可能變了:全部重判一次再動(報告與長工作也重讀,遠端可能剛按了全部平倉)
     const now2 = Date.now(), host2 = _tradeHost ? _tradeHost.status() : null;
     bg = bgEligible();
-    const last = { ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), ...S.schedHeld(host2 && host2.report, HALT_AUTO_SOURCES),
+    const last = { ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), ...S.schedHeld(host2 && host2.report),
       trading: !!tradeMaybeLive(), turn: anyTurnOrQueued(), asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting),
       phase: updater().state().phase, dirty: dirty === null ? null : dirty, uiBusy: idle === null ? null : !idle };
     d = S.schedPlan(last);

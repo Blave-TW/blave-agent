@@ -190,8 +190,8 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     ok("D3 統一回查無資料、帳本或上一次讀成功的有部位(positions_untrusted)→ 沿用最後的口數、不確定;記憶不被這份空讀洗成 0",
       J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true, positions_untrusted: true }), "president", m3, NOW)) === J({ lots: 1, known: false }) && m3.lots === 1);
     const m5 = { bound: true, lots: 2 };
-    ok("D3 帳本沒標,但這次啟動上一次讀成功的有 2 口、這次查無資料 → 沿用 2 口、不確定(對帳器規則的另一半)",
-      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true }), "president", m5, NOW)) === J({ lots: 2, known: false }) && m5.lots === 2);
+    ok("D3 策略平倉後(上一次讀到 2 口、帳本已歸零)券商回查無資料 → 0 口確定、記憶跟著歸零,不會卡著擋更新與睡眠",
+      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true }), "president", m5, NOW)) === J({ lots: 0, known: true }) && m5.lots === 0);
     ok("D3 反面:查無資料但帳本沒部位(真的空手)→ 0 口確定,不會每天擋更新、擋睡眠、每次結束都跳框",
       J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true }), "president", { bound: true, lots: 0 }, NOW)) === J({ lots: 0, known: true }));
     const m4 = { bound: true, lots: 2 };
