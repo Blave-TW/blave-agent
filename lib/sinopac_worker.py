@@ -1322,7 +1322,7 @@ def _login_with_retry(c, bound_key=None, streak=None):
     while its reads stay unanswered."""
     st = _retry_state()
     positions = _last_positions()
-    # the reconciler reads a missing or stale snapshot as a failed read (three in a row HALT): a
+    # the reconciler reads a missing or stale snapshot as a failed read (no HALT, the outage clock runs): a
     # start — a reboot, the network not up yet — says it is logging in before the first try
     try:
         _write_snapshot({"ok": False, "waiting": "login", "positions": positions, "error": "永豐登入中"})

@@ -302,7 +302,7 @@ rnd(T0 + 30 * 60)
 ro = reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60)
 check(not HALTS and ro and ro["long"] is True and ro["minutes"] == 30,
       "UNKNOWN for 30 min: still no HALT, outage.long — the pages must not say 執行中", (HALTS, ro))
-check([p for t, p in EMITTED if t == "exchange_unreachable"] == [{"venue": "president", "minutes": 30, "code": None}],
+check([p for t, p in EMITTED if t == "exchange_unreachable"] == [{"venue": "president", "minutes": 30, "code": None, "kind": "unknown"}],
       "…one exchange_unreachable at 30 min", EMITTED)
 check(reporter.read_outage(os.path.join(TMP, "state"), now=T0 + 30 * 60 + reporter.READ_OUTAGE_STALE_S + 1) is None,
       "a record older than the reconciler keeps (its process gone) is not reported")
@@ -361,6 +361,13 @@ with open(os.path.join(TMP, "state", "HALT"), "w") as f:
 h = reporter.halt_state()
 check("kind" not in h and "venue" not in h, "any other HALT carries neither", h)
 os.remove(os.path.join(TMP, "state", "HALT"))
+
+# ── 4d. the hourly 「這一輪沒跑完」 Telegram carries a short one-line reason, not a venue's whole page ──
+short = rec._short_error(RuntimeError(f"president worker error: {HTML_503 * 3}\n  second line"))
+check(len(short) == rec.ERROR_NOTIFY_MAX_CHARS and short.endswith("…") and "\n" not in short
+      and rec._short_error(RuntimeError("busy")) == "busy", "hourly notice: one line, cut at ERROR_NOTIFY_MAX_CHARS", short)
+check('原因：{_short_error(e)}' in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read(),
+      "…and the main loop's notice uses it")
 
 # ── 5. the desktop's twHeld inputs (spec D3／D4) ─────────────────────────────
 import account_reader  # noqa: E402

@@ -193,7 +193,7 @@ write({"ok": False, "error": "login failed code=1108 network", "code": 1108})
 outs = [rnd(t) for t in range(0, 2400, 300)]
 check(all(o == "skip" for o in outs), "every link-lost round is skipped (no orders)")
 check(rec._consecutive_failures == 0 and not guard.halted(), "a 40-min 群益 outage never counts or HALTs")
-check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": "1108"}],
+check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": "1108", "kind": "transient"}],
       f"exchange_unreachable once at 30 min: {emitted}")
 
 # a 群益 outage that never ends (Wei 11-09): still no HALT, the notice goes out again every 2 hours
@@ -231,8 +231,8 @@ def busy():
 rec.get_positions = busy
 for t in range(0, 6 * 3600, 300):
     rnd(t)
-check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30],
-      "a crypto venue's outage still emits once")
+check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30, 150, 270],
+      "a crypto venue's outage repeats every 2 hours too, like 群益 (Wei 12-15: every venue, P1 from 30 min)")
 rec._current_venue = lambda: "capital"
 rec._classify = real_classify
 rec.get_positions = lambda: account_capital.get_positions({})
@@ -242,7 +242,7 @@ write({"ok": False, "error": "RuntimeError: GetOpenInterest: unknown 買賣別 '
 outs = [rnd(t) for t in range(0, 2100, 300)]  # 0 … 1800
 check(all(isinstance(o, RuntimeError) for o in outs) and not guard.halted() and rec._consecutive_failures == 7,
       "an unclassified worker error fails every round and never HALTs (Wei 12-15) — counted, not skipped as transient")
-check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": None}]
+check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": None, "kind": "unknown"}]
       and rec._outage["kind"] == "unknown",
       f"…its 30 minutes run on the same outage clock: one exchange_unreachable, kind unknown: {emitted}")
 guard.clear_halt("test")

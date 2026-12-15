@@ -5754,7 +5754,7 @@ async function scheduledInstall(now = Date.now()) {
       phase: updater().state().phase, dirty: dirty === null ? null : dirty, uiBusy: idle === null ? null : !idle };
     d = S.schedPlan(last);
     if (!d.go) return d;
-    console.log(S.schedGoLine(last, tw));   // 放行那一刻每一道閘的值(spec desktop-halt-silent D2)
+    console.error(S.schedGoLine(last, tw));   // 放行那一刻每一道閘的值(spec desktop-halt-silent D2);console.error 才進 main.log(mainLog.hook 只包 error)
     draftOk = true;   // quitAndInstall 關視窗時不再問草稿(上面已確認沒有)
     setRestarting("installing");   // 關窗攔截靠它放行;也擋掉 engineAbort 期間新開的回合
     await engineAbort();
@@ -6221,8 +6221,9 @@ app.on("browser-window-created", (_e, win) => {
       return;
     }
     e.preventDefault(); win.hide(); draftOk = false; draftNote = false; bgHidden = true;   // 只收起來、沒結束:這一次「要離開」不算數
-    // 「背景照常下單」那則只在真的在下單時講(字寫的是下單)
-    if (trading && !hiddenSaid && tmLabels.hidden && Notification.isSupported()) { hiddenSaid = true; notifWatch(new Notification({ title: tmLabels.running, body: tmLabels.hidden }), "hidden").show(); }
+    // 「背景照常下單」那則只在真的在下單時講(字寫的是下單);讀不到券商帳戶滿 30 分、重試中不講(沒在下單)。攔截照舊看 trading,不動
+    const st0 = _tradeHost ? _tradeHost.status() : null, readFail = !!(st0 && st0.report && !st0.report.error && TT.readFailing(st0.report));
+    if (trading && !readFail && !hiddenSaid && tmLabels.hidden && Notification.isSupported()) { hiddenSaid = true; notifWatch(new Notification({ title: tmLabels.running, body: tmLabels.hidden }), "hidden").show(); }
     // 「允許手機對話」開著:關視窗 = 收進背景。第一次收起時講一次(存 ui-prefs,不每次講)
     else if (phone && !trading && tmLabels.phoneHidden && Notification.isSupported() && !phoneHiddenSaid()) { phoneHiddenSaidSet(); notifWatch(new Notification({ title: tmLabels.phoneHiddenTitle, body: tmLabels.phoneHidden }), "phone hidden").show(); }
   });

@@ -4,7 +4,7 @@ What it protects (uid 8232, 2026-09-09): OKX answered 50001 / 50013 for ~15 min,
 the old wrapper halted after ANY three failed position reads, and HALT only
 clears by hand — entries were blocked for four days. Transient errors now skip
 the round instead; key rejections still halt at once; anything unrecognised
-keeps the three-strikes halt. The old rule also guarded a real danger — an
+fails the round and never halts (Wei 12-15) — both run the 30-minute outage clock. The old rule also guarded a real danger — an
 empty read after a key swap re-buys the whole target — which the account guard
 now covers explicitly.
 
@@ -235,7 +235,7 @@ outs = [rnd(t, busy) for t in range(60, 2400, 300)]  # 60 … 2160
 check(all(o == "skip" for o in outs), "every transient round is skipped (no orders)")
 check(rec._consecutive_failures == 0 and not guard.halted(), "transient never counts or halts")
 ups = [p for t, p in emitted if t == "exchange_unreachable"]
-check(len(ups) == 1 and ups[0] == {"venue": "okx", "minutes": 30, "code": "50001"},
+check(len(ups) == 1 and ups[0] == {"venue": "okx", "minutes": 30, "code": "50001", "kind": "transient"},
       f"exchange_unreachable exactly once at 30 min: {ups}")
 check(rnd(2400) == "ok", "first good read after the outage passes the guard")
 downs = [p for t, p in emitted if t == "exchange_recovered"]
@@ -277,7 +277,7 @@ rnd(60 + 1799, weird)
 check(not [p for t, p in emitted if t == "exchange_unreachable"], "29:59 into the outage: nothing yet")
 rnd(60 + 1800, weird)
 ups = [p for t, p in emitted if t == "exchange_unreachable"]
-check(ups == [{"venue": "okx", "minutes": 30, "code": None}] and not guard.halted(),
+check(ups == [{"venue": "okx", "minutes": 30, "code": None, "kind": "unknown"}] and not guard.halted(),
       f"30 min of unknown read errors: exchange_unreachable once, still no HALT: {ups}")
 saved = json.load(open(rec.OUTAGE_PATH))
 check(saved["since"] == 60 and saved["kind"] == "unknown" and saved["announced"] is True,
@@ -627,7 +627,7 @@ rec._outage = rec._load_outage(now=1900)  # restart again, after the event
 check(rec._outage["announced"], "the announcement is persisted")
 rnd(2160, busy)
 ups = [p for t, p in emitted if t == "exchange_unreachable"]
-check(ups == [{"venue": "okx", "minutes": 30, "code": "50001"}],
+check(ups == [{"venue": "okx", "minutes": 30, "code": "50001", "kind": "transient"}],
       f"exchange_unreachable once across restarts: {ups}")
 rnd(2400)
 downs = [p for t, p in emitted if t == "exchange_recovered"]

@@ -67,7 +67,7 @@ _TRANSIENT_CODES = frozenset({"1000", "1041", "1108", "1109", "timeout"})
 def classify(exc):
     """lib.venue_errors class of a failed read: the worker lost its link to 群益 or a query's
     reply never came → TRANSIENT (skip the round, never halt — the worker logs in again by
-    itself); anything else falls to the reconciler's floor (UNKNOWN: three in a row HALT).
+    itself); anything else falls to the reconciler's floor (UNKNOWN: the round fails, no HALT; the reads go on).
     300/307 never get here: the reconciler skips those rounds first (_capital_login_stopped)."""
     if venue_errors is not None and str(getattr(exc, "code", None)) in _TRANSIENT_CODES:
         return venue_errors.TRANSIENT

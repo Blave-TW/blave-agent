@@ -1131,8 +1131,8 @@ def get_account_id(env: dict) -> str:
 # 40015 system abnormal. 40085 (a UTA account on a v2 endpoint) is a mode switch, not a
 # key problem: TRANSIENT, the next round reads through v3.
 # MODE_UNSUPPORTED is UNKNOWN, not CREDENTIAL: the reconciler HALTs on the first CREDENTIAL,
-# and a settings read that blinks mid-upgrade must not stop the machine — a lasting one
-# still HALTs after the reconciler's consecutive-failure count, with this message.
+# and a settings read that blinks mid-upgrade must not stop the machine — a lasting one fails
+# every round with this message (no HALT; 30 minutes in, exchange_unreachable, P1 on the platform).
 _TRANSIENT = {"429", "40725", "45001", "40015", UTA_MODE, MODE_SWITCH}
 # COPY_TRADING is CREDENTIAL: on that user's key every account read answered it — it does not pass
 # by itself, so the reconciler HALTs at once (an unclassified error never HALTs).

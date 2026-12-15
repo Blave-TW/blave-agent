@@ -82,10 +82,9 @@ MIN_ORDER_TTL_S = 60  # how long a symbol's venue minimum stays cached: the LOT
                       # a round, it is not a cross-round cache
 UNREACHABLE_EVENT_AFTER_S = 1800  # 讀持倉連續失敗(暫時性或認不得)這麼久 → exchange_unreachable 事件;
                                   # 狀態檔 reconciler.outage.long 同一個門檻(畫面不再講執行中)
-# 群益的 TRANSIENT 含 worker 自訂的 timeout(查詢等不到回覆,重啟不一定修得好),一直讀不到也不 HALT:
-# 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
+# 一直讀不到也不 HALT:從 30 分鐘那則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間,每一家都一樣
+# (群益 Wei 11-09;所有交易所 Wei 12-15,平台從 30 分鐘那則起就是 P1)
 UNREACHABLE_REPEAT_S = 7200
-UNREACHABLE_REPEAT_VENUES = frozenset({venue_traits.CAPITAL})
 ACCOUNT_GUARD_PATH = p('state/venue_account.json')  # 帳戶守門:交易所帳號 id + 待確認
 ACCOUNT_ID_READ_PATH = p('state/account_id_read.json')  # 最近一次帳號 id 讀取的結果,給平台看
 OUTAGE_PATH = p('state/reconciler_outage.json')
@@ -3014,13 +3013,22 @@ def _on_read_failure(venue, exc, kind, now):
                       f"read, {minutes} min into the outage), unclassified {what}: {exc}")
     # not while halted: that event tells the user trading resumes by itself
     due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
-        _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
-        and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
+        _outage['announced'] and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
     if due and not guard.halted():
         _outage.update(announced=True, venue=venue, announced_at=now)
+        # kind: the latest failure's class, so the platform can word it without another machine change
         events.emit("exchange_unreachable", venue=venue, minutes=minutes,
-                    code=None if code is None else str(code))
+                    code=None if code is None else str(code), kind=_outage['kind'])
     _save_outage()
+
+
+ERROR_NOTIFY_MAX_CHARS = 160  # the hourly notice's error text: a venue can answer with a whole HTML page
+
+
+def _short_error(e):
+    """The hourly Telegram's 原因: one line, at most ERROR_NOTIFY_MAX_CHARS (the log keeps it whole)."""
+    s = " ".join(str(e).split())
+    return s if len(s) <= ERROR_NOTIFY_MAX_CHARS else s[:ERROR_NOTIFY_MAX_CHARS - 1] + "…"
 
 
 def _on_read_success(now):
@@ -4240,7 +4248,7 @@ if __name__ == '__main__':
                     send_telegram(
                         "⚠️ 自動下單這一輪沒跑完，部位維持原狀，系統會繼續重試。"
                         f"錯誤持續的話這則訊息每 {ERROR_NOTIFY_COOLDOWN_S // 3600} "
-                        f"小時提醒一次。\n\n原因：{e}")
+                        f"小時提醒一次。\n\n原因：{_short_error(e)}")
                 # A persistent failure (dead key, network) must retreat to the
                 # heartbeat cadence, not retry+Telegram every poll tick. BOTH
                 # lines are needed: last_reconcile_at throttles the heartbeat

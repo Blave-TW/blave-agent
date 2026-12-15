@@ -138,7 +138,10 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
   // ── scheduledInstall 照做(main.js)──
   { const SCHED = cut(src, "async function scheduledInstall("), PA = cut(src, "async function pageAsk(");
     const rig = (o) => {
-      const log = [], prefs = {}, lines = [];   // lines:console.log 的那一行(spec desktop-halt-silent D2),at = 寫的時候 log 有幾筆
+      const log = [], prefs = {}, lines = [];   // lines:寫進 main.log 的那一行(spec desktop-halt-silent D2),at = 寫的時候 log 有幾筆
+      // console 照 main.js 那樣經 mainLog.hook:只有真的進 main.log 的才算(打包版 Windows 沒有 stdout)
+      const logDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "sched-mainlog-")), con = { log() {}, error: (m) => lines.push({ m, at: log.length }) };
+      require(path.join(SHELL, "mainlog")).createMainLog({ dir: logDir }).hook(con);
       const at6 = new Date(2026, 9, 29, 6, 5).getTime();
       const ctx = { _schedRunning: false, draftOk: false, quitAsking: false, moveAsking: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, installWatch: () => {}, bgEligible: () => !!o.bg, bgAuto: false, lastTurnAt: 0, quitConfirmed: false, quitting: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, _engineRun: null,
         updater: () => ({ state: () => { log.push("collect"); return { phase: o.phase || "ready", version: "0.1.36" }; }, install: () => { log.push("install"); return o.installRes || { ok: true }; } }),
@@ -151,9 +154,10 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
         engineSetup: () => ({ busy: () => false }), require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => { log.push("collect"); return o.idle === undefined ? 900 : o.idle; } } } : require(path.join(SHELL, m))),
         pageAsk: async (expr) => { log.push(/trUnsavedAny/.test(expr) ? "ask:draft" : "ask:ui"); if (o.onAsk) o.onAsk(ctx); return /trUnsavedAny/.test(expr) ? (o.dirty === undefined ? false : o.dirty) : o.idleUi === undefined ? true : o.idleUi; },
         tm: () => ({ track: (ev, p) => log.push("track:" + ev + ":" + (p.name || p.stage)) }), engineAbort: async () => { log.push("engineAbort"); if (o.onAbort) o.onAbort(ctx); },
-        uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 }, console: { log: (m) => lines.push({ m, at: log.length }), error() {} } };
+        uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 }, console: con };
       const fn = new Function("ctx", "with (ctx) { " + cut(src, "function updSchedReports(") + "\n" + cut(src, "function updSchedJobs(") + "\n" + SCHED + "\n return scheduledInstall; }")(ctx);
-      return { run: () => fn(o.now || at6), log, prefs, ctx, lines };
+      const fileLines = () => { try { return fs.readFileSync(path.join(logDir, "main.log"), "utf8").split("\n").filter(Boolean); } catch (_) { return []; } };
+      return { run: () => fn(o.now || at6), log, prefs, ctx, lines, fileLines };
     };
     for (const [why, o, code] of [["開關關掉", { on: false }, "off"], ["窗外 05:59", { now: new Date(2026, 9, 29, 5, 59).getTime() }, "window"], ["窗外 06:30", { now: new Date(2026, 9, 29, 6, 30).getTime() }, "window"]]) {
       const r = rig(o), res = await r.run();
@@ -229,7 +233,9 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       const line = r.lines.length ? r.lines[0].m : "";
       t("D2 放行:寫一行(只一行),排在 engineAbort 與 install 前面、問完畫面之後", res.go === true && r.lines.length === 1 && r.lines[0].at <= r.log.indexOf("engineAbort") && r.lines[0].at > r.log.indexOf("ask:ui"), [r.lines, r.log]);
       t("D2 那一行:版號、背景、閒置秒數、trading／auto_halt／read_failing／tw_held、統一 0 口確定、群益 2 口不確定、報告、長工作、草稿與畫面",
-        line === "[update] scheduled install go: v=0.1.36 bg=0 idle=901 trading=0 auto_halt=0 read_failing=0 tw_held=0 pres=0/known cap=2/unknown turn=0 asking=0 engine=0 reports=idle jobs= dirty=false ui=false", line); }
+        line === "[update] scheduled install go: v=0.1.36 bg=0 idle=901 trading=0 auto_halt=0 read_failing=0 tw_held=0 pres=0/known cap=2/unknown turn=0 asking=0 engine=0 reports=idle jobs= dirty=false ui=false", line);
+      const fl = r.fileLines();
+      t("D2 那一行真的進 main.log(經 mainLog.hook,時間戳開頭、內容同一行)", fl.length === 1 && / \[update\] scheduled install go: v=0\.1\.36 .* pres=0\/known cap=2\/unknown /.test(fl[0]) && fl[0].endsWith(line), fl); }
     for (const [why, o] of [["自動急停", { halt: { halted: true, source: "reconciler" } }], ["在下單", { trading: true }], ["統一有部位", { twHeld: true }]]) {
       const r = rig(o); await r.run();
       t("D2 沒放行(" + why + "):不寫那一行", !r.lines.length, r.lines); }

@@ -187,7 +187,7 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
     const NOW = Date.UTC(2026, 11, 14, 22, 0), sec = NOW / 1000;
     const pr = (acc, extra = {}, readAt = sec - 30) => ({ venues: { president: B }, account: { read_at: readAt, venues: { president: acc } }, ...extra });
     const m3 = { bound: true, lots: 1 };
-    ok("D3 統一回查無資料、帳本或上一次讀成功的有部位(positions_untrusted)→ 沿用最後的口數、不確定;記憶不被這份空讀洗成 0",
+    ok("D3 統一回查無資料、對帳器的帳本有部位(positions_untrusted)→ 沿用最後的口數、不確定;記憶不被這份空讀洗成 0",
       J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true, positions_untrusted: true }), "president", m3, NOW)) === J({ lots: 1, known: false }) && m3.lots === 1);
     const m5 = { bound: true, lots: 2 };
     ok("D3 策略平倉後(上一次讀到 2 口、帳本已歸零)券商回查無資料 → 0 口確定、記憶跟著歸零,不會卡著擋更新與睡眠",
