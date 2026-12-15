@@ -3667,6 +3667,10 @@ msgstr "第一次回測、啟動下單（模擬或真錢）、上雲端運行"
 msgid "priv.c.step.5"
 msgstr "首次開啟時，記開始流程分到哪一版"
 
+# 0.2.3 live_venue(真錢啟動下單接哪一家);同一句塞進 step.4 會超過 25 字
+msgid "priv.c.step.6"
+msgstr "真錢下單時，記接哪一家交易所或期貨商，不含帳戶與金額"
+
 msgid "priv.c.strat.h"
 msgstr "每支策略"
 

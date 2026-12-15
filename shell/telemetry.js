@@ -532,6 +532,9 @@ const EVENTS = {
   team_join_confirmed: { action: ["start", "schedule", "resume", "retry"] },   // 同意入隊或〔確認並開放〕付款確認成功;action = api 報價的動作
   team_member_removed: { evicted: ["y", "n"] },   // y = 團隊主機開著時移除(會斷線、換憑證);n = 只是每日損益的團隊
   team_ai_payer_empty: null,   // 成員看到 TEAM_PAYER_EMPTY 那張對話卡
+  // 0.2.3 真錢下單接哪一家(spec desktop-live-venue-telemetry-2026-12-15;主行程在〔啟動下單〕送出成功時送,清單由 liveVenues 判;api 白名單同一份、要先上)。
+  // 不帶帳戶、金額、策略
+  live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other
@@ -543,9 +546,26 @@ const ONCE = ["app_first_open", "first_backtest_done", "first_reply_done", "ab_f
 const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_back", "turn_failed", "connect_failed",
   "plan_start_res", "update_failed", "lib_blocked", "heartbeat", "engine_setup", "engine_opt_fail", "lib_pick", "idea_sent", "detect_fail",
   "device_type", "reply_notif", "auth_fail", "cli_auth", "key_verify", "lib_sort", "lib_bindbuy", "lib_bindplan", "lib_cardplan", "lib_login_go",
-  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "sfolder_agent"];
+  "data_card_shown", "app_quit", "app_crash", "engine_fail", "turn_fail_why", "lib_buy_result", "mkt_q", "mkt_set", "acct_card_alt", "acct_card_alt_click", "free_low_shown", "ai_credit_line", "plan_box", "plan_box_res", "plan_bind_res", "addon_res", "addon_pick", "auto_resume", "auto_iter_done", "auto_iter_rounds", "bt_flagged", "answer_shown", "answer_sent", "answer_missed", "answer_undo", "lib_mkt", "lib_use_mkt", "wd_mkt", "plan_cycle_toggle", "fault_shown", "fault_act", "fault_again", "fault_recover", "pbn_shown", "pbn_click", "pbn_close", "ud_stale_shown", "ud_gate_shown", "ud_sc_card_shown", "ud_sc_bad_shown", "ud_sc_run", "ud_xfer_blocked", "ud_key_saved", "live_venue", "sfolder_agent"];
 // 每日一則、不分屬性值:心跳一天只要一列(live 記當天第一次送出那一刻的),下單中途開關不多送
 const DAILY_ONE = ["heartbeat"];
+// live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
+// 後加的帳戶 <venue>__a<n> 在 venues 裡 order／account 永遠是 false,改看 trade_accounts[] 的 bound 與 venue;單帳戶的機器沒有 trade_accounts。
+// ACCOUNT_RE 同 runtime/venue_traits.venue_of(測試逐字比)。模擬不送、表外的代號送 other,帳戶 id 不出門
+const ACCOUNT_RE = /^([a-z0-9]{2,20})__a[0-9]{1,3}$/;
+function liveVenues(report, ready) {
+  const out = [], r = report && typeof report === "object" ? report : {}, vs = r.venues && typeof r.venues === "object" ? r.venues : {};
+  const add = (id) => {
+    if (typeof id !== "string") return;
+    const m = ACCOUNT_RE.exec(id), v = m ? m[1] : id;
+    if (v === "paper") return;
+    const k = EVENTS.live_venue.v.indexOf(v) >= 0 ? v : "other";
+    if (out.indexOf(k) < 0) out.push(k);
+  };
+  for (const k of Object.keys(vs)) if (ready(vs[k])) add(k);
+  for (const a of Array.isArray(r.trade_accounts) ? r.trade_accounts : []) if (a && a.bound === true && typeof a.id === "string" && ACCOUNT_RE.test(a.id)) add(a.venue);
+  return out;
+}
 const HEARTBEAT_MS = 10 * 60 * 1000;   // 啟動後 10 分鐘起每 10 分鐘看一次;當天送過就不出門(啟動當天另有 app_open)
 // 策略三步:每分鐘看一次狀態檔(daemon 每 15 秒寫);步驟 → 事件。已送過的雜湊每步最多留這麼多個(超過丟最舊的)
 const STRAT_MS = 60 * 1000;
@@ -821,4 +841,4 @@ function sessionOpen(file) {
 const sessionClose = (file) => sessionMark(file, true);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

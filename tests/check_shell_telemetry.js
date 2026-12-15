@@ -38,7 +38,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   await tick();
   t("…送出去的 props 只剩列舉那一格", JSON.stringify(sent[0].props) === '{"kind":"claude"}' && !JSON.stringify(sent[0]).includes("alpha"));
   t("first_backtest_done 只送一次(跨重開)", tm.track("first_backtest_done") === true && tm.track("first_backtest_done") === false && (await tick(), mk(dir).tm.track("first_backtest_done")) === false);
-  t("二十六個事件(0.1.9 +9 卡在哪一步、+heartbeat;0.1.10 更新提示只加 feature_used 的 name、不開新事件型別;0.1.12 +engine_setup / engine_opt_fail;0.1.13 +lib_pick / idea_sent;0.1.15 +detect_fail;0.1.18 +strat_created / strat_backtested / strat_deployed;0.1.28 +device_type;0.1.30 +reply_notif;0.1.35 +auth_fail / cli_auth;0.1.37 +key_verify;0.1.49 +lib_sort / lib_bindbuy;0.1.50 +lib_bindplan / lib_cardplan / lib_login_go;0.1.52 +data_card_shown / app_quit / app_crash / engine_fail / turn_fail_why;0.1.53 +lib_buy_result;0.1.54 +mkt_q / mkt_set;0.1.59 +auto_iter_done / auto_iter_rounds / answer_shown / answer_sent / answer_missed / answer_undo / lib_mkt / lib_use_mkt / wd_mkt;方案框週期 +plan_cycle_toggle;回合失敗卡 +fault_shown / fault_act / fault_again / fault_recover;0.1.66 +bt_flagged;首開 A/B +ab_first_reply;方案狀態橫幅 +pbn_shown / pbn_click / pbn_close;0.1.69 +ud_stale_shown / sfolder_agent;0.1.70 +ud_gate_shown、收集腳本 +ud_sc_card_shown / ud_sc_bad_shown / ud_sc_run / ud_xfer_blocked)、沒有自由文字型的屬性", Object.keys(EVENTS).length === 85 /* 0.2.0 團隊主機 +team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty */ /* 0.1.70 只差金鑰 +ud_key_saved */ /* 0.1.69 +ud_stale_shown、+sfolder_agent;0.1.70 +ud_gate_shown(資料頁 Blave 那一列的出口鈕曝光);0.1.70 收集腳本 +ud_sc_card_shown／ud_sc_bad_shown／ud_sc_run／ud_xfer_blocked */ && Object.values(EVENTS).every((s) => s === null || Object.values(s).every(Array.isArray)));
+  t("二十六個事件(0.1.9 +9 卡在哪一步、+heartbeat;0.1.10 更新提示只加 feature_used 的 name、不開新事件型別;0.1.12 +engine_setup / engine_opt_fail;0.1.13 +lib_pick / idea_sent;0.1.15 +detect_fail;0.1.18 +strat_created / strat_backtested / strat_deployed;0.1.28 +device_type;0.1.30 +reply_notif;0.1.35 +auth_fail / cli_auth;0.1.37 +key_verify;0.1.49 +lib_sort / lib_bindbuy;0.1.50 +lib_bindplan / lib_cardplan / lib_login_go;0.1.52 +data_card_shown / app_quit / app_crash / engine_fail / turn_fail_why;0.1.53 +lib_buy_result;0.1.54 +mkt_q / mkt_set;0.1.59 +auto_iter_done / auto_iter_rounds / answer_shown / answer_sent / answer_missed / answer_undo / lib_mkt / lib_use_mkt / wd_mkt;方案框週期 +plan_cycle_toggle;回合失敗卡 +fault_shown / fault_act / fault_again / fault_recover;0.1.66 +bt_flagged;首開 A/B +ab_first_reply;方案狀態橫幅 +pbn_shown / pbn_click / pbn_close;0.1.69 +ud_stale_shown / sfolder_agent;0.1.70 +ud_gate_shown、收集腳本 +ud_sc_card_shown / ud_sc_bad_shown / ud_sc_run / ud_xfer_blocked)、沒有自由文字型的屬性", Object.keys(EVENTS).length === 86 /* 0.2.3 +live_venue */ /* 0.2.0 團隊主機 +team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty */ /* 0.1.70 只差金鑰 +ud_key_saved */ /* 0.1.69 +ud_stale_shown、+sfolder_agent;0.1.70 +ud_gate_shown(資料頁 Blave 那一列的出口鈕曝光);0.1.70 收集腳本 +ud_sc_card_shown／ud_sc_bad_shown／ud_sc_run／ud_xfer_blocked */ && Object.values(EVENTS).every((s) => s === null || Object.values(s).every(Array.isArray)));
 
   t("0.1.71 金鑰搬進資料頁:ud_key_saved 的 from 六個值(新增金鑰／缺金鑰列／修改／腳本／策略頁／送上雲端);詳情缺金鑰 ud_sc_bad_shown why 多 nokey",
     JSON.stringify(EVENTS.ud_key_saved) === JSON.stringify({ from: ["page", "miss", "edit", "script", "strat", "handoff"] }) && EVENTS.ud_sc_bad_shown.why.includes("nokey"));
@@ -941,6 +941,54 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const apiAb = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
     if (!fs.existsSync(apiAb)) console.log("SKIP  api 端 ab_first_reply 比對(需要 monorepo 版面)");
     else t("api 的 ab_first_reply = 外殼這份(g: a／b、once)——api 要比外殼先上", /"ab_first_reply": \{"props": \{"g": \("a", "b"\)\}, "once": True\}/.test(fs.readFileSync(apiAb, "utf8"))); }
+  // ── live_venue(0.2.3;spec desktop-live-venue-telemetry-2026-12-15):〔啟動下單〕送出成功時,真錢接的是哪一家 ──
+  { const { liveVenues } = require("../shell/telemetry.js"), J = JSON.stringify, SH = path.join(__dirname, "..", "shell");
+    const mainLv = fs.readFileSync(path.join(SH, "main.js"), "utf8"), tmLv = fs.readFileSync(path.join(SH, "telemetry.js"), "utf8");
+    const venueReady = new Function(mainLv.match(/^const venueReady = [^\n]*;/m)[0] + " return venueReady;")();
+    const RD = { credentials: true, pair: true, order: true, account: true }, ADDED = { credentials: true, pair: true, order: false, account: false };
+    const LV = (r) => J(liveVenues(r, venueReady));
+    t("live_venue:一個屬性 v、十二個值(八家加密、三家台灣券商、other)、名字與值 ≤16、進 DAILY(每值每天一則)、不在 FROM_RENDERER、不是 once",
+      J(EVENTS.live_venue) === J({ v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] })
+      && "live_venue".length <= 16 && EVENTS.live_venue.v.every((v) => v.length <= 16) && /const DAILY = \[[^\]]*"live_venue"/.test(tmLv)
+      && !/const DAILY_ONE = \[[^\]]*"live_venue"/.test(tmLv) && !FROM_RENDERER.includes("live_venue") && !/const ONCE = \[[^\]]*"live_venue"/.test(tmLv));
+    t("liveVenues 單帳戶(沒有 trade_accounts):只算 venues 四格都在的", LV({ venues: { okx: RD, bybit: Object.assign({}, RD, { order: false }) } }) === '["okx"]');
+    t("liveVenues:模擬不送、表外代號送 other(原字串不出門)", LV({ venues: { paper: RD, okx: RD, myexch: RD } }) === '["okx","other"]');
+    t("liveVenues 多帳戶:binance 加 okx__a2(bound)→ binance、okx;okx__a2 原字串不出門",
+      LV({ venues: { binance: RD, okx__a2: ADDED }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] }) === '["binance","okx"]');
+    t("liveVenues 只剩後加帳戶(trade_started 的 ids 是空的那種機器):okx__a2 照樣送 okx",
+      LV({ venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === '["okx"]');
+    t("liveVenues:後加帳戶 bound 不是 true 不送;同一家兩個帳戶只算一次;後加帳戶的 venue 表外 → other",
+      LV({ venues: { okx: RD }, trade_accounts: [{ id: "bybit__a3", venue: "bybit", bound: false }, { id: "gateio__a2", venue: "gateio" }, { id: "okx__a2", venue: "okx", bound: true }, { id: "foo__a2", venue: "foo", bound: true }] }) === '["okx","other"]');
+    t("liveVenues:壞的 report 不炸、回空", [null, undefined, "x", {}, { venues: null, trade_accounts: "x" }, { trade_accounts: [null, { id: 3, bound: true }] }].every((r) => LV(r) === "[]"));
+    { const py = fs.readFileSync(path.join(__dirname, "..", "runtime", "venue_traits.py"), "utf8").match(/def venue_of[\s\S]*?re\.match\(r"([^"]+)"/), js = tmLv.match(/^const ACCOUNT_RE = \/([^\n]+)\/;$/m);
+      t("ACCOUNT_RE 跟 runtime/venue_traits.venue_of 的 regex 逐字相同", !!py && !!js && py[1] === js[1], J([py && py[1], js && js[1]])); }
+    // 送出點:把 main.js trade-send 裡那段 .then 回呼原文切出來跑(換掉狀態檔、track 與周邊步驟)
+    const i0 = mainLv.indexOf('if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {');
+    const b0 = mainLv.indexOf("{", mainLv.indexOf("then((r) =>", i0)) + 1, b1 = mainLv.indexOf("\n    }).catch(() => {});", b0);
+    const run = (r, report, intent = "start:catch:catch", cmd = "resume") => { const got = [];
+      new Function("r", "_tradeHost", "venueReady", "tm", "uiPrefsPatch", "startStep", "autostartAuto", "intent", "cmd", "require", mainLv.slice(b0, b1))(
+        r, { status: () => ({ report }) }, venueReady, () => ({ track: (e, p) => got.push(e + (p && p.v ? ":" + p.v : "")) }), () => {}, () => {}, () => {}, intent, cmd,
+        (m) => (m === "./telemetry" ? require("../shell/telemetry.js") : null));
+      return got.filter((e) => e !== "trade_started").join(); };
+    const multi = { venues: { binance: RD, paper: RD }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] };
+    t("送出點:啟動送出成功 → 每家一則(binance、okx__a2 → okx),模擬不送", i0 > 0 && b1 > b0 && run({ ok: true }, multi) === "live_venue:binance,live_venue:okx");
+    t("送出點:只剩後加帳戶也送(不包在 trade_started 的 ids.length 裡)", run({ ok: true }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === "live_venue:okx");
+    t("送出點:指令沒成功、只有模擬都不送", run({ ok: false }, multi) === "" && run(null, multi) === "" && run({ ok: true }, { venues: { paper: RD } }) === "");
+    t("送出點:「解除暫停」(intent=release)與其他指令走不到這段;main.js 全檔只有這一處送 live_venue",
+      mainLv.slice(i0 - 200, i0).indexOf("// 「解除暫停」") >= 0 && (mainLv.match(/"live_venue"/g) || []).length === 1);
+    // 同日同值不重送、值不在列舉不送、開關關著不送
+    const lv = mk(fs.mkdtempSync(path.join(TMP_ROOT, "lv-")));
+    const acc = [lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "bybit" }),
+      lv.tm.track("live_venue", { v: "paper" }), lv.tm.track("live_venue", { v: "okx__a2" }), lv.tm.track("live_venue", { v: "OKX" }), lv.tm.track("live_venue")];
+    await tick();
+    t("live_venue 同日同值只送一則、不同值各一則;paper、okx__a2、大小寫不同、沒帶值都不送",
+      J(acc) === "[true,false,true,false,false,false,false]" && J(lv.sent.filter((b) => b.event === "live_venue").map((b) => b.props)) === '[{"v":"okx"},{"v":"bybit"}]');
+    lv.tm.setEnabled(false); await tick();
+    t("使用資料開關關著:live_venue 不送", lv.tm.track("live_venue", { v: "bingx" }) === false);
+    const apiLv = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
+    if (!fs.existsSync(apiLv)) console.log("SKIP  api 端 live_venue 比對(需要 monorepo 版面)");
+    else { const m = fs.readFileSync(apiLv, "utf8").match(/"live_venue": \{"props": \{"v": \(([^()]*)\)\}, "once": (True|False)\}/);
+      t("api 的 live_venue = 外殼這份(v 十二個值逐序、不是 once)——api 要比外殼先上", !!m && J([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])) === J(EVENTS.live_venue.v) && m[2] === "False", m && m[0]); } }
   console.log(red ? red + " 紅" : "ALL PASS");
 } finally { fs.rmSync(TMP_ROOT, { recursive: true, force: true }); }
   process.exit(red ? 1 : 0);

@@ -3642,6 +3642,10 @@ msgstr "First backtest, trading started (paper or real), running in the cloud"
 msgid "priv.c.step.5"
 msgstr "On first open, which version of the start flow you got"
 
+# 0.2.3 live_venue (which venue real-money trading uses)
+msgid "priv.c.step.6"
+msgstr "Trading with real money: which exchange or futures broker, never the account or amounts"
+
 msgid "priv.c.strat.h"
 msgstr "Each strategy"
 
