@@ -287,7 +287,7 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, { ...L, stReadFailing: "讀不到券商帳戶" }) === "雲端：Binance · 讀不到券商帳戶");
   { const close = mainSrc.slice(mainSrc.indexOf('win.on("close", (e) => {'), mainSrc.indexOf('win.on("close", (e) => {') + 4000);
     t("收進背景那則「自動下單照常執行」:讀不到滿 30 分不發(TT.readFailing);攔截照舊只看 trading(稽核 M4)",
-      /readFail = !!\(st0 && st0\.report && !st0\.report\.error && TT\.readFailing\(st0\.report\)\);\n    if \(trading && !readFail && !hiddenSaid && tmLabels\.hidden/.test(close)
+      /readFail = !!\(st0 && st0\.report && !st0\.report\.error && TT\.readFailing\(st0\.report\)\);\n    if \(trading && !hiddenSaid && !readFail && tmLabels\.hidden/.test(close)
       && /if \(quitting \|\| quitConfirmed \|\| restarting === "installing" \|\| \(!trading && !turn && !phone\)\)/.test(close));
   }
   t("手機看這台電腦:api 還不認得 readFailing(認不得整條丟掉、退回報告欄位會判成在下單),送出去之前換成 unknown",
