@@ -312,6 +312,34 @@ check([p for t, p in emitted if t == "exchange_recovered"] == [{"gated": True, "
       f"…exchange_recovered once, after the account guard passed: {_order}")
 check(rnd(60 + 2400) == "ok" and len([1 for t, p in emitted if t == "exchange_recovered"]) == 1,
       "…and not again on the next good read")
+# R4: the user paused after the outage notice, then the account reads again: no 'trading resumed' —
+# nothing trades under the pause (the same rule as exchange_unreachable under a HALT)
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+guard.trip_halt("user request", "web")
+check(rnd(60 + 2100) == "ok" and guard.halted(), "paused by the user, then read back: the round reads, HALT stands")
+check(not [p for t, p in emitted if t == "exchange_recovered"] and rec._recovered_pending is None,
+      "…no exchange_recovered under the user's HALT, and it is dropped, not sent later")
+ext_clear()
+rnd(60 + 2400)
+check(not [p for t, p in emitted if t == "exchange_recovered"], "…not after the user resumes either")
+# S7: the guard trips while someone else's HALT stands (_halt keeps that HALT, returns False): no recovered
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+guard.trip_halt("user request", "web")
+S["acct"] = "B"
+ENV["OKX_API_KEY"] = "key-S7"
+check(rnd(60 + 2100) == "skip" and guard.halt_info()["source"] == "web",
+      "another account read back under the user's HALT: the guard holds, the user's HALT keeps its source")
+check(not [p for t, p in emitted if t == "exchange_recovered"] and rec._recovered_pending is None,
+      "…no exchange_recovered")
+S["acct"] = "A"
+ENV["OKX_API_KEY"] = "key-A"
+guard.clear_halt("test")
 # a read that fails again before the guard passes drops it (a new outage, nothing resumed)
 reset()
 rnd(0)

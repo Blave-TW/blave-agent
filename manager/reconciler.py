@@ -3056,7 +3056,9 @@ def _recovered_send_drop():
 
 def _recovered_send():
     global _recovered_pending
-    if _recovered_pending:
+    # not while halted (a pause the user pressed after the outage notice, anyone's HALT): it would say trading
+    # resumed while nothing trades — the same rule as exchange_unreachable. The held one is dropped, not delayed
+    if _recovered_pending and not guard.halted():
         # gated: sent after the account guard passed — the platform raises it to P2 only with this (an older
         # reconciler sent it before the guard, and a guard trip followed it with a HALT)
         events.emit("exchange_recovered", gated=True, **_recovered_pending)
