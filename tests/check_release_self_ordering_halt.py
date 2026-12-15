@@ -240,6 +240,12 @@ case(halt={"ts": NOW_ISO, "reason": "close all positions", "source": "flatten"},
      files={"state/last_flatten.json": {"close_id": None, "started_at": time.time() - 5, "done_at": time.time(),
                                         "unconfirmed": ["TXF"]}})
 refused_cleanly("B8l flatten's own HALT, its run started a moment before the HALT's ts", "outcome is unknown")
+case(halt=None, files={"state/last_flatten.json": {"close_id": "ca3", "started_at": time.time() + 1, "done_at": time.time() + 2,
+                                                   "unconfirmed": ["TXF"]}})
+guard.audit("halt_cleared", source="web")                                # the user started trading
+guard.audit("halt_tripped", reason="user request", source="web")         # paused; then a close-all ran (later)
+write("state/HALT", USER_HALT)
+refused_cleanly("B8q a close-all run after the last start, under no close_id of the HALT's", "outcome is unknown")
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
      files={"state/accounts/binance/HALT": {"ts": "t", "reason": "user request", "source": "web"},
             "state/accounts/binance/USER_PAUSE": "",
@@ -353,6 +359,10 @@ guard.trip_halt("user request", "web")
 refused_cleanly("B15b …over one that carried `unconfirmed` (its trip line names the field)", "earlier one")
 check(any(e.get("fields") == ["unconfirmed"] for e in events() if e["event"] == "halt_tripped"),
       "B15b guard.trip_halt's audit line names the fields the HALT carried")
+case(halt=None)
+guard.trip_halt("user request", "web", unexplained=[{"park_id": "p1"}])   # a park noted on the user's pause
+guard.trip_halt("user request", "web")                                    # rewritten by a second press: gone
+refused_cleanly("B15e the note is gone from the HALT, its trip line still names the field", "earlier one")
 case(halt=None)
 guard.trip_halt("failed orders x5", "agent")
 guard.trip_halt("user request", "web")

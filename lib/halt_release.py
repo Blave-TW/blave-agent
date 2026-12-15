@@ -61,10 +61,6 @@ _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome
 # lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
 # any other reconciler reason, today's or a future one, is refused
 _RECONCILER_LIFTS = re.compile(r"^(?:the exchange rejected the API key\b|\d+ consecutive position-read errors\b)")
-# the same words wherever they come from (a trip line from before fields were audited keeps only its reason)
-_HELD_WORDS = re.compile(
-    r"no fill report|沒回報成交|may not be booked|確認不了它記帳了沒|Not booked\.|沒有記這筆|wasn't recorded|記不進帳本"
-    r"|account unconfirmed|differ from before the switch|CTPro 訊號檔")
 _ACCOUNT_DIR_RE = re.compile(r"^[a-z0-9]{2,20}(?:__a[0-9]{1,3})?$")
 _AUDIT_BLOCK = 1 << 20
 _HALT_EVENT = (b'"event": "halt_', b'"event":"halt_')
@@ -97,7 +93,7 @@ def _pause_refusal(info, fields=()):
     source, reason = str(info.get("source") or ""), str(info.get("reason") or "")
     if source in _HELD_SOURCES:
         return f"{_HELD_SOURCES[source]} (source {source}: {reason[:120]})"
-    if _HELD_WORDS.search(reason) or (source == "reconciler" and not _RECONCILER_LIFTS.match(reason)):
+    if source == "reconciler" and not _RECONCILER_LIFTS.match(reason):
         return f"an order's outcome or an account is still unconfirmed (source {source}: {reason[:120]})"
     return None
 
