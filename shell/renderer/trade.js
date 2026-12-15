@@ -2550,7 +2550,8 @@ function trRefillGo(state, zv, pend) {
 }
 /* 頁首那顆該按的鈕:trPaintHead 畫的、原因句「先核對再按「{btn}」」講的,同一份判斷(r2 稽核 M7;同網頁 pfHaltUnxBtn)。
    gv / pend 沒給就照 trPaintHead 同一條算。回 { zg, key }:zg = 導引(trZNow,〔到策略組合設定〕蓋上去);key = 畫面上那顆的字——
-   啟動停用時是導引鈕(選擇策略、設定金額、到策略組合設定…;霧開著時是霧上那顆),其餘是主鈕 */
+   啟動停用時是導引鈕(選擇策略、設定金額、到策略組合設定…;霧開著時是霧上那顆),其餘一律啟動下單(帳戶確認、重開沒確認停住時主鈕字不是
+   「先核對再按」的那顆;同網頁 pfHaltUnxBtn 退回 pfStart) */
 function trHeadBtn(state, gv, pend) {
   const r = trReport() || {};
   if (!gv) { gv = trGoView(state, r, TR.pending, Date.now()); if (trFailStopped(state, r)) gv.zv.reason = null; }
@@ -2558,7 +2559,7 @@ function trHeadBtn(state, gv, pend) {
   if (pend === undefined) pend = trAmountsEdited() ? null : trPendKey(TR, Date.now(), zv.off && !zv.noStart);
   const zg = trZNow(state, zv, pend);
   if (trRefillGo(state, zv, pend)) { zg.btn = "tr.goCfgSet"; zg.fill = true; zg.zc = "amt"; zg.reason = null; }   // 到策略組合、焦點在第一個金額格(trZGo "amt");原因已在狀態句
-  return { zg, key: zv.off && zg.btn ? zg.btn : zv.off && zg.fogOn ? TR_ZCASE_BTN[zg.fog] : gv.key };
+  return { zg, key: zv.off && zg.btn ? zg.btn : zv.off && zg.fogOn ? TR_ZCASE_BTN[zg.fog] : "tr.start" };
 }
 function trZVars(key) { return key === "tr.startOffNoVenueStrat" ? { venue: trVenueLabel(trVenueId(), true) } : null; }
 // 下單程式在跑、沒有金額(spec §6-2):缺的是策略還是金額分開講;有金額但這家下不了、沒路由的照舊那一句

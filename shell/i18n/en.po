@@ -9697,7 +9697,7 @@ msgid "tr.head.pausedKeep"
 msgstr "Paused · No new positions; exits and stops still run"
 
 msgid "tr.head.acct"
-msgstr "Paused. Stops won’t run either · Can’t tell if this is the same account"
+msgstr "Paused, stops won't run either · Can’t tell if this is the same account"
 
 
 msgid "tr.head.stopTip"

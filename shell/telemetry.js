@@ -507,7 +507,7 @@ const EVENTS = {
     // ud_sc_discard = 設定卡〔刪除〕確認且草稿真的刪掉(主行程)
     "ud_sc_draft_go", "ud_sc_discard",
     // 頁首簡化(spec trade-header-simplify-2026-12-14 §10.4;renderer/trade.js;api 白名單先上):start_reroute = 解除連接後又連回來、先存金額再啟動,
-    // 啟動 ack 成功(網頁 workspace_trade_start reroute:1)。amt_inline_start／amt_inline_setup 依 Wei 12-14／12-15 裁示 7、10 拿掉(框內不再改金額),外殼不送;api 白名單多的照放行
+    // 啟動 ack 成功(網頁 workspace_trade_start reroute:1)。amt_inline_start／amt_inline_setup 依 Wei 12-14／12-15 裁示 7、10 拿掉(框內不再改金額),外殼不送,api 白名單也只留 start_reroute
     "start_reroute"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc

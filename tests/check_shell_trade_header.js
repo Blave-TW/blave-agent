@@ -121,6 +121,9 @@ ok("沒暫停:null", trHeadSimple(rep({ halt: {} }), null) === null);
   ok("原因句「先核對再按「{btn}」」填的就是頁首那顆(四態各一)",
     said(single0).includes('tr.haltUnexplainedDo{"btn":"tr.goCfgSet"}') && said(noPick).includes('tr.haltUnexplainedDo{"btn":"tr.pick"}')
     && said(multi).includes('tr.haltUnexplainedDo{"btn":"po.goAmounts"}') && said(funded).includes('tr.haltUnexplainedDo{"btn":"tr.start"}'), [said(noPick), said(multi)]);
+  const askR = hr({ account_guard: { book_hold: { venue: "binance", reason: "x", since: 1 } } }), ucR = hr({ config: { amounts: { a: 500 }, exchanges: { a: "binance" } }, reconciler: { alive: true, stopped: { reason: "machine_restart", at: 1, gated: false } } });
+  ok("主鈕字不是啟動下單的那幾態(確認帳戶、重開沒確認停住的暫停下單):{btn} 照網頁 pfHaltUnxBtn 退回〔啟動下單〕",
+    key(askR) === "tr.start" && key(ucR) === "tr.start" && (R0 = askR, H("halted").zg !== null), [key(askR), key(ucR)]);
   TR.tab = "pos";
   ok("部位分頁上了霧(沒選策略):頁首不出導引鈕,{btn} 是霧上那顆〔選擇策略〕,不是停用的啟動下單", key(noPick) === "tr.pick" && (R0 = noPick, H("halted").zg.btn === null && H("halted").zg.fogOn === true));
   TR.tab = "set";
@@ -186,5 +189,6 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
   ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
     && g(en, "tr.reuse.plan") === "Using your amounts from before you disconnected: {total} in total, on {venue}." && g(en, "tr.reuse.waitOnly") === "No orders now. Trading starts on the next signal."
     && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips" && g(en, "tr.opt.noOrdersNow") === "No orders will be placed now."
-    && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
+    && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.pausedAll") === "Paused, stops won't run either"
+    && g(en, "tr.head.acct") === "Paused, stops won't run either · Can’t tell if this is the same account" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

@@ -3146,7 +3146,7 @@ const STRINGS = {
     "tr.head.pausedAll": "Paused, stops won't run either",
     "tr.goCfgSet": "Set Up in Portfolio",
     "tr.head.pausedKeep": "Paused · No new positions; exits and stops still run",
-    "tr.head.acct": "Paused. Stops won’t run either · Can’t tell if this is the same account",
+    "tr.head.acct": "Paused, stops won't run either · Can’t tell if this is the same account",
     "tr.head.stopTip": "Stop orders on the exchange stay active.",
     "tr.head.recTip": "Last reconciled {t}",
     "tr.opt.catchAfterSave": "Orders are listed once the amounts are saved.",
