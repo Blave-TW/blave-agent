@@ -1187,7 +1187,7 @@ function libReportLoad(s) {
       .then((rep) => { if (rep) { mine.at = Date.now(); mine.rep = rep; } else if (LIB.reports.get(s.id) === mine) LIB.reports.delete(s.id); return rep; });   // 時間在回來時記;失敗只刪自己那筆、不退回舊的,畫面停在 spark、不出錯誤字
     LIB.reports.set(s.id, mine); e = mine;
   }
-  e.p.then((rep) => { if (rep && same(rep) && !$("lib").hidden && libBag().detail === s.id) libReportApply(rep, s); });
+  e.p.then((rep) => { if (rep && same(rep) && !$("lib").hidden && libBag().detail === s.id && libFind(s.id) === s) libReportApply(rep, s); });   // libFind:清單換新後只有最新那次畫面的套
 }
 function libReportApply(rep, s) {
   const det = $("lib-det"), bm = rep.benchmark && typeof rep.benchmark === "object" ? rep.benchmark : null, sn = libSince(s, rep);
