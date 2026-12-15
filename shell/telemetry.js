@@ -551,14 +551,12 @@ const DAILY = ["feature_used", "acct_card_shown", "acct_card_click", "acct_card_
 const DAILY_ONE = ["heartbeat"];
 // live_venue 要送的值(spec desktop-live-venue-telemetry §2)。report = 狀態檔的 report,ready = main.js 的 venueReady(原本那個帳戶四格都在才算)。
 // 後加的帳戶 <venue>__a<n> 在 venues 裡 order／account 永遠是 false,改看 trade_accounts[] 的 bound 與 venue;單帳戶的機器沒有 trade_accounts。
-// ACCOUNT_RE 同 runtime/venue_traits.venue_of(測試逐字比)。模擬不送、表外的代號送 other,帳戶 id 不出門
+// ACCOUNT_RE 同 runtime/venue_traits.venue_of(測試逐字比),只用來認出後加帳戶;原本那個帳戶也會列在 trade_accounts,照 venues 判、不重看。模擬不送、表外的代號送 other,帳戶 id 不出門
 const ACCOUNT_RE = /^([a-z0-9]{2,20})__a[0-9]{1,3}$/;
 function liveVenues(report, ready) {
   const out = [], r = report && typeof report === "object" ? report : {}, vs = r.venues && typeof r.venues === "object" ? r.venues : {};
-  const add = (id) => {
-    if (typeof id !== "string") return;
-    const m = ACCOUNT_RE.exec(id), v = m ? m[1] : id;
-    if (v === "paper") return;
+  const add = (v) => {
+    if (typeof v !== "string" || v === "paper") return;
     const k = EVENTS.live_venue.v.indexOf(v) >= 0 ? v : "other";
     if (out.indexOf(k) < 0) out.push(k);
   };

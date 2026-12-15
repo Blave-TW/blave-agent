@@ -955,6 +955,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     t("liveVenues:模擬不送、表外代號送 other(原字串不出門)", LV({ venues: { paper: RD, okx: RD, myexch: RD } }) === '["okx","other"]');
     t("liveVenues 多帳戶:binance 加 okx__a2(bound)→ binance、okx;okx__a2 原字串不出門",
       LV({ venues: { binance: RD, okx__a2: ADDED }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] }) === '["binance","okx"]');
+    t("liveVenues:原本那個帳戶在 trade_accounts 寫 bound 也不算,只照 venues 四格(bybit 沒就緒 → 不送)",
+      LV({ venues: { binance: RD, bybit: ADDED }, trade_accounts: [{ id: "bybit", venue: "bybit", bound: true }, { id: "binance", venue: "binance", bound: true }] }) === '["binance"]');
     t("liveVenues 只剩後加帳戶(trade_started 的 ids 是空的那種機器):okx__a2 照樣送 okx",
       LV({ venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === '["okx"]');
     t("liveVenues:後加帳戶 bound 不是 true 不送;同一家兩個帳戶只算一次;後加帳戶的 venue 表外 → other",
