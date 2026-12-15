@@ -171,6 +171,10 @@ function trSpBooting(r, id, nowMs) {
   const since = sl.worker_running === true && typeof sl.worker_started_at === "number" ? sl.worker_started_at * 1000 : TR_SP_T0;
   return nowMs - since < TR_SP_BOOT_MS;
 }
+/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.read_outage.long,runtime portfolio_reporter.read_outage):一直重試、
+   讀到自動接回、接回後先過帳戶守門,這段時間什麼單都沒送——不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1)。不是已暫停:沒有東西要按。
+   字由設計師定(批次 B);定之前狀態詞先用「讀不到狀態」。同 main 行程 traytext.readFailing */
+function trReadFailRun(state, r) { const o = state === "running" && r && r.reconciler && r.reconciler.read_outage; return !!o && typeof o === "object" && o.long === true; }
 function trPresHeldRun(state, r) { return state === "running" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president"); }
 /* 統一下單程式剛起來(worker ok、或 wanted 著還在 running)、帳戶讀取器還沒讀到它之後的那一輪(account.read_at 早於那一刻、或還沒有 account):
    這時掛著的是上一輪的舊失敗,不是串接失敗(10-13 乾淨機模擬 發現 2:開通成功回到頁面頭幾秒紅字「串接失敗」)。
@@ -1776,6 +1780,7 @@ function envCell(env, st, pending) {
   if (!pending && st && trPresHeldRun(state, st.report)) { const pc = st.report.president_connect, stop = pc.login_stop; out.dot = "bad"; out.word = "tr.s.presStopped"; out.sig = "pres-stop:" + String((stop && stop.at) || (pc.worker && pc.worker.at) || ""); return out; }
   // 永豐登入停了:同一級(spec §6.1 p-stop)
   if (!pending && st && (typeof trSpHeldRun === "function" && trSpHeldRun(state, st.report))) { const ls = st.report.sinopac_connect.login_stop; out.dot = "bad"; out.word = "sp.st.stopped"; out.sig = "sp-stop:" + String(ls.at || ""); return out; }
+  if (!pending && st && trReadFailRun(state, st.report)) { out.dot = "bad"; out.word = "tm.stUnknown"; out.sig = "read-fail:" + String(st.report.reconciler.read_outage.since || ""); return out; }
   out.run = state === "running" && !pending && !trFailedIds(st.report).length && !trKeyBad(env);
   return out;
 }
@@ -2223,7 +2228,7 @@ function trPushLabels() {
     stratMany: t("tr.ov.evStratMany", { name: "{name}", n: "{n}", more: "{more}" }), withStrat: t("tm.evWithStrat", { strat: "{strat}", note: "{note}" }),
     // 選單列兩行狀態、app 選單「顯示」兩項與官網、結束攔截多的那一句、通知標題的前綴(主行程:traytext.js / main.js)
     stDayPnl: t("tm.stDayPnl", { v: "{v}" }), stFills: t("tm.stFills", { n: "{n}" }), stFill: t("tm.stFill"),   // 狀態行尾的當日損益與成交(traytext.dayTail;spec retention-p1 §5)
-    lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stNotStarted: t("tr.notStarted"),
+    lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stReadFailing: t("tm.stUnknown"), stNotStarted: t("tr.notStarted"),
     moneyPaper: t("tr.mode.paper"), moneyReal: t("tr.mode.real"), venueCapital: t("cap.venue"), venuePresident: t("pres.venue"), pauseLocal: t("tm.pauseLocal"), quitCloudNote: t("tm.quitCloudNote"),
     // Binance 金鑰重查的通知(主行程 binanceNotify):這些事件只會來自這台電腦,{where} 在這裡就填好;{ip} 留給主行程填
     key_ipTitle: t("tm.key.ipTitle", { where: t("env.local") }), key_ipBody: t("tm.key.ipBody", { ip: "{ip}" }), key_rejTitle: t("tm.key.rejTitle", { where: t("env.local") }),
@@ -2561,6 +2566,7 @@ function trStateParts(state) {
   if ((typeof trSpHeldRun === "function" && trSpHeldRun(state, r))) return P(t("sp.st.stopped"), null, t("sp.head.stopped"));
   if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0) { const at = (typeof trSpRetryAt === "function" ? trSpRetryAt(r, "sinopac") : null); if (at !== null) return P(t("sp.st.retry"), null, t("sp.head.retry", { time: (at > 0 && typeof spHm === "function" && spHm(at)) || "—" })); }
   if (trPresHeldRun(state, r)) return P(t("tr.s.presStopped"), null, t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStopped"));   // 不接「串接失敗」前綴,出口在主鈕旁的〔重新登入〕
+  if (trReadFailRun(state, r)) return P(t("tm.stUnknown"), t("tm.stUnknown"));   // 登入停了有出口,排在它後面
   if (state === "setup") return P(t("cap.pending"), trVenueLabel(trVenueIds(r)[0], true) + " · " + t("cap.pending"));   // 開通中(統一／群益本機):不接「串接失敗」前綴、不講已暫停;交易所名已在頂列記號裡
   // 雲端剛存了金鑰 / 模擬帳戶、主機還沒回報(S5):標頭不跟內文打架——「連接中…」,過了上限「沒有收到主機確認」(v2 §5)
   if (state === "noaccount" && TR.env === "cloud" && TR.cxSaved) return P(null, null, trCxSavedStale(TR.cxSaved, Date.now()) ? t("tr.cloud.hdNoConfirm")

@@ -3323,6 +3323,18 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         /trPresHeldRun\(state, r\)\) return P\(t\("tr\.s\.presStopped"\), null, t\(TR\.env === "cloud" \? "tr\.presStoppedCloud" : "tr\.presStopped"\)\)/.test(H)
         && /送不出去/.test(STR.zh["tr.presStopped"]) && /can't go out/.test(STR.en["tr.presStopped"]) && !/執行中/.test(STR.zh["tr.presStopped"])
         && /act\.insertBefore\(go, b\)/.test(src) && /trackFeature\("pres_stop_cont"\); cxModalOpen\(go, go\.dataset\.venue\)/.test(src));
+      // spec desktop-halt-silent §4-1(Wei 12-15):讀持倉連續失敗滿 30 分、重試中 → 不准講執行中;字由設計師定(批次 B),先用「讀不到狀態」
+      const RO = (long) => ({ venues: { president: BOUND }, reconciler: { alive: true, read_outage: { since: 100, last: 200, venue: "president", kind: "unknown", minutes: long ? 31 : 29, long } } });
+      ok("trReadFailRun:只認 running 且 read_outage.long === true;已暫停、沒在跑、不滿 30 分、沒這欄都不算",
+        trReadFailRun("running", RO(true)) && !trReadFailRun("halted", RO(true)) && !trReadFailRun("dead", RO(true)) && !trReadFailRun("running", RO(false))
+        && !trReadFailRun("running", { venues: { president: BOUND }, reconciler: { alive: true } }) && !trReadFailRun("running", null)
+        && !trReadFailRun("running", { reconciler: { read_outage: { long: 1 } } }));
+      const EC = src.slice(src.indexOf("function envCell(env, st, pending)"), src.indexOf("function envCell(env, st, pending)") + 6000);
+      ok("狀態行與切換器:讀不到滿 30 分不寫執行中——狀態行講「讀不到狀態」、切換器紅記號同詞(sig 帶 since,換一段才再亮);排在統一／永豐登入停了後面",
+        /trPresHeldRun\(state, r\)\) return P\([^\n]*\n  if \(trReadFailRun\(state, r\)\) return P\(t\("tm\.stUnknown"\), t\("tm\.stUnknown"\)\);/.test(H)
+        && /trSpHeldRun\(state, st\.report\)\)\) \{[^\n]*\n  if \(!pending && st && trReadFailRun\(state, st\.report\)\) \{ out\.dot = "bad"; out\.word = "tm\.stUnknown"; out\.sig = "read-fail:" \+ String\(st\.report\.reconciler\.read_outage\.since \|\| ""\); return out; \}/.test(EC)
+        && EC.indexOf("trReadFailRun") < EC.indexOf("out.run = state === \"running\"")
+        && /stReadFailing: t\("tm\.stUnknown"\)/.test(src) && /stReadFailing: ""/.test(mainSrc2));
       ok("venue_login_blocked:P1 紅字、事件列有字;別家不畫;本機 P1 通知會叫",
         trEvLevel("venue_login_blocked", {}) === 1 && trEventText("venue_login_blocked", { venue: "president", reason: "TIMEOUT" })[2] === 1 && trEventText("venue_login_blocked", { venue: "x" }) === null
         && /const P1_TYPES = \[[^\]]*"venue_login_blocked"[^\]]*\]/.test(mainSrc2) && /ev_venue_login_blocked: t\("tr\.ov\.evPresStopped"\)/.test(src));

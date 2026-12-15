@@ -270,4 +270,21 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && /TRAY_DAY_LOCAL_MS = 60000/.test(mainSrc) && /TRAY_DAY_CLOUD_MS = 300000/.test(mainSrc));
   t("§5 tray_open:選單列與 Dock 選單打開(menu-will-show)送 feature_used,每次重建都掛", (mainSrc.match(/\.on\("menu-will-show", trayOpened\)/g) || []).length === 2
     && /function trayOpened\(\) \{ tm\(\)\.track\("feature_used", \{ name: "tray_open" \}\); \}/.test(mainSrc)); }
+// spec desktop-halt-silent §4-1(Wei 12-15):讀持倉連續失敗滿 30 分、重試中(reconciler.read_outage.long)= 什麼單都沒送,選單列不准講執行中
+{ const { localLine, readFailing } = require("../shell/traytext.js"), mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+  const ro = (long) => ({ since: 1, last: 2, venue: "president", kind: "unknown", minutes: long ? 31 : 29, long });
+  const loc = (rec, extra = {}) => ({ alive: true, running: true, report: { venues: { president: V }, reconciler: { alive: true, ...rec }, config: { amounts: { a: 1 } }, ...extra } });
+  t("readFailing:只認 read_outage.long === true;不滿 30 分、沒有這欄、舊 runtime、壞形狀都不算", readFailing({ reconciler: { read_outage: ro(true) } }) === true
+    && !readFailing({ reconciler: { read_outage: ro(false) } }) && !readFailing({ reconciler: {} }) && !readFailing({}) && !readFailing(null)
+    && !readFailing({ reconciler: { read_outage: { long: "true" } } }) && !readFailing({ reconciler: { read_outage: "x" } }));
+  t("本機那一行:滿 30 分 → readFailing,不是 on;不滿 30 分照舊 on", localLine(loc({ read_outage: ro(true) })).state === "readFailing" && localLine(loc({ read_outage: ro(false) })).state === "on");
+  t("…已暫停(HALT)壓過它(HALT 自己會講);統一登入停了也排在它前面(那一態有出口)",
+    localLine(loc({ read_outage: ro(true) }, { halt: { halted: true, source: "reconciler" } })).state === "paused"
+    && localLine(loc({ read_outage: ro(true) }, { president_connect: { login_stop: { kind: "TIMEOUT", at: 1 } } })).state === "loginStopped");
+  t("雲端那一行同一條:readFailing,不算 cloudTrading(結束框不替雲端保證在下單)", cloudLine(st({ report: { venues: { binance: V }, reconciler: { alive: true, read_outage: ro(true) } } })).state === "readFailing"
+    && !cloudTrading(st({ report: { venues: { binance: V }, reconciler: { alive: true, read_outage: ro(true) } } })));
+  t("字:設計師的 stReadFailing 交了就用;還沒交退回「讀不到狀態」,絕不是執行中", statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, L) === "雲端：Binance · 讀不到狀態"
+    && statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, { ...L, stReadFailing: "讀不到券商帳戶" }) === "雲端：Binance · 讀不到券商帳戶");
+  t("手機看這台電腦:api 還不認得 readFailing(認不得整條丟掉、退回報告欄位會判成在下單),送出去之前換成 unknown",
+    /line: \(st\) => \{ const l = st \? TT\.localLine\(st, lastVenue\) : null; return l && l\.state === "readFailing" \? \{ \.\.\.l, state: "unknown" \} : l; \}/.test(mainSrc)); }
 Promise.all(after).then(() => { console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0); });

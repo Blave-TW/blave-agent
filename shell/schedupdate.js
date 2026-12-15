@@ -2,6 +2,7 @@
    06:00 那條只在本地 06:00–06:30 判;窗外、醒來時窗已過都不補做。background = 手機對話開著、視窗收進背景:不看時間窗與鍵鼠閒置,其餘條件完全相同。
    在下單的人永遠不會被自動重開。 */
 const { isBlocked } = require("./minversion");
+const { readFailing } = require("./traytext");
 
 const WINDOW_HOUR = 6, WINDOW_MIN = 30, IDLE_SEC = 600, REPORT_AHEAD_MS = 10 * 60000, HIDDEN_BOOT_MAX_MS = 15 * 60000;
 
@@ -13,7 +14,14 @@ function reportsClear(reports, now) {
   const t = typeof reports.next_due_at === "string" ? Date.parse(reports.next_due_at) : NaN;
   return Number.isFinite(t) && t - now > REPORT_AHEAD_MS;
 }
-/* o:{ now, on, background, phase, version, failed, trading, turn, idleSec, dirty, uiBusy, twHeld, asking, engineBusy, reports, backtesting, optimizing, exectesting, refreshing, rerunning, closing }
+/* 下單停著、用戶可能還不知道:自動急停(source 在 autoSources = main.js HALT_AUTO_SOURCES),或對帳器讀不到券商帳戶滿 30 分、
+   一直重試(traytext.readFailing)。這兩種都不自動重開:照設計重開不改變下單,但會把那則通知的脈絡帶走,讓人以為是更新弄停的(spec desktop-halt-silent D1,Wei 12-15)。
+   狀態檔讀不到(沒報告、這一輪 build 失敗)= 兩個都 false,交給 trading / twHeld 那兩條保守判 */
+function schedHeld(report, autoSources) {
+  const r = report && typeof report === "object" && !report.error ? report : null, h = r && r.halt;
+  return { autoHalt: !!(h && h.halted && Array.isArray(autoSources) && autoSources.indexOf(h.source) >= 0), readFailing: !!r && readFailing(r) };
+}
+/* o:{ now, on, background, phase, version, failed, trading, turn, idleSec, dirty, uiBusy, twHeld, autoHalt, readFailing, asking, engineBusy, reports, backtesting, optimizing, exectesting, refreshing, rerunning, closing }
    dirty / uiBusy:畫面回的值;逾時、出錯傳 null(= 有東西,不重開)。回 { go, why } */
 function schedPlan(o) {
   const no = (why) => ({ go: false, why });
@@ -23,6 +31,8 @@ function schedPlan(o) {
   if (typeof o.version !== "string" || !o.version) return no("version");
   if (o.failed && o.failed === o.version) return no("failed");
   if (o.trading) return no("trading");
+  if (o.autoHalt) return no("auto_halt");
+  if (o.readFailing) return no("read_failing");
   if (o.turn) return no("turn");
   if (!o.background && !(o.idleSec >= IDLE_SEC)) return no("active");   // 收進背景的人知道會更新(Wei):不必等人離開
   if (o.twHeld) return no("tw_held");
@@ -39,6 +49,18 @@ function schedPlan(o) {
   if (o.uiBusy !== false) return no("ui");
   return { go: true, why: "go" };
 }
+/* 放行那一刻寫進 main.log 的一行(spec desktop-halt-silent D2):事後要還原得出當時每一道閘的值。12-15 查不出「統一有部位那道為什麼沒擋」就是缺這行。
+   o = 最後一次 schedPlan 的輸入;tw = twLots()(統一、群益各自的口數與 known)。只寫值,不寫帳號、金鑰或路徑 */
+function schedGoLine(o, tw) {
+  const b = (v) => (v ? 1 : 0), n = (v) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v) : "?");
+  const lots = (x) => (x && typeof x === "object" ? n(x.lots) + "/" + (x.known === false ? "unknown" : "known") : "-");
+  const rep = !o.reports || typeof o.reports !== "object" ? "none" : o.reports.running === false ? (o.reports.next_due_at == null ? "idle" : "due:" + String(o.reports.next_due_at).slice(0, 32)) : "running";
+  return "[update] scheduled install go: v=" + String(o.version || "?").slice(0, 32) + " bg=" + b(o.background) + " idle=" + n(o.idleSec)
+    + " trading=" + b(o.trading) + " auto_halt=" + b(o.autoHalt) + " read_failing=" + b(o.readFailing) + " tw_held=" + b(o.twHeld)
+    + " pres=" + lots(tw && tw.pres) + " cap=" + lots(tw && tw.cap) + " turn=" + b(o.turn) + " asking=" + b(o.asking) + " engine=" + b(o.engineBusy)
+    + " reports=" + rep + " jobs=" + ["backtesting", "optimizing", "exectesting", "refreshing", "rerunning", "closing"].filter((k) => o[k]).join(",")
+    + " dirty=" + String(o.dirty) + " ui=" + String(o.uiBusy);
+}
 /* 啟動時:上次排程寫下的目標版號(target)與已記的失敗版號(failed)對現在的版號。
    回 { target, failed, report }:report = 這次要送 update_failed stage=install(換版失敗、第一次發現) */
 function schedBoot({ current, target, failed }) {
@@ -52,4 +74,4 @@ function hiddenBoot(m, { current, now, platform }) {
   const age = now - m.at;
   return age >= 0 && age < HIDDEN_BOOT_MAX_MS;
 }
-module.exports = { schedPlan, schedBoot, hiddenBoot, inWindow, reportsClear, IDLE_SEC, REPORT_AHEAD_MS, HIDDEN_BOOT_MAX_MS };
+module.exports = { schedPlan, schedHeld, schedGoLine, schedBoot, hiddenBoot, inWindow, reportsClear, IDLE_SEC, REPORT_AHEAD_MS, HIDDEN_BOOT_MAX_MS };
