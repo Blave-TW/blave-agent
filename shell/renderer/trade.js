@@ -3502,18 +3502,12 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
     go("resume", "start:" + mode + ":" + (mode === "single" ? "catch" : pre));   // 舊機只有一顆鈕:它的預設就是補齊
   };
   redraw();
-  /* 沒有要補的單、而且每支有金額的策略訊號都是空手:補齊與等新訊號之後的行為一樣(等新訊號只擋「同方向」的加碼,空手時任何新訊號都是換方向、閘門當場解開;
-     lib/portfolio 的 signal gate),兩個選項現在的結果都是不下單——不出選項,主鈕「啟動下單」(Wei 12-15 簡化稽核 #4)。
-     有策略帶著同方向的訊號時兩者不同(等新訊號會擋住之後同方向的加碼與小幅減碼,直到訊號換方向),照舊出兩個選項 */
-  const noChoice = canWait && !changed && !recomputing && read && !!plan0 && plan0.n === 0 && trCatchFlat(r);
+  // 每支策略都空手、沒有要補的單也照出兩個選項,補齊那項寫「現在沒有要補的單」(Wei 12-16 裁示,頁首 spec 第 14 條)
   confirmBox(trCloudBox(Object.assign({
     title: t("tr.start"), mark: paper ? t("tr.mode.paper") : real ? t("tr.mode.real") : null, markKind: real ? "real" : "paper", opener, onCancel,
     lead: trBothReal(), stay: true, tail: changed ? t("tr.opt.catchChanged") : null, armMs: changed || refresh ? TR_CHANGED_ARM_MS : 0, dblGuard: true,
     keep: notes.keep, details: notes.details, note: notes.note,   // 本機:一行＋點開的小卡;雲端:細節一律收合(展開時整框在 1366 寬就出捲軸,設計稽核 desktop-10-08 #3)
-  }, noChoice ? {
-    lines: plan.concat(rkS === "machine" ? [t("tr.cloud.restartStartLine")] : rkS === "app" ? [t("tr.restartStartLineLocal")] : []).concat(dcl).concat([t("tr.opt.noOrdersNow")]),
-    ok: t("tr.start"), onOk: () => catchUp("single"),
-  } : canWait ? {
+  }, canWait ? {
     // 重開過(主機 / Blave):到現在都沒有下單,部位可能跟訊號對不上——最上面的狀態句,在選「補齊 / 等新訊號」之前講
     lines: plan.concat(rkS === "machine" ? [t("tr.cloud.restartStartLine")] : rkS === "app" ? [t("tr.restartStartLineLocal")] : []).concat(dcl),
     choicesLabel: t("tr.opt.legend"),
@@ -3738,11 +3732,6 @@ function trCatchPlan(r) {
   // 模擬盤休市不收台股的單(lib/order_paper._check_session),對帳器留到開盤:「現在就下單」對台股那幾筆不成立。zh 句號後不墊空格(設計稽核 0158 S2)
   const closed = anyTw && twShut ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchTwClosed") : "";
   return { key: keys.sort().join("|"), items, bare: bare + closed, text: out.slice(0, 3).join(LANG === "zh" ? "、" : "; ") + (out.length > 3 ? (LANG === "zh" ? "" : " ") + t("tr.opt.catchMore", { n: out.length - 3 }) : "") + (LANG === "zh" ? "。" : ".") + closed, n: out.length };
-}
-/* 每支有金額的策略現在的訊號都是空手(Type A／B position 0;投資組合不算——它的閘門要等下一次再平衡,空手也不同)。讀不到狀態就不算 */
-function trCatchFlat(r) {
-  const a = trStored() || {}, st = (r && r.states) || {}, fund = Object.keys(a).filter((n) => Number(a[n]) > 0);
-  return fund.length > 0 && fund.every((n) => { const x = st[n]; return !!x && !x.weights && typeof x.position === "number" && x.position === 0; });
 }
 /* 按下時的單跟框裡寫的算不算同一份(spec §1.5;稽核 0158 B3):同一組「方向＋標的」,而且每筆的數量照畫面上的精度(口數、股數、金額取整)完全相同。
    只放過捨入雜訊(1,200.3 與 1,199.8 都寫 1,200);畫面上的數字只要不同就算變了——真錢的確認不能讓用戶同意 X、送出 X×1.04。

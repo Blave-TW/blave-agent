@@ -183,12 +183,12 @@ ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照�
     "tr.head.acct": "已暫停，停損也不執行 · 認不出是不是原來的帳戶", "tr.head.stopTip": "交易所上的停損單照常有效。", "env.st.autoPaused": "已暫停",
     "tr.reroute.halfNotSent": "金額已存，啟動沒有成功：指令沒有送到。", "tr.opt.catchBookReset": "解除連接時清過帳本，算不出要補的單。", "tr.startUnsure": "還不確定有沒有啟動。",
     "tr.goCfgSet": "到策略組合設定", "tr.reroute.half": "金額已存，啟動沒有成功：{why}", "tr.reuse.plan": "沿用解除連接前的金額，合計 {total}，下到{venue}。", "tr.reuse.toPo": "到策略組合改",
-    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所", "tr.opt.noOrdersNow": "現在不會下單。" };
-  const GONE = ["tr.opt.catchNone", "minv.release", "tr.release", "tr.releaseClose", "tr.releasing", "tr.releaseHint", "tr.relTitle", "tr.relBody", "tr.relAuto", "tr.relSelfCode", "tr.relNotNow", "tr.relCloseGo",
+    "tr.reuse.waitOnly": "現在不會下單，等新訊號才進場。", "tr.opt.catchNow": "現在{orders}", "tr.opt.waitNow": "訊號換方向前不下單", "tr.opt.catchNoneNow": "現在沒有要補的單", "tr.head.noVenue": "已暫停 · 還沒連接交易所" };
+  const GONE = ["tr.opt.catchNone", "tr.opt.noOrdersNow", "minv.release", "tr.release", "tr.releaseClose", "tr.releasing", "tr.releaseHint", "tr.relTitle", "tr.relBody", "tr.relAuto", "tr.relSelfCode", "tr.relNotNow", "tr.relCloseGo",
     "tr.relX1Title", "tr.relX1TitleN", "tr.relX1Lead", "tr.relX1BodyN", "tr.relX2Title", "tr.relX2TitleN", "tr.relX2Lead", "tr.relX2BodyN", "tr.reuse.planN", "tr.reuse.saved", "tr.reuse.edit", "tr.reuse.stack", "tr.setup.zero", "tr.setup.ok", "tr.head.selfOnly", "tr.head.pausedAllZ", "tr.head.refill", "tr.head.refillRoute", "tr.restartStoppedLocalZH", "tr.startOffNoAmtRelease", "tr.startOffNoAmtReleaseClose"];
   ok("spec 與簡化稽核的句子逐字(zh),en 也都有;拿掉的字(本頁設定金額框、框內改金額、解除暫停那幾句)兩邊都不在", GONE.every((k) => src.indexOf('"' + k + '"') < 0 && S.indexOf('"' + k + '"') < 0) && g(en, "tr.goCfgSet") === "Set Up in Portfolio" && g(en, "tr.head.needAmt") === "Set amounts first" && g(en, "tr.reuse.toPo") === "Edit in Portfolio"
     && g(en, "tr.reuse.plan") === "Using your amounts from before you disconnected: {total} in total, on {venue}." && g(en, "tr.reuse.waitOnly") === "No orders now. Trading starts on the next signal."
-    && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips" && g(en, "tr.opt.noOrdersNow") === "No orders will be placed now."
+    && g(en, "tr.opt.catchNow") === "Now: {orders}" && g(en, "tr.opt.waitNow") === "No orders until the signal flips"
     && g(en, "tr.opt.catchNoneNow") === "Nothing to catch up on now" && g(en, "tr.head.pausedAll") === "Paused, stops won't run either"
     && g(en, "tr.head.acct") === "Paused, stops won't run either · Can’t tell if this is the same account" && g(en, "tr.head.noVenue") === "Paused · No exchange connected" && Object.keys(ZH).every((k) => g(zh, k) === ZH[k] && !!g(en, k)), Object.keys(ZH).filter((k) => g(zh, k) !== ZH[k] || !g(en, k))); }
 console.log(red ? `\n${red} FAILED` : "\nALL PASS"); process.exit(red ? 1 : 0);

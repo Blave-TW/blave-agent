@@ -9791,11 +9791,7 @@ msgstr "現在{orders}"
 msgid "tr.opt.waitNow"
 msgstr "訊號換方向前不下單"
 
-# 沒有要補的單、每支訊號都空手:不出兩個選項,計畫句後面接這句,主鈕「啟動下單」(簡化稽核 #4)
-msgid "tr.opt.noOrdersNow"
-msgstr "現在不會下單。"
-
-# 有策略持倉、但沒有要補的單:補齊選項底下那一句(設計簡化複看 §2)
+# 沒有要補的單(有策略持倉,或每支都空手;Wei 12-16 裁示):補齊選項底下那一句(設計簡化複看 §2)
 msgid "tr.opt.catchNoneNow"
 msgstr "現在沒有要補的單"
 

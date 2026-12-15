@@ -9740,9 +9740,6 @@ msgstr "Now: {orders}"
 msgid "tr.opt.waitNow"
 msgstr "No orders until the signal flips"
 
-msgid "tr.opt.noOrdersNow"
-msgstr "No orders will be placed now."
-
 msgid "tr.opt.catchNoneNow"
 msgstr "Nothing to catch up on now"
 
