@@ -57,8 +57,11 @@ _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome
     "portfolio": "a fill could not be written to Blave's book",
     "close_symbol": "a close's outcome is unknown",
 }
-# source reconciler: the trips manager/reconciler and runtime write with an unknown fill or an account in doubt,
-# in both of their languages
+# source reconciler writes outcome-unknown and account trips with words of its own (lib/portfolio, lib/account_bitget,
+# lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
+# any other reconciler reason, today's or a future one, is refused
+_RECONCILER_LIFTS = re.compile(r"^(?:the exchange rejected the API key\b|\d+ consecutive position-read errors\b)")
+# the same words wherever they come from (a trip line from before fields were audited keeps only its reason)
 _HELD_WORDS = re.compile(
     r"no fill report|沒回報成交|may not be booked|確認不了它記帳了沒|Not booked\.|沒有記這筆|wasn't recorded|記不進帳本"
     r"|account unconfirmed|differ from before the switch|CTPro 訊號檔")
@@ -77,6 +80,7 @@ UPDATE_JOB_MAX_S = 1800       # a workspace_update job file older than this is a
 UNBIND_MARKER_PATH = "state/unbind_after_close.json"   # runtime command_listener.UNBIND_AFTER_CLOSE_PATH
 UPDATE_LOCK_PATH = "state/workspace_update.lock"        # runtime ws_update.LOCK_REL
 UPDATE_JOB_PATH = "state/workspace_update_job.json"     # runtime ws_update.JOB_REL
+FLATTEN_ALL_LOCK_PATH = "state/flatten_all.lock"        # manager/flatten.ALL_LOCK_PATH
 
 
 def _pause_refusal(info, fields=()):
@@ -93,7 +97,7 @@ def _pause_refusal(info, fields=()):
     source, reason = str(info.get("source") or ""), str(info.get("reason") or "")
     if source in _HELD_SOURCES:
         return f"{_HELD_SOURCES[source]} (source {source}: {reason[:120]})"
-    if _HELD_WORDS.search(reason):
+    if _HELD_WORDS.search(reason) or (source == "reconciler" and not _RECONCILER_LIFTS.match(reason)):
         return f"an order's outcome or an account is still unconfirmed (source {source}: {reason[:120]})"
     return None
 
@@ -178,12 +182,13 @@ def _read_or_refuse(path, refusals):
         return None
 
 
-def _update_lock_held():
-    """Is manager/update_workspace.py holding its lock (runtime ws_update.lock_free, without creating it)?"""
-    if not os.path.exists(UPDATE_LOCK_PATH):
+def _lock_held(path):
+    """Is a process holding this lock file (runtime ws_update.lock_free, flatten's _singleflight), without
+    creating it?"""
+    if not os.path.exists(path):
         return False
     try:
-        fh = open(UPDATE_LOCK_PATH, "ab")
+        fh = open(path, "ab")
     except OSError:
         return False   # as ws_update: a lock that cannot be opened is one update_workspace runs without
     try:
@@ -209,42 +214,56 @@ def _epoch(iso):
         return None
 
 
-def _close_all_refusal(info, record, acct, refusals):
-    """A close-all (暫停並關閉部位, flatten.py) read from its own record, whatever the HALT's reason says — the
-    user may have paused first and pressed it after (the HALT keeps `user request` and only gains the press's
-    close_id), or pressed it during a restart stop (no HALT at all). Refused while it runs (done_at null) or
-    when the one for this pause left closes of unknown outcome. This pause's = the HALT's close_id, or one
-    started after the pause began (the HALT's ts, the restart's down_to)."""
-    path = p("state/last_flatten.json", acct or "")
-    if acct and path == p("state/last_flatten.json", ""):
-        return   # the legacy account's record is the machine's path, read once
-    last = _read_or_refuse(path, refusals)
-    if not isinstance(last, dict):
-        if acct is None and isinstance(info, dict) and info.get("closing"):
-            refusals.append("the close-all has not reported its outcome yet")
-        return
-    if "done_at" in last and last["done_at"] is None:   # a record from before done_at is a finished run
-        refusals.append(f"a close-all is still closing positions ({path})")
-        return
-    began = [t for t in (_epoch(info.get("ts")) if isinstance(info, dict) else None,
-                         record.get("down_to") if isinstance(record, dict) else None)
-             if isinstance(t, (int, float))]
-    started = last.get("started_at")
-    mine = (isinstance(info, dict) and info.get("close_id") and last.get("close_id") == info.get("close_id")) or \
-        (began and isinstance(started, (int, float)) and started >= min(began))
-    if acct is None and isinstance(info, dict) and info.get("closing") and info.get("close_id") \
-            and last.get("close_id") != info.get("close_id"):
+def _last_clear():
+    """Epoch of the newest machine-wide halt_cleared (a start, a release): what came before it is history."""
+    try:
+        for e in _events(_HALT_EVENT):
+            if e.get("event") == "halt_cleared" and not e.get("account") and not e.get("scope"):
+                return _epoch(e.get("ts"))
+    except OSError:
+        pass
+    return None
+
+
+def _close_all_refusals(info, refusals):
+    """A close-all (暫停並關閉部位, flatten.py), read from its own locks and records whatever the HALT's reason
+    says — the user may have paused first and pressed it after (the HALT keeps `user request` and gains only
+    the press's close_id), or pressed it during a restart stop (no HALT at all). Refused while one runs (a
+    flatten lock held, or a record with done_at null), when the HALT's press has no record yet, or when one
+    run since the last machine-wide start left closes of unknown outcome."""
+    locks = [FLATTEN_ALL_LOCK_PATH] + [p("state/flatten.lock", a or "") for a in [None] + _account_dirs()]
+    if any(_lock_held(path) for path in dict.fromkeys(locks)):
+        refusals.append("a close-all is running — run it again once it finishes")
+    since = _last_clear()
+    paths = [p("state/last_flatten.json", "")] + \
+        [os.path.join(os.path.dirname(guard.account_halt_path(a)), "last_flatten.json") for a in _account_dirs()]
+    pressed = info.get("close_id") if isinstance(info, dict) else None
+    seen_press = False
+    for path in paths:
+        last = _read_or_refuse(path, refusals)
+        if not isinstance(last, dict):
+            continue
+        seen_press = seen_press or (pressed is not None and last.get("close_id") == pressed)
+        if "done_at" in last and last["done_at"] is None:   # a record from before done_at is a finished run
+            refusals.append(f"a close-all is still closing positions ({path})")
+            continue
+        started = last.get("started_at")
+        this_pause = (pressed is not None and last.get("close_id") == pressed) or since is None or \
+            (isinstance(started, (int, float)) and started >= since)
+        if this_pause and last.get("unconfirmed"):
+            refusals.append(f"the close-all left closes whose outcome is unknown: "
+                            f"{', '.join(map(str, last['unconfirmed'][:10]))} ({path})")
+    if isinstance(info, dict) and info.get("closing") and pressed and not seen_press:
         refusals.append("the close-all has not reported its outcome yet")
-    elif mine and last.get("unconfirmed"):
-        refusals.append(f"the close-all left closes whose outcome is unknown: "
-                        f"{', '.join(map(str, last['unconfirmed'][:10]))}")
+    elif isinstance(info, dict) and info.get("closing") and not pressed and not any(os.path.exists(x) for x in paths):
+        refusals.append("the close-all has not reported its outcome yet")
 
 
 def _in_progress(info, refusals):
     """What the runtime's resume waits for: a workspace update, a close-then-unbind."""
     job = _read_or_refuse(UPDATE_JOB_PATH, refusals)
     started = job.get("started_at") if isinstance(job, dict) else None
-    if _update_lock_held() or (isinstance(started, (int, float)) and time.time() - started < UPDATE_JOB_MAX_S):
+    if _lock_held(UPDATE_LOCK_PATH) or (isinstance(started, (int, float)) and time.time() - started < UPDATE_JOB_MAX_S):
         refusals.append("the workspace is updating — run it again when the update finishes")
     marker = _read_or_refuse(UNBIND_MARKER_PATH, refusals)
     if isinstance(marker, dict) and not marker.get("held") and not marker.get("account"):
@@ -306,9 +325,9 @@ def _refusals():
             refusals.append("the restart stop record has no stop time")
     since = record.get("stopped_at", record.get("down_to")) if isinstance(record, dict) else None
     _in_progress(info, refusals)
+    _close_all_refusals(info, refusals)
     kept = []
     for acct in [None] + _account_dirs():
-        _close_all_refusal(info, record, acct, refusals)
         if acct and guard.account_halted(acct):
             if os.path.exists(os.path.join(os.path.dirname(guard.account_halt_path(acct)), "USER_PAUSE")):
                 kept.append(acct)

@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import re
+import fcntl
 import tempfile
 from datetime import datetime, timezone
 import time
@@ -225,12 +226,38 @@ case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
      files={"state/accounts/binance__a2/last_flatten.json": {"close_id": None, "started_at": time.time(),
                                                             "done_at": None, "unconfirmed": []}})
 refused_cleanly("B8h an account's close-all still closing", "still closing")
-case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
-     files={"state/last_flatten.json": {"close_id": "ca0", "started_at": time.time() - 86400 * 30,
-                                        "done_at": time.time() - 86400 * 30, "unconfirmed": ["BTCUSDT"]}})
+OLD = {"close_id": "ca0", "started_at": time.time() - 86400 * 30, "done_at": time.time() - 86400 * 30,
+       "unconfirmed": ["BTCUSDT"]}
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"}, files={"state/last_flatten.json": OLD})
+guard.audit("halt_cleared", source="web")                               # the user started trading since
+guard.audit("halt_tripped", reason="user request", source="web")        # and paused again
 out, why = attempt()
 check(out and out["released"] == ["halt"],
-      f"B8i an old close-all from before this pause (another close_id) does not hold it forever ({why})")
+      f"B8i a close-all from before the last start does not hold this pause ({why})")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"}, files={"state/last_flatten.json": OLD})
+refused_cleanly("B8k …with no start since it (no machine-wide clear in the audit), it still counts", "outcome is unknown")
+case(halt={"ts": NOW_ISO, "reason": "close all positions", "source": "flatten"},
+     files={"state/last_flatten.json": {"close_id": None, "started_at": time.time() - 5, "done_at": time.time(),
+                                        "unconfirmed": ["TXF"]}})
+refused_cleanly("B8l flatten's own HALT, its run started a moment before the HALT's ts", "outcome is unknown")
+case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
+     files={"state/accounts/binance/HALT": {"ts": "t", "reason": "user request", "source": "web"},
+            "state/accounts/binance/USER_PAUSE": "",
+            "state/accounts/binance/last_flatten.json": {"close_id": None, "started_at": time.time(),
+                                                         "done_at": time.time(), "unconfirmed": ["BTCUSDT"]}})
+refused_cleanly("B8m the original account's own record on a machine with several (state/accounts/<legacy>/)",
+                "outcome is unknown")
+for lock, label in (("state/flatten.lock", "B8n the flatten lock is held (pressed, no record written yet)"),
+                    ("state/flatten_all.lock", "B8o the machine-wide flatten lock is held"),
+                    ("state/accounts/binance__a2/flatten.lock", "B8p an added account's flatten lock is held")):
+    case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web", "close_id": "ca5", "already_halted": True},
+         files={"state/accounts/binance__a2/.keep": ""} if "a2" in lock else None)
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    fh = open(lock, "a+b")
+    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    refused_cleanly(label, "close-all is running")
+    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    fh.close()
 case(halt={"ts": NOW_ISO, "reason": "user request", "source": "web"},
      files={"state/last_flatten.json": {"close_id": None, "ok": True}})
 out, why = attempt()
@@ -238,7 +265,6 @@ check(out and out["released"] == ["halt"], f"B8j a record from before done_at ex
 case(files={"state/workspace_update_job.json": {"pid": 123, "started_at": time.time()}})
 refused_cleanly("B20 a workspace update running (job)", "updating")
 case()
-import fcntl  # noqa: E402
 lock_fh = open("state/workspace_update.lock", "a+b")
 fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)   # manager/update_workspace.py mid-apply
 refused_cleanly("B20c the update lock is held (the chat path's apply)", "updating")
@@ -622,8 +648,10 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
         (LIFT, ["venue rebind (paper evicted)"]),
     ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
+COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 4, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}
 FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**extra": ["ctpro_tamper"], "**keep": []}
-seen = set()
+from collections import Counter  # noqa: E402
+seen = Counter()
 for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib", "manager", "runtime")), [])):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -632,8 +660,27 @@ for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib"
         if isinstance(n, ast.Call) and (getattr(n.func, "attr", None) or getattr(n.func, "id", None)) == "trip_halt" \
                 and len(n.args) >= 2:
             kws = tuple(k.arg or "**" + ast.unparse(k.value) for k in n.keywords)
-            seen.add((os.path.relpath(path, ROOT), ast.unparse(n.args[1]), ast.unparse(n.args[0]), kws))
-check(seen == set(SITES), f"S1 every trip_halt call site is classed ({sorted(seen ^ set(SITES))})")
+            seen[(os.path.relpath(path, ROOT), ast.unparse(n.args[1]), ast.unparse(n.args[0]), kws)] += 1
+want = Counter({k: COUNTS.get(k, 1) for k in SITES})
+check(seen == want, f"S1 every trip_halt call site is classed, counted ({sorted((seen - want) + (want - seen))})")
+# the reconciler's own words, from its own functions (a reworded text turns this red, not a stale sample)
+os.environ["BLAVE_AGENT_HOME"] = BASE
+from manager import reconciler as rec  # noqa: E402
+from lib import venue_traits  # noqa: E402
+real = []
+for lang in ("zh", "en"):
+    rec._en = (lambda lang=lang: lang == "en")
+    real += [rec._unverified_words(venue_traits.SINOPAC, "TXF"),
+             rec._halt_words("群益", "群益下單軟體", "TXF", 1, 3, "0 口", "1 口")]
+for text in real:
+    check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": text}) is not None,
+          f"S3 the reconciler's own outcome-unknown words are refused ({text[:50]!r})")
+for text in ("1 consecutive position-read errors the bot could not classify (last: x)",
+             "the exchange rejected the API key / permission (binance -2015)"):
+    check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": text}) is None,
+          f"S4 the two reconciler reasons that lift ({text[:50]!r})")
+check(halt_release._pause_refusal({"ts": "t", "source": "reconciler", "reason": "a new reason nobody classed"}) is not None,
+      "S5 any other reconciler reason is refused (a list of what lifts, not of what does not)")
 for (rel, src, _expr, kws), (kind, samples) in SITES.items():
     source = {"hang_watch.HALT_SOURCE": "hang_watch"}.get(src, src.strip("'"))
     fields = sum((FIELDS_OF.get(k, [k]) for k in kws), [])
