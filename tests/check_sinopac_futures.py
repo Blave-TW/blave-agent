@@ -1454,16 +1454,16 @@ try:
     A, R = saved["UNREACHABLE_AFTER_S"], saved["UNREACHABLE_REPEAT_S"]
     w.UNREACHABLE_AFTER_S, w.UNREACHABLE_REPEAT_S = A, R
     check((A, R) == (1500, 7200) and not w.announce_due(0, None, 1499) and w.announce_due(0, None, 1500)
-          and not w.announce_due(0, 1500, 1500 + 7200) and w.announce_due(0, 1500, 9000)
-          and not w.announce_due(0, 9000, 9000 + 7199) and w.announce_due(0, 9000, 9000 + 7200)
+          and not w.announce_due(0, 1500, 1799) and w.announce_due(0, 1500, 1800)
+          and not w.announce_due(0, 1800, 1800 + 7199) and w.announce_due(0, 1800, 1800 + 7200)
           and not w.announce_due(None, None, 10 ** 6),
-          "S7: exchange_unreachable at 25 minutes into the streak, the next one not before 150 min (the P1 "
-          "mark, Wei 11-17), then every 2 hours (群益's cadence)")
+          "S7: exchange_unreachable at 25 minutes into the streak (P2), the next at 30 min (the P1 mark, as every "
+          "venue: Wei 12-16), then every 2 hours")
     w.UNREACHABLE_AFTER_S, w.UNREACHABLE_REPEAT_S = 3600, 7200
     w.LOGIN_RETRY_S, w.LOGIN_RETRY_LONG_S, w.LOGIN_451_WAIT_S = (saved["LOGIN_RETRY_S"], saved["LOGIN_RETRY_LONG_S"],
                                                                  saved["LOGIN_451_WAIT_S"])
     # the whole streak on the shipped values, a fake clock, every login failing at once: the notices
-    # land at 25, 150, 270, 390 min — one on the api's P1 mark (Wei 11-17: P2 at 25, P1 from 150)
+    # land at 25, 30, 150, 270, 390 min — one on the api's P1 mark (Wei 12-16: P2 at 25, P1 from 30)
     w.UNREACHABLE_AFTER_S, w.UNREACHABLE_REPEAT_S = A, R
 
     def _streak(err=None, hours=7):
@@ -1488,12 +1488,12 @@ try:
         return out
 
     _sched = _streak()
-    check(_sched == [25, 150, 270, 390] and w.UNREACHABLE_P1_AT_S == 150 * 60,
-          "Wei 11-17: notices at 25, 150, 270, 390 min — a retry is moved onto the 150-min P1 mark "
-          "(30-min retries alone land at 145 / 175)", _sched)
+    check(_sched == [25, 30, 150, 270, 390] and w.UNREACHABLE_P1_AT_S == 30 * 60,
+          "Wei 12-16: notices at 25 (P2), 30 (P1, as every venue), then 150, 270, 390 min — a retry is moved onto "
+          "the 30-min mark", _sched)
     _sched451 = _streak(RuntimeError("451 Too Many Connections"))
-    check(len(_sched451) >= 2 and _sched451[0] == 25 and _sched451[1] >= 150,
-          "…a 451 streak still gets its first notice at 25 min and one at or past 150 min", _sched451)
+    check(len(_sched451) >= 2 and _sched451[0] == 25 and _sched451[1] >= 30,
+          "…a 451 streak still gets its first notice at 25 min and one at or past 30 min", _sched451)
     check(all(w.retry_wait_s(n, RuntimeError("451 Too Many Connections")) >= w.LOGIN_451_WAIT_S for n in range(1, 12)),
           "…and every login after a 451 still waits at least LOGIN_451_WAIT_S (the notice moves, the login does not)")
     # the real wait: a notice due while logged out goes out inside _wait_retry, once, and is kept on disk
@@ -1661,7 +1661,7 @@ try:
     _drop(w.RETRY_PATH)
     w.LOGIN_RETRY_S, w.LOGIN_RETRY_LONG_S, w.LOGIN_451_WAIT_S = (0.05, 0.05), 0.05, 0.4
     # a good login ends the streak: a crash 26 min into a healthy session, then one unanswered login,
-    # must not send an unreachable notice dated from the old streak (nor reach the 150-min P1 early)
+    # must not send an unreachable notice dated from the old streak (nor reach the 30-min P1 early)
     w.UNREACHABLE_AFTER_S = 0.3
     holder["api"] = _FlakyApi([TimeoutError("t")])
     w._login_with_retry(_c)

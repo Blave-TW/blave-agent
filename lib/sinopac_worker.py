@@ -48,7 +48,7 @@ process logs in on the ladder above — a session that died inside LOGIN_STABLE_
 then a read that clears by itself (503 maintenance, the Solace session not established, a 500 inside
 MAINTENANCE_TW) writes a
 `waiting: session` snapshot — the reconciler skips the round, never halts on it — and this worker
-sends that outage's exchange_unreachable (25, 150, then every 120 minutes), its clock carried over
+sends that outage's exchange_unreachable (25, 30, then every 120 minutes), its clock carried over
 re-logins until a read answers; any other failed read is a failed snapshot the reconciler counts.
 After every login the snapshot stays `waiting: login` until two reads LOGIN_CONFIRM_S apart show the
 same positions: one empty read right after a re-login never reaches the reconciler as a manual close.
@@ -146,9 +146,10 @@ LOGIN_RETRY_S = (60, 120, 240, 480, 600)
 LOGIN_RETRY_LONG_S = 1800
 UNREACHABLE_AFTER_S = 1500
 UNREACHABLE_REPEAT_S = 7200
-# = api agent_events.CAPITAL_UNREADABLE_P1_MIN: the platform raises the notice to P1 from here on (Wei
-# 11-17, as 群益). The 30-minute retries alone would land at 145 and 175: one retry is moved onto it
-UNREACHABLE_P1_AT_S = 150 * 60
+# = api agent_events.UNREACHABLE_P1_MIN: the platform raises the notice to P1 from here on, as for every venue
+# (Wei 12-16; it was 150 minutes, Wei 11-17). The 25-minute one stays P2; the retry after it is moved onto
+# the 30-minute mark, and the 2-hour repeats count from there (150, 270 …)
+UNREACHABLE_P1_AT_S = 30 * 60
 LOGIN_451_WAIT_S = 600  # resume plan §4: after a 451, wait 10 minutes
 # a session that held this long was not a crash loop: its login record is dropped. A crash before
 # it climbs the ladder — at most ~48 logins a day, under the national id's 1000
@@ -1268,7 +1269,7 @@ def _p1_pending(since, announced_at):
 def announce_due(since, announced_at, now):
     """exchange_unreachable is due: the streak is UNREACHABLE_AFTER_S old and none was sent, it
     reached UNREACHABLE_P1_AT_S with none sent there yet, or the last one is UNREACHABLE_REPEAT_S
-    old — 25, 150, 270, 390 … minutes (群益: 30, 150, 270)."""
+    old — 25, 30, 150, 270 … minutes (群益: 30, 150, 270)."""
     if since is None or now - since < UNREACHABLE_AFTER_S:
         return False
     if announced_at is None:
@@ -1317,7 +1318,7 @@ def _note_logout():
 def _login_with_retry(c, bound_key=None, streak=None):
     """login(c). An unanswered login (retryable) is tried again for good, spaced by retry_wait_s;
     the streak survives a restart (RETRY_PATH). Its notice is exchange_unreachable (announce_due:
-    25, 150, then every 2 h; one retry is moved onto the 150-min P1 mark), never while HALT is set (as the
+    25, 30, then every 2 h; one retry is moved onto the 30-min P1 mark), never while HALT is set (as the
     reconciler's: that event says trading resumes by itself). Any other failure stops
     (_login_stopped). The record of the good login stays: _serve drops it after LOGIN_STABLE_S.
     `streak` (a dict) gets the ended streak's since / announced_at: _serve runs that outage clock on
@@ -1609,7 +1610,7 @@ def _serve(c=None):
                 if read_waits(e, kind, now):
                     # one that clears by itself (maintenance, Solace reconnecting): a `waiting` snapshot,
                     # the reconciler skips the round and never halts on it; this worker tells the user
-                    # (exchange_unreachable 25, 150, then every 120 min of the outage, as for a login)
+                    # (exchange_unreachable 25, 30, then every 120 min of the outage, as for a login)
                     _announce_outage(outage, now)
                     failed = {"ok": False, "waiting": "session", "positions": rows,
                               "error": f"永豐暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"}
@@ -1680,7 +1681,7 @@ def _announce_outage(outage, now):
 def _carry_outage(outage, now):
     """The outage clock into the login record before a session-lost exit: the next process's login
     streak — and, past a good login, its reads — go on from it, so a maintenance that outlasts
-    re-logins still reaches the 25 / 150-minute notices. The record's ladder (failures) is kept."""
+    re-logins still reaches the 25 / 30-minute notices. The record's ladder (failures) is kept."""
     if outage["since"] is None:
         return
     st = _retry_state()

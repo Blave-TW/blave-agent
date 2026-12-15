@@ -6,8 +6,8 @@ under a reason that never said "群益 login". Through the real reconcile round 
 block (only the broker session is faked; World: check_capital_ledger_paths):
 
   O  blocked: a flipped signal sends nothing, closes included, never a HALT however many rounds;
-     place_order(exchange='capital') skips. Block gone with the snapshot still ok=false: the
-     third round HALTs (the old path, still there for a real outage).
+     place_order(exchange='capital') skips. Block gone with the snapshot still ok=false: counted
+     failed rounds, never a HALT (Wei 12-15; the outage clock speaks at 30 min).
   N  venue_login_blocked: one event per automatic block (worker loop, order lib), class only
      (300 PASSWORD, 307 LOCKED) plus the held rows; never for a probe's (explicit) block or a
      runtime-rewritten one; a block whose own notice failed is sent from the reconciler's round
