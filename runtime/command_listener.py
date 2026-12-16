@@ -5576,7 +5576,13 @@ def _cmd_amounts(args):
     and `exchanges` are derived (_allocations_save: the original account's share and route, 0 / "" for
     a strategy on other accounts only), every market rule runs once per (strategy, venue it trades on),
     and funding is judged on the sum. The old `{"amounts"}` shape is refused there (UPDATE_APP).
+
+    `if_idle: true` (desktop auto-save after connecting, spec connect-autosave-2026-12-15 R1): with a
+    reconciler alive (_route_first_bind's test) the save is refused RECONCILER_ALIVE and writes nothing.
     """
+    if_idle = args.get("if_idle", False)
+    if not isinstance(if_idle, bool):
+        raise ValueError("if_idle must be true or false")
     alloc_in = args.get("allocations") if "allocations" in args else None
     alloc_routes = allocations = None
     if "allocations" in args:
@@ -5585,6 +5591,8 @@ def _cmd_amounts(args):
         raise ValueError(UPDATE_APP_REFUSAL)
     else:
         amounts = args.get("amounts")
+    if if_idle and not reconciler_absent():
+        raise ValueError("RECONCILER_ALIVE: 下單程式在跑,這次沒有自動儲存,什麼都沒改")
     # empty dict is legal: "the portfolio is empty" (every strategy unpicked)
     if not isinstance(amounts, dict):
         raise ValueError("amounts needs a {strategy: dollars} mapping")
