@@ -325,7 +325,9 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
         plan3BindDrop: () => calls.push("drop"), openExternal: (u) => calls.push("open:" + u), balance: async () => null } } };
     // 繼續主機的網址用 app.js 的真函式(planHostGo,設定頁與雲端停機主鈕同一支)
     C.planHostGo = new Function("window", "planWebUrl", app.match(/^function planHostGo\(\) \{[^\n]*\}$/m)[0] + "\nreturn planHostGo;")(C.window, C.planWebUrl);
-    vm.createContext(C); vm.runInContext(fxSrc + "\n" + src.replace(/^const /gm, "var "), C);
+    // 鈕內等待 helper 用 app.js 原文(這支的 setTimeout 不會到點:200ms 的環不出、waitEnd 不等;時機在 check_shell_wait.js 驗)
+    C.Map = Map; C.btnBusy = () => {};
+    vm.createContext(C); vm.runInContext(app.slice(app.indexOf("const RP_WAIT_DELAY_MS"), app.indexOf("/* ── 鈕內等待到此 ── */")) + "\n" + fxSrc + "\n" + src.replace(/^const /gm, "var "), C);
     const reset = () => { calls.length = 0; cards.length = 0; boxes.length = 0; C.P3.busy = false; C.P3.wait = null; };
     const nt = { eligible: false, active: false, gen: "v3", ends_at: null, cancel_at_end: false };
     const payQ = Q({ trial: nt, has_card: true, card_last4: "4242", agent_offer: { kind: "pay", monthly: { today_twd: 888, today_is: "charge", first_charge_at: null, first_charge_twd: 888, source: "card" } } });

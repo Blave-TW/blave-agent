@@ -138,11 +138,11 @@ async function syncCase(reply, patch) {
   { // 登入結束 → 等清單 → libLoginGo 讀錢包 → libSend 記 pending:真的 libCtaFocusNow／libLoginGo／libLeave 配真的 introInputs,每一格都要是 running
     const libSrc0 = read(path.join(R, "library.js"));
     const mk = (o) => { const L = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: true, acct: {}, oauthPending: false, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible", activeElement: null }, lib: { hidden: false, contains: () => true },
-        LIB: { pending: new Map(), ctaFocus: 7, loginGo: 7, loginDirect: null, loginFrom: "welcome", loginGoing: false, data: { dataAccess: "included", why: null }, buying: null }, synced: [], sent: 0, detail: 7, bal: null, next: "install",
+        LIB: { pending: new Map(), ctaFocus: 7, loginGo: 7, loginDirect: null, loginFrom: "welcome", loginGoing: false, data: { dataAccess: "included", why: null }, buying: null, quoting: null }, synced: [], sent: 0, detail: 7, bal: null, next: "install",
         libEnv: () => "local", libBag: () => ({ detail: L.detail }), libSync() {}, libCtaMain: () => null, libFocusFree: () => false, libBalLoad: () => new Promise((res, rej) => { L.bal = res; L.balFail = rej; }), libLoad: async () => {}, libFind: (id) => ({ id }), libCtaOf: () => ({ state: "free" }), libLoginNext: () => L.next, libPlanMo: () => true, libNeeds: () => "none",
         window: { blave: { trackEvent() {} } }, libSend: (s) => { L.sent++; L.LIB.pending.set(s.id, {}); }, bindGo() {} };
       L.$ = () => L.lib; L.introSync = () => L.synced.push(L.F.introInputs().running);
-      Object.assign(L, o); L.F = new Function("ctx", "with (ctx) { " + cutFn(src, "introInputs") + cutFn(libSrc0, "libCtaFocusNow") + "async " + cutFn(libSrc0, "libLoginGo") + cutFn(libSrc0, "libLoginEnd") + " return { introInputs, libCtaFocusNow }; }")(L); return L; };
+      Object.assign(L, o); L.F = new Function("ctx", "with (ctx) { " + cutFn(src, "introInputs") + cutFn(libSrc0, "libCtaFocusNow") + cutFn(libSrc0, "libInFlight") + "async " + cutFn(libSrc0, "libLoginGo") + cutFn(libSrc0, "libLoginEnd") + " return { introInputs, libCtaFocusNow }; }")(L); return L; };
     const on = (L) => L.F.introInputs().running, run = async (L) => { const r = [on(L)]; L.F.libCtaFocusNow(); r.push(on(L)); await tick(); r.push(on(L)); if (L.bal) L.bal(); for (let i = 0; i < 4; i++) await tick(); r.push(on(L)); return r.join(); };
     let L = mk({}); const a = await run(L);
     ok("登入回來、清單還在路上(ctaFocus／loginGo)與 libLoginGo 讀錢包在路上都是 running;裝上時已經記進 pending,收尾重判一次也是 running", a === "true,true,true,true" && L.sent === 1 && L.synced.join() === "true", a + "/" + L.synced);

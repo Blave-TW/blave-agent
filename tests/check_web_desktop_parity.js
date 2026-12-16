@@ -1519,4 +1519,9 @@ for (const lang of ["zh", "en"]) {
   vmm.runInContext(cutW(web, "pfLevContractSym"), W); vmm.runInContext(cutW(desk, "trLevContractSym"), D);
   const symBad = SYMS.filter((x) => vmm.runInContext("pfLevContractSym(" + JSON.stringify(x) + ")", W) !== vmm.runInContext("trLevContractSym(" + JSON.stringify(x) + ")", D));
   ok("合約列的判斷兩邊同一條(" + SYMS.length + " 個標的)", symBad.length === 0 && vmm.runInContext('trLevContractSym("BTCUSDT") && !trLevContractSym("2330") && !trLevContractSym("TXF") && !trLevContractSym("ETHUSDT@spot")', D), JSON.stringify(symBad)); }
+{ // 等待的時機(spec loader-2026-12-11 §七;canon › Loading › 時機):電腦版 app.js RP_WAIT_DELAY_MS／RP_WAIT_MIN_MS(waitBegin 等沿用)對網頁 static/js/wait.js
+  const waitJs = path.join(webDir, "app", "static", "js", "wait.js"), wSrc = fs.existsSync(waitJs) ? fs.readFileSync(waitJs, "utf8") : "";
+  const dm = /^const RP_WAIT_DELAY_MS = (\d+), RP_WAIT_MIN_MS = (\d+);$/m.exec(appSrc), wd = /^var BLAVE_WAIT_DELAY = (\d+);/m.exec(wSrc), wm = /^var BLAVE_WAIT_MIN_HOLD = (\d+);/m.exec(wSrc);
+  ok("等待時機兩邊同一份:200ms 才出、出了留 300ms(電腦版 RP_WAIT_* ＝ 網頁 BLAVE_WAIT_DELAY／BLAVE_WAIT_MIN_HOLD)", !!dm && !!wd && !!wm && dm[1] === wd[1] && dm[2] === wm[1] && dm[1] === "200" && dm[2] === "300",
+    JSON.stringify([dm && dm.slice(1), wd && wd[1], wm && wm[1]])); }
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

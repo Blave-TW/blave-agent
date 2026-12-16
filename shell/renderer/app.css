@@ -53,6 +53,13 @@
 :is(.cn-lang, .set-seg, .lib-seg, .mp-rail, .rob-seg, .pres-seg, .envsw, .mg-size-seg, .ov-modes, .ov-ranges) > button:is([aria-pressed="true"], [aria-checked="true"]) {
   background: var(--surface-segment-on); border-color: var(--border-frame); color: var(--ink); font-weight: 600;
 }
+/* 停用(canon interaction.md › 選取狀態 › 選中又停用;設計稽核 loader D-1):字退 --ink-disabled、hover 不變深;選中又停用 = 底透明＋1px --ink-disabled 框,字重照留。
+   現有會停用的只有群益本機／統一的 .pres-seg(鈕內等待時鎖住)與方案框的 .set-seg.p3-seg(那邊自己的規則權重較高,照舊) */
+:is(.cn-lang, .set-seg, .lib-seg, .mp-rail, .rob-seg, .pres-seg, .envsw, .mg-size-seg, .ov-modes, .ov-ranges) > button:disabled,
+:is(.cn-lang, .set-seg, .lib-seg, .mp-rail, .rob-seg, .pres-seg, .envsw, .mg-size-seg, .ov-modes, .ov-ranges) > button:disabled:hover { color: var(--ink-disabled); cursor: not-allowed; }
+:is(.cn-lang, .set-seg, .lib-seg, .mp-rail, .rob-seg, .pres-seg, .envsw, .mg-size-seg, .ov-modes, .ov-ranges) > button:disabled:is([aria-pressed="true"], [aria-checked="true"]) {
+  background: transparent; border-color: var(--ink-disabled); color: var(--ink-disabled); font-weight: 600;
+}
 /* 語言 segment:熱區上溢的 7px 落在跟卡之間的 16 裡,不蓋卡 */
 .cn-lang { display: flex; }
 .cn-lang button { height: 30px; padding: 0 var(--space-8); font-size: 12px; }

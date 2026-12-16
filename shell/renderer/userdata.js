@@ -447,6 +447,7 @@ function udModalShow(opener) {
 }
 function udModalClose() {
   const sc = $("udm-scrim"); if (sc.hidden) return;
+  if (UD.m && UD.m.kind === "tc" && typeof tcLocked === "function" && tcLocked()) return;   // 達錢〔連接〕送出中:✕、Esc 不關
   if (UD.m && UD.m.kind === "tc" && typeof tcPoll === "function") tcPoll(false);
   const m = UD.m; UD.m = null;
   if (m && m.kind === "fill") udFillAbort(m);

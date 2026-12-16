@@ -44,7 +44,7 @@ ctx.reset(); ctx.run(null); ctx.run(CC({ status: "running" })); ctx.run(CC({ sta
 ok("第一輪 cc 是 null、之後看著它從 running 變 ok:照樣開", ctx.st().on && ctx.st().soon.length === 1, ctx.st());
 // 爆發窗開著時,trPoll 排下一輪用 TR_POLL_PENDING(2.5 秒)
 const sched = line(trade, /TRP\.timer = setTimeout\(trPoll, TRP\.again \? 0 : .*$/m);
-ok("trPoll:爆發窗開著排 TR_POLL_PENDING", /trBurstOn\(ENV\.burst, Date\.now\(\)\) \? TR_POLL_PENDING/.test(sched), sched);
+ok("trPoll:爆發窗開著排 TR_POLL_PENDING", /trBurstOn\(ENV\.burst, Date\.now\(\)\) \|\| tcWait \? TR_POLL_PENDING/.test(sched), sched);
 ok("TR_POLL_PENDING ≤ 2.5 秒、爆發窗 ≥ 30 秒(蓋得過 daemon 帳戶讀取的 2 秒輪詢＋讀取本身)", vm.runInContext("TR_POLL_PENDING <= 2500 && TR_BURST_MS >= 30000", ctx));
 
 console.log(red ? `${red} FAIL` : "all pass");

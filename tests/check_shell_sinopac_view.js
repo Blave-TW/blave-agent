@@ -242,7 +242,7 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   const doneB = (() => { const i = src.indexOf("function spDoneBody("); return src.slice(i, src.indexOf("\n}\n", i)); })();
   ok("完成頁的權益格走 spEqView;等第一份快照時是圓環(spEqWait),畫面上不放「讀取中…」字;讀取中框 aria-busy、簽章帶這一態(過了等待時間會重畫成「—」)",
     /const eq = spEqView\(r, sc, Date\.now\(\)\);/.test(doneB) && /eq\.wait \? spEqWait\(\) : trEl\("div", "v mono", eq\.v !== undefined \? trTwd\(eq\.v\)/.test(doneB)
-    && !/readRun|讀取中/.test(doneB) && /SP\.busy \|\| eqWait \|\|/.test(src) && /spReport\(\)\.account, eqWait\]\);/.test(src));
+    && !/readRun|讀取中/.test(doneB) && /formBusy \|\| eqWait \|\|/.test(src) && /const formBusy = view === \"f\" \|\| !!SP\.kc \? SP\.busy : spShown\(\);/.test(src) && /spReport\(\)\.account, eqWait\]\);/.test(src));
   ok("等待態:.v 裡一顆 aria-hidden 的 .spin16 + .sr-only 念 sp.posPending(設計定稿 11-25;骨架撐 120 秒會讀成壞掉)",
     /function spEqWait\(\) \{ const v = trEl\("div", "v"\), b = trEl\("span", "spin16 pres-eq-spin"\); b\.setAttribute\("aria-hidden", "true"\); v\.append\(b, trEl\("span", "sr-only", t\("sp\.posPending"\)\)\); return v; \}/.test(src)
     && !/spEqSk|sp-eq-sk/.test(src));
@@ -265,7 +265,7 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   // 雲端改金鑰驗證碼那一步(同 capital.js:框換成 kcStep、取消／✕／Esc 退回表單、主鈕〔確認〕、碼只在 SP.kc、開框／關框歸零)
   { const tr = fs.readFileSync(path.join(R, "trade.js"), "utf8"), dis = (/\nfunction cxDismiss\(\) \{[\s\S]*?\n\}/.exec(tr) || [""])[0];
     ok("驗證碼那一步:spBlank 帶 kc: null、畫 kcStep、標題 cx.kc.title、主鈕 cx.kc.ok 由 kcGo 管、Enter／主鈕只在碼滿 6 位時重送、取消走 spKcBack",
-      /timer: null, kc: null \}\);/.test(src) && /if \(SP\.kc\) box\.appendChild\(kcStep\(SP\.kc, SP\.busy, spPrimary, \(\) => spSyncGo\(\)\)\);/.test(body("spPaint"))
+      /timer: null, kc: null, pendStep: null \}\);/.test(src) && /if \(SP\.kc\) box\.appendChild\(kcStep\(SP\.kc, SP\.busy, spPrimary, \(\) => spSyncGo\(\)\)\);/.test(body("spPaint"))
       && /SP\.kc && SP\.kc\.view/.test(body("spPaint")) && /const label = SP\.kc \? t\("cx\.kc\.ok"\)/.test(body("spFoot"))
       && /if \(SP\.kc\) \{ go\.disabled = false; return kcGo\(go, SP\.kc, spDown\(\) \|\| SP\.busy\); \}/.test(body("spSyncGo"))
       && /if \(SP\.kc\) \{ if \(kcReady\(SP\.kc\) && !SP\.busy && !spDown\(\)\) spcGo\(\); return; \}/.test(body("spPrimary"))
@@ -275,7 +275,7 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
       ["KEY_CHANGE_VERIFY", "KEY_CHANGE_CODE_INVALID", "KEY_CHANGE_CODE_EXPIRED", "VERIFY_LOCKED", "KEY_CHANGE_CHECK_UNAVAILABLE"].every((c) => !new RegExp("\\b" + c + ":").test((/const SP_FRAME_ERR = \{[^}]*\}/.exec(src) || [""])[0]))); }
   ok("換到別家或別的框:那一句跟著收掉(spFootRestore)", /function spFootRestore\(\) \{[^\n]*const msg = \$\("sp-foot-msg"\); if \(msg\) msg\.remove\(\); \}/.test(src));
   ok("只有 spResume 設 rekey(本機、帶 spAsk);登入失敗那幾列的〔換金鑰〕與 spFix 不設", (src.match(/SP\.rekey = true/g) || []).length === 1
-    && /\(\) => spFix\("key"\), "sp-fix-key"/.test(body("spLoginBody")) && !/rekey/.test(body("spLoginBody")) && !/rekey/.test((/\nfunction spFix\([^\n]*/.exec(src) || ["rekey"])[0]));
+    && /\(\) => \{ if \(!SP\.busy\) spFix\("key"\); \}, "sp-fix-key"/.test(body("spLoginBody")) && !/rekey/.test(body("spLoginBody")) && !/rekey/.test((/\nfunction spFix\([^\n]*/.exec(src) || ["rekey"])[0]));
   ok("換好(本機 bind OK、雲端憑證 ok)就收掉 rekey", (src.match(/SP\.phase = "flow"; SP\.relogin = false; SP\.rekey = false;/g) || []).length === 2);
   { const rn = [...strings.matchAll(/"sp\.rekeyNote": "([^"]*)"/g)].map((m) => m[1]), zh = rn.find((x) => /[一-鿿]/.test(x)) || "", en = rn.find((x) => !/[一-鿿]/.test(x)) || "";
     ok("sp.rekeyNote:中文「連線會先中斷，新金鑰登入成功才恢復下單。」(≤25 字、沒有破折號);英文不寫金鑰自己登入(signs in)",
@@ -293,7 +293,7 @@ process.on("beforeExit", () => { if (spDone) return; console.log("FAIL  非同�
   ok("runtime 的 RESUME_STEP 對得上畫面的 SP_BUSY_STEP(→ 登入那一列在跑)", rstep === "sinopac_local:resume"
     && /"sinopac_local:resume": "probe" \};/.test(src) && view(sc({ busy: rstep })) === "r-login", rstep);
   ok("busy 期間畫面不推進、鈕鎖住(spAdvance／spOff 都看 spBusy)", /if \(SP\.busy \|\| SP\.sent \|\| spDown\(\) \|\| SP\.phase !== "flow" \|\| spBusy\(sc, Date\.now\(\)\)\) return;/.test(body("spAdvance"))
-    && /const spOff = \(sc\) => SP\.busy \|\| spDown\(\) \|\| spBusy\(sc, Date\.now\(\)\);/.test(src) && !/sc && sc\.busy|!!\(sc && sc\.busy\)/.test(src));
+    && /const spOff = \(sc\) => spShown\(\) \|\| spDown\(\) \|\| spBusy\(sc, Date\.now\(\)\);/.test(src) && !/sc && sc\.busy|!!\(sc && sc\.busy\)/.test(src));
   // 稽核第二輪 M1:daemon 死在步驟中留下的 busy(runtime 起來會清)是第二道:狀態檔過了 SP_STUCK_MS 就不算在跑、不鎖畫面
   ok("spBusy 看新鮮度:新的 busy 算、25 分鐘前的不算、沒有 busy 不算", !!ctx.spBusy && ctx.spBusy(sc({ busy: rstep }), NOW) === true
     && ctx.spBusy(sc({ busy: rstep, updated_at: S - 26 * 60 }), NOW) === false && ctx.spBusy(sc(), NOW) === false && ctx.spBusy(null, NOW) === false);

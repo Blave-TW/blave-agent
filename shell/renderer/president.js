@@ -32,7 +32,10 @@ const PRES_FEATURE = { form: "pres_form_saved", tcem: "pres_tcem_open", cert: "p
 // choice = 找不到憑證那一頁選的路:"new"(申請新憑證)/ "have"(已經有憑證,從別台電腦匯出的檔)/ null(還沒選)
 const presBlank = () => ({ phase: "prep", scan: null, waitTcem: false, tcemMsg: null, choice: null, acct: "", pw: "", caPw: "",
   source: "found", picked: false, busy: false, msg: null, sent: null, recheck: false, recert: false,
-  test: { url: "" }, info: null, seen: {}, sig: null, started: false, setupSent: false, startSent: false, view: null, base: null, readyBurst: false });
+  test: { url: "" }, info: null, seen: {}, sig: null, started: false, setupSent: false, startSent: false, view: null, base: null, readyBurst: false,
+  pendStep: null, pendBtn: null });
+/* busy = 在途旗標(擋重入、擋自動推進);畫面看 waitShown("pres")(spec loader-2026-12-11 §一.2:200ms 才出環)。
+   pendStep = 清單上按的那一步(出環後那一列畫成進行中);pendBtn = 鈕內等待的是哪一顆(go = 框腳主鈕、again、renew) */
 // 清單上有自己那一列的步驟:這些步驟沒送出去的錯掛在列上(host 記成 probe)
 const PRES_ROW_STEPS = ["setup", "cert", "probe", "test_order", "start"];
 // 整框層級的錯(不屬於哪一列),浮動 slot 只放這些
@@ -65,7 +68,7 @@ function presView(pc, ui, ctx) {
   if (ui.phase === "prep") return ui.waitTcem ? "d-prep-wait" : !ui.scan ? "d-prep-load" : ui.scan.found > 0 ? "d-form" : "d-prep-none";
   if (ui.phase === "form") return "d-form";
   const setup = presSec(pc, "setup"), cert = presSec(pc, "cert"), probe = presSec(pc, "probe"), worker = presSec(pc, "worker");
-  const run = presRunning(pc, ui.sent, ctx.now);
+  const run = presRunning(pc, ui.sent || ui.pend, ctx.now);
   if (run === "start") return "d-finish";
   const env = pc && pc.env === "live" ? "live" : "test";
   if (run === "probe") return env === "test" ? "d-t-probe" : "d-probe";
@@ -131,11 +134,29 @@ const presPC = () => { const r = TR_BAGS.local.st && TR_BAGS.local.st.report; co
 const presReport = () => (TR_BAGS.local.st && TR_BAGS.local.st.report) || null;
 const presCtx = () => ({ win: window.blave.platform === "win32", now: Date.now() });
 const presDown = () => !(TR_BAGS.local.st && TR_BAGS.local.st.running);
+const presShown = () => waitShown("pres");
+const presPend = () => (presShown() && PRES.pendStep ? { step: PRES.pendStep } : null);
+const presRing = (btn) => presShown() && PRES.pendBtn === btn;
+// 按下:只立旗標與在途記號,畫面 200ms 才變;回 false = 已在途
+function presBegin(o) {
+  if (PRES.busy) return false;
+  PRES.busy = true; PRES.pendStep = (o && o.step) || null; PRES.pendBtn = (o && o.btn) || null;
+  waitBegin("pres", presPaint);
+  return true;
+}
+// 回條收完:出環過就補滿 300ms 再寫結果;關框／換交易所(presForget 換掉 PRES)回 false
+async function presSettle(me) {
+  if (PRES !== me) return false;
+  await waitEnd("pres");
+  if (PRES !== me) return false;
+  PRES.busy = false; PRES.pendStep = null; PRES.pendBtn = null;
+  return true;
+}
 function presTrack(k) { if (PRES_FEATURE[k] && !PRES.seen[k]) { PRES.seen[k] = true; trackFeature(PRES_FEATURE[k]); } }
 function presBurst() { ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); trPollSoon(1500); }
 
 function presForget() {
-  PRES = presBlank();
+  PRES = presBlank(); waitDrop("pres");
   if (presTimer) { clearInterval(presTimer); presTimer = null; }
 }
 /* 開框時決定從哪裡開始:主行程存了帳密、而且這台電腦開始過 → 直接回到清單;否則先看 PSCCA */
@@ -160,11 +181,12 @@ function presWatch(on) {
   if (presTimer) { clearInterval(presTimer); presTimer = null; }
   if (on) presTimer = setInterval(() => { if ($("cx-scrim").hidden || CXF.venue !== PRESIDENT) return presWatch(false); presScan(); }, PRES_SCAN_MS);
 }
-async function presOpenTcem() {
-  if (PRES.busy) return;
-  PRES.busy = true; PRES.tcemMsg = null; presPaint();
+async function presOpenTcem(btn) {
+  const me = PRES;
+  if (!presBegin({ btn: btn || "go" })) return;
+  PRES.tcemMsg = null; presPaint();
   let r = null; try { r = await window.blave.presidentTcem(); } catch (_) { }
-  PRES.busy = false;
+  if (!(await presSettle(me))) return;
   // 等待態與輪詢只在還沒找到憑證的那一頁:presScan 可能在等的時候已把 phase 推到 form;清單裡「憑證過期」那顆也走這裡(只開程式)
   if (r && r.code === "OK") { presTrack("tcem"); if (PRES.phase === "prep") { PRES.waitTcem = true; presWatch(true); } }
   else PRES.tcemMsg = r && r.code === "HASH" ? "pres.tcem.hash" : r && r.code === "DOWNLOAD" ? "pres.tcem.download" : "pres.tcem.fail";
@@ -172,29 +194,38 @@ async function presOpenTcem() {
 }
 // 主行程回的錯 + 發生在哪一步(presMsgPlace 決定畫在哪)
 const presErr = (r, step) => Object.assign({}, r || { code: "FAILED" }, { step });
-async function presSaveCreds(acct, then) {
-  if (PRES.busy || presDown()) return;
-  PRES.busy = true; PRES.msg = null; presPaint();
+/* o.step／o.btn:在途記號畫在哪(表單 = 框腳主鈕;重新確認 = 那一列)。then 是後面幾段:在途記號一路留著,最後一段回來才收(spec §一.2 多段) */
+async function presSaveCreds(acct, then, o) {
+  if (presDown()) return;
+  const me = PRES;
+  if (!presBegin(o || { btn: "go" })) return;
+  PRES.msg = null; presPaint();
   let r = null; try { r = await window.blave.presidentCreds(acct, PRES.pw); } catch (_) { }
-  PRES.busy = false;
-  if (!r || r.code !== "OK") { PRES.msg = presErr(r, "creds"); presPaint(); return; }
+  if (PRES !== me) return;
+  if (!r || r.code !== "OK") { if (!(await presSettle(me))) return; PRES.msg = presErr(r, "creds"); presPaint(); return; }
   PRES.pw = ""; presTrack("form");
   try { PRES.info = await window.blave.presidentInfo(); } catch (_) { }
-  if (then) await then();
+  if (then) await then(me);
+  if (waitBusy("pres") && PRES === me) await presSettle(me);   // then 自己沒收(或沒有 then):這裡收
   presPaint();
 }
 async function presGo() {
   if (PRES.phase !== "form" || !/^[0-9]{11}$/.test(PRES.acct.trim()) || !PRES.pw) return;
   // 存過帳密 = 從登入失敗按「改帳號」回來:daemon 手上還是舊那組、換帳號也丟了憑證密碼,不重綁的話「確認登入」照舊送舊帳號
   const swap = !!(PRES.info && PRES.info.saved);
-  await presSaveCreds(PRES.acct.trim(), async () => { PRES.phase = "flow"; PRES.acct = ""; if (swap) PRES.recert = true; });
+  await presSaveCreds(PRES.acct.trim(), async (me) => { if (!(await presSettle(me))) return; PRES.phase = "flow"; PRES.acct = ""; if (swap) PRES.recert = true; });
 }
 async function presStep(name, opts) {
   if (PRES.busy || presDown()) return;
+  const me = PRES;
+  presBegin({ step: name === "host" ? "probe" : name }); PRES.msg = null; presPaint();
+  await presStepSend(name, opts, me);
+}
+// 送一步、收回條(在途記號已由呼叫的那一層立好;這裡收)
+async function presStepSend(name, opts, me) {
   const pc = presPC();
-  PRES.busy = true; PRES.msg = null; presPaint();
   let r = null; try { r = await window.blave.presidentStep(name, opts || {}); } catch (_) { }
-  PRES.busy = false;
+  if (!(await presSettle(me))) return;
   const code = r && r.code, step = name === "host" ? "probe" : name;
   if (code === "OK" || code === "SENT") PRES.sent = { step, at: Date.now(), upd: pc ? pc.updated_at : null };
   else if (code === "NO_CA_PW" || code === "SECRETS_STALE") PRES.recert = true;   // 主行程或 daemon 擋下:手上那組不是存著的這組,回選憑證
@@ -214,10 +245,10 @@ async function presPick() {
 }
 async function presUseCert() {
   if (PRES.busy || presDown()) return;
-  const pc = presPC();
-  PRES.busy = true; PRES.msg = null; presPaint();
+  const pc = presPC(), me = PRES;
+  presBegin({ step: "cert" }); PRES.msg = null; presPaint();   // 出環後沿用既有的進行中列 d-cert-run
   let r = null; try { r = await window.blave.presidentCert(PRES.caPw, PRES.source); } catch (_) { }
-  PRES.busy = false;
+  if (!(await presSettle(me))) return;
   const code = r && r.code;
   if (code === "OK" || code === "SENT") { PRES.caPw = ""; PRES.recert = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; if (code === "OK") presTrack("cert"); }
   else PRES.msg = presErr(r, "cert");
@@ -229,15 +260,16 @@ async function presRecheck() {
   // 帳號用存著的那個:PRES.acct 進清單就清掉了,重開框(presResume)也不回填;這裡不重問帳號
   const acct = PRES.info && PRES.info.account;
   if (!acct) { PRES.msg = presErr({ code: "NO_CREDS" }, "creds"); presPaint(); return; }
-  await presSaveCreds(acct, async () => {
+  // 存新密碼 → 重綁憑證 → 確認登入:在途記號(登入那一列在轉)一路留著,最後一段回來才收
+  await presSaveCreds(acct, async (me) => {
     const pc = presPC();
-    PRES.busy = true; presPaint();
     let r = null; try { r = await window.blave.presidentCert(null, PRES.source); } catch (_) { }
-    PRES.busy = false;
-    if (r && r.code === "OK") { PRES.recheck = false; await presStep("probe"); }
-    else if (r && r.code === "SENT") { PRES.recheck = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; }
+    if (PRES !== me) return;
+    if (r && r.code === "OK") { PRES.recheck = false; await presStepSend("probe", null, me); return; }
+    if (!(await presSettle(me))) return;
+    if (r && r.code === "SENT") { PRES.recheck = false; PRES.sent = { step: "cert", at: Date.now(), upd: pc ? pc.updated_at : null }; }
     else { PRES.recheck = false; PRES.recert = true; PRES.msg = presErr(r, "cert"); }
-  });
+  }, { step: "probe" });
 }
 // 測試主機:照信上的網址(沒填就用測試主機);營業員說開好了 = 切正式。兩者都是 host,切完自動確認登入
 function presHost(target) {
@@ -271,13 +303,13 @@ function presCopyRow(label, value) {
 }
 // 這一列的步驟沒送出去 → 那一列要掛的字;在跑的列不會問到這裡
 const presRowErr = (step) => (PRES.msg && PRES.msg.step === step && presMsgPlace(PRES.msg) === "row" ? t("pres.err.generic") : null);
-const presBadRow = (name, text, retry, id) => capRow("bad", name, "", capFrag(capErr(text), capActs(capBtn("btn-out", t("pres.retry"), retry, id, PRES.busy || presDown()))));
+const presBadRow = (name, text, retry, id) => capRow("bad", name, "", capFrag(capErr(text), capActs(capBtn("btn-out", t("pres.retry"), retry, id, presShown() || presDown()))));
 function presInput(id, label, key, o) {
   const opts = o || {}, l = trEl("label", "fld"); l.appendChild(trEl("span", "fld-l", label));
   const i = trEl("input", "f-input txt" + (opts.mono ? " pres-mono" : "") + (opts.err ? " is-err" : "")); i.id = id; i.type = opts.plain ? "text" : "password";
   i.autocomplete = opts.plain ? "off" : "new-password"; i.spellcheck = false; i.setAttribute("autocapitalize", "off");
   if (opts.numeric) i.inputMode = "numeric";
-  i.value = PRES[key]; i.readOnly = !!PRES.busy;
+  i.value = PRES[key]; i.readOnly = presShown();
   i.addEventListener("input", () => { PRES[key] = i.value; presSyncGo(); });
   i.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing && opts.enter) { e.preventDefault(); opts.enter(); } });
   l.appendChild(i);
@@ -294,15 +326,17 @@ function presPrepBody(view) {
     const row = trEl("div", "pres-wait"), sp = trEl("span", "spin16"); sp.setAttribute("aria-hidden", "true");
     row.append(sp, presP("cap-lead", t("pres.wait.lead")));
     f.append(row, presP("cx-hint", t("pres.wait.hint")));
-    f.appendChild(capActs(capBtn("btn-quiet", t("pres.wait.again"), presOpenTcem, "pres-tcem-again", PRES.busy)));
+    const again = capBtn("btn-quiet", t("pres.wait.again"), () => presOpenTcem("again"), "pres-tcem-again");
+    if (presRing("again")) btnBusy(again, true);
+    f.appendChild(capActs(again));
     return f;
   }
   /* d-prep-none:先問「申請新憑證／已經有憑證」(Wei 10-13 乾淨機模擬裁定),兩顆並列、選了才在同一頁展開那條路;主鈕在腳(presFoot)。
      已經有憑證 = 在別台電腦申請過:叫他在那台匯出 .pfx、複製過來選檔——不叫他在這台登入憑證e總管(10-13 實測換電腦登入回 54101,官方換機程序就是匯出→匯入) */
   f.appendChild(presP("cap-lead", t("pres.none.lead")));
   const seg = trEl("div", "pres-seg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", t("pres.none.lead"));
-  const choose = (c) => { if (PRES.choice === c) return; PRES.choice = c; PRES.msg = null; if (c === "have") presTrack("have"); presPaint(); };
-  [["new", "pres.none.new"], ["have", "pres.none.have"]].forEach(([c, k]) => { const b = capBtn("", t(k), () => choose(c), "pres-none-" + c); b.setAttribute("aria-pressed", PRES.choice === c ? "true" : "false"); seg.appendChild(b); });
+  const choose = (c) => { if (PRES.choice === c || PRES.busy) return; PRES.choice = c; PRES.msg = null; if (c === "have") presTrack("have"); presPaint(); };
+  [["new", "pres.none.new"], ["have", "pres.none.have"]].forEach(([c, k]) => { const b = capBtn("", t(k), () => choose(c), "pres-none-" + c); b.setAttribute("aria-pressed", PRES.choice === c ? "true" : "false"); b.disabled = presShown(); seg.appendChild(b); });   // 同組:主鈕出環時鎖住
   f.appendChild(seg);
   if (!PRES.choice) return f;
   const ol = trEl("ol", "pres-todo"), li = (k, sub) => { const l = trEl("li", ""); l.appendChild(trEl("span", "", t(k))); if (sub) l.appendChild(sub); ol.appendChild(l); };
@@ -355,24 +389,24 @@ function presCertBody(pc, view) {
   const fileErr = presRowErr("cert") || (code && !pwErr ? t(PRES_PFX_ERR[code] || "pres.pfx.errImport", { date: exp || "—" }) : null);
   if (fileErr) { const e = trEl("p", "cap-err", fileErr); e.setAttribute("role", "status"); f.appendChild(e); }
   f.appendChild(presInput("pres-capw", t("pres.cert.pw"), "caPw", { hint: t("pres.cert.pwHint"), err: pwErr ? t("pres.pfx.errPw") : null, enter: presUseCert }));
-  const off = PRES.busy || presDown() || !!(pc && pc.busy);
-  const acts = [capBtn("btn-fill", t("pres.cert.use"), presUseCert, "pres-use", off), capBtn("btn-quiet", t("pres.cert.other"), presPick, "pres-pick", PRES.busy)];
+  const off = presShown() || presDown() || !!(pc && pc.busy);
+  const acts = [capBtn("btn-fill", t("pres.cert.use"), presUseCert, "pres-use", off), capBtn("btn-quiet", t("pres.cert.other"), presPick, "pres-pick", presShown())];
   // PSCCA 裡只有過期的那張:展延要開憑證e總管,這裡沒有別的入口(開框那次的掃描只看檔名、不看到期日)
-  if (expired) acts.push(capBtn("btn-quiet", t("pres.tcem.open"), presOpenTcem, "pres-tcem-renew", PRES.busy));
+  if (expired) { const rn = capBtn("btn-quiet", t("pres.tcem.open"), () => presOpenTcem("renew"), "pres-tcem-renew", presShown() && !presRing("renew")); if (presRing("renew")) btnBusy(rn, true); acts.push(rn); }
   f.appendChild(capActs(...acts));
   if (expired && PRES.tcemMsg) f.appendChild(capErr(t(PRES.tcemMsg)));
   f.appendChild(presP("cx-hint pres-gap", t("pres.cert.local")));
   return f;
 }
 function presPwBody(msg, extra) {
-  const ready = !!PRES.pw && !PRES.busy && !presDown();
+  const ready = !!PRES.pw && !presShown() && !presDown();
   const go = capBtn("btn-fill", t("pres.pw.go"), presRecheck, "pres-recheck", !ready); go.dataset.need = "pw";
   return capFrag(capErr(msg), presInput("pres-pw", t("pres.form.pw"), "pw", { err: null, hint: t("pres.pw.hint"), enter: presRecheck }), capActs(go, extra || null));
 }
 /* 登入失敗(任何一類):講哪一類、處理好按「確認登入」(每按一次真的登入一次)、被鎖找營業員——不講次數;
    密碼／原因不明多改交易密碼／改帳號(統一的查無此使用者也歸在密碼類),憑證兩類多換憑證／改帳號。按了沒送出去的錯也掛在這一列 */
 function presProbeBody(view, pc) {
-  const off = PRES.busy || presDown() || !!(pc && pc.busy), acct = (PRES.info && PRES.info.account) || "—";
+  const off = presShown() || presDown() || !!(pc && pc.busy), acct = (PRES.info && PRES.info.account) || "—";
   const KEY = { "d-PASSWORD": "pres.err.password", "d-UNKNOWN": "pres.err.unknown", "d-CERT": "pres.err.cert", "d-CERT_MISMATCH": "pres.err.certMismatch",
     "d-TIMEOUT": "pres.err.timeout", "d-MAINTENANCE": "pres.err.maint" };
   const confirm = capBtn("btn-fill", t("pres.err.confirm"), () => presStep("probe"), "pres-confirm", off);
@@ -398,7 +432,7 @@ function presTestHostBody(view) {
   const under = hostErr ? trEl("p", "cap-err", hostErr) : presP("cx-hint", t("pres.t.urlHint"));
   under.id = "pres-turl-" + (hostErr ? "err" : "hint"); if (hostErr) under.setAttribute("role", "status"); i.setAttribute("aria-describedby", under.id);
   l.append(i, under); f.appendChild(l);
-  f.appendChild(capActs(capBtn("btn-fill", t("pres.t.probe"), () => presHost("test"), "pres-tprobe", PRES.busy || presDown())));
+  f.appendChild(capActs(capBtn("btn-fill", t("pres.t.probe"), () => presHost("test"), "pres-tprobe", presShown() || presDown())));
   return f;
 }
 // 測試單的時間(runtime 寫台北時間 ISO)→ MM/DD HH:MM:SS,照營業員看的那個時區
@@ -412,7 +446,7 @@ function presTestReportBody(pc) {
   dl.append(presCopyRow(t("pres.t.reportWhen"), to.at ? presTaipei(to.at) : null), presCopyRow(t("pres.t.reportNo"), typeof to.orderno === "string" ? to.orderno : null));
   const notSent = presRowErr("probe");
   return capFrag(capDo(t("pres.t.reportDo")), dl, notSent ? capErr(notSent) : presP("cx-hint", t("pres.t.reportHint")),
-    capActs(capBtn("btn-fill", t("pres.t.opened"), () => presHost("live"), "pres-probe", PRES.busy || presDown()), capBtn("btn-quiet", t("pres.t.later"), () => cxModalClose(false), "pres-later")));
+    capActs(capBtn("btn-fill", t("pres.t.opened"), () => presHost("live"), "pres-probe", presShown() || presDown()), capBtn("btn-quiet", t("pres.t.later"), () => cxModalClose(false), "pres-later")));
 }
 /* 態 → 清單各列(mockup deskSteps):準備(安裝、選憑證)/ 測試環境(三列)/ 正式環境(確認登入、啟動下單程式) */
 function presRows(view, pc) {
@@ -420,14 +454,14 @@ function presRows(view, pc) {
   const nm = PRES.sent && Date.now() - PRES.sent.at >= PRES_NO_MOVE_MS ? capFrag(capDo(t("pres.noMove")), capActs(capBtn("btn-out", t("pres.retry"), () => { const s = PRES.sent.step; PRES.sent = null; if (s === "cert") { PRES.recert = true; presPaint(); } else presStep(s); }, "pres-nomove"))) : null;
   const runRow = (name, right) => (nm ? capRow("cur", name, "", nm) : capRow("run", name, right));
   // 在跑的優先:這台電腦說那一步正在跑,就不講「沒有開始」
-  const run = presRunning(pc, PRES.sent, Date.now()), rowErr = (step) => (run === step ? null : presRowErr(step));
+  const run = presRunning(pc, PRES.sent || presPend(), Date.now()), rowErr = (step) => (run === step ? null : presRowErr(step));
   // 段標題:字對讀屏藏(列名自己會講),右邊可掛一顆鈕(測試段的「直接登入正式主機」)
   const ol = trEl("ol", "cap-steps pres-steps"), ph = (k, btn) => { const li = trEl("li", "pres-ph"), s = trEl("span", "", t(k)); s.setAttribute("aria-hidden", "true"); li.appendChild(s); if (btn) li.appendChild(btn); ol.appendChild(li); };
   const add = (li) => ol.appendChild(li);
   // 「到期」漢字 sans、日期走 mono(同資產分頁「更新 + 時間」的做法;canon Type › mono 邊界)
   const exp = capDate(cert.not_after), certDone = exp ? trEl("span", "", t("pres.s.certExp") + " ") : "";
   if (exp) certDone.appendChild(trEl("span", "mono", exp));
-  const env = pc && pc.env === "live" ? "live" : "test", live = env === "live", off = PRES.busy || presDown() || !!(pc && pc.busy);
+  const env = pc && pc.env === "live" ? "live" : "test", live = env === "live", off = presShown() || presDown() || !!(pc && pc.busy);
   const probe = presSec(pc, "probe"), to = presSec(pc, "test_order");
   // 已經開過正式權限的(Wei 本人、換電腦重裝):不必走測試段——host live 切正式＋登入,runtime 記 test_skipped、三列標「已略過」(仍可回頭做)
   const skipped = live && !!pc && pc.test_skipped === true;
@@ -437,7 +471,7 @@ function presRows(view, pc) {
     : capRow(view === "d-MAINTENANCE" ? "cur" : "bad", name, "", presProbeBody(view, pc));
   ph("pres.ph.prep");
   if (setup.status === "ok") add(capRow("done", t("pres.s.setup")));
-  else if (view === "d-setup-fail") add(capRow("bad", t("pres.s.setup"), "", capFrag(capErr(t("pres.s.setupFail")), capActs(capBtn("btn-out", t("pres.retry"), () => presStep("setup"), "pres-retry", PRES.busy)))));
+  else if (view === "d-setup-fail") add(capRow("bad", t("pres.s.setup"), "", capFrag(capErr(t("pres.s.setupFail")), capActs(capBtn("btn-out", t("pres.retry"), () => presStep("setup"), "pres-retry", presShown())))));
   else if (rowErr("setup")) add(presBadRow(t("pres.s.setup"), rowErr("setup"), () => presStep("setup"), "pres-retry"));
   else add(runRow(t("pres.s.setup"), t("pres.s.setupRun")));
   const certNow = view === "d-cert" || view === "d-cert-err";
@@ -456,7 +490,7 @@ function presRows(view, pc) {
   else add(capRow(tProbed ? "done" : "todo", t("pres.s.tprobe"), tProbed ? t("pres.s.tprobeDone") : skipRight));
   if (view === "d-t-order" || view === "d-t-order-fail") add(capRow(view === "d-t-order-fail" || rowErr("test_order") ? "bad" : "cur", t("pres.s.torder"), "", capFrag(capDo(t("pres.t.orderDo")),
     rowErr("test_order") ? capErr(rowErr("test_order")) : view === "d-t-order-fail" ? capErr(t("pres.t.orderFail")) : null,   // 剛沒送出去的錯比上一次的被拒新
-    capActs(capBtn(view === "d-t-order-fail" ? "btn-out" : "btn-fill", t(view === "d-t-order-fail" ? "pres.t.orderAgain" : "pres.t.order"), () => presStep("test_order"), "pres-torder", PRES.busy || presDown())))));
+    capActs(capBtn(view === "d-t-order-fail" ? "btn-out" : "btn-fill", t(view === "d-t-order-fail" ? "pres.t.orderAgain" : "pres.t.order"), () => presStep("test_order"), "pres-torder", presShown() || presDown())))));
   else if (view === "d-t-order-run") add(runRow(t("pres.s.torder"), t("pres.s.orderRun")));
   else { const d = (live && !skipped) || to.status === "ok"; add(capRow(d ? "done" : "todo", t("pres.s.torder"), d ? t("pres.s.torderDone") : to.status === "failed" ? "" : skipRight)); }   // 被拒過的不是「已略過」
   if (view === "d-t-report") add(capRow(rowErr("probe") ? "bad" : "cur", t("pres.s.treport"), "", presTestReportBody(pc)));
@@ -467,7 +501,7 @@ function presRows(view, pc) {
   else add(capRow(view === "d-finish" || view === "d-finish-fail" ? "done" : "todo", t("pres.s.probe"), view === "d-finish" || view === "d-finish-fail" ? t("pres.s.probeDone") : ""));
   if (view === "d-finish" && rowErr("start")) add(presBadRow(t("pres.s.worker"), rowErr("start"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry"));
   else if (view === "d-finish") add(runRow(t("pres.s.worker"), t("pres.s.workerRun")));
-  else if (view === "d-finish-fail") add(capRow("bad", t("pres.s.worker"), "", capFrag(capErr(t("pres.s.workerFail")), capActs(capBtn("btn-out", t("pres.retry"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry", PRES.busy)))));
+  else if (view === "d-finish-fail") add(capRow("bad", t("pres.s.worker"), "", capFrag(capErr(t("pres.s.workerFail")), capActs(capBtn("btn-out", t("pres.retry"), () => { PRES.startSent = true; presStep("start"); }, "pres-retry", presShown())))));
   else add(capRow(worker.status === "ok" ? "done" : "todo", t("pres.s.worker")));
   return ol;
 }
@@ -503,26 +537,29 @@ function presFoot(view) {
   where.hidden = true; where.textContent = "";
   const prep = view === "d-prep-none" || view === "d-prep-load" || view === "d-prep-wait";
   // 找不到憑證:主鈕跟著選的路(還沒選就沒有主鈕)
-  const label = view === "d-prep-none" ? (PRES.choice === "new" ? t("pres.tcem.open") : PRES.choice === "have" ? t("pres.none.pick") : null) : view === "d-form" ? (PRES.busy ? t("cx.connecting") : t("pres.form.go"))
+  // 主鈕出環(200ms 起):開啟憑證e總管字不換;開始開通照舊換「連接中…」、補環(spec P1、P5)
+  const busyRing = (view === "d-prep-none" || view === "d-form") && presRing("go");
+  const label = view === "d-prep-none" ? (PRES.choice === "new" ? t("pres.tcem.open") : PRES.choice === "have" ? t("pres.none.pick") : null) : view === "d-form" ? (busyRing ? t("cx.connecting") : t("pres.form.go"))
     : view === "d-done" ? t("pres.done.ok") : null;
   go.hidden = !label;
-  if (label && go.textContent.trim() !== label) go.textContent = label;
+  if (label) capGoLabel(go, label, busyRing);
   cancel.hidden = view === "d-done";
   cancel.textContent = prep || view === "d-form" ? (view === "d-prep-none" ? t("pres.later") : t("del.cancel")) : t("set.close");
-  go.classList.toggle("is-busy", view === "d-form" && PRES.busy);
+  go.classList.toggle("is-busy", busyRing);
+  capFootLock(busyRing && view === "d-form");   // P5 本機存帳密有總時限:出口一起鎖;P1 e總管下載不鎖(D-2)
   presSyncGo(view);
 }
 function presSyncGo(view) {
   const v = view || PRES.view, go = $("cx-go");
-  let off = presDown() || PRES.busy;
+  let off = presDown() || presShown();
   if (v === "d-form") off = off || !/^[0-9]{11}$/.test(PRES.acct.trim()) || !PRES.pw;
   go.setAttribute("aria-disabled", off ? "true" : "false");
-  document.querySelectorAll("#cx-body [data-need]").forEach((b) => { b.setAttribute("aria-disabled", !PRES[b.dataset.need] || PRES.busy || presDown() ? "true" : "false"); });
+  document.querySelectorAll("#cx-body [data-need]").forEach((b) => { b.setAttribute("aria-disabled", !PRES[b.dataset.need] || presShown() || presDown() ? "true" : "false"); });
 }
 function presPrimary() {
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   const v = PRES.view;
-  if (v === "d-prep-none") return PRES.choice === "have" ? presPick() : PRES.choice === "new" ? presOpenTcem() : undefined;
+  if (v === "d-prep-none") return PRES.choice === "have" ? presPick() : PRES.choice === "new" ? presOpenTcem("go") : undefined;
   if (v === "d-form") return presGo();
   if (v === "d-done") { presTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr")) trOpen(); return; }   // 備案 B:不換頁、不承諾去處,停在自動下單(原因行有「到策略組合」)
 }
@@ -530,9 +567,11 @@ function presPrimary() {
 function presPaint() {
   if ($("cx-scrim").hidden || CXF.venue !== PRESIDENT || CXF.env !== "local") return;
   const pc = presPC(), ctx = presCtx();
-  let view = presView(pc, PRES, ctx);
+  // 清單上剛按的那一步:出環之後(pend)才畫成進行中;0–200ms 列不動
+  const ui = () => Object.assign({}, PRES, { pend: presPend() });
+  let view = presView(pc, ui(), ctx);
   presAdvance(view, pc);
-  view = presView(pc, PRES, ctx);
+  view = presView(pc, ui(), ctx);
   PRES.view = view;
   if (view === "d-done" && !PRES.seen.ready && presSec(pc, "worker").status === "ok" && PRES.startSent) presTrack("ready");
   const box = $("cx-body");
@@ -543,12 +582,12 @@ function presPaint() {
   $("cx-env").hidden = mac; $("cx-env").textContent = mac ? "" : t("env.local");
   presFoot(view);
   const eqWait = view === "d-done" && !!presEqView(presReport(), pc, Date.now()).wait;
-  box.setAttribute("aria-busy", PRES.busy || eqWait || ["d-finish", "d-probe", "d-cert-run", "d-setup", "d-t-probe", "d-t-order-run"].indexOf(view) >= 0 ? "true" : "false");
-  const sig = LANG + "|" + JSON.stringify([view, pc, PRES.scan, PRES.busy, PRES.msg, PRES.source, PRES.tcemMsg, PRES.choice, PRES.test, PRES.info,
+  box.setAttribute("aria-busy", presShown() || eqWait || ["d-finish", "d-probe", "d-cert-run", "d-setup", "d-t-probe", "d-t-order-run"].indexOf(view) >= 0 ? "true" : "false");
+  const sig = LANG + "|" + JSON.stringify([view, pc, PRES.scan, presShown(), PRES.pendBtn, PRES.msg, PRES.source, PRES.tcemMsg, PRES.choice, PRES.test, PRES.info,
     PRES.sent && Date.now() - PRES.sent.at >= PRES_NO_MOVE_MS, presDown(), presReport() && presReport().account, eqWait]);
   if (PRES.sig === sig && box.firstChild) return;
   PRES.sig = sig;
-  const hadId = box.contains(document.activeElement) ? document.activeElement.id : null;
+  const hadId = capFocusKey(box);
   box.textContent = "";
   if (view === "d-mac") { box.appendChild(cxVenueField(TR_BAGS.local)); box.append(presP("cx-hint", t("pres.mac.lead"))); }
   else if (view.indexOf("d-prep") === 0) { box.appendChild(cxVenueField(TR_BAGS.local, true)); box.appendChild(presPrepBody(view)); }
@@ -559,10 +598,9 @@ function presPaint() {
   const m = presDown() ? t("side.stopped") : presMsgText(PRES.msg);
   if (m) slot.appendChild(capErr(m, !presDown() && PRES.msg && PRES.msg.code === "BUSY"));
   presSyncGo(view);
-  const back = hadId && $(hadId);
-  if (back && !back.disabled) back.focus();
+  capRefocus(box, hadId);
 }
-function presFootRestore() { const go = $("cx-go"); go.classList.remove("is-busy"); }
+function presFootRestore() { const go = $("cx-go"); go.classList.remove("is-busy"); capFootLock(false); }
 
 // 帳戶讀取器的 positions(同主行程 president_local.heldLots);trade.js trStateParts 用它在狀態句尾接「電腦保持清醒」
 function presHeldLots(report) {

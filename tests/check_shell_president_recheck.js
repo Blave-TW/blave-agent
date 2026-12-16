@@ -18,7 +18,7 @@ const daemon = { send: async (cmd, a) => { sent.push(a.op); return a.op === "cer
 const main = P.createPresident({ userData: path.join(tmp, "ud"), home: path.join(tmp, "home"), platform: "win32", seal: fakeSeal, host: () => daemon, pickFile: async () => null });
 
 const calls = { creds: [], cert: [], steps: [] };
-const ctx = {
+const ctx = { setTimeout, clearTimeout, Map, Date,
   window: { blave: {
     presidentInfo: async () => main.info(),
     presidentCreds: async (account, password) => { calls.creds.push(account); return main.saveCreds({ account, password }); },
@@ -29,9 +29,13 @@ vm.createContext(ctx);
 vm.runInContext([
   cut("const PRESIDENT = ", "let PRES = presBlank();"), "let PRES = presBlank();",
   cut("/* ── 純邏輯", "/* ── 純邏輯到此 ── */"),
+  // 鈕內等待 helper 用 app.js 原文;presBegin／presSettle 用 president.js 原文
+  (() => { const app = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8"); return app.slice(app.indexOf("const RP_WAIT_DELAY_MS"), app.indexOf("/* ── 鈕內等待到此 ── */")); })(),
+  "const presShown = () => waitShown(\"pres\");", fn("function presBegin("), fn("async function presSettle("),
   `let PC = null; const presPC = () => PC;
    function presPaint() {} function presDown() { return false; } function presTrack() {} function presScan() {}
    async function presStep(n) { calls.steps.push(n); }
+   async function presStepSend(n, o, me) { calls.steps.push(n); await presSettle(me); }
    const t = (k) => k, presP = (cls, text) => ({ p: text }), presRowErr = () => null;
    const capBtn = (cls, text, on, id) => ({ id, on }), capErr = (x) => ({ err: x }), capActs = (...b) => ({ acts: b.filter(Boolean) }), capFrag = (...x) => x;`,
   cut("const presErr = ", "\n") + "\n",

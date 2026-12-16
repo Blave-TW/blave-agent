@@ -167,7 +167,7 @@ ok("埋點四個名字都在 feature_used 白名單、都 ≤16 字", Object.val
 { const ow = src.slice(src.indexOf("async function caplOpenWizard("), src.indexOf("function caplChoose("));
   ok("capl_wiz_open / capl_wiz_anyway 只在主行程回 OK 時記(失敗不埋)", /if \(code === "OK"\) \{ CAPL\.wiz = true; caplTrack\("wiz"\); if \(anyway\) caplTrack\("anyway"\);/.test(ow) && (ow.match(/caplTrack\(/g) || []).length === 2);
   ok("「還是要開」走 caplOpenWizard(true),主鈕走 caplOpenWizard(false)", /caplOpenWizard\(true\)/.test(src.slice(src.indexOf("function caplFoot("), src.indexOf("function caplSyncGo(")))
-    && /if \(s\.go === "capl\.open"\) return caplOpenWizard\(false\);/.test(src)); }
+    && /if \(s\.go === "capl\.open"\) return caplOpenWizard\(false, "go"\);/.test(src)); }   // 第二個參數 = 環畫在哪一顆(spec loader-2026-12-11 CL1)
 { const sc = src.slice(src.indexOf("async function caplScanNow("), src.indexOf("function caplWatch("));
   ok("新證而且私鑰用得了才記 capl_cert_new;用不了 → nokey(不記)", /if \(r\.keyOk\) \{ CAPL\.done = r\.expiry \|\| "—"; caplTrack\("fresh"\); \} else CAPL\.nokey = true;/.test(sc));
   ok("精靈關了、這次沒認出新證(快照丟過),但庫裡有能用的 → 到帳密(不讓他再申請一次)", /CAPL\.wiz = false; CAPL\.err = null; caplWatch\(false\);\n[^\n]*\n\s+if \(ok && r\.usable > 0\) CAPL\.done = r\.expiry \|\| "—";/.test(sc));

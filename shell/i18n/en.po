@@ -13800,6 +13800,10 @@ msgstr "This TOUCHANCE account has no Python API plan, or it has expired."
 msgid "tc.fail.down"
 msgstr "The connection to TOUCHANCE dropped. Reconnecting."
 
+# 〔連接〕送出沒開始(回條不是 OK／SENT;連接的回條不帶達錢的原因碼,spec loader-2026-12-11 §2.5 後備句)
+msgid "tc.fail.start"
+msgstr "TOUCHANCE didn't connect. Press Connect again."
+
 msgid "tc.match.ok"
 msgstr "Same as Blave ({n} bars)"
 

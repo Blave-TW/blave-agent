@@ -2321,7 +2321,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /cloud \? t\("tr\.typeCHost"\) : t\("tr\.typeC"\)/.test(cutF("psRow")) && /trEl\("p", "ps-next", t\("tr\.pick\.empty"\) \+ " "\)/.test(cutF("psOpen")));
     ok("order-copy #12 清單底下:有被鎖的投資組合策略就出一行 ps-next + 更新鈕(本機 minv.btn → 設定 › 一般、焦點檢查更新;雲端 up.cloud.go → upCloudUpdate(含確認),不經雲端 agent);只出一行",
       /if \(rows\.some\(\(r\) => r\.note === "typeC"\)\) \{/.test(cutF("psOpen")) && /cloud \? t\("tr\.typeCNextHost"\) : t\("tr\.typeCNext"\)/.test(cutF("psOpen"))
-      && /cloud \? t\("up\.cloud\.go"\) : t\("minv\.btn"\)/.test(cutF("psOpen")) && /const o = psOpener; psClose\(\); if \(cloud\) upCloudUpdate\(o\); else setOpen\(\)\.then\(\(\) => \{ setCat\("display"\); const u = \$\("set-up-btn"\); if \(u && !u\.hidden\) u\.focus\(\); \}\);/.test(cutF("psOpen")));
+      && /cloud \? t\("up\.cloud\.go"\) : t\("minv\.btn"\)/.test(cutF("psOpen")) && /const o = psOpener; if \(cloud\) upCloudUpdate\(o, \{ ring: b, before: psClose \}\); else \{ psClose\(\); setOpen\(\)\.then\(\(\) => \{ setCat\("display"\); const u = \$\("set-up-btn"\); if \(u && !u\.hidden\) u\.focus\(\); \}\); \}/.test(cutF("psOpen")));
     { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), tok = fs.readFileSync(path.join(R, "tokens.css"), "utf8");
       ok("CSS:.ps-gone 用 --ink-2 不用紅(§13-2);.pf-act:disabled 灰階不用 opacity;checkbox 勾選 = 墨色(--control-fill / --control-fill-text,不用橘)、勾號只引 tokens.css 的變數、trade.css 不寫 hex;modal 440",
         /\.ps-gone \{[^}]*color: var\(--ink-2\)/.test(css) && !/\.ps-gone \{[^}]*--color-red/.test(css) && /\.pf-act:disabled \{ color: var\(--ink-disabled\); border-color: var\(--border-hairline\); cursor: not-allowed; \}/.test(css)

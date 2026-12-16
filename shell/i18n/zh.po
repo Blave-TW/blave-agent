@@ -13903,6 +13903,10 @@ msgstr "這個達錢帳號沒有 Python API 方案，或已到期。"
 msgid "tc.fail.down"
 msgstr "跟達錢的連線斷了，正在重連。"
 
+# 〔連接〕送出沒開始(回條不是 OK／SENT;連接的回條不帶達錢的原因碼,spec loader-2026-12-11 §2.5 後備句)
+msgid "tc.fail.start"
+msgstr "達錢沒連上，再按一次「連接」。"
+
 msgid "tc.match.ok"
 msgstr "跟 Blave 一樣（{n} 根）"
 

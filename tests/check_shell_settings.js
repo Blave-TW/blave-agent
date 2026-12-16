@@ -60,6 +60,10 @@ var sideCvPaint = () => {};   // 左下角帳號那一格(app.js;acctPaintAcct �
 var UP_LINE_OF = new WeakMap();
 const dwu2 = (st, w) => ({ ...st, report: { ...(st.report || {}), workspace_update: w } });
 eval(["upObserve", "upMachineGone", "upWu", "upPlan", "upDotPlan", "upCloudWhere", "upDoneLine", "upBackupLine", "upRich", "upPaintLine", "upSayLines", "upSayTab", "upSayLine", "upRelang", "upView", "upLocalTurn", "upCloudTurn", "upNow", "upDirect", "upCloudAnchor", "upCloudSay", "upTurnEnded", "upPaint", "acctPaintAcct"].map(fnSrc).join("\n"));
+// 鈕內等待 helper(app.js 原文;const 換 var)與更新鈕的環(UPC／upcRing*)
+eval(src.slice(src.indexOf("const RP_WAIT_DELAY_MS"), src.indexOf("/* ── 鈕內等待到此 ── */")).replace(/^const /gm, "var "));
+var UPC = { fk: null, btn: null }, btnBusy = () => {};
+eval(src.slice(src.indexOf("function upcRingOn("), src.indexOf("/* o.ring = 要出環的那顆")));   // 三支一行寫完的函式
 eval(["upCheck", "upCloudRefresh", "upCloudUpdate", "upCloudSend", "upCloudDirect", "upInstall"].map((n) => "async " + fnSrc(n)).join("\n"));
 // 0.1.36 側欄更新膠囊(spec desktop-update-pill §3;0.1.54 改圓鈕,spec sidebar-conversion §3.3,字只在 aria-label 與 title):真的那幾支;更新 modal 本體(upModal)用假的記下參數,行為在 check_shell_update_pill.js
 var UP_PILL_DAY_KEY = "ws_upd_pill_day", UP_MOVE_DAY_KEY = "ws_upd_move_day", UP_BOX = null, UP_AUTO = true; const modals = [];

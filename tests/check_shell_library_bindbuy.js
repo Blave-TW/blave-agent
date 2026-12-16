@@ -12,6 +12,8 @@ const src = read(path.join(R, "library.js")), mainSrc = read(path.join(SHELL, "m
 // 外語面幣別的 helper(i18n.js 檔尾那一段;真的 app 先載 i18n.js):詳情鈕那幾格要照真的換算畫
 const fxSrc = (() => { const i = read(path.join(R, "i18n.js")); return i.slice(i.indexOf("/* 外語面幣別")); })();
 const cutFn = (s, name) => { const i = s.indexOf("function " + name + "("); if (i < 0) throw new Error("no " + name); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("unbalanced " + name); };
+// 鈕內等待 helper(app.js)的替身:報價段 waitBegin／waitEnd 不出環(時機在 tests/check_shell_wait.js 驗);libInFlight 用原文
+const WAIT_STUB = "var waitBegin = () => true, waitEnd = async () => {}, waitShown = () => false;\n" + cutFn(src, "libInFlight");
 const STR = (() => { const sb = {}; vm.runInNewContext(read(path.join(R, "strings.js")) + "\nthis.S = STRINGS;", sb); return sb.S; })();
 const P = {}; vm.createContext(P);
 vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), P);
@@ -234,7 +236,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     /* 稽核 T1:登入回來的自動接續絕不自動扣款(Wei 紅線)。libLoginGo 裡每一個呼叫都要在白名單上:讀狀態的、代下載免費／已擁有的 libSend、
        出框的三支(libPlanBuy / libBindBuy 先報價再出框、libBuyBox 只准 "confirm")、開網站綁卡頁的 bindGo("bind_lib")(用戶自己在那頁輸卡,規格 §2.3 允許的那條)、埋點。
        扣款的 libPurchase / libCardGo / libBindBuyGo / libraryPurchase / libraryCardCheckout / libraryBindBuy 一個都不准出現 */
-    const ALLOWED = ["libEnv", "libBalLoad", "libLoad", "libFind", "libBag", "libCtaOf", "libLoginNext", "libPlanMo", "libNeeds", "libCtaMain", "libSend", "libPlanBuy", "libBindBuy", "libBuyBox", "bindGo", "window.blave.trackEvent", "$"];
+    const ALLOWED = ["libEnv", "libBalLoad", "libLoad", "libFind", "libBag", "libCtaOf", "libLoginNext", "libPlanMo", "libNeeds", "libCtaMain", "libSend", "libPlanBuy", "libBindBuy", "libBuyBox", "libInFlight", "bindGo", "window.blave.trackEvent", "$"];
     const body = lg.slice(lg.indexOf("{") + 1), calls = [...body.matchAll(/(?<![\w.])((?:window\.blave\.)?[A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((n) => !["if", "return", "await", "async", "function", "catch", "try"].includes(n));
     const stray = calls.filter((n) => !ALLOWED.includes(n));
     ok("⑥ 稽核 T1:登入接續(libLoginGo)只呼叫白名單上的函式,沒有任何扣款呼叫;libBuyBox 只開確認框;綁卡頁只走 bindGo(\"bind_lib\")",
@@ -260,7 +262,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       set textContent(v) { this._t = String(v); this.kids = []; }
       get childNodes() { return this.kids; }
       appendChild(c) { this.kids.push(c); return c; } append(...cs) { cs.forEach((c) => this.kids.push(c)); } prepend(c) { this.kids.unshift(c); }
-      setAttribute(k, v) { this[k] = v; } addEventListener(e, f) { this.on[e] = f; } contains() { return false; } querySelector() { return null; } focus() {} }
+      setAttribute(k, v) { this[k] = v; } removeAttribute(k) { delete this[k]; } addEventListener(e, f) { this.on[e] = f; } contains() { return false; } querySelector() { return null; } focus() {} }
     const K = { calls: [], STR, E, O: o, LANG: o.lang || "zh" };
     vm.createContext(K);
     vm.runInContext(fxSrc + "\n" + src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
@@ -349,9 +351,10 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     ok("讀餘額時(LIB.buyRead=這支):付費主鈕 disabled、鈕內第一個是 spin16、鈕字同平常;沒在讀就不停用", rd.dis === true && rd.spin && rd.btn === idle.btn && idle.dis === false && !idle.spin, J({ rd, idle })); }
   var planBuyRun = async () => {
     const run = async (direct, body) => {
-      const K = { calls: [], LIB: { buying: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, pub: null };
+      const K = { calls: [], LIB: { buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, pub: null };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
+        ${WAIT_STUB}
         var LIB_PLAN_BLOCKS = ${J(["HAS_SERVER", "PLAN_CHARGE_UNCONFIRMED", "PLAN_NOT_ACTIVE"])}, $ = () => null, libSync = () => {}, libCtaMain = () => null;
         var window = { blave: { libraryCheckoutQuote: async () => ({ status: 200, body: ${J(body)} }) } };
         var libBindBuyGo = (s, q) => calls.push("go:" + q.total), libPlanNext = (s, q) => calls.push("box:" + q.kind);
@@ -368,9 +371,10 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
   // 已登入、要資料、有試用資格沒卡(Wei 11-09 推翻「有續扣就出框」):鈕下講了試用天數與每 30 天價,報價開試用且三個數字都相同才不出框 1
   var trialRun = async () => {
     const run = async (o, quote, pv, why) => {
-      const K = { calls: [], LIB: { buying: null, bbRestart: new Set() } };
+      const K = { calls: [], LIB: { buying: null, quoting: null, bbRestart: new Set() } };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
+        ${WAIT_STUB}
         var LANG = "zh", libSync = () => {}, libCtaMain = () => null, libPlanMo = () => true, planVars = () => (${J(pv || { t: 14, pr: 1440 })});
         var window = { blave: { libraryBindBuy: async () => ({ status: 409, body: ${J(quote)} }) } };
         var libBindBuyGo = (s, q) => calls.push("go:" + q.kind), libBindBuyBox = (s, q) => calls.push("box:" + q.kind);
@@ -392,9 +396,10 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
   // 訪客登入接續(Wei 11-09;spec §2.3 第 90 行):金額對得上且不開始任何續扣才不出框。實跑 libLoginGo → libCta → libLoginNext → libBindBuy,報價與四個出口是替身
   var loginGoRun = async () => {
     const run = async (sv, cv, direct, quote) => {
-      const K = { calls: [], LIB: { buying: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set(), data: { dataAccess: cv.dataAccess, why: cv.why } } };
+      const K = { calls: [], LIB: { buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set(), data: { dataAccess: cv.dataAccess, why: cv.why } } };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
+        ${WAIT_STUB}
         var LIB_PLAN_BLOCKS = ${J(["HAS_SERVER", "PLAN_CHARGE_UNCONFIRMED", "PLAN_NOT_ACTIVE"])}, LANG = "zh", S0 = ${J(sv)}, C0 = ${J(cv)};
         var $ = () => ({ hidden: false }), libEnv = () => "local", libBalLoad = async () => {}, libLoad = async () => {}, libFind = () => S0, libBag = () => ({ detail: S0.id });
         var libCtaOf = (s) => libCta(s, C0), libPlanMo = () => C0.planMo === true, libCtaMain = () => null, libSync = () => {};
@@ -558,7 +563,8 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     const go = async (reply, o) => { const K = { sent: [], env: "local", installed: false, R: reply, cur: "claude", bal: null, acct: { auto_topup_min: 50 }, pub: null };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
-        var LIB_PLAN_BLOCKS = [], LIB = { buying: null, bbRes: new Map(), pending: new Map(), planBlock: null }, t = (k) => k;
+        ${WAIT_STUB}
+        var LIB_PLAN_BLOCKS = [], LIB = { buying: null, quoting: null, bbRes: new Map(), pending: new Map(), planBlock: null }, t = (k) => k;
         var el = () => ({ dataset: {}, disabled: false, setAttribute() {}, append() {} }), nodes = {}, $ = (id) => (nodes[id] = nodes[id] || el()), libEl = el;
         var confirmBox = () => {}, delClose = () => {}, libSync = () => {}, libCtaMain = () => null, libFocusFree = () => true, libAfterPay = () => {}, libCpTrack = () => {};
         var libBbNote = () => {}, libPlanBuy = () => {}, libPlanNext = () => {}, libBuyBox = () => {};

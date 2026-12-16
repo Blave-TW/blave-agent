@@ -2452,11 +2452,14 @@ async function trPoll() {
     if (typeof upPaint === "function") upPaint();   // 設定 › 關於 的雲端那一行與聊天的更新入口:讀的是這一份雲端狀態
     cxGateSlowSync();
     if (!$("cx-scrim").hidden) cxModalPaint();
+    if (typeof tcWaiting === "function" && tcWaiting()) tcTick();   // 達錢在等結果:新的那份一到就畫,不等 tcPoll 的下一拍
   } finally {
     // 排下一輪放在 finally(稽核 N7):畫面函式就算丟例外,輪詢鏈也不能斷——斷了本機的狀態帶與綠點會凍在舊值
     TRP.polling = false;
     const cxOn = !$("cx-scrim").hidden;   // 連接交易所的框開著也算「在看」:剛連上要幾秒內看到已連接
-    clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll, TRP.again ? 0 : trStartWaitOn(Date.now()) ? TR_START_POLL_MS : L.pending || C.pending || trBurstOn(ENV.burst, Date.now()) ? TR_POLL_PENDING : TR_BAGS[ENV.cur].open || cxOn ? TR_POLL_OPEN : TR_POLL_IDLE);
+    // 達錢的框或詳情頁在等結果(touchance.js tcWaiting):資料頁開著時本機原本 15 秒一輪,這段收到 2.5 秒(spec loader-2026-12-11 §2.5:不超過 4 秒)
+    let tcWait = false; try { tcWait = typeof tcWaiting === "function" && tcWaiting(); } catch (_) { }
+    clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll, TRP.again ? 0 : trStartWaitOn(Date.now()) ? TR_START_POLL_MS : L.pending || C.pending || trBurstOn(ENV.burst, Date.now()) || tcWait ? TR_POLL_PENDING : TR_BAGS[ENV.cur].open || cxOn ? TR_POLL_OPEN : TR_POLL_IDLE);
   }
 }
 function trPollSoon(ms) { clearTimeout(TRP.timer); TRP.timer = setTimeout(trPoll, ms || 0); }
@@ -7392,6 +7395,7 @@ function cxFocusStart() {
 function cxModalClose(connected) {
   const sc = $("cx-scrim"); if (sc.hidden) return;
   sc.classList.remove("open"); sc.hidden = true; $("view-ws").inert = false;
+  if (typeof capFootLock === "function") capFootLock(false);   // 程式關框(完成、換頁)不留著鎖
   cxForget(); $("cx-body").textContent = ""; cxBag().sig.cxm = null;   // 欄位連同 DOM 一起丟:關掉的框裡不留金鑰
   $("cx-go").classList.remove("is-lock");   // 驗證碼那一步的灰鈕不帶到下一次開框(群益本機、統一那兩條不管這個 class)
   const o = cxOpener; cxOpener = null;
@@ -7554,6 +7558,7 @@ function kcStep(holder, busy, ok, sync) {
 function kcFocus(kc) { const f = kc && kc.view.dead ? $("cx-cancel") : $("cx-kc"); if (f) f.focus(); }
 // 取消／✕／Esc:驗證碼那一步開著 → 退回表單(用戶剛填的金鑰還在),焦點回送出鈕;沒開 → 關框
 function cxDismiss() {
+  if ($("cx-scrim").dataset.lock) return;   // 有總時限的送出等待中(capital.js capFootLock):Esc、點框外、取消、✕ 都不關
   if (CXF.env === "cloud" && CXF.venue === CAPITAL && typeof CAP !== "undefined" && CAP.kc) return capKcBack();
   if (CXF.env === "cloud" && CXF.venue === "sinopac" && typeof SP !== "undefined" && SP.kc) return spKcBack();
   if (!CXF.kc) return cxModalClose(false);
@@ -7624,7 +7629,7 @@ function cxTiles(L) {
      統一的憑證要在自己的 Windows 申請是開通流程的事,這裡不寫 */
   const macTw = () => { const p = trEl("p", "cx-macnote", t("cx.macTw"));
     if (typeof p3Live === "function" && p3Live()) { const b = trEl("button", "btn-quiet hit44", t("cx.macTwGo")); b.type = "button";
-      b.addEventListener("click", () => { trackFeature("cx_mac_tw_cloud"); cxModalClose(false); p3OpenAddon(null, p3TierOf("windows", "starter"), undefined, "cloud"); });
+      b.addEventListener("click", () => { trackFeature("cx_mac_tw_cloud"); cxModalClose(false); p3OpenAddon(null, p3TierOf("windows", "starter"), undefined, "cloud", undefined, true); });
       p.append(b); }
     return p; };
   const twGroup = () => { if (tw === null) group("tw", "cap.group.tw", [], macTw()); else if (tw.length) { group("tw", "cap.group.tw", tw.map(([id, k]) => [id, t(k)])); if (CXF.env === "local" && window.blave.platform !== "win32") w.appendChild(macTw()); } };
@@ -7769,6 +7774,7 @@ function cxModalPaint() {
     const p = trEl("p", "ps-next", t("cx.venueUpdate", { venue: trVenueLabel(venue, true) }) + " "), b = trEl("button", "btn-quiet", t("up.cloud.go"));
     b.type = "button"; b.dataset.fk = "cx-upd";
     b.addEventListener("click", () => upCloudUpdate(b));
+    if (upcRingOn("cx-upd")) btnBusy(b, true);   // 刷新那一輪會重畫這個框:環照記號畫回來
     p.appendChild(b); box.appendChild(p);
   }
   else if (picked) {
@@ -8206,7 +8212,8 @@ async function psOpen(opener, mode, fresh, opts) {
   if (rows.some((r) => r.note === "typeC")) {
     const p = trEl("p", "ps-next", (cloud ? t("tr.typeCNextHost") : t("tr.typeCNext")) + " "), b = trEl("button", "btn-quiet", cloud ? t("up.cloud.go") : t("minv.btn"));
     b.type = "button";
-    b.addEventListener("click", () => { const o = psOpener; psClose(); if (cloud) upCloudUpdate(o); else setOpen().then(() => { setCat("display"); const u = $("set-up-btn"); if (u && !u.hidden) u.focus(); }); });
+    // 雲端:框留著、這顆出環,刷新回來才關框再分流(opener 按下當下先存:等待中按 Esc 關框會把 psOpener 清掉)
+    b.addEventListener("click", () => { const o = psOpener; if (cloud) upCloudUpdate(o, { ring: b, before: psClose }); else { psClose(); setOpen().then(() => { setCat("display"); const u = $("set-up-btn"); if (u && !u.hidden) u.focus(); }); } });
     p.appendChild(b); list.appendChild(p);
   }
   $("view-ws").inert = true;

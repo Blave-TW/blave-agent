@@ -8,7 +8,7 @@
 .cap-mk .cur { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--ink); }
 .cap-mk .todo { width: 6px; height: 6px; border-radius: var(--radius-pill); border: 1px solid var(--ink-3); }
 .cap-mk .fault-mark { margin: 0; }
-.cap-mk .spin16 { width: 14px; height: 14px; color: var(--ink-3); }
+.cap-mk .spin16 { width: 16px; height: 16px; color: var(--ink-3); }
 .cap-n { font-size: 13px; line-height: 1.5; color: var(--ink-2); }
 .is-cur .cap-n { color: var(--ink); font-weight: 600; }
 .is-todo .cap-n { color: var(--ink-3); }
