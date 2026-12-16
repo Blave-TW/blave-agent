@@ -1375,8 +1375,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("停機那幾句 en 用彎撇號(同檔其他句;事件列 tr.ov.evRestartStoppedNote 0127b1 改成沒有撇號的一句)", ["tr.cloud.restartStopped", "tr.restartStoppedLocal", "tm.evRestartStoppedNote", "tr.cloud.means.4"]
         .every((k) => { const m = en.match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')); return m && !/'/.test(m[1]) && /’/.test(m[1]); })); }
     { const en = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "en.po"), "utf8"), g2 = (k) => (en.match(new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^\\n]*)"')) || [])[1];
-      ok("主機重開兩句 en 同網頁 workspace_pf_paused_restart／_noacct、這台電腦那句(tr.restartStoppedLocal)同句型:兩句拆開、不用破折號(copy.md 介面標點 #6)", g2("tr.cloud.restartStopped") === "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
-        && g2("tr.cloud.restartNoAccountZ") === "The machine restarted, so no orders are going out. Orders from your own strategy code are blocked too. Press Release Pause to allow them again."
+      ok("主機重開那句 en 同網頁 workspace_pf_paused_restart、這台電腦那句(tr.restartStoppedLocal)同句型:兩句拆開、不用破折號(copy.md 介面標點 #6);沒連帳戶那句 tr.cloud.restartNoAccountZ 已刪(頁首簡化後沒人用、字還叫人按已拿掉的〔解除暫停〕)", g2("tr.cloud.restartStopped") === "The machine restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."
+        && g2("tr.cloud.restartNoAccountZ") === undefined
         && g2("tr.restartStoppedLocal") === "Blave was restarted, so no orders are going out. Nothing is managing your positions, and stops won’t run. Press Start Trading to resume."); }
     ok("「暫停下單」文字鈕:--ink-2、熱區跟主鈕等高", /\.main-head \.tr-go-stop \{ color: var\(--ink-2\); min-height: 32px;/.test(css)); }
   { // S5 雲端連接的結果句
@@ -1499,7 +1499,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const strs = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8");
     ok("「沒開著的時段」那一句整句拿掉:兩份 .po 與產生的 strings.js 都沒有 tr.ov.gapNote", !/tr\.ov\.gapNote/.test(po("zh") + po("en") + strs) && !/沒開著的時段沒有紀錄|connects straight across/.test(strs));
     ok("A′ / B0 / S1 文字照稽核;事件兩句 note 同網頁語序", /^什麼單都不下，平倉與停損也不執行。/.test(get("zh", "tr.haltReasonAll")) && /^No orders are going out — exits and stops won’t run either\./.test(get("en", "tr.haltReasonAll"))
-      && /^主機重開過，什麼單都不下/.test(get("zh", "tr.cloud.restartNoAccountZ")) && get("zh", "tr.cloud.restartNoAccountStart") === null && get("zh", "tr.cloud.restartNoAccount") === null
+      && get("zh", "tr.cloud.restartNoAccountZ") === null && get("zh", "tr.cloud.restartNoAccountStart") === null && get("zh", "tr.cloud.restartNoAccount") === null
       && get("zh", "tr.ov.evHaltNote") === "平倉與停損停利照常執行，停開新倉" && get("zh", "tr.ov.evRestartStoppedNote") === "什麼單都不送"   // 稽核 0127b1 P2-20:跟狀態列同一個講法,一句就夠
       && /更新主機後按「啟動下單」/.test(get("zh", "tr.cloud.closeAllWarn2Unconfirmed")) && get("zh", "tr.cloud.saveIdleUnconfirmed") === null   // 存金額框的 idle 那句 0.1.24 退場
       && /after you update the machine and press Start Trading/.test(get("en", "tr.cloud.closeAllWarn2Unconfirmed")) && get("en", "tr.cloud.saveIdleUnconfirmed") === null

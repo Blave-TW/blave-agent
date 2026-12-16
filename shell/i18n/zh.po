@@ -4956,9 +4956,6 @@ msgstr "Blave 重開過，下單程式沒在跑。"
 msgid "tr.haltReasonAllZ"
 msgstr "什麼單都不下，平倉與停損也不會執行。不確定原因，可以在聊天請 agent 查。"
 
-msgid "tr.cloud.restartNoAccountZ"
-msgstr "主機重開過，什麼單都不下，連你自己的策略程式下的單也會被擋。按「解除暫停」恢復放行。"
-
 msgid "tr.hostRetryZ"
 msgstr "這台電腦的下單機停了，正在重新啟動，這段時間不會下單。起來之後看這裡的狀態。"
 
