@@ -1683,6 +1683,27 @@ msgstr "Trading stopped, and not because you paused it"
 msgid "tr.s.on"
 msgstr "Running"
 
+msgid "tr.s.notTrading"
+msgstr "Not trading"
+
+msgid "tr.head.notTradingAll"
+msgstr "Not trading, stops won't run either"
+
+msgid "tr.head.readRetry"
+msgstr "Can't read the {venue} account, retrying"
+
+msgid "tr.head.readRetryNoVenue"
+msgstr "Can't read the account, retrying"
+
+msgid "tr.head.pausedAll"
+msgstr "Paused, stops won't run either"
+
+msgid "tr.head.readDown"
+msgstr "Can't read the {venue} account"
+
+msgid "tr.head.readUp"
+msgstr "The {venue} account was unreadable, now it's back"
+
 msgid "tr.s.presStopped"
 msgstr "Login stopped"
 
@@ -3020,6 +3041,30 @@ msgstr "Capital strategies place no orders and no closes meanwhile. Check the Ca
 msgid "tr.ov.evExBack"
 msgstr "{venue} reachable again"
 
+msgid "tr.ov.evExUnreachP1"
+msgstr "{venue} account unreadable for {minutes} min"
+
+msgid "tr.ov.evExUnreachP1Hour"
+msgstr "{venue} account unreadable for {hours} hours"
+
+msgid "tr.ov.evExUnreachP1Note"
+msgstr "No orders go out meanwhile, exits and stops included. To manage positions, trade at {venue} directly."
+
+msgid "tr.ov.evExUnreachP1NoteCap"
+msgstr "No orders go out meanwhile, exits and stops included. Check the Capital connection."
+
+msgid "tr.ov.evExUnreachP1Tip"
+msgstr "Trading resumes once it reads again."
+
+msgid "tr.ov.evPaperUnreadable"
+msgstr "Paper account unreadable for {minutes} min"
+
+msgid "tr.ov.evPaperUnreadableHour"
+msgstr "Paper account unreadable for {hours} hours"
+
+msgid "tr.ov.evPaperUnreadableNote"
+msgstr "No orders go out meanwhile. Trading resumes once it reads again."
+
 msgid "tr.ov.evExecFallback"
 msgstr "Fell back to a market order"
 
@@ -3463,6 +3508,33 @@ msgstr "Paused"
 
 msgid "tm.stUnknown"
 msgstr "Status unavailable"
+
+msgid "tm.stReadFailing"
+msgstr "Not trading · Can't read account"
+
+msgid "tm.remHaltTitle"
+msgstr "Trading is still paused"
+
+msgid "tm.remHaltSince"
+msgstr "Nothing has gone out since {t}, exits and stops included."
+
+msgid "tm.remHaltWhy"
+msgstr "Open Blave to see why."
+
+msgid "tm.remHaltUp"
+msgstr "The {venue} account was unreadable then and is back now. Press Start Trading to resume."
+
+msgid "tm.remHaltDown"
+msgstr "The {venue} account still can't be read. To manage positions, trade at {venue} directly."
+
+msgid "tm.remUnreachBody"
+msgstr "No orders since {t}, exits and stops included. Trading resumes once it reads again. To manage positions, trade at {venue} directly."
+
+msgid "tm.remUnreachBodyCap"
+msgstr "No orders since {t}, exits and stops included. Trading resumes once it reads again. Check the Capital connection."
+
+msgid "tm.remBackTitle"
+msgstr "{venue} account readable again, trading resumed"
 
 msgid "tm.pauseLocal"
 msgstr "Pause Trading on This Computer (Leave Positions)"

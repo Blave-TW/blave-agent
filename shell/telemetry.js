@@ -49,7 +49,7 @@ const EVENTS = {
   // no_plan / plan_failed:方案制(api 切換之後)沒有含資料的方案、方案扣款失敗
   lib_blocked: { why: ["signed_out", "no_card", "no_balance", "unknown", "cloud_off", "ai_no_card", "ai_no_credit", "no_plan", "plan_failed", "agent_old"] },
   // 每日在線心跳:app 一直開著不重開的人沒有 app_open,靠它量到。事件本身就是「這台在線」;live = 本機對帳器在跑(含模擬)
-  heartbeat: { live: ["on", "off"] },
+  heartbeat: { live: ["on", "off", "retry"] },   // retry(0.2.3):對帳器在跑、讀不到帳戶滿 30 分重試中(沒有在下單)
   // 引擎安裝(0.1.12;shell/enginesetup.js,主行程送):一輪真的有東西要裝的安裝跑完的結果(first / upd × done / net / other / timeout;
   // 只修 venv 連結的不送),以及選用的那組(美股資料)沒裝好(前綴是組別)。分兩個事件:同一輪會同時有 first_done 與美股失敗。
   // 0.1.39 起 Codex 引擎隨包(shell/codexpkg.js)沒裝好也記在這(codex_ 前綴;我們自己收掉的不送),成功記 feature_used codex_pkg_done
@@ -505,7 +505,9 @@ const EVENTS = {
     "trade_onb_new_c", "trade_onb_cx_c",
     // 0.1.74 資料頁待啟用列(設計 data-page-pending-draft-2026-12-06 §9;api 白名單先上):ud_sc_draft_go = 點清單的待啟用列(renderer)、
     // ud_sc_discard = 設定卡〔刪除〕確認且草稿真的刪掉(主行程)
-    "ud_sc_draft_go", "ud_sc_discard"] },
+    "ud_sc_draft_go", "ud_sc_discard",
+    // 0.2.3 重複提醒三則真的發出去／被點(main.js remNotify;spec halt-silent-b §8):下單仍暫停中、讀不到重試中、讀到已接回
+    "ntf_remind", "ntf_remind_clk", "ntf_unreach", "ntf_unreach_clk", "ntf_back", "ntf_back_clk"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

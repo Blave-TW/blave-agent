@@ -11,7 +11,7 @@ let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + 
 // 0.1.71 狀態行尾的當日損益與成交(trayDayLocal／trayDayCloud;字與格式在 check_shell_traytext.js 驗)、選單打開的埋點 trayOpened
 const BODY = [line("pauseLabel"), cut("function trayCloudLine("), line("trayQuitLabel"), line("trayGroups"), cut("function trayLocalLine("), line("TRAY_DAY_LOCAL_MS"), "let trayDayL = { at: 0, v: null }, trayDayC = { at: 0, v: null, epoch: null, busy: false };",
   cut("function trayDayLocal("), cut("function trayDayCloud("), cut("function trayOpened("), cut("function trayMenu("), cut("function trayDockMenu("),
-  cut("function traySync(")].join("\n");
+  cut("function trayImage("), cut("function traySync(")].join("\n");
 const V = { credentials: true, pair: true, order: true, account: true };
 const MENU_EN = { menuQuit: "Quit Blave", menuTabN: "Chat Tab {n}", menuTabLast: "Last Chat Tab" };
 // 字照 strings.js 的 zh(spec §7 的 key;換字時這裡不用跟著改)
@@ -25,10 +25,10 @@ const loc = (rest) => zh("tm.stLocal").replace("{money} · {state}", rest), locO
 
 function world(real) {   // real:tradeLive / tradeMaybeLive 也用 main.js 原文(從狀態檔推),不用 w.live / w.maybe 樁
   const w = { trays: [], dockMenu: null, live: null, maybe: null, st: null, reads: 0, trayThrows: 0, restarts: [] };
-  class Tray { constructor() { if (w.trayThrows > 0) { w.trayThrows--; throw new Error("tray boom"); } this.destroyed = false; this.menu = null; this.tip = ""; this.clicks = 0; w.trays.push(this); } destroy() { this.destroyed = true; } setToolTip(s) { this.tip = s; } setContextMenu(m) { this.menu = m; } on(ev) { if (ev === "click") this.clicks++; } }
+  class Tray { constructor(img) { if (w.trayThrows > 0) { w.trayThrows--; throw new Error("tray boom"); } this.destroyed = false; this.menu = null; this.tip = ""; this.clicks = 0; this.img = img && img.f; this.imgSets = 0; w.trays.push(this); } destroy() { this.destroyed = true; } setImage(img) { this.img = img && img.f; this.imgSets++; } setToolTip(s) { this.tip = s; } setContextMenu(m) { this.menu = m; } on(ev) { if (ev === "click") this.clicks++; } }
   const ctx = {
-    tray: null, trayKey: "", trayLabelsIn: true, lastVenue: null, tmLabels: { ...L }, MENU_EN, TT, WIN: false, __dirname: "/x", path, fs, console,
-    Tray, Menu: { buildFromTemplate: (x) => Object.assign(x, { on: (ev, f) => { w.menuOn = (w.menuOn || []).concat(ev); } }) }, tm: () => ({ track: () => {} }), cloudHost: () => ({ overview: () => Promise.resolve(null) }), nativeImage: { createFromPath: () => ({ isEmpty: () => false }) },
+    tray: null, trayKey: "", trayLabelsIn: true, trayAlertOn: false, lastVenue: null, tmLabels: { ...L }, MENU_EN, TT, WIN: false, __dirname: "/x", path, fs, console,
+    Tray, Menu: { buildFromTemplate: (x) => Object.assign(x, { on: (ev, f) => { w.menuOn = (w.menuOn || []).concat(ev); } }) }, tm: () => ({ track: () => {} }), cloudHost: () => ({ overview: () => Promise.resolve(null) }), nativeImage: { createFromPath: (p) => ({ isEmpty: () => false, f: path.basename(p) }) },
     app: { name: "Blave", dock: { setMenu: (m) => { w.dockMenu = m; } }, quit: () => {} },
     tradeLive: () => w.live, tradeMaybeLive: () => w.live || w.maybe || null, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, restarting: null,
     startStep: (_what, fn) => fn(), liveMarkSync: () => {}, loginNotifySync: () => {},   // 0.1.70 開機自動開啟的旗標與提醒(tests/check_shell_autostart.js 另外測)
@@ -260,4 +260,27 @@ const OPEN = zh("tm.open"), QUIT = zh("menu.quit"), QUIT_ASK = zh("tm.quit"), PA
     && /JSON\.stringify\(\[uiLang, full, ask, tmLabels\.quit,/.test(sync) && /onFull, ask\)\)\);/.test(sync));
   t("5 秒那一輪也叫 appMenuSync(下單狀態沒有事件,靠這裡補)", /startStep\("tray", traySync\); startStep\("app menu", appMenuSync\);/.test(cut("function trayStart(")));
 }
+// ── spec halt-silent-b §5(B2):兩張圖、點掛在自動暫停／讀不到滿 30 分／統一登入停了／可能仍在下單;有點時滑過的字蓋過更新那句 ──
+{ const w = world(), now = Math.floor(Date.now() / 1000), BP = { president: { credentials: true, pair: true, order: true, account: true } };
+  w.ctx.tmLabels.stReadFailing = zh("tm.stReadFailing"); w.ctx.tmLabels.stLoginStopped = zh("tr.s.presStopped");
+  const out = (venue) => ({ reconciler: { alive: true, heartbeat_at: 1, outage: { since: now - 1900, last: now, venue, long: true } } });
+  const img = () => w.ctx.tray.img, S = (st) => { w.st = st; w.traySync(); return img(); };
+  t("B2 執行中:一般圖", S(running()) === "trayTemplate.png");
+  t("B2 自動暫停(reconciler):加點那張;滑過的字 = 這台電腦那一行(已暫停)", S(running(null, { halt: { halted: true, source: "reconciler", at: 1 } })) === "trayAlertTemplate.png" && w.ctx.tray.tip === loc("Binance · " + zh("tm.stPaused")));
+  t("B2 自己按的暫停(web):一般圖(字面同是「已暫停」,點要另外進 key 才換得回來)", S(running(null, { halt: { halted: true, source: "web", at: 2 } })) === "trayTemplate.png");
+  t("B2 讀不到滿 30 分:加點;滑過「這台電腦：Binance · 沒有在下單 · 讀不到帳戶」", S(running(null, out("binance"))) === "trayAlertTemplate.png" && w.ctx.tray.tip === loc("Binance · " + zh("tm.stReadFailing"))
+    && w.ctx.tray.tip === "這台電腦：Binance · 沒有在下單 · 讀不到帳戶");
+  t("B2 讀不到的是模擬帳戶:不掛點(照 api 維持 P2)", S(running({ paper: BP.president }, out("paper"))) === "trayTemplate.png");
+  t("B2 統一登入停了、可能仍在下單:加點(Wei 12-15 裁示 4)", S(running(BP, { president_connect: { worker: { status: "failed", error: "LOGIN_FAILED:TIMEOUT", ok_at: 1 } } })) === "trayAlertTemplate.png"
+    && S(running(null, { reconciler: { alive: false, stopped: { reason: "machine_restart", gated: false } } })) === "trayAlertTemplate.png");
+  const sets = w.ctx.tray.imgSets; w.traySync(); w.traySync();
+  t("B2 只在兩張圖之間換、同一態不重設(不閃);圖示還是同一顆", w.ctx.tray.imgSets === sets && w.trays.length === 1);
+  w.ctx.updateWaiting = () => true;
+  S(running(null, { halt: { halted: true, source: "reconciler", at: 3 } }));
+  t("B2 有點又有新版:滑過講暫停(蓋過「重新啟動以完成更新」),更新那一行還在選單裡", w.ctx.tray.tip === loc("Binance · " + zh("tm.stPaused")) && w.menu().indexOf(zh("tm.updateReady")) >= 0, [w.ctx.tray.tip, w.menu()]);
+  S(running());
+  t("B2 沒點、有新版:滑過照舊講更新", w.ctx.tray.tip === zh("tm.updateReady") && img() === "trayTemplate.png");
+  w.ctx.updateWaiting = () => false;
+  const ww = world(); ww.ctx.WIN = true; ww.st = running(null, { halt: { halted: true, source: "portfolio", at: 1 } }); ww.traySync();
+  t("B2 Windows:加點那張是 tray-alert.ico,一般是 tray.ico", ww.ctx.tray.img === "tray-alert.ico" && (ww.st = running(), ww.traySync(), ww.ctx.tray.img === "tray.ico")); }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

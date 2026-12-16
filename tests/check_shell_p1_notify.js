@@ -5,6 +5,7 @@ const src = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf
 const a = src.indexOf("const P1_TYPES"), b = src.indexOf("function p1Sync()");
 if (a < 0 || b < 0) { console.log("FAIL  找不到 p1Pick 的原文"); process.exit(1); }
 const path_ = path, app = { getPath: () => "/nonexistent" };   // 切出來的那段有 notifiedPath / p1Load 用到
+const TT = require("../shell/traytext.js");   // main.js 頂端 require 的那一份(VENUE_ID、autoHalt、readFailing)
 eval(src.slice(a, b).replace(/^const /gm, "var ").replace(/^let /gm, "var "));
 let red = 0;
 const t = (name, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + name); if (!ok) red++; };
@@ -19,25 +20,24 @@ t("只發水位線以上的", types(o) === "execution_stuck:12" && o.mark === 12
 o = p1Pick([ev(20, "halt", { source: "portfolio" }), ev(21, "order_error", { symbol: "BTCUSDT" })], 12, NOW);
 t("halt / order_error 不從 events 來(lib/events.py 禁寫;走狀態檔現況),水位線照推", o.show.length === 0 && o.mark === 21);
 o = p1Pick([ev(30, "exchange_unreachable"), ev(31, "strategy_failed"), ev(32, "bar_stale")], 22, NOW);
-t("P2 不發,水位線照推", o.show.length === 0 && o.mark === 32);
-o = p1Pick([ev(33, "exchange_unreachable", { venue: "capital", minutes: 30 }), ev(34, "exchange_unreachable", { venue: "capital", minutes: 150 }),
-  ev(35, "exchange_unreachable", { venue: "okx", minutes: 600 })], 32, NOW);
-t("群益讀不到 ≥150 分(對帳器第二則起)升 P1 發通知;30 分那則與加密交易所不發", types(o) === "exchange_unreachable:34" && o.mark === 35);
-o = p1Pick([ev(36, "exchange_unreachable", { venue: "sinopac", minutes: 25 }), ev(37, "exchange_unreachable", { venue: "sinopac", minutes: 150 }),
-  ev(38, "exchange_unreachable", { venue: "sinopac", minutes: 145 })], 35, NOW);
-t("永豐連不上同一條(= api level_for):≥150 分升 P1 發通知;25、145 分那兩則不發", types(o) === "exchange_unreachable:37" && o.mark === 38);
-t("群益讀不到的通知:走 _capital 那組字、標題代入小時", /ev_exchange_unreachable_capital: "Capital account unreadable for \{hours\} h"/.test(src)
-  && /\|\| p1UnreachLong\(e\);/.test(src) && /const title = p1UnreachLong\(e\) && head \? head\.replace\("\{hours\}", \(\) => String\(Math\.floor\(e\.payload\.minutes \/ 60\)\)\) : head;/.test(src)
-  && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
-{ // 群益讀不到升 P1 的門檻:main.js(本機通知)、trade.js(事件列顏色)、api level_for 三份同一個數字
+t("P2 不發,水位線照推", o.show.length === 0 && o.rem.length === 0 && o.mark === 32);
+// spec halt-silent-b(Wei 12-15 裁示 1):讀不到滿 30 分每一家都升 P1、模擬除外;這種事件不走一般通知,交給重複提醒(p1RemindEvents)
+o = p1Pick([ev(33, "exchange_unreachable", { venue: "capital", minutes: 30 }), ev(34, "exchange_unreachable", { venue: "okx", minutes: 29 }),
+  ev(35, "exchange_unreachable", { venue: "okx", minutes: 600 }), ev(36, "exchange_unreachable", { venue: "paper", minutes: 600 }), ev(37, "exchange_unreachable", { venue: "sinopac", minutes: 25 }),
+  ev(38, "exchange_unreachable", { venue: "sinopac", minutes: 30 }), ev(39, "exchange_unreachable", { venue: "Bad!", minutes: 300 })], 32, NOW);
+t("讀不到 ≥30 分(每一家)交給重複提醒;29 分、模擬、永豐 25 分那則、壞 venue 都不收;一般通知一則都不發", o.show.length === 0 && o.rem.map((e) => e.id).join() === "33,35,38" && o.mark === 39);
+o = p1Pick([ev(40, "exchange_recovered", { venue: "okx", gated: true }), ev(41, "exchange_recovered", { venue: "okx" }), ev(42, "exchange_recovered", { venue: "okx", gated: true }, 3600)], 39, NOW);
+t("接回:只收 gated 的(過了帳戶守門);沒帶 gated 的舊版與超過 15 分鐘的不收", o.rem.map((e) => e.id).join() === "40" && o.show.length === 0);
+t("p1Event 不再含讀不到(走重複提醒,不跟事件 2 小時一則的節奏重發)", !p1Event({ type: "exchange_unreachable", payload: { venue: "okx", minutes: 600 } }));
+{ // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const mainMin = num(src, /^const P1_UNREACH_MIN = (\d+);/m), trMin = num(trSrc, /^const TR_EX_UNREACH_P1_MIN = (\d+);/m);
-  t("群益讀不到升 P1 的門檻:main.js 與 trade.js 同一個數字", mainMin != null && mainMin === trMin && P1_UNREACH_MIN === mainMin);
+  t("讀不到升 P1 的門檻:main.js 與 trade.js 同一個數字(30)", mainMin === 30 && mainMin === trMin && P1_UNREACH_MIN === mainMin);
   const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "agent_events.py");
-  if (!fs.existsSync(apiPy)) console.log("SKIP  api 端群益讀不到門檻比對(需要 monorepo 版面或 BLAVE_API_DIR)");
-  else { const apiMin = num(fs.readFileSync(apiPy, "utf8"), /^CAPITAL_UNREADABLE_P1_MIN = (\d+)$/m);
-    t("…api agent_events.CAPITAL_UNREADABLE_P1_MIN 也是同一個數字(api 還沒上就紅,出貨順序 api 先)", apiMin != null && apiMin === mainMin && apiMin === trMin); } }
+  if (!fs.existsSync(apiPy)) console.log("SKIP  api 端讀不到門檻比對(需要 monorepo 版面或 BLAVE_API_DIR)");
+  else { const apiMin = num(fs.readFileSync(apiPy, "utf8"), /^UNREACHABLE_P1_MIN = (\d+)$/m);
+    t("…api agent_events.UNREACHABLE_P1_MIN 也是同一個數字(api 還沒上就紅,出貨順序 api 先)", apiMin != null && apiMin === mainMin); } }
 o = p1Pick([ev(40, "machine_restart_stopped", {}, 3600), ev(41, "machine_restart_stopped", {}, 60)], 32, NOW);
 t("超過 15 分鐘的舊事件不發", types(o) === "machine_restart_stopped:41" && o.mark === 41);
 t("舊型別 downtime_paused 不再發(被 machine_restart_stopped 取代),水位線照推", (() => { const x = p1Pick([ev(45, "downtime_paused", {})], 41, NOW); return x.show.length === 0 && x.mark === 45; })());
@@ -342,4 +342,120 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     t("本機推播每種 × 兩語跟 api notify.py 推播句逐字同(讀 api 原檔,去掉 ⚠️／🚨)", bad.length === 0);
     if (bad.length) console.log("      " + bad.join("\n      "));
   } }
+// ── B4:close_symbol 平倉結果不明又追蹤不了時自己掛的暫停,當下發本機 P1(以前不在自動名單,一則都沒有)──
+t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watch、execute 照舊不發(各有自己那則)",
+  (() => { const x = p1FromState(R({ halted: true, at: NOW - 5, source: "close_symbol", reason: "[order_unconfirmed_unparked] BTCUSDT: a close's outcome is unknown" }), { halt: 0, err: 0 }, NOW);
+    return x.show.length === 1 && x.show[0].payload.unconfirmed === true && x.show[0].payload.symbol === "BTCUSDT"; })()
+  && p1FromState(R({ halted: true, at: NOW - 5, source: "execute" }), { halt: 0, err: 0 }, NOW).show.length === 0
+  && p1FromState(R({ halted: true, at: NOW - 5, source: "hang_watch" }), { halt: 0, err: 0 }, NOW).show.length === 0);
+// ── 重複提醒(spec halt-silent-b §4;Wei 12-15 裁示 1–3、12-16):p1Remind(現況)、p1RemindEvents(事件)、p1Seen ──
+{ const H6 = 6 * 3600, BLANK = remClean(null), V2 = { binance: { credentials: true, pair: true, order: true, account: true } };
+  const HR = (at, source = "reconciler", extra) => ({ venues: V2, halt: { halted: true, at, source, ...extra }, reconciler: { alive: false, heartbeat_at: 1 } });
+  const OR = (venue, since, long = true, extra) => ({ venues: V2, halt: { halted: false }, reconciler: { alive: true, heartbeat_at: NOW, outage: { since, last: NOW - 5, venue, kind: "transient", minutes: Math.floor((NOW - since) / 60), long } }, ...extra });
+  const types2 = (x) => x.show.map((e) => e.type + ":" + (e.payload.venue || "")).join();
+  // 自動暫停(N2)
+  let a = p1Remind(HR(NOW - 10), BLANK, NOW, true, true);
+  t("N2:暫停剛掛上(N1 那一刻)不發,記下 at", a.show.length === 0 && a.rem.halt.at === NOW - 10 && a.rem.halt.last === null);
+  let b = p1Remind(HR(NOW - 10), a.rem, NOW - 10 + H6 - 1, true, true);
+  t("N2:未滿 6 小時不發", b.show.length === 0);
+  b = p1Remind(HR(NOW - 10), a.rem, NOW - 10 + H6, true, true);
+  t("N2:滿 6 小時發一則(從 at 起算),last 記成發的那一刻", types2(b) === "halt_remind:" && b.show[0].payload.at === NOW - 10 && b.rem.halt.last === NOW - 10 + H6);
+  let c = p1Remind(HR(NOW - 10), b.rem, NOW - 10 + 2 * H6 - 1, true, true);
+  t("N2:下一則從上一則起再 6 小時", c.show.length === 0 && p1Remind(HR(NOW - 10), b.rem, NOW - 10 + 2 * H6, true, true).show.length === 1);
+  const up = p1Remind(HR(NOW - 4 * 86400), BLANK, NOW, true, true);
+  t("N2:升級後第一次啟動(沒有紀錄)、已停超過 6 小時 → 馬上補一則(這次事故的情境;不套「第一次只記不發」「15 分鐘舊事件不發」)", up.show.length === 1);
+  t("N2:睡醒錯過好幾則只補一則,下一則再等 6 小時", p1Remind(HR(NOW - 4 * 86400), up.rem, NOW + 60, true, true).show.length === 0);
+  t("N2:用戶自己按的(web／user／flatten)不發、紀錄清掉;hang_watch、execute、close_symbol 算自動",
+    ["web", "user", "flatten"].every((src0) => { const x = p1Remind(HR(NOW - 4 * 86400, src0), up.rem, NOW, true, true); return !x.show.length && x.rem.halt === null; })
+    && ["hang_watch", "execute", "close_symbol", "portfolio"].every((src0) => p1Remind(HR(NOW - 4 * 86400, src0), BLANK, NOW, true, true).show.length === 1));
+  t("N2:按了啟動(暫停解除)→ 紀錄清掉、不再發;下一次暫停(at 不同)重新算",
+    p1Remind({ venues: V2, halt: { halted: false } }, up.rem, NOW, true, true).rem.halt === null
+    && p1Remind(HR(NOW - 4 * 86400 + 1), up.rem, NOW + 60, true, true).show.length === 1);
+  t("N2:這一輪報告 build 失敗(只有 error)→ 什麼都不動(不當成已啟動,也不發)", (() => { const x = p1Remind({ error: "boom" }, up.rem, NOW + H6 * 3, true, true); return x.rem === up.rem && !x.show.length; })());
+  t("N2:字還沒交(can=false)不發也不記 last,字到了照補", (() => { const x = p1Remind(HR(NOW - 4 * 86400), BLANK, NOW, true, false); return !x.show.length && x.rem.halt.last === null && p1Remind(HR(NOW - 4 * 86400), x.rem, NOW + 5, true, true).show.length === 1; })());
+  const seenH = p1Seen(BLANK, { halt: NOW - 4 * 86400 });
+  t("看過:在自動下單頁看過這一次暫停 → 不再發(還沒記的暫停也先記下);看過別次的不算",
+    p1Remind(HR(NOW - 4 * 86400), seenH, NOW, true, true).show.length === 0 && p1Remind(HR(NOW - 4 * 86400), p1Seen(up.rem, { halt: NOW - 4 * 86400 }), NOW + H6 * 2, true, true).show.length === 0
+    && p1Remind(HR(NOW - 4 * 86400 + 7), seenH, NOW, true, true).show.length === 1);
+  t("看過:ISO 字串的 halt.at(真實形狀)跟記著的對得上", (() => { const iso = new Date((NOW - 86400) * 1000).toISOString().replace("Z", "+00:00");
+    const r1 = p1Remind(HR(iso), BLANK, NOW, true, true); return r1.show.length === 1 && p1Remind(HR(iso), p1Seen(r1.rem, { halt: iso }), NOW + H6, true, true).show.length === 0; })());
+  // 讀不到(N3,現況:對帳器的斷線鐘)
+  let o3 = p1Remind(OR("okx", NOW - 1900), BLANK, NOW, true, true);
+  t("N3:斷線鐘滿 30 分(long)發一則,帶交易所與起點", types2(o3) === "unreach:okx" && o3.show[0].payload.since === NOW - 1900);
+  t("N3:未滿 30 分不發;沒有交易所、模擬帳戶、暫停中、對帳器沒在跑、常駐程式不在都不發",
+    [p1Remind(OR("okx", NOW - 600, false), BLANK, NOW, true, true), p1Remind(OR(null, NOW - 1900), BLANK, NOW, true, true), p1Remind(OR("paper", NOW - 1900), BLANK, NOW, true, true),
+      p1Remind(OR("okx", NOW - 1900, true, { halt: { halted: true, at: NOW - 100, source: "web" } }), BLANK, NOW, true, true),
+      p1Remind(OR("okx", NOW - 1900, true, { reconciler: { alive: false, outage: { since: NOW - 1900, venue: "okx", long: true } } }), BLANK, NOW, true, true),
+      p1Remind(OR("okx", NOW - 1900), BLANK, NOW, false, true)].every((x) => x.show.length === 0));
+  t("N3:同一段斷線 6 小時內不再發,滿 6 小時再一則", p1Remind(OR("okx", NOW - 1900), o3.rem, NOW + H6 - 1, true, true).show.length === 0 && p1Remind(OR("okx", NOW - 1900), o3.rem, NOW + H6, true, true).show.length === 1);
+  t("N3:升級後第一次啟動、斷線早就超過 30 分 → 馬上發(不套第一次只記不發)", p1Remind(OR("okx", NOW - 5 * 3600), BLANK, NOW, true, true).show.length === 1);
+  t("N3:看過這一段就停;看過別一段(起點不同)不算", p1Remind(OR("okx", NOW - 1900), p1Seen(o3.rem, { venue: "okx", since: NOW - 1900 }), NOW + H6, true, true).show.length === 0
+    && p1Remind(OR("okx", NOW - 1900), p1Seen(o3.rem, { venue: "okx", since: NOW - 9999 }), NOW + H6, true, true).show.length === 1);
+  t("N3:讀到了(斷線鐘清掉)不再發,紀錄留著等接回", (() => { const x = p1Remind({ venues: V2, halt: { halted: false }, reconciler: { alive: true } }, o3.rem, NOW + H6, true, true); return !x.show.length && !!x.rem.out.okx; })());
+  t("N3:新的一段(起點不同)重新算", p1Remind(OR("okx", NOW + 100), o3.rem, NOW + 2000, true, true).show.length === 1);
+  t("N3 與 N2 同時:暫停中只講暫停", types2(p1Remind(OR("okx", NOW - 1900, true, { halt: { halted: true, at: NOW - 30000, source: "reconciler" } }), BLANK, NOW, true, true)) === "halt_remind:");
+  // 事件那一半(永豐 worker 自己的斷線、舊 runtime)與接回(N4)
+  const E1 = (id, venue, minutes, ago = 5) => ({ id, ts: NOW - ago, type: "exchange_unreachable", payload: { venue, minutes } });
+  const B1 = (id, venue, ago = 5) => ({ id, ts: NOW - ago, type: "exchange_recovered", payload: { venue, gated: true } });
+  const noOut = { venues: V2, halt: { halted: false }, reconciler: { alive: true } };
+  let e1 = p1RemindEvents([E1(1, "sinopac", 30)], BLANK, noOut, true);
+  t("事件:永豐 30 分那則發 N3(沒有斷線鐘的那一家)", types2(e1) === "unreach:sinopac" && Math.abs(e1.rem.out.sinopac.since - (NOW - 5 - 1800)) < 1);
+  const ev150 = p1RemindEvents([{ ...E1(2, "sinopac", 150), ts: NOW - 5 + 7200 }], e1.rem, noOut, true), ev390 = p1RemindEvents([{ ...E1(4, "sinopac", 390), ts: NOW - 5 + 6 * 3600 }], ev150.rem, noOut, true);
+  t("事件:同一段的 2 小時那幾則不發,6:30 那則(滿 6 小時)發", ev150.show.length === 0 && ev390.show.length === 1);
+  t("事件:回報裡有同一家的斷線鐘 → 事件不另發(同一段只走一個節奏;對帳器剛被看門狗重開、這一輪 alive 還是 false 也一樣)", p1RemindEvents([E1(1, "okx", 30)], o3.rem, OR("okx", NOW - 1900), true).show.length === 0
+    && p1RemindEvents([E1(1, "okx", 30)], BLANK, OR("okx", NOW - 1900, true, { reconciler: { alive: false, outage: { since: NOW - 1900, venue: "okx", long: true } } }), true).show.length === 0);
+  const capBoth = (() => { let rem = BLANK, n = 0; const rp = OR("capital", NOW - 1900);
+    for (const [now0, evs] of [[NOW, [E1(1, "capital", 30)]], [NOW + 7200, [{ ...E1(2, "capital", 150), ts: NOW + 7195 }]], [NOW + 14400, [{ ...E1(3, "capital", 270), ts: NOW + 14395 }]]]) {
+      const x = p1Remind(rp, rem, now0, true, true), y = p1RemindEvents(evs, x.rem, rp, true); n += x.show.length + y.show.length; rem = y.rem; }
+    return n; })();
+  t("群益同一段斷線:斷線鐘＋30／150／270 三則事件,4 小時內只發一則", capBoth === 1);
+  let back = p1RemindEvents([B1(9, "okx")], o3.rem, noOut, true);
+  t("N4:發過 N3 的那一段接回 → 一則(只有標題);記成接回過", types2(back) === "unreach_back:okx" && back.rem.out.okx.back === true);
+  t("N4:同一份報告還帶著剛清掉的斷線鐘,也不會被當成新的一段再發 N3", p1Remind(OR("okx", NOW - 1900), back.rem, NOW + 10, true, true).show.length === 0);
+  t("N4:接回之後新的一段斷線,滿 30 分照發(Wei 12-16:接回把節流歸零)", p1Remind(OR("okx", NOW + 3000), back.rem, NOW + 4900, true, true).show.length === 1);
+  t("N4:沒發過 N3 的(看過、模擬、沒記)不發", p1RemindEvents([B1(9, "okx")], p1Seen(BLANK, { venue: "okx", since: NOW - 1900 }), noOut, true).show.length === 0
+    && p1RemindEvents([B1(9, "paper")], BLANK, noOut, true).show.length === 0 && p1RemindEvents([B1(9, "okx")], p1Remind(OR("okx", NOW - 1900), BLANK, NOW, true, false).rem, noOut, true).show.length === 0);
+  t("N4:看過之後才接回,N3 發過就照發", p1RemindEvents([B1(9, "okx")], p1Seen(o3.rem, { venue: "okx", since: NOW - 1900 }), noOut, true).show.length === 1);
+  t("N4:同一則接回只發一次", p1RemindEvents([B1(10, "okx")], back.rem, noOut, true).show.length === 0);
+  // 存檔形狀
+  const saved = remClean(JSON.parse(JSON.stringify({ halt: { at: 5.5, last: 9, seen: true }, out: { okx: { since: 1, last: null, seen: false, back: true }, "Bad!": { since: 1 }, x: { since: "1" } } })));
+  t("存檔:p1-notified.json 的 rem 照形狀讀回;壞的丟掉;舊檔沒有 rem → 空的", JSON.stringify(saved) === JSON.stringify({ halt: { at: 5.5, last: 9, seen: true }, out: { okx: { since: 1, last: null, seen: false, back: true } } })
+    && JSON.stringify(remClean(undefined)) === JSON.stringify({ halt: null, out: {} }) && JSON.stringify(p1Load().rem) === JSON.stringify({ halt: null, out: {} }));
+  t("存檔:p1Sync 寫回時帶著 rem(少了它下一次存檔就把紀錄洗掉)", /p1Marks = \{ id: ev\.mark, halt: stt\.halt, err: stt\.err, unx: stt\.unx, rem: re\.rem \}; p1Save\(p1Marks\);/.test(src)
+    && /JSON\.stringify\(re\.rem\) !== JSON\.stringify\(p1Marks\.rem\)/.test(src));
+  t("看過:壞輸入不動紀錄", p1Seen(o3.rem, null) === o3.rem && p1Seen(o3.rem, { venue: "Bad!" }) === o3.rem && p1Seen(o3.rem, { halt: "nope" }) === o3.rem && p1Seen(BLANK, { venue: "sinopac" }) === BLANK);
+  t("時間格式 MM/DD HH:mm(這台電腦時區)", /^\d\d\/\d\d \d\d:\d\d$/.test(p1Stamp(NOW)) && p1Stamp(new Date(2026, 11, 9, 7, 5).getTime() / 1000) === "12/09 07:05");
+  t("REMIND_S 是 6 小時", REMIND_S === 21600); }
+// remNotify:三則的字(真字串 zh/en,經 renderer 交給主行程那一組 key)、P1 數字、埋點
+{ const STR = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8").replace(/^const STRINGS =/m, "return"))();
+  const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+  const i0 = src.indexOf("const REM_LABELS"), i1 = src.indexOf("/* Binance 金鑰重查出事");
+  const KEYS = {}; for (const m of trSrc.matchAll(/(rem\w+|broker\w+|notifPrefixLocal|moneyPaper): t\("([\w.]+)"\)/g)) KEYS[m[1]] = m[2];
+  const run = (lang, evs, report, focused) => {
+    const shown = [], tracked = []; let badge = null;
+    const labels = Object.fromEntries(Object.entries(KEYS).map(([k, key]) => [k, STR[lang][key]]));
+    class Notification { constructor(o) { this.o = o; this.h = {}; } on(e, f) { this.h[e] = f; return this; } show() { shown.push(this.o); } static isSupported() { return true; } }
+    const f = new Function("tmLabels", "uiLang", "TT", "Notification", "p1Alive", "p1Stamp", "notifWatch", "showMain", "tm", "app", "BrowserWindow", "p1Badge",
+      src.slice(i0, i1) + "\nreturn { remNotify, remLabelsIn, get badge() { return p1Badge; } };")(labels, lang, TT, Notification, new Set(), p1Stamp, (n) => n, () => {}, () => ({ track: (_e, p) => tracked.push(p.name) }),
+      { dock: { setBadge: (b) => { badge = b; } } }, { getFocusedWindow: () => (focused ? {} : null) }, 0);
+    for (const e of evs) f.remNotify(e, report || {});
+    return { shown, tracked, badge, ready: f.remLabelsIn() }; };
+  const T0 = new Date(2026, 11, 11, 11, 53).getTime() / 1000, ACC = (ok0) => ({ halt: { halted: true, kind: "read", venue: "president", source: "reconciler" }, config: { amounts: { a: 1 } }, account: { read_at: Date.now() / 1000 - 30, venues: { president: { ok: ok0 } } } });
+  const zh = run("zh", [{ type: "halt_remind", payload: { at: T0 } }, { type: "unreach", payload: { venue: "binance", since: T0 } }, { type: "unreach", payload: { venue: "capital", since: T0 } },
+    { type: "unreach", payload: { venue: "president", since: T0 } }, { type: "unreach_back", payload: { venue: "okx" } }]);
+  t("remNotify zh:N2「這台電腦：下單仍暫停中」＋從 MM/DD HH:mm 起…＋打開 Blave 看原因", zh.ready && zh.shown[0].title === "這台電腦：下單仍暫停中"
+    && zh.shown[0].body === "從 12/11 11:53 起什麼單都不送，平倉與停損也不執行。打開 Blave 看原因。", JSON.stringify(zh.shown[0]));
+  t("remNotify zh:N3 標題「讀不到 Binance 帳戶，重試中」、內文起點＋接回＋直接到交易所;統一寫短名不留空格;群益出口是檢查連線",
+    zh.shown[1].title === "這台電腦：讀不到 Binance 帳戶，重試中" && zh.shown[1].body === "從 12/11 11:53 起沒有在下單，平倉與停損也不執行。讀到就自動接回。要處理部位就直接到 Binance 下單。"
+    && zh.shown[2].title === "這台電腦：讀不到群益帳戶，重試中" && zh.shown[2].body === "從 12/11 11:53 起沒有在下單，平倉與停損也不執行。讀到就自動接回。請檢查群益連線。"
+    && zh.shown[3].title === "這台電腦：讀不到統一帳戶，重試中" && /直接到統一下單。$/.test(zh.shown[3].body));
+  t("remNotify zh:N4 只有標題「讀到 OKX 帳戶了，已接回下單」", zh.shown[4].title === "這台電腦：讀到 OKX 帳戶了，已接回下單" && !("body" in zh.shown[4]));
+  t("remNotify:N2、N3 加 Dock 數字(P1),接回不加;埋點 ntf_remind／ntf_unreach／ntf_back", zh.badge === "4" && zh.tracked.join() === "ntf_remind,ntf_unreach,ntf_unreach,ntf_unreach,ntf_back");
+  const up = run("zh", [{ type: "halt_remind", payload: { at: T0 } }], ACC(true)), down = run("zh", [{ type: "halt_remind", payload: { at: T0 } }], ACC(false));
+  t("remNotify:讀帳類舊暫停的第二句照發的當下選(讀得到／還讀不到)", up.shown[0].body === "從 12/11 11:53 起什麼單都不送，平倉與停損也不執行。統一帳戶當時讀不到，現在正常，按「啟動下單」就恢復。"
+    && down.shown[0].body === "從 12/11 11:53 起什麼單都不送，平倉與停損也不執行。現在還是讀不到統一帳戶，要處理部位就直接到統一下單。", JSON.stringify([up.shown, down.shown]));
+  const en = run("en", [{ type: "halt_remind", payload: { at: T0 } }, { type: "unreach", payload: { venue: "binance", since: T0 } }, { type: "unreach_back", payload: { venue: "binance" } }]);
+  t("remNotify en:句間隔一格、Binance 照寫", en.shown[0].body === "Nothing has gone out since 12/11 11:53, exits and stops included. Open Blave to see why."
+    && en.shown[1].title === "This computer: Can't read the Binance account, retrying" && en.shown[2].title === "This computer: Binance account readable again, trading resumed", JSON.stringify(en.shown));
+  t("remNotify:視窗在前景時不亮數字(同 P1)", run("zh", [{ type: "unreach", payload: { venue: "okx", since: T0 } }], {}, true).badge === null); }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

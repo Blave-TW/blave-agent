@@ -97,6 +97,45 @@ function localLine(st, lastVenue) {
   const a = r.config && r.config.amounts;   // 同 trNoAmounts:設定檔讀不到(null)不算沒設金額
   return line(r.config !== null && !(a && typeof a === "object" && Object.keys(a).some((k) => Number(a[k]) > 0)) ? "onZ" : "on");
 }
+/* 系統匣圖示要不要掛提醒點(spec halt-silent-b §5,Wei 12-15 裁示 4):單沒在照常送、要人打開來看的那幾態。只看這台電腦
+   (雲端的暫停有平台通知)。自動暫停 = 不是用戶按的(同 schedupdate.USER_HALT_SOURCES、renderer envAutoHalt);
+   讀不到的模擬帳戶照 api 維持 P2,不掛點。line = localLine 的結果 */
+const USER_HALT_SOURCES = ["web", "user", "flatten"];
+const autoHalt = (h) => !!(h && h.halted && typeof h.source === "string" && h.source && USER_HALT_SOURCES.indexOf(h.source) < 0);
+function localAlert(st, line) {
+  const s = line && line.state, r = st && st.report;
+  if (s === "loginStopped" || s === "mayTrade") return true;
+  if (s === "readFailing") return line.venue !== "paper";
+  return s === "paused" && !!r && autoHalt(r.halt);
+}
+/* 交易所名代進句子(同網頁 cxVenueTpl／cxVenueFill):zh 句子在 {venue} 前後留了半形空格給 Binance 這類拉丁名;
+   名字是漢字(統一)時,拿掉它跟漢字之間的那一格。名字頭尾各自看 */
+const CJK_CH = /[⺀-鿿豈-﫿＀-￯]/, LATIN_CH = /[\x20-\x7e]/;
+function venueTpl(tpl, name, zh, ph) {
+  const p = ph || "{venue}", s = String(tpl || ""), v = name == null ? "" : String(name);
+  if (!zh || !v) return s;
+  const padL = LATIN_CH.test(v.charAt(0)), padR = LATIN_CH.test(v.charAt(v.length - 1)), parts = s.split(p);
+  return parts.map((seg, i) => {
+    if (i > 0 && !padR && seg.charAt(0) === " " && CJK_CH.test(seg.charAt(1))) seg = seg.slice(1);
+    if (i < parts.length - 1 && !padL && seg.slice(-1) === " " && CJK_CH.test(seg.charAt(seg.length - 2))) seg = seg.slice(0, -1);
+    return seg;
+  }).join(p);
+}
+const venueFill = (tpl, name, zh, ph) => venueTpl(tpl, name, zh, ph).split(ph || "{venue}").join(name == null ? "" : String(name));
+/* 0.2.3 以前「未分類讀持倉錯誤連 3 次」掛的暫停(回報 halt.kind "read"、halt.venue):回 { venue, up }(up = 現在讀得到)。
+   讀不讀得到不確定(帳戶讀數沒有這家、讀數超過 5 分鐘)、主機重開停住、沒設金額時回 null,退回一般暫停那句(同網頁 pfHaltRead、renderer trHaltRead) */
+const READ_FRESH_MS = 5 * 60 * 1000;
+function haltRead(r, nowMs) {
+  const h = r && r.halt;
+  if (!h || !h.halted || h.kind !== "read" || typeof h.venue !== "string" || !VENUE_ID.test(h.venue)) return null;
+  if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart") return null;
+  const a = r.config && r.config.amounts;
+  if (r.config !== null && !(a && typeof a === "object" && Object.keys(a).some((k) => Number(a[k]) > 0))) return null;
+  const acc = r.account && typeof r.account === "object" ? r.account : null, e = acc && acc.venues && typeof acc.venues === "object" ? acc.venues[h.venue] : null;
+  const at = tsMs(acc && acc.read_at);
+  if (!e || typeof e !== "object" || typeof e.ok !== "boolean" || at == null || nowMs - at > READ_FRESH_MS) return null;
+  return { venue: h.venue, up: e.ok === true };
+}
 /* 雲端現在是不是「確定在下單」(結束確認框要不要多那一句)。保守:不確定就不說——那一句是在替雲端做保證。 */
 const cloudTrading = (st) => { const l = cloudLine(st); return !!(l && l.state === "on"); };
 
@@ -108,8 +147,8 @@ function statusLine(tpl, line, labels) {
   // 台灣券商的名字要翻(群益 / Capital):字由 renderer 交過來,還沒交就整行不出,不拿 id 首字大寫頂
   const money = !line.money ? "" : line.money === "paper" ? labels.moneyPaper : line.venue === "capital" ? labels.venueCapital
     : line.venue === "president" ? labels.venuePresident : venueLabel(line.venue) || labels.moneyReal;
-  // readFailing 的字(stReadFailing)由設計師定(spec desktop-halt-silent 批次 B);還沒交之前講「讀不到狀態」,不講執行中
-  const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing || labels.stUnknown : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
+  // readFailing:「沒有在下單 · 讀不到帳戶」(spec halt-silent-b §5);字還沒交就整行不出,不退回別的詞
+  const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
     : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "none" ? labels.noAccount : labels.stUnknown;
   if ((line.money && !money) || !state) return null;
   return clean(fmt(tpl, { money, state }), 80);
@@ -144,4 +183,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { clean, fmt, cloudLine, localLine, readFailing, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };
+module.exports = { clean, fmt, cloudLine, localLine, readFailing, localAlert, autoHalt, venueTpl, venueFill, haltRead, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };

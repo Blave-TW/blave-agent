@@ -12,7 +12,7 @@ const fs = require("fs"), path = require("path"), zlib = require("zlib");
 let red = 0; const ok = (n, c) => { console.log((c ? "PASS  " : "FAIL  ") + n); if (!c) red++; };
 
 function readPng(file) {
-  const d = fs.readFileSync(file);
+  const d = Buffer.isBuffer(file) ? file : fs.readFileSync(file);   // 檔名,或 .ico 裡切出來的那一段 PNG
   if (d.readUInt32BE(0) !== 0x89504e47) throw new Error("not a PNG: " + file);
   let p = 8, w = 0, h = 0, depth = 0, ctype = 0, inter = 0; const idat = [];
   while (p < d.length) {
@@ -62,5 +62,32 @@ SPEC.forEach(([f, size]) => {
   const miss = PROBES.filter(([[x, y], want]) => { const a = img.px[((y * k) * img.w + x * k) * 4 + 3]; return want === 0 ? a !== 0 : a < 200; });
   ok(f + ":形狀探針(左上負空間透明、右上塔與下半實心帶不透明)" + (miss.length ? ":" + JSON.stringify(miss.map((m) => m[0])) : ""), miss.length === 0);
 });
-ok("main.js 用的就是這個 template 檔名(Template 結尾 = macOS 自動上色)", /nativeImage\.createFromPath\(path\.join\(__dirname, "assets", "trayTemplate\.png"\)\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")));
+ok("main.js 用的就是這兩張 template 檔名(Template 結尾 = macOS 自動上色)與兩個 .ico", /const f = WIN \? \(alert \? "tray-alert\.ico" : "tray\.ico"\) : alert \? "trayAlertTemplate\.png" : "trayTemplate\.png";\n\s*const img = nativeImage\.createFromPath\(path\.join\(__dirname, "assets", f\)\);/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8")));
+/* 加點那張(spec halt-silent-b §5 素材規格):macOS 18 pt 畫布、直徑 7 pt 的點貼齊右上角(不超出)、點外 1 pt 挖成透明;點以外的 logo 跟一般那張逐像素相同。
+   Windows .ico 三個尺寸 16／24／32,點直徑 6／9／12、#d94f5c(= main.css --color-red)、縫 1／1.5／2 px。產法:用一般那張疊上去(只改點與縫的範圍) */
+const circ = (x, y, cx, cy, r) => (x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2;
+[["trayAlertTemplate.png", "trayTemplate.png", 18], ["trayAlertTemplate@2x.png", "trayTemplate@2x.png", 36]].forEach(([f, base, size]) => {
+  const a = readPng(path.join(dir, f)), b = readPng(path.join(dir, base)), k = size / 18, r = 3.5 * k, cx = size - r, cy = r, gap = 1 * k;
+  let onlyBlack = true, dotOk = true, gapOk = true, restSame = true;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    const i = (y * size + x) * 4, d = circ(x, y, cx, cy, r);
+    if (a.px[i + 3] && (a.px[i] || a.px[i + 1] || a.px[i + 2])) onlyBlack = false;
+    if (Math.sqrt(d) <= r - 1 && a.px[i + 3] !== 255) dotOk = false;   // 點的內部不透明
+    if (Math.sqrt(d) >= r + 1 && Math.sqrt(d) <= r + gap - 1 && a.px[i + 3] !== 0) gapOk = false;   // 縫的中段透明(邊緣有反鋸齒)
+    if (Math.sqrt(d) > r + gap + 1 && a.px[i + 3] !== b.px[i + 3]) restSame = false;
+  }
+  ok(f + ":畫布 " + size + "×" + size + "、只有黑色 + alpha(template 圖)", a.w === size && a.h === size && onlyBlack);
+  ok(f + ":點直徑 7 pt 貼齊右上角(點內不透明、右上角那一格有點)", dotOk && a.px[((Math.floor(cy)) * size + size - 1) * 4 + 3] > 0 && a.px[(Math.floor(r / 2) * size + Math.floor(cx)) * 4 + 3] === 255);
+  ok(f + ":點外 1 pt 是透明縫(logo 被挖開)" + (k === 1 ? "(1x 縫只有一格,只驗 2x 的中段)" : ""), k === 1 || gapOk);
+  ok(f + ":點與縫以外跟一般那張逐像素相同", restSame);
+});
+{ const ico = fs.readFileSync(path.join(dir, "tray-alert.ico")), base = fs.readFileSync(path.join(dir, "tray.ico")), n = ico.readUInt16LE(4), sizes = [], bad = [];
+  const entry = (buf, k) => { const e = 6 + k * 16, off = buf.readUInt32LE(e + 12), sz = buf.readUInt32LE(e + 8); return readPng(buf.subarray(off, off + sz)); };
+  for (let k = 0; k < n; k++) {
+    const a = entry(ico, k), b = entry(base, k), s = a.w, d = { 16: 6, 24: 9, 32: 12 }[s], g = { 16: 1, 24: 1.5, 32: 2 }[s], r = d / 2, cx = s - r, cy = r; sizes.push(s);
+    const c = ((Math.floor(cy)) * s + Math.floor(cx)) * 4;
+    if (!(a.px[c] === 0xd9 && a.px[c + 1] === 0x4f && a.px[c + 2] === 0x5c && a.px[c + 3] === 255)) bad.push(s + " 點中心不是 #d94f5c");
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { const i = (y * s + x) * 4, dd = Math.sqrt(circ(x, y, cx, cy, r)); if (dd > r + g + 1 && (a.px[i + 3] !== b.px[i + 3] || a.px[i] !== b.px[i])) { bad.push(s + " 點外不同 " + x + "," + y); y = s; break; } }
+  }
+  ok("tray-alert.ico:16／24／32 三個尺寸、點中心 #d94f5c、點與縫以外跟 tray.ico 相同" + (bad.length ? ":" + bad.join(";") : ""), JSON.stringify(sizes) === "[16,24,32]" && !bad.length); }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

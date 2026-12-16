@@ -89,6 +89,7 @@ contextBridge.exposeInMainWorld("blave", {
   txfQuote: () => ipcRenderer.invoke("txf-quote"),   // 台指期指數(雲端視角口數列的參考金額);問不到 = null
   twNames: () => ipcRenderer.invoke("tw-names"),   // 台股代號 → 名字 { "1438": "三地開發" };拿不到 = {}
   tradeLabels: (labels) => ipcRenderer.send("trade-labels", labels),
+  p1Seen: (x) => ipcRenderer.send("p1-seen", x && typeof x === "object" ? { halt: x.halt, venue: x.venue, since: x.since } : null),   // 自動下單頁看過這一次的暫停／讀不到:重複提醒停(主行程驗形狀)
   cloudStatus: () => ipcRenderer.invoke("cloud-status"),
   cloudRefresh: () => ipcRenderer.invoke("cloud-refresh"),
   cloudSetCcy: (code) => ipcRenderer.invoke("cloud-set-ccy", code),   // 設定 › 顯示幣別:寫帳號的 base_currency 偏好

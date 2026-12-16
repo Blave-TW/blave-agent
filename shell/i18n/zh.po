@@ -1699,6 +1699,27 @@ msgstr "下單停了，不是你按的"
 msgid "tr.s.on"
 msgstr "執行中"
 
+msgid "tr.s.notTrading"
+msgstr "沒有在下單"
+
+msgid "tr.head.notTradingAll"
+msgstr "沒有在下單，停損也不執行"
+
+msgid "tr.head.readRetry"
+msgstr "讀不到 {venue} 帳戶，重試中"
+
+msgid "tr.head.readRetryNoVenue"
+msgstr "讀不到帳戶，重試中"
+
+msgid "tr.head.pausedAll"
+msgstr "已暫停，停損也不執行"
+
+msgid "tr.head.readDown"
+msgstr "讀不到 {venue} 帳戶"
+
+msgid "tr.head.readUp"
+msgstr "{venue} 帳戶一度讀不到，現在正常"
+
 msgid "tr.s.presStopped"
 msgstr "登入已停止"
 
@@ -3044,6 +3065,30 @@ msgstr "這段時間群益策略不會下單，也不會平倉。請檢查群益
 msgid "tr.ov.evExBack"
 msgstr "{venue} 已恢復連線"
 
+msgid "tr.ov.evExUnreachP1"
+msgstr "連續 {minutes} 分鐘讀不到 {venue} 帳戶"
+
+msgid "tr.ov.evExUnreachP1Hour"
+msgstr "連續 {hours} 小時讀不到 {venue} 帳戶"
+
+msgid "tr.ov.evExUnreachP1Note"
+msgstr "這段時間不會下單，平倉與停損也不執行。要處理部位就直接到 {venue} 下單。"
+
+msgid "tr.ov.evExUnreachP1NoteCap"
+msgstr "這段時間不會下單，平倉與停損也不執行。請檢查群益連線。"
+
+msgid "tr.ov.evExUnreachP1Tip"
+msgstr "讀到就自動接回。"
+
+msgid "tr.ov.evPaperUnreadable"
+msgstr "已經 {minutes} 分鐘讀不到模擬帳戶"
+
+msgid "tr.ov.evPaperUnreadableHour"
+msgstr "已經 {hours} 小時讀不到模擬帳戶"
+
+msgid "tr.ov.evPaperUnreadableNote"
+msgstr "這段時間不會下單。讀到就自動接回。"
+
 msgid "tr.ov.evExecFallback"
 msgstr "已改用市價單"
 
@@ -3488,6 +3533,33 @@ msgstr "已暫停"
 
 msgid "tm.stUnknown"
 msgstr "讀不到狀態"
+
+msgid "tm.stReadFailing"
+msgstr "沒有在下單 · 讀不到帳戶"
+
+msgid "tm.remHaltTitle"
+msgstr "下單仍暫停中"
+
+msgid "tm.remHaltSince"
+msgstr "從 {t} 起什麼單都不送，平倉與停損也不執行。"
+
+msgid "tm.remHaltWhy"
+msgstr "打開 Blave 看原因。"
+
+msgid "tm.remHaltUp"
+msgstr "{venue} 帳戶當時讀不到，現在正常，按「啟動下單」就恢復。"
+
+msgid "tm.remHaltDown"
+msgstr "現在還是讀不到 {venue} 帳戶，要處理部位就直接到 {venue} 下單。"
+
+msgid "tm.remUnreachBody"
+msgstr "從 {t} 起沒有在下單，平倉與停損也不執行。讀到就自動接回。要處理部位就直接到 {venue} 下單。"
+
+msgid "tm.remUnreachBodyCap"
+msgstr "從 {t} 起沒有在下單，平倉與停損也不執行。讀到就自動接回。請檢查群益連線。"
+
+msgid "tm.remBackTitle"
+msgstr "讀到 {venue} 帳戶了，已接回下單"
 
 msgid "tm.pauseLocal"
 msgstr "暫停這台電腦的下單（不動部位）"

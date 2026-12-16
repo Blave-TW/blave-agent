@@ -436,7 +436,8 @@ function tm() {
     dir: app.getPath("userData"), endpoint: `${API_BASE}/oauth/desktop/telemetry`,
     appVersion: app.getVersion(), osVersion: process.getSystemVersion(), lang: app.getLocale(),   // 契約:系統語系原值;不吃 BLAVE_LANG(任意字串會原樣離開電腦)
     getToken: () => loadToken(),
-    heartbeat: () => ({ live: tradeMaybeLive() ? "on" : "off" }),   // 每日在線心跳;live 同 updater 的 isTrading 判準
+    // 每日在線心跳;live 同 updater 的 isTrading 判準。讀不到帳戶滿 30 分、重試中(沒有在下單)另記 retry(spec halt-silent-b §8)
+    heartbeat: () => { const st = _tradeHost ? _tradeHost.status() : null, l = st ? TT.localLine(st, lastVenue) : null; return { live: !tradeMaybeLive() ? "off" : l && l.state === "readFailing" ? "retry" : "on" }; },
     deviceType: () => _deviceKind,
     // 策略三步(strat_*):daemon 寫在狀態檔的 strategy_kinds(runtime/local_daemon.strategy_kinds);daemon 還沒起 / 舊版狀態檔沒有 → 這輪跳過
     strategies: () => (_tradeHost ? ((_tradeHost.status().report || {}).strategy_kinds || null) : null),
@@ -5094,6 +5095,15 @@ app.whenReady().then(() => {
   handle("tabs-prefs-set", (_e, p) => tabsPrefsSet(p), { tabs: [], sel: null });
   // 最後一個分頁被 ⌘W 關掉時畫面請主行程關窗:走 close 事件,有回合在跑／在下單照紅燈的規則只收起來
   ipcMain.on("window-close", (e) => { if (!fromOurPage(e)) return; const w = BrowserWindow.fromWebContents(e.sender); if (w && !w.isDestroyed()) w.close(); });
+  // 自動下單頁看過這一次的自動暫停／讀不到(renderer trSeenTick):重複提醒停在這裡(spec halt-silent-b §4「看過」)。只收認得的形狀
+  ipcMain.on("p1-seen", (e, x) => {
+    if (!fromOurPage(e) || !x || typeof x !== "object") return;
+    const pick = (v) => (typeof v === "number" || (typeof v === "string" && v.length <= 64) ? v : null);
+    const y = x.halt != null ? { halt: pick(x.halt) } : { venue: typeof x.venue === "string" ? x.venue.slice(0, 32) : null, since: pick(x.since) };
+    if (p1Marks === undefined) p1Marks = p1Load();
+    const rem = p1Seen(p1Marks.rem, y);
+    if (rem !== p1Marks.rem) { p1Marks = Object.assign({}, p1Marks, { rem }); p1Save(p1Marks); }
+  });
   // 選單字由畫面交過來(trPushLabels):收件的 handler 要在視窗之前掛好,而且 app 選單先重建、再動選單列——
   // 以前掛在一串啟動步驟的最後,中間任何一步拋例外 handler 就沒掛上,app 選單停在英文(File／Edit／View…)、畫面其他都正常
   ipcMain.on("trade-labels", (e, labels) => {
@@ -5254,9 +5264,6 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_venue_login_blocked_capital: "Capital login stopped", ev_venue_login_blocked_capital_n: "New orders and closes can't go out. Enter the trading password again on the auto-trading page.",
   ev_venue_login_blocked_capital_locked_n: "New orders and closes can't go out. Unlock it with Capital, then enter the trading password again on the auto-trading page.",
   ev_venue_login_blocked_sinopac: "SinoPac login stopped", ev_venue_login_blocked_sinopac_n_UNKNOWN: "SinoPac refused the sign-in without a reason. New orders and closes can't go out. Press Sign In Again on the auto-trading page.",
-  ev_exchange_unreachable_sinopac: "Can't reach SinoPac for {hours} h", ev_exchange_unreachable_sinopac_n: "SinoPac strategies place no orders and no closes meanwhile. To manage positions, trade at SinoPac directly.",
-  ev_exchange_unreachable_capital: "Capital account unreadable for {hours} h",
-  ev_exchange_unreachable_capital_n: "Capital strategies place no orders and no closes meanwhile. Check the Capital connection, or restart Blave.",
   ev_halt_unconfirmed_n: "An order may have filled, so nothing goes out. Don't place it again yourself: tell your agent how much filled, then press Start Trading.",
   ev_halt_unexplained: "Position mismatch",
   ev_order_unconfirmed_close_all: "Not closed with the rest", ev_order_unconfirmed_close_all_n: "An order here has an unknown outcome and was left out of this close. Don't trade it yourself: tell your agent how much filled, then press Pause and Close Positions again.",
@@ -5279,6 +5286,9 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   key_ipTitle: "", key_ipBody: "", key_rejTitle: "", key_rejSameIpBody: "", key_rejUnknownBody: "", key_permTitle: "", key_permBody: "",
   stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stReadFailing: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
   stLocalOnly: "", noAccount: "", runningZ: "",   // 選單列這台電腦那一行沒在下單也講(0.1.9):「這台電腦：還沒連接交易所」、沒設金額的那一態
+  // 重複提醒(remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名:空的 = 還沒交字 = 不發
+  remHaltTitle: "", remHaltSince: "", remHaltWhy: "", remHaltUp: "", remHaltDown: "", remUnreachTitle: "", remUnreachBody: "", remUnreachBodyCap: "", remBackTitle: "",
+  brokerCapital: "", brokerPresident: "", brokerSinopac: "",
   stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
   moveTitle: "", moveBody: "", moveGo: "", moveNo: "",   // 搬到「應用程式」那一問(askMoveToApps):空的 = 還沒交字 = 不問
@@ -5924,14 +5934,24 @@ function trayDockMenu(m) {
 }
 /* 選單列圖示常駐(0.1.9,Wei):app 開著就在,沒有開關。關視窗後留不留在背景照舊由 close 那一道決定,跟圖示無關。
    等畫面第一次交字才建(trayLabelsIn):中文用戶不會先看到英文退路的選單;可能在下單時不等(暫停的路優先) */
-let trayLabelsIn = false;
+let trayLabelsIn = false, trayAlertOn = false;
+/* 兩張圖:一般、右上角加點(spec halt-silent-b §5)。Windows 不認 Template 命名(黑色單色圖在深色工作列看不見),給彩色的 .ico(16 / 24 / 32),
+   點是紅的;macOS 檔名結尾 Template = 系統依選單列明暗上色,點跟著單色 */
+function trayImage(alert) {
+  const f = WIN ? (alert ? "tray-alert.ico" : "tray.ico") : alert ? "trayAlertTemplate.png" : "trayTemplate.png";
+  const img = nativeImage.createFromPath(path.join(__dirname, "assets", f));
+  if (img.isEmpty()) console.error("tray icon missing: shell/assets/" + f);   // 空圖 = 看不見的圖示;選單還在,但要留下痕跡(稽核 M4)
+  return img;
+}
 function traySync() {
   const st = _tradeHost ? _tradeHost.status() : null, live = tradeLive(st);
   if (live) lastVenue = live.venue;
   startStep("live mark", () => liveMarkSync(st, live));
   startStep("login notify", () => loginNotifySync(st));
   const maybe = live || tradeMaybeLive(st), show = !!maybe || trayLabelsIn;
-  const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe) };
+  // alert = 圖示右上角加點(TT.localAlert;spec halt-silent-b §5):「已暫停」字面分不出自動與自己按的,點要另外進 key
+  const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe),
+    alert: TT.localAlert(st, TT.localLine(st, lastVenue)) };
   // 每一行的字、暫停有沒有出都進 key:少一樣,換語言之後要等別的欄位變了才會重建
   const key = JSON.stringify([show, m, pauseLabel(), tmLabels.open, m.update ? tmLabels.updateReady : "", m.update && m.update.restarting ? tmLabels.restarting : ""]);
   if (key === trayKey) return;   // 每 5 秒叫一次:沒變就不重建選單
@@ -5943,14 +5963,11 @@ function traySync() {
     return;
   }
   if (!tray) {
-    // Windows 不認 Template 命名(黑色單色圖在深色工作列看不見),給彩色的 .ico(16 / 24 / 32)
-    const img = WIN ? nativeImage.createFromPath(path.join(__dirname, "assets", "tray.ico"))
-      : nativeImage.createFromPath(path.join(__dirname, "assets", "trayTemplate.png"));   // 檔名結尾 Template = macOS 自動依選單列明暗上色
-    if (img.isEmpty()) console.error("tray icon missing: shell/assets/" + (WIN ? "tray.ico" : "trayTemplate.png"));   // 空圖 = 看不見的圖示;選單還在,但要留下痕跡(稽核 M4)
-    tray = new Tray(img);
+    tray = new Tray(trayImage(m.alert)); trayAlertOn = m.alert;
     if (WIN) tray.on("click", showMain);   // Windows 系統匣慣例:左鍵打開、右鍵選單。macOS 設了 context menu 點一下就是開選單,不掛
-  }
-  tray.setToolTip(m.update ? (m.update.restarting ? tmLabels.restarting : tmLabels.updateReady) : m.local || app.name);
+  } else if (trayAlertOn !== m.alert) { tray.setImage(trayImage(m.alert)); trayAlertOn = m.alert; }   // 只在兩張圖之間換,不閃
+  // 有點的那幾態,滑過的字講這台電腦的狀態,蓋過「重新啟動以完成更新」(更新那一行還在選單裡;Wei 12-15 裁示 4)
+  tray.setToolTip(m.alert && m.local ? m.local : m.update ? (m.update.restarting ? tmLabels.restarting : tmLabels.updateReady) : m.local || app.name);
   tray.setContextMenu(trayMenu(m));
   trayKey = key;
 }
@@ -5988,12 +6005,13 @@ function p1ManualClose(e) {
 }
 function p1TwClock(sec) { return new Date(sec * 1000).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Taipei" }); }
 const P1_EVENT_TYPES = P1_TYPES.filter((ty) => ty !== "halt" && ty !== "order_error" && P1_ERR_KINDS.indexOf(ty) < 0);   // 會出現在 events 裡的七型
-// 群益一直讀不到帳戶、永豐一直登入不上:exchange_unreachable 是 P2,滿 150 分那一則起升 P1(群益 30／150／270,永豐 25／150／270)。
-// 同 api agent_events._tw_unreadable_long(_TW_UNREADABLE_VENUES)、renderer trExUnreachLong
-const P1_UNREACH_MIN = 150;
-const P1_UNREACH_VENUES = ["capital", "sinopac"];
-const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload && P1_UNREACH_VENUES.indexOf(ev.payload.venue) >= 0
-  && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
+// 讀不到帳戶滿 30 分鐘的 exchange_unreachable 是 P1,每一家都一樣;模擬帳戶照 api 維持 P2、不發(Wei 12-15 裁示 1)。
+// 同 api agent_events.UNREACHABLE_P1_MIN、renderer trExUnreachP1。這種事件不走一般通知,交給重複提醒(p1RemindEvents)
+const P1_UNREACH_MIN = 30;
+const p1UnreachLong = (ev) => ev.type === "exchange_unreachable" && !!ev.payload && typeof ev.payload.venue === "string" && TT.VENUE_ID.test(ev.payload.venue)
+  && ev.payload.venue !== "paper" && typeof ev.payload.minutes === "number" && isFinite(ev.payload.minutes) && ev.payload.minutes >= P1_UNREACH_MIN;
+// 接回:對帳器過了帳戶守門才發的那一版(gated);沒帶這欄的舊 lib 讀到就發,不算接回
+const p1Recovered = (ev) => ev.type === "exchange_recovered" && !!ev.payload && ev.payload.gated === true && typeof ev.payload.venue === "string" && TT.VENUE_ID.test(ev.payload.venue);
 // 電腦睡醒、停損沒跟著部位改數量(P2):Wei 定『只推播＋事件列』(睡醒 11-17、停損 11-29),電腦版推播＝本機系統通知;不亮紅點
 const P2_NOTIFY_TYPES = ["machine_woke", "protect_not_resized"];
 // protect_not_resized 照 reason 選內文(其餘 = failed,照 change 選 _up／_down);restored 等另有標題
@@ -6006,7 +6024,7 @@ function protectVariant(p) {
 }
 // protect_not_resized 的 PROTECT_P1 reason 照 P1 亮紅點(同 api level_for);其他 reason 照 P2
 const p2Notify = (e) => P2_NOTIFY_TYPES.indexOf(e.type) >= 0 && !(e.type === "protect_not_resized" && !!e.payload && PROTECT_P1.indexOf(e.payload.reason) >= 0);
-const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || p1UnreachLong(ev) || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
+const p1Event = (ev) => P1_EVENT_TYPES.indexOf(ev.type) >= 0 || P2_NOTIFY_TYPES.indexOf(ev.type) >= 0;
 // 內文的 {keys}(記號名換成標的)、{d}(睡了多久),同 renderer trHangKeys / trSleepText;{symbol}、{side}(讀不到:en 寫 position、zh 連後面的空格一起拿掉,同 api)、{venue}(交易所名由呼叫端給)
 function p1Fill(note, p, venue) {
   if (typeof note !== "string" || !p) return note;
@@ -6018,13 +6036,15 @@ function p1Fill(note, p, venue) {
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
     .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }
-const HALT_AUTO_SOURCES = ["reconciler", "portfolio"];   // 同 api openclaw/agent_events._HALT_AUTO_SOURCES
+// 當下那一則(N1)發給哪些自動暫停:同 api openclaw/agent_events._HALT_AUTO_SOURCES,再加 close_symbol——平倉結果不明又追蹤不了時
+// 它自己掛的暫停沒有別的 P1(spec halt-silent B4)。hang_watch、execute 各有自己那則(reconciler_hang_halted、execution_interrupted),不重發
+const HALT_AUTO_SOURCES = ["reconciler", "portfolio", "close_symbol"];
 const notifiedPath = () => path.join(app.getPath("userData"), "p1-notified.json");
 let p1Marks = undefined, p1Badge = 0; const p1LastShown = {}, p1ErrCool = {}, p1Alive = new Set();   // p1Alive:Notification 沒人持有會被 GC,click 就不觸發
 const p1Num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const P1_UNX_KEEP = 20;   // 記住發過的 park_id 數(HALT 檔最多帶 5 筆,lib/guard.UNEXPLAINED_MAX)
 const p1Ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(-P1_UNX_KEEP) : null);
-function p1Load() { try { const j = JSON.parse(fs.readFileSync(notifiedPath(), "utf8")); return { id: p1Num(j.id), halt: p1Num(j.halt), err: p1Num(j.err), unx: p1Ids(j.unx) }; } catch (_) { return { id: null, halt: null, err: null, unx: null }; } }
+function p1Load() { try { const j = JSON.parse(fs.readFileSync(notifiedPath(), "utf8")); return { id: p1Num(j.id), halt: p1Num(j.halt), err: p1Num(j.err), unx: p1Ids(j.unx), rem: remClean(j.rem) }; } catch (_) { return { id: null, halt: null, err: null, unx: null, rem: remClean(null) }; } }
 function p1Save(m) { try { fs.writeFileSync(notifiedPath(), JSON.stringify(m), { mode: 0o600 }); } catch (_) { /* 最壞=重開後同一則再發一次 */ } }
 // 時間 → epoch 秒(保留小數:解除後同秒再 HALT 靠微秒分得開)。真實格式是 ISO 字串(稽核 M1'):halt.at 帶時區
 // (lib/guard.py),拒單的 ts 是**不帶時區的 UTC**(lib/portfolio.py 的 utcnow().isoformat())——沒有時區尾碼要先補 Z,
@@ -6110,16 +6130,110 @@ function p1WithStrat(names, note, label) {
       : tmLabels.stratMany.replace("{name}", () => list[0]).replace("{n}", String(list.length)).replace("{more}", String(list.length - 1));
   return tmLabels.withStrat.replace("{strat}", () => strat).replace("{note}", () => note);
 }
-function p1Pick(events, mark, nowS) {   // 純函式(tests/check_shell_p1_notify.js):回 { mark, show:[事件] }
-  let top = mark == null ? -1 : mark; const show = [];
+function p1Pick(events, mark, nowS) {   // 純函式(tests/check_shell_p1_notify.js):回 { mark, show:[事件], rem:[交給重複提醒的讀不到／接回] }
+  let top = mark == null ? -1 : mark; const show = [], rem = [];
   for (const ev of Array.isArray(events) ? events : []) {
     if (!ev || typeof ev.id !== "number" || typeof ev.type !== "string" || ev.id <= (mark == null ? -1 : mark)) continue;
     if (ev.id > top) top = ev.id;
-    if (mark == null || !p1Event(ev) || !(nowS - Number(ev.ts) <= 900)) continue;
-    show.push(ev);
+    if (mark == null || !(nowS - Number(ev.ts) <= 900)) continue;
+    if (p1UnreachLong(ev) || p1Recovered(ev)) rem.push(ev);
+    else if (p1Event(ev)) show.push(ev);
   }
-  return { mark: top < 0 ? (mark == null ? 0 : mark) : top, show };
+  return { mark: top < 0 ? (mark == null ? 0 : mark) : top, show, rem };
 }
+/* ── 重複提醒(spec halt-silent-b §4;Wei 12-15 裁示 1–3)────────────────────────────────
+   「沒在下單」的兩種共用一個節奏:自動暫停(N2)與讀不到滿 30 分(N3)。第一則之後每 6 小時一則;已啟動、讀到了、或在自動下單頁看過
+   (seen,畫面經 p1-seen 回報)就停。不走事件水位線、看現況:p1-notified.json 另記 rem =
+     { halt: { at, last, seen } | null, out: { <venue>: { since, last, seen } } }(at／since 是這一次暫停、這一段讀不到的起點,換了就重新算)。
+   「15 分鐘的舊事件不發」「第一次跑只記不發」對它不適用:升級後第一次啟動要補發,這正是這次事故的情境。
+   睡眠醒來錯過的最多補一則(last 記成發出的那一刻)。
+   - 自動暫停:N1 是當下那一則(p1FromState);N2 從 at 起每 6 小時,所以升級時已停超過 6 小時、沒看過的馬上補一則。
+     自動 = 不是用戶按的(TT.autoHalt,同 renderer envAutoHalt 與更新閘門 D1)。
+   - 讀不到:對帳器的斷線鐘(回報 reconciler.outage)滿 30 分發 N3,之後每 6 小時;暫停中不發(同對帳器不發 exchange_unreachable)。
+     永豐 worker 自己的斷線不進對帳器的鐘(只有事件):照事件發,同一段斷線(起點差 10 分鐘內)一樣 6 小時一則。
+     回報裡有同一家的斷線鐘時,事件不另發(同一段斷線只走一個節奏)。
+   - 接回(N4):exchange_recovered(過了帳戶守門的 gated 版)那一刻,只在這段斷線發過 N3 才發;這一段就此結束,下一段斷線(起點不同)重新算(Wei 12-16)。
+   can = 字到了、系統支援通知:不能發的那一輪不記 last(字到了才補發,不吞掉) */
+const REMIND_S = 6 * 3600;
+const REM_SAME_S = 600;   // 事件推回去的起點(ts − minutes)跟記著的差在這之內 = 同一段斷線
+const REM_KEEP_S = 7 * 86400;   // 這麼久沒動的斷線紀錄丟掉(等不到接回的那幾種:守門不過變成暫停、解除連接)
+const remNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+function remClean(j) {
+  const o = j && typeof j === "object" ? j : {}, h = o.halt && typeof o.halt === "object" ? o.halt : null, out = {};
+  for (const v of o.out && typeof o.out === "object" ? Object.keys(o.out).slice(0, 20) : []) {
+    const e = o.out[v];
+    if (TT.VENUE_ID.test(v) && e && typeof e === "object" && remNum(e.since) != null) out[v] = { since: e.since, last: remNum(e.last), seen: e.seen === true, back: e.back === true };
+  }
+  return { halt: h && remNum(h.at) != null ? { at: h.at, last: remNum(h.last), seen: h.seen === true } : null, out };
+}
+const remDue = (e, nowS, base) => !e.seen && nowS - (e.last == null ? base : e.last) >= REMIND_S;
+// 現況那一半:r = 這一輪的報告,hostAlive = 下單宿主說常駐程式活著。回 { rem, show:[{ type: "halt_remind" | "unreach", payload }] }
+function p1Remind(r, rem, nowS, hostAlive, can) {
+  const out = { halt: rem.halt, out: Object.assign({}, rem.out) }, show = [];
+  if (!r || typeof r !== "object" || r.error) return { rem, show };   // 這一輪 build 失敗:不當成已啟動、也不當成讀到,什麼都不動
+  const h = r.halt, at = TT.autoHalt(h) ? p1Sec(h.at) : NaN;
+  if (!Number.isFinite(at)) out.halt = null;
+  else {
+    const e = rem.halt && rem.halt.at === at ? Object.assign({}, rem.halt) : { at, last: null, seen: false };
+    if (can && remDue(e, nowS, at)) { show.push({ type: "halt_remind", payload: { at } }); e.last = nowS; }
+    out.halt = e;
+  }
+  const rec = r.reconciler && typeof r.reconciler === "object" ? r.reconciler : {}, o = rec.outage;
+  if (hostAlive && rec.alive && !(h && h.halted) && TT.readFailing(r) && typeof o.venue === "string" && TT.VENUE_ID.test(o.venue) && o.venue !== "paper") {
+    const since = p1Sec(o.since);
+    if (Number.isFinite(since)) {
+      const prev = rem.out[o.venue], e = prev && Math.abs(prev.since - since) < 1 ? Object.assign({}, prev) : { since, last: null, seen: false };
+      if (can && remDue(e, nowS, -Infinity)) { show.push({ type: "unreach", payload: { venue: o.venue, since } }); e.last = nowS; }
+      out.out[o.venue] = e;
+    }
+  }
+  for (const v of Object.keys(out.out)) { const e = out.out[v]; if (nowS - (e.last == null ? e.since : Math.max(e.last, e.since)) > REM_KEEP_S) delete out.out[v]; }
+  return { rem: out, show };
+}
+// 事件那一半:evs = p1Pick 挑出的讀不到(≥30 分、不是模擬)與接回,照 id 順序
+function p1RemindEvents(evs, rem, r, can) {
+  const out = { halt: rem.halt, out: Object.assign({}, rem.out) }, show = [];
+  const so = r && !r.error && r.reconciler && r.reconciler.outage && typeof r.reconciler.outage === "object" ? r.reconciler.outage : null;
+  for (const ev of Array.isArray(evs) ? evs : []) {
+    const v = ev.payload.venue, ts = Number(ev.ts);
+    if (!Number.isFinite(ts)) continue;
+    if (p1UnreachLong(ev)) {
+      if (so && so.venue === v) continue;   // 這一家有斷線鐘:現況那一半管
+      const since = ts - Math.floor(ev.payload.minutes) * 60, prev = out.out[v];
+      const e = prev && Math.abs(prev.since - since) <= REM_SAME_S ? Object.assign({}, prev) : { since, last: null, seen: false };
+      // 事件每 2 小時一則:用事件自己的時間比,6 小時那一則(6:30)不會因為晚幾秒處理而被跳過
+      if (can && !e.seen && (e.last == null || ts - e.last >= REMIND_S - 60)) { show.push({ type: "unreach", payload: { venue: v, since } }); e.last = ts; }
+      out.out[v] = e;
+    } else if (p1Recovered(ev)) {
+      // 記成接回過(back)而不是刪掉:同一份報告若還帶著剛清掉的斷線鐘,現況那一半不會把它當新的一段再發 N3。新的一段起點不同,照常重新算
+      const e = out.out[v];
+      if (e && e.last != null && !e.back && can) show.push({ type: "unreach_back", payload: { venue: v } });
+      if (e) out.out[v] = Object.assign({}, e, { seen: true, back: true });
+    }
+  }
+  return { rem: out, show };
+}
+// 畫面回報「看過了」(seen):halt = 這一次暫停的 at;venue(+ since)= 那一段讀不到。暫停那一筆還沒記(看得比 5 秒那一輪快)就先記下;
+// 讀不到沒帶 since 的(永豐 worker 的斷線,畫面沒有起點)只認已經記著的
+function p1Seen(rem, x) {
+  const out = { halt: rem.halt, out: Object.assign({}, rem.out) };
+  if (!x || typeof x !== "object") return rem;
+  if (x.halt != null) {
+    const at = p1Sec(x.halt);
+    if (!Number.isFinite(at)) return rem;
+    out.halt = rem.halt && rem.halt.at === at ? Object.assign({}, rem.halt, { seen: true }) : { at, last: null, seen: true };
+    return out;
+  }
+  const v = typeof x.venue === "string" && TT.VENUE_ID.test(x.venue) ? x.venue : null;
+  if (!v) return rem;
+  const since = x.since == null ? NaN : p1Sec(x.since), e = rem.out[v];
+  if (Number.isFinite(since)) out.out[v] = e && Math.abs(e.since - since) < 1 ? Object.assign({}, e, { seen: true }) : { since, last: null, seen: true };
+  else if (e) out.out[v] = Object.assign({}, e, { seen: true });
+  else return rem;
+  return out;
+}
+// 通知的時間「MM/DD HH:mm」(canon copy.md Numbers):這台電腦的時區
+function p1Stamp(sec) { const d = new Date(sec * 1000), z = (n) => String(n).padStart(2, "0"); return z(d.getMonth() + 1) + "/" + z(d.getDate()) + " " + z(d.getHours()) + ":" + z(d.getMinutes()); }
 /* Electron 42 起 macOS 通知走 UNNotification:**沒簽章的 app(npm start、不簽的 pack)一則都不會出現**,只會收到 failed。
    使用者關掉通知權限時也是。通知是 P1 的唯一出口,失敗至少留一行 log——不然「沒收到」查不出是沒發還是被系統吃掉。 */
 function notifWatch(n, what) { n.on("failed", (_e, err) => console.error("[notify] " + what + " failed: " + String(err || "").slice(0, 200))); return n; }
@@ -6130,9 +6244,12 @@ function p1Sync() {
   const now = Date.now() / 1000, ev = p1Pick(r.events, p1Marks.id, now);
   // 狀態檔這輪 build 失敗(只有 error)時沒有 halt / order_errors:那一輪不動這兩條水位線
   const stt = r.error ? { halt: p1Marks.halt, err: p1Marks.err, unx: p1Marks.unx, show: [] } : p1FromState(r, p1Marks, now);
-  if (ev.mark !== p1Marks.id || stt.halt !== p1Marks.halt || stt.err !== p1Marks.err || String(stt.unx) !== String(p1Marks.unx)) {
-    p1Marks = { id: ev.mark, halt: stt.halt, err: stt.err, unx: stt.unx }; p1Save(p1Marks);
+  // 重複提醒:現況那一半先、事件那一半後(接回要看得到這一輪剛記的斷線)
+  const can = Notification.isSupported() && remLabelsIn(), rs = p1Remind(r, p1Marks.rem, now, !!_tradeHost.status().alive, can), re = p1RemindEvents(ev.rem, rs.rem, r, can);
+  if (ev.mark !== p1Marks.id || stt.halt !== p1Marks.halt || stt.err !== p1Marks.err || String(stt.unx) !== String(p1Marks.unx) || JSON.stringify(re.rem) !== JSON.stringify(p1Marks.rem)) {
+    p1Marks = { id: ev.mark, halt: stt.halt, err: stt.err, unx: stt.unx, rem: re.rem }; p1Save(p1Marks);
   }
+  for (const e of rs.show.concat(re.show)) remNotify(e, r);
   const show = stt.show.concat(ev.show);
   for (const e of show) {
     if (p1Cooling(p1ErrCool, e.cool, Date.now())) continue;
@@ -6146,10 +6263,9 @@ function p1Sync() {
     // 這裡的事件全部來自這台電腦的狀態檔:標題第一個詞講是哪一邊(雲端的通知之後由它自己的來源加 notifPrefixCloud)
     const closeAll = e.type === "order_unconfirmed" && e.payload && e.payload.close_all === true;
     const stuck = !closeAll && e.type === "order_unconfirmed" && e.payload && e.payload.stuck === true;
-    // 永豐(登入停了、連不上滿 150 分):自己那組字;登入停了的內文照原因(spec sinopac-connect §6.2,不帶券商原文)
-    const sinopac = !!e.payload && e.payload.venue === "sinopac" && (e.type === "venue_login_blocked" || p1UnreachLong(e));
-    // 永豐那一則 capital 也會是 true(p1UnreachLong):variant 先看 sinopac,群益的 LOCKED 內文看 reason,永豐的連不上沒有 reason
-    const capital = (e.type === "venue_login_blocked" && e.payload && e.payload.venue === "capital") || p1UnreachLong(e);
+    // 永豐登入停了:自己那組字;內文照原因(spec sinopac-connect §6.2,不帶券商原文)。讀不到帳戶不走這裡(remNotify)
+    const sinopac = !!e.payload && e.payload.venue === "sinopac" && e.type === "venue_login_blocked";
+    const capital = e.type === "venue_login_blocked" && !!e.payload && e.payload.venue === "capital";
     const mcr = e.type === "manual_close_required" && e.payload ? e.payload.reason : null;
     const clock = e.type === "tw_clock_unchecked" && e.payload ? e.payload.clock : null;   // 只選內文;標題同一個(沒有 ev_tw_clock_unchecked_<clock>)
     const hang = e.type === "execution_interrupted" && e.payload && e.payload.cause === "hang";
@@ -6160,7 +6276,7 @@ function p1Sync() {
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];
-    const title = p1UnreachLong(e) && head ? head.replace("{hours}", () => String(Math.floor(e.payload.minutes / 60))) : head;
+    const title = head;
     // 下單結果不明、追蹤不了而整台暫停:講可能已成交、不要手動補單、怎麼恢復,不是只有「什麼單都不送」
     // 帳戶對不上(unexplained):標題講對不上,內文是機器寫的那句原因(已帶核對步驟)
     const note = unexplained ? e.payload.reason
@@ -6179,6 +6295,38 @@ function p1Sync() {
     n.show();
   }
   if (show.some((e) => !p2Notify(e)) && app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; }
+}
+/* 重複提醒那三則的字(spec halt-silent-b §4):renderer 交過來之前不發(p1Remind 的 can),不拿英文退路塞給中文用戶 */
+const REM_LABELS = ["remHaltTitle", "remHaltSince", "remHaltWhy", "remHaltUp", "remHaltDown", "remUnreachTitle", "remUnreachBody", "remUnreachBodyCap", "remBackTitle"];
+const remLabelsIn = () => REM_LABELS.every((k) => !!tmLabels[k]);
+// 句子裡的交易所名:台灣期貨商與模擬寫短名(統一、群益、永豐、模擬;同網頁 pfReadVenue),其他照 TT.venueLabel
+const remVenue = (id) => (id === "capital" ? tmLabels.brokerCapital : id === "president" ? tmLabels.brokerPresident : id === "sinopac" ? tmLabels.brokerSinopac
+  : id === "paper" ? tmLabels.moneyPaper : TT.venueLabel(id)) || TT.venueLabel(id);
+// 兩句接成一段:zh 句號後直接接,en 隔一格
+const remJoin = (a, b) => a + (uiLang === "zh" || /[。！？]$/.test(a) ? "" : " ") + b;
+const REM_TM = { halt_remind: "ntf_remind", unreach: "ntf_unreach", unreach_back: "ntf_back" };   // feature_used(product-telemetry;api 名單先上)
+const remTrack = (name) => { try { tm().track("feature_used", { name }); } catch (_) { /* 追蹤不擋 */ } };
+function remNotify(e, r) {
+  const zh = uiLang === "zh", v = e.payload.venue ? remVenue(e.payload.venue) : "", fill = (tpl) => TT.venueFill(tpl, v, zh);
+  let title, body;
+  if (e.type === "halt_remind") {
+    // 第二句依發的當下選:讀帳類舊暫停照現在讀不讀得到(TT.haltRead),其他叫人打開來看原因
+    const hr = TT.haltRead(r, Date.now()), hv = hr ? remVenue(hr.venue) : "";
+    title = tmLabels.remHaltTitle;
+    body = remJoin(tmLabels.remHaltSince.replace("{t}", () => p1Stamp(e.payload.at)), hr ? TT.venueFill(hr.up ? tmLabels.remHaltUp : tmLabels.remHaltDown, hv, zh) : tmLabels.remHaltWhy);
+  } else if (e.type === "unreach") {
+    title = fill(tmLabels.remUnreachTitle);
+    // 群益在用戶自己的電腦上登入,用戶修得到:出口是檢查連線(同網頁事件列、api 群益 30–149 分那句)
+    body = fill(e.payload.venue === "capital" ? tmLabels.remUnreachBodyCap : tmLabels.remUnreachBody).replace("{t}", () => p1Stamp(e.payload.since));
+  } else title = fill(tmLabels.remBackTitle);   // 接回只有標題(Wei 12-15 裁示 2)
+  const n = new Notification(body ? { title: TT.notifTitle(tmLabels.notifPrefixLocal, title), body } : { title: TT.notifTitle(tmLabels.notifPrefixLocal, title) });
+  p1Alive.add(n); const drop = () => p1Alive.delete(n), name = REM_TM[e.type];
+  n.on("click", () => { drop(); showMain(); remTrack(name + "_clk"); }); n.on("close", drop); n.on("failed", drop); notifWatch(n, "remind " + e.type);
+  if (p1Alive.size > 20) p1Alive.delete(p1Alive.values().next().value);
+  n.show();
+  remTrack(name);
+  // N2、N3 是 P1(Wei 12-15 裁示 1):照 P1 亮 Dock 數字;接回不算
+  if (e.type !== "unreach_back") { p1Badge++; if (app.dock) { if (!BrowserWindow.getFocusedWindow()) app.dock.setBadge(String(p1Badge)); else p1Badge = 0; } }
 }
 /* Binance 金鑰重查出事(binance_link 兩次確認之後才叫):P1 / P2 都走這條本機通知,跟 p1Sync 同一套呈現。只通知、不自動停單、不移除金鑰。
    {where} 由 renderer 交字時就填好(這裡的事件只會來自這台電腦);{ip} 只會是 binance_link 驗過的 IPv4。 */
