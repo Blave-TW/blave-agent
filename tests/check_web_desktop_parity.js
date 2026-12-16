@@ -726,9 +726,10 @@ for (const lang of ["zh", "en"]) {
       "電腦版 ans.* 鍵 " + JSON.stringify(keys) + " 應為 " + JSON.stringify(ANS_KEYS) + ";" + off.map((k) => k + "「" + d[k] + "」 vs " + wk(k) + "「" + w[wk(k)] + "」").join(";"));
   } }
 // 設定 modal 方案 B(spec settings-modal-b-2026-10-24 §4.2):web 的「一般／Agent／連結」三類是電腦版的子集合——分類名與這三類裡的字 zh / en 逐字一致,
-// web #set_cats 的分類順序是電腦版 #set-cats 順序的子序列(相對順序相同)
+// web #set_cats 的分類順序是電腦版 #set-cats 順序的子序列(相對順序相同)。
+// 「雲端顯示幣別」不比:電腦版拿掉、web 這輪留著(Wei 12-11 裁 12;cross-surface-parity.md「金額的幣別」那一列登記)
 { const SETTINGS_PAIRS = { "set.cat.display": "workspace_set_cat_display", "set.cat.rules": "workspace_set_cat_rules", "set.cat.connect": "workspace_set_cat_connect",
-    "set.theme": "workspace_set_theme", "set.lang": "workspace_set_lang", "set.ccy": "workspace_set_base_ccy", "set.rn": "workspace_rn_notify", "set.rs": "workspace_rn_sound",
+    "set.theme": "workspace_set_theme", "set.lang": "workspace_set_lang", "set.rn": "workspace_rn_notify", "set.rs": "workspace_rn_sound",
     "rlang.label": "workspace_reply_lang", "rules.head": "workspace_rules_head", "rules.add": "workspace_rules_add",
     "rules.emptyLead": "workspace_rules_empty_lead" };
   for (const lang of ["zh", "en"]) {
@@ -1426,7 +1427,7 @@ for (const lang of ["zh", "en"]) {
   ok(`餘額 tooltip p3.set.balTip ${lang} 跟網頁 bc_plan_wallet_fact 逐字一致`, typeof dp["p3.set.balTip"] === "string" && dp["p3.set.balTip"] === wp["bc_plan_wallet_fact"], dp["p3.set.balTip"] + " vs " + wp["bc_plan_wallet_fact"]);
 }
 // 0.1.60(稽核 web-0160 列的逐字對照):更新雲端主機直接指令、美股訊號列、現金列、轉出句泡泡、美股狀態詞原因句、已配置徽章、重掃句。
-// set.ccy、mg.applyDiffSet、mg.why.alloc、mg.why.pickTitle 上面的設定與合句段已比過。兩處不是逐字:美股拒絕句電腦版多一個 {more}(網頁一次只拒一支),
+// mg.applyDiffSet、mg.why.alloc、mg.why.pickTitle 上面的設定與合句段已比過。兩處不是逐字:美股拒絕句電腦版多一個 {more}(網頁一次只拒一支),
 // 拿掉再比;重掃句網頁走 python-format,字面的 % 寫成 %%,比之前還原。任一邊沒有這個 key 也算紅
 const P0160_PAIRS = { "tr.cloud.updRunning": "workspace_pf_rej_upd_running", "up.row.applying": "workspace_upd_applying",
   "up.done.cloud": "workspace_upd_done_cloud", "up.done.cloudRestarted": "workspace_upd_done_restarted", "up.done.paused": "workspace_upd_done_paused",

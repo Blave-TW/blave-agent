@@ -432,8 +432,9 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     && ["crypto|lib.mkt.crypto", "twstock|lib.mkt.tw", "txf|lib.mkt.txf", "usstock|lib.mkt.us"].every((x) => { const [v, k] = x.split("|"); return html.includes('data-mk="' + v + '" aria-pressed="false" data-i18n="' + k + '"'); })
     && /id="cn-mkt-skip" data-i18n="cn\.mkt\.skip"/.test(html) && /class="cn-mkt-foot" data-i18n="cn\.mkt\.foot"/.test(html));
   ok("③ 第二步藏第一步的大標、兩區、尾註那句與語言 segment", /#view-connect\.is-mkt :is\(\.cn-mid > h4:first-of-type, \.cn-sec:not\(\.cn-mkt\), \.cn-foot > p:first-child, \.cn-lang\) \{ display: none; \}/.test(css));
-  ok("③ 設定 › 一般:主要市場接在顯示幣別後面,選項順序 不指定、加密、台股、台指期、美股",
-    html.indexOf('id="set-mkt"') > html.indexOf('id="set-ccy-err"') && html.indexOf('id="set-mkt"') < html.indexOf('class="set-rn"')
+  // 顯示幣別那一列拿掉之後(spec display-ccy §2-2)主要市場接在語言後面;錨點要真的找得到(indexOf 回 −1 時斷言會靜默照過)
+  ok("③ 設定 › 一般:主要市場接在語言後面,選項順序 不指定、加密、台股、台指期、美股",
+    html.indexOf('id="set-lang"') > 0 && html.indexOf('id="set-mkt"') > html.indexOf('id="set-lang"') && html.indexOf('class="set-rn"') > 0 && html.indexOf('id="set-mkt"') < html.indexOf('class="set-rn"')
     && /<option value="all" data-i18n="set\.mkt\.all"><\/option>\s*<option value="crypto" data-i18n="lib\.mkt\.crypto"><\/option>\s*<option value="twstock" data-i18n="lib\.mkt\.tw"><\/option>\s*<option value="txf" data-i18n="lib\.mkt\.txf"><\/option>\s*<option value="usstock" data-i18n="lib\.mkt\.us"><\/option>/.test(html));
   ok("③ 歡迎頁:wcReco 帶 mkt、指紋帶 MKT.v;資料清單手動切過就記住;找點子從歡迎頁開帶主要市場",
     /mkt = typeof MKT === "undefined" \? null : MKT\.v;/.test(wel) && /installed: \(s\) => wcInstalled\(s, env\), mkt \}\)/.test(wel) && /skel, mkt, shown\.map/.test(wel) && /MKT\.wdUser = true; wdPaint\(\);/.test(wel)

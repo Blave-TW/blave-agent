@@ -9720,12 +9720,6 @@ msgstr "Waiting for {n} strategies, including “{name}”, to update performanc
 msgid "mg.runNow"
 msgstr "Run with current numbers"
 
-msgid "set.ccy"
-msgstr "Cloud display currency"
-
-msgid "set.ccyFail"
-msgstr "Couldn't switch. Try again later."
-
 msgid "set.mkt"
 msgstr "Main market"
 

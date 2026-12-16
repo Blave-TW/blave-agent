@@ -9755,13 +9755,6 @@ msgstr "等「{name}」等 {n} 支更新績效…"
 msgid "mg.runNow"
 msgstr "先用目前數字跑"
 
-# 設定 › 一般的顯示幣別:只管雲端視角,本機的策略組合與自動下單不跟著換,label 講出範圍(QA 0159 R3-8;spec p3-0160 §11)。選項 = api 列的＋帳號目前的值(ccyOptions);預設 USDT 選不回是 api _BASE_CURRENCY_OPTIONS 的事
-msgid "set.ccy"
-msgstr "雲端顯示幣別"
-
-msgid "set.ccyFail"
-msgstr "切換失敗，稍後再試。"
-
 msgid "set.mkt"
 msgstr "主要市場"
 

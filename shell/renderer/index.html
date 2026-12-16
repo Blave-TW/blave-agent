@@ -600,15 +600,6 @@
               <select class="set-sel" id="set-lang"></select>
             </span>
           </div>
-          <!-- 顯示幣別:帳號上的 base_currency 偏好(同網頁設定 modal 那一個;策略組合的合計、投入資金幣別、總權益跟著換)。
-               沒登入、或 api 還沒回選項(base_currency_options)時整列不出;選項與值由 app.js 的 ccyPaint 畫 -->
-          <div class="set-row" id="set-ccy-row" hidden>
-            <label class="set-gl" for="set-ccy" data-i18n="set.ccy"></label>
-            <span class="set-selw">
-              <select class="set-sel" id="set-ccy"></select>
-            </span>
-          </div>
-          <p class="set-ccy-err" id="set-ccy-err" role="status" hidden></p>
           <!-- 主要市場(renderer/market.js;spec market-pref §5.5):本機值,登入著同步到帳號;沒登入也出(市場題可能在登入前答) -->
           <div class="set-row">
             <label class="set-gl" for="set-mkt" data-i18n="set.mkt"></label>
