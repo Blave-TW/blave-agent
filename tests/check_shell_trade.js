@@ -1179,7 +1179,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && /if \(failStop\) zv\.reason = null;/.test(head7) && /\|\| died \|\| failStop \|\| state === "halted"/.test(head7)
         && /\.main-head-desc\.fail \{ display: flex; align-items: flex-start; gap: var\(--space-8\); \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8")));
       const S7 = (() => { const raw = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
-      ok("#7 字串:兩語都有、帶「設定」這個出口、不提「部位」", S7.zh["cx.failStopped"] === "串接失敗，下單程式沒在跑。到「設定」處理。"
+      ok("#7 字串:兩語都有、帶「設定」這個出口、不提「部位」", S7.zh["cx.failStopped"] === "連接失敗，下單程式沒在跑。到「設定」處理。"
         && /Settings/.test(S7.en["cx.failStopped"]) && !/部位|Positions/.test(S7.zh["cx.failStopped"] + S7.en["cx.failStopped"]));
       TR.st = C0({ gated: false }); }
     { // 10-13 乾淨機模擬 發現 2:統一開通成功回到頁面、worker 剛起、帳戶讀取器還沒讀到它之後那一輪 → 中性句 tr.presBooting;TR_PRES_BOOT_MS 沒回報或 worker 失敗照舊 cx.failStopped
@@ -3212,7 +3212,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("A 統一 2 口在倉(這台電腦、Windows):狀態句 = 自動下單執行中 · 統一有 2 口在倉(0.1.60 去掉睡眠那半句);沒部位就只有前半句", two[0] === "running" && two[1] === "自動下單執行中 · 統一有 2 口在倉"
       && none[1] === "自動下單執行中" && noPos[1] === "自動下單執行中", J([two, none, noPos]));
     const fail = run("local", rep({ TXFJ6: { size: 1 } }, false));
-    ok("A 讀帳失敗前綴照接、清醒那段在最尾;Z(沒策略設金額)不接", /^串接失敗 · 自動下單執行中 · 統一有 1 口在倉$/.test(fail[1]) && run("local", rep({ TXFJ6: { size: 1 } }, true, {}))[1] === t_zh("tr.runningZ"), fail[1]);
+    ok("A 讀帳失敗前綴照接、清醒那段在最尾;Z(沒策略設金額)不接", /^連接失敗 · 自動下單執行中 · 統一有 1 口在倉$/.test(fail[1]) && run("local", rep({ TXFJ6: { size: 1 } }, true, {}))[1] === t_zh("tr.runningZ"), fail[1]);
     ok("A 雲端視角不接;Mac 不接", run("cloud", rep({ TXFJ6: { size: 2 } }))[1].indexOf("在倉") < 0
       && ((ctx.window.blave.platform = "darwin"), run("local", rep({ TXFJ6: { size: 2 } }))[1] === "自動下單執行中"));
     ctx.window.blave.platform = "win32"; vm.runInContext('LANG = "en"', ctx);
