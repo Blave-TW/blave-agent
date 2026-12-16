@@ -668,6 +668,87 @@ json.dump({"status": "running", "at": 1, "hash": cl._raw_hash_of("x1"), "pid": 1
 cl._resume_auto_backtest()
 check(rec("x1")["status"] == "failed" and rec("x1")["err"] == "EXIT", "8. a leftover running record: failed EXIT")
 
+# a run records its own child pid as soon as it exists (what the next listener needs to stop it)
+only()
+make("x3")
+flags("x3", sleep=4)
+cl._AUTO_BT_PREV["x3"] = cl._raw_hash_of("x3")
+th = threading.Thread(target=lambda: cl._auto_bt_cycle(0))
+th.start()
+seen = None
+for _ in range(100):
+    r = rec("x3") or {}
+    if r.get("status") == "running" and r.get("child"):
+        seen = r["child"]
+        break
+    time.sleep(0.05)
+check(seen and cl._auto_bt_child_alive("x3", seen) and "pid" not in (rec("x3") or {}),
+      "8. a running record names its child (alive, this strategy's file), not the listener")
+th.join()
+check(rec("x3") is None, "8. …and the run then finishes as usual")
+
+if os.name != "nt":
+    import subprocess  # noqa: E402
+
+    def gone(pid, proc=None):
+        for _ in range(50):
+            if proc is not None and proc.poll() is not None:
+                return True
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            time.sleep(0.1)
+        return False
+    # a previous listener died under its run: the child (own session, with a grandchild) keeps running
+    only()
+    make("o1")
+    flags("o1", mode="tree", sleep=60)
+    orphan = subprocess.Popen([sys.executable, os.path.join("strategies", "o1", "strategy.py")], cwd=WS,
+                              start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if os.path.exists(os.path.join(sdir("o1"), "gc.pid")):
+            break
+        time.sleep(0.05)
+    gc = int(open(os.path.join(sdir("o1"), "gc.pid")).read())
+    json.dump({"status": "running", "at": 1, "hash": cl._raw_hash_of("o1"), "child": orphan.pid},
+              open(os.path.join(sdir("o1"), cl.AUTO_BT_FILE), "w"))
+    cl._resume_auto_backtest()
+    check(gone(orphan.pid, orphan) and gone(gc), "8. restart: the orphaned run (and its grandchild) is stopped before anything starts")
+    check(rec("o1")["status"] == "failed" and rec("o1")["err"] == "EXIT" and "child" not in rec("o1"),
+          "8. …then the record is settled failed EXIT")
+    check(scan() is False and runs("o1") == ["tree"], "8. …and the watcher does not start it again (one run, never two)")
+    # the kill lands late (a loaded box, Windows taskkill): the stop waits until the run is really gone,
+    # so the backtest lock is free before this listener's watcher can start it
+    only()
+    make("o3")
+    flags("o3", sleep=60)
+    late = subprocess.Popen([sys.executable, os.path.join("strategies", "o3", "strategy.py")], cwd=WS,
+                            start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for _ in range(100):
+        if runs("o3"):
+            break
+        time.sleep(0.05)
+    real_kill = cl._kill_tree
+    cl._kill_tree = lambda pid: threading.Timer(1.0, real_kill, args=(pid,)).start()
+    try:
+        stopped = cl._auto_bt_stop_orphan("o3", late.pid)
+        dead_now = late.poll() is not None or not cl._auto_bt_child_alive("o3", late.pid)
+    finally:
+        cl._kill_tree = real_kill
+    check(stopped and dead_now, "8. the stop returns only once the orphan is gone (a kill that lands late is waited for)")
+    late.wait()
+    # a recorded pid that is now someone else's process is never killed
+    other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True)
+    only()
+    make("o2")
+    json.dump({"status": "running", "at": 1, "hash": cl._raw_hash_of("o2"), "child": other.pid},
+              open(os.path.join(sdir("o2"), cl.AUTO_BT_FILE), "w"))
+    cl._resume_auto_backtest()
+    check(other.poll() is None and rec("o2")["err"] == "EXIT", "8. a reused pid (not this strategy's run) is left alone; record still settled")
+    other.kill()
+    other.wait()
+
 # ── 9. the report ───────────────────────────────────────────────────────────
 only()
 make("p1")

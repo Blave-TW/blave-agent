@@ -10037,7 +10037,7 @@ class _RunCancelled(Exception):
     """_run_measured's `cancel` turned true: the child was killed and reaped, nothing to classify."""
 
 
-def _run_measured(name, argv, env, timeout, low=False, cancel=None):
+def _run_measured(name, argv, env, timeout, low=False, cancel=None, on_start=None):
     """subprocess.run(capture_output, timeout) plus the child's peak memory and wall time:
     (returncode or None on timeout — the child killed —, stdout, stderr, seconds, peak_mb).
     `low`: the child runs below normal priority (POSIX nice 10, Windows BELOW_NORMAL) so the
@@ -10045,7 +10045,8 @@ def _run_measured(name, argv, env, timeout, low=False, cancel=None):
     the whole tree (_kill_tree, as a restore's re-run): on Windows a venv's python is a launcher, and
     killing that alone leaves the interpreter running with the strategy's backtest lock.
     `cancel`: asked every AUTO_BT_YIELD_POLL_S; true → the child is killed and reaped and
-    _RunCancelled raised.
+    _RunCancelled raised. `on_start(pid)`: called once the child exists (the automatic re-backtest
+    records it, so a listener that dies under it leaves a pid the next one can stop).
     POSIX reaps with os.wait4, whose rusage carries that one child's own ru_maxrss — exact, no
     matter how short the run (sampling a 2-s poll would miss it). Windows reads the peak working
     set off the process handle. Meanwhile the current size is fed to the slots for the growth
@@ -10059,6 +10060,11 @@ def _run_measured(name, argv, env, timeout, low=False, cancel=None):
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         p = subprocess.Popen(argv, cwd=WORKSPACE, env=env, stdout=fo, stderr=fe, **_child_kw(**own))
         refresh_capacity.demote_oom(p.pid)
+        if on_start is not None:
+            try:
+                on_start(p.pid)
+            except Exception as e:
+                _log(f"run start hook failed: {type(e).__name__}")
         if low and hasattr(os, "setpriority"):
             try:
                 os.setpriority(os.PRIO_PROCESS, p.pid, 10)
@@ -10399,8 +10405,6 @@ def _auto_bt_write(name, status, h, prev=None, **kw):
         if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             doc[k] = v
     doc.update({k: v for k, v in kw.items() if v is not None})
-    if status == "running":
-        doc["pid"] = os.getpid()
     try:
         _write_json_atomic(_auto_bt_path(name), doc)
     except OSError as e:
@@ -10762,8 +10766,9 @@ def _auto_bt_run(name, h):
         return bool(stopped)
     sdir = os.path.join(WORKSPACE, "strategies", name)
     try:
-        rc, out, err, seconds, peak = _run_measured(name, [_workspace_python(), script], env,
-                                                    RESTORE_RERUN_TIMEOUT_S, low=True, cancel=cancel)
+        rc, out, err, seconds, peak = _run_measured(
+            name, [_workspace_python(), script], env, RESTORE_RERUN_TIMEOUT_S, low=True, cancel=cancel,
+            on_start=lambda pid: _auto_bt_write(name, "running", h, _auto_bt_read(name), child=pid))
     except _RunCancelled:
         return stopped.get("why", "YIELD"), None
     refresh_capacity.write_cost(sdir, peak, seconds if rc == 0 else None)
@@ -10915,9 +10920,35 @@ def _auto_bt_loop():
             _AUTO_BT_WAKE.clear()
 
 
+def _auto_bt_child_alive(name, pid):
+    """`pid` is still this strategy's automatic re-backtest (same identity rule as _rerun_pid_alive:
+    after a reboot or a long gap the pid may belong to anything — only its command line naming this
+    strategy's file decides a kill)."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    cmd = _pid_cmdline(pid).replace("\\", "/")
+    return f"strategies/{name}/strategy.py" in cmd
+
+
+def _auto_bt_stop_orphan(name, pid, wait_s=10):
+    """The run a previous listener started outlives it (its own session: a timeout and a turn's
+    yield died with that listener). Killed — tree and all — and waited for, so the backtest lock is
+    free before this listener's watcher can start the same strategy a second time."""
+    if not _auto_bt_child_alive(name, pid):
+        return False
+    _kill_tree(pid)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and _auto_bt_child_alive(name, pid):
+        time.sleep(0.1)
+    _log(f"auto re-backtest of {name}: stopped the run a previous listener left (pid {pid})")
+    return True
+
+
 def _resume_auto_backtest():
-    """At listener start: a `running` record was left by a process that is gone (its child died
-    with it) — settled as failed EXIT, as _resume_perf_refresh does (〔再跑一次〕 clears it)."""
+    """At listener start: a `running` record was left by a process that is gone. Its child (`child`,
+    recorded at spawn) may still be running — stopped first (_auto_bt_stop_orphan), never left to run
+    beside a new one — then the record is settled as failed EXIT, as _resume_perf_refresh does
+    (〔再跑一次〕 clears it)."""
     sdir = os.path.join(WORKSPACE, "strategies")
     try:
         names = sorted(os.listdir(sdir))
@@ -10928,6 +10959,11 @@ def _resume_auto_backtest():
             continue
         doc = _auto_bt_read(name)
         if doc and doc.get("status") == "running":
+            try:
+                _auto_bt_stop_orphan(name, doc.get("child"))
+            except Exception as e:
+                _log(f"auto re-backtest orphan of {name} not stopped: {type(e).__name__}")
+            doc.pop("child", None)
             _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT")
 
 
