@@ -3683,7 +3683,7 @@ msgid "priv.switch"
 msgstr "Send usage data"
 
 msgid "priv.lead"
-msgstr "Shows us where people get stuck. Once you sign in, it also decides whether to send reminder emails."
+msgstr "Shows us where people get stuck and which venues real-money trading uses. Once you sign in, it also decides whether to send reminder emails."
 
 msgid "priv.collect.h"
 msgstr "Collected"
@@ -3711,6 +3711,10 @@ msgstr "First backtest, trading started (paper or real), running in the cloud"
 # 首開 A/B 的分組(ab_first_reply);實驗收掉時跟事件一起拿
 msgid "priv.c.step.5"
 msgstr "On first open, which version of the start flow you got"
+
+# 0.2.3 live_venue (which venue real-money trading uses)
+msgid "priv.c.step.6"
+msgstr "Starting real-money trading: which exchange or futures broker, never the account or amounts"
 
 msgid "priv.c.strat.h"
 msgstr "Each strategy"
@@ -3795,6 +3799,10 @@ msgstr "What you pressed on a failed-turn notice, and whether the next turn work
 
 msgid "priv.c.stuck.11"
 msgstr "When an update fails: the kind of app location and error, never the path or message"
+
+# 0.2.3 trade_stopped (why local auto-trading stopped)
+msgid "priv.c.stuck.12"
+msgstr "When auto-trading stops: the kind of reason, paper or real money, and how long it ran"
 
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"

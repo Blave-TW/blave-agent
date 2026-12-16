@@ -3708,7 +3708,7 @@ msgid "priv.switch"
 msgstr "傳送使用資料"
 
 msgid "priv.lead"
-msgstr "用來找出大家卡在哪一步。登入後，也用來決定要不要寄提醒信。"
+msgstr "用來找出大家卡在哪一步、真錢接哪幾家。登入後，也用來決定要不要寄提醒信。"
 
 msgid "priv.collect.h"
 msgstr "會收"
@@ -3736,6 +3736,10 @@ msgstr "第一次回測、啟動下單（模擬或真錢）、上雲端運行"
 # 首開 A/B 的分組(ab_first_reply);實驗收掉時跟事件一起拿
 msgid "priv.c.step.5"
 msgstr "首次開啟時，記開始流程分到哪一版"
+
+# 0.2.3 live_venue(真錢啟動下單接哪一家);同一句塞進 step.4 會超過 25 字
+msgid "priv.c.step.6"
+msgstr "啟動真錢下單時，記接哪一家交易所或期貨商，不含帳戶、金額"
 
 msgid "priv.c.strat.h"
 msgstr "每支策略"
@@ -3820,6 +3824,10 @@ msgstr "回合失敗的提示上按了什麼、之後那一輪有沒有成功"
 
 msgid "priv.c.stuck.11"
 msgstr "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原文"
+
+# 0.2.3 trade_stopped(本機自動下單為什麼停;spec strategy-stop-reason-telemetry-2026-12-16 §4,Wei 定稿)
+msgid "priv.c.stuck.12"
+msgstr "自動下單停下來時，記原因類別、模擬或真錢、跑了多久"
 
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"

@@ -38,7 +38,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   await tick();
   t("…送出去的 props 只剩列舉那一格", JSON.stringify(sent[0].props) === '{"kind":"claude"}' && !JSON.stringify(sent[0]).includes("alpha"));
   t("first_backtest_done 只送一次(跨重開)", tm.track("first_backtest_done") === true && tm.track("first_backtest_done") === false && (await tick(), mk(dir).tm.track("first_backtest_done")) === false);
-  t("二十六個事件(0.1.9 +9 卡在哪一步、+heartbeat;0.1.10 更新提示只加 feature_used 的 name、不開新事件型別;0.1.12 +engine_setup / engine_opt_fail;0.1.13 +lib_pick / idea_sent;0.1.15 +detect_fail;0.1.18 +strat_created / strat_backtested / strat_deployed;0.1.28 +device_type;0.1.30 +reply_notif;0.1.35 +auth_fail / cli_auth;0.1.37 +key_verify;0.1.49 +lib_sort / lib_bindbuy;0.1.50 +lib_bindplan / lib_cardplan / lib_login_go;0.1.52 +data_card_shown / app_quit / app_crash / engine_fail / turn_fail_why;0.1.53 +lib_buy_result;0.1.54 +mkt_q / mkt_set;0.1.59 +auto_iter_done / auto_iter_rounds / answer_shown / answer_sent / answer_missed / answer_undo / lib_mkt / lib_use_mkt / wd_mkt;方案框週期 +plan_cycle_toggle;回合失敗卡 +fault_shown / fault_act / fault_again / fault_recover;0.1.66 +bt_flagged;首開 A/B +ab_first_reply;方案狀態橫幅 +pbn_shown / pbn_click / pbn_close;0.1.69 +ud_stale_shown / sfolder_agent;0.1.70 +ud_gate_shown、收集腳本 +ud_sc_card_shown / ud_sc_bad_shown / ud_sc_run / ud_xfer_blocked)、沒有自由文字型的屬性", Object.keys(EVENTS).length === 87 /* 0.2.3 自動重跑回測 +pick_auto_block／pick_auto_retry */ /* 0.2.0 團隊主機 +team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty */ /* 0.1.70 只差金鑰 +ud_key_saved */ /* 0.1.69 +ud_stale_shown、+sfolder_agent;0.1.70 +ud_gate_shown(資料頁 Blave 那一列的出口鈕曝光);0.1.70 收集腳本 +ud_sc_card_shown／ud_sc_bad_shown／ud_sc_run／ud_xfer_blocked */ && Object.values(EVENTS).every((s) => s === null || Object.values(s).every(Array.isArray)));
+  t("二十六個事件(0.1.9 +9 卡在哪一步、+heartbeat;0.1.10 更新提示只加 feature_used 的 name、不開新事件型別;0.1.12 +engine_setup / engine_opt_fail;0.1.13 +lib_pick / idea_sent;0.1.15 +detect_fail;0.1.18 +strat_created / strat_backtested / strat_deployed;0.1.28 +device_type;0.1.30 +reply_notif;0.1.35 +auth_fail / cli_auth;0.1.37 +key_verify;0.1.49 +lib_sort / lib_bindbuy;0.1.50 +lib_bindplan / lib_cardplan / lib_login_go;0.1.52 +data_card_shown / app_quit / app_crash / engine_fail / turn_fail_why;0.1.53 +lib_buy_result;0.1.54 +mkt_q / mkt_set;0.1.59 +auto_iter_done / auto_iter_rounds / answer_shown / answer_sent / answer_missed / answer_undo / lib_mkt / lib_use_mkt / wd_mkt;方案框週期 +plan_cycle_toggle;回合失敗卡 +fault_shown / fault_act / fault_again / fault_recover;0.1.66 +bt_flagged;首開 A/B +ab_first_reply;方案狀態橫幅 +pbn_shown / pbn_click / pbn_close;0.1.69 +ud_stale_shown / sfolder_agent;0.1.70 +ud_gate_shown、收集腳本 +ud_sc_card_shown / ud_sc_bad_shown / ud_sc_run / ud_xfer_blocked)、沒有自由文字型的屬性", Object.keys(EVENTS).length === 89 /* 0.2.3 +live_venue、+trade_stopped */ /* 0.2.3 自動重跑回測 +pick_auto_block／pick_auto_retry */ /* 0.2.0 團隊主機 +team_action／team_join_confirmed／team_member_removed／team_ai_payer_empty */ /* 0.1.70 只差金鑰 +ud_key_saved */ /* 0.1.69 +ud_stale_shown、+sfolder_agent;0.1.70 +ud_gate_shown(資料頁 Blave 那一列的出口鈕曝光);0.1.70 收集腳本 +ud_sc_card_shown／ud_sc_bad_shown／ud_sc_run／ud_xfer_blocked */ && Object.values(EVENTS).every((s) => s === null || Object.values(s).every(Array.isArray)));
 
   t("0.1.71 金鑰搬進資料頁:ud_key_saved 的 from 六個值(新增金鑰／缺金鑰列／修改／腳本／策略頁／送上雲端);詳情缺金鑰 ud_sc_bad_shown why 多 nokey",
     JSON.stringify(EVENTS.ud_key_saved) === JSON.stringify({ from: ["page", "miss", "edit", "script", "strat", "handoff"] }) && EVENTS.ud_sc_bad_shown.why.includes("nokey"));
@@ -946,6 +946,232 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     const apiAb = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
     if (!fs.existsSync(apiAb)) console.log("SKIP  api 端 ab_first_reply 比對(需要 monorepo 版面)");
     else t("api 的 ab_first_reply = 外殼這份(g: a／b、once)——api 要比外殼先上", /"ab_first_reply": \{"props": \{"g": \("a", "b"\)\}, "once": True\}/.test(fs.readFileSync(apiAb, "utf8"))); }
+  // ── live_venue(0.2.3;spec desktop-live-venue-telemetry-2026-12-15):〔啟動下單〕送出成功時,真錢接的是哪一家 ──
+  { const { liveVenues } = require("../shell/telemetry.js"), J = JSON.stringify, SH = path.join(__dirname, "..", "shell");
+    const mainLv = fs.readFileSync(path.join(SH, "main.js"), "utf8"), tmLv = fs.readFileSync(path.join(SH, "telemetry.js"), "utf8");
+    const venueReady = new Function(mainLv.match(/^const venueReady = [^\n]*;/m)[0] + " return venueReady;")();
+    const RD = { credentials: true, pair: true, order: true, account: true }, ADDED = { credentials: true, pair: true, order: false, account: false };
+    const LV = (r) => J(liveVenues(r, venueReady));
+    t("live_venue:一個屬性 v、十二個值(八家加密、三家台灣券商、other)、名字與值 ≤16、進 DAILY(每值每天一則)、不在 FROM_RENDERER、不是 once",
+      J(EVENTS.live_venue) === J({ v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] })
+      && "live_venue".length <= 16 && EVENTS.live_venue.v.every((v) => v.length <= 16) && /const DAILY = \[[^\]]*"live_venue"/.test(tmLv)
+      && !/const DAILY_ONE = \[[^\]]*"live_venue"/.test(tmLv) && !FROM_RENDERER.includes("live_venue") && !/const ONCE = \[[^\]]*"live_venue"/.test(tmLv));
+    t("liveVenues 單帳戶(沒有 trade_accounts):只算 venues 四格都在的", LV({ venues: { okx: RD, bybit: Object.assign({}, RD, { order: false }) } }) === '["okx"]');
+    t("liveVenues:模擬不送、表外代號送 other(原字串不出門)", LV({ venues: { paper: RD, okx: RD, myexch: RD } }) === '["okx","other"]');
+    t("liveVenues 多帳戶:binance 加 okx__a2(bound)→ binance、okx;okx__a2 原字串不出門",
+      LV({ venues: { binance: RD, okx__a2: ADDED }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] }) === '["binance","okx"]');
+    t("liveVenues:原本那個帳戶在 trade_accounts 寫 bound 也不算,只照 venues 四格(bybit 沒就緒 → 不送)",
+      LV({ venues: { binance: RD, bybit: ADDED }, trade_accounts: [{ id: "bybit", venue: "bybit", bound: true }, { id: "binance", venue: "binance", bound: true }] }) === '["binance"]');
+    t("liveVenues 只剩後加帳戶(trade_started 的 ids 是空的那種機器):okx__a2 照樣送 okx",
+      LV({ venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === '["okx"]');
+    t("liveVenues:後加帳戶 bound 不是 true 不送;同一家兩個帳戶只算一次;後加帳戶的 venue 表外 → other",
+      LV({ venues: { okx: RD }, trade_accounts: [{ id: "bybit__a3", venue: "bybit", bound: false }, { id: "gateio__a2", venue: "gateio" }, { id: "okx__a2", venue: "okx", bound: true }, { id: "foo__a2", venue: "foo", bound: true }] }) === '["okx","other"]');
+    t("liveVenues:壞的 report 不炸、回空", [null, undefined, "x", {}, { venues: null, trade_accounts: "x" }, { trade_accounts: [null, { id: 3, bound: true }] }].every((r) => LV(r) === "[]"));
+    { const py = fs.readFileSync(path.join(__dirname, "..", "runtime", "venue_traits.py"), "utf8").match(/def venue_of[\s\S]*?re\.match\(r"([^"]+)"/), js = tmLv.match(/^const ACCOUNT_RE = \/([^\n]+)\/;$/m);
+      t("ACCOUNT_RE 跟 runtime/venue_traits.venue_of 的 regex 逐字相同", !!py && !!js && py[1] === js[1], J([py && py[1], js && js[1]])); }
+    // 送出點:把 main.js trade-send 裡那段 .then 回呼原文切出來跑(換掉狀態檔、track 與周邊步驟)
+    const i0 = mainLv.indexOf('if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {');
+    const b0 = mainLv.indexOf("{", mainLv.indexOf("then((r) =>", i0)) + 1, b1 = mainLv.indexOf("\n    }).catch(() => {});", b0);
+    const runAll = (r, report, intent = "start:catch:catch", cmd = "resume") => { const got = [];
+      new Function("r", "_tradeHost", "venueReady", "tm", "uiPrefsPatch", "startStep", "autostartAuto", "intent", "cmd", "require", mainLv.slice(b0, b1))(
+        r, { status: () => ({ report }) }, venueReady, () => ({ track: (e, p) => got.push(e + (p && p.v ? ":" + p.v : "")) }), () => {}, () => {}, () => {}, intent, cmd,
+        (m) => (m === "./telemetry" ? require("../shell/telemetry.js") : null));
+      return got; };
+    const run = (...a) => runAll(...a).filter((e) => e !== "trade_started").join();
+    const multi = { venues: { binance: RD, paper: RD }, trade_accounts: [{ id: "binance", venue: "binance", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] };
+    t("送出點:啟動送出成功 → 每家一則(binance、okx__a2 → okx),模擬不送", i0 > 0 && b1 > b0 && run({ ok: true }, multi) === "live_venue:binance,live_venue:okx");
+    t("送出點:只剩後加帳戶也送(不包在 trade_started 的 ids.length 裡)", run({ ok: true }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }) === "live_venue:okx");
+    t("送出點:被帳戶確認擋下(result = held: …)時 trade_started 與 live_venue 都不記;result 是別的字照記",
+      runAll({ ok: true, result: "held: binance awaits book_account_confirm" }, multi).length === 0 && runAll({ ok: true, result: "held: okx awaits book_account_confirm" }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }).length === 0
+      && runAll({ ok: true, result: "resumed" }, multi).join() === "trade_started,live_venue:binance,live_venue:okx" && runAll({ ok: true, result: "not held: x" }, multi).length === 3);
+    t("送出點:指令沒成功、只有模擬都不送", run({ ok: false }, multi) === "" && run(null, multi) === "" && run({ ok: true }, { venues: { paper: RD } }) === "");
+    t("送出點:「解除暫停」(intent=release)與其他指令走不到這段;main.js 全檔只有這一處送 live_venue",
+      mainLv.slice(i0 - 200, i0).indexOf("// 「解除暫停」") >= 0 && (mainLv.match(/"live_venue"/g) || []).length === 1);
+    // 同日同值不重送、值不在列舉不送、開關關著不送
+    const lv = mk(fs.mkdtempSync(path.join(TMP_ROOT, "lv-")));
+    const acc = [lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "bybit" }),
+      lv.tm.track("live_venue", { v: "paper" }), lv.tm.track("live_venue", { v: "okx__a2" }), lv.tm.track("live_venue", { v: "OKX" }), lv.tm.track("live_venue")];
+    await tick();
+    t("live_venue 同日同值只送一則、不同值各一則;paper、okx__a2、大小寫不同、沒帶值都不送",
+      J(acc) === "[true,false,true,false,false,false,false]" && J(lv.sent.filter((b) => b.event === "live_venue").map((b) => b.props)) === '[{"v":"okx"},{"v":"bybit"}]');
+    lv.tm.setEnabled(false); await tick();
+    t("使用資料開關關著:live_venue 不送", lv.tm.track("live_venue", { v: "bingx" }) === false);
+    const apiLv = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
+    if (!fs.existsSync(apiLv)) console.log("SKIP  api 端 live_venue 比對(需要 monorepo 版面)");
+    else { const m = fs.readFileSync(apiLv, "utf8").match(/"live_venue": \{"props": \{"v": \(([^()]*)\)\}, "once": (True|False)\}/);
+      t("api 的 live_venue = 外殼這份(v 十二個值逐序、不是 once)——api 要比外殼先上", !!m && J([...m[1].matchAll(/"([^"]+)"/g)].map((x) => x[1])) === J(EVENTS.live_venue.v) && m[2] === "False", m && m[0]); } }
+  // ── trade_stopped(0.2.3;spec strategy-stop-reason-telemetry-2026-12-16 §7.1):本機自動下單為什麼停 ──
+  { const TS = require("../shell/telemetry.js"), J = JSON.stringify, SH = path.join(__dirname, "..", "shell");
+    const mainTs = fs.readFileSync(path.join(SH, "main.js"), "utf8"), tmTs = fs.readFileSync(path.join(SH, "telemetry.js"), "utf8"), dmTs = fs.readFileSync(path.join(SH, "daemon.js"), "utf8");
+    const venueReady = new Function(mainTs.match(/^const venueReady = [^\n]*;/m)[0] + " return venueReady;")();
+    const WHYS = ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_other", "proc_died", "os_end", "killed", "other"];
+    const KINDS = ["paper", "real"], DURS = ["lt1h", "1_24h", "1_7d", "7_30d", "gt30d"];
+    t("trade_stopped:why 十五個值逐序、kind 兩個、dur 五個;值 ≤16 字不含 ':';不在 DAILY／ONCE／FROM_RENDERER(一次停止只送一次靠記號)",
+      J(EVENTS.trade_stopped) === J({ why: WHYS, kind: KINDS, dur: DURS }) && [...WHYS, ...KINDS, ...DURS].every((v) => v.length <= 16 && v.indexOf(":") < 0)
+      && !/const DAILY = \[[^\]]*"trade_stopped"/.test(tmTs) && !/const ONCE = \[[^\]]*"trade_stopped"/.test(tmTs) && !FROM_RENDERER.includes("trade_stopped"));
+    { const lt = mk(fs.mkdtempSync(path.join(TMP_ROOT, "ts-")));
+      const a = [lt.tm.track("trade_stopped", { why: "quit", kind: "paper", dur: "lt1h" }), lt.tm.track("trade_stopped", { why: "quit", kind: "paper", dur: "lt1h" }),
+        lt.tm.track("trade_stopped", { why: "quit", kind: "paper" }), lt.tm.track("trade_stopped", { why: "crash", kind: "paper", dur: "lt1h" }), lt.tm.track("trade_stopped", { why: "quit", kind: "okx", dur: "lt1h" })];
+      await tick();
+      t("trade_stopped 經 track:三格都對才送、不做每日去重(記號管一次停止一則);送出的 props 只有三格",
+        J(a) === "[true,true,false,false,false]" && J(lt.sent.filter((b) => b.event === "trade_stopped").map((b) => b.props)) === J([{ why: "quit", kind: "paper", dur: "lt1h" }, { why: "quit", kind: "paper", dur: "lt1h" }])); }
+    // 狀態機:假時鐘、假檔、假 track
+    const RD = { credentials: true, pair: true, order: true, account: true }, ADDED = { credentials: true, pair: true, order: false, account: false };
+    const T0 = 1800000000000, SPAWN = T0 - 1000, DS = Math.floor(SPAWN / 1000);
+    const rig = (o = {}) => { let clock = o.t0 || T0, file = o.file === undefined ? null : o.file, cmd = null, on = o.enabled !== false, writes = 0; const sent = [];
+      const ts = TS.createTradeStop({ now: () => clock, read: () => file, write: (m) => { writes++; file = m; }, lastCmd: () => cmd, ready: venueReady,
+        track: (p, done) => { if (!on) return false; sent.push(p); setTimeout(() => done({ status: 200 }), 0); return true; } });
+      return { ts, sent, adv: (ms) => { clock += ms; }, now: () => clock, cmd: (c, ago) => { cmd = { cmd: c, at: clock - ago }; }, file: () => file, on: (v) => { on = v; }, writes: () => writes }; };
+    const daemonOf = (o = {}) => ({ started_at: o.ds === undefined ? DS : o.ds, reconciler: Object.assign({ running: true, wanted: true }, o.rc || {}) });
+    const liveSt = (o = {}) => ({ running: true, startedAt: o.spawn || SPAWN, report: Object.assign({ venues: o.venues || { paper: RD }, daemon: daemonOf(o), halt: { halted: false } }, o.extra || {}) });
+    const haltSt = (h) => ({ running: true, startedAt: SPAWN, report: { venues: { paper: RD }, daemon: daemonOf(), halt: Object.assign({ halted: true, at: 1, reason: "r" }, h) } });
+    const procSt = (rc) => ({ running: true, startedAt: SPAWN, report: { venues: { paper: RD }, daemon: daemonOf({ rc: Object.assign({ running: false }, rc) }) } });
+    const downSt = () => ({ running: false, startedAt: SPAWN, report: null });
+    const unkSt = () => ({ running: true, startedAt: SPAWN, report: { error: "KeyError", daemon: daemonOf() } });
+    const started = (o) => { const r = rig(o); r.ts.boot(false); r.ts.tick(liveSt(), true); return r; };
+    // HALT 停止:第一輪看到、下一輪(5 秒後)才定類送出
+    const haltWhy = (h, cmd, ago) => { const r = started(); if (cmd) r.cmd(cmd, ago); r.adv(1000); const a = r.ts.tick(haltSt(h), false); r.adv(5000); r.ts.tick(haltSt(h), false);
+      return a === null && r.sent.length === 1 ? r.sent[0].why : "x" + J(r.sent); };
+    t("user_pause:source web+10 秒前送過 halt;沒送指令+source user(對話叫 agent 停);沒送指令+source web",
+      haltWhy({ source: "web" }, "halt", 10000) === "user_pause" && haltWhy({ source: "user" }) === "user_pause" && haltWhy({ source: "web" }) === "user_pause");
+    t("user_close:10 秒前送過 close_all 而第一輪 closing:false(P1-1 競態);沒送指令+closing:true;source flatten",
+      haltWhy({ source: "web", closing: false }, "close_all", 10000) === "user_close" && haltWhy({ source: "web", closing: true }) === "user_close" && haltWhy({ source: "flatten" }) === "user_close");
+    t("user_unbind:送過 close_then_unbind(HALT 帶 closing:true)、credentials_remove、credentials",
+      haltWhy({ source: "web", closing: true }, "close_then_unbind", 10000) === "user_unbind" && haltWhy({ source: "web" }, "credentials_remove", 3000) === "user_unbind" && haltWhy({ source: "web" }, "credentials", 3000) === "user_unbind");
+    t("指令過期:61 秒前送過 close_all、source web、沒有 closing → user_pause;剛好 60 秒還算", haltWhy({ source: "web" }, "close_all", 61000 - 6000) === "user_pause" && haltWhy({ source: "web" }, "close_all", 60000 - 6000) === "user_close");
+    t("halt_recon／halt_ledger／halt_exec／halt_hang／halt_close:沒送指令、source 照字面",
+      J(["reconciler", "portfolio", "execute", "hang_watch", "close_symbol"].map((src) => haltWhy({ source: src }))) === J(["halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close"]));
+    t("自動來源不看指令(R1):10 秒前送過 credentials+source reconciler → halt_recon;10 秒前送過 halt+source execute → halt_exec",
+      haltWhy({ source: "reconciler" }, "credentials", 10000) === "halt_recon" && haltWhy({ source: "execute" }, "halt", 10000) === "halt_exec");
+    t("halt_other:source my_strategy、source 缺、source 不是字串;有指令時 source 缺照指令", haltWhy({ source: "my_strategy" }) === "halt_other" && haltWhy({}) === "halt_other"
+      && haltWhy({ source: 42 }) === "halt_other" && haltWhy({}, "halt", 2000) === "user_pause" && haltWhy({ source: "my_strategy" }, "halt", 2000) === "halt_other");
+    { const r = started(); r.adv(1000); const a = r.ts.tick(haltSt({ source: "web" }), false), n1 = r.sent.length; r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false); const n2 = r.sent.length;
+      for (let i = 0; i < 10; i++) { r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false); }
+      t("HALT 多等一輪:第一輪不送、下一輪送;同一個 HALT 再十輪也只有一則;送完記號清掉", a === null && n1 === 0 && n2 === 1 && r.sent.length === 1 && r.file() === null); }
+    { const r = started(); r.adv(1000); r.ts.tick(downSt(), false); r.adv(5000); r.ts.tick(procSt({ wanted: false }), false);
+      for (let i = 0; i < 21; i++) { r.adv(5000); r.ts.tick(procSt({ wanted: false }), false); }
+      const before = r.sent.length; r.adv(5000); r.ts.tick(procSt({ wanted: false }), false); r.adv(5000); r.ts.tick(procSt({ wanted: false }), false);
+      t("proc_died 鎖類:常駐程式不在 → 5 秒後重生、對帳器 running:false wanted:false → 滿 120 秒才送一則", before === 0 && J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt(), false); r.adv(60000); r.ts.tick(haltSt({ source: "web" }), false); r.cmd("halt", 1000);
+      r.adv(55000); r.ts.tick(haltSt({ source: "web" }), false); const early = r.sent.length; r.adv(6000); r.ts.tick(haltSt({ source: "web" }), false);
+      t("proc_died 後出現 HALT:第一輪 off:proc、60 秒時多了 source web 的 HALT → 滿 120 秒送 proc_died,不是 user_pause", early === 0 && J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(), m0 = J(r.file()); r.adv(1000); r.ts.tick(procSt(), false); r.adv(30000); r.ts.tick(procSt(), false); r.adv(5000); r.ts.tick(liveSt(), true);
+      r.adv(200000); r.ts.tick(liveSt(), true);
+      t("自己回來不算:live → off:proc 30 秒 → live,一則都不送、記號還在、startedAt 不變", r.sent.length === 0 && r.file() && r.file().startedAt === JSON.parse(m0).startedAt && !r.file().boot); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt(), false); r.adv(30000); r.ts.tick(liveSt(), true); r.adv(70000); r.ts.tick(procSt(), false);
+      r.adv(60000); r.ts.tick(procSt(), false); const mid = r.sent.length; r.adv(61000); r.ts.tick(procSt(), false);
+      t("回到 live 就重算 120 秒:第二次 off:proc 從頭等,不接著第一次的時間", mid === 0 && J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(haltSt({ source: "web" }), false, true); r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false, true); r.adv(200000); r.ts.tick(procSt(), false, true);
+      t("收工中(busy)tick 不判、不送、記號留給結束那一步", r.sent.length === 0 && !!r.file() && !r.file().boot); }
+    { const st = liveSt({ extra: { reconciler: { alive: true, outage: { long: true } } } });
+      t("讀不到券商帳戶(tradeLive 為真、outage.long):live,不送", TS.runState(st, true) === "live" && (() => { const r = started(); r.adv(600000); r.ts.tick(st, true); return r.sent.length === 0; })()); }
+    { const r = started(); r.adv(5000); r.ts.tick(unkSt(), false); r.adv(300000); r.ts.tick(unkSt(), false); r.adv(5000); r.ts.tick(liveSt(), true);
+      t("unknown 不算:live → 報告 build 失敗(五分鐘)→ live,不送、記號在", r.sent.length === 0 && !!r.file() && TS.runState(unkSt(), false) === "unknown" && TS.runState(null, false) === "unknown"); }
+    { const q = started(); q.adv(3600000); const p = q.ts.quit(liveSt(), true, "quit"); q.adv(5000); const busy = q.ts.tick(haltSt({ source: "web" }), false, true);
+      const u = started(); u.adv(1000); u.ts.quit(liveSt(), true, "update");
+      t("quit／update:兩個確認點各一則(dur 照跑了多久);收工中 tick 不判、之後也不再多送",
+        p instanceof Promise && busy === null && J(q.sent) === J([{ why: "quit", kind: "paper", dur: "1_24h" }]) && q.file() === null && J(u.sent.map((x) => x.why)) === '["update"]' && u.file() === null); }
+    { const a = started(); a.cmd("halt", 500); a.adv(1000); a.ts.quit(haltSt({ source: "web" }), false, null);
+      const b = started(); b.adv(1000); b.ts.tick(procSt({ wanted: false }), false); b.adv(30000); b.ts.quit(procSt({ wanted: false }), false, null);
+      const b2 = rig({ file: b.file() });
+      t("結束時當場判:HALT 剛掛、輪詢還沒處理就結束 → 照 HALT 定類;off:proc 第 30 秒、沒跳確認框 → proc_died;記號清掉、下次啟動不補報",
+        J(a.sent.map((x) => x.why)) === '["user_pause"]' && a.file() === null && J(b.sent.map((x) => x.why)) === '["proc_died"]' && b.file() === null && b2.ts.boot(true) === false); }
+    { const st = haltSt({ source: "web", closing: true }); st.report.daemon.reconciler = { running: false, wanted: false };
+      const r = started(); r.cmd("close_then_unbind", 10000); r.adv(1000); r.ts.tick(st, false); r.adv(5000); r.ts.tick(st, false);
+      t("HALT 先判:source web、closing:true、10 秒前送過 close_then_unbind,同時對帳器 running／wanted 都是 false → runState 是 off:halt、送 user_unbind",
+        TS.runState(st, false) === "off:halt" && J(r.sent.map((x) => x.why)) === '["user_unbind"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt({ wanted: false }), false); r.adv(30000); r.ts.quit(haltSt({ source: "web" }), false, null);
+      t("結束時的判類順序:確認框 > 第一輪鎖住的大類 > 當下的 HALT > other;鎖了 off:proc 之後結束前才冒出 HALT → 仍是 proc_died", J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(haltSt({ source: "web" }), false); r.adv(5000); r.ts.tick(liveSt(), true); r.adv(600000); r.ts.tick(liveSt(), true);
+      t("HALT 在下一輪之前就解除:不送、記號留著(當沒停過)", r.sent.length === 0 && !!r.file() && !r.file().boot); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt({ wanted: true }), false); r.adv(30000); r.ts.quit(procSt({ wanted: true }), false, "quit");
+      t("結束確認優先(R5):第一輪鎖了 off:proc、對帳器 wanted:true,跳了確認框、按結束 → quit", J(r.sent.map((x) => x.why)) === '["quit"]'); }
+    { const r = started({ enabled: false }); r.adv(1000); r.ts.quit(liveSt(), true, "quit"); const f = r.file();
+      const r2 = rig({ file: f }); const owed = r2.ts.boot(true); r2.on(true); r2.adv(600000); r2.ts.bootDue();
+      t("開關關著結束(R2):下單中結束 → 不送、記號照清;重開 → 沒有記號,打開開關、過 10 分鐘也一則都沒有", r.sent.length === 0 && f === null && owed === false && r2.sent.length === 0); }
+    { const mk2 = (unclean) => { const f = { kind: "real", startedAt: T0 - 3 * 86400000, seenAt: T0 - 86400000 }; const r = rig({ file: f }); const owed = r.ts.boot(unclean); const n0 = r.sent.length, fb = r.file().boot;
+        r.adv(600000); r.ts.bootDue(); return { owed, n0, fb, sent: r.sent, file: r.file() }; };
+      const k = mk2(true), e = mk2(false);
+      t("os_end／killed:啟動時記號在 → sessionBoot 留下的值 true 記 killed、false 記 os_end;啟動當下不送,10 分鐘那一刻才送;dur = seenAt − startedAt",
+        k.owed === true && k.n0 === 0 && k.fb === "killed" && J(k.sent) === J([{ why: "killed", kind: "real", dur: "1_7d" }]) && k.file === null
+        && e.fb === "os_end" && J(e.sent.map((x) => x.why)) === '["os_end"]' && e.file === null && TS.STOP_BOOT_MS === 600000); }
+    { const sb = mainTs.slice(mainTs.indexOf("function sessionBoot() {"), mainTs.indexOf("\n}\n", mainTs.indexOf("function sessionBoot() {")));
+      t("sessionOpen 全檔只叫一次(sessionBoot 那次),它的回傳值交給 tradeStop().boot;補報用主行程自己的 setTimeout(STOP_BOOT_MS),不掛心跳回呼(R3／S2)",
+        (mainTs.match(/sessionOpen\(/g) || []).length === 1 && /const unclean = require\("\.\/telemetry"\)\.sessionOpen\(sessionFile\(\)\);/.test(sb) && /tradeStop\(\)\.boot\(unclean\)/.test(sb)
+        && /setTimeout\(\(\) => startStep\("trade stop boot", \(\) => tradeStop\(\)\.bootDue\(\)\), require\("\.\/telemetry"\)\.STOP_BOOT_MS\)/.test(sb) && !/heartbeat:[^\n]*bootDue/.test(mainTs)); }
+    { const r = rig({ file: { kind: "paper", startedAt: T0 - 7200000, seenAt: T0 - 60000 } }); r.ts.boot(true); r.adv(180000); r.ts.quit(liveSt(), true, "quit"); const kept = J(r.file());
+      const r2 = rig({ file: r.file() }); r2.ts.boot(false); const fb = r2.file().boot; r2.adv(600000); r2.ts.bootDue();
+      t("補報遇到結束(R3):判成 killed 後 3 分鐘正常結束 → 結束時不送、不改類;第二次啟動 10 分鐘後送 killed 一則(不是 other／os_end)",
+        r.sent.length === 0 && JSON.parse(kept).boot === "killed" && fb === "killed" && J(r2.sent.map((x) => x.why)) === '["killed"]' && r2.file() === null); }
+    { const r = rig({ file: { kind: "paper", startedAt: T0 - 7200000, seenAt: T0 - 60000 }, enabled: false }); r.ts.boot(true); r.adv(600000); r.ts.bootDue(); r.on(true); r.adv(600000); r.ts.bootDue();
+      t("補報遇到開關關著(R3):到 10 分鐘時關著 → 清掉、之後打開也一則都沒有", r.sent.length === 0 && r.file() === null); }
+    { const r = rig({ file: { kind: "real", startedAt: T0 - 7200000, seenAt: T0 - 60000 } }); r.ts.boot(true); r.adv(180000); r.ts.tick(liveSt({ spawn: T0 + 170000, ds: Math.floor((T0 + 170000) / 1000) }), true);
+      t("補報讓位:啟動後 3 分鐘又確認在跑(這一場的報告)→ 先送舊的那則,再寫新記號", J(r.sent.map((x) => x.why)) === '["killed"]' && r.file() && !r.file().boot && r.file().startedAt === r.now()); }
+    { const sec = 1800000123, ok = rig(); ok.ts.boot(false); ok.ts.tick(liveSt({ spawn: sec * 1000 + 900, ds: sec }), true);
+      const no = rig(); no.ts.boot(false); no.ts.tick(liveSt({ spawn: sec * 1000 + 900, ds: sec - 1 }), true);
+      t("這一場的取整(S1):外殼 startedAt 是某秒的 .900、報告 started_at 是同一秒 → 算這一場的;報告是前一秒的不算", !!ok.file() && no.file() === null); }
+    { const r = rig(); r.ts.boot(false); const old = liveSt({ ds: DS - 120 });
+      for (let i = 0; i < 4; i++) { r.ts.tick(old, true); r.adv(5000); }
+      r.ts.tick(procSt(), false); r.adv(130000); r.ts.tick(procSt(), false);
+      t("假記號(R4):連續四輪都讀到上一場的舊報告(tradeLive 為真)→ 不寫記號;之後變 off:proc 也不送", r.file() === null && r.sent.length === 0 && r.writes() === 0); }
+    { const r = rig(); r.ts.tick(liveSt(), true);
+      t("還沒 boot(沒拿到單一實例鎖的那份)不判、不寫", r.file() === null && r.writes() === 0); }
+    { const r = started(); r.adv(1000); r.ts.quit(unkSt(), false, null);
+      t("other:成立了但沒有任何已知訊號(記號在、狀態 unknown、沒跳確認框);stopWhy 沒有大類也是 other",
+        J(r.sent.map((x) => x.why)) === '["other"]' && TS.stopWhy({ halt: null, lastCmd: null, nowMs: 0, first: undefined }) === "other"); }
+    { const r = started({ enabled: false }); r.adv(1000); r.ts.tick(haltSt({ source: "web" }), false); r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false); r.on(true);
+      r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false); r.adv(600000); r.ts.bootDue();
+      t("開關關著:停止發生時 enabled:false → 不送、記號照清、打開後不補", r.sent.length === 0 && r.file() === null); }
+    const H = 3600000, D = 24 * H;
+    t("dur:59 分 59 秒 lt1h、1 小時 1_24h、24 小時 1_7d、7 天 7_30d、30 天 gt30d;負值、NaN 是 lt1h",
+      J([H - 1000, H, D - 1, D, 7 * D - 1, 7 * D, 30 * D - 1, 30 * D, -5000, NaN].map(TS.durBucket)) === J(["lt1h", "1_24h", "1_24h", "1_7d", "1_7d", "7_30d", "7_30d", "gt30d", "lt1h", "lt1h"]));
+    { const st = liveSt({ venues: { paper: RD, okx__a2: ADDED }, extra: { trade_accounts: [{ id: "paper", venue: "paper", bound: true }, { id: "okx__a2", venue: "okx", bound: true }] } });
+      const r = rig(); r.ts.boot(false); r.ts.tick(st, true); const k0 = r.file().kind;
+      const r2 = started(); const w0 = r2.writes(); r2.adv(5000); r2.ts.tick(liveSt(), true); const w1 = r2.writes(); r2.ts.tick(st, true); const k1 = r2.file().kind; r2.adv(600000); r2.ts.tick(st, true);
+      t("kind:主帳戶模擬+後加真實帳戶 okx__a2 bound:true → real;在跑中途 kind 變了就改記號;沒變只每 10 分鐘寫一次 seenAt",
+        k0 === "real" && w1 === w0 && k1 === "real" && r2.writes() === w0 + 2 && r2.file().seenAt === r2.now()); }
+    t("記號壞掉(形狀不對、boot 值不認得)當沒有", [{ kind: "x", startedAt: 1, seenAt: 1 }, { kind: "paper", startedAt: "1", seenAt: 1 }, { kind: "paper", startedAt: 1, seenAt: 1, boot: "other" }, "x", 3]
+      .every((f) => { const r = rig({ file: f }); return r.ts.boot(true) === false && r.sent.length === 0; }));
+    // 外殼送的指令:daemon.js send() 寫出指令檔之後才記,只記名字與時間
+    { const { createDaemonHost } = require("../shell/daemon.js"), { EventEmitter } = require("events");
+      const B = fs.mkdtempSync(path.join(TMP_ROOT, "ts-d-")), W = path.join(B, "workspace"); fs.mkdirSync(path.join(W, "state"), { recursive: true });
+      const host = createDaemonHost({ python: "python3", script: "/nonexistent", base: B, workspace: W, env: {}, spawnFn: () => { const c = new EventEmitter(); c.stdin = new EventEmitter(); c.stdin.write = () => true; c.stdin.end = () => {}; c.stderr = new EventEmitter(); c.kill = () => true; return c; } });
+      const r0 = await host.send("close_all"), l0 = host.lastCmd();
+      const r1 = await host.send("halt", { reason: "menu bar" }), l1 = host.lastCmd();
+      const r2 = await host.send("halt", { reason: "x".repeat(300) }), l2 = host.lastCmd();
+      const r3 = await host.send("amounts", {}), l3 = host.lastCmd();
+      t("沒寫出去的指令不記(R1):daemon 沒在跑時 close_all 回 DAEMON_DOWN、參數不對回 BAD_ARGS → lastCmd 不動;halt 照寫(排進佇列)才記,只有 cmd 與 at",
+        r0.error === "DAEMON_DOWN" && l0 === null && r1.ok === true && J(Object.keys(l1)) === '["cmd","at"]' && l1.cmd === "halt" && r2.error === "BAD_ARGS" && l2 === l1 && l3 === l1 && typeof host.status().startedAt === "number");
+      host.start(); const sa = host.status().startedAt;
+      const r4 = await host.send("credentials", { env: { PAPER_API_KEY: "paper", PAPER_SECRET_KEY: "paper" } }, { timeoutMs: 50 }), l4 = host.lastCmd();
+      t("daemon 在跑時寫出去的 credentials 也記(逾時撤回不影響);lastCmd 只有 cmd 與 at、不帶參數;status().startedAt = 這次起常駐程式的時間",
+        r4.error === "TIMEOUT" && l4 !== l1 && l4.cmd === "credentials" && J(Object.keys(l4)) === '["cmd","at"]' && !J(l4).includes("paper") && sa > 0 && sa <= Date.now() && sa >= l1.at);
+      const i0 = dmTs.indexOf("id = writeCommand(cmd, args, live); }"), i1 = dmTs.indexOf("if (STOP_CMDS.has(cmd)) lastCmd = { cmd, at: Date.now() };");
+      t("daemon.js:lastCmd 在 writeCommand 成功之後才記;STOP_CMDS 跟 telemetry 的 STOP_USER_CMD 同一組",
+        i0 > 0 && i1 > i0 && i1 < dmTs.indexOf("if (!live) return { ok: true, result: { queued: true } };")
+        && J([...dmTs.match(/const STOP_CMDS = new Set\(\[([^\]]*)\]\)/)[1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).sort()) === J(Object.keys(eval("(" + tmTs.match(/const STOP_USER_CMD = (\{[^}]*\})/)[1] + ")")).sort()));
+      t("選單列與手機的暫停都走 tradeHost().send(\"halt\"):跟畫面同一個記錄點", /tradeHost\(\)\.send\("halt", \{ reason: "menu bar" \}\)/.test(mainTs) && /tradeHost\(\)\.send\("halt", \{ reason: "phone" \}, \{ by: "phone" \}\)/.test(mainTs)); }
+    // main.js 接線(切原文比位置)
+    { const bq = mainTs.slice(mainTs.indexOf('app.on("before-quit", (e) => {'));
+      const iStep = bq.indexOf('if (!quitting && typeof tradeStopQuit === "function") tradeStopQuit(quitTradeOk);'), iTel = bq.indexOf("quitTelOnce()) {");
+      const rs = mainTs.slice(mainTs.indexOf("async function restartToUpdate("), mainTs.indexOf("\n}\n", mainTs.indexOf("async function restartToUpdate(")));
+      t("main.js:traySync 每輪交 tradeStopTick(st, live);busy 含 quitting／quitConfirmed／quitDone／restarting",
+        /startStep\("live mark", \(\) => liveMarkSync\(st, live\)\);\n  startStep\("trade stop", \(\) => tradeStopTick\(st, live\)\);/.test(mainTs)
+        && /tradeStop\(\)\.tick\(st, !!live, quitting \|\| quitConfirmed \|\| quitDone \|\| !!restarting\)/.test(mainTs));
+      t("main.js before-quit:結束確認按結束時記 quit(跟 noteQuit 同一處、只在下單中);判類步驟在 quitTelOnce() 之前(開關關著也清記號);那一則併進 quitTelemetry 的 sends",
+        /if \(_tradeHost && live\) \{ quitTradeOk = "quit"; _tradeHost\.noteQuit\(\); \}/.test(bq) && iStep > 0 && iTel > iStep && (mainTs.match(/quitTradeOk = "quit"/g) || []).length === 1
+        && /if \(quitStopSend\) sends\.push\(quitStopSend\);/.test(mainTs.slice(mainTs.indexOf("function quitTelemetry()"))));
+      t("main.js 更新重開:下單中按了確認 → update,在 noteQuit／stop 之前;沒在下單的那條裝成(res.ok)之後才照狀態判",
+        rs.indexOf('tradeStopQuit("update")') > 0 && rs.indexOf('tradeStopQuit("update")') < rs.indexOf("_tradeHost.noteQuit(); await _tradeHost.stop();")
+        && /if \(res\.ok\) \{ startStep\("trade stop", \(\) => tradeStopQuit\(null\)\);/.test(rs));
+      t("main.js 只經 createTradeStop 送 trade_stopped(全檔一處);記號存 ui-prefs 的 tradeRun",
+        (mainTs.match(/"trade_stopped"/g) || []).length === 1 && /tm\(\)\.track\("trade_stopped", props, done\)/.test(mainTs) && /uiPrefsPatch\(\{ tradeRun: m \}\)/.test(mainTs)); }
+    const apiTs = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
+    if (!fs.existsSync(apiTs)) console.log("SKIP  api 端 trade_stopped 比對(需要 monorepo 版面)");
+    else { const py = fs.readFileSync(apiTs, "utf8"), m = py.match(/"trade_stopped": \{"props": \{"why": \(([^()]*)\)\}, "once": (True|False)\}/), x = py.match(/"trade_stopped": \{"kind": \(([^()]*)\), "dur": \(([^()]*)\)\}/);
+      const vals = (g) => [...g.matchAll(/"([^"]+)"/g)].map((v) => v[1]);
+      t("api 的 trade_stopped = 外殼這份(why 十五個值逐序、不是 once;EXTRA_PROPS kind／dur 逐序)——api 要比外殼先上",
+        !!m && !!x && J(vals(m[1])) === J(EVENTS.trade_stopped.why) && m[2] === "False" && J(vals(x[1])) === J(EVENTS.trade_stopped.kind) && J(vals(x[2])) === J(EVENTS.trade_stopped.dur)); } }
   console.log(red ? red + " 紅" : "ALL PASS");
 } finally { fs.rmSync(TMP_ROOT, { recursive: true, force: true }); }
   process.exit(red ? 1 : 0);
