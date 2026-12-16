@@ -358,6 +358,111 @@ function spCxOpen(S, b, name) {
   cxModalOpen(b, undefined, () => { S.spCx = { name, at: Date.now() }; ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS); });
   if (!$("cx-scrim").hidden) trackFeature("sp_cx_opened");
 }
+/* ── 配置頁〔連接帳戶〕之後:自動存一次、再開啟動框(spec connect-autosave-2026-12-15 §2;Wei 12-16 裁示)──
+   記號 S.cfgAuto = { phase, at, sent }:只有從配置頁有草稿時的〔連接帳戶〕開、而且連接框真的收下金鑰(cxModalClose(true))才排;
+   不設時間上限,離開這頁、改了表、連接失敗就清掉。phase:save 等收下金鑰後的第一份回報 → saving 送出中 → start 等能開啟動框。
+   cfgAutoNext 是純判斷(測試直接跑):x = 這一輪的事實;回 { act: wait|save|open|drop, ev: 要記的 feature 名或 null } */
+const CFG_AUTO_FEATURE = { cfg_as_ok: "cfg_as_ok", cfg_as_refused: "cfg_as_refused", cfg_as_busy: "cfg_as_busy", cfg_as_skip: "cfg_as_skip",
+  cfg_start_open: "cfg_start_open", cfg_start_left: "cfg_start_left", cfg_start_edit: "cfg_start_edit", cfg_start_stuck: "cfg_start_stuck", cfg_start_nogo: "cfg_start_nogo" };
+function cfgAutoNext(w, x) {
+  const wait = { act: "wait", ev: null }, drop = (ev) => ({ act: "drop", ev });
+  if (!w || w.phase === "saving") return wait;
+  if (w.phase === "save") {
+    if (!x.here || x.multi) return drop("cfg_as_skip");
+    if (!x.bound) return wait;                     // 回報的 save_routing.bound 還沒有這一家
+    if (!x.draft) return drop(null);               // 那一刻草稿已經不在(自己存了、還原了):不送
+    if (x.modal || x.typing) return wait;
+    // 機器沒有 if_idle(舊 runtime)、對帳器活著或判不出、重開沒確認停住、草稿會平掉帳上可能還有的部位(啟動框不列那筆賣單)、
+    // 草稿新增的策略是 Type B 或判不出型別(新選入就會被機器背景跑一次,spec R3):退回一般儲存
+    if (!x.ifIdle || !x.fresh || x.recAlive || x.unconfirmed || x.closesHeld || x.addsTypeB) return drop("cfg_as_skip");
+    return { act: "save", ev: null };
+  }
+  // 順序照 spec §11-3:離開 → 連接失敗 → 回報不是剛存的那份 → 改了表 → 頁首主鈕
+  if (!x.here) return drop("cfg_start_left");
+  if (x.failed) return drop("cfg_start_stuck");
+  // 回報還沒帶回剛存的金額:存檔還在等回報(ack 之後還沒有新的一份)就等;等到了還不是那份(別處改了金額)就放掉(§11-2)
+  if (!x.applied) return x.saving ? wait : drop("cfg_start_nogo");
+  if (x.draft) return drop("cfg_start_edit");
+  if (x.unconfirmed) return drop("cfg_start_nogo");   // 等的時候機器重開過、沒確認停住:頁首主鈕是暫停那一側,不自動開
+  // 第一次讀帳回來、沒有過場與別的框、焦點不在金額格、對話框沒有正在打的字(§11-7),才判得出頁首主鈕
+  if (x.modal || x.typing || x.chatting || x.pending || x.firstRead || x.settling) return wait;
+  return x.goKey === "po.goIdle" || x.goKey === "po.goHalt" ? { act: "open", ev: null } : drop("cfg_start_nogo");
+}
+function cfgAutoArm(S, venue) {
+  S.cfgAuto = { phase: "save", at: Date.now(), venue: typeof venue === "string" && venue ? venue : null, sent: null };
+  ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS);
+}
+/* 券商(群益本機、統一、永豐)開通完成那一下本來會帶人到自動下單頁(trOpen):從配置頁有草稿時的〔連接帳戶〕連的就留在配置頁,
+   自動儲存與開啟動框照同一條路接著走(Wei 12-16:券商這版也要自動存;留在原頁比「帶記號去交易頁再回來接續」少一次換頁、記號不必跨頁)。
+   開通流程裡的確認(永豐模擬單、群益憑證、統一第一次真錢的 presFirstGate)都在這之前或在啟動框裡,照走 */
+function cfgAutoStay() {
+  const S = TR_BAGS.local, w = S.cfgAuto;
+  return ENV.cur === "local" && !!w && w.phase === "save" && S.open && S.view === "po" && S.poTab === "cfg";
+}
+// 這一輪的事實(trPoll 借 trWith 在本機那一袋跑)
+function cfgAutoFacts(S, w) {
+  const r = trReport() || {}, st = S.st, sr = trSaveRouting(r), stored = trStored() || {}, a = document.activeElement;
+  const cur = trSendAmounts(S.env, trNames(), stored, S.edits, trListNames()), state = envHeadState(st, Date.now());
+  const sent = w && w.sent, same = (x, y) => !!x && !!y && Object.keys(x).length === Object.keys(y).length && Object.keys(x).every((n) => Number(y[n]) === Number(x[n]));
+  const sup = r.daemon && r.daemon.reconciler, hb = r.daemon && r.daemon.heartbeat_at;
+  return {
+    here: ENV.cur === "local" && S === TR_BAGS.local && S.open && S.view === "po" && S.poTab === "cfg",
+    multi: Array.isArray(r.trade_accounts),
+    bound: !!sr && (w && w.venue ? sr.bound.indexOf(w.venue) >= 0 : sr.bound.length > 0),   // 收下的是哪一家,就等列出那一家的回報
+    draft: trUnsaved(),
+    modal: !!document.querySelector('[id$="-scrim"]:not([hidden])'),
+    typing: !!a && !!a.classList && a.classList.contains("amt-in"),
+    ifIdle: r.amounts_if_idle === true,
+    fresh: !!(st && st.alive && st.report),
+    recAlive: trRecRunning(st) || !!(r.reconciler && r.reconciler.alive) || !!(sup && sup.running === true),
+    unconfirmed: trRestartUnconfirmed(r),
+    // 換合約草稿會平舊合約:一律算(保守)
+    closesHeld: trCtDirty(trNames()) || Object.keys(stored).some((n) => Number(stored[n]) > 0 && !(Number(cur[n]) > 0) && trStratHeld(n) !== false),
+    // 新選入的策略:回報 strategy_kinds 說是 A／C 才算確定不是 Type B;讀不到型別一律當可能是
+    addsTypeB: Object.keys(cur).some((n) => !(n in stored) && !["A", "C"].includes(((r.strategy_kinds || {})[n] || {}).type)),
+    failed: trFailedIds(r).length > 0 || trKeyBad(S.env),
+    pending: !!S.pending,
+    firstRead: trFirstReadPending(r),
+    applied: same(sent, stored),
+    // 存檔還在等回報:ack 之後還沒有一份比它晚 1 秒以上才建的回報(daemon.heartbeat_at 是整數秒;本機 ack 後會立刻重建一份,之後每 15 秒)。
+    // 舊狀態檔沒有這欄就等 30 秒
+    saving: !!(w && w.ackAt) && (typeof hb === "number" ? hb * 1000 <= w.ackAt + 1000 : Date.now() - w.ackAt < 30000),
+    // 對話框正在組字,或焦點在對話框裡而且有沒送出的字(§11-7):啟動框不搶焦點
+    chatting: (typeof taComposing === "function" && taComposing()) || (!!a && a.id === "ta" && String(a.value || "").trim() !== ""),
+    settling: ["loading", "unknown", "setup", "noaccount"].indexOf(state) >= 0,
+    goKey: trCfgGoKey(trCfgUnread(r)),
+  };
+}
+function cfgAutoCheck() {
+  const S = TR, w = S.cfgAuto; if (!w) return;
+  if (S.env !== "local") { S.cfgAuto = null; return; }
+  let v;
+  try { v = cfgAutoNext(w, cfgAutoFacts(S, w)); } catch (_) { S.cfgAuto = null; return; }   // 判斷出錯:放掉記號、退回一般儲存,不能卡住這一輪輪詢的重畫
+  if (v.act === "drop") { S.cfgAuto = null; if (v.ev) trackFeature(CFG_AUTO_FEATURE[v.ev]); return; }
+  if (v.act === "save") { cfgAutoSave(S, w); return; }
+  if (v.act === "open") { S.cfgAuto = null; trackFeature(trGoClick(cfgAutoOpener(S)) === "start" ? "cfg_start_open" : "cfg_start_nogo"); }
+}
+/* 自動開的框沒有觸發控件:取消後焦點落在儲存列的〔到自動下單啟動〕(spec §11-6,canon buttons 取下一個能按的鈕)。
+   「已儲存」那幾秒還沒有這顆:先收掉那一句、儲存列重畫,再放焦點;找不到才回頁標題。confirmBox 只叫 opener 的 isConnected 與 focus */
+function cfgAutoOpener(S) {
+  return { isConnected: true, focus() {
+    if (S.save === "saved") { S.save = null; S.sig.cfg = null; if (TR === S) poPaintCfg(); }
+    const box = $("po-cfg"), b = box && box.querySelector('[data-fk="go-start"]');
+    (b && !b.disabled ? b : $("po-h")).focus();
+  } };
+}
+// 走 trCfOpen 同一條送出路徑(o.auto:不出框、帶 if_idle);先跑一次每一格的離開欄位驗證,有看不懂的就不存
+function cfgAutoSave(S, w) {
+  (S.cfgSettles || []).forEach((f) => f());
+  if (Object.keys(S.bad).length) { S.cfgAuto = null; trackFeature("cfg_as_skip"); return; }
+  w.phase = "saving";
+  let ended = false;
+  const end = (ev, next) => { if (ended) return; ended = true; if (S.cfgAuto === w) S.cfgAuto = next; trackFeature(CFG_AUTO_FEATURE[ev]); };
+  const how = trCfOpen({ names: trNames(), stored: trBase(), auto: true,
+    onSaved: (sending) => end("cfg_as_ok", { phase: "start", at: Date.now(), ackAt: Date.now(), sent: Object.assign({}, sending) }),
+    onFail: () => end("cfg_as_refused", null), onBusy: () => end("cfg_as_busy", null), onSkip: () => end("cfg_as_skip", null) });
+  if (how !== "sent") end("cfg_as_skip", null);
+}
 /* 「有帳戶、沒路由」的〔儲存〕:同策略組合儲存列 routeDirty 那條出口。清單先載入(trCfOpen 的第一道是靜默早退);
    策略組合有任何沒存的草稿時這一態根本不出這顆(spView → sp.unsaved)。沒變動、沒 notes 就直送,有 notes 照開框;payload 是整份已存的 */
 async function spRoute(S, b) {

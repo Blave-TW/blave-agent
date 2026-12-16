@@ -2160,6 +2160,7 @@ function trNewBag(env) {
     reqIds: {},                    // 雲端:cmd → 上一趟的 request_id(重試沿用同一顆;收斂 / 被接受 / 被拒絕就換新的)
     list: [], listLoaded: false, meta: new Map(),     // 回測過的策略與它們的 symbol / market / 是不是 Type C
     edits: {}, save: null, saveErr: null, saveStale: null, saveTimer: null,
+    cfgAuto: null, cfgSettles: null,   // 配置頁〔連接帳戶〕之後的自動儲存與開啟動框(portfolio.js cfgAutoCheck,spec connect-autosave)／金額表每一格的離開欄位驗證(trAmountTable 那一份)
     spCx: null, spGo: null, spErr: null, spListing: false, spAdded: null,   // 策略頁頭(portfolio.js):「連接中」{ name, at }／排著的開啟動框 { name, at, chain }／〔儲存〕直送失敗的原因／清單讀取中／剛從金額框加進來的那支 { name, show }
     netOpen: new Set(),            // 部位表「N 支策略」展開的標的(trNetRows):重畫保留,切走分頁清掉
     picked: null,                  // picker 勾的集合(Set);null = 表跟著已存的走。儲存成功 / 還原 / 換帳號清掉
@@ -2933,6 +2934,7 @@ async function trPoll() {
     if (S === L && S.open) { try { await trLoadStrategies(S); S.listLoaded = true; } catch (_) { } }
     trWith(L, trPendingCheck); trWith(C, trPendingCheck);   // 兩邊各自的過場都要收(切走了照樣收斂)
     if (typeof spCxCheck === "function") { trWith(L, spCxCheck); trWith(C, spCxCheck); }   // 策略頁「連接中」:帳戶進了報告、路由齊了沒(portfolio.js)
+    if (typeof cfgAutoCheck === "function") trWith(L, cfgAutoCheck);   // 配置頁〔連接帳戶〕之後:第一份回報到了自動存、再開啟動框(portfolio.js;只有這台電腦)
     /* **不早收窗**(稽核 B-1):早收那一版只認得 C.pending 與 trAmountsPending,而雲端寫入有三種不經過它們——
        連接交易所(只設 cxSaved)、解除綁定、重新測試(只設 cxPend)——窗一開就被下一輪當場關掉,等於沒開。
        要早收就得把每一種寫入的「等到了」訊號逐一列進來,漏一個就是靜默失效。窗本來就有到期日(30 秒 / 上限 90 秒),
@@ -3871,6 +3873,17 @@ function trGoStartKey(state, r) {
   if (state === "noaccount" && !trNoVenueYet(r)) return null;
   return M[state] && trTradableFunded(r || {}) > 0 ? M[state] : null;
 }
+/* 儲存列「去啟動」那一格的守門(paintBar 與 cfgAutoCheck 共用):過場中、要確認帳戶、金鑰被拒、上次存失敗、讀不到設定都不畫 */
+function trCfgGoKey(cfgBad) {
+  return TR.save !== "failed" && !cfgBad && !TR.pending && !trAcctAsk(trReport()) && !trKeyBad(TR.env) ? trGoStartKey(envHeadState(TR.st, Date.now()), trReport()) : null;
+}
+/* 配置頁沒連帳戶、有草稿時主鈕換〔連接帳戶〕(spec connect-autosave §2-1):這台電腦、單帳戶、一家都沒連、機器會自動儲存
+   (回報帶 amounts_if_idle;舊 runtime 照 §11-1 退回〔還原〕〔儲存〕,不出一顆做不到它說的事的鈕)。
+   雲端不做(連接框在雲端是兩段式、amounts 的 if_idle 要 api 放行,A1 未上) */
+function trCfgCxDraft() {
+  const r = trReport();
+  return TR.env === "local" && !!r && r.amounts_if_idle === true && !Array.isArray(r.trade_accounts) && envHeadState(TR.st, Date.now()) === "noaccount" && trNoVenueYet(r);
+}
 /* 「確認帳戶」的確認框(spec-account-confirm §2.2):主鈕「同一個帳戶」、次鈕「不同帳戶」(不用紅色:兩個都是正當答案、都不下單);
    預設焦點與 Esc 在取消(confirmBox 本來的行為)。送的是 book_account_confirm {venue, same},沒有任何祕密;
    pending 用 "acct",報告裡 book_hold 不見了才收斂(trPendingCheck)。答完 HALT 照舊,主鈕自己換回「啟動下單」 */
@@ -4692,7 +4705,7 @@ function poPaintCfg() {
   const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), !!TR.sent, !!TR.notApplied, !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
     r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
-    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, TR_TWN.v];   // TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
+    trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, trCfgCxDraft(), TR_TWN.v];   // trCfgCxDraft:儲存列主鈕〔連接帳戶〕↔〔儲存〕;TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
   box.textContent = "";
@@ -5070,7 +5083,7 @@ function trAmountTable(names, stored, states) {
   const onlyBlank = () => { const left = names.filter((n) => !trBlankNew(n, stored, TR.edits, TR.raw));
     return left.length < names.length && !trRouteDirty(trReport()) && !trCtDirty(left) && !trDirty(left, stored, TR.edits) && !left.some((n) => !(n in stored)) && !trRemoved(stored, trSendAmounts(TR.env, left, stored, TR.edits, trListNames())).length; };
   const saveOff = () => anyBad() || stale || cfgBad || onlyBlank();
-  const settles = [];   // 每一格的離開欄位驗證:按「儲存」時全部重跑一次,不靠 blur 有沒有先發生(稽核 audit-0.1.13-web S1)
+  const settles = TR.cfgSettles = [];   // 每一格的離開欄位驗證:按「儲存」時全部重跑一次,不靠 blur 有沒有先發生(稽核 audit-0.1.13-web S1);自動儲存也跑這一份
   let svBtn = null;   // 儲存鈕:blur 時只更新它的 disabled,不重建整列——打完直接點「儲存」時,mousedown 要落在還活著的那顆鈕上(稽核 R3)
   const paintBar = () => {
     bar.textContent = ""; bar.hidden = false;
@@ -5085,7 +5098,7 @@ function trAmountTable(names, stored, states) {
     if (cloud && TR.notApplied && !dirty && TR.save !== "failed") { bar.appendChild(trEl("span", "txt", t("tr.cloud.notApplied"))); return; }
     // 存好了、還沒在下單(post-connect-flow 第 4 列):儲存列的位置換成「還沒開始下單／下單已暫停 ·〔到自動下單啟動〕」
     // 過場中(剛按了啟動／暫停)、要確認帳戶、金鑰被拒:自動下單頁的出口不是「啟動下單」,不畫(稽核 audit-post-connect-b)
-    const goKey = !dirty && !routeDirty && TR.save !== "failed" && !cfgBad && !TR.pending && !trAcctAsk(trReport()) && !trKeyBad(TR.env) ? trGoStartKey(envHeadState(TR.st, Date.now()), trReport()) : null;
+    const goKey = !dirty && !routeDirty ? trCfgGoKey(cfgBad) : null;
     // 一家都沒連:存完金額也不會下單,這裡講;〔連接交易所〕開連接框,cx_open 在框裡記
     if (goKey === "tr.noAccount") {
       const cb = trEl("button", "btn-fill", t("cx.connect")); cb.type = "button"; cb.dataset.fk = "go-connect";
@@ -5097,6 +5110,8 @@ function trAmountTable(names, stored, states) {
       gb.addEventListener("click", () => { trackFeature("cfg_go_start"); trOpen("pos").then(() => { const g = $("tr-go"); if (g && !g.hidden) g.focus(); }); });
       bar.append(trEl("span", "txt", t(goKey)), gb); return;
     }
+    // 沒連帳戶、有草稿:〔還原〕〔連接帳戶〕,不留〔儲存〕(spec connect-autosave §2-1);停用條件同〔儲存〕。收下金鑰後由 cfgAutoCheck 自動存一次
+    const cxDraft = dirty && TR.save !== "failed" && trCfgCxDraft();
     if (TR.save === "failed") { const tx = bar.appendChild(trEl("span", "txt err", TR.saveErr || t("tr.cmdFailed")));
       if (TR.saveStale && !trAutoFor(TR, Date.now())) tx.append(LANG === "zh" ? "" : " ", trRerunAskBtn(TR.saveStale, false));   // 回測後改過程式碼被擋:句尾接〔請 agent 重跑〕,草稿金額不動;機器會自己重跑時句尾不接鈕(〔請 agent 修正〕在框裡那一列)
       // 團隊主機的拒收(renderer/team.js teamErrBtn):建立者〔強制放開〕——放開之後錯誤句收掉、焦點回〔儲存〕,金額由建立者自己按、自己確認
@@ -5108,6 +5123,12 @@ function trAmountTable(names, stored, states) {
     const rv = trEl("button", "pf-cancel", t("tr.revert")); rv.type = "button"; rv.dataset.fk = "revert";
     // 還原 = 回到底稿(雲端存完還沒對上時是送出的那一份);picker 的草稿一起放掉(新勾的列消失、被取消勾選的列帶原金額回來);內容變了,request_id 也跟著換(S4 §4)
     rv.addEventListener("click", () => { TR.edits = {}; TR.bad = {}; TR.raw = {}; TR.picked = null; TR.a1 = null; TR.ct.edits = {}; TR.ct.basis = {}; delete TR.reqIds.amounts; TR.saveUnknownAt = 0; TR.save = TR.sent && cloud ? "sent" : null; TR.saveErr = null; TR.sig.cfg = null; poPaintCfg(); $("po-h").focus(); });
+    if (cxDraft) {
+      const cb = trEl("button", "btn-fill", t("cx.connect")); cb.type = "button"; cb.dataset.fk = "cx-draft";
+      cb.disabled = saveOff(); svBtn = cb;
+      cb.addEventListener("click", () => { settles.forEach((f) => f()); if (anyBad() || saveOff()) return; trackFeature("cfg_cx_draft"); cxModalOpen(cb, undefined, () => cfgAutoArm(TR_BAGS.local, CXF.venue)); });
+      bar.append(rv, cb); return;
+    }
     const sv = trEl("button", "btn-fill", t("tr.save")); sv.type = "button"; sv.dataset.fk = "save";
     sv.disabled = saveOff(); svBtn = sv;   // 有一格看不懂就不給存:確認框列的必須是用戶打的那個數
     sv.addEventListener("click", () => { settles.forEach((f) => f()); if (!anyBad()) trCfOpen({ names, stored, opener: sv }); });
@@ -5679,6 +5700,8 @@ function trCfField(inp, iv, refEl, onChange, enterOk) {
    送出的是「已存的整份 + 這一支」(sendingNow),策略組合頁其他支沒存的草稿、勾選、換合約都不跟著送,存成功也只清這一支;
    存失敗重開同一個框、輸入值留著,原因在框底(o.err)——框關掉的話錯誤會落在用戶看不到的策略組合頁。
    o.from === "sp"(策略頁發起,含「有帳戶、沒路由」的〔儲存〕):成功後 picker 與換合約草稿不動 */
+/* o.auto(spec connect-autosave §2-3):配置頁〔連接帳戶〕之後的自動儲存——守門全照走,只是不出框:送出才回 "sent",其餘(擋下)回 undefined;
+   每一步帶 if_idle(對帳器活著時機器回 RECONCILER_ALIVE、什麼都不寫,o.onBusy)、被拒走 o.onFail;不搶焦點 */
 function trCfOpen(o) {
   const S = TR, cloud = S.env === "cloud", opt = o || {}, inp = opt.input || null, stored = opt.stored, opener = opt.opener || null, sp = opt.from === "sp" || !!inp;
   if (!TR.listLoaded || (!inp && Object.keys(TR.bad).length)) return;   // 有輸入格時只看這一格,策略組合頁別支的壞字不擋
@@ -5920,7 +5943,7 @@ function trCfOpen(o) {
       const mine = () => TR === S && S.open && S.view === "po";   // 等回應的時候可能已經切到另一邊:那時不碰畫面
       const repaint = () => { S.sig.cfg = null; if (mine()) poPaintCfg(); };
       // 框開著的時候報告可能變成 config: null(主機讀不到設定):底稿已經不可信,不送(開框前那一道擋不到這段)
-      if (trWith(S, () => trStored() === null || trCfgUnread(trReport()))) { repaint(); return; }
+      if (trWith(S, () => trStored() === null || trCfgUnread(trReport()))) { repaint(); if (opt.auto && typeof opt.onSkip === "function") opt.onSkip(); return; }
       // 框開著時旗標可能被輪詢翻成 false(下單停了、主機程式舊):有待存的合約就不送,講原因
       /* 從策略頁存失敗:有輸入格就重開同一個框(輸入值、選的合約留著,原因在框底);沒有框可重開的(〔儲存〕直送)交給 onFail 畫在頁首。
          S.save／S.saveErr 照寫,回策略組合頁也看得到 */
@@ -5936,6 +5959,9 @@ function trCfOpen(o) {
       // 只送 amounts(+ 換了合約時的 contracts);下單方式是設定分頁的另一個指令(trExecSend)。
       // 雲端走 trSend:單飛 + request_id 沿用(沒送到 / 結果不明之後同一份內容重按 = 同一顆);本機照舊直送
       const steps = trCtSteps(sending, stored, ctAll, (n) => trWith(S, () => trCtStored(n)));
+      if (opt.auto) steps.forEach((x) => { x.if_idle = true; });
+      // 自動儲存沒有框:送出到 ack 之間用戶還能打字。記下送出那一刻的草稿,回來時變了就不清(spec connect-autosave §2-6「存後改表」)
+      const draftAt = () => JSON.stringify([S.edits, S.raw || null, S.picked ? [...S.picked].sort() : null, S.ct.edits]), sentDraft = opt.auto ? draftAt() : null;
       // 「存之前的值」在送出前記(ack 回來時手上的回報可能已經是第一步的中間值);分兩步時第一步的值也算「還沒套用完」(同網頁稽核 r5 P1-A)
       const before = [trSentBeforeOf(S)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
       let res = null, done = 0;
@@ -5947,6 +5973,8 @@ function trCfOpen(o) {
         if (done < steps.length && cloud) delete S.reqIds.amounts;   // 第二步是新內容:不沿用第一步那顆 request_id
       }
       clearTimeout(S.saveTimer);
+      const typed = opt.auto && draftAt() !== sentDraft;
+      let quiet = null;
       if (res && res.ok) { if (!S.just) S.just = { picked: {}, removed: {} }; envJustMark(S.just, stored, sending, Date.now()); if (!cloud) envPaintLocalDots(); else ENV.sig.side = null; trackFeature("portfolio_save"); }
       // 從策略頁「加到策略組合」進來的草稿存成功了(§9);按的是「儲存並下單」另記一筆。策略頁的輸入格框記自己那一筆(o.track),picker 的 a1 不動
       if (res && res.ok && sp) { if (opt.track === "sp_amt_saved") trackFeature("sp_amt_saved"); else if (opt.track === "po_add_saved") trackFeature("po_add_saved"); if (firedAt) trackFeature("po_save_orders"); }
@@ -5966,9 +5994,12 @@ function trCfOpen(o) {
         S.ct.sent = ctAll;   // 換算基準(ct.basis)留著:之後再切回來照原本的名目換,不拿取整後的口數
         srSay(t("tr.cloud.pendAmounts"));
       } else if (res && res.ok) {
-        S.save = "saved"; clearDrafts(true);   // 存進去了:stored 又是真相,picker 的選擇交回去(雲端在報告對上時清,trSentCheck)
+        S.save = "saved"; if (!typed) clearDrafts(true);   // 存進去了(自動儲存送出後又改了表:草稿留著,cfgAutoCheck 看到草稿就不開框):stored 又是真相,picker 的選擇交回去(雲端在報告對上時清,trSentCheck)
         srSay(t("tr.saved"));
         S.saveTimer = setTimeout(() => { if (S.save === "saved") { S.save = null; repaint(); } }, 4000);
+      } else if (opt.auto && done === 0 && res && /\b(RECONCILER_ALIVE|TYPE_B_NEW)\b/.test(String(res.error || ""))) {
+        // 對帳器在跑、或草稿新加入的是 Type B(runtime 不讓自動儲存加它):機器什麼都沒寫,不出句子,草稿留著,儲存列回〔還原〕〔儲存〕(§3 態 6、§2-4)
+        S.save = null; S.saveErr = null; quiet = /\bTYPE_B_NEW\b/.test(String(res.error)) ? "typeb" : "busy";
       } else {
         // 沒送到 / 結果不明 / 被拒絕(拒絕原因是不可信輸入,包在本地化前導裡、走 textContent)。換合約被拒講人話;
         // 兩步存檔第一步成功、第二步出事:合約已換、口數停在換算值
@@ -5982,15 +6013,18 @@ function trCfOpen(o) {
       }
       S.sig.cfg = null;
       try { S.st = await S.api.tradeStatus(); } catch (_) { }   // 下一輪輪詢會補
-      if (mine()) { poPaintCfg(); $("po-h").focus(); }   // 儲存列可能收掉了:焦點不能掉到 BODY
+      if (mine()) { poPaintCfg(); if (!opt.auto) $("po-h").focus(); }   // 儲存列可能收掉了:焦點不能掉到 BODY。自動儲存不是用戶按的,焦點不動
       if (res && res.ok && typeof opt.onSaved === "function") opt.onSaved(sending, stored, addNew && !firedAt && !!inp.addStart);   // 套用金額:回配置分頁、剛改的格子閃一下(要在上面那次重畫之後)
-      if (!(res && res.ok)) failOut();
+      if (quiet === "typeb" && typeof opt.onSkip === "function") opt.onSkip();
+      else if (quiet === "busy" && typeof opt.onBusy === "function") opt.onBusy();
+      else if (!(res && res.ok)) failOut();
       trPollSoon(1500);
     },
   });
   // 只有記號在會送單時才出(canon):雲端的 trCloudBox 一律帶「模擬／真錢」,不送單時拿掉
   if (!cf.firing) box.mark = null;
   // 什麼都沒變(例如只是把空格改成 0)才直接存;有變就一律開框(Wei 10-17 推翻「沒連交易所不跳框」)。存不進去的照樣開框講原因
+  if (opt.auto) { if (blocked) return "skip"; box.onOk(); return "sent"; }
   if (!anyChange && !blocked) { box.onOk(); return; }
   confirmBox(box);
   cf.ctx = delCtx; TR_CF.cur = cf; cf.paint = () => paintBody(true);

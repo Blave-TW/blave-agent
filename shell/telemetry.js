@@ -514,6 +514,11 @@ const EVENTS = {
     // 0.2.3 改過的策略自動重跑回測(spec auto-rebacktest-stale-2026-12-15 §5;renderer/trade.js 送,api 白名單先上,順序同 api):
     // pick_auto_wait = 選擇策略框裡有列寫「更新績效中」、pick_fix_ask = 被擋那列的〔請 agent 修正〕。都只帶名字
     "pick_auto_wait", "pick_fix_ask",
+    // 0.2.3 配置頁連接後自動儲存(spec connect-autosave-2026-12-15 §7;renderer/trade.js 與 portfolio.js 送,api 白名單先上,順序同 api;接在 pick_fix_ask 之後):
+    // cfg_cx_draft = 有草稿時儲存列的〔連接帳戶〕;cfg_as_* = 自動儲存的結果(ok 存好、refused 被拒、busy 對帳器在跑、skip 守門沒過沒送);
+    // cfg_start_* = 待開啟動框的結果(open 開了、left 離開這頁、edit 存後又改表、stuck 連接失敗、nogo 頁首主鈕不是可按的〔啟動下單〕)
+    "cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip",
+    "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo",
     // CTPro 送單(spec ctpro-desktop D1 v2 §2.3;renderer/trade.js,api 白名單先上):自動下單頁首「CTPro 停用了…」那句第一次畫出(每次開 app 最多一次)。
     // 只在 CTPRO_BROKERS 有券商時才可能送
     "ctpro_off_shown",
