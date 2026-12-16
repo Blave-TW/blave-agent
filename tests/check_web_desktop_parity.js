@@ -1380,7 +1380,8 @@ for (const lang of ["zh", "en"]) {
   }
   ok("STALE_BACKTEST 兩邊都接上:網頁 PF_REJECT_RE 收這個碼、pfRejectText 一碼一句;電腦版 trRejectSentence 一碼一句",
     /PF_REJECT_RE = [^\n]*\|STALE_BACKTEST\)/.test(web) && /m\[1\] === "STALE_BACKTEST"\) return tplText\(I18N\.pfRejStaleBacktest/.test(web)
-    && /rc\.code === "STALE_BACKTEST"\) return t\("tr\.staleBacktest\.rejected"/.test(desk)); }
+    // 電腦版 0.2.3 起機器會自己重跑(can_auto_backtest)時另分「還在更新」「被擋下」兩句(web 那半排在前端下一批);沒有時照舊這一句
+    && /rc\.code === "STALE_BACKTEST"\) \{ [^\n]*\n\s*return t\([^\n]*: "tr\.staleBacktest\.rejected", \{ name \}\); \}/.test(desk)); }
 { const PAIRS = { "mg.why.rerun": "workspace_mg_why_rerun", "mg.lastRun": "workspace_mg_last_calc", "tr.venueSymbol.rejected": "workspace_pf_rej_venue_symbol",
     "tr.venueSymbol.rejectedSpot": "workspace_pf_rej_venue_symbol_spot", "tr.venueSymbol.more": "workspace_pf_rej_venue_symbol_more", "wf.listSep": "workspace_pf_rej_sym_sep" };
   for (const lang of ["zh", "en"]) {

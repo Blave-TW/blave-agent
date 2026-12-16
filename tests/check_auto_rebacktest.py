@@ -581,6 +581,11 @@ amounts({"t4": 10})
 make("t4")
 ack = cl.dispatch({"cmd": "stats_refresh", "args": {"names": ["t4"], "retry": True}})
 check("auto" not in ack, "7. retry on a funded strategy: the ordinary stats_refresh answer")
+for _ in range(300):   # that answer queued an ordinary refresh of t4: let it finish before its folder goes
+    with cl._PERF_PENDING_LOCK:
+        if not cl._PERF_PENDING:
+            break
+    time.sleep(0.1)
 amounts({})
 for bad in ({"names": ["a", "b"], "retry": True}, {"names": ["a"], "retry": False}, {"names": ["a"], "retry": 1},
             {"names": ["a"], "retry": True, "exec_test": True}):
