@@ -1087,7 +1087,7 @@ function libOwnedSetupWait() {
   if (INTRO.check) return true;   // 主行程說這次會彈:等它彈完
   if (LIB.ownedIntro === undefined) {
     LIB.ownedIntro = null;
-    Promise.resolve().then(() => window.blave.introCheck()).then((r) => r, () => null).then((r) => { LIB.ownedIntro = r && r.show === true; libOwnedTry(); });
+    Promise.resolve().then(() => window.blave.introCheck()).then((r) => r, () => null).then((r) => { LIB.ownedIntro = !!(r && r.show === true); libOwnedTry(); });   // 同 intro.js:不是 { show: true } 一律當不彈
   }
   return LIB.ownedIntro !== false;
 }
@@ -1109,6 +1109,7 @@ async function libOwnedTry() {
   LIB.ownedBusy = true;
   try {
     if (!LIB.data || LIB.stale || !LIB.data.signedIn) await libLoad(false);   // 不在策略庫畫面時 libRefresh 不會重拉
+    if (LIB.loading) return;   // 這一輪被新的一輪取代(回前景 libRefresh 等):留著膛,新那輪收尾會再叫
     let inst = null, opened = null;
     try { [inst, opened] = await Promise.all([window.blave.libraryInstalled(), window.blave.libraryOwnedOpened()]); } catch (_) { opened = null; }
     if (inst && typeof inst === "object") LIB.installed = inst;
@@ -1122,7 +1123,7 @@ async function libOwnedTry() {
     if (libOwnedYield() || !libFind(id)) return;
     await libOpen({ silent: true });
     if (libEnv() !== "local" || $("lib").hidden) return;
-    libShowDetail(id);
+    libShowDetail(id, true);
     const m = libCtaMain(); if (m) m.focus();
     window.blave.libraryOwnedOpened(id).catch(() => {});
     libTrack("lib_owned_open");
@@ -1176,10 +1177,11 @@ function libDirect(s, c) {
   const tr = c.short && libNeeds(s) !== "none" ? libTrialTerms(libCtx()) : null;
   return { ok: !!sh && (libNeeds(s) === "none" || !!tr), tr };
 }
-function libShowDetail(id) {
+// auto:不是用戶點的(登入後自動開到那支),不記 lib_blocked
+function libShowDetail(id, auto) {
   const B = libBag(); B.row = id; B.detail = id; LIB.gone = false; LIB.bbTop = null;
   libPaint(); $("lib-body").scrollTop = 0;
-  const s = libFind(id); if (s) libBlocked(libBlockedWhy(libCtaOf(s)));
+  const s = libFind(id); if (s && !auto) libBlocked(libBlockedWhy(libCtaOf(s)));
   $("lib-back").focus();
 }
 function libBack() {

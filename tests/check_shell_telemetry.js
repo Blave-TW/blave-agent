@@ -475,8 +475,8 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       // 0.1.50 一步開通的三態(planBuy / planResume / planWait)同樣是閘門,why 也帶;why 只在這幾態有值,libBlockedWhy 才能只看 c.why
       && ["planBuy", "planResume", "planWait"].every((st) => why({ state: st, why: "no_plan" }) === "no_plan")
       && /why: LIB_GATE_STATES\.includes\(state\) \? g : null/.test(libSrc9) && /^const LIB_GATE_STATES = \["noData", "planBuy", "planResume", "planWait"\];$/m.test(libSrc9) && /if \(c\.dataAccess === "none" \|\| c\.dataAccess === "plan_required" \|\| c\.dataAccess === "payment_failed"\)\n\s*return \["no_card", "no_balance", "no_plan", "plan_failed"\]\.includes\(c\.why\) \? c\.why : "unknown";\n  return "unknown";/.test(libSrc9));
-    t("lib_blocked 送出點:點進詳情(libShowDetail,使用者的點擊)與「使用」送出後引擎不能跑;不在 render(libPaintCta)",
-      /libPaint\(\); \$\("lib-body"\)\.scrollTop = 0;\n\s*const s = libFind\(id\); if \(s\) libBlocked\(libBlockedWhy\(libCtaOf\(s\)\)\);/.test(libSrc9) && !/libBlocked/.test(libSrc9.slice(libSrc9.indexOf("function libPaintCta("), libSrc9.indexOf("function libAsk("))));
+    t("lib_blocked 送出點:點進詳情(libShowDetail,使用者的點擊;登入後自動開到那支帶 auto、不送,只有那一處)與「使用」送出後引擎不能跑;不在 render(libPaintCta)",
+      /libPaint\(\); \$\("lib-body"\)\.scrollTop = 0;\n\s*const s = libFind\(id\); if \(s && !auto\) libBlocked\(libBlockedWhy\(libCtaOf\(s\)\)\);/.test(libSrc9) && /function libShowDetail\(id, auto\) \{/.test(libSrc9) && /libShowDetail\(id, true\);/.test(libSrc9) && (libSrc9.match(/libShowDetail\([^)]*, true\)/g) || []).length === 1 && !/libBlocked/.test(libSrc9.slice(libSrc9.indexOf("function libPaintCta("), libSrc9.indexOf("function libAsk("))));
     // 主行程接線:track-event 只收自家頁面 + FROM_RENDERER;plan_start_res 的對照;updater 的 onFail
     const main9 = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), pre9 = fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8");
     t("接線:preload trackEvent → send(\"track-event\");主行程 fromOurPage 且在 FROM_RENDERER 才 tm().track",

@@ -51,12 +51,12 @@ const J = JSON.stringify;
         data: { signedIn: true, strategies: o.list || [S({ id: 3 }), S({ id: 9 }), S({ id: 5 })] }, stale: false, ownedArm: false, ownedBusy: false, ownedTok: null, ownedIntro: undefined },
       libLoad: async () => { log.loads++; },
       libOpen: async () => { log.libOpen = (log.libOpen || 0) + 1; },
-      libShowDetail: (id) => log.detail.push(id), libCtaMain: () => ({ focus: () => { log.focus++; } }), libTrack: (n) => log.track.push(n),
+      libShowDetail: (id, auto) => { log.detail.push(id); log.auto = auto; }, libCtaMain: () => ({ focus: () => { log.focus++; } }), libTrack: (n) => log.track.push(n),
       window: { blave: {
         libraryInstalled: async () => Object.assign({}, o.installed || {}),
         libraryOwnedOpened: async (id) => { if (id !== undefined) log.opened.push(id); if (o.openedFail) throw new Error("x"); return (o.opened || []).slice(); },
         libraryPurchases: async () => { log.buysCalls++; if (o.buysFail) throw new Error("x"); return o.buys === undefined ? buys : o.buys; },
-        introCheck: async () => { log.introChecks++; return o.introShow ? { show: true } : { show: false }; },
+        introCheck: async () => { log.introChecks++; if (o.introReply !== undefined) { if (o.introReply === "reject") throw new Error("x"); return o.introReply === "undef" ? undefined : o.introReply; } return o.introShow ? { show: true } : { show: false }; },
       } },
     };
     K.libFind = (id) => K.LIB.data.strategies.find((s) => s.id === id) || null;
@@ -64,16 +64,16 @@ const J = JSON.stringify;
     vm.runInContext(PURE + "\n" + ["libInFlight", "libOwnedTok", "libOwnedSetupWait", "libOwnedYield", "libOwnedAfterIntro", "libOwnedTry"].map((n) => cutFn(lib, n)).join("\n"), K);
     return K;
   };
-  const sum = (K) => ({ detail: K.log.detail, opened: K.log.opened, track: K.log.track, focus: K.log.focus, arm: K.LIB.ownedArm });
+  const sum = (K) => ({ detail: K.log.detail, opened: K.log.opened, track: K.log.track, focus: K.log.focus, arm: K.LIB.ownedArm, libOpen: K.log.libOpen || 0 });
   { const K = world({}); K.libOwnedTok(); await tick();
     ok("A1 登入(沒登入→登入)上膛:開最近買的那支、焦點給主鈕、這時才記這台開過、送 lib_owned_open、退膛",
-      J(sum(K)) === J({ detail: [5], opened: [5], track: ["lib_owned_open"], focus: 1, arm: false }) && K.log.libOpen === 1, sum(K));
+      J(sum(K)) === J({ detail: [5], opened: [5], track: ["lib_owned_open"], focus: 1, arm: false, libOpen: 1 }) && K.log.auto === true, sum(K));
     K.libOwnedTok(); await tick();
     ok("A1 登入狀態沒翻轉(還是登入著,例如下架作廢清單)不再上膛、不再開", K.log.detail.length === 1, sum(K)); }
   { const K = world({ opened: [5] }); K.libOwnedTok(); await tick();
     ok("A1 開過的那支不再開:換下一支最近買的", J(K.log.detail) === "[3]" && J(K.log.opened) === "[3]", sum(K)); }
   { const K = world({ opened: [3, 5, 9] }); K.libOwnedTok(); await tick();
-    ok("A1 都開過 → 不開、不記、不送、退膛", J(sum(K)) === J({ detail: [], opened: [], track: [], focus: 0, arm: false }), sum(K)); }
+    ok("A1 都開過 → 不開、不記、不送、退膛", J(sum(K)) === J({ detail: [], opened: [], track: [], focus: 0, arm: false, libOpen: 0 }), sum(K)); }
   { const K = world({ openedFail: true }); K.libOwnedTok(); await tick();
     ok("A1 開過紀錄讀不到 → 寧可不開", K.log.detail.length === 0 && !K.LIB.ownedArm, sum(K)); }
   { const K = world({ buysFail: true }); K.libOwnedTok(); await tick();
@@ -88,7 +88,7 @@ const J = JSON.stringify;
   const yieldCases = { loginGo: { loginGo: 7 }, turn: { turn: true }, ta: { ta: "幫我" }, modal: { modal: true }, cloud: { env: "cloud" }, inFlight: { quoting: 7 }, focus: { focusFree: false } };
   for (const [k, o] of Object.entries(yieldCases)) {
     const K = world(o); K.libOwnedTok(); await tick();
-    ok("A1 讓位 " + k + ":不開、不記、退膛", J(sum(K)) === J({ detail: [], opened: [], track: [], focus: 0, arm: false }), sum(K));
+    ok("A1 讓位 " + k + ":不切到策略庫(libOpen 0 次)、不開、不記、退膛", J(sum(K)) === J({ detail: [], opened: [], track: [], focus: 0, arm: false, libOpen: 0 }), sum(K));
   }
   { const K = world({}); K.LIB.ctaFocus = 7; K.libOwnedTok(); await tick();
     ok("A1 讓位:策略庫裡按的登入在接續(ctaFocus)", K.log.detail.length === 0 && !K.LIB.ownedArm, sum(K)); }
@@ -112,6 +112,17 @@ const J = JSON.stringify;
     ok("A1 第一次對話框還會彈:等;框開著:等;關掉(不是「自己打」)才開", w1 && w2 && J(K.log.detail) === "[5]" && K.log.introChecks === 1, sum(K)); }
   { const K = world({ INTRO: { done: false, check: undefined }, introShow: false }); K.libOwnedTok(); await tick();
     ok("A1 這台早就彈過第一次對話框(主行程說不彈)→ 不用等、直接開", J(K.log.detail) === "[5]", sum(K)); }
+  for (const rep of ["undef", null, "reject", { show: "true" }]) {
+    const K = world({ INTRO: { done: false, check: undefined }, introReply: rep }); K.libOwnedTok(); await tick(); K.libOwnedTry(); await tick();
+    ok("A1 主行程回的不是 { show: true }(" + J(rep) + ")→ 當不彈:只問一次、照開", J(K.log.detail) === "[5]" && K.log.introChecks === 1, [sum(K), K.log.introChecks]);
+  }
+  { // 自己那一輪 libLoad 被新的一輪取代(回前景 libRefresh):清單還是舊的,不能當沒候選退膛;新那輪收尾再判
+    const K = world({}); K.LIB.data = { signedIn: false, strategies: [] }; K.LIB.stale = true;
+    K.libLoad = async () => { K.log.loads++; K.LIB.loading = true; };
+    K.libOwnedTok(); await tick();
+    const kept = K.log.detail.length === 0 && K.LIB.ownedArm === true;
+    K.LIB.loading = false; K.LIB.stale = false; K.LIB.data = { signedIn: true, strategies: [S({ id: 4 })] }; K.libOwnedTry(); await tick();
+    ok("A1 清單那一輪被取代:留膛;新清單到了才判、照開", kept && J(K.log.detail) === "[4]", sum(K)); }
   { const K = world({ INTRO: { done: false, check: { show: true } } }); K.libOwnedTok(); await tick(); K.INTRO.done = true; K.libOwnedAfterIntro("type"); await tick(); K.libOwnedTry(); await tick();
     ok("A1 第一次對話框選「自己打」:退膛、這次不開(不搶打字)", K.log.detail.length === 0 && !K.LIB.ownedArm, sum(K)); }
   { const K = world({}); K.planLoginBusy = true; K.libOwnedTok(); await tick();
@@ -131,6 +142,12 @@ const J = JSON.stringify;
   { // 同時觸發多次只判一次
     const K = world({}); K.libOwnedTok(); K.libOwnedTry(); K.libOwnedTry(); await tick();
     ok("A1 連續觸發只開一次", J(K.log.detail) === "[5]" && J(K.log.opened) === "[5]", sum(K)); }
+  { // 自動開不是用戶點的:libShowDetail 帶 auto 不記 lib_blocked;用戶點的照記
+    const K = { calls: [], LIB: {}, B: {}, libBag: () => K.B, libPaint: () => {}, $: () => ({ focus: () => {}, scrollTop: 0 }), libFind: (id) => ({ id }), libCtaOf: () => ({ state: "noData", why: "no_plan" }),
+      libBlockedWhy: (c) => c.why, libBlocked: (w) => K.calls.push(w) };
+    vm.createContext(K); vm.runInContext(cutFn(lib, "libShowDetail"), K);
+    K.libShowDetail(5, true); const a = K.calls.length; K.libShowDetail(5); 
+    ok("A1 自動開(auto)不記 lib_blocked;用戶點進詳情照記;自動開那一處確實帶 auto", a === 0 && J(K.calls) === '["no_plan"]' && /libShowDetail\(id, true\);/.test(cutFn(lib, "libOwnedTry")), K.calls); }
   ok("A1 沒有送出任何訊息、沒有安裝:libOwnedTry 不呼叫 libSend／libAsk／任何購買入口",
     !/libSend|libAsk|libPurchase|libBindBuy|libPlanBuy|libBuyBox|libCardGo|csSendAway/.test(cutFn(lib, "libOwnedTry") + cutFn(lib, "libOwnedTok") + cutFn(lib, "libOwnedAfterIntro")));
   ok("A1 接線:libInvalidate 第一句 libOwnedTok;libLoad 收尾 libOwnedTry;libSignIn 登入成功退膛;introSync 開頭與 introClose 收尾接回;app.js 開機叫 libOwnedTok",
