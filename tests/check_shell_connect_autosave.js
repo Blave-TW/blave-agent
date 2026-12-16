@@ -113,6 +113,27 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
   ok("③ 埋點名字都在外殼白名單上", (() => { const F = require(path.join(__dirname, "..", "shell", "telemetry.js")).EVENTS.feature_used.name;
     return ["cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip", "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo"].every((n) => F.indexOf(n) >= 0); })());
 }
+// ── ⑤ 券商(群益本機、統一、永豐)開通完成:從配置頁草稿連的留在配置頁(cfgAutoStay),其他照舊帶到自動下單頁(Wei 12-16)
+{ const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
+  const run = (file, fn, setup, armed, onPage) => {
+    const log = [], L = { open: true, view: onPage === false ? "trade" : "po", poTab: "cfg", cfgAuto: null };
+    const c5 = vm.createContext({ log, ENV: { cur: "local" }, TR_BAGS: { local: L }, TR: L,
+      $: () => ({ getAttribute: () => "false" }), trOpen: () => log.push("trOpen"), caplTrack: () => {}, presTrack: () => {},
+      cxModalClose: (ok) => { log.push("close:" + ok); if (ok === true && armed) L.cfgAuto = { phase: "save" }; } });
+    vm.runInContext(setup + "\n" + cutF(po, "cfgAutoStay") + cutF(read(file), fn), c5);
+    vm.runInContext(fn + "()", c5); return log; };
+  const cases = [["sinopac.js", "spPrimary", "var SP = { view: 'done', kc: null };"],
+    ["capital_local.js", "caplPrimary", "var CAPL = { view: 'x' }; function caplFootSpec() { return { go: 'cap.finish' }; }"],
+    ["president.js", "presPrimary", "var PRES = { view: 'd-done' };"]];
+  for (const [f, fn, setup] of cases) {
+    const stay = run(f, fn, setup, true), plain = run(f, fn, setup, false), away = run(f, fn, setup, true, false);
+    ok("⑤ " + fn + " 開通完成:配置頁草稿連的 → 關框、留在配置頁(不 trOpen);沒排記號 → 照舊到自動下單頁;人不在配置頁 → 照舊",
+      J(stay) === J(["close:true"]) && J(plain) === J(["close:true", "trOpen"]) && J(away) === J(["close:true", "trOpen"]), J({ stay, plain, away })); }
+  { const c6 = vm.createContext({ ENV: { cur: "cloud" }, TR_BAGS: { local: { open: true, view: "po", poTab: "cfg", cfgAuto: { phase: "save" } } } });
+    vm.runInContext(cutF(po, "cfgAutoStay"), c6);
+    const cloud = vm.runInContext("cfgAutoStay()", c6); c6.ENV.cur = "local"; c6.TR_BAGS.local.cfgAuto.phase = "start"; const later = vm.runInContext("cfgAutoStay()", c6);
+    ok("⑤ cfgAutoStay:看雲端視角、或記號已經過了存檔那段 → 不留", cloud === false && later === false, J([cloud, later])); }
+}
 // ── ④ 主行程的參數檢查(daemon.argsOk;本機 daemon.send 與雲端 cloud-send 都先過這道):if_idle 只收 true
 { const { argsOk } = require(path.join(__dirname, "..", "shell", "daemon.js"));
   const m = { a: 500, b: 0 };

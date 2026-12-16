@@ -524,7 +524,7 @@ function presPrimary() {
   const v = PRES.view;
   if (v === "d-prep-none") return PRES.choice === "have" ? presPick() : PRES.choice === "new" ? presOpenTcem() : undefined;
   if (v === "d-form") return presGo();
-  if (v === "d-done") { presTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr")) trOpen(); return; }   // 備案 B:不換頁、不承諾去處,停在自動下單(原因行有「到策略組合」)
+  if (v === "d-done") { presTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); return; }   // 備案 B:不換頁、不承諾去處,停在自動下單(原因行有「到策略組合」)
 }
 
 function presPaint() {

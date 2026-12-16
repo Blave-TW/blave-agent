@@ -389,6 +389,13 @@ function cfgAutoArm(S, venue) {
   S.cfgAuto = { phase: "save", at: Date.now(), venue: typeof venue === "string" && venue ? venue : null, sent: null };
   ENV.burst = trBurstBump(ENV.burst, Date.now(), TR_BURST_MS, TR_BURST_MAX_MS);
 }
+/* 券商(群益本機、統一、永豐)開通完成那一下本來會帶人到自動下單頁(trOpen):從配置頁有草稿時的〔連接帳戶〕連的就留在配置頁,
+   自動儲存與開啟動框照同一條路接著走(Wei 12-16:券商這版也要自動存;留在原頁比「帶記號去交易頁再回來接續」少一次換頁、記號不必跨頁)。
+   開通流程裡的確認(永豐模擬單、群益憑證、統一第一次真錢的 presFirstGate)都在這之前或在啟動框裡,照走 */
+function cfgAutoStay() {
+  const S = TR_BAGS.local, w = S.cfgAuto;
+  return ENV.cur === "local" && !!w && w.phase === "save" && S.open && S.view === "po" && S.poTab === "cfg";
+}
 // 這一輪的事實(trPoll 借 trWith 在本機那一袋跑)
 function cfgAutoFacts(S, w) {
   const r = trReport() || {}, st = S.st, sr = trSaveRouting(r), stored = trStored() || {}, a = document.activeElement;

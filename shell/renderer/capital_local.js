@@ -509,7 +509,7 @@ function caplPrimary() {
   if (s.go === "capl.pick") return caplPick();
   if (s.go === "capl.import") return caplImport();
   if (s.go === "cap.go") return caplGo();
-  if (s.go === "cap.finish") { caplTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr")) trOpen(); }
+  if (s.go === "cap.finish") { caplTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); }   // 從配置頁有草稿時連的:留在配置頁接著自動儲存(portfolio.js cfgAutoStay)
 }
 
 function caplPaint() {

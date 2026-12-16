@@ -518,7 +518,7 @@ function spPrimary() {
   if (SP.kc) { if (kcReady(SP.kc) && !SP.busy && !spDown()) spcGo(); return; }
   if ($("cx-go").getAttribute("aria-disabled") === "true") return;
   if (SP.view === "f") return spcGo();
-  if (SP.view === "done") { cxModalClose(true); if (!(TR.open && TR.view === "tr")) trOpen(); }
+  if (SP.view === "done") { cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); }   // 從配置頁有草稿時連的:留在配置頁接著自動儲存(portfolio.js cfgAutoStay)
 }
 
 function spPaint() {
