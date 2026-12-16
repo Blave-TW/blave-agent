@@ -293,6 +293,14 @@ app.whenReady().then(async () => {
         over: Math.round(Math.max(...[...q(".mg-sz").querySelectorAll("*")].map((e) => e.getBoundingClientRect().right)) - q(".mg-sz").getBoundingClientRect().right), segBot: R(q(".mg-size-seg")).bottom, tTop: R(tw) ? R(tw).top : null };
       host.remove(); }
     return out; })()`);
+  // ⑲ 投入資金的單位下拉(spec display-ccy §5.2,台幣與加密混做時才有):熱區 ≥44×44 用溢出補、框外觀照舊 32 高;點單位落在下拉上,不會帶到數字格
+  const unit = await X(`(() => { ${HIT} const host = document.createElement("div"); host.className = "pf"; host.style.cssText = "position:fixed;left:100px;top:60px;width:544px;background:#fff;z-index:99"; document.body.appendChild(host);
+    const f = mgSzField("mg-fund", "mg-fund-x", "decimal", t("mg.fund"), "USDT"), uw = document.createElement("span"), s = document.createElement("select"); uw.className = "mg-unit";
+    ["USDT", "TWD"].forEach((c) => { const o = document.createElement("option"); o.value = c; o.textContent = c; s.appendChild(o); }); s.value = "TWD"; uw.appendChild(s); f.wrap.replaceChild(uw, f.unit);
+    const sz = document.createElement("div"); sz.className = "mg-sz"; sz.appendChild(f.wrap); host.appendChild(sz);
+    const b = s.getBoundingClientRect(), r = { sel: __hit(s), box: Math.round(f.wrap.getBoundingClientRect().height), at: document.elementFromPoint(b.x + 2, b.y + b.height / 2) === s };
+    host.remove(); return r; })()`);
+  ok(`⑲ 投入資金的單位下拉:熱區 ≥44×44、框照舊 32 高、點單位落在下拉上:${JSON.stringify(unit)}`, ge44(unit.sel) && unit.box === 32 && unit.at);
   ok(`⑲ 〔套用金額〕四種狀態 × 窄／寬都 ≥44 高:${JSON.stringify(Object.fromEntries(Object.entries(sz).map(([k, v]) => [k, v.ap])))}`, Object.values(sz).every((v) => v.ap.h >= 44 && v.ap.w >= v.ap.vw));
   ok(`⑲ 停用原因的補救連結 ≥44×44:${JSON.stringify([sz["544link"].link, sz["800link"].link])}`, [sz["544link"].link, sz["800link"].link].every((h) => h && ge44(h)));
   ok(`⑲ 補救連結在句尾:熱區不探出部位大小那一區的右緣:${JSON.stringify([sz["544link"].edge, sz["800link"].edge])}`, [sz["544link"].edge, sz["800link"].edge].every((e) => e && e.own && !e.out));

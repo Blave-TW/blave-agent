@@ -766,7 +766,6 @@ function setCat(cat) {
   if (cat === "display") aboutIdLoad();
   if (cat === "display" && typeof upDotSeen === "function") upDotSeen();   // 左下「雲端主機有新版」的點:真的畫出一般才算看過
   if (cat === "display" && typeof awakeLoad === "function") { themeLoad(); awakeLoad(); rnLoad(); asLoad(); }   // 設定 › 一般的外觀與防睡開關
-  if (cat === "display" && typeof ccyPaint === "function") ccyPaint();   // 設定 › 顯示幣別(帳號偏好)
   if (cat === "priv") privLoad();
   if (cat === "team" && typeof teamOpen === "function") teamOpen();   // 團隊(renderer/team.js;開關 TEAM_ON 關著時這一類的鈕不出)
   if (cat === "connect") { connectPaint(); Promise.all([mvLoad(), phLoad()]).then(() => { connectCatSync(); if (!$("set-connect").hidden) connectPaint(); }); }
@@ -788,49 +787,8 @@ async function setOpen() {
     $("set-close").focus();
     hasToken = await window.blave.hasBlaveToken();
     paintBlaveBtn();
-    ccyPaint();
     detect();
   } finally { SET_OPENING = false; }
-}
-/* 設定 › 顯示幣別(Wei 10-14,同網頁設定 modal 的 base_currency 下拉):寫帳號上的偏好,雲端的合計、投入資金幣別、總權益跟著換。
-   選項只用狀態信封明列的 base_currency_options(∪ 目前顯示幣,USD 排最前);舊 api 沒這欄、沒登入 → 整列不出。
-   主行程寫完會作廢在途的舊幣別回應並重抓(cloud.js setBaseCurrency);畫面這邊叫一次輪詢把新的那份拿進 TR_BAGS.cloud */
-const CCY = { busy: null, pin: null, saved: null };
-function ccyCloud() { const c = typeof TR_BAGS !== "undefined" && TR_BAGS.cloud.st ? TR_BAGS.cloud.st.cloud : null; return c && c.code === "OK" ? c : null; }
-function ccyOptions(c) {
-  const o = c && Array.isArray(c.base_currency_options) && c.base_currency_options.length ? c.base_currency_options.slice() : null;
-  if (!o) return null;
-  const cur = typeof c.currency === "string" ? c.currency.toUpperCase() : null;
-  if (cur && o.indexOf(cur) < 0) o.push(cur);
-  o.sort(); const i = o.indexOf("USD"); if (i > 0) { o.splice(i, 1); o.unshift("USD"); }
-  return o;
-}
-function ccyPaint() {
-  const row = $("set-ccy-row"), sel = $("set-ccy"), c = ccyCloud(), o = hasToken && c ? ccyOptions(c) : null;
-  row.hidden = !o;
-  if (!o) { $("set-ccy-err").hidden = true; sel.dataset.sig = ""; return; }
-  const cur = typeof c.currency === "string" ? c.currency.toUpperCase() : "";
-  if (CCY.pin && CCY.pin === cur) CCY.pin = null;   // 新的那份信封到了
-  const shown = CCY.busy || CCY.pin || cur, sig = o.join(",") + "|" + shown + "|" + (CCY.busy ? 1 : 0);
-  if (sel.dataset.sig === sig) return;   // 輪詢重畫不洗掉鍵盤焦點
-  sel.dataset.sig = sig; sel.textContent = "";
-  o.forEach((code) => { const op = document.createElement("option"); op.value = code; op.textContent = code; sel.appendChild(op); });
-  sel.value = shown; sel.disabled = !!CCY.busy;
-}
-async function ccyPick(code) {
-  const c = ccyCloud(); if (CCY.busy || !c) return;
-  // 同值也要能落庫(顯示幣可能是伺服器推出來的、偏好根本沒存過;同網頁):本 session 確定存過同值才免送
-  if (code === String(c.currency || "").toUpperCase() && CCY.saved === code) return;
-  CCY.busy = code; $("set-ccy-err").hidden = true; ccyPaint();
-  let r = null; try { r = await window.blave.cloudSetCcy(code); } catch (_) { r = null; }
-  CCY.busy = null;
-  if (r && r.ok) {
-    CCY.saved = code; CCY.pin = code; trackFeature("display_ccy_set");
-    if (typeof ENV !== "undefined") ENV.cloudDirty = true;
-    if (typeof trPollSoon === "function") trPollSoon(0);
-  } else { const e = $("set-ccy-err"); e.textContent = t("set.ccyFail"); e.hidden = false; }
-  $("set-ccy").dataset.sig = ""; ccyPaint();
-  if (!$("set-scrim").hidden && !$("set-ccy-row").hidden) $("set-ccy").focus();
 }
 function setClose() {
   const sc = $("set-scrim");
@@ -899,7 +857,6 @@ $("set-cats").addEventListener("click", (e) => {
 });
 $("set-scrim").addEventListener("keydown", (e) => trapTab(e, $("set-modal")));   // Esc 在下面那一支 document 層的 escTop
 $("set-lang").addEventListener("change", () => applyLangChoice($("set-lang").value));
-$("set-ccy").addEventListener("change", () => ccyPick($("set-ccy").value));
 
 /* ── 版本與更新(設定 › 一般 › 關於)──────────────────────────────────
    主行程的 updater.js 管下載;這裡只畫狀態。新版在背景下載,永遠不自己重啟:已暫存好 → 「重新啟動以完成更新」;

@@ -92,7 +92,6 @@ contextBridge.exposeInMainWorld("blave", {
   p1Seen: (x) => ipcRenderer.send("p1-seen", x && typeof x === "object" ? { halt: x.halt, venue: x.venue, since: x.since } : null),   // 自動下單頁看過這一次的暫停／讀不到:重複提醒停(主行程驗形狀)
   cloudStatus: () => ipcRenderer.invoke("cloud-status"),
   cloudRefresh: () => ipcRenderer.invoke("cloud-refresh"),
-  cloudSetCcy: (code) => ipcRenderer.invoke("cloud-set-ccy", code),   // 設定 › 顯示幣別:寫帳號的 base_currency 偏好
   cloudStratPrefsSet: (p) => ipcRenderer.invoke("cloud-strat-prefs", { strat_order: p && p.strat_order, strat_flags: p && p.strat_flags, strat_groups: p && p.strat_groups, epoch: p && p.epoch }),   // 雲端 tab 側欄的順序 / 旗標 / 資料夾
   onCloudState: (fn) => ipcRenderer.on("cloud-state", (_e, s) => fn(s)),
   cloudEvents: (q) => ipcRenderer.invoke("cloud-events", q),

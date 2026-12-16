@@ -914,6 +914,14 @@ html.ws-sc .side-gate { display: none; }
 .mg-szf[hidden] { display: none; }
 .mg-szf input { position: relative; flex: 1; min-width: 0; width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ink); font: 13px var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
 .mg-szf .ccy { font: 11px var(--font-mono); color: var(--ink-3); }
+/* 投入資金的單位可選(spec display-ccy §5.2,只在台幣與加密混做時;同網頁 .mg-unit):長在同一個框裡,無框透明,代碼 --ink、500 字重,
+   右側 5px 箭頭(同頁小箭頭的畫法)。select 本身高 44、上下負邊距收回框的內高 30,最少寬 44:熱區 ≥44×44 不撐大外觀;
+   疊在 .mg-szf::before 的熱區上面(position),點單位不會把焦點帶到數字格。焦點環畫在外層、往內縮 2,不被框裁掉 */
+.mg-szf .mg-unit { position: relative; display: inline-flex; align-self: stretch; align-items: center; margin-right: calc(-1 * var(--space-8)); border-radius: var(--radius-micro); }
+.mg-szf .mg-unit::after { content: ""; position: absolute; right: var(--space-4); top: 50%; width: 5px; height: 5px; border-right: 1.6px solid var(--ink-3); border-bottom: 1.6px solid var(--ink-3); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.mg-szf .mg-unit select { position: relative; height: 44px; min-width: 44px; margin: -7px 0; padding: 0 var(--space-16) 0 var(--space-8); border: 0; border-radius: var(--radius-micro); background: transparent; color: var(--ink); font: 500 11px var(--font-mono); appearance: none; -webkit-appearance: none; cursor: pointer; }
+.mg-szf .mg-unit select:focus-visible { outline: none; }
+.mg-szf .mg-unit:has(select:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .mg-szf.mg-t { grid-area: t; width: 76px; }
 .mg-size-seg { grid-area: seg; display: inline-flex; }
 .mg-size-seg > button { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 var(--space-12); font-size: 12px; white-space: nowrap; }
@@ -1040,11 +1048,30 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 有說明的欄頭:虛線底線提示可以停上去看(同網頁欄頭 tip) */
 .pf-tbl th .th-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .pf-total.po-foot { justify-content: flex-end; }
-.pf-total.po-foot .po-gate { margin-right: auto; font-size: 11px; color: var(--ink-3); }
+/* 左半「未實現」「保證金」兩欄各自不斷行、隔 12,放不下第二欄掉到下一行靠左(不用「·」,spec display-ccy §4.5) */
+.pf-total.po-foot .po-gate { display: inline-flex; flex-wrap: wrap; column-gap: var(--space-12); margin-right: auto; font-size: 11px; color: var(--ink-3); }
+.pf-total.po-foot .po-gate > .f { white-space: nowrap; }
+/* 合計各幣並列(spec display-ccy §4.3,同網頁):一段(≈、數字、代碼)不斷行,「+」屬於後一段、跟著它折行;
+   兩段以上(.par)時「合計」留在第一行,數字那一塊靠右自己折。部位表底右半(.po-tot)同一套 */
+.pf-total.par { flex-wrap: nowrap; }
+.pf-total .lbl { flex: none; }
+.pf-total .po-tot { display: inline-flex; align-items: baseline; gap: var(--space-12); min-width: 0; }
+.pf-total .tot { min-width: 0; text-align: right; }
+.pf-total .sg, .del-body .plan-amt .sg { display: inline-block; white-space: nowrap; }
+.pf-total .sg + .sg { margin-left: var(--space-8); }
+.pf-total .sg .pl, .del-body .plan-amt .sg .pl { margin-right: var(--space-8); color: var(--ink-3); }
+/* 淨值倍數是合計後面另一塊(不放「·」):隔 16,放不下整塊掉到下一行靠右 */
+.pf-total .tot > .mult, .pf-total .tot > .pf-mult-w { display: inline-block; margin-left: var(--space-16); white-space: nowrap; }
 .po-bridge { font-size: 12px; }
 .pf-tbl td.note.po-det { padding-top: 0; font: 11px var(--font-sans); color: var(--ink-3); }
 /* 啟動確認框「照策略組合 N 支策略,合計 ≈ X 下單」:句子裡的半形空格在 CJK 字旁只剩一條縫,補 4 讓「合計 ≈」跟表底一樣分得開 */
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
+/* 跨幣時計畫句的第二行「合計 …」(spec display-ccy §4.6):與第一行隔 4;段靠左、間距掛在段尾,折下來的那一行對齊第一個數字 */
+.del-body.lines p:has(> .plan-amt) { margin-top: var(--space-4); }
+.del-body .plan-amt { display: flex; align-items: baseline; gap: var(--space-8); }
+.del-body .plan-amt .lbl { flex: none; color: var(--ink-3); }
+.del-body .plan-amt .tot { min-width: 0; font: 13px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.del-body .plan-amt .sg:not(:last-child) { margin-right: var(--space-8); }
 /* 「另有手動 N」:帳本模式下同標的的手動部位,虛線底線提示可以停上去看(對帳不會動它) */
 .po-det .po-manual { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 /* 等更新績效:觸發鈕那一列下一行「等「X」更新績效… 先用目前數字跑」(跑回測在回測區標題列下、手動重算在工具列下;不等時不出現) */

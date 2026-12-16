@@ -1139,12 +1139,9 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
   padding: var(--space-16);
   overflow-y: auto;
 }
-/* 「一般」三組(canon Perceptual #1,組內 : 組間 ≈ 1:4):外觀／語言／顯示幣別 → 回覆通知／建議下一步／防睡 → 關於;組內 8、組間 32 */
+/* 「一般」三組(canon Perceptual #1,組內 : 組間 ≈ 1:4):外觀／語言／主要市場 → 回覆通知／建議下一步／防睡 → 關於;組內 8、組間 32 */
 .set-row { display: flex; align-items: center; gap: var(--space-8); }
-/* ~ 不用 +:幣別列(hidden)與它的錯誤行夾在中間時,主要市場那一列照樣離上一列 8(S8 組內 8) */
 .set-row ~ .set-row { margin-top: var(--space-8); }
-/* 設定 › 顯示幣別:切換失敗那一句(下拉底下;同網頁 setFail 的字) */
-.set-ccy-err { margin: var(--space-8) 0 0; font-size: 12px; color: var(--color-redText); }
 .set-rn { margin-top: var(--space-32); }
 .set-rs .sw-l { position: relative; }
 .set-rs-l { cursor: help; text-decoration: underline dotted var(--color-greyLightMedium); text-underline-offset: 3px; }

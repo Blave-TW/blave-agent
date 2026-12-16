@@ -37,7 +37,7 @@ var trCtpCells = () => {};   // CTPro 送單的格子另由 tests/check_shell_ct
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
 var PAPER = "paper", CX_VENUES = { binance: { label: "Binance" } };
-var envHeadState = () => "running", trPlanTotal = () => ({ text: "x", ccy: null, mult: "", n: 1 }), trRowTxf = () => null, trDisplay = (n) => n, poOpen = () => {};
+var envHeadState = () => "running", trPlanTotal = () => ({ ok: false, total: { segs: [], missing: true }, mult: "", n: 1 }), trRowTxf = () => null, trDisplay = (n) => n, poOpen = () => {};
 
 const V = { binance: { credentials: true, pair: true, order: true, account: true } };
 const NOW = new Date().toISOString().replace("Z", "");
