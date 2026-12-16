@@ -3271,6 +3271,10 @@ msgstr "未啟動"
 msgid "env.st.autoPaused"
 msgstr "已自動暫停"
 
+# agent 自己按的急停(HALT source agent):同事件列 tr.ov.evHalt 的字(Wei 12-16)
+msgid "env.st.agentPaused"
+msgstr "已暫停下單"
+
 msgid "env.st.sending"
 msgstr "指令送出中"
 
