@@ -412,6 +412,8 @@ html.ws-sc .side-gate { display: none; }
 .pf-foot.lev + .pf-foot.lev { margin-top: 0; }
 .pf-foot.lev.err { color: var(--color-redText); }
 .pf-savebar { display: flex; align-items: center; gap: var(--space-12); margin-top: var(--space-12); }
+/* 自動開的啟動框取消後,焦點帶到〔到自動下單啟動〕(portfolio.js cfgAutoOpener):同全域 :focus-visible 那一圈;失焦就拿掉記號 */
+.pf-savebar .is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .pf-savebar[hidden] { display: none; }
 .pf-savebar .txt { margin-right: auto; min-width: 0; font-size: 12px; color: var(--ink-3); overflow-wrap: anywhere; }
 .pf-savebar .txt.ok { color: var(--color-greenText); }

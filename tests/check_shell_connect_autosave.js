@@ -121,12 +121,25 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
 }
 // ── ⑥ 取消啟動框後的焦點(spec §11-6):儲存列的〔到自動下單啟動〕;「已儲存」那幾秒先收掉重畫;沒有那顆回頁標題
 { const run = (save, hasGo, goOff) => { const log = [], S = { save, sig: { cfg: 1 } };
-    const go = { disabled: !!goOff, focus: () => log.push("focus:go-start") }, h = { focus: () => log.push("focus:po-h") };
+    const cls = new Set(), ls = [];
+    const go = { disabled: !!goOff, classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) }, addEventListener: (ev, f, o) => ls.push({ ev, f, once: !!(o && o.once) }),
+      focus: (o) => log.push("focus:go-start" + (cls.has("is-auto-focus") ? "+ring" : "") + (o && o.focusVisible === true ? "+visible" : "")) }, h = { focus: (o) => log.push("focus:po-h" + (o ? "+opt" : "")) };
     const c7 = vm.createContext({ TR: S, poPaintCfg: () => log.push("repaint"), $: (id) => (id === "po-cfg" ? { querySelector: (q) => (hasGo && q === '[data-fk="go-start"]' ? go : null) } : id === "po-h" ? h : null) });
-    vm.runInContext(cutF(po, "cfgAutoOpener"), c7); const o = vm.runInContext("cfgAutoOpener(TR)", c7); o.focus(); return { log, save: S.save, connected: o.isConnected }; };
+    vm.runInContext(cutF(po, "cfgAutoOpener"), c7); const o = vm.runInContext("cfgAutoOpener(TR)", c7); o.focus(); return { log, save: S.save, connected: o.isConnected, cls, ls }; };
   const a = run(null, true), b = run("saved", true), c = run(null, false), d = run(null, true, true);
   ok("⑥ 取消後焦點落〔到自動下單啟動〕;「已儲存」時先收掉重畫;沒有那顆或停用回頁標題",
-    J(a.log) === J(["focus:go-start"]) && a.connected === true && J(b.log) === J(["repaint", "focus:go-start"]) && b.save === null && J(c.log) === J(["focus:po-h"]) && J(d.log) === J(["focus:po-h"]), J({ a, b, c, d })); }
+    J(a.log) === J(["focus:go-start+ring+visible"]) && a.connected === true && J(b.log) === J(["repaint", "focus:go-start+ring+visible"]) && b.save === null && J(c.log) === J(["focus:po-h"]) && J(d.log) === J(["focus:po-h"]), J({ a, b, c, d }));
+  // 焦點環(設計師 12-16,canon interaction.md;同 library.js libOwnedTry):focus 前掛 is-auto-focus、帶 focusVisible;失焦拿掉(只綁一次)
+  const bl = a.ls.filter((x) => x.ev === "blur"); if (bl.length) bl[0].f();
+  ok("⑥ 帶到〔到自動下單啟動〕的焦點畫圈:focus 前掛 is-auto-focus、帶 focusVisible;blur 只綁一次、失焦拿掉記號;回頁標題那條不掛",
+    bl.length === 1 && bl[0].once === true && a.cls.size === 0 && c.cls.size === 0 && d.cls.size === 0, J({ ls: a.ls.map((x) => [x.ev, x.once]), cls: [...a.cls] }));
+  const css = fs.readFileSync(path.join(R, "trade.css"), "utf8");
+  ok("⑥ is-auto-focus 的圈同全域 :focus-visible(2px --focus-ring、offset 2),只在 :focus 時畫、只限儲存列", /^\.pf-savebar \.is-auto-focus:focus \{ outline: 2px solid var\(--focus-ring\); outline-offset: 2px; \}/m.test(css));
+  // 啟動框開出來時焦點在〔取消〕:三個框(啟動、先存再啟動、統一第一次真錢)都沒傳 focus／single,confirmBox 預設落 del-cancel,不掛圈
+  const app = fs.readFileSync(path.join(R, "app.js"), "utf8"), pres = fs.readFileSync(path.join(R, "president.js"), "utf8");
+  const boxArgs = (src, fn) => { const f = cutF(src, fn); return [...f.matchAll(/confirmBox\(/g)].length > 0 && !/\bfocus: |\bsingle: /.test(f) && !/is-auto-focus/.test(f); };
+  ok("⑥ 啟動框起始焦點是〔取消〕:trAskStart／trAskSaveStart／presFirstGate 不傳 focus、single,confirmBox 沒指定時落 del-cancel;不畫自動焦點圈",
+    boxArgs(tr, "trAskStart") && boxArgs(tr, "trAskSaveStart") && boxArgs(pres, "presFirstGate") && /else if \(single\) \$\("del-ok"\)\.focus\(\); else \$\("del-cancel"\)\.focus\(\);/.test(app.slice(app.indexOf("function confirmBox("), app.indexOf("\nfunction ", app.indexOf("function confirmBox(") + 1)))); }
 
 // ── ⑦ 連接框收下金鑰、從配置頁草稿連的:焦點落配置頁儲存列,不跳側欄「自動下單」(開發版截圖 b5)
 { const run = (armed, ok, bar, pre) => { const log = [];
