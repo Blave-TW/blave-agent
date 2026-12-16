@@ -8535,7 +8535,7 @@ function envPaintCell(env, c) {
   // 快捷鍵由程式接、不進譯文;只接在 title。讀屏會把符號唸出來,所以 aria-label 不接,改用 aria-keyshortcuts
   b.title = tip + "  " + (env === "cloud" ? "\u21e7\u23182" : "\u21e7\u23181");
   b.setAttribute("aria-label", tip); b.setAttribute("aria-keyshortcuts", env === "cloud" ? "Meta+Shift+2" : "Meta+Shift+1");
-  // 狀態詞變了播報一次(例:「雲端：已自動暫停」);第一次畫不算變化
+  // 狀態詞變了播報一次(例:「雲端：已暫停」);第一次畫不算變化
   const word = c.word ? t(c.word) : "";
   if (!first && word && ENV.said[env] !== word) srSay(t("env.cellAria1", { where: envName(env), x: word }));
   ENV.said[env] = word;

@@ -390,7 +390,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
       ok("完整句只在標題下的狀態行(trStateParts 的 fail 出自 cxFailWord);頂列 trStateShort 仍是短詞 cx.failShort(稽核 S3:en 版 IP 會被省略號切掉)", /if \(bad\) \{ p\.fail = cxFailWord\(TR\.env\); p\.bad = true; \}/.test(fn("trStateParts")) && !/t\("cx\.failShort"\)/.test(fn("trStateParts"))
         && /return p\.bad \? t\("cx\.failShort"\) \+ \(p\.top \? " · " \+ p\.top : ""\) : p\.top;/.test(fn("trStateShort")) && !/cxFailWord/.test(fn("trStateShort")));
       globalThis.t = tOld; } }
-  // 設計 v4 §7:下單停了而且不是人按的(監督者被叫去跑、卻沒在跑)= 出事,沿用「已自動暫停」那一套;你還沒按啟動 = 沒有記號
+  // 設計 v4 §7:下單停了而且不是人按的(監督者被叫去跑、卻沒在跑)= 出事,沿用 env.st.autoPaused(「已暫停」)那一套;你還沒按啟動 = 沒有記號
   { const dead = (wanted, hb) => ({ alive: true, report: rep({ reconciler: { alive: false, heartbeat_at: hb }, daemon: { reconciler: { wanted, running: false } } }) });
     ok("異常停止 → 紅短劃 + tr.s.died,sig 帶最後執行的時間(看過才消);過場中不算", cell("local", dead(true, 1700000000)) === "real,false,bad,tr.s.died" && envCell("local", dead(true, 1700000000)).sig === "died:1700000000" && cell("local", dead(true, 1), true) === "real,false,,");
     ok("還沒按啟動(關 app 重開、不按啟動)→ 切換器沒有記號", cell("local", dead(false, 1700000000)) === "real,false,," && cell("local", dead(undefined, 1700000000)) === "real,false,,"); }
@@ -406,7 +406,7 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   ok("A 啟動中 = 呼吸點;下單中 = 綠點;平常 / 未登入 / 未啟動 = 什麼都沒有", envCellMark(envCell("cloud", cloudSt(okc("starting"), null))) === "busy" && envCellMark(envCell("cloud", cloudSt(okc("running")))) === "run"
     && [cloudSt(okc("none"), null), cloudSt({ code: "NO_LOGIN" }, null), cloudSt(okc("running"), rep({ halt: { halted: true, source: "web" } }))].every((x) => envCellMark(envCell("cloud", x)) === null));
   const W = (x) => { const w = envCellWords(x); return w.money + "|" + w.state; };
-  ok("A 另一邊的詞進得了 title / aria-label:真錢 + 已自動暫停(看過之後詞還在);下單中;未登入;平常什麼都沒有", W(halted) === "tr.mode.real|env.st.autoPaused" && W(envCell("cloud", cloudSt(okc("running")))) === "tr.mode.real|tr.autoOn"
+  ok("A 另一邊的詞進得了 title / aria-label:真錢 + 已暫停(env.st.autoPaused,看過之後詞還在);下單中;未登入;平常什麼都沒有", W(halted) === "tr.mode.real|env.st.autoPaused" && W(envCell("cloud", cloudSt(okc("running")))) === "tr.mode.real|tr.autoOn"
     && W(envCell("cloud", cloudSt({ code: "NO_LOGIN" }, null))) === "null|env.st.signedOut" && W(envCell("local", { alive: true, report: rep({ venues: P, account: null, halt: { halted: true, source: "web" } }) })) === "tr.mode.paper|null");
   ok("trPaintHead 裡沒有未宣告的 st(踩過:雲端正常讀得到時整頁丟 ReferenceError、標題停在上一邊的字)", !/(^|[^.\w])st\b/.test(fn("trPaintHead")));
   // 設計師 R2-1:同一份狀態下,切換器那一格的詞(tooltip)= 標題描述 = 頂列右邊那一句(後兩者都出自 trStateParts)

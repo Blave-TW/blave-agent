@@ -3435,7 +3435,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("§2.3 逐態:頂列詞與標題下看得到的那一段(執行中／在倉／Z／已暫停／可能仍在下單／尚未啟動兩種／異常停止整句／過場／串接失敗＋已暫停／雲端已暫停／已停機／沒連帳戶)",
       Object.keys(E).every((k) => J(got[k]) === J(E[k])), J(Object.keys(E).filter((k) => J(got[k]) !== J(E[k])).map((k) => [k, got[k], E[k]])));
     const auto0 = () => row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 } }));
-    ok("§2.3 已自動暫停:頂列「已自動暫停」、標題下只剩原因(不以狀態詞開頭);整句仍是「已自動暫停 · 原因」(讀屏與 title 用)",
+    ok("§2.3 不是人按的暫停:頂列 env.st.autoPaused「已暫停」、標題下只剩原因(不以狀態詞開頭);整句仍是「已暫停 · 原因」(讀屏與 title 用)",
       T.auto[0] === Z("env.st.autoPaused") && T.auto[1] && T.auto[2] === Z("env.st.autoPaused") + " · " + T.auto[1] && T.auto[1].indexOf(Z("env.st.autoPaused")) < 0, J(T.auto.slice(0, 3)));
     { // spec halt-silent-b §3(B3):重試中、讀帳類舊暫停兩句,真字串 zh/en、拉丁名留空格、漢字名不留
       const nowS = Math.floor(Date.now() / 1000), OUT = (venue, long = true) => ({ reconciler: { alive: true, heartbeat_at: 9, outage: { since: nowS - 1900, last: nowS - 10, venue, kind: "unknown", minutes: 31, long } } });
@@ -3453,7 +3453,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const up = row("local", RH("binance", true)), down = row("local", RH("binance", false)), pres = row("local", RH("president", true, 60, { venues: VP }));
       const old = row("local", RH("binance", true, 400)), noAcct = row("local", rep({ halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: true }, account: null }));
       const z = row("local", RH("binance", true, 60, { config: { amounts: {} } })), noFreeze = row("local", RH("binance", true, 60, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: false } }));
-      ok("B3 讀帳類舊暫停:讀得到 →「已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常」;讀不到 →「… · 讀不到 Binance 帳戶」;頂列照舊「已自動暫停」",
+      ok("B3 讀帳類舊暫停:讀得到 →「已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常」;讀不到 →「… · 讀不到 Binance 帳戶」;頂列照舊 env.st.autoPaused「已暫停」",
         up[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常" && down[1] === "已暫停，停損也不執行 · 讀不到 Binance 帳戶" && up[0] === Z("env.st.autoPaused")
         && pres[1] === "已暫停，停損也不執行 · 統一帳戶一度讀不到，現在正常", J([up.slice(0, 2), down[1], pres[1]]));
       ok("B3 讀帳類舊暫停:讀數超過 5 分鐘、沒有讀數、Z 都退回一般自動暫停那句;讀不到那句不接「串接失敗」",
@@ -3466,7 +3466,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       vm.runInContext('LANG = "zh"', ctx);
       ok("B3 en:Not trading, stops won't run either · Can't read the Binance account, retrying;台灣期貨商寫 President",
         rfE[1] === "Not trading, stops won't run either · Can't read the Binance account, retrying" && upE[1] === "Paused, stops won't run either · The President account was unreadable, now it's back", J([rfE[1], upE[1]])); }
-    ok("§2.3 agent 自己按的急停:頂列與整句開頭是「已暫停下單」(同事件列 tr.ov.evHalt,Wei 12-16),不是「已自動暫停」;兩個視角同字",
+    ok("§2.3 agent 自己按的急停:頂列與整句開頭是「已暫停下單」(同事件列 tr.ov.evHalt,Wei 12-16),不是 env.st.autoPaused「已暫停」;兩個視角同字",
       [T.agent, T.agentCloud, T.dAgentCloud].every((v) => v[0] === Z("tr.ov.evHalt") && v[2] === Z("tr.ov.evHalt") + " · " + v[1] && v[0] !== Z("env.st.autoPaused")), J([T.agent.slice(0, 3), T.agentCloud.slice(0, 3)]));
     ok("§2.2 規則 1:整句帶出口的不拆(異常停止、統一登入停了、下單機起不來、串接失敗停著)——lead 是 null、看得到的 = 整句",
       T.died[3].lead === null && T.died[1] === T.died[2]
@@ -3498,7 +3498,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       rk: row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 }, reconciler: { alive: false, heartbeat_at: 9 }, daemon: { reconciler: { running: false, wanted: false } } }), { running: false }) };
     ok("§3 安靜回復:標題下「尚未啟動下單」、頂列「尚未啟動」(不是「已暫停」)", S3.quiet[3].lead === Z("tr.notStarted") && S3.quiet[0] === Z("tr.s.off"), J(S3.quiet.slice(0, 3)));
     // 頁首簡化 §7:確認帳戶那一態寫成一行「已暫停，停損也不執行 · 認不出…」,後果黏在狀態詞上不拆(lead null、整句在標題下)
-    ok("§3 換金鑰要確認帳戶(人按的暫停也一樣):頂列「已自動暫停」、標題下是 tr.head.acct 整句", S3.ask[3].lead === null && S3.ask[0] === Z("env.st.autoPaused") && S3.ask[1] === Z("tr.head.acct"), J(S3.ask.slice(0, 3)));
+    ok("§3 換金鑰要確認帳戶(人按的暫停也一樣):頂列 env.st.autoPaused「已暫停」、標題下是 tr.head.acct 整句", S3.ask[3].lead === null && S3.ask[0] === Z("env.st.autoPaused") && S3.ask[1] === Z("tr.head.acct"), J(S3.ask.slice(0, 3)));
     ok("§3 Blave 重開過(來源是對帳器、envHeadWord 會說自動暫停):頂列跟標題下同是「已暫停」", S3.rk[3].lead === Z("tr.halted") && S3.rk[0] === Z("tr.halted"), J(S3.rk.slice(0, 3)));
     const all = Object.values(T).concat(Object.values(S3));
     ok("頂列詞與標題下開頭那段在每一態都是同一件事(lead → top 只有固定幾種對法)", all.every(pair), J(all.filter((x) => !pair(x)).map((x) => x.slice(0, 3))));

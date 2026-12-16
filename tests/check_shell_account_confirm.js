@@ -2,7 +2,7 @@
 //   ① 允許清單:book_account_confirm 在 daemon.js UI_COMMANDS、雲端白名單(ENV_CLOUD_CMDS / main.js CLOUD_SHIPPED);
 //      參數剛好 { venue, same:boolean },多一個欄位、帶金鑰、same 不是布林都不收
 //   ② 真的開 index.html(隨包 Electron,window.blave 換成假的):報告帶 account_guard.book_hold(ask)+ halt.holds_all
-//      → 狀態行「已自動暫停 · 換了 OKX 的金鑰後…」、主鈕「確認帳戶」、沒有「解除暫停」;按下去開確認框:
+//      → 狀態行「已暫停 · 換了 OKX 的金鑰後…」、主鈕「確認帳戶」、沒有「解除暫停」;按下去開確認框:
 //      主鈕「同一個帳戶」、次鈕「不同帳戶」(不是紅的)、焦點在取消;選了只送 book_account_confirm {venue, same}
 //      → 「確認中…」→ 報告沒有 book_hold 了才收斂 → 主鈕回「啟動下單」、狀態行換成答完那一句
 //   ③ 還沒確認時送出的啟動:機器回 "held: …" → 不顯示執行中、過場收掉、講為什麼沒恢復、不補 restart_reconciler
@@ -66,7 +66,7 @@ app.whenReady().then(async () => {
   await run(`envSwitch("local"); trOpen()`); await poll();
   let h = await head();
   // spec-paused 0.1.61:狀態詞在頂列(自動下單頁也出),標題下只講原因;title 照整句
-  ok("② 頂列「已自動暫停」;標題下從「換了 OKX 的金鑰後…」開始;title 是整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.acct.reason", { v: "OKX" }))
+  ok("② 頂列「已暫停」(env.st.autoPaused);標題下從「換了 OKX 的金鑰後…」開始;title 是整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.acct.reason", { v: "OKX" }))
     && h.title.startsWith((await T("env.st.autoPaused")) + " · " + (await T("tr.acct.reason", { v: "OKX" }))) && !/unreadable/.test(h.title));
   ok("② 主鈕是「確認帳戶」、按得到;沒有「解除暫停」", h.go === (await T("tr.acct.btn")) && h.aria === "false" && !h.dis && !h.rel);
   await js(`$("tr-go").click()`); await wait(200);
