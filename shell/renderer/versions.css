@@ -27,7 +27,7 @@
 
 /* ---- §2 選單 ---- */
 .vmenu {
-  position: absolute; top: calc(100% + var(--space-8)); left: calc(-1 * var(--space-6)); z-index: 30;
+  position: absolute; top: calc(100% + var(--space-8)); left: calc(-1 * var(--space-6)); z-index: var(--z-dropdown);
   width: 360px; max-width: calc(100cqw - 36px);
   display: flex; flex-direction: column;
   padding: var(--space-6); background: var(--surface-card); border-radius: var(--radius-lg); box-shadow: var(--shadow-md);

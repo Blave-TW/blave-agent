@@ -45,14 +45,14 @@ html.ws-sc .pane-main > .tb { padding-left: var(--space-48); }   /* 側欄收起
 /* 軌的底色由 --envsw-rail 給:雲端視角的頂列本身就是 --surface-muted,灰軌壓在上面會消失,那時改墊回 --bg-body */
 .envsw {
   --envsw-rail: var(--surface-muted);
-  -webkit-app-region: no-drag; position: relative; z-index: 21;   /* 壓過 .ws-bar(z 20) */
+  -webkit-app-region: no-drag; position: relative; z-index: 7;   /* 壓過 .ws-bar(z 6) */
   flex: none; background: var(--envsw-rail);
 }
 html[data-env="cloud"] .envsw { --envsw-rail: var(--bg-body); }
 /* 首頁鈕(spec home-button-0160 §2):本體 28×28、圖示 16／1.75、熱區 44×44(往左 13、往右 3:跟切換器第一格的熱區剛好相接);
    跟切換器隔 .tb 既有的 gap 8。配方同 ☰／＋:靜止 --ink-3,滑過墊 --surface-muted(雲端頂列本身是那個色,改墊 --bg-body)。已在歡迎頁外觀不變 */
 .tb-home {
-  -webkit-app-region: no-drag; position: relative; z-index: 21;   /* 同 .envsw:壓過 .ws-bar */
+  -webkit-app-region: no-drag; position: relative; z-index: 7;   /* 同 .envsw:壓過 .ws-bar */
   flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm); color: var(--ink-3);
   transition: color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
@@ -205,7 +205,7 @@ html.ws-sc .side-gate { display: none; }
 /* 「暫停下單」要在恐慌時看得到:比一般文字鈕亮一階,熱區跟主鈕等高(視覺仍是一行字);hover 照 .btn-quiet:hover 轉 --ink */
 .main-head .tr-go-stop { color: var(--ink-2); min-height: 32px; padding: 0 var(--space-8); }
 .main-head .tr-go-stop:hover { color: var(--ink); }
-.main-head-name { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.main-head-name { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main-head-desc { margin-top: var(--space-4); font-size: 12px; color: var(--ink-2); line-height: 1.5; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .main-head-desc.wrap { white-space: normal; overflow: visible; max-width: 44em; }   /* 折行的說明是要讀完的句子:行長上限(寬螢幕 A 版) */
 /* 有鈕時狀態句量的是「鈕底」:4 的話字面只剩約 7px、鈕的 44 熱區還蓋到字 3px(點那行字的上緣會按到「啟動下單」);12 → 字面約 15、熱區不碰字 */
@@ -452,7 +452,7 @@ html.ws-sc .side-gate { display: none; }
 .pf-log-row .act.pend { color: var(--ink-3); }   /* 送出未確認／未成交:退掉買賣色(同 .pend-col) */
 .pf-log-row.unfilled .amt { color: var(--ink-3); }  /* 沒發生的口數不讀成成交量;.ccy 本來就是 ink-3 */
 .pf-log-row .px .tr-tipb, .pf-log-row .tr-tipb.px { font-size: inherit; line-height: inherit; }
-.tip.hist-tip { position: fixed; left: 0; top: 0; bottom: auto; z-index: 60; }  /* 同 .rob-tip:橫捲容器會裁掉行內氣泡 */
+.tip.hist-tip { position: fixed; left: 0; top: 0; bottom: auto; z-index: var(--z-dropdown); }  /* 同 .rob-tip:橫捲容器會裁掉行內氣泡 */
 .tip.hist-tip.is-on { display: block; }
 /* 整張表共用一組欄(同 web .exec-body .pf-log):flex 列的口數貼著價格欄跑,價格欄寬一點口數就歪。
    欄全部照內容寬、靠左:商品欄不再用 1fr 把金額推到最右(designer desktop-widescreen-2026-11-24 §7.1-3;網頁那張這版沒改) */
@@ -475,8 +475,8 @@ html.ws-sc .side-gate { display: none; }
    3 欄的第 3 欄往左長,免得撞到條的右緣 */
 .ov-stats .sl-tip .tip { width: max-content; max-width: 260px; }
 .perf-stats .stat:nth-child(3n) .tip { left: auto; right: 0; }
-.ov-stats .sv { margin-top: var(--space-6); font: 600 18px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.1; white-space: nowrap; }
-.ov-stats .stat.hero .sv { font-size: 28px; }
+.ov-stats .sv { margin-top: var(--space-6); font: 600 16px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.1; white-space: nowrap; }
+.ov-stats .stat.hero .sv { font-size: 32px; }
 .ov-stats .sv.pos { color: var(--color-greenText); }
 .ov-stats .sv.neg { color: var(--color-redText); }
 .ov-stats .sv.na { color: var(--ink-disabled); }
@@ -552,10 +552,14 @@ html.ws-sc .side-gate { display: none; }
 @container (max-width: 600px) {
   .pf-tbl th { white-space: normal; vertical-align: bottom; }
 }
+/* 總覽 stat 條(焦點格 32):13 字＋單位要 286 寬,四欄裡的焦點格要 .trv ≥ 695(含 win32 捲軸)才放得下,≤720 改兩欄、焦點格自己一列(同 web)。
+   圓角那兩條用 :where 不加特異度,單格時 :only-child 那條照樣贏;組合績效六格的一般格 16 放得下,仍在 520 才改 */
+@container (max-width: 720px) {
+  .bt-stats.ov-stats:not(.perf-stats) { grid-template-columns: repeat(2, 1fr); }
+  .ov-stats:where(:not(.perf-stats)) .stat:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .ov-stats:where(:not(.perf-stats)) .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+}
 @container (max-width: 520px) {
-  .bt-stats.ov-stats { grid-template-columns: repeat(2, 1fr); }
-  .ov-stats .stat:first-child { border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
-  .ov-stats .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
   .bt-stats.ov-stats.perf-stats { grid-template-columns: repeat(2, 1fr); }
   .perf-stats .stat:first-child, .perf-stats .stat:last-child, .perf-stats .stat:nth-child(3), .perf-stats .stat:nth-child(4) { border-radius: 0; }
   .perf-stats .stat:nth-child(1) { border-top-left-radius: var(--radius-lg); }
@@ -591,7 +595,6 @@ html.ws-sc .side-gate { display: none; }
   .mkt-tag { margin-left: var(--space-4); }
   .pf-tbl th:first-child, .pf-tbl td:first-child { padding-left: 0; }
   .pf-tbl th:last-child, .pf-tbl td:last-child { padding-right: 0; }
-  .ov-stats .stat.hero .sv { font-size: 22px; }
 }
 
 /* ---- 確認框:第二動作(雲端 .cf-alt 的紅字;shell 的框是 .btn-out 底)。啟動框的選項 / 常駐句 / 細節在 app.css 的 .cf-* ---- */
@@ -636,7 +639,7 @@ html.ws-sc .side-gate { display: none; }
 .cx-tile .n { min-width: 0; font-size: 13px; font-weight: 500; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (prefers-reduced-motion: reduce) { .cx-tile { transition: none; } }
 .cx-picked { display: flex; align-items: center; gap: var(--space-12); }
-.cx-picked .n { min-width: 0; font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-picked .n { min-width: 0; font-size: 14px; font-weight: 600; line-height: 1.3; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 「換一家」熱區 44×44(全域 .btn-quiet 的 -6 只到 30):固定 44 高、寬至少 44,不動視覺(同 app.css .busy-fix)。
    往上偏 3:正下方 16 就是〔到 X 建金鑰〕,置中的話底下 3px 被那顆鈕蓋掉;上方到框身頂還有空間 */
 #cx-change::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, calc(-50% - 3px)); }
@@ -855,7 +858,7 @@ html.ws-sc .side-gate { display: none; }
 .sub-sym .ct-trig[aria-expanded="true"] .ct-cv, .mg-tbl .ct-trig[aria-expanded="true"] .ct-cv { transform: translateY(2px) rotate(-135deg); }
 .sub-sym .ct-trig { margin-left: calc(-1 * var(--space-8)); }   /* 窄欄折到策略名下那行時,字跟策略名左緣對齊(同寬版標的欄) */
 .mg-tbl .ct-trig { margin-left: var(--space-8); }   /* 優化表的那顆接在策略名後面 */
-.ct-menu { position: fixed; z-index: 60; min-width: 148px; padding: var(--space-6); background: var(--surface-card); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }
+.ct-menu { position: fixed; z-index: var(--z-dropdown); min-width: 148px; padding: var(--space-6); background: var(--surface-card); border-radius: var(--radius-lg); box-shadow: var(--shadow-md); }
 .ct-menu[hidden] { display: none; }
 .ct-mi { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-16); width: 100%; padding: var(--space-6) 10px; border: 0; border-radius: var(--radius-xs);
   background: transparent; color: var(--ink-2); font: 400 13px var(--font-sans); text-align: left; transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
@@ -968,11 +971,11 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .mg-refnote { margin: 0 0 var(--space-16); font-size: 12px; color: var(--ink-3); }
 .mg-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-16); margin: var(--space-12) 0; }
 .mg-stat .sl { font-size: 11px; line-height: 1.5; color: var(--ink-3); }   /* 釘死:normal 隨字體變,中文 label 行盒比英文高,會把該格值行往下推 */
-.mg-stat .sv { margin-top: var(--space-4); font: 600 18px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.mg-stat .sv { margin-top: var(--space-4); font: 600 16px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .mg-stat .sv.buy { color: var(--color-greenText); }   /* 通用的 .buy／.sell 特異度比 .mg-stat .sv 低,會被那條的 var(--ink) 蓋掉,這裡要寫到同一層 */
 .mg-stat .sv.sell { color: var(--color-redText); }
 .mg-stat .sv.na { color: var(--ink-disabled); }
-/* 三格同為 18(Terminal stat 條的 .sv 字階,Wei 10-22:不再放大總報酬)。最寬的值(+4714.16%)約 100px,
+/* 三格同為 16(stat 條一般格,同 web;Wei 10-22:不再放大總報酬)。最寬的值(+4714.16%)約 87px,
    中欄 ≤400 時每格不到這個寬,折成兩欄;量的是中欄(.pane-main 的 container),排在 base 之後靠 source order 蓋過 */
 @container (max-width: 400px) {
   .mg-stats { grid-template-columns: repeat(2, 1fr); }

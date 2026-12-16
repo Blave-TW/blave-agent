@@ -1,4 +1,4 @@
-// 伸縮鈕不被瀏覽器蓋住(Wei 0.1.7 實測):中欄的 .bw overlay(z-index 20)蓋過 .pane-div(原 z-index 5),
+// 伸縮鈕不被瀏覽器蓋住(Wei 0.1.7 實測):中欄的 .bw overlay 疊得比 .pane-div 高時,
 // 20px 收合把手騎在欄縫上、有 10px 在中欄裡,那半顆被蓋住、點下去落在 .bw。
 // 修法:.pane-div 疊到 .bw 之上;原生 view 量的是 .bv-page,靠 .bv 的 24px 側 padding 讓開(10 < 24)。
 // 跑法:node tests/check_shell_browser_pane_fit.js

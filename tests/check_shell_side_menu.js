@@ -105,7 +105,7 @@ t("§A3／§A6 index.html:兩顆第一格 aria-haspopup=menu、aria-expanded、a
   (html.match(/aria-haspopup="menu" aria-expanded="false" aria-controls="side-menu"/g) || []).length === 2 && /id="ws-conn"[^\n]*<\/button>\n[^\n]*\n\s*<div class="side-menu" id="side-menu" role="menu" hidden><\/div>/.test(html) && !/rpt-nav/.test(html));
 t("§A4／0160 §2.2 長相:寬 240(跟手機步驟框同寬)、--surface-card、--shadow-md、--radius-lg、內距 6,不加 border;項目 6×10(token 組)、--radius-xs、13px、--ink-2;只轉 background／color;開著的底只加在帳號鈕與 #rail-set,不連帶細軌展開鈕",
   /\.ic-btn\.av:hover, \.ic-btn\.av\[aria-expanded="true"\], #rail-set\[aria-expanded="true"\] \{/.test(css) && !/\.rail-btn\[aria-expanded/.test(css) && !/\.am-(who|i) \{[^}]*\b10px/.test(css) &&
-  /\.side-menu \{ position: fixed; z-index: 40; width: 240px; padding: var\(--space-6\); background: var\(--surface-card\); border-radius: var\(--radius-lg\); box-shadow: var\(--shadow-md\); \}/.test(css)
+  /\.side-menu \{ position: fixed; z-index: var\(--z-dropdown\); width: 240px; padding: var\(--space-6\); background: var\(--surface-card\); border-radius: var\(--radius-lg\); box-shadow: var\(--shadow-md\); \}/.test(css)
   && /\.am-i \{[^}]*padding: var\(--space-6\) calc\(var\(--space-4\) \+ var\(--space-6\)\); border: 0; border-radius: var\(--radius-xs\); background: none; font-size: 13px; color: var\(--ink-2\);[^}]*transition: background var\(--motion-fast\) var\(--ease-standard\), color var\(--motion-fast\) var\(--ease-standard\); \}/.test(css));
 // §A9 agent 讀的三處:入口搬家了,句子要新舊兩種外殼都講得通(web 那半句不動)
 { const root = path.join(__dirname, ".."), rd = (f) => fs.readFileSync(path.join(root, f), "utf8");

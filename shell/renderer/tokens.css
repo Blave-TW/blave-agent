@@ -96,6 +96,15 @@
   --text-11: 11px; --text-12: 12px; --text-13: 13px; --text-14: 14px; --text-16: 16px;
   --text-20: 20px; --text-24: 24px; --text-32: 32px; --text-40: 40px;
 
+  /* 疊放層(canon › Layering;名字與值同 web main.css)。電腦版沒有 Bootstrap 頂列,1030 那格空著。
+     遮罩包著面板就用面板那層;只跟同元件或頁面內容比的寫 1–9,不用這組 */
+  --z-sticky: 100;
+  --z-dropdown: 1000;
+  --z-shell: 1020;
+  --z-toast: 1040;
+  --z-modal: 1055;
+  --z-popover: 1070;
+
   /* motion */
   --motion-fast: 0.15s;
   --motion-tooltip-delay: 0.5s;   /* 問號外連的氣泡:滑鼠停這麼久才出(canon 頂列互動 ⑥,同 web main.css) */

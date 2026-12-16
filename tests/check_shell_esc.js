@@ -1,7 +1,7 @@
 // Esc 關最上面那一層(app.js escTop,document 層)。要真的鍵盤事件、真的焦點才驗得到:用隨包的 Electron 開真的 index.html,
 // window.blave 換成假的(不起主行程、不碰 workspace、不連網),每一個框都用三種焦點狀態按一次真的 Esc(sendInputEvent):
 //   焦點在框裡 / 焦點移到 body / 用滑鼠點框裡的字(不可聚焦的地方)——後兩種是 Wei 09-23 實機按 Esc 關不掉的情形
-// 另外驗一次只關一層:設定開著、確認框疊在上面,Esc 只關確認框。
+// 另外驗一次只關一層:設定開著、確認框疊在上面,Esc 只關確認框;放大圖開著時跳出確認框也一樣(確認框畫在上面、Esc 先關它)。
 // 泡泡是最上層:六套泡泡各疊在三種上層上,第一下 Esc 只收泡泡、第二下才關上層。
 // 跑法:node tests/check_shell_esc.js(找不到 shell/node_modules 的 Electron 就 SKIP)
 const path = require("path"), fs = require("fs");
@@ -85,6 +85,18 @@ app.whenReady().then(async () => {
   await esc();
   const b = await js(`({ del: !$("del-scrim").hidden, set: !$("set-scrim").hidden })`);
   ok("疊兩層:第一下只關確認框、設定還在;第二下才關設定", !a.del && a.set && !b.del && !b.set);
+  // 圖片放大開著時跳出確認框(選單列「重新啟動更新」、存金額失敗自動重開的金額框):兩個都是 --z-modal,靠 DOM 順序確認框畫在上面;
+  // Esc 照 escTop 先關確認框、放大圖還在,第二下才關放大圖。.lb-scrim 換到別層、或 escTop 順序變了就紅
+  await js(`lbOpen(chatImgBtn("data:image/gif;base64,R0lGODlhAQABAAAAACw=", "x"))`); await wait(250);
+  await js(`confirmBox({ title: "t", lines: ["x"], ok: "ok", onOk() {} })`); await wait(250);
+  const lt = await js(`(() => { const r = $("del-body").getBoundingClientRect(), h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { del: !$("del-scrim").hidden, lb: !$("lb-scrim").hidden, top: h && h.closest("#del-scrim, #lb-scrim") ? h.closest("#del-scrim, #lb-scrim").id : null }; })()`);
+  await js(`document.body.focus()`); await esc();
+  const l1 = await js(`({ del: !$("del-scrim").hidden, lb: !$("lb-scrim").hidden })`);
+  await esc();
+  const l2 = await js(`({ del: !$("del-scrim").hidden, lb: !$("lb-scrim").hidden })`);
+  ok("放大圖 + 確認框:確認框畫在放大圖上面;第一下 Esc 只關確認框、放大圖還在;第二下才關放大圖", lt.del && lt.lb && lt.top === "del-scrim" && !l1.del && l1.lb && !l2.del && !l2.lb, JSON.stringify([lt, l1, l2]));
+  if (l2.del || l2.lb) await js(`try { delClose(false); lbClose(); } catch (_) {}`);
   // 輸入法組字中的 Esc(keyCode 229)是取消選字:什麼框都不關(同 trade.js envWire 的守門)
   await js(`(running = false, setOpen())`); await wait(250);
   const ime = await js(`(() => { const e = new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true, cancelable: true }); document.body.dispatchEvent(e);

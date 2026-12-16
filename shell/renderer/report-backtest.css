@@ -131,7 +131,7 @@
   color: var(--ink);
   white-space: nowrap;
 }
-.bt-mv.hero { font-size: 18px; font-weight: 600; }
+.bt-mv.hero { font-size: 20px; font-weight: 600; }
 .bt-mv.pos { color: var(--color-greenText); }
 .bt-mv.neg { color: var(--color-redText); }
 .bt-mv.na { color: var(--ink-disabled); }

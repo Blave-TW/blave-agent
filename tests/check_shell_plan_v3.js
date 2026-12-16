@@ -701,7 +701,7 @@ const PV = { agent: { monthly_twd: 888, annual_twd: 8880, period_days: 30, ai_cr
       ok("④ S4 這期不收費(src free、today 0):主鈕〔開通方案〕,不寫「付 0 TWD」", /\|plan\.startM\|/.test(shown[4]));
       const css = fs.readFileSync(path.join(R, "planv3.css"), "utf8");
       ok("④ M3 設定那格的文字鈕(.plan-act .btn-quiet)熱區 44:套 44 配方(置中、height 44、寬 ≥ 44)", /:is\([^)]*\.plan-act[^)]*\) \.btn-quiet::before[^{]*\{\s*content: ""; position: absolute; inset: auto; left: 50%; top: 50%; width: max\(44px, calc\(100% \+ 8px\)\); height: 44px;/.test(css));
-      ok("④ M4 價格大字 ≥ 內文 13 的 2 倍", (() => { const m = /\.p3-price \.big \{ font: 600 (\d+)px/.exec(css); return !!m && +m[1] >= 26; })());
+      ok("④ M4 價格大字 24(數值讀數,canon Type › 字級階)", (() => { const m = /\.p3-price \.big \{ font: 600 (\d+)px/.exec(css); return !!m && +m[1] === 24; })());
       ok("④ M2 en〔用錢包付〕不帶金額(440 框腳一列排得下);S3 en 沒數字的試用鈕同句型", STR.en["p3.a.walletPay"] === "Pay From Balance" && STR.en["p3.a.okTrialNoNum"] === "Add Card, Try It");
       reset(); let pubLoads = 0; C.pubLoad = async () => { pubLoads++; C.pub = { plan: { v3_active: true, v3: PV } }; };
       C.pub = { plan: { v3_active: true, v3: null } }; quoteReply = { status: 200, body: Q() };
