@@ -731,7 +731,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   ok("填過:金額 = 11,000 × 1.32 × 權重,投入資金照填的寫", base === J([10890, 3630]) && chip() === "11,000 USDT", base + chip());
   { ctx.B = { env: "local", sig: {} }; const G = call("mgBag(B)"); ok("重開:新的一袋原樣讀回", J(G.sizing) === fp, J(G.sizing)); }
   ccy = "TWD";
-  ok("換顯示幣別／成員換區:投入資金仍是 11,000 USDT,不換算;金額用的本金沒變;存檔沒動", chip() === "11,000 USDT" && call("mpsRows()").amount === 11000 && call("mpsRows()").ccy === "USDT" && J(G0().sizing) === fp && saves.length === n0, chip());
+  ok("存檔的幣在表上時信封的 currency 換了、成員換區:投入資金仍是 11,000 USDT,不換算;金額用的本金沒變;存檔沒動", chip() === "11,000 USDT" && call("mpsRows()").amount === 11000 && call("mpsRows()").ccy === "USDT" && J(G0().sizing) === fp && saves.length === n0, chip());
   { prop = { members: ["tw", "b"], weights: { tw: 0.5, b: 0.5 }, ann_vol_pct: 20 }; const d = call("mpsRows()");
     ok("成員變動:新成員在台幣區,本金還是 11,000 USDT,只有那一列換匯(14,520 × 0.5 × 32);鈕不變", Math.round(d.rows.find((r) => r.name === "tw").native) === 232320 && Math.round(d.rows.find((r) => r.name === "b").native) === 7260 && chip() === "11,000 USDT", J(d));
     delete fx.TWD; const e = call("mpsRows()"); fx.TWD = 32;

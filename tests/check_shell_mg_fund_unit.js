@@ -1,17 +1,16 @@
 // 優化分頁投入資金的單位(spec output/display-ccy-consistency-2026-12-11 v5 §5;同網頁 tests/check_mg_fund_unit.js):
 //   預設走帳戶區(§5.1、§7-4)、改單位不換算(§5.1)、存檔的幣不在表上的改讀與停用(§5.3、Wei 裁 M2=a)、舊存檔照舊判法定幣(§5.1 末點、M3)、
-//   畫面單位 = 算金額的幣(M5)、送出金額跟改版前逐值相同(§8,舊 = int/023 基底 4d8bbac4 的 portfolio.js)、兩句日期提示只在有換算時出(§5.6)
+//   畫面單位 = 算金額的幣(M5)、送出金額跟改版前逐值相同(§8,期望值是 int/023 基底 4d8bbac4 的舊 code 算好的 fixture)、兩句日期提示只在有換算時出(§5.6)
 // 真函式從 portfolio.js／trade.js 原文切出來跑,周邊 stub
 // 跑法:node tests/check_shell_mg_fund_unit.js
-const fs = require("fs"), path = require("path"), vm = require("vm"), { execFileSync } = require("child_process");
+const fs = require("fs"), path = require("path"), vm = require("vm");
 const R = path.join(__dirname, "..", "shell", "renderer");
 const psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8"), tsrc = fs.readFileSync(path.join(R, "trade.js"), "utf8");
 let red = 0; const ok = (name, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + name + (c || info === undefined ? "" : "  " + (typeof info === "string" ? info : JSON.stringify(info)))); if (!c) red++; };
 const J = JSON.stringify;
 const cutF = (s, n) => { const i = s.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("no " + n); };
 const TRADE = ["trZoneOrder", "trMultZone", "trTwFutVenue", "trFxRate", "trRoundLots", "trTxfRefMoney"];
-const MG = ["mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mpsConv", "mpsRows", "mpsAmountsPayload", "mpsFundOf", "mpsMembers", "mpsWeight", "mgFundCcyFreeze", "mpsFootTotal", "mgApplyWhy", "mgApply", "mgFocusBack",
-  "mpsCcy", "mpsFundCcy", "mgSzCcy"];   // 後三支只在舊版有(PIN 用);新版切不到就略過
+const MG = ["mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mpsConv", "mpsRows", "mpsAmountsPayload", "mpsFundOf", "mpsMembers", "mpsWeight", "mgFundCcyFreeze", "mpsFootTotal", "mgApplyWhy", "mgApply", "mgFocusBack"];
 // world:Z = 策略 → 區;prop = 提案;st = 機器狀態(綁哪家、帳戶幣、信封的 currency、匯率、台指期報價)
 function world(src, o) {
   const S = Object.assign({ venue: null, acct: null, base: "USD", fx: { USD: 1, USDT: 1, USDC: 1, TWD: 32 }, px: 20000 }, o.st);
@@ -120,33 +119,30 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   const sel = { tagName: "SELECT", value: "", focused: 0, getClientRects: () => [1], focus() { this.focused++; }, setSelectionRange() { throw new Error("select 沒有 setSelectionRange"); } };
   c.EL["mg-fund-unit"] = sel; run(c, "mgFocusBack({ id: 'mg-fund-unit', value: 'TWD', start: null, end: null })");
   ok("重畫後焦點回到單位下拉:值是算金額的幣(USDT),不是重畫前記下的 TWD", sel.value === "USDT" && sel.focused === 1, sel.value);
-  ok("mgFocusKeep 記得單位下拉", /a\.id === "mg-fund-unit"/.test(cutF(psrc, "mgFocusKeep"))); }
+  ok("mgFocusKeep 記得單位下拉", /a\.id === "mg-fund-unit"/.test(cutF(psrc, "mgFocusKeep")));
+  ok("優化分頁的重畫簽章帶表上的幣與單位(mgTableCcys、mgSzFundCcy):quote_ccy／states 變了、成員沒變時單位那一格也重建", /trFxView\(\), mgTableCcys\(\), mgSzFundCcy\(\), trNames\(\)/.test(cutF(psrc, "mgPaint"))); }
 
-/* ── §8 送出金額不變:存檔的幣在表上時,新舊 mpsRows／mpsAmountsPayload 逐值相同 ── */
-{ let old = null;
-  try { old = execFileSync("git", ["-C", path.join(__dirname, ".."), "show", "4d8bbac4:shell/renderer/portfolio.js"], { encoding: "utf8", maxBuffer: 64 << 20 }); } catch (_) { old = null; }
-  if (!old) ok("PIN 送出金額:讀得到基底 4d8bbac4 的 portfolio.js(git show)", false);
-  else {
-    const cases = [];
-    const WS = [{ btc: 1 }, { btc: 0.6, eth: 0.4 }, { tw: 1 }, { txf: 1 }, { tw: 0.4, txf: 0.6 }, { btc: 0.5, tw: 0.5 }, { btc: 0.3, sol: 0.3, tw: 0.2, txf: 0.2 }, { sol: 0.5, tw: 0.5 }];
-    const FX = [{ USD: 1, USDT: 1, USDC: 0.999, TWD: 32 }, null];
-    WS.forEach((ws) => ["USDT", "USDC", "TWD"].forEach((ccy) => FX.forEach((fx) => [1000, 123456.78, 3000000].forEach((fund) => cases.push({ ws, ccy, fx, fund })))));
-    let n = 0; const diff = [];
-    cases.forEach((x) => {
-      const o = { Z, prop: P(x.ws), sizing: { fund: x.fund, fundCcy: x.ccy }, st: { fx: x.fx } };
-      const cn = world(psrc, o), co = world(old, o);
-      if (run(cn, "mgTableCcys()").indexOf(x.ccy) < 0) return;   // 只比存檔的幣在表上的(不在表上的是 §8 第 2、3 條路,下面各釘一條)
-      n++;
-      const a = run(co, "J(mpsAmountsPayload(mpsRows()))".replace("J(", "JSON.stringify(")), b = run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))");
-      if (a !== b) diff.push([x, a, b]); });
-    ok("PIN 送出金額:" + n + " 組(存檔的幣在表上)新舊 mpsAmountsPayload 逐值相同", n > 50 && diff.length === 0, diff.slice(0, 2));
-    // 第 3 條路:USD／USDT／USDC 互讀不停用——USD 改讀成 USDT 時匯率表兩邊都是 1.0,逐值相同
-    { const o = { Z, prop: P({ btc: 0.5, eth: 0.5 }), sizing: { fund: 11000, fundCcy: "USD" }, st: { fx: { USD: 1, USDT: 1, TWD: 32 } } };
-      ok("§8 第 3 條路:舊版存 USD、改讀成 USDT(不停用):送出金額跟改版前逐值相同", run(world(old, o), "JSON.stringify(mpsAmountsPayload(mpsRows()))") === run(world(psrc, o), "JSON.stringify(mpsAmountsPayload(mpsRows()))")); }
-    // 第 4 條路:沒記幣別的舊存檔,定幣跟改版前同一個幣、數字不變
-    { const o = { Z, prop: P({ btc: 0.5, tw: 0.5 }), sizing: { fund: 5000 }, st: { base: "TWD" } };
-      const co = world(old, o), cn = world(psrc, o); run(co, "mgFundCcyFreeze(TR, mgBag())"); run(cn, "mgFundCcyFreeze(TR, mgBag())");
-      ok("§8 第 4 條路:沒記幣別的舊存檔,新舊定成同一個幣(TWD)、送出金額逐值相同", co.G.sizing.fundCcy === cn.G.sizing.fundCcy && run(co, "JSON.stringify(mpsAmountsPayload(mpsRows()))") === run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))"), [co.G.sizing, cn.G.sizing]); } } }
+/* ── §8 送出金額不變:存檔的幣在表上時,新的 mpsAmountsPayload 逐值等於 int/023 基底 4d8bbac4 的舊 code 算出來的
+   (期望值在 fixtures/display_ccy_pin_4d8bbac4.json 的 payload,用舊 code 產生一次,不是手寫) ── */
+{ const PIN = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "display_ccy_pin_4d8bbac4.json"), "utf8")), cases = [];
+  const WS = [{ btc: 1 }, { btc: 0.6, eth: 0.4 }, { tw: 1 }, { txf: 1 }, { tw: 0.4, txf: 0.6 }, { btc: 0.5, tw: 0.5 }, { btc: 0.3, sol: 0.3, tw: 0.2, txf: 0.2 }, { sol: 0.5, tw: 0.5 }];
+  const FX = [{ USD: 1, USDT: 1, USDC: 0.999, TWD: 32 }, null];
+  WS.forEach((ws) => ["USDT", "USDC", "TWD"].forEach((ccy) => FX.forEach((fx) => [1000, 123456.78, 3000000].forEach((fund) => cases.push({ ws, ccy, fx, fund })))));
+  let n = 0; const diff = [];
+  cases.forEach((x, i) => {
+    const cn = world(psrc, { Z, prop: P(x.ws), sizing: { fund: x.fund, fundCcy: x.ccy }, st: { fx: x.fx } });
+    if (run(cn, "mgTableCcys()").indexOf(x.ccy) < 0) return;   // 只比存檔的幣在表上的(不在表上的是 §8 第 2、3 條路,下面各釘一條)
+    n++;
+    const b = run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))");
+    if (b !== PIN.payload[i]) diff.push([x, PIN.payload[i], b]); });
+  ok("PIN 送出金額:" + n + " 組(存檔的幣在表上)新的 mpsAmountsPayload 逐值等於基底", cases.length === PIN.payload.length && n > 50 && diff.length === 0, diff.slice(0, 2));
+  // 第 3 條路:USD／USDT／USDC 互讀不停用——USD 改讀成 USDT 時匯率表兩邊都是 1.0,逐值相同
+  { const cn = world(psrc, { Z, prop: P({ btc: 0.5, eth: 0.5 }), sizing: { fund: 11000, fundCcy: "USD" }, st: { fx: { USD: 1, USDT: 1, TWD: 32 } } });
+    ok("§8 第 3 條路:舊版存 USD、改讀成 USDT(不停用):送出金額跟基底逐值相同", run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))") === PIN.payloadUsd && run(cn, "mgUnitReread()") === null); }
+  // 第 4 條路:沒記幣別的舊存檔,定幣跟基底同一個幣、數字不變
+  { const cn = world(psrc, { Z, prop: P({ btc: 0.5, tw: 0.5 }), sizing: { fund: 5000 }, st: { base: "TWD" } }); run(cn, "mgFundCcyFreeze(TR, mgBag())");
+    const now = [cn.G.sizing.fundCcy, run(cn, "JSON.stringify(mpsAmountsPayload(mpsRows()))")];
+    ok("§8 第 4 條路:沒記幣別的舊存檔,定成跟基底同一個幣(TWD)、送出金額逐值相同", J(now) === J(PIN.legacy4), [now, PIN.legacy4]); } }
 
 /* ── §5.6 兩句日期提示只在這次真的有換算時出 ── */
 { const conv = (ws, sz, any) => { const c = world(psrc, { Z, prop: P(ws), sizing: sz, st: {} }); return run(c, "mpsConvAny(mpsRows(), " + J(!!any) + ")"); };

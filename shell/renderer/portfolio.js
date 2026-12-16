@@ -917,7 +917,7 @@ function mgPaint() {
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
   const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
-    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), trVenueId(), trUnit(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
+    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), mgTableCcys(), mgSzFundCcy(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
   if (S.sig.opt === sig && box.childElementCount) { mgDrawChart(); return; }
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
   S.sig.opt = sig; G.chartSig = null; G.sz = null; box.textContent = "";
@@ -1058,7 +1058,7 @@ function mgFundDefault(cs) {
   const g = trMultZone(trVenueId(), trUnit(), cs), a = g === TR_ZONE_LOTS ? TR_TXF_CCY : g;
   return cs.indexOf(a) >= 0 ? a : cs[0];
 }
-/* 舊判法(改版前的 mpsCcy):成員只有一區用那一區的幣(台指期區 = TWD),兩區以上或幣別未定用狀態信封的 currency(trFxView 的 base)。
+/* 舊判法:成員只有一區用那一區的幣(台指期區 = TWD),兩區以上或幣別未定用狀態信封的 currency(trFxView 的 base)。
    只給沒記幣別的舊存檔定幣(mgFundCcyFreeze)與改讀的判準 */
 function mgLegacyCcy() {
   const zs = [...new Set((mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)))];
