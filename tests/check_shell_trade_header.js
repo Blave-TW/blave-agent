@@ -160,7 +160,7 @@ ok("頁首失敗句只換原因那一段(只收指令的失敗 src cmd;讀不到
 ok("{orders} en 寫「Buy SOL 500 USDT」:每筆句首大寫、逗號串;zh 照頓號(設計簡化複看 §4)",
   /return LANG === "zh" \? x : x\.charAt\(0\)\.toUpperCase\(\) \+ x\.slice\(1\);/.test(cutF("trCatchPlan")) && /const bare = bareArr\.slice\(0, 3\)\.join\(LANG === "zh" \? "、" : ", "\) \+ more;/.test(cutF("trCatchPlan")));
 // 紅字:佔狀態句那一格、原因不在就清(真的跑 trAlert／trAlertShow／trPendingCheck 那兩行)
-{ const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "" };
+{ const desc = { cls: new Set(), classList: { toggle: (k, on) => (on ? desc.cls.add(k) : desc.cls.delete(k)) } }, alert = { hidden: true, textContent: "", dataset: {} };   // dataset:紅字槽記著上一句與來源(CTPro 合併後 trAlertShow 的去重)
   const env = { $: (id) => (id === "tr-desc" ? desc : alert), srSay: () => {}, ENV: { cur: "local" } };
   const TRb = { alertText: "", alertWant: null, alertSrc: null, alertCode: null }; env.TR_BAGS = { local: TRb };
   const fns = new Function(...Object.keys(env), "TR", "trKindOf", "trRejectCode", cutF("trAlert") + cutF("trAlertCode") + cutF("trAlertShow") + cutF("trHeadAlert") + cutF("trDescSegs") + "; return { trAlert, trAlertCode };")(...Object.values(env), TRb, trKindOf, trRejectCode);
