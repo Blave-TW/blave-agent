@@ -1053,6 +1053,11 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     { const r = started(), m0 = J(r.file()); r.adv(1000); r.ts.tick(procSt(), false); r.adv(30000); r.ts.tick(procSt(), false); r.adv(5000); r.ts.tick(liveSt(), true);
       r.adv(200000); r.ts.tick(liveSt(), true);
       t("自己回來不算:live → off:proc 30 秒 → live,一則都不送、記號還在、startedAt 不變", r.sent.length === 0 && r.file() && r.file().startedAt === JSON.parse(m0).startedAt && !r.file().boot); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt(), false); r.adv(30000); r.ts.tick(liveSt(), true); r.adv(70000); r.ts.tick(procSt(), false);
+      r.adv(60000); r.ts.tick(procSt(), false); const mid = r.sent.length; r.adv(61000); r.ts.tick(procSt(), false);
+      t("回到 live 就重算 120 秒:第二次 off:proc 從頭等,不接著第一次的時間", mid === 0 && J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(haltSt({ source: "web" }), false, true); r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false, true); r.adv(200000); r.ts.tick(procSt(), false, true);
+      t("收工中(busy)tick 不判、不送、記號留給結束那一步", r.sent.length === 0 && !!r.file() && !r.file().boot); }
     { const st = liveSt({ extra: { reconciler: { alive: true, outage: { long: true } } } });
       t("讀不到券商帳戶(tradeLive 為真、outage.long):live,不送", TS.runState(st, true) === "live" && (() => { const r = started(); r.adv(600000); r.ts.tick(st, true); return r.sent.length === 0; })()); }
     { const r = started(); r.adv(5000); r.ts.tick(unkSt(), false); r.adv(300000); r.ts.tick(unkSt(), false); r.adv(5000); r.ts.tick(liveSt(), true);
