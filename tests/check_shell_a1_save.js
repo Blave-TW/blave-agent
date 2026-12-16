@@ -74,7 +74,7 @@ function bag(o) {
 const tick = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 // 開框;回 { title, ok, mark, okDisabled, rows: [文字…], notes: [{cls,text}], direct }
 function open(S) {
-  vm.runInContext("trCfOpen({ names: trNames(), stored: trBase(), opener: null })", ctx);
+  vm.runInContext("trCfOpen(Object.assign({ names: trNames(), stored: trBase(), opener: null }, this.CFX || {}))", ctx);
   const b = ctx.BOX; if (!b) return { direct: true };
   const all = flat(b.extra), rows = all.filter((n) => /^cf-row( |$)/.test(n.className)).map((n) => n.textContent);
   const f = { title: b.title, ok: b.ok, mark: b.mark, okDisabled: !!b.okDisabled, rows, cap: (all.find((n) => n.className === "cf-sub") || {}).textContent || "", wait: all.some((n) => n.className === "cf-wait"),
@@ -194,8 +194,10 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     ok("② 口數格留空:cf-zeroed 點名", f.notes.some((x) => /^cf-zeroed:tr\.saveBlankLots/.test(x)), J(f.notes)); }
   { bag({ edits: { btc: 600 } });
     vm.runInContext("trFxView = function () { return { cached: Date.now() - 8 * 86400000 }; }", ctx);
-    const f = open();
-    ok("② 匯率 7 天以上:tr.fxOld 講日期", f.notes.some((x) => /^cf-note:tr\.fxOld/.test(x)), J(f.notes));
+    const plain = open(); ctx.CFX = { source: "optimize", fxConv: true }; const conv = open(); ctx.CFX = { source: "optimize", fxConv: false }; const same = open(); ctx.CFX = null;
+    const has = (f) => f.notes.some((x) => /^cf-note:tr\.fxOld/.test(x));
+    // display-ccy §5.6:框裡真的有用匯率算出來的數才講(〔套用金額〕這次有換算,或模擬帳戶台股可用額度那一句);只改加密金額的存檔不講
+    ok("② 匯率 7 天以上:〔套用金額〕這次有換算 → tr.fxOld 講日期;一般存檔、套用但同幣沒換算 → 不講", has(conv) && !has(plain) && !has(same), J([plain.notes, conv.notes, same.notes]));
     vm.runInContext(cutF("trFxView"), ctx); }
   { bag({ picked: ["btc"], halted: true }); const f = open();
     ok("② 移出(暫停中):策略層那一列「原 → 移出」(帳上沒這檔就不標平倉,trStratHeld);暫停句照出", f.rows.some((x) => /^TW100,000→tr\.cfTagRemove/.test(x)) && f.notes.some((x) => /saveWarnHalted/.test(x)), J(f)); }

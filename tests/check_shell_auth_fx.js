@@ -22,7 +22,7 @@ const S = read(path.join(R, "strings.js"));
   const empty = (() => { const c2 = vm.createContext({ JSON, Date, localStorage: { getItem: () => null, setItem() {} }, TR_BAGS: { cloud: { st: { cloud: { code: "REVOKED" } } } } }); vm.runInContext(cutF(trade, "trFxView"), c2); return vm.runInContext("trFxView()", c2); })();
   ok("匯率:雲端那份有 → 照用並記在這台電腦;登入失效拿不到 → 用上次那份、標 cached(拿到的時間);一次都沒拿過 → null",
     live.fx.TWD === 32 && !live.cached && cached.fx && cached.fx.TWD === 32 && typeof cached.cached === "number" && empty.fx === null, J({ live, cached, empty })); }
-ok("用的是上次存下的匯率時,優化表下講是哪一天的(≈);字串兩語", /if \(fv\.cached && d\.rows\.some/.test(pf) && /t\("mg\.fxCached", \{ d: new Date\(fv\.cached\)\.toISOString\(\)\.slice\(0, 10\) \}\)/.test(pf)
+ok("用的是上次存下的匯率、而且這次真的有換算時(display-ccy §5.6,mpsConvAny),優化表下講是哪一天的(≈);字串兩語", /if \(fv\.cached && mpsConvAny\(d\)\)/.test(pf) && /t\("mg\.fxCached", \{ d: new Date\(fv\.cached\)\.toISOString\(\)\.slice\(0, 10\) \}\)/.test(pf)
   && S.includes('"mg.fxCached": "台幣換算用 {d} 的匯率（≈），登入後會更新"'));
 
 // ① 停用原因
@@ -38,7 +38,7 @@ ok("用的是上次存下的匯率時,優化表下講是哪一天的(≈);字串
     revFx === "mg.applyWhyLogin" && okFx === "mg.applyWhyFx" && why(quoteRow, true, true) === "mg.applyWhyQuote" && why({ rows: [], eff: null, gap: "mg.needTarget" }, false, true) === "mg.needTarget"
     && why({ rows: [], eff: 100 }, false, false) === "mg.applyWhySame" && (ctx.mgSameAsAmounts = () => false, why(fxRow, true, true)) === "mg.applyDiffSet", J([revFx, okFx]));
   ok("原因寫在鈕下那一行(每次停用條件重算時一起寫;手動重算等更新績效時鈕停用、原因交給等待那一行);字串兩語",
-    /ap\.disabled = !!G\.optWaiting \|\| d\.eff === null \|\|[^\n]*\n  const wk = ap\.disabled && !G\.optWaiting \? mgApplyWhy\(d, quoteMissing, changed\) : null;[^\n]*\n  if \(why && wk\) \{/.test(pf)
+    /ap\.disabled = !!G\.optWaiting \|\| d\.eff === null \|\|[^\n]*\n  const wk = ap\.disabled && !G\.optWaiting \? mgApplyWhy\(d, quoteMissing, changed, reread\) : null;[^\n]*\n  if \(why && wk\) \{/.test(pf)
     && S.includes('"mg.applyWhyLogin": "登入 Blave 才拿得到匯率"') && /"mg\.applyWhyLogin": "Sign in to Blave/.test(S)); }
 
 // ② 登入狀態單一來源
@@ -105,7 +105,7 @@ ok("每一處同一句:conn.expired(帳號頁、公開連結、分享)= 「登�
   const d10 = mk(10), d40 = mk(40);
   ok("匯率快取:10 天前的照用(cached);40 天前的不用(fx null、expired)", d10.fx && d10.cached && d40.fx === null && typeof d40.expired === "number", J([d10, d40]));
   ok("確認框:用 7 天以上前的匯率時講日期(tr.fxOld);套用停用原因:超過 30 天 → mg.applyWhyFxOld",
-    /if \(fv\.cached && Date\.now\(\) - fv\.cached > 7 \* 86400000\) extra\.appendChild\(trEl\("p", "cf-note", t\("tr\.fxOld"/.test(trade) && /if \(trFxView\(\)\.expired\) return "mg\.applyWhyFxOld";/.test(pf)
+    /if \(fv\.cached && Date\.now\(\) - fv\.cached > 7 \* 86400000 && \(paperCashKey \|\| \(opt\.source === "optimize" && opt\.fxConv === true\)\)\) extra\.appendChild\(trEl\("p", "cf-note", t\("tr\.fxOld"/.test(trade) && /if \(trFxView\(\)\.expired\) return "mg\.applyWhyFxOld";/.test(pf)
     && S.includes('"tr.fxOld": "台幣換算用的是 {d} 的匯率（≈），登入後會更新。"')); }
 
 // Windows e2e 10-14 的 P3:模擬交易的淨值倍數算進台指期;成交過的標的不再掛舊失敗;錯誤不給英文路徑;優化分頁剔除幽靈成員、零策略霧化、錯誤翻成句子

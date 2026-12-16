@@ -707,10 +707,11 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   const el = (tag, cls, txt) => { const e = { tag, cls, kids: [], dataset: {}, type: "", title: "", disabled: false, parentNode: null, get text() { return (txt == null ? "" : String(txt)) + this.kids.map((k) => k.text).join(" "); },
     appendChild(k) { this.kids.push(k); return k; }, append(...k) { k.forEach((x) => this.kids.push(x)); }, setAttribute() {}, addEventListener() {} }; return e; };
   const ctx = vm.createContext({ console, JSON, Promise, Math, Object, MG_SIZE_KEY: "ws_mg_sizing", MG_SEL_KEY: "ws_mg_members", MG_OPT_KEY: "ws_mg_opt", localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); saves.push(k); } },
-    t: (k, o) => k + (o ? J(o) : ""), trEl: (c, n, x) => el(c, n, x), mpsProp: () => prop, mpsCcy: () => ccy, mpsNoSeriesKey: () => "sz.shortMdd", mpsConv: (v, a, b) => (a === b ? v : fx[a] && fx[b] ? (v / fx[a]) * fx[b] : null),
+    t: (k, o) => k + (o ? J(o) : ""), trEl: (c, n, x) => el(c, n, x), mpsProp: () => prop, trFxView: () => ({ base: ccy, fx }), mpsNoSeriesKey: () => "sz.shortMdd", mgMembers: () => (prop ? prop.members : []),
+    TR_ZONE_LOTS: "lots", trVenueId: () => null, trUnit: () => null, trMultZone: () => null, trZoneOrder: (ks) => ["USDT", "USDC", "TWD", "lots", "?"].filter((z) => ks.indexOf(z) >= 0), mpsConv: (v, a, b) => (a === b ? v : fx[a] && fx[b] ? (v / fx[a]) * fx[b] : null),
     trZoneOf: (n) => zone[n], TR_ZONE_UNKNOWN: "?", TR_TXF_CCY: "TWD", trCtStored: () => null, trStored: () => stored, trBase: () => stored, trNames: () => Object.keys(prop.weights), trTxfPrice: () => null, trRoundLots: (x) => Math.round(x),
     mgSpec: () => null, mgCt: () => null, mgProposal: () => prop, mgSameAsAmounts: () => true, trCfgUnread: () => false, trReport: () => ({}), trackFeature: () => {}, trCfOpen: (o) => cfOpens.push(o), mgMethod: () => null, poSetTab: () => {}, mgPaint: () => {} });
-  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsFundCcy", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgSzCcy", "mgSzFundCcy", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n"), ctx);
+  vm.runInContext(pp.replace(/^const /gm, "var ") + "\n" + ["mgBag", "mgPrefsLoad", "mgSizingCloudLoad", "mgSave", "mpsMembers", "mpsWeight", "mpsFundOf", "mpsLev", "mpsRows", "mpsAmountsPayload", "mgApply", "mgSizeNum", "mgFundCcyFreeze", "mgTableCcys", "mgFundDefault", "mgLegacyCcy", "mgSzFundCcy", "mgUnitReread", "mpsConvAny", "mgFundText", "mgFundFormat"].map((n) => cutF(psrc, n)).join("\n"), ctx);
   ctx.TR = { env: "local", sig: {}, edits: {}, ct: { edits: {}, basis: {} } };
   const call = (s) => vm.runInContext(s, ctx), P1 = { members: ["a", "b"], weights: { a: 0.75, b: 0.25 }, ann_vol_pct: 20, port_returns: { r: [0.01, -0.02, 0.015, -0.01] } };
   // 頁面上投入資金那一格顯示的字(spec portfolio-optimize-lite §2:部位大小攤在頁面上,沒有設定鈕與框)
@@ -755,13 +756,15 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   { const fmt = (v, at) => { const inp = { value: v, selectionStart: at === undefined ? v.length : at, setSelectionRange(x) { this.caret = x; } }; const out = call("mgFundFormat")(inp); return [out, inp.caret]; };
     ok("投入資金:整數部分千分位、小數照打的留著;非數字字元與多的小數點拿掉;游標落回同一個數字後面", J(fmt("12345.67")) === J(["12,345.67", 9]) && fmt("0012a3")[0] === "123" && fmt("1.2.3")[0] === "1.23" && fmt("")[0] === "" && J(fmt("1234567", 4)) === J(["1,234,567", 5])
       && call("mgFundText")(12345.67) === "12,345.67" && call("mgFundText")(11000) === "11,000" && call("mgSizeNum")("12,345.67", /\s*[A-Za-z]+$/) === 12345.67); }
-  { G0().sizing = F.mpsSizingClean({ fund: 11000, fundCcy: "USDT" }); ccy = "TWD"; const kept = call("mgSzFundCcy()"); G0().sizing = F.mpsSizingClean(null); const fresh = call("mgSzFundCcy()"); ccy = "USDT";
+  { prop = P1; G0().sizing = F.mpsSizingClean({ fund: 11000, fundCcy: "USDT" }); ccy = "TWD"; const kept = call("mgSzFundCcy()"); G0().sizing = F.mpsSizingClean(null); const fresh = call("mgSzFundCcy()"); ccy = "USDT";
     const bp = cutF(psrc, "mgBuildPage");
-    ok("幣別:存的跟目前成員不同只顯示存的(沒有下拉);清空 = 回到沒填、幣別也清;重填照成員的幣別;打字才存、方法只換方法、清空目標 = null",
-      kept === "USDT" && fresh === "TWD" && !/<select|"select"|set-sel/.test(bp) && /save\(n === null \? \{ fund: null, fundCcy: null \} : \{ fund: n, fundCcy: mgSzFundCcy\(\) \}\)/.test(bp)
-      && /if \(m !== G\.sizing\.method\) \{ save\(\{ method: m \}\); sized\(\); \}/.test(bp) && /save\(\{ target: Object\.assign\(\{\}, G\.sizing\.target, \{ \[m\]: mgSizeNum\(v, /.test(bp)); }
-  { ccy = "TWD"; prop = P1; G0().sizing = F.mpsSizingClean({ fund: 5000, method: "vol", target: { vol: 20 } }); const n = saves.length; call("mgFundCcyFreeze(TR, mgBag())"); const a = G0().sizing.fundCcy; ccy = "USDT"; const s = call("mpsFundCcy")(G0().sizing);
-    ok("舊存檔沒幣別:第一次畫出來定成當下幣別並存檔,之後成員換區不跟著換", a === "TWD" && s === "TWD" && saves.length === n + 1, J(G0().sizing)); }
+    // display-ccy §5.1:顯示幣別不再是來源(表上只有 USDT 時預設就是 USDT);表上兩種幣以上才出單位下拉
+    ok("幣別:存的幣在表上就照存的;沒填照表上的幣(不讀顯示幣別);清空 = 回到沒填、幣別也清;打字才存、方法只換方法、清空目標 = null;兩種幣以上才有單位下拉",
+      kept === "USDT" && fresh === "USDT" && /if \(units\.length > 1\) \{/.test(bp) && /unitSel = uw\.appendChild\(trEl\("select"\)\)/.test(bp) && /save\(n === null \? \{ fund: null, fundCcy: null \} : \{ fund: n, fundCcy: mgSzFundCcy\(\) \}\)/.test(bp)
+      && /if \(m !== G\.sizing\.method\) \{ save\(\{ method: m \}\); sized\(\); \}/.test(bp) && /save\(\{ target: Object\.assign\(\{\}, G\.sizing\.target, \{ \[m\]: mgSizeNum\(v, /.test(bp), J([kept, fresh])); }
+  // display-ccy §5.1 末點(稽核 M3):沒記幣別的舊存檔照舊判法定幣——成員兩區以上用狀態信封的 currency(這裡是 TWD),不換成新預設(會是 USDT,約 ×32)
+  { ccy = "TWD"; prop = { members: ["tw", "b"], weights: { tw: 0.5, b: 0.5 }, ann_vol_pct: 20 }; G0().sizing = F.mpsSizingClean({ fund: 5000, method: "vol", target: { vol: 20 } }); const n = saves.length; call("mgFundCcyFreeze(TR, mgBag())"); const a = G0().sizing.fundCcy; ccy = "USDT"; const s2 = call("mgSzFundCcy()");
+    ok("舊存檔沒幣別:第一次畫出來照舊判法(多區 = 信封的 currency)定幣並存檔,之後顯示幣別換了不跟著換;數字不變", a === "TWD" && s2 === "TWD" && G0().sizing.fund === 5000 && saves.length === n + 1 && call("mgUnitReread()") === null, J(G0().sizing)); }
   ok("預覽只留槓桿、年化波動、最大回撤扣掉口徑那一項(總部位就是表底合計,spec §3);舊的預設本金、代填目標、退回方法全拿掉", !/amt|mpsFundCcy/.test(cutF(psrc, "mpsPreview")) && /\["lev", "vol", "mdd"\]\.filter/.test(cutF(psrc, "mpsPreview")) && !/mpsMethodOf|mpsTargetOf|mpsFundDefault|mpsFundAs|mpsFundFxMissing/.test(psrc));
 }
 // 缺匯率走 mgFxWhy;沒填與算不出來各走自己的原因
@@ -1358,7 +1361,7 @@ ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不�
     TR_ZONE_LOTS: "lots", TR_ZONE_UNKNOWN: "?", trZoneOrder: (z) => [...new Set(z)], trVenueId: () => "x", trMultZone: () => null, trUnit: () => "USDT", trZoneUnit: () => "USDT",
     trStratName: () => E(), trDisplay: (n) => n, mgWeightPct: () => "100", trFmt: String, mpsFootTotal: () => null, mpsAmountsPayload: () => ({}),
     TR: { save: null, listLoaded: true, env: "local", st: {} }, trCfgUnread: () => false, trReport: () => ({}), mgSameAsAmounts: () => true,
-    mgApplyWhy: () => "mg.applyWhySame", MG_WHY_FIX: {}, mgWhyFill: (w, txt) => whys.push(txt), mgWhyHost: () => ({}), trFxView: () => ({}), mpsCcy: () => "USDT" });
+    mgApplyWhy: () => "mg.applyWhySame", MG_WHY_FIX: {}, mgWhyFill: (w, txt) => whys.push(txt), mgWhyHost: () => ({}), trFxView: () => ({}), mpsConvAny: () => false, mgUnitReread: () => null });
   vm.runInContext(cutF(psrc, "mgSuggestTable"), ctx);
   const run = (waiting) => { G.optWaiting = waiting; whys.length = 0; const ap = E(); vm.runInContext("mgSuggestTable", ctx)(E(), ap, E()); return { off: ap.disabled, why: whys.length }; };
   const on = run(false), wait = run(true);
@@ -1541,7 +1544,7 @@ let psPromise = null;
     const E = { wrap: mk("div"), why: mk("div"), ap: mk("button") }; E.why.classList = { toggle: (c, v) => { E.why.err = !!v; } }; E.why.textContent = "";
     const G = { sz: E, sizing: st.sizing, alloc: st.alloc, optErr: st.err, optBusy: false, optTried: st.tried || null }, log = [];
     const ctx = vm.createContext({ J, mgBag: () => G, mgOptSig: () => "SIG", mgMembers: () => st.members, mgOptErrNow: () => st.err, mgBlocked: () => st.blocked, mgOptBlockReason: () => st.block, mgShort: () => st.short, t: (k, v) => k + (v ? J(v) : ""),
-      trEl: mk, document: { createElement: (g) => mk(g) }, trCtStored: () => null, trZoneOf: () => "USDT", trZoneUnit: (z) => z, TR_ZONE_LOTS: "lots", trHead: () => mk("thead"), trStratName: (n) => mk("span", "", n), trDisplay: (n) => n,
+      trEl: mk, document: { createElement: (g) => mk(g) }, trCtStored: () => null, trZoneOf: () => "USDT", trZoneUnit: (z) => z, TR_ZONE_LOTS: "lots", TR_ZONE_UNKNOWN: "?", TR_TXF_CCY: "TWD", mgSzFundCcy: () => "USDT", trHead: () => mk("thead"), trStratName: (n) => mk("span", "", n), trDisplay: (n) => n,
       mgRunOptimize: (v) => log.push("run:" + v), mgPaint: () => log.push("paint"), TR: Object.assign({ sig: {}, env: "local", listLoaded: true }, st.tr), mgWhyFill: (el, text, fix) => { log.push("fix:" + J(fix)); el.kids = [mk("span", "", text), mk("button", "", "link:" + fix.go)]; return el; }, mgWhyHost: (el) => el.kids[0] });
     vm.runInContext(["mgWhySet", "mgSzPlaceholder"].map((n) => cutF(psrc, n)).join("\n"), ctx); vm.runInContext("mgSzPlaceholder", ctx)(st.busy);
     return { why: flat(E.why), err: !!E.why.err, table: E.wrap.kids.length, sk: !!find(E.wrap, (e) => /mg-sk/.test(e.className)), dash: !!find(E.wrap, (e) => e.textContent === "—"), ap: E.ap.disabled, retry: find(E.why, (e) => e.tag === "button" && e.dataset.fk === "mg-retry"), log, busyAttr: E.wrap.kids[0] && E.wrap.kids[0].attrs["aria-busy"] }; };

@@ -901,6 +901,14 @@ html.ws-sc .side-gate { display: none; }
 .mg-szf[hidden] { display: none; }
 .mg-szf input { position: relative; flex: 1; min-width: 0; width: 0; height: 100%; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ink); font: 13px var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
 .mg-szf .ccy { font: 11px var(--font-mono); color: var(--ink-3); }
+/* 投入資金的單位可選(spec display-ccy §5.2,只在台幣與加密混做時;同網頁 .mg-unit):長在同一個框裡,無框透明,代碼 --ink、500 字重,
+   右側 5px 箭頭(同頁小箭頭的畫法)。select 本身高 44、上下負邊距收回框的內高 30,最少寬 44:熱區 ≥44×44 不撐大外觀;
+   疊在 .mg-szf::before 的熱區上面(position),點單位不會把焦點帶到數字格。焦點環畫在外層、往內縮 2,不被框裁掉 */
+.mg-szf .mg-unit { position: relative; display: inline-flex; align-self: stretch; align-items: center; margin-right: calc(-1 * var(--space-8)); border-radius: var(--radius-micro); }
+.mg-szf .mg-unit::after { content: ""; position: absolute; right: var(--space-4); top: 50%; width: 5px; height: 5px; border-right: 1.6px solid var(--ink-3); border-bottom: 1.6px solid var(--ink-3); transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+.mg-szf .mg-unit select { position: relative; height: 44px; min-width: 44px; margin: -7px 0; padding: 0 var(--space-16) 0 var(--space-8); border: 0; border-radius: var(--radius-micro); background: transparent; color: var(--ink); font: 500 11px var(--font-mono); appearance: none; -webkit-appearance: none; cursor: pointer; }
+.mg-szf .mg-unit select:focus-visible { outline: none; }
+.mg-szf .mg-unit:has(select:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .mg-szf.mg-t { grid-area: t; width: 76px; }
 .mg-size-seg { grid-area: seg; display: inline-flex; }
 .mg-size-seg > button { display: inline-flex; align-items: center; justify-content: center; height: 28px; padding: 0 var(--space-12); font-size: 12px; white-space: nowrap; }

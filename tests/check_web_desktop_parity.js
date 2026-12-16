@@ -1155,7 +1155,7 @@ for (const lang of ["zh", "en"]) {
 { const pfSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "portfolio.js"), "utf8"), resSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "results.js"), "utf8");
   const WHY_KEY = { "mg.applyDiffSet": "mgApplyDiffSet", "mg.needFund": "mgNeedFund", "mg.needMethod": "mgNeedMethod", "mg.needTarget": "mgNeedTarget",
     "mg.sizeNoHist": "mgSizeNoHist", "mg.sizeNoSolve": "mgSizeNoSolve", "sz.shortMdd": "szShortMdd", "sz.noVol": "szNoVol", "sz.staleMdd": "szStaleMdd", "sz.oldMdd": "szOldMdd",
-    "mg.why.alloc": "mgWhyAlloc", "mg.why.rerun": "mgWhyRerun", "mg.why.updCloud": "mgWhyUpdCloud", "mg.applyWhyUnread": "mgApplyWhyUnread", "mg.applyWhyFx": "mgApplyWhyFx", "mg.applyWhyQuote": "mgApplyWhyQuote", "mg.applyWhySame": "mgApplyWhySame", "tr.saving": "pfSaving" };
+    "mg.why.alloc": "mgWhyAlloc", "mg.why.rerun": "mgWhyRerun", "mg.why.updCloud": "mgWhyUpdCloud", "mg.applyWhyUnread": "mgApplyWhyUnread", "mg.applyWhyFx": "mgApplyWhyFx", "mg.applyWhyQuote": "mgApplyWhyQuote", "mg.applyWhySame": "mgApplyWhySame", "tr.saving": "pfSaving", "mg.unitReread": "mpsUnitReread" };
   const WHY_DESK_ONLY = ["mg.applyWhyLogin", "mg.applyWhyFxOld"];
   const cutLit = (src, re) => { const m = re.exec(src); return m ? m[0] : null; };
   // 部位大小那三格在頁面上,缺哪一格直接講、不出連結(spec portfolio-optimize-lite §2):兩邊都沒有 size 那一類
@@ -1168,16 +1168,17 @@ for (const lang of ["zh", "en"]) {
     const view = (o) => JSON.stringify([o.go, o.focusOn, o.link, o.text]);
     const off = mapped.filter(([wk, v]) => !wFix[wk] || view(wFix[wk]) !== view(v)).map(([wk]) => wk).concat(Object.keys(wFix).filter((wk) => !mapped.some(([k]) => k === wk)));
     ok("MG_WHY_FIX 兩邊同一份:每條原因去哪、聚焦哪格、連結字與換句(電腦版另有登入兩條)", off.length === 0 && mapped.length === 3 && !mapped.some(([, v]) => v.go === "size") && WHY_DESK_ONLY.every((k) => dFix[k] && dFix[k].go === "login"), off.join()); }
-  const dWhy = cutLit(pfSrc, /function mgApplyWhy\(d, quoteMissing, changed\) \{[\s\S]*?\n\}/), wWhy = cutLit(web, /function mgApplyWhyKey\(f\) \{[\s\S]*?\n\s*\}/);
+  const dWhy = cutLit(pfSrc, /function mgApplyWhy\(d, quoteMissing, changed, reread\) \{[\s\S]*?\n\}/), wWhy = cutLit(web, /function mgApplyWhyKey\(f\) \{[\s\S]*?\n\s*\}/);
   ok("原因優先序兩邊都切得出來", !!dWhy && !!wWhy);
   if (dWhy && wWhy) { const wF = new Function(wWhy + "\nreturn mgApplyWhyKey;")(), bad = [];
     const dF = (f) => new Function("trCfgUnread", "trReport", "trStored", "mgSameAsAmounts", "mgFxWhy", "trUnknownWhyKey", "TR", dWhy + "\nreturn mgApplyWhy;")(() => f.cfgUnread, () => ({}), () => ({}), () => !f.diffSet, () => "mg.applyWhyFx", () => "UNK", { save: f.saving ? "saving" : null, listLoaded: true, env: "local" })(
-      { eff: f.noSize ? null : 1, gap: f.gap, rows: f.quoteMissing ? (f.fxMissing ? [{ fxMissing: true }] : f.unitUnknown ? [{ money: 1, native: null, name: "x" }] : []) : [] }, f.quoteMissing, false);
-    const FLAGS = ["cfgUnread", "diffSet", "quoteMissing", "fxMissing", "unitUnknown", "noSize", "saving"];
-    for (let i = 0; i < 1 << FLAGS.length; i++) for (const gap of [null, "mgNeedFund"]) { const f = {}; FLAGS.forEach((k, b) => { f[k] = !!(i & (1 << b)); }); f.gap = gap;
+      { eff: f.noSize ? null : 1, gap: f.gap, rows: f.quoteMissing ? (f.fxMissing ? [{ fxMissing: true }] : f.unitUnknown ? [{ money: 1, native: null, name: "x" }] : []) : [] }, f.quoteMissing, !f.same, f.reread ? { a: "TWD", b: "USDT" } : null);
+    // reread(display-ccy §5.3,存檔的幣被改讀):排在現有原因之後,鈕本來會亮(建議金額跟目前不同)時才輪到它;沒改讀時那一格是「跟目前一樣」
+    const FLAGS = ["cfgUnread", "diffSet", "quoteMissing", "fxMissing", "unitUnknown", "noSize", "saving", "reread"];
+    for (let i = 0; i < 1 << FLAGS.length; i++) for (const gap of [null, "mgNeedFund"]) { const f = {}; FLAGS.forEach((k, b) => { f[k] = !!(i & (1 << b)); }); f.gap = gap; f.same = !f.reread;
       const w = wF(f), dk = dF({ ...f, gap: gap && "mg.needFund" }), d = dk === "UNK" ? "pfUnknownWhy" : dk === "mg.needFund" ? "mgNeedFund" : WHY_KEY[dk] || dk;
       if (w !== d) bad.push(JSON.stringify(f) + " web=" + w + " 電腦版=" + dk); }
-    ok("〔套用金額〕原因優先序兩邊同一份(7 個條件全組合 × 有無 gap)", bad.length === 0, bad.slice(0, 3).join(";")); }
+    ok("〔套用金額〕原因優先序兩邊同一份(8 個條件全組合 × 有無 gap,含改讀)", bad.length === 0, bad.slice(0, 3).join(";")); }
   const WHY_STR = { "mg.applyDiffSet": "workspace_mg_apply_diff_set", "mg.applyWhyUnread": "workspace_mg_apply_why_unread", "mg.applyWhyQuote": "workspace_mg_apply_why_quote", "mg.applyWhyFx": "workspace_mg_apply_why_fx", "mg.applyWhySame": "workspace_mg_apply_why_same",
     "mg.needFund": "workspace_mg_need_fund", "mg.needStrat": "workspace_mg_need_strat", "mg.busy": "workspace_mg_busy", "mg.shortOpt": "workspace_mg_short_opt", "mg.optDoneToast": "workspace_mg_opt_done_toast", "mg.needMethod": "workspace_mg_need_method", "mg.needTarget": "workspace_mg_need_target", "mg.sizeNoHist": "workspace_mg_size_no_hist", "mg.sizeNoSolve": "workspace_mg_size_no_solve",
     "sz.shortMdd": "workspace_sz_short_mdd", "sz.staleMdd": "workspace_sz_stale_mdd", "sz.oldMdd": "workspace_sz_old_mdd", "sz.noVol": "workspace_sz_no_vol",
@@ -1456,6 +1457,13 @@ for (const lang of ["zh", "en"]) {
   const bad = Object.entries(CU_PAIRS).filter(([d]) => lang === "zh" || !CU_ZH_ONLY.includes(d)).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
   ok(`試用沒開成那一行與繼續主機 ${lang} 兩邊逐字一致`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
 }
+// 金額的幣別(spec display-ccy-consistency §9):優化分頁投入資金的單位控件讀屏名稱、存檔的幣被改讀時〔套用金額〕停用的原因句,zh／en 逐字一致
+{ const DCCY_PAIRS = { "mg.fundUnit": "workspace_mps_fund_unit", "mg.unitReread": "workspace_mps_unit_reread" };
+  for (const lang of ["zh", "en"]) {
+    const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+    const bad = Object.entries(DCCY_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || typeof wp[w] !== "string" || dp[d] !== wp[w]);
+    ok(`金額的幣別兩句 ${lang} 兩邊逐字一致(單位控件名稱、改讀停用原因)`, bad.length === 0, bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
+  } }
 // 外匯策略「只能回測」的原因句(電腦版 sp.fxWhy ↔ 網頁 workspace_sp_fx_why):zh／en 逐字一致
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));

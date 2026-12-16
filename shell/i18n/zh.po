@@ -9780,6 +9780,14 @@ msgstr "登入 Blave 才拿得到匯率"
 msgid "mg.applyWhyFx"
 msgstr "缺匯率，金額換算不出來"
 
+# 投入資金的單位(台幣與加密混做時可選;spec display-ccy-consistency §5.2、§9;網頁 workspace_mps_fund_unit)
+msgid "mg.fundUnit"
+msgstr "投入資金的單位"
+
+# 存檔的幣被改讀成不等值的幣、〔套用金額〕停用的原因(§5.3;網頁 workspace_mps_unit_reread)
+msgid "mg.unitReread"
+msgstr "單位從 {a} 改成 {b}，數字沒換算。重填數字才能套用。"
+
 msgid "mg.applyWhyQuote"
 msgstr "還沒拿到台指期報價，口數換算不出來"
 

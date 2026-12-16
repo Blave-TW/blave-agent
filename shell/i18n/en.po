@@ -9744,6 +9744,14 @@ msgstr "Sign in to Blave to get the exchange rate"
 msgid "mg.applyWhyFx"
 msgstr "No exchange rate, so amounts can’t be converted"
 
+# 投入資金的單位(台幣與加密混做時可選;spec display-ccy-consistency §5.2、§9;網頁 workspace_mps_fund_unit)
+msgid "mg.fundUnit"
+msgstr "Capital unit"
+
+# 存檔的幣被改讀成不等值的幣、〔套用金額〕停用的原因(§5.3;網頁 workspace_mps_unit_reread)
+msgid "mg.unitReread"
+msgstr "Unit changed from {a} to {b} without converting the number. Re-enter it to apply."
+
 msgid "mg.applyWhyQuote"
 msgstr "No TAIEX futures quote yet, so lots can’t be converted"
 

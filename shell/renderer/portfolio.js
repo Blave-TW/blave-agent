@@ -689,7 +689,7 @@ function mgBag(S) {
   if (!B.mg) {
     B.mg = { inited: false, alloc: null, params: null, err: null, shortDays: null, shortDismissed: false, optBusy: false,
       btSending: false, btSentAt: 0, btBaseJob: null, sel: null, dropped: null, sizing: mpsSizingClean(null), sizingSet: false, optSaved: null, optSet: false, selSet: false, prefs: "loading", ctEdits: {}, chartSig: null, refreshing: { opt: false, bt: false }, wait: { opt: null, bt: null },
-      optErr: null, optTried: null, optDoneAt: 0, optFlash: false, optCells: {}, segWhy: null, sz: null };
+      optErr: null, optTried: null, optDoneAt: 0, optFlash: false, optCells: {}, segWhy: null, sz: null, unitPick: null };
     mgPrefsLoad(B);
   }
   return B.mg;
@@ -847,22 +847,14 @@ function mgBtSendingSync(G) {
 function mpsProp() { const G = mgBag(); return (mgOptWaiting(G) && !G.optWaiting) || mgOptErrNow(G) ? null : mgProposal(); }
 function mpsMembers() { const p = mpsProp() || {}; return Array.isArray(p.members) ? p.members.map(String) : []; }
 function mpsWeight(n) { const w = ((mpsProp() || {}).weights || {})[n]; return typeof w === "number" && isFinite(w) && w > 0 ? w : 0; }
-// 投入資金與建議金額的幣別:成員只有一區時那一區的幣(台指期區 = TWD);兩區以上或幣別未定 = 顯示幣別
-function mpsCcy() {
-  const zs = [...new Set(mpsMembers().map((n) => trZoneOf(n)))];
-  if (zs.length !== 1 || zs[0] === TR_ZONE_UNKNOWN) return trFxView().base;
-  return zs[0] === TR_ZONE_LOTS ? TR_TXF_CCY : zs[0];
-}
 function mpsConv(v, from, to) { if (v === 0 || from === to) return v; const fx = trFxView().fx, a = trFxRate(fx, from), b = trFxRate(fx, to); return a === null || b === null ? null : (v / a) * b; }
 function mpsFundOf(s) { return s.fund; }
-// 投入資金的幣別:填過就是填的那個幣別,沒填才看成員
-function mpsFundCcy(s) { return s.fund !== null && s.fundCcy ? s.fundCcy : mpsCcy(); }
 function mpsLev(s) { return mpsLevFor(s, mpsProp()); }
 function mgCt(n) { const s = trCtStored(n), G = mgBag(); return s && G.ctEdits[n] ? G.ctEdits[n] : s; }
 function mgSpec(n) { const c = mgCt(n); return c ? TR_TXF_SPECS[c] : trRowTxf(n); }
 // 一次算完整張表:每列金額 = 投入資金 × 隱含槓桿 × 權重;台指期列折口數(現價 × 每點價值,half-up 同對帳器)
 function mpsRows() {
-  const G = mgBag(), amount = mpsFundOf(G.sizing), lev = mpsLev(G.sizing), eff = amount !== null && lev !== null ? amount * lev : null, ccyF = mpsFundCcy(G.sizing);
+  const G = mgBag(), amount = mpsFundOf(G.sizing), lev = mpsLev(G.sizing), eff = amount !== null && lev !== null ? amount * lev : null, ccyF = mgSzFundCcy();
   const order = typeof sfApplyOrder === "function" ? sfApplyOrder(TR.list, trPickPrefs(TR, typeof SF !== "undefined" ? SF : null).order).map((x) => x.name) : [];
   const rank = (n) => { const i = order.indexOf(n); return i < 0 ? 1e9 : i; };
   const rows = mpsMembers().slice().sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : 1)).map((n) => {
@@ -925,7 +917,7 @@ function mgPaint() {
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
   const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
-    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
+    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), trVenueId(), trUnit(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
   if (S.sig.opt === sig && box.childElementCount) { mgDrawChart(); return; }
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
   S.sig.opt = sig; G.chartSig = null; G.sz = null; box.textContent = "";
@@ -948,10 +940,11 @@ function mgPrefsBox() {
   acts.append(go, no); box.appendChild(acts);
   return box;
 }
-// 舊存檔的本金沒記幣別:第一次有提案時定成當下幣別,之後成員變動不會把同一個數字改讀成別的幣別
+/* 舊存檔的本金沒記幣別:第一次有提案時照舊判法(mgLegacyCcy)定幣並存回,不出原因句——不能換成新預設:
+   顯示幣別是 TWD、表上 USDT＋TWD 的人,同一個數字會從 TWD 改讀成 USDT(spec display-ccy §5.1、稽核 M3)。定完不在表上就照改讀走 */
 function mgFundCcyFreeze(S, G) {
   if (G.sizing.fund === null || G.sizing.fundCcy || !mpsProp()) return;
-  G.sizing = Object.assign({}, G.sizing, { fundCcy: mpsCcy() }); mgSave(S, MG_SIZE_KEY, G.sizing);
+  G.sizing = Object.assign({}, G.sizing, { fundCcy: mgLegacyCcy() }); mgSave(S, MG_SIZE_KEY, G.sizing);
 }
 // 機器落後:同頁警示條;出口是設定 › 一般的「檢查更新」(雲端 = 更新雲端主機)
 function mgOutdatedBox() {
@@ -1051,15 +1044,45 @@ function mgOptReportDue(S, at) {
   G.optDoneAt = 0; G.optErr = t("mg.optError", { e: t("mg.timeout") });
   S.sig.opt = null; if (TR === S && S.view === "po" && S.poTab === "opt") mgPaint();
 }
-// 投入資金沒填時的幣別:權重還沒算出來就照優化清單的成員定(mpsCcy 只看提案的成員)
-function mgSzCcy() {
-  if (mpsProp()) return mpsCcy();
-  const zs = [...new Set(mgMembers().map((n) => trZoneOf(n)))];
+/* ── 投入資金的單位(spec display-ccy-consistency §5.1、§5.3;同網頁 mgTableCcys／mgSzFundCcy)──
+   表上的幣:有提案看提案成員、沒有看優化清單成員,各列的區的幣照區的順序(trZoneOrder)去重(台指期區 = TWD),不含幣別未定 */
+function mgTableCcys() {
+  const zs = (mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)), vid = trVenueId(), out = [];
+  trZoneOrder(zs, vid, trMultZone(vid, trUnit(), zs)).forEach((z) => { const c = z === TR_ZONE_LOTS ? TR_TXF_CCY : z === TR_ZONE_UNKNOWN ? null : z; if (c && out.indexOf(c) < 0) out.push(c); });
+  return out;
+}
+/* 預設:表上跟綁定帳戶同區的幣(trMultZone:期貨商 = 台指期區 = TWD;OKX 帳戶幣 USD 對到表上的 USDT),沒有就表上第一區;
+   零種(成員全是幣別未定)用帳戶幣,沒綁用 USDT */
+function mgFundDefault(cs) {
+  if (!cs.length) return trUnit() || "USDT";
+  const g = trMultZone(trVenueId(), trUnit(), cs), a = g === TR_ZONE_LOTS ? TR_TXF_CCY : g;
+  return cs.indexOf(a) >= 0 ? a : cs[0];
+}
+/* 舊判法(改版前的 mpsCcy):成員只有一區用那一區的幣(台指期區 = TWD),兩區以上或幣別未定用狀態信封的 currency(trFxView().base)。
+   只給沒記幣別的舊存檔定幣(mgFundCcyFreeze)與改讀的判準 */
+function mgLegacyCcy() {
+  const zs = [...new Set((mpsProp() ? mpsMembers() : mgMembers()).map((n) => trZoneOf(n)))];
   if (zs.length !== 1 || zs[0] === TR_ZONE_UNKNOWN) return trFxView().base;
   return zs[0] === TR_ZONE_LOTS ? TR_TXF_CCY : zs[0];
 }
-// 存的幣別跟目前成員不同時只顯示存的那個(沒有下拉);清空重填才換成成員的幣別
-function mgSzFundCcy() { const s = mgBag().sizing; return s.fund !== null && s.fundCcy ? s.fundCcy : mgSzCcy(); }
+/* 畫面上的單位與 mpsRows 算金額用的幣是同一支(稽核 M5):存檔的幣(沒記幣別的舊存檔用 mgLegacyCcy)或還沒填數字時先選的單位(G.unitPick,
+   只記在這一袋、撐過輪詢重畫)在表上就用它,否則是預設(改讀;不等值時 mgUnitReread 擋套用) */
+function mgSzFundCcy() {
+  const G = mgBag(), s = G.sizing, cs = mgTableCcys(), want = s.fund !== null ? s.fundCcy || mgLegacyCcy() : G.unitPick;
+  return want && cs.indexOf(want) >= 0 ? want : mgFundDefault(cs);
+}
+/* 存檔的幣不在表上、改讀成不等值的幣:回 { a: 存的, b: 讀成的 },〔套用金額〕停用到用戶動過數字或單位(那一下就把新的幣存進去)。
+   USD、USDT、USDC 之間不算。每次畫的時候算,存檔不先改寫 */
+const MG_USDISH = ["USD", "USDT", "USDC"];
+function mgUnitReread() {
+  const s = mgBag().sizing; if (s.fund === null) return null;
+  const a = s.fundCcy || mgLegacyCcy(), b = mgSzFundCcy();
+  return a === b || (MG_USDISH.indexOf(a) >= 0 && MG_USDISH.indexOf(b) >= 0) ? null : { a, b };
+}
+// 這份建議有沒有真的經過匯率(spec display-ccy §5.6):有一列金額不是 0、那一列的幣不等於投入資金的幣
+function mpsConvAny(d, any) {
+  return d.rows.some((r) => { const c = r.spec ? TR_TXF_CCY : r.unit && r.unit !== TR_ZONE_UNKNOWN ? r.unit : null; return (any || !!r.money) && !!c && c !== d.ccy; });
+}
 // 投入資金:整數部分千分位,小數照存的(12345.67 → 12,345.67)
 function mgFundText(v) { const [i, d] = String(v).split("."); return Number(i).toLocaleString("en-US") + (d ? "." + d : ""); }
 // 打字時整數部分加千分位、小數照打的留著;游標落回同一個數字後面(同網頁 mgFundFormat)
@@ -1086,10 +1109,12 @@ function mgSzField(cls, id, mode, label, unit) {
 // 輪詢重畫會換掉輸入框:記下焦點與游標,畫完放回去
 function mgFocusKeep(box) {
   const a = document.activeElement;
-  return a && box.contains(a) && (a.id === "mg-fund" || a.id === "mg-t") ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
+  return a && box.contains(a) && (a.id === "mg-fund" || a.id === "mg-t" || a.id === "mg-fund-unit") ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
 }
+/* 單位下拉不寫回重畫前的值:重畫後表上的幣可能變了,寫回舊值會讓畫面單位≠算金額的幣(網頁稽核 12-12 必改 1),設成 mgSzFundCcy() */
 function mgFocusBack(k) {
   const b = k ? $(k.id) : null; if (!b || !b.getClientRects().length) return;
+  if (b.tagName === "SELECT") { b.value = mgSzFundCcy(); b.focus(); return; }
   b.value = k.value; b.focus(); try { b.setSelectionRange(k.start, k.end); } catch (_) { }
 }
 /* 部位大小攤在頁面上(spec portfolio-optimize-lite §3,同網頁 mgBuildPage):投入資金、口徑三選一、目標值、〔套用金額〕一列,預覽與原因句一列,
@@ -1102,11 +1127,23 @@ function mgBuildPage(box, blocked) {
   const fund = mgSzField("mg-fund", "mg-fund", "decimal", t("mg.fund"), mgSzFundCcy());
   fund.input.value = G.sizing.fund === null ? "" : mgFundText(G.sizing.fund);
   const save = (patch) => { G.sizing = Object.assign({}, G.sizing, patch); G.sizingSet = true; mgSave(S, MG_SIZE_KEY, G.sizing); G.segWhy = null; };
-  const sized = () => trackFeature("mg_sizing_set");   // 填完一格(change)才送;沒有框可開了,mg_sizing_open 不再送
+  const sized = () => trackFeature("mg_sizing_set");   // 填完一格(change)或換了單位才送;沒有框可開了,mg_sizing_open 不再送
+  /* 表上兩種幣以上(台幣與加密混做)單位可選;一種就是純文字(不是停用的下拉,spec display-ccy §5.1／§5.2)。改單位時數字不換算;
+     還沒填數字時選的單位記在 G.unitPick,填下數字那一刻連同單位一起存 */
+  const units = mgTableCcys(); let unitSel = null;
+  if (units.length > 1) {
+    const uw = trEl("span", "mg-unit"); unitSel = uw.appendChild(trEl("select")); unitSel.id = "mg-fund-unit"; unitSel.dataset.fk = "mg-fund-unit"; unitSel.setAttribute("aria-label", t("mg.fundUnit"));
+    units.forEach((c) => { const o = unitSel.appendChild(trEl("option", "", c)); o.value = c; });
+    unitSel.value = mgSzFundCcy();
+    unitSel.addEventListener("change", () => { if (G.sizing.fund === null) G.unitPick = unitSel.value; else save({ fundCcy: unitSel.value }); G.segWhy = null; mgSzRecalc(); sized(); });
+    fund.wrap.replaceChild(uw, fund.unit);
+  }
   fund.input.addEventListener("input", () => {
     const n = mgSizeNum(mgFundFormat(fund.input), /\s*[A-Za-z]+$/);
-    save(n === null ? { fund: null, fundCcy: null } : { fund: n, fundCcy: mgSzFundCcy() });   // 沒填就是 null,不代填;幣別在填下去那一刻定
-    fund.unit.textContent = mgSzFundCcy(); mgSzRecalc();
+    if (n === null) G.unitPick = null;   // 清空:回到沒填,單位回到預設
+    save(n === null ? { fund: null, fundCcy: null } : { fund: n, fundCcy: mgSzFundCcy() });   // 沒填就是 null,不代填;幣別在填下去那一刻定(改讀的那一下就存成讀成的幣)
+    if (unitSel) unitSel.value = mgSzFundCcy(); else fund.unit.textContent = mgSzFundCcy();
+    mgSzRecalc();
   });
   fund.input.addEventListener("change", sized);
   // 三選一不掛標籤(免得跟工具列的〔方法〕撞名);一組一個 Tab 停點,方向鍵換選項(spec §8-4)
@@ -1217,7 +1254,7 @@ function mgSzPlaceholder(busy) {
   if (names.length) {
     const tbl = trEl("table", "pf-tbl zoned mg-tbl"), zs = [...new Set(names.map((n) => (trCtStored(n) ? TR_ZONE_LOTS : trZoneOf(n))))], hu = zs.length === 1 ? trZoneUnit(zs[0]) : null;
     if (busy) tbl.setAttribute("aria-busy", "true");
-    tbl.appendChild(trHead([[t("tr.col.strategy"), ""], [t("mg.colWeight"), "n"], [t("tr.col.amount"), "n", hu, t("mg.propTip") + (zs.length > 1 ? t("mg.propTipConv") : "") + (zs.indexOf(TR_ZONE_LOTS) >= 0 ? t("mg.propTipLots") : "")]]));
+    tbl.appendChild(trHead([[t("tr.col.strategy"), ""], [t("mg.colWeight"), "n"], [t("tr.col.amount"), "n", hu, t("mg.propTip") + (zs.some((z) => z !== TR_ZONE_UNKNOWN && (z === TR_ZONE_LOTS ? TR_TXF_CCY : z) !== mgSzFundCcy()) ? t("mg.propTipConv") : "") + (zs.indexOf(TR_ZONE_LOTS) >= 0 ? t("mg.propTipLots") : "")]]));
     const num = (wait, cls) => { const td = trEl("td", wait ? "n" : "n na", wait ? "" : "—"); if (wait) td.appendChild(trEl("span", "sk mg-sk" + (cls ? " " + cls : ""))); return td; };
     const tb = document.createElement("tbody");
     names.forEach((n) => { const r = document.createElement("tr"), key = trEl("td", "key"), nm = trStratName(n); nm.title = trDisplay(n); key.appendChild(nm); r.append(key, num(busy, ""), num(busy && sized, "amt")); tb.appendChild(r); });
@@ -1250,8 +1287,8 @@ function mgSuggestTable(wrap, ap, why) {
   const names = d.rows.map((r) => r.name), zones = trZoneOrder(names.map(zoneOf), trVenueId(), trMultZone(trVenueId(), trUnit(), names.map(zoneOf)));
   const multi = zones.length > 1, hu = multi ? null : trZoneUnit(zones[0]);
   const hasLots = zones.indexOf(TR_ZONE_LOTS) >= 0, tbl = trEl("table", "pf-tbl zoned mg-tbl");
-  // 換算方式只寫這一處(金額欄頭的 title)
-  tbl.appendChild(trHead([[t("tr.col.strategy"), ""], [t("mg.colWeight"), "n"], [t("tr.col.amount"), "n", hu, t("mg.propTip") + (multi ? t("mg.propTipConv") : "") + (hasLots ? t("mg.propTipLots") : "")]]));
+  // 換算方式只寫這一處(金額欄頭的 title);「換成該區單位」只在有一區的幣跟投入資金不同(真的經過匯率)時寫(spec display-ccy §5.6)
+  tbl.appendChild(trHead([[t("tr.col.strategy"), ""], [t("mg.colWeight"), "n"], [t("tr.col.amount"), "n", hu, t("mg.propTip") + (mpsConvAny(d, true) ? t("mg.propTipConv") : "") + (hasLots ? t("mg.propTipLots") : "")]]));
   const next = {}; let quoteMissing = false, changed = false, underTwd = 0;
   d.rows.forEach((r) => {
     next[r.name] = r.spec ? (r.money === null ? null : r.lots) : r.native === null ? null : Math.round(r.native);
@@ -1299,18 +1336,21 @@ function mgSuggestTable(wrap, ap, why) {
   if (d.rows.some((r) => r.spec)) trTxfWant();
   // 套用:算不出來、算出來跟目前全等、儲存生命週期中、讀不到設定、兩邊策略不是同一組都停用
   const G = mgBag();
-  ap.disabled = !!G.optWaiting || d.eff === null || quoteMissing || !changed || !!TR.save && TR.save !== "failed" || trCfgUnread(trReport()) || trStored() === null || !mgSameAsAmounts() || !TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive));
-  const wk = ap.disabled && !G.optWaiting ? mgApplyWhy(d, quoteMissing, changed) : null;   // 等更新績效:鈕下空著,原因在等待那一行
+  // 存檔的幣被改讀成不等值的幣(spec display-ccy §5.3):動過數字或單位才能套用
+  const reread = mgUnitReread();
+  ap.disabled = !!G.optWaiting || d.eff === null || quoteMissing || !changed || !!TR.save && TR.save !== "failed" || trCfgUnread(trReport()) || trStored() === null || !mgSameAsAmounts() || !TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive)) || !!reread;
+  const wk = ap.disabled && !G.optWaiting ? mgApplyWhy(d, quoteMissing, changed, reread) : null;   // 等更新績效:鈕下空著,原因在等待那一行
   if (why && wk) {
-    const txt = wk === "mg.needTarget" ? t(wk, { t: t({ vol: "sz.t.vol", mdd: "sz.t.mdd", lev: "sz.lev" }[mgBag().sizing.method]) }) : t(wk);
+    const txt = wk === "mg.needTarget" ? t(wk, { t: t({ vol: "sz.t.vol", mdd: "sz.t.mdd", lev: "sz.lev" }[mgBag().sizing.method]) }) : wk === "mg.unitReread" ? t(wk, reread) : t(wk);
     mgWhyFill(why, txt, MG_WHY_FIX[wk], "mg-why-fix"); mgWhyHost(why).id = "mg-apply-why";
   }
-  // 用的是上次存下來的匯率(登入失效／雲端讀不到):表下講是哪一天的,數字是 ≈
-  const fv = trFxView(); if (fv.cached && d.rows.some((r) => r.spec || (r.unit && r.unit !== mpsCcy()))) wrap.appendChild(trEl("p", "pf-note", t("mg.fxCached", { d: new Date(fv.cached).toISOString().slice(0, 10) })));
+  // 用的是上次存下來的匯率(登入失效／雲端讀不到),而且這次真的有換算(spec display-ccy §5.6):表下講是哪一天的,數字是 ≈
+  const fv = trFxView(); if (fv.cached && mpsConvAny(d)) wrap.appendChild(trEl("p", "pf-note", t("mg.fxCached", { d: new Date(fv.cached).toISOString().slice(0, 10) })));
 }
 /* 「套用金額」停用的原因(依序取第一個成立的;每一條停用條件都有字)。讀不到設定排第一:那時 trNames() 是空的,不能講成「配置 0 檔」。
-   缺匯率時分開講:沒登入／登入失效 → 叫人登入;登入正常 → 缺台幣匯率;幣別未定的列講幣別;都不是才是等台指期報價 */
-function mgApplyWhy(d, quoteMissing, changed) {
+   缺匯率時分開講:沒登入／登入失效 → 叫人登入;登入正常 → 缺台幣匯率;幣別未定的列講幣別;都不是才是等台指期報價。
+   存檔的幣被改讀(reread)排在現有原因之後:那些都不成立、鈕本來會亮時才輪到它(spec display-ccy §5.3) */
+function mgApplyWhy(d, quoteMissing, changed, reread) {
   if (trCfgUnread(trReport()) || trStored() === null) return "mg.applyWhyUnread";
   if (!mgSameAsAmounts()) return "mg.applyDiffSet";
   if (quoteMissing) {
@@ -1322,6 +1362,7 @@ function mgApplyWhy(d, quoteMissing, changed) {
   if (TR.save && TR.save !== "failed") return "tr.saving";
   if (!TR.listLoaded || (TR.env === "cloud" && !(TR.st && TR.st.alive))) return "mg.applyWhyWait";
   if (!changed) return "mg.applyWhySame";
+  if (reread) return "mg.unitReread";
   return "mg.applyWhyWait";
 }
 /* 原因句的補救連結(mockup apply-why-links):有事能做才連,等一下就好的不在表上。link 是句中要畫底線的字,不在句中就接在句尾;沒寫 link = 整句都是連結。go: run 只出字、不連(〔重算權重〕只住工具列)。
@@ -1384,7 +1425,7 @@ function mgFxWhy() {
 // 套用金額:建議寫進配置分頁的未儲存值,走同一個確認框與 amounts(trCfOpen);取消就把未儲存值還原
 function mgApply(opener) {
   const S = TR, G = mgBag(S);
-  if (!mgProposal() || (S.save && S.save !== "failed") || trCfgUnread(trReport()) || !mgSameAsAmounts()) return;
+  if (!mgProposal() || (S.save && S.save !== "failed") || trCfgUnread(trReport()) || !mgSameAsAmounts() || mgUnitReread()) return;   // 改讀成不等值的幣:鈕已停用,這裡是第二道
   const d = mpsRows();
   if (d.eff === null || d.rows.some((r) => (r.spec ? r.lots === null : r.native === null))) return;   // 缺報價時台期列 lots、匯率失效時其他列 native 是 null,不能把「未知」送成 0;防線不只靠按鈕 disabled
   const payload = mpsAmountsPayload(d), names = Object.keys(payload);
@@ -1397,7 +1438,7 @@ function mgApply(opener) {
     delete S.ct.basis[n];
   });
   trackFeature("mg_apply");
-  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize",
+  trCfOpen({ names: trNames(), stored: trBase(), opener, source: "optimize", fxConv: mpsConvAny(d),
     onCancel: () => { S.edits = before; S.ct.edits = beforeCt; S.ct.basis = beforeBasis; S.sig.cfg = null; },
     // 存成功就回配置分頁,剛改的金額格閃一下;優化自己換的合約交回配置(存著的就是它了)
     onSaved: (sending, was) => { Object.keys(sending).forEach((n) => { if (sending[n] !== (was[n] || 0)) S.flash[n] = Date.now(); }); G.ctEdits = {}; if (TR === S && S.view === "po") poSetTab("cfg"); } });
