@@ -58,6 +58,10 @@ if (!process.versions.electron) {
   ok("① 純邏輯區塊不碰 DOM / i18n", !/\bdocument\b|\$\(|window\.|\bt\(/.test(block.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")));
   const P = {}; vm.createContext(P); vm.runInContext(block.replace(/^const /gm, "var "), P);
   vm.runInContext(fs.readFileSync(path.join(R, "strategy_versions.js"), "utf8") + "\nvar window = this;\n" + cutFn(src, "libP"), P);   // libP 在純邏輯區塊外面(要讀 window.blaveVersions)
+  { // LIB 原文初始化後 libInFlight() 必須是 false:漏一個 quoting: null(undefined !== null)策略庫的購買／報價／安裝入口就全部靜默失效
+    const i = src.indexOf("const LIB = {"), j = src.indexOf("};", i), L = {};
+    vm.createContext(L); vm.runInContext(cutFn(src, "libNewBag") + "\n" + src.slice(i, j + 2).replace(/^const /, "var ") + "\n" + cutFn(src, "libInFlight"), L);
+    ok("① LIB 初始狀態沒有購買或報價在途:libInFlight() 是 false(buying、quoting 兩欄都是 null)", i >= 0 && j > i && L.libInFlight() === false && L.LIB.buying === null && L.LIB.quoting === null, JSON.stringify({ buying: L.LIB && L.LIB.buying, quoting: L.LIB && L.LIB.quoting })); }
   // 市場選單(同網頁 library_rules.market;web tests/check_library_market.js 同一組):market 欄位優先,舊 api 退回 category
   ok("① 市場:market 欄位優先於 category;四個值各自成立", P.libMarket({ market: "txf", category: "TW Stock" }) === "txf" && P.libMarket({ market: "usstock", category: "Crypto" }) === "usstock"
     && ["crypto", "txf", "twstock", "usstock"].every((m) => P.libMarket({ market: m }) === m) && JSON.stringify([...P.LIB_MARKETS]) === '["crypto","txf","twstock","usstock"]');
