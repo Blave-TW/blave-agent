@@ -9,6 +9,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 ## Unreleased
 
 - **`amounts` 收選填 `if_idle`(spec connect-autosave-2026-12-15 R1,電腦版 0.2.3 連接後自動存檔)**:只收 bool,其他型別拒收、什麼都不寫。帶 `true` 而且 `reconciler_absent()`(跟 `_route_first_bind` 同一個判斷)為 false 時拒收 `RECONCILER_ALIVE: …`,設定檔、鏡像、state 逐位元組不變;多帳戶主機舊形狀照舊先回 `UPDATE_APP`。不帶或 `false` 行為不變。回報加能力旗標 `amounts_if_idle: true`,沒有這個欄位的舊 runtime 外殼不自動存。要外殼 `shell/daemon.js argsOk` 與 api `desktop_auth._cloud_command_args` 放行 `if_idle`(api 照 spec A1 只收 bool,外殼只送 true)才送得到。測試 `tests/check_amounts_if_idle.py`(新)。
+- **`amounts` 帶 `if_idle` 時不收新加入的 Type B(稽核 connect-autosave r2 S-W1,雲端主機)**:新成員或這次從沒金額變有金額的策略,只要沒有合法 INTERVAL 就拒收 `TYPE_B_NEW: 「名」…`,寫檔與背景 kickoff 前就擋,檔案逐位元組不變(本機模式本來就整個拒收 Type B);不帶 `if_idle` 行為不變。外殼與 web 收到這個碼不出句子、退回一般〔儲存〕。測試 `tests/check_amounts_if_idle.py` 8。
 
 ## 1.1.194 — 2026-12-16
 

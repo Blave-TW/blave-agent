@@ -5657,6 +5657,18 @@ def _cmd_amounts(args):
                 f"請先更新 blave agent,或取消勾選這支策略後再儲存"
             )
         newly_funded.add(k)
+    # if_idle = the desktop/web auto-save after connecting (spec connect-autosave §2-4, audit S-W1): no
+    # confirm box. A strategy entering the portfolio here gets kicked off right away (the Popen below)
+    # and put on cron; a Type B places its own orders through lib/order_*, which never asks whether a
+    # reconciler is running. So an auto-save must not be the thing that starts one: refuse before any
+    # write, the app falls back to its ordinary save (with the box). Local mode already refused every
+    # Type B above (TYPE_B); this is the cloud host's guard.
+    if if_idle:
+        joining_b = sorted(k for k in (newly_funded | (set(clean) - prev)) if not _strategy_has_interval(k))
+        if joining_b:
+            raise ValueError(
+                f"TYPE_B_NEW: 「{joining_b[0]}」沒有合法的 INTERVAL(Type B),自動儲存不新增它——"
+                f"請按儲存,確認後再存")
 
     path = os.path.join(WORKSPACE, "manager", "portfolio_config.json")
     try:
