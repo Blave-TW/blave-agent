@@ -13939,7 +13939,7 @@ msgstr "Results not updated"
 
 # 〔再跑一次〕送出後主機沒有排進去(ack 沒帶這支)
 msgid "tr.pick.autoRetryFail"
-msgstr "Not queued. Try again"
+msgstr "Didn’t run this time"
 
 # 被擋那一列的列尾鈕;Aria 版帶策略名,同框好幾顆時讀屏分得出來
 msgid "tr.pick.fix"

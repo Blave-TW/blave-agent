@@ -179,6 +179,15 @@ const runRetry = async (ack) => {
   ok("ack 排進去了、報告還沒跟上(還是 DATA_STOP):兩分鐘內照畫更新績效中,不閃回", note(good.w) === "tr.pick.autoWait", note(good.w));
   const bad = await runRetry({ ok: true, result: { started: [], skipped: { d: "CODE_CHANGED" } } });
   ok("ack 沒帶 auto(沒排進去):退回原本的鈕,附註換成沒排進去那句", bad.w.querySelector("button") && bad.w.querySelector("button").textContent === "ver.rerunRetry" && /tr\.pick\.autoRetryFail$/.test(note(bad.w)), note(bad.w));
+  C.psLive();
+  ok("「這次沒有重跑」之後的輪詢:機器那一支狀態沒變(還是 DATA_STOP)→ 這句留著、鈕照舊,不閃回原句",
+    /tr\.pick\.autoRetryFail$/.test(note(bad.w)) && bad.w.querySelector("button").textContent === "ver.rerunRetry", note(bad.w));
+  S.st.report = rep({ stale_backtest: ["d"], auto_backtest: { d: { status: "queued", at: 9 } } });
+  C.psLive();
+  ok("…狀態變了(其實排進去了,ack 沒帶到)→ 下一輪原地換成更新績效中,這句被蓋掉", note(bad.w) === "tr.pick.autoWait" && !bad.w.querySelector("button"), note(bad.w));
+  S.st.report = rep({ stale_backtest: [], auto_backtest: {} });
+  C.psLive();
+  ok("…跑完(不再 stale)→ 附註收掉、可勾", !bad.w.querySelector(".ps-note") && !bad.w.querySelector(".ps-cb").disabled);
 
   // ── 6. 埋點 ──
   log.length = 0;
@@ -218,7 +227,7 @@ const runRetry = async (ack) => {
   ok("文案:提示詞照設計 spec;look-ahead 一律「用到未來資料」;拉回的 REFUSED 分得出哪一道才講那一道,分不出用通用的「回測被擋下」(不再寫「前視」)",
     msg("tr.pick.fixPrompt") === "「{name}」的回測被擋下：{why}。請修正後重跑回測。" && msg("tr.pick.fixWhy.LOOKAHEAD") === "用到未來資料"
     && msg("ho.why.REFUSED") === "回測被擋下" && msg("ho.why.refused.LOOKAHEAD") === "被擋下：用到未來資料" && msg("ho.why.refused.END_PINNED") === "被擋下：結束日寫死"
-    && msg("ho.why.refused.SETTLEMENT_MASK") === "被擋下：沒處理台指期換月跳空" && msg("tr.pick.autoWait") === "更新績效中" && !/前視/.test(zh));
+    && msg("ho.why.refused.SETTLEMENT_MASK") === "被擋下：沒處理台指期換月跳空" && msg("tr.pick.autoWait") === "更新績效中" && msg("tr.pick.autoRetryFail") === "這次沒有重跑" && !/前視/.test(zh));
   const ho = fs.readFileSync(path.join(R, "handoff.js"), "utf8"), cutH = (n) => { const i = ho.indexOf("function " + n + "("); let d = 0; for (let k = ho.indexOf("{", i); k < ho.length; k++) { if (ho[k] === "{") d++; else if (ho[k] === "}" && --d === 0) return ho.slice(i, k + 1); } };
   const H = { t: (k) => k }; vm.createContext(H);
   vm.runInContext(/const HO_WHY = [^\n]*\n/.exec(ho)[0].replace("const ", "var ") + /const HO_REFUSED = [^\n]*\n/.exec(ho)[0].replace("const ", "var ") + cutH("hoWhy"), H);
