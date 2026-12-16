@@ -6174,7 +6174,9 @@ function remClean(j) {
   }
   return { halt: h && remNum(h.at) != null ? { at: h.at, last: remNum(h.last), seen: h.seen === true } : null, out };
 }
-const remDue = (e, nowS, base) => !e.seen && nowS - (e.last == null ? base : e.last) >= REMIND_S;
+/* 該發了嗎。看過只停重複的提醒(Wei 12-16):讀不到那一段的第一則 N3(last 還是 null)看過也照發。
+   暫停的第一則是當下那則 N1(p1FromState,不在這裡記),N2 本身就是重複的,看過就停 → first = false。已接回(back)的那一段不再有第一則 */
+const remDue = (e, nowS, base, first) => (first && e.last == null && !e.back ? true : !e.seen) && nowS - (e.last == null ? base : e.last) >= REMIND_S;
 // 現況那一半:r = 這一輪的報告,hostAlive = 下單宿主說常駐程式活著。回 { rem, show:[{ type: "halt_remind" | "unreach", payload }] }
 function p1Remind(r, rem, nowS, hostAlive, can) {
   const out = { halt: rem.halt, out: Object.assign({}, rem.out) }, show = [];
@@ -6191,7 +6193,7 @@ function p1Remind(r, rem, nowS, hostAlive, can) {
     const since = p1Sec(o.since);
     if (Number.isFinite(since)) {
       const e = remSeg(rem.out[o.venue], since);
-      if (can && remDue(e, nowS, -Infinity)) { show.push({ type: "unreach", payload: { venue: o.venue, since } }); e.last = nowS; }
+      if (can && remDue(e, nowS, -Infinity, true)) { show.push({ type: "unreach", payload: { venue: o.venue, since } }); e.last = nowS; }
       out.out[o.venue] = e;
     }
   }
@@ -6209,7 +6211,8 @@ function p1RemindEvents(evs, rem, r, can) {
       if (so && so.venue === v) continue;   // 這一家有斷線鐘:現況那一半管
       const since = ts - Math.floor(ev.payload.minutes) * 60, e = remSeg(out.out[v], since);
       // 事件每 2 小時一則:用事件自己的時間比,6 小時那一則(6:30)不會因為晚幾秒處理而被跳過
-      if (can && !e.seen && (e.last == null || ts - e.last >= REMIND_S - 60)) { show.push({ type: "unreach", payload: { venue: v, since } }); e.last = ts; }
+      // 第一則看過也照發(看過只停重複的提醒),之後的看過就停
+      if (can && ((e.last == null && !e.back) || (!e.seen && ts - e.last >= REMIND_S - 60))) { show.push({ type: "unreach", payload: { venue: v, since } }); e.last = ts; }
       out.out[v] = e;
     } else if (p1Recovered(ev)) {
       // 記成接回過(back)而不是刪掉:同一份報告若還帶著剛清掉的斷線鐘,現況那一半不會把它當新的一段再發 N3。新的一段起點不同,照常重新算
@@ -6221,7 +6224,8 @@ function p1RemindEvents(evs, rem, r, can) {
   return { rem: out, show };
 }
 /* 畫面回報「看過了」(seen):halt = 這一次暫停的 at;venue＋since = 那一段讀不到。暫停那一筆還沒記(看得比 5 秒那一輪快)就先記下。
-   讀不到要滿 30 分(P1_UNREACH_MIN)才算看過(Wei 12-16):看過只停重複的提醒,第一則 N3 照發。永豐在 30 分之前頁首就寫重試中,畫面那邊也擋;
+   讀不到要滿 30 分(P1_UNREACH_MIN)才算看過(Wei 12-16)。看過只停重複的提醒:這一段的第一則 N3 還沒發時就看過,第一則照發、之後不再發(remDue 的 first)。
+   永豐在 30 分之前頁首就寫重試中,畫面那邊也擋;
    這裡再擋一次,也不收沒帶起點的,紀錄才守得住「滿 30 分才有」(remSame 的前提) */
 function p1Seen(rem, x, nowS) {
   const out = { halt: rem.halt, out: Object.assign({}, rem.out) };

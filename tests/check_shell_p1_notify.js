@@ -437,7 +437,14 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
     t("R1:N3 之後、滿 30 分看過 → 算這一段;之後 6 小時不再提醒", after.show.length === 1 && seen2.out.sinopac.seen === true
       && p1RemindEvents([ev30(23405, 390)], seen2, noOut, true).show.length === 0);
     const atThirty = p1Seen(BLANK, { venue: "sinopac", since: SINCE }, SINCE + 1800);
-    t("R1:剛好滿 30 分、紀錄還沒建(事件那一輪還沒到)就看過 → 記下這一段;之後的 N3 都不發", atThirty.out.sinopac && atThirty.out.sinopac.seen === true && run(atThirty) === 0);
+    t("H1:剛好滿 30 分、第一則還沒發就看過 → 記下這一段;第一則照發、之後 6 小時那則不發", atThirty.out.sinopac && atThirty.out.sinopac.seen === true && run(atThirty) === 1);
+    const okSeen = p1Seen(BLANK, { venue: "okx", since: NOW - 1900 }, NOW);
+    t("H1:現況那一半同一條:斷線鐘滿 30 分、第一則前看過 → 第一則照發,6 小時後不再發", (() => { const a = p1Remind(OR("okx", NOW - 1900), okSeen, NOW, true, true);
+      return a.show.length === 1 && p1Remind(OR("okx", NOW - 1900), a.rem, NOW + H6, true, true).show.length === 0; })());
+    t("H1:第一則還沒發(字還沒交)就接回 → 同一份回報還帶著那段斷線鐘,也不補發「重試中」", (() => { const a = p1Remind(OR("okx", NOW - 1900), BLANK, NOW, true, false);
+      const b = p1RemindEvents([B1(9, "okx")], a.rem, noOut, true); return a.show.length === 0 && b.show.length === 0 && p1Remind(OR("okx", NOW - 1900), b.rem, NOW + 10, true, true).show.length === 0
+        && p1RemindEvents([E1(10, "okx", 30)], b.rem, noOut, true).show.length === 0; })());
+    t("H1:暫停不套這條(第一則是當下那則 N1):N2 前看過就不發", p1Remind(HR(NOW - 4 * 86400), p1Seen(BLANK, { halt: NOW - 4 * 86400 }, NOW), NOW, true, true).show.length === 0);
     // 兩段斷線起點差在 600 秒以內:前一段不滿 30 分就讀到了(沒紀錄、看過也不收),後一段照常第一則
     const segA = p1Seen(BLANK, { venue: "sinopac", since: SINCE }, SINCE + 1200), B0 = SINCE + 500;
     const segB = p1RemindEvents([{ id: 5, ts: B0 + 1805, type: "exchange_unreachable", payload: { venue: "sinopac", minutes: 30 } }], segA, noOut, true);
