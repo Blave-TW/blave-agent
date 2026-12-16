@@ -1253,10 +1253,9 @@ def portfolio_roots(venue):
     """The products a strategy routed to `venue` trades, in ROOTS order."""
     from lib import portfolio
     cfg = portfolio.load_portfolio_config()
-    exchanges = cfg.get("exchanges") or {}
     out = set()
     for name in portfolio.strategy_amounts(cfg):
-        if str(exchanges.get(name) or "").lower() != venue:
+        if venue not in {str(v).lower() for v in portfolio.strategy_venues(name, cfg)}:
             continue
         try:
             root = portfolio.txf_root(portfolio._strategy_key(name))
@@ -1279,7 +1278,8 @@ def lots_check(venue):
     ledger = portfolio.ledger_positions(venue)
     if ledger is None:
         raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
-    rows = importlib.import_module(f"lib.account_{venue}").get_positions(read_env(os.path.join(_WS, ".env")))
+    rows = importlib.import_module(f"lib.account_{portfolio.venue_of(venue)}").get_positions(
+        read_env(os.path.join(_WS, ".env")))
     roots = set(portfolio_roots(venue))
     out = []
     for root in ROOTS:

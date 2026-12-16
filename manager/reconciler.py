@@ -554,7 +554,7 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
     _CTPRO_LAG_LAST[0] = now
     try:
         state = ctpro_route._load_state()
-        acct = importlib.import_module(f"lib.account_{venue}")
+        acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
         snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else {}
         read_began = snap.get("query_started_at") if isinstance(snap, dict) else None
         if not isinstance(read_began, (int, float)):
@@ -702,7 +702,7 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
         return
     try:
         state = ctpro_route._load_state()
-        acct = importlib.import_module(f"lib.account_{venue}")
+        acct = importlib.import_module(f"lib.account_{venue_of(venue)}")
         # the time first, the positions after (S13): a snapshot replaced in between only makes the time older — the
         # safe side. The worker's own query start only (S14): a 群益 worker too old to write it falls back to read_at,
         # which can be after the recovery for a read that began before it — wait instead
