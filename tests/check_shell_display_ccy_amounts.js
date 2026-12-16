@@ -1,0 +1,146 @@
+// 金額的幣別(spec output/display-ccy-consistency-2026-12-11 v5;同網頁 check_pf_order_rows.js、check_pf_units.js):
+//   會下單的列(§4.1)、合計各幣並列(§4.2)、淨值倍數「淨值 —」(§4.5、§7-1)、啟動框計畫句一行／兩行(§4.6)、
+//   優化表底(§5.4、§7-2)。真函式從原文切出來跑;倍數的數字拿 int/023 基底(4d8bbac4)的舊 code 跑同一組輸入比
+// 跑法:node tests/check_shell_display_ccy_amounts.js
+const fs = require("fs"), path = require("path"), vm = require("vm"), { execFileSync } = require("child_process");
+const R = path.join(__dirname, "..", "shell", "renderer");
+const src = fs.readFileSync(path.join(R, "trade.js"), "utf8"), psrc = fs.readFileSync(path.join(R, "portfolio.js"), "utf8");
+let red = 0; const ok = (name, c, info) => { console.log((c ? "PASS  " : "FAIL  ") + name + (c || info === undefined ? "" : "  " + (typeof info === "string" ? info : JSON.stringify(info)))); if (!c) red++; };
+const J = JSON.stringify;
+const cutF = (s, n) => { const i = s.indexOf("function " + n + "("); if (i < 0) throw new Error("no " + n); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("no " + n); };
+const pureOf = (s) => s.slice(s.indexOf("/* ── 純邏輯("), s.indexOf("/* ── 純邏輯到此"));
+const node = (tag) => { const n = { tag, className: "", kids: [], text: "", attrs: {}, title: "", classList: { toggle() {}, add() {} },
+  appendChild(c) { n.kids.push(c); return c; }, append(...c) { c.forEach((x) => n.kids.push(x)); }, setAttribute(k, v) { n.attrs[k] = v; },
+  get textContent() { return n.text + n.kids.map((k) => (typeof k === "string" ? k : k.textContent)).join(""); }, set textContent(v) { n.text = v; n.kids = []; } }; return n; };
+const OUTSIDE = ["trReport", "trContracts", "trVenueId", "trVenueKind", "trVenueLabel", "trVenueCcy", "trCcy", "trUnit", "trEquity", "trEl", "trFmt", "trStored", "trBase", "trCtPend", "trCtStored", "trRowTxf",
+  "trRowMoneyStored", "trRowMoney", "trRowTxfNew", "trQuoteMap", "trZoneOf", "trFxView", "trZoneSum", "trPaintSegs", "trTotalText", "trPaperTwOk", "trPlanTotal", "trPlanLine"];
+const V = { credentials: true, pair: true, order: true, account: true };
+function world(source) {
+  const ctx = vm.createContext({ console, JSON, Object, Array, String, Number, Math, Date, isFinite, Set, Map,
+    document: { createElement: node, createDocumentFragment: () => node("#frag") }, t: (k, o) => k + (o ? " " + J(o) : ""), LANG: "zh",
+    SINOPAC_LOCAL_ON: false, CX_VENUES: { binance: { label: "Binance", ccy: "USDT" }, okx: { label: "OKX", ccy: "USD" } }, localStorage: null });
+  const s = source;
+  vm.runInContext(pureOf(s).replace(/^const /gm, "var ").replace(/^let /gm, "var ") + "\n" + (s.match(/^const PAPER = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ")
+    + (s.match(/^const TR_VENUE_CCY_OTHER = [^\n]*\n/m) || [""])[0].replace(/^const /, "var ") + "var TR_TXF = { price: 20000 }; var TR_BAGS = { cloud: { st: { cloud: null } } };\n"
+    + OUTSIDE.map((n) => { try { return cutF(s, n); } catch (_) { return ""; } }).join("\n") + "\nfunction trTwBroker(id) { return id === 'capital' || id === 'president'; }", ctx);
+  return ctx;
+}
+const bag = (report, list, env) => ({ env: env || "local", sent: null, list: list || [], st: { alive: true, report } });
+const L = [{ name: "btc", symbol: "BTCUSDT" }, { name: "txf", symbol: "TXF" }, { name: "tw", symbol: "2330" }, { name: "sol", symbol: "SOLUSDC" }, { name: "us", srcMarket: "us_stock", symbol: "AMZN" }];
+const ST = { btc: { symbol: "BTCUSDT", position: 1 }, txf: { symbol: "TXF", position: 1 }, tw: { symbol: "2330", position: 1 }, sol: { symbol: "SOLUSDC", position: 1 }, us: { symbol: "AMZN", position: 1 } };
+const QC = { btc: "USDT", tw: "TWD", sol: "USDC", us: "USD" };
+const rep = (venues, ex, extra) => Object.assign({ venues: Object.fromEntries(venues.map((v) => [v, V])), config: Object.assign({ amounts: {} }, ex === undefined ? {} : { exchanges: ex }), states: ST, quote_ccy: QC,
+  strategy_kinds: { us: { type: "A", market: "us_stock" } } }, extra || {});
+const C = world(src);
+const run = (T, x) => { C.TR = T; return vm.runInContext(x, C); };
+const AM = { btc: 500, txf: 2, tw: 300000, sol: 100, us: 50 };
+
+/* ── §4.1 會下單的列:四條命中就停 ── */
+{ const go = (venues, ex, extra) => run(bag(rep(venues, ex, extra), L), "trOrderAmounts(" + J(AM) + ")");
+  ok("① 不能自動下單的美股純代號:一家都沒綁也不算", go([], {}).us === 0);
+  ok("② 一家都沒綁 = 只看訊號:①以外全部算", J(go([], {})) === J({ btc: 500, txf: 2, tw: 300000, sol: 100, us: 0 }));
+  ok("③ 有綁、這支沒路由:值是空字串、或 exchanges 裡沒有這個 key,都不算(同 lib aggregate_portfolio 的 not exchanges.get)",
+    go(["binance"], { btc: "", sol: "binance" }).btc === 0 && go(["binance"], { sol: "binance" }).btc === 0 && go(["binance"], { sol: "binance" }).sol === 100);
+  ok("③ 整個沒有 exchanges(舊 runtime):退回 trSavedRoute(只綁一家 = 那一家)", go(["binance"], undefined).btc === 500);
+  const two = go(["binance", "capital"], { btc: "binance", sol: "binance", txf: "capital", tw: "binance" });
+  ok("④ 同時綁 Binance 與群益:台指期路由到群益、加密路由到 Binance,兩邊都算;台股路由到 Binance 不算(不看排第一的那家)",
+    J(two) === J({ btc: 500, txf: 2, tw: 0, sol: 100, us: 0 }), two);
+  ok("④ 只綁群益:加密列不算、台指期算;台股不算", J(go(["capital"], { btc: "capital", txf: "capital", tw: "capital", sol: "capital" })) === J({ btc: 0, txf: 2, tw: 0, sol: 0, us: 0 }));
+  ok("④ 認不得的交易所(自訂,種類 null):電腦版照 trTradesSym 當全部都交易(台股也算;網頁不算,spec §13 登記的差異)",
+    go(["myex"], { btc: "myex", tw: "myex" }).tw === 300000 && go(["myex"], { btc: "myex", tw: "myex" }).btc === 500);
+  ok("④ 模擬帳戶:台指期算;台股看機器回報 can_paper_twstock", go(["paper"], { txf: "paper", tw: "paper" }).txf === 2 && go(["paper"], { txf: "paper", tw: "paper" }).tw === 0
+    && go(["paper"], { txf: "paper", tw: "paper" }, { can_paper_twstock: true }).tw === 300000);
+  // 配置表照存檔後的路由(TR_AS_SAVED):save_routing 說這支存了會到 Binance → 算,即使對帳器現況是空字串
+  const sr = { bound: ["binance"], default: "binance", routes: {} };
+  ok("TR_AS_SAVED:照 save_routing(存檔後的路由)判;對帳器現況照 exchanges",
+    run(bag(rep(["binance"], { btc: "" }, { save_routing: sr }), L), "trAsSaved(() => trOrderAmounts({ btc: 500 })).btc") === 500
+    && run(bag(rep(["binance"], { btc: "" }, { save_routing: sr }), L), "trOrderAmounts({ btc: 500 }).btc") === 0);
+  ok("小標 trNotTradedBy:第 ④ 條不交易時回路由那家;沒綁、沒路由、第 ① 條都不掛",
+    run(bag(rep(["binance", "capital"], { tw: "binance", txf: "capital", btc: "" }), L), "J([trNotTradedBy('tw'), trNotTradedBy('txf'), trNotTradedBy('btc'), trNotTradedBy('us')])".replace("J(", "JSON.stringify(")) === J(["binance", null, null, null])
+    && run(bag(rep([], {}), L), "trNotTradedBy('tw')") === null);
+  ok("沿用金額那一框(trReuseGoes)= 同一個判斷照存檔後的路由", run(bag(rep(["binance"], { tw: "" }), L), "JSON.stringify([trReuseGoes('btc', trReport()), trReuseGoes('tw', trReport())])") === J([true, false])); }
+
+/* ── §4.2 合計、§4.5 倍數:trPlanTotal(部位表底與啟動框同一支)── */
+const plan = (venues, ex, am, extra, fx) => { C.TR_BAGS.cloud.st.cloud = fx ? { fx_rates: fx } : null; const T = bag(rep(venues, ex, extra), L); T.st.report.config.amounts = am;
+  T.st.report.account = { venues: Object.fromEntries(venues.map((v) => [v, { ok: true, equity: 10000, total: 10000, currency: v === "capital" ? "TWD" : "USDT" }])) };
+  return run(T, "(function () { const p = trPlanTotal(trStored()); return { ok: p.ok, segs: p.total.segs, n: p.n, mult: p.mult, x: p.x }; })()"); };
+{ const p = plan(["binance", "capital"], { btc: "binance", sol: "binance", txf: "capital", tw: "binance" }, AM);
+  ok("§4.2 同時綁兩家:段照區序(帳戶那一區在前),只加會下單的列;支數 3(台股、美股不算)",
+    J(p.segs) === J([{ ccy: "USDT", v: 500, approx: false }, { ccy: "USDC", v: 100, approx: false }, { ccy: "TWD", v: 8000000, approx: true }]) && p.n === 3 && p.ok, p);
+  const q = plan([], {}, { tw: 300000, txf: 2 });
+  ok("§7-2 同幣不查匯率:台股＋台指期、匯率 null → 一段 ≈ 8,300,000 TWD", J(q.segs) === J([{ ccy: "TWD", v: 8300000, approx: true }]) && q.ok, q);
+  const z = plan(["binance"], { btc: "binance", tw: "binance" }, { tw: 300000, btc: 0 });
+  ok("§4.2 每一支的路由都不交易它:沒有段、支數 0", J(z.segs) === "[]" && z.n === 0, z); }
+{ // §7-1 倍數五態(數字不變,只加「淨值 —」那一態)
+  const st = (venues, am, extra, fx, eqOk) => { C.TR_BAGS.cloud.st.cloud = fx ? { fx_rates: fx } : null; const T = bag(rep(venues, Object.fromEntries(Object.keys(am).map((n) => [n, venues[0] || ""])), extra), L);
+    T.st.report.config.amounts = am; T.st.report.account = { venues: Object.fromEntries(venues.map((v) => [v, eqOk === false ? { ok: false } : { ok: true, equity: 10000, total: 10000, currency: "USDT" }])) };
+    return run(T, "(function () { const z = trZoneSum(trStored(), trEquity(), trRowMoneyStored); return [z.multText, z.mult]; })()"); };
+  ok("沒綁帳戶 = 空", st([], { btc: 500 })[0] === "");
+  ok("帳戶不交易這些列 = 空(Binance、只有台股)", st(["binance"], { tw: 300000 })[0] === "");
+  ok("綁了、淨值沒讀到 = 「淨值 —」", st(["binance"], { btc: 500 }, null, null, false)[0] === "tr.equityMultNa");
+  ok("模擬帳戶有台股列、沒有台幣匯率 = 「淨值 —」(分子要換匯);有匯率照出數字",
+    st(["paper"], { tw: 300000 }, { can_paper_twstock: true })[0] === "tr.equityMultNa" && /^tr\.equityMult /.test(st(["paper"], { tw: 320000 }, { can_paper_twstock: true }, { USDT: 1, TWD: 32 })[0]));
+  ok("模擬帳戶口數列、有報價沒有匯率 = 「淨值 —」;純加密沒有匯率照 1:1 出數字(0.05×)",
+    st(["paper"], { txf: 1 })[0] === "tr.equityMultNa" && st(["paper"], { btc: 500 })[0] === 'tr.equityMult {"x":"0.05"}');
+  C.TR_TXF.price = null;
+  ok("模擬帳戶口數列缺報價(不是缺匯率):不寫「淨值 —」(合計整段不畫,倍數跟著不畫)", st(["paper"], { txf: 1 })[0] === "");
+  C.TR_TXF.price = 20000; }
+{ // §8 倍數的數字不變:新舊 trEquityMult 跑同一組輸入逐值相同(舊 = int/023 基底 4d8bbac4)
+  let old = null;
+  try { old = execFileSync("git", ["-C", path.join(__dirname, ".."), "show", "4d8bbac4:shell/renderer/trade.js"], { encoding: "utf8", maxBuffer: 64 << 20 }); } catch (_) { old = null; }
+  if (!old) ok("PIN 倍數:讀得到基底 4d8bbac4 的 trade.js(git show)", false);
+  else {
+    const O = world(old), zone = (n) => ({ a: "lots", b: "USDT", c: "TWD", d: "USDC", u: "?" })[n], ref = (n, v) => (n === "a" ? (v ? v * 4000 : 0) : v), noq = (n, v) => (n === "a" ? (v ? null : 0) : v);
+    const FX = [null, { USDT: 1, USD: 1, TWD: 32, USDC: 0.999 }, { USDT: 1 }, { TWD: 31.5 }];
+    const AMS = [{ a: 2 }, { b: 500 }, { c: 320000 }, { a: 2, b: 500, c: 320000, d: 100, u: 70 }, { a: 0, b: 0 }, { d: 300, u: 10 }, { c: 0, a: 1 }];
+    const VEN = [[null, null], ["binance", "USDT"], ["okx", "USD"], ["capital", "TWD"], ["capital", "USDT"], ["paper", "USDT"], ["binance", "TWD"], ["myex", "USDT"]];
+    let n = 0, diff = [];
+    AMS.forEach((am) => FX.forEach((fx) => VEN.forEach(([v, a]) => [true, false].forEach((ptw) => [ref, noq].forEach((m) => [10000, null, 0].forEach((eq) => {
+      O.Z = zone; O.M = m; C.Z = zone; C.M = m; n++;
+      const args = J(am) + ", Z, M, " + J(v) + ", " + J(a) + ", " + J(eq) + ", " + J(fx) + ", " + J(ptw);
+      const x = vm.runInContext("trEquityMult(" + args + ")", O), y = vm.runInContext("trEquityMult(" + args + ", {})", C);
+      if (x !== y) diff.push([am, fx, v, a, ptw, eq, x, y]); }))))));
+    ok("PIN 倍數:" + n + " 組輸入新舊 trEquityMult 逐值相同(只多一個 out 旗標)", diff.length === 0, diff.slice(0, 3));
+    // 舊 trPlanTotal 的倍數字串(x)= 新的(合計改形狀,倍數不動)
+    const pick = (ctx, venues, am) => { ctx.TR_BAGS.cloud.st.cloud = { fx_rates: { USDT: 1, TWD: 32 } }; const T = bag(rep(venues, Object.fromEntries(Object.keys(am).map((k) => [k, venues[0]]))), L); T.st.report.config.amounts = am;
+      T.st.report.account = { venues: Object.fromEntries(venues.map((v) => [v, { ok: true, equity: 10000, total: 10000, currency: v === "capital" ? "TWD" : "USDT" }])) }; ctx.TR = T;
+      return vm.runInContext("(function () { const p = trPlanTotal(trStored()); return [p.x, p.mult, p.eq]; })()", ctx); };
+    const cases = [[["binance"], { btc: 500, sol: 100, tw: 300000 }], [["capital"], { txf: 2, btc: 500 }], [["paper"], { txf: 1, btc: 500 }], [["okx"], { btc: 900 }]];
+    ok("PIN 部位表底的倍數(trPlanTotal 的 x、字串、分母)新舊相同", cases.every(([v, am]) => J(pick(O, v, am)) === J(pick(C, v, am))), cases.map(([v, am]) => [pick(O, v, am), pick(C, v, am)])); } }
+
+/* ── §4.6 啟動框計畫句 ── */
+{ const lines = (venues, ex, am) => { const T = bag(rep(venues, ex), L); T.st.report.config.amounts = am; C.TR = T;
+    return vm.runInContext("trPlanLine(trStored())", C).map((x) => (typeof x === "string" ? x : x.textContent + "|" + (x.className || x.tag))); };
+  { const one = lines([], {}, { btc: 500 });
+    ok("一種幣:一行,合計夾在句中(.plan-tot「500 USDT」)", one.length === 1 && /^tr\.startPlanOne .*500 USDT/.test(one[0]), one); }
+  const two = lines([], {}, { btc: 500, tw: 300000 });
+  ok("兩種幣:兩行——第一行只講支數(tr.startPlanN)、第二行「合計」＋並列(.plan-amt)", two.length === 2 && two[0] === 'tr.startPlanN {"n":"2"}' && two[1] === "tr.total500USDT+300,000TWD|plan-amt", two);
+  C.TR_TXF.price = null;
+  const miss = lines([], {}, { btc: 500, txf: 2 });
+  ok("缺報價:只留第一行(不寫「合計 —」)", J(miss) === J(['tr.startPlanN {"n":"2"}']), miss);
+  C.TR_TXF.price = 20000;
+  ok("支數 0(會下單的列都沒有金額):不出", J(lines(["capital"], { btc: "capital" }, { btc: 500 })) === "[]");
+  C.TR = bag(rep([], {}), L);
+  const cls = (am) => J(vm.runInContext("(function () { TR.st.report.config.amounts = " + J(am) + "; const f = trPlanLine(trStored())[0]; return f.kids.map((k) => k.className || ''); })()", C));
+  ok("一段時 ≈ 才補 .approx(口數列有,純金額沒有)", /plan-tot approx/.test(cls({ txf: 2 })) && /"plan-tot"/.test(cls({ btc: 500 })), [cls({ txf: 2 }), cls({ btc: 500 })]); }
+ok("三處同一個來源:部位表底與啟動框都走 trPlanTotal(stored);配置表底走 trZoneSum 的同一支 trZoneTotals",
+  /const pt = fundedN \? trPlanTotal\(stored\) : null;/.test(src) && /function trPlanLine\(stored\) \{\n  const p = trPlanTotal\(stored\);/.test(src) && /total: go \? trZoneTotals\(go, trZoneOf, mf, sort\)\.total : zt\.total/.test(src));
+ok("§7-6 換合約待對上:trPlanTotal 照送出的那一份算(check_shell_portfolio.js P1-2 實跑)", /if \(trCtPend\(\)\) stored = trBase\(\) \|\| stored;\n  const am = stored \|\| \{\}, go = trOrderAmounts\(am\)/.test(src));
+ok("部位表底兩處「·」拿掉:左半兩欄各自一個 .f、右半合計與倍數之間沒有「·」", !/join\(" · "\)/.test(cutF(src, "poSigTable")) && !/trEl\("span", "", "·"\), trMultEl/.test(src));
+
+/* ── §5.4 優化表底:加回投入資金的幣、同幣不查匯率 ── */
+{ const P = vm.createContext({ JSON, Math, Object, Array, TR_TXF_CCY: "TWD", trTxfPrice: () => 20000, trTxfRefMoney: (sp, l, px) => (l > 0 ? l * sp.cv * px : 0), FX: null,
+    trFxView: () => ({ fx: P.FX }), trFxRate: (fx, c) => (c === "USD" ? 1 : fx && fx[c] > 0 ? fx[c] : null) });
+  vm.runInContext(cutF(psrc, "mpsConv") + "\n" + cutF(psrc, "mpsFootTotal"), P);
+  const d = (ccy, rows) => ({ ccy, rows }), TXF = { cv: 200 };
+  const foot = (dd, pay, multi) => vm.runInContext("mpsFootTotal(" + J(dd) + ", " + J(pay) + ", " + J(multi) + ")", P);
+  ok("§7-2 台股＋台指期、投入資金 TWD、匯率 null:表底算得出來(300,000 + 2 口 × 200 × 20,000 = ≈ 8,300,000)",
+    J(foot(d("TWD", [{ name: "tw", unit: "TWD" }, { name: "txf", spec: TXF }]), { tw: 300000, txf: 2 }, false)) === J({ v: 8300000, approx: true }));
+  { const dd = d("USDT", [{ name: "btc", unit: "USDT" }, { name: "tw", unit: "TWD" }]), pay = { btc: 500, tw: 320000 }, noFx = foot(dd, pay, true);
+    P.FX = { USDT: 1, TWD: 32 };
+    ok("§5.4 兩區以上換回投入資金的幣、帶 ≈(500 + 320,000 ÷ 32 = 10,500);缺匯率 = null(畫「—」)", noFx === null && J(foot(dd, pay, true)) === J({ v: 10500, approx: true }), noFx); }
+  P.FX = null;
+  ok("§5.4 只有一區、同幣:不帶 ≈", J(foot(d("USDT", [{ name: "btc", unit: "USDT" }]), { btc: 500 }, false)) === J({ v: 500, approx: false })); }
+
+console.log(red ? "\n" + red + " 紅" : "\nALL PASS");
+process.exit(red ? 1 : 0);

@@ -998,43 +998,41 @@ function trFxRate(fx, ccy) {
   const r = fx && typeof fx === "object" && Object.prototype.hasOwnProperty.call(fx, ccy) ? fx[ccy] : null;
   return typeof r === "number" && isFinite(r) && r > 0 ? r : null;
 }
-/* 每區小計與表底合計(§9.4、§9.7)。amounts {策略: 金額或口數};zoneOf(name) → 區;
-   money(name, v) → 錢(口數列換名目 TWD,沒報價 = null);fx / base = 匯率表與顯示幣別。回:
-   - zones {區: { rows, sum, money }}:sum = 原單位加總(錢區的小計),money = 換成錢(口數區是名目 TWD;換不了 null)
-   - total { v, ccy, approx, parts, skipped }:只有一區 = 那一區的錢(口數區是 ≈ 名目 TWD,未定區沒有幣別);兩區以上 = 換成顯示幣別的 ≈,
-     未定區不算(skipped 列名),缺匯率或缺報價 v = null */
-function trZoneTotals(amounts, zoneOf, money, fx, base) {
-  const zones = {}, order = [];
-  Object.keys(amounts || {}).forEach((n) => {
-    const a = Number(amounts[n]) || 0, z = zoneOf(n);
-    if (!Object.prototype.hasOwnProperty.call(zones, z)) { zones[z] = { rows: 0, sum: 0, money: 0 }; order.push(z); }
+/* 每區小計與表底合計(§9.4;金額的幣別 spec §4.2,同網頁 pfTotal)。amounts {策略: 金額或口數};zoneOf(name) → 區;
+   money(name, v) → 錢(口數列換名目 TWD,沒報價 = null);sort(區清單) → 區的順序(trZoneOrder;沒給照出現的順序)。回:
+   - zones {區: { rows, sum, money }}:sum = 原單位加總(錢區的小計,含 0 元的列),money = 換成錢(口數區是名目 TWD;換不了 null)
+   - total { segs: [{ ccy, v, approx }], missing }:要下單的錢一種幣一段、不讀匯率。台股與口數區併成一段 TWD(含口數就 ≈);
+     只加 > 0 的列,加起來 0 的區不成段;幣別未定不成段(表上只有它時是一段沒有幣別的數);任一列缺台指期報價 missing = 整個合計算不出來 */
+function trZoneTotals(amounts, zoneOf, money, sort) {
+  const zones = {}, seen = [], am = amounts || {};
+  Object.keys(am).forEach((n) => {
+    const a = Number(am[n]) || 0, z = zoneOf(n);
+    if (!Object.prototype.hasOwnProperty.call(zones, z)) { zones[z] = { rows: 0, sum: 0, money: 0 }; seen.push(z); }
     const Z = zones[z], m = money ? money(n, a) : a;
     Z.rows++; Z.sum += a; Z.money = Z.money == null || m == null ? null : Z.money + m;
   });
-  const ccyOf = (z) => (z === TR_ZONE_LOTS ? TR_TXF_CCY : z === TR_ZONE_UNKNOWN ? null : z);
-  const total = { v: null, ccy: null, approx: false, parts: [], skipped: [] };
-  if (order.length <= 1) {
-    const z = order[0];
-    total.v = z == null ? 0 : zones[z].money; total.ccy = z == null ? null : ccyOf(z); total.approx = z === TR_ZONE_LOTS;
-  } else {
-    const b = base && trFxRate(fx, base) ? base : "USD", rb = trFxRate(fx, b);
+  const order = sort ? sort(seen) : seen, bare = order.length === 1 && order[0] === TR_ZONE_UNKNOWN, total = { segs: [], missing: false };
+  order.forEach((z) => {
+    if (z === TR_ZONE_UNKNOWN && !bare) return;
     let v = 0;
-    order.forEach((z) => {
-      if (z === TR_ZONE_UNKNOWN) { Object.keys(amounts).forEach((n) => { if (zoneOf(n) === z && Number(amounts[n]) > 0) total.skipped.push(n); }); return; }
-      const m = zones[z].money, r = trFxRate(fx, ccyOf(z));
-      total.parts.push({ zone: z, ccy: ccyOf(z), v: m });
-      v = v == null || m == null || r == null ? null : v + (m / r) * rb;
+    Object.keys(am).forEach((n) => {
+      const a = Number(am[n]) || 0; if (!(a > 0) || zoneOf(n) !== z) return;
+      const m = money ? money(n, a) : a;
+      if (m == null) total.missing = true; else v += m;
     });
-    total.v = v == null ? null : Math.round(v); total.ccy = b; total.approx = true;
-  }
+    if (!(v > 0)) return;
+    const ccy = z === TR_ZONE_LOTS ? TR_TXF_CCY : z === TR_ZONE_UNKNOWN ? null : z, lots = z === TR_ZONE_LOTS, sg = ccy === null ? null : total.segs.find((x) => x.ccy === ccy);
+    if (sg) { sg.v += v; sg.approx = sg.approx || lots; } else total.segs.push({ ccy, v, approx: lots });
+  });
   return { zones, order, total };
 }
 /* 淨值倍數(表底合計後面那一個):綁定的交易所會下單的列全部換成帳戶幣加總 ÷ 淨值。
    台灣期貨券商 = 口數列的名目 TWD ÷ TWD 淨值(缺報價 = null)。其他(加密所、模擬、認不得的交易所)= 台股與口數列以外的每一列,
    含幣別未定的(多算比漏算安全);換帳戶幣用平台匯率,缺任一邊匯率或幣別未定就當 1:1——穩定幣之間這就是實際值,丟掉那一列才會把倍數講小。
    模擬交易會下台股時(paperTw = 機器回報 can_paper_twstock)台股列也算:台幣換帳戶幣,缺匯率 = null。
-   沒綁、帳戶幣未知、加密帳戶讀成 TWD、沒有淨值、一列都沒算進去 = null(不寫 0.00×) */
-function trEquityMult(amounts, zoneOf, money, venueId, acct, equity, fx, paperTw) {
+   沒綁、帳戶幣未知、加密帳戶讀成 TWD、沒有淨值、一列都沒算進去 = null(不寫 0.00×)。
+   out(選填):分子要換匯而匯率缺時設 out.fxMiss = true(模擬帳戶的台股列、有報價的口數列;部位表底寫「淨值 —」,spec display-ccy §4.5) */
+function trEquityMult(amounts, zoneOf, money, venueId, acct, equity, fx, paperTw, out) {
   if (!venueId || !acct || !(typeof equity === "number" && isFinite(equity) && equity > 0)) return null;
   const tw = trTwBroker(venueId);
   if (tw !== (acct === TR_TXF_CCY)) return null;
@@ -1048,9 +1046,9 @@ function trEquityMult(amounts, zoneOf, money, venueId, acct, equity, fx, paperTw
       if (m == null) return null;
       v += m; any = true;
     } else {
-      if (z === TR_TXF_CCY && venueId === "paper" && paperTw) { if (!a) continue; const rT = trFxRate(fx, TR_TXF_CCY); if (!rA || !rT) return null; v += (a * rA) / rT; any = true; continue; }
+      if (z === TR_TXF_CCY && venueId === "paper" && paperTw) { if (!a) continue; const rT = trFxRate(fx, TR_TXF_CCY); if (!rA || !rT) { if (out) out.fxMiss = true; return null; } v += (a * rA) / rT; any = true; continue; }
       // 模擬交易以口數成交台指期、保證金對淨值檢查:口數列的名目(TWD)也算進倍數(Windows e2e 10-14);缺報價或匯率 = 不知道
-      if (z === TR_ZONE_LOTS && venueId === "paper") { const m = money ? money(n, a) : null; if (!a) continue; const rT = trFxRate(fx, TR_TXF_CCY); if (m == null || !rA || !rT) return null; v += (m * rA) / rT; any = true; continue; }
+      if (z === TR_ZONE_LOTS && venueId === "paper") { const m = money ? money(n, a) : null; if (!a) continue; const rT = trFxRate(fx, TR_TXF_CCY); if (m == null || !rA || !rT) { if (out && m != null) out.fxMiss = true; return null; } v += (m * rA) / rT; any = true; continue; }
       if (z === TR_ZONE_LOTS || z === TR_TXF_CCY) continue;
       const rZ = z === TR_ZONE_UNKNOWN ? null : trFxRate(fx, z);
       v += rA && rZ ? (a * rA) / rZ : a; any = true;
@@ -1741,18 +1739,48 @@ function trCfWillOrder(n, s, contracts) {
   if (!syms) return !trUsNoAuto(r, null, [n]);
   return syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
 }
-/* 沿用金額那一框(trReuseTotals)算進合計與清單的列:照存檔後的路由,這家下得了才算(同網頁 pfOrderAmounts 單帳戶那一支、pfFlowPlan)。
-   外匯與不能自動下單的美股不算;一家都沒綁算(只看訊號);存檔後沒路由不算;路由那家交易它任一標的才算,標的判不出也算 */
-function trReuseGoes(n, r) {
-  if (trFxOnly(r, n)) return false;
+/* ── 會下單的列(spec display-ccy-consistency §4.1;同網頁 pfOrderAmounts 單帳戶那一支)──
+   合計與啟動框的支數只算會下單的列,每支照它自己的路由判、不看排第一的那家。順序寫死,命中就停:
+   ① 外匯與不能自動下單的美股不算 ② 一家都沒綁 = 只看訊號,算 ③ 有綁、這支沒路由不算 ④ 路由那家交易它任一標的就算,標的判不出也算。
+   路由:TR_AS_SAVED(配置表、會先存金額的啟動框)照存檔後的 trSavedRoute;否則照對帳器讀 config.exchanges[n],
+   沒有這個 key 或值是空字串都算沒路由(lib/portfolio:exchanges.get(name) 空就不交易),整個沒有 exchanges(舊 runtime)才退回 trSavedRoute */
+function trNoAutoRow(n, r) {
+  if (trFxOnly(r, n)) return true;
   const st = ((r && r.states) || {})[n] || {}, x = TR.list.find((y) => y.name === n) || {}, tc = trTypeC(st, n);
-  if (tc || x.portfolio === true ? trUsNoAuto(r, null, [n]) && (!tc || tc.keys.every((k) => trUsNoAuto(r, k, [n]))) : trUsNoAuto(r, st.symbol || x.symbol || null, [n])) return false;
-  const sr = trSaveRouting(r);
-  if (!(sr ? sr.bound.length : trVenueIds(r).length)) return true;
-  const v = trSavedRoute(n, r); if (!v) return false;
-  const syms = trCfSymsOf(n, st, trContracts()), vk = trVenueKind(v);
+  return tc || x.portfolio === true ? trUsNoAuto(r, null, [n]) && (!tc || tc.keys.every((k) => trUsNoAuto(r, k, [n]))) : trUsNoAuto(r, st.symbol || x.symbol || null, [n]);
+}
+function trNoneBound(r) { const sr = TR_AS_SAVED ? trSaveRouting(r) : null; return (sr ? sr.bound.length : trVenueIds(r).length) === 0; }
+function trRouteOf(n, r) {
+  const ex = r && r.config && r.config.exchanges;
+  if (TR_AS_SAVED || !ex || typeof ex !== "object") return trSavedRoute(n, r);
+  return Object.prototype.hasOwnProperty.call(ex, n) && typeof ex[n] === "string" ? ex[n] : "";
+}
+// 路由那家(venueId)交不交易這支的任一標的;標的判不出算交易
+function trTradesRow(n, r, venueId) {
+  const syms = trCfSymsOf(n, ((r && r.states) || {})[n] || {}, trContracts()), vk = trVenueKind(venueId);
   return !syms || syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
 }
+function trWillOrder(n, r) {
+  if (trNoAutoRow(n, r)) return false;
+  if (trNoneBound(r)) return true;
+  const v = trRouteOf(n, r);
+  return !!v && trTradesRow(n, r, v);
+}
+// 回 amounts 同 key,不會下單的列歸 0
+function trOrderAmounts(amounts) {
+  const r = trReport() || {}, out = {};
+  Object.keys(amounts || {}).forEach((n) => { const a = Number(amounts[n]) || 0; out[n] = a > 0 && trWillOrder(n, r) ? a : 0; });
+  return out;
+}
+/* 配置表的「不能自動下單」小標(§4.4):第 ④ 條判成不交易時回路由那家的 id。沒綁、第 ① 條(另有自己的小標)、沒路由(啟動鈕已講要先存一次)都不掛 */
+function trNotTradedBy(n) {
+  const r = trReport() || {};
+  if (trNoAutoRow(n, r) || trNoneBound(r)) return null;
+  const v = trRouteOf(n, r);
+  return v && !trTradesRow(n, r, v) ? v : null;
+}
+// 沿用金額那一框(trReuseTotals)算進合計與清單的列:照存檔後的路由(同網頁 pfFlowPlan)
+function trReuseGoes(n, r) { return trAsSaved(() => trWillOrder(n, r)); }
 // 這台主機會回報所有回測過的策略的預覽嗎(runtime 1.1.134 起帶 backtest_previews):沒有 = 舊主機,草稿永遠等不到,不等
 function trPvHost(r) { return !!r && !!r.backtest_previews && typeof r.backtest_previews === "object" && !Array.isArray(r.backtest_previews); }
 /* 一支策略的預覽 → 狀態形狀(trClientTargets 吃的那種)+ 換算股數用的收盤價。舊主機只有 r.previews(投資組合、已存、最新那根) */
@@ -3660,7 +3688,7 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
   const pre = pre0 || (preCatch ? "catch" : "wait");
   const stranded = trWaitStranded(r);
   // 照什麼、多少錢下單(設計 A6):跟自動下單 › 部位表底合計同一個格式(trPlanTotal),讀已存配置
-  const pl = trPlanLine(trStored()), plan = pl ? [pl] : [], dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
+  const plan = trPlanLine(trStored()), dc = trDeferredCloseLine(r), dcl = dc ? [dc] : [];
   // 原地重畫(單變了、讀到帳、等訊號逾時、重新整理)不算取消:不讓 cfSupersede 叫舊框的 onCancel
   const redraw = () => { if ((changed || refresh) && delCtx && delCtx.startBox) delCtx.acted = true; };
   const onCancel = () => { if (typeof spStartClosed === "function") spStartClosed(); };
@@ -3754,7 +3782,11 @@ function trAskSaveStart(opener, st) {
     // 每支都寫「名稱 金額 幣別」,最多三支,其餘「 和另外 N 支」(前面空一格,同網頁)
     lines.push(trEl("span", "cf-reuse-l", rt.rows.slice(0, 3).map((x) => trDisplay(x.n) + " " + trFmt(x.v) + (x.unit ? " " + x.unit : "")).join(LANG === "zh" ? "、" : ", ")
       + (rt.rows.length > 3 ? " " + t("tr.rejMore", { n: rt.rows.length - 3 }).trim() : "")));
-  } else { const pl = trPlanLine(stored); if (pl) lines.push(pl); }
+  } else {
+    // 金額剛存好、回報還沒帶回新路由(trRerouted 而且還有沒路由的列):照現況讀會算成 0 支、整句不見,照存檔後的路由畫(同網頁 pfFlowPlanPara)
+    const asSaved = trRerouted(S) && trUnrouted(r).length > 0;
+    lines.push(...(asSaved ? trAsSaved(() => trPlanLine(stored)) : trPlanLine(stored)));
+  }
   const dc = trDeferredCloseLine(r); if (dc) lines.push(dc);
   lines.push(t("tr.reuse.waitOnly"));
   const paper = trIsPaper(), real = envMoney(TR.st) === "real";
@@ -4080,7 +4112,7 @@ function poPaintCfg() {
   const now = Date.now(), stamps = (Array.isArray(r.order_errors) ? r.order_errors : []).map((e) => e && typeof e === "object" ? trErrStamp(e.last_at || e.ts, now) : null);
   const data = [TR.env, TR.listLoaded, names, TR.list, stored, states, trEquity(), trUnit(), TR.save, TR.saveErr, r.last_reconcile, r.account, r.self_ledger, r.order_errors, stamps, trExecState(TR.st), envHeadState(TR.st, now), !!TR.sent, !!TR.notApplied, !!(TR.st && TR.st.alive),
     TR.picked ? [...TR.picked].sort() : null, trCfgUnread(r), trTxfPrice(),   // 報價回來了:口數列的名目、合計、倍數要換上
-    r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率／顯示幣別換了,多區合計要換上
+    r.quote_ccy, r.signals_frozen, trFxView(),   // 分區與「還沒有訊號」;匯率換了,倍數與可用額度要換上
     trContracts(), TR.ct, r.can_switch_contract, (r.last_reconcile || {}).rollovers, r.scheduled, Object.keys(TR.flash || {}), trLoadingText(), trVenueId(), r.config, TR_TWN.v];   // TR_TWN.v:台股名字表拿到了   // 合約下拉、換倉中、呼吸點;綁哪家與已存金額(「去啟動」那一列)
   if (!trShould("cfg", box, data)) return;
   const refocus = trPosFocusOf(box);
@@ -4229,7 +4261,7 @@ function trUnknownWhy(ns, states) { return t(trUnknownWhyKey(ns, states)); }
 function trZoneLabel(z) { return z === TR_ZONE_LOTS ? t("tr.grpLots") : z === TR_ZONE_UNKNOWN ? t("tr.grpUnknown") : z; }
 // 整表只有一區時寫在欄頭的單位:口數區寫「口」,未定區不寫
 function trZoneUnit(z) { return z === TR_ZONE_LOTS ? t("tr.lotsUnit") : z === TR_ZONE_UNKNOWN ? null : z; }
-/* 匯率與顯示幣別是 api 的信封欄位(不依交易所):兩個視角都讀雲端那一份。沒登入 / 還沒讀到 = 沒有匯率,多區合計畫「—」 */
+/* 匯率與顯示幣別是 api 的信封欄位(不依交易所):兩個視角都讀雲端那一份。沒登入 / 還沒讀到 = 沒有匯率(合計不讀匯率,倍數與換算才要) */
 function trFxView() {
   const c = typeof TR_BAGS !== "undefined" && TR_BAGS.cloud.st ? TR_BAGS.cloud.st.cloud : null;
   const fx = c && c.fx_rates && typeof c.fx_rates === "object" ? c.fx_rates : null, base = c && typeof c.currency === "string" && c.currency ? c.currency.toUpperCase() : "USD";
@@ -4251,17 +4283,32 @@ function trFxView() {
   }
   return { fx: null, base };
 }
-// 金額表與確認框共用的分區合計與淨值倍數(分母是畫面上那一份淨值);acctZone 只給區的排序用
-function trZoneSum(amounts, eq, money, base) {
-  const fv = trFxView(), vid = trVenueId(), acct = trUnit(), mf = money || trRowMoney;
-  const mult = trEquityMult(amounts, trZoneOf, mf, vid, acct, eq, fv.fx, trPaperTwOk());
-  // 倍數那一段的字:綁了交易所但淨值還沒讀到寫「淨值 —」(不寫 0.00×);沒綁、或這個帳戶不交易這些列,整段不出
-  const multText = mult != null ? t("tr.equityMult", { x: trMultFmt(mult) }) : vid && !(typeof eq === "number" && isFinite(eq) && eq > 0) ? t("tr.equityMultNa") : "";
-  return { ...trZoneTotals(amounts, trZoneOf, mf, fv.fx, base || fv.base), mult, multText,
+/* 金額表、部位表底與啟動框共用的分區合計與淨值倍數(分母是畫面上那一份淨值);acctZone 只給區的排序用。
+   go(選填)= trOrderAmounts 的結果:合計的段只加會下單的列;小計(zones)與淨值倍數照舊吃 amounts 全部列 */
+function trZoneSum(amounts, eq, money, go) {
+  const fv = trFxView(), vid = trVenueId(), acct = trUnit(), mf = money || trRowMoney, mo = {};
+  const mult = trEquityMult(amounts, trZoneOf, mf, vid, acct, eq, fv.fx, trPaperTwOk(), mo);
+  /* 倍數那一段的字:綁了交易所但淨值還沒讀到、或分子要換匯而匯率缺,寫「淨值 —」(不寫 0.00×);
+     沒綁、或這個帳戶不交易這些列,整段不出 */
+  const multText = mult != null ? t("tr.equityMult", { x: trMultFmt(mult) }) : vid && (!(typeof eq === "number" && isFinite(eq) && eq > 0) || mo.fxMiss) ? t("tr.equityMultNa") : "";
+  const sort = (ks) => trZoneOrder(ks, vid, trMultZone(vid, acct, ks)), zt = trZoneTotals(amounts, trZoneOf, mf, sort);
+  return { zones: zt.zones, order: zt.order, total: go ? trZoneTotals(go, trZoneOf, mf, sort).total : zt.total, mult, multText,
     acctZone: trMultZone(vid, acct, Object.keys(amounts).map(trZoneOf)) };
 }
-// 合計那個數:換算出來的(≈)取整、不帶小數;null = 「—」。逐幣別的 tooltip 退場(同網頁 63b7b5fe)
-function trTotalText(tt) { return tt.v == null ? "—" : tt.approx ? "≈ " + trFmt(Math.round(tt.v)) : trFmt(tt.v); }
+/* 合計的數字(§4.3,同網頁 pfPaintSegs):段與段之間一個「+」(屬於後一段、跟著它折行),一段(≈、數字、代碼)不斷行;約數取整到元。
+   算不出來「—」,一段都沒有「0」(不帶代碼)。回裝段的那一格 */
+function trPaintSegs(node, tt) {
+  const tot = trEl("span", "tot");
+  if (tt.missing || !tt.segs.length) tot.appendChild(trEl("span", "n", tt.missing ? "—" : "0"));
+  else tt.segs.forEach((x, i) => {
+    const sg = trEl("span", "sg"), n = trEl("span", "n", (x.approx ? "≈ " : "") + trFmt(x.approx ? Math.round(x.v) : x.v));
+    if (i) sg.appendChild(trEl("span", "pl", "+"));
+    if (x.ccy) n.appendChild(trEl("span", "ccy", x.ccy));
+    sg.appendChild(n); tot.appendChild(sg);
+  });
+  node.appendChild(tot);
+  return tot;
+}
 // 這一列的錢:口數列換成參考金額(沒有報價 = null),其他照原值
 function trRowMoney(n, v) { const sp = trRowTxfNew(n); return sp ? trTxfRefMoney(sp, v, trTxfPrice()) : v; }
 function trRowMoneyStored(n, v) { const sp = trRowTxf(n); return sp ? trTxfRefMoney(sp, v, trTxfPrice()) : v; }
@@ -4419,21 +4466,19 @@ function trAmountTable(names, stored, states) {
     // 淨值快照:確認框用這裡顯示的那一個(不再自己讀一次),同一組金額兩處的倍數才會一樣(0.0.3 實機 989.95x / 988.37x)
     const eq = trEquity();
     const am = cloud ? trSendAmounts("cloud", names, stored, TR.edits, trListNames()) : trCurrentAmounts(names, stored, TR.edits);
-    const zt = trZoneSum(am, eq);
+    // 合計只加會下單的列(spec display-ccy §4.4):打字時從輸入事件進來、不在 trAmountTable 的包裝裡,自己照存檔後的路由算
+    const zt = trZoneSum(am, eq, null, trAsSaved(() => trOrderAmounts(am)));
     // 區標題(§9.4):小計只在錢的區有兩列以上時出(一列就等於那一列);口數區不加口數、未定區沒有幣別,都不出
     // 模擬帳戶台股的可用額度(spec paper-tw-cash-short §2):多區時在 TWD 區標題列,只有 TWD 一區時在合計列
     const pc = trPaperCapOf(am);
     Object.keys(grpCells).forEach((z) => { const g = grpCells[z], Z = zt.zones[z];
       g.sub.textContent = Z && Z.rows >= 2 && z !== TR_ZONE_LOTS && z !== TR_ZONE_UNKNOWN ? trFmt(Z.sum) : "";
       if (g.avail) g.avail.set(pc); });
-    /* 表底合計:只有一區 = 那一區的數(口數區是 ≈ 名目 TWD)+ 單位;兩區以上 = 換算成顯示幣別的 ≈ 整數。淨值倍數只有一個,接在合計後面。
-       全是口數列也出(推翻 desktop-10-08 #4:名目 ≈ TWD 是期貨帳戶唯一看得到淨值倍數的地方,units spec §5 電腦版 #4) */
-    total.textContent = "";
+    /* 表底合計:各幣並列、單位一律帶(口數區是 ≈ 名目 TWD,跟台股併成一段);全是口數列也出(units spec §5 電腦版 #4) */
+    total.textContent = ""; total.classList.toggle("par", zt.total.segs.length > 1);
     if (!Object.keys(grpCells).length && zt.order.length === 1 && zt.order[0] === TR_TXF_CCY && pc) { const av = trPaperAvailEl(); av.set(pc); total.appendChild(av.el); }
-    total.appendChild(trEl("span", "", t("tr.total")));
-    const tn = trEl("span", "n", trTotalText(zt.total));   // 逐幣別的 title 拿掉(同網頁 63b7b5fe)
-    if (zt.total.v != null && zt.total.ccy) tn.appendChild(trEl("span", "ccy", zt.total.ccy));
-    total.appendChild(tn);
+    total.appendChild(trEl("span", "lbl", t("tr.total")));
+    trPaintSegs(total, zt.total);
     // 淨值倍數搬到自動下單 › 部位的合計列(設計 autotrade-bridge A7:跟著帳上走)
     /* 配置頁的槓桿提醒(leverage-hint SPEC §3.4):合計列正下方靠右一句,倍數照正在改的金額算、打字時跟著重畫。
        跟有沒有失敗無關,不影響儲存鈕 */
@@ -4547,16 +4592,19 @@ function trAmountTable(names, stored, states) {
       const usLock = !(stored[n] > 0) && trUsSaveRefused(trReport(), n);
       const usNo = usLock || (isC ? trUsNoAuto(trReport(), null, [n]) && (!(tc || draftTc) || (tc || draftTc).keys.every((k) => trUsNoAuto(trReport(), k, [n])))
         : !txf && trUsNoAuto(trReport(), sym || null, [n]));
-      // 「不能自動下單」掛原因句,同策略頁頭那個狀態詞(portfolio.js;spec p3-0160-decisions R3-1、P2 (2))
-      const fx = trFxOnly(trReport(), n), why = fx ? "sp.fxWhy" : "sp.usWhy";
-      const noAutoTag = () => { const w = trEl("span", "mkt-tag no-auto has-tip", t(fx ? "tr.mkt.btOnly" : "tr.mkt.noAuto")), d = trEl("span", "sr-only", t(why));
-        d.id = "tr-tip-" + (++trTipSeq); w.tabIndex = 0; w.title = t(why); w.setAttribute("aria-describedby", d.id); first.append(w, d); };
+      // 「不能自動下單」掛原因句,同策略頁頭那個狀態詞(portfolio.js;spec p3-0160-decisions R3-1、P2 (2))。
+      // 路由那家不交易這支(spec display-ccy §4.4,trNotTradedBy)同一顆小標、同一個位置,原因句寫路由那一家
+      const fx = trFxOnly(trReport(), n), ntb = usNo ? null : trNotTradedBy(n);
+      const why = fx ? t("sp.fxWhy") : ntb ? t("po.notTradedTip", { venue: trVenueLabel(ntb, true) }) : t("sp.usWhy");
+      const noAutoTag = () => { const w = trEl("span", "mkt-tag no-auto has-tip", t(fx ? "tr.mkt.btOnly" : "tr.mkt.noAuto")), d = trEl("span", "sr-only", why);
+        d.id = "tr-tip-" + (++trTipSeq); w.tabIndex = 0; w.title = why; w.setAttribute("aria-describedby", d.id); first.append(w, d); };
       const row = document.createElement("tr");
       const first = trEl("td", "key");
       first.appendChild(trStratName(n));
       // 市場標籤:剛選進、還沒回報、清單也沒寫市場的不猜(不先標「合約」)
-      if (isC || market) { if (!isC && usNo) noAutoTag(); else first.appendChild(trEl("span", "mkt-tag", isC ? t("po.mktPortfolio") : t(trMktKey(sym, market === "spot", !!txf)))); }
-      if (usNo && isC) noAutoTag();
+      if (isC || market) { if (!isC && (usNo || ntb)) noAutoTag(); else first.appendChild(trEl("span", "mkt-tag", isC ? t("po.mktPortfolio") : t(trMktKey(sym, market === "spot", !!txf)))); }
+      else if (ntb) noAutoTag();
+      if ((usNo || ntb) && isC) noAutoTag();
       // 草稿列(選擇策略框或策略頁「加到策略組合」勾進來、還沒存):標「未儲存」;存了會送單時下面再一句(spec F4)
       if (!(n in stored)) { first.appendChild(trEl("span", "mkt-tag unsaved", t("po.unsaved"))); if (trCfWillOrder(n, trPvOf(trReport(), n) || st, trContracts())) first.appendChild(trEl("span", "pf-note live", t("po.willOrder"))); }
       // 標的格:台指期列可以換合約(安靜觸發器,canon › Dropdown menu);換倉中掛小標。窄欄時同一份在策略名下那行
@@ -5669,23 +5717,26 @@ function poSigTable(r, stored, states, mode) {
   }
   scroll.appendChild(tbl); frag.appendChild(scroll);
   if (!trade) return frag;
-  /* 表底合計列:左邊未實現與保證金的合計(有細節的列全部都有才加,缺一列的和是低估),右邊「合計 ≈ X · 淨值 N×」(跟金額表、啟動框同一個格式 trPlanTotal) */
+  /* 表底合計列:左邊未實現與保證金的合計(有細節的列全部都有才加,缺一列的和是低估),右邊「合計」＋各幣並列＋淨值倍數(跟金額表、啟動框同一個格式 trPlanTotal)。
+     兩邊都不用「·」隔(會折行的列,spec display-ccy §4.5):左邊兩欄各自不斷行,倍數是合計後面另一塊 */
   const foot = trEl("div", "pf-total po-foot"); let footN = 0;
   const oneCcy = detRows.every((x) => x.ccy === (detRows[0] || {}).ccy);   // 台幣(口數列)與帳戶幣不相加
   const sumOf = (f) => (oneCcy && detRows.length && detRows.every((x) => f in x) ? detRows.reduce((s, x) => s + x[f], 0) : null);
   const su = sumOf("unrealized_pnl"), sm = sumOf("margin");
   if (su !== null || sm !== null) {
     const left = trEl("span", "po-gate");
-    left.textContent = [su !== null ? t("po.dUpnl", { v: trFmt(Math.round(su) || 0, true) }) : "", sm !== null ? t("po.dMargin", { v: trFmt(Math.round(sm)) }) : ""].filter(Boolean).join(" · ");
+    if (su !== null) left.appendChild(trEl("span", "f", t("po.dUpnl", { v: trFmt(Math.round(su) || 0, true) })));
+    if (sm !== null) left.appendChild(trEl("span", "f", t("po.dMargin", { v: trFmt(Math.round(sm)) })));
     foot.appendChild(left); footN++;
   }
-  // 右邊:合計算不出來(缺報價／匯率)時整段不畫——淨值×只拿帳戶幣那部分算,跟「—」放在一起互相矛盾(設計稽核電腦版必改 1)
+  // 右邊:合計算不出來(缺報價)時整段不畫——淨值×只拿帳戶幣那部分算,跟「—」放在一起互相矛盾(設計稽核電腦版必改 1)
   const pt = fundedN ? trPlanTotal(stored) : null;
   if (pt && pt.ok) {
-    foot.appendChild(trEl("span", "", t("tr.total")));
-    const tn = trEl("span", "n", pt.text); if (pt.ccy) tn.appendChild(trEl("span", "ccy", pt.ccy)); foot.appendChild(tn);
-    if (pt.mult) foot.append(trEl("span", "", "·"), trMultEl(pt));
-    footN++;
+    const right = trEl("span", "po-tot");
+    right.appendChild(trEl("span", "lbl", t("tr.total")));
+    const tot = trPaintSegs(right, pt.total);
+    if (pt.mult) tot.appendChild(trMultEl(pt));
+    foot.appendChild(right); footN++;
   }
   /* 下單失敗:每個還欠著單的標的各掛它最新的那一筆(trLiveOrderErrs,同網頁),掛在那一列底下(靠右,跟著差額);整台機器的平倉沒做成("*")放表底。
      音量各筆自己算(spec 丙案):對帳器在跑、而且是最近一輪的失敗 = 紅字「下單失敗:…」;否則降成灰字「上次下單失敗:…」帶時間。
@@ -5744,14 +5795,14 @@ function trPosDetail(r) {
   return out;
 }
 /* 自動下單 › 部位的合計與啟動框那一句用同一個格式(設計 A6:數字不會兩樣)。stored = 機器回報的已存金額;
-   回 { text: "≈ 142,368" | "62,286" | "—", ccy, mult: "淨值 1.42×" | "", n: 有金額的策略數 } */
+   支數與合計只算會下單的列(trOrderAmounts,照呼叫端當下的路由讀法);淨值倍數吃全部列。
+   回 { ok: 合計算得出來(沒缺報價), total: { segs, missing }, mult: "淨值 1.42×" | "淨值 —" | "", x, eq, n: 會下單、有金額的策略數 } */
 function trPlanTotal(stored) {
   /* 雲端換合約後待對上:trRowMoneyStored 的每點價值讀 ct.sent(新合約),口數就要配同一份(S.sent = trBase()),不能拿回報裡的舊口數——
      1 大台 → 20 微台那幾秒會把合計講成 1/20(稽核 P1-2)。ack 在機器寫檔之後才回,機器手上已經是那一份 */
   if (trCtPend()) stored = trBase() || stored;
-  const eq = trEquity(), zt = trZoneSum(stored || {}, eq, trRowMoneyStored);
-  return { ok: zt.total.v != null, text: trTotalText(zt.total), ccy: zt.total.v != null ? zt.total.ccy : null, mult: zt.multText,
-    x: zt.mult, eq, n: Object.keys(stored || {}).filter((k) => stored[k] > 0).length };
+  const am = stored || {}, go = trOrderAmounts(am), eq = trEquity(), zt = trZoneSum(am, eq, trRowMoneyStored, go);
+  return { ok: !zt.total.missing, total: zt.total, mult: zt.multText, x: zt.mult, eq, n: Object.keys(go).filter((k) => go[k] > 0).length };
 }
 /* 提醒曝光(feature_used;api 名字上限 16 字,網頁 GA4 叫 trade_lev_hint_pos_shown／trade_lev_hint_cfg_shown):
    節點真的進到視窗才送(隱藏分頁裡先畫好的不算)、本機記當天日期一天一次(同 upd_move_shown)。今天送過就不再 observe */
@@ -5818,15 +5869,25 @@ function trMultTipWire() {
     e.preventDefault(); e.stopPropagation();
   }, true);
 }
-/* 啟動確認框最上面那一句:「照策略組合 N 支策略，合計 ≈ X 下單。」沒有金額就不出。
-   合計包成 .plan-tot:句子裡的半形空格在 CJK 字旁只剩一條縫,「合計 ≈」要跟表底一樣分得開(同網頁 01b51a54);
+/* 啟動確認框最上面那一句(計畫句,spec display-ccy §4.6),回要放進框的幾行:會下單的列一支都沒有金額 = [](不出)。
+   一種幣:「照策略組合 N 支策略，合計 ≈ X 下單。」一行;兩種以上:第一行只講支數、第二行「合計」＋並列;
+   合計算不出來(缺報價)或一段都沒有只留第一行,句子裡不夾「—」。
+   一種幣的合計包成 .plan-tot:句子裡的半形空格在 CJK 字旁只剩一條縫,「合計 ≈」要跟表底一樣分得開(同網頁 01b51a54);
    不是 ≈ 的合計不補(數字前面那一格空格就夠,補了變成兩格寬) */
 function trPlanLine(stored) {
-  const p = trPlanTotal(stored); if (!p.n) return null;
-  if (!p.ok) return t(p.n === 1 ? "tr.startPlanNOne" : "tr.startPlanN", { n: String(p.n) });   // 合計算不出來:句子裡不夾「—」
-  const mark = "\u0000", parts = t(p.n === 1 ? "tr.startPlanOne" : "tr.startPlan", { n: String(p.n), total: mark }).split(mark), frag = document.createDocumentFragment();
-  frag.append(parts[0], trEl("span", "plan-tot" + (p.text.indexOf("≈") === 0 ? " approx" : ""), p.text + (p.ccy ? " " + p.ccy : "")), parts.slice(1).join(""));
-  return frag;
+  const p = trPlanTotal(stored); if (!p.n) return [];
+  const one = p.n === 1, segs = p.total.segs;
+  if (p.ok && segs.length === 1) {
+    const x = segs[0], txt = (x.approx ? "≈ " : "") + trFmt(x.approx ? Math.round(x.v) : x.v) + (x.ccy ? " " + x.ccy : "");
+    const mark = "\u0000", parts = t(one ? "tr.startPlanOne" : "tr.startPlan", { n: String(p.n), total: mark }).split(mark), frag = document.createDocumentFragment();
+    frag.append(parts[0], trEl("span", "plan-tot" + (x.approx ? " approx" : ""), txt), parts.slice(1).join(""));
+    return [frag];
+  }
+  const first = t(one ? "tr.startPlanNOne" : "tr.startPlanN", { n: String(p.n) });
+  if (!p.ok || segs.length < 2) return [first];
+  const amt = trEl("span", "plan-amt");
+  amt.appendChild(trEl("span", "lbl", t("tr.total"))); trPaintSegs(amt, p.total);
+  return [first, amt];
 }
 
 /* ── 資產 / 交易歷史 / 設定 ───────────────────────────────────── */

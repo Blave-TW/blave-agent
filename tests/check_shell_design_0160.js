@@ -115,8 +115,10 @@ class N {
       && /display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var\(--space-8\);/.test(note || "") && rule(".cx-tiles + .cx-macnote") === "margin-top: var(--space-12);", [grp, note]);
     ok("⑤ 〔改用雲端主機〕熱區:上緣往上只伸 12(剛好接磚底)、只做水平置中;比 .cx-body 那條置中 44 的權重高", hit === "top: calc(-1 * var(--space-12)); transform: translateX(-50%);"
       && css.includes("\n.cx-body .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px;"), hit); }
-  ok("⑤ R3-15 優化表底合計跨幣別時換成投入資金的幣別(d.ccy),不換顯示幣別", /trZoneSum\(mpsAmountsPayload\(d\), null, \([^)]*\) => \{[^}]*\}, d\.ccy\)\.total/.test(read("portfolio.js"))
-    && /trZoneTotals\(amounts, trZoneOf, mf, fv\.fx, base \|\| fv\.base\)/.test(trade)); }
+  // display-ccy §5.4:表底對的是上面那筆投入資金(d.ccy),兩區以上「≈ 數字」代碼寫在數字後;行為釘在 check_shell_display_ccy_amounts.js
+  ok("⑤ R3-15 優化表底合計換成投入資金的幣別(d.ccy,mpsFootTotal),不換顯示幣別;配置表、部位表、啟動框的合計不再讀顯示幣別",
+    /const tot = d\.eff === null \|\| quoteMissing \? null : mpsFootTotal\(d, mpsAmountsPayload\(d\), multi\);/.test(read("portfolio.js"))
+    && /tc\.appendChild\(trEl\("span", "ccy", d\.ccy\)\)/.test(read("portfolio.js")) && !/fv\.base/.test(trade.slice(trade.indexOf("function trZoneSum("), trade.indexOf("function trPaintSegs(")))); }
 
 // ⑥ 設計師裁定(web-0160-review 末尾 D 批 2、5)
 { const pf = read("portfolio.js"), html = read("index.html");

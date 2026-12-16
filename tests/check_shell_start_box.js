@@ -44,7 +44,7 @@ function world(o) {
     // 0.1.71 留存 P1 §1(策略報錯):顯示名、資料閘門、遮蔽(照原文)、聊天欄
     trDisplay: (n) => (o.names || {})[n] || n, dataGateAction: (kind, x) => (o.gate ? o.gate(kind, x) : null), trEvRedacted: (x) => Promise.resolve(x), TR_EV_SENSITIVE: {},
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
-    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, zgo: [], trZGo: (k) => { env.zgo.push(k); }, trPlanTotal: (m) => { const v = Object.values(m || {}).reduce((a, x) => a + (Number(x) || 0), 0); return { n: Object.values(m || {}).filter((x) => x > 0).length, ok: true, text: String(v), ccy: "USDT" }; }, trUnrouted: () => (o.unrouted !== undefined ? o.unrouted : o.reroute ? ["trend"] : []), trCfgUnread: (r) => !!(r && r.cfgUnread), trExecState: () => o.execState || "halted",
+    trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, zgo: [], trZGo: (k) => { env.zgo.push(k); }, trPlanTotal: (m) => { const v = Object.values(m || {}).reduce((a, x) => a + (Number(x) || 0), 0); return { n: Object.values(m || {}).filter((x) => x > 0).length, ok: true, total: { segs: v > 0 ? [{ ccy: "USDT", v, approx: false }] : [], missing: false } }; }, trUnrouted: () => (o.unrouted !== undefined ? o.unrouted : o.reroute ? ["trend"] : []), trCfgUnread: (r) => !!(r && r.cfgUnread), trExecState: () => o.execState || "halted",
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
     trReuseGoes: (n) => !(o.noGo || {})[n],   // 沿用框的「這家下得了」(真的那支在 check_shell_a1_save.js 驗);預設下得了
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: (n) => ((o.zones || {})[n] !== undefined ? o.zones[n] : "USDT"), trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
@@ -52,7 +52,8 @@ function world(o) {
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
     trBookBaseline: () => o.book || "unknown", envMoneyText: (m) => (m ? "tr.mode." + m : ""), trWhereTidy: (x) => x, trVenueId: () => (o.money === "paper" ? "paper" : o.money ? "binance" : null), trVenueLabel: (id) => id || "", 
     trRestartKind: () => o.restart || null, trRecomputing: () => !!env.recomputing, trBothReal: () => null, planVars: () => ({ h: "0.9", m: "50" }), planMo: () => false,
-    trPlanLine: (m) => (typeof o.plan === "function" ? o.plan(m) : o.plan || null), trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
+    trPlanLine: (m) => { const v = typeof o.plan === "function" ? o.plan(m, env.asSaved) : o.plan; return Array.isArray(v) ? v : v ? [v] : []; },   // 計畫句回要放進框的幾行(spec display-ccy §4.6;真的那支在 check_shell_display_ccy_amounts.js 驗)
+    asSaved: false, trAsSaved: (f) => { const was = env.asSaved; env.asSaved = true; try { return f(); } finally { env.asSaved = was; } }, trCatchPlan: (r) => (env.unread && env.unread(r) ? null : env.catchPlan) /* 同真的 trCatchPlan 開頭:部位未知(trPosUnknown:還沒讀到、等快照、讀帳失敗)= 不知道 */, trHasAccount: () => env.account !== false, trFirstReadPending: () => !!env.firstRead, trBookFresh: () => o.fresh !== false, trWaitStranded: () => o.stranded || 0, trStored: () => (typeof o.amounts === "function" ? o.amounts() : o.amounts || ({})),   // 0.1.24 A6:照策略組合 N 支、合計 ≈ X(格式在 check_shell_portfolio.js 驗)
     trHeldVenue: (res) => (res && res.held) || null, trRecRunning: () => !!o.recRunning, lsGet: (k) => (k in store ? store[k] : null), lsSet: (k, v) => { store[k] = v; },
     trSend: (S, cmd, args, how) => { sent.push(cmd); if (how) env.hows.push(how); return Promise.resolve(o.reply ? o.reply(cmd) : { ok: true }); },
     // 真的 trRun 依序跑每一步、前一步沒成功就停;這裡只留這一條(過場態、紅字不在這支測試的範圍)
@@ -84,6 +85,11 @@ function world(o) {
 // 讀過帳、沒有要補的單:補齊可選、不預選(下面這幾條測的是指令路由,不是預選;列不出單時補齊停用,見 R1／訊號那幾條)
 const NONE = { text: null, n: 0, key: "", items: [] };
 (async () => {
+  // display-ccy §4.6:計畫句跨幣兩行——trPlanLine 回幾行就放幾個 <p>,第二行(「合計」＋並列)緊接第一行、在重開提醒之前
+  { const amt = new El("span"); amt.className = "plan-amt"; amt.textContent = "AMT";
+    const w = world({ money: "paper", plan: ["L1", amt], restart: "app" });
+    const ps = w.body.kids.filter((k) => k.tag === "p").map((k) => k.textContent);
+    ok("display-ccy §4.6 跨幣:第一行只講支數、第二行是「合計」那一塊,各一個段落、順序在前", ps[0] === "L1" && ps[1] === "AMT" && ps.indexOf("tr.restartStartLineLocal") > 1, J(ps)); }
   // ---- 1:列不出單(還沒讀過帳等)時預選「等新訊號」,主鈕可按、字跟著預選(0.1.58 起補齊排第一,條件成立才預選它,見下面 §1.4 那組)
   { const w = world({ money: "paper" });
     ok("框開著、「等新訊號」預選、主鈕可按、字是「啟動，等新訊號」、沒有第二顆動作鈕", w.open() && w.opts.length === 2 && w.opts[1].input.checked === true && w.opts[0].input.checked === false
@@ -626,6 +632,13 @@ const NONE = { text: null, n: 0, key: "", items: [] };
         J(w.sent) === J(["amounts", "resume_wait"]) && w.open() && !!err && err.textContent === "tr.reroute.halfNotSent" && !cls(w, "cf-reuse") && !!w.env.TR.rerouted && w.okb.textContent === "tr.startWait", [w.sent, err && err.textContent]);
       CLOCK += 1000; await w.press(); await flush();
       ok("§3.4 …再按只送啟動(不再存一次金額)", J(w.sent) === J(["amounts", "resume_wait", "resume_wait", "restart_reconciler"]) && !w.open(), w.sent); }
+    // display-ccy §4.1(同網頁 12-14 必改 1 場景三):金額存了、回報還沒帶回新路由(trRerouted 而且還有沒路由的列)時,計畫句照存檔後的路由算,
+    // 照現況讀會算成 0 支、整句不見;路由已經好了(清過帳本那條路)照現況
+    { let n = 0; const w = rw({ plan: (m, saved) => (saved ? "PLAN-SAVED" : "PLAN-NOW"), reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      await w.press(); await flush();
+      ok("display-ccy §4.1 只成功一半、路由還沒回報:計畫句照存檔後的路由(trAsSaved 裡叫 trPlanLine)", w.open() && w.body.textContent.indexOf("PLAN-SAVED") >= 0 && w.body.textContent.indexOf("PLAN-NOW") < 0, w.body.textContent); }
+    { const w = rw({ reroute: false, unrouted: [], rep: { unbind_clears_book: true }, plan: (m, saved) => (saved ? "PLAN-SAVED" : "PLAN-NOW") });
+      ok("…路由已經補上(清過帳本還沒重新啟動):計畫句照對帳器現況", w.open() && w.body.textContent.indexOf("PLAN-NOW") >= 0 && w.body.textContent.indexOf("PLAN-SAVED") < 0, w.body.textContent); }
     { const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? { ok: false, kind: "rejected", error: "RuntimeError: BUSY" } : { ok: true }) });
       await w.press(); await flush();
       const err = cls(w, "cf-err");

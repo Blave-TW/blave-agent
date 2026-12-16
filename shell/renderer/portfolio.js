@@ -880,6 +880,19 @@ function mpsRows() {
 }
 // canonical 同金額表:台指期 = 整數口數、其他 = 這一列自己計價的金額(取整)
 function mpsAmountsPayload(d) { const out = {}; d.rows.forEach((r) => { out[r.name] = r.spec ? (r.lots || 0) : Math.round(r.native || 0); }); return out; }
+/* 優化表底合計(spec display-ccy §5.4,同網頁 mpsFootTotal):套用後各列(payload 同 mpsAmountsPayload)加回投入資金的幣,加全部列、
+   不看會不會下單。同幣不查匯率(mpsConv);任一列換不回來回 null。有口數列或兩區以上是約數 */
+function mpsFootTotal(d, payload, multi) {
+  let v = 0, lots = false;
+  for (const r of d.rows) {
+    const a = payload[r.name] || 0; if (r.spec) lots = true;
+    const m = r.spec ? (a ? trTxfRefMoney(r.spec, a, trTxfPrice()) : 0) : a;
+    const x = m == null ? null : mpsConv(m, r.spec ? TR_TXF_CCY : r.unit, d.ccy);
+    if (x === null) return null;
+    v += x;
+  }
+  return { v, approx: lots || !!multi };
+}
 // 預覽:槓桿、年化波動、最大回撤扣掉口徑本身那一項(沒序列再扣回撤)。總部位就是表底合計,不重列(spec portfolio-optimize-lite §3,同網頁)
 function mpsPreview(s) {
   const prop = mpsProp(), series = mpsSeriesOf(prop), m = s.method, L = mpsLevFor(s, prop), h = mpsHistVolOf(prop);
@@ -1274,11 +1287,11 @@ function mgSuggestTable(wrap, ap, why) {
     });
     tbl.appendChild(tb);
   });
-  // 表底合計:套用後的合計(= 確認框「目標」那一欄的合計)。跨幣別時換成投入資金的幣別、不換顯示幣別:同一張表上下兩個單位會被直接拿來比(QA R3-15)
+  /* 表底合計:套用後的合計(= 確認框「目標」那一欄的合計)加回投入資金的幣(mpsFootTotal;它對的是上面那筆投入資金,同一張表上下兩個單位會被直接拿來比,QA R3-15)。
+     兩區以上「≈ 數字」、代碼寫在數字後;只有一區時單位在欄頭(口數區的合計是名目,單位跟著數字寫)。任一列換不回來畫「—」 */
   const tbT = document.createElement("tbody"), rT = trEl("tr", "total"), l = trEl("td", "", t("tr.total")); l.colSpan = 2;
-  const tot = d.eff === null || quoteMissing ? null : trZoneSum(mpsAmountsPayload(d), null, (n, v) => { const sp = byName[n] && byName[n].spec; return sp ? trTxfRefMoney(sp, v, trTxfPrice()) : v; }, d.ccy).total;
-  if (multi && tot && tot.ccy) l.appendChild(trEl("span", "ccy", tot.ccy));
-  const tc = trEl("td", "n", tot ? trTotalText(tot) : "—"); if (tot && !multi && tot.ccy && hu === t("tr.lotsUnit")) tc.appendChild(trEl("span", "ccy", tot.ccy));
+  const tot = d.eff === null || quoteMissing ? null : mpsFootTotal(d, mpsAmountsPayload(d), multi);
+  const tc = trEl("td", "n", tot ? (tot.approx ? "≈ " + trFmt(Math.round(tot.v)) : trFmt(tot.v)) : "—"); if (tot && (multi || hu === t("tr.lotsUnit"))) tc.appendChild(trEl("span", "ccy", d.ccy));
   rT.append(l, tc); tbT.appendChild(rT); tbl.appendChild(tbT);
   wrap.appendChild(tbl);
   if (underTwd > 0) { const conv = mpsConv(underTwd, TR_TXF_CCY, d.ccy), amt = conv === null ? trFmt(Math.round(underTwd)) + " " + TR_TXF_CCY : trFmt(Math.round(conv)) + " " + d.ccy;

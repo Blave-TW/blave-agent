@@ -1027,11 +1027,30 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 /* 有說明的欄頭:虛線底線提示可以停上去看(同網頁欄頭 tip) */
 .pf-tbl th .th-tip { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 .pf-total.po-foot { justify-content: flex-end; }
-.pf-total.po-foot .po-gate { margin-right: auto; font-size: 11px; color: var(--ink-3); }
+/* 左半「未實現」「保證金」兩欄各自不斷行、隔 12,放不下第二欄掉到下一行靠左(不用「·」,spec display-ccy §4.5) */
+.pf-total.po-foot .po-gate { display: inline-flex; flex-wrap: wrap; column-gap: var(--space-12); margin-right: auto; font-size: 11px; color: var(--ink-3); }
+.pf-total.po-foot .po-gate > .f { white-space: nowrap; }
+/* 合計各幣並列(spec display-ccy §4.3,同網頁):一段(≈、數字、代碼)不斷行,「+」屬於後一段、跟著它折行;
+   兩段以上(.par)時「合計」留在第一行,數字那一塊靠右自己折。部位表底右半(.po-tot)同一套 */
+.pf-total.par { flex-wrap: nowrap; }
+.pf-total .lbl { flex: none; }
+.pf-total .po-tot { display: inline-flex; align-items: baseline; gap: var(--space-12); min-width: 0; }
+.pf-total .tot { min-width: 0; text-align: right; }
+.pf-total .sg, .del-body .plan-amt .sg { display: inline-block; white-space: nowrap; }
+.pf-total .sg + .sg { margin-left: var(--space-8); }
+.pf-total .sg .pl, .del-body .plan-amt .sg .pl { margin-right: var(--space-8); color: var(--ink-3); }
+/* 淨值倍數是合計後面另一塊(不放「·」):隔 16,放不下整塊掉到下一行靠右 */
+.pf-total .tot > .mult, .pf-total .tot > .pf-mult-w { display: inline-block; margin-left: var(--space-16); white-space: nowrap; }
 .po-bridge { font-size: 12px; }
 .pf-tbl td.note.po-det { padding-top: 0; font: 11px var(--font-sans); color: var(--ink-3); }
 /* 啟動確認框「照策略組合 N 支策略,合計 ≈ X 下單」:句子裡的半形空格在 CJK 字旁只剩一條縫,補 4 讓「合計 ≈」跟表底一樣分得開 */
 .del-body .plan-tot.approx { margin-left: var(--space-4); }
+/* 跨幣時計畫句的第二行「合計 …」(spec display-ccy §4.6):與第一行隔 4;段靠左、間距掛在段尾,折下來的那一行對齊第一個數字 */
+.del-body.lines p:has(> .plan-amt) { margin-top: var(--space-4); }
+.del-body .plan-amt { display: flex; align-items: baseline; gap: var(--space-8); }
+.del-body .plan-amt .lbl { flex: none; color: var(--ink-3); }
+.del-body .plan-amt .tot { min-width: 0; font: 13px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.del-body .plan-amt .sg:not(:last-child) { margin-right: var(--space-8); }
 /* 「另有手動 N」:帳本模式下同標的的手動部位,虛線底線提示可以停上去看(對帳不會動它) */
 .po-det .po-manual { cursor: help; text-decoration: underline dotted; text-underline-offset: 3px; }
 /* 等更新績效:觸發鈕那一列下一行「等「X」更新績效… 先用目前數字跑」(跑回測在回測區標題列下、手動重算在工具列下;不等時不出現) */
