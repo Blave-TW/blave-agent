@@ -215,9 +215,20 @@ const runRetry = async (ack) => {
     && /if \(res && Array\.isArray\(res\.auto\) && res\.auto\.indexOf\(name\) >= 0\) \{\n\s*PF\[side\]\.delete\(name\);/.test(pf));
   const zh = fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "zh.po"), "utf8");
   const msg = (k) => { const m = new RegExp('msgid "' + k.replace(/\./g, "\\.") + '"\\nmsgstr "([^"]*)"').exec(zh); return m ? m[1] : null; };
-  ok("文案:提示詞照設計 spec;look-ahead 一律「用到未來資料」(ho.why.REFUSED 同輪改)",
+  ok("文案:提示詞照設計 spec;look-ahead 一律「用到未來資料」;拉回的 REFUSED 分得出哪一道才講那一道,分不出用通用的「回測被擋下」(不再寫「前視」)",
     msg("tr.pick.fixPrompt") === "「{name}」的回測被擋下：{why}。請修正後重跑回測。" && msg("tr.pick.fixWhy.LOOKAHEAD") === "用到未來資料"
-    && msg("ho.why.REFUSED") === "被擋下：用到未來資料" && msg("tr.pick.autoWait") === "更新績效中" && !/前視/.test(zh.split('msgid "ho.why.REFUSED"')[1].slice(0, 80)));
+    && msg("ho.why.REFUSED") === "回測被擋下" && msg("ho.why.refused.LOOKAHEAD") === "被擋下：用到未來資料" && msg("ho.why.refused.END_PINNED") === "被擋下：結束日寫死"
+    && msg("ho.why.refused.SETTLEMENT_MASK") === "被擋下：沒處理台指期換月跳空" && msg("tr.pick.autoWait") === "更新績效中" && !/前視/.test(zh));
+  const ho = fs.readFileSync(path.join(R, "handoff.js"), "utf8"), cutH = (n) => { const i = ho.indexOf("function " + n + "("); let d = 0; for (let k = ho.indexOf("{", i); k < ho.length; k++) { if (ho[k] === "{") d++; else if (ho[k] === "}" && --d === 0) return ho.slice(i, k + 1); } };
+  const H = { t: (k) => k }; vm.createContext(H);
+  vm.runInContext(/const HO_WHY = [^\n]*\n/.exec(ho)[0].replace("const ", "var ") + /const HO_REFUSED = [^\n]*\n/.exec(ho)[0].replace("const ", "var ") + cutH("hoWhy"), H);
+  ok("拉回失敗的原因:REFUSED 照 transfer.refused 分三種,沒帶或不認得 = 通用句;其他碼照舊",
+    H.hoWhy({ err: "REFUSED", refused: "END_PINNED" }) === "ho.why.refused.END_PINNED" && H.hoWhy({ err: "REFUSED", refused: "LOOKAHEAD" }) === "ho.why.refused.LOOKAHEAD"
+    && H.hoWhy({ err: "REFUSED" }) === "ho.why.REFUSED" && H.hoWhy({ err: "REFUSED", refused: "toString" }) === "ho.why.REFUSED" && H.hoWhy({ err: "DATA" }) === "ho.why.DATA" && H.hoWhy({ err: "??" }) === "ho.why.EXIT"
+    && /why: hoWhy\(tr\) \}/.test(ho));
+  const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
+  ok("main.js stratTransfer:REFUSED 時只放過三個 refused 碼(= runtime TRANSFER_REFUSED)",
+    /if \(out\.err === "REFUSED" && \["LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK"\]\.indexOf\(d\.refused\) >= 0\) out\.refused = d\.refused;/.test(mainSrc));
   console.log(fails ? "\n" + fails + " 紅" : "\n全綠");
   process.exit(fails ? 1 : 0);
 })().catch((e) => { console.log("FAIL  跑不起來  ← " + (e && e.stack)); process.exit(1); });

@@ -822,13 +822,14 @@ def _read_perf(name):
 
 
 TRANSFER_FILE = "transfer.json"   # = command_listener.TRANSFER_FILE
+TRANSFER_REFUSED = ("LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK")   # = command_listener.TRANSFER_REFUSED
 TRANSFER_KEEP_S = 7 * 86400
 _TRANSFER_TAIL_MAX = 300
 
 
 def _read_transfer(name):
     """strategies/<name>/transfer.json (the run a desktop 送上雲端 / 拉回 started on this side,
-    written by command_listener) as {kind, status, at, from?, err?, exit?, stopped_after_s?, tail?};
+    written by command_listener) as {kind, status, at, from?, err?, refused?, exit?, stopped_after_s?, tail?};
     None when absent, malformed, settled more than TRANSFER_KEEP_S ago, or a failed backtest that a
     later backtest has since answered (stats.json newer than the record)."""
     try:
@@ -854,6 +855,8 @@ def _read_transfer(name):
         out["from"] = doc["from"]
     if status == "failed":
         out["err"] = doc.get("err") if doc.get("err") in RERUN_ERRS else "EXIT"
+        if out["err"] == "REFUSED" and doc.get("refused") in TRANSFER_REFUSED:
+            out["refused"] = doc["refused"]   # which check (the runner's verdict file); absent = cannot tell
     if kind == "trial" and status != "running":
         ex = doc.get("exit")
         out["exit"] = ex if isinstance(ex, int) and not isinstance(ex, bool) else None

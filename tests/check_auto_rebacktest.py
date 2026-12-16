@@ -122,6 +122,9 @@ if mode == "ok" or mode == "nomint":
     sys.exit(0)
 if mode == "nostats":
     sys.exit(0)
+if mode == "edit":   # the file changes under the run (an agent's edit): the runner discards it, exit 0
+    open(__file__, "a").write("# edited\n")
+    sys.exit(0)
 if mode == "lookahead":
     verdict({{"verdict": "fail", "guard": None}})
     print("❌ Backtest refused — fix it so every bar uses only data up to its own close, then re-run.")
@@ -309,10 +312,26 @@ check(scan() is False and runs("f1") == [] and runs("f2") == [], "2. a non-numbe
 with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
     f.write("{broken")
 check(scan() is False and runs("f1") == [] and runs("f2") == [], "2. unreadable portfolio_config.json: nothing runs")
+with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
+    json.dump({"account_value": 1000, "weights": {"f1": 1.0, "f2": 0}}, f)
+check(cl._funded_names() == {"f1"} and scan() and runs("f1") == [] and runs("f2") == ["ok"],
+      "2. a pre-08-03 config (weights, no amounts): a weight > 0 is funded, never run; weight 0 runs")
+with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
+    json.dump({"weights": {"f1": "x"}}, f)
+check(cl._funded_names() is None, "2. a weight that is not a number: who is live cannot be told (None)")
+with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
+    json.dump({"weights": [1]}, f)
+check(cl._funded_names() is None, "2. weights not a mapping: None")
+import agent_turn as _at  # noqa: E402
+for cfg in ({"weights": {"a": 1.0, "b": 0}}, {"amounts": {"a": 5, "b": 0}}, {"amounts": {"a": 0, "b": 0}, "allocations": {"b": {"okx__a2": 3}}}, {}):
+    with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
+        json.dump(cfg, f)
+    lib_view = {k for k, v in (_at._trading_amounts(WS) or {}).items() if v > 0}
+    check(cl._funded_names() == lib_view, f"2. same answer as agent_turn._trading_amounts (lib's reading): {cfg}")
 amounts({})
 ui = os.path.join(WS, "manager", "amounts.ui.json")
 json.dump({"amounts": {"f1": 3, "f2": 5}, "exchanges": {"f1": "okx", "f2": "okx"}}, open(ui, "w"))
-check(cl._funded_names() == {"f1", "f2"} and scan() is False and runs("f1") == [] and runs("f2") == [], "2. the UI mirror (what lib trades from) is read first: funded there, never run")
+check(cl._funded_names() == {"f1", "f2"} and scan() is False and runs("f1") == [] and runs("f2") == ["ok"], "2. the UI mirror (what lib trades from) is read first: funded there, never run")
 os.remove(ui)
 cl._downtime_failures = 1
 check(scan() is False and runs("f1") == [], "2. a downtime gap pending: nothing runs")
@@ -353,6 +372,16 @@ check(scan() is False and runs("d1") == [] and rec("d1")["status"] == "queued", 
 with open(os.path.join(sdir("d1"), "iterate.json"), "w") as f:
     json.dump({"open": {"turn": "x", "started": time.time() - 41 * 60}, "last": None}, f)
 check(scan() and runs("d1") == ["ok"], "3. an iterate session older than 40 min is dead: runs")
+only()
+make("d3")
+for op, alive, why in (({"turn": "x"}, False, "no start time (lib/iterate._alive reads it as 0)"),
+                       ({"turn": "x", "started": "soon"}, False, "a start time that is not a number"),
+                       ({"turn": "x", "started": time.time(), "pid": "999999:x"}, False, "its turn process is gone"),
+                       ({"turn": "x", "started": time.time(), "pid": f"{os.getpid()}:x"}, True, "its turn process is alive"),
+                       ({"turn": "x", "started": time.time()}, True, "no pid recorded, young")):
+    with open(os.path.join(sdir("d3"), "iterate.json"), "w") as f:
+        json.dump({"open": op}, f)
+    check(cl._iterating("d3") is alive, f"3. iterate open {'alive' if alive else 'dead'} like lib: {why}")
 
 only()
 make("d2")
@@ -436,8 +465,34 @@ cl._AUTO_BT_SWEEP.set()
 stopped = cl._auto_bt_wait_stopped(10)
 check(stopped, "4. the sweep's wait sees the run stop")
 th.join()
-check(rec("y2")["status"] == "queued" and scan() is False, "4. killed by the sweep: queued, nothing starts while it runs")
+check(rec("y2")["status"] == "queued" and rec("y2").get("sweeps") == 1 and scan() is False,
+      "4. killed by the sweep: queued (counted), nothing starts while it runs")
 cl._AUTO_BT_SWEEP.clear()
+h2 = cl._raw_hash_of("y2")
+cl._auto_bt_settle("y2", h2, "SWEEP", None, rec("y2"))
+check(rec("y2")["status"] == "queued" and rec("y2")["sweeps"] == 2, "4. second sweep kill: still queued")
+cl._auto_bt_write("y2", "waiting", h2, rec("y2"))
+check(rec("y2").get("sweeps") == 2, "4. the count survives the record being rewritten (waiting)")
+cl._auto_bt_settle("y2", h2, "SWEEP", None, rec("y2"))
+check(rec("y2")["status"] == "failed" and rec("y2")["err"] == "TIMEOUT" and scan() is False,
+      f"4. killed by the sweep {cl.AUTO_BT_SWEEP_MAX} times: final TIMEOUT, not queued forever")
+
+# ── 4b. the cloud's first-run delay ─────────────────────────────────────────
+saved_local = cl._local_mode
+cl._local_mode = lambda: False
+ds = [cl._auto_bt_first_not_before(1000.0) - 1000.0 for _ in range(200)]
+check(all(0 <= d <= cl.AUTO_BT_FIRST_JITTER_S for d in ds) and max(ds) > 60 and len(set(ds)) > 100,
+      "4b. cloud: the first ordinary run waits a random 0–30 min")
+cl._local_mode = lambda: True
+check(cl._auto_bt_first_not_before(1000.0) == 1000.0, "4b. desktop: no delay")
+cl._local_mode = saved_local
+only()
+make("j1")
+make("j2")
+check(cl._auto_bt_cycle(time.time() + 3600) is False and cl._auto_bt_cycle(time.time() + 3600) is False
+      and runs("j1") == [] and runs("j2") == [] and rec("j1")["status"] == "queued", "4b. inside the delay: records queued, nothing runs")
+cl.dispatch({"cmd": "stats_refresh", "args": {"names": ["j1"], "retry": True}})
+check(cl._auto_bt_cycle(time.time() + 3600) and runs("j1") == ["ok"] and runs("j2") == [], "4b. 〔再跑一次〕 is not held by the delay")
 
 # ── 5. reasons ──────────────────────────────────────────────────────────────
 CASES = [("lookahead", "LOOKAHEAD"), ("end_pinned", "END_PINNED"), ("txf_settlement", "SETTLEMENT_MASK"),
@@ -456,7 +511,16 @@ for mode, want in CASES:
 only()
 make("r2")
 flags("r2", mode="nostats")
-check(scan() and rec("r2") is None, "5. exit 0 without touching stats.json (superseded): record dropped")
+check(scan() and (rec("r2") or {}).get("err") == "EXIT", "5. exit 0, same file, no stats.json written: failed EXIT (not SUPERSEDED)")
+check(scan(3) is False and runs("r2") == ["nostats"], "5. …final: three more scans run nothing (no endless rerun)")
+only()
+make("r2b")
+flags("r2b", mode="edit")
+check(scan() and rec("r2b") is None and runs("r2b") == ["edit"], "5. the file changed under the run (SUPERSEDED): record dropped")
+flags("r2b")
+check(cl._auto_bt_cycle(0) is False and runs("r2b") == ["edit"], "5. …the new hash goes through the debounce again (no immediate rerun)")
+only()
+make("r2")
 flags("r2", mode="busy")
 scan()
 check((rec("r2") or {}).get("status") == "queued", "5. the lock was held for the run (BUSY): queued again")
@@ -632,6 +696,30 @@ check(set(pr.AUTO_BT_ERRS) == set(cl.AUTO_BT_ERRS) and pr.AUTO_BT_FILE == cl.AUT
 check("auto_bt.json" in sys.modules["strategy_transfer"].OUTPUT_FILES if "strategy_transfer" in sys.modules
       else "auto_bt.json" in open(os.path.join(RUNTIME, "strategy_transfer.py"), encoding="utf-8").read(),
       "9. a moved strategy does not carry its record")
+
+# ── 9b. a pulled-back strategy's refused backtest names the check (ho.why.refused.*) ──────────────
+only()
+make("x2")
+for verdict, want in (({"verdict": "guard_refused", "guard": "end_pinned"}, "END_PINNED"),
+                      ({"verdict": "fail", "guard": None}, "LOOKAHEAD"),
+                      ({"verdict": "guard_refused", "guard": "txf_settlement"}, "SETTLEMENT_MASK"),
+                      (None, None)):
+    json.dump({"kind": "backtest", "status": "running", "at": int(time.time()) + 5, "pid": 4242},
+              open(os.path.join(sdir("x2"), "transfer.json"), "w"))
+    open(os.path.join(sdir("x2"), "transfer.log"), "w").write("❌ Backtest refused — set END = None, then re-run.\n")
+    vp = os.path.join(sdir("x2"), "versions", cl.TRANSFER_VERDICT)
+    if verdict:
+        json.dump(verdict, open(vp, "w"))
+    elif os.path.exists(vp):
+        os.remove(vp)
+    cl._settle_transfer("x2", 4242, rc=1)
+    doc = read(os.path.join(sdir("x2"), "transfer.json"))
+    got = sr._read_transfer("x2") or {}
+    check(doc["err"] == "REFUSED" and doc.get("refused") == want and got.get("refused") == want,
+          f"9b. transfer refused by {want or 'a check it cannot tell'}: refused={doc.get('refused')}, reported {got.get('refused')}")
+src_cl = open(os.path.join(RUNTIME, "command_listener.py"), encoding="utf-8").read()
+check('env["BLAVE_LOOKAHEAD_VERDICT"] = f"strategies/{dest}/versions/{TRANSFER_VERDICT}"' in src_cl
+      and set(cl.TRANSFER_REFUSED) == set(sr.TRANSFER_REFUSED), "9b. the transfer backtest gets a verdict path; the two closed lists agree")
 
 # ── 10. the next turn hears about it ────────────────────────────────────────
 with open(cl.VERSION_EVENTS_PATH, "w", encoding="utf-8") as f:

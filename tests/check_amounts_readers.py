@@ -80,9 +80,10 @@ ALLOWED = {
     ("runtime/portfolio_reporter.py", "funded"): "the report's `funded`: adds every account's allocations (the runtime cannot import lib; = agent_turn._trading_amounts)",
     ("runtime/save_routing.py", "report"): _RUNTIME_C,
     ("runtime/local_daemon.py", "_funded_names"): "desktop only, one account (§3.5: the desktop spec handles it)",
-    ("runtime/command_listener.py", "_funded_names"): "the automatic re-backtest skips a funded strategy: adds every account's "
-                                                      "allocations, the UI mirror first (= agent_turn._trading_amounts; the "
-                                                      "listener does not import agent_turn)",
+    ("runtime/command_listener.py", "_funded_names"): "the automatic re-backtest skips a funded strategy, read as lib trades: "
+                                                      "the UI mirror first, `amounts` plus every account's allocations, and a "
+                                                      "pre-08-03 config's `weights` > 0 (tests/check_auto_rebacktest.py pins it "
+                                                      "to agent_turn._trading_amounts case by case; the listener does not import agent_turn)",
 }
 
 fails = 0

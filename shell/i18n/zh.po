@@ -11592,7 +11592,17 @@ msgid "ho.err.slow"
 msgstr "已存成{at} {dest}，回測跑了 20 分鐘還沒結束。"
 
 msgid "ho.why.REFUSED"
+msgstr "回測被擋下"
+
+# REFUSED 分得出是哪一道檢查時(transfer.refused,runtime 讀 runner 的 verdict 檔)
+msgid "ho.why.refused.LOOKAHEAD"
 msgstr "被擋下：用到未來資料"
+
+msgid "ho.why.refused.END_PINNED"
+msgstr "被擋下：結束日寫死"
+
+msgid "ho.why.refused.SETTLEMENT_MASK"
+msgstr "被擋下：沒處理台指期換月跳空"
 
 msgid "ho.why.DATA"
 msgstr "取不到資料"

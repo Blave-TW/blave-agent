@@ -11543,7 +11543,17 @@ msgid "ho.err.slow"
 msgstr "Saved {at} as {dest}. The backtest is still running after 20 minutes."
 
 msgid "ho.why.REFUSED"
+msgstr "the backtest was blocked"
+
+# REFUSED 分得出是哪一道檢查時(transfer.refused,runtime 讀 runner 的 verdict 檔)
+msgid "ho.why.refused.LOOKAHEAD"
 msgstr "blocked: it uses future data"
+
+msgid "ho.why.refused.END_PINNED"
+msgstr "blocked: the END date is fixed"
+
+msgid "ho.why.refused.SETTLEMENT_MASK"
+msgstr "blocked: futures roll gaps aren’t masked"
 
 msgid "ho.why.DATA"
 msgstr "couldn’t get the data"

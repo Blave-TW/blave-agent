@@ -9466,6 +9466,8 @@ TRANSFER_FILE = "transfer.json"      # = strategy_reporter.TRANSFER_FILE
 TRANSFER_RUN_TIMEOUT_S = RESTORE_RERUN_TIMEOUT_S
 TRANSFER_TRIAL_TIMEOUT_S = 120
 TRANSFER_TAIL = 300
+TRANSFER_VERDICT = ".transfer_verdict.json"   # strategies/<dest>/versions/: the runner's BLAVE_LOOKAHEAD_VERDICT
+TRANSFER_REFUSED = ("LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK")   # = strategy_reporter.TRANSFER_REFUSED
 _TRANSFER_LOCK = threading.Lock()    # one import at a time: two could pick the same free <dest>
 _TRANSFER_PROCS = {}                 # dest → the run Popen this process started
 
@@ -9533,6 +9535,14 @@ def _settle_transfer(name, pid, rc=None, timed_out=False):
                 return "done"
             doc.update(status="failed", err="TIMEOUT" if timed_out else
                        ("SUPERSEDED" if rc == 0 else _classify_rerun(tail)))
+            if doc["err"] == "REFUSED":
+                try:
+                    v = atomic_file.load_json(_transfer_path(name, "versions", TRANSFER_VERDICT), encoding="utf-8")
+                except (OSError, ValueError):
+                    v = None
+                code = _auto_bt_classify(1, "", v, None)[0] if isinstance(v, dict) else None
+                if code in TRANSFER_REFUSED:
+                    doc["refused"] = code
         elif timed_out:
             doc.update(status="done", exit=None, stopped_after_s=TRANSFER_TRIAL_TIMEOUT_S, tail=tail)
         else:
@@ -9617,6 +9627,12 @@ def _start_transfer_run(dest, kind, origin, expect_hash):
     env = _strategy_subprocess_env("backtest", BLAVE_QUIET="1", **extra)
     if kind == "backtest":
         env["BLAVE_EXPECT_CODE_HASH"] = expect_hash
+        # which check refused it (_settle_transfer → `refused`): the page names it instead of guessing
+        env["BLAVE_LOOKAHEAD_VERDICT"] = f"strategies/{dest}/versions/{TRANSFER_VERDICT}"
+        try:
+            os.remove(_transfer_path(dest, "versions", TRANSFER_VERDICT))
+        except OSError:
+            pass
     at = int(time.time())
     with atomic_file.open_truncate(_transfer_path(dest, "transfer.log")) as logf:
         proc = subprocess.Popen([_workspace_python(), script], cwd=WORKSPACE, env=env,
@@ -10339,6 +10355,7 @@ AUTO_BT_ITERATE_STALE_S = 40 * 60                   # = lib/iterate.STALE_S
 AUTO_BT_DATA_BACKOFF_S = (30 * 60, 2 * 3600, 6 * 3600)
 AUTO_BT_NO_TRADES_FINAL = 3                         # a 0-trade Type C may be a data gap: final on the third
 AUTO_BT_SWEEP_WAIT_S = 15
+AUTO_BT_SWEEP_MAX = 3                               # killed by the pre-report sweep this often → final (TIMEOUT)
 AUTO_BT_VERDICT = ".auto_verdict.json"              # strategies/<name>/versions/: runner's BLAVE_LOOKAHEAD_VERDICT
 # = portfolio_reporter.AUTO_BT_ERRS. Final for the hash: the watcher never runs that code again
 # (〔再跑一次〕clears AUTO_BT_RETRYABLE; an edit changes the hash).
@@ -10377,9 +10394,10 @@ def _auto_bt_write(name, status, h, prev=None, **kw):
     if not os.path.isdir(os.path.join(WORKSPACE, "strategies", name)):
         return
     doc = {"status": status, "at": int(time.time()), "hash": h}
-    tries = (prev or {}).get("tries") if (prev or {}).get("hash") == h else None
-    if isinstance(tries, int) and not isinstance(tries, bool) and tries > 0:
-        doc["tries"] = tries
+    for k in ("tries", "sweeps"):
+        v = (prev or {}).get(k) if (prev or {}).get("hash") == h else None
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+            doc[k] = v
     doc.update({k: v for k, v in kw.items() if v is not None})
     if status == "running":
         doc["pid"] = os.getpid()
@@ -10438,7 +10456,8 @@ def _funded_names():
     """Strategies with money on any account, read as lib.portfolio does (= agent_turn._trading_amounts,
     which the listener does not import): the UI mirror manager/amounts.ui.json when valid, else
     portfolio_config.json; `amounts` plus the added accounts' `allocations` cells
-    (exec_style._scoped_total). None when the config is there but unreadable, or an amount is not a
+    (exec_style._scoped_total); a config with no `amounts` at all: `weights` > 0 (the pre-08-03 shape
+    lib still trades). None when the config is there but unreadable, or an amount / weight is not a
     number — who is live cannot be told, so nothing is run."""
     def load(fname):
         try:
@@ -10454,7 +10473,21 @@ def _funded_names():
             return set()
         if not isinstance(src, dict):
             return None
-    amounts = src.get("amounts") or {}
+    amounts = src.get("amounts")
+    if amounts is None:
+        # a config from before `amounts` (2026-08-03) still trades on `weights` (lib.portfolio.strategy_amounts:
+        # account_value × leverage × weight): a weight above 0 is money, whatever the other two read
+        weights = src.get("weights") or {}
+        if not isinstance(weights, dict):
+            return None
+        out = set()
+        for k, w in weights.items():
+            try:
+                if float(w or 0) > 0:
+                    out.add(k)
+            except (TypeError, ValueError):
+                return None
+        return out
     if not isinstance(amounts, dict):
         return None
     alloc = src.get("allocations") if isinstance(src.get("allocations"), dict) else {}
@@ -10509,10 +10542,16 @@ def _iterating(name):
         return False
     if not isinstance(op, dict):
         return False
+    # = lib/iterate._alive: no start time counts as 0 (dead); older than STALE_S is dead; a recorded
+    # turn pid that is gone is dead (lib also compares the start stamp; a reused pid here only waits
+    # out the 40 minutes)
     started = op.get("started")
     if isinstance(started, bool) or not isinstance(started, (int, float)):
-        return True
-    return time.time() - started <= AUTO_BT_ITERATE_STALE_S
+        return False
+    if time.time() - started > AUTO_BT_ITERATE_STALE_S:
+        return False
+    pid = str(op.get("pid") or "").partition(":")[0]
+    return not pid.isdigit() or int(pid) <= 0 or _pid_alive(int(pid))
 
 
 def _auto_bt_busy(name):
@@ -10735,7 +10774,9 @@ def _auto_bt_run(name, h):
         if after is None:
             return "EXIT", None
         if after == before:
-            return "SUPERSEDED", None
+            # the runner discards a run whose file changed under it; the same file exiting 0 without
+            # writing stats (a run() never reached, an exception swallowed) is that code's failure
+            return ("SUPERSEDED", None) if _raw_hash_of(name) != h else ("EXIT", None)
         import strategy_reporter
         return ("MINT_FAILED", None) if strategy_reporter.backtest_stale(name) else (None, None)
     try:
@@ -10782,7 +10823,16 @@ def _auto_bt_settle(name, h, code, why, doc):
     if code == "SUPERSEDED":
         _auto_bt_drop(name)   # the file changed under the run: the next scan starts over on the new hash
         return
-    if code in ("BUSY", "SWEEP"):
+    if code == "SWEEP":
+        # a report schedule denser than this backtest's run time would kill it forever: counted, final at the cap
+        n = ((doc or {}).get("sweeps") or 0) if (doc or {}).get("hash") == h else 0
+        n = (n if isinstance(n, int) and not isinstance(n, bool) else 0) + 1
+        if n >= AUTO_BT_SWEEP_MAX:
+            _auto_bt_write(name, "failed", h, doc, err="TIMEOUT", sweeps=n)
+        else:
+            _auto_bt_write(name, "queued", h, doc, sweeps=n)
+        return
+    if code == "BUSY":
         _auto_bt_write(name, "queued", h, doc)
         return
     if code == "YIELD":
@@ -10842,11 +10892,18 @@ def _auto_bt_wait_stopped(limit_s, name=None):
     return False
 
 
+def _auto_bt_first_not_before(now):
+    """When the watcher's first ordinary run may start: at once on the desktop; on a cloud box a random
+    0–AUTO_BT_FIRST_JITTER_S later, so a runtime update does not start the fleet's backlog at one minute.
+    〔再跑一次〕 (the front of the queue) ignores it."""
+    import random
+    return now + (0 if _local_mode() else random.uniform(0, AUTO_BT_FIRST_JITTER_S))
+
+
 def _auto_bt_loop():
     """The watcher thread (_scheduler_loop starts it once). Cloud: the first runs wait a random
     0–AUTO_BT_FIRST_JITTER_S after start (records are written meanwhile; 〔再跑一次〕 is not held)."""
-    import random
-    not_before = time.time() + (0 if _local_mode() else random.uniform(0, AUTO_BT_FIRST_JITTER_S))
+    not_before = _auto_bt_first_not_before(time.time())
     while True:
         ran = False
         try:
