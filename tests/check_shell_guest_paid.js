@@ -54,7 +54,8 @@ const J = JSON.stringify;
         data: { signedIn: true, strategies: o.list || [S({ id: 3 }), S({ id: 9 }), S({ id: 5 })] }, stale: false, ownedArm: false, ownedBusy: false, ownedTok: null, ownedPick: undefined, ownedHoldAt: null },
       libLoad: async () => { log.loads++; },
       libOpen: async () => { log.libOpen = (log.libOpen || 0) + 1; },
-      libShowDetail: (id, auto) => { log.detail.push(id); log.auto = auto; }, libCtaMain: () => ({ focus: () => { log.focus++; } }), libTrack: (n) => log.track.push(n),
+      libShowDetail: (id, auto) => { log.detail.push(id); log.auto = auto; }, libCtaMain: () => { const m = { cls: new Set(), on: {}, classList: { add: (c) => m.cls.add(c), remove: (c) => m.cls.delete(c) },
+        addEventListener: (e, f, o) => { m.on[e] = f; m.once = !!(o && o.once); }, focus: (o) => { log.focus++; log.focusOpt = o; log.focusCls = [...m.cls]; } }; log.btn = m; return m; }, libTrack: (n) => log.track.push(n),
       window: { blave: {
         libraryInstalled: async () => Object.assign({}, o.installed || {}),
         libraryOwnedOpened: async (id) => { if (id !== undefined) log.opened.push(id); if (o.openedFail) throw new Error("x"); return (o.opened || []).slice(); },
@@ -72,6 +73,12 @@ const J = JSON.stringify;
       J(sum(K)) === J({ detail: [5], opened: [5], track: ["lib_owned_open"], focus: 1, arm: false, libOpen: 1 }) && K.log.auto === true, sum(K));
     K.libOwnedTok(); await tick();
     ok("A1 登入狀態沒翻轉(還是登入著,例如下架作廢清單)不再上膛、不再開", K.log.detail.length === 1, sum(K)); }
+  { const K = world({}); K.libOwnedTok(); await tick(); const b = K.log.btn;
+    const before = J(K.log.focusCls); b.on.blur(); 
+    ok("A1 自動帶到主鈕的焦點看得到:focus 前掛 is-auto-focus、帶 focusVisible;失焦拿掉記號(只綁一次),之後滑鼠點不出圈",
+      before === '["is-auto-focus"]' && K.log.focusOpt && K.log.focusOpt.focusVisible === true && b.cls.size === 0 && b.once === true, [before, K.log.focusOpt, [...b.cls]]);
+    const css = read(path.join(R, "library.css"));
+    ok("A1 is-auto-focus 的圈同全域 :focus-visible(2px --focus-ring、offset 2),只在 :focus 時畫、只限主鈕那一格", /^\.lib-cta \.is-auto-focus:focus \{ outline: 2px solid var\(--focus-ring\); outline-offset: 2px; \}/m.test(css)); }
   { const K = world({ opened: [5] }); K.libOwnedTok(); await tick();
     ok("A1 開過的那支不再開:換下一支最近買的", J(K.log.detail) === "[3]" && J(K.log.opened) === "[3]", sum(K)); }
   { const K = world({ opened: [3, 5, 9] }); K.libOwnedTok(); await tick();
@@ -283,9 +290,17 @@ const J = JSON.stringify;
     ok("C 判準:required 與未標(含 null、奇怪值)出,none 不出", shows("required") && shows(undefined) && shows(null) && shows("weird") && !shows("none"));
     const pd = cutFn(lib, "libPaintDetail");
     ok("C 詳情規格列:排在最高曝險之後、最後一格;標籤掛說明(同關卡 tooltip)、值寫「需要」",
-      /if \(libNeeds\(s\) !== "none"\) dd\(libGateTip\(libEl\("span", "", t\("lib\.meta\.data"\)\), t\("lib\.gloss\.data"\), "lib-data-tip"\), t\("lib\.meta\.dataNeed"\)\);/.test(pd)
+      /if \(libNeeds\(s\) !== "none"\) dd\(libGateTip\(libEl\("span", "", t\("lib\.meta\.data"\)\), t\("lib\.gloss\.data"\), "lib-data-tip", true\), t\("lib\.meta\.dataNeed"\)\);/.test(pd)
       && pd.indexOf("lib.meta.data") > pd.indexOf("lib.meta.exposure") && pd.indexOf("lib.meta.data") < pd.indexOf("c3.appendChild(dl)")
       && /if \(k instanceof Node\) dt\.appendChild\(k\); else dt\.textContent = k;/.test(pd));
+    { // 泡泡方向:規格列標籤在中欄左緣,泡泡要從左對齊往右長(開發版截圖靠右對齊被左緣裁掉);關卡那兩個仍靠右
+      const K = { document: { createElement: (tag) => { const e = { tag, kids: [], attrs: {}, className: "", setAttribute: (k, v) => { e.attrs[k] = v; }, appendChild: (c) => e.kids.push(c), append: (...c) => e.kids.push(...c) }; return e; } } };
+      vm.createContext(K); vm.runInContext(cutFn(lib, "libEl") + "\n" + cutFn(lib, "libGateTip"), K);
+      const a = K.libGateTip(K.libEl("span"), "x", "a", true), b = K.libGateTip(K.libEl("span"), "x", "b");
+      const css = read(path.join(R, "library.css"));
+      ok("C 規格列的說明泡泡從左緣往右長(.lib-tipw.start:left 0、right auto),關卡的照舊靠右", a.className === "lib-tipw start" && b.className === "lib-tipw"
+        && /^\.lib-tipw\.start \.tip \{ left: 0; right: auto; \}/m.test(css) && /^\.lib-tipw \.tip \{ left: auto; right: 0; width: max-content; \}/m.test(css)
+        && !/libGateTip\([^\n]*"lib-gate-(na|rob)-tip", true\)/.test(lib), [a.className, b.className]); }
     ok("C 字:zh／en 照 spec §5.1 與設計師 en 定稿", STR.zh["lib.meta.data"] === "Blave 資料" && STR.zh["lib.meta.dataNeed"] === "需要" && STR.zh["lib.gloss.data"] === "含在 Blave Agent 方案，首次可試用。"
       && STR.en["lib.meta.data"] === "Blave data" && STR.en["lib.meta.dataNeed"] === "Required" && STR.en["lib.gloss.data"] === "Included in the Blave Agent plan. First-time users get a plan trial."); }
   ok("E2 停下那句改字(同網頁 bc_bindbuy_no_result),行為不動", STR.zh["lib.bb.expired"] === "沒收到付款結果。沒付的話不會扣款。" && STR.en["lib.bb.expired"] === "No payment result came back. If you didn't pay, nothing was charged."

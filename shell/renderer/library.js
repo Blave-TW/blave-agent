@@ -1133,7 +1133,9 @@ async function libOwnedTry() {
   await libOpen({ silent: true });
   if (libEnv() !== "local" || $("lib").hidden) return;
   libShowDetail(id, true);
-  const m = libCtaMain(); if (m) m.focus();
+  // 自動帶到的焦點要看得到(canon interaction › Focus):程式給的焦點 Chromium 不一定算 :focus-visible,掛一個只活到失焦的記號補上同一圈
+  const m = libCtaMain();
+  if (m) { m.classList.add("is-auto-focus"); m.addEventListener("blur", () => m.classList.remove("is-auto-focus"), { once: true }); m.focus({ focusVisible: true }); }
   window.blave.libraryOwnedOpened(id).catch(() => {});
   libTrack("lib_owned_open");
 }
@@ -1267,7 +1269,7 @@ function libPaintDetail(s) {
   if (s.direction && LIB_DIR_KEYS[s.direction]) dd(t("lib.meta.direction"), t(LIB_DIR_KEYS[s.direction]));
   if (typeof s.max_exposure === "number") dd(t("lib.meta.exposure"), libRich("lib.exposure", { n: libMono(String(+s.max_exposure.toFixed(2))) }));
   // Blave 資料(spec guest-paid §3.3 C):要資料(含未標,同 api _needs_data)才出、排最後;說明掛在標籤上(同關卡的 tooltip)。字同網頁 bc_mp_meta_data 三鍵
-  if (libNeeds(s) !== "none") dd(libGateTip(libEl("span", "", t("lib.meta.data")), t("lib.gloss.data"), "lib-data-tip"), t("lib.meta.dataNeed"));
+  if (libNeeds(s) !== "none") dd(libGateTip(libEl("span", "", t("lib.meta.data")), t("lib.gloss.data"), "lib-data-tip", true), t("lib.meta.dataNeed"));
   c3.appendChild(dl); det.appendChild(c3);
   if (chartHost) {
     const curve = Object.assign({}, r, { to: libCurveEnd(s), split: sn && sn.updatedTo ? sn.split : null });
@@ -1977,8 +1979,9 @@ function libBenchTip(bm) {
   return libJoin(t(bm.adjusted === false ? "bt.tip.benchmarkBhRaw" : "bt.tip.benchmarkBhAdj", { sym }), bm.as_of ? t("bt.tip.benchmarkBhAsOf", { date: bm.as_of }) : "");
 }
 // 品質關卡那格的短解釋:同 libBenchTable 的泡泡(lib-tipw + mp-tip + .tip),字本身是觸發點,字級色都跟著那格
-function libGateTip(node, text, id) {
-  const tw = libEl("span", "lib-tipw"), btn = libEl("button", "mp-tip"), tip = libEl("span", "tip", text);
+// start:觸發字在欄的左緣(規格列標籤),泡泡從左邊對齊往右長;預設靠右對齊(關卡的值在卡片右緣)
+function libGateTip(node, text, id, start) {
+  const tw = libEl("span", "lib-tipw" + (start ? " start" : "")), btn = libEl("button", "mp-tip"), tip = libEl("span", "tip", text);
   btn.type = "button"; btn.appendChild(node); tip.id = id; tip.setAttribute("role", "tooltip"); btn.setAttribute("aria-describedby", id);
   tw.append(btn, tip);
   return tw;
