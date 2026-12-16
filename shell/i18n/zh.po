@@ -3757,7 +3757,7 @@ msgstr "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原�
 
 # 0.2.3 trade_stopped(本機自動下單為什麼停;spec strategy-stop-reason-telemetry-2026-12-16 §4,Wei 定稿)
 msgid "priv.c.stuck.12"
-msgstr "自動下單停下來時，記原因類別與跑了多久"
+msgstr "自動下單停下來時，記原因類別、模擬或真錢、跑了多久"
 
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"

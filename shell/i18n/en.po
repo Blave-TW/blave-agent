@@ -3732,7 +3732,7 @@ msgstr "When an update fails: the kind of app location and error, never the path
 
 # 0.2.3 trade_stopped (why local auto-trading stopped)
 msgid "priv.c.stuck.12"
-msgstr "When auto-trading stops: the kind of reason and how long it ran"
+msgstr "When auto-trading stops: the kind of reason, paper or real money, and how long it ran"
 
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"

@@ -62,7 +62,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   { const r = rig({ trading: false, phase: "ready", draft: "clean" }), res = await r.run({ confirmed: true });
     t("沒在下單、畫面已開過 §4.1(confirmed):直接 install,不再問、不跑 draftGate;裝成才送埋點 feature_used update_restart", res.ok === true && r.log.join() === "install:ok,noteManual,used,installWatch" && r.ctx.restarting === "installing" && r.boxes.length === 0 && r.tracked.join() === "feature_used:update_restart" && r.ctx.draftOk === true, r.log);
-    t("…trade_stopped:沒在下單那條在 install 之前照狀態判一次(不帶確認)", JSON.stringify(r.stops) === JSON.stringify([{ c: null, at: r.log.indexOf("install:ok") }]), r.stops); }
+    t("…trade_stopped:沒在下單那條裝成之後照狀態判一次(不帶確認)", JSON.stringify(r.stops) === JSON.stringify([{ c: null, at: r.log.indexOf("install:ok") + 1 }]), r.stops); }
   { const r = rig({ trading: false, phase: "ready", draft: "dirty" }), res = await r.run({ confirmed: true });
     t("…有草稿也不跑 draftGate、不跳系統框(草稿那句 §4.1 已經講了)", res.ok === true && !r.log.includes("draftGate") && !r.log.includes("draftDirty") && !r.log.includes("NATIVE DIALOG"), r.log); }
   { const r = rig({ trading: false, phase: "ready", go: true }), res = await r.run();
@@ -73,7 +73,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const r = rig({ trading: false, phase: "ready", go: false }); await r.run(bad);
     t("confirmed 只認 === true(" + JSON.stringify(bad) + " 當沒帶,照樣先問)", r.log.join() === "ask:plain", r.log); }
   { const r = rig({ trading: false, phase: "ready", draft: "clean", installRes: { ok: false, error: "NOT_READY" } }), res = await r.run({ confirmed: true });
-    t("…install 沒成:收回 draftOk、不送埋點(不多算,稽核 P2-6)", res.ok === false && r.ctx.draftOk === false && r.tracked.length === 0, r.log); }
+    t("…install 沒成:收回 draftOk、不送埋點(不多算,稽核 P2-6)", res.ok === false && r.ctx.draftOk === false && r.tracked.length === 0, r.log);
+    t("…install 沒成:trade_stopped 不判(app 照常開著,交給 traySync)", r.stops.length === 0, r.stops); }
   { const r = rig({ trading: true, go: true, draft: "dirty" }), res = await r.run();
     t("下單中、有草稿:主行程用 draftDirty 判,草稿那句併進 §4.2(unsaved: true);按確認照樣停單收工再 install,draftOk 記下",
       res.ok === true && r.log[0] === "draftDirty" && !r.log.includes("draftGate") && r.boxes.length === 1 && r.boxes[0].kind === "trading" && r.boxes[0].data.unsaved === true && r.log.includes("install:ok") && r.ctx.draftOk === true, [r.log, r.boxes]); }

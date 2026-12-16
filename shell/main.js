@@ -5494,9 +5494,9 @@ async function restartToUpdate(opts) {
       if (anyTurnOrQueued()) return { ok: false, error: "TURN_BUSY" };
       draftOk = true;   // quitAndInstall 會關視窗、走 before-quit
       setRestarting("installing");   // 關窗攔截靠它放行(手機對話開著時不放行就只會藏窗);也擋掉 engineAbort 期間新開的回合
-      startStep("trade stop", () => tradeStopQuit(null));   // 沒在下單:之前停下、還在確認中的那一次照狀態判
       await engineAbort(); const res = updater().install();
-      if (res.ok) { noteManualTarget(); used(); installWatch(); } else { draftOk = false; setRestarting(null); }
+      // 沒在下單:之前停下、還在確認中的那一次照狀態判;裝不成 app 照常開著,留給 traySync 照常判
+      if (res.ok) { startStep("trade stop", () => tradeStopQuit(null)); noteManualTarget(); used(); installWatch(); } else { draftOk = false; setRestarting(null); }
       return res;
     }
     // 下單中:有沒有草稿由主行程問(畫面重算會慢一步);查的那 1.5 秒裡停了單 → 重判,改開 §4.1
@@ -6365,7 +6365,7 @@ app.on("before-quit", (e) => {
       .then((r) => { quitAsking = false; if (r.response === sg.goIndex) { quitConfirmed = true; app.quit(); } else quitCanceled(); }, () => { quitAsking = false; quitCanceled(); });
     return;
   }
-  // 自動下單為什麼停(trade_stopped):框都過了、放行這一刻判類並清記號。放在 quitTelOnce() 之前:開關關著也要清(R2)
+  // 自動下單為什麼停(trade_stopped):框都過了、放行這一刻判類並清記號。放在 quitTelOnce() 之前:它在開關關著時回 false,掛在它後面的話關著的人記號會留到下次啟動、被誤補報
   if (!quitting && typeof tradeStopQuit === "function") tradeStopQuit(quitTradeOk);
   // 結束時在哪個畫面(app_quit)、第一次安裝被關掉(first_abort):問過的框都過了才送,等它出門再走(最多 QUIT_TEL_MS)。
   // 更新重開(restarting)不擋:quitAndInstall 途中多一次 preventDefault 會讓它裝了不重開

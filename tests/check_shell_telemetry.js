@@ -1071,6 +1071,14 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       const b2 = rig({ file: b.file() });
       t("結束時當場判:HALT 剛掛、輪詢還沒處理就結束 → 照 HALT 定類;off:proc 第 30 秒、沒跳確認框 → proc_died;記號清掉、下次啟動不補報",
         J(a.sent.map((x) => x.why)) === '["user_pause"]' && a.file() === null && J(b.sent.map((x) => x.why)) === '["proc_died"]' && b.file() === null && b2.ts.boot(true) === false); }
+    { const st = haltSt({ source: "web", closing: true }); st.report.daemon.reconciler = { running: false, wanted: false };
+      const r = started(); r.cmd("close_then_unbind", 10000); r.adv(1000); r.ts.tick(st, false); r.adv(5000); r.ts.tick(st, false);
+      t("HALT 先判:source web、closing:true、10 秒前送過 close_then_unbind,同時對帳器 running／wanted 都是 false → runState 是 off:halt、送 user_unbind",
+        TS.runState(st, false) === "off:halt" && J(r.sent.map((x) => x.why)) === '["user_unbind"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(procSt({ wanted: false }), false); r.adv(30000); r.ts.quit(haltSt({ source: "web" }), false, null);
+      t("結束時的判類順序:確認框 > 第一輪鎖住的大類 > 當下的 HALT > other;鎖了 off:proc 之後結束前才冒出 HALT → 仍是 proc_died", J(r.sent.map((x) => x.why)) === '["proc_died"]'); }
+    { const r = started(); r.adv(1000); r.ts.tick(haltSt({ source: "web" }), false); r.adv(5000); r.ts.tick(liveSt(), true); r.adv(600000); r.ts.tick(liveSt(), true);
+      t("HALT 在下一輪之前就解除:不送、記號留著(當沒停過)", r.sent.length === 0 && !!r.file() && !r.file().boot); }
     { const r = started(); r.adv(1000); r.ts.tick(procSt({ wanted: true }), false); r.adv(30000); r.ts.quit(procSt({ wanted: true }), false, "quit");
       t("結束確認優先(R5):第一輪鎖了 off:proc、對帳器 wanted:true,跳了確認框、按結束 → quit", J(r.sent.map((x) => x.why)) === '["quit"]'); }
     { const r = started({ enabled: false }); r.adv(1000); r.ts.quit(liveSt(), true, "quit"); const f = r.file();
@@ -1148,9 +1156,9 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       t("main.js before-quit:結束確認按結束時記 quit(跟 noteQuit 同一處、只在下單中);判類步驟在 quitTelOnce() 之前(開關關著也清記號);那一則併進 quitTelemetry 的 sends",
         /if \(_tradeHost && live\) \{ quitTradeOk = "quit"; _tradeHost\.noteQuit\(\); \}/.test(bq) && iStep > 0 && iTel > iStep && (mainTs.match(/quitTradeOk = "quit"/g) || []).length === 1
         && /if \(quitStopSend\) sends\.push\(quitStopSend\);/.test(mainTs.slice(mainTs.indexOf("function quitTelemetry()"))));
-      t("main.js 更新重開:下單中按了確認 → update,在 noteQuit／stop 之前;沒在下單的那條在 install 之前照狀態判",
+      t("main.js 更新重開:下單中按了確認 → update,在 noteQuit／stop 之前;沒在下單的那條裝成(res.ok)之後才照狀態判",
         rs.indexOf('tradeStopQuit("update")') > 0 && rs.indexOf('tradeStopQuit("update")') < rs.indexOf("_tradeHost.noteQuit(); await _tradeHost.stop();")
-        && rs.indexOf("tradeStopQuit(null)") > 0 && rs.indexOf("tradeStopQuit(null)") < rs.indexOf("const res = updater().install();"));
+        && /if \(res\.ok\) \{ startStep\("trade stop", \(\) => tradeStopQuit\(null\)\);/.test(rs));
       t("main.js 只經 createTradeStop 送 trade_stopped(全檔一處);記號存 ui-prefs 的 tradeRun",
         (mainTs.match(/"trade_stopped"/g) || []).length === 1 && /tm\(\)\.track\("trade_stopped", props, done\)/.test(mainTs) && /uiPrefsPatch\(\{ tradeRun: m \}\)/.test(mainTs)); }
     const apiTs = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "desktop_telemetry.py");
