@@ -9747,7 +9747,7 @@ msgid "tr.head.noVenue"
 msgstr "Paused · No exchange connected"
 
 msgid "tr.reuse.noTotal"
-msgstr "Can't total the amounts: a strategy's currency is unknown. Check it in Portfolio, then start."
+msgstr "A strategy's currency isn't set, so there's no total."
 
 msgid "tr.reroute.halfNotSent"
 msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."

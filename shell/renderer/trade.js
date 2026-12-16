@@ -1638,6 +1638,20 @@ function trCfWillOrder(n, s, contracts) {
   if (!syms) return !trUsNoAuto(r, null, [n]);
   return syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
 }
+/* 沿用金額那一框(trReuseTotals)算進合計與清單的列:照存檔後的路由,這家下得了才算(同網頁 pfOrderAmounts 單帳戶那一支、pfFlowPlan)。
+   外匯與不能自動下單的美股不算;一家都沒綁算(只看訊號);存檔後沒路由不算;路由那家交易它任一標的才算,標的判不出也算 */
+function trReuseGoes(n, r) {
+  if (trFxOnly(r, n)) return false;
+  const st = ((r && r.states) || {})[n] || {}, x = TR.list.find((y) => y.name === n) || {}, tc = trTypeC(st, n);
+  if (tc || x.portfolio === true ? trUsNoAuto(r, null, [n]) && (!tc || tc.keys.every((k) => trUsNoAuto(r, k, [n]))) : trUsNoAuto(r, st.symbol || x.symbol || null, [n])) return false;
+  return trAsSaved(() => {
+    const sr = trSaveRouting(r);
+    if (!(sr ? sr.bound.length : trVenueIds(r).length)) return true;
+    const v = trSavedRoute(n, r); if (!v) return false;
+    const syms = trCfSymsOf(n, st, trContracts()), vk = trVenueKind(v);
+    return !syms || syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
+  });
+}
 // 這台主機會回報所有回測過的策略的預覽嗎(runtime 1.1.134 起帶 backtest_previews):沒有 = 舊主機,草稿永遠等不到,不等
 function trPvHost(r) { return !!r && !!r.backtest_previews && typeof r.backtest_previews === "object" && !Array.isArray(r.backtest_previews); }
 /* 一支策略的預覽 → 狀態形狀(trClientTargets 吃的那種)+ 換算股數用的收盤價。舊主機只有 r.previews(投資組合、已存、最新那根) */
@@ -3546,11 +3560,12 @@ function trAskStart(opener, presOk, changed, pre0, refresh, wait, err) {
    主鈕先送 amounts(原樣,runtime 存檔時繼承唯一連著的那家,路由就補上),ack 成功再送 resume_wait。路由已經好了(只成功一半、或清過帳本那條路)只送啟動。
    st = { err: 框底那句 | null, changed: 按下時組合變了 } */
 /* 沿用金額那一句的合計:照每支的幣別分開加(口數列寫「N 口」),幣別混用時並列「1,000 USDT、5 口」。
-   回 { ok, text, rows: [{ n, v, unit }] };有一支看不出幣別 = ok false(不准啟動,不拿猜的幣別湊合計) */
+   合計與清單只算這家下得了的列(trReuseGoes);送出的 amounts 照原樣整份。
+   回 { ok, text, rows: [{ n, v, unit }] };算進去的列有一支看不出幣別 = ok false(不准啟動,不拿猜的幣別湊合計) */
 function trReuseTotals(stored) {
-  const rows = [], sums = new Map(); let ok = true;
+  const rows = [], sums = new Map(), r = trReport() || {}; let ok = true;
   Object.keys(stored || {}).forEach((n) => {
-    const v = Number(stored[n]); if (!(v > 0)) return;
+    const v = Number(stored[n]); if (!(v > 0) || !trReuseGoes(n, r)) return;
     const lot = trRowIsLot(n), z = lot ? null : trZoneOf(n);
     if (!lot && (!z || z === TR_ZONE_UNKNOWN)) ok = false;
     const key = lot ? "lots" : z, unit = lot ? t(trLotsKey(v, "tr.lotsUnit", "tr.lotUnit")) : z === TR_ZONE_UNKNOWN ? null : z;

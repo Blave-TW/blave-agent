@@ -46,6 +46,7 @@ function world(o) {
     paneSt: { chat: { off: !!o.chatOff } }, paneToggle: () => { env.paneOpened = (env.paneOpened || 0) + 1; }, autosize: () => {},
     trReport: () => report, trZView: () => ({ off: !!env.zoff }), trReroute: () => !!o.reroute, zgo: [], trZGo: (k) => { env.zgo.push(k); }, trPlanTotal: (m) => { const v = Object.values(m || {}).reduce((a, x) => a + (Number(x) || 0), 0); return { n: Object.values(m || {}).filter((x) => x > 0).length, ok: true, text: String(v), ccy: "USDT" }; }, trUnrouted: () => (o.unrouted !== undefined ? o.unrouted : o.reroute ? ["trend"] : []), trCfgUnread: (r) => !!(r && r.cfgUnread), trExecState: () => o.execState || "halted",
     // 頁首簡化:先存金額再啟動(trAskSaveStart／trSaveStart 從原文切出來跑;下面這幾支是它們碰到的周邊)
+    trReuseGoes: (n) => !(o.noGo || {})[n],   // 沿用框的「這家下得了」(真的那支在 check_shell_a1_save.js 驗);預設下得了
     trRowIsLot: (n) => !!(o.lots || {})[n], trZoneOf: (n) => ((o.zones || {})[n] !== undefined ? o.zones[n] : "USDT"), trZoneUnit: (z) => z, trFmt: (v) => String(v), trContribs: () => o.contribs || {}, poPartStates: () => ({}), trContracts: () => ({}),
     trCanonSym: (x) => x, trTwFutCanon: (x) => x, trKindOf: (res) => (res && res.kind) || (res && res.ok ? "ok" : "failed"), trSendError: (res, kind) => "err:" + kind + ":" + ((res && res.error) || ""),
     alerts: [], trAlert: (text, want) => { env.alerts.push([text, want || null]); }, trAlertCode: () => {}, trPaint: () => {}, srSay: () => {}, TR_CONFIRM_MS: 60000, TR_CONFIRM_CLOUD_MS: 240000, envHeadState: () => "halted", trIsPaper: () => o.money === "paper", envMoney: () => o.money || null,
@@ -598,6 +599,15 @@ const NONE = { text: null, n: 0, key: "", items: [] };
         w.okb.disabled === true && w.body.textContent.indexOf("tr.reuse.noTotal") >= 0 && w.okb.getAttribute("aria-describedby") === "del-ok-why");
       await w.press(); await flush();
       ok("…硬按也不送任何指令", J(w.sent) === "[]", w.sent); }
+    { const w = rw({ amounts: { trend: 500, us: 300, grid: 0 }, noGo: { us: true }, zones: { us: "?" } });
+      const reuse = cls(w, "cf-reuse"), list = cls(w, "cf-reuse-l");
+      ok("P1-3 這家下不了的列(us)不進合計也不進清單;它幣別未定也不擋啟動(同網頁 pfFlowPlan)",
+        /"total":"500 USDT"/.test(reuse.textContent) && list.textContent === "trend 500 USDT" && w.okb.disabled === false && w.body.textContent.indexOf("tr.reuse.noTotal") < 0, [reuse.textContent, list.textContent]);
+      await w.press(); await flush();
+      ok("…送出的 amounts 照原樣整份(下不了的那支與金額 0 那支都在):只是合計不算它,不從主機設定抹掉",
+        J(w.sent[0]) === J("amounts") && J(w.args[0]) === J({ amounts: { trend: 500, us: 300, grid: 0 } }), [w.sent, w.args]); }
+    { const w = rw({ amounts: { us: 300 }, noGo: { us: true } });
+      ok("P1-3 一支都下不了:合計「—」、主鈕停用(同網頁 segs 空時停用)", /"total":"—"/.test(cls(w, "cf-reuse").textContent) && w.okb.disabled === true, cls(w, "cf-reuse").textContent); }
     { const w = rw({});
       await w.press(); await flush();
       ok("§3.1 按主鈕:先送 amounts(金額照原樣,含金額 0 那支)、ack 成功再送 resume_wait;本機對帳器沒在跑再補 restart_reconciler;框關、記 start_reroute",
