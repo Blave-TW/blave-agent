@@ -1606,7 +1606,7 @@ msgid "cx.connected"
 msgstr "已連接"
 
 msgid "cx.linkOk"
-msgstr "串接成功：金鑰讀得到帳戶。交易權限在第一筆下單時確認。"
+msgstr "連接成功：金鑰讀得到帳戶。交易權限在第一筆下單時確認。"
 
 msgid "cx.perfNote"
 msgstr "模擬成交，交易成本照策略的設定。"
@@ -1646,15 +1646,15 @@ msgid "cx.err.bitgetCopyKeyBound"
 msgstr "跟單或帶單帳戶的金鑰讀不到帳戶。用一般帳戶在「API 管理」建交易金鑰，勾讀取與交易、不勾提領。"
 
 msgid "cx.failShort"
-msgstr "串接失敗"
+msgstr "連接失敗"
 
 # 總覽標題下:讀帳失敗而且下單程式沒在跑(登入失敗停掉那一類);出口在設定分頁,不叫人去配金額
 msgid "cx.failStopped"
-msgstr "串接失敗，下單程式沒在跑。到「設定」處理。"
+msgstr "連接失敗，下單程式沒在跑。到「設定」處理。"
 
 # Binance 重查判定 IP_CHANGED 時標題下狀態行用的那句(頂列仍是短詞 cx.failShort)(其他 reason 仍是 cx.failShort);{ip} = binance_link 驗過的 IPv4
 msgid "cx.failIp"
-msgstr "串接失敗：你的對外 IP 換成 {ip}，到 Binance 把它加進這把 API key 的白名單"
+msgstr "連接失敗：你的對外 IP 換成 {ip}，到 Binance 把它加進這把 API key 的白名單"
 
 msgid "cx.sendFail"
 msgstr "連接沒有完成（{err}）。再按一次試試。"
