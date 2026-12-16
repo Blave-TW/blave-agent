@@ -1142,11 +1142,15 @@ function trAutoRec(r, n) {
   if (out.err === "NO_DATA" && typeof x.why === "string") out.why = x.why;
   return out;
 }
-// 已存的金額 > 0(原本那個帳戶的 amounts 加新增帳戶的 allocations 格;同 runtime _funded_names)
+/* 已存的金額 > 0,同 runtime _funded_names:原本那個帳戶的 amounts 加新增帳戶的 allocations 格;
+   amounts 不是物件(8 月以前的舊設定,lib 照 account_value × leverage × weight 下單)時看 weights[n] > 0 */
 function trFundedOf(r) {
-  const c = (r && r.config) || {}, am = c.amounts && typeof c.amounts === "object" ? c.amounts : {}, al = c.allocations && typeof c.allocations === "object" ? c.allocations : {};
+  const c = (r && r.config) || {}, al = c.allocations && typeof c.allocations === "object" ? c.allocations : {};
   const num = (v) => { const f = Number(v); return isFinite(f) && f > 0 ? f : 0; };
-  return (n) => num(am[n]) + Object.values(al[n] && typeof al[n] === "object" ? al[n] : {}).reduce((a, v) => a + num(v), 0) > 0;
+  const own = (o, n) => !!o && typeof o === "object" && !Array.isArray(o) && Object.prototype.hasOwnProperty.call(o, n);
+  if (!c.amounts || typeof c.amounts !== "object" || Array.isArray(c.amounts)) return (n) => own(c.weights, n) && num(c.weights[n]) > 0;
+  const am = c.amounts;
+  return (n) => (own(am, n) ? num(am[n]) : 0) + Object.values(own(al, n) && al[n] && typeof al[n] === "object" ? al[n] : {}).reduce((a, v) => a + num(v), 0) > 0;
 }
 /* trPickRows 的 auto:報告帶 can_auto_backtest(runtime 會自己重跑)才回判斷函式,舊 runtime = null(照舊 stale 那條)。seen = 這一袋的 trAutoSeen 表 */
 function trAutoOf(r, seen, nowMs) {

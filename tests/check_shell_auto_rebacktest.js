@@ -93,6 +93,21 @@ ok("trAutoOf:沒有 can_auto_backtest(舊 runtime)= null", C.trAutoOf(rep({ can_
 const fo = C.trAutoOf(rep({ stale_backtest: ["a", "b", "c"], config: { amounts: { a: 0, b: 10 }, allocations: { c: { binance__a2: 5 } } } }), {}, NOW);
 ok("trAutoOf:金額 0 的照樣自動;原本帳戶有錢、或只有新增帳戶的格有錢 = fund;不在 stale 名單 = null",
   fo("a").k === "wait" && fo("b").k === "fund" && fo("c").k === "fund" && fo("z") === null);
+// 設定形狀矩陣(= runtime _funded_names;tests/check_auto_rebacktest.py 逐例對 lib 的讀法)
+const FUND_CASES = [
+  [{ amounts: { a: 5, b: 0 } }, { a: true, b: false, c: false }],
+  [{ amounts: { a: 0 }, allocations: { a: { okx__a2: 3 } } }, { a: true, b: false, c: false }],
+  [{ account_value: 1000, weights: { a: 1.0, b: 0, c: "x" } }, { a: true, b: false, c: false }],   // 8 月以前的舊格式:只有 weights
+  [{ amounts: null, weights: { b: 0.5 } }, { a: false, b: true, c: false }],
+  [{ amounts: [1], weights: { a: 1 } }, { a: true, b: false, c: false }],
+  [{ weights: [1, 1] }, { a: false, b: false, c: false }],
+  [{}, { a: false, b: false, c: false }],
+];
+ok("trFundedOf 設定形狀矩陣:amounts／allocations;amounts 不是物件時看 weights > 0;壞值與原型鍵不算",
+  FUND_CASES.every(([config, want]) => { const f = C.trFundedOf({ config }); return Object.keys(want).every((n) => f(n) === want[n]) && f("toString") === false; }),
+  J(FUND_CASES.map(([config]) => { const f = C.trFundedOf({ config }); return ["a", "b", "c", "toString"].map(f); })));
+const wo = C.trAutoOf(rep({ stale_backtest: ["a", "b"], config: { account_value: 1000, weights: { a: 1, b: 0 } } }), {}, NOW);
+ok("舊格式 weights 的設定:權重 > 0 那列 = fund(框裡不寫字、不會卡在更新績效中),權重 0 那列照常自動", wo("a").k === "fund" && wo("b").k === "wait");
 
 // ── 2. trPickRows ──
 const L = ["a", "b", "c", "d"].map((name) => ({ name, displayName: name.toUpperCase(), hasBacktest: true }));
