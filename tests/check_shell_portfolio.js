@@ -151,7 +151,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trTotalText",
-    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
@@ -218,6 +218,57 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   ctx.TR = bag({ binance: V }); ctx.BOX = null; ctx.DIRECT = 0;
   vm.runInContext("TR = this.TR; trCfOpen({ names: trNames(), stored: trBase(), opener: null })", ctx);
   ok("#15 連上交易所、下單程式沒在跑:按下去不會送單 → 「儲存金額」", !!ctx.BOX && ctx.BOX.title === "tr.cf.title" && ctx.DIRECT === 0, J(ctx.BOX && ctx.BOX.title));
+  { /* 連接後自動儲存(spec connect-autosave §2-1、§3):儲存列真的畫出來的鈕。沒連帳戶＋有草稿 =〔還原〕〔連接帳戶〕(沒有〔儲存〕);
+       有壞格時停用;連上交易所 =〔儲存〕;沒有草稿 = 現行「還沒連接下單帳戶 ·〔連接帳戶〕」(go-connect);雲端視角不換 */
+    const keepTR = ctx.TR, keepEHS = vm.runInContext("envHeadState", ctx);
+    const btns = (b, hs, prep) => { ctx.TR = b; vm.runInContext(`envHeadState = () => ${J(hs)};`, ctx); if (prep) prep(b);
+      return flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx)).filter((n) => n.tag === "button" && ["revert", "save", "cx-draft", "go-connect", "go-start"].indexOf(n.dataset.fk) >= 0).map((n) => n.dataset.fk + (n.disabled ? ":off" : "")); };
+    const draft = btns(bag({}), "noaccount"), bad = btns(bag({}), "noaccount", (b) => { b.bad = { btc: "x" }; b.raw = { btc: "12abc" }; }), bound = btns(bag({ binance: V }), "dead"),
+      clean = btns(bag({}), "noaccount", (b) => { b.edits = {}; }), cloud = btns(bag({}), "noaccount", (b) => { b.env = "cloud"; }),
+      multi = btns(bag({}, { trade_accounts: [] }), "noaccount");
+    ok("連接後自動儲存:沒連帳戶＋草稿 → 〔還原〕〔連接帳戶〕、沒有〔儲存〕;壞格停用;已連帳戶 →〔儲存〕;沒草稿 → go-connect;雲端、多帳戶照舊〔儲存〕",
+      J(draft) === J(["revert", "cx-draft"]) && J(bad) === J(["revert", "cx-draft:off"]) && J(bound) === J(["revert", "save"]) && J(clean) === J(["go-connect"]) && J(cloud) === J(["revert", "save"]) && J(multi) === J(["revert", "save"]),
+      J({ draft, bad, bound, clean, cloud, multi }));
+    // cfgAutoFacts 真的跑(不是只比原文):第一次綁定、對帳器活著、舊 runtime 三份回報
+    ["trAmountsEdited", "trUnsaved"].forEach((n) => { if (vm.runInContext("typeof " + n, ctx) === "undefined") vm.runInContext(cutF(src, n), ctx); });
+    ctx.ENV = { cur: "local" }; vm.runInContext(cutF(psrc, "cfgAutoNext") + cutF(psrc, "cfgAutoFacts"), ctx);
+    const keepDoc = ctx.document; ctx.document = Object.assign({}, keepDoc, { activeElement: null, querySelector: () => null });
+    const facts = (extra, hs) => { const b = Object.assign(bag({ paper: V }, Object.assign({ save_routing: { bound: ["paper"], default: "paper", routes: {} }, amounts_if_idle: true, reconciler: { alive: false } }, extra)), { open: true, view: "po", poTab: "cfg" });
+      ctx.TR = b; ctx.TR_BAGS = { local: b }; vm.runInContext(`envHeadState = () => ${J(hs || "dead")};`, ctx);
+      return vm.runInContext("TR = this.TR; cfgAutoNext(TR.cfgAuto = { phase: 'save', venue: 'paper' }, cfgAutoFacts(TR, TR.cfgAuto))", ctx); };
+    const first = facts({}), alive = facts({ reconciler: { alive: true } }), old = facts({ amounts_if_idle: undefined }), other = facts({ save_routing: { bound: ["binance"], default: "binance", routes: {} } });
+    ok("cfgAutoFacts 真的跑:第一次綁定 → 存;對帳器活著、舊 runtime → 不自動存(cfg_as_skip);回報列的不是剛連的那一家 → 等",
+      first.act === "save" && alive.act === "drop" && alive.ev === "cfg_as_skip" && old.act === "drop" && old.ev === "cfg_as_skip" && other.act === "wait", J({ first, alive, old, other }));
+    ctx.document = keepDoc; ctx.TR = keepTR; ctx.envHeadState = keepEHS; delete ctx.TR_BAGS; vm.runInContext("TR = this.TR", ctx);
+  }
+  { /* 連接後自動儲存(spec connect-autosave-2026-12-15 §2-3):trCfOpen({ auto }) 守門照走、不出框、每一步帶 if_idle;
+       RECONCILER_ALIVE 不出句子、草稿留著(onBusy);別的拒絕照一般失敗(onFail、草稿留著);成功 onSaved、焦點不動。onOk 是 async:結果在檔尾 Promise.all 收 */
+    const keepTR = ctx.TR, keepWith = ctx.trWith, keep$ = ctx.$;
+    const stubs = { trSentBeforeOf: () => null, envJustMark() {}, envPaintLocalDots() {}, trPollSoon() {}, poPaintCfg() {}, trKindOf: () => "rejected", trCtErrKey: () => null,
+      trSendError: (r) => String((r && r.error) || "x"), trRejectCode: () => null, trExecState: () => "dead", clearTimeout, setTimeout };
+    const added = Object.keys(stubs).filter((k) => { const has = vm.runInContext("typeof " + k, ctx) !== "undefined"; if (!has) ctx[k] = stubs[k]; return !has; });
+    const run = (res, o) => { const sent = [], calls = [], bag0 = bag({ binance: V }), focus = [];
+      bag0.api = { tradeSend: async (cmd, a) => { sent.push([cmd, JSON.parse(J(a))]); return res; }, tradeStatus: async () => bag0.st };
+      ctx.TR = bag0; ctx.BOX = null; ctx.trWith = (_S, f) => f(); ctx.$ = (id) => ({ focus: () => focus.push(id), hidden: true });
+      let how;
+      try { how = vm.runInContext("TR = this.TR; trCfOpen", ctx)(Object.assign({ names: ["btc", "tw"], stored: { btc: 500, tw: 100000 }, auto: true,
+        onSaved: () => calls.push("saved"), onFail: () => calls.push("fail"), onBusy: () => calls.push("busy"), onSkip: () => calls.push("skip") }, o || {})); }
+      finally { ctx.trWith = keepWith; }
+      return { how, box: ctx.BOX, bag: bag0, wait: () => new Promise((r) => setTimeout(r, 20)).then(() => ({ sent, calls, focus, edits: bag0.edits, save: bag0.save, err: bag0.saveErr })) };
+    };
+    const okR = run({ ok: true, result: {} }), busyR = run({ ok: false, error: "ValueError: RECONCILER_ALIVE: reconciler is running" }), badR = run({ ok: false, error: "ValueError: amounts must be numbers" });
+    const badCell = (() => { const r0 = bag({ binance: V }); r0.bad = { btc: "x" }; r0.api = { tradeSend: async () => ({ ok: true }) }; ctx.TR = r0; return vm.runInContext("TR = this.TR; trCfOpen", ctx)({ names: ["btc"], stored: { btc: 500 }, auto: true }); })();
+    const manual = run({ ok: true, result: {} }, { auto: false });
+    ctx.TR = keepTR; ctx.$ = keep$; vm.runInContext("TR = this.TR", ctx);
+    ok("自動儲存:不出框、回 sent;有壞格回的不是 sent(不送);不帶 auto 照舊開框", okR.how === "sent" && !okR.box && badCell !== "sent" && !!manual.box && manual.how !== "sent", J([okR.how, !!okR.box, badCell, !!manual.box]));
+    global.__cfgAutoTest = Promise.all([okR.wait(), busyR.wait(), badR.wait(), (manual.box && manual.box.onOk ? (ctx.trWith = (_S, f) => f(), Promise.resolve(manual.box.onOk()).finally(() => { ctx.trWith = keepWith; })) : Promise.resolve()).then(manual.wait)]).then(([o, b, x, m]) => {
+      ok("自動儲存:每一步帶 if_idle;成功 onSaved、草稿清掉、已儲存", o.sent.length === 1 && o.sent[0][0] === "amounts" && o.sent[0][1].if_idle === true && J(o.calls) === J(["saved"]) && J(o.edits) === "{}" && o.save === "saved", J(o));
+      ok("自動儲存被 RECONCILER_ALIVE 擋下:onBusy、不出句子(save／saveErr 都 null)、草稿留著", J(b.calls) === J(["busy"]) && b.save === null && b.err === null && b.edits.btc === 600, J(b));
+      ok("自動儲存被別的原因拒絕:onFail、原因寫在儲存列(save failed)、草稿留著", J(x.calls) === J(["fail"]) && x.save === "failed" && !!x.err && x.edits.btc === 600, J(x));
+      ok("一般儲存(沒帶 auto)送出的 amounts 不帶 if_idle", m.sent.length === 1 && !("if_idle" in m.sent[0][1]), J(m.sent));
+      ok("自動儲存存完不搶焦點(重畫照做,只有 auto 跳過回頁標題那一下)", /if \(mine\(\)\) \{ poPaintCfg\(\); if \(!opt\.auto\) \$\("po-h"\)\.focus\(\); \}/.test(cutF(src, "trCfOpen")));
+    });
+  }
   // A 案(autotrade-bridge-mockup):自動下單 › 部位 = 唯讀配置對照帳上,同一個列函式 poSigTable(…, "trade")
   const sig = flat(vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx));
   const rows = sig.filter((n) => n.tag === "tr" && n.kids.length === 4 && n.kids[0].tag === "td").map((r) => r.kids.map((c) => c.textContent)), tw = rows.find((r) => r[0].startsWith("2330")), btcT = rows.find((r) => r[0].startsWith("BTCUSDT"));
@@ -427,7 +478,8 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ctx.TR.st.report.config.amounts = { btc: 0, tw: 0 };
     ok("沒有這家能下的金額:dead 也不畫", k("dead") === null);
     ok("「去啟動」那一列:過場中(TR.pending)、要確認帳戶、金鑰被拒都不畫(自動下單頁的出口不是啟動鈕)",
-      /const goKey = !dirty && !routeDirty && TR\.save !== "failed" && !cfgBad && !TR\.pending && !trAcctAsk\(trReport\(\)\) && !trKeyBad\(TR\.env\) \? trGoStartKey/.test(src));
+      /const goKey = !dirty && !routeDirty \? trCfgGoKey\(cfgBad\) : null;/.test(src)
+      && /function trCfgGoKey\(cfgBad\) \{\n  return TR\.save !== "failed" && !cfgBad && !TR\.pending && !trAcctAsk\(trReport\(\)\) && !trKeyBad\(TR\.env\) \? trGoStartKey/.test(src));
     ctx.TR = bag({ binance: V }); ctx.TR.edits = {}; vm.runInContext('envHeadState = () => "dead";', ctx);
     const a = flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx));
     vm.runInContext('envHeadState = () => "running";', ctx); const a2 = flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx));
@@ -1555,4 +1607,4 @@ let psPromise = null;
     ok("權重被另一次計算換掉(這一組送過、現在沒有權重):不自動重送,鈕下講 mg.why.replaced(go run 只出字,同網頁 workspace_mg_why_replaced);別的一組、還沒選方法照舊",
       rr.why === "mg.why.replacedlink:run" && rr.log.includes('fix:{"go":"run"}') && !rr.err && ro.why === "mg.applyWhyWait" && rn.why === "mg.needAlloc", J([rr.why, rr.log, ro.why, rn.why])); }
   ok("§4:優化失敗紅字＋〔重試〕(via retry)", re.err && re.why === "mg.optError{e}lib.retry" && !!re.retry && (re.retry.on.click(), re.log[0] === "run:retry"), J(re)); }
-Promise.all([btCancelTest, freshTest, pollTest, orderTest, liteTest, refreshEdgeTest, cancelGenTest, runNowTest, refreshFlagTest, global.__sizingCloudTest, mgOptTest, psPromise]).then(() => { console.log(red ? `\n${red} 項沒過` : "\nALL PASS"); process.exit(red ? 1 : 0); });
+Promise.all([btCancelTest, freshTest, pollTest, orderTest, liteTest, refreshEdgeTest, cancelGenTest, runNowTest, refreshFlagTest, global.__sizingCloudTest, global.__cfgAutoTest, mgOptTest, psPromise]).then(() => { console.log(red ? `\n${red} 項沒過` : "\nALL PASS"); process.exit(red ? 1 : 0); });

@@ -508,7 +508,12 @@ const EVENTS = {
     "ud_sc_draft_go", "ud_sc_discard",
     // 頁首簡化(spec trade-header-simplify-2026-12-14 §10.4;renderer/trade.js;api 白名單先上):start_reroute = 解除連接後又連回來、先存金額再啟動,
     // 啟動 ack 成功(網頁 workspace_trade_start reroute:1)。amt_inline_start／amt_inline_setup 依 Wei 12-14／12-15 裁示 7、10 拿掉(框內不再改金額),外殼不送,api 白名單也只留 start_reroute
-    "start_reroute"] },
+    "start_reroute",
+    // 0.2.3 配置頁連接後自動儲存(spec connect-autosave-2026-12-15 §7;renderer/trade.js 與 portfolio.js 送,api 白名單先上,順序同 api;接在 pick_fix_ask 之後):
+    // cfg_cx_draft = 有草稿時儲存列的〔連接帳戶〕;cfg_as_* = 自動儲存的結果(ok 存好、refused 被拒、busy 對帳器在跑、skip 守門沒過沒送);
+    // cfg_start_* = 待開啟動框的結果(open 開了、left 離開這頁、edit 存後又改表、stuck 連接失敗、nogo 頁首主鈕不是可按的〔啟動下單〕)
+    "cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip",
+    "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },
