@@ -377,12 +377,15 @@ function cfgAutoNext(w, x) {
     if (!x.ifIdle || !x.fresh || x.recAlive || x.unconfirmed || x.closesHeld || x.addsTypeB) return drop("cfg_as_skip");
     return { act: "save", ev: null };
   }
+  // 順序照 spec §11-3:離開 → 連接失敗 → 回報不是剛存的那份 → 改了表 → 頁首主鈕
   if (!x.here) return drop("cfg_start_left");
-  if (x.draft) return drop("cfg_start_edit");
   if (x.failed) return drop("cfg_start_stuck");
+  // 回報還沒帶回剛存的金額:存檔還在等回報(ack 之後還沒有新的一份)就等;等到了還不是那份(別處改了金額)就放掉(§11-2)
+  if (!x.applied) return x.saving ? wait : drop("cfg_start_nogo");
+  if (x.draft) return drop("cfg_start_edit");
   if (x.unconfirmed) return drop("cfg_start_nogo");   // 等的時候機器重開過、沒確認停住:頁首主鈕是暫停那一側,不自動開
-  // 第一次讀帳回來、回報帶回剛存的金額、沒有過場與別的框、焦點不在金額格,才判得出頁首主鈕
-  if (x.modal || x.typing || x.pending || x.firstRead || !x.applied || x.settling) return wait;
+  // 第一次讀帳回來、沒有過場與別的框、焦點不在金額格、對話框沒有正在打的字(§11-7),才判得出頁首主鈕
+  if (x.modal || x.typing || x.chatting || x.pending || x.firstRead || x.settling) return wait;
   return x.goKey === "po.goIdle" || x.goKey === "po.goHalt" ? { act: "open", ev: null } : drop("cfg_start_nogo");
 }
 function cfgAutoArm(S, venue) {
@@ -401,7 +404,7 @@ function cfgAutoFacts(S, w) {
   const r = trReport() || {}, st = S.st, sr = trSaveRouting(r), stored = trStored() || {}, a = document.activeElement;
   const cur = trSendAmounts(S.env, trNames(), stored, S.edits, trListNames()), state = envHeadState(st, Date.now());
   const sent = w && w.sent, same = (x, y) => !!x && !!y && Object.keys(x).length === Object.keys(y).length && Object.keys(x).every((n) => Number(y[n]) === Number(x[n]));
-  const sup = r.daemon && r.daemon.reconciler;
+  const sup = r.daemon && r.daemon.reconciler, hb = r.daemon && r.daemon.heartbeat_at;
   return {
     here: ENV.cur === "local" && S === TR_BAGS.local && S.open && S.view === "po" && S.poTab === "cfg",
     multi: Array.isArray(r.trade_accounts),
@@ -421,6 +424,11 @@ function cfgAutoFacts(S, w) {
     pending: !!S.pending,
     firstRead: trFirstReadPending(r),
     applied: same(sent, stored),
+    // 存檔還在等回報:ack 之後還沒有一份比它晚 1 秒以上才建的回報(daemon.heartbeat_at 是整數秒;本機 ack 後會立刻重建一份,之後每 15 秒)。
+    // 舊狀態檔沒有這欄就等 30 秒
+    saving: !!(w && w.ackAt) && (typeof hb === "number" ? hb * 1000 <= w.ackAt + 1000 : Date.now() - w.ackAt < 30000),
+    // 對話框正在組字,或焦點在對話框裡而且有沒送出的字(§11-7):啟動框不搶焦點
+    chatting: (typeof taComposing === "function" && taComposing()) || (!!a && a.id === "ta" && String(a.value || "").trim() !== ""),
     settling: ["loading", "unknown", "setup", "noaccount"].indexOf(state) >= 0,
     goKey: trCfgGoKey(trCfgUnread(r)),
   };
@@ -432,7 +440,16 @@ function cfgAutoCheck() {
   try { v = cfgAutoNext(w, cfgAutoFacts(S, w)); } catch (_) { S.cfgAuto = null; return; }   // 判斷出錯:放掉記號、退回一般儲存,不能卡住這一輪輪詢的重畫
   if (v.act === "drop") { S.cfgAuto = null; if (v.ev) trackFeature(CFG_AUTO_FEATURE[v.ev]); return; }
   if (v.act === "save") { cfgAutoSave(S, w); return; }
-  if (v.act === "open") { S.cfgAuto = null; trackFeature(trGoClick($("po-h")) === "start" ? "cfg_start_open" : "cfg_start_nogo"); }
+  if (v.act === "open") { S.cfgAuto = null; trackFeature(trGoClick(cfgAutoOpener(S)) === "start" ? "cfg_start_open" : "cfg_start_nogo"); }
+}
+/* 自動開的框沒有觸發控件:取消後焦點落在儲存列的〔到自動下單啟動〕(spec §11-6,canon buttons 取下一個能按的鈕)。
+   「已儲存」那幾秒還沒有這顆:先收掉那一句、儲存列重畫,再放焦點;找不到才回頁標題。confirmBox 只叫 opener 的 isConnected 與 focus */
+function cfgAutoOpener(S) {
+  return { isConnected: true, focus() {
+    if (S.save === "saved") { S.save = null; S.sig.cfg = null; if (TR === S) poPaintCfg(); }
+    const box = $("po-cfg"), b = box && box.querySelector('[data-fk="go-start"]');
+    (b && !b.disabled ? b : $("po-h")).focus();
+  } };
 }
 // 走 trCfOpen 同一條送出路徑(o.auto:不出框、帶 if_idle);先跑一次每一格的離開欄位驗證,有看不懂的就不存
 function cfgAutoSave(S, w) {
@@ -442,7 +459,7 @@ function cfgAutoSave(S, w) {
   let ended = false;
   const end = (ev, next) => { if (ended) return; ended = true; if (S.cfgAuto === w) S.cfgAuto = next; trackFeature(CFG_AUTO_FEATURE[ev]); };
   const how = trCfOpen({ names: trNames(), stored: trBase(), auto: true,
-    onSaved: (sending) => end("cfg_as_ok", { phase: "start", at: Date.now(), sent: Object.assign({}, sending) }),
+    onSaved: (sending) => end("cfg_as_ok", { phase: "start", at: Date.now(), ackAt: Date.now(), sent: Object.assign({}, sending) }),
     onFail: () => end("cfg_as_refused", null), onBusy: () => end("cfg_as_busy", null), onSkip: () => end("cfg_as_skip", null) });
   if (how !== "sent") end("cfg_as_skip", null);
 }

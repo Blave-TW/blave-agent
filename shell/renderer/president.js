@@ -497,7 +497,7 @@ function presMsgText(m) {
   return where === "frame" ? t(PRES_FRAME_ERR[m.code]) : where === "slot" ? t("pres.err.generic") : null;
 }
 
-// 腳:找憑證 / 表單 = 取消 + 主鈕;清單 = 關閉;完成 = 「完成」(關框,一律停在自動下單;備案 B)
+// 腳:找憑證 / 表單 = 取消 + 主鈕;清單 = 關閉;完成 = 「完成」(關框;停在自動下單,從配置頁草稿連的留在配置頁接著自動儲存)
 function presFoot(view) {
   const go = $("cx-go"), cancel = $("cx-cancel"), where = $("cx-where");
   where.hidden = true; where.textContent = "";
@@ -524,7 +524,7 @@ function presPrimary() {
   const v = PRES.view;
   if (v === "d-prep-none") return PRES.choice === "have" ? presPick() : PRES.choice === "new" ? presOpenTcem() : undefined;
   if (v === "d-form") return presGo();
-  if (v === "d-done") { presTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); return; }   // 備案 B:不換頁、不承諾去處,停在自動下單(原因行有「到策略組合」)
+  if (v === "d-done") { presTrack("ready"); cxModalClose(true); if (!(TR.open && TR.view === "tr") && !(typeof cfgAutoStay === "function" && cfgAutoStay())) trOpen(); return; }   // 停在自動下單(原因行有「到策略組合」);從配置頁草稿連的留在配置頁接著自動儲存(cfgAutoStay,Wei 12-16)
 }
 
 function presPaint() {

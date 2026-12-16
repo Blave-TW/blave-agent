@@ -3186,11 +3186,12 @@ function trGoStartKey(state, r) {
 function trCfgGoKey(cfgBad) {
   return TR.save !== "failed" && !cfgBad && !TR.pending && !trAcctAsk(trReport()) && !trKeyBad(TR.env) ? trGoStartKey(envHeadState(TR.st, Date.now()), trReport()) : null;
 }
-/* 配置頁沒連帳戶、有草稿時主鈕換〔連接帳戶〕(spec connect-autosave §2-1):這台電腦、單帳戶、一家都沒連。
+/* 配置頁沒連帳戶、有草稿時主鈕換〔連接帳戶〕(spec connect-autosave §2-1):這台電腦、單帳戶、一家都沒連、機器會自動儲存
+   (回報帶 amounts_if_idle;舊 runtime 照 §11-1 退回〔還原〕〔儲存〕,不出一顆做不到它說的事的鈕)。
    雲端不做(連接框在雲端是兩段式、amounts 的 if_idle 要 api 放行,A1 未上) */
 function trCfgCxDraft() {
   const r = trReport();
-  return TR.env === "local" && !!r && !Array.isArray(r.trade_accounts) && envHeadState(TR.st, Date.now()) === "noaccount" && trNoVenueYet(r);
+  return TR.env === "local" && !!r && r.amounts_if_idle === true && !Array.isArray(r.trade_accounts) && envHeadState(TR.st, Date.now()) === "noaccount" && trNoVenueYet(r);
 }
 /* 「確認帳戶」的確認框(spec-account-confirm §2.2):主鈕「同一個帳戶」、次鈕「不同帳戶」(不用紅色:兩個都是正當答案、都不下單);
    預設焦點與 Esc 在取消(confirmBox 本來的行為)。送的是 book_account_confirm {venue, same},沒有任何祕密;
@@ -5187,6 +5188,7 @@ function trCfOpen(o) {
       }
       clearTimeout(S.saveTimer);
       const typed = opt.auto && draftAt() !== sentDraft;
+      let quiet = null;
       if (res && res.ok) { if (!S.just) S.just = { picked: {}, removed: {} }; envJustMark(S.just, stored, sending, Date.now()); if (!cloud) envPaintLocalDots(); else ENV.sig.side = null; trackFeature("portfolio_save"); }
       // 從策略頁「加到策略組合」進來的草稿存成功了(§9);按的是「儲存並下單」另記一筆。策略頁的輸入格框記自己那一筆(o.track),picker 的 a1 不動
       if (res && res.ok && sp) { if (opt.track === "sp_amt_saved") trackFeature("sp_amt_saved"); else if (opt.track === "po_add_saved") trackFeature("po_add_saved"); if (firedAt) trackFeature("po_save_orders"); }
@@ -5209,8 +5211,9 @@ function trCfOpen(o) {
         S.save = "saved"; if (!typed) clearDrafts(true);   // 存進去了(自動儲存送出後又改了表:草稿留著,cfgAutoCheck 看到草稿就不開框):stored 又是真相,picker 的選擇交回去(雲端在報告對上時清,trSentCheck)
         srSay(t("tr.saved"));
         S.saveTimer = setTimeout(() => { if (S.save === "saved") { S.save = null; repaint(); } }, 4000);
-      } else if (opt.auto && done === 0 && res && /\bRECONCILER_ALIVE\b/.test(String(res.error || ""))) {
-        S.save = null; S.saveErr = null;   // 對帳器在跑、機器什麼都沒寫:不出句子,草稿留著,儲存列回〔還原〕〔儲存〕(§3 態 6)
+      } else if (opt.auto && done === 0 && res && /\b(RECONCILER_ALIVE|TYPE_B_NEW)\b/.test(String(res.error || ""))) {
+        // 對帳器在跑、或草稿新加入的是 Type B(runtime 不讓自動儲存加它):機器什麼都沒寫,不出句子,草稿留著,儲存列回〔還原〕〔儲存〕(§3 態 6、§2-4)
+        S.save = null; S.saveErr = null; quiet = /\bTYPE_B_NEW\b/.test(String(res.error)) ? "typeb" : "busy";
       } else {
         // 沒送到 / 結果不明 / 被拒絕(拒絕原因是不可信輸入,包在本地化前導裡、走 textContent)。換合約被拒講人話;
         // 兩步存檔第一步成功、第二步出事:合約已換、口數停在換算值
@@ -5226,7 +5229,8 @@ function trCfOpen(o) {
       try { S.st = await S.api.tradeStatus(); } catch (_) { }   // 下一輪輪詢會補
       if (mine()) { poPaintCfg(); if (!opt.auto) $("po-h").focus(); }   // 儲存列可能收掉了:焦點不能掉到 BODY。自動儲存不是用戶按的,焦點不動
       if (res && res.ok && typeof opt.onSaved === "function") opt.onSaved(sending, stored, addNew && !firedAt && !!inp.addStart);   // 套用金額:回配置分頁、剛改的格子閃一下(要在上面那次重畫之後)
-      if (!(res && res.ok) && S.save === null && typeof opt.onBusy === "function") opt.onBusy();
+      if (quiet === "typeb" && typeof opt.onSkip === "function") opt.onSkip();
+      else if (quiet === "busy" && typeof opt.onBusy === "function") opt.onBusy();
       else if (!(res && res.ok)) failOut();
       trPollSoon(1500);
     },

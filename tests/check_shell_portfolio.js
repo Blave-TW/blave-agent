@@ -223,12 +223,13 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     const keepTR = ctx.TR, keepEHS = vm.runInContext("envHeadState", ctx);
     const btns = (b, hs, prep) => { ctx.TR = b; vm.runInContext(`envHeadState = () => ${J(hs)};`, ctx); if (prep) prep(b);
       return flat(vm.runInContext("TR = this.TR; trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx)).filter((n) => n.tag === "button" && ["revert", "save", "cx-draft", "go-connect", "go-start"].indexOf(n.dataset.fk) >= 0).map((n) => n.dataset.fk + (n.disabled ? ":off" : "")); };
-    const draft = btns(bag({}), "noaccount"), bad = btns(bag({}), "noaccount", (b) => { b.bad = { btc: "x" }; b.raw = { btc: "12abc" }; }), bound = btns(bag({ binance: V }), "dead"),
-      clean = btns(bag({}), "noaccount", (b) => { b.edits = {}; }), cloud = btns(bag({}), "noaccount", (b) => { b.env = "cloud"; }),
-      multi = btns(bag({}, { trade_accounts: [] }), "noaccount");
-    ok("連接後自動儲存:沒連帳戶＋草稿 → 〔還原〕〔連接帳戶〕、沒有〔儲存〕;壞格停用;已連帳戶 →〔儲存〕;沒草稿 → go-connect;雲端、多帳戶照舊〔儲存〕",
-      J(draft) === J(["revert", "cx-draft"]) && J(bad) === J(["revert", "cx-draft:off"]) && J(bound) === J(["revert", "save"]) && J(clean) === J(["go-connect"]) && J(cloud) === J(["revert", "save"]) && J(multi) === J(["revert", "save"]),
-      J({ draft, bad, bound, clean, cloud, multi }));
+    const IDLE = { amounts_if_idle: true };
+    const draft = btns(bag({}, IDLE), "noaccount"), bad = btns(bag({}, IDLE), "noaccount", (b) => { b.bad = { btc: "x" }; b.raw = { btc: "12abc" }; }), bound = btns(bag({ binance: V }, IDLE), "dead"),
+      clean = btns(bag({}, IDLE), "noaccount", (b) => { b.edits = {}; }), cloud = btns(bag({}, IDLE), "noaccount", (b) => { b.env = "cloud"; }),
+      multi = btns(bag({}, { trade_accounts: [], amounts_if_idle: true }), "noaccount"), oldRt = btns(bag({}), "noaccount");
+    ok("連接後自動儲存:沒連帳戶＋草稿 → 〔還原〕〔連接帳戶〕、沒有〔儲存〕;壞格停用;已連帳戶 →〔儲存〕;沒草稿 → go-connect;雲端、多帳戶、舊 runtime(沒有 amounts_if_idle,§11-1)照舊〔儲存〕",
+      J(draft) === J(["revert", "cx-draft"]) && J(bad) === J(["revert", "cx-draft:off"]) && J(bound) === J(["revert", "save"]) && J(clean) === J(["go-connect"]) && J(cloud) === J(["revert", "save"]) && J(multi) === J(["revert", "save"]) && J(oldRt) === J(["revert", "save"]),
+      J({ draft, bad, bound, clean, cloud, multi, oldRt }));
     // cfgAutoFacts 真的跑(不是只比原文):第一次綁定、對帳器活著、舊 runtime 三份回報
     ["trAmountsEdited", "trUnsaved"].forEach((n) => { if (vm.runInContext("typeof " + n, ctx) === "undefined") vm.runInContext(cutF(src, n), ctx); });
     ctx.ENV = { cur: "local" }; vm.runInContext(cutF(psrc, "cfgAutoNext") + cutF(psrc, "cfgAutoFacts"), ctx);
@@ -237,7 +238,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
         strategy_kinds: { btc: { type: "A" }, tw: { type: "A" }, new1: { type: "A" } } }, extra)), { open: true, view: "po", poTab: "cfg" });
       const op = o || {}; if (op.prep) op.prep(b);
       ctx.TR = b; ctx.TR_BAGS = { local: b }; vm.runInContext(`envHeadState = () => ${J(hs || "dead")};`, ctx);
-      ctx.document.activeElement = op.typing ? { classList: { contains: (c) => c === "amt-in" } } : null;
+      ctx.document.activeElement = op.active || (op.typing ? { classList: { contains: (c) => c === "amt-in" } } : null);
       ctx.W = Object.assign({ phase: "save", venue: "paper" }, op.w || {});
       return vm.runInContext("TR = this.TR; cfgAutoNext(TR.cfgAuto = this.W, cfgAutoFacts(TR, TR.cfgAuto))", ctx); };
     const first = facts({}), alive = facts({ reconciler: { alive: true } }), old = facts({ amounts_if_idle: undefined }), other = facts({ save_routing: { bound: ["binance"], default: "binance", routes: {} } });
@@ -258,11 +259,19 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
         unconf.act === "drop" && unconf.ev === "cfg_as_skip" && multi.act === "drop" && multi.ev === "cfg_as_skip" && typing.act === "wait"
         && newTB.act === "drop" && newTB.ev === "cfg_as_skip" && newUnk.act === "drop" && newUnk.ev === "cfg_as_skip" && newB.act === "save", J({ unconf, multi, typing, newB, newUnk, newTB }));
       const ST = { phase: "start", venue: "paper", sent: { btc: 500, tw: 100000 } }, clean = (b) => { b.edits = {}; b.st.report.last_reconcile = {}; b.st.report.account.venues = { paper: { ok: true, equity: 10000, currency: "USDT", positions: {} } }; };
-      const stOk = facts({}, "dead", { w: ST, prep: clean }), stLag = facts({}, "dead", { w: Object.assign({}, ST, { sent: { btc: 600, tw: 100000 } }), prep: clean });
+      const now = Date.now(), lagW = (ackAt) => Object.assign({}, ST, { sent: { btc: 600, tw: 100000 }, ackAt });
+      const stOk = facts({}, "dead", { w: ST, prep: clean }), stLag = facts({}, "dead", { w: lagW(now), prep: clean });
+      // 存檔等回報那段(§11-2):ack 之後沒有更晚的回報 → 等;有了(heartbeat_at 晚 1 秒以上)、或舊狀態檔超過 30 秒 → 放掉
+      const hbOld = facts({ daemon: { heartbeat_at: Math.floor(now / 1000) } }, "dead", { w: lagW(now), prep: clean }), hbNew = facts({ daemon: { heartbeat_at: Math.floor(now / 1000) + 5 } }, "dead", { w: lagW(now), prep: clean });
+      const noHbStale = facts({}, "dead", { w: lagW(now - 60000), prep: clean });
+      const ta = (v) => ({ id: "ta", value: v, classList: { contains: () => false } });
+      const chatTyped = facts({}, "dead", { w: ST, prep: clean, active: ta("要不要") }), chatEmpty = facts({}, "dead", { w: ST, prep: clean, active: ta("  ") });
+      ctx.taComposing = () => true; let chatIme; try { chatIme = facts({}, "dead", { w: ST, prep: clean }); } finally { delete ctx.taComposing; }
+      ok("cfgAutoFacts 真的跑(§11-7):對話框組字中、或焦點在對話框而且有沒送出的字 → 等;對話框是空的照開", chatTyped.act === "wait" && chatIme.act === "wait" && chatEmpty.act === stOk.act && stOk.act === "open", J({ chatTyped, chatIme, chatEmpty, stOk }));
       const stFail = facts({}, "dead", { w: ST, prep: (b) => { clean(b); b.st.report.account.venues = { paper: { ok: false, error: "x" } }; } });
       const stUnconf = facts({ reconciler: Object.assign({ alive: false }, RU) }, "dead", { w: ST, prep: clean });
-      ok("cfgAutoFacts 真的跑(開框那段):回報帶回剛存的金額才判(沒帶回 → 等);連接失敗 → cfg_start_stuck;重開沒確認 → 不開(cfg_start_nogo)",
-        stOk.act !== "wait" && stLag.act === "wait" && stFail.act === "drop" && stFail.ev === "cfg_start_stuck" && stUnconf.act === "drop" && stUnconf.ev === "cfg_start_nogo", J({ stOk, stLag, stFail, stUnconf }));
+      ok("cfgAutoFacts 真的跑(開框那段):回報帶回剛存的金額才判(沒帶回、存檔還在等回報 → 等;等到了還不是那份 → cfg_start_nogo);連接失敗 → cfg_start_stuck;重開沒確認 → 不開(cfg_start_nogo)",
+        stOk.act !== "wait" && stLag.act === "wait" && hbOld.act === "wait" && hbNew.act === "drop" && hbNew.ev === "cfg_start_nogo" && noHbStale.act === "drop" && noHbStale.ev === "cfg_start_nogo" && stFail.act === "drop" && stFail.ev === "cfg_start_stuck" && stUnconf.act === "drop" && stUnconf.ev === "cfg_start_nogo", J({ stOk, stLag, hbOld, hbNew, noHbStale, stFail, stUnconf }));
       ctx.document.activeElement = null; }
     ctx.document = keepDoc; ctx.TR = keepTR; ctx.envHeadState = keepEHS; delete ctx.TR_BAGS; vm.runInContext("TR = this.TR", ctx);
   }
@@ -288,11 +297,13 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     // 稽核缺口:存不進去(blocked:模擬交易台股往上加)不送;送出前設定變讀不到(onOk 第一道)叫 onSkip;送出到 ack 之間又打了字 → 草稿不清
     const blockedR = run({ ok: true, result: {} }, null, { paperTw: (n) => n === "btc" });
     const unreadR = run({ ok: true, result: {} }, null, { realWith: true });
+    const typeBR = run({ ok: false, error: "ValueError: TYPE_B_NEW: 「new1」沒有合法的 INTERVAL(Type B)" });
     const typedR = run({ ok: true, result: {} }, null, { during: (b) => { b.edits = Object.assign({}, b.edits, { tw: 123 }); if (b.raw) b.raw.tw = "123"; } });
     ctx.TR = keepTR; ctx.$ = keep$; vm.runInContext("TR = this.TR", ctx);
     ok("自動儲存:存不進去(blocked)不出框、不是 sent", blockedR.how !== "sent" && !blockedR.box, J([blockedR.how, !!blockedR.box]));
     ok("自動儲存:不出框、回 sent;有壞格回的不是 sent(不送);不帶 auto 照舊開框", okR.how === "sent" && !okR.box && badCell !== "sent" && !!manual.box && manual.how !== "sent", J([okR.how, !!okR.box, badCell, !!manual.box]));
-    global.__cfgAutoTest = Promise.all([blockedR.wait(), unreadR.wait(), typedR.wait()]).then(([bl, un, ty]) => {
+    global.__cfgAutoTest = Promise.all([blockedR.wait(), unreadR.wait(), typedR.wait(), typeBR.wait()]).then(([bl, un, ty, tb]) => {
+      ok("自動儲存被 TYPE_B_NEW 擋下(runtime 不讓自動儲存加 Type B):onSkip、不出句子、草稿留著", J(tb.calls) === J(["skip"]) && tb.save === null && tb.err === null && tb.edits.btc === 600, J(tb));
       ok("自動儲存遇 blocked:什麼都沒送、沒有回呼", bl.sent.length === 0 && bl.calls.length === 0, J(bl));
       ok("自動儲存送出前設定讀不到(onOk 那一道):不送、叫 onSkip(記號清得掉)", un.sent.length === 0 && J(un.calls) === J(["skip"]), J(un));
       ok("自動儲存送出到 ack 之間又打了字:存好(onSaved)但草稿不清(剛打的 tw 留著),之後由 cfgAutoCheck 判成改了表", J(ty.calls) === J(["saved"]) && ty.save === "saved" && ty.edits.tw === 123 && ty.edits.btc === 600, J(ty));

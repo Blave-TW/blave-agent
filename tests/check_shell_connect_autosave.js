@@ -19,7 +19,7 @@ const next = (w, x) => ctx.cfgAutoNext(w, x);
 // 存檔那一段的預設:人在配置頁、單帳戶、第一份回報帶出這一家、有草稿、沒別的框、沒在打字、機器有 if_idle、回報新鮮、對帳器沒在跑、沒有重開沒確認、不會平掉帳上部位
 const S0 = { here: true, multi: false, bound: true, draft: true, modal: false, typing: false, ifIdle: true, fresh: true, recAlive: false, unconfirmed: false, closesHeld: false, addsTypeB: false };
 // 開框那一段的預設:存好、沒改表、沒失敗、沒過場、第一次讀帳回來了、回報帶回剛存的金額、狀態穩定、頁首主鈕是〔啟動下單〕
-const T0 = { here: true, draft: false, failed: false, unconfirmed: false, modal: false, typing: false, pending: false, firstRead: false, applied: true, settling: false, goKey: "po.goIdle" };
+const T0 = { here: true, draft: false, failed: false, unconfirmed: false, modal: false, typing: false, pending: false, firstRead: false, applied: true, saving: false, chatting: false, settling: false, goKey: "po.goIdle" };
 const SAVE = { phase: "save" }, START = { phase: "start" };
 const is = (v, act, ev) => v.act === act && v.ev === (ev === undefined ? null : ev);
 const row = (name, w, x, act, ev) => { const v = next(w, x); ok("① " + name, is(v, act, ev), J(v)); };
@@ -43,7 +43,13 @@ row("存好、頁首主鈕是〔啟動下單〕(halted,解除連接後接回 4c)
 row("頁首主鈕不是可按的〔啟動下單〕(在跑、全部金額 0、要確認帳戶…):不開、記號清掉", START, Object.assign({}, T0, { goKey: null }), "drop", "cfg_start_nogo");
 row("還沒連帳戶那一格(tr.noAccount)不算啟動:不開", START, Object.assign({}, T0, { goKey: "tr.noAccount" }), "drop", "cfg_start_nogo");
 row("第一次讀帳還沒回來:等(判不出補齊要不要下單)", START, Object.assign({}, T0, { firstRead: true }), "wait");
-row("回報還沒帶回剛存的金額:等(頁首主鈕還照舊的算)", START, Object.assign({}, T0, { applied: false }), "wait");
+row("回報還沒帶回剛存的金額、存檔還在等回報:等(頁首主鈕還照舊的算)", START, Object.assign({}, T0, { applied: false, saving: true }), "wait");
+row("存檔已等到回報、回報卻不是剛存的那份(別處改了金額):放掉、記 cfg_start_nogo(§11-2)", START, Object.assign({}, T0, { applied: false, saving: false }), "drop", "cfg_start_nogo");
+row("對話框正在組字或有沒送出的字(焦點在對話框):等(§11-7)", START, Object.assign({}, T0, { chatting: true }), "wait");
+row("順序 §11-3:連接失敗排在改了表之前", START, Object.assign({}, T0, { failed: true, draft: true }), "drop", "cfg_start_stuck");
+row("順序 §11-3:回報不是剛存的那份排在改了表之前", START, Object.assign({}, T0, { applied: false, draft: true }), "drop", "cfg_start_nogo");
+row("順序 §11-3:改了表排在重開沒確認(主鈕)之前", START, Object.assign({}, T0, { draft: true, unconfirmed: true }), "drop", "cfg_start_edit");
+row("順序 §11-3:離開排在連接失敗之前", START, Object.assign({}, T0, { here: false, failed: true }), "drop", "cfg_start_left");
 row("狀態還在讀取／開通中:等", START, Object.assign({}, T0, { settling: true }), "wait");
 row("剛按了啟動／暫停(過場):等", START, Object.assign({}, T0, { pending: true }), "wait");
 row("焦點在金額格:不開(等)", START, Object.assign({}, T0, { typing: true }), "wait");
@@ -57,16 +63,16 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
 
 // ── ② cfgAutoCheck／cfgAutoSave
 { const log = [];
-  const c2 = vm.createContext({ log, ENV: { cur: "local" }, $: (id) => ({ id }), trackFeature: (n) => log.push("track:" + n), trGoClick: (b) => { log.push("go:" + b.id); return c2.GO; }, GO: "start", FACTS: null,
+  const c2 = vm.createContext({ log, ENV: { cur: "local" }, $: (id) => ({ id }), trackFeature: (n) => log.push("track:" + n), trGoClick: (b) => { log.push("go:" + (b && b.isConnected === true && typeof b.focus === "function" ? "opener" : "?")); return c2.GO; }, GO: "start", FACTS: null,
     cfgAutoFacts: () => c2.FACTS, trCfOpen: (o) => { log.push("cf:" + J({ auto: o.auto, names: o.names })); c2.CF = o; return c2.HOW; }, HOW: "sent", trNames: () => ["a"], trBase: () => ({ a: 1 }) });
-  vm.runInContext(mapSrc + cutF(po, "cfgAutoNext") + cutF(po, "cfgAutoCheck") + cutF(po, "cfgAutoSave"), c2);
+  vm.runInContext(mapSrc + cutF(po, "cfgAutoNext") + cutF(po, "cfgAutoCheck") + cutF(po, "cfgAutoSave") + cutF(po, "cfgAutoOpener"), c2);
   const run = (bag, facts) => { c2.TR = bag; c2.FACTS = facts; log.length = 0; vm.runInContext("cfgAutoCheck()", c2); return log.slice(); };
   { const bag = { env: "local", cfgAuto: { phase: "start" }, bad: {} };
     const a = run(bag, T0), b = run(bag, T0);
-    ok("② 開框:走 trGoClick(以頁標題當 opener)、記 cfg_start_open、記號先清掉;下一輪不再開(只開一次)", J(a) === J(["go:po-h", "track:cfg_start_open"]) && bag.cfgAuto === null && b.length === 0, J([a, b])); }
+    ok("② 開框:走 trGoClick(opener 是取消後落儲存列的那個)、記 cfg_start_open、記號先清掉;下一輪不再開(只開一次)", J(a) === J(["go:opener", "track:cfg_start_open"]) && bag.cfgAuto === null && b.length === 0, J([a, b])); }
   { const bag = { env: "local", cfgAuto: { phase: "start" }, bad: {} }; c2.GO = "acct";
     const a = run(bag, T0); c2.GO = "start";
-    ok("② trGoClick 實際走的不是啟動(例如要確認帳戶):記 cfg_start_nogo", J(a) === J(["go:po-h", "track:cfg_start_nogo"]) && bag.cfgAuto === null, J(a)); }
+    ok("② trGoClick 實際走的不是啟動(例如要確認帳戶):記 cfg_start_nogo", J(a) === J(["go:opener", "track:cfg_start_nogo"]) && bag.cfgAuto === null, J(a)); }
   { const bag = { env: "local", cfgAuto: { phase: "start" }, bad: {} };
     const a = run(bag, Object.assign({}, T0, { firstRead: true }));
     ok("② 等的時候不開也不清記號", a.length === 0 && bag.cfgAuto && bag.cfgAuto.phase === "start", J([a, bag.cfgAuto])); }
@@ -74,7 +80,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
     const a = run(bag, S0);
     ok("② 存:先跑每一格的離開欄位驗證,再走 trCfOpen({ auto: true })、記號進 saving", J(a) === J(["settle", 'cf:{"auto":true,"names":["a"]}']) && bag.cfgAuto.phase === "saving", J([a, bag.cfgAuto]));
     const w = bag.cfgAuto; c2.CF.onSaved({ a: 5 });
-    ok("② 存好(onSaved):記 cfg_as_ok、記號換成等開框並記下送出的金額", log[log.length - 1] === "track:cfg_as_ok" && bag.cfgAuto && bag.cfgAuto.phase === "start" && J(bag.cfgAuto.sent) === '{"a":5}' && bag.cfgAuto !== w, J(bag.cfgAuto));
+    ok("② 存好(onSaved):記 cfg_as_ok、記號換成等開框、記下送出的金額與 ack 時刻(判存檔還在不在等回報)", log[log.length - 1] === "track:cfg_as_ok" && bag.cfgAuto && bag.cfgAuto.phase === "start" && J(bag.cfgAuto.sent) === '{"a":5}' && typeof bag.cfgAuto.ackAt === "number" && Date.now() - bag.cfgAuto.ackAt < 5000 && bag.cfgAuto !== w, J(bag.cfgAuto));
     c2.CF.onFail();
     ok("② 同一次送出的回呼只算一次(之後的 onFail 不蓋掉)", log.filter((x) => /cfg_as_/.test(x)).length === 1 && bag.cfgAuto && bag.cfgAuto.phase === "start", J(log)); }
   for (const [cb, ev] of [["onBusy", "cfg_as_busy"], ["onFail", "cfg_as_refused"], ["onSkip", "cfg_as_skip"]]) {
@@ -96,7 +102,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
 { const bar = (tr.match(/const paintBar = \(\) => \{[\s\S]*?\n  \};\n/) || [""])[0];
   ok("③ 〔連接帳戶〕取代〔儲存〕:有草稿、沒在失敗、trCfgCxDraft(這台電腦、單帳戶、noaccount、一家都沒連);只剩〔還原〕＋〔連接帳戶〕",
     /const cxDraft = dirty && TR\.save !== "failed" && trCfgCxDraft\(\);/.test(bar) && /if \(cxDraft\) \{[\s\S]*?bar\.append\(rv, cb\); return;\n    \}/.test(bar)
-    && /function trCfgCxDraft\(\) \{\n  const r = trReport\(\);\n  return TR\.env === "local" && !!r && !Array\.isArray\(r\.trade_accounts\) && envHeadState\(TR\.st, Date\.now\(\)\) === "noaccount" && trNoVenueYet\(r\);/.test(tr));
+    && /function trCfgCxDraft\(\) \{\n  const r = trReport\(\);\n  return TR\.env === "local" && !!r && r\.amounts_if_idle === true && !Array\.isArray\(r\.trade_accounts\) && envHeadState\(TR\.st, Date\.now\(\)\) === "noaccount" && trNoVenueYet\(r\);/.test(tr));
   ok("③ 〔連接帳戶〕停用條件同〔儲存〕(saveOff:壞格、讀不到、只有留空新列),按下先跑驗證、還是不行就不開框",
     /cb\.disabled = saveOff\(\); svBtn = cb;/.test(bar) && /cb\.addEventListener\("click", \(\) => \{ settles\.forEach\(\(f\) => f\(\)\); if \(anyBad\(\) \|\| saveOff\(\)\) return; trackFeature\("cfg_cx_draft"\); cxModalOpen\(cb, undefined, \(\) => cfgAutoArm\(TR_BAGS\.local, CXF\.venue\)\); \}\);/.test(bar)
     && /const saveOff = \(\) => anyBad\(\) \|\| stale \|\| cfgBad \|\| onlyBlank\(\);/.test(tr));
@@ -113,6 +119,15 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
   ok("③ 埋點名字都在外殼白名單上", (() => { const F = require(path.join(__dirname, "..", "shell", "telemetry.js")).EVENTS.feature_used.name;
     return ["cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip", "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo"].every((n) => F.indexOf(n) >= 0); })());
 }
+// ── ⑥ 取消啟動框後的焦點(spec §11-6):儲存列的〔到自動下單啟動〕;「已儲存」那幾秒先收掉重畫;沒有那顆回頁標題
+{ const run = (save, hasGo, goOff) => { const log = [], S = { save, sig: { cfg: 1 } };
+    const go = { disabled: !!goOff, focus: () => log.push("focus:go-start") }, h = { focus: () => log.push("focus:po-h") };
+    const c7 = vm.createContext({ TR: S, poPaintCfg: () => log.push("repaint"), $: (id) => (id === "po-cfg" ? { querySelector: (q) => (hasGo && q === '[data-fk="go-start"]' ? go : null) } : id === "po-h" ? h : null) });
+    vm.runInContext(cutF(po, "cfgAutoOpener"), c7); const o = vm.runInContext("cfgAutoOpener(TR)", c7); o.focus(); return { log, save: S.save, connected: o.isConnected }; };
+  const a = run(null, true), b = run("saved", true), c = run(null, false), d = run(null, true, true);
+  ok("⑥ 取消後焦點落〔到自動下單啟動〕;「已儲存」時先收掉重畫;沒有那顆或停用回頁標題",
+    J(a.log) === J(["focus:go-start"]) && a.connected === true && J(b.log) === J(["repaint", "focus:go-start"]) && b.save === null && J(c.log) === J(["focus:po-h"]) && J(d.log) === J(["focus:po-h"]), J({ a, b, c, d })); }
+
 // ── ⑤ 券商(群益本機、統一、永豐)開通完成:從配置頁草稿連的留在配置頁(cfgAutoStay),其他照舊帶到自動下單頁(Wei 12-16)
 { const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
   const run = (file, fn, setup, armed, onPage) => {
