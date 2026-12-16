@@ -752,6 +752,28 @@ if os.name != "nt":
     flags("o1")
     check(scan() and runs("o1") == ["tree", "ok"] and rec("o1") is None,
           "8. …and the watcher runs it once more, alone (the orphan is gone, never two at a time)")
+    # each restart that stops the run is counted for that hash; the AUTO_BT_RESTART_MAX-th one is final
+    # (a run that takes its listener down — OOM — must not be restarted forever)
+    only()
+    make("o2")
+    real_stop = cl._auto_bt_stop_orphan
+    cl._auto_bt_stop_orphan = lambda name, child: True
+    try:
+        h2 = cl._raw_hash_of("o2")
+        seen = []
+        for _ in range(cl.AUTO_BT_RESTART_MAX):
+            cl._auto_bt_write("o2", "running", h2, rec("o2"), child=1)   # as the watcher writes it at spawn
+            cl._resume_auto_backtest()
+            seen.append((rec("o2")["status"], rec("o2").get("restarts"), rec("o2").get("err")))
+        check(seen[:-1] == [("queued", i + 1, None) for i in range(cl.AUTO_BT_RESTART_MAX - 1)]
+              and seen[-1] == ("failed", cl.AUTO_BT_RESTART_MAX, "EXIT") and cl.AUTO_BT_RESTART_MAX == 3,
+              "8. the restart stop is counted per hash: queued 1, 2, the third stop is final EXIT " + repr(seen))
+        cl._auto_bt_write("o2", "running", "other", rec("o2"), child=1)   # the file was edited: a new hash
+        cl._resume_auto_backtest()
+        check(rec("o2")["status"] == "queued" and rec("o2").get("restarts") == 1,
+              "8. …a different hash starts the count over")
+    finally:
+        cl._auto_bt_stop_orphan = real_stop
     # the kill lands late (a loaded box, Windows taskkill): the stop waits until the run is really gone,
     # so the backtest lock is free before this listener's watcher can start it
     only()

@@ -10370,6 +10370,7 @@ AUTO_BT_DATA_BACKOFF_S = (30 * 60, 2 * 3600, 6 * 3600)
 AUTO_BT_NO_TRADES_FINAL = 3                         # a 0-trade Type C may be a data gap: final on the third
 AUTO_BT_SWEEP_WAIT_S = 15
 AUTO_BT_SWEEP_MAX = 3                               # killed by the pre-report sweep this often → final (TIMEOUT)
+AUTO_BT_RESTART_MAX = 3                             # stopped by a listener restart this often → final (EXIT): a run that takes its listener down must not loop
 AUTO_BT_VERDICT = ".auto_verdict.json"              # strategies/<name>/versions/: runner's BLAVE_LOOKAHEAD_VERDICT
 # = portfolio_reporter.AUTO_BT_ERRS. Final for the hash: the watcher never runs that code again
 # (〔再跑一次〕clears AUTO_BT_RETRYABLE; an edit changes the hash).
@@ -10408,7 +10409,7 @@ def _auto_bt_write(name, status, h, prev=None, **kw):
     if not os.path.isdir(os.path.join(WORKSPACE, "strategies", name)):
         return
     doc = {"status": status, "at": int(time.time()), "hash": h}
-    for k in ("tries", "sweeps"):
+    for k in ("tries", "sweeps", "restarts"):
         v = (prev or {}).get(k) if (prev or {}).get("hash") == h else None
         if isinstance(v, int) and not isinstance(v, bool) and v > 0:
             doc[k] = v
@@ -10957,7 +10958,9 @@ def _resume_auto_backtest():
     recorded at spawn) may still be running — stopped first (_auto_bt_stop_orphan), never left to run
     beside a new one — and queued again (the restart cut it short, the page must not read 中途出錯).
     No live child = the run died with that listener: failed EXIT, as _resume_perf_refresh does
-    (〔再跑一次〕 clears it). Must run before the watcher starts (run(), local_daemon)."""
+    (〔再跑一次〕 clears it). Queued again is counted per hash (`restarts`, like the sweep's `sweeps`):
+    the AUTO_BT_RESTART_MAX-th stop is final EXIT, so a run that keeps taking its listener down (OOM)
+    is not restarted forever. Must run before the watcher starts (run(), local_daemon)."""
     sdir = os.path.join(WORKSPACE, "strategies")
     try:
         names = sorted(os.listdir(sdir))
@@ -10976,7 +10979,12 @@ def _resume_auto_backtest():
             doc.pop("child", None)
             if stopped:
                 # its run was fine until this listener stopped it: not the code's failure, queued again
-                _auto_bt_write(name, "queued", doc["hash"], doc)
+                n = doc.get("restarts") or 0
+                n = (n if isinstance(n, int) and not isinstance(n, bool) else 0) + 1
+                if n >= AUTO_BT_RESTART_MAX:
+                    _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT", restarts=n)
+                else:
+                    _auto_bt_write(name, "queued", doc["hash"], doc, restarts=n)
             else:
                 _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT")
 
