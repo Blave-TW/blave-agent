@@ -1005,9 +1005,9 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
   { const TS = require("../shell/telemetry.js"), J = JSON.stringify, SH = path.join(__dirname, "..", "shell");
     const mainTs = fs.readFileSync(path.join(SH, "main.js"), "utf8"), tmTs = fs.readFileSync(path.join(SH, "telemetry.js"), "utf8"), dmTs = fs.readFileSync(path.join(SH, "daemon.js"), "utf8");
     const venueReady = new Function(mainTs.match(/^const venueReady = [^\n]*;/m)[0] + " return venueReady;")();
-    const WHYS = ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_other", "proc_died", "os_end", "killed", "other"];
+    const WHYS = ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_agent", "halt_other", "proc_died", "os_end", "killed", "other"];
     const KINDS = ["paper", "real"], DURS = ["lt1h", "1_24h", "1_7d", "7_30d", "gt30d"];
-    t("trade_stopped:why 十五個值逐序、kind 兩個、dur 五個;值 ≤16 字不含 ':';不在 DAILY／ONCE／FROM_RENDERER(一次停止只送一次靠記號)",
+    t("trade_stopped:why 十六個值逐序、kind 兩個、dur 五個;值 ≤16 字不含 ':';不在 DAILY／ONCE／FROM_RENDERER(一次停止只送一次靠記號)",
       J(EVENTS.trade_stopped) === J({ why: WHYS, kind: KINDS, dur: DURS }) && [...WHYS, ...KINDS, ...DURS].every((v) => v.length <= 16 && v.indexOf(":") < 0)
       && !/const DAILY = \[[^\]]*"trade_stopped"/.test(tmTs) && !/const ONCE = \[[^\]]*"trade_stopped"/.test(tmTs) && !FROM_RENDERER.includes("trade_stopped"));
     { const lt = mk(fs.mkdtempSync(path.join(TMP_ROOT, "ts-")));
@@ -1044,6 +1044,9 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       J(["reconciler", "portfolio", "execute", "hang_watch", "close_symbol"].map((src) => haltWhy({ source: src }))) === J(["halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close"]));
     t("自動來源不看指令(R1):10 秒前送過 credentials+source reconciler → halt_recon;10 秒前送過 halt+source execute → halt_exec",
       haltWhy({ source: "reconciler" }, "credentials", 10000) === "halt_recon" && haltWhy({ source: "execute" }, "halt", 10000) === "halt_exec");
+    t("halt_agent:agent 自己按的急停(source agent／desktop-agent,Wei 12-16);照 source、不看指令(10 秒前送過 halt 也一樣),不落 halt_other",
+      haltWhy({ source: "agent" }) === "halt_agent" && haltWhy({ source: "desktop-agent" }) === "halt_agent" && haltWhy({ source: "agent" }, "halt", 10000) === "halt_agent"
+      && haltWhy({ source: "desktop-agent" }, "close_all", 10000) === "halt_agent");
     t("halt_other:source my_strategy、source 缺、source 不是字串;有指令時 source 缺照指令", haltWhy({ source: "my_strategy" }) === "halt_other" && haltWhy({}) === "halt_other"
       && haltWhy({ source: 42 }) === "halt_other" && haltWhy({}, "halt", 2000) === "user_pause" && haltWhy({ source: "my_strategy" }, "halt", 2000) === "halt_other");
     { const r = started(); r.adv(1000); const a = r.ts.tick(haltSt({ source: "web" }), false), n1 = r.sent.length; r.adv(5000); r.ts.tick(haltSt({ source: "web" }), false); const n2 = r.sent.length;
@@ -1171,7 +1174,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     if (!fs.existsSync(apiTs)) console.log("SKIP  api 端 trade_stopped 比對(需要 monorepo 版面)");
     else { const py = fs.readFileSync(apiTs, "utf8"), m = py.match(/"trade_stopped": \{"props": \{"why": \(([^()]*)\)\}, "once": (True|False)\}/), x = py.match(/"trade_stopped": \{"kind": \(([^()]*)\), "dur": \(([^()]*)\)\}/);
       const vals = (g) => [...g.matchAll(/"([^"]+)"/g)].map((v) => v[1]);
-      t("api 的 trade_stopped = 外殼這份(why 十五個值逐序、不是 once;EXTRA_PROPS kind／dur 逐序)——api 要比外殼先上",
+      t("api 的 trade_stopped = 外殼這份(why 十六個值逐序、不是 once;EXTRA_PROPS kind／dur 逐序)——api 要比外殼先上",
         !!m && !!x && J(vals(m[1])) === J(EVENTS.trade_stopped.why) && m[2] === "False" && J(vals(x[1])) === J(EVENTS.trade_stopped.kind) && J(vals(x[2])) === J(EVENTS.trade_stopped.dur)); } }
   console.log(red ? red + " 紅" : "ALL PASS");
 } finally { fs.rmSync(TMP_ROOT, { recursive: true, force: true }); }

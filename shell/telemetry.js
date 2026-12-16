@@ -549,7 +549,7 @@ const EVENTS = {
   live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] },
   // 0.2.3 本機自動下單為什麼停(spec strategy-stop-reason-telemetry-2026-12-16;主行程判,見 createTradeStop)。why 值與順序同 api EVENTS,
   // kind／dur 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶策略、交易所、金額、HALT 原文、送過的指令
-  trade_stopped: { why: ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_other", "proc_died", "os_end", "killed", "other"],
+  trade_stopped: { why: ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_agent", "halt_other", "proc_died", "os_end", "killed", "other"],
     kind: ["paper", "real"], dur: ["lt1h", "1_24h", "1_7d", "7_30d", "gt30d"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
@@ -590,8 +590,9 @@ function runState(st, live) {
   if (st && (st.running === false || (rc && rc.running === false))) return "off:proc";
   return "unknown";
 }
-// HALT 的 source 是自動來源:照 source、不看指令(換綁後帳戶守門自己掛的 reconciler HALT 不是用戶解綁)
-const STOP_HALT_SRC = { reconciler: "halt_recon", portfolio: "halt_ledger", execute: "halt_exec", hang_watch: "halt_hang", close_symbol: "halt_close" };
+// HALT 的 source 是自動來源:照 source、不看指令(換綁後帳戶守門自己掛的 reconciler HALT 不是用戶解綁)。
+// agent／desktop-agent = agent 自己按的急停(AGENTS.md、references/cloud-handoff.md;Wei 12-16 裁另分 halt_agent,不混進 halt_other)
+const STOP_HALT_SRC = { reconciler: "halt_recon", portfolio: "halt_ledger", execute: "halt_exec", hang_watch: "halt_hang", close_symbol: "halt_close", agent: "halt_agent", "desktop-agent": "halt_agent" };
 // 外殼最近真的寫出去的指令(daemon.js lastCmd)→ 用戶三類;只在 source 是 web／flatten／user 或缺值時看
 const STOP_USER_CMD = { close_then_unbind: "user_unbind", credentials_remove: "user_unbind", credentials: "user_unbind", close_all: "user_close", halt: "user_pause" };
 const STOP_CMD_MS = 60 * 1000;
