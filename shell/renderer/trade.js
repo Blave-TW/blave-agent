@@ -291,6 +291,8 @@ const TR_HALT_USER = ["web", "user", "flatten", "desktop"];
 function trHaltByUser(h) { const src = h && h.source; return !src || TR_HALT_USER.indexOf(src) >= 0; }
 // 手機送來的暫停(main.js haltFromPhone 帶 reason "phone",runtime _cmd_halt 記 source web):daemon 沒在跑時事件列沒有那一筆,狀態列照這個換字
 function trHaltByPhone(h) { return !!h && h.source === "web" && h.reason === "phone"; }
+// agent 自己按的急停:機器上的 agent(agent)與電腦版 agent 經 MCP 在雲端主機按的(desktop-agent;references/lib.md)
+function trAgentHalt(h) { return !!h && (h.source === "agent" || h.source === "desktop-agent"); }
 function trHaltStopsAll(h) {
   if (h && typeof h.holds_all === "boolean") return h.holds_all;
   const src = h && h.source; return !!(h && typeof src === "string" && src && TR_HALT_KEEP_EXITS.indexOf(src) < 0);
@@ -1745,7 +1747,7 @@ function envAutoHalt(st) {
   return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten"].indexOf(h.source) < 0);
 }
 // 不是人按的暫停在切換器、頂列、標題下用的詞:agent 自己按的急停寫「已暫停下單」(同事件列;Wei 12-16),其他寫「已自動暫停」
-function envAutoWord(st) { return st.report.halt.source === "agent" ? "env.st.agentPaused" : "env.st.autoPaused"; }
+function envAutoWord(st) { return trAgentHalt(st.report.halt) ? "env.st.agentPaused" : "env.st.autoPaused"; }
 /* 切換器一格的內容。回 { money, run, dot: null | "busy" | "bad", word: i18n key | null, sig }。
    sig = 這個「出事」是哪一件(看過才消:切過去就記下 sig,同一件事不再亮紅記號;換了一件才會再亮)。 */
 /* Binance 金鑰重查出事了(主行程 binance_link 的 verdict;只有這台電腦有):真錢、單可能送不出去——標題列不可以還寫「自動下單執行中」、
@@ -6909,7 +6911,7 @@ function trOvEvents(r, z) {
     // agent 自己按的急停寫「已暫停下單」,同雲端事件流那一列與頁首(Wei 12-16);其他不是人按的照舊「已自動暫停下單」
     const auto = !!halt.source && halt.source !== "web";
     const closes = !auto && trHaltCloses("halt", halt);
-    body.appendChild(trEl("span", trEvClass(trEvLevel("halt", halt)), auto ? t(halt.source === "agent" ? "tr.ov.evHalt" : "tr.ov.evHaltAuto") : t(closes ? "tr.ov.evHaltClose" : trHaltByPhone(halt) ? "tr.ov.evHaltPhone" : "tr.ov.evHalt")));
+    body.appendChild(trEl("span", trEvClass(trEvLevel("halt", halt)), auto ? t(trAgentHalt(halt) ? "tr.ov.evHalt" : "tr.ov.evHaltAuto") : t(closes ? "tr.ov.evHaltClose" : trHaltByPhone(halt) ? "tr.ov.evHaltPhone" : "tr.ov.evHalt")));
     // 平倉那一列標題已經講完,不帶說明(設計稽核 S2);什麼單都不送的暫停也只留標題(0.1.62 Wei:「已暫停下單」就夠,說明在頁首原因行)
     if (halt.source === "hang_watch") body.append(" ", trEl("span", "dim", "— " + t("tr.ov.evHaltHangNote")));   // 下單程式反覆卡住(0.1.58)
     else if (trHaltUnconfirmedSym(halt) != null) body.append(" ", trEl("span", "dim", "— " + trHaltUnconfirmedNote(halt)));

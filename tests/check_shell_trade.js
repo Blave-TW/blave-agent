@@ -2919,6 +2919,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const stRow = (source) => { ctx.TR = { st: { report: { halt: { halted: true, source, at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [], uiErr: false } };
           return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
         const loc = stRow("agent"), rec = stRow("reconciler"), cl = paintEv([{ ts: d0 - 99, type: "halt", data: { source: "agent", reason: "x" } }], []);
+        const dLoc = stRow("desktop-agent");
+        ok("desktop-agent 急停的狀態檔那列同 agent:tr.ov.evHalt、不是 evHaltAuto", dLoc.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(dLoc[0]) && !/evHaltAuto/.test(dLoc[0]), J(dLoc));
         ok("agent 急停的事件列:這台電腦(狀態檔)與雲端都是 tr.ov.evHalt、不是 evHaltAuto;對帳器的狀態檔那列仍是 evHaltAuto",
           loc.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(loc[0]) && !/evHaltAuto/.test(loc[0]) && cl.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(cl[0])
           && rec.length === 1 && /tr\.ov\.evHaltAuto/.test(rec[0]), J({ loc, rec, cl })); }
@@ -3463,6 +3465,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       halt: row("local", rep({ halt: { halted: true, source: "web", at: 1 } })),
       auto: row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 } })),
       agent: row("local", rep({ halt: { halted: true, source: "agent", at: 1 } })), agentCloud: row("cloud", rep({ halt: { halted: true, source: "agent", at: 1 } }), cloud),
+      dAgentCloud: row("cloud", rep({ halt: { halted: true, source: "desktop-agent", at: 1 } }), cloud),
       unc: row("cloud", rep({ halt: {}, reconciler: { alive: false, heartbeat_at: 9, stopped: { reason: "machine_restart", at: 1, gated: false } } }), cloud),
       offLast: row("local", rep({ reconciler: { alive: false, heartbeat_at: 9 } }), { running: false }),
       offNever: row("local", rep({ reconciler: { alive: false, heartbeat_at: null }, daemon: { reconciler: { running: false, wanted: false } } }), { running: false }),
@@ -3487,7 +3490,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     ok("§2.3 已自動暫停:頂列「已自動暫停」、標題下只剩原因(不以狀態詞開頭);整句仍是「已自動暫停 · 原因」(讀屏與 title 用)",
       T.auto[0] === Z("env.st.autoPaused") && T.auto[1] && T.auto[2] === Z("env.st.autoPaused") + " · " + T.auto[1] && T.auto[1].indexOf(Z("env.st.autoPaused")) < 0, J(T.auto.slice(0, 3)));
     ok("§2.3 agent 自己按的急停:頂列與整句開頭是「已暫停下單」(同事件列 tr.ov.evHalt,Wei 12-16),不是「已自動暫停」;兩個視角同字",
-      [T.agent, T.agentCloud].every((v) => v[0] === Z("tr.ov.evHalt") && v[2] === Z("tr.ov.evHalt") + " · " + v[1] && v[0] !== Z("env.st.autoPaused")), J([T.agent.slice(0, 3), T.agentCloud.slice(0, 3)]));
+      [T.agent, T.agentCloud, T.dAgentCloud].every((v) => v[0] === Z("tr.ov.evHalt") && v[2] === Z("tr.ov.evHalt") + " · " + v[1] && v[0] !== Z("env.st.autoPaused")), J([T.agent.slice(0, 3), T.agentCloud.slice(0, 3)]));
     ok("§2.2 規則 1:整句帶出口的不拆(異常停止、統一登入停了、下單機起不來、串接失敗停著)——lead 是 null、看得到的 = 整句",
       T.died[3].lead === null && T.died[1] === T.died[2]
       && [row("local", rep(), { alive: true, running: false, lastExit: { code: 1, at: Date.now() }, restarts: 9 }),

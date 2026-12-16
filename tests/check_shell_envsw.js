@@ -410,6 +410,10 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     cell("local", { alive: true, report: rep(agentH) }) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(agentH))).sig === "halt:t1"
     && [cloudSt(okc("running"), rep(agentH)), { alive: true, report: rep(agentH) }].every(same) && envHeadWord("halted", cloudSt(okc("running"), rep(agentH))) === "env.st.agentPaused"
     && envHeadWord("halted", cloudSt(okc("running"), rep(autoH))) === "env.st.autoPaused");
+  const dAgentH = { halt: { halted: true, source: "desktop-agent", at: "t2" } };
+  ok("電腦版 agent 在雲端主機按的急停(desktop-agent)同 agent:三處 env.st.agentPaused,紅記號與 sig 照舊",
+    cell("cloud", cloudSt(okc("running"), rep(dAgentH))) === "real,false,bad,env.st.agentPaused" && envCell("cloud", cloudSt(okc("running"), rep(dAgentH))).sig === "halt:t2"
+    && [cloudSt(okc("running"), rep(dAgentH)), { alive: true, report: rep(dAgentH) }].every(same) && envHeadWord("halted", cloudSt(okc("running"), rep(dAgentH))) === "env.st.agentPaused");
   ok("R2-1 寫法:trStateParts 的暫停與停機兩句都出自 envHeadWord 那兩個 key(頂列詞與標題下同一個 w)", /const hw = envHeadWord\(state, TR\.st\), w = ask \? t\("env\.st\.autoPaused"\) : done \|\| rk \|\| \(hw !== "env\.st\.autoPaused" && hw !== "env\.st\.agentPaused"\) \? t\("tr\.halted"\) : t\(hw\); p = P\(w, w, /.test(fn("trStateParts")) && /=== "stopped"\) return P\(t\("side\.stopped"\), t\("side\.stopped"\)\)/.test(fn("trStateParts")));
   ok("側欄頂不再寫「雲端 / 這台電腦」(Wei):DOM、CSS、程式、字串都沒有 envhead 與「主機運行中」", !/envhead/.test(html + code + fs.readFileSync(path.join(R, "trade.css"), "utf8")) && !/side\.cloud\.(running|headAria|stopped)/.test(code + fs.readFileSync(path.join(R, "strings.js"), "utf8")));
   const cellSrc = fn("envPaintCell");
