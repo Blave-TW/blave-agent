@@ -1644,13 +1644,11 @@ function trReuseGoes(n, r) {
   if (trFxOnly(r, n)) return false;
   const st = ((r && r.states) || {})[n] || {}, x = TR.list.find((y) => y.name === n) || {}, tc = trTypeC(st, n);
   if (tc || x.portfolio === true ? trUsNoAuto(r, null, [n]) && (!tc || tc.keys.every((k) => trUsNoAuto(r, k, [n]))) : trUsNoAuto(r, st.symbol || x.symbol || null, [n])) return false;
-  return trAsSaved(() => {
-    const sr = trSaveRouting(r);
-    if (!(sr ? sr.bound.length : trVenueIds(r).length)) return true;
-    const v = trSavedRoute(n, r); if (!v) return false;
-    const syms = trCfSymsOf(n, st, trContracts()), vk = trVenueKind(v);
-    return !syms || syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
-  });
+  const sr = trSaveRouting(r);
+  if (!(sr ? sr.bound.length : trVenueIds(r).length)) return true;
+  const v = trSavedRoute(n, r); if (!v) return false;
+  const syms = trCfSymsOf(n, st, trContracts()), vk = trVenueKind(v);
+  return !syms || syms.some((k) => trTradesSym(vk, k) && !trUsNoAuto(r, k, [n]));
 }
 // 這台主機會回報所有回測過的策略的預覽嗎(runtime 1.1.134 起帶 backtest_previews):沒有 = 舊主機,草稿永遠等不到,不等
 function trPvHost(r) { return !!r && !!r.backtest_previews && typeof r.backtest_previews === "object" && !Array.isArray(r.backtest_previews); }

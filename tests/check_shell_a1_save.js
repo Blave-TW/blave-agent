@@ -296,8 +296,15 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     ok("P1-3 模擬交易、主機不會換匯:台股不算", g("tw") === false && g("btc") === true);
     { const r = rr({}); r.venues = { capital: V }; }
     ok("P1-3 台灣期貨券商:只有台指期算", g("tx") === true && g("btc") === false && g("tw") === false);
-    { const r = rr({}); r.venues = {}; }
-    ok("P1-3 一家都沒綁(只看訊號):都算,美股純代號與外匯照樣不算", g("btc") === true && g("tw") === true && g("us") === false && g("fx") === false); }
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDA: 0.5 }, market: "swap" }; }
+    ok("P1-3 美股投資組合(成分全是美股純代號):不算", g("uc") === false);
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDAUSDT: 0.5 }, market: "swap" }; }
+    ok("P1-3 美股投資組合有一檔股票永續(NVDAUSDT):Binance 下得了,算", g("uc") === true);
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.venues = {}; r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDA: 0.5 }, market: "swap" }; }
+    ok("P1-3 一家都沒綁(只看訊號):都算,美股純代號、美股投資組合與外匯照樣不算", g("btc") === true && g("tw") === true && g("us") === false && g("fx") === false && g("uc") === false); }
   // 不會送單時(列目標「原 → 新」):美股列只寫金額,不換數量、表頭不寫依哪一根;加密對照組照寫(B2;同網頁 8ebba9e22)
   { const US = { name: "us", displayName: "US", hasBacktest: true, symbol: "AMZN", market: "swap", srcMarket: "us_stock" };
     // QA 0.1.60 R3-9:沒存過的美股裸代號草稿存了必被 US_SYMBOL 拒(不看金額)——不送、框不列,其他列照存
