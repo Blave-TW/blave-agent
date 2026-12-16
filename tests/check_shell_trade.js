@@ -2915,6 +2915,13 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const localAlone = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent);
         ok("設計稽核 0157 S2:雲端事件流與這台電腦現況的 hang_watch 暫停,reconciler_hang_halted 在前 2 分鐘到後 15 分鐘內就不列;超出、或拿不到 P1 照列",
           hh(both) === 0 && hh(late) === 0 && hh(far) === 1 && hh(tooLate) === 1 && hh(alone) === 1 && hh(local) === 0 && hh(localAlone) === 1 && both.some((x) => /tr\.ov\.evHangHalted/.test(x)), J({ both, late, far, tooLate, alone, local, localAlone })); }
+      { // agent 自己按的急停(Wei 12-16):這台電腦從狀態檔畫的那一列跟雲端事件流同字「已暫停下單」;對帳器的照舊「已自動暫停下單」
+        const stRow = (source) => { ctx.TR = { st: { report: { halt: { halted: true, source, at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [], uiErr: false } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
+        const loc = stRow("agent"), rec = stRow("reconciler"), cl = paintEv([{ ts: d0 - 99, type: "halt", data: { source: "agent", reason: "x" } }], []);
+        ok("agent 急停的事件列:這台電腦(狀態檔)與雲端都是 tr.ov.evHalt、不是 evHaltAuto;對帳器的狀態檔那列仍是 evHaltAuto",
+          loc.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(loc[0]) && !/evHaltAuto/.test(loc[0]) && cl.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(cl[0])
+          && rec.length === 1 && /tr\.ov\.evHaltAuto/.test(rec[0]), J({ loc, rec, cl })); }
       { // 0.1.46:兩支策略各一列「K 棒沒到位」以前字一模一樣;雲端用 api 的 strategy_label,這台電腦的事件查清單
         const rowsOf = (ui, events, list) => { ctx.TR = { st: { report: { events } }, list, ov: { days: 7, ui, uiErr: false } }; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
         const cloud = rowsOf([{ ts: d0 - 60, type: "bar_stale", data: { strategy: "a_1m", minutes: 7 }, strategy_label: "台指期籌碼" },
