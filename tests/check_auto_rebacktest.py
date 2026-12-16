@@ -478,6 +478,38 @@ check(rec("y2")["status"] == "failed" and rec("y2")["err"] == "TIMEOUT" and scan
       f"4. killed by the sweep {cl.AUTO_BT_SWEEP_MAX} times: final TIMEOUT, not queued forever")
 
 # ── 4b. the cloud's first-run delay ─────────────────────────────────────────
+class _StopLoop(BaseException):
+    pass
+
+
+seen_nb = []
+saved = (cl._auto_bt_first_not_before, cl._auto_bt_cycle)
+cl._auto_bt_first_not_before = lambda now: now + 1234.5
+
+
+def _one_cycle(nb):
+    seen_nb.append(nb)
+    raise _StopLoop()
+
+
+cl._auto_bt_cycle = _one_cycle
+t0 = time.time()
+try:
+    cl._auto_bt_loop()
+except _StopLoop:
+    pass
+cl._auto_bt_first_not_before, cl._auto_bt_cycle = saved
+check(len(seen_nb) == 1 and 1234 <= seen_nb[0] - t0 <= 1240, f"4b. the watcher loop takes its first-run time from the delay helper ({seen_nb})")
+# start order: a previous listener's orphan is stopped before the watcher can start (both start paths)
+src_cl = open(os.path.join(RUNTIME, "command_listener.py"), encoding="utf-8").read()
+run_body = src_cl[src_cl.index("\ndef run(on_applied=None"):]
+sched_body = src_cl[src_cl.index("\ndef _scheduler_loop("):]
+sched_body = sched_body[:sched_body.index("\ndef ", 1)]
+src_ld = open(os.path.join(RUNTIME, "local_daemon.py"), encoding="utf-8").read()
+check(0 <= run_body.find("_resume_auto_backtest()") < run_body.find("target=_scheduler_loop")
+      and 0 <= src_ld.find("cl._resume_auto_backtest()") < src_ld.find("args=(cl._scheduler_loop,)")
+      and "target=_auto_bt_loop" in sched_body and "_auto_bt_loop" not in run_body.replace("target=_scheduler_loop", ""),
+      "4b. both start paths stop orphans (_resume_auto_backtest) before the scheduler that starts the watcher")
 saved_local = cl._local_mode
 cl._local_mode = lambda: False
 ds = [cl._auto_bt_first_not_before(1000.0) - 1000.0 for _ in range(200)]
@@ -715,9 +747,11 @@ if os.name != "nt":
               open(os.path.join(sdir("o1"), cl.AUTO_BT_FILE), "w"))
     cl._resume_auto_backtest()
     check(gone(orphan.pid, orphan) and gone(gc), "8. restart: the orphaned run (and its grandchild) is stopped before anything starts")
-    check(rec("o1")["status"] == "failed" and rec("o1")["err"] == "EXIT" and "child" not in rec("o1"),
-          "8. …then the record is settled failed EXIT")
-    check(scan() is False and runs("o1") == ["tree"], "8. …and the watcher does not start it again (one run, never two)")
+    check(rec("o1")["status"] == "queued" and "err" not in rec("o1") and "child" not in rec("o1"),
+          "8. …then queued again (the restart cut it short: not 中途出錯／EXIT)")
+    flags("o1")
+    check(scan() and runs("o1") == ["tree", "ok"] and rec("o1") is None,
+          "8. …and the watcher runs it once more, alone (the orphan is gone, never two at a time)")
     # the kill lands late (a loaded box, Windows taskkill): the stop waits until the run is really gone,
     # so the backtest lock is free before this listener's watcher can start it
     only()

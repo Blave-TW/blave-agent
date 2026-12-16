@@ -10947,8 +10947,9 @@ def _auto_bt_stop_orphan(name, pid, wait_s=10):
 def _resume_auto_backtest():
     """At listener start: a `running` record was left by a process that is gone. Its child (`child`,
     recorded at spawn) may still be running — stopped first (_auto_bt_stop_orphan), never left to run
-    beside a new one — then the record is settled as failed EXIT, as _resume_perf_refresh does
-    (〔再跑一次〕 clears it)."""
+    beside a new one — and queued again (the restart cut it short, the page must not read 中途出錯).
+    No live child = the run died with that listener: failed EXIT, as _resume_perf_refresh does
+    (〔再跑一次〕 clears it). Must run before the watcher starts (run(), local_daemon)."""
     sdir = os.path.join(WORKSPACE, "strategies")
     try:
         names = sorted(os.listdir(sdir))
@@ -10959,12 +10960,17 @@ def _resume_auto_backtest():
             continue
         doc = _auto_bt_read(name)
         if doc and doc.get("status") == "running":
+            stopped = False
             try:
-                _auto_bt_stop_orphan(name, doc.get("child"))
+                stopped = _auto_bt_stop_orphan(name, doc.get("child"))
             except Exception as e:
                 _log(f"auto re-backtest orphan of {name} not stopped: {type(e).__name__}")
             doc.pop("child", None)
-            _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT")
+            if stopped:
+                # its run was fine until this listener stopped it: not the code's failure, queued again
+                _auto_bt_write(name, "queued", doc["hash"], doc)
+            else:
+                _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT")
 
 
 # ── 用戶常駐規則(web 的「Agent 常駐規則」面板)────────────────────────────────
