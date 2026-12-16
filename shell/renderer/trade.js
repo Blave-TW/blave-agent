@@ -1197,8 +1197,10 @@ function trAutoRec(r, n) {
   if (out.err === "NO_DATA" && typeof x.why === "string") out.why = x.why;
   return out;
 }
-/* 已存的金額 > 0,同 runtime _funded_names:原本那個帳戶的 amounts 加新增帳戶的 allocations 格;
-   amounts 不是物件(8 月以前的舊設定,lib 照 account_value × leverage × weight 下單)時看 weights[n] > 0 */
+/* 已存的金額 > 0。正常形狀同 runtime _funded_names:原本那個帳戶的 amounts 加新增帳戶的 allocations 格;
+   amounts 不是物件(8 月以前的舊設定,lib 照 account_value × leverage × weight 下單)時看 weights[n] > 0。
+   設定壞掉時兩邊不同:runtime 整份回 None、這一輪誰都不跑;這裡逐列判(例:amounts 是陣列就退去看 weights,weights 有一格不是數字其他列照判)。
+   後果只是那幾列先寫「更新績效中」,TR_AUTO_NO_RECORD_MS 之後落到〔再跑一次〕NO_RECORD,不會卡死(int-023 稽核 P3-4) */
 function trFundedOf(r) {
   const c = (r && r.config) || {}, al = c.allocations && typeof c.allocations === "object" ? c.allocations : {};
   const num = (v) => { const f = Number(v); return isFinite(f) && f > 0 ? f : 0; };

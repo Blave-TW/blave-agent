@@ -93,7 +93,7 @@ ok("trAutoOf:沒有 can_auto_backtest(舊 runtime)= null", C.trAutoOf(rep({ can_
 const fo = C.trAutoOf(rep({ stale_backtest: ["a", "b", "c"], config: { amounts: { a: 0, b: 10 }, allocations: { c: { binance__a2: 5 } } } }), {}, NOW);
 ok("trAutoOf:金額 0 的照樣自動;原本帳戶有錢、或只有新增帳戶的格有錢 = fund;不在 stale 名單 = null",
   fo("a").k === "wait" && fo("b").k === "fund" && fo("c").k === "fund" && fo("z") === null);
-// 設定形狀矩陣(= runtime _funded_names;tests/check_auto_rebacktest.py 逐例對 lib 的讀法)
+// 設定形狀矩陣(正常形狀同 runtime _funded_names,壞設定時 runtime 整份不跑、這裡逐列判,見 trade.js trFundedOf;tests/check_auto_rebacktest.py 逐例對 lib 的讀法)
 const FUND_CASES = [
   [{ amounts: { a: 5, b: 0 } }, { a: true, b: false, c: false }],
   [{ amounts: { a: 0 }, allocations: { a: { okx__a2: 3 } } }, { a: true, b: false, c: false }],
