@@ -1871,7 +1871,7 @@ function envAutoHalt(st) {
   const h = st && st.report && st.report.halt;
   return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten", "close_then_unbind"].indexOf(h.source) < 0);   // 同 traytext／schedupdate 的 USER_HALT_SOURCES
 }
-// 不是人按的暫停在切換器、頂列、標題下用的詞:agent 自己按的急停寫「已暫停下單」(同事件列;Wei 12-16),其他寫「已自動暫停」
+// 不是人按的暫停在切換器、頂列、標題下用的詞:agent 自己按的急停寫「已暫停下單」(同事件列;Wei 12-16),其他寫 env.st.autoPaused「已暫停」
 function envAutoWord(st) { return trAgentHalt(st.report.halt) ? "env.st.agentPaused" : "env.st.autoPaused"; }
 /* 切換器一格的內容。回 { money, run, dot: null | "busy" | "bad", word: i18n key | null, sig }。
    sig = 這個「出事」是哪一件(看過才消:切過去就記下 sig,同一件事不再亮紅記號;換了一件才會再亮)。 */

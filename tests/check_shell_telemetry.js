@@ -970,7 +970,7 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
     { const py = fs.readFileSync(path.join(__dirname, "..", "runtime", "venue_traits.py"), "utf8").match(/def venue_of[\s\S]*?re\.match\(r"([^"]+)"/), js = tmLv.match(/^const ACCOUNT_RE = \/([^\n]+)\/;$/m);
       t("ACCOUNT_RE 跟 runtime/venue_traits.venue_of 的 regex 逐字相同", !!py && !!js && py[1] === js[1], J([py && py[1], js && js[1]])); }
     // 送出點:把 main.js trade-send 裡那段 .then 回呼原文切出來跑(換掉狀態檔、track 與周邊步驟)
-    const i0 = mainLv.indexOf('if ((cmd === "resume" || cmd === "resume_wait") && intent !== "release") Promise.resolve(out).then((r) => {');
+    const i0 = mainLv.indexOf('if (cmd === "resume" || cmd === "resume_wait") Promise.resolve(out).then((r) => {');
     const b0 = mainLv.indexOf("{", mainLv.indexOf("then((r) =>", i0)) + 1, b1 = mainLv.indexOf("\n    }).catch(() => {});", b0);
     const runAll = (r, report, intent = "start:catch:catch", cmd = "resume") => { const got = [];
       new Function("r", "_tradeHost", "venueReady", "tm", "uiPrefsPatch", "startStep", "autostartAuto", "intent", "cmd", "require", mainLv.slice(b0, b1))(
@@ -985,8 +985,9 @@ const TMP_ROOT = fs.mkdtempSync(path.join(os.tmpdir(), "blave-tm-"));
       runAll({ ok: true, result: "held: binance awaits book_account_confirm" }, multi).length === 0 && runAll({ ok: true, result: "held: okx awaits book_account_confirm" }, { venues: { okx__a2: ADDED }, trade_accounts: [{ id: "okx__a2", venue: "okx", bound: true }] }).length === 0
       && runAll({ ok: true, result: "resumed" }, multi).join() === "trade_started,live_venue:binance,live_venue:okx" && runAll({ ok: true, result: "not held: x" }, multi).length === 3);
     t("送出點:指令沒成功、只有模擬都不送", run({ ok: false }, multi) === "" && run(null, multi) === "" && run({ ok: true }, { venues: { paper: RD } }) === "");
-    t("送出點:「解除暫停」(intent=release)與其他指令走不到這段;main.js 全檔只有這一處送 live_venue",
-      mainLv.slice(i0 - 200, i0).indexOf("// 「解除暫停」") >= 0 && (mainLv.match(/"live_venue"/g) || []).length === 1);
+    // 頁首簡化(0373d56c)拿掉〔解除暫停〕與 intent "release" 例外:resume 一律是啟動;兩邊都不該再出現 "release" 這個 intent
+    t("送出點:沒有「解除暫停」(intent=release)這條路、其他指令走不到這段;main.js 全檔只有這一處送 live_venue",
+      !/"release"/.test(mainLv) && !/"release"/.test(fs.readFileSync(path.join(SH, "renderer", "trade.js"), "utf8")) && (mainLv.match(/"live_venue"/g) || []).length === 1);
     // 同日同值不重送、值不在列舉不送、開關關著不送
     const lv = mk(fs.mkdtempSync(path.join(TMP_ROOT, "lv-")));
     const acc = [lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "okx" }), lv.tm.track("live_venue", { v: "bybit" }),
