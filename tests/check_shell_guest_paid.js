@@ -1,6 +1,8 @@
 // 訪客付費買策略:電腦版那半(spec .claude/output/specs/guest-paid-strategy-journey-2026-12-14.md §3;花錢的畫面要嚴測)。真碼從原文切出來、假時鐘、假 IPC,不起 Electron、不打 api。
 //   A(1) 登入後自動開到買了、這台沒裝的那支:四項判準各缺一項都不開;挑最近買的(IPC 壞 → id 最大);每支每台一次、真的開了才記;
-//        讓位(登入接續、回合、輸入框有字、框開著、雲端、在途)不開也不記;首次設定還沒完先等、走完才開;IPC 只回 id 與 purchased_at 兩欄
+//        讓位(登入接續、回合、輸入框有字、框開著、雲端、在途)不開也不記;上膛就先判、選完 AI 進工作頁才開;IPC 只回 id 與 purchased_at 兩欄
+//        這支取代第一次對話框(設計師 12-16):開的那一刻 introTakeover(不寫 introSeen);框到了要彈時這邊還在判就等,最多一個 INTRO_SETTLE_MS,
+//        等不到就退膛、照常彈框;沒候選 → 照常彈框
 //   E3   開付款頁那段記 LIB.going(鈕態「前往付款頁…」),不再是「購買中…」;從報價接過來環不斷;只開一張付款頁;在途時所有入口被擋
 //   C    規格列「Blave 資料」:要資料(含未標)才出,字同網頁三鍵
 //   (B 登入接續停在直接付態、E1 結果句與續扣句並存的實跑在 check_shell_library_bindbuy.js ⑥)
@@ -36,19 +38,20 @@ const J = JSON.stringify;
   /* ── A(1) 實跑 libOwnedTok／libOwnedTry(真碼,假 IPC)── */
   const world = (o) => {
     o = o || {};
-    const log = { opened: [], detail: [], focus: 0, track: [], loads: 0, buysCalls: 0, timers: [], introChecks: 0 };
+    const log = { opened: [], detail: [], focus: 0, track: [], loads: 0, buysCalls: 0, timers: [], takeover: [], introSyncs: 0 };
     const els = { "view-ws": { hidden: false }, "intro-scrim": { hidden: true }, lib: { hidden: false }, ta: { value: o.ta || "" } };
     const K = {
       Promise, Map, Set, Math, JSON, Object, Array, String, Number, console,
       setTimeout: (f, ms) => { log.timers.push(ms); }, log, els,
       hasToken: o.hasToken !== undefined ? o.hasToken : true, cur: o.cur !== undefined ? o.cur : "claude", planLoginBusy: false, oauthPending: false,
-      INTRO: Object.assign({ done: true, b2: false, sent: false, engine: "ok", check: undefined }, o.INTRO || {}),
+      INTRO: Object.assign({ done: true, b2: false, sent: false, engine: "ok", check: undefined }, o.INTRO || {}), INTRO_SETTLE_MS: 1500,
+      introTakeover: (seen) => { log.takeover.push(seen); K.INTRO.b2 = true; }, introSync: () => { log.introSyncs++; },
       document: { activeElement: null },
       $: (id) => els[id] || null,
-      csAnyTurn: () => !!o.turn, brModalOpen: () => !!o.modal, envCanSwitch: () => !o.modal, libFocusFree: () => o.focusFree !== false,
+      csAnyTurn: () => !!o.turn, brModalOpen: () => !!o.modal || els["view-ws"].hidden, /* 同 browser.js:工作頁沒露出也算有框 */ envCanSwitch: () => !o.modal, libFocusFree: () => o.focusFree !== false,
       libEnv: () => o.env || "local",
       LIB: { buying: null, quoting: o.quoting || null, going: null, pending: new Map(), bbWait: null, loginGo: o.loginGo || null, ctaFocus: null, loginGoing: false, installed: {},
-        data: { signedIn: true, strategies: o.list || [S({ id: 3 }), S({ id: 9 }), S({ id: 5 })] }, stale: false, ownedArm: false, ownedBusy: false, ownedTok: null, ownedIntro: undefined },
+        data: { signedIn: true, strategies: o.list || [S({ id: 3 }), S({ id: 9 }), S({ id: 5 })] }, stale: false, ownedArm: false, ownedBusy: false, ownedTok: null, ownedPick: undefined, ownedHoldAt: null },
       libLoad: async () => { log.loads++; },
       libOpen: async () => { log.libOpen = (log.libOpen || 0) + 1; },
       libShowDetail: (id, auto) => { log.detail.push(id); log.auto = auto; }, libCtaMain: () => ({ focus: () => { log.focus++; } }), libTrack: (n) => log.track.push(n),
@@ -56,12 +59,11 @@ const J = JSON.stringify;
         libraryInstalled: async () => Object.assign({}, o.installed || {}),
         libraryOwnedOpened: async (id) => { if (id !== undefined) log.opened.push(id); if (o.openedFail) throw new Error("x"); return (o.opened || []).slice(); },
         libraryPurchases: async () => { log.buysCalls++; if (o.buysFail) throw new Error("x"); return o.buys === undefined ? buys : o.buys; },
-        introCheck: async () => { log.introChecks++; if (o.introReply !== undefined) { if (o.introReply === "reject") throw new Error("x"); return o.introReply === "undef" ? undefined : o.introReply; } return o.introShow ? { show: true } : { show: false }; },
       } },
     };
     K.libFind = (id) => K.LIB.data.strategies.find((s) => s.id === id) || null;
     vm.createContext(K);
-    vm.runInContext(PURE + "\n" + ["libInFlight", "libOwnedTok", "libOwnedSetupWait", "libOwnedYield", "libOwnedAfterIntro", "libOwnedTry"].map((n) => cutFn(lib, n)).join("\n"), K);
+    vm.runInContext(PURE + "\n" + ["libInFlight", "libOwnedTok", "libOwnedOff", "libOwnedSetupWait", "libOwnedYield", "libOwnedHold", "libOwnedTry"].map((n) => cutFn(lib, n)).join("\n"), K);
     return K;
   };
   const sum = (K) => ({ detail: K.log.detail, opened: K.log.opened, track: K.log.track, focus: K.log.focus, arm: K.LIB.ownedArm, libOpen: K.log.libOpen || 0 });
@@ -97,25 +99,42 @@ const J = JSON.stringify;
     ok("A1 讓位:正在裝、付款頁等結果", a === 0 && K2.log.detail.length === 0, [sum(K), sum(K2)]); }
   { const K = world({}); K.document.activeElement = K.els.ta; K.libFocusFree = () => false; K.libOwnedTok(); await tick();
     ok("A1 焦點在空的對話輸入框不算讓位(開 app 時游標本來就在那)", J(K.log.detail) === "[5]", sum(K)); }
-  // 首次設定:等、留膛
-  { const K = world({ cur: null }); K.libOwnedTok(); await tick();
-    const waited = K.log.detail.length === 0 && K.LIB.ownedArm === true;
+  // 判先做、開等選完 AI 進工作頁
+  { const K = world({ cur: null, INTRO: { done: false } }); K.libOwnedTok(); await tick();
+    const judged = K.log.detail.length === 0 && K.LIB.ownedArm === true && K.LIB.ownedPick === 5 && K.log.opened.length === 0 && K.log.takeover.length === 0;
     K.cur = "claude"; K.els["view-ws"].hidden = true; K.libOwnedTry(); await tick();
-    const waited2 = K.log.detail.length === 0 && K.LIB.ownedArm === true;
+    const waited = K.log.detail.length === 0 && K.LIB.ownedArm === true;
+    const loads = K.log.loads;
     K.els["view-ws"].hidden = false; K.libOwnedTry(); await tick();
-    ok("A1 還沒選 AI、工作頁沒露出:不開、留膛;選完就開", waited && waited2 && J(K.log.detail) === "[5]", sum(K)); }
-  { const K = world({ INTRO: { done: false, check: undefined }, introShow: true }); K.libOwnedTok(); await tick();
-    const w1 = K.log.detail.length === 0 && K.LIB.ownedArm && K.log.introChecks === 1;
-    K.INTRO.done = true; K.els["intro-scrim"].hidden = false; K.libOwnedTry(); await tick();
-    const w2 = K.log.detail.length === 0 && K.LIB.ownedArm;
-    K.els["intro-scrim"].hidden = true; K.libOwnedAfterIntro("close"); await tick();
-    ok("A1 第一次對話框還會彈:等;框開著:等;關掉(不是「自己打」)才開", w1 && w2 && J(K.log.detail) === "[5]" && K.log.introChecks === 1, sum(K)); }
-  { const K = world({ INTRO: { done: false, check: undefined }, introShow: false }); K.libOwnedTok(); await tick();
-    ok("A1 這台早就彈過第一次對話框(主行程說不彈)→ 不用等、直接開", J(K.log.detail) === "[5]", sum(K)); }
-  for (const rep of ["undef", null, "reject", { show: "true" }]) {
-    const K = world({ INTRO: { done: false, check: undefined }, introReply: rep }); K.libOwnedTok(); await tick(); K.libOwnedTry(); await tick();
-    ok("A1 主行程回的不是 { show: true }(" + J(rep) + ")→ 當不彈:只問一次、照開", J(K.log.detail) === "[5]" && K.log.introChecks === 1, [sum(K), K.log.introChecks]);
-  }
+    ok("A1 還沒選 AI 就先判好(拉清單、挑好那支),工作頁露出才開;開的那一刻讓第一次對話框這次不彈(introTakeover,不寫 introSeen),不再重判",
+      judged && waited && J(K.log.detail) === "[5]" && J(K.log.takeover) === "[false]" && K.INTRO.b2 === true && K.log.loads === loads, [sum(K), K.log.takeover]); }
+  { const K = world({ INTRO: { done: true } }); K.libOwnedTok(); await tick();
+    ok("A1 這次第一次對話框已經彈過(done):照開,不碰框", J(K.log.detail) === "[5]" && K.log.takeover.length === 0, sum(K)); }
+  { const K = world({ INTRO: { done: true }, modal: true }); K.els["intro-scrim"].hidden = false; K.libOwnedTok(); await tick();
+    ok("A1 第一次對話框已經開著(這邊晚到):不搶,照讓位不開不記", K.log.detail.length === 0 && !K.LIB.ownedArm && K.log.takeover.length === 0, sum(K)); }
+  // libOwnedHold:框到了要彈的那一刻
+  { const K = world({ INTRO: { done: false } }); let rel; K.window.blave.libraryPurchases = () => new Promise((r) => { rel = r; });
+    K.libOwnedTok(); await tick();
+    const h1 = K.libOwnedHold(10000), h2 = K.libOwnedHold(11000), h3 = K.libOwnedHold(11499);
+    rel(buys); await tick();
+    ok("A1 框要彈時這邊還在判:回剩下的毫秒(從第一次問起最多 1500);判完有候選就開、框這次不彈",
+      h1 === 1500 && h2 === 500 && h3 === 1 && J(K.log.detail) === "[5]" && J(K.log.takeover) === "[false]", [h1, h2, h3, sum(K)]); }
+  { const K = world({ INTRO: { done: false } }); let rel; K.window.blave.libraryPurchases = () => new Promise((r) => { rel = r; });
+    K.libOwnedTok(); await tick();
+    const h1 = K.libOwnedHold(10000), h2 = K.libOwnedHold(11500);
+    rel(buys); await tick();
+    ok("A1 等到上限(INTRO_SETTLE_MS)還沒判完:回 0(照常彈框)、退膛;之後判完也不開、不記、不碰框",
+      h1 === 1500 && h2 === 0 && !K.LIB.ownedArm && K.log.detail.length === 0 && K.log.opened.length === 0 && K.log.takeover.length === 0, [h1, h2, sum(K)]); }
+  { const K = world({ INTRO: { done: false }, opened: [3, 5, 9] }); let rel; K.window.blave.libraryInstalled = () => new Promise((r) => { rel = r; });
+    K.libOwnedTok(); await tick();
+    const h1 = K.libOwnedHold(10000), syncs = K.log.introSyncs; rel({}); await tick();
+    ok("A1 框在等、這邊判出沒候選:退膛並馬上叫框再判(不等到上限),不開不記", h1 === 1500 && !K.LIB.ownedArm && K.log.introSyncs === syncs + 1 && K.log.detail.length === 0 && K.log.takeover.length === 0, [h1, K.log.introSyncs, sum(K)]); }
+  { const K = world({ INTRO: { done: false } }); K.libOwnedTok(); await tick();   // 已經判好、還沒觸發開(例如剛好同一幀)
+    K.LIB.ownedArm = true; K.LIB.ownedPick = 5; K.log.detail = []; K.log.takeover = []; K.INTRO.b2 = false;
+    const h = K.libOwnedHold(10000); await tick();
+    ok("A1 框要彈時這邊已經判好:這一下就開(同步讓框不彈),回 0", h === 0 && J(K.log.takeover) === "[false]" && K.INTRO.b2 === true && J(K.log.detail) === "[5]", [h, sum(K)]); }
+  { const K = world({}); const h = K.libOwnedHold(10000);
+    ok("A1 沒上膛(沒登入翻轉、這次判完了):框不等", h === 0 && K.LIB.ownedHoldAt === null); }
   { // 自己那一輪 libLoad 被新的一輪取代(回前景 libRefresh):清單還是舊的,不能當沒候選退膛;新那輪收尾再判
     const K = world({}); K.LIB.data = { signedIn: false, strategies: [] }; K.LIB.stale = true;
     K.libLoad = async () => { K.log.loads++; K.LIB.loading = true; };
@@ -123,8 +142,6 @@ const J = JSON.stringify;
     const kept = K.log.detail.length === 0 && K.LIB.ownedArm === true;
     K.LIB.loading = false; K.LIB.stale = false; K.LIB.data = { signedIn: true, strategies: [S({ id: 4 })] }; K.libOwnedTry(); await tick();
     ok("A1 清單那一輪被取代:留膛;新清單到了才判、照開", kept && J(K.log.detail) === "[4]", sum(K)); }
-  { const K = world({ INTRO: { done: false, check: { show: true } } }); K.libOwnedTok(); await tick(); K.INTRO.done = true; K.libOwnedAfterIntro("type"); await tick(); K.libOwnedTry(); await tick();
-    ok("A1 第一次對話框選「自己打」:退膛、這次不開(不搶打字)", K.log.detail.length === 0 && !K.LIB.ownedArm, sum(K)); }
   { const K = world({}); K.planLoginBusy = true; K.libOwnedTok(); await tick();
     const w = K.log.detail.length === 0 && K.LIB.ownedArm && K.log.timers.includes(1000);
     K.planLoginBusy = false; K.libOwnedTry(); await tick();
@@ -149,11 +166,20 @@ const J = JSON.stringify;
     K.libShowDetail(5, true); const a = K.calls.length; K.libShowDetail(5); 
     ok("A1 自動開(auto)不記 lib_blocked;用戶點進詳情照記;自動開那一處確實帶 auto", a === 0 && J(K.calls) === '["no_plan"]' && /libShowDetail\(id, true\);/.test(cutFn(lib, "libOwnedTry")), K.calls); }
   ok("A1 沒有送出任何訊息、沒有安裝:libOwnedTry 不呼叫 libSend／libAsk／任何購買入口",
-    !/libSend|libAsk|libPurchase|libBindBuy|libPlanBuy|libBuyBox|libCardGo|csSendAway/.test(cutFn(lib, "libOwnedTry") + cutFn(lib, "libOwnedTok") + cutFn(lib, "libOwnedAfterIntro")));
-  ok("A1 接線:libInvalidate 第一句 libOwnedTok;libLoad 收尾 libOwnedTry;libSignIn 登入成功退膛;introSync 開頭與 introClose 收尾接回;app.js 開機叫 libOwnedTok",
+    !/libSend|libAsk|libPurchase|libBindBuy|libPlanBuy|libBuyBox|libCardGo|csSendAway/.test(cutFn(lib, "libOwnedTry") + cutFn(lib, "libOwnedTok") + cutFn(lib, "libOwnedHold") + cutFn(lib, "libOwnedOff")));
+  ok("A1 接線:libInvalidate 第一句 libOwnedTok;libLoad 收尾 libOwnedTry;libSignIn 登入成功退膛;introSync 開頭接回;框關了不再接(libOwnedAfterIntro 拿掉);app.js 開機叫 libOwnedTok",
     /function libInvalidate\(\) \{ libOwnedTok\(\);/.test(lib) && /libCtaFocusNow\(\);\n  libOwnedTry\(\);\n\}/.test(cutFn(lib, "libLoad")) && /if \(r\.ok\) \{ LIB\.ownedArm = false;/.test(cutFn(lib, "libSignIn"))
-    && /^function introSync\(\) \{\n  if \(typeof libOwnedTry === "function"\) libOwnedTry\(\);/m.test(intro) && /if \(typeof libOwnedAfterIntro === "function"\) libOwnedAfterIntro\(how\);\n\}/.test(cutFn(intro, "introClose"))
+    && /^function introSync\(\) \{\n  if \(typeof libOwnedTry === "function"\) libOwnedTry\(\);/m.test(intro) && !/libOwnedAfterIntro/.test(lib + intro)
     && /if \(typeof libOwnedTok === "function"\) libOwnedTok\(\);/.test(app));
+
+  { // intro.js introSync:要彈的那一刻先問 libOwnedHold;> 0 → introArm 等那麼久、不彈;0 → 重判一次(那邊開了 = b2)才彈
+    const run = (hold, b2After) => {
+      const K = { log: [], INTRO: { b2: false, check: { show: true } }, libOwnedTry: () => {}, introArm: (ms) => K.log.push("arm:" + ms), introShow: () => K.log.push("show"),
+        introInputs: () => ({}), introDecide: () => (K.INTRO.b2 ? "b2" : ""), libOwnedHold: (now) => { K.log.push("hold"); if (b2After) K.INTRO.b2 = true; return hold; }, Date: { now: () => 1 } };
+      vm.createContext(K); vm.runInContext(cutFn(intro, "introSync"), K); K.introSync(); return K.log.join();
+    };
+    const r = { wait: run(700, false), took: run(0, true), none: run(0, false) };
+    ok("A1 第一次對話框:這邊還在判 → 等(introArm)不彈;這邊開了 → 不彈;這邊沒得開／逾時 → 照常彈", J(r) === J({ wait: "hold,arm:700", took: "hold", none: "hold,show" }), r); }
 
   /* ── A(1) 主行程:IPC 只回兩欄、開過紀錄 ── */
   { const M = { Number, Array, JSON, API_BASE: "https://api.test", calls: [], key: { api_key: "k", secret_key: "s" }, tok: true };
@@ -260,8 +286,8 @@ const J = JSON.stringify;
       /if \(libNeeds\(s\) !== "none"\) dd\(libGateTip\(libEl\("span", "", t\("lib\.meta\.data"\)\), t\("lib\.gloss\.data"\), "lib-data-tip"\), t\("lib\.meta\.dataNeed"\)\);/.test(pd)
       && pd.indexOf("lib.meta.data") > pd.indexOf("lib.meta.exposure") && pd.indexOf("lib.meta.data") < pd.indexOf("c3.appendChild(dl)")
       && /if \(k instanceof Node\) dt\.appendChild\(k\); else dt\.textContent = k;/.test(pd));
-    ok("C 字:zh／en 照 spec §5.1 與設計師 en 定稿", STR.zh["lib.meta.data"] === "Blave 資料" && STR.zh["lib.meta.dataNeed"] === "需要" && STR.zh["lib.gloss.data"] === "含在 Blave Agent 方案，新帳號可試用。"
-      && STR.en["lib.meta.data"] === "Blave data" && STR.en["lib.meta.dataNeed"] === "Required" && STR.en["lib.gloss.data"] === "Included in the Blave Agent plan. New accounts get a plan trial."); }
+    ok("C 字:zh／en 照 spec §5.1 與設計師 en 定稿", STR.zh["lib.meta.data"] === "Blave 資料" && STR.zh["lib.meta.dataNeed"] === "需要" && STR.zh["lib.gloss.data"] === "含在 Blave Agent 方案，首次可試用。"
+      && STR.en["lib.meta.data"] === "Blave data" && STR.en["lib.meta.dataNeed"] === "Required" && STR.en["lib.gloss.data"] === "Included in the Blave Agent plan. First-time users get a plan trial."); }
   ok("E2 停下那句改字(同網頁 bc_bindbuy_no_result),行為不動", STR.zh["lib.bb.expired"] === "沒收到付款結果。沒付的話不會扣款。" && STR.en["lib.bb.expired"] === "No payment result came back. If you didn't pay, nothing was charged."
     && STR.zh["lib.bb.reopen"] === "重新打開付款頁" && STR.en["lib.bb.reopen"] === "Reopen Payment Page");
 

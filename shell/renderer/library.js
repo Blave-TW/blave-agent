@@ -516,7 +516,7 @@ const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, load
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
   bal: null, bbOk: null,   // bal:錢包餘額(TWD 數字,讀不到 null),判斷要不要直接出綁卡框;bbOk:剛買成、重拉中的那支
   planBlock: null, loginGo: null, loginDirect: null, loginFrom: null, loginGoing: false,
-  ownedArm: false, ownedBusy: false, ownedTok: null, ownedIntro: undefined };   // owned*:登入後自動開到買了沒裝那支(libOwnedTry);ownedTok = 上次看到的登入狀態(只在沒登入→登入時上膛)   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
+  ownedArm: false, ownedBusy: false, ownedTok: null, ownedPick: undefined, ownedHoldAt: null };   // owned*:登入後自動開到買了沒裝那支(libOwnedTry);ownedTok = 上次看到的登入狀態(只在沒登入→登入時上膛);ownedPick = 判出來的那支(undefined 還沒判、null 沒得開);ownedHoldAt = 第一次對話框開始等這邊的時間   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
 const LIB_REPORT_FRESH_MS = 5 * 60 * 1000;   // 詳情報告在畫面端的時效,同 main.js ACCT_FRESH_MS
 const LIB_CLOUD_WAIT_MS = 3 * 60 * 1000;   // 回合結束後等雲端清單跟上的上限(主機的回報器有延遲);過了就不再認新出現的那支是這次下載的
 function libNewBag() { return { open: false, detail: null, mkt: "all", sort: "reco", scroll: 0, row: null }; }
@@ -1069,65 +1069,73 @@ function libCtaFocusNow() {
 }
 function libLoginEnd() { LIB.loginGoing = false; if (typeof introSync === "function") introSync(); }
 /* ── 登入後自動開到買了、這台沒裝的那支(spec guest-paid-strategy-journey §3.1;只給焦點,不送安裝)──
-   上膛:沒登入→登入(libInvalidate 看到翻轉)、開 app 時已登入(app.js 開機叫 libOwnedTok)。判得了就判,判完(開了、沒得開、讓位)就退膛;
-   還在登入、首次設定還沒完(沒選 AI、第一次對話框開著或還會彈)時留著膛,等 introSync／introClose／清單載完再判。
-   讓位不開也不記:下次登入或開 app 再判。真的開了才記這台開過(每支每台一次)、送 lib_owned_open */
+   上膛:沒登入→登入(libInvalidate 看到翻轉)、開 app 時已登入(app.js 開機叫 libOwnedTok)。分兩段:
+   判(上膛當下就開始,不等選 AI:拉清單、讀本機紀錄、挑最近買的)→ 開(選完 AI、進了工作頁才開)。
+   這支取代第一次對話框(設計師 12-16):開的那一刻照 introTakeover 讓框這次不彈(不寫 introSeen);框到了要彈時還在判,
+   框最多再等一個 INTRO_SETTLE_MS(libOwnedHold),等不到就退膛、照常彈框。沒候選、讀不到、讓位都退膛,不開也不記,下次登入或開 app 再判 */
 function libOwnedTok() {
   const tok = typeof hasToken !== "undefined" && hasToken === true;
-  if (tok && LIB.ownedTok !== true) { LIB.ownedArm = true; Promise.resolve().then(libOwnedTry); }
+  if (tok && LIB.ownedTok !== true) { LIB.ownedArm = true; LIB.ownedPick = undefined; LIB.ownedHoldAt = null; Promise.resolve().then(libOwnedTry); }
   if (!tok) LIB.ownedArm = false;
   LIB.ownedTok = tok;
 }
-// 首次設定還沒完:true = 等。第一次對話框這次沒彈過也沒定案時,自己問一次主行程(唯讀);這台早就彈過 → 不用等
-function libOwnedSetupWait() {
-  if (typeof cur === "undefined" || cur == null || $("view-ws").hidden) return true;
-  if (typeof INTRO === "undefined") return false;
-  if ($("intro-scrim") && !$("intro-scrim").hidden) return true;
-  if (INTRO.done || INTRO.b2 || INTRO.sent || INTRO.engine === "fail" || (INTRO.check && INTRO.check.show !== true)) return false;
-  if (INTRO.check) return true;   // 主行程說這次會彈:等它彈完
-  if (LIB.ownedIntro === undefined) {
-    LIB.ownedIntro = null;
-    Promise.resolve().then(() => window.blave.introCheck()).then((r) => r, () => null).then((r) => { LIB.ownedIntro = !!(r && r.show === true); libOwnedTry(); });   // 同 intro.js:不是 { show: true } 一律當不彈
-  }
-  return LIB.ownedIntro !== false;
+// 退膛;框正在等這邊就叫它馬上再判(不用等到上限)
+function libOwnedOff() {
+  LIB.ownedArm = false;
+  if (LIB.ownedHoldAt != null && typeof introSync === "function") introSync();
 }
-// 讓位:訪客鈕或策略庫裡按的登入在接續、回合在跑或在裝、付款頁等結果、輸入框有字、有框開著、焦點在別的輸入、雲端視角、報價扣款在途
+// 還沒選完 AI、還沒進工作頁:true = 等(判可以先做,開要等)
+function libOwnedSetupWait() { return typeof cur === "undefined" || cur == null || $("view-ws").hidden; }
+// 讓位:訪客鈕或策略庫裡按的登入在接續、回合在跑或在裝、付款頁等結果、輸入框有字、有框開著(含第一次對話框已經彈出來)、焦點在別的輸入、雲端視角、報價扣款在途
 function libOwnedYield() {
   const ta = $("ta"), a = document.activeElement;
   return LIB.loginGo !== null || LIB.ctaFocus !== null || LIB.loginGoing || (typeof csAnyTurn === "function" && csAnyTurn()) || LIB.pending.size > 0 || !!LIB.bbWait
     || !!(ta && ta.value) || (typeof brModalOpen === "function" && brModalOpen()) || (typeof envCanSwitch === "function" && !envCanSwitch())
     || !(libFocusFree() || (ta && a === ta)) || libEnv() !== "local" || libInFlight();
 }
-// 第一次對話框關了:選「自己打」的人要打字,不搶畫面(退膛);其他關法接著判
-function libOwnedAfterIntro(how) { if (how === "type") LIB.ownedArm = false; else libOwnedTry(); }
+/* 第一次對話框到了要彈的那一刻問這裡(intro.js introSync):回 0 = 照常彈(或這邊已經開了、框不彈);> 0 = 這邊還在判,再等幾毫秒。
+   從第一次問起最多等 INTRO_SETTLE_MS,到了就退膛(這次不開不記) */
+function libOwnedHold(now) {
+  if (!LIB.ownedArm) return 0;
+  libOwnedTry();   // 判完了而且條件都成立:這一下就開(同步走到 introTakeover)
+  if (!LIB.ownedArm) return 0;
+  if (LIB.ownedHoldAt == null) LIB.ownedHoldAt = now;
+  const left = LIB.ownedHoldAt + INTRO_SETTLE_MS - now;
+  if (left > 0) return left;
+  LIB.ownedArm = false;
+  return 0;
+}
 async function libOwnedTry() {
   if (!LIB.ownedArm || LIB.ownedBusy) return;
-  if (typeof hasToken === "undefined" || hasToken !== true) { LIB.ownedArm = false; return; }
+  if (typeof hasToken === "undefined" || hasToken !== true) { libOwnedOff(); return; }
   if ((typeof planLoginBusy !== "undefined" && planLoginBusy) || (typeof oauthPending !== "undefined" && oauthPending)) { setTimeout(libOwnedTry, 1000); return; }   // 登入還在路上
-  if (libOwnedSetupWait()) return;
-  if (libOwnedYield()) { LIB.ownedArm = false; return; }
-  LIB.ownedBusy = true;
-  try {
-    if (!LIB.data || LIB.stale || !LIB.data.signedIn) await libLoad(false);   // 不在策略庫畫面時 libRefresh 不會重拉
-    if (LIB.loading) return;   // 這一輪被新的一輪取代(回前景 libRefresh 等):留著膛,新那輪收尾會再叫
-    let inst = null, opened = null;
-    try { [inst, opened] = await Promise.all([window.blave.libraryInstalled(), window.blave.libraryOwnedOpened()]); } catch (_) { opened = null; }
-    if (inst && typeof inst === "object") LIB.installed = inst;
-    const cands = libOwnedCands(LIB.data && LIB.data.signedIn ? LIB.data.strategies : null, LIB.installed, opened);
-    if (!cands.length) { LIB.ownedArm = false; return; }
-    let buys = null;
-    if (cands.length > 1) { try { buys = await window.blave.libraryPurchases(); } catch (_) { buys = null; } }
-    const id = libOwnedChoose(cands, buys);
-    if (!LIB.ownedArm || hasToken !== true || libOwnedSetupWait()) return;   // 等的期間登出、在策略庫按了登入、或首次設定又開始
-    LIB.ownedArm = false;
-    if (libOwnedYield() || !libFind(id)) return;
-    await libOpen({ silent: true });
-    if (libEnv() !== "local" || $("lib").hidden) return;
-    libShowDetail(id, true);
-    const m = libCtaMain(); if (m) m.focus();
-    window.blave.libraryOwnedOpened(id).catch(() => {});
-    libTrack("lib_owned_open");
-  } finally { LIB.ownedBusy = false; }
+  if (LIB.ownedPick === undefined) {   // 判
+    LIB.ownedBusy = true;
+    try {
+      if (!LIB.data || LIB.stale || !LIB.data.signedIn) await libLoad(false);   // 不在策略庫畫面時 libRefresh 不會重拉
+      if (LIB.loading) return;   // 這一輪被新的一輪取代(回前景 libRefresh 等):留著膛,新那輪收尾會再叫
+      let inst = null, opened = null;
+      try { [inst, opened] = await Promise.all([window.blave.libraryInstalled(), window.blave.libraryOwnedOpened()]); } catch (_) { opened = null; }
+      if (inst && typeof inst === "object") LIB.installed = inst;
+      const cands = libOwnedCands(LIB.data && LIB.data.signedIn ? LIB.data.strategies : null, LIB.installed, opened);
+      let buys = null;
+      if (cands.length > 1) { try { buys = await window.blave.libraryPurchases(); } catch (_) { buys = null; } }
+      if (!LIB.ownedArm) return;   // 等的期間退膛了(登出、在策略庫按了登入、框等到上限)
+      LIB.ownedPick = libOwnedChoose(cands, buys);
+    } finally { LIB.ownedBusy = false; }
+    if (LIB.ownedPick === null || hasToken !== true) { libOwnedOff(); return; }
+  }
+  if (libOwnedSetupWait()) return;   // 開:等選完 AI、進工作頁(introSync 會再叫)
+  const id = LIB.ownedPick;
+  if (libOwnedYield() || !libFind(id)) { libOwnedOff(); return; }
+  LIB.ownedArm = false;
+  if (typeof INTRO !== "undefined" && !INTRO.done && typeof introTakeover === "function") introTakeover(false);   // 這支取代第一次對話框:這次不彈、不寫 introSeen
+  await libOpen({ silent: true });
+  if (libEnv() !== "local" || $("lib").hidden) return;
+  libShowDetail(id, true);
+  const m = libCtaMain(); if (m) m.focus();
+  window.blave.libraryOwnedOpened(id).catch(() => {});
+  libTrack("lib_owned_open");
 }
 /* 訪客鈕登入回來接一次(spec §2.3):先讀錢包(卡與帳號狀態 planLogin 已等過),照重算的主鈕走它本來會走的那條——付費出框、
    不用資料或已買的直接代下載、有試用資格沒卡的要資料免費策略開網站綁卡頁。中途離開這支、換視角就不接。

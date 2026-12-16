@@ -5777,7 +5777,7 @@ msgid "lib.meta.dataNeed"
 msgstr "Required"
 
 msgid "lib.gloss.data"
-msgstr "Included in the Blave Agent plan. New accounts get a plan trial."
+msgstr "Included in the Blave Agent plan. First-time users get a plan trial."
 
 msgid "lib.exposure"
 msgstr "{n}×"

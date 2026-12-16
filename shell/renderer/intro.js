@@ -72,7 +72,7 @@ function introUnwatch() { clearTimeout(INTRO.timer); INTRO.timer = 0; INTRO_INPU
 // engine.js engDone:安裝卡淡出、「準備好了」那行真的插進聊天欄的那一刻
 function introReady() { INTRO.readyAt = Date.now(); if (!INTRO.done) introSync(); }
 function introSync() {
-  if (typeof libOwnedTry === "function") libOwnedTry();   // 登入後自動開到買了沒裝那支:等首次設定走完(library.js libOwnedSetupWait)
+  if (typeof libOwnedTry === "function") libOwnedTry();   // 登入後自動開到買了沒裝那支:判完了就等選完 AI、進工作頁才開(library.js libOwnedSetupWait)
   const why = introDecide(introInputs());
   if (why === "ipc" && INTRO.check === undefined) {
     INTRO.check = null;
@@ -80,7 +80,11 @@ function introSync() {
     return;
   }
   if (why === "settle" && typeof introArm === "function") introArm(introSettleWait(Date.now()));
-  if (!why) introShow();
+  if (why) return;
+  // 登入後自動開到買了沒裝那支會取代這個框(spec guest-paid §3.1):那邊還在判就再等(最多一個 INTRO_SETTLE_MS);那邊開了 → b2,這次不彈
+  const hold = typeof libOwnedHold === "function" ? libOwnedHold(Date.now()) : 0;
+  if (hold > 0) { introArm(hold); return; }
+  if (!introDecide(introInputs())) introShow();
 }
 function introMarkSent() { INTRO.sent = true; }
 // 首開 B2 取代這個框,這次不彈。seen = 選了自己打:寫 introSeen,還沒送就關 app 下次也不彈。
@@ -186,7 +190,6 @@ function introClose(how) {
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
   $("ta").focus();
   trackFeature(how === "type" ? "intro_type" : "intro_close");
-  if (typeof libOwnedAfterIntro === "function") libOwnedAfterIntro(how);
 }
 // 主鈕:回合中 csStartNew 不做事也不報錯,不擋的話框收了畫面卻沒動靜
 function introAsk() {
