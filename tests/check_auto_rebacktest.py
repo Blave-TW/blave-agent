@@ -104,6 +104,10 @@ def verdict(doc):
     p = os.path.join(os.getcwd(), os.environ["BLAVE_LOOKAHEAD_VERDICT"])
     json.dump(doc, open(p, "w"))
 mode = fl.get("mode", "ok")
+if mode == "tree":   # the real interpreter under a launcher (a Windows venv): a grandchild holding on
+    import subprocess
+    gc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    open(os.path.join(here, "gc.pid"), "w").write(str(gc.pid))
 if fl.get("sleep"):
     time.sleep(float(fl["sleep"]))
 if mode == "ok" or mode == "nomint":
@@ -306,6 +310,10 @@ with open(os.path.join(WS, "manager", "portfolio_config.json"), "w") as f:
     f.write("{broken")
 check(scan() is False and runs("f1") == [] and runs("f2") == [], "2. unreadable portfolio_config.json: nothing runs")
 amounts({})
+ui = os.path.join(WS, "manager", "amounts.ui.json")
+json.dump({"amounts": {"f1": 3, "f2": 5}, "exchanges": {"f1": "okx", "f2": "okx"}}, open(ui, "w"))
+check(cl._funded_names() == {"f1", "f2"} and scan() is False and runs("f1") == [] and runs("f2") == [], "2. the UI mirror (what lib trades from) is read first: funded there, never run")
+os.remove(ui)
 cl._downtime_failures = 1
 check(scan() is False and runs("f1") == [], "2. a downtime gap pending: nothing runs")
 cl._downtime_failures = 0
@@ -389,6 +397,33 @@ check(scan() is False and runs("y1") == ["ok"], "4. while the turn runs: not sta
 TURN["on"] = False
 flags("y1")
 check(scan() and runs("y1") == ["ok", "ok"] and not stale("y1"), "4. turn over: runs again and mints")
+
+if os.name != "nt":
+    only()
+    make("y3")
+    flags("y3", mode="tree", sleep=30)
+    cl._AUTO_BT_PREV["y3"] = cl._raw_hash_of("y3")
+    th = threading.Thread(target=turn_later)
+    th.start()
+    cl._auto_bt_cycle(0)
+    th.join()
+    TURN["on"] = False
+    gc = int(open(os.path.join(sdir("y3"), "gc.pid")).read())
+
+    def gone(pid):
+        for _ in range(30):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return True
+            try:   # reaped by init unless it was ours; a zombie of ours would also read as alive
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    return True
+            except ChildProcessError:
+                pass
+            time.sleep(0.1)
+        return False
+    check(rec("y3")["status"] == "waiting" and gone(gc), "4. the kill takes the whole tree (a launcher's interpreter does not keep running)")
 
 only()
 make("y2")

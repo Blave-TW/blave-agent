@@ -10025,8 +10025,11 @@ def _run_measured(name, argv, env, timeout, low=False, cancel=None):
     """subprocess.run(capture_output, timeout) plus the child's peak memory and wall time:
     (returncode or None on timeout — the child killed —, stdout, stderr, seconds, peak_mb).
     `low`: the child runs below normal priority (POSIX nice 10, Windows BELOW_NORMAL) so the
-    reconciler and the live ticks go first. `cancel`: asked every AUTO_BT_YIELD_POLL_S; true →
-    the child is killed and reaped and _RunCancelled raised.
+    reconciler and the live ticks go first, in its own process group, and a timeout or `cancel` kills
+    the whole tree (_kill_tree, as a restore's re-run): on Windows a venv's python is a launcher, and
+    killing that alone leaves the interpreter running with the strategy's backtest lock.
+    `cancel`: asked every AUTO_BT_YIELD_POLL_S; true → the child is killed and reaped and
+    _RunCancelled raised.
     POSIX reaps with os.wait4, whose rusage carries that one child's own ru_maxrss — exact, no
     matter how short the run (sampling a 2-s poll would miss it). Windows reads the peak working
     set off the process handle. Meanwhile the current size is fed to the slots for the growth
@@ -10035,9 +10038,10 @@ def _run_measured(name, argv, env, timeout, low=False, cancel=None):
     t0 = time.monotonic()
     peak = 0
     posix = hasattr(os, "wait4")
-    kw = _child_kw(creationflags=0x4000) if low and os.name == "nt" else _child_kw()   # BELOW_NORMAL_PRIORITY_CLASS
+    own = {} if not low else {"start_new_session": True} if os.name != "nt" else {
+        "creationflags": 0x4000 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}   # BELOW_NORMAL_PRIORITY_CLASS
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
-        p = subprocess.Popen(argv, cwd=WORKSPACE, env=env, stdout=fo, stderr=fe, **kw)
+        p = subprocess.Popen(argv, cwd=WORKSPACE, env=env, stdout=fo, stderr=fe, **_child_kw(**own))
         refresh_capacity.demote_oom(p.pid)
         if low and hasattr(os, "setpriority"):
             try:
@@ -10070,7 +10074,10 @@ def _run_measured(name, argv, env, timeout, low=False, cancel=None):
                 asked = time.monotonic()
                 stop = bool(cancel())
             if stop or time.monotonic() - t0 > timeout:
-                p.kill()
+                if low:
+                    _kill_tree(p.pid)
+                else:
+                    p.kill()
                 if posix:
                     _pid, _st, ru = os.wait4(p.pid, 0)
                     p.returncode = -9
@@ -10428,28 +10435,36 @@ def _auto_bt_stale_names():
 
 
 def _funded_names():
-    """Strategies with money on any account (`amounts` plus the added accounts' `allocations`
-    cells, as the save judges funded); None when portfolio_config.json is there but unreadable, or a
-    value is not a number — who is live cannot be told, so nothing is run."""
-    try:
-        cfg = atomic_file.load_json(os.path.join(WORKSPACE, "manager", "portfolio_config.json"))
-    except FileNotFoundError:
-        return set()
-    except (OSError, ValueError):
-        return None
-    if not isinstance(cfg, dict):
-        return None
-    amounts = cfg.get("amounts") or {}
+    """Strategies with money on any account, read as lib.portfolio does (= agent_turn._trading_amounts,
+    which the listener does not import): the UI mirror manager/amounts.ui.json when valid, else
+    portfolio_config.json; `amounts` plus the added accounts' `allocations` cells
+    (exec_style._scoped_total). None when the config is there but unreadable, or an amount is not a
+    number — who is live cannot be told, so nothing is run."""
+    def load(fname):
+        try:
+            return atomic_file.load_json(os.path.join(WORKSPACE, "manager", fname), encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return False
+    src = load("amounts.ui.json")
+    if not (isinstance(src, dict) and isinstance(src.get("amounts"), dict) and isinstance(src.get("exchanges"), dict)):
+        src = load("portfolio_config.json")
+        if src is None:
+            return set()
+        if not isinstance(src, dict):
+            return None
+    amounts = src.get("amounts") or {}
     if not isinstance(amounts, dict):
         return None
-    alloc = cfg.get("allocations")
+    alloc = src.get("allocations") if isinstance(src.get("allocations"), dict) else {}
     out = set()
-    for k in set(amounts) | set(alloc if isinstance(alloc, dict) else ()):
+    for k in set(amounts) | set(alloc):
         try:
             v = float(amounts.get(k, 0) or 0)
         except (TypeError, ValueError):
             return None
-        if v + _scoped_sum(alloc, k) > 0:
+        if v + exec_style._scoped_total(alloc.get(k)) > 0:
             out.add(k)
     return out
 
