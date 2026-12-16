@@ -111,5 +111,12 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
   ok("③ 埋點名字都在外殼白名單上", (() => { const F = require(path.join(__dirname, "..", "shell", "telemetry.js")).EVENTS.feature_used.name;
     return ["cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip", "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo"].every((n) => F.indexOf(n) >= 0); })());
 }
+// ── ④ 主行程的參數檢查(daemon.argsOk;本機 daemon.send 與雲端 cloud-send 都先過這道):if_idle 只收 true
+{ const { argsOk } = require(path.join(__dirname, "..", "shell", "daemon.js"));
+  const m = { a: 500, b: 0 };
+  ok("④ argsOk amounts:帶 if_idle: true 放行(含換合約那一步);不帶照舊放行",
+    argsOk("amounts", { amounts: m, if_idle: true }) === true && argsOk("amounts", { amounts: m }) === true && argsOk("amounts", { amounts: { TXF1: 1 }, contracts: { TXF1: "MXF" }, if_idle: true }) === true);
+  ok("④ argsOk amounts:if_idle 不是 true(false、字串、1、null)一律拒收;其他多出來的鍵照舊拒收",
+    [false, "true", 1, null].every((v) => argsOk("amounts", { amounts: m, if_idle: v }) === false) && argsOk("amounts", { amounts: m, if_idle: true, x: 1 }) === false); }
 console.log(red ? `\n${red} 項沒過` : "\nALL PASS");
 process.exit(red ? 1 : 0);

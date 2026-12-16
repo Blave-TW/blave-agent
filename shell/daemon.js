@@ -110,7 +110,8 @@ function argsOk(cmd, a, trusted) {
     && a.env.every((n) => typeof n === "string" && REMOVABLE.has(n.toUpperCase())) && (a.request_id === undefined || (typeof a.request_id === "string" && ID_RE.test(a.request_id)));
   if (cmd === "amounts") {
     const m = a.amounts, c = a.contracts;
-    if (!keys.every((k) => k === "amounts" || k === "contracts")) return false;
+    // if_idle:只收 true(配置頁連接後自動儲存才帶,runtime _cmd_amounts 對帳器活著就回 RECONCILER_ALIVE、什麼都不寫;spec connect-autosave R1)
+    if (!keys.every((k) => k === "amounts" || k === "contracts" || (k === "if_idle" && a.if_idle === true))) return false;
     if (!(m && typeof m === "object" && !Array.isArray(m) && Object.keys(m).length <= 200
       && Object.keys(m).every((k) => NAME_RE.test(k) && typeof m[k] === "number" && isFinite(m[k]) && m[k] >= 0 && m[k] <= 1e9))) return false;
     // 台指期換執行合約(契約 txf-contract-switch §1):選填、整份送;沒帶 = 機器保留已存的。名字規則 = api agent_command,

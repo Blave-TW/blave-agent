@@ -263,6 +263,9 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ok("自動儲存:不出框、回 sent;有壞格回的不是 sent(不送);不帶 auto 照舊開框", okR.how === "sent" && !okR.box && badCell !== "sent" && !!manual.box && manual.how !== "sent", J([okR.how, !!okR.box, badCell, !!manual.box]));
     global.__cfgAutoTest = Promise.all([okR.wait(), busyR.wait(), badR.wait(), (manual.box && manual.box.onOk ? (ctx.trWith = (_S, f) => f(), Promise.resolve(manual.box.onOk()).finally(() => { ctx.trWith = keepWith; })) : Promise.resolve()).then(manual.wait)]).then(([o, b, x, m]) => {
       ok("自動儲存:每一步帶 if_idle;成功 onSaved、草稿清掉、已儲存", o.sent.length === 1 && o.sent[0][0] === "amounts" && o.sent[0][1].if_idle === true && J(o.calls) === J(["saved"]) && J(o.edits) === "{}" && o.save === "saved", J(o));
+      // 接線:trCfOpen 真的組出來的那一份,過主行程同一道 daemon.argsOk(假 tradeSend 不驗形狀,BAD_ARGS 在這裡才抓得到)
+      { const { argsOk } = require(path.join(__dirname, "..", "shell", "daemon.js"));
+        ok("自動儲存送出的那一份過得了主行程的 argsOk(本機 daemon.send／雲端 cloud-send 同一道);一般儲存那一份也過", o.sent.length === 1 && argsOk("amounts", o.sent[0][1]) === true && m.sent.length === 1 && argsOk("amounts", m.sent[0][1]) === true, J([o.sent, m.sent])); }
       ok("自動儲存被 RECONCILER_ALIVE 擋下:onBusy、不出句子(save／saveErr 都 null)、草稿留著", J(b.calls) === J(["busy"]) && b.save === null && b.err === null && b.edits.btc === 600, J(b));
       ok("自動儲存被別的原因拒絕:onFail、原因寫在儲存列(save failed)、草稿留著", J(x.calls) === J(["fail"]) && x.save === "failed" && !!x.err && x.edits.btc === 600, J(x));
       ok("一般儲存(沒帶 auto)送出的 amounts 不帶 if_idle", m.sent.length === 1 && !("if_idle" in m.sent[0][1]), J(m.sent));
