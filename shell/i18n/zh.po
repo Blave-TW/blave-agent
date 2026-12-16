@@ -1711,9 +1711,6 @@ msgstr "讀不到 {venue} 帳戶，重試中"
 msgid "tr.head.readRetryNoVenue"
 msgstr "讀不到帳戶，重試中"
 
-msgid "tr.head.readPaused"
-msgstr "已暫停，停損也不執行"
-
 msgid "tr.head.readDown"
 msgstr "讀不到 {venue} 帳戶"
 

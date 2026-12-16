@@ -161,7 +161,7 @@ for (const lang of ["zh", "en"]) {
     const bad = Object.entries(HEAD_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || dp[d] !== wp[w]);
     const stop = (word) => (wp.workspace_pf_halted_stop || "\u0000").split("{paused}").join(word);
     ok(`頁首讀不到帳戶 ${lang} 兩邊一致(重試中、讀帳類舊暫停、沒有在下單)`, bad.length === 0 && dp["tr.head.notTradingAll"] === stop(wp.workspace_pf_not_trading)
-      && dp["tr.head.readPaused"] === stop(wp.workspace_pf_halted), bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";") + " / " + dp["tr.head.notTradingAll"] + " vs " + stop(wp.workspace_pf_not_trading));
+      && dp["tr.head.pausedAll"] === stop(wp.workspace_pf_halted), bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";") + " / " + dp["tr.head.notTradingAll"] + " vs " + stop(wp.workspace_pf_not_trading));
   }
   const dMin = /^const TR_EX_UNREACH_P1_MIN = (\d+);/m.exec(desk), wMin = /const UNREACHABLE_P1_MIN = (\d+);/.exec(web);
   ok("讀不到升 P1 的門檻兩邊同值(TR_EX_UNREACH_P1_MIN ↔ 網頁 exUnreachLong 的 UNREACHABLE_P1_MIN)", !!dMin && !!wMin && dMin[1] === wMin[1], (dMin && dMin[1]) + " vs " + (wMin && wMin[1])); }
