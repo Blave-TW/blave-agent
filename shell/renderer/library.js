@@ -490,7 +490,7 @@ function libP(tpl, p, alpha) {
 }
 
 const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, loading: false, skel: false, failed: false, stale: false, seq: 0,
-  pending: new Map(), noNew: null, buying: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → Promise<report|null>(詳情的 400 點曲線 + 回測期間)
+  pending: new Map(), noNew: null, buying: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → { p: Promise<report|null>, at, rep }(詳情的 400 點曲線 + 回測期間);at / rep 成功回來才填,見 libReportLoad
   dlFail: null,   // 本機代下載沒成:{ id, kind: blocked | gone | signin | fail | unsent | signinFailed,relogin }(§4.2);再按一次、離開詳情、libInvalidate 清掉
   gone: false, ctaFocus: null,   // gone:開著的詳情那支從清單消失,清單頂端講一句;ctaFocus:這支剛登入回來,清單畫好後焦點給主鈕
   cloudInstalled: {}, cloudWait: null, cloudNames: null,   // 雲端視角的「已安裝」(只在這次 app 開著的期間;見 libCloudChanged)
@@ -500,6 +500,7 @@ const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, load
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
   bal: null, bbOk: null,   // bal:錢包餘額(TWD 數字,讀不到 null),判斷要不要直接出綁卡框;bbOk:剛買成、重拉中的那支
   planBlock: null, loginGo: null, loginDirect: null, loginFrom: null, loginGoing: false };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
+const LIB_REPORT_FRESH_MS = 5 * 60 * 1000;   // 詳情報告在畫面端的時效,同 main.js ACCT_FRESH_MS
 const LIB_CLOUD_WAIT_MS = 3 * 60 * 1000;   // 回合結束後等雲端清單跟上的上限(主機的回報器有延遲);過了就不再認新出現的那支是這次下載的
 function libNewBag() { return { open: false, detail: null, mkt: "all", sort: "reco", scroll: 0, row: null }; }
 const libEnv = () => (typeof ENV !== "undefined" && ENV.cur === "cloud" ? "cloud" : "local");
@@ -737,7 +738,7 @@ function libSync() {
 }
 // 本機清單重建了(app.js stratRefresh):列上的「已安裝」跟著變、刪掉的從表裡拿掉
 function libStratChanged() { if (!$("lib").hidden && !libBag().detail) libPaintList(); }
-function libRepaint() { if ($("lib").hidden) return; LIB.reports.clear(); libPaint(); if (LIB.data && LIB.data.lang !== LANG) libLoad(false); }   // api 給的標題 / 說明也要換語言;報告快取跟著語言走(主行程 per id:lang,沒問過的語言會再打一次)
+function libRepaint() { if ($("lib").hidden) return; LIB.reports.clear(); libPaint(); if (LIB.data && LIB.data.lang !== LANG) libLoad(false); }   // api 給的標題 / 說明也要換語言;畫面端報告暫存整份清掉、不等時效(主行程 per id:lang,沒問過的語言會再打一次)
 
 /* ── 畫 ──────────────────────────────────────────────── */
 function libPaint() {
@@ -1174,14 +1175,19 @@ function libPaintDetail(s) {
   }
   if (r) libReportLoad(s);   // 兩段式:先用 64 點 spark 畫,/report 回來換 400 點——同一支才動、只換曲線與回測期間,不整頁重畫
 }
+// 每次畫詳情都判:成功拿到超過 LIB_REPORT_FRESH_MS,或 updated_to / listed_at 跟清單那份不一致 → 重問;進行中的不重發。
+// 跟清單不一致的報告不套(圖跟右欄同一天),畫面留在 spark
 function libReportLoad(s) {
-  let p = LIB.reports.get(s.id);
-  if (!p) {
-    p = window.blave.libraryReport(s.id, LANG).then((rep) => (rep && typeof rep === "object" ? rep : null)).catch(() => null);
-    LIB.reports.set(s.id, p);
-    p.then((rep) => { if (!rep) LIB.reports.delete(s.id); });   // 失敗不記:下次進詳情再問(主行程失敗也不記,會真的再打一次);畫面停在 spark、不出錯誤字
+  const r = s.report || {}, same = (rep) => (rep.updated_to || null) === (r.updated_to || null) && (rep.listed_at || null) === (r.listed_at || null);
+  let e = LIB.reports.get(s.id);
+  if (e && e.rep && (Date.now() - e.at >= LIB_REPORT_FRESH_MS || !same(e.rep))) e = null;
+  if (!e) {
+    const mine = { p: null, at: null, rep: null };
+    mine.p = window.blave.libraryReport(s.id, LANG).then((rep) => (rep && typeof rep === "object" ? rep : null)).catch(() => null)
+      .then((rep) => { if (rep) { mine.at = Date.now(); mine.rep = rep; } else if (LIB.reports.get(s.id) === mine) LIB.reports.delete(s.id); return rep; });   // 時間在回來時記;失敗只刪自己那筆、不退回舊的,畫面停在 spark、不出錯誤字
+    LIB.reports.set(s.id, mine); e = mine;
   }
-  p.then((rep) => { if (rep && !$("lib").hidden && libBag().detail === s.id) libReportApply(rep, s); });
+  e.p.then((rep) => { if (rep && same(rep) && !$("lib").hidden && libBag().detail === s.id && libFind(s.id) === s) libReportApply(rep, s); });   // libFind:清單換新後只有最新那次畫面的套
 }
 function libReportApply(rep, s) {
   const det = $("lib-det"), bm = rep.benchmark && typeof rep.benchmark === "object" ? rep.benchmark : null, sn = libSince(s, rep);
