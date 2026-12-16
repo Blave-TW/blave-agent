@@ -658,7 +658,7 @@ TEXT, STATE, LIFT = "text", "state", "lift"
 SITES = {   # (file, source, reason expression, keyword fields) → (class, sample reasons for TEXT / LIFT)
     ("lib/account_bitget.py", "'reconciler'", "reason", ("mismatch",)): (TEXT, ["x"]),
     ("lib/account_bitget.py", "'reconciler'", "reason", ()): (TEXT, ["[m] 1 position(s) differ from before the switch: BTC"]),
-    ("lib/ctpro_route.py", "'reconciler'", "reason", ("**extra",)): (TEXT, ["CTPro 訊號檔 TXF 檢查不了並暫停。"]),
+    ("lib/ctpro_route.py", "'reconciler'", "reason", ("**_tamper_extra(pick)",)): (TEXT, ["CTPro 訊號檔 TXF 檢查不了並暫停。"]),
     ("lib/execute.py", "'execute'", "f'an order or async execution died mid-flight ({labels}) — ledger may be missing fills; "
      "verify positions before resuming'", ()): (TEXT, ["an order died"]),
     ("lib/execute.py", "'execute'", "f'TWAP crashed mid-run for {symbol} — its fills may be missing from the ledger; "
@@ -691,7 +691,7 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("runtime/local_daemon.py", "hang_watch.HALT_SOURCE", "hang_watch.HALT_REASON", ()): (LIFT, ["reconciler hung"]),
 }
 COUNTS = {("manager/reconciler.py", "'reconciler'", "msg", ()): 4, ("manager/flatten.py", "'flatten'", "'close all positions'", ()): 2}
-FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**extra": ["ctpro_tamper"], "**keep": []}
+FIELDS_OF = {"mismatch": ["mismatch"], "unconfirmed": ["unconfirmed"], "**_tamper_extra(pick)": ["ctpro_tamper"], "**keep": []}
 from collections import Counter  # noqa: E402
 seen = Counter()
 for path in sorted(sum((glob.glob(os.path.join(ROOT, d, "*.py")) for d in ("lib", "manager", "runtime")), [])):
