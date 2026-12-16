@@ -58,6 +58,8 @@ const AM = { btc: 500, txf: 2, tw: 300000, sol: 100, us: 50 };
   ok("小標 trNotTradedBy:第 ④ 條不交易時回路由那家;沒綁、沒路由、第 ① 條都不掛",
     run(bag(rep(["binance", "capital"], { tw: "binance", txf: "capital", btc: "" }), L), "J([trNotTradedBy('tw'), trNotTradedBy('txf'), trNotTradedBy('btc'), trNotTradedBy('us')])".replace("J(", "JSON.stringify(")) === J(["binance", null, null, null])
     && run(bag(rep([], {}), L), "trNotTradedBy('tw')") === null);
+  ok("小標原因句的 {venue} 是這支路由的那一家,不是排第一的那家(同綁 Binance 與群益、BTC 路由到群益 → 群益)",
+    run(bag(rep(["binance", "capital"], { btc: "capital", txf: "capital" }), L), "trNotTradedBy('btc')") === "capital" && run(bag(rep(["binance", "capital"], { btc: "capital" }), L), "trVenueId()") === "binance");
   ok("沿用金額那一框(trReuseGoes)= 同一個判斷照存檔後的路由", run(bag(rep(["binance"], { tw: "" }), L), "JSON.stringify([trReuseGoes('btc', trReport()), trReuseGoes('tw', trReport())])") === J([true, false])); }
 
 /* ── §4.2 合計、§4.5 倍數:trPlanTotal(部位表底與啟動框同一支)── */
