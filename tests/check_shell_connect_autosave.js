@@ -128,6 +128,21 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
   ok("⑥ 取消後焦點落〔到自動下單啟動〕;「已儲存」時先收掉重畫;沒有那顆或停用回頁標題",
     J(a.log) === J(["focus:go-start"]) && a.connected === true && J(b.log) === J(["repaint", "focus:go-start"]) && b.save === null && J(c.log) === J(["focus:po-h"]) && J(d.log) === J(["focus:po-h"]), J({ a, b, c, d })); }
 
+// ── ⑦ 連接框收下金鑰、從配置頁草稿連的:焦點落配置頁儲存列,不跳側欄「自動下單」(開發版截圖 b5)
+{ const run = (armed, ok, bar, pre) => { const log = [];
+    const el = (id) => ({ id, hidden: id !== "cx-scrim", inert: false, textContent: "", offsetParent: null, disabled: false,
+      classList: { remove() {}, add() {} }, focus: () => log.push("focus:" + id),
+      querySelector: (q) => (id === "po-cfg" && bar && /\.pf-savebar \[data-fk="save"\]/.test(q) ? { disabled: bar === "off", focus: () => log.push("focus:save") } : null) });
+    const els = {}, L = { open: true, view: "po", poTab: "cfg", cfgAuto: pre ? { phase: "save" } : null, sig: {} };
+    const c8 = vm.createContext({ ENV: { cur: "local" }, TR_BAGS: { local: L }, CXF: { env: "local" }, cxOpener: null, CXW: { cb: armed ? () => { L.cfgAuto = { phase: "save" }; } : null },
+      $: (id) => els[id] || (els[id] = el(id)), cxForget() {}, cxBag: () => L, hoPaint() {} });
+    vm.runInContext("var cxOpener = this.cxOpener, CXW = this.CXW;\n" + cutF(tr, "cxModalClose") + cutF(po, "cfgAutoStay") + cutF(po, "cfgAutoFocusBar"), c8);
+    vm.runInContext(`cxModalClose(${J(ok)})`, c8); return log; };
+  const a = run(true, true, "on"), b = run(true, true, "off"), c = run(true, true, null), d = run(false, true, "on"), e = run(true, false, "on"), f = run(false, false, "on", true), g = run(false, "handoff", "on", true);
+  ok("⑦ 收下金鑰＋配置頁草稿連的:焦點落儲存列〔儲存〕;那顆停用或不在 → 頁標題;沒排記號、沒接上(含之前已排記號、這次取消或交給 agent)→ 照舊",
+    J(a) === J(["focus:save"]) && J(b) === J(["focus:po-h"]) && J(c) === J(["focus:po-h"]) && J(d) === J(["focus:tr-nav"]) && J(e) === J(["focus:tr-nav"])
+    && J(f) === J(["focus:tr-nav"]) && J(g) === J(["focus:tr-nav"]), J({ a, b, c, d, e, f, g })); }
+
 // ── ⑤ 券商(群益本機、統一、永豐)開通完成:從配置頁草稿連的留在配置頁(cfgAutoStay),其他照舊帶到自動下單頁(Wei 12-16)
 { const read = (f) => fs.readFileSync(path.join(R, f), "utf8");
   const run = (file, fn, setup, armed, onPage) => {

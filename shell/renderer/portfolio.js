@@ -399,6 +399,11 @@ function cfgAutoStay() {
   const S = TR_BAGS.local, w = S.cfgAuto;
   return ENV.cur === "local" && !!w && w.phase === "save" && S.open && S.view === "po" && S.poTab === "cfg";
 }
+// 連接框收下金鑰、人留在配置頁:焦點落儲存列的主鈕(〔儲存〕或〔到自動下單啟動〕),重畫時 trPosFocusBack 照 data-fk 接回;沒有就回頁標題
+function cfgAutoFocusBar() {
+  const box = $("po-cfg"), b = box && box.querySelector('.pf-savebar [data-fk="save"], .pf-savebar [data-fk="go-start"]');
+  (b && !b.disabled ? b : $("po-h")).focus();
+}
 // 這一輪的事實(trPoll 借 trWith 在本機那一袋跑)
 function cfgAutoFacts(S, w) {
   const r = trReport() || {}, st = S.st, sr = trSaveRouting(r), stored = trStored() || {}, a = document.activeElement;
