@@ -125,7 +125,7 @@ t("主機重開後對帳器停著(reconciler.stopped.reason = machine_restart)�
   t("v4 選單列:新版已暫存好(updateWaiting = ready | blocked)才多一組,字是 tm.updateReady、0.1.10 起可按(下單中「…」、回合中停用)、自成一組(前後有分隔線);那一行進 trayKey、也是 tooltip",
     /m\.update \? \[\{ label: m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady \+ \(m\.update\.ask && !m\.update\.busy \? "…" : ""\), enabled: !m\.update\.busy, click: /.test(menuBody)
     && /const updateWaiting = \(\) => \{ try \{ const p = updater\(\)\.state\(\)\.phase; return p === "blocked" \|\| p === "ready"; \}/.test(mainSrc)
-    && /update: updateWaiting\(\) \|\| restarting \? \{ ask: /.test(mainSrc) && /m\.update \? tmLabels\.updateReady : ""/.test(mainSrc) && /tray\.setToolTip\(m\.update \? \(m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady\) : m\.local \|\| app\.name\)/.test(mainSrc));
+    && /update: updateWaiting\(\) \|\| restarting \? \{ ask: /.test(mainSrc) && /m\.update \? tmLabels\.updateReady : ""/.test(mainSrc) && /tray\.setToolTip\(m\.alert && m\.local \? m\.local : m\.update \? \(m\.update\.restarting \? tmLabels\.restarting : tmLabels\.updateReady\) : m\.local \|\| app\.name\)/.test(mainSrc));
   t("v4 選單列:那一行的字「重新啟動以完成更新 / Restart to finish updating」(renderer 交 tm.updateReady;主行程的英文預設同一句)",
     zh("tm.updateReady") === "重新啟動以完成更新" && en("tm.updateReady") === "Restart to finish updating" && /updateReady: t\("tm\.updateReady"\)/.test(trSrc2) && /updateReady: "Restart to finish updating",/.test(mainSrc));
   t("v4 選單列:雲端的更新不進選單列——traytext 沒有 cloudUpdateLine、main.js 沒有 trayCloudUpdate / openAbout / open-about、preload / app.js 沒有 onOpenAbout、trade.js 不交那兩個字、字串表也沒有",
@@ -181,9 +181,9 @@ t("通知標題的前綴:有才加;結束框的那一句:有才加、隔一行",
 // 接線(main.js 原文)
 const src = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
 t("main.js:選單列不為了雲端那一行去啟動輪詢(雲端宿主沒啟動過 = 沒有那一行)", /const cloudSt = \(\) => \(_cloud && _cloud\.isRunning\(\) \? _cloud\.status\(\) : null\);/.test(src) && !/cloudSt = [^\n]*cloudHost\(\)/.test(src));
-t("main.js:雲端那一行進 trayKey(狀態變了才會重畫)", /const m = \{[^\n]*cloud: trayCloudLine\(\)[^\n]*\};\n[^\n]*\n\s*const key = JSON\.stringify\(\[show, m,/.test(src));
+t("main.js:雲端那一行、提醒點進 trayKey(狀態變了才會重畫)", /const m = \{[^\n]*cloud: trayCloudLine\(\)[^\n]*\n\s*alert: TT\.localAlert\(st, TT\.localLine\(st, lastVenue\)\) \};\n[^\n]*\n\s*const key = JSON\.stringify\(\[show, m,/.test(src));
 t("main.js:暫停只給這台電腦——選單列、Dock、失敗框三處都用 pauseLabel(),而且都只送本機的 halt", (src.match(/pauseLabel\(\)/g) || []).length >= 4 && !/label: tmLabels\.pause,/.test(src) && (src.match(/click: pauseFromMenu/g) || []).length === 2);
-t("main.js:本機 P1 通知、暫停通知(選單列、手機)、內建瀏覽器要用戶回來的通知與 0.1.70 開機提醒,標題都過前綴", (src.match(/TT\.notifTitle\(tmLabels\.notifPrefixLocal,/g) || []).length === 5 && !/new Notification\(\{ title: tmLabels\["ev_"/.test(src));
+t("main.js:本機 P1 通知、暫停通知(選單列、手機)、內建瀏覽器要用戶回來的通知、0.1.70 開機提醒與重複提醒(有內文、只有標題兩種),標題都過前綴", (src.match(/TT\.notifTitle\(tmLabels\.notifPrefixLocal,/g) || []).length === 7 && !/new Notification\(\{ title: tmLabels\["ev_"/.test(src));
 t("main.js:結束確認框多的那一句只在雲端確定在下單時加", /TT\.quitDetail\([^\n]*TT\.cloudTrading\(cloudSt\(\)\) \? tmLabels\.quitCloudNote : ""\)/.test(src));
 t("main.js:app 選單的兩個視角送 env-switch,只送自家頁面、只有兩個固定值", /click: \(\) => onEnv\("local"\)/.test(src) && /click: \(\) => onEnv\("cloud"\)/.test(src) && (src.match(/onEnv\(/g) || []).length === 2 && /appMenuTemplate\(tmLabels, dev, full, envSwitchFromMenu,/.test(src) && (src.match(/envSwitchFromMenu\(/g) || []).length === 1 && /isOurPageUrl\(w\.webContents\.getURL\(\)\)\) w\.webContents\.send\("env-switch", env\)/.test(src));
 t("main.js:官網入口是固定常數、語言段只有兩個值(renderer 交來的 lang 走白名單)", /const SITE_URL = \{ zh: "https:\/\/blave\.org\/zh", en: "https:\/\/blave\.org\/en" \};/.test(src) && /if \(labels\.lang === "zh" \|\| labels\.lang === "en"\) uiLang = labels\.lang;/.test(src) && /shell\.openExternal\(SITE_URL\[siteLang\(\)\]\)/.test(src));
@@ -283,8 +283,10 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
     && localLine(loc({ outage: ro(true) }, { president_connect: { login_stop: { kind: "TIMEOUT", at: 1 } } })).state === "loginStopped");
   t("雲端那一行同一條:readFailing,不算 cloudTrading(結束框不替雲端保證在下單)", cloudLine(st({ report: { venues: { binance: V }, reconciler: { alive: true, outage: ro(true) } } })).state === "readFailing"
     && !cloudTrading(st({ report: { venues: { binance: V }, reconciler: { alive: true, outage: ro(true) } } })));
-  t("字:設計師的 stReadFailing 交了就用;還沒交退回「讀不到狀態」,絕不是執行中", statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, L) === "雲端：Binance · 讀不到狀態"
-    && statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, { ...L, stReadFailing: "讀不到券商帳戶" }) === "雲端：Binance · 讀不到券商帳戶");
+  { const S0 = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8"), zh0 = (k) => (new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"').exec(S0.slice(S0.indexOf("zh:"))) || [])[1];
+    t("字:「沒有在下單 · 讀不到帳戶」(spec halt-silent-b §5,雲端那一行同一組);字還沒交整行不出,絕不退回執行中或讀不到狀態",
+      statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, { ...L, stReadFailing: zh0("tm.stReadFailing") }) === "雲端：Binance · 沒有在下單 · 讀不到帳戶"
+      && statusLine(TPL, { money: "real", venue: "binance", state: "readFailing" }, L) === null); }
   { const close = mainSrc.slice(mainSrc.indexOf('win.on("close", (e) => {'), mainSrc.indexOf('win.on("close", (e) => {') + 4000);
     t("收進背景那則「自動下單照常執行」:讀不到滿 30 分不發(TT.readFailing);攔截照舊只看 trading(稽核 M4)",
       /readFail = !!\(st0 && st0\.report && !st0\.report\.error && TT\.readFailing\(st0\.report\)\);\n    if \(trading && !hiddenSaid && !readFail && tmLabels\.hidden/.test(close)
@@ -292,4 +294,29 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   }
   t("手機看這台電腦:api 還不認得 readFailing(認不得整條丟掉、退回報告欄位會判成在下單),送出去之前換成 unknown",
     /line: \(st\) => \{ const l = st \? TT\.localLine\(st, lastVenue\) : null; return l && l\.state === "readFailing" \? \{ \.\.\.l, state: "unknown" \} : l; \}/.test(mainSrc)); }
+// spec halt-silent-b §5、§4:系統匣的點、句子裡的交易所名、讀帳類舊暫停的判斷(主行程用)
+{ const { localAlert, autoHalt, venueTpl, venueFill, haltRead } = require("../shell/traytext.js");
+  const L0 = (state, venue) => ({ money: venue === "paper" ? "paper" : "real", venue: venue || "binance", state });
+  const ST = (halt) => ({ report: { halt } });
+  t("localAlert:自動暫停、讀不到(不是模擬)、統一登入停了、可能仍在下單掛點;自己按的暫停、執行中、讀不到的模擬不掛",
+    localAlert(ST({ halted: true, source: "reconciler" }), L0("paused")) && localAlert(ST({ halted: true, source: "close_symbol" }), L0("paused"))
+    && !localAlert(ST({ halted: true, source: "web" }), L0("paused")) && !localAlert(ST({ halted: true, source: "flatten" }), L0("paused"))
+    && !localAlert(ST({ halted: true, source: "close_then_unbind" }), L0("paused"))   // 平倉後解除連接補寫的 HALT 是用戶自己按的
+    && !localAlert(ST({ halted: true }), L0("paused"))   // 沒有 source 的暫停不掛點
+    && localAlert(ST({}), L0("readFailing")) && !localAlert(ST({}), L0("readFailing", "paper")) && localAlert(ST({}), L0("loginStopped")) && localAlert(ST({}), L0("mayTrade"))
+    && ["on", "onZ", "notStarted", "unknown", "none"].every((x) => !localAlert(ST({ halted: true, source: "reconciler" }), L0(x))) && !localAlert(null, null)
+    && !localAlert(ST({ halted: false, source: "reconciler" }), L0("paused")));   // 主機重開停住(paused 但沒有 HALT)不算自動暫停
+  t("autoHalt:同 schedupdate.USER_HALT_SOURCES(web／user／flatten 以外、有 source 的都算)", autoHalt({ halted: true, source: "hang_watch" }) && !autoHalt({ halted: true, source: "" }) && !autoHalt({ halted: false, source: "reconciler" })
+    && [path.join("shell", "schedupdate.js"), path.join("shell", "traytext.js")].every((f) => /const USER_HALT_SOURCES = \["web", "user", "flatten", "close_then_unbind"\];/.test(fs.readFileSync(path.join(__dirname, "..", f), "utf8"))));
+  t("venueTpl／venueFill:zh 拉丁名留空格、漢字名拿掉跟漢字之間那格;en 不動;句首名字也對", venueFill("讀不到 {venue} 帳戶，重試中", "Binance", true) === "讀不到 Binance 帳戶，重試中"
+    && venueFill("讀不到 {venue} 帳戶，重試中", "統一", true) === "讀不到統一帳戶，重試中" && venueFill("{venue} 帳戶當時讀不到", "群益", true) === "群益帳戶當時讀不到"
+    && venueFill("現在還是讀不到 {venue} 帳戶，要處理部位就直接到 {venue} 下單。", "永豐", true) === "現在還是讀不到永豐帳戶，要處理部位就直接到永豐下單。"
+    && venueFill("Can't read the {venue} account", "統一", false) === "Can't read the 統一 account" && venueTpl("a · {venue} 帳戶", "統一", true) === "a · {venue}帳戶");
+  const nowMs = Date.now(), RH = (o) => ({ halt: { halted: true, kind: "read", venue: "binance" }, config: { amounts: { a: 1 } }, account: { read_at: nowMs / 1000 - 60, venues: { binance: { ok: true } } }, ...o });
+  t("haltRead:讀得到 up、讀不到 down;讀數超過 5 分鐘、沒這家、不是 read、主機重開停住、Z 回 null",
+    JSON.stringify(haltRead(RH(), nowMs)) === JSON.stringify({ venue: "binance", up: true }) && haltRead(RH({ account: { read_at: nowMs / 1000 - 60, venues: { binance: { ok: false } } } }), nowMs).up === false
+    && haltRead(RH({ account: { read_at: nowMs / 1000 - 301, venues: { binance: { ok: true } } } }), nowMs) === null && haltRead(RH({ account: { read_at: nowMs / 1000, venues: {} } }), nowMs) === null
+    && haltRead(RH({ halt: { halted: true, venue: "binance" } }), nowMs) === null && haltRead(RH({ reconciler: { stopped: { reason: "machine_restart" } } }), nowMs) === null
+    && haltRead(RH({ config: { amounts: {} } }), nowMs) === null && haltRead(RH({ account: null }), nowMs) === null && haltRead(null, nowMs) === null
+    && haltRead(RH({ account: { read_at: new Date(nowMs - 60000).toISOString(), venues: { binance: { ok: true } } } }), nowMs).up === true); }
 Promise.all(after).then(() => { console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0); });

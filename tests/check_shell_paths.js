@@ -65,8 +65,9 @@ function consts(platform, arch, resourcesPath, packaged = true, exists = () => t
   const eng = fs.readFileSync(path.join(SHELL, "enginesetup.js"), "utf8");
   t("venv 建立與 pip 都走 spawn 陣列,沒有 /bin/sh -c 字串", /await run\(my, o\.basePython\(\), \["-m", "venv", venvDir\], envPath, o\.venvMs\)/.test(eng) && /const venvDir = path\.join\(o\.base, "venv"\);/.test(eng) && !/shell: true/.test(eng) && !/"\/bin\/sh"/.test(src + eng));
   t("venv 斷掉的 symlink 修復只在非 Windows 做(Scripts\\ 沒有連結)", /for \(const n of !o\.win && fs\.existsSync\(vbin\)/.test(eng) && /const vbin = path\.join\(venvDir, o\.venvBin\)/.test(eng) && /venvBin: VENV_BIN, win: WIN,/.test(src));
-  t("選單列圖示:win32 用 assets/tray.ico、darwin 仍是 trayTemplate.png;Windows 有 setAppUserModelId(不然通知不出 toast)",
-    /WIN \? nativeImage\.createFromPath\(path\.join\(__dirname, "assets", "tray\.ico"\)\)/.test(src) && fs.existsSync(path.join(SHELL, "assets", "tray.ico"))
+  t("選單列圖示:win32 用 assets/tray.ico(加點那張 tray-alert.ico)、darwin 仍是 trayTemplate.png(加點那張 trayAlertTemplate.png);Windows 有 setAppUserModelId(不然通知不出 toast)",
+    /const f = WIN \? \(alert \? "tray-alert\.ico" : "tray\.ico"\) : alert \? "trayAlertTemplate\.png" : "trayTemplate\.png";/.test(src)
+    && ["tray.ico", "tray-alert.ico", "trayTemplate.png", "trayTemplate@2x.png", "trayAlertTemplate.png", "trayAlertTemplate@2x.png"].every((f) => fs.existsSync(path.join(SHELL, "assets", f)))
     && /if \(process\.platform === "win32"\) app\.setAppUserModelId\("org\.blave\.desktop"\);/.test(src));
 }
 

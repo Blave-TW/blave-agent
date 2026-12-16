@@ -173,8 +173,42 @@ function trSpBooting(r, id, nowMs) {
 }
 /* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long,runtime portfolio_reporter.read_outage):一直重試、
    讀到自動接回、接回後先過帳戶守門,這段時間什麼單都沒送——不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1)。不是已暫停:沒有東西要按。
-   字由設計師定(批次 B);定之前狀態詞先用「讀不到狀態」。同 main 行程 traytext.readFailing */
+   字照 spec halt-silent-b §3:「沒有在下單，停損也不執行 · 讀不到{V}帳戶，重試中」。同 main 行程 traytext.readFailing */
 function trReadFailRun(state, r) { const o = state === "running" && r && r.reconciler && r.reconciler.outage; return !!o && typeof o === "object" && o.long === true; }
+// 句子裡的交易所名(spec 的 {V}):台灣期貨商與模擬寫短名(統一、群益、永豐、模擬),其他照 trVenueLabel;加開帳戶的 id(<交易所>__aN)寫交易所名。同網頁 pfReadVenue
+function trReadVenue(id) {
+  const v = String(id || "").replace(/__a\d{1,3}$/, "");
+  return v === "president" ? t("tr.ov.brokerPresident") : v === "capital" ? t("tr.ov.brokerCapital") : v === "sinopac" ? t("tr.ov.brokerSinopac") : v === "paper" ? t("tr.mode.paper") : trVenueLabel(v);
+}
+// zh 句子在 {venue} 前後留給拉丁名(Binance)的半形空格;名字是漢字(統一)時拿掉它跟漢字之間那一格。同網頁 cxVenueTpl、主行程 traytext.venueTpl
+function trVenueTpl(tpl, name) {
+  const s = String(tpl), v = name == null ? "" : String(name);
+  if (LANG !== "zh" || !v) return s;
+  const cjk = /[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/, latin = /[\x20-\x7e]/, padL = latin.test(v.charAt(0)), padR = latin.test(v.charAt(v.length - 1)), parts = s.split("{venue}");
+  return parts.map((seg, i) => {
+    if (i > 0 && !padR && seg.charAt(0) === " " && cjk.test(seg.charAt(1))) seg = seg.slice(1);
+    if (i < parts.length - 1 && !padL && seg.slice(-1) === " " && cjk.test(seg.charAt(seg.length - 2))) seg = seg.slice(0, -1);
+    return seg;
+  }).join("{venue}");
+}
+function trVenueFill(tpl, name) { return trVenueTpl(tpl, name).split("{venue}").join(name == null ? "" : String(name)); }
+// 重試中那一句:「沒有在下單，停損也不執行 · 讀不到{V}帳戶，重試中」;回報沒帶交易所時不寫名字
+function trReadFailText(r) {
+  const v = r && r.reconciler && r.reconciler.outage && r.reconciler.outage.venue;
+  return t("tr.head.notTradingAll") + " · " + (typeof v === "string" && v ? trVenueFill(t("tr.head.readRetry"), trReadVenue(v)) : t("tr.head.readRetryNoVenue"));
+}
+/* 0.2.3 以前「未分類讀持倉錯誤連 3 次」掛的暫停(回報 halt.kind "read"、halt.venue):回 { venue, up }(up = 現在讀得到)。
+   讀不讀得到不確定(帳戶讀數沒這家、讀數超過 5 分鐘)、主機重開停住、Z(沒有金額)時回 null,退回一般暫停那句(spec halt-silent-b §2;同網頁 pfHaltRead、主行程 traytext.haltRead) */
+const TR_READ_FRESH_MS = 5 * 60 * 1000;
+function trHaltRead(r, nowMs) {
+  const h = r && r.halt;
+  if (!h || !h.halted || h.kind !== "read" || typeof h.venue !== "string" || !h.venue) return null;
+  if (trRestartKind(r) === "machine" || trRestartUnconfirmed(r) || trNoAmounts(r)) return null;
+  const a = r.account && typeof r.account === "object" ? r.account : null, e = a && a.venues && typeof a.venues === "object" ? a.venues[h.venue] : null, at = trMs(a && a.read_at);
+  if (!e || typeof e !== "object" || typeof e.ok !== "boolean" || at == null || (nowMs == null ? Date.now() : nowMs) - at > TR_READ_FRESH_MS) return null;
+  return { venue: h.venue, up: e.ok === true };
+}
+const trHaltReadText = (hr) => trVenueFill(t(hr.up ? "tr.head.readUp" : "tr.head.readDown"), trReadVenue(hr.venue));
 function trPresHeldRun(state, r) { return state === "running" && trVenueIds(r).indexOf("president") >= 0 && trPresLoginHeld(r, "president"); }
 /* 統一下單程式剛起來(worker ok、或 wanted 著還在 running)、帳戶讀取器還沒讀到它之後的那一輪(account.read_at 早於那一刻、或還沒有 account):
    這時掛著的是上一輪的舊失敗,不是串接失敗(10-13 乾淨機模擬 發現 2:開通成功回到頁面頭幾秒紅字「串接失敗」)。
@@ -397,6 +431,9 @@ function trHaltReasonBase(r, done) {
   if (H && rk !== "machine" && !z && /^positions read back empty/.test(String((r.halt && r.halt.reason) || ""))) return t("tr.haltEmptyRead");
   // 一小時內第 3 次卡住、監看掛的暫停(source hang_watch):英文 reason 不顯示。Z 時啟動鈕停用,不叫人按它,同讀帳是空的那句退回通用的 Z 句
   if (H && rk !== "machine" && !z && r.halt && r.halt.source === "hang_watch") return t("tr.haltHangWatch");
+  // 舊規則留下的讀帳暫停(spec halt-silent-b §3):現在讀得到講「一度讀不到，現在正常」,還讀不到講「讀不到」;出口是旁邊的〔啟動下單〕
+  const hr = H ? trHaltRead(r) : null;
+  if (hr) return trHaltReadText(hr);
   if (H && rk !== "machine" && /^exchange unbound/.test(String((r.halt && r.halt.reason) || ""))) {
     const sup = r.daemon && r.daemon.reconciler, alive = !!(r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
     // 解除連接之後又連回來了(報告裡有連好的交易所):講過去式,不然讀起來像現在還斷著(spec retention-p1 §6.2;解除暫停的鈕就在頁首,不寫動作)
@@ -1746,7 +1783,7 @@ function envMoney(st) { const id = trVenueIds(st && st.report)[0] || null; retur
 // 不是人按的暫停(對帳器 / 健檢 / 停機保護自己踩的):切換器上要出紅記號叫人
 function envAutoHalt(st) {
   const h = st && st.report && st.report.halt;
-  return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten"].indexOf(h.source) < 0);
+  return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten", "close_then_unbind"].indexOf(h.source) < 0);   // 同 traytext／schedupdate 的 USER_HALT_SOURCES
 }
 /* 切換器一格的內容。回 { money, run, dot: null | "busy" | "bad", word: i18n key | null, sig }。
    sig = 這個「出事」是哪一件(看過才消:切過去就記下 sig,同一件事不再亮紅記號;換了一件才會再亮)。 */
@@ -1780,7 +1817,8 @@ function envCell(env, st, pending) {
   if (!pending && st && trPresHeldRun(state, st.report)) { const pc = st.report.president_connect, stop = pc.login_stop; out.dot = "bad"; out.word = "tr.s.presStopped"; out.sig = "pres-stop:" + String((stop && stop.at) || (pc.worker && pc.worker.at) || ""); return out; }
   // 永豐登入停了:同一級(spec §6.1 p-stop)
   if (!pending && st && (typeof trSpHeldRun === "function" && trSpHeldRun(state, st.report))) { const ls = st.report.sinopac_connect.login_stop; out.dot = "bad"; out.word = "sp.st.stopped"; out.sig = "sp-stop:" + String(ls.at || ""); return out; }
-  if (!pending && st && trReadFailRun(state, st.report)) { out.dot = "bad"; out.word = "tm.stUnknown"; out.sig = "read-fail:" + String(st.report.reconciler.outage.since || ""); return out; }
+  // 讀不到滿 30 分:詞照講「沒有在下單」、不亮綠點;紅記號只給真錢(模擬帳戶同系統匣、通知不叫,設計真畫面複看第 5 條)
+  if (!pending && st && trReadFailRun(state, st.report)) { if (st.report.reconciler.outage.venue === "paper") { out.word = "tr.s.notTrading"; return out; } out.dot = "bad"; out.word = "tr.s.notTrading"; out.sig = "read-fail:" + String(st.report.reconciler.outage.since || ""); return out; }
   out.run = state === "running" && !pending && !trFailedIds(st.report).length && !trKeyBad(env);
   return out;
 }
@@ -2208,8 +2246,6 @@ function trPushLabels() {
     // 永豐登入停了的通知內文照原因(同事件列 trSpStopNote;這裡自己列,主行程的每個 ev_* 都要有字)
     ...Object.fromEntries([["KEY", "sp.err.key"], ["NO_FUTURES", "sp.err.noFut"], ["CERT", "sp.err.cert"], ["CLOCK", "sp.err.clock"], ["NOT_SIGNED", "sp.err.notSigned"],
       ["VERSION", "sp.err.version"], ["UNKNOWN", "sp.err.unknown"]].map(([k, key]) => ["ev_venue_login_blocked_sinopac_n_" + k, t("sp.ev.stoppedNote", { reason: t(key).replace(/[。.]\s*$/, "") })])),
-    ev_exchange_unreachable_sinopac: t("sp.ev.unreachHour", { n: "{hours}" }), ev_exchange_unreachable_sinopac_n: t("sp.ev.unreachNoteLong"),
-    ev_exchange_unreachable_capital: t("tr.ov.evExUnreachCap", { hours: "{hours}" }), ev_exchange_unreachable_capital_n: t("tr.ov.evExUnreachCapNoteLocal"),   // 系統通知只來自這台電腦
     ev_order_unconfirmed: t("tr.ov.evUnconfirmed"), ev_order_unconfirmed_n: t("tm.evUnconfirmedNote"),
     ev_clock_skew_hold: t("tr.ov.evClockHold"), ev_clock_skew_hold_n: t("tm.evClockHoldNote"),
     ev_tw_entry_hold: t("tr.ov.evTwHold"), ev_tw_entry_hold_n: t("tm.evTwHoldNote"),
@@ -2228,7 +2264,11 @@ function trPushLabels() {
     stratMany: t("tr.ov.evStratMany", { name: "{name}", n: "{n}", more: "{more}" }), withStrat: t("tm.evWithStrat", { strat: "{strat}", note: "{note}" }),
     // 選單列兩行狀態、app 選單「顯示」兩項與官網、結束攔截多的那一句、通知標題的前綴(主行程:traytext.js / main.js)
     stDayPnl: t("tm.stDayPnl", { v: "{v}" }), stFills: t("tm.stFills", { n: "{n}" }), stFill: t("tm.stFill"),   // 狀態行尾的當日損益與成交(traytext.dayTail;spec retention-p1 §5)
-    lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stReadFailing: t("tm.stUnknown"), stNotStarted: t("tr.notStarted"),
+    lang: LANG, stLocal: t("tm.stLocal"), stLocalOnly: t("tm.stLocalOnly"), noAccount: t("tr.noAccount"), runningZ: t("tr.runningZ"), stCloud: t("tm.stCloud"), stOn: t("tm.stOn"), stPaused: t("tm.stPaused"), stUnknown: t("tm.stUnknown"), stMayTrade: t("tm.stMayTrade"), stLoginStopped: t("tr.s.presStopped"), stReadFailing: t("tm.stReadFailing"), stNotStarted: t("tr.notStarted"),
+    // 重複提醒(主行程 remNotify;spec halt-silent-b §4)與句子裡的台灣期貨商短名
+    remHaltTitle: t("tm.remHaltTitle"), remHaltSince: t("tm.remHaltSince"), remHaltWhy: t("tm.remHaltWhy"), remHaltUp: t("tm.remHaltUp"), remHaltDown: t("tm.remHaltDown"),
+    remUnreachTitle: t("tr.head.readRetry"), remUnreachBody: t("tm.remUnreachBody"), remUnreachBodyCap: t("tm.remUnreachBodyCap"), remBackTitle: t("tm.remBackTitle"),
+    brokerCapital: t("tr.ov.brokerCapital"), brokerPresident: t("tr.ov.brokerPresident"), brokerSinopac: t("tr.ov.brokerSinopac"),
     moneyPaper: t("tr.mode.paper"), moneyReal: t("tr.mode.real"), venueCapital: t("cap.venue"), venuePresident: t("pres.venue"), pauseLocal: t("tm.pauseLocal"), quitCloudNote: t("tm.quitCloudNote"),
     // Binance 金鑰重查的通知(主行程 binanceNotify):這些事件只會來自這台電腦,{where} 在這裡就填好;{ip} 留給主行程填
     key_ipTitle: t("tm.key.ipTitle", { where: t("env.local") }), key_ipBody: t("tm.key.ipBody", { ip: "{ip}" }), key_rejTitle: t("tm.key.rejTitle", { where: t("env.local") }),
@@ -2566,7 +2606,8 @@ function trStateParts(state) {
   if ((typeof trSpHeldRun === "function" && trSpHeldRun(state, r))) return P(t("sp.st.stopped"), null, t("sp.head.stopped"));
   if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0) { const at = (typeof trSpRetryAt === "function" ? trSpRetryAt(r, "sinopac") : null); if (at !== null) return P(t("sp.st.retry"), null, t("sp.head.retry", { time: (at > 0 && typeof spHm === "function" && spHm(at)) || "—" })); }
   if (trPresHeldRun(state, r)) return P(t("tr.s.presStopped"), null, t(TR.env === "cloud" ? "tr.presStoppedCloud" : "tr.presStopped"));   // 不接「串接失敗」前綴,出口在主鈕旁的〔重新登入〕
-  if (trReadFailRun(state, r)) return P(t("tm.stUnknown"), t("tm.stUnknown"));   // 登入停了有出口,排在它後面
+  // 狀態詞與後果在同一句(「沒有在下單，停損也不執行」),整句放 tail:頂列只講「沒有在下單」,標題下講全句。登入停了有出口,排在它後面
+  if (trReadFailRun(state, r)) return P(t("tr.s.notTrading"), null, trReadFailText(r));
   if (state === "setup") return P(t("cap.pending"), trVenueLabel(trVenueIds(r)[0], true) + " · " + t("cap.pending"));   // 開通中(統一／群益本機):不接「串接失敗」前綴、不講已暫停;交易所名已在頂列記號裡
   // 雲端剛存了金鑰 / 模擬帳戶、主機還沒回報(S5):標頭不跟內文打架——「連接中…」,過了上限「沒有收到主機確認」(v2 §5)
   if (state === "noaccount" && TR.env === "cloud" && TR.cxSaved) return P(null, null, trCxSavedStale(TR.cxSaved, Date.now()) ? t("tr.cloud.hdNoConfirm")
@@ -2585,7 +2626,11 @@ function trStateParts(state) {
   else if (state === "halted" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpLoginHeld === "function" && trSpLoginHeld(r, "sinopac")) p = P(t("tr.halted"), t("tr.halted"), t("sp.head.stoppedHalted"));   // 永豐登入停了:平倉也送不出去,不接 HALT 那句「平倉照常」
   else if (state === "halted") { const rk = trRestartKind(r), ask = trAcctAsk(r), done = !trBookHold(r) && TR.acctDone && (TR.acctDone.outcome === "kept" || TR.acctDone.outcome === "reset");
     if (!ask && !done && trAppRestartQuiet(r)) p = P(t("tr.s.off"), t("tr.notStarted"));
-    else { const w = ask ? t("env.st.autoPaused") : done || rk || envHeadWord(state, TR.st) !== "env.st.autoPaused" ? t("tr.halted") : t("env.st.autoPaused"); p = P(w, w, trHaltReasonText(r, TR.acctDone)); } }
+    else { const w = ask ? t("env.st.autoPaused") : done || rk || envHeadWord(state, TR.st) !== "env.st.autoPaused" ? t("tr.halted") : t("env.st.autoPaused"), why = trHaltReasonText(r, TR.acctDone);
+      // 讀帳類舊暫停:「已暫停，停損也不執行 · 讀不到{V}帳戶」整句放 tail(spec halt-silent-b §3);凍結才講「停損也不執行」,舊 lib 照舊那一句。
+      // 字跟 feat/trade-header-simplify 的 tr.head.pausedAll 同一句,key 分開免得兩支合併後 .po 有重複 msgid;兩支都進來後併成那一個
+      const hr = !ask && trHaltFreeze(r) ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "";
+      p = rt && why.slice(-rt.length) === rt ? P(w, null, t("tr.head.readPaused") + " · " + why) : P(w, w, why); p.read = !!rt && why.slice(-rt.length) === rt; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
@@ -2595,7 +2640,8 @@ function trStateParts(state) {
   if (state === "dead" && trDeadKind(r) !== "died" && (trPresBooting(r, Date.now()) || trCaplBooting(r, Date.now()))) return P(t("tr.presBooting"), t("tr.presBooting"));   // 頂列同一句,標題下去掉後沒字(設計落地稽核 M1;Wei 裁定用 tr.presBooting)
   // 讀帳失敗標在狀態行最前面(細節在 設定 分頁的帳戶段);頁面與暫停鈕照常在。頂列接短詞 cx.failShort(en 版 IP 會被省略號切掉)
   // 失敗而且下單程式沒在跑:整句換成帶出口的那一句(到「設定」),不把三個狀態串成一串(設計稽核 desktop-10-08 #7)
-  const bad = trFailedIds(r).length > 0 || trKeyBad(TR.env);
+  // 讀帳類舊暫停那兩句本身就在講讀不讀得到:不接「串接失敗」(串接失敗暗示要自己修;spec halt-silent-b 網頁複看第 3 題)
+  const bad = !p.read && (trFailedIds(r).length > 0 || trKeyBad(TR.env));
   if (bad && trFailStopped(state, r)) { const q = P(p.top, null, t("cx.failStopped")); q.bad = true; return q; }
   if (bad) { p.fail = cxFailWord(TR.env); p.bad = true; }
   return p;
@@ -2857,6 +2903,43 @@ function trGoClick(b) {
   if (stopSide) { trAskStop(b); return "stop"; }
   trAskStart(b); return "start";
 }
+/* 「看過」(spec halt-silent-b §4,Wei 12-15 裁示 3):視窗在前景、這台電腦的自動下單頁頁首顯示這一次的自動暫停／讀不到,連續 2 秒
+   → 告訴主行程(p1-seen),重複提醒就停。每一次(halt.at／outage.since)報一次;換了一次重新算。永豐 worker 自己的斷線沒有起點,只報交易所 */
+const TR_SEEN_MS = 2000;
+let trSeenKey = null, trSeenSent = null, trSeenTimer = null;
+function trSeenNow() {
+  const L = TR_BAGS.local;
+  if (ENV.cur !== "local" || !L.open || L.view !== "tr" || L.pending || !document.hasFocus() || document.visibilityState !== "visible") return null;
+  const st = L.st, r = st && st.report, state = st ? trExecState(st) : null;
+  if (!r || typeof r !== "object" || r.error) return null;
+  if (state === "halted" && envAutoHalt(st) && r.halt.at != null) return { halt: r.halt.at };
+  if (trReadFailRun(state, r)) return { venue: r.reconciler.outage.venue, since: r.reconciler.outage.since };
+  /* 永豐 worker 自己的斷線:起點在 sinopac_connect.login_retry.since(跟它發的 exchange_unreachable 同一個起點)。頁首一開始重試就寫重試中,
+     但照其他家的規則滿 30 分才算看過(Wei 12-16;看過只停重複的提醒,第一則 N3 照發);讀不到起點不回報 */
+  if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpRetryAt === "function" && trSpRetryAt(r, "sinopac") !== null) {
+    const lr = r.sinopac_connect && r.sinopac_connect.login_retry, since = lr && typeof lr.since === "number" && isFinite(lr.since) ? lr.since : null;
+    return since != null && Date.now() / 1000 - since >= TR_EX_UNREACH_P1_MIN * 60 ? { venue: "sinopac", since } : null;
+  }
+  return null;
+}
+let trSeenHooked = false;
+function trSeenTick() {
+  if (!trSeenHooked) {   // 視窗回前景、離開前景:重新起算(重畫要等下一輪輪詢)
+    trSeenHooked = true;
+    window.addEventListener("focus", () => { trSeenKey = null; trSeenTick(); });
+    window.addEventListener("blur", () => { trSeenKey = null; clearTimeout(trSeenTimer); trSeenTimer = null; });
+  }
+  const x = trSeenNow(), k = x ? JSON.stringify(x) : null;
+  if (k === trSeenKey) return;
+  trSeenKey = k; clearTimeout(trSeenTimer); trSeenTimer = null;
+  if (!k) trSeenSent = null;   // 那一件不在了(讀到、啟動、離開這一頁):下一次再出現就重新送,同一個 key 的下一段也送得出去
+  if (!k || k === trSeenSent || typeof window.blave.p1Seen !== "function") return;
+  trSeenTimer = setTimeout(() => {
+    trSeenTimer = null;
+    const y = trSeenNow();
+    if (y && JSON.stringify(y) === k) { trSeenSent = k; window.blave.p1Seen(y); } else trSeenKey = null;   // 2 秒內離開了:下一次重畫重新起算
+  }, TR_SEEN_MS);
+}
 function trPaintHead() {
   // state = 文字與鈕字用的(雲端讀不到新狀態時 = 上一份回報自己說的,見 envHeadState);綠點另外看保守的 trExecState
   const state = envHeadState(TR.st, Date.now()), hp = trHeadParts(state, trZNow(state)), text = trStateJoin(hp), ro = TR.env === "cloud";
@@ -2890,7 +2973,7 @@ function trPaintHead() {
   else if (inkAt >= 0) tx.append(vis.slice(0, inkAt), trEl("span", "ink", inkReason), vis.slice(inkAt + inkReason.length));
   else tx.textContent = vis;
   // 串接失敗停著:帶設定分頁同一個紅記號(眼睛才不會先落在標題與灰鈕上,把失敗漏掉)
-  const failStop = trFailStopped(state, hr);
+  const failStop = trFailStopped(state, hr) && !hp.read;   // 讀帳類舊暫停那兩句不掛「串接失敗」的紅記號(同 trStateParts 的 p.read)
   if (failStop) { const m = trEl("span", "fault-mark"); m.setAttribute("aria-hidden", "true"); desc.appendChild(m); }
   desc.classList.toggle("fail", failStop);
   desc.appendChild(tx); desc.title = full;   // 單行截斷,全文放 title
@@ -2899,10 +2982,12 @@ function trPaintHead() {
   /* 狀態句換行。**Z 一律換行**:標頭改成三列之後這一行跨滿寬,沒有 .wrap 的狀態會被截成一行、而且看起來很正常——
      被藏掉的正是「部位現在沒有人在管」那半句(設計師在 V2b 點名的陷阱)。running + Z 與「尚未啟動下單 · 最後執行」
      這兩種以前沒有 .wrap,現在靠 trNoAmounts 一起接住 */
-  desc.classList.toggle("wrap", !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport())));   // 帶出口 / 原因行的句子不截(已暫停的原因行常駐,不可以被省略號吃掉)
+  desc.classList.toggle("wrap", !!trHostDown(TR.st, Date.now()) || (ro && state === "unknown") || died || failStop || state === "halted" || state === "unconfirmed" || trNoAmounts(trReport()) || (state === "noaccount" && trNoAccountStopped(trReport()))
+    || trReadFailRun(state, trReport()));   // 重試中那句帶後果(停損也不執行),不能被省略號吃掉   // 帶出口 / 原因行的句子不截(已暫停的原因行常駐,不可以被省略號吃掉)
   // 狀態變了講一次(輪詢每幾秒重畫,不能每次都講)
   if (TR.lastSaid !== null && TR.lastSaid !== text && text && TR.open && TR.view !== "po" && state !== "loading") srSay(text);
   TR.lastSaid = text;
+  trSeenTick();
   /* 雲端連續讀不到:同樣寫在全頁唯一的紅字槽(讀得到了就自己收掉)。
      **這一格現在也裝指令的失敗**(§1.4 那五種話),所以這裡只准動自己那一則:
      不成立時只收自己寫的那句,不可以把剛送完指令寫上去的錯誤一起洗掉。 */
@@ -6488,20 +6573,17 @@ function trStratEl(names) {
   return span;
 }
 // api(/cloud/events)每筆帶的級別 "P1"/"P2"/"P3";沒帶或認不得(舊 api、這台電腦記的那份)回 null,交給 trEvLevel
-/* 群益一直讀不到帳戶:對帳器不 HALT,30 分起每 2 小時再發一則 exchange_unreachable;第二則(≥150 分)起是 P1。
-   同 api level_for 與 main.js p1Event 的門檻 */
-const TR_EX_UNREACH_P1_MIN = 150;
-// 永豐登入連不上同一套(Wei 11-17;worker 25／150／270 分):同 api agent_events._TW_UNREADABLE_VENUES
-const TR_EX_UNREACH_P1_VENUES = ["capital", "sinopac"];
-function trExUnreachLong(type, d) {
-  return type === "exchange_unreachable" && !!d && TR_EX_UNREACH_P1_VENUES.indexOf(d.venue) >= 0 && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= TR_EX_UNREACH_P1_MIN;
-}
+/* 讀不到帳戶:對帳器不 HALT,30 分起每 2 小時再發一則 exchange_unreachable。滿 30 分升 P1,每一家都一樣;模擬帳戶維持 P2
+   (Wei 12-15 裁示 1;同 api agent_events.UNREACHABLE_P1_MIN 與 level_for、main.js p1UnreachLong、網頁 exUnreachP1) */
+const TR_EX_UNREACH_P1_MIN = 30;
+function trExUnreachMin(type, d) { return type === "exchange_unreachable" && !!d && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= TR_EX_UNREACH_P1_MIN; }
+function trExUnreachP1(type, d) { return trExUnreachMin(type, d) && d.venue !== "paper"; }
 function trEvApiLevel(ev) { const m = /^P([123])$/.exec(ev && typeof ev.level === "string" ? ev.level : ""); return m ? Number(m[1]) : null; }
 function trEvLevel(type, d) {
   d = d || {};
   if (type === "halt" || type === "halt_close") return d.source === "reconciler" || d.source === "portfolio" ? 1 : 3;
   if (type === "machine_restart_stopped") return d.trigger === "resume" ? 2 : d.trigger === "upgrade" ? 3 : 1;
-  if (trExUnreachLong(type, d)) return 1;
+  if (trExUnreachP1(type, d)) return 1;
   if (type === "order_error" && d.exchange === "paper") return 2;   // 模擬沒有真錢在風險上:同 api level_for
   if (type === "protect_not_resized" && ["rejected", "rejected_gave_up", "locked_full"].includes(d.reason)) return 1;   // 部位沒有有效的停損停利:同 api level_for
   return TR_EV_P1.includes(type) ? 1 : TR_EV_P2.includes(type) ? 2 : 3;
@@ -6653,15 +6735,28 @@ function trEventText(type, d, strat) {
   // 帶策略的那幾種:策略段由呼叫端照 trEvStrat 查好(名稱;查不到是代號),沒傳就寫代號
   const outS = (...a) => { const o = out(...a); o[6] = strat || (str(d.strategy) ? { text: d.strategy, code: true } : null); return o; };
   // 「或重開 Blave」只在本機視角:雲端主機沒有 app 可重開(同 api notify 的句子)
-  // 永豐連不上(spec sinopac-connect §6.2):未滿 2 小時寫分鐘、2 小時起寫小時(取整數);級別照 trEvLevel(150 分起 P1)
-  if (type === "exchange_unreachable" && d.venue === "sinopac" && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= 0) {
+  // 讀不到帳戶的分支:模擬滿 30 分 → 永豐 worker 25 分那則(P2)→ 每一家滿 30 分(P1,群益、永豐 150 分起也是這一句;設計真畫面複看第 7 條)→ 未滿 30 分
+  // 模擬帳戶讀不到滿 30 分(P2,同 api _PAPER_UNREADABLE_*):沒有真錢、沒有可以去下單的地方,不講平倉停損與出口;滿 120 分改寫小時
+  if (type === "exchange_unreachable" && d.venue === "paper" && trExUnreachMin(type, d)) {
     const m = Math.floor(d.minutes);
-    // 滿 150 分升 P1(trExUnreachLong):講用戶現在能做什麼;P2 照舊講誰在處理(notifications.md §2.1)
-    return out(m < 120 ? ["sp.ev.unreachMin", { n: m }] : ["sp.ev.unreachHour", { n: Math.floor(m / 60) }], t(trExUnreachLong(type, d) ? "sp.ev.unreachNoteLong" : "sp.ev.unreachNote"));
+    return out(m < 120 ? ["tr.ov.evPaperUnreadable", { minutes: m }] : ["tr.ov.evPaperUnreadableHour", { hours: Math.floor(m / 60) }], t("tr.ov.evPaperUnreadableNote"));
   }
-  if (trExUnreachLong(type, d)) return out(["tr.ov.evExUnreachCap", { hours: Math.floor(d.minutes / 60) }],
-    t(typeof TR !== "undefined" && TR.env === "local" ? "tr.ov.evExUnreachCapNoteLocal" : "tr.ov.evExUnreachCapNote"));
-  if (type === "exchange_unreachable") return out(["tr.ov.evExUnreach", v], t("tr.ov.evExUnreachNote"), t("tr.ov.evExUnreachTip"));
+  // 永豐連不上(spec sinopac-connect §6.2):worker 25 分鐘那則(P2)講誰在處理;滿 30 分起(P1)走下面讀不到那句
+  if (type === "exchange_unreachable" && d.venue === "sinopac" && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= 0 && !trExUnreachP1(type, d)) {
+    const m = Math.floor(d.minutes);
+    return out(m < 120 ? ["sp.ev.unreachMin", { n: m }] : ["sp.ev.unreachHour", { n: Math.floor(m / 60) }], t("sp.ev.unreachNote"));
+  }
+  /* 讀不到帳戶滿 30 分(P1):同本機通知 N3 與 api 推播——不下單、平倉停損也不執行,出口是直接到交易所下單;群益是檢查連線
+     (用戶自己電腦上登入,修得到)。交易所寫短名(trReadVenue),多帳戶也只寫交易所。未滿 2 小時寫分鐘,之後寫小時(取整數) */
+  if (trExUnreachP1(type, d)) {
+    const vn = trReadVenue(String(d.venue || "")), m = Math.floor(d.minutes);
+    return out(m < 120 ? ["tr.ov.evExUnreachP1", { venue: vn, minutes: m }, vn] : ["tr.ov.evExUnreachP1Hour", { venue: vn, hours: Math.floor(m / 60) }, vn],
+      d.venue === "capital" ? t("tr.ov.evExUnreachP1NoteCap") : trVenueFill(t("tr.ov.evExUnreachP1Note"), vn), t("tr.ov.evExUnreachP1Tip"));
+  }
+  // 未滿 30 分(或舊 runtime 沒帶分鐘):同一套「讀不到」講法,不標紅(設計真畫面複看第 3 條)
+  if (type === "exchange_unreachable") { const vn = trReadVenue(String(d.venue || "")); return out(["tr.ov.evExUnreach", { venue: vn, minutes: d.minutes }, vn], t("tr.ov.evExUnreachNote"), t("tr.ov.evExUnreachTip")); }
+  // 接回:過了帳戶守門的(gated)才是「已接回下單」,同本機 N4 與 api;舊 runtime 沒帶的沒過守門、暫停中也可能發,照舊「已恢復連線」(複看第 2 條)
+  if (type === "exchange_recovered" && d.gated === true) { const vn = trReadVenue(String(d.venue || "")); return out(["tr.ov.evExBackGated", { venue: vn }, vn], null); }
   if (type === "exchange_recovered") return out(["tr.ov.evExBack", v], null);
   // Bitget 換帳戶類型後倉位全對上、自動恢復(P3,只進事件列;對不上的那一種走 halt)
   // stops_unknown:Blave 自己的下單紀錄讀不到,說不出我方止損還在不在(仍是 P3,註解講一句)
@@ -6814,7 +6909,8 @@ function trHaltNow(ev, d, r) {
 function trEvHead(head, cls) {
   if (!Array.isArray(head)) return trEl("span", cls, head);
   const box = trEl("span", ""), vals = head[1] || {};
-  String(t(head[0])).split(/(\{[a-z_]+\})/).forEach((seg) => {
+  // 第三格 = 代進 {venue} 的名字:zh 名字是漢字時拿掉它跟漢字之間的空格(trVenueTpl)
+  String(head.length > 2 ? trVenueTpl(t(head[0]), head[2]) : t(head[0])).split(/(\{[a-z_]+\})/).forEach((seg) => {
     if (!seg) return;
     const ph = /^\{([a-z_]+)\}$/.exec(seg);
     if (!ph) box.appendChild(trEl("span", cls, seg));

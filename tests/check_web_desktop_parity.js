@@ -137,7 +137,13 @@ const EV_PAIRS = {
   evProtectRejected: "protect_rejected", evProtectRejectedNote: "protect_rejected_note", evProtectRejectedPastNote: "protect_rejected_past_note",
   evProtectRejectedReplacedNote: "protect_rejected_replaced_note", evProtectLockedFull: "protect_locked_full", evProtectLockedFullNote: "protect_locked_full_note",
   evProtectLocked: "protect_locked", evProtectLockedNote: "protect_locked_note",
-  evProtectGaveUp: "protect_gave_up", evProtectGaveUpNote: "protect_gave_up_note" };
+  evProtectGaveUp: "protect_gave_up", evProtectGaveUpNote: "protect_gave_up_note",
+  // 讀不到帳戶滿 30 分(P1,每一家;spec halt-silent-b、網頁 feat/ws-read-outage):分鐘／滿 120 分寫小時、出口(群益是檢查連線)、tooltip;模擬帳戶那組(P2)
+  evExUnreachP1: "exchange_unreachable_p1", evExUnreachP1Hour: "exchange_unreachable_p1_hour", evExUnreachP1Note: "exchange_unreachable_p1_note",
+  evExUnreachP1NoteCap: "exchange_unreachable_p1_note_capital", evExUnreachP1Tip: "exchange_unreachable_p1_tip",
+  evPaperUnreadable: "paper_unreadable", evPaperUnreadableHour: "paper_unreadable_hour", evPaperUnreadableNote: "paper_unreadable_note",
+  // 接回:過了帳戶守門(gated)那一列講「已接回下單」,同本機 N4(設計 halt-silent-b 真畫面複看第 2 條)
+  evExBackGated: "exchange_back_gated" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);
@@ -147,6 +153,18 @@ for (const lang of ["zh", "en"]) {
     typeof dp["tm.evDataGapNote"] === "string" && dp["tm.evDataGapNote"] === wp.workspace_ov_ev_data_gap_note_nomin,
     "tm.evDataGapNote「" + dp["tm.evDataGapNote"] + "」 vs workspace_ov_ev_data_gap_note_nomin「" + wp.workspace_ov_ev_data_gap_note_nomin + "」");
 }
+// 頁首讀不到帳戶(spec halt-silent-b §3):重試中、讀帳類舊暫停兩句與狀態詞,兩邊逐字一致;「…，停損也不執行」網頁是 {paused} 樣板代狀態詞,電腦版寫成整句
+{ const HEAD_PAIRS = { "tr.head.readRetry": "workspace_pf_read_retry", "tr.head.readRetryNoVenue": "workspace_pf_read_retry_novenue", "tr.head.readDown": "workspace_pf_read_down",
+    "tr.head.readUp": "workspace_pf_read_up", "tr.s.notTrading": "workspace_pf_not_trading" };
+  for (const lang of ["zh", "en"]) {
+    const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
+    const bad = Object.entries(HEAD_PAIRS).filter(([d, w]) => typeof dp[d] !== "string" || !dp[d] || dp[d] !== wp[w]);
+    const stop = (word) => (wp.workspace_pf_halted_stop || "\u0000").split("{paused}").join(word);
+    ok(`頁首讀不到帳戶 ${lang} 兩邊一致(重試中、讀帳類舊暫停、沒有在下單)`, bad.length === 0 && dp["tr.head.notTradingAll"] === stop(wp.workspace_pf_not_trading)
+      && dp["tr.head.readPaused"] === stop(wp.workspace_pf_halted), bad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";") + " / " + dp["tr.head.notTradingAll"] + " vs " + stop(wp.workspace_pf_not_trading));
+  }
+  const dMin = /^const TR_EX_UNREACH_P1_MIN = (\d+);/m.exec(desk), wMin = /const UNREACHABLE_P1_MIN = (\d+);/.exec(web);
+  ok("讀不到升 P1 的門檻兩邊同值(TR_EX_UNREACH_P1_MIN ↔ 網頁 exUnreachLong 的 UNREACHABLE_P1_MIN)", !!dMin && !!wMin && dMin[1] === wMin[1], (dMin && dMin[1]) + " vs " + (wMin && wMin[1])); }
 // 全部平倉快照落後(manual_close_required reason snapshot_lag;api 1aed82a8 起群益、統一都走這個型別):整句與券商短名兩邊逐字同。
 // 網頁這幾個 key 還沒上(同步改中):網頁沒有就只記一筆 NOTE,有了就必須逐字一致
 const LAG_PAIRS = { "tr.ov.evManualCloseLag": "workspace_ov_ev_manual_close_lag", "tr.ov.brokerCapital": "workspace_ov_broker_capital",

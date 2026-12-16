@@ -1043,8 +1043,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /p = P\(w, w, trHaltReasonText\(r, TR\.acctDone\)\); \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? \(H && trSelfOrdering\(r\) \? "tr\.restartStoppedLocalZH" : "tr\.restartStoppedLocalZ"\) : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
-      && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /why = trHaltReasonText\(r, TR\.acctDone\);\n(?:[^\n]*\n){3}      p = rt && why\.slice\(-rt\.length\) === rt \? P\(w, null, t\("tr\.head\.readPaused"\) \+ " · " \+ why\) : P\(w, w, why\); p\.read = !!rt && why\.slice\(-rt\.length\) === rt; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? \(H && trSelfOrdering\(r\) \? "tr\.restartStoppedLocalZH" : "tr\.restartStoppedLocalZ"\) : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
+      && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
     const never = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: null }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -1196,7 +1196,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && trFailStopped("halted", F({ alive: false }).report) === true && trFailStopped("running", F({ alive: true }).report) === false, J([stopped, running, dead, okAcct]));
       const head7 = fn3("trPaintHead");
       ok("#7 標題下那一行:失敗停著時前面掛設定分頁同一個紅記號(.fault-mark + .fail)、可換行;原因行(先到部位設定金額)壓掉、鈕照樣停用",
-        /const failStop = trFailStopped\(state, hr\);\n\s*if \(failStop\) \{ const m = trEl\("span", "fault-mark"\); m\.setAttribute\("aria-hidden", "true"\); desc\.appendChild\(m\); \}\n\s*desc\.classList\.toggle\("fail", failStop\);/.test(head7)
+        /const failStop = trFailStopped\(state, hr\) && !hp\.read;[^\n]*\n\s*if \(failStop\) \{ const m = trEl\("span", "fault-mark"\); m\.setAttribute\("aria-hidden", "true"\); desc\.appendChild\(m\); \}\n\s*desc\.classList\.toggle\("fail", failStop\);/.test(head7)
         && /if \(failStop\) zv\.reason = null;/.test(head7) && /\|\| died \|\| failStop \|\| state === "halted"/.test(head7)
         && /\.main-head-desc\.fail \{ display: flex; align-items: flex-start; gap: var\(--space-8\); \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8")));
       const S7 = (() => { const raw = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8"); return (0, eval)("(" + raw.slice(raw.indexOf("{", raw.indexOf("const STRINGS")), raw.lastIndexOf("}") + 1) + ")"); })();
@@ -1797,7 +1797,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         return !wrap(state, false, trDeadKind(r) === "died" && state === "dead", false, { st: st0, env: "local", pending: null }, () => r, () => null, trNoAmounts, trNoAccountStopped); });
       ok("V2b 陷阱(行為):Z 的每一種狀態狀態句都會換行" + (noWrap.length ? ":" + noWrap.map((x) => x[0]).join() : ""), noWrap.length === 0); }
     // 陷阱:狀態句預設 nowrap + 省略號,跨滿寬之後少了 .wrap 會被截成一行**而且看起來很正常**——藏掉的是「部位現在沒有人在管」
-    ok("V2b 陷阱:Z 的每一種狀態都掛 .wrap(running + Z、尚未啟動那兩種以前沒有)", /trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\);/.test(src)
+    ok("V2b 陷阱:Z 的每一種狀態都掛 .wrap(running + Z、尚未啟動那兩種以前沒有)", /trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src)
       && /\.main-head-desc \{[^}]*white-space: nowrap; \}/.test(css2) && /\.main-head-desc\.wrap \{ white-space: normal; overflow: visible; max-width: 44em; \}/.test(css2)); }
     ok("§8 原因行樣式:--ink-3 12px", /\.main-head \.tr-noamt \{ margin: var\(--space-4\) 0 0; font-size: 12px; line-height: 1\.5; color: var\(--ink-3\); \}/.test(css)); }
   { // 稽核 S-1:模擬帳戶送出後直接當成已連接(不進「連接中…」等待態)
@@ -3330,11 +3330,12 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && !trReadFailRun("running", { venues: { president: BOUND }, reconciler: { alive: true } }) && !trReadFailRun("running", null)
         && !trReadFailRun("running", { reconciler: { outage: { long: 1 } } }));
       const EC = src.slice(src.indexOf("function envCell(env, st, pending)"), src.indexOf("function envCell(env, st, pending)") + 6000);
-      ok("狀態行與切換器:讀不到滿 30 分不寫執行中——狀態行講「讀不到狀態」、切換器紅記號同詞(sig 帶 since,換一段才再亮);排在統一／永豐登入停了後面",
-        /trPresHeldRun\(state, r\)\) return P\([^\n]*\n  if \(trReadFailRun\(state, r\)\) return P\(t\("tm\.stUnknown"\), t\("tm\.stUnknown"\)\);/.test(H)
-        && /trSpHeldRun\(state, st\.report\)\)\) \{[^\n]*\n  if \(!pending && st && trReadFailRun\(state, st\.report\)\) \{ out\.dot = "bad"; out\.word = "tm\.stUnknown"; out\.sig = "read-fail:" \+ String\(st\.report\.reconciler\.outage\.since \|\| ""\); return out; \}/.test(EC)
+      ok("狀態行與切換器:讀不到滿 30 分不寫執行中——狀態行講「沒有在下單，停損也不執行 · 讀不到{V}帳戶，重試中」(spec halt-silent-b §3)、切換器紅記號「沒有在下單」(sig 帶 since,換一段才再亮);排在統一／永豐登入停了後面",
+        /trPresHeldRun\(state, r\)\) return P\([^\n]*\n[^\n]*\n  if \(trReadFailRun\(state, r\)\) return P\(t\("tr\.s\.notTrading"\), null, trReadFailText\(r\)\);/.test(H)
+        && /trSpHeldRun\(state, st\.report\)\)\) \{[^\n]*\n[^\n]*\n  if \(!pending && st && trReadFailRun\(state, st\.report\)\) \{ if \(st\.report\.reconciler\.outage\.venue === "paper"\) \{ out\.word = "tr\.s\.notTrading"; return out; \} out\.dot = "bad"; out\.word = "tr\.s\.notTrading"; out\.sig = "read-fail:" \+ String\(st\.report\.reconciler\.outage\.since \|\| ""\); return out; \}/.test(EC)
         && EC.indexOf("trReadFailRun") < EC.indexOf("out.run = state === \"running\"")
-        && /stReadFailing: t\("tm\.stUnknown"\)/.test(src) && /stReadFailing: ""/.test(mainSrc2));
+        && /stReadFailing: t\("tm\.stReadFailing"\)/.test(src) && /stReadFailing: ""/.test(mainSrc2)
+        && STR.zh["tr.s.notTrading"] === "沒有在下單" && STR.zh["tm.stReadFailing"] === "沒有在下單 · 讀不到帳戶" && STR.en["tm.stReadFailing"] === "Not trading · Can't read account");
       ok("venue_login_blocked:P1 紅字、事件列有字;別家不畫;本機 P1 通知會叫",
         trEvLevel("venue_login_blocked", {}) === 1 && trEventText("venue_login_blocked", { venue: "president", reason: "TIMEOUT" })[2] === 1 && trEventText("venue_login_blocked", { venue: "x" }) === null
         && /const P1_TYPES = \[[^\]]*"venue_login_blocked"[^\]]*\]/.test(mainSrc2) && /ev_venue_login_blocked: t\("tr\.ov\.evPresStopped"\)/.test(src));
@@ -3444,7 +3445,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const cutB = (x, y) => src.slice(src.indexOf(x), src.indexOf(y));
     const fnC = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
     const pres = fs.readFileSync(path.join(R, "president.js"), "utf8"), presHeld = pres.slice(pres.indexOf("function presHeldLots("), pres.indexOf("\n}\n", pres.indexOf("function presHeldLots(")) + 3);
-    const ctx = { LANG: "zh", Date, Math, Object, Array, String, Number, JSON, isFinite, isNaN, Set, Map, window: { blave: { platform: "win32" } }, PRESIDENT: "president", trStamp: () => "11/24 09:12", trKeyBad: () => false };
+    const ctx = { LANG: "zh", Date, Math, Object, Array, String, Number, JSON, isFinite, isNaN, Set, Map, window: { blave: { platform: "win32" } }, PRESIDENT: "president", trStamp: () => "11/24 09:12", trKeyBad: () => false,
+      trVenueLabel: (id) => ({ binance: "Binance", okx: "OKX" })[id] || id };   // 交易所顯示名本身在別處測;這裡只看句子怎麼代
     vm.createContext(ctx);
     vm.runInContext(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const /gm, "var ") + "\n" + fs.readFileSync(path.join(R, "i18n.js"), "utf8").replace(/^(const|let) /gm, "var "), ctx);
     vm.runInContext((cutB("/* ── 純邏輯(", "/* ── 純邏輯到此") + cutB("/* ── 視角純邏輯(", "/* ── 視角純邏輯到此")).replace(/^const /gm, "var "), ctx);
@@ -3488,8 +3490,38 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       cloudHalt: [Z("tr.halted"), Z("tr.haltReason")], cloudStop: [Z("side.stopped"), ""], noAcct: ["", Z("tr.noAccount")], boot: [Z("tr.presBooting"), ""] };
     ok("§2.3 逐態:頂列詞與標題下看得到的那一段(執行中／在倉／Z／已暫停／可能仍在下單／尚未啟動兩種／異常停止整句／過場／串接失敗＋已暫停／雲端已暫停／已停機／沒連帳戶)",
       Object.keys(E).every((k) => J(got[k]) === J(E[k])), J(Object.keys(E).filter((k) => J(got[k]) !== J(E[k])).map((k) => [k, got[k], E[k]])));
+    const auto0 = () => row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 } }));
     ok("§2.3 已自動暫停:頂列「已自動暫停」、標題下只剩原因(不以狀態詞開頭);整句仍是「已自動暫停 · 原因」(讀屏與 title 用)",
       T.auto[0] === Z("env.st.autoPaused") && T.auto[1] && T.auto[2] === Z("env.st.autoPaused") + " · " + T.auto[1] && T.auto[1].indexOf(Z("env.st.autoPaused")) < 0, J(T.auto.slice(0, 3)));
+    { // spec halt-silent-b §3(B3):重試中、讀帳類舊暫停兩句,真字串 zh/en、拉丁名留空格、漢字名不留
+      const nowS = Math.floor(Date.now() / 1000), OUT = (venue, long = true) => ({ reconciler: { alive: true, heartbeat_at: 9, outage: { since: nowS - 1900, last: nowS - 10, venue, kind: "unknown", minutes: 31, long } } });
+      const RH = (venue, ok0, age = 60, o) => rep({ halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue, freeze: true }, account: { read_at: nowS - age, venues: { [venue]: { ok: ok0, equity: 1 } } }, ...o });
+      const rf = row("local", rep(OUT("binance"))), rfP = row("local", rep({ venues: VP, account: acct("president"), ...OUT("president") })), rfN = row("local", rep(OUT(null)));
+      const rf29 = row("local", rep(OUT("binance", false)));
+      const cell = (rp) => { row("local", rp); return vm.runInContext("envCell('local', TR.st, false)", ctx); };
+      const cB = cell(rep(OUT("binance"))), cP = cell(rep({ venues: { paper: VB.binance }, account: acct("paper"), ...OUT("paper") }));
+      ok("切換器:讀不到滿 30 分 → 紅記號＋「沒有在下單」;模擬帳戶不亮紅記號、詞照講、也不亮綠點(設計真畫面複看第 5 條)",
+        cB.dot === "bad" && cB.word === "tr.s.notTrading" && cB.run === false && cP.dot === null && cP.word === "tr.s.notTrading" && cP.run === false, J([cB, cP]));
+      ok("B3 重試中:頂列「沒有在下單」、標題下整句「沒有在下單，停損也不執行 · 讀不到 Binance 帳戶，重試中」;不滿 30 分照舊執行中",
+        rf[0] === "沒有在下單" && rf[1] === "沒有在下單，停損也不執行 · 讀不到 Binance 帳戶，重試中" && rf[2] === rf[1] && rf29[0] === Z("tr.s.on"), J([rf.slice(0, 3), rf29.slice(0, 2)]));
+      ok("B3 重試中:台灣期貨商寫短名、不留空格(讀不到統一帳戶);回報沒帶交易所寫「讀不到帳戶，重試中」",
+        rfP[1] === "沒有在下單，停損也不執行 · 讀不到統一帳戶，重試中" && rfN[1] === "沒有在下單，停損也不執行 · 讀不到帳戶，重試中", J([rfP[1], rfN[1]]));
+      const up = row("local", RH("binance", true)), down = row("local", RH("binance", false)), pres = row("local", RH("president", true, 60, { venues: VP }));
+      const old = row("local", RH("binance", true, 400)), noAcct = row("local", rep({ halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: true }, account: null }));
+      const z = row("local", RH("binance", true, 60, { config: { amounts: {} } })), noFreeze = row("local", RH("binance", true, 60, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: false } }));
+      ok("B3 讀帳類舊暫停:讀得到 →「已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常」;讀不到 →「… · 讀不到 Binance 帳戶」;頂列照舊「已自動暫停」",
+        up[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常" && down[1] === "已暫停，停損也不執行 · 讀不到 Binance 帳戶" && up[0] === Z("env.st.autoPaused")
+        && pres[1] === "已暫停，停損也不執行 · 統一帳戶一度讀不到，現在正常", J([up.slice(0, 2), down[1], pres[1]]));
+      ok("B3 讀帳類舊暫停:讀數超過 5 分鐘、沒有讀數、Z 都退回一般自動暫停那句;讀不到那句不接「串接失敗」",
+        [old, noAcct, z].every((x) => x[1].indexOf("一度讀不到") < 0 && x[1].indexOf("讀不到 Binance") < 0 && x[1].indexOf("已暫停，停損也不執行") < 0)
+        && old[1] === auto0()[1] && down[3].fail === null && down[2].indexOf(Z("cx.failShort")) < 0);
+      ok("B3 讀帳類舊暫停:標題下也不掛「串接失敗」的紅記號(trPaintHead 的 failStop 看 hp.read)", /const failStop = trFailStopped\(state, hr\) && !hp\.read;/.test(src) && down[3].read === true && up[3].read === true && !row("local", RH("binance", true, 400))[3].read);
+      ok("B3 讀帳類舊暫停、舊 lib(沒凍結,停損照走):不講「停損也不執行」,原因句照講讀得到", noFreeze[1] === "Binance 帳戶一度讀不到，現在正常" && noFreeze[2] === Z("env.st.autoPaused") + " · " + noFreeze[1]);
+      vm.runInContext('LANG = "en"', ctx);
+      const rfE = row("local", rep(OUT("binance"))), upE = row("local", RH("president", true, 60, { venues: VP }));
+      vm.runInContext('LANG = "zh"', ctx);
+      ok("B3 en:Not trading, stops won't run either · Can't read the Binance account, retrying;台灣期貨商寫 President",
+        rfE[1] === "Not trading, stops won't run either · Can't read the Binance account, retrying" && upE[1] === "Paused, stops won't run either · The President account was unreadable, now it's back", J([rfE[1], upE[1]])); }
     ok("§2.2 規則 1:整句帶出口的不拆(異常停止、統一登入停了、下單機起不來、串接失敗停著)——lead 是 null、看得到的 = 整句",
       T.died[3].lead === null && T.died[1] === T.died[2]
       && [row("local", rep(), { alive: true, running: false, lastExit: { code: 1, at: Date.now() }, restarts: 9 }),
