@@ -482,6 +482,16 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       // spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」
       ok("trCatchPlan:讀過帳沒有單 → { text: null, n: 0, key: \"\" };有一筆 → n = 1、key 是「方向標的 數量」(不含股名,同網頁);沒連交易所(不知道)→ null",
         none === '{"text":null,"n":0,"key":"","items":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
+    // 開發版截圖 12-16(同綁 Binance＋群益):補齊那一行只看排第一的那家,路由到群益的台指期那一腿不列;每一腿都寫帳戶幣 USDT(SOLUSDC 應是 USDC)。
+    // 改成照每檔貢獻策略的路由判這家交不交易、幣別照標的自己的計價(spec display-ccy §4.1、§4.2)
+    { const keep = ctx.TR; ctx.TR = bag({ binance: V, capital: V }); const rp = ctx.TR.st.report;
+      ctx.TR.list.push({ name: "sol", displayName: "SOL", hasBacktest: true, symbol: "SOLUSDC" }, { name: "txf", displayName: "TXF", hasBacktest: true, symbol: "TXF" });
+      rp.config.amounts = { btc: 500, sol: 800, txf: 2, tw: 0 }; rp.config.exchanges = { btc: "binance", sol: "binance", txf: "capital", tw: "binance" };
+      rp.quote_ccy = { btc: "USDT", sol: "USDC", tw: "TWD" }; Object.assign(rp.states, { sol: { symbol: "SOLUSDC", position: 1 }, txf: { symbol: "TXF", position: 1 } });
+      rp.account.venues.capital = { ok: true, equity: 2000000, currency: "TWD", positions: {} };
+      const two = vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx);
+      ok("補齊說明同綁 Binance＋群益:台指期那腿(路由到群益)照列 2 口;SOLUSDC 寫 USDC、BTCUSDT 寫 USDT,不一律寫帳戶幣",
+        !!two && /"sym":" tr\.txfProd\.txf","n":"2 tr\.lotsUnit"/.test(two.text + two.bare) && /"sym":" SOLUSDC","n":"800 USDC"/.test(two.text) && /"sym":" BTCUSDT","n":"100 USDT"/.test(two.text) && two.n === 3, two && two.text); }
     // 稽核 release-0160-e 必修 1:送單後等快照(SnapshotLag,trPosPending)時帳上讀不到——不能把帳上當 0 列整筆補齊單(同網頁 pfCatchUnread)
     { const rp = ctx.TR.st.report, keepV = rp.account.venues.binance; ctx.TR.st.report.config.amounts.btc = 500;
       const before = vm.runInContext("trCatchPlan(TR.st.report)", ctx);
