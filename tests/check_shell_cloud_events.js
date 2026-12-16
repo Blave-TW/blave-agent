@@ -52,21 +52,27 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   ok("主機重開依 trigger:意外/沒帶 P1、resume P2、upgrade P3", J(["unexpected", undefined, "resume", "upgrade"].map((tg) => LV("machine_restart_stopped", { trigger: tg }))) === J([1, 1, 2, 3]));
   ok("halt 級別:自動(reconciler/portfolio)P1,其他 P3", J([trEvLevel("halt", { source: "reconciler" }), trEvLevel("halt", { source: "portfolio" }), trEvLevel("halt", { source: "web" }), trEvLevel("halt", {})]) === J([1, 1, 3, 3]));
   ok("級別 → class:1 err、2 hl、3 空", trEvClass(1) === "err" && trEvClass(2) === "hl" && trEvClass(3) === "");
-  ok("exchange_unreachable 未滿 30 分:P2、舊那句,說明縮短、後半句進 tooltip", J(E("exchange_unreachable", { venue: "okx", minutes: 29 })) === J([["tr.ov.evExUnreach", { venue: "okx", minutes: 29 }], "tr.ov.evExUnreachNote", 2, "tr.ov.evExUnreachTip", null, null, null]));
+  ok("exchange_unreachable 未滿 30 分:P2、同一套「讀不到」句型(交易所寫短名、zh 空格照名字調),說明縮短、後半句進 tooltip(設計真畫面複看第 3 條)",
+    J(E("exchange_unreachable", { venue: "okx", minutes: 29 })) === J([["tr.ov.evExUnreach", { venue: "okx", minutes: 29 }, "okx"], "tr.ov.evExUnreachNote", 2, "tr.ov.evExUnreachTip", null, null, null])
+    && J(E("exchange_unreachable", { venue: "president", minutes: 10 })[0]) === J(["tr.ov.evExUnreach", { venue: "tr.ov.brokerPresident", minutes: 10 }, "tr.ov.brokerPresident"]));
+  ok("exchange_recovered:帶 gated(過了帳戶守門)寫「讀到{V}帳戶了，已接回下單」(同 N4、api);沒帶的舊 runtime 照舊「已恢復連線」(複看第 2 條)",
+    J(E("exchange_recovered", { venue: "okx", gated: true })[0]) === J(["tr.ov.evExBackGated", { venue: "okx" }, "okx"])
+    && J(E("exchange_recovered", { venue: "capital", gated: true })[0]) === J(["tr.ov.evExBackGated", { venue: "tr.ov.brokerCapital" }, "tr.ov.brokerCapital"])
+    && J(E("exchange_recovered", { venue: "okx" })[0]) === J(["tr.ov.evExBack", { venue: "okx" }]) && J(E("exchange_recovered", { venue: "okx", gated: "true" })[0][0]) === J("tr.ov.evExBack"));
   // spec halt-silent-b(Wei 12-15 裁示 1):讀不到滿 30 分每一家都是 P1;句子同網頁 feat/ws-read-outage 事件列,滿 120 分改寫小時
   ok("讀不到滿 30 分(加密交易所):P1、「連續 N 分鐘讀不到 {V} 帳戶」、出口直接到交易所、tooltip 讀到就自動接回;滿 120 分寫小時(取整)",
     J(E("exchange_unreachable", { venue: "okx", minutes: 30 })) === J([["tr.ov.evExUnreachP1", { venue: "okx", minutes: 30 }, "okx"], "tr.ov.evExUnreachP1Note", 1, "tr.ov.evExUnreachP1Tip", null, null, null])
     && J(E("exchange_unreachable", { venue: "okx", minutes: 119.9 })[0]) === J(["tr.ov.evExUnreachP1", { venue: "okx", minutes: 119 }, "okx"])
     && J(E("exchange_unreachable", { venue: "okx", minutes: 270 })[0]) === J(["tr.ov.evExUnreachP1Hour", { venue: "okx", hours: 4 }, "okx"]));
-  ok("群益 30–149 分:P1、同一句、名字寫短名(tr.ov.brokerCapital)、出口是檢查群益連線;150 分起換群益那句(小時)",
+  ok("群益滿 30 分:P1、同一句、名字寫短名(tr.ov.brokerCapital)、出口是檢查群益連線;150 分起也是同一句(小時),不再叫人重開 Blave(複看第 1、7 條)",
     J(E("exchange_unreachable", { venue: "capital", minutes: 30 })) === J([["tr.ov.evExUnreachP1", { venue: "tr.ov.brokerCapital", minutes: 30 }, "tr.ov.brokerCapital"], "tr.ov.evExUnreachP1NoteCap", 1, "tr.ov.evExUnreachP1Tip", null, null, null])
-    && J(E("exchange_unreachable", { venue: "capital", minutes: 270 })) === J([["tr.ov.evExUnreachCap", { hours: 4 }], "tr.ov.evExUnreachCapNote", 1, null, null, null, null])
+    && J(E("exchange_unreachable", { venue: "capital", minutes: 270 })) === J([["tr.ov.evExUnreachP1Hour", { venue: "tr.ov.brokerCapital", hours: 4 }, "tr.ov.brokerCapital"], "tr.ov.evExUnreachP1NoteCap", 1, "tr.ov.evExUnreachP1Tip", null, null, null])
     && E("exchange_unreachable", { venue: "capital", minutes: 149 })[0][0] === "tr.ov.evExUnreachP1Hour" && E("exchange_unreachable", { venue: "capital", minutes: 149 })[1] === "tr.ov.evExUnreachP1NoteCap");
-  ok("永豐:worker 25 分那則 P2 照永豐那句;30–149 分走讀不到那句(P1、統一用短名);150 分起永豐小時那句、出口直接到永豐",
+  ok("永豐:worker 25 分那則 P2 照永豐那句;滿 30 分起走讀不到那句(P1、用短名),150 分起也是(小時)、出口直接到永豐",
     J(E("exchange_unreachable", { venue: "sinopac", minutes: 25 }).slice(0, 3)) === J([["sp.ev.unreachMin", { n: 25 }], "sp.ev.unreachNote", 2])
     && J(E("exchange_unreachable", { venue: "sinopac", minutes: 30 })[0]) === J(["tr.ov.evExUnreachP1", { venue: "tr.ov.brokerSinopac", minutes: 30 }, "tr.ov.brokerSinopac"])
     && E("exchange_unreachable", { venue: "sinopac", minutes: 30 })[2] === 1
-    && J(E("exchange_unreachable", { venue: "sinopac", minutes: 150 }).slice(0, 3)) === J([["sp.ev.unreachHour", { n: 2 }], "sp.ev.unreachNoteLong", 1]));
+    && J(E("exchange_unreachable", { venue: "sinopac", minutes: 150 }).slice(0, 3)) === J([["tr.ov.evExUnreachP1Hour", { venue: "tr.ov.brokerSinopac", hours: 2 }, "tr.ov.brokerSinopac"], "tr.ov.evExUnreachP1Note", 1]));
   ok("模擬帳戶滿 30 分:維持 P2、自己那句(沒有平倉停損與出口);滿 120 分寫小時;未滿 30 分走舊那句",
     J(E("exchange_unreachable", { venue: "paper", minutes: 30 }).slice(0, 4)) === J([["tr.ov.evPaperUnreadable", { minutes: 30 }], "tr.ov.evPaperUnreadableNote", 2, null])
     && J(E("exchange_unreachable", { venue: "paper", minutes: 600 })[0]) === J(["tr.ov.evPaperUnreadableHour", { hours: 10 }]) && E("exchange_unreachable", { venue: "paper", minutes: 600 })[2] === 2
@@ -74,13 +80,7 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   ok("級別門檻:30 分起 P1(每一家)、29 分 P2、模擬 P2;同 api UNREACHABLE_P1_MIN", trEvLevel("exchange_unreachable", { venue: "okx", minutes: 30 }) === 1 && trEvLevel("exchange_unreachable", { venue: "okx", minutes: 29 }) === 2
     && trEvLevel("exchange_unreachable", { venue: "binance", minutes: 600 }) === 1 && trEvLevel("exchange_unreachable", { venue: "paper", minutes: 600 }) === 2 && trEvLevel("exchange_unreachable", { venue: "okx" }) === 2
     && TR_EX_UNREACH_P1_MIN === 30);
-  { globalThis.TR = { env: "local" };   // 本機視角:說明換成帶「或重開 Blave」的那句
-    const k = E("exchange_unreachable", { venue: "capital", minutes: 270 })[1];
-    delete globalThis.TR;
-    const S = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS =/m, "return"))();
-    ok("本機視角(TR.env=local)拿到 Local 版:zh 含「或重開 Blave」、en 含「or restart Blave」",
-      k === "tr.ov.evExUnreachCapNoteLocal" && /或重開 Blave/.test(S.zh[k] || "") && /or restart Blave/.test(S.en[k] || "")
-      && E("exchange_unreachable", { venue: "capital", minutes: 270 })[1] === "tr.ov.evExUnreachCapNote"); }
+  ok("群益 150 分起那組舊字(evExUnreachCap*、本機「或重開 Blave」)退場", !/evExUnreachCap/.test(src)); 
   ok("execution_stuck 分 overdue／abandoned／其他", J(["overdue", "abandoned", "x"].map((k) => E("execution_stuck", { kind: k }).slice(0, 2))) === J([["tr.ov.evExecOverdue", "tr.ov.evExecStuckNote"], ["tr.ov.evExecAbandoned", "tr.ov.evExecAbandonedNote"], ["tr.ov.evExecStuck", "tr.ov.evExecStuckNote"]]));
   ok("market_hold 策略在策略段、不拼進標題", E("market_hold", { strategy: "s4", venue: "okx" })[0] === "tr.ov.evMarketHold" && J(E("market_hold", { strategy: "s4" })[6]) === J({ text: "s4", code: true }) && E("market_hold", { strategy: "s4" })[1] === "tr.ov.evMarketHoldNote");
   ok("settings_unsafe / rollback_failed / market_check_off 各自一句", J([E("settings_unsafe", {}), E("settings_rollback_failed", {}), E("market_check_off", { kind: "table" })].map((x) => x.slice(0, 2)))
@@ -95,17 +95,16 @@ ok("其他型別不受影響(機器事件照舊)", J0(trEventText("exchange_reco
   ok("report_degraded:count ≥1 帶次數、缺/0 用不帶次數那句", E("report_degraded", { title: "晨報", count: 3 })[1] === 'tr.ov.evReportDegradedNote|{"count":3}'
     && E("report_degraded", { title: "晨報" })[1] === "tr.ov.evReportDegradedNoteNoCount" && E("report_degraded", { title: "晨報", count: 0 })[1] === "tr.ov.evReportDegradedNoteNoCount"); }
 
-// 群益讀不到 ≥150 分的說明:雲端視角不叫人「重開 Blave」(雲端主機沒有 app,同 api notify 那句),本機視角與本機系統通知才加
+// 群益讀不到 ≥150 分的說明:本機、雲端都不叫人「重開 Blave」(設計真畫面複看第 1 條)
 { const STR = new Function(fs.readFileSync(path.join(R, "strings.js"), "utf8").replace(/^const STRINGS =/m, "return"))();
   const body = cut("const TR_EV_P1 = [", "\nfunction trEvBody(").replace(/^const /gm, "var ");
-  const note = (lang, env) => new Function("t", "trVenueLabel", "TR", body + "\nreturn trEventText;")(
-    (k, v) => { let s = STR[lang][k] || k; for (const x in v || {}) s = s.split("{" + x + "}").join(v[x]); return s; }, (x) => x, { env })(
+  const note = (lang, env) => new Function("t", "trVenueLabel", "TR", "LANG", body + "\n" + cut("function trReadVenue(", "\n// 重試中那一句") + "\nreturn trEventText;")(
+    (k, v) => { let s = STR[lang][k] || k; for (const x in v || {}) s = s.split("{" + x + "}").join(v[x]); return s; }, (x) => x, { env }, lang)(
     "exchange_unreachable", { venue: "capital", minutes: 300 })[1];
-  ok("雲端視角那則不含「重開 Blave」、跟 api 句子一致;本機視角帶「或重開 Blave」",
-    !/重開 Blave/.test(note("zh", "cloud")) && !/restart Blave/.test(note("en", "cloud"))
-    && note("zh", "cloud") === "這段時間群益策略不會下單，也不會平倉。請檢查群益連線。"
-    && note("en", "cloud") === "Capital strategies place no orders and no closes meanwhile. Check the Capital connection."
-    && /或重開 Blave。$/.test(note("zh", "local")) && /or restart Blave\.$/.test(note("en", "local")));
+  ok("群益 150 分起:本機、雲端同一句、不叫人重開 Blave(重開會變成要按啟動才恢復,跟「讀到就自動接回」矛盾;設計真畫面複看第 1 條)",
+    !/重開 Blave/.test(note("zh", "cloud") + note("zh", "local")) && !/restart Blave/.test(note("en", "cloud") + note("en", "local"))
+    && note("zh", "local") === note("zh", "cloud") && note("zh", "cloud") === "這段時間不會下單，平倉與停損也不執行。請檢查群益連線。"
+    && note("en", "cloud") === "No orders go out meanwhile, exits and stops included. Check the Capital connection.");
   // 讀不到的本機系統通知改走重複提醒 N3(main.js remNotify),不再用事件列那組群益／永豐的字
   ok("本機系統通知:讀不到交 N3 那組字(標題同頁首重試中那句),不再交 ev_exchange_unreachable_* 給主行程",
     /remUnreachTitle: t\("tr\.head\.readRetry"\)/.test(src) && !/ev_exchange_unreachable_/.test(src)); }

@@ -6144,8 +6144,7 @@ function p1Pick(events, mark, nowS) {   // 純函式(tests/check_shell_p1_notify
 /* ── 重複提醒(spec halt-silent-b §4;Wei 12-15 裁示 1–3)────────────────────────────────
    「沒在下單」的兩種共用一個節奏:自動暫停(N2)與讀不到滿 30 分(N3)。第一則之後每 6 小時一則;已啟動、讀到了、或在自動下單頁看過
    (seen,畫面經 p1-seen 回報)就停。不走事件水位線、看現況:p1-notified.json 另記 rem =
-     { halt: { at, last, seen } | null, out: { <venue>: { since, last, seen, back, seenAt } } }(at／since 是這一次暫停、這一段讀不到的起點,換了就重新算;
-     since 是 null = 還不知道起點、只知道 seenAt 那一刻看過,見 p1Seen)。
+     { halt: { at, last, seen } | null, out: { <venue>: { since, last, seen, back } } }(at／since 是這一次暫停、這一段讀不到的起點,換了就重新算)。
    「15 分鐘的舊事件不發」「第一次跑只記不發」對它不適用:升級後第一次啟動要補發,這正是這次事故的情境。
    睡眠醒來錯過的最多補一則(last 記成發出的那一刻)。
    - 自動暫停:N1 是當下那一則(p1FromState);N2 從 at 起每 6 小時,所以升級時已停超過 6 小時、沒看過的馬上補一則。
@@ -6159,21 +6158,19 @@ const REMIND_S = 6 * 3600;
 /* 兩個起點差在 REM_SAME_S 之內 = 同一段斷線;現況、事件、看過三處都用這一個。
    - 會差的來源:事件的起點是推回去的(ts − 整數分鐘,比真的起點晚 0–60 秒),畫面與報告的起點是真的;多家同時斷時對帳器宣告那一刻會把鐘換成最後失敗的那一家
      (reconciler _outage.update(venue=…)),同一家的鐘跟事件可能差到分鐘級。
-   - 為什麼不會把兩段併成一段:有紀錄的一段至少撐到 30 分(N3 才記),下一段的起點一定晚 30 分以上,大於 10 分鐘。
-   - 還不知道起點、只記了「看過」的那一筆(seenAt):看過的那一刻要落在這一段起點之後(容 REM_SEEN_SLACK_S,事件的起點最多晚 60 秒) */
-const REM_SAME_S = 600, REM_SEEN_SLACK_S = 60;
-const remSame = (prev, since) => !!prev && (prev.since != null ? Math.abs(prev.since - since) <= REM_SAME_S : prev.seenAt != null && prev.seenAt >= since - REM_SEEN_SLACK_S);
-// 同一段:沿用(起點還不知道的補上);不同段:新開一筆
-const remSeg = (prev, since) => (remSame(prev, since) ? Object.assign({}, prev, prev.since == null ? { since } : {}) : { since, last: null, seen: false });
+   - 為什麼不會把兩段併成一段:三處都要那一段滿 30 分才建紀錄(現況要 outage.long、事件要 ≥30 分、看過要滿 30 分,見 p1Seen),
+     下一段的起點一定晚 30 分以上,大於 10 分鐘 */
+const REM_SAME_S = 600;
+const remSame = (prev, since) => !!prev && Math.abs(prev.since - since) <= REM_SAME_S;
+// 同一段:沿用;不同段:新開一筆
+const remSeg = (prev, since) => (remSame(prev, since) ? Object.assign({}, prev) : { since, last: null, seen: false });
 const REM_KEEP_S = 7 * 86400;   // 這麼久沒動的斷線紀錄丟掉(等不到接回的那幾種:守門不過變成暫停、解除連接)
 const remNum = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 function remClean(j) {
   const o = j && typeof j === "object" ? j : {}, h = o.halt && typeof o.halt === "object" ? o.halt : null, out = {};
   for (const v of o.out && typeof o.out === "object" ? Object.keys(o.out).slice(0, 20) : []) {
     const e = o.out[v];
-    if (!TT.VENUE_ID.test(v) || !e || typeof e !== "object") continue;
-    if (remNum(e.since) != null) out[v] = { since: e.since, last: remNum(e.last), seen: e.seen === true, back: e.back === true };
-    else if (remNum(e.seenAt) != null) out[v] = { since: null, last: null, seen: true, back: false, seenAt: e.seenAt };
+    if (TT.VENUE_ID.test(v) && e && typeof e === "object" && remNum(e.since) != null) out[v] = { since: e.since, last: remNum(e.last), seen: e.seen === true, back: e.back === true };
   }
   return { halt: h && remNum(h.at) != null ? { at: h.at, last: remNum(h.last), seen: h.seen === true } : null, out };
 }
@@ -6198,7 +6195,7 @@ function p1Remind(r, rem, nowS, hostAlive, can) {
       out.out[o.venue] = e;
     }
   }
-  for (const v of Object.keys(out.out)) { const e = out.out[v], base = e.since == null ? e.seenAt : e.last == null ? e.since : Math.max(e.last, e.since); if (nowS - base > REM_KEEP_S) delete out.out[v]; }
+  for (const v of Object.keys(out.out)) { const e = out.out[v], base = e.last == null ? e.since : Math.max(e.last, e.since); if (nowS - base > REM_KEEP_S) delete out.out[v]; }
   return { rem: out, show };
 }
 // 事件那一半:evs = p1Pick 挑出的讀不到(≥30 分、不是模擬)與接回,照 id 順序
@@ -6217,16 +6214,15 @@ function p1RemindEvents(evs, rem, r, can) {
     } else if (p1Recovered(ev)) {
       // 記成接回過(back)而不是刪掉:同一份報告若還帶著剛清掉的斷線鐘,現況那一半不會把它當新的一段再發 N3。新的一段起點不同,照常重新算
       const e = out.out[v];
-      if (e && e.since == null) { delete out.out[v]; continue; }   // 只記了看過、這一段還沒發過 N3:接回了,那筆看過也跟著結束
       if (e && e.last != null && !e.back && can) show.push({ type: "unreach_back", payload: { venue: v } });
       if (e) out.out[v] = Object.assign({}, e, { seen: true, back: true });
     }
   }
   return { rem: out, show };
 }
-/* 畫面回報「看過了」(seen):halt = 這一次暫停的 at;venue(+ since)= 那一段讀不到。還沒記的(看得比 5 秒那一輪快、永豐在 N3 之前就寫重試中)
-   一律先記下,不丟:之後那一段建立紀錄時沿用 seen(remSeg)。沒帶 since 的(畫面讀不到永豐的起點):記著的那一段還沒結束(不是 back)就算它的,
-   否則記成 seenAt = 這一刻,之後起點早於這一刻的那一段才算看過 */
+/* 畫面回報「看過了」(seen):halt = 這一次暫停的 at;venue＋since = 那一段讀不到。暫停那一筆還沒記(看得比 5 秒那一輪快)就先記下。
+   讀不到要滿 30 分(P1_UNREACH_MIN)才算看過(Wei 12-16):看過只停重複的提醒,第一則 N3 照發。永豐在 30 分之前頁首就寫重試中,畫面那邊也擋;
+   這裡再擋一次,也不收沒帶起點的,紀錄才守得住「滿 30 分才有」(remSame 的前提) */
 function p1Seen(rem, x, nowS) {
   const out = { halt: rem.halt, out: Object.assign({}, rem.out) };
   if (!x || typeof x !== "object") return rem;
@@ -6236,13 +6232,9 @@ function p1Seen(rem, x, nowS) {
     out.halt = rem.halt && rem.halt.at === at ? Object.assign({}, rem.halt, { seen: true }) : { at, last: null, seen: true };
     return out;
   }
-  const v = typeof x.venue === "string" && TT.VENUE_ID.test(x.venue) ? x.venue : null;
-  if (!v) return rem;
-  const since = x.since == null ? NaN : p1Sec(x.since), e = rem.out[v];
-  if (Number.isFinite(since)) out.out[v] = Object.assign(remSeg(e, since), { seen: true });
-  else if (e && e.since != null && !e.back) out.out[v] = Object.assign({}, e, { seen: true });
-  else if (Number.isFinite(nowS)) out.out[v] = { since: null, last: null, seen: true, back: false, seenAt: nowS };
-  else return rem;
+  const v = typeof x.venue === "string" && TT.VENUE_ID.test(x.venue) ? x.venue : null, since = x.since == null ? NaN : p1Sec(x.since);
+  if (!v || !Number.isFinite(since) || !Number.isFinite(nowS) || nowS - since < P1_UNREACH_MIN * 60) return rem;
+  out.out[v] = Object.assign(remSeg(rem.out[v], since), { seen: true });
   return out;
 }
 // 通知的時間「MM/DD HH:mm」(canon copy.md Numbers):這台電腦的時區

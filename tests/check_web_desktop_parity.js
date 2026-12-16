@@ -141,7 +141,9 @@ const EV_PAIRS = {
   // 讀不到帳戶滿 30 分(P1,每一家;spec halt-silent-b、網頁 feat/ws-read-outage):分鐘／滿 120 分寫小時、出口(群益是檢查連線)、tooltip;模擬帳戶那組(P2)
   evExUnreachP1: "exchange_unreachable_p1", evExUnreachP1Hour: "exchange_unreachable_p1_hour", evExUnreachP1Note: "exchange_unreachable_p1_note",
   evExUnreachP1NoteCap: "exchange_unreachable_p1_note_capital", evExUnreachP1Tip: "exchange_unreachable_p1_tip",
-  evPaperUnreadable: "paper_unreadable", evPaperUnreadableHour: "paper_unreadable_hour", evPaperUnreadableNote: "paper_unreadable_note" };
+  evPaperUnreadable: "paper_unreadable", evPaperUnreadableHour: "paper_unreadable_hour", evPaperUnreadableNote: "paper_unreadable_note",
+  // 接回:過了帳戶守門(gated)那一列講「已接回下單」,同本機 N4(設計 halt-silent-b 真畫面複看第 2 條)
+  evExBackGated: "exchange_back_gated" };
 for (const lang of ["zh", "en"]) {
   const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
   const diff = Object.entries(EV_PAIRS).filter(([d, w]) => !dp["tr.ov." + d] || dp["tr.ov." + d] !== wp["workspace_ov_ev_" + w]).map(([d]) => d);

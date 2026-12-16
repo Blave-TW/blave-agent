@@ -1817,7 +1817,8 @@ function envCell(env, st, pending) {
   if (!pending && st && trPresHeldRun(state, st.report)) { const pc = st.report.president_connect, stop = pc.login_stop; out.dot = "bad"; out.word = "tr.s.presStopped"; out.sig = "pres-stop:" + String((stop && stop.at) || (pc.worker && pc.worker.at) || ""); return out; }
   // 永豐登入停了:同一級(spec §6.1 p-stop)
   if (!pending && st && (typeof trSpHeldRun === "function" && trSpHeldRun(state, st.report))) { const ls = st.report.sinopac_connect.login_stop; out.dot = "bad"; out.word = "sp.st.stopped"; out.sig = "sp-stop:" + String(ls.at || ""); return out; }
-  if (!pending && st && trReadFailRun(state, st.report)) { out.dot = "bad"; out.word = "tr.s.notTrading"; out.sig = "read-fail:" + String(st.report.reconciler.outage.since || ""); return out; }
+  // 讀不到滿 30 分:詞照講「沒有在下單」、不亮綠點;紅記號只給真錢(模擬帳戶同系統匣、通知不叫,設計真畫面複看第 5 條)
+  if (!pending && st && trReadFailRun(state, st.report)) { if (st.report.reconciler.outage.venue === "paper") { out.word = "tr.s.notTrading"; return out; } out.dot = "bad"; out.word = "tr.s.notTrading"; out.sig = "read-fail:" + String(st.report.reconciler.outage.since || ""); return out; }
   out.run = state === "running" && !pending && !trFailedIds(st.report).length && !trKeyBad(env);
   return out;
 }
@@ -2913,10 +2914,11 @@ function trSeenNow() {
   if (!r || typeof r !== "object" || r.error) return null;
   if (state === "halted" && envAutoHalt(st) && r.halt.at != null) return { halt: r.halt.at };
   if (trReadFailRun(state, r)) return { venue: r.reconciler.outage.venue, since: r.reconciler.outage.since };
-  // 永豐 worker 自己的斷線:起點在 sinopac_connect.login_retry.since(跟它發的 exchange_unreachable 同一個起點);讀不到起點只報交易所,主行程記成「這時看過」
+  /* 永豐 worker 自己的斷線:起點在 sinopac_connect.login_retry.since(跟它發的 exchange_unreachable 同一個起點)。頁首一開始重試就寫重試中,
+     但照其他家的規則滿 30 分才算看過(Wei 12-16;看過只停重複的提醒,第一則 N3 照發);讀不到起點不回報 */
   if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpRetryAt === "function" && trSpRetryAt(r, "sinopac") !== null) {
     const lr = r.sinopac_connect && r.sinopac_connect.login_retry, since = lr && typeof lr.since === "number" && isFinite(lr.since) ? lr.since : null;
-    return since != null ? { venue: "sinopac", since } : { venue: "sinopac" };
+    return since != null && Date.now() / 1000 - since >= TR_EX_UNREACH_P1_MIN * 60 ? { venue: "sinopac", since } : null;
   }
   return null;
 }
@@ -6576,12 +6578,6 @@ function trStratEl(names) {
 const TR_EX_UNREACH_P1_MIN = 30;
 function trExUnreachMin(type, d) { return type === "exchange_unreachable" && !!d && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= TR_EX_UNREACH_P1_MIN; }
 function trExUnreachP1(type, d) { return trExUnreachMin(type, d) && d.venue !== "paper"; }
-// 群益讀不到帳戶、永豐連不上 150 分鐘起換成講小時的那組字(同 api agent_events.CAPITAL_UNREADABLE_P1_MIN／_TW_UNREADABLE_VENUES、網頁 capitalUnreadableLong)
-const TR_TW_UNREADABLE_MIN = 150;
-const TR_TW_UNREADABLE_VENUES = ["capital", "sinopac"];
-function trExUnreachLong(type, d) {
-  return type === "exchange_unreachable" && !!d && TR_TW_UNREADABLE_VENUES.indexOf(d.venue) >= 0 && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= TR_TW_UNREADABLE_MIN;
-}
 function trEvApiLevel(ev) { const m = /^P([123])$/.exec(ev && typeof ev.level === "string" ? ev.level : ""); return m ? Number(m[1]) : null; }
 function trEvLevel(type, d) {
   d = d || {};
@@ -6739,19 +6735,17 @@ function trEventText(type, d, strat) {
   // 帶策略的那幾種:策略段由呼叫端照 trEvStrat 查好(名稱;查不到是代號),沒傳就寫代號
   const outS = (...a) => { const o = out(...a); o[6] = strat || (str(d.strategy) ? { text: d.strategy, code: true } : null); return o; };
   // 「或重開 Blave」只在本機視角:雲端主機沒有 app 可重開(同 api notify 的句子)
-  // 讀不到帳戶的分支順序同網頁 ovEventRow:模擬 → 永豐(P2 與 150 分起)→ 群益 150 分起 → 其他滿 30 分(P1)→ 未滿 30 分
+  // 讀不到帳戶的分支:模擬滿 30 分 → 永豐 worker 25 分那則(P2)→ 每一家滿 30 分(P1,群益、永豐 150 分起也是這一句;設計真畫面複看第 7 條)→ 未滿 30 分
   // 模擬帳戶讀不到滿 30 分(P2,同 api _PAPER_UNREADABLE_*):沒有真錢、沒有可以去下單的地方,不講平倉停損與出口;滿 120 分改寫小時
   if (type === "exchange_unreachable" && d.venue === "paper" && trExUnreachMin(type, d)) {
     const m = Math.floor(d.minutes);
     return out(m < 120 ? ["tr.ov.evPaperUnreadable", { minutes: m }] : ["tr.ov.evPaperUnreadableHour", { hours: Math.floor(m / 60) }], t("tr.ov.evPaperUnreadableNote"));
   }
-  // 永豐連不上(spec sinopac-connect §6.2):worker 25 分鐘那則(P2)寫分鐘、150 分起寫小時(取整數)並講用戶現在能做什麼;30–149 分(P1)走下面讀不到那句
-  if (type === "exchange_unreachable" && d.venue === "sinopac" && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= 0 && (!trExUnreachP1(type, d) || trExUnreachLong(type, d))) {
+  // 永豐連不上(spec sinopac-connect §6.2):worker 25 分鐘那則(P2)講誰在處理;滿 30 分起(P1)走下面讀不到那句
+  if (type === "exchange_unreachable" && d.venue === "sinopac" && typeof d.minutes === "number" && isFinite(d.minutes) && d.minutes >= 0 && !trExUnreachP1(type, d)) {
     const m = Math.floor(d.minutes);
-    return out(m < 120 ? ["sp.ev.unreachMin", { n: m }] : ["sp.ev.unreachHour", { n: Math.floor(m / 60) }], t(trExUnreachLong(type, d) ? "sp.ev.unreachNoteLong" : "sp.ev.unreachNote"));
+    return out(m < 120 ? ["sp.ev.unreachMin", { n: m }] : ["sp.ev.unreachHour", { n: Math.floor(m / 60) }], t("sp.ev.unreachNote"));
   }
-  if (trExUnreachLong(type, d)) return out(["tr.ov.evExUnreachCap", { hours: Math.floor(d.minutes / 60) }],
-    t(typeof TR !== "undefined" && TR.env === "local" ? "tr.ov.evExUnreachCapNoteLocal" : "tr.ov.evExUnreachCapNote"));
   /* 讀不到帳戶滿 30 分(P1):同本機通知 N3 與 api 推播——不下單、平倉停損也不執行,出口是直接到交易所下單;群益是檢查連線
      (用戶自己電腦上登入,修得到)。交易所寫短名(trReadVenue),多帳戶也只寫交易所。未滿 2 小時寫分鐘,之後寫小時(取整數) */
   if (trExUnreachP1(type, d)) {
@@ -6759,7 +6753,10 @@ function trEventText(type, d, strat) {
     return out(m < 120 ? ["tr.ov.evExUnreachP1", { venue: vn, minutes: m }, vn] : ["tr.ov.evExUnreachP1Hour", { venue: vn, hours: Math.floor(m / 60) }, vn],
       d.venue === "capital" ? t("tr.ov.evExUnreachP1NoteCap") : trVenueFill(t("tr.ov.evExUnreachP1Note"), vn), t("tr.ov.evExUnreachP1Tip"));
   }
-  if (type === "exchange_unreachable") return out(["tr.ov.evExUnreach", v], t("tr.ov.evExUnreachNote"), t("tr.ov.evExUnreachTip"));
+  // 未滿 30 分(或舊 runtime 沒帶分鐘):同一套「讀不到」講法,不標紅(設計真畫面複看第 3 條)
+  if (type === "exchange_unreachable") { const vn = trReadVenue(String(d.venue || "")); return out(["tr.ov.evExUnreach", { venue: vn, minutes: d.minutes }, vn], t("tr.ov.evExUnreachNote"), t("tr.ov.evExUnreachTip")); }
+  // 接回:過了帳戶守門的(gated)才是「已接回下單」,同本機 N4 與 api;舊 runtime 沒帶的沒過守門、暫停中也可能發,照舊「已恢復連線」(複看第 2 條)
+  if (type === "exchange_recovered" && d.gated === true) { const vn = trReadVenue(String(d.venue || "")); return out(["tr.ov.evExBackGated", { venue: vn }, vn], null); }
   if (type === "exchange_recovered") return out(["tr.ov.evExBack", v], null);
   // Bitget 換帳戶類型後倉位全對上、自動恢復(P3,只進事件列;對不上的那一種走 halt)
   // stops_unknown:Blave 自己的下單紀錄讀不到,說不出我方止損還在不在(仍是 P3,註解講一句)

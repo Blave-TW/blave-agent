@@ -3332,7 +3332,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const EC = src.slice(src.indexOf("function envCell(env, st, pending)"), src.indexOf("function envCell(env, st, pending)") + 6000);
       ok("狀態行與切換器:讀不到滿 30 分不寫執行中——狀態行講「沒有在下單，停損也不執行 · 讀不到{V}帳戶，重試中」(spec halt-silent-b §3)、切換器紅記號「沒有在下單」(sig 帶 since,換一段才再亮);排在統一／永豐登入停了後面",
         /trPresHeldRun\(state, r\)\) return P\([^\n]*\n[^\n]*\n  if \(trReadFailRun\(state, r\)\) return P\(t\("tr\.s\.notTrading"\), null, trReadFailText\(r\)\);/.test(H)
-        && /trSpHeldRun\(state, st\.report\)\)\) \{[^\n]*\n  if \(!pending && st && trReadFailRun\(state, st\.report\)\) \{ out\.dot = "bad"; out\.word = "tr\.s\.notTrading"; out\.sig = "read-fail:" \+ String\(st\.report\.reconciler\.outage\.since \|\| ""\); return out; \}/.test(EC)
+        && /trSpHeldRun\(state, st\.report\)\)\) \{[^\n]*\n[^\n]*\n  if \(!pending && st && trReadFailRun\(state, st\.report\)\) \{ if \(st\.report\.reconciler\.outage\.venue === "paper"\) \{ out\.word = "tr\.s\.notTrading"; return out; \} out\.dot = "bad"; out\.word = "tr\.s\.notTrading"; out\.sig = "read-fail:" \+ String\(st\.report\.reconciler\.outage\.since \|\| ""\); return out; \}/.test(EC)
         && EC.indexOf("trReadFailRun") < EC.indexOf("out.run = state === \"running\"")
         && /stReadFailing: t\("tm\.stReadFailing"\)/.test(src) && /stReadFailing: ""/.test(mainSrc2)
         && STR.zh["tr.s.notTrading"] === "沒有在下單" && STR.zh["tm.stReadFailing"] === "沒有在下單 · 讀不到帳戶" && STR.en["tm.stReadFailing"] === "Not trading · Can't read account");
@@ -3498,6 +3498,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const RH = (venue, ok0, age = 60, o) => rep({ halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue, freeze: true }, account: { read_at: nowS - age, venues: { [venue]: { ok: ok0, equity: 1 } } }, ...o });
       const rf = row("local", rep(OUT("binance"))), rfP = row("local", rep({ venues: VP, account: acct("president"), ...OUT("president") })), rfN = row("local", rep(OUT(null)));
       const rf29 = row("local", rep(OUT("binance", false)));
+      const cell = (rp) => { row("local", rp); return vm.runInContext("envCell('local', TR.st, false)", ctx); };
+      const cB = cell(rep(OUT("binance"))), cP = cell(rep({ venues: { paper: VB.binance }, account: acct("paper"), ...OUT("paper") }));
+      ok("切換器:讀不到滿 30 分 → 紅記號＋「沒有在下單」;模擬帳戶不亮紅記號、詞照講、也不亮綠點(設計真畫面複看第 5 條)",
+        cB.dot === "bad" && cB.word === "tr.s.notTrading" && cB.run === false && cP.dot === null && cP.word === "tr.s.notTrading" && cP.run === false, J([cB, cP]));
       ok("B3 重試中:頂列「沒有在下單」、標題下整句「沒有在下單，停損也不執行 · 讀不到 Binance 帳戶，重試中」;不滿 30 分照舊執行中",
         rf[0] === "沒有在下單" && rf[1] === "沒有在下單，停損也不執行 · 讀不到 Binance 帳戶，重試中" && rf[2] === rf[1] && rf29[0] === Z("tr.s.on"), J([rf.slice(0, 3), rf29.slice(0, 2)]));
       ok("B3 重試中:台灣期貨商寫短名、不留空格(讀不到統一帳戶);回報沒帶交易所寫「讀不到帳戶，重試中」",

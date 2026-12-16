@@ -301,7 +301,8 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   t("localAlert:自動暫停、讀不到(不是模擬)、統一登入停了、可能仍在下單掛點;自己按的暫停、執行中、讀不到的模擬不掛",
     localAlert(ST({ halted: true, source: "reconciler" }), L0("paused")) && localAlert(ST({ halted: true, source: "close_symbol" }), L0("paused"))
     && !localAlert(ST({ halted: true, source: "web" }), L0("paused")) && !localAlert(ST({ halted: true, source: "flatten" }), L0("paused"))
-    && !localAlert(ST({ halted: true, source: "close_then_unbind" }), L0("paused"))   // 平倉後解除連接補寫的 HALT 是用戶自己按的 && !localAlert(ST({ halted: true }), L0("paused"))
+    && !localAlert(ST({ halted: true, source: "close_then_unbind" }), L0("paused"))   // 平倉後解除連接補寫的 HALT 是用戶自己按的
+    && !localAlert(ST({ halted: true }), L0("paused"))   // 沒有 source 的暫停不掛點
     && localAlert(ST({}), L0("readFailing")) && !localAlert(ST({}), L0("readFailing", "paper")) && localAlert(ST({}), L0("loginStopped")) && localAlert(ST({}), L0("mayTrade"))
     && ["on", "onZ", "notStarted", "unknown", "none"].every((x) => !localAlert(ST({ halted: true, source: "reconciler" }), L0(x))) && !localAlert(null, null)
     && !localAlert(ST({ halted: false, source: "reconciler" }), L0("paused")));   // 主機重開停住(paused 但沒有 HALT)不算自動暫停

@@ -3024,22 +3024,16 @@ msgid "tr.ov.evDeadMore"
 msgstr "and {more} more"
 
 msgid "tr.ov.evExUnreach"
-msgstr "{venue} unreachable for {minutes} min"
+msgstr "{venue} account unreadable for {minutes} min"
 
 msgid "tr.ov.evExUnreachNote"
-msgstr "no orders meanwhile; resumes on its own"
-
-msgid "tr.ov.evExUnreachCap"
-msgstr "Capital account unreadable for {hours} h"
-
-msgid "tr.ov.evExUnreachCapNote"
-msgstr "Capital strategies place no orders and no closes meanwhile. Check the Capital connection."
-
-msgid "tr.ov.evExUnreachCapNoteLocal"
-msgstr "Capital strategies place no orders and no closes meanwhile. Check the Capital connection, or restart Blave."
+msgstr "No orders go out meanwhile. Trading resumes once it reads again."
 
 msgid "tr.ov.evExBack"
 msgstr "{venue} reachable again"
+
+msgid "tr.ov.evExBackGated"
+msgstr "{venue} account readable again, trading resumed"
 
 msgid "tr.ov.evExUnreachP1"
 msgstr "{venue} account unreadable for {minutes} min"

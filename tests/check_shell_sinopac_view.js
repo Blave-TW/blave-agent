@@ -134,24 +134,22 @@ ok("用戶看得到的字不出現 Shioaji(元件一律叫永豐元件)", !/shio
 ok("存放句照實寫「不放在 agent 的設定檔」,不寫 agent 讀不到(Wei 11-17)", /不放在 agent 的設定檔/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "zh.po"), "utf8"))
   && !/agent 讀不到|agent can.t read/i.test(src + fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", "zh.po"), "utf8").split("永豐期貨連接框")[1]));
 
-// 事件列:群益、永豐 150 分起換講小時那組字(= api agent_events._tw_unreadable_long);P1 升級改成每一家滿 30 分(trExUnreachP1,check_shell_cloud_events)
+// 事件列:P1 升級每一家滿 30 分(trExUnreachP1);群益、永豐 150 分起也走同一句(設計真畫面複看第 7 條,句子在 check_shell_cloud_events)
 const cut = (s, n) => { const i = s.indexOf("function " + n + "("); let d = 0; for (let k = s.indexOf("{", i); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error(n); };
 const ev = {}; vm.createContext(ev);
 const constLine = (n) => { const m = new RegExp("^const " + n + " = [^\\n]*;", "m").exec(trade); if (!m) throw new Error(n); return m[0]; };
-vm.runInContext([constLine("TR_TW_UNREADABLE_MIN"), constLine("TR_TW_UNREADABLE_VENUES"), constLine("TR_EX_UNREACH_P1_MIN")].join("\n") + "\n" + cut(trade, "trExUnreachLong") + "\n" + cut(trade, "trExUnreachMin") + "\n" + cut(trade, "trExUnreachP1")
-  + "\nthis.f = trExUnreachLong; this.p1 = trExUnreachP1;", ev);
-ok("renderer:永豐、群益 150 分起換小時那組、145 分不換、別家不換", ev.f("exchange_unreachable", { venue: "sinopac", minutes: 150 }) && !ev.f("exchange_unreachable", { venue: "sinopac", minutes: 145 })
-  && ev.f("exchange_unreachable", { venue: "capital", minutes: 270 }) && !ev.f("exchange_unreachable", { venue: "okx", minutes: 999 }) && !ev.f("exchange_unreachable", { venue: "sinopac", minutes: true }));
-ok("renderer:永豐 30 分起 P1(同每一家),25 分那則不升;模擬不升", ev.p1("exchange_unreachable", { venue: "sinopac", minutes: 30 }) && !ev.p1("exchange_unreachable", { venue: "sinopac", minutes: 25 }) && !ev.p1("exchange_unreachable", { venue: "paper", minutes: 300 }));
+vm.runInContext(constLine("TR_EX_UNREACH_P1_MIN") + "\n" + cut(trade, "trExUnreachMin") + "\n" + cut(trade, "trExUnreachP1") + "\nthis.p1 = trExUnreachP1;", ev);
+ok("renderer:永豐 30 分起 P1(同每一家),25 分那則不升;模擬不升;150 分不再分家", ev.p1("exchange_unreachable", { venue: "sinopac", minutes: 30 }) && !ev.p1("exchange_unreachable", { venue: "sinopac", minutes: 25 })
+  && !ev.p1("exchange_unreachable", { venue: "paper", minutes: 300 }) && !/TR_TW_UNREADABLE|trExUnreachLong/.test(trade));
 const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
 ok("主行程 p1UnreachLong 同一個門檻(30)、模擬除外;登入停了那則照舊走永豐／群益那組字", /^const P1_UNREACH_MIN = 30;$/m.test(mainSrc) && /&& ev\.payload\.venue !== "paper" && typeof ev\.payload\.minutes === "number"/.test(mainSrc)
   && /const variant = hang \? "_hang" : held \? "_held" : closeAll \? "_close_all" : stuck \? "_stuck" : sinopac \? "_sinopac" : capital \? "_capital"/.test(mainSrc)
   && /const sinopac = !!e\.payload && e\.payload\.venue === "sinopac" && e\.type === "venue_login_blocked";/.test(mainSrc));
 const apiPy = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "agent_events.py");
 if (!fs.existsSync(apiPy)) console.log("SKIP  api level_for 比對(需要 monorepo 版面:../api/openclaw/agent_events.py)");
-else { const py = fs.readFileSync(apiPy, "utf8"), m = /_TW_UNREADABLE_VENUES = frozenset\(\(([^)]*)\)\)/.exec(py), n = /CAPITAL_UNREADABLE_P1_MIN = (\d+)/.exec(py), u = /^UNREACHABLE_P1_MIN = (\d+)$/m.exec(py);
+else { const py = fs.readFileSync(apiPy, "utf8"), u = /^UNREACHABLE_P1_MIN = (\d+)$/m.exec(py);
   ok("api 的 P1 門檻 = 外殼這份(UNREACHABLE_P1_MIN 30;api 先上)", !!u && u[1] === "30");
-  ok("api 換小時那組的 venue 與門檻 = 外殼這份", !!m && !!n && JSON.stringify([...m[1].matchAll(/"([a-z]+)"/g)].map((x) => x[1]).sort()) === JSON.stringify(["capital", "sinopac"]) && n[1] === "150"); }
+}
 
 // 11-23 實測:重開 app、worker 還沒寫新快照那幾秒,帳戶列寫「串接失敗」＋「sinopac snapshot stale (3182s old) — 永豐 worker down?(get_equity)」
 const libAcct = fs.readFileSync(path.join(__dirname, "..", "lib", "account_sinopac.py"), "utf8");
