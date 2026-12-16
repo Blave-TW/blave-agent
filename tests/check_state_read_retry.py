@@ -82,6 +82,8 @@ EXEMPT_CATEGORIES = {
 }
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
+    ('lib/halt_release.py', '_audit_lines', 'guard.AUDIT_PATH', 'append',
+     "state/audit.jsonl, append-only; read back from the end once per agent call, and a failed read refuses the release"),
     ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
     ('lib/collect.py', '_read_runs', 'p', 'helper', "the open read_retry wraps (_append_run: userdata/<id>/runs.jsonl)"),
     ('lib/collect.py', '_read_regular', 'path', 'failclosed',

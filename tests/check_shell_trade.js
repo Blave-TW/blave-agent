@@ -2915,6 +2915,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const localAlone = flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent);
         ok("設計稽核 0157 S2:雲端事件流與這台電腦現況的 hang_watch 暫停,reconciler_hang_halted 在前 2 分鐘到後 15 分鐘內就不列;超出、或拿不到 P1 照列",
           hh(both) === 0 && hh(late) === 0 && hh(far) === 1 && hh(tooLate) === 1 && hh(alone) === 1 && hh(local) === 0 && hh(localAlone) === 1 && both.some((x) => /tr\.ov\.evHangHalted/.test(x)), J({ both, late, far, tooLate, alone, local, localAlone })); }
+      { // agent 自己按的急停(Wei 12-16):這台電腦從狀態檔畫的那一列跟雲端事件流同字「已暫停下單」;對帳器的照舊「已自動暫停下單」
+        const stRow = (source) => { ctx.TR = { st: { report: { halt: { halted: true, source, at: iso(d0 - 99) }, events: [] } }, list: [], ov: { days: 7, ui: [], uiErr: false } };
+          return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
+        const loc = stRow("agent"), rec = stRow("reconciler"), cl = paintEv([{ ts: d0 - 99, type: "halt", data: { source: "agent", reason: "x" } }], []);
+        const dLoc = stRow("desktop-agent");
+        ok("desktop-agent 急停的狀態檔那列同 agent:tr.ov.evHalt、不是 evHaltAuto", dLoc.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(dLoc[0]) && !/evHaltAuto/.test(dLoc[0]), J(dLoc));
+        ok("agent 急停的事件列:這台電腦(狀態檔)與雲端都是 tr.ov.evHalt、不是 evHaltAuto;對帳器的狀態檔那列仍是 evHaltAuto",
+          loc.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(loc[0]) && !/evHaltAuto/.test(loc[0]) && cl.length === 1 && /tr\.ov\.evHalt(?!Auto)/.test(cl[0])
+          && rec.length === 1 && /tr\.ov\.evHaltAuto/.test(rec[0]), J({ loc, rec, cl })); }
       { // 0.1.46:兩支策略各一列「K 棒沒到位」以前字一模一樣;雲端用 api 的 strategy_label,這台電腦的事件查清單
         const rowsOf = (ui, events, list) => { ctx.TR = { st: { report: { events } }, list, ov: { days: 7, ui, uiErr: false } }; return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((x) => x.className === "ev-row").map((x) => x.textContent); };
         const cloud = rowsOf([{ ts: d0 - 60, type: "bar_stale", data: { strategy: "a_1m", minutes: 7 }, strategy_label: "台指期籌碼" },
@@ -3469,6 +3478,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       runZ: row("local", rep({ config: { amounts: {} } })),
       halt: row("local", rep({ halt: { halted: true, source: "web", at: 1 } })),
       auto: row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 } })),
+      agent: row("local", rep({ halt: { halted: true, source: "agent", at: 1 } })), agentCloud: row("cloud", rep({ halt: { halted: true, source: "agent", at: 1 } }), cloud),
+      dAgentCloud: row("cloud", rep({ halt: { halted: true, source: "desktop-agent", at: 1 } }), cloud),
       unc: row("cloud", rep({ halt: {}, reconciler: { alive: false, heartbeat_at: 9, stopped: { reason: "machine_restart", at: 1, gated: false } } }), cloud),
       offLast: row("local", rep({ reconciler: { alive: false, heartbeat_at: 9 } }), { running: false }),
       offNever: row("local", rep({ reconciler: { alive: false, heartbeat_at: null }, daemon: { reconciler: { running: false, wanted: false } } }), { running: false }),
@@ -3522,6 +3533,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       vm.runInContext('LANG = "zh"', ctx);
       ok("B3 en:Not trading, stops won't run either · Can't read the Binance account, retrying;台灣期貨商寫 President",
         rfE[1] === "Not trading, stops won't run either · Can't read the Binance account, retrying" && upE[1] === "Paused, stops won't run either · The President account was unreadable, now it's back", J([rfE[1], upE[1]])); }
+    ok("§2.3 agent 自己按的急停:頂列與整句開頭是「已暫停下單」(同事件列 tr.ov.evHalt,Wei 12-16),不是「已自動暫停」;兩個視角同字",
+      [T.agent, T.agentCloud, T.dAgentCloud].every((v) => v[0] === Z("tr.ov.evHalt") && v[2] === Z("tr.ov.evHalt") + " · " + v[1] && v[0] !== Z("env.st.autoPaused")), J([T.agent.slice(0, 3), T.agentCloud.slice(0, 3)]));
     ok("§2.2 規則 1:整句帶出口的不拆(異常停止、統一登入停了、下單機起不來、串接失敗停著)——lead 是 null、看得到的 = 整句",
       T.died[3].lead === null && T.died[1] === T.died[2]
       && [row("local", rep(), { alive: true, running: false, lastExit: { code: 1, at: Date.now() }, restarts: 9 }),

@@ -3285,6 +3285,10 @@ msgstr "Not started"
 msgid "env.st.autoPaused"
 msgstr "Auto-paused"
 
+# agent 自己按的急停(HALT source agent):同事件列 tr.ov.evHalt 的字(Wei 12-16)
+msgid "env.st.agentPaused"
+msgstr "Trading paused"
+
 msgid "env.st.sending"
 msgstr "Sending a command"
 

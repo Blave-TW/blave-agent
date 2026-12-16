@@ -235,7 +235,8 @@ def _request(method, path, env, body=None, params=None, retries=3):
                 f"state/HALT is set ({guard.halt_info()}) — entry order for "
                 f"{fields.get('instId')} refused before reaching the exchange. "
                 f"Trading is paused: only cancels go out. Only the user resumes trading "
-                f"(啟動下單 on the 自動下單 page); never clear the halt for them."
+                f"(啟動下單 on the 自動下單 page); never clear the halt for them. "
+                f"The one exception is the user's own program: python3 -m lib.halt_release (AGENTS.md › Kill Switch)."
             )
         guard.audit("order_attempt", **fields)
         placing = _MUTATING_PATHS.get((method, path)) == "place"

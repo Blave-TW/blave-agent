@@ -209,5 +209,12 @@ const LIE = { zh: /只能看|留在電腦上|還不能操作/, en: /can only vie
   else pass("bt.totalFees／bt.tip.totalFees 兩語都是定稿");
 }
 
+// ---- 11. agent 自己按的急停:頁首的詞跟事件列同一句(Wei 12-16),也不跟對帳器那些的「已自動暫停」同字 ----
+{ const one = (lang, k) => (block(lang).match(new RegExp('"' + k.replace(/\./g, "\\.") + '": "([^"]*)"')) || [])[1] || "";
+  const off = ["zh", "en"].filter((l) => !one(l, "env.st.agentPaused") || one(l, "env.st.agentPaused") !== one(l, "tr.ov.evHalt") || one(l, "env.st.agentPaused") === one(l, "env.st.autoPaused"));
+  if (off.length) fail(`env.st.agentPaused 要等於 tr.ov.evHalt、不等於 env.st.autoPaused:[${off}]`);
+  else pass("env.st.agentPaused 兩語都等於事件列的 tr.ov.evHalt");
+}
+
 console.log(bad ? `\n${bad} 紅` : "\nALL PASS");
 process.exit(bad ? 1 : 0);

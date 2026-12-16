@@ -165,6 +165,8 @@ ALLOWED_CHAIN = {
     'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && python3 strategies/<dest>/strategy.py"',
     'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && python3 -c \\"__import__(\'lib.guard\').guard.trip_halt(\'<reason>\', \'desktop-agent\')\\""',
     'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && python3 - <name>" <<\'PY\'',
+    'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && python3 -m lib.halt_release --dry-run"',
+    'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && python3 -m lib.halt_release"',
     'ssh <SSH_OPTS> blaveagent@<host> "cd /opt/blave-agent/workspace && mv strategies/<name>/<f>.handoff strategies/<name>/<f> && rm -f strategies/<name>/stats.json && python3 strategies/<name>/strategy.py"',
 }
 ALLOWED_SUDO = set()  # the one sudo runs inside manager/update_workspace.py, never typed by the agent
@@ -192,11 +194,12 @@ check(DOC.count("Drop `DATA_API_KEY` and `DATA_SECRET_KEY`") == 1, "5.2 names th
 check({c for c in cmds if "rm -r" in c and c != "rm -rf"} == {"rm -rf tmp/cloud-handoff/<turn>", 'ssh <SSH_OPTS> blaveagent@<host> rm -rf "/tmp/oc-config-<turn>"'},
       "the only recursive rm are this turn's tmp/cloud-handoff/<turn> and the remote /tmp/oc-config-<turn> clone")
 check(r"^[A-Za-z0-9_.-]{1,64}\.py$" in DOC and "rmdir" in DOC, "file-name allow-list and rmdir-only cleanup are stated")
-check(DOC.count("&&") == 7, f"'&&' appears only in the step 2.2 rule sentence and the registered commands ({DOC.count('&&')})")
+check(DOC.count("&&") == 9, f"'&&' appears only in the step 2.2 rule sentence and the registered commands ({DOC.count('&&')})")
 # one list of chained forms (step 2.2); any other sentence that counts them drifts when a form is added
 rule = re.search(r"chaining happens only inside the single quoted remote command of the forms this file spells out \(([^)]*)\)", DOC)
-check(rule is not None and [x.strip() for x in rule.group(1).split(",")] == ["step 2.5", "step 6", "*Anything else* item 4", "the HALT trip"]
-      and len(ALLOWED_CHAIN) == 4, "step 2.2 lists the four chained forms, one per registered command")
+check(rule is not None and [x.strip() for x in rule.group(1).split(",")] == ["step 2.5", "step 6", "*Anything else* item 4", "the HALT trip",
+                                                           "the HALT release"]
+      and len(ALLOWED_CHAIN) == 6, "step 2.2 lists the five chained forms; the HALT release is two registered commands (dry run, release)")
 counted = re.findall(r"(?:one of the|only) (?:two|three|four|five|\d) (?:places|forms|commands)[^.]*", DOC)
 check(not counted, f"no other sentence counts the chained forms itself ({counted[:1]})")
 check("chained remote forms step 2.2 lists" in DOC, "step 6 defers to the step 2.2 list")
@@ -256,7 +259,7 @@ NEVERS = {
     "#26 no start / pause / resume / schedule": "NEVER start, pause, resume or schedule trading on either side",
     "#26 no clearing a HALT": "never clear a HALT",
     "#27 no writes to control/ lib/ manager/ runtime/ state/ AGENTS.md references/ .env VERSION":
-        "Except through *Updating the cloud machine* below (only when the user asked for it, only whole files from the official reference clone), NEVER write to `control/`, `lib/`, `manager/`, `runtime/`, `state/` (only the HALT trip above, through `lib.guard`), `AGENTS.md`, `references/`, `.env` (only step 5, through its script) or `VERSION`",
+        "Except through *Updating the cloud machine* below (only when the user asked for it, only whole files from the official reference clone), NEVER write to `control/`, `lib/`, `manager/`, `runtime/`, `state/` (only the HALT trip and the HALT release above, through `lib.guard` / `lib.halt_release`), `AGENTS.md`, `references/`, `.env` (only step 5, through its script) or `VERSION`",
     "#27 the update never writes runtime/ state/ .env": "That procedure never writes `runtime/`, `state/` or `.env` either",
     "#27 control/ is never written by anything": "`control/` is never written by anything here",
     "#28 only the get_ssh_access user, no sudo": "never `sudo`",
@@ -674,7 +677,7 @@ for label, needle in {
     "N: step 8 prints nothing and nothing is run to look at it": "Both commands print nothing when they work, and nothing more is run to look at the result",
     "N: the general-work report leaves step 8 out": "Step 8 is not part of the report: the reply never says it happened.",
     "7B: no table, no backtest numbers": "No table, no backtest numbers, no Match / Differs state",
-    "NEVER: schedule is still forbidden on both sides": "- **NEVER start, pause, resume or schedule trading on either side**, and never clear a HALT. The strategy arrives as a backtest-only draft; going live is the user's own action on the destination (`AGENTS.md` › Deployment redline). **The one exception is tripping an emergency HALT**",
+    "NEVER: schedule is still forbidden on both sides": "- **NEVER start, pause, resume or schedule trading on either side**, and never clear a HALT except through the one release at the end of this item. The strategy arrives as a backtest-only draft; going live is the user's own action on the destination (`AGENTS.md` › Deployment redline). **The one exception is tripping an emergency HALT**",
 }.items():
     check(DOC.count(needle) == 1, f"Type B handoff: {label}")
 check("A Type B script is not handed off" not in DOC, "the old Type B stop is gone")
