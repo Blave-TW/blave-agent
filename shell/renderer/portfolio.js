@@ -917,8 +917,12 @@ function mgPaint() {
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
   const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
-    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trTxfPrice(), trFxView(), mgTableCcys(), mgSzFundCcy(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
-  if (S.sig.opt === sig && box.childElementCount) { mgDrawChart(); return; }
+    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trFxView(), mgTableCcys(), mgSzFundCcy(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
+  /* 台指期報價不進簽名:報價一動只重算部位大小那一塊(表、套用鈕、原因句;mgSzRecalc),不整區重建——
+     整區重建會換掉投入資金的單位下拉,展開中的原生下拉會被收起來(開發版截圖 12-16) */
+  const px = trTxfPrice();
+  if (S.sig.opt === sig && box.childElementCount) { if (G.szPx !== px) { G.szPx = px; mgSzRecalc(); } mgDrawChart(); return; }
+  G.szPx = px;
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
   S.sig.opt = sig; G.chartSig = null; G.sz = null; box.textContent = "";
   const blocked = mgBlocked();
