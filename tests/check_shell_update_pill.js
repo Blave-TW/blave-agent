@@ -10,11 +10,14 @@ const pre = fs.readFileSync(path.join(SHELL, "preload.js"), "utf8");
 const cut = (s, head) => { const i = s.indexOf(head); if (i < 0) throw new Error("找不到 " + head); let d = 0; for (let k = s.indexOf("{", s.indexOf(")", i)); k < s.length; k++) { if (s[k] === "{") d++; else if (s[k] === "}" && --d === 0) return s.slice(i, k + 1); } throw new Error("切不出 " + head); };
 let red = 0; const t = (n, ok, d) => { console.log((ok ? "PASS  " : "FAIL  ") + n + (ok || d === undefined ? "" : "  " + JSON.stringify(d))); if (!ok) red++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// scheduledInstall 樣板每次建的 main.log 資料夾,結束時收掉
+const LOG_DIRS = [];
+process.on("exit", () => { for (const d of LOG_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch (_) { /* 收不掉就留著 */ } } });
 // 有一個 promise 永遠沒回(取消沒接上)時 node 會靜默結束:當成紅
 let finished = false;
 process.on("exit", () => { if (!finished) { console.log("FAIL  測試沒跑完:有一個等待永遠沒回(取消沒接上)"); process.exitCode = 1; } });
 const { parseNotes, fetchNotes } = require("../shell/relnotes.js");
-const { schedPlan, schedBoot } = require("../shell/schedupdate.js");
+const { schedPlan, schedBoot, schedHeld } = require("../shell/schedupdate.js");
 const U = require("../shell/updater.js");
 
 // desktop-v0.1.34 的 Release body(GitHub API 原樣,2026-10-28 取)
@@ -82,6 +85,18 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       reports: { running: false, next_due_at: null }, dirty: false, uiBusy: false };
     const go = (x) => schedPlan({ ...ok, ...x });
     t("§5.2 全部成立 → 重開", go({}).go === true);
+    { const J = JSON.stringify, RO = (long) => ({ reconciler: { alive: true, outage: { since: 1, last: 2, kind: "transient", minutes: 31, long } } });
+      t("D1 schedHeld:自動急停 = source 不是用戶按的(web／user／flatten),同 renderer envAutoHalt——hang_watch、execute、close_symbol 也算;沒 source 不算;讀不到滿 30 分另一格;狀態檔讀不到兩格都 false",
+        J(schedHeld({ halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: true, readFailing: false })
+        && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) })) === J({ autoHalt: true, readFailing: true })
+        && ["hang_watch", "execute", "close_symbol"].every((x) => schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && ["web", "user", "flatten"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && !schedHeld({ halt: { halted: true } }).autoHalt && !schedHeld({ halt: { halted: false, source: "reconciler" } }).autoHalt
+        && J(schedHeld(RO(true))) === J({ autoHalt: false, readFailing: true }) && !schedHeld(RO(false)).readFailing
+        && J(schedHeld({ error: "build failed", halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: false, readFailing: false })
+        && J(schedHeld(null)) === J({ autoHalt: false, readFailing: false }));
+      t("D1 自動急停與讀不到各回自己的 why;背景閒著那條也擋", go({ autoHalt: true }).why === "auto_halt" && go({ readFailing: true }).why === "read_failing"
+        && go({ background: true, autoHalt: true }).why === "auto_halt" && go({ background: true, readFailing: true }).why === "read_failing"); }
     const NO = [
       ["1 phase 不是 ready(blocked／downloading／error／off)", [{ phase: "blocked" }, { phase: "downloading" }, { phase: "error" }, { phase: "off" }]],
       ["2 tradeMaybeLive 為真(含模擬)", [{ trading: true }]],
@@ -92,6 +107,8 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       ["7 統一／群益有部位或讀不到(twLots().held)", [{ twHeld: true }]],
       ["8 有框開著或正在收工(quitAsking／moveAsking／restarting／quitConfirmed／quitting)", [{ asking: true }]],
       ["9 引擎在安裝(engineSetup().busy()／_engineRun)", [{ engineBusy: true }]],
+      ["D1 自動急停(spec desktop-halt-silent)", [{ autoHalt: true }]],
+      ["D1 讀不到券商帳戶滿 30 分、重試中", [{ readFailing: true }]],
       ["10 報告在跑、10 分鐘內到期、或讀不到欄位", [{ reports: { running: true, next_due_at: null } }, { reports: { running: false, next_due_at: new Date(NOW + 5 * 60000).toISOString() } },
         { reports: { running: false, next_due_at: new Date(NOW + 10 * 60000).toISOString() } }, { reports: { running: false, next_due_at: new Date(NOW - 60000).toISOString() } }, { reports: undefined }, { reports: null }, { reports: {} },
         { reports: { running: false } }, { reports: { next_due_at: null } }, { reports: { running: "false", next_due_at: null } }, { reports: { running: false, next_due_at: "soon" } }, { reports: { running: false, next_due_at: 123 } }]],
@@ -124,22 +141,27 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
   // ── scheduledInstall 照做(main.js)──
   { const SCHED = cut(src, "async function scheduledInstall("), PA = cut(src, "async function pageAsk(");
     const rig = (o) => {
-      const log = [], prefs = {};
+      const log = [], prefs = {}, lines = [];   // lines:寫進 main.log 的那一行(spec desktop-halt-silent D2),at = 寫的時候 log 有幾筆
+      // console 照 main.js 那樣經 mainLog.hook:只有真的進 main.log 的才算(打包版 Windows 沒有 stdout)
+      const logDir = fs.mkdtempSync(path.join(require("os").tmpdir(), "sched-mainlog-")); LOG_DIRS.push(logDir);
+      const con = { log() {}, error: (m) => lines.push({ m, at: log.length }) };
+      require(path.join(SHELL, "mainlog")).createMainLog({ dir: logDir }).hook(con);
       const at6 = new Date(2026, 9, 29, 6, 5).getTime();
       const ctx = { _schedRunning: false, draftOk: false, quitAsking: false, moveAsking: false, restarting: null, setRestarting: (v) => { ctx.restarting = v; }, installWatch: () => {}, bgEligible: () => !!o.bg, bgAuto: false, lastTurnAt: 0, quitConfirmed: false, quitting: false, anyTurn() { return !!(this.activeTurn || this.turnStarting); }, anyTurnOrQueued() { return !!(this.activeTurn || this.turnStarting); }, turnQueue: [], liveTurnCount() { return this.activeTurn || this.turnStarting ? 1 : 0; }, activeTurn: null, turnStarting: false, _engineRun: null,
         updater: () => ({ state: () => { log.push("collect"); return { phase: o.phase || "ready", version: "0.1.36" }; }, install: () => { log.push("install"); return o.installRes || { ok: true }; } }),
         _tradeHost: o.noHost ? null : { status: () => ({ running: o.daemonRunning !== false, alive: o.alive !== false, lockRetry: o.lockRetry || null,
-          report: { daemon: { pid: 4242, ...(o.flattening !== undefined ? { flattening: o.flattening } : {}), ...(o.optimizing !== undefined ? { optimizing: o.optimizing } : {}), ...(o.reports === "absent" ? {} : { reports: o.reports === undefined ? { running: false, next_due_at: null } : o.reports }) }, ...(o.manager ? { manager: o.manager } : {}), ...(o.halt ? { halt: o.halt } : {}) } }) },
+          report: { daemon: { pid: 4242, ...(o.flattening !== undefined ? { flattening: o.flattening } : {}), ...(o.optimizing !== undefined ? { optimizing: o.optimizing } : {}), ...(o.reports === "absent" ? {} : { reports: o.reports === undefined ? { running: false, next_due_at: null } : o.reports }) }, ...(o.manager ? { manager: o.manager } : {}), ...(o.halt ? { halt: o.halt } : {}), ...(o.reconciler ? { reconciler: o.reconciler } : {}) } }) },
         STRAT_DIR: () => "/S", path, fs: { readdirSync: (d) => { log.push("collect"); if (d !== "/S") throw new Error("dir"); return [...new Set([...Object.keys(o.perf || {}), ...Object.keys(o.rerun || {})])]; },
           readFileSync: (f) => { const g = f.replace(/\\/g, "/"), m = /^\/S\/([^/]+)\/perf_refresh\.json$/.exec(g), v = /^\/S\/([^/]+)\/versions\/rerun\.json$/.exec(g);
             const doc = m ? (o.perf || {})[m[1]] : v ? (o.rerun || {})[v[1]] : null; if (!doc) throw new Error("ENOENT"); return JSON.stringify(doc); } },
-        updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { held: !!o.twHeld }; },
+        updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: null, failed: o.failed || null }), tradeMaybeLive: () => (o.trading ? { venue: "x" } : null), twLots: () => { log.push("collect"); return { held: !!o.twHeld, ...(o.tw || {}) }; },
         engineSetup: () => ({ busy: () => false }), require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => { log.push("collect"); return o.idle === undefined ? 900 : o.idle; } } } : require(path.join(SHELL, m))),
         pageAsk: async (expr) => { log.push(/trUnsavedAny/.test(expr) ? "ask:draft" : "ask:ui"); if (o.onAsk) o.onAsk(ctx); return /trUnsavedAny/.test(expr) ? (o.dirty === undefined ? false : o.dirty) : o.idleUi === undefined ? true : o.idleUi; },
         tm: () => ({ track: (ev, p) => log.push("track:" + ev + ":" + (p.name || p.stage)) }), engineAbort: async () => { log.push("engineAbort"); if (o.onAbort) o.onAbort(ctx); },
-        uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 } };
+        uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + JSON.stringify(p)); }, Date: { now: () => at6 }, console: con };
       const fn = new Function("ctx", "with (ctx) { " + cut(src, "function updSchedReports(") + "\n" + cut(src, "function updSchedJobs(") + "\n" + SCHED + "\n return scheduledInstall; }")(ctx);
-      return { run: () => fn(o.now || at6), log, prefs, ctx };
+      const fileLines = () => { try { return fs.readFileSync(path.join(logDir, "main.log"), "utf8").split("\n").filter(Boolean); } catch (_) { return []; } };
+      return { run: () => fn(o.now || at6), log, prefs, ctx, lines, fileLines };
     };
     for (const [why, o, code] of [["開關關掉", { on: false }, "off"], ["窗外 05:59", { now: new Date(2026, 9, 29, 5, 59).getTime() }, "window"], ["窗外 06:30", { now: new Date(2026, 9, 29, 6, 30).getTime() }, "window"]]) {
       const r = rig(o), res = await r.run();
@@ -195,6 +217,32 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
       t("問畫面那段時間遠端開始" + why + ":第二次判斷重讀狀態檔,不重開", res.go === false && res.why === code && !r.log.includes("install"), [res, r.log]); }
     { const r = rig({}); r.ctx._schedRunning = true; const res = await r.run();
       t("上一輪還在問畫面:這一輪不疊", res.why === "running" && r.log.length === 0); }
+    // spec desktop-halt-silent D1(Wei 12-15):自動急停、讀不到券商帳戶重試中 → 不自動重開(背景閒著那條也一樣);人按的暫停照舊可以
+    const RO = (long) => ({ alive: true, outage: { since: T - 3600, last: T - 60, venue: "president", kind: "unknown", minutes: long ? 60 : 20, long } });
+    for (const [why, o, code] of [["對帳器自動急停(source reconciler)", { halt: { halted: true, source: "reconciler", at: "2026-12-11T11:53:00+08:00" } }, "auto_halt"],
+      ["portfolio 自動急停", { halt: { halted: true, source: "portfolio" } }, "auto_halt"], ["下單程式卡住三次(hang_watch)", { halt: { halted: true, source: "hang_watch" } }, "auto_halt"], ["…背景閒著那條", { bg: true, halt: { halted: true, source: "reconciler" } }, "auto_halt"],
+      ["讀不到券商帳戶滿 30 分、重試中", { reconciler: RO(true) }, "read_failing"], ["…背景閒著那條", { bg: true, reconciler: RO(true) }, "read_failing"]]) {
+      const r = rig(o), res = await r.run();
+      t("D1 " + why + " → 不重開、不問畫面、不寫 log 行", res.go === false && res.why === code && !r.log.includes("install") && !r.log.some((x) => /^ask:/.test(x)) && !r.lines.length, [res, r.log]); }
+    for (const [why, o] of [["人按的暫停(web)", { halt: { halted: true, source: "web" } }], ["暫停並全部平倉(flatten)", { halt: { halted: true, source: "flatten" } }],
+      ["讀不到但還不滿 30 分", { reconciler: RO(false) }]]) {
+      const r = rig(o), res = await r.run();
+      t("D1 反面:" + why + " → 照常重開", res.go === true && r.log.includes("install"), [res, r.log]); }
+    for (const [why, x, code] of [["自動急停", { halt: { halted: true, source: "reconciler" } }, "auto_halt"], ["讀不到滿 30 分", { reconciler: RO(true) }, "read_failing"]]) {
+      const o = {}; o.onAsk = () => Object.assign(o, x);
+      const r = rig(o), res = await r.run();
+      t("D1 問畫面那段時間變成" + why + ":第二次判斷重讀狀態檔,不重開", res.go === false && res.why === code && !r.log.includes("install"), [res, r.log]); }
+    // spec desktop-halt-silent D2:放行那一刻一行 log(假時鐘 06:05),在 engineAbort／install 之前,帶每一道閘的值與統一、群益的口數 known
+    { const r = rig({ tw: { pres: { lots: 0, known: true }, cap: { lots: 2, known: false } }, idle: 901 }), res = await r.run();
+      const line = r.lines.length ? r.lines[0].m : "";
+      t("D2 放行:寫一行(只一行),排在 engineAbort 與 install 前面、問完畫面之後", res.go === true && r.lines.length === 1 && r.lines[0].at <= r.log.indexOf("engineAbort") && r.lines[0].at > r.log.indexOf("ask:ui"), [r.lines, r.log]);
+      t("D2 那一行:版號、背景、閒置秒數、trading／auto_halt／read_failing／tw_held、統一 0 口確定、群益 2 口不確定、報告、長工作、草稿與畫面",
+        line === "[update] scheduled install go: v=0.1.36 bg=0 idle=901 trading=0 auto_halt=0 read_failing=0 tw_held=0 pres=0/known cap=2/unknown turn=0 asking=0 engine=0 reports=idle jobs= dirty=false ui=false", line);
+      const fl = r.fileLines();
+      t("D2 那一行真的進 main.log(經 mainLog.hook,時間戳開頭、內容同一行)", fl.length === 1 && / \[update\] scheduled install go: v=0\.1\.36 .* pres=0\/known cap=2\/unknown /.test(fl[0]) && fl[0].endsWith(line), fl); }
+    for (const [why, o] of [["自動急停", { halt: { halted: true, source: "reconciler" } }], ["在下單", { trading: true }], ["統一有部位", { twHeld: true }]]) {
+      const r = rig(o); await r.run();
+      t("D2 沒放行(" + why + "):不寫那一行", !r.lines.length, r.lines); }
     // pageAsk:逾時或出錯回 null;沒有我們的頁 = false(沒有草稿、沒有框)
     const paRig = (w) => new Function("ctx", "with (ctx) { " + PA + "\n return pageAsk; }")({ draftMainWin: () => w, setTimeout, Promise });
     const W = (fn) => ({ webContents: { executeJavaScript: fn } });

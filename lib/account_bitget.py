@@ -133,7 +133,7 @@ RATE_LIMITED = "429"
 MODE_PATH = p("state/bitget_account_mode.json")  # cwd = the workspace, as lib/guard's state/
 MODE_TTL_S = 60
 SWITCH_HOLD_S = 120  # the minimum hold; it ends only when the positions read back too
-SWITCH_MAX_S = 1800  # past this a hold stops being TRANSIENT (MODE_STUCK → HALT if it lasts)
+SWITCH_MAX_S = 1800  # past this a hold stops being TRANSIENT (MODE_STUCK: UNKNOWN, rounds fail, no HALT)
 MODE_STUCK = "mode_stuck"
 # the HALT reason of a switch whose legs did not carry over; the desktop picks its sentence by it
 MISMATCH_TAG = "[bitget_account_mode_mismatch]"
@@ -571,8 +571,8 @@ def account_mode(env, refresh=False):
     """'uta' | 'classic' for this key — read off Bitget, cached MODE_TTL_S. Opens the
     switch hold (see get_positions) when the mode is read for the first time, differs
     from the one recorded, follows a transition, or the record is unreadable. An account
-    Bitget reports as mid-upgrade raises MODE_SWITCH (TRANSIENT) — MODE_STUCK (UNKNOWN,
-    the reconciler HALTs if it lasts) after SWITCH_MAX_S."""
+    Bitget reports as mid-upgrade raises MODE_SWITCH (TRANSIENT) — MODE_STUCK (UNKNOWN:
+    the reconciler's rounds fail and its outage clock runs, no HALT) after SWITCH_MAX_S."""
     now = time.time()
     if not refresh and _mode["mode"] and now - _mode["at"] < MODE_TTL_S:
         _require_verified(_mode["mode"])
@@ -1131,11 +1131,11 @@ def get_account_id(env: dict) -> str:
 # 40015 system abnormal. 40085 (a UTA account on a v2 endpoint) is a mode switch, not a
 # key problem: TRANSIENT, the next round reads through v3.
 # MODE_UNSUPPORTED is UNKNOWN, not CREDENTIAL: the reconciler HALTs on the first CREDENTIAL,
-# and a settings read that blinks mid-upgrade must not stop the machine — a lasting one
-# still HALTs after the reconciler's consecutive-failure count, with this message.
+# and a settings read that blinks mid-upgrade must not stop the machine — a lasting one fails
+# every round with this message (no HALT; 30 minutes in, exchange_unreachable, P1 on the platform).
 _TRANSIENT = {"429", "40725", "45001", "40015", UTA_MODE, MODE_SWITCH}
 # COPY_TRADING is CREDENTIAL: on that user's key every account read answered it — it does not pass
-# by itself, so the reconciler HALTs at once (it HALTed after 3 unclassified rounds before).
+# by itself, so the reconciler HALTs at once (an unclassified error never HALTs).
 _CREDENTIAL = {"40006", "40009", "40012", "40014", "40018", "40037", COPY_TRADING}
 _UNKNOWN = TIMESTAMP_CODES | {MODE_UNSUPPORTED, MODE_STUCK, UNVERIFIED}
 

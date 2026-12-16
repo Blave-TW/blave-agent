@@ -713,7 +713,8 @@ function mobileView() {
     getCreds: blaveCreds,
     // 名稱在 strategy.py,不在 runtime 狀態檔:外殼補進快照
     status: () => require("./mobileview").withStrategyNames(_tradeHost ? _tradeHost.status() : null, listStrategies, (m) => console.error("[mobile]", m)),
-    line: (st) => (st ? TT.localLine(st, lastVenue) : null), installId: () => tm().installId(), home: os.homedir(),
+    // readFailing 還不在 api desktop_portfolio.LINE_STATES:原樣送會被整條丟掉、退回報告欄位判成在下單。先送 unknown(讀不到狀態),api 認得之後拿掉這層
+    line: (st) => { const l = st ? TT.localLine(st, lastVenue) : null; return l && l.state === "readFailing" ? { ...l, state: "unknown" } : l; }, installId: () => tm().installId(), home: os.homedir(),
     log: (m) => console.error("[mobile]", m),
   });
   return _mv;
@@ -5276,7 +5277,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   // 行為跟以前一樣——不拿英文退路硬塞進中文的選單列。app 選單(menu*)例外:退路是 MENU_EN。
   // Binance 金鑰重查(tm.key.*):空的 = renderer 還沒交,那一則通知不發(不拿英文退路塞給中文用戶;下一輪 24 小時重查 verdict 還在,畫面上看得到)
   key_ipTitle: "", key_ipBody: "", key_rejTitle: "", key_rejSameIpBody: "", key_rejUnknownBody: "", key_permTitle: "", key_permBody: "",
-  stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
+  stLocal: "", stCloud: "", stOn: "", stPaused: "", stUnknown: "", stMayTrade: "", stLoginStopped: "", stReadFailing: "", stNotStarted: "", moneyPaper: "", moneyReal: "", venueCapital: "", venuePresident: "",
   stLocalOnly: "", noAccount: "", runningZ: "",   // 選單列這台電腦那一行沒在下單也講(0.1.9):「這台電腦：還沒連接交易所」、沒設金額的那一態
   stDayPnl: "", stFills: "", stFill: "",   // 狀態行尾的當日損益與成交(TT.dayTail):字還沒交就不出那一欄
   br_captchaTitle: "", br_captcha: "",   // 內建瀏覽器:搜尋要用戶過驗證(browserNotify);空的 = 還沒交字 = 不發
@@ -5735,9 +5736,10 @@ async function scheduledInstall(now = Date.now()) {
     if (!on) return { go: false, why: "off" };
     let bg = bgEligible();
     if (!S.inWindow(now) && !bg) return { go: false, why: "window" };
-    const st = updater().state(), host = _tradeHost ? _tradeHost.status() : null;
+    const st = updater().state(), host = _tradeHost ? _tradeHost.status() : null, tw = twLots();
     const base = { now, on, background: bg, phase: st.phase, version: st.version, failed: updSchedRec().failed, trading: !!tradeMaybeLive(),
-      turn: anyTurnOrQueued(), idleSec: require("electron").powerMonitor.getSystemIdleTime(), twHeld: twLots().held,
+      ...S.schedHeld(host && host.report),
+      turn: anyTurnOrQueued(), idleSec: require("electron").powerMonitor.getSystemIdleTime(), twHeld: tw.held,
       asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting), engineBusy: !!(engineSetup().busy() || _engineRun),
       reports: updSchedReports(host), ...updSchedJobs(host, now) };
     let d = S.schedPlan({ ...base, dirty: false, uiBusy: false });
@@ -5747,9 +5749,12 @@ async function scheduledInstall(now = Date.now()) {
     // 問畫面那段時間狀態可能變了:全部重判一次再動(報告與長工作也重讀,遠端可能剛按了全部平倉)
     const now2 = Date.now(), host2 = _tradeHost ? _tradeHost.status() : null;
     bg = bgEligible();
-    d = S.schedPlan({ ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), trading: !!tradeMaybeLive(), turn: anyTurnOrQueued(), asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting),
-      phase: updater().state().phase, dirty: dirty === null ? null : dirty, uiBusy: idle === null ? null : !idle });
+    const last = { ...base, now: now2, background: bg, reports: updSchedReports(host2), ...updSchedJobs(host2, now2), ...S.schedHeld(host2 && host2.report),
+      trading: !!tradeMaybeLive(), turn: anyTurnOrQueued(), asking: !!(quitAsking || moveAsking || restarting || quitConfirmed || quitting),
+      phase: updater().state().phase, dirty: dirty === null ? null : dirty, uiBusy: idle === null ? null : !idle };
+    d = S.schedPlan(last);
     if (!d.go) return d;
+    console.error(S.schedGoLine(last, tw));   // 放行那一刻每一道閘的值(spec desktop-halt-silent D2);console.error 才進 main.log(mainLog.hook 只包 error)
     draftOk = true;   // quitAndInstall 關視窗時不再問草稿(上面已確認沒有)
     setRestarting("installing");   // 關窗攔截靠它放行;也擋掉 engineAbort 期間新開的回合
     await engineAbort();
@@ -6216,8 +6221,9 @@ app.on("browser-window-created", (_e, win) => {
       return;
     }
     e.preventDefault(); win.hide(); draftOk = false; draftNote = false; bgHidden = true;   // 只收起來、沒結束:這一次「要離開」不算數
-    // 「背景照常下單」那則只在真的在下單時講(字寫的是下單)
-    if (trading && !hiddenSaid && tmLabels.hidden && Notification.isSupported()) { hiddenSaid = true; notifWatch(new Notification({ title: tmLabels.running, body: tmLabels.hidden }), "hidden").show(); }
+    // 「背景照常下單」那則只在真的在下單時講(字寫的是下單);讀不到券商帳戶滿 30 分、重試中不講(沒在下單)。攔截照舊看 trading,不動
+    const st0 = _tradeHost ? _tradeHost.status() : null, readFail = !!(st0 && st0.report && !st0.report.error && TT.readFailing(st0.report));
+    if (trading && !hiddenSaid && !readFail && tmLabels.hidden && Notification.isSupported()) { hiddenSaid = true; notifWatch(new Notification({ title: tmLabels.running, body: tmLabels.hidden }), "hidden").show(); }
     // 「允許手機對話」開著:關視窗 = 收進背景。第一次收起時講一次(存 ui-prefs,不每次講)
     else if (phone && !trading && tmLabels.phoneHidden && Notification.isSupported() && !phoneHiddenSaid()) { phoneHiddenSaidSet(); notifWatch(new Notification({ title: tmLabels.phoneHiddenTitle, body: tmLabels.phoneHidden }), "phone hidden").show(); }
   });

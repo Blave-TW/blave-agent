@@ -4,7 +4,7 @@ What it protects (uid 8232, 2026-09-09): OKX answered 50001 / 50013 for ~15 min,
 the old wrapper halted after ANY three failed position reads, and HALT only
 clears by hand — entries were blocked for four days. Transient errors now skip
 the round instead; key rejections still halt at once; anything unrecognised
-keeps the three-strikes halt. The old rule also guarded a real danger — an
+fails the round and never halts (Wei 12-15) — both run the 30-minute outage clock. The old rule also guarded a real danger — an
 empty read after a key swap re-buys the whole target — which the account guard
 now covers explicitly.
 
@@ -235,11 +235,11 @@ outs = [rnd(t, busy) for t in range(60, 2400, 300)]  # 60 … 2160
 check(all(o == "skip" for o in outs), "every transient round is skipped (no orders)")
 check(rec._consecutive_failures == 0 and not guard.halted(), "transient never counts or halts")
 ups = [p for t, p in emitted if t == "exchange_unreachable"]
-check(len(ups) == 1 and ups[0] == {"venue": "okx", "minutes": 30, "code": "50001"},
+check(len(ups) == 1 and ups[0] == {"venue": "okx", "minutes": 30, "code": "50001", "kind": "transient"},
       f"exchange_unreachable exactly once at 30 min: {ups}")
 check(rnd(2400) == "ok", "first good read after the outage passes the guard")
 downs = [p for t, p in emitted if t == "exchange_recovered"]
-check(downs == [{"venue": "okx", "minutes": 39}], f"exchange_recovered after the event: {downs}")
+check(downs == [{"gated": True, "venue": "okx", "minutes": 39}], f"exchange_recovered after the event: {downs}")
 del emitted[:]
 rnd(2700, busy)
 rnd(2760)
@@ -255,20 +255,156 @@ check(guard.halted() and "50111" in guard.halt_info()["reason"]
 check(len(sent) == 1 and "rejected the API key / permission (okx 50111)" in sent[0],
       "one Telegram, naming the key rejection and its code")
 
-# 3.3 unknown: three strikes; transient in between neither counts nor resets
+# 3.3 unknown: never HALTs (Wei 12-15, spec desktop-halt-silent §4-1). The round fails, the reads go on,
+# the outage clock runs for unknown and transient alike, the next good read passes the account guard first
 reset()
 rnd(0)
 weird = RuntimeError("something new")
-rnd(60, weird)
+out = rnd(60, weird)
+check(out is weird and rec._guard_due, "an unknown read error fails the round (nothing trades) and re-arms the guard")
 rnd(360, busy)
 rnd(660, weird)
 check(rec._consecutive_failures == 2 and not guard.halted(),
       "unknown, transient, unknown → counter 2, not halted")
-rnd(960, weird)
-check(guard.halted(), "third unknown halts")
-check("could not classify (last: okx RuntimeError: something new)" in guard.halt_info()["reason"]
-      and sent and "could not classify" in sent[-1] and "unreachable" not in sent[-1],
-      "unknown halt names the unclassified error, never 'unreachable'")
+outs = [rnd(t, weird) for t in range(960, 1860, 300)]  # 960 … 1560: up to 25 min into the outage
+check(all(o is weird for o in outs) and not guard.halted() and rec._consecutive_failures == 5,
+      "third, fourth, fifth unknown: still no HALT")
+check(not [p for t, p in emitted if t == "exchange_unreachable"] and not sent,
+      "under 30 min: no exchange_unreachable, no Telegram")
+check(rec._outage["since"] == 60 and rec._outage["kind"] == "unknown",
+      "one outage clock from the first failure, its kind the latest failure's")
+rnd(60 + 1799, weird)
+check(not [p for t, p in emitted if t == "exchange_unreachable"], "29:59 into the outage: nothing yet")
+rnd(60 + 1800, weird)
+ups = [p for t, p in emitted if t == "exchange_unreachable"]
+check(ups == [{"venue": "okx", "minutes": 30, "code": None, "kind": "unknown"}] and not guard.halted(),
+      f"30 min of unknown read errors: exchange_unreachable once, still no HALT: {ups}")
+saved = json.load(open(rec.OUTAGE_PATH))
+check(saved["since"] == 60 and saved["kind"] == "unknown" and saved["announced"] is True,
+      f"the outage (since, kind, announced) is on disk for the report and a restart: {saved}")
+rec._outage.update(rec._load_outage(now=60 + 1900))
+check(rec._outage["since"] == 60 and rec._outage["kind"] == "unknown" and rec._outage["announced"],
+      "a restarted reconciler keeps the outage's start and kind")
+S["acct"] = "B"
+check(rnd(60 + 2100) == "skip" and guard.halted() and "another okx account" in guard.halt_info()["reason"],
+      "the first good read after it still goes through the account guard (here: another account → HALT)")
+check(not os.path.exists(rec.OUTAGE_PATH) and rec._outage["since"] is None and rec._consecutive_failures == 0,
+      "a good read ends the outage: file gone, counter 0")
+check(not [p for t, p in emitted if t == "exchange_recovered"],
+      "…the guard tripped: no exchange_recovered — the HALT is the notice, never 'trading resumed' first (Wei 12-15)")
+S["acct"] = "A"
+
+# 3.3c the same outage, the guard passes: exchange_recovered once, only after the guard
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30], "announced at 30 min")
+_order = []
+_real_decide = rec.account_guard_decide
+rec.account_guard_decide = lambda *a, **k: (_order.append("guard"), _real_decide(*a, **k))[1]
+_real_emit = rec.events.emit
+rec.events.emit = lambda t, **p: (_order.append(t), emitted.append((t, p)))
+check(rnd(60 + 2100) == "ok" and not guard.halted(), "read back, same account: the round goes on")
+rec.account_guard_decide, rec.events.emit = _real_decide, _real_emit
+check([p for t, p in emitted if t == "exchange_recovered"] == [{"gated": True, "venue": "okx", "minutes": 35}]
+      and _order == ["guard", "exchange_recovered"],
+      f"…exchange_recovered once, after the account guard passed: {_order}")
+check(rnd(60 + 2400) == "ok" and len([1 for t, p in emitted if t == "exchange_recovered"]) == 1,
+      "…and not again on the next good read")
+# R4: the user paused after the outage notice, then the account reads again: no 'trading resumed' —
+# nothing trades under the pause (the same rule as exchange_unreachable under a HALT)
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+guard.trip_halt("user request", "web")
+check(rnd(60 + 2100) == "ok" and guard.halted(), "paused by the user, then read back: the round reads, HALT stands")
+check(not [p for t, p in emitted if t == "exchange_recovered"] and rec._recovered_pending is None,
+      "…no exchange_recovered under the user's HALT, and it is dropped, not sent later")
+ext_clear()
+rnd(60 + 2400)
+check(not [p for t, p in emitted if t == "exchange_recovered"], "…not after the user resumes either")
+# S7: the guard trips while someone else's HALT stands (_halt keeps that HALT, returns False): no recovered
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+guard.trip_halt("user request", "web")
+S["acct"] = "B"
+ENV["OKX_API_KEY"] = "key-S7"
+check(rnd(60 + 2100) == "skip" and guard.halt_info()["source"] == "web",
+      "another account read back under the user's HALT: the guard holds, the user's HALT keeps its source")
+check(not [p for t, p in emitted if t == "exchange_recovered"] and rec._recovered_pending is None,
+      "…no exchange_recovered")
+S["acct"] = "A"
+ENV["OKX_API_KEY"] = "key-A"
+guard.clear_halt("test")
+# 永豐 worker 宣告過的斷線(Wei 12-16):這裡的輪是 waiting 跳過、沒有自己的斷線;worker 讀到後留一張單,
+# 對帳器下一次讀成功、帳戶守門通過才發 gated 的 exchange_recovered,一段只發一次;HALT 掛著丟掉,守門不過不發
+if rec._SINOPAC_ID:
+    _real_rid = rec._read_account_id
+    rec._read_account_id = lambda venue, env: (None, None, False)
+
+    def _note(minutes=55):
+        with open(rec.SINOPAC_RECOVERED_PATH, "w") as f:
+            json.dump({"venue": "sinopac", "minutes": minutes, "at": 1}, f)
+
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    rec._guard_due = False
+    _note()
+    _order = []
+    _real_decide = rec.account_guard_decide
+    rec.account_guard_decide = lambda *a, **k: (_order.append("guard"), _real_decide(*a, **k))[1]
+    _real_emit = rec.events.emit
+    rec.events.emit = lambda t, **p: (_order.append(t), emitted.append((t, p)))
+    check(rnd(600) == "ok", "永豐: the first good read after the worker's announced outage goes on")
+    rec.account_guard_decide, rec.events.emit = _real_decide, _real_emit
+    check([p for t, p in emitted if t == "exchange_recovered"] == [{"gated": True, "venue": rec._SINOPAC_ID, "minutes": 55}]
+          and _order == ["guard", "exchange_recovered"] and not os.path.exists(rec.SINOPAC_RECOVERED_PATH),
+          f"…exchange_recovered (gated, the worker's minutes) after the account guard, the note used up: {_order}")
+    rnd(900)
+    check(len([1 for t, p in emitted if t == "exchange_recovered"]) == 1, "…once: the next good read sends none")
+    # under a HALT: dropped, and the note is gone (not sent after the resume either)
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    _note()
+    guard.trip_halt("user request", "web")
+    rnd(600)
+    ext_clear()
+    rnd(900)
+    check(not [p for t, p in emitted if t == "exchange_recovered"] and not os.path.exists(rec.SINOPAC_RECOVERED_PATH),
+          "永豐 under the user's HALT: no exchange_recovered, not after the resume either")
+    # the guard trips (another account): no exchange_recovered, only the HALT
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    _note()
+    _real_check = rec.account_guard_decide
+    rec.account_guard_decide = lambda st, *a, **k: (dict(st, pending={"venue": rec._SINOPAC_ID, "reason": "x"}), "x", True)
+    check(rnd(600) == "skip" and guard.halted(), "永豐: the guard trips on the read back")
+    rec.account_guard_decide = _real_check
+    check(not [p for t, p in emitted if t == "exchange_recovered"], "…no exchange_recovered, the HALT is the notice")
+    # another venue's process leaves the note for the 永豐 one
+    reset()
+    rnd(0)
+    _note()
+    rnd(600)
+    check(os.path.exists(rec.SINOPAC_RECOVERED_PATH) and not [p for t, p in emitted if t == "exchange_recovered"],
+          "a non-永豐 reconciler leaves the note alone")
+    os.remove(rec.SINOPAC_RECOVERED_PATH)
+    rec._read_account_id = _real_rid
+    guard.clear_halt("test")
+    reset()
+# a read that fails again before the guard passes drops it (a new outage, nothing resumed)
+reset()
+rnd(0)
+for t in range(60, 60 + 1860, 300):
+    rnd(t, weird)
+rec._on_read_success(60 + 2000)
+rnd(60 + 2010, weird)
+check(rec._recovered_pending is None and not [p for t, p in emitted if t == "exchange_recovered"],
+      "a failure right after the good read and before the guard: no exchange_recovered")
 
 # 3.3b in-memory HALT release — the path uid 8232 takes once the fix ships. The
 # web resume runs clear_halt in the command listener, so only the FILE goes;
@@ -573,18 +709,21 @@ check(rnd(120) == "skip" and guard.halt_info()["source"] == "reconciler"
       and "another okx account" in guard.halt_info()["reason"],
       "the reconciler's own HALT is re-tripped with the account reason")
 
-# 3.10 only a transient error is an outage; no "resumes by itself" while halted
+# 3.10 a transient or an unknown error is an outage, a credential error is not; no "resumes by itself"
+# while halted (Wei 12-15: unknown joined the outage clock when it stopped halting)
 reset()
 rnd(0)
-rnd(60, weird)
-check(rec._outage["since"] is None, "unknown error does not start the outage clock")
-rnd(120, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
+rnd(60, order_okx.OKXError("50111", "Invalid OK-ACCESS-KEY", "p"))
 check(rec._outage["since"] is None and not os.path.exists(rec.OUTAGE_PATH),
-      "credential error does not start it either")
+      "credential error does not start the outage clock")
+rnd(120, weird)
+check(rec._outage["since"] == 120 and rec._outage["kind"] == "unknown",
+      "unknown error starts it (it no longer halts, so it is what the page reports)")
 for t in range(180, 2400, 300):
     rnd(t, busy)
-check(rec._outage["since"] == 180 and not [e for e in emitted if e[0] == "exchange_unreachable"],
-      "transient outage under a HALT: clock runs, no exchange_unreachable")
+check(rec._outage["since"] == 120 and rec._outage["kind"] == "transient"
+      and not [e for e in emitted if e[0] == "exchange_unreachable"],
+      "outage under a HALT: clock runs on, kind follows the latest failure, no exchange_unreachable")
 
 # 3.11 restart mid-outage: the clock and the announcement survive
 reset()
@@ -600,11 +739,11 @@ rec._outage = rec._load_outage(now=1900)  # restart again, after the event
 check(rec._outage["announced"], "the announcement is persisted")
 rnd(2160, busy)
 ups = [p for t, p in emitted if t == "exchange_unreachable"]
-check(ups == [{"venue": "okx", "minutes": 30, "code": "50001"}],
+check(ups == [{"venue": "okx", "minutes": 30, "code": "50001", "kind": "transient"}],
       f"exchange_unreachable once across restarts: {ups}")
 rnd(2400)
 downs = [p for t, p in emitted if t == "exchange_recovered"]
-check(downs == [{"venue": "okx", "minutes": 39}] and not os.path.exists(rec.OUTAGE_PATH),
+check(downs == [{"gated": True, "venue": "okx", "minutes": 39}] and not os.path.exists(rec.OUTAGE_PATH),
       f"exchange_recovered after a restart, state file removed: {downs}")
 reset()
 rnd(0)

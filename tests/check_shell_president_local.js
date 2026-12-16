@@ -182,7 +182,30 @@ let red = 0; const ok = (n, c, got) => { console.log((c ? "PASS  " : "FAIL  ") +
       J(P.twHeld(never, "capital", {})) === J({ lots: 0, known: true })
       && J(P.twHeld(never, "capital", { bound: true, lots: 2 })) === J({ lots: 2, known: false })
       && J(P.twHeld(rep({ ok: false, positions: null, ever_ok: true }), "capital", {})) === J({ lots: 0, known: false })
-      && J(P.twHeld(rep({ ok: false, positions: null }), "capital", {})) === J({ lots: 0, known: false })); }
+      && J(P.twHeld(rep({ ok: false, positions: null }), "capital", {})) === J({ lots: 0, known: false }));
+    // spec desktop-halt-silent D3／D4(12-15 06:00 那道 tw_held 沒擋):空讀、.env 讀不到、讀取器那份舊了,都當讀不到
+    const NOW = Date.UTC(2026, 11, 14, 22, 0), sec = NOW / 1000;
+    const pr = (acc, extra = {}, readAt = sec - 30) => ({ venues: { president: B }, account: { read_at: readAt, venues: { president: acc } }, ...extra });
+    const m3 = { bound: true, lots: 1 };
+    ok("D3 統一回查無資料、對帳器的帳本有部位(positions_untrusted)→ 沿用最後的口數、不確定;記憶不被這份空讀洗成 0",
+      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true, positions_untrusted: true }), "president", m3, NOW)) === J({ lots: 1, known: false }) && m3.lots === 1);
+    const m5 = { bound: true, lots: 2 };
+    ok("D3 策略平倉後(上一次讀到 2 口、帳本已歸零)券商回查無資料 → 0 口確定、記憶跟著歸零,不會卡著擋更新與睡眠",
+      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true }), "president", m5, NOW)) === J({ lots: 0, known: true }) && m5.lots === 0);
+    ok("D3 反面:查無資料但帳本沒部位(真的空手)→ 0 口確定,不會每天擋更新、擋睡眠、每次結束都跳框",
+      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: true }), "president", { bound: true, lots: 0 }, NOW)) === J({ lots: 0, known: true }));
+    const m4 = { bound: true, lots: 2 };
+    ok("D4 .env 在、這一輪讀不到(venues_unread,venues 是空的)→ 沿用、不確定,不清「看過綁著」;之後讀到照常",
+      J(P.twHeld({ venues: {}, venues_unread: true, account: null }, "president", m4, NOW)) === J({ lots: 2, known: false }) && m4.bound === true
+      && J(P.twHeld(pr({ ok: true, positions: { TXF: { size: 1 } } }), "president", m4, NOW)) === J({ lots: 1, known: true }));
+    ok("D4 反面:沒有 .env(venues 空、沒有 venues_unread)= 真的沒綁 → 0 口確定、清記憶;沒看過綁著時 .env 讀不到也是 0 確定",
+      J(P.twHeld({ venues: {}, account: null }, "president", m4, NOW)) === J({ lots: 0, known: true }) && m4.bound === false
+      && J(P.twHeld({ venues: {}, venues_unread: true, account: null }, "president", {}, NOW)) === J({ lots: 0, known: true }));
+    ok("D4 帳戶讀取器那份超過 " + P.TW_READ_STALE_S + " 秒沒更新 → 舊的 ok:true 不算讀到;剛好 " + P.TW_READ_STALE_S + " 秒還算",
+      J(P.twHeld(pr({ ok: true, positions: {} }, {}, sec - P.TW_READ_STALE_S - 1), "president", { bound: true, lots: 3 }, NOW)) === J({ lots: 3, known: false })
+      && J(P.twHeld(pr({ ok: true, positions: {} }, {}, sec - P.TW_READ_STALE_S), "president", { bound: true, lots: 3 }, NOW)) === J({ lots: 0, known: true }));
+    ok("06:00 統一在帳務維護(worker 沿用收盤前那份、ok:true、讀取器照常每分鐘一輪)、空手 → 0 口確定,排程照常放行",
+      J(P.twHeld(pr({ ok: true, positions: {}, positions_no_data: false }), "president", {}, Date.UTC(2026, 11, 14, 22, 0))) === J({ lots: 0, known: true })); }
   reply = { ok: false, error: "UNKNOWN_RESULT" };
   await pres.step("host", { url: "test167.pfctrade.com" });
   ok("8 測試主機:信上的網址原樣交給 daemon(它判是不是那兩台),記住在測試環境", sent[sent.length - 1].args.url === "test167.pfctrade.com" && Object.keys(sent[sent.length - 1].args).sort().join() === "expect,op,url" && pres._load().live === false);

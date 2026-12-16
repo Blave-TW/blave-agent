@@ -80,13 +80,11 @@ MIN_ORDER_TTL_S = 60  # how long a symbol's venue minimum stays cached: the LOT
                       # is not (it is the lot valued at mark). Shorter than the
                       # heartbeat on purpose — this dedupes the lookups WITHIN
                       # a round, it is not a cross-round cache
-DISCONNECT_HALT_AFTER = 3  # 連續 N 次「認不得」的讀持倉失敗 → 自動 HALT
-                           # (暫時性錯誤不計、金鑰被拒立刻 HALT,見 _on_read_failure)
-UNREACHABLE_EVENT_AFTER_S = 1800  # 暫時性錯誤連續這麼久 → exchange_unreachable 事件
-# 群益的 TRANSIENT 含 worker 自訂的 timeout(查詢等不到回覆,重啟不一定修得好),一直讀不到也不 HALT:
-# 從第一則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間(Wei 11-09)
+UNREACHABLE_EVENT_AFTER_S = 1800  # 讀持倉連續失敗(暫時性或認不得)這麼久 → exchange_unreachable 事件;
+                                  # 狀態檔 reconciler.outage.long 同一個門檻(畫面不再講執行中)
+# 一直讀不到也不 HALT:從 30 分鐘那則起每 2 小時再發一次 exchange_unreachable,minutes 帶累計時間,每一家都一樣
+# (群益 Wei 11-09;所有交易所 Wei 12-15,平台從 30 分鐘那則起就是 P1)
 UNREACHABLE_REPEAT_S = 7200
-UNREACHABLE_REPEAT_VENUES = frozenset({venue_traits.CAPITAL})
 ACCOUNT_GUARD_PATH = p('state/venue_account.json')  # 帳戶守門:交易所帳號 id + 待確認
 ACCOUNT_ID_READ_PATH = p('state/account_id_read.json')  # 最近一次帳號 id 讀取的結果,給平台看
 OUTAGE_PATH = p('state/reconciler_outage.json')
@@ -368,9 +366,8 @@ _CAPITAL_OPTION_RE = re.compile(r"^TX[O1245UVXYZ]\d{3,6}[A-X]\d$")
 class CapitalCacheLagError(Exception):
     """state/capital_account.json has not yet been refreshed since this
     machine's last capital order — a Read-Your-Writes guard, NOT a
-    connectivity failure. Must not count toward DISCONNECT_HALT_AFTER (see
-    _get_positions_guarded) or be treated as a "state consumed" round in the
-    main loop (see __main__)."""
+    connectivity failure. Must not open an outage (see _on_read_failure) or be
+    treated as a "state consumed" round in the main loop (see __main__)."""
 
 
 def _capital_check_snapshot_caught_up(query_started_at):
@@ -2781,12 +2778,15 @@ def place_order(symbol, signed_diff, asset_spec=None, reduce_only=False,
 # 基礎設施,交易所無關——實作 get_positions() 時不用碰它。
 #
 # 失敗分三類(lib/venue_errors,各 lib/account_<venue>.classify 帶自己的碼表):
-# TRANSIENT 跳過本輪、計數器不動、不 HALT(uid 8232 2026-09-09:OKX 50001/50013
-# 十五分鐘就被舊的「任何失敗連三次」HALT,擋了四天進場);CREDENTIAL 立刻 HALT;
-# UNKNOWN 照舊連續 DISCONNECT_HALT_AFTER 次才 HALT。HALT 只掛不解,只有用戶能 resume。
+# TRANSIENT 跳過本輪、不 HALT(uid 8232 2026-09-09:OKX 50001/50013 十五分鐘就被舊的
+# 「任何失敗連三次」HALT,擋了四天進場);CREDENTIAL 立刻 HALT;UNKNOWN 這一輪失敗、
+# 一直重讀、不 HALT(Wei 12-15:統一一段 503 被連三次 HALT,停了四天沒人發現)。
+# TRANSIENT 與 UNKNOWN 共用斷線計時(_outage):滿 UNREACHABLE_EVENT_AFTER_S 發
+# exchange_unreachable,狀態檔 reconciler.outage 讓畫面改講「讀不到、重試中、沒在下單」。
+# HALT 只掛不解,只有用戶能 resume。
 #
 # 舊的「任何失敗都算」同時擋掉一個真危險:讀到空持倉(金鑰換到另一個帳戶/空帳戶),
-# reconcile 會把整份 target 重新買一次。暫時性錯誤不再 HALT 之後,這個危險改由帳戶
+# reconcile 會把整份 target 重新買一次。讀取失敗不再 HALT 之後(金鑰被拒除外),這個危險改由帳戶
 # 守門明確擋:在「啟動、斷線後第一次讀成功、金鑰指紋變了」這三個時點,讀數通過
 # 守門之前本輪不下任何單。
 _consecutive_failures = 0
@@ -2880,6 +2880,8 @@ def _halt(reason, message, retrip=False, notify=True):
         # a close-all pressed on this pause (runtime command_listener._close_all) keeps its press id:
         # the page pairs it with last_flatten.close_id
         keep = {k: info[k] for k in ('close_id', 'already_halted') if k in info}
+    global _recovered_pending
+    _recovered_pending = None  # this HALT is the notice: no 'trading resumed' for the outage before it
     guard.trip_halt(reason, 'reconciler', **keep)  # raises if the file did not land
     _halt_file_seen = True
     if notify:
@@ -2906,13 +2908,15 @@ def _sync_halt_flag(halt_mtime):
 
 
 def _blank_outage():
-    return {"since": None, "venue": None, "announced": False, "last": None, "announced_at": None}
+    # kind: the class of the latest failure in the streak (venue_errors TRANSIENT / UNKNOWN)
+    return {"since": None, "venue": None, "announced": False, "last": None, "announced_at": None,
+            "kind": None}
 
 
 def _load_outage(now=None):
     """The outage a restarted process inherits: its start and whether
     exchange_unreachable last went out — so a watchdog restart mid-outage
-    neither re-emits it early (群益's 2-hour repeat keeps its clock) nor loses
+    neither re-emits it early (the 2-hour repeat keeps its clock) nor loses
     the exchange_recovered that should follow.
     A save whose last failure is older than OUTAGE_STALE_S is dropped: the
     daemon was down, and the link state since then is unknown."""
@@ -2931,8 +2935,12 @@ def _load_outage(now=None):
     except (KeyError, TypeError, ValueError):
         # a save from before the field: its one event went out at the 30-minute mark
         at = since + UNREACHABLE_EVENT_AFTER_S
+    kind = doc.get('kind')
     return {"since": since, "venue": doc.get('venue'), "announced": announced, "last": last,
-            "announced_at": at if announced else None}
+            "announced_at": at if announced else None,
+            # a save from before the field: only a transient failure opened an outage then
+            "kind": kind if kind in (venue_errors.TRANSIENT, venue_errors.UNKNOWN)
+            else venue_errors.TRANSIENT}
 
 
 _outage = _load_outage()
@@ -2971,29 +2979,12 @@ def _on_read_failure(venue, exc, kind, now):
         logging.info(f"[reconciler/{venue or '?'}] {exc}")
         return
     _guard_due = True  # the next good read is checked before anything trades on it
+    global _recovered_pending
+    _recovered_pending = None  # read again failed before the guard passed: no 'resumed'
     code = getattr(exc, 'code', None)
     if code is None:
         code = venue_errors.http_status(exc)
     what = f"{venue or '?'} {type(exc).__name__} code={code}"
-    if kind == venue_errors.TRANSIENT:
-        # only a transient error is an "outage": that clock is what
-        # exchange_unreachable ("will pick up by itself") reports on
-        if _outage['since'] is None:
-            _outage.update(since=now, venue=venue)
-        _outage['last'] = now
-        minutes = int((now - _outage['since']) // 60)
-        logging.warning(f"get_positions transient failure ({what}, {minutes} min into "
-                        f"the outage) — round skipped: {exc}")
-        # not while halted: that event tells the user trading resumes by itself
-        due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
-            _outage['announced'] and venue_of(venue) in UNREACHABLE_REPEAT_VENUES
-            and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
-        if due and not guard.halted():
-            _outage.update(announced=True, venue=venue, announced_at=now)
-            events.emit("exchange_unreachable", venue=venue, minutes=minutes,
-                        code=None if code is None else str(code))
-        _save_outage()
-        return
     if kind == venue_errors.CREDENTIAL:
         logging.error(f"get_positions: the venue rejected the API key ({what}): {exc}")
         if _BITGET_COPY_KEY in str(exc):
@@ -3008,26 +2999,95 @@ def _on_read_failure(venue, exc, kind, now):
               f"🚨 HALT engaged: the exchange rejected the API key / permission "
               f"({venue} {code}) — fix or rebind the key, then resume")
         return
-    _consecutive_failures += 1
-    # every unclassified error is logged with venue + class + code: this line is
-    # where a venue's TRANSIENT/CREDENTIAL table grows from
-    logging.error(f"get_positions failed ({_consecutive_failures}/{DISCONNECT_HALT_AFTER}), "
-                  f"unclassified {what}: {exc}")
-    if _consecutive_failures >= DISCONNECT_HALT_AFTER:
-        last = f"{venue or '?'} {code if code is not None else type(exc).__name__}: {exc}"[:120]
-        _halt(f"{_consecutive_failures} consecutive position-read errors the bot could "
-              f"not classify (last: {last})",
-              f"🚨 HALT engaged: {_consecutive_failures} consecutive position-read errors "
-              f"the bot could not classify (last: {last}) — check the error, then resume")
+    # TRANSIENT and UNKNOWN: nothing trades this round, the reads go on, the next good read
+    # resumes behind the account guard (_guard_due above). One outage clock for both: that
+    # clock is what exchange_unreachable and the report's reconciler.outage are about
+    if _outage['since'] is None:
+        _outage.update(since=now, venue=venue)
+    _outage.update(last=now, kind=kind if kind == venue_errors.TRANSIENT else venue_errors.UNKNOWN)
+    minutes = int((now - _outage['since']) // 60)
+    if kind == venue_errors.TRANSIENT:
+        logging.warning(f"get_positions transient failure ({what}, {minutes} min into "
+                        f"the outage) — round skipped: {exc}")
+    else:
+        _consecutive_failures += 1
+        # every unclassified error is logged with venue + class + code: this line is
+        # where a venue's TRANSIENT/CREDENTIAL table grows from
+        logging.error(f"get_positions failed ({_consecutive_failures} unclassified since the last good "
+                      f"read, {minutes} min into the outage), unclassified {what}: {exc}")
+    # not while halted: that event tells the user trading resumes by itself
+    due = (not _outage['announced'] and now - _outage['since'] >= UNREACHABLE_EVENT_AFTER_S) or (
+        _outage['announced'] and now - (_outage.get('announced_at') or 0) >= UNREACHABLE_REPEAT_S)
+    if due and not guard.halted():
+        _outage.update(announced=True, venue=venue, announced_at=now)
+        # kind: the latest failure's class, so the platform can word it without another machine change
+        events.emit("exchange_unreachable", venue=venue, minutes=minutes,
+                    code=None if code is None else str(code), kind=_outage['kind'])
+    _save_outage()
+
+
+ERROR_NOTIFY_MAX_CHARS = 160  # the hourly notice's error text: a venue can answer with a whole HTML page
+
+
+def _short_error(e):
+    """The hourly Telegram's 原因: one line, at most ERROR_NOTIFY_MAX_CHARS (the log keeps it whole)."""
+    s = " ".join(str(e).split())
+    return s if len(s) <= ERROR_NOTIFY_MAX_CHARS else s[:ERROR_NOTIFY_MAX_CHARS - 1] + "…"
+
+
+_recovered_pending = None  # exchange_recovered held until the account guard passes (_recovered_send)
 
 
 def _on_read_success(now):
-    global _consecutive_failures
+    """A good read ends the outage. An announced one is answered with exchange_recovered only once the
+    account guard has passed this read (the desktop's N4 and the platform's, same rule: Wei 12-15) — a
+    guard that trips sends its HALT instead, never 'trading resumed' first."""
+    global _consecutive_failures, _recovered_pending
     if _outage['announced']:
-        events.emit("exchange_recovered", venue=_outage['venue'],
-                    minutes=int((now - _outage['since']) // 60))
+        _recovered_pending = {"venue": _outage['venue'], "minutes": int((now - _outage['since']) // 60)}
     _consecutive_failures = 0
     _reset_outage()
+
+
+SINOPAC_RECOVERED_PATH = 'state/sinopac_recovered.json'  # = lib/sinopac_worker.RECOVERED_PATH (one per machine)
+
+
+def _sinopac_recovered_waiting(venue):
+    """The 永豐 worker announced an outage and has read the account again (lib/sinopac_worker._note_recovered):
+    its rounds here were skipped as `waiting`, so this process has no outage of its own to answer."""
+    return bool(_SINOPAC_ID) and venue == _SINOPAC_ID and os.path.exists(SINOPAC_RECOVERED_PATH)
+
+
+def _sinopac_recovered_adopt():
+    """Take the worker's note as this read's pending exchange_recovered (sent by _recovered_send once the
+    account guard passed, dropped under HALT — one outage, one notice: the note is removed here)."""
+    global _recovered_pending
+    try:
+        doc = load_json(SINOPAC_RECOVERED_PATH)
+        os.remove(SINOPAC_RECOVERED_PATH)
+    except (OSError, ValueError):
+        return
+    if isinstance(doc, dict) and _recovered_pending is None:
+        try:
+            _recovered_pending = {"venue": _SINOPAC_ID, "minutes": int(doc.get("minutes") or 0)}
+        except (TypeError, ValueError):
+            pass
+
+
+def _recovered_send_drop():
+    global _recovered_pending
+    _recovered_pending = None
+
+
+def _recovered_send():
+    global _recovered_pending
+    # not while halted (a pause the user pressed after the outage notice, anyone's HALT): it would say trading
+    # resumed while nothing trades — the same rule as exchange_unreachable. The held one is dropped, not delayed
+    if _recovered_pending and not guard.halted():
+        # gated: sent after the account guard passed — the platform raises it to P2 only with this (an older
+        # reconciler sent it before the guard, and a guard trip followed it with a HALT)
+        events.emit("exchange_recovered", gated=True, **_recovered_pending)
+    _recovered_pending = None
 
 
 def _load_account_guard():
@@ -3325,6 +3385,14 @@ def _get_positions_read(now=None):
         if _key_fp is not None:
             logging.info("[reconciler] exchange credentials changed — account guard due")
         _key_fp, _guard_due = fp, True
+    sinopac_back = False
+    if _SINOPAC_ID and os.path.exists(SINOPAC_RECOVERED_PATH):
+        try:
+            sinopac_back = _sinopac_recovered_waiting(_current_venue())
+        except Exception:
+            sinopac_back = False
+        if sinopac_back:
+            _guard_due = True  # the worker's outage: this read goes through the account guard before 'resumed'
     check = _guard_due or bool(_account_guard.get('pending')) or bool(_account_guard.get('book_hold'))
     global _claim_parked
     _claim_parked = True
@@ -3371,7 +3439,10 @@ def _get_positions_read(now=None):
         _on_read_failure(venue_traits.PRESIDENT, e, venue_errors.TRANSIENT, now)
         raise ReadSkipped(f"president read not trusted — round skipped ({e})", original=e) from e
     _on_read_success(now)
+    if sinopac_back:
+        _sinopac_recovered_adopt()
     if not check:
+        _recovered_send()
         return result
     venue = None
     try:
@@ -3433,7 +3504,9 @@ def _get_positions_read(now=None):
                 # resuming now also confirms the account
                 send_telegram(f"⚠️ {reason} (trading is already stopped — resuming "
                               f"confirms this account)")
+        _recovered_send_drop()
         raise ReadSkipped(f"account guard: {reason}")
+    _recovered_send()
     return result
 
 
@@ -4238,7 +4311,7 @@ if __name__ == '__main__':
                     send_telegram(
                         "⚠️ 自動下單這一輪沒跑完，部位維持原狀，系統會繼續重試。"
                         f"錯誤持續的話這則訊息每 {ERROR_NOTIFY_COOLDOWN_S // 3600} "
-                        f"小時提醒一次。\n\n原因：{e}")
+                        f"小時提醒一次。\n\n原因：{_short_error(e)}")
                 # A persistent failure (dead key, network) must retreat to the
                 # heartbeat cadence, not retry+Telegram every poll tick. BOTH
                 # lines are needed: last_reconcile_at throttles the heartbeat

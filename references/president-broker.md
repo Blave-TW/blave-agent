@@ -204,7 +204,10 @@ stop file — local only, the platform gets the class.
 window opens with one fresh login at 08:30 / 14:45; outside it the worker is logged out and keeps
 the last read as the snapshot (`maintenance`: `closed`, or the broker window). No session crosses
 統一's maintenance: on 2026-11-05 one held across 06:00–07:30 went stale and its 07:30 re-login was
-refused (`UNKNOWN`). Inside a window a read that fails gets one fresh login. While logged out with
+refused (`UNKNOWN`). Inside a window a read that fails gets one fresh login; if that read fails too,
+the worker backs off and writes `error_class` into the snapshot — `transient` for a refused query or a
+lost link (the reconciler skips the round, no HALT), `unknown` for anything else (the round fails, no
+HALT either). While logged out with
 nothing to carry, or while a TIMEOUT waits for its retry, the snapshot carries `waiting` and the
 reconciler skips the round (no failed-read count, no HALT). Every login on the machine — worker,
 orders, 「確認登入」 — takes one OS lock first and re-reads the stop and the TIMEOUT count inside it,

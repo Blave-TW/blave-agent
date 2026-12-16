@@ -46,11 +46,12 @@ function cloudLine(st) {
   if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart" && r.reconciler.stopped.gated === false) return { money, venue, state: "mayTrade" };
   if (r.reconciler && r.reconciler.stopped && r.reconciler.stopped.reason === "machine_restart") return { money, venue, state: "paused" };
   if (r.reconciler && r.reconciler.alive && presLoginStopped(r)) return { money, venue, state: "loginStopped" };
+  if (r.reconciler && r.reconciler.alive && readFailing(r)) return { money, venue, state: "readFailing" };
   return { money, venue, state: r.reconciler && r.reconciler.alive ? "on" : "notStarted" };
 }
 /* 選單列 / Dock 第一行:這台電腦現在怎樣(0.1.9 起常駐,沒在下單也講;設計 spec-desktop-tray-resident-0.1.9 §2.2)。
    st = 下單宿主的 status(),沒有宿主(引擎還沒裝好)傳 null。回 { money?, venue?, state } 或 null(常駐程式剛起、第一份報告還在路上:這一行先不出)。
-   state:none 還沒連接交易所 / notStarted / paused / mayTrade / unknown / on / onZ(下單程式在跑、沒有策略設金額)/ loginStopped(統一登入停了)。沒有 money = 樣板不帶交易所名。
+   state:none 還沒連接交易所 / notStarted / paused / mayTrade / unknown / on / onZ(下單程式在跑、沒有策略設金額)/ loginStopped(統一登入停了)/ readFailing(讀不到券商帳戶滿 30 分、重試中)。沒有 money = 樣板不帶交易所名。
    判定照 renderer trExecState 的順序;on / onZ 的條件跟 main.js tradeLive() 同一組欄位。
    lastVenue:狀態檔這一輪 build 失敗(沒有 venues)時,上一次看到的場所。 */
 // 這台電腦開通的券商 → 回報裡它的開通狀態欄(runtime president_connect / capital_local)
@@ -59,6 +60,12 @@ const LOCAL_CONNECT = { president: "president_connect", capital: "capital_local_
 function presLoginStopped(r) {
   const c = r && r.venues && r.venues.president && r.president_connect, w = c && c.worker;
   return !!c && !!((c.login_stop && typeof c.login_stop === "object") || (w && w.status === "failed" && String(w.error || "").indexOf("LOGIN_FAILED") === 0));
+}
+/* 對帳器在跑、讀持倉連續失敗滿 30 分(狀態檔 reconciler.outage.long;runtime portfolio_reporter.read_outage):
+   一直重試、讀到自動接回,這段時間什麼單都沒送。不准講執行中(Wei 12-15,spec desktop-halt-silent §4-1);也不是已暫停,沒有東西要按 */
+function readFailing(r) {
+  const o = r && r.reconciler && r.reconciler.outage;
+  return !!o && typeof o === "object" && o.long === true;
 }
 function localLine(st, lastVenue) {
   if (!st) return { state: "none" };
@@ -86,6 +93,7 @@ function localLine(st, lastVenue) {
   if (!st.alive) return line(st.running && sup && sup.running ? "unknown" : "notStarted");
   if (!rec.alive || (sup && sup.running === false)) return line("notStarted");
   if (presLoginStopped(r)) return line("loginStopped");
+  if (readFailing(r)) return line("readFailing");
   const a = r.config && r.config.amounts;   // 同 trNoAmounts:設定檔讀不到(null)不算沒設金額
   return line(r.config !== null && !(a && typeof a === "object" && Object.keys(a).some((k) => Number(a[k]) > 0)) ? "onZ" : "on");
 }
@@ -100,7 +108,8 @@ function statusLine(tpl, line, labels) {
   // 台灣券商的名字要翻(群益 / Capital):字由 renderer 交過來,還沒交就整行不出,不拿 id 首字大寫頂
   const money = !line.money ? "" : line.money === "paper" ? labels.moneyPaper : line.venue === "capital" ? labels.venueCapital
     : line.venue === "president" ? labels.venuePresident : venueLabel(line.venue) || labels.moneyReal;
-  const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
+  // readFailing 的字(stReadFailing)由設計師定(spec desktop-halt-silent 批次 B);還沒交之前講「讀不到狀態」,不講執行中
+  const state = line.state === "loginStopped" ? labels.stLoginStopped : line.state === "readFailing" ? labels.stReadFailing || labels.stUnknown : line.state === "on" ? labels.stOn : line.state === "onZ" ? labels.runningZ : line.state === "paused" ? labels.stPaused
     : line.state === "mayTrade" ? labels.stMayTrade : line.state === "notStarted" ? labels.stNotStarted : line.state === "none" ? labels.noAccount : labels.stUnknown;
   if ((line.money && !money) || !state) return null;
   return clean(fmt(tpl, { money, state }), 80);
@@ -135,4 +144,4 @@ function stayGo(platform, stay, go) {
   return { buttons: win ? [go, stay] : [stay, go], defaultId: win ? 1 : 0, cancelId: win ? 1 : 0, goIndex: win ? 0 : 1 };
 }
 
-module.exports = { clean, fmt, cloudLine, localLine, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };
+module.exports = { clean, fmt, cloudLine, localLine, readFailing, cloudTrading, statusLine, dayTail, notifTitle, quitDetail, venueLabel, VENUE_ID, stayGo };

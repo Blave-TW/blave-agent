@@ -9,8 +9,8 @@ Asserts, with no Windows and no network:
 2. account_capital raises the snapshot's code; reconciler._classify: 1000/1041/1108/1109 and
    the query timeout → TRANSIENT; 602, an unknown code, no code → UNKNOWN.
 3. _get_positions_guarded on real snapshot files: link-lost rounds are skipped without counting
-   and never HALT; one that never ends re-sends exchange_unreachable every 2 hours (群益 only,
-   persisted across a restart); an unclassified worker error still HALTs on the third round.
+   and never HALT; one that never ends re-sends exchange_unreachable every 2 hours (every venue,
+   persisted across a restart); an unclassified worker error fails its rounds and never HALTs.
 The transient code table equals order_capital.SESSION_LOST_CODES plus the timeout marker.
 
 Run: cd blave-agent && python3 tests/check_capital_read_classify.py
@@ -193,7 +193,7 @@ write({"ok": False, "error": "login failed code=1108 network", "code": 1108})
 outs = [rnd(t) for t in range(0, 2400, 300)]
 check(all(o == "skip" for o in outs), "every link-lost round is skipped (no orders)")
 check(rec._consecutive_failures == 0 and not guard.halted(), "a 40-min 群益 outage never counts or HALTs")
-check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": "1108"}],
+check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": "1108", "kind": "transient"}],
       f"exchange_unreachable once at 30 min: {emitted}")
 
 # a 群益 outage that never ends (Wei 11-09): still no HALT, the notice goes out again every 2 hours
@@ -217,7 +217,7 @@ rnd(3 * 3600)
 check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [180],
       "announced without a time: the next round re-sends instead of never repeating")
 
-# other venues keep their one notice per outage
+# other venues repeat the same way (Wei 12-15: every venue)
 reset()
 real_classify = rec._classify
 rec._current_venue = lambda: "okx"
@@ -231,17 +231,20 @@ def busy():
 rec.get_positions = busy
 for t in range(0, 6 * 3600, 300):
     rnd(t)
-check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30],
-      "a crypto venue's outage still emits once")
+check([p["minutes"] for t, p in emitted if t == "exchange_unreachable"] == [30, 150, 270],
+      "a crypto venue's outage repeats every 2 hours too, like 群益 (Wei 12-15: every venue, P1 from 30 min)")
 rec._current_venue = lambda: "capital"
 rec._classify = real_classify
 rec.get_positions = lambda: account_capital.get_positions({})
 
 reset()
 write({"ok": False, "error": "RuntimeError: GetOpenInterest: unknown 買賣別 'X'"})
-for t in (0, 300, 600):
-    rnd(t)
-check(guard.halted(), "an unclassified worker error still HALTs on the third round")
+outs = [rnd(t) for t in range(0, 2100, 300)]  # 0 … 1800
+check(all(isinstance(o, RuntimeError) for o in outs) and not guard.halted() and rec._consecutive_failures == 7,
+      "an unclassified worker error fails every round and never HALTs (Wei 12-15) — counted, not skipped as transient")
+check([p for t, p in emitted if t == "exchange_unreachable"] == [{"venue": "capital", "minutes": 30, "code": None, "kind": "unknown"}]
+      and rec._outage["kind"] == "unknown",
+      f"…its 30 minutes run on the same outage clock: one exchange_unreachable, kind unknown: {emitted}")
 guard.clear_halt("test")
 
 print(f"\n{'ALL OK' if not fails else f'{fails} FAILED'}")

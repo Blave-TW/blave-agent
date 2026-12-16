@@ -48,7 +48,7 @@ process logs in on the ladder above — a session that died inside LOGIN_STABLE_
 then a read that clears by itself (503 maintenance, the Solace session not established, a 500 inside
 MAINTENANCE_TW) writes a
 `waiting: session` snapshot — the reconciler skips the round, never halts on it — and this worker
-sends that outage's exchange_unreachable (25, 150, then every 120 minutes), its clock carried over
+sends that outage's exchange_unreachable (25, 30, then every 120 minutes), its clock carried over
 re-logins until a read answers; any other failed read is a failed snapshot the reconciler counts.
 After every login the snapshot stays `waiting: login` until two reads LOGIN_CONFIRM_S apart show the
 same positions: one empty read right after a re-login never reaches the reconciler as a manual close.
@@ -130,6 +130,9 @@ ORDERS_DIR = os.path.join(STATE, "sinopac_orders")
 REFRESH_FLAG = os.path.join(STATE, "sinopac_refresh")
 HEARTBEAT_PATH = os.path.join(STATE, "heartbeat", "sinopac_worker")
 RETRY_PATH = os.path.join(STATE, "sinopac_login_retry.json")
+# an announced outage that ended in a good read: the reconciler sends its exchange_recovered once its account
+# guard passes (manager/reconciler._sinopac_recovered_adopt) — the worker cannot run that guard itself
+RECOVERED_PATH = os.path.join(STATE, "sinopac_recovered.json")
 # = lib/venue_traits sinopac bound_marker: this machine has had 永豐 futures. Written by every start
 # past the gate, never removed (an unbind keeps it), so a lost snapshot reads as an error, not as
 # a machine that never had futures (Wei 11-17)
@@ -140,15 +143,17 @@ WANTED_PATH = os.path.join(STATE, "sinopac_worker_wanted.json")
 POLL_S = 60
 # waits after the 1st..5th unanswered login in a row, then LOGIN_RETRY_LONG_S for good (Wei 11-17:
 # retry like 群益, never a STOP). Each failed login logs out, so no connection is held meanwhile.
-# The streak's notice is exchange_unreachable UNREACHABLE_AFTER_S in (the 6th failure, 25 min), then every
-# UNREACHABLE_REPEAT_S; the reconciler skips those rounds (`waiting` snapshot), so it sends none.
+# The streak's notice is exchange_unreachable UNREACHABLE_AFTER_S in (the 6th failure, 25 min, P2), again at
+# UNREACHABLE_P1_AT_S (30 min, P1), then every UNREACHABLE_REPEAT_S; the reconciler skips those rounds (`waiting`
+# snapshot), so it sends none.
 LOGIN_RETRY_S = (60, 120, 240, 480, 600)
 LOGIN_RETRY_LONG_S = 1800
 UNREACHABLE_AFTER_S = 1500
 UNREACHABLE_REPEAT_S = 7200
-# = api agent_events.CAPITAL_UNREADABLE_P1_MIN: the platform raises the notice to P1 from here on (Wei
-# 11-17, as 群益). The 30-minute retries alone would land at 145 and 175: one retry is moved onto it
-UNREACHABLE_P1_AT_S = 150 * 60
+# = api agent_events.UNREACHABLE_P1_MIN: the platform raises the notice to P1 from here on, as for every venue
+# (Wei 12-16; it was 150 minutes, Wei 11-17). The 25-minute one stays P2; the retry after it is moved onto
+# the 30-minute mark, and the 2-hour repeats count from there (150, 270 …)
+UNREACHABLE_P1_AT_S = 30 * 60
 LOGIN_451_WAIT_S = 600  # resume plan §4: after a 451, wait 10 minutes
 # a session that held this long was not a crash loop: its login record is dropped. A crash before
 # it climbs the ladder — at most ~48 logins a day, under the national id's 1000
@@ -1243,7 +1248,9 @@ def _announce_if_due(st, now):
     out is kept in st and on disk, so a restart does not send it twice."""
     if not announce_due(st["since"], st["announced_at"], now) or _halted():
         return
-    events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60), code="login")
+    # kind: the worker retries only what it can wait out (timeouts, 451, a dropped link): transient, as the reconciler's
+    events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60), code="login",
+                kind="transient")
     st["announced_at"] = now
     try:
         _atomic_write(RETRY_PATH, st)
@@ -1266,13 +1273,13 @@ def _p1_pending(since, announced_at):
 def announce_due(since, announced_at, now):
     """exchange_unreachable is due: the streak is UNREACHABLE_AFTER_S old and none was sent, it
     reached UNREACHABLE_P1_AT_S with none sent there yet, or the last one is UNREACHABLE_REPEAT_S
-    old — 25, 150, 270, 390 … minutes (群益: 30, 150, 270)."""
+    old — 25, 30, 150, 270 … minutes (群益: 30, 150, 270)."""
     if since is None or now - since < UNREACHABLE_AFTER_S:
         return False
     if announced_at is None:
         return True
     if now - since < UNREACHABLE_P1_AT_S:
-        return False  # the second one waits for the mark: a 145-minute repeat would be P2 again
+        return False  # the second one waits for the 30-minute P1 mark: not a second one between 25 and 30 min
     if _p1_pending(since, announced_at):
         return True
     return now - announced_at >= UNREACHABLE_REPEAT_S
@@ -1315,14 +1322,14 @@ def _note_logout():
 def _login_with_retry(c, bound_key=None, streak=None):
     """login(c). An unanswered login (retryable) is tried again for good, spaced by retry_wait_s;
     the streak survives a restart (RETRY_PATH). Its notice is exchange_unreachable (announce_due:
-    25, 150, then every 2 h; one retry is moved onto the 150-min P1 mark), never while HALT is set (as the
+    25, 30, then every 2 h; one retry is moved onto the 30-min P1 mark), never while HALT is set (as the
     reconciler's: that event says trading resumes by itself). Any other failure stops
     (_login_stopped). The record of the good login stays: _serve drops it after LOGIN_STABLE_S.
     `streak` (a dict) gets the ended streak's since / announced_at: _serve runs that outage clock on
     while its reads stay unanswered."""
     st = _retry_state()
     positions = _last_positions()
-    # the reconciler reads a missing or stale snapshot as a failed read (three in a row HALT): a
+    # the reconciler reads a missing or stale snapshot as a failed read (no HALT, the outage clock runs): a
     # start — a reboot, the network not up yet — says it is logging in before the first try
     try:
         _write_snapshot({"ok": False, "waiting": "login", "positions": positions, "error": "永豐登入中"})
@@ -1350,7 +1357,7 @@ def _login_with_retry(c, bound_key=None, streak=None):
             now = time.time()
             if announce_due(st["since"], st["announced_at"], now) and not _halted():
                 events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - st["since"]) // 60),
-                            code="login")
+                            code="login", kind="transient")
                 st["announced_at"] = now
             wait = p1_aligned_wait(retry_wait_s(st["failures"], e), st["since"], st["announced_at"], now,
                                    LOGIN_451_WAIT_S if too_many_connections(e) else 0.0)
@@ -1607,7 +1614,7 @@ def _serve(c=None):
                 if read_waits(e, kind, now):
                     # one that clears by itself (maintenance, Solace reconnecting): a `waiting` snapshot,
                     # the reconciler skips the round and never halts on it; this worker tells the user
-                    # (exchange_unreachable 25, 150, then every 120 min of the outage, as for a login)
+                    # (exchange_unreachable 25, 30, then every 120 min of the outage, as for a login)
                     _announce_outage(outage, now)
                     failed = {"ok": False, "waiting": "session", "positions": rows,
                               "error": f"永豐暫時讀不到帳戶，自動重試中（{_sanitize(e)}）"}
@@ -1619,6 +1626,7 @@ def _serve(c=None):
                     _log(f"failed-read snapshot not written ({type(e2).__name__})")
             else:
                 rows, fail_since = snap["positions"], None
+                _note_recovered(outage, time.time())
                 outage.update(since=None, announced_at=None)
                 held = sorted((r["productid"], r["net"]) for r in rows)
                 if confirm != "done":
@@ -1671,14 +1679,27 @@ def _announce_outage(outage, now):
     if not announce_due(outage["since"], outage["announced_at"], now) or _halted():
         return
     events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - outage["since"]) // 60),
-                code="session")
+                code="session", kind="transient")
     outage["announced_at"] = now
+
+
+def _note_recovered(outage, now):
+    """The first good read after an outage this worker announced (exchange_unreachable went out): hand
+    the reconciler its 'trading resumed' — it sends it once its account guard passes, never under HALT
+    (Wei 12-16, the same rule as its own outages). Nothing announced, nothing written."""
+    if outage["since"] is None or outage["announced_at"] is None:
+        return
+    try:
+        _atomic_write(RECOVERED_PATH, {"venue": "sinopac", "minutes": int((now - outage["since"]) // 60),
+                                       "at": now})
+    except OSError as e:
+        _log(f"recovered note not written ({type(e).__name__}) — no 'trading resumed' for this outage")
 
 
 def _carry_outage(outage, now):
     """The outage clock into the login record before a session-lost exit: the next process's login
     streak — and, past a good login, its reads — go on from it, so a maintenance that outlasts
-    re-logins still reaches the 25 / 150-minute notices. The record's ladder (failures) is kept."""
+    re-logins still reaches the 25 / 30-minute notices. The record's ladder (failures) is kept."""
     if outage["since"] is None:
         return
     st = _retry_state()

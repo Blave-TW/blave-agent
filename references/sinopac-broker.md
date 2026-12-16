@@ -280,7 +280,7 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
   is retried by itself and never stops: 1, 2, 4, 8 and 10 minutes apart, then every 30 minutes, at
   least 10 minutes after a 451; a worker restarted after a crash waits the same spacing. Trading on
   SinoPac skips those rounds, and the user is told 25 minutes in, at
-  150 minutes, then every 2 hours. Any other failed login (key, certificate, not signed, no futures account)
+  30 minutes, then every 2 hours. Any other failed login (key, certificate, not signed, no futures account)
   stops SinoPac only — no HALT — and the user is told once; only the user's
   confirmed login on the platform restarts it.
 - A session that goes after a good login logs in again by itself: an expired token at once (the
@@ -289,7 +289,7 @@ workspace whose `lib/venue_traits.py` lacks `"futures"` for SinoPac refuses with
   time each day — measured on one night, to be confirmed with SinoPac). The worker
   restarts and logs in on the same spacing as above. While SinoPac is in maintenance or reconnecting,
   trading on it skips those rounds without pausing the machine, and the user is told 25 minutes into
-  the outage, at 150 minutes, then every 2 hours — re-logins do not restart that clock. An order
+  the outage, at 30 minutes, then every 2 hours — re-logins do not restart that clock. An order
   meanwhile is refused with the error — nothing is sent. After every login the account is shown again only
   once two reads 30 seconds apart agree. Do not restart the worker by hand for this.
 - No broker-side stop or take-profit: Shioaji's touch-price order runs in the client process, so

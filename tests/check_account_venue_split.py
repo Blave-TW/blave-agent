@@ -8,7 +8,7 @@ f"lib.order_{x}" / f"lib.account_{x}" and every venue_traits.get / has(x, …) w
 take accounts.venue_of(x).
 
 The same for the tables keyed by a bare venue id (coexist spec §2.2 (2): _HAND_WIRED, _CLAIMS,
-_dormant_venues(), UNREACHABLE_REPEAT_VENUES, portfolio._PENDING_SENT_PATHS): a lookup by a variable takes
+_dormant_venues(), portfolio._PENDING_SENT_PATHS): a lookup by a variable takes
 venue_of(x) — a TW broker's account id `sinopac__a2` would miss its row.
 
 Batch A measures and stops it growing: UNWRAPPED is today's count per file — more is red, fewer is red
@@ -73,7 +73,7 @@ def lookups(src):
     return out
 
 
-BARE_TABLES = ("_HAND_WIRED", "_CLAIMS", "UNREACHABLE_REPEAT_VENUES", "_PENDING_SENT_PATHS", "_dormant_venues")
+BARE_TABLES = ("_HAND_WIRED", "_CLAIMS", "_PENDING_SENT_PATHS", "_dormant_venues")
 
 
 def _bare_table(node):
@@ -94,7 +94,7 @@ def _account_blind(node):
 for src_, want in (("x = _HAND_WIRED.get(venue)", 1), ("x = _HAND_WIRED.get(venue_of(venue))", 0),
                    ("x = v in _CLAIMS", 1), ("x = venue_of(v) in _CLAIMS", 0), ("x = v in _dormant_venues()", 1),
                    ("x = venue_traits.SINOPAC in _CLAIMS", 0), ("x = _PENDING_SENT_PATHS[v]", 1),
-                   ("x = v not in UNREACHABLE_REPEAT_VENUES", 1)):
+                   ("x = v not in _CLAIMS", 1)):
     check(len(lookups(src_)) == want, f"scanner: {src_!r} is {'a' if want else 'no'} bare-table lookup")
 
 found = {}
