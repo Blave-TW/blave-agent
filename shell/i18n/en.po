@@ -1695,7 +1695,7 @@ msgstr "Can't read the {venue} account, retrying"
 msgid "tr.head.readRetryNoVenue"
 msgstr "Can't read the account, retrying"
 
-msgid "tr.head.pausedAll"
+msgid "tr.head.readPaused"
 msgstr "Paused, stops won't run either"
 
 msgid "tr.head.readDown"

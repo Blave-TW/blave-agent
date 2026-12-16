@@ -458,4 +458,56 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
   t("remNotify en:句間隔一格、Binance 照寫", en.shown[0].body === "Nothing has gone out since 12/11 11:53, exits and stops included. Open Blave to see why."
     && en.shown[1].title === "This computer: Can't read the Binance account, retrying" && en.shown[2].title === "This computer: Binance account readable again, trading resumed", JSON.stringify(en.shown));
   t("remNotify:視窗在前景時不亮數字(同 P1)", run("zh", [{ type: "unreach", payload: { venue: "okx", since: T0 } }], {}, true).badge === null); }
+// 「看過」(renderer trSeenNow／trSeenTick → preload p1Seen → main p1-seen):只在這台電腦的自動下單頁、視窗在前景、這一次的自動暫停／讀不到顯示著,連續 2 秒才報
+{ const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
+  const fnOf = (n) => { const i = tr.indexOf("function " + n + "("); let d = 0; for (let k = tr.indexOf("{", tr.indexOf(")", i)); k < tr.length; k++) { if (tr[k] === "{") d++; else if (tr[k] === "}" && --d === 0) return tr.slice(i, k + 1); } throw new Error(n); };
+  const W = { focus: true, vis: "visible", timers: [], sent: [], listeners: {} };
+  const ctx = { TR_SEEN_MS: 2000, trSeenKey: null, trSeenSent: null, trSeenTimer: null, trSeenHooked: false, ENV: { cur: "local" }, TR_BAGS: { local: { open: true, view: "tr", pending: null, st: null } },
+    document: { hasFocus: () => W.focus, get visibilityState() { return W.vis; } },
+    window: { addEventListener: (ev, f) => { W.listeners[ev] = f; }, blave: { p1Seen: (x) => W.sent.push(x) } },
+    setTimeout: (f, ms) => { W.timers.push({ f, ms }); return W.timers.length; }, clearTimeout: () => {},
+    trExecState: (st) => st.__state, trVenueIds: (r) => Object.keys((r && r.venues) || {}), trSpRetryAt: (r) => (r && r.__spRetry != null ? r.__spRetry : null), JSON };
+  const vm = require("vm"); vm.createContext(ctx);
+  vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
+  const set = (state, report, o) => { ctx.TR_BAGS.local = Object.assign({ open: true, view: "tr", pending: null }, o || {}, { st: { __state: state, report } }); };
+  const HR = (source) => ({ venues: { okx: {} }, halt: { halted: true, at: "2026-12-11T03:51:00+00:00", source } });
+  const OR = { venues: { okx: {} }, halt: { halted: false }, reconciler: { alive: true, outage: { since: 1765424000, venue: "okx", long: true } } };
+  const now = () => vm.runInContext("trSeenNow()", ctx);
+  set("halted", HR("reconciler"));
+  t("看過:自動暫停顯示著 → { halt: at }", JSON.stringify(now()) === JSON.stringify({ halt: "2026-12-11T03:51:00+00:00" }));
+  set("halted", HR("web"));
+  t("看過:自己按的暫停不算(那不是要停的提醒)", now() === null);
+  set("running", OR);
+  t("看過:讀不到滿 30 分 → { venue, since }", JSON.stringify(now()) === JSON.stringify({ venue: "okx", since: 1765424000 }));
+  set("running", { ...OR, reconciler: { alive: true, outage: { since: 1, venue: "okx", long: false } } });
+  t("看過:未滿 30 分(頁首還講執行中)不算", now() === null);
+  set("running", { venues: { sinopac: {} }, __spRetry: 123 });
+  t("看過:永豐 worker 自己的斷線(頁首講重試中)→ 只報交易所", JSON.stringify(now()) === JSON.stringify({ venue: "sinopac" }));
+  set("halted", HR("reconciler")); ctx.ENV.cur = "cloud";
+  t("看過:看的是雲端視角不算(雲端的暫停另有平台通知)", now() === null); ctx.ENV.cur = "local";
+  set("halted", HR("reconciler"), { view: "po" });
+  t("看過:在策略組合頁、不在自動下單頁不算", now() === null);
+  set("halted", HR("reconciler"), { open: false });
+  t("看過:自動下單頁沒開不算", now() === null);
+  set("halted", HR("reconciler"), { pending: { want: "running" } });
+  t("看過:剛按了啟動、過場中不算", now() === null);
+  set("halted", { ...HR("reconciler"), error: "build failed" });
+  t("看過:這一輪報告 build 失敗不算", now() === null);
+  set("halted", HR("reconciler")); W.focus = false;
+  t("看過:視窗不在前景不算", now() === null); W.focus = true; W.vis = "hidden";
+  t("看過:視窗看不到(縮到 Dock)不算", now() === null); W.vis = "visible";
+  // trSeenTick:2 秒後再確認一次才送;同一次只送一次;2 秒內離開就不送
+  vm.runInContext("trSeenTick()", ctx);
+  t("看過:先排 2 秒,還沒送", W.timers.length === 1 && W.timers[0].ms === 2000 && W.sent.length === 0 && typeof W.listeners.focus === "function" && typeof W.listeners.blur === "function");
+  W.timers.shift().f();
+  t("看過:2 秒後還是同一件 → 送一次", W.sent.length === 1 && W.sent[0].halt === "2026-12-11T03:51:00+00:00");
+  vm.runInContext("trSeenKey = null; trSeenTick()", ctx);
+  t("看過:同一次不重送", W.timers.length === 0 && W.sent.length === 1);
+  set("running", OR); vm.runInContext("trSeenTick()", ctx); set("running", { venues: { okx: {} }, halt: { halted: false }, reconciler: { alive: true } }); W.timers.shift().f();
+  t("看過:2 秒內讀到了(那一件不在了)→ 不送", W.sent.length === 1);
+  const mainSrc = src;
+  t("p1-seen:主行程只收自家頁面、只取認得的欄位(halt 或 venue＋since,字串 ≤64)", /ipcMain\.on\("p1-seen", \(e, x\) => \{\n\s*if \(!fromOurPage\(e\) \|\| !x \|\| typeof x !== "object"\) return;/.test(mainSrc)
+    && /const pick = \(v\) => \(typeof v === "number" \|\| \(typeof v === "string" && v\.length <= 64\) \? v : null\);/.test(mainSrc)
+    && /p1Seen: \(x\) => ipcRenderer\.send\("p1-seen", x && typeof x === "object" \? \{ halt: x\.halt, venue: x\.venue, since: x\.since \} : null\)/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
+    && /\n  trSeenTick\(\);\n/.test(tr)); }
 console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);

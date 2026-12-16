@@ -2626,9 +2626,10 @@ function trStateParts(state) {
   else if (state === "halted") { const rk = trRestartKind(r), ask = trAcctAsk(r), done = !trBookHold(r) && TR.acctDone && (TR.acctDone.outcome === "kept" || TR.acctDone.outcome === "reset");
     if (!ask && !done && trAppRestartQuiet(r)) p = P(t("tr.s.off"), t("tr.notStarted"));
     else { const w = ask ? t("env.st.autoPaused") : done || rk || envHeadWord(state, TR.st) !== "env.st.autoPaused" ? t("tr.halted") : t("env.st.autoPaused"), why = trHaltReasonText(r, TR.acctDone);
-      // 讀帳類舊暫停:「已暫停，停損也不執行 · 讀不到{V}帳戶」整句放 tail(spec halt-silent-b §3);凍結才講「停損也不執行」,舊 lib 照舊那一句
+      // 讀帳類舊暫停:「已暫停，停損也不執行 · 讀不到{V}帳戶」整句放 tail(spec halt-silent-b §3);凍結才講「停損也不執行」,舊 lib 照舊那一句。
+      // 字跟 feat/trade-header-simplify 的 tr.head.pausedAll 同一句,key 分開免得兩支合併後 .po 有重複 msgid;兩支都進來後併成那一個
       const hr = !ask && trHaltFreeze(r) ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "";
-      p = rt && why.slice(-rt.length) === rt ? P(w, null, t("tr.head.pausedAll") + " · " + why) : P(w, w, why); p.read = !!rt && why.slice(-rt.length) === rt; } }
+      p = rt && why.slice(-rt.length) === rt ? P(w, null, t("tr.head.readPaused") + " · " + why) : P(w, w, why); p.read = !!rt && why.slice(-rt.length) === rt; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
