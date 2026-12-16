@@ -300,12 +300,13 @@ t("preload:renderer 待接的三個入口都在", /minVersionState:/.test(pre) &
   const ST = (halt) => ({ report: { halt } });
   t("localAlert:自動暫停、讀不到(不是模擬)、統一登入停了、可能仍在下單掛點;自己按的暫停、執行中、讀不到的模擬不掛",
     localAlert(ST({ halted: true, source: "reconciler" }), L0("paused")) && localAlert(ST({ halted: true, source: "close_symbol" }), L0("paused"))
-    && !localAlert(ST({ halted: true, source: "web" }), L0("paused")) && !localAlert(ST({ halted: true, source: "flatten" }), L0("paused")) && !localAlert(ST({ halted: true }), L0("paused"))
+    && !localAlert(ST({ halted: true, source: "web" }), L0("paused")) && !localAlert(ST({ halted: true, source: "flatten" }), L0("paused"))
+    && !localAlert(ST({ halted: true, source: "close_then_unbind" }), L0("paused"))   // 平倉後解除連接補寫的 HALT 是用戶自己按的 && !localAlert(ST({ halted: true }), L0("paused"))
     && localAlert(ST({}), L0("readFailing")) && !localAlert(ST({}), L0("readFailing", "paper")) && localAlert(ST({}), L0("loginStopped")) && localAlert(ST({}), L0("mayTrade"))
     && ["on", "onZ", "notStarted", "unknown", "none"].every((x) => !localAlert(ST({ halted: true, source: "reconciler" }), L0(x))) && !localAlert(null, null)
     && !localAlert(ST({ halted: false, source: "reconciler" }), L0("paused")));   // 主機重開停住(paused 但沒有 HALT)不算自動暫停
   t("autoHalt:同 schedupdate.USER_HALT_SOURCES(web／user／flatten 以外、有 source 的都算)", autoHalt({ halted: true, source: "hang_watch" }) && !autoHalt({ halted: true, source: "" }) && !autoHalt({ halted: false, source: "reconciler" })
-    && [path.join("shell", "schedupdate.js"), path.join("shell", "traytext.js")].every((f) => /const USER_HALT_SOURCES = \["web", "user", "flatten"\];/.test(fs.readFileSync(path.join(__dirname, "..", f), "utf8"))));
+    && [path.join("shell", "schedupdate.js"), path.join("shell", "traytext.js")].every((f) => /const USER_HALT_SOURCES = \["web", "user", "flatten", "close_then_unbind"\];/.test(fs.readFileSync(path.join(__dirname, "..", f), "utf8"))));
   t("venueTpl／venueFill:zh 拉丁名留空格、漢字名拿掉跟漢字之間那格;en 不動;句首名字也對", venueFill("讀不到 {venue} 帳戶，重試中", "Binance", true) === "讀不到 Binance 帳戶，重試中"
     && venueFill("讀不到 {venue} 帳戶，重試中", "統一", true) === "讀不到統一帳戶，重試中" && venueFill("{venue} 帳戶當時讀不到", "群益", true) === "群益帳戶當時讀不到"
     && venueFill("現在還是讀不到 {venue} 帳戶，要處理部位就直接到 {venue} 下單。", "永豐", true) === "現在還是讀不到永豐帳戶，要處理部位就直接到永豐下單。"

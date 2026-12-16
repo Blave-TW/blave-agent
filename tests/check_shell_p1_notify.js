@@ -366,7 +366,7 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
   t("N2:升級後第一次啟動(沒有紀錄)、已停超過 6 小時 → 馬上補一則(這次事故的情境;不套「第一次只記不發」「15 分鐘舊事件不發」)", up.show.length === 1);
   t("N2:睡醒錯過好幾則只補一則,下一則再等 6 小時", p1Remind(HR(NOW - 4 * 86400), up.rem, NOW + 60, true, true).show.length === 0);
   t("N2:用戶自己按的(web／user／flatten)不發、紀錄清掉;hang_watch、execute、close_symbol 算自動",
-    ["web", "user", "flatten"].every((src0) => { const x = p1Remind(HR(NOW - 4 * 86400, src0), up.rem, NOW, true, true); return !x.show.length && x.rem.halt === null; })
+    ["web", "user", "flatten", "close_then_unbind"].every((src0) => { const x = p1Remind(HR(NOW - 4 * 86400, src0), up.rem, NOW, true, true); return !x.show.length && x.rem.halt === null; })
     && ["hang_watch", "execute", "close_symbol", "portfolio"].every((src0) => p1Remind(HR(NOW - 4 * 86400, src0), BLANK, NOW, true, true).show.length === 1));
   t("N2:按了啟動(暫停解除)→ 紀錄清掉、不再發;下一次暫停(at 不同)重新算",
     p1Remind({ venues: V2, halt: { halted: false } }, up.rem, NOW, true, true).rem.halt === null
@@ -425,7 +425,33 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
     && /JSON\.stringify\(re\.rem\) !== JSON\.stringify\(p1Marks\.rem\)/.test(src));
   t("看過:壞輸入不動紀錄", p1Seen(o3.rem, null) === o3.rem && p1Seen(o3.rem, { venue: "Bad!" }) === o3.rem && p1Seen(o3.rem, { halt: "nope" }) === o3.rem && p1Seen(BLANK, { venue: "sinopac" }) === BLANK);
   t("時間格式 MM/DD HH:mm(這台電腦時區)", /^\d\d\/\d\d \d\d:\d\d$/.test(p1Stamp(NOW)) && p1Stamp(new Date(2026, 11, 9, 7, 5).getTime() / 1000) === "12/09 07:05");
-  t("REMIND_S 是 6 小時", REMIND_S === 21600); }
+  t("REMIND_S 是 6 小時", REMIND_S === 21600);
+  // 稽核 M1:永豐在 N3 之前就寫「重試中」,看過可能比紀錄早到;先記下、不丟
+  { const T0 = NOW, SINCE = T0 - 600, ev30 = (dt, min) => ({ id: 1, ts: SINCE + dt, type: "exchange_unreachable", payload: { venue: "sinopac", minutes: min } });
+    const run = (rem0) => { let rem = rem0, n = 0; for (const [dt, min] of [[1800, 30], [9000, 150], [16200, 270], [23400, 390], [30600, 510]]) { const y = p1RemindEvents([ev30(dt + 5, min)], rem, noOut, true); n += y.show.length; rem = y.rem; } return n; };
+    t("M1:沒看過的對照組:30 分、6:30 各一則", run(BLANK) === 2);
+    const seenWith = p1Seen(BLANK, { venue: "sinopac", since: SINCE }, T0);
+    t("M1:第 10 分鐘看過(畫面帶起點)、紀錄還沒有 → 記下來;30 分那則與之後 6 小時都不發", seenWith.out.sinopac && seenWith.out.sinopac.seen === true && run(seenWith) === 0);
+    const seenBare = p1Seen(BLANK, { venue: "sinopac" }, T0);
+    t("M1:第 10 分鐘看過(畫面讀不到起點)→ 記成 seenAt;這一段的 30 分與之後都不發", seenBare.out.sinopac && seenBare.out.sinopac.since === null && seenBare.out.sinopac.seenAt === T0 && run(seenBare) === 0);
+    t("M1:存檔讀回來 seenAt 那一筆還在", JSON.stringify(remClean(JSON.parse(JSON.stringify(seenBare))).out.sinopac) === JSON.stringify({ since: null, last: null, seen: true, back: false, seenAt: T0 }));
+    const later = (rem) => { let x = rem, n = 0; for (const [dt, min] of [[1800, 30], [9000, 150]]) { const y = p1RemindEvents([{ id: 2, ts: T0 + 3600 + dt, type: "exchange_unreachable", payload: { venue: "sinopac", minutes: min } }], x, noOut, true); n += y.show.length; x = y.rem; } return n; };
+    t("M1:上一段看過的那一筆不算到下一段(下一段起點晚於看過那一刻)→ 下一段 30 分照發", later(seenBare) === 1 && later(seenWith) === 1);
+    const back = p1RemindEvents([{ id: 3, ts: T0 + 60, type: "exchange_recovered", payload: { venue: "sinopac", gated: true } }], seenBare, noOut, true);
+    t("M1:只記了看過、還沒發過 N3 就接回 → 不發 N4,那筆看過跟著清掉", back.show.length === 0 && !back.rem.out.sinopac);
+    const after = p1RemindEvents([ev30(1805, 30)], BLANK, noOut, true), seen2 = p1Seen(after.rem, { venue: "sinopac" }, SINCE + 1900);
+    t("M1:N3 之後才看過(沒有起點)→ 算這一段;之後 6 小時不再提醒", seen2.out.sinopac.seen === true && seen2.out.sinopac.since === after.rem.out.sinopac.since
+      && p1RemindEvents([ev30(23405, 390)], seen2, noOut, true).show.length === 0);
+    const old = p1RemindEvents([B1(9, "sinopac")], after.rem, noOut, true).rem, seen3 = p1Seen(old, { venue: "sinopac" }, SINCE + 9999);
+    t("M1:上一段已接回(back),下一段的看過(沒有起點)不掛到舊那筆 → 記成 seenAt", seen3.out.sinopac.since === null && seen3.out.sinopac.seenAt === SINCE + 9999); }
+  // 同一段的容差:現況、事件、看過三處同一個 REM_SAME_S(稽核建議 1)
+  { const S0 = NOW - 1900, evFirst = p1RemindEvents([E1(1, "okx", 30)], BLANK, noOut, true);
+    const thenClock = p1Remind(OR("okx", Math.round(evFirst.rem.out.okx.since) - 30), evFirst.rem, NOW + 10, true, true);
+    t("容差:事件先到(那一輪沒有斷線鐘)、下一輪斷線鐘才出現、起點差 30 秒 → 只發一則", evFirst.show.length === 1 && thenClock.show.length === 0);
+    t("容差:差 600 秒還算同一段、601 秒算新的一段", p1Remind(OR("okx", evFirst.rem.out.okx.since + 600), evFirst.rem, NOW + 10, true, true).show.length === 0
+      && p1Remind(OR("okx", evFirst.rem.out.okx.since + 601), evFirst.rem, NOW + 10, true, true).show.length === 1 && REM_SAME_S === 600);
+    const s1 = p1Remind(OR("okx", S0), BLANK, NOW, true, true);
+    t("容差:看過帶的起點跟記著的差 30 秒也算這一段", p1Remind(OR("okx", S0), p1Seen(s1.rem, { venue: "okx", since: S0 + 30 }, NOW), NOW + H6, true, true).show.length === 0); } }
 // remNotify:三則的字(真字串 zh/en,經 renderer 交給主行程那一組 key)、P1 數字、埋點
 { const STR = new Function(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8").replace(/^const STRINGS =/m, "return"))();
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
@@ -462,10 +488,12 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
 { const tr = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const fnOf = (n) => { const i = tr.indexOf("function " + n + "("); let d = 0; for (let k = tr.indexOf("{", tr.indexOf(")", i)); k < tr.length; k++) { if (tr[k] === "{") d++; else if (tr[k] === "}" && --d === 0) return tr.slice(i, k + 1); } throw new Error(n); };
   const W = { focus: true, vis: "visible", timers: [], sent: [], listeners: {} };
-  const ctx = { TR_SEEN_MS: 2000, trSeenKey: null, trSeenSent: null, trSeenTimer: null, trSeenHooked: false, ENV: { cur: "local" }, TR_BAGS: { local: { open: true, view: "tr", pending: null, st: null } },
+  const seenMs = Number((/^const TR_SEEN_MS = (\d+);/m.exec(tr) || [])[1]);
+  t("看過:門檻是連續 2 秒(trade.js TR_SEEN_MS;1.9 秒就離開不算,見下面兩條)", seenMs === 2000);
+  const ctx = { TR_SEEN_MS: seenMs, trSeenKey: null, trSeenSent: null, trSeenTimer: null, trSeenHooked: false, ENV: { cur: "local" }, TR_BAGS: { local: { open: true, view: "tr", pending: null, st: null } },
     document: { hasFocus: () => W.focus, get visibilityState() { return W.vis; } },
     window: { addEventListener: (ev, f) => { W.listeners[ev] = f; }, blave: { p1Seen: (x) => W.sent.push(x) } },
-    setTimeout: (f, ms) => { W.timers.push({ f, ms }); return W.timers.length; }, clearTimeout: () => {},
+    setTimeout: (f, ms) => { const x = { f: () => { if (!x.off) f(); }, ms, off: false }; W.timers.push(x); return x; }, clearTimeout: (x) => { if (x) x.off = true; },
     trExecState: (st) => st.__state, trVenueIds: (r) => Object.keys((r && r.venues) || {}), trSpRetryAt: (r) => (r && r.__spRetry != null ? r.__spRetry : null), JSON };
   const vm = require("vm"); vm.createContext(ctx);
   vm.runInContext([fnOf("envAutoHalt"), fnOf("trReadFailRun"), fnOf("trSeenNow"), fnOf("trSeenTick")].join("\n"), ctx);
@@ -477,12 +505,18 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
   t("看過:自動暫停顯示著 → { halt: at }", JSON.stringify(now()) === JSON.stringify({ halt: "2026-12-11T03:51:00+00:00" }));
   set("halted", HR("web"));
   t("看過:自己按的暫停不算(那不是要停的提醒)", now() === null);
+  set("halted", HR("close_then_unbind"));
+  t("看過:平倉後解除連接補寫的 HALT(close_then_unbind)也是自己按的;三份清單同一組", now() === null
+    && [["shell", "traytext.js"], ["shell", "schedupdate.js"]].every((f) => /const USER_HALT_SOURCES = \["web", "user", "flatten", "close_then_unbind"\];/.test(fs.readFileSync(path.join(__dirname, "..", ...f), "utf8")))
+    && /\["web", "user", "flatten", "close_then_unbind"\]\.indexOf\(h\.source\) < 0/.test(fnOf("envAutoHalt")));
   set("running", OR);
   t("看過:讀不到滿 30 分 → { venue, since }", JSON.stringify(now()) === JSON.stringify({ venue: "okx", since: 1765424000 }));
   set("running", { ...OR, reconciler: { alive: true, outage: { since: 1, venue: "okx", long: false } } });
   t("看過:未滿 30 分(頁首還講執行中)不算", now() === null);
   set("running", { venues: { sinopac: {} }, __spRetry: 123 });
-  t("看過:永豐 worker 自己的斷線(頁首講重試中)→ 只報交易所", JSON.stringify(now()) === JSON.stringify({ venue: "sinopac" }));
+  t("看過:永豐 worker 自己的斷線(頁首講重試中)、回報沒有起點 → 只報交易所", JSON.stringify(now()) === JSON.stringify({ venue: "sinopac" }));
+  set("running", { venues: { sinopac: {} }, __spRetry: 123, sinopac_connect: { login_retry: { since: 1765424000, retry_at: 0 } } });
+  t("看過:永豐回報有 login_retry.since → 帶起點(同 worker 發 exchange_unreachable 那個起點)", JSON.stringify(now()) === JSON.stringify({ venue: "sinopac", since: 1765424000 }));
   set("halted", HR("reconciler")); ctx.ENV.cur = "cloud";
   t("看過:看的是雲端視角不算(雲端的暫停另有平台通知)", now() === null); ctx.ENV.cur = "local";
   set("halted", HR("reconciler"), { view: "po" });
@@ -505,6 +539,20 @@ t("B4 close_symbol 的 HALT 當下發一則(帶 unconfirmed 與標的);hang_watc
   t("看過:同一次不重送", W.timers.length === 0 && W.sent.length === 1);
   set("running", OR); vm.runInContext("trSeenTick()", ctx); set("running", { venues: { okx: {} }, halt: { halted: false }, reconciler: { alive: true } }); W.timers.shift().f();
   t("看過:2 秒內讀到了(那一件不在了)→ 不送", W.sent.length === 1);
+  // 1.9 秒就離開:計時器到點時再看一次已經不在 → 不送(門檻本身由上面 TR_SEEN_MS 釘住、計時器排的就是它)
+  set("halted", { ...HR("reconciler"), halt: { halted: true, at: "2026-12-12T00:00:00+00:00", source: "reconciler" } }); vm.runInContext("trSeenTick()", ctx);
+  const tm1 = W.timers.shift(); W.focus = false; vm.runInContext("trSeenTick()", ctx); W.focus = true; tm1.f();
+  t("看過:計時器排的是 TR_SEEN_MS;不到 2 秒就切走(1.9 秒)→ 不送", tm1.ms === seenMs && W.sent.length === 1);
+  // 稽核 M1:同一個 key 的下一段(永豐沒有起點時 key 永遠是 {venue:"sinopac"})、離開之後再回來都要送得出去
+  W.timers.length = 0; W.sent.length = 0; vm.runInContext("trSeenKey = null; trSeenSent = null", ctx);
+  const SP = { venues: { sinopac: {} }, __spRetry: 123 }, OK = { venues: { sinopac: {} } };
+  const look = () => { vm.runInContext("trSeenTick()", ctx); const x = W.timers.shift(); if (x) x.f(); };
+  set("running", SP); look();
+  set("running", OK); vm.runInContext("trSeenTick()", ctx);
+  set("running", SP); look();
+  t("看過(稽核 M1):永豐讀到、又斷了,同一次開著 app 第二段一樣送得出去(那一件不在時清掉 trSeenSent)", W.sent.length === 2 && W.sent.every((x) => x.venue === "sinopac"));
+  set("running", SP); look();
+  t("看過:同一段還在、沒離開 → 不重送", W.sent.length === 2);
   const mainSrc = src;
   t("p1-seen:主行程只收自家頁面、只取認得的欄位(halt 或 venue＋since,字串 ≤64)", /ipcMain\.on\("p1-seen", \(e, x\) => \{\n\s*if \(!fromOurPage\(e\) \|\| !x \|\| typeof x !== "object"\) return;/.test(mainSrc)
     && /const pick = \(v\) => \(typeof v === "number" \|\| \(typeof v === "string" && v\.length <= 64\) \? v : null\);/.test(mainSrc)

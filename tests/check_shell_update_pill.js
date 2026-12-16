@@ -90,7 +90,7 @@ const BODY_0134 = "- 新增「成交測試」分頁，在樣本外驗證和程�
         J(schedHeld({ halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: true, readFailing: false })
         && J(schedHeld({ halt: { halted: true, source: "portfolio" }, ...RO(true) })) === J({ autoHalt: true, readFailing: true })
         && ["hang_watch", "execute", "close_symbol"].every((x) => schedHeld({ halt: { halted: true, source: x } }).autoHalt)
-        && ["web", "user", "flatten"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt)
+        && ["web", "user", "flatten", "close_then_unbind"].every((x) => !schedHeld({ halt: { halted: true, source: x } }).autoHalt)
         && !schedHeld({ halt: { halted: true } }).autoHalt && !schedHeld({ halt: { halted: false, source: "reconciler" } }).autoHalt
         && J(schedHeld(RO(true))) === J({ autoHalt: false, readFailing: true }) && !schedHeld(RO(false)).readFailing
         && J(schedHeld({ error: "build failed", halt: { halted: true, source: "reconciler" } })) === J({ autoHalt: false, readFailing: false })

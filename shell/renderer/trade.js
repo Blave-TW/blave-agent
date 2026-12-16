@@ -1783,7 +1783,7 @@ function envMoney(st) { const id = trVenueIds(st && st.report)[0] || null; retur
 // 不是人按的暫停(對帳器 / 健檢 / 停機保護自己踩的):切換器上要出紅記號叫人
 function envAutoHalt(st) {
   const h = st && st.report && st.report.halt;
-  return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten"].indexOf(h.source) < 0);
+  return !!(h && h.halted && typeof h.source === "string" && h.source && ["web", "user", "flatten", "close_then_unbind"].indexOf(h.source) < 0);   // 同 traytext／schedupdate 的 USER_HALT_SOURCES
 }
 /* 切換器一格的內容。回 { money, run, dot: null | "busy" | "bad", word: i18n key | null, sig }。
    sig = 這個「出事」是哪一件(看過才消:切過去就記下 sig,同一件事不再亮紅記號;換了一件才會再亮)。 */
@@ -2913,7 +2913,11 @@ function trSeenNow() {
   if (!r || typeof r !== "object" || r.error) return null;
   if (state === "halted" && envAutoHalt(st) && r.halt.at != null) return { halt: r.halt.at };
   if (trReadFailRun(state, r)) return { venue: r.reconciler.outage.venue, since: r.reconciler.outage.since };
-  if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpRetryAt === "function" && trSpRetryAt(r, "sinopac") !== null) return { venue: "sinopac" };
+  // 永豐 worker 自己的斷線:起點在 sinopac_connect.login_retry.since(跟它發的 exchange_unreachable 同一個起點);讀不到起點只報交易所,主行程記成「這時看過」
+  if (state === "running" && trVenueIds(r).indexOf("sinopac") >= 0 && typeof trSpRetryAt === "function" && trSpRetryAt(r, "sinopac") !== null) {
+    const lr = r.sinopac_connect && r.sinopac_connect.login_retry, since = lr && typeof lr.since === "number" && isFinite(lr.since) ? lr.since : null;
+    return since != null ? { venue: "sinopac", since } : { venue: "sinopac" };
+  }
   return null;
 }
 let trSeenHooked = false;
@@ -2926,6 +2930,7 @@ function trSeenTick() {
   const x = trSeenNow(), k = x ? JSON.stringify(x) : null;
   if (k === trSeenKey) return;
   trSeenKey = k; clearTimeout(trSeenTimer); trSeenTimer = null;
+  if (!k) trSeenSent = null;   // 那一件不在了(讀到、啟動、離開這一頁):下一次再出現就重新送,同一個 key 的下一段也送得出去
   if (!k || k === trSeenSent || typeof window.blave.p1Seen !== "function") return;
   trSeenTimer = setTimeout(() => {
     trSeenTimer = null;

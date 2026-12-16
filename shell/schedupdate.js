@@ -17,7 +17,7 @@ function reportsClear(reports, now) {
 /* 下單停著、用戶可能還不知道:自動急停(source 不是用戶按的 web／user／flatten,同 renderer envAutoHalt;含 hang_watch、execute、close_symbol),或對帳器讀不到券商帳戶滿 30 分、
    一直重試(traytext.readFailing)。這兩種都不自動重開:照設計重開不改變下單,但會把那則通知的脈絡帶走,讓人以為是更新弄停的(spec desktop-halt-silent D1,Wei 12-15)。
    狀態檔讀不到(沒報告、這一輪 build 失敗)= 兩個都 false,交給 trading / twHeld 那兩條保守判 */
-const USER_HALT_SOURCES = ["web", "user", "flatten"];
+const USER_HALT_SOURCES = ["web", "user", "flatten", "close_then_unbind"];   // close_then_unbind:平倉後解除連接那一流程在原 HALT 讀不到時補寫的(runtime command_listener._restore_halt),是用戶自己按的
 function schedHeld(report) {
   const r = report && typeof report === "object" && !report.error ? report : null, h = r && r.halt;
   return { autoHalt: !!(h && h.halted && typeof h.source === "string" && h.source && USER_HALT_SOURCES.indexOf(h.source) < 0), readFailing: !!r && readFailing(r) };

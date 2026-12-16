@@ -100,7 +100,7 @@ function localLine(st, lastVenue) {
 /* 系統匣圖示要不要掛提醒點(spec halt-silent-b §5,Wei 12-15 裁示 4):單沒在照常送、要人打開來看的那幾態。只看這台電腦
    (雲端的暫停有平台通知)。自動暫停 = 不是用戶按的(同 schedupdate.USER_HALT_SOURCES、renderer envAutoHalt);
    讀不到的模擬帳戶照 api 維持 P2,不掛點。line = localLine 的結果 */
-const USER_HALT_SOURCES = ["web", "user", "flatten"];
+const USER_HALT_SOURCES = ["web", "user", "flatten", "close_then_unbind"];   // close_then_unbind:平倉後解除連接那一流程在原 HALT 讀不到時補寫的(runtime command_listener._restore_halt),是用戶自己按的
 const autoHalt = (h) => !!(h && h.halted && typeof h.source === "string" && h.source && USER_HALT_SOURCES.indexOf(h.source) < 0);
 function localAlert(st, line) {
   const s = line && line.state, r = st && st.report;
