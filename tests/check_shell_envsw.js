@@ -127,7 +127,8 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   // psApply 不在這裡:0.1.26 起 picker 的勾選是草稿,儲存才走 trCfOpen 送出;trExecSend:下單方式(0.1.26)
   // trPvRequest:存金額框請機器重算草稿的預覽(stats_refresh,0.1.27;同 perf.js 不帶 request_id,重送 = 機器回 BUSY)
   // trUbKeep / trUbClose(解除綁定,0.1.45):雲端都走 trSend(沿用 request_id);本機的 tradeSend 不看 request_id
-  const entries = ["trSend", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "cdelRun"];
+  // psRetryBtn(0.2.3 選擇策略〔再跑一次〕):stats_refresh {retry} 同 trPvRequest 直送——不改執行狀態,重送只是再排一次、runtime 照 _PERF_PENDING 去重
+  const entries = ["trSend", "trCfOpen", "trPvRequest", "trExecSend", "trUbKeep", "trUbClose", "cxRetest", "psRetryBtn", "cdelRun"];
   const users = code.split(/\n(?:async )?function /).filter((b) => /S\.api\.tradeSend\(/.test(b)).map((b) => b.slice(0, b.indexOf("(")));
   ok("用 S.api 送指令的函式就是這幾個(多一個就要有人看過它的 request_id 有沒有沿用):" + users.join(), users.length === entries.length && users.every((n) => entries.indexOf(n) >= 0));
   // 會改變執行狀態的那三個指令一律經過 trSend(冪等:重試沿用同一顆 request_id);直接叫 S.api.tradeSend 會繞過它

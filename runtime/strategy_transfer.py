@@ -38,7 +38,7 @@ _STAGE_RE = re.compile(r"[0-9a-f]{32}")
 
 # What the strategy's own runs leave in its folder: regenerated on the destination, never carried
 OUTPUT_FILES = frozenset(("state.json", "stats.json", "backtest_state.json", "strategy.log", "scan.json", "wf.json",
-                          "drift.json", "perf_refresh.json", "source.json", "transfer.json", "transfer.log"))
+                          "drift.json", "perf_refresh.json", "auto_bt.json", "source.json", "transfer.json", "transfer.log"))
 OUTPUT_DIRS = frozenset(("chart", "versions", "exports", "__pycache__"))
 
 # references/cloud-handoff.md §5 (handoff_env_merge): the app rewrites this block, so the format is exact

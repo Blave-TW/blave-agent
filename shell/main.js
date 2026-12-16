@@ -1785,7 +1785,7 @@ async function strategyLogicI18n(id, langRaw) {
   return v;
 }
 /* 拉回之後本機背景跑的狀態(runtime command_listener 寫的 transfer.json),形狀與淘汰規則同雲端 strategy_reporter._read_transfer:
-   { kind, status, at, err?, exit?, stopped_after_s?, tail? };沒有、壞形狀、結束超過一週、或之後的回測已經寫出更新的 stats.json = null。
+   { kind, status, at, err?, refused?, exit?, stopped_after_s?, tail? };沒有、壞形狀、結束超過一週、或之後的回測已經寫出更新的 stats.json = null。
    renderer 只拿來判「拉回這一份跑完沒」(handoff.js),逐欄再驗一次 */
 function stratTransfer(dir) {
   let d = null; try { d = JSON.parse(fs.readFileSync(path.join(dir, "transfer.json"), "utf8")); } catch (_) { return null; }
@@ -1797,6 +1797,8 @@ function stratTransfer(dir) {
   const out = { kind: d.kind, status: d.status, at: d.at };
   if (d.status === "running" && d.kind === "backtest") { const p = transferProgress(transferLogTail(path.join(dir, "transfer.log"))); if (p) out.progress = p; }
   if (d.status === "failed") out.err = RERUN_ERRS.indexOf(d.err) >= 0 ? d.err : "EXIT";
+  // REFUSED 時是哪一道檢查擋的(runtime 讀 runner 的 verdict 檔;= strategy_reporter.TRANSFER_REFUSED);沒有 = 分不出
+  if (out.err === "REFUSED" && ["LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK"].indexOf(d.refused) >= 0) out.refused = d.refused;
   if (d.kind === "trial" && d.status !== "running") {
     out.exit = Number.isInteger(d.exit) ? d.exit : null;
     if (d.stopped_after_s != null) out.stopped_after_s = 120;   // runtime 只寫 TRANSFER_TRIAL_TIMEOUT_S(120);固定值不讓檔案內容流進畫面

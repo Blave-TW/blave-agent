@@ -2332,7 +2332,7 @@ _VERSION_EVENT_NAME_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 
 def version_restore_note(since):
-    """逐輪注入:這條對話上一輪之後,用戶在版本選單還原過哪幾支。agent 的脈絡裡還是舊碼,
+    """逐輪注入:這條對話上一輪之後,用戶在版本選單還原過哪幾支、背景自動回測替哪幾支鑄了新版。agent 的脈絡裡還是舊碼,
     下一輪若憑記憶整檔寫回,就把還原無聲蓋掉——所以要它先重讀檔案。`since` = 這條對話最後一筆
     turn 的時間;沒有(新對話)就不注入:它的脈絡裡本來就沒有任何一版的碼。
     只給約束、不給成品句(見下面「逐輪規則」那條硬規矩)。"""
@@ -2355,8 +2355,23 @@ def version_restore_note(since):
             events.append(e)
     if not events:
         return None
+    events = events[-VERSION_NOTE_MAX_EVENTS:]
+    # kind "auto_backtest"(command_listener._auto_bt_settle):背景自動回測把改過、沒回測的碼跑完、鑄了 vN;沒有 kind 的是還原
+    autos = [e for e in events if e.get("kind") == "auto_backtest"]
+    events = [e for e in events if e.get("kind") is None]
+    notes = []
+    if events:
+        notes.append(_restore_note(events))
+    if autos:
+        notes.append("[系統訊息,不是使用者說的:"
+                     + ";".join(f"「{e['name']}」改過、沒回測的程式在背景自動回測通過,成了 v{e['n']}" for e in autos)
+                     + "。那一版就是 strategy.py 現在的碼,績效已經更新;不必再為它重跑回測。用戶問起才提是背景自動跑的。]")
+    return "\n".join(notes) or None
+
+
+def _restore_note(events):
     items = []
-    for e in events[-VERSION_NOTE_MAX_EVENTS:]:
+    for e in events:
         prev = e.get("prev")
         item = f"「{e['name']}」還原到 v{e['n']}"
         if isinstance(prev, int) and not isinstance(prev, bool) and prev != e["n"]:

@@ -379,13 +379,13 @@ t("確認框那句依方向拆:up 講「在雲端重跑一次回測」、down �
     c.Date = Date;
     c.chatTyping = new Function("$", "document", "return " + /function chatTyping\(\) \{[\s\S]*?\n\}/.exec(appSrc)[0]).call(null, c.$, c.document);
     vm.createContext(c);
-    vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + ["hoRun", "hoPoll", "hoJobOwns", "hoJobView", "hoJobPaint", "hoCmpTable"].map((n) => (n === "hoRun" || n === "hoPoll" ? "async " : "") + cutFn(n)).join("\n")
+    vm.runInContext(block.replace(/^const /gm, "var ") + "\n" + ["hoRun", "hoPoll", "hoWhy", "hoJobOwns", "hoJobView", "hoJobPaint", "hoCmpTable"].map((n) => (n === "hoRun" || n === "hoPoll" ? "async " : "") + cutFn(n)).join("\n")
       + "\n" + src_consts, c);
     await c.hoRun(dir, "momo", "momo_2", typeB, src);
     for (let i = 0; i < 20 && ["run", "send"].includes((c.HO.jobs.get(dir + ":momo") || {}).phase); i++) await new Promise((r) => setImmediate(r));
     return { c, note, acts, cmp, job: c.HO.jobs.get(dir + ":momo"), txt: note.textContent, btns: btns(acts), feats, polled: polled.length, went, reloaded };
   };
-  const src_consts = ["HO_POLL_MS", "HO_K", "HO_WHY", "HO_DONE"].map((n) => { const i = src.indexOf("const " + n + " = "); let d = 0, k = src.indexOf("=", i) + 1;
+  const src_consts = ["HO_POLL_MS", "HO_K", "HO_WHY", "HO_REFUSED", "HO_DONE"].map((n) => { const i = src.indexOf("const " + n + " = "); let d = 0, k = src.indexOf("=", i) + 1;
     for (; k < src.length; k++) { const ch = src[k]; if ("{[(".includes(ch)) d++; else if ("}])".includes(ch)) d--; else if (ch === ";" && d === 0) break; } return "var " + src.slice(i + 6, k + 1); }).join("\n");
   const S = { "Total Return [%]": 10, "Sharpe Ratio": 1, "Max Drawdown [%]": -5, Trades: 30, start: "2024-01-01", end: "2026-11-01" };
   let f = await flow({ ack: { ok: true, result: { dest: "momo_2", run: "backtest", type: "A" }, missing: [] },

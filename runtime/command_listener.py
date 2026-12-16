@@ -4014,6 +4014,7 @@ def _scheduler_loop(restart=False):
         except Exception as e:
             _log(f"downtime startup check failed: {type(e).__name__}: {e}")
         threading.Thread(target=_downtime_watch_loop, daemon=True, name="downtime-watch").start()
+        threading.Thread(target=_auto_bt_loop, daemon=True, name="auto-rebacktest").start()
         # The desktop's watch is its daemon's supervisor tick: never two. Cloud Windows stays off until
         # the uid=1 canary shows LocalSystem can terminate the NSSM reconciler (spec §2.3, audit 0.1.57)
         if not _local_mode() and platform.system() != "Windows":
@@ -6582,6 +6583,11 @@ def _cmd_delete_strategy(args):
         _kill_transfer(name)
     finally:
         _RESTORE_LOCK.release()
+    # same for an automatic re-backtest of it (killed within one poll; it never restarts while gone)
+    with _AUTO_BT_MU:
+        _AUTO_BT_GONE[name] = time.monotonic()
+        _AUTO_BT_FRONT[:] = [n for n in _AUTO_BT_FRONT if n != name]
+    _auto_bt_wait_stopped(AUTO_BT_SWEEP_WAIT_S, name)
     if prune_member:   # last refusal passed: the membership goes with the files
         _prune_unrouted_member(name)
     entries = set()
@@ -9288,13 +9294,17 @@ def _start_rerun(name, n, path, expect_hash=None):
                      name="restore-rerun-watch").start()
 
 
-def _record_version_event(name, n, prev, backed_up):
+def _record_version_event(name, n, prev, backed_up, kind=None):
     """state/version_events.jsonl — what agent_turn tells the agent next turn (the restore
     never passed through the conversation, and an agent rewriting strategy.py from memory
-    would silently undo it). Newest VERSION_EVENTS_KEEP lines kept."""
-    line = json.dumps({"at": time.time(), "name": name, "n": n,
-                       "prev": prev if isinstance(prev, int) and not isinstance(prev, bool) else None,
-                       "backed_up": bool(backed_up)})
+    would silently undo it). Newest VERSION_EVENTS_KEEP lines kept. `kind` "auto_backtest" = v<n>
+    was minted by the automatic re-backtest (absent = a restore, the older lines' shape)."""
+    doc = {"at": time.time(), "name": name, "n": n,
+           "prev": prev if isinstance(prev, int) and not isinstance(prev, bool) else None,
+           "backed_up": bool(backed_up)}
+    if kind:
+        doc["kind"] = kind
+    line = json.dumps(doc)
     try:
         try:
             with open(VERSION_EVENTS_PATH, encoding="utf-8") as f:
@@ -9456,6 +9466,8 @@ TRANSFER_FILE = "transfer.json"      # = strategy_reporter.TRANSFER_FILE
 TRANSFER_RUN_TIMEOUT_S = RESTORE_RERUN_TIMEOUT_S
 TRANSFER_TRIAL_TIMEOUT_S = 120
 TRANSFER_TAIL = 300
+TRANSFER_VERDICT = ".transfer_verdict.json"   # strategies/<dest>/versions/: the runner's BLAVE_LOOKAHEAD_VERDICT
+TRANSFER_REFUSED = ("LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK")   # = strategy_reporter.TRANSFER_REFUSED
 _TRANSFER_LOCK = threading.Lock()    # one import at a time: two could pick the same free <dest>
 _TRANSFER_PROCS = {}                 # dest → the run Popen this process started
 
@@ -9523,6 +9535,14 @@ def _settle_transfer(name, pid, rc=None, timed_out=False):
                 return "done"
             doc.update(status="failed", err="TIMEOUT" if timed_out else
                        ("SUPERSEDED" if rc == 0 else _classify_rerun(tail)))
+            if doc["err"] == "REFUSED":
+                try:
+                    v = atomic_file.load_json(_transfer_path(name, "versions", TRANSFER_VERDICT), encoding="utf-8")
+                except (OSError, ValueError):
+                    v = None
+                code = _auto_bt_classify(1, "", v, None)[0] if isinstance(v, dict) else None
+                if code in TRANSFER_REFUSED:
+                    doc["refused"] = code
         elif timed_out:
             doc.update(status="done", exit=None, stopped_after_s=TRANSFER_TRIAL_TIMEOUT_S, tail=tail)
         else:
@@ -9607,6 +9627,12 @@ def _start_transfer_run(dest, kind, origin, expect_hash):
     env = _strategy_subprocess_env("backtest", BLAVE_QUIET="1", **extra)
     if kind == "backtest":
         env["BLAVE_EXPECT_CODE_HASH"] = expect_hash
+        # which check refused it (_settle_transfer → `refused`): the page names it instead of guessing
+        env["BLAVE_LOOKAHEAD_VERDICT"] = f"strategies/{dest}/versions/{TRANSFER_VERDICT}"
+        try:
+            os.remove(_transfer_path(dest, "versions", TRANSFER_VERDICT))
+        except OSError:
+            pass
     at = int(time.time())
     with atomic_file.open_truncate(_transfer_path(dest, "transfer.log")) as logf:
         proc = subprocess.Popen([_workspace_python(), script], cwd=WORKSPACE, env=env,
@@ -9876,9 +9902,10 @@ _PERF_PENDING_LOCK = threading.Lock()
 
 
 def _stats_refresh_args(args):
-    """(names, exec_test) — the same shape the api checks (agent_command._stats_refresh_args_error)."""
-    if not isinstance(args, dict) or set(args) not in ({"names"}, {"names", "exec_test"}):
-        raise ValueError("BAD_ARGS: stats_refresh takes names and optionally exec_test")
+    """(names, exec_test) — the same shape the api checks (agent_command._stats_refresh_args_error).
+    `retry: true` (one name, never with exec_test) is the picker's 〔再跑一次〕: _cmd_stats_refresh reads it."""
+    if not isinstance(args, dict) or set(args) not in ({"names"}, {"names", "exec_test"}, {"names", "retry"}):
+        raise ValueError("BAD_ARGS: stats_refresh takes names and optionally exec_test or retry")
     names = args["names"]
     if not isinstance(names, list) or not 1 <= len(names) <= STATS_REFRESH_MAX_NAMES:
         raise ValueError(f"BAD_ARGS: names must list 1–{STATS_REFRESH_MAX_NAMES} strategies")
@@ -9888,6 +9915,8 @@ def _stats_refresh_args(args):
         raise ValueError("BAD_ARGS: duplicate strategy name")
     if "exec_test" in args and (args["exec_test"] is not True or len(names) != 1):
         raise ValueError("BAD_ARGS: exec_test is true and takes exactly one name")
+    if "retry" in args and (args["retry"] is not True or len(names) != 1):
+        raise ValueError("BAD_ARGS: retry is true and takes exactly one name")
     return names, "exec_test" in args
 
 
@@ -10004,9 +10033,20 @@ def _refresh_stats(name, timeout, backtest_hash=None, exec_test=False):
     return int(after[0] // 1_000_000_000)
 
 
-def _run_measured(name, argv, env, timeout):
+class _RunCancelled(Exception):
+    """_run_measured's `cancel` turned true: the child was killed and reaped, nothing to classify."""
+
+
+def _run_measured(name, argv, env, timeout, low=False, cancel=None, on_start=None):
     """subprocess.run(capture_output, timeout) plus the child's peak memory and wall time:
     (returncode or None on timeout — the child killed —, stdout, stderr, seconds, peak_mb).
+    `low`: the child runs below normal priority (POSIX nice 10, Windows BELOW_NORMAL) so the
+    reconciler and the live ticks go first, in its own process group, and a timeout or `cancel` kills
+    the whole tree (_kill_tree, as a restore's re-run): on Windows a venv's python is a launcher, and
+    killing that alone leaves the interpreter running with the strategy's backtest lock.
+    `cancel`: asked every AUTO_BT_YIELD_POLL_S; true → the child is killed and reaped and
+    _RunCancelled raised. `on_start(pid)`: called once the child exists (the automatic re-backtest
+    records it, so a listener that dies under it leaves a pid the next one can stop).
     POSIX reaps with os.wait4, whose rusage carries that one child's own ru_maxrss — exact, no
     matter how short the run (sampling a 2-s poll would miss it). Windows reads the peak working
     set off the process handle. Meanwhile the current size is fed to the slots for the growth
@@ -10015,11 +10055,24 @@ def _run_measured(name, argv, env, timeout):
     t0 = time.monotonic()
     peak = 0
     posix = hasattr(os, "wait4")
+    own = {} if not low else {"start_new_session": True} if os.name != "nt" else {
+        "creationflags": 0x4000 | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}   # BELOW_NORMAL_PRIORITY_CLASS
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
-        p = subprocess.Popen(argv, cwd=WORKSPACE, env=env, stdout=fo, stderr=fe, **_child_kw())
+        p = subprocess.Popen(argv, cwd=WORKSPACE, env=env, stdout=fo, stderr=fe, **_child_kw(**own))
         refresh_capacity.demote_oom(p.pid)
+        if on_start is not None:
+            try:
+                on_start(p.pid)
+            except Exception as e:
+                _log(f"run start hook failed: {type(e).__name__}")
+        if low and hasattr(os, "setpriority"):
+            try:
+                os.setpriority(os.PRIO_PROCESS, p.pid, 10)
+            except OSError:
+                pass
         step = refresh_capacity.sample_interval() if not posix else refresh_capacity.SAMPLE_S
         rc = None
+        asked = t0
         while True:
             if posix:
                 pid, status, ru = os.wait4(p.pid, os.WNOHANG)
@@ -10038,14 +10091,23 @@ def _run_measured(name, argv, env, timeout):
                 if mb:
                     peak = max(peak, mb)
                     _STATS_REFRESH_LOCK.note_rss(name, mb)
-            if time.monotonic() - t0 > timeout:
-                p.kill()
+            stop = False
+            if cancel is not None and time.monotonic() - asked >= AUTO_BT_YIELD_POLL_S:
+                asked = time.monotonic()
+                stop = bool(cancel())
+            if stop or time.monotonic() - t0 > timeout:
+                if low:
+                    _kill_tree(p.pid)
+                else:
+                    p.kill()
                 if posix:
                     _pid, _st, ru = os.wait4(p.pid, 0)
                     p.returncode = -9
                     peak = max(peak, refresh_capacity.maxrss_mb(ru.ru_maxrss))
                 else:
                     p.wait()
+                if stop:
+                    raise _RunCancelled()
                 rc = None
                 break
             time.sleep(step)
@@ -10158,12 +10220,20 @@ def _cmd_stats_refresh(args):
     running); CONFIG_UNREADABLE for the whole batch when portfolio_config.json is there but
     unreadable (who is live cannot be told, and a deployed strategy must not get a backtest).
     Shape errors raise "ValueError: BAD_ARGS: …". The runs' own outcome is perf.refresh in the
-    strategies report, not the ack."""
+    strategies report, not the ack.
+    `retry: true` (one name; the picker's 〔再跑一次〕): an unfunded strategy edited since its last
+    successful backtest is handed to the automatic re-backtest instead (_auto_bt_retry: the failure
+    the button answers is forgotten, the strategy runs first) and the ack adds `auto: [name]`; its
+    skipped code stays CODE_CHANGED, as an old page reads it. Without `retry` such a strategy is
+    CODE_CHANGED as before and left to the watcher."""
     names, exec_test = _stats_refresh_args(args)
     deployed = _deployed_names()
     if deployed is None:
         return {"started": [], "skipped": {n: "CONFIG_UNREADABLE" for n in names}}
     ac, _b = _split_by_type(set(names))
+    if args.get("retry") is True and names[0] in ac and _auto_bt_retry(names[0]):
+        _push(_ON_APPLIED, "auto re-backtest queued")
+        return {"started": [], "skipped": {names[0]: "CODE_CHANGED"}, "auto": [names[0]]}
     started, queued, skipped = [], [], {}
     for name in names:
         if name not in ac:
@@ -10204,21 +10274,28 @@ def _refresh_live_stats(reason):
     deployed = _deployed_names()
     if not deployed:   # no portfolio, or unreadable: nothing to sweep / nobody to guess about
         return
-    if _STATS_REFRESH_LOCK.locked():
-        # a button refresh (up to 15 min for an undeployed backtest) holds the machine: the
-        # budget would go to waiting, and that is not any member's failure — the report runs
-        # on the numbers it has
-        _log(f"performance sweep ({reason}): skipped, a refresh is running")
-        return
-    ac_names, _b = _split_by_type(deployed)
-    deadline = time.monotonic() + STATS_REFRESH_BUDGET_S
-    now = time.time()
-    touched = 0
-    _STATS_REFRESH_LOCK.pause_shared()   # button batches wait for the sweep, not the reverse
+    # an automatic re-backtest of an unfunded strategy gives the machine up to the live ones' sweep
+    # (it is killed and runs again after; never started while the sweep runs)
+    _AUTO_BT_SWEEP.set()
     try:
-        touched = _sweep_members(sorted(ac_names), deadline, now, reason)
+        _auto_bt_wait_stopped(AUTO_BT_SWEEP_WAIT_S)
+        if _STATS_REFRESH_LOCK.locked():
+            # a button refresh (up to 15 min for an undeployed backtest) holds the machine: the
+            # budget would go to waiting, and that is not any member's failure — the report runs
+            # on the numbers it has
+            _log(f"performance sweep ({reason}): skipped, a refresh is running")
+            return
+        ac_names, _b = _split_by_type(deployed)
+        deadline = time.monotonic() + STATS_REFRESH_BUDGET_S
+        now = time.time()
+        touched = 0
+        _STATS_REFRESH_LOCK.pause_shared()   # button batches wait for the sweep, not the reverse
+        try:
+            touched = _sweep_members(sorted(ac_names), deadline, now, reason)
+        finally:
+            _STATS_REFRESH_LOCK.resume_shared()
     finally:
-        _STATS_REFRESH_LOCK.resume_shared()
+        _AUTO_BT_SWEEP.clear()
     if touched:
         _push(_ON_APPLIED, "stats refresh (sweep)")
 
@@ -10268,6 +10345,632 @@ def _resume_perf_refresh():
                 _mark_perf(name, "failed", "EXIT")
             except OSError as e:
                 _log(f"performance refresh record of {name} not settled: {type(e).__name__}")
+
+
+# ── 改過的策略自動重跑回測(spec auto-rebacktest-stale-2026-12-15,Wei 12-15 裁示)──────────────────
+# strategy.py 改過、還沒回測成功(strategy_reporter.backtest_stale)而且沒有金額的 Type A/C:這條 thread 照
+# 更新績效那條回測路(安靜回測、釘 hash、三道檢查、成功就鑄版)在背景跑一次,不經 agent。一次一支、低優先權、
+# 照 refresh_capacity 排;對話回合在跑就讓路;同一份碼被擋下就記住不再跑(auto_bt.json 以 raw hash 為鍵)。
+# 有金額的不跑:上線中的改檔是「檔案已改」警示,鑄版會把它清掉(canon strategy-versions §6/§7)。
+AUTO_BT_FILE = "auto_bt.json"                       # = portfolio_reporter.AUTO_BT_FILE
+AUTO_BT_SCAN_S = 60
+AUTO_BT_QUIET_S = 120                               # the file unchanged this long (and over two scans) before a run
+AUTO_BT_YIELD_POLL_S = 2
+AUTO_BT_FIRST_JITTER_S = 30 * 60                    # cloud: a runtime update starts the whole fleet's backlog at once
+AUTO_BT_ITERATE_STALE_S = 40 * 60                   # = lib/iterate.STALE_S
+AUTO_BT_DATA_BACKOFF_S = (30 * 60, 2 * 3600, 6 * 3600)
+AUTO_BT_NO_TRADES_FINAL = 3                         # a 0-trade Type C may be a data gap: final on the third
+AUTO_BT_SWEEP_WAIT_S = 15
+AUTO_BT_SWEEP_MAX = 3                               # killed by the pre-report sweep this often → final (TIMEOUT)
+AUTO_BT_VERDICT = ".auto_verdict.json"              # strategies/<name>/versions/: runner's BLAVE_LOOKAHEAD_VERDICT
+# = portfolio_reporter.AUTO_BT_ERRS. Final for the hash: the watcher never runs that code again
+# (〔再跑一次〕clears AUTO_BT_RETRYABLE; an edit changes the hash).
+AUTO_BT_FINAL = ("LOOKAHEAD", "END_PINNED", "SETTLEMENT_MASK", "REFUSED", "NO_TRADES", "DATA_STOP",
+                 "TIMEOUT", "EXIT", "MINT_FAILED")
+AUTO_BT_ERRS = AUTO_BT_FINAL + ("DATA", "NO_DATA")
+AUTO_BT_RETRYABLE = ("DATA_STOP", "TIMEOUT", "EXIT", "MINT_FAILED")
+_AUTO_BT_GUARDS = {"end_pinned": "END_PINNED", "txf_settlement": "SETTLEMENT_MASK"}
+_AUTO_BT_STALE = {}                 # name → (stamp, stale): strategy.py and index.json mtime/size, lib_renames
+_AUTO_BT_STALE_MU = threading.Lock()
+_AUTO_BT_PREV = {}                  # name → raw hash at the previous scan
+_AUTO_BT_FRONT = []                 # names 〔再跑一次〕 asked for: run first, no quiet period
+_AUTO_BT_MU = threading.Lock()      # _AUTO_BT_FRONT, _AUTO_BT_RUNNING
+_AUTO_BT_RUNNING = set()            # the one name whose run is in flight (empty or one)
+_AUTO_BT_WAKE = threading.Event()
+_AUTO_BT_SWEEP = threading.Event()  # the pre-report sweep holds the machine: stop and start nothing
+_AUTO_BT_GONE = {}                  # name → monotonic time delete_strategy removed it: a run of it is killed
+AUTO_BT_GONE_S = 60
+
+
+def _auto_bt_path(name):
+    return os.path.join(WORKSPACE, "strategies", name, AUTO_BT_FILE)
+
+
+def _auto_bt_read(name):
+    try:
+        doc = atomic_file.load_json(_auto_bt_path(name), encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    return doc if isinstance(doc, dict) and isinstance(doc.get("hash"), str) else None
+
+
+def _auto_bt_write(name, status, h, prev=None, **kw):
+    """The record the reports read: {status, at, hash, err?, why?, tries?, next_at?, da?}. `prev`
+    carries the retry count over while the hash is the same."""
+    if not os.path.isdir(os.path.join(WORKSPACE, "strategies", name)):
+        return
+    doc = {"status": status, "at": int(time.time()), "hash": h}
+    for k in ("tries", "sweeps"):
+        v = (prev or {}).get(k) if (prev or {}).get("hash") == h else None
+        if isinstance(v, int) and not isinstance(v, bool) and v > 0:
+            doc[k] = v
+    doc.update({k: v for k, v in kw.items() if v is not None})
+    try:
+        _write_json_atomic(_auto_bt_path(name), doc)
+    except OSError as e:
+        _log(f"auto re-backtest record of {name} not written: {type(e).__name__}")
+
+
+def _auto_bt_drop(name):
+    try:
+        _remove_retry(_auto_bt_path(name), "automatic re-backtest record")
+    except RuntimeError as e:
+        _log(f"{e}")
+
+
+def _raw_hash_of(name):
+    import strategy_reporter
+    try:
+        with open(os.path.join(WORKSPACE, "strategies", name, "strategy.py"), "rb") as f:
+            return strategy_reporter.raw_code_hash(f.read())
+    except OSError:
+        return None
+
+
+def _auto_bt_stale_names():
+    """Names whose strategy.py is no stored version's code (strategy_reporter.backtest_stale),
+    cached on the two files' mtime and size like portfolio_reporter.stale_backtests."""
+    import strategy_reporter
+    root = os.path.join(WORKSPACE, "strategies")
+    try:
+        names = sorted(n for n in os.listdir(root) if _STATS_REFRESH_NAME_RE.fullmatch(n))
+    except OSError:
+        return []
+    renames, out, seen = strategy_reporter.lib_renames(), [], set()
+    with _AUTO_BT_STALE_MU:   # the watcher and a stats_refresh {retry} both read it
+        for name in names:
+            try:
+                c = os.stat(os.path.join(root, name, "strategy.py"))
+                i = os.stat(os.path.join(root, name, "versions", "index.json"))
+            except OSError:
+                continue
+            stamp = (c.st_mtime_ns, c.st_size, i.st_mtime_ns, i.st_size, renames)
+            seen.add(name)
+            hit = _AUTO_BT_STALE.get(name)
+            if not hit or hit[0] != stamp:
+                hit = _AUTO_BT_STALE[name] = (stamp, strategy_reporter.backtest_stale(name))
+            if hit[1]:
+                out.append(name)
+        for gone in set(_AUTO_BT_STALE) - seen:
+            _AUTO_BT_STALE.pop(gone, None)
+    return out
+
+
+def _funded_names():
+    """Strategies with money on any account, read as lib.portfolio does (= agent_turn._trading_amounts,
+    which the listener does not import): the UI mirror manager/amounts.ui.json when valid, else
+    portfolio_config.json; `amounts` plus the added accounts' `allocations` cells
+    (exec_style._scoped_total); a config with no `amounts` at all: `weights` > 0 (the pre-08-03 shape
+    lib still trades). None when the config is there but unreadable, or an amount / weight is not a
+    number — who is live cannot be told, so nothing is run."""
+    def load(fname):
+        try:
+            return atomic_file.load_json(os.path.join(WORKSPACE, "manager", fname), encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError):
+            return False
+    src = load("amounts.ui.json")
+    if not (isinstance(src, dict) and isinstance(src.get("amounts"), dict) and isinstance(src.get("exchanges"), dict)):
+        src = load("portfolio_config.json")
+        if src is None:
+            return set()
+        if not isinstance(src, dict):
+            return None
+    amounts = src.get("amounts")
+    if amounts is None:
+        # a config from before `amounts` (2026-08-03) still trades on `weights` (lib.portfolio.strategy_amounts:
+        # account_value × leverage × weight): a weight above 0 is money, whatever the other two read
+        weights = src.get("weights") or {}
+        if not isinstance(weights, dict):
+            return None
+        out = set()
+        for k, w in weights.items():
+            try:
+                if float(w or 0) > 0:
+                    out.add(k)
+            except (TypeError, ValueError):
+                return None
+        return out
+    if not isinstance(amounts, dict):
+        return None
+    alloc = src.get("allocations") if isinstance(src.get("allocations"), dict) else {}
+    out = set()
+    for k in set(amounts) | set(alloc):
+        try:
+            v = float(amounts.get(k, 0) or 0)
+        except (TypeError, ValueError):
+            return None
+        if v + exec_style._scoped_total(alloc.get(k)) > 0:
+            out.add(k)
+    return out
+
+
+def _backtest_lock_held(name):
+    """lib/runner's per-strategy BACKTEST_LOCK held right now (= lib/strategy._backtest_running; the
+    runtime never imports lib). Probed, never waited for."""
+    try:
+        fd = os.open(os.path.join(WORKSPACE, "strategies", name, ".backtest.lock"), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            except OSError:
+                return True
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+            return False
+        import fcntl
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def _iterating(name):
+    """A live lib/iterate session holds the strategy (iterate.json `open`, younger than lib's own
+    STALE_S): its close puts the best round back, so this code is not the one that stays."""
+    try:
+        op = atomic_file.load_json(os.path.join(WORKSPACE, "strategies", name, "iterate.json"),
+                                   encoding="utf-8").get("open")
+    except (OSError, ValueError, AttributeError):
+        return False
+    if not isinstance(op, dict):
+        return False
+    # = lib/iterate._alive: no start time counts as 0 (dead); older than STALE_S is dead; a recorded
+    # turn pid that is gone is dead (lib also compares the start stamp; a reused pid here only waits
+    # out the 40 minutes)
+    started = op.get("started")
+    if isinstance(started, bool) or not isinstance(started, (int, float)):
+        return False
+    if time.time() - started > AUTO_BT_ITERATE_STALE_S:
+        return False
+    pid = str(op.get("pid") or "").partition(":")[0]
+    return not pid.isdigit() or int(pid) <= 0 or _pid_alive(int(pid))
+
+
+def _auto_bt_busy(name):
+    """Another run of this strategy: its backtest lock, a restore's re-run, or 更新績效."""
+    if _backtest_lock_held(name):
+        return True
+    doc = _read_rerun_doc(name)
+    if doc and doc.get("status") == "running":
+        return True
+    with _PERF_PENDING_LOCK:
+        return name in _PERF_PENDING
+
+
+_TURN_LEDGER_RE = re.compile(r"[0-9a-f]{16}\.json")   # agent_turn turn_id = os.urandom(8).hex()
+
+
+def _pid_alive(pid):
+    if os.name == "nt":
+        import ctypes
+        k = ctypes.WinDLL("kernel32")
+        k.OpenProcess.restype = ctypes.c_void_p
+        k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+        k.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
+        if not h:
+            return False
+        try:
+            return k.WaitForSingleObject(h, 0) == 0x102   # WAIT_TIMEOUT = still running
+        finally:
+            k.CloseHandle(h)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True   # EPERM: someone else's live process
+    return True
+
+
+def _ledger_turn_running():
+    """A chat turn no turn slot shows — the desktop's turns are started by the app, not a bridge: the
+    iterate ledger agent_turn writes at every chat turn's start (state/iterate/<turn>.json,
+    write_iterate_ledger) whose `pid` (BLAVE_TURN_PID, "<pid>:<stamp>") is still alive. Only ledgers
+    younger than AUTO_BT_ITERATE_STALE_S are read; one without a pid cannot be told and does not count."""
+    d = os.path.join(WORKSPACE, "state", "iterate")
+    try:
+        names = [n for n in os.listdir(d) if _TURN_LEDGER_RE.fullmatch(n)]
+    except OSError:
+        return False
+    now = time.time()
+    for n in names:
+        p = os.path.join(d, n)
+        try:
+            if now - os.path.getmtime(p) > AUTO_BT_ITERATE_STALE_S:
+                continue
+            pid = str(atomic_file.load_json(p, encoding="utf-8").get("pid") or "").partition(":")[0]
+        except (OSError, ValueError, AttributeError):
+            continue
+        if pid.isdigit() and int(pid) > 0 and _pid_alive(int(pid)):
+            return True
+    return False
+
+
+def _auto_bt_turn_running():
+    """A chat turn anywhere on this machine: a bridge's turn slot or a desktop turn's live ledger."""
+    return _chat_turn_running() or _ledger_turn_running()
+
+
+def _data_access_stamp():
+    return json.dumps(_data_access_flags(), sort_keys=True)
+
+
+def _auto_bt_settled(doc, h, now):
+    """A record for this hash that keeps the watcher off it: a final failure, a DATA failure still
+    backing off, or NO_DATA while the data access it failed under is unchanged."""
+    if not doc or doc.get("hash") != h or doc.get("status") != "failed":
+        return False
+    err = doc.get("err")
+    if err in AUTO_BT_FINAL:
+        return True
+    if err == "DATA":
+        nxt = doc.get("next_at")
+        return isinstance(nxt, (int, float)) and now < nxt
+    if err == "NO_DATA":
+        return doc.get("da") == _data_access_stamp()
+    return False
+
+
+def _auto_bt_cycle(not_before):
+    """One scan: keep every candidate's record current and run at most one. Returns True when a
+    run happened (the caller scans again at once)."""
+    if _downtime_pending():
+        return False
+    funded = _funded_names()
+    if funded is None:
+        return False
+    stale = [n for n in _auto_bt_stale_names() if n not in funded]
+    ac, _b = _split_by_type(stale)
+    with _AUTO_BT_MU:
+        front = [n for n in _AUTO_BT_FRONT if n in ac]
+        _AUTO_BT_FRONT[:] = front
+
+    def mtime(n):
+        try:
+            return os.stat(os.path.join(WORKSPACE, "strategies", n, "strategy.py")).st_mtime
+        except OSError:
+            return 0.0
+    order = front + sorted((n for n in ac if n not in front), key=mtime, reverse=True)
+    now, turn = time.time(), _auto_bt_turn_running()
+    pick = None
+    for name in order:
+        h = _raw_hash_of(name)
+        if not h:
+            continue
+        prev, _AUTO_BT_PREV[name] = _AUTO_BT_PREV.get(name), h
+        doc = _auto_bt_read(name)
+        first = name in front
+        if not first and _auto_bt_settled(doc, h, now):
+            continue
+        want = "waiting" if turn else "queued"
+        # a failed record whose retry is due stays as it reads (稍後自動再跑) until the run starts
+        if not doc or doc.get("hash") != h or doc.get("status") in ("queued", "waiting") and doc.get("status") != want:
+            _auto_bt_write(name, want, h, doc)
+        if pick or turn or _AUTO_BT_SWEEP.is_set():
+            continue
+        quiet = prev == h and now - mtime(name) >= AUTO_BT_QUIET_S
+        if not first and (not quiet or now < not_before):
+            continue
+        if _iterating(name) or _auto_bt_busy(name):
+            continue
+        pick = (name, h)
+    for gone in set(_AUTO_BT_PREV) - set(order):
+        del _AUTO_BT_PREV[gone]
+        _auto_bt_drop(gone)   # no longer a candidate (backtested by the agent, reverted, funded): its record is moot
+    if not pick:
+        return False
+    with _AUTO_BT_MU:
+        if pick[0] in _AUTO_BT_FRONT:
+            _AUTO_BT_FRONT.remove(pick[0])
+    _auto_bt_one(*pick)
+    return True
+
+
+def _auto_bt_one(name, h):
+    """Run `name` at hash `h` once and settle its record."""
+    with _PERF_PENDING_LOCK:
+        if name in _PERF_PENDING:
+            return
+        _PERF_PENDING.add(name)
+    sdir = os.path.join(WORKSPACE, "strategies", name)
+    code, why = None, None
+    try:
+        _STATS_REFRESH_LOCK.acquire_shared(name, refresh_capacity.estimate_mb(sdir))
+        try:
+            doc = _auto_bt_read(name)
+            # the wait for a slot can be long: judge again what may have changed meanwhile
+            if _raw_hash_of(name) != h or _AUTO_BT_SWEEP.is_set():
+                return
+            if _auto_bt_turn_running():
+                _auto_bt_write(name, "waiting", h, doc)
+                return
+            if _iterating(name) or _backtest_lock_held(name):
+                return
+            _auto_bt_write(name, "running", h, doc)
+            with _AUTO_BT_MU:
+                _AUTO_BT_RUNNING.add(name)
+            try:
+                code, why = _auto_bt_run(name, h)
+            finally:
+                with _AUTO_BT_MU:
+                    _AUTO_BT_RUNNING.discard(name)
+        finally:
+            _STATS_REFRESH_LOCK.release_shared(name)
+        _auto_bt_settle(name, h, code, why, doc)
+    except Exception as e:
+        _log(f"auto re-backtest of {name} failed: {type(e).__name__}: {e}")
+        _auto_bt_write(name, "failed", h, _auto_bt_read(name), err="EXIT")
+    finally:
+        with _PERF_PENDING_LOCK:
+            _PERF_PENDING.discard(name)
+    _push(_ON_APPLIED, "auto re-backtest")
+
+
+def _auto_bt_run(name, h):
+    """The quiet backtest of the file as it is, low priority, killed when a chat turn starts.
+    (code, why): code None = success (a new version is current); otherwise one of AUTO_BT_ERRS
+    or the non-final SUPERSEDED / BUSY / YIELD / SWEEP / KILLED."""
+    script = os.path.join("strategies", name, "strategy.py")
+    verdict = os.path.join("strategies", name, "versions", AUTO_BT_VERDICT)
+    vpath = os.path.join(WORKSPACE, verdict)
+    try:
+        os.remove(vpath)
+    except FileNotFoundError:
+        pass
+    env = _strategy_subprocess_env("backtest", BLAVE_QUIET="1", BLAVE_EXPECT_CODE_HASH=h, PYTHONPATH=WORKSPACE,
+                                   BLAVE_LOOKAHEAD_VERDICT=verdict)
+    before = _stats_sig(name)
+    stopped = {}
+
+    def cancel():
+        if time.monotonic() - _AUTO_BT_GONE.get(name, -AUTO_BT_GONE_S) < AUTO_BT_GONE_S:
+            stopped["why"] = "SUPERSEDED"
+        elif _AUTO_BT_SWEEP.is_set():
+            stopped["why"] = "SWEEP"
+        elif _auto_bt_turn_running():
+            stopped["why"] = "YIELD"
+        return bool(stopped)
+    sdir = os.path.join(WORKSPACE, "strategies", name)
+    try:
+        rc, out, err, seconds, peak = _run_measured(
+            name, [_workspace_python(), script], env, RESTORE_RERUN_TIMEOUT_S, low=True, cancel=cancel,
+            on_start=lambda pid: _auto_bt_write(name, "running", h, _auto_bt_read(name), child=pid))
+    except _RunCancelled:
+        return stopped.get("why", "YIELD"), None
+    refresh_capacity.write_cost(sdir, peak, seconds if rc == 0 else None)
+    if rc is None:
+        return "TIMEOUT", None
+    if rc == 0:
+        after = _stats_sig(name)
+        if after is None:
+            return "EXIT", None
+        if after == before:
+            # the runner discards a run whose file changed under it; the same file exiting 0 without
+            # writing stats (a run() never reached, an exception swallowed) is that code's failure
+            return ("SUPERSEDED", None) if _raw_hash_of(name) != h else ("EXIT", None)
+        import strategy_reporter
+        return ("MINT_FAILED", None) if strategy_reporter.backtest_stale(name) else (None, None)
+    try:
+        v = atomic_file.load_json(vpath, encoding="utf-8")
+    except (OSError, ValueError):
+        v = None
+    text = (out or "") + "\n" + (err or "")
+    return _auto_bt_classify(rc, text, v if isinstance(v, dict) else None,
+                             env.get("BLAVE_DATA_ACCESS_WHY") or "unknown")
+
+
+def _auto_bt_classify(rc, text, verdict, data_why):
+    """A failed run's reason: the runner's verdict file first (pass / skip / partial are written
+    too, so only a refusal counts), then its words."""
+    if verdict and verdict.get("verdict") == "fail":
+        return "LOOKAHEAD", None
+    if verdict and verdict.get("verdict") == "guard_refused":
+        return _AUTO_BT_GUARDS.get(verdict.get("guard"), "REFUSED"), None
+    if "is already running" in text:
+        return "BUSY", None
+    if "Backtest refused" in text:
+        return "REFUSED", None
+    if "the weight vector was zero on every bar" in text:
+        return "NO_TRADES", None
+    if "DataAccessError" in text:
+        return "NO_DATA", data_why
+    if any(m in text for m in _RERUN_DATA_MARKS):
+        return "DATA", None
+    if rc == -9 or (hasattr(signal, "SIGKILL") and rc == -signal.SIGKILL):
+        return "KILLED", None   # the OOM killer takes this child first (refresh_capacity.demote_oom)
+    return "EXIT", None
+
+
+def _auto_bt_settle(name, h, code, why, doc):
+    if code is None:
+        _auto_bt_drop(name)
+        try:
+            n = atomic_file.load_json(_versions_path(name, "index.json"), encoding="utf-8").get("current")
+        except (OSError, ValueError, AttributeError):
+            n = None
+        if isinstance(n, int) and not isinstance(n, bool):
+            _record_version_event(name, n, None, False, kind="auto_backtest")
+        return
+    if code == "SUPERSEDED":
+        _auto_bt_drop(name)   # the file changed under the run: the next scan starts over on the new hash
+        return
+    if code == "SWEEP":
+        # a report schedule denser than this backtest's run time would kill it forever: counted, final at the cap
+        n = ((doc or {}).get("sweeps") or 0) if (doc or {}).get("hash") == h else 0
+        n = (n if isinstance(n, int) and not isinstance(n, bool) else 0) + 1
+        if n >= AUTO_BT_SWEEP_MAX:
+            _auto_bt_write(name, "failed", h, doc, err="TIMEOUT", sweeps=n)
+        else:
+            _auto_bt_write(name, "queued", h, doc, sweeps=n)
+        return
+    if code == "BUSY":
+        _auto_bt_write(name, "queued", h, doc)
+        return
+    if code == "YIELD":
+        _auto_bt_write(name, "waiting", h, doc)
+        return
+    if code in ("DATA", "KILLED", "NO_TRADES"):
+        tries = ((doc or {}).get("tries") or 0) if (doc or {}).get("hash") == h else 0
+        tries = (tries if isinstance(tries, int) and not isinstance(tries, bool) else 0) + 1
+        if code == "NO_TRADES" and tries >= AUTO_BT_NO_TRADES_FINAL:
+            final = "NO_TRADES"
+        elif tries > len(AUTO_BT_DATA_BACKOFF_S):
+            final = "DATA_STOP"
+        else:
+            nxt = int(time.time()) + AUTO_BT_DATA_BACKOFF_S[tries - 1]
+            _auto_bt_write(name, "failed", h, None, err="DATA", tries=tries, next_at=nxt)
+            return
+        _auto_bt_write(name, "failed", h, None, err=final, tries=tries)
+        return
+    if code == "NO_DATA":
+        _auto_bt_write(name, "failed", h, doc, err="NO_DATA", why=why, da=_data_access_stamp())
+        return
+    _auto_bt_write(name, "failed", h, doc, err=code if code in AUTO_BT_ERRS else "EXIT")
+
+
+def _auto_bt_retry(name):
+    """〔再跑一次〕: an unfunded strategy edited since its last successful backtest runs first, its
+    retryable failure forgotten. False = not this path (funded, not stale, unreadable config, or a
+    refusal no rerun can change) — the caller answers as for any stats_refresh."""
+    funded = _funded_names()
+    if funded is None or name in funded or name not in _auto_bt_stale_names():
+        return False
+    h = _raw_hash_of(name)
+    doc = _auto_bt_read(name)
+    if not h:
+        return False
+    if doc and doc.get("hash") == h and doc.get("status") == "failed" and doc.get("err") not in AUTO_BT_RETRYABLE:
+        return False
+    with _AUTO_BT_MU:
+        if name in _AUTO_BT_RUNNING:
+            return True   # already running this hash: the button's answer is that run
+        if name not in _AUTO_BT_FRONT:
+            _AUTO_BT_FRONT.insert(0, name)
+    _auto_bt_write(name, "queued", h, None)
+    _AUTO_BT_WAKE.set()
+    return True
+
+
+def _auto_bt_wait_stopped(limit_s, name=None):
+    """Block until no automatic re-backtest (of `name`, or any) runs — its cancel sees
+    _AUTO_BT_SWEEP / _AUTO_BT_GONE within a poll."""
+    end = time.monotonic() + limit_s
+    while time.monotonic() < end:
+        with _AUTO_BT_MU:
+            if not _AUTO_BT_RUNNING if name is None else name not in _AUTO_BT_RUNNING:
+                return True
+        time.sleep(0.2)
+    return False
+
+
+def _auto_bt_first_not_before(now):
+    """When the watcher's first ordinary run may start: at once on the desktop; on a cloud box a random
+    0–AUTO_BT_FIRST_JITTER_S later, so a runtime update does not start the fleet's backlog at one minute.
+    〔再跑一次〕 (the front of the queue) ignores it."""
+    import random
+    return now + (0 if _local_mode() else random.uniform(0, AUTO_BT_FIRST_JITTER_S))
+
+
+def _auto_bt_loop():
+    """The watcher thread (_scheduler_loop starts it once). Cloud: the first runs wait a random
+    0–AUTO_BT_FIRST_JITTER_S after start (records are written meanwhile; 〔再跑一次〕 is not held)."""
+    not_before = _auto_bt_first_not_before(time.time())
+    while True:
+        ran = False
+        try:
+            ran = _auto_bt_cycle(not_before)
+        except Exception as e:
+            _log(f"auto re-backtest scan failed: {type(e).__name__}: {e}")
+        if not ran:
+            _AUTO_BT_WAKE.wait(AUTO_BT_SCAN_S)
+            _AUTO_BT_WAKE.clear()
+
+
+def _auto_bt_child_alive(name, pid):
+    """`pid` is still this strategy's automatic re-backtest (same identity rule as _rerun_pid_alive:
+    after a reboot or a long gap the pid may belong to anything — only its command line naming this
+    strategy's file decides a kill)."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    cmd = _pid_cmdline(pid).replace("\\", "/")
+    return f"strategies/{name}/strategy.py" in cmd
+
+
+def _auto_bt_stop_orphan(name, pid, wait_s=10):
+    """The run a previous listener started outlives it (its own session: a timeout and a turn's
+    yield died with that listener). Killed — tree and all — and waited for, so the backtest lock is
+    free before this listener's watcher can start the same strategy a second time."""
+    if not _auto_bt_child_alive(name, pid):
+        return False
+    _kill_tree(pid)
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end and _auto_bt_child_alive(name, pid):
+        time.sleep(0.1)
+    _log(f"auto re-backtest of {name}: stopped the run a previous listener left (pid {pid})")
+    return True
+
+
+def _resume_auto_backtest():
+    """At listener start: a `running` record was left by a process that is gone. Its child (`child`,
+    recorded at spawn) may still be running — stopped first (_auto_bt_stop_orphan), never left to run
+    beside a new one — and queued again (the restart cut it short, the page must not read 中途出錯).
+    No live child = the run died with that listener: failed EXIT, as _resume_perf_refresh does
+    (〔再跑一次〕 clears it). Must run before the watcher starts (run(), local_daemon)."""
+    sdir = os.path.join(WORKSPACE, "strategies")
+    try:
+        names = sorted(os.listdir(sdir))
+    except OSError:
+        return
+    for name in names:
+        if not _STATS_REFRESH_NAME_RE.fullmatch(name):
+            continue
+        doc = _auto_bt_read(name)
+        if doc and doc.get("status") == "running":
+            stopped = False
+            try:
+                stopped = _auto_bt_stop_orphan(name, doc.get("child"))
+            except Exception as e:
+                _log(f"auto re-backtest orphan of {name} not stopped: {type(e).__name__}")
+            doc.pop("child", None)
+            if stopped:
+                # its run was fine until this listener stopped it: not the code's failure, queued again
+                _auto_bt_write(name, "queued", doc["hash"], doc)
+            else:
+                _auto_bt_write(name, "failed", doc["hash"], doc, err="EXIT")
 
 
 # ── 用戶常駐規則(web 的「Agent 常駐規則」面板)────────────────────────────────
@@ -10641,6 +11344,7 @@ def run(on_applied=None, on_progress=None):
     _resume_restore_watch()
     _resume_transfer_watch()
     _resume_perf_refresh()
+    _resume_auto_backtest()
     try:
         ws_update.resume_watch(WORKSPACE, _pid_cmdline_or_none, lambda: _push(_ON_PROGRESS, "workspace update"))
     except Exception as e:

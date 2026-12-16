@@ -337,6 +337,9 @@ const HO_K = {
   down: { send: (v) => t("ho.p.send.down", v), run: (v) => t("ho.p.run.down", v), trial: (v) => t("ho.p.trial.down", v), go: (v) => t("ho.goDest.down", v) },
 };
 const HO_WHY = { REFUSED: (v) => t("ho.why.REFUSED", v), DATA: (v) => t("ho.why.DATA", v), TIMEOUT: (v) => t("ho.why.TIMEOUT", v), EXIT: (v) => t("ho.why.EXIT", v) };
+// REFUSED 分得出是哪一道檢查(transfer.refused)時講那一道;分不出(舊 runtime、雲端沒帶)= 通用的「回測被擋下」
+const HO_REFUSED = { LOOKAHEAD: (v) => t("ho.why.refused.LOOKAHEAD", v), END_PINNED: (v) => t("ho.why.refused.END_PINNED", v), SETTLEMENT_MASK: (v) => t("ho.why.refused.SETTLEMENT_MASK", v) };
+function hoWhy(tr) { const own = (o, k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(o, k); return tr.err === "REFUSED" && own(HO_REFUSED, tr.refused) ? HO_REFUSED[tr.refused]() : (own(HO_WHY, tr.err) ? HO_WHY[tr.err] : HO_WHY.EXIT)(); }
 // 完成句 = 存到哪 + 比較結論(一句);period 優先(開始或結束不同時先講)
 const HO_DONE = { match: (v) => t("ho.done.match", v), differs: (v) => t("ho.done.differs", v), period: (v) => t("ho.done.period", v), nosrc: (v) => t("ho.done.nosrc", v), none: (v) => t("ho.done.none", v) };
 async function hoRun(dir, id, to, typeB, srcData) {
@@ -382,7 +385,7 @@ async function hoPoll(job) {
       if (JSON.stringify(pg) !== JSON.stringify(job.prog || null)) { job.prog = pg; hoJobPaint(); }
     }
     if (d && job.typeB && tr && tr.status !== "running") { if (!keys) { job.phase = "done"; job.trial = tr; } else return; }   // 試跑出錯也是結果(exit 不是 0)
-    else if (d && tr && tr.status === "failed") { if (!keys) { job.phase = "fail"; job.err = { key: "ho.err.run", vars: { dest: job.dest, why: (HO_WHY[tr.err] || HO_WHY.EXIT)() } }; } else return; }
+    else if (d && tr && tr.status === "failed") { if (!keys) { job.phase = "fail"; job.err = { key: "ho.err.run", vars: { dest: job.dest, why: hoWhy(tr) } }; } else return; }
     else if (d && !job.typeB && !tr && d.stats) { job.phase = "done"; job.dst = d.stats; }
     else if (Date.now() - job.t0 > HO_POLL_MAX_MS) { if (!keys) { job.phase = "fail"; job.err = { key: "ho.err.slow", vars: { dest: job.dest } }; } else return; }
     else continue;

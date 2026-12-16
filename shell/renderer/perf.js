@@ -260,10 +260,18 @@ async function perfClick(B, opener) {
   if (rpBag() === B && !$("rp").hidden) perfPaint(B);
   const args = { names: [name] };
   if (opener && (side === "local" || (typeof rpWfCloud === "function" && rpWfCloud().can_exec_test === true))) args.exec_test = true;
+  // 改過程式碼還沒回測成功、機器會自己重跑回測(報告帶 can_auto_backtest):按〔更新績效〕就是請它現在重跑那一次(retry;spec auto-rebacktest §2.3)
+  const rep = TR_BAGS[side].st && TR_BAGS[side].st.report, auto = !opener && !!rep && rep.can_auto_backtest === true && Array.isArray(rep.stale_backtest) && rep.stale_backtest.indexOf(name) >= 0;
+  if (auto) args.retry = true;
   let r = null;
   try { r = await TR_BAGS[side].api.tradeSend("stats_refresh", args); } catch (_) { r = null; }
   if (PF[side].get(name) !== o) return;   // 又按了一次、或報告已跟上:那一次說了算
   const res = r && r.ok && r.result && typeof r.result === "object" ? r.result : null;
+  // 交給自動重跑回測了(ack auto 帶這支):不畫失敗行;跑的期間策略頁不另畫(設計 auto-rebacktest §策略頁),跑完數字與版本自己換。
+  // 沒排進去(被擋的那一種,改了程式才會再跑)照舊走 CODE_CHANGED 那句
+  if (res && Array.isArray(res.auto) && res.auto.indexOf(name) >= 0) {
+    PF[side].delete(name); if (rpBag() === B && !$("rp").hidden && B.name === name) perfPaint(B); return;
+  }
   if (res && Array.isArray(res.started) && res.started.indexOf(name) >= 0) { trackFeature(opener ? "perf_update_xt" : "perf_update"); o.ackAt = Date.now(); }
   else if (res && res.skipped && res.skipped[name] === "BUSY") { o.ackAt = Date.now(); const m = opener && PFX[side].get(name); if (m) m.busy = true; }
   else if (res && res.skipped && PF_WHY[res.skipped[name]]) o.failed = res.skipped[name];

@@ -1649,6 +1649,7 @@ class Daemon:
         cl._resume_mgmt_watch()
         cl._resume_restore_watch()
         cl._resume_perf_refresh()
+        cl._resume_auto_backtest()
         loops = [self._status_loop, self._account_loop, self._supervise_loop, self._clock_loop]
         if watch_parent:
             self._ppid = os.getppid()

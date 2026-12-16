@@ -10011,6 +10011,13 @@ msgstr "「{name}」{more}的下單標的在這家交易所沒有對應的股票
 msgid "tr.staleBacktest.rejected"
 msgstr "「{name}」回測後改過程式碼，重跑回測或取消勾選才能儲存。"
 
+# 機器會自己重跑回測(can_auto_backtest)時存檔被 STALE_BACKTEST 擋下:還在更新 / 被擋下兩句,句尾不接鈕
+msgid "tr.staleBacktest.running"
+msgstr "「{name}」績效還在更新，跑完才能儲存。"
+
+msgid "tr.staleBacktest.blocked"
+msgstr "「{name}」被擋下，取消勾選才能儲存。"
+
 # runtime _venue_symbol_refusal(VENUE_SYMBOL):綁的加密交易所沒有這支的下單標的,合約／現貨照原句分兩句。{venue} 是交易所品牌名(runtime 原句的那個),{symbol} 用 wf.listSep 接好(同網頁 workspace_pf_rej_venue_symbol／_spot)
 msgid "tr.venueSymbol.rejected"
 msgstr "「{name}」的下單標的 {symbol} 在 {venue} 沒有可下單的合約。請 agent 改成 {venue} 有的標的，或到「選擇策略」取消勾選後再儲存。"
@@ -11655,7 +11662,17 @@ msgid "ho.err.slow"
 msgstr "已存成{at} {dest}，回測跑了 20 分鐘還沒結束。"
 
 msgid "ho.why.REFUSED"
-msgstr "被前視檢查擋下"
+msgstr "回測被擋下"
+
+# REFUSED 分得出是哪一道檢查時(transfer.refused,runtime 讀 runner 的 verdict 檔)
+msgid "ho.why.refused.LOOKAHEAD"
+msgstr "被擋下：用到未來資料"
+
+msgid "ho.why.refused.END_PINNED"
+msgstr "被擋下：結束日寫死"
+
+msgid "ho.why.refused.SETTLEMENT_MASK"
+msgstr "被擋下：沒處理台指期換月跳空"
 
 msgid "ho.why.DATA"
 msgstr "取不到資料"
@@ -13808,6 +13825,10 @@ msgstr "團隊：建立、同意、移除等操作類別，不含人名與金額
 msgid "priv.c.feat.20"
 msgstr "送出訊息時，記怎麼送出的類別，例如打字、按鈕或自動"
 
+# 0.2.3 選擇策略的自動重跑回測(api desktop_telemetry pick_auto_block／pick_auto_retry 的 code、feature_used 的 pick_auto_wait／pick_fix_ask);只記原因類別,不含策略名
+msgid "priv.c.feat.21"
+msgstr "選擇策略：自動更新回測被擋的原因類別、按了再跑一次，不含策略名"
+
 # 0.1.70 達錢 TOUCHANCE 的資料頁(renderer/touchance.js;spec touchance-live-tail §5、§6);字照設計定稿 touchance-copy-2026-12-03
 msgid "tc.name"
 msgstr "達錢 TOUCHANCE"
@@ -14024,6 +14045,94 @@ msgstr "請 agent 重跑"
 # §4 那顆鈕填進輸入框的提示詞({name} = 顯示名)
 msgid "tr.pick.rerunPrompt"
 msgstr "重跑「{name}」的回測，不要改程式碼。"
+
+# 自動重跑回測(設計 auto-rebacktest-2026-12-16 七態;spec auto-rebacktest-stale-2026-12-15):排隊、在跑、等對話結束、還沒有紀錄
+msgid "tr.pick.autoWait"
+msgstr "更新績效中"
+
+# 資料錯誤還在退避重試(runtime DATA),不是錯誤:灰字、沒有鈕
+msgid "tr.pick.autoData"
+msgstr "沒取到資料，稍後自動再跑"
+
+# 這台電腦沒有資料權限(runtime NO_DATA);列尾是資料權限那顆鈕
+msgid "tr.pick.autoNoData"
+msgstr "沒有 Blave 資料，績效沒更新"
+
+# 被擋的原因(列尾〔請 agent 修正〕或〔再跑一次〕);碼 = runtime auto_backtest.err
+msgid "tr.pick.auto.LOOKAHEAD"
+msgstr "用到未來資料，績效不可信"
+
+msgid "tr.pick.auto.END_PINNED"
+msgstr "結束日寫死，訊號停在那天"
+
+msgid "tr.pick.auto.SETTLEMENT_MASK"
+msgstr "沒處理台指期換月跳空"
+
+msgid "tr.pick.auto.REFUSED"
+msgstr "沒通過回測檢查"
+
+msgid "tr.pick.auto.NO_TRADES"
+msgstr "回測期間沒有任何交易"
+
+msgid "tr.pick.auto.EXIT"
+msgstr "回測中途出錯"
+
+msgid "tr.pick.auto.TIMEOUT"
+msgstr "回測跑太久已停下"
+
+msgid "tr.pick.auto.MINT_FAILED"
+msgstr "績效沒更新完"
+
+msgid "tr.pick.auto.DATA_STOP"
+msgstr "沒取到資料，績效沒更新"
+
+# 沒金額、改過程式碼超過 10 分鐘還沒有任何自動回測紀錄
+msgid "tr.pick.auto.NO_RECORD"
+msgstr "績效沒更新"
+
+# 〔再跑一次〕送出後主機沒有排進去(ack 沒帶這支)
+msgid "tr.pick.autoRetryFail"
+msgstr "這次沒有重跑"
+
+# 被擋那一列的列尾鈕;Aria 版帶策略名,同框好幾顆時讀屏分得出來
+msgid "tr.pick.fix"
+msgstr "請 agent 修正"
+
+msgid "tr.pick.fixAria"
+msgstr "請 agent 修正：{name}"
+
+# 〔再跑一次〕(ver.rerunRetry)的可及名稱
+msgid "tr.pick.retryAria"
+msgstr "再跑一次：{name}"
+
+# 〔請 agent 修正〕填進輸入框的提示詞({why} = 下面 fixWhy 其中一句)
+msgid "tr.pick.fixPrompt"
+msgstr "「{name}」的回測被擋下：{why}。請修正後重跑回測。"
+
+msgid "tr.pick.fixWhy.LOOKAHEAD"
+msgstr "用到未來資料"
+
+msgid "tr.pick.fixWhy.END_PINNED"
+msgstr "結束日寫死了"
+
+msgid "tr.pick.fixWhy.SETTLEMENT_MASK"
+msgstr "沒處理台指期換月跳空"
+
+msgid "tr.pick.fixWhy.REFUSED"
+msgstr "沒通過回測檢查"
+
+msgid "tr.pick.fixWhy.NO_TRADES"
+msgstr "回測期間沒有任何交易"
+
+# 框開著時那一列跑完或被擋,讀屏念的一句(role=status;畫面不出字)
+msgid "tr.pick.liveDone"
+msgstr "{name} 績效已更新，可以勾選。"
+
+msgid "tr.pick.liveBlock"
+msgstr "{name} 被擋下"
+
+msgid "tr.pick.liveMany"
+msgstr "{n} 支績效已更新"
 
 # §5 選單列狀態行尾:當日損益(同總覽 tr.ov.day 那個數;{v} = 帶號數字＋幣別)
 msgid "tm.stDayPnl"
