@@ -239,14 +239,17 @@ const doneRows = (fsrc, fname, extra, probe, arg) => {
     const ctl = Object.assign(ctx.caplBlank(), { started: true });
     ok("對照:一般回到找憑證那頁(沒帶 broken)庫裡有能用的照舊到帳密", (() => { const s = Object.assign({}, ctl, { scan: { usable: 1 }, done: "2027/10/20" }); return caplView(s, W) === "l-form"; })());
     ok("私鑰壞那列的腳:匯入備份 btn-fill 在前、重新申請 btn-out、再查一次 btn-quiet 最後;原因句與撤銷句在鈕上方",
-      /add\(capRow\("bad", t\("capl\.s\.cert"\), "", capFrag\(capDo\(t\("capl\.certNoKey"\)\), capDo\(t\("capl\.reapplyCost"\)\),\n\s+capActs\(capBtn\("btn-fill", t\("capl\.importBak"\), \(\) => \{ if \(!CAPL\.busy\) caplLeaveBroken\("have"\); \}[^\n]*\n\s+capBtn\("btn-out", t\("capl\.reapply"\), \(\) => \{ if \(!CAPL\.busy\) caplLeaveBroken\("new"\); \}[^\n]*\n\s+capBtn\("btn-quiet", t\("cap\.retry"\), \(\) => caplStep\("probe"\)/.test(src));
-    { // 〔再查一次〕在途(CAPL.busy)時按匯入備份／重新申請:不換掉 CAPL(在途那一支才清得掉記號,框不會一直鎖著)
-      const hs = [...src.matchAll(/\(\) => \{ if \(!CAPL\.busy\) caplLeaveBroken\("(have|new)"\); \}/g)].map((m) => m[0]);
-      const calls = [], CAPLx = { busy: true };
-      const run = (h) => new Function("CAPL", "caplLeaveBroken", "return (" + h + ")();")(CAPLx, (c) => calls.push(c));
-      hs.forEach(run); const whileBusy = calls.length;
-      CAPLx.busy = false; hs.forEach(run);
-      ok("私鑰壞那列:〔再查一次〕在途時按匯入備份／重新申請什麼都不做,不在途才換路", hs.length === 2 && whileBusy === 0 && JSON.stringify(calls) === JSON.stringify(["have", "new"]), [hs.length, whileBusy, calls]); }
+      /add\(capRow\("bad", t\("capl\.s\.cert"\), "", capFrag\(capDo\(t\("capl\.certNoKey"\)\), capDo\(t\("capl\.reapplyCost"\)\),\n\s+capActs\(capBtn\("btn-fill", t\("capl\.importBak"\), \(\) => caplLeaveBroken\("have"\)[^\n]*\n\s+capBtn\("btn-out", t\("capl\.reapply"\), \(\) => caplLeaveBroken\("new"\)[^\n]*\n\s+capBtn\("btn-quiet", t\("cap\.retry"\), \(\) => caplStep\("probe"\)/.test(src));
+    { // 〔再查一次〕在途(CAPL.busy)時按匯入備份／重新申請:不換掉 CAPL(在途那一支才清得掉記號,框不會一直鎖著)。擋在 caplLeaveBroken 開頭(DOM 段不看 busy)
+      const hs = [...src.matchAll(/\(\) => caplLeaveBroken\("(have|new)"\)/g)].map((m) => m[0]), lb = fnSrc("function caplLeaveBroken(");
+      const go = (busy, choice) => { const calls = [], st = { CAPL: { busy, loc: "x" } };
+        new Function("st", "calls", "var CAPL = st.CAPL; const caplBlank = () => ({}), caplTrack = (k) => calls.push('t:' + k), caplFocusSeg = () => {};\n"
+          + "const caplScanNow = () => { calls.push('scan'); return { then: () => {} }; };\n" + lb + "\ncaplLeaveBroken(" + JSON.stringify(choice) + "); st.CAPL = CAPL;")(st, calls);
+        return { s: st.CAPL, calls }; };
+      const b1 = go(true, "have"), b2 = go(true, "new"), f1 = go(false, "have"), f2 = go(false, "new");
+      ok("私鑰壞那列:〔再查一次〕在途時按匯入備份／重新申請什麼都不做,不在途才換路",
+        hs.length === 2 && b1.calls.length === 0 && b2.calls.length === 0 && b1.s.busy === true && !b1.s.choice
+        && f1.s.choice === "have" && f2.s.choice === "new" && f1.calls.join() === "t:have,scan" && f2.calls.join() === "scan", JSON.stringify([hs.length, b1, f1, f2])); }
     ok("從壞掉那列回來不講「還沒有群益憑證」;剛申請就用不了(l-nokey)照舊只有 capl.noKey",
       src.includes('if (!CAPL.broken) f.appendChild(exp ? caplWithMono("cap-lead", "capl.expired", "date", CAPL.scan.expired) : caplP("cap-lead", t("capl.none")));')
       && src.includes('if (view === "l-nokey") { f.appendChild(capErr(t("capl.noKey"))); return f; }'));

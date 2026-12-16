@@ -321,6 +321,7 @@ function caplBackToBroken() {
 }
 // 之前能用的那張私鑰壞了(l-cert-nokey):帶著選好的路回到找憑證那頁——"have" 匯入備份(不撤銷別台)、"new" 重新申請;埋點同那頁的分段鈕
 function caplLeaveBroken(choice) {
+  if (CAPL.busy) return;   // 〔再查一次〕在途:不換掉 CAPL(在途那一支才清得掉記號,框不會一直鎖著;29aa0937)。DOM 段不看 busy(loader 第一批)
   const keep = { started: true, loc: CAPL.loc, cloud: CAPL.cloud, seen: CAPL.seen };
   // base:進來那一刻庫裡能用的張數(壞的那張也算在內);之後多出來的才是新的那張(自己去群益申請、沒經過精靈也認得,稽核 A5)
   CAPL = Object.assign(caplBlank(), keep, { choice, broken: true, brokenBase: null });
@@ -516,8 +517,8 @@ function caplFlowRows(view, cc) {
   // 之前能用、現在私鑰用不了(D1 v2 §2.6):原因、重新申請的代價,匯入備份在前(不撤銷別台),再查一次留著(原因句只講常見的那種)
   // 匯入備份／重新申請在途(按了〔再查一次〕、回報還沒回來)不換 CAPL:換掉的話在途那一支清不掉記號,框會一直鎖到關掉(同 loader 其他入口)
   else if (view === "l-cert-nokey") add(capRow("bad", t("capl.s.cert"), "", capFrag(capDo(t("capl.certNoKey")), capDo(t("capl.reapplyCost")),
-    capActs(capBtn("btn-fill", t("capl.importBak"), () => { if (!CAPL.busy) caplLeaveBroken("have"); }, "capl-import-bak", off),
-      capBtn("btn-out", t("capl.reapply"), () => { if (!CAPL.busy) caplLeaveBroken("new"); }, "capl-reapply", off),
+    capActs(capBtn("btn-fill", t("capl.importBak"), () => caplLeaveBroken("have"), "capl-import-bak", off),
+      capBtn("btn-out", t("capl.reapply"), () => caplLeaveBroken("new"), "capl-reapply", off),
       capBtn("btn-quiet", t("cap.retry"), () => caplStep("probe"), "capl-probe", off)))));
   else add(capRow("done", t("capl.s.cert"), right));
   // 3 確認帳密(登入一次);3′ 連線檢核(321 才出現)
