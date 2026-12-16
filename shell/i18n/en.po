@@ -2366,6 +2366,726 @@ msgstr "Mini"
 msgid "tr.txfProd.txf"
 msgstr "Full-size"
 
+# CTPro 那幾句裡好幾個檔名／商品並列時的分隔(D1 v2 §2.3:用頓號串成一句)
+msgid "ctp.listSep"
+msgstr ", "
+
+# 頁首紅字槽(tr.ctOff):CTPro 停用了訊號檔,file = Blave_TMF(好幾個用頓號串)、prod = 微台
+msgid "ctp.alertOff"
+msgstr "CTPro disabled {file}, so {prod} no longer follows the lot file."
+
+# 頁首那句後面的鈕(btn-quiet),開停用框。舊字「怎麼恢復」是假話:目前救不回
+msgid "ctp.offHow"
+msgstr "What to Do"
+
+# 停用框標題
+msgid "ctp.offTitle"
+msgstr "CTPro Disabled {file}"
+
+# 停用框 ①:原因是「連續下單」(CTPro 防呆)時;第 0 關:平倉也不會跟
+msgid "ctp.off1"
+msgstr "CTPro flagged this strategy for rapid repeat orders and disabled it. It now ignores lot changes, including exits."
+
+# 停用框 ①:原因不是「連續下單」時(只講量得到的事實)
+msgid "ctp.off1b"
+msgstr "CTPro disabled this strategy. It now ignores lot changes, including exits."
+
+# 停用框 ②:帳上口數與目標(只有兩者不同時才出;第 0 關)
+msgid "ctp.off2"
+msgstr "{prod} holds {held} lots, and the target is {tgt}."
+
+# CTPro 那幾句並列時最後一項前的連接(zh 同頓號;en “ and ”)
+msgid "ctp.listAnd"
+msgstr " and "
+
+# 頁首紅字槽:好幾個訊號檔同時被停用(複數;file、prod 已串好)
+msgid "ctp.alertOffN"
+msgstr "CTPro disabled {file}, so {prod} no longer follow the lot file."
+
+# 停用框 ①(好幾個檔、連續下單)
+msgid "ctp.off1N"
+msgstr "CTPro flagged these strategies for rapid repeat orders and disabled them. They now ignore lot changes, including exits."
+
+# 停用框 ①(好幾個檔、原因不是連續下單)
+msgid "ctp.off1bN"
+msgstr "CTPro disabled these strategies. They now ignore lot changes, including exits."
+
+# 停用框 ③(好幾個檔;只在連續下單時出)
+msgid "ctp.off3N"
+msgstr "The “狀態” (status) switch on the “策略” (strategies) page still looks on, but they are disabled."
+
+# 停用框恢復步驟 1(第 0 關跟指示同一行、主墨)
+msgid "ctp.rec1"
+msgstr "In the top-left corner, press “交易進行中” to switch to “已停止交易” (trading off). Re-enabling with trading on may place an order."
+
+# 停用框恢復步驟 2(file = Blave_TMF;多檔串好)。帳戶區那顆也寫「清」(表頭「清倉」),用欄名分開(12-14 ctpro-test 截圖)
+msgid "ctp.rec2"
+msgstr "On the home page’s strategy area, press “清” (list) on the row of {file}’s group. Not the “清” in the “清倉” (close out) column of the account area."
+
+# 恢復步驟 2 小字(多檔才出)
+msgid "ctp.rec2subN"
+msgstr "Repeat steps 2 and 3 for each group"
+
+# 停用框恢復步驟 3
+msgid "ctp.rec3"
+msgstr "Check {file}, right-click, and choose “【恢復】手動恢復異常狀態” (restore abnormal state)"
+
+# 恢復步驟 3 小字:做對了會看到什麼
+msgid "ctp.rec3sub"
+msgstr "Its status turns to a green check"
+
+# 停用框恢復步驟 5
+msgid "ctp.rec5"
+msgstr "In the top-left corner, press “已停止交易” to switch back to “交易進行中” (trading on)"
+
+# 停用框／恢復後那一框:一個商品、目標不是 0,接在 ctp.rec6Lead 後(diff = 目標減帳上,帶正負號;原字:表頭「補單」、列上鈕「補」;補／清 12-14 定稿,一句上限 40 字拆兩個 key)
+msgid "ctp.rec6"
+msgstr "Press “補” (fill) on its row in CTPro’s account area; the confirm window’s “補單口數” (fill lots) should be {diff}."
+
+# 停用框／恢復後那一框:好幾個商品、任一個目標不是 0,接在 ctp.rec6Lead 後(補／清 12-14 定稿)
+msgid "ctp.rec6N"
+msgstr "Press “補” (fill) on each row in CTPro’s account area; “補單口數” (fill lots) should equal target minus held."
+
+# 停用框／恢復後那一框:目標是 0(補／清 12-14 定稿)
+msgid "ctp.rec6Zero"
+msgstr "The group row showing 0 doesn’t mean it closed. Go by the account. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+
+# rec6 小字:補了還對不上的出路
+msgid "ctp.rec6sub"
+msgstr "If it still doesn’t match, switch back to Blave Direct in Settings › Order Routing"
+
+# ctp.rec6／rec6N 的第一句(補／清 12-14 定稿)
+msgid "ctp.rec6Lead"
+msgstr "The group row matching the target doesn’t mean it filled. Go by the account."
+
+# 頁首紅字槽:CTPro 恢復後帳上跟目標不同(單檔;held、tgt 帶正負號,每輪重算)
+msgid "ctp.alertShort"
+msgstr "CTPro is back, but {prod} holds {held} lots against a target of {tgt}."
+
+# 頁首紅字槽:同上,好幾個檔
+msgid "ctp.alertShortN"
+msgstr "CTPro is back, but {prod} don’t match the target."
+
+# 恢復後對不上那一框的標題
+msgid "ctp.shortTitle"
+msgstr "Account Doesn’t Match Target"
+
+# 事件列與本機通知標題:恢復後帳上跟目標不同(P1)
+msgid "ctp.evShort"
+msgstr "{prod} doesn’t match the target after CTPro restore"
+
+# 事件列附註(寫入當下的數字;目標不是 0;補／清 12-14 定稿)
+msgid "ctp.evShortNote"
+msgstr "Holds {held} lots, target {tgt}. Press “補” (fill) on its row in CTPro’s account area."
+
+# 事件列附註:目標是 0(補／清 12-14 定稿)
+msgid "ctp.evShortNoteZero"
+msgstr "Holds {held} lots, target 0. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+
+# 總覽事件列:CTPro 模式下暫停的附註(12-07 事件表;取代 tr.ov.evHaltNote 的「平倉與停損停利照常執行」)
+msgid "ctp.evHaltNote"
+msgstr "CTPro keeps the last lots"
+
+# 本機通知內文:附註第一句
+msgid "ctp.notifShortNote"
+msgstr "Holds {held} lots, target {tgt}."
+
+# 設定 › 送單:區標題與選單名
+msgid "ctp.route"
+msgstr "Order Routing"
+
+# 送單選單:Blave 直接送
+msgid "ctp.routeDirect"
+msgstr "Blave Direct"
+
+# 送單選單:還沒設定時(會開設定框)
+msgid "ctp.routeCtPick"
+msgstr "Via CTPro…"
+
+# 送單選單:設定好了
+msgid "ctp.routeCt"
+msgstr "Via CTPro"
+
+# 下單中改送單:選單彈回,這一行講原因
+msgid "ctp.needPause"
+msgstr "Press Pause Trading before changing order routing."
+
+# 送單選單:下單程式沒在跑,但 runtime 還沒確定(app 剛重開、當機重試中)
+msgid "ctp.waitRoute"
+msgstr "Trading just stopped. You can change order routing in a few minutes."
+
+# 送單選單:下單程式當機、正在自動重啟(supervisor 還想重啟)時改送單被擋;後面接〔暫停下單〕(review-e3 B 定稿)
+msgid "ctp.retryRoute"
+msgstr "Trading stopped and is restarting itself. Press Pause Trading before changing order routing."
+
+# 啟動框補齊列單第一筆(CTPro 模式;12-07 tr.opt.catchWillCt)
+msgid "ctp.catchWill"
+msgstr "CTPro will {side} {sym} {n}"
+
+# 啟動框等新訊號說明(CTPro 模式,機器放行減倉;12-07 tr.opt.waitDescCt)
+msgid "ctp.waitDesc"
+msgstr "Lot files stay as they are. After that, reduce only until the signal flips."
+
+# 啟動框等新訊號說明(CTPro 模式,舊 lib;12-07 §7 提醒)
+msgid "ctp.waitDescOld"
+msgstr "Lot files stay as they are until the next signal."
+
+# 啟動框常駐句(CTPro 模式;12-07 tr.keep.ctpro)
+msgid "ctp.keep"
+msgstr "CTPro must be open and on “交易進行中” (trading on) for lots to reach your account."
+
+# 啟動框說明行(CTPro 模式;12-07 tr.means.ctpro)
+msgid "ctp.meansLine"
+msgstr "If the computer sleeps or Blave closes, CTPro holds the last lots."
+
+# 啟動框細節 1(CTPro 模式;12-07 tr.means.ct1)
+msgid "ctp.means1"
+msgstr "Lots change only while the computer is awake, Blave is open and online."
+
+# 啟動框細節 2(CTPro 模式;12-07 tr.means.ct3)
+msgid "ctp.means3"
+msgstr "After restarting Blave, press Start Trading again."
+
+# 啟動框細節 3(CTPro 模式;12-07 tr.means.ctStop)
+msgid "ctp.meansStop"
+msgstr "{venue} has no broker-side stops, so nothing exits while Blave is stopped."
+
+# 頁首原因行:CTPro 模式暫停中(12-07 tr.haltCtpro)
+msgid "ctp.halt"
+msgstr "Blave no longer changes lots. CTPro keeps the last lots and still rolls them before expiry. To stop fully, turn off “交易進行中” (trading on) in CTPro."
+
+# 頁首原因行:CTPro 模式 Blave 重開過(12-07 tr.restartCtpro)
+msgid "ctp.restart"
+msgstr "Blave restarted and isn’t changing lots. If CTPro is open, it trades to the last lots. Press Start Trading to resume."
+
+# 頁首原因行:CTPro 模式電腦重開過(12-07 tr.restartCtproMachine)
+msgid "ctp.restartMachine"
+msgstr "This computer restarted and Blave isn’t changing lots. If CTPro is open, it trades to the last lots. Press Start Trading to resume."
+
+# 頁首原因行:口數檔被別的程式改過的 HALT,英文介面(zh 照機器端那五種原句;待設計)
+msgid "ctp.haltTamper"
+msgstr "A lot file was changed outside Blave and trading paused. Turn off “交易進行中” (trading on) in CTPro before checking."
+
+# 暫停框 ①(CTPro 模式;12-07 tr.stopCt1)
+msgid "ctp.stop1"
+msgstr "After pausing, Blave stops changing lots. CTPro keeps the last lots and still rolls them before expiry."
+
+# 暫停框 ②(CTPro 模式;12-07 tr.stopCt2)
+msgid "ctp.stop2"
+msgstr "To stop fully, turn off “交易進行中” (trading on) in CTPro."
+
+# 暫停框 ③(CTPro 模式;rows = 帳上口數,例:小台 −1、微台 +2;12-07 tr.stopCt3)
+msgid "ctp.stop3"
+msgstr "“Pause and Close Positions” sets the lot files to 0. CTPro then closes {rows}."
+
+# 頁首紅字槽:CTPro 沒跟上;list = ctp.lagItem 用 trCtproList 串(review-e3 D 定稿,拿掉時長)
+msgid "ctp.lagLine"
+msgstr "CTPro is behind: {list} not filled."
+
+# 頁首鈕:開檢查框(12-07 tr.ctCheck)
+msgid "ctp.checkBtn"
+msgstr "Check CTPro"
+
+# 檢查框開頭;list = ctp.chkItem 用 trCtproList 串(review-e3 D 定稿)
+msgid "ctp.chkLead"
+msgstr "Not in your account yet: {list}. Check these in CTPro:"
+
+# 檢查框第 1 項(D1 v2 ct.chk.1)
+msgid "ctp.chk1"
+msgstr "CTPro is open, top-left shows “交易進行中” (trading on)"
+
+# 檢查框第 2 項(D1 v2 ct.chk.2)
+msgid "ctp.chk2"
+msgstr "Home page “訊號狀態” (signal status) shows “連線”"
+
+# 檢查框第 3 項(12-07 ct.chk.2)
+msgid "ctp.chk3"
+msgstr "“模” (simulation) is unchecked"
+
+# 檢查框第 4 項(12-07 ct.chk.3)
+msgid "ctp.chk4"
+msgstr "{file} has a strategy group, multiplier 1"
+
+# 檢查框第 5 項(12-07 ct.chk.4)
+msgid "ctp.chk5"
+msgstr "The “策略” page folder is {dir}"
+
+# 檢查框最後一行(.cf-note;設計 12-14:檢查框裡照留)
+msgid "ctp.chkManual"
+msgstr "Before closing it yourself, turn off “交易進行中” (trading on), or CTPro may reopen it."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.closeCt)
+msgid "ctp.ubClose"
+msgstr "“Close and disconnect” sets the lot files to 0 and disconnects once CTPro closes them."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt)
+msgid "ctp.ubKeep"
+msgstr "After “Disconnect without closing”, the files keep the last lots and CTPro keeps holding them."
+
+# 解除連接詢問框(CTPro 模式;12-07 tr.ub.keepCt2)
+msgid "ctp.ubKeep2"
+msgstr "To stop that, turn off “交易進行中” (trading on) in CTPro."
+
+# 解除連接平倉中(CTPro 模式;12-07 tr.ub.runLineCt)
+msgid "ctp.ubRun"
+msgstr "Disconnects once CTPro closes them. Closing this window won’t stop it."
+
+# 解除連接列上的狀態:等 CTPro(12-07 tr.ub.stCt)
+msgid "ctp.ubSt"
+msgstr "Waiting for CTPro"
+
+# 平不掉的框標題(n 個;12-07 tr.ub.ctFailTitle1 的通用版)
+msgid "ctp.ubFailTitle"
+msgstr "CTPro hasn’t closed {n} positions. Still connected."
+
+# 平不掉的框標題(1 個;12-07 tr.ub.ctFailTitle1)
+msgid "ctp.ubFailTitle1"
+msgstr "CTPro hasn’t closed 1 position. Still connected."
+
+# 平不掉的框:沒跟上(review-e3 C 定稿,拿掉「過了 1 分鐘」)
+msgid "ctp.ubFail"
+msgstr "The lot file says 0, but the position is still there. Check “交易進行中” (trading on) and “模” (simulation) in CTPro."
+
+# 平不掉的框次鈕(12-07 tr.ub.ctDirect)
+msgid "ctp.ubDirect"
+msgstr "Close Directly with Blave"
+
+# 改由 Blave 直接平的確認框(rows 同暫停框;12-07 tr.ub.ctDir2)
+msgid "ctp.ubDir2"
+msgstr "Blave market-closes {rows} and disconnects once all fill."
+
+# 改由 Blave 直接平的確認框主鈕(danger;12-07 tr.ub.ctDirGo)
+msgid "ctp.ubDirGo"
+msgstr "Close at Market and Disconnect"
+
+# 設定框第 3 步:螢幕太矮、縮放大於 100%(D1 v2 §2.2 ct.small)
+msgid "ctp.small"
+msgstr "On this screen, CTPro’s “建立或加入群組” button is cut off at the bottom. Lower the display scale to see it."
+
+# 啟動框補齊說明(CTPro 模式;12-07 tr.opt.catchHow.ctpro,en 整句)
+msgid "ctp.catchDesc"
+msgstr "CTPro catches up to the current signal now; you may join mid-trade."
+
+# 頁首原因行:口數檔被改過、已改回並暫停(12-07 tr.haltCtTamper)
+msgid "ctp.haltTamperBack"
+msgstr "A lot file was changed outside Blave, so Blave restored it and paused. Turn off “交易進行中” (trading on) in CTPro before checking."
+
+# 頁首原因行:帳戶對不上那兩句後面(12-07 tr.haltCtFirst)
+msgid "ctp.haltFirst"
+msgstr "Turn off “交易進行中” (trading on) in CTPro first."
+
+# 改送單／直接平／關閉部位被擋:平倉還在跑(runtime FLATTEN_BUSY;review-e3 F 定稿)
+msgid "ctp.flattenBusy"
+msgstr "A close is still running. Try again once it finishes."
+
+# ctp.lagLine 的一項(review-e3 D)
+msgid "ctp.lagItem"
+msgstr "{prod} {n} lot(s)"
+
+# ctp.chkLead 的一項(review-e3 D)
+msgid "ctp.chkItem"
+msgstr "{prod} {n} lot(s)"
+
+# 帳戶對不上那一行:先關 CTPro 那句之後的短版底句(review-e3〈可以〉)
+msgid "ctp.haltShort"
+msgstr "Blave no longer changes lots. CTPro keeps the last lots and still rolls them before expiry."
+
+# 頁首原因行:CTPro 模式 Blave 重開過、沒有策略設金額(review-e3 E)
+msgid "ctp.restartZ"
+msgstr "Blave restarted and isn’t changing lots. If CTPro is open, it trades to the last lots."
+
+# 頁首原因行:CTPro 模式電腦重開過、沒有策略設金額(review-e3 E)
+msgid "ctp.restartMachineZ"
+msgstr "This computer restarted and Blave isn’t changing lots. If CTPro is open, it trades to the last lots."
+
+# 篡改暫停 occupied(files = 檔名串;review-e3 A)
+msgid "ctp.tamperOccupied"
+msgstr "A folder is sitting where {files}.txt should be, so Blave paused. Turn off “交易進行中” (trading on) in CTPro, delete that folder, then press Close Positions."
+
+# 篡改暫停 stuck,後接 ctp.tamperCloseDo(review-e3 A)
+msgid "ctp.tamperStuck"
+msgstr "{files} was changed outside Blave and couldn’t be restored, so Blave paused."
+
+# 篡改暫停 unchecked,後接 ctp.tamperCloseDo(review-e3 A)
+msgid "ctp.tamperUnchecked"
+msgstr "Blave couldn’t check {files}, so it paused."
+
+# 篡改暫停 stuck／unchecked 的出口(review-e3 A)
+msgid "ctp.tamperCloseDo"
+msgstr "Turn off “交易進行中” (trading on) in CTPro, check the position, then press Close Positions."
+
+# 篡改暫停 quarantine moved(review-e3 A)
+msgid "ctp.tamperMoved"
+msgstr "The signal folder had a file Blave didn’t write ({files}). Blave moved it aside and paused. Turn off “交易進行中” (trading on) in CTPro and check the position wasn’t changed."
+
+# 篡改暫停 quarantine stuck／left,後接 ctp.tamperLeftDo(review-e3 A;一句上限 40 字,拆成兩個 key)
+msgid "ctp.tamperLeft"
+msgstr "The signal folder has a file Blave didn’t write ({files}), and it’s still there, so Blave paused."
+
+# 篡改暫停 quarantine stuck／left 的出口(review-e3 A 後半句)
+msgid "ctp.tamperLeftDo"
+msgstr "Turn off “交易進行中” (trading on) in CTPro and move that file out of the folder."
+
+# 暫停中〔關閉部位〕的鈕名與確認框標題(review-e3 A)
+msgid "ctp.closeTitle"
+msgstr "Close Positions"
+
+# 〔關閉部位〕確認框 ①(rows 同部位表帳上那欄;R11 最終定稿:交易關著時 CTPro 不會自己平,不講它會平)
+msgid "ctp.close1"
+msgstr "Blave sets the lot files to 0 for {rows}."
+
+# 〔關閉部位〕確認框 ②(第 0 關,主墨;補／清 12-14 定稿:交易關著時讀到 0 不會送單,平倉靠帳戶區那一列的「清」;原字:表頭「清倉」、列上鈕「清」)
+msgid "ctp.close2"
+msgstr "After you press it, press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+
+# 〔關閉部位〕被擋:有排程或在跑的策略程式碰這個商品(close_symbol REFUSED;review-e3 複看定稿)
+msgid "ctp.closeRefused"
+msgstr "A strategy program is trading this product. Stop it, then try again."
+
+# 〔關閉部位〕回來:寫了 0、帳上還在(FAILED;補／清 12-14 定稿)
+msgid "ctp.closeLag"
+msgstr "The lot file says 0, but the position is still there. Press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+
+# 〔關閉部位〕回來:收盤(FAILED + reason ctpro_queued;補／清 12-14 定稿)
+msgid "ctp.closeShut"
+msgstr "The lot file says 0, and the market is closed. After the open, press “清” in the “清倉” (close out) column on its row in CTPro’s account area."
+
+# 〔關閉部位〕回來:沒收到結果(UNCONFIRMED;R12 定稿)
+msgid "ctp.closeAck"
+msgstr "Blave got no result, so the lot file may not say 0. Press Close Positions again."
+
+# 〔關閉部位〕回來:0 沒寫進口數檔(檔案被別的程式佔用;close_symbol NOT_WRITTEN;稽核第九輪 R17;定稿)
+msgid "ctp.closeNotWritten"
+msgstr "Blave couldn’t write the lot file, so the position is unchanged. Wait a moment, then press Close Positions again."
+
+# 直接平:改回前替用戶按了暫停、改回又被擋時接在擋下那句後面(稽核第六輪 S26;R12 定稿)
+msgid "ctp.ubPausedNote"
+msgstr "Blave paused trading for you."
+
+# 〔關閉部位〕等 CTPro 平的時候下單恢復了(close_symbol RESUMED);框裡只留〔關閉〕(設計 closeResumed 12-14 定稿)
+msgid "ctp.closeResumed"
+msgstr "Trading resumed before CTPro finished, so Blave stopped waiting. The position may still be open. To close it, press Pause Trading and choose Pause and Close Positions."
+
+# 平不掉的框標題(沒有數字:只剩未確認;review-e3 C)
+msgid "ctp.ubFailTitleN"
+msgstr "CTPro hasn’t finished closing. Still connected."
+
+# 平不掉的框:口數檔沒寫進去(reason ctpro_write;review-e3 C)
+msgid "ctp.ubFailWrite"
+msgstr "Blave couldn’t write the lot file, so CTPro won’t close it. Press Check Again to retry."
+
+# 平不掉的框:送單設定讀不到(reason ctpro_route_unreadable),後接 ctp.ubFailPathDo(review-e3 複看定稿;一句上限 40 字,拆成兩個 key)
+msgid "ctp.ubFailPath"
+msgstr "Blave can’t read the order routing settings, so the lot file wasn’t written and Blave can’t close it."
+
+# 平不掉的框:送單設定讀不到的出口(review-e3 複看定稿後半)
+msgid "ctp.ubFailPathDo"
+msgstr "Turn off “交易進行中” (trading on) in CTPro, press “Disconnect without closing”, then close it at your broker."
+
+# 平不掉的框:沒收到寫檔結果(review-e3 C)
+msgid "ctp.ubFailAck"
+msgstr "Blave got no reply from writing the lot file, so it may not say 0. Press Check Again to write it again."
+
+# 平不掉的框:讀不到帳上(last_flatten held_known false;review-e3 C)
+msgid "ctp.ubFailRead"
+msgstr "The lot file says 0, but Blave can’t read the account to see if it closed. Press Check Again to read it again."
+
+# 平不掉的框:收盤(reason ctpro_queued;review-e3 C)
+msgid "ctp.ubFailShut"
+msgstr "The lot file says 0. The market is closed, so CTPro closes it after the open. Press Check Again then."
+
+# 平不掉的框列上狀態:沒寫入(review-e3 C)
+msgid "ctp.stNotWritten"
+msgstr "Not written"
+
+# 平不掉的框列上狀態:等開盤(review-e3 C)
+msgid "ctp.stWaitOpen"
+msgstr "Waiting for open"
+
+# 直接平的框鎖住時的鈕字(review-e3 必改 10)
+msgid "ctp.backing"
+msgstr "Switching Back…"
+
+# 改由 Blave 直接平被擋:下單還沒停(back 回 NOT_HALTED;review-e3 F 定稿)
+msgid "ctp.ubNotHalted"
+msgstr "Trading hasn’t stopped yet. Wait a moment, then try again."
+
+# 設定框第 3 步:螢幕太矮、100% 也放不下(D1 v2 §2.2 ct.smallB)
+msgid "ctp.smallB"
+msgstr "This screen is too short, so CTPro’s “建立或加入群組” button is cut off. Set up on a taller screen."
+
+# 鈕:開 Windows 顯示設定(D1 v2 ct.openDisplay)
+msgid "ctp.openDisplay"
+msgstr "Open Display Settings"
+
+# 設定框第 2 步:資料夾裡不是 Blave 寫的檔移不走(files = 檔名)
+msgid "ctp.stuck"
+msgstr "Blave couldn’t move a file it didn’t write in this folder: {files}. Close the app that has it open and check again."
+
+# 鈕:打開訊號資料夾
+msgid "ctp.openDir"
+msgstr "Open Folder"
+
+# 設定框標題
+msgid "ctp.title"
+msgstr "Send Orders via CTPro"
+
+# 設定框步驟 1
+msgid "ctp.st.1"
+msgstr "Signal folder"
+
+# 設定框步驟 2
+msgid "ctp.st.2"
+msgstr "Check lots"
+
+# 設定框步驟 3
+msgid "ctp.st.3"
+msgstr "Set up CTPro"
+
+# 設定框步驟 4
+msgid "ctp.st.4"
+msgstr "Hand over to CTPro"
+
+# 設定框步驟 5
+msgid "ctp.st.5"
+msgstr "Turn on trading in CTPro"
+
+# 鈕
+msgid "ctp.useDir"
+msgstr "Use This Folder"
+
+# 鈕
+msgid "ctp.otherDir"
+msgstr "Choose Another"
+
+# 鈕:被拒之後改用預設資料夾
+msgid "ctp.useDefault"
+msgstr "Use C:\\Blave-CTPro"
+
+# 資料夾被拒:同步軟體(app = OneDrive／Dropbox／Google Drive／iCloudDrive)
+msgid "ctp.rejSync"
+msgstr "{app} syncs this folder, so lot files may lag or change."
+
+# 資料夾被拒:agent 寫得到(workspace、上層、家目錄、TEMP)
+msgid "ctp.rejWs"
+msgstr "The agent can edit this folder. Pick another one."
+
+# 資料夾被拒:網路磁碟
+msgid "ctp.rejNet"
+msgstr "Folders on network drives can’t be used."
+
+# 資料夾被拒:寫不進去或不存在
+msgid "ctp.rejWrite"
+msgstr "Blave can’t write to this folder."
+
+# 核對口數:對不上
+msgid "ctp.mismatch"
+msgstr "Your account and Blave’s records differ. They must match to continue."
+
+# 核對口數對不上:兩條出路
+msgid "ctp.mismatchDo"
+msgstr "If the difference is from your own trades, settle it at {venue}. If not, ask the agent to check."
+
+# 對不上那張表的欄名
+msgid "ctp.colBook"
+msgstr "Blave’s record"
+
+# 核對口數:讀不到帳戶
+msgid "ctp.readFail"
+msgstr "Couldn’t read {venue} positions. They’re needed to continue."
+
+# 鈕
+msgid "ctp.recheck"
+msgstr "Check Again"
+
+# 鈕:把一句話帶進聊天框,不送出
+msgid "ctp.askAgent"
+msgstr "Ask the Agent"
+
+# 帶進聊天框的那句(不送出)
+msgid "ctp.askPrompt"
+msgstr "CTPro setup is stuck at checking lots: {prod} Blave records {book}, the account holds {held}."
+
+# 核對口數做完:組合裡沒有部位
+msgid "ctp.lotsNone"
+msgstr "No positions"
+
+# 第 3 步 ①(CTPro 原字照中文)
+msgid "ctp.cfg1"
+msgstr "On the “策略” page, set “策略訊號資料夾位置” to {dir} and refresh"
+
+# 第 3 步 ① 小字
+msgid "ctp.cfg1sub"
+msgstr "{files} appear"
+
+# 第 3 步 ②
+msgid "ctp.cfg2"
+msgstr "For each file, press “建立或加入群組” to make one group per file"
+
+# 第 3 步 ② 小字
+msgid "ctp.cfg2sub"
+msgstr "Its “狀態” switch turns on by itself"
+
+# 第 3 步 ③
+msgid "ctp.cfg3"
+msgstr "In each group, check “模” (simulation) first, then set the product with the gear."
+
+# 第 3 步 ③ 第 0 關(主墨,同一項)
+msgid "ctp.cfg3warn"
+msgstr "Setting the product with “模” unchecked may place a real order."
+
+# 第 3 步 ③ 小字(list = 每個檔選哪個商品)
+msgid "ctp.cfg3sub"
+msgstr "Exchange TAIFEX. {list}"
+
+# 第 3 步 ③ 小字裡的一項
+msgid "ctp.cfgPick"
+msgstr "{file}: {prod}"
+
+# 第 3 步 ④
+msgid "ctp.cfg4"
+msgstr "Multiplier 1, rollover as filled in"
+
+# 鈕
+msgid "ctp.cfgDone"
+msgstr "All Set"
+
+# 鈕
+msgid "ctp.notSeen"
+msgstr "No Files There"
+
+# 沒看到檔案:為什麼
+msgid "ctp.notSeenDo"
+msgstr "Both apps must use the same folder. Open it and check the files are there."
+
+# 設定框第 3 步上方:寫初始檔時移走了不是 Blave 寫的檔(files = 檔名)
+msgid "ctp.moved"
+msgstr "Files Blave didn’t write were moved aside in this folder: {files}."
+
+# 第 4 步:按下後會怎樣
+msgid "ctp.goDo"
+msgstr "Blave then stops sending orders and writes lot files for CTPro. The files match your account now, so CTPro won’t trade."
+
+# 第 4 步:手動交易的代價(prods = 商品名)
+msgid "ctp.goCost"
+msgstr "Don’t trade {prods} by hand from now on. Manual lots may count as the strategy’s, or CTPro may correct them away."
+
+# 框腳主鈕
+msgid "ctp.goBtn"
+msgstr "Hand Over to CTPro"
+
+# 主鈕停用時的 title
+msgid "ctp.goWhy"
+msgstr "Finish the first three steps"
+
+# 第 5 步 ①
+msgid "ctp.on1"
+msgstr "In each group, uncheck “模” (simulation)"
+
+# 第 5 步 ②
+msgid "ctp.on2"
+msgstr "In the top-left corner, press “已停止交易” to switch to “交易進行中” (trading on)"
+
+# 交出去前再驗:口數檔在核對之後變了
+msgid "ctp.notWritten"
+msgstr "The lot files changed after the check. Check the lots again."
+
+# 機器上的 Blave 程式還沒有這一步
+msgid "ctp.libOld"
+msgstr "Ask the agent to update Blave on this computer first."
+
+# Blave 沒有自己的帳本(self_ledger)
+msgid "ctp.noBook"
+msgstr "Blave isn’t tracking its own positions yet. Ask the agent to turn it on."
+
+# 其他失敗
+msgid "ctp.stepFail"
+msgstr "This step didn’t finish. Try again."
+
+# 切回框標題
+msgid "ctp.backTitle"
+msgstr "Switch Back to Blave Direct"
+
+# 切回框 ①
+msgid "ctp.back1"
+msgstr "Turn off “交易進行中” (trading on) in CTPro first, or both will place orders."
+
+# 切回框 ②
+msgid "ctp.back2"
+msgstr "Trading stays paused until you press Start Trading."
+
+# 切回框主鈕
+msgid "ctp.backGo"
+msgstr "Switch Back"
+
+# 切回被擋:帳本跟帳上對不上
+msgid "ctp.backBlock"
+msgstr "{prod}: Blave records {a} lots, the account holds {b}. They must match to switch back."
+
+# 切回被擋:出路
+msgid "ctp.backBlockDo"
+msgstr "Wait for CTPro to fill it, or settle it at {venue} and check again."
+
+# 部位表目標格的 tooltip(CTPro 模式)
+msgid "ctp.tgtTip"
+msgstr "Lots written for CTPro"
+
+# 部位表目標格小字:寫入時間
+msgid "ctp.written"
+msgstr "Written {t}"
+
+# 部位表差額小字:寫檔後還在寬限內
+msgid "ctp.waitCt"
+msgstr "Waiting for CTPro"
+
+# 部位表差額小字:過了寬限
+msgid "ctp.lagCt"
+msgstr "Not filled"
+
+# 部位表差額小字:CTPro 停用了這個策略
+msgid "ctp.offCt"
+msgstr "Disabled in CTPro"
+
+# 停用框 ③:只在連續下單時出(實測:停用時開關仍亮、按了沒反應)
+msgid "ctp.off3"
+msgstr "The “狀態” (status) switch on the “策略” (strategies) page still looks on, but the strategy is disabled."
+
+# 事件列與本機通知標題:CTPro 停用了訊號檔(P1)
+msgid "ctp.evOff"
+msgstr "CTPro disabled {file}"
+
+# 事件列停用那列的附註
+msgid "ctp.evOffNote"
+msgstr "{prod} no longer follows lot changes, including exits."
+
+# 本機通知內文:事件列附註的第一句
+msgid "ctp.notifOffNote"
+msgstr "{prod} no longer follows lot changes, including exits."
+
+# 事件列:CTPro 重新啟用了訊號檔(機器把停用那列標 released)
+msgid "ctp.evOn"
+msgstr "CTPro re-enabled {file}"
+
+# 事件列:寫檔後過寬限帳上沒到目標(ctpro_lag,P2)
+msgid "ctp.evLag"
+msgstr "CTPro is behind"
+
+# 事件列與本機通知標題:累計開盤 10 分鐘還沒到位(ctpro_lag p1,P1)
+msgid "ctp.evLag1"
+msgstr "CTPro behind for 10 minutes"
+
+# 事件列 10 分鐘那列的附註(D1 evLag1N 的後半;前半的口數要等部位表那批)
+msgid "ctp.evLag1Note"
+msgstr "Exits rely on the file, so none ran meanwhile."
+
+# 本機通知內文:10 分鐘沒跟上(口數要等部位表那批,先講商品)
+msgid "ctp.notifLagNote"
+msgstr "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile."
+
+# 事件列:CTPro 跟上了(那列 released)
+msgid "ctp.evLagOk"
+msgstr "CTPro caught up"
+
 msgid "tr.revert"
 msgstr "Revert"
 
@@ -10412,6 +11132,22 @@ msgstr "The wizard didn't open. On a work computer, a security policy may have b
 msgid "capl.noKey"
 msgstr "The certificate is installed, but this Windows account can't use its private key."
 
+# 之前能用的群益憑證現在私鑰用不了(l-cert-nokey;D1 v2 §2.6):原因。「Windows 密碼被重設過」是推論(DPAPI)
+msgid "capl.certNoKey"
+msgstr "The Capital certificate on this computer can’t be used, often because the Windows password was reset."
+
+# 同一列、鈕上方:兩條路的差別(重新申請會撤銷別台;同 capl.cloudWarn 的機制)
+msgid "capl.reapplyCost"
+msgstr "A new certificate revokes your Capital certificate on other computers and your cloud machine."
+
+# 鈕:回到找憑證那頁、預選「已經有憑證」(主鈕:不撤銷別台)
+msgid "capl.importBak"
+msgstr "Import a .pfx Backup"
+
+# 鈕:回到找憑證那頁、預選「申請新憑證」(en 不用 Apply for…,避開下一頁分段鈕同字)
+msgid "capl.reapply"
+msgstr "Get a New Certificate"
+
 msgid "capl.found"
 msgstr "Found a Capital certificate on this computer, expiring {date}. Next, enter your national ID number and trading password."
 
@@ -13753,6 +14489,10 @@ msgstr "Sending a message: how it was sent, e.g. typed, by a button or automatic
 # 0.2.3 選擇策略的自動重跑回測(api desktop_telemetry pick_auto_block／pick_auto_retry 的 code、feature_used 的 pick_auto_wait／pick_fix_ask);只記原因類別,不含策略名
 msgid "priv.c.feat.21"
 msgstr "Pick Strategies: why an automatic backtest update was blocked and Run Again presses, never strategy names"
+
+# 隱私 › 用了哪些功能:CTPro 送單(feature_used ctpro_off_shown 等;值與送出點見 api openclaw/desktop_telemetry_registry.json);CTPRO_BROKERS 空時不列
+msgid "priv.c.feat.22"
+msgstr "CTPro routing: whether a notice was shown and which setup step you reached, never folders or lots"
 
 msgid "tc.name"
 msgstr "TOUCHANCE"

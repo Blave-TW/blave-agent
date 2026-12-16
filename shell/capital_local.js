@@ -46,10 +46,14 @@ const PS_SIG = PS_HEAD + "$s = Get-AuthenticodeSignature -LiteralPath $env:CAPL_
 const WIZ_SUBJECT_RES = [/(^|, )CN=Changing Information Technology Inc\.(,|$)/, /(^|, )O=Changing Information Technology Inc\.(,|$)/, /(^|, )SERIALNUMBER=16325089(,|$)/];
 const WIZ_ISSUER_RE = /(^|, )O=GlobalSign nv-sa(,|$)/;
 /* 匯入:stdin 一行 base64(UTF-8 JSON {p, pw})。輸出只有 {code, exp}。順序同 runtime vehicle_import:先驗檔(密碼、群益發的、沒過期)、
-   這台已經有同一個 ID 更晚到期的 → PFX_OLDER(plan_before_import 的 refuse);同一張已經在而且有私鑰 → 不重匯;
-   同一張但沒私鑰的那份先刪(它的壞鍵連結會跟著重匯留下來,602)。匯入後確認那張在、有私鑰、私鑰用得了 */
+   這台已經有同一個 ID 更晚到期的 → PFX_OLDER(plan_before_import 的 refuse);同一張已經在、而且私鑰真的簽得出來 → 不重匯;
+   同一張但沒私鑰、或私鑰簽不出來的那份先刪再匯(它的壞鍵連結會跟著重匯留下來,602;Windows 密碼被重設過時 HasPrivateKey 照樣是真,
+   只看它會跳過重匯、回 NO_KEY——稽核 ctpro-e-part1 必改 1)。匯入後確認那張在、有私鑰、私鑰用得了 */
 const PS_IMPORT = PS_HEAD + "$ErrorActionPreference = 'Stop'; " +
   "function Done($c, $e) { ConvertTo-Json -Compress -InputObject @{ code = $c; exp = $e }; exit 0 }; " +
+  "function Signs($c) { try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($c); if (-not $rsa) { return $false }; $d = [byte[]](1..32); " +
+  "try { [void]$rsa.SignData($d, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) } " +
+  "catch { [void]$rsa.SignData($d, [System.Security.Cryptography.HashAlgorithmName]::SHA1, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) }; return $true } catch { return $false } }; " +
   "try { $a = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadLine().Trim())) | ConvertFrom-Json } catch { Done 'READ_FAILED' 0 }; " +
   "try { $bytes = [IO.File]::ReadAllBytes($a.p) } catch { Done 'READ_FAILED' 0 }; " +
   "$col = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection; " +
@@ -65,7 +69,7 @@ const PS_IMPORT = PS_HEAD + "$ErrorActionPreference = 'Stop'; " +
   "$store = @(Get-ChildItem Cert:\\CurrentUser\\My | Where-Object { $_.Subject -like '*OU=The Capital Group*' -and $_.Issuer -like '*TaiCA*' }); " +
   "if (@($store | Where-Object { $_.Thumbprint -ne $th -and $_.HasPrivateKey -and $_.NotAfter -ge (Get-Date) -and $_.GetNameInfo('SimpleName', $false) -eq $cn -and $_.NotAfter -gt $na }).Count) { Done 'PFX_OLDER' 0 }; " +
   "$same = @($store | Where-Object { $_.Thumbprint -eq $th }); " +
-  "if (-not ($same.Count -and $same[0].HasPrivateKey)) { " +
+  "if (-not ($same.Count -and $same[0].HasPrivateKey -and (Signs $same[0]))) { " +
   "foreach ($x in $same) { Remove-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $x.Thumbprint) }; " +
   "$imp = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2Collection; " +
   "$imp.Import($bytes, $a.pw, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]'PersistKeySet,UserKeySet'); " +
@@ -76,9 +80,7 @@ const PS_IMPORT = PS_HEAD + "$ErrorActionPreference = 'Stop'; " +
   "$a = $null; " +
   "$got = Get-Item -LiteralPath ('Cert:\\CurrentUser\\My\\' + $th) -ErrorAction SilentlyContinue; " +
   "if (-not $got -or -not $got.HasPrivateKey) { Done 'IMPORT_FAILED' 0 }; " +
-  "try { $rsa = [System.Security.Cryptography.X509Certificates.RSACertificateExtensions]::GetRSAPrivateKey($got); $d = [byte[]](1..32); " +
-  "try { [void]$rsa.SignData($d, [System.Security.Cryptography.HashAlgorithmName]::SHA256, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) } " +
-  "catch { [void]$rsa.SignData($d, [System.Security.Cryptography.HashAlgorithmName]::SHA1, [System.Security.Cryptography.RSASignaturePadding]::Pkcs1) } } catch { Done 'NO_KEY' $exp }; " +
+  "if (-not (Signs $got)) { Done 'NO_KEY' $exp }; " +
   "Done 'OK' $exp";
 /* 刪舊證(設計 l-old-confirm;照 runtime/capital_connect.plan_removals):留下有私鑰、沒過期、到期最晚的那張;刪過期的,
    以及同一個身分證、到期不晚於它的(展延／重發會撤銷舊證,SKCOM 挑到它就 604)。別的身分證的有效證不動。身分證只在這支腳本裡比,

@@ -71,7 +71,7 @@ const sent = [], said = [], tracked = [];
 const ctx = vm.createContext({ LANG: "zh", J, document: { createElement: mk, createDocumentFragment: () => mk("#frag"), createTextNode: (s) => ({ tag: "#text", textContent: s, children: [] }) }, sent, said, tracked,
   t: (k, p) => k + (p ? J(p) : ""), srSay: (m) => said.push(m), trackFeature: (n) => tracked.push(n), trPollSoon() {}, trPaint() {}, trPaintSet() {},
   trTwBroker: (id) => id === "capital" || id === "president" || (id === "sinopac" && ctx.SINOPAC_LOCAL_ON), ENV: { cur: "local" }, trSendError: (res) => "ERR:" + (res && res.error),
-  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; } });
+  trSec: (label) => { const s = mk("div"); s.appendChild(label); return s; }, trCtpLive: () => null });   // CTPro 版的「怎麼下」另由 tests/check_shell_ctpro.js 驗
 const TA = { value: "", focused: 0, sel: null, focus() { this.focused++; }, setSelectionRange(a, b) { this.sel = [a, b]; } };
 Object.assign(ctx, { $: (id) => (id === "ta" ? TA : null), autosize() {}, paneSt: { chat: { off: true } }, paneToggle(n, off) { ctx.paneSt.chat.off = off; } });
 ["trEl", "trTipLabel", "trExecKey", "trExecSpec", "trExecArgs", "trExecMinutes", "trExecStored", "trExecCurrent", "trCatchHow", "trExecSection", "trExecSend", "trExecAskCustom"].forEach((n) => vm.runInContext(cutF(trade, n), ctx));
@@ -209,8 +209,8 @@ ok("③ 設定檔讀不到:沒有選單,一行說明", !find(box, "tr-exec-sel")
       && fill(ST.en["tr.opt.catchDesc"], { how: ST.en["tr.opt.catchHow.market"] }) === "Catches up to the current signal now with market orders; you may join mid-trade."
       && !/tr\.opt\.(catchDesc|waitDesc|catchHow\.\w+)Real/.test(S + trade)
       && fill(ST.zh["tr.opt.catchDesc"], { how: fill(ST.zh["tr.opt.catchHow.twap"], { min: 30 }) }).startsWith("現在用 TWAP 30 分鐘分批補到目前訊號")
-      // 頁首簡化(Wei 12-15 簡化稽核 #3):機制那句收進〔細節〕,選項底下只講「現在會怎樣」
-      && /items\.unshift\(t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\)/.test(trade)); }
+      // 頁首簡化(Wei 12-15 簡化稽核 #3):機制那句收進〔細節〕,選項底下只講「現在會怎樣」;CTPro 模式整句另換(check_shell_ctpro.js)
+      && /items\.unshift\(ctpS \? t\("ctp\.catchDesc"\) : t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\),/.test(trade)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS");
   process.exit(red ? 1 : 0);
 })();

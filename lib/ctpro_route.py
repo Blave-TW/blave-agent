@@ -77,6 +77,7 @@ STALE_TMP_S = 300
 VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)
 ROOTS = ("TXF", "MXF", "TMF")
 WRITERS = ("reconciler", "flatten", "close_symbol")
+SETUP = "setup"   # write_initial: the desktop's setup writes each product's file at the book, before the route is on
 GRACE_S = 60
 CTPRO_READ_S = 1.0      # T5: reads at 0.5–1.03 s gaps
 MIN_GAP_S = 3.0         # every landed value is there for at least two of CTPro's reads
@@ -108,12 +109,12 @@ class WriteFailed(Exception):
         self.since, self.first = since, first
 
 
-CHECK_WORDS = ("：程式開著、交易開關是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
+CHECK_WORDS = ("：程式開著、左上角是「交易進行中」、沒有勾「模」、這個商品建了群組而且倍數 1、"
                "「策略」頁這個策略沒有被停用")
-# TODO(ctpro-vendor): how a strategy CTPro's guard switched off comes back is with the vendor (T5 恢復段: deleting
-# and re-creating it, restarting CTPro did not); this sentence is a placeholder until the designer and Wei word it
-DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。請到 CTPro「策略」頁看這個策略的狀態"
-                        "（恢復步驟待補）。處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+# The vendor's way back (12-14, tested on ctpro-test) is on the desktop's 停用 box; this row's user wants the position
+# closed now, and the sure way out is Blave closing it directly (D2 review e2 必改 2)
+DISABLED_CLOSE_WORDS = ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"
+                        "要現在平，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
 
 
 def load_route():
@@ -451,17 +452,30 @@ def _tamper_reason(items):
     if kind == "occupied":
         txt = "、".join(f"{i['name']}.txt" for i in pick)
         reason = (f"CTPro 訊號檔 {txt} 的位置被一個資料夾或別的東西佔住並暫停。請先在 CTPro "
-                  f"關掉交易開關，到 CTPro 訊號資料夾刪掉 {txt} 這個資料夾，再按「關閉部位」。")
+                  f"關掉「交易進行中」，到 CTPro 訊號資料夾刪掉 {txt} 這個資料夾，再按「關閉部位」。")
     elif kind == "stuck":
-        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過並暫停。請先在 CTPro 關掉「交易進行中」，" + STUCK_WORDS
     elif kind == "unchecked":
-        reason = f"CTPro 訊號檔 {names} 檢查不了並暫停。請先在 CTPro 關掉交易開關，" + STUCK_WORDS
+        reason = f"CTPro 訊號檔 {names} 檢查不了並暫停。請先在 CTPro 關掉「交易進行中」，" + STUCK_WORDS
     elif kind == "quarantine":
         reason = (f"CTPro 訊號資料夾出現 Blave 沒寫過的檔（{names}），{_QUARANTINE_WORDS[pick[0]['state']]}"
-                  f"並暫停。請先在 CTPro 關掉交易開關再檢查。")
+                  f"並暫停。請先在 CTPro 關掉「交易進行中」再檢查。")
     else:
-        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉交易開關再檢查。"
+        reason = f"CTPro 訊號檔 {names} 被 Blave 以外的程式改過，已改回並暫停。請先在 CTPro 關掉「交易進行中」再檢查。"
     return reason, pick
+
+
+def _tamper_extra(pick):
+    """The HALT's fields the desktop words its reason from (review-e3 必改 1): which kind, the quarantine
+    state, the file names — so the app never prints this module's sentence. ctpro_left: the stray files
+    still in the folder, reworded to moved once they are gone."""
+    extra = {"ctpro_tamper": pick[0]["tag"], "ctpro_tamper_kind": pick[0]["kind"],
+             "ctpro_files": [i["name"] for i in pick][:5]}
+    if pick[0]["kind"] == "quarantine":
+        extra["ctpro_state"] = pick[0]["state"]
+    if pick[0].get("state") == "left":
+        extra["ctpro_left"] = [i["name"] for i in pick]
+    return extra
 
 
 def _trip_tamper(items):
@@ -472,10 +486,7 @@ def _trip_tamper(items):
         return
     if not guard.halted():
         reason, pick = _tamper_reason(items)
-        extra = {"ctpro_tamper": pick[0]["tag"]}
-        if pick[0].get("state") == "left":
-            extra["ctpro_left"] = [i["name"] for i in pick]
-        guard.trip_halt(reason, "reconciler", **extra)
+        guard.trip_halt(reason, "reconciler", **_tamper_extra(pick))
         return
     moved = {i["name"]: i for i in items if i.get("state") == "moved"}
 
@@ -485,8 +496,9 @@ def _trip_tamper(items):
 
     info = guard.halt_info() or {}
     if all_left_moved(info):
-        guard.reword_halt(_tamper_reason([moved[n] for n in info["ctpro_left"]])[0], only_if=all_left_moved,
-                          ctpro_left=None)
+        now = [moved[n] for n in info["ctpro_left"]]
+        guard.reword_halt(_tamper_reason(now)[0], only_if=all_left_moved, ctpro_left=None,
+                          **{k: v for k, v in _tamper_extra(now).items() if k != "ctpro_left"})
 
 
 class _ReadBusy(OSError):
@@ -925,6 +937,10 @@ USER_STRATEGY_PATH = CTPRO_HOME + r"\DB\UserStrategy"
 LOG_DIR = CTPRO_HOME + r"\Log"
 STATUS_FIELD, NOTE_FIELD = "狀態Status", "狀態備註"
 _DISABLED_RE = re.compile(r"停用策略\s*[:：]\s*(Blave_(?:TXF|MXF|TMF))(?![A-Za-z0-9_])")
+# CTPro reading a strategy's file (T5: 「策略[讀檔]:Blave_TMF，價格:0 ，部位:2」). A switched-off strategy is read no more,
+# so one of these after the switch-off is the proof it follows the file again — UserStrategy's Status alone is not
+# (a strategy deleted and imported under the same name stays off for CTPro; what its DB then says is unmeasured)
+_READ_RE = re.compile(r"策略\[讀檔\]\s*[:：]\s*(Blave_(?:TXF|MXF|TMF))(?![A-Za-z0-9_])")
 DB_MAX_BYTES = 5 << 20
 LOG_MAX_READ = 1 << 20
 _WATCH = "_watch"
@@ -1002,7 +1018,7 @@ def _log_file(log_dir, now):
 
 
 def _scan_log(path, offset):
-    """(names CTPro logged as disabled, the new offset) in `path` from `offset`: whole lines only (the one
+    """(names CTPro logged as disabled, names it logged reading, the new offset) in `path` from `offset`: whole lines only (the one
     being written, and the closing </NewDataSet> a rewrite moves down (推), are read next time), at
     most LOG_MAX_READ (older lines are skipped; UserStrategy keeps the state)."""
     size = os.path.getsize(path)
@@ -1022,23 +1038,29 @@ def _scan_log(path, offset):
         while wide and cut >= 0 and cut % 2:
             cut = chunk.find(nl, cut + 1)
         if cut < 0:
-            return set(), start
+            return set(), set(), start
         chunk, start = chunk[cut + len(nl):], start + cut + len(nl)
     end = chunk.rfind(nl)
     while wide and end > 0 and end % 2:
         end = chunk.rfind(nl, 0, end)
     if end < 0:
-        return set(), start
+        return set(), set(), start
     chunk = chunk[:end + len(nl)]
     text = _decode(chunk, "utf-16-le" if wide else codec)
-    return set(_DISABLED_RE.findall(text)), start + len(chunk)
+    # a read logged before a switch-off in the same chunk is not after it: only reads past a name's last off line count
+    read = set()
+    for m in _READ_RE.finditer(text):
+        last_off = max((d.start() for d in _DISABLED_RE.finditer(text) if d.group(1) == m.group(1)), default=-1)
+        if m.start() > last_off:
+            read.add(m.group(1))
+    return set(_DISABLED_RE.findall(text)), read, start + len(chunk)
 
 
 def check_disabled(venue):
     """CTPro switched off a strategy Blave writes (its anti-churn guard, or anyone): CTPro follows that file
     no more, so its target is a lag from now on (spec §5.5, straight to P1). UserStrategy decides; today's
     log counts only for a name UserStrategy does not show (missing, unreadable). One report per time off:
-    a name stays reported until UserStrategy shows it on again. Paths from the route (`ctpro_user_strategy`,
+    a name stays reported until UserStrategy shows it on again and today's log shows CTPro reading its file since. Paths from the route (`ctpro_user_strategy`,
     `ctpro_log_dir`), read only. Returns the newly off: [{root, name, note, by, since, target}]."""
     if not B_READY:
         return []
@@ -1054,19 +1076,20 @@ def check_disabled(venue):
         state = _load_state()
         watch = state.get(_WATCH) if isinstance(state.get(_WATCH), dict) else {}
         off = dict(watch.get("off") or {})
-        logged, path, offset = set(), watch.get("log"), int(watch.get("offset") or 0)
+        logged, read, path, offset = set(), set(), watch.get("log"), int(watch.get("offset") or 0)
         today = _log_file(route.get("ctpro_log_dir") or LOG_DIR, now)
         if path != today:
             try:
                 if path and os.path.isfile(path):
-                    logged |= _scan_log(path, offset)[0]   # the rest of yesterday's file
+                    d, r, _ = _scan_log(path, offset)   # the rest of yesterday's file
+                    logged, read = logged | d, read | r
             except OSError:
                 pass
             path, offset = today, 0
         try:
             if path:
-                hits, offset = _scan_log(path, offset)
-                logged |= hits
+                hits, reads, offset = _scan_log(path, offset)
+                logged, read = logged | hits, read | reads
         except OSError:
             pass
         new, back = [], []
@@ -1081,9 +1104,14 @@ def check_disabled(venue):
                 off[name] = {"since": now, "note": note, "by": by}
                 new.append({"root": root, "name": name, "note": note, "by": by, "since": now,
                             "target": row.get("target")})
-            elif not is_off and name in off:
-                del off[name]
-                back.append(root)
+            elif name in off:
+                # back on = UserStrategy says on AND CTPro logged reading the file since the switch-off (kept across polls:
+                # the two may land in different rounds). Status alone is no proof (code-auditor ctpro-e-part1 必改 5)
+                if name in read and not (off[name] or {}).get("read"):
+                    off[name] = {**(off[name] or {}), "read": True}
+                if not is_off and (off[name] or {}).get("read"):
+                    del off[name]
+                    back.append(root)
         if {"off": off, "log": path, "offset": offset} != watch:
             state[_WATCH] = {"off": off, "log": path, "offset": offset}
             _save_state(state)
@@ -1094,6 +1122,33 @@ def check_disabled(venue):
     for root in back:
         guard.audit("ctpro_enabled", venue=venue, symbol=root)
     return new
+
+
+def off_record():
+    """{name: {since, note, by}} of the strategies check_disabled last saw off (its record, not CTPro's files).
+    No record = none. Raises OSError / ValueError when the record is there but unreadable: the caller must not
+    take that for "all back on" (it would end a P1 that still holds)."""
+    try:
+        state = read_retry(load_json, STATE_PATH, encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    if not isinstance(state, dict):
+        raise ValueError("ctpro signal record is not an object")
+    watch = state.get(_WATCH)
+    off = (watch.get("off") if isinstance(watch, dict) else None) or {}
+    return {k: (v if isinstance(v, dict) else {}) for k, v in off.items()} if isinstance(off, dict) else {}
+
+
+def off_names():
+    """off_record's names."""
+    return set(off_record())
+
+
+def disabled_row(r):
+    """An order_errors row saying CTPro switched a strategy off — the desktop's own test (renderer trCtproOff,
+    main p1CtproOff): kind ctpro_off, or ctpro_lag with why ctpro_disabled."""
+    return isinstance(r, dict) and (r.get("kind") == "ctpro_off"
+                                     or (r.get("kind") == "ctpro_lag" and r.get("why") == "ctpro_disabled"))
 
 
 def disabled_words(item):
@@ -1140,14 +1195,17 @@ def market_shut():
         return False
 
 
-def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None):
+def wait_flat(read, roots, grace_s=None, poll_s=5.0, refresh=None, stop=None):
     """Poll read() (an account lib's get_positions) until every root in `roots` reads 0 lots, at
     most grace_s (GRACE_S; one read only while the market is shut — nothing fills then). Returns
-    the roots still open ({root: lots}, or None for a read that failed)."""
+    the roots still open ({root: lots}, or None for a read that failed). stop(): checked before each
+    read — true ends the wait at once with what is known (close_symbol's paused close: HALT lifted)."""
     grace = 0 if market_shut() else (GRACE_S if grace_s is None else grace_s)
     deadline = time.monotonic() + grace
     left = {r: None for r in roots}
     while True:
+        if stop and stop():
+            return left
         if refresh:
             try:
                 refresh()
@@ -1180,11 +1238,182 @@ def close_row(root, still, source):
         reason = "ctpro_disabled"
     elif market_shut():
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。現在收盤，CTPro 開盤後才會送；"
-               f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+               f"開盤後按「重新檢查」。要現在處理，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
         reason = "ctpro_queued"
     else:
         msg = (f"{source}: 已請 CTPro 把 {root} 平掉，{held}。請到 CTPro 確認{CHECK_WORDS}。"
-               f"處理後按「重新檢查」，或先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」。")
+               f"處理後按「重新檢查」，或先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
         reason = "ctpro_lag"
+    # held_known false: the account could not be read — "still there" is not known (review-e3 必改 3)
     return msg, {"kind": "manual_close_required", "symbols": root, "reason": reason,
-                 "exits": ["recheck", "direct"]}
+                 "exits": ["recheck", "direct"], **({"held_known": False} if still is None else {})}
+
+
+def portfolio_roots(venue):
+    """The products a strategy routed to `venue` trades, in ROOTS order."""
+    from lib import portfolio
+    cfg = portfolio.load_portfolio_config()
+    exchanges = cfg.get("exchanges") or {}
+    out = set()
+    for name in portfolio.strategy_amounts(cfg):
+        if str(exchanges.get(name) or "").lower() != venue:
+            continue
+        try:
+            root = portfolio.txf_root(portfolio._strategy_key(name))
+        except Exception:
+            root = None
+        if root in ROOTS:
+            out.add(root)
+    return [r for r in ROOTS if r in out]
+
+
+def lots_check(venue):
+    """The setup's 核對口數 (spec §4 step 3): per product the portfolio trades or anything holds, Blave's book
+    and the account (every contract month). Returns [{root, book, held}]; raises when the account or the book
+    cannot be read — a failed read never passes."""
+    import importlib
+    from lib import portfolio
+    from lib.venue_wiring import read_env
+    if venue not in VENUES:
+        raise ValueError(f"ctpro: {venue} is not a TW broker CTPro sends for")
+    ledger = portfolio.ledger_positions(venue)
+    if ledger is None:
+        raise RuntimeError("ctpro: Blave's own book (self_ledger) is needed to size CTPro's targets")
+    rows = importlib.import_module(f"lib.account_{venue}").get_positions(read_env(os.path.join(_WS, ".env")))
+    roots = set(portfolio_roots(venue))
+    out = []
+    for root in ROOTS:
+        book, held = book_net(ledger.get(root)), account_net(rows, root)
+        if root in roots or book or held:
+            out.append({"root": root, "book": book, "held": held})
+    return out
+
+
+class SetupStuck(OSError):
+    """A Blave_*.txt in the setup folder that is not Blave's could not be moved aside (held open)."""
+
+    def __init__(self, name):
+        super().__init__(f"ctpro: {name} could not be moved aside")
+        self.name = name
+
+
+def write_initial(venue, rows):
+    """Each product's file at the book (= the account: lots_check passed), recorded like every write so the
+    tamper check knows it. Only while the route names this venue and folder and is not on yet; no target moves
+    (base = target), so no gate has an intent to refuse — HALT included (spec §4 step 4). A Blave_*.txt there that
+    is not what Blave last wrote is moved aside first (kept, audited ctpro_tamper) without a HALT: the route is off
+    and the file written in its place says what the account holds, so CTPro reading it sends nothing (T4) — this
+    write is the way out of a setup folder someone else wrote to. Returns (the names written, the file names set
+    aside) — the second goes to the setup box, the user's only sign someone else wrote there."""
+    if not B_READY:
+        raise RuntimeError("ctpro: writing CTPro targets is off until the book side ships (B_READY) — "
+                           "nothing written")
+    route = load_route()
+    if not route or route.get("venue") != venue or route.get("on") is True:
+        raise RuntimeError(f"ctpro: the setup writes only while {venue}'s route is set and not on yet")
+    folder = _folder(route)
+    names = []
+    for r in rows:
+        if r["book"] != r["held"]:
+            raise ValueError(f"ctpro: {r['root']} book {r['book']} ≠ account {r['held']} — nothing written")
+    known = {signal_name(x).lower() + ".txt" for x in ROOTS}
+    moved = []
+
+    def aside(name):
+        # only a file that really moved is reported moved: one still there (CTPro has it open) stops the setup —
+        # an unknown Blave_*.txt left in the folder may be read by CTPro as another strategy (code-auditor R5)
+        if _quarantine(venue, folder, name).get("state") != "moved":
+            raise SetupStuck(name)
+        moved.append(name)
+    for name in os.listdir(folder):
+        if name.lower().startswith("blave_") and name.lower().endswith(".txt") and name.lower() not in known:
+            aside(name)
+    mine = {r["root"] for r in rows}
+    for root in ROOTS:   # a product the portfolio does not trade: a file there that is not Blave's goes aside too
+        if root not in mine:
+            with _root_lock(root):
+                if _tampered(_load_state().get(root), _current(root, folder), folder):
+                    aside(signal_name(root) + ".txt")
+                    _put(root, {})
+    for r in rows:
+        with _root_lock(r["root"]):
+            row, current = _load_state().get(r["root"]), _current(r["root"], folder)
+            # not Blave's, or Blave's from an earlier setup at another target (the book moved since 改回): set aside and
+            # written fresh — the setup's file is the account, never a move the gates would have to judge
+            if _tampered(row, current, folder) or file_target(current) not in (None, int(r["book"])):
+                aside(signal_name(r["root"]) + ".txt")
+                _put(r["root"], {})
+            _write_locked(venue, r["root"], int(r["book"]), int(r["book"]), SETUP, None, folder)
+        names.append(signal_name(r["root"]))
+    return names, moved
+
+
+def files_at_book(rows):
+    """Every product's file says its book, and Blave's record says Blave wrote it (the hand-over's last check)."""
+    route = load_route()
+    folder = _folder(route)
+    state = _load_state()
+    for r in rows:
+        row = state.get(r["root"])
+        content = _current(r["root"], folder)
+        if not _recorded(row, folder) or row.get("content") != content or file_target(content) != r["book"]:
+            return False
+    return True
+
+
+def _setup_paused():
+    """state/HALT, or no sign of a reconciler (its heartbeat and progress stamp both older than 300 s, or older than the
+    runtime's stop mark). Weaker than the runtime's own gate (ctpro_local._halted asks the daemon's supervisor, which
+    knows a process just spawned): this one only reads files, so a reconciler that started and has not beaten yet passes.
+    It guards the agent running `check` itself, which writes only the account's own lots with the route off."""
+    if guard.halted():
+        return True
+    beats = []
+    for name in ("reconciler", "reconciler_progress"):   # = runtime reconciler_presence.last_sign_of_life
+        try:
+            beats.append(os.path.getmtime(os.path.join(_WS, "state", "heartbeat", name)))
+        except OSError:
+            pass
+    if not beats:
+        return True
+    beat = max(beats)
+    if time.time() - beat > 300:
+        return True
+    try:
+        return os.path.getmtime(os.path.join(_WS, "state", "reconciler_stop_mark")) >= beat
+    except OSError:
+        return False
+
+
+def _setup_cli(argv):
+    """python -m lib.ctpro_route check|verify|back <venue> — the runtime's ctpro_local runs it (spec §4).
+    One JSON line: code OK / MISMATCH / NOT_WRITTEN / READ_FAILED / NO_BOOK / FAILED, the rows, the files."""
+    op, venue = (argv + ["", ""])[:2]
+    if op == "check" and not _setup_paused():
+        return {"code": "NOT_HALTED"}   # the agent can run this too: the runtime's own gate, again here
+    try:
+        rows = lots_check(venue)
+    except RuntimeError as e:
+        return {"code": "NO_BOOK" if "self_ledger" in str(e) else "FAILED", "error": str(e)[:200]}
+    except Exception as e:
+        return {"code": "READ_FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    out = {"rows": rows}
+    if any(r["book"] != r["held"] for r in rows):
+        return {**out, "code": "MISMATCH"}
+    if op == "check":
+        try:
+            out["files"], out["moved"] = write_initial(venue, rows)
+        except SetupStuck as e:
+            return {**out, "code": "FILE_STUCK", "stuck": [e.name]}
+        except Exception as e:
+            return {**out, "code": "FAILED", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    elif op == "verify" and not files_at_book(rows):
+        return {**out, "code": "NOT_WRITTEN"}
+    elif op not in ("verify", "back"):
+        return {"code": "FAILED", "error": "unknown op"}
+    return {**out, "code": "OK"}
+
+
+if __name__ == "__main__":
+    import sys
+    print(json.dumps(_setup_cli(sys.argv[1:]), ensure_ascii=False))

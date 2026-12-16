@@ -29,6 +29,8 @@ t("讀不到 ≥30 分(每一家)交給重複提醒;29 分、模擬、永豐 25 
 o = p1Pick([ev(40, "exchange_recovered", { venue: "okx", gated: true }), ev(41, "exchange_recovered", { venue: "okx" }), ev(42, "exchange_recovered", { venue: "okx", gated: true }, 3600)], 39, NOW);
 t("接回:只收 gated 的(過了帳戶守門);沒帶 gated 的舊版與超過 15 分鐘的不收", o.rem.map((e) => e.id).join() === "40" && o.show.length === 0);
 t("p1Event 不再含讀不到(走重複提醒,不跟事件 2 小時一則的節奏重發)", !p1Event({ type: "exchange_unreachable", payload: { venue: "okx", minutes: 600 } }));
+t("CTPro 那三種通知(ctpro_off／ctpro_lag／ctpro_short)的標題代入 payload(p1Fill),其他照 head", /const title = e\.type === "ctpro_off" \|\| e\.type === "ctpro_lag" \|\| e\.type === "ctpro_short" \? p1Fill\(head, e\.payload\) : head;/.test(src)
+  && /notifTitle\(tmLabels\.notifPrefixLocal, title \+/.test(src));
 { // 門檻:main.js、trade.js、api 三份同一個數字(UNREACHABLE_P1_MIN)
   const num = (s, re) => { const m = re.exec(s); return m ? Number(m[1]) : null; };
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
@@ -294,7 +296,7 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
       [{ reason: "partial", venue: "bitunix" }, "_partial"], [{ reason: "rejected", replaced: false, past: false }, "_rejected"], [{ reason: "rejected", past: true }, "_rejected_past"],
       [{ reason: "rejected", replaced: true, past: true }, "_rejected_replaced"], [{ reason: "rejected_gave_up" }, "_rejected_gave_up"], [{ reason: "locked_full" }, "_locked_full"], [{ reason: "locked" }, "_locked"]].every(([p, v]) => protectVariant(p) === v)
     && /\|\| \(protect && tmLabels\["ev_" \+ e\.type \+ "_" \+ e\.payload\.reason\]\) \|\| tmLabels\["ev_" \+ e\.type\];/.test(src)
-    && /e\.type === "protect_not_resized" && e\.payload \? ":" \+ e\.payload\.reason : ""\)/.test(src)
+    && /e\.type === "protect_not_resized" && e\.payload \? ":" \+ e\.payload\.reason\n/.test(src)
     && /p1Fill\(tmLabels\["ev_" \+ e\.type \+ \(variant \|\| protect\) \+ "_n"\] \|\| tmLabels\["ev_" \+ e\.type \+ "_n"\], e\.payload, protect && venueName\(e\.payload\.venue\)\)/.test(src));
   const trSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.js"), "utf8");
   const keys = ["ev_protect_not_resized", "ev_protect_not_resized_up_n", "ev_protect_not_resized_down_n", "ev_protect_not_resized_partial_n", "side_long", "side_short",

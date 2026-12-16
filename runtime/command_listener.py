@@ -54,6 +54,7 @@ import exec_style
 import president_connect
 import capital_local
 import touchance_local
+import ctpro_local
 import hang_watch
 import sinopac_connect
 import sinopac_local
@@ -6982,7 +6983,13 @@ def _flatten_already_running():
     running either way, which is what the user asked for.
 
     Unreadable / no lock primitive → False: never let this probe be the reason
-    a panic close isn't launched."""
+    a panic close isn't launched.
+
+    The probe takes the lock for an instant (flock here; on Windows msvcrt.locking): a flatten starting in that
+    same instant sees it held, exits as already-running and closes nothing — why flatten_running() never probes.
+    ctpro_local._flattening() still calls this, twice per start/back press (a window of microseconds), because it
+    is the only way to see a flatten.py an agent ran by hand, which flatten_running() cannot see (audit
+    ctpro-e-full round 5 S20)."""
     return _lock_held(os.path.join(WORKSPACE, "state", "flatten.lock")) \
         or _lock_held(os.path.join(WORKSPACE_STATE, "flatten_all.lock"))
 
@@ -11203,6 +11210,9 @@ HANDLERS["capital_local"] = lambda args: capital_local.local_dispatch(
 # 達錢 TOUCHANCE on the desktop app (runtime/touchance_local.py): quotes only, Windows only
 HANDLERS["touchance_local"] = lambda args: touchance_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "touchance local"))
+# CTPro 送單 on the desktop app (runtime/ctpro_local.py): the route file, Windows only
+HANDLERS["ctpro_local"] = lambda args: ctpro_local.local_dispatch(
+    args, Deferred, lambda: _push(_ON_PROGRESS, "ctpro local"))
 # 永豐 on the desktop app (runtime/sinopac_local.py): the credential handover (bind, secrets)
 HANDLERS["sinopac_local"] = lambda args: sinopac_local.local_dispatch(
     args, Deferred, lambda: _push(_ON_PROGRESS, "sinopac local"))

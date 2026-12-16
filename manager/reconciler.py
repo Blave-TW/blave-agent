@@ -430,6 +430,10 @@ def _ctpro_tamper_round():
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — put back, HALT")
 
 
+# the no-route sweep is due: at this process's first poll, and again once a route was seen (it may disappear next)
+_CTPRO_SWEEP = [True]
+
+
 def _ctpro_tamper_poll():
     """Every 5-second poll, before the hold / restart-stop / unbound gates (a hold file stops every round
     while the heartbeat stays fresh): a changed CTPro signal file is put back when safe and HALTs;
@@ -441,7 +445,15 @@ def _ctpro_tamper_poll():
         return
     try:
         if not os.path.exists(ctpro_route.ROUTE_PATH):
+            # no route (unbound: the runtime deleted it): a CTPro switch-off row left from before ends here, so a
+            # later bind does not show it (code-auditor ctpro-e-part1 A3). Once per reconciler process and once after a
+            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11)
+            if _CTPRO_SWEEP[0]:
+                _CTPRO_SWEEP[0] = False
+                _ctpro_end_off_rows(ctpro_route, None, False, set())
+                _ctpro_short_check(ctpro_route, None, False)
             return
+        _CTPRO_SWEEP[0] = True
         route = ctpro_route.load_route()
         venue = route.get("venue") if route else None
         if not isinstance(venue, str):
@@ -452,10 +464,14 @@ def _ctpro_tamper_poll():
         return
     if hit:
         logging.error(f"[reconciler] CTPro signal file(s) {hit} changed outside Blave — HALT (put back when safe)")
-    _ctpro_disabled_poll(ctpro_route, venue)
+    _ctpro_disabled_poll(ctpro_route, venue, route.get('on') is True)
 
 
-def _ctpro_disabled_poll(ctpro_route, venue):
+# TODO(ctpro multi-account): CTPro may be watched by ONE process only. The desktop with several accounts would start a
+# reconciler per account (multi-account lib, 75dafeac), each running these CTPro polls (disabled / tamper / recovery) on
+# the same signal folder and state file — duplicate order_errors rows at best. Before the desktop turns several accounts on,
+# keep these polls in one reconciler (the account the route belongs to) — audit ctpro-e-full round 7.
+def _ctpro_disabled_poll(ctpro_route, venue, on=True):
     """CTPro switched off one of Blave's strategies (lib/ctpro_route.check_disabled): its file is followed
     no more — a ctpro_lag row, P1 at once (spec §5.5; T5 measured CTPro's own notice gone on one click)."""
     check = getattr(ctpro_route, 'check_disabled', None)   # a half-updated workspace's lib lacks it
@@ -468,9 +484,328 @@ def _ctpro_disabled_poll(ctpro_route, venue):
         return
     from lib.portfolio import _record_order_error
     for item in new:
+        # note: CTPro's own reason (「連續下單」 for its anti-churn guard) — the desktop's 停用 box words by it
+        # by: where Blave saw it ("log" = CTPro's guard line 「停用策略: Blave_X」, the only one its log pattern matches)
         _record_order_error(item['root'], venue, ctpro_route.disabled_words(item),
                             extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
-                                   'p1': True, 'why': 'ctpro_disabled'})
+                                   'p1': True, 'why': 'ctpro_disabled', 'note': item.get('note') or '',
+                                   'by': item.get('by') or ''})
+    # back on in CTPro (check_disabled's ctpro_enabled), or Blave no longer sends this venue through CTPro (the
+    # route turned off, another venue): its row is released — the desktop's alert ends, the event list says so
+    try:
+        off = ctpro_route.off_record() if on else {}
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro strategy-state record unreadable ({type(e).__name__})")
+        return
+    poll_began = time.time()
+    _ctpro_end_off_rows(ctpro_route, venue, on, set(off))
+    if on:
+        _ctpro_off_rows_back(ctpro_route, venue, off)
+    # Wei 12-14: re-enabled with trading off, CTPro sets the group to the file's value and sends nothing, then never fills
+    # the difference. Judged on the first account snapshot whose read began after the recovery (D2 review e2; code-auditor
+    # R7: a worker snapshot is up to 60 s old, and one from before the recovery misses an order CTPro sent on the way back)
+    _ctpro_short_check(ctpro_route, venue, on, poll_began)
+    _ctpro_lag_check(ctpro_route, venue, on)
+
+
+# CTPro 沒跟上 (spec §5.5): per product, the segment Blave is judging — the file's target it is about, when it first
+# read behind, the open-market seconds behind so far, the last snapshot counted, which rows it already wrote.
+# In this process only: a restarted reconciler starts the count again (late, never early) and finds its P2 row on disk.
+_CTPRO_LAG = {}
+_CTPRO_LAG_EVERY_S = 10.0     # the account read at most this often for the check (each poll is 5 s)
+_CTPRO_LAG_P1_S = 600         # 10 minutes of open market behind → a P1 row (a TW future has no broker-side stop)
+_CTPRO_LAG_STEP_MAX_S = 60    # one count step at most: a machine asleep in between is not "open market behind"
+_CTPRO_LAG_LAST = [0.0]
+_CTPRO_LAG_CLOSE_S = 300      # a close's own 0 is left to the close this long (its runtime limit); after that, judged (S33)
+
+
+def _ctpro_lag_rows(rows, venue):
+    return [r for r in rows if isinstance(r, dict) and r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag'
+            and not r.get('released') and r.get('exchange') == venue]
+
+
+def _ctpro_lag_check(ctpro_route, venue, on, now=None):
+    """CTPro 沒跟上 (spec §5.5, review-e3 R11 必改 3): the account against what Blave last wrote into each product's file.
+    A target that has been in the file a grace (GRACE_S) before the snapshot's read began, and the account still not at
+    it, while the market is open: a P2 row (why "lag"); 10 minutes of open-market time with the account not at the file —
+    across target changes (Wei 12-14, audit R19), started over only once the account is at the target — one P1 row. The
+    account at the target on a snapshot read after the row: released. A new target ends the old target's rows (ended
+    retarget) and its P2 waits its own grace; the route off ends them (route_off). Shut market: nothing counts, nothing is
+    written (CTPro sends after the open). Order: a product CTPro switched off, or with a recovered_short or write_failed row
+    open, is not judged here and its P2 ends (superseded; 停用 > 恢復後對不上 > 沒跟上); a 0 written by a close
+    (〔關閉部位〕, 全部平倉, 解除連接) is not judged either — the close reports its own result.
+    TODO(ctpro multi-account): one process only — see the note above _ctpro_disabled_poll; two reconcilers would each
+    count and write their own rows."""
+    from lib.portfolio import _record_order_error, mark_rows_released
+    now = time.time() if now is None else now
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except (OSError, ValueError):
+        rows = []
+    rows = rows if isinstance(rows, list) else []
+    if not on:
+        _CTPRO_LAG.clear()
+        if _ctpro_lag_rows(rows, venue):
+            mark_rows_released(lambda r: {'filled': False, 'ended': 'route_off'}
+                               if r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue else None)
+        return
+    if now - _CTPRO_LAG_LAST[0] < _CTPRO_LAG_EVERY_S:
+        return
+    _CTPRO_LAG_LAST[0] = now
+    try:
+        state = ctpro_route._load_state()
+        acct = importlib.import_module(f"lib.account_{venue}")
+        snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else {}
+        read_began = snap.get("query_started_at") if isinstance(snap, dict) else None
+        if not isinstance(read_began, (int, float)):
+            return   # no worker query start (an old 群益 worker): nothing judged, as the recovery check (S14)
+        read_began = float(read_began)
+        positions = acct.get_positions(_read_env())
+        shut = ctpro_route.market_shut()
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro lag check: account read failed ({type(e).__name__}) — next poll")
+        return
+    is_off = _ctpro_disabled_test(ctpro_route)
+    skip = {r.get('symbol') for r in rows if isinstance(r, dict) and not r.get('released') and r.get('exchange') == venue
+            and (is_off(r) or (r.get('kind') == 'ctpro_lag' and r.get('why') in ('recovered_short', 'write_failed')))}
+    open_rows = _ctpro_lag_rows(rows, venue)
+    released, retargeted, superseded = set(), set(), set()
+    user_closes = getattr(ctpro_route, 'USER_CLOSES', ('flatten', 'close_symbol'))
+    for root in ctpro_route.ROOTS:
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        target, at = row.get('target'), row.get('at')
+        if not isinstance(target, int) or not isinstance(at, (int, float)):
+            _CTPRO_LAG.pop(root, None)
+            continue
+        held = ctpro_route.account_net(positions, root)
+        mine = [r for r in open_rows if r.get('symbol') == root]
+        if any(r.get('target') != target for r in mine):
+            retargeted.add(root)   # Blave wrote another target: that segment is over, a new one starts below
+        seg = _CTPRO_LAG.get(root)
+        if seg is None:
+            seg = _CTPRO_LAG[root] = {'target': target, 'acc': 0.0, 'tick': None, 'p2': False, 'p1': False, 'carry': False}
+        elif seg['target'] != target:
+            # Wei 12-14 (audit R19): a new target starts a new P2 (its own grace), but the open-market time behind carries
+            # on — a strategy changing its target every few minutes while CTPro sends nothing still reaches the P1. Only
+            # the account at the target once (below) starts the count over
+            seg.update(target=target, p2=False)
+        if held == target:
+            if any(r.get('target') == target and read_began > float(r.get('since') or 0) for r in mine):
+                released.add(root)
+            _CTPRO_LAG.pop(root, None)
+            continue
+        if root in skip:
+            # 停用／恢復後對不上／寫不進檔 has its own row now: this one's P2 ends (audit round 9 S30)
+            if mine:
+                superseded.add(root)
+            seg['tick'] = None
+            continue
+        if row.get('source') in user_closes and read_began - at < _CTPRO_LAG_CLOSE_S:
+            # the 0 is a close's (〔關閉部位〕, 全部平倉, 解除連接), not a strategy target: the close reports its own result
+            # (close_row / last_flatten), no 沒跟上 row next to it (audit round 9 S31) — for the close's own run only
+            # (300 s, ctpro_local.CLOSE_TIMEOUT_S): a 0 still not reached after that is judged as any target (audit S33)
+            seg['tick'] = None
+            continue
+        if shut:
+            seg['tick'] = None   # not counted: market shut
+            continue
+        settled = at < read_began - ctpro_route.GRACE_S
+        if not settled and not seg['carry']:
+            seg['tick'] = None   # a fresh target not a grace old yet, and nothing behind before it: normal fill latency
+            continue
+        if seg['tick'] is not None and read_began > seg['tick']:
+            seg['acc'] += min(read_began - seg['tick'], _CTPRO_LAG_STEP_MAX_S)
+        if seg['tick'] is None or read_began > seg['tick']:
+            seg['tick'] = read_began
+        seg['carry'] = True
+        if not settled:
+            continue   # behind since an earlier target: counted, but this target's P2 waits for its own grace
+        has = {bool(r.get('p1')) for r in mine if r.get('target') == target}
+        name = ctpro_route.signal_name(root)
+        if not seg['p2'] and False not in has and True not in has:
+            _record_order_error(root, venue, f"CTPro 沒跟上 {name}：檔案是 {target:+d} 口，帳上 {held:+d} 口。"
+                                             f"請到 CTPro 確認{ctpro_route.CHECK_WORDS}。",
+                                extra={'kind': 'ctpro_lag', 'why': 'lag', 'target': target, 'since': float(at), 'p1': False,
+                                       'held': held})
+        seg['p2'] = True
+        if seg['acc'] >= _CTPRO_LAG_P1_S and not seg['p1'] and True not in has:
+            _record_order_error(root, venue, f"CTPro 已經 10 分鐘沒跟上 {name}：檔案是 {target:+d} 口，帳上 {held:+d} 口。"
+                                             f"台指期沒有券商端停損單，請到 CTPro 確認{ctpro_route.CHECK_WORDS}，"
+                                             f"或改回 Blave 直接送單。",
+                                extra={'kind': 'ctpro_lag', 'why': 'lag', 'target': target, 'since': float(at), 'p1': True,
+                                       'held': held})
+            seg['p1'] = True
+        elif True in has:
+            seg['p1'] = True
+    if superseded:
+        mark_rows_released(lambda r: {'filled': False, 'ended': 'superseded'}
+                           if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue
+                               and r.get('symbol') in superseded) else None)
+    if released or retargeted:
+        mark_rows_released(lambda r: (True if r.get('symbol') in released else {'filled': False, 'ended': 'retarget'})
+                           if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue
+                               and (r.get('symbol') in released or (r.get('symbol') in retargeted
+                                                                    and r.get('target') != (state.get(r.get('symbol')) or {}).get('target'))))
+                           else None)
+
+
+def _iso_ts(v):
+    """An order_errors ISO time (UTC, lib/portfolio's datetime.utcnow().isoformat()) → epoch seconds, None if not one."""
+    try:
+        from datetime import datetime, timezone
+        return datetime.fromisoformat(str(v)).replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _ctpro_short_rows(rows):
+    return [r for r in rows if isinstance(r, dict) and r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short'
+            and not r.get('released')]
+
+
+def _ctpro_pending_recoveries(ctpro_route, rows, venue, before):
+    """{root: recovered at} from disk (code-auditor R8): a switch-off row CTPro ended (released, not route_off) that the
+    recovery check has not judged yet (no short_checked). A reconciler restarted in between finds it again."""
+    out = {}
+    is_off = _ctpro_disabled_test(ctpro_route)
+    for r in rows:
+        if (isinstance(r, dict) and is_off(r) and r.get('released') is True and r.get('ended') != 'route_off'
+                and not r.get('short_checked') and r.get('exchange') == venue and r.get('symbol') in ctpro_route.ROOTS):
+            at = _iso_ts(r.get('released_at'))
+            if at is not None and at < before:   # ended in an earlier poll: never judged in the poll that saw it
+                out[r['symbol']] = max(at, out.get(r['symbol'], 0))
+    return out
+
+
+def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
+    """recovered_short (Wei 12-14, P1 at once): a product CTPro followed again whose account — on a snapshot whose read
+    began after the recovery — differs from what Blave last wrote into the file gets a ctpro_lag row, and the switch-off
+    row is marked short_checked either way; an open one ends once a snapshot read after it shows the file's lots (its
+    已跟上 row), or when Blave no longer sends this venue through CTPro (route_off). A snapshot not caught up yet, or an
+    account that cannot be read, decides nothing: the next poll reads again. No other ctpro_lag writer exists on this
+    branch yet: a recovery this check never judges (its row pushed out of the 5 before it) stays 等 CTPro, no notice."""
+    from lib.portfolio import _record_order_error, annotate_rows, mark_rows_released
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        return
+    open_rows = {r.get('symbol'): r for r in _ctpro_short_rows(rows) if venue is None or r.get('exchange') == venue}
+    if not on:
+        if open_rows:
+            mark_rows_released(lambda r: {'filled': False, 'ended': 'route_off'}
+                               if r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short' else None)
+        return
+    due = _ctpro_pending_recoveries(ctpro_route, rows, venue, poll_began if poll_began is not None else time.time())
+    if not due and not open_rows:
+        return
+    try:
+        state = ctpro_route._load_state()
+        acct = importlib.import_module(f"lib.account_{venue}")
+        # the time first, the positions after (S13): a snapshot replaced in between only makes the time older — the
+        # safe side. The worker's own query start only (S14): a 群益 worker too old to write it falls back to read_at,
+        # which can be after the recovery for a read that began before it — wait instead
+        snap = acct._read_snapshot() if hasattr(acct, "_read_snapshot") else {}
+        read_began = snap.get("query_started_at") if isinstance(snap, dict) else None
+        if not isinstance(read_began, (int, float)):
+            logging.warning("[reconciler] CTPro recovery check: the account snapshot has no query start — next poll")
+            return
+        read_began = float(read_began)
+        positions = acct.get_positions(_read_env())
+    except Exception as e:  # never the loop's reason to fail
+        logging.error(f"[reconciler] CTPro recovery check: account read failed ({type(e).__name__}) — next poll")
+        return
+
+    def written(root):
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        return row.get('target') if isinstance(row.get('target'), int) else None
+
+    def settled(root):
+        # S12: the target must have been in the file a grace before this snapshot's read began — one Blave wrote since
+        # (a bar closed) has not reached the account yet, and judging on it would tell the user to fill a lot CTPro will send
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        at = row.get('at')
+        return isinstance(at, (int, float)) and at < read_began - ctpro_route.GRACE_S
+    judged = set()
+    for root, at in due.items():
+        if read_began <= at or not settled(root):
+            continue   # this snapshot's read began before the recovery, or the target is too new: wait for the next one
+        judged.add(root)
+        target, held = written(root), ctpro_route.account_net(positions, root)
+        if target is None or held == target or root in open_rows:
+            continue
+        # 目標不是 0 按「補」並核對「補單口數」;目標是 0 按帳戶區的「清」(清倉欄)(設計 補／清 12-14)
+        way = ("到 CTPro 帳戶區那一列按「清」（清倉欄），或改回 Blave 直接送單。" if target == 0 else
+               "到 CTPro 帳戶區那一列按「補」，按確定前看「補單口數」對不對，或改回 Blave 直接送單。")
+        _record_order_error(root, venue,
+                            f"CTPro 恢復跟 {ctpro_route.signal_name(root)} 了，但帳上 {held:+d} 口、檔案是 {target:+d} 口。" + way,
+                            extra={'kind': 'ctpro_lag', 'target': target, 'since': time.time(), 'p1': True,
+                                   'why': 'recovered_short', 'held': held})
+    if judged:
+        is_off = _ctpro_disabled_test(ctpro_route)
+        annotate_rows(lambda r: {'short_checked': True} if (is_off(r) and r.get('released') is True and not r.get('short_checked')
+                                                             and r.get('exchange') == venue and r.get('symbol') in judged) else None)
+    done = {root for root, r in open_rows.items() if written(root) is not None
+            and read_began > float(r.get('since') or 0) and ctpro_route.account_net(positions, root) == written(root)}
+    if done:
+        mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'recovered_short'
+                                              and r.get('exchange') == venue and r.get('symbol') in done) else None)
+
+
+def _ctpro_disabled_test(ctpro_route):
+    return getattr(ctpro_route, 'disabled_row', None) or (
+        lambda r: r.get('kind') == 'ctpro_off' or (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled'))
+
+
+def _ctpro_end_off_rows(ctpro_route, venue, on, off):
+    """Release the switch-off rows that no longer hold: CTPro follows the file again (not in `off`), or Blave no
+    longer sends this venue through CTPro (route off, another venue, no route) — those carry ended route_off, so the
+    desktop draws no 恢復 row for them."""
+    from lib.portfolio import mark_rows_released
+    is_off = _ctpro_disabled_test(ctpro_route)
+
+    def ended(r):
+        if not is_off(r):
+            return None
+        if not on or r.get('exchange') != venue:
+            return {'filled': False, 'ended': 'route_off'}
+        return False if ctpro_route.signal_name(r.get('symbol')) not in off else None
+    mark_rows_released(ended)
+
+
+def _ctpro_off_rows_back(ctpro_route, venue, off):
+    """Every strategy CTPro still has off keeps one unreleased row (the desktop's standing alert): one released by a
+    route turned off and on again, or pushed out of the 5 rows before, is written again — marked `again`, the desktop
+    does not notify twice for the same switch-off (code-auditor ctpro-e-part1 必改 3, 4)."""
+    if not off:
+        return
+    from lib.portfolio import _record_order_error
+    is_off = _ctpro_disabled_test(ctpro_route)
+    try:
+        rows = read_retry(load_json, 'manager/order_errors.json')
+    except FileNotFoundError:
+        rows = []
+    except (OSError, ValueError):
+        return   # unreadable now: the next poll tries again (lib/portfolio sets a broken file aside)
+    shown = {r.get('symbol') for r in rows if isinstance(r, dict) and is_off(r) and not r.get('released')
+             and r.get('exchange') == venue}
+    try:
+        state = ctpro_route._load_state()
+    except Exception:
+        state = {}
+    for root in ctpro_route.ROOTS:
+        name = ctpro_route.signal_name(root)
+        if name not in off or root in shown:
+            continue
+        rec = off[name]
+        row = state.get(root) if isinstance(state.get(root), dict) else {}
+        item = {'root': root, 'name': name, 'note': rec.get('note') or '', 'by': rec.get('by') or '',
+                'since': rec.get('since'), 'target': row.get('target')}
+        _record_order_error(root, venue, ctpro_route.disabled_words(item),
+                            extra={'kind': 'ctpro_lag', 'target': item['target'], 'since': item['since'],
+                                   'p1': True, 'why': 'ctpro_disabled', 'note': item['note'], 'by': item['by'],
+                                   'again': True})
 
 
 def _ctpro_wake(now, fired):

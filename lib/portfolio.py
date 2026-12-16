@@ -551,6 +551,10 @@ def _keep_order_error_rows(rows, row=None):
     `row`, just written, goes last in its budget."""
     fresh = (datetime.utcnow() - timedelta(seconds=REJECT_NOTIFY_WINDOW_S)).isoformat()
     rej = lambda r: isinstance(r, dict) and r.get('leg') in ('entry', 'reduce') and not r.get('kind')  # noqa: E731
+    # CTPro switched a strategy off and it is not back (lib/ctpro_route.disabled_row, not released): the row is the
+    # desktop's standing alert and there is no other copy of it — the other rows go first
+    held = lambda r: (isinstance(r, dict) and not r.get('released') and (r.get('kind') == 'ctpro_off'  # noqa: E731
+                      or (r.get('kind') == 'ctpro_lag' and r.get('why') == 'ctpro_disabled')))
     told = lambda r: r.get('since') is not None and not r.get('silent') and str(r.get('ts') or '') >= fresh  # noqa: E731
     for mine in (True, False):
         while True:
@@ -563,7 +567,7 @@ def _keep_order_error_rows(rows, row=None):
                 drop = ([i for i in pool if rows[i].get('silent') is True] or pool
                         or [i for i in idx if rows[i] is row and not told(row)] or others)
             else:
-                drop = others
+                drop = [i for i in others if not held(rows[i])] or others
             del rows[drop[0]]
     return rows
 
@@ -807,8 +811,8 @@ def mark_park_released(pid, filled):
 
 
 def mark_rows_released(pick):
-    """mark_park_released for rows with no park id: pick(row) → None (leave it) or its
-    `filled`. Best-effort."""
+    """mark_park_released for rows with no park id: pick(row) → None (leave it), its `filled`, or a
+    dict of fields to set with it (`filled` among them). Best-effort."""
     try:
         path = 'manager/order_errors.json'
         rows = _order_errors_for_update(path)
@@ -818,13 +822,33 @@ def mark_rows_released(pick):
             return
         now = datetime.utcnow().isoformat()
         for r, filled in hit:
-            r.update(released=True, released_at=now, filled=bool(filled))
+            more = dict(filled) if isinstance(filled, dict) else {'filled': filled}
+            r.update(released=True, released_at=now, **{**more, 'filled': bool(more.get('filled'))})
         tmp = f'{path}.{os.getpid()}.tmp'
         with open(tmp, 'w') as f:
             json.dump(_keep_order_error_rows(rows), f, indent=2)
         atomic_replace(tmp, path)
     except Exception as e:
         logging.warning(f'failed to mark rows released: {e}')
+
+
+def annotate_rows(pick):
+    """Set fields on order_errors rows, released or not: pick(row) → None (leave it) or a dict of fields. Best-effort
+    (the reconciler's CTPro recovery check marks the released switch-off row it has judged)."""
+    try:
+        path = 'manager/order_errors.json'
+        rows = _order_errors_for_update(path)
+        hit = [(r, f) for r in rows or [] if isinstance(r, dict) for f in (pick(r),) if f]
+        if not hit:
+            return
+        for r, fields in hit:
+            r.update(fields)
+        tmp = f'{path}.{os.getpid()}.tmp'
+        with open(tmp, 'w') as f:
+            json.dump(_keep_order_error_rows(rows), f, indent=2)
+        atomic_replace(tmp, path)
+    except Exception as e:
+        logging.warning(f'failed to annotate rows: {e}')
 
 
 def _booked_park_ids(field='unconfirmed_park_id'):

@@ -87,6 +87,12 @@ except ImportError:  # half-updated workspace (lib/winreplace.py without load_js
 
 # shared with stop_strategy.py: 3 is its "no name matched"
 OK, FAILED, REFUSED, NO_POSITION = 0, 1, 2, 4
+RESUMED = 5   # the paused close stopped waiting: trading resumed (HALT gone) while it waited for CTPro
+QUEUED = 6    # the paused close: written 0, the market is shut — CTPro closes it after the open (close_row ctpro_queued)
+# the paused close waits for CTPro this long, not the 60 s grace: the user turns 交易進行中 back on in CTPro after
+# pressing 〔關閉部位〕 (designer R12), and the desktop's box waits for the runtime's 300 s anyway (ctpro_local CLOSE_TIMEOUT_S)
+NOT_WRITTEN = 7   # the paused close: the 0 did not reach the file (held by another program) — press again, not "not flat" (audit R17)
+PAUSED_WAIT_S = 240   # under ctpro_local.CLOSE_TIMEOUT_S (300) with room for the reads, the write and a slow start (audit S28)
 
 # lib/account_gateio + order_gateio accept both spellings
 _HEADS = {"gateio": ("GATEIO", "GATE")}
@@ -804,17 +810,26 @@ def _ctpro_routed(venue):
     return ctpro_route.routed(venue)
 
 
-def ctpro_close(venue, symbol, dry_run=False):
+def ctpro_close(venue, symbol, dry_run=False, paused=False):
     """A TW broker routed to CTPro (lib/ctpro_route): this product's signal file gets 0, and the
     close is done only once the account reads 0 across every contract month — CTPro closes the
     whole product, the user's own lots in it included (the canon exception this script already is).
-    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平)."""
+    Still open after the grace: FAILED, with the two ways out (重新檢查 / 改由 Blave 直接平).
+
+    paused — FOR THE DESKTOP APP ONLY (its 〔關閉部位〕 on a tampered file, ctpro_local `close`; review-e3 必改 1,
+    audit S24); an agent closes a product without it, and the members then refuse as before. Only under
+    HALT, and the portfolio's own members do not refuse it — the reconciler writes no entry while paused, so
+    nothing sets this product's target again until 啟動下單 (which shows the catch-up first, as after 全部平倉).
+    A scheduled or running strategy process naming the product still refuses: it is not held by the HALT.
+    The HALT lifted while waiting for CTPro: the wait ends at once, RESUMED (audit S23)."""
     from lib import ctpro_route, guard
     from lib.portfolio import _record_order_error, ledger_positions, zero_ledger_symbols
     root = canonical_symbol(symbol)
     if root not in ctpro_route.ROOTS:
         raise Refused(f"{venue} sends through CTPro here: only TXF / MXF / TMF can be closed this way")
-    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), load_members(),
+    if paused and not guard.halted():
+        raise Refused("the paused close runs only while trading is paused (state/HALT)")
+    conflicts, _ = find_conflicts("strategies", read_schedules(), read_processes(), {} if paused else load_members(),
                                   venue, None, root, True)
     if conflicts:
         raise Refused(f"live strategies trade {root} on {venue}: {', '.join(conflicts)} — they would "
@@ -844,25 +859,32 @@ def ctpro_close(venue, symbol, dry_run=False):
     except Exception as e:
         print(f"CTPro target 0 not written: {type(e).__name__}: {e}")
         _record_order_error(root, venue, f"close_symbol: {root} 沒寫進 CTPro 的訊號檔，沒有平。")
-        return FAILED
+        return NOT_WRITTEN if paused else FAILED
     print(f"{root}: CTPro told to hold 0 — waiting for the account")
     try:
         refresh = getattr(importlib.import_module(f"lib.order_{venue_of(venue)}"), "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
-    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh)
+    # paused: the HALT is what keeps the reconciler from writing the members' target back over this 0 —
+    # lifted mid-wait (啟動下單 from the tray, an agent removing state/HALT), the wait ends and says so (audit S23)
+    lifted = (lambda: not guard.halted()) if paused else None
+    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), [root], refresh=refresh, stop=lifted,
+                                 grace_s=PAUSED_WAIT_S if paused else None)
     if root not in left:
         zero_ledger_symbols({root}, venue=venue)
         print(f"{root}: the account reads 0 — closed")
         return OK
+    if lifted and lifted():
+        print(f"{root}: trading resumed while CTPro was closing it — not judged; the reconciler writes its target again")
+        return RESUMED
     msg, extra = ctpro_route.close_row(root, left[root], "close_symbol")
     print(f"WARNING: {root} not flat yet ({extra['reason']}, {left[root]}) — check CTPro")
     _record_order_error(root, venue, msg, extra)
-    return FAILED
+    return QUEUED if paused and extra.get("reason") == "ctpro_queued" else FAILED
 
 
 def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphrase_name=None,
-                 demo_name=None, dry_run=False):
+                 demo_name=None, dry_run=False, ctpro_paused=False):
     """Run from the workspace root. Returns an exit code; raises Refused."""
     from lib import guard
     try:   # before anything is read: another agent turn's close on this machine finishes first (lib/guard)
@@ -870,7 +892,9 @@ def close_symbol(venue, symbol, side, key_name=None, secret_name=None, passphras
     except guard.TurnMoneyBusy as e:
         raise Refused(str(e))
     if _ctpro_routed(venue):
-        return ctpro_close(venue, symbol, dry_run)
+        return ctpro_close(venue, symbol, dry_run, paused=ctpro_paused)
+    if ctpro_paused:
+        raise Refused(f"{venue} does not send through CTPro: --ctpro-paused-close is for a CTPro product only")
     ctx = prepare(venue, symbol, side, key_name, secret_name, passphrase_name, demo_name)
     return run_close(ctx, dry_run)
 
@@ -890,6 +914,9 @@ def main(argv=None):
     add_key_args(ap)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--account", help="exchange account id on a machine with several (its keys, its book)")
+    # FOR THE DESKTOP APP ONLY (runtime ctpro_local `close`, its 〔關閉部位〕 under HALT): a CTPro product only,
+    # the portfolio's members do not refuse it — see ctpro_close. An agent closes a product with the plain form (audit S24)
+    ap.add_argument("--ctpro-paused-close", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     if a.account and os.environ.get("BLAVE_ACCOUNT") != a.account:
         print("REFUSED: --account is read when the script starts (python3 manager/close_symbol.py --account …)")
@@ -898,7 +925,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
         return close_symbol(a.venue, a.symbol, a.side, a.key_name, a.secret_name,
-                            a.passphrase_name, a.demo_name, a.dry_run)
+                            a.passphrase_name, a.demo_name, a.dry_run, ctpro_paused=a.ctpro_paused_close)
     except Refused as e:
         print(f"REFUSED: {e}")
         return REFUSED

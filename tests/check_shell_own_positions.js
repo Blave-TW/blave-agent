@@ -33,6 +33,7 @@ eval(cut("/* ── 純邏輯(", "/* ── 純邏輯到此").replace(/^const /g
   + ["trEl", "trSec", "trHead", "trTipLabel", "trMoneyInto", "trFmt", "trFmt2", "trFmtPrice", "trLotsFmt", "trLotsTgtFmt", "trUnit", "trCcy", "trReport", "trContracts", "trVenueId", "trQuoteMap", "trZoneLabel", "trZoneUnit",
     "trLivePositions", "trTwBroker", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl", "trPosDetail", "trManualPart", "trStored", "trEquity", "trTxfPrice", "trNoSignalYet", "trVenueLabel"].map(fnSrc).join("\n"));
 var trTipSeq = 0;
+var trCtpCells = () => {};   // CTPro 送單的格子另由 tests/check_shell_ctpro.js 驗
 var trVenueKind = (id) => (id === "binance" ? "crypto" : id === "capital" ? "tw" : null);
 TR.list = []; TR.just = null; TR.env = "local";
 var PAPER = "paper", CX_VENUES = { binance: { label: "Binance" } };

@@ -513,7 +513,18 @@ const EVENTS = {
     "ntf_remind", "ntf_remind_clk", "ntf_unreach", "ntf_unreach_clk", "ntf_back", "ntf_back_clk",
     // 0.2.3 改過的策略自動重跑回測(spec auto-rebacktest-stale-2026-12-15 §5;renderer/trade.js 送,api 白名單先上,順序同 api):
     // pick_auto_wait = 選擇策略框裡有列寫「更新績效中」、pick_fix_ask = 被擋那列的〔請 agent 修正〕。都只帶名字
-    "pick_auto_wait", "pick_fix_ask"] },
+    "pick_auto_wait", "pick_fix_ask",
+    // CTPro 送單(spec ctpro-desktop D1 v2 §2.3;renderer/trade.js,api 白名單先上):自動下單頁首「CTPro 停用了…」那句第一次畫出(每次開 app 最多一次)。
+    // 只在 CTPRO_BROKERS 有券商時才可能送
+    "ctpro_off_shown",
+    // CTPro 送單設定(spec ctpro-desktop §9;renderer/trade.js trCtp*,api 白名單先上):pick = 選了「交給 CTPro…」、設定框畫出;
+    // seen = 第 3 步按〔都設好了〕(用戶自己回報,不是驗證過);start = 〔開始交給 CTPro〕機器 ack;back = 改回直接送單機器 ack。
+    "ctpro_pick", "ctpro_seen", "ctpro_start", "ctpro_back",
+    // CTPro 沒跟上(spec ctpro-desktop §9;renderer/trade.js,api 白名單先上):lag_shown = 頁首「CTPro 沒跟上」那句第一次畫出(每次開 app 一次)、
+    // lag_check = 按〔檢查 CTPro〕。只帶名字
+    "ctpro_lag_shown", "ctpro_lag_check",
+    // CTPro 暫停中〔關閉部位〕確認框按下 danger 那顆(ctpro_close)、送單選單當機重試中那句後面的〔暫停下單〕(ctpro_halt)(review-e3 必改 1／2;api 白名單先上)。只帶名字
+    "ctpro_close", "ctpro_halt"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

@@ -47,7 +47,7 @@ function paint(report, st = {}) {
   if (st.startAt) ctx.TR.startAt = st.startAt;   // 這個視角這次按下啟動的時間(trAskStart 記的)
   if (st.realErrText) delete ctx.trOrderErrText;  // 要看真的在地化那一句:用 trade.js 自己的 trOrderErrText
   vm.createContext(ctx);
-  vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
+  vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trCtpCells = () => {};   // CTPro 送單的格子另由 tests/check_shell_ctpro.js 驗", ctx);
   // 0.1.24:下單失敗從表底搬到出錯那一列底下(策略組合 › 總訊號部位表 poSigTable;同網頁):紅字 = .pf-note.err、灰字 = .pf-note.past
   ctx.TR.list = []; ctx.TR.just = null; ctx.trManualPart = () => 0; ctx.trPlanTotal = () => ({ text: "x", ccy: null, mult: "", n: 1 }); ctx.trPosDetail = () => ({}); ctx.trFmtPrice = String; ctx.trFmt2 = String; ctx.trRowTxf = () => null; ctx.trLotsKey = (n, a) => a; ctx.trDisplay = (n) => n; ctx.trTipLabel = () => node("span"); ctx.trHasAccount = (r) => ctx.trVenueIds(r).length > 0; ctx.trVenueLabel = (id) => id; ctx.trNoSignalYet = () => false; ctx.trTxfPrice = () => null; ctx.ENV_JUST_MS = 300000;
   vm.runInContext((st.realErrText ? ["trOrderErrText"] : []).concat(["trLivePositions", "trClientTargets", "trGateSide", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trTwNamesWant", "trTwName", "trTwNameEl"]).map(cut).join("\n").replace(/^const /gm, "var "), ctx);

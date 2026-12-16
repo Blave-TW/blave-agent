@@ -615,6 +615,13 @@ def write_log(raw, path=None):
         f.write(raw)
 
 
+def ctpro_reads_again():
+    """CTPro logs reading Blave_TMF again (its 「策略[讀檔]」 line, the real one from 12-11) at the end of today's log."""
+    p = log_path()
+    cur = open(p, "rb").read() if os.path.exists(p) else log_bytes([])
+    write_log(cur[:-len(LOG_TAIL)] + READ + LOG_TAIL)
+
+
 def clear_ctpro():
     for d in (os.path.join(HOME, "DB"), LOGS):
         for f in os.listdir(d):
@@ -660,9 +667,24 @@ check([(n["root"], n["note"], n["by"], n["target"]) for n in new] == [("TMF", "�
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_disabled")) == 1,
       "D6 …once per time off (the next poll reports nothing)")
 write_db(db_bytes(tmf_on=True, note=""))
-check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1, "D7 on again: ended, audited")
+check(cr.check_disabled("capital") == [] and not audits("ctpro_enabled") and "Blave_TMF" in cr.off_names(),
+      "D7a UserStrategy says on but CTPro has not read the file since: not ended (Status alone is no proof)")
+ctpro_reads_again()
+check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1, "D7 on and read again: ended, audited")
 write_db(REAL_DB)
 check([n["root"] for n in cr.check_disabled("capital")] == ["TMF"], "D8 off a second time: reported again")
+write_log(log_bytes([READ, OFF]))
+d_, r_, _ = cr._scan_log(log_path(), 0)
+write_log(log_bytes([OFF, READ]))
+d2_, r2_, _ = cr._scan_log(log_path(), 0)
+check(d_ == {"Blave_TMF"} and r_ == set() and d2_ == {"Blave_TMF"} and r2_ == {"Blave_TMF"},
+      f"D7b a read logged before the 停用 line is not after it; one after it is ({r_}, {r2_})")
+RESTORE = OFF.replace("連續下單啟動防呆機制 - 停用策略: Blave_TMF".encode("utf-8"), "手動恢復異常狀態，策略:Blave_TMF，備註:連續下單".encode("utf-8"))
+write_log(log_bytes([OFF, RESTORE, READ]))
+d3_, r3_, _ = cr._scan_log(log_path(), 0)
+check(RESTORE != OFF and d3_ == {"Blave_TMF"} and r3_ == {"Blave_TMF"},
+      f"D7c the vendor's way back (12-14 ctpro-test): its 「手動恢復異常狀態」 line is no switch-off, the read after it counts ({d3_}, {r3_})")
+os.remove(log_path())
 
 reset()
 clear_ctpro()
@@ -678,8 +700,9 @@ check(cr.check_disabled("capital") == [] and not audits("ctpro_enabled")
       and "Blave_TMF" in cr._load_state()["_watch"]["off"],
       "D11 …once (the log is read from where it stopped); with no UserStrategy it stays off, not ended")
 write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
 check(cr.check_disabled("capital") == [] and len(audits("ctpro_enabled")) == 1,
-      "D12 UserStrategy shows it on: ended (UserStrategy decides)")
+      "D12 UserStrategy shows it on and CTPro reads it again: ended")
 write_log(REAL_LOG[:-len(LOG_TAIL)] + OFF + LOG_TAIL)
 check(cr.check_disabled("capital") == [], "D13 UserStrategy on, a new 停用 entry in the log: UserStrategy wins")
 
@@ -805,11 +828,213 @@ rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json")) if os.path.exists("manager/order_errors.json") else []
 check(len(rows) == 1 and rows[0].get("kind") == "ctpro_lag" and rows[0].get("p1") is True
       and rows[0].get("why") == "ctpro_disabled" and rows[0].get("symbol") == "TMF" and rows[0].get("target") == 2
-      and "Blave_TMF" in rows[0].get("error", "") and "連續下單" in rows[0].get("error", ""),
-      f"D25 the reconciler's poll writes one ctpro_lag row, p1 at once ({rows})")
+      and "Blave_TMF" in rows[0].get("error", "") and "連續下單" in rows[0].get("error", "")
+      and rows[0].get("note") == "連續下單",
+      f"D25 the reconciler's poll writes one ctpro_lag row, p1 at once, CTPro's reason as note ({rows})")
 rc._ctpro_tamper_poll()
 rows = json.load(open("manager/order_errors.json"))
-check(len(rows) == 1, "D26 …and not again on the next poll")
+check(len(rows) == 1 and not rows[0].get("released"), "D26 …and not again on the next poll, still not released")
+real_state = open(cr.STATE_PATH, encoding="utf-8").read()
+open(cr.STATE_PATH, "w", encoding="utf-8").write("{not json")
+real_check = cr.check_disabled
+cr.check_disabled = lambda venue: []
+rc._ctpro_tamper_poll()
+cr.check_disabled = real_check
+open(cr.STATE_PATH, "w", encoding="utf-8").write(real_state)
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 1 and not rows[0].get("released"),
+      f"D33 Blave's record unreadable: the off row is not released (that would end a P1 that still holds) ({rows})")
+write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
+import importlib as _il  # noqa: E402
+acct_mod = _il.import_module("lib.account_capital")
+real_snap, real_env = acct_mod._SNAPSHOT, rc._read_env
+rc._read_env = lambda: {}
+acct_mod._SNAPSHOT = os.path.join(TMP, "state", "capital_snapshot_test.json")
+
+
+def snapshot(lots, began, with_start=True):
+    """The 群益 worker's snapshot (lib/account_capital reads it): TMF lots, its read began at `began` (real clock)."""
+    if lots is None:
+        if os.path.exists(acct_mod._SNAPSHOT):
+            os.remove(acct_mod._SNAPSHOT)
+        return
+    pos = [{"symbol": "TM2701", "side": "buy" if lots > 0 else "sell", "lots": abs(lots)}] if lots else []
+    doc = {"ok": True, "read_at": time.time(), "positions": pos}
+    if with_start:
+        doc["query_started_at"] = began
+    json.dump(doc, open(acct_mod._SNAPSHOT, "w"))
+
+
+AFTER = cr.GRACE_S + 30   # a snapshot read this long after now: after the recovery, and the file's target older than the grace
+
+
+def shorts():
+    return [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "recovered_short"]
+
+
+saved = open("manager/order_errors.json").read()
+snapshot(1, time.time() + 600)   # even a snapshot that looks new: the recovery's own poll judges nothing
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 1 and rows[0].get("released") is True and not rows[0].get("short_checked") and not shorts(),
+      f"D43 back on: the off row ends (released_at = the recovery); nothing judged in the same poll ({rows})")
+snapshot(None, 0)
+rc._ctpro_tamper_poll()
+check(not shorts() and not json.load(open("manager/order_errors.json"))[0].get("short_checked"),
+      "D44 the next poll cannot read the account (no snapshot): nothing decided, still pending")
+snapshot(1, time.time() - 30)
+rc._ctpro_tamper_poll()
+check(not shorts() and not json.load(open("manager/order_errors.json"))[0].get("short_checked"),
+      "D44b a snapshot whose read began before the recovery (the worker reads every 60 s): not judged, it may miss "
+      "an order CTPro sent on the way back (code-auditor R7)")
+snapshot(1, time.time() + AFTER, with_start=False)
+rc._ctpro_tamper_poll()
+check(not shorts(), "D44c a 群益 snapshot without its query start (worker older than this lib; read_at only): not judged (S14)")
+st0 = json.load(open(cr.STATE_PATH))
+fresh = dict(st0, TMF=dict(st0["TMF"], at=time.time() + AFTER - 5))
+json.dump(fresh, open(cr.STATE_PATH, "w"))
+snapshot(1, time.time() + AFTER)
+rc._ctpro_tamper_poll()
+check(not shorts(), "D44d the file's target written within the grace before the snapshot's read (a bar just closed): not judged (S12)")
+json.dump(st0, open(cr.STATE_PATH, "w"))
+snapshot(1, time.time() + AFTER)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+short = shorts()
+check(len(short) == 1 and short[0].get("kind") == "ctpro_lag" and short[0].get("p1") is True and short[0].get("held") == 1
+      and short[0].get("target") == 2 and not short[0].get("released") and not short[0].get("again") and rows[0].get("short_checked") is True,
+      f"D45 the first snapshot read after the recovery: 1 lot short of the file → ctpro_lag P1, why recovered_short; the off row "
+      f"marked short_checked on disk (code-auditor R8: a restarted reconciler would find it pending, not lose it) ({rows})")
+check("按「補」，按確定前看「補單口數」對不對" in (short[0].get("error") or short[0].get("msg") or json.dumps(short[0], ensure_ascii=False)),
+      f"D45b target not 0: the row tells to press 「補」 and check 「補單口數」 (補／清 12-14) ({short[0]})")
+_rsrc = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
+check(re.search(r'way = \("到 CTPro 帳戶區那一列按「清」（清倉欄），或改回 Blave 直接送單。" if target == 0 else', _rsrc) is not None,
+      "D45c target 0: the row tells to press the account area's 「清」 (清倉欄) instead of 「補」")
+rc._ctpro_tamper_poll()
+check(len(shorts()) == 1, "D46 …once")
+rows = json.load(open("manager/order_errors.json"))
+rows[0]["short_checked"] = False
+json.dump(rows, open("manager/order_errors.json", "w"))
+rc._ctpro_tamper_poll()
+check(len(shorts()) == 1, "D46b judged again while one is open: no second row for the same product")
+snapshot(2, float(shorts()[0]["since"]) - 1)
+rc._ctpro_tamper_poll()
+check(not shorts()[0].get("released"), "D47a the file's lots on a snapshot read before the row was written: not ended yet")
+snapshot(2, time.time() + AFTER + 2)
+rc._ctpro_tamper_poll()
+short = shorts()
+check(len(short) == 1 and short[0].get("released") is True and not short[0].get("ended"),
+      f"D47 a snapshot read after it shows the file's lots: the row ends (已跟上) ({short})")
+snapshot(1, time.time() + AFTER + 3)
+rc._ctpro_tamper_poll()
+check(len(shorts()) == 1, "D47b a later difference is no recovery's: no new recovered_short row (this branch has no other lag writer yet)")
+open("manager/order_errors.json", "w").write(saved)
+snapshot(2, time.time() + AFTER + 4)
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 1 and rows[0].get("released") is True and rows[0].get("released_at") and rows[0].get("filled") is False
+      and rows[0].get("short_checked") is True and not shorts(),
+      f"D31 on again in CTPro, the account at the file's lots: the row is released, nothing filled, no lag row ({rows})")
+before_d48 = json.dumps(rows)
+rows.append({"ts": "2026-12-14T00:00:00", "symbol": "TMF", "exchange": "capital", "kind": "ctpro_lag", "p1": True,
+             "why": "recovered_short", "held": 1, "target": 2, "since": 1, "error": "x"})
+json.dump(rows, open("manager/order_errors.json", "w"))
+route("capital", on=False, ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+short = shorts()
+check(short and short[0].get("released") is True and short[0].get("ended") == "route_off",
+      f"D48 the route turned off: an open recovered_short row ends too (route_off) ({short})")
+watch_route()
+open("manager/order_errors.json", "w").write(before_d48)
+# P6: 改回 then handed to CTPro again — the old switch-off row ended route_off is no recovery
+rows = json.load(open("manager/order_errors.json"))
+rows[0]["ended"] = "route_off"
+rows[0].pop("short_checked", None)
+json.dump(rows, open("manager/order_errors.json", "w"))
+snapshot(1, time.time() + AFTER + 5)
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+check(not shorts() and not json.load(open("manager/order_errors.json"))[0].get("short_checked"),
+      "D48b a switch-off row ended route_off (改回, then CTPro again): no recovery judged on it (P6)")
+open("manager/order_errors.json", "w").write(before_d48)
+acct_mod._SNAPSHOT, rc._read_env = real_snap, real_env
+sweeps = []
+real_end = rc._ctpro_end_off_rows
+rc._ctpro_end_off_rows = lambda *a: sweeps.append(a[1])
+unroute()
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+n1 = len(sweeps)
+watch_route()
+rc._ctpro_tamper_poll()
+unroute()
+rc._ctpro_tamper_poll()
+rc._ctpro_tamper_poll()
+rc._ctpro_end_off_rows = real_end
+check(n1 == 1 and sweeps.count(None) == 2,
+      f"D49 no route: the leftover sweep runs once, again only after a route disappears — not every 5 s (C8, S11) ({sweeps})")
+watch_route()
+write_db(REAL_DB)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) == 2 and rows[0].get("released") is True and not rows[1].get("released"),
+      f"D32 off again: a new row, the released one stays released ({rows})")
+check(rows[1].get("by") in ("db", "log"), f"D34 the row says where Blave saw it (db / log) ({rows[1]})")
+route("capital", on=False, ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(rows[1].get("released") is True and rows[1].get("filled") is False and rows[1].get("ended") == "route_off"
+      and "ended" not in rows[0],
+      f"D35 the route turned off (Blave no longer sends through CTPro): the off row is released ({rows})")
+watch_route()
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+live = [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")]
+check(len(live) == 1 and live[0].get("again") is True and live[0].get("symbol") == "TMF" and live[0].get("note") == "連續下單",
+      f"D36 the route on again, CTPro still has it off: the row is written again (again: the desktop does not notify twice) ({rows})")
+rc._ctpro_tamper_poll()
+check(len([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "ctpro_disabled" and not r.get("released")]) == 1,
+      "D37 …once, not every poll")
+from lib import portfolio as pf2  # noqa: E402
+for i in range(6):
+    pf2._record_order_error("MXF", "capital", f"close-all: MXF 沒平 {i}", extra={"kind": "manual_close_required", "symbols": "MXF"})
+rows = json.load(open("manager/order_errors.json"))
+check(len(rows) <= 5 and [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      f"D38 six other rows after it: the off row that still holds is not pushed out of the 5 ({[r.get('kind') for r in rows]})")
+rows = [r for r in rows if not (r.get("why") == "ctpro_disabled")]
+json.dump(rows, open("manager/order_errors.json", "w"))
+rc._ctpro_tamper_poll()
+check([r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      "D39 the off row gone anyway (an older lib pushed it out): the next poll writes it again")
+rows = json.load(open("manager/order_errors.json"))
+rows.append({"ts": "2026-12-14T00:00:00", "symbol": "MXF", "exchange": "capital", "kind": "ctpro_off", "error": "x"})
+json.dump(rows, open("manager/order_errors.json", "w"))
+route("president", ctpro_user_strategy=DB, ctpro_log_dir=LOGS)
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(all(r.get("released") is True and r.get("ended") == "route_off" for r in rows if r.get("exchange") == "capital"
+          and (r.get("why") == "ctpro_disabled" or r.get("kind") == "ctpro_off")),
+      f"D40 the route moved to another broker: the old broker's off rows end (route_off), kind ctpro_off too ({rows})")
+watch_route()
+rc._ctpro_tamper_poll()
+unroute()
+rc._ctpro_tamper_poll()
+rows = json.load(open("manager/order_errors.json"))
+check(not [r for r in rows if r.get("why") == "ctpro_disabled" and not r.get("released")],
+      f"D41 no route at all (unbound): no off row is left unreleased ({rows})")
+watch_route()
+real_state = open(cr.STATE_PATH, encoding="utf-8").read()
+open(cr.STATE_PATH, "w", encoding="utf-8").write("[1, 2]")
+try:
+    cr.off_names()
+    m1 = False
+except ValueError:
+    m1 = True
+open(cr.STATE_PATH, "w", encoding="utf-8").write(real_state)
+check(m1, "D42 the record is JSON but not an object: off_names raises (never 'all back on')")
 
 # CTPro holding its log while it rewrites it: every read of it goes through read_retry
 from lib import winreplace  # noqa: E402
@@ -848,14 +1073,16 @@ write_db(REAL_DB)
 cr.check_disabled("capital")
 msg, extra = cr.close_row("TMF", 2, "close-all")
 check(extra.get("reason") == "ctpro_disabled" and "Blave_TMF" in msg and "（連續下單）" in msg
-      and "「策略」" in msg and "「重新檢查」" in msg and "「改由 Blave 直接平」" in msg
+      and "請聯繫我們" not in msg and "救不回" not in msg and "「改由 Blave 直接平」" in msg
       and cr.CHECK_WORDS not in msg and "〔" not in msg and extra.get("exits") == ["recheck", "direct"]
-      and "先在 CTPro 關掉交易開關，再按「改由 Blave 直接平」" in msg,
+      and "先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」" in msg,
       f"X2 CTPro switched it off: the row says so (not the five checks), both ways out kept, the direct close "
       f"only after CTPro's trading switch is off (once the strategy is back, CTPro would trade its old -1) ({msg})")
-src = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
-check(re.search(r"^B_READY = False$", src, re.M) is not None or "待補" not in cr.DISABLED_CLOSE_WORDS,
-      "X6 B_READY turned True only once the placeholder close sentence (恢復步驟待補) is worded")
+check(cr.DISABLED_CLOSE_WORDS == ("CTPro 已停用 {name}{why}，不會照 Blave 寫的 0 送單。"
+                                  "要現在平，先在 CTPro 關掉「交易進行中」，再按「改由 Blave 直接平」。")
+      and "待補" not in cr.DISABLED_CLOSE_WORDS and "處理後按「重新檢查」" not in cr.DISABLED_CLOSE_WORDS,
+      "X6 the close sentence (D2 e2 必改 2): the vendor's way back is on the desktop's box; here only the sure way out, "
+      "with CTPro's own word 「交易進行中」")
 cr.market_shut = lambda: True
 msg2, extra2 = cr.close_row("TMF", 2, "close-all")
 cr.market_shut = lambda: False
@@ -863,8 +1090,163 @@ check(extra2.get("reason") == "ctpro_disabled", "X3 …after hours too: waiting 
 msg3, extra3 = cr.close_row("MXF", 1, "close-all")
 check(extra3.get("reason") == "ctpro_lag", "X4 another product, not off: the lag row")
 write_db(db_bytes(tmf_on=True, note=""))
+ctpro_reads_again()
 cr.check_disabled("capital")
-check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy: the lag row")
+check(cr.close_row("TMF", 2, "close-all")[1].get("reason") == "ctpro_lag", "X5 on again in UserStrategy and read again: the lag row")
+
+# ── L: CTPro 沒跟上 (spec §5.5; review-e3 R11 必改 3): past the grace P2, 10 open-market minutes P1, released when caught up
+def lag_rows():
+    try:
+        return [r for r in json.load(open("manager/order_errors.json")) if r.get("why") == "lag"]
+    except FileNotFoundError:
+        return []
+
+
+# the account snapshot and the env stay fakes in this section too (D-section restored the real ones above): the real
+# path is relative — on a clean checkout it would write the repo's own state/ (code-auditor round 9 R18)
+acct_mod._SNAPSHOT, rc._read_env = os.path.join(TMP, "state", "capital_snapshot_test.json"), (lambda: {})
+_ls0, _ms0 = cr._load_state, cr.market_shut
+T0 = time.time()
+LST = {"TMF": {"target": 2, "at": T0 - 500}}
+cr._load_state = lambda: LST
+cr.market_shut = lambda: False
+if os.path.exists("manager/order_errors.json"):
+    os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+tick = [T0]
+
+
+def lagpoll(lots, began, step=11.0, on=True):
+    tick[0] += step
+    snapshot(lots, began)
+    rc._ctpro_lag_check(cr, "capital", on, now=tick[0])
+
+
+lagpoll(1, T0 - 600)
+check(not lag_rows(), "L1 a snapshot whose read began before the target was a grace old: nothing written")
+lagpoll(1, T0)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("p1") is False and lr[0].get("target") == 2 and lr[0].get("held") == 1 and lr[0].get("kind") == "ctpro_lag"
+      and "Blave_TMF" in lr[0].get("error", "") and cr.CHECK_WORDS in lr[0].get("error", ""),
+      f"L2 the target in the file a grace before the read, the account still 1 of 2, market open: one P2 row ({lr})")
+lagpoll(1, T0 + 5, step=4)
+check(len(lag_rows()) == 1, "L3 polled again within 10 s: the account is not read again, no new row")
+for i in range(1, 9):
+    lagpoll(1, T0 + 60 * i)
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()), "L4 eight minutes behind: still the one P2 row, no P1 yet")
+cr.market_shut = lambda: True
+for i in range(9, 20):
+    lagpoll(1, T0 + 60 * i)
+cr.market_shut = lambda: False
+check(not any(r.get("p1") for r in lag_rows()), "L5 the market shut: the minutes after the close are not counted (no P1)")
+lagpoll(1, T0 + 60 * 20)            # re-opened: the clock restarts its step here
+lagpoll(1, T0 + 60 * 21)
+check(not any(r.get("p1") for r in lag_rows()), "L5b back open: 9 counted minutes, still no P1")
+lagpoll(1, T0 + 60 * 22 + 30)
+lr = lag_rows()
+check(sum(1 for r in lr if r.get("p1")) == 1 and sum(1 for r in lr if not r.get("p1")) == 1,
+      f"L6 ten open-market minutes behind in the same segment: one P1 row, the P2 kept ({lr})")
+lagpoll(1, T0 + 60 * 24)
+check(sum(1 for r in lag_rows() if r.get("p1")) == 1, "L7 …and no second P1")
+rc._CTPRO_LAG.clear()               # a restarted reconciler: its rows found on disk, not written again
+lagpoll(1, T0 + 60 * 25)
+check(len(lag_rows()) == 2, "L8 a restarted reconciler finds the rows on disk: nothing written again")
+lagpoll(2, T0 + 60 * 26)
+lr = lag_rows()
+check(len(lr) == 2 and all(r.get("released") is True and r.get("filled") is True for r in lr),
+      f"L9 the account at the target on a later snapshot: both rows released (已跟上) ({lr})")
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 3, "at": T0 + 60 * 26}
+lagpoll(2, T0 + 60 * 26 + 30)
+check(not lag_rows(), "L10 a new target written less than a grace before the read: not judged yet")
+lagpoll(2, T0 + 60 * 28)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("target") == 3, f"L11 …a grace later: P2 for the new target ({lr})")
+LST["TMF"] = {"target": 4, "at": T0 + 60 * 28 + 1}
+lagpoll(2, T0 + 60 * 28 + 20)
+lr = lag_rows()
+check(lr and lr[0].get("released") is True and lr[0].get("ended") == "retarget",
+      f"L12 Blave wrote another target: the old segment's row ends (retarget), not 已跟上 ({lr})")
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 2, "at": T0}
+from lib.portfolio import _record_order_error as _roe  # noqa: E402
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "ctpro_disabled", "p1": True, "target": 2})
+lagpoll(1, T0 + 60 * 30)
+check(not lag_rows(), "L13 CTPro switched the product off (an open 停用 row): not judged as 沒跟上 (停用 > 沒跟上)")
+os.remove("manager/order_errors.json")
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "recovered_short", "p1": True, "target": 2})
+lagpoll(1, T0 + 60 * 31)
+check(not lag_rows(), "L14 an open recovered_short row: not judged as 沒跟上 either (恢復後對不上 > 沒跟上)")
+os.remove("manager/order_errors.json")
+lagpoll(1, T0 + 60 * 32)
+check(len(lag_rows()) == 1, "L15 nothing else open: P2")
+lagpoll(1, T0 + 60 * 33, on=False)
+lr = lag_rows()
+check(lr and lr[0].get("released") is True and lr[0].get("ended") == "route_off", f"L16 the route off: the row ends (route_off) ({lr})")
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+lagpoll(1, T0 + 60 * 40)
+lagpoll(1, T0 + 60 * 70)            # the machine slept 30 minutes between two snapshots
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()),
+      "L16b a 30-minute gap between two snapshots (asleep) counts one step at most: no P1")
+snapshot(1, T0 + 60 * 34, with_start=False)
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+tick[0] += 11
+rc._ctpro_lag_check(cr, "capital", True, now=tick[0])
+check(not lag_rows(), "L17 a snapshot without the worker's query start: nothing judged (S14)")
+# U4 / S30: an open write_failed row → not judged, and a P2 written before it ends (superseded)
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+LST["TMF"] = {"target": 2, "at": T0}
+lagpoll(1, T0 + 60 * 80)
+check(len(lag_rows()) == 1 and not lag_rows()[0].get("released"), "L19 P2 written")
+_roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "write_failed", "p1": False, "target": 2})
+lagpoll(1, T0 + 60 * 81)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("released") is True and lr[0].get("ended") == "superseded",
+      f"L20 a write_failed row now open: not judged as 沒跟上, the earlier P2 ends superseded (audit round 9 U4, S30) ({lr})")
+for i in range(82, 100):
+    lagpoll(1, T0 + 60 * i)
+check(len(lag_rows()) == 1 and not any(r.get("p1") for r in lag_rows()), "L21 …and nothing more while it stays open (no P2, no P1)")
+# S31: the 0 written by a close (〔關閉部位〕, 全部平倉, 解除連接) is not a strategy target
+os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+C0 = T0 + 60 * 100
+LST["TMF"] = {"target": 0, "at": C0, "source": "close_symbol"}
+for k in range(2, 5):
+    lagpoll(1, C0 + 60 * k)          # 2–4 minutes after the close wrote its 0
+check(not lag_rows(), "L22 a close's 0 (source close_symbol), the account still 1 during the close's own 300 s: no 沒跟上 row (S31)")
+LST["TMF"] = {"target": 0, "at": C0, "source": "flatten"}
+lagpoll(1, C0 + 60 * 4 + 30)
+check(not lag_rows(), "L22b …nor a 全部平倉's 0 (source flatten)")
+lagpoll(1, C0 + 60 * 6)
+lr = lag_rows()
+check(len(lr) == 1 and lr[0].get("target") == 0 and lr[0].get("p1") is False,
+      f"L22c the close's 0 still not reached past 300 s: judged as any target — P2 (audit S33) ({lr})")
+# R19 (Wei 12-14): the strategy changes its target every 3 minutes, CTPro sends nothing — the open-market count carries on
+os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
+rc._CTPRO_LAG.clear()
+B = T0 + 60 * 200
+for i in range(0, 16):
+    if i % 3 == 0:
+        LST["TMF"] = {"target": 2 + i // 3, "at": B + 60 * i - 1, "source": "reconciler"}
+    lagpoll(1, B + 60 * i)
+lr = lag_rows()
+p1 = [r for r in lr if r.get("p1")]
+check(len(p1) == 1, f"L23 targets every 3 minutes, CTPro never fills: open-market time behind carries across targets → one P1 (R19) ({[(r.get('target'), r.get('p1'), r.get('ended')) for r in lr]})")
+check(all(r.get("ended") == "retarget" for r in lr) and len({r.get("target") for r in lr if not r.get("p1")}) >= 3,
+      "L24 each new target: its own P2 after its own grace, the old one ended retarget (the last target is still inside its grace)")
+LST["TMF"] = {"target": 7, "at": B + 60 * 16, "source": "reconciler"}
+lagpoll(7, B + 60 * 18)
+rc_seg = rc._CTPRO_LAG.get("TMF")
+check(rc_seg is None, "L25 the account at the target once: the count starts over")
+cr._load_state, cr.market_shut = _ls0, _ms0
+acct_mod._SNAPSHOT, rc._read_env = real_snap, real_env
+check("_ctpro_lag_check(ctpro_route, venue, on)" in open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read(),
+      "L18 the poll runs the lag check after the recovery check")
 
 print(f"\ncheck_ctpro_t5: {red} FAILED" if red else "\ncheck_ctpro_t5: all ok")
 sys.exit(1 if red else 0)
