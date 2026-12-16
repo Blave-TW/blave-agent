@@ -7266,6 +7266,7 @@ function cxModalClose(connected) {
   // 連上之後 onboard(連同那顆鈕)會整個換成分頁:焦點退到側欄的入口,不能掉到 BODY。策略頁頭那顆會變成停用的「連接中…」:焦點給策略名
   if (!connected && o && o.isConnected) o.focus();
   else if (o && o.id === "rp-go" && $("rp-name").offsetParent) $("rp-name").focus();
+  else if (connected === true && typeof cfgAutoStay === "function" && cfgAutoStay()) cfgAutoFocusBar();   // 配置頁草稿連的:留在配置頁,焦點落儲存列(不跳側欄)
   else $("tr-nav").focus();
 }
 // 打開表單(選到 Binance)就查一次對外 IP;表單開著期間不自動重查。查不到不擋表單
