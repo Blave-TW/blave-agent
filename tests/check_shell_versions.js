@@ -169,6 +169,7 @@ const constSrc = (src, name) => { const m = new RegExp("const " + name + " = [\\
     for (const S1 of [{ data, open: 1 }, { data, open: null }, { data, open: 1 }, { data: null, open: null }]) { paint(S1); seen.push([E["rp-desc"].hidden, E["ver-sep"].hidden, E["ver-wrap"].hidden].join()); }
     ok("時光機頁首:看 v1 → 說明與分隔點收起來、觸發器留著;回目前版 → 放回來;沒有版本介面 → 說明照出", seen.join(" | ") === "true,true,false | false,false,false | true,true,false | false,true,true" && E["rp-desc"].textContent === "SMA50 上穿 SMA200", seen.join(" | "));
     ok("版本選單選中列:只加粗、不提亮(同 web)", /\.vmi\[aria-current="true"\] \.vmi-top \{ font-weight: 600; \}/.test(fs.readFileSync(path.join(S, "renderer", "versions.css"), "utf8")));
+    ok("版本選單列的焦點環往內縮 2px(不被 .vlist 的捲動切掉;設計截圖稽核 desktop-023 #3)", /\.vmi:focus-visible \{ outline-offset: -2px; \}/.test(fs.readFileSync(path.join(S, "renderer", "versions.css"), "utf8")));
     ok("第二行固定 24 高(說明收起來版面不跳)", /\.rp-sub \{[^}]*min-height: 24px/.test(fs.readFileSync(path.join(S, "renderer", "versions.css"), "utf8")));
   }
 

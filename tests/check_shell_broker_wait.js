@@ -234,6 +234,12 @@ async function runButton(label, o) {
       css.includes(G + ":disabled,\n" + G + ":disabled:hover { color: var(--ink-disabled); cursor: not-allowed; }")
       && css.includes(G + ':disabled:is([aria-pressed="true"], [aria-checked="true"]) {\n  background: transparent; border-color: var(--ink-disabled); color: var(--ink-disabled); font-weight: 600;\n}')
       && !/:disabled[^{]*\{[^}]*opacity/.test(css.slice(css.indexOf(G + ":disabled"), css.indexOf(G + ":disabled") + 600)));
+    // 設計截圖稽核 desktop-023-shots-review #1、#2:返回鍵 ← 鎖著時也是停用色(含 hover);.btn-fill.is-busy 的框色同 .btn-fill:disabled
+    { const udc = read("userdata.css"), trc = read("trade.css");
+      ok("D-2 返回鍵 ←(.ud-modal .ud-back)真 disabled 時停用色:--ink-disabled、底透明、not-allowed,hover 也一樣",
+        udc.includes(".ud-modal .ud-back:disabled, .ud-modal .ud-back:disabled:hover { color: var(--ink-disabled); background: transparent; cursor: not-allowed; }")
+        && udc.indexOf(".ud-modal .ud-back:disabled") > udc.indexOf(".ud-modal .ud-back:hover"));
+      ok("鈕內等待的實心鈕(.btn-fill.is-busy)框色 --color-greyMedium,同 .btn-fill:disabled", /\.btn-fill\.is-busy \{[^}]*border-color: var\(--color-greyMedium\);/.test(trc)); }
     // D-2:capFootLock 真的鎖／解;cxDismiss 鎖著不關
     const w = world(), c = w.ctx;
     c.capFootLock(true);

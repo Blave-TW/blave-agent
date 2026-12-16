@@ -87,6 +87,7 @@
 .ud-modal .modal-head.has-back { justify-content: flex-start; }
 .ud-modal .ud-back { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; margin-left: calc(-1 * var(--space-8)); border-radius: var(--radius-xs); color: var(--ink-2); }
 .ud-modal .ud-back:hover { background: var(--surface-muted); color: var(--ink); }
+.ud-modal .ud-back:disabled, .ud-modal .ud-back:disabled:hover { color: var(--ink-disabled); background: transparent; cursor: not-allowed; }   /* 有總時限的送出鎖著時 ← 真 disabled(D-2;設計截圖稽核 desktop-023 #1) */
 .ud-mbody { overflow-y: auto; }
 .ud-f2 { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: var(--space-12); }
 .ud-grid { display: grid; gap: var(--space-8); margin-top: var(--space-16); align-items: center; }

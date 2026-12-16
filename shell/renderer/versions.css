@@ -39,6 +39,7 @@
 .vlist { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .vmi { display: block; width: 100%; text-align: left; padding: var(--space-6) 10px; border-radius: var(--radius-xs); color: var(--ink-2); transition: background var(--motion-fast) var(--ease-standard); }
 .vmi:hover, .vmi:focus-visible { background: var(--surface-muted); color: var(--ink); }
+.vmi:focus-visible { outline-offset: -2px; }   /* 焦點環畫在列內,不被 .vlist 的捲動切掉(設計截圖稽核 desktop-023 #3) */
 .vmi-top { display: flex; align-items: baseline; gap: var(--space-8); font-size: 13px; line-height: 1.5; }
 .vmi-num { flex: none; width: 28px; font-size: 12px; font-weight: 500; color: var(--ink); }
 .vmi-note { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
