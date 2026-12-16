@@ -30,11 +30,12 @@ import time
 import unicodedata
 
 import atomic_file
+import venue_traits  # same runtime dir
 
 WORKSPACE = os.environ.get("BLAVE_AGENT_WORKSPACE", "/opt/blave-agent/workspace")
 IS_WINDOWS = os.name == "nt"
 LOCAL_OPS = ("folder", "check", "start", "back", "close")
-VENUES = ("capital", "president", "sinopac")   # = lib/ctpro_route.VENUES
+VENUES = (venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC)   # = lib/ctpro_route.VENUES
 ROOTS = ("TXF", "MXF", "TMF")                   # = lib/ctpro_route.ROOTS
 DEFAULT_FOLDER = r"C:\Blave-CTPro"
 LIB_TIMEOUT_S = 120
