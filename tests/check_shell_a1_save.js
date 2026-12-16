@@ -276,6 +276,35 @@ const draft = (o) => Object.assign({ picked: ["btc", "tw", "n5"], edits: { n5: 2
     bag({ firing: true, picked: ["btc", "tw", "us", "ec"], edits: { us: 300, ec: 300 }, list: [US, EC], noPv: true, pvs: { us: pvA("AMZN"), ec: pvA("ETHUSDT") } });
     const f = open();
     ok("美股 存金額框:AMZN 不列進會送單,ETHUSDT 照列", !f.rows.some((x) => /^tr\.cf\.(buy|sell)AMZN/.test(x)) && f.rows.some((x) => /^tr\.cf\.buyETHUSDT300/.test(x)), J(f)); }
+  // P1-3 沿用金額框的「這家下得了」(trReuseGoes;同網頁 pfOrderAmounts 單帳戶那一支):照存檔後的路由,外匯與美股純代號不算
+  { const g = (n) => vm.runInContext(`trReuseGoes(${J(n)}, trReport())`, ctx);
+    const US = { name: "us", displayName: "US", hasBacktest: true, symbol: "AMZN", market: "swap", srcMarket: "us_stock" };
+    const FX = { name: "fx", displayName: "FX", hasBacktest: true, symbol: "EURUSD", market: "swap", srcMarket: "forex" };
+    const TX = { name: "tx", displayName: "TX", hasBacktest: true, symbol: "TXF", market: "swap" };
+    const rr = (o) => { const S = bag(Object.assign({ firing: true, list: [US, FX, TX], noPv: true }, o)), r = S.st.report;
+      r.config = { amounts: { btc: 500, tw: 100000, us: 300, fx: 100, tx: 2 }, exchanges: { btc: "", tw: "", us: "", fx: "", tx: "" } }; return r; };
+    rr({});
+    ok("P1-3 Binance、解除連接後路由空著(存檔繼承唯一連著的那家):加密算,台股、美股純代號、外匯、台指期不算",
+      g("btc") === true && g("tw") === false && g("us") === false && g("fx") === false && g("tx") === false, J(["btc", "tw", "us", "fx", "tx"].map(g)));
+    rr({}).save_routing = { bound: ["binance"], default: "", routes: {} };
+    ok("P1-3 save_routing 說存檔後沒路由(default 空):加密也不算", g("btc") === false);
+    rr({}).save_routing = { bound: ["binance"], default: "binance", routes: { btc: "binance" } };
+    ok("P1-3 save_routing 有路由:照它判,加密算", g("btc") === true && g("tw") === false);
+    rr({ paper: true });
+    ok("P1-3 模擬交易、主機會換匯(can_paper_twstock):台股、台指期算,美股照樣不算", g("tw") === true && g("tx") === true && g("btc") === true && g("us") === false);
+    rr({ paper: true }).can_paper_twstock = false;
+    ok("P1-3 模擬交易、主機不會換匯:台股不算", g("tw") === false && g("btc") === true);
+    { const r = rr({}); r.venues = { capital: V }; }
+    ok("P1-3 台灣期貨券商:只有台指期算", g("tx") === true && g("btc") === false && g("tw") === false);
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDA: 0.5 }, market: "swap" }; }
+    ok("P1-3 美股投資組合(成分全是美股純代號):不算", g("uc") === false);
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDAUSDT: 0.5 }, market: "swap" }; }
+    ok("P1-3 美股投資組合有一檔股票永續(NVDAUSDT):Binance 下得了,算", g("uc") === true);
+    { const r = rr({ list: [US, FX, TX, { name: "uc", displayName: "UC", hasBacktest: true, symbol: null, portfolio: true, market: "swap", srcMarket: "us_stock" }] });
+      r.venues = {}; r.config.amounts.uc = 400; r.states.uc = { weights: { AMZN: 0.5, NVDA: 0.5 }, market: "swap" }; }
+    ok("P1-3 一家都沒綁(只看訊號):都算,美股純代號、美股投資組合與外匯照樣不算", g("btc") === true && g("tw") === true && g("us") === false && g("fx") === false && g("uc") === false); }
   // 不會送單時(列目標「原 → 新」):美股列只寫金額,不換數量、表頭不寫依哪一根;加密對照組照寫(B2;同網頁 8ebba9e22)
   { const US = { name: "us", displayName: "US", hasBacktest: true, symbol: "AMZN", market: "swap", srcMarket: "us_stock" };
     // QA 0.1.60 R3-9:沒存過的美股裸代號草稿存了必被 US_SYMBOL 拒(不看金額)——不送、框不列,其他列照存

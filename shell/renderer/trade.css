@@ -223,6 +223,8 @@ html.ws-sc .side-gate { display: none; }
 /* 全頁唯一的紅字槽:指令沒送到 */
 .pf-alert { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.6; color: var(--color-redText); white-space: normal; overflow-wrap: anywhere; }
 .pf-alert[hidden] { display: none; }
+/* 狀態句與頂列狀態詞上的 tooltip(title＋可聚焦):虛線底標出「滑上去有說明」 */
+.main-head-desc .has-tip, .tb-txt.has-tip { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; cursor: help; }
 
 /* 兩層(同 app.css .rp-tabs / .rp-tabs-scroll):外層只畫 hairline(inset shadow 當 1px 線,畫在 padding box 內),內層橫捲。
    .main-tab 是 padding 0 的純文字分頁,ring 往內畫會壓在字上——改由捲動段四邊各留 4、等量負 margin 抵銷,ring 外擴也不被裁(spec-0.1.19 §2.3) */
@@ -1050,3 +1052,9 @@ tr:nth-child(2n) .mg-sk.amt { width: 44px; }
 .cf-in-ref[hidden], .cf-in-err[hidden] { display: none; }
 .cf-in-ref .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }   /* 確認框在 .app 外面,吃不到 .app .mono */
 .cx-body .btn-quiet::before { inset: auto; left: 50%; top: 50%; width: max(44px, calc(100% + 8px)); height: 44px; transform: translate(-50%, -50%); }   /* 連接框文字鈕熱區 44(設計稽核 sinopac M8,同 .ph-links) */
+/* 啟動框沿用金額那一態(簡化稽核 #6):策略清單在沿用句下面一行,次要墨色;名字照列、不截斷 */
+#del-body .cf-reuse-l { color: var(--ink-2); overflow-wrap: anywhere; }
+/* 框裡送出的指令失敗那一句:light 照 cf-block 的 --color-redText;dark 在框身上 redText 對比不夠(3.97:1),換 redBlack(設計實作審查必改 2) */
+[data-theme="dark"] #del-body .cf-err { color: var(--color-redBlack); }
+/* 自動下單頁的標題只是程式移焦的落點(tabindex=-1:停用的鈕放掉焦點時交給它),不是可操作的元件:不畫焦點框(設計複看必改 1) */
+.main-head-name[tabindex="-1"]:focus-visible { outline: none; }

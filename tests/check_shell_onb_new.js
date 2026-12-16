@@ -20,8 +20,12 @@ function mk() {
   const b = mk(); b.ctx.TR.listLoaded = true; b.ctx.TR.list = [{ name: "alert", hasBacktest: false }];
   t("§B1 清單不是空的(含只有不回測的策略)→ connect", b.ctx.pick("noaccount", null) === "connect"); }
 { const { ctx } = mk(); ctx.TR.listLoaded = true;
-  const r = [ctx.pick("noaccount", { venue: "x" }), (ctx.stopped = true, ctx.pick("noaccount", null)), (ctx.stopped = false, ctx.pick("loading", null))];
-  t("§B3 只在現行畫 connect 的那個分支判:有等回報的金鑰、重開後停著沒帳戶、不是 noaccount → null(照現行)", r.every((x) => x === null), r); }
+  ctx.TR.list = [{ name: "s1" }];
+  const r = [ctx.pick("noaccount", { venue: "x" }), ctx.pick("loading", null)];
+  ctx.stopped = true; const b0 = ctx.pick("noaccount", null); ctx.stopped = false;
+  t("§B3 只在現行畫 connect 的那個分支判:有等回報的金鑰、不是 noaccount → null(照現行)", r.every((x) => x === null), r);
+  // 設計簡化複看 §1:重開後停著沒帳戶(B0)跟沒連接交易所同一個樣子,也走霧
+  t("B0(重開停著、沒帳戶)也判 connect/new,走沒連接交易所的霧", b0 === "connect", b0); }
 // 雲端視角也出(onb-new-cloud-spec,Wei 12-04/12-05):清單 = 雲端主機回報的那份,同一條等待規則
 { const { ctx } = mk(); ctx.TR.env = "cloud"; ctx.TR.listLoaded = true; ctx.TR.list = [];
   const a = ctx.pick("noaccount", null); ctx.TR.list = [{ name: "s1" }]; const b = ctx.pick("noaccount", null);
@@ -55,7 +59,7 @@ function mk() {
   t("§B3 到點時已不在這一頁:不重畫", paints.length === 0); }
 const onb = cutFn(src, "trPaintOnboard"), op = cutFn(src, "trOpen"), lv = cutFn(src, "trLeave");
 t("§B3 trPaintOnboard:判斷結果進指紋;只換 poFog(\"connect\") 那個分支,wait 畫 trLoadingText 一行、不上霧", /const onb = trOnbPick\(state, saved\);/.test(onb) && /trNoAccountStopped\(trReport\(\)\), onb\]\)\) return;/.test(onb)
-  && /if \(!saved && !trNoAccountStopped\(trReport\(\)\)\) \{\n\s*if \(onb === "wait"\) box\.appendChild\(trEl\("div", "pf-state", trLoadingText\(\)\)\);[^\n]*\n\s*else box\.appendChild\(poFog\(onb === "new" \? "onb-new" : "connect"\)\);/.test(onb)
+  && /if \(!saved\) \{\n\s*if \(onb === "wait"\) box\.appendChild\(trEl\("div", "pf-state", trLoadingText\(\)\)\);[^\n]*\n\s*else box\.appendChild\(poFog\(onb === "new" \? "onb-new" : "connect"\)\);/.test(onb)
   && (onb.match(/poFog\(/g) || []).length === 1);
 t("§B3 進這一頁(trOpen,兩個視角)與離開看著的那一邊(trLeave)都 trOnbReset,計時不殘留", /\n  if \(typeof trOnbReset === "function"\) trOnbReset\(\);/.test(op) && /if \(ENV\.cur === e && typeof trOnbReset === "function"\) trOnbReset\(\);/.test(lv));
 t("§B3 3 秒是具名常數", /^const TR_ONB_WAIT_MS = 3000;$/m.test(src) && !/3000/.test(cutFn(src, "trOnbPick")));

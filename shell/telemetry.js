@@ -506,6 +506,9 @@ const EVENTS = {
     // 0.1.74 資料頁待啟用列(設計 data-page-pending-draft-2026-12-06 §9;api 白名單先上):ud_sc_draft_go = 點清單的待啟用列(renderer)、
     // ud_sc_discard = 設定卡〔刪除〕確認且草稿真的刪掉(主行程)
     "ud_sc_draft_go", "ud_sc_discard",
+    // 頁首簡化(spec trade-header-simplify-2026-12-14 §10.4;renderer/trade.js;api 白名單先上):start_reroute = 解除連接後又連回來、先存金額再啟動,
+    // 啟動 ack 成功(網頁 workspace_trade_start reroute:1)。amt_inline_start／amt_inline_setup 依 Wei 12-14／12-15 裁示 7、10 拿掉(框內不再改金額),外殼不送,api 白名單也只留 start_reroute
+    "start_reroute",
     // 0.2.3 重複提醒三則真的發出去／被點(main.js remNotify;spec halt-silent-b §8):下單仍暫停中、讀不到重試中、讀到已接回
     "ntf_remind", "ntf_remind_clk", "ntf_unreach", "ntf_unreach_clk", "ntf_back", "ntf_back_clk",
     // 0.2.3 改過的策略自動重跑回測(spec auto-rebacktest-stale-2026-12-15 §5;renderer/trade.js 送,api 白名單先上,順序同 api):

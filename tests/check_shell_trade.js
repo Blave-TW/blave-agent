@@ -344,7 +344,7 @@ ok("目標部位:同標的加總(dash 正規化)、現貨負值壓 0、沒 symbo
   ok("trTypeC:模擬交易的台股負權重壓 0(不算持有);加密的負權重照舊算空頭;別家交易所、沒給策略名照舊",
     J(tcPaper) === J({ n: 2, long: 0.5, short: 0.5, keys: ["2317", "2454", "BTCUSDT"], held: ["2454", "BTCUSDT"], clamped: "paper" }) && !("clamped" in tcBn)
     && tcBn.n === 3 && tcBn.short === 1 && tcNoName.n === 3
-    && (src.match(/tc = trTypeC\(st, n\)/g) || []).length === 2 && !/trTypeC\(st\)/.test(src));
+    && (src.match(/tc = trTypeC\(st, n\)/g) || []).length === 3 && !/trTypeC\(st\)/.test(src));
   delete globalThis.trReport; delete globalThis.trPaperTwOk; delete globalThis.PAPER;
   const SJ = (o) => J(Object.keys(o).sort().map((k) => [k, o[k]]));
   ok("模擬交易台股:一多 30,000 一空 50,000 → 2330@spot 30,000(空頭不抵多單);投資組合的台股負權重壓 0、加密照舊可空;別家交易所或舊 lib 照舊加總",
@@ -510,7 +510,7 @@ ok("dead 分兩種:監督者被叫去跑(wanted:true)= 異常;沒有 wanted / �
     && /S\.open = true; S\.view = "tr"; S\.sig = \{\};\n/.test(src) && /removeAttribute\("aria-current"\); \$\("po-nav"\)\.removeAttribute\("aria-current"\); \}\n/.test(src));
   // Wei 0.0.6:頂列記號寫交易所名(模擬 = 「模擬」),狀態詞後面不再重複交易所名;視窗標題同一個詞;tr.tb 拿掉
   ok("頂列記號 = 交易所名 / 模擬;狀態句只有短狀態詞(不接「 · Binance」);視窗標題走同一支;tr.tb 不再用", /tm\.textContent = envVenueText\(mny, id\);/.test(src)
-    && /ENV\.sig\.tb = tsig; txt\.textContent = ""; txt\.title = tbState;/.test(src) && /if \(tbUp\) txt\.append\(trEl\("span", "up", tbState\)\);/.test(src)
+    && /ENV\.sig\.tb = tsig; txt\.textContent = ""; txt\.title = tbTip \? tbState \+ " · " \+ tbTip : tbState;/.test(src) && /if \(tbUp\) txt\.append\(trEl\("span", "up", tbState\)\);/.test(src)
     && /const money = envVenueText\(cur\.money, cur\.venue\);/.test(src) && !/"tr\.tb"/.test(src) && /out\.money = envMoney\(st\); out\.venue = trVenueIds\(st && st\.report\)\[0\] \|\| null;/.test(src));
   ok("確認框:不再組字串(lines: []),走通用的 .cf-* 節點;擋下時 okDisabled(0.1.41 起不等草稿的預覽);常駐的「儲存後可能立即下單」退場(canon 確認 modal:不放後果句),只剩暫停中那一句(凍結時不出,標題已經講完)", /\n  blocked = badStored\.length > 0 \|\| paperTw\.length > 0;/.test(src) && /lines: \[\], extra: frag,\n\s*okDisabled: blocked \|\| inOff\(\),/.test(src) && /\n  haltNote = !blocked && mayFire && pausedNow && !frozen;\n  if \(haltNote\) extra\.appendChild\(trEl\("p", "cf-note", t\("tr\.saveWarnHalted"\)\)\);/.test(src) && !/tr\.saveWarnFreeze/.test(src) && !/"tr\.saveWarn"/.test(src)
     && /\$\("del-ok"\)\.disabled = !!okDisabled \|\| !!\(choices && !pre\);/.test(appSrc) && /classList\.remove\("has-alt", "has-choices"\); \$\("del-ok"\)\.disabled = false;/.test(appSrc));   // choices 有預選(pre)那列才一開就能按(方案制預選的週期)
@@ -692,9 +692,9 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     && /if \(delCtx && delCtx\.altStay\) \{ if \(go\) go\(\); return; \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.js"), "utf8")));
   ok("④ 焦點在「平倉中…」;④⑤ 關框後焦點回頁面上的〔解除綁定〕(關框那一刻才找那顆鈕)",
     /focus: "del-ok"/.test(ubSrc) && (ubSrc.match(/opener: TR_UB_OPENER/g) || []).length === 2 && /const b = \$\("tr-unbind"\) \|\| \$\("tr-tab-set"\)/.test(src));
-  ok("④ 平倉中:〔啟動下單〕與〔解除暫停〕都停用、title 講原因(機器端也拒整機 resume;稽核 closeout3 S2)",
-    /if \(ubRun\) b\.disabled = true;/.test(src) && /up = !ubRun && \(/.test(cut("trPaintGoRel"))
-    && /ubRun \? t\("tr\.ub\.runLine"\)/.test(cut("trPaintGoRel")));
+  ok("④ 平倉中:〔啟動下單〕停用、title 講原因(機器端也拒整機 resume;稽核 closeout3 S2);頁首沒有〔解除暫停〕(Wei 12-15 裁示 8)",
+    /if \(ubRun\) b\.disabled = true;/.test(src) && /b\.title = zv\.off \? "" : ubRun \? t\("tr\.ub\.runLine"\)/.test(cut("trPaintHead"))
+    && !/tr-go-rel|trPaintGoRel/.test(src));
   ok("每一態都帶帳戶記號(真錢／模擬)、標題換行不截;① 也走它",
     /o\.mark = t\(paper \? "tr\.mode\.paper" : "tr\.mode\.real"\)/.test(mk) && /o\.wrapTitle = true/.test(mk) && /confirmBox\(trUbMark\(\{ title: t\("tr\.unbind"\)/.test(unb));
   ok("送出去夠久了機器沒有這一筆、金鑰還在 → 不一直轉圈,當平倉失敗;雲端回報慢,等得比本機久",
@@ -1043,7 +1043,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /why = trHaltReasonText\(r, TR\.acctDone\);\n(?:[^\n]*\n){3}      p = rt && why\.slice\(-rt\.length\) === rt \? P\(w, null, t\("tr\.head\.readPaused"\) \+ " · " \+ why\) : P\(w, w, why\); p\.read = !!rt && why\.slice\(-rt\.length\) === rt; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? \(H && trSelfOrdering\(r\) \? "tr\.restartStoppedLocalZH" : "tr\.restartStoppedLocalZ"\) : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){3}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\("tr\.head\.readPaused"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
       && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -1056,7 +1056,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       const haltApp = { alive: true, report: { venues: Vp, config: { amounts: { a: 100 } }, halt: { halted: true, at: 1, source: "desktop ui" }, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
       const fn2 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
       var TR = { env: "local", st: haltApp, pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
-      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trUnxVenue")); eval(fn2("cxFailWord"));
+      eval(STATE_FNS.map(fn2).join("\n") + STATE_SHIM); eval(fn2("trFailStopped")); eval(fn2("trHaltReasonText")); eval(fn2("trHeadSimple")); eval(fn2("trHaltReasonBase")); eval(fn2("trHaltUnexplained")); eval(fn2("trUnxVenue")); eval(fn2("cxFailWord"));
       ok("HALT + Blave 結束再打開:kind = app、狀態 halted、狀態行是 Blave 重開那條(不是 HALT 的「平倉照常」)",
         trRestartKind(haltApp.report) === "app" && trExecState(haltApp) === "halted" && trStateText("halted") === "tr.halted · tr.restartStoppedLocal");
       eval(fn2("trHaltMismatch"));
@@ -1092,9 +1092,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           trHaltReasonText(ux([]), null) === base && trHaltReasonText(ux([null, { park_id: "" }, "x"]), null) === base
           && trHaltUnexplained({ halted: false, unexplained: [U("a")] }).length === 0);
         const zr = ux([U("capital:TMF@1", "capital", "TMF")], { config: { amounts: { a: 0 } } }), zv = trZView("halted", zr);
-        const zText = trHaltReasonText(zr, null);
-        ok("帳戶對不上:Z 態(畫面上是「解除暫停」那顆)第二句填 tr.release,不是停用的啟動下單;同網頁 pfHaltUnxBtn",
-          zv.release === true && zText.includes('tr.haltUnexplainedDo{"btn":"tr.release"}') && one.includes('{"btn":"tr.start"}'), JSON.stringify(zv) + " " + zText);
+        let asked = 0; const zText = trHaltReasonText(zr, null, () => { asked++; return "tr.goCfgSet"; });
+        // r2 稽核 M7:{btn} 由呼叫端交進來(trHeadBtn,跟頁首畫鈕同一份判斷;四態在 check_shell_trade_header.js),這裡不自己判;沒有對不上就不算
+        ok("帳戶對不上:第二句填呼叫端交進來的那顆鈕(btn()),沒給 = 啟動下單;沒有對不上時不叫 btn()",
+          !("release" in zv) && zText.includes('tr.haltUnexplainedDo{"btn":"tr.goCfgSet"}') && asked === 1 && one.includes('{"btn":"tr.start"}')
+          && (trHaltReasonText(ux([]), null, () => { asked++; return "x"; }), asked === 1), JSON.stringify(zv) + " " + zText);
         const mr = ux([U("capital:TMF@1", "capital", "TMF")]), mRestart = trRestartKind;
         trRestartKind = () => "machine"; const mText = trHaltReasonText(mr, null); trRestartKind = mRestart;
         ok("帳戶對不上:主機重開停住也接(HALT 檔跨重開都在;同網頁)", mText.startsWith('tr.haltUnexplained{"venue":"capital","symbols":"TMF"}'), mText);
@@ -1103,7 +1105,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
           && trUnxSym(U("capital:TMF@1")) === "TMF" && trUnxSym(U("TMFK6@1.5")) === "TMFK6" && trUnxSym(U("x@1", null, "MXF")) === "MXF");
         ok("帳戶對不上:永豐的 park_id sinopac:TXF@… 拆成永豐與 TXF,不是統一",
           trUnxVenue(U("sinopac:TXF@1")) === "sinopac" && trUnxSym(U("sinopac:TXF@1")) === "TXF");
-        ok("帳戶對不上:原因行升成正文墨色(用戶自己按的暫停也升)", /\|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone\)/.test(src));
+        ok("帳戶對不上:原因行升成正文墨色(用戶自己按的暫停也升)", /\|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\)/.test(src));
         t = (k) => k; }
       { // 接回後讀帳是空的而自動暫停(designer rebind-autohalt-ux 3.2):專屬句;別的自動暫停、Z、主機重開照舊。比對字串是機器端 manager/reconciler.py 的原文
         const er = (o, h) => mmR({ halt: { halted: true, at: 1, source: "reconciler", reason: "positions read back empty while strategies still hold targets — confirm this is the right account", ...h }, ...o });
@@ -1126,42 +1128,19 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "index.html"), "utf8").includes('<div class="tr-mm" id="tr-mm" hidden></div>')); }
     ok("主機重開 + 已按過暫停:講重開那條(kind = machine 優先)", trRestartKind({ halt: { halted: true }, reconciler: { stopped: { reason: "machine_restart" } } }) === "machine");
     ok("啟動框:重開過才多那一行(主機 / Blave 各一句,最上面的狀態句),HALT 後再啟動不加", /lines: plan\.concat\(rkS === "machine" \? \[t\("tr\.cloud\.restartStartLine"\)\] : rkS === "app" \? \[t\("tr\.restartStartLineLocal"\)\] : \[\]\)\.concat\(dcl\),/.test(src));   // 0.1.24 A6:最上面先一句「照策略組合 N 支…」
-    { /* Wei 0.0.6:這台電腦沒有「自己下單」的策略程式時,「解除暫停」與「包含你自己的策略程式下的單」都在講一顆不存在的東西。
-         主行程掃 strategies/<name>/*.py 是否 import lib.order_* / lib.execute,寫進 report.selfOrdering;renderer 只認嚴格 === false(雲端 / 舊格式沒欄位照現行) */
+    { /* Wei 12-15 裁示 8:頁首不再出〔解除暫停〕,也就不必判機器上有沒有自己下單的策略程式(selfOrdering):
+         主行程不再每輪掃策略資料夾、renderer 不再讀這個欄位。自己寫程式下單、要放行的人請 agent 處理 */
       const mainSrc = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8");
-      const cutM = (n) => { const i = mainSrc.indexOf("function " + n + "("); let d = 0; for (let k = mainSrc.indexOf("{", i); k < mainSrc.length; k++) { if (mainSrc[k] === "{") d++; else if (mainSrc[k] === "}" && --d === 0) return mainSrc.slice(i, k + 1); } throw new Error("no " + n); };
-      eval(mainSrc.match(/const SELF_ORDER_RE = [^\n]*\n/)[0].replace(/^const /, "var ") + cutM("stratSelfOrdering"));
-      const tplA = fs.readFileSync(path.join(__dirname, "..", "strategies", "TEMPLATE_A.py"), "utf8"), tplC = fs.readFileSync(path.join(__dirname, "..", "strategies", "TEMPLATE_C.py"), "utf8");
-      ok("偵測:Type A / C 範本(lib.runner / lib.data)不算自己下單;lib.order_* / lib.execute 的各種 import 與點呼叫都算;註解裡的不算、execute_helper 不算、空檔不算",
-        !stratSelfOrdering(tplA) && !stratSelfOrdering(tplC) && !stratSelfOrdering("from lib.data import fetch_kline\nfrom lib.runner import run\nfrom lib.notify import make_sender\n")
-        && stratSelfOrdering("from lib.order_binance import open_position\n") && stratSelfOrdering("import lib.execute\n") && stratSelfOrdering("from lib import data, order_okx\n")
-        && stratSelfOrdering("import lib\nlib.execute.run_twap(x)\n") && stratSelfOrdering("from lib.execute import run_twap\n") && stratSelfOrdering("from lib import execute\n")
-        && !stratSelfOrdering("# from lib.order_binance import open_position\nfrom lib.data import fetch_kline  # lib.execute.\n") && !stratSelfOrdering("from lib import execute_helper\n") && !stratSelfOrdering("") && !stratSelfOrdering(null));
-      ok("偵測:black 排的多行 import(括號換行、每項一行帶註解)與 `\\` 續行都收成一行後對得到;括號裡只有 data 的不算",
-        stratSelfOrdering("from lib import (\n    data,\n    execute,  # twap\n)\n") && stratSelfOrdering("from lib.order_bybit import (\n    open_position,\n    close_position,\n)\n")
-        && stratSelfOrdering("from lib import data, \\\n    order_gateio\n") && stratSelfOrdering("from lib \\\n    import execute\n")
-        && !stratSelfOrdering("from lib import (\n    data,\n    runner,\n)\n") && !stratSelfOrdering("from lib import (\n    data,  # execute later\n)\n"));
-      ok("掃資料夾:讀不到的檔當「有」、而且不快取(偏向藏鈕會把 Type B 用戶的出口藏掉)", /try \{ code = fs\.readFileSync\(p, "utf8"\); \} catch \(_\) \{ return true; \}/.test(cutM("stratSelfOrderingAny"))
-        && /const hit = stratSelfOrdering\(code\);\s*selfOrdCache\.set\(p, \{ mtime, hit \}\);/.test(cutM("stratSelfOrderingAny")));
       const appR = (o) => ({ venues: Vp, config: { amounts: {} }, halt: { halted: true, at: 1, source: "desktop ui" }, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } }, ...o });
-      const has = appR({ selfOrdering: true }), none = appR({ selfOrdering: false }), old = appR({});
-      ok("有自己下單的策略 / 沒欄位(雲端、舊格式):照現行——解除暫停照出、原因行叫人按它、狀態行講 ZH(包含你自己的策略程式下的單)",
-        [has, old].every((r) => trExecState({ alive: true, report: r }) === "halted" && J(trZView("halted", r)) === J({ off: true, release: true, reason: "tr.startOffNoAmtRelease" }) && trHaltReasonText(r, null) === "tr.restartStoppedLocalZH"));
-      ok("沒有自己下單的策略(selfOrdering === false):沒有解除暫停、原因行是 Z 那句、狀態行只剩「Blave 重開過,下單程式沒在跑」;單純 HALT(沒重開)也不出解除暫停",
-        J(trZView("halted", none)) === J({ off: true, release: false, reason: "tr.startOffNoAmt" }) && trHaltReasonText(none, null) === "tr.restartStoppedLocalZ"
-        && J(trZView("halted", appR({ selfOrdering: false, reconciler: { alive: true }, daemon: { reconciler: { running: true } } }))) === J({ off: true, release: false, reason: "tr.startOffNoAmt" }));
-      ok("嚴格 === false:null / 0 / 字串都照現行;帳戶確認那一題與有金額(非 Z)的句子不受影響", trZView("halted", appR({ selfOrdering: null })).release === true && trZView("halted", appR({ selfOrdering: 0 })).release === true
-        && trHaltReasonText(appR({ selfOrdering: false, account_guard: { book_hold: { venue: "binance", reason: "x", since: 1 } } }), null) === "tr.acct.reason"
-        && trHaltReasonText(appR({ selfOrdering: false, config: { amounts: { a: 100 } } }), null) === "tr.restartStoppedLocal");
-      ok("接線:主行程在 trade-status 把 selfOrdering 掛進報告(掃整個策略資料夾、按 mtime 快取);雲端那條路沒有這個欄位",
-        /handle\("trade-status", \(\) => \{ const st = tradeHost\(\)\.status\(\); if \(st\.report && typeof st\.report === "object"\) st\.report\.selfOrdering = stratSelfOrderingAny\(\); return st; \}\);/.test(mainSrc)
-        && /selfOrdCache\.get\(p\)/.test(mainSrc) && /files = fs\.readdirSync\(dir\)\.filter\(\(f\) => f\.endsWith\("\.py"\)\)/.test(mainSrc)
-        && !/selfOrdering/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "cloud.js"), "utf8")));
-      // 偵測用的 regex 是自己一個常數,不准黏到別的白名單上(0.0.7 開發中一次誤替換把它接到 SAFE_ID 後面:任何含「from lib import execute」的字都過得了 id 檢查)
+      ok("Z + 暫停(重開過也一樣):不出解除暫停、原因行是 Z 那句;狀態行是「Blave 重開過,下單程式沒在跑」(不再有 ZH 那句);有沒有 selfOrdering 都一樣",
+        [appR({}), appR({ selfOrdering: true }), appR({ selfOrdering: false })].every((r) => trExecState({ alive: true, report: r }) === "halted" && J(trZView("halted", r)) === J({ off: true, reason: "tr.startOffNoAmt" }) && trHaltReasonText(r, null) === "tr.restartStoppedLocalZ")
+        && J(trZView("halted", appR({ reconciler: { alive: true }, daemon: { reconciler: { running: true } } }))) === J({ off: true, reason: "tr.startOffNoAmt" })
+        && trHaltReasonText(appR({ account_guard: { book_hold: { venue: "binance", reason: "x", since: 1 } } }), null) === "tr.acct.reason"
+        && trHaltReasonText(appR({ config: { amounts: { a: 100 } } }), null) === "tr.restartStoppedLocal" && !/selfOrdering|self_ordering/.test(src));
+      ok("接線:主行程的 trade-status 不再掃策略資料夾、不掛 selfOrdering", /handle\("trade-status", \(\) => tradeHost\(\)\.status\(\)\);/.test(mainSrc) && !/SELF_ORDER_RE|stratSelfOrdering|selfOrdCache/.test(mainSrc));
       const safeLine = mainSrc.match(/^const SAFE_ID = ([^\n]*);$/m);
-      ok("SAFE_ID 還是原本那條 id 白名單(逐字),拒收空白 / 換行 / 夾著 import 的字;SELF_ORDER_RE 單獨一行", !!safeLine && safeLine[1] === "/^[A-Za-z0-9][\\w.:\\/-]{0,127}$/"
-        && (() => { const re = eval(safeLine[1]); return re.test("abc-1.2:x") && !re.test("a b") && !re.test("a\nb") && !re.test("from lib import execute") && !re.test("x|from lib import execute"); })()
-        && (mainSrc.match(/^const SELF_ORDER_RE = /gm) || []).length === 1 && (mainSrc.match(/from\\s\+lib\\s\+import/g) || []).length === 1); } }
+      ok("SAFE_ID 還是原本那條 id 白名單(逐字),拒收空白 / 換行 / 夾著 import 的字", !!safeLine && safeLine[1] === "/^[A-Za-z0-9][\\w.:\\/-]{0,127}$/"
+        && (() => { const re = eval(safeLine[1]); return re.test("abc-1.2:x") && !re.test("a b") && !re.test("a\nb") && !re.test("from lib import execute") && !re.test("x|from lib import execute"); })()); } }
   { // S5 已存到、等回報:3 分鐘沒回報就換成「主機沒回報」、鈕還回來(畫面不倒數)
     const at = 1e12, sv = { venue: "binance", at };
     ok("S5 等回報:3 分鐘前不換、到 3 分鐘換;沒存過 / 沒有時間不換", trCxSavedStale(sv, at + 179999) === false && trCxSavedStale(sv, at + 180000) === true
@@ -1183,7 +1162,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && /: trStopSide\(state\) \|\| trRestartUnconfirmed\(r\) \? "tr\.stop" : "tr\.start";/.test(src) && /b\.textContent = t\(gv\.key\);/.test(src));
     const fn3 = (n) => src.slice(src.indexOf("function " + n + "("), src.indexOf("\nfunction ", src.indexOf("function " + n + "(") + 1));
     var TR = { env: "cloud", st: C0({ gated: false }), pending: null }, trReport = () => TR.st.report, t = (k) => k, trStamp = () => "—", envHeadWord = () => null, trKeyBad = () => false;
-    eval(STATE_FNS.map(fn3).join("\n") + STATE_SHIM); eval(fn3("trFailStopped")); eval(fn3("trHaltReasonText")); eval(fn3("cxFailWord"));
+    eval(STATE_FNS.map(fn3).join("\n") + STATE_SHIM); eval(fn3("trFailStopped")); eval(fn3("trHaltReasonText")); eval(fn3("trHeadSimple")); eval(fn3("cxFailWord"));
     { // 設計稽核 desktop-10-08 #7:讀帳失敗 + 下單程式沒在跑 → 整句換成帶出口的 cx.failStopped(不把「串接失敗 · 已暫停 · 重開過」串成一串);對帳器還在跑的照舊前綴形
       const Vf = { president: { credentials: true, pair: true, order: true, account: true } }, accF = { venues: { president: { ok: false, error: { stage: "get_equity", msg: "x" } } } };
       const F = (rec, alive = true) => ({ alive, report: { venues: Vf, account: accF, config: { amounts: {} }, halt: { halted: true, at: 2, source: "desktop ui" }, reconciler: rec } });
@@ -1450,22 +1429,23 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const H = (src, stopped) => ({ alive: true, report: { venues: Vh, config: { amounts: { a: 100 } }, halt: { halted: true, at: 3, source: src }, reconciler: { alive: true, ...(stopped ? { stopped } : {}) } } });
     TR.st = H("reconciler"); const aP = trStateText("halted"); TR.st = H("portfolio"); const pP = trStateText("halted");
     TR.st = H("reconciler", { reason: "machine_restart", at: 1 }); const bP = trStateText("halted");
-    ok("A′ 狀態行:reconciler → 什麼單都不下;portfolio → A;重開(B)仍優先", aP === "tr.halted · tr.haltReasonAll" && pP === "tr.halted · tr.haltReason" && bP === "tr.halted · tr.cloud.restartStopped");
+    // 頁首簡化 §7:平倉照走的暫停(A)寫成一行 tr.head.pausedKeep;A′ 與重開照舊
+    ok("A′ 狀態行:reconciler → 什麼單都不下;portfolio → A(tr.head.pausedKeep);重開(B)仍優先", aP === "tr.halted · tr.haltReasonAll" && pP === "tr.head.pausedKeep" && bP === "tr.halted · tr.cloud.restartStopped");
     // 0.1.27 完全凍結(runtime 帶 halt.freeze + holds_all):用戶按的暫停講「什麼單都不送」、自動暫停照 A′、重開(B)仍優先;凍結時存金額不再講「可能立即下單」
     const F = (src, stopped) => { const x = H(src, stopped); x.report.halt.freeze = true; x.report.halt.holds_all = true; return x; };
     const fz = {}; ["web", "desktop", undefined, "reconciler", "portfolio"].forEach((x) => { TR.st = F(x); fz[String(x)] = trStateText("halted"); });
     TR.st = F("web", { reason: "machine_restart", at: 1 }); const fB = trStateText("halted");
-    ok("0.1.27 凍結 狀態行:web / desktop / 沒有 source → haltReasonFreeze;reconciler / portfolio → haltReasonAll;重開仍優先",
-      ["web", "desktop", "undefined"].every((k) => fz[k] === "tr.halted · tr.haltReasonFreeze") && fz.reconciler === "tr.halted · tr.haltReasonAll"
+    ok("0.1.27 凍結 狀態行:web / desktop / 沒有 source → tr.head.pausedAll(頁首簡化 §7,一行);reconciler / portfolio → haltReasonAll;重開仍優先",
+      ["web", "desktop", "undefined"].every((k) => fz[k] === "tr.head.pausedAll") && fz.reconciler === "tr.halted · tr.haltReasonAll"
       && fz.portfolio === "tr.halted · tr.haltReasonAll" && fB === "tr.halted · tr.cloud.restartStopped", JSON.stringify(fz));
     ok("0.1.27 凍結:trMayFire 為 false(暫停中存金額不會立刻下單);舊 lib 的單純 HALT 照舊 true",
       trMayFire(F("web"), null) === false && trMayFire(H("web"), null) === true);
     const head = fnS("trPaintHead");
-    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone\) : state === "noaccount" && trNoAccountStopped\(hr\) \? t\("tr\.cloud\.restartNoAccountZ"\) : "";/.test(head)
+    ok("A′ / B / B0 與帳戶對不上的原因行升正文墨色,用原因句本身定位(前面有「串接失敗 · 」也照升)", /const inkReason = state === "halted" && \(trRestartKind\(hr\) \|\| \(trHaltStopsAll\(hr\.halt\) && !\(trHaltFreeze\(hr\) && trHaltByUser\(hr\.halt\)\)\) \|\| trAcctAsk\(hr\) \|\| trHaltUnexplained\(hr\.halt\)\.length\) \? trHaltReasonText\(hr, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\) : "";/.test(head)   // B0 不再有那句(設計簡化複看 §1:改寫「已暫停 · 還沒連接交易所」)
       && /const inkAt = inkReason \? vis\.indexOf\(inkReason\) : -1;/.test(head) && !/full === text && !trFailedIds/.test(head.slice(head.indexOf("const inkReason"))));
     ok("事件列(0.1.62):halt 列與 UI 補的 HALT 列,什麼單都不送的暫停只留標題(不帶「什麼單都不送」);平倉照常的舊 lib 暫停照帶 evHaltNote",
       /note = d\.source === "hang_watch" \? t\("tr\.ov\.evHaltHangNote"\) : trHaltUnconfirmedSym\(d\) != null \? trHaltUnconfirmedNote\(d\) : closes \|\| trHaltStopsAll\(d\) \|\| trHaltFreeze\(r\) \? null : t\("tr\.ov\.evHaltNote"\);/.test(src)
-      && /else if \(!closes && !trHaltStopsAll\(halt\) && !trHaltFreeze\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)
+      && /else if \(!closes && trExitsRun\(r\)\) body\.append\(" ", trEl\("span", "dim", "— " \+ t\("tr\.ov\.evHaltNote"\)\)\);/.test(src)   // 頁首簡化稽核 B6:同頁首 trExitsRun(對帳器沒在跑也不講照常)
       && (src.match(/"tr\.ov\.evRestartStoppedNote"/g) || []).length === 1 && /ev_halt_n: t\("tr\.ov\.evRestartStoppedNote"\)/.test(src)); }   // 只剩 P1 通知內文用(範圍外,照舊)
   { // audit 2-1(B0):沒有交易所 + 重開停止
     const B0 = (o) => ({ alive: true, report: { venues: {}, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1, ...o } } } });
@@ -1473,12 +1453,14 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && !trNoAccountStopped(B0({ gated: false }).report) && !trNoAccountStopped({ venues: {}, halt: {}, reconciler: {} })
       && !trNoAccountStopped({ ...B0({}).report, venues: { paper: { credentials: true, pair: true, order: true, account: true } } }) && !trNoAccountStopped(null) && !trNoAccountStopped({ error: "x" }));
     TR.st = B0({}); const b0t = trStateText("noaccount"); TR.st = { alive: true, report: { venues: {}, halt: {}, reconciler: {} } }; const n0 = trStateText("noaccount");
-    ok("B0 狀態行(v2 §9-1:一定是 Z):已暫停 · 按「解除暫停」那一句;一般 noaccount 照舊", b0t === "tr.halted · tr.cloud.restartNoAccountZ" && n0 === "tr.noAccount");
+    // 設計簡化複看 §1(Wei 12-15 裁示 8):B0 不出〔解除暫停〕,跟沒連接交易所同一個樣子
+    ok("B0 狀態行:「已暫停 · 還沒連接交易所」(tr.head.noVenue);一般 noaccount 照舊", b0t === "tr.head.noVenue" && n0 === "tr.noAccount");
     const head = fnS("trPaintHead"), start = fnS("trAskStart"), pc = fnS("trPendingCheck");
-    ok("B0(§12 / §13-1):不出「啟動下單」,只出**實心**的「解除暫停」;沒有原因行(出口寫在狀態句裡);onboard 照留", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); trPaintGoRel\(b0, b0\); return; \}/.test(head)
-      && /trEl\("button", trNoAccountStopped\(trReport\(\)\) \? "btn-out" : "btn-fill", t\("cx\.title"\)\)/.test(src));
-    ok("B0 啟動框與 b0Done 退場(沒有啟動鈕了);解除暫停一律 X0", !/restartNoAccountStart|b0Done/.test(src) && trReleaseKind({ ...B0({}).report, config: { amounts: {} }, self_ledger: true }).kind === "x0"
-      && J(trZView("noaccount", B0({}).report)) === J({ off: true, release: true, reason: null, noStart: true }) && trZView("noaccount", { ...B0({}).report, config: { amounts: { a: 5 } } }).release); }
+    // 設計簡化複看 §1:B0 也不出〔解除暫停〕,跟沒連接交易所同一個樣子——onboard 的〔連接交易所〕就是主鈕(實心)
+    ok("B0:不出「啟動下單」也不出「解除暫停」;沒有原因行;onboard 的〔連接交易所〕實心", /const b0 = state === "noaccount" && trNoAccountStopped\(trReport\(\)\);\n\s*if \(!stopped && \(b0 \|\| state === "noaccount"[^\n]*\{ if \(b\) \{ if \(document\.activeElement === b\) \$\("tr-h"\)\.focus\(\); b\.remove\(\); \} trPaintGoStop\(false\); trPaintNoAmt\(pend\); return; \}/.test(head)
+      && /trEl\("button", "btn-fill", t\("cx\.title"\)\)/.test(src) && !/trPaintGoRel|tr-go-rel/.test(src));
+    ok("B0 啟動框與 b0Done 退場(沒有啟動鈕了);解除暫停的框(trAskRelease／trReleaseKind)整段退場", !/restartNoAccountStart|b0Done|trAskRelease|trReleaseKind/.test(src)
+      && J(trZView("noaccount", B0({}).report)) === J({ off: true, reason: null, noStart: true }) && trZView("noaccount", { ...B0({}).report, config: { amounts: { a: 5 } } }).release === undefined); }
   { // 1-4 撤回(後端:Type A/C 重開停止期間照跑):啟動框的第二句不分 B
     // Wei 0928 第 3 點:那一句不再獨立成段——一般暫停的併進「補齊部位」的說明,Blave 重開的縮成一句掛在那個選項裡;主機重開(B)照舊不出(新狀態稽核 1-2)
     ok("啟動框的舊訊號句:只有 Blave 重開才掛在「補齊部位」選項裡;tr.startWarn2 / tr.startWarn2Local / tr.startChoice 退役", /warn: rkS === "app" \? t\("tr\.opt\.catchStale"\) : null,/.test(src)
@@ -1528,15 +1510,14 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // Wei 11-23(稽核 release-0160-e):英文下單鈕一律 Title Case(canon design-system/copy.md Casing);句子裡點名這些鈕的地方跟著鈕名(兩語都講同一顆鈕)。
     // ct.errRun 是動作句(啟動下單後才能換合約),不是點名鈕,不算
     const enMain = fs.readFileSync(path.join(__dirname, "..", "shell", "main.js"), "utf8"), enNoRun = en.replace('msgstr "Start trading to switch contracts"', "");
-    ok("EN 下單鈕 Title Case(Wei 11-23):啟動／暫停／補齊／等新訊號／儲存並下單／加入並啟動下單／解除暫停／確認帳戶;句子裡點名的鈕名同字;sentence case 的鈕名在 .po 與主行程預設字都不再出現",
+    ok("EN 下單鈕 Title Case(Wei 11-23):啟動／暫停／補齊／等新訊號／儲存並下單／加入並啟動下單／確認帳戶(解除暫停已退場);句子裡點名的鈕名同字;sentence case 的鈕名在 .po 與主行程預設字都不再出現",
       get("en", "tr.start") === "Start Trading" && get("en", "tr.stop") === "Pause Trading" && get("en", "tr.stopKeep") === "Pause Trading" && get("en", "tr.stopFlat") === "Pause and Close Positions"
       && get("en", "tr.startCatchUp") === "Start and Catch Up Positions" && get("en", "tr.startWait") === "Start, Wait for New Signals" && get("en", "tr.cf.titleFire") === "Save and Place Orders"
       && get("en", "tr.cf.title") === "Save Amounts" && get("en", "sp.cf.addStart") === "Add and Start Trading" && get("en", "sp.cf.addFire") === "Add and Place Orders"
-      && get("en", "tr.release") === "Release Pause" && get("en", "tr.releaseClose") === "Close Positions and Release" && get("en", "tr.relCloseGo") === "Close Positions and Release"
       && get("en", "tr.acct.btn") === "Confirm Account" && get("en", "tm.pause") === "Pause Trading (Keep Positions)"
       && get("en", "up.restart") === "Restart to finish updating" && get("en", "cx.connect") === "Connect Account" && get("en", "cx.title") === "Connect Account"
       && get("en", "cx.paperFoot") === "Try a Paper Account First" && get("en", "cx.keyPage") === "Create a Key on {venue}"
-      && /Press Start Trading to resume/.test(get("en", "tr.died")) && /“Pause and Close Positions”/.test(get("en", "tr.stopChoice")) && /press Release Pause/.test(get("en", "tr.startOffNoAmtRelease"))
+      && /Press Start Trading to resume/.test(get("en", "tr.died")) && /“Pause and Close Positions”/.test(get("en", "tr.stopChoice"))
       && ["Start trading", "Pause trading", "Pause and close positions", "Start and catch up positions", "Start, wait for new signals", "Save and place orders", "Release pause", "Close positions and release", "Add and start trading"]
         .every((x) => enNoRun.indexOf(x) < 0 && enMain.indexOf(x) < 0)
       && en.indexOf("Update to the Latest Version Now") < 0 && /pause: "Pause Trading \(Keep Positions\)"/.test(enMain));
@@ -1556,15 +1537,18 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       // 0.1.58 R1:停用條件多了「還沒讀到帳」,原因句重算中優先
       && /const catchOff = recomputing \|\| !plan0;/.test(start)
       // 0.1.62(spec 0162 a-start-catch §2–3):重算中 → 讀帳失敗 → 等交易所回報部位 → 還沒讀到帳 → 等訊號,原因句各一種
-      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trPosErrId\(r\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
+      && /const catchWhy = recomputing \? t\("tr\.cloud\.recomputing"\)\n\s*: trUnrouted\(r\)\.length \? t\("tr\.opt\.catchAfterSave"\)\n\s*: kind === "err" \? trTidyZh\(t\("tr\.opt\.catchReadErr", \{ venue: vName\(trPosErrId\(r\)\) \}\)\)\n\s*: posWait \? waitWhy\(t\("sp\.posPending"\), trTidyZh\(t\("tr\.opt\.catchPosLate", \{ venue: vName\(lagId\) \}\)\)\)\n\s*: !read \? t\("tr\.opt\.catchNeedRead"\) : sigFail \? trStartFailWhy\(sigFail\) : sigWait \? waitWhy\(t\("tr\.opt\.catchComputing"\), t\("tr\.opt\.catchLate"\)\) : null;/.test(start)
       // 0.1.71 留存 P1 §1:等訊號時有策略在報錯 → 講是哪支＋鈕,不轉圈(行為在 check_shell_start_box.js)
       && /const sigFail = sigWait \? trStartFail\(r\) : null;/.test(start)
       // 0.1.60 讀到帳、等訊號:轉圈＋正在算、1 分鐘後逾時句＋〔重新整理〕;0.1.62 等快照同一套(行為在 check_shell_start_box.js)
       && /const sigWait = kind === "sig" && !plan0, posWait = kind === "lag";/.test(start) && /const kind = trStartKind\(r\), read = trHasAccount\(r\) && !trPosUnknown\(r\),/.test(start)
       && /disabled: catchOff, why: catchWhy, ok: t\("tr\.startCatchUp"\), onOk: \(\) => catchUp\("catch"\) \},/.test(start)
+      && /const plan0 = trUnrouted\(r\)\.length \? null : trCatchPlan\(r\), will = plan0 \? plan0\.text : null;/.test(start)
       // 0.1.58:按下去再查一次,重算中或單變了就不送、框留著重畫(行為在 check_shell_start_box.js)
       && /if \(trRecomputing\(r2\) \|\| !p2 \|\| !trCatchSame\(p2, plan0\)\) \{ trackFeature\("start_catch_chg"\); trAskStart\(opener, true, true, pre\); return; \}/.test(start)
-      && /desc: t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ shut\(\); go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
+      // 頁首簡化(Wei 12-15 簡化稽核 #3):選項底下只講「現在會怎樣」;「只減不加」那句機制收進〔細節〕
+      && /desc: t\("tr\.opt\.waitNow"\), warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null,\n\s*ok: t\("tr\.startWait"\), onOk: \(\) => \{ go\("resume_wait", "start:wait:" \+ pre\); \} \},/.test(start)
+      && /items\.unshift\(t\("tr\.opt\.catchDesc", \{ how: trCatchHow\(r\) \}\), t\(r\.can_wait_reduce === true \? "tr\.opt\.waitDesc" : "tr\.opt\.waitDescOld"\)\)/.test(start)
       && /\.concat\(catchOff \? \[catchWhy\] : \[\]\)\.concat\(\[t\("tr\.startWarn1"\)\]\)/.test(start)
       && /ok: t\("tr\.startCatchUp"\), okDisabled: catchOff, okWhy: catchOff \? catchWhy : null, onOk: \(\) => catchUp\("single"\),/.test(start));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
@@ -1611,7 +1595,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     // 淨值快照(確認框倍數跟表上一致)隨確認框不再列合計與淨值倍數退場(0.1.27,canon 確認 modal):倍數在自動下單 › 部位的合計列
     ok("確認框不再算淨值倍數:trShownEquity／TR.eqShown 退場", !/trShownEquity|eqShown/.test(src) && /const zt = trZoneSum\(am, eq\)/.test(src)); }
   { // 0.0.3 實機:按下啟動之後,啟動前的失敗不再講成現在式
-    ok("按下啟動記時間(表底紅字只給這之後的失敗)", /const go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trRunStart\(cmd, how\); \};/.test(fnS("trAskStart")));
+    ok("按下啟動記時間(表底紅字只給這之後的失敗);框裡等 ack(trSaveStart,頁首簡化 §3.4)", /const go = \(cmd, how\) => \{ TR\.startAt = Date\.now\(\); return trSaveStart\(TR, \{ sending: null, cmd, how, redraw:/.test(fnS("trAskStart")));
     const po = (l) => fs.readFileSync(path.join(__dirname, "..", "shell", "i18n", l + ".po"), "utf8");
     ok("本機重開的啟動框那一句(zh / en):講 Blave 關著時訊號沒有更新,不講「暫停期間照常更新」", /msgid "tr\.opt\.catchStale"\nmsgstr "Blave 關著時訊號沒更新，/.test(po("zh")) && /msgid "tr\.opt\.catchStale"\nmsgstr "Signals didn’t update while Blave was closed/.test(po("en"))
       && /msgid "po\.orderFailedLast"\nmsgstr "上次下單失敗：\{err\}"/.test(po("zh")) && !/msgid "tr\.orderFailedLastWhy"/.test(po("zh"))); }   // 0.1.24:列下面那句不帶標的(同網頁)
@@ -1649,30 +1633,31 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const Zr = (o) => ({ venues: Vz, config: { amounts: {} }, halt: {}, reconciler: { alive: false }, ...o });
     const zv = (o) => { const r = Zr(o); return trZView(trExecState({ alive: true, report: r }), r); };
     const Rst = { alive: false, stopped: { reason: "machine_restart", at: 1 } };
-    ok("§8 表:dead → 停用、沒有解除暫停;HALT / 重開停止 → 停用 + 解除暫停;Blave 重開(app,沒 HALT)→ 停用、沒有解除暫停;原因行各對",
-      J(zv({})) === J({ off: true, release: false, reason: "tr.startOffNoAmt" })
-      && J(zv({ halt: { halted: true, source: "web" } })) === J({ off: true, release: true, reason: "tr.startOffNoAmtRelease" })
-      && J(zv({ reconciler: Rst })) === J({ off: true, release: true, reason: "tr.startOffNoAmtReleaseClose", close: true })
-      && J(zv({ reconciler: Rst, account: { read_at: Date.now() / 1000, venues: { paper: { ok: true, positions: {} } } } })) === J({ off: true, release: true, reason: "tr.startOffNoAmtRelease" })
-      && J(zv({ reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } })) === J({ off: true, release: false, reason: "tr.startOffNoAmt" }));
-    ok("§8 表:running / 可能仍在下單(C)/ 一般 noaccount / 有金額 → 照現行(全 false);B0 = 解除暫停",
+    // Wei 12-15 裁示 8:頁首不再出〔解除暫停〕(只剩 B0 沒有交易所的重開停止)
+    ok("§8 表:dead / HALT / 重開停止 / Blave 重開 → 停用、都沒有解除暫停;原因行 Z 那句",
+      J(zv({})) === J({ off: true, reason: "tr.startOffNoAmt" })
+      && J(zv({ halt: { halted: true, source: "web" } })) === J({ off: true, reason: "tr.startOffNoAmt" })
+      && J(zv({ reconciler: Rst })) === J({ off: true, reason: "tr.startOffNoAmt" })
+      && J(zv({ reconciler: Rst, account: { read_at: Date.now() / 1000, venues: { paper: { ok: true, positions: {} } } } })) === J({ off: true, reason: "tr.startOffNoAmt" })
+      && J(zv({ reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } })) === J({ off: true, reason: "tr.startOffNoAmt" }));
+    ok("§8 表:running / 可能仍在下單(C)/ 一般 noaccount / 有金額 → 照現行(全 false);B0 也不出解除暫停",
       !zv({ reconciler: { alive: true } }).off && !zv({ reconciler: { alive: true, stopped: { reason: "machine_restart", at: 1, gated: false } } }).off
-      && !trZView("noaccount", Zr({ venues: {} })).off && !trZView("dead", Zr({ config: { amounts: { a: 5 } } })).off && trZView("noaccount", Zr({ venues: {}, reconciler: Rst })).release);
+      && !trZView("noaccount", Zr({ venues: {} })).off && !trZView("dead", Zr({ config: { amounts: { a: 5 } } })).off && trZView("noaccount", Zr({ venues: {}, reconciler: Rst })).release === undefined && trZView("noaccount", Zr({ venues: {}, reconciler: Rst })).noStart === true);
     { // 0.1.20(Wei 10-08):金額全 0 但帳本上還有機器人的部位 → 主鈕改成可按的「啟動下單」(走既有 resume),不出「解除暫停」,原因行換成帳本那句。
       // 死角是對帳器沒在跑(dead / 重開停著 / 沒有自己下單的策略):HALT 只擋新倉,對帳器活著第一輪就會照金額 0 平掉
       const led = { TXF: { side: "long", size: 2, unit: "contracts" } }, ledC = { BTCUSDT: { side: "short", size: 300, qty: 0.004 } };
       const B = (o, l) => zv({ last_reconcile: { ts: 1, ledger: l === undefined ? led : l, actual: {} }, ...o });
-      const on = (v) => J(v) === J({ off: false, release: false, reason: "tr.startOnBook", book: v.book }) && Array.isArray(v.book) && v.book.length > 0;
+      const on = (v) => J(v) === J({ off: false, reason: "tr.startOnBook", book: v.book }) && Array.isArray(v.book) && v.book.length > 0;
       ok("0.1.20 帳本非空:dead / HALT / 重開停止 / Blave 重開 / 沒有自己下單的策略 → 啟動下單可按、沒有解除暫停、原因行 tr.startOnBook",
         on(B({})) && on(B({ halt: { halted: true, source: "web" } })) && on(B({ reconciler: Rst })) && on(B({ reconciler: Rst, selfOrdering: false }))
         && on(B({ reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } })) && on(B({ halt: { halted: true, source: "reconciler" }, reconciler: { alive: true } }))
         && on(B({}, ledC)) && on(B({ halt: { halted: true, source: "web" } }, { "ETHUSDT@spot": { side: "long", size: 50 } })));
       ok("0.1.20 帳本空 / 只有 size 0 / 沒有快照 / 沒有 ledger 欄位:照舊停用(拿掉這一刀會紅)",
-        J(B({}, {})) === J({ off: true, release: false, reason: "tr.startOffNoAmt" }) && J(B({}, { TXF: { side: "long", size: 0 } })) === J({ off: true, release: false, reason: "tr.startOffNoAmt" })
-        && J(B({}, null)) === J({ off: true, release: false, reason: "tr.startOffNoAmt" }) && J(zv({ last_reconcile: { ts: 1, actual: { TXF: { side: "long", size: 2 } } } })) === J({ off: true, release: false, reason: "tr.startOffNoAmt" })
-        && J(B({ halt: { halted: true, source: "web" } }, {})) === J({ off: true, release: true, reason: "tr.startOffNoAmtRelease" }));
+        J(B({}, {})) === J({ off: true, reason: "tr.startOffNoAmt" }) && J(B({}, { TXF: { side: "long", size: 0 } })) === J({ off: true, reason: "tr.startOffNoAmt" })
+        && J(B({}, null)) === J({ off: true, reason: "tr.startOffNoAmt" }) && J(zv({ last_reconcile: { ts: 1, actual: { TXF: { side: "long", size: 2 } } } })) === J({ off: true, reason: "tr.startOffNoAmt" })
+        && J(B({ halt: { halted: true, source: "web" } }, {})) === J({ off: true, reason: "tr.startOffNoAmt" }));
       ok("0.1.20 帳本非空不碰其他態:running / C / B0 / 有金額照現行", !B({ reconciler: { alive: true } }).book && !B({ reconciler: { alive: true, stopped: { reason: "machine_restart", at: 1, gated: false } } }).book
-        && J(trZView("noaccount", Zr({ venues: {}, reconciler: Rst, last_reconcile: { ledger: led } }))) === J({ off: true, release: true, reason: null, noStart: true })
+        && J(trZView("noaccount", Zr({ venues: {}, reconciler: Rst, last_reconcile: { ledger: led } }))) === J({ off: true, reason: null, noStart: true })
         && !trZView("dead", Zr({ config: { amounts: { a: 5 } }, last_reconcile: { ledger: led } })).book);
       ok("0.1.20 trBookRows:size ≠ 0 的每一列(含現貨)、口數列標 lots、方向帶正負號", J(trBookRows({ last_reconcile: { ledger: { ...led, ...ledC, "ETHUSDT@spot": { side: "long", size: 50 }, X: { side: "long", size: 0 } } } }))
         === J([{ sym: "TXF", v: 2, lots: true }, { sym: "BTCUSDT", v: -300, lots: false }, { sym: "ETHUSDT@spot", v: 50, lots: false }]) && J(trBookRows({})) === "[]" && J(trBookRows({ last_reconcile: null })) === "[]");
@@ -1688,78 +1673,19 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const hit = (l) => sb.S[l]["tr.startOffNoAmt"].toLowerCase().indexOf(sb.S[l]["po.nav"].toLowerCase()) >= 0;
         ok("0.1.20 原因行的「策略組合」連結:不分大小寫比對、連結字取句中原樣;zh / en 兩語都命中",
           /at = text\.toLowerCase\(\)\.indexOf\(word\.toLowerCase\(\)\)/.test(fnS("trPaintNoAmt")) && /trEl\("button", "btn-quiet tr-noamt-link", text\.slice\(at, at \+ word\.length\)\)/.test(fnS("trPaintNoAmt")) && hit("zh") && hit("en")); } }
-    // 解除暫停的確認框
-    const RK = (o) => trReleaseKind(Zr({ reconciler: Rst, ...o }));
-    const act = (m) => ({ BTCUSDT: { side: "long", size: m, exchange: "binance" }, "ETHUSDT@spot": { side: "long", size: 5, exchange: "binance" } });
-    ok("§8 框:只有重開停止會開始平倉;單純 HALT、沒有設定檔(對帳器唯讀)、沒有孤兒 → X0", trReleaseKind(Zr({ halt: { halted: true } })).kind === "x0"
-      && RK({ portfolio_configured: false }).kind === "x0" && RK({ account: { read_at: Date.now() / 1000, venues: { paper: { ok: true, positions: { BTCUSDT: { side: "long", size: 0 } } } } } }).kind === "x0");
-    /* 稽核 R9:只認 portfolio_configured === false(逐字同網頁 pfNeverConfigured)。「設定檔在、但讀不壞」機器端照樣算設定過、
-       對帳器照跑照平倉,不可以在這裡當成安全;那一種由 trNoAmounts 的 config === null 擋在上游(Z 不成立,鈕不存在) */
-    ok("R9 讀不到設定檔(config: null)不算「從沒設定過」:走警告那一邊(X1),不說「什麼都不會平」", trReleaseKind({ ...Zr({ reconciler: Rst }), config: null, portfolio_configured: true, last_reconcile: { actual: act(300) } }).kind === "x1"
-      && trReleaseKind({ ...Zr({ reconciler: Rst }), config: undefined, last_reconcile: { actual: act(300) } }).kind === "x1"
-      && !trNoAmounts({ ...Zr({ reconciler: Rst }), config: null }));
-    ok("§8 框:重開停止 + 帳上有合約部位(self_ledger 沒開)→ X1 帶數量(現貨不算);讀不到部位 → X1 不帶數字", J(RK({ last_reconcile: { ts: 100, actual: act(300) } })) === J({ kind: "x1", n: 1, rows: [{ sym: "BTCUSDT", v: 300, lots: false }], at: 100000 })
-      && J(RK({})) === J({ kind: "x1", n: null, rows: null, at: null }));
-    { // ux-order-1-4-5 §3.1:部位一律從即時讀帳數;讀帳失敗、還沒讀過、過期才退回快照
-      const now = 1_800_000_000, acc = (ok, read, pos) => ({ read_at: read, venues: { paper: { ok, positions: pos } } });
-      const live = { BTCUSDT: { side: "short", size: 120 }, "ETH-USDT": { side: "long", size: 80 }, "SOLUSDT@spot": { side: "long", size: 5 } };
-      const L = (o) => trReleaseKind(Zr({ reconciler: Rst, last_reconcile: { ts: now - 3600, actual: act(300) }, ...o }), now * 1000);
-      ok("ux §3.1 即時讀帳讀得到 → 用它(重開前的快照不算);只數合約;rows 帶方向、時間是讀帳那一刻", J(L({ account: acc(true, now - 30, live) })) === J({ kind: "x1", n: 2, rows: [{ sym: "BTCUSDT", v: -120, lots: false }, { sym: "ETHUSDT", v: 80, lots: false }], at: (now - 30) * 1000 }));
-      ok("ux §3.1 即時讀帳說帳上是空的 → X0(快照說有也不算)", L({ account: acc(true, now - 30, {}) }).kind === "x0");
-      ok("ux §3.1 讀帳失敗 / 超過 10 分鐘 / 沒讀過 → 退回快照,時間寫快照的", [acc(false, now - 30, live), acc(true, now - 700, live), undefined].every((a) => J(L({ account: a })) === J({ kind: "x1", n: 1, rows: [{ sym: "BTCUSDT", v: 300, lots: false }], at: (now - 3600) * 1000 })));
-      ok("稽核 S3:讀帳失敗 / 過期,而且快照說空的 → 不知道(x1 n null,「可能」框),不判成 x0", [acc(false, now - 30, {}), acc(true, now - 700, {}), undefined].every((a) => J(L({ account: a, last_reconcile: { ts: now - 3600, actual: {} } })) === J({ kind: "x1", n: null, rows: null, at: null })));
-      ok("稽核 S4:self_ledger 開、帳本空,但那一輪有下單(快照在送單前寫)→ x2 不知道,不是 x0", J(L({ self_ledger: true, last_reconcile: { ts: now, ledger: {}, orders: [{ symbol: "BTCUSDT" }] } })) === J({ kind: "x2", n: null, rows: null, at: null }));
-      ok("稽核 S8:清單的口數看部位的 unit(contracts)或台指期代號,不只看代號", J(trReleaseRows({ "2330": { side: "long", size: 3, unit: "contracts" }, TX2610: { side: "short", size: 1 }, BTCUSDT: { side: "long", size: 5 } }).map((x) => x.lots)) === J([true, true, false]));
-      ok("ux §3.1 self_ledger 開:帳本空 → X0(照舊);帳本有 → X2 列出帳本上的", L({ self_ledger: true, account: acc(true, now - 30, live), last_reconcile: { ts: now, ledger: {}, actual: act(300) } }).kind === "x0"
-        && J(L({ self_ledger: true, last_reconcile: { ts: now, ledger: { BTCUSDT: { side: "long", size: 10 } } } }).rows) === J([{ sym: "BTCUSDT", v: 10, lots: false }])); }
-    ok("§8 框:self_ledger 開著、帳本上有部位 → X2;帳本空 → X0", RK({ self_ledger: true, last_reconcile: { ledger: { BTCUSDT: { size: 10 } }, actual: act(300) } }).kind === "x2"
-      && RK({ self_ledger: true, last_reconcile: { ledger: {}, actual: act(300) } }).kind === "x0");
-    const rel = fnS("trAskRelease"), head = fnS("trPaintHead"), gorel = fnS("trPaintGoRel"), noamt = fnS("trPaintNoAmt"), pend = fnS("trPendingCheck");
-    await (async () => { // 行為測試(稽核的測試缺口 ③):真的跑一次「解除暫停」,看它到底送了哪些指令——不是對原始碼比 regex
-      const sends = []; let box = null;
-      const env2 = { t: (k) => k, trReport: () => Zr({ reconciler: Rst }), trCloudBox: (o) => o, confirmBox: (o) => { box = o; }, srSay: () => {},
-        TR: { env: "local", pending: null, sending: {}, reqIds: {}, api: { tradeSend: async (cmd, args, rid, intent) => { sends.push([cmd, args, rid, intent]); return { ok: true }; } } },
-        trRun: (want, steps, cmd) => { env2.ran = { want, cmd }; return Promise.all(steps.map((f) => f(env2.TR))); },
-        trHaltStopsAll, trReleaseKind, trReleaseLive, trReleaseRows, trRestartStopped, trRestartUnconfirmed, trNoAccountStopped, trHasAccount, trCanonKey, trCanonSym, trSigned, trVenueIds, trLiveEntry, trMs, TR_STALE_MS, console,
-        trIsPaper: () => false, document: { createDocumentFragment: () => ({ appendChild() {} }) }, trEl: () => ({ appendChild() {}, append() {} }), trRelTime: () => "", trTxfSpec, trCapitalCanon, trLotsInto() {}, trMoneyInto() {} };
-      const vm2 = require("vm"); vm2.createContext(env2);
-      vm2.runInContext(fnS("trAskRelease") + "\n" + src.slice(src.indexOf("async function trSend("), src.indexOf("\n/* 送「會改變執行狀態」的指令")), env2);
-      vm2.runInContext("trAskRelease(null)", env2);
-      return Promise.resolve(box && box.alt ? box.alt.onOk() : box && box.onOk()).then(() => {
-        ok("§8 解除暫停真的只送一個 resume(沒有 restart_reconciler / resume_wait),而且標成 release;want 是自己的 released",
-          J(sends) === J([["resume", {}, null, "release"]]) && env2.ran && env2.ran.want === "released" && env2.ran.cmd === "resume");
-      });
-    })();
-    ok("§8 X0 自動觸發的 HALT 多一句;X1/X2 主鈕是「先不要」(single:焦點在它)、平掉並解除是破壞性次鈕", /const auto = !!\(r\.halt && r\.halt\.halted\) && trHaltStopsAll\(r\.halt\) && !\(trHaltFreeze\(r\) && trHaltByUser\(r\.halt\)\);/.test(rel) && /\.concat\(auto \? \[t\("tr\.relAuto"\)\] : \[\]\)/.test(rel)
-      && /single: true,/.test(rel) && /ok: t\("tr\.relNotNow"\), onOk: \(\) => \{\}, alt: \{ label: t\("tr\.relCloseGo"\), danger: true, onOk: go \}/.test(rel)
-      && /title: x1 \? \(k\.n \? t\("tr\.relX1Title", \{ n: k\.n \}\) : t\("tr\.relX1TitleN"\)\) : k\.rows \? t\("tr\.relX2Title"\) : t\("tr\.relX2TitleN"\)/.test(rel) && /lines: \[x1 \? \(k\.rows \? t\("tr\.relX1Lead"\) : t\("tr\.relX1BodyN"\)\) : k\.rows \? t\("tr\.relX2Lead"\) : t\("tr\.relX2BodyN"\)\]/.test(rel)
-      && /: k\.rows \? t\("tr\.relX2Title"\) : t\("tr\.relX2TitleN"\)/.test(rel)
-      && /extra\.appendChild\(trEl\("p", "cf-note", t\("tr\.relSelfCode"\)\)\);/.test(rel) && /k\.rows\.length > 6 \? k\.rows\.slice\(0, 5\) : k\.rows/.test(rel));
-    { // 稽核 N1:X0 解除框的「這次暫停是系統自動觸發的」——凍結 lib 上 holds_all 一律 true,用戶自己按的暫停不能講成自動觸發(同狀態行 inkReason 的排除)
-      const helpers = src.slice(src.indexOf("const TR_HALT_KEEP_EXITS = "), src.indexOf("\n}\n", src.indexOf("function trHaltStopsAll(")) + 3);
-      const vmN = require("vm"), relAuto = (halt) => { const c = { t: (k) => k, trReport: () => ({ halt }), trReleaseKind: () => ({ kind: "x0" }), trCloudBox: (o) => o, srSay() {}, trRun() {} };
-        c.confirmBox = (o) => { c.box = o; }; vmN.createContext(c); vmN.runInContext(helpers + "\n" + fnS("trAskRelease") + "\ntrAskRelease(null);", c);
-        return c.box.lines.indexOf("tr.relAuto") >= 0; };
-      ok("N1 X0 解除框:凍結＋用戶按的(web / desktop / 沒 source)不講自動觸發;凍結＋自動來源照講;舊 lib 帳戶守衛撐起的 holds_all 照講;單純舊 HALT 不講",
-        !relAuto({ halted: true, freeze: true, holds_all: true, source: "web" }) && !relAuto({ halted: true, freeze: true, holds_all: true, source: "desktop" })
-        && !relAuto({ halted: true, freeze: true, holds_all: true }) && relAuto({ halted: true, freeze: true, holds_all: true, source: "reconciler" })
-        && relAuto({ halted: true, freeze: false, holds_all: true, source: "reconciler" }) && relAuto({ halted: true, freeze: false, holds_all: true, source: "web" })
-        && !relAuto({ halted: true, freeze: false, holds_all: false, source: "web" })); }
-    ok("§8 接線:主鈕 disabled 帶 zv.off、aria-describedby 指原因行、title 不讓「連不上」蓋掉原因;原因行與解除暫停鈕每次畫", /b\.disabled = flying \|\| zv\.off \|\| \(!busy && !usable\);/.test(head)
-      && /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(head) && /b\.title = zv\.off \? "" :/.test(head) && /else trPaintNoAmt\(pend \|\| zv\.reason, zv\.book \? \{ n: trBookQty\(zv\.book\) \} : null\);\n\s*trPaintGoRel\(zv\.release, zv\.noStart, zv\.close\);/.test(head)
+    // 解除暫停的確認框與頁首那顆鈕整段退場(Wei 12-15 裁示 8);trReleaseRows 留給解除綁定框(trUbPositions)
+    ok("稽核 S8:清單的口數看部位的 unit(contracts)或台指期代號,不只看代號", J(trReleaseRows({ "2330": { side: "long", size: 3, unit: "contracts" }, TX2610: { side: "short", size: 1 }, BTCUSDT: { side: "long", size: 5 } }).map((x) => x.lots)) === J([true, true, false])
+      && J(trReleaseRows({ BTCUSDT: { side: "short", size: 120 }, "ETH-USDT": { side: "long", size: 80 }, "SOLUSDT@spot": { side: "long", size: 5 } })) === J([{ sym: "BTCUSDT", v: -120, lots: false }, { sym: "ETHUSDT", v: 80, lots: false }]));
+    const head = fnS("trPaintHead"), noamt = fnS("trPaintNoAmt"), pend = fnS("trPendingCheck");
+    ok("§8 接線:主鈕 disabled 帶 zv.off、aria-describedby 指原因行、title 不讓「連不上」蓋掉原因;原因行與導引鈕每次畫", /b\.disabled = flying \|\| zv\.off \|\| \(!busy && !usable\);/.test(head)
+      && /if \(zv\.off \|\| zv\.book\) b\.setAttribute\("aria-describedby", zg\.desc\);/.test(head) && /b\.title = zv\.off \? "" :/.test(head) && /else trPaintNoAmt\(pend \|\| zv\.reason, zv\.book \? \{ n: trBookQty\(zv\.book\) \} : null\);\n\s*trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(head)
       && /const zv0 = trZView\(envHeadState\(TR\.st, Date\.now\(\)\), r\);\n\s*if \(zv0\.off\) \{/.test(fnS("trAskStart")) && /\n    return;\n  \}/.test(fnS("trAskStart")));
-    ok("§8 / §13-1 解除暫停鈕:B0 實心、其餘描邊;插在主鈕左邊(主鈕守住最右);在途「解除中…」停用、通道不通也停用;停用時焦點先交給標題、放開再還回來;原因行的「部位」是切分頁的連結",
-      /u\.classList\.toggle\("btn-fill", !!solid\); u\.classList\.toggle\("btn-out", !solid\);/.test(gorel) && /\$\("tr-act"\)\.insertBefore\(u, \$\("tr-go"\)\)/.test(gorel)
-      && /u\.textContent = rel \? t\("tr\.releasing"\) : close \? t\("tr\.releaseClose"\) : t\("tr\.release"\);/.test(gorel) && /const off = !!TR\.pending \|\| !up;/.test(gorel)
-      && /if \(off && document\.activeElement === u\) \{ \$\("tr-h"\)\.focus\(\); TR\.relParked = true; \}/.test(gorel)
-      && /if \(!off && TR\.relParked\) \{ TR\.relParked = false;[^\n]*u\.focus\(\); \}/.test(gorel)
-      && /word = t\("po\.nav"\)/.test(noamt) && /poOpen\("cfg", true\)/.test(noamt) && /\$\("tr-quote"\)\.after\(p\)/.test(noamt));   // 行情句之後(設計 spec desktop-live-source-line §2)
-    ok("§8 解除在途的收斂:HALT 與重開停止都清掉就算(Z 時落到 running 或 dead 都行);狀態字「解除中…」", /relDone = p\.want === "released" && !!TR\.st && !!TR\.st\.report && !\(pr\.halt && pr\.halt\.halted\) && !trRestartStopped\(pr\);/.test(pend)
-      && /TR\.pending\.want === "released" \? t\("tr\.releasing"\)[^\n]*return P\(w, w\); \}/.test(fnS("trStateParts")));
+    ok("§8 原因行的「策略組合」是跳頁的連結,排在行情句之後",
+      /word = t\("po\.nav"\)/.test(noamt) && /poOpen\("cfg", true\)/.test(noamt) && /\$\("tr-quote"\)\.after\(p\)/.test(noamt));   // 行情句之後(設計 spec desktop-live-source-line §2)
+    ok("過場收斂只剩到達要的狀態、帳戶答完、啟動後隨即自動暫停三條(解除在途那條隨〔解除暫停〕退場);過場字沒有「解除中…」",
+      /if \(state === p\.want \|\| acctDone \|\| autoHalted\) \{/.test(pend) && !/released|relDone/.test(pend)
+      && /const w = TR\.pending\.want === "halted" \? t\("tr\.stopping"\) : TR\.pending\.want === "acct" \? t\("tr\.acct\.confirming"\) : t\("tr\.starting"\); return P\(w, w\); \}/.test(fnS("trStateParts")));
     ok("§8 running + Z 的狀態行不寫「自動下單執行中」", /let p = P\(on, t\("tr\.autoOn"\)\);\n\s*if \(trNoAmounts\(r\)\) \{ p = P\(on, \.\.\.trLeadCut\(t\("tr\.runningZ"\)\)\); p\.z = true; \}/.test(fnS("trStateParts")));
-    { const S2 = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "strings.js"), "utf8");
-      ok("§8 破壞性次鈕的字:en「Close Positions and Release」(不讀成「關掉這個框」,同網頁);zh 跟頁首鈕同一個字「平倉並解除暫停」(ux §3.2)", /"tr\.relCloseGo": "Close Positions and Release"/.test(S2) && /"tr\.relCloseGo": "平倉並解除暫停"/.test(S2)
-        && /"tr\.releaseClose": "平倉並解除暫停"/.test(S2) && /"tr\.releaseClose": "Close Positions and Release"/.test(S2) && !/Close and release/.test(S2)); }
     const css = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8");
     ok("視覺稽核 2-4:停用的實心鈕有一條比填色亮一階的框(只靠填色對 darkBody 只有 1.5:1)", /\.btn-fill:disabled(?:, [^{,]+)* \{ background: var\(--surface-muted\); color: var\(--ink-3\); border: 1px solid var\(--color-greyMedium\); cursor: not-allowed; opacity: 1; \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "app.css"), "utf8")));
     ok("稽核 R5:原因行收掉 / 重建之前,焦點在那條「部位」連結上就先交給標題(不掉到 BODY);標頭早退拿掉主鈕時同理",
@@ -1785,7 +1711,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     { /* 陷阱的行為版:把 trPaintHead 裡那個 wrap 判斷式逐字切出來,對每一種 Z 狀態真的算一次。
          只比 regex 的話,改成 `trNoAmounts(r) && false` 之類照樣綠 */
       const expr = head.slice(head.indexOf('desc.classList.toggle("wrap", ') + 'desc.classList.toggle("wrap", '.length, head.indexOf(");   //", head.indexOf('desc.classList.toggle("wrap", '))).replace(/\);\s*$/, "");
-      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "return " + expr + ";");   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
+      const wrap = new Function("state", "ro", "died", "failStop", "TR", "trReport", "trHostDown", "trNoAmounts", "trNoAccountStopped", "alc", "return " + expr + ";");   // alc = 頁首指令失敗那一句(這裡沒有)   // failStop = 串接失敗停著(desktop-10-08 #7),這裡一律 false
       const Vw = { paper: { credentials: true, pair: true, order: true, account: true } };
       const zCases = [["Z+主機重開", { venues: Vw, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }],
         ["Z+自動暫停", { venues: Vw, config: { amounts: {} }, halt: { halted: true, source: "reconciler" }, reconciler: { alive: true } }],
@@ -1822,7 +1748,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
        跟金額、跟 trExecState 都無關;非 Z(有金額,常見的那一種)也要出。trZView 繼續只決定**鈕**。 */
     ok("§2 trZView 只吃 (state, r):原因行不再由它決定(Z 自己那一句照舊)",
       /^function trZView\(state, r\) \{/m.test(src) && trZView("dead", rz()).reason === "tr.startOffNoAmt"
-      && trZView("halted", rz({ halt: { halted: true, source: "web" }, reconciler: { alive: true } })).reason === "tr.startOffNoAmtRelease");
+      && trZView("halted", rz({ halt: { halted: true, source: "web" }, reconciler: { alive: true } })).reason === "tr.startOffNoAmt");   // Wei 12-15 裁示 8:暫停中也不出解除暫停,照 Z 那句
     ok("§2 鈕的行為沒變:Z 停用、非 Z 不停用(等回報那一行不動鈕)",
       trZView("dead", rz()).off === true && trZView("dead", rz({ config: { amounts: { a: 100 } } })).off === false
       && trZView("halted", rz({ halt: { halted: true, source: "web" }, reconciler: { alive: true } })).off === true);
@@ -1915,10 +1841,10 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     /* §1 規則 6:控件只有在「用戶按了這顆控件、動作還在路上」時才可以用進行式標籤冒充狀態。
        這一段用戶按的是儲存,不是啟動下單——所以那顆鈕從頭到尾就是「啟動下單」,只是停用。
        列舉打包版裡每一個「…中…」的控件標籤,確認它們都只出現在自己那顆控件的在途分支裡。 */
-    const head6 = fnS("trPaintHead"), goRel = fnS("trPaintGoRel");
+    const head6 = fnS("trPaintHead");
     ok("§1 規則 6:等回報期間主鈕的字沒變(沒有 tr.starting / 沒有另造進行式),spinner 也不在鈕裡",
-      !/spin16/.test(head6) && !/spin16/.test(goRel)
-      && /b\.textContent = t\(gv\.key\);/.test(head6) && /const key = ask \? \(pendingAcct \? "tr\.acct\.confirming" : "tr\.acct\.btn"\)\n\s*: pending && pending\.want !== "released" \? \(pending\.want === "halted" \? "tr\.stopping" : "tr\.starting"\) : trStopSide\(state\)/.test(src));
+      !/spin16/.test(head6)
+      && /b\.textContent = t\(gv\.key\);/.test(head6) && /const key = ask \? \(pendingAcct \? "tr\.acct\.confirming" : "tr\.acct\.btn"\)\n\s*: pending \? \(pending\.want === "halted" \? "tr\.stopping" : "tr\.starting"\) : trStopSide\(state\)/.test(src));
     { /* 規則 6 的閘門:控件的字不會變成狀態。清單**從 strings.js 掃出來**(zh 值以「中…」結尾),
          不是手寫——手寫的話新加一個進行式標籤沒有人會發現。掃 renderer 每一個檔、每一個出現處
          (不是只查第一個),原文先剝註解(註解裡出現 pending 這個字不守任何門)。
@@ -2075,7 +2001,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         && !brRm.concat(appRm).some((b) => /br-spin[^{]*\{[^}]*animation:\s*none/.test(b))
         && (!appRm.some((b) => /\*\s*\{[^}]*animation:\s*none !important/.test(b)) || brRm.some((b) => /\.br-spin \{ animation: brSpin 1s linear infinite !important; \}/.test(b)))
         && brRm.some((b) => /\.br-pulse \{ animation: none;/.test(b))); }
-    ok("稽核 B3:最低版本閘擋下「解除暫停」時的字不叫人按啟動下單", /^這個版本的 Blave 需要更新，才能送出「解除暫停」。/.test(get("zh", "minv.release")) && !/啟動下單/.test(get("zh", "minv.release")) && !/Start trading/.test(get("en", "minv.release")));
+    ok("稽核 B3 退場:頁首沒有〔解除暫停〕,最低版本閘那句 minv.release 跟著拿掉(兩語都不在)", get("zh", "minv.release") === null && get("en", "minv.release") === null);
     ok("狀態行的分隔符統一成「 · 」(不混「・」)", ["tr.runningZ"].every((k) => / · /.test(get("zh", k)) && !/・/.test(get("zh", k))));
     ok("§13-2 模擬帳戶逾時自己一句:不提金鑰、講「再試一次」;真實交易所那句不動", /^模擬帳戶已送出，.*可以再試一次/.test(get("zh", "tr.cloud.cxSavedStalePaper")) && !/金鑰/.test(get("zh", "tr.cloud.cxSavedStalePaper"))
       && /^The paper account was sent,/.test(get("en", "tr.cloud.cxSavedStalePaper")) && /^金鑰已送出，/.test(get("zh", "tr.cloud.cxSavedStale")));
@@ -2126,14 +2052,16 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ok("§12 Z 的狀態句不提金額、不提鈕(A′ / B 雲端 / B 本機兩種 / dead)" + (bad2.length ? ":" + bad2[0][0] + " → " + one(bad2[0][1]) : ""), bad2.length === 0
         && /主機重開過，什麼單都不下。部位現在沒有人在管/.test(one({ venues: Vz2, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } })));
       ok("§12 A(用戶自己按的暫停)與「尚未啟動下單」不需要 Z 變體:原句本來就沒提鈕", /: P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\), rec\.heartbeat_at \? t\("tr\.lastRun"[^\n]*\) : ""\);/.test(fnS("trStateParts"))
-        && !/tr\.notStartedZ|tr\.haltReasonZ/.test(src) && /不開新倉，平倉與停損停利照常執行。/.test(one({ venues: { paper: { credentials: true, pair: true, order: true, account: true } }, config: { amounts: {} }, halt: { halted: true, source: "web" }, reconciler: { alive: true } })));
-      ok("§12 B0 是唯一保留出口的狀態句(它沒有停用的啟動鈕,也就沒有原因行)", /按「解除暫停」恢復放行。$/.test(one({ venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }))
+        && !/tr\.notStartedZ|tr\.haltReasonZ/.test(src) && /不開新倉，平倉與停損停利照常執行。/.test(one({ venues: { paper: { credentials: true, pair: true, order: true, account: true } }, config: { amounts: {} }, halt: { halted: true, source: "web" }, reconciler: { alive: true } })));   // Wei 12-15 裁示 8:不再有「被擋著」那句與〔解除暫停〕
+      // 設計簡化複看 §1:B0 改寫「已暫停 · 還沒連接交易所」,出口是 onboard 的〔連接交易所〕
+      ok("§12 B0 的狀態句是「已暫停 · 還沒連接交易所」(沒有停用的啟動鈕,也就沒有原因行)", /^已暫停 · 還沒連接交易所$/.test(one({ venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }))
         && trZView("noaccount", { venues: {}, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }).reason === null);
       // 驗收:一個標頭裡「還沒有策略設定金額」只出現一次(狀態句 + 原因行合起來算)
       const once = cases.concat([["B(雲端)", { venues: Vz2, config: { amounts: {} }, halt: {}, reconciler: { alive: false, stopped: { reason: "machine_restart", at: 1 } } }]])
         .map(([n2, r]) => { const zv2 = trZView(vm.runInContext("trExecState({ alive: true, running: true, report: this.R })", Object.assign(ctx, { R: r })), r);
           const full = one(r) + (zv2.reason ? vm.runInContext("t(" + JSON.stringify(zv2.reason) + ")", ctx) : ""); return [n2, (full.match(/還沒有策略設定金額/g) || []).length]; });
-      ok("§12 驗收:任一 Z 狀態的標頭裡「還沒有策略設定金額」只出現一次" + JSON.stringify(once), once.every(([, c]) => c === 1));
+      // 頁首簡化 §4、§7:出口是〔解除暫停〕的那兩態(A′、B 本機有 HALT)不講金額,講被擋著的是自己的策略程式;其餘照舊一次
+      ok("§12 驗收:任一 Z 狀態的標頭裡「還沒有策略設定金額」只出現一次(Wei 12-15 裁示 8:不再有出口是解除暫停的那兩態)" + JSON.stringify(once), once.every(([, c]) => c === 1));
       // 驗收(代理指標):en 1024 的標頭 ≤ 6 行 —— harness 量不到排版,改鎖字數(稽核量到原本 216px / 8+4 行,砍掉尾巴後約 130px)
       vm.runInContext('LANG = "en"', ctx);
       const lens = cases.map(([n2, r]) => [n2, one(r).length]);
@@ -2843,7 +2771,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         ok("§1.4 N = 交易歷史的列數:區間外(31 天前)的單也算,兩邊對得上", hist7 === 2 && !!f && f.kids[0].kids.some((k) => k && k.className === "mono" && k.textContent === "2"), J([hist7, f && f.textContent])); }
       { const f = paintEv({ orders: [CAP, { ...CAP, ts: now - 50, fill_state: "unconfirmed" }, { ...CAP, ts: now - 40, fill_state: "unfilled" }, { ...CAP, ts: now - 30, fill_state: "late" }] }).find((n) => n.className === "pf-acts ev-fills");
         ok("§1.4 N 不算送出未確認／未成交的列(fill_state),補記成交照算", !!f && f.kids[0].kids.some((k) => k && k.className === "mono" && k.textContent === "2"), J(f && f.textContent)); }
-      { const evRows = (ui, halt) => { ctx.TR = { st: { report: { orders: [], halt } }, list: [], ov: { days: 30, ui, uiErr: false } };
+      { const evRows = (ui, halt, extra) => { ctx.TR = { st: { report: { orders: [], halt, ...extra } }, list: [], ov: { days: 30, ui, uiErr: false } };
           return flat(vm.runInContext("TR = this.TR; trOvEvents(TR.st.report)", ctx)).filter((n) => n.className === "ev-row").map((x) => x.textContent); };
         const rc = evRows([{ ts: now - 60, type: "halt_close", closing: true }]), rh = evRows([{ ts: now - 60, type: "halt_close", closing: false }]), rp = evRows([{ ts: now - 60, type: "halt" }]);
         const rn = evRows([], { halted: true, at: new Date((now - 600) * 1000).toISOString(), source: "web", reason: "close all positions" });
@@ -2870,9 +2798,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         const fu = evRows([], { halted: true, freeze: true, at: iso(now - 600), source: "unbound", reason: "venue unbound" });
         // 現在的 HALT、沒有畫面紀錄:freeze:true 卻沒 holds_all(人按的 web 暫停)不能講「平倉與停損停利照常執行」;沒凍結的舊 lib 照講
         const fw = evRows([], { halted: true, freeze: true, at: iso(now - 600), source: "web", reason: "user request" });
-        const fo = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" });
-        ok("現在的 HALT:凍結的一般暫停不帶 evHaltNote(只留標題);沒凍結照帶", fw.length === 1 && /tr\.ov\.evHalt/.test(fw[0]) && !/evHaltNote|evRestartStoppedNote|—/.test(fw[0])
-          && fo.length === 1 && /evHaltNote/.test(fo[0]), J([fw, fo]));
+        // 頁首簡化稽核 B6:「照常執行」還要下單程式真的在跑(trExitsRun,同頁首);舊 lib 對帳器停掉時不講
+        const fo = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" }, { reconciler: { alive: true } });
+        const fd = evRows([], { halted: true, at: iso(now - 600), source: "web", reason: "user request" }, { reconciler: { alive: false } });
+        ok("現在的 HALT:凍結的一般暫停不帶 evHaltNote(只留標題);沒凍結、下單程式在跑照帶;沒凍結但下單程式沒在跑也不帶", fw.length === 1 && /tr\.ov\.evHalt/.test(fw[0]) && !/evHaltNote|evRestartStoppedNote|—/.test(fw[0])
+          && fo.length === 1 && /evHaltNote/.test(fo[0]) && fd.length === 1 && !/evHaltNote/.test(fd[0]), J([fw, fo, fd]));
         ok("凍結／holds_all 下的暫停並關閉部位:寫 evHaltClose、不帶 evRestartStoppedNote;凍結的一般暫停、解除連接的自動暫停(0.1.62)也不帶,只留標題",
           fc.length === 1 && /evHaltClose/.test(fc[0]) && !/evRestartStoppedNote/.test(fc[0]) && fa.length === 1 && /evHaltClose/.test(fa[0]) && !/evRestartStoppedNote/.test(fa[0])
           && fp.length === 1 && /tr\.ov\.evHalt/.test(fp[0]) && !/evRestartStoppedNote|evHaltNote|—/.test(fp[0])
@@ -3497,11 +3427,11 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
     const got = Object.fromEntries(Object.entries(T).map(([k, v]) => [k, [v[0], v[1]]]));
     const E = {
       run: [Z("tr.s.on"), ""], runLots: [Z("tr.s.on"), Z("tr.presAwake", { n: 2 })], runZ: [Z("tr.s.on"), Z("tr.runningZ").split(" · ")[1]],
-      halt: [Z("tr.halted"), Z("tr.haltReason")], unc: [Z("tr.cloud.mayTrade"), Z("tr.cloud.restartUnconfirmed")],
+      halt: [Z("tr.halted"), Z("tr.head.pausedKeep")], unc: [Z("tr.cloud.mayTrade"), Z("tr.cloud.restartUnconfirmed")],
       offLast: [Z("tr.s.off"), Z("tr.lastRun", { t: "11/24 09:12" })], offNever: [Z("tr.s.off"), ""],
       died: [Z("tr.s.died"), Z("tr.died", { t: "11/24 09:12" })], pend: [Z("tr.stopping"), ""],
-      failHalt: [Z("cx.failShort") + " · " + Z("tr.halted"), Z("cx.failShort") + " · " + Z("tr.haltReason")],
-      cloudHalt: [Z("tr.halted"), Z("tr.haltReason")], cloudStop: [Z("side.stopped"), ""], noAcct: ["", Z("tr.noAccount")], boot: [Z("tr.presBooting"), ""] };
+      failHalt: [Z("cx.failShort") + " · " + Z("tr.halted"), Z("cx.failShort") + " · " + Z("tr.head.pausedKeep")],
+      cloudHalt: [Z("tr.halted"), Z("tr.head.pausedKeep")], /* 頁首簡化(設計複看必改 3):一行的那幾態整句照寫,句首的「已暫停」不拆掉 */ cloudStop: [Z("side.stopped"), ""], noAcct: ["", Z("tr.noAccount")], boot: [Z("tr.presBooting"), ""] };
     ok("§2.3 逐態:頂列詞與標題下看得到的那一段(執行中／在倉／Z／已暫停／可能仍在下單／尚未啟動兩種／異常停止整句／過場／串接失敗＋已暫停／雲端已暫停／已停機／沒連帳戶)",
       Object.keys(E).every((k) => J(got[k]) === J(E[k])), J(Object.keys(E).filter((k) => J(got[k]) !== J(E[k])).map((k) => [k, got[k], E[k]])));
     const auto0 = () => row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 } }));
@@ -3567,14 +3497,15 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       ask: row("local", rep({ halt: { halted: true, source: "web", at: 1 }, account_guard: { venue: "binance", book_hold: { venue: "binance", ask: true, halted: true } } })),
       rk: row("local", rep({ halt: { halted: true, source: "reconciler", at: 1 }, reconciler: { alive: false, heartbeat_at: 9 }, daemon: { reconciler: { running: false, wanted: false } } }), { running: false }) };
     ok("§3 安靜回復:標題下「尚未啟動下單」、頂列「尚未啟動」(不是「已暫停」)", S3.quiet[3].lead === Z("tr.notStarted") && S3.quiet[0] === Z("tr.s.off"), J(S3.quiet.slice(0, 3)));
-    ok("§3 換金鑰要確認帳戶(人按的暫停也一樣):頂列與標題下都是「已自動暫停」", S3.ask[3].lead === Z("env.st.autoPaused") && S3.ask[0] === Z("env.st.autoPaused"), J(S3.ask.slice(0, 3)));
+    // 頁首簡化 §7:確認帳戶那一態寫成一行「已暫停，停損也不執行 · 認不出…」,後果黏在狀態詞上不拆(lead null、整句在標題下)
+    ok("§3 換金鑰要確認帳戶(人按的暫停也一樣):頂列「已自動暫停」、標題下是 tr.head.acct 整句", S3.ask[3].lead === null && S3.ask[0] === Z("env.st.autoPaused") && S3.ask[1] === Z("tr.head.acct"), J(S3.ask.slice(0, 3)));
     ok("§3 Blave 重開過(來源是對帳器、envHeadWord 會說自動暫停):頂列跟標題下同是「已暫停」", S3.rk[3].lead === Z("tr.halted") && S3.rk[0] === Z("tr.halted"), J(S3.rk.slice(0, 3)));
     const all = Object.values(T).concat(Object.values(S3));
     ok("頂列詞與標題下開頭那段在每一態都是同一件事(lead → top 只有固定幾種對法)", all.every(pair), J(all.filter((x) => !pair(x)).map((x) => x.slice(0, 3))));
     const headP = fnC("trPaintHead");
     ok("trPaintHead:看得到的那一段 = fail + tail + 最後更新(頂列講了那個詞才去);去完沒字才 hidden(本來就空的照舊);title 與讀屏用整句;頂列與切換器那格同一支 trTbText",
       /const vis = tbState && hp\.top && !\(trTbUnsure\(\) && state !== "unconfirmed"\) \? \[hp\.fail, hp\.tail, stale\]\.filter\(Boolean\)\.join\(" · "\) : full;/.test(headP) && /tbState = trTbText\(state, hp\);/.test(headP)
-      && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && !!full;/.test(headP)
+      && /const tb = on \? trTbText\(envHeadState\(TR\.st, Date\.now\(\)\)\) : "";/.test(fnC("envPaintCell")) && /desc\.hidden = !vis && !!full && !alc;/.test(headP)
       && /desc\.appendChild\(tx\); desc\.title = full;/.test(headP) && /srSay\(text\)/.test(headP) && /else tx\.textContent = vis;/.test(headP)
       && headP.indexOf("const vis =") < headP.indexOf("desc.textContent = \"\"") && !/trShortState|trStateText/.test(headP)); }
   console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

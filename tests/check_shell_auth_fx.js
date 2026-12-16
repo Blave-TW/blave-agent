@@ -95,8 +95,10 @@ ok("每一處同一句:conn.expired(帳號頁、公開連結、分享)= 「登�
       && S.includes('"tr.haltRebind": "換帳戶時自動暫停：不開新倉，平倉與停損停利照常執行。"') && S.includes('"tr.haltRebindOff": "換帳戶時自動暫停，下單程式也沒在跑：什麼單都不下。"'),
       J([why(rb()), why(rb({ halt: { freeze: true, holds_all: true } })), why(rb({ rest: { reconciler: { alive: false } } }))])); }
   // 稽核 r4 P2:沒有路由、帳本上又有部位 → 不是可按的「啟動下單」(按了會被 NEEDS_ROUTING 拒)
-  const zv = vm.runInContext("trZView('halted', " + J(base({ venues: V, config: { amounts: { a: 1 }, exchanges: { a: "" } }, last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) + ")", ctx);
-  ok("沒有路由、帳本上有部位:啟動下單停用、原因講要先存(不是 tr.startOnBook)", zv.off === true && zv.reason === "tr.startOffNoAmt", J(zv)); }
+  const zv = vm.runInContext("trZView('halted', " + J(base({ venues: V, can_wait_start: true, reconciler: { alive: false, heartbeat_at: 9 }, config: { amounts: { a: 1 }, exchanges: { a: "" } }, last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) + ")", ctx);
+  // spec trade-header-simplify §3.1:金額還在 → 啟動下單能按(啟動框先存再啟動,碰不到 NEEDS_ROUTING);金額都是 0 才停用、講要先設定
+  const zv0 = vm.runInContext("trZView('halted', " + J(base({ venues: V, config: { amounts: { a: 0 }, exchanges: { a: "" } }, last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) + ")", ctx);
+  ok("沒有路由、帳本上有部位:金額還在 → 啟動下單可按、不出原因行(不是 tr.startOnBook);金額 0 → 停用、tr.startOffNoAmt", zv.off === false && zv.reason === null && zv0.off === true && zv0.reason === "tr.startOffNoAmt", J([zv, zv0])); }
 // 稽核 r4 P2:匯率快取期限——7 天以上確認框講日期;超過 30 天不用、套用停用並講原因
 { const mk = (ageDays) => { const ls = { getItem: () => JSON.stringify({ fx: { USD: 1, TWD: 32 }, base: "USD", at: Date.now() - ageDays * 86400000 }), setItem() {} };
     const ctx = vm.createContext({ JSON, Date, localStorage: ls, TR_BAGS: { cloud: { st: { cloud: { code: "REVOKED" } } } } }); vm.runInContext(cutF(trade, "trFxView"), ctx); return vm.runInContext("trFxView()", ctx); };

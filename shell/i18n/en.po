@@ -2178,8 +2178,6 @@ msgstr "Order History"
 msgid "tr.tab.set"
 msgstr "Settings"
 
-msgid "tr.onboard"
-msgstr "Connect a trading account, then press Release Pause above and set amounts."
 
 msgid "tr.onboard.cloud"
 msgstr "Order sizes are derived from your exchange equity, and this cloud machine has no exchange connected yet."
@@ -3283,7 +3281,7 @@ msgid "env.st.none"
 msgstr "Not started"
 
 msgid "env.st.autoPaused"
-msgstr "Auto-paused"
+msgstr "Paused"
 
 # agent 自己按的急停(HALT source agent):同事件列 tr.ov.evHalt 的字(Wei 12-16)
 msgid "env.st.agentPaused"
@@ -4864,29 +4862,10 @@ msgstr "Waiting for the machine to confirm, usually a minute or two. This page s
 msgid "tr.startOffNoAmt"
 msgstr "No strategy has an amount yet. Set one under Portfolio."
 
-msgid "tr.startOffNoAmtRelease"
-msgstr "No strategy has an amount, so there’s nothing to start. To let your own strategy code place orders again, press Release Pause."
 
-msgid "tr.releaseClose"
-msgstr "Close Positions and Release"
-
-msgid "tr.startOffNoAmtReleaseClose"
-msgstr "No strategy has an amount, so there's nothing to start. To let your own strategy code place orders again, press Close Positions and Release."
 
 msgid "tr.startOnBook"
 msgstr "The ledger still holds {n} in positions. Once started, the order program closes them first, following the current amounts (0)."
-
-msgid "tr.release"
-msgstr "Release Pause"
-
-msgid "tr.releasing"
-msgstr "Releasing…"
-
-msgid "tr.releaseHint"
-msgstr "The release command is on its way; this updates once the machine reports back."
-
-msgid "tr.relTitle"
-msgstr "Release the pause?"
 
 msgid "tr.acct.reason"
 msgstr "After the key change, Blave can’t tell if this is the same {v} account. Until you answer, nothing trades — not even exits or stops."
@@ -4927,21 +4906,6 @@ msgstr "Confirmed as the same {v} account: Blave keeps managing its positions. P
 msgid "tr.acct.doneDiff"
 msgstr "{v} starts from zero; earlier positions are yours, and Blave won’t touch them. Press Start Trading and strategies open positions again."
 
-msgid "tr.relBody"
-msgstr "Orders blocked during the pause, including your own strategy code’s, go through again. No strategy has an amount, so none will trade."
-
-msgid "tr.relAuto"
-msgstr "This pause was triggered automatically (for example a rejected key, repeated account-read failures or an account change). Release only once that’s fixed."
-
-msgid "tr.relX1Title"
-msgstr "Releasing the pause closes these {n} positions"
-
-msgid "tr.relX1Lead"
-msgstr "No strategy has an amount, so futures positions are market-closed, including manual ones:"
-
-msgid "tr.relX2Lead"
-msgstr "No strategy has an amount, so these positions are market-closed; manual ones stay:"
-
 msgid "tr.relReadAt"
 msgstr "Positions as read at {time}"
 
@@ -4954,30 +4918,6 @@ msgstr "Long"
 msgid "tr.rel.short"
 msgstr "Short"
 
-msgid "tr.relSelfCode"
-msgstr "Orders from your own strategy code are allowed again."
-
-msgid "tr.relX1TitleN"
-msgstr "Releasing the pause may close positions"
-
-msgid "tr.relX2TitleN"
-msgstr "Releasing the pause may close auto-trading positions"
-
-msgid "tr.relX2BodyN"
-msgstr "The auto-trading ledger couldn’t be read. No strategy has an amount, so its positions are market-closed; manual ones stay."
-
-msgid "tr.relX1BodyN"
-msgstr "Positions couldn’t be read. No strategy has an amount, so any futures positions are market-closed, including manual ones."
-
-msgid "tr.relX2Title"
-msgstr "Releasing the pause will close auto-trading positions"
-
-msgid "tr.relNotNow"
-msgstr "Not now"
-
-msgid "tr.relCloseGo"
-msgstr "Close Positions and Release"
-
 msgid "tr.diedZ"
 msgstr "Trading stopped, and not because you paused it · last ran {t}."
 
@@ -4987,8 +4927,6 @@ msgstr "The machine restarted, so no orders are going out — nothing is managin
 msgid "tr.restartStoppedLocalZ"
 msgstr "Blave was restarted and the order program isn’t running."
 
-msgid "tr.restartStoppedLocalZH"
-msgstr "Blave was restarted, the order program isn’t running, and new positions are blocked, including orders from your own strategy code."
 
 msgid "tr.haltReasonAllZ"
 msgstr "No orders are going out — exits and stops won’t run either. If you’re not sure what caused it, ask the agent in chat."
@@ -4998,9 +4936,6 @@ msgstr "The machine restarted, so no orders are going out. Orders from your own 
 
 msgid "tr.hostRetryZ"
 msgstr "The order engine on this computer stopped and is restarting; no orders go out meanwhile. Once it is back, check the status here."
-
-msgid "minv.release"
-msgstr "This version of Blave needs an update before it can send Release Pause. Update at the bottom of Settings › General."
 
 msgid "tr.cloud.cxSavedStalePaper"
 msgstr "The paper account was sent, but the cloud machine hasn’t reported back. Try again, or ask the agent in chat to check the machine."
@@ -9827,6 +9762,77 @@ msgstr "“{name}”{more}: this exchange can’t trade its market. Taiwan index
 msgid "tr.startOffNoRoute"
 msgstr "Save your order settings once in Portfolio first, so your strategies trade on the linked account."
 
+msgid "tr.head.pausedAll"
+msgstr "Paused, stops won't run either"
+
+
+
+
+msgid "tr.goCfgSet"
+msgstr "Set Up in Portfolio"
+
+msgid "tr.head.pausedKeep"
+msgstr "Paused · No new positions; exits and stops still run"
+
+msgid "tr.head.acct"
+msgstr "Paused, stops won't run either · Can’t tell if this is the same account"
+
+
+msgid "tr.head.stopTip"
+msgstr "Stop orders on the exchange stay active."
+
+msgid "tr.head.recTip"
+msgstr "Last reconciled {t}"
+
+
+
+
+
+msgid "tr.opt.catchAfterSave"
+msgstr "Orders are listed once the amounts are saved."
+
+msgid "tr.opt.catchBookReset"
+msgstr "The book was cleared on disconnect, so there are no catch-up orders to list."
+
+
+
+msgid "tr.reroute.half"
+msgstr "Amounts saved, but the start didn’t go through: {why}"
+
+msgid "tr.head.needAmt"
+msgstr "Set amounts first"
+
+msgid "tr.reuse.plan"
+msgstr "Using your amounts from before you disconnected: {total} in total, on {venue}."
+
+
+msgid "tr.reuse.toPo"
+msgstr "Edit in Portfolio"
+
+msgid "tr.reuse.waitOnly"
+msgstr "No orders now. Trading starts on the next signal."
+
+msgid "tr.opt.catchNow"
+msgstr "Now: {orders}"
+
+msgid "tr.opt.waitNow"
+msgstr "No orders until the signal flips"
+
+msgid "tr.opt.catchNoneNow"
+msgstr "Nothing to catch up on now"
+
+msgid "tr.head.noVenue"
+msgstr "Paused · No exchange connected"
+
+msgid "tr.reuse.noTotal"
+msgstr "A strategy's currency isn't set, so there's no total."
+
+msgid "tr.reroute.halfNotSent"
+msgstr "Amounts saved, but trading didn’t start: the command didn’t go through."
+
+msgid "tr.startUnsure"
+msgstr "Not sure yet whether trading started."
+
 msgid "tr.routeSave"
 msgstr "Save to route your strategies to the linked account."
 
@@ -12613,9 +12619,6 @@ msgstr "SinoPac strategies place no orders and no closes meanwhile. To manage po
 
 msgid "up.btn"
 msgstr "Update"
-
-msgid "tr.opt.catchNone"
-msgstr "Nothing to catch up right now."
 
 msgid "tr.opt.catchChanged"
 msgstr "The orders changed. Check them and press again."

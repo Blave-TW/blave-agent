@@ -2199,8 +2199,6 @@ msgstr "交易歷史"
 msgid "tr.tab.set"
 msgstr "設定"
 
-msgid "tr.onboard"
-msgstr "先連接下單帳戶，再按上方「解除暫停」、設金額。"
 
 msgid "tr.onboard.cloud"
 msgstr "下單金額是從交易所的淨值算出來的，這台雲端主機還沒接交易所。"
@@ -3307,8 +3305,9 @@ msgstr "未登入"
 msgid "env.st.none"
 msgstr "未啟動"
 
+# 頂列／切換器／系統匣的狀態詞:不是人按的暫停也寫「已暫停」(設計複看 12-14:一個概念一個詞),是誰暫停的交給紅記號與事件列
 msgid "env.st.autoPaused"
-msgstr "已自動暫停"
+msgstr "已暫停"
 
 # agent 自己按的急停(HALT source agent):同事件列 tr.ov.evHalt 的字(Wei 12-16)
 msgid "env.st.agentPaused"
@@ -4891,29 +4890,10 @@ msgstr "正在等主機確認，通常一兩分鐘。好了這一頁會自己換
 msgid "tr.startOffNoAmt"
 msgstr "還沒有策略設定金額，先到策略組合設定。"
 
-msgid "tr.startOffNoAmtRelease"
-msgstr "還沒有策略設定金額，沒有東西可以啟動。只想讓你自己的策略程式恢復下單，按「解除暫停」。"
 
-msgid "tr.releaseClose"
-msgstr "平倉並解除暫停"
-
-msgid "tr.startOffNoAmtReleaseClose"
-msgstr "還沒有策略設定金額，沒有東西可以啟動。只想讓你自己的策略程式恢復下單，按「平倉並解除暫停」。"
 
 msgid "tr.startOnBook"
 msgstr "帳本上還有 {n}的部位。啟動後下單程式會先照目前金額（0）平掉。"
-
-msgid "tr.release"
-msgstr "解除暫停"
-
-msgid "tr.releasing"
-msgstr "解除中…"
-
-msgid "tr.releaseHint"
-msgstr "解除暫停的指令送出了，主機回報後這裡會更新。"
-
-msgid "tr.relTitle"
-msgstr "解除暫停？"
 
 msgid "tr.acct.reason"
 msgstr "換了金鑰後，Blave 認不出這是不是原來的 {v} 帳戶。回答前什麼單都不下，平倉與停損也不執行。"
@@ -4954,21 +4934,6 @@ msgstr "已確認是同一個 {v} 帳戶：Blave 的部位照舊管理。按「�
 msgid "tr.acct.doneDiff"
 msgstr "{v} 已從零開始，之前的部位交給你處理、Blave 不再動。按「啟動下單」後策略會重新開部位。"
 
-msgid "tr.relBody"
-msgstr "暫停時擋下的單會恢復放行，含你自己的策略程式下的單。沒有策略設金額，不會照策略下單。"
-
-msgid "tr.relAuto"
-msgstr "這次暫停是系統自動觸發的（例如金鑰被拒、讀帳連續失敗、帳戶變更）。確定問題處理好了再解除。"
-
-msgid "tr.relX1Title"
-msgstr "解除暫停會平掉這 {n} 個部位"
-
-msgid "tr.relX1Lead"
-msgstr "沒有策略設金額，所以合約部位會市價平掉，含你手動開的單："
-
-msgid "tr.relX2Lead"
-msgstr "沒有策略設金額，所以這些部位會市價平掉，手動開的單不動："
-
 msgid "tr.relReadAt"
 msgstr "{time} 讀到的部位"
 
@@ -4981,30 +4946,6 @@ msgstr "多"
 msgid "tr.rel.short"
 msgstr "空"
 
-msgid "tr.relSelfCode"
-msgstr "你自己的策略程式下的單也會恢復放行。"
-
-msgid "tr.relX1TitleN"
-msgstr "解除暫停可能會平掉部位"
-
-msgid "tr.relX2TitleN"
-msgstr "解除暫停可能會平掉自動下單的部位"
-
-msgid "tr.relX2BodyN"
-msgstr "讀不到自動下單的帳本。沒有策略設金額，帳本上若有部位會市價平掉，手動開的單不動。"
-
-msgid "tr.relX1BodyN"
-msgstr "讀不到帳戶部位。沒有策略設金額，帳上若有合約部位會市價平掉，含你手動開的單。"
-
-msgid "tr.relX2Title"
-msgstr "解除暫停會平掉自動下單的部位"
-
-msgid "tr.relNotNow"
-msgstr "先不要"
-
-msgid "tr.relCloseGo"
-msgstr "平倉並解除暫停"
-
 msgid "tr.diedZ"
 msgstr "下單停了，不是你按的，停在 {t}。"
 
@@ -5014,8 +4955,6 @@ msgstr "主機重開過，什麼單都不下。部位現在沒有人在管，連
 msgid "tr.restartStoppedLocalZ"
 msgstr "Blave 重開過，下單程式沒在跑。"
 
-msgid "tr.restartStoppedLocalZH"
-msgstr "Blave 重開過，下單程式沒在跑，新倉也被擋著，包含你自己的策略程式下的單。"
 
 msgid "tr.haltReasonAllZ"
 msgstr "什麼單都不下，平倉與停損也不會執行。不確定原因，可以在聊天請 agent 查。"
@@ -5025,9 +4964,6 @@ msgstr "主機重開過，什麼單都不下，連你自己的策略程式下的
 
 msgid "tr.hostRetryZ"
 msgstr "這台電腦的下單機停了，正在重新啟動，這段時間不會下單。起來之後看這裡的狀態。"
-
-msgid "minv.release"
-msgstr "這個版本的 Blave 需要更新，才能送出「解除暫停」。到 設定 › 一般 最下面更新。"
 
 msgid "tr.cloud.cxSavedStalePaper"
 msgstr "模擬帳戶已送出，雲端主機一直沒有回報。可以再試一次，或在聊天請 agent 看看主機。"
@@ -9862,6 +9798,97 @@ msgstr "「{name}」{more}的市場這家交易所下不了：台指期只能用
 msgid "tr.startOffNoRoute"
 msgstr "先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。"
 
+# 頁首狀態句(spec trade-header-simplify §7):已暫停、停損也不跑(凍結、下單程式沒在跑、重新連接後);鈕是〔啟動下單〕
+msgid "tr.head.pausedAll"
+msgstr "已暫停，停損也不執行"
+
+
+
+
+# 頁首主鈕:金額全是 0、或要重新設定金額時,跳到策略組合、焦點在第一個金額格(Wei 12-14 裁示 7)
+msgid "tr.goCfgSet"
+msgstr "到策略組合設定"
+
+# 暫停但平倉停損照走(舊 lib 的自動暫停、不凍結的手動暫停)
+msgid "tr.head.pausedKeep"
+msgstr "已暫停 · 不開新倉，平倉停損照常"
+
+# 換金鑰後要回答是不是同一個帳戶;鈕是〔確認帳戶〕
+msgid "tr.head.acct"
+msgstr "已暫停，停損也不執行 · 認不出是不是原來的帳戶"
+
+
+# 掛在「停損也不執行」那句上的 tooltip;模擬帳戶不出
+msgid "tr.head.stopTip"
+msgstr "交易所上的停損單照常有效。"
+
+# 執行中,頂列狀態詞的 tooltip:上次對帳時間(不寫在狀態列,spec §6)
+msgid "tr.head.recTip"
+msgstr "上次對帳 {t}"
+
+
+
+
+
+# 補齊選項停用的原因:金額還沒存(改過金額、清過帳本、在本頁設定金額)
+msgid "tr.opt.catchAfterSave"
+msgstr "存好金額後列出要下的單。"
+
+# 補齊停用的原因:解除連接時清過帳本(對帳快照還是解除前那份),設計複看定稿;取代「存好金額後列出要下的單」
+msgid "tr.opt.catchBookReset"
+msgstr "解除連接時清過帳本，算不出要補的單。"
+
+
+
+# 框底:金額存好了、啟動沒成功;再按只送啟動
+msgid "tr.reroute.half"
+msgstr "金額已存，啟動沒有成功：{why}"
+
+# 頁首狀態句的原因段:選了策略金額全是 0、或換交易所／模擬被擠掉／其他缺路由要重新設定金額,三種原因併一句;主鈕〔到策略組合設定〕(Wei 12-15 簡化稽核 #1)
+msgid "tr.head.needAmt"
+msgstr "要先設定金額"
+
+# 啟動框(解除連接後又連回來、金額還在):沿用句＋計畫句併一句(簡化稽核 #6);{total} 合計含幣別、{venue} 交易所名
+msgid "tr.reuse.plan"
+msgstr "沿用解除連接前的金額，合計 {total}，下到{venue}。"
+
+
+# 沿用句句尾的文字鈕:關框、跳策略組合、焦點在第一個金額格(Wei 12-15 裁示 10:金額一律在策略組合改)
+msgid "tr.reuse.toPo"
+msgstr "到策略組合改"
+
+# 這一態只有一條路(帳本清過不准補齊、路由空著列不出單):選項不出,主鈕「啟動，等新訊號」
+msgid "tr.reuse.waitOnly"
+msgstr "現在不會下單，等新訊號才進場。"
+
+# 啟動框補齊選項底下一句「現在會怎樣」:{orders} = 要下的單(最多三筆,其餘「和另外 N 檔」)(簡化稽核 #3)
+msgid "tr.opt.catchNow"
+msgstr "現在{orders}"
+
+# 等新訊號選項底下那一句(機制說明收進〔細節〕)
+msgid "tr.opt.waitNow"
+msgstr "訊號換方向前不下單"
+
+# 沒有要補的單(有策略持倉,或每支都空手;Wei 12-16 裁示):補齊選項底下那一句(設計簡化複看 §2)
+msgid "tr.opt.catchNoneNow"
+msgstr "現在沒有要補的單"
+
+# 沒有交易所、主機重開後停住(B0):頁首狀態句,出口是〔連接交易所〕(設計簡化複看 §1;不再出〔解除暫停〕)
+msgid "tr.head.noVenue"
+msgstr "已暫停 · 還沒連接交易所"
+
+# 沿用金額那一態有策略幣別未定、合計算不出來:不准啟動的原因(設計師字句複看 12-15 擋合併 2;「幣別未定」同策略組合那一組 tr.grpUnknown)
+msgid "tr.reuse.noTotal"
+msgstr "有策略幣別未定，算不出合計。"
+
+# 框底:金額存好了、啟動那步沒送到(不是被拒);再按只送啟動
+msgid "tr.reroute.halfNotSent"
+msgstr "金額已存，啟動沒有成功：指令沒有送到。"
+
+# 頁首原因那一段:啟動的回條等不到或結果不明、主機還沒在跑(Wei 12-14 裁示 B4);頁首照「啟動中…」繼續等
+msgid "tr.startUnsure"
+msgstr "還不確定有沒有啟動。"
+
 msgid "tr.routeSave"
 msgstr "按儲存，策略就下到目前連接的帳戶。"
 
@@ -12665,9 +12692,6 @@ msgstr "這段時間永豐策略不下單，也不平倉。要處理部位就直
 
 msgid "up.btn"
 msgstr "更新"
-
-msgid "tr.opt.catchNone"
-msgstr "現在沒有要補的單。"
 
 msgid "tr.opt.catchChanged"
 msgstr "要下的單變了，看過再按一次。"

@@ -464,10 +464,12 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   // 第 5 列:Blave 重開過(app)但沒有金額、帳本沒有部位、不是 ZH → 不講重開
   { const R = (extra) => Object.assign({ venues: { binance: V }, config: { amounts: {} }, states: {}, daemon: { reconciler: { running: false, wanted: false } }, reconciler: { heartbeat_at: 9 }, halt: { halted: false } }, extra || {});
     ctx.TR = { list: [], env: "local" }; const q = (r) => vm.runInContext("trAppRestartQuiet(" + J(r) + ")", ctx);
-    ok("trAppRestartQuiet:沒金額、帳本空、沒暫停 → true;有金額 / 帳本有部位 / 暫停中又有自己下單的策略 → false;暫停但 selfOrdering:false → true",
+    // Wei 12-15 裁示 8:頁首不再出〔解除暫停〕、不看 selfOrdering——暫停中也照這條判
+    ok("trAppRestartQuiet:沒金額、帳本空 → true(暫停中也一樣);有金額 / 帳本有部位 / 下單程式在跑 → false",
       q(R()) === true && q(R({ config: { amounts: { a: 1 } } })) === false && q(R({ last_reconcile: { ledger: { BTCUSDT: { side: "long", size: 5 } } } })) === false
-      && q(R({ halt: { halted: true } })) === false && q(R({ halt: { halted: true }, selfOrdering: false })) === true && q(R({ daemon: { reconciler: { running: true } } })) === false);
-    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開)", /if \(!ask && !done && trAppRestartQuiet\(r\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
+      && q(R({ halt: { halted: true } })) === true && q(R({ daemon: { reconciler: { running: true } } })) === false);
+    // 頁首簡化 §7:解除連接後又連回來(金額全是 0)不落這條,講「已暫停，停損也不執行 · 還沒有策略設定金額」
+    ok("狀態行:halted 而且 trAppRestartQuiet → tr.notStarted(不講重開);解除連接後又連回來那一態除外", /if \(!ask && !done && trAppRestartQuiet\(r\) && !\(trHeadSimple\(r, TR\.acctDone\) && \/\^\(\?:exchange unbound\|venue rebind\)\/\.test\(String\(\(r\.halt && r\.halt\.reason\) \|\| ""\)\)\)\) p = P\(t\("tr\.s\.off"\), t\("tr\.notStarted"\)\);/.test(src)); }
   // 第 8 列:補齊會送出的單(取自部位表的差額)
   { ctx.TR = bag({ binance: V }); ctx.TR.st.report.account.read_at = Math.floor(Date.now() / 1000);
     const w = vm.runInContext("TR = this.TR; ((trCatchPlan(TR.st.report) || {}).text || null)", ctx);
@@ -573,18 +575,20 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ok("等新訊號提醒掛在 wait 選項的 warn,只在 > 0 時", /warn: stranded \? t\("tr\.opt\.waitStranded", \{ n: stranded \}\) : null/.test(src) && /const stranded = trWaitStranded\(r\);/.test(src));
     // 0.1.58(spec 0158-catchup-intro §1.2):會下的單從說明句後面搬到選項的 list(另起一行),資料夠新才出;行為在 check_shell_start_box.js 跑
     // 稽核 0158 M2:資料舊也照列(同網頁),手動選補齊送出的就是畫面上那幾筆;新鮮度只管預選
-    ok("補齊的單掛在 catch 選項的 list(另起一行、讀過帳就列);舊 lib 單一鈕那條接在 lines 最後", /list: will \|\| null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
+    // Wei 12-15 簡化稽核 #3:要下的單寫進補齊選項底下那一句(「現在買進 …」),不另起一行;舊 lib 單一鈕那條照舊接在 lines 最後
+    ok("補齊的單寫在 catch 選項底下那一句(tr.opt.catchNow,plan0.bare);舊 lib 單一鈕那條接在 lines 最後", /desc: plan0 && plan0\.n > 0 \? t\("tr\.opt\.catchNow", \{ orders: plan0\.bare \}\) : t\("tr\.opt\.catchNoneNow"\),\n\s*list: null,/.test(src) && /\.concat\(\[t\("tr\.startWarn1"\)\]\)\.concat\(will \? \[will\] : \[\]\)/.test(src)); }
   // runtime 10-14:解除綁定保留成員與金額、只清路由。解除 → 重新綁定 → 頁面是 Z(路由空的)→ 存一次 → 可以啟動
-  { const rep = (venues, ex) => ({ venues, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
+  { const rep = (venues, ex) => ({ venues, can_wait_start: true, halt: { halted: true, reason: "exchange unbound (paper)", source: "web" }, config: { amounts: { btc: 500, tw: 0 }, exchanges: ex }, states: { btc: { symbol: "BTCUSDT", position: 1 } }, account: { read_at: Math.floor(Date.now() / 1000), venues: {} } });
     const P = { paper: V };
-    const run = (r) => { ctx.TR = bag({}); ctx.TR.st.report = r; ctx.TR.edits = {}; return vm.runInContext("TR = this.TR; ({ z: trNoAmounts(TR.st.report), un: trUnrouted(TR.st.report), rd: trRouteDirty(TR.st.report), f: trTradableFunded(TR.st.report) })", ctx); };
+    const run = (r) => { ctx.TR = bag({}); ctx.TR.st.report = r; ctx.TR.edits = {}; return vm.runInContext("TR = this.TR; ({ z: trNoAmounts(TR.st.report), un: trUnrouted(TR.st.report), rd: trRouteDirty(TR.st.report), f: trTradableFunded(TR.st.report), rr: trReroute(TR.st.report), zero: trReroute(Object.assign({}, TR.st.report, { config: Object.assign({}, TR.st.report.config, { amounts: { btc: 0, tw: 0 } }) })) })", ctx); };
     const unbound = run(rep({}, { btc: "", tw: "" })), rebound = run(rep(P, { btc: "", tw: "" }));
     vm.runInContext('envHeadState = () => "dead";', ctx);
     const bar = flat(vm.runInContext("trAmountTable(trNames(), trBase(), TR.st.report.states)", ctx));
     const saved = run(rep(P, { btc: "paper", tw: "paper" }));
     vm.runInContext('envHeadState = () => "running";', ctx);
-    ok("解除 → 重新綁定:路由是空的 → Z(啟動停用、原因行 tr.startOffNoRoute);配置頁的存檔鈕出現(沒改金額也能存,講 tr.routeSave);存一次(runtime 繼承現在這家)→ 不是 Z、可以啟動",
-      J(rebound.un) === J(["btc", "tw"]) && rebound.z === true && rebound.rd === true && rebound.f === 0
+    // spec trade-header-simplify §3.1:金額還在 → 不是 Z、啟動下單能按(trReroute:啟動框先照原金額存一次再啟動);金額全是 0 才是 Z
+    ok("解除 → 重新綁定:路由是空的、金額還在 → trReroute(不是 Z,啟動框先存再啟動);金額全是 0 不算;配置頁的存檔鈕出現(沒改金額也能存,講 tr.routeSave);存一次(runtime 繼承現在這家)→ 不是 Z、可以啟動",
+      J(rebound.un) === J(["btc", "tw"]) && rebound.z === false && rebound.rr === true && rebound.zero === false && rebound.rd === true && rebound.f === 0 && saved.rr === false && unbound.rr === false
       && bar.some((n) => n.dataset && n.dataset.fk === "save") && bar.some((n) => n.text === "tr.routeSave")
       && saved.z === false && saved.un.length === 0 && saved.rd === false && saved.f === 1 && unbound.un.length === 0, J({ unbound, rebound, saved }));
     ok("舊 runtime(config 沒有 exchanges)不判;NEEDS_ROUTING 翻成句子;原因行的 Z 句在路由空的時候講「先到策略組合存一次下單設定，策略才會下到目前連接的帳戶。」(0.1.56 綁定改連接)——第一次連接被拒時也會出,不寫「重新綁定」",
@@ -936,8 +940,9 @@ ok("1264 寬開著聊天欄(Windows 捲軸佔 17px):中欄 ≤ 600 時表頭可�
     S.includes('"pres.venue": "統一期貨"') && S.includes('"pres.venue": "President Futures"') && /if \(id === "president"\) return t\("pres\.venue"\);/.test(src)
     && /t\("tr\.startOffNoVenueAmt", \{ venue: trVenueLabel\(trVenueId\(\), true\) \}\)/.test(src) && S.includes('"tr.startOnBook": "帳本上還有 {n}的部位。')); }
 { const S = fs.readFileSync(path.join(R, "strings.js"), "utf8"), gone = ["tr.unsaved", "tr.exchPositions", "tr.noPositions", "tr.net.foot", "tr.unmanaged", "tr.threshold", "tr.cloud.saveIdle", "tr.cloud.saveLag",
-    "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies"];
-  ok("退場的 key 兩語都刪了(設計稽核偏離 #8);還在用的 tr.onboard / tr.pick.noneChosen / tr.noStrategies 留著", gone.every((k) => S.indexOf('"' + k + '":') < 0) && ["tr.onboard", "tr.pick.noneChosen", "tr.noStrategies"].every((k) => S.indexOf('"' + k + '":') >= 0)); }
+    "tr.cloud.saveIdleUnconfirmed", "tr.cloud.saveLive.h", "tr.cloud.saveLive.b", "tr.amountFoot", "tr.pick.hint", "tr.orderFailedLast", "tr.orderFailedLastWhy", "tr.strategies", "tr.onboard"];
+  // tr.onboard(「再按上方解除暫停」)跟著 B0 的〔解除暫停〕一起退場(設計簡化複看 §1:B0 走沒連接交易所的霧)
+  ok("退場的 key 兩語都刪了(設計稽核偏離 #8、簡化複看 §1);還在用的 tr.pick.noneChosen / tr.noStrategies 留著", gone.every((k) => S.indexOf('"' + k + '":') < 0) && ["tr.pick.noneChosen", "tr.noStrategies"].every((k) => S.indexOf('"' + k + '":') >= 0)); }
 // Wei 10-14:「載入中」只留一個;第一次安裝引擎時講在等什麼(engine.js 的 ENG.snap = enginesetup 快照)
 { const ctx = vm.createContext({ t: (k) => k }); vm.runInContext(cutF(src, "trLoadingText"), ctx);
   const L = (env, snap) => { ctx.TR = { env }; ctx.ENG = { snap }; return vm.runInContext("trLoadingText()", ctx); };
@@ -1260,8 +1265,13 @@ ok("剛選進、還沒回報、清單沒寫市場:金額表與部位表都不先
 { const ctx = vm.createContext({ TR: { list: [] } }); const pure = src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此"));
   vm.runInContext(pure.replace(/^const /gm, "var "), ctx);
   const V2 = { paper: { credentials: true, pair: true, order: true, account: true } };
-  const z = (amounts, ex) => vm.runInContext("trNoAmounts(" + J({ venues: V2, config: { amounts, exchanges: ex }, states: {} }) + ")", ctx);
-  ok("有交易所綁著、任何成員沒路由(金額 0 也算)→ 落 Z;都路由好了 → 照金額判", z({ a: 100, b: 0 }, { a: "paper", b: "" }) === true && z({ a: 100, b: 0 }, { a: "paper", b: "paper" }) === false); }
+  const z = (amounts, ex, halt) => vm.runInContext("trNoAmounts(" + J({ venues: V2, can_wait_start: true, halt: halt || { halted: true, reason: "exchange unbound (paper)", source: "web" }, config: { amounts, exchanges: ex }, states: {} }) + ")", ctx);
+  // 有能沿用的金額(trReroute)時不落 Z:啟動框那一次存檔把沒路由的成員(金額 0 也算)一起路由好
+  ok("有交易所綁著、成員沒路由:有能沿用的金額 → 不是 Z(先存再啟動);金額都是 0 → 落 Z;都路由好了 → 照金額判",
+    z({ a: 100, b: 0 }, { a: "paper", b: "" }) === false && z({ a: 0, b: 0 }, { a: "paper", b: "" }) === true && z({ a: 100, b: 0 }, { a: "paper", b: "paper" }) === false
+    && z({ a: 0, b: 0 }, { a: "paper", b: "paper" }) === true
+    // Wei 12-14 裁示 7:不是解除連接造成的缺路由(換交易所、模擬被擠掉)不沿用金額 → 照舊 Z,頁首〔到策略組合設定〕
+    && z({ a: 100, b: 0 }, { a: "paper", b: "" }, { halted: true, reason: "venue rebind (paper evicted)", source: "web" }) === true); }
 // 網頁 8fb666c2:回測等更新績效、還沒送出時卡片寫「等更新績效…」,不畫進度條;最大回撤不支援時方法鈕真的停用、原因常駐
 ok("回測卡:btWaiting 時只寫 mg.btWaitPerf + 取消(不畫進度條、不寫回測進行中);主機給不出的口徑是灰的(aria-disabled)、點了原因寫進鈕下(spec §8-3)",
   /if \(G\.btWaiting\) \{[\s\S]{0,400}t\("mg\.btWaitPerf"\)[\s\S]{0,400}return frag;\n    \}/.test(psrc) && /if \(prop && !mgSzMethodOk\(b\.dataset\.m\)\) b\.setAttribute\("aria-disabled", "true"\)/.test(cutF(psrc, "mgSzRecalc"))

@@ -1384,7 +1384,7 @@ html.ws-sc .side-rail { flex: 1 1 auto; }
 .cf-row.total dd { font-size: 15px; font-weight: 600; }
 .del-body.lines p.cf-zeroed { margin: var(--space-8) 0 0; font-size: 13px; line-height: 1.6; color: var(--ink-2); }   /* 改成 0 的那幾支:使用者自己選的,不用紅 */
 .del-body.lines p.cf-zeroed.cf-paper-cash { color: var(--ink); }   /* 模擬帳戶台股超過可用:講這筆錢的部位,比一般註記深一階;不是錯誤,不用紅 */
-/* 解除暫停框的部位清單(ux-order-1-4-5 §3.3):小標「HH:mm 讀到的部位」、標的等寬 + 多空上色 */
+/* 解除綁定框的部位清單(原為解除暫停框,ux-order-1-4-5 §3.3):小標「HH:mm 讀到的部位」、標的等寬 + 多空上色 */
 .del-body.lines p.cf-sub { margin: var(--space-12) 0 var(--space-4); font-size: 12px; line-height: 1.6; color: var(--ink-3); }
 .cf-row dt.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
 .cf-row dt .side { margin-left: var(--space-8); font-family: var(--font-sans); font-size: 12px; }

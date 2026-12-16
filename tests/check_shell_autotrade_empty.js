@@ -232,7 +232,8 @@ ok("新增的句子不提哪個市場不能自動下單(Wei 10-16 更正:不擋�
 
 // 接線
 const head = cutF(src, "trPaintHead"), pos = cutF(src, "trPaintPos"), over = cutF(src, "trPaintOver"), go = cutF(src, "trZGo"), now = cutF(src, "trZNow");
-ok("頁首:狀態行走 trHeadParts(trZNow);原因行、導引鈕、停用鈕的說明都出自同一份 trZNow", /hp = trHeadParts\(state, trZNow\(state\)\), text = trStateJoin\(hp\)/.test(head) && /const zg = trZNow\(state, zv, pend\);/.test(head)
+ok("頁首:狀態行走 trHeadParts(trZNow);原因行、導引鈕、停用鈕的說明都出自同一份 trZNow(經 trHeadBtn,原因句的 {btn} 也用它)", /hp = trHeadParts\(state, trZNow\(state\)\), text = trStateJoin\(hp\)/.test(head) && /const zg = trHeadBtn\(state, gv, pend\)\.zg;/.test(head)
+  && /const zg = trZNow\(state, zv, pend\);/.test(cutF(src, "trHeadBtn"))
   && /trPaintGoCfg\(zg\.btn, zg\.fill, zg\.zc\);/.test(head) && /b\.setAttribute\("aria-describedby", zg\.desc\)/.test(head));
 ok("等待中的判準:報告沒到、清單沒載入、第一次讀帳沒回來、選擇策略框開不了(存檔中／讀不到設定／雲端讀不到新狀態)、等回報", /const wait = !trReport\(\) \|\| !TR\.listLoaded \|\| trFirstReadPending\(r\) \|\| trPickOff\(\) \|\| !!pend;/.test(now)
   && /return TR\.save === "saving" \|\| \(cloud && TR\.save === "sent"\) \|\| !TR\.listLoaded \|\| trStored\(\) === null \|\| trCfgUnread\(trReport\(\)\)/.test(cutF(src, "trPickOff")));
