@@ -2,7 +2,7 @@
 //   ① 允許清單:book_account_confirm 在 daemon.js UI_COMMANDS、雲端白名單(ENV_CLOUD_CMDS / main.js CLOUD_SHIPPED);
 //      參數剛好 { venue, same:boolean },多一個欄位、帶金鑰、same 不是布林都不收
 //   ② 真的開 index.html(隨包 Electron,window.blave 換成假的):報告帶 account_guard.book_hold(ask)+ halt.holds_all
-//      → 狀態行「已暫停 · 換了 OKX 的金鑰後…」、主鈕「確認帳戶」、沒有「解除暫停」;按下去開確認框:
+//      → 狀態行「已暫停，停損也不執行 · 認不出是不是原來的帳戶」(tr.head.acct,0.2.3 頁首簡化)、主鈕「確認帳戶」、沒有「解除暫停」;按下去開確認框:
 //      主鈕「同一個帳戶」、次鈕「不同帳戶」(不是紅的)、焦點在取消;選了只送 book_account_confirm {venue, same}
 //      → 「確認中…」→ 報告沒有 book_hold 了才收斂 → 主鈕回「啟動下單」、狀態行換成答完那一句
 //   ③ 還沒確認時送出的啟動:機器回 "held: …" → 不顯示執行中、過場收掉、講為什麼沒恢復、不補 restart_reconciler
@@ -66,8 +66,9 @@ app.whenReady().then(async () => {
   await run(`envSwitch("local"); trOpen()`); await poll();
   let h = await head();
   // spec-paused 0.1.61:狀態詞在頂列(自動下單頁也出),標題下只講原因;title 照整句
-  ok("② 頂列「已暫停」(env.st.autoPaused);標題下從「換了 OKX 的金鑰後…」開始;title 是整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.acct.reason", { v: "OKX" }))
-    && h.title.startsWith((await T("env.st.autoPaused")) + " · " + (await T("tr.acct.reason", { v: "OKX" }))) && !/unreadable/.test(h.title));
+  // 頁首簡化(spec trade-header-simplify §3,0.2.3):要確認帳戶那一態標題下是一行 tr.head.acct(trHeadSimple),長句 tr.acct.reason 留給讀屏與確認框
+  ok("② 頂列「已暫停」(env.st.autoPaused);標題下是 tr.head.acct 那一行(「已暫停，停損也不執行 · 認不出是不是原來的帳戶」);title 帶整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.head.acct"))
+    && h.title.includes(await T("tr.head.acct")) && !/unreadable/.test(h.title));
   ok("② 主鈕是「確認帳戶」、按得到;沒有「解除暫停」", h.go === (await T("tr.acct.btn")) && h.aria === "false" && !h.dis && !h.rel);
   await js(`$("tr-go").click()`); await wait(200);
   const box = await js(`({ open: !$("del-scrim").hidden, title: $("del-title").textContent, ok: $("del-ok").textContent, alt: $("del-alt").hidden ? null : $("del-alt").textContent,
@@ -102,17 +103,18 @@ app.whenReady().then(async () => {
   await run(`window.__over.tradeSend = async () => ({ ok: false, error: "ValueError: this workspace lib keeps no per-account book — update the workspace" })`);
   await js(`$("tr-go").click()`); await wait(200); await js(`$("del-ok").click()`); await wait(400);
   h = await head();
-  ok("③b 回答被機器拒絕:過場收掉、主鈕回「確認帳戶」,講機器的原因、沒有 ValueError: 前綴", !(await js(`!!TR.pending`)) && h.go === (await T("tr.acct.btn"))
-    && h.alert.includes("this workspace lib keeps no per-account book") && !h.alert.includes("ValueError"));
+  // 頁首簡化(0.2.3):指令的失敗(src cmd)畫在頁首狀態句的原因那一段(trHeadAlert／trDescSegs),#tr-alert 不出
+  ok("③b 回答被機器拒絕:過場收掉、主鈕回「確認帳戶」,狀態句原因那一段講機器的原因、沒有 ValueError: 前綴", !(await js(`!!TR.pending`)) && h.go === (await T("tr.acct.btn"))
+    && h.desc.includes("this workspace lib keeps no per-account book") && !h.desc.includes("ValueError") && h.alert === "");
 
   // ④ ask:false 不問;holds_all 決定 A / A′
   await run(`TR.acctDone = null; trAlert("")`);
   await setReport(report({ account_guard: { venue: "okx", book_hold: { venue: "okx", reason: "net", since: now, ask: false, halted: true } } })); await poll();
   h = await head();
-  ok("④ ask:false(網路類):不問——主鈕是啟動下單、狀態行不出那一題", h.go === (await T("tr.start")) && !h.desc.includes(await T("tr.acct.reason", { v: "OKX" })));
+  ok("④ ask:false(網路類):不問——主鈕是啟動下單、狀態行不出那一題", h.go === (await T("tr.start")) && !h.desc.includes(await T("tr.acct.reason", { v: "OKX" })) && !h.desc.includes(await T("tr.head.acct")));
   await setReport(report({ account_guard: { venue: "okx", book_hold: { venue: "okx", reason: "x", since: now } } })); await poll();
   h = await head();
-  ok("④ 今天 reporter 送的形狀(只有 venue / reason / since,沒有 ask)照樣問:主鈕「確認帳戶」、狀態行出那一題", h.go === (await T("tr.acct.btn")) && h.desc.includes(await T("tr.acct.reason", { v: "OKX" })));
+  ok("④ 今天 reporter 送的形狀(只有 venue / reason / since,沒有 ask)照樣問:主鈕「確認帳戶」、狀態行出那一題(tr.head.acct)", h.go === (await T("tr.acct.btn")) && h.desc.includes(await T("tr.head.acct")));
   await setReport(report({ account_guard: null, halt: { halted: true, source: "reconciler", holds_all: false } })); await poll();
   ok("④ holds_all:false(source 是 reconciler 也一樣)→ A「不開新倉;平倉停損照走」", (await head()).desc.includes(await T("tr.haltReason")));
   await setReport(report({ account_guard: null, halt: { halted: true, source: "web", holds_all: true } })); await poll();
