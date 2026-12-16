@@ -2930,6 +2930,9 @@ def build_report(reporter=None):
         # an unbind sent with clear_book empties that venue's book (Wei 2026-11-06); absent or
         # false = it is kept either way, and the pages do not say the positions count as manual
         "unbind_clears_book": unbind_clears_book(),
+        # amounts takes if_idle (refused RECONCILER_ALIVE with a reconciler alive, nothing written);
+        # absent = an older runtime, the desktop does not auto-save after connecting
+        "amounts_if_idle": True,
         # bound venues this machine can't close (群益 under a non-Administrator identity):
         # close_then_unbind keeps their positions and unbinds them with the rest
         "close_unbind_manual": manual_close_venues(vens),
