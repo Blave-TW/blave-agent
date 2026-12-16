@@ -3049,6 +3049,31 @@ def _on_read_success(now):
     _reset_outage()
 
 
+SINOPAC_RECOVERED_PATH = 'state/sinopac_recovered.json'  # = lib/sinopac_worker.RECOVERED_PATH (one per machine)
+
+
+def _sinopac_recovered_waiting(venue):
+    """The 永豐 worker announced an outage and has read the account again (lib/sinopac_worker._note_recovered):
+    its rounds here were skipped as `waiting`, so this process has no outage of its own to answer."""
+    return bool(_SINOPAC_ID) and venue == _SINOPAC_ID and os.path.exists(SINOPAC_RECOVERED_PATH)
+
+
+def _sinopac_recovered_adopt():
+    """Take the worker's note as this read's pending exchange_recovered (sent by _recovered_send once the
+    account guard passed, dropped under HALT — one outage, one notice: the note is removed here)."""
+    global _recovered_pending
+    try:
+        doc = load_json(SINOPAC_RECOVERED_PATH)
+        os.remove(SINOPAC_RECOVERED_PATH)
+    except (OSError, ValueError):
+        return
+    if isinstance(doc, dict) and _recovered_pending is None:
+        try:
+            _recovered_pending = {"venue": _SINOPAC_ID, "minutes": int(doc.get("minutes") or 0)}
+        except (TypeError, ValueError):
+            pass
+
+
 def _recovered_send_drop():
     global _recovered_pending
     _recovered_pending = None
@@ -3360,6 +3385,14 @@ def _get_positions_read(now=None):
         if _key_fp is not None:
             logging.info("[reconciler] exchange credentials changed — account guard due")
         _key_fp, _guard_due = fp, True
+    sinopac_back = False
+    if _SINOPAC_ID and os.path.exists(SINOPAC_RECOVERED_PATH):
+        try:
+            sinopac_back = _sinopac_recovered_waiting(_current_venue())
+        except Exception:
+            sinopac_back = False
+        if sinopac_back:
+            _guard_due = True  # the worker's outage: this read goes through the account guard before 'resumed'
     check = _guard_due or bool(_account_guard.get('pending')) or bool(_account_guard.get('book_hold'))
     global _claim_parked
     _claim_parked = True
@@ -3406,6 +3439,8 @@ def _get_positions_read(now=None):
         _on_read_failure(venue_traits.PRESIDENT, e, venue_errors.TRANSIENT, now)
         raise ReadSkipped(f"president read not trusted — round skipped ({e})", original=e) from e
     _on_read_success(now)
+    if sinopac_back:
+        _sinopac_recovered_adopt()
     if not check:
         _recovered_send()
         return result

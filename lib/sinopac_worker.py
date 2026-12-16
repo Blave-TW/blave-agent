@@ -130,6 +130,9 @@ ORDERS_DIR = os.path.join(STATE, "sinopac_orders")
 REFRESH_FLAG = os.path.join(STATE, "sinopac_refresh")
 HEARTBEAT_PATH = os.path.join(STATE, "heartbeat", "sinopac_worker")
 RETRY_PATH = os.path.join(STATE, "sinopac_login_retry.json")
+# an announced outage that ended in a good read: the reconciler sends its exchange_recovered once its account
+# guard passes (manager/reconciler._sinopac_recovered_adopt) — the worker cannot run that guard itself
+RECOVERED_PATH = os.path.join(STATE, "sinopac_recovered.json")
 # = lib/venue_traits sinopac bound_marker: this machine has had 永豐 futures. Written by every start
 # past the gate, never removed (an unbind keeps it), so a lost snapshot reads as an error, not as
 # a machine that never had futures (Wei 11-17)
@@ -1623,6 +1626,7 @@ def _serve(c=None):
                     _log(f"failed-read snapshot not written ({type(e2).__name__})")
             else:
                 rows, fail_since = snap["positions"], None
+                _note_recovered(outage, time.time())
                 outage.update(since=None, announced_at=None)
                 held = sorted((r["productid"], r["net"]) for r in rows)
                 if confirm != "done":
@@ -1677,6 +1681,19 @@ def _announce_outage(outage, now):
     events.emit("exchange_unreachable", venue="sinopac", minutes=int((now - outage["since"]) // 60),
                 code="session", kind="transient")
     outage["announced_at"] = now
+
+
+def _note_recovered(outage, now):
+    """The first good read after an outage this worker announced (exchange_unreachable went out): hand
+    the reconciler its 'trading resumed' — it sends it once its account guard passes, never under HALT
+    (Wei 12-16, the same rule as its own outages). Nothing announced, nothing written."""
+    if outage["since"] is None or outage["announced_at"] is None:
+        return
+    try:
+        _atomic_write(RECOVERED_PATH, {"venue": "sinopac", "minutes": int((now - outage["since"]) // 60),
+                                       "at": now})
+    except OSError as e:
+        _log(f"recovered note not written ({type(e).__name__}) — no 'trading resumed' for this outage")
 
 
 def _carry_outage(outage, now):

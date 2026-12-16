@@ -1529,6 +1529,18 @@ try:
     check(len(emitted) == 1 and emitted[0][1].get("code") == "session" and emitted[0][1].get("kind") == "transient",
           "session outage: exchange_unreachable with kind transient", emitted)
     emitted.clear()
+    # the first good read after an announced outage leaves the reconciler a note for its gated exchange_recovered
+    # (sent there once the account guard passes; Wei 12-16); nothing announced → no note
+    _drop(w.RECOVERED_PATH)
+    w._note_recovered({"since": time.time() - 3300, "announced_at": None}, time.time())
+    check(not os.path.exists(w.RECOVERED_PATH), "recovered note: an outage never announced leaves none")
+    w._note_recovered({"since": time.time() - 3300, "announced_at": time.time() - 1500}, time.time())
+    _rn = json.load(open(w.RECOVERED_PATH))
+    check(_rn.get("venue") == "sinopac" and _rn.get("minutes") == 55, "recovered note: venue and the outage's minutes", _rn)
+    _drop(w.RECOVERED_PATH)
+    _src = open(os.path.join(ROOT, "lib", "sinopac_worker.py"), encoding="utf-8").read()
+    check("_note_recovered(outage, time.time())\n                outage.update(since=None, announced_at=None)" in _src,
+          "the good-read branch writes it before the outage clock is cleared")
     # a credential-class failure in the middle of a retry streak stops at once
     holder["api"] = _FlakyApi([TimeoutError("t"), _sdk_err("CaPasswordError", CaError)])
     e = raises(SystemExit, lambda: w._login_with_retry(_c))

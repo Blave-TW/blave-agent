@@ -340,6 +340,62 @@ check(not [p for t, p in emitted if t == "exchange_recovered"] and rec._recovere
 S["acct"] = "A"
 ENV["OKX_API_KEY"] = "key-A"
 guard.clear_halt("test")
+# 永豐 worker 宣告過的斷線(Wei 12-16):這裡的輪是 waiting 跳過、沒有自己的斷線;worker 讀到後留一張單,
+# 對帳器下一次讀成功、帳戶守門通過才發 gated 的 exchange_recovered,一段只發一次;HALT 掛著丟掉,守門不過不發
+if rec._SINOPAC_ID:
+    _real_rid = rec._read_account_id
+    rec._read_account_id = lambda venue, env: (None, None, False)
+
+    def _note(minutes=55):
+        with open(rec.SINOPAC_RECOVERED_PATH, "w") as f:
+            json.dump({"venue": "sinopac", "minutes": minutes, "at": 1}, f)
+
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    rec._guard_due = False
+    _note()
+    _order = []
+    _real_decide = rec.account_guard_decide
+    rec.account_guard_decide = lambda *a, **k: (_order.append("guard"), _real_decide(*a, **k))[1]
+    _real_emit = rec.events.emit
+    rec.events.emit = lambda t, **p: (_order.append(t), emitted.append((t, p)))
+    check(rnd(600) == "ok", "永豐: the first good read after the worker's announced outage goes on")
+    rec.account_guard_decide, rec.events.emit = _real_decide, _real_emit
+    check([p for t, p in emitted if t == "exchange_recovered"] == [{"gated": True, "venue": rec._SINOPAC_ID, "minutes": 55}]
+          and _order == ["guard", "exchange_recovered"] and not os.path.exists(rec.SINOPAC_RECOVERED_PATH),
+          f"…exchange_recovered (gated, the worker's minutes) after the account guard, the note used up: {_order}")
+    rnd(900)
+    check(len([1 for t, p in emitted if t == "exchange_recovered"]) == 1, "…once: the next good read sends none")
+    # under a HALT: dropped, and the note is gone (not sent after the resume either)
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    _note()
+    guard.trip_halt("user request", "web")
+    rnd(600)
+    ext_clear()
+    rnd(900)
+    check(not [p for t, p in emitted if t == "exchange_recovered"] and not os.path.exists(rec.SINOPAC_RECOVERED_PATH),
+          "永豐 under the user's HALT: no exchange_recovered, not after the resume either")
+    # the guard trips (another account): no exchange_recovered, only the HALT
+    reset(venue=rec._SINOPAC_ID)
+    rnd(0)
+    _note()
+    _real_check = rec.account_guard_decide
+    rec.account_guard_decide = lambda st, *a, **k: (dict(st, pending={"venue": rec._SINOPAC_ID, "reason": "x"}), "x", True)
+    check(rnd(600) == "skip" and guard.halted(), "永豐: the guard trips on the read back")
+    rec.account_guard_decide = _real_check
+    check(not [p for t, p in emitted if t == "exchange_recovered"], "…no exchange_recovered, the HALT is the notice")
+    # another venue's process leaves the note for the 永豐 one
+    reset()
+    rnd(0)
+    _note()
+    rnd(600)
+    check(os.path.exists(rec.SINOPAC_RECOVERED_PATH) and not [p for t, p in emitted if t == "exchange_recovered"],
+          "a non-永豐 reconciler leaves the note alone")
+    os.remove(rec.SINOPAC_RECOVERED_PATH)
+    rec._read_account_id = _real_rid
+    guard.clear_halt("test")
+    reset()
 # a read that fails again before the guard passes drops it (a new outage, nothing resumed)
 reset()
 rnd(0)
