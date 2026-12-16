@@ -188,7 +188,8 @@ const runRetry = async (ack) => {
   const good = await runRetry({ ok: true, result: { started: [], skipped: { d: "CODE_CHANGED" }, auto: ["d"] } });
   ok("〔再跑一次〕:當下換成更新績效中(不等 ack)、送 stats_refresh {names:[d], retry:true}、記 pick_auto_retry data_stop",
     good.mid === "tr.pick.autoWait" && J(good.sent) === J([["stats_refresh", { names: ["d"], retry: true }]]) && log.includes('ev:pick_auto_retry:{"code":"data_stop"}'), J([good.mid, good.sent, log]));
-  ok("〔再跑一次〕的焦點:那顆鈕收掉了,焦點不掉到 BODY(落回同一列或取消鈕)", active && active !== null && (active === good.w.querySelector(".ps-cb") || active === byId["ps-cancel"]));
+  ok("〔再跑一次〕的焦點:那顆鈕收掉了,焦點落在這一列本身(.ps-rw tabindex -1);不是取消鈕(Enter 會關框)、不是別列的鈕(連按會替另一支重跑)",
+    active === good.w && good.w.attrs.tabindex === "-1" && active !== byId["ps-cancel"]);
   vm.runInContext("psNames = [];", C);
   C.psLive();
   ok("ack 排進去了、報告還沒跟上(還是 DATA_STOP):兩分鐘內照畫更新績效中,不閃回", note(good.w) === "tr.pick.autoWait", note(good.w));
@@ -203,6 +204,12 @@ const runRetry = async (ack) => {
   S.st.report = rep({ stale_backtest: [], auto_backtest: {} });
   C.psLive();
   ok("…跑完(不再 stale)→ 附註收掉、可勾", !bad.w.querySelector(".ps-note") && !bad.w.querySelector(".ps-cb").disabled);
+  { const fr = { name: "f", display: "F", locked: true, note: "auto", auto: { k: "fix", code: "LOOKAHEAD" } }, fw = C.psRow(fr, false, 9);
+    list.appendChild(fw); fw.querySelector("button").focus();
+    C.psAutoPaint(fw, Object.assign({}, fr, { auto: null, locked: false }));
+    ok("焦點在〔請 agent 修正〕上、那一列跑完收掉鈕:焦點落在這一列本身,不跳到取消鈕或別列", active === fw && !fw.querySelector("button")); }
+  ok("CSS:焦點落在列上時看得到(.ps-rw[tabindex]:focus-visible 用 --focus-ring)",
+    /\.ps-rw\[tabindex\]:focus-visible \{ outline: 2px solid var\(--focus-ring\);/.test(fs.readFileSync(path.join(R, "trade.css"), "utf8")));
 
   // ── 6. 埋點 ──
   log.length = 0;

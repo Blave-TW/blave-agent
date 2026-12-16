@@ -713,6 +713,8 @@ html.ws-sc .side-gate { display: none; }
 .ps-rw .ps-rerun { position: relative; flex: none; font-size: 12px; }
 .ps-rw .ps-rerun::before { content: ""; position: absolute; inset: calc(50% - 22px) -4px; }
 .ps-tail { flex: none; display: flex; align-items: center; }
+.ps-rw[tabindex]:focus { outline: none; }
+.ps-rw[tabindex]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-micro); }   /* 列尾鈕收掉後焦點落在這一列(psAutoPaint) */
 .ps-tail:empty { display: none; }
 .ps-tail .spin16 { color: var(--ink-3); }   /* canon Loader 最小階 16/2;一次只跑一支,框裡最多一個 */
 /* translateY(-1px):CJK 字墨中心比 checkbox 低 1px 的光學校正(照雲端抄,落地後截圖再看要不要留) */

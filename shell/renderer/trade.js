@@ -7757,7 +7757,8 @@ function psRow(r, cloud, i) {
   row.append(cb, fg, nm);
   if (r.auto && r.auto.k !== "fund") {
     // 自動重跑回測那幾列:列尾格先建好(就算現在空著),框開著時 psLive 只換附註、列尾、disabled,勾選格不搬家
-    const w = trEl("div", "ps-rw"), tail = trEl("span", "ps-tail"); w.dataset.auto = r.name; w.dataset.i = String(i);
+    // tabindex -1:列尾鈕收掉時焦點落在這一列本身(不跳到取消鈕——再按 Enter 會關框丟掉剛勾的;也不跳到下一顆鈕——連按會替另一支重跑)
+    const w = trEl("div", "ps-rw"), tail = trEl("span", "ps-tail"); w.dataset.auto = r.name; w.dataset.i = String(i); w.setAttribute("tabindex", "-1");
     w.append(row, tail); psAutoPaint(w, r); return w;
   }
   if (r.note !== "stale" && r.note !== "staleKeep") return row;
@@ -7783,7 +7784,7 @@ function psAutoPaint(w, r) {
   if (note) note.remove();
   tail.textContent = "";
   cb.disabled = r.locked; row.classList.toggle("is-locked", r.locked);
-  if (!a || a.k === "fund") { cb.removeAttribute("aria-describedby"); w.dataset.k = ""; if (hadFocus) cb.focus(); return; }
+  if (!a || a.k === "fund") { cb.removeAttribute("aria-describedby"); w.dataset.k = ""; if (hadFocus) w.focus(); return; }
   const block = a.k === "fix" || a.k === "retry" || a.k === "noData";
   note = trEl("span", "ps-note" + (block ? " is-block" : ""));
   if (block) { const m = trEl("span", "fault-mark"); note.appendChild(m); }
@@ -7800,8 +7801,8 @@ function psAutoPaint(w, r) {
     if (g) { b = trEl("button", "btn-quiet ps-rerun", g.label); b.type = "button"; if (g.idle) b.dataset.signin = g.idle;
       b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); psClose(); g.on(); }); tail.appendChild(b); }
   }
-  // 焦點在剛被收掉的列尾鈕上(按了〔再跑一次〕、或那一列換態):落回同一列的勾選格,不掉到 BODY
-  if (hadFocus && !tail.contains(document.activeElement)) { const nb = tail.querySelector("button"); (nb || (cb.disabled ? $("ps-cancel") : cb)).focus(); }
+  // 焦點在剛被收掉的列尾鈕上(按了〔再跑一次〕、或那一列換態):換上的新鈕,沒有就落在這一列本身(tabindex -1),不掉到 BODY、不跳別處
+  if (hadFocus && !tail.contains(document.activeElement)) { const nb = tail.querySelector("button"); (nb || w).focus(); }
 }
 // 〔請 agent 修正〕:收框、帶原因的提示詞填進輸入框、不送出(同〔請 agent 重跑〕trAskFill)
 function psFixBtn(r) {
