@@ -180,6 +180,42 @@ check(err is None and amounts_on_disk()[0] == {"btc_a": 103, "eth_a": 50},
 cl._LOCAL_HOST = real_host
 os.environ.pop("BLAVE_AGENT_LOCAL", None)
 
+# ── 8. cloud host (not local mode): a Type B joining through if_idle → TYPE_B_NEW, nothing written,
+#       nothing kicked off; the same save without if_idle lands as before (spec connect-autosave §2-4) ──
+B_RE = re.compile(r"^TYPE_B_NEW: 「typeb_x」")
+os.makedirs(os.path.join(WS, "strategies", "typeb_x"))
+open(os.path.join(WS, "strategies", "typeb_x", "strategy.py"), "w").write('SYMBOL = "SOLUSDT"\n# places its own orders\n')
+kicked = []
+real_popen = cl.subprocess.Popen
+cl.subprocess.Popen = lambda argv, **kw: kicked.append(list(argv))
+cl.reconciler_absent = lambda: True
+base_amounts = amounts_on_disk()[0]
+for label, amt in (("funded", 70), ("picked at 0", 0)):
+    before = tree()
+    err = save({"amounts": dict(base_amounts, typeb_x=amt), "if_idle": True})
+    check(bool(err and B_RE.search(err)) and tree() == before and not kicked,
+          f"8 if_idle, Type B joining {label} → TYPE_B_NEW, every file unchanged, nothing kicked off ({err})")
+before = tree()
+err = save({"amounts": dict(base_amounts, typeb_x=70, btc_a=base_amounts["btc_a"] + 1), "if_idle": True})
+check(bool(err and B_RE.search(err)) and tree() == before, f"8 …mixed with an ordinary change: still refused whole ({err})")
+err = save({"amounts": dict(base_amounts, btc_a=base_amounts["btc_a"] + 1), "if_idle": True})
+check(err is None and amounts_on_disk()[0]["btc_a"] == base_amounts["btc_a"] + 1,
+      f"8 if_idle changing only interval strategies → saved ({err})")
+err = save({"amounts": dict(amounts_on_disk()[0], typeb_x=70)})
+check(err is None and amounts_on_disk()[0].get("typeb_x") == 70 and any(a[-1] == "typeb_x" for a in kicked),
+      f"8 no if_idle → the Type B saves and is kicked off as before ({err}, {kicked})")
+err = save({"amounts": dict(amounts_on_disk()[0], typeb_x=0)})
+before = tree()
+err = save({"amounts": dict(amounts_on_disk()[0], typeb_x=60), "if_idle": True})
+check(bool(err and B_RE.search(err)) and tree() == before,
+      f"8 if_idle funding a Type B already in the portfolio at 0 (unfunded → funded) → TYPE_B_NEW, unchanged ({err})")
+err = save({"amounts": dict(amounts_on_disk()[0], typeb_x=70)})
+kicked.clear()
+err = save({"amounts": dict(amounts_on_disk()[0], typeb_x=80), "if_idle": True})
+check(err is None and amounts_on_disk()[0].get("typeb_x") == 80 and not kicked,
+      f"8 if_idle raising an already-funded Type B → saved (not joining), nothing kicked off ({err})")
+cl.subprocess.Popen = real_popen
+
 # ── 7. capability flag ──
 r = portfolio_reporter.build_report()
 check(r.get("amounts_if_idle") is True, f"7 report carries amounts_if_idle: true ({r.get('amounts_if_idle')!r})")
