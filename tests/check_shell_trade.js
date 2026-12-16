@@ -1046,7 +1046,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){3}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\("tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
       && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -3456,7 +3456,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         rfP[1] === "沒有在下單，停損也不執行 · 讀不到統一帳戶，重試中" && rfN[1] === "沒有在下單，停損也不執行 · 讀不到帳戶，重試中", J([rfP[1], rfN[1]]));
       const up = row("local", RH("binance", true)), down = row("local", RH("binance", false)), pres = row("local", RH("president", true, 60, { venues: VP }));
       const old = row("local", RH("binance", true, 400)), noAcct = row("local", rep({ halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: true }, account: null }));
-      const z = row("local", RH("binance", true, 60, { config: { amounts: {} } })), noFreeze = row("local", RH("binance", true, 60, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: false } }));
+      const z = row("local", RH("binance", true, 60, { config: { amounts: {} } }));
       ok("B3 讀帳類舊暫停:讀得到 →「已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常」;讀不到 →「… · 讀不到 Binance 帳戶」;頂列照舊 env.st.autoPaused「已暫停」",
         up[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常" && down[1] === "已暫停，停損也不執行 · 讀不到 Binance 帳戶" && up[0] === Z("env.st.autoPaused")
         && pres[1] === "已暫停，停損也不執行 · 統一帳戶一度讀不到，現在正常", J([up.slice(0, 2), down[1], pres[1]]));
@@ -3464,7 +3464,19 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         [old, noAcct, z].every((x) => x[1].indexOf("一度讀不到") < 0 && x[1].indexOf("讀不到 Binance") < 0 && x[1].indexOf("已暫停，停損也不執行") < 0)
         && old[1] === auto0()[1] && down[3].fail === null && down[2].indexOf(Z("cx.failShort")) < 0);
       ok("B3 讀帳類舊暫停:標題下也不掛「串接失敗」的紅記號(trPaintHead 的 failStop 看 hp.read)", /const failStop = trFailStopped\(state, hr\) && !hp\.read;/.test(src) && down[3].read === true && up[3].read === true && !row("local", RH("binance", true, 400))[3].read);
-      ok("B3 讀帳類舊暫停、舊 lib(沒凍結,停損照走):不講「停損也不執行」,原因句照講讀得到", noFreeze[1] === "Binance 帳戶一度讀不到，現在正常" && noFreeze[2] === Z("env.st.autoPaused") + " · " + noFreeze[1]);
+      // spec halt-silent-b 檔尾補註(int/023 稽核 P2-1,同網頁 9c4865fea):讀帳類一律講原因句。舊 lib = 沒凍結、holds_all 不是 true(沒帶也算)、對帳器活著;
+      // 只有舊 lib 又讀得到時開頭只寫「已暫停」,其他都帶「停損也不執行」;都不落 pausedKeep「平倉停損照常」。替身照 runtime 的真實形狀帶 holds_all
+      const HK = (ok0, h, o) => row("local", RH("binance", ok0, 60, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", ...h }, ...o }));
+      const OLD = { freeze: false, holds_all: false }, deadRec = { reconciler: { alive: false, heartbeat_at: 9 } };
+      const oUp = HK(true, OLD), oDown = HK(false, OLD), oNoField = HK(true, { freeze: false }), fUp = HK(true, { freeze: true, holds_all: true }), fDown = HK(false, { freeze: true, holds_all: true });
+      const onlyHolds = HK(true, { holds_all: true }), onlyFreeze = HK(true, { freeze: true }), oDead = HK(true, OLD, deadRec);
+      ok("B3 舊 lib(holds_all false、對帳器活著)讀得到 →「已暫停 · Binance 帳戶一度讀不到，現在正常」;沒帶 holds_all 的舊 runtime 同一句;頂列照舊 env.st.autoPaused",
+        oUp[1] === "已暫停 · Binance 帳戶一度讀不到，現在正常" && oNoField[1] === oUp[1] && oUp[0] === Z("env.st.autoPaused") && oUp[3].read === true, J([oUp.slice(0, 2), oNoField[1]]));
+      ok("B3 舊 lib 還讀不到、凍結兩態、只有 holds_all:true、只帶 freeze、對帳器沒在跑:都帶「停損也不執行」＋原因句",
+        oDown[1] === "已暫停，停損也不執行 · 讀不到 Binance 帳戶" && fDown[1] === oDown[1] && [fUp, onlyHolds, onlyFreeze, oDead].every((x) => x[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常"),
+        J([oDown[1], fDown[1], fUp[1], onlyHolds[1], onlyFreeze[1], oDead[1]]));
+      ok("B3 讀帳類不落 pausedKeep「平倉停損照常」(trHeadSimple 排除 kind read)", [oUp, oDown, oNoField, fUp, fDown, onlyHolds, onlyFreeze, oDead].every((x) => x[1].indexOf(Z("tr.head.pausedKeep")) < 0 && /讀不到/.test(x[1]))
+        && /if \(h\.kind === "read"\) return null;/.test(src));
       vm.runInContext('LANG = "en"', ctx);
       const rfE = row("local", rep(OUT("binance"))), upE = row("local", RH("president", true, 60, { venues: VP }));
       vm.runInContext('LANG = "zh"', ctx);

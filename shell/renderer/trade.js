@@ -564,6 +564,8 @@ function trHeadSimple(r, done) {
   }
   if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
+  // 讀帳類暫停(kind read)一律講原因句,不落 pausedKeep「平倉停損照常」(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);排在要先設定金額與重開之後
+  if (h.kind === "read") return null;
   if (trHaltFreeze(r) && trHaltByUser(h)) return z ? null : { text: t("tr.head.pausedAll"), tip };
   if (trExitsRun(r) && !z) return { text: t("tr.head.pausedKeep"), tip: null };
   return null;
@@ -3211,10 +3213,11 @@ function trStateParts(state) {
     else { const hw = envHeadWord(state, TR.st), w = ask ? t("env.st.autoPaused") : done || rk || (hw !== "env.st.autoPaused" && hw !== "env.st.agentPaused") ? t("tr.halted") : t(hw);
       // 一行的那幾態(trHeadSimple):整句放 tail,狀態詞「已暫停」照寫在句首(同網頁,設計複看必改 3),後果黏在它後面不拆
       const hs = trHeadSimple(r, TR.acctDone), why = hs ? "" : trHaltReasonText(r, TR.acctDone, () => trHeadBtn(state).key);
-      // 讀帳類舊暫停:「已暫停，停損也不執行 · 讀不到{V}帳戶」整句放 tail(spec halt-silent-b §3);凍結才講「停損也不執行」,舊 lib 照舊那一句。
-      // 開頭那半句跟頁首簡化共用 tr.head.pausedAll(原本另有同字的 tr.head.readPaused,兩支合併後併掉)
-      const hr = !hs && !ask && trHaltFreeze(r) ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
-      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t("tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
+      // 讀帳類暫停整句放 tail(spec halt-silent-b §3 與檔尾補註):開頭一律「已暫停，停損也不執行」(tr.head.pausedAll),只有舊 lib(沒凍結、holds_all 不是 true、
+      // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
+      const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
+      const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && !!(r.reconciler && r.reconciler.alive);
+      p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))
     : P(t("tr.s.off"), t("tr.notStarted"), rec.heartbeat_at ? t("tr.lastRun", { t: trStamp(rec.heartbeat_at) }) : "");
