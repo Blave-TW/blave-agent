@@ -123,7 +123,8 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   ok("優化分頁的重畫簽章帶表上的幣與單位(mgTableCcys、mgSzFundCcy):quote_ccy／states 變了、成員沒變時單位那一格也重建", /trFxView\(\), mgTableCcys\(\), mgSzFundCcy\(\), trNames\(\)/.test(cutF(psrc, "mgPaint"))); }
 
 /* ── §8 送出金額不變:存檔的幣在表上時,新的 mpsAmountsPayload 逐值等於 int/023 基底 4d8bbac4 的舊 code 算出來的
-   (期望值在 fixtures/display_ccy_pin_4d8bbac4.json 的 payload,用舊 code 產生一次,不是手寫) ── */
+   (期望值在 fixtures/display_ccy_pin_4d8bbac4.json 的 payload,用舊 code 產生一次,不是手寫;
+   重產:node tests/fixtures/gen_display_ccy_pin.js) ── */
 { const PIN = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "display_ccy_pin_4d8bbac4.json"), "utf8")), cases = [];
   const WS = [{ btc: 1 }, { btc: 0.6, eth: 0.4 }, { tw: 1 }, { txf: 1 }, { tw: 0.4, txf: 0.6 }, { btc: 0.5, tw: 0.5 }, { btc: 0.3, sol: 0.3, tw: 0.2, txf: 0.2 }, { sol: 0.5, tw: 0.5 }];
   const FX = [{ USD: 1, USDT: 1, USDC: 0.999, TWD: 32 }, null];

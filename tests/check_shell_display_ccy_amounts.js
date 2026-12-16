@@ -1,6 +1,7 @@
 // 金額的幣別(spec output/display-ccy-consistency-2026-12-11 v5;同網頁 check_pf_order_rows.js、check_pf_units.js):
 //   會下單的列(§4.1)、合計各幣並列(§4.2)、淨值倍數「淨值 —」(§4.5、§7-1)、啟動框計畫句一行／兩行(§4.6)、
-//   優化表底(§5.4、§7-2)。真函式從原文切出來跑;倍數的數字比 int/023 基底(4d8bbac4)舊 code 算好的期望值(fixtures/display_ccy_pin_4d8bbac4.json)
+//   優化表底(§5.4、§7-2)。真函式從原文切出來跑;倍數的數字比 int/023 基底(4d8bbac4)舊 code 算好的期望值(fixtures/display_ccy_pin_4d8bbac4.json)。
+//   重產 fixture(改了 PIN_GRID、或正當改了 §17-1 那六支):node tests/fixtures/gen_display_ccy_pin.js(讀 git 裡 4d8bbac4 的原始檔,repo 要有那顆 commit)
 // 跑法:node tests/check_shell_display_ccy_amounts.js
 const fs = require("fs"), path = require("path"), vm = require("vm");
 const R = path.join(__dirname, "..", "shell", "renderer");
@@ -39,7 +40,9 @@ const PIN_GRID = {
   FX: [null, { USDT: 1, USD: 1, TWD: 32, USDC: 0.999 }, { USDT: 1 }, { TWD: 31.5 }],
   AMS: [{ a: 2 }, { b: 500 }, { c: 320000 }, { a: 2, b: 500, c: 320000, d: 100, u: 70 }, { a: 0, b: 0 }, { d: 300, u: 10 }, { c: 0, a: 1 }],
   VEN: [[null, null], ["binance", "USDT"], ["okx", "USD"], ["capital", "TWD"], ["capital", "USDT"], ["paper", "USDT"], ["binance", "TWD"], ["myex", "USDT"]],
-  PLAN: [[["binance"], { btc: 500, sol: 100, tw: 300000 }], [["capital"], { txf: 2, btc: 500 }], [["paper"], { txf: 1, btc: 500 }], [["okx"], { btc: 900 }]] };
+  // [綁哪幾家, 金額, exchanges(沒給 = 每支都路由到第一家)]。後三組會下單的列 ≠ 全部列:倍數照舊吃全部列(spec §4.5、§15.2),不能被合計的過濾帶走
+  PLAN: [[["binance"], { btc: 500, sol: 100, tw: 300000 }], [["capital"], { txf: 2, btc: 500 }], [["paper"], { txf: 1, btc: 500 }], [["okx"], { btc: 900 }],
+    [["binance"], { btc: 500, sol: 100 }, { sol: "binance" }], [["binance"], { btc: 500, us: 300 }], [["binance", "capital"], { btc: 500, txf: 2 }, { btc: "capital", txf: "capital" }]] };
 
 /* ── §4.1 會下單的列:四條命中就停 ── */
 { const go = (venues, ex, extra) => run(bag(rep(venues, ex, extra), L), "trOrderAmounts(" + J(AM) + ")");
@@ -108,10 +111,10 @@ const plan = (venues, ex, am, extra, fx) => { C.TR_BAGS.cloud.st.cloud = fx ? { 
     got.push(vm.runInContext("trEquityMult(" + J(am) + ", Z, M, " + J(v) + ", " + J(a) + ", " + J(eq) + ", " + J(fx) + ", " + J(ptw) + ", {})", C)); }))))));
   const diff = got.map((y, i) => [i, PIN.equityMult[i], y]).filter(([, x, y]) => x !== y);
   ok("PIN 倍數:" + got.length + " 組輸入新的 trEquityMult 逐值等於基底(只多一個 out 旗標)", got.length === PIN.equityMult.length && diff.length === 0, diff.slice(0, 3));
-  const pick = (venues, am) => { C.TR_BAGS.cloud.st.cloud = { fx_rates: { USDT: 1, TWD: 32 } }; const T = bag(rep(venues, Object.fromEntries(Object.keys(am).map((k) => [k, venues[0]]))), L); T.st.report.config.amounts = am;
+  const pick = (venues, am, ex) => { C.TR_BAGS.cloud.st.cloud = { fx_rates: { USDT: 1, TWD: 32 } }; const T = bag(rep(venues, ex || Object.fromEntries(Object.keys(am).map((k) => [k, venues[0]]))), L); T.st.report.config.amounts = am;
     T.st.report.account = { venues: Object.fromEntries(venues.map((v) => [v, { ok: true, equity: 10000, total: 10000, currency: v === "capital" ? "TWD" : "USDT" }])) }; C.TR = T;
     return vm.runInContext("(function () { const p = trPlanTotal(trStored()); return [p.x, p.mult, p.eq]; })()", C); };
-  const plans = PIN_GRID.PLAN.map(([v, am]) => pick(v, am));
+  const plans = PIN_GRID.PLAN.map(([v, am, ex]) => pick(v, am, ex));
   ok("PIN 部位表底的倍數(trPlanTotal 的 x、字串、分母)跟基底相同", J(plans) === J(PIN.planMult), [plans, PIN.planMult]);
   // §17-1 送出金額的那幾支一行不動:函式本體跟基底逐字相同(雜湊在 fixture)
   const sha = (x) => require("crypto").createHash("sha256").update(x).digest("hex"), body = (n) => sha(cutF(/^mps|^mg/.test(n) ? psrc : src, n));
