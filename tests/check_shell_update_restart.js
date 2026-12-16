@@ -28,7 +28,7 @@ const MOVE_ALL = src.slice(src.indexOf("const moveDeclinedPath ="), src.indexOf(
 // updAsk 用假的(畫面那一端);真的 updAsk 往返與取消在 tests/check_shell_update_pill.js
 const READY = { credentials: true, pair: true, order: true, account: true };
 function rig(o) {
-  const log = [], boxes = [], tracked = [];
+  const log = [], boxes = [], tracked = [], stops = [];
   let quitConfirmed = false, child = !!o.trading, phase = o.phase || "blocked", nAsk = 0;
   const ctx = {
     // 草稿:沒給 o.draft = 已經問過(draftOk);給了就是畫面上有 / 沒有草稿(draftDirty 只在下單中那一支叫)
@@ -47,6 +47,8 @@ function rig(o) {
     _tradeHost: { status: () => ({ report: { venues: o.venues || { binance: READY } } }), noteQuit: () => { log.push("noteQuit"); if (o.noteQuitThrows) throw new Error("note"); },
       stop: () => { log.push("stop:start"); if (o.stopThrows) return Promise.reject(new Error("stop")); return new Promise((ok) => setTimeout(() => { child = false; log.push("stop:done"); ok(); }, 30)); } },
     console: { error: () => {} },
+    // 0.2.3 trade_stopped:收工前判類(tests/check_shell_telemetry.js 測判法);記下在 log 的第幾步叫的
+    startStep: (_w, fn) => fn(), tradeStopQuit: (c) => { stops.push({ c, at: log.length }); return null; },
     // 0.1.12:背景安裝的 pip 在跑時要先收掉(稽核 0.1.12 P1-1);沒在裝時是立刻回來的 no-op,不進 log
     engineAbort: () => (o.installing ? new Promise((ok) => setTimeout(() => { log.push("engineAbort"); ok(true); }, 10)) : Promise.resolve(false)),
   };
@@ -54,12 +56,13 @@ function rig(o) {
   ctx.venueReady = (v) => !!(v && v.credentials && v.pair && v.order && v.account);
   ctx.tradePaperOnly = new Function("ctx", "with (ctx) { " + cut(src, "function tradePaperOnly(") + "\n return tradePaperOnly; }")(ctx);
   const fn = new Function("ctx", "with (ctx) { " + RESTART + "\n return restartToUpdate; }")(ctx);
-  return { run: (opts) => fn(opts), log, boxes, tracked, ctx, confirmed: () => quitConfirmed, setPhase: (p) => { phase = p; } };
+  return { run: (opts) => fn(opts), log, boxes, tracked, stops, ctx, confirmed: () => quitConfirmed, setPhase: (p) => { phase = p; } };
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
   { const r = rig({ trading: false, phase: "ready", draft: "clean" }), res = await r.run({ confirmed: true });
-    t("沒在下單、畫面已開過 §4.1(confirmed):直接 install,不再問、不跑 draftGate;裝成才送埋點 feature_used update_restart", res.ok === true && r.log.join() === "install:ok,noteManual,used,installWatch" && r.ctx.restarting === "installing" && r.boxes.length === 0 && r.tracked.join() === "feature_used:update_restart" && r.ctx.draftOk === true, r.log); }
+    t("沒在下單、畫面已開過 §4.1(confirmed):直接 install,不再問、不跑 draftGate;裝成才送埋點 feature_used update_restart", res.ok === true && r.log.join() === "install:ok,noteManual,used,installWatch" && r.ctx.restarting === "installing" && r.boxes.length === 0 && r.tracked.join() === "feature_used:update_restart" && r.ctx.draftOk === true, r.log);
+    t("…trade_stopped:沒在下單那條在 install 之前照狀態判一次(不帶確認)", JSON.stringify(r.stops) === JSON.stringify([{ c: null, at: r.log.indexOf("install:ok") }]), r.stops); }
   { const r = rig({ trading: false, phase: "ready", draft: "dirty" }), res = await r.run({ confirmed: true });
     t("…有草稿也不跑 draftGate、不跳系統框(草稿那句 §4.1 已經講了)", res.ok === true && !r.log.includes("draftGate") && !r.log.includes("draftDirty") && !r.log.includes("NATIVE DIALOG"), r.log); }
   { const r = rig({ trading: false, phase: "ready", go: true }), res = await r.run();
@@ -117,6 +120,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   t("系統原生框退役:restartToUpdate 裡沒有 dialog.showMessageBox、沒有 stayGo、沒有 updateBody", !/showMessageBox|stayGo|updateBody/.test(RESTART));
   { const r = rig({ trading: true, go: true }), res = await r.run();
     t("按確認:順序 quitConfirmed=true → noteQuit → stop 收完 → install(收工走結束 app 同一條)", r.log.join() === "ask:trading,used,quitConfirmed=true,noteQuit,stop:start,stop:done,install:ok,noteManual" && res.ok === true, r.log);
+    t("…trade_stopped:按確認之後、noteQuit 之前判成 update,只一次", JSON.stringify(r.stops) === JSON.stringify([{ c: "update", at: r.log.indexOf("noteQuit") }]), r.stops);
     t("…交給 quitAndInstall 之後 restarting = installing(紅燈、Cmd+Q 放行,它要關視窗才能重開)", r.ctx.restarting === "installing");
     t("…沒有另外接回下單(重開後對帳器照規矩停著)", !/_tradeHost\.(start|send)\(|tradeHost\(\)\.(start|send)\(|tradeStartIfReady|"resume"/.test(RESTART));
     t("…埋點 feature_used update_restart 一次(確認後,stop 最多 11 秒,送得出去)", r.tracked.join() === "feature_used:update_restart"); }
@@ -192,6 +196,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const win = { destroyed: false, focused: !o.back, isDestroyed() { return this.destroyed; }, isFocused() { return this.focused; }, webContents: { getURL: () => "ours", executeJavaScript: () => Promise.resolve(!!ctx.dirty) } };
     const ctx = { tmLabels: o.noLabels ? { moveTitle: "", moveBody: "", moveGo: "", moveNo: "" } : o.noAuthLabels ? { ...L, moveAuthExists: "", moveAuthApps: "", gotIt: "" } : { ...L, unsavedTitle: "DRAFT", unsavedGo: "go", presQuitTitle: "TW", quitTurnTitle: "TURN", quitTurnBody: "" },
       movePlan, fs, path, stratHome: dir, setTimeout, win, dirty: !!o.dirty, moveChecked: true, moveAsked: !!o.askedBefore, moveOwed: false, moveAsking: false, st: o.st || (o.trading ? LIVE_ST : IDLE_ST), stuck: o.stuck !== false,
+      startStep: (_w, fn) => fn(), tradeStopQuit: () => null, quitTradeOk: null,   // 0.2.3 trade_stopped(tests/check_shell_telemetry.js 另外測)
       quitting: false, quitConfirmed: false, quitAsking: false, restarting: null, draftOk: false, draftNote: false, lastVenue: "paper", venueReady: (v) => !!(v && v.credentials && v.pair && v.order && v.account), twHeld: !!o.held, moved: false,
       turns: o.turn ? 1 : 0, turnQueue: [], anyTurn: () => ctx.turns > 0, anyTurnOrQueued: () => ctx.turns > 0 || ctx.turnQueue.length > 0, liveTurnCount: () => ctx.turns, quitTurnBody: () => "", draftNoted: (x) => x, twLots: () => ({ held: ctx.twHeld, pres: { lots: 1, known: true }, cap: { lots: 0, known: true } }),
       process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => (o.noMain ? [] : [win]) }, isOurPageUrl: () => true, get _tradeHost() { return { status: () => ctx.st, isRunning: () => !!ctx.daemon, noteQuit() {}, stop: async () => { log.push("stop"); ctx.daemon = false; } }; },
@@ -506,6 +511,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         engineAbort: async () => { if (o.onAbort) o.onAbort(ctx, windows); }, planRestart, updAsk: async () => true, tm: () => ({ track: (ev, p) => tracked.push(ev + ":" + (p.name || p.stage)) }),
         updAutoGet: () => o.on !== false, updSchedRec: () => ({ target: prefs.updSchedTarget || null, failed: prefs.updSchedFailed || null, manual: prefs.updManualTarget || null }), updSchedReports: () => ({ running: false, next_due_at: null }), updSchedJobs: () => ({}), engineSetup: () => ({ busy: () => false }), _engineRun: null,
         pageAsk: async (x) => (/upIdleUi/.test(x) ? o.uiIdle !== false : !!o.dirty), uiPrefsPatch: (p) => { Object.assign(prefs, p); log.push("prefs:" + Object.keys(p).join("+")); }, _schedRunning: false, venueName: () => "", cloudSt: () => null, TT: {}, tradePaperOnly: () => false, showMain: () => log.push("showMain"), draftMainWin: () => (o.noMain ? null : windows[0] || null),
+        startStep: (_w, fn) => fn(), tradeStopQuit: () => null,   // 0.2.3 trade_stopped(tests/check_shell_telemetry.js 另外測)
         INSTALL_WATCH_MS: 5, console: { error() {} }, setTimeout, process: { platform: o.platform || "darwin" }, BrowserWindow: { getAllWindows: () => windows.filter((w) => !w.closed) }, noteManualTarget: () => log.push("noteManual"), installWatch: () => log.push("installWatch"),
         require: (m) => (m === "electron" ? { powerMonitor: { getSystemIdleTime: () => (o.idle === undefined ? 9999 : o.idle) } } : require(path.join(SHELL, m))), Date: class extends Date { static now() { return o.now || AT(6, 5); } },
         bgWinOn: () => !!o.winOn, updater: () => ({ state: () => ({ phase: o.phase || "ready", version: "0.1.99" }), install: (a) => { log.push("install"); ctx.installArg = a; if (o.installRes) return o.installRes; const win = mkWin(true); ctx.fired = true; ctx.prevented = fireClose(win); return { ok: true }; } }) };

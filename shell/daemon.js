@@ -28,6 +28,8 @@ const CMD_TIMEOUT_MS = { manage_optimize: 150000, rename_strategy: 90000 };
 // touchance_local(達錢行情連接,shell/touchance_local.js):沒有憑證,但會在用戶機上起常駐行程、開本機連線,只准主行程送
 // strategy_import(拉回這台電腦,shell/transfer.js down):主行程比過兩份 sha256、把檔寫進 state/transfer_in/<id>/ 之後才送,
 // 指令只帶暫存代號與雜湊;renderer 送不了,也就塞不進任意的檔
+// send() 記下最近一次真的寫出去的這幾道(trade_stopped 的用戶三類,telemetry.js STOP_USER_CMD 同一組)
+const STOP_CMDS = new Set(["halt", "close_all", "close_then_unbind", "credentials_remove", "credentials"]);
 const MAIN_ONLY_COMMANDS = new Set(["preferences_set", "reply_lang_set", "president_local", "capital_local", "sinopac_local", "touchance_local", "strategy_import"]);
 const PRESIDENT_OPS = ["setup", "cert", "secrets", "probe", "host", "test_order", "start", "stop"];   // = runtime president_connect.LOCAL_OPS
 const CAPITAL_OPS = ["setup", "bind", "secrets", "probe", "start", "stop"];   // = runtime capital_local.LOCAL_OPS
@@ -211,7 +213,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
   const inDir = path.join(stateDir, "local_cmd", "in"), ackDir = path.join(stateDir, "local_cmd", "ack");
   const statusFile = path.join(stateDir, "local_status.json");
   let child = null, secret = null, stopping = false, lastExit = null, restarts = 0;
-  let lockTries = 0, lockTimer = null, lockNextAt = 0, startedAt = 0;
+  let lockTries = 0, lockTimer = null, lockNextAt = 0, startedAt = 0, lastCmd = null;
 
   function start() {
     if (child) return true;
@@ -312,6 +314,8 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     let id;
     try { fs.mkdirSync(inDir, { recursive: true }); id = writeCommand(cmd, args, live); }
     catch (e) { return { ok: false, error: e.message === "TOO_LARGE" ? "TOO_LARGE" : "WRITE_FAILED" }; }
+    // trade_stopped 分用戶三類用(telemetry.js stopWhy):只記指令名與時間,不記參數(credentials 帶金鑰)
+    if (STOP_CMDS.has(cmd)) lastCmd = { cmd, at: Date.now() };
     if (!live) return { ok: true, result: { queued: true } };
     const closes = cmd === "close_all" || cmd === "close_then_unbind";
     if (closes) closeSent.set(id, Date.now());
@@ -364,7 +368,8 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 在等鎖(nextAt = 下一次嘗試的時間)或重試剛起、還沒撐過 settle(nextAt:null)。重試用完 → null,畫面回到 lastExit.code === 3 的失敗狀態
     const lockRetry = lockTimer ? { attempt: lockTries, max: lockRetryMs.length, nextAt: lockNextAt }
       : (lockTries > 0 && child && Date.now() - startedAt < lockSettleMs ? { attempt: lockTries, max: lockRetryMs.length, nextAt: null } : null);
-    return { running: !!child, alive, stopping, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report, closing: closingNow() };
+    // startedAt:這次起常駐程式前的 Date.now()(毫秒);trade_stopped 拿它認報告是不是這一場的
+    return { running: !!child, alive, stopping, startedAt, lockRetry, lastExit: lastExit && { code: lastExit.code, at: lastExit.at, error: lastExit.error || null }, restarts, report, closing: closingNow() };
   }
 
   /* ── 權益歷史 ─────────────────────────────────────────────
@@ -483,7 +488,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     return { president: P.twHeld(r, "president", twMemo.president), capital: P.twHeld(r, "capital", twMemo.capital) };
   }
 
-  return { start, stop, send, status, equity, events, noteQuit, sealPresident, sealCapital, twHeld, sealSinopac, _eqTick: eqTick, isRunning: () => !!child };
+  return { start, stop, send, status, equity, events, noteQuit, lastCmd: () => lastCmd, sealPresident, sealCapital, twHeld, sealSinopac, _eqTick: eqTick, isRunning: () => !!child };
 }
 /* close_all 的 ack(runtime command_listener._cmd_close_all):只有 started / already_running 真的有平倉程式在跑;
    halted_only、halted_capital_manual、nothing_closed、capital_manual 只掛了暫停(或什麼都沒送),事件列不能寫成在平倉 */

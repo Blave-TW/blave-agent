@@ -3755,6 +3755,10 @@ msgstr "回合失敗的提示上按了什麼、之後那一輪有沒有成功"
 msgid "priv.c.stuck.11"
 msgstr "更新失敗時，記 app 位置與錯誤的類別，不含路徑與原文"
 
+# 0.2.3 trade_stopped(本機自動下單為什麼停;spec strategy-stop-reason-telemetry-2026-12-16 §4,Wei 定稿)
+msgid "priv.c.stuck.12"
+msgstr "自動下單停下來時，記原因類別與跑了多久"
+
 msgid "priv.c.auth.h"
 msgstr "登入與金鑰"
 

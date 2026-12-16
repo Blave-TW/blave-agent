@@ -3730,6 +3730,10 @@ msgstr "What you pressed on a failed-turn notice, and whether the next turn work
 msgid "priv.c.stuck.11"
 msgstr "When an update fails: the kind of app location and error, never the path or message"
 
+# 0.2.3 trade_stopped (why local auto-trading stopped)
+msgid "priv.c.stuck.12"
+msgstr "When auto-trading stops: the kind of reason and how long it ran"
+
 msgid "priv.c.auth.h"
 msgstr "Sign-in and keys"
 

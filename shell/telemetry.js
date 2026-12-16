@@ -1,6 +1,6 @@
 // Blave 電腦版 — 使用追蹤(主行程用)。每個事件與屬性值的語意、送出點:api/openclaw/desktop_telemetry_registry.json
 //
-// 只回答一件事:「哪一步發生了(或卡在哪一步)、什麼時候、哪個版本」;啟動真錢下單另記接的是哪一家(live_venue)。三十個事件、每個事件的屬性都是列舉——
+// 只回答一件事:「哪一步發生了(或卡在哪一步)、什麼時候、哪個版本」;啟動真錢下單另記接的是哪一家(live_venue);本機自動下單停下來時記原因類別、模擬或真錢、跑了多久的區間(trade_stopped)。三十個事件、每個事件的屬性都是列舉——
 // 這個檔**沒有任何自由文字的入口**:對話、策略碼、策略名、標的、金額、部位、金鑰、路徑進不來,
 // 不是靠呼叫端自律,是 track() 只認下面這張表(api 端還有同一張白名單再擋一次)。唯一的表外屬性是 strat_* 的 sid:
 // 只收 16 hex、由 strategySteps 用本機秘密對資料夾名算出(sidOf),名字本身照樣不出門。
@@ -535,6 +535,10 @@ const EVENTS = {
   // 0.2.3 真錢下單接哪一家(spec desktop-live-venue-telemetry-2026-12-15;主行程在〔啟動下單〕送出成功時送,清單由 liveVenues 判;api 白名單同一份)。被帳戶確認擋下(held)不送
   // 不帶帳戶、金額、策略
   live_venue: { v: ["binance", "okx", "bingx", "gateio", "bybit", "stockcoin", "bitget", "bitunix", "capital", "president", "sinopac", "other"] },
+  // 0.2.3 本機自動下單為什麼停(spec strategy-stop-reason-telemetry-2026-12-16;主行程判,見 createTradeStop)。why 值與順序同 api EVENTS,
+  // kind／dur 在 api 是 EXTRA_PROPS(只進去重鍵)。不帶策略、交易所、金額、HALT 原文、送過的指令
+  trade_stopped: { why: ["update", "quit", "user_unbind", "user_close", "user_pause", "halt_recon", "halt_ledger", "halt_exec", "halt_hang", "halt_close", "halt_other", "proc_died", "os_end", "killed", "other"],
+    kind: ["paper", "real"], dur: ["lt1h", "1_24h", "1_7d", "7_30d", "gt30d"] },
 };
 // `claude auth status` 的 authMethod 原值 → cli_auth 的 how(隨包 CLI 2.1.281 的 auth status 只會給這六個)。唯一的一份:
 // 主行程 detectAgents 算好放進 out.claude.how,畫面與主行程都讀那一欄。null／缺 = none,表外 = other
@@ -563,6 +567,127 @@ function liveVenues(report, ready) {
   for (const k of Object.keys(vs)) if (ready(vs[k])) add(k);
   for (const a of Array.isArray(r.trade_accounts) ? r.trade_accounts : []) if (a && a.bound === true && typeof a.id === "string" && ACCOUNT_RE.test(a.id)) add(a.venue);
   return out;
+}
+/* ── trade_stopped(spec strategy-stop-reason-telemetry-2026-12-16 §2–§3)──
+   單位是整台電腦的自動下單。runState 的 live = main.js tradeLive(st) 的真假(不在這裡重算)。由上往下第一個符合 */
+function runState(st, live) {
+  if (live) return "live";
+  const r = st && st.report && typeof st.report === "object" ? st.report : null;
+  if (r && r.halt && r.halt.halted === true) return "off:halt";
+  const rc = r && r.daemon && r.daemon.reconciler;
+  if (st && (st.running === false || (rc && rc.running === false))) return "off:proc";
+  return "unknown";
+}
+// HALT 的 source 是自動來源:照 source、不看指令(換綁後帳戶守門自己掛的 reconciler HALT 不是用戶解綁)
+const STOP_HALT_SRC = { reconciler: "halt_recon", portfolio: "halt_ledger", execute: "halt_exec", hang_watch: "halt_hang", close_symbol: "halt_close" };
+// 外殼最近真的寫出去的指令(daemon.js lastCmd)→ 用戶三類;只在 source 是 web／flatten／user 或缺值時看
+const STOP_USER_CMD = { close_then_unbind: "user_unbind", credentials_remove: "user_unbind", credentials: "user_unbind", close_all: "user_close", halt: "user_pause" };
+const STOP_CMD_MS = 60 * 1000;
+// first = 第一次看到 off 的那一輪鎖住的大類;halt = 狀態檔的 report.halt;lastCmd = { cmd, at }
+function stopWhy({ halt, lastCmd, nowMs, first }) {
+  if (first === "off:proc") return "proc_died";
+  if (first !== "off:halt") return "other";
+  const h = halt && typeof halt === "object" ? halt : {}, src = typeof h.source === "string" ? h.source : null;
+  if (src && Object.prototype.hasOwnProperty.call(STOP_HALT_SRC, src)) return STOP_HALT_SRC[src];
+  if (src !== null && src !== "web" && src !== "flatten" && src !== "user") return "halt_other";
+  const age = lastCmd && typeof lastCmd.at === "number" ? nowMs - lastCmd.at : -1;
+  if (age >= 0 && age <= STOP_CMD_MS && Object.prototype.hasOwnProperty.call(STOP_USER_CMD, lastCmd.cmd)) return STOP_USER_CMD[lastCmd.cmd];
+  if (h.closing === true || src === "flatten") return "user_close";
+  if (src === "web" || src === "user") return "user_pause";
+  return "halt_other";
+}
+const HOUR_MS = 60 * 60 * 1000;
+function durBucket(ms) {
+  if (!(ms >= HOUR_MS)) return "lt1h";   // 負的(時鐘往回跳)與 NaN 夾到最小桶
+  if (ms < 24 * HOUR_MS) return "1_24h";
+  if (ms < 7 * 24 * HOUR_MS) return "1_7d";
+  if (ms < 30 * 24 * HOUR_MS) return "7_30d";
+  return "gt30d";
+}
+const STOP_PROC_MS = 120 * 1000;   // off:proc 連續這麼久沒回到 live 才算停
+const STOP_SEEN_MS = 10 * 60 * 1000;   // 在跑記號的 seenAt 多久寫一次檔
+const STOP_BOOT_MS = 10 * 60 * 1000;   // 上一場沒收尾的那則,啟動後多久送(開機當下網路多半還沒好)
+const RUN_KINDS = ["paper", "real"];
+// 在跑記號 ui-prefs.tradeRun = { kind, startedAt, seenAt, boot? }。boot = 上一場判好、等時機送出的 why(killed／os_end)
+function runMarkOf(x) {
+  if (!x || typeof x !== "object" || RUN_KINDS.indexOf(x.kind) < 0 || !Number.isFinite(x.startedAt) || !Number.isFinite(x.seenAt)) return null;
+  const m = { kind: x.kind, startedAt: x.startedAt, seenAt: x.seenAt };
+  if (x.boot !== undefined) { if (x.boot !== "killed" && x.boot !== "os_end") return null; m.boot = x.boot; }
+  return m;
+}
+/* o:{ now(), read() → ui-prefs 的 tradeRun, write(mark|null), track(props, done) → bool, lastCmd() → {cmd, at}|null, ready(venue) }
+   判類與清記號不看使用資料開關;送不送只由 track() 決定(關著時發生的,打開後也不補)。只送一次:送出(或交給 track)那一刻就清記號 */
+function createTradeStop(o) {
+  let mark, booted = false, pending = null;
+  const now = () => o.now();
+  const get = () => { if (mark === undefined) { try { mark = runMarkOf(o.read()); } catch (_) { mark = null; } } return mark; };
+  const put = (m) => { mark = m; try { o.write(m); } catch (_) { /* 記不住:最壞是下次啟動少一則補報 */ } };
+  const kindOf = (st) => (liveVenues(st && st.report, o.ready).length ? "real" : "paper");
+  // 報告是這一場的:常駐程式的 started_at(秒、捨去)不早於外殼這次起它的時間(毫秒)。不能把左邊乘 1000 去比
+  const ours = (st) => { const d = st && st.report && st.report.daemon; return !!d && typeof d.started_at === "number" && typeof st.startedAt === "number" && st.startedAt > 0 && d.started_at >= Math.floor(st.startedAt / 1000); };
+  function send(why, m, durMs) {
+    const props = { why, kind: m.kind, dur: durBucket(durMs) };
+    return new Promise((r) => { let out = false; try { out = o.track(props, () => r(why)); } catch (_) { out = false; } if (!out) r(why); });
+  }
+  function finish(why) {
+    const m = get();
+    pending = null; put(null);
+    return send(why, m, now() - m.startedAt);
+  }
+  function flushBoot() {
+    const m = get();
+    if (!m || !m.boot) return null;
+    put(null);
+    return send(m.boot, m, m.seenAt - m.startedAt);
+  }
+  return {
+    // 啟動時(sessionBoot)叫一次,unclean = 那一次 sessionOpen() 的回傳值。回 true = 有補報要排 STOP_BOOT_MS 之後送
+    boot(unclean) {
+      booted = true;
+      const m = get();
+      if (!m) return false;
+      if (!m.boot) put(Object.assign({}, m, { boot: unclean === true ? "killed" : "os_end" }));
+      return true;
+    },
+    bootDue: () => flushBoot(),
+    /* 每輪 traySync。busy = 結束或更新收工途中(quitting／quitConfirmed／restarting):那幾條自己判,這裡不判。回送出的那則(Promise)或 null */
+    tick(st, live, busy) {
+      if (!booted || busy) return null;
+      const s = runState(st, live), m = get();
+      if (s === "live") {
+        pending = null;
+        if (m && !m.boot) {
+          const k = kindOf(st);
+          if (k !== m.kind || now() - m.seenAt >= STOP_SEEN_MS) put(Object.assign({}, m, { kind: k, seenAt: now() }));
+          return null;
+        }
+        if (!ours(st)) return null;   // 上一場的舊報告:app 被殺後馬上重開,新的常駐程式還沒寫檔
+        const old = m && m.boot ? flushBoot() : null;
+        put({ kind: kindOf(st), startedAt: now(), seenAt: now() });
+        return old;
+      }
+      if (!m || m.boot || s === "unknown") return null;
+      if (!pending) { pending = { first: s, at: now(), halt: s === "off:halt" ? st.report.halt : null }; return null; }
+      // HALT 多等一輪(closing 與指令的 ack 落地);off:proc 滿 120 秒。大類照第一輪鎖住的
+      if (pending.first === "off:halt" || now() - pending.at >= STOP_PROC_MS) {
+        const h = s === "off:halt" ? st.report.halt : pending.halt;
+        return finish(stopWhy({ halt: h, lastCmd: o.lastCmd(), nowMs: now(), first: pending.first }));
+      }
+      return null;
+    },
+    /* 結束 app／更新重開放行那一刻(同步、不看開關)。confirmed = 走過下單中的確認:"quit"／"update";沒有就 null。
+       帶 boot 的記號不判、原樣留著(下次啟動照舊補報)。回送出的那則(Promise)或 null */
+    quit(st, live, confirmed) {
+      const m = get();
+      if (!m || m.boot) return null;
+      let why;
+      if (confirmed === "quit" || confirmed === "update") why = confirmed;
+      else if (pending) why = stopWhy({ halt: pending.first === "off:halt" ? (runState(st, live) === "off:halt" ? st.report.halt : pending.halt) : null, lastCmd: o.lastCmd(), nowMs: now(), first: pending.first });
+      else if (runState(st, live) === "off:halt") why = stopWhy({ halt: st.report.halt, lastCmd: o.lastCmd(), nowMs: now(), first: "off:halt" });
+      else why = "other";
+      return finish(why);
+    },
+  };
 }
 const HEARTBEAT_MS = 10 * 60 * 1000;   // 啟動後 10 分鐘起每 10 分鐘看一次;當天送過就不出門(啟動當天另有 app_open)
 // 策略三步:每分鐘看一次狀態檔(daemon 每 15 秒寫);步驟 → 事件。已送過的雜湊每步最多留這麼多個(超過丟最舊的)
@@ -839,4 +964,4 @@ function sessionOpen(file) {
 const sessionClose = (file) => sessionMark(file, true);
 
 module.exports = { createTelemetry, EVENTS, EXTRA, FEATURE_EXTRA, FROM_RENDERER, STRAT_KINDS, STRAT_MARKETS, statusHeaders, anyBacktest, cliAuthHow,
-  liveVenues, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };
+  liveVenues, runState, stopWhy, durBucket, createTradeStop, STOP_BOOT_MS, rendGoneKind, createCrashWatch, sessionOpen, sessionClose };

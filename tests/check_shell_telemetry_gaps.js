@@ -116,10 +116,14 @@ const NEW = {
       && /const sessionFile = \(\) => path\.join\(BASE, "state", "session\.json"\);/.test(mainSrc)
       && mainSrc.indexOf('startStep("session mark"') > mainSrc.indexOf("app.whenReady().then(() => {"));
     // sessionBoot 真的切出來跑:上次沒正常結束 → 補一則 unclean_exit;新安裝 BASE 還不在 → 建成 0700(同引擎安裝那一步)
-    const boot = (base) => { const tracked = []; const ctx = { BASE: base, fs, require: (m) => (m === "./telemetry" ? T : require(m)), sessionFile: () => path.join(base, "state", "session.json"), crashTrack: (k) => tracked.push(k) };
+    // tradeStop:trade_stopped 的在跑記號(tests/check_shell_telemetry.js 另外測);這裡只看 sessionOpen 那一次的回傳值原樣交過去
+    const stopBoots = [];
+    const boot = (base) => { const tracked = []; const ctx = { BASE: base, fs, require: (m) => (m === "./telemetry" ? T : require(m)), sessionFile: () => path.join(base, "state", "session.json"), crashTrack: (k) => tracked.push(k),
+      tradeStop: () => ({ boot: (u) => { stopBoots.push(u); return false; } }), startStep: (_w, fn) => fn(), setTimeout };
       new Function("ctx", "with (ctx) { " + cut(mainSrc, "function sessionBoot(") + "\n ctx.boot = sessionBoot; }")(ctx); ctx.boot(); return tracked; };
     const nb = path.join(ROOT, "newhome", "Blave");
-    t("sessionBoot:新安裝不報;再開一次(上一次沒走到 will-quit)報 unclean_exit", boot(nb).length === 0 && boot(nb).join() === "unclean_exit");
+    t("sessionBoot:新安裝不報;再開一次(上一次沒走到 will-quit)報 unclean_exit;trade_stopped 拿到同一個值(false、true)",
+      boot(nb).length === 0 && boot(nb).join() === "unclean_exit" && JSON.stringify(stopBoots) === "[false,true]");
     if (process.platform !== "win32") t("…BASE 由它先建時是 0700", (fs.statSync(nb).mode & 0o777) === 0o700, (fs.statSync(nb).mode & 0o777).toString(8)); }
 
   // ── app_quit + first_abort:before-quit 那段等待 ──
@@ -127,7 +131,7 @@ const NEW = {
     const rig = (o = {}) => {
       const sent = [];
       const win = o.win === null ? null : { isDestroyed: () => false, webContents: { executeJavaScript: (js) => (o.hangPage ? new Promise(() => {}) : /quitScreen\(\)/.test(js) ? Promise.resolve(o.screen || "workspace") : Promise.resolve(null)) } };
-      const ctx = { QUIT_TEL_MS: o.ms || 1500, quitScreenSeen: o.seen || null, quitTelSent: false, draftMainWin: () => win, telemetryLive: () => o.live !== false,
+      const ctx = { QUIT_TEL_MS: o.ms || 1500, quitScreenSeen: o.seen || null, quitTelSent: false, draftMainWin: () => win, telemetryLive: () => o.live !== false, quitStopSend: o.stopSend || null,
         _engineSetup: o.eng ? { snapshot: () => o.eng } : null,
         tm: () => ({ isEnabled: () => o.enabled !== false, track: (ev, p, done) => { if (o.off) return false; sent.push(ev + ":" + Object.values(p)[0]); if (!o.hangPost) setTimeout(() => done({ status: 200 }), 5); return true; } }) };
       new Function("ctx", "with (ctx) { " + SRC + "\n ctx.quitScreenRead = quitScreenRead; ctx.quitTelOnce = quitTelOnce; ctx.quitTelemetry = quitTelemetry; }")(ctx);
@@ -149,6 +153,9 @@ const NEW = {
     t("頁面不回(卡住):半秒後用 other 照送", hp && r.sent.join() === "app_quit:other" && Date.now() - t0 >= 450, Date.now() - t0);
     r = rig({ hangPost: true, ms: 300 }); t0 = Date.now(); const hq = await within(r.ctx.quitTelemetry()); const dt = Date.now() - t0;
     t("送不出去(post 一直沒回):等滿 QUIT_TEL_MS 就走", hq && r.sent.length === 1 && dt >= 280, dt);
+    { let settled = false; const stopSend = sleep(150).then(() => { settled = true; });
+      r = rig({ stopSend, ms: 60000 }); const ws = await within(r.ctx.quitTelemetry());
+      t("trade_stopped:before-quit 放行時判好的那一則(quitStopSend)併進 sends,等它出門才走", ws && settled && r.sent.join() === "app_quit:workspace"); }
     r = rig({ off: true, ms: 60000 });
     t("track 沒排出門(關了):不等", (await within(r.ctx.quitTelemetry())) && r.sent.length === 0);
     t("quitTelOnce:開發版(不送)/ 追蹤關著 → 不擋;會送 → 整次結束只擋一次", rig({ live: false }).ctx.quitTelOnce() === false && rig({ enabled: false }).ctx.quitTelOnce() === false

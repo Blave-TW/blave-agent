@@ -511,7 +511,37 @@ process.on("warning", (w) => { if (w && w.name === "UnhandledPromiseRejectionWar
 // ready 之後、拿到單一實例鎖的那一份才叫:上一次沒走到 will-quit 就補一則 unclean_exit,這一次先記成還沒正常結束
 function sessionBoot() {
   if (!fs.existsSync(BASE)) fs.mkdirSync(BASE, { recursive: true, mode: 0o700 });   // 新安裝:BASE 由這裡先建,權限要跟引擎安裝建的一樣(對話、金鑰都在裡面)
-  if (require("./telemetry").sessionOpen(sessionFile())) crashTrack("unclean_exit");
+  const unclean = require("./telemetry").sessionOpen(sessionFile());   // 只能叫這一次:第二次恆回 true
+  if (unclean) crashTrack("unclean_exit");
+  // trade_stopped:上一場在跑時 app 沒了 → 判成 killed／os_end,啟動後 10 分鐘才送(主行程自己的一次性計時,不借心跳)
+  if (tradeStop().boot(unclean)) { const t = setTimeout(() => startStep("trade stop boot", () => tradeStop().bootDue()), require("./telemetry").STOP_BOOT_MS); if (t.unref) t.unref(); }
+}
+/* ── 自動下單為什麼停(trade_stopped;判法在 telemetry.js createTradeStop)──
+   在跑記號存 ui-prefs 的 tradeRun;只有拿到單一實例鎖的那一份判與寫。結束確認那一刻記 quitTradeOk,放行時當場判類 */
+let _tradeStop = null, quitTradeOk = null, quitStopSend = null;
+function tradeStop() {
+  if (!_tradeStop) _tradeStop = require("./telemetry").createTradeStop({
+    now: () => Date.now(),
+    read: () => uiPrefsRead().tradeRun,
+    write: (m) => uiPrefsPatch({ tradeRun: m }),
+    track: (props, done) => tm().track("trade_stopped", props, done),
+    lastCmd: () => (_tradeHost ? _tradeHost.lastCmd() : null),
+    ready: venueReady,
+  });
+  return _tradeStop;
+}
+function tradeStopTick(st, live) {
+  if (app.hasSingleInstanceLock()) tradeStop().tick(st, !!live, quitting || quitConfirmed || quitDone || !!restarting);
+}
+// 結束 app／更新重開放行那一刻:同步判類、清記號,不看使用資料開關(送不送交給 track)。再叫一次時記號已清,不重判
+function tradeStopQuit(confirmed) {
+  try {
+    if (!app.hasSingleInstanceLock()) return null;
+    const st = _tradeHost ? _tradeHost.status() : null;
+    const p = tradeStop().quit(st, !!tradeLive(st), confirmed);
+    if (p) quitStopSend = p;
+    return p;
+  } catch (e) { console.error(`[trade stop] ${(e && e.stack) || e}`); return null; }   // 追蹤永遠不能擋結束
 }
 
 /* ── 結束時在哪個畫面(app_quit)與第一次安裝裝到一半被關掉(engine_setup first_abort)──
@@ -536,6 +566,7 @@ function quitTelemetry() {
   const send = (ev, props) => new Promise((r) => { try { if (!tm().track(ev, props, () => r())) r(); } catch (_) { r(); } });
   const eng = _engineSetup ? _engineSetup.snapshot() : null;   // 要在 engineAbort 之前讀(收掉之後就不是 run 了)
   const sends = [quitScreenRead(null).then((screen) => send("app_quit", { screen }))];
+  if (quitStopSend) sends.push(quitStopSend);   // trade_stopped:before-quit 放行時已判好、交給 track 的那一則
   if (eng && eng.phase === "run" && eng.kind === "first") sends.push(send("engine_setup", { result: "first_abort" }));
   return Promise.race([Promise.all(sends), new Promise((r) => setTimeout(r, QUIT_TEL_MS))]);
 }
@@ -5463,6 +5494,7 @@ async function restartToUpdate(opts) {
       if (anyTurnOrQueued()) return { ok: false, error: "TURN_BUSY" };
       draftOk = true;   // quitAndInstall 會關視窗、走 before-quit
       setRestarting("installing");   // 關窗攔截靠它放行(手機對話開著時不放行就只會藏窗);也擋掉 engineAbort 期間新開的回合
+      startStep("trade stop", () => tradeStopQuit(null));   // 沒在下單:之前停下、還在確認中的那一次照狀態判
       await engineAbort(); const res = updater().install();
       if (res.ok) { noteManualTarget(); used(); installWatch(); } else { draftOk = false; setRestarting(null); }
       return res;
@@ -5480,6 +5512,7 @@ async function restartToUpdate(opts) {
   if (ph !== "ready" && ph !== "blocked") return { ok: false, error: "NOT_READY" };
   used();
   setRestarting("stopping"); quitConfirmed = true; draftOk = true;
+  startStep("trade stop", () => tradeStopQuit("update"));   // 下單中按了更新確認
   try {
     if (_tradeHost) { _tradeHost.noteQuit(); await _tradeHost.stop(); }
     await engineAbort();
@@ -5927,6 +5960,7 @@ function traySync() {
   const st = _tradeHost ? _tradeHost.status() : null, live = tradeLive(st);
   if (live) lastVenue = live.venue;
   startStep("live mark", () => liveMarkSync(st, live));
+  startStep("trade stop", () => tradeStopTick(st, live));
   startStep("login notify", () => loginNotifySync(st));
   const maybe = live || tradeMaybeLive(st), show = !!maybe || trayLabelsIn;
   const m = { local: trayLocalLine(live, st), cloud: trayCloudLine(), update: updateWaiting() || restarting ? { ask: !!maybe, busy: !!(anyTurn() || restarting), restarting: !!restarting } : null, pause: !!maybe, quit: trayQuitLabel(maybe) };
@@ -6315,7 +6349,7 @@ app.on("before-quit", (e) => {
       // 雲端也「確定在下單」時多一句:結束這個 app 不影響雲端。不確定就不說(那一句是在替雲端做保證)
       detail: draftNoted(twAny ? twBody()
         : TT.quitDetail(tmLabels.quitBody.replace("{venue}", () => venueName(live.venue)), TT.cloudTrading(cloudSt()) ? tmLabels.quitCloudNote : "")), buttons: sg.buttons, defaultId: sg.defaultId, cancelId: sg.cancelId })
-      .then((r) => { quitAsking = false; if (r.response === sg.goIndex) { quitConfirmed = true; if (_tradeHost && live) _tradeHost.noteQuit(); app.quit(); } else quitCanceled(); }, () => { quitAsking = false; quitCanceled(); });
+      .then((r) => { quitAsking = false; if (r.response === sg.goIndex) { quitConfirmed = true; if (_tradeHost && live) { quitTradeOk = "quit"; _tradeHost.noteQuit(); } app.quit(); } else quitCanceled(); }, () => { quitAsking = false; quitCanceled(); });
     return;
   }
   // 本機 agent 回合還在跑(可能正在更新雲端主機):結束會把它斷掉,先問一次(同自動下單那一道;已經確認過就不再問)
@@ -6331,6 +6365,8 @@ app.on("before-quit", (e) => {
       .then((r) => { quitAsking = false; if (r.response === sg.goIndex) { quitConfirmed = true; app.quit(); } else quitCanceled(); }, () => { quitAsking = false; quitCanceled(); });
     return;
   }
+  // 自動下單為什麼停(trade_stopped):框都過了、放行這一刻判類並清記號。放在 quitTelOnce() 之前:開關關著也要清(R2)
+  if (!quitting && typeof tradeStopQuit === "function") tradeStopQuit(quitTradeOk);
   // 結束時在哪個畫面(app_quit)、第一次安裝被關掉(first_abort):問過的框都過了才送,等它出門再走(最多 QUIT_TEL_MS)。
   // 更新重開(restarting)不擋:quitAndInstall 途中多一次 preventDefault 會讓它裝了不重開
   if (!quitting && !restarting && typeof quitTelOnce === "function" && quitTelOnce()) {
