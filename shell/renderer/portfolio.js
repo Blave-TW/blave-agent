@@ -372,13 +372,15 @@ function cfgAutoNext(w, x) {
     if (!x.bound) return wait;                     // 回報的 save_routing.bound 還沒有這一家
     if (!x.draft) return drop(null);               // 那一刻草稿已經不在(自己存了、還原了):不送
     if (x.modal || x.typing) return wait;
-    // 機器沒有 if_idle(舊 runtime)、對帳器活著或判不出、重開沒確認停住、草稿會平掉帳上可能還有的部位(啟動框不列那筆賣單):退回一般儲存
-    if (!x.ifIdle || !x.fresh || x.recAlive || x.unconfirmed || x.closesHeld) return drop("cfg_as_skip");
+    // 機器沒有 if_idle(舊 runtime)、對帳器活著或判不出、重開沒確認停住、草稿會平掉帳上可能還有的部位(啟動框不列那筆賣單)、
+    // 草稿新增的策略是 Type B 或判不出型別(新選入就會被機器背景跑一次,spec R3):退回一般儲存
+    if (!x.ifIdle || !x.fresh || x.recAlive || x.unconfirmed || x.closesHeld || x.addsTypeB) return drop("cfg_as_skip");
     return { act: "save", ev: null };
   }
   if (!x.here) return drop("cfg_start_left");
   if (x.draft) return drop("cfg_start_edit");
   if (x.failed) return drop("cfg_start_stuck");
+  if (x.unconfirmed) return drop("cfg_start_nogo");   // 等的時候機器重開過、沒確認停住:頁首主鈕是暫停那一側,不自動開
   // 第一次讀帳回來、回報帶回剛存的金額、沒有過場與別的框、焦點不在金額格,才判得出頁首主鈕
   if (x.modal || x.typing || x.pending || x.firstRead || !x.applied || x.settling) return wait;
   return x.goKey === "po.goIdle" || x.goKey === "po.goHalt" ? { act: "open", ev: null } : drop("cfg_start_nogo");
@@ -404,7 +406,10 @@ function cfgAutoFacts(S, w) {
     fresh: !!(st && st.alive && st.report),
     recAlive: trRecRunning(st) || !!(r.reconciler && r.reconciler.alive) || !!(sup && sup.running === true),
     unconfirmed: trRestartUnconfirmed(r),
-    closesHeld: Object.keys(stored).some((n) => Number(stored[n]) > 0 && !(Number(cur[n]) > 0) && trStratHeld(n) !== false),
+    // 換合約草稿會平舊合約:一律算(保守)
+    closesHeld: trCtDirty(trNames()) || Object.keys(stored).some((n) => Number(stored[n]) > 0 && !(Number(cur[n]) > 0) && trStratHeld(n) !== false),
+    // 新選入的策略:回報 strategy_kinds 說是 A／C 才算確定不是 Type B;讀不到型別一律當可能是
+    addsTypeB: Object.keys(cur).some((n) => !(n in stored) && !["A", "C"].includes(((r.strategy_kinds || {})[n] || {}).type)),
     failed: trFailedIds(r).length > 0 || trKeyBad(S.env),
     pending: !!S.pending,
     firstRead: trFirstReadPending(r),

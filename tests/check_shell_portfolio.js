@@ -233,12 +233,37 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     ["trAmountsEdited", "trUnsaved"].forEach((n) => { if (vm.runInContext("typeof " + n, ctx) === "undefined") vm.runInContext(cutF(src, n), ctx); });
     ctx.ENV = { cur: "local" }; vm.runInContext(cutF(psrc, "cfgAutoNext") + cutF(psrc, "cfgAutoFacts"), ctx);
     const keepDoc = ctx.document; ctx.document = Object.assign({}, keepDoc, { activeElement: null, querySelector: () => null });
-    const facts = (extra, hs) => { const b = Object.assign(bag({ paper: V }, Object.assign({ save_routing: { bound: ["paper"], default: "paper", routes: {} }, amounts_if_idle: true, reconciler: { alive: false } }, extra)), { open: true, view: "po", poTab: "cfg" });
+    const facts = (extra, hs, o) => { const b = Object.assign(bag({ paper: V }, Object.assign({ save_routing: { bound: ["paper"], default: "paper", routes: {} }, amounts_if_idle: true, reconciler: { alive: false },
+        strategy_kinds: { btc: { type: "A" }, tw: { type: "A" }, new1: { type: "A" } } }, extra)), { open: true, view: "po", poTab: "cfg" });
+      const op = o || {}; if (op.prep) op.prep(b);
       ctx.TR = b; ctx.TR_BAGS = { local: b }; vm.runInContext(`envHeadState = () => ${J(hs || "dead")};`, ctx);
-      return vm.runInContext("TR = this.TR; cfgAutoNext(TR.cfgAuto = { phase: 'save', venue: 'paper' }, cfgAutoFacts(TR, TR.cfgAuto))", ctx); };
+      ctx.document.activeElement = op.typing ? { classList: { contains: (c) => c === "amt-in" } } : null;
+      ctx.W = Object.assign({ phase: "save", venue: "paper" }, op.w || {});
+      return vm.runInContext("TR = this.TR; cfgAutoNext(TR.cfgAuto = this.W, cfgAutoFacts(TR, TR.cfgAuto))", ctx); };
     const first = facts({}), alive = facts({ reconciler: { alive: true } }), old = facts({ amounts_if_idle: undefined }), other = facts({ save_routing: { bound: ["binance"], default: "binance", routes: {} } });
     ok("cfgAutoFacts 真的跑:第一次綁定 → 存;對帳器活著、舊 runtime → 不自動存(cfg_as_skip);回報列的不是剛連的那一家 → 等",
       first.act === "save" && alive.act === "drop" && alive.ev === "cfg_as_skip" && old.act === "drop" && old.ev === "cfg_as_skip" && other.act === "wait", J({ first, alive, old, other }));
+    { // 稽核 connect-autosave-desktop 測試缺口:其餘欄位逐一真的跑(每一列只動那一欄)
+      const RU = { stopped: { reason: "machine_restart", gated: false } };
+      const unconf = facts({ reconciler: Object.assign({ alive: false }, RU) }), multi = facts({ trade_accounts: [] }), typing = facts({}, "dead", { typing: true });
+      const newB = facts({}, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
+      const newUnk = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
+      const newTB = facts({ strategy_kinds: { btc: { type: "A" }, tw: { type: "A" }, new1: { type: "B" } } }, "dead", { prep: (b) => { b.picked = new Set(["btc", "tw", "new1"]); b.edits = { btc: 600, new1: 50 }; b.list.push({ name: "new1", displayName: "NEW1", hasBacktest: true, symbol: "ETHUSDT" }); } });
+      // 換合約草稿(台指期才有):判讀本身在 check_shell_trade 測過,這裡把 trCtDirty 換成「有」只看 cfgAutoFacts 有沒有接上
+      const keepCt = ctx.trCtDirty; ctx.trCtDirty = () => true; let ctD; try { ctD = facts({}); } finally { ctx.trCtDirty = keepCt; }
+      const deadHost = facts({}, "dead", { prep: (b) => { b.st.alive = false; } });
+      ok("cfgAutoFacts 真的跑:下單機狀態讀不到(st.alive false)→ 不自動存", deadHost.act === "drop" && deadHost.ev === "cfg_as_skip", J(deadHost));
+      ok("cfgAutoFacts 真的跑:有換合約草稿 → 不自動存(會平舊合約)", ctD.act === "drop" && ctD.ev === "cfg_as_skip", J(ctD));
+      ok("cfgAutoFacts 真的跑:重開沒確認停住、多帳戶 → 不自動存;焦點在金額格 → 等;新選入的是 Type B 或判不出型別 → 不自動存,確定是 A → 存",
+        unconf.act === "drop" && unconf.ev === "cfg_as_skip" && multi.act === "drop" && multi.ev === "cfg_as_skip" && typing.act === "wait"
+        && newTB.act === "drop" && newTB.ev === "cfg_as_skip" && newUnk.act === "drop" && newUnk.ev === "cfg_as_skip" && newB.act === "save", J({ unconf, multi, typing, newB, newUnk, newTB }));
+      const ST = { phase: "start", venue: "paper", sent: { btc: 500, tw: 100000 } }, clean = (b) => { b.edits = {}; b.st.report.last_reconcile = {}; b.st.report.account.venues = { paper: { ok: true, equity: 10000, currency: "USDT", positions: {} } }; };
+      const stOk = facts({}, "dead", { w: ST, prep: clean }), stLag = facts({}, "dead", { w: Object.assign({}, ST, { sent: { btc: 600, tw: 100000 } }), prep: clean });
+      const stFail = facts({}, "dead", { w: ST, prep: (b) => { clean(b); b.st.report.account.venues = { paper: { ok: false, error: "x" } }; } });
+      const stUnconf = facts({ reconciler: Object.assign({ alive: false }, RU) }, "dead", { w: ST, prep: clean });
+      ok("cfgAutoFacts 真的跑(開框那段):回報帶回剛存的金額才判(沒帶回 → 等);連接失敗 → cfg_start_stuck;重開沒確認 → 不開(cfg_start_nogo)",
+        stOk.act !== "wait" && stLag.act === "wait" && stFail.act === "drop" && stFail.ev === "cfg_start_stuck" && stUnconf.act === "drop" && stUnconf.ev === "cfg_start_nogo", J({ stOk, stLag, stFail, stUnconf }));
+      ctx.document.activeElement = null; }
     ctx.document = keepDoc; ctx.TR = keepTR; ctx.envHeadState = keepEHS; delete ctx.TR_BAGS; vm.runInContext("TR = this.TR", ctx);
   }
   { /* 連接後自動儲存(spec connect-autosave-2026-12-15 §2-3):trCfOpen({ auto }) 守門照走、不出框、每一步帶 if_idle;
@@ -247,21 +272,31 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
     const stubs = { trSentBeforeOf: () => null, envJustMark() {}, envPaintLocalDots() {}, trPollSoon() {}, poPaintCfg() {}, trKindOf: () => "rejected", trCtErrKey: () => null,
       trSendError: (r) => String((r && r.error) || "x"), trRejectCode: () => null, trExecState: () => "dead", clearTimeout, setTimeout };
     const added = Object.keys(stubs).filter((k) => { const has = vm.runInContext("typeof " + k, ctx) !== "undefined"; if (!has) ctx[k] = stubs[k]; return !has; });
-    const run = (res, o) => { const sent = [], calls = [], bag0 = bag({ binance: V }), focus = [];
-      bag0.api = { tradeSend: async (cmd, a) => { sent.push([cmd, JSON.parse(J(a))]); return res; }, tradeStatus: async () => bag0.st };
-      ctx.TR = bag0; ctx.BOX = null; ctx.trWith = (_S, f) => f(); ctx.$ = (id) => ({ focus: () => focus.push(id), hidden: true });
+    const run = (res, o, h) => { const sent = [], calls = [], bag0 = bag({ binance: V }), focus = [], hk = h || {};
+      bag0.api = { tradeSend: async (cmd, a) => { sent.push([cmd, JSON.parse(J(a))]); if (hk.during) hk.during(bag0); return res; }, tradeStatus: async () => bag0.st };
+      ctx.TR = bag0; ctx.BOX = null; if (!hk.realWith) ctx.trWith = (_S, f) => f(); ctx.$ = (id) => ({ focus: () => focus.push(id), hidden: true });
+      const keepPaperTw = ctx.trPaperTw; if (hk.paperTw) ctx.trPaperTw = hk.paperTw;
       let how;
       try { how = vm.runInContext("TR = this.TR; trCfOpen", ctx)(Object.assign({ names: ["btc", "tw"], stored: { btc: 500, tw: 100000 }, auto: true,
         onSaved: () => calls.push("saved"), onFail: () => calls.push("fail"), onBusy: () => calls.push("busy"), onSkip: () => calls.push("skip") }, o || {})); }
-      finally { ctx.trWith = keepWith; }
+      finally { ctx.trWith = keepWith; ctx.trPaperTw = keepPaperTw; }
       return { how, box: ctx.BOX, bag: bag0, wait: () => new Promise((r) => setTimeout(r, 20)).then(() => ({ sent, calls, focus, edits: bag0.edits, save: bag0.save, err: bag0.saveErr })) };
     };
     const okR = run({ ok: true, result: {} }), busyR = run({ ok: false, error: "ValueError: RECONCILER_ALIVE: reconciler is running" }), badR = run({ ok: false, error: "ValueError: amounts must be numbers" });
     const badCell = (() => { const r0 = bag({ binance: V }); r0.bad = { btc: "x" }; r0.api = { tradeSend: async () => ({ ok: true }) }; ctx.TR = r0; return vm.runInContext("TR = this.TR; trCfOpen", ctx)({ names: ["btc"], stored: { btc: 500 }, auto: true }); })();
     const manual = run({ ok: true, result: {} }, { auto: false });
+    // 稽核缺口:存不進去(blocked:模擬交易台股往上加)不送;送出前設定變讀不到(onOk 第一道)叫 onSkip;送出到 ack 之間又打了字 → 草稿不清
+    const blockedR = run({ ok: true, result: {} }, null, { paperTw: (n) => n === "btc" });
+    const unreadR = run({ ok: true, result: {} }, null, { realWith: true });
+    const typedR = run({ ok: true, result: {} }, null, { during: (b) => { b.edits = Object.assign({}, b.edits, { tw: 123 }); if (b.raw) b.raw.tw = "123"; } });
     ctx.TR = keepTR; ctx.$ = keep$; vm.runInContext("TR = this.TR", ctx);
+    ok("自動儲存:存不進去(blocked)不出框、不是 sent", blockedR.how !== "sent" && !blockedR.box, J([blockedR.how, !!blockedR.box]));
     ok("自動儲存:不出框、回 sent;有壞格回的不是 sent(不送);不帶 auto 照舊開框", okR.how === "sent" && !okR.box && badCell !== "sent" && !!manual.box && manual.how !== "sent", J([okR.how, !!okR.box, badCell, !!manual.box]));
-    global.__cfgAutoTest = Promise.all([okR.wait(), busyR.wait(), badR.wait(), (manual.box && manual.box.onOk ? (ctx.trWith = (_S, f) => f(), Promise.resolve(manual.box.onOk()).finally(() => { ctx.trWith = keepWith; })) : Promise.resolve()).then(manual.wait)]).then(([o, b, x, m]) => {
+    global.__cfgAutoTest = Promise.all([blockedR.wait(), unreadR.wait(), typedR.wait()]).then(([bl, un, ty]) => {
+      ok("自動儲存遇 blocked:什麼都沒送、沒有回呼", bl.sent.length === 0 && bl.calls.length === 0, J(bl));
+      ok("自動儲存送出前設定讀不到(onOk 那一道):不送、叫 onSkip(記號清得掉)", un.sent.length === 0 && J(un.calls) === J(["skip"]), J(un));
+      ok("自動儲存送出到 ack 之間又打了字:存好(onSaved)但草稿不清(剛打的 tw 留著),之後由 cfgAutoCheck 判成改了表", J(ty.calls) === J(["saved"]) && ty.save === "saved" && ty.edits.tw === 123 && ty.edits.btc === 600, J(ty));
+    }).then(() => Promise.all([okR.wait(), busyR.wait(), badR.wait(), (manual.box && manual.box.onOk ? (ctx.trWith = (_S, f) => f(), Promise.resolve(manual.box.onOk()).finally(() => { ctx.trWith = keepWith; })) : Promise.resolve()).then(manual.wait)]).then(([o, b, x, m]) => {
       ok("自動儲存:每一步帶 if_idle;成功 onSaved、草稿清掉、已儲存", o.sent.length === 1 && o.sent[0][0] === "amounts" && o.sent[0][1].if_idle === true && J(o.calls) === J(["saved"]) && J(o.edits) === "{}" && o.save === "saved", J(o));
       // 接線:trCfOpen 真的組出來的那一份,過主行程同一道 daemon.argsOk(假 tradeSend 不驗形狀,BAD_ARGS 在這裡才抓得到)
       { const { argsOk } = require(path.join(__dirname, "..", "shell", "daemon.js"));
@@ -270,7 +305,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       ok("自動儲存被別的原因拒絕:onFail、原因寫在儲存列(save failed)、草稿留著", J(x.calls) === J(["fail"]) && x.save === "failed" && !!x.err && x.edits.btc === 600, J(x));
       ok("一般儲存(沒帶 auto)送出的 amounts 不帶 if_idle", m.sent.length === 1 && !("if_idle" in m.sent[0][1]), J(m.sent));
       ok("自動儲存存完不搶焦點(重畫照做,只有 auto 跳過回頁標題那一下)", /if \(mine\(\)\) \{ poPaintCfg\(\); if \(!opt\.auto\) \$\("po-h"\)\.focus\(\); \}/.test(cutF(src, "trCfOpen")));
-    });
+    }));
   }
   // A 案(autotrade-bridge-mockup):自動下單 › 部位 = 唯讀配置對照帳上,同一個列函式 poSigTable(…, "trade")
   const sig = flat(vm.runInContext("poSigTable(TR.st.report, TR.st.report.config.amounts, TR.st.report.states, 'trade')", ctx));

@@ -5173,6 +5173,8 @@ function trCfOpen(o) {
       // 雲端走 trSend:單飛 + request_id 沿用(沒送到 / 結果不明之後同一份內容重按 = 同一顆);本機照舊直送
       const steps = trCtSteps(sending, stored, ctAll, (n) => trWith(S, () => trCtStored(n)));
       if (opt.auto) steps.forEach((x) => { x.if_idle = true; });
+      // 自動儲存沒有框:送出到 ack 之間用戶還能打字。記下送出那一刻的草稿,回來時變了就不清(spec connect-autosave §2-6「存後改表」)
+      const draftAt = () => JSON.stringify([S.edits, S.raw || null, S.picked ? [...S.picked].sort() : null, S.ct.edits]), sentDraft = opt.auto ? draftAt() : null;
       // 「存之前的值」在送出前記(ack 回來時手上的回報可能已經是第一步的中間值);分兩步時第一步的值也算「還沒套用完」(同網頁稽核 r5 P1-A)
       const before = [trSentBeforeOf(S)].concat(steps.slice(0, -1).map((x) => Object.assign({}, x.amounts)));
       let res = null, done = 0;
@@ -5184,6 +5186,7 @@ function trCfOpen(o) {
         if (done < steps.length && cloud) delete S.reqIds.amounts;   // 第二步是新內容:不沿用第一步那顆 request_id
       }
       clearTimeout(S.saveTimer);
+      const typed = opt.auto && draftAt() !== sentDraft;
       if (res && res.ok) { if (!S.just) S.just = { picked: {}, removed: {} }; envJustMark(S.just, stored, sending, Date.now()); if (!cloud) envPaintLocalDots(); else ENV.sig.side = null; trackFeature("portfolio_save"); }
       // 從策略頁「加到策略組合」進來的草稿存成功了(§9);按的是「儲存並下單」另記一筆。策略頁的輸入格框記自己那一筆(o.track),picker 的 a1 不動
       if (res && res.ok && sp) { if (opt.track === "sp_amt_saved") trackFeature("sp_amt_saved"); else if (opt.track === "po_add_saved") trackFeature("po_add_saved"); if (firedAt) trackFeature("po_save_orders"); }
@@ -5203,7 +5206,7 @@ function trCfOpen(o) {
         S.ct.sent = ctAll;   // 換算基準(ct.basis)留著:之後再切回來照原本的名目換,不拿取整後的口數
         srSay(t("tr.cloud.pendAmounts"));
       } else if (res && res.ok) {
-        S.save = "saved"; clearDrafts(true);   // 存進去了:stored 又是真相,picker 的選擇交回去(雲端在報告對上時清,trSentCheck)
+        S.save = "saved"; if (!typed) clearDrafts(true);   // 存進去了(自動儲存送出後又改了表:草稿留著,cfgAutoCheck 看到草稿就不開框):stored 又是真相,picker 的選擇交回去(雲端在報告對上時清,trSentCheck)
         srSay(t("tr.saved"));
         S.saveTimer = setTimeout(() => { if (S.save === "saved") { S.save = null; repaint(); } }, 4000);
       } else if (opt.auto && done === 0 && res && /\bRECONCILER_ALIVE\b/.test(String(res.error || ""))) {

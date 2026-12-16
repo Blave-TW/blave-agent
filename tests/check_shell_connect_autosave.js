@@ -17,9 +17,9 @@ const ctx = vm.createContext({});
 vm.runInContext(cutF(po, "cfgAutoNext"), ctx);
 const next = (w, x) => ctx.cfgAutoNext(w, x);
 // 存檔那一段的預設:人在配置頁、單帳戶、第一份回報帶出這一家、有草稿、沒別的框、沒在打字、機器有 if_idle、回報新鮮、對帳器沒在跑、沒有重開沒確認、不會平掉帳上部位
-const S0 = { here: true, multi: false, bound: true, draft: true, modal: false, typing: false, ifIdle: true, fresh: true, recAlive: false, unconfirmed: false, closesHeld: false };
+const S0 = { here: true, multi: false, bound: true, draft: true, modal: false, typing: false, ifIdle: true, fresh: true, recAlive: false, unconfirmed: false, closesHeld: false, addsTypeB: false };
 // 開框那一段的預設:存好、沒改表、沒失敗、沒過場、第一次讀帳回來了、回報帶回剛存的金額、狀態穩定、頁首主鈕是〔啟動下單〕
-const T0 = { here: true, draft: false, failed: false, modal: false, typing: false, pending: false, firstRead: false, applied: true, settling: false, goKey: "po.goIdle" };
+const T0 = { here: true, draft: false, failed: false, unconfirmed: false, modal: false, typing: false, pending: false, firstRead: false, applied: true, settling: false, goKey: "po.goIdle" };
 const SAVE = { phase: "save" }, START = { phase: "start" };
 const is = (v, act, ev) => v.act === act && v.ev === (ev === undefined ? null : ev);
 const row = (name, w, x, act, ev) => { const v = next(w, x); ok("① " + name, is(v, act, ev), J(v)); };
@@ -32,6 +32,7 @@ row("舊 runtime(回報沒有 amounts_if_idle):不自動存", SAVE, Object.assig
 row("下單機狀態讀不到(不新鮮):不自動存", SAVE, Object.assign({}, S0, { fresh: false }), "drop", "cfg_as_skip");
 row("重開沒確認停住:不自動存", SAVE, Object.assign({}, S0, { unconfirmed: true }), "drop", "cfg_as_skip");
 row("草稿移出／歸 0 的策略帳上可能還有部位(啟動框不列那筆賣單):不自動存", SAVE, Object.assign({}, S0, { closesHeld: true }), "drop", "cfg_as_skip");
+row("草稿新增 Type B(或判不出型別)的策略:不自動存(新選入會被機器背景跑一次,spec R3)", SAVE, Object.assign({}, S0, { addsTypeB: true }), "drop", "cfg_as_skip");
 row("多帳戶主機:不自動存", SAVE, Object.assign({}, S0, { multi: true }), "drop", "cfg_as_skip");
 row("離開配置頁:不自動存、記號清掉", SAVE, Object.assign({}, S0, { here: false }), "drop", "cfg_as_skip");
 row("那一刻草稿已經不在(自己存了、還原了):不送、不記", SAVE, Object.assign({}, S0, { draft: false }), "drop", null);
@@ -47,6 +48,7 @@ row("狀態還在讀取／開通中:等", START, Object.assign({}, T0, { settlin
 row("剛按了啟動／暫停(過場):等", START, Object.assign({}, T0, { pending: true }), "wait");
 row("焦點在金額格:不開(等)", START, Object.assign({}, T0, { typing: true }), "wait");
 row("有別的框開著:不開(等)", START, Object.assign({}, T0, { modal: true }), "wait");
+row("等的時候機器重開過、沒確認停住(頁首主鈕是暫停那一側):不開", START, Object.assign({}, T0, { unconfirmed: true }), "drop", "cfg_start_nogo");
 row("存好之後又改了表:不開、記號清掉", START, Object.assign({}, T0, { draft: true }), "drop", "cfg_start_edit");
 row("離開這頁:不開、記號清掉", START, Object.assign({}, T0, { here: false }), "drop", "cfg_start_left");
 row("連接失敗(讀帳失敗、金鑰被拒):不開、記號清掉", START, Object.assign({}, T0, { failed: true }), "drop", "cfg_start_stuck");
@@ -106,7 +108,7 @@ row("改表優先於等第一次讀帳", START, Object.assign({}, T0, { draft: t
   const facts = cutF(po, "cfgAutoFacts");
   ok("③ 第二道:對帳器判斷看 trRecRunning＋回報 alive＋監督者 running 三者任一;回報新鮮要下單機活著;能力旗標 amounts_if_idle",
     /recAlive: trRecRunning\(st\) \|\| !!\(r\.reconciler && r\.reconciler\.alive\) \|\| !!\(sup && sup\.running === true\)/.test(facts) && /fresh: !!\(st && st\.alive && st\.report\)/.test(facts) && /ifIdle: r\.amounts_if_idle === true/.test(facts));
-  ok("③ 會平掉部位的草稿:已存 >0、送出不是 >0、帳上不是確定沒有(trStratHeld !== false)", /closesHeld: Object\.keys\(stored\)\.some\(\(n\) => Number\(stored\[n\]\) > 0 && !\(Number\(cur\[n\]\) > 0\) && trStratHeld\(n\) !== false\)/.test(facts));
+  ok("③ 會平掉部位的草稿:換合約草稿一律算;已存 >0、送出不是 >0、帳上不是確定沒有(trStratHeld !== false)", /closesHeld: trCtDirty\(trNames\(\)\) \|\| Object\.keys\(stored\)\.some\(\(n\) => Number\(stored\[n\]\) > 0 && !\(Number\(cur\[n\]\) > 0\) && trStratHeld\(n\) !== false\)/.test(facts));
   ok("③ 在配置頁 = 這台電腦視角、本機那一袋、策略組合 › 配置", /here: ENV\.cur === "local" && S === TR_BAGS\.local && S\.open && S\.view === "po" && S\.poTab === "cfg"/.test(facts));
   ok("③ 埋點名字都在外殼白名單上", (() => { const F = require(path.join(__dirname, "..", "shell", "telemetry.js")).EVENTS.feature_used.name;
     return ["cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip", "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo"].every((n) => F.indexOf(n) >= 0); })());
