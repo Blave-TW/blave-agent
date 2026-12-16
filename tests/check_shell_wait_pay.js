@@ -117,7 +117,7 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL 
       const clock = mkClock(), [name, ms, fail] = tier, log = { quotes: 0, next: [], syncs: [], charges: 0 };
       const ctx = Object.assign({ Map, Set, Promise, console, JSON, Object, Number, Math }, { setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: clock.Date });
       Object.assign(ctx, {
-        LIB: { buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, LANG: "zh", pub: {},
+        LIB: { buying: null, quoting: null, going: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, LANG: "zh", pub: {},
         $: () => null, envCanSwitch: () => true, libCtaMain: () => null, pubLoad: async () => {},
         window: { blave: {
           libraryCheckoutQuote: () => { log.quotes++; return new Promise((res) => clock.setTimeout(() => res(fail ? { status: 500, body: null } : { status: 200, body: {} }), ms)); },
@@ -159,11 +159,14 @@ process.on("exit", (code) => { if (!finished && code === 0) { console.log("FAIL 
   // 鈕態:quoting 只看已出環(waitShown),報價段不再用 buying(那是扣款段的「購買中…」)
   ok("K3:libCtaOf 的 quoting 只在出環後才帶;扣款段照舊 buying", /quoting: waitShown\("lib"\) \? LIB\.quoting : null/.test(fnOf(lib, "libCtaOf")));
   ok("K3:報價那兩支設 LIB.quoting、不設 LIB.buying", ["libBindBuy", "libPlanBuy"].every((n) => /LIB\.quoting = s\.id/.test(fnOf(lib, n)) && !/LIB\.buying = /.test(fnOf(lib, n))));
-  ok("K3:扣款那四支仍設 LIB.buying(「購買中…」只留給扣款段)", ["libPurchase", "libBuyOneGo", "libBindBuyGo", "libCardGo"].every((n) => /LIB\.buying = s\.id/.test(fnOf(lib, n))));
+  ok("K3:錢包／卡扣款那三支仍設 LIB.buying(「購買中…」只留給扣款段)", ["libPurchase", "libBuyOneGo", "libCardGo"].every((n) => /LIB\.buying = s\.id/.test(fnOf(lib, n))));
+  // spec guest-paid-strategy-journey §3.3 E3:開付款頁那段改記 LIB.going(鈕態「前往付款頁…」),不設 buying;libInFlight 把它算進去,所有扣款入口照樣被擋
+  ok("E3:libBindBuyGo 設 LIB.going、不設 LIB.buying;libInFlight 三個欄位都算", /LIB\.going = s\.id/.test(fnOf(lib, "libBindBuyGo")) && !/LIB\.buying = /.test(fnOf(lib, "libBindBuyGo"))
+    && /function libInFlight\(\) \{ return LIB\.buying !== null \|\| LIB\.quoting !== null \|\| LIB\.going !== null; \}/.test(lib));
   { // libCta 純函式:quoting 那兩支判斷
     const P = {}; vm.createContext(P);
     vm.runInContext(lib.slice(lib.indexOf("/* ── 純邏輯("), lib.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var "), P);
-    const base = { running: false, env: "local", signedIn: true, dataAccess: "included", cloud: null, pending: null, noNew: null, buying: null, quoting: null, installedName: null, bindWait: null, bbOk: null };
+    const base = { running: false, env: "local", signedIn: true, dataAccess: "included", cloud: null, pending: null, noNew: null, buying: null, quoting: null, going: null, installedName: null, bindWait: null, bbOk: null };
     const paid = { id: 7, price: 600, purchased: false, is_owner: false, blave_data: "none" };
     const q = P.libCta(paid, Object.assign({}, base, { quoting: 7 })), b = P.libCta(paid, Object.assign({}, base, { buying: 7 })), other = P.libCta(paid, Object.assign({}, base, { quoting: 8 }));
     ok("K3:付費鈕報價中 → quoting(from paid);扣款中 → buying;別支在報價 → 照常 paid", q.state === "quoting" && q.from === "paid" && b.state === "buying" && other.state === "paid", { q, b, other });

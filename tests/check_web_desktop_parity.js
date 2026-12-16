@@ -1297,7 +1297,9 @@ for (const lang of ["zh", "en"]) {
   const BB_DESK_ONLY = ["waiting", "waitNote", "reopen", "expired", "planB", "planD", "planTitle", "todayCard", "todayPay", "pay", "paying", "srcCard", "srcCardAny", "srcWallet",
     "srcMixWc", "srcMixWcAny", "srcMixCw", "srcMixCwAny", "partNoCharge", "srcChanged", "loginInstall", "unsettled",
     // B 型直接開付款頁的鈕下「可隨時取消。」:web 沒有 B 型開通(同 planB)
-    "cancelNote", "trialRowSr", "trialRowBoostSr"], BB_WEB_ONLY = ["confirming", "desktop_title", "desktop_lede",   // desktop_*:電腦版的單回到網頁時那一頁(稽核 W3),電腦版沒有這一頁
+    "cancelNote", "trialRowSr", "trialRowBoostSr",
+    // going(「前往付款頁…」,spec guest-paid-strategy-journey §3.3 E3):網頁 bc_bindbuy_going 還沒進 main,先豁免;網頁那半上線同一輪移進 BB_PAIRS(going: "going",§5.2)
+    "going"], BB_WEB_ONLY = ["confirming", "desktop_title", "desktop_lede",   // desktop_*:電腦版的單回到網頁時那一頁(稽核 W3),電腦版沒有這一頁
     // 網頁 0.1.51 直接付的鈕與付完結果句:plan_buy 跟電腦版 planD 同義,但鈕字格式各照自己表面(電腦版 en「Start Plan & Buy · {p}」帶中點,網頁不帶),不逐字比;
     // paid(「已付款，這支策略已加到你的帳號。」)電腦版付完直接自動安裝,主鈕換成安裝中,沒有這句
     "plan_buy", "paid",

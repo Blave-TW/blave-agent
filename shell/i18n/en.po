@@ -5769,6 +5769,16 @@ msgstr "Direction"
 msgid "lib.meta.exposure"
 msgstr "Max exposure"
 
+# spec guest-paid-strategy-journey §3.3 C:規格列「Blave 資料」(同網頁 bc_mp_meta_data／bc_mp_meta_data_need／bc_mp_gloss_data)
+msgid "lib.meta.data"
+msgstr "Blave data"
+
+msgid "lib.meta.dataNeed"
+msgstr "Required"
+
+msgid "lib.gloss.data"
+msgstr "Included in the Blave Agent plan. New accounts get a plan trial."
+
 msgid "lib.exposure"
 msgstr "{n}×"
 
@@ -5901,6 +5911,10 @@ msgstr "This updates once you've paid."
 msgid "lib.bb.reopen"
 msgstr "Reopen Payment Page"
 
+# spec guest-paid-strategy-journey §3.3 E3:開付款頁那段的鈕(同網頁 bc_bindbuy_going)
+msgid "lib.bb.going"
+msgstr "Opening Payment Page…"
+
 msgid "lib.bb.gone"
 msgstr "It was delisted, so it wasn't bought. {p}{fx} went to your balance."
 
@@ -5923,7 +5937,7 @@ msgid "lib.bb.open"
 msgstr "Your last payment page is still open and can still be paid. Trying again opens a new page. If both get paid, the extra charge goes to your balance."
 
 msgid "lib.bb.expired"
-msgstr "The payment page expired. If you didn't pay, nothing was charged."
+msgstr "No payment result came back. If you didn't pay, nothing was charged."
 
 msgid "lib.bb.rate"
 msgstr "Too many tries. Try again later."

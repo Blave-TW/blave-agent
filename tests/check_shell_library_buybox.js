@@ -36,7 +36,7 @@ function world(o) {
     $: (id) => ids[id],
     t: (k, v) => { let s = STR.zh[k]; if (typeof s !== "string") throw new Error("缺字串 " + k); for (const [a, b] of Object.entries(v || {})) s = s.split("{" + a + "}").join(b); return s; },
     LANG: "zh",
-    LIB: Object.assign({ buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bal: null, last4: null, data: { dataAccess: "included" }, stale: false }, o.LIB || {}),
+    LIB: Object.assign({ buying: null, quoting: null, going: null, pending: new Map(), bbRes: new Map(), bal: null, last4: null, data: { dataAccess: "included" }, stale: false }, o.LIB || {}),
     acct: o.acct === undefined ? { has_card: true } : o.acct,
     acctNoCard: (s) => !!s && s.has_card === false,
     hasToken: true,

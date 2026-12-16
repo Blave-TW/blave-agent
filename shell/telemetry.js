@@ -513,7 +513,9 @@ const EVENTS = {
     "ntf_remind", "ntf_remind_clk", "ntf_unreach", "ntf_unreach_clk", "ntf_back", "ntf_back_clk",
     // 0.2.3 改過的策略自動重跑回測(spec auto-rebacktest-stale-2026-12-15 §5;renderer/trade.js 送,api 白名單先上,順序同 api):
     // pick_auto_wait = 選擇策略框裡有列寫「更新績效中」、pick_fix_ask = 被擋那列的〔請 agent 修正〕。都只帶名字
-    "pick_auto_wait", "pick_fix_ask"] },
+    "pick_auto_wait", "pick_fix_ask",
+    // lib_owned_open = 登入後自動開到買了、這台沒裝的那支(spec guest-paid-strategy-journey §3.1;每支每台一次,只帶名字、不帶策略 id;api 白名單先上)
+    "lib_owned_open"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

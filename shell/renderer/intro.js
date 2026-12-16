@@ -72,6 +72,7 @@ function introUnwatch() { clearTimeout(INTRO.timer); INTRO.timer = 0; INTRO_INPU
 // engine.js engDone:安裝卡淡出、「準備好了」那行真的插進聊天欄的那一刻
 function introReady() { INTRO.readyAt = Date.now(); if (!INTRO.done) introSync(); }
 function introSync() {
+  if (typeof libOwnedTry === "function") libOwnedTry();   // 登入後自動開到買了沒裝那支:等首次設定走完(library.js libOwnedSetupWait)
   const why = introDecide(introInputs());
   if (why === "ipc" && INTRO.check === undefined) {
     INTRO.check = null;
@@ -185,6 +186,7 @@ function introClose(how) {
   if (typeof paneSt !== "undefined" && paneSt.chat.off) paneToggle("chat", false);
   $("ta").focus();
   trackFeature(how === "type" ? "intro_type" : "intro_close");
+  if (typeof libOwnedAfterIntro === "function") libOwnedAfterIntro(how);
 }
 // 主鈕:回合中 csStartNew 不做事也不報錯,不擋的話框收了畫面卻沒動靜
 function introAsk() {

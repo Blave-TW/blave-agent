@@ -66,9 +66,9 @@ ok("① 自動儲值那句:數字讀 public_tiers 的 trial(同網頁)、兩個�
   && /\(q\.kind === "trial" \|\| q\.kind === "plain"\) && !tu\) \{ libBuyBox\(s, "noCard", opener, \{\}\); return;/.test(cutFn(src, "libBindBuyBox"))
   && cutFn(src, "libBindBuyBox").indexOf("lib.bb.topup") > cutFn(src, "libBindBuyBox").indexOf("lib.bb.renew"));
 { const cta = cutFn(src, "libPaintCta");
-  ok("① 「買了不會自動下單。」鈕下、框裡都拿掉(Wei 11-09):字串連鍵刪掉、library.js 不再引用;購買框導語也不講;有結果句(含一鍵購買付完那句)時只出結果句(續扣那一行收起來,實畫見 ⑥)",
+  ok("① 「買了不會自動下單。」鈕下、框裡都拿掉(Wei 11-09):字串連鍵刪掉、library.js 不再引用;購買框導語也不講;有結果句(含一鍵購買付完那句)時結果句與鈕下續扣句並存(spec guest-paid §3.3 E1,實畫見 ⑥)",
     !("lib.bb.noAuto" in STR.zh) && !("lib.bb.noAuto" in STR.en) && !/lib\.bb\.noAuto|不會自動下單/.test(src) && !/不會自動下單/.test(STR.zh["lib.buy.lead"]) && !/No orders/.test(STR.en["lib.buy.lead"])
-    && /if \(bbl\.length \|\| paid\) note\.textContent = "";\n\s*else under\.forEach\(\(p\) => box\.appendChild\(p\)\);/.test(cta)); }
+    && /if \(bbl\.length \|\| paid\) note\.textContent = "";\n\s*under\.forEach\(\(p\) => box\.appendChild\(p\)\);/.test(cta)); }
 
 // ── ② 結果 ──
 const res = (o) => Object.assign({ status: "wallet", strategy_id: 7, amount_twd: 1600, reason: null, reason_code: null, trial_until: null }, o);
@@ -84,7 +84,7 @@ ok("② 句子:下架、已買過用原型句;其他原因講已刷 N、錢在�
   && keys(P.libBbRes(res({ reason: "unavailable", trial_until: "2026-11-20T23:59:59+08:00" }), 7)) === "lib.bb.gone:1600|lib.bb.trialOn@11/20"
   && keys(P.libBbRes(res({ status: "failed", amount_twd: null }), 7)) === "lib.bb.failed" && keys(P.libBbRes(res({ status: "ok", trial_until: "2026-11-20" }), 7)) === "", keys(P.libBbRes(res({ reason: "unavailable", trial_until: "2026-11-20T23:59:59+08:00" }), 7)));
 ok("② 字串照設計稽核 ①(錢包一律「已存入錢包」)與 ⑤", STR.zh["lib.bb.wallet"] === "已刷 {p}，錢已存入錢包，策略沒買成。" && STR.zh["lib.bb.gone"] === "已下架沒買成，{p} 已存入錢包。" && STR.zh["lib.bb.owned"] === "已買過，{p} 已存入錢包。"
-  && STR.zh["lib.bb.walletNoAmt"] === "策略沒買成，錢已存入錢包。" && STR.zh["lib.bb.expired"] === "付款頁已過期，沒付的話不會扣款。" && !("lib.bb.seeBalance" in STR.zh) && !/lib\.bb\.seeBalance/.test(src)
+  && STR.zh["lib.bb.walletNoAmt"] === "策略沒買成，錢已存入錢包。" && STR.zh["lib.bb.expired"] === "沒收到付款結果。沒付的話不會扣款。" && !("lib.bb.seeBalance" in STR.zh) && !/lib\.bb\.seeBalance/.test(src)
   && STR.zh["lib.bb.due"] === "你的方案欠費 {p}，綁卡後會一起補扣。" && STR.zh["lib.bb.failed"] === "刷卡沒成功，沒有扣款。" && STR.zh["lib.bb.trialOn"] === "試用照常，到 {d}。"
   && Object.keys(STR.zh).filter((k) => k.startsWith("lib.bb.")).every((k) => typeof STR.en[k] === "string" && STR.en[k].length > 0));
 ok("② 有卡購買:400 already purchased 帶 amount_twd 是 charged(不再當成功);402／500 帶也是;沒帶照舊",
@@ -232,11 +232,15 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       /LIB\.loginGo = go \? id : null; LIB\.loginDirect = go && direct \? direct : null;/.test(si) && /b\.addEventListener\("click", \(\) => libSignIn\(b, !!label, direct\)\);/.test(cutFn(src, "libSignInBtn"))
       && /LIB\.ctaFocus = null; LIB\.loginGo = null; LIB\.loginDirect = null;/.test(fn) && /if \(!go\) \{ libLoginEnd\(\); return; \}\n  LIB\.loginGoing = true;[^\n]*\n  Promise\.resolve\(libLoginGo\(id, direct\)\)\.finally\(libLoginEnd\);/.test(fn) && fn.indexOf("libLoginGo(id, direct)") > fn.indexOf("libBag().detail !== id) return;")
       && /LIB\.data\.dataAccess === null \|\| LIB\.data\.why === "unknown"\) \{ try \{ await libLoad\(true\);/.test(lg) && /next = libLoginNext\(c, libPlanMo\(\)\)/.test(lg)
-      && /trackEvent\("lib_login_go", \{ next: dir \? "pay_direct" : next \}\)/.test(lg) && /if \(next === "install"\) libSend\(s, from \? \{ from, src: "auto" \} : \{ src: "auto" \}\);/.test(lg) && /const from = LIB\.loginFrom;/.test(lg) && /LIB\.loginFrom = from \|\| null;/.test(si) && !/libAsk\(/.test(lg));
+      && /trackEvent\("lib_login_go", \{ next: dir \? "pay_direct" : stay \? "cta" : next \}\)/.test(lg)
+      // spec guest-paid §3.2:沒卡、要資料、有試用的直接付態停在主鈕(記 cta),判斷跟 libPaintCta 同一支 libDirect、要帶試用條件
+      && /const d = next === "box" && c\.state === "paid" && !dir \? libDirect\(s, c\) : null, stay = !!\(d && d\.ok && d\.tr\);/.test(lg) && /if \(stay\) \{ if \(m && libFocusFree\(\)\) m\.focus\(\); return; \}/.test(lg)
+      && lg.indexOf("if (stay)") < lg.indexOf('if (next === "install")') && /if \(next === "install"\) libSend\(s, from \? \{ from, src: "auto" \} : \{ src: "auto" \}\);/.test(lg) && /const from = LIB\.loginFrom;/.test(lg) && /LIB\.loginFrom = from \|\| null;/.test(si) && !/libAsk\(/.test(lg));
     /* 稽核 T1:登入回來的自動接續絕不自動扣款(Wei 紅線)。libLoginGo 裡每一個呼叫都要在白名單上:讀狀態的、代下載免費／已擁有的 libSend、
        出框的三支(libPlanBuy / libBindBuy 先報價再出框、libBuyBox 只准 "confirm")、開網站綁卡頁的 bindGo("bind_lib")(用戶自己在那頁輸卡,規格 §2.3 允許的那條)、埋點。
        扣款的 libPurchase / libCardGo / libBindBuyGo / libraryPurchase / libraryCardCheckout / libraryBindBuy 一個都不准出現 */
-    const ALLOWED = ["libEnv", "libBalLoad", "libLoad", "libFind", "libBag", "libCtaOf", "libLoginNext", "libPlanMo", "libNeeds", "libCtaMain", "libSend", "libPlanBuy", "libBindBuy", "libBuyBox", "libInFlight", "bindGo", "window.blave.trackEvent", "$"];
+    // libDirect(純讀:直接付條件)、libFocusFree(純讀:焦點在不在策略庫)是 guest-paid §3.2 停在主鈕那條要的
+    const ALLOWED = ["libEnv", "libBalLoad", "libLoad", "libFind", "libBag", "libCtaOf", "libLoginNext", "libPlanMo", "libNeeds", "libCtaMain", "libSend", "libPlanBuy", "libBindBuy", "libBuyBox", "libInFlight", "bindGo", "window.blave.trackEvent", "$", "libDirect", "libFocusFree"];
     const body = lg.slice(lg.indexOf("{") + 1), calls = [...body.matchAll(/(?<![\w.])((?:window\.blave\.)?[A-Za-z_$][\w$]*)\(/g)].map((m) => m[1]).filter((n) => !["if", "return", "await", "async", "function", "catch", "try"].includes(n));
     const stray = calls.filter((n) => !ALLOWED.includes(n));
     ok("⑥ 稽核 T1:登入接續(libLoginGo)只呼叫白名單上的函式,沒有任何扣款呼叫;libBuyBox 只開確認框;綁卡頁只走 bindGo(\"bind_lib\")",
@@ -283,6 +287,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       ${cutFn(src, "libTwd")}
       ${cutFn(src, "libBbText")}
       ${cutFn(src, "libTrialTerms")}
+      ${cutFn(src, "libDirect")}
       ${cutFn(src, "libDlKey")}
       ${cutFn(src, "libPaintCta")}`, K);
     K.libPaintCta(Object.assign({ id: 7, title: "x", price: 600, purchased: false, is_owner: false, blave_data: "required" }, o.s));
@@ -322,14 +327,14 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       guestCen: { btn: "Sign In & Buy · 20 USD", lines: [], top: [], click: "signin:undefined" },
       paidBound: { btn: "安裝並回測", lines: [], top: ["低於 50 TWD 時從卡自動儲值 300 TWD。"], click: "ask" },
       paidBoundNoPub: { btn: "安裝並回測", lines: [], top: [], click: "ask" }, paidNotBound: { btn: "安裝並回測", lines: [], top: [], click: "ask" },
-      // 刷卡失敗:只出結果句(同網頁),續扣那一行收起來
-      Dfailed: { btn: "開通並購買 2,040 TWD", lines: [], top: [], click: 'plan:{"direct":2040}', errs: 1 },
+      // 刷卡失敗:結果句在結果格、續扣那一行留在鈕下,兩句並存(spec guest-paid §3.3 E1;同網頁 §1.3)
+      Dfailed: { btn: "開通並購買 2,040 TWD", lines: ["之後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'plan:{"direct":2040}', errs: 1 },
       // 名下有主機(報價 409 HAS_SERVER):〔到網站恢復方案〕走 planHostGo(雲端主機頁),不走 planWebGo(usage 對沒卡的人是綁卡頁)
       host: { btn: "到網站恢復方案", lines: ["你名下已有主機，不用另開方案。"], top: [], click: "host" },
-      DtrialFailed: { btn: "購買並使用 600 TWD", lines: [], top: [], click: 'bind:{"direct":600,"trial":{"t":14,"p":1440}}', errs: 1 } };
+      DtrialFailed: { btn: "購買並使用 600 TWD", lines: ["試用 14 天後每 30 天 1,440 TWD，可隨時取消。"], top: [], click: 'bind:{"direct":600,"trial":{"t":14,"p":1440}}', errs: 1 } };
     const bad = Object.keys(want).filter((k) => J({ btn: r[k].btn, lines: r[k].lines, top: r[k].top }) !== J({ btn: want[k].btn, lines: want[k].lines, top: want[k].top }) || (want[k].click && r[k].click !== want[k].click)
       || (want[k].errs !== undefined && r[k].errs !== want[k].errs));
-    ok("⑥ 詳情主鈕實畫:D／B／有卡 D 鈕下一行續扣、有試用的 D 一行試用後續扣(不放自動儲值);C、訪客 C、en 鈕下空白;刷卡失敗只出結果句;直接付款只在沒卡錢包不夠、鈕上是 TWD;付款頁回來綁了卡才講自動儲值",
+    ok("⑥ 詳情主鈕實畫:D／B／有卡 D 鈕下一行續扣、有試用的 D 一行試用後續扣(不放自動儲值);C、訪客 C、en 鈕下空白;刷卡失敗結果句與鈕下續扣句並存;直接付款只在沒卡錢包不夠、鈕上是 TWD;付款頁回來綁了卡才講自動儲值",
       bad.length === 0 && Object.values(r).every((x) => x.lines.length <= 1), bad.map((k) => k + "=" + J(r[k])).join(" ; ")); }
   // KOL 推薦碼試用(spec kol-referral-trial §7;稽核 11-24):詳情鈕下那句只把天數換成個人值,不畫刪除線、不出小標(那兩樣只在報價框)
   { const trial = Object.assign({ running: false, env: "local", signedIn: true, cloud: null, pending: null, noNew: null, buying: null, installedName: null, bindWait: null, bbOk: null, planMo: true, planTwd: 1440, planBlock: null },
@@ -351,7 +356,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
     ok("讀餘額時(LIB.buyRead=這支):付費主鈕 disabled、鈕內第一個是 spin16、鈕字同平常;沒在讀就不停用", rd.dis === true && rd.spin && rd.btn === idle.btn && idle.dis === false && !idle.spin, J({ rd, idle })); }
   var planBuyRun = async () => {
     const run = async (direct, body) => {
-      const K = { calls: [], LIB: { buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, pub: null };
+      const K = { calls: [], LIB: { buying: null, quoting: null, going: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set() }, pub: null };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
         ${WAIT_STUB}
@@ -371,7 +376,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
   // 已登入、要資料、有試用資格沒卡(Wei 11-09 推翻「有續扣就出框」):鈕下講了試用天數與每 30 天價,報價開試用且三個數字都相同才不出框 1
   var trialRun = async () => {
     const run = async (o, quote, pv, why) => {
-      const K = { calls: [], LIB: { buying: null, quoting: null, bbRestart: new Set() } };
+      const K = { calls: [], LIB: { buying: null, quoting: null, going: null, bbRestart: new Set() } };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
         ${WAIT_STUB}
@@ -395,18 +400,19 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       J(r) === J(want), J(r)); };
   // 訪客登入接續(Wei 11-09;spec §2.3 第 90 行):金額對得上且不開始任何續扣才不出框。實跑 libLoginGo → libCta → libLoginNext → libBindBuy,報價與四個出口是替身
   var loginGoRun = async () => {
-    const run = async (sv, cv, direct, quote) => {
-      const K = { calls: [], LIB: { buying: null, quoting: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set(), data: { dataAccess: cv.dataAccess, why: cv.why } } };
+    const run = async (sv, cv, direct, quote, ex) => {
+      const K = { calls: [], EX: ex || {}, LIB: { buying: null, quoting: null, going: null, pending: new Map(), bbRes: new Map(), bbRestart: new Set(), data: { dataAccess: cv.dataAccess, why: cv.why } } };
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
         ${WAIT_STUB}
         var LIB_PLAN_BLOCKS = ${J(["HAS_SERVER", "PLAN_CHARGE_UNCONFIRMED", "PLAN_NOT_ACTIVE"])}, LANG = "zh", S0 = ${J(sv)}, C0 = ${J(cv)};
         var $ = () => ({ hidden: false }), libEnv = () => "local", libBalLoad = async () => {}, libLoad = async () => {}, libFind = () => S0, libBag = () => ({ detail: S0.id });
-        var libCtaOf = (s) => libCta(s, C0), libPlanMo = () => C0.planMo === true, libCtaMain = () => null, libSync = () => {};
+        var libCtaOf = (s) => libCta(s, C0), libPlanMo = () => C0.planMo === true, libCtaMain = () => ({ focus: () => calls.push("focus") }), libSync = () => {};
+        var libCtx = () => C0, libFx = () => EX.fx === true, planVars = () => EX.pv || { t: 14, pr: 1440 }, libFocusFree = () => true;
         var window = { blave: { trackEvent: (e, p) => calls.push("ev:" + p.next), libraryBindBuy: async () => ({ status: 409, body: ${J(quote || {})} }) } };
         var libBindBuyGo = (s, q) => calls.push("go:" + q.price), libBindBuyBox = (s, q) => calls.push("box:" + q.kind), libBuyBox = (s, st) => calls.push("buybox:" + st);
         var libPlanBuy = (s, m, o) => calls.push("plan" + (o ? ":direct" : "")), libSend = () => calls.push("send"), bindGo = () => calls.push("bindGo");
-        async ` + cutFn(src, "libBindBuy") + "\nasync " + cutFn(src, "libLoginGo"), K);
+        ` + cutFn(src, "libTrialTerms") + "\n" + cutFn(src, "libDirect") + "\nasync " + cutFn(src, "libBindBuy") + "\nasync " + cutFn(src, "libLoginGo"), K);
       await K.libLoginGo(sv.id, direct);
       return K.calls.join();
     };
@@ -423,10 +429,16 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       cCard: await run(C_, ctx({ noCard: false }), 600, plain),
       cWallet: await run(C_, ctx({ bal: 5000 }), 600, plain),
       d: await run(D_, ctx({}), 600, plain),
-      dTrial: await run(D_, ctx({ why: "no_card", dataAccess: "plan_required" }), 600, Object.assign({}, plain, { trial: true, trial_days: 14 })) };
+      dTrial: await run(D_, ctx({ why: "no_card", dataAccess: "plan_required" }), 600, Object.assign({}, plain, { trial: true, trial_days: 14 })),
+      // 讀不到試用條件(月價壞)、外語面(鈕上不是 TWD)、錢包夠:直接付條件不成立,照舊報價出框 1／購買確認框
+      dTrialNoTerms: await run(D_, ctx({ why: "no_card", dataAccess: "plan_required" }), 600, Object.assign({}, plain, { trial: true, trial_days: 14 }), { pv: { t: "", pr: 1440 } }),
+      dTrialFx: await run(D_, ctx({ why: "no_card", dataAccess: "plan_required" }), 600, Object.assign({}, plain, { trial: true, trial_days: 14 }), { fx: true }),
+      cFx: await run(C_, ctx({}), null, plain, { fx: true }) };
     const want = { c: "ev:pay_direct,go:600", cNoDirect: "ev:box,box:plain", cRenew: "ev:pay_direct,box:plain", cDue: "ev:pay_direct,box:plain", cRepriced: "ev:pay_direct,box:plain",
-      cCard: "ev:box,buybox:confirm", cWallet: "ev:box,buybox:confirm", d: "ev:box,plan", dTrial: "ev:box,box:trial" };
-    ok("⑥ 訪客接續:C 沒卡錢包不夠、金額相同、沒續扣 → 直接開付款頁;沒講過揭露、有方案續期、有欠費、改價 → 框 2;有卡或錢包夠 → 購買確認框;D → 框(不帶 direct);要資料的試用 → 框 1",
+      cCard: "ev:box,buybox:confirm", cWallet: "ev:box,buybox:confirm", d: "ev:box,plan",
+      // spec guest-paid §3.2(Wei 12-14):要資料、有試用的直接付態停在主鈕等他按(焦點給主鈕),不報價、不出框、不開付款頁,lib_login_go 記 cta
+      dTrial: "ev:cta,focus", dTrialNoTerms: "ev:box,box:trial", dTrialFx: "ev:box,box:trial", cFx: "ev:box,box:plain" };
+    ok("⑥ 訪客接續:C 沒卡錢包不夠、金額相同、沒續扣 → 直接開付款頁;沒講過揭露、有方案續期、有欠費、改價 → 框 2;有卡或錢包夠 → 購買確認框;D → 框(不帶 direct);要資料的試用直接付態 → 停在主鈕(試用條件讀不到、外語面 → 框 1)",
       J(r) === J(want), J(r)); };
   const go = cutFn(src, "libCardGo");
   ok("⑥ 框 ② 送出帶框上的合計與來源;扣款在路上框鎖住;重報價不自動重送", /libraryCardCheckout\(s\.id, \{ total: q\.total, planSrc: q\.planSrc, priceSrc: q\.price > 0 \? q\.priceSrc : null \}\)/.test(go)
@@ -564,7 +576,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       vm.createContext(K);
       vm.runInContext(src.slice(src.indexOf("/* ── 純邏輯("), src.indexOf("/* ── 純邏輯到此")).replace(/^const /gm, "var ") + `
         ${WAIT_STUB}
-        var LIB_PLAN_BLOCKS = [], LIB = { buying: null, quoting: null, bbRes: new Map(), pending: new Map(), planBlock: null }, t = (k) => k;
+        var LIB_PLAN_BLOCKS = [], LIB = { buying: null, quoting: null, going: null, bbRes: new Map(), pending: new Map(), planBlock: null }, t = (k) => k;
         var el = () => ({ dataset: {}, disabled: false, setAttribute() {}, append() {} }), nodes = {}, $ = (id) => (nodes[id] = nodes[id] || el()), libEl = el;
         var confirmBox = () => {}, delClose = () => {}, libSync = () => {}, libCtaMain = () => null, libFocusFree = () => true, libAfterPay = () => {}, libCpTrack = () => {};
         var libBbNote = () => {}, libPlanBuy = () => {}, libPlanNext = () => {}, libBuyBox = () => {};
