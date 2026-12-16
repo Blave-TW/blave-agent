@@ -637,6 +637,9 @@ const NONE = { text: null, n: 0, key: "", items: [] };
     { let n = 0; const w = rw({ plan: (m, saved) => (saved ? "PLAN-SAVED" : "PLAN-NOW"), reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
       await w.press(); await flush();
       ok("display-ccy §4.1 只成功一半、路由還沒回報:計畫句照存檔後的路由(trAsSaved 裡叫 trPlanLine)", w.open() && w.body.textContent.indexOf("PLAN-SAVED") >= 0 && w.body.textContent.indexOf("PLAN-NOW") < 0, w.body.textContent); }
+    { let n = 0; const un = ["trend"], w = rw({ unrouted: un, plan: (m, saved) => (saved ? "PLAN-SAVED" : "PLAN-NOW"), reply: (cmd) => (cmd === "resume_wait" && !n++ ? { ok: false, error: "TIMEOUT" } : { ok: true }) });
+      await w.press(); await flush(); un.length = 0; w.M.trAskSaveStart(null, {});   // 回報裡沒有空路由了(路由還指著舊交易所),但新路由還沒回報
+      ok("…路由不是空的、還指著舊交易所(沒路由清單是空的)時也照存檔後的路由(網頁 12-14 必改 1 場景二)", w.body.textContent.indexOf("PLAN-SAVED") >= 0, w.body.textContent); }
     { const w = rw({ reroute: false, unrouted: [], rep: { unbind_clears_book: true }, plan: (m, saved) => (saved ? "PLAN-SAVED" : "PLAN-NOW") });
       ok("…路由已經補上(清過帳本還沒重新啟動):計畫句照對帳器現況", w.open() && w.body.textContent.indexOf("PLAN-NOW") >= 0 && w.body.textContent.indexOf("PLAN-SAVED") < 0, w.body.textContent); }
     { const w = rw({ reply: (cmd) => (cmd === "resume_wait" ? { ok: false, kind: "rejected", error: "RuntimeError: BUSY" } : { ok: true }) });

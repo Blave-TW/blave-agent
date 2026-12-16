@@ -3782,8 +3782,9 @@ function trAskSaveStart(opener, st) {
     lines.push(trEl("span", "cf-reuse-l", rt.rows.slice(0, 3).map((x) => trDisplay(x.n) + " " + trFmt(x.v) + (x.unit ? " " + x.unit : "")).join(LANG === "zh" ? "、" : ", ")
       + (rt.rows.length > 3 ? " " + t("tr.rejMore", { n: rt.rows.length - 3 }).trim() : "")));
   } else {
-    // 金額剛存好、回報還沒帶回新路由(trRerouted 而且還有沒路由的列):照現況讀會算成 0 支、整句不見,照存檔後的路由畫(同網頁 pfFlowPlanPara)
-    const asSaved = trRerouted(S) && trUnrouted(r).length > 0;
+    /* 金額剛存好、回報還沒帶回新路由(trRerouted):照現況讀,空路由會算成 0 支、整句不見,還指著舊交易所的會算錯幣別與金額;
+       照存檔後的路由畫(同網頁 pfFlowPlanPara)。回報跟上之後兩種讀法相同 */
+    const asSaved = trRerouted(S);
     lines.push(...(asSaved ? trAsSaved(() => trPlanLine(stored)) : trPlanLine(stored)));
   }
   const dc = trDeferredCloseLine(r); if (dc) lines.push(dc);
