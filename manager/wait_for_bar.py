@@ -145,6 +145,9 @@ stall throttle's minutes instead of every minute. Without this every session clo
 A bar that does exist and is missing (13:44 never came, the night's 05:00 never came) alerts as
 before. A bar observed where the model says none exists (the table is wrong, a stock future's
 night session nobody told us about) turns the quiet off for that tick — see _tw_fut_quiet.
+On the monthly settlement day (_tw_fut_settlement) Blave's continuous series is the expiring
+contract all day, so the day session ends at 13:30 and 13:31–13:45 bars never come; the next
+month still trades to 13:45, so a seen bar not yet computed keeps polling until then.
 TWSE/TPEx intraday strategies (_tw_stock_minute: fetch_twstock_ohlcv, INTERVAL under 1d) get the
 same quiet on the stock session (_tw_stock_bar_exists: 09:00–13:30, weekdays off the holiday
 table): a 1m 2330 strategy alerted at 13:47 (29026, 10-27) — the 13:30 closing-auction bar
@@ -1182,6 +1185,10 @@ def _tick(name):
         lots_night = _tw_fut_lots_night(state, now)
         quiet = _tw_fut_quiet(tw_kind, expected, td, state.get("last_seen_bar"), holiday_fn,
                               lots_night)
+        # The settlement day's 13:30 bar landing after 13:31: the next month trades to 13:45 and
+        # _maybe_prime computes only until then, so keep polling every minute.
+        if quiet and tw_kind != "stock" and _uncomputed(state) and not _tw_futures_closed(name, now):
+            quiet = False
     else:
         quiet = False
 
@@ -1376,6 +1383,9 @@ _TPE = timedelta(hours=8)
 # (TSMC, UMC… — not all) at 17:25. Shared by _tw_futures_closed and _tw_fut_bar_exists.
 _TW_FUT_DAY_OPEN, _TW_FUT_DAY_CLOSE = 8 * 60 + 45, 13 * 60 + 45
 _TW_FUT_NIGHT_OPEN, _TW_FUT_LOTS_NIGHT_OPEN, _TW_FUT_NIGHT_CLOSE = 15 * 60, 17 * 60 + 25, 5 * 60
+# Blave's continuous series on the settlement day: the expiring contract, last bar 13:30
+# (api tw/twfutures/settlement.py). Bars only: _tw_futures_closed keeps 13:45, the next month trades.
+_TW_FUT_SETTLE_CLOSE = 13 * 60 + 30
 
 
 def _tw_futures_kind(name):
@@ -1465,10 +1475,26 @@ def _tw_futures_closed(name, now):
     return _tw_holiday(session_day)
 
 
-def _tw_fut_sessions(kind, day, lots_night):
-    """[open, close) as naive Taipei datetimes of the sessions opening on `day` (a weekday)."""
+def _tw_fut_settlement(day, holiday_fn):
+    """TAIFEX's monthly settlement day: the third Wednesday, or the first trading day after a run
+    of closed days that holds it. Without holiday_fn: never."""
+    if holiday_fn is None or day.weekday() > 4 or holiday_fn(day):
+        return False
+    for _ in range(22):
+        if day.weekday() == 2 and 15 <= day.day <= 21:
+            return True
+        day -= timedelta(days=1)
+        if day.weekday() <= 4 and not holiday_fn(day):
+            return False
+    return False
+
+
+def _tw_fut_sessions(kind, day, lots_night, holiday_fn=None):
+    """[open, close) as naive Taipei datetimes of the sessions opening on `day` (a weekday); the
+    day session's bars end at 13:30 on a settlement day holiday_fn finds."""
     d = datetime(day.year, day.month, day.day)
-    out = [(d + timedelta(minutes=_TW_FUT_DAY_OPEN), d + timedelta(minutes=_TW_FUT_DAY_CLOSE))]
+    close = _TW_FUT_SETTLE_CLOSE if _tw_fut_settlement(day, holiday_fn) else _TW_FUT_DAY_CLOSE
+    out = [(d + timedelta(minutes=_TW_FUT_DAY_OPEN), d + timedelta(minutes=close))]
     night = _TW_FUT_NIGHT_OPEN if kind == "index" else _TW_FUT_LOTS_NIGHT_OPEN if lots_night else None
     if night is not None:
         out.append((d + timedelta(minutes=night), d + timedelta(days=1, minutes=_TW_FUT_NIGHT_CLOSE)))
@@ -1489,7 +1515,7 @@ def _open_minutes(kind, since, now, holiday_fn=None, lots_night=False):
         if kind == "stock":
             spans = [(d + timedelta(minutes=_TW_STOCK_OPEN), d + timedelta(minutes=_TW_STOCK_CLOSE - 1))]
         else:
-            spans = _tw_fut_sessions(kind, day, lots_night)
+            spans = _tw_fut_sessions(kind, day, lots_night, holiday_fn)
         part = sum((min(b, hi) - max(a, lo) for lo, hi in spans if max(a, lo) < min(b, hi)), timedelta(0))
         if part and day.weekday() <= 4 and not (holiday_fn and holiday_fn(day)):
             total += part
@@ -1548,17 +1574,18 @@ def _tw_fut_bar_exists(kind, bar_open, td, holiday_fn, lots_night=False):
     label that already satisfies the wait's `>=` (the 08:46 label ends the wait for 08:45).
 
     A session counts when it opens on a weekday that is not on the holiday table (the night
-    part after midnight belongs to the day before); holiday_fn(date) is asked at most once per
-    session day and only when the bar overlaps that day's sessions. Stock futures' night is
-    counted only with lots_night (most have none). Not known, so counted as existing: typhoon
-    closures, a night session skipped before a holiday, and the settlement day's early close
-    (third Wednesday, the expiring contract stops at 13:30: 1m 13:31–13:45 and 5m/15m 13:45 do
-    not exist that afternoon — a short-bar strategy alerts there once, as before)."""
+    part after midnight belongs to the day before); on a settlement day (_tw_fut_settlement) the
+    day session ends at 13:30, so 1m 13:31–13:45 and 5m/15m 13:45 do not exist that afternoon.
+    holiday_fn(date) is asked for each weekday the bar's span passes and the weekdays before it
+    back to the last trading day. Stock futures' night is counted only with lots_night (most
+    have none). Not known, so counted as existing: typhoon closures, a night session skipped
+    before a holiday, and a settlement day moved by a closure the table does not hold yet."""
     lo = bar_open + _TPE - timedelta(minutes=1)
     hi = bar_open + _TPE + td
     day = lo.date() - timedelta(days=1)
     while day <= hi.date():
-        if day.weekday() <= 4 and any(lo < b and a < hi for a, b in _tw_fut_sessions(kind, day, lots_night)) \
+        if day.weekday() <= 4 and any(lo < b and a < hi
+                                      for a, b in _tw_fut_sessions(kind, day, lots_night, holiday_fn)) \
                 and not holiday_fn(day):
             return True
         day += timedelta(days=1)
@@ -1574,7 +1601,7 @@ def _tw_fut_last_bar_before(kind, bar_open, td, holiday_fn, lots_night=False, da
     day = (bar_open + _TPE).date()
     for _ in range(days + 2):
         if day.weekday() <= 4:
-            for a, b in reversed(_tw_fut_sessions(kind, day, lots_night)):
+            for a, b in reversed(_tw_fut_sessions(kind, day, lots_night, holiday_fn)):
                 cap = min(bar_open - td, b - _TPE)
                 last = epoch + ((cap - epoch) // td) * td
                 if last + _TPE > a - td and last >= bar_open - timedelta(days=days) \
@@ -1582,6 +1609,12 @@ def _tw_fut_last_bar_before(kind, bar_open, td, holiday_fn, lots_night=False, da
                     return last
         day -= timedelta(days=1)
     return None
+
+
+def _uncomputed(state):
+    """The newest bar seen is past every bar a run has covered."""
+    done = [b for b in (state.get("last_processed_bar"), state.get("computed_bar")) if b]
+    return bool(done and state.get("last_seen_bar") and state["last_seen_bar"] > max(done))
 
 
 def _tw_fut_holiday_memo(state):
