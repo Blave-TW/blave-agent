@@ -3833,7 +3833,7 @@ function addImage(src, caption) {
   let el;
   if (prev && prev.classList.contains("img-strip")) {
     el = prev; const sc = el.querySelector(".img-strip-sc");
-    el.blaveFollow = chatImgAtEnd(sc);   // 量在加圖之前:用戶往回看舊圖時不動他
+    if (sc.clientWidth > 0) el.blaveFollow = chatImgAtEnd(sc);   // 量在加圖之前:用戶往回看舊圖時不動他;聊天欄收起量不到,沿用原值
     sc.appendChild(zb);
   } else if (prev && prev.classList.contains("img") && prev.tagName === "FIGURE") {
     el = chatImgStrip(); chatImgSilence(el); el.blaveFollow = true;

@@ -1,7 +1,7 @@
 // 聊天欄膠捲捲到最新那張(spec clarify-form-v2-2026-12-16 A6.1,含 12-17 稽核 P1-1):從 app.js 原文切出來跑,假 DOM 帶捲動幾何與事件派發。
 //   ① 一張變兩張:圖載入後跳到最右;程式捲動不記 chat_img_scroll
 //   ② 加第三張:加圖前停在最右 → 跟著捲(載入後再對一次)
-//   ③ 用戶往回捲(手勢):記一次 chat_img_scroll;之後加圖、圖載入都不動他
+//   ③ 用戶往回捲(手勢):記一次 chat_img_scroll;之後加圖、圖載入、聊天欄收起時加圖都不動他
 //   ④ 圖晚載入:加圖時跟、載入前用戶自己捲過 → 載入後不動
 //   ⑤ 載入歷史:一串 addImage、圖陸續載入、聊天欄晚顯示(ResizeObserver)都不送 chat_img_scroll
 //   ⑥ 位置沒變沒有 scroll 事件:靜默兩個 frame 後保底關掉,下一次用戶捲動照記
@@ -79,6 +79,9 @@ ok("③ 同一條再捲不重送", scrolls() === 1, tracked);
 sc.fire("wheel"); sc.scrollLeft = 0; frames(1);
 ctx.add("d.png", ""); frames(3); load(imgs(strip)[3]); frames(3);
 ok("③ 用戶往回看舊圖時加圖:不動他(載入後也不動)", sc.scrollLeft === 0 && maxOf(sc) > 0, sc.scrollLeft);
+
+sc.shown = false; ctx.add("d2.png", ""); sc.shown = true; frames(3); load(imgs(strip)[4]); ROs.find((r) => r.n === sc).f(); frames(3);
+ok("③ 聊天欄收起時加圖(寬 0 量不到):沿用「不跟」,顯示後也不動他", sc.scrollLeft === 0 && strip.blaveFollow === false, [sc.scrollLeft, strip.blaveFollow]);
 
 // ④:新的一條,停在最右;加圖後、載入前用戶自己捲過
 const t1 = new N("div"); t1.className = "msg ai"; chat.appendChild(t1);
