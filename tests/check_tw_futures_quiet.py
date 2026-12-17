@@ -470,10 +470,10 @@ try:
 
     # ── 5b. the settlement day (10-21, third Wednesday): the day session's bars end at 13:30 ──
     gaps = []
-    exposed, alert_gap = wfb._exposed_keys, wfb._alert_gap
+    exposed, alert_gap, alert_lag = wfb._exposed_keys, wfb._alert_gap, wfb._alert_lag
     wfb._exposed_keys = lambda name: ["TMF"]   # holding a position: data_gap_exposed can fire
     wfb._alert_gap = lambda name, keys, minutes: gaps.append((_Clock.at, minutes))
-    STEPS = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "60m": 60}
+    wfb._alert_lag = lambda name, minutes, who: alerts.append((_Clock.at, minutes))   # bar_stale too
     TXN = {"1m": "tx1", "5m": "tx5", "15m": "tx15", "30m": "tx30", "60m": "tx"}
 
     def run_case(name, labels, td, start, end, reset=True):
@@ -486,7 +486,7 @@ try:
         """{case: (bar_stale times, data_gap_exposed times, first run from 14:00)} on 10-21."""
         out = {}
         for sch, name in TXN.items():
-            s, g, _ = run_case(name, labels_for("TXF", sch), timedelta(minutes=STEPS[sch]),
+            s, g, _ = run_case(name, labels_for("TXF", sch), timedelta(minutes=STEP[sch]),
                                T(10, 21, 9), T(10, 21, 17))
             out["TXF " + sch] = (s, g, tpe([r for r in runs if r >= T(10, 21, 14)][:1]))
         s, g, st = run_case("sf", labels_for("CDF", "5m"), timedelta(minutes=5), T(10, 20, 17), T(10, 21, 19))
@@ -543,7 +543,7 @@ try:
           f"10-21 1m, the 13:30 bar lands 13:33: computed 13:37, no alert → {first} {s} {g}")
     real_unc = wfb._uncomputed
     wfb._uncomputed = lambda state: False
-    first_old, _, _ = late_case()
+    first_old = late_case()[0]
     wfb._uncomputed = real_unc
     check(first_old == ["10-21 15:00"], f"…without the _uncomputed exception it waits to 15:00 → {first_old}")
 
@@ -624,7 +624,7 @@ try:
     ev_old = feed_events(old_polls)
     check(not ev and ev_old, f"達錢 on 10-21 after 13:30: no tw_feed_fallback (the old polling raised {ev_old}) → {ev}")
 
-    wfb._exposed_keys, wfb._alert_gap = exposed, alert_gap
+    wfb._exposed_keys, wfb._alert_gap, wfb._alert_lag = exposed, alert_gap, alert_lag
 
     # ── 6. crypto never reaches it ────────────────────────────────────────────
     calls = []
