@@ -47,6 +47,8 @@ ALLOWED = {
     ("lib/president_vault.py", "<module>"): "統一: TW broker, " + _ONE,
     ("lib/ctpro_route.py", "market_shut"): "Blave data keys through read_env (the entry); `blave_*` lines are no "
                                            "account's and stay in every account view",
+    ("lib/ctpro_route.py", "lots_check"): "the TW broker's rows through read_env (the entry, the account view applied: "
+                                          "another account's process gets none of them), " + _ONE,
     ("manager/close_symbol.py", "<module>"): "file extensions its key scan reads (_SCAN_EXT), not a read",
     ("manager/close_symbol.py", "_read_text"): "a file-name test (startswith), not a read",
 }

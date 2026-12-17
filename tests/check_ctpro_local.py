@@ -39,9 +39,11 @@ ACCOUNT = {"TMF": 0, "MXF": 0}
 fake_acct = types.ModuleType("lib.account_capital")
 fake_acct._FUT_RE = re.compile(r"^(MTX|TX|TM)(\d{2})(0[1-9]|1[0-2])$")
 READ_FAIL = [False]
+SEEN_ENV = []
 
 
 def _positions(env=None):
+    SEEN_ENV.append(env)
     if READ_FAIL[0]:
         raise ConnectionError("broker down")
     code = {"TMF": "TM2701", "MXF": "MTX2701"}
@@ -175,8 +177,23 @@ pause(False)
 check(send({"op": "check"})[1] == "NOT_HALTED", "1 the reconciler probe itself fails: not let through (M1)")
 ctl._cl = real_cl
 pause()
-# lib's own gate (the agent can run the CLI): a reconciler beating and no HALT → NOT_HALTED before any read
+# lots_check: the venue it was handed picks the account lib (an account id is no TW broker CTPro sends for), and the
+# broker read gets the workspace .env through the entry (venue_wiring.read_env, the account view)
 cr._WS = WS
+try:
+    cr.lots_check("capital__a2")
+    check(False, "1 lots_check('capital__a2'): refused, as before venue_of")
+except ValueError:
+    check(True, "1 lots_check('capital__a2'): refused, as before venue_of")
+with open(os.path.join(WS, ".env"), "w") as f:
+    f.write("blave_api_key=bk\nCAPITAL_ID=A123\nBINANCE_API_KEY=bn\n")
+del SEEN_ENV[:]
+cr.lots_check("capital")
+from lib.venue_wiring import read_env  # noqa: E402
+check(SEEN_ENV == [read_env(os.path.join(WS, ".env"))] and SEEN_ENV[0].get("CAPITAL_ID") == "A123",
+      "1 lots_check reads the account through lib.account_capital with the workspace .env (read_env)", SEEN_ENV)
+os.remove(os.path.join(WS, ".env"))
+# lib's own gate (the agent can run the CLI): a reconciler beating and no HALT → NOT_HALTED before any read
 hb = os.path.join(WS, "state", "heartbeat")
 os.makedirs(hb, exist_ok=True)
 open(os.path.join(hb, "reconciler"), "w").close()
