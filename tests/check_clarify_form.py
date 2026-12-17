@@ -280,6 +280,53 @@ ok("_FORM_RULE 裡的範例標記照抄就解得出 chunk(弱模型會照抄範�
     re.findall(r"<form [^<>]*/>", at._FORM_RULE)))
 
 
+ok("_FORM_RULE:正文一句、對用戶說話、不講為什麼問;例句是輸入/輸出,不再是「用戶只講了…」(spec clarify-form-v2 B3)", lambda: (
+    all(s in at._FORM_RULE for s in ("正文只寫一句,對用戶說話,不講你為什麼問、不重述他的話", "輸入:小台 5 分 K 幫我回測/輸出:可以，先選這幾項。",
+                                     "這一條優先於 AGENTS.md 表單那一行說的 two sentences"))
+    and not any(s in at._FORM_RULE for s in ("用戶只講了", "正文只寫兩句", "不確定就照預設")), at._FORM_RULE))
+
+# ── 6. 有表單的回合刪掉講內部判斷的那一句(B3 第 2 點)──
+DROP = ["用戶只講了台指期回測", "這個用戶目前沒講週期", "先給你一張表單", "因為使用者沒有指定週期", "下面是表單標記",
+        "The user only gave the symbol.", "The user hasn't said which contract.", "I added a form marker below.",
+        "用户只说了小台"]
+KEEP = ["活躍用戶有 3 萬", "新用戶沒增加", "用戶要先綁卡", "用戶要先提供金鑰", "過去一年報酬 3.5 倍", "可以，先選這幾項。",
+        "These users said nothing.", "策略是：突破 20 日高點買進：", "很多用戶說回測太慢", "第一段。\n\n\n第二段 "]
+ok("drop_form_meta:該刪的每句都刪(單獨一句時補「可以，先選這幾項。」／英文補 Sure. Pick these first.)", lambda: (lambda r: (
+    all(v in ("可以，先選這幾項。", "Sure. Pick these first.") for v in r.values())
+    and r["The user only gave the symbol."] == "Sure. Pick these first." and r["用戶只講了台指期回測"] == "可以，先選這幾項。", r))(
+    {d: at.drop_form_meta(d) for d in DROP}))
+ok("drop_form_meta:講事實的句子不刪(用戶不在句首、沒有講說提指定、提供不算提)", lambda: (lambda r: (
+    all(r[k] == k for k in KEEP), r))({k: at.drop_form_meta(k) for k in KEEP}))
+ok("drop_form_meta:多句只刪命中那句,其餘照留(含換行)", lambda: (lambda r: (
+    r == "可以，先選這幾項。\n活躍用戶有 3 萬。", r))(at.drop_form_meta("用戶只講了小台、5 分 K。可以，先選這幾項。\n活躍用戶有 3 萬。")))
+
+
+def _web_drops_meta():
+    reply = drive(at.WebSink("http://x/report", "t", "s1"), "用戶只講了小台、5 分 K。先選這幾項。\n" + TAG + "\n<await/>")
+    rep = [c for c in chunks if c["type"] == "text_replace"]
+    return reply == "先選這幾項。" and rep and rep[-1]["text"] == "先選這幾項。" and any(c["type"] == "form" for c in chunks), (reply, chunks)
+
+
+ok("WebSink:有 form 的回合把那句刪掉,text_replace 與回傳值一致", _web_drops_meta)
+
+
+def _web_only_meta():
+    reply = drive(at.LocalSink("s9"), "因為用戶沒講週期，所以先給你一張表單。\n" + TAG + "\n<await/>")
+    return reply == "可以，先選這幾項。", reply
+
+
+ok("LocalSink:正文只剩那一句 → 補「可以，先選這幾項。」", _web_only_meta)
+
+
+def _no_form_keeps():
+    a = drive(at.WebSink("http://x/report", "t", "s1"), "用戶只講了小台,我照日 K 做。")
+    b = drive(at.WebSink("http://x/report", "t", "s1"), "用戶只講了小台。\n" + TAG + "\n<await/>", interrupted=True)
+    return a == "用戶只講了小台,我照日 K 做。" and b == "用戶只講了小台。", (a, b)
+
+
+ok("沒有 form 的回合、被 Stop 截斷的回合:不刪句、不補句", _no_form_keeps)
+
+
 def _over_limit():
     real = at._FORM_CATALOG["txf_backtest"]["questions"]
     try:

@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **台指期澄清表單的回覆不再講內部判斷(spec clarify-form-v2 B3,第一刀)**:`_FORM_RULE` 改成正文只寫一句、對用戶說話、不講為什麼問、不重述他的話,例句換成「輸入:小台 5 分 K 幫我回測/輸出:可以，先選這幾項。」加標記,並寫明優先於 `AGENTS.md` 表單那一行的 two sentences(那一行到第二刀才改)。`WebSink.finalize` 在這一輪真的送 form 時(沒被停)多跑 `drop_form_meta`:命中「用戶／使用者」在句首或接在這個、這位、因為、由於後面、6 字內有講說提指定(提供不算)、「給／出…表單」、「表單標記」「寫標記」、the user only／did／has／hasn't／wants／said、form marker 的那句刪掉;刪到沒字補「可以，先選這幾項。」／「Sure. Pick these first.」。已知限制:web 重新整理後被刪的句子會回來(api 歷史不認 `text_replace`),第二刀改 api 時補。電腦版與雲端都吃得到,不必等外殼。測試 `tests/check_clarify_form.py` 第 6 段。
 - **內建瀏覽器的用途多一種:沒給規則、指標或資料就要一支策略(spec strategy-lookup-wider-2026-12-17 §5,Wei 12-17;搭 1.1.196 以後)**:`browser_rule` 掛了瀏覽器那段的「Use it when the request needs the web (…)」括號裡加 `a strategy asked for with no rules, indicator or data series given`。只有電腦版看得到(雲端沒有內建瀏覽器),跟下一版電腦版走,不必為它發雲端 runtime。規則本體在 `AGENTS.md` 與 `references/strategy-ideas.md` › *Looking up a method before building*(同一個 commit,隨根 `VERSION`)。測試 `tests/check_strategy_lookup_rule.py`(新)。
 ## 1.1.195 — 2026-12-17
 
