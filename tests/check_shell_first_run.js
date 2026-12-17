@@ -165,11 +165,12 @@ const fnOf = (name) => {
   throw new Error("unbalanced " + name);
 };
 const lineOf = (re) => { const m = rsrc.match(re); if (!m) throw new Error("no " + re); return m[0]; };
-const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend"];
+const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid"];
 const payKit = () => new Function("frInstallMsg", `
   let FR, P3, sessionId, hasToken, RP, CS, scrimOpen = false, flagOk = true;
   const ev = [], flags = [], sent = [], timers = [];
-  const FR_INTENT_MS = 30 * 60000;
+  const FR_INTENT_MS = 30 * 60000, FR_PAY_POLL_MS = 5000, FR_PAY_WAIT_MS = 60000;
+  const window = { blave: { accountStatus: () => new Promise(() => {}) } }, hasData = () => false, acctSet = () => {};
   const frPaintActs = () => {}, frNone = () => {}, frResume = (r) => ev.push(r), tabShow = () => {};
   const $ = (id) => (id === "del-scrim" ? { hidden: !scrimOpen } : null);
   const setTimeout = (fn) => { timers.push(fn); return timers.length; }, clearTimeout = () => {};
@@ -221,8 +222,8 @@ t("P2-4:oauthStart 成功後叫 frAuthNew(所有登入都走那裡)", /const r =
   K.frPayBoxClosed(); P3.wait = { tier: "agent" }; K.frPayWait(c); K.run();
   t("P2-3:按主鈕開了付款頁(關框後接著 p3WaitStart)→ 意圖留著", K.FR.pay !== null && K.FR.pay.wait === true); }
 { const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
-  K.FR.pay.paid = true; K.frPayBoxClosed(); K.run();
-  t("P2-3:框內付成功(重查開始了)→ 意圖留著", K.FR.pay !== null); }
+  K.frPlanPaid(); K.frPayBoxClosed(); K.step(); K.step();
+  t("P2-3:框內付成功或已有方案(重查先開始、正在等帳號狀態)後關框 → 意圖留著", K.FR.pay !== null); }
 { const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
   K.FR.pay.link = true; K.frPayBoxClosed(); K.run();
   t("P2-3:框腳〔用加密貨幣轉帳〕那一下的關框不算放棄", K.FR.pay !== null); }
