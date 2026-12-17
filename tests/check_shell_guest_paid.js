@@ -188,6 +188,26 @@ const J = JSON.stringify;
     const r = { wait: run(700, false), took: run(0, true), none: run(0, false) };
     ok("A1 第一次對話框:這邊還在判 → 等(introArm)不彈;這邊開了 → 不彈;這邊沒得開／逾時 → 照常彈", J(r) === J({ wait: "hold,arm:700", took: "hold", none: "hold,show" }), r); }
 
+  { // 稽核 guest-paid P3-4:這台早就看過第一次對話框(introCheck 回 show:false)、開 app 時已登入、判完還停在連結畫面,進工作頁後才開。
+    // 實跑 intro.js 的 introSync 與 introMo 回呼原文:看過時只 introUnwatch、INTRO.done 不翻 true,所以 #view-ws 露出那一刻 MutationObserver 照樣叫
+    // introSync → libOwnedTry,把判好的那支開出來(焦點環 is-auto-focus 照掛)。框這次不彈(check.show false)、不碰 introTakeover 以外的東西
+    const K = world({ cur: null, INTRO: { done: false, check: undefined } });
+    K.els["view-ws"].hidden = true;
+    let moCb = null, unwatch = 0;
+    Object.assign(K, { MutationObserver: class { constructor(cb) { moCb = cb; } observe() {} disconnect() {} }, requestAnimationFrame: (f) => f(),
+      introInputs: () => ({}), introDecide: () => "ipc",   /* 看過:introCheck 回 show:false,之後每次都停在 ipc 那一步、不彈 */ libOwnedHold: () => 0, introArm: () => {}, introShow: () => K.log.detail.push("show"),
+      introUnwatch: () => { unwatch++; } });
+    K.window.blave.introCheck = async () => ({ show: false });
+    const m0 = intro.indexOf("const introMo = new MutationObserver("), mo = intro.slice(m0, intro.indexOf("\n});\n", m0) + 5);
+    vm.runInContext(cutFn(intro, "introSync") + "\n" + mo.replace(/^const /, "var "), K);
+    K.libOwnedTok(); await tick();
+    K.introSync(); await tick();   // 開 app 那一輪:問過 introCheck(看過 → 不彈),INTRO.done 仍是 false
+    const judged = K.LIB.ownedPick === 5 && K.LIB.ownedArm === true && K.log.detail.length === 0 && K.INTRO.done === false && K.INTRO.check && K.INTRO.check.show === false && unwatch === 1;
+    K.cur = "claude"; K.els["view-ws"].hidden = false; moCb([]); await tick();   // 進工作頁:#view-ws 的 hidden 變了
+    ok("A1 這台看過第一次對話框、開 app 時已登入、判完還在連結畫面:進工作頁(introMo → introSync)才開那支,焦點環照掛,框不彈",
+      judged && J(K.log.detail) === "[5]" && J(K.log.track) === J(["lib_owned_open"]) && K.log.focus === 1 && K.log.focusCls.includes("is-auto-focus") && !K.log.detail.includes("show") && !K.LIB.ownedArm,
+      [judged, sum(K), K.log.focusCls]); }
+
   /* ── A(1) 主行程:IPC 只回兩欄、開過紀錄 ── */
   { const M = { Number, Array, JSON, API_BASE: "https://api.test", calls: [], key: { api_key: "k", secret_key: "s" }, tok: true };
     M.loadToken = () => M.tok; M.loadDataKey = () => M.key;
