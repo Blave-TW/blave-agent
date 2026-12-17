@@ -2253,6 +2253,13 @@ _REPLY_LANG_PINS = {
 }
 
 
+def ui_lang_env(lang_msg, reply_lang):
+    """BLAVE_UI_LANG:回覆語言是語系碼就照它(zh／cn → zh,其他 → en);沒設定或自訂語言看這一輪用戶打的字。"""
+    if reply_lang in strategy_reporter.REPLY_LANGS:
+        return "zh" if reply_lang in ("zh", "cn") else "en"
+    return "zh" if _is_zh(lang_msg or "") else "en"
+
+
 def _resolve_reply_lang(ui_lang=None):
     """回覆語言:機器上的設定 > web 回合的 ui_lang > None(交給 _is_zh 啟發式)。
     回七碼之一,或自訂語言的 `custom:<text>`(_lang_directive 認 prefix;_fault_message
@@ -6296,6 +6303,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     # 每一輪一個 id:lib.report_bricks 只在同一輪內重用建好的 pack(下一輪的行情可能已經變了);
     # lib/iterate 用同一個 id 找這一輪的迭代帳
     turn_env["BLAVE_TURN_ID"] = turn_id
+    # lib.runner 回測圖送進聊天那張的標題語言(spec clarify-form-v2 A5):只帶 zh／en
+    turn_env["BLAVE_UI_LANG"] = ui_lang_env(lang_msg, reply_lang)
     if isinstance(sink, LocalSink):
         # 電腦版:agent 的 Bash 經 lib/venue.bind 載入 command_listener 時要落在本機
         # 分支(不碰用戶的 crontab、只准綁 paper)——見 command_listener._local_mode

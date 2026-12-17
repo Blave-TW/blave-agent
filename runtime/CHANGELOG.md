@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **回測圖標題的語言 `BLAVE_UI_LANG`(spec clarify-form-v2-2026-12-16 A5)**:`agent_turn` 每一輪(兩條引擎、雲端與電腦版)多帶一個環境變數給工具行程,只會是 `zh` 或 `en`:回覆語言設定是語系碼就照它(zh／cn → zh,其他 → en),沒設定或自訂語言用 `_is_zh(lang_msg)`(`ui_lang_env`)。lib/runner 用它決定送進聊天那張圖的三行標題語言;舊 lib 不讀,沒有副作用。測試 `tests/check_chart_headline.py`。
+
 ## 1.1.195 — 2026-12-17
 
 - **agent 解除暫停的窄例外，每輪提示改字（Wei 12-15，trade-header-simplify 第 9、12 條）**：`agent_turn` 每輪紅線錨，在 workspace 有 `lib/halt_release.py` 時加一句「用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release（自動暫停與你自己的急停也算，Wei 12-15 裁示 13；先 --dry-run 講後果，被拒就停）」。`_order_state` 遇到金額全是 0 的暫停或重開停住，不再說「由用戶按『啟動下單』」（頁首已沒有這顆鈕），改講 Blave 要下單得先到策略組合設金額，有那支模組時再補一句用戶自己的程式走 `lib.halt_release`；有金額時不變。`mcp_rule`（電腦版經 SSH 對雲端）開放 cloud-handoff.md 列的那一條解除，其餘照舊不准清 HALT。舊 workspace 沒有那支模組時，紅線錨與 `_order_state` 都不提它。測試 `tests/check_runtime_halt_release_text.py`。

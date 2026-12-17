@@ -192,7 +192,9 @@ check((OUT / "stats.json").exists() and (OUT / "pnl.png").exists() and not (VDIR
 check(not TG and not PUSHED, f"…pushes nothing: no Telegram, no photo, no chat mirror (got {TG} {PUSHED})")
 check(not (VDIR / "drift.json").exists(), "…and clears the drift flag")
 run("b", env={"BLAVE_MODE": "backtest"}, tg=TG.append)
-check(len(TG) == 1 and ("photo", str(OUT / "pnl.png")) in PUSHED and ("chat", str(OUT / "pnl.png")) in PUSHED,
+# what is pushed is the headed temp copy of pnl.png (check_chart_headline.py), the same file to both
+check(len(TG) == 1 and [k for k, _ in PUSHED] == ["chat", "photo"] and PUSHED[0][1] == PUSHED[1][1]
+      and Path(PUSHED[0][1]).name == "pnl.png",
       "positive control: the same backtest without BLAVE_QUIET sends Telegram + photo + chat mirror")
 
 # ── same code: current first, then the highest match ─────────────────────────

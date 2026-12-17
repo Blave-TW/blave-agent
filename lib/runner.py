@@ -1,4 +1,4 @@
-import contextlib, hashlib, json, logging, math, os, re, shutil, sys, time
+import contextlib, hashlib, io, json, logging, math, os, re, shutil, sys, tempfile, time
 from pathlib import Path
 try:
     import fcntl
@@ -84,6 +84,9 @@ STATS_REFRESH_ENV = 'BLAVE_STATS_REFRESH'
 # With BLAVE_QUIET=1: lib.iterate put a version back inside an agent turn and the reply reports it,
 # so its redrawn chart goes into the chat (and Telegram) like any backtest's.
 PUSH_CHART_ENV = 'BLAVE_PUSH_CHART'
+# The user's language for the chat chart's heading, set by the runtime per turn ('zh' / 'en'). Unset (an
+# older runtime, the user's own agent over SSH) → Chinese, like the Telegram lines below.
+UI_LANG_ENV = 'BLAVE_UI_LANG'
 
 
 
@@ -1260,6 +1263,109 @@ def _send_best_effort(send_fn, arg):
     except Exception as e:
         logging.warning(f"[runner] notification dropped ({e})")
         print(f"⚠️ Telegram send failed, nothing was delivered: {e}")
+
+
+# ── The chart that goes into the chat (spec clarify-form-v2-2026-12-16 A) ─────
+# A second drawing of pnl.png with a three-line heading: version and status, total return against
+# buy-and-hold, the strategy code. pnl.png itself keeps the plain title — it is also the web's
+# backtest-tab picture and the listing image.
+
+def _chart_zh():
+    lang = (os.environ.get(UI_LANG_ENV) or '').strip().lower()
+    return not lang or lang.startswith(('zh', 'cn'))
+
+
+def _pct_text(x):
+    """126.4 → '126%', 12345 → '12,345%', −3.6 → '−4%' (a real minus); −0.4 → '0%'."""
+    r = int(round(float(x)))
+    return f"{'−' if r < 0 else ''}{abs(r):,}%"
+
+
+def _finite(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _short_symbol(sym):
+    s = str(sym or '')
+    return s[:-4].rstrip('-_/') if s.upper().endswith('USDT') and len(s) > 4 else s
+
+
+def _version_counter(name):
+    try:
+        from lib.strategy import load_index
+        c = (load_index(name) or {}).get('counter')
+        return int(c) if c is not None else 0
+    except Exception:
+        return None
+
+
+def _chart_version_state(name, out_dir, src, ver, counter0):
+    """What the heading's first line says (A3), checked in order: 'kept' (lib.iterate's closing rerun,
+    PUSH_CHART_ENV), 'plain' (a library install nobody edited: source.json and every version this
+    code), 'new' (this run minted it — _mint_version returns the old number for unchanged code, so the
+    counter is compared), 'plain' (a re-run of a version that may well have been checked).
+    None: no version number → no first line."""
+    if ver is None:
+        return None
+    if os.environ.get(PUSH_CHART_ENV) == '1':
+        return 'kept'
+    try:
+        if src and (Path(out_dir) / 'source.json').exists():
+            from lib.strategy import hash_matches, load_index
+            items = [i for i in ((load_index(name) or {}).get('items') or []) if isinstance(i, dict)]
+            if items and all(hash_matches(src, i.get('code_hash')) for i in items):
+                return 'plain'
+    except Exception as e:
+        logging.warning("library check for the chart heading skipped: %s", e)
+    return 'new' if counter0 is not None and ver > counter0 else 'plain'
+
+
+def _chart_headline(stats, ver, state, title, zh=None):
+    """(line 1 or None, line 2 or None, line 3) for lib.analysis plot_pnl(headline=…). stats is this
+    run's stats.json dict: the [%] keys are percents on both types (Type C's total_ret is a fraction)."""
+    zh = _chart_zh() if zh is None else zh
+    first = None
+    if ver is not None and state:
+        first = {'kept':  (f"留下第 {ver} 版", f"Kept v{ver}"),
+                 'new':   (f"第 {ver} 版，還沒檢查完", f"v{ver}, checks not finished"),
+                 'plain': (f"第 {ver} 版", f"v{ver}")}[state][0 if zh else 1]
+    second = None
+    ret = stats.get('Total Return [%]')
+    if _finite(ret):
+        second = (f"總報酬 {_pct_text(ret)}" if zh else f"Return {_pct_text(ret)}")
+        bh = stats.get('benchmark_bh')
+        if 'Benchmark Return [%]' in stats:
+            b = stats.get('Benchmark Return [%]')
+            if _finite(b):
+                second += (f"，單純持有 {_pct_text(b)}" if zh else f", buy and hold {_pct_text(b)}")
+        elif isinstance(bh, dict) and _finite(bh.get('ret_pct')):
+            sym = _short_symbol(bh.get('symbol'))
+            b = (sym + ' ' if sym else '') + _pct_text(bh['ret_pct'])
+            second += (f"，單純持有 {b}" if zh else f", buy and hold {b}")
+        elif _finite(stats.get('benchmark_strategy_ret_pct')):
+            b = _pct_text(stats['benchmark_strategy_ret_pct'])
+            second += (f"，贏過 {b} 的隨機組合" if zh else f", beat {b} of random portfolios")
+    return (first, second, str(title))
+
+
+def _chat_chart(saved, draw, lines_fn):
+    """(path to push, temp dir to remove or None). draw(path, headline) redraws the chart with the
+    heading into a temp folder — same file name, so the .png mime (lib.notify) and every reader of
+    the name stay as they are. Any failure → the saved pnl.png goes out as before."""
+    tmp = None
+    try:
+        lines = lines_fn()
+        tmp = tempfile.mkdtemp(prefix='blave-chart-')
+        path = os.path.join(tmp, 'pnl.png')
+        with contextlib.redirect_stdout(io.StringIO()):   # its "Chart saved: <temp>" is not for the agent
+            draw(path, lines)
+        if os.path.getsize(path) > 0:
+            return path, tmp
+    except Exception as e:  # half-updated lib.analysis without headline=, a font error, a full disk
+        logging.warning("chat chart heading skipped: %s", e)
+    if tmp:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return saved, None
 
 
 # ── Look-ahead (truncation-invariance) check — every backtest ─────────────────
@@ -3346,8 +3452,9 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             _keep_exec_test(stats, out_dir, src0)
             _write_stats(out_dir, stats)
             _write_preview(out_dir, backtest_state, src0)
-            ver = None
+            ver = counter0 = None
             if mode == 'backtest':
+                counter0 = _version_counter(strategy_name)
                 try:  # a version is a record of the run, not part of it — never fail the backtest
                     ver = _mint_version(config, stats, mode, src0)
                 except VersionIndexUnreadable:
@@ -3375,27 +3482,37 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             except Exception as e:  # the chart is an extra; stats/pnl/notify still ship
                 logging.warning("chart export failed: %s", e)
 
-        if not quiet:
-            plot_pnl(df, result_d, title=strategy_name,
-                     output_path=str(out_dir / 'pnl.png'))
-            if not muted:
-                # Mirror the chart into the web workspace chat (no-op off web); separate
-                # from the Telegram gate below so it shows regardless of send_telegram_fn.
-                from lib.notify import report_photo_web
-                report_photo_web(str(out_dir / 'pnl.png'))
+        push_png, push_tmp = str(out_dir / 'pnl.png'), None
+        try:
+            if not quiet:
+                plot_pnl(df, result_d, title=strategy_name,
+                         output_path=str(out_dir / 'pnl.png'))
+                if not muted:
+                    push_png, push_tmp = _chat_chart(
+                        push_png,
+                        lambda p, h: plot_pnl(df, result_d, title=strategy_name, output_path=p, headline=h),
+                        lambda: _chart_headline(stats, ver, _chart_version_state(
+                            strategy_name, out_dir, src0, ver, counter0), strategy_name))
+                    # Mirror the chart into the web workspace chat (no-op off web); separate
+                    # from the Telegram gate below so it shows regardless of send_telegram_fn.
+                    from lib.notify import report_photo_web
+                    report_photo_web(push_png)
 
-        if mode == 'backtest':
-            if send_telegram_fn and not muted:
-                from lib.notify import send_photo
-                _send_best_effort(send_photo, str(out_dir / 'pnl.png'))
-                _send_best_effort(send_telegram_fn,
-                    f"回測完成：{strategy_name}\n"
-                    f"Return {total_ret:.1f}%  "
-                    f"Sharpe {sharpe:.2f}  "
-                    f"MDD {mdd:.1f}%  "
-                    f"Trades {n_trades}"
-                    + ("\n⚠️ 0 筆交易——進場條件從未觸發，數字無意義" if n_trades == 0 else "")
-                )
+            if mode == 'backtest':
+                if send_telegram_fn and not muted:
+                    from lib.notify import send_photo
+                    _send_best_effort(send_photo, push_png)
+                    _send_best_effort(send_telegram_fn,
+                        f"回測完成：{strategy_name}\n"
+                        f"Return {total_ret:.1f}%  "
+                        f"Sharpe {sharpe:.2f}  "
+                        f"MDD {mdd:.1f}%  "
+                        f"Trades {n_trades}"
+                        + ("\n⚠️ 0 筆交易——進場條件從未觸發，數字無意義" if n_trades == 0 else "")
+                    )
+        finally:
+            if push_tmp:
+                shutil.rmtree(push_tmp, ignore_errors=True)
         # a refresh ends here: stats.json rewritten, state.json left to the scheduled tick
 
     # ── Type C: portfolio strategy ────────────────────────────────────────────
@@ -3545,8 +3662,9 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
             _keep_exec_test(stats, out_dir, src0)
             _write_stats(out_dir, stats)
             _write_preview(out_dir, backtest_state, src0)
-            ver = None
+            ver = counter0 = None
             if mode == 'backtest':
+                counter0 = _version_counter(strategy_name)
                 try:  # same as Type A: the record must not be able to fail the run
                     ver = _mint_version(config, stats, mode, src0)
                 except VersionIndexUnreadable:
@@ -3561,26 +3679,39 @@ def _run(config, fetch_data_fn, compute_fn, send_telegram_fn=None):
         if mode == 'backtest':
             _iterate('after_backtest', strategy_name, src0, stats, ver, w_curr)
 
-        if not quiet:
-            plot_pnl_portfolio(pf_series, close_df, title=strategy_name,
-                               output_path=str(out_dir / 'pnl.png'),
-                               bench_pct=bench_pct, bench_line=bench_line,
-                               bench_label=f'{bench_sym} buy & hold' if bench_sym else None)
-            if not muted:
-                # Mirror into the web workspace chat (no-op off web), regardless of the
-                # Telegram gate below.
-                from lib.notify import report_photo_web
-                report_photo_web(str(out_dir / 'pnl.png'))
+        push_png, push_tmp = str(out_dir / 'pnl.png'), None
+        try:
+            if not quiet:
+                bench_label = f'{bench_sym} buy & hold' if bench_sym else None
+                plot_pnl_portfolio(pf_series, close_df, title=strategy_name,
+                                   output_path=str(out_dir / 'pnl.png'),
+                                   bench_pct=bench_pct, bench_line=bench_line,
+                                   bench_label=bench_label)
+                if not muted:
+                    push_png, push_tmp = _chat_chart(
+                        push_png,
+                        lambda p, h: plot_pnl_portfolio(pf_series, close_df, title=strategy_name, output_path=p,
+                                                        bench_pct=bench_pct, bench_line=bench_line,
+                                                        bench_label=bench_label, headline=h),
+                        lambda: _chart_headline(stats, ver, _chart_version_state(
+                            strategy_name, out_dir, src0, ver, counter0), strategy_name))
+                    # Mirror into the web workspace chat (no-op off web), regardless of the
+                    # Telegram gate below.
+                    from lib.notify import report_photo_web
+                    report_photo_web(push_png)
 
-        if send_telegram_fn and not muted:  # a refresh is quiet (muted): backtest only in practice
-            from lib.notify import send_photo
-            _send_best_effort(send_photo, str(out_dir / 'pnl.png'))
-            _send_best_effort(send_telegram_fn,
-                f"回測完成：{strategy_name}\n"
-                f"總報酬 {total_ret:.1%}  年化 {ann_ret:.1%}\n"
-                f"Sharpe {sharpe:.2f}  MDD {mdd:.1%}  Trades {n_trades}"
-                + ("\n⚠️ 0 筆交易——權重從未變動，數字無意義" if n_trades == 0 else "")
-            )
+            if send_telegram_fn and not muted:  # a refresh is quiet (muted): backtest only in practice
+                from lib.notify import send_photo
+                _send_best_effort(send_photo, push_png)
+                _send_best_effort(send_telegram_fn,
+                    f"回測完成：{strategy_name}\n"
+                    f"總報酬 {total_ret:.1%}  年化 {ann_ret:.1%}\n"
+                    f"Sharpe {sharpe:.2f}  MDD {mdd:.1%}  Trades {n_trades}"
+                    + ("\n⚠️ 0 筆交易——權重從未變動，數字無意義" if n_trades == 0 else "")
+                )
+        finally:
+            if push_tmp:
+                shutil.rmtree(push_tmp, ignore_errors=True)
 
     else:
         raise TypeError(f"compute_fn must return pd.Series (Type A) or tuple (Type C), got {type(result)}")

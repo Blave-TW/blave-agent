@@ -521,7 +521,7 @@ def finish(name, stop=None, chart=True):
     edit made after the last backtest is put back to the current version. Both tiers end on one quiet
     rerun so the final version carries its exec test (skipped when stats.json already has it for this
     code); the session closes and walk-forward is allowed again. `stop` is one of STOPS; None infers
-    good / cap / done. `chart` goes to revert_to."""
+    good / cap / done. `chart`: that rerun pushes the kept version's chart into the chat (close_turn: no)."""
     st = _load(name)
     op = st["open"]
     t = turn()
@@ -544,7 +544,7 @@ def finish(name, stop=None, chart=True):
         if cur is not None and not S.hash_matches(_source(name), cur_hash):
             S.restore(name, cur)   # an edit nobody backtested is not the final version (audit 0.1.59 B-3); restore keeps a copy
         if not _exec_test_done(name):
-            _quiet_rerun(name)
+            _quiet_rerun(name, chart=chart)   # the closing chart, 「留下第 n 版」; skipped with the rerun
     if op:
         st = _load(name)
         st["last"] = _summary(op, stop, st)
