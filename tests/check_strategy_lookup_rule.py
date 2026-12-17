@@ -60,6 +60,8 @@ ok("runtime 沒掛瀏覽器(關著)那段不帶這句", "indicator or data serie
 
 ok("strategy-ideas.md Not for:看不懂的指標照舊先查、點名的指標或資料算講了",
    "a named indicator or data series counts" in ideas and "naming an indicator or term you do not recognise → still look up" in ideas)
+ok("strategy-ideas.md 那一節:「再做一支」也算,沿用前一支的市場與標的、查不同的做法(spec 表最後一列)",
+   "「再做一支」 / \"another one\" after a strategy counts too: keep that market and symbol, and look up a method different from the previous one." in ideas)
 ok("strategy-ideas.md Flow:查不到不追問用戶、不空手收場", "never ends the turn without a strategy and never becomes a question" in ideas)
 
 print()
