@@ -7026,6 +7026,9 @@ msgstr "View strategy"
 msgid "res.kind.new"
 msgstr "New strategy"
 
+msgid "res.kind.newV"
+msgstr "New strategy {v}"
+
 msgid "res.kind.bt"
 msgstr "Backtest {v}"
 
