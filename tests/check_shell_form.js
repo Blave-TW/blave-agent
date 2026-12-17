@@ -53,7 +53,8 @@ const ta = node("textarea"); ta.id = "ta";
 const ctx = { $: (id) => (id === "ta" ? ta : null), document: { createElement: node, querySelectorAll: (sel) => (sel === ".cform" && ctx.getForm && ctx.getForm().live ? [ctx.getForm().live] : []) }, LANG: "zh", STRINGS: STR, sessionId: "desktop-aaaa1111", turnAiBubbles: [],
   tracked: [], said: [], trackFeature: (n) => ctx.tracked.push(n), srSay: (s) => ctx.said.push(s), autosize: () => {},
   now: 10000, performance: { now: () => ctx.now }, motionBaseMs: () => 180, sent: [], sendOk: true, running: false, later: null, onSend: null,
-  setTimeout: (f) => f(), tabBg: () => false, CS: { loaded: { composer: { text: "" } } },
+  setTimeout: (f) => f(), tabBg: () => false, CS: { loaded: { composer: { text: "" } } }, turnStopSeq: 0, gated: false, envInputGate: () => ctx.gated,
+  imeReset: [], envImeReset: (x) => ctx.imeReset.push("env"), taImeReset: () => ctx.imeReset.push("ta"), sugPaints: 0, sugPaint: () => { ctx.sugPaints++; },
   // later:先不回(送出中);onSend:送出途中畫面多出的東西(忙碌那一行、失敗卡)
   submitMessage: (m, o) => { ctx.sent.push([m, o]); if (ctx.onSend) ctx.onSend(); return { then: (f, r) => { if (ctx.sendThrow) r(new Error("x")); else if (ctx.later) ctx.later.push(() => f(ctx.sendOk)); else f(ctx.sendOk); } }; } };
 ctx.t = (k, v) => { let s = (STR[ctx.LANG] && STR[ctx.LANG][k]) || STR.en[k] || k; if (v) for (const n in v) s = s.split("{" + n + "}").join(v[n]); return s; };
@@ -252,6 +253,15 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   useBtn().fire("click");
   ok("這條對話還在跑:不送;鈕右邊「這條對話還在跑，跑完再按。」", ctx.sent.length === 0 && slotOf(el).textContent === "這條對話還在跑，跑完再按。");
   ctx.running = false;
+  ctx.gated = true; ta.dataset.i18nPh = "chat.ph.cloudGate"; ctx.sent = [];
+  useBtn().fire("click");
+  ok("雲端視角被閘住:不送;鈕右邊講輸入框那句原因,不講「沒有送出去」", ctx.sent.length === 0 && slotOf(el).textContent === STR.zh["chat.ph.cloudGate"]);
+  ctx.gated = false; delete ta.dataset.i18nPh;
+  ctx.sendOk = false; ctx.onSend = () => { ctx.turnStopSeq++; }; ctx.sent = []; slotOf(el).textContent = "";
+  useBtn().fire("click");
+  ok("暖機中自己按了停止(送不出去):不講「沒有送出去」", ctx.sent.length === 1 && slotOf(el).textContent === "" && useBtn().textContent === "用這些設定");
+  ctx.sendOk = true; ctx.onSend = null;
+  ctx.running = true; useBtn().fire("click"); ctx.running = false;
   ctx.LANG = "en"; ctx.formRepaint();
   ok("換語言:狀態句由 formRepaint 重畫", slotOf(el).textContent === "This chat is still running. Try again when it finishes.");
   ctx.LANG = "zh";
@@ -267,9 +277,15 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   useBtn().fire("click"); ctx.formUnsend(); ctx.sendOk = true; ctx.tracked = [];
   ctx.formSettle(half + "重試");
   ok("安裝失敗後重試開跑:記 clarify_click、卡收掉、自打的字不重複搬進輸入框", !F().live && J(ctx.tracked) === '["clarify_click"]' && ta.value === "");
+  // 送出中改了字、換了選項:回合開跑時仍認得是卡上送的那句,自打的字不再搬進輸入框
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "原本的字"; ta.value = ""; ctx.sent = []; ctx.later = [];
+  useBtn().fire("click"); own.value = "送出後才改"; pickIn(el, "ma"); ctx.tracked = [];
+  ctx.formSettle(half + "原本的字"); ctx.later = null;
+  ok("送出中改字、換選項:開跑時記 clarify_click、自打的字不搬進輸入框", !F().live && J(ctx.tracked) === '["clarify_click"]' && ta.value === "");
   el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "抄底"; ta.value = "我自己打的";
   ctx.formSnap("我自己打的"); ta.value = ""; ctx.formSettle("我自己打的");
   ok("打字跳過(從輸入框送別句):clarify_missed;卡內的字搬進清空後的輸入框", !F().live && ta.value === "抄底" && J(ctx.tracked) === '["clarify_missed"]');
+  ok("…搬字同 stopRestore:組字狀態歸零(envImeReset、taImeReset)、建議托盤重畫", ctx.imeReset.includes("env") && ctx.imeReset.includes("ta") && ctx.sugPaints > 0);
   el = again(); pickIn(el, "other"); ownOf(el).value = "第一張的字"; ta.value = "";
   ctx.formChunk(CHUNK); ctx.formTurnEnd(true);
   ok("新表單取代舊的:舊卡的字搬進輸入框", F().live !== el && !el.parentNode && ta.value === "第一張的字");

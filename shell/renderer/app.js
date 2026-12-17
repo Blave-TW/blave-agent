@@ -4339,6 +4339,7 @@ function busyOpenReceipts(b) {
    停下來之後用戶那句放回輸入框(雲端「取消排隊」的做法:接在用戶已打的字前面,不覆寫)——只放回用戶自己打的
    (sendDraft 帶 typed;答案鈕、澄清表單主鈕也帶);策略庫、新增策略、報告、掃描、轉出這些畫面代組的句子不放回(送上雲端／拉回不經對話)。 */
 let turnStopping = false, turnStopped = false, engineWait = false, lastUserTyped = false;
+let turnStopSeq = 0;   // 停止鈕按過幾次(全 app):澄清表單拿它分辨送不出去是不是用戶自己停的(renderer/form.js)
 // 等引擎時按停止:engineAbort 收掉這一句(不送、放回輸入框);engineSeq 讓還在等的那一份 submitMessage 回來時知道自己已經被收掉了
 let engineAbort = null, engineSeq = 0;
 let lastUserNote = null;   // 上一句帶的外殼指示(代號);重送同一句時沿用
@@ -4369,6 +4370,7 @@ function sendBtnSync() {
 }
 async function stopTurn() {
   if (!running || turnStopping) return;
+  turnStopSeq++;
   // 還在等引擎裝好(還沒有回合可停):這一句不送、馬上放回輸入框;安裝照跑,進度卡跟著安裝走,不在這裡收
   if (engineWait && engineAbort) { const abort = engineAbort; engineSeq++; engineWait = false; engineAbort = null; trackFeature("chat_stop"); abort(); return; }
   const T = CS.loaded;

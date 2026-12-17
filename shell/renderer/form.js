@@ -216,7 +216,9 @@ function formUse(el) {
   const own = formOwnCheck(el, true);
   if (own === null) { el._form.own.focus(); return; }
   if (running) { formSlot(el, "form.busy"); return; }   // 這條對話還在跑:不送,鈕旁邊講一句
-  const text = formJoinOwn(base, own), th = formThread(el), before = formLastIn(th);
+  // 雲端視角被閘住(主機還沒開好、連不上):不送,講輸入框那句原因,不講「沒有送出去」(再按也一樣)
+  if (typeof envInputGate === "function" && envInputGate()) { const k = $("ta").dataset.i18nPh; formSlot(el, k === "chat.ph.cloudGate" || k === "chat.ph.cloudUnreach" ? k : null); return; }
+  const text = formJoinOwn(base, own), th = formThread(el), before = formLastIn(th), stops = typeof turnStopSeq === "number" ? turnStopSeq : 0;
   // 不經 sendDraft:輸入框的草稿不清、不合併。held:送不出去時句子不塞回輸入框(卡、選項、字都還在卡上)。
   // 結算(收掉、記 clarify_click)在回合真的送出去那一刻(formSettle)
   FORM.inflight = { msg: text, shown: FORM.shown, direct: true, own: !!own };
@@ -227,8 +229,8 @@ function formUse(el) {
     if (FORM.inflight && FORM.inflight.direct && FORM.inflight.msg === text) FORM.inflight = null;
     if (!el.parentNode) return;
     formSending(el, false);
-    // 已有專屬的說明(忙碌那一行、失敗卡、安裝卡留著那句)就不再講;什麼都沒多出來才講「沒有送出去」
-    if (formLastIn(th) === before) formSlot(el, "form.fail");
+    // 已有專屬的說明(忙碌那一行、失敗卡、安裝卡留著那句)、或是用戶自己按了停止,就不再講;什麼都沒多出來才講「沒有送出去」
+    if (formLastIn(th) === before && (typeof turnStopSeq !== "number" || turnStopSeq === stops)) formSlot(el, "form.fail");
   };
   submitMessage(text, { typed: true, src: "button", held: true }).then(back, () => back(false));
 }
@@ -237,13 +239,17 @@ const formCardText = (el) => formJoinOwn(formText(el), formOwnOn(el) ? formClean
 // 卡收掉時,沒跟著送出去的自打文字搬進輸入框、接在草稿後面(背景分頁放進那個分頁自己收著的草稿,同 stopRestore)
 function formRescue(el, sentOwn) {
   const f = el._form;
-  if (!f || !f.own || (sentOwn && formOwnOn(el))) return;
+  if (!f || !f.own || sentOwn) return;
   const own = formClean(f.own.value);
   if (!own) return;
   if (typeof tabBg === "function" && tabBg()) { const C = CS.loaded.composer; C.text = C.text.trim() ? C.text.replace(/\s+$/, "") + "\n" + own : own; return; }
   const ta = $("ta");
   ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n" + own : own;
+  // 同 stopRestore:程式寫值後組字狀態歸零;輸入框有字了,建議托盤收起
+  if (typeof envImeReset === "function") envImeReset(ta);
+  if (typeof taImeReset === "function") taImeReset();
   autosize();
+  if (typeof sugPaint === "function") sugPaint();
 }
 // 畫面外開跑的一輪(別台、手機):表單收掉,自打的字搬進輸入框。不記埋點(app.js turnFresh 叫)
 function formDrop() {
@@ -254,11 +260,13 @@ function formDrop() {
 /* 送出的結算(同 suggest 的三段式):sendDraft 清空輸入框之前記快照(不動 DOM),回合真的送出去(app.js r.started／r.queued)才收掉並記。
    沒經過 sendDraft 的入口(重送、卡片)沒有快照:表單照收,不記。主鈕送出一律 clarify_click,自己描述也是;自打的字與長度不進任何事件 */
 function formSnap(msg) { FORM.inflight = { msg, shown: FORM.shown }; }
-// 是不是卡上那一句:拿送出去的字跟卡現在組得出的句子比,不靠 inflight(安裝失敗後重試那條,inflight 已被 unlock 清掉)
+// 是不是卡上那一句:先比送出當下記的(送出中改了字或選項也認得),比不到再比卡上現在組得出的句子
+// (安裝失敗後重試那條,inflight 已被 unlock 清掉)。第二個參數 = 自打的字已經跟著送出去,不再搬進輸入框
 function formSettle(msg) {
-  const inf = FORM.inflight, live = FORM.live, shown = FORM.shown, mine = !!live && formCardText(live) === msg;
+  const inf = FORM.inflight, live = FORM.live, shown = FORM.shown, sent = !!(inf && inf.direct && inf.msg === msg);
+  const mine = !!live && (sent || formCardText(live) === msg);
   FORM.inflight = null;
-  if (live) { formRescue(live, mine); live.remove(); }
+  if (live) { formRescue(live, sent ? inf.own : mine && formOwnOn(live)); live.remove(); }
   Object.assign(FORM, { live: null, shown: false, undoable: mine ? msg : null });
   if (mine && shown) trackFeature("clarify_click");
   else if (inf && !inf.direct && inf.msg === msg && inf.shown) trackFeature("clarify_missed");
