@@ -8659,11 +8659,22 @@ function cxModalPaint() {
     const ipx = !down && cxIpAddFor(CXF.res, venue, cloud) ? CXF.ip : null;
     if (ipx) s.append(trEl("span", "cx-ipadd", t("cx.chk.ipAdd")), cxIpChip(ipx));
     p.append(m, s); slot.appendChild(p);
+    if (!down && !calm && CXF.res) cxBindErr(box, p, CXF.res.code);
   }
   // 真錢的等待(交易所做簽名讀取要 2–8 秒):同一個槽講在等什麼,不加記號、不加第二個圓環;模擬送出那一下只講連接中
   else if (L.cx.busy && !cloud && picked) slot.appendChild(trEl("p", "cx-manual-note", t("cx.gate.checking", { venue: trVenueLabel(venue, true) })));
   else if (L.cx.busy && venue === PAPER) slot.appendChild(trEl("p", "cx-manual-note", t("cx.connecting")));
   const back = hadId && $(hadId); if (back && !back.disabled) back.focus(); else if (hadId) cxFocusStart();
+}
+/* 交易所說是哪一格的錯(金鑰被拒、格式不對、密鑰錯)→ 那一格的 id。錯誤句綁到那一格(aria-describedby＋aria-invalid),讀屏停在欄位上念得到原因;
+   送出後焦點落哪一格也照這張表(cxConnect) */
+const CX_BAD_FIELD = { BAD_SECRET: "cx-secret", IP_OR_KEY: "cx-api", BAD_KEY_FORMAT: "cx-api" };
+function cxBindErr(box, p, code) {
+  const id = Object.prototype.hasOwnProperty.call(CX_BAD_FIELD, code) ? CX_BAD_FIELD[code] : null, f = id ? box.querySelector("#" + id) : null;
+  if (!f) return null;
+  p.id = "cx-err"; f.setAttribute("aria-invalid", "true");
+  f.setAttribute("aria-describedby", [f.getAttribute("aria-describedby"), p.id].filter(Boolean).join(" "));
+  return f;
 }
 function cxWire() {
   $("cx-cancel").addEventListener("click", cxDismiss);
@@ -8709,7 +8720,7 @@ async function cxConnectBinance() {
   if (CXF.res && CXF.res.code === "BAD_SECRET") CXF.secret = "";
   if (CXF.res) srSay(cxChkText(CXF.res));
   L.sig.cxm = null; cxModalPaint();
-  const c = CXF.res && CXF.res.code, f = c === "BAD_SECRET" ? $("cx-secret") : c === "IP_OR_KEY" || c === "BAD_KEY_FORMAT" ? $("cx-api") : $("cx-go");
+  const c = CXF.res && CXF.res.code, f = (Object.prototype.hasOwnProperty.call(CX_BAD_FIELD, c) && $(CX_BAD_FIELD[c])) || $("cx-go");
   if (f) f.focus();
 }
 /* 雲端(S5):兩種都走主行程的 cloud-connect(金鑰只有這一條路;名字與形狀在主行程決定)。**不從這台電腦查 Binance**——
@@ -8750,7 +8761,7 @@ async function cxConnectCloud() {
   if (CXF.kc) { CXF.res = null; srSay(kcSay(CXF.kc.view)); C.sig.cxm = null; cxModalPaint(); kcFocus(CXF.kc); return; }
   srSay(cxChkText(CXF.res));
   C.sig.cxm = null; cxModalPaint();
-  const c = CXF.res.code, f = c === "BAD_SECRET" ? $("cx-secret") : c === "IP_OR_KEY" || c === "BAD_KEY_FORMAT" ? $("cx-api") : $("cx-go");
+  const c = CXF.res.code, f = (Object.prototype.hasOwnProperty.call(CX_BAD_FIELD, c) && $(CX_BAD_FIELD[c])) || $("cx-go");
   if (f) f.focus();
 }
 async function cxConnect() {

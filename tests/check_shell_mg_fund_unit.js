@@ -56,9 +56,9 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   const bp = cutF(psrc, "mgBuildPage");
   ok("接線:兩種幣以上才有下拉(aria-label 投入資金的單位);change 時沒數字記 unitPick、有數字只存 fundCcy、送 mg_sizing_set;數字格清空時 unitPick 歸零;填下數字那一刻幣別是畫面上的單位",
     /if \(units\.length > 1\) \{/.test(bp) && /unitSel\.setAttribute\("aria-label", t\("mg\.fundUnit"\)\)/.test(bp)
-    && /unitSel\.addEventListener\("change", \(\) => \{ if \(G\.sizing\.fund === null\) G\.unitPick = unitSel\.value; else save\(\{ fundCcy: unitSel\.value \}\); G\.segWhy = null; mgSzRecalc\(\); sized\(\); \}\);/.test(bp)
+    && /unitSel\.addEventListener\("change", \(\) => \{ if \(G\.sizing\.fund === null\) G\.unitPick = unitSel\.value; else save\(\{ fundCcy: unitSel\.value \}\); G\.segWhy = null; G\.szCcy = mgSzFundCcy\(\); mgSzRecalc\(\); sized\(\); \}\);/.test(bp)
     && /if \(n === null\) G\.unitPick = null;/.test(bp) && /save\(n === null \? \{ fund: null, fundCcy: null \} : \{ fund: n, fundCcy: mgSzFundCcy\(\) \}\);/.test(bp)
-    && /if \(unitSel\) unitSel\.value = mgSzFundCcy\(\); else fund\.unit\.textContent = mgSzFundCcy\(\);/.test(bp));
+    && /G\.szCcy = mgSzFundCcy\(\); mgSzUnitSync\(\); mgSzRecalc\(\);/.test(bp) && /fu: unitSel \|\| fund\.unit,/.test(bp));
   ok("mgBag 一袋一份 unitPick(本機與雲端各自、換人清掉整袋)", /segWhy: null, sz: null, unitPick: null \};/.test(psrc)); }
 
 /* ── §5.3 存檔的幣不在表上:改讀;不等值時〔套用金額〕停用,動過才解除 ── */
@@ -120,12 +120,26 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   c.EL["mg-fund-unit"] = sel; run(c, "mgFocusBack({ id: 'mg-fund-unit', value: 'TWD', start: null, end: null })");
   ok("重畫後焦點回到單位下拉:值是算金額的幣(USDT),不是重畫前記下的 TWD", sel.value === "USDT" && sel.focused === 1, sel.value);
   ok("mgFocusKeep 記得單位下拉", /a\.id === "mg-fund-unit"/.test(cutF(psrc, "mgFocusKeep")));
-  ok("優化分頁的重畫簽章帶表上的幣與單位(mgTableCcys、mgSzFundCcy):quote_ccy／states 變了、成員沒變時單位那一格也重建", /trFxView\(\), mgTableCcys\(\), mgSzFundCcy\(\), trNames\(\)/.test(cutF(psrc, "mgPaint"))); }
+  ok("優化分頁的重畫簽章帶表上有哪幾種幣(mgTableCcys,下拉的選項):quote_ccy／states 變了、成員沒變時下拉也重建", /trFxView\(\), mgTableCcys\(\), trNames\(\)/.test(cutF(psrc, "mgPaint"))); }
+/* ── 選了單位之後下一輪輪詢不重建單位下拉(開發版預看 12-17:簽名含選中的幣、選的那一下沒更新簽名,下一輪整區重建,約 2.5 秒內重開的下拉被收起)──
+   選中的幣不進簽名;它變了(選單位、改讀、預設換了)只把那一格設成現在的幣、重算部位大小那一塊 */
+{ const paint = cutF(psrc, "mgPaint"), sig = /const sig = JSON\.stringify\(\[([\s\S]*?)\]\);/.exec(paint);
+  ok("選中的幣(mgSzFundCcy)不進 mgPaint 的簽名", !!sig && !/mgSzFundCcy\(\)/.test(sig[1]));
+  ok("簽名沒變、選中的幣或報價變了 → 單位那一格設值(mgSzUnitSync)＋重算部位大小那一塊,不整區重建;建頁時記下兩個",
+    /if \(S\.sig\.opt === sig && box\.childElementCount\) \{\n    if \(G\.szPx !== px \|\| G\.szCcy !== cc\) \{ G\.szPx = px; G\.szCcy = cc; const k = trPosFocusOf\(box\); mgSzUnitSync\(\); mgSzRecalc\(\); trPosFocusBack\(box, k, null\); \}\n    mgDrawChart\(\); return;\n  \}\n  G\.szPx = px; G\.szCcy = cc;/.test(paint));
+  // mgSzUnitSync 實跑:下拉值一樣就不寫(不碰展開中的下拉)、不一樣才設;純文字那種改字
+  const c = world(psrc, { Z, prop: P({ btc: 0.5, tw: 0.5 }), sizing: { fund: 1000, fundCcy: "TWD" }, st: {} });
+  vm.runInContext(cutF(psrc, "mgSzUnitSync"), c);
+  let writes = 0; const sel = { tagName: "SELECT", _v: "TWD", get value() { return this._v; }, set value(v) { writes++; this._v = v; } };
+  c.G.sz = { fu: sel }; run(c, "mgSzUnitSync()"); const same = writes;
+  c.G.sizing = Object.assign({}, c.G.sizing, { fundCcy: "USDT" }); run(c, "mgSzUnitSync()");
+  const txt = { tagName: "SPAN", textContent: "USDT" }; c.G.sz = { fu: txt }; c.G.sizing = Object.assign({}, c.G.sizing, { fundCcy: "TWD" }); run(c, "mgSzUnitSync()");
+  ok("mgSzUnitSync:值一樣不寫下拉;變了才設成 mgSzFundCcy();純文字那格改字", same === 0 && sel.value === "USDT" && writes === 1 && txt.textContent === "TWD", [same, sel.value, writes, txt.textContent]); }
 /* ── 台指期報價變了只重算部位大小那一塊、不重建單位下拉(開發版截圖 12-16:展開中的原生下拉會被收起來)── */
 { const paint = cutF(psrc, "mgPaint"), sig = /const sig = JSON\.stringify\(\[([\s\S]*?)\]\);/.exec(paint);
   ok("報價不進 mgPaint 的簽名(報價一動不整區重建)", !!sig && !/trTxfPrice\(\)/.test(sig[1]));
   ok("簽名沒變、報價變了 → 只叫 mgSzRecalc(前後記下、還回焦點:表裡的合約觸發器被換掉時焦點不掉到 body);建頁時記下當下報價",
-    /if \(S\.sig\.opt === sig && box\.childElementCount\) \{ if \(G\.szPx !== px\) \{ G\.szPx = px; const k = trPosFocusOf\(box\); mgSzRecalc\(\); trPosFocusBack\(box, k, null\); \} mgDrawChart\(\); return; \}\n  G\.szPx = px;/.test(paint));
+    /if \(G\.szPx !== px \|\| G\.szCcy !== cc\) \{ G\.szPx = px; G\.szCcy = cc; const k = trPosFocusOf\(box\); mgSzUnitSync\(\); mgSzRecalc\(\); trPosFocusBack\(box, k, null\); \}/.test(paint));
   // mgSzRecalc 只換表、套用鈕、原因句與口徑:投入資金那一格(含單位下拉)不在它碰的範圍
   ok("mgSzRecalc 不碰投入資金那一格與單位下拉;表上用到報價的地方都在它重建的那一塊裡(mpsRows／mgSuggestTable)",
     !/mg-fund|unitSel|fund\.wrap/.test(cutF(psrc, "mgSzRecalc")) && /mgSuggestTable\(E\.wrap, E\.ap, E\.why\)/.test(cutF(psrc, "mgSzRecalc"))
