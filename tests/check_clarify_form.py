@@ -282,15 +282,15 @@ ok("_FORM_RULE 裡的範例標記照抄就解得出 chunk(弱模型會照抄範�
 
 ok("_FORM_RULE:正文一句、對用戶說話、不講為什麼問;例句是輸入/輸出,不再是「用戶只講了…」(spec clarify-form-v2 B3)", lambda: (
     all(s in at._FORM_RULE for s in ("正文只寫一句,對用戶說話,不講你為什麼問、不重述他的話", "輸入:小台 5 分 K 幫我回測/輸出:可以，先選這幾項。",
-                                     "這一條優先於 AGENTS.md 表單那一行說的 two sentences"))
+                                     "這一條優先於 AGENTS.md 表單那一行說的 two sentences", "寫標記的這一輪只問、不上網查"))
     and not any(s in at._FORM_RULE for s in ("用戶只講了", "正文只寫兩句", "不確定就照預設")), at._FORM_RULE))
 
 # ── 6. 有表單的回合刪掉講內部判斷的那一句(B3 第 2 點)──
 DROP = ["用戶只講了台指期回測", "這個用戶目前沒講週期", "先給你一張表單", "因為使用者沒有指定週期", "下面是表單標記",
         "The user only gave the symbol.", "The user hasn't said which contract.", "I added a form marker below.",
-        "用户只说了小台", "可以做，因為用戶只講了小台。", "The user didn't specify the interval.", "The user hasn’t said which contract."]
+        "用户只说了小台", "可以做，因為用戶只講了小台。", "The user didn't specify the interval.", "The user hasn’t said which contract.", "- 用戶說的小台已預選", "我出了一張表單給你選"]
 KEEP = ["活躍用戶有 3 萬", "新用戶沒增加", "用戶要先綁卡", "用戶要先提供金鑰", "過去一年報酬 3.5 倍", "可以，先選這幾項。",
-        "These users said nothing.", "策略是：突破 20 日高點買進：", "很多用戶說回測太慢", "第一段。\n\n\n第二段 "]
+        "These users said nothing.", "策略是：突破 20 日高點買進：", "很多用戶說回測太慢", "第一段。\n\n\n第二段 ", "分 K 要 Blave 資料，給你看表單裡的選項。", "Sure. The user has to pick the contract first."]
 ok("drop_form_meta:該刪的每句都刪(單獨一句時補「可以，先選這幾項。」／英文補 Sure. Pick these first.)", lambda: (lambda r: (
     all(v in ("可以，先選這幾項。", "Sure. Pick these first.") for v in r.values())
     and r["The user didn't specify the interval."] == "Sure. Pick these first." and r["可以做，因為用戶只講了小台。"] == "可以，先選這幾項。"
