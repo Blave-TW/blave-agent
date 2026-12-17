@@ -245,7 +245,7 @@ const T1 = { closed: false, dead: false }, CS1 = { tabs: new Map([["s1", T1]]), 
 { const K = payKit(), c = card(); K.init({ FR: frSt({ el: {} }), P3: { wait: { tier: "agent" } }, CS: { tabs: new Map(), cur: null } });
   K.frPayWait(c); K.frRepaint();
   t("P1-1:卡那條對話關掉 → 等待行放回來、意圖清掉", !c.el.hidden && K.FR.pay === null && K.FR.phase === "gone"); }
-t("P1-1:官方那句送出成功也收意圖(卡上兩顆跟著收)", /FR\.phase = "sent"; frPayClear\(\);/.test(rsrc));
+t("P1-1:官方那句送出成功也收意圖(卡上兩顆跟著收)", /FR\.phase = "sent"; frPayClear\(\);/.test(rsrc.slice(rsrc.indexOf("async function frInstall"), rsrc.indexOf("/* ── 登入接續"))));
 t("清意圖只有 frPayClear 一處(先放回等待行)", (rsrc.match(/FR\.pay = null/g) || []).length === 1 && /function frPayClear\(\) \{ frPayShow\(\); FR\.pay = null; \}/.test(rsrc));
 
 t("index.html 載入 firstrun.css 與 firstrun.js(接在 answers.js 之後;userdata.js → welcome.js 與最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="answers\.js"><\/script>\n<script src="firstrun\.js"><\/script>/.test(read(path.join(R, "index.html"))));
