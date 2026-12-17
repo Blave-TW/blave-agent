@@ -1,7 +1,7 @@
 // 主要市場(spec market-pref-2026-11-09;不起 Electron、不開視窗):
 //   ① 主行程 mainmarket.js:只問新裝(askInit)、改值先寫本機再送帳號、§2.4 對帳四條、換人、待送與在途、舊 api、shown 第二次寫 mktAsk:false、
 //      回合旗標;§4 狀態表裡「出不出第二步」由 get().ask 與 v 決定的那幾列逐列跑。
-//   ② renderer 純邏輯(market.js 純邏輯區塊、library.js wcReco 的 mkt):市場對應、出不出、歡迎頁①挑法。
+//   ② renderer 純邏輯(market.js 純邏輯區塊):市場對應、出不出(歡迎頁①的挑法 wcReco 0.2.4 拿掉)。
 //   ③ 接線(原文):app.js 的進門閘與失敗回第一步的呼叫點、index.html 的節點與載入順序、設定列、telemetry 白名單、字串、打包清單。
 // 跑法:node tests/check_shell_main_market.js
 const fs = require("fs"), path = require("path"), vm = require("vm"), os = require("os");
@@ -193,30 +193,9 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   ok("② 連接帳戶框:只有 txf 讓台灣期貨那組排前面", P.mktTwFirst("txf") && ["crypto", "twstock", "usstock", "all", null].every((v) => !P.mktTwFirst(v)));
   ok("② 市場值與 api _MAIN_MARKET_OPTIONS／主行程同一組", JSON.stringify(P.MKT_VALUES.concat("all")) === JSON.stringify(MM.MARKETS));
 
-  // wcReco 的 mkt
+  // 歡迎頁①的卡(wcReco 帶主要市場挑)0.2.4 拿掉(spec first-run-one-answer-2026-12-16 §3);首開卡照主要市場挑那一支由 check_shell_first_run 管
   const lsrc = read(path.join(R, "library.js"));
-  const la = lsrc.indexOf("/* ── 純邏輯("), lb = lsrc.indexOf("/* ── 純邏輯到此");
-  const L = {}; vm.createContext(L); vm.runInContext(lsrc.slice(la, lb).replace(/^const /gm, "var "), L);
-  const S = (o) => Object.assign({ id: 1, title: "x", price: 0, category: "Crypto", created_at: "2026-06-10 00:00:00", purchase_count: 0, purchased: false, is_owner: false, is_official: true, verified: true, blave_data: "none", report: null }, o);
-  const day = (i) => "2026-06-" + String(20 - i).padStart(2, "0") + " 00:00:00";
-  const list = [S({ id: 1, market: "crypto", created_at: day(1) }), S({ id: 2, market: "crypto", created_at: day(2) }), S({ id: 3, market: "twstock", created_at: day(3) }),
-    S({ id: 4, market: "txf", created_at: day(4) }), S({ id: 5, market: "txf", created_at: day(5) }), S({ id: 6, market: "txf", created_at: day(6) }), S({ id: 7, market: "usstock", created_at: day(7) })];
-  const ids = (l, mkt) => L.wcReco(l, { env: "cloud", mkt }).map((x) => x.id).join();
-  ok("② wcReco 沒設／all → 照現行(每市場先一支、照 libVisible 順序)", ids(list, null) === ids(list, "all") && ids(list, undefined) === ids(list, "all"), ids(list, null) + " vs " + ids(list, "all"));
-  ok("② wcReco txf → 三張都是台指期", ids(list, "txf") === "4,5,6", ids(list, "txf"));
-  ok("② wcReco usstock → 美股那支在前,不足由其他市場照現行挑法補滿三張", ids(list, "usstock").split(",")[0] === "7" && ids(list, "usstock").split(",").length === 3
-    && new Set(ids(list, "usstock").split(",").slice(1).map((i) => list[i - 1].market)).size === 2, ids(list, "usstock"));
-  ok("② wcReco 主要市場 0 支 → 照現行從其他市場挑", ids(list.filter((s) => s.market !== "twstock"), "twstock") === ids(list.filter((s) => s.market !== "twstock"), null));
-  // 主要市場那一池不看要不要 Blave 資料(Wei 選 A:台指期官方策略全要資料,沒登入時一張都出不來);補位照舊只出不用資料的
-  { const req = list.map((x) => Object.assign({}, x, { blave_data: x.market === "crypto" || x.market === "usstock" ? "none" : "required" }));
-    const out = (mkt) => L.wcReco(req, { env: "local", signedIn: false, dataAccess: null, wait: false, installed: () => false, mkt });
-    const txf = out("txf"), us = out("usstock"), none = out(null);
-    ok("② 沒登入、主要市場=台指期、三支都要資料 → 三張都是台指期", txf.map((x) => x.id).join() === "4,5,6", txf.map((x) => x.id).join());
-    ok("② …三張按下去都進詳情並直接開登入(libCta 是 signedOut → wcSignIn),其他不是 free 的只走 wcDetail", txf.every((x) => L.libCta(x, { env: "local", signedIn: false }).state === "signedOut")
-      && /const st = libCtaOf\(s\)\.state;\n\s*if \(st === "signedOut"\) \{ trackFeature\("wcard_signin"\); wcSignIn\(s\); return; \}\n\s*if \(st !== "free"\) \{ wcDetail\(s\); return; \}/.test(read(path.join(R, "welcome.js"))));
-    ok("② 沒登入、主要市場=美股:美股那支排第一,補位照舊不出要資料的(台股、台指期都不補)", us[0].id === 7 && us.length === 3 && us.slice(1).every((x) => x.blave_data === "none"), us.map((x) => x.id + ":" + x.market).join());
-    ok("② 沒設主要市場:照舊一張要資料的都不出", none.every((x) => x.blave_data === "none") && none.length > 0, none.map((x) => x.id).join());
-    ok("② 登入、資料已含:主要市場池照樣是台指期三張", L.wcReco(req, { env: "local", signedIn: true, dataAccess: "included", wait: false, installed: () => false, mkt: "txf" }).map((x) => x.id).join() === "4,5,6"); }
+  ok("② wcReco 退役:library.js 沒有這支、welcome.js 不再挑卡", !/function wcReco\(/.test(lsrc) && !/\bwcReco\b|wcSignIn|wcDetail/.test(read(path.join(R, "welcome.js"))));
 
   /* ── ②b renderer 流程:market.js 整支跑在 vm 裡(假 DOM、假 window.blave),enterWorkspace 換成「過了 mktHold 就算進門」── */
   function flow(o) {
@@ -262,15 +241,14 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
     ok("②b 連上:直接進工作頁、收掉第二步、seal", E.entered.join() === "blave" && !E.ctx.MKT.on && !E.ids["view-connect"].cls.has("is-mkt") && E.calls.includes('{"seal":true}'));
   }
   {
-    // 新裝、沒登入:第二步選台指期 → ①的卡馬上照主要市場重挑(wcPaint 由 mktApply 叫,不等下一輪輪詢);設定改值同一條
+    // 新裝、沒登入:第二步選台指期 → 首開卡馬上照主要市場重挑(wcPaint → frSync 由 mktApply 叫,不等下一輪輪詢);設定改值同一條
     const E = flow(), seen = [];
-    const free = list.map((x) => Object.assign({}, x, { blave_data: "none" }));
-    E.ctx.wcPaint = () => seen.push(L.wcReco(free, { env: "local", signedIn: false, dataAccess: null, wait: false, installed: () => false, mkt: E.ctx.MKT.v }).map((x) => x.id).join());
+    E.ctx.wcPaint = () => seen.push(E.ctx.MKT.v);
     await E.ctx.mktLoad();
     E.ctx.mktStart(); E.tiles[2].ls.click();
-    ok("②b 新裝沒登入、第二步點台指期:①的卡立刻重挑成三張台指期", seen[seen.length - 1] === "4,5,6", JSON.stringify(seen));
+    ok("②b 新裝沒登入、第二步點台指期:馬上叫 wcPaint(首開卡重挑),那時 MKT.v 已經是台指期", seen[seen.length - 1] === "txf", JSON.stringify(seen));
     E.ids["set-mkt"].value = "usstock"; E.ids["set-mkt"].ls.change({ currentTarget: E.ids["set-mkt"] });
-    ok("②b 設定 › 一般改成美股:①的卡立刻重挑、美股那支排第一", seen[seen.length - 1].split(",")[0] === "7", JSON.stringify(seen));
+    ok("②b 設定 › 一般改成美股:馬上叫 wcPaint(首開卡重挑),那時 MKT.v 已經是美股", seen[seen.length - 1] === "usstock", JSON.stringify(seen));
   }
   {
     const E = flow(); await E.ctx.mktLoad();
@@ -436,9 +414,8 @@ const CA = { token: "tA", appSecret: "sA", who: A }, CB = { token: "tB", appSecr
   ok("③ 設定 › 一般:主要市場接在語言後面,選項順序 不指定、加密、台股、台指期、美股",
     html.indexOf('id="set-lang"') > 0 && html.indexOf('id="set-mkt"') > html.indexOf('id="set-lang"') && html.indexOf('class="set-rn"') > 0 && html.indexOf('id="set-mkt"') < html.indexOf('class="set-rn"')
     && /<option value="all" data-i18n="set\.mkt\.all"><\/option>\s*<option value="crypto" data-i18n="lib\.mkt\.crypto"><\/option>\s*<option value="twstock" data-i18n="lib\.mkt\.tw"><\/option>\s*<option value="txf" data-i18n="lib\.mkt\.txf"><\/option>\s*<option value="usstock" data-i18n="lib\.mkt\.us"><\/option>/.test(html));
-  ok("③ 歡迎頁:wcReco 帶 mkt、指紋帶 MKT.v;資料清單手動切過就記住;找點子從歡迎頁開帶主要市場",
-    /mkt = typeof MKT === "undefined" \? null : MKT\.v;/.test(wel) && /installed: \(s\) => wcInstalled\(s, env\), mkt \}\)/.test(wel) && /skel, mkt, shown\.map/.test(wel) && /MKT\.wdUser = true; wdPaint\(\);/.test(wel)
-    && /ideaOpen\(\$\("wf-idea"\), "welcome", libIdeaMkt\(mktLibOf\(MKT\.v\)\)\)/.test(wel) && /"welcome", libIdeaMkt\(mktLibOf\(MKT\.v\)\)\); \}\);/.test(lsrc));
+  ok("③ 首頁:資料清單手動切過就記住;找點子從首頁開帶主要市場(0.2.4 入門步驟①那顆拿掉,只剩 #wf-idea)",
+    /MKT\.wdUser = true; wdPaint\(\);/.test(wel) && /ideaOpen\(\$\("wf-idea"\), "welcome", libIdeaMkt\(mktLibOf\(MKT\.v\)\)\)/.test(wel) && !/"chat-idea"/.test(lsrc + wel));
   ok("③ 策略庫:手動切過的袋記 mktUser,mktApply 不蓋", /function libMktPick\(mkt\) \{\s*libMktClose\(true\);\s*if \(mkt === libBag\(\)\.mkt\) return;\s*libBag\(\)\.mktUser = true;[^\n]*\n  libBag\(\)\.mkt = mkt; LIB\.gone = false; libTrack\("lib_mkt_pick"\); libPaint\(\);\n  \/\/ [^\n]*\n  if \(typeof trackEvent === "function"\) trackEvent\("lib_mkt", \{ v: mkt === "all" \|\| LIB_MARKETS\.includes\(mkt\) \? mkt : "all" \}\);\s*\}/.test(lsrc) && /if \(!B\.mktUser\) B\.mkt = mktLibOf\(MKT\.v\)/.test(msrc));
   // 0.1.53 連接框改成交易所磚(cxTiles):txf 時台灣期貨那組磚排在加密那組前面,其餘照舊加密在前
   ok("③ 連接帳戶框:txf 時台灣期貨那組磚排在加密那組前面", /const twFirst = typeof MKT !== "undefined" && mktTwFirst\(MKT\.v\);[^\n]*\n  if \(twFirst\) twGroup\(\);\n  group\("crypto", "cx\.group\.crypto", [^\n]*\n  if \(!twFirst\) twGroup\(\);\n  return w;/.test(tr));

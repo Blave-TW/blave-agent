@@ -123,6 +123,7 @@ function rptShowMain(gate) {
   if (on) { $("rp").hidden = true; $("tr").hidden = true; $("po").hidden = true; $("main-empty").hidden = true; $("lib").hidden = true; $("tr-nav").removeAttribute("aria-current"); $("po-nav").removeAttribute("aria-current"); $("lib-nav").removeAttribute("aria-current"); }
   $("rpt").hidden = !on;
   if (on && (!was || RPT.paintedEnv !== libEnv())) { rptPaint(); if (was) rptLoad(libEnv(), false); }   // 剛打開 / 切視角(兩邊都開著也要換成這一邊那袋)
+  if (typeof frLayout === "function") frLayout();   // 首開置中:envShowMain 兩個分支都以這支收尾,中欄排定了才判(renderer/firstrun.js,唯一一處判斷)
 }
 
 /* 新報告的記號(spec first-strategy-sidebar §A5):一個旗標,畫在左下第一格與選單「報告」那一列(app.js amFirstPaint)。何時亮、何時清照舊 */

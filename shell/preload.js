@@ -48,6 +48,9 @@ contextBridge.exposeInMainWorld("blave", {
   abFirstReply: () => ipcRenderer.invoke("ab-first-reply"),   // 首開 A/B:{ g: "a"|"b", log } 或 null(不在實驗裡)
   introCheck: () => ipcRenderer.invoke("intro-check"),
   introSeen: () => ipcRenderer.invoke("intro-seen"),
+  firstRunInfo: () => ipcRenderer.invoke("first-run-info"),   // 首開:{ fresh, turn, contract, ver, layout, flag } 或 null(讀不到,不出卡)
+  firstRunConf: () => ipcRenderer.invoke("first-run-conf"),   // public_tiers 的 desktop.first_run(驗過)或 null(問不到)
+  firstRunSet: (p) => ipcRenderer.invoke("first-run-set", p && "firstLayout" in p ? { firstLayout: p.firstLayout } : { firstRun: p ? p.firstRun : undefined }),   // 一次寫一格
   stratPrefs: () => ipcRenderer.invoke("strat-prefs"),
   stratPrefsSet: (p) => ipcRenderer.invoke("strat-prefs-set", { stratOrder: p && p.stratOrder, stratFlags: p && p.stratFlags, stratGroups: p && p.stratGroups, stratGroupsCollapsed: p && p.stratGroupsCollapsed }),
   // agent 改資料夾的往返(renderer/stratflags.js sgAgentOn):主行程問 begin／push,畫面回 { ok } / { applied }

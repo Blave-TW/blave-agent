@@ -2952,7 +2952,7 @@ async function trPoll() {
     trCfTick();   // 存金額的框開著:會不會送單翻面了就換標題
     if (TR_TWN.wanted) trTwNamesWant();   // 名字表上次沒拿到:表的簽章沒變就不會再走 trTwName,輪詢這裡補問
     if (typeof poAddSync === "function") poAddSync();   // 策略頁首「加到策略組合」↔「到策略組合」
-    if (typeof onbPaint === "function") onbPaint();   // 歡迎頁的步驟③跟著狀態檔(renderer/welcome.js;自己有指紋)
+    if (typeof onbPaint === "function") onbPaint();   // 首頁的〔加到策略組合〕跟著狀態檔(renderer/welcome.js;自己有指紋)
     if (typeof upPaint === "function") upPaint();   // 設定 › 關於 的雲端那一行與聊天的更新入口:讀的是這一份雲端狀態
     cxGateSlowSync();
     if (!$("cx-scrim").hidden) cxModalPaint();
@@ -2979,9 +2979,8 @@ function trCloudOwnerCheck(C) {
     C.pending = null; C.sending = {}; C.cxSaved = null; C.cxPend = null; C.spCx = null; C.spGo = null; C.spErr = null; C.spAdded = null; trAlert("", null, C);
     C.just = { picked: {}, removed: {} };   // 呼吸點 5 分鐘樂觀標記也是上一個人的
     CDEL.gone.clear(); CDEL.busy.clear(); CDEL.ids = {};   // 上一個人的刪除在途 / 壓抑不是這個人的
-    // 落點與歡迎頁的第一次判斷也是上一個人的:A 落歡迎頁之後換成正在下單的 B,要重判成自動下單頁(稽核 v030 P1-1)
-    C.landDone = false; C.landWait = false;
-    if (typeof ONB !== "undefined" && typeof onbV === "function") ONB.v.cloud = onbV(); }
+    // 落點也是上一個人的:A 落歡迎頁之後換成正在下單的 B,要重判成自動下單頁(稽核 v030 P1-1)
+    C.landDone = false; C.landWait = false; }
   // S5 收斂:「已存到」→ 報告裡長出交易所就換成分頁(讀屏播一次);「已送出、等回報」→ 帳戶讀取時間比送出新 / 解除的那一家消失
   const r = C.st && C.st.report;
   // 模擬帳戶在送出當下就念過「已連接」了(畫面也已經是骨架):報告追上時不再念第二次
@@ -9174,7 +9173,7 @@ function envSwitch(env, via) {
   if (env === "cloud") ENV.cloudDirty = true;
   envShowMain();
   trPaint(); trAlertShow();
-  if (typeof onbPaint === "function") onbPaint();   // 歡迎頁是共用的 DOM:換成這一邊的步驟(renderer/welcome.js)
+  if (typeof onbPaint === "function") onbPaint();   // 首頁是共用的 DOM:換成這一邊的〔加到策略組合〕與資料清單(renderer/welcome.js)
   if (TR.open && TR.view !== "po" && TR.tab && !$("tr-tabs").hidden) trSetTab(TR.tab);   // 分頁列是共用的 DOM:底線與 tabindex 換成這一邊的
   // 策略報告是共用的 DOM,兩邊各自選中一支:頁首與程式碼換成這一邊的;圖若是在看另一邊時畫的(容器藏著、量不到寬)也重畫一次
   rpRepaint();

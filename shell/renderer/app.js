@@ -270,6 +270,7 @@ let HINT = null;
 /* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上 */
 async function oauthStart(lang, intent) {
   const r = await window.blave.startOAuth(lang, intent);
+  if (typeof frAuthNew === "function") frAuthNew();   // 換了 token:首開的付款意圖作廢(可能換了帳號;renderer/firstrun.js)
   if (r && r.phoneOff) setHint({ text: t("ph.offRelogin") });
   return r;
 }
@@ -588,6 +589,7 @@ function enterWorkspace(kind, info) {
     if (typeof CS !== "undefined") CS.boot = boot;   // 分頁接回之前就送出的那句等它(submitMessage),不然沒有 CS.loaded 可落
   }
   if (typeof abFirstFire === "function") abFirstFire();   // 首開 B2:第二步選的市場就是第一句(renderer/market.js);要排在 CS.boot 之後
+  if (typeof frStart === "function") frStart();   // 首開第一支官方策略:問開關與本機狀態,定案前 B 組那句與第一次對話框等它(renderer/firstrun.js)
   acctPrecheck();   // 換 agent 不換對話:只在第一次進工作頁接回
   trInit();         // 自動下單(trade.js):開始輪詢本機交易狀態;重複呼叫只會起一次
   if (typeof engSync === "function") engSync();   // 開 app 就在背景裝引擎:這一頁進來時可能已經裝到一半(engine.js)
@@ -661,6 +663,7 @@ function againPaint() {
   b.hidden = !oauthPending || cur === "blave";
   if (had && b.hidden) $("btn-blave").focus();
   if (typeof libAgainSync === "function") libAgainSync();
+  if (typeof frSync === "function") frSync();   // 首開卡:別處的登入完成後照新的登入狀態換鈕(renderer/firstrun.js)
 }
 $("btn-blave-again").addEventListener("click", cnAgain);
 $("btn-blave").addEventListener("click", () => { if ($("btn-blave").dataset.mode === "try") trackFeature("cn_try"); blaveGo($("btn-blave")); });
@@ -867,7 +870,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 6], ["strat", 5], ["feat", 22], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 22], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
@@ -3564,7 +3567,7 @@ const SUG_INVOKE_TAIL = /(?:<function_calls>\s*)?<invoke\s+name=["']?suggest["']
 /* 「等你回覆」標記 <await/>(references/turn-events.md,三種寫法):runtime finalize 剝掉、done 帶 awaiting(主行程存);
    串流中的 delta 與沒走到 finalize 的回合在這裡再剝一次,半截的(`<awa`)比照 `<sug` 先藏 */
 const AWAIT_TAG = /[ \t]*<await\s*\/?>(?:<\/await>)?[ \t]*/g;
-const LIVE_TAIL_TAGS = ["<suggest>", "<await/>", "<await />", "</await>", "<form", "<answers"];
+const LIVE_TAIL_TAGS = ["<suggest>", "<await/>", "<await />", "</await>", "<form", "<first-run-none/>", "<answers"];
 /* 答案鈕 <answers> 區塊(renderer/answers.js):runtime finalize 剝掉、另送 answers chunk;沒走到 finalize 的回合在這裡再剝。
    同 runtime _ANSWERS_BLOCK_RE / _ANSWERS_OPEN_TAIL_RE(tests/check_web_desktop_parity.js 比網頁那份) */
 const ANS_BLOCK = /[ \t]*<answers(?:\s+default="\d")?\s*>[\s\S]*?<\/answers>[ \t]*/g;
@@ -3583,6 +3586,7 @@ function aiParts(raw, live) {
   if (text.indexOf("<suggest>") >= 0) text = text.replace(SUG_BLOCK, "").replace(SUG_OPEN_TAIL, "").replace(/\s+$/, "");
   if (text.indexOf("<answers") >= 0) text = text.replace(ANS_BLOCK, "").replace(ANS_OPEN_TAIL, "").replace(/\s+$/, "");
   if (text.indexOf("<await") >= 0) text = text.replace(AWAIT_TAG, "").replace(/\s+$/, "");
+  if (text.indexOf("<first-run-none/>") >= 0) text = text.split("<first-run-none/>").join("").replace(/\s+$/, "");   // 首開・上網找沒點子的記號(runtime 收尾才剝,串流中先藏)
   if (text.indexOf("<form") >= 0 || text.indexOf("</form") >= 0) text = text.replace(FORM_TAG, "").replace(/\s+$/, "");
   if (live) {
     text = text.replace(FORM_OPEN_TAIL, "");
@@ -4545,6 +4549,7 @@ async function submitMessage(msg, opts) {
       // main.js 的回覆:started / queued(對著雲端主機、那台的名額滿了)/ busy,以及最低版本閘擋下的 blocked(沒有 spawn、沒有花 AI)
       if ((r.started || r.queued) && typeof formSettle === "function") formSettle(msg);   // 澄清表單:真的送出去才整張收掉,送不出去留著(renderer/form.js)
       if ((r.started || r.queued) && typeof ansSettle === "function") ansSettle(msg);   // 答案鈕:同上,任何入口送出都收掉(renderer/answers.js)
+      if ((r.started || r.queued) && typeof frSent === "function") frSent();   // 首開卡:別的一句送出去了,卡上的鈕收掉(renderer/firstrun.js)
       if ((r.started || r.queued) && typeof sugSettle === "function") sugSettle(msg);   // 用了建議 / 沒用建議,回合真的送出去才算(renderer/suggest.js)
       // 送出去了才清 chip(還掛著同一個檔才清:送出途中換掛的不動)。放在這裡不放 sendDraft:安裝失敗後按「重試」送出的那句不經 sendDraft,chip 留著的話下一句會再帶一次同一個檔
       if ((r.started || r.queued) && attachments.length) { if (T === CS.cur && attachedFiles === attachments) setAttachments([]); else if (T.composer.files === attachments) T.composer.files = []; }
@@ -5332,6 +5337,7 @@ function dataCardSync(s) {
 function maybeDataCard() {
   const code = turnDataCode;
   if (!code && !turnCards.includes("data-access")) return;
+  if (typeof frNoDataCard === "function" && frNoDataCard()) return;   // 首開・上網找那條對話:用戶選了不綁卡的路,不出綁卡卡片(spec first-run-one-answer §7 第 4 點)
   if (turnFaulted || creditCards.length || (acctCard && acct && !acct.can_run)) return;
   if (code === "err007" && hasData(acct)) return;
   const relogin = code === "err005", cls = !hasToken || relogin || authRevoked() ? "login" : "plan";
@@ -6251,6 +6257,8 @@ function turnEventIn(c) {
     turnCap = true;
   } else if (c.type === "card") {
     if (c.id === "data-access" && DATA_CARD_CODES.includes(c.code)) turnDataCode = c.code;   // 回合結束才出卡(dataTurnEnd)
+  } else if (c.type === "first_run_none") {
+    if (typeof frNoneChunk === "function") frNoneChunk();   // 首開・上網找一個點子都沒有:回合結束畫兩顆鈕(renderer/firstrun.js)
   } else if (c.type === "error") {
     turnErrored = true;
     if (typeof sugCollapse === "function") sugCollapse();
@@ -6386,6 +6394,7 @@ function turnEndPost(r, pre, d) {
   if (typeof sugTurnEnd === "function") sugTurnEnd(!stopped && !faulted);   // 建議灰字停一拍才畫,出錯與停止都不畫(renderer/suggest.js)
   if (typeof formTurnEnd === "function") formTurnEnd(!stopped && !faulted);   // 澄清表單畫在這一輪最後一則回覆下面,出錯與停止都不畫(renderer/form.js)
   if (typeof ansTurnEnd === "function") ansTurnEnd(!stopped && !faulted);   // 答案鈕,同表單的時機與落點(renderer/answers.js)
+  if (typeof frTurnEnd === "function") frTurnEnd(!stopped && !faulted);   // 首開・上網找沒有點子的兩顆鈕,同上(renderer/firstrun.js)
   if (typeof hoCardTurnEnd === "function") hoCardTurnEnd(!stopped && !faulted);   // 搬策略動作卡,同表單卡的時機(renderer/handoff.js)
   if (rt) resTurnEnd(rt, cloudTurn);   // 最後一步:回覆泡泡已定稿(paintAi 會清空泡泡)、轉出卡已掛,結果卡才決定掛在哪一則
   chatSwitchFlush();   // 回合中切過視角:那一行排在這一輪之後(結果卡的落點已經在上一行定了)
@@ -6445,6 +6454,7 @@ function panesRender(save) {
   if (save) { try { localStorage.setItem("ws_layout", JSON.stringify(paneSt)); } catch (_) {} }
 }
 function paneToggle(key, off) {
+  if (key === "chat" && typeof frSolo === "function" && frSolo()) return;   // 首開置中:對話欄不收合、不寫 ws_layout(renderer/firstrun.js)
   paneSt[key].off = off;
   if (!off) paneSt[key].w = paneClamp(key, paneWant(key));
   panesRender(true);

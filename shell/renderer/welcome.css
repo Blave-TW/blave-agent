@@ -1,85 +1,26 @@
-/* 歡迎頁(renderer/welcome.js;mockup welcome-directions A2)。
-   全部靠左、同一條軸:記號、步驟編號圈貼這條線;每一步的內容(策略卡、籤、資料清單)內縮 32。
+/* 首頁(renderer/welcome.js #wf;spec first-run-one-answer-2026-12-16 §3):記號、籤列置中,「可以回測的資料」在籤下面。
    整份清單是一張卡(--surface-card、--radius-lg),沒有包裝元素:列自己上底色、頭尾兩列收圓角、列之間 hairline(welcome.js 的 DOM 不必動)。
    一列一行:名字靠左、小字靠右成欄、行尾 ›;放不下時小字整段折到名字下面;整列可點、列與列緊貼,所以列高下限 44 就是熱區(單行時字在 44 裡垂直置中);
    市場分段沿用 .lib-seg(Outlined control segment);小標同 .sug-cap(13/600 --ink-3);文字鈕沿用 .btn-quiet。
    兩欄 vs 上下疊看中欄寬、不看視窗寬:.main-empty 是容器,內容寬 ≥ 760 才並排(700 時每欄 344、列內可用 294,最長的英文列要 314 會折行——設計稽核);免費欄永遠在前(窄時在上)。 */
 .main-empty { container-type: inline-size; }
-/* 步驟清單(E;spec agent-onboarding-e-f §2.1,mockup e-simple):內容最寬 760、上對齊、頂部留 32(視窗上面已經有 52 的標題帶)。
-   沒有框、沒有分隔線,分組全靠間距:記號 24 清單;每一步內縮 32(= 編號圈 20 + 字距 12),一步的鈕與下一步之間 24 */
-.wc-inner { width: 100%; max-width: 760px; margin: 0 0 auto; padding-top: var(--space-32); align-items: stretch; }
-.wc-mark { width: var(--space-32); color: var(--ink); align-self: flex-start; }
-.onb-steps { margin: var(--space-24) 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-4); }
-/* 標題列左右 -12 抵掉內距,編號圈的左緣對齊記號;完成的那一步是整列按鈕(hover 上底色,同起手句) */
-.onb-h {
-  display: flex; align-items: center; gap: var(--space-12); width: calc(100% + 2 * var(--space-12)); min-height: 36px;
-  margin: 0 calc(-1 * var(--space-12)); padding: var(--space-4) var(--space-12); border-radius: var(--radius-sm);
-  font-size: 14px; line-height: 1.5; color: var(--ink-3); text-align: left;
-}
-button.onb-h { transition: background var(--motion-fast) var(--ease-standard), color var(--motion-fast) var(--ease-standard); }
-button.onb-h:hover { background: var(--surface-card); color: var(--ink); }
-button.onb-h:focus-visible { outline-offset: -2px; }
-.onb-h .num {
-  flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: var(--radius-pill);
-  border: 1px solid var(--border-frame); font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums;
-}
-.onb-h .lb { white-space: nowrap; }
-.onb-h .chev { margin-left: auto; color: var(--ink-3); }
-.onb-h.is-cur { color: var(--ink); font-weight: 600; }
-.onb-h.is-cur .num { border-color: var(--ink); }
-.onb-h.is-done { color: var(--ink-2); }
-.onb-h.is-done .num { background: var(--ink-3); border-color: var(--ink-3); color: var(--bg-body); }
-.onb-body { padding-left: var(--space-32); margin: var(--space-4) 0 var(--space-24); display: flex; flex-direction: column; }
-.onb-opts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-8); }
-.onb-body .wc-cards + .onb-opts { margin-top: var(--space-12); }
-.onb-opts .wl-fold { margin: 0 0 0 var(--space-8); }
-.onb-wait { margin: var(--space-4) 0 0; padding-left: var(--space-32); font-size: 13px; line-height: 1.6; color: var(--ink-3); }
 /* 完成後的首頁(F;§3.2,mockup f-watermark):中欄垂直、水平置中;記號實色 --color-watermark(canon Brand logo 誤用的具名例外,不用 opacity)。
    class 不能叫 .wf:樣本外驗證分頁的根是 <div class="bt wf">(report-wf.js),全域的 .wf 會把整個分頁置中 */
 .wc-fin { margin: auto; display: flex; flex-direction: column; align-items: center; gap: var(--space-24); padding-bottom: var(--space-48); }
 .wc-fin-mark { width: 104px; height: auto; flex: none; color: var(--color-watermark); }
 .fin-grp { display: flex; flex-direction: column; align-items: center; gap: var(--space-8); }
 .wc-fin-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-8); }
+/* 資料清單在置中的首頁裡:摺疊鈕跟籤同一條中線;展開的清單寬度照中欄(cqw = .main-empty 內容寬),最寬 760,同原本步驟清單那一欄 */
+.fin-grp .wl-fold { align-self: center; }
+.fin-grp .wl { width: min(760px, 100cqw); }
+/* 分段鈕在首頁裡靠左:跟小標、資料列、〔看全部資料〕同一條左緣(上半部置中、清單一組靠左;設計稽核 home-wc-removal 必修 2) */
+.fin-grp .wl-top { justify-content: flex-start; }
 /* 雲端停機／過時那一行(welcome.js wcAlert):紅短劃＋一句＋Arrow link;過時是灰短劃、沒有鈕 */
 .wc-alert { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-16) 0 0; min-height: 32px; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .fin-grp .wc-alert { margin: 0; }
 .wc-alert .fault-mark { margin-top: 0; }
 .wc-alert.calm .fault-mark { background: var(--ink-3); }
 .wc-alert .ln-arrow { margin-left: var(--space-8); }
-/* ①的策略卡(spec desktop-welcome-library-first §2.2;殼照 0.1.27 的 .wc-card:--surface-card、--radius-lg、無框無陰影、內距 12、卡距 8)。
-   一張一列:名字區 | 三格數字 | CTA;排法看中欄寬(.main-empty 是容器):≥640 一行、420–639 名字一排＋數字與 CTA 一排、<420 三排且 CTA 靠左。
-   一行排的門檻從 mockup 的 520 拉到 640:520–640 之間名字欄只剩不到 200,en 的長標題會折兩行,同一頁卡高不一、骨架對不上 */
-.wc-cards { display: flex; flex-direction: column; gap: var(--space-8); }
-.wc-card {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "info stats act"; align-items: center; gap: var(--space-8) var(--space-16);
-  min-width: 0; padding: var(--space-12); border-radius: var(--radius-lg); background: var(--surface-card);
-}
-.wc-card .info { grid-area: info; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
-/* 一行排(≥640)時名字欄窄,meta 會不會折行看內容長短:先留名字一行＋meta 兩行,三張卡一樣高、骨架(wcSkel)對得上真卡。
-   兩排(<640)時 meta 有整列寬、幾乎不折,留高度只會在名字組與數字之間多一塊空白(組內間距大過卡距),不留(設計稽核 D2) */
-@container (min-width: 640px) { .wc-card .info { min-height: calc(13px * 1.45 + var(--space-2) + 2 * 12px * 1.5); } .wc-card .info:has(.wc-since) { min-height: calc(13px * 1.45 + 2 * var(--space-2) + 3 * 12px * 1.5); } }
-.wc-card .t { display: block; align-self: flex-start; max-width: 100%; padding: 0; font-size: 13px; font-weight: 600; line-height: 1.45; color: var(--ink); text-align: left; }
-/* 最多兩行截在裡面那層 span:WebKit 不吃 <button> 上的 -webkit-line-clamp(設計稽核 W2,同 web .wc-name-t) */
-.wc-card .t .tn { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.wc-card .t:hover .tn { text-decoration: underline; text-underline-offset: 3px; }
-.wc-card .m { font-size: 12px; line-height: 1.5; color: var(--ink-3); overflow-wrap: anywhere; }
-.wc-card .m .nw { white-space: nowrap; }   /* 「回測 2014–2026」要換就整段一起換 */
-.wc-stats { grid-area: stats; display: grid; grid-template-columns: repeat(3, auto); grid-template-rows: auto auto; grid-auto-flow: column; justify-content: start; gap: var(--space-2) var(--space-12); }
-.wc-stat { display: contents; }
-/* .wc-stat 是 display: contents,泡泡的定位框要掛在標籤上;觸發點沿用 app.css 的 .mp-tip,字級跟著標籤 */
-.wc-stat .k { position: relative; justify-self: start; font-size: 11px; line-height: 1.5; color: var(--ink-3); white-space: nowrap; }
-.wc-stat .k .mp-tip { font-size: inherit; }
-.wc-stat .k .tip { width: max-content; }
-.wc-stat .v { min-width: 7ch; font-size: 14px; line-height: 1.5; color: var(--ink); white-space: nowrap; }   /* 數字欄寬不隨值長短變,三張卡的數字區對齊(稽核 W3) */
-/* 上架以來那一行(同 web .mp-since-line):12px、標籤 --ink-3、數字 mono 依正負上色,缺值灰 */
-.wc-since { display: flex; align-items: baseline; gap: var(--space-6); margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-3); }
-.wc-since .v { color: var(--ink); white-space: nowrap; }
-.wc-since .v.up { color: var(--color-greenText); }
-.wc-since .v.down { color: var(--color-redText); }
-.wc-since .v.na { color: var(--ink-disabled); }
-.wc-stat .v.up { color: var(--color-greenText); }
-.wc-stat .v.down { color: var(--color-redText); }
-.wc-card .act { grid-area: act; }
 /* canon › Arrow link(Terminal 頁 13/500):hover 字換 --link-quiet-hover、只有文字補底線、箭頭不位移;熱區上下補到 44 */
 .ln-arrow { position: relative; display: inline-flex; align-items: center; gap: var(--space-4); min-height: 32px; padding: 0; font-size: 13px; font-weight: 500; color: var(--link-quiet); white-space: nowrap;
   transition: color var(--motion-fast) var(--ease-standard); }
@@ -87,21 +28,6 @@ button.onb-h:focus-visible { outline-offset: -2px; }
 .ln-arrow:hover:not([aria-disabled="true"]) { color: var(--link-quiet-hover); }
 .ln-arrow:hover:not([aria-disabled="true"]) .lbl { text-decoration: underline; text-underline-offset: 3px; }
 .ln-arrow[aria-disabled="true"] { color: var(--ink-3); cursor: not-allowed; }
-/* 骨架:DOM 與真卡同一份(welcome.js wcSkel),字透明、每一行字底下一條 --surface-muted 的條(同 library.css .sk 的閃爍) */
-.wc-card.is-skel { pointer-events: none; }
-.wc-card.is-skel .skt { color: transparent; background: var(--surface-muted); border-radius: var(--radius-micro); -webkit-box-decoration-break: clone; box-decoration-break: clone;
-  animation: lib-shimmer calc(var(--motion-blink) * 2) ease-in-out infinite; }
-@container (max-width: 639px) {
-  .wc-card { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "info info" "stats act"; align-items: end; }
-}
-/* 中欄窄於 260 就整塊卡收起,①只剩兩顆籤(Wei 10-27;同 web @container wel (max-width: 259px))。
-   目前到不了:視窗最小 1024、聊天欄被 MAIN_MIN 480 擋住,這個容器最窄 432;留著是兩邊同一條規則 */
-@container (max-width: 259px) { .wc-cards { display: none; } }
-/* 中欄窄於 420:數字與 CTA 放不進同一排,CTA 自己一排、靠左(目前視窗最小 1024、中欄最窄 432,同樣到不了;跟 web 同一套斷點) */
-@container (max-width: 419px) {
-  .wc-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "info" "stats" "act"; align-items: start; }
-  .wc-card .act { justify-self: start; }
-}
 /* 「可以回測的資料」:disclosure 文字鈕。箭頭共用 .mp-chev(canon Dropdown › Trigger + caret 的安靜觸發器版;同策略頁「策略邏輯」.lg-tog):
    收起朝下、展開翻上;翻轉只綁 aria-expanded。字到箭頭 6、垂直置中靠 inline-flex(Wei:› 沒對齊字的中線、方向也不對) */
 .wl-fold { align-self: flex-start; margin-top: var(--space-8); padding: 0; display: inline-flex; align-items: center; gap: var(--space-6); min-height: 44px; font-size: 13px; color: var(--ink-2); transition: color var(--motion-fast) var(--ease-standard); }
@@ -152,5 +78,4 @@ button.onb-h:focus-visible { outline-offset: -2px; }
   .wl-body.cmp2 .wl-col:first-child > * { grid-column: 1; }
   .wl-body.cmp2 .wl-col:last-child > * { grid-column: 2; }
 }
-@media (prefers-reduced-motion: reduce) { .wd-row, .wd-row::after, .ln-arrow, .wl-fold, .wl-fold .mp-chev, button.onb-h { transition: none; } }
-@media (prefers-reduced-motion: reduce) { .wc-card.is-skel .skt { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .wd-row, .wd-row::after, .ln-arrow, .wl-fold, .wl-fold .mp-chev { transition: none; } }

@@ -138,7 +138,7 @@ async function syncCase(reply, patch) {
   { // 登入結束 → 等清單 → libLoginGo 讀錢包 → libSend 記 pending:真的 libCtaFocusNow／libLoginGo／libLeave 配真的 introInputs,每一格都要是 running
     const libSrc0 = read(path.join(R, "library.js"));
     const mk = (o) => { const L = { INTRO: { done: false, wsAt: 1, engine: "ok" }, cur: "claude", hasToken: true, acct: {}, oauthPending: false, csAnyTurn: () => false, stFill: () => false, brModalOpen: () => false, introSettleWait: () => 0, document: { visibilityState: "visible", activeElement: null }, lib: { hidden: false, contains: () => true },
-        LIB: { pending: new Map(), ctaFocus: 7, loginGo: 7, loginDirect: null, loginFrom: "welcome", loginGoing: false, data: { dataAccess: "included", why: null }, buying: null, quoting: null, going: null }, synced: [], sent: 0, detail: 7, bal: null, next: "install",
+        LIB: { pending: new Map(), ctaFocus: 7, loginGo: 7, loginDirect: null, loginGoing: false, data: { dataAccess: "included", why: null }, buying: null, quoting: null, going: null }, synced: [], sent: 0, detail: 7, bal: null, next: "install",
         libEnv: () => "local", libBag: () => ({ detail: L.detail }), libSync() {}, libCtaMain: () => null, libFocusFree: () => false, libBalLoad: () => new Promise((res, rej) => { L.bal = res; L.balFail = rej; }), libLoad: async () => {}, libFind: (id) => ({ id }), libCtaOf: () => ({ state: "free" }), libLoginNext: () => L.next, libPlanMo: () => true, libNeeds: () => "none",
         window: { blave: { trackEvent() {} } }, libSend: (s) => { L.sent++; L.LIB.pending.set(s.id, {}); }, bindGo() {} };
       L.$ = () => L.lib; L.introSync = () => L.synced.push(L.F.introInputs().running);

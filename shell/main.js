@@ -1699,6 +1699,7 @@ function listStrategies() {
         summary = { name, displayName, hasBacktest: true, sharpe: num(st["Sharpe Ratio"]), annReturn: stratAnnReturn(st), totalReturn: num(st["Total Return [%]"]),
           maxDrawdown: num(st["Max Drawdown [%]"]), generatedAt: num(st["Generated At"]) };
         tm().track("first_backtest_done");   // 每個安裝只會送出一次(telemetry.js 自己記)
+        firstRunBacktest();   // 首開旗標還在:送 fr_backtest 再清(spec first-run-one-answer §12)
       } catch (_) { /* 寫到一半或壞掉:當成還沒有回測 */ }
     }
     stratCache.set(name, { mtime: sMtime, cMtime: mtime, cTime, summary });
@@ -2979,6 +2980,7 @@ function libSanitize(body) {
     }
     out.push({ id, title, summary: str(s.summary, LIB_TEXT_MAX, true), description: str(s.description, LIB_TEXT_MAX, true), price, category: str(s.category, LIB_STR_MAX),
       market: LIB_MARKETS.includes(s.market) ? s.market : null,   // 策略庫市場選單;舊 api 沒有 → null,renderer 退回 category
+      min_agent_version: typeof s.min_agent_version === "string" && LIB_VER_RE.test(s.min_agent_version) ? s.min_agent_version : null,   // 首開官方策略卡先比 workspace VERSION(renderer/firstrun.js);沒有 = 不限
       created_at: str(s.created_at, LIB_STR_MAX), purchase_count: Number.isInteger(s.purchase_count) && s.purchase_count >= 0 ? s.purchase_count : 0,
       purchased: s.purchased === true, is_owner: s.is_owner === true, is_official: s.is_official === true, verified: s.verified === true,
       direction: str(s.direction, LIB_STR_MAX), max_exposure: fin(s.max_exposure), report,
@@ -3838,6 +3840,55 @@ function introCheck() {
 function introSeenSet() {
   try { uiPrefsPatch({ introSeen: true }); return true; } catch (_) { return false; }
 }
+/* 電腦版首開第一支固定官方策略(spec first-run-one-answer-2026-12-16;純邏輯 firstrun.js,畫面 renderer/firstrun.js)。
+   本機判得出的那幾件一次回:fresh = 這台判到的新裝(ui-prefs abFresh);turn = session.db 有沒有任何 user turn;contract = workspace 是新契約
+   (libContractReady);ver = workspace VERSION(比策略的最低版本);layout／flag = ui-prefs 的 firstLayout／firstRun。
+   ui-prefs 不存在 = 全新安裝;session.db 讀不到、ui-prefs 壞掉一律回 null(不出卡),不把老用戶判成新用戶 */
+function firstRunInfo() {
+  const FR = require("./firstrun");
+  let prefs = {};
+  try { prefs = JSON.parse(fs.readFileSync(uiPrefsPath(), "utf8")); }
+  catch (e) { if (!e || e.code !== "ENOENT") return null; }
+  let turn = false;
+  if (fs.existsSync(SESSION_DB)) {
+    let db = null;
+    try { db = new (require("node:sqlite").DatabaseSync)(SESSION_DB, { readOnly: true }); turn = !!db.prepare("SELECT 1 FROM turns WHERE role = 'user' LIMIT 1").get(); }
+    catch (_) { return null; }
+    finally { try { if (db) db.close(); } catch (_) { /* 開檔就失敗的那一條 */ } }
+  }
+  return { fresh: !!prefs && prefs.abFresh === true, turn, contract: libContractReady(), ver: readVersion(WS), layout: FR.layoutOf(prefs), flag: FR.flagOf(prefs) };
+}
+/* desktop.first_run:跟首開 A/B 讀同一份 publicTiers(在途共用、一小時快取),驗過才給畫面;問不到 = null。
+   開發版另可用 BLAVE_FIRST_RUN=<desktop.first_run 的 JSON> 蓋過(同 BLAVE_AB_FIRST_REPLY,發佈版不看它),一樣要過驗證 */
+async function firstRunConf() {
+  const FR = require("./firstrun");
+  const dev = app.isPackaged && require("./package.json").blaveRelease ? null : process.env.BLAVE_FIRST_RUN;
+  if (dev) { try { return FR.confOf({ desktop: { first_run: JSON.parse(dev) } }); } catch (_) { return null; } }
+  // 同首開 A/B 最多等 AB_WAIT_MS:開關關著時第一次對話框與 B 組那句不被慢的 api 拖住;問不到 = null
+  return FR.confOf(await Promise.race([publicTiers(false), new Promise((r) => { const t = setTimeout(() => r(null), AB_WAIT_MS); if (t.unref) t.unref(); })]));
+}
+function firstRunSet(p) {
+  const patch = require("./firstrun").patchOf(p, Date.now());
+  if (!patch) return false;
+  try { uiPrefsPatch(patch); return true; } catch (_) { return false; }
+}
+/* 第一張回測出來那一刻(listStrategies 看到第一份 stats.json,同 first_backtest_done):旗標還在就送 fr_backtest(值 = 旗標種類)再清。
+   送出前那一道(firstRunArg)是保底:裝完回測、人就走了的那條沒有下一輪 */
+function firstRunBacktest() {
+  const FR = require("./firstrun"), f = FR.flagOf(uiPrefsRead());
+  if (!f) return;
+  tm().track("fr_backtest", { src: FR.kindOf(f.value) });
+  try { uiPrefsPatch({ firstRun: null }); } catch (_) { /* 寫不進去:下一輪送出前那一道再清 */ }
+}
+/* 送出前:這一輪帶不帶 --first-run(firstrun.js argFor)。該清的(本機有回測、web 而資料權限已含、超過一天)就清 */
+function firstRunArg(rec, sessionId, viewing) {
+  const FR = require("./firstrun"), f = FR.flagOf(uiPrefsRead());
+  if (!f) return null;
+  const o = { sid: sessionId, origin: rec.origin, cloud: !!viewing && viewing.env === "cloud", now: Date.now(),
+    backtest: listStrategies().some((x) => x.hasBacktest), included: !!lastAcct && Date.now() - lastAcct.at <= ACCT_FRESH_MS && dataAccessOf(lastAcct.body) === "included" };
+  if (FR.clearWhy(f, o)) { if (o.backtest) firstRunBacktest(); else { try { uiPrefsPatch({ firstRun: null }); } catch (_) { /* 下一輪再清 */ } } return null; }
+  return FR.argFor(f, o);
+}
 let awakeBlocker = null, awakeStartAt = 0;
 // 這台電腦在台灣券商(統一／群益本機)的部位:{ lots, known }(daemon twHeld);讀不到(known:false)保守當有部位
 function twLots() {
@@ -4212,6 +4263,8 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
   // 自動迭代額度(spec agent-auto-iterate §3.2、11-18 裁定):Blave AI 照 account_status.iterate_tier(api 判,只靠綁卡前額度＝basic);
   // 讀不到、太舊、舊 api 沒這欄 → basic(fail-closed);自己的引擎(Claude Code、Codex、自帶金鑰)→ full。回合開始定一次
   const iterTier = !useBlave ? "full" : lastAcct && Date.now() - lastAcct.at <= ACCT_FRESH_MS && lastAcct.body.iterate_tier === "full" ? "full" : "basic";
+  // 電腦版首開(spec first-run-one-answer §7):只有新裝那條對話、人在這台電腦按的、本機視角才帶;runtime 只在 LocalSink 認
+  const firstRun = firstRunArg(rec, sessionId, viewing);
   // `blave` MCP:拿得到碼才掛;拿不到(沒主機、端點還沒上線、被限速、連不上)= 這一輪不掛,回合照常。
   // 兩條引擎都寫同一份單次設定檔(0600、workspace 以外、回合結束就刪),runtime 用 --mcp-config 判「這一輪有沒有掛」。
   // Claude 經那份檔吃 MCP;Codex 不吃檔——吃 `-c mcp_servers.blave.*`(runtime/codex_engine.py 組)+ 只給 codex 子行程的
@@ -4313,6 +4366,7 @@ async function runTurn(rec, { sessionId, message, model: rawModel, effort: rawEf
     // 答案鈕(renderer/answers.js):同表單,手機那輪不帶,模型照 AGENTS.md 在正文列條列選項
     ...(rec.origin === "mobile" ? [] : ["--answer-buttons"]),
     "--iter-tier", iterTier,
+    ...(firstRun ? ["--first-run=" + firstRun] : []),
     // 搬策略動作卡(renderer/handoff.js):同表單卡,手機畫不出;旗標關著時畫面沒有搬的路,也不叫 agent 出卡
     ...(rec.origin === "mobile" || !cloudHandoffOn() ? [] : ["--handoff-card"]),
     // argv 上只有設定檔的**路徑**(碼在檔案裡,0600、workspace 以外、這一輪結束就刪);runtime 只在電腦版(LocalSink)認這個旗標
@@ -5117,6 +5171,9 @@ app.whenReady().then(() => {
   handle("ab-first-reply", () => abFirstReply().catch(() => null), null);
   handle("intro-check", () => introCheck(), { show: false });
   handle("intro-seen", () => introSeenSet(), false);
+  handle("first-run-info", () => firstRunInfo(), null);
+  handle("first-run-conf", () => firstRunConf().catch(() => null), null);
+  handle("first-run-set", (_e, p) => firstRunSet(p), false);
   handle("main-market", () => mainMkt().get(), { v: null, src: null, ask: false });
   handle("main-market-set", (_e, p) => mainMktSet(p), { v: null, src: null, ask: false });
   handle("strat-prefs", () => stratPrefsGet(), stratPrefsClean(null));

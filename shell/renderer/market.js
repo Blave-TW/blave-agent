@@ -3,7 +3,7 @@
    第二步:用戶在連結畫面按下會開始連線的鈕(app.js blaveGoNow／localLogin／codexPkgGo 叫 mktStart),或連上了要進工作頁(enterWorkspace 叫 mktHold)
    而這個安裝還要問、也還沒有值,同一張卡就換成四格＋跳過;連上而且答了才進。登入、下載失敗或取消回第一步(mktBack),答過的值留著。
    接線:app.js enterWorkspace／blaveGoNow／localLogin／connectNow／paintRows／waitChanged／applyStatic／codexPkgOnState、
-   library.js libMktPick、welcome.js wcPaint／#wl-seg、trade.js cxVenueField。
+   library.js libMktPick、welcome.js wcPaint(首開卡)／#wl-seg、trade.js cxVenueField。
    緊接在 i18n.js 後面載入(trade.js／library.js／app.js／welcome.js 執行時讀 MKT);這裡的頂層只綁事件,用到 app.js 的東西都在函式裡 */
 
 /* ── 純邏輯(tests/check_shell_main_market.js 從原文切出來跑;不碰 DOM / i18n)── */
@@ -40,13 +40,14 @@ function mktApply() {
   if (typeof WD !== "undefined" && !MKT.wdUser) WD.mk = mktWdOf(MKT.v);
   if (typeof libRepaint === "function") libRepaint();
   if (typeof wdPaint === "function") wdPaint();
-  if (typeof wcPaint === "function") wcPaint();   // ①的卡(指紋帶 MKT.v,值沒變不重建);設定改值時沒有別的路會重畫它
+  if (typeof wcPaint === "function") wcPaint();   // 首開卡(firstrun.js frSync 照主要市場挑);設定改值時沒有別的路會重畫它
   if (typeof nsRepaint === "function") nsRepaint();   // 新增策略框開著:範例列換成那個市場的三顆(newstrategy.js)
 }
 
 /* ── 連結畫面第二步 ── */
 function mktShow() {
   if (MKT.ab === null) { abPin(MKT.abSaved || "a"); if (MKT.abSaved) abCheck(); }   // 分組還沒回來就畫:上次定過照上次(開關強制時再蓋),沒有就照 A、不送分組事件
+  if (typeof frConfQ === "function") frConfQ().then(() => mktFoot());   // 首開第一支官方策略的開關開著:尾註換成「選了先看一支官方策略。」
   if (MKT.on) return mktPaint();
   MKT.on = true;
   $("view-connect").classList.add("is-mkt");
@@ -82,6 +83,7 @@ function mktGo() {
 }
 function mktPick(v) {
   if (MKT.ab === "b") MKT.abAct = v === "all" ? "type" : v;
+  if (typeof frPicked === "function") frPicked(v);   // 首開第一支官方策略:這次在第二步選了什麼(renderer/firstrun.js)
   trackEvent("mkt_q", { act: v === "all" ? "skip" : v });
   mktSet({ v, ask: false });
   window.blave.mainMarketSet({ v, fresh: true }).catch(() => {});
@@ -121,6 +123,13 @@ function abPin(g) {
   const was = MKT.ab;
   MKT.ab = g;
   if (g === "b" || was === "b") Object.entries(AB_COPY[g]).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+  mktFoot();
+}
+// 首開第一支官方策略的開關開著(renderer/firstrun.js FR.conf):不分 A／B,題目與次鈕用 B 組那組,尾註講選了之後看到什麼
+const MKT_FR_COPY = { "cn-mkt-q": "abfr.q", "cn-mkt-foot": "fr.foot", "cn-mkt-skip": "abfr.type" };
+function mktFoot() {
+  if (!(typeof FR !== "undefined" && FR.conf && FR.conf.on === true)) return;
+  Object.entries(MKT_FR_COPY).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
 }
 const abGroupOf = (r) => (r && (r.g === "a" || r.g === "b") ? r.g : null);
 // 問主行程(每次開 app 一次)。本機記過組的:開關明確是 a／b 時,回來就照開關改畫(緊急停止)
@@ -147,10 +156,11 @@ function abFirstLoad() {
 // enterWorkspace 真的進門、分頁接回排好之後叫(app.js):B2 答過第二步才接手,帳號已有值而沒看到 B2 卡的照 A
 function abFirstFire() {
   const a = MKT.abAct;
-  if (!a) return;
   MKT.abAct = null;
   // 問開關的那一次還在路上就等它(最多 3 秒):開關在這期間改成 a,這次照 A
-  Promise.resolve(MKT.abQ).then(() => { if (MKT.ab === "b") abFire(a); });
+  const fire = () => { if (a) Promise.resolve(MKT.abQ).then(() => { if (MKT.ab === "b") abFire(a); }); };
+  // 首開第一支官方策略的開關開著、這次在第二步選過:等卡定案,出卡或選自己打就不送(spec first-run-one-answer §2;renderer/firstrun.js)
+  if (typeof frGate === "function") frGate(fire); else fire();
 }
 function abFire(a) {
   const take = (seen) => { if (typeof introTakeover === "function") introTakeover(seen); };

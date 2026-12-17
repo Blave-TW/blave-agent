@@ -785,32 +785,10 @@ for (const lang of ["zh", "en"]) {
   const badS = CASES.filter(([k, i, want]) => !dS || !wS || dS[k](i) !== want || wS[k](i) !== want).map(([k, i, want]) => k + JSON.stringify(i) + "→" + want + " 電腦版 " + (dS && dS[k](i)) + " web " + (wS && wS[k](i)));
   ok("成交測試畫面狀態兩邊同一組情境同一個答案(" + CASES.length + " 組)", badS.length === 0, badS.join(";"));
   ok("成交測試分頁位置兩邊同一處(樣本外驗證 → 成交測試 → 程式碼)", order(html, /class="rp-tab"[^>]*data-tab="(\w+)"/g) === "wf,xt,code" && order(web, /class="main-tab"[\s\S]*?data-tab="(\w+)"/g) === "wf,xt,code"); }
-// 歡迎頁①策略卡挑哪三張:電腦版 library.js 的 wcReco(雲端視角)與網頁 wcReco(libReco + library_rules.js)各自切出來跑同一組策略,
-// 要挑到同一批、同一順序。網頁沒有 wcReco、切不出來或答案不同一律紅(不 SKIP)
-{ const wfn = (n) => { const a = web.indexOf("        function " + n + "("), b = a < 0 ? -1 : web.indexOf("\n        }\n", a); return a < 0 || b < 0 ? null : web.slice(a, b + 10); };
-  if (web.indexOf("        function wcReco(") < 0) ok("歡迎頁策略卡挑選兩邊同一批(網頁沒有 wcReco:改名或誤刪就紅,不 SKIP)", false);
-  else {
-    const lib = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "library.js"), "utf8");
-    const dfn = (n) => { const a = lib.indexOf("\nfunction " + n + "(") + 1; if (a < 1) return null; let i = lib.indexOf("{", a), d = 0; for (; i < lib.length; i++) { if (lib[i] === "{") d++; else if (lib[i] === "}" && --d === 0) break; } return lib.slice(a, i + 1) + "\n"; };
-    const dconst = (n) => { const m = new RegExp("^const " + n + " = [^\\n]*;$", "m").exec(lib); return m ? m[0] + "\n" : null; };
-    const dParts = ["LIB_DAY", "LIB_MARKETS", "LIB_CATEGORY_MARKET", "LIB_SORTS", "LIB_SINK_SORTS", "LIB_FLOOR_YEARS"].map(dconst).concat(["libMarket", "libSampleYears", "libCreated", "libIsFree", "libNeeds", "libCompare", "libRecoCmp", "libUnderYear", "libSinks", "libNum", "libMddOf", "libSortVal", "libVisible", "wcReco"].map(dfn));
-    const wParts = ["libCommunity", "libReco", "wcReco"].map(wfn), rulesPath = path.join(webDir, "app", "static", "js", "library_rules.js");
-    const installed = new Set([5]), isInst = (s) => installed.has(s.id);
-    let dPick = null, wPick = null, err = "";
-    try { dPick = new Function("inst", dParts.join("") + "return (l) => wcReco(l, { env: 'cloud', installed: inst });")(isInst); } catch (e) { err += " 電腦版:" + e.message; }
-    try { globalThis.window = globalThis; delete require.cache[require.resolve(rulesPath)]; require(rulesPath);
-      wPick = new Function("env", "with (env) {" + wParts.join("") + "return wcReco; }")({ LIB: globalThis.BlaveLibrary, libInstalled: isInst }); } catch (e) { err += " 網頁:" + e.message; }
-    // 三市場各兩支(驗證過的 vs 樣本更長沒驗證的、已裝的、樣本年數差 <0.05 年的一對)＋美股付費一支、社群驗證一支
-    const S = (id, o) => Object.assign({ id, price: 0, is_official: true, created_at: "2026-0" + (1 + id % 9) + "-01 00:00:00" }, o);
-    const R = (f, t) => ({ report: { equity_from: f, equity_to: t || "2026-10-01" } });
-    const pool = [S(1, { market: "crypto", verified: true, ...R("2023-01-01") }), S(2, { market: "crypto", ...R("2015-01-01") }),
-      S(3, { market: "txf", ...R("2016-01-01") }), S(4, { market: "txf", ...R("2016-01-10") }),
-      S(5, { market: "twstock", verified: true, ...R("2017-01-01") }), S(6, { market: "twstock", ...R("2018-01-01") }),
-      S(7, { market: "usstock", price: 5, verified: true, ...R("2010-01-01") }), S(8, { market: "usstock", is_official: false, verified: true, ...R("2010-01-01") })];
-    let d = null, w = null;
-    try { d = dPick && dPick(pool).map((s) => s.id); w = wPick && wPick(pool).map((s) => s.id); } catch (e) { err += " 執行:" + e.message; }
-    ok("歡迎頁策略卡挑選兩邊同一批、同一順序(雲端視角,8 支測資挑 3 張)", !dParts.includes(null) && !wParts.includes(null) && !!d && d.length === 3 && JSON.stringify(d) === JSON.stringify(w),
-      (dParts.includes(null) || wParts.includes(null) ? "切不出函式;" : "") + "電腦版 " + JSON.stringify(d) + " vs 網頁 " + JSON.stringify(w) + err); } }
+// 歡迎頁①策略卡(wcReco 挑三張):電腦版 0.2.4 跟入門步驟一起拿掉、本機與雲端視角都是(spec first-run-one-answer-2026-12-16 §3、§13 表面表),
+// 網頁的三步清單與卡這次不動——兩邊刻意不同,這裡只鎖電腦版沒有偷偷留一份會跟網頁漂移的挑法
+{ const lib = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "library.js"), "utf8"), wel = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "welcome.js"), "utf8");
+  ok("歡迎頁策略卡:電腦版沒有 wcReco／wcCard(spec first-run-one-answer §13:電腦版兩個視角都拿掉,網頁不動)", !/function wcReco\(/.test(lib) && !/function wcCard\(|function wcSince\(/.test(wel)); }
 // 策略庫排序(spec library-sort-rows-2026-11-06 §7.3;電腦版與 web 同一批出):key 集合與順序列舉兩邊(電腦版 LIB_SORTS、網頁公開頁 #mp_sort_panel
 // 與工作頁的 data-sort),排序結果拿 11-06 那 17 支各跑一次(公開頁 valueSort、工作頁 listSort),字樣逐字比。任一邊少一項或答案不同一律紅,不留「還沒做」的出口。
 // 推薦順序:Wei 11-07 定三邊同一份「已驗證 → 官方 → 樣本長 → 新」(設計稽核 library-sort-review 第二節第 1 題),電腦版本來就是——公開頁 recoSort 與工作頁都要等於電腦版,不留 NOTE。
@@ -923,21 +901,18 @@ for (const lang of ["zh", "en"]) {
       .map(([n, s, rep, exp]) => n + ":電腦版 " + call(D.since, s, rep) + " / 網頁 " + call(BL.since, s, rep) + " / fixture " + JSON.stringify(exp));
     ok("上架以來判斷兩邊同一個答案(網頁 fixture " + CASES.length + " 組含兩組 /report;libSince ↔ since、libCurveEnd ↔ curveEnd,也對 fixture 的 expect)", !parts.includes(null) && CASES.length > 2 && bad.length === 0, bad.join(";"));
   } }
-// 精選卡「上架以來 N 天＋報酬」那一行(SPEC-v3 §5 表面表那格;參照面 web marketplace 精選卡 sinceLine):web 精選卡畫它、電腦版歡迎頁卡(wcCard → wcSince)也畫;
-// 三態同一套:有天數 → 「上架以來 N 天」＋報酬、上架當天 → 「今天上架」、其餘 → 「上架以來」＋「—」;字串逐字比在上面那段
-{ const mp = path.join(webDir, "app", "main", "templates", "agent", "marketplace.html"), wsrc = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "welcome.js"), "utf8");
+// 精選卡「上架以來 N 天＋報酬」那一行(SPEC-v3 §5 表面表那格;參照面 web marketplace 精選卡 sinceLine):web 精選卡與 web 工作頁歡迎卡畫它;
+// 電腦版畫它的歡迎頁卡(wcCard → wcSince)0.2.4 拿掉(spec first-run-one-answer-2026-12-16 §3),策略庫詳情那一行在 check_shell_library;字串逐字比在上面那段
+{ const mp = path.join(webDir, "app", "main", "templates", "agent", "marketplace.html");
   const cut = (txt, n) => { const a = txt.indexOf("function " + n + "("); if (a < 0) return ""; let i = txt.indexOf("{", a), d = 0; for (; i < txt.length; i++) { if (txt[i] === "{") d++; else if (txt[i] === "}" && --d === 0) break; } return txt.slice(a, i + 1); };
   if (!fs.existsSync(mp)) ok("精選卡上架以來那一行(旁邊沒有 web 的 marketplace.html:找不到就紅,不 SKIP;設 BLAVE_WEB_DIR)", false);
   else {
-    const w = fs.readFileSync(mp, "utf8"), wl = cut(w, "sinceLine"), wf = cut(w, "buildFeatured"), dl = cut(wsrc, "wcSince"), dc = cut(wsrc, "wcCard");
+    const w = fs.readFileSync(mp, "utf8"), wl = cut(w, "sinceLine"), wf = cut(w, "buildFeatured");
     const webShape = /if \(sn\.days !== null\)[\s\S]*T\.sinceLine[\s\S]*\} else if \(sn\.today\)[^\n]*T\.sinceToday[\s\S]*else \{[\s\S]*T\.sinceTitle[\s\S]*"—"/.test(wl) && /const sn = L\.since\(s\);\s*if \(sn\) card\.appendChild\(sinceLine\(sn\)\);/.test(wf);
-    const deskShape = /if \(sn\.days !== null\)[\s\S]*"lib\.since\.line"[\s\S]*\} else if \(sn\.today\)[^\n]*"lib\.since\.today"[\s\S]*else \{[^\n]*"lib\.since\.title"[^\n]*"—"/.test(dl) && /const sn = libSince\(s, null\);\s*if \(sn\) info\.appendChild\(wcSince\(sn\)\);/.test(dc);
-    ok("精選卡上架以來那一行:web 精選卡(sinceLine)與電腦版歡迎頁卡(wcSince)都畫、三態同一套(N 天＋報酬／今天上架／上架以來 —)、沒有上架以來就不畫", webShape && deskShape, JSON.stringify({ webShape, deskShape }));
+    ok("精選卡上架以來那一行:web 精選卡(sinceLine)三態(N 天＋報酬／今天上架／上架以來 —)、沒有上架以來就不畫", webShape, JSON.stringify({ webShape }));
   }
-  // web 工作頁歡迎卡也畫(spec web-desktop-catchup §6 C-4):wcCard 走 LIB.since → libSinceLine,同電腦版 wcCard → libSince → wcSince
   const wwc = cut(web, "wcCard");
-  ok("歡迎頁策略卡上架以來:web 工作頁 wcCard 走 LIB.since → libSinceLine(同電腦版 wcCard → wcSince)",
-    /const sn = LIB\.since\(s\);\s*if \(sn\) info\.appendChild\(libSinceLine\(sn\)\);/.test(wwc) && /const sn = libSince\(s, null\);\s*if \(sn\) info\.appendChild\(wcSince\(sn\)\);/.test(cut(wsrc, "wcCard"))); }
+  ok("歡迎頁策略卡上架以來:web 工作頁 wcCard 走 LIB.since → libSinceLine", /const sn = LIB\.since\(s\);\s*if \(sn\) info\.appendChild\(libSinceLine\(sn\)\);/.test(wwc)); }
 // ── 側欄策略資料夾(spec strategy-sidebar-folders §10 信任邊界:清單的每一份副本——api、main.js、renderer、web——同一份,改動同 commit)──
 {
   const apiDir = process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), apiPy = path.join(apiDir, "openclaw", "agent_strategies.py");

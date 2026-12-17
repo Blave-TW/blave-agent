@@ -152,7 +152,7 @@ function csTurnCount() { let n = 0; for (const T of CS.tabs.values()) if ((T ===
 function turnUiSync() {
   if (CS.bg) { CS.dirtyUi = true; return; }
   sendBtnSync(); stratDelSync(); busySync(); hoBusy(); if (typeof verBusy === "function") verBusy();
-  upPaint(); rpRobSync(); rpWfSync(); if (typeof libSync === "function") libSync(); if (typeof rptSync === "function") rptSync(); if (typeof nsSync === "function") nsSync(); if (typeof wcBusySync === "function") wcBusySync();
+  upPaint(); rpRobSync(); rpWfSync(); if (typeof libSync === "function") libSync(); if (typeof rptSync === "function") rptSync(); if (typeof nsSync === "function") nsSync();
   if (typeof xpSync === "function") xpSync();
   if (typeof tabsPaint === "function") tabsPaint();
 }

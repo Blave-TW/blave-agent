@@ -1,0 +1,37 @@
+/* 電腦版首開(renderer/firstrun.js;版面照 designer/first-run-one-answer-2026-12-16/prototype.html)。顏色與動效一律走 token */
+
+/* ── 對話置中(html.fr-solo):中央欄只留頂列(首頁鈕、這台電腦｜雲端切換器),其餘不畫;對話欄佔滿、內容 640 置中;不能收合,分隔線與細軌都不出 ── */
+html.fr-solo .pane-main { flex: 0 0 auto; max-width: 40%; }
+html.fr-solo .pane-main > :not(.tb), html.fr-solo #div-chat, html.fr-solo #chat-strip { display: none; }
+html.fr-solo .pane-chat, html.fr-solo.ws-cc .pane-chat { flex: 1 1 auto; width: auto; border-left: 0; background: var(--bg-body); }
+html.fr-solo .chat-scroll > *, html.fr-solo .chat-input-wrap { width: 100%; max-width: 640px; margin-left: auto; margin-right: auto; }
+
+/* ── 官方策略卡(聊天結果卡的殼:多於一列高 → 描邊) ── */
+.fr-pick { margin-top: var(--space-12); padding: calc(var(--space-16) - 1px); border-radius: var(--radius-md); background: var(--cf-bg); border: 1px solid var(--cf-border); }
+html.fr-solo .fr-pick { background: var(--surface-card); border-color: transparent; padding: var(--space-24); }
+.fr-t { font-size: 15px; font-weight: 600; line-height: 1.4; }
+.fr-d { font-size: 12px; color: var(--ink-2); margin-top: var(--space-2); }
+.fr-plot { position: relative; margin: var(--space-12) 0; }
+.fr-plot svg { display: block; width: 100%; height: 96px; }
+.fr-plot polyline, .fr-plot line { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.fr-ln { stroke: var(--ink); stroke-width: 1.75; }
+.fr-one { stroke: var(--border-frame); stroke-width: 1; stroke-dasharray: 2 3; }
+.fr-cut { stroke: var(--ink-3); stroke-width: 1; }
+.fr-lb { position: absolute; bottom: 0; transform: translateX(calc(-100% - 4px)); font-size: 11px; line-height: 16px; color: var(--ink-3); white-space: nowrap; }
+.fr-stats { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-12); }
+.fr-stat .k { font-size: 12px; color: var(--ink-3); }
+.fr-stat .n { font-size: 15px; font-weight: 600; color: var(--ink); margin-top: var(--space-2); }
+.fr-stat .h { font-size: 12px; color: var(--ink-3); margin-top: var(--space-2); }
+.fr-stat .h .mono { color: var(--ink-2); }
+.fr-since { margin-top: var(--space-8); font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.fr-since .v { color: var(--ink-2); white-space: nowrap; }
+.fr-since .nb { white-space: nowrap; }
+.fr-tipw { position: relative; display: inline-block; }
+.fr-pick .mp-tip { font: inherit; color: inherit; }
+.fr-why { margin-top: var(--space-16); font-size: 13px; color: var(--ink); }
+.fr-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-12) var(--space-16); margin-top: var(--space-16); }
+.fr-why + .fr-row { margin-top: var(--space-8); }
+.fr-row .ans-btn { min-height: 32px; }
+.fr-slot { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: baseline; margin-top: var(--space-12); font-size: 12px; color: var(--ink-2); }
+.fr-slot:empty, .fr-slot[hidden], .fr-acts[hidden] { display: none; }
+.fr-fail { color: var(--ink); }
