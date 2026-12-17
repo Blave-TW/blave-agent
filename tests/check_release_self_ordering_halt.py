@@ -737,6 +737,27 @@ for (rel, src, _expr, kws), (kind, samples) in SITES.items():
         held = halt_release._pause_refusal(info) is not None
         check(held == (kind == TEXT), f"S2 {rel} {source} {sample[:40]!r}: {'refused' if kind == TEXT else 'lifts'}")
 
+# ── W: the Hyperliquid API-wallet pause (runtime/account_reader, source portfolio): refused with its own words,
+# never "a fill could not be written" — on the machine's own pause and under a later user pause (Wei 12-17)
+from lib import hl_sign  # noqa: E402
+check(set(halt_release._HL_WALLET_WORDS) == {hl_sign.AGENT_GONE_TAG, hl_sign.MAIN_KEY_TAG, hl_sign.AGENT_FOREIGN_TAG},
+      "W1 the three tags are lib/hl_sign's")
+for tag, msg in ((hl_sign.AGENT_GONE_TAG, hl_sign.AGENT_GONE_MSG), (hl_sign.MAIN_KEY_TAG, hl_sign.MAIN_KEY_MSG),
+                 (hl_sign.AGENT_FOREIGN_TAG, hl_sign.AGENT_FOREIGN_MSG)):
+    reason = f"Hyperliquid (hyperliquid__a12): {msg} {tag}"
+    why = halt_release._pause_refusal({"ts": "t", "source": "portfolio", "reason": reason})
+    check(why is not None and "Hyperliquid" in why and "reconnect" in why and "fill" not in why,
+          f"W2 {tag}: refused, says the wallet and the reconnect, not a missing fill ({why})")
+check("fill could not be written" in (halt_release._pause_refusal(
+    {"ts": "t", "source": "portfolio", "reason": "orders.jsonl write failed (x) — the ledger just missed a real fill"}) or ""),
+      "W3 the ledger-write pause keeps its words")
+case(halt=USER_HALT)
+guard.audit("halt_tripped", source="portfolio", reason=f"Hyperliquid (hyperliquid): {hl_sign.AGENT_GONE_MSG} {hl_sign.AGENT_GONE_TAG}")
+guard.audit("halt_tripped", source="web", reason="user request")
+r = _real_run([sys.executable, "-m", "lib.halt_release", "--dry-run"], capture_output=True, text=True, env=env)
+check(r.returncode == 1 and "earlier one" in r.stdout and "API wallet" in r.stdout and "fill" not in r.stdout,
+      f"W4 a user pause over the wallet pause: refused for the wallet, not a missing fill ({r.stdout.strip()[:160]})")
+
 # ── K: the rule text ─────────────────────────────────────────────────────────
 os.chdir(BASE)
 

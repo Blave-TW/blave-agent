@@ -57,6 +57,17 @@ _HELD_SOURCES = {  # sources whose every trip means a fill or an order's outcome
     "portfolio": "a fill could not be written to Blave's book",
     "close_symbol": "a close's outcome is unknown",
 }
+# runtime/account_reader's Hyperliquid API-wallet pause is also source portfolio, but no fill is missing: refused
+# (Wei 12-17: the user reconnects first), with its own words. Tags = lib/hl_sign *_TAG (pinned by the test; not
+# imported, halt_release stays out of the signing code)
+_HL_WALLET_WORDS = {
+    "[hl_agent_gone]": "this Hyperliquid account's API wallet no longer works (expired, or replaced under the same "
+                       "name) — the user reconnects it in the connect box first",
+    "[hl_main_key]": "the key saved for this Hyperliquid account is a main-wallet private key, which Blave does not "
+                     "use — the user reconnects with an API wallet key first",
+    "[hl_agent_foreign]": "the Hyperliquid API wallet saved here was not authorized by this account — the user "
+                          "reconnects it first",
+}
 # source reconciler writes outcome-unknown and account trips with words of its own (lib/portfolio, lib/account_bitget,
 # lib/ctpro_route, manager/reconciler, runtime): only the two it writes for a key / a read that failed lift —
 # any other reconciler reason, today's or a future one, is refused
@@ -91,6 +102,10 @@ def _pause_refusal(info, fields=()):
     if extra:
         return f"the pause carries {', '.join(extra)}, which this tool does not know"
     source, reason = str(info.get("source") or ""), str(info.get("reason") or "")
+    if source == "portfolio":
+        tag = next((t for t in _HL_WALLET_WORDS if reason.rstrip().endswith(t)), None)
+        if tag:
+            return f"{_HL_WALLET_WORDS[tag]} (source {source})"
     if source in _HELD_SOURCES:
         return f"{_HELD_SOURCES[source]} (source {source}: {reason[:120]})"
     if source == "reconciler" and not _RECONCILER_LIFTS.match(reason):
