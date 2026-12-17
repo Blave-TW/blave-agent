@@ -391,6 +391,12 @@ before = snap()
 r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
 check(isinstance(r, ValueError) and snap() == before and not CHILD and no_key(str(r)),
       "C desktop: Hyperliquid is not open locally, a main-wallet key is refused before any child, nothing written", r)
+# the door opened (what the desktop multi-account line will do): still refused, nothing written, whichever gate says so
+cl.LOCAL_OPEN_VENUES = cl.LOCAL_OPEN_VENUES | {"HYPERLIQUID"}
+before = snap()
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and snap() == before and no_key(str(r)),
+      "C desktop with Hyperliquid opened locally: a main-wallet key is still refused, nothing written", r)
 os.environ.pop("BLAVE_AGENT_LOCAL")
 cl.LOCAL_OPEN_VENUES = saved_open
 
