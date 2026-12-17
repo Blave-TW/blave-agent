@@ -3898,26 +3898,40 @@ function trAwakeCloudGo() {
    key = 「方向標的 數量」排序後接起來,只給人讀與 log;知道但沒有單是 { text: null, n: 0, key: "", items: [] }),不知道回 null。
    有標的因為訊號還沒算出來被略過、又一筆單都沒有:回 null(不知道),不講「沒有要補的單」(稽核 0158 B1)
    (spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」) */
+/* 這一檔(部位表的 key)下到哪幾家,啟動框的補齊單與「等新訊號」提醒共用(spec display-ccy §4.1):names = 貢獻它的策略,照各自的路由(trRouteOf);
+   一支都沒有路由(只在帳上、要平的)= 帳上持有它的那幾家,判不出就是綁著的每一家 */
+function trSymVenues(r, sym, names) {
+  const vs = (names || []).map((n) => trRouteOf(n, r)).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+  if (vs.length) return vs;
+  const base = trCanonSym(String(sym).replace(/@spot$/, "")), ids = trVenueIds(r);
+  const held = ids.filter((id) => { const e = trLiveEntry(r, id); return !!e && !!e.positions && Object.keys(e.positions).some((k) => (trTwFutVenue(id) ? trTwFutCanon(k) : trCanonSym(k)) === base); });
+  return held.length ? held : ids;
+}
+// 這一檔有沒有哪一家會下它
+function trSymTraded(r, sym, names) { return trSymVenues(r, sym, names).some((id) => trTradesSym(trVenueKind(id), sym)); }
+/* 補齊單的幣別:標的自己的計價(trSymZone,同部位表:貢獻策略的 quote_ccy → 交易對尾碼 → 市場);判不出時用下到的那一家的帳戶幣,
+   下到不只一家或讀不到就不寫單位(不寫猜的幣) */
+function trSymCcy(r, sym, names) {
+  const q = trQuoteMap() || {}, z = trSymZone(sym, names.map((n) => q[n]), names.map((n) => trSrcMarket(r, n)));
+  if (z !== TR_ZONE_UNKNOWN && z !== TR_ZONE_LOTS) return z;
+  const vs = trSymVenues(r, sym, names); if (vs.length !== 1) return null;
+  const e = trLiveEntry(r, vs[0]); return (e && e.currency) || trVenueCcy(vs[0]) || null;
+}
 function trCatchPlan(r) {
   if (!trHasAccount(r) || trPosUnknown(r)) return null;
   const stored = trStored() || {}, st2 = poPartStates(stored, r.states || {}), target = trClientTargets(stored, st2, trContracts()), bk = trBook(r, target);
-  const gates = ((bk.last || {}).gates) || {}, contribs = trContribs(stored, st2, trContracts()), kinds = trVenueIds(r).map(trVenueKind);
-  /* 這一筆下到哪一家(同綁兩家時不看排第一的那家,spec display-ccy §4.1):貢獻這檔的策略各自的路由那幾家;沒有路由的(只在帳上、要平掉的)看綁著的任一家。
-     幣別照標的自己的計價(貢獻策略的區;判不出退交易對尾碼、再退帳戶幣),不是一律寫帳戶幣:SOLUSDC 是 USDC、OKX 的 ETH-USD 永續是 USD */
-  const kindsOf = (sym) => { const vs = (contribs[sym] || []).map((c) => trRouteOf(c.name, r)).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i); return vs.length ? vs.map(trVenueKind) : kinds; };
-  const ccyOf = (sym, sym0) => { const zs = (contribs[sym] || []).map((c) => trZoneOf(c.name)).filter((z, i, a) => z !== TR_ZONE_UNKNOWN && z !== TR_ZONE_LOTS && a.indexOf(z) === i);
-    return zs.length === 1 ? zs[0] : trSuffixZone(sym0) || trUnit(); };
+  const gates = ((bk.last || {}).gates) || {}, contribs = trContribs(stored, st2, trContracts()), namesOf = (sym) => (contribs[sym] || []).map((c) => c.name);
   // 列在前三筆的是現在就會成交的:休市中的台股要等開盤(lib/order_paper._check_session),排最後,不把唯一現在會下的那筆藏進「另外 N 檔」
   const out = [], later = [], keys = [], items = [], twShut = !trTwSessionOpen(Date.now(), r.tw_trading_day);
   let anyTw = false, notYet = false;
   Object.keys(target).concat(Object.keys(bk.mine).filter((k) => !(k in target))).sort().forEach((sym) => {
-    if (!kindsOf(sym).some((k) => trTradesSym(k, sym)) || trUsNoAuto(r, sym, (contribs[sym] || []).map((c) => c.name))) return;
+    if (!trSymTraded(r, sym, namesOf(sym)) || trUsNoAuto(r, sym, namesOf(sym))) return;
     if ((contribs[sym] || []).some((c) => c.notYet)) { notYet = true; return; }   // 訊號還沒算出來:會下什麼單不知道,不講
     const spec = trTxfSpec(trCapitalCanon(sym.replace(/@spot$/, ""))), raw = target[sym] || 0, ts = spec ? trLotsTarget(raw).lots : raw, as = bk.mine[sym] || 0, d = ts - as;
     const gs = spec ? null : trGateSide(gates[sym], ts, as);
     if (spec ? !Math.round(Math.abs(d)) : Math.abs(d) < (gs ? gs.usd : 10)) return;
     // 台股的差額是台幣(模擬交易以台幣計價、帳戶幣是 USDT):照標的的幣別寫,不寫帳戶幣;模擬盤寫股數(同策略組合表)
-    const sym0 = sym.replace(/@spot$/, ""), twStock = !spec && TR_TWSTOCK_RE.test(trCanonSym(sym0)), u = twStock ? TR_TXF_CCY : ccyOf(sym, sym0);
+    const sym0 = sym.replace(/@spot$/, ""), twStock = !spec && TR_TWSTOCK_RE.test(trCanonSym(sym0)), u = twStock ? TR_TXF_CCY : trSymCcy(r, sym, namesOf(sym));
     const sh = twStock ? trCatchShares(d, trTwLots(sym, stored, st2)) : null;
     if (sh === 0) return;   // 不足 1 股:模擬盤整股成交,這一筆不會下
     const n = spec ? trLotsFmt(Math.abs(d)) + " " + t(trLotsKey(Math.abs(d), "tr.lotsUnit", "tr.lotUnit"))
@@ -3962,7 +3976,7 @@ function trBookFresh(r, nowMs) {
 function trWaitStranded(r) {
   if (!trHasAccount(r) || trPosUnknown(r)) return 0;
   const stored = trStored() || {}, st2 = poPartStates(stored, r.states || {}), contracts = trContracts();
-  const target = trClientTargets(stored, st2, contracts), bk = trBook(r, target), vk = trVenueKind(trVenueId()), gates = ((bk.last || {}).gates) || {};
+  const target = trClientTargets(stored, st2, contracts), bk = trBook(r, target), gates = ((bk.last || {}).gates) || {};
   const keys = new Set(), notYet = new Set(), names = {}, add = (k, n) => { keys.add(k); (names[k] = names[k] || []).push(n); };
   Object.keys(stored).forEach((n) => {
     const s = st2[n], paperTw = trPaperOf(n);
@@ -3975,7 +3989,7 @@ function trWaitStranded(r) {
   let n = 0;
   keys.forEach((sym) => {
     const as = bk.mine[sym] || 0;
-    if (!as || notYet.has(sym) || !trTradesSym(vk, sym) || trUsNoAuto(r, sym, names[sym])) return;
+    if (!as || notYet.has(sym) || !trSymTraded(r, sym, names[sym]) || trUsNoAuto(r, sym, names[sym])) return;
     const spec = trTxfSpec(trCapitalCanon(sym.replace(/@spot$/, ""))), raw = target[sym] || 0, ts = spec ? trLotsTarget(raw).lots : raw, d = ts - as;
     if (!(ts * as < 0 || Math.abs(ts) < Math.abs(as))) return;
     const gs = spec ? null : trGateSide(gates[sym], ts, as);

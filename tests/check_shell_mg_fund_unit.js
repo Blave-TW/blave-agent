@@ -124,7 +124,8 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
 /* ── 台指期報價變了只重算部位大小那一塊、不重建單位下拉(開發版截圖 12-16:展開中的原生下拉會被收起來)── */
 { const paint = cutF(psrc, "mgPaint"), sig = /const sig = JSON\.stringify\(\[([\s\S]*?)\]\);/.exec(paint);
   ok("報價不進 mgPaint 的簽名(報價一動不整區重建)", !!sig && !/trTxfPrice\(\)/.test(sig[1]));
-  ok("簽名沒變、報價變了 → 只叫 mgSzRecalc;建頁時記下當下報價", /if \(S\.sig\.opt === sig && box\.childElementCount\) \{ if \(G\.szPx !== px\) \{ G\.szPx = px; mgSzRecalc\(\); \} mgDrawChart\(\); return; \}\n  G\.szPx = px;/.test(paint));
+  ok("簽名沒變、報價變了 → 只叫 mgSzRecalc(前後記下、還回焦點:表裡的合約觸發器被換掉時焦點不掉到 body);建頁時記下當下報價",
+    /if \(S\.sig\.opt === sig && box\.childElementCount\) \{ if \(G\.szPx !== px\) \{ G\.szPx = px; const k = trPosFocusOf\(box\); mgSzRecalc\(\); trPosFocusBack\(box, k, null\); \} mgDrawChart\(\); return; \}\n  G\.szPx = px;/.test(paint));
   // mgSzRecalc 只換表、套用鈕、原因句與口徑:投入資金那一格(含單位下拉)不在它碰的範圍
   ok("mgSzRecalc 不碰投入資金那一格與單位下拉;表上用到報價的地方都在它重建的那一塊裡(mpsRows／mgSuggestTable)",
     !/mg-fund|unitSel|fund\.wrap/.test(cutF(psrc, "mgSzRecalc")) && /mgSuggestTable\(E\.wrap, E\.ap, E\.why\)/.test(cutF(psrc, "mgSzRecalc"))
