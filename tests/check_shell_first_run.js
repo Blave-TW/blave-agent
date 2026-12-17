@@ -136,7 +136,7 @@ t("付款後自動裝先過 libTurnFree(Wei 11-09;§17-1 預設不例外),登入
   && !/libTurnFree/.test(rsrc.slice(rsrc.indexOf("async function frLogin"), rsrc.indexOf("function frLoginCancel"))));
 t("方案框收掉時叫 frPayBoxClosed;不再看主鈕點擊(只認非 stay 的框腳那一下)", /onCancel: \(\) => \{ if \(P3\.cuBox === cu\) P3\.cuBox = null; if \(typeof frPayBoxClosed === "function"\) frPayBoxClosed\(\); \} \}\);/.test(p3)
   && !/#del-ok/.test(rsrc) && !/\.ok = true/.test(rsrc) && /closest\("#del-link"\)\) \{ it\.link = true; setTimeout\(\(\) => \{ it\.link = false; \}, 0\); \}/.test(rsrc));
-t("首開送出全在原對話(不經 csAway,不然有標題時另開新對話、旗標對不上);沒點子那兩顆也走 frSend", !/csSendAway|csAway\(/.test(rsrc) && /submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: auto \? "auto" : "button" \}\)/.test(rsrc)
+t("首開送出全在原對話(不經 csAway,不然有標題時另開新對話、旗標對不上);沒點子那兩顆也走 frSend", !/csSendAway|csAway\(/.test(rsrc) && /ok = await \(auto \? submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "auto" \}\) : submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "button" \}\)\);/.test(rsrc)
   && /FR\.sid = sid;\n  return frSend\(msg, value, false\);/.test(rsrc) && /await frSendHere\(sid, msg, value\)/.test(rsrc));
 t("上網找進門就同步鎖、鈕的指紋含鎖", /if \(FR\.busy \|\| FR\.sending \|\| FR\.web \|\| FR\.phase !== "shown"\) return;[\s\S]{0,200}FR\.web = true; frPaintActs\(\);/.test(rsrc) && /FR\.busy, FR\.sending, FR\.web\]\);/.test(rsrc));
 t("上網找先重問瀏覽器開關再判", /await libIdeaSync\(\);[^\n]*\n\s*if \(!LIB\.brOn\)/.test(rsrc));

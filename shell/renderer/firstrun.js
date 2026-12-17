@@ -334,7 +334,7 @@ async function frSend(msg, value, auto, plain) {
   }
   FR.sending = true; frPaintActs();
   let ok = false;
-  try { ok = await submitMessage(msg, { viewing: { env: "local" }, src: auto ? "auto" : "button" }); } catch (_) { ok = false; }
+  try { ok = await (auto ? submitMessage(msg, { viewing: { env: "local" }, src: "auto" }) : submitMessage(msg, { viewing: { env: "local" }, src: "button" })); } catch (_) { ok = false; }
   FR.sending = false;
   if (!ok) { await frFlagSet(null); frPaintActs(); }
   return ok;
