@@ -51,7 +51,7 @@ t("清單帶 min_agent_version(出卡前比 workspace VERSION)", /min_agent_vers
 /* ── renderer 純邏輯 ── */
 const rsrc = read(path.join(R, "firstrun.js"));
 const a = rsrc.indexOf("/* ── 純邏輯"), b = rsrc.indexOf("/* ── 純邏輯到此 ── */");
-const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, FR_MKTS, FR_TTL_MS };")();
+const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, frDecide, FR_MKTS, FR_TTL_MS, FR_ASK_MS };")();
 const info = { fresh: true, turn: false };
 const L = (o) => P.frLocal({ env: "local", info, mkt: "crypto", rpLoaded: true, rpN: 0, ...o });
 t("出現條件:新裝、沒送過、本機沒有策略、選了四個市場之一、本機視角 → ok", L({}) === "ok" && ["twstock", "usstock", "txf"].every((m) => L({ mkt: m }) === "ok"));
@@ -86,6 +86,22 @@ t("曲線:對數縱軸、首尾 x 在兩端、1 倍那條在範圍內、分界�
 t("曲線:分界在最後一點不畫、點不夠或有非正值 → null", P.frPlot([1, 2, 3], 2, 300, 96).cut === null && P.frPlot([1], null, 300, 96) === null && P.frPlot([1, 0, 2], null, 300, 96) === null && P.frPlot(null, null, 300, 96) === null);
 t("同期持有的名字:SOLUSDT → SOL、0050.TW → 0050、QQQ 照原樣", P.frHoldName("SOLUSDT") === "SOL" && P.frHoldName("0050.TW") === "0050" && P.frHoldName("QQQ") === "QQQ");
 t("TTL 跟主行程同值", P.FR_TTL_MS === FRM.TTL_MS);
+/* 定案(spec §2、§4.3):照表逐列 */
+const DC = (o) => P.frDecide({ local: "ok", conf: { on: true }, askAge: 0, typed: false, id: 102, engineReady: true, late: false, list: true, repWait: false, booted: true, eligible: true, ...o });
+[[{}, "show", "條件都成立、資料齊 → 出卡"],
+  [{ conf: null }, "none", "開關問不到 → 照現行、不置中"], [{ conf: { on: false } }, "none", "開關明確關 → 照現行"], [{ local: "no" }, "none", "不是新裝 → 照現行"],
+  [{ conf: undefined }, "wait", "開關還在問 → 等"], [{ conf: undefined, askAge: P.FR_ASK_MS }, "none", "問了 20 秒還沒回 → 照現行(對話框與 B 組那句不被卡)"],
+  [{ local: "wait", askAge: P.FR_ASK_MS - 1 }, "wait", "本機狀態還在讀、未滿 20 秒 → 等"],
+  [{ local: "own" }, "own", "選了自己打 → 置中、不出卡"], [{ typed: true }, "quiet", "已經打字或送出 → 不出卡也不送 B 組那句"],
+  [{ id: null }, "fallback", "那個市場沒設 id → 照現行、版面置中"], [{ engineReady: false, late: true }, "pend", "引擎還在裝 → 不起算、不畫"],
+  [{ list: false }, "pend", "清單還沒回、5 秒沒到 → 等"], [{ repWait: true }, "pend", "報告還沒回、5 秒沒到 → 等"],
+  [{ list: false, late: true, eligible: false }, "fallback", "5 秒到了清單還沒有 → 照現行"], [{ repWait: true, late: true }, "show", "5 秒到了報告沒回 → 照樣出卡(不畫曲線)"],
+  [{ eligible: false }, "fallback", "下架、版本、契約不合 → 照現行"], [{ booted: false, late: true }, "fallback", "5 秒到了分頁還沒接回 → 照現行"],
+].forEach(([o, want, label]) => t("定案:" + label, DC(o) === want, DC(o)));
+t("定案接線:quiet 不送 B 組那句、fallback 照送;solo 在 none／wait 之後才寫", /if \(d === "quiet"\) frNone\(true\);/.test(rsrc) && /else if \(d === "fallback"\) frNone\(\);/.test(rsrc)
+  && rsrc.indexOf('if (d === "wait") return;\n  frLayoutSet("solo");') > 0 && /if \(FR\.phase === "none"\) \{ if \(!FR\.noFire\) fire\(\); return; \}/.test(rsrc));
+t("官方或上網找那一輪失敗或被停、本機還沒回測:鈕放回來", /if \(!ok && FR\.phase === "sent" && sessionId === FR\.sid && FR\.el && FR\.el\.isConnected && !RP\.list\.some\(\(x\) => x\.hasBacktest\)\) \{ FR\.phase = "shown";/.test(rsrc) && /acts\.hidden = true; slot\.hidden = true;/.test(rsrc));
+t("付款頁過期記 pay.timeout、卡上〔不付了〕才記 pay.cancel", /frResume\(FR\.pay\.dropping \? "pay\.cancel" : "pay\.timeout"\)/.test(rsrc) && /if \(FR\.pay\) FR\.pay\.dropping = true; p3WaitDrop\(\);/.test(rsrc));
 /* 版面狀態機(spec §3 的表逐列) */
 const LO = (o) => { const x = P.frLayoutOf({ layout: "solo", local: true, confOff: false, busy: false, strat: false, ...o }); return (x.solo ? "solo" : "three") + (x.docked ? "+docked" : ""); };
 [[{}, "solo", "solo、中央沒有東西 → 置中"],
@@ -103,7 +119,6 @@ const LO = (o) => { const x = P.frLayoutOf({ layout: "solo", local: true, confOf
 /* ── 畫面接線 ── */
 const app = read(path.join(R, "app.js")), market = read(path.join(R, "market.js")), intro = read(path.join(R, "intro.js")), trade = read(path.join(R, "trade.js")), br = read(path.join(R, "browser.js")), p3 = read(path.join(R, "planv3.js"));
 t("B 組那句交給 frGate:定案前不送,不出卡才照現行送", /const fire = \(\) => \{ if \(a\) Promise\.resolve\(MKT\.abQ\)\.then\(\(\) => \{ if \(MKT\.ab === "b"\) abFire\(a\); \}\); \};\s*\n[^\n]*\n\s*if \(typeof frGate === "function"\) frGate\(fire\); else fire\(\);/.test(market));
-t("開關或本機狀態一直問不到:FR_ASK_MS(20 秒)後照現行,第一次對話框與 B 組那句不被卡住", /const FR_ASK_MS = 20000;/.test(rsrc) && /if \(FR\.conf === undefined \|\| local === "wait"\) \{ if \(Date\.now\(\) - FR\.startAt >= FR_ASK_MS\) frNone\(\); return; \}/.test(rsrc) && /FR\.phase = "wait"; FR\.hold = true; FR\.startAt = Date\.now\(\);\n  setTimeout\(frSync, FR_ASK_MS \+ 20\);/.test(rsrc));
 t("第一次對話框:等卡定案時不彈(introDecide first_run)", /if \(o\.frHold\) return "first_run";/.test(intro) && /frHold: typeof FR !== "undefined" && FR\.hold/.test(intro));
 { const dec = new Function(intro.slice(intro.indexOf("function introDecide"), intro.indexOf("/* ── 純邏輯到此")) + "\nreturn introDecide;")();
   const ok = { done: false, b2: false, frHold: false, conn: true, engine: "ok", acctKnown: true, fill: false, sent: false, running: false, modal: false, settled: true, visible: true, check: { show: true } };
@@ -123,7 +138,6 @@ t("方案框真的放棄(沒按主鈕或框腳、沒有新框／付款頁／重�
 t("沒點子那兩顆在原對話直接送(不經 csAway,不然另開新對話、旗標對不上)", /async function frSendHere\(sid, msg, value\)[\s\S]{0,400}submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "button" \}\)/.test(rsrc) && !/csSendAway/.test(rsrc.slice(rsrc.indexOf("async function frSendHere"), rsrc.indexOf("// app.js submitMessage 真的送出去了"))) && /await frSendHere\(sid, msg, value\)/.test(rsrc));
 t("上網找進門就同步鎖、鈕的指紋含鎖", /if \(FR\.busy \|\| FR\.sending \|\| FR\.web \|\| FR\.phase !== "shown"\) return;[\s\S]{0,200}FR\.web = true; frPaintActs\(\);/.test(rsrc) && /FR\.busy, FR\.sending, FR\.web\]\);/.test(rsrc));
 t("上網找先重問瀏覽器開關再判", /await libIdeaSync\(\);[^\n]*\n\s*if \(!LIB\.brOn\)/.test(rsrc));
-t("因為打字或送出而不出卡:不替他送 B 組那句", /frNone\(true\); return; \}   \/\/ 已經自己打字或送出/.test(rsrc) && /if \(FR\.phase === "none"\) \{ if \(!FR\.noFire\) fire\(\); return; \}/.test(rsrc));
 t("fr_shown 等帳號狀態回來才送", /if \(FR\.shownSent \|\| FR\.phase === "idle" \|\| FR\.phase === "wait" \|\| !FR\.btnK \|\| \(hasToken && acct === null\)\) return;/.test(rsrc));
 t("開關問 public_tiers 最多等 AB_WAIT_MS(同首開 A/B)", /return FR\.confOf\(await Promise\.race\(\[publicTiers\(false\), new Promise\(\(r\) => \{ const t = setTimeout\(\(\) => r\(null\), AB_WAIT_MS\);/.test(main));
 t("<first-run-none/> 串流中先藏、收尾剝掉", /"<first-run-none\/>", "<answers"\];/.test(app) && /text\.split\("<first-run-none\/>"\)\.join\(""\)/.test(app));

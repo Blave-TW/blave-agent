@@ -101,7 +101,7 @@ const topNames = (src) => { const out = []; for (const m of src.matchAll(/^(?:le
 // ── 2. 「有沒有回合」的每一處 ──
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換)
-  ["firstrun.js", /const booted = typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS\.cur && !csTitle && !running;/, "首開卡畫進眼前那條空著又閒著的對話"],
+  ["firstrun.js", /booted: typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS\.cur && !csTitle && !running,/, "首開卡畫進眼前那條空著又閒著的對話"],
   ["firstrun.js", /if \(running\) \{ busySendTell\(\); return false; \}/, "首開沒點子的兩顆:切到那一條之後看它自己在不在跑"],
   ["app.js", /addEventListener\("click", \(\) => \(running \? stopTurn\(\) : sendDraft\("input"\)\)\)/, "送出鈕＝停止鈕"],
   ["app.js", /if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}/, "Enter:這條回覆完才能送出"],

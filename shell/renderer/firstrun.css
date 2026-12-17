@@ -33,5 +33,5 @@ html.fr-solo .fr-pick { background: var(--surface-card); border-color: transpare
 .fr-why + .fr-row { margin-top: var(--space-8); }
 .fr-row .ans-btn { min-height: 32px; }
 .fr-slot { display: flex; flex-wrap: wrap; gap: var(--space-8) var(--space-16); align-items: baseline; margin-top: var(--space-12); font-size: 12px; color: var(--ink-2); }
-.fr-slot:empty { display: none; }
+.fr-slot:empty, .fr-slot[hidden], .fr-acts[hidden] { display: none; }
 .fr-fail { color: var(--ink); }

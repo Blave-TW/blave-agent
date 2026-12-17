@@ -66,6 +66,18 @@ function frLayoutOf(o) {
   const docked = on && o.busy && o.strat;
   return { solo: on && !o.busy && !docked, docked };
 }
+/* 定案(spec §2、§4.3)。回 none(照現行、不寫置中)/ wait / own(自己打:置中、不出卡)/ quiet(打字或送出了:不出卡也不送 B 組那句)/
+   fallback(開關開著但出不了卡:照現行、版面仍置中)/ pend(條件成立、等資料)/ show。
+   o = { local(frLocal), conf, askAge(從 frStart 起幾毫秒), typed, id(那個市場的官方策略), engineReady, late(5 秒到了), list(清單拿到了), repWait, booted, eligible } */
+function frDecide(o) {
+  if (o.local === "no" || o.conf === null || (o.conf && o.conf.on !== true)) return "none";
+  if (o.conf === undefined || o.local === "wait") return o.askAge >= FR_ASK_MS ? "none" : "wait";
+  if (o.local === "own") return "own";
+  if (o.typed) return "quiet";
+  if (!o.id) return "fallback";
+  if (!o.engineReady || ((!o.list || o.repWait || !o.booted) && !o.late)) return "pend";
+  return o.booted && o.eligible ? "show" : "fallback";
+}
 // 基準的代號 → 畫面上的名字(SOLUSDT → SOL、0050.TW → 0050)
 function frHoldName(sym) { return typeof sym === "string" ? sym.replace(/\.[A-Za-z]+$/, "").replace(/USDT$/, "") : ""; }
 /* ── 純邏輯到此 ── */
@@ -118,26 +130,25 @@ function frSync() {
   frAuthTick();
   if (FR.phase === "shown") { frRepaint(); return; }
   if (FR.phase !== "wait" || typeof INTRO === "undefined") return;
-  const local = frLocal(frInputs());
-  if (local === "no" || FR.conf === null || (FR.conf && FR.conf.on !== true)) { frNone(); return; }
-  if (FR.conf === undefined || local === "wait") { if (Date.now() - FR.startAt >= FR_ASK_MS) frNone(); return; }
+  const local = frLocal(frInputs()), ta = $("ta"), id = FR.conf && FR.conf.on === true ? FR.conf.ids[MKT.v] || null : null;
+  const engineReady = INTRO.engine === "ok" && INTRO.readyAt != null;
+  if (id && local === "ok") {
+    if (FR.rep === undefined) { FR.rep = "wait"; Promise.resolve().then(() => window.blave.libraryReport(id, LANG)).then((r) => r, () => null).then((r) => { FR.rep = r && typeof r === "object" ? r : null; frSync(); }); }
+    if (!LIB.loading && !FR.loadAsked && (!LIB.data || LIB.data.signedIn !== !!hasToken)) { FR.loadAsked = true; libLoad(false); }
+    // 5 秒從引擎好了(「準備好了」那一行)起算;引擎還在裝不算、不畫
+    if (engineReady && FR.t0 === null) { FR.t0 = Math.max(INTRO.readyAt, Date.now()); clearTimeout(FR.timer); FR.timer = setTimeout(frSync, FR_WAIT_MS + 20); }
+  }
+  const list = LIB.data && LIB.data.signedIn === !!hasToken ? LIB.data.strategies : null, s = list && id ? list.find((x) => x && x.id === id) : null;
+  const d = frDecide({ local, conf: FR.conf, askAge: Date.now() - FR.startAt, typed: INTRO.sent || INTRO.engine === "fail" || !!(ta && ta.value.trim()), id,
+    engineReady, late: FR.t0 !== null && Date.now() >= FR.t0 + FR_WAIT_MS, list: !!list, repWait: FR.rep === "wait",
+    booted: typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS.cur && !csTitle && !running, eligible: frEligible(s, frCtx()) });
+  if (d === "none") { frNone(); return; }
+  if (d === "wait") return;
   frLayoutSet("solo");   // 開關開著、條件成立(含選自己打):寫一次就好,之後清單拉不到也維持置中(spec §2)
-  if (local === "own") { FR.phase = "own"; frFlagSet(null); frRelease(true, true); frLayout(); const ta = $("ta"); if (ta) ta.focus(); return; }   // 置中的空對話、焦點在輸入框
-  const ta = $("ta");
-  if (INTRO.sent || INTRO.engine === "fail" || (ta && ta.value.trim())) { frNone(true); return; }   // 已經自己打字或送出:不插卡,也不替他送 B 組那句
-  const id = FR.conf.ids[MKT.v];
-  if (!id) { frNone(); return; }
-  if (FR.rep === undefined) { FR.rep = "wait"; Promise.resolve().then(() => window.blave.libraryReport(id, LANG)).then((r) => r, () => null).then((r) => { FR.rep = r && typeof r === "object" ? r : null; frSync(); }); }
-  if (!LIB.loading && !FR.loadAsked && (!LIB.data || LIB.data.signedIn !== !!hasToken)) { FR.loadAsked = true; libLoad(false); }
-  // 5 秒從引擎好了(「準備好了」那一行)起算;引擎還在裝不算、不畫
-  if (!(INTRO.engine === "ok" && INTRO.readyAt != null)) return;
-  if (FR.t0 === null) { FR.t0 = Math.max(INTRO.readyAt, Date.now()); clearTimeout(FR.timer); FR.timer = setTimeout(frSync, FR_WAIT_MS + 20); }
-  const late = Date.now() >= FR.t0 + FR_WAIT_MS, list = LIB.data && LIB.data.signedIn === !!hasToken ? LIB.data.strategies : null;
-  const booted = typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS.cur && !csTitle && !running;
-  if ((!list || FR.rep === "wait" || !booted) && !late) return;
-  const s = list ? list.find((x) => x && x.id === id) : null;
-  if (!booted || !frEligible(s, frCtx())) { frNone(); return; }   // 清單拉不到、下架、版本或契約不合:對話照現行,版面仍置中
-  frShow(s, id);
+  if (d === "own") { FR.phase = "own"; frFlagSet(null); frRelease(true, true); frLayout(); if (ta) ta.focus(); return; }   // 置中的空對話、焦點在輸入框
+  if (d === "quiet") frNone(true);   // 已經自己打字或送出:不插卡,也不替他送 B 組那句
+  else if (d === "fallback") frNone();   // 清單拉不到、下架、版本或契約不合:對話照現行,版面仍置中
+  else if (d === "show") frShow(s, id);
 }
 function frNone(noFire) {
   if (FR.phase !== "wait") return;
@@ -225,7 +236,8 @@ function frRender() {
 function frPaintActs() {
   if (!FR.el) return;
   const acts = FR.el.querySelector(".fr-acts"), slot = FR.el.querySelector(".fr-slot");
-  if (FR.phase !== "shown") { if (acts) acts.remove(); if (slot) slot.remove(); return; }
+  if (FR.phase !== "shown") { acts.hidden = true; slot.hidden = true; acts.dataset.k = ""; return; }
+  acts.hidden = false; slot.hidden = false;
   const st = frBtnNow(), v = typeof planVars === "function" ? planVars() : {}, key = JSON.stringify([LANG, st, !!FR.login, !!(FR.pay && FR.pay.wait), FR.slotKey || "", FR.busy, FR.sending, FR.web]);
   FR.btnK = st.k; frShownSend();
   if (acts.dataset.k === key) return;
@@ -242,7 +254,7 @@ function frPaintActs() {
   // 等登入、付款頁開著:一行字＋兩顆(付款那兩顆叫現有的 p3Reopen／p3WaitDrop,不重開框、不開第二張單)
   const q = (label, fn) => { const x = frEl("button", "btn-quiet hit44", label); x.type = "button"; x.addEventListener("click", fn); slot.appendChild(x); };
   if (FR.login) { slot.appendChild(frEl("span", "", t("oauth.opened"))); q(t("oauth.again"), () => oauthAgain()); q(t("oauth.cancel"), frLoginCancel); }
-  else if (FR.pay && FR.pay.wait) { slot.appendChild(frEl("span", "", t("p3.w.wait"))); q(t("p3.w.reopen"), (e) => p3Reopen(e.currentTarget)); q(t("p3.w.drop"), () => { trackEvent("plan_bind_res", { step: "dropped", cycle: p3Cyc(P3.wait && P3.wait.cycle) }); p3WaitDrop(); }); }   // 同 p3WaitCard 那顆:付款漏斗照記
+  else if (FR.pay && FR.pay.wait) { slot.appendChild(frEl("span", "", t("p3.w.wait"))); q(t("p3.w.reopen"), (e) => p3Reopen(e.currentTarget)); q(t("p3.w.drop"), () => { trackEvent("plan_bind_res", { step: "dropped", cycle: p3Cyc(P3.wait && P3.wait.cycle) }); if (FR.pay) FR.pay.dropping = true; p3WaitDrop(); }); }   // 同 p3WaitCard 那顆:付款漏斗照記
   else if (FR.slotKey) slot.appendChild(frEl("span", "fr-fail", t(FR.slotKey)));
   if (had) { const b = FR.el.querySelector('[data-fr="' + had + '"]'); if (b) b.focus(); }
 }
@@ -442,7 +454,7 @@ function frPayWait(card) {
 // planv3.js p3WaitDrop(〔不付了〕、付款頁過期):清意圖,瀏覽器那頁還付得成,之後付成也不自動裝
 function frPayDrop() {
   if (!FR.pay) return;
-  if (FR.pay.wait) frResume("pay.cancel");
+  if (FR.pay.wait) frResume(FR.pay.dropping ? "pay.cancel" : "pay.timeout");   // 不是卡上〔不付了〕= 付款頁過期(現有那一行藏著,按不到)
   FR.pay = null; frPaintActs();
 }
 // planv3.js p3PollOnce 拿到結果:那一行露出來(失敗、錢進錢包照現有錯誤行);付成功的另走 frPlanPaid。意圖留著等〔重試〕〔開方案〕
@@ -512,6 +524,8 @@ async function frWebGo(b, mkt) {
 function frNoneChunk() { FR.noneSid = sessionId; }
 function frTurnEnd(ok) {
   frLayout();
+  // 我們送出的那一輪(官方安裝、上網找)半途失敗或被停、本機還沒有回測:鈕放回來,可以再按一次(旗標照留)
+  if (!ok && FR.phase === "sent" && sessionId === FR.sid && FR.el && FR.el.isConnected && !RP.list.some((x) => x.hasBacktest)) { FR.phase = "shown"; FR.slotKey = null; frPaintActs(); }
   const sid = FR.noneSid; FR.noneSid = null;
   if (!ok || !sid || sid !== sessionId || !FR.flag || FR.flag.sid !== sid || !FR.flag.value.startsWith("web:")) return;
   const mkt = FR.flag.value.slice(4), host = turnAiBubbles.filter((x) => x.parentNode).pop();
