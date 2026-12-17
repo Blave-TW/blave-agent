@@ -666,6 +666,10 @@ SITES = {   # (file, source, reason expression, keyword fields) → (class, samp
     ("lib/portfolio.py", "'reconciler'", "reason[:200]", ("unconfirmed",)): (TEXT, ["binance timeout"]),
     ("lib/portfolio.py", "'portfolio'", "f'orders.jsonl write failed ({e}) — the ledger just missed a real fill; verify "
      "positions before resuming'", ()): (TEXT, ["orders.jsonl write failed"]),
+    # Hyperliquid API wallet gone / a main key / a foreign agent (spec hyperliquid v10 §3.5): source portfolio is held,
+    # the user rebinds in the connect box first
+    ("runtime/account_reader.py", "'portfolio'", "f'Hyperliquid ({acct}): {msg} {tag}'", ()):
+        (TEXT, ["Hyperliquid (hyperliquid__a2): API wallet gone [hl_agent_gone]"]),
     ("manager/close_symbol.py", "'close_symbol'", "f\"{tag} {sym}: a close's outcome is unknown and Blave cannot track it — "
      "check the position, tell the agent what filled\"[:200]", ("unconfirmed",)): (TEXT, ["x"]),
     ("manager/flatten.py", "'flatten'", "'close all positions'", ()): (LIFT, ["close all positions"]),
