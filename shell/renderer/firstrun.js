@@ -66,18 +66,20 @@ function frLayoutOf(o) {
   const docked = on && o.busy && o.strat;
   return { solo: on && !o.busy && !docked, docked };
 }
-/* 定案(spec §2、§4.3)。回 none(照現行、不寫置中)/ wait / own(自己打:置中、不出卡)/ quiet(打字或送出了:不出卡也不送 B 組那句)/
+/* 定案(spec §2、§4.3、§9)。回 none(照現行、不寫置中;那個市場沒有 id 也是)/ wait / own(自己打:置中、不出卡)/ quiet(打字或送出了:不出卡也不送 B 組那句)/
    fallback(開關開著但出不了卡:照現行、版面仍置中)/ pend(條件成立、等資料)/ show。
    o = { local(frLocal), conf, askAge(從 frStart 起幾毫秒), typed, id(那個市場的官方策略), engineReady, late(5 秒到了), list(清單拿到了), repWait, booted, eligible } */
 function frDecide(o) {
   if (o.local === "no" || o.conf === null || (o.conf && o.conf.on !== true)) return "none";
   if (o.conf === undefined || o.local === "wait") return o.askAge >= FR_ASK_MS ? "none" : "wait";
   if (o.local === "own") return "own";
+  if (!(Number.isInteger(o.id) && o.id > 0)) return "none";   // 那個市場沒有 id = 當關(spec §9):照現行、不寫置中
   if (o.typed) return "quiet";
-  if (!o.id) return "fallback";
   if (!o.engineReady || ((!o.list || o.repWait || !o.booted) && !o.late)) return "pend";
   return o.booted && o.eligible ? "show" : "fallback";
 }
+/* 〔安裝並回測〕送哪一句:本機已有回測、或旗標寫不進去 → 不帶 --first-run 的策略庫安裝句(「已經下載好了」那句,AGENTS.md 認得);否則首開那句帶 official:<id> */
+function frInstallMsg(o) { return o.hasBacktest || o.flagOk !== true ? "plain" : "first_run"; }
 // 基準的代號 → 畫面上的名字(SOLUSDT → SOL、0050.TW → 0050)
 function frHoldName(sym) { return typeof sym === "string" ? sym.replace(/\.[A-Za-z]+$/, "").replace(/USDT$/, "") : ""; }
 /* ── 純邏輯到此 ── */
@@ -262,7 +264,7 @@ function frPaintActs() {
 function frRepaint() {
   if (FR.phase !== "shown" || !FR.el) return;
   const T = CS.tabs.get(FR.sid);
-  if (!T || T.closed || T.dead) { FR.phase = "gone"; FR.el = null; return; }
+  if (!T || T.closed || T.dead) { FR.phase = "gone"; FR.el = null; frPayClear(); return; }
   if (LANG !== FR.lang && LIB.data && LIB.data.lang === LANG) { const s = LIB.data.strategies.find((x) => x && x.id === FR.id); if (s) { FR.s = s; try { frRender(); } catch (_) { } return; } }
   frPaintActs();
 }
@@ -316,38 +318,40 @@ function frSlide(before) {
   }));
 }
 
-/* ── 送出(我們自己那一句;submitMessage 成功 → frSent 認得是我們送的) ── */
-async function frSend(msg, value, auto) {
+/* ── 送出(我們自己那一句;submitMessage 成功 → frSent 認得是我們送的) ──
+   一律在卡那條(FR.sid)直接送,不經 csAway:失敗或被停後鈕放回來再按時那條已有標題,csAway 會另開新對話,旗標的 sid 就對不上、那一輪不帶 --first-run。
+   plain = 官方那一條的退回句:本機已有回測或旗標寫不進去,改送它、不帶旗標(模型才拿得到 AGENTS.md 認得的「已下載」那句、fr_backtest 不歸錯路)。
+   沒有退回句的(上網找、從頭做)旗標寫不進去就不送:送出去只是一般回合,會出綁卡卡片、不停在第一張回測 */
+async function frSend(msg, value, auto, plain) {
   const T = CS.tabs.get(FR.sid);
   if (!T || T.closed || T.dead) return false;
   if (CS.cur !== T) tabShow(T);
-  await frFlagSet(value);
+  if (running) { busySendTell(); return false; }   // 那一條還在跑(切過去才看得到):講原因,鈕放回來
+  if (!plain) { if ((await frFlagSet(value)) !== true) { await frFlagSet(null); return false; } }
+  else {
+    const hasBacktest = RP.list.some((x) => x.hasBacktest), flagOk = hasBacktest ? false : await frFlagSet(value);
+    if (frInstallMsg({ hasBacktest, flagOk }) === "plain") { await frFlagSet(null); msg = plain; }
+  }
   FR.sending = true; frPaintActs();
   let ok = false;
-  try { ok = await (auto ? csSendAway(msg, { viewing: { env: "local" }, src: "auto" }) : csSendAway(msg, { viewing: { env: "local" }, src: "button" })); } catch (_) { ok = false; }
+  try { ok = await (auto ? submitMessage(msg, { viewing: { env: "local" }, src: "auto" }) : submitMessage(msg, { viewing: { env: "local" }, src: "button" })); } catch (_) { ok = false; }
   FR.sending = false;
   if (!ok) { await frFlagSet(null); frPaintActs(); }
   return ok;
 }
-/* 已經有對話的那一條(上網找沒點子的兩顆):在原對話直接送,不經 csAway(它看到標題會另開新對話,旗標的 sid 就對不上) */
+// 上網找沒點子的兩顆:那條對話(sid)就是卡那條或後來的那條,一樣在原對話直接送
 async function frSendHere(sid, msg, value) {
   const T = CS.tabs.get(sid);
   if (!T || T.closed || T.dead) return false;
-  if (CS.cur !== T) tabShow(T);
-  if (running) { busySendTell(); return false; }   // 那一條還在跑(切過去才看得到):講原因,鈕放回來
-  FR.sid = sid; await frFlagSet(value);
-  FR.sending = true;
-  let ok = false;
-  try { ok = await submitMessage(msg, { viewing: { env: "local" }, src: "button" }); } catch (_) { ok = false; }
-  FR.sending = false;
-  return ok;
+  FR.sid = sid;
+  return frSend(msg, value, false);
 }
 // app.js submitMessage 真的送出去了:不是我們送的那一句 = 他自己打了別的,動作區收掉(卡留著),接續意圖清掉
 function frSent() {
   if (FR.sending) return;
   if (FR.phase === "wait") { frNone(true); return; }
   if (FR.phase !== "shown" || sessionId !== FR.sid) return;
-  FR.phase = "gone"; FR.login = null; FR.pay = null; frPaintActs();
+  FR.phase = "gone"; FR.login = null; frPayClear(); frPaintActs();
 }
 
 /* ── 主鈕 ── */
@@ -379,12 +383,13 @@ async function frInstall(resumed) {
     }
     if (FR.phase !== "shown") { LIB.pending.delete(id); libSync(); return false; }
     LIB.pending.get(id).stage = "turn"; libSync();
-    const ok = await frSend(t("fr.me", { name: s.title }), "official:" + id, resumed);
+    const plain = libMsg(s, t("lib.msgLocal"));
+    const ok = !!plain && await frSend(t("fr.me", { name: s.title }), "official:" + id, resumed, plain);
     if (!ok) { LIB.pending.delete(id); libSync(); FR.slotKey = "lib.dl.unsent"; return false; }
     libPendingSet(id, { id, env: "local", before, sid: FR.sid }); LIB.noNew = null; libTrack("library_use");
     trackEvent("lib_use_mkt", { mkt: libMarket(s) || "unk" });
     try { window.blave.trackEvent("lib_pick", { data: libPickData(s) }); } catch (_) { }
-    FR.phase = "sent";
+    FR.phase = "sent"; frPayClear();   // 卡上兩顆跟著收:藏著的付款等待行要放回來
     return true;
   } finally { FR.busy = false; libSync(); frPaintActs(); }
 }
@@ -432,36 +437,56 @@ function frPay(b) {
   if (typeof p3Live === "function" && p3Live()) p3OpenAgent(b, null, "first_run"); else bindGo("bind_data");
 }
 const frPayLive = () => !!FR.pay && FR.pay.gen === FR.gen && Date.now() - FR.pay.at < FR_INTENT_MS && FR.phase === "shown";
-/* planv3.js 方案框收掉(p3AgentBox 的 onCancel:取消、✕、Esc、框外,也包括被新框取代與付款後關框)。沒按過主鈕或框腳那條、
-   也沒有新框、付款頁、付成功的重查接著來,才算放棄:清意圖,之後在別處付成也不自動裝 */
-document.addEventListener("click", (e) => { if (FR.pay && e.target && e.target.closest && e.target.closest("#del-ok, #del-link")) FR.pay.ok = true; }, true);
+// 藏起來的等待行放回來(之後的付款結果寫進同一行);意圖照留
+function frPayShow() {
+  const it = FR.pay; if (!it) return;
+  const card = it.card; it.wait = false; it.card = null;
+  if (card && card.el) card.el.hidden = false;
+}
+// 清意圖一律走這裡:先放回等待行,不然付款結果寫進去也看不到
+function frPayClear() { frPayShow(); FR.pay = null; }
+/* planv3.js 方案框收掉(p3AgentBox 的 onCancel:取消、✕、Esc、框外,也包括被新框取代與付款後關框)。看真實狀態不看點擊:
+   付款中(P3.busy)或還有框開著(重問、錯誤框)就稍後再看;付款頁開著(wait)、付成功的重查(paid)就不清;都沒有才算放棄、清意圖。
+   框腳非 stay 的〔用加密貨幣轉帳〕先關框再外開:那一次關框不算放棄(link 只活這一下點擊) */
+document.addEventListener("click", (e) => {
+  const it = FR.pay;
+  if (it && e.target && e.target.closest && e.target.closest("#del-link")) { it.link = true; setTimeout(() => { it.link = false; }, 0); }
+}, true);
 function frPayBoxClosed() {
   const it = FR.pay;
-  if (!it || it.ok) return;
-  setTimeout(() => {
+  if (!it || it.link) return;
+  clearTimeout(it.boxT);
+  const chk = () => {
+    it.boxT = 0;
     const sc = $("del-scrim");
-    if (FR.pay !== it || it.ok || it.wait || FR.payT || (typeof P3 !== "undefined" && P3.busy) || (sc && !sc.hidden)) return;
-    FR.pay = null; frPaintActs();
-  }, 0);
+    if (FR.pay !== it || it.wait || it.paid || FR.payT) return;
+    if ((typeof P3 !== "undefined" && P3.busy) || (sc && !sc.hidden)) { it.boxT = setTimeout(chk, 250); return; }
+    frPayClear(); frPaintActs();
+  };
+  it.boxT = setTimeout(chk, 0);
 }
-// planv3.js p3WaitStart:付款頁開了。我們的意圖還在 → 那一行不另外畫(卡上有同樣兩顆),結果出來才露出來
+/* planv3.js p3WaitStart:付款頁開了。意圖還在、而且是 Blave AI 方案那張(判準同 p3PollOnce 叫 p3CuBoxPaid 那處)→ 那一行不另外畫
+   (卡上有同樣兩顆),結果出來才露出來。加購主機、補差額不接;那張單換掉我們接的等待行時,卡上兩顆跟著收 */
 function frPayWait(card) {
-  if (!frPayLive()) return false;
+  const w = typeof P3 !== "undefined" ? P3.wait : null;
+  if (!frPayLive() || !w || (w.tier && w.tier !== "agent")) {
+    if (FR.pay && FR.pay.wait) { frPayShow(); frPaintActs(); }
+    return false;
+  }
   FR.pay.wait = true; FR.pay.card = card; if (card && card.el) card.el.hidden = true;
   frPaintActs();
   return true;
 }
-// planv3.js p3WaitDrop(〔不付了〕、付款頁過期):清意圖,瀏覽器那頁還付得成,之後付成也不自動裝
+// planv3.js p3WaitDrop(〔不付了〕、付款頁過期):我們接的那張才清意圖,瀏覽器那頁還付得成,之後付成也不自動裝;加購那張收掉不動首開意圖
 function frPayDrop() {
-  if (!FR.pay) return;
-  if (FR.pay.wait) frResume(FR.pay.dropping ? "pay.cancel" : "pay.timeout");   // 不是卡上〔不付了〕= 付款頁過期(現有那一行藏著,按不到)
-  FR.pay = null; frPaintActs();
+  if (!FR.pay || !FR.pay.wait) return;
+  frResume(FR.pay.dropping ? "pay.cancel" : "pay.timeout");   // 不是卡上〔不付了〕= 付款頁過期(現有那一行藏著,按不到)
+  frPayClear(); frPaintActs();
 }
 // planv3.js p3PollOnce 拿到結果:那一行露出來(失敗、錢進錢包照現有錯誤行);付成功的另走 frPlanPaid。意圖留著等〔重試〕〔開方案〕
 function frPayResult(res) {
   if (!FR.pay || !FR.pay.wait) return;
-  const card = FR.pay.card; FR.pay.wait = false; FR.pay.card = null;
-  if (card && card.el) card.el.hidden = false;
+  frPayShow();
   if (res && res.status !== "ok") frResume("pay.fail");
   frPaintActs();
 }
@@ -469,6 +494,7 @@ function frPayResult(res) {
 function frPlanPaid() {
   if (!frPayLive() || FR.payT) return;
   const it = FR.pay, t0 = Date.now();
+  it.paid = true;
   const tick = async () => {
     FR.payT = 0;
     if (FR.pay !== it || !frPayLive()) return;
@@ -476,9 +502,9 @@ function frPlanPaid() {
     if (a && hasToken) { acctSet(a); if (typeof acctPaint === "function") acctPaint(); }
     if (!(a && hasData(a))) {
       if (Date.now() - t0 < FR_PAY_WAIT_MS) { FR.payT = setTimeout(tick, FR_PAY_POLL_MS); return; }
-      FR.pay = null; frResume("pay.timeout"); frPaintActs(); return;
+      frPayClear(); frResume("pay.timeout"); frPaintActs(); return;
     }
-    FR.pay = null;   // 意圖用一次就清
+    frPayClear();   // 意圖用一次就清
     await frReload();
     frResume((await frPayGo(it)) ? "pay.done" : "pay.held");
   };
@@ -518,7 +544,7 @@ async function frWebGo(b, mkt) {
     try { await window.blave.browserPrefsSet({ enabled: true }); } catch (_) { return; }
     if (typeof libIdeaSync === "function") await libIdeaSync();
   }
-  if (await frSend(t("fr.webMsg." + mkt), "web:" + mkt, false)) { FR.phase = "sent"; frPaintActs(); try { window.blave.trackEvent("idea_sent", { from: "first_run" }); } catch (_) { } }
+  if (await frSend(t("fr.webMsg." + mkt), "web:" + mkt, false)) { FR.phase = "sent"; frPayClear(); frPaintActs(); try { window.blave.trackEvent("idea_sent", { from: "first_run" }); } catch (_) { } }
 }
 /* runtime 的 first_run_none(上網找一個點子都沒有):回合結束在回覆下面畫〔再找一次〕〔從頭做並回測〕(spec §6.5) */
 function frNoneChunk() { FR.noneSid = sessionId; }
@@ -546,8 +572,10 @@ function frNoDataCard() {
 }
 // fr_resume 的值:接續種類.結果(login／pay × done／cancel／timeout／fail／held;列舉在 shell/telemetry.js)
 function frResume(r) { trackEvent("fr_resume", { r }); }
-// 登出、換帳號:接續意圖作廢(app.js againPaint 經 frSync 換鈕;登入狀態翻轉就換一代)
-function frAuthTick() { const tok = !!hasToken; if (FR.tok !== null && FR.tok !== tok) { FR.gen++; FR.pay = null; } FR.tok = tok; }
+/* 登出、換帳號:接續意圖作廢(app.js againPaint 經 frSync 換鈕)。登入狀態翻轉換一代;每次登入成功(app.js oauthStart,所有登入都走那裡)
+   也換一代:已登入時重新登入成另一個帳號,hasToken 一直是 true。spec §5.3 意圖裡的 token 就是這個代數(renderer 拿不到也不該拿 token) */
+function frAuthTick() { const tok = !!hasToken; if (FR.tok !== null && FR.tok !== tok) frAuthNew(); FR.tok = tok; }
+function frAuthNew() { FR.gen++; frPayClear(); frPaintActs(); }
 
 // 開機那次 enterWorkspace 可能在這支載入前就跑完(同 welcome.js 檔尾的補叫):工作頁已經露出就補開始
 if (!$("view-ws").hidden) frStart();

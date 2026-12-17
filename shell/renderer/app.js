@@ -270,6 +270,7 @@ let HINT = null;
 /* 所有登入都走這裡:換 token 前手機對話是開著的(main.js startOAuth 照登出關掉了),登入完成那一刻講一句,不然他拿起手機才發現連不上 */
 async function oauthStart(lang, intent) {
   const r = await window.blave.startOAuth(lang, intent);
+  if (typeof frAuthNew === "function") frAuthNew();   // 換了 token:首開的付款意圖作廢(可能換了帳號;renderer/firstrun.js)
   if (r && r.phoneOff) setHint({ text: t("ph.offRelogin") });
   return r;
 }

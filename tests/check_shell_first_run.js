@@ -51,7 +51,7 @@ t("清單帶 min_agent_version(出卡前比 workspace VERSION)", /min_agent_vers
 /* ── renderer 純邏輯 ── */
 const rsrc = read(path.join(R, "firstrun.js"));
 const a = rsrc.indexOf("/* ── 純邏輯"), b = rsrc.indexOf("/* ── 純邏輯到此 ── */");
-const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, frDecide, FR_MKTS, FR_TTL_MS, FR_ASK_MS };")();
+const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, frDecide, frInstallMsg, FR_MKTS, FR_TTL_MS, FR_ASK_MS };")();
 const info = { fresh: true, turn: false };
 const L = (o) => P.frLocal({ env: "local", info, mkt: "crypto", rpLoaded: true, rpN: 0, ...o });
 t("出現條件:新裝、沒送過、本機沒有策略、選了四個市場之一、本機視角 → ok", L({}) === "ok" && ["twstock", "usstock", "txf"].every((m) => L({ mkt: m }) === "ok"));
@@ -93,7 +93,8 @@ const DC = (o) => P.frDecide({ local: "ok", conf: { on: true }, askAge: 0, typed
   [{ conf: undefined }, "wait", "開關還在問 → 等"], [{ conf: undefined, askAge: P.FR_ASK_MS }, "none", "問了 20 秒還沒回 → 照現行(對話框與 B 組那句不被卡)"],
   [{ local: "wait", askAge: P.FR_ASK_MS - 1 }, "wait", "本機狀態還在讀、未滿 20 秒 → 等"],
   [{ local: "own" }, "own", "選了自己打 → 置中、不出卡"], [{ typed: true }, "quiet", "已經打字或送出 → 不出卡也不送 B 組那句"],
-  [{ id: null }, "fallback", "那個市場沒設 id → 照現行、版面置中"], [{ engineReady: false, late: true }, "pend", "引擎還在裝 → 不起算、不畫"],
+  [{ id: null }, "none", "那個市場沒設 id → 當關:照現行、不置中(§9)"], [{ id: null, typed: true }, "none", "沒設 id 又打了字 → 仍當關(不走 quiet 寫置中)"],
+  [{ id: 0 }, "none", "id 不是正整數 → 當關"], [{ id: "102" }, "none", "id 是字串 → 當關"], [{ local: "own", id: null }, "own", "選了自己打本來就沒有 id → own"], [{ engineReady: false, late: true }, "pend", "引擎還在裝 → 不起算、不畫"],
   [{ list: false }, "pend", "清單還沒回、5 秒沒到 → 等"], [{ repWait: true }, "pend", "報告還沒回、5 秒沒到 → 等"],
   [{ list: false, late: true, eligible: false }, "fallback", "5 秒到了清單還沒有 → 照現行"], [{ repWait: true, late: true }, "show", "5 秒到了報告沒回 → 照樣出卡(不畫曲線)"],
   [{ eligible: false }, "fallback", "下架、版本、契約不合 → 照現行"], [{ booted: false, late: true }, "fallback", "5 秒到了分頁還沒接回 → 照現行"],
@@ -133,9 +134,10 @@ t("付款接續:成功的兩個點都通知、付款頁開與收、結果出來�
   && /P3\.wait = null;\n  if \(typeof frPayResult === "function"\) frPayResult\(res\);/.test(p3) && /p3OpenAgent\(b, null, "first_run"\)/.test(rsrc) && !/onPaid/.test(rsrc));
 t("付款後自動裝先過 libTurnFree(Wei 11-09;§17-1 預設不例外),登入接續不查", /if \(!libTurnFree\(eng, b, thr, LIB_TURN_EST\)\) \{ frPaintActs\(\); return false; \}\s*\n\s*return frInstall\(true\);/.test(rsrc)
   && !/libTurnFree/.test(rsrc.slice(rsrc.indexOf("async function frLogin"), rsrc.indexOf("function frLoginCancel"))));
-t("方案框真的放棄(沒按主鈕或框腳、沒有新框／付款頁／重查接著來)才清付款意圖", /onCancel: \(\) => \{ if \(P3\.cuBox === cu\) P3\.cuBox = null; if \(typeof frPayBoxClosed === "function"\) frPayBoxClosed\(\); \} \}\);/.test(p3)
-  && /if \(FR\.pay !== it \|\| it\.ok \|\| it\.wait \|\| FR\.payT \|\| \(typeof P3 !== "undefined" && P3\.busy\) \|\| \(sc && !sc\.hidden\)\) return;\n    FR\.pay = null;/.test(rsrc) && /closest\("#del-ok, #del-link"\)\) FR\.pay\.ok = true;/.test(rsrc));
-t("沒點子那兩顆在原對話直接送(不經 csAway,不然另開新對話、旗標對不上)", /async function frSendHere\(sid, msg, value\)[\s\S]{0,400}submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "button" \}\)/.test(rsrc) && !/csSendAway/.test(rsrc.slice(rsrc.indexOf("async function frSendHere"), rsrc.indexOf("// app.js submitMessage 真的送出去了"))) && /await frSendHere\(sid, msg, value\)/.test(rsrc));
+t("方案框收掉時叫 frPayBoxClosed;不再看主鈕點擊(只認非 stay 的框腳那一下)", /onCancel: \(\) => \{ if \(P3\.cuBox === cu\) P3\.cuBox = null; if \(typeof frPayBoxClosed === "function"\) frPayBoxClosed\(\); \} \}\);/.test(p3)
+  && !/#del-ok/.test(rsrc) && !/\.ok = true/.test(rsrc) && /closest\("#del-link"\)\) \{ it\.link = true; setTimeout\(\(\) => \{ it\.link = false; \}, 0\); \}/.test(rsrc));
+t("首開送出全在原對話(不經 csAway,不然有標題時另開新對話、旗標對不上);沒點子那兩顆也走 frSend", !/csSendAway|csAway\(/.test(rsrc) && /ok = await \(auto \? submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "auto" \}\) : submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "button" \}\)\);/.test(rsrc)
+  && /FR\.sid = sid;\n  return frSend\(msg, value, false\);/.test(rsrc) && /await frSendHere\(sid, msg, value\)/.test(rsrc));
 t("上網找進門就同步鎖、鈕的指紋含鎖", /if \(FR\.busy \|\| FR\.sending \|\| FR\.web \|\| FR\.phase !== "shown"\) return;[\s\S]{0,200}FR\.web = true; frPaintActs\(\);/.test(rsrc) && /FR\.busy, FR\.sending, FR\.web\]\);/.test(rsrc));
 t("上網找先重問瀏覽器開關再判", /await libIdeaSync\(\);[^\n]*\n\s*if \(!LIB\.brOn\)/.test(rsrc));
 t("fr_shown 等帳號狀態回來才送", /if \(FR\.shownSent \|\| FR\.phase === "idle" \|\| FR\.phase === "wait" \|\| !FR\.btnK \|\| \(hasToken && acct === null\)\) return;/.test(rsrc));
@@ -145,8 +147,116 @@ t("開關開著:第二步不分 A／B 用 B 組題目與次鈕,尾註換 fr.foot
 t("重新打開付款頁叫 p3Reopen、不付了叫 p3WaitDrop,不重開框", /p3Reopen\(e\.currentTarget\)/.test(rsrc) && /p3WaitDrop\(\)/.test(rsrc) && (rsrc.match(/p3OpenAgent\(/g) || []).length === 1);
 t("web:* 對話不出綁卡卡片(外殼那道;runtime 另擋兩個來源)", /if \(typeof frNoDataCard === "function" && frNoDataCard\(\)\) return;/.test(app) && app.indexOf("frNoDataCard()") > app.indexOf("function maybeDataCard"));
 t("first_run_none chunk:先收著,回合結束畫兩顆", /c\.type === "first_run_none"[\s\S]{0,80}frNoneChunk\(\)/.test(app) && /if \(typeof frTurnEnd === "function"\) frTurnEnd\(!stopped && !faulted\);/.test(app));
-t("送出的那一句是泡泡全文,不是 lib.msgLocal;官方帶 official:<id>、上網找帶 web:<市場>", /frSend\(t\("fr\.me", \{ name: s\.title \}\), "official:" \+ id, resumed\)/.test(rsrc) && !/lib\.msgLocal/.test(rsrc) && /frSend\(t\("fr\.webMsg\." \+ mkt\), "web:" \+ mkt, false\)/.test(rsrc));
-t("旗標先寫再送;送不出去就清", /await frFlagSet\(value\);[\s\S]{0,200}csSendAway[\s\S]{0,200}if \(!ok\) \{ await frFlagSet\(null\);/.test(rsrc));
+t("送出的那一句是泡泡全文;官方帶 official:<id> 與退回句(lib.msgLocal 只在這裡)、上網找帶 web:<市場> 不帶退回句", /frSend\(t\("fr\.me", \{ name: s\.title \}\), "official:" \+ id, resumed, plain\)/.test(rsrc)
+  && /const plain = libMsg\(s, t\("lib\.msgLocal"\)\);/.test(rsrc) && (rsrc.match(/lib\.msgLocal/g) || []).length === 1 && /frSend\(t\("fr\.webMsg\." \+ mkt\), "web:" \+ mkt, false\)/.test(rsrc));
+t("旗標先寫再送;送不出去就清", /if \(!plain\) \{ if \(\(await frFlagSet\(value\)\) !== true\) \{ await frFlagSet\(null\); return false; \} \}\n  else \{[\s\S]{0,300}\n  \}\n  FR\.sending = true;[\s\S]{0,200}submitMessage[\s\S]{0,200}if \(!ok\) \{ await frFlagSet\(null\);/.test(rsrc));
+[[{ hasBacktest: false, flagOk: true }, "first_run", "本機沒回測、旗標寫進去 → 首開那句帶旗標"],
+  [{ hasBacktest: true, flagOk: true }, "plain", "本機已有回測(別條對話做的)→ 一般策略庫安裝句"],
+  [{ hasBacktest: false, flagOk: false }, "plain", "旗標寫不進去 → 一般策略庫安裝句"],
+  [{ hasBacktest: false, flagOk: undefined }, "plain", "寫入回的不是 true → 一般策略庫安裝句"],
+].forEach(([o, want, label]) => t("安裝句:" + label, P.frInstallMsg(o) === want, P.frInstallMsg(o)));
+
+/* ── 付款接續、送出:從原文切出函式,假的 FR／P3／計時器實跑(行為,不比字面) ── */
+const fnOf = (name) => {
+  let i = rsrc.indexOf("function " + name + "(");
+  if (i < 0) throw new Error("no " + name);
+  if (rsrc.slice(i - 6, i) === "async ") i -= 6;
+  let j = rsrc.indexOf("{", rsrc.indexOf(")", i)), d = 0;
+  for (let k = j; k < rsrc.length; k++) { if (rsrc[k] === "{") d++; else if (rsrc[k] === "}" && --d === 0) return rsrc.slice(i, k + 1); }
+  throw new Error("unbalanced " + name);
+};
+const lineOf = (re) => { const m = rsrc.match(re); if (!m) throw new Error("no " + re); return m[0]; };
+const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid", "frWebGo", "frRepaint"];
+const payKit = () => new Function("frInstallMsg", `
+  let FR, P3, sessionId, hasToken, RP, CS, scrimOpen = false, flagOk = true, running = false, csTitle = "";
+  const ev = [], flags = [], sent = [], sids = [], flagSids = [], told = [], timers = [];
+  const FR_INTENT_MS = 30 * 60000, FR_PAY_POLL_MS = 5000, FR_PAY_WAIT_MS = 60000;
+  const window = { blave: { accountStatus: () => new Promise(() => {}), trackEvent: () => {} } }, hasData = () => false, acctSet = () => {};
+  const cur = "apikey", acct = null, LIB = { brOn: true }, t = (k) => k, LANG = "zh";
+  const frPaintActs = () => {}, frNone = () => {}, frResume = (r) => ev.push(r), tabShow = (T) => { CS.cur = T; }, busySendTell = () => told.push(1);
+  const $ = (id) => (id === "del-scrim" ? { hidden: !scrimOpen } : null);
+  const setTimeout = (fn) => { timers.push(fn); return timers.length; }, clearTimeout = () => {};
+  const frFlagSet = async (v) => { flags.push(v); flagSids.push(FR.sid); return v === null ? true : flagOk; };
+  const submitMessage = async (msg) => { sent.push(msg); sids.push(CS.cur && CS.cur.sid); return true; };
+  // 同 chattabs.js csSendAway:先 csAway,那條有標題就另開新對話(這裡只為了突變成舊寫法時會紅)
+  const csSendAway = async (msg) => { if (csTitle) CS.cur = { sid: "new" }; return submitMessage(msg); };
+  ${lineOf(/const frPayLive = [^\n]*/)}
+  ${PAY_FNS.map(fnOf).join("\n")}
+  const step = () => timers.splice(0).forEach((f) => f()), run = () => { for (let i = 0; i < 20 && timers.length; i++) step(); };
+  return { ev, flags, sent, sids, flagSids, told, run, step,
+    init(o) { FR = o.FR; P3 = o.P3; sessionId = o.sid || null; hasToken = o.tok !== false; RP = o.RP || { list: [] }; CS = o.CS || null; scrimOpen = !!o.scrim; flagOk = o.flagOk !== false; },
+    set(k, v) { if (k === "running") running = v; if (k === "title") csTitle = v; if (k === "scrim") scrimOpen = v; if (k === "tok") hasToken = v; if (k === "sid") sessionId = v; },
+    get FR() { return FR; }, ${PAY_FNS.join(", ")} };`)(P.frInstallMsg);
+const frSt = (o) => ({ phase: "shown", sid: "s1", gen: 0, tok: true, sending: false, login: null, flag: null, payT: 0, pay: { id: 102, sid: "s1", gen: 0, at: Date.now(), wait: false }, ...o });
+const card = () => ({ el: { hidden: false } });
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } }, sid: "s1" });
+  const took = K.frPayWait(c), hid = c.el.hidden;
+  K.frSent(); K.frPayResult({ status: "fail" });
+  t("P1-1:等待中途在那條對話送一句 → 等待行放回來、意圖清掉,之後的付款結果看得到", took && hid && !c.el.hidden && K.FR.pay === null && K.FR.phase === "gone", { took, hid, now: c.el.hidden }); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } } });
+  K.frPayWait(c); K.set("tok", false); K.frAuthTick();
+  t("P1-1:等待中途登出 → 等待行放回來、換一代", !c.el.hidden && K.FR.pay === null && K.FR.gen === 1); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } } });
+  K.frPayWait(c); K.frAuthTick(); const kept = K.FR.pay !== null; K.frAuthNew();
+  t("P2-4:登入布林沒翻也算換人 —— 登入成功(oauthStart)就換一代、意圖作廢、等待行放回來", kept && !c.el.hidden && K.FR.pay === null && K.FR.gen === 1); }
+t("P2-4:oauthStart 成功後叫 frAuthNew(所有登入都走那裡)", /const r = await window\.blave\.startOAuth\(lang, intent\);\n  if \(typeof frAuthNew === "function"\) frAuthNew\(\);/.test(app));
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } } });
+  K.frPayWait(c); K.frPayResult({ status: "fail" });
+  t("付款結果出來:等待行露出、意圖留著、記 pay.fail", !c.el.hidden && K.FR.pay !== null && K.FR.pay.wait === false && K.ev.join() === "pay.fail"); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "pro" } } });
+  const took = K.frPayWait(c); K.frPayDrop();
+  t("P2-2:加購主機、補差額的等待行不接(判準同 p3CuBoxPaid 那處);那張收掉也不動首開意圖", !took && !c.el.hidden && K.FR.pay !== null && K.ev.length === 0); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: {} } });
+  t("P2-2:舊記號沒有 tier 的算 Blave AI 方案,照接", K.frPayWait(c) && c.el.hidden); }
+{ const K = payKit(), c1 = card(), c2 = card(), P3 = { wait: { tier: "agent" } }; K.init({ FR: frSt(), P3 });
+  K.frPayWait(c1); P3.wait = { tier: "pro" }; const took = K.frPayWait(c2);
+  t("P2-2:加購那張換掉我們接的等待行 → 卡上兩顆收掉(不再操作到加購單)", !took && K.FR.pay.wait === false && !c1.el.hidden && !c2.el.hidden); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } } });
+  K.frPayWait(c); K.frPayDrop();
+  t("付款頁過期:我們接的那張 → 記 pay.timeout、清意圖", K.ev.join() === "pay.timeout" && K.FR.pay === null && !c.el.hidden); }
+{ const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
+  K.frPayBoxClosed(); K.run();
+  t("P2-3:沒按主鈕就關框 → 清意圖", K.FR.pay === null); }
+{ const K = payKit(), P3 = { wait: null, busy: true }; K.init({ FR: frSt(), P3 });
+  K.frPayBoxClosed(); K.step(); const busyKept = K.FR.pay !== null;
+  P3.busy = false; K.set("scrim", true); K.step(); const boxKept = K.FR.pay !== null;
+  K.set("scrim", false); K.step();
+  t("P2-3:按了主鈕(付款中)、之後報價失敗或重問的框按✕ → 框都收了才清意圖(不再因按過主鈕就永久留著)", busyKept && boxKept && K.FR.pay === null); }
+{ const K = payKit(), c = card(), P3 = { wait: null, busy: false }; K.init({ FR: frSt(), P3 });
+  K.frPayBoxClosed(); P3.wait = { tier: "agent" }; K.frPayWait(c); K.run();
+  t("P2-3:按主鈕開了付款頁(關框後接著 p3WaitStart)→ 意圖留著", K.FR.pay !== null && K.FR.pay.wait === true); }
+{ const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
+  K.frPlanPaid(); K.frPayBoxClosed(); K.step(); K.step();
+  t("P2-3:框內付成功或已有方案(重查先開始、正在等帳號狀態)後關框 → 意圖留著", K.FR.pay !== null); }
+{ const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
+  K.FR.pay.link = true; K.frPayBoxClosed(); K.run();
+  t("P2-3:框腳〔用加密貨幣轉帳〕那一下的關框不算放棄", K.FR.pay !== null); }
+let asyncRan = 0;
+const T1 = { sid: "s1", closed: false, dead: false }, CS1 = { tabs: new Map([["s1", T1]]), cur: T1 };
+[[{ list: [] }, true, "fr.me", ["official:102"], "本機沒回測、旗標寫進去 → 送首開那句、帶旗標"],
+  [{ list: [{ hasBacktest: true }] }, true, "plain", [null], "本機已有回測 → 不寫旗標(寫 null)、送一般安裝句"],
+  [{ list: [] }, false, "plain", ["official:102", null], "旗標寫不進去 → 清掉、送一般安裝句"],
+].forEach(([RP, flagOk, want, flags, label]) => {
+  const K = payKit(); K.init({ FR: frSt(), P3: {}, RP, CS: CS1, flagOk });
+  K.frSend("fr.me", "official:102", false, "plain").then((ok) => { asyncRan++; t("P2-5:" + label, ok && K.sent.join() === want && JSON.stringify(K.flags) === JSON.stringify(flags), { sent: K.sent, flags: K.flags }); });
+});
+{ const K = payKit(); K.init({ FR: frSt(), P3: {}, RP: { list: [{ hasBacktest: true }] }, CS: CS1 });
+  K.frSend("web", "web:crypto", false).then(() => { asyncRan++; t("上網找那條不帶退回句:照寫旗標照送", K.sent.join() === "web" && JSON.stringify(K.flags) === '["web:crypto"]'); }); }
+{ const T0 = { sid: "s0" }, K = payKit(); K.init({ FR: frSt(), P3: {}, CS: { tabs: new Map([["s1", T1]]), cur: T0 } }); K.set("title", "已有標題");
+  K.frSend("fr.me", "official:102", false, "plain").then((ok) => { asyncRan++; t("R-1:失敗後重按、那條已有標題 → 在卡那條送,送出的 sid 等於旗標的 sid(不另開新對話)", ok && K.sids.join() === "s1" && K.flagSids[0] === "s1" && K.flags[0] === "official:102", { sids: K.sids, flagSids: K.flagSids }); }); }
+{ const K = payKit(); K.init({ FR: frSt(), P3: {}, CS: { tabs: new Map([["s1", T1]]), cur: T1 } }); K.set("running", true);
+  K.frSend("fr.me", "official:102", false, "plain").then((ok) => { asyncRan++; t("R-1:那條還在跑 → 講原因、不送、不寫旗標", !ok && K.told.length === 1 && K.sent.length === 0 && K.flags.length === 0); }); }
+{ const K = payKit(); K.init({ FR: frSt(), P3: {}, CS: CS1, flagOk: false });
+  K.frSend("web", "web:crypto", false).then((ok) => { asyncRan++; t("上網找旗標寫不進去 → 清掉、不送(送出去只是一般回合)", !ok && K.sent.length === 0 && JSON.stringify(K.flags) === '["web:crypto",null]'); }); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } }, CS: CS1 });
+  K.frPayWait(c); K.FR.sending = false;
+  K.frWebGo(null, "crypto").then(() => { asyncRan++; t("P1-1:付款頁開著時按次鈕送出上網找 → 等待行放回來、意圖清掉(新的一句)", K.sent.join() === "fr.webMsg.crypto" && !c.el.hidden && K.FR.pay === null && K.FR.phase === "sent", { sent: K.sent, hid: c.el.hidden }); }); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt({ el: {} }), P3: { wait: { tier: "agent" } }, CS: { tabs: new Map(), cur: null } });
+  K.frPayWait(c); K.frRepaint();
+  t("P1-1:卡那條對話關掉 → 等待行放回來、意圖清掉", !c.el.hidden && K.FR.pay === null && K.FR.phase === "gone"); }
+t("P1-1:官方那句送出成功也收意圖(卡上兩顆跟著收)", /FR\.phase = "sent"; frPayClear\(\);/.test(rsrc.slice(rsrc.indexOf("async function frInstall"), rsrc.indexOf("/* ── 登入接續"))));
+t("清意圖只有 frPayClear 一處(先放回等待行)", (rsrc.match(/FR\.pay = null/g) || []).length === 1 && /function frPayClear\(\) \{ frPayShow\(\); FR\.pay = null; \}/.test(rsrc));
+
 t("index.html 載入 firstrun.css 與 firstrun.js(接在 answers.js 之後;userdata.js → welcome.js 與最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="answers\.js"><\/script>\n<script src="firstrun\.js"><\/script>/.test(read(path.join(R, "index.html"))));
 const css = read(path.join(R, "firstrun.css"));
 t("置中 CSS:中央欄只留頂列(首頁鈕與視角切換器還按得到)、分隔線與細軌不畫,內容 640 置中;只用 token", /html\.fr-solo \.pane-main > :not\(\.tb\), html\.fr-solo #div-chat, html\.fr-solo #chat-strip \{ display: none; \}/.test(css) && !/html\.fr-solo \.pane-main[, ][^{]*\{ display: none/.test(css.replace("html.fr-solo .pane-main > :not(.tb)", "")) && /max-width: 640px/.test(css) && !/#[0-9a-fA-F]{3,6}\b/.test(css) && !/\d+ms\b/.test(css));
@@ -180,5 +290,8 @@ t("fr.* 不出現 §15 的禁字", [...zh].filter(([k]) => k.startsWith("fr.")).
 t("上網找的三句逐字照 spec §6 表", zh.get("fr.webMsg.crypto") === "我想做加密貨幣策略，上網幫我找 3 個只看 K 線的點子。" && en.get("fr.webMsg.txf") === "I want a TAIEX futures strategy. Find me 3 ideas online using daily bars only, no day trading.");
 t("隱私清單多一句 step.7(fr_*)", /\["step", 7\]/.test(app) && zh.has("priv.c.step.7") && en.has("priv.c.step.7"));
 
-if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
-console.log("\nall ok");
+setTimeout(() => {
+  t("非同步那幾條都有跑到(promise 卡住不會靜默略過)", asyncRan === 8, asyncRan);
+  if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
+  console.log("\nall ok");
+}, 0);

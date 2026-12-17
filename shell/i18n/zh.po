@@ -4459,7 +4459,7 @@ msgstr "啟動真錢下單時，記接哪一家交易所或期貨商，不含帳
 
 # 0.2.4 首開官方策略卡(fr_shown／fr_click／fr_resume／fr_backtest／fr_dock)
 msgid "priv.c.step.7"
-msgstr "首開那張官方策略卡的鈕、接續與第一張回測"
+msgstr "首次開啟的官方策略卡：按了哪顆鈕、有沒有接著裝、回測走哪條路、對話何時移到右邊"
 
 msgid "priv.c.strat.h"
 msgstr "每支策略"
