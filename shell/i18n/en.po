@@ -4433,7 +4433,7 @@ msgstr "Starting real-money trading: which exchange or futures broker, never the
 
 # 0.2.4 首開官方策略卡(fr_shown／fr_click／fr_resume／fr_backtest／fr_dock)
 msgid "priv.c.step.7"
-msgstr "The first-run strategy card: buttons, follow-through, first backtest"
+msgstr "Strategy card on first open: button pressed, whether install followed, backtest path, when chat moved right"
 
 msgid "priv.c.strat.h"
 msgstr "Each strategy"
