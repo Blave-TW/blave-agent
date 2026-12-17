@@ -318,36 +318,33 @@ function frSlide(before) {
   }));
 }
 
-/* ── 送出(我們自己那一句;submitMessage 成功 → frSent 認得是我們送的) ── */
-// plain = 官方那一條的退回句:本機已有回測或旗標寫不進去,改送它、不帶旗標(不然主行程送出那一刻清旗標,模型沒拿到「已下載」那條、fr_backtest 也歸錯路)
+/* ── 送出(我們自己那一句;submitMessage 成功 → frSent 認得是我們送的) ──
+   一律在卡那條(FR.sid)直接送,不經 csAway:失敗或被停後鈕放回來再按時那條已有標題,csAway 會另開新對話,旗標的 sid 就對不上、那一輪不帶 --first-run。
+   plain = 官方那一條的退回句:本機已有回測或旗標寫不進去,改送它、不帶旗標(模型才拿得到 AGENTS.md 認得的「已下載」那句、fr_backtest 不歸錯路)。
+   沒有退回句的(上網找、從頭做)旗標寫不進去就不送:送出去只是一般回合,會出綁卡卡片、不停在第一張回測 */
 async function frSend(msg, value, auto, plain) {
   const T = CS.tabs.get(FR.sid);
   if (!T || T.closed || T.dead) return false;
   if (CS.cur !== T) tabShow(T);
-  if (!plain) await frFlagSet(value);
+  if (running) { busySendTell(); return false; }   // 那一條還在跑(切過去才看得到):講原因,鈕放回來
+  if (!plain) { if ((await frFlagSet(value)) !== true) { await frFlagSet(null); return false; } }
   else {
     const hasBacktest = RP.list.some((x) => x.hasBacktest), flagOk = hasBacktest ? false : await frFlagSet(value);
     if (frInstallMsg({ hasBacktest, flagOk }) === "plain") { await frFlagSet(null); msg = plain; }
   }
   FR.sending = true; frPaintActs();
   let ok = false;
-  try { ok = await (auto ? csSendAway(msg, { viewing: { env: "local" }, src: "auto" }) : csSendAway(msg, { viewing: { env: "local" }, src: "button" })); } catch (_) { ok = false; }
+  try { ok = await submitMessage(msg, { viewing: { env: "local" }, src: auto ? "auto" : "button" }); } catch (_) { ok = false; }
   FR.sending = false;
   if (!ok) { await frFlagSet(null); frPaintActs(); }
   return ok;
 }
-/* 已經有對話的那一條(上網找沒點子的兩顆):在原對話直接送,不經 csAway(它看到標題會另開新對話,旗標的 sid 就對不上) */
+// 上網找沒點子的兩顆:那條對話(sid)就是卡那條或後來的那條,一樣在原對話直接送
 async function frSendHere(sid, msg, value) {
   const T = CS.tabs.get(sid);
   if (!T || T.closed || T.dead) return false;
-  if (CS.cur !== T) tabShow(T);
-  if (running) { busySendTell(); return false; }   // 那一條還在跑(切過去才看得到):講原因,鈕放回來
-  FR.sid = sid; await frFlagSet(value);
-  FR.sending = true;
-  let ok = false;
-  try { ok = await submitMessage(msg, { viewing: { env: "local" }, src: "button" }); } catch (_) { ok = false; }
-  FR.sending = false;
-  return ok;
+  FR.sid = sid;
+  return frSend(msg, value, false);
 }
 // app.js submitMessage 真的送出去了:不是我們送的那一句 = 他自己打了別的,動作區收掉(卡留著),接續意圖清掉
 function frSent() {
