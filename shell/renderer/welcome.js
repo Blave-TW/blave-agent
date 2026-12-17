@@ -138,7 +138,7 @@ function wdPaint() {
   if (!hasToken && !pub && !WD.pubAsked) { WD.pubAsked = true; pubLoad().then(() => wdPaint()); }
   const key = JSON.stringify([LANG, m.k, m.cmp, WD.mk, v.t, v.r, v.d, planMo()]);
   onbPaint();
-  if (typeof introSync === "function") introSync();   // 帳號狀態變了:第一次對話 modal 重判(renderer/intro.js)
+  if (typeof introSync === "function") introSync();   // 帳號狀態變了:第一次對話 modal 重判(renderer/intro.js);首開卡跟著換鈕(introSync → frSync)
   if (key === WD.key) return;
   WD.key = key;
   $("wl-seg").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mk === WD.mk)));
@@ -230,6 +230,7 @@ const wcAcctWait = () => !!hasToken && acct === null && (acctPending > 0 || !acc
 const wcInstalled = (s, env) => (env === "cloud" || RP.loaded ? !!libInstalledOf(s, env) : !!LIB.installed[String(s.id)]);
 /* 重畫。指紋(語言、視角、雲端狀態、資料權限、骨架、挑出來的那幾支)沒變就不碰卡,hover 與焦點不被洗掉;回合鎖與代下載鎖由 wcBusySync 就地換 */
 function wcPaint() {
+  if (typeof frSync === "function") frSync();   // 首開卡跟歡迎頁吃同一組資料(清單、帳號、主要市場、本機策略),變了都經過這裡(renderer/firstrun.js)
   const box = $("wc-cards"); if (!box || !WC.shown) return;
   const env = onbEnv(), cloud = env === "cloud" ? libCloud() : null, mkt = typeof MKT === "undefined" ? null : MKT.v;   // 主要市場(renderer/market.js)
   // 雲端主機停了或沒跟上:歡迎頁照樣出(trade.js envPaint 的 gate 不擋 stopped／stale),這裡是唯一一道;原因句住在策略庫詳情

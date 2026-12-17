@@ -47,6 +47,7 @@ function mktApply() {
 /* ── 連結畫面第二步 ── */
 function mktShow() {
   if (MKT.ab === null) { abPin(MKT.abSaved || "a"); if (MKT.abSaved) abCheck(); }   // 分組還沒回來就畫:上次定過照上次(開關強制時再蓋),沒有就照 A、不送分組事件
+  if (typeof frConfQ === "function") frConfQ().then(() => mktFoot());   // 首開第一支官方策略的開關開著:尾註換成「選了先看一支官方策略。」
   if (MKT.on) return mktPaint();
   MKT.on = true;
   $("view-connect").classList.add("is-mkt");
@@ -82,6 +83,7 @@ function mktGo() {
 }
 function mktPick(v) {
   if (MKT.ab === "b") MKT.abAct = v === "all" ? "type" : v;
+  if (typeof frPicked === "function") frPicked(v);   // 首開第一支官方策略:這次在第二步選了什麼(renderer/firstrun.js)
   trackEvent("mkt_q", { act: v === "all" ? "skip" : v });
   mktSet({ v, ask: false });
   window.blave.mainMarketSet({ v, fresh: true }).catch(() => {});
@@ -121,6 +123,12 @@ function abPin(g) {
   const was = MKT.ab;
   MKT.ab = g;
   if (g === "b" || was === "b") Object.entries(AB_COPY[g]).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
+  mktFoot();
+}
+// 首開第一支官方策略的開關開著(renderer/firstrun.js FR.conf):第二步尾註講選了之後看到什麼,蓋過 A／B 那句
+function mktFoot() {
+  const n = $("cn-mkt-foot");
+  if (n && typeof FR !== "undefined" && FR.conf && FR.conf.on === true) { n.dataset.i18n = "fr.foot"; n.textContent = t("fr.foot"); }
 }
 const abGroupOf = (r) => (r && (r.g === "a" || r.g === "b") ? r.g : null);
 // 問主行程(每次開 app 一次)。本機記過組的:開關明確是 a／b 時,回來就照開關改畫(緊急停止)
@@ -147,10 +155,11 @@ function abFirstLoad() {
 // enterWorkspace 真的進門、分頁接回排好之後叫(app.js):B2 答過第二步才接手,帳號已有值而沒看到 B2 卡的照 A
 function abFirstFire() {
   const a = MKT.abAct;
-  if (!a) return;
   MKT.abAct = null;
   // 問開關的那一次還在路上就等它(最多 3 秒):開關在這期間改成 a,這次照 A
-  Promise.resolve(MKT.abQ).then(() => { if (MKT.ab === "b") abFire(a); });
+  const fire = () => { if (a) Promise.resolve(MKT.abQ).then(() => { if (MKT.ab === "b") abFire(a); }); };
+  // 首開第一支官方策略的開關開著、這次在第二步選過:等卡定案,出卡或選自己打就不送(spec first-run-one-answer §2;renderer/firstrun.js)
+  if (typeof frGate === "function") frGate(fire); else fire();
 }
 function abFire(a) {
   const take = (seen) => { if (typeof introTakeover === "function") introTakeover(seen); };

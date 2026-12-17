@@ -488,6 +488,7 @@ function p3CuBoxPaid(cu) {
   if (cu === undefined) cu = P3.cuBox;
   P3.cuBox = null;
   if (typeof libPlanPaid === "function") libPlanPaid();
+  if (typeof frPlanPaid === "function") frPlanPaid();   // 首開卡的付款接續:只是通知,條件由它自己重驗(renderer/firstrun.js)
   if (cu && typeof cu.onPaid === "function") cu.onPaid();
 }
 function p3HasServerBox(opener) {
@@ -716,11 +717,12 @@ function p3WaitStart(job) {
   const card = p3Card();
   P3.wait = Object.assign({}, job, { at: Date.now(), card, pro: job.pro || null });
   p3WaitCard(card);
+  if (typeof frPayWait === "function") frPayWait(card);   // 首開卡自己有同樣兩顆:這一行先不露,結果出來再露(renderer/firstrun.js)
   p3PollSoon();
 }
 // 〔重新打開付款頁〕:知道這張單的金額就直接到「舊頁仍能付」那個框開新單(兩下);不知道(很舊的記號)才重開整個框
 function p3Reopen(b) { const w = P3.wait; if (!w) return; if (w.confirm) p3RestartAsk(w, b); else p3JobBox(w, b); }
-function p3WaitDrop() { const w = P3.wait; P3.wait = null; if (w && w.card) w.card.el.remove(); try { window.blave.plan3BindDrop(); } catch (_) { } }
+function p3WaitDrop() { const w = P3.wait; P3.wait = null; if (w && w.card) w.card.el.remove(); try { window.blave.plan3BindDrop(); } catch (_) { } if (typeof frPayDrop === "function") frPayDrop(); }
 function p3PollSoon() { if (P3.pollT) clearTimeout(P3.pollT); P3.pollT = setTimeout(p3Poll, P3_POLL_MS); }
 // 同時只跑一次(回前景與計時器可能同時叫):兩次都看到 ok 會畫兩張結果、開兩次機
 async function p3Poll() {
@@ -744,6 +746,7 @@ async function p3PollOnce() {
     return;
   }
   P3.wait = null;
+  if (typeof frPayResult === "function") frPayResult(res);   // 首開卡藏起來的那一行露出來(renderer/firstrun.js)
   trackEvent("plan_bind_res", { step: res.status === "ok" ? (mark.kind === "trial" ? "trial_ok" : "plan_ok") : res.status === "wallet" ? (mark.kind === "trial" ? "trial_wallet" : v.refund ? "refund" : "wallet") : "failed", cycle: p3Cyc(w.cycle) });
   // 刷了那一筆、錢進錢包:寫刷的那筆一次(驗證金 ÷ 匯率,方案那一期只讀手訂價)
   const fx = v.vars ? (typeof v.vars.v === "number" ? fxParen(fxByRate(v.vars.v)) : p3FxHand(v.vars.p)) : "";
@@ -786,6 +789,7 @@ function p3CuPaid() {
   if (!cu) return;
   p3Done(cu.card, "p3.w.okPlan", null);
   if (typeof libPlanPaid === "function") libPlanPaid();
+  if (typeof frPlanPaid === "function") frPlanPaid();   // 同 p3CuBoxPaid
   if (typeof balLoad === "function") balLoad();
   p3Resume();
 }

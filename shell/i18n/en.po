@@ -4431,6 +4431,10 @@ msgstr "On first open, which version of the start flow you got"
 msgid "priv.c.step.6"
 msgstr "Starting real-money trading: which exchange or futures broker, never the account or amounts"
 
+# 0.2.4 首開官方策略卡(fr_shown／fr_click／fr_resume／fr_backtest／fr_dock)
+msgid "priv.c.step.7"
+msgstr "The first-run strategy card: buttons, follow-through, first backtest"
+
 msgid "priv.c.strat.h"
 msgstr "Each strategy"
 
@@ -15258,3 +15262,95 @@ msgstr "Couldn't read the machine's settings. Reload, then edit."
 
 msgid "team.chg.reload"
 msgstr "Reload"
+
+# 0.2.4 電腦版首開第一支固定官方策略(renderer/firstrun.js;spec first-run-one-answer-2026-12-16,字照 prototype)
+msgid "fr.lead"
+msgstr "Start with this one."
+
+msgid "fr.hold"
+msgstr "Hold {name}"
+
+msgid "fr.bt"
+msgstr "Backtest {a}–{b}"
+
+msgid "fr.sep"
+msgstr ". "
+
+msgid "fr.sinceRet"
+msgstr ": return "
+
+msgid "fr.comma"
+msgstr ", "
+
+msgid "fr.sinceMdd"
+msgstr "max drawdown "
+
+msgid "fr.listed"
+msgstr "Listed"
+
+msgid "fr.goIn"
+msgstr "Sign In & Backtest"
+
+msgid "fr.need"
+msgstr "This one needs Blave data to run."
+
+msgid "fr.needOut"
+msgstr "This one needs Blave data. New accounts can add a card and try {t} days."
+
+msgid "fr.needOutNoNum"
+msgstr "This one needs Blave data. New accounts can add a card for a trial."
+
+msgid "fr.trial"
+msgstr "Add Card, Try {t} Days"
+
+msgid "fr.trialNoNum"
+msgstr "Add Card for a Trial"
+
+msgid "fr.plan"
+msgstr "Start a Plan"
+
+msgid "fr.pending"
+msgstr "Activating"
+
+msgid "fr.web"
+msgstr "Find One Online, No Card Needed"
+
+msgid "fr.me"
+msgstr "Install “{name}” and backtest it"
+
+msgid "fr.webMsg.crypto"
+msgstr "I want a crypto strategy. Find me 3 ideas online that only need candles."
+
+msgid "fr.webMsg.twstock"
+msgstr "I want a Taiwan stock strategy. Find me 3 ideas online that only need daily bars."
+
+msgid "fr.webMsg.txf"
+msgstr "I want a TAIEX futures strategy. Find me 3 ideas online using daily bars only, no day trading."
+
+msgid "fr.scratchMsg.crypto"
+msgstr "Build a BTC moving average cross strategy from scratch on daily bars, then run one backtest right away without asking me first."
+
+msgid "fr.scratchMsg.twstock"
+msgstr "Build a 0050 moving average cross strategy from scratch on daily bars, then run one backtest right away without asking me first."
+
+msgid "fr.scratchMsg.txf"
+msgstr "Backtest an MA crossover strategy on TAIFEX TXF daily bars, using all available data. Build it and run one backtest right away without asking me first."
+
+msgid "fr.again"
+msgstr "Search Again"
+
+msgid "fr.scratch"
+msgstr "Build & Backtest"
+
+msgid "fr.br.title"
+msgstr "Turn On the Built-in Browser?"
+
+msgid "fr.br.body"
+msgstr "Finding ideas online uses the built-in browser. You'll see every page it opens."
+
+msgid "fr.br.ok"
+msgstr "Turn On"
+
+msgid "fr.foot"
+msgstr "You'll see one official strategy first."
+

@@ -4457,6 +4457,10 @@ msgstr "首次開啟時，記開始流程分到哪一版"
 msgid "priv.c.step.6"
 msgstr "啟動真錢下單時，記接哪一家交易所或期貨商，不含帳戶、金額"
 
+# 0.2.4 首開官方策略卡(fr_shown／fr_click／fr_resume／fr_backtest／fr_dock)
+msgid "priv.c.step.7"
+msgstr "首開那張官方策略卡的鈕、接續與第一張回測"
+
 msgid "priv.c.strat.h"
 msgstr "每支策略"
 
@@ -15361,3 +15365,95 @@ msgstr "讀不到主機上的設定，重新載入後再改。"
 
 msgid "team.chg.reload"
 msgstr "重新載入"
+
+# 0.2.4 電腦版首開第一支固定官方策略(renderer/firstrun.js;spec first-run-one-answer-2026-12-16,字照 prototype)
+msgid "fr.lead"
+msgstr "先從這支開始。"
+
+msgid "fr.hold"
+msgstr "持有{name}"
+
+msgid "fr.bt"
+msgstr "回測 {a}–{b}"
+
+msgid "fr.sep"
+msgstr "。"
+
+msgid "fr.sinceRet"
+msgstr "：報酬 "
+
+msgid "fr.comma"
+msgstr "，"
+
+msgid "fr.sinceMdd"
+msgstr "最大回撤 "
+
+msgid "fr.listed"
+msgstr "上架"
+
+msgid "fr.goIn"
+msgstr "登入並回測"
+
+msgid "fr.need"
+msgstr "跑這支要用 Blave 資料。"
+
+msgid "fr.needOut"
+msgstr "要用 Blave 資料，新帳號可綁卡試用 {t} 天。"
+
+msgid "fr.needOutNoNum"
+msgstr "要用 Blave 資料，新帳號可綁卡試用。"
+
+msgid "fr.trial"
+msgstr "綁卡試用 {t} 天"
+
+msgid "fr.trialNoNum"
+msgstr "綁卡試用"
+
+msgid "fr.plan"
+msgstr "開通方案"
+
+msgid "fr.pending"
+msgstr "開通中"
+
+msgid "fr.web"
+msgstr "上網找一支，不用綁卡"
+
+msgid "fr.me"
+msgstr "安裝「{name}」並回測"
+
+msgid "fr.webMsg.crypto"
+msgstr "我想做加密貨幣策略，上網幫我找 3 個只看 K 線的點子。"
+
+msgid "fr.webMsg.twstock"
+msgstr "我想做台股策略，上網幫我找 3 個只看日 K 的點子。"
+
+msgid "fr.webMsg.txf"
+msgstr "我想做台指期策略，上網幫我找 3 個只看日 K、不當沖的點子。"
+
+msgid "fr.scratchMsg.crypto"
+msgstr "幫我從頭做一支 BTC 均線交叉策略，用日 K，做完直接跑一次回測，不用先問我。"
+
+msgid "fr.scratchMsg.twstock"
+msgstr "幫我從頭做一支 0050 均線交叉策略，用日 K，做完直接跑一次回測，不用先問我。"
+
+msgid "fr.scratchMsg.txf"
+msgstr "幫我做台指期回測，用大台、日 K、全部資料、均線交叉策略，做完直接跑一次回測，不用先問我。"
+
+msgid "fr.again"
+msgstr "再找一次"
+
+msgid "fr.scratch"
+msgstr "從頭做並回測"
+
+msgid "fr.br.title"
+msgstr "打開內建瀏覽器？"
+
+msgid "fr.br.body"
+msgstr "上網找點子要用內建瀏覽器，它開的每一頁你都看得到。"
+
+msgid "fr.br.ok"
+msgstr "打開"
+
+msgid "fr.foot"
+msgstr "選了先看一支官方策略。"
+

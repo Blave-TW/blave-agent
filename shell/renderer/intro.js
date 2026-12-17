@@ -10,6 +10,7 @@
 function introDecide(o) {
   if (o.done) return "done";
   if (o.b2) return "b2";
+  if (o.frHold) return "first_run";
   if (!o.conn) return "conn";
   if (o.engine === "fail") return "engine_fail";
   if (o.engine !== "ok") return "engine_wait";
@@ -47,7 +48,7 @@ function introInputs() {
   const conn = c != null && !$("view-ws").hidden;
   if (conn && INTRO.wsAt == null) INTRO.wsAt = Date.now();
   return {
-    done: INTRO.done, b2: INTRO.b2, conn, engine: INTRO.engine, acctKnown,
+    done: INTRO.done, b2: INTRO.b2, frHold: typeof FR !== "undefined" && FR.hold, conn, engine: INTRO.engine, acctKnown,
     fill: acctKnown && stFill({ engine: c, signedIn: tok, canRun: a ? a.can_run : null }),
     // 代下載那一兩秒(歡迎頁卡或策略庫確認後)running 還是 false:也算在跑,不然 modal 會蓋上剛確認的安裝、主鈕那句還會讓安裝送不出去
     sent: INTRO.sent, running: (typeof csAnyTurn === "function" ? csAnyTurn() : typeof running !== "undefined" && running === true) || (typeof LIB !== "undefined" && (LIB.pending.size > 0 || LIB.ctaFocus !== null || LIB.loginGo !== null || LIB.loginGoing)) || (typeof oauthPending !== "undefined" && oauthPending),   // 任何分頁在跑都不彈;等 Blave 登入、登入回來到接著安裝之間也算(框會蓋掉〔取消等待〕與自動安裝)
@@ -72,6 +73,7 @@ function introUnwatch() { clearTimeout(INTRO.timer); INTRO.timer = 0; INTRO_INPU
 // engine.js engDone:安裝卡淡出、「準備好了」那行真的插進聊天欄的那一刻
 function introReady() { INTRO.readyAt = Date.now(); if (!INTRO.done) introSync(); }
 function introSync() {
+  if (typeof frSync === "function") frSync();   // 首開卡跟這個框同一組觸發點(引擎好了、進工作頁、帳號狀態變了;renderer/firstrun.js)
   if (typeof libOwnedTry === "function") libOwnedTry();   // 登入後自動開到買了沒裝那支:判完了就等選完 AI、進工作頁才開(library.js libOwnedSetupWait)
   const why = introDecide(introInputs());
   if (why === "ipc" && INTRO.check === undefined) {

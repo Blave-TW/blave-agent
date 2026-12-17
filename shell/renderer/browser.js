@@ -408,6 +408,7 @@ function brStatLine(host) {
   if (b) host.append(brStat(b, true));
 }
 async function brExpand(id, reopened) {
+  if (typeof frLayout === "function") frLayout(true);   // 首開置中:先排好中央欄再開網頁層,不然網頁的位置算成 0(renderer/firstrun.js)
   brLastBounds = ""; BR.sig = null; BR.wallBlock = null;
   const bw = brOverlay();
   const res = await window.blave.browserExpand(id, null);
@@ -436,6 +437,7 @@ async function brExpand(id, reopened) {
   if (typeof tvRepaintSlots === "function") tvRepaintSlots();
 }
 function brWall(b) {
+  if (typeof frLayout === "function") frLayout(true);   // 同 brExpand
   brLastBounds = ""; BR.sig = null; BR.wallBlock = null;
   trackFeature("browser_wall");
   brOverlay().hidden = false;
@@ -444,6 +446,7 @@ function brWall(b) {
   brPaintOverlay(); BR.blocks.forEach(brPaintHead); brObserve();
 }
 async function brSnap(s, block) {
+  if (typeof frLayout === "function") frLayout(true);   // 同 brExpand
   brLastBounds = ""; BR.sig = null; BR.wallBlock = null;
   const snap = s.snapshot_id ? await window.blave.browserSnapshot(sessionId, s.snapshot_id) : null;
   window.blave.browserCollapse();
@@ -463,6 +466,7 @@ function brCollapse(byUser) {
   document.querySelectorAll(".pt").forEach((el) => { const x = BR.tabs.get(el.dataset.id); if (x) brPaintTile(el, x); });
   brObserve();
   if (typeof tvRepaintSlots === "function") tvRepaintSlots();
+  if (typeof frLayout === "function") frLayout();   // 首開置中:收起網頁也算關掉中央(renderer/firstrun.js)
 }
 /* Esc = 收回展開層(brCollapse,不關分頁、不打斷 agent)。排在 app.js escTop 那些框後面(它們關了一層就 preventDefault);網址列編輯中的 Esc 是取消編輯。
    焦點在網頁裡(原生 view)時按鍵不會到這裡——那是頁面自己的 Esc */
