@@ -73,8 +73,8 @@ function introUnwatch() { clearTimeout(INTRO.timer); INTRO.timer = 0; INTRO_INPU
 // engine.js engDone:安裝卡淡出、「準備好了」那行真的插進聊天欄的那一刻
 function introReady() { INTRO.readyAt = Date.now(); if (!INTRO.done) introSync(); }
 function introSync() {
-  if (typeof frSync === "function") frSync();   // 首開卡跟這個框同一組觸發點(引擎好了、進工作頁、帳號狀態變了;renderer/firstrun.js)
   if (typeof libOwnedTry === "function") libOwnedTry();   // 登入後自動開到買了沒裝那支:判完了就等選完 AI、進工作頁才開(library.js libOwnedSetupWait)
+  if (typeof frSync === "function") frSync();   // 首開卡跟這個框同一組觸發點(引擎好了、進工作頁、帳號狀態變了;renderer/firstrun.js)
   const why = introDecide(introInputs());
   if (why === "ipc" && INTRO.check === undefined) {
     INTRO.check = null;

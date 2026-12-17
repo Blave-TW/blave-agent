@@ -320,8 +320,9 @@ async function frSend(msg, value, auto) {
 /* 已經有對話的那一條(上網找沒點子的兩顆):在原對話直接送,不經 csAway(它看到標題會另開新對話,旗標的 sid 就對不上) */
 async function frSendHere(sid, msg, value) {
   const T = CS.tabs.get(sid);
-  if (!T || T.closed || T.dead || running) return false;
+  if (!T || T.closed || T.dead) return false;
   if (CS.cur !== T) tabShow(T);
+  if (running) { busySendTell(); return false; }   // 那一條還在跑(切過去才看得到):講原因,鈕放回來
   FR.sid = sid; await frFlagSet(value);
   FR.sending = true;
   let ok = false;

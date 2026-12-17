@@ -9204,7 +9204,6 @@ function envShowMain() {
     if (typeof udShowMain === "function") udShowMain();   // 資料頁只在這台電腦:雲端視角一律收(renderer/userdata.js)
     if (typeof libShowMain === "function") libShowMain(gate);   // 策略庫(第五個視圖)開著就蓋掉上面那幾個;開通頁開著時跟側欄入口一起收
     if (typeof rptShowMain === "function") rptShowMain(gate);   // 報告(第六個視圖;renderer/reports.js)同一條
-    if (typeof frLayout === "function") frLayout();   // 首開置中:雲端視角一律三欄(renderer/firstrun.js)
     return;
   }
   const L = TR_BAGS.local, rp = !L.open && !!(RP.name && RP.data);
@@ -9217,7 +9216,6 @@ function envShowMain() {
   if (typeof udShowMain === "function") udShowMain();
   if (typeof libShowMain === "function") libShowMain(false);
   if (typeof rptShowMain === "function") rptShowMain(false);
-  if (typeof frLayout === "function") frLayout();   // 首開置中:中央有東西就搬到右欄、關掉而本機沒有策略就回置中(renderer/firstrun.js,唯一一處判斷)
 }
 // 側欄「策略組合」「自動下單」兩顆的選中態互斥(aria-current);null = 兩顆都沒選
 function envNavMark(which) {

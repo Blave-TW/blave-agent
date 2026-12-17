@@ -101,6 +101,8 @@ const topNames = (src) => { const out = []; for (const m of src.matchAll(/^(?:le
 // ── 2. 「有沒有回合」的每一處 ──
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " ")).replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換)
+  ["firstrun.js", /const booted = typeof CS_BOOTED !== "undefined" && CS_BOOTED && !!CS\.cur && !csTitle && !running;/, "首開卡畫進眼前那條空著又閒著的對話"],
+  ["firstrun.js", /if \(running\) \{ busySendTell\(\); return false; \}/, "首開沒點子的兩顆:切到那一條之後看它自己在不在跑"],
   ["app.js", /addEventListener\("click", \(\) => \(running \? stopTurn\(\) : sendDraft\("input"\)\)\)/, "送出鈕＝停止鈕"],
   ["app.js", /if \(running && \$\("ta"\)\.value\.trim\(\)\) \{ busySendTell\(\); return; \}/, "Enter:這條回覆完才能送出"],
   ["app.js", /if \(C && !csTitle && !running && !\(o && o\.force\)\)/, "眼前那條空著又閒著就用它"],
@@ -129,6 +131,7 @@ const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換
   ["suggest.js", /^\s*if \(running\) return;   \/\/ 停一拍之間又送出了一句/, "托盤:這條又送了一句"], ["suggest.js", /!SUG\.gone && !running && !taComposing\(\)/, "托盤在不在場(眼前這條)"],
 ];
 const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
+  ["firstrun.js", /libInstalledOf\(s, "local"\) \|\| \(typeof csAnyTurn === "function" && csAnyTurn\(\)\)\)/, "首開付款接續:任何一條在跑就不自動裝(spec §5.3)"],
   ["apikey.js", /const cut = cur === "apikey" && busyOn\(\);/, "移除自帶金鑰會中斷回合"],
   ["app.js", /if \(busyOn\(\)\) \{ busyCut\(null, \(\) => connectNow\(kind, info\)\); return; \}/, "換 AI"], ["app.js", /const stop = \(busyOn\(\) \? \[t\("acct\.out\.busy"\)\]/, "登出"],
   ["app.js", /if \(busyOn\(\)\) \{ busyCut\(b, \(\) => blaveGoNow\(b\)\); return; \}/, "換成 Blave AI"],
