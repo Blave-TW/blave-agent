@@ -21,7 +21,7 @@ function fnSrc(src, name) {
 // 看回合狀態(全域 running,或包它的 runningNow() / upLocalTurn() / busyOn() / xpDisabled() / opts.busy)且同一行 return 的地方
 const TURN = String.raw`(?:(?<![.\w"'])running(?![\w"':])|runningNow\(\)|upLocalTurn\(\)|busyOn\(\)|xpDisabled\(\)|opts\.busy\b)`;
 const GUARD = new RegExp(TURN + String.raw`[^\n]*\breturn\b|\breturn\b[^\n]*` + TURN);
-const FEEDBACK = /busyTell|busyCut\(|busySendTell|busyHit|taWaitShow|xpNote|tvSet\(|CAP\.msg = \{ code: "TURN_BUSY"|stopTurn\(\)|rpcOwed = true/;
+const FEEDBACK = /busyTell|busyCut\(|busySendTell|busyHit|taWaitShow|xpNote|tvSet\(|CAP\.msg = \{ code: "TURN_BUSY"|formSlot\(el, "form\.busy"\)|stopTurn\(\)|rpcOwed = true/;
 // 不是「用戶點了」的路,或回饋在呼叫端:各自寫為什麼
 const QUIET = [
   ["app.js", "if (!running || turnStopping) return;", "stopTurn 自己:沒回合可停"],

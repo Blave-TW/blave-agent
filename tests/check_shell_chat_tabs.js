@@ -40,7 +40,7 @@ const stale = Object.keys(GLOBAL_OK).filter((n) => !lets.includes(n)).concat(tab
 ok("清單上的名字都還在(拿掉的變數要從清單拿掉)", stale.length === 0, stale);
 ok("每輪模組的每輪欄位也進 TAB_KEYS:SUG(托盤跟著分頁)、FORM(澄清表單跟著分頁)、ANS(答案鈕跟著分頁)、XP.pending、RES.turn、RPT.turnAt／cloudTurn、BR.blocks／cur、UPD.turnCloud",
   ["SUG", "FORM", "ANS", "XP.pending", "RES.turn", "RPT.turnAt", "RPT.cloudTurn", "BR.blocks", "BR.cur", "UPD.turnCloud"].every((k) => tabKeys.includes(k)) && /^let SUG = /m.test(read("suggest.js")) && /^let FORM = /m.test(read("form.js")) && /^let ANS = /m.test(read("answers.js")) && /^let ACT = /m.test(app) && /^let creditCards = /m.test(app));
-ok("物件型的初值是工廠(每個分頁各一份,不共用同一個 Map／陣列)", /\["ACT", [^\n]*\(\) => \(\{ running: new Map\(\)/.test(ct) && /\["creditCards", [^\n]*\(\) => \[\]\]/.test(ct) && /\["SUG", [^\n]*\(\) => \(\{ pending: null/.test(ct) && /\["FORM", \(\) => FORM, \(v\) => \{ FORM = v; \}, \(\) => \(\{ pending: null, live: null, filled: null, shown: false, inflight: null, shownAt: 0, undoable: null \}\)\],/.test(ct)
+ok("物件型的初值是工廠(每個分頁各一份,不共用同一個 Map／陣列)", /\["ACT", [^\n]*\(\) => \(\{ running: new Map\(\)/.test(ct) && /\["creditCards", [^\n]*\(\) => \[\]\]/.test(ct) && /\["SUG", [^\n]*\(\) => \(\{ pending: null/.test(ct) && /\["FORM", \(\) => FORM, \(v\) => \{ FORM = v; \}, \(\) => \(\{ pending: null, live: null, shown: false, inflight: null, shownAt: 0, undoable: null \}\)\],/.test(ct)
   && /\["ANS", \(\) => ANS, \(v\) => \{ ANS = v; \}, \(\) => \(\{ pending: null, live: null, items: null, def: 0, shownAt: 0, inflight: null, undoable: null \}\)\],/.test(ct));
 
 // 1b. 其他 renderer 檔的模組層 let／var,以及每輪模組物件(LIB／RPT／XP／RES／BR／UPD)的每一個欄位:
@@ -126,7 +126,8 @@ const TAB = [   // 眼前這一條(分頁自己的 running;切分頁時整組換
   ["chattabs.js", /\(T === CS\.loaded \? running : T\.st\.running\)/, "載入中那條讀全域、其他讀它自己那份(csAnyTurn／csTurnCount／csTabRunning／tabRun)"],
   ["chattabs.js", /const was = running;/, "withTab:這一條 running 翻面才重畫共用畫面"], ["chattabs.js", /const flipped = running !== was;/, "同上"],
   ["engine.js", /h\.sessionId === sessionId && running\)/, "安裝失敗留著的那句:那條在跑就只重裝"],
-  ["suggest.js", /^\s*if \(running\) return;   \/\/ 停一拍之間又送出了一句/, "托盤:這條又送了一句"], ["suggest.js", /!SUG\.gone && !running && !taComposing\(\)/, "托盤在不在場(眼前這條)"],
+  ["suggest.js", /^\s*if \(running\) return;   \/\/ 停一拍之間又送出了一句/, "托盤:這條又送了一句"],
+  ["form.js", /^  if \(running\) \{ formSlot\(el, "form\.busy"\); return; \}/, "澄清表單主鈕:這條對話還在跑就不送,鈕旁邊講一句"], ["suggest.js", /!SUG\.gone && !running && !taComposing\(\)/, "托盤在不在場(眼前這條)"],
 ];
 const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
   ["apikey.js", /const cut = cur === "apikey" && busyOn\(\);/, "移除自帶金鑰會中斷回合"],

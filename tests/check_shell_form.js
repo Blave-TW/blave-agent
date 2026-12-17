@@ -4,7 +4,8 @@
 //   3. formSentence:zh／en 組句(年份跟著商品、other 句尾、EN 小寫與冠詞);另跑網頁那份 web/tests/form_vectors.json
 //   4. 分派鏈:type "form" 進 formChunk;不認得的型別不丟錯
 //   5. 回合結束畫在這一輪最後一則還在 DOM 的回覆裡(背景分頁也是它自己那條);主鈕直接送出(spec chat-answer-buttons §8)、
-//      句子以冒號結尾時鈕字換「填進輸入框」只填不送、防誤觸、送出結算、送不出去、撤回
+//      「其他，自己描述」在卡裡打字、同一顆鈕送出(spec clarify-form-v2 B2:空白、200／201 字、Enter 與組字、送出中、還在跑、
+//      送不出去、卡收掉時自打的字搬進輸入框)、防誤觸、送出結算、撤回;主鈕送出只記 clarify_click,自打的字不進任何事件
 //   6. 接線、字串、token、樣式、埋點白名單、手機中轉不轉 form
 // 跑法:node tests/check_shell_form.js(網頁那棵用 BLAVE_WEB_DIR、api 那棵用 BLAVE_API_DIR 指定)
 const fs = require("fs"), path = require("path");
@@ -40,24 +41,26 @@ ok("回覆摘錄(replySnippet)也剝 form 標記(同網頁 reply_cue.js)", /\.re
 // ── 2–5. form.js:假 DOM 跑真的原文 ──
 const STR = new Function(read("strings.js") + "\nreturn STRINGS;")();
 let focused = null;
-const node = (tag) => { const e = { tagName: String(tag).toUpperCase(), children: [], parentNode: null, className: "", dataset: {}, attrs: {}, listeners: {}, _text: "", id: "", type: "", name: "", value: "", checked: false,
+const node = (tag) => { const e = { tagName: String(tag).toUpperCase(), children: [], parentNode: null, className: "", dataset: {}, attrs: {}, listeners: {}, _text: "", id: "", type: "", name: "", value: "", checked: false, hidden: false, style: {}, scrollHeight: 40,
   get textContent() { return e._text + e.children.map((c) => c.textContent).join(""); }, set textContent(v) { e._text = String(v); e.children.forEach((c) => { c.parentNode = null; }); e.children = []; },
   appendChild(c) { if (c.parentNode) c.remove(); c.parentNode = e; e.children.push(c); return c; }, append(...cs) { cs.forEach((c) => e.appendChild(c)); },
   remove() { if (e.parentNode) { const p = e.parentNode; p.children = p.children.filter((c) => c !== e); e.parentNode = null; } },
-  setAttribute(k, v) { e.attrs[k] = String(v); }, getAttribute(k) { return k in e.attrs ? e.attrs[k] : null },
+  setAttribute(k, v) { e.attrs[k] = String(v); }, getAttribute(k) { return k in e.attrs ? e.attrs[k] : null }, removeAttribute(k) { delete e.attrs[k]; },
   addEventListener(k, f) { (e.listeners[k] = e.listeners[k] || []).push(f); }, fire(k, ev) { (e.listeners[k] || []).forEach((f) => f(Object.assign({ type: k, target: e }, ev))); },
   setSelectionRange(a, b) { e.sel = [a, b]; }, focus() { focused = e.id || e; } }; return e; };
 const all = (root) => [root].concat(...root.children.map(all));
 const ta = node("textarea"); ta.id = "ta";
-const ctx = { $: (id) => (id === "ta" ? ta : null), document: { createElement: node }, LANG: "zh", STRINGS: STR, sessionId: "desktop-aaaa1111", turnAiBubbles: [],
+const ctx = { $: (id) => (id === "ta" ? ta : null), document: { createElement: node, querySelectorAll: (sel) => (sel === ".cform" && ctx.getForm && ctx.getForm().live ? [ctx.getForm().live] : []) }, LANG: "zh", STRINGS: STR, sessionId: "desktop-aaaa1111", turnAiBubbles: [],
   tracked: [], said: [], trackFeature: (n) => ctx.tracked.push(n), srSay: (s) => ctx.said.push(s), autosize: () => {},
-  now: 10000, performance: { now: () => ctx.now }, motionBaseMs: () => 180, sent: [], sendOk: true,
-  submitMessage: (m, o) => { ctx.sent.push([m, o]); return { then: (f) => f(ctx.sendOk) }; } };
+  now: 10000, performance: { now: () => ctx.now }, motionBaseMs: () => 180, sent: [], sendOk: true, running: false, later: null, onSend: null,
+  setTimeout: (f) => f(), tabBg: () => false, CS: { loaded: { composer: { text: "" } } },
+  // later:先不回(送出中);onSend:送出途中畫面多出的東西(忙碌那一行、失敗卡)
+  submitMessage: (m, o) => { ctx.sent.push([m, o]); if (ctx.onSend) ctx.onSend(); return { then: (f) => { if (ctx.later) ctx.later.push(() => f(ctx.sendOk)); else f(ctx.sendOk); } }; } };
 ctx.t = (k, v) => { let s = (STR[ctx.LANG] && STR[ctx.LANG][k]) || STR.en[k] || k; if (v) for (const n in v) s = s.split("{" + n + "}").join(v[n]); return s; };
 let loaded = false;
 try {
   new Function("ctx", "with (ctx) { " + formSrc.replace(/^let FORM = /m, "var FORM = ") +
-    "\n Object.assign(ctx, { formPick, formSentence, formChunk, formTurnEnd, formSnap, formSettle, formUnsend, formUndo, formRepaint, getForm: () => FORM, setForm: (v) => { FORM = v; } }); }")(ctx);
+    "\n Object.assign(ctx, { formPick, formSentence, formClean, formJoinOwn, formChunk, formTurnEnd, formSnap, formSettle, formUnsend, formUndo, formDrop, formRepaint, getForm: () => FORM, setForm: (v) => { FORM = v; } }); }")(ctx);
   loaded = typeof ctx.formPick === "function";
 } catch (e) { console.log("      " + e.message); }
 ok("renderer/form.js 載得起來(formPick／formSentence／formChunk／formTurnEnd／formSnap／formSettle／formUnsend／formRepaint)", loaded);
@@ -161,6 +164,8 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   ctx.tracked = [];
   pick("tmf");
   ok("換商品:年份跟著換;改選項什麼都不送、不記", lab("all") === "全部可用資料（2024 起）" && ctx.tracked.length === 0 && ta.value === "");
+  const ownOf = (root) => all(root).find((n) => n.tagName === "TEXTAREA"), errOf = (root) => all(root).find((n) => /\bcform-err\b/.test(n.className));
+  ok("文字欄只有一個、在策略類型那題的選項下面、沒選「其他」時收著", !!ownOf(live) && all(live).filter((n) => n.tagName === "TEXTAREA").length === 1 && ownOf(live).parentNode === fsets[3] && ownOf(live).hidden === true);
   const btn = (cls) => all(live).find((n) => n.tagName === "BUTTON" && new RegExp("\\b" + cls + "\\b").test(n.className));
   const btns = all(live).filter((n) => n.tagName === "BUTTON");
   ok("動作列只剩一顆 .btn-fill「用這些設定」(「我自己打」拿掉)", btns.length === 1 && !!btn("btn-fill") && btn("btn-fill").textContent === "用這些設定" && !btn("btn-quiet"));
@@ -171,7 +176,7 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   ok("畫出來 --motion-base(180ms)內按主鈕不算", ctx.sent.length === 0 && ctx.tracked.length === 0);
   ctx.now = F().shownAt + 200; ta.value = "我的草稿";
   btn("btn-fill").fire("click");
-  ok("主鈕:組好的句子直接送出(跟輸入框同一條路、typed)、草稿留著不清不合併、還沒記", J(ctx.sent) === J([[want, { typed: true, src: "button" }]]) && ta.value === "我的草稿" && ctx.tracked.length === 0 && !!F().live);
+  ok("主鈕:組好的句子直接送出(跟輸入框同一條路、typed)、草稿留著不清不合併、還沒記", J(ctx.sent) === J([[want, { typed: true, src: "button", held: true }]]) && ta.value === "我的草稿" && ctx.tracked.length === 0 && !!F().live);
   ctx.formSettle(want);
   ok("回合真的送出去:表單整張收掉、記 clarify_click", !F().live && !all(A).some((n) => /\bcform\b/.test(n.className)) && J(ctx.tracked) === '["clarify_click"]');
   ctx.tracked = [];
@@ -182,27 +187,91 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   all(el).find((n) => /\bbtn-fill\b/.test(n.className)).fire("click");
   ok("送不出去(busy／引擎起不來):表單留著、inflight 清掉、不記", !!F().live && F().inflight === null && ctx.tracked.length === 0);
   ctx.sendOk = true;
-  // 策略類型選「其他，自己描述」:組出的句子以冒號結尾 → 鈕字換「填進輸入框」、只填不送;選回別的換回來
+  // 策略類型選「其他，自己描述」:在卡裡打字,同一顆鈕送出(spec clarify-form-v2 B2)
   const radiosOf = (root) => all(root).filter((n) => n.tagName === "INPUT");
   const pickIn = (root, v) => { const rs = radiosOf(root), r0 = rs.find((x) => x.value === v); rs.filter((r) => r.name === r0.name).forEach((r) => { r.checked = r.value === v; }); r0.fire("change"); };
   const useBtn = () => all(el).find((n) => /\bbtn-fill\b/.test(n.className));
-  pickIn(el, "other");
-  ok("選「其他」:鈕字換「填進輸入框」(掛 data-i18n form.fill)", useBtn().textContent === "填進輸入框" && useBtn().dataset.i18n === "form.fill");
-  ctx.sent = []; focused = null; useBtn().fire("click");
+  const slotOf = (root) => all(root).find((n) => /\bcform-slot\b/.test(n.className));
   const half = "幫我做台指期 MXF 5 分 K 的策略回測，用全部可用資料（2001 起），策略是：";
-  ok("「填進輸入框」:只填不送、焦點進輸入框、游標句尾、記 clarify_filled", ctx.sent.length === 0 && ta.value === half && focused === "ta" && J(ta.sel) === J([half.length, half.length]) && F().filled === half && J(ctx.tracked) === '["clarify_filled"]');
-  pickIn(el, "ma");
-  ok("選回均線交叉:鈕字換回「用這些設定」", useBtn().textContent === "用這些設定" && useBtn().dataset.i18n === "form.use");
-  // 填入那條的結算照舊:sendDraft 清空輸入框前 formSnap、started／queued 才 formSettle;送不出去 formUnsend
+  const otherRow = () => radiosOf(el).find((r) => r.value === "other").parentNode;
+  pickIn(el, "other");
+  let own = ownOf(el), err = errOf(el);
+  ok("選「其他」:文字欄出現;名字指到那個選項;placeholder 掛 data-i18n-ph;主鈕字不變",
+    own.hidden === false && own.attrs["aria-labelledby"] === otherRow().children[1].id && !!own.attrs["aria-labelledby"] && own.placeholder === STR.zh["form.ph"] && own.dataset.i18nPh === "form.ph"
+    && useBtn().textContent === "用這些設定" && useBtn().dataset.i18n === "form.use");
+  focused = null; otherRow().fire("click", { detail: 0 });
+  ok("方向鍵經過(click detail 0):焦點不進欄", focused === null);
+  otherRow().fire("click", { detail: 1 });
+  ok("滑鼠點那一列(detail ≥ 1):焦點直接進欄", focused === own);
+  ctx.sent = []; focused = null; own.value = "  \n "; useBtn().fire("click");
+  ok("空白就按:不送;欄下「寫一句，或改選上面的。」;aria-invalid＋aria-describedby;焦點進欄",
+    ctx.sent.length === 0 && err.hidden === false && err.textContent === "寫一句，或改選上面的。" && own.attrs["aria-invalid"] === "true" && own.attrs["aria-describedby"] === err.id && !!err.id && focused === own);
+  own.value = "突破"; own.fire("input");
+  ok("打字之後錯誤收回", err.hidden === true && !("aria-invalid" in own.attrs) && !("aria-describedby" in own.attrs));
+  own.value = "字".repeat(201); useBtn().fire("click");
+  ok("201 字:不截斷、不送;「最多 200 字，現在 201 字。…」", ctx.sent.length === 0 && err.textContent === "最多 200 字，現在 201 字。更長的貼到下面的輸入框。" && own.value.length === 201);
+  ctx.LANG = "en"; ctx.formRepaint();
+  ok("換語言:帶字數的錯誤句由 formRepaint 重畫", err.textContent === "200 characters at most, 201 now. Paste longer text in the box below.");
+  ctx.LANG = "zh"; ctx.formRepaint();
+  own.value = "字".repeat(200); useBtn().fire("click");
+  ok("200 字:送出;句子 = 模板句(冒號結尾)直接接自打的字,不再只填不送", ctx.sent.length === 1 && ctx.sent[0][0] === half + "字".repeat(200) && J(ctx.sent[0][1]) === J({ typed: true, src: "button", held: true }) && ta.value === "");
+  ctx.formSettle(ctx.sent[0][0]);
+  ok("回合送出去:表單收掉、只記 clarify_click(自打的字與長度不進任何事件)、自打的字不搬進輸入框", !F().live && J(ctx.tracked) === '["clarify_click"]' && ta.value === "");
+  // Enter／Shift+Enter／組字
+  const key = (o, ev) => o.fire("keydown", Object.assign({ key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault() { this.prevented = true; } }, ev));
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "跌破 10 日低點賣出"; ctx.sent = [];
+  key(own, { shiftKey: true }); key(own, { keyCode: 229 }); key(own, { isComposing: true });
+  own.fire("compositionstart"); key(own); own.fire("compositionend");
+  ok("Shift+Enter、keyCode 229、isComposing、組字中的 Enter 都不送", ctx.sent.length === 0);
+  key(own);
+  ok("Enter 送出", ctx.sent.length === 1 && ctx.sent[0][0] === half + "跌破 10 日低點賣出");
+  ctx.formSettle(ctx.sent[0][0]);
+  // 不可信的字:Cc／Cf 拿掉,只留換行,連續空行併成一行
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "\u202e突破\t20 日\r\n\n \n\u0007跌破賣出  "; ctx.sent = []; useBtn().fire("click");
+  ok("自打的字:Cc、Cf 拿掉、只留換行、連續空行併成一行、頭尾空白去掉", ctx.sent.length === 1 && ctx.sent[0][0] === half + "突破20 日\n跌破賣出", ctx.sent[0] && ctx.sent[0][0]);
+  ctx.formSettle(ctx.sent[0][0]);
+  ok("formJoinOwn:半形冒號後空一格,全形不空;沒字回原句", ctx.formJoinOwn("…the strategy is:", "x") === "…the strategy is: x" && ctx.formJoinOwn("策略是：", "x") === "策略是：x" && ctx.formJoinOwn("abc", "") === "abc");
+  // 送出中:連按只送一次;送不出去鈕字換回、講「沒有送出去」
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "均線"; ctx.sent = []; ctx.later = [];
+  useBtn().fire("click"); useBtn().fire("click");
+  ok("送出中:鈕字「送出中…」、aria-disabled;連按只送一次", ctx.sent.length === 1 && useBtn().textContent === "送出中…" && useBtn().attrs["aria-disabled"] === "true");
+  ctx.sendOk = false; ctx.formUnsend(); ctx.later.splice(0).forEach((f) => f()); ctx.later = null;
+  ok("送不出去、畫面沒有別的說明:卡、選項、字都留著;鈕字換回;鈕右邊「沒有送出去，再按一次。」;輸入框不動",
+    F().live === el && own.value === "均線" && radiosOf(el).find((r) => r.value === "other").checked && useBtn().textContent === "用這些設定" && !("aria-disabled" in useBtn().attrs)
+    && slotOf(el).textContent === "沒有送出去，再按一次。" && slotOf(el).attrs.role === "status" && ta.value === "" && ctx.tracked.length === 0);
+  const th = (() => { let n = el; while (n && n.className !== "chat-thread") n = n.parentNode; return n; })();
+  ctx.onSend = () => { const m = node("div"); m.className = "msg sys"; th.appendChild(m); }; ctx.sent = [];
+  useBtn().fire("click");
+  ok("送不出去、但畫面已經有專屬說明(忙碌那一行、失敗卡):不再講「沒有送出去」", ctx.sent.length === 1 && slotOf(el).textContent === "");
+  ctx.onSend = null; ctx.sendOk = true; th.children.filter((n) => n.className === "msg sys").forEach((n) => n.remove());
+  ctx.running = true; ctx.sent = [];
+  useBtn().fire("click");
+  ok("這條對話還在跑:不送;鈕右邊「這條對話還在跑，跑完再按。」", ctx.sent.length === 0 && slotOf(el).textContent === "這條對話還在跑，跑完再按。");
+  ctx.running = false;
+  ctx.LANG = "en"; ctx.formRepaint();
+  ok("換語言:狀態句由 formRepaint 重畫", slotOf(el).textContent === "This chat is still running. Try again when it finishes.");
+  ctx.LANG = "zh";
+  // 卡收掉時,沒跟著送出去的自打文字搬進輸入框、接在草稿後面
+  pickIn(el, "ma"); ctx.sent = []; ta.value = "草稿";
+  ok("換走「其他」:文字欄收起、字留著、錯誤清掉", own.hidden === true && own.value === "均線" && errOf(el).hidden === true);
+  useBtn().fire("click");
+  ok("選回均線交叉送出:句子不帶自打的字", ctx.sent.length === 1 && ctx.sent[0][0] === "幫我做台指期 MXF 5 分 K 的均線交叉策略回測，用全部可用資料（2001 起）");
+  ctx.formSettle(ctx.sent[0][0]);
+  ok("…卡收掉時自打的字搬進輸入框,接在草稿後面", !F().live && ta.value === "草稿\n均線");
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "抄底"; ta.value = "我自己打的";
+  ctx.formSnap("我自己打的"); ta.value = ""; ctx.formSettle("我自己打的");
+  ok("打字跳過(從輸入框送別句):clarify_missed;卡內的字搬進清空後的輸入框", !F().live && ta.value === "抄底" && J(ctx.tracked) === '["clarify_missed"]');
+  el = again(); pickIn(el, "other"); ownOf(el).value = "第一張的字"; ta.value = "";
+  ctx.formChunk(CHUNK); ctx.formTurnEnd(true);
+  ok("新表單取代舊的:舊卡的字搬進輸入框", F().live !== el && !el.parentNode && ta.value === "第一張的字");
+  el = F().live; pickIn(el, "other"); ownOf(el).value = "別台"; ta.value = ""; ctx.tracked = [];
+  ctx.formDrop();
+  ok("別台開了新回合(formDrop):表單收掉、字搬進輸入框、不記", !F().live && !el.parentNode && ta.value === "別台" && ctx.tracked.length === 0);
+  el = again(); pickIn(el, "other"); ownOf(el).value = "背景"; ta.value = ""; ctx.tabBg = () => true; ctx.CS.loaded.composer.text = "那條的草稿 ";
+  ctx.formDrop(); ctx.tabBg = () => false;
+  ok("背景分頁:字放進那個分頁自己收著的草稿,不碰眼前的輸入框", ctx.CS.loaded.composer.text === "那條的草稿\n背景" && ta.value === "");
+  ta.value = "";
   const send = (msg, started) => { ctx.formSnap(msg); ta.value = ""; if (started) ctx.formSettle(msg); else ctx.formUnsend(); };
-  pickIn(el, "other"); useBtn().fire("click"); ctx.tracked = [];
-  send(half, false);
-  ok("填入後送不出去:表單 DOM 還在、filled 還原、不記", !!F().live && F().filled === half && ctx.tracked.length === 0);
-  send(half + "RSI 背離", true);
-  ok("填入後補字送出 → clarify_sent_ed,表單收掉", !F().live && J(ctx.tracked) === '["clarify_sent_ed"]');
-  el = again(); pickIn(el, "other"); useBtn().fire("click"); ctx.tracked = [];
-  send(half, true);
-  ok("填入原句送出 → clarify_sent", !F().live && J(ctx.tracked) === '["clarify_sent"]');
   again(); send("我自己想做 RSI", true);
   ok("畫過、沒按、自己打字送出 → clarify_missed,表單也收掉", !F().live && J(ctx.tracked) === '["clarify_missed"]');
   again(); ctx.formSettle("卡片送的那句");
@@ -216,7 +285,7 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   ok("這一輪沒有回覆泡泡:不畫", !F().live && all(C).length === 1);
   // 背景分頁:回合結束時 turnAiBubbles 是那條自己的(TAB_KEYS 換進來),畫在它的 .chat-thread 裡,眼前那條不多東西
   const B = thread("desktop-bbbb2222"), bb = bubble(B);
-  const saved = F(); ctx.setForm({ pending: null, live: null, filled: null, shown: false, inflight: null, shownAt: 0, undoable: null });
+  const saved = F(); ctx.setForm({ pending: null, live: null, shown: false, inflight: null, shownAt: 0, undoable: null });
   ctx.sessionId = "desktop-bbbb2222"; ctx.turnAiBubbles = [bb];
   ctx.formChunk(Object.assign({}, CHUNK, { session_id: "desktop-bbbb2222" })); ctx.formTurnEnd(true);
   const bgLive = F().live; ctx.setForm(saved); ctx.sessionId = "desktop-aaaa1111";
@@ -239,11 +308,22 @@ ok("app.js 接線:sendDraft 清空前 formSnap;沒送出去的 unlock 叫 formUn
   && /if \(\(r\.started \|\| r\.queued\) && typeof formSettle === "function"\) formSettle\(msg\);/.test(app)
   && /if \(typeof sugTurnEnd === "function"\) sugTurnEnd\(!stopped && !faulted\);[^\n]*\n  if \(typeof formTurnEnd === "function"\) formTurnEnd\(!stopped && !faulted\);/.test(app)
   && /if \(typeof formRepaint === "function"\) formRepaint\(\);/.test(cut(app, "function applyStatic(", "\n}\n")));
+ok("app.js 接線:held 的那句送不出去不塞回輸入框(字還在卡上);畫面外開跑的一輪 turnFresh(null) 叫 formDrop",
+  /if \(lastUserTyped && !\(opts && opts\.held\)\) stopRestore\(msg, attachments\);/.test(cut(app, "async function submitMessage(", "\n}\n"))
+  && /if \(!bubble && typeof formDrop === "function"\) formDrop\(\);/.test(cut(app, "function turnFresh(", "\n}\n")));
+ok("chattabs.js:FORM 的分頁預設值跟 form.js 同形", /\["FORM", \(\) => FORM, \(v\) => \{ FORM = v; \}, \(\) => \(\{ pending: null, live: null, shown: false, inflight: null, shownAt: 0, undoable: null \}\)\]/.test(fs.readFileSync(path.join(R, "chattabs.js"), "utf8")));
 { const si = html.indexOf('<script src="suggest.js">'), fi = html.indexOf('<script src="form.js">'), ci = html.indexOf('<script src="chattabs.js">');
   ok("index.html:form.js 在 suggest.js 之後、chattabs.js 之前;form.css 有載", si > 0 && fi > si && ci > fi && /<link rel="stylesheet" href="form\.css">/.test(html)); }
 ok("form.js:四個常數(同網頁,parity 比原文)、狀態只在記憶體", /^const FORM_IDS = \["txf_backtest"\];$/m.test(formSrc) && /^const FORM_MAX_QUESTIONS = 5;$/m.test(formSrc) && /^const FORM_MAX_OPTIONS = 7;$/m.test(formSrc)
-  && /^let FORM = \{ pending: null, live: null, filled: null, shown: false, inflight: null, shownAt: 0, undoable: null \};$/m.test(formSrc) && !/localStorage|lsSet|saveSession|chat-results/.test(formSrc));
-ok("form.js 不讀「有沒有回合」(回合結束在 turnEndPost 裡同步跑,已在那個分頁的 withTab 裡)、不用 $(\"chat-scroll\")", !!formSrc && !/\brunning\b|busyOn\(|csAnyTurn\(|chat-scroll/.test(formSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "")));
+  && /^let FORM = \{ pending: null, live: null, shown: false, inflight: null, shownAt: 0, undoable: null \};$/m.test(formSrc) && !/localStorage|lsSet|saveSession|chat-results/.test(formSrc));
+{ const code = formSrc.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
+  // 回合結束在 turnEndPost 裡同步跑(已在那個分頁的 withTab 裡):畫卡的路不讀有沒有回合。唯一讀 running 的是主鈕「這條對話還在跑」那一道(spec clarify-form-v2 B2)
+  ok("form.js 只在主鈕那一道讀 running(formChunk／formTurnEnd／formBuild 不讀)、不用 busyOn／csAnyTurn／$(\"chat-scroll\")", !!formSrc && !/busyOn\(|csAnyTurn\(|chat-scroll/.test(code)
+    && (code.match(/\brunning\b/g) || []).length === 1 && /if \(running\) \{ formSlot\(el, "form\.busy"\); return; \}/.test(cut(code, "function formUse(", "\n}\n")));
+  ok("form.js:「填進輸入框」那條整條拿掉(formFillOnly、formFill、form.fill、clarify_filled／sent／sent_ed)", !/formFillOnly|formFill\b|form\.fill|clarify_filled|clarify_sent/.test(code));
+  ok("form.js:埋點只送事件名(不帶第二個參數,自打的字與長度不進事件)", (code.match(/trackFeature\(/g) || []).length >= 3 && !/trackFeature\([^)]*,/.test(code));
+  ok("form.js:自打的字只用 textContent／value 畫,不拼 HTML", !/innerHTML|insertAdjacentHTML|outerHTML/.test(code));
+  ok("form.js:FORM_OWN_MAX 200、FORM_MAX_SENTENCE_CHARS 只管模板句", /^const FORM_OWN_MAX = 200;/m.test(formSrc) && /Array\.from\(base\)\.length > FORM_MAX_SENTENCE_CHARS/.test(code) && /n > FORM_OWN_MAX/.test(code)); }
 { const po = (lang) => { const s = fs.readFileSync(path.join(SHELL, "i18n", lang + ".po"), "utf8"), o = {}; for (const m of s.matchAll(/^msgid "([^"]+)"\nmsgstr "((?:[^"\\]|\\.)*)"/gm)) o[m[1]] = m[2]; return o; };
   const zh = po("zh"), en = po("en");
   const WANT = {
@@ -253,13 +333,16 @@ ok("form.js 不讀「有沒有回合」(回合結束在 turnEndPost 裡同步跑
     "form.txf_backtest.per.all": ["全部可用資料（{year} 起）", "All available data (from {year})"], "form.txf_backtest.per.y3": ["近 3 年", "Last 3 years"], "form.txf_backtest.per.y1": ["近 1 年", "Past year"],
     "form.txf_backtest.st.ma": ["均線交叉", "MA crossover"], "form.txf_backtest.st.ch": ["通道突破", "Channel breakout"], "form.txf_backtest.st.other": ["其他，自己描述", "Other, I'll describe"],
     "form.note.nodata": ["分 K 要 Blave 資料，這個帳號目前拿不到", "Intraday bars need Blave data; this account can't get it right now"], "form.note.nodata_signed_out": ["分 K 要 Blave 資料，要先登入", "Intraday bars need Blave data; sign in to Blave first"],
-    "form.use": ["用這些設定", "Use these settings"], "form.fill": ["填進輸入框", "Fill in"], "form.say": ["有幾個設定要選，表單在回覆下面", "A few settings to pick; the form is under the reply"],
+    "form.use": ["用這些設定", "Use these settings"], "form.say": ["有幾個設定要選，表單在回覆下面", "A few settings to pick; the form is under the reply"],
+    "form.sending": ["送出中…", "Sending…"], "form.ph": ["例如：突破 20 日高點買進，跌破 10 日低點賣出", "e.g. buy above the 20-day high, sell below the 10-day low"],
+    "form.empty": ["寫一句，或改選上面的。", "Write a line, or pick one above."], "form.long": ["最多 {max} 字，現在 {n} 字。更長的貼到下面的輸入框。", "{max} characters at most, {n} now. Paste longer text in the box below."],
+    "form.busy": ["這條對話還在跑，跑完再按。", "This chat is still running. Try again when it finishes."], "form.fail": ["沒有送出去，再按一次。", "Not sent. Press again."],
     "form.txf_backtest.sentence": ["幫我做台指期 {code} {tf} 的{st}策略回測，用{per}", "Backtest {st} strategy on TAIFEX {code} {tf} bars, using {per}"],
     "form.txf_backtest.sentence_other": ["幫我做台指期 {code} {tf} 的策略回測，用{per}，策略是：", "Backtest a strategy on TAIFEX {code} {tf} bars, using {per}; the strategy is:"],
   };
   const bad = Object.keys(WANT).filter((k) => zh[k] !== WANT[k][0] || en[k] !== WANT[k][1]);
   const extra = Object.keys(zh).concat(Object.keys(en)).filter((k) => k.startsWith("form.") && !(k in WANT));
-  ok("24 條 form.* 字串 zh／en 照 spec §6 逐字(.po),沒有 spec 以外的(不另設 .sent 變體)", Object.keys(WANT).length === 24 && bad.length === 0 && extra.length === 0, bad.map((k) => k + ": " + zh[k] + " / " + en[k]).concat(extra));
+  ok("29 條 form.* 字串 zh／en 照 spec 逐字(.po;clarify-form-v2 B2 拿掉 form.fill、加 6 句),沒有 spec 以外的(不另設 .sent 變體)", Object.keys(WANT).length === 29 && bad.length === 0 && extra.length === 0, bad.map((k) => k + ": " + zh[k] + " / " + en[k]).concat(extra));
   ok("strings.js 也有(po2js 重跑過)", Object.keys(WANT).every((k) => STR.zh[k] === WANT[k][0] && STR.en[k] === WANT[k][1])); }
 { const tok = read("tokens.css"), root = tok.slice(0, tok.indexOf('[data-theme="dark"] {')), dark = tok.slice(tok.indexOf('[data-theme="dark"] {'));
   ok("tokens.css light:卡殼 bg-body 無框;radio off 欄位底＋greyLight 框、on 填 control-fill＋白點", /--cf-bg: var\(--bg-body\); --cf-border: transparent;/.test(root) && /--check-bg: var\(--surface-field\);/.test(root) && /--check-border: var\(--color-greyLight\);/.test(root)
@@ -274,7 +357,11 @@ ok("form.js 不讀「有沒有回合」(回合結束在 turnEndPost 裡同步跑
     && /\.cform-opt input:checked \{[^}]*background-color: var\(--check-on-bg\);[^}]*border-color: var\(--check-on-bg\);[^}]*background-image: var\(--check-on-radio\);/.test(css) && /\.cform-opt input:focus-visible \{ outline: 2px solid var\(--focus-ring\); outline-offset: 2px; \}/.test(css));
   ok("form.css:題與題之間 24(設計稽核:組內列距約 26,組間要比它大)", /\.cform fieldset \+ fieldset \{ margin-top: var\(--space-24\); \}/.test(css));
   ok("form.css:「我自己打」拿掉,它的熱區規則一起拿掉", !/cform-self/.test(css) && !/cform-self|clarify_self|form\.self/.test(formSrc));
-  ok("form.css:新寫的 :hover 都包在 @media (hover: hover)", !!css && hovers === inHover, { hovers, inHover }); }
+  ok("form.css:新寫的 :hover 都包在 @media (hover: hover)", !!css && hovers === inHover, { hovers, inHover });
+  ok("form.css:文字欄 --surface-field／--border-field、md 角、內距 12、最低 68 最高 148 自己捲;≤768 與觸控 16px;錯誤 --color-redText 12px 欄下 8",
+    /\.cform-own \{[^}]*min-height: 68px; max-height: 148px;[^}]*padding: var\(--space-12\);[^}]*overflow-y: auto; border: 1px solid var\(--border-field\); border-radius: var\(--radius-md\); background: var\(--surface-field\);/.test(css)
+    && /@media \(max-width: 768px\), \(pointer: coarse\) \{ \.cform-own \{ font-size: 16px; \} \}/.test(css)
+    && /\.cform-own\[aria-invalid="true"\][^{]*\{ border-color: var\(--color-redText\); \}/.test(css) && /\.cform-err \{ margin: var\(--space-8\) 0 0; font-size: 12px;[^}]*color: var\(--color-redText\); \}/.test(css)); }
 // 全 app 的 checkbox／radio(appearance: none 的 18px 控件)off 框都讀 --check-border:dark 值換 greyMedium(Wei 拍 B)一處改全站。列舉,多一顆沒跟就紅
 { const hits = [];
   for (const f of fs.readdirSync(R).filter((n) => n.endsWith(".css")).sort()) {

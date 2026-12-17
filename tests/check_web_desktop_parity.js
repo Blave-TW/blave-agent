@@ -672,16 +672,16 @@ for (const lang of ["zh", "en"]) {
 // 聊天裡的澄清表單(spec agent-clarify-form-2026-10-31 §2.4、§6、§7.4):FORM_IDS／FORM_MAX_* 四個常數兩邊同名同值(比原文,同上),
 // form.* 字串 zh / en 逐字一致(網頁 msgid = "workspace_" + 電腦版 key 把 . 換成 _,同 workspace_sug_live 那組的慣例)。
 // form.note.* 只在電腦版:資料那一句只在這台拿不到 Blave 資料時出,雲端一定有資料、網頁永遠不畫(spec §3)
-{ const FORM_CONSTS = ["FORM_IDS", "FORM_MAX_QUESTIONS", "FORM_MAX_OPTIONS", "FORM_MAX_SENTENCE_CHARS"];
+{ const FORM_CONSTS = ["FORM_IDS", "FORM_MAX_QUESTIONS", "FORM_MAX_OPTIONS", "FORM_MAX_SENTENCE_CHARS", "FORM_OWN_MAX"];
   const fp = path.join(__dirname, "..", "shell", "renderer", "form.js"), formSrc = fs.existsSync(fp) ? fs.readFileSync(fp, "utf8") : "";
   const val = (src, n) => { const m = src.match(new RegExp("^\\s*const " + n + " = (.+?);\\s*(//.*)?$", "m")); return m ? m[1].replace(/'/g, '"').replace(/\s+/g, "") : null; };
   const bad = FORM_CONSTS.filter((n) => val(formSrc, n) === null || val(formSrc, n) !== val(web, n));
-  ok("澄清表單四個常數兩邊同一份(" + FORM_CONSTS.join(", ") + ")", bad.length === 0, bad.map((n) => n + ": " + val(formSrc, n) + " vs " + val(web, n)).join(";"));
+  ok("澄清表單五個常數兩邊同一份(" + FORM_CONSTS.join(", ") + ";FORM_OWN_MAX 是 clarify-form-v2 B2 卡內自打的上限)", bad.length === 0, bad.map((n) => n + ": " + val(formSrc, n) + " vs " + val(web, n)).join(";"));
   for (const lang of ["zh", "en"]) {
     const w = poRaw(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po")), d = poRaw(path.join(__dirname, "..", "shell", "i18n", lang + ".po"));
     const keys = Object.keys(d).filter((k) => k.startsWith("form.") && !k.startsWith("form.note.")), wk = (k) => "workspace_" + k.replace(/\./g, "_");
     const off = keys.filter((k) => w[wk(k)] !== d[k]);
-    ok("澄清表單 form.* 字串兩邊逐字一致(" + lang + "," + keys.length + " 句;form.note.* 只在電腦版)", keys.length === 22 && off.length === 0, off.map((k) => k + "「" + d[k] + "」 vs " + wk(k) + "「" + w[wk(k)] + "」").join(";"));
+    ok("澄清表單 form.* 字串兩邊逐字一致(" + lang + "," + keys.length + " 句;form.note.* 只在電腦版)", keys.length === 27 && off.length === 0, off.map((k) => k + "「" + d[k] + "」 vs " + wk(k) + "「" + w[wk(k)] + "」").join(";"));
   } }
 // 回測年化報酬(QA 0158 P2-2;稽核 0.1.59 B-5):daily_dates[0] 起算、365.25,兩邊真的跑同一組案例
 { const rb = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "report-backtest.js"), "utf8"), grab = (re) => (re.exec(rb) || [""])[0];
