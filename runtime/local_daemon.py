@@ -164,6 +164,19 @@ SEEN_KEEP_S = 3600         # replay memory, well past TS_WINDOW_S
 LOCK_TAKE_S = 10           # Windows: how long a starting reconciler may wait for its lock
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 RECONCILER_LOCK = os.path.join("state", "local_reconciler.lock")
+RECONCILER_PID = os.path.join("state", "local_reconciler.pid")
+# One reconciler per exchange account (spec desktop-multi-account-2026-12-17 §4.2): an added account's
+# daemon lock and pid file live here, outside its account folder — the lock has to outlive that folder's
+# removal for the orphan sweep to find it. The legacy account (and a machine with one) keeps the two above.
+RECONCILERS_DIR = os.path.join("state", "local_reconcilers")
+ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")   # = manager/reconciler.py's --account check
+_SCOPED_RE = re.compile(r"^[a-z0-9]{2,20}__a[0-9]{1,3}$")
+ACCOUNT_MISSING_EXIT = 78   # = manager/reconciler.py: several accounts here, none (or a stale plan) for this one
+ACCOUNT_REPLAN_S = 60       # = manager/start_reconciler.sh: the plan is re-read this often, and 78 waits this long
+# the workspace lib whose reconcilers the desktop runs one per account (lib/accounts.ACCOUNTS_VERSION);
+# the Linux cloud's watchdog takes 1 (manager/start_reconciler.sh) — 2 adds what the desktop needs
+LOCAL_ACCOUNTS_LIB = 2
+ACCOUNTS_MISSING = os.path.join("state", "accounts_runtime_missing")   # = manager/reconciler.ACCOUNT_MISSING_PATH
 
 # Win32 constants for the parent watch (kernel32)
 _SYNCHRONIZE = 0x00100000
@@ -176,6 +189,44 @@ PEEK_S = 0.2                   # Windows stdin watch: how often the pipe is peek
 
 def _nt():
     return os.name == "nt"
+
+
+def _scoped(account):
+    """An added account's id (`binance__a2`); a legacy id is its venue's (`binance`)."""
+    return bool(account) and bool(_SCOPED_RE.fullmatch(account))
+
+
+def reconciler_lock_rel(account=None):
+    """The daemon's lock for `account`'s reconciler (workspace-relative): an added account's under
+    RECONCILERS_DIR; the legacy account's — with or without --account — and a one-account machine's
+    are the one RECONCILER_LOCK, so the two can never run beside each other."""
+    return os.path.join(RECONCILERS_DIR, account + ".lock") if _scoped(account) else RECONCILER_LOCK
+
+
+def reconciler_pid_rel(account=None):
+    return os.path.join(RECONCILERS_DIR, account + ".pid") if _scoped(account) else RECONCILER_PID
+
+
+def account_rel(path, account=None):
+    """= lib/accounts.p (the runtime imports no workspace code here): an added account's copy of a
+    state/ or manager/ path; the legacy account's and no account's is the path itself."""
+    if not _scoped(account):
+        return path
+    head, rest = path.split(os.sep, 1)
+    return os.path.join(head, "accounts", account, rest)
+
+
+def cmdline_accounts(cmdline):
+    """The `--account` values on a command line, whole tokens only (`binance__a2` never matches a
+    `binance__a21`): Windows hands back one quoted string, POSIX a space-joined one."""
+    toks = (cmdline or "").replace('"', " ").split()
+    out = []
+    for i, t in enumerate(toks):
+        if t == "--account":
+            out.append(toks[i + 1] if i + 1 < len(toks) else "")
+        elif t.startswith("--account="):
+            out.append(t.split("=", 1)[1])
+    return out
 
 
 def _lock_fd(fd):
@@ -585,7 +636,7 @@ def _reconciler_env(child_env, environ=os.environ):
     return lambda **kw: child_env(**{TEST_HANG_ENV: test_hang, **kw})
 
 
-def run_reconciler(script, president_stdin=False):
+def run_reconciler(script, president_stdin=False, account=None):
     """`--run-reconciler`: manager/reconciler.py, unmodified, in this process —
     plus the two things it lacks for a machine whose supervisor can vanish.
 
@@ -597,9 +648,15 @@ def run_reconciler(script, president_stdin=False):
     SWEEP_BUDGET_S, then exit: an order left on the book would fill while
     nobody is there to see it. Runs on the main thread (signal handler), so no
     new reconcile round starts meanwhile. What the budget does not cover, the
-    reconciler's own startup sweep + reap_dead_inflight pick up next start."""
+    reconciler's own startup sweep + reap_dead_inflight pick up next start.
+
+    `account` (`--account <id>`): this process's exchange account, in BLAVE_ACCOUNT before the first
+    lib import — lib computes some per-account paths at import time (manager/reconciler.py `p`).
+    reconciler.py reads the same `--account` off sys.argv itself (runpy leaves it as it is)."""
     import runpy
 
+    if account is not None:
+        os.environ["BLAVE_ACCOUNT"] = account
     ws = os.getcwd()
     _workspace_lib(ws)
     if president_stdin:
@@ -671,7 +728,7 @@ def run_reconciler(script, president_stdin=False):
         time.sleep(SWEEP_BUDGET_S + 2)  # main thread wedged in C: leave anyway
         os._exit(0)
 
-    if _nt() and _take_reconciler_lock(ws) is None:
+    if _nt() and _take_reconciler_lock(ws, account) is None:
         _log("another reconciler holds the lock — not starting a second one")
         os._exit(3)
     signal.signal(signal.SIGTERM, _leave)
@@ -682,13 +739,14 @@ def run_reconciler(script, president_stdin=False):
 _RECONCILER_LOCK_FD = None  # Windows: the reconciler's own hold, kept for the life of the process
 
 
-def _take_reconciler_lock(ws):
-    """Windows only: no fd inheritance, so the reconciler locks the file itself.
+def _take_reconciler_lock(ws, account=None):
+    """Windows only: no fd inheritance, so the reconciler locks the file itself —
+    the one reconciler_lock_rel(account) names, the daemon's for this account.
     The daemon still holds its check-lock for a moment after spawning us, hence
     the retry. The fd on success (also parked in a global), None when someone
     else keeps it past LOCK_TAKE_S."""
     global _RECONCILER_LOCK_FD
-    path = os.path.join(ws, RECONCILER_LOCK)
+    path = os.path.join(ws, reconciler_lock_rel(account))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
     deadline = time.time() + LOCK_TAKE_S
@@ -807,10 +865,15 @@ class ReconcilerSupervisor:
     state/local_reconciler.lock (Windows: takes it itself, see the module
     docstring), so the lock lives exactly as long as that process — including
     an orphan left by a SIGKILLed daemon. A new reconciler is never started
-    while the lock is held."""
+    while the lock is held.
 
-    def __init__(self, workspace, child_env, pid_cmdline, child_kw, secret_line=None):
+    `account`: the exchange account this one runs (`--account <id>` on the
+    reconciler's command line; AccountSupervisors keeps one per account). None =
+    a machine with one account: no --account, today's argv, lock and pid file."""
+
+    def __init__(self, workspace, child_env, pid_cmdline, child_kw, secret_line=None, account=None):
         self.ws = os.path.realpath(workspace)
+        self.account = account
         self._child_env, self._pid_cmdline, self._child_kw = child_env, pid_cmdline, child_kw
         # 統一期貨: the order lib logs in from the reconciler, and its passwords
         # exist only in this process — they go down the stdin pipe as the first line
@@ -825,15 +888,19 @@ class ReconcilerSupervisor:
         self.restarts = 0
         self.last_exit_code = None
         self.last_exit_at = None
-        self._lock_path = os.path.join(workspace, RECONCILER_LOCK)
-        self._pid_path = os.path.join(workspace, "state", "local_reconciler.pid")
+        self._lock_path = os.path.join(workspace, reconciler_lock_rel(account))
+        self._pid_path = os.path.join(workspace, reconciler_pid_rel(account))
         self.asked_by = None  # the last command dispatched, for the stop reason
-        self._hang = hang_watch.Watch(self.ws)
+        self._hang = hang_watch.Watch(self.ws, account=account)
+        self._quiet_start = False   # AccountSupervisors' planned start: not a crash restart
+        self.on_account_exit = None  # AccountSupervisors: a 78 exit means "plan the accounts again"
 
     def _note(self, msg):
         """Into state/reconciler.log, next to the reconciler's own lines: our
         stderr is a pipe the app keeps 2000 characters of, so a reason logged
         only there is gone by the time anyone asks why trading paused."""
+        if self.account:
+            msg = f"[{self.account}] {msg}"
         _log(msg)
         try:
             atomic_file.append_line(os.path.join(self.ws, "state", "reconciler.log"),
@@ -846,6 +913,7 @@ class ReconcilerSupervisor:
         with self._lock:
             self._wanted = False
             self._respawn_at = None
+            self._quiet_start = False
             if not self._stop_locked(why or f"restart (last command: {self.asked_by})"):
                 raise RuntimeError("a reconciler is still running and could not be stopped")
             self._spawn_locked()
@@ -872,8 +940,8 @@ class ReconcilerSupervisor:
         its own thread — the caller (a command handler) must not block the queue."""
         def _run():
             with self._idle_lock:
-                hold = os.path.join(self.ws, self.UPDATE_HOLD)
-                marker = os.path.join(self.ws, self.ROUND_MARKER)
+                hold = os.path.join(self.ws, account_rel(self.UPDATE_HOLD, self.account))
+                marker = os.path.join(self.ws, account_rel(self.ROUND_MARKER, self.account))
                 try:
                     os.makedirs(os.path.dirname(hold), exist_ok=True)
                     with open(hold, "w") as f:
@@ -947,7 +1015,7 @@ class ReconcilerSupervisor:
             if fd is None:
                 return False
             _release_fd(fd)
-            return cl.lock_file_free(os.path.join(self.ws, cl.RECONCILER_SINGLETON))
+            return cl.lock_file_free(os.path.join(self.ws, account_rel(cl.RECONCILER_SINGLETON, self.account)))
 
     def tick(self):
         """Crash recovery; called about once a second. A failed spawn can leave
@@ -966,6 +1034,14 @@ class ReconcilerSupervisor:
                     return
                 self.last_exit_code = self._proc.returncode
                 self.last_exit_at = int(time.time())
+                if self.last_exit_code == ACCOUNT_MISSING_EXIT and self.on_account_exit is not None:
+                    # the machine's accounts changed under it (an account added to a one-account
+                    # machine): AccountSupervisors plans again at once; this one waits like the cloud's
+                    self._respawn_at = time.time() + ACCOUNT_REPLAN_S
+                    self._note(f"reconciler (pid {self._proc.pid}) exited (code {ACCOUNT_MISSING_EXIT}: "
+                               f"the exchange accounts changed) — planning the accounts again")
+                    self.on_account_exit(self)
+                    return
                 self._note(f"reconciler (pid {self._proc.pid}) exited (code "
                            f"{self.last_exit_code}) without this daemon stopping it — "
                            f"restarting in {RESTART_DELAY_S}s"
@@ -1018,9 +1094,10 @@ class ReconcilerSupervisor:
         if stall is None or stall < hang_watch.HANG_STALL_S:
             return
         import command_listener as cl
-        if cl.update_hold_fresh(os.path.join(self.ws, "state")):
+        state = os.path.join(self.ws, "state", *(("accounts", self.account) if _scoped(self.account) else ()))
+        if cl.update_hold_fresh(state):
             return
-        if real != p.pid and not _win_is_our_reconciler(real, p.pid, hang_watch.stamp_doc(self.ws)):
+        if real != p.pid and not _win_is_our_reconciler(real, p.pid, hang_watch.stamp_doc(self.ws, self.account)):
             # the stamp names a process we cannot prove is our launcher's child: never kill it
             self._note(f"reconciler pid {real} from the progress stamp could not be confirmed as this "
                        f"daemon's reconciler — not killed")
@@ -1028,6 +1105,8 @@ class ReconcilerSupervisor:
             return
 
         def _trip():
+            if self.account:   # that account's own pause (one already on keeps its source and reason)
+                return cl._trip_account_halt(self.account, hang_watch.HALT_REASON, hang_watch.HALT_SOURCE, keep=True)
             from lib import guard
             if os.path.exists(guard.HALT_PATH):  # a pause already on (the user's) keeps its source and reason
                 return False
@@ -1043,11 +1122,20 @@ class ReconcilerSupervisor:
                 os.kill(real, signal.SIGTERM)  # Windows: TerminateProcess on the confirmed reconciler
             self._give_up_child(p)  # then the launcher, so tick sees the exit and respawns
         done = hang_watch.act(self.ws, real, _kill, lambda: cl._in_workspace(_trip), self._note,
-                              now=self._hang.clock(), audit=lambda e, **kw: cl._in_workspace(_audit, e, **kw))
+                              now=self._hang.clock(), audit=lambda e, **kw: cl._in_workspace(_audit, e, **kw),
+                              account=self.account)
         self._hang.handled(p, done)
 
+    def start_soon(self):
+        """A planned start (AccountSupervisors): on the next tick, not counted as a crash restart."""
+        with self._lock:
+            self._wanted, self._respawn_at, self._quiet_start = True, time.time(), True
+
     def _respawned(self):
-        self.restarts += 1
+        if self._quiet_start:
+            self._quiet_start = False
+        else:
+            self.restarts += 1
         if self._spawn_fail_noted:
             self._note(f"reconciler started (pid {self._proc.pid}) after failed tries")
         self._spawn_fail_noted = None
@@ -1088,13 +1176,23 @@ class ReconcilerSupervisor:
         except (OSError, ValueError):
             return None
         cmdline = self._pid_cmdline(pid)
-        if pid <= 0 or "reconciler.py" not in cmdline:
+        if pid <= 0 or "reconciler.py" not in cmdline or not self._account_on(cmdline):
             return None
         if _nt():
             # no cwd to read: "started by this install's daemon" stands in for
             # "this workspace" — a desktop install has exactly one of each
             return pid if os.path.abspath(__file__) in cmdline else None
         return pid if _pid_cwd(pid) == self.ws else None  # someone else's workspace
+
+    def _account_on(self, cmdline):
+        """The 4th mark (spec §4.2): the account on the command line is the one this pid file is
+        for. An added account's: exactly its id. The legacy one's: no --account (a one-account
+        machine's) or a legacy id (a machine with several starts the legacy account with its own) —
+        never an added account's. A pid the OS handed to another account's reconciler fails here."""
+        found = cmdline_accounts(cmdline)
+        if _scoped(self.account):
+            return found == [self.account]
+        return not found or (len(found) == 1 and bool(ACCOUNT_RE.fullmatch(found[0])) and not _scoped(found[0]))
 
     def _free_lock(self):
         """fd holding the lock once nothing else does, else None."""
@@ -1176,7 +1274,8 @@ class ReconcilerSupervisor:
                 self._proc = subprocess.Popen(
                     [sys.executable, os.path.abspath(__file__), "--run-reconciler",
                      os.path.join("manager", "reconciler.py")]
-                    + (["--president-stdin"] if line is not None else []),
+                    + (["--president-stdin"] if line is not None else [])
+                    + (["--account", self.account] if self.account else []),
                     cwd=self.ws, env=self._child_env(**({"BLAVE_PRESIDENT_LOCAL": "1"} if line is not None else {})),
                     stdout=logf, stderr=logf,
                     **self._child_kw(stdin=subprocess.PIPE,
@@ -1197,9 +1296,10 @@ class ReconcilerSupervisor:
         return None
 
     def _started_locked(self):
+        os.makedirs(os.path.dirname(self._pid_path), exist_ok=True)
         with atomic_file.replacing(self._pid_path) as f:
             f.write(str(self._proc.pid))
-        _log(f"reconciler started (pid {self._proc.pid})")
+        _log(f"{f'[{self.account}] ' if self.account else ''}reconciler started (pid {self._proc.pid})")
 
     def _child_lock_state(self, p):
         """Windows: True once the lock is held (by anyone: orphans were reaped
@@ -1246,6 +1346,330 @@ class ReconcilerSupervisor:
         raise RuntimeError("reconciler did not take its lock — stopped")
 
 
+def _lib_accounts_version(ws):
+    """lib/accounts.ACCOUNTS_VERSION as the file on disk says — what a reconciler started now loads
+    (= portfolio_reporter._ws_lib_accounts_version); 0 when unreadable or absent."""
+    try:
+        with open(os.path.join(ws, "lib", "accounts.py"), "rb") as f:
+            m = re.search(rb"^ACCOUNTS_VERSION = ([0-9]+)", f.read(), re.M)
+    except OSError:
+        return 0
+    return int(m.group(1)) if m else 0
+
+
+def local_plan(cl, ws):
+    """manager/start_reconciler.sh's plan() for the desktop: (mode, run, off).
+      ("single", [None], [])        one account (or a lib from before accounts): today's one reconciler
+      ("accounts", [ids], [skipped]) the handshake holds — this runtime takes accounts (ACCOUNTS_CAPS)
+                                    and the workspace lib is LOCAL_ACCOUNTS_LIB or newer — one per account,
+                                    minus lib's unrunnable (a hand edit of .env past the listener)
+      ("legacy", [bare], [added])   no handshake: the original account only, with its own --account
+    Raises when lib/accounts cannot answer (the caller keeps its last plan)."""
+    acc = cl._accounts_lib()
+    if acc is None or not cl._in_workspace(acc.multi_account):
+        return ("single", [None], [])
+
+    def bound():
+        rows = acc.accounts()
+        return sorted(a for a, r in rows.items()
+                      if r.get("bound") and not (hasattr(acc, "asleep") and acc.asleep(a)))
+    ids = cl._in_workspace(bound)
+    unrunnable = getattr(acc, "unrunnable", None)
+    if getattr(cl, "ACCOUNTS_CAPS", 0) >= 1 and _lib_accounts_version(ws) >= LOCAL_ACCOUNTS_LIB:
+        skip = list(cl._in_workspace(unrunnable, ids)) if unrunnable else []
+        return ("accounts", [a for a in ids if a not in skip], skip)
+    bare = [a for a in ids if not _scoped(a)]
+    # two bare ids share every legacy path: only the one accounts.json or the manifest names runs (= the cloud's)
+    drop = list(cl._in_workspace(unrunnable, bare)) if unrunnable else []
+    return ("legacy", [a for a in bare if a not in drop], [a for a in ids if _scoped(a)])
+
+
+def owner_secret_line(account, owner_of):
+    """The stdin line for `account`'s reconciler on a machine with several: 統一's and 群益's keys only
+    to the account that owns that broker (lib/accounts.owner_of), "" when it owns one whose keys were
+    not handed over; None when it owns neither — then no line and no --president-stdin at all, its
+    stdin is only the daemon-alive pipe. A one-account machine keeps secret_line_all."""
+    import capital_local
+    import president_connect
+    d, owner = {}, False
+    for venue, mod in (("president", president_connect), ("capital", capital_local)):
+        if owner_of(venue) != account:
+            continue
+        owner = True
+        line = mod.secret_line()
+        if line:
+            d.update(json.loads(line))
+    if not owner:
+        return None
+    return json.dumps(d) if d else ""
+
+
+class AccountSupervisors:
+    """One ReconcilerSupervisor per exchange account (spec desktop-multi-account-2026-12-17 §4.2) —
+    what manager/start_reconciler.sh's run_accounts is on the Linux cloud, planned by local_plan every
+    ACCOUNT_REPLAN_S, after every command and at once when a reconciler exits 78.
+
+    A machine with one account has exactly one supervisor, for no account: today's argv, env, lock,
+    pid file and stdin line. command_listener._LOCAL_HOST and reconciler_presence.LOCAL_HOST point
+    here: stop_reconciler / restart_reconciler with no account act on every one (the machine's stop
+    and start), with an account on that one only; info() is the legacy account's.
+
+    Starting is the machine's: nothing is started until restart_reconciler(), and stop_reconciler()
+    with no account keeps every account stopped through later plans. An account stopped on its own
+    (its unbind) stays stopped until it leaves the plan or is restarted by name."""
+
+    ROUND_MARKER = ReconcilerSupervisor.ROUND_MARKER
+
+    def __init__(self, workspace, child_env, pid_cmdline, child_kw, secret_line=None, plan=None,
+                 owner_of=None, trip_account_halt=None):
+        self.ws = os.path.realpath(workspace)
+        self._args = (workspace, child_env, pid_cmdline, child_kw)
+        self._secret_line = secret_line
+        self._plan_fn = plan
+        self._owner_of = owner_of
+        self._trip_account_halt = trip_account_halt
+        self._lock = threading.RLock()
+        self._wanted = False
+        self._held = set()
+        self._asked_by = None
+        self.plan = ("single", [None], [])
+        self._sups = {None: self._make(None)}
+        self._next_plan_at = 0.0
+        self._replan = threading.Event()
+        self._raw_plan = self.plan    # local_plan's last answer, before _forced_legacy
+        self._refused_plan = None   # the raw plan a 78 came under; a second 78 under the same one = no handshake
+        self._forced_legacy = False
+        self._plan_fail_noted = None
+
+    def _make(self, account):
+        if account is None:
+            line = self._secret_line
+        else:
+            owner = self._owner_of
+
+            def line():
+                return owner_secret_line(account, owner) if owner else None
+        sup = ReconcilerSupervisor(*self._args, secret_line=line, account=account)
+        sup.on_account_exit = self._account_exit
+        sup.asked_by = self._asked_by
+        return sup
+
+    @property
+    def asked_by(self):
+        return self._asked_by
+
+    @asked_by.setter
+    def asked_by(self, value):
+        self._asked_by = value
+        for sup in list(self._sups.values()):
+            sup.asked_by = value
+
+    def multi(self):
+        return self.plan[0] != "single"
+
+    def _legacy_key(self):
+        keys = list(self._sups)
+        if None in keys:
+            return None
+        bare = sorted(k for k in keys if not _scoped(k))
+        return bare[0] if bare else (sorted(keys)[0] if keys else None)
+
+    # — planning —
+    def _account_exit(self, sup):
+        """A reconciler exited 78 (tick, under that supervisor's lock): plan again now. Under the
+        plan the last 78 came under, the plan is not what the reconciler sees: the legacy account
+        alone, as without the handshake (spec §4.2)."""
+        if self._refused_plan == self._raw_plan:
+            self._forced_legacy = True
+        self._refused_plan = self._raw_plan
+        self._replan.set()
+
+    def _compute(self):
+        try:
+            got = self._plan_fn()
+        except Exception as e:
+            msg = f"{type(e).__name__}: {e}"
+            if msg != self._plan_fail_noted:
+                self._plan_fail_noted = msg
+                _log(f"could not tell this machine's exchange accounts ({msg}) — keeping the last plan")
+            return self.plan
+        self._plan_fail_noted = None
+        if got != self._raw_plan:
+            self._forced_legacy = False   # the accounts changed: a new plan gets its own chance
+        self._raw_plan = got
+        if self._forced_legacy and got[0] == "accounts":
+            got = ("legacy", [a for a in got[1] if not _scoped(a)], [a for a in got[1] + got[2] if _scoped(a)])
+        return got
+
+    def kick_plan(self):
+        self._replan.set()
+
+    def replan(self):
+        with self._lock:
+            self._replan.clear()
+            self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
+            self._apply(self._compute())
+
+    def _apply(self, plan):
+        mode, run, off = plan
+        self.plan = plan
+        self._mark(mode, off)
+        if mode == "legacy" and self._trip_account_halt is not None:
+            for acct in off:   # not running here, and an agent script is held as well (= the cloud's)
+                try:
+                    self._trip_account_halt(acct)
+                except Exception as e:
+                    _log(f"{acct}: its pause not written ({type(e).__name__})")
+        want = list(run)
+        self._held &= set(want)
+        for key in [k for k in self._sups if k not in want]:
+            sup = self._sups[key]
+            if sup.stop_reconciler(f"no longer planned ({mode})"):
+                del self._sups[key]
+            else:
+                _log(f"[{key}] reconciler not confirmed stopped — kept under watch")
+        for key in want:
+            if key in self._sups:
+                continue
+            sup = self._sups[key] = self._make(key)
+            if self._wanted and key not in self._held:
+                sup.start_soon()
+
+    def _mark(self, mode, off):
+        """state/accounts_runtime_missing, the planner's reasons (= the cloud watchdog's): `runtime`
+        without the handshake, `venue` for an account lib's unrunnable skips; gone when every account
+        runs. Written only when it changes — the reporter sends one P1 per content. A one-account
+        machine leaves it to its reconciler (`unset`)."""
+        path = os.path.join(self.ws, ACCOUNTS_MISSING)
+        if mode == "single":
+            return
+        if mode == "accounts" and not off:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                _log(f"accounts_runtime_missing not cleared ({type(e).__name__})")
+            return
+        body = json.dumps({"reason": "runtime" if mode == "legacy" else "venue", "accounts": list(off)})
+        try:
+            with open(path, encoding="utf-8") as f:
+                if f.read() == body:
+                    return
+        except OSError:
+            pass
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with atomic_file.replacing(path, encoding="utf-8") as f:
+                f.write(body)
+        except OSError as e:
+            _log(f"accounts_runtime_missing not written ({type(e).__name__})")
+
+    # — the hooks command_listener calls —
+    def restart_reconciler(self, why=None, account=None):
+        with self._lock:
+            if account is not None:
+                sup = self._sups.get(account)
+                if sup is None:
+                    raise RuntimeError(f"{account}: no reconciler is planned for this account")
+                self._held.discard(account)
+                sup.restart_reconciler(why)
+                return
+            self._wanted = True
+            self._held.clear()
+            self._replan.clear()
+            self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
+            self._apply(self._compute())
+            errors = []
+            for key, sup in list(self._sups.items()):
+                try:
+                    sup.restart_reconciler(why)
+                except Exception as e:   # the others still start; the first failure is the answer
+                    errors.append(e)
+            if errors:
+                raise errors[0]
+
+    def stop_reconciler(self, why=None, account=None):
+        """True once every reconciler asked for is confirmed stopped. Several stop at the same time:
+        the app gives the daemon 9 s in all (shell/daemon.js), one STOP_GRACE_S each would not fit."""
+        with self._lock:
+            if account is not None:
+                self._held.add(account)
+                sup = self._sups.get(account) or self._make(account)   # unplanned: its lock is still checked
+                return sup.stop_reconciler(why)
+            self._wanted = False
+            sups = list(self._sups.values())
+        if len(sups) == 1:
+            return sups[0].stop_reconciler(why)
+        done = [False] * len(sups)
+
+        def _stop(i, sup):
+            try:
+                done[i] = sup.stop_reconciler(why)
+            except Exception as e:
+                _log(f"reconciler stop failed: {type(e).__name__}: {e}")
+        threads = [threading.Thread(target=_stop, args=(i, s), daemon=True, name="reconciler-stop")
+                   for i, s in enumerate(sups)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return all(done)
+
+    def respawn_when_idle(self, why, venue=None):
+        """New 統一 / 群益 credentials: only the reconciler of the account that owns `venue` takes them."""
+        with self._lock:
+            if not self.multi():
+                return self._sups[None].respawn_when_idle(why) if None in self._sups else None
+            owner = self._owner_of(venue) if (venue and self._owner_of) else None
+            sup = self._sups.get(owner)
+        return sup.respawn_when_idle(why) if sup is not None else None
+
+    def reap_orphan(self):
+        """Daemon start: the legacy pid file and every one under RECONCILERS_DIR — not only accounts still
+        bound: an unbound account's reconciler must not keep trading either."""
+        ok = self._make(None).reap_orphan()
+        try:
+            names = sorted(os.listdir(os.path.join(self.ws, RECONCILERS_DIR)))
+        except OSError:
+            names = []
+        for n in names:
+            acct = n[:-len(".pid")] if n.endswith(".pid") else None
+            if acct and _scoped(acct):
+                ok = self._make(acct).reap_orphan() and ok
+        return ok
+
+    def info(self):
+        with self._lock:
+            sup = self._sups.get(self._legacy_key())
+        return sup.info() if sup is not None else ReconcilerSupervisor(*self._args).info()
+
+    def infos(self):
+        with self._lock:
+            sups = dict(self._sups)
+        return {k: s.info() for k, s in sups.items() if k is not None}
+
+    def idle_for_sure(self):
+        with self._lock:
+            sups = list(self._sups.values()) or [self._make(None)]   # none planned: the legacy lock still counts
+        return all(s.idle_for_sure() for s in sups)
+
+    def tick(self):
+        if self._replan.is_set() or time.time() >= self._next_plan_at:
+            self.replan()
+        with self._lock:
+            sups = list(self._sups.values())
+        for sup in sups:
+            sup.tick()
+
+    def round_paths(self):
+        """(last_reconcile.json, round marker) of every planned account, for the daemon's round watch."""
+        with self._lock:
+            keys = list(self._sups)
+        return {k: (os.path.join(self.ws, account_rel(os.path.join("manager", "last_reconcile.json"), k)),
+                    os.path.join(self.ws, account_rel(self.ROUND_MARKER, k))) for k in keys}
+
+
 class Daemon:
     def __init__(self, workspace, secret):
         self.ws = workspace
@@ -1264,7 +1688,7 @@ class Daemon:
         self._kinds_cache = {}   # strategy_kinds(): folder -> classified entry
         self._seen = {}     # id -> taken at; the replay memory (see parse_command)
         self._ignored = set()  # non-regular entries in in/ we could not remove
-        self._reconcile_seen = None  # (snapshot mtime, round marker up) at the last _reconcile_watch
+        self._reconcile_seen = None  # {account: (snapshot mtime, round marker up)} at the last _reconcile_watch
 
         import command_listener as cl
         import events
@@ -1277,13 +1701,23 @@ class Daemon:
         import ctpro_local
         self.pc, self.capl, self.spl, self.tcl = president_connect, capital_local, sinopac_local, touchance_local
         self.ctpl = ctpro_local
-        self.sup = ReconcilerSupervisor(workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline,
-                                        cl._child_kw, secret_line=secret_line_all)
+        self.sup = AccountSupervisors(
+            workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline, cl._child_kw,
+            secret_line=secret_line_all, plan=lambda: local_plan(cl, self.ws), owner_of=self._owner_of,
+            trip_account_halt=lambda acct: cl._trip_account_halt(
+                acct, "this computer's app does not run several exchange accounts yet; this account is "
+                      "stopped until the app and the workspace are updated", "reconciler", keep=True))
         try:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION")) as f:
                 self.version = f.read().strip()
         except OSError:
             self.version = None
+
+    def _owner_of(self, venue):
+        """lib/accounts.owner_of (a TW broker's account); its bare id with a lib that predates it."""
+        acc = self.cl._accounts_lib()
+        fn = getattr(acc, "owner_of", None)
+        return self.cl._in_workspace(fn, venue) if fn else venue
 
     # — acks —
     def _ack_path(self, cid):
@@ -1410,6 +1844,7 @@ class Daemon:
         finally:
             self.dirty.set()
             self.account_kick.set()
+            self.sup.kick_plan()   # an account added or removed starts or stops its reconciler at once
 
     # — the scheduler thread's supervisor (spec data-sources-scripts §8.1, audit M6) —
     SCHED_RESTART_S = 60
@@ -1457,6 +1892,8 @@ class Daemon:
                 "signed": bool(self.secret), "reconciler": self.sup.info(),
                 "scheduler_restarts": self.sched_restarts,
             }
+            if self.sup.multi():   # one per account; "reconciler" above stays the legacy account's
+                doc["daemon"]["reconcilers"] = self.sup.infos()
             try:
                 doc["daemon"]["reports"] = self.cl.report_activity()
             except Exception as e:   # absent = the app's scheduled update treats it as a report due
@@ -1538,13 +1975,16 @@ class Daemon:
         round marker went away (a round that raised writes no snapshot but may
         have tripped HALT, which the page must show as soon). The first look
         only records; a round shorter than one poll still shows in the snapshot."""
-        try:
-            snap = os.path.getmtime(os.path.join(self.ws, "manager", "last_reconcile.json"))
-        except OSError:
-            snap = None
-        marker = os.path.exists(os.path.join(self.ws, self.sup.ROUND_MARKER))
-        seen, self._reconcile_seen = self._reconcile_seen, (snap, marker)
-        if seen is not None and (snap != seen[0] or (seen[1] and not marker)):
+        now = {}
+        for key, (snap_path, marker_path) in self.sup.round_paths().items():   # every account's own
+            try:
+                snap = os.path.getmtime(snap_path)
+            except OSError:
+                snap = None
+            now[key] = (snap, os.path.exists(marker_path))
+        seen, self._reconcile_seen = self._reconcile_seen, now
+        if seen is not None and any(k in seen and (v[0] != seen[k][0] or (seen[k][1] and not v[1]))
+                                    for k, v in now.items()):
             self.dirty.set()
 
     def _supervise_loop(self):
@@ -1626,12 +2066,14 @@ class Daemon:
                                          | ({"SINOPAC"} if "futures" in cl.venue_traits.verified_modes(cl.venue_traits.SINOPAC)
                                             else set()))
         self.pc.set_seal_key(self.secret)
-        self.pc._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle("統一期貨 credentials handed over")
+        self.pc._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
+            "統一期貨 credentials handed over", venue="president")
         self.pc._LOCAL["on_ready"] = self.account_kick.set
         self.pc._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 群益: only through capital_local's bind step (capital_local.local_bind_gate)
         self.capl.set_seal_key(self.secret)
-        self.capl._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle("群益 credentials handed over")
+        self.capl._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
+            "群益 credentials handed over", venue="capital")
         self.capl._LOCAL["on_ready"] = self.account_kick.set
         self.capl._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 永豐: wanted by its own rule (sinopac_service.wanted + the app's handover), started from the
@@ -1779,14 +2221,31 @@ def _read_line_fd0():
     return out.decode("utf-8", "replace").strip()
 
 
+def _reconciler_argv(rest):
+    """`<script> [--president-stdin] [--account <id>]` — the one shape _spawn_locked writes — as
+    (script, president_stdin, account); None for anything else, an id ACCOUNT_RE refuses included."""
+    if not rest or not rest[0] or rest[0].startswith("--"):
+        return None
+    script, rest = rest[0], rest[1:]
+    president = rest[:1] == ["--president-stdin"]
+    rest = rest[1:] if president else rest
+    account = None
+    if rest[:1] == ["--account"] and len(rest) == 2 and ACCOUNT_RE.fullmatch(rest[1]):
+        account, rest = rest[1], []
+    return None if rest else (script, president, account)
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if fcntl is None and msvcrt is None:
         _log("needs fcntl (POSIX) or msvcrt (Windows) for the workspace lock")
         return 2
-    if argv[:1] == ["--run-reconciler"] and len(argv) in (2, 3) \
-            and (len(argv) == 2 or argv[2] == "--president-stdin"):
-        run_reconciler(argv[1], president_stdin=len(argv) == 3)
+    if argv[:1] == ["--run-reconciler"]:
+        parsed = _reconciler_argv(argv[1:])
+        if parsed is None:   # never on to the daemon's own start below
+            _log("usage: --run-reconciler <script> [--president-stdin] [--account <id>]")
+            return 2
+        run_reconciler(*parsed)
         return 0
     # The app sets the switch; this file never does. Started by hand or by a
     # cloud unit without it, the daemon must not re-point <base>/current or

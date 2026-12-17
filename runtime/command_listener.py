@@ -1633,6 +1633,31 @@ def _clear_evicted_in_ui_mirror(evicted_ids):
                                  contracts=mirror.get("contracts"))
 
 
+def _local_key_gates(writing, env):
+    """The desktop's gates before an exchange key is written (spec desktop-multi-account-2026-12-17
+    §4.3): one set for binding the machine's account and for adding one, so a venue not yet verified
+    on the desktop cannot come in by either. `writing` = the venue ids (upper case, standard key names
+    — an added account's keys are checked before they are renamed to <VENUE>__A<n>_…). Raises = nothing
+    written. Binance's own check (_binance_bind_check), 永豐's (sinopac_service.bind_gate) and
+    divert_credentials run in every mode and stay with the callers. Hyperliquid is not in
+    LOCAL_OPEN_VENUES: refused here until its bind check lands (spec: 前置條件).
+    Withdrawal permission is not gated (Wei 2026-10-15)."""
+    if writing - LOCAL_OPEN_VENUES:
+        raise ValueError("這一版電腦版只開放模擬交易(paper),真實交易所的綁定尚未開放")
+    for vid in sorted(writing - {"PAPER", "BINANCE"}):
+        if vid == "PRESIDENT":
+            # no account read to gate on: for 統一 that read IS a login (three
+            # wrong ones lock the account) — the certificate opening locally is
+            president_connect.local_bind_gate(env)
+        elif vid == "CAPITAL":
+            # same reason as 統一: an account read is a login; only the app's bind step writes it
+            capital_local.local_bind_gate(env)
+        elif vid == "SINOPAC":
+            pass  # sinopac_service.bind_gate: an account read is a login there too
+        else:
+            _local_real_key_gate(vid, env)  # raises = nothing written
+
+
 def _cmd_credentials(args, _channel=False):
     """Write exchange keys into the workspace .env.
 
@@ -1722,21 +1747,8 @@ def _cmd_credentials(args, _channel=False):
             "交易所名稱不能以「DATA_」開頭——這個前綴保留給資料來源金鑰,請換一個名稱再綁定 "
             "(exchange names starting with DATA_ are reserved for data-source keys — "
             "use a different name)")
-    if _local_mode() and writing - LOCAL_OPEN_VENUES:
-        raise ValueError("這一版電腦版只開放模擬交易(paper),真實交易所的綁定尚未開放")
     if _local_mode():
-        for vid in sorted(writing - {"PAPER", "BINANCE"}):
-            if vid == "PRESIDENT":
-                # no account read to gate on: for 統一 that read IS a login (three
-                # wrong ones lock the account) — the certificate opening locally is
-                president_connect.local_bind_gate(env)
-            elif vid == "CAPITAL":
-                # same reason as 統一: an account read is a login; only the app's bind step writes it
-                capital_local.local_bind_gate(env)
-            elif vid == "SINOPAC":
-                pass  # sinopac_service.bind_gate above: an account read is a login there too
-            else:
-                _local_real_key_gate(vid, env)  # raises = nothing written
+        _local_key_gates(writing, env)
     # cloud box (and so the web connect flow): no venue call before the write —
     # withdrawal permission is not gated (Wei 2026-10-15)
     # Binance permission gate, every mode. Last thing before the write and
@@ -7851,6 +7863,10 @@ def _remove_account(acct, clear_book):
     if acc is None or not hasattr(acc, "remove_account"):
         raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
     _trip_account_halt(acct, "account removed", "web", keep=True)
+    if _local_mode() and _LOCAL_HOST is not None and not _LOCAL_HOST.stop_reconciler(account=acct):
+        # the desktop daemon runs one reconciler per account: stopped before its keys and folder go
+        # (spec desktop-multi-account §4.2); one that would not stop keeps everything, paused
+        raise RuntimeError(f"{acct}: its reconciler could not be stopped — nothing deleted; try again")
     rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
     if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):
         # back to one account: its reconciler runs for no account and reads state/HALT only — its own
