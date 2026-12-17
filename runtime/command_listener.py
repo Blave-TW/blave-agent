@@ -7863,9 +7863,10 @@ def _remove_account(acct, clear_book):
     if acc is None or not hasattr(acc, "remove_account"):
         raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
     _trip_account_halt(acct, "account removed", "web", keep=True)
-    if _local_mode() and _LOCAL_HOST is not None and not _LOCAL_HOST.stop_reconciler(account=acct):
+    if _local_mode() and (_LOCAL_HOST is None or not _LOCAL_HOST.stop_reconciler(account=acct)):
         # the desktop daemon runs one reconciler per account: stopped before its keys and folder go
-        # (spec desktop-multi-account §4.2); one that would not stop keeps everything, paused
+        # (spec desktop-multi-account §4.2); one that would not stop — or no daemon here to ask (not its
+        # process) — keeps everything, paused
         raise RuntimeError(f"{acct}: its reconciler could not be stopped — nothing deleted; try again")
     rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
     if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):

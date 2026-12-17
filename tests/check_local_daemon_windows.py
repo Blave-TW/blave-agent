@@ -771,8 +771,8 @@ boot7 = BOOT.replace("ld.run_reconciler('fake_reconciler.py')",
                      "sys.exit(ld.main(['--run-reconciler', 'fake_reconciler.py', '--account', 'binance__a2']))")
 p = subprocess.Popen([sys.executable, "-c", boot7], cwd=WS7, env=dict(env, BLAVE_AGENT_WORKSPACE=WS7),
                      stdin=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-for _ in range(50):
-    if os.path.exists(os.path.join(WS7, "state", "lock_taken")):
+for _ in range(100):   # until written, not only created
+    if os.path.exists(os.path.join(WS7, "state", "lock_taken")) and open(os.path.join(WS7, "state", "lock_taken")).read():
         break
     time.sleep(0.1)
 taken = open(os.path.join(WS7, "state", "lock_taken")).read() if os.path.exists(os.path.join(WS7, "state", "lock_taken")) else None

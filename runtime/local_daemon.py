@@ -170,9 +170,10 @@ RECONCILER_PID = os.path.join("state", "local_reconciler.pid")
 # removal for the orphan sweep to find it. The legacy account (and a machine with one) keeps the two above.
 RECONCILERS_DIR = os.path.join("state", "local_reconcilers")
 ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")   # = manager/reconciler.py's --account check
-_SCOPED_RE = re.compile(r"^[a-z0-9]{2,20}__a[0-9]{1,3}$")
+_SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a([0-9]{1,3})$")   # = lib/accounts._SCOPED_RE
 ACCOUNT_MISSING_EXIT = 78   # = manager/reconciler.py: several accounts here, none (or a stale plan) for this one
 ACCOUNT_REPLAN_S = 60       # = manager/start_reconciler.sh: the plan is re-read this often, and 78 waits this long
+ROLLBACK_MISSES = 3         # = start_reconciler.sh: plans in a row without the handshake before the accounts stop
 # the workspace lib whose reconcilers the desktop runs one per account (lib/accounts.ACCOUNTS_VERSION);
 # the Linux cloud's watchdog takes 1 (manager/start_reconciler.sh) — 2 adds what the desktop needs
 LOCAL_ACCOUNTS_LIB = 2
@@ -1364,7 +1365,15 @@ def local_plan(cl, ws):
                                     and the workspace lib is LOCAL_ACCOUNTS_LIB or newer — one per account,
                                     minus lib's unrunnable (a hand edit of .env past the listener)
       ("legacy", [bare], [added])   no handshake: the original account only, with its own --account
-    Raises when lib/accounts cannot answer (the caller keeps its last plan)."""
+    Raises when lib/accounts cannot answer (the caller keeps its last plan) — .env unreadable included:
+    lib reads that as "no keys", which would stop every account's reconciler."""
+    try:
+        with open(os.path.join(ws, ".env"), "rb"):
+            pass
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        raise RuntimeError(f".env unreadable ({type(e).__name__})") from None
     acc = cl._accounts_lib()
     if acc is None or not cl._in_workspace(acc.multi_account):
         return ("single", [None], [])
@@ -1439,6 +1448,7 @@ class AccountSupervisors:
         self._raw_plan = self.plan    # local_plan's last answer, before _forced_legacy
         self._refused_plan = None   # the raw plan a 78 came under; a second 78 under the same one = no handshake
         self._forced_legacy = False
+        self._legacy_misses = 0
         self._plan_fail_noted = None
 
     def _make(self, account):
@@ -1463,6 +1473,11 @@ class AccountSupervisors:
         self._asked_by = value
         for sup in list(self._sups.values()):
             sup.asked_by = value
+
+    def _key(self, account):
+        """The supervisor key for `account`: on a one-account machine its legacy id is the one
+        supervisor for no account (same lock and pid file — a second one would take it for an orphan)."""
+        return None if (account not in self._sups and not _scoped(account) and None in self._sups) else account
 
     def multi(self):
         return self.plan[0] != "single"
@@ -1494,6 +1509,14 @@ class AccountSupervisors:
                 _log(f"could not tell this machine's exchange accounts ({msg}) — keeping the last plan")
             return self.plan
         self._plan_fail_noted = None
+        if got[0] == "legacy" and self.plan[0] == "accounts":
+            # no handshake where it held: counted ROLLBACK_MISSES plans in a row first (= the cloud's) — a
+            # workspace update swapping lib/ mid-read is not a rollback, and the legacy plan pauses accounts
+            self._legacy_misses += 1
+            if self._legacy_misses < ROLLBACK_MISSES:
+                return self.plan
+        else:
+            self._legacy_misses = 0
         if got != self._raw_plan:
             self._forced_legacy = False   # the accounts changed: a new plan gets its own chance
         self._raw_plan = got
@@ -1569,7 +1592,7 @@ class AccountSupervisors:
     def restart_reconciler(self, why=None, account=None):
         with self._lock:
             if account is not None:
-                sup = self._sups.get(account)
+                sup = self._sups.get(self._key(account))
                 if sup is None:
                     raise RuntimeError(f"{account}: no reconciler is planned for this account")
                 self._held.discard(account)
@@ -1595,7 +1618,8 @@ class AccountSupervisors:
         with self._lock:
             if account is not None:
                 self._held.add(account)
-                sup = self._sups.get(account) or self._make(account)   # unplanned: its lock is still checked
+                # unplanned: a supervisor for it all the same, so its lock is still checked
+                sup = self._sups.get(self._key(account)) or self._make(account)
                 return sup.stop_reconciler(why)
             self._wanted = False
             sups = list(self._sups.values())

@@ -74,6 +74,19 @@ check(ld.cmdline_accounts('"C:\\py.exe" "C:\\x\\local_daemon.py" --run-reconcile
       and ld.cmdline_accounts("x --account=okx y") == ["okx"] and ld.cmdline_accounts("x reconciler.py") == [],
       "[paths] --account read by whole token (binance__a2 is not binance__a21)")
 
+sys.path.insert(1, ROOT)
+from lib import accounts as lib_accounts  # noqa: E402
+import hang_watch  # noqa: E402
+sys.path.remove(ROOT)
+same = all(ld.account_rel(J(*rel.split("/")), a) == J(*lib_accounts.p(rel, a).split("/"))
+           for a in (None, "binance", "binance__a2", "okx__a123")
+           for rel in ("state/execution/round", "state/execution/hold", "state/reconciler.pid", "manager/last_reconcile.json"))
+check(same and all(ld.account_rel(J("state", "execution", "hold"), a) == hang_watch.p(J("state", "execution", "hold"), a)
+                   for a in (None, "binance", "binance__a2")),
+      "[paths] account_rel = lib/accounts.p = hang_watch.p for every account kind")
+check(ld.ACCOUNT_RE.pattern == lib_accounts.ACCOUNT_RE.pattern and ld._SCOPED_RE.pattern == lib_accounts._SCOPED_RE.pattern,
+      "[paths] the id patterns are lib/accounts' own, character for character")
+
 # ── 2. the wrapper ───────────────────────────────────────────────────────────
 A = ld._reconciler_argv
 check(A(["r.py"]) == ("r.py", False, None) and A(["r.py", "--president-stdin"]) == ("r.py", True, None)
@@ -250,7 +263,42 @@ check(open(J(WS, "state", "local_reconciler.pid")).read() == str(c.pid) and not 
       "[single] pid file, status block (no `reconcilers`) as today")
 ticks(host)
 check(len(spawned) == 1, "[single] the plan every tick starts nothing more")
+check(host.stop_reconciler(account="binance") is True and c.log == ["terminate"] and list(host._sups) == [None]
+      and host._sups[None]._proc is None,
+      "[single] stop by its legacy id = the one supervisor (no second one taking it for an orphan)")
+host.restart_reconciler(account="binance")
+c = spawned[-1]
+check(len(spawned) == 2 and "--account" not in c.argv, "[single] restart by its legacy id: the same one, no --account")
 check(host.stop_reconciler() is True and c.log == ["terminate"], "[single] stop: terminate first, as today")
+
+# an added account's idle and its between-rounds respawn read its own files
+import fcntl  # noqa: E402
+sa = ld.ReconcilerSupervisor(WS, lambda **kw: dict(kw), lambda pid: "", lambda **kw: kw, account="binance__a2")
+single_path = J(WS, "state", "accounts", "binance__a2", "reconciler.pid")
+os.makedirs(os.path.dirname(single_path), exist_ok=True)
+legacy_fd = os.open(J(WS, "state", "reconciler.pid"), os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(legacy_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+idle_legacy_held = sa.idle_for_sure()
+fd = os.open(single_path, os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+idle_own_held = sa.idle_for_sure()
+os.close(fd)
+os.close(legacy_fd)
+check(idle_legacy_held is True and idle_own_held is False,
+      "[idle] an added account's idle looks at its own singleton, not the legacy one")
+marker = J(WS, "state", "accounts", "binance__a2", "execution", "round")
+os.makedirs(os.path.dirname(marker), exist_ok=True)
+open(marker, "w").write("1")
+resp = []
+sa.respawn_if_running = lambda why: resp.append(why)
+th = sa.respawn_when_idle("keys", wait_s=10, poll_s=0.05)
+time.sleep(0.3)
+held_hold = os.path.exists(J(WS, "state", "accounts", "binance__a2", "execution", "hold"))
+legacy_hold = os.path.exists(J(WS, "state", "execution", "hold"))
+os.remove(marker)
+th.join(5)
+check(held_hold and not legacy_hold and resp == ["keys"],
+      "[idle] its respawn waits on its own round marker and holds its own rounds (state/accounts/<id>/execution/)")
 
 # ── 4. several accounts ──────────────────────────────────────────────────────
 WS2 = os.path.realpath(os.path.join(BASE, "ws2"))
@@ -371,6 +419,16 @@ PLAN["v"] = ("accounts", ["binance"], ["paper__a2"])
 host.replan()
 check(json.load(open(J(WS4, ld.ACCOUNTS_MISSING))) == {"reason": "venue", "accounts": ["paper__a2"]},
       "[plan] an unrunnable account: marker `venue`")
+PLAN["v"] = ("legacy", ["binance"], [])
+TRIPPED.clear()
+host.replan()
+host.replan()
+kept = host.plan
+host.replan()
+check(kept == ("accounts", ["binance"], ["paper__a2"]) and host.plan == ("legacy", ["binance"], []),
+      f"[plan] no handshake where it held: the accounts plan stands for {ld.ROLLBACK_MISSES - 1} more plans, then legacy")
+PLAN["v"] = ("accounts", ["binance"], ["paper__a2"])
+host.replan()
 PLAN["v"] = RuntimeError("broken lib")
 host.replan()
 check(host.plan == ("accounts", ["binance"], ["paper__a2"]), "[plan] a plan that cannot be read keeps the last one")
@@ -428,6 +486,13 @@ acc.multi_account = lambda: False
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] one account: single")
 fcl._accounts_lib = lambda: None
 check(ld.local_plan(fcl, WS5) == ("single", [None], []), "[local_plan] a lib before accounts: single")
+os.mkdir(J(WS5, ".env"))   # unreadable as a file
+try:
+    ld.local_plan(fcl, WS5)
+    got = "answered"
+except RuntimeError as e:
+    got = str(e)
+check(".env unreadable" in got, f"[local_plan] .env unreadable: no plan (the last one stands), never \"no accounts\" ({got})")
 
 # ── 8. command_listener ──────────────────────────────────────────────────────
 calls = []
@@ -474,6 +539,15 @@ try:
 except Reached:
     got = "went on"
 check(calls[-1] == "binance__a2" and got == "went on", "[delete] desktop: stopped → the delete goes on")
+cl._LOCAL_HOST = None
+try:
+    cl._remove_account("binance__a2", False)
+    got = "no error"
+except RuntimeError as e:
+    got = str(e)
+except Reached:
+    got = "went on"
+check("could not be stopped" in got, f"[delete] desktop, not the daemon's process (no host): nothing deleted ({got})")
 
 
 class NoHost:
