@@ -123,6 +123,11 @@ function box(extra) {
   const by = (r) => items.find((x) => x.ref === r);
   ok("② 新策略:「新策略， | 年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%」——固定三個數字、固定順序(canon 聊天結果卡);年化 / 回撤 = 回測頁 fmtSignedPct,Sharpe = fmtFixed(不帶 %、不帶正號);新策略不帶版號、不再寫總報酬",
     line(by("btc4h")) === "新策略， | 年化報酬 +15.12%、 | Sharpe 1.42、 | 最大回撤 −12.40%" && !("total_return" in by("btc4h").facts), line(by("btc4h")));
+  { const nv = (version) => S.resStratItems(new Map(), [{ ...list[0], version }])[0];
+    ok("② 新策略這一輪就定到 v2 以上:「新策略 v3，」(版號 mono,同聊天裡那張圖的版號);只有 v1、沒有版號照舊「新策略，」(spec clarify-form-v2 A3 第 4 點)",
+      line(nv(3)).startsWith("新策略 v3， | ") && S.resFacts(nv(3), "ok", f)[0].some((s) => s.cls === "mono" && s.text === "v3")
+      && line(nv(1)).startsWith("新策略， | ") && !("version" in nv(1).facts) && line(nv(undefined)).startsWith("新策略， | ")
+      && STR.en["res.kind.newV"] === "New strategy {v}", [line(nv(3)), line(nv(1))].join(" / ")); }
   ok("② 回測:這一輪定了新版才帶 v8(mono);Sharpe 負值 U+2212、兩位小數;子句接逗號、數字之間接頓號(canon 介面標點 2)", line(by("eth_fr")) === "回測 v8， | 年化報酬 +40.50%、 | Sharpe −0.34、 | 最大回撤 −27.81%" && S.resFacts(by("eth_fr"), "ok", f)[0].some((s) => s.cls === "mono" && s.text === "v8"), line(by("eth_fr")));
   const legacy = { ...by("eth_fr"), facts: { has_bt: true, total_return: 38.2, max_dd: -12.4 } }, half = { ...by("btc4h"), facts: { has_bt: true, ann_return: null, sharpe: 1.42, max_dd: -12.4 } };
   ok("② 舊存檔(0.1.18 以前只有 total_return)照畫總報酬;年化算不出來(null)但有 Sharpe → 只畫 Sharpe + 最大回撤;數字全是 v(ink-2),不上紅綠",

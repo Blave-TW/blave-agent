@@ -32,8 +32,10 @@ function resStratItem(x, prev, sub) {
   const f = { has_bt: !!x.hasBacktest };
   // 數字固定三個(canon › 聊天結果卡):年化、Sharpe、最大回撤——年化能跨期間比,總報酬不能。舊存檔只有 total_return 的由 resFacts 照舊畫總報酬
   if ((sub === "new" || sub === "backtest") && x.hasBacktest) { f.ann_return = resNum(x.annReturn); f.sharpe = resNum(x.sharpe); f.max_dd = resNum(x.maxDrawdown); }
-  // 版號只在這一輪真的定了新版才帶(lib/runner.py 只在明確回測時 mint);沒定版的回測寫「回測更新」
+  // 版號只在這一輪真的定了新版才帶(lib/runner.py 只在明確回測時 mint);沒定版的回測寫「回測更新」。
+  // 新策略這一輪就定到第 2 版以上時也帶,跟送進聊天那張圖的「留下第 n 版」對得上(spec clarify-form-v2 A3 第 4 點);只有 v1 不寫
   if (sub === "backtest" && Number.isInteger(x.version) && (!prev || x.version !== prev.version)) f.version = x.version;
+  if (sub === "new" && Number.isInteger(x.version) && x.version >= 2) f.version = x.version;
   const at = sub === "code" ? x.codeMtime : sub === "scan" ? x.scanMtime : Math.max(x.statsMtime || 0, x.codeMtime || 0);
   return { kind: "strategy", env: "local", ref: x.name, ver: resStratVer(x), sub, title: x.displayName || x.name, facts: f, at: at || 0 };
 }
@@ -125,8 +127,9 @@ function resFacts(item, state, f) {
     g.push([W(f.t("res.kind.code"))]);
     if (x.has_bt) g.push([W(f.t("res.notRerun"))]);
   } else {
-    if (item.sub === "new") g.push([W(f.t("res.kind.new"))]);
-    else if (Number.isInteger(x.version)) { const [a, b] = f.t("res.kind.bt").split("{v}"); g.push([W(a), W("v" + x.version, "mono"), W(b || "")].filter((s) => s.text)); }
+    const ver = (key) => { const [a, b] = f.t(key).split("{v}"); g.push([W(a), W("v" + x.version, "mono"), W(b || "")].filter((s) => s.text)); };
+    if (item.sub === "new") { if (Number.isInteger(x.version)) ver("res.kind.newV"); else g.push([W(f.t("res.kind.new"))]); }
+    else if (Number.isInteger(x.version)) ver("res.kind.bt");
     else g.push([W(f.t("res.kind.btUpd"))]);
     if (!x.has_bt) g.push([W(f.t("res.noBt"))]);
     else if (typeof x.ann_return === "number" || typeof x.sharpe === "number") { kv("bt.annReturn", x.ann_return); kv("bt.sharpe", x.sharpe, f.fixed); kv("bt.maxDrawdown", x.max_dd); }

@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import logging
 
-# Same list as lib/matplotlibrc.
-CJK_FONTS = ['Noto Sans CJK TC', 'Microsoft JhengHei', 'Noto Sans CJK SC', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'Heiti TC', 'Arial Unicode MS', 'DejaVu Sans']
+# Same list as lib/matplotlibrc (why Arial and PingFang TC: see there).
+CJK_FONTS = ['Noto Sans CJK TC', 'Arial', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'Heiti TC', 'Arial Unicode MS', 'DejaVu Sans']
 
 
 def _plt():
@@ -232,9 +232,68 @@ def plot_regime(df, result, title='Regime Analysis', vol_lookback=720, hours_per
     return output_path
 
 
-def plot_pnl(df, result, title='Strategy PnL', output_path=os.path.join(tempfile.gettempdir(), 'pnl.png'), extra_panels=None):
+# The chat copy's heading (spec clarify-form-v2-2026-12-16 A2): (pt, weight, chart_style color) per line —
+# version and status, the numbers, the strategy code. 40pt is ~15px once the 14-inch chart is shown ~372px
+# wide in the chat; the old 12pt title was ~4px.
+HEADLINE_STYLE = ((40, 'bold', 'TEXT'), (40, 'normal', 'TEXT'), (20, 'normal', 'TEXT_SOFT'))
+_HEADLINE_LEAD = 1.3     # line pitch, × font size
+_HEADLINE_PAD_IN = 0.15  # above the first line and below the last
+_SAVE_DPI = 150          # both plots savefig at this; the heading is measured at it too (glyph widths shift with dpi)
+
+
+def _fit_text(t, max_px, renderer):
+    """Shorten a drawn Text to max_px wide, ending in an ellipsis."""
+    s = t.get_text()
+    if t.get_window_extent(renderer).width <= max_px:
+        return
+    while s:
+        s = s[:-1]
+        t.set_text(s.rstrip() + '…')
+        if t.get_window_extent(renderer).width <= max_px:
+            return
+
+
+def _draw_headline(fig, ax, lines):
+    """Three left-aligned lines above the plot, flush with ax's left edge; the figure keeps its size
+    and the plot area gives up the height. A None line is left out (no version known → no first line).
+    Lays the figure out itself (tight_layout below the heading)."""
+    from lib import chart_style
+    rows = [(txt, st) for txt, st in zip(lines, HEADLINE_STYLE) if txt]
+    fig.set_dpi(_SAVE_DPI)
+    w_in, h_in = fig.get_size_inches()
+    head_in = 2 * _HEADLINE_PAD_IN + sum(st[0] * _HEADLINE_LEAD / 72 for _, st in rows)
+    fig.tight_layout(rect=(0, 0, 1, 1 - head_in / h_in))
+    x0 = ax.get_position().x0
+    renderer = fig.canvas.get_renderer()
+    max_px = (1 - x0) * w_in * fig.dpi - 16
+    y = 1 - _HEADLINE_PAD_IN / h_in
+    for txt, (pt, weight, color) in rows:
+        t = fig.text(x0, y, str(txt), ha='left', va='top', fontsize=pt, fontweight=weight,
+                     color=getattr(chart_style, color))
+        _fit_text(t, max_px, renderer)
+        y -= pt * _HEADLINE_LEAD / 72 / h_in
+
+
+def _title_or_headline(plt, fig, ax, title, headline):
+    """headline given and drawable → the heading; otherwise (or on any error) the plain title."""
+    if headline:
+        try:
+            _draw_headline(fig, ax, headline)
+            return
+        except Exception as e:  # a heading is an extra: never fail the chart over it
+            logging.warning("chart heading skipped: %s", e)
+            for t in list(fig.texts):
+                t.remove()
+    ax.set_title(title, fontsize=12)
+    plt.tight_layout()
+
+
+def plot_pnl(df, result, title='Strategy PnL', output_path=os.path.join(tempfile.gettempdir(), 'pnl.png'), extra_panels=None,
+             headline=None):
     """Generic 2-panel PnL chart: price+return / drawdown.
     extra_panels: list of dicts [{'data': array, 'label': str, 'color': str, 'hlines': [(y, color, label)]}]
+    headline: (line 1 or None, line 2 or None, line 3) drawn instead of the title (HEADLINE_STYLE);
+    only the copy that goes into the chat has one — pnl.png keeps the title.
     """
     plt = _plt()
     close  = df['Close'].values
@@ -275,7 +334,6 @@ def plot_pnl(df, result, title='Strategy PnL', output_path=os.path.join(tempfile
     lines1, labels1 = ax1.get_legend_handles_labels()
     lines2, labels2 = ax2.get_legend_handles_labels()
     ax1.legend(lines1 + lines2, labels1 + labels2, fontsize=9, loc='upper left')
-    ax1.set_title(title, fontsize=12)
 
     # Panel 2: drawdown
     axes[1].fill_between(dates, dd * 100, 0, color='#e74c3c', alpha=0.6)
@@ -293,8 +351,8 @@ def plot_pnl(df, result, title='Strategy PnL', output_path=os.path.join(tempfile
         ax.set_ylabel(panel.get('label', ''), fontsize=10)
         ax.legend(fontsize=9, loc='upper right')
 
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150)
+    _title_or_headline(plt, fig, ax1, title, headline)
+    plt.savefig(output_path, dpi=_SAVE_DPI)
     plt.close()
     print(f'Chart saved: {output_path}')
     return output_path
@@ -460,9 +518,9 @@ def bh_benchmark(bench_close, close_df, kind, symbol, adjusted=True):
 
 
 def plot_pnl_portfolio(pf_ret, close_df, title='Portfolio PnL', output_path=os.path.join(tempfile.gettempdir(), 'pnl.png'),
-                       bench_pct=None, bench_line=None, bench_label=None):
+                       bench_pct=None, bench_line=None, bench_label=None, headline=None):
     """2-panel PnL chart for Type C strategies. bench_pct: DataFrame with p5/p50/p95 columns;
-    bench_line: a buy-and-hold equity Series over the same bars."""
+    bench_line: a buy-and-hold equity Series over the same bars. headline: as plot_pnl's."""
     plt = _plt()
     pf_equity = np.cumprod(1 + pf_ret.values)
     dd  = pf_equity / np.maximum.accumulate(pf_equity) - 1
@@ -483,14 +541,17 @@ def plot_pnl_portfolio(pf_ret, close_df, title='Portfolio PnL', output_path=os.p
     ax1.set_ylabel('Portfolio Value')
     ax1.legend(fontsize=9)
     ax1.grid(alpha=0.3)
-    ax1.set_title(title)
 
     ax2.fill_between(idx, dd, 0, color='#2196F3', alpha=0.4)
     ax2.set_ylabel('Drawdown')
     ax2.grid(alpha=0.3)
 
-    plt.tight_layout()
-    plt.savefig(output_path, dpi=150)
+    if headline:
+        _title_or_headline(plt, fig, ax1, title, headline)
+    else:
+        ax1.set_title(title)
+        plt.tight_layout()
+    plt.savefig(output_path, dpi=_SAVE_DPI)
     plt.close()
     print(f'Chart saved: {output_path}')
     return output_path

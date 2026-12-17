@@ -538,7 +538,7 @@ for (const lang of ["zh", "en"]) {
     "res.type.research": "workspace_res_type_research", "res.type.morning": "workspace_res_type_morning", "res.type.performance": "workspace_res_type_performance",
     "res.pos.peak": "workspace_res_pos_peak", "res.pos.inside": "workspace_res_pos_inside", "res.pos.outside": "workspace_res_pos_outside",
     "res.pos.outscan": "workspace_res_pos_outscan", "res.pos.atPlateau": "workspace_res_pos_atplateau",
-    "res.kind.new": "workspace_res_kind_new", "res.kind.bt": "workspace_res_kind_bt", "res.kind.btUpd": "workspace_res_kind_bt_upd", "res.kind.scan": "workspace_res_kind_scan",
+    "res.kind.new": "workspace_res_kind_new", "res.kind.newV": "workspace_res_kind_new_v", "res.kind.bt": "workspace_res_kind_bt", "res.kind.btUpd": "workspace_res_kind_bt_upd", "res.kind.scan": "workspace_res_kind_scan",
     "res.kind.code": "workspace_res_kind_code", "res.noBt": "workspace_res_no_bt", "res.notRerun": "workspace_res_not_rerun", "res.later": "workspace_res_later" };
   const SEP = new Set(["res.sep", "res.sepList"]);
   for (const lang of ["zh", "en"]) {

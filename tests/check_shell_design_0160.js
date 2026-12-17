@@ -57,7 +57,7 @@ const STR = vm.runInNewContext(read("strings.js").replace(/^const STRINGS/m, "va
 
 // ④ 聊天欄的圖
 class N {
-  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this.className = ""; this.dataset = {}; this.attrs = {}; this.style = {}; this.on = {}; this.hidden = false; this.textContent = ""; }
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this.className = ""; this.dataset = {}; this.attrs = {}; this.style = {}; this.on = {}; this.hidden = false; this.textContent = ""; this.scrollLeft = 0; this.scrollWidth = 0; this.clientWidth = 0; }   // 捲動幾何與跟到最右在 check_shell_img_strip_follow.js
   get classList() { const n = this; return { contains: (c) => n.className.split(/\s+/).includes(c), add: (c) => { n.className = (n.className + " " + c).trim(); } }; }
   appendChild(c) { if (c.parentNode) c.parentNode.children.splice(c.parentNode.children.indexOf(c), 1); c.parentNode = this; this.children.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(c)); }
@@ -76,7 +76,7 @@ class N {
   ["lb-img", "lb-n", "lb-prev", "lb-next", "lb-cap", "lb-close", "lb-scrim", "view-ws"].forEach((id) => { E[id] = new N("div"); });
   const ctx = { document: { createElement: (t) => new N(t), activeElement: null }, chatEl: () => chat, busy: { el: busyEl }, busyPin: () => chat.appendChild(busyEl), scrollChat: () => {}, t: (k, v) => k + (v ? JSON.stringify(v) : ""),
     trackFeature: (n) => tracked.push(n), requestAnimationFrame: (f) => f(), ResizeObserver: undefined, $: (id) => E[id] };
-  vm.runInNewContext("const LB = { list: [], i: 0 };\nconst IMG_DRAG_PX = 8;\n" + ["lbItems", "lbOpen", "lbShow", "chatImgPrev", "chatImgBtn", "chatImgStrip", "chatImgRelabel", "addImage"].map((n) => cutFn(app, n)).join("\n")
+  vm.runInNewContext("const LB = { list: [], i: 0 };\nconst IMG_DRAG_PX = 8;\n" + cutConst(app, "IMG_STRIP_KEYS") + "\n" + ["lbItems", "lbOpen", "lbShow", "chatImgQuiet", "chatImgHand", "chatImgAtEnd", "chatImgFocusShown", "chatImgToEnd", "chatImgPrev", "chatImgBtn", "chatImgStrip", "chatImgRelabel", "addImage"].map((n) => cutFn(app, n)).join("\n")
     + "\nthis.add = addImage; this.LB = LB; this.lbItems = lbItems;", ctx);
   const kinds = () => chat.children.filter((n) => n !== busyEl).map((n) => n.classList.contains("img-strip") ? "strip:" + n.querySelectorAll(".img-zoom").length : n.classList.contains("img") ? "one" : "text");
   ctx.add("a.png", "權益曲線");
@@ -97,7 +97,7 @@ class N {
   ok("④ 點第三張:左上 3 / 4、上一張下一張都能按、說明字出、記 chat_img_zoom", E["lb-n"].textContent === "3 / 4" && !E["lb-n"].hidden && !E["lb-prev"].disabled && !E["lb-next"].disabled && E["lb-cap"].textContent === "熱圖" && tracked.includes("chat_img_zoom"));
   ok("④ 鍵盤與關閉:← → 切換、Tab 只在三顆鈕間轉、關掉後焦點回當下那張並捲進可視範圍", /e\.key === "ArrowLeft" \|\| e\.key === "ArrowRight"/.test(app) && /\["lb-close", "lb-prev", "lb-next"\]\.map\(\$\)\.filter\(\(b\) => !b\.hidden && !b\.disabled\)/.test(app)
     && /cur\.focus\(\); cur\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);/.test(cutFn(app, "lbClose")));
-  ok("④ 膠捲第一次被橫捲記 chat_img_scroll(每條一次;第一張換成膠捲那一下不算)", /if \(!told && !el\.blaveSilent\) \{ told = true; trackFeature\("chat_img_scroll"\); \}/.test(cutFn(app, "chatImgStrip"))); }
+  ok("④ 膠捲第一次被用戶橫捲記 chat_img_scroll(每條一次;只認手勢,行為測試在 check_shell_img_strip_follow.js)", /if \(!told && el\.blaveGesture\) \{ told = true; trackFeature\("chat_img_scroll"\); \}/.test(cutFn(app, "chatImgStrip"))); }
 
 // ⑤ 其他
 { ok("⑤ R5-5〔留在這台電腦〕:有 pid 才出、切回本機、焦點給策略頁頭、記 cloud_stay_local;字兩語", /if \(pid\) act\.appendChild\(btn\("btn-quiet hit44", t\("env\.open\.stayLocal"\)/.test(trade) && /envSwitchGuarded\("local"\);/.test(trade)

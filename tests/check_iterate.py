@@ -12,8 +12,9 @@ audit M1, M2, S1–S6, S11, S12). Real runner backtests in a temp workspace; the
   - close_turn reports the sessions for telemetry; a baseline-only session is dropped, a stopped one closed as it stands
   - finish restores an untested edit and skips the rerun when the exec test is there; no second session after finish
   - exposure is measured inside iterate (empty / NaN weights never fail the run or block every round)
-  - finish putting a version back pushes that version's chart into the chat last; the restore button's quiet
-    rerun, the exec-test rerun and close_turn push none
+  - finish putting a version back pushes that version's chart into the chat last, and so does finish's exec-test
+    rerun (the closing 「留下第 n 版」 chart, spec clarify-form-v2 A3); the restore button's quiet rerun, a finish
+    that skips the rerun and close_turn push none; the pushed copy is a temp file, never strategies/<name>/pnl.png
 
 Run: cd blave-agent && MPLBACKEND=Agg .venv/bin/python tests/check_iterate.py
 """
@@ -569,11 +570,11 @@ def inproc_run(argv, cwd, env, **kw):
     return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-pushes, tg = [], []
+pushes, tg, push_dirs = [], [], []
 _real_push, _real_tg = notify.report_photo_web, notify.send_photo
 notify.send_photo = lambda path, caption=None: tg.append(Path(path).name)
-notify.report_photo_web = lambda path, caption=None: pushes.append(
-    (Path(path).name, it.S.load_index(PH)["current"], ph_ret()))
+notify.report_photo_web = lambda path, caption=None: (push_dirs.append(Path(path).parent), pushes.append(
+    (Path(path).name, it.S.load_index(PH)["current"], ph_ret())))
 it._quiet_rerun, _stub_rerun = _real_quiet_rerun, it._quiet_rerun
 it.subprocess = types.SimpleNamespace(run=inproc_run)
 try:
@@ -613,10 +614,16 @@ try:
     tg.clear()
     finish_out(PH)
     xt = json.loads((PH_SRC.parent / "stats.json").read_text()).get("exec_test")
-    check(no_xt and strategy.load_index(PH)["current"] == v5 and pushes == [] and tg == [] and isinstance(xt, dict)
-          and strategy.hash_matches(PH_SRC.read_bytes(), xt.get("code_hash")),
-          "finish with nothing to put back: the exec-test rerun fills 成交測試 and pushes nothing (no duplicate chart)",
+    check(no_xt and strategy.load_index(PH)["current"] == v5 and pushes == [("pnl.png", v5, ph_ret())] and tg == ["pnl.png"]
+          and isinstance(xt, dict) and strategy.hash_matches(PH_SRC.read_bytes(), xt.get("code_hash")),
+          "finish with nothing to put back: the exec-test rerun fills 成交測試 and pushes the closing chart once",
           (no_xt, pushes, tg, xt and xt.get("code_hash")))
+    pushes.clear()
+    tg.clear()
+    finish_out(PH)
+    check(pushes == [] and tg == [], "finish again: the exec test is there, no rerun, no chart", (pushes, tg))
+    check(push_dirs and PH_SRC.parent not in push_dirs and all(not d.exists() for d in push_dirs),
+          "every pushed chart was a temp copy outside the strategy folder, removed after the run", push_dirs)
 
     T_PH2 = "c2" * 8
     ledger(T_PH2, "full", 10, deadline=time.time() + 600)

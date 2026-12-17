@@ -7056,6 +7056,9 @@ msgstr "看策略"
 msgid "res.kind.new"
 msgstr "新策略"
 
+msgid "res.kind.newV"
+msgstr "新策略 {v}"
+
 msgid "res.kind.bt"
 msgstr "回測 {v}"
 
