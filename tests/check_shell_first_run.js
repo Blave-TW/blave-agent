@@ -133,7 +133,7 @@ t("web:* 對話不出綁卡卡片(外殼那道;runtime 另擋兩個來源)", /if
 t("first_run_none chunk:先收著,回合結束畫兩顆", /c\.type === "first_run_none"[\s\S]{0,80}frNoneChunk\(\)/.test(app) && /if \(typeof frTurnEnd === "function"\) frTurnEnd\(!stopped && !faulted\);/.test(app));
 t("送出的那一句是泡泡全文,不是 lib.msgLocal;官方帶 official:<id>、上網找帶 web:<市場>", /frSend\(t\("fr\.me", \{ name: s\.title \}\), "official:" \+ id, resumed\)/.test(rsrc) && !/lib\.msgLocal/.test(rsrc) && /frSend\(t\("fr\.webMsg\." \+ mkt\), "web:" \+ mkt, false\)/.test(rsrc));
 t("旗標先寫再送;送不出去就清", /await frFlagSet\(value\);[\s\S]{0,200}csSendAway[\s\S]{0,200}if \(!ok\) \{ await frFlagSet\(null\);/.test(rsrc));
-t("index.html 載入 firstrun.css 與 firstrun.js(緊接在 welcome.js 之前,最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="firstrun\.js"><\/script>\n<script src="welcome\.js"><\/script>/.test(read(path.join(R, "index.html"))));
+t("index.html 載入 firstrun.css 與 firstrun.js(接在 answers.js 之後;userdata.js → welcome.js 與最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="answers\.js"><\/script>\n<script src="firstrun\.js"><\/script>/.test(read(path.join(R, "index.html"))));
 const css = read(path.join(R, "firstrun.css"));
 t("置中 CSS:中央欄、分隔線、細軌都不畫,內容 640 置中;只用 token", /html\.fr-solo \.pane-main, html\.fr-solo #div-chat, html\.fr-solo #chat-strip \{ display: none; \}/.test(css) && /max-width: 640px/.test(css) && !/#[0-9a-fA-F]{3,6}\b/.test(css) && !/\d+ms\b/.test(css));
 t("滑動用 --motion-travel、減少動態直接到位", /transform var\(--motion-travel\) var\(--ease-standard\)/.test(rsrc) && /if \(!pane \|\| reducedMotion\(\)\) return;/.test(rsrc));
