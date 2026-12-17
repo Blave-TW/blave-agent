@@ -13,6 +13,8 @@
 /* 資料清單在置中的首頁裡:摺疊鈕跟籤同一條中線;展開的清單寬度照中欄(cqw = .main-empty 內容寬),最寬 760,同原本步驟清單那一欄 */
 .fin-grp .wl-fold { align-self: center; }
 .fin-grp .wl { width: min(760px, 100cqw); }
+/* 分段鈕在首頁裡靠左:跟小標、資料列、〔看全部資料〕同一條左緣(上半部置中、清單一組靠左;設計稽核 home-wc-removal 必修 2) */
+.fin-grp .wl-top { justify-content: flex-start; }
 /* 雲端停機／過時那一行(welcome.js wcAlert):紅短劃＋一句＋Arrow link;過時是灰短劃、沒有鈕 */
 .wc-alert { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-16) 0 0; min-height: 32px; font-size: 13px; line-height: 1.6; color: var(--ink-2); }
 .fin-grp .wc-alert { margin: 0; }

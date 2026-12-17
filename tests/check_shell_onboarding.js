@@ -56,7 +56,7 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   const mk = (o) => {
     const els = {}; ["wf", "wf-po", "wl-fold", "wl"].forEach((id) => { els[id] = el(id); }); els["wl-fold"].hidden = false;
     const log = [];
-    const C = { $: (id) => els[id], LANG: "zh", JSON, Object, Number, WC: { shown: o.shown !== false, key: null }, ENVNOW: "local", onbEnv: () => C.ENVNOW, wcPaint: () => log.push("wcPaint"),
+    const C = { $: (id) => els[id], LANG: "zh", JSON, Object, Number, WC: { shown: o.shown !== false, key: null }, ENVNOW: "local", onbEnv: () => C.ENVNOW, wcPaint: () => log.push("wcPaint"), wlPin: (on) => log.push("pin:" + on),
       RP: { list: [{ name: "a", hasBacktest: !!o.bt }] }, trExecState: () => "idle", trWith: (L, f) => f(), trStored: () => C.STORED, trZDraft: () => !!o.draft, STORED: o.stored || {},
       TR_BAGS: { local: { st: o.known === false ? { report: null } : { report: {} } }, cloud: { st: { report: {} }, list: [{ name: "c", hasBacktest: !!o.cbt }], listLoaded: o.cloaded !== false } } };
     vm.createContext(C); vm.runInContext(cutFn(src, "onbData") + "\n" + cutFn(src, "onbPaint"), C);
@@ -70,13 +70,13 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   { const x = mk({ bt: false, cbt: true }); x.C.ENVNOW = "cloud"; x.C.onbPaint(); const a = x.els["wf-po"].hidden;
     const y = mk({ bt: true, cbt: true, cloaded: false }); y.C.ENVNOW = "cloud"; y.C.onbPaint();
     ok("② 雲端視角看雲端那一份(本機沒回測、雲端回測過 → 出);雲端清單還沒載入不下結論(不出)", a === false && y.els["wf-po"].hidden === true, JSON.stringify([a, y.els["wf-po"].hidden])); }
-  { const x = mk({ bt: true }), f = x.els["wl-fold"], w = x.els.wl, seen = [];
+  { const x = mk({ bt: true }), f = x.els["wl-fold"], w = x.els.wl, seen = [], pins = () => x.log.filter((l) => /^pin/.test(l)).join();
     const snap = (tag) => seen.push([tag, f.hidden, w.hidden, f.attrs["aria-expanded"] || null].join());
     w.hidden = false; f.attrs["aria-expanded"] = "true"; x.C.onbPaint(); snap("local-open");
-    x.C.ENVNOW = "cloud"; x.C.onbPaint(); snap("cloud");
+    x.C.ENVNOW = "cloud"; x.C.onbPaint(); snap("cloud"); const pinCloud = pins();
     x.C.ENVNOW = "local"; x.C.onbPaint(); snap("local");
     ok("② 雲端視角不出「可以回測的資料」(雲端主機含資料,免費 vs Blave 兩欄會講錯事實):#wl-fold 收掉、#wl 收起、aria-expanded false;本機照舊(展開著的不被收);切回本機 #wl-fold 再出現",
-      JSON.stringify(seen) === JSON.stringify(["local-open,false,false,true", "cloud,true,true,false", "local,false,true,false"]), JSON.stringify(seen)); }
+      JSON.stringify(seen) === JSON.stringify(["local-open,false,false,true", "cloud,true,true,false", "local,false,true,false"]) && pinCloud === "pin:false", JSON.stringify([seen, pinCloud])); }
   { const x = mk({ bt: true }); x.C.onbPaint(); x.els["wf-po"].hidden = "untouched"; x.C.onbPaint(); const same = x.els["wf-po"].hidden;
     x.C.STORED = { a: 5 }; x.C.onbPaint(); const flip = x.els["wf-po"].hidden;
     ok("② 指紋沒變第二次不碰 DOM(trPoll 每輪都叫);加過了(金額 > 0)指紋變、那顆收起;每一輪都先叫 wcPaint(在指紋 return 之前:切視角、雲端停機也要跟)",
@@ -103,6 +103,16 @@ const noCmt = (x) => x.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
   vm.createContext(W); vm.runInContext(cutFn(src, "wcPaint"), W);
   W.wcPaint(); W.WC.shown = true; W.wcPaint(); W.E = "cloud"; W.wcPaint();
   ok("② wcPaint:每次都叫首開卡 frSync;首頁出來之後才畫停機那一行,本機給 null、雲端給 libCloud()", calls.join() === "fr,fr,alert:null,fr,alert:stopped", calls.join()); }
+// 展開資料清單不讓首頁跳(設計稽核 home-wc-removal 必修 1):wlPin 原文接假 DOM、摺疊鈕與縮放的接線;必修 2:分段鈕在首頁裡靠左
+{ const wf = { style: { marginTop: "", marginBottom: "" }, getBoundingClientRect: () => ({ top: 342 }) }, me = { scrollTop: 30, getBoundingClientRect: () => ({ top: 100 }) };
+  const C = { $: (id) => (id === "wf" ? wf : me), getComputedStyle: () => ({ paddingTop: "24px" }), parseFloat, Math };
+  vm.createContext(C); vm.runInContext(cutFn(src, "wlPin"), C);
+  C.wlPin(true); const on = [wf.style.marginTop, wf.style.marginBottom].join(); C.wlPin(false); const off = [wf.style.marginTop, wf.style.marginBottom].join();
+  const fold = /^\$\("wl-fold"\)\.addEventListener\("click", \(\) => \{\n[\s\S]*?\n\}\);/m.exec(src), css = read(path.join(R, "welcome.css"));
+  ok("② 展開清單:#wf 上緣釘在展開前的位置(相對中欄內容,算進已捲的距離)、下緣 auto 讓清單往下長;收合放掉回到置中;摺疊鈕先釘再展開;縮放視窗放掉;雲端收起清單也放掉",
+    on === "248px,auto" && off === "," && !!fold && fold[0].indexOf("wlPin(open);") > 0 && fold[0].indexOf("wlPin(open);") < fold[0].indexOf('$("wl").hidden = !open;')
+    && /window\.addEventListener\("resize", \(\) => wlPin\(false\)\);/.test(src) && /fold\.setAttribute\("aria-expanded", "false"\); wlPin\(false\); \}/.test(cutFn(src, "onbPaint")), JSON.stringify([on, off]));
+  ok("② 首頁裡市場分段鈕靠左(.fin-grp .wl-top flex-start),跟小標、資料列同一條左緣", /\.fin-grp \.wl-top \{ justify-content: flex-start; \}/.test(css)); }
 // ── en Title Case(設計稽核 P2-5)──
 { const S = {}; vm.createContext(S); vm.runInContext(read(path.join(R, "strings.js")).replace(/^const STRINGS/m, "var STRINGS"), S);
   ok("② en:tr.pick／tr.pick.title = Pick Strategies、po.goAmounts = Set Amounts(同一位置的兩種字一起 Title Case);zh 選擇策略／設定金額",

@@ -141,12 +141,22 @@ $("wl-seg").addEventListener("click", (e) => { const b = e.target.closest("butto
 $("wl-all").addEventListener("click", wdDocs);
 
 
-/* ── 可以回測的資料 ›(§1.5):每次開 app 都收起來,不記住 ── */
+/* ── 可以回測的資料 ›(§1.5):每次開 app 都收起來,不記住 ──
+   首頁垂直置中(.wc-fin margin: auto):展開時把 #wf 的上緣釘在展開前的位置、清單往下長(放不下中欄自己捲),
+   不然整組重新置中、剛按的鈕跑走(設計稽核 home-wc-removal 必修 1)。收合、縮放視窗、雲端收起清單時放掉,回到置中 */
+function wlPin(on) {
+  const wf = $("wf");
+  if (!on) { wf.style.marginTop = ""; wf.style.marginBottom = ""; return; }
+  const me = $("main-empty"), top = wf.getBoundingClientRect().top - me.getBoundingClientRect().top - parseFloat(getComputedStyle(me).paddingTop) + me.scrollTop;
+  wf.style.marginTop = Math.max(0, top) + "px"; wf.style.marginBottom = "auto";
+}
 $("wl-fold").addEventListener("click", () => {
   const open = $("wl").hidden;
+  wlPin(open);
   $("wl").hidden = !open; $("wl-fold").setAttribute("aria-expanded", String(open));
   if (open) trackFeature("wd_fold_open");
 });
+window.addEventListener("resize", () => wlPin(false));
 
 /* ── 首頁(#wf)── */
 // retried:清單讀不到只重試一次的語言;synced:對帳過的(帳號, 清單)資料權限組;key:首頁的指紋
@@ -223,7 +233,7 @@ function onbPaint() {
   // 雲端主機本來就含 Blave 資料(主機費含資料費):「免費 vs Blave 資料」那份清單在雲端會講錯事實,同網頁歡迎頁不出
   const cloud = env === "cloud", fold = $("wl-fold");
   fold.hidden = cloud;
-  if (cloud) { $("wl").hidden = true; fold.setAttribute("aria-expanded", "false"); }
+  if (cloud) { $("wl").hidden = true; fold.setAttribute("aria-expanded", "false"); wlPin(false); }
 }
 // 〔加到策略組合〕:到策略組合頁並打開選擇策略框,讓用戶自己勾(不替他挑一支)
 $("wf-po").addEventListener("click", () => { trackFeature("wf_po_add"); poPick(); });
