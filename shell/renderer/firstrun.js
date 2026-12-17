@@ -264,7 +264,7 @@ function frPaintActs() {
 function frRepaint() {
   if (FR.phase !== "shown" || !FR.el) return;
   const T = CS.tabs.get(FR.sid);
-  if (!T || T.closed || T.dead) { FR.phase = "gone"; FR.el = null; return; }
+  if (!T || T.closed || T.dead) { FR.phase = "gone"; FR.el = null; frPayClear(); return; }
   if (LANG !== FR.lang && LIB.data && LIB.data.lang === LANG) { const s = LIB.data.strategies.find((x) => x && x.id === FR.id); if (s) { FR.s = s; try { frRender(); } catch (_) { } return; } }
   frPaintActs();
 }
@@ -392,7 +392,7 @@ async function frInstall(resumed) {
     libPendingSet(id, { id, env: "local", before, sid: FR.sid }); LIB.noNew = null; libTrack("library_use");
     trackEvent("lib_use_mkt", { mkt: libMarket(s) || "unk" });
     try { window.blave.trackEvent("lib_pick", { data: libPickData(s) }); } catch (_) { }
-    FR.phase = "sent";
+    FR.phase = "sent"; frPayClear();   // 卡上兩顆跟著收:藏著的付款等待行要放回來
     return true;
   } finally { FR.busy = false; libSync(); frPaintActs(); }
 }
@@ -547,7 +547,7 @@ async function frWebGo(b, mkt) {
     try { await window.blave.browserPrefsSet({ enabled: true }); } catch (_) { return; }
     if (typeof libIdeaSync === "function") await libIdeaSync();
   }
-  if (await frSend(t("fr.webMsg." + mkt), "web:" + mkt, false)) { FR.phase = "sent"; frPaintActs(); try { window.blave.trackEvent("idea_sent", { from: "first_run" }); } catch (_) { } }
+  if (await frSend(t("fr.webMsg." + mkt), "web:" + mkt, false)) { FR.phase = "sent"; frPayClear(); frPaintActs(); try { window.blave.trackEvent("idea_sent", { from: "first_run" }); } catch (_) { } }
 }
 /* runtime 的 first_run_none(上網找一個點子都沒有):回合結束在回覆下面畫〔再找一次〕〔從頭做並回測〕(spec §6.5) */
 function frNoneChunk() { FR.noneSid = sessionId; }
@@ -578,7 +578,7 @@ function frResume(r) { trackEvent("fr_resume", { r }); }
 /* 登出、換帳號:接續意圖作廢(app.js againPaint 經 frSync 換鈕)。登入狀態翻轉換一代;每次登入成功(app.js oauthStart,所有登入都走那裡)
    也換一代:已登入時重新登入成另一個帳號,hasToken 一直是 true。spec §5.3 意圖裡的 token 就是這個代數(renderer 拿不到也不該拿 token) */
 function frAuthTick() { const tok = !!hasToken; if (FR.tok !== null && FR.tok !== tok) frAuthNew(); FR.tok = tok; }
-function frAuthNew() { FR.gen++; frPayClear(); }
+function frAuthNew() { FR.gen++; frPayClear(); frPaintActs(); }
 
 // 開機那次 enterWorkspace 可能在這支載入前就跑完(同 welcome.js 檔尾的補叫):工作頁已經露出就補開始
 if (!$("view-ws").hidden) frStart();

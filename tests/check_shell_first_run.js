@@ -165,12 +165,13 @@ const fnOf = (name) => {
   throw new Error("unbalanced " + name);
 };
 const lineOf = (re) => { const m = rsrc.match(re); if (!m) throw new Error("no " + re); return m[0]; };
-const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid"];
+const PAY_FNS = ["frPayShow", "frPayClear", "frPayBoxClosed", "frPayWait", "frPayDrop", "frPayResult", "frSent", "frAuthTick", "frAuthNew", "frSend", "frPlanPaid", "frWebGo", "frRepaint"];
 const payKit = () => new Function("frInstallMsg", `
   let FR, P3, sessionId, hasToken, RP, CS, scrimOpen = false, flagOk = true;
   const ev = [], flags = [], sent = [], timers = [];
   const FR_INTENT_MS = 30 * 60000, FR_PAY_POLL_MS = 5000, FR_PAY_WAIT_MS = 60000;
-  const window = { blave: { accountStatus: () => new Promise(() => {}) } }, hasData = () => false, acctSet = () => {};
+  const window = { blave: { accountStatus: () => new Promise(() => {}), trackEvent: () => {} } }, hasData = () => false, acctSet = () => {};
+  const cur = "apikey", acct = null, LIB = { brOn: true }, t = (k) => k, LANG = "zh";
   const frPaintActs = () => {}, frNone = () => {}, frResume = (r) => ev.push(r), tabShow = () => {};
   const $ = (id) => (id === "del-scrim" ? { hidden: !scrimOpen } : null);
   const setTimeout = (fn) => { timers.push(fn); return timers.length; }, clearTimeout = () => {};
@@ -227,16 +228,24 @@ t("P2-4:oauthStart 成功後叫 frAuthNew(所有登入都走那裡)", /const r =
 { const K = payKit(); K.init({ FR: frSt(), P3: { wait: null, busy: false } });
   K.FR.pay.link = true; K.frPayBoxClosed(); K.run();
   t("P2-3:框腳〔用加密貨幣轉帳〕那一下的關框不算放棄", K.FR.pay !== null); }
+let asyncRan = 0;
 const T1 = { closed: false, dead: false }, CS1 = { tabs: new Map([["s1", T1]]), cur: T1 };
 [[{ list: [] }, true, "fr.me", ["official:102"], "本機沒回測、旗標寫進去 → 送首開那句、帶旗標"],
   [{ list: [{ hasBacktest: true }] }, true, "plain", [null], "本機已有回測 → 不寫旗標(寫 null)、送一般安裝句"],
   [{ list: [] }, false, "plain", ["official:102", null], "旗標寫不進去 → 清掉、送一般安裝句"],
 ].forEach(([RP, flagOk, want, flags, label]) => {
   const K = payKit(); K.init({ FR: frSt(), P3: {}, RP, CS: CS1, flagOk });
-  K.frSend("fr.me", "official:102", false, "plain").then((ok) => t("P2-5:" + label, ok && K.sent.join() === want && JSON.stringify(K.flags) === JSON.stringify(flags), { sent: K.sent, flags: K.flags }));
+  K.frSend("fr.me", "official:102", false, "plain").then((ok) => { asyncRan++; t("P2-5:" + label, ok && K.sent.join() === want && JSON.stringify(K.flags) === JSON.stringify(flags), { sent: K.sent, flags: K.flags }); });
 });
 { const K = payKit(); K.init({ FR: frSt(), P3: {}, RP: { list: [{ hasBacktest: true }] }, CS: CS1 });
-  K.frSend("web", "web:crypto", false).then(() => t("上網找那條不帶退回句:照寫旗標照送", K.sent.join() === "web" && JSON.stringify(K.flags) === '["web:crypto"]')); }
+  K.frSend("web", "web:crypto", false).then(() => { asyncRan++; t("上網找那條不帶退回句:照寫旗標照送", K.sent.join() === "web" && JSON.stringify(K.flags) === '["web:crypto"]'); }); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt(), P3: { wait: { tier: "agent" } }, CS: CS1 });
+  K.frPayWait(c); K.FR.sending = false;
+  K.frWebGo(null, "crypto").then(() => { asyncRan++; t("P1-1:付款頁開著時按次鈕送出上網找 → 等待行放回來、意圖清掉(新的一句)", K.sent.join() === "fr.webMsg.crypto" && !c.el.hidden && K.FR.pay === null && K.FR.phase === "sent", { sent: K.sent, hid: c.el.hidden }); }); }
+{ const K = payKit(), c = card(); K.init({ FR: frSt({ el: {} }), P3: { wait: { tier: "agent" } }, CS: { tabs: new Map(), cur: null } });
+  K.frPayWait(c); K.frRepaint();
+  t("P1-1:卡那條對話關掉 → 等待行放回來、意圖清掉", !c.el.hidden && K.FR.pay === null && K.FR.phase === "gone"); }
+t("P1-1:官方那句送出成功也收意圖(卡上兩顆跟著收)", /FR\.phase = "sent"; frPayClear\(\);/.test(rsrc));
 t("清意圖只有 frPayClear 一處(先放回等待行)", (rsrc.match(/FR\.pay = null/g) || []).length === 1 && /function frPayClear\(\) \{ frPayShow\(\); FR\.pay = null; \}/.test(rsrc));
 
 t("index.html 載入 firstrun.css 與 firstrun.js(接在 answers.js 之後;userdata.js → welcome.js 與最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="answers\.js"><\/script>\n<script src="firstrun\.js"><\/script>/.test(read(path.join(R, "index.html"))));
@@ -273,6 +282,7 @@ t("上網找的三句逐字照 spec §6 表", zh.get("fr.webMsg.crypto") === "�
 t("隱私清單多一句 step.7(fr_*)", /\["step", 7\]/.test(app) && zh.has("priv.c.step.7") && en.has("priv.c.step.7"));
 
 setTimeout(() => {
+  t("非同步那幾條都有跑到(promise 卡住不會靜默略過)", asyncRan === 5, asyncRan);
   if (fails) { console.log(`\n${fails} FAILED`); process.exit(1); }
   console.log("\nall ok");
 }, 0);
