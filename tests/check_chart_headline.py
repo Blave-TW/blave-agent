@@ -176,6 +176,15 @@ os.environ.pop("BLAVE_PUSH_CHART")
 check(_chs(LIB, LSRC.parent, code, None, 0) is None and _chs(LIB, LSRC.parent, code, 3, None) == "plain",
       "no version → None; counter unreadable → no check status")
 
+# index.json unreadable but blobs stored: the counter cannot be told → no check status (audit P3-1)
+vi = Path(strategy.versions_dir(NAME)) / "index.json"
+good = vi.read_bytes()
+vi.write_text("{broken")
+check(runner._version_counter(NAME) is None, "unreadable index beside v*.json → counter None (heading writes no check status)")
+vi.write_bytes(good)
+check(runner._version_counter("nosuch") == 0 and runner._version_counter(NAME) == json.loads(good)["counter"],
+      "no versions yet → 0; a readable index → its counter")
+
 # half-updated lib: a plotter that refuses headline= → pnl.png goes out as before
 runner.plot_pnl = lambda *a, **k: (_ for _ in ()).throw(TypeError("headline")) if "headline" in k else _real_plot(*a, **k)
 logging.disable(logging.WARNING)
@@ -247,6 +256,19 @@ for nm, long_code in (("ascii", "breakout_" + "x" * 200), ("cjk", "很長的策�
     cols = np.where((band < 200).any(axis=0))[0]
     check(cols.size and cols.max() < px.shape[1] - 10, f"long {nm} code: the saved heading ends ≥ 10px inside the right edge",
           (int(cols.max()) if cols.size else None, px.shape[1]))
+
+# the bold first line has a bold Chinese face to resolve to (designer clarify-a-chart-font: Heiti TC has none)
+from matplotlib import font_manager as fm
+chain = {w: [(str(f), getattr(f, "face_index", 0)) for f in fm.fontManager._find_fonts_by_props(
+    fm.FontProperties(family=analysis.CJK_FONTS, weight=w))] for w in ("normal", "bold")}
+cjk = {w: next((f for f in c if "PingFang" in f[0] or "NotoSansCJK" in f[0].replace(" ", "") or "JhengHei" in f[0].replace(" ", "")
+                or "msjh" in f[0].lower()), None) for w, c in chain.items()}
+if None in cjk.values() and sys.platform != "darwin":   # every Mac has PingFang TC: missing there = the list lost it
+    print("  SKIP  bold Chinese face: none of PingFang TC / Noto Sans CJK / JhengHei on this machine", chain["normal"][:3])
+else:
+    check(cjk["bold"] != cjk["normal"], "bold and normal resolve to different Chinese faces (path, face index)", cjk)
+check(chain["normal"][0][0] != chain["bold"][0][0] or "Noto" in chain["normal"][0][0],
+      "digits and the minus come from Arial / Noto (Latin face first), bold has its own file", [c[0] for c in chain.values()])
 
 fig, ax = plt.subplots(figsize=(14, 8))
 analysis._draw_headline(fig, ax, ("第 1 版", "總報酬 1%", "x" * 400))

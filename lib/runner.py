@@ -1291,9 +1291,15 @@ def _short_symbol(sym):
 
 
 def _version_counter(name):
+    """index.json's counter before this run mints; 0 when there are no versions yet. None when it cannot
+    be told: an unreadable index beside stored v*.json blobs (_index_for_mint rebuilds from them and
+    the same code gets its old number back) — the heading then says no check status."""
     try:
-        from lib.strategy import load_index
-        c = (load_index(name) or {}).get('counter')
+        from lib.strategy import load_index, versions_dir
+        idx = load_index(name)
+        if idx is None:
+            return None if any(Path(versions_dir(name)).glob('v*.json')) else 0
+        c = idx.get('counter')
         return int(c) if c is not None else 0
     except Exception:
         return None

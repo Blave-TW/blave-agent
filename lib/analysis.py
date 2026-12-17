@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 import logging
 
-# Same list as lib/matplotlibrc.
-CJK_FONTS = ['Noto Sans CJK TC', 'Microsoft JhengHei', 'Noto Sans CJK SC', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'Heiti TC', 'Arial Unicode MS', 'DejaVu Sans']
+# Same list as lib/matplotlibrc (why Arial and PingFang TC: see there).
+CJK_FONTS = ['Noto Sans CJK TC', 'Arial', 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans CJK SC', 'Microsoft YaHei', 'WenQuanYi Micro Hei', 'Heiti TC', 'Arial Unicode MS', 'DejaVu Sans']
 
 
 def _plt():

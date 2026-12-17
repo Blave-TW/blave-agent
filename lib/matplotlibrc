@@ -1,3 +1,5 @@
 # Loaded through MATPLOTLIBRC (lib/__init__.py). font.family is the same list as lib/analysis.CJK_FONTS.
+# Arial before the Chinese fonts draws digits and the minus on Mac/Windows (PingFang's − is full width);
+# PingFang TC is the Mac Chinese face with a real bold (Heiti TC has none).
 backend: Agg
-font.family: Noto Sans CJK TC, Microsoft JhengHei, Noto Sans CJK SC, Microsoft YaHei, WenQuanYi Micro Hei, Heiti TC, Arial Unicode MS, DejaVu Sans
+font.family: Noto Sans CJK TC, Arial, Microsoft JhengHei, PingFang TC, Noto Sans CJK SC, Microsoft YaHei, WenQuanYi Micro Hei, Heiti TC, Arial Unicode MS, DejaVu Sans
