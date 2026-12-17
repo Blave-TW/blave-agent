@@ -10,9 +10,10 @@ never defaulted. env carries HYPERLIQUID_API_KEY (the main account address) and 
 wallet key) and is read once. Before anything is signed (verify_agent):
   1. offline: the key's own address IS the main address → it is the main wallet's key. Nothing is asked or signed;
      HlKeyRefused [hl_main_key].
-  2. POST /info userRole of the key's address: agent of this main address → sign. Agent of another address, user,
-     vault, subAccount → HlKeyRefused [hl_agent_foreign]; missing (expired, replaced, account emptied) →
-     HlKeyRefused [hl_agent_gone]. HlKeyRefused is a credential error: the caller halts.
+  2. POST /info userRole of the key's address: agent of this main address → sign. user (the key is another main
+     wallet's own) → HlKeyRefused [hl_main_key]; agent of another address, vault, subAccount → HlKeyRefused
+     [hl_agent_foreign]; missing (expired, replaced, account emptied) → HlKeyRefused [hl_agent_gone]. HlKeyRefused
+     is a credential error: the caller halts, and it drops any earlier pass cached for that key.
   3. the lookup itself fails (network, HTTP error, a reply we cannot read) → HlSignUnverified: not signed, retry
      next round, no halt.
   Only a pass is cached, per (sha256 of the key, main address, network), for the life of the process.
@@ -750,6 +751,12 @@ def _post_info(url, payload, timeout):
 _verified = set()
 
 
+def _refused(cache_key, msg, tag):
+    """A refusal takes back an earlier pass for the same key (spec §3.5 S2): the next sign asks again."""
+    _verified.discard(cache_key)
+    raise HlKeyRefused(msg, tag)
+
+
 def _verify(main, key_bytes, is_mainnet, cached):
     _need_bool(is_mainnet)
     agent = _agent_address(key_bytes)
@@ -765,15 +772,18 @@ def _verify(main, key_bytes, is_mainnet, cached):
         raise HlSignUnverified(f"Hyperliquid userRole lookup failed ({type(e).__name__}); not signed, will retry") from None
     role = reply.get("role") if isinstance(reply, dict) else None
     data = reply.get("data") if isinstance(reply, dict) else None
+    if role == "agent" and isinstance(data, dict) and isinstance(data.get("user"), str) and data["user"].lower() == main:
+        _verified.add(cache_key)
+        return agent
     if role == "agent" and isinstance(data, dict) and isinstance(data.get("user"), str):
-        if data["user"].lower() == main:
-            _verified.add(cache_key)
-            return agent
-        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
-    if role in ("user", "vault", "subAccount"):
-        raise HlKeyRefused(AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+        _refused(cache_key, AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
+    if role == "user":
+        # the key's own address is a main account with activity: another main wallet's private key (spec §3.2 S3)
+        _refused(cache_key, MAIN_KEY_MSG, MAIN_KEY_TAG)
+    if role in ("vault", "subAccount"):
+        _refused(cache_key, AGENT_FOREIGN_MSG, AGENT_FOREIGN_TAG)
     if role == "missing":
-        raise HlKeyRefused(AGENT_GONE_MSG, AGENT_GONE_TAG)
+        _refused(cache_key, AGENT_GONE_MSG, AGENT_GONE_TAG)
     raise HlSignUnverified(f"Hyperliquid userRole reply not understood (role {str(role)[:40]!r}); not signed, will retry")
 
 
