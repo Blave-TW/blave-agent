@@ -1351,8 +1351,7 @@ def _lib_accounts_version(ws):
     """lib/accounts.ACCOUNTS_VERSION as the file on disk says — what a reconciler started now loads
     (= portfolio_reporter._ws_lib_accounts_version); 0 when unreadable or absent."""
     try:
-        with open(os.path.join(ws, "lib", "accounts.py"), "rb") as f:
-            m = re.search(rb"^ACCOUNTS_VERSION = ([0-9]+)", f.read(), re.M)
+        m = re.search(rb"^ACCOUNTS_VERSION = ([0-9]+)", atomic_file.read_bytes(os.path.join(ws, "lib", "accounts.py")), re.M)
     except OSError:
         return 0
     return int(m.group(1)) if m else 0
@@ -1368,8 +1367,7 @@ def local_plan(cl, ws):
     Raises when lib/accounts cannot answer (the caller keeps its last plan) — .env unreadable included:
     lib reads that as "no keys", which would stop every account's reconciler."""
     try:
-        with open(os.path.join(ws, ".env"), "rb"):
-            pass
+        atomic_file.read_bytes(os.path.join(ws, ".env"))
     except FileNotFoundError:
         pass
     except OSError as e:
@@ -1401,7 +1399,8 @@ def owner_secret_line(account, owner_of):
     import capital_local
     import president_connect
     d, owner = {}, False
-    for venue, mod in (("president", president_connect), ("capital", capital_local)):
+    import venue_traits
+    for venue, mod in ((venue_traits.PRESIDENT, president_connect), (venue_traits.CAPITAL, capital_local)):
         if owner_of(venue) != account:
             continue
         owner = True
@@ -1576,9 +1575,8 @@ class AccountSupervisors:
             return
         body = json.dumps({"reason": "runtime" if mode == "legacy" else "venue", "accounts": list(off)})
         try:
-            with open(path, encoding="utf-8") as f:
-                if f.read() == body:
-                    return
+            if atomic_file.read_bytes(path) == body.encode("utf-8"):
+                return
         except OSError:
             pass
         try:
@@ -2091,13 +2089,13 @@ class Daemon:
                                             else set()))
         self.pc.set_seal_key(self.secret)
         self.pc._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
-            "統一期貨 credentials handed over", venue="president")
+            "統一期貨 credentials handed over", venue=cl.venue_traits.PRESIDENT)
         self.pc._LOCAL["on_ready"] = self.account_kick.set
         self.pc._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 群益: only through capital_local's bind step (capital_local.local_bind_gate)
         self.capl.set_seal_key(self.secret)
         self.capl._LOCAL["on_secrets"] = lambda: self.sup.respawn_when_idle(
-            "群益 credentials handed over", venue="capital")
+            "群益 credentials handed over", venue=cl.venue_traits.CAPITAL)
         self.capl._LOCAL["on_ready"] = self.account_kick.set
         self.capl._LOCAL["worker"].reap_orphan(cl._pid_cmdline)
         # 永豐: wanted by its own rule (sinopac_service.wanted + the app's handover), started from the
