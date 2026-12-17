@@ -386,7 +386,12 @@ ok("form.js:四個常數(同網頁,parity 比原文)、狀態只在記憶體", /
   ok("form.css:文字欄 --surface-field／--border-field、md 角、內距 12、最低 68 最高 148 自己捲;≤768 與觸控 16px;錯誤 --color-redText 12px 欄下 8",
     /\.cform-own \{[^}]*min-height: 68px; max-height: 148px;[^}]*padding: var\(--space-12\);[^}]*overflow-y: auto; border: 1px solid var\(--border-field\); border-radius: var\(--radius-md\); background: var\(--surface-field\);/.test(css)
     && /@media \(max-width: 768px\), \(pointer: coarse\) \{ \.cform-own \{ font-size: 16px; \} \}/.test(css)
-    && /\.cform-own\[aria-invalid="true"\][^{]*\{ border-color: var\(--color-redText\); \}/.test(css) && /\.cform-err \{ margin: var\(--space-8\) 0 0; font-size: 12px;[^}]*color: var\(--color-redText\); \}/.test(css)); }
+    && /\.cform-own\[aria-invalid="true"\][^{]*\{ border-color: var\(--color-redText\); \}/.test(css) && /\.cform-err \{ margin: var\(--space-8\) 0 0; font-size: 12px;[^}]*color: var\(--color-redText\); \}/.test(css));
+  ok("form.css:暗面錯誤字與紅框改 --color-redBlack(darkCard 上 redText 只有 3.97:1;canon interaction › Error)",
+    /\[data-theme="dark"\] \.cform-err \{ color: var\(--color-redBlack\); \}/.test(css)
+    && /\[data-theme="dark"\] \.cform-own\[aria-invalid="true"\], \[data-theme="dark"\] \.cform-own\[aria-invalid="true"\]:focus \{ border-color: var\(--color-redBlack\); \}/.test(css));
+  ok("form.css:狀態句(role=status)平常不藏——沒有任何規則讓 .cform-slot display:none／visibility:hidden",
+    !/\.cform-slot[^{]*\{[^}]*(?:display: none|visibility: hidden)/.test(css)); }
 // 全 app 的 checkbox／radio(appearance: none 的 18px 控件)off 框都讀 --check-border:dark 值換 greyMedium(Wei 拍 B)一處改全站。列舉,多一顆沒跟就紅
 { const hits = [];
   for (const f of fs.readdirSync(R).filter((n) => n.endsWith(".css")).sort()) {

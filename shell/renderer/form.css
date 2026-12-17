@@ -34,6 +34,9 @@
 .cform-own:focus { outline: none; border-color: var(--ink); }
 .cform-own[aria-invalid="true"], .cform-own[aria-invalid="true"]:focus { border-color: var(--color-redText); }
 .cform-err { margin: var(--space-8) 0 0; font-size: 12px; line-height: 1.5; color: var(--color-redText); }
+/* 暗面卡是透明框、坐在聊天欄的 darkCard 上:redText 只有 3.97:1,字與框改 redBlack(canon interaction › Error;同 app.css .cf-st.bad) */
+[data-theme="dark"] .cform-err { color: var(--color-redBlack); }
+[data-theme="dark"] .cform-own[aria-invalid="true"], [data-theme="dark"] .cform-own[aria-invalid="true"]:focus { border-color: var(--color-redBlack); }
+/* role=status 的 live region 平常就在輔具樹裡、空著(不用 hidden／display:none,不然塞字那一刻讀屏不一定念);空的 p 在列尾是 0×0 */
 .cform-slot { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-2); }
-.cform-slot:empty { display: none; }
 @media (max-width: 768px), (pointer: coarse) { .cform-own { font-size: 16px; } }
