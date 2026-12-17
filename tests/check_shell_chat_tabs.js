@@ -144,6 +144,7 @@ const ANY = [   // 任何回合(機器層級的鎖;busyOn() = csAnyTurn())
   ["reports.js", /if \(!csAnyTurn\(\)\) RPT\.busyTold = false;/, "原因句"], ["trade.js", /busyLock\(d, busyOn\(\)\); d\.onBusy = \(\) => busyHit\("del"\);/, "雲端刪策略"],
   ["errreport.js", /if \(!sid && typeof csAnyTurn === "function" && csAnyTurn\(\)\) return;   \/\/ 剛開 app:不打斷進行中的回合/, "錯誤回報詢問卡(剛開 app 那次):任何回合在跑都不出;回合結束那次只看那一條(tabRun)"],
   ["stratrename.js", /if \(typeof busyOn === "function" && busyOn\(\)\) return "strat\.renameLockTurn";/, "〔改名〕停用:同刪策略,任何回合(機器 rename_strategy 也是任何回合都拒);停用時講原因"],
+  ["library.js", /\|\| \(typeof csAnyTurn === "function" && csAnyTurn\(\)\) \|\| LIB\.pending\.size > 0 \|\| !!LIB\.bbWait/, "登入後自動開到買了沒裝那支(spec guest-paid §3.1):任何回合在跑都讓位,不搶畫面"],
 ];
 const LOCAL = [   // 同名但不是回合狀態
   ["app.js", /function phasesPaint\(ol, rows, now, running\)|\[running, rows\.map|tm && running && r\.start|running && i === rows\.length - 1/, "phasesPaint 的參數"],

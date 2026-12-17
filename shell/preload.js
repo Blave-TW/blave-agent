@@ -271,6 +271,8 @@ contextBridge.exposeInMainWorld("blave", {
   libraryCheckoutQuote: (id) => ipcRenderer.invoke("library-checkout-quote", id),
   libraryCardCheckout: (id, o) => ipcRenderer.invoke("library-card-checkout", id, o),
   libraryInstalled: (patch) => ipcRenderer.invoke("library-installed", patch),
+  libraryPurchases: () => ipcRenderer.invoke("library-purchases"),
+  libraryOwnedOpened: (id) => ipcRenderer.invoke("library-owned-opened", id),
   libraryDownload: (id) => ipcRenderer.invoke("library-download", id),
   // 本機報告(renderer/reports.js):信封清單 / 一份本體 + sidecar 圖(data URI);renderer 不碰 fs
   reportsList: () => ipcRenderer.invoke("reports-list"),

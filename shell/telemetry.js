@@ -519,6 +519,8 @@ const EVENTS = {
     // cfg_start_* = 待開啟動框的結果(open 開了、left 離開這頁、edit 存後又改表、stuck 連接失敗、nogo 頁首主鈕不是可按的〔啟動下單〕)
     "cfg_cx_draft", "cfg_as_ok", "cfg_as_refused", "cfg_as_busy", "cfg_as_skip",
     "cfg_start_open", "cfg_start_left", "cfg_start_edit", "cfg_start_stuck", "cfg_start_nogo",
+    // lib_owned_open = 登入後自動開到買了、這台沒裝的那支(spec guest-paid-strategy-journey §3.1;每支每台一次,只帶名字、不帶策略 id;api 白名單先上)
+    "lib_owned_open",
     // CTPro 送單(spec ctpro-desktop D1 v2 §2.3;renderer/trade.js,api 白名單先上):自動下單頁首「CTPro 停用了…」那句第一次畫出(每次開 app 最多一次)。
     // 只在 CTPRO_BROKERS 有券商時才可能送
     "ctpro_off_shown",

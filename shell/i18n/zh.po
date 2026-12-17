@@ -6512,6 +6512,16 @@ msgstr "方向"
 msgid "lib.meta.exposure"
 msgstr "最高曝險"
 
+# spec guest-paid-strategy-journey §3.3 C:規格列「Blave 資料」(同網頁 bc_mp_meta_data／bc_mp_meta_data_need／bc_mp_gloss_data)
+msgid "lib.meta.data"
+msgstr "Blave 資料"
+
+msgid "lib.meta.dataNeed"
+msgstr "需要"
+
+msgid "lib.gloss.data"
+msgstr "含在 Blave Agent 方案，首次可試用。"
+
 msgid "lib.exposure"
 msgstr "{n} 倍"
 
@@ -6644,6 +6654,10 @@ msgstr "付完會自動更新。"
 msgid "lib.bb.reopen"
 msgstr "重新打開付款頁"
 
+# spec guest-paid-strategy-journey §3.3 E3:開付款頁那段的鈕(同網頁 bc_bindbuy_going)
+msgid "lib.bb.going"
+msgstr "前往付款頁…"
+
 msgid "lib.bb.gone"
 msgstr "已下架沒買成，{p} 已存入錢包。"
 
@@ -6666,7 +6680,7 @@ msgid "lib.bb.open"
 msgstr "上一筆付款頁還開著，仍能付款。再試一次會開新頁，兩頁都付的話，多的那筆存入錢包。"
 
 msgid "lib.bb.expired"
-msgstr "付款頁已過期，沒付的話不會扣款。"
+msgstr "沒收到付款結果。沒付的話不會扣款。"
 
 msgid "lib.bb.rate"
 msgstr "按太多次了，稍後再試。"

@@ -3341,6 +3341,28 @@ function libraryInstalled(patch) {
   try { fs.writeFileSync(libInstalledPath(), JSON.stringify(m), { mode: 0o600 }); } catch (_) { /* 寫不進去:這一次的記憶只在畫面上 */ }
   return m;
 }
+/* 登入後自動開到買了、這台沒裝的那支(spec guest-paid-strategy-journey §3.1):挑最近買的要 purchased_at。
+   畫面只拿 { id, purchased_at },其他欄位不交出去;沒登入、讀不到 → null(畫面退成 id 最大的) */
+async function libraryPurchases() {
+  const key = loadToken() ? loadDataKey() : null;
+  if (!key) return null;
+  let r = null;
+  try { r = await getJSON(`${API_BASE}/openclaw/marketplace/my/purchases`, { "api-key": key.api_key, "secret-key": key.secret_key }); } catch (_) { return null; }
+  if (!r || r.status !== 200 || !r.body || !Array.isArray(r.body.purchases)) return null;
+  return r.body.purchases.filter((p) => p && Number.isInteger(p.id) && p.id > 0)
+    .map((p) => ({ id: p.id, purchased_at: typeof p.purchased_at === "string" ? p.purchased_at.slice(0, 32) : null }));
+}
+/* 自動開過的那幾支(每支每台一次):跟 library-installed.json 同層。id 給了就記一筆,不給只讀;壞檔當空 */
+const libOwnedOpenedPath = () => path.join(app.getPath("userData"), "library-owned-opened.json");
+const LIB_OWNED_OPENED_MAX = 1000;
+function libraryOwnedOpened(id) {
+  let ids = [];
+  try { const v = JSON.parse(fs.readFileSync(libOwnedOpenedPath(), "utf8")); if (Array.isArray(v)) ids = v.filter((x) => Number.isInteger(x) && x > 0); } catch (_) { /* 沒有檔 / 壞掉:當空 */ }
+  if (!Number.isInteger(id) || id <= 0 || ids.includes(id)) return ids;
+  ids = ids.concat(id).slice(-LIB_OWNED_OPENED_MAX);
+  try { fs.writeFileSync(libOwnedOpenedPath(), JSON.stringify(ids), { mode: 0o600 }); } catch (_) { /* 寫不進去:這次開著期間由畫面記 */ }
+  return ids;
+}
 /* 側欄偏好(spec desktop-strat-flags §4):這台電腦的策略順序與旗標,跟 PDF 資料夾同一個 ui-prefs.json(活過清快取、不進 workspace)。
    讀取清洗同 libInstalledClean 的精神:形狀不對當沒設、絕不 throw;stratOrder 去重保序、旗標值收 1–6(api 同一條寬容規則,畫面只畫 1–3)。
    listStrategies 不排、不帶偏好——套用在 renderer(同 web「api 不排序」的分工) */
@@ -5065,6 +5087,8 @@ app.whenReady().then(() => {
   handle("library-checkout-quote", (_e, id) => libraryCheckoutQuote(id), { status: 0, body: null });
   handle("library-card-checkout", (_e, id, o) => libraryCardCheckout(id, o), { status: 0, body: null });   // 動錢:handle() 先過 fromOurPage
   handle("library-installed", (_e, patch) => libraryInstalled(patch), {});
+  handle("library-purchases", () => libraryPurchases(), null);
+  handle("library-owned-opened", (_e, id) => libraryOwnedOpened(id), []);
   handle("autostart", () => autostartState(), { supported: false, on: false });
   handle("autostart-set", (_e, on) => autostartSet(on === true), null);
   // 側欄偏好(renderer/stratflags.js):順序與旗標只收自家頁面;拒絕時回空的 = 照預設序、沒旗標

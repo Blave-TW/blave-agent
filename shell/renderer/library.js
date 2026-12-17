@@ -161,7 +161,7 @@ const LIB_GATE_STATES = ["noData", "planBuy", "planResume", "planWait"];
 // api 開不了方案的原因碼(PLAN_ALREADY_ACTIVE 不在這:那是已經有方案,重拉帳號就回一般購買)
 const LIB_PLAN_BLOCKS = ["HAS_SERVER", "PLAN_CHARGE_UNCONFIRMED", "PLAN_NOT_ACTIVE"];
 /* CTA 態(spec-0.1.13 §1.3 + 0.1.6 §4.4,由上到下取第一個成立的;進行中提到最前——那支的回合就是它的進度)。c = { running, env, signedIn, dataAccess, why, cloud: "live"|"stale"|"stopped"|null,
-   pending, noNew, buying, installedName, bindWait, bbOk, noCard, bal }。回 { state, paid, name, err, why, pub, again }:paid = 付費且還沒買;err = 上一輪是這支的下載、結束時沒新策略;
+   pending, noNew, buying, quoting, going, installedName, bindWait, bbOk, noCard, bal }。回 { state, paid, name, err, why, pub, again }:paid = 付費且還沒買;err = 上一輪是這支的下載、結束時沒新策略;
    why = noData 態的原因(libGrouping 的 no_card / no_balance / unknown,只在 noData 帶);pub = 分組中而這支只用公開資料(鈕下講那一句);again = 已安裝態能不能再下載一份(沒登入不能)。
    沒登入一律擋下載,已安裝的照樣打得開;資料牆只擋要資料(含未標)的。installedName 兩個視角各有來源(本機 = userData 的對照表、
    雲端 = 這次開 app 期間看到雲端清單多出來的那支),這裡只認有沒有 */
@@ -180,12 +180,13 @@ function libCta(s, c) {
   if (local && g === "no_plan" && !none && c.planMo === true && c.bbOk !== s.id && typeof c.noCard === "boolean" && typeof c.bal === "number" && typeof c.planTwd === "number" && c.planTwd > 0) {
     if (c.planBlock === "HAS_SERVER") return st("planResume");
     if (c.planBlock === "PLAN_CHARGE_UNCONFIRMED") return st("planWait");
-    if (!c.planBlock) return c.buying === s.id ? st("buying") : c.quoting === s.id ? Object.assign(st("quoting"), { from: "planBuy" }) : st("planBuy");
+    if (!c.planBlock) return c.going === s.id ? st("going") : c.buying === s.id ? st("buying") : c.quoting === s.id ? Object.assign(st("quoting"), { from: "planBuy" }) : st("planBuy");
   }
   // 沒卡的人看付費策略:主鈕照樣是購買,綁卡與方案試用在購買框裡一起做(spec library-buy-with-bind §3;原型態 1)
   // bbOk:剛綁卡即購買成功、帳號與清單還沒重拉回來:先當已購買,不閃資料牆(稽核 ④)
   if (local && g !== null && g !== "signedOut" && !none && !(g === "no_card" && short) && c.bbOk !== s.id) return st("noData");
   if (!local && c.cloud !== "live") return st(c.cloud === "stopped" ? "stopped" : "stale");
+  if (c.going === s.id) return st("going");
   if (c.buying === s.id) return st("buying");
   if (c.quoting === s.id) return Object.assign(st("quoting"), { from: "paid" });
   if (c.installedName) return st("installed", c.installedName);
@@ -483,6 +484,20 @@ function libTurnFree(engine, b, thr, est) {
   const pos = (v) => (typeof v === "number" && isFinite(v) && v > 0 ? v : 0);
   return pos(b.free) + pos(b.trial) + (b.balance - thr) >= 3 * est;
 }
+/* 登入後自動開到哪一支(spec guest-paid-strategy-journey §3.1):付費、買了、不是自己的、這台沒裝、這台還沒自動開過,四項全中才是候選。
+   opened = 這台自動開過的 id(讀不到 null → 一支都不算候選,寧可不開也不重複開) */
+function libOwnedCands(list, installed, opened) {
+  if (!Array.isArray(list) || !Array.isArray(opened)) return [];
+  const inst = installed && typeof installed === "object" ? installed : {};
+  return list.filter((s) => s && !libIsFree(s) && s.purchased === true && s.is_owner !== true && !inst[String(s.id)] && !opened.includes(s.id));
+}
+// 挑最近買的(buys = 主行程 /my/purchases 的 [{ id, purchased_at }]);讀不到或對不上 → 候選裡 id 最大的
+function libOwnedChoose(cands, buys) {
+  if (!cands.length) return null;
+  const ids = new Set(cands.map((s) => s.id));
+  const hit = Array.isArray(buys) ? buys.filter((b) => b && ids.has(b.id) && typeof b.purchased_at === "string").sort((a, b) => (a.purchased_at < b.purchased_at ? 1 : a.purchased_at > b.purchased_at ? -1 : b.id - a.id))[0] : null;
+  return hit ? hit.id : Math.max(...ids);
+}
 /* ── 純邏輯到此 ── */
 // p 的規則只有一份,在 strategy_versions.js fillP(那支在 library.js 之後載入,呼叫時才讀);門檻跟 api 的 mcpt_alpha 走
 function libP(tpl, p, alpha) {
@@ -491,7 +506,7 @@ function libP(tpl, p, alpha) {
 }
 
 const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, loading: false, skel: false, failed: false, stale: false, seq: 0,
-  pending: new Map(), noNew: null, buying: null, quoting: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → { p: Promise<report|null>, at, rep }(詳情的 400 點曲線 + 回測期間);at / rep 成功回來才填,見 libReportLoad
+  pending: new Map(), noNew: null, buying: null, quoting: null, going: null, installed: {}, chart: null, paintedEnv: null, reports: new Map(),   // reports: id → { p: Promise<report|null>, at, rep }(詳情的 400 點曲線 + 回測期間);at / rep 成功回來才填,見 libReportLoad
   dlFail: null,   // 本機代下載沒成:{ id, kind: blocked | gone | signin | fail | unsent | signinFailed,relogin }(§4.2);再按一次、離開詳情、libInvalidate 清掉
   gone: false, ctaFocus: null,   // gone:開著的詳情那支從清單消失,清單頂端講一句;ctaFocus:這支剛登入回來,清單畫好後焦點給主鈕
   cloudInstalled: {}, cloudWait: null, cloudNames: null,   // 雲端視角的「已安裝」(只在這次 app 開著的期間;見 libCloudChanged)
@@ -500,7 +515,8 @@ const LIB = { bags: { local: libNewBag(), cloud: libNewBag() }, data: null, load
   // bbRestart = 上一張付款頁還開著的那幾支(下次帶 restart);bbTop = 結果那支已不在清單(下架),句子放清單頂
   bbWait: null, bbRes: new Map(), bbRestart: new Set(), bbTop: null, bbResumed: false, bbTimer: null, bbBusy: false,
   bal: null, bbOk: null,   // bal:錢包餘額(TWD 數字,讀不到 null),判斷要不要直接出綁卡框;bbOk:剛買成、重拉中的那支
-  planBlock: null, loginGo: null, loginDirect: null, loginFrom: null, loginGoing: false };   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
+  planBlock: null, loginGo: null, loginDirect: null, loginFrom: null, loginGoing: false,
+  ownedArm: false, ownedBusy: false, ownedTok: null, ownedPick: undefined, ownedHoldAt: null };   // owned*:登入後自動開到買了沒裝那支(libOwnedTry);ownedTok = 上次看到的登入狀態(只在沒登入→登入時上膛);ownedPick = 判出來的那支(undefined 還沒判、null 沒得開);ownedHoldAt = 第一次對話框開始等這邊的時間   // planBlock:報價說開不了方案的原因碼(帳號層級,換帳號／作廢就清);loginGo:訪客鈕登入回來要接下一步的那支(只接一次)
 const LIB_REPORT_FRESH_MS = 5 * 60 * 1000;   // 詳情報告在畫面端的時效,同 main.js ACCT_FRESH_MS
 const LIB_CLOUD_WAIT_MS = 3 * 60 * 1000;   // 回合結束後等雲端清單跟上的上限(主機的回報器有延遲);過了就不再認新出現的那支是這次下載的
 function libNewBag() { return { open: false, detail: null, mkt: "all", sort: "reco", scroll: 0, row: null }; }
@@ -598,7 +614,7 @@ function libCtaOf(s) {
   if (bb && bb.kind === "ok" && !(bb.plan && bb.free)) s.purchased = true;   // 這次 app 開著期間綁卡即購買成功過:清單晚一步或讀不到也照已購買畫(免費策略的方案單沒買東西)
   return libCta(s, Object.assign(c, {
     running: false, cloud: c.env === "cloud" ? libCloud() : null,   // 回合中不再擋〔使用〕:另開分頁送(csSendAway);進度看 LIB.pending(每支一份)
-    pending: LIB.pending.has(s.id) ? s.id : null, noNew: LIB.noNew, buying: LIB.buying, quoting: waitShown("lib") ? LIB.quoting : null, bindWait: LIB.bbWait ? LIB.bbWait.id : null, bbOk: LIB.bbOk,
+    pending: LIB.pending.has(s.id) ? s.id : null, noNew: LIB.noNew, buying: LIB.buying, quoting: waitShown("lib") ? LIB.quoting : null, going: waitShown("lib") ? LIB.going : null, bindWait: LIB.bbWait ? LIB.bbWait.id : null, bbOk: LIB.bbOk,
     installedName: libInstalledOf(s, c.env),
   }));
 }
@@ -685,9 +701,10 @@ async function libLoad(force) {
   if (!$("lib").hidden && (prev === null || prev !== JSON.stringify(LIB.data) || LIB.paintedEnv !== libEnv())) libPaint();   // 沒變就不重畫(捲動、焦點、曲線都留著)
   if (typeof wcPaint === "function") wcPaint();   // 歡迎頁①的卡(renderer/welcome.js;自己有指紋)
   libCtaFocusNow();
+  libOwnedTry();
 }
 // 登入 / 登出 / 換帳號 / 買了(app.js 在 hasToken 翻轉的地方叫;購買成功自己叫):手上那份作廢,開著就立刻重問
-function libInvalidate() { LIB.stale = true; LIB.dlFail = null; LIB.bbWait = null; LIB.bbRes.clear(); LIB.bbRestart.clear(); LIB.bbTop = null; LIB.bal = null; LIB.bbOk = null; LIB.planBlock = null; LIB.cloudInstalled = {}; LIB.cloudWait = null; LIB.cloudNames = null; libRefresh(); }   // 雲端「已安裝」是這個帳號的記憶:換人就丟
+function libInvalidate() { libOwnedTok(); LIB.stale = true; LIB.dlFail = null; LIB.bbWait = null; LIB.bbRes.clear(); LIB.bbRestart.clear(); LIB.bbTop = null; LIB.bal = null; LIB.bbOk = null; LIB.planBlock = null; LIB.cloudInstalled = {}; LIB.cloudWait = null; LIB.cloudNames = null; libRefresh(); }   // 雲端「已安裝」是這個帳號的記憶:換人就丟
 // 視圖開著時重問一次(設定關掉、視窗回前景:綁卡 / 儲值後閘門要解)
 function libRefresh() { LIB.planBlock = null; if (!$("lib").hidden) libLoad(false); }   // 回前景:開不了方案的原因也重問(同 libOpen)
 // 送出「用這支」那一輪結束(app.js onTurnEnd,stratRefresh(true) 之後):本機多了一支就記下對照表;沒有就出灰字。雲端只重問一次狀態
@@ -1028,7 +1045,7 @@ async function libSignIn(b, go, direct, from) {
   const r = await p;
   if (!r) return;   // 這一按是取消:結果由開始登入那一按收
   const here = () => !$("lib").hidden && libEnv() === env && libBag().detail === id;
-  if (r.ok) { LIB.ctaFocus = id; LIB.loginGo = go ? id : null; LIB.loginDirect = go && direct ? direct : null; LIB.loginFrom = from || null; if (LIB.loading) b.disabled = true; else libCtaFocusNow(); return; }   // 清單還在路上:這顆舊鈕再按會又登入一次
+  if (r.ok) { LIB.ownedArm = false; LIB.ctaFocus = id; LIB.loginGo = go ? id : null; LIB.loginDirect = go && direct ? direct : null; LIB.loginFrom = from || null; if (LIB.loading) b.disabled = true; else libCtaFocusNow(); return; }   // 清單還在路上:這顆舊鈕再按會又登入一次
   if (!here()) return;
   if (!oauthGaveUp(r.code)) LIB.dlFail = { id, kind: "signinFailed", relogin: !!(was && (was.kind === "signin" || was.relogin)) };
   libSync();
@@ -1051,9 +1068,81 @@ function libCtaFocusNow() {
   Promise.resolve(libLoginGo(id, direct)).finally(libLoginEnd);
 }
 function libLoginEnd() { LIB.loginGoing = false; if (typeof introSync === "function") introSync(); }
-/* 訪客鈕登入回來接一次(spec §2.3):先讀錢包(卡與帳號狀態 planLogin 已等過),照重算的主鈕走它本來會走的那條——付費一律出框、
+/* ── 登入後自動開到買了、這台沒裝的那支(spec guest-paid-strategy-journey §3.1;只給焦點,不送安裝)──
+   上膛:沒登入→登入(libInvalidate 看到翻轉)、開 app 時已登入(app.js 開機叫 libOwnedTok)。分兩段:
+   判(上膛當下就開始,不等選 AI:拉清單、讀本機紀錄、挑最近買的)→ 開(選完 AI、進了工作頁才開)。
+   這支取代第一次對話框(設計師 12-16):開的那一刻照 introTakeover 讓框這次不彈(不寫 introSeen);框到了要彈時還在判,
+   框最多再等一個 INTRO_SETTLE_MS(libOwnedHold),等不到就退膛、照常彈框。沒候選、讀不到、讓位都退膛,不開也不記,下次登入或開 app 再判 */
+function libOwnedTok() {
+  const tok = typeof hasToken !== "undefined" && hasToken === true;
+  if (tok && LIB.ownedTok !== true) { LIB.ownedArm = true; LIB.ownedPick = undefined; LIB.ownedHoldAt = null; Promise.resolve().then(libOwnedTry); }
+  if (!tok) LIB.ownedArm = false;
+  LIB.ownedTok = tok;
+}
+// 退膛;框正在等這邊就叫它馬上再判(不用等到上限)
+function libOwnedOff() {
+  LIB.ownedArm = false;
+  if (LIB.ownedHoldAt != null && typeof introSync === "function") introSync();
+}
+// 還沒選完 AI、還沒進工作頁:true = 等(判可以先做,開要等)
+function libOwnedSetupWait() { return typeof cur === "undefined" || cur == null || $("view-ws").hidden; }
+// 讓位:訪客鈕或策略庫裡按的登入在接續、回合在跑或在裝、付款頁等結果、輸入框有字、有框開著(含第一次對話框已經彈出來)、焦點在別的輸入、雲端視角、報價扣款在途
+function libOwnedYield() {
+  const ta = $("ta"), a = document.activeElement;
+  return LIB.loginGo !== null || LIB.ctaFocus !== null || LIB.loginGoing || (typeof csAnyTurn === "function" && csAnyTurn()) || LIB.pending.size > 0 || !!LIB.bbWait
+    || !!(ta && ta.value) || (typeof brModalOpen === "function" && brModalOpen()) || (typeof envCanSwitch === "function" && !envCanSwitch())
+    || !(libFocusFree() || (ta && a === ta)) || libEnv() !== "local" || libInFlight();
+}
+/* 第一次對話框到了要彈的那一刻問這裡(intro.js introSync):回 0 = 照常彈(或這邊已經開了、框不彈);> 0 = 這邊還在判,再等幾毫秒。
+   從第一次問起最多等 INTRO_SETTLE_MS,到了就退膛(這次不開不記) */
+function libOwnedHold(now) {
+  if (!LIB.ownedArm) return 0;
+  libOwnedTry();   // 判完了而且條件都成立:這一下就開(同步走到 introTakeover)
+  if (!LIB.ownedArm) return 0;
+  if (LIB.ownedHoldAt == null) LIB.ownedHoldAt = now;
+  const left = LIB.ownedHoldAt + INTRO_SETTLE_MS - now;
+  if (left > 0) return left;
+  LIB.ownedArm = false;
+  return 0;
+}
+async function libOwnedTry() {
+  if (!LIB.ownedArm || LIB.ownedBusy) return;
+  if (typeof hasToken === "undefined" || hasToken !== true) { libOwnedOff(); return; }
+  if ((typeof planLoginBusy !== "undefined" && planLoginBusy) || (typeof oauthPending !== "undefined" && oauthPending)) { setTimeout(libOwnedTry, 1000); return; }   // 登入還在路上
+  if (LIB.ownedPick === undefined) {   // 判
+    LIB.ownedBusy = true;
+    try {
+      if (!LIB.data || LIB.stale || !LIB.data.signedIn) await libLoad(false);   // 不在策略庫畫面時 libRefresh 不會重拉
+      if (LIB.loading) return;   // 這一輪被新的一輪取代(回前景 libRefresh 等):留著膛,新那輪收尾會再叫
+      let inst = null, opened = null;
+      try { [inst, opened] = await Promise.all([window.blave.libraryInstalled(), window.blave.libraryOwnedOpened()]); } catch (_) { opened = null; }
+      if (inst && typeof inst === "object") LIB.installed = inst;
+      const cands = libOwnedCands(LIB.data && LIB.data.signedIn ? LIB.data.strategies : null, LIB.installed, opened);
+      let buys = null;
+      if (cands.length > 1) { try { buys = await window.blave.libraryPurchases(); } catch (_) { buys = null; } }
+      if (!LIB.ownedArm) return;   // 等的期間退膛了(登出、在策略庫按了登入、框等到上限)
+      LIB.ownedPick = libOwnedChoose(cands, buys);
+    } finally { LIB.ownedBusy = false; }
+    if (LIB.ownedPick === null || hasToken !== true) { libOwnedOff(); return; }
+  }
+  if (libOwnedSetupWait()) return;   // 開:等選完 AI、進工作頁(introSync 會再叫)
+  const id = LIB.ownedPick;
+  if (libOwnedYield() || !libFind(id)) { libOwnedOff(); return; }
+  LIB.ownedArm = false;
+  if (typeof INTRO !== "undefined" && !INTRO.done && typeof introTakeover === "function") introTakeover(false);   // 這支取代第一次對話框:這次不彈、不寫 introSeen
+  await libOpen({ silent: true });
+  if (libEnv() !== "local" || $("lib").hidden) return;
+  libShowDetail(id, true);
+  // 自動帶到的焦點要看得到(canon interaction › Focus):程式給的焦點 Chromium 不一定算 :focus-visible,掛一個只活到失焦的記號補上同一圈
+  const m = libCtaMain();
+  if (m) { m.classList.add("is-auto-focus"); m.addEventListener("blur", () => m.classList.remove("is-auto-focus"), { once: true }); m.focus({ focusVisible: true }); }
+  window.blave.libraryOwnedOpened(id).catch(() => {});
+  libTrack("lib_owned_open");
+}
+/* 訪客鈕登入回來接一次(spec §2.3):先讀錢包(卡與帳號狀態 planLogin 已等過),照重算的主鈕走它本來會走的那條——付費出框、
    不用資料或已買的直接代下載、有試用資格沒卡的要資料免費策略開網站綁卡頁。中途離開這支、換視角就不接。
-   唯一不出框的:C(不用資料的付費策略)沒卡、錢包不夠,報價是一次性、金額等於鈕上(direct) → 直接開付款頁(Wei 11-09;spec §2.3 第 90 行) */
+   不出框的兩條:C(不用資料的付費策略)沒卡、錢包不夠,報價是一次性、金額等於鈕上(direct) → 直接開付款頁(Wei 11-09);
+   沒卡、要資料、有試用的直接付態 → 停在主鈕等他按(Wei 12-14;spec guest-paid-strategy-journey §3.2) */
 async function libLoginGo(id, direct) {
   const from = LIB.loginFrom;   // 同 loginGo 一次登入寫一次,讀的是這一次的
   if (libEnv() !== "local") return;
@@ -1064,7 +1153,10 @@ async function libLoginGo(id, direct) {
   if (!s || $("lib").hidden || libEnv() !== "local" || libBag().detail !== id || libInFlight()) return;
   const c = libCtaOf(s), next = libLoginNext(c, libPlanMo()), m = libCtaMain();
   const dir = next === "box" && c.state === "paid" && c.short && libNeeds(s) === "none" && direct ? direct : null;
-  try { window.blave.trackEvent("lib_login_go", { next: dir ? "pay_direct" : next }); } catch (_) { }   // pay = 開網站綁卡頁;pay_direct = 開藍新付款頁
+  // 沒卡、要資料、有試用、直接付條件成立:停在主鈕等他按(鈕下已有試用續扣句),不出框 1、不開付款頁(spec guest-paid §3.2)
+  const d = next === "box" && c.state === "paid" && !dir ? libDirect(s, c) : null, stay = !!(d && d.ok && d.tr);
+  try { window.blave.trackEvent("lib_login_go", { next: dir ? "pay_direct" : stay ? "cta" : next }); } catch (_) { }   // pay = 開網站綁卡頁;pay_direct = 開藍新付款頁
+  if (stay) { if (m && libFocusFree()) m.focus(); return; }
   if (next === "install") libSend(s, from ? { from, src: "auto" } : { src: "auto" });
   else if (next === "pay") bindGo("bind_lib");
   else if (next === "box" && c.state === "planBuy") libPlanBuy(s, m);
@@ -1088,10 +1180,18 @@ function libTrialTerms(c) {
   const v = planVars(), d = Number(v.t), p = Number(v.pr);
   return Number.isInteger(d) && d > 0 && Number.isInteger(p) && p > 0 ? { t: d, p } : null;
 }
-function libShowDetail(id) {
+/* 直接付態(spec guest-paid §0.4):沒卡、錢包不夠、鈕上是實刷的 TWD。不用資料的(C)鈕下空白;要資料的要有試用條件(tr),鈕下講試用後續扣。
+   ok = 按下去報價對得上就直接開付款頁;libPaintCta 與登入接續(libLoginGo)共用這一條 */
+function libDirect(s, c) {
+  const sh = c.short && !libFx() && Number.isInteger(s.price) && s.price > 0;
+  const tr = c.short && libNeeds(s) !== "none" ? libTrialTerms(libCtx()) : null;
+  return { ok: !!sh && (libNeeds(s) === "none" || !!tr), tr };
+}
+// auto:不是用戶點的(登入後自動開到那支),不記 lib_blocked
+function libShowDetail(id, auto) {
   const B = libBag(); B.row = id; B.detail = id; LIB.gone = false; LIB.bbTop = null;
   libPaint(); $("lib-body").scrollTop = 0;
-  const s = libFind(id); if (s) libBlocked(libBlockedWhy(libCtaOf(s)));
+  const s = libFind(id); if (s && !auto) libBlocked(libBlockedWhy(libCtaOf(s)));
   $("lib-back").focus();
 }
 function libBack() {
@@ -1162,12 +1262,14 @@ function libPaintDetail(s) {
   const c3 = libEl("div", "lib-card"); c3.appendChild(libEl("h6", "", t("lib.how")));
   if (s.description && s.description.trim()) c3.appendChild(libEl("p", "lib-p", s.description.trim()));
   const dl = libEl("dl", "lib-dl");
-  const dd = (k, v, id) => { dl.appendChild(libEl("dt", "", k)); const d = libEl("dd"); if (id) d.id = id; if (v instanceof Node) d.appendChild(v); else d.textContent = v; dl.appendChild(d); };
+  const dd = (k, v, id) => { const dt = libEl("dt"); if (k instanceof Node) dt.appendChild(k); else dt.textContent = k; dl.appendChild(dt); const d = libEl("dd"); if (id) d.id = id; if (v instanceof Node) d.appendChild(v); else d.textContent = v; dl.appendChild(d); };
   // 回測期間:先用清單的曲線區間,/report 回來就地換成 backtest_start/end(有報告列就留一格,沒曲線先寫 —)
   if (r) dd(t("lib.meta.period"), r.equity_from && r.equity_to ? libMono(r.equity_from + " — " + r.equity_to) : "—", "lib-period");
   const symWrap = libEl("span"); symWrap.append(...libSymbolNodes(s)); dd(t("lib.meta.symbol"), symWrap);
   if (s.direction && LIB_DIR_KEYS[s.direction]) dd(t("lib.meta.direction"), t(LIB_DIR_KEYS[s.direction]));
   if (typeof s.max_exposure === "number") dd(t("lib.meta.exposure"), libRich("lib.exposure", { n: libMono(String(+s.max_exposure.toFixed(2))) }));
+  // Blave 資料(spec guest-paid §3.3 C):要資料(含未標,同 api _needs_data)才出、排最後;說明掛在標籤上(同關卡的 tooltip)。字同網頁 bc_mp_meta_data 三鍵
+  if (libNeeds(s) !== "none") dd(libGateTip(libEl("span", "", t("lib.meta.data")), t("lib.gloss.data"), "lib-data-tip", true), t("lib.meta.dataNeed"));
   c3.appendChild(dl); det.appendChild(c3);
   if (chartHost) {
     const curve = Object.assign({}, r, { to: libCurveEnd(s), split: sn && sn.updatedTo ? sn.split : null });
@@ -1210,7 +1312,7 @@ function libPaintCta(s) {
   const hadFocus = box.contains(document.activeElement), hadAgain = hadFocus && document.activeElement.classList.contains("lib-again");   // 重畫前焦點在鈕上:畫完還給新的主鈕(§3 末,同 libPurchase)
   box.textContent = "";
   const c = libCtaOf(s), row = libEl("div", "row"), note = libEl("p", "note"); note.id = "lib-cta-note";
-  if (c.state === "quoting") box.setAttribute("aria-busy", "true"); else box.removeAttribute("aria-busy");
+  if (c.state === "quoting" || c.state === "going") box.setAttribute("aria-busy", "true"); else box.removeAttribute("aria-busy");
   const under = [];   // 直接開付款頁的鈕下那一行續扣,跟著鈕、不佔訊息槽
   const btn = (cls, label, on) => { const b = libEl("button", cls, label); b.type = "button"; if (on) b.addEventListener("click", () => on(b)); return b; };
   const dis = (label) => { const b = btn("btn-fill", label); b.disabled = true; return b; };
@@ -1251,6 +1353,8 @@ function libPaintCta(s) {
       btnBusy(b, true); row.appendChild(b);
       break;
     }
+    // 開付款頁(200ms 起):字前環＋「前往付款頁…」,aria-disabled 不停用;重按由 libInFlight 擋
+    case "going": { const b = btn("btn-fill", t("lib.bb.going")); btnBusy(b, true); row.appendChild(b); break; }
     case "bindWait": {   // 原型態 4:付款頁在瀏覽器,付完輪詢會自己換;可以重開一張(作廢舊的)
       const b = dis(""), sp = libEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); b.append(sp, t("lib.bb.waiting")); row.appendChild(b);
       note.setAttribute("role", "status");
@@ -1266,8 +1370,7 @@ function libPaintCta(s) {
     case "paid": {
       /* 沒卡、錢包不夠(short):報價跟鈕上鈕下講的對得上才直接開付款頁,否則照舊框 2／框 1。C(不用資料)鈕下空白;
          要資料、有試用資格(方案制的 no_card)鈕下一行試用後續扣。鈕上是換算幣(en 寫 USD)時鈕上沒有實刷的 TWD,不跳框 */
-      const sh = c.short && !libFx() && Number.isInteger(s.price) && s.price > 0;
-      const tr = c.short && libNeeds(s) !== "none" ? libTrialTerms(libCtx()) : null, ok = sh && (libNeeds(s) === "none" || tr);
+      const { ok, tr } = libDirect(s, c);
       const pb = btn("btn-fill", buyLabel(), (b) => c.short ? libBindBuy(s, b, ok ? { direct: s.price, trial: tr || undefined } : undefined) : libBuyBox(s, "confirm", b, {}));
       if (LIB.buyRead === s.id) { const sp = libEl("span", "spin16"); sp.setAttribute("aria-hidden", "true"); pb.prepend(sp); pb.disabled = true; }   // 開框前讀餘額:鈕字不換
       row.appendChild(pb);
@@ -1280,14 +1383,14 @@ function libPaintCta(s) {
   }
   if (row.childNodes.length) box.appendChild(row);
   // 綁卡即購買／刷了沒買成的結果:主鈕下方那一格,不跳框(spec §5)。刷卡失敗是紅記號;錢進錢包是灰記號(錢沒丟)
-  // 鈕下最多一行(Wei 11-09):有結果句時只出結果句(同網頁),續扣那一行收起來;重按會重新報價
+  // 鈕下續扣那一行跟著可按的主鈕:有結果句時兩句並存,結果句在結果格、續扣句留鈕下(spec guest-paid §3.3 E1;copy.md #5 改版)。重按會重新報價
   /* 付完那句(設計稽核第 4 條):鈕下結果槽、不加記號(灰記號的意思是「沒發生」),12px ink-2。本機會自動安裝,安裝中留著、裝好收掉 */
   if (bb && bb.kind === "paid" && c.state === "installed") LIB.bbRes.delete(s.id);
   const paid = bb && bb.kind === "paid" && c.state !== "installed" ? libEl("p", "note up lib-res", libBbText(bb)) : null;
   if (paid) paid.setAttribute("role", "status");
   const bbl = libBbLines(bb);
   if (bbl.length || paid) note.textContent = "";
-  else under.forEach((p) => box.appendChild(p));
+  under.forEach((p) => box.appendChild(p));
   note.hidden = !note.textContent;
   box.appendChild(note);
   if (paid) box.appendChild(paid);
@@ -1601,9 +1704,9 @@ function libBbTrack(step) { try { window.blave.trackEvent("lib_bindbuy", { step 
 function libBpTrack(step) { try { if (step) window.blave.trackEvent("lib_bindplan", { step }); } catch (_) { } }
 function libCpTrack(step) { try { window.blave.trackEvent("lib_cardplan", { step }); } catch (_) { } }
 function libBbNote(id, key) { LIB.bbRes.set(id, { kind: "note", key }); libSync(); }
-/* 報價(LIB.quoting,錢不動)與扣款(LIB.buying)分開記:鈕態只有扣款段是「購買中…」,報價段 200ms 後在原字前出環(spec loader-2026-12-11 K3)。
-   任一段在途時,任何一支的購買、報價、安裝都不開 */
-function libInFlight() { return LIB.buying !== null || LIB.quoting !== null; }
+/* 報價(LIB.quoting,錢不動)、開付款頁(LIB.going)與錢包扣款(LIB.buying)分開記:鈕態只有扣款段是「購買中…」,報價段 200ms 後在原字前出環(spec loader-2026-12-11 K3),
+   開付款頁那段是環＋「前往付款頁…」(spec guest-paid-strategy-journey §3.3 E3)。任一段在途時,任何一支的購買、報價、安裝都不開 */
+function libInFlight() { return LIB.buying !== null || LIB.quoting !== null || LIB.going !== null; }
 /* o.direct:鈕上金額。沒欠費、不動既有方案續期、金額相同才不出框:只買(o 沒帶 trial)→ 不出框 2;
    o.trial = 鈕下講的試用天數與每 30 天價,報價開試用且兩個數字都相同 → 不出框 1。其餘照舊出框 */
 async function libBindBuy(s, opener, o) {
@@ -1612,10 +1715,11 @@ async function libBindBuy(s, opener, o) {
   let r = null;
   try { r = await window.blave.libraryBindBuy(s.id, { lang: LANG }); } catch (_) { r = null; }   // 不帶 confirm = 報價,錢不動
   if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 自動儲值那句的數字(一小時快取)
-  await waitEnd("lib"); LIB.quoting = null; libSync();
   const q = libBbBox(r ? r.status : 0, r ? r.body : null);
   const tr = o && o.trial, same = !!(o && o.direct) && q.price === o.direct && !q.due && !q.renew;
-  if (same && (tr ? q.kind === "trial" && q.trialDays === tr.t && q.planMonthly === tr.p : q.kind === "plain")) { libBindBuyGo(s, q, LIB.bbRestart.has(s.id)); return; }
+  // 直接開付款頁:鈕內等待不收,接給 libBindBuyGo(環不斷,字換成「前往付款頁…」;spec guest-paid §3.3 E3)
+  if (same && (tr ? q.kind === "trial" && q.trialDays === tr.t && q.planMonthly === tr.p : q.kind === "plain")) { LIB.quoting = null; libBindBuyGo(s, q, LIB.bbRestart.has(s.id)); return; }
+  await waitEnd("lib"); LIB.quoting = null; libSync();
   libBindBuyBox(s, q, libCtaMain() || opener);
 }
 function libBindBuyBox(s, q, opener) {
@@ -1661,13 +1765,13 @@ function libTrialRow(q) {
 }
 async function libBindBuyGo(s, q, restart) {
   if (libInFlight()) return;
-  LIB.buying = s.id; LIB.bbRes.delete(s.id); libSync();
+  LIB.going = s.id; LIB.bbRes.delete(s.id); waitBegin("lib", libSync); libSync();   // 從報價接過來的等待已在跑:waitBegin 不重來,200ms 從按下那一刻算
   // 方案單(框 ③)確認的是合計;一般單照舊確認策略價
   const plan = q.kind === "planpay";
   const opts = plan ? { lang: LANG, acceptPlan: true, confirmTotal: q.total, free: q.price === 0, restart: restart === true } : { lang: LANG, confirm: q.price, restart: restart === true };
   let r = null;
   try { r = await window.blave.libraryBindBuy(s.id, opts); } catch (_) { r = null; }
-  LIB.buying = null;
+  await waitEnd("lib"); LIB.going = null;
   if (r && r.opened) {
     LIB.bbRestart.delete(s.id);
     if (plan) libBpTrack(q.price === 0 ? "start_free" : "start_paid"); else libBbTrack("start");
@@ -1803,10 +1907,10 @@ async function libPlanBuy(s, opener, o) {
   let r = null;
   try { r = await window.blave.libraryCheckoutQuote(s.id); } catch (_) { r = null; }
   if (typeof pubLoad === "function") { try { await pubLoad(); } catch (_) { } }   // 框 ③ 自動儲值那句的數字
-  await waitEnd("lib"); LIB.quoting = null; libSync();
   const q = libPqOf(r ? r.status : 0, r ? r.body : null);
   if (o && o.changed && q.kind === "cardplan") q.changed = true;
-  if (o && o.direct && q.kind === "planpay" && q.total === o.direct) { libBindBuyGo(s, q, LIB.bbRestart.has(s.id)); return; }
+  if (o && o.direct && q.kind === "planpay" && q.total === o.direct) { LIB.quoting = null; libBindBuyGo(s, q, LIB.bbRestart.has(s.id)); return; }   // 同 libBindBuy:等待接給開付款頁那段
+  await waitEnd("lib"); LIB.quoting = null; libSync();
   libPlanNext(s, q, libCtaMain() || opener);
 }
 function libPlanNext(s, q, opener) {
@@ -1875,8 +1979,9 @@ function libBenchTip(bm) {
   return libJoin(t(bm.adjusted === false ? "bt.tip.benchmarkBhRaw" : "bt.tip.benchmarkBhAdj", { sym }), bm.as_of ? t("bt.tip.benchmarkBhAsOf", { date: bm.as_of }) : "");
 }
 // 品質關卡那格的短解釋:同 libBenchTable 的泡泡(lib-tipw + mp-tip + .tip),字本身是觸發點,字級色都跟著那格
-function libGateTip(node, text, id) {
-  const tw = libEl("span", "lib-tipw"), btn = libEl("button", "mp-tip"), tip = libEl("span", "tip", text);
+// start:觸發字在欄的左緣(規格列標籤),泡泡從左邊對齊往右長;預設靠右對齊(關卡的值在卡片右緣)
+function libGateTip(node, text, id, start) {
+  const tw = libEl("span", "lib-tipw" + (start ? " start" : "")), btn = libEl("button", "mp-tip"), tip = libEl("span", "tip", text);
   btn.type = "button"; btn.appendChild(node); tip.id = id; tip.setAttribute("role", "tooltip"); btn.setAttribute("aria-describedby", id);
   tw.append(btn, tip);
   return tw;

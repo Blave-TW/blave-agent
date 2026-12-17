@@ -155,6 +155,9 @@
 .lib-tipw { position: relative; display: inline-block; }
 .lib-tipw .mp-tip { font-size: inherit; }
 .lib-tipw .tip { left: auto; right: 0; width: max-content; }
+.lib-tipw.start .tip { left: 0; right: auto; }   /* 觸發字在欄的左緣(規格列「Blave 資料」):往右長,不被中欄左緣裁掉 */
+/* 登入後自動開到那支、焦點帶到主鈕(library.js libOwnedTry):同全域 :focus-visible 那一圈;失焦就拿掉記號,之後滑鼠點不會出圈 */
+.lib-cta .is-auto-focus:focus { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 @container (max-width: 559px) {
   .lib-split.wide { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-16); }
   .lib-split.wide .lib-kvcol { padding: 0; }

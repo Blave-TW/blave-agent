@@ -6570,6 +6570,7 @@ function applyStatic() {
   pubLoad().then(() => { acctPaintAcct(); cnFreePaint(); });   // 連結畫面尾註那句要的天數、綁卡前額度的數字;拿不到就不出
   // 進工作頁會用到排在 app.js 後面的腳本(chattabs.js 的 csInit／chatEl 等):前面幾個 await 若在 parser 跑完前就回來,先等 DOMContentLoaded
   if (document.readyState === "loading") await new Promise((r) => document.addEventListener("DOMContentLoaded", r, { once: true }));
+  if (typeof libOwnedTok === "function") libOwnedTok();   // 開 app 已登入:自動開到買了沒裝那支上膛(renderer/library.js)
   if (typeof mktLoad === "function") await mktLoad();   // 主要市場:進工作頁前要知道還問不問(enterWorkspace → mktHold)
   const prev = await window.blave.loadConnection();
   // kind 說「用 Blave AI」但 token 不在(被撤銷後清掉、Keychain 讀不到、換了

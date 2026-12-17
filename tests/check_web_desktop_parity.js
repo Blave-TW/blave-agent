@@ -1290,13 +1290,15 @@ for (const lang of ["zh", "en"]) {
     // KOL 推薦碼試用(spec kol-referral-trial §8.5):加碼那列整句
     trialRowBoost: "trial_boost",
     // 鎖了試用卻沒開成(卡用過／帳號沒資格,web 12381b36f):付第一期框按了先不要之後的結果句,網頁是 bc_cu_lib_need
-    cuNeedPlan: "-bc_cu_lib_need" };
+    cuNeedPlan: "-bc_cu_lib_need",
+    // 訪客付費買策略(spec guest-paid-strategy-journey §5.2):〔重新打開付款頁〕、前往付款頁、等付款結果停下那句兩邊同字
+    reopen: "reopen", going: "going", expired: "no_result" };
   // 刻意不配對(設計稽核 review-desktop-one-step-0150):〔恢復方案〕電腦版用設定頁的 plan.resumeWeb〔到網站恢復方案〕(離開 app 要講「到網站」),不設 lib.bb.resume
   // 刻意不同(設計複審 ⑧):電腦版付款頁還開著才有的三句與逾時句;網頁回程才有的「確認扣款中…」。
   // KOL 推薦碼試用的讀屏整句(spec kol-referral-trial §8.5):兩邊都是新值在前、「原本 N 天」後綴(設計複審 11-24);電腦版把看得到的整段 aria-hidden、另念一整句,網頁只在原值旁補 bc_trial_promo_was_sr,key 切法不同不逐字比
   // 0.1.50 只有電腦版的情境(spec §7 表面表:web 沒有擋免費要資料策略的牆、沒有框 ②):B 型開通鈕、框 ② 的列、來源句與付款中、訪客安裝鈕與試用句、partial 沒扣那句、
   // 錢包變了那句;扣款還在確認(unsettled:電腦版沒有「重新整理這頁」,寫「稍後再回來看」)。web 第二批補框 ②-D 時,planD、pay、paying、src*、partNoCharge、srcChanged 從這裡移回配對表
-  const BB_DESK_ONLY = ["waiting", "waitNote", "reopen", "expired", "planB", "planD", "planTitle", "todayCard", "todayPay", "pay", "paying", "srcCard", "srcCardAny", "srcWallet",
+  const BB_DESK_ONLY = ["waiting", "waitNote", "planB", "planD", "planTitle", "todayCard", "todayPay", "pay", "paying", "srcCard", "srcCardAny", "srcWallet",
     "srcMixWc", "srcMixWcAny", "srcMixCw", "srcMixCwAny", "partNoCharge", "srcChanged", "loginInstall", "unsettled",
     // B 型直接開付款頁的鈕下「可隨時取消。」:web 沒有 B 型開通(同 planB)
     "cancelNote", "trialRowSr", "trialRowBoostSr"], BB_WEB_ONLY = ["confirming", "desktop_title", "desktop_lede",   // desktop_*:電腦版的單回到網頁時那一頁(稽核 W3),電腦版沒有這一頁
@@ -1305,7 +1307,9 @@ for (const lang of ["zh", "en"]) {
     "plan_buy", "paid",
     // 團隊代付(web 已上):team_t「方案由團隊付款」、team_b 開方案被擋的那句(contact_owner、TEAM_PAID)。電腦版移到 0.1.74 做
     // (Wei 2026-12-07 裁);電腦版做的時候這兩個從這裡拿掉、改進 BB_PAIRS 逐字比
-    "team_t", "team_b"];
+    "team_t", "team_b",
+    // wait_long「扣款還在確認…」:網頁整頁回程時多半已付,電腦版等的時候還沒付(用 lib.bb.waitNote),常駐不配對(spec guest-paid §0.5、§5.2)
+    "wait_long"];
   for (const lang of ["zh", "en"]) {
     const dp = poMap(path.join(__dirname, "..", "shell", "i18n", lang + ".po")), wp = poMap(path.join(webDir, "app", "translations", lang, "LC_MESSAGES", "messages.po"));
     const wkey = (w) => (w.charAt(0) === "-" ? w.slice(1) : w === "open" && !("bc_bindbuy_open" in wp) ? "bc_bind_plan_pending" : "bc_bindbuy_" + w);
@@ -1318,6 +1322,10 @@ for (const lang of ["zh", "en"]) {
     const dStray = Object.keys(dp).filter((k) => k.startsWith("lib.bb.")).map((k) => k.slice(7)).filter((k) => !(k in BB_PAIRS) && !BB_DESK_ONLY.includes(k));
     const wVals = Object.values(BB_PAIRS), wStray = Object.keys(wp).filter((k) => k.startsWith("bc_bindbuy_")).map((k) => k.slice(11)).filter((k) => !wVals.includes(k) && !BB_WEB_ONLY.includes(k));
     ok(`綁卡即購買 ${lang} 列舉:兩邊每個鍵都在配對表或豁免表`, !dStray.length && !wStray.length, "電腦版多 " + dStray.join(",") + " / 網頁多 " + wStray.join(","));
+    // 規格列「Blave 資料」(spec guest-paid §3.3 C、§5.2):標籤、值、說明三句兩邊同字
+    const META = { "lib.meta.data": "bc_mp_meta_data", "lib.meta.dataNeed": "bc_mp_meta_data_need", "lib.gloss.data": "bc_mp_gloss_data" };
+    const mBad = Object.entries(META).filter(([d, w]) => typeof dp[d] !== "string" || dp[d] !== wp[w]);
+    ok(`規格列 Blave 資料 ${lang} 兩邊逐字一致(3 句)`, !mBad.length, mBad.map(([d, w]) => d + "「" + dp[d] + "」 vs " + w + "「" + wp[w] + "」").join(";"));
   }
 }
 // 一鍵購買框(designer purchase-confirm-2026-11-10 A 案;設計稽核 purchase-box-audit-2026-11-10;程式稽核 X1):電腦版 lib.pb.* 與網頁 workspace_lib_buy_* 逐字同(zh／en),
