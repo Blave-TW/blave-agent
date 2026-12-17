@@ -87,6 +87,24 @@ own copy off the code; `message` stays the redacted engine text.
   as the fallback for older runtimes. An older shell ignores the type. The phone relay does not forward
   it (`relay.js` `TURN_TYPES`).
 
+## Desktop first run: `--first-run` turns and the `first_run_none` chunk (runtime → desktop stdout line only)
+
+- The desktop shell passes `--first-run=official:<id>` / `web:<market>` / `scratch:<market>` only on the
+  new-install conversation, until a local strategy has a backtest. Only `LocalSink` reads it; an odd value
+  is ignored. Rules: `agent_turn.first_run_rule`.
+- On a `web:*` turn the data-access card is not sent and the `<blave-card:data-access/>` marker is removed.
+- When the web search found no usable idea, the model writes `<first-run-none/>` on its own line. The
+  runtime always removes it from the text; on a `web:*` turn that was not stopped and drew no answer
+  buttons it sends, right before `done`:
+
+```json
+{"type": "first_run_none", "session_id": "<sid>"}
+```
+
+- The desktop shell draws two buttons under the reply: search again (same sentence, `web:<market>`) and
+  build from scratch (`scratch:<market>`). An older shell ignores the type. The phone relay does not
+  forward it.
+
 ## `error.code` `no_credit` (runtime fault code)
 
 - A turn that started no tool and hit the Blave AI proxy's 402 (`API Error: 402`,

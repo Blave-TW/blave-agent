@@ -104,13 +104,13 @@ ok("system prompt 與 Codex 兩條都把旗標交給 data_access_rule",
    and "main_market, first_run=fr)" in SRC)
 
 
-def finalize(no_card):
+def finalize(web_turn, text="這個點子要用籌碼資料,這台現在拿不到。\n\n" + at.DATA_ACCESS_CARD):
     s = at.LocalSink("desktop-bbbb2222")
     sent = []
     s._send = sent.append
-    s.no_data_card = no_card
+    s.first_run_web = web_turn
     s._data_card = "denied"
-    s.on_text("這個點子要用籌碼資料,這台現在拿不到。\n\n" + at.DATA_ACCESS_CARD)
+    s.on_text(text)
     out = s.finalize()
     return out, sent
 
@@ -122,7 +122,14 @@ ok("web:* 那一輪:runtime 自己偵測的 card 不送、模型寫的標記剝�
 out, sent = finalize(False)
 ok("沒旗標:照現行送 data-access card、標記留給外殼", any(c.get("type") == "card" and c.get("id") == "data-access" for c in sent)
    and at.DATA_ACCESS_CARD in out, sent)
-ok("run_turn 只在 web:* 設 no_data_card", 'sink.no_data_card = bool(fr and fr[0] == "web")' in SRC)
+ok("run_turn 只在 web:* 設 first_run_web", 'sink.first_run_web = bool(fr and fr[0] == "web")' in SRC)
+NONE_TXT = "找不到只用 K 線就能測的點子。\n" + at.FIRST_RUN_NONE
+out, sent = finalize(True, NONE_TXT)
+ok("web:* 一個點子都沒有:記號剝掉、done 之前送 first_run_none",
+   at.FIRST_RUN_NONE not in out and [c["type"] for c in sent][-2:] == ["first_run_none", "done"], sent)
+out, sent = finalize(False, NONE_TXT)
+ok("不是 web:* 的回合:記號照剝、不送 first_run_none", at.FIRST_RUN_NONE not in out and not any(c.get("type") == "first_run_none" for c in sent), sent)
+ok("web 規則教模型寫那個記號", at.FIRST_RUN_NONE in pw and at.FIRST_RUN_NONE not in po)
 
 # ── lib/iterate 真的照 max_rounds 0 走 ──
 for k in ("BLAVE_TURN_ID", "BLAVE_TURN_PID", "BLAVE_MODE", "BLAVE_QUIET"):

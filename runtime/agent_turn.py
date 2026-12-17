@@ -2470,6 +2470,7 @@ def _iterate_rule(tier, max_rounds):
 # 外殼只在新裝那條對話、第一張回測出來之前帶 --first-run=<值>。只有 LocalSink 認;怪值當沒帶(argparse 不設 choices)。
 # 帶了的那一輪:帳本固定 basic、max_rounds 0(lib/iterate 擋同輪第二次改碼回測),不掛澄清表單,掛下面的逐輪規則。
 FIRST_RUN_MARKETS = ("crypto", "twstock", "txf")
+FIRST_RUN_NONE = "<first-run-none/>"   # 上網找一個點子都沒有:模型寫、runtime 換成 first_run_none chunk
 _FIRST_RUN_RE = re.compile(r"official:([1-9][0-9]{0,8})|(web|scratch):(crypto|twstock|txf)")
 _FIRST_RUN_STOP = ("[首開:這一輪等同用戶說只要回測:第一次成功的回測就是結果。不掃參數、不改邏輯、不跑樣本外驗證、"
                    "不呼叫 `lib.iterate.finish`。回測出錯可以修好再跑。缺的設定用預設值,在回覆裡講一句用了什麼。"
@@ -2502,8 +2503,8 @@ def first_run_rule(fr):
     elif kind == "web":
         name, ok, no = _FIRST_RUN_WEB_DATA[arg]
         head = (f"[首開・上網找:用戶要你上網找 3 個{name}策略點子,這台現在沒有 Blave 資料。只找用「{ok}」就能回測的,"
-                f"不要用 {no}——不合的點子可以事先排除,不必先試抓。找不到 3 個就給 1–2 個,不湊數;一個都沒有就用一句說明,"
-                "問他要再找一次,還是從頭做一支簡單的均線策略並回測。回覆:一句共通說明;每個點子一句邏輯、最多兩條但書、來源網址;"
+                f"不要用 {no}——不合的點子可以事先排除,不必先試抓。找不到 3 個就給 1–2 個,不湊數;一個都沒有就只用一句說明,"
+                f"然後自成一行寫 `{FIRST_RUN_NONE}`(app 會畫再找一次與從頭做兩顆鈕),不寫答案鈕、不另列選項。回覆:一句共通說明;每個點子一句邏輯、最多兩條但書、來源網址;"
                 "不放來源的績效;建議先測哪一個與理由(只能是規則最完整、最單純、原文就用這個市場這類,不能說會賺);"
                 "點子用答案鈕列、預選建議的那個,用戶選了才寫策略並回測(他用文字回編號也照做)。]")
     else:
@@ -4729,7 +4730,10 @@ class WebSink:
             exports = unmarked_exports(self.started_at, getattr(self, "export_touched", None))
         cleaned = _NAV_STRIP_RE.sub("", cleaned)  # 放錯位置的標記只剝不觸發
         cleaned, answers, ans_default = extract_answers(cleaned)
-        if getattr(self, "no_data_card", False):   # 首開・上網找(run_turn 設):兩個來源的綁卡卡片都不出
+        fr_none = FIRST_RUN_NONE in cleaned
+        cleaned = cleaned.replace(FIRST_RUN_NONE, "")   # 只給外殼的記號:哪一種回合都不留在正文
+        fr_none = fr_none and getattr(self, "first_run_web", False) and not self.interrupted and _desktop_surface(self)
+        if getattr(self, "first_run_web", False):   # 首開・上網找(run_turn 設):兩個來源的綁卡卡片都不出
             self._data_card = None
             cleaned = cleaned.replace(DATA_ACCESS_CARD, "")
         if back:
@@ -4759,6 +4763,8 @@ class WebSink:
             self._send(handoff)
         if drawn:
             self._send({"type": "answers", "items": answers, **({"default": ans_default} if ans_default else {})})
+        if fr_none and not drawn:   # 首開・上網找一個點子都沒有:外殼畫〔再找一次〕〔從頭做並回測〕(契約:references/turn-events.md)
+            self._send({"type": "first_run_none"})
         if suggestions and not self.interrupted and not drawn:
             self._send({"type": "suggestions", "items": suggestions,
                         "kind": suggest_kind(suggestions[0])})
@@ -6277,7 +6283,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     iter_led = None
     iter_tier_now = iterate_tier(sink, iter_tier)
     fr = first_run_flag(sink, first_run)
-    sink.no_data_card = bool(fr and fr[0] == "web")   # 首開・上網找:回合結束不送綁卡卡片、剝掉模型寫的標記(finalize)
+    sink.first_run_web = bool(fr and fr[0] == "web")   # 首開・上網找:回合結束不送綁卡卡片、剝掉標記;一個點子都沒有 → first_run_none(finalize)
     if iter_tier_now and fr:
         iter_tier_now = "basic"
     if iter_tier_now:
