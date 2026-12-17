@@ -2436,7 +2436,8 @@ def iterate_session_s(sink):
     return ITER_FULL_SESSION_S
 
 
-def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S):
+def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S, max_rounds=None):
+    """`max_rounds`:首開那一輪(--first-run)固定 0 = 第一張回測之後同一輪不准再改碼回測;None = 照額度與訊息算。"""
     asked = bool(_ITER_ASKED_RE.search(message or ""))
     now = time.time()
     d = os.path.join(WORKSPACE, "state", "iterate")
@@ -2450,7 +2451,7 @@ def write_iterate_ledger(turn_id, tier, message, session_s=ITER_FULL_SESSION_S):
             pass
     led = {"v": 1, "turn": turn_id, "tier": tier, "started": now, "user_asked": asked,
            "deadline": now + session_s if tier == "full" else None,
-           "max_rounds": ITER_BASIC_ASKED if tier == "basic" and asked else ITER_MAX_ROUNDS[tier],
+           "max_rounds": max_rounds if max_rounds is not None else ITER_BASIC_ASKED if tier == "basic" and asked else ITER_MAX_ROUNDS[tier],
            "pid": os.environ.get("BLAVE_TURN_PID"), "strategies": []}
     with atomic_file.replacing(os.path.join(d, turn_id + ".json"), encoding="utf-8") as f:
         json.dump(led, f)
@@ -2463,6 +2464,51 @@ def _iterate_rule(tier, max_rounds):
                 f"採用穩健參數一次;不自己多輪改邏輯。每支策略這一輪最多 {max_rounds} 次改碼回測(lib 會擋)。]")
     return ("[自動迭代:這一輪是完整額度。新策略或改邏輯的回測跑完後,照 AGENTS.md › Iteration Brakes 自己迭代:"
             f"連採用參數最多 {max_rounds} 輪、30 分鐘內,每輪看 lib 印的 Iteration 那行決定留或丟,夠好或到上限就收場。]")
+
+
+# ── 電腦版首開(spec first-run-one-answer-2026-12-16 §7)────────────────────────────────────────────────
+# 外殼只在新裝那條對話、第一張回測出來之前帶 --first-run=<值>。只有 LocalSink 認;怪值當沒帶(argparse 不設 choices)。
+# 帶了的那一輪:帳本固定 basic、max_rounds 0(lib/iterate 擋同輪第二次改碼回測),不掛澄清表單,掛下面的逐輪規則。
+FIRST_RUN_MARKETS = ("crypto", "twstock", "txf")
+_FIRST_RUN_RE = re.compile(r"official:([1-9][0-9]{0,8})|(web|scratch):(crypto|twstock|txf)")
+_FIRST_RUN_STOP = ("[首開:這一輪等同用戶說只要回測:第一次成功的回測就是結果。不掃參數、不改邏輯、不跑樣本外驗證、"
+                   "不呼叫 `lib.iterate.finish`。回測出錯可以修好再跑。缺的設定用預設值,在回覆裡講一句用了什麼。"
+                   "回測出來後第一句跟同期單純持有比,輸給持有、交易次數太少都照實說。"
+                   "用戶這一輪改問別的事、或指名要用某種資料,就照他說的做,這段首開限制不適用。]")
+# 上網找:每個市場只能用的資料與不要的(spec §7 第 3 點的表)
+_FIRST_RUN_WEB_DATA = {
+    "crypto": ("加密貨幣", "永續合約 K 線(各頻率,`fetch_kline`)", "資金費率、未平倉、清算、多空比、鏈上資料、Blave 指標"),
+    "twstock": ("台股", "個股與 ETF 日 K(2010 年起)", "分 K、月營收、本益比、財報、法人與籌碼"),
+    "txf": ("台指期", "大台日 K(1998-07 起)", "當沖、分 K、選擇權、籌碼"),
+}
+
+
+def first_run_flag(sink, value):
+    """--first-run 的值 → ("official", "<id>") / ("web" | "scratch", "<市場>"),或 None(不是電腦版聊天、沒帶、怪值)。"""
+    if not isinstance(sink, LocalSink) or not isinstance(value, str):
+        return None
+    m = _FIRST_RUN_RE.fullmatch(value)
+    if not m:
+        return None
+    return ("official", m.group(1)) if m.group(1) else (m.group(2), m.group(3))
+
+
+def first_run_rule(fr):
+    """首開那一輪的逐輪規則(取代 _iterate_rule;build_prompt 掛)。"""
+    kind, arg = fr
+    if kind == "official":
+        head = (f"[首開・官方策略:策略庫 #{arg} 已下載在 `tmp/library_{arg}.py`,照 `references/marketplace.md` › "
+                "Desktop-downloaded picks 從安全檢查接手,不打 API。]")
+    elif kind == "web":
+        name, ok, no = _FIRST_RUN_WEB_DATA[arg]
+        head = (f"[首開・上網找:用戶要你上網找 3 個{name}策略點子,這台現在沒有 Blave 資料。只找用「{ok}」就能回測的,"
+                f"不要用 {no}——不合的點子可以事先排除,不必先試抓。找不到 3 個就給 1–2 個,不湊數;一個都沒有就用一句說明,"
+                "問他要再找一次,還是從頭做一支簡單的均線策略並回測。回覆:一句共通說明;每個點子一句邏輯、最多兩條但書、來源網址;"
+                "不放來源的績效;建議先測哪一個與理由(只能是規則最完整、最單純、原文就用這個市場這類,不能說會賺);"
+                "點子用答案鈕列、預選建議的那個,用戶選了才寫策略並回測(他用文字回編號也照做)。]")
+    else:
+        head = ""
+    return head + _FIRST_RUN_STOP
 
 
 def iterate_stop(stopped, fault_code, wall_expired):
@@ -2594,13 +2640,14 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
                  reply_lang=None, resume_note=None, viewing_env=None, cloud_mcp=False, lang_basis=None,
                  version_note=None, desktop=False, report_fail_line=None, user_tz=None,
                  suggest_mode="normal", clarify_form=False, handoff_card=False, iterate=None,
-                 answer_buttons=False):
+                 answer_buttons=False, first_run=None):
     """`report_fail_line`:run_turn 每回合算一次傳進來(排程回合傳 "",續跑沿用同一行);
     None = 這裡自己算(測試與其他呼叫端)。`user_tz`:用戶的 IANA 時區,電腦版不傳。
     `clarify_form`:外殼畫得出澄清表單(--clarify-form)才掛 _FORM_RULE。
     `handoff_card`:外殼畫得出搬策略動作卡(--handoff-card)才掛 _HANDOFF_RULE。
     `answer_buttons`:外殼畫得出答案鈕(--answer-buttons)才掛 _ANSWERS_RULE。
-    `iterate`:這一輪的迭代帳(write_iterate_ledger 的回傳);有才掛 _iterate_rule,兩個 sink 都掛。"""
+    `iterate`:這一輪的迭代帳(write_iterate_ledger 的回傳);有才掛 _iterate_rule,兩個 sink 都掛。
+    `first_run`:first_run_flag 的回傳;有就改掛 first_run_rule(不論有沒有帳本),不掛 _FORM_RULE。"""
     parts = []
     if summary:
         parts.append(f"[過去對話摘要]\n{summary}\n")
@@ -2675,7 +2722,9 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         + (";用戶明確要求停單支策略/平單一幣時可做,用 manager/stop_strategy.py、"
            "manager/close_symbol.py。]" if stop_tool else "。]")
     )
-    if iterate:   # 兩個 sink 都掛:這是這台機器這一輪的額度事實,TG 也照同一條流程
+    if first_run:
+        parts.append(first_run_rule(first_run))
+    elif iterate:   # 兩個 sink 都掛:這是這台機器這一輪的額度事實,TG 也照同一條流程
         parts.append(_iterate_rule(iterate["tier"], iterate["max_rounds"]))
     if suggest_directive:
         # 雲端視角:這一行讀的是這台電腦的 workspace,講的卻會被當成雲端主機的事實(稽核 0.1.10 D P1-1)。
@@ -2705,7 +2754,7 @@ def build_prompt(summary, recent, message, viewing_strategy=None, viewing_tab=No
         # session 歷史累積「市場問答→問句收尾」先例後,deepseek 對探索層連續三輪
         # 不服從(2026-08-24 e2e:ETH/BTC vs ETH/SOL 三輪全數問句收尾、零區塊);
         # _lang_directive 已證明「貼著訊息的逐輪指令」對弱模型有效,同機制照搬。
-        if clarify_form:
+        if clarify_form and not first_run:
             # 逐輪、貼著訊息(同建議錨):表單的觸發是這一句要做什麼,放系統尾端弱模型守不住
             parts.append(_FORM_RULE)
         if answer_buttons:
@@ -4680,6 +4729,9 @@ class WebSink:
             exports = unmarked_exports(self.started_at, getattr(self, "export_touched", None))
         cleaned = _NAV_STRIP_RE.sub("", cleaned)  # 放錯位置的標記只剝不觸發
         cleaned, answers, ans_default = extract_answers(cleaned)
+        if getattr(self, "no_data_card", False):   # 首開・上網找(run_turn 設):兩個來源的綁卡卡片都不出
+            self._data_card = None
+            cleaned = cleaned.replace(DATA_ACCESS_CARD, "")
         if back:
             cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)  # 接點中間的標記剝掉後留下的空行
         # 畫得出鈕才送 chunk(歷史另接清單,重載與手機看得到);其餘一律把選項還原進正文
@@ -5962,7 +6014,7 @@ def browser_rule(mounted, web=None):
     )
 
 
-def data_access_rule():
+def data_access_rule(first_run=None):
     """電腦版專屬:外殼 spawn 時用 BLAVE_DATA_ACCESS 告訴這一輪 workspace `.env` 的 Blave 資料 key
     是哪一種。三態:
       `1`  = 桌面 key(登入 Blave 時 api 發的那組,外殼寫進 `.env`;不看連的是哪個 AI)——縮權。
@@ -5979,6 +6031,8 @@ def data_access_rule():
     AGENTS.md 是雲端/桌面共用的,它預設 Blave 資料一定拿得到;沒有這段,`0` 的 agent 會在 403
     之後到處找憑證(2026-09-19 那次是 SSH 進雲端機)。"""
     access = os.environ.get("BLAVE_DATA_ACCESS")
+    if access == "0" and first_run and first_run[0] == "web":
+        return "\n\n---\n\n## Blave data on this desktop (runtime rule)\n" + _FIRST_RUN_WEB_DATA_BODY
     if access == "1":
         body = (
             "Blave data API credentials (`blave_api_key` / `blave_secret_key`) are in the "
@@ -6073,6 +6127,24 @@ def data_access_rule():
     return "\n\n---\n\n## Blave data on this desktop (runtime rule)\n" + body
 
 
+# 首開・上網找那一輪(--first-run=web:*)取代上面 access=0 那段:用戶選了不用綁卡的路,這一輪不出綁卡卡片、不叫模型寫標記,
+# 「不要先判定沒有資料」讓位給逐輪規則的可用資料表(spec first-run-one-answer-2026-12-16 §7 第 3、4 點)
+_FIRST_RUN_WEB_DATA_BODY = (
+    "FACTS AND CONSTRAINTS FOR YOU — not wording for the user. Every sentence the user reads you write yourself, in the "
+    "language the per-turn language directive names; do not copy, translate or adapt phrasing from this block.\n"
+    "Facts: the user chose to find an idea online that runs without Blave data. On this desktop this turn any `lib/data.py` "
+    "call that needs Blave data stops with `DataAccessError` before sending anything; public data still works (crypto "
+    "klines through `fetch_kline`, Taiwan daily prices through `fetch_twstock_price` / `fetch_twstock_price_adj`, the "
+    "key-free public fetchers). Pick ideas by the allowed-data list in this turn's first-run rule and rule out the others "
+    "up front; there is no need to try a call first.\n"
+    "If a call does stop with `DataAccessError`, say in one sentence that this idea needs data that is not available here "
+    "and go on with the remaining ideas. Do not bring up plans, the card trial, prices or signing in, and never write "
+    f"`{DATA_ACCESS_CARD}` or any other marker for it.\n"
+    "Never fabricate the missing data. Never look for credentials elsewhere: no SSH, no other machines, no other "
+    "directories.\n"
+)
+
+
 def mcp_blocked_rule(blocked):
     """Codex 那一輪外殼要掛 `blave`、卻因為用戶自己設定檔裡同名的一段而掛不上(codex_engine.mcp_attach
     的 blocked_by)。畫面上沒有引擎層訊息的通道,所以跟 browser_rule 掛不上那段同一招:把原因與修法
@@ -6100,7 +6172,7 @@ def mcp_blocked_rule(blocked):
 
 
 def _codex_prompt(prompt, sink, mcp_mounted, browser_mounted=False, lang_rule="", mcp_blocked=None,
-                  main_market=None):
+                  main_market=None, first_run=None):
     """The Codex engine has no system-prompt channel, so the per-turn rules ride in front of
     the prompt. AGENTS.md is NOT included: Codex reads cwd's AGENTS.md itself
     (codex_engine.build_args lifts its size cap), and inlining it would feed it twice.
@@ -6109,7 +6181,7 @@ def _codex_prompt(prompt, sink, mcp_mounted, browser_mounted=False, lang_rule=""
     mcp_mounted is the same value handed to codex_engine.run, so the fence rule and the
     attached server can never disagree."""
     return ("[Runtime 規則(系統層級,位階等同 AGENTS.md;不是使用者說的,不要複述)]"
-            + python_rule() + data_access_rule() + preferences_rule() + main_market_rule(main_market)
+            + python_rule() + data_access_rule(first_run) + preferences_rule() + main_market_rule(main_market)
             + _formatting_rule_for(sink)
             + mcp_rule(mcp_mounted, getattr(sink, "session_id", None)) + mcp_blocked_rule(None if mcp_mounted else mcp_blocked)
             + browser_rule(browser_mounted, desktop_web(sink, browser_mounted))
@@ -6160,7 +6232,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                    viewing_view=None, ui_lang=None,
                    engine="claude", codex_bin=None, effort=None, mcp_config=None,
                    viewing_env=None, mcp_servers=None, suggest_mode="normal", clarify_form=False,
-                   handoff_card=False, main_market=None, iter_tier=None, answer_buttons=False):
+                   handoff_card=False, main_market=None, iter_tier=None, answer_buttons=False, first_run=None):
     # engine="codex" 是電腦版專屬(用戶自己的 Codex 訂閱),只換掉「呼叫模型並消化它的
     # 事件流」那一段;prompt、session store、兜底分類、寫回歷史全部共用。機隊不帶
     # --engine,走的是原本那條路,一行都不經過 codex 分支(閘門:
@@ -6204,9 +6276,14 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     turn_id = os.urandom(8).hex()
     iter_led = None
     iter_tier_now = iterate_tier(sink, iter_tier)
+    fr = first_run_flag(sink, first_run)
+    sink.no_data_card = bool(fr and fr[0] == "web")   # 首開・上網找:回合結束不送綁卡卡片、剝掉模型寫的標記(finalize)
+    if iter_tier_now and fr:
+        iter_tier_now = "basic"
     if iter_tier_now:
         try:
-            iter_led = write_iterate_ledger(turn_id, iter_tier_now, message, iterate_session_s(sink))
+            iter_led = write_iterate_ledger(turn_id, iter_tier_now, message, iterate_session_s(sink),
+                                            max_rounds=0 if fr else None)
         except OSError as e:   # no ledger = the lib treats the turn as basic (fail-closed)
             print(f"[agent_turn] iterate ledger not written: {type(e).__name__}", file=sys.stderr)
     prompt = build_prompt(summary, recent, message,
@@ -6217,7 +6294,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                           lang_basis=lang_msg, version_note=version_note,
                           report_fail_line=report_fail_line, user_tz=prompt_tz,
                           clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons,
-                          desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
+                          desktop=_desktop_surface(sink), suggest_mode=suggest_mode, first_run=fr)
     agents_md = load_agents_md()
 
     # Persist the user's message BEFORE calling the SDK — if the turn later
@@ -6311,7 +6388,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
         turn_env["BLAVE_WEB_SESSION"] = sink.session_id
 
     sysprompt_path = _write_system_prompt_file(
-        agents_md + ('' if _relay_mode() else model_catalog_rule(session_id)) + python_rule() + data_access_rule()
+        agents_md + ('' if _relay_mode() else model_catalog_rule(session_id)) + python_rule() + data_access_rule(fr)
         + mcp_rule(cloud_mcp, session_id) + browser_rule(browser_mounted, web) + turn_note_rule(sink) + parallel_rule(sink)
         + preferences_rule() + main_market_rule(main_market)
         + reply_lang_rule(lang_msg, reply_lang)
@@ -6450,7 +6527,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
             await codex_engine.run(
                 codex_bin, _codex_prompt(prompt, sink, bool(codex_mcp_url), browser_mounted,
                               reply_lang_rule(lang_msg, reply_lang), codex_mcp_blocked,
-                              main_market), WORKSPACE,
+                              main_market, first_run=fr), WORKSPACE,
                 {**os.environ,
                  **{k: v for k, v in turn_env.items() if not k.startswith("ANTHROPIC_")}},
                 sink, _codex_tool_start, _codex_tool_done, model=model, effort=effort,
@@ -6628,7 +6705,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                                   version_note=version_note,
                                   report_fail_line=report_fail_line, user_tz=prompt_tz,
                                   clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons,
-                                  desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
+                                  desktop=_desktop_surface(sink), suggest_mode=suggest_mode, first_run=fr)
             options.max_budget_usd = budget if options.max_budget_usd is not None else None
             options.max_turns = max(TURN_MAX_TURNS - spent_turns, _RESUME_MIN_TURNS)
             # A new dict, not an in-place update: the CLI child's env is built from
@@ -6803,6 +6880,8 @@ def main():
     parser.add_argument("--iter-tier", default=None)
     # 用戶的主要市場(電腦版 main.js、web_bridge 只帶 all 以外的值)。不設 choices:怪值當沒帶,不 exit 2
     parser.add_argument("--main-market", default=None)
+    # 電腦版首開(spec first-run-one-answer-2026-12-16 §7):official:<id>／web:<市場>／scratch:<市場>。不設 choices:怪值當沒帶
+    parser.add_argument("--first-run", default=None)
     args = parser.parse_args()
     if args.message_stdin:
         raw = sys.stdin.buffer.read(MESSAGE_STDIN_MAX + 1)
@@ -6854,6 +6933,7 @@ def main():
         mcp_servers=args.mcp_servers, suggest_mode=args.suggest_mode,
         clarify_form=args.clarify_form, handoff_card=args.handoff_card,
         main_market=args.main_market, iter_tier=args.iter_tier, answer_buttons=args.answer_buttons,
+        first_run=args.first_run,
     ))
     if args.scheduled:
         _write_sched_outcome()

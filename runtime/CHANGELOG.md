@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **電腦版首開 `--first-run`(spec first-run-one-answer-2026-12-16 §7;電腦版 0.2.4)**:新旗標,值 `official:<正整數>`／`web:crypto|twstock|txf`／`scratch:crypto|twstock|txf`,只有 `LocalSink` 認、argparse 不設 choices、怪值當沒帶。帶了的那一輪:迭代帳照寫但固定 `basic`、`max_rounds: 0`(`write_iterate_ledger` 多選填 `max_rounds`;lib/iterate 擋同輪第二次改碼回測,收場後下一輪照常),逐輪改掛 `first_run_rule`(停在第一張回測、不掃參數、不呼叫 `lib.iterate.finish`;official 寫明 `tmp/library_<id>.py` 與不打 API;web 掛那個市場的可用資料表),不掛 `_FORM_RULE`。`web:*` 那一輪 `data_access_rule` 換成不叫模型寫標記的一段,finalize 剝掉 `<blave-card:data-access/>`、不送 runtime 偵測的 data-access card。沒有 `lib/iterate.py` 的舊 workspace 不寫帳本、照現行。舊外殼不帶旗標,行為不變。測試 `tests/check_first_run_runtime.py`(新);`tests/check_iterate_runtime.py` 的呼叫形狀釘跟著新參數改寫。
+
 ## 1.1.195 — 2026-12-17
 
 - **agent 解除暫停的窄例外，每輪提示改字（Wei 12-15，trade-header-simplify 第 9、12 條）**：`agent_turn` 每輪紅線錨，在 workspace 有 `lib/halt_release.py` 時加一句「用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release（自動暫停與你自己的急停也算，Wei 12-15 裁示 13；先 --dry-run 講後果，被拒就停）」。`_order_state` 遇到金額全是 0 的暫停或重開停住，不再說「由用戶按『啟動下單』」（頁首已沒有這顆鈕），改講 Blave 要下單得先到策略組合設金額，有那支模組時再補一句用戶自己的程式走 `lib.halt_release`；有金額時不變。`mcp_rule`（電腦版經 SSH 對雲端）開放 cloud-handoff.md 列的那一條解除，其餘照舊不准清 HALT。舊 workspace 沒有那支模組時，紅線錨與 `_order_state` 都不提它。測試 `tests/check_runtime_halt_release_text.py`。
