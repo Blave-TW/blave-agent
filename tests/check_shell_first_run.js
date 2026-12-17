@@ -51,7 +51,7 @@ t("清單帶 min_agent_version(出卡前比 workspace VERSION)", /min_agent_vers
 /* ── renderer 純邏輯 ── */
 const rsrc = read(path.join(R, "firstrun.js"));
 const a = rsrc.indexOf("/* ── 純邏輯"), b = rsrc.indexOf("/* ── 純邏輯到此 ── */");
-const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, FR_MKTS, FR_TTL_MS };")();
+const P = new Function(rsrc.slice(a, b) + "\nreturn { frLocal, frVerOk, frEligible, frBtn, frYears, frPlot, frHoldName, frLayoutOf, FR_MKTS, FR_TTL_MS };")();
 const info = { fresh: true, turn: false };
 const L = (o) => P.frLocal({ env: "local", info, mkt: "crypto", rpLoaded: true, rpN: 0, ...o });
 t("出現條件:新裝、沒送過、本機沒有策略、選了四個市場之一、本機視角 → ok", L({}) === "ok" && ["twstock", "usstock", "txf"].every((m) => L({ mkt: m }) === "ok"));
@@ -86,6 +86,19 @@ t("曲線:對數縱軸、首尾 x 在兩端、1 倍那條在範圍內、分界�
 t("曲線:分界在最後一點不畫、點不夠或有非正值 → null", P.frPlot([1, 2, 3], 2, 300, 96).cut === null && P.frPlot([1], null, 300, 96) === null && P.frPlot([1, 0, 2], null, 300, 96) === null && P.frPlot(null, null, 300, 96) === null);
 t("同期持有的名字:SOLUSDT → SOL、0050.TW → 0050、QQQ 照原樣", P.frHoldName("SOLUSDT") === "SOL" && P.frHoldName("0050.TW") === "0050" && P.frHoldName("QQQ") === "QQQ");
 t("TTL 跟主行程同值", P.FR_TTL_MS === FRM.TTL_MS);
+/* 版面狀態機(spec §3 的表逐列) */
+const LO = (o) => { const x = P.frLayoutOf({ layout: "solo", local: true, confOff: false, busy: false, strat: false, ...o }); return (x.solo ? "solo" : "three") + (x.docked ? "+docked" : ""); };
+[[{}, "solo", "solo、中央沒有東西 → 置中"],
+  [{ busy: true }, "three", "第一次打開中央的東西 → 搬到右欄(不寫 docked)"],
+  [{ busy: false, strat: false }, "solo", "在右欄、本機還沒有策略,把中央關掉 → 回到置中"],
+  [{ busy: true, strat: true }, "three+docked", "在右欄、本機已有策略、中央開著 → 寫 docked"],
+  [{ busy: false, strat: true }, "solo", "回測跑完(有策略、中央沒開)→ 不自動搬"],
+  [{ layout: "docked" }, "three", "docked 之後永遠三欄"],
+  [{ layout: null }, "three", "沒有這格的老用戶 → 三欄"],
+  [{ local: false }, "three", "雲端視角一律三欄、不改存的值"],
+  [{ local: false, busy: true, strat: true }, "three", "雲端視角不寫 docked"],
+  [{ confOff: true }, "three", "開關明確 on:false → 三欄、不改存的值"],
+].forEach(([o, want, label]) => t("版面:" + label, LO(o) === want, LO(o)));
 
 /* ── 畫面接線 ── */
 const app = read(path.join(R, "app.js")), market = read(path.join(R, "market.js")), intro = read(path.join(R, "intro.js")), trade = read(path.join(R, "trade.js")), br = read(path.join(R, "browser.js")), p3 = read(path.join(R, "planv3.js"));
@@ -104,6 +117,16 @@ t("付款接續:成功的兩個點都通知、付款頁開與收、結果出來�
   && /P3\.wait = null;\n  if \(typeof frPayResult === "function"\) frPayResult\(res\);/.test(p3) && /p3OpenAgent\(b, null, "first_run"\)/.test(rsrc) && !/onPaid/.test(rsrc));
 t("付款後自動裝先過 libTurnFree(Wei 11-09;§17-1 預設不例外),登入接續不查", /if \(!libTurnFree\(eng, b, thr, LIB_TURN_EST\)\) \{ frPaintActs\(\); return false; \}\s*\n\s*return frInstall\(true\);/.test(rsrc)
   && !/libTurnFree/.test(rsrc.slice(rsrc.indexOf("async function frLogin"), rsrc.indexOf("function frLoginCancel"))));
+t("方案框真的放棄(沒按主鈕或框腳、沒有新框／付款頁／重查接著來)才清付款意圖", /onCancel: \(\) => \{ if \(P3\.cuBox === cu\) P3\.cuBox = null; if \(typeof frPayBoxClosed === "function"\) frPayBoxClosed\(\); \} \}\);/.test(p3)
+  && /if \(FR\.pay !== it \|\| it\.ok \|\| it\.wait \|\| FR\.payT \|\| \(typeof P3 !== "undefined" && P3\.busy\) \|\| \(sc && !sc\.hidden\)\) return;\n    FR\.pay = null;/.test(rsrc) && /closest\("#del-ok, #del-link"\)\) FR\.pay\.ok = true;/.test(rsrc));
+t("沒點子那兩顆在原對話直接送(不經 csAway,不然另開新對話、旗標對不上)", /async function frSendHere\(sid, msg, value\)[\s\S]{0,400}submitMessage\(msg, \{ viewing: \{ env: "local" \}, src: "button" \}\)/.test(rsrc) && !/csSendAway/.test(rsrc.slice(rsrc.indexOf("async function frSendHere"), rsrc.indexOf("// app.js submitMessage 真的送出去了"))) && /await frSendHere\(sid, msg, value\)/.test(rsrc));
+t("上網找進門就同步鎖、鈕的指紋含鎖", /if \(FR\.busy \|\| FR\.sending \|\| FR\.web \|\| FR\.phase !== "shown"\) return;[\s\S]{0,200}FR\.web = true; frPaintActs\(\);/.test(rsrc) && /FR\.busy, FR\.sending, FR\.web\]\);/.test(rsrc));
+t("上網找先重問瀏覽器開關再判", /await libIdeaSync\(\);[^\n]*\n\s*if \(!LIB\.brOn\)/.test(rsrc));
+t("因為打字或送出而不出卡:不替他送 B 組那句", /frNone\(true\); return; \}   \/\/ 已經自己打字或送出/.test(rsrc) && /if \(FR\.phase === "none"\) \{ if \(!FR\.noFire\) fire\(\); return; \}/.test(rsrc));
+t("fr_shown 等帳號狀態回來才送", /if \(FR\.shownSent \|\| FR\.phase === "idle" \|\| FR\.phase === "wait" \|\| !FR\.btnK \|\| \(hasToken && acct === null\)\) return;/.test(rsrc));
+t("開關問 public_tiers 最多等 AB_WAIT_MS(同首開 A/B)", /return FR\.confOf\(await Promise\.race\(\[publicTiers\(false\), new Promise\(\(r\) => \{ const t = setTimeout\(\(\) => r\(null\), AB_WAIT_MS\);/.test(main));
+t("<first-run-none/> 串流中先藏、收尾剝掉", /"<first-run-none\/>", "<answers"\];/.test(app) && /text\.split\("<first-run-none\/>"\)\.join\(""\)/.test(app));
+t("開關開著:第二步不分 A／B 用 B 組題目與次鈕,尾註換 fr.foot", /const MKT_FR_COPY = \{ "cn-mkt-q": "abfr\.q", "cn-mkt-foot": "fr\.foot", "cn-mkt-skip": "abfr\.type" \};/.test(market));
 t("重新打開付款頁叫 p3Reopen、不付了叫 p3WaitDrop,不重開框", /p3Reopen\(e\.currentTarget\)/.test(rsrc) && /p3WaitDrop\(\)/.test(rsrc) && (rsrc.match(/p3OpenAgent\(/g) || []).length === 1);
 t("web:* 對話不出綁卡卡片(外殼那道;runtime 另擋兩個來源)", /if \(typeof frNoDataCard === "function" && frNoDataCard\(\)\) return;/.test(app) && app.indexOf("frNoDataCard()") > app.indexOf("function maybeDataCard"));
 t("first_run_none chunk:先收著,回合結束畫兩顆", /c\.type === "first_run_none"[\s\S]{0,80}frNoneChunk\(\)/.test(app) && /if \(typeof frTurnEnd === "function"\) frTurnEnd\(!stopped && !faulted\);/.test(app));

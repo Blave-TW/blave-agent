@@ -3864,7 +3864,8 @@ async function firstRunConf() {
   const FR = require("./firstrun");
   const dev = app.isPackaged && require("./package.json").blaveRelease ? null : process.env.BLAVE_FIRST_RUN;
   if (dev) { try { return FR.confOf({ desktop: { first_run: JSON.parse(dev) } }); } catch (_) { return null; } }
-  return FR.confOf(await publicTiers(false));
+  // 同首開 A/B 最多等 AB_WAIT_MS:開關關著時第一次對話框與 B 組那句不被慢的 api 拖住;問不到 = null
+  return FR.confOf(await Promise.race([publicTiers(false), new Promise((r) => { const t = setTimeout(() => r(null), AB_WAIT_MS); if (t.unref) t.unref(); })]));
 }
 function firstRunSet(p) {
   const patch = require("./firstrun").patchOf(p, Date.now());

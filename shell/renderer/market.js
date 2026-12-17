@@ -125,10 +125,11 @@ function abPin(g) {
   if (g === "b" || was === "b") Object.entries(AB_COPY[g]).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
   mktFoot();
 }
-// 首開第一支官方策略的開關開著(renderer/firstrun.js FR.conf):第二步尾註講選了之後看到什麼,蓋過 A／B 那句
+// 首開第一支官方策略的開關開著(renderer/firstrun.js FR.conf):不分 A／B,題目與次鈕用 B 組那組,尾註講選了之後看到什麼
+const MKT_FR_COPY = { "cn-mkt-q": "abfr.q", "cn-mkt-foot": "fr.foot", "cn-mkt-skip": "abfr.type" };
 function mktFoot() {
-  const n = $("cn-mkt-foot");
-  if (n && typeof FR !== "undefined" && FR.conf && FR.conf.on === true) { n.dataset.i18n = "fr.foot"; n.textContent = t("fr.foot"); }
+  if (!(typeof FR !== "undefined" && FR.conf && FR.conf.on === true)) return;
+  Object.entries(MKT_FR_COPY).forEach(([id, k]) => { const n = $(id); if (n) { n.dataset.i18n = k; n.textContent = t(k); } });
 }
 const abGroupOf = (r) => (r && (r.g === "a" || r.g === "b") ? r.g : null);
 // 問主行程(每次開 app 一次)。本機記過組的:開關明確是 a／b 時,回來就照開關改畫(緊急停止)

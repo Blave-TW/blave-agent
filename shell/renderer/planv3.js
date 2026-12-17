@@ -462,7 +462,7 @@ function p3AgentBox(m, opener, note, focusAt) {
     : { label: t("p3.crypto"), onClick: () => { if (!P3.busy) window.blave.openExternal(planCryptoUrl({ agent: true, cycle: m.cycle })); } };   // 同框上選的週期(網頁讀 ?cycle=)
   /* 先不要／✕／Esc／框外:試用沒開成那組參數跟著收掉(之後別的流程付成功不會誤叫 onPaid)。重問(409)重畫時新框會先把舊框當成取消收掉,
      畫完把這個框的參數放回去;付成功那條在關框前就先拿走參數(p3AgentGo 的 cu0) */
-  confirmBox({ title, lines: [], extra: x, ok, opener, stay: true, link, onOk: () => p3AgentGo(m, opener, false), onCancel: () => { if (P3.cuBox === cu) P3.cuBox = null; } });
+  confirmBox({ title, lines: [], extra: x, ok, opener, stay: true, link, onOk: () => p3AgentGo(m, opener, false), onCancel: () => { if (P3.cuBox === cu) P3.cuBox = null; if (typeof frPayBoxClosed === "function") frPayBoxClosed(); } });   // 首開卡:真的放棄就清付款意圖(renderer/firstrun.js)
   if (cu) P3.cuBox = cu;
   p3CycleFocus(focusAt);
 }

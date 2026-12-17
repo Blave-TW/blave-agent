@@ -59,6 +59,13 @@ function frPlot(curve, split, W, H) {
   const cut = Number.isInteger(split) && split > 0 && split < curve.length - 1 ? x(split) : null;
   return { points: L.map((v, i) => x(i) + "," + y(v)).join(" "), one: y(0), cut };
 }
+/* 版面(spec §3 的表):o = { layout(ui-prefs firstLayout), local(這台電腦視角), confOff(開關明確 on:false), busy(中央有東西), strat(本機有策略) }。
+   回 { solo(這一刻置中), docked(要把 firstLayout 寫成 docked) }。開關問不到照存的那一格;雲端視角、開關關掉照三欄但不改存的值 */
+function frLayoutOf(o) {
+  const on = o.layout === "solo" && o.local && !o.confOff;
+  const docked = on && o.busy && o.strat;
+  return { solo: on && !o.busy && !docked, docked };
+}
 // 基準的代號 → 畫面上的名字(SOLUSDT → SOL、0050.TW → 0050)
 function frHoldName(sym) { return typeof sym === "string" ? sym.replace(/\.[A-Za-z]+$/, "").replace(/USDT$/, "") : ""; }
 /* ── 純邏輯到此 ── */
@@ -82,7 +89,7 @@ function frCtx() { return { contract: !!FR.info && FR.info.contract === true, ve
 function frPicked(v) { FR.picked = v; if (v === "all") frConfQ().then((c) => { if (c && c.on === true) trackEvent("fr_click", { at: "own" }); }); }
 /* market.js abFirstFire:B 組那句等卡定案(第一次對話框從 frStart 起就等,FR.hold)。定案不出卡 → 照現行送;出卡、選自己打 → 不送 */
 function frGate(fire) {
-  if (FR.phase === "none") { fire(); return; }
+  if (FR.phase === "none") { if (!FR.noFire) fire(); return; }
   if (FR.phase !== "idle" && FR.phase !== "wait") return;
   FR.fire = fire; FR.hold = true;
   frSync();
@@ -117,7 +124,7 @@ function frSync() {
   frLayoutSet("solo");   // 開關開著、條件成立(含選自己打):寫一次就好,之後清單拉不到也維持置中(spec §2)
   if (local === "own") { FR.phase = "own"; frFlagSet(null); frRelease(true, true); frLayout(); const ta = $("ta"); if (ta) ta.focus(); return; }   // 置中的空對話、焦點在輸入框
   const ta = $("ta");
-  if (INTRO.sent || INTRO.engine === "fail" || (ta && ta.value.trim())) { frNone(); return; }   // 已經自己打字或送出:不插卡
+  if (INTRO.sent || INTRO.engine === "fail" || (ta && ta.value.trim())) { frNone(true); return; }   // 已經自己打字或送出:不插卡,也不替他送 B 組那句
   const id = FR.conf.ids[MKT.v];
   if (!id) { frNone(); return; }
   if (FR.rep === undefined) { FR.rep = "wait"; Promise.resolve().then(() => window.blave.libraryReport(id, LANG)).then((r) => r, () => null).then((r) => { FR.rep = r && typeof r === "object" ? r : null; frSync(); }); }
@@ -132,9 +139,10 @@ function frSync() {
   if (!booted || !frEligible(s, frCtx())) { frNone(); return; }   // 清單拉不到、下架、版本或契約不合:對話照現行,版面仍置中
   frShow(s, id);
 }
-function frNone() {
+function frNone(noFire) {
   if (FR.phase !== "wait") return;
   FR.phase = "none"; clearTimeout(FR.timer);
+  if (noFire) { FR.fire = null; FR.noFire = true; }
   frRelease(false);
 }
 
@@ -158,6 +166,12 @@ function frShow(s, id) {
   FR.sid = CS.cur.sid; FR.mkt = MKT.v; FR.id = id; FR.s = s;
   try { frRender(); } catch (_) { frRemove(); FR.phase = "wait"; frNone(); return; }
   frRelease(true, false);
+  FR.shownSent = false; frShownSend();
+}
+// fr_shown 等帳號狀態回來再送(不然有試用資格的人會記成 .plan);沒登入的當下就送
+function frShownSend() {
+  if (FR.shownSent || FR.phase === "idle" || FR.phase === "wait" || !FR.btnK || (hasToken && acct === null)) return;
+  FR.shownSent = true;
   const k = FR.mkt + "." + FR.btnK;
   trackEvent("fr_shown", { k });
 }
@@ -212,18 +226,18 @@ function frPaintActs() {
   if (!FR.el) return;
   const acts = FR.el.querySelector(".fr-acts"), slot = FR.el.querySelector(".fr-slot");
   if (FR.phase !== "shown") { if (acts) acts.remove(); if (slot) slot.remove(); return; }
-  const st = frBtnNow(), v = typeof planVars === "function" ? planVars() : {}, key = JSON.stringify([LANG, st, !!FR.login, !!(FR.pay && FR.pay.wait), FR.slotKey || ""]);
-  FR.btnK = st.k;
+  const st = frBtnNow(), v = typeof planVars === "function" ? planVars() : {}, key = JSON.stringify([LANG, st, !!FR.login, !!(FR.pay && FR.pay.wait), FR.slotKey || "", FR.busy, FR.sending, FR.web]);
+  FR.btnK = st.k; frShownSend();
   if (acts.dataset.k === key) return;
   const had = FR.el.contains(document.activeElement) ? document.activeElement.dataset.fr : null;
   acts.dataset.k = key; acts.textContent = ""; slot.textContent = "";
   if (st.note) acts.appendChild(frEl("p", "fr-why", st.note === "fr.needOut" ? t(v.t ? "fr.needOut" : "fr.needOutNoNum", v) : t(st.note)));
   const row = frEl("div", "fr-row");
   const main = frEl("button", "btn-fill", st.main === "fr.trial" ? t(v.t ? "fr.trial" : "fr.trialNoNum", v) : t(st.main));
-  main.type = "button"; main.dataset.fr = "main"; busyLock(main, st.off || FR.busy || FR.sending || !!FR.login || !!(FR.pay && FR.pay.wait));
+  main.type = "button"; main.dataset.fr = "main"; busyLock(main, st.off || FR.busy || FR.sending || FR.web || !!FR.login || !!(FR.pay && FR.pay.wait));
   main.addEventListener("click", () => { if (!busyLocked(main)) frGoMain(st.k, main); });
   row.appendChild(main);
-  if (st.alt) { const b = frEl("button", "ans-btn", t("fr.web")); b.type = "button"; b.dataset.fr = "web"; busyLock(b, FR.busy || FR.sending); b.addEventListener("click", () => { if (!busyLocked(b)) frWeb(b); }); row.appendChild(b); }
+  if (st.alt) { const b = frEl("button", "ans-btn", t("fr.web")); b.type = "button"; b.dataset.fr = "web"; busyLock(b, FR.busy || FR.sending || FR.web); b.addEventListener("click", () => { if (!busyLocked(b)) frWeb(b); }); row.appendChild(b); }
   acts.appendChild(row);
   // 等登入、付款頁開著:一行字＋兩顆(付款那兩顆叫現有的 p3Reopen／p3WaitDrop,不重開框、不開第二張單)
   const q = (label, fn) => { const x = frEl("button", "btn-quiet hit44", label); x.type = "button"; x.addEventListener("click", fn); slot.appendChild(x); };
@@ -258,9 +272,9 @@ function frSolo() { return document.documentElement.classList.contains("fr-solo"
 /* 唯一一處判斷(spec §3):envShowMain 算完、網頁層開收都叫。via = 搬過去時是哪個入口(fr_dock)。網頁層要先排好中央欄再開(web = true) */
 function frLayout(web) {
   const on = FR.layout === "solo" && frEnvLocal() && !(FR.conf && FR.conf.on === false);
-  const busy = web === true || frMainBusy();
-  if (FR.layout === "solo" && on && busy && RP.list.length > 0) { FR.layout = "docked"; Promise.resolve().then(() => window.blave.firstRunSet({ firstLayout: "docked" })).catch(() => {}); }
-  const solo = FR.layout === "solo" && on && !busy;
+  const L = frLayoutOf({ layout: FR.layout, local: frEnvLocal(), confOff: !!(FR.conf && FR.conf.on === false), busy: web === true || frMainBusy(), strat: RP.list.length > 0 });
+  if (L.docked) { FR.layout = "docked"; Promise.resolve().then(() => window.blave.firstRunSet({ firstLayout: "docked" })).catch(() => {}); }
+  const solo = L.solo;
   if (solo === frSolo()) return;
   const before = frChatX();
   document.documentElement.classList.toggle("fr-solo", solo);
@@ -303,10 +317,22 @@ async function frSend(msg, value, auto) {
   if (!ok) { await frFlagSet(null); frPaintActs(); }
   return ok;
 }
+/* 已經有對話的那一條(上網找沒點子的兩顆):在原對話直接送,不經 csAway(它看到標題會另開新對話,旗標的 sid 就對不上) */
+async function frSendHere(sid, msg, value) {
+  const T = CS.tabs.get(sid);
+  if (!T || T.closed || T.dead || running) return false;
+  if (CS.cur !== T) tabShow(T);
+  FR.sid = sid; await frFlagSet(value);
+  FR.sending = true;
+  let ok = false;
+  try { ok = await submitMessage(msg, { viewing: { env: "local" }, src: "button" }); } catch (_) { ok = false; }
+  FR.sending = false;
+  return ok;
+}
 // app.js submitMessage 真的送出去了:不是我們送的那一句 = 他自己打了別的,動作區收掉(卡留著),接續意圖清掉
 function frSent() {
   if (FR.sending) return;
-  if (FR.phase === "wait") { FR.phase = "none"; clearTimeout(FR.timer); frRelease(false); return; }
+  if (FR.phase === "wait") { frNone(true); return; }
   if (FR.phase !== "shown" || sessionId !== FR.sid) return;
   FR.phase = "gone"; FR.login = null; FR.pay = null; frPaintActs();
 }
@@ -393,6 +419,18 @@ function frPay(b) {
   if (typeof p3Live === "function" && p3Live()) p3OpenAgent(b, null, "first_run"); else bindGo("bind_data");
 }
 const frPayLive = () => !!FR.pay && FR.pay.gen === FR.gen && Date.now() - FR.pay.at < FR_INTENT_MS && FR.phase === "shown";
+/* planv3.js 方案框收掉(p3AgentBox 的 onCancel:取消、✕、Esc、框外,也包括被新框取代與付款後關框)。沒按過主鈕或框腳那條、
+   也沒有新框、付款頁、付成功的重查接著來,才算放棄:清意圖,之後在別處付成也不自動裝 */
+document.addEventListener("click", (e) => { if (FR.pay && e.target && e.target.closest && e.target.closest("#del-ok, #del-link")) FR.pay.ok = true; }, true);
+function frPayBoxClosed() {
+  const it = FR.pay;
+  if (!it || it.ok) return;
+  setTimeout(() => {
+    const sc = $("del-scrim");
+    if (FR.pay !== it || it.ok || it.wait || FR.payT || (typeof P3 !== "undefined" && P3.busy) || (sc && !sc.hidden)) return;
+    FR.pay = null; frPaintActs();
+  }, 0);
+}
 // planv3.js p3WaitStart:付款頁開了。我們的意圖還在 → 那一行不另外畫(卡上有同樣兩顆),結果出來才露出來
 function frPayWait(card) {
   if (!frPayLive()) return false;
@@ -447,14 +485,20 @@ async function frPayGo(it) {
 }
 
 /* ── 次鈕:上網找一支(spec §6)── */
+// 進門就同步鎖住(FR.web):登入、問開瀏覽器那幾拍之間連點,第二下會在回合跑起來後另開一條對話再送一次
 async function frWeb(b) {
-  if (FR.busy || FR.sending || FR.phase !== "shown") return;
-  trackEvent("fr_click", { at: "web" });
+  if (FR.busy || FR.sending || FR.web || FR.phase !== "shown") return;
   const mkt = FR.mkt;
   if (!FR.conf || !FR.conf.web.includes(mkt)) return;
+  trackEvent("fr_click", { at: "web" });
+  FR.web = true; frPaintActs();
+  try { await frWebGo(b, mkt); } finally { FR.web = false; frPaintActs(); }
+}
+async function frWebGo(b, mkt) {
   // Blave AI 又沒登入:現有登入,登入完接著找;帳號跑不了 AI:現有額度提示(預檢卡),不送、不寫旗標
   if (cur === "blave" && !hasToken) { const r = await planSignIn(b).catch(() => null); if (!(r && r.ok === true)) return; await frReload(); }
   if (cur === "blave" && hasToken && acct && acct.can_run === false) { acctPrecheck(); return; }
+  if (typeof libIdeaSync === "function") await libIdeaSync();   // LIB.brOn 是快取,預設 false:先問一次,不然開著也會問
   if (!LIB.brOn) {
     const on = await new Promise((res) => confirmBox({ title: t("fr.br.title"), lines: [t("fr.br.body")], ok: t("fr.br.ok"), opener: b, onOk: () => res(true), onCancel: () => res(false) }));
     if (!on) return;
@@ -473,8 +517,8 @@ function frTurnEnd(ok) {
   if (!host) return;
   const grp = frEl("div", "ans"); grp.setAttribute("role", "group");
   const go = (label, msg, value) => { const x = frEl("button", "ans-btn", label); x.type = "button";
-    x.addEventListener("click", async () => { if (busyLocked(x)) return; grp.querySelectorAll("button").forEach((y) => busyLock(y, true)); FR.sid = sid;
-      if (!(await frSend(msg, value, false))) grp.querySelectorAll("button").forEach((y) => busyLock(y, false)); else grp.remove(); });
+    x.addEventListener("click", async () => { if (busyLocked(x)) return; grp.querySelectorAll("button").forEach((y) => busyLock(y, true));
+      if (!(await frSendHere(sid, msg, value))) grp.querySelectorAll("button").forEach((y) => busyLock(y, false)); else grp.remove(); });
     grp.appendChild(x); };
   go(t("fr.again"), t("fr.webMsg." + mkt), "web:" + mkt);
   go(t("fr.scratch"), t("fr.scratchMsg." + mkt), "scratch:" + mkt);

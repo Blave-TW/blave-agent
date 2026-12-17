@@ -3566,7 +3566,7 @@ const SUG_INVOKE_TAIL = /(?:<function_calls>\s*)?<invoke\s+name=["']?suggest["']
 /* 「等你回覆」標記 <await/>(references/turn-events.md,三種寫法):runtime finalize 剝掉、done 帶 awaiting(主行程存);
    串流中的 delta 與沒走到 finalize 的回合在這裡再剝一次,半截的(`<awa`)比照 `<sug` 先藏 */
 const AWAIT_TAG = /[ \t]*<await\s*\/?>(?:<\/await>)?[ \t]*/g;
-const LIVE_TAIL_TAGS = ["<suggest>", "<await/>", "<await />", "</await>", "<form", "<answers"];
+const LIVE_TAIL_TAGS = ["<suggest>", "<await/>", "<await />", "</await>", "<form", "<first-run-none/>", "<answers"];
 /* 答案鈕 <answers> 區塊(renderer/answers.js):runtime finalize 剝掉、另送 answers chunk;沒走到 finalize 的回合在這裡再剝。
    同 runtime _ANSWERS_BLOCK_RE / _ANSWERS_OPEN_TAIL_RE(tests/check_web_desktop_parity.js 比網頁那份) */
 const ANS_BLOCK = /[ \t]*<answers(?:\s+default="\d")?\s*>[\s\S]*?<\/answers>[ \t]*/g;
@@ -3585,6 +3585,7 @@ function aiParts(raw, live) {
   if (text.indexOf("<suggest>") >= 0) text = text.replace(SUG_BLOCK, "").replace(SUG_OPEN_TAIL, "").replace(/\s+$/, "");
   if (text.indexOf("<answers") >= 0) text = text.replace(ANS_BLOCK, "").replace(ANS_OPEN_TAIL, "").replace(/\s+$/, "");
   if (text.indexOf("<await") >= 0) text = text.replace(AWAIT_TAG, "").replace(/\s+$/, "");
+  if (text.indexOf("<first-run-none/>") >= 0) text = text.split("<first-run-none/>").join("").replace(/\s+$/, "");   // 首開・上網找沒點子的記號(runtime 收尾才剝,串流中先藏)
   if (text.indexOf("<form") >= 0 || text.indexOf("</form") >= 0) text = text.replace(FORM_TAG, "").replace(/\s+$/, "");
   if (live) {
     text = text.replace(FORM_OPEN_TAIL, "");
