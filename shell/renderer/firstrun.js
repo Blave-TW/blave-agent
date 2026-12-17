@@ -242,7 +242,7 @@ function frPaintActs() {
   // 等登入、付款頁開著:一行字＋兩顆(付款那兩顆叫現有的 p3Reopen／p3WaitDrop,不重開框、不開第二張單)
   const q = (label, fn) => { const x = frEl("button", "btn-quiet hit44", label); x.type = "button"; x.addEventListener("click", fn); slot.appendChild(x); };
   if (FR.login) { slot.appendChild(frEl("span", "", t("oauth.opened"))); q(t("oauth.again"), () => oauthAgain()); q(t("oauth.cancel"), frLoginCancel); }
-  else if (FR.pay && FR.pay.wait) { slot.appendChild(frEl("span", "", t("p3.w.wait"))); q(t("p3.w.reopen"), (e) => p3Reopen(e.currentTarget)); q(t("p3.w.drop"), () => p3WaitDrop()); }
+  else if (FR.pay && FR.pay.wait) { slot.appendChild(frEl("span", "", t("p3.w.wait"))); q(t("p3.w.reopen"), (e) => p3Reopen(e.currentTarget)); q(t("p3.w.drop"), () => { trackEvent("plan_bind_res", { step: "dropped", cycle: p3Cyc(P3.wait && P3.wait.cycle) }); p3WaitDrop(); }); }   // 同 p3WaitCard 那顆:付款漏斗照記
   else if (FR.slotKey) slot.appendChild(frEl("span", "fr-fail", t(FR.slotKey)));
   if (had) { const b = FR.el.querySelector('[data-fr="' + had + '"]'); if (b) b.focus(); }
 }

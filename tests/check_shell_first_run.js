@@ -135,7 +135,7 @@ t("送出的那一句是泡泡全文,不是 lib.msgLocal;官方帶 official:<id>
 t("旗標先寫再送;送不出去就清", /await frFlagSet\(value\);[\s\S]{0,200}csSendAway[\s\S]{0,200}if \(!ok\) \{ await frFlagSet\(null\);/.test(rsrc));
 t("index.html 載入 firstrun.css 與 firstrun.js(接在 answers.js 之後;userdata.js → welcome.js 與最後四支的順序不動)", /<link rel="stylesheet" href="firstrun\.css">/.test(read(path.join(R, "index.html"))) && /<script src="answers\.js"><\/script>\n<script src="firstrun\.js"><\/script>/.test(read(path.join(R, "index.html"))));
 const css = read(path.join(R, "firstrun.css"));
-t("置中 CSS:中央欄、分隔線、細軌都不畫,內容 640 置中;只用 token", /html\.fr-solo \.pane-main, html\.fr-solo #div-chat, html\.fr-solo #chat-strip \{ display: none; \}/.test(css) && /max-width: 640px/.test(css) && !/#[0-9a-fA-F]{3,6}\b/.test(css) && !/\d+ms\b/.test(css));
+t("置中 CSS:中央欄只留頂列(首頁鈕與視角切換器還按得到)、分隔線與細軌不畫,內容 640 置中;只用 token", /html\.fr-solo \.pane-main > :not\(\.tb\), html\.fr-solo #div-chat, html\.fr-solo #chat-strip \{ display: none; \}/.test(css) && !/html\.fr-solo \.pane-main[, ][^{]*\{ display: none/.test(css.replace("html.fr-solo .pane-main > :not(.tb)", "")) && /max-width: 640px/.test(css) && !/#[0-9a-fA-F]{3,6}\b/.test(css) && !/\d+ms\b/.test(css));
 t("滑動用 --motion-travel、減少動態直接到位", /transform var\(--motion-travel\) var\(--ease-standard\)/.test(rsrc) && /if \(!pane \|\| reducedMotion\(\)\) return;/.test(rsrc));
 
 /* ── 埋點 ── */

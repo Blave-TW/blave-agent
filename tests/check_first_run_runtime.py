@@ -83,6 +83,7 @@ ok("official:寫明 #id、tmp/library_<id>.py、Desktop-downloaded picks、不�
 ok("web:twstock 掛台股的可用資料與不要的、找 3 個、不放來源績效、答案鈕;不混別的市場",
    all(k in pw for k in ("台股", "日 K(2010 年起)", "月營收", "法人與籌碼", "3 個", "不放來源的績效", "答案鈕"))
    and "永續合約" not in pw and "大台日 K" not in pw)
+ok("web:挑過點子那一輪不再上網找、直接寫那一支並回測(旗標在第一張回測前每輪都帶)", "不再上網找,直接寫那一支策略並回測" in pw)
 ok("web 三個市場都有資料表、跟外殼送的市場值同一組", set(at._FIRST_RUN_WEB_DATA) == set(at.FIRST_RUN_MARKETS) == {"crypto", "twstock", "txf"})
 ok("沒帳本(舊 workspace)有旗標:首開段照掛、_iterate_rule 不掛",
    at._FIRST_RUN_STOP in at.build_prompt("", [], "x", suggest_directive=True, first_run=("web", "crypto")))

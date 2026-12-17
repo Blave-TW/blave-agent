@@ -1,7 +1,8 @@
 /* 電腦版首開(renderer/firstrun.js;版面照 designer/first-run-one-answer-2026-12-16/prototype.html)。顏色與動效一律走 token */
 
-/* ── 對話置中(html.fr-solo):中央欄不畫,對話欄佔滿、內容 640 置中;不能收合,分隔線與細軌都不出 ── */
-html.fr-solo .pane-main, html.fr-solo #div-chat, html.fr-solo #chat-strip { display: none; }
+/* ── 對話置中(html.fr-solo):中央欄只留頂列(首頁鈕、這台電腦｜雲端切換器),其餘不畫;對話欄佔滿、內容 640 置中;不能收合,分隔線與細軌都不出 ── */
+html.fr-solo .pane-main { flex: 0 0 auto; max-width: 40%; }
+html.fr-solo .pane-main > :not(.tb), html.fr-solo #div-chat, html.fr-solo #chat-strip { display: none; }
 html.fr-solo .pane-chat, html.fr-solo.ws-cc .pane-chat { flex: 1 1 auto; width: auto; border-left: 0; background: var(--bg-body); }
 html.fr-solo .chat-scroll > *, html.fr-solo .chat-input-wrap { width: 100%; max-width: 640px; margin-left: auto; margin-right: auto; }
 
