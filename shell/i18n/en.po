@@ -4097,9 +4097,6 @@ msgstr "Cloud machine stopped."
 msgid "wc.goTrade"
 msgstr "Go to Auto Trading"
 
-msgid "onb.wait"
-msgstr "Order status hasn’t loaded yet. You can add to Portfolio once it does."
-
 msgid "side.cloud.emptyReady"
 msgstr "Your machine is up. Strategies you send here will be listed."
 
@@ -10956,25 +10953,6 @@ msgstr "The reply in progress will be stopped first."
 # 刪對話沒刪成(主行程回 false):對話清單上方那一行,不無聲關框
 msgid "cs.delFail"
 msgstr "Couldn't delete it. Try again."
-
-# Welcome-page getting-started steps (0.1.28; renderer/welcome.js; spec agent-onboarding-e-f §2–3; 0.1.29: no market split, three steps)
-msgid "onb.s1"
-msgstr "Find an Idea"
-
-msgid "onb.s2"
-msgstr "Build and Backtest a Strategy"
-
-msgid "onb.s3"
-msgstr "Add to Portfolio"
-
-# Screen reader: a completed step row; {step} = step name
-msgid "onb.doneSr"
-msgstr "{step}, done"
-
-# Shown in place the moment the last step is done (stays while the app is open)
-# Accessible name of the welcome steps list (index.html #onb-steps)
-msgid "set.onb"
-msgstr "Getting started"
 
 # Connect dialog title and the autotrade page's entry button (0.1.52 plan 1; same as the strategy page's cx.connect)
 msgid "cx.title"

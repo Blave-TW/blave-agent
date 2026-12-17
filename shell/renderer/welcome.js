@@ -1,7 +1,7 @@
-/* 首頁(#wf;兩個視角共用一份畫面,0.2.4 起入門步驟清單 #wc 對所有人拿掉,spec first-run-one-answer-2026-12-16 §3):淡化記號＋一列籤＋「可以回測的資料」。
+/* 首頁(#wf;兩個視角共用一份畫面,spec first-run-one-answer-2026-12-16 §3):淡化記號＋一列籤＋「可以回測的資料」。
    有回測過的策略、但這個視角一支都還沒存金額(也沒有勾了沒存的草稿)時,籤前面多一顆〔加到策略組合〕(poPick),加過就消失。判準從現有狀態推(onbData):
    回測過 = 那個視角的清單有一支 hasBacktest(本機 RP.list、雲端 TR_BAGS.cloud.list)、加過 = 那個視角存著的金額有一支 > 0(trStored,同 strat_deployed)。
-   狀態檔還沒讀到時不出那顆。ui-prefs 的 onbDone／onbCloudDone 留著不讀。stFill 留著給 intro.js(第一次對話 modal)用。
+   狀態檔還沒讀到時不出那顆。ui-prefs 的 onbDone／onbCloudDone 這裡不讀(0.2.3 以前的外殼還在讀寫;那些版本退場後跟 main.js onbPrefsGet／onbPrefsSet 一起拿掉)。stFill 留著給 intro.js(第一次對話 modal)用。
    整頁等 app.js stratRefresh 第一次讀完清單(RP.loaded)才顯示,讀不到時進工作頁 3 秒保底。
    接線:app.js stratRefresh → wcSync;trade.js trPoll → onbPaint;library.js libLoad／已安裝對照表回來 → wcPaint(首開卡 frSync 與雲端停機那一行);切視角 → trade.js envSwitch 叫 onbPaint。
 

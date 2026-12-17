@@ -321,7 +321,7 @@ const EVENTS = {
     // 歡迎頁入門步驟(0.1.28;renderer/welcome.js,spec agent-onboarding-e-f §5):onb_go_po = ③的鈕(0.1.29 起是到策略組合頁開選擇策略框);
     // onb_reopen = 點完成那一行重新展開;onb_replay = 設定 › 一般〔重看〕(0.1.30 拿掉,0.1.29 以前的外殼還在送);onb_done = 0.1.29 起當下做完③(三步、不分市場;既有用戶上線那天直接進完成後首頁的不送)。
     // onb_mkt_* / onb_go_paper / onb_go_trade / onb_done_trade / onb_done_tw:0.1.28 的市場題與④,0.1.29 起沒有送出點,0.1.28 還在送(tests/check_shell_telemetry.js LEGACY)。
-    // 0.2.4 起入門步驟整個拿掉(spec first-run-one-answer §3):onb_go_po / onb_reopen / onb_done 也沒有送出點,舊外殼還在送,名字留著
+    // onb_go_po / onb_reopen / onb_done 0.2.4 起也沒有送出點(spec first-run-one-answer §3),0.2.3 以前的外殼還在送;等它們退場再三處(這裡、api 白名單、check_shell_telemetry DROPPED)一起拿
     "onb_mkt_crypto", "onb_mkt_tw", "onb_mkt_txf", "onb_go_po", "onb_go_paper", "onb_go_trade", "onb_reopen", "onb_replay", "onb_done_trade", "onb_done_tw", "onb_done",
     // 連接框(0.1.28;renderer/trade.js):cx_open = 打開(不分從哪裡開);cx_paper_ok / cx_real_ok = 模擬／真實帳戶綁定成功(群益、統一走各自的 cap_* / pres_*)
     "cx_open", "cx_paper_ok", "cx_real_ok",
@@ -329,7 +329,7 @@ const EVENTS = {
     "bind_welcome",
     // 啟動還沒生效時按「暫停下單」、確認框打開(0.1.29;renderer/trade.js trAskStop)。同網頁 GA4 trade_stop_while_starting(名字超過 16 字,電腦版縮寫)
     "trade_stop_start",
-    // 雲端視角的歡迎頁(0.1.30;renderer/welcome.js):同 onb_go_po / onb_reopen / onb_done,看著雲端時才送;雲端的完成事件只在看著雲端時判到才送。0.2.4 起同上沒有送出點
+    // 雲端視角的歡迎頁(0.1.30;renderer/welcome.js):同 onb_go_po / onb_reopen / onb_done,看著雲端時才送;雲端的完成事件只在看著雲端時判到才送。0.2.4 起沒有送出點,退場條件同上
     "onb_go_po_cloud", "onb_reopen_cloud", "onb_done_cloud",
     // 建議下一步 v2(0.1.31;renderer/suggest.js):suggest_filled = 用 Tab 或 → 填入;回合真的跑起來時結算(app.js r.started)——
     // suggest_sent / suggest_sent_ed = 填入後原句／改過字送出,suggest_missed = 灰字出現過、自己打字送出,suggest_reduced = 連續 5 次沒用、只剩導航句的那一刻;
@@ -343,7 +343,7 @@ const EVENTS = {
     // 霧卡〔更新績效〕ack 排進佇列(perf.js perfClick;回測數據分頁那顆照舊是 perf_update,web 同一顆是 perf_update_request placement exec_test)
     "report_xt", "xt_metric", "perf_update_xt",
     // 歡迎頁①策略卡(0.1.34;renderer/library.js libSend、welcome.js wcCard):從卡確認後回合真的跑起來、點策略名開詳情;雲端視角寫進名字。
-    // 0.2.4 起卡跟入門步驟一起拿掉,沒有送出點,舊外殼還在送
+    // 0.2.4 起沒有送出點,0.2.3 以前的外殼還在送;等它們退場再三處(這裡、api 白名單、check_shell_telemetry DROPPED)一起拿
     "wcard_use", "wcard_use_cloud", "wcard_open", "wcard_open_cloud",
     // 0.1.34 回覆音(renderer/app.js):設定 › 一般切「提示音」開／關;回合結束該響時真的響了／resume 後仍不是 running 沒響
     "reply_snd_on", "reply_snd_off", "reply_snd_play", "reply_snd_block",
@@ -407,7 +407,7 @@ const EVENTS = {
     // 0.1.54 起提示格拿掉(spec sidebar-conversion §7):slot_up_show／slot_up_open／slot_ph_close 無送出點,api 照收舊版送的,等 0.1.53 以前退場再三處一起拿;
     // slot_ph_show／slot_ph_open 改記手機圖示畫出／按下
     "slot_up_show", "slot_up_open", "slot_ph_show", "slot_ph_open", "slot_ph_close",
-    // 0.1.45 策略庫下載一律要登入(renderer/library.js libSignIn、welcome.js wcUse):策略庫觸發的登入(含重新登入)、沒登入時按歡迎頁卡的 CTA(wcard_signin 0.2.4 起沒有送出點)。同 api 順序,api 先上
+    // 0.1.45 策略庫下載一律要登入(renderer/library.js libSignIn、welcome.js wcUse):策略庫觸發的登入(含重新登入)、沒登入時按歡迎頁卡的 CTA(wcard_signin 0.2.4 起沒有送出點,退場條件同 wcard_use)。同 api 順序,api 先上
     "login_lib", "wcard_signin",
     // 0.1.45 側欄「在手機上用」pop 裡的〔登入 Blave〕(renderer/promptslot.js slotPopPaint;spec slot-phone-steps §4)。同 api 順序,api 先上。
     // 0.1.54 起手機入口只對已登入的人出,無送出點,退場同上

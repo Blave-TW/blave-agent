@@ -1,4 +1,4 @@
-/* 首頁(renderer/welcome.js #wf;0.2.4 起入門步驟清單拿掉,「可以回測的資料」搬到籤下面,spec first-run-one-answer-2026-12-16 §3)。
+/* 首頁(renderer/welcome.js #wf;spec first-run-one-answer-2026-12-16 §3):記號、籤列置中,「可以回測的資料」在籤下面。
    整份清單是一張卡(--surface-card、--radius-lg),沒有包裝元素:列自己上底色、頭尾兩列收圓角、列之間 hairline(welcome.js 的 DOM 不必動)。
    一列一行:名字靠左、小字靠右成欄、行尾 ›;放不下時小字整段折到名字下面;整列可點、列與列緊貼,所以列高下限 44 就是熱區(單行時字在 44 裡垂直置中);
    市場分段沿用 .lib-seg(Outlined control segment);小標同 .sug-cap(13/600 --ink-3);文字鈕沿用 .btn-quiet。
