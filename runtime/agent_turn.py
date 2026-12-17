@@ -5934,7 +5934,8 @@ def browser_rule(mounted, web=None):
     return (
         "\n\n---\n\n## Built-in browser (this turn)\n"
         "A `blave_browser` MCP server is attached: a browser on the user's own computer, and the user sees every page "
-        "you open. Use it when the request needs the web (news, announcements, documentation, a page the user named); "
+        "you open. Use it when the request needs the web (news, announcements, documentation, a page the user named, "
+        "a strategy asked for with no rules, indicator or data series given); "
         "market data still comes from `lib/data.py`. `browser_search` one query at a time, never several in one step → "
         "`browser_open_many` the best 3–8 results, one per site, the original source over a forum post or aggregator → "
         "`browser_read` every page you opened (`browser_close` one you will not use): part=meta, links or section when "

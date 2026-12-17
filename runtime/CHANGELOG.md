@@ -8,6 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **內建瀏覽器的用途多一種:沒給規則、指標或資料就要一支策略(spec strategy-lookup-wider-2026-12-17 §5,Wei 12-17;搭 1.1.196 以後)**:`browser_rule` 掛了瀏覽器那段的「Use it when the request needs the web (…)」括號裡加 `a strategy asked for with no rules, indicator or data series given`。只有電腦版看得到(雲端沒有內建瀏覽器),跟下一版電腦版走,不必為它發雲端 runtime。規則本體在 `AGENTS.md` 與 `references/strategy-ideas.md` › *Looking up a method before building*(同一個 commit,隨根 `VERSION`)。測試 `tests/check_strategy_lookup_rule.py`(新)。
 ## 1.1.195 — 2026-12-17
 
 - **agent 解除暫停的窄例外，每輪提示改字（Wei 12-15，trade-header-simplify 第 9、12 條）**：`agent_turn` 每輪紅線錨，在 workspace 有 `lib/halt_release.py` 時加一句「用戶明確要求讓自己的程式恢復下單時可經 lib.halt_release（自動暫停與你自己的急停也算，Wei 12-15 裁示 13；先 --dry-run 講後果，被拒就停）」。`_order_state` 遇到金額全是 0 的暫停或重開停住，不再說「由用戶按『啟動下單』」（頁首已沒有這顆鈕），改講 Blave 要下單得先到策略組合設金額，有那支模組時再補一句用戶自己的程式走 `lib.halt_release`；有金額時不變。`mcp_rule`（電腦版經 SSH 對雲端）開放 cloud-handoff.md 列的那一條解除，其餘照舊不准清 HALT。舊 workspace 沒有那支模組時，紅線錨與 `_order_state` 都不提它。測試 `tests/check_runtime_halt_release_text.py`。
