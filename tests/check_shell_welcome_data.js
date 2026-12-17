@@ -69,9 +69,9 @@ if (!process.versions.electron) {
   // ── ② 原文鎖 ──
   const chips = html.slice(html.indexOf('class="wc-chips"'), html.indexOf('id="wl-fold"'));
   const wcBox = html.slice(html.indexOf('id="main-empty"'), html.indexOf("</section>", html.indexOf('id="main-empty"')));
-  ok("② index.html(onboarding E/F):#main-empty 裡是 .wc-inner#wc(步驟清單,預設 hidden)與 .wc-fin#wf(完成後首頁,預設 hidden;class 不叫 .wf,樣本外驗證分頁的根也是 .wf);#wc 由上到下 記號 → ①(策略卡 #wc-cards、#chat-idea、#onb-lib)→ ②(#chat-ns、#wl-fold、#wl;0.1.34 起手句 #st-rows 退役)→ ③(0.1.29 拿掉市場題與④),#onb-fin 在 #wf 裡籤的上方;#chat-lib、起手籤 #chat-eg、0.1.27 的三張卡 #wc-reco 退役",
-    /<div class="wc-inner" id="wc" hidden>/.test(wcBox) && /<div class="wc-fin" id="wf" hidden>/.test(wcBox) && /<svg class="wc-fin-mark"/.test(wcBox) && /<div class="wc-fin-acts">/.test(wcBox) && wcBox.split('class="wc-inner"').length === 2 && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && !html.includes('id="st-rows"') && !/ws\.chatExample/.test(html + appSrc)
-    && ['class="wc-mark"', 'id="wc-cards"', 'id="chat-idea"', 'id="onb-lib"', 'id="chat-ns"', 'id="wl-fold"', 'id="wl"', 'id="onb-po"', 'id="wf"', 'id="wf-lib"'].every((x, i, a) => wcBox.includes(x) && (i === 0 || wcBox.indexOf(x) > wcBox.indexOf(a[i - 1]))));
+  ok("② index.html:#main-empty 裡只有 .wc-fin#wf(首頁,預設 hidden;class 不叫 .wf,樣本外驗證分頁的根也是 .wf);#wf 由上到下 記號 → 停機那一行 → 籤(#wf-po、#wf-idea、#wf-lib、#wf-ns)→ #wl-fold → #wl;0.2.4 入門步驟 #wc 拿掉;#chat-lib、起手籤 #chat-eg、0.1.27 的三張卡 #wc-reco、起手句 #st-rows 退役",
+    !/id="wc"|class="wc-inner"/.test(html) && /<div class="wc-fin" id="wf" hidden>/.test(wcBox) && /<svg class="wc-fin-mark"/.test(wcBox) && /<div class="wc-fin-acts">/.test(wcBox) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && !html.includes('id="st-rows"') && !/ws\.chatExample/.test(html + appSrc)
+    && ['id="wf"', 'class="wc-fin-mark"', 'id="wf-alert"', 'id="wf-po"', 'id="wf-idea"', 'id="wf-lib"', 'id="wf-ns"', 'id="wl-fold"', 'id="wl"'].every((x, i, a) => wcBox.includes(x) && (i === 0 || wcBox.indexOf(x) > wcBox.indexOf(a[i - 1]))));
   { // 樣本外驗證分頁的根是 <div class="bt wf">(report-wf.js):別的 css 寫 .wf / .wf-* 選擇器就會一起套上去(0.1.27 起歡迎頁 F 的 .wf 把整個分頁置中)。
     // 列舉 shell 底下每一支 css 的每一個選擇器;只有 report-wf.css 能用,app.css 那兩條共用清單(回合鎖灰鈕 .wf-go、原因行 .wf-cap)本來就是在指分頁裡的元素
     const ALLOW = { "app.css": [".wf-go"] }, bad = [];
@@ -85,14 +85,14 @@ if (!process.versions.electron) {
     ok("② 除了 report-wf.css,shell 的 css(列舉全部 " + files.length + " 支)沒有 .wf / .wf-* 選擇器(app.css 指分頁元素的 .wf-cap / .wf-go 兩條除外);歡迎頁 F 改叫 .wc-fin", files.length > 10 && bad.length === 0 && /\.wc-fin \{ margin: auto;/.test(css), bad.join(", ")); }
   { const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]), dup = ids.filter((x, i) => ids.indexOf(x) !== i);
     ok("② 入口籤的 id 不重複:index.html 每一個 id 都只出現一次(列舉全部 " + ids.length + " 個)", ids.length > 100 && dup.length === 0, dup.join(", ")); }
-  ok("② 標題拿掉(Wei 10-19):沒有 .wc-head / h4.wc-h,兩語字串表與 .po 都沒有 workspace_wel_h;記號 svg.wc-mark 直接在 #wc 第一個;①的策略卡容器 role=group、aria-labelledby 指到步驟①的標題列、預設 hidden、在①的籤之前",
-    !/wc-head|class="wc-h"/.test(html) && /<div class="wc-inner" id="wc" hidden>\s*<svg class="wc-mark"/.test(wcBox) && html.split('class="wc-mark"').length === 2
+  ok("② 標題拿掉(Wei 10-19):沒有 .wc-head / h4.wc-h,兩語字串表與 .po 都沒有 workspace_wel_h;記號只有首頁那一個(svg.wc-fin-mark 直接在 #wf 第一個)",
+    !/wc-head|class="wc-h"/.test(html) && /<div class="wc-fin" id="wf" hidden>\s*<svg class="wc-fin-mark"/.test(wcBox) && html.split('class="wc-fin-mark"').length === 2 && !html.includes('class="wc-mark"')
     && !("workspace_wel_h" in STR.zh) && !("workspace_wel_h" in STR.en) && !/workspace_wel_h/.test(read(path.join(SHELL, "i18n", "zh.po")) + read(path.join(SHELL, "i18n", "en.po")))
-    && /<div class="onb-body" id="onb-b1">\s*<div class="wc-cards" id="wc-cards" role="group" aria-labelledby="onb-h1" hidden><\/div>\s*<div class="onb-opts">/.test(html) && !("wd.start" in STR.zh) && !("lib.chip" in STR.en));
+    && !("wd.start" in STR.zh) && !("lib.chip" in STR.en));
   ok("② 資料摺疊(§1.5):#wl-fold 是 button、aria-expanded=false、aria-controls=wl、字 = wd.title、行尾是共用的 .mp-chev(canon Trigger + caret;不再用 ›,Wei)、收起朝下展開翻上只綁 aria-expanded;#wl 預設 hidden(每次開 app 都收起來,不讀不寫任何偏好)",
     /<button class="wl-fold" id="wl-fold" type="button" aria-expanded="false" aria-controls="wl"><span data-i18n="wd\.title"><\/span><span class="mp-chev" aria-hidden="true"><\/span><\/button>/.test(html)
     && /\.wl-fold \{[^}]*display: inline-flex; align-items: center;/.test(css) && /\.wl-fold\[aria-expanded="true"\] \.mp-chev \{ transform: rotate\(-135deg\); margin-bottom: -2px; \}/.test(css) && !/›/.test(html.slice(html.indexOf('id="wl-fold"'), html.indexOf("</button>", html.indexOf('id="wl-fold"')))) && /<div class="wl" id="wl" hidden>/.test(html)
-    && !/localStorage|Prefs|prefs/.test(src.slice(src.indexOf('$("wl-fold").addEventListener'), src.indexOf("/* ── 入門步驟(E)"))));
+    && !/localStorage|Prefs|prefs/.test(src.slice(src.indexOf('$("wl-fold").addEventListener'), src.indexOf("/* ── 首頁(#wf)── */"))));
   ok("② #wl 骨架:頂端小標拿掉(摺疊鈕已經寫了 wd.title)、市場分段 #wl-seg(.lib-seg 配方、四格依序 crypto / us / tw / txf、加密預設選中)、#wl-body、頁尾 .wl-foot 裡依序是 #wl-all(.btn-quiet、字固定 = data-i18n wd.all,同設定頁條款那兩顆外開鈕的做法)與 #wl-state(aria-live);狀態句不在清單上面",
     /<div class="wl-top">\s*<span class="lib-seg" id="wl-seg" role="group" data-i18n-aria="wd\.title">/.test(html)
     && (html.slice(html.indexOf('id="wl-seg"'), html.indexOf("</span>", html.indexOf('id="wl-seg"'))).match(/data-mk="(crypto|us|tw|txf)" aria-pressed="(true|false)" data-i18n="wd\.mk\.\1"/g) || []).map((x) => /data-mk="([a-z]+)"/.exec(x)[1]).join() === MKS.join()
@@ -103,10 +103,10 @@ if (!process.versions.electron) {
     /wdPaint\(\)/.test(cutFn(appSrc, "acctPaint")) && /acctSet\(await window\.blave\.accountStatus\(\)\); acctAt = Date\.now\(\);\n[^\n]*\n\s*if \(typeof wdPaint === "function"\) wdPaint\(\);/.test(appSrc)
     && /\[data-i18n-aria\]"\)\.forEach[^\n]*\n\s*if \(typeof wdPaint === "function"\) wdPaint\(\);[^\n]*\n\}/.test(appSrc) && /hasToken = false; acct = null; balLast = null; planErr = null;\n\s*if \(typeof wdPaint === "function"\) wdPaint\(\);/.test(appSrc));
   ok("② 起手籤整個拿掉:app.js 沒有 chat-eg,兩語字串表與 .po 都沒有 ws.chatExample", !/chat-eg/.test(appSrc) && !("ws.chatExample" in STR.zh) && !("ws.chatExample" in STR.en) && !/ws\.chatExample/.test(read(path.join(SHELL, "i18n", "zh.po")) + read(path.join(SHELL, "i18n", "en.po"))));
-  ok("② welcome.css:.main-empty 是容器(container-type)、兩欄只在 ≥760 的容器查詢裡、免費欄不靠 order 換位(DOM 順序就是免費在前)、不寫 hex、減少動態有收;小字不 nowrap(設計稽核 2);.wc-inner 最寬 760、上對齊不置中(稽核 4);欄小標用 .wl-cap(稽核 1)",
+  ok("② welcome.css:.main-empty 是容器(container-type)、兩欄只在 ≥760 的容器查詢裡、免費欄不靠 order 換位(DOM 順序就是免費在前)、不寫 hex、減少動態有收;小字不 nowrap(設計稽核 2);清單最寬 760、寬度照中欄(首頁置中,0.2.4 起不再靠 .wc-inner 撐寬);欄小標用 .wl-cap(稽核 1)",
     /\.main-empty \{ container-type: inline-size; \}/.test(css) && /@container \(min-width: 760px\) \{\s*\.wl-body\.cmp2 \{ grid-template-columns: 1fr 1fr;/.test(css)
     && /\.wl-body \{[^}]*grid-template-columns: 1fr;/.test(css) && !/\border:\s*-?\d/.test(css) && !/#[0-9a-fA-F]{3,8}\b/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")) && /prefers-reduced-motion/.test(css)
-    && !/\.wd-mt \{[^}]*nowrap/.test(css) && /\.wc-inner \{ width: 100%; max-width: 760px; margin: 0 0 auto; padding-top: var\(--space-32\); align-items: stretch; \}/.test(css) && !/wd-cap/.test(src + css) && /wdEl\("span", "wl-cap"/.test(src));
+    && !/\.wd-mt \{[^}]*nowrap/.test(css) && /\.fin-grp \.wl \{ width: min\(760px, 100cqw\); \}/.test(css) && !/wd-cap/.test(src + css) && /wdEl\("span", "wl-cap"/.test(src));
   ok("② 右欄不上鎖不變灰:資料清單(wdRow / wdPaint / wdNote)不給列 disabled / aria-disabled / 鎖的 class;每一列都是 button", !/disabled|is-locked|lock/i.test((cutFn(src, "wdRow") + cutFn(src, "wdPaint") + cutFn(src, "wdNote")).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")) && /wdEl\("button", "wd-row"\)/.test(src));
   ok("② 點列只填不送:wdRow / wdFillText / wdFill 不叫 sendDraft / submitMessage;wdFillText 填完 autosize + focus、不送埋點;wdFill = wdFillText + welcome_data_row",
     !/sendDraft|submitMessage|trackFeature/.test(cutFn(src, "wdFillText")) && !/sendDraft|submitMessage/.test(cutFn(src, "wdRow") + cutFn(src, "wdFill")) && /ta\.value = [^\n]*;\n\s*WD\.filled = ta\.value; autosize\(\); ta\.focus\(\); if \(typeof taMarkPrefill === "function"\) taMarkPrefill\(cur\);\n\}/.test(cutFn(src, "wdFillText"))
@@ -182,9 +182,8 @@ if (!process.versions.electron) {
     ok("② welcome.css:列高下限 44、只剩一行時垂直置中(.wd-row 是 grid,align-content: center)、內距 8/16(卡內距);小字靠右成欄(.wd-l1 space-between、間距 12、baseline、放不下整段折行)",
       /\.wd-row \{\s*display: grid; align-content: center; width: 100%; min-height: 44px; padding: var\(--space-8\) var\(--space-16\);/.test(css)
       && /\.wd-l1 \{ display: flex; align-items: baseline; justify-content: space-between; gap: var\(--space-2\) var\(--space-12\); flex-wrap: wrap; \}/.test(css));
-    ok("② welcome.css(onboarding E/F):.wc-inner 子項靠左撐滿、最寬 760;記號 32 靠左;步驟內容內縮 32;①的卡與籤之間 12;F 的記號 104、實色 --color-watermark、不用 opacity;小標列與頁尾不內縮(同一條左軸)",
-      /\.wc-mark \{ width: var\(--space-32\); color: var\(--ink\); align-self: flex-start; \}/.test(css) && !/\.wc-head|\.wc-h \{/.test(css)
-      && /\.onb-body \.wc-cards \+ \.onb-opts \{ margin-top: var\(--space-12\); \}/.test(css) && /\.onb-body \{ padding-left: var\(--space-32\);/.test(css)
+    ok("② welcome.css(首頁):沒有 .wc-head / .wc-h;記號 104、實色 --color-watermark、不用 opacity;小標列與頁尾不內縮(同一條左軸)",
+      !/\.wc-head|\.wc-h \{/.test(css)
       && /\.wc-fin-mark \{ width: 104px; height: auto; flex: none; color: var\(--color-watermark\); \}/.test(css) && !/opacity/.test(css.replace(/\/\*[\s\S]*?\*\//g, ""))
       && /\.wl-top \{[^}]*padding: 0; \}/.test(css) && /\.wl-colh \{[^}]*padding: 0 0 var\(--space-8\); border-bottom: 0; margin-bottom: 0; \}/.test(css)
       && /\.wl-foot \{ display: flex; align-items: center; justify-content: space-between; gap: var\(--space-4\) var\(--space-16\); flex-wrap: wrap; margin-top: var\(--space-4\); padding: 0; \}/.test(css)
@@ -195,11 +194,11 @@ if (!process.versions.electron) {
       && /\.wd-row:first-child, \.wl-colh \+ \.wd-row \{ border-top-left-radius: var\(--radius-lg\); border-top-right-radius: var\(--radius-lg\); \}/.test(css)
       && /\.wd-row:last-child \{ border-bottom: 0; border-bottom-left-radius: var\(--radius-lg\); border-bottom-right-radius: var\(--radius-lg\); \}/.test(css)
       && /\.wd-row:hover \{ background: var\(--surface-muted\); \}/.test(css) && /\.wd-row:hover \.wd-mt \{ color: var\(--ink-2\); \}/.test(css) && /\.wd-row:hover::after \{ color: var\(--ink\); \}/.test(css)
-      && /\.wd-row:focus-visible \{ outline-offset: -2px; \}/.test(css) && /prefers-reduced-motion: reduce\) \{ \.wd-row, \.wd-row::after, \.ln-arrow, \.wl-fold, \.wl-fold \.mp-chev, button\.onb-h \{ transition: none; \} \}/.test(css)
+      && /\.wd-row:focus-visible \{ outline-offset: -2px; \}/.test(css) && /prefers-reduced-motion: reduce\) \{ \.wd-row, \.wd-row::after, \.ln-arrow, \.wl-fold, \.wl-fold \.mp-chev \{ transition: none; \} \}/.test(css)
       && !/wd-go|"go"/.test(src));
-    ok("② 完整目錄退役:welcome.js / welcome.css / index.html 沒有目錄的程式與樣式(wdCatalog、WD.all、WD_NT、.wd-cat* / .wd-foot / .wd-tag、放寬 1040、一列一塊的 860 斷點),兩語 .po 與字串表沒有目錄的字(wd.less / wd.h.* / wd.src.* / wd.foot.* / wd.mk.txfo);容器查詢只有五條:兩欄清單 760、①策略卡一行排時先留高度 ≥640、兩排 640、三排 420、窄於 260 整塊收起(0.1.27 卡片三欄 640 與起手句窄版 480 都退役)",
+    ok("② 完整目錄退役:welcome.js / welcome.css / index.html 沒有目錄的程式與樣式(wdCatalog、WD.all、WD_NT、.wd-cat* / .wd-foot / .wd-tag、放寬 1040、一列一塊的 860 斷點),兩語 .po 與字串表沒有目錄的字(wd.less / wd.h.* / wd.src.* / wd.foot.* / wd.mk.txfo);容器查詢只有一條:兩欄清單 760(0.1.27 卡片三欄 640、起手句窄版 480、0.2.4 ①策略卡的 640／420／260 都退役)",
       !/wdCatalog|WD\.all|\ball:\s*(true|false)|WD_NT|wd-cat|wd-foot|wd-tag|wd\.less|wd\.h\.|wd\.src\.|wd\.foot\.|txfo|<table|"table"/.test(src + css + html.slice(html.indexOf('id="wl"'), html.indexOf("</section>", html.indexOf('id="wl"'))))
-      && !/1040px|859\.98|max-width: (?!(?:639|419|259)px\))\d+(\.\d+)?px\)/.test(css) && /@container \(min-width: 760px\) \{\s*\.wl-body\.cmp2/.test(css) && (css.match(/@container \([^)]*\)/g) || []).sort().join() === ["@container (min-width: 760px)", "@container (min-width: 640px)", "@container (max-width: 639px)", "@container (max-width: 419px)", "@container (max-width: 259px)"].sort().join()
+      && !/1040px|859\.98|max-width: \d+(\.\d+)?px\)/.test(css) && /@container \(min-width: 760px\) \{\s*\.wl-body\.cmp2/.test(css) && (css.match(/@container \([^)]*\)/g) || []).join() === "@container (min-width: 760px)"
       && !/msgid "wd\.(less|h\.|src\.|foot\.|mk\.txfo)/.test(po) && !/msgid "wd\.r\.[a-z0-9]+\.(nt|sn|us|wnm)"/.test(po));
     // 「看全部資料」:wdDocs 原文 + app.js 的 docsUrl 原文在純 node 跑;外開與埋點換成記錄器
     { const dl = /^const docsUrl = \(page\) => "https:\/\/blave\.org\/docs\/" \+ LANG \+ "\/" \+ page;$/m.exec(appSrc);
@@ -297,25 +296,8 @@ if (!process.versions.electron) {
       && !/wcCurve|SEND_ROW_IC|ST_ROWS|ST_FEATURE|stPaint|stGo|stSync|stTurnEnd/.test(src));
     ok("② tag 用既有的 wd.mk.*(en 台股改 TW Stocks);輸入框提示改成講想法的短句(spec §9:聊天欄最窄 336 也放得下)",
       STR.en["wd.mk.tw"] === "TW Stocks" && STR.zh["wd.mk.tw"] === "台股" && STR.zh["ws.placeholder"] === "說一個交易想法…" && STR.en["ws.placeholder"] === "Describe a trading idea…");
-    ok("② ①策略卡的 CTA(spec §3.1):先擋同一支還在裝與雲端一次一支(busySendTell)、沒登入記 wcard_signin 並走 wcSignIn、其餘不是 free 只開詳情、free 才 libAsk(from welcome);名字按鈕記 wcard_open／wcard_open_cloud 再開詳情(libOpen silent);鎖由 wcBusySync 就地換(busyLock、正在裝的那支換 lib.pending)",
-      /if \(libPendingBlocks\(s\)\) \{ busySendTell\(\); return; \}[^\n]*\n\s*const st = libCtaOf\(s\)\.state;\n\s*if \(st === "signedOut"\) \{ trackFeature\("wcard_signin"\); wcSignIn\(s\); return; \}\n\s*if \(st !== "free"\) \{ wcDetail\(s\); return; \}\n\s*libAsk\(s, a, \{ from: "welcome" \}\);/.test(cutFn(src, "wcUse"))
-      && /trackFeature\(onbEnv\(\) === "cloud" \? "wcard_open_cloud" : "wcard_open"\); wcDetail\(s\);/.test(cutFn(src, "wcCard")) && /await libOpen\(\{ silent: true \}\); libShowDetail\(s\.id\);/.test(cutFn(src, "wcDetail"))
-      && /busyLock\(a, mine \|\| lockAll\);/.test(cutFn(src, "wcBusySync")) && /t\(mine \? "lib\.pending" : "lib\.use"\)/.test(cutFn(src, "wcBusySync")));
-    // wcPaint 原文接假 DOM:骨架、收起、雲端停了收起、指紋沒變不碰 DOM
-    { const mk = () => ({ hidden: true, kids: [], set textContent(v) { this.kids = []; this.cleared = (this.cleared || 0) + 1; }, appendChild(x) { this.kids.push(x); return x; }, querySelectorAll: () => [] });
-      const run = (o) => { const box = mk(), C = Object.assign({ $: () => box, WC: { shown: true, key: null }, LANG: "zh", JSON, hasToken: false, acct: null, acctPending: 0, acctSettled: true,
-          LIB: { data: null, skel: false, pending: null }, onbEnv: () => "local", libCloud: () => "live", wcAcctWait: null, wcReco: (l, c) => (c.wait ? null : l), wcSkel: () => "SK", wcCard: (s, first) => "C" + s.id + (first ? "*" : ""), wcBusySync() {}, wcAlert() {}, wcInstalled: () => false }, o);
-        vm.createContext(C); vm.runInContext("var wcAcctWait = " + /const wcAcctWait = ([^\n]*);/.exec(src)[1] + ";\n" + cutFn(src, "wcPaint"), C); C.wcPaint(); const first = box.kids.slice(), c1 = box.cleared; C.wcPaint();
-        return { kids: first.join(), hidden: box.hidden, again: box.cleared === c1 }; };
-      const L = (n) => ({ strategies: Array.from({ length: n }, (_, i) => ({ id: i + 1, title: "s" + i })), dataAccess: null });
-      const a1 = run({ LIB: { data: null, skel: true } }), a2 = run({ LIB: { data: null, skel: false } }), a3 = run({ LIB: { data: L(2) } }), a4 = run({ LIB: { data: L(0) } });
-      const a5 = run({ LIB: { data: L(2) }, hasToken: true, acct: null, acctSettled: false }), a6 = run({ LIB: { data: L(2) }, hasToken: true, acct: null, acctSettled: true, acctPending: 0 });
-      const a7 = run({ LIB: { data: L(2) }, onbEnv: () => "cloud", libCloud: () => "stopped" }), a8 = run({ LIB: { data: L(2) }, onbEnv: () => "cloud", libCloud: () => "stale" }), a9 = run({ LIB: { data: L(2) }, onbEnv: () => "cloud", libCloud: () => "live", hasToken: true, acctSettled: false });
-      ok("② wcPaint:清單在讀 → 三張骨架;讀不到／挑出 0 支 → 整塊 hidden;有挑到 → 真卡、只有第一張帶 gloss;登入著這次開 app 還沒查完帳號 → 骨架,查完(查不到也算)→ 照挑;雲端主機停了或沒跟上 → 收起,雲端不等帳號;指紋沒變第二次不碰 DOM",
-        a1.kids === "SK,SK,SK" && !a1.hidden && a2.hidden && a3.kids === "C1*,C2" && !a3.hidden && a4.hidden && a5.kids === "SK,SK,SK" && a6.kids === "C1*,C2" && a7.hidden && a7.kids === "" && a8.hidden && a9.kids === "C1*,C2"
-        && [a1, a3, a7].every((x) => x.again), JSON.stringify({ a1, a2, a3, a4, a5, a6, a7, a8, a9 })); }
-    ok("② app.js 接線:stratRefresh 畫完清單設 RP.loaded 再叫 wcSync(不閃:#wc / #wf 在那之前一直 hidden,由 onbPaint 決定出哪一個);送出／unlock／回合結束三排都叫 wcBusySync(回合鎖);回合結束的 then 不再叫 stTurnEnd;enterWorkspace 叫 wcArm(3 秒保底從進工作頁起算,稽核 B1);wcSync 第一次顯示整頁後 wcLoad + wcPaint(新安裝 LIB.data 是 null,靠這裡第一次抓);acctCheck 第一次收尾設 acctSettled",
-      /RP\.loaded = true; if \(typeof wcSync === "function"\) wcSync\(\);/.test(cutFn(appSrc, "stratRefresh")) && /if \(typeof nsSync === "function"\) nsSync\(\); if \(typeof wcBusySync === "function"\) wcBusySync\(\);/.test(require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "chattabs.js"), "utf8"))
+    ok("② app.js 接線:stratRefresh 畫完清單設 RP.loaded 再叫 wcSync(不閃:#wf 在那之前一直 hidden,由 onbPaint 打開);0.2.4 起沒有卡要上回合鎖,chattabs.js 那排不再叫 wcBusySync;回合結束的 then 不再叫 stTurnEnd;enterWorkspace 叫 wcArm(3 秒保底從進工作頁起算,稽核 B1);wcSync 第一次顯示整頁後 wcLoad + wcPaint(新安裝 LIB.data 是 null,首開卡靠這裡第一次抓);acctCheck 第一次收尾設 acctSettled",
+      /RP\.loaded = true; if \(typeof wcSync === "function"\) wcSync\(\);/.test(cutFn(appSrc, "stratRefresh")) && /if \(typeof nsSync === "function"\) nsSync\(\);\n/.test(require("fs").readFileSync(require("path").join(__dirname, "..", "shell", "renderer", "chattabs.js"), "utf8"))
       && /stratRefresh\(true\)\.catch\(\(\) => \{\}\)\.then\(tabBound\(\(\) => \{ if \(typeof libTurnEnd === "function"\) libTurnEnd\(\);/.test(appSrc) && !/stTurnEnd|stSync/.test(appSrc)
       && /stratRefresh\(false\);\n\s*if \(typeof wcArm === "function"\) wcArm\(\);/.test(cutFn(appSrc, "enterWorkspace")) && !/\nsetTimeout\(/.test(src) && /WC\.armed = true; setTimeout\(\(\) => \{ if \(!WC\.shown\) wcSync\(\); \}, 3000\);/.test(cutFn(src, "wcArm"))
       && /function wcSync\(\) \{\n  if \(!WC\.shown\) WC\.shown = true;\n  onbPaint\(\);\n  wcLoad\(\); wcPaint\(\);[^\n]*\n\}/.test(src)
@@ -354,7 +336,7 @@ app.whenReady().then(async () => {
   const snap = () => js(`(() => { const body = $("wl-body"), cols = [...body.querySelectorAll(":scope > .wl-col")];
     // 欄的範圍 = 它子項的聯集:兩欄並排時 .wl-col 是 display: contents,自己沒有盒子(getBoundingClientRect 全 0,並排的斷言會假綠)
     const rc = (c) => { const k = [...c.children].map((e) => e.getBoundingClientRect()); return { left: Math.min(...k.map((r) => r.left)), right: Math.max(...k.map((r) => r.right)), top: Math.min(...k.map((r) => r.top)), bottom: Math.max(...k.map((r) => r.bottom)) }; };
-    return { visible: !$("main-empty").hidden && !$("wc").hidden && !$("wl").hidden, cmp2: body.classList.contains("cmp2"), cols: cols.map((c) => ({ cap: (c.querySelector(".wl-cap") || {}).textContent || "", note: (c.querySelector(".wl-note") || {}).textContent || "",
+    return { visible: !$("main-empty").hidden && !$("wf").hidden && !$("wl").hidden, cmp2: body.classList.contains("cmp2"), cols: cols.map((c) => ({ cap: (c.querySelector(".wl-cap") || {}).textContent || "", note: (c.querySelector(".wl-note") || {}).textContent || "",
         rows: c.querySelectorAll(".wd-row").length, locked: c.querySelectorAll(".wd-row[disabled], .wd-row[aria-disabled], .wd-row.is-locked").length,
         dim: [...c.querySelectorAll(".wd-row")].some((b) => parseFloat(getComputedStyle(b).opacity) < 1), r: rc(c) })),
       state: $("wl-state").textContent, stateBtn: !!$("wl-state").querySelector("button"), seg: !$("wl-seg").hidden, all: $("wl-all").textContent, text: $("wl").textContent,
@@ -363,12 +345,12 @@ app.whenReady().then(async () => {
   const paint = (code) => js(`(() => { ${code}; WD.key = ""; wdPaint(); return true; })()`);
   const Z = STR.zh, E = STR.en, DAY = 86400000;
   const askB = (L, id) => String(STR[L]["wd.ask.build"]).replace("{name}", STR[L]["wd.r." + id + ".an"]);
-  // 起手句版:整頁等第一次清單讀完才出現(stub 的 listStrategies 回空陣列);三列起手句;資料摺疊預設收起,點了才展開並記 wd_fold_open
-  { const f0 = await js(`({ wc: $("wc").hidden, wl: $("wl").hidden, exp: $("wl-fold").getAttribute("aria-expanded"), loaded: RP.loaded === true, cards: $("wc-cards").hidden, tf: window.__tf.slice() })`);
+  // 首頁等第一次清單讀完才出現(stub 的 listStrategies 回空陣列,沒有回測過的策略 → 沒有〔加到策略組合〕);資料摺疊預設收起,點了才展開並記 wd_fold_open
+  { const f0 = await js(`({ wf: $("wf").hidden, wl: $("wl").hidden, exp: $("wl-fold").getAttribute("aria-expanded"), loaded: RP.loaded === true, po: $("wf-po").hidden, tf: window.__tf.slice() })`);
     await js(`$("wl-fold").click(); true`); await wait(50);
     await wait(300); const f1 = await js(`({ wl: $("wl").hidden, exp: $("wl-fold").getAttribute("aria-expanded"), tf: window.__tf.slice(), rot: getComputedStyle($("wl-fold").querySelector(".mp-chev")).transform, mid: (() => { const t = $("wl-fold").querySelector("span").getBoundingClientRect(), c = $("wl-fold").querySelector(".mp-chev").getBoundingClientRect(); return Math.abs((t.top + t.bottom) / 2 - (c.top + c.bottom) / 2); })() })`);
-    ok("③ 開 app:清單讀完才顯示 #wc(RP.loaded)、stub 的策略庫清單讀不到 → ①的卡整塊收起(不出錯誤字);#wl 收起、aria-expanded=false;點摺疊 → 展開、aria-expanded=true、箭頭翻上、箭頭跟字垂直置中(差 ≤ 2px;盒子轉 45° 後的外框量)、記 wd_fold_open 一次",
-      !f0.wc && f0.loaded && f0.cards === true && f0.wl && f0.exp === "false" && !f0.tf.includes("wd_fold_open") && !f1.wl && f1.exp === "true" && f1.rot !== "none" && f1.mid <= 2 && f1.tf.filter((n) => n === "wd_fold_open").length === 1, JSON.stringify([f0, f1])); }
+    ok("③ 開 app:清單讀完才顯示 #wf(RP.loaded)、沒有回測過的策略 → 〔加到策略組合〕不出;#wl 收起、aria-expanded=false;點摺疊 → 展開、aria-expanded=true、箭頭翻上、箭頭跟字垂直置中(差 ≤ 2px;盒子轉 45° 後的外框量)、記 wd_fold_open 一次",
+      !f0.wf && f0.loaded && f0.po === true && f0.wl && f0.exp === "false" && !f0.tf.includes("wd_fold_open") && !f1.wl && f1.exp === "true" && f1.rot !== "none" && f1.mid <= 2 && f1.tf.filter((n) => n === "wd_fold_open").length === 1, JSON.stringify([f0, f1])); }
 
   // 沒登入:對比版
   await paint(`hasToken = false; acct = null; pub = null; WD.mk = "crypto"`);
@@ -418,9 +400,10 @@ app.whenReady().then(async () => {
     const tx = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }, q = (s) => document.querySelector(s), foot = q(".wl-foot").getBoundingClientRect(), st = $("wl-state"), all = tx($("wl-all"));
     return { tok, cols: [...$("wl-body").querySelectorAll(".wl-col")].map((c) => [...c.querySelectorAll(".wd-row")].map((b) => { const s = getComputedStyle(b), r = b.getBoundingClientRect();
         return { bg: s.backgroundColor, rad: [s.borderTopLeftRadius, s.borderTopRightRadius, s.borderBottomRightRadius, s.borderBottomLeftRadius].join(" "), bb: s.borderBottomWidth, go: getComputedStyle(b, "::after").content, kids: b.children.length, l: r.left, r: r.right, t: r.top, b: r.bottom }; })),
-      axis: { chip: q("#onb-b1 .wc-chip:not([hidden])").getBoundingClientRect().left, ns: $("chat-ns").getBoundingClientRect().left, colh: q(".wl-colh .wl-cap") ? tx(q(".wl-colh .wl-cap")).left : null, card: q(".wd-row").getBoundingClientRect().left, all: all.left },
-      order: [q(".wc-mark").getBoundingClientRect().bottom, q("#onb-b2 .onb-opts").getBoundingClientRect().top, q("#onb-b2 .onb-opts").getBoundingClientRect().bottom, q(".wl").getBoundingClientRect().top],
-      head: { indent: q("#onb-b1 .wc-chip:not([hidden])").getBoundingClientRect().left - q(".wc-mark").getBoundingClientRect().left },
+      axis: { colh: q(".wl-colh .wl-cap") ? tx(q(".wl-colh .wl-cap")).left : null, card: q(".wd-row").getBoundingClientRect().left, all: all.left },
+      order: [q(".wc-fin-mark").getBoundingClientRect().bottom, q(".wc-fin-acts").getBoundingClientRect().top, q(".wc-fin-acts").getBoundingClientRect().bottom, $("wl-fold").getBoundingClientRect().top, $("wl-fold").getBoundingClientRect().bottom, q(".wl").getBoundingClientRect().top],
+      head: (() => { const me = $("main-empty"), m = me.getBoundingClientRect(), pl = parseFloat(getComputedStyle(me).paddingLeft), pr = parseFloat(getComputedStyle(me).paddingRight), a = q(".wc-fin-acts").getBoundingClientRect(), f = $("wl-fold").getBoundingClientRect(), l = q(".wl").getBoundingClientRect();
+        return { fold: (f.left + f.right) / 2 - (a.left + a.right) / 2, w: l.width, inner: m.width - pl - pr, lr: (l.left - m.left - pl) - (m.right - pr - l.right) }; })(),
       stIn: st.parentElement === q(".wl-foot") && st.previousElementSibling === $("wl-all"), stMid: st.textContent ? (tx(st).top + tx(st).bottom) / 2 - (all.top + all.bottom) / 2 : null, stRight: st.textContent ? foot.right - tx(st).right : null, footRight: foot.right - Math.max(...[...document.querySelectorAll(".wd-row")].map((b) => b.getBoundingClientRect().right)),
       over: $("main-empty").scrollWidth - $("main-empty").clientWidth }; })()`);
   const cardOk = (k) => k.tok.lg !== "0px" && !/rgba\(0, 0, 0, 0\)|transparent/.test(k.tok.bg) && k.cols.every((rows) => rows.length > 0 && rows.every((x, i) => { const first = i === 0, last = i === rows.length - 1, lg = k.tok.lg, z = "0px";
@@ -429,41 +412,8 @@ app.whenReady().then(async () => {
   let k = await card();
   ok("③ A2 兩欄:兩欄各自是一張完整的卡(列 = --surface-card;各欄第一列上兩角、最後一列下兩角 = --radius-lg,中間的列直角;列間 1px 線、最後一列沒有;列緊貼;行尾 › 是 ::after、列裡沒有多的節點),兩張卡之間有欄距 16、等寬",
     k.cols.length === 2 && cardOk(k) && Math.abs(k.cols[1][0].l - k.cols[0][0].r - 16) < 0.6 && Math.abs((k.cols[0][0].r - k.cols[0][0].l) - (k.cols[1][0].r - k.cols[1][0].l)) < 0.6 && k.over <= 0, JSON.stringify(k));
-  ok("③ 步驟內容同一條左軸:①的第一顆籤、新增策略、欄小標、卡、「看全部資料」的左緣同一條 x,比記號內縮 32;由上到下 記號 → 新增策略那一列 → 清單",
-    axisOk(k) && k.order.every((y, i) => i === 0 || y >= k.order[i - 1] - 0.5) && Math.abs(k.head.indent - 32) < 0.6, JSON.stringify([k.axis, k.order, k.head]));
-  // ①的策略卡(spec desktop-welcome-library-first §2.2–§3.1):stub 的 libraryList 讀不到,清單直接放進 LIB.data;沒登入只出不用 Blave 資料的。901 樣本較長 → 排第一(libCompare 比樣本長)
-  const wcRep = (y1, o) => Object.assign({ symbol: "BTCUSDT", interval: "4h", annual_return: 21.5, total_return: 300, sharpe: 1.4, max_drawdown: -22, equity_from: y1 + "-01-01", equity_to: "2026-06-30" }, o);
-  const WC_LIST = [
-    { id: 901, title: "BTC 通道動能共振", price: 0, is_official: true, verified: true, is_owner: false, market: "crypto", blave_data: "none", report: wcRep(2014) },
-    { id: 902, title: "台股動能輪動", price: 0, is_official: true, verified: true, is_owner: false, market: "twstock", blave_data: "none", report: wcRep(2020, { symbol: "" }) },
-    { id: 903, title: "台指期 PCR 未平倉籌碼偏多", price: 0, is_official: true, verified: true, is_owner: false, market: "txf", blave_data: "required", report: wcRep(2018, { symbol: "TXF" }) }];
-  const wcGeo = () => js(`(() => { const r = (e) => e.getBoundingClientRect(), cards = [...$("wc-cards").querySelectorAll(".wc-card")];
-    return { hidden: $("wc-cards").hidden, ids: cards.map((c) => c.querySelector(".ln-arrow").dataset.id).join(), tips: $("wc-cards").querySelectorAll(".mp-tip").length, w: $("main-empty").clientWidth,
-      rows: cards.map((c) => { const i = r(c.querySelector(".info")), s = r(c.querySelector(".wc-stats")), a = r(c.querySelector(".ln-arrow")), cr = r(c);
-        return { iB: i.bottom, iR: i.right, sT: s.top, sB: s.bottom, sL: s.left, sR: s.right, aT: a.top, aL: a.left - cr.left, aX: a.left, over: c.scrollWidth - c.clientWidth }; }) }; })()`);
-  { await js(`(() => { hasToken = false; acct = null; LIB.data = { strategies: ${JSON.stringify(WC_LIST)}, signedIn: false, dataAccess: null, why: null, lang: LANG }; WC.key = null; wcPaint(); return true; })()`); await wait(50);
-    const c1 = await wcGeo();
-    ok("③ ①的卡 1600 寬(中欄 ≥ 640):沒登入只出不用 Blave 資料的兩支(要資料的台指期不出、不補)、一張一行(名字｜數字｜CTA 左右排)、只有第一張帶 gloss、不溢出",
-      !c1.hidden && c1.ids === "901,902" && c1.tips === 3 && c1.rows.every((x) => x.sL >= x.iR - 0.5 && x.aX >= x.sR - 0.5 && x.over <= 0), JSON.stringify(c1));
-    const hit = await js(`(() => { const a = $("wc-cards").querySelector(".ln-arrow"); a.scrollIntoView({ block: "center" }); const r = a.getBoundingClientRect(), x = r.left + r.width / 2, cy = (r.top + r.bottom) / 2; let n = 0;
-      for (let y = Math.floor(cy) - 30; y <= Math.ceil(cy) + 30; y++) { const e = document.elementFromPoint(x, y); if (e && (e === a || a.contains(e))) n++; } return { h: r.height, n }; })()`);
-    ok("③ CTA 熱區實測 ≥ 44(視覺 32、::before 上下各補 6)", hit.h >= 31.5 && hit.n >= 44, JSON.stringify(hit));
-    // 沒登入(0.1.67 起):卡的字不變,按了切到詳情並直接開登入(主鈕等待中、旁邊〔重開授權頁〕),不開確認框;記 wcard_signin、login_lib、login_click。
-    // startOAuth 換成不回的 promise(停在等待中),量完用丟 OAUTH_CANCELLED 收掉
-    const so = await js(`(async () => { window.__tf.length = 0; const oa = oauthStart; let stop; oauthStart = () => new Promise((_, no) => { stop = () => no(new Error("OAUTH_CANCELLED")); }); const a = $("wc-cards").querySelector(".ln-arrow"), lbl = a.querySelector(".lbl").textContent; a.click(); await new Promise((r) => setTimeout(r, 80));
-      const b = document.querySelector("#lib-cta .btn-fill"), r = { lbl, box: !$("del-scrim").hidden, lib: !$("lib").hidden, detail: libBag().detail, btn: b && b.textContent, again: [...document.querySelectorAll("#lib-cta .lib-again")].map((x) => x.textContent).join(), tf: window.__tf.slice() }; if (stop) stop(); await new Promise((res) => setTimeout(res, 30)); oauthStart = oa; r.end = [planLoginBusy, document.querySelectorAll("#lib-cta .lib-again").length]; libLeave(); envShowMain(); await new Promise((res) => setTimeout(res, 40)); return r; })()`);
-    ok("③ 沒登入按卡的 CTA:字仍是安裝並回測、不開確認框、進那支詳情、直接開登入(主鈕取消等待＋〔重開授權頁〕)、記 wcard_signin／login_lib／login_click;取消後收掉", so.lbl === Z["lib.use"] && !so.box && so.lib && so.detail === 901 && so.btn === Z["oauth.cancel"] && so.again === Z["oauth.again"] && so.tf.join() === "wcard_signin,login_lib,login_click" && JSON.stringify(so.end) === "[false,0]", JSON.stringify(so));
-    await js(`(() => { hasToken = true; acct = { can_run: true, data_access: "billed", plan: { state: "none" } }; LIB.data.signedIn = true; LIB.data.dataAccess = "billed"; WC.key = null; wcPaint(); return true; })()`); await wait(40);
-    const cf = await js(`(async () => { window.__tf.length = 0; const a = $("wc-cards").querySelector(".ln-arrow"); a.click(); await new Promise((r) => setTimeout(r, 50));
-      const r = { open: !$("del-scrim").hidden, title: $("del-title").textContent, focus: document.activeElement === $("del-cancel") };
-      $("del-cancel").click(); await new Promise((res) => setTimeout(res, 50)); r.closed = $("del-scrim").hidden; r.back = document.activeElement === a; r.tf = window.__tf.slice(); r.lib = $("lib").hidden; return r; })()`);
-    ok("③ 點「安裝並回測 →」→ 現行確認框(標題 lib.cf.title、焦點預設取消);取消 → 框收、焦點回這顆 CTA、什麼都沒送、仍在歡迎頁",
-      cf.open && cf.title === Z["lib.cf.title"].replace("{title}", WC_LIST[0].title) && cf.focus && cf.closed && cf.back && cf.tf.length === 0 && cf.lib, JSON.stringify(cf));
-    // 0.1.37 對話分頁(a8fa4d8e):回合中不再鎖卡的 CTA,確認後另開一條分頁送(只剩代下載中 LIB.pending 會擋)
-    const dis = await js(`(async () => { running = true; wcBusySync(); const b = [...$("wc-cards").querySelectorAll(".ln-arrow")]; const r = { dis: b.some((x) => x.hasAttribute("aria-disabled")), cur: getComputedStyle(b[0]).cursor };
-      b[0].click(); await new Promise((res) => setTimeout(res, 50)); r.open = !$("del-scrim").hidden; r.told = $("ta-wait").textContent === t("turn.busy");
-      $("del-cancel").click(); await new Promise((res) => setTimeout(res, 50)); r.closed = $("del-scrim").hidden; running = false; wcBusySync(); r.back = b.every((x) => !x.hasAttribute("aria-disabled")); return r; })()`);
-    ok("③ 回合進行中 CTA 不鎖(對話分頁):沒有 aria-disabled、cursor pointer;點了照常開確認框、不講 turn.busy;取消收框", !dis.dis && dis.cur === "pointer" && dis.open && !dis.told && dis.closed && dis.back, JSON.stringify(dis)); }
+  ok("③ 首頁:欄小標、卡、「看全部資料」的左緣同一條 x;由上到下 記號 → 籤列 → 資料摺疊 → 清單;摺疊鈕跟籤列同一條中線;清單寬 = min(760, 中欄內容寬)、在中欄裡左右置中",
+    axisOk(k) && k.order.every((y, i) => i === 0 || y >= k.order[i - 1] - 0.5) && Math.abs(k.head.fold) < 1 && Math.abs(k.head.w - Math.min(760, k.head.inner)) < 1 && Math.abs(k.head.lr) < 1, JSON.stringify([k.axis, k.order, k.head]));
   { // hover:底換 --surface-muted、小字從 --ink-3 換 --ink-2(ink-3 壓在 hover 底上不到 4.5:1)、› 換色
     const tgt = `$("wl-body").querySelectorAll(".wl-col")[1].querySelector(".wd-row")`, look = () => js(`(() => { const b = ${tgt}; return { on: b.matches(":hover"), mt: getComputedStyle(b.querySelector(".wd-mt")).color, bg: getComputedStyle(b).backgroundColor, go: getComputedStyle(b, "::after").color }; })()`);
     const pt = await js(`(() => { const b = ${tgt}; b.scrollIntoView({ block: "center" }); const r = b.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
@@ -476,30 +426,6 @@ app.whenReady().then(async () => {
   // 窄:上下疊、免費在上
   w.setSize(1000, 900); await wait(400); s = await snap();
   ok("③ 1000 寬(中欄 < 760):上下疊、免費欄在上", s.cols[1].r.top >= s.cols[0].r.bottom - 1 && s.cmp2 && s.cols.length === 2 && s.cols[0].cap === Z["wd.col.free"], JSON.stringify([s.cols[0].r, s.cols[1].r]));
-  { // 視窗最小 1024、中欄最窄 432(welcome.css <420 那條的註記),真視窗到不了 <420:把中欄壓到 440(內容 392)量那條斷點,量完放回
-    await js(`(() => { $("main-empty").style.maxWidth = "440px"; return true; })()`); await wait(100);
-    const c2 = await wcGeo();
-    await js(`(() => { $("main-empty").style.maxWidth = ""; return true; })()`);
-    ok("③ 中欄壓到 440(內容 < 420):①的卡三排——名字、數字、CTA 各一排,CTA 靠左(貼卡內距 12)、不溢出", c2.w - 48 < 420 && c2.rows.length === 2 && c2.rows.every((x) => x.sT >= x.iB - 0.5 && x.aT >= x.sB - 0.5 && Math.abs(x.aL - 12) < 0.6 && x.over <= 0), JSON.stringify(c2));
-    // en 的標籤最長(Annual Return / Max Drawdown,lib.kv.ann / lib.kv.mdd 跟策略庫共用):1024 與中欄壓到 440 都量一次——
-    // 每格標籤 scrollWidth ≤ clientWidth(不截斷)、單行(高 ≤ 1.5 行高)、不超出卡的內距;卡不橫向溢出;排法照 zh 那兩條
-    const enGeo = () => js(`(() => { const cards = [...$("wc-cards").querySelectorAll(".wc-card")];
-      return cards.map((c) => { const cr = c.getBoundingClientRect(), pr = parseFloat(getComputedStyle(c).paddingRight);
-        return { over: c.scrollWidth - c.clientWidth, ks: [...c.querySelectorAll(".wc-stat .k")].map((k) => { const r = k.getBoundingClientRect(), lh = parseFloat(getComputedStyle(k).lineHeight);
-          return { t: (k.querySelector(".mp-tip") || k).textContent, cut: k.scrollWidth - k.clientWidth, h: r.height, lh, out: r.right - (cr.right - pr) }; }) }; }); })()`);
-    await js(`(() => { setLang("en"); applyStatic(); LIB.data = { strategies: ${JSON.stringify(WC_LIST)}, signedIn: false, dataAccess: null, why: null, lang: LANG }; WC.key = null; wcPaint(); return true; })()`);
-    w.setSize(1024, 900); await wait(400);
-    const e1 = await wcGeo(), k1 = await enGeo();
-    await js(`(() => { $("main-empty").style.maxWidth = "440px"; return true; })()`); await wait(100);
-    const e2 = await wcGeo(), k2 = await enGeo();
-    await js(`(() => { $("main-empty").style.maxWidth = ""; setLang("zh"); applyStatic(); return true; })()`); w.setSize(1000, 900); await wait(300);
-    const labOk = (k) => k.length === 2 && k.every((c) => c.over <= 0 && c.ks.length === 3 && c.ks[0].t === E["lib.kv.ann"] && c.ks[2].t === E["lib.kv.mdd"]
-      && c.ks.every((x) => x.cut <= 0 && x.h <= x.lh * 1.5 && x.out <= 0.5));
-    ok("③ en 1024:①的卡 Annual Return / Max Drawdown 不截斷、不換行、不超出卡;名字｜數字｜CTA 不重疊、卡不溢出", E["lib.kv.ann"] === "Annual Return" && E["lib.kv.mdd"] === "Max Drawdown" && labOk(k1)
-      && e1.rows.every((x) => (x.sL >= x.iR - 0.5 || x.sT >= x.iB - 0.5) && (x.aX >= x.sR - 0.5 || x.aT >= x.sB - 0.5) && x.over <= 0), JSON.stringify([e1, k1]));
-    ok("③ en 中欄壓到 440:三排(名字、數字、CTA)、CTA 貼內距 12;Annual Return / Max Drawdown 不截斷、不換行、不超出卡", e2.w - 48 < 420 && E["lib.kv.ann"] === "Annual Return" && E["lib.kv.mdd"] === "Max Drawdown" && labOk(k2)
-      && e2.rows.every((x) => x.sT >= x.iB - 0.5 && x.aT >= x.sB - 0.5 && Math.abs(x.aL - 12) < 0.6 && x.over <= 0), JSON.stringify([e2, k2]));
-    await js(`(() => { LIB.data = null; WC.key = null; wcPaint(); return true; })()`); }
   w.setSize(1600, 900); await wait(400);
   // 台指期:免費欄是日線那一列(期交所),分線在 Blave 欄
   await js(`$("wl-seg").querySelector('[data-mk="txf"]').click()`); await wait(50); s = await snap();

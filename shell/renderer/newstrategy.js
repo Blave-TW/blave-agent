@@ -226,7 +226,6 @@ async function ideaSend() {
 (function nsWire() {
   const g = (id) => document.getElementById(id);
   g("strat-add").addEventListener("click", () => nsOpen(g("strat-add")));
-  g("chat-ns").addEventListener("click", () => nsOpen(g("chat-ns")));   // 歡迎頁 chip:開框、不送訊息
   g("ns-modal").addEventListener("input", () => { nsExSel(null); nsRefresh(); });   // 動了任何欄位:範例的選中狀態清掉、欄位內容留著
   g("ns-modal").addEventListener("submit", (e) => { e.preventDefault(); nsSend(); });   // CSP form-action 'none':原生送出一律擋;Enter 與點鈕都走這裡
   g("ns-cancel").addEventListener("click", () => nsClose());

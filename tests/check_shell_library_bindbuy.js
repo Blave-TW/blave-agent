@@ -235,7 +235,7 @@ ok("④ IPC:綁卡即購買只收自家頁面;記號拿到這支終態才清,並
       && /trackEvent\("lib_login_go", \{ next: dir \? "pay_direct" : stay \? "cta" : next \}\)/.test(lg)
       // spec guest-paid §3.2:沒卡、要資料、有試用的直接付態停在主鈕(記 cta),判斷跟 libPaintCta 同一支 libDirect、要帶試用條件
       && /const d = next === "box" && c\.state === "paid" && !dir \? libDirect\(s, c\) : null, stay = !!\(d && d\.ok && d\.tr\);/.test(lg) && /if \(stay\) \{ if \(m && libFocusFree\(\)\) m\.focus\(\); return; \}/.test(lg)
-      && lg.indexOf("if (stay)") < lg.indexOf('if (next === "install")') && /if \(next === "install"\) libSend\(s, from \? \{ from, src: "auto" \} : \{ src: "auto" \}\);/.test(lg) && /const from = LIB\.loginFrom;/.test(lg) && /LIB\.loginFrom = from \|\| null;/.test(si) && !/libAsk\(/.test(lg));
+      && lg.indexOf("if (stay)") < lg.indexOf('if (next === "install")') && /if \(next === "install"\) libSend\(s, \{ src: "auto" \}\);/.test(lg) && !/loginFrom|from/.test(lg + si) && !/libAsk\(/.test(lg));
     /* 稽核 T1:登入回來的自動接續絕不自動扣款(Wei 紅線)。libLoginGo 裡每一個呼叫都要在白名單上:讀狀態的、代下載免費／已擁有的 libSend、
        出框的三支(libPlanBuy / libBindBuy 先報價再出框、libBuyBox 只准 "confirm")、開網站綁卡頁的 bindGo("bind_lib")(用戶自己在那頁輸卡,規格 §2.3 允許的那條)、埋點。
        扣款的 libPurchase / libCardGo / libBindBuyGo / libraryPurchase / libraryCardCheckout / libraryBindBuy 一個都不准出現 */

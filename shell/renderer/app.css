@@ -205,20 +205,11 @@
 /* MIDDLE — .pane-main:沒選策略時 main-head / main-tabs 都不渲染 */
 .pane-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 /* 中欄的空狀態 = 雲端工作頁的 welcome(web `agent/workspace.css` 的 .main-welcome /
-   .wc-inner / .wc-mark / .wc-chips / .wc-chip,數值逐項照抄)。 */
+   .wc-chips / .wc-chip,數值逐項照抄)。 */
 .main-empty {
   flex: 1; min-height: 0; overflow-y: auto;
   display: flex; justify-content: center; padding: var(--space-24);
 }
-.wc-inner {
-  margin: auto 0; display: flex; flex-direction: column; align-items: center;
-  padding-bottom: var(--space-48);   /* 光學置中:內容略高於幾何中心(VS Code welcome 同手法) */
-}
-/* 浮水印:只比背景亮一階(border 那一階),不是要被讀的東西 */
-/* 雲端版另有 `max-width: 40%`(防手機窄欄)。這裡不能照抄:那個 % 是對 .wc-inner 算的,
-   而它是 shrink-to-fit——雲端有三顆短籤撐寬它,我們只有一顆,40% 算出來只剩 72px(實測)。
-   桌面版最小視窗 1024,中欄最窄也有三百多 px,不需要那道防線。 */
-.wc-mark { width: 120px; height: auto; color: var(--border-hairline); flex: none; }
 .wc-chips {
   margin-top: var(--space-32);       /* 組間 32 : 組內 8 */
   display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-8);

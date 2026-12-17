@@ -38,7 +38,7 @@ const MODALS = [
   { name: "新增策略", open: `(running = false, nsOpen($("strat-add")))`, isOpen: `!$("ns-scrim").hidden`, text: "#ns-modal .ns-hint" },
   { name: "新增報告", open: `(running = false, rptNewOpen($("rpt-ask")))`, isOpen: `!$("rpn-scrim").hidden`, text: "#rpn-honest" },
   // 0.1.13 上網找點子(殼同新增策略;焦點在框裡那一格落在方向欄上)
-  { name: "上網找點子", open: `(running = false, ENV.cur = "local", ideaOpen($("chat-idea"), "welcome", "any"))`, isOpen: `!$("idea-scrim").hidden`, text: "#idea-title" },
+  { name: "上網找點子", open: `(running = false, ENV.cur = "local", ideaOpen($("wf-idea"), "welcome", "any"))`, isOpen: `!$("idea-scrim").hidden`, text: "#idea-title" },
   // 0.1.8 報告分享確認框(焦點在框裡那一格落在「匿名」radio 上)
   { name: "報告分享", open: `(hasToken = true, shrOpen({ env: "local", id: "x", rep: { type: "research", title: "t", blocks: [] }, host: $("rpt-read"), share: null, name: null }, "new", $("rpt-share")))`, isOpen: `!$("shr-scrim").hidden`, text: "#shr-must" },
   // 0.1.33 第一次對話 modal(焦點在框裡那一格落在主鈕上;點遮罩不關,所以 Esc 是鍵盤唯一的出口)

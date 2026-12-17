@@ -163,31 +163,8 @@ if (!process.versions.electron) {
   // ── spec-0.1.13 §1:免登入策略、分組、詳情主鈕分流、找點子入口條件 ──
   const pubOff = S({ id: 102, title: "pub", blave_data: "none" }), reqOff = S({ id: 88, title: "req", blave_data: "required" }), nullOff = S({ id: 124, title: "null" });
   const pubComm = S({ id: 130, title: "comm", is_official: false, verified: false, blave_data: "none" }), pubPaid = S({ id: 131, title: "paid", price: 500, blave_data: "none" });
-  { // 歡迎頁①的卡 wcReco(spec desktop-welcome-library-first §2.3):候選 = 免費 × 官方 × 這個視角沒裝過 × 不是自己的(免費的 purchased 不算數);
-    // 只留現在就能跑的、不拿要資料的補滿;每市場先一支再補滿 3;回傳照 libVisible 的順序;帳號狀態還在讀 → null(骨架)
-    const c1 = S({ id: 201, market: "crypto", blave_data: "none" }), c2 = S({ id: 202, market: "crypto", blave_data: "required" }), c3 = S({ id: 203, market: "crypto", blave_data: "required" });
-    const t1 = S({ id: 211, market: "txf", blave_data: "required" }), w1 = S({ id: 221, market: "twstock", verified: false, blave_data: "none" });
-    const junk = [S({ id: 231, market: "txf", price: 500, blave_data: "none" }), S({ id: 232, market: "usstock", is_official: false, verified: false, blave_data: "none" }), S({ id: 233, market: "usstock", price: 500, purchased: true, blave_data: "none" }), S({ id: 234, market: "usstock", is_owner: true, blave_data: "none" })];
-    const ids = (list, c) => { const r = P.wcReco(list, Object.assign({ env: "local" }, c)); return r === null ? "WAIT" : r.map((x) => x.id).join(); };
-    const all = [w1, t1, c2, c1, ...junk];
-    ok("① wcReco:資料已含(included)→ 全部可選、已驗證在前、一個市場一支;付費(買過的也是)、社群、自己的都不進",
-      ids(all, { dataAccess: "included", signedIn: true }) === "211,202,221", ids(all, { dataAccess: "included", signedIn: true }));
-    ok("① wcReco:登入但 billed／none／plan_required／payment_failed／查不到(null)→ 只出不用 Blave 資料的,不拿要資料的補滿",
-      ["billed", "none", "plan_required", "payment_failed", null].every((da) => ids(all, { dataAccess: da, signedIn: true }) === "201,221"), ["billed", "none", null].map((da) => ids(all, { dataAccess: da, signedIn: true })).join(" | "));
-    ok("① wcReco:沒登入 → 只出不用 Blave 資料的(就算清單那份說 included,跟今天同一組);未標資料需求的不算",
-      ids(all, { dataAccess: "included", signedIn: false }) === "201,221" && ids([S({ id: 261, market: "crypto" }), c1], { dataAccess: null, signedIn: false }) === "201", ids(all, { dataAccess: "included", signedIn: false }));
-    ok("① wcReco:雲端視角 → 全部(主機含資料),不看登入與資料權限", ids(all, { env: "cloud", dataAccess: null, signedIn: true }) === "211,202,221" && ids(all, { env: "cloud", dataAccess: "none", signedIn: false }) === "211,202,221");
-    ok("① wcReco:帳號狀態還在讀(wait)→ null = 骨架,不先挑一份", P.wcReco(all, { env: "local", wait: true, signedIn: true, dataAccess: "included" }) === null && ids(all, { wait: false, signedIn: true, dataAccess: "included" }) !== "WAIT");
-    { const k1 = S({ id: 251, market: "crypto", blave_data: "none", created_at: "2026-06-12 00:00:00" }), k2 = S({ id: 252, market: "crypto", blave_data: "none", created_at: "2026-06-11 00:00:00" }), k3 = S({ id: 253, market: "txf", blave_data: "none", created_at: "2026-06-10 00:00:00" });
-      ok("① wcReco:三支都能用、市場依序 加密、加密、台指期 → 每市場先一支再補,回傳照 libVisible 排序(加密、加密、台指期),不是挑的順序(加密、台指期、加密)",
-        ids([k3, k2, k1], { dataAccess: "included", signedIn: true }) === "251,252,253", ids([k3, k2, k1], { dataAccess: "included", signedIn: true })); }
-    ok("① wcReco:不滿三個市場就照順序補滿 3;裝過的(installed 回呼)扣掉;全裝過、空清單、壞輸入回空陣列",
-      ids([c1, c2, c3], { dataAccess: "included", signedIn: true }).split(",").length === 3 && ids(all, { dataAccess: "none", signedIn: true, installed: (x) => x.id === 201 }) === "221"
-      && ids(all, { dataAccess: "included", signedIn: true, installed: () => true }) === "" && P.wcReco([], {}).length === 0 && P.wcReco(null, null).length === 0,
-      ids(all, { dataAccess: "none", signedIn: true, installed: (x) => x.id === 201 }));
-    { // Wei 實機:帳號領過全部免費官方策略(/code 抓過就記 0 元購買)、這台一支都沒裝 → 照常三張
-      const bought = [w1, t1, c2, c1].map((x) => Object.assign({}, x, { purchased: true }));
-      ok("① wcReco:免費官方全部 purchased、這台沒裝 → 照常 3 張、每市場一支", ids(bought, { dataAccess: "included", signedIn: true }) === "211,202,221"); }
+  { // 歡迎頁①的卡與挑法 wcReco 0.2.4 拿掉(spec first-run-one-answer-2026-12-16 §3:入門步驟對所有人拿掉,首開改畫一張固定的官方策略卡)
+    ok("① wcReco 退役:library.js 沒有這支(歡迎頁沒有卡可挑)", !/function wcReco\(/.test(src) && typeof P.wcReco === "undefined");
     const yr = (from, to) => S({ report: REP({ equity_from: from, equity_to: to }) });
     ok("① wcFirstKv:回測樣本未滿 1 年 → total(總報酬),滿 1 年 → ann(年化;365 天 = 0.9993 年仍是 total,同 web 不捨入);沒有報告或期間 → ann",
       P.wcFirstKv(yr("2026-01-01", "2026-06-30")) === "total" && P.wcFirstKv(yr("2020-01-01", "2026-06-30")) === "ann" && P.wcFirstKv(yr("2025-01-01", "2026-01-02")) === "ann" && P.wcFirstKv(yr("2025-01-01", "2026-01-01")) === "total" && P.wcFirstKv(S({})) === "ann");
@@ -499,8 +476,8 @@ if (!process.versions.electron) {
       && STR.zh["lib.note.aria"] === "成功筆記 {t}（在瀏覽器開啟）" && STR.en["lib.note.aria"] === "Success Note {t} (opens in browser)"); }
 
   // ── ③ 接線 ──
-  ok("③ index.html:側欄「策略庫」在「自動下單」後、同一個 #side-nav 裡;歡迎頁的「看現成策略」#chat-lib 退役(onboarding E:策略庫入口是①的 #onb-lib、完成後首頁的 #wf-lib＋側欄);#lib 在 #rp 後、#main-empty 前;library.css;library.js 在 handoff.js 後(中間只許 export.js)、app.js 前",
-    html.indexOf('id="lib-nav"') > html.indexOf('id="tr-nav"') && html.indexOf('id="lib-nav"') < html.indexOf("</nav>") && !html.includes('id="chat-lib"') && !/chat-lib/.test(src) && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && html.indexOf('id="onb-lib"') > html.indexOf('id="chat-idea"') && html.indexOf('id="wf-lib"') > html.indexOf('id="wf-idea"')
+  ok("③ index.html:側欄「策略庫」在「自動下單」後、同一個 #side-nav 裡;歡迎頁的「看現成策略」#chat-lib 退役(策略庫入口是首頁的 #wf-lib＋側欄;0.2.4 入門步驟①的 #onb-lib 拿掉);#lib 在 #rp 後、#main-empty 前;library.css;library.js 在 handoff.js 後(中間只許 export.js)、app.js 前",
+    html.indexOf('id="lib-nav"') > html.indexOf('id="tr-nav"') && html.indexOf('id="lib-nav"') < html.indexOf("</nav>") && !html.includes('id="chat-lib"') && !/chat-lib/.test(src) && !html.includes('id="chat-eg"') && !html.includes('id="wc-reco"') && !html.includes('id="onb-lib"') && html.indexOf('id="wf-lib"') > html.indexOf('id="wf-idea"')
     && html.indexOf('id="lib"') > html.indexOf('id="rp"') && html.indexOf('id="lib"') < html.indexOf('id="main-empty"') && /<link rel="stylesheet" href="library\.css">/.test(html) && /<script src="handoff\.js"><\/script>\s*(?:<script src="export\.js"><\/script>\s*)?<script src="library\.js"><\/script>\s*<script src="app\.js">/.test(html));
   { const i = html.indexOf('id="lib-mkt-menu"'), menu = html.slice(html.lastIndexOf("<div", i), html.indexOf("</div>", i)), btns = menu.match(/<button[^>]*>/g) || [];
     const trig = (html.match(/<button[^>]*id="lib-mkt-trig"[^>]*>/) || [""])[0];
@@ -537,9 +514,9 @@ if (!process.versions.electron) {
     && /if \(trialGate\) \{\n\s*const act = libEl\("div", "act"\), more = libEl\("button", "btn-quiet", t\("data\.seePlan"\)\); more\.type = "button";\n\s*more\.addEventListener\("click", \(e\) => libSeePlan\(e\.currentTarget\)\);\n\s*act\.append\(libGateBtn\(g\), more\); gate\.appendChild\(act\);\n\s*\} else gate\.append\(libEl\("p", "", t\(LIB_GRP_KEYS\[g\]\[1\]\)\)/.test(src)
     && STR.zh["lib.grp.data"] === "要 Blave 資料" && STR.en["lib.grp.data"] === "Needs Blave Data" && /\.lib-gate \.act \{ display: flex; flex-wrap: wrap; align-items: center; gap: var\(--space-8\) var\(--space-16\); \}/.test(read(path.join(R, "library.css"))));
   { const brSrc = read(path.join(R, "browser.js"));
-    ok("③ 找點子入口(spec-0.1.13 §1.4 / §5.1):歡迎頁 #chat-idea 在①(策略庫前、②的新增策略與資料摺疊之前;onboarding E)、完成後首頁 #wf-idea 第一顆,都預設 hidden、libIdeaPaint 兩顆一起切;頁首說明句 #lib-desc 沒有 data-i18n(由 libPaintDesc 畫,換語言才不會洗掉文字鈕)",
-      html.indexOf('id="chat-idea"') < html.indexOf('id="onb-lib"') && html.indexOf('id="chat-idea"') < html.indexOf('id="chat-ns"') && html.indexOf('id="chat-ns"') < html.indexOf('id="wl-fold"') && /<button class="wc-chip" id="chat-idea" type="button" data-i18n="idea\.chip" hidden><\/button>/.test(html)
-      && /<button class="wc-chip" id="wf-idea" type="button" data-i18n="idea\.chip" hidden><\/button>/.test(html) && /\["chat-idea", "wf-idea"\]\.forEach/.test(src)
+    ok("③ 找點子入口(spec-0.1.13 §1.4 / §5.1):首頁 #wf-idea 是籤列第一顆(〔加到策略組合〕之後、策略庫之前),預設 hidden、libIdeaPaint 切它;0.2.4 入門步驟①的 #chat-idea 拿掉;頁首說明句 #lib-desc 沒有 data-i18n(由 libPaintDesc 畫,換語言才不會洗掉文字鈕)",
+      !html.includes('id="chat-idea"') && html.indexOf('id="wf-po"') < html.indexOf('id="wf-idea"') && html.indexOf('id="wf-idea"') < html.indexOf('id="wf-lib"')
+      && /<button class="wc-chip" id="wf-idea" type="button" data-i18n="idea\.chip" hidden><\/button>/.test(html) && /const chip = document\.getElementById\("wf-idea"\); if \(chip\) chip\.hidden = !on;/.test(cutFn(src, "libIdeaPaint"))
       && /<p class="lib-desc" id="lib-desc"><\/p>/.test(html) && !/data-i18n="lib\.desc"/.test(html));
     ok("③ 四個入口共用 libIdeaNow;開關在開機、libOpen、回前景、設定裡切內建瀏覽器時重問(libIdeaSync),切視角 / 帳號狀態變了重畫(libIdeaPaint),換引擎(enterWorkspace)重問",
       /\n  libIdeaSync\(\);\n/.test(src.slice(src.indexOf("(function libWire()"))) && /envShowMain\(\);\n\s*libIdeaSync\(\);/.test(cutFn(src, "libOpen")) && /libIdeaPaint\(\);/.test(cutFn(src, "libShowMain"))
@@ -1012,8 +989,8 @@ app.whenReady().then(async () => {
     && r.d.lib && r.d.n === 0 && r.d.flat === 8 && r.f.heads.includes((await T("lib.grp.check")) + "6@") && r.f.text === (await T("lib.grp.gate.unknown")) && r.e.n === 0 && r.e.flat === 8, JSON.stringify([r.b2, r.c, r.d, r.e, r.f]));
   // 找點子開關切換(§1.4):入口即時出現 / 消失;焦點在被拿掉的頁首文字鈕上 → 交給 #lib-h,在列上 → 留在那一列
   r = await js(`(async () => { const q = (x) => [...document.querySelectorAll(x)]; document.getElementById("lib-back").click(); cur = "claude"; LIB.brOn = true; libIdeaPaint();
-    const on = { link: q("#lib-desc .btn-quiet").length, chip: !document.getElementById("chat-idea").hidden }; q("#lib-desc .btn-quiet")[0].focus();
-    LIB.brOn = false; libIdeaPaint(); const off = { link: q("#lib-desc .btn-quiet").length, chip: !document.getElementById("chat-idea").hidden, focus: document.activeElement && document.activeElement.id };
+    const on = { link: q("#lib-desc .btn-quiet").length, chip: !document.getElementById("wf-idea").hidden }; q("#lib-desc .btn-quiet")[0].focus();
+    LIB.brOn = false; libIdeaPaint(); const off = { link: q("#lib-desc .btn-quiet").length, chip: !document.getElementById("wf-idea").hidden, focus: document.activeElement && document.activeElement.id };
     LIB.brOn = true; libIdeaPaint(); q('#lib-body .lib-row[data-id="72"]')[0].focus(); LIB.brOn = false; libIdeaPaint(); const row = document.activeElement && document.activeElement.dataset.id;
     q('#lib-body .lib-row[data-id="101"]')[0].click(); return { on, off, row }; })()`);
   ok("④ 找點子開關切換:開 → 頁首文字鈕與歡迎頁籤出現;關 → 都不見、焦點從被拿掉的文字鈕交給 #lib-h;焦點在列上 → 留在那一列", r.on.link === 1 && r.on.chip && r.off.link === 0 && !r.off.chip && r.off.focus === "lib-h" && r.row === "72", JSON.stringify(r));
@@ -1219,7 +1196,7 @@ app.whenReady().then(async () => {
   ok("④ 互斥:開自動下單 → 策略庫收(入口 aria-current 拿掉);再開策略庫 → 自動下單收", r.a.lib && !r.a.tr && r.a.cur === null && r.a.open === false && !r.b.lib && r.b.tr && r.b.trOpen === false, JSON.stringify(r));
   r = await js(`(() => { document.getElementById("wf-lib").click(); return { sent: window.__lib.sent.length, opened: window.__lib.opened, tools: [...document.querySelectorAll("#lib-head-list .lib-tools > *")].map((x) => x.id || x.className).join() }; })()`);
   await wait(30);
-  ok("④ 完成後首頁〔策略庫〕(#wf-lib)只開策略庫不送訊息;整個流程沒有開過外部瀏覽器;工具列是市場與排序兩個選單", r.opened === undefined && r.sent === (await js("window.__lib.sent.length")) && r.tools === "lib-mkt,lib-sort", JSON.stringify(r));
+  ok("④ 首頁〔策略庫〕(#wf-lib)只開策略庫不送訊息;整個流程沒有開過外部瀏覽器;工具列是市場與排序兩個選單", r.opened === undefined && r.sent === (await js("window.__lib.sent.length")) && r.tools === "lib-mkt,lib-sort", JSON.stringify(r));
 
   console.log(red ? `\n④ ${red} 紅` : "\n④ ALL PASS");
   app.exit(red ? 1 : 0);

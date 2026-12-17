@@ -62,8 +62,8 @@ if (!process.versions.electron) {
   ok("① ideaCompose 範本壞掉 → null(寧可不送):msg 少一個槽 / 兩個槽、topicTpl 沒有 {t}、市場不在表上", [P.ideaCompose("any", "", { msg: "{topic}", topicTpl: "{t}", mkt: { any: "" } }), P.ideaCompose("any", "", { msg: "{mkt}{mkt}{topic}", topicTpl: "{t}", mkt: { any: "" } }),
     P.ideaCompose("any", "x", { msg: "{mkt}{topic}", topicTpl: "t", mkt: { any: "" } }), P.ideaCompose("jp", "", IS("zh")), P.ideaCompose("toString", "", IS("zh")), P.ideaCompose("any", "", null)].every((x) => x === null));
   // ── ② 接線 ──
-  ok("② index.html:側欄「策略」標題旁 #strat-add(aria-haspopup=dialog、aria-label ns.title、inline svg);歡迎頁 #chat-ns 在步驟②(第一顆、同一列右邊是資料摺疊 #wl-fold;onboarding E,找點子在①;#chat-lib 退役);完成後首頁另有 #wf-ns", /<div class="strat-head" id="strat-head"><span class="label" data-i18n="ws\.strategies"><\/span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns\.title"><svg/.test(html)
-    && html.indexOf('id="chat-ns"') > html.indexOf('id="chat-idea"') && html.indexOf('id="chat-ns"') < html.indexOf('id="wl-fold"') && html.indexOf('id="chat-ns"') < html.indexOf('id="onb-b3"') && /<button class="wc-chip" id="wf-ns" type="button" data-i18n="ns\.chip"><\/button>/.test(html) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && /<button class="wc-chip" id="chat-ns" type="button" data-i18n="ns\.chip">/.test(html));
+  ok("② index.html:側欄「策略」標題旁 #strat-add(aria-haspopup=dialog、aria-label ns.title、inline svg);首頁 #wf-ns 是籤列最後一顆(找點子、策略庫之後、資料摺疊 #wl-fold 之前);0.2.4 入門步驟②的 #chat-ns 拿掉、newstrategy.js 不再接它;#chat-lib 退役", /<div class="strat-head" id="strat-head"><span class="label" data-i18n="ws\.strategies"><\/span><button class="strat-add" id="strat-add" type="button" aria-haspopup="dialog" data-i18n-aria="ns\.title"><svg/.test(html)
+    && html.indexOf('id="wf-ns"') > html.indexOf('id="wf-lib"') && html.indexOf('id="wf-ns"') < html.indexOf('id="wl-fold"') && /<button class="wc-chip" id="wf-ns" type="button" data-i18n="ns\.chip"><\/button>/.test(html) && !html.includes('id="chat-lib"') && !html.includes('id="chat-eg"') && !html.includes('id="chat-ns"') && !/"chat-ns"/.test(src));
   ok("② 框的骨架:#ns-scrim(dialog、預設 hidden)> form#ns-modal.set-modal.del-modal;五格(name / symbol / timeframe / indicators / logic)、預覽 .cf-quote#ns-preview(aria-live)、腳 .foot-msg(role=status)+ 策略庫連結 + 取消 + submit(預設 disabled)", /<div class="scrim" id="ns-scrim" role="dialog" aria-modal="true" aria-labelledby="ns-title" hidden>\s*<form class="set-modal del-modal" id="ns-modal">/.test(html)
     && ["name", "symbol", "timeframe", "indicators", "logic"].every((n) => new RegExp('name="' + n + '"').test(html)) && /<div class="cf-quote empty" id="ns-preview" aria-live="polite"><\/div>/.test(html) && /<span class="foot-msg" id="ns-msg" role="status"><\/span>/.test(html)
     && /<button type="button" class="btn-quiet" id="ns-lib" data-i18n="ns\.libLink">/.test(html) && /<button type="submit" class="btn-fill" id="ns-submit" data-i18n="ns\.submit" disabled>/.test(html) && /<span class="envm" id="ns-env" hidden>/.test(html) && /<span class="del-where" id="ns-where" hidden>/.test(html));
@@ -94,7 +94,7 @@ if (!process.versions.electron) {
       const log = [], D = { activeElement: null };
       const el = (id, x) => Object.assign({ id, hidden: false, inert: false, textContent: "", isConnected: true, offsetParent: {}, classList: { remove() {} }, focus() { if (!this.disabled) { D.activeElement = this; log.push("focus:" + id); } } }, x);
       const els = { "idea-scrim": el("idea-scrim"), "view-ws": el("view-ws", { inert: true }), "set-scrim": el("set-scrim", { inert: true }), "idea-msg": el("idea-msg"), ta: el("ta", { disabled: !!o.gated }), "cs-list": el("cs-list", { hidden: !o.list }) };
-      const C = { $: (id) => els[id], document: D, IDEA: { sending: false, opener: el("chat-idea"), fail: false }, csShowList(on) { log.push("list:" + on); els["cs-list"].hidden = !on; },
+      const C = { $: (id) => els[id], document: D, IDEA: { sending: false, opener: el("wf-idea"), fail: false }, csShowList(on) { log.push("list:" + on); els["cs-list"].hidden = !on; },
         paneSt: { chat: { off: !!o.paneOff } }, paneToggle(k, off) { log.push("pane:" + k + ":" + off); C.paneSt.chat.off = off; } };
       vm.createContext(C); vm.runInContext(cutFn(src, "nsFocusChat") + "\n" + cutFn(src, "ideaClose"), C);
       C.ideaClose(...o.args);
@@ -105,7 +105,7 @@ if (!process.versions.electron) {
       iSent.at === "ta" && iSent.log === "list:false,pane:chat:false,focus:ta" && !iSent.inert && iSent.opener === null && /if \(!ok\) \{[^\n]*return; \}[\s\S]*?ideaClose\(true\);/.test(cutFn(src, "ideaSend"))
       && (src.match(/function nsFocusChat\(/g) || []).length === 1 && (src.match(/\$\("ta"\)/g) || []).length === 1, JSON.stringify(iSent));
     ok("② 找點子框:輸入框接不了焦點(防呆)退回開框的鈕;Esc / 取消 / ✕ / 點背景(ideaClose() 不帶 true)照舊回開框的鈕、不碰輸入框;只有一處帶 true",
-      iGated.at === "chat-idea" && iEsc.at === "chat-idea" && iEsc.log === "focus:chat-idea" && iEvt.at === "chat-idea"
+      iGated.at === "wf-idea" && iEsc.at === "wf-idea" && iEsc.log === "focus:wf-idea" && iEvt.at === "wf-idea"
       && (src.match(/ideaClose\(true\)/g) || []).length === 1 && (src.match(/ideaClose\(\)/g) || []).length === 3, JSON.stringify([iGated, iEsc, iEvt])); }
   ok("② 猜市場那一套不留死碼:newstrategy.js 沒有 nsPartMarket / nsWantsDefault / NS.bases / dflt,主行程沒有 cryptoBases / crypto-bases,preload 沒有 cryptoBases",
     !/nsPartMarket|nsWantsDefault|nsIsTw|NS_TW_|NS_US_SHAPE|NS\.bases|\bbases\b|dflt|msgDefault|cryptoBases/.test(src) && !/cryptoBases|crypto-bases/.test(mainSrc) && !/cryptoBases|crypto-bases/.test(preloadSrc));
@@ -219,11 +219,11 @@ app.whenReady().then(async () => {
   // Esc 關框、焦點回 ＋;取消也一樣
   await js(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));`); b = await box();
   ok("③ Esc → 關框、焦點回 ＋、欄位留著(下次開還在)", !b.open && b.focus === "strat-add" && b.vals === "x||||", JSON.stringify(b));
-  // 歡迎頁 chip:開框不送訊息;策略庫連結:關框、開策略庫
+  // 首頁籤〔新增策略〕:開框不送訊息;策略庫連結:關框、開策略庫
   const n0 = await js("window.__ns.sent.length");
-  await js(`(async () => { document.getElementById("chat-ns").click(); await new Promise((r) => setTimeout(r, 100)); })()`); await wait(60); b = await box();
+  await js(`(async () => { document.getElementById("wf-ns").click(); await new Promise((r) => setTimeout(r, 100)); })()`); await wait(60); b = await box();
   r = await js(`(async () => { document.getElementById("ns-lib").click(); await new Promise((r) => setTimeout(r, 120)); return { open: !document.getElementById("ns-scrim").hidden, lib: !document.getElementById("lib").hidden, sent: window.__ns.sent.length }; })()`);
-  ok("③ 歡迎頁 chip 開框(焦點到名稱欄)、不送訊息;「看策略庫的現成策略」→ 關框、開策略庫", b.open && b.focus === "ns-name" && r.sent === n0 && !r.open && r.lib, JSON.stringify([b, r]));
+  ok("③ 首頁〔新增策略〕開框(焦點到名稱欄)、不送訊息;「看策略庫的現成策略」→ 關框、開策略庫", b.open && b.focus === "ns-name" && r.sent === n0 && !r.open && r.lib, JSON.stringify([b, r]));
   // 雲端視角:三處目的地記號;停機 → 送出 disabled + ho.gate.stopped
   r = await js(`(async () => { running = false; libLeave(); ENV.cur = "cloud"; TR_BAGS.cloud.st = { cloud: { code: "OK", machine: { state: "stopped" } } }; document.getElementById("cv-empty").hidden = true; envShowMain(); nsOpen(document.getElementById("strat-add")); await new Promise((r) => setTimeout(r, 100));
     const f = document.getElementById("ns-modal"); f.elements.name.value = "y"; f.dispatchEvent(new Event("input", { bubbles: true })); return true; })()`); b = await box();

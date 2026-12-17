@@ -3,7 +3,7 @@
    第二步:用戶在連結畫面按下會開始連線的鈕(app.js blaveGoNow／localLogin／codexPkgGo 叫 mktStart),或連上了要進工作頁(enterWorkspace 叫 mktHold)
    而這個安裝還要問、也還沒有值,同一張卡就換成四格＋跳過;連上而且答了才進。登入、下載失敗或取消回第一步(mktBack),答過的值留著。
    接線:app.js enterWorkspace／blaveGoNow／localLogin／connectNow／paintRows／waitChanged／applyStatic／codexPkgOnState、
-   library.js libMktPick、welcome.js wcPaint／#wl-seg、trade.js cxVenueField。
+   library.js libMktPick、welcome.js wcPaint(首開卡)／#wl-seg、trade.js cxVenueField。
    緊接在 i18n.js 後面載入(trade.js／library.js／app.js／welcome.js 執行時讀 MKT);這裡的頂層只綁事件,用到 app.js 的東西都在函式裡 */
 
 /* ── 純邏輯(tests/check_shell_main_market.js 從原文切出來跑;不碰 DOM / i18n)── */
@@ -40,7 +40,7 @@ function mktApply() {
   if (typeof WD !== "undefined" && !MKT.wdUser) WD.mk = mktWdOf(MKT.v);
   if (typeof libRepaint === "function") libRepaint();
   if (typeof wdPaint === "function") wdPaint();
-  if (typeof wcPaint === "function") wcPaint();   // ①的卡(指紋帶 MKT.v,值沒變不重建);設定改值時沒有別的路會重畫它
+  if (typeof wcPaint === "function") wcPaint();   // 首開卡(firstrun.js frSync 照主要市場挑);設定改值時沒有別的路會重畫它
   if (typeof nsRepaint === "function") nsRepaint();   // 新增策略框開著:範例列換成那個市場的三顆(newstrategy.js)
 }
 
