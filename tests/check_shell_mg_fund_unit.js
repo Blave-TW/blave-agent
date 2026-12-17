@@ -121,6 +121,15 @@ const P = (ws) => ({ members: Object.keys(ws), weights: ws });
   ok("重畫後焦點回到單位下拉:值是算金額的幣(USDT),不是重畫前記下的 TWD", sel.value === "USDT" && sel.focused === 1, sel.value);
   ok("mgFocusKeep 記得單位下拉", /a\.id === "mg-fund-unit"/.test(cutF(psrc, "mgFocusKeep")));
   ok("優化分頁的重畫簽章帶表上的幣與單位(mgTableCcys、mgSzFundCcy):quote_ccy／states 變了、成員沒變時單位那一格也重建", /trFxView\(\), mgTableCcys\(\), mgSzFundCcy\(\), trNames\(\)/.test(cutF(psrc, "mgPaint"))); }
+/* ── 台指期報價變了只重算部位大小那一塊、不重建單位下拉(開發版截圖 12-16:展開中的原生下拉會被收起來)── */
+{ const paint = cutF(psrc, "mgPaint"), sig = /const sig = JSON\.stringify\(\[([\s\S]*?)\]\);/.exec(paint);
+  ok("報價不進 mgPaint 的簽名(報價一動不整區重建)", !!sig && !/trTxfPrice\(\)/.test(sig[1]));
+  ok("簽名沒變、報價變了 → 只叫 mgSzRecalc(前後記下、還回焦點:表裡的合約觸發器被換掉時焦點不掉到 body);建頁時記下當下報價",
+    /if \(S\.sig\.opt === sig && box\.childElementCount\) \{ if \(G\.szPx !== px\) \{ G\.szPx = px; const k = trPosFocusOf\(box\); mgSzRecalc\(\); trPosFocusBack\(box, k, null\); \} mgDrawChart\(\); return; \}\n  G\.szPx = px;/.test(paint));
+  // mgSzRecalc 只換表、套用鈕、原因句與口徑:投入資金那一格(含單位下拉)不在它碰的範圍
+  ok("mgSzRecalc 不碰投入資金那一格與單位下拉;表上用到報價的地方都在它重建的那一塊裡(mpsRows／mgSuggestTable)",
+    !/mg-fund|unitSel|fund\.wrap/.test(cutF(psrc, "mgSzRecalc")) && /mgSuggestTable\(E\.wrap, E\.ap, E\.why\)/.test(cutF(psrc, "mgSzRecalc"))
+    && !/trTxfPrice/.test(cutF(psrc, "mgBuildPage")) && !/trTxfPrice/.test(cutF(psrc, "mgToolbar")) && !/trTxfPrice/.test(cutF(psrc, "mgWarns"))); }
 
 /* ── §8 送出金額不變:存檔的幣在表上時,新的 mpsAmountsPayload 逐值等於 int/023 基底 4d8bbac4 的舊 code 算出來的
    (期望值在 fixtures/display_ccy_pin_4d8bbac4.json 的 payload,用舊 code 產生一次,不是手寫;

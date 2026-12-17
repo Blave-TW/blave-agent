@@ -146,12 +146,13 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
   const ctx = vm.createContext({ document: { createElement: node, createElementNS: (_ns, tag) => node(tag), createDocumentFragment: () => node("#frag") }, Date, Math, JSON, Array, Object, Number, String, Set, isFinite, console,
     $: () => null, t: (k, o) => k + (o ? " " + JSON.stringify(o) : ""), LANG: "zh", PAPER: "paper", BINANCE: "binance", CX_VENUES: { binance: { label: "Binance" } }, srSay() {}, trIsPaper: () => false, trCfPaperOnly: () => false,
     confirmBox(o) { ctx.BOX = o; }, trCloudBox: (o) => o, trWith: () => { ctx.DIRECT = (ctx.DIRECT || 0) + 1; return true; }, TR_STALE_MS: 600000, ENV_JUST_MS: 300000, trackFeature() {} });
-  vm.runInContext("function trUnit() { return 'USDT'; } function trCcy() { return 'USDT'; } function trEquity() { return 10000; }", ctx);
+  // 帳戶幣照排第一的那家(同真的 trCcy:讀到的幣 → 那家的固定幣別),同綁兩家時分得出是哪一家的幣
+  vm.runInContext("var TR_VENUE_CCY_OTHER = { paper: 'USDT', capital: 'TWD', president: 'TWD' };\nfunction trCcy() { const r = TR && TR.st && TR.st.report, ids = r ? trVenueIds(r) : [], e = ids.length ? trLiveEntry(r, ids[0]) : null; return (e && e.currency) || (ids.length ? trVenueCcy(ids[0]) : null) || 'USDT'; } function trUnit() { return trCcy(); } function trEquity() { return 10000; }", ctx);
   vm.runInContext("var delCtx = null;\n" + (src.match(/^const TR_CF = [^\n]*\n/m) || [""])[0].replace(/^const /, "var "), ctx);
   vm.runInContext(pure.replace(/^const /gm, "var ") + "\nvar trTipSeq = 0;\n" + ["trEl", "trSec", "trTipLabel", "poHelpGroup", "poCfgSec", "trHead", "trFmt", "trFmt2", "trFmtPrice", "trMoneyInto", "trReport", "trContracts", "trStored", "trBase", "trNamesOf", "trNames",
     "trListNames", "trDisplay", "trPickOff", "trPickBtn", "trVenueId", "trVenueLabel", "trVenueKind", "trTwBroker", "trStratName", "trTwNamesWant", "trTwName", "trTwNameEl", "trTwLotsText", "trTxfWant", "trRowTxf", "trRowTxfNew", "trCtPend", "trCtStored", "trCt", "trCtGate", "trCtDirty", "trCtRollTag",
     "trRowMoneyStored", "trCtPayload", "trRowIsLot", "trRowMoney", "trLotsFmt", "trLotsTgtFmt", "trLotsInto", "trQuoteMap", "trNoSignalYet", "trZoneOf", "trZoneLabel", "trZoneUnit", "trFxView", "trZoneSum", "trPaintSegs", "trOrderAmounts", "trWillOrder", "trNoAutoRow", "trNoneBound", "trRouteOf", "trTradesRow", "trNotTradedBy",
-    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
+    "trPaintPosCell", "trAmountTable", "trNoVenueYet", "trGoStartKey", "trCfgGoKey", "trCfgCxDraft", "trTradableFunded", "trUnrouted", "trRouteDirty", "trCloseTag", "trStratHeld", "trPaperTwOk", "trPaperTw", "trCtCloseTag", "trCfOpen", "trCfBookBad", "trCfStates", "trCfHolds", "trCfWaitReduce", "trCfWaitTarget", "trMarks", "trCfQty", "trCfRows", "trCfTick", "trPvRequest", "trLivePositions", "trBook", "trTwClosedKeys", "trGatedKeys", "trWaitReduceKeys", "trAwaitKeys", "poPartStates", "poSigTable", "trPosDetail", "trManualPart", "trPlanTotal", "trTxfPrice", "trNetRows", "trWithUnit", "trCatchPlan", "trSymVenues", "trSymTraded", "trSymCcy", "trVenueCcy", "trCatchSame", "trBookFresh", "trWaitStranded", "trGateSide", "trTradesSym", "trAppRestartQuiet", "trPaperCapOf", "trPaperAvailEl", "cxMonoNums"].map((n) => cutF(src, n)).join("\n"), ctx);
   // 部位頁合計列的槓桿提示與倍數泡(leverage-hint SPEC §3.3／§3.5):曝光、泡的狀態與接線那一段整塊切(不在純邏輯段;IntersectionObserver 在 vm 裡沒有 = 不送)
   vm.runInContext(src.slice(src.indexOf("/* 提醒曝光(feature_used"), src.indexOf("/* 啟動確認框最上面那一句")).replace(/^(const|let) /gm, "var "), ctx);
   const V = { credentials: true, pair: true, order: true, account: true };
@@ -583,6 +584,43 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       // spec 0158-catchup-intro §1.3:預選補齊要分得出「沒有單」和「不知道」
       ok("trCatchPlan:讀過帳沒有單 → { text: null, n: 0, key: \"\" };有一筆 → n = 1、key 是「方向標的 數量」(不含股名,同網頁);沒連交易所(不知道)→ null",
         none === '{"text":null,"n":0,"key":"","items":[]}' && JSON.stringify(one.items) === '[{"k":"+BTCUSDT","q":100,"exact":false}]' && !!one && one.n === 1 && /tr\.opt\.catchWill/.test(one.text) && one.key === "+BTCUSDT 100 USDT" && unknown === null, [none, one, unknown]); }
+    // 開發版截圖 12-16(同綁 Binance＋群益):補齊那一行只看排第一的那家,路由到群益的台指期那一腿不列;每一腿都寫帳戶幣 USDT(SOLUSDC 應是 USDC)。
+    // 改成照每檔貢獻策略的路由判這家交不交易、幣別照標的自己的計價(spec display-ccy §4.1、§4.2)
+    { const keep = ctx.TR; ctx.TR = bag({ binance: V, capital: V }); const rp = ctx.TR.st.report;
+      ctx.TR.list.push({ name: "sol", displayName: "SOL", hasBacktest: true, symbol: "SOLUSDC" }, { name: "txf", displayName: "TXF", hasBacktest: true, symbol: "TXF" });
+      rp.config.amounts = { btc: 500, sol: 800, txf: 2, tw: 0 }; rp.config.exchanges = { btc: "binance", sol: "binance", txf: "capital", tw: "binance" };
+      rp.quote_ccy = { btc: "USDT", sol: "USDC", tw: "TWD" }; Object.assign(rp.states, { sol: { symbol: "SOLUSDC", position: 1 }, txf: { symbol: "TXF", position: 1 } });
+      rp.account.venues.capital = { ok: true, equity: 2000000, currency: "TWD", positions: {} };
+      const two = vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx);
+      ok("補齊說明同綁 Binance＋群益:台指期那腿(路由到群益)照列 2 口;SOLUSDC 寫 USDC、BTCUSDT 寫 USDT,不一律寫帳戶幣",
+        !!two && /"sym":" tr\.txfProd\.txf","n":"2 tr\.lotsUnit"/.test(two.text + two.bare) && /"sym":" SOLUSDC","n":"800 USDC"/.test(two.text) && /"sym":" BTCUSDT","n":"100 USDT"/.test(two.text) && two.n === 3, two && two.text); }
+    /* 稽核 catch-plan-fix 12-16 P2-1／P2-2:逐檔看路由、只在帳上的看持有那家、幣別判不出用下到那家的帳戶幣(不是排第一的那家) */
+    { const keep = ctx.TR, V2 = V;
+      const cp = (venues, acct, list, amounts, ex, states, qc) => { ctx.TR = bag(Object.fromEntries(venues.map((v) => [v, V2])));
+        const rp = ctx.TR.st.report; ctx.TR.list = list; rp.config.amounts = amounts; rp.config.exchanges = ex; rp.states = states; rp.quote_ccy = qc || {};
+        rp.account.venues = acct; const out = vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); return out; };
+      const ok1 = (pos) => ({ ok: true, equity: 10000, currency: "USDT", positions: pos || {} });
+      // M3:台指期策略路由到 Binance(加密所不下台指期),同綁群益也不列——要照路由,不是「任一綁定的交易所會下就列」
+      const m3 = cp(["binance", "capital"], { binance: ok1(), capital: { ok: true, equity: 1, currency: "TWD", positions: {} } }, [{ name: "txf", symbol: "TXF" }], { txf: 2 }, { txf: "binance" }, { txf: { symbol: "TXF", position: 1 } });
+      ok("補齊:台指期策略路由到 Binance、同綁群益 → 不列(照路由判,不看任一綁定的那家)", !!m3 && !m3.items.some((x) => /TXF/.test(x.k)), m3 && m3.items);
+      // M1:群益帳上有台指期 2 口、沒有台指期策略:沒有路由就看持有它的那家(群益),照列平倉
+      const m1 = cp(["binance", "capital"], { binance: ok1(), capital: { ok: true, equity: 1, currency: "TWD", positions: { TX2701: { side: "long", size: 2 } } } }, [], {}, {}, {});
+      ok("補齊:只在群益帳上的台指期 2 口(沒有策略)→ 列「賣出 TXF 2 口」(沒有路由看持有那家,不是排第一的 Binance)", !!m1 && m1.items.some((x) => x.k === "-TXF" && x.q === 2), m1 && m1.items);
+      // M4:只綁 Binance,帳上另有 SOLUSDC 300、沒有策略:幣別照交易對尾碼 USDC,不寫帳戶幣 USDT
+      const m4 = cp(["binance"], { binance: ok1({ SOLUSDC: { side: "long", size: 300 } }) }, [], {}, {}, {});
+      ok("補齊:只在帳上的 SOLUSDC 300 → 寫 USDC(交易對尾碼),不寫帳戶幣", !!m4 && /-SOLUSDC 300 USDC/.test(m4.key), m4 && m4.key);
+      // P2-1:同綁群益＋OKX(群益排第一、帳戶幣 TWD):判不出幣別的加密腿用下到那家(OKX)的帳戶幣 USD,不寫 TWD
+      const okx = { ok: true, equity: 1000, currency: "USD", positions: { "ETH-USD-SWAP": { side: "long", size: 300 } } };
+      const p1 = cp(["capital", "okx"], { capital: { ok: true, equity: 1, currency: "TWD", positions: {} }, okx }, [{ name: "bu", symbol: "BTCUSD" }], { bu: 500 }, { bu: "okx" }, { bu: { symbol: "BTCUSD", position: 1 } }, { bu: null });
+      ok("補齊:同綁群益＋OKX,判不出計價的 BTCUSD(路由 OKX)寫 USD、OKX 帳上沒有策略的 ETH-USD-SWAP 也寫 USD;不寫排第一那家的 TWD",
+        !!p1 && /\+BTCUSD 500 USD(\||$)/.test(p1.key) && /-ETHUSDSWAP 300 USD(\||$)/.test(p1.key) && !/TWD/.test(p1.key), p1 && p1.key);
+      // 下到不只一家、又判不出計價:不寫單位(不寫猜的幣)
+      const two = cp(["binance", "okx"], { binance: ok1(), okx: { ok: true, equity: 1, currency: "USD", positions: {} } }, [{ name: "a", symbol: "BTCUSD" }, { name: "b", symbol: "BTCUSD" }], { a: 300, b: 200 }, { a: "binance", b: "okx" }, { a: { symbol: "BTCUSD", position: 1 }, b: { symbol: "BTCUSD", position: 1 } }, { a: null, b: null });
+      ok("補齊:同一檔下到兩家、又判不出計價 → 不寫單位", !!two && /\+BTCUSD 500(\||$)/.test(two.key), two && two.key);
+      // P3-1:「等新訊號」提醒同一套:同綁 Binance＋群益,台指期路由到群益、訊號已平、群益帳上還有 2 口 → 算一檔(不看排第一的 Binance)
+      cp(["binance", "capital"], { binance: ok1(), capital: { ok: true, equity: 1, currency: "TWD", positions: { TX2701: { side: "long", size: 2 } } } }, [{ name: "txf", symbol: "TXF" }], { txf: 2 }, { txf: "capital" }, { txf: { symbol: "TXF", position: 0 } });
+      ok("等新訊號提醒(trWaitStranded):路由到群益、已想平的台指期 2 口照算一檔", vm.runInContext("trWaitStranded(TR.st.report)", ctx) === 1);
+      ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx); }
     // 稽核 release-0160-e 必修 1:送單後等快照(SnapshotLag,trPosPending)時帳上讀不到——不能把帳上當 0 列整筆補齊單(同網頁 pfCatchUnread)
     { const rp = ctx.TR.st.report, keepV = rp.account.venues.binance; ctx.TR.st.report.config.amounts.btc = 500;
       const before = vm.runInContext("trCatchPlan(TR.st.report)", ctx);
