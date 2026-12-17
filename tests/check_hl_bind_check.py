@@ -381,5 +381,18 @@ del CHILD[:]
 run({"env": {"OKX_API_KEY": "not-a-real-o", "OKX_SECRET_KEY": "not-a-real-s", "OKX_PASSPHRASE": "not-a-real-p"}})
 check(cl._HL_BIND_PY not in CHILD, "C another venue's bind never starts the Hyperliquid child", CHILD)
 
+# desktop (local mode): Hyperliquid is not in the daemon's LOCAL_OPEN_VENUES while locked, so a main-wallet key is
+# refused before any child or write (multi-account desktop spec v2.3: local add waits for this gate)
+saved_open = cl.LOCAL_OPEN_VENUES
+cl.LOCAL_OPEN_VENUES = frozenset(saved_open | {"BINANCE", "OKX", "BINGX", "GATEIO", "BYBIT", "STOCKCOIN"})
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+del CHILD[:]
+before = snap()
+r = run({"env": pair(main=MAIN_OF_KEY, key=MAIN_KEY)})
+check(isinstance(r, ValueError) and snap() == before and not CHILD and no_key(str(r)),
+      "C desktop: Hyperliquid is not open locally, a main-wallet key is refused before any child, nothing written", r)
+os.environ.pop("BLAVE_AGENT_LOCAL")
+cl.LOCAL_OPEN_VENUES = saved_open
+
 print("ALL PASS" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)
