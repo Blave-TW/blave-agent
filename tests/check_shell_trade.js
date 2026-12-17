@@ -2378,6 +2378,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       for (const env of ["local", "cloud"]) {
         const b = se("ValueError: TYPE_B: 「grid」沒有合法的 INTERVAL(Type B)", "save", env), u = se("ValueError: MARKET_US: 「spy」用到美股資料", "save", env);
         const x = se("ValueError: NOT_TXF: 「grid」的標的是 BTCUSDT,統一期貨只能下台指期(TXF／MXF／TMF)", "save", env);
+        const xs = se("ValueError: NOT_TXF: 「grid」的標的是 BTCUSDT,永豐期貨只能下台指期(TXF／MXF／TMF)", "save", env);
+        ok(`被拒(${env}):NOT_TXF 原句是永豐 → 交易所名寫永豐(sp.venue),不落成統一`, xs === 'tr.notTxf.rejected {"name":"grid","more":"","venue":"sp.venue"}', xs);
         const mv = se("ValueError: MARKET_VENUE: 「grid」的標的是 BTCUSDT,群益期貨只能下台指期(TXF／MXF／TMF)——請取消勾選後再儲存", "save", env);
         const gen = env === "cloud" ? "tr.cloud.cmdRejected" : "tr.cmdRejected";
         ok(`被拒(${env}):TYPE_B → tr.typeB.rejected;NOT_TXF → tr.notTxf.rejected 帶顯示名與交易所名(pres.venue,不寫死);MARKET_VENUE → tr.marketVenue.rejected 帶統一／群益在地名;其他代碼走一般那句、去掉例外名與代碼`,

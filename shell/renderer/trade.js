@@ -1797,7 +1797,7 @@ function trRejectCode(err) {
   const mk = /\u662f(\u53f0\u6307\u671f|\u500b\u80a1\u671f\u8ca8|\u53f0\u80a1)\u7b56\u7565/.exec(rest);   // MARKET_VENUE 反方向:「是台指期／個股期貨／台股策略」
   // VENUE_SYMBOL:「的下單標的 A、B[ 等 7 檔] 在 OKX 沒有可下單的合約／現貨」(runtime _venue_symbol_refusal 最多列五檔;N 是全部幾檔)
   const vs = m[1] === "VENUE_SYMBOL" ? /^\u7684\u4e0b\u55ae\u6a19\u7684 (\S+?)(?: \u7b49 (\d+) \u6a94)? \u5728 (\S+) \u6c92\u6709\u53ef\u4e0b\u55ae\u7684(\u5408\u7d04|\u73fe\u8ca8)\u3002/.exec(rest) : null;
-  return { code: m[1], name: m[2], names, market: mk ? mk[1] : null, crypto: /\u52a0\u5bc6\u8ca8\u5e63\u4ea4\u6613\u6240/.test(rest),
+  return { code: m[1], name: m[2], names, market: mk ? mk[1] : null, crypto: /\u52a0\u5bc6\u8ca8\u5e63\u4ea4\u6613\u6240/.test(rest), sinopac: /\u6c38\u8c50\u671f\u8ca8\u53ea\u80fd\u4e0b\u53f0\u6307\u671f/.test(rest),   // NOT_TXF 原句寫「永豐期貨只能下台指期」就寫永豐
     venueSymbol: vs ? { syms: vs[1].split("\u3001"), total: vs[2] ? Number(vs[2]) : null, venue: vs[3], spot: vs[4] === "\u73fe\u8ca8" } : null };
 }
 // 其餘拒絕照原文放進「沒有接受這個指令(…)」:去掉 Python 的例外名與開頭的代碼(同 trAskAccount、網頁)
@@ -3332,7 +3332,7 @@ function trRejectSentence(rc) {
   // 點名好幾支時最多列三支,其餘「等 N 支」(句子裡的名字寫顯示名;引號在字串裡,多的那段接在引號外)
   const ns = (rc.names && rc.names.length ? rc.names : [rc.name]).map(trDisplay), name = ns.slice(0, 3).join(t("tr.rejNameSep")), more = ns.length > 3 ? t("tr.rejMore", { n: ns.length - 3 }) : "";
   if (rc.code === "TYPE_B") return t("tr.typeB.rejected", { name, more });
-  if (rc.code === "NOT_TXF") return t("tr.notTxf.rejected", { name, more, venue: trTwVenueName("president") });
+  if (rc.code === "NOT_TXF") return t("tr.notTxf.rejected", { name, more, venue: trTwVenueName(rc.sinopac ? "sinopac" : "president") });
   if (rc.code === "NEEDS_ROUTING") return t("tr.needsRouting.rejected", { name, more });
   if (rc.code === "BAD_ROUTE") return t("tr.badRoute.rejected", { name, more });   // runtime 原句帶檔案路徑、只有中文:留給 agent 與 log
   if (rc.code === "SAVE_FAILED") return t("tr.saveFailed.rejected");   // runtime:存設定時檔案被占用,這次什麼都沒改   // runtime 拒絕啟動:解綁後重新綁定、還沒存過下單設定
