@@ -1029,12 +1029,16 @@ function mgPaint() {
   const sigM = m && m.backtest ? Object.assign({}, m, { backtest: Object.assign({}, m.backtest, { weights_history: m.backtest.weights_history ? Object.keys(m.backtest.weights_history).sort() : null }) }) : m;
   // 部位大小那三格不進簽名:改了只走 mgSzRecalc,不整區重建(焦點留在輸入框)
   const sig = JSON.stringify([LANG, S.env, sigM, (trReport() || {}).config || null, mgMembers(), G.alloc, G.params, G.err, G.shortDays, G.shortDismissed, G.optBusy, !!G.optWaiting, G.btSending, !!G.btWaiting, G.refreshing.opt, G.wait.opt && G.wait.opt.left, G.refreshing.bt, G.wait.bt && G.wait.bt.left,
-    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trFxView(), mgTableCcys(), mgSzFundCcy(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
-  /* 台指期報價不進簽名:報價一動只重算部位大小那一塊(表、套用鈕、原因句;mgSzRecalc),不整區重建——
-     整區重建會換掉投入資金的單位下拉,展開中的原生下拉會被收起來。表裡的合約觸發器被換掉,焦點照 data-fk 還回去 */
-  const px = trTxfPrice();
-  if (S.sig.opt === sig && box.childElementCount) { if (G.szPx !== px) { G.szPx = px; const k = trPosFocusOf(box); mgSzRecalc(); trPosFocusBack(box, k, null); } mgDrawChart(); return; }
-  G.szPx = px;
+    mgOptErrNow(G), mgOptWaiting(G), G.ctEdits, trFxView(), mgTableCcys(), trNames(), S.save, TR.list.map((x) => [x.name, x.displayName]), trCfgUnread(trReport()), (trReport() || {}).can_switch_contract, trPickOff(), mgWhyCan({ go: "update" }), mgRerunCan(G)]);
+  /* 台指期報價與算金額的幣(mgSzFundCcy)不進簽名:兩者一動只把單位那一格設成現在的幣、重算部位大小那一塊(表、套用鈕、原因句;mgSzRecalc),
+     不整區重建——整區重建會換掉投入資金的單位下拉,展開中的原生下拉會被收起來。表上有哪幾種幣(下拉的選項)變了才重建。
+     表裡的合約觸發器被換掉,焦點照 data-fk 還回去 */
+  const px = trTxfPrice(), cc = mgSzFundCcy();
+  if (S.sig.opt === sig && box.childElementCount) {
+    if (G.szPx !== px || G.szCcy !== cc) { G.szPx = px; G.szCcy = cc; const k = trPosFocusOf(box); mgSzUnitSync(); mgSzRecalc(); trPosFocusBack(box, k, null); }
+    mgDrawChart(); return;
+  }
+  G.szPx = px; G.szCcy = cc;
   const keep = trPosFocusOf(box), keepIn = mgFocusKeep(box);
   S.sig.opt = sig; G.chartSig = null; G.sz = null; box.textContent = "";
   const blocked = mgBlocked();
@@ -1223,6 +1227,11 @@ function mgSzField(cls, id, mode, label, unit) {
   const u = l.appendChild(trEl("span", "ccy", unit));
   return { wrap: l, input: inp, unit: u };
 }
+// 投入資金那一格的單位設成算金額的幣(下拉設值、純文字改字;值一樣就不動,展開中的下拉不受影響)
+function mgSzUnitSync() {
+  const E = mgBag().sz, c = mgSzFundCcy(); if (!E || !E.fu) return;
+  if (E.fu.tagName === "SELECT") { if (E.fu.value !== c) E.fu.value = c; } else if (E.fu.textContent !== c) E.fu.textContent = c;
+}
 // 輪詢重畫會換掉輸入框:記下焦點與游標,畫完放回去
 function mgFocusKeep(box) {
   const a = document.activeElement;
@@ -1252,15 +1261,14 @@ function mgBuildPage(box, blocked) {
     const uw = trEl("span", "mg-unit"); unitSel = uw.appendChild(trEl("select")); unitSel.id = "mg-fund-unit"; unitSel.dataset.fk = "mg-fund-unit"; unitSel.setAttribute("aria-label", t("mg.fundUnit"));
     units.forEach((c) => { const o = unitSel.appendChild(trEl("option", "", c)); o.value = c; });
     unitSel.value = mgSzFundCcy();
-    unitSel.addEventListener("change", () => { if (G.sizing.fund === null) G.unitPick = unitSel.value; else save({ fundCcy: unitSel.value }); G.segWhy = null; mgSzRecalc(); sized(); });
+    unitSel.addEventListener("change", () => { if (G.sizing.fund === null) G.unitPick = unitSel.value; else save({ fundCcy: unitSel.value }); G.segWhy = null; G.szCcy = mgSzFundCcy(); mgSzRecalc(); sized(); });
     fund.wrap.replaceChild(uw, fund.unit);
   }
   fund.input.addEventListener("input", () => {
     const n = mgSizeNum(mgFundFormat(fund.input), /\s*[A-Za-z]+$/);
     if (n === null) G.unitPick = null;   // 清空:回到沒填,單位回到預設
     save(n === null ? { fund: null, fundCcy: null } : { fund: n, fundCcy: mgSzFundCcy() });   // 沒填就是 null,不代填;幣別在填下去那一刻定(改讀的那一下就存成讀成的幣)
-    if (unitSel) unitSel.value = mgSzFundCcy(); else fund.unit.textContent = mgSzFundCcy();
-    mgSzRecalc();
+    G.szCcy = mgSzFundCcy(); mgSzUnitSync(); mgSzRecalc();
   });
   fund.input.addEventListener("change", sized);
   // 三選一不掛標籤(免得跟工具列的〔方法〕撞名);一組一個 Tab 停點,方向鍵換選項(spec §8-4)
@@ -1300,7 +1308,7 @@ function mgBuildPage(box, blocked) {
   const msg = trEl("div", "mg-msg"), pv = msg.appendChild(trEl("div", "mg-pv")), why = msg.appendChild(trEl("div", "mg-apply-why")); why.setAttribute("role", "status");
   sz.append(fund.wrap, seg, tf.wrap, ap, msg); szw.appendChild(sz); box.appendChild(szw);
   const wrap = box.appendChild(trEl("div", "pf-scroll"));
-  G.sz = { sz, seg, tWrap: tf.wrap, t: tf.input, unit: tf.unit, pv, why, ap, wrap, tFor: null };
+  G.sz = { sz, seg, tWrap: tf.wrap, t: tf.input, unit: tf.unit, fu: unitSel || fund.unit, pv, why, ap, wrap, tFor: null };
   mgSzRecalc();
   // 〔跑回測〕在自己的區標題列右側;停用條件與流程照舊
   const bt = trEl("button", "btn-out mg-bt-run", t("mg.btRun")); bt.type = "button"; bt.dataset.fk = "mg-bt";
