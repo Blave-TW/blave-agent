@@ -594,7 +594,7 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       const two = vm.runInContext("TR = this.TR; trCatchPlan(TR.st.report)", ctx); ctx.TR = keep; vm.runInContext("TR = this.TR;", ctx);
       ok("補齊說明同綁 Binance＋群益:台指期那腿(路由到群益)照列 2 口;SOLUSDC 寫 USDC、BTCUSDT 寫 USDT,不一律寫帳戶幣",
         !!two && /"sym":" tr\.txfProd\.txf","n":"2 tr\.lotsUnit"/.test(two.text + two.bare) && /"sym":" SOLUSDC","n":"800 USDC"/.test(two.text) && /"sym":" BTCUSDT","n":"100 USDT"/.test(two.text) && two.n === 3, two && two.text); }
-    /* 稽核 catch-plan-fix 12-16 P2-1／P2-2:逐檔看路由、只在帳上的看持有那家、幣別判不出用下到那家的帳戶幣(不是排第一的那家) */
+    /* 稽核 catch-plan-fix 12-16 P2-1／P2-2:逐檔看路由、只在帳上的看持有那家;幣別判不出就不寫單位(複稽 P3-7,同網頁;不是排第一的那家、也不是下到那家的帳戶幣) */
     { const keep = ctx.TR, V2 = V;
       const cp = (venues, acct, list, amounts, ex, states, qc) => { ctx.TR = bag(Object.fromEntries(venues.map((v) => [v, V2])));
         const rp = ctx.TR.st.report; ctx.TR.list = list; rp.config.amounts = amounts; rp.config.exchanges = ex; rp.states = states; rp.quote_ccy = qc || {};
@@ -609,11 +609,14 @@ ok("必改 3:存金額框的策略列用 trCloseTag / trCtCloseTag(「平倉」�
       // M4:只綁 Binance,帳上另有 SOLUSDC 300、沒有策略:幣別照交易對尾碼 USDC,不寫帳戶幣 USDT
       const m4 = cp(["binance"], { binance: ok1({ SOLUSDC: { side: "long", size: 300 } }) }, [], {}, {}, {});
       ok("補齊:只在帳上的 SOLUSDC 300 → 寫 USDC(交易對尾碼),不寫帳戶幣", !!m4 && /-SOLUSDC 300 USDC/.test(m4.key), m4 && m4.key);
-      // P2-1:同綁群益＋OKX(群益排第一、帳戶幣 TWD):判不出幣別的加密腿用下到那家(OKX)的帳戶幣 USD,不寫 TWD
+      // P2-1 與複稽 P3-7:同綁群益＋OKX(群益排第一、帳戶幣 TWD):判不出計價的加密腿不寫單位(同網頁 pfCatchWill),也不寫排第一那家的 TWD
       const okx = { ok: true, equity: 1000, currency: "USD", positions: { "ETH-USD-SWAP": { side: "long", size: 300 } } };
       const p1 = cp(["capital", "okx"], { capital: { ok: true, equity: 1, currency: "TWD", positions: {} }, okx }, [{ name: "bu", symbol: "BTCUSD" }], { bu: 500 }, { bu: "okx" }, { bu: { symbol: "BTCUSD", position: 1 } }, { bu: null });
-      ok("補齊:同綁群益＋OKX,判不出計價的 BTCUSD(路由 OKX)寫 USD、OKX 帳上沒有策略的 ETH-USD-SWAP 也寫 USD;不寫排第一那家的 TWD",
-        !!p1 && /\+BTCUSD 500 USD(\||$)/.test(p1.key) && /-ETHUSDSWAP 300 USD(\||$)/.test(p1.key) && !/TWD/.test(p1.key), p1 && p1.key);
+      ok("補齊:同綁群益＋OKX,判不出計價的 BTCUSD(路由 OKX)與 OKX 帳上沒有策略的 ETH-USD-SWAP 都不寫單位;不寫排第一那家的 TWD",
+        !!p1 && /\+BTCUSD 500(\||$)/.test(p1.key) && /-ETHUSDSWAP 300(\||$)/.test(p1.key) && !/TWD/.test(p1.key), p1 && p1.key);
+      // 複稽 P3-7:只下到一家(只綁 Binance)的 BTCUSD,quote_ccy null、沒有白名單尾碼 → 不寫單位,不拿 Binance 的帳戶幣 USDT 補(同網頁)
+      const one = cp(["binance"], { binance: ok1() }, [{ name: "bu", symbol: "BTCUSD" }], { bu: 500 }, { bu: "binance" }, { bu: { symbol: "BTCUSD", position: 1 } }, { bu: null });
+      ok("補齊:只綁 Binance、判不出計價的 BTCUSD → 「BTCUSD 500」不寫單位(不寫帳戶幣 USDT)", !!one && /\+BTCUSD 500(\||$)/.test(one.key) && !/USDT/.test(one.key), one && one.key);
       // 下到不只一家、又判不出計價:不寫單位(不寫猜的幣)
       const two = cp(["binance", "okx"], { binance: ok1(), okx: { ok: true, equity: 1, currency: "USD", positions: {} } }, [{ name: "a", symbol: "BTCUSD" }, { name: "b", symbol: "BTCUSD" }], { a: 300, b: 200 }, { a: "binance", b: "okx" }, { a: { symbol: "BTCUSD", position: 1 }, b: { symbol: "BTCUSD", position: 1 } }, { a: null, b: null });
       ok("補齊:同一檔下到兩家、又判不出計價 → 不寫單位", !!two && /\+BTCUSD 500(\||$)/.test(two.key), two && two.key);

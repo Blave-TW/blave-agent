@@ -4499,13 +4499,11 @@ function trSymVenues(r, sym, names) {
 }
 // 這一檔有沒有哪一家會下它
 function trSymTraded(r, sym, names) { return trSymVenues(r, sym, names).some((id) => trTradesSym(trVenueKind(id), sym)); }
-/* 補齊單的幣別:標的自己的計價(trSymZone,同部位表:貢獻策略的 quote_ccy → 交易對尾碼 → 市場);判不出時用下到的那一家的帳戶幣,
-   下到不只一家或讀不到就不寫單位(不寫猜的幣) */
+/* 補齊單的幣別:標的自己的計價(trSymZone,同部位表:貢獻策略的 quote_ccy → 交易對尾碼 → 市場);判不出就不寫單位,
+   不拿下到那家的帳戶幣補(同網頁 pfCatchWill 與兩邊的部位表;catch-plan-fix 複稽 P3-7) */
 function trSymCcy(r, sym, names) {
   const q = trQuoteMap() || {}, z = trSymZone(sym, names.map((n) => q[n]), names.map((n) => trSrcMarket(r, n)));
-  if (z !== TR_ZONE_UNKNOWN && z !== TR_ZONE_LOTS) return z;
-  const vs = trSymVenues(r, sym, names); if (vs.length !== 1) return null;
-  const e = trLiveEntry(r, vs[0]); return (e && e.currency) || trVenueCcy(vs[0]) || null;
+  return z !== TR_ZONE_UNKNOWN && z !== TR_ZONE_LOTS ? z : null;
 }
 function trCatchPlan(r) {
   if (!trHasAccount(r) || trPosUnknown(r)) return null;
