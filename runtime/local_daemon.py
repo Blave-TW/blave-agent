@@ -132,7 +132,8 @@ CLOUD_ONLY = frozenset({
 # it (shell/daemon.js MAIN_ONLY_COMMANDS); its secrets arrive sealed.
 LOCAL_ONLY = frozenset({"president_local", "capital_local",   # 群益: runtime/capital_local.py, same shape
                         "sinopac_local",                      # 永豐: runtime/sinopac_local.py (credentials)
-                        "touchance_local"})                   # 達錢: runtime/touchance_local.py (quotes only)
+                        "touchance_local",                    # 達錢: runtime/touchance_local.py (quotes only)
+                        "ctpro_local"})                       # CTPro 送單: runtime/ctpro_local.py (the route file)
 UNSIGNED_OK = frozenset({"halt"})
 
 MAX_BYTES = 16 * 1024      # = the api's MAX_BYTES on the way in
@@ -1273,7 +1274,9 @@ class Daemon:
         import capital_local
         import sinopac_local
         import touchance_local
+        import ctpro_local
         self.pc, self.capl, self.spl, self.tcl = president_connect, capital_local, sinopac_local, touchance_local
+        self.ctpl = ctpro_local
         self.sup = ReconcilerSupervisor(workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline,
                                         cl._child_kw, secret_line=secret_line_all)
         try:
@@ -1467,6 +1470,7 @@ class Daemon:
             doc["capital_local"] = self.capl.local_info()
             doc["sinopac_local"] = self.spl.local_info()
             doc["touchance_local"] = self.tcl.local_info()
+            doc["ctpro_local"] = self.ctpl.local_info()
             try:
                 _write_json_atomic(self.status_path, doc)
             except (OSError, TypeError, ValueError) as e:
@@ -1649,6 +1653,7 @@ class Daemon:
         cl._resume_mgmt_watch()
         cl._resume_restore_watch()
         cl._resume_perf_refresh()
+        cl._resume_auto_backtest()
         loops = [self._status_loop, self._account_loop, self._supervise_loop, self._clock_loop]
         if watch_parent:
             self._ppid = os.getppid()

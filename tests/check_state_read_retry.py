@@ -82,6 +82,10 @@ EXEMPT_CATEGORIES = {
 }
 # (file, function, the open's path argument, category, why) — one row per read point
 EXEMPT = [
+    ('runtime/command_listener.py', '_raw_hash_of', 'os.path.join(WORKSPACE, "strategies", name, "strategy.py")',
+     'code', 'strategy source hashed for the automatic re-backtest; a failed read skips that strategy this scan'),
+    ('runtime/portfolio_reporter.py', 'auto_backtests', 'os.path.join(sdir, "strategy.py")',
+     'code', 'strategy source hashed to match its automatic re-backtest record; a failed read leaves it out of one report'),
     ('lib/collect.py', '_read_env', 'U.ROOT / ".env"', 'helper', "the open read_retry wraps (_env_text: the .env command_listener replaces)"),
     ('lib/collect.py', '_read_runs', 'p', 'helper', "the open read_retry wraps (_append_run: userdata/<id>/runs.jsonl)"),
     ('lib/collect.py', '_read_regular', 'path', 'failclosed',
