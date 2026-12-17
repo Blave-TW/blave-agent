@@ -453,7 +453,9 @@ function cfgAutoOpener(S) {
   return { isConnected: true, focus() {
     if (S.save === "saved") { S.save = null; S.sig.cfg = null; if (TR === S) poPaintCfg(); }
     const box = $("po-cfg"), b = box && box.querySelector('[data-fk="go-start"]');
-    (b && !b.disabled ? b : $("po-h")).focus();
+    // 焦點是程式帶過去的:掛 is-auto-focus 畫同全域 :focus-visible 的圈,失焦就拿掉(canon interaction.md;同 library.js libOwnedTry)
+    if (b && !b.disabled) { b.classList.add("is-auto-focus"); b.addEventListener("blur", () => b.classList.remove("is-auto-focus"), { once: true }); b.focus({ focusVisible: true }); }
+    else $("po-h").focus();
   } };
 }
 // 走 trCfOpen 同一條送出路徑(o.auto:不出框、帶 if_idle);先跑一次每一格的離開欄位驗證,有看不懂的就不存
