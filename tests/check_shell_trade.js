@@ -1053,7 +1053,7 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       && trExecState({ alive: true, report: { venues: V2, halt: {}, reconciler: { alive: false, stopped: null } } }) === "dead");
     // 定稿(eval-downtime-behavior-unified):已暫停一律帶原因行;重開那條優先、墨色;HALT 那條次要灰;常駐不截斷
     const stx = src.slice(src.indexOf("function trStateParts("), src.indexOf("\nfunction ", src.indexOf("function trStateParts(") + 1));
-    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\) : t\("tr\.haltReason"\);/.test(src)
+    ok("狀態行:重開(主機 / Blave)講 B、HALT 講 A,兩者同時講 B", /const hs = trHeadSimple\(r, TR\.acctDone\), why = hs \? "" : trHaltReasonText\(r, TR\.acctDone, \(\) => trHeadBtn\(state\)\.key\);\n(?:[^\n]*\n){4}\s*p = hs \? P\(w, null, hs\.text\) : rd \? P\(w, null, t\(oldUp \? "tr\.halted" : "tr\.head\.pausedAll"\) \+ " · " \+ why\) : P\(w, w, why\); p\.tip = hs \? hs\.tip : null; p\.read = rd; \} \}/.test(stx) && /return rk === "machine" \? t\(z \? "tr\.cloud\.restartStoppedZ" : "tr\.cloud\.restartStopped"\)\n\s*: rk === "app" \? t\(z \? "tr\.restartStoppedLocalZ" : "tr\.restartStoppedLocal"\)\n\s*: trHaltFreeze\(r\) && trHaltByUser\(r\.halt\) && !trRestartUnconfirmed\(r\) \? t\("tr\.haltReasonFreeze"\)\n\s*: trHaltStopsAll\(r && r\.halt\) \? \(trRestartUnconfirmed\(r\) \? t\("tr\.cloud\.haltReasonUnconfirmed"\) : t\(z \? "tr\.haltReasonAllZ" : "tr\.haltReasonAll"\)\)\n[^\n]*\n[^\n]*\n\s*: r && r\.reconciler && !trRecAlive\(r\) \? t\(trHaltByUser\(r\.halt\) \? "tr\.haltReasonFreeze" : "tr\.haltReasonAllZ"\) : t\("tr\.haltReason"\);/.test(src)
       && /\|\| died \|\| failStop \|\| state === "halted" \|\| state === "unconfirmed" \|\| trNoAmounts\(trReport\(\)\) \|\| \(state === "noaccount" && trNoAccountStopped\(trReport\(\)\)\)\n    \|\| trReadFailRun\(state, trReport\(\)\)\);/.test(src) && /else if \(inkAt >= 0\) tx\.append\(vis\.slice\(0, inkAt\), trEl\("span", "ink", inkReason\), vis\.slice\(inkAt \+ inkReason\.length\)\);/.test(src) && !/rkCut/.test(src));
     const Vp = { paper: { credentials: true, pair: true, order: true, account: true } };
     const reopened = { alive: true, report: { venues: Vp, halt: {}, reconciler: { alive: false, heartbeat_at: 100 }, daemon: { reconciler: { running: false, wanted: false } } } };
@@ -1222,7 +1222,8 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
       TR.env = "cloud"; TR.st = C0({ gated: false }); }
     ok("狀態行:可能仍在下單 + 紅字原因行;頂列短詞同一個詞;已按暫停後是「已暫停 · A」",
       trStateText("unconfirmed") === "tr.cloud.mayTrade · tr.cloud.restartUnconfirmed" && trShortState("unconfirmed") === "tr.cloud.mayTrade"
-      && ((TR.st = Ch), trStateText("halted") === "tr.halted · tr.haltReason"));
+      // 雲端主機重開過、對帳器沒在跑,人按的暫停:平倉停損也不走,講「什麼單都不送」(tr.haltReasonFreeze),不講「照常執行」(int-023 r2 P3-6)
+      && ((TR.st = Ch), trStateText("halted") === "tr.halted · tr.haltReasonFreeze"));
     ok("紅字那一段包 .danger、不截斷;CSS 用 --color-redText", /trEl\("span", "danger", ucReason\)/.test(src)
       && /\.main-head-desc \.danger \{ color: var\(--color-redText\); \}/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "trade.css"), "utf8")));
     { // 稽核 B3:讀帳失敗的前綴照樣接;B4:紅字只包原因那一句(前面有前綴、後面接「最後更新」都還是紅的)
@@ -3491,7 +3492,17 @@ process.on("beforeExit", () => { console.log("FAIL  非同步測試沒有跑到�
         oDown[1] === "已暫停，停損也不執行 · 讀不到 Binance 帳戶" && fDown[1] === oDown[1] && [fUp, onlyHolds, onlyFreeze, oDead].every((x) => x[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常"),
         J([oDown[1], fDown[1], fUp[1], onlyHolds[1], onlyFreeze[1], oDead[1]]));
       ok("B3 讀帳類不落 pausedKeep「平倉停損照常」(trHeadSimple 排除 kind read)", [oUp, oDown, oNoField, fUp, fDown, onlyHolds, onlyFreeze, oDead].every((x) => x[1].indexOf(Z("tr.head.pausedKeep")) < 0 && /讀不到/.test(x[1]))
-        && /if \(h\.kind === "read"\) return null;/.test(src));
+        && /if \(h\.kind === "read" && trHaltRead\(r\)\) return null;/.test(src));
+      // int-023 r2 P2-1:心跳還新鮮、supervisor 說對帳器沒在跑(daemon.reconciler.running false)→ 停損不走,舊 lib 讀得到也帶「停損也不執行」
+      const supDead = HK(true, OLD, { daemon: { reconciler: { running: false, wanted: true } } });
+      ok("B3 舊 lib 讀得到、但 supervisor 說對帳器沒在跑(心跳還新鮮):帶「停損也不執行」,不只寫「已暫停」(trRecAlive,同 trExitsRun)",
+        supDead[1] === "已暫停，停損也不執行 · Binance 帳戶一度讀不到，現在正常" && /const oldUp = rd && hr\.up && !trHaltFreeze\(r\) && r\.halt\.holds_all !== true && trRecAlive\(r\);/.test(src), supDead[1]);
+      // int-023 r2 P3-1:讀帳類但讀數過期(5 分鐘外)、舊 lib、對帳器活著 → 照一般那套落 pausedKeep(同網頁 pfHaltRead 是 null 時的 pfPausedBits)
+      const staleOld = row("local", RH("binance", true, 400, { halt: { halted: true, source: "reconciler", at: 1, kind: "read", venue: "binance", freeze: false, holds_all: false } }));
+      ok("B3 讀帳類、讀數過期的舊 lib:不講讀不到原因句,落 pausedKeep「已暫停 · 不開新倉，平倉停損照常」(同網頁)", staleOld[1] === Z("tr.head.pausedKeep") && staleOld[1].indexOf("讀不到") < 0, staleOld[1]);
+      // int-023 r2 P3-6:holds_all false 但對帳器沒在跑 → 不講「照常執行」;自動暫停走全停那句
+      const deadAuto = row("local", rep({ reconciler: { alive: false, heartbeat_at: 9 }, halt: { halted: true, source: "reconciler", at: 1, holds_all: false } }));
+      ok("暫停(holds_all false、自動來源)而對帳器沒在跑:原因句是全停那句(不叫人按啟動的 tr.haltReasonAllZ),不講「平倉與停損停利照常執行」", deadAuto[1].indexOf(Z("tr.haltReason")) < 0 && deadAuto[1].indexOf(Z("tr.haltReasonAllZ")) >= 0, deadAuto[1]);
       vm.runInContext('LANG = "en"', ctx);
       const rfE = row("local", rep(OUT("binance"))), upE = row("local", RH("president", true, 60, { venues: VP }));
       vm.runInContext('LANG = "zh"', ctx);

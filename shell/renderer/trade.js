@@ -530,17 +530,23 @@ function trHaltReasonBase(r, done) {
   return rk === "machine" ? t(z ? "tr.cloud.restartStoppedZ" : "tr.cloud.restartStopped")
     : rk === "app" ? t(z ? "tr.restartStoppedLocalZ" : "tr.restartStoppedLocal")
     : trHaltFreeze(r) && trHaltByUser(r.halt) && !trRestartUnconfirmed(r) ? t("tr.haltReasonFreeze")
-    : trHaltStopsAll(r && r.halt) ? (trRestartUnconfirmed(r) ? t("tr.cloud.haltReasonUnconfirmed") : t(z ? "tr.haltReasonAllZ" : "tr.haltReasonAll")) : t("tr.haltReason");
+    : trHaltStopsAll(r && r.halt) ? (trRestartUnconfirmed(r) ? t("tr.cloud.haltReasonUnconfirmed") : t(z ? "tr.haltReasonAllZ" : "tr.haltReasonAll"))
+    // 對帳器沒在跑(報告有 reconciler 欄、trRecAlive 不成立)時平倉停損也不走,不講「照常執行」(int-023 r2 P3-6):人按的寫「什麼單都不送」,
+    // 其他寫全停那句不叫人按啟動的版本(對帳器停著時出口不一定是啟動下單:雲端重開要先更新主機,B1)
+    : r && r.reconciler && !trRecAlive(r) ? t(trHaltByUser(r.halt) ? "tr.haltReasonFreeze" : "tr.haltReasonAllZ") : t("tr.haltReason");
 }
 /* 頁首一行(spec trade-header-simplify §2、§7):下面這幾態的狀態句寫成「狀態詞(含後果)· 原因」一整行,鈕旁不另起原因行。
    回 { text, tip }(tip = 掛在狀態句上的 tooltip,不改決定的說明;模擬帳戶沒有交易所端停損單,不出),其餘各態回 null、照 trHaltReasonText。
    判斷順序照 trHaltReasonBase:前面那幾種專屬原因(結果不明、Bitget、換帳戶、讀帳是空的、卡住三次、重開)一律 null;帳戶對不上(unexplained)要先做的那兩句也不併 */
 /* 暫停中平倉與停損還會不會跑:對帳器真的活著、HALT 不是凍結、也不是全停的那一種(holds_all,同網頁 pfHaltHoldsAll)。
    頁首一行與事件列那句「平倉與停損停利照常執行」共用(稽核 M-3、B6) */
+/* 對帳器真的在跑:心跳新鮮,而且 supervisor 沒說它停了(剛死、心跳還沒過 300 秒那段;稽核 M-3、B6) */
+function trRecAlive(r) {
+  const sup = r && r.daemon && r.daemon.reconciler;
+  return !!(r && r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
+}
 function trExitsRun(r) {
-  const h = r && r.halt, sup = r && r.daemon && r.daemon.reconciler;
-  const alive = !!(r && r.reconciler && r.reconciler.alive) && !(sup && sup.running === false);
-  return alive && !trHaltFreeze(r) && !trHaltStopsAll(h);
+  return trRecAlive(r) && !trHaltFreeze(r) && !trHaltStopsAll(r && r.halt);
 }
 function trHeadSimple(r, done) {
   const h = r && r.halt; if (!h || !h.halted || trRestartUnconfirmed(r) || trHaltUnexplained(h).length) return null;
@@ -564,8 +570,8 @@ function trHeadSimple(r, done) {
   }
   if (rk) return null;   // Blave 重開過:照舊那組句子(重開的事要講)
   if (!z && (/^positions read back empty/.test(reason) || h.source === "hang_watch")) return null;
-  // 讀帳類暫停(kind read)一律講原因句,不落 pausedKeep「平倉停損照常」(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);排在要先設定金額與重開之後
-  if (h.kind === "read") return null;
+  // 讀帳類暫停(kind read)有新鮮讀數(trHaltRead)就講原因句、不落 pausedKeep(spec halt-silent-b 檔尾補註,int/023 稽核 P2-1);讀數過期或沒帳戶照一般那套,同網頁 pfHaltRead(r2 P3-1)。排在要先設定金額與重開之後
+  if (h.kind === "read" && trHaltRead(r)) return null;
   if (trHaltFreeze(r) && trHaltByUser(h)) return z ? null : { text: t("tr.head.pausedAll"), tip };
   if (trExitsRun(r) && !z) return { text: t("tr.head.pausedKeep"), tip: null };
   return null;
@@ -3245,7 +3251,7 @@ function trStateParts(state) {
       // 讀帳類暫停整句放 tail(spec halt-silent-b §3 與檔尾補註):開頭一律「已暫停，停損也不執行」(tr.head.pausedAll),只有舊 lib(沒凍結、holds_all 不是 true、
       // 對帳器活著)又讀得到時平倉停損照走,只寫「已暫停」(同網頁 9c4865fea oldUp);原因句接「一度讀不到，現在正常」或「讀不到{V}帳戶」
       const hr = !hs && !ask ? trHaltRead(r) : null, rt = hr ? trHaltReadText(hr) : "", rd = !!rt && why.slice(-rt.length) === rt;
-      const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && !!(r.reconciler && r.reconciler.alive);
+      const oldUp = rd && hr.up && !trHaltFreeze(r) && r.halt.holds_all !== true && trRecAlive(r);
       p = hs ? P(w, null, hs.text) : rd ? P(w, null, t(oldUp ? "tr.halted" : "tr.head.pausedAll") + " · " + why) : P(w, w, why); p.tip = hs ? hs.tip : null; p.read = rd; } }
   // 「尚未啟動下單」講的是狀態、不是叫人按鈕(§12:不需要 Z 變體);「停了、不是你按的」在 Z 時去掉尾巴
   else if (state === "dead") p = trDeadKind(r) === "died" ? P(t("tr.s.died"), null, t(zS ? "tr.diedZ" : "tr.died", { t: rec.heartbeat_at ? trStamp(rec.heartbeat_at) : "—" }))

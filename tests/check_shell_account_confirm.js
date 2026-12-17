@@ -68,7 +68,7 @@ app.whenReady().then(async () => {
   // spec-paused 0.1.61:狀態詞在頂列(自動下單頁也出),標題下只講原因;title 照整句
   // 頁首簡化(spec trade-header-simplify §3,0.2.3):要確認帳戶那一態標題下是一行 tr.head.acct(trHeadSimple),長句 tr.acct.reason 留給讀屏與確認框
   ok("② 頂列「已暫停」(env.st.autoPaused);標題下是 tr.head.acct 那一行(「已暫停，停損也不執行 · 認不出是不是原來的帳戶」);title 帶整句(不出英文 reason)", h.top === (await T("env.st.autoPaused")) && h.desc.startsWith(await T("tr.head.acct"))
-    && h.title.includes(await T("tr.head.acct")) && !/unreadable/.test(h.title));
+    && h.title.startsWith(await T("tr.head.acct")) && !/unreadable/.test(h.title));
   ok("② 主鈕是「確認帳戶」、按得到;沒有「解除暫停」", h.go === (await T("tr.acct.btn")) && h.aria === "false" && !h.dis && !h.rel);
   await js(`$("tr-go").click()`); await wait(200);
   const box = await js(`({ open: !$("del-scrim").hidden, title: $("del-title").textContent, ok: $("del-ok").textContent, alt: $("del-alt").hidden ? null : $("del-alt").textContent,
@@ -115,8 +115,14 @@ app.whenReady().then(async () => {
   await setReport(report({ account_guard: { venue: "okx", book_hold: { venue: "okx", reason: "x", since: now } } })); await poll();
   h = await head();
   ok("④ 今天 reporter 送的形狀(只有 venue / reason / since,沒有 ask)照樣問:主鈕「確認帳戶」、狀態行出那一題(tr.head.acct)", h.go === (await T("tr.acct.btn")) && h.desc.includes(await T("tr.head.acct")));
+  // holds_all:false 只在對帳器真的在跑時才是 A;對帳器沒在跑時平倉停損也不走,不講「照常執行」(int-023 r2 P3-6:改成正確語意,不是放寬)
+  await setReport(report({ account_guard: null, reconciler: { alive: true, heartbeat_at: now - 5 }, halt: { halted: true, source: "reconciler", holds_all: false } })); await poll();
+  h = await head();   // 頁首簡化後 A 這態多半是一行 tr.head.pausedKeep;兩種寫法都講平倉停損照走
+  ok("④ holds_all:false(source 是 reconciler 也一樣)、對帳器在跑 → A「不開新倉;平倉停損照走」(tr.head.pausedKeep 或 tr.haltReason)",
+    (h.desc.includes(await T("tr.head.pausedKeep")) || h.desc.includes(await T("tr.haltReason"))) && !h.desc.includes(await T("tr.haltReasonAllZ")));
   await setReport(report({ account_guard: null, halt: { halted: true, source: "reconciler", holds_all: false } })); await poll();
-  ok("④ holds_all:false(source 是 reconciler 也一樣)→ A「不開新倉;平倉停損照走」", (await head()).desc.includes(await T("tr.haltReason")));
+  h = await head();
+  ok("④ holds_all:false 但對帳器沒在跑 → 不講「平倉停損照走」,寫全停那句(tr.haltReasonAllZ)", h.desc.includes(await T("tr.haltReasonAllZ")) && !h.desc.includes(await T("tr.haltReason")));
   await setReport(report({ account_guard: null, halt: { halted: true, source: "web", holds_all: true } })); await poll();
   ok("④ holds_all:true(source 是 web 也一樣)→ A′「什麼單都不下」", (await head()).desc.includes(await T("tr.haltReasonAll")));
   await setReport(report({ account_guard: null, halt: { halted: true, source: "reconciler" } })); await poll();
