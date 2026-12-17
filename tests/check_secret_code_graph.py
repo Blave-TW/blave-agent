@@ -150,10 +150,19 @@ def inline_entries():
         for n in tree.body:
             if isinstance(n, ast.Assign) and len(n.targets) == 1 and getattr(n.targets[0], "id", None) in names:
                 code = "".join(c.value for c in ast.walk(n.value) if isinstance(c, ast.Constant) and isinstance(c.value, str))
-                mods = re.findall(r"(?m)^\s*(?:from\s+(lib(?:\.\w+)*)\s+import|import\s+(lib(?:\.\w+)*))", code)
+                # parsed, not pattern-matched: `import os; from lib.x import y` on one line is an import too (audit
+                # hl-c-025 N1). A string that does not parse is an empty entry, so ① goes red
+                try:
+                    code_tree = ast.parse(code)
+                except SyntaxError:
+                    out[n.targets[0].id] = []
+                    continue
+                mods = [a.name for m in ast.walk(code_tree) if isinstance(m, ast.Import) for a in m.names]
+                mods += [m.module for m in ast.walk(code_tree) if isinstance(m, ast.ImportFrom) and m.module and not m.level]
                 files = []
-                for a, b in mods:
-                    files.extend(resolve(a or b, rel))
+                for mod in mods:
+                    if mod == "lib" or mod.startswith("lib."):
+                        files.extend(resolve(mod, rel))
                 out[n.targets[0].id] = sorted(set(files))
     return out
 
