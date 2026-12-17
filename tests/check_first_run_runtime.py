@@ -100,8 +100,13 @@ ok("access=1(已含資料):web 旗標也照現行(外殼這時本來就會清旗
 for k in ("BLAVE_DATA_ACCESS", "BLAVE_DATA_ACCESS_WHY"):
     os.environ.pop(k, None)
 ok("system prompt 與 Codex 兩條都把旗標交給 data_access_rule",
-   "python_rule() + data_access_rule(fr)" in SRC and "python_rule() + data_access_rule(first_run)" in SRC
-   and "main_market, first_run=fr)" in SRC)
+   "python_rule() + data_access_rule(fr)" in SRC and 'python_rule() + data_access_rule(getattr(sink, "first_run", None))' in SRC
+   and "sink.first_run = fr" in SRC)
+os.environ["BLAVE_DATA_ACCESS"] = "0"
+_cs = at.LocalSink("desktop-cccc3333"); _cs.first_run = ("web", "crypto")
+ok("Codex 那條:sink 帶 web 旗標 → 換成首開那段;沒帶照現行", at._FIRST_RUN_WEB_DATA_BODY in at._codex_prompt("P", _cs, False)
+   and at._FIRST_RUN_WEB_DATA_BODY not in at._codex_prompt("P", at.LocalSink("desktop-dddd4444"), False))
+os.environ.pop("BLAVE_DATA_ACCESS", None)
 
 
 def finalize(web_turn, text="這個點子要用籌碼資料,這台現在拿不到。\n\n" + at.DATA_ACCESS_CARD):

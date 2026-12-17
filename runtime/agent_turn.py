@@ -6178,7 +6178,7 @@ def mcp_blocked_rule(blocked):
 
 
 def _codex_prompt(prompt, sink, mcp_mounted, browser_mounted=False, lang_rule="", mcp_blocked=None,
-                  main_market=None, first_run=None):
+                  main_market=None):
     """The Codex engine has no system-prompt channel, so the per-turn rules ride in front of
     the prompt. AGENTS.md is NOT included: Codex reads cwd's AGENTS.md itself
     (codex_engine.build_args lifts its size cap), and inlining it would feed it twice.
@@ -6187,7 +6187,7 @@ def _codex_prompt(prompt, sink, mcp_mounted, browser_mounted=False, lang_rule=""
     mcp_mounted is the same value handed to codex_engine.run, so the fence rule and the
     attached server can never disagree."""
     return ("[Runtime 規則(系統層級,位階等同 AGENTS.md;不是使用者說的,不要複述)]"
-            + python_rule() + data_access_rule(first_run) + preferences_rule() + main_market_rule(main_market)
+            + python_rule() + data_access_rule(getattr(sink, "first_run", None)) + preferences_rule() + main_market_rule(main_market)
             + _formatting_rule_for(sink)
             + mcp_rule(mcp_mounted, getattr(sink, "session_id", None)) + mcp_blocked_rule(None if mcp_mounted else mcp_blocked)
             + browser_rule(browser_mounted, desktop_web(sink, browser_mounted))
@@ -6283,6 +6283,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
     iter_led = None
     iter_tier_now = iterate_tier(sink, iter_tier)
     fr = first_run_flag(sink, first_run)
+    sink.first_run = fr   # Codex 那條的資料權限段從 sink 讀(_codex_prompt)
     sink.first_run_web = bool(fr and fr[0] == "web")   # 首開・上網找:回合結束不送綁卡卡片、剝掉標記;一個點子都沒有 → first_run_none(finalize)
     if iter_tier_now and fr:
         iter_tier_now = "basic"
@@ -6533,7 +6534,7 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
             await codex_engine.run(
                 codex_bin, _codex_prompt(prompt, sink, bool(codex_mcp_url), browser_mounted,
                               reply_lang_rule(lang_msg, reply_lang), codex_mcp_blocked,
-                              main_market, first_run=fr), WORKSPACE,
+                              main_market), WORKSPACE,
                 {**os.environ,
                  **{k: v for k, v in turn_env.items() if not k.startswith("ANTHROPIC_")}},
                 sink, _codex_tool_start, _codex_tool_done, model=model, effort=effort,
