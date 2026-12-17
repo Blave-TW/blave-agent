@@ -3763,19 +3763,37 @@ $("lb-scrim").addEventListener("keydown", (e) => {
 });
 
 /* agent 送來的圖(回測權益圖、熱圖、它自己畫的)。src 一律是主行程給的 data: URL。
-   一張:限高 280。相鄰(中間沒有文字)兩張以上:併成一條橫向膠捲,第二張進來時第一張就地換成膠捲的一格、不動畫、不自動往右捲;
-   重載照同一套(canon chat-shell › agent 貼的圖;spec chat-image-strip-0160)。說明字只進 alt 與放大檢視 */
+   一張:限高 280。相鄰(中間沒有文字)兩張以上:併成一條橫向膠捲,第二張進來時第一張就地換成膠捲的一格、不動畫;
+   重載照同一套(canon chat-shell › agent 貼的圖;spec chat-image-strip-0160)。說明字只進 alt 與放大檢視。
+   捲到最新那張(spec clarify-form-v2 A6.1):單張變膠捲時、或加圖前就停在最右時,直接跳到最右(chatImgToEnd),新圖載入後再對一次;
+   用戶在這一排有過手勢(chatImgHand)就不再跟。程式捲動期間靜默,不記 chat_img_scroll */
 function chatImgPrev() { let n = chatEl().lastElementChild; while (n && busy && n === busy.el) n = n.previousElementSibling; return n; }
 function chatImgBtn(src, caption) {
   const zb = document.createElement("button"), im = document.createElement("img");
   zb.type = "button"; zb.className = "img-zoom"; zb.setAttribute("aria-haspopup", "dialog"); zb.dataset.cap = caption || "";
   im.src = src; im.alt = caption || t("chat.imageAlt"); im.draggable = false;
-  im.addEventListener("load", () => { scrollChat(); const st = zb.closest(".img-strip"); if (st && st.blaveSync) st.blaveSync(); });   // 解碼完才知道高度與寬
+  im.addEventListener("load", () => { scrollChat(); const st = zb.closest(".img-strip"); if (st && st.blaveSync) { st.blaveSync(); if (st.blaveFollow) chatImgToEnd(st); } });   // 解碼完才知道高度與寬
   zb.appendChild(im);
   zb.addEventListener("click", () => { if (zb.closest(".img-strip") && zb.closest(".img-strip").blaveDragged) return; lbOpen(zb); });
   return zb;
 }
 const IMG_DRAG_PX = 8;
+const IMG_STRIP_KEYS = ["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"];
+/* 靜默撐到程式捲動那次 scroll 事件派發完(下一個 frame);位置沒變就沒有事件,所以兩個 frame 後保底關掉。手勢會提早解除(chatImgHand) */
+function chatImgSilence(el) {
+  const seq = (el.blaveSilentSeq || 0) + 1;
+  el.blaveSilentSeq = seq; el.blaveSilent = true;
+  requestAnimationFrame(() => requestAnimationFrame(() => { if (el.blaveSilentSeq === seq) el.blaveSilent = false; }));
+}
+function chatImgHand(el) { el.blaveFollow = false; el.blaveSilent = false; el.blaveSilentSeq = (el.blaveSilentSeq || 0) + 1; }
+function chatImgAtEnd(sc) { return sc.scrollLeft >= sc.scrollWidth - sc.clientWidth - 2; }   // 留 2px:snap 與小數寬
+// 只動這一排的 scrollLeft、不用 scrollIntoView(會連整個聊天一起捲)、不搶焦點;直接跳,不吃 CSS 的平滑捲動
+function chatImgToEnd(el) {
+  const sc = el.querySelector(".img-strip-sc"), max = sc.scrollWidth - sc.clientWidth;
+  if (max <= 0 || sc.scrollLeft >= max) return;
+  chatImgSilence(el);
+  sc.scrollTo({ left: max, behavior: "instant" });
+}
 function chatImgStrip() {
   const el = document.createElement("div"), sc = document.createElement("div"), fade = document.createElement("div");
   el.className = "msg img-strip"; el.setAttribute("role", "group");
@@ -3788,8 +3806,9 @@ function chatImgStrip() {
   // Tab 走到露一半的那張:整張捲進來(扣掉右緣淡出),框不落在淡出底下
   sc.addEventListener("focusin", (e) => { const b = e.target.closest(".img-zoom"); if (b) b.scrollIntoView({ block: "nearest", inline: "nearest" }); });
   // 滑鼠按住拖(Scroll row):超過 8px 才算拖,拖曳中暫停 snap,放開後那一下不開放大
+  const hand = () => chatImgHand(el);
   let drag = null;
-  sc.addEventListener("pointerdown", (e) => { if (e.pointerType !== "mouse" || e.button !== 0) return; drag = { x: e.clientX, left: sc.scrollLeft, on: false }; el.blaveDragged = false; });
+  sc.addEventListener("pointerdown", (e) => { hand(); if (e.pointerType !== "mouse" || e.button !== 0) return; drag = { x: e.clientX, left: sc.scrollLeft, on: false }; el.blaveDragged = false; });
   sc.addEventListener("pointermove", (e) => {
     if (!drag) return;
     if (!drag.on && Math.abs(e.clientX - drag.x) > IMG_DRAG_PX) { drag.on = true; sc.style.scrollSnapType = "none"; try { sc.setPointerCapture(e.pointerId); } catch (_) { } }
@@ -3797,7 +3816,11 @@ function chatImgStrip() {
   });
   const end = () => { if (!drag) return; if (drag.on) { el.blaveDragged = true; sc.style.scrollSnapType = ""; setTimeout(() => { el.blaveDragged = false; }, 0); } drag = null; };
   sc.addEventListener("pointerup", end); sc.addEventListener("pointercancel", end);
-  if (typeof ResizeObserver === "function") new ResizeObserver(sync).observe(sc);
+  sc.addEventListener("wheel", hand, { passive: true });
+  sc.addEventListener("touchstart", hand, { passive: true });
+  sc.addEventListener("keydown", (e) => { if (IMG_STRIP_KEYS.includes(e.key)) hand(); });
+  // 寬度晚到(載入歷史時聊天欄還沒顯示、視窗縮放):還在跟就再對一次
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { sync(); if (el.blaveFollow) chatImgToEnd(el); }).observe(sc);
   return el;
 }
 function chatImgRelabel(strip) {
@@ -3808,18 +3831,20 @@ function chatImgRelabel(strip) {
 function addImage(src, caption) {
   const prev = chatImgPrev(), zb = chatImgBtn(src, caption);
   let el;
-  if (prev && prev.classList.contains("img-strip")) { el = prev; el.querySelector(".img-strip-sc").appendChild(zb); }
-  else if (prev && prev.classList.contains("img") && prev.tagName === "FIGURE") {
-    el = chatImgStrip(); el.blaveSilent = true;
+  if (prev && prev.classList.contains("img-strip")) {
+    el = prev; const sc = el.querySelector(".img-strip-sc");
+    el.blaveFollow = chatImgAtEnd(sc);   // 量在加圖之前:用戶往回看舊圖時不動他
+    sc.appendChild(zb);
+  } else if (prev && prev.classList.contains("img") && prev.tagName === "FIGURE") {
+    el = chatImgStrip(); chatImgSilence(el); el.blaveFollow = true;
     const first = prev.querySelector(".img-zoom"), had = document.activeElement === first;
     el.querySelector(".img-strip-sc").append(first, zb); prev.replaceWith(el);
     if (had) first.focus({ preventScroll: true });
-    requestAnimationFrame(() => { el.blaveSilent = false; });
   } else {
     el = document.createElement("figure"); el.className = "msg img"; el.appendChild(zb);
     chatEl().appendChild(el);
   }
-  if (el.classList.contains("img-strip")) { chatImgRelabel(el); el.blaveSync(); }
+  if (el.classList.contains("img-strip")) { chatImgRelabel(el); el.blaveSync(); }   // 跟到最右等新圖 load(寬度那時才準)
   busyPin(); scrollChat();
   return el;
 }

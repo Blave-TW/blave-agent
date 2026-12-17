@@ -57,7 +57,7 @@ const STR = vm.runInNewContext(read("strings.js").replace(/^const STRINGS/m, "va
 
 // ④ 聊天欄的圖
 class N {
-  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this.className = ""; this.dataset = {}; this.attrs = {}; this.style = {}; this.on = {}; this.hidden = false; this.textContent = ""; }
+  constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.parentNode = null; this.className = ""; this.dataset = {}; this.attrs = {}; this.style = {}; this.on = {}; this.hidden = false; this.textContent = ""; this.scrollLeft = 0; this.scrollWidth = 0; this.clientWidth = 0; }   // 捲動幾何與跟到最右在 check_shell_img_strip_follow.js
   get classList() { const n = this; return { contains: (c) => n.className.split(/\s+/).includes(c), add: (c) => { n.className = (n.className + " " + c).trim(); } }; }
   appendChild(c) { if (c.parentNode) c.parentNode.children.splice(c.parentNode.children.indexOf(c), 1); c.parentNode = this; this.children.push(c); return c; }
   append(...cs) { cs.forEach((c) => this.appendChild(c)); }
@@ -76,7 +76,7 @@ class N {
   ["lb-img", "lb-n", "lb-prev", "lb-next", "lb-cap", "lb-close", "lb-scrim", "view-ws"].forEach((id) => { E[id] = new N("div"); });
   const ctx = { document: { createElement: (t) => new N(t), activeElement: null }, chatEl: () => chat, busy: { el: busyEl }, busyPin: () => chat.appendChild(busyEl), scrollChat: () => {}, t: (k, v) => k + (v ? JSON.stringify(v) : ""),
     trackFeature: (n) => tracked.push(n), requestAnimationFrame: (f) => f(), ResizeObserver: undefined, $: (id) => E[id] };
-  vm.runInNewContext("const LB = { list: [], i: 0 };\nconst IMG_DRAG_PX = 8;\n" + ["lbItems", "lbOpen", "lbShow", "chatImgPrev", "chatImgBtn", "chatImgStrip", "chatImgRelabel", "addImage"].map((n) => cutFn(app, n)).join("\n")
+  vm.runInNewContext("const LB = { list: [], i: 0 };\nconst IMG_DRAG_PX = 8;\n" + cutConst(app, "IMG_STRIP_KEYS") + "\n" + ["lbItems", "lbOpen", "lbShow", "chatImgSilence", "chatImgHand", "chatImgAtEnd", "chatImgToEnd", "chatImgPrev", "chatImgBtn", "chatImgStrip", "chatImgRelabel", "addImage"].map((n) => cutFn(app, n)).join("\n")
     + "\nthis.add = addImage; this.LB = LB; this.lbItems = lbItems;", ctx);
   const kinds = () => chat.children.filter((n) => n !== busyEl).map((n) => n.classList.contains("img-strip") ? "strip:" + n.querySelectorAll(".img-zoom").length : n.classList.contains("img") ? "one" : "text");
   ctx.add("a.png", "權益曲線");
