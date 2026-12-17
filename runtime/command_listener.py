@@ -128,6 +128,9 @@ def _beat():
 # interpreter is always the one running us (the app's venv has the strategy
 # deps — the opposite of /opt/blave-agent/venv, see _tick_one).
 _LOCAL_HOST = None  # local_daemon registers its reconciler supervisor here
+# local_daemon sets it: its supervisor runs one reconciler per exchange account (AccountSupervisors, spec
+# desktop-multi-account-2026-12-17 §4.3) — the desktop's add-account gate opens only on a daemon that does
+LOCAL_ACCOUNTS_READY = False
 
 _LOCAL_ENV_PASS = ("PATH", "HOME", "LANG", "USER", "SHELL", "TMPDIR",
                    "BLAVE_AGENT_BASE", "BLAVE_AGENT_WORKSPACE", "BLAVE_AGENT_HOME",
@@ -7862,11 +7865,13 @@ def _remove_account(acct, clear_book):
     acc = _accounts_lib()
     if acc is None or not hasattr(acc, "remove_account"):
         raise ValueError("UPDATE_WORKSPACE: this workspace lib cannot delete an exchange account — update blave agent first")
+    # the desktop daemon runs one reconciler per account: stopped before its keys and folder go (spec
+    # desktop-multi-account §4.2). Not the daemon's process (no host to ask): refused before anything is written
+    if _local_mode() and _LOCAL_HOST is None:
+        raise RuntimeError(f"{acct}: its reconciler could not be stopped (not the app's daemon) — nothing deleted")
     _trip_account_halt(acct, "account removed", "web", keep=True)
-    if _local_mode() and (_LOCAL_HOST is None or not _LOCAL_HOST.stop_reconciler(account=acct)):
-        # the desktop daemon runs one reconciler per account: stopped before its keys and folder go
-        # (spec desktop-multi-account §4.2); one that would not stop — or no daemon here to ask (not its
-        # process) — keeps everything, paused
+    if _local_mode() and not _LOCAL_HOST.stop_reconciler(account=acct):
+        # one that would not stop keeps everything, paused
         raise RuntimeError(f"{acct}: its reconciler could not be stopped — nothing deleted; try again")
     rest = [a for a, r in _account_rows().items() if r.get("bound") and a != acct]
     if not any(_SCOPED_ARG_RE.fullmatch(a) for a in rest):

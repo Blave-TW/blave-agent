@@ -98,9 +98,12 @@ check(all(A(x) is None for x in (
     ["r.py", "--account", "okx\n"], ["r.py", "--account", "a"], ["r.py", "--account", "okx", "--president-stdin"],
     ["r.py", "--account", "okx", "x"], ["r.py", "--account", "../x"])),
       "[wrapper] anything else (bad id, wrong order, extras) refused")
-rc = subprocess.run([sys.executable, J(RUNTIME, "local_daemon.py"), "--run-reconciler", "r.py", "junk"],
-                    env=dict(os.environ, BLAVE_AGENT_LOCAL="1"), cwd=WS, stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, timeout=30)
+try:
+    rc = subprocess.run([sys.executable, J(RUNTIME, "local_daemon.py"), "--run-reconciler", "r.py", "junk"],
+                        env=dict(os.environ, BLAVE_AGENT_LOCAL="1"), cwd=WS, stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=30)
+except subprocess.TimeoutExpired:   # it went on to run a daemon
+    rc = types.SimpleNamespace(returncode="timeout", stderr="")
 check(rc.returncode == 2 and "usage: --run-reconciler" in rc.stderr and not os.path.exists(J(WS, "state", "local_daemon.lock")),
       f"[wrapper] a malformed --run-reconciler exits 2, never starts a daemon (rc={rc.returncode})")
 
@@ -403,7 +406,9 @@ ticks(host, 2)
 check("binance__a2" in running(host) and host.plan[0] == "accounts", "[78] once under a plan: planned again, same plan")
 host._sups["binance__a2"]._proc.die(78)
 ticks(host, 3)
-mark = json.load(open(J(WS4, ld.ACCOUNTS_MISSING)))
+check(host.plan == ("legacy", ["binance"], ["binance__a2"]),
+      f"[78] a second 78 under the same plan turns the plan legacy ({host.plan})")
+mark = json.load(open(J(WS4, ld.ACCOUNTS_MISSING))) if os.path.exists(J(WS4, ld.ACCOUNTS_MISSING)) else None
 check(host.plan == ("legacy", ["binance"], ["binance__a2"]) and sorted(running(host)) == ["binance"]
       and mark == {"reason": "runtime", "accounts": ["binance__a2"]} and TRIPPED == ["binance__a2"],
       f"[78] again under the same plan → legacy alone, the added one paused, marker runtime ({host.plan})")
@@ -415,18 +420,27 @@ PLAN["v"] = ("accounts", ["binance", "binance__a2", "okx__a3"], [])
 host.replan()
 check(host.plan[0] == "accounts" and not os.path.exists(J(WS4, ld.ACCOUNTS_MISSING)),
       "[78] the accounts changed → the plan gets its own chance again, marker gone")
+host._account_exit(None)
+host._refused_at -= ld.REFUSED_WINDOW_S + 1   # the first 78 was long ago
+host._account_exit(None)
+host.replan()
+check(host.plan[0] == "accounts", "[78] two 78s far apart under one plan are not \"no handshake\"")
 PLAN["v"] = ("accounts", ["binance"], ["paper__a2"])
 host.replan()
 check(json.load(open(J(WS4, ld.ACCOUNTS_MISSING))) == {"reason": "venue", "accounts": ["paper__a2"]},
       "[plan] an unrunnable account: marker `venue`")
 PLAN["v"] = ("legacy", ["binance"], [])
 TRIPPED.clear()
-host.replan()
-host.replan()
+for _ in range(6):   # command acks and 78s ask for plans too: none of them counts
+    host.replan()
+burst = host.plan
+host.replan(timed=True)
+host.replan(timed=True)
 kept = host.plan
-host.replan()
+host.replan(timed=True)
+check(burst == ("accounts", ["binance"], ["paper__a2"]), "[plan] a burst of asked-for plans is never a rollback")
 check(kept == ("accounts", ["binance"], ["paper__a2"]) and host.plan == ("legacy", ["binance"], []),
-      f"[plan] no handshake where it held: the accounts plan stands for {ld.ROLLBACK_MISSES - 1} more plans, then legacy")
+      f"[plan] no handshake where it held: {ld.ROLLBACK_MISSES} timed plans ({ld.ACCOUNT_REPLAN_S}s apart) in a row, then legacy")
 PLAN["v"] = ("accounts", ["binance"], ["paper__a2"])
 host.replan()
 PLAN["v"] = RuntimeError("broken lib")
@@ -458,6 +472,207 @@ open(J(WS4, "manager", "accounts", "binance__a2", "last_reconcile.json"), "w").w
 ld.Daemon._reconcile_watch(d)
 check(d.dirty.is_set(), "[round watch] an added account's round end rebuilds the status file")
 
+# nothing can be planned (two legacy ids, neither known as the original): a start is refused, not a silent success
+PLAN["v"] = ("legacy", [], ["binance__a2"])
+WS6 = os.path.realpath(os.path.join(BASE, "ws6"))
+os.makedirs(J(WS6, "state"))
+h6 = make_host(WS6)
+try:
+    h6.restart_reconciler()
+    got = "started"
+except RuntimeError as e:
+    got = str(e)
+check("could not be told" in got, f"[restart] nothing planned → refused ({got})")
+PLAN["v"] = ("accounts", ["binance__a2", "okx__a3"], [])
+h6.replan()
+inf = h6.info()
+check(inf["running"] is False and inf["wanted"] is False and inf["pid"] is None and set(inf) == set(
+      ld.ReconcilerSupervisor(WS6, lambda **kw: {}, lambda pid: "", lambda **kw: kw).info()),
+      "[info] no legacy account planned: every account's summed, the same keys (not one added account's)")
+h6._sups["okx__a3"]._wanted = True
+check(h6.info()["wanted"] is True, "[info] …any account wanted = wanted")
+
+# P2-A: deleting one legacy id while another legacy id's reconciler holds the shared legacy lock
+WS7 = os.path.realpath(os.path.join(BASE, "ws7"))
+os.makedirs(J(WS7, "state"))
+open(J(WS7, "state", "local_reconciler.pid"), "w").write("4242")
+CMD = {"v": ""}
+h7 = ld.AccountSupervisors(WS7, lambda **kw: dict(kw), lambda pid: CMD["v"], lambda **kw: kw, plan=plan_fn,
+                           owner_of=lambda v: v)
+PLAN["v"] = ("legacy", ["binance"], [])
+h7.replan()
+holder = os.open(J(WS7, ld.RECONCILER_LOCK), os.O_CREAT | os.O_RDWR, 0o600)
+fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+killed = []
+real_kill, real_cwd = ld.os.kill, ld._pid_cwd
+ld._pid_cwd = lambda pid: WS7
+
+
+def fake_kill(pid, sig):
+    killed.append(pid)
+    try:
+        os.close(holder)
+    except OSError:
+        pass
+
+
+ld.os.kill = fake_kill
+CMD["v"] = "python local_daemon.py --run-reconciler manager/reconciler.py --account binance"
+ok = h7.stop_reconciler(account="president")
+check(ok is True and killed == [], "[P2-A] stopping an unplanned legacy id leaves another legacy id's reconciler alone")
+sb = ld.ReconcilerSupervisor(WS7, lambda **kw: {}, lambda pid: "", lambda **kw: kw, account="binance")
+s0 = ld.ReconcilerSupervisor(WS7, lambda **kw: {}, lambda pid: "", lambda **kw: kw)
+on = lambda sup, tail: sup._account_on("x reconciler.py" + tail)  # noqa: E731
+check(on(sb, "") and on(sb, " --account binance") and not on(sb, " --account president")
+      and not on(sb, " --account binance__a2") and on(s0, " --account president") and on(s0, ""),
+      "[P2-A] a named legacy supervisor knows only itself (or none); the unnamed one any legacy id")
+CMD["v"] = "python local_daemon.py --run-reconciler manager/reconciler.py --account president"
+ok = h7.stop_reconciler(account="president")
+check(ok is True and killed == [4242], f"[P2-A] …its own orphan is still stopped ({killed})")
+ld.os.kill, ld._pid_cwd = real_kill, real_cwd
+
+# S4: the daemon declares it runs one supervisor per account
+src_ld = open(J(RUNTIME, "local_daemon.py"), encoding="utf-8").read()
+run_src = src_ld[src_ld.index("    def run(self, watch_parent):"):]
+check(cl.LOCAL_ACCOUNTS_READY is False and "cl.LOCAL_ACCOUNTS_READY = True" in run_src
+      and run_src.index("cl._LOCAL_HOST = self.sup") < run_src.index("cl.LOCAL_ACCOUNTS_READY = True")
+      and "self.sup = AccountSupervisors(" in src_ld,
+      "[S4] off until the daemon registers its per-account supervisor, then on")
+
+# ── 4b. the eight call sites (spec §4.2 table), one assertion each ──────────────
+import reconciler_presence as rp  # noqa: E402
+import portfolio_reporter as pr  # noqa: E402
+import ctpro_local  # noqa: E402
+asked = []
+
+
+class RecHost:
+    def stop_reconciler(self, why=None, account=None):
+        asked.append(("stop", account))
+        return True
+
+    def restart_reconciler(self, why=None, account=None):
+        asked.append(("restart", account))
+
+
+saved = {k: getattr(cl, k) for k in ("_local_mode", "_LOCAL_HOST", "_bound_venue", "_contracts_start_block",
+                                     "_routing_block", "_register_reconciler_deployment")}
+cl._local_mode = lambda: True
+cl._LOCAL_HOST = RecHost()
+cl._bound_venue = lambda: True
+cl._contracts_start_block = cl._routing_block = lambda: None
+cl._register_reconciler_deployment = lambda: None
+cl._stop_reconciler()
+cl._restart_reconciler({})
+check(asked[:1] == [("stop", None)], f"[sites 1] the machine's unbind stops every account ({asked})")
+check(asked[-1:] == [("restart", None)], f"[sites 2] the machine's restart restarts every account ({asked})")
+for k, v in saved.items():
+    setattr(cl, k, v)
+
+WS8 = os.path.realpath(os.path.join(BASE, "ws8"))
+os.makedirs(J(WS8, "state"))
+PLAN["v"] = ("accounts", ["binance", "capital__a2"], [])
+h8 = make_host(WS8)
+h8.replan()
+h8._sups["capital__a2"].idle_for_sure = lambda: False   # its reconciler is up
+saved = (cl._local_mode, cl._LOCAL_HOST)
+cl._local_mode, cl._LOCAL_HOST = (lambda: True), h8
+absent_busy = cl.reconciler_absent()
+h8._sups["capital__a2"].idle_for_sure = lambda: True
+h8._sups["binance"].idle_for_sure = lambda: True
+absent_idle = cl.reconciler_absent()
+cl._local_mode, cl._LOCAL_HOST = saved
+src_cl = open(J(RUNTIME, "command_listener.py"), encoding="utf-8").read()
+fb = src_cl[src_cl.index("def _route_first_bind("):]
+check(absent_busy is False and absent_idle is True and "reconciler_absent()" in fb[:fb.index("\ndef ")],
+      "[sites 3] first-bind routing: no reconciler of any account may be up")
+am = src_cl[src_cl.index("    if if_idle and not reconciler_absent():"):][:80]
+check(absent_busy is False and "reconciler_absent()" in am,
+      "[sites 4] amounts if_idle: any account's reconciler up = not idle (multi-account turns it off anyway)")
+
+
+class TwHost:
+    ws = WS
+
+    def __init__(self, busy=()):
+        self.busy = set(busy)
+
+    def multi(self):
+        return True
+
+    def tw_accounts(self):
+        return ["capital__a2"]
+
+    def owner_key(self, venue):
+        return {"capital": "capital__a2"}.get(venue, venue)
+
+    def account_files(self, account):
+        return ld.AccountSupervisors.account_files(self, account)
+
+    def idle_for_sure(self, account=None):
+        return account not in self.busy
+
+
+def caps_for(account, caps, hb=True):
+    hbp, lastp, _ = TwHost().account_files(account)
+    os.makedirs(os.path.dirname(hbp), exist_ok=True)
+    os.makedirs(os.path.dirname(lastp), exist_ok=True)
+    json.dump({"caps": caps}, open(lastp, "w"))
+    if hb:
+        open(hbp, "w").write("")
+    elif os.path.exists(hbp):
+        os.remove(hbp)
+
+
+real_host = rp.LOCAL_HOST
+os.environ["BLAVE_AGENT_LOCAL"] = "1"
+caps_for("binance", ["contract_override", "rollover_halt_freeze", "halt_freeze"])   # the legacy one says yes
+caps_for("capital__a2", [])                                                          # the 台指期 account says no
+rp.LOCAL_HOST = TwHost()
+sw_no, ro_no = pr.can_switch_contract(), pr.can_hold_rollover_in_halt()
+fr_no = pr._account_halt("capital__a2", True)["freeze"]
+caps_for("capital__a2", ["contract_override", "rollover_halt_freeze", "halt_freeze"])
+sw_yes, ro_yes = pr.can_switch_contract(), pr.can_hold_rollover_in_halt()
+fr_yes = pr._account_halt("capital__a2", False)["freeze"]
+caps_for("capital__a2", [], hb=False)                                                # stopped: its own presence
+rp.LOCAL_HOST = TwHost(busy={"capital__a2"})
+sw_busy = pr.can_switch_contract()
+rp.LOCAL_HOST = TwHost()
+sw_absent = pr.can_switch_contract() == pr._ws_lib_contract_override()
+check(sw_no is False and sw_yes is True and sw_busy is False and sw_absent,
+      "[sites 6] contract switch: the 台指期 account's own reconciler answers, not the legacy one's")
+check(ro_no is False and ro_yes is True, "[sites 8] rollover under HALT: the 台指期 account's own reconciler")
+check(fr_no is False and fr_yes is True, "[sites 7] halt_freezes per account: that account's own reconciler")
+rp.LOCAL_HOST = None
+check(pr.can_switch_contract() is True, "[sites 6] one-account view (no multi host): the legacy reconciler, as before")
+rp.LOCAL_HOST = TwHost(busy={"capital__a2"})
+real_route = ctpro_local.read_route
+ctpro_local.read_route = lambda: {"venue": "capital", "folder": "x", "on": False}
+halted_busy = ctpro_local._halted()
+os.makedirs(J(WS, "state", "accounts", "capital__a2"), exist_ok=True)
+open(J(WS, "state", "accounts", "capital__a2", "HALT"), "w").write("{}")
+halted_paused = ctpro_local._halted()
+os.remove(J(WS, "state", "accounts", "capital__a2", "HALT"))
+rp.LOCAL_HOST = TwHost(busy={"binance"})
+halted_other = ctpro_local._halted()
+ctpro_local.read_route = real_route
+check(halted_busy is False and halted_paused is True and halted_other is True,
+      "[sites 5] CTPro setup: the routed broker's owner paused or idle; another account trading does not matter")
+hold = J(WS, "state", "accounts", "capital__a2", "execution", "hold")
+os.makedirs(os.path.dirname(hold), exist_ok=True)
+free = rp.account_absent(TwHost(), "capital__a2")
+open(hold, "w").write("1")
+held = rp.account_absent(TwHost(), "capital__a2")
+os.remove(hold)
+hbp = TwHost().account_files("capital__a2")[0]
+open(hbp, "w").write("")
+beating = rp.account_absent(TwHost(), "capital__a2")
+os.remove(hbp)
+check(free is True and held is False and beating is False,
+      "[sites] one account's absence: its own update hold and its own fresh heartbeat both say \"maybe running\"")
+rp.LOCAL_HOST = real_host
+del os.environ["BLAVE_AGENT_LOCAL"]
+
 # ── 6. local_plan ────────────────────────────────────────────────────────────
 WS5 = os.path.realpath(os.path.join(BASE, "ws5"))
 os.makedirs(J(WS5, "lib"))
@@ -473,12 +688,16 @@ def lib_version(n):
 
 
 lib_version(2)
+acc.ACCOUNTS_VERSION = 2
 check(ld.local_plan(fcl, WS5) == ("accounts", ["binance", "binance__a2"], ["paper__a3"]),
       "[local_plan] lib 2 + ACCOUNTS_CAPS: one per bound account, unrunnable skipped")
 lib_version(1)
 check(ld.local_plan(fcl, WS5) == ("legacy", ["binance"], ["binance__a2", "paper__a3"]),
       "[local_plan] lib 1 (the cloud's bar) is no handshake here: the legacy account only")
 lib_version(2)
+acc.ACCOUNTS_VERSION = 1
+check(ld.local_plan(fcl, WS5)[0] == "legacy", "[local_plan] file 2 but the loaded module 1 (a hand edit): the older decides")
+acc.ACCOUNTS_VERSION = 2
 fcl.ACCOUNTS_CAPS = 0
 check(ld.local_plan(fcl, WS5)[0] == "legacy", "[local_plan] no ACCOUNTS_CAPS: no handshake")
 fcl.ACCOUNTS_CAPS = 1
@@ -540,6 +759,8 @@ except Reached:
     got = "went on"
 check(calls[-1] == "binance__a2" and got == "went on", "[delete] desktop: stopped → the delete goes on")
 cl._LOCAL_HOST = None
+tripped = []
+cl._trip_account_halt = lambda *a, **k: tripped.append(a)
 try:
     cl._remove_account("binance__a2", False)
     got = "no error"
@@ -547,7 +768,10 @@ except RuntimeError as e:
     got = str(e)
 except Reached:
     got = "went on"
-check("could not be stopped" in got, f"[delete] desktop, not the daemon's process (no host): nothing deleted ({got})")
+except Exception as e:   # anything else is not the refusal
+    got = f"{type(e).__name__}: {e}"
+check("could not be stopped" in got and tripped == [],
+      f"[delete] desktop, not the daemon's process (no host): refused before even the pause is written ({got})")
 
 
 class NoHost:

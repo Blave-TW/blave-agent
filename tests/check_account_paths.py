@@ -74,7 +74,7 @@ _PATH_RE = re.compile(r"^(state|manager)(/[A-Za-z0-9_.\-]*)*$")
 # batch A measured 69 uses of 37 paths; batch B wrapped lib/ and manager/. What is left is runtime/'s
 # (batch C: the runtime imports no workspace code and gets its own p())
 UNWRAPPED = {
-    "manager/last_reconcile.json": 9,
+    "manager/last_reconcile.json": 8,
     "state/execution/hold": 1, "state/execution/round": 1,
     "state/flatten.lock": 1, "state/flatten.log": 1,
     "state/reconciler.pid": 1, "state/signal_gate.json": 2,

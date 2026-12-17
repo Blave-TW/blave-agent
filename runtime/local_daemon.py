@@ -173,7 +173,8 @@ ACCOUNT_RE = re.compile(r"^[a-z0-9]{2,20}(__a[0-9]{1,3})?$")   # = manager/recon
 _SCOPED_RE = re.compile(r"^([a-z0-9]{2,20})__a([0-9]{1,3})$")   # = lib/accounts._SCOPED_RE
 ACCOUNT_MISSING_EXIT = 78   # = manager/reconciler.py: several accounts here, none (or a stale plan) for this one
 ACCOUNT_REPLAN_S = 60       # = manager/start_reconciler.sh: the plan is re-read this often, and 78 waits this long
-ROLLBACK_MISSES = 3         # = start_reconciler.sh: plans in a row without the handshake before the accounts stop
+ROLLBACK_MISSES = 3         # = start_reconciler.sh: timed plans in a row without the handshake before the accounts stop
+REFUSED_WINDOW_S = 600      # a second 78 under the same plan counts as "no handshake" only this soon after the first
 # the workspace lib whose reconcilers the desktop runs one per account (lib/accounts.ACCOUNTS_VERSION);
 # the Linux cloud's watchdog takes 1 (manager/start_reconciler.sh) — 2 adds what the desktop needs
 LOCAL_ACCOUNTS_LIB = 2
@@ -215,6 +216,9 @@ def account_rel(path, account=None):
         return path
     head, rest = path.split(os.sep, 1)
     return os.path.join(head, "accounts", account, rest)
+
+
+p = account_rel   # the name tests/check_account_paths.py reads as "this account's own copy" (= lib/accounts.p)
 
 
 def cmdline_accounts(cmdline):
@@ -1191,8 +1195,9 @@ class ReconcilerSupervisor:
         machine's) or a legacy id (a machine with several starts the legacy account with its own) —
         never an added account's. A pid the OS handed to another account's reconciler fails here."""
         found = cmdline_accounts(cmdline)
-        if _scoped(self.account):
-            return found == [self.account]
+        if self.account:   # an added account's, or a named legacy one's (the one plan names it): itself, or none
+            return found == [self.account] or (not found and not _scoped(self.account))
+        # no account (a one-account machine, the startup sweep): any legacy id — the legacy lock is shared by them
         return not found or (len(found) == 1 and bool(ACCOUNT_RE.fullmatch(found[0])) and not _scoped(found[0]))
 
     def _free_lock(self):
@@ -1382,7 +1387,11 @@ def local_plan(cl, ws):
                       if r.get("bound") and not (hasattr(acc, "asleep") and acc.asleep(a)))
     ids = cl._in_workspace(bound)
     unrunnable = getattr(acc, "unrunnable", None)
-    if getattr(cl, "ACCOUNTS_CAPS", 0) >= 1 and _lib_accounts_version(ws) >= LOCAL_ACCOUNTS_LIB:
+    # the lower of the file (what a reconciler started now loads) and the module this daemon loaded (what
+    # multi_account / unrunnable / owner_of answered with): the app copies lib/ in only before the daemon starts
+    # (shell syncOfficialOnUpdate), so the two differ only after a hand edit — then the older one decides
+    lib_version = min(_lib_accounts_version(ws), getattr(acc, "ACCOUNTS_VERSION", 0) or 0)
+    if getattr(cl, "ACCOUNTS_CAPS", 0) >= 1 and lib_version >= LOCAL_ACCOUNTS_LIB:
         skip = list(cl._in_workspace(unrunnable, ids)) if unrunnable else []
         return ("accounts", [a for a in ids if a not in skip], skip)
     bare = [a for a in ids if not _scoped(a)]
@@ -1410,6 +1419,17 @@ def owner_secret_line(account, owner_of):
     if not owner:
         return None
     return json.dumps(d) if d else ""
+
+
+def _venue_of(account):
+    m = _SCOPED_RE.fullmatch(account or "")
+    return m.group(1) if m else account
+
+
+def _tw_futures_venues():
+    """The venues whose reconcilers trade 台指期 (the contract switch and its rollover): the TW brokers and paper."""
+    import venue_traits
+    return {venue_traits.CAPITAL, venue_traits.PRESIDENT, venue_traits.SINOPAC, "paper"}
 
 
 class AccountSupervisors:
@@ -1446,6 +1466,7 @@ class AccountSupervisors:
         self._replan = threading.Event()
         self._raw_plan = self.plan    # local_plan's last answer, before _forced_legacy
         self._refused_plan = None   # the raw plan a 78 came under; a second 78 under the same one = no handshake
+        self._refused_at = 0.0
         self._forced_legacy = False
         self._legacy_misses = 0
         self._plan_fail_noted = None
@@ -1493,12 +1514,13 @@ class AccountSupervisors:
         """A reconciler exited 78 (tick, under that supervisor's lock): plan again now. Under the
         plan the last 78 came under, the plan is not what the reconciler sees: the legacy account
         alone, as without the handshake (spec §4.2)."""
-        if self._refused_plan == self._raw_plan:
+        now = time.time()
+        if self._refused_plan == self._raw_plan and now - self._refused_at <= REFUSED_WINDOW_S:
             self._forced_legacy = True
-        self._refused_plan = self._raw_plan
+        self._refused_plan, self._refused_at = self._raw_plan, now
         self._replan.set()
 
-    def _compute(self):
+    def _compute(self, timed=False):
         try:
             got = self._plan_fn()
         except Exception as e:
@@ -1509,9 +1531,11 @@ class AccountSupervisors:
             return self.plan
         self._plan_fail_noted = None
         if got[0] == "legacy" and self.plan[0] == "accounts":
-            # no handshake where it held: counted ROLLBACK_MISSES plans in a row first (= the cloud's) — a
-            # workspace update swapping lib/ mid-read is not a rollback, and the legacy plan pauses accounts
-            self._legacy_misses += 1
+            # no handshake where it held: counted on ROLLBACK_MISSES timed plans in a row (ACCOUNT_REPLAN_S
+            # apart, = the cloud's) — a plan a command ack or a 78 asked for never counts, so a burst of
+            # commands is not a rollback; the legacy plan pauses every added account
+            if timed:
+                self._legacy_misses += 1
             if self._legacy_misses < ROLLBACK_MISSES:
                 return self.plan
         else:
@@ -1526,11 +1550,11 @@ class AccountSupervisors:
     def kick_plan(self):
         self._replan.set()
 
-    def replan(self):
+    def replan(self, timed=False):
         with self._lock:
             self._replan.clear()
             self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
-            self._apply(self._compute())
+            self._apply(self._compute(timed))
 
     def _apply(self, plan):
         mode, run, off = plan
@@ -1601,6 +1625,10 @@ class AccountSupervisors:
             self._replan.clear()
             self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
             self._apply(self._compute())
+            if not self._sups:
+                self._wanted = False   # a refused start leaves the machine stopped, as before it
+                raise RuntimeError("no exchange account here can be started — which one is the original account "
+                                   "could not be told (manager/accounts.json)")
             errors = []
             for key, sup in list(self._sups.items()):
                 try:
@@ -1616,8 +1644,19 @@ class AccountSupervisors:
         with self._lock:
             if account is not None:
                 self._held.add(account)
-                # unplanned: a supervisor for it all the same, so its lock is still checked
-                sup = self._sups.get(self._key(account)) or self._make(account)
+                sup = self._sups.get(self._key(account))
+                if sup is not None:
+                    return sup.stop_reconciler(why)
+                sup = self._make(account)   # unplanned: its lock is still checked
+                if not _scoped(account):
+                    # the legacy lock is every legacy id's: held by another one's reconciler is not this one
+                    # running — only a holder whose command line names this account is stopped
+                    fd = sup._try_lock()
+                    if fd is not None:
+                        _release_fd(fd)
+                        return True
+                    if sup._orphan_pid() is None:
+                        return True
                 return sup.stop_reconciler(why)
             self._wanted = False
             sups = list(self._sups.values())
@@ -1662,23 +1701,57 @@ class AccountSupervisors:
         return ok
 
     def info(self):
+        """The legacy account's — what an app before multi-account reads as the machine's. No legacy
+        account planned (only added ones): every one's summed, so `running` / `wanted` still mean "any"."""
         with self._lock:
-            sup = self._sups.get(self._legacy_key())
-        return sup.info() if sup is not None else ReconcilerSupervisor(*self._args).info()
+            key = self._legacy_key()
+            sups = dict(self._sups)
+        if key is None or not _scoped(key):
+            sup = sups.get(key)
+            return sup.info() if sup is not None else ReconcilerSupervisor(*self._args).info()
+        infos = [s.info() for s in sups.values()]
+        return {"wanted": any(i["wanted"] for i in infos), "running": any(i["running"] for i in infos),
+                "orphan": any(i["orphan"] for i in infos), "pid": None,
+                "restarts": max(i["restarts"] for i in infos), "last_exit_code": None, "last_exit_at": None}
+
+    def tw_accounts(self):
+        """The planned accounts that trade 台指期 (their reconcilers answer the contract-switch and rollover
+        questions); None on a one-account machine (the legacy view, as before)."""
+        with self._lock:
+            if not self.multi():
+                return None
+            return sorted(k for k in self._sups if k and _venue_of(k) in _tw_futures_venues())
+
+    def owner_key(self, venue):
+        """The account that owns a TW broker `venue` here (lib/accounts.owner_of); None on a one-account machine."""
+        if not self.multi():
+            return None
+        return self._owner_of(venue) if self._owner_of else venue
+
+    def account_files(self, account):
+        """(heartbeat, last_reconcile.json, state dir) of `account`'s reconciler, absolute."""
+        return (os.path.join(self.ws, p(os.path.join("state", "heartbeat", "reconciler"), account)),
+                os.path.join(self.ws, p(os.path.join("manager", "last_reconcile.json"), account)),
+                os.path.join(self.ws, "state", *(("accounts", account) if _scoped(account) else ())))
 
     def infos(self):
         with self._lock:
             sups = dict(self._sups)
         return {k: s.info() for k, s in sups.items() if k is not None}
 
-    def idle_for_sure(self):
+    def idle_for_sure(self, account=None):
+        """No account given: every one idle (the machine's question). An account: only its reconciler."""
         with self._lock:
-            sups = list(self._sups.values()) or [self._make(None)]   # none planned: the legacy lock still counts
+            if account is not None:
+                sups = [self._sups.get(self._key(account)) or self._make(account)]
+            else:
+                sups = list(self._sups.values()) or [self._make(None)]   # none planned: the legacy lock still counts
         return all(s.idle_for_sure() for s in sups)
 
     def tick(self):
-        if self._replan.is_set() or time.time() >= self._next_plan_at:
-            self.replan()
+        timed = time.time() >= self._next_plan_at
+        if timed or self._replan.is_set():
+            self.replan(timed=timed)
         with self._lock:
             sups = list(self._sups.values())
         for sup in sups:
@@ -1688,7 +1761,7 @@ class AccountSupervisors:
         """(last_reconcile.json, round marker) of every planned account, for the daemon's round watch."""
         with self._lock:
             keys = list(self._sups)
-        return {k: (os.path.join(self.ws, account_rel(os.path.join("manager", "last_reconcile.json"), k)),
+        return {k: (os.path.join(self.ws, p(os.path.join("manager", "last_reconcile.json"), k)),
                     os.path.join(self.ws, account_rel(self.ROUND_MARKER, k))) for k in keys}
 
 
@@ -2057,6 +2130,7 @@ class Daemon:
             os.makedirs(d, exist_ok=True)
         self.sup.reap_orphan()
         cl._LOCAL_HOST = self.sup
+        cl.LOCAL_ACCOUNTS_READY = True   # one supervisor per account is here (spec §4.3: R2's platform gate reads it)
         import reconciler_presence  # the reporter's presence check reads the host from here
         reconciler_presence.LOCAL_HOST = self.sup
         # Real-money Binance opens for THIS process only. Every `credentials`
