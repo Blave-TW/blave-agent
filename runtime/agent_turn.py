@@ -6299,8 +6299,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                           reply_lang=reply_lang, viewing_env=viewing_env, cloud_mcp=cloud_mcp,
                           lang_basis=lang_msg, version_note=version_note,
                           report_fail_line=report_fail_line, user_tz=prompt_tz,
-                          clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons,
-                          desktop=_desktop_surface(sink), suggest_mode=suggest_mode, first_run=fr)
+                          clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr,
+                          desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
     agents_md = load_agents_md()
 
     # Persist the user's message BEFORE calling the SDK — if the turn later
@@ -6710,8 +6710,8 @@ async def run_turn(session_id, message, model, sink, viewing_strategy=None, view
                                   viewing_env=viewing_env, cloud_mcp=cloud_mcp, lang_basis=lang_msg,
                                   version_note=version_note,
                                   report_fail_line=report_fail_line, user_tz=prompt_tz,
-                                  clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons,
-                                  desktop=_desktop_surface(sink), suggest_mode=suggest_mode, first_run=fr)
+                                  clarify_form=clarify_form, handoff_card=handoff_card, iterate=iter_led, answer_buttons=answer_buttons, first_run=fr,
+                                  desktop=_desktop_surface(sink), suggest_mode=suggest_mode)
             options.max_budget_usd = budget if options.max_budget_usd is not None else None
             options.max_turns = max(TURN_MAX_TURNS - spent_turns, _RESUME_MIN_TURNS)
             # A new dict, not an in-place update: the CLI child's env is built from
