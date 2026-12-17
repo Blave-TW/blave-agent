@@ -237,6 +237,17 @@ check(sz["plain.png"] == sz["head.png"] and sz["c0.png"] == sz["c1.png"], "same 
 missing = [str(x.message) for x in w if "missing from" in str(x.message) or "Glyph" in str(x.message)]
 check(not missing, "no glyph missing (CJK, −, …, ，)", missing[:3])
 
+# the saved file, at the dpi it is saved at: the heading's ink stays clear of the right edge
+for nm, long_code in (("ascii", "breakout_" + "x" * 200), ("cjk", "很長的策略代號" * 30)):
+    with contextlib.redirect_stdout(io.StringIO()):
+        analysis.plot_pnl(DF, res, title="t", output_path=str(d / f"long_{nm}.png"), headline=("第 1 版", "總報酬 1%", long_code))
+    px = np.asarray(Image.open(d / f"long_{nm}.png").convert("L"))
+    head_in = 2 * analysis._HEADLINE_PAD_IN + sum(st[0] * analysis._HEADLINE_LEAD / 72 for st in analysis.HEADLINE_STYLE)
+    band = px[: int(px.shape[0] * head_in / 8)]   # the heading, above the plot (plot_pnl is 8 inches tall)
+    cols = np.where((band < 200).any(axis=0))[0]
+    check(cols.size and cols.max() < px.shape[1] - 10, f"long {nm} code: the saved heading ends ≥ 10px inside the right edge",
+          (int(cols.max()) if cols.size else None, px.shape[1]))
+
 fig, ax = plt.subplots(figsize=(14, 8))
 analysis._draw_headline(fig, ax, ("第 1 版", "總報酬 1%", "x" * 400))
 r = fig.canvas.get_renderer()

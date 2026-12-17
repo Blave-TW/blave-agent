@@ -238,6 +238,7 @@ def plot_regime(df, result, title='Regime Analysis', vol_lookback=720, hours_per
 HEADLINE_STYLE = ((40, 'bold', 'TEXT'), (40, 'normal', 'TEXT'), (20, 'normal', 'TEXT_SOFT'))
 _HEADLINE_LEAD = 1.3     # line pitch, × font size
 _HEADLINE_PAD_IN = 0.15  # above the first line and below the last
+_SAVE_DPI = 150          # both plots savefig at this; the heading is measured at it too (glyph widths shift with dpi)
 
 
 def _fit_text(t, max_px, renderer):
@@ -258,12 +259,13 @@ def _draw_headline(fig, ax, lines):
     Lays the figure out itself (tight_layout below the heading)."""
     from lib import chart_style
     rows = [(txt, st) for txt, st in zip(lines, HEADLINE_STYLE) if txt]
+    fig.set_dpi(_SAVE_DPI)
     w_in, h_in = fig.get_size_inches()
     head_in = 2 * _HEADLINE_PAD_IN + sum(st[0] * _HEADLINE_LEAD / 72 for _, st in rows)
     fig.tight_layout(rect=(0, 0, 1, 1 - head_in / h_in))
     x0 = ax.get_position().x0
     renderer = fig.canvas.get_renderer()
-    max_px = (1 - x0 - 0.03) * w_in * fig.dpi   # slack: savefig renders at another dpi
+    max_px = (1 - x0) * w_in * fig.dpi - 16
     y = 1 - _HEADLINE_PAD_IN / h_in
     for txt, (pt, weight, color) in rows:
         t = fig.text(x0, y, str(txt), ha='left', va='top', fontsize=pt, fontweight=weight,
@@ -350,7 +352,7 @@ def plot_pnl(df, result, title='Strategy PnL', output_path=os.path.join(tempfile
         ax.legend(fontsize=9, loc='upper right')
 
     _title_or_headline(plt, fig, ax1, title, headline)
-    plt.savefig(output_path, dpi=150)
+    plt.savefig(output_path, dpi=_SAVE_DPI)
     plt.close()
     print(f'Chart saved: {output_path}')
     return output_path
@@ -549,7 +551,7 @@ def plot_pnl_portfolio(pf_ret, close_df, title='Portfolio PnL', output_path=os.p
     else:
         ax1.set_title(title)
         plt.tight_layout()
-    plt.savefig(output_path, dpi=150)
+    plt.savefig(output_path, dpi=_SAVE_DPI)
     plt.close()
     print(f'Chart saved: {output_path}')
     return output_path
