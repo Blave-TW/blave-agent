@@ -55,7 +55,7 @@ const ctx = { $: (id) => (id === "ta" ? ta : null), document: { createElement: n
   now: 10000, performance: { now: () => ctx.now }, motionBaseMs: () => 180, sent: [], sendOk: true, running: false, later: null, onSend: null,
   setTimeout: (f) => f(), tabBg: () => false, CS: { loaded: { composer: { text: "" } } },
   // later:先不回(送出中);onSend:送出途中畫面多出的東西(忙碌那一行、失敗卡)
-  submitMessage: (m, o) => { ctx.sent.push([m, o]); if (ctx.onSend) ctx.onSend(); return { then: (f) => { if (ctx.later) ctx.later.push(() => f(ctx.sendOk)); else f(ctx.sendOk); } }; } };
+  submitMessage: (m, o) => { ctx.sent.push([m, o]); if (ctx.onSend) ctx.onSend(); return { then: (f, r) => { if (ctx.sendThrow) r(new Error("x")); else if (ctx.later) ctx.later.push(() => f(ctx.sendOk)); else f(ctx.sendOk); } }; } };
 ctx.t = (k, v) => { let s = (STR[ctx.LANG] && STR[ctx.LANG][k]) || STR.en[k] || k; if (v) for (const n in v) s = s.split("{" + n + "}").join(v[n]); return s; };
 let loaded = false;
 try {
@@ -244,6 +244,10 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   useBtn().fire("click");
   ok("送不出去、但畫面已經有專屬說明(忙碌那一行、失敗卡):不再講「沒有送出去」", ctx.sent.length === 1 && slotOf(el).textContent === "");
   ctx.onSend = null; ctx.sendOk = true; th.children.filter((n) => n.className === "msg sys").forEach((n) => n.remove());
+  ctx.sendThrow = true; ctx.sent = []; slotOf(el).textContent = "";
+  useBtn().fire("click");
+  ok("送出途中丟例外:鈕不卡在「送出中…」,講「沒有送出去」、下一次按得動", ctx.sent.length === 1 && useBtn().textContent === "用這些設定" && slotOf(el).textContent === "沒有送出去，再按一次。" && F().inflight === null);
+  ctx.sendThrow = false;
   ctx.running = true; ctx.sent = [];
   useBtn().fire("click");
   ok("這條對話還在跑:不送;鈕右邊「這條對話還在跑，跑完再按。」", ctx.sent.length === 0 && slotOf(el).textContent === "這條對話還在跑，跑完再按。");
@@ -258,6 +262,11 @@ ok("formPick:chunk 不是物件 → null", loaded && ctx.formPick(null) === null
   ok("選回均線交叉送出:句子不帶自打的字", ctx.sent.length === 1 && ctx.sent[0][0] === "幫我做台指期 MXF 5 分 K 的均線交叉策略回測，用全部可用資料（2001 起）");
   ctx.formSettle(ctx.sent[0][0]);
   ok("…卡收掉時自打的字搬進輸入框,接在草稿後面", !F().live && ta.value === "草稿\n均線");
+  // 安裝失敗後重試(engHold):第一次送出被 unlock 清掉 inflight,重試那句真的開跑時照樣認得是卡上那一句
+  el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "重試"; ta.value = ""; ctx.sent = []; ctx.sendOk = false;
+  useBtn().fire("click"); ctx.formUnsend(); ctx.sendOk = true; ctx.tracked = [];
+  ctx.formSettle(half + "重試");
+  ok("安裝失敗後重試開跑:記 clarify_click、卡收掉、自打的字不重複搬進輸入框", !F().live && J(ctx.tracked) === '["clarify_click"]' && ta.value === "");
   el = again(); pickIn(el, "other"); own = ownOf(el); own.value = "抄底"; ta.value = "我自己打的";
   ctx.formSnap("我自己打的"); ta.value = ""; ctx.formSettle("我自己打的");
   ok("打字跳過(從輸入框送別句):clarify_missed;卡內的字搬進清空後的輸入框", !F().live && ta.value === "抄底" && J(ctx.tracked) === '["clarify_missed"]');

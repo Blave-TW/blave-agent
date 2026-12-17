@@ -288,11 +288,12 @@ ok("_FORM_RULE:正文一句、對用戶說話、不講為什麼問;例句是輸�
 # ── 6. 有表單的回合刪掉講內部判斷的那一句(B3 第 2 點)──
 DROP = ["用戶只講了台指期回測", "這個用戶目前沒講週期", "先給你一張表單", "因為使用者沒有指定週期", "下面是表單標記",
         "The user only gave the symbol.", "The user hasn't said which contract.", "I added a form marker below.",
-        "用户只说了小台"]
+        "用户只说了小台", "可以做，因為用戶只講了小台。", "The user didn't specify the interval.", "The user hasn’t said which contract."]
 KEEP = ["活躍用戶有 3 萬", "新用戶沒增加", "用戶要先綁卡", "用戶要先提供金鑰", "過去一年報酬 3.5 倍", "可以，先選這幾項。",
         "These users said nothing.", "策略是：突破 20 日高點買進：", "很多用戶說回測太慢", "第一段。\n\n\n第二段 "]
 ok("drop_form_meta:該刪的每句都刪(單獨一句時補「可以，先選這幾項。」／英文補 Sure. Pick these first.)", lambda: (lambda r: (
     all(v in ("可以，先選這幾項。", "Sure. Pick these first.") for v in r.values())
+    and r["The user didn't specify the interval."] == "Sure. Pick these first." and r["可以做，因為用戶只講了小台。"] == "可以，先選這幾項。"
     and r["The user only gave the symbol."] == "Sure. Pick these first." and r["用戶只講了台指期回測"] == "可以，先選這幾項。", r))(
     {d: at.drop_form_meta(d) for d in DROP}))
 ok("drop_form_meta:講事實的句子不刪(用戶不在句首、沒有講說提指定、提供不算提)", lambda: (lambda r: (

@@ -221,7 +221,7 @@ function formUse(el) {
   // 結算(收掉、記 clarify_click)在回合真的送出去那一刻(formSettle)
   FORM.inflight = { msg: text, shown: FORM.shown, direct: true, own: !!own };
   formSending(el, true);
-  submitMessage(text, { typed: true, src: "button", held: true }).then((ok) => {
+  const back = (ok) => {
     if (ok) return;
     // 提早回 false 的路(輸入閘、還在跑)不經 unlock:這裡也清,不然鈕永遠停在「送出中…」
     if (FORM.inflight && FORM.inflight.direct && FORM.inflight.msg === text) FORM.inflight = null;
@@ -229,8 +229,11 @@ function formUse(el) {
     formSending(el, false);
     // 已有專屬的說明(忙碌那一行、失敗卡、安裝卡留著那句)就不再講;什麼都沒多出來才講「沒有送出去」
     if (formLastIn(th) === before) formSlot(el, "form.fail");
-  });
+  };
+  submitMessage(text, { typed: true, src: "button", held: true }).then(back, () => back(false));
 }
+// 卡上現在會送出的那一句(自打的字空白或超長時仍照原字接,只拿來比對)
+const formCardText = (el) => formJoinOwn(formText(el), formOwnOn(el) ? formClean(el._form.own.value) : "");
 // 卡收掉時,沒跟著送出去的自打文字搬進輸入框、接在草稿後面(背景分頁放進那個分頁自己收著的草稿,同 stopRestore)
 function formRescue(el, sentOwn) {
   const f = el._form;
@@ -251,13 +254,14 @@ function formDrop() {
 /* 送出的結算(同 suggest 的三段式):sendDraft 清空輸入框之前記快照(不動 DOM),回合真的送出去(app.js r.started／r.queued)才收掉並記。
    沒經過 sendDraft 的入口(重送、卡片)沒有快照:表單照收,不記。主鈕送出一律 clarify_click,自己描述也是;自打的字與長度不進任何事件 */
 function formSnap(msg) { FORM.inflight = { msg, shown: FORM.shown }; }
+// 是不是卡上那一句:拿送出去的字跟卡現在組得出的句子比,不靠 inflight(安裝失敗後重試那條,inflight 已被 unlock 清掉)
 function formSettle(msg) {
-  const inf = FORM.inflight, mine = !!(inf && inf.direct && inf.msg === msg);
+  const inf = FORM.inflight, live = FORM.live, shown = FORM.shown, mine = !!live && formCardText(live) === msg;
   FORM.inflight = null;
-  if (FORM.live) { formRescue(FORM.live, mine && inf.own); FORM.live.remove(); }
+  if (live) { formRescue(live, mine); live.remove(); }
   Object.assign(FORM, { live: null, shown: false, undoable: mine ? msg : null });
-  if (!inf || inf.msg !== msg || !inf.shown) return;
-  trackFeature(inf.direct ? "clarify_click" : "clarify_missed");
+  if (mine && shown) trackFeature("clarify_click");
+  else if (inf && !inf.direct && inf.msg === msg && inf.shown) trackFeature("clarify_missed");
 }
 // 沒送出去(busy、版本閘、暖機中停止、引擎起不來):表單本來就沒拆;鈕字與「沒有送出去」由 formUse 的 then 處理
 function formUnsend() { FORM.inflight = null; }

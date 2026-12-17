@@ -466,9 +466,9 @@ def extract_form(text, cloud, why):
 # 主要的修法是 _FORM_RULE 的例句,這裡是第二道。「用戶」只在句首或「這個／這位／因為／由於」後面才算,免得刪到
 # 「活躍用戶有 3 萬」「用戶要先綁卡」這種講事實的句子;「提供」不算「提」。
 _FORM_META_RES = (
-    re.compile(r"^(?:這個|这个|這位|这位|因為|因为|由於|由于)?\s*(?:用戶|用户|使用者).{0,6}?(?:講|讲|說|说|提(?!供)|指定)"),
+    re.compile(r"(?:^|這個|这个|這位|这位|因為|因为|由於|由于)\s*(?:用戶|用户|使用者).{0,6}?(?:講|讲|說|说|提(?!供)|指定)"),
     re.compile(r"(?:給|给|出).{0,6}?(?:表單|表单)|(?:表單|表单)標記|(?:表單|表单)标记|寫標記|写标记"),
-    re.compile(r"\bthe user (?:only|did|has|hasn't|wants|said)\b|\bform marker", re.I),
+    re.compile(r"\bthe user (?:only|did(?:n['’]t)?|has(?:n['’]t)?|wants|said)\b|\bform marker", re.I),
 )
 _FORM_META_SPLIT_RE = re.compile(r"(?<=[。！？!?\n])|(?<=\.)(?=\s|$)")
 
