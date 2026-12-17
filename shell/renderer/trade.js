@@ -3326,7 +3326,7 @@ function trDescSegs(vis, alc) { const keep = String(vis || "").split(" · ")[0];
 // Type B 的拒絕(TYPE_B: 「名」…)→ 一句完整的話,名字換成顯示名;其他代碼回 null,照原文那句
 /* runtime 存金額時點名拒絕的那支(「CODE: 「名」…」)→ 句子(同網頁 pfRejectText df9f96df)。NOT_TXF = 統一只下台指期(碼是統一的);
    MARKET_VENUE = 策略的市場跟交易所不符(群益只下台指期、台指期／台股策略綁到加密交易所) */
-function trTwVenueName(id) { return id === "capital" ? t("cap.venue") : t("pres.venue"); }
+function trTwVenueName(id) { return id === "capital" ? t("cap.venue") : id === "sinopac" ? t("sp.venue") : t("pres.venue"); }   // 永豐要寫永豐,不要落到統一
 function trRejectSentence(rc) {
   if (rc.code === "UPDATE_RUNNING") return t("tr.cloud.updRunning");
   // 點名好幾支時最多列三支,其餘「等 N 支」(句子裡的名字寫顯示名;引號在字串裡,多的那段接在引號外)
