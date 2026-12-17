@@ -785,10 +785,12 @@ for (const lang of ["zh", "en"]) {
   const badS = CASES.filter(([k, i, want]) => !dS || !wS || dS[k](i) !== want || wS[k](i) !== want).map(([k, i, want]) => k + JSON.stringify(i) + "→" + want + " 電腦版 " + (dS && dS[k](i)) + " web " + (wS && wS[k](i)));
   ok("成交測試畫面狀態兩邊同一組情境同一個答案(" + CASES.length + " 組)", badS.length === 0, badS.join(";"));
   ok("成交測試分頁位置兩邊同一處(樣本外驗證 → 成交測試 → 程式碼)", order(html, /class="rp-tab"[^>]*data-tab="(\w+)"/g) === "wf,xt,code" && order(web, /class="main-tab"[\s\S]*?data-tab="(\w+)"/g) === "wf,xt,code"); }
-// 歡迎頁①策略卡(wcReco 挑三張):電腦版 0.2.4 跟入門步驟一起拿掉、本機與雲端視角都是(spec first-run-one-answer-2026-12-16 §3、§13 表面表),
-// 網頁的三步清單與卡這次不動——兩邊刻意不同,這裡只鎖電腦版沒有偷偷留一份會跟網頁漂移的挑法
+// 歡迎頁入門步驟與①策略卡(wcReco 挑三張):電腦版本機、雲端視角與網頁工作頁都拿掉(spec first-run-one-answer-2026-12-16 §3);
+// 首頁籤前的〔加到策略組合〕兩邊同一個埋點名 wf_po_add。哪一邊留一份挑法或步驟清單就紅
 { const lib = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "library.js"), "utf8"), wel = fs.readFileSync(path.join(__dirname, "..", "shell", "renderer", "welcome.js"), "utf8");
-  ok("歡迎頁策略卡:電腦版沒有 wcReco／wcCard(spec first-run-one-answer §13:電腦版兩個視角都拿掉,網頁不動)", !/function wcReco\(/.test(lib) && !/function wcCard\(|function wcSince\(/.test(wel)); }
+  ok("歡迎頁策略卡與入門步驟:兩邊都沒有(電腦版 wcReco／wcCard／wcSince、網頁 wcReco／wcCard／#wel_zero)",
+    !/function wcReco\(/.test(lib) && !/function wcCard\(|function wcSince\(/.test(wel) && !/function wcReco\(|function wcCard\(|id="wel_zero"|id="onb_steps"/.test(web));
+  ok("首頁〔加到策略組合〕兩邊同一個埋點名(電腦版 trackFeature、網頁 gaEvent 不帶參數)", /trackFeature\("wf_po_add"\)/.test(wel) && /gaEvent\("wf_po_add"\);/.test(web)); }
 // 策略庫排序(spec library-sort-rows-2026-11-06 §7.3;電腦版與 web 同一批出):key 集合與順序列舉兩邊(電腦版 LIB_SORTS、網頁公開頁 #mp_sort_panel
 // 與工作頁的 data-sort),排序結果拿 11-06 那 17 支各跑一次(公開頁 valueSort、工作頁 listSort),字樣逐字比。任一邊少一項或答案不同一律紅,不留「還沒做」的出口。
 // 推薦順序:Wei 11-07 定三邊同一份「已驗證 → 官方 → 樣本長 → 新」(設計稽核 library-sort-review 第二節第 1 題),電腦版本來就是——公開頁 recoSort 與工作頁都要等於電腦版,不留 NOTE。
@@ -901,8 +903,8 @@ for (const lang of ["zh", "en"]) {
       .map(([n, s, rep, exp]) => n + ":電腦版 " + call(D.since, s, rep) + " / 網頁 " + call(BL.since, s, rep) + " / fixture " + JSON.stringify(exp));
     ok("上架以來判斷兩邊同一個答案(網頁 fixture " + CASES.length + " 組含兩組 /report;libSince ↔ since、libCurveEnd ↔ curveEnd,也對 fixture 的 expect)", !parts.includes(null) && CASES.length > 2 && bad.length === 0, bad.join(";"));
   } }
-// 精選卡「上架以來 N 天＋報酬」那一行(SPEC-v3 §5 表面表那格;參照面 web marketplace 精選卡 sinceLine):web 精選卡與 web 工作頁歡迎卡畫它;
-// 電腦版畫它的歡迎頁卡(wcCard → wcSince)0.2.4 拿掉(spec first-run-one-answer-2026-12-16 §3),策略庫詳情那一行在 check_shell_library;字串逐字比在上面那段
+// 精選卡「上架以來 N 天＋報酬」那一行(SPEC-v3 §5 表面表那格;參照面 web marketplace 精選卡 sinceLine):web 精選卡畫它;
+// 兩邊的歡迎頁卡都已拿掉(spec first-run-one-answer-2026-12-16 §3),策略庫詳情那一行在 check_shell_library;字串逐字比在上面那段
 { const mp = path.join(webDir, "app", "main", "templates", "agent", "marketplace.html");
   const cut = (txt, n) => { const a = txt.indexOf("function " + n + "("); if (a < 0) return ""; let i = txt.indexOf("{", a), d = 0; for (; i < txt.length; i++) { if (txt[i] === "{") d++; else if (txt[i] === "}" && --d === 0) break; } return txt.slice(a, i + 1); };
   if (!fs.existsSync(mp)) ok("精選卡上架以來那一行(旁邊沒有 web 的 marketplace.html:找不到就紅,不 SKIP;設 BLAVE_WEB_DIR)", false);
@@ -910,9 +912,7 @@ for (const lang of ["zh", "en"]) {
     const w = fs.readFileSync(mp, "utf8"), wl = cut(w, "sinceLine"), wf = cut(w, "buildFeatured");
     const webShape = /if \(sn\.days !== null\)[\s\S]*T\.sinceLine[\s\S]*\} else if \(sn\.today\)[^\n]*T\.sinceToday[\s\S]*else \{[\s\S]*T\.sinceTitle[\s\S]*"—"/.test(wl) && /const sn = L\.since\(s\);\s*if \(sn\) card\.appendChild\(sinceLine\(sn\)\);/.test(wf);
     ok("精選卡上架以來那一行:web 精選卡(sinceLine)三態(N 天＋報酬／今天上架／上架以來 —)、沒有上架以來就不畫", webShape, JSON.stringify({ webShape }));
-  }
-  const wwc = cut(web, "wcCard");
-  ok("歡迎頁策略卡上架以來:web 工作頁 wcCard 走 LIB.since → libSinceLine", /const sn = LIB\.since\(s\);\s*if \(sn\) info\.appendChild\(libSinceLine\(sn\)\);/.test(wwc)); }
+  } }
 // ── 側欄策略資料夾(spec strategy-sidebar-folders §10 信任邊界:清單的每一份副本——api、main.js、renderer、web——同一份,改動同 commit)──
 {
   const apiDir = process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), apiPy = path.join(apiDir, "openclaw", "agent_strategies.py");
