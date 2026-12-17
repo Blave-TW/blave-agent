@@ -206,11 +206,11 @@ for vid in sorted(fixed):
 check(not venue_traits.has("binance", "fixed_qty_stops") and not venue_traits.has("okx", "fixed_qty_stops"),
       "a venue that closes the whole position does not declare it")
 R = guard.OWN_CID_RE
-check(R.fullmatch(order._cid()) and R.search("rc261129031500123456") and R.search("x-52DDFAFNrc261129031500123456")
+check(R.fullmatch(order._cid()) and R.search("rc261129031500123456") and R.search("x-YyrV4Thnrc261129031500123456")
       and R.search("t-rc261129031500123456"),
       "OWN_CID_RE: the lib's own cid whole; behind a broker prefix for search")
 check(not any(R.fullmatch(c) for c in ("rc12345", "rc73cfc0461a2d4fd8", "web_rc261129031500123456",
-                                        "rc2611290315001234567", "x-52DDFAFNrc261129031500123456"))
+                                        "rc2611290315001234567", "x-YyrV4Thnrc261129031500123456"))
       and not R.search("rc261129031500123456x"),
       "OWN_CID_RE: a short, hex, prefixed (whole match) or trailing id is not ours")
 

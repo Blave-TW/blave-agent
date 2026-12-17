@@ -217,7 +217,7 @@ check(spot_hosts == {"demo-api.binance.com"},
 # ── 4. attribution recorded from the wire ───────────────────────────────────
 H.WIRE.clear()
 attempt("POST", "https://demo-fapi.binance.com/fapi/v1/order",
-        data="symbol=ETHUSDT&newClientOrderId=x-52DDFAFNrc1&signature=s")
+        data="symbol=ETHUSDT&newClientOrderId=x-YyrV4Thnrc1&signature=s")
 attempt("POST", "https://demo-fapi.binance.com/fapi/v1/order",
         data="symbol=ETHUSDT&newClientOrderId=plain1&signature=s")
 attempt("POST", "https://www.okx.com/api/v5/trade/order", headers={"x-simulated-trading": "1"},

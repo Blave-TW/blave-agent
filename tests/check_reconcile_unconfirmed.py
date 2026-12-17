@@ -345,13 +345,13 @@ MODE["raise"] = None
 from lib import execute  # noqa: E402
 import threading  # noqa: E402
 keep_auto = venue_wiring.auto_place_order
-venue_wiring.auto_place_order = lambda *a, **k: (_ for _ in ()).throw(unknown(cid="x-52DDFAFNtw"))
+venue_wiring.auto_place_order = lambda *a, **k: (_ for _ in ()).throw(unknown(cid="x-YyrV4Thntw"))
 stop, why = threading.Event(), {}
 try:
     execute._place_or_park(KEY, 500.0, None, False, "paper", [{"strategy": "tw_c"}], stop, why)
     check(False, "an unknown slice must not return")
 except RuntimeError:
-    pk = [e for e in parked().values() if e.get("client_order_id") == "x-52DDFAFNtw"]
+    pk = [e for e in parked().values() if e.get("client_order_id") == "x-YyrV4Thntw"]
     check(stop.is_set() and why.get("stop") == "unknown" and len(pk) == 1 and pk[0]["order_id"] is None,
           "TWAP slice unknown: parked by client id, execution stopped")
 venue_wiring.auto_place_order = keep_auto

@@ -212,9 +212,9 @@ def preflight(env_path, expected=EXPECTED_ENV, environ=None, cwd=None):
 # ── transport guard ──────────────────────────────────────────────────────────
 WIRE = []  # one row per order-creating request: {venue, path, ok, why}
 
-_BINANCE_ORDER_IDS = {"/fapi/v1/order": ("newClientOrderId", "x-52DDFAFN"),
-                      "/fapi/v1/algoOrder": ("clientAlgoId", "x-52DDFAFN"),
-                      "/api/v3/order": ("newClientOrderId", "x-GBN6HWR2")}
+_BINANCE_ORDER_IDS = {"/fapi/v1/order": ("newClientOrderId", "x-YyrV4Thn"),
+                      "/fapi/v1/algoOrder": ("clientAlgoId", "x-YyrV4Thn"),
+                      "/api/v3/order": ("newClientOrderId", "x-R2BB6M69")}
 _OKX_ORDER_PATHS = ("/api/v5/trade/order", "/api/v5/trade/order-algo",
                     "/api/v5/trade/batch-orders")
 _OKX_TAG = "96ee7de3fd4bBCDE"

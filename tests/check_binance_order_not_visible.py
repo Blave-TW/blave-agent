@@ -31,7 +31,7 @@ def check(cond, msg):
 
 NOT_EXIST = {"code": -2013, "msg": "Order does not exist."}
 FILLED = {"orderId": 1173539174627, "status": "FILLED", "avgPrice": "67000",
-          "executedQty": "0.001", "origQty": "0.001", "clientOrderId": "x-52DDFAFNt"}
+          "executedQty": "0.001", "origQty": "0.001", "clientOrderId": "x-YyrV4Thnt"}
 CALLS = {"POST": 0, "GET": 0}
 
 

@@ -242,7 +242,7 @@ real = {n: getattr(order_binance, n) for n in ("get_open_orders", "cancel_order"
 def fake_open(env, symbol=None):
     seen_keys.append(env.get("BINANCE_API_KEY"))
     own = {"LEGACYKEY": "legacy", "A2KEY": "a2"}.get(env.get("BINANCE_API_KEY"))
-    return [{"symbol": "BTCUSDT", "order_id": f"{own}-1", "client_order_id": "x-52DDFAFNrc202612080000000001"}]
+    return [{"symbol": "BTCUSDT", "order_id": f"{own}-1", "client_order_id": "x-YyrV4Thnrc202612080000000001"}]
 
 
 order_binance.get_open_orders = fake_open

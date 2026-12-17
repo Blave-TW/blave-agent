@@ -316,7 +316,7 @@ class close_all_relay:
 
 # The id Blave's own orders carry: "rc" + a UTC timestamp to the microsecond (lib.venue_wiring._cid,
 # the order libs' _cid), at the end of the venue's client id — a broker prefix may come before it
-# (Binance x-52DDFAFN, Gate.io t-). A venue that adds no prefix matches it whole (fullmatch).
+# (Binance x-YyrV4Thn, Gate.io t-). A venue that adds no prefix matches it whole (fullmatch).
 OWN_CID_RE = re.compile(r"rc\d{18}$")
 
 

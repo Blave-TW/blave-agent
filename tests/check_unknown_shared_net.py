@@ -168,8 +168,8 @@ class LimitVenue:
         self.calls.append(("place",))
         if self.post_unknown:
             raise unconfirmed.OrderOutcomeUnknown(
-                "order x-52DDFAFNrc1 sent, no answer", venue="binance", venue_symbol="BTCUSDT",
-                client_order_id="x-52DDFAFNrc1")
+                "order x-YyrV4Thnrc1 sent, no answer", venue="binance", venue_symbol="BTCUSDT",
+                client_order_id="x-YyrV4Thnrc1")
         return False  # below the venue minimum: the chase goes to its market remainder
 
     def status(self, oid):
@@ -203,7 +203,7 @@ sent = chase(v)
 rows = errors()
 parks = unconfirmed.load()
 check(v.count("place") == 1 and not sent, f"C1 no re-post, no market remainder ({v.calls}, {len(sent)})")
-check(("cancel_cid", "x-52DDFAFNrc1") in v.calls, f"C1 cancelled by its client id ({v.calls})")
+check(("cancel_cid", "x-YyrV4Thnrc1") in v.calls, f"C1 cancelled by its client id ({v.calls})")
 check(len(parks) == 1 and list(parks.values())[0]["key"] == "BTCUSDT"
       and list(parks.values())[0].get("limit") is True
       and list(parks.values())[0]["netted_room"] == 0.4,

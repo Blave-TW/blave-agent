@@ -87,7 +87,7 @@ def wire(posts, gets=None):
 
 
 FILLED = Resp(200, {"orderId": 77, "status": "FILLED", "avgPrice": "67000", "executedQty": "0.001",
-                    "origQty": "0.001", "clientOrderId": "x-52DDFAFNt"})
+                    "origQty": "0.001", "clientOrderId": "x-YyrV4Thnt"})
 
 
 def place():
@@ -113,7 +113,7 @@ for label, post_answer in (
         check(False, f"POST {label}: must not return a fill")
     except ob.OrderNotConfirmed as e:
         check(len(CALLS["POST"]) == 1 and e.parkable() and e.order_id is None
-              and e.client_order_id == "x-52DDFAFNt1" and e.venue_symbol == "BTCUSDT",
+              and e.client_order_id == "x-YyrV4Thnt1" and e.venue_symbol == "BTCUSDT",
               f"POST {label}: sent once, OrderNotConfirmed carrying the client id ({len(CALLS['POST'])} sends)")
     except Exception as e:
         check(False, f"POST {label}: raised {type(e).__name__}: {e}")
@@ -174,7 +174,7 @@ for label, get_answer in (
         check(False, f"poll {label}: must not return a fill")
     except ob.OrderNotConfirmed as e:
         check(len(CALLS["POST"]) == 1 and str(e.order_id) == "77" and e.parkable()
-              and e.client_order_id == "x-52DDFAFNt1",
+              and e.client_order_id == "x-YyrV4Thnt1",
               f"poll {label} for the whole window: OrderNotConfirmed with the order id, one POST")
     except Exception as e:
         check(False, f"poll {label}: raised {type(e).__name__}: {e}")
@@ -201,8 +201,8 @@ except ob.BinanceError:
 
 # ── query by client id, resolve_unknown_order ───────────────────────────────
 wire([Resp(200, {})], [FILLED])
-o = ob.get_order(ENV, "BTCUSDT", client_order_id="x-52DDFAFNt1")
-check(o["status"] == "FILLED" and "origClientOrderId=x-52DDFAFNt1" in CALLS["GET"][0]
+o = ob.get_order(ENV, "BTCUSDT", client_order_id="x-YyrV4Thnt1")
+check(o["status"] == "FILLED" and "origClientOrderId=x-YyrV4Thnt1" in CALLS["GET"][0]
       and "orderId=" not in CALLS["GET"][0].split("origClientOrderId")[0],
       "get_order(client_order_id=) queries origClientOrderId")
 wire([Resp(200, {})], [FILLED])

@@ -8,7 +8,7 @@ demo-api.binance.com — with keys from demo.binance.com (unlike BingX's VST,
 which reuses live keys).
 
 Broker attribution (Blave) is PER ORDER on Binance, not a header: every order
-placement carries newClientOrderId starting with x-52DDFAFN (USDS-M futures
+placement carries newClientOrderId starting with x-YyrV4Thn (USDS-M futures
 broker ID). This lib builds the id itself — callers pass a plain
 client_order_id suffix and never handle the prefix.
 
@@ -74,7 +74,7 @@ SPOT_LIVE_URL = "https://api.binance.com"
 # that is the separate Spot Test Network, whose keys demo keys are not.
 SPOT_DEMO_URL = "https://demo-api.binance.com"
 
-BROKER_PREFIX = "x-52DDFAFN"  # Blave USDS-M futures broker ID — every order
+BROKER_PREFIX = "x-YyrV4Thn"  # Blave USDS-M futures broker ID — every order
 CID_MAX = 36                  # Binance newClientOrderId hard limit
 
 RETRYABLE_CODES = {-1001}  # internal error / disconnected. Rate limits
@@ -389,7 +389,7 @@ def _send(method, path, env, params=None, signed=True, retries=3, spot=False, pl
 # ── broker client-order-id ───────────────────────────────────────────────────
 
 def _cid(client_order_id=None):
-    """Build the attributed newClientOrderId: x-52DDFAFN + caller suffix (or a
+    """Build the attributed newClientOrderId: x-YyrV4Thn + caller suffix (or a
     time-based one). Raises instead of truncating an over-long caller id —
     silent truncation could collide two intents and break idempotency."""
     suffix = client_order_id or f"{int(time.time() * 1000):x}"
@@ -506,7 +506,7 @@ def place_market_order(env, symbol, direction, qty, client_order_id=None,
     convention — no phantom-trade notification).
 
     client_order_id: unique-per-intent suffix ("mystrat20260709120500"),
-    ≤26 chars — the broker prefix x-52DDFAFN is prepended here. Duplicate ids
+    ≤26 chars — the broker prefix x-YyrV4Thn is prepended here. Duplicate ids
     are rejected by Binance only while the original order is OPEN; a terminal
     order's id is reusable, so treat this as a retry-window guard, not a
     permanent ledger (see OrderNotConfirmed)."""
@@ -1022,13 +1022,13 @@ def get_leverage(env, symbol):
 
 # ── spot execution (MARKET="spot" strategies) ────────────────────────────────
 # Same guard/audit/attribution discipline as the futures layer, different
-# vocabulary: spot broker prefix is x-GBN6HWR2, quantities obey the SPOT
+# vocabulary: spot broker prefix is x-R2BB6M69, quantities obey the SPOT
 # exchangeInfo filters (separate from futures rules), market BUYs can be
 # placed in QUOTE currency (quoteOrderQty — no price conversion, no step
 # math), and the FULL response returns fills inline: no confirm polling.
 # There are no positions and no leverage — inventory is the position.
 
-SPOT_BROKER_PREFIX = "x-GBN6HWR2"  # Blave spot broker ID — every spot order
+SPOT_BROKER_PREFIX = "x-R2BB6M69"  # Blave spot broker ID — every spot order
 
 _spot_rules_cache = {}  # symbol -> spot trading rules (per-process)
 
