@@ -3084,15 +3084,15 @@ msgstr "{prod} not filled after 10 minutes. Exits rely on the file, so none ran 
 
 # 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;設計師 12-18 定字)
 msgid "ctp.evOver"
-msgstr "{prod} still holds more than the target"
+msgstr "{prod} still doesn’t match the target"
 
 # 事件列附註:多出曝險還在(帳上、目標)
 msgid "ctp.evOverNote"
-msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro before checking."
+msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker."
 
 # 本機通知內文:多出曝險還在,每小時提醒
 msgid "ctp.notifOverNote"
-msgstr "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro before checking. You’ll be reminded hourly until it matches."
+msgstr "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker."
 
 # 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
 msgid "ctp.evManual"
@@ -3100,11 +3100,11 @@ msgstr "{prod} held fewer lots than the book, which now matches the account"
 
 # 事件列附註:手動平倉後
 msgid "ctp.evManualNote"
-msgstr "Likely closed by hand at the broker, then re-entered per the strategy. To stop, press Pause Trading."
+msgstr "Likely closed by hand at the broker, and Blave re-entered per the strategy. To stop, press Pause Trading."
 
 # 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
 msgid "ctp.multiAcct"
-msgstr "This computer has more than one {venue} account connected, and CTPro takes only one. Keep one account to send orders via CTPro."
+msgstr "This computer has more than one {venue} account connected, and CTPro takes only one. Disconnect the extra account first."
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
