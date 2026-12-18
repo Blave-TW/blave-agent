@@ -7651,13 +7651,22 @@ function trOvPerf() {
   const mg = trEl("div", "ov-more-grid");
   cells.more.filter((c) => !(local && c[1] === m.trade_count)).forEach((c) => { const x = trPerfCell(c), it = trEl("div", "ov-mi"); it.append(x.sl, x.sv); mg.appendChild(it); });   // 這台電腦沒有交易次數(Wei 裁)
   det.appendChild(mg);
+  requestAnimationFrame(() => trOvMoreSide(mg));
   det.addEventListener("toggle", () => {
+    trOvMoreSide(mg);
     if (det.open === !!TR.ov.more) return;   // 重畫時帶著 open 建出來的那一下不算
     TR.ov.more = det.open; TR.sig.over = null;
     if (det.open && !TR.ov.moreSent) { TR.ov.moreSent = true; trackFeature("ov_more_open"); }
   });
   frag.appendChild(det);
   return frag;
+}
+/* 更多指標的泡泡往哪邊長:欄數跟著寬度自動折(auto-fill),CSS 不知道一格落在哪一欄——排好之後量,
+   從格子左緣往右放不下 260 的那幾格改往左長(.tip-l),泡泡才不會被內容欄裁掉(check_shell_tip_wrap ②) */
+function trOvMoreSide(mg) {
+  if (!mg || !mg.isConnected || !mg.getBoundingClientRect) return;
+  const right = mg.getBoundingClientRect().right;
+  mg.querySelectorAll(".ov-mi").forEach((it) => { const tip = it.querySelector(".tip"), w = tip ? Math.max(260, tip.offsetWidth) : 260; it.classList.toggle("tip-l", it.getBoundingClientRect().left + w > right); });
 }
 // 「自 MM/DD 起算」:平台這份的起算點比本機曲線第一點晚超過 1 天才出(C-8.1);不同年寫 YYYY/MM/DD
 function trOvSinceEl(P) {
