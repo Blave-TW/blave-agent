@@ -7668,11 +7668,12 @@ function trFlMulti() {
 }
 const trFlVenue = (v) => (v ? trVenueLabel(v, true) : "");
 // 金額字(原幣、千分位、兩位;負號 U+2212):TWD 整數(同總權益)
-function trFlMoney(v, ccy, signed) {
+// noUnit:表上幣別另外畫成一格小字,只借 ccy 決定小數位
+function trFlMoney(v, ccy, signed, noUnit) {
   if (typeof v !== "number" || !isFinite(v)) return null;
   const a = Math.abs(v), s = ccy === "TWD" ? Math.round(a).toLocaleString("en-US") : a.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const z = Number(s.replace(/,/g, "")) === 0;
-  return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy ? " " + ccy : "");
+  return (signed && !z ? (v > 0 ? "+" : "−") : "") + s + (ccy && !noUnit ? " " + ccy : "");
 }
 // 台北日(YYYY-MM-DD,api 已照日切算好)→ 畫面的字:框的事實句 MM/DD、表上 YYYY/MM/DD
 const trFlMD = (day) => (typeof day === "string" && day.length === 10 ? day.slice(5, 7) + "/" + day.slice(8, 10) : "—");
@@ -8025,7 +8026,7 @@ function trOvFlows() {
     if (multi) tr.appendChild(trEl("td", "acct", trFlVenue(r.venue)));
     tr.appendChild(trEl("td", "type", t(trFlowTypeKey(r))));
     const am = trEl("td", "num amt" + (a.muted ? " muted" : ""));
-    const ms = trFlMoney(a.v, null, true); am.append(ms == null ? "—" : ms); if (ms != null && r.currency) am.appendChild(trEl("span", "ccy", r.currency));
+    const ms = trFlMoney(a.v, r.currency, true, true); am.append(ms == null ? "—" : ms); if (ms != null && r.currency) am.appendChild(trEl("span", "ccy", r.currency));
     tr.appendChild(am);
     tr.appendChild(trEl("td", "src", t(trFlowSrcKey(r)) + (st ? " · " + t(st) : "")));
     if (editable) {
@@ -8048,7 +8049,7 @@ function trOvFlows() {
     totals.forEach((x, i) => {
       const tr = trEl("tr", i ? "" : "first"), span = (multi ? 3 : 2);
       const lc = trEl("td", "", t("tr.fl.total", { d: trFlYMD(P.since) })); lc.colSpan = span; tr.appendChild(lc);
-      const am = trEl("td", "num amt"); am.append(trFlMoney(x.v, null, true)); am.appendChild(trEl("span", "ccy", x.ccy)); tr.appendChild(am);
+      const am = trEl("td", "num amt"); am.append(trFlMoney(x.v, x.ccy, true, true)); am.appendChild(trEl("span", "ccy", x.ccy)); tr.appendChild(am);
       const rest = trEl("td", ""); rest.colSpan = editable ? 2 : 1; tr.appendChild(rest);
       tf.appendChild(tr);
     });
@@ -8152,7 +8153,8 @@ function trFlPop(row, anchor) {
       S.ov.focusFk = { fk, final: false };
       trFlPopClose(true);
       S.ov.at = Date.now(); S.sig.over = null;
-      trLoadCurve().then(() => { if (S.ov.focusFk) { S.ov.focusFk.final = true; trFlFocusBack($("tr-over")); } });   // 不用等重算:後端是現算的
+      // 不用等重算:後端是現算的。記號鈕是重畫後下一格才放,等它放好再退回「新增」
+      trLoadCurve().then(() => requestAnimationFrame(() => requestAnimationFrame(() => { if (S.ov.focusFk) { S.ov.focusFk.final = true; trFlFocusBack($("tr-over")); } })));
       return;
     }
     execs.forEach((b) => { b.disabled = b.dataset.need === "1" && !b.dataset.ok; });
