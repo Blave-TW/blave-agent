@@ -520,7 +520,7 @@ html.ws-sc .side-gate { display: none; }
 .pf-act.ov-hit::before { content: ""; position: absolute; inset: -11px -8px; }   /* 有邊框:上下各多溢出 1 才到 44(設計稽核 D1) */
 .pf-state.ov-off { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-8) var(--space-12); }
 .ov-since { font-size: 12px; color: var(--ink-3); position: relative; }
-.ov-since::before { content: ""; position: absolute; top: calc(50% - 22px); bottom: calc(50% - 22px); left: -4px; right: -4px; }   /* 熱區 44(設計稽核 B3) */
+.ov-since::before { content: ""; position: absolute; inset: -19px -4px -7px; }   /* 熱區 44:往上長(往下會被六格 .stat 蓋住,設計複驗量到 40) */
 .ov-since + .tip { left: auto; right: 0; width: max-content; max-width: 260px; }
 /* 「更多指標」:原生 details;summary 只到字與 chevron(不是整列),外觀 28、熱區 44;chevron 純 CSS,收起朝下、展開朝上 */
 details.ov-more { margin-top: var(--space-8); }

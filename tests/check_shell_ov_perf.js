@@ -218,5 +218,8 @@ const texts = (all, c) => cls(all, c).map((n) => n.textContent);
     const en = c3.f(r, true, b); c3.LANG = "zh"; const zh = c3.f(r, true, (d) => d + " 資金跳了 +1"), one = c3.f(r, false, (d) => d + " 資金跳了 +1");
     ok("多所事實句:en 所名放句首接冒號、zh 接在日期後面;只有一所不帶所名(設計稽核 §5)", en === "Capital Futures: Funds jumped +1 on 10/19" && zh === "10/19 Capital Futures 資金跳了 +1" && one === "10/19 資金跳了 +1", J([en, zh, one])); }
   ok("沒生效的框:事實句尾接「 · 沒生效」;多幣別合計只在第一列寫起日(設計稽核 §5、D3)", /\+ \(off \? " · " \+ t\("tr\.fl\.noEffect"\) : ""\);/.test(src) && /trEl\("td", "", i \? "" : t\("tr\.fl\.total"/.test(src));
+  { const css = fs.readFileSync(path.join(R, "trade.css"), "utf8"), m = /^\.ov-since::before \{[^}]*inset: (-?\d+)px (-?\d+)px (-?\d+)px;/m.exec(css);
+    // 開發版 elementFromPoint 量到 45(字高 18 + 上 19 + 下 7);往下長會被六格 .stat 蓋住(設計複驗量到 40)
+    ok("「自 MM/DD 起算」tooltip 熱區 44、往上長(往下只溢出 7,不伸進六格)", !!m && 18 - Number(m[1]) - Number(m[3]) >= 44 && -Number(m[3]) <= 7, m && m[0]); }
   console.log(red ? red + " 紅" : "ALL PASS"); process.exit(red ? 1 : 0);
 })();
