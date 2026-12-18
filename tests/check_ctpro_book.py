@@ -1260,6 +1260,12 @@ check(r_false is False and r_true is True and r_comment is False, "A6 lib_ready 
 open(_lf, "w").write('B_READY = True\n')
 _li = _cl.local_info()
 check(_li.get("lib_ready") is True, f"A7 the status doc carries lib_ready (the app's CTPro entry reads it)")
+_cl.WORKSPACE = os.path.join(TMP, "noroute", "ws")   # no credentials/ctpro_route.json beside it
+os.makedirs(os.path.join(_cl.WORKSPACE, "lib"), exist_ok=True)
+open(os.path.join(_cl.WORKSPACE, "lib", "ctpro_route.py"), "w").write("B_READY = True\n")
+_li = _cl.local_info()
+check(_li.get("route") is None and _li.get("lib_ready") is True,
+      f"A7b no route yet (the setup's first step): the status doc carries lib_ready too, so the entry can show ({_li})")
 _cl.WORKSPACE = _ws0
 src_lib = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
 check(re.search(r"^B_READY = False$", src_lib, re.M) is not None, "A8 the shipped lib's B_READY line is the shape lib_ready reads")
