@@ -107,6 +107,8 @@ ALLOWED = frozenset({
     "report_pause", "report_resume", "report_run_now", "report_delete",
     "report_edit_pending", "preferences_set", "tz_set", "reply_lang_set",
     "book_account_confirm", "version_restore", "stats_refresh", "rename_strategy",
+    # 多帳戶改帳戶名:電腦版一個帳戶一支對帳器(spec desktop-multi-account-2026-12-17 §4.3)
+    "account_rename",
     # 拉回:only the app's main process sends it (shell/daemon.js MAIN_ONLY_COMMANDS), with the files
     # staged under state/transfer_in/ — a 16 KB command file cannot carry them
     "strategy_import",
@@ -124,8 +126,6 @@ CLOUD_ONLY = frozenset({
     "strategy_export",
     # 更新雲端主機(runtime/ws_update.py):本機的 workspace 跟著 app 更新
     "workspace_update",
-    # 多帳戶改帳戶名(api 多帳戶 E 批):多帳戶第一版只做 Linux 雲端,電腦版只有原本那個帳戶
-    "account_rename",
 })
 # Not in the api's list at all: the desktop's own 統一期貨 connect flow
 # (runtime/president_connect.local_dispatch). Only the app's main process sends
@@ -441,20 +441,25 @@ def _write_json_atomic(path, doc):
 def _funded_names(cfg):
     """Strategy names the portfolio config actually puts money on — the cloud's `deployed`
     signal, mirrored from api openclaw/agent_overview._funded: `amounts` (else the legacy
-    `weights`), finite and > 0; 0 is "paused, converge to flat", not deployed."""
+    `weights`), finite and > 0; 0 is "paused, converge to flat", not deployed. With several
+    accounts a member's money is its `amounts` plus its added accounts' `allocations` cells —
+    lib/accounts.funded's rule, through the runtime's copy of scoped_total (exec_style; this runs
+    every status round, so no workspace code)."""
     if not isinstance(cfg, dict):
         return set()
     alloc = cfg.get("amounts")
+    rows = cfg.get("allocations") if isinstance(alloc, dict) and isinstance(cfg.get("allocations"), dict) else {}
     if not isinstance(alloc, dict):
         alloc = cfg.get("weights")
     if not isinstance(alloc, dict):
         return set()
+    import exec_style
     out = set()
     for name, v in alloc.items():
         if not isinstance(name, str) or not name or isinstance(v, bool):
             continue
         try:
-            f = float(v)
+            f = float(v) + exec_style._scoped_total(rows.get(name))
         except (TypeError, ValueError):
             continue
         if math.isfinite(f) and f > 0:
@@ -1255,7 +1260,8 @@ class ReconcilerSupervisor:
         """Starts one. confirm=False on Windows hands back the child before it
         holds its lock — the caller confirms it (tick); None = started."""
         import command_listener as cl
-        block = cl._contracts_start_block()  # a rolled-back lib/ must not trade a switch it ignores
+        # a rolled-back lib/ must not trade a switch it ignores — this account's own (a crypto one never holds)
+        block = cl._contracts_start_block(self.account) if self.account else cl._contracts_start_block()
         if block:
             if self._start_block_noted != block:  # once per reason, not every respawn try
                 self._start_block_noted = block
@@ -1362,6 +1368,19 @@ def _lib_accounts_version(ws):
     return int(m.group(1)) if m else 0
 
 
+def handshake(cl, ws, acc):
+    """The desktop's accounts handshake (spec desktop-multi-account §4.2): this runtime takes accounts
+    (ACCOUNTS_CAPS) and the workspace lib is LOCAL_ACCOUNTS_LIB or newer — the lower of the file (what a
+    reconciler started now loads) and the module this daemon loaded (what multi_account / unrunnable /
+    owner_of answer with): the app copies lib/ in only before the daemon starts (shell syncOfficialOnUpdate),
+    so the two differ only after a hand edit — then the older one decides. One answer for the plan, the
+    report's caps and the add-account gate."""
+    if acc is None:
+        return False
+    lib_version = min(_lib_accounts_version(ws), getattr(acc, "ACCOUNTS_VERSION", 0) or 0)
+    return getattr(cl, "ACCOUNTS_CAPS", 0) >= 1 and lib_version >= LOCAL_ACCOUNTS_LIB
+
+
 def local_plan(cl, ws):
     """manager/start_reconciler.sh's plan() for the desktop: (mode, run, off).
       ("single", [None], [])        one account (or a lib from before accounts): today's one reconciler
@@ -1387,11 +1406,7 @@ def local_plan(cl, ws):
                       if r.get("bound") and not (hasattr(acc, "asleep") and acc.asleep(a)))
     ids = cl._in_workspace(bound)
     unrunnable = getattr(acc, "unrunnable", None)
-    # the lower of the file (what a reconciler started now loads) and the module this daemon loaded (what
-    # multi_account / unrunnable / owner_of answered with): the app copies lib/ in only before the daemon starts
-    # (shell syncOfficialOnUpdate), so the two differ only after a hand edit — then the older one decides
-    lib_version = min(_lib_accounts_version(ws), getattr(acc, "ACCOUNTS_VERSION", 0) or 0)
-    if getattr(cl, "ACCOUNTS_CAPS", 0) >= 1 and lib_version >= LOCAL_ACCOUNTS_LIB:
+    if handshake(cl, ws, acc):
         skip = list(cl._in_workspace(unrunnable, ids)) if unrunnable else []
         return ("accounts", [a for a in ids if a not in skip], skip)
     bare = [a for a in ids if not _scoped(a)]
@@ -1449,8 +1464,9 @@ class AccountSupervisors:
     ROUND_MARKER = ReconcilerSupervisor.ROUND_MARKER
 
     def __init__(self, workspace, child_env, pid_cmdline, child_kw, secret_line=None, plan=None,
-                 owner_of=None, trip_account_halt=None):
+                 owner_of=None, trip_account_halt=None, takes=None):
         self.ws = os.path.realpath(workspace)
+        self._takes_fn = takes
         self._args = (workspace, child_env, pid_cmdline, child_kw)
         self._secret_line = secret_line
         self._plan_fn = plan
@@ -1502,6 +1518,14 @@ class AccountSupervisors:
     def multi(self):
         return self.plan[0] != "single"
 
+    def takes_accounts(self):
+        """The handshake holds now (handshake()): an account may be added here, and the report says so (caps)."""
+        try:
+            return bool(self._takes_fn and self._takes_fn())
+        except Exception as e:
+            _log(f"accounts handshake not read ({type(e).__name__})")
+            return False
+
     def _legacy_key(self):
         keys = list(self._sups)
         if None in keys:
@@ -1551,9 +1575,12 @@ class AccountSupervisors:
         self._replan.set()
 
     def replan(self, timed=False):
+        """Plan now. Only the timed one moves the next timed one (ACCOUNT_REPLAN_S on): commands coming
+        faster than that must not keep the rollback count from ever being taken (audit N1)."""
         with self._lock:
             self._replan.clear()
-            self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
+            if timed:
+                self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
             self._apply(self._compute(timed))
 
     def _apply(self, plan):
@@ -1623,7 +1650,6 @@ class AccountSupervisors:
             self._wanted = True
             self._held.clear()
             self._replan.clear()
-            self._next_plan_at = time.time() + ACCOUNT_REPLAN_S
             self._apply(self._compute())
             if not self._sups:
                 self._wanted = False   # a refused start leaves the machine stopped, as before it
@@ -1799,6 +1825,7 @@ class Daemon:
         self.sup = AccountSupervisors(
             workspace, _reconciler_env(cl._local_child_env), cl._pid_cmdline, cl._child_kw,
             secret_line=secret_line_all, plan=lambda: local_plan(cl, self.ws), owner_of=self._owner_of,
+            takes=lambda: handshake(cl, self.ws, cl._accounts_lib()),
             trip_account_halt=lambda acct: cl._trip_account_halt(
                 acct, "this computer's app does not run several exchange accounts yet; this account is "
                       "stopped until the app and the workspace are updated", "reconciler", keep=True))
@@ -2130,9 +2157,13 @@ class Daemon:
             os.makedirs(d, exist_ok=True)
         self.sup.reap_orphan()
         cl._LOCAL_HOST = self.sup
-        cl.LOCAL_ACCOUNTS_READY = True   # one supervisor per account is here (spec §4.3: R2's platform gate reads it)
+        cl.LOCAL_ACCOUNTS_READY = True   # one supervisor per account is here (spec §4.3: the add-account gate reads it)
         import reconciler_presence  # the reporter's presence check reads the host from here
         reconciler_presence.LOCAL_HOST = self.sup
+        try:   # = web_bridge on the Linux cloud: the report's caps.accounts names this runtime (spec §4.3)
+            self.reporter.write_runtime_caps(getattr(cl, "ACCOUNTS_CAPS", 0))
+        except Exception as e:
+            _log(f"runtime_caps.json not written ({type(e).__name__})")
         # Real-money Binance opens for THIS process only. Every `credentials`
         # command that reaches it is HMAC-signed by the app, and the app's main
         # process runs its own permission check first for the UX

@@ -251,9 +251,12 @@ def local_accounts_host():
 
 def account_absent(host, account):
     """absent() for one account's reconciler on the desktop (spec desktop-multi-account §4.2 call-site table): its
-    own hold and heartbeat, and its own supervisor under that supervisor's lock."""
+    own hold and heartbeat, and its own supervisor under that supervisor's lock — and the machine's update hold too
+    (a workspace update swapping lib/ is every account's; audit desktop-ma-r1 N2)."""
     _hb, _last, state = host.account_files(account)
-    if update_hold_fresh(state) or heartbeat_live(state):
+    ws = getattr(host, "ws", None)
+    if update_hold_fresh(os.path.join(ws, "state") if ws else None) or update_hold_fresh(state) \
+            or heartbeat_live(state):
         return False
     return bool(host.idle_for_sure(account=account))
 

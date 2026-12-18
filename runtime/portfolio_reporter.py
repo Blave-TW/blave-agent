@@ -113,13 +113,20 @@ RUNTIME_VERSION = atomic_file.read_version(os.path.join(os.path.dirname(os.path.
 
 # The runtime half of the accounts handshake (spec multi-account-per-host v3 §4.2, §13): the web bridge
 # writes it at start, naming this runtime's version; manager/start_reconciler.sh runs one reconciler per
-# account only while it names the runtime in <base>/current. Linux cloud only: the desktop and Windows
-# keep one reconciler (§4.2 M9).
+# account only while it names the runtime in <base>/current. The Linux cloud, and the desktop whose daemon
+# runs one reconciler per account with its handshake holding (local_daemon writes it, spec
+# desktop-multi-account §4.3); a Windows cloud machine keeps one reconciler (§4.2 M9).
 RUNTIME_CAPS_PATH = os.path.join(WORKSPACE_STATE, "runtime_caps.json")
 
 
 def _accounts_platform():
-    return sys.platform.startswith("linux") and os.environ.get("BLAVE_AGENT_LOCAL") != "1"
+    if os.environ.get("BLAVE_AGENT_LOCAL") == "1":
+        # the daemon's own answer (local_daemon.AccountSupervisors.takes_accounts), read through the host it
+        # registered — this module never imports command_listener
+        import reconciler_presence
+        takes = getattr(reconciler_presence.LOCAL_HOST, "takes_accounts", None)
+        return bool(callable(takes) and takes())
+    return sys.platform.startswith("linux")
 
 
 def write_runtime_caps(accounts):

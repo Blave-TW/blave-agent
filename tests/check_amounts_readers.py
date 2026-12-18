@@ -73,13 +73,16 @@ ALLOWED = {
     ("runtime/command_listener.py", "_signal_gate_baseline"): "the gate's members: the original account's route or "
                                                               "an added account's cell, dollars summed (§5.5)",
     ("runtime/command_listener.py", "_restart_reconciler"): "Windows service setup only; Windows has one account (§4.2)",
-    ("runtime/command_listener.py", "_contracts_start_block"): "TW futures only (§3.5, out of the first version)",
+    ("runtime/command_listener.py", "_contracts_start_block"): "TW futures only: an added account reads its own "
+                                                               "`allocations` cells (spec desktop-multi-account §4.3)",
     ("runtime/portfolio_reporter.py", "tw_lots"): "TW futures only (§1)",
     ("runtime/portfolio_reporter.py", "_recomputed_since"): _RUNTIME_C,
     ("runtime/portfolio_reporter.py", "downtime_pause_view"): _RUNTIME_C,
     ("runtime/portfolio_reporter.py", "funded"): "the report's `funded`: adds every account's allocations (the runtime cannot import lib; = agent_turn._trading_amounts)",
     ("runtime/save_routing.py", "report"): _RUNTIME_C,
-    ("runtime/local_daemon.py", "_funded_names"): "desktop only, one account (§3.5: the desktop spec handles it)",
+    ("runtime/local_daemon.py", "_funded_names"): "the app's strategy telemetry: `amounts` plus every account's "
+                                                  "allocations (exec_style._scoped_total = lib/accounts.funded's rule; "
+                                                  "spec desktop-multi-account §4.3)",
     ("runtime/command_listener.py", "_funded_names"): "the automatic re-backtest skips a funded strategy, read as lib trades: "
                                                       "the UI mirror first, `amounts` plus every account's allocations, and a "
                                                       "pre-08-03 config's `weights` > 0 (tests/check_auto_rebacktest.py pins it "

@@ -929,10 +929,12 @@ def _check_com():
 
 # ── bind / probe / start ─────────────────────────────────────────────────────
 
-def _bind(b, push):
+def _bind(b, push, account=None):
+    """`account`: "new" from 〔新增帳戶〕 (群益 added beside the accounts here: nothing evicted, no machine HALT),
+    or 群益's own id; None = the bind as before (spec desktop-multi-account §4.3)."""
     _LOCAL["pending"] = b
     try:
-        _cl()._cmd_credentials({"env": _bound_env(b)})
+        out = _cl().broker_bind(_cl().venue_traits.CAPITAL, _bound_env(b), account)
     finally:
         _LOCAL["pending"] = None
     # new credentials: the old login result and worker are someone else's answer
@@ -940,6 +942,8 @@ def _bind(b, push):
     _set_secrets(b)
     for sec in ("probe", "worker"):
         _update(sec, reset=True, status="idle")
+    if account is not None and isinstance(out, dict) and out.get("account"):
+        return {"bind": "ok", "account": out["account"]}   # the id the bind gave it ("new": the added 群益's)
     return {"bind": "ok"}
 
 
@@ -1064,9 +1068,12 @@ def local_dispatch(args, deferred_cls, push=None):
     if os.environ.get("BLAVE_AGENT_LOCAL") != "1":
         _refuse("NOT_LOCAL", "capital_local runs on the desktop app only")
     op = args.get("op") if isinstance(args, dict) else None
-    allowed = {"op", "sealed"} if op in ("bind", "secrets") else {"op", "after_unlock"} if op == "probe" else {"op"}
+    allowed = {"op", "sealed", "account"} if op == "bind" else {"op", "sealed"} if op == "secrets" \
+        else {"op", "after_unlock"} if op == "probe" else {"op"}
     if op not in LOCAL_OPS or set(args) - allowed:
         _refuse("BAD_ARGS", "unknown capital_local shape")
+    if "account" in args and not _cl().broker_account_ok(args["account"]):
+        _refuse("BAD_ARGS", "account is \"new\" or 群益's account id")
     if op == "probe" and "after_unlock" in args and args["after_unlock"] is not True:
         _refuse("BAD_ARGS", "after_unlock is true or absent")
     if not IS_WINDOWS:
@@ -1092,7 +1099,7 @@ def local_dispatch(args, deferred_cls, push=None):
         b = _bundle(open_sealed(args.get("sealed")))
         if not cc.lib_supports_vault():
             _refuse("LIB_OUTDATED", "update the workspace before binding 群益")
-        job = lambda push: _bind(b, push)  # noqa: E731
+        job = lambda push: _bind(b, push, args.get("account"))  # noqa: E731
     elif op == "setup":
         job = lambda push: run_setup(push)  # noqa: E731
     elif op == "probe":

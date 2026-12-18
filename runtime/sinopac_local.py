@@ -398,9 +398,10 @@ def _set_secrets(b):
     _SEAL["secrets"] = {k: b[k] for k in ("api_key", "secret_key", "person_id", "ca_password", "live")}
 
 
-def _bind(b, push=None):
+def _bind(b, push=None, account=None):
     """The file the user chose, opened here with the one-field rule (sinopac_connect.open_pfx), then
-    stored; no login here. A refusal leaves whatever was bound before untouched."""
+    stored; no login here. A refusal leaves whatever was bound before untouched. `account`: "new" from
+    〔新增帳戶〕 (永豐 added beside the accounts here, nothing evicted), or 永豐's own id; None = the bind as before."""
     import sinopac_connect
     path = b.get("src") or sinopac_service.paths(WORKSPACE)["pfx"]
     try:
@@ -422,7 +423,7 @@ def _bind(b, push=None):
     # not a first connect (which still walks setup / sign / start in the app's box)
     rekey = os.path.exists(os.path.join(WORKSPACE, sinopac_service.WANTED))
     _W.stop_now("rebinding")
-    out = sinopac_connect.store_cert(data, b, local=True)
+    out = sinopac_connect.store_cert(data, b, local=True, account=account)
     _set_secrets(dict(b, ca_password=b["ca_password"] or b["person_id"]))
     if rekey:
         _resume_after_rebind(push)
@@ -510,9 +511,12 @@ def local_dispatch(args, deferred_cls=None, push=None):
     if os.environ.get("BLAVE_AGENT_LOCAL") != "1":
         raise Refused("NOT_LOCAL", "sinopac_local runs on the desktop app only")
     op = args.get("op") if isinstance(args, dict) else None
-    allowed = {"op", "sealed"} if op in ("bind", "secrets") else {"op", "expect"} if op in _LOGIN_OPS else {"op"}
+    allowed = {"op", "sealed", "account"} if op == "bind" else {"op", "sealed"} if op == "secrets" \
+        else {"op", "expect"} if op in _LOGIN_OPS else {"op"}
     if op not in LOCAL_OPS or set(args) - allowed or (op in _LOGIN_OPS and "expect" not in args):
         raise Refused("BAD_ARGS", "unknown sinopac_local shape")
+    if "account" in args and not _cl().broker_account_ok(args["account"]):
+        raise Refused("BAD_ARGS", "account is \"new\" or 永豐's account id")
     if "futures" not in venue_traits.verified_modes(sinopac_service.VENUE):
         raise Refused("NOT_OPEN", "永豐 futures is not open yet")
     if op == "secrets":
@@ -525,7 +529,7 @@ def local_dispatch(args, deferred_cls=None, push=None):
         import sinopac_connect
         if sinopac_connect._busy.locked():  # a step (or the key change's own resume) is logging in
             raise Refused("BUSY", "another 永豐 step is running")
-        return _bind(_bundle(open_sealed(args.get("sealed")), need_src=True), push)
+        return _bind(_bundle(open_sealed(args.get("sealed")), need_src=True), push, args.get("account"))
     if op == "stop":
         _drop_wanted()
         _W.stop_now("asked")

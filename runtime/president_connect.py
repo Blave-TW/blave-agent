@@ -1334,7 +1334,9 @@ def local_shutdown():
     _LOCAL["secrets"] = None
 
 
-def _local_cert(b, push):
+def _local_cert(b, push, account=None):
+    """`account`: "new" from 〔新增帳戶〕 (統一 added beside the accounts here: nothing evicted, no machine HALT),
+    or 統一's own id; None = the bind as before (spec desktop-multi-account §4.3)."""
     p = _paths()
     # the file is checked before the section is touched: a wrong file / password while a
     # certificate is in use must not wipe its status and expiry (the worker keeps logging in
@@ -1369,7 +1371,7 @@ def _local_cert(b, push):
         data = None
         _LOCAL["pending"] = b
         try:
-            _cl()._cmd_credentials({"env": _bound_env(b)})
+            bound = _cl().broker_bind(_cl().venue_traits.PRESIDENT, _bound_env(b), account)
         finally:
             _LOCAL["pending"] = None
     except Exception as e:
@@ -1389,8 +1391,11 @@ def _local_cert(b, push):
             issuer_checked=meta["issuer_checked"])
     _LOCAL["worker"].stop("certificate replaced")
     _set_secrets(b)
-    return {"cert": {"not_after": meta["not_after"], "issuer_checked": meta["issuer_checked"]},
-            "env": "live" if b["live"] else "test"}
+    out = {"cert": {"not_after": meta["not_after"], "issuer_checked": meta["issuer_checked"]},
+           "env": "live" if b["live"] else "test"}
+    if account is not None and isinstance(bound, dict) and bound.get("account"):
+        out["account"] = bound["account"]   # the id the bind gave it ("new": the added 統一's)
+    return out
 
 
 def _env_account():
@@ -1509,7 +1514,7 @@ def _local_jobs(op, args):
         b = _bundle(open_sealed(args.get("sealed")), need_src=True)
         if not lib_supports_vault():
             _refuse("LIB_OUTDATED", "update the workspace before binding 統一期貨")
-        return lambda push: _local_cert(b, push)
+        return lambda push: _local_cert(b, push, args.get("account"))
     if op == "probe":
         if _LOCAL["secrets"] is None:
             _refuse("NO_SECRETS", "the app has not handed over the 統一 credentials")
@@ -1542,10 +1547,12 @@ def local_dispatch(args, deferred_cls, push=None):
     if os.environ.get("BLAVE_AGENT_LOCAL") != "1":
         _refuse("NOT_LOCAL", "president_local runs on the desktop app only")
     op = args.get("op") if isinstance(args, dict) else None
-    allowed = {"op", "sealed"} if op in ("cert", "secrets") else \
+    allowed = {"op", "sealed", "account"} if op == "cert" else {"op", "sealed"} if op == "secrets" else \
         {"op", "env", "url", "expect"} if op == "host" else {"op", "expect"} if op in _LOGIN_OPS else {"op"}
     if op not in LOCAL_OPS or set(args) - allowed or (op in _LOGIN_OPS and "expect" not in args):
         _refuse("BAD_ARGS", "unknown president_local shape")
+    if "account" in args and not _cl().broker_account_ok(args["account"]):
+        _refuse("BAD_ARGS", "account is \"new\" or 統一's account id")
     if op == "host" and not (("env" in args) != ("url" in args) and (args.get("env") in ("test", "live")
                                                                      or isinstance(args.get("url"), str))):
         _refuse("BAD_ARGS", "host takes {env: test|live} or {url}")
