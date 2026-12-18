@@ -256,6 +256,9 @@ for t in (100, 140, 180):
     r = dict(r, **{k: x for k, x in f.items() if x is not None})
 check(seq == ["counting", "counting", "short"], f"S11 nothing in flight, account short: the write-off only after the count ({seq})")
 check(cs(1, row_(1), 2, 100)[0] == "extra", "S12 more than the book, nothing in flight: the user's")
+check(cs(1, row_(2, [2, 2], halted_at=3, reminded_at=50.0), 1, 100)[1].get("reminded_at", "x") is None
+      and cs(1, row_(1, halted_at=3, reminded_at=50.0), 1, 100)[1].get("reminded_at", "x") is None,
+      "S12b the account back at the book: the HALT mark and the reminder clock end with the anomaly")
 check(cs(1, row_(1), 0, 100, rolling=True) == ("roll", {"roll_short": 100.0}),
       "S13 inside a roll window: nothing judged, the short marked roll-born")
 check(cs(1, row_(2, [2, 2]), 0, 100, rolling=True) == ("roll", {}), "S14 …with a segment open: nothing judged either")
@@ -653,6 +656,17 @@ rc._ctpro_place("capital", "TMF", -1, True)
 CLK[0] += 10
 rc._ctpro_place("capital", "TMF", 2, False)
 check(in_file() == 0, "P4c …but past the book (2 on a book of 1, the file at 0 unfilled): waits")
+setup("capital", held=0)
+st = cr._load_state()
+st["TMF"]["at"] = CLK[0] - 600
+cr._save_state(st)
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", 2, False)
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", -1, True)
+check(in_file() == 1, "P4d the file at 2 unfilled (book 0), the strategy down to 1: 1 written (toward the book is no add)")
+CLK[0] += 10
+cr.write_target("capital", "TMF", 0, base=0, source="reconciler")   # P5 starts from a file at 0
 # reconcile: the diff starts at the file
 calls = []
 pf.aggregate_portfolio = lambda: {"TMF": {"side": "long", "size": 0.0, "exchange": "capital",
