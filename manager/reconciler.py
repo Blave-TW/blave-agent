@@ -1014,10 +1014,11 @@ def _ctpro_claim(acct, positions, read_began):
             span = [book, row['target']] + (row.get('span') or [])
             reads = len((fields.get('odd') or {}).get('reads') or [])
             n_months = len(((positions or {}).get(root) or {}).get('months') or {})
-            # two months at once read as one root is most likely a roll no window knew (先開後平): no "close the extra"
-            added = n_months <= 1 and ctpro_route.manual_add(book, held, bool(row.get('span')) or row['target'] != book)
+            # more of its own side than every target (a manual add, CTPro over-sending): the same rule, figure and steps as
+            # the hourly reminder (UX audit F4); two months at once is most likely a roll no window knew: no "close the extra"
+            over = n_months <= 1 and ((held > 0 and held > max(span) >= 0) or (held < 0 and held < min(span) <= 0))
             msg = ctpro_route.unexplained_words(venue, root, book, held, min(span), max(span), reads, en=_en(),
-                                                added=added, months=n_months)
+                                                added=over, months=n_months)
             guard.audit('ctpro_unexplained', venue=venue, symbol=root, book=book, held=held,
                         target=row.get('target'), span=row.get('span'), reads=reads)
             _park_unexplained(msg, root, venue, f"ctpro:{venue}:{root}@{(fields.get('odd') or {}).get('since')}")
@@ -1039,7 +1040,7 @@ def _ctpro_claim(acct, positions, read_began):
                                                                                  over=over),
                                    {'kind': 'ctpro_lag', 'why': 'unexplained', 'p1': True, 'reminder': True,
                                     'count': n, 'target': row.get('target'), 'held': held, 'since': float(read_began),
-                                    'over': over, **({'added': held - book} if added else {}),
+                                    'over': over, 'months': n_months, **({'added': held - book} if added else {}),
                                     # the lots to close and the target they are counted from (evOver's {n} / {tgt})
                                     **({'far': (max(span) if held > 0 else min(span)),
                                         'n': abs(held - (max(span) if held > 0 else min(span)))} if over else {})})

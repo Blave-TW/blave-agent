@@ -1364,27 +1364,31 @@ def manual_add(book, held, open_):
 
 
 def unexplained_words(venue, root, book, held, lo, hi, reads, en=False, added=False, months=1):
-    """The HALT reason of an unexplained reading (§5.3, §5.8: CTPro's 交易進行中 first). The api keeps 200
-    characters of a halt reason. `added`: manual_add — what to close and why; `months` > 1: the account shows two
-    contract months (a roll at a time no window knew, most likely)."""
+    """The HALT reason of an unexplained reading (§5.3, §5.8). The api keeps 200 characters of a halt reason.
+    `added`: more of its own side than every target written (a manual add, or CTPro over-sending) — counted from the
+    farthest target on that side (far), the same figure and the same steps as the hourly reminder (UX audit F4); no
+    「關掉交易進行中」: CTPro sends nothing for a position the user changed while its signal stays (12-18 log: 部位異常 is
+    filled only by a 補 click; spec T6/T7), so there is nothing to switch back on later (F1). `months` > 1: the account
+    shows two contract months (a roll at a time no window knew, most likely)."""
     name, app = {VENUES[0]: ("群益", "群益下單軟體"), VENUES[1]: ("統一", "統一 app "),
                  VENUES[2]: ("永豐", "永豐 app ")}.get(venue, (venue, venue))
+    far = hi if held > 0 else lo
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
         if added:
-            return (f"{en_name} {root}: account {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own. All trading "
-                    f"paused, including exits and stops. Close the extra {abs(held - book):d} at the broker, then press "
-                    f"Start Trading.")
+            return (f"{en_name} {root}: account {held:+d}, target {far:+d}. CTPro mode keeps no lots of your own. All "
+                    f"trading paused, including exits and stops. Close the extra {abs(held - far):d} at the broker, then "
+                    f"press Start Trading.")
         two = " Two months held, possibly mid-roll." if months > 1 else ""
-        return (f"{en_name} {root}: account {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}.{two} All trading "
-                f"paused. Turn off “交易進行中” (trading on) in CTPro, check {root}, then press Start Trading.")
+        return (f"{en_name} {root}: account {held:+d}, book {book:+d}, asked {lo:+d} to {hi:+d}.{two} All trading "
+                f"paused. Pause CTPro’s “交易進行中” (trading on), check {root}, resume it, then press Start Trading.")
     if added:
-        return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式不能留自己的口數。"
-                f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多的 {abs(held - book):d} 口，再按「啟動下單」。")
+        return (f"{name} {root} 帳上 {held:+d} 口，目標 {far:+d} 口。CTPro 模式不能留自己的口數。"
+                f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多的 {abs(held - far):d} 口，再按「啟動下單」。")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     two = "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。" if months > 1 else ""
     return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口，讀了 {reads} 次都對不上。{two}"
-            f"自動下單已全部暫停，平倉與停損也不會送。請先在 CTPro 關掉「交易進行中」，到{app}核對 {root} 部位，"
+            f"自動下單已全部暫停，平倉與停損也不會送。請先在 CTPro 關掉「交易進行中」，到{app}核對完 {root} 部位再打開，"
             f"再按「啟動下單」。")
 
 def unbooked_words(venue, root, lots, en=False):
@@ -1397,33 +1401,27 @@ def unbooked_words(venue, root, lots, en=False):
 
 
 def over_reminder_words(venue, root, book, held, lo, hi, en=False, added=False, over=False):
-    """The hourly P1 row while an unexplained reading stays after the user resumed (Wei 12-18); `added` as
-    unexplained_words; `over` (more than every target on its side): the designer's 12-18 sentence — own lots cannot stay
-    in CTPro mode, close the extra at the broker."""
+    """The hourly P1 row while an unexplained reading stays after the user resumed (Wei 12-18). `over` / `added`: more of
+    its own side than every target — the HALT's figure and steps (unexplained_words, UX audit F4): close the extra counted
+    from the farthest target, no switch to turn off (F1). Anything else: the other mismatch — turn off 交易進行中, check,
+    turn it back on."""
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
-    if over and not added:
+    if over or added:
         far = hi if held > 0 else lo
-        n = abs(held - far)   # the lots to close, as the desktop's evOver (code-auditor ctpro-b R5-2)
+        n = abs(held - far)
         if en:
             en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-            return (f"{en_name} {root} holds {held:+d} lots, target {far:+d}, and own lots can’t stay in CTPro mode. Turn off "
-                    f"“交易進行中” (trading on) in CTPro, then close the extra {n} lots at the broker.")
-        return (f"{name} {root} 帳上 {held:+d} 口，目標 {far:+d} 口，CTPro 模式不能留自己的口數。"
-                f"先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。")
-    if added:
-        if en:
-            en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-            return (f"{en_name} {root} still holds {held:+d}, book {book:+d}. CTPro mode keeps no lots of your own. Close "
-                    f"the extra {abs(held - book):d} at the broker. Reminded hourly until it matches.")
-        return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口。CTPro 模式不能留自己的口數，"
-                f"請到券商平掉多的 {abs(held - book):d} 口。對上之前每小時提醒一次。")
+            return (f"{en_name} {root} still holds {held:+d}, target {far:+d}. CTPro mode keeps no lots of your own. Close "
+                    f"the extra {n} at the broker. Reminded hourly until it matches.")
+        return (f"{name} {root} 帳上還是 {held:+d} 口，目標 {far:+d} 口。CTPro 模式不能留自己的口數，"
+                f"請到券商平掉多的 {n} 口。對上之前每小時提醒一次。")
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root} still holds {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Turn off "
-                f"“交易進行中” (trading on) in CTPro and check {root}. Reminded hourly until it matches.")
+        return (f"{en_name} {root} still holds {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Pause "
+                f"“交易進行中” (trading on) in CTPro, check {root}, then resume it. Reminded hourly until it matches.")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口。"
-            f"請先在 CTPro 關掉「交易進行中」，核對 {root} 部位。對上之前每小時提醒一次。")
+            f"請先在 CTPro 關掉「交易進行中」，核對完 {root} 部位再打開。對上之前每小時提醒一次。")
 
 
 MANUAL_STATES = ("lowered", "pending", "reentered", "reentry_held")

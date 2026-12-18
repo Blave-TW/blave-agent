@@ -552,8 +552,8 @@ for venue in ("capital", "president", "sinopac"):
     for t in (ROLL + 7200, ROLL + 7230, ROLL + 7270, ROLL + 7300):
         step(venue, [(new, 3)], t, lag=False)
     check(guard.halted() and len(audits("ctpro_unexplained")) == 1 and BOOK[venue]["TMF"] == 1
-          and "交易進行中" in str((guard.halt_info() or {}).get("reason")),
-          f"R8 ({venue}) book 1, file 2, account 3: one HALT, CTPro's switch named first, the book unchanged")
+          and "平掉多的 1 口" in str((guard.halt_info() or {}).get("reason")),
+          f"R8 ({venue}) book 1, file 2, account 3: one HALT saying close the 1 over the target, the book unchanged")
     guard.clear_halt("test")
 
     def over_rows(open_only=True):
@@ -1005,14 +1005,14 @@ check(src.count("_ctpro_claim(_ctpro_acct(") == 2 and "positions = ctpro_route.r
 # ── D: the machine sentences, as the designer finalised them (12-18, second batch) ──────────────────────────────
 print("== D designer-final words")
 EXP = {
-    "un_added_zh": "群益 TMF 帳上 +3 口，Blave 帳本 +1 口。CTPro 模式不能留自己的口數。自動下單已全部暫停，平倉與停損也不會送。請到群益下單軟體平掉多的 2 口，再按「啟動下單」。",
-    "un_added_en": "Capital TMF: account +3, book +1. CTPro mode keeps no lots of your own. All trading paused, including exits and stops. Close the extra 2 at the broker, then press Start Trading.",
+    "un_added_zh": "群益 TMF 帳上 +3 口，目標 +1 口。CTPro 模式不能留自己的口數。自動下單已全部暫停，平倉與停損也不會送。請到群益下單軟體平掉多的 2 口，再按「啟動下單」。",
+    "un_added_en": "Capital TMF: account +3, target +1. CTPro mode keeps no lots of your own. All trading paused, including exits and stops. Close the extra 2 at the broker, then press Start Trading.",
     "un_two_zh": "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。",
     "un_two_en": " Two months held, possibly mid-roll.",
-    "re_added_zh": "群益 TMF 帳上還是 +3 口，Blave 帳本 +1 口。CTPro 模式不能留自己的口數，請到券商平掉多的 2 口。對上之前每小時提醒一次。",
-    "re_added_en": "Capital TMF still holds +3, book +1. CTPro mode keeps no lots of your own. Close the extra 2 at the broker. Reminded hourly until it matches.",
-    "re_gen_zh": "群益 TMF 帳上還是 -1 口，Blave 帳本 +2 口、寫給 CTPro 的是 +2 口。請先在 CTPro 關掉「交易進行中」，核對 TMF 部位。對上之前每小時提醒一次。",
-    "re_gen_en": "Capital TMF still holds -1, book +2, CTPro asked +2 to +2. Turn off “交易進行中” (trading on) in CTPro and check TMF. Reminded hourly until it matches.",
+    "re_added_zh": "群益 TMF 帳上還是 +3 口，目標 +1 口。CTPro 模式不能留自己的口數，請到券商平掉多的 2 口。對上之前每小時提醒一次。",
+    "re_added_en": "Capital TMF still holds +3, target +1. CTPro mode keeps no lots of your own. Close the extra 2 at the broker. Reminded hourly until it matches.",
+    "re_gen_zh": "群益 TMF 帳上還是 -1 口，Blave 帳本 +2 口、寫給 CTPro 的是 +2 口。請先在 CTPro 關掉「交易進行中」，核對完 TMF 部位再打開。對上之前每小時提醒一次。",
+    "re_gen_en": "Capital TMF still holds -1, book +2, CTPro asked +2 to +2. Pause “交易進行中” (trading on) in CTPro, check TMF, then resume it. Reminded hourly until it matches.",
 }
 check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, added=True) == EXP["un_added_zh"], "D1 HALT, lots added by hand (zh)")
 check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, en=True, added=True) == EXP["un_added_en"], "D2 …(en)")
@@ -1021,10 +1021,13 @@ check(EXP["un_two_zh"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, 
 check(cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, added=True) == EXP["re_added_zh"]
       and cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, en=True, added=True) == EXP["re_added_en"], "D4 hourly, added (zh / en)")
 check(cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, over=True)
-      == "群益 TMF 帳上 +5 口，目標 +3 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 2 口。"
-      and cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, en=True, over=True)
-      == "Capital TMF holds +5 lots, target +3, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, "
-         "then close the extra 2 lots at the broker.", "D4b hourly, more than every target: the lots to close too (zh / en, R5-2)")
+      == "群益 TMF 帳上還是 +5 口，目標 +3 口。CTPro 模式不能留自己的口數，請到券商平掉多的 2 口。對上之前每小時提醒一次。"
+      and cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, over=True) == cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, added=True)
+      and cr.unexplained_words("capital", "TMF", 1, 5, 1, 3, 3, added=True).count("平掉多的 2 口") == 1,
+      "D4b more than every target: the hourly sentence and the HALT count from the same target (far) and say the same steps (UX F4, R5-2)")
+check(not any("交易進行中" in w for w in (cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, over=True),
+                                          cr.unexplained_words("capital", "TMF", 1, 5, 1, 3, 3, added=True))),
+      "D4c more than the target: no 「關掉交易進行中」 (CTPro sends nothing for a hand-made change while its signal stays, UX F1)")
 check(cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2) == EXP["re_gen_zh"]
       and cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2, en=True) == EXP["re_gen_en"], "D5 hourly, the other mismatch (zh / en)")
 head = "群益 TMF 帳上 +0 口，比 Blave 帳本 +2 口少（多半是手動平掉的）。"
