@@ -71,7 +71,7 @@ ok("the turn id is the ledger's (one id, written before the prompt)", lambda: (
 ok("session length: desktop and web 30 min; Telegram ends early enough for the close before the bridge kill (audit M2)",
    lambda: (at.iterate_session_s(local) == 1800 and at.iterate_session_s(web) == 1800
             and at.iterate_session_s(at.TelegramSink("tok", "chat")) + at.ITER_CLOSE_TIMEOUT_S <= at._BRIDGE_KILL_SEC
-            and "iterate_session_s(sink))" in SRC, ""))
+            and "message, iterate_session_s(sink)," in SRC, ""))
 ok("argparse --iter-tier reaches run_turn", lambda: (
     'add_argument("--iter-tier", default=None)' in SRC and "iter_tier=args.iter_tier" in SRC, ""))
 
