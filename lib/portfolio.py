@@ -2815,6 +2815,8 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
     venue = _resolve_venue(venue)
     if not _contract_month_fn(venue):
         return set()
+    if _ctpro_book_on(venue):
+        return _settle_ctpro_months(actual, venue, now)
     import importlib
     from lib import president_contracts as tw
     try:
@@ -2858,6 +2860,77 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
     return changed
 
 
+def _ctpro_book_on(venue):
+    """CTPro sends for this book's venue with its book side on (lib/ctpro_route.book_on of this process's book key)."""
+    try:
+        from lib import ctpro_route
+    except ImportError:  # half-updated workspace: no CTPro path
+        return False
+    book_on = getattr(ctpro_route, 'book_on', None)
+    venue = _resolve_venue(venue) if venue else venue   # this process's account: another account of the broker is not the route's
+    return bool(venue and book_on and book_on(venue))
+
+
+def _settle_ctpro_months(actual, venue, now=None):
+    """settle_expired_months while CTPro sends for `venue` (spec §5.4 rule 4): CTPro rolls the months, so a root is
+    judged as a whole once a month the book holds is past its settlement — never inside a roll window, and only on the
+    same account net read again (two reads ≥ _ACCOUNT_SHORT_MIN_S apart; a short one ≥ ctpro_route.ODD_MIN_S, so a
+    roll's one transient read after 13:30 books nothing): the net = the book in other months → the book takes the
+    account's months (`ctpro_book_rolled`, nothing else; the same months already: nothing); short of the book (CTPro did
+    not roll, the month settled) → the book comes down to the account (`ledger_settled`, no notification), the file keeps
+    the target; more than the book → the extra is the user's, the book keeps its lots in a guessed month."""
+    from lib import ctpro_route
+    from lib import president_contracts as tw
+    venue = _resolve_venue(venue)
+    t = time.time() if now is None else now.timestamp()
+    changed = set()
+    for symbol, r in _ledger_walk(venue)[0].items():
+        if symbol not in ctpro_route.ROOTS:
+            continue
+        months = r.get('months') or {}
+        book = int(round(r['qty']))
+        row = (actual or {}).get(symbol) or {}
+        held = int(round(float(row.get('size') or 0))) * (1 if row.get('side') == 'long' else -1 if row.get('side') == 'short' else 0)
+        acct_months = {m: q for m, q in (row.get('months') or {}).items() if m and q}
+        short = ctpro_route.short_of(book, held)
+        due = (any(tw.settled_by_time(m, now) for m in months) and not ctpro_route.rolling(symbol, t)
+               and (short or {m: round(q) for m, q in months.items() if q} != acct_months or r.get('guess')))
+        key = f"{symbol}#settled{held:+d}" if due else None
+        _drop_settle_reads(symbol, key)
+        if not due or not note_account_short(key, True):
+            continue
+        seen = _load_account_short().get(key) or {}
+        if short and time.time() - float(seen.get('first') or time.time()) < ctpro_route.ODD_MIN_S:
+            continue
+        note_account_short(key, False)
+        if short:
+            new = held if held and (held > 0) == (book > 0) else 0
+            event = 'ledger_settled'
+        else:
+            new, event = book, 'ctpro_book_rolled'
+        fits = acct_months and abs(sum(acct_months.values()) - new) < 1e-9
+        _rebase_ledger_symbol(symbol, venue, acct_months if fits else ({} if new == 0 else None), qty=new)
+        pending = _load_account_short()
+        if pending.pop(symbol, None):
+            _save_account_short(pending)
+        logging.warning(f"[ledger] {symbol}: a book month past settlement, the account {held:+d} — book "
+                        f"{book:+d} → {new:+d} ({event})")
+        guard.audit(event, symbol=symbol, venue=venue, months=sorted(months), qty=book - new, book=book,
+                    held=held, ctpro=True)
+        changed.add(symbol)
+    return changed
+
+
+def _drop_settle_reads(symbol, keep):
+    """The settlement reads of `symbol` other than `keep` (a reading that changed starts its count over)."""
+    pending = _load_account_short()
+    stale = [k for k in pending if k.startswith(f"{symbol}#settled") and k != keep]
+    if stale:
+        for k in stale:
+            del pending[k]
+        _save_account_short(pending)
+
+
 def book_late_fill(symbol, venue, contract, lots, park_id=None, ordernos=None):
     """One orders.jsonl line for `lots` (signed) of `symbol` in `contract` that
     the venue confirmed only after the order call had returned without the fill
@@ -2895,6 +2968,25 @@ def book_late_fill(symbol, venue, contract, lots, park_id=None, ordernos=None):
                             **({'late_fill_park_id': park_id} if park_id is not None else {}),
                             **({'late_fill_ordernos': list(ordernos)} if ordernos else {})},
                            strict=park_id is not None)
+    return True
+
+
+def book_ctpro_fill(symbol, venue, lots, fill_id):
+    """One orders.jsonl line for `lots` (signed) of `symbol` CTPro filled (manager/reconciler._ctpro_claim: the
+    account moved between the book and what Blave wrote). No contract: CTPro picks the month (the book's month is
+    a guessed front month, root-level as spec §5.4 wants). Strict: any failure raises, nothing half-booked; an id
+    already in the book is not written again (False). Returns True when written."""
+    venue = _resolve_venue(venue)
+    lots = float(lots)
+    if fill_id in _booked_park_ids('ctpro_fill_id'):
+        return False
+    held = (ledger_book(venue).get(symbol) or {}).get('qty') or 0.0
+    _append_reconciler_log({'action': 'BUY' if lots > 0 else 'SELL', 'symbol': symbol,
+                            'signed_diff': lots, 'exchange': venue_of(venue), 'ctpro_fill': True,
+                            'contributors': [],
+                            'legs': [{'signed_diff': lots, 'reduce_only': held * lots < 0,
+                                      'signed_qty': lots, 'executed_qty': abs(lots)}],
+                            'ctpro_fill_id': fill_id}, strict=True)
     return True
 
 
@@ -5362,6 +5454,35 @@ def _order_phase(order, book):
     return 0 if abs(t) < abs(a) else 2
 
 
+def _ctpro_asked(book):
+    """(diff start, CTPro roots, roots held this round) for a round whose book venue CTPro sends for (B_READY, route
+    on): each TXF / MXF / TMF row starts from the target Blave last wrote into its file, not the book — the book
+    moves only when the account shows CTPro's fill (manager/reconciler._ctpro_claim), and a target back at the book
+    while CTPro has not filled must still be written (spec §5.3). The record unreadable: those roots sit out the round
+    (nothing written off the book alone). Anything else: (book, set(), set())."""
+    venue = book_venue()
+    if not _ctpro_book_on(venue):
+        return book, set(), set()
+    from lib import ctpro_route
+    roots = set(ctpro_route.ROOTS)
+    try:
+        asked = ctpro_route.recorded_targets(venue_of(venue))
+    except Exception as e:  # noqa: BLE001
+        logging.error(f"[reconcile] CTPro record unreadable ({type(e).__name__}) — TXF/MXF/TMF wait this round")
+        return {k: v for k, v in book.items() if k not in roots}, roots, roots
+    out = dict(book)
+    for root, lots in asked.items():
+        row = book.get(root) or {}
+        if _signed_size(row) == lots:
+            continue
+        if not lots:
+            out.pop(root, None)
+            continue
+        out[root] = dict(row, side='long' if lots > 0 else 'short', size=float(abs(lots)), qty=float(abs(lots)),
+                         exchange=row.get('exchange') or venue)
+    return out, roots, set()
+
+
 def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, send_telegram_fn=None):
     """
     Full reconciliation cycle:
@@ -5517,6 +5638,12 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
     # no baseline = no book to diff against; the round is read-only anyway,
     # and the account read must not stand in for the book
     diff_actual = ledger if ledger is not None else ({} if own_only else actual)
+    # CTPro sends this book's TW futures: what the files ask for is the diff's start (_ctpro_asked)
+    ctpro_roots = set()
+    if ledger is not None:
+        diff_actual, ctpro_roots, ctpro_hold = _ctpro_asked(diff_actual)
+        if ctpro_hold:
+            target = {k: v for k, v in target.items() if k not in ctpro_hold}
     # A close-on-removal row (held, no target) carries the spec its entry was
     # sized with — the strategy's, still in the config — so the order log and
     # the app read the leg in lots, not as money.
@@ -5926,7 +6053,8 @@ def reconcile(get_positions_fn, place_order_fn, threshold=RECONCILE_THRESHOLD, s
                 break
 
             cap_writeoff = None
-            if (reduce_only and ledger is not None
+            # a CTPro root's leg is a target for the file, not a send: CTPro sizes it off the account itself
+            if (reduce_only and ledger is not None and symbol not in ctpro_roots
                     and venue_traits.has(venue_of(order.get('exchange') or ledger_venue), 'hand_wired')):
                 capped, cap_writeoff = hand_wired_reduce_cap(
                     symbol, sub_diff, a_signed, actual.get(symbol),

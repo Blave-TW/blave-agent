@@ -180,11 +180,16 @@ function trCtproShortRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
-// CTPro 沒跟上(ctpro_lag,不是停用、不是恢復後對不上、不是檔案被佔用寫不進去 write_failed——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
+// 有自己句子的 ctpro_lag(不是「沒跟上」,不出五項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
+const TR_CTPRO_OWN_WHY = ["recovered_short", "write_failed", "unexplained", "manual_short"];
+// 手動平倉改帳那列的附註,照機器端 lib/ctpro_route.MANUAL_STATES:重新進場只在目標真的寫進檔後才講(稽核 ctpro-b R3-2)
+const TR_CTPRO_MANUAL_NOTE = { lowered: "ctp.evManualNoteLowered", pending: "ctp.evManualNotePending", reentered: "ctp.evManualNote",
+  reentry_held: "ctp.evManualNoteHeld" };
+// CTPro 沒跟上(ctpro_lag,不是停用、不是 TR_CTPRO_OWN_WHY 那幾種——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
 function trCtproLagRows(r) {
   const by = new Map(), bound = trVenueIds(r), skip = new Set(trCtproOffRows(r).concat(trCtproShortRows(r)).map((e) => e.symbol));
   (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
-    if (!e || e.kind !== "ctpro_lag" || trCtproOff(e) || e.why === "recovered_short" || e.why === "write_failed" || e.released === true || !trCtpVisible(r, e.exchange)
+    if (!e || e.kind !== "ctpro_lag" || trCtproOff(e) || TR_CTPRO_OWN_WHY.indexOf(e.why) >= 0 || e.released === true || !trCtpVisible(r, e.exchange)
       || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0 || skip.has(e.symbol)) return;
     const prev = by.get(e.symbol);
     if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
@@ -2614,7 +2619,7 @@ async function trCtpStep(op) {
   trPollSoon(code === "SENT" ? 800 : 100);
 }
 // runtime ctpro_local 的 lib 結果代碼(= runtime ctpro_local.LIB_CODES):這些一定也寫在回報的 ctpro_local.last
-const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "FILE_STUCK"];
+const TR_CTP_LIB_CODES = ["MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "LIB_OUTDATED", "FILE_STUCK", "MULTI_ACCOUNT"];
 // 回報到了(trPaintSet 每輪叫):在等的那一步有結果就往下走
 function trCtpTick() {
   if (!CTP.open || !CTP.sent) return;
@@ -2647,6 +2652,7 @@ function trCtpErrText(code) {
   if (code === "NOT_WRITTEN") return t("ctp.notWritten");
   if (code === "LIB_OUTDATED") return t("ctp.libOld");
   if (code === "NO_BOOK") return t("ctp.noBook");
+  if (code === "MULTI_ACCOUNT") return t("ctp.multiAcct", { venue });   // 這台有同券商第二個帳戶:CTPro 只登入一個(Wei 12-18)
   if (code === "FILE_STUCK") return t("ctp.stuck", { files: (CTP.stuck || []).join(t("ctp.listSep")) || "Blave_*.txt" });
   return t("ctp.stepFail");
 }
@@ -2984,6 +2990,9 @@ function trPushLabels() {
     ev_ctpro_off: t("ctp.evOff", { file: "{file}" }), ev_ctpro_off_n: t("ctp.notifOffNote", { prod: "{prod}" }),
     ev_ctpro_lag: t("ctp.evLag1"), ev_ctpro_lag_n: t("ctp.notifLagNote", { prod: "{prod}" }),
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}", n: "{n}" }),
+    ev_ctpro_over_nonum_n: t("ctp.notifOverNoteNoN", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_mismatch: t("ctp.evMismatch", { prod: "{prod}" }), ev_ctpro_mismatch_n: t("ctp.notifMismatchNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
@@ -8764,6 +8773,18 @@ function trCtproEvRow(body, e, back) {
     return;
   }
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
+  const sg = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
+  if (e.why === "unexplained") {   // 暫停解除後帳上仍對不上(每小時一則):比目標多 evOver(不能留自己的口數),其他對不上 evMismatch;不叫按補
+    const over = e.over !== false, num = over && Number.isInteger(e.n);   // 舊列沒存口數 n:不帶口數那句(NoN)
+    const note = !over ? "ctp.evMismatchNote" : num ? "ctp.evOverNote" : "ctp.evOverNoteNoN";
+    body.append(trEl("span", "err", t(over ? "ctp.evOver" : "ctp.evMismatch", { prod })), " ",
+      trEl("span", "dim", "— " + t(note, { held: sg(e.held), tgt: sg(num && Number.isInteger(e.far) ? e.far : e.target), ...(num ? { n: String(e.n) } : {}) })));
+    return;
+  }
+  if (e.why === "manual_short") {   // 帳上比帳本少、帳本已改成帳上(多半手動平倉):P2,不是沒跟上;附註照機器的 state(稽核 R3-2)
+    body.append(trEl("span", "hl", t("ctp.evManual", { prod })), " ", trEl("span", "dim", "— " + t(TR_CTPRO_MANUAL_NOTE[e.state] || "ctp.evManualNoteLowered", { tgt: sg(e.target) })));
+    return;
+  }
   if (e.why === "recovered_short") {   // 恢復後帳上跟目標不同:接在「CTPro 恢復跟…」後面,不寫成「沒跟上」(記的是寫入當下的數字)
     const n = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
     body.append(trEl("span", "err", t("ctp.evShort", { prod })), " ", trEl("span", "dim", "— " + (e.target === 0 ? t("ctp.evShortNoteZero", { held: n(e.held) }) : t("ctp.evShortNote", { held: n(e.held), tgt: n(e.target) }))));
@@ -8840,7 +8861,12 @@ function trOvEvents(r, z) {
   trHaltUnexplained(halt).filter((u) => !unxSeen.has(u.park_id)).forEach((u) => push(trMs(u.at), (body) => trEvBody(body, t("tr.ov.evHaltUnexplained"),
     t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null)));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms, back }) => {
-    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }
+    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) {
+      // 手動平倉改帳(manual_short)的列結束時不畫「CTPro 已跟上」;多出曝險提醒只有真的對上(沒帶 ended)才畫,
+      // 每小時換列(ended superseded)、路由關掉(route_off)結束的不畫(稽核 ctpro-b R2-3)
+      if (back && (e.why === "manual_short" || (e.why === "unexplained" && e.ended))) return;
+      push(ms, (body) => trCtproEvRow(body, e, !!back)); return;
+    }
     if (back) return;
     push(ms, (body) => {
       const sym = String(e.symbol || "").replace(/@spot$/, ""), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);

@@ -2991,7 +2991,7 @@ msgstr "按下後 Blave 不再自己送單，改寫口數檔給 CTPro。現在�
 
 # 第 4 步:手動交易的代價(prods = 商品名)
 msgid "ctp.goCost"
-msgstr "之後別手動交易{prods}。手動的口數會被算成策略的，也可能被 CTPro 校正掉。"
+msgstr "之後別手動交易{prods}。手動加倉超過目標會暫停全部下單，到券商平掉才恢復。"
 
 # 框腳主鈕
 msgid "ctp.goBtn"
@@ -3104,6 +3104,62 @@ msgstr "停損靠改檔，這段時間沒有出場。"
 # 本機通知內文:10 分鐘沒跟上(口數要等部位表那批,先講商品)
 msgid "ctp.notifLagNote"
 msgstr "{prod}過了 10 分鐘還沒到帳上。停損靠改檔，這段時間沒有出場。"
+
+# 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;設計師 12-18 定字)
+msgid "ctp.evOver"
+msgstr "{prod}帳上仍跟目標對不上"
+
+# 事件列附註:多出曝險還在(帳上、目標)
+msgid "ctp.evOverNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。"
+
+# 本機通知內文:多出曝險還在,每小時提醒
+msgid "ctp.notifOverNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。"
+
+# 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
+msgid "ctp.evManual"
+msgstr "{prod}帳上比帳本少"
+
+# 事件列附註:手動平倉後
+msgid "ctp.evManualNote"
+msgstr "多半是手動平倉，帳本已改成帳上口數。Blave 已照策略重新進場，要停請按「暫停下單」。"
+
+# 設定框錯誤:這台有同一家券商的第二個帳戶(lib/ctpro_route.other_accounts;Wei 12-18 不讓這樣設;設計師 12-18 定字)
+msgid "ctp.multiAcct"
+msgstr "這台電腦連接了不只一個{venue}帳戶，CTPro 只能接其中一個。先解除連接多的帳戶，再設定。"
+
+# 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
+msgid "ctp.evMismatch"
+msgstr "{prod}帳上仍跟目標對不上"
+
+# 事件列附註:其他對不上(帳上、目標)
+msgid "ctp.evMismatchNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」，再到券商核對部位。"
+
+# 本機通知內文:其他對不上,每小時提醒
+msgid "ctp.notifMismatchNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」，再到券商核對部位。"
+
+# 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
+msgid "ctp.evManualNoteLowered"
+msgstr "多半是手動平倉，帳本與 CTPro 的口數檔都已改成帳上口數。"
+
+# 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;設計師 12-18 定字)
+msgid "ctp.evManualNotePending"
+msgstr "多半是手動平倉，帳本已改成帳上口數。CTPro 的口數檔還沒改，Blave 能改時會先改。"
+
+# 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
+msgid "ctp.evManualNoteHeld"
+msgstr "多半是手動平倉，口數檔已改成帳上口數。策略要的 {tgt} 口暫時被擋，暫停或擋單解除後就會寫進 CTPro。"
+
+# 舊的多出曝險提醒列沒存口數(n)時的附註:不帶口數那句(事件列、本機通知內文)
+msgid "ctp.evOverNoteNoN"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
+
+# 同上,本機通知內文
+msgid "ctp.notifOverNoteNoN"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"

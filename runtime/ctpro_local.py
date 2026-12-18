@@ -54,7 +54,7 @@ SYNC_APP = {"My Drive": "Google Drive", "我的雲端硬碟": "Google Drive", "S
             ".shortcut-targets-by-id": "Google Drive"}
 # + LIB_OUTDATED; = renderer TR_CTP_LIB_CODES, except NOT_HALTED (the app shows it at once: the runtime's own refusal of
 # that name is never in the status, so the app must not wait for one)
-LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK")
+LIB_CODES = ("OK", "MISMATCH", "NOT_WRITTEN", "READ_FAILED", "NO_BOOK", "FAILED", "NOT_HALTED", "FILE_STUCK", "MULTI_ACCOUNT")
 
 _busy = threading.Lock()
 _LAST = {}   # op → {code, rows, files, at}

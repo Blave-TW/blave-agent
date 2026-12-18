@@ -1059,7 +1059,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
             roots.add(root)   # a position, or a file that is not a Blave line at all
     if ledger is None:
         try:
-            rows = acct.get_positions(env)
+            rows = ctpro_route.read_positions(acct, env)
             roots |= {r for r in ctpro_route.ROOTS if ctpro_route.account_net(rows, r)}
         except Exception as e:
             logging.error(f"[{vid}] CTPro close-all: positions unread ({type(e).__name__})")
@@ -1084,7 +1084,7 @@ def _ctpro_flatten(vid, env, acct, ledger, closed_symbols, unclosed):
         refresh = getattr(order, "_request_snapshot_refresh", None)
     except Exception:
         refresh = None
-    left = ctpro_route.wait_flat(lambda: acct.get_positions(env), written, refresh=refresh)
+    left = ctpro_route.wait_flat(lambda: ctpro_route.read_positions(acct, env), written, refresh=refresh)
     for root in written:
         if root not in left:
             closed_symbols.add(root)

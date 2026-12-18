@@ -56,6 +56,9 @@ cr.STATE_PATH = os.path.join(TMP, "state", "ctpro_signal.json")
 cr.LOCK_DIR = os.path.join(TMP, "state")
 cr.B_READY = True
 cr.market_shut = lambda: False
+# the recovery and lag checks below read wall-clock snapshots: no roll window may fall on them by the date the test
+# runs (the window itself: tests/check_ctpro_book.py)
+cr.rolling = lambda root, t: False
 CLOCK = [4e9]
 cr._now = lambda: CLOCK[0]
 SLEPT = []
@@ -323,7 +326,9 @@ route()
 # a flip goes through _ctpro_place as two legs: book → 0, then 0 → the other side
 import lib.portfolio as pf  # noqa: E402
 pf.own_positions_only = lambda cfg: True
-pf.ledger_positions = lambda venue=None: {"TMF": {"side": "long", "size": 2.0, "qty": 2.0}}
+BOOK = [2]   # the book: B's claim moves it once the account shows CTPro's fill (tests/check_ctpro_book.py)
+pf.ledger_positions = lambda venue=None: ({"TMF": {"side": "long" if BOOK[0] > 0 else "short", "size": float(abs(BOOK[0])),
+                                                  "qty": float(abs(BOOK[0]))}} if BOOK[0] else {})
 pf.load_portfolio_config = lambda: {"amounts": {"s1": 2}, "exchanges": {"s1": "capital"}}
 pf._strategy_key = lambda name: "TMF"
 rc.load_portfolio_config = pf.load_portfolio_config
@@ -338,6 +343,10 @@ if os.path.exists("manager/order_errors.json"):
 ctp = CTPro()
 ctp.seen = 2
 rc._ctpro_place("capital", "TMF", -2, True)
+rc._ctpro_place("capital", "TMF", -1, False)
+check(in_file() == 0 and not row().get("deferred"),
+      "H19a a flip while CTPro has not filled the close (book still +2): the new side waits for the fill (spec §5.2)")
+BOOK[0] = 0   # the account read the close and the claim booked it
 rc._ctpro_place("capital", "TMF", -1, False)
 d = row().get("deferred") or {}
 check(in_file() == 0 and d.get("target") == -1 and abs(d.get("due", 0) - (t0 + cr.CHURN_WINDOW_S)) < 1e-6,
@@ -1201,6 +1210,9 @@ check(not lag_rows(), "L17 a snapshot without the worker's query start: nothing 
 os.path.exists("manager/order_errors.json") and os.remove("manager/order_errors.json")
 rc._CTPRO_LAG.clear()
 LST["TMF"] = {"target": 2, "at": T0}
+lagpoll(1, T0 + 60 * 79)
+check(not lag_rows(), "L19a the first read off the file, the target old: no P2 until the account has read off for ODD_MIN_S "
+                      "(a roll at a time no window knows reads off once — spec §5.4 (e))")
 lagpoll(1, T0 + 60 * 80)
 check(len(lag_rows()) == 1 and not lag_rows()[0].get("released"), "L19 P2 written")
 _roe("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "write_failed", "p1": False, "target": 2})
