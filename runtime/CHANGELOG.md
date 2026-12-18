@@ -8,7 +8,7 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
-- **外殼標記帶 `antml:` 命名空間也認(12-18 uid 29026 runtime 1.1.196 實測 deepseek-v4-pro)**:模型把建議區塊的開、閉合標籤名前面都加了 `antml:`,舊 regex 只認原標記,網頁正文露出「antml:suggest」、建議鈕沒出。新 `unprefix_markers` 只收 `antml:` 這一個前綴、只收 suggest／answers／await／form／handoff／export／nav／first-run-none 八個標記名(開、閉合各自有無前綴都收),收斂回原標記再走原本的剝除與抽取;別的前綴、別的標記名、散文裡的字樣一字不動。接在每個讀模型文字的入口:兩個 `finalize`、`visible_text`、`_counts_as_reply`、`_may_be_reply`、旁白 `on_status`、段首 `<nav>` 的 `nav_hold_more`／`split_nav_head`(帶前綴的 nav 照樣在串流途中送 `ui_nav`)。建議句寫成假工具呼叫那一族(invoke／parameter／function_calls)不做全域收斂,改在 `_SUGGEST_INVOKE_RE`／`_SUGGEST_INVOKE_TAIL_RE`／`_SUGGEST_PARAM_RE` 裡容忍可選前綴(含截在閉合標籤或前綴半途的尾段),別的工具名的假呼叫字面不動。外殼與 api 歷史端的剝除沒改:電腦版串流途中仍會閃一下標記字樣到 `text_replace` 為止;網頁重新整理後 api 歷史(不認 `text_replace`)仍會露出,另案。測試 `tests/check_marker_ns.py`(新)。
+- **外殼標記帶 `antml:` 命名空間也認(12-18 uid 29026 runtime 1.1.196 實測 deepseek-v4-pro)**:模型把建議區塊的開、閉合標籤名前面都加了 `antml:`,舊 regex 只認原標記,網頁正文露出「antml:suggest」、建議鈕沒出。新 `unprefix_markers` 只收 `antml:` 這一個前綴、只收 suggest／answers／await／form／handoff／export／nav／first-run-none 八個標記名與資料權限卡 `blave-card:data-access`(開、閉合各自有無前綴都收),收斂回原標記再走原本的剝除與抽取;別的前綴、別的標記名、散文裡的字樣一字不動。接在每個讀模型文字的入口:兩個 `finalize`、`visible_text`、`_counts_as_reply`、`_may_be_reply`、旁白 `on_status`、段首 `<nav>` 的 `nav_hold_more`／`split_nav_head`(帶前綴的 nav 照樣在串流途中送 `ui_nav`)。建議句寫成假工具呼叫那一族(invoke／parameter／function_calls)不做全域收斂,改在 `_SUGGEST_INVOKE_RE`／`_SUGGEST_INVOKE_TAIL_RE`／`_SUGGEST_PARAM_RE` 裡容忍可選前綴(含截在閉合標籤或前綴半途的尾段),別的工具名的假呼叫字面不動。外殼與 api 歷史端的剝除沒改:電腦版串流途中仍會閃一下標記字樣到 `text_replace` 為止;網頁重新整理後 api 歷史(不認 `text_replace`)仍會露出,另案。測試 `tests/check_marker_ns.py`(新)。
 
 ## 1.1.196 — 2026-12-18
 

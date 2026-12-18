@@ -311,7 +311,7 @@ _SUGGEST_BLOCK_RE = re.compile(r"[ \t]*<suggest>(.*?)</suggest>[ \t]*", re.S)
 # DeepSeek 偶發在外殼標記名前面加 antml: 命名空間(開、閉合標籤都會;29026 1.1.196 實測建議區塊),
 # 原標記的 regex 認不到:字面露在正文、鈕也沒出。只收這一個前綴、只收這幾個標記名,收斂回原標記再走同一條路;
 # 每個讀模型文字的入口先過 unprefix_markers(兩個 finalize、visible_text、旁白、段首 <nav>、收走段的回覆判定)。
-_MARKER_NS_RE = re.compile(r"<(/?)antml:(suggest|answers|await|form|handoff|export|nav|first-run-none)(?=[\s/>]|\Z)")
+_MARKER_NS_RE = re.compile(r"<(/?)antml:(suggest|answers|await|form|handoff|export|nav|first-run-none|blave-card:data-access)(?=[\s/>]|\Z)")
 _NS = "(?:antml:)?"  # 建議句寫成工具呼叫那一族(invoke／parameter／function_calls)不收斂:別的工具名的假呼叫字面保持原樣
 # 回覆被截斷(interrupt/max_turns)時可能只剩未閉合的開頭——也要剝乾淨。
 _SUGGEST_OPEN_TAIL_RE = re.compile(r"[ \t]*<suggest>(?:(?!</suggest>).)*$", re.S)
@@ -353,7 +353,7 @@ def _fullwidth_punct(line):
 
 
 def unprefix_markers(text):
-    """`<suggest>`／`</await>` 這類寫法收斂回原標記;其他字一字不動。"""
+    """標記名前面帶 antml: 前綴的寫法收斂回原標記;其他字一字不動。"""
     if not text or "antml:" not in text:
         return text
     return _MARKER_NS_RE.sub(r"<\1\2", text)

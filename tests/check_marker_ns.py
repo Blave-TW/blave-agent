@@ -164,6 +164,12 @@ out, sent = local(NONE_NS, first_run_web=True)
 ok("first-run-none:有前綴照樣剝掉、送 first_run_none", NS not in out and "first-run-none" not in out
    and [c["type"] for c in sent][-2:] == ["first_run_none", "done"], (out, sent))
 
+CARD_NS = "這個點子要用籌碼資料。\n\n" + at.DATA_ACCESS_CARD.replace("<", "<" + NS, 1)
+out, sent = local(CARD_NS)
+ok("資料權限卡:有前綴收斂成原標記留給外殼畫卡", out.endswith(at.DATA_ACCESS_CARD) and NS not in out, out)
+out, sent = local(CARD_NS, first_run_web=True)
+ok("資料權限卡:首開・上網找那一輪有前綴也剝掉", at.DATA_ACCESS_CARD not in out and NS not in out and "blave-card" not in out, out)
+
 # ── 5. 截斷尾段:未閉合的建議區塊剝掉、不給鈕(同原標記) ──
 for name, raw in [
     ("開標籤有前綴、沒閉合", BODY + "\n" + tag("suggest", ns=True) + "\n幫台指期換"),
