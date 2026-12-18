@@ -244,13 +244,27 @@ def _set_folder(venue, folder):
 # ── the lib steps ────────────────────────────────────────────────────────────
 
 def _run_lib(op, venue):
-    """`python -m lib.ctpro_route <op> <venue>` → its JSON line (codes and numbers only)."""
+    """`python -m lib.ctpro_route <op> <venue>` → its JSON line (codes and numbers only). Desktop with several
+    exchange accounts: run as the account that owns `venue` (BLAVE_ACCOUNT, as its reconciler runs), so the lots
+    check reads that account's book, not the original account's; owner unreadable → READ_FAILED, never the wrong
+    book. One account: no BLAVE_ACCOUNT, as before."""
     cl = _cl()
+    env = cl._local_child_env()
+    import reconciler_presence
+    host = reconciler_presence.local_accounts_host()
+    if host is not None:
+        try:
+            owner = host.owner_key(venue)
+        except Exception:
+            owner = None
+        if not owner:
+            return {"code": "READ_FAILED"}
+        env["BLAVE_ACCOUNT"] = owner
     try:
         # the same clean env every workspace child of the desktop daemon gets (command_listener._local_child_env)
         r = subprocess.run([cl._workspace_python(), "-m", "lib.ctpro_route", op, venue], cwd=WORKSPACE,
                            capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=LIB_TIMEOUT_S, env=cl._local_child_env(), **cl._child_kw())
+                           timeout=LIB_TIMEOUT_S, env=env, **cl._child_kw())
     except subprocess.TimeoutExpired:
         return {"code": "READ_FAILED"}
     except OSError:
