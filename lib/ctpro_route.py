@@ -940,7 +940,7 @@ def _span_after(row, folder, target, source):
     the odd-read count and the HALT mark of a segment stay with it."""
     if source == SETUP or not _recorded(row, folder):
         return {}
-    keep = {k: row[k] for k in ("odd", "halted_at", "roll_short") if k in row}
+    keep = {k: row[k] for k in ("odd", "halted_at", "reminded_at", "roll_short") if k in row}
     span = row.get("span")
     if not (isinstance(span, list) and len(span) == 2):
         return {"span": [target, target], **keep}
@@ -1280,7 +1280,7 @@ def claim_step(book, row, held, read_began, rolling=False, settling=False):
     open_ = span is not None or target != book
     lo = min([book, target] + (span or []))
     hi = max([book, target] + (span or []))
-    clear = {"odd": None, "halted_at": None}
+    clear = {"odd": None, "halted_at": None, "reminded_at": None}
     if held == book:
         clear["roll_short"] = None
         if book == target:
@@ -1359,6 +1359,14 @@ def unbooked_words(venue, root, lots, en=False):
                 f"Start Trading; Blave records it next round.")
     return (f"CTPro 成交的 {root} {abs(lots):d} 口記不進帳本。自動下單已全部暫停，平倉與停損也不會送。"
             f"核對 {root} 部位後按「啟動下單」，Blave 下一輪會再記一次。")
+
+
+def over_reminder_words(venue, root, book, held, lo, hi):
+    """The hourly P1 row while an unexplained reading stays after the user resumed (Wei 12-18)."""
+    name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
+    told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
+    return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口。"
+            f"請先在 CTPro 關掉「交易進行中」，核對 {root} 部位；帳上對上之前每小時提醒一次。")
 
 
 # ── Roll windows (spec §5.4 rule 2) ────────────────────────────────────────────────────────────────────────

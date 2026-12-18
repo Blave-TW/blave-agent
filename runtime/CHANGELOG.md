@@ -8,6 +8,8 @@ miss it. (Channel rules: `.claude/docs/blave-agent-update-channels.md`.)
 
 ## Unreleased
 
+- **CTPro 模式的帳戶部位顯示合併月份(CTPro B 批,Wei 12-18)**:`account_reader.read_venue` 在 `lib/ctpro_route.book_on(venue)` 為真時以 `get_positions(env, merge_months=True)` 讀,CTPro 提早換倉到的月份不再被日曆當成手動倉、兩個月份並存也不再讀失敗;舊 lib 沒有 `book_on` 或開關關著照舊(不帶這個參數)。測試 `tests/check_ctpro_book.py` A 段。
+
 ## 1.1.196 — 2026-12-18
 
 - **回測圖標題的語言 `BLAVE_UI_LANG`(spec clarify-form-v2-2026-12-16 A5)**:`agent_turn` 每一輪(兩條引擎、雲端與電腦版)多帶一個環境變數給工具行程,只會是 `zh` 或 `en`:回覆語言設定是語系碼就照它(zh／cn → zh,其他 → en),沒設定或自訂語言用 `_is_zh(lang_msg)`(`ui_lang_env`)。lib/runner 用它決定送進聊天那張圖的三行標題語言;舊 lib 不讀,沒有副作用。測試 `tests/check_chart_headline.py`。

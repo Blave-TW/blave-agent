@@ -857,8 +857,8 @@ def _ctpro_place(venue, root, requested, reduce_only):
     (lib/portfolio._ctpro_asked), so a strategy back at the book while CTPro has not filled is still written,
     and splits a flip into its close leg (→ 0) and an entry leg sized from 0. Nothing is booked here: a write is
     not a fill — _ctpro_claim books what the account reads. While the file is ahead of the book (CTPro has not
-    filled), a leg away from 0 waits (spec §5.2: the parked root takes no add); a leg toward 0 still lands.
-    Returns False."""
+    filled), a leg away from 0 past the book too waits (spec §5.2: the parked root takes no add); a leg toward 0,
+    or back to the book, still lands (Wei 12-18). Returns False."""
     from lib import ctpro_route
     from lib import portfolio as pf
     if not pf.own_positions_only(load_portfolio_config()):
@@ -868,7 +868,8 @@ def _ctpro_place(venue, root, requested, reduce_only):
     asked = ctpro_route.recorded_targets(venue).get(root, book)
     base = 0 if (not reduce_only and asked and (requested > 0) != (asked > 0)) else asked
     target = base + requested
-    if asked != book and 'entry' in ctpro_route.legs(asked, target):
+    # waits only past the book too: back to the book is no add (Wei 12-18) — the file is a target, CTPro squares it itself
+    if asked != book and 'entry' in ctpro_route.legs(asked, target) and 'entry' in ctpro_route.legs(book, target):
         logging.info(f"[reconciler/{venue}] {root}: target {target:+d} waits — CTPro has not filled the "
                      f"{asked:+d} in the file yet (book {book:+d})")
         return False
@@ -882,6 +883,25 @@ def _ctpro_place(venue, root, requested, reduce_only):
                                    'why': 'write_failed'},
                             repeat=not e.first)
     return False
+
+
+_CTPRO_OVER_REMIND_S = 3600   # an unexplained reading the user resumed over: one P1 reminder an hour (Wei 12-18)
+
+
+def _record_order_error_pf(root, venue, msg, extra):
+    from lib.portfolio import _record_order_error
+    _record_order_error(root, venue, msg, extra=extra)
+
+
+def _ctpro_over_end(venue, root):
+    """The account reads right again: the hourly unexplained reminder rows of `root` end (released)."""
+    from lib.portfolio import mark_rows_released
+    try:
+        mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'unexplained'
+                                              and r.get('exchange') == venue and r.get('symbol') == root
+                                              and not r.get('released')) else None)
+    except Exception as e:  # noqa: BLE001 — never the claim's reason to fail
+        logging.warning(f"[reconciler/{venue}] {root}: unexplained reminder rows not released ({type(e).__name__})")
 
 
 def _ctpro_claim(venue, positions, read_began):
@@ -912,6 +932,8 @@ def _ctpro_claim(venue, positions, read_began):
                                                  rolling=ctpro_route.rolling(root, read_began), settling=settling)
         if verdict in ('idle', 'settled', 'wait', 'adopt', 'extra', 'own_close'):
             pf.note_account_short(root, False)
+        if verdict in ('idle', 'settled', 'wait', 'adopt'):
+            _ctpro_over_end(venue, root)
         if verdict == 'adopt':
             fill_id = f"ctpro:{venue}:{root}@{read_began:.3f}:{book:+d}>{held:+d}"
             try:
@@ -939,6 +961,18 @@ def _ctpro_claim(venue, positions, read_began):
             guard.audit('ctpro_unexplained', venue=venue, symbol=root, book=book, held=held,
                         target=row.get('target'), span=row.get('span'), reads=reads)
             _park_unexplained(msg, root, venue, f"ctpro:{venue}:{root}@{(fields.get('odd') or {}).get('since')}")
+            fields = dict(fields, reminded_at=float(read_began))
+        elif verdict == 'halted' and not guard.halted() and (
+                read_began - float(row.get('reminded_at') or 0) >= _CTPRO_OVER_REMIND_S):
+            # the HALT was lifted, the account still off what Blave wrote: one P1 an hour until it reads right (Wei 12-18)
+            span = [book, row['target']] + (row.get('span') or [])
+            _record_order_error_pf(root, venue, ctpro_route.over_reminder_words(venue, root, book, held, min(span),
+                                                                                 max(span)),
+                                   {'kind': 'ctpro_lag', 'why': 'unexplained', 'p1': True, 'reminder': True,
+                                    'target': row.get('target'), 'held': held, 'since': float(read_began)})
+            guard.audit('ctpro_unexplained_reminder', venue=venue, symbol=root, book=book, held=held,
+                        target=row.get('target'))
+            fields = dict(fields, reminded_at=float(read_began))
         elif verdict in ('roll', 'roll_lag', 'counting', 'settling'):
             logging.info(f"[reconciler/{venue}] {root}: account {held:+d}, book {book:+d}, file "
                          f"{row.get('target'):+d} — {verdict}")

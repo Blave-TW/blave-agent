@@ -101,8 +101,8 @@ LAYOUT_CTPRO = "TF,F0000000,{s},B,1,0,38687.00,,,LOGINID,{full}"     # CTPro's l
 LAYOUT_BLAVE = "TF,acct,{s},B,1,0,46138.0000,10,,,LOGINID"          # this worker's 08-14 row
 
 
-def oi(row):
-    return capital_worker._oi_symbol([x.strip() for x in row.split(",")])
+def oi(row, ctpro=True):
+    return capital_worker._oi_symbol([x.strip() for x in row.split(",")], ctpro)
 
 
 check(oi(LAYOUT_CTPRO.format(s="TM01", full="TM2701")) == "TM2701", "V1 CTPro's layout: TM01 → the full code TM2701")
@@ -115,6 +115,21 @@ check(oi("TF,acct,TM02,B,1,0,1.0,,,A123456789,TX2702") == "TM02", "V6 …nor ano
 check(oi("TF,acct,MTX01,B,1,0,1.0,,,ID,MTX2701") == "MTX2701" and oi("TF,acct,TX01,S,1,0,1.0,,,ID,TX2701") == "TX2701",
       "V7 MTX / TX short codes the same way")
 check(oi("TF,acct,TXO22000A7,B,1,0,1.0,,,ID") == "TXO22000A7", "V8 an option code untouched")
+check(oi(LAYOUT_CTPRO.format(s="TM02", full="TM2702"), ctpro=False) == "TM02",
+      "V8b no CTPro route for 群益: the short code stays as it is (Wei 12-18: the read off CTPro unchanged)")
+capital_worker._CTPRO_ROUTE = cr.ROUTE_PATH
+check(not capital_worker._ctpro_on(), "V8c the worker reads no route file: off")
+route("capital")
+check(capital_worker._ctpro_on() and oi(LAYOUT_CTPRO.format(s="TM02", full="TM2702"), ctpro=None) == "TM2702",
+      "V8d the route on for 群益 (the worker reads credentials/ctpro_route.json itself): resolved")
+route("president")
+check(not capital_worker._ctpro_on(), "V8e the route on for 統一: 群益's read unchanged")
+route("capital", on=False)
+check(not capital_worker._ctpro_on(), "V8f the route set but not on: unchanged")
+os.remove(cr.ROUTE_PATH)
+src_w = open(os.path.join(ROOT, "lib", "capital_worker.py"), encoding="utf-8").read()
+check("    ctpro = _ctpro_on()\n    for row in Events.oi_rows:" in src_w and '"symbol": _oi_symbol(f, ctpro)' in src_w,
+      "V8g query_open_interest reads the route once per query and hands it to every row")
 check(capital_worker._OI_SHORT_RE.pattern.startswith("^(MTX|TX|TM)"), "V9 the short-code pattern covers the three roots only")
 check(cr._OPTION_RE.pattern == rc._CAPITAL_OPTION_RE.pattern, "V10 ctpro_route's option pattern == the reconciler's")
 check(cr.account_net([{"symbol": "TM2701", "side": "long", "size": 1}, {"symbol": "TM2702", "side": "long", "size": 1}],
@@ -529,6 +544,34 @@ for venue in ("capital", "president", "sinopac"):
           and "交易進行中" in str((guard.halt_info() or {}).get("reason")),
           f"R8 ({venue}) book 1, file 2, account 3: one HALT, CTPro's switch named first, the book unchanged")
     guard.clear_halt("test")
+
+    def over_rows(open_only=True):
+        return [r for r in errors() if r.get("why") == "unexplained" and r.get("kind") == "ctpro_lag"
+                and (not open_only or not r.get("released"))]
+    step(venue, [(new, 3)], ROLL + 7300 + 1800, lag=False)
+    check(not guard.halted() and not over_rows(), f"R8b ({venue}) resumed over the same reading: no second HALT, "
+                                                  f"no reminder inside the hour")
+    step(venue, [(new, 3)], ROLL + 7300 + 3600, lag=False)
+    rows = over_rows()
+    check(len(rows) == 1 and rows[0].get("p1") is True and rows[0].get("reminder") is True and not guard.halted()
+          and "每小時" in rows[0].get("error", ""), f"R8c ({venue}) an hour after the HALT, still off: one P1 reminder row")
+    step(venue, [(new, 3)], ROLL + 7300 + 3600 + 1200, lag=False)
+    check(len(over_rows()) == 1, f"R8d ({venue}) …not again inside the next hour")
+    step(venue, [(new, 3)], ROLL + 7300 + 7200, lag=False)
+    check(len(over_rows()) == 2, f"R8e ({venue}) …and again the hour after")
+    step(venue, [(new, 2)], ROLL + 7300 + 7300, lag=False)
+    check(not over_rows() and len(over_rows(False)) == 2,
+          f"R8f ({venue}) the account at the file's target (CTPro filled): booked, the reminder rows released")
+    setup(venue)
+    st = cr._load_state()
+    st["TMF"].update(target=2, span=[2, 2])
+    cr._save_state(st)
+    windows(False)
+    for t in (ROLL + 7200, ROLL + 7230, ROLL + 7270):
+        step(venue, [(new, 3)], t, lag=False)
+    step(venue, [(new, 3)], ROLL + 7270 + 4000, lag=False)
+    check(guard.halted() and not over_rows(), f"R8g ({venue}) still under the HALT: no reminder (the HALT is the P1)")
+    guard.clear_halt("test")
 # R11 the capital read while CTPro sends: a month the book does not hold is CTPro's roll, not the user's
 setup("capital")
 _lp = pf.ledger_positions
@@ -602,6 +645,14 @@ st["TMF"]["at"] = CLK[0] - 600
 cr._save_state(st)
 rc._ctpro_place("capital", "TMF", -1, True)
 check(in_file() == 0, "P4 the book booked at 1 (the claim): the signal to 0 writes 0 (the inventory's 不會平倉)")
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", 1, False)
+check(in_file() == 1, "P4b the file at 0 not filled yet, the strategy back at the book's 1: 1 written, no add (Wei 12-18)")
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", -1, True)
+CLK[0] += 10
+rc._ctpro_place("capital", "TMF", 2, False)
+check(in_file() == 0, "P4c …but past the book (2 on a book of 1, the file at 0 unfilled): waits")
 # reconcile: the diff starts at the file
 calls = []
 pf.aggregate_portfolio = lambda: {"TMF": {"side": "long", "size": 0.0, "exchange": "capital",
@@ -710,6 +761,37 @@ check(pf.book_ctpro_fill("TMF", "capital", 1, "ctpro:capital:TMF@1") is False, "
 lines = [json.loads(x) for x in open(pf._ORDERS_LOG_PATH)]
 check(len(lines) == 1 and lines[0]["legs"][0]["signed_qty"] == 1 and lines[0].get("ctpro_fill") is True
       and "resolved_symbol" not in lines[0]["legs"][0], "B3 the line: the signed lots, no contract (CTPro picks the month)")
+
+# ── A: runtime/account_reader (the page's positions) ─────────────────────────────────────────────────────────
+print("== A account_reader")
+sys.path.insert(0, os.path.join(ROOT, "runtime"))   # runtime modules import their siblings bare
+from runtime import account_reader as ar  # noqa: E402
+CALLS = []
+
+
+class FakeAcct:
+    @staticmethod
+    def get_positions(env, merge_months=False):
+        CALLS.append(merge_months)
+        return {"TMF": {"side": "long", "size": 2.0}}
+
+
+_bo = cr.book_on
+cr.book_on = lambda venue: venue == "president"
+check(ar._ctpro_merged("president") and not ar._ctpro_merged("sinopac"), "A1 book_on decides which broker reads merged")
+cr.book_on = lambda venue: (_ for _ in ()).throw(OSError("x"))
+check(ar._ctpro_merged("president") is False, "A2 book_on failing: the read as before")
+cr.book_on = _bo
+src_ar = open(os.path.join(ROOT, "runtime", "account_reader.py"), encoding="utf-8").read()
+check("mod.get_positions(env, merge_months=True) if _ctpro_merged(vid)" in src_ar and "else mod.get_positions(env))" in src_ar,
+      "A3 read_venue passes merge_months only in CTPro mode (an older lib never sees the keyword)")
+_cm = ar._ctpro_merged
+ar._ctpro_merged = lambda vid: True
+e1 = ar._norm_positions(FakeAcct.get_positions({}, merge_months=True) if ar._ctpro_merged("president") else FakeAcct.get_positions({}))
+ar._ctpro_merged = lambda vid: False
+e2 = ar._norm_positions(FakeAcct.get_positions({}, merge_months=True) if ar._ctpro_merged("president") else FakeAcct.get_positions({}))
+ar._ctpro_merged = _cm
+check(CALLS == [True, False] and e1 == e2, f"A4 merged in CTPro mode, plain otherwise ({CALLS})")
 
 # ── O: B_READY False ─────────────────────────────────────────────────────────────────────────────────────────
 print("== O off")

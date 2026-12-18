@@ -88,13 +88,30 @@ _OI_SIDES = {"B": "buy", "S": "sell", "0": "buy", "1": "sell"}
 _OI_SHORT_RE = re.compile(r"^(MTX|TX|TM)(0[1-9]|1[0-2])$")
 
 
-def _oi_symbol(f):
-    """商品 of one GetOpenInterest row: f[2] when it is a full code; a short code is resolved only
-    from a later field that is the full code of the same root and month (the national ID in the
-    other layout never matches it). Anything else is kept as is — the readers fail on it."""
+_CTPRO_ROUTE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                            "credentials", "ctpro_route.json")
+
+
+def _ctpro_on():
+    """CTPro sends for 群益 on this machine (credentials/ctpro_route.json on, venue capital — the file lib/ctpro_route
+    reads; this bare script cannot import it). Only then is a short code resolved (Wei 12-18: off the CTPro route the
+    read stays as it was until a real position confirms the layout)."""
+    try:
+        with open(_CTPRO_ROUTE, encoding="utf-8") as fh:
+            route = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(route, dict) and route.get("on") is True and route.get("venue") == "capital"
+
+
+def _oi_symbol(f, ctpro=None):
+    """商品 of one GetOpenInterest row: f[2] when it is a full code; with CTPro sending for 群益, a short
+    code is resolved only from a later field that is the full code of the same root and month (the
+    national ID in the other layout never matches it). Anything else is kept as is — the readers fail
+    on it."""
     sym = f[2].strip().upper() if len(f) > 2 else ""
     short = _OI_SHORT_RE.match(sym)
-    if not short:
+    if not short or not (_ctpro_on() if ctpro is None else ctpro):
         return f[2] if len(f) > 2 else ""
     for x in f[7:]:
         m = _CAPITAL_FUT_RE.match(x.strip().upper())
@@ -261,6 +278,7 @@ def query_open_interest(order, login_id, tf_acct):
     if not _pump_until(lambda: Events.oi_done):
         raise QueryFailed("GetOpenInterest: no ## terminator within timeout", QUERY_TIMEOUT)
     positions = []
+    ctpro = _ctpro_on()
     for row in Events.oi_rows:
         f = [x.strip() for x in row.split(",")]
         if f[0] == "001":  # 查無資料
@@ -292,7 +310,7 @@ def query_open_interest(order, login_id, tf_acct):
             raise RuntimeError(f"GetOpenInterest: unknown 買賣別 {raw_side!r} for "
                                f"{f[2] if len(f) > 2 else ''!r}, expected B/S")
         positions.append({
-            "symbol": _oi_symbol(f),
+            "symbol": _oi_symbol(f, ctpro),
             "side": side,
             "lots": float(f[4]) if f[4] else 0.0,
             "avg_cost": float(f[6]) if len(f) > 6 and f[6] else None,
