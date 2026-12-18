@@ -4369,9 +4369,8 @@ function busyOpenReceipts(b) {
    停下來之後用戶那句放回輸入框(雲端「取消排隊」的做法:接在用戶已打的字前面,不覆寫)——只放回用戶自己打的
    (sendDraft 帶 typed;答案鈕、澄清表單主鈕也帶);策略庫、新增策略、報告、掃描、轉出這些畫面代組的句子不放回(送上雲端／拉回不經對話)。 */
 let turnStopping = false, turnStopped = false, engineWait = false, lastUserTyped = false;
-let turnStopSeq = 0;   // 停止鈕按過幾次(全 app):澄清表單拿它分辨送不出去是不是用戶自己停的(renderer/form.js)
 // 等引擎時按停止:engineAbort 收掉這一句(不送、放回輸入框);engineSeq 讓還在等的那一份 submitMessage 回來時知道自己已經被收掉了
-let engineAbort = null, engineSeq = 0;
+let engineAbort = null, engineSeq = 0, turnStopSeq = 0;   // turnStopSeq:停止鈕按過幾次(全 app),澄清表單拿它分辨送不出去是不是用戶自己停的(renderer/form.js)
 let lastUserNote = null;   // 上一句帶的外殼指示(代號);重送同一句時沿用
 /* 輸入框上方那一行:這條還在回覆,Enter 沒有送出(送出鍵就是停止,不另加連結)。回合結束(sendBtnSync 看到 running 是 false)就收 */
 function taWaitShow(on) {
