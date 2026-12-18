@@ -19,6 +19,10 @@ const EVENTS_ENDPOINT = "/oauth/desktop/cloud/events";
 const STRATEGY_ENDPOINT = "/oauth/desktop/cloud/strategy";
 const OVERVIEW_ENDPOINT = "/oauth/desktop/cloud/overview";
 const PERFORMANCE_ENDPOINT = "/oauth/desktop/cloud/performance";
+// 「這台電腦」側的組合績效與兩側的手動調整出入金(spec overview-perf-and-flows A-4、B-7)
+const LOCAL_PERFORMANCE_ENDPOINT = "/oauth/desktop/local/performance";
+const FLOW_ENDPOINTS = { cloud: { mark: "/oauth/desktop/cloud/flow_mark", unmark: "/oauth/desktop/cloud/flow_unmark" },
+  local: { mark: "/oauth/desktop/local/flow_mark", unmark: "/oauth/desktop/local/flow_unmark" } };
 // 報告(spec-desktop-0.1.6 §1.1):清單與本體兩支新端點(形狀照 /cloud/strategy),圖片走既有的 strategy_image
 const REPORTS_ENDPOINT = "/oauth/desktop/cloud/reports";
 const REPORT_ENDPOINT = "/oauth/desktop/cloud/report";
@@ -40,7 +44,17 @@ const UNREACHABLE = () => ({ code: "UNREACH", events: [] });
 const STRATEGY_UNREACHABLE = () => ({ code: "UNREACH", strategy: null });
 const OVERVIEW_UNREACHABLE = () => ({ code: "UNREACH", curve: null });
 const PERF_UNREACHABLE = () => ({ code: "UNREACH", perf: null });
-const METRIC_KEYS = ["cumulative_return", "max_drawdown", "annual_return", "volatility", "sharpe", "trade_count"];
+const METRIC_KEYS = ["cumulative_return", "max_drawdown", "annual_return", "volatility", "sharpe", "trade_count",
+  "current_drawdown", "longest_drawdown_days", "sortino", "calmar", "win_day_ratio", "best_day", "worst_day"];
+// 指標格上畫面會讀的整數欄(excluded_anomalies = 累積報酬跳過的異動次數、days = 目前回撤離高點幾天／獲利日比例的分母、wins = 分子)
+const METRIC_INTS = ["excluded_anomalies", "days", "wins"];
+const VENUE_RE = /^[a-z0-9_]{1,32}$/;   // = api agent_overview._VENUE_RE
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/, CCY_RE = /^[A-Z]{2,8}$/, DEVICE_RE = /^[0-9a-f]{32}$/;
+const FLOW_ID_RE = /^[a-z0-9_]{1,32}:\d{4}-\d{2}-\d{2}:\d{1,4}$/;
+const FLOW_TYPES = ["in", "out", "not_flow", "venue_change", "unknown"], FLOW_SOURCES = ["exchange", "detected", "manual"];
+const FLOW_REASONS = ["auto_flows", "paper", "venue_change", "out_of_range", "no_amount", "other_venue"];
+const FLOWS_MAX = 1000, SERIES_MAX = 20000;
+const FLOW_AMOUNT_MAX = 1e12;   // = api flow_marks.MAX_AMOUNT
 const METRIC_STATUS = ["ok", "estimate", "accumulating"];
 const EVENTS_MIN_GAP_MS = 5 * 1000;
 const POLL_FOREGROUND_MS = 15 * 1000, POLL_BACKGROUND_MS = 60 * 1000, BACKOFF_MS = 60 * 1000, MIN_GAP_MS = 5 * 1000;
@@ -246,9 +260,8 @@ function interpretVersionCompare(res) {
    是陣列才是 OK,空陣列就是真的還沒有點;其餘一律 UNREACH。
    形狀對齊這台電腦那一份(daemon.js equity()):{ curve: [{ ts, equity, basis }], currency, baseline_ts, today, unrealized },
    trade.js 換一個來源就能畫。api 的 `equity_usdt` 是舊欄名,值已折成回應頂層 `currency`;`today.pnl` 跨過資金異動時 api 回 null。
-   basis:這台電腦用它標「口徑換過」(曲線在那裡斷開、累積損益只從最後一段起算);雲端沒有口徑,但有 api 的
-   `anomalies`(出入金 / 綁解綁一個所:跨過它的損益 api 自己就不算)——每一個異動之後的點換一個 basis,
-   同一條斷線規則就把它畫對(累積損益不會把入金當成獲利)。
+   basis:這台電腦用它標「口徑換過」(曲線在那裡斷開);雲端沒有口徑,一律 "equity"。api 的 `anomalies` 不轉:
+   資金異動記號讀組合績效那一份(spec overview-perf-and-flows C-7.1)。
    `currency` = 畫面釘住的計價幣(帳戶回報的幣別):api 折不出那一幣(fx 表沒有)會退回別的幣、如實寫在回應裡,
    那份數字跟畫面上的單位對不起來 → 當讀不到,不畫錯單位的數字。 */
 function interpretOverview(res, currency) {
@@ -258,19 +271,18 @@ function interpretOverview(res, currency) {
   const ccy = typeof o.currency === "string" && o.currency ? o.currency.toUpperCase() : null;
   if (currency && ccy !== String(currency).toUpperCase()) return OVERVIEW_UNREACHABLE();
   const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
-  const anomalies = (Array.isArray(o.anomalies) ? o.anomalies : [])
-    .filter((a) => a && typeof a === "object" && num(a.ts) != null).map((a) => ({ ts: a.ts, note: typeof a.note === "string" ? a.note : "" })).sort((x, y) => x.ts - y.ts);
+  // 權益畫整段(spec overview-perf-and-flows C-7.1):資金異動不再換 basis 切段,跳變照實畫、記號由組合績效那一份標
   const curve = o.curve.filter((p) => p && typeof p === "object" && num(p.ts) != null && num(p.equity_usdt) != null)
-    .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "flow" + anomalies.filter((a) => a.ts <= p.ts).length }));
+    .map((p) => ({ ts: p.ts, equity: p.equity_usdt, basis: "equity" }));
   const td = o.today && typeof o.today === "object" ? o.today : null;
   const today = td && num(td.pnl) != null && num(td.start_equity) != null ? { pnl: td.pnl, start_equity: td.start_equity } : null;
-  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null, anomalies } };
+  return { code: "OK", curve: { curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), today, unrealized: null } };
 }
 
-/* 組合績效的回應 → { code, perf }(純函式)。同權益曲線:只有 200 + `performance.metrics` 物件 + `pnl_curve` 陣列才是 OK;
-   計價幣跟畫面釘住的對不上 → 讀不到。六格逐格驗型別(status 不認得就當 accumulating、value 不是有限數就 null),
-   只留畫面會讀的欄位(value / status / reason / window_days / sample_hours);`pnl_curve` 的 null 點(資金異動)照留——
-   畫面靠它知道那裡剔除過跳變。網頁工作頁 GET /openclaw/agent/performance 的同一份。 */
+/* 組合績效的回應 → { code, perf }(純函式;雲端與「這台電腦」兩側共用這一份白名單)。只有 200 + `performance.metrics` 物件
+   + `pnl_curve` 陣列才是 OK;計價幣跟畫面釘住的對不上 → 讀不到。每格逐格驗型別(status 不認得就當 accumulating、value 不是
+   有限數就 null),只留畫面會讀的欄位;陣列逐列驗、壞列整列丟。`flows` 是出入金表(spec overview-perf-and-flows B-5.1):
+   api 沒給(舊 api)= null,畫面退回讀 `anomalies` 畫唯讀記號。網頁工作頁 GET /openclaw/agent/performance 的同一份。 */
 function interpretPerformance(res, currency) {
   const b = res && res.status === 200 ? res.body : null;
   const o = b && typeof b === "object" && b.performance && typeof b.performance === "object" ? b.performance : null;
@@ -278,18 +290,77 @@ function interpretPerformance(res, currency) {
   const ccy = typeof o.currency === "string" && o.currency ? o.currency.toUpperCase() : null;
   if (currency && ccy !== String(currency).toUpperCase()) return PERF_UNREACHABLE();
   const num = (v) => (typeof v === "number" && isFinite(v) ? v : null);
+  const int0 = (v) => (Number.isInteger(v) && v >= 0 && v <= 1e7 ? v : null);
+  const str = (v, re) => (typeof v === "string" && re.test(v) ? v : null);
+  const arr = (v) => (Array.isArray(v) ? v.slice(0, SERIES_MAX).filter((x) => x && typeof x === "object") : []);
   const metrics = {};
   METRIC_KEYS.forEach((k) => {
     const m = o.metrics[k] && typeof o.metrics[k] === "object" ? o.metrics[k] : {};
     const out = { value: num(m.value), status: METRIC_STATUS.indexOf(m.status) >= 0 ? m.status : "accumulating" };
-    if (typeof m.reason === "string" && m.reason) out.reason = m.reason;
+    if (typeof m.reason === "string" && m.reason) out.reason = m.reason.slice(0, 40);
     if (num(m.window_days) != null) out.window_days = m.window_days;
     if (num(m.sample_hours) != null) out.sample_hours = m.sample_hours;
+    METRIC_INTS.forEach((f) => { if (int0(m[f]) != null) out[f] = m[f]; });
     metrics[k] = out;
   });
-  const pnl_curve = o.pnl_curve.filter((p) => p && typeof p === "object" && num(p.ts) != null)
+  const pnl_curve = arr(o.pnl_curve).filter((p) => num(p.ts) != null)
     .map((p) => ({ ts: p.ts, pnl: num(p.pnl_usdt) })).sort((x, y) => x.ts - y.ts);
-  return { code: "OK", perf: { metrics, pnl_curve, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts) } };
+  const drawdown_curve = arr(o.drawdown_curve).filter((p) => num(p.ts) != null && num(p.drawdown) != null)
+    .map((p) => ({ ts: p.ts, drawdown: Math.min(1, Math.max(0, p.drawdown)) })).sort((x, y) => x.ts - y.ts);
+  const year = (v) => (Number.isInteger(v) && v >= 1970 && v <= 2200 ? v : null);
+  const monthly_returns = arr(o.monthly_returns).filter((m) => year(m.year) != null && Number.isInteger(m.month) && m.month >= 1 && m.month <= 12 && num(m.value) != null)
+    .map((m) => ({ year: m.year, month: m.month, value: m.value }));
+  const yearly_returns = arr(o.yearly_returns).filter((y) => year(y.year) != null && num(y.value) != null).map((y) => ({ year: y.year, value: y.value }));
+  const anomalies = arr(o.anomalies).filter((a) => num(a.ts) != null).map((a) => ({ ts: a.ts, day: str(a.day, DAY_RE), venue: str(a.venue, VENUE_RE),
+    amount: num(a.amount), currency: str(a.currency, CCY_RE), detected_as: a.detected_as === "venue_change" ? "venue_change" : "flow_detected" })).sort((x, y) => x.ts - y.ts);
+  const out = { metrics, pnl_curve, drawdown_curve, monthly_returns, yearly_returns, anomalies, currency: ccy || "USDT", baseline_ts: num(o.baseline_ts), flows: null };
+  if (Array.isArray(o.flows)) {
+    const pick = (v, list) => (list.indexOf(v) >= 0 ? v : null);
+    out.flows = o.flows.slice(0, FLOWS_MAX).filter((r) => r && typeof r === "object" && str(r.id, FLOW_ID_RE) && str(r.day, DAY_RE) && num(r.ts) != null
+      && str(r.venue, VENUE_RE) && pick(r.type, FLOW_TYPES) && pick(r.source, FLOW_SOURCES))
+      .map((r) => ({ id: r.id, day: r.day, ts: r.ts, venue: r.venue, currency: str(r.currency, CCY_RE), type: r.type, source: r.source,
+        amount: num(r.amount), mark_amount: num(r.mark_amount), mark_direction: pick(r.mark_direction, ["in", "out"]),
+        adjusted: pick(r.adjusted, ["flow", "not_flow"]) || "none", pending: r.pending === true, markable: r.markable === true,
+        unmarkable_reason: pick(r.unmarkable_reason, FLOW_REASONS), blocked_by: str(r.blocked_by, VENUE_RE),
+        effective: r.effective === true, undoable: r.undoable === true, stale_reason: r.stale_reason === "changed" ? "changed" : null }));
+    out.since = str(o.since, DAY_RE); out.markable_from = str(o.markable_from, DAY_RE); out.markable_to = str(o.markable_to, DAY_RE);
+    out.markable_venues = (Array.isArray(o.markable_venues) ? o.markable_venues : []).filter((v) => str(v, VENUE_RE)).slice(0, 32);
+  }
+  return { code: "OK", perf: out };
+}
+
+/* 手動調整出入金的寫入回應 → { ok } | { ok: false, code, blocked_by? }(純函式)。錯誤碼照 api 原樣交給畫面查句子
+   (認不得的碼由畫面講「現在存不了」);429 = RATE_LIMITED、連不上 = OFFLINE、其餘沒有碼的 = FAIL */
+function interpretFlowWrite(res) {
+  if (!res) return { ok: false, code: "OFFLINE" };
+  const b = res.body && typeof res.body === "object" ? res.body : {};
+  if (res.status === 200 && b.ok === true) return { ok: true };
+  if (res.status === 429) return { ok: false, code: "RATE_LIMITED" };
+  const code = typeof b.error_code === "string" && /^[A-Z0-9_]{1,40}$/.test(b.error_code) ? b.error_code : "FAIL";
+  const out = { ok: false, code };
+  if (typeof b.blocked_by === "string" && VENUE_RE.test(b.blocked_by)) out.blocked_by = b.blocked_by;
+  return out;
+}
+/* 寫入的 body 在主行程再驗一次(renderer 給的不可信):op = mark | unmark;local 另帶 since(本機權益的 baseline_ts,秒)。
+   回送出去的那一份或 null(不送) */
+function flowBody(side, op, q) {
+  // side／op 只認白名單(hasOwnProperty):原型上的鍵(constructor、__proto__)不能拼出別的網址(稽核 S-P3-1)
+  if ((side !== "cloud" && side !== "local") || (op !== "mark" && op !== "unmark") || !q || typeof q !== "object") return null;
+  if (typeof q.venue !== "string" || !VENUE_RE.test(q.venue) || typeof q.day !== "string" || !DAY_RE.test(q.day)) return null;
+  const out = { venue: q.venue, day: q.day };
+  if (op === "mark") {
+    if (q.kind !== "flow" && q.kind !== "not_flow") return null;
+    out.kind = q.kind;
+    if (q.kind === "flow") {
+      if ((q.direction !== "in" && q.direction !== "out") || typeof q.amount !== "number" || !isFinite(q.amount) || q.amount <= 0 || q.amount >= FLOW_AMOUNT_MAX) return null;
+      out.direction = q.direction; out.amount = q.amount;
+    }
+  }
+  if (side === "local") {
+    if (q.since != null && (typeof q.since !== "number" || !isFinite(q.since) || q.since < 0)) return null;
+    if (q.since != null) out.since = q.since;
+  }
+  return out;
 }
 
 /* 報告清單的回應 → { code, reports }(純函式)。同事件清單:讀不到與「真的沒有報告」是兩件事——只有 200 + reports 陣列才是 OK。
@@ -351,12 +422,15 @@ function createCloudHost(opts) {
      同一個區間在途就共用;不同區間排在它後面(切區間切得快,每一份都要是自己那個區間的——畫面靠 days 對號)。
      最小間隔不像事件那樣直接回讀不到:切區間就是會在 5 秒內連問兩次,回讀不到會讓曲線掛一分鐘的「讀不到」——
      改成等到間隔滿了再打(等的期間仍算在途,後到的共用 / 排隊),請求數不會比原本多。 */
-  function readDetail(endpoint, interpretFn, unreachable) {
+  /* allowAll:績效端點另收字串 "all"(全歷史,spec overview-perf-and-flows A-3.4);overview 照舊夾 1–90。
+     extra:這一份請求另帶的 body(「這台電腦」側的 device／venue／since),在途共用的 key 連它一起算 */
+  function readDetail(endpoint, interpretFn, unreachable, allowAll) {
     let inflight = null, key = null, lastTryAt = 0;
-    return async function (days, currency) {
-      const d = Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
+    return async function (days, currency, extra) {
+      const d = allowAll && days === "all" ? "all" : Math.max(1, Math.min(Math.floor(Number(days) > 0 ? Number(days) : 30), 90));
       const ccy = typeof currency === "string" && /^[A-Za-z]{2,8}$/.test(currency) ? currency.toUpperCase() : null;
-      const mine = d + "|" + (ccy || "");
+      const more = extra && typeof extra === "object" ? extra : {};
+      const mine = d + "|" + (ccy || "") + "|" + JSON.stringify(more);
       while (inflight) { if (key === mine) return inflight; await inflight.catch(() => {}); }
       key = mine;
       inflight = (async () => {
@@ -367,7 +441,7 @@ function createCloudHost(opts) {
         const tok = c && c.token ? c.token : null;
         if (!tok || !c.appSecret) return unreachable();                 // 沒登入 / 舊登入也是「讀不到」,不是「還沒有紀錄」
         let res = null;
-        try { res = await opts.post(opts.apiBase + endpoint, { token: tok, app_secret: c.appSecret, days: d, ...(ccy ? { currency: ccy } : {}) }); } catch (_) { /* 連不上 */ }
+        try { res = await opts.post(opts.apiBase + endpoint, { token: tok, app_secret: c.appSecret, days: d, ...(ccy ? { currency: ccy } : {}), ...more }); } catch (_) { /* 連不上 */ }
         let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
         if (whoOf(cur) !== whoOf(c)) return unreachable();
         return interpretFn(res, ccy);
@@ -395,6 +469,8 @@ function createCloudHost(opts) {
     rptInflight.set(k, p);
     return p;
   }
+
+  const localPerf = readDetail(LOCAL_PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE, true);
 
   let prefsChain = Promise.resolve();
   async function sendStratPrefs(p) {
@@ -560,7 +636,31 @@ function createCloudHost(opts) {
        不進 snapshot()、不落地;不碰 gen / owner;換人只用本地的 who 比對;各自的最小間隔 + 在途共用(readDetail)。
        回 { code: "OK" | "UNREACH", curve } / { code, perf }。 */
     overview: readDetail(OVERVIEW_ENDPOINT, interpretOverview, OVERVIEW_UNREACHABLE),
-    performance: readDetail(PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE),
+    performance: readDetail(PERFORMANCE_ENDPOINT, interpretPerformance, PERF_UNREACHABLE, true),
+    /* 「這台電腦」側的組合績效(spec overview-perf-and-flows A-4):q = { days, currency, venue, since }。device 由主行程從安裝 id 算
+       (同 mobileview.js 上傳那一台),不收 renderer 給的。currency 必帶(api 缺了回 400)、venue 照 api 的字元集,不合就不打 */
+    localPerformance(q) {
+      const dev = opts.device ? opts.device() : null, venue = q && q.venue, since = q && q.since;
+      if (typeof dev !== "string" || !DEVICE_RE.test(dev) || typeof venue !== "string" || !VENUE_RE.test(venue)) return Promise.resolve(PERF_UNREACHABLE());
+      if (!(typeof q.currency === "string" && /^[A-Za-z]{2,8}$/.test(q.currency))) return Promise.resolve(PERF_UNREACHABLE());
+      const extra = { device: dev, venue };
+      if (typeof since === "number" && isFinite(since) && since >= 0) extra.since = since;
+      return localPerf(q.days, q.currency, extra);
+    },
+    /* 手動調整出入金的寫入(spec overview-perf-and-flows B-7):side = cloud | local、op = mark | unmark。點擊驅動、不共用在途
+       (每一次都是用戶按的;速率由 api 每帳號一桶擋)。local 另帶 device(主行程算)與 since。回 interpretFlowWrite 的形狀 */
+    async flowWrite(side, op, q) {
+      const body = flowBody(side, op, q);
+      if (!body) return { ok: false, code: "BAD_REQUEST" };
+      if (side === "local") { const dev = opts.device ? opts.device() : null; if (typeof dev !== "string" || !DEVICE_RE.test(dev)) return { ok: false, code: "BAD_REQUEST" }; body.device = dev; }
+      let c = null; try { c = opts.getCreds(); } catch (_) { /* Keychain 讀不到:當成沒登入 */ }
+      if (!c || !c.token || !c.appSecret) return { ok: false, code: "NO_LOGIN" };
+      let res = null;
+      try { res = await opts.post(opts.apiBase + FLOW_ENDPOINTS[side][op], { token: c.token, app_secret: c.appSecret, ...body }); } catch (_) { /* 連不上 */ }
+      let cur = null; try { cur = opts.getCreds(); } catch (_) { /* 讀不到 = 沒登入 */ }
+      if (whoOf(cur) !== whoOf(c)) return { ok: false, code: "NO_LOGIN" };
+      return interpretFlowWrite(res);
+    },
     /* 單支策略的報告(點擊驅動:側欄點一支打一次)。跟事件清單同一種做法:不留在這個閉包、不進 snapshot()、不落地,
        直接回給呼叫端;不碰 gen / owner;換人只用本地的 who 比對。名字是 renderer 給的雲端字串,原樣進 body(api 只當比對 key)。 */
     async strategy(name) {
@@ -637,6 +737,6 @@ function createCloudHost(opts) {
   };
 }
 
-module.exports = { TEAM_CV_RE, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretReports, interpretReport, interpretImage,
+module.exports = { TEAM_CV_RE, PREFS_ENDPOINT, createCloudHost, interpret, interpretEvents, interpretStrategy, interpretStrategyLite, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, interpretReports, interpretReport, interpretImage,
   interpretVersion, interpretVersionCompare, VERSION_ENDPOINT, interpretChart, CHART_ENDPOINT, logicOf,
   ENDPOINT, EVENTS_ENDPOINT, STRATEGY_ENDPOINT, OVERVIEW_ENDPOINT, PERFORMANCE_ENDPOINT, REPORTS_ENDPOINT, REPORT_ENDPOINT, IMAGE_ENDPOINT, REPORTS_MAX, EVENTS_MAX, EVENTS_MIN_GAP_MS, POLL_FOREGROUND_MS, POLL_BACKGROUND_MS, BACKOFF_MS, MIN_GAP_MS };

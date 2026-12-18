@@ -443,8 +443,9 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     rows.forEach((r, i) => { if (r.reset) from = i + 1; });
     const acc = liveAccount(status().report);
     let pts = rows.slice(from).filter((r) => !r.reset && typeof r.equity === "number" && isFinite(r.equity) && (!acc || r.venue === acc.venue));
-    if (acc && acc.bound) { const i = pts.findIndex((r) => r.bound === acc.bound); pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === acc.bound) : pts.filter((r) => !r.bound); }
-    const baseline = pts.length ? pts[0].ts : null;
+    let fresh = true;   // 有這次綁定的點;沒有時曲線照舊畫沒帶 bound 的舊點,但起算點給 null(畫面送「現在」,不拿換綁前的歷史算績效)
+    if (acc && acc.bound) { const i = pts.findIndex((r) => r.bound === acc.bound); fresh = i >= 0; pts = i >= 0 ? pts.slice(i).filter((r) => r.bound === acc.bound) : pts.filter((r) => !r.bound); }
+    const baseline = pts.length && fresh ? pts[0].ts : null;
     // 當日損益只在同一個口徑裡算:從最後一次換口徑之後的點找基準(只算合約錢包的舊點減全帳戶的新值 = 把現貨、資金當成獲利)
     const cur = acc ? acc.basis : pts.length ? eqBasis(pts[pts.length - 1]) : null;
     let run = pts.length;
@@ -455,7 +456,7 @@ function createDaemonHost({ python, script, base, workspace, env, extraEnv = {},
     // 「昨天最後一點」太舊(app 好幾天沒開)就不是今天的基準:退到今天第一點;兩個都沒有 → 不報當日損益
     const start = (before && midS - before.ts <= 12 * 3600 ? before : null) || first || null;
     const today = acc && !acc.partial && start ? { pnl: acc.equity - start.equity, start_equity: start.equity } : null;
-    const d = Number(days) > 0 ? Math.min(Number(days), 3660) : 90;
+    const d = days === "all" ? 3660 : Number(days) > 0 ? Math.min(Number(days), 3660) : 90;   // "all" = 總覽「全部」(全歷史)
     pts = pts.filter((r) => r.ts >= Date.now() / 1000 - d * 86400);
     return { curve: pts.map((r) => ({ ts: r.ts, equity: r.equity, basis: eqBasis(r) })), currency: (acc && acc.currency) || "USDT", baseline_ts: baseline, today, unrealized: null };
   }

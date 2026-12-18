@@ -1,7 +1,7 @@
 // shell/cloud.js:讀雲端主機狀態(唯讀)。不打真的 api(post 是假的)。
 // 跑法:node tests/check_shell_cloud.js
 const fs = require("fs"), path = require("path");
-const { createCloudHost, interpret, interpretStrategy, interpretStrategyLite, interpretVersion, interpretVersionCompare, VERSION_ENDPOINT, interpretOverview, interpretPerformance, ENDPOINT, EVENTS_ENDPOINT, STRATEGY_ENDPOINT, OVERVIEW_ENDPOINT, PERFORMANCE_ENDPOINT, EVENTS_MIN_GAP_MS, MIN_GAP_MS, POLL_BACKGROUND_MS, POLL_FOREGROUND_MS, BACKOFF_MS } = require("../shell/cloud.js");
+const { createCloudHost, interpret, interpretStrategy, interpretStrategyLite, interpretVersion, interpretVersionCompare, VERSION_ENDPOINT, interpretOverview, interpretPerformance, interpretFlowWrite, flowBody, LOCAL_PERFORMANCE_ENDPOINT, FLOW_ENDPOINTS, ENDPOINT, EVENTS_ENDPOINT, STRATEGY_ENDPOINT, OVERVIEW_ENDPOINT, PERFORMANCE_ENDPOINT, EVENTS_MIN_GAP_MS, MIN_GAP_MS, POLL_BACKGROUND_MS, POLL_FOREGROUND_MS, BACKOFF_MS } = require("../shell/cloud.js");
 let red = 0; const t = (n, ok) => { console.log((ok ? "PASS  " : "FAIL  ") + n); if (!ok) red++; };
 const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", public_ip: "1.2.3.4" }, portfolio: { reported_at: 100, halt: { halted: false }, reconciler: { alive: true }, venues: {} },
   portfolio_reported_at: 100, portfolio_stale: false, server_time: 130, fx_rates: { USD: 1 }, currency: "USDT",
@@ -292,12 +292,13 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
   { const r = interpretOverview({ status: 200, body: ovBody() }, "USDT");
     t("曲線:形狀對成這台電腦那一份(equity_usdt → equity、壞點濾掉、today 只留 pnl / start_equity、unrealized null、baseline_ts)",
       r.code === "OK" && r.curve.curve.length === 4 && r.curve.curve[0].equity === 1000 && r.curve.curve[0].ts === 100 && r.curve.currency === "USDT" && r.curve.baseline_ts === 100
-      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && r.curve.anomalies.length === 1 && r.curve.anomalies[0].ts === 7300);
-    t("曲線:資金異動之後的點換一個 basis(斷線規則跟這台電腦的口徑換過同一條;異動那一格自己是新段的第一點)", r.curve.curve.map((p) => p.basis).join() === "flow0,flow0,flow1,flow1");
+      && JSON.stringify(r.curve.today) === '{"pnl":12.5,"start_equity":1000}' && r.curve.unrealized === null && !("anomalies" in r.curve));
+    // spec overview-perf-and-flows C-7.1(Wei 裁權益畫整段):資金異動不再換 basis 切段,記號改由組合績效那一份標
+    t("曲線:權益畫整段,資金異動不換 basis(一律 equity;api 的異動清單不轉,記號讀組合績效那一份)", r.curve.curve.map((p) => p.basis).join() === "equity,equity,equity,equity");
     t("曲線:今天的損益跨過資金異動時 api 回 null → today null(畫「—」,不是 0)", interpretOverview({ status: 200, body: ovBody({ today: { start_ts: 100, start_equity: 1000, net_flows: 0, pnl: null } }) }, "USDT").curve.today === null
       && interpretOverview({ status: 200, body: ovBody({ today: null }) }, "USDT").curve.today === null);
     t("曲線:真的還沒有點 = OK + 空陣列(不是讀不到);沒有異動 = 全部同一段", (() => { const x = interpretOverview({ status: 200, body: ovBody({ curve: [], anomalies: [] }) }, "USDT"); return x.code === "OK" && x.curve.curve.length === 0; })()
-      && interpretOverview({ status: 200, body: ovBody({ anomalies: [] }) }, "USDT").curve.curve.every((p) => p.basis === "flow0"));
+      && interpretOverview({ status: 200, body: ovBody({ anomalies: [] }) }, "USDT").curve.curve.every((p) => p.basis === "equity"));
     t("曲線:計價幣跟畫面釘住的對不上(api 折不出那一幣退回別的)→ 當讀不到,不畫錯單位的數字;沒釘就照收", interpretOverview({ status: 200, body: ovBody({ currency: "TWD" }) }, "USDT").code === "UNREACH"
       && interpretOverview({ status: 200, body: ovBody({ currency: "usdt" }) }, "USDT").code === "OK" && interpretOverview({ status: 200, body: ovBody({ currency: "TWD" }) }, null).curve.currency === "TWD");
     for (const b of [{ status: 401, body: {} }, { status: 429, body: {} }, { status: 500, body: {} }, { status: 200, body: {} }, { status: 200, body: { overview: null } }, { status: 200, body: { overview: { curve: "nope" } } }, { status: 200, body: null }, null])
@@ -355,6 +356,85 @@ const body = (o = {}) => ({ machine: { state: "running", os_type: "linux", publi
     t("績效:計價幣對不上 → 讀不到;沒釘就照收", interpretPerformance({ status: 200, body: pfBody({ currency: "TWD" }) }, "USDT").code === "UNREACH" && interpretPerformance({ status: 200, body: pfBody({ currency: "TWD" }) }, null).perf.currency === "TWD");
     for (const b of [{ status: 401, body: {} }, { status: 429, body: {} }, { status: 500, body: {} }, { status: 200, body: {} }, { status: 200, body: { performance: null } }, { status: 200, body: { performance: { metrics: {} } } }, { status: 200, body: { performance: { metrics: "x", pnl_curve: [] } } }, null])
       t("績效:壞回應 → UNREACH + perf null(" + (b ? b.status + "/" + JSON.stringify(b.body) : "連不上") + ")", (() => { const x = interpretPerformance(b, "USDT"); return x.code === "UNREACH" && x.perf === null; })()); }
+  /* ── 0.2.4 總覽改版(spec overview-perf-and-flows A-3、B-5.1):新指標、回撤圖、月／年報酬、異動清單、出入金表都過同一份白名單 ── */
+  const FLOW_ROW = (o = {}) => ({ id: "president:2026-12-10:0", day: "2026-12-10", ts: 1765360800, venue: "president", currency: "TWD", type: "out", source: "detected",
+    amount: -2801313, mark_amount: null, mark_direction: null, adjusted: "none", pending: false, markable: true, unmarkable_reason: null, blocked_by: null,
+    effective: false, undoable: false, stale_reason: null, ...o });
+  const pfNew = (o = {}) => pfBody({ metrics: { ...pfBody().performance.metrics,
+      cumulative_return: { value: 0.12, status: "ok", excluded_anomalies: 2 }, current_drawdown: { value: 0.03, status: "ok", days: 4 },
+      longest_drawdown_days: { value: 18, status: "ok" }, sortino: { value: null, status: "accumulating", reason: "zero_downside", window_days: 40 },
+      calmar: { value: 1.5, status: "ok", window_days: 40 }, win_day_ratio: { value: 0.55, status: "ok", wins: 11, days: 20 },
+      best_day: { value: 0.04, status: "ok", day: "2026-12-01" }, worst_day: { value: -0.03, status: "ok", day: "2026-12-02" } },
+    drawdown_curve: [{ ts: 300, drawdown: 0.02 }, { ts: 100, drawdown: 0 }, { ts: 200, drawdown: 1.5 }, { ts: "x", drawdown: 0.1 }, { ts: 400, drawdown: null }],
+    monthly_returns: [{ year: 2026, month: 11, value: 0.01 }, { year: 2026, month: 13, value: 0.1 }, { year: 1800, month: 1, value: 0.1 }, { year: 2026, month: 12, value: "x" }],
+    yearly_returns: [{ year: 2026, value: 0.02 }, { year: "2025", value: 0.1 }],
+    anomalies: [{ ts: 300, day: "2026-12-10", venue: "president", amount: -5, currency: "TWD", detected_as: "flow_detected" }, { ts: 200, day: "bad", venue: "BAD!", amount: null, currency: "twd", detected_as: "venue_change" }],
+    flows: [FLOW_ROW(), FLOW_ROW({ id: "binance:2026-12-09:1", venue: "binance", source: "exchange", type: "in", amount: 100, currency: "USDT", markable: false, unmarkable_reason: "auto_flows" }),
+      FLOW_ROW({ id: "x", venue: "president" }), FLOW_ROW({ type: "weird" }), FLOW_ROW({ source: "nope" }), FLOW_ROW({ venue: "<b>" }), null,
+      FLOW_ROW({ id: "president:2026-12-11:0", day: "2026-12-11", type: "unknown", amount: null, adjusted: "bogus", unmarkable_reason: "nope", blocked_by: "A B", stale_reason: "x", pending: "yes" })],
+    since: "2026-09-06", markable_from: "2026-09-12", markable_to: "2026-12-17", markable_venues: ["president", "BAD", 3], ...o });
+  { const r = interpretPerformance({ status: 200, body: pfNew() }, "USDT"), m = r.perf.metrics;
+    t("績效(0.2.4):七個新指標也逐格驗型別;excluded_anomalies／days／wins 只收非負整數",
+      r.code === "OK" && m.cumulative_return.excluded_anomalies === 2 && m.current_drawdown.days === 4 && m.longest_drawdown_days.value === 18 && m.sortino.reason === "zero_downside" && m.sortino.window_days === 40
+      && m.calmar.value === 1.5 && m.win_day_ratio.wins === 11 && m.win_day_ratio.days === 20 && m.best_day.value === 0.04 && m.worst_day.value === -0.03 && !("day" in m.best_day));
+    t("績效(0.2.4):回撤曲線排序、壞點丟、值夾在 0–1;月報酬月份 1–12、年份合理;年報酬年份要整數",
+      JSON.stringify(r.perf.drawdown_curve) === '[{"ts":100,"drawdown":0},{"ts":200,"drawdown":1},{"ts":300,"drawdown":0.02}]'
+      && JSON.stringify(r.perf.monthly_returns) === '[{"year":2026,"month":11,"value":0.01}]' && JSON.stringify(r.perf.yearly_returns) === '[{"year":2026,"value":0.02}]');
+    t("績效(0.2.4):異動清單排序;day／venue／currency 不合字元集給 null(不丟整列,記號照畫)",
+      r.perf.anomalies.length === 2 && r.perf.anomalies[0].ts === 200 && r.perf.anomalies[0].venue === null && r.perf.anomalies[0].day === null && r.perf.anomalies[0].currency === null && r.perf.anomalies[0].detected_as === "venue_change"
+      && r.perf.anomalies[1].venue === "president" && r.perf.anomalies[1].currency === "TWD");
+    const f = r.perf.flows;
+    t("出入金表:id／day／venue／type／source 不合的整列丟;認得的 type 含 api 的 unknown;旗標只收 true、原因只收那六個、stale_reason 只收 changed",
+      f.length === 3 && f[0].id === "president:2026-12-10:0" && f[1].source === "exchange" && f[2].type === "unknown" && f[2].amount === null && f[2].adjusted === "none" && f[2].unmarkable_reason === null
+      && f[2].blocked_by === null && f[2].stale_reason === null && f[2].pending === false && f[0].markable === true && f[1].unmarkable_reason === "auto_flows");
+    t("出入金表:頂層 since／可調範圍只收日期、markable_venues 只留合字元集的", r.perf.since === "2026-09-06" && r.perf.markable_from === "2026-09-12" && r.perf.markable_to === "2026-12-17" && JSON.stringify(r.perf.markable_venues) === '["president"]');
+    t("出入金表:舊 api 沒給 flows → null(畫面退回讀 anomalies 畫唯讀記號,不是空表)", interpretPerformance({ status: 200, body: pfBody() }, "USDT").perf.flows === null); }
+  t("寫入回應:200 ok → ok;錯誤碼原樣、blocked_by 只收所代號;429 → RATE_LIMITED;連不上 → OFFLINE;怪碼 → FAIL",
+    interpretFlowWrite({ status: 200, body: { ok: true, venue: "president" } }).ok === true
+    && JSON.stringify(interpretFlowWrite({ status: 422, body: { error_code: "OTHER_VENUE_LOCKED", blocked_by: "paper" } })) === '{"ok":false,"code":"OTHER_VENUE_LOCKED","blocked_by":"paper"}'
+    && interpretFlowWrite({ status: 422, body: { error_code: "AMOUNT_TOO_LARGE", blocked_by: "<x>" } }).blocked_by === undefined
+    && interpretFlowWrite({ status: 429, body: {} }).code === "RATE_LIMITED" && interpretFlowWrite(null).code === "OFFLINE" && interpretFlowWrite({ status: 500, body: { error_code: "bad code!" } }).code === "FAIL"
+    && interpretFlowWrite({ status: 200, body: { ok: "yes" } }).ok === false);
+  t("寫入 body:主行程再驗一次(所、日、kind、方向、金額;not_flow 不帶金額;unmark 只有所與日;local 的 since 非負有限數)",
+    JSON.stringify(flowBody("cloud", "mark", { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 3e6, junk: 1 })) === '{"venue":"president","day":"2026-12-10","kind":"flow","direction":"out","amount":3000000}'
+    && JSON.stringify(flowBody("cloud", "mark", { venue: "president", day: "2026-12-10", kind: "not_flow", direction: "out", amount: 5 })) === '{"venue":"president","day":"2026-12-10","kind":"not_flow"}'
+    && JSON.stringify(flowBody("local", "unmark", { venue: "president", day: "2026-12-10", since: 1700000000, kind: "flow" })) === '{"venue":"president","day":"2026-12-10","since":1700000000}'
+    && [{ venue: "Pres", day: "2026-12-10", kind: "not_flow" }, { venue: "president", day: "12/10", kind: "not_flow" }, { venue: "president", day: "2026-12-10", kind: "other" },
+      { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 0 }, { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 1e12 },
+      { venue: "president", day: "2026-12-10", kind: "flow", direction: "x", amount: 5 }, { venue: "president", day: "2026-12-10", kind: "flow", direction: "in", amount: NaN }].every((q) => flowBody("cloud", "mark", q) === null)
+    && flowBody("local", "mark", { venue: "president", day: "2026-12-10", kind: "not_flow", since: -1 }) === null && flowBody("cloud", "delete", { venue: "president", day: "2026-12-10" }) === null && flowBody("team", "mark", {}) === null
+    // 稽核 S-P3-1:原型上的鍵不能拼出別的網址
+    && [["constructor", "name"], ["__proto__", "mark"], ["cloud", "constructor"], ["local", "hasOwnProperty"]].every(([a, b]) => flowBody(a, b, { venue: "president", day: "2026-12-10", kind: "not_flow" }) === null));
+  { const calls = []; let creds = { token: "acct-L", appSecret: "appsec-L" }, reply = { status: 200, body: pfNew() }, dev = "0123456789abcdef0123456789abcdef";
+    const lt = (fn, ms) => { clock += ms; fn(); return 0; };
+    const h = createCloudHost({ apiBase: "https://x", getCreds: () => creds, device: () => dev, post: async (u, b) => { calls.push({ u, b }); if (reply instanceof Error) throw reply; return reply; }, now: () => clock, setTimer: lt, clearTimer: () => {} });
+    tick(EVENTS_MIN_GAP_MS); const r0 = await h.localPerformance({ days: "all", currency: "twd", venue: "president", since: 1700000000.5, device: "ffffffffffffffffffffffffffffffff" });
+    t("這台電腦的績效:POST /local/performance;device 用主行程算的(不收 renderer 給的)、venue／since／\"all\"／計價幣照帶",
+      calls.length === 1 && calls[0].u === "https://x" + LOCAL_PERFORMANCE_ENDPOINT && calls[0].b.device === dev && calls[0].b.venue === "president" && calls[0].b.since === 1700000000.5
+      && calls[0].b.days === "all" && calls[0].b.currency === "TWD" && JSON.stringify(Object.keys(calls[0].b).sort()) === '["app_secret","currency","days","device","since","token","venue"]' && r0.code === "UNREACH");
+    reply = { status: 200, body: pfNew({ currency: "TWD" }) }; tick(EVENTS_MIN_GAP_MS);
+    t("這台電腦的績效:計價幣對得上 → OK", (await h.localPerformance({ days: 30, currency: "TWD", venue: "president" })).code === "OK" && !("since" in calls[1].b) && calls[1].b.days === 30);
+    const n = calls.length;
+    const bad = [await h.localPerformance({ days: 30, venue: "president" }), await h.localPerformance({ days: 30, currency: "TWD", venue: "Pres!" }), await h.localPerformance(null)];
+    dev = null; const noDev = await h.localPerformance({ days: 30, currency: "TWD", venue: "president" }); dev = "0123456789abcdef0123456789abcdef";
+    t("這台電腦的績效:缺計價幣(api 會 400)、venue 不合、沒有裝置代號 → 不打、算讀不到", bad.concat([noDev]).every((x) => x.code === "UNREACH") && calls.length === n);
+    tick(EVENTS_MIN_GAP_MS); await h.performance("all", "USDT"); await h.overview("all", "USDT");
+    t("「全部」:績效端點送字串 all;曲線端點不認 all,照舊夾(壞值 → 30)", calls[n].b.days === "all" && calls[n + 1].b.days === 30);
+    calls.length = 0; reply = { status: 422, body: { error_code: "OTHER_VENUE_LOCKED", blocked_by: "paper" } };
+    const w1 = await h.flowWrite("local", "mark", { venue: "president", day: "2026-12-10", kind: "flow", direction: "out", amount: 5, since: 1700000000, device: "evil" });
+    t("寫入:local 打 /local/flow_mark、帶主行程的 device 與 since;錯誤碼回給畫面", calls.length === 1 && calls[0].u === "https://x" + FLOW_ENDPOINTS.local.mark && calls[0].b.device === dev && calls[0].b.since === 1700000000
+      && w1.code === "OTHER_VENUE_LOCKED" && w1.blocked_by === "paper");
+    reply = { status: 200, body: { ok: true } };
+    const w2 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
+    t("寫入:cloud 撤銷打 /cloud/flow_unmark,不帶 device", calls[1].u === "https://x" + FLOW_ENDPOINTS.cloud.unmark && !("device" in calls[1].b) && w2.ok === true);
+    const w3 = await h.flowWrite("cloud", "mark", { venue: "president", day: "bad" }); creds = null; const w4 = await h.flowWrite("cloud", "unmark", { venue: "president", day: "2026-12-10" });
+    t("寫入:body 不合 → BAD_REQUEST、沒登入 → NO_LOGIN,都不打", w3.code === "BAD_REQUEST" && w4.code === "NO_LOGIN" && calls.length === 2); }
+  t("main.js:local-performance／flow-write 走 handle();cloud host 的 device 用 mobileview 的裝置代號;preload 暴露兩支",
+    /\n  handle\("local-performance", \(_e, q\) => cloudHost\(\)\.localPerformance\(q && typeof q === "object" \? q : \{\}\), \{ code: "UNREACH", perf: null \}\);/.test(mainSrc)
+    && /\n  handle\("flow-write", \(_e, side, op, q\) => cloudHost\(\)\.flowWrite\(side, op, q\), \{ ok: false, code: "FAIL" \}\);/.test(mainSrc)
+    && /device: \(\) => require\("\.\/mobileview"\)\.deviceOf\(tm\(\)\.installId\(\)\),/.test(mainSrc)
+    && /localPerformance: \(q\) => ipcRenderer\.invoke\("local-performance", q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8"))
+    && /flowWrite: \(side, op, q\) => ipcRenderer\.invoke\("flow-write", side, op, q\),/.test(fs.readFileSync(path.join(__dirname, "..", "shell", "preload.js"), "utf8")));
   { const pfCalls = []; let pfCreds = { token: "acct-P", appSecret: "appsec-P" }, pfReply = { status: 200, body: pfBody() };
     const slept = []; const pfTimer = (fn, ms) => { slept.push(ms); clock += ms; fn(); return 0; };
     const h = createCloudHost({ apiBase: "https://x", getCreds: () => pfCreds, post: async (u, b) => { pfCalls.push({ u, b }); if (pfReply instanceof Error) throw pfReply; return pfReply; }, now: () => clock, setTimer: pfTimer, clearTimer: () => {} });

@@ -583,6 +583,8 @@ function cloudHost() {
   if (!_cloud) _cloud = require("./cloud").createCloudHost({
     apiBase: API_BASE, post: (u, b, x) => postJSON(u, b, x || (u.endsWith(require("./cloud").CHART_ENDPOINT) ? { timeout: 60000 } : undefined)),   // x:agent 分資料夾那支帶剩下的總時限
     getCreds: blaveCreds,
+    // 「這台電腦」側的績效與手動調整出入金認的那一台:同 mobileview.js 上傳用的裝置代號(安裝 id 的衍生值)
+    device: () => require("./mobileview").deviceOf(tm().installId()),
     // 送的是部位與權益:只送給載入自家 index.html 的視窗(今天全 app 只有一個視窗;哪天多了第二個,也不會漏過去)
     onChange: (snap) => {
       if (snap && (snap.code === "REVOKED" || snap.code === "NO_APP_SECRET")) authRevoked = true; else if (snap && snap.code === "OK") authRevoked = false;   // 登入狀態的單一來源(authState)
@@ -4704,7 +4706,7 @@ app.whenReady().then(() => {
      daemon 在引擎裝好之後才起(它要 workspace 與 venv),而且**不會自己啟動對帳器**——要用戶按「啟動下單」。 */
   handle("trade-status", () => tradeHost().status());   // 頁首不再出〔解除暫停〕(Wei 12-15 裁示 8):不必再每輪掃策略資料夾判 selfOrdering
   handle("trade-events", (_e, q) => tradeHost().events({ days: q && Number(q.days) }));
-  handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && Number(q.days) }));
+  handle("trade-equity", (_e, q) => tradeHost().equity({ days: q && (q.days === "all" ? "all" : Number(q.days)) }));
   ipcMain.handle("trade-send", async (e, cmd, args, _requestId, intent) => {   // _requestId 只有雲端那條路在用(cloudcmd.js),本機忽略
     if (!fromOurPage(e) || typeof cmd !== "string") return { ok: false, error: "NOT_ALLOWED" };
     // 最低版本閘:只擋啟動類(resume / resume_wait);暫停、改金額、移除金鑰永遠放行,已在跑的下單不主動停
@@ -4740,6 +4742,8 @@ app.whenReady().then(() => {
   // 雲端的權益曲線與當日損益(總覽分頁;同事件清單:另一個速率桶、不留在主行程、不落地)。回 { code: "OK" | "UNREACH", curve }
   handle("cloud-overview", (_e, q) => cloudHost().overview(q && q.days, q && q.currency), { code: "UNREACH", curve: null });
   handle("cloud-performance", (_e, q) => cloudHost().performance(q && q.days, q && q.currency), { code: "UNREACH", perf: null });
+  handle("local-performance", (_e, q) => cloudHost().localPerformance(q && typeof q === "object" ? q : {}), { code: "UNREACH", perf: null });
+  handle("flow-write", (_e, side, op, q) => cloudHost().flowWrite(side, op, q), { ok: false, code: "FAIL" });
   // 雲端單支策略的報告(側欄點一支打一次;同事件清單:不留在主行程、不落地)。回 { code: "OK" | "UNREACH", strategy }——OK + null = 雲端現在沒有這一份
   handle("cloud-strategy", (_e, q) => cloudHost().strategy(q && q.name), { code: "UNREACH", strategy: null });
   // 同一支的輕量版:只回 { name, perf }(portfolio.js 等更新績效的輪詢用)

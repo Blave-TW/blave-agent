@@ -71,7 +71,18 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
     const bads = [null, undefined, { code: "UNREACH", perf: null }, { code: "OK", perf: null }, { code: "OK", perf: {} }, { perf: { metrics: {} } }];
     const got = []; for (const b of bads) { pfReply = b; got.push(await C.tradePerformance({ days: 7 })); }
     ok("雲端:組合績效讀不到 → { code: UNREACH }(畫面畫成讀不到,不退回本機推算冒充)", got.every((r) => r && r.code === "UNREACH" && !r.metrics));
-    ok("這台電腦:沒有組合績效這一份 → null(不是讀不到)", (await envApi("local", host).tradePerformance({ days: 7 })) === null && touched.length === 0); }
+    // spec overview-perf-and-flows A-4:這台電腦的組合績效讀平台那一份(主行程 localPerformance);要不要打由畫面判
+    { const lpCalls = []; let lpReply = { code: "OK", perf: { metrics: { current_drawdown: { value: 0.1, status: "ok" } }, pnl_curve: [], currency: "TWD", baseline_ts: 5 } };
+      const lh = { localPerformance: async (q) => { lpCalls.push(q); return lpReply; } };
+      const lp = await envApi("local", lh).tradePerformance({ days: "all", currency: "TWD", venue: "president", since: 5 });
+      ok("這台電腦:組合績效打主行程的 localPerformance(days／計價幣／venue／since 原樣帶),OK 攤成 { code, metrics, … }", JSON.stringify(lpCalls) === '[{"days":"all","currency":"TWD","venue":"president","since":5}]' && lp.code === "OK" && lp.metrics.current_drawdown.value === 0.1 && lp.baseline_ts === 5);
+      const got = []; for (const b of [null, { code: "UNREACH", perf: null }, { code: "OK", perf: {} }]) { lpReply = b; got.push(await envApi("local", lh).tradePerformance({ days: 7 })); }
+      ok("這台電腦:組合績效讀不到 → { code: UNREACH }(不是 null、不退回本機推算)", got.every((r) => r && r.code === "UNREACH" && !r.metrics) && touched.length === 0); }
+    { const fw = []; const fh = { flowWrite: async (...a) => { fw.push(a); return { ok: true }; } };
+      await envApi("local", fh).flowSend("mark", { venue: "president" }); await envApi("cloud", fh).flowSend("unmark", { venue: "president" });
+      ok("手動調整出入金:兩個視角都直送主行程的 flowWrite(local／cloud 由視角定,不經 tradeSend)", JSON.stringify(fw) === '[["local","mark",{"venue":"president"}],["cloud","unmark",{"venue":"president"}]]' && sendCalls.length === CMDS.length + 1); }
+    { const n = ovCalls.length; await C.tradeEquity({ days: "all", currency: "USDT" });
+      ok("雲端:「全部」的權益曲線送 90(曲線端點不認 all)", JSON.stringify(ovCalls[n]) === '{"days":90,"currency":"USDT"}'); } }
   { const lq = await envApi("local", { tradeEquity: async () => null }).tradeEquity({ days: 30 });
     const lq2 = await envApi("local", { tradeEquity: async () => ({ curve: [{ ts: 1, equity: 5, basis: "wallets" }], today: { pnl: 2, start_equity: 3 } }) }).tradeEquity({ days: 30 });
     ok("這台電腦:權益曲線也是 { code, curve } 同一個形狀,而且永遠 OK(本機檔案沒有讀不到這一態);宿主的欄位原樣攤進來", lq.code === "OK" && lq.curve.length === 0 && lq2.code === "OK" && lq2.curve.length === 1 && lq2.today.pnl === 2);
@@ -99,10 +110,10 @@ const okc = (state, extra = {}) => ({ code: "OK", machine: { state }, strategies
   evReply = { code: "OK", events: [{ ts: 1, type: "halt", data: {} }] };
   const cloudHalf = noComments(env).slice(noComments(env).indexOf("let last = null;"), noComments(env).indexOf("function envCloudList("));
   // 雲端那份 api 碰得到的主行程 api 就這七支:六支讀 + 一支寫。多一支就是多一條雲端視角碰得到的路
-  ok("雲端那份 api 的原文裡,host 只被拿來叫 cloudStatus / cloudStrategy / cloudStrategyLite / cloudOverview / cloudPerformance / cloudEvents / cloudSend", cloudHalf.length > 50 && (cloudHalf.match(/host\s*[.\[]\s*\w*/g) || []).join() === "host.cloudStatus,host.cloudStrategy,host.cloudStrategyLite,host.cloudOverview,host.cloudPerformance,host.cloudEvents,host.cloudSend");
+  ok("雲端那份 api 的原文裡,host 只被拿來叫 cloudStatus / cloudStrategy / cloudStrategyLite / cloudOverview / cloudPerformance / flowWrite / cloudEvents / cloudSend", cloudHalf.length > 50 && (cloudHalf.match(/host\s*[.\[]\s*\w*/g) || []).join() === "host.cloudStatus,host.cloudStrategy,host.cloudStrategyLite,host.cloudOverview,host.cloudPerformance,host.flowWrite,host.cloudEvents,host.cloudSend");
   const L = envApi("local", host); await L.tradeSend("halt", {}); await L.tradeStatus();
   ok("這台電腦:原樣轉給主行程", touched.join() === "tradeSend,tradeStatus" && L.env === "local" && C.env === "cloud");
-  ok("兩份 api 介面相同(自動下單頁換一個來源就能畫;tradePerformance 不在 ENV_API 裡——主行程沒有本機那一支,本機那份自己回 null)", ENV_API.concat(["tradePerformance"]).every((k) => typeof C[k] === "function" && typeof L[k] === "function"));
+  ok("兩份 api 介面相同(自動下單頁換一個來源就能畫;tradePerformance／flowSend 不在 ENV_API 裡——兩個視角各自打主行程的另一支)", ENV_API.concat(["tradePerformance", "flowSend"]).every((k) => typeof C[k] === "function" && typeof L[k] === "function"));
 
   // ── 2. 原文列舉 ──
   const code = noComments(src), app = noComments(fs.readFileSync(path.join(R, "app.js"), "utf8"));

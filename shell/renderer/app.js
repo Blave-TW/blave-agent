@@ -870,7 +870,7 @@ var UP = null;   // var:applyStatic 可能在這一行之前就被叫到(let 的
    開關的真值在主行程(telemetry.js 的狀態檔);這裡每次打開這一類就重讀,切換後以主行程回的為準。 */
 let PRIV = null;   // null = 還沒讀到(開關先鎖著,免得先畫成開、再跳成關)
 // 會收:組 → 組內幾句(0.1.39 設計稽核 §C)。key = priv.c.<組>.h 與 priv.c.<組>.<n>;組數與句數改了,tests/check_shell_settings.js 逐字對
-const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 22], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
+const PRIV_COLLECT = [["step", 7], ["strat", 5], ["feat", 23], ["stuck", 12], ["auth", 5], ["meta", 5], ["acct", 2]].map(([g, n]) => ["priv.c." + g + ".h", Array.from({ length: n }, (_, i) => "priv.c." + g + "." + (i + 1))]);
 /* 功能被使用(每個名字的語意在 api/openclaw/desktop_telemetry_registry.json):交白名單裡的名字給主行程,不帶內容、不計次(api 每安裝每 name 每日一列)。
    props 只有 chat_sent 帶 { src }(這句從哪送出,shell/telemetry.js FEATURE_EXTRA 驗;每個 src 各一列),其他名字不帶。
    送出點放在「功能被使用」那一層(分頁切換、主要動作的 handler),不放 render;名字的字面在 tests/check_shell_telemetry.js 對兩端白名單掃 */
@@ -897,9 +897,10 @@ async function mvToggle() {
 }
 function mvBlock(mk) {
   if (!mvShown()) return null;
-  const wrap = mk("div", "mv"), row = mk("div", "sw-row"), lbl = mk("label", "sw-l");   // 不掛 for:點字只開 tooltip,關掉會刪伺服器上的資料,誤觸不能切
+  const wrap = mk("div", "mv"), row = mk("div", "sw-row"), lbl = mk("label", "sw-l");   // 不掛 for:點字只開 tooltip,關掉會停止上傳、刪掉伺服器上這台的即時部位,誤觸不能切
   const tl = mk("span", "set-tipl", t("mv.switch")); tl.id = "mv-l";
-  const tip = mk("span", "tip", t("mv.tip")); tip.id = "mv-tip"; tip.setAttribute("role", "tooltip");   // 同 phBlock:上傳頻率與關掉會刪放 tooltip,開著時開關下不再有說明句
+  const tip = mk("span", "tip", t("mv.tip")); tip.id = "mv-tip"; tip.setAttribute("role", "tooltip");   // 同 phBlock:上傳頻率與關掉的後果放 tooltip,開著時開關下不再有說明句
+  tip.append(mk("span", "tip-p2", t("mv.tip2")));   // 第二段:關掉只停止上傳、已算好的每日績效留著(Wei 12-17 Q3)
   lbl.append(tl, tip); row.append(lbl);
   const out = !MV.signedIn, on = !out && MV.on === true;
   const sw = mk("button", "sw" + (on ? "" : " off")); sw.type = "button"; sw.id = "mv-sw";

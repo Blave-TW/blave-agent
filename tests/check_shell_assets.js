@@ -149,12 +149,22 @@ ok("…這一輪不記點", rowsOf().length === 1);
 setup({ ok: true, equity: 9876.5, currency: "USDT" }, []);
 host2._eqTick();
 ok("模擬帳戶(沒有錢包分佈):照記,口徑 equity", rowsOf().length === 1 && rowsOf()[0].basis === "equity");
+// 換綁後還沒有這次綁定的點(.env 的 BINANCE_BOUND_TS 換了、檔裡只有舊綁定與沒帶 bound 的點):曲線照畫舊點,起算點給 null
+// (畫面送「現在」,組合績效不拿換綁前的歷史算;稽核 desktop-overview-024 P3-1)。有這次綁定的點時,起算點 = 它的第一點
+fs.writeFileSync(path.join(WS, ".env"), "BINANCE_BOUND_TS=1700000500\n");
+setup(BN, [{ ts: now - 7200, venue: "binance", equity: 50, basis: "wallets", currency: "USDT" }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000000 }]);
+eq = host2.equity({ days: 1 });
+const nb = { n: eq.curve.length, b: eq.baseline_ts };
+setup(BN, [{ ts: now - 7200, venue: "binance", equity: 50, basis: "wallets", currency: "USDT", bound: 1700000500 }, { ts: now - 3600, venue: "binance", equity: 55, basis: "wallets", currency: "USDT", bound: 1700000500 }]);
+eq = host2.equity({ days: 1 });
+ok("換綁後還沒有這次綁定的點:曲線照畫沒帶 bound 的舊點、baseline_ts 給 null;有了之後 = 這次綁定的第一點", nb.n === 1 && nb.b === null && eq.baseline_ts === now - 7200, J([nb, eq.baseline_ts]));
 host2.stop();
 fs.rmSync(BASE, { recursive: true, force: true });
 
 // 畫面:口徑換過的地方斷線;累積損益只從最後一段起算
 ok("曲線:口徑不同的相鄰兩點不連線(moveTo)", /i && p\.b === pts\[i - 1\]\.b \? ctx\.lineTo/.test(src));
-ok("累積損益:只取最後一次換口徑之後的點(平台算好的那條優先;這台電腦沒有,走本機推算)", /const pts = srv \? srv\.pts : isPnl \|\| flow \? all\.slice\(cut\) : all;/.test(src)
+// spec overview-perf-and-flows A-6:累積損益只讀平台那條(這台電腦也有了),讀不到就說讀不到,不再本機推算
+ok("累積損益:只讀平台算好的那條;權益整段畫(口徑換過照舊斷線)", /const pts = isPnl \? srv\.pts : all;/.test(src) && /if \(isPnl && !srv\) \{/.test(src)
   && /\.map\(\(p\) => \(\{ t: p\.ts, v: p\.equity, b: p\.basis \|\| "equity" \}\)\)/.test(src));
 
 // 啟動確認框:機器端證明只碰帳本裡的部位(回報 self_ledger === true)才講「你自己開的倉不會動」;舊 lib 不講(它會平)

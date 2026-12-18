@@ -1516,4 +1516,66 @@ for (const lang of ["zh", "en"]) {
   const dm = /^const RP_WAIT_DELAY_MS = (\d+), RP_WAIT_MIN_MS = (\d+);$/m.exec(appSrc), wd = /^var BLAVE_WAIT_DELAY = (\d+);/m.exec(wSrc), wm = /^var BLAVE_WAIT_MIN_HOLD = (\d+);/m.exec(wSrc);
   ok("等待時機兩邊同一份:200ms 才出、出了留 300ms(電腦版 RP_WAIT_* ＝ 網頁 BLAVE_WAIT_DELAY／BLAVE_WAIT_MIN_HOLD)", !!dm && !!wd && !!wm && dm[1] === wd[1] && dm[2] === wm[1] && dm[1] === "200" && dm[2] === "300",
     JSON.stringify([dm && dm.slice(1), wd && wd[1], wm && wm[1]])); }
+// 總覽手動調整出入金(spec overview-perf-and-flows-2026-12-16 D-7 末段、B-10;P1-3):兩邊同一份的三張表——錯誤碼對句、unmarkable_reason 對句、
+// flows[].type／source 對字——電腦版先寫在 trade.js 純邏輯段(TR_FLOW_ERR／TR_FLOW_ERR_ADD／TR_FLOW_ERR_LOCAL／TR_FLOW_WHY／TR_FLOW_TYPE／TR_FLOW_SRC)。
+// 這裡先比 api openclaw/flow_marks.py 有沒有漏碼:寫入端會回的每個 422 碼都要有句子、會給的每個 unmarkable_reason 都要有原因句(api 還沒上就紅,出貨順序 api 先)。
+// web 工作頁那一半落地後,在這一段補「兩邊逐列相同」的比對
+{ const apiFm = path.join(process.env.BLAVE_API_DIR || path.join(__dirname, "..", "..", "api"), "openclaw", "flow_marks.py");
+  if (!fs.existsSync(apiFm)) ok("出入金:找得到 api openclaw/flow_marks.py(" + apiFm + ";設 BLAVE_API_DIR)", false);
+  else {
+    const fm = fs.readFileSync(apiFm, "utf8"), table = (name) => { const m = new RegExp("^const " + name + " = \\{([^}]*)\\};", "m").exec(desk); return m ? [...m[1].matchAll(/(\w+): "([^"]+)"/g)].map((x) => x[1]) : null; };
+    const st = /^STATUS = \{([\s\S]*?)\n\}/m.exec(fm), codes422 = st ? [...st[1].matchAll(/"([A-Z_]+)": 422/g)].map((x) => x[1]) : [];
+    const rc = /^_REASON_CODE = \{([\s\S]*?)\}/m.exec(fm), reasons = rc ? [...rc[1].matchAll(/"([a-z_]+)":/g)].map((x) => x[1]).concat(/"other_venue"/.test(fm) ? ["other_venue"] : []) : [];
+    const err = table("TR_FLOW_ERR"), why = table("TR_FLOW_WHY"), typ = table("TR_FLOW_TYPE"), src = table("TR_FLOW_SRC");
+    ok("出入金:api 寫入端會回的每個 422 碼,電腦版錯誤碼表都有句子(" + codes422.length + " 個)", codes422.length >= 10 && !!err && codes422.every((c) => err.includes(c)), JSON.stringify([codes422, err]));
+    ok("出入金:api 會給的每個 unmarkable_reason(六種),電腦版原因表都有、沒有多的", reasons.length === 6 && !!why && JSON.stringify(reasons.slice().sort()) === JSON.stringify(why.slice().sort()), JSON.stringify([reasons, why]));
+    ok("出入金:type 四個(另有 api 的 unknown 畫成「資金異動」)、source 三個都在 api 的回應裡", !!typ && !!src && typ.every((x) => fm.includes('"' + x + '"')) && src.every((x) => fm.includes('"' + x + '"')) && /"unknown"/.test(fm)); } }
+/* 總覽改版兩邊同一份的字(spec overview-perf-and-flows C-10、D-7;P1-3):電腦版 trade.js 的 TR_FLOW_* 常數表 ↔ 網頁 workspace.html 的 OV_FL_*,
+   逐鍵對到 zh／en 逐字相同(網頁的值是 I18N 鍵 → msgid → .po;電腦版是 strings 的 key → shell/i18n .po);A 部共用字(六格、更多指標、回撤、月報酬)
+   與出入金的其餘字樣照下面兩張配對表逐一比(單複數兩句都比:「已 N 天」「N 天」)。不比的:版面、埋點名(canon cross-surface-parity 規則三) */
+{ const poAll = (file) => { const o = {}; if (!fs.existsSync(file)) return o; const src = fs.readFileSync(file, "utf8");
+    for (const m of src.matchAll(/^msgid "((?:[^"\\]|\\.)+)"\nmsgstr ((?:"(?:[^"\\]|\\.)*"(?:\n|$))+)/gm)) o[JSON.parse('"' + m[1] + '"')] = m[2].trim().split("\n").map((x) => JSON.parse(x)).join("");
+    return o; };
+  const DP = { zh: poAll(path.join(__dirname, "..", "shell", "i18n", "zh.po")), en: poAll(path.join(__dirname, "..", "shell", "i18n", "en.po")) };
+  const WP = { zh: poAll(path.join(webDir, "app", "translations", "zh", "LC_MESSAGES", "messages.po")), en: poAll(path.join(webDir, "app", "translations", "en", "LC_MESSAGES", "messages.po")) };
+  // 網頁 I18N:鍵 → msgid(兩種寫法:"{{ _('id') }}" 與 {{ _('id') | tojson }});ovPerfReason／ovPerfVolEstReason 是巢狀表,另外收
+  const wI18N = {}; for (const m of web.matchAll(/^\s+(\w+): (?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\}),?$/gm)) if (!(m[1] in wI18N)) wI18N[m[1]] = m[2] || m[3];
+  const nested = (name) => { const a = web.indexOf("          " + name + ": {"); if (a < 0) return null; const b = web.indexOf("\n          },", a); const o = {};
+    for (const m of web.slice(a, b).matchAll(/(\w+):\s*(?:"\{\{ _\('([^']+)'\) \}\}"|\{\{ _\('([^']+)'\) \| tojson \}\})/g)) o[m[1]] = m[2] || m[3]; return o; };
+  const deskTbl = (name) => { const m = new RegExp("^const " + name + " = (\\{[^}]*\\}|\"[^\"]+\");", "m").exec(desk); if (!m) return null; return m[1][0] === '"' ? JSON.parse(m[1]) : Object.fromEntries([...m[1].matchAll(/(\w+): "([^"]+)"/g)].map((x) => [x[1], x[2]])); };
+  const webTbl = (name) => { const m = new RegExp("const " + name + " = (\\{[^}]*\\}|\"[^\"]+\");").exec(web); if (!m) return null; return m[1][0] === '"' ? JSON.parse(m[1]) : Object.fromEntries([...m[1].matchAll(/(\w+): "([^"]+)"/g)].map((x) => [x[1], x[2]])); };
+  const same = (dk, wid) => ["zh", "en"].map((l) => (DP[l][dk] != null && WP[l][wid] != null && DP[l][dk] === WP[l][wid] ? null : l + " " + dk + "=" + JSON.stringify(DP[l][dk]) + " vs " + wid + "=" + JSON.stringify(WP[l][wid]))).filter(Boolean);
+  const pairTbl = (dn, wn, extra) => {
+    const d = deskTbl(dn), w = webTbl(wn); if (!d || !w) return ["找不到 " + (d ? wn : dn)];
+    const bad = []; if (typeof d !== typeof w || (typeof d === "object" && JSON.stringify(Object.keys(d).sort()) !== JSON.stringify(Object.keys(w).sort()))) bad.push("鍵不同 " + JSON.stringify([d, w]));
+    const rows = typeof d === "string" ? [[d, w]] : Object.keys(d).filter((k) => k in w).map((k) => [d[k], w[k]]);
+    for (const [dk, wk] of rows.concat(extra || [])) bad.push(...(wI18N[wk] ? same(dk, wI18N[wk]) : ["網頁 I18N 沒有 " + wk]));
+    return bad; };
+  [["TR_FLOW_ERR", "OV_FL_ERR"], ["TR_FLOW_ERR_ADD", "OV_FL_ERR_ADD"], ["TR_FLOW_ERR_LOCAL", "OV_FL_ERR_LOCAL"], ["TR_FLOW_ERR_FAIL", "OV_FL_ERR_FAIL"], ["TR_FLOW_WHY", "OV_FL_WHY"], ["TR_FLOW_SRC", "OV_FL_SRC"]]
+    .forEach(([dn, wn]) => { const bad = pairTbl(dn, wn); ok("出入金:" + dn + " ↔ " + wn + " 逐鍵 zh／en 逐字相同", !bad.length, bad.join(" | ")); });
+  { const bad = pairTbl("TR_FLOW_TYPE", "OV_FL_TYPE", [["tr.fl.mk.jump", "ovFlMove"]]);
+    ok("出入金:TR_FLOW_TYPE ↔ OV_FL_TYPE 逐鍵相同;表外的 type(api 的 unknown)兩邊都退成「資金異動」(tr.fl.mk.jump ↔ ovFlMove)", !bad.length && /"tr\.fl\.mk\.jump"/.test(desk) && /: "ovFlMove"/.test(web), bad.join(" | ")); }
+  [["TR_PERF_REASON", "ovPerfReason"], ["TR_PERF_VOL_EST", "ovPerfVolEstReason"]].forEach(([dn, wn]) => {
+    const m = new RegExp("^const " + dn + " = \\{([\\s\\S]*?)\\};", "m").exec(desk), d = m ? Object.fromEntries([...m[1].matchAll(/(\w+): "([^"]+)"/g)].map((x) => [x[1], x[2]])) : null, w = nested(wn);
+    const bad = !d || !w ? ["找不到"] : JSON.stringify(Object.keys(d).sort()) !== JSON.stringify(Object.keys(w).sort()) ? ["鍵不同 " + JSON.stringify([Object.keys(d), Object.keys(w)])] : Object.keys(d).flatMap((k) => same(d[k], w[k]));
+    ok("組合績效:" + dn + " ↔ " + wn + " 逐鍵 zh／en 逐字相同(含 0.2.4 新的三個原因碼)", !bad.length, bad.join(" | ")); });
+  const A = { "tr.ov.perf.label": "ovPerfLabel", "tr.ov.perf.gating": "ovPerfGating", "tr.ov.perf.cum": "ovPerfCum", "tr.ov.perf.cumTip": "ovPerfCumTip", "tr.ov.perf.excluded": "ovPerfCumExcl",
+    "tr.ov.perf.dd": "ovPerfDd", "tr.ov.perf.ddTipOk": "ovPerfDdTipOk", "tr.ov.perf.ddTipGating": "ovPerfDdTipGating", "tr.ov.perf.curDd": "ovPerfCurDd", "tr.ov.perf.curDdTip": "ovPerfCurDdTip", "tr.ov.perf.ddSince": "ovPerfDaysAgo", "tr.ov.perf.ddSinceOne": "ovPerfDaysAgoOne", "tr.ov.perf.days": "ovPerfDays", "tr.ov.perf.daysOne": "ovPerfDaysOne",
+    "tr.ov.perf.ann": "ovPerfAnn", "tr.ov.perf.annTipOk": "ovPerfAnnTipOk", "tr.ov.perf.annTipGating": "ovPerfAnnTipGating", "tr.ov.perf.window": "ovPerfWindow",
+    "tr.ov.perf.vol": "ovPerfVol", "tr.ov.perf.volTipOk": "ovPerfVolTipOk", "tr.ov.perf.volTipGating": "ovPerfVolTipGating", "tr.ov.perf.volTipEstHours": "ovPerfVolTipEstHours", "tr.ov.perf.volTipEstDays": "ovPerfVolTipEstDays",
+    "tr.ov.perf.sharpe": "ovPerfSharpe", "tr.ov.perf.sharpeTipOk": "ovPerfSharpeTipOk", "tr.ov.perf.sharpeTipGating": "ovPerfSharpeTipGating", "tr.ov.perf.trades": "ovPerfTrades", "tr.ov.perf.tradesTip": "ovPerfTradesTip",
+    "tr.ov.perf.win": "ovPerfWin", "tr.ov.perf.winTip": "ovPerfWinTip", "tr.ov.perf.winSub": "ovPerfWinSub", "tr.ov.perf.more": "ovPerfMore", "tr.ov.perf.sortino": "ovPerfSortino", "tr.ov.perf.sortinoTip": "ovPerfSortinoTip",
+    "tr.ov.perf.calmar": "ovPerfCalmar", "tr.ov.perf.calmarTip": "ovPerfCalmarTip", "tr.ov.perf.longest": "ovPerfLongest", "tr.ov.perf.longestTip": "ovPerfLongestTip", "tr.ov.perf.best": "ovPerfBest", "tr.ov.perf.worst": "ovPerfWorst",
+    "tr.ov.perf.dayTip": "ovPerfDayTip", "tr.ov.perf.need7": "ovPerfTip7d", "tr.ov.perf.accum": "ovPerfTipWait", "tr.ov.perf.noPnlDay": "ovPerfDayNone",
+    "tr.ov.dd": "ovDdName", "tr.ov.ddRow": "ovDdRow", "tr.ov.ddAria": "ovDdAria", "tr.ov.mon": "ovMonLabel", "tr.ov.monTip": "ovMonTip", "tr.ov.monYear": "ovMonYear", "tr.ov.monAria": "ovMonAria", "tr.ov.monAriaYear": "ovMonAriaYear" };
+  const FL = { "tr.fl.title": "ovFlTitle", "tr.fl.count": "ovFlCount", "tr.fl.countOne": "ovFlCountOne", "tr.fl.net": "ovFlNet", "tr.fl.col.day": "ovFlHDate", "tr.fl.dayTip": "ovFlHDateTip", "tr.fl.col.acct": "ovFlHAcct",
+    "tr.fl.col.type": "ovFlHType", "tr.fl.col.amt": "ovFlHAmt", "tr.fl.col.src": "ovFlHSrc", "tr.fl.edit": "ovFlEdit", "tr.fl.editAria": "ovFlEditAria", "tr.fl.dayPick": "ovFlPickAria", "tr.fl.total": "ovFlTotal",
+    "tr.fl.add": "ovFlAdd", "tr.fl.addAria": "ovFlAddAria", "tr.fl.notFlowBtn": "ovFlNotBtn", "tr.fl.doneNot": "ovFlDoneNot", "tr.fl.factIn": "ovFlFactIn", "tr.fl.factOut": "ovFlFactOut", "tr.fl.factJump": "ovFlFactMove",
+    "tr.fl.pendingNote": "ovFlWhyPending", "tr.fl.changed": "ovFlWhyChanged", "tr.fl.amtTip": "ovFlAmtTip", "tr.fl.dateTip": "ovFlDateTip", "tr.fl.jump": "ovFlFactJump", "tr.fl.hoverJump": "ovFlJump",
+    "tr.fl.amtIn": "ovFlAmtIn", "tr.fl.amtOut": "ovFlAmtOut", "tr.fl.pv": "ovFlPv", "tr.fl.doIn": "ovFlDoIn", "tr.fl.doOut": "ovFlDoOut", "tr.fl.doneIn": "ovFlDoneIn", "tr.fl.doneOut": "ovFlDoneOut",
+    "tr.fl.undo": "ovFlUndo", "tr.fl.cancel": "ovFlCancel", "tr.fl.close": "ovFlClose", "tr.fl.pending": "ovFlPending", "tr.fl.noEffect": "ovFlVoid", "tr.fl.src.manual": "ovFlManual" };
+  [["組合績效(A 部共用字:workspace_ov_perf_*／_dd_*／_mon_*)", A], ["出入金(其餘字樣)", FL]].forEach(([name, map]) => {
+    const bad = Object.entries(map).flatMap(([dk, wk]) => (wI18N[wk] ? same(dk, wI18N[wk]) : ["網頁 I18N 沒有 " + wk]));
+    ok(name + " " + Object.keys(map).length + " 對 zh／en 逐字相同", !bad.length, bad.join(" | ")); }); }
+
 console.log(red ? `\n${red} 紅` : "\nALL PASS"); process.exit(red ? 1 : 0);

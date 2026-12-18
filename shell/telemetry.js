@@ -536,7 +536,10 @@ const EVENTS = {
     "ctpro_close", "ctpro_halt",
     // 0.2.4 首頁〔加到策略組合〕(spec first-run-one-answer-2026-12-16 §3;renderer/welcome.js,api 白名單先上):有回測過的策略、還沒加到策略組合時籤前那顆實心鈕,
     // 按下走 poPick(到策略組合頁開選擇策略框)。兩個視角同一個名字、只帶名字
-    "wf_po_add"] },
+    "wf_po_add",
+    // 總覽改版(spec overview-perf-and-flows-2026-12-16 A-7、D-13;renderer/trade.js,api 白名單先上):展開「更多指標」(每趟第一次)、這台電腦未登入按〔登入看績效〕、
+    // 上傳關著按〔去設定〕;手動調整出入金存成功的四種(標成出入金、不是出入金、新增、撤銷)、自己展開出入金表、在表上點一列去標出圖上的記號。只帶名字
+    "ov_more_open", "ov_perf_login", "ov_perf_upload", "ov_flow_mark", "ov_flow_none", "ov_flow_add", "ov_flow_undo", "ov_flow_open", "ov_flow_pick"] },
   // 0.1.69 舊資料句真的進到視窗(策略頁 rpt、自動下單頁 trade;renderer 送,每安裝每值每 UTC 日一則;api 先上)。曝光事件獨立,不放 feature_used
   // 0.1.70 k = 手動 man／腳本 sc
   ud_stale_shown: { at: ["rpt", "trade"], k: ["man", "sc"] },

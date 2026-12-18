@@ -512,6 +512,132 @@ html.ws-sc .side-gate { display: none; }
 .ov-modes .rng { font-family: inherit; }
 .ov-frame { position: relative; }
 .ov-canvas { display: block; width: 100%; height: clamp(240px, 22cqi, 400px); }   /* 欄寬吃滿後圖跟著長高,2560 不會壓成一條線(寬螢幕 A 版 mockup);cqi 量的是 .trv */
+/* ---- 總覽改版(spec overview-perf-and-flows-2026-12-16 C、D 部):六格副字、更多指標、回撤圖、記號鈕、月報酬、出入金表、小框 ---- */
+.perf-stats .sub { min-height: 1lh; }   /* 每格都留一行副字的高度(沒有副字的格留空),六格才等高 */
+.ov-stats .sv .dunit, .ov-mi .sv .dunit { font-family: var(--font-sans); font-weight: 400; }   /* 「18 天」:數字 mono、「天」sans */
+/* 〔登入看績效〕〔去設定〕〔新增〕:外觀照 .pf-act 現值(約 26 高、有邊框),熱區補到 44(::before 上下各溢出 10,有邊框多 1) */
+.pf-act.ov-hit { position: relative; }
+.pf-act.ov-hit::before { content: ""; position: absolute; inset: -11px -8px; }   /* 有邊框:上下各多溢出 1 才到 44(設計稽核 D1) */
+.pf-state.ov-off { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-8) var(--space-12); }
+.ov-since { font-size: 12px; color: var(--ink-3); position: relative; }
+.ov-since::before { content: ""; position: absolute; inset: -19px -4px -7px; }   /* 熱區 44:往上長(往下會被六格 .stat 蓋住,設計複驗量到 40) */
+.ov-since + .tip { left: auto; right: 0; width: max-content; max-width: 260px; }
+/* 「更多指標」:原生 details;summary 只到字與 chevron(不是整列),外觀 28、熱區 44;chevron 純 CSS,收起朝下、展開朝上 */
+details.ov-more { margin-top: var(--space-8); }
+details.ov-more > summary, details.ov-fl-det > summary { position: relative; display: inline-flex; align-items: center; gap: var(--space-8); height: 28px; font-size: 12px; color: var(--ink-3); cursor: pointer; list-style: none; }
+details.ov-more > summary::-webkit-details-marker, details.ov-fl-det > summary::-webkit-details-marker { display: none; }
+details.ov-more > summary::before, details.ov-fl-det > summary::before { content: ""; position: absolute; inset: -8px; }
+details.ov-more > summary::after, details.ov-fl-det > summary::after { content: ""; width: 5px; height: 5px; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--motion-fast) var(--ease-standard); }
+details.ov-more[open] > summary::after, details.ov-fl-det[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
+@media (hover: hover) { details.ov-more > summary:hover, details.ov-fl-det > summary:hover { color: var(--ink); } }
+@media (prefers-reduced-motion: reduce) { details.ov-more > summary::after, details.ov-fl-det > summary::after { transition: none; } }
+.ov-more-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: var(--space-16) var(--space-24); padding: var(--space-8) var(--space-16) 0; }
+.ov-mi { position: relative; min-width: 0; }
+.ov-mi .sl { font-weight: 600; font-size: 11px; color: var(--ink-3); }
+.ov-mi .sl .tr-tipb { font-size: 11px; font-weight: 600; position: relative; }
+.ov-mi .sl .tr-tipb::before { content: ""; position: absolute; top: calc(50% - 22px); bottom: calc(50% - 22px); left: -4px; right: -4px; }   /* 新加的這幾顆 tooltip 熱區 44,不看字高(C-14、設計稽核 B3) */
+.ov-mi .sl-tip .tip { width: max-content; max-width: 260px; }
+.ov-mi:nth-child(n+6) .tip { left: auto; right: 0; }
+.ov-mi .sv { margin-top: var(--space-4); font: 600 14px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.ov-mi .sv.pos { color: var(--color-greenText); }
+.ov-mi .sv.neg { color: var(--color-redText); }
+.ov-mi .sv.est { color: var(--color-greyMedium); }
+.ov-mi .sv.gating { font-size: 13px; font-weight: 500; font-family: var(--font-sans); color: var(--color-greyMedium); }
+/* 回撤圖:緊貼主圖、同一個外框,外觀高固定 96(名稱 22 + 繪圖 52 + 日期 22) */
+.ov-dd { display: block; width: 100%; height: 96px; }
+/* 資金異動記號鈕(D-3):貼圖頂、線的右側 4;高 20、熱區 44(上下各溢出 13、左右各 4);底色蓋住後面的線 */
+.ov-marks { position: absolute; left: 0; right: 0; top: 0; height: 0; }
+.ov-mk { position: absolute; height: 20px; padding: 0 var(--space-6); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); background: var(--bg-body);
+  font: 12px/18px var(--font-sans); color: var(--ink-2); white-space: nowrap; }
+.ov-mk::before { content: ""; position: absolute; inset: -13px -4px; }
+.ov-mk[aria-expanded="true"], .ov-mk.is-sel { color: var(--ink); border-color: var(--ink); }
+@media (hover: hover) { .ov-mk:hover { color: var(--ink); border-color: var(--ink-3); } }
+/* 月報酬(C-6):13 欄攤滿,內容欄不足 814 時橫捲;年份欄釘住;色階＝報告熱圖 8 階(底＝所在面 --bg-body) */
+.ov-mon-wrap { overflow-x: auto; }
+.ov-mon { display: grid; grid-template-columns: 44px repeat(12, minmax(56px, 1fr)) minmax(72px, 1.2fr); gap: var(--space-2); min-width: 814px; }
+.ov-mon-row { display: contents; }
+.ov-mon-h { font: 12px var(--font-mono); color: var(--ink-3); text-align: center; margin-bottom: var(--space-2); }
+.ov-mon-h:last-child { font-family: var(--font-sans); }
+.ov-mon-h.dim { color: var(--ink-disabled); }
+.ov-mon-y { position: sticky; left: 0; z-index: 1; background: var(--bg-body); font: 12px/32px var(--font-mono); color: var(--ink-3); text-align: left; }
+.ov-mon-c { height: 32px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-xs); font: 12px var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.ov-mon-c.gap { color: var(--ink-disabled); }
+.ov-mon-t { font-weight: 600; }
+.ov-mon-c.pos1 { background: color-mix(in srgb, var(--color-green) 12%, var(--bg-body)); }
+.ov-mon-c.pos2 { background: color-mix(in srgb, var(--color-green) 23%, var(--bg-body)); }
+.ov-mon-c.pos3 { background: color-mix(in srgb, var(--color-green) 34%, var(--bg-body)); }
+.ov-mon-c.pos4 { background: color-mix(in srgb, var(--color-green) 45%, var(--bg-body)); }
+.ov-mon-c.neg1 { background: color-mix(in srgb, var(--color-red) 12%, var(--bg-body)); }
+.ov-mon-c.neg2 { background: color-mix(in srgb, var(--color-red) 23%, var(--bg-body)); }
+.ov-mon-c.neg3 { background: color-mix(in srgb, var(--color-red) 34%, var(--bg-body)); }
+.ov-mon-c.neg4 { background: color-mix(in srgb, var(--color-red) 45%, var(--bg-body)); }
+/* 出入金表(D-3.1):標題列收起時一行 28;「新增」在 details 前面(DOM)、排在右邊;表照內容寬、靠左(不攤滿,日期與金額才對得到同一列)、列高 36、12px */
+.ov-fl { position: relative; display: grid; grid-template-columns: 1fr auto; margin-top: var(--space-32); }
+.ov-fl-add { grid-column: 2; grid-row: 1; align-self: start; margin-top: 1px; z-index: 1; }
+.ov-fl-det, .ov-fl-empty { grid-column: 1 / -1; grid-row: 1; }
+.ov-fl-empty { display: block; height: 28px; line-height: 28px; font-size: 12px; color: var(--ink-3); }
+.ov-fl-sum { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ov-fl-t { color: var(--ink-3); }
+.ov-fl-tbl { margin: var(--space-24) 0 0 calc(-1 * var(--space-8)); width: auto; border-collapse: separate; border-spacing: 0; font-size: 12px; color: var(--ink-2); }
+.ov-fl-tbl th { height: auto; padding: 0 var(--space-8) var(--space-4); text-align: left; font-weight: 400; color: var(--ink-3); }
+.ov-fl-tbl th.num, .ov-fl-tbl td.num { text-align: right; }
+.ov-fl-tbl td { height: 36px; padding: 0 var(--space-8); border-top: 1px solid var(--border-hairline); white-space: nowrap; }
+.ov-fl-tbl tbody tr:first-child td { border-top: 0; }
+.ov-fl-tbl tfoot td { font-weight: 600; color: var(--ink); }
+.ov-fl-tbl tfoot tr.first td { border-top: 1px solid var(--ink-3); }
+.ov-fl-tbl tfoot tr:not(.first) td { border-top: 0; }   /* 多幣別:只有第一列上方那條較重的線(設計稽核 D3) */
+.ov-fl-tbl td.amt { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink); }
+.ov-fl-tbl td.amt .ccy { margin-left: var(--space-4); font: 12px var(--font-sans); color: var(--ink-3); }
+.ov-fl-tbl td.amt.muted { color: var(--ink-3); }
+.ov-fl-tbl td.src { color: var(--ink-3); }
+.ov-fl-tbl tbody tr.is-sel td { background: var(--surface-muted); }
+.ov-fl-tbl tbody tr.is-sel td:first-child { border-radius: var(--radius-xs) 0 0 var(--radius-xs); }
+.ov-fl-tbl tbody tr.is-sel td:last-child { border-radius: 0 var(--radius-xs) var(--radius-xs) 0; }
+.ov-fl-tbl tbody tr.is-sel td.src, .ov-fl-tbl tbody tr.is-sel td.amt.muted, .ov-fl-tbl tbody tr.is-sel .ccy { color: var(--ink-2); }
+.ov-fl-tbl tbody tr.is-sel td { color: var(--ink); }
+@media (hover: hover) { .ov-fl-tbl tbody tr:hover td { background: var(--surface-muted); } .ov-fl-tbl tbody tr:hover td.src, .ov-fl-tbl tbody tr:hover .ccy { color: var(--ink-2); } }
+.ov-fl-day { position: relative; padding: 0; font: 400 12px var(--font-mono); color: inherit; }   /* 不內縮:字對齊表頭與合計(設計稽核 B4) */
+.ov-fl-tbl th .tr-tipb { position: relative; }
+.ov-fl-tbl th .tr-tipb::before { content: ""; position: absolute; left: -4px; right: -4px; bottom: -2px; height: 36px; }   /* 表頭「日期」tooltip 熱區 36、往上溢出(canon Density;設計稽核 B3) */
+.ov-fl-day::before, .ov-fl-edit::before { content: ""; position: absolute; inset: -9px -4px; }   /* 桌機熱區＝整列高 36(canon interaction › Density) */
+.ov-fl-edit { position: relative; height: 24px; padding: 0 var(--space-8); border: 1px solid var(--border-frame); border-radius: var(--radius-xs); font-size: 12px; color: var(--ink-2); }
+@media (hover: hover) { .ov-fl-edit:hover { color: var(--ink); border-color: var(--ink-3); } }
+.ov-fl-tbl td.ed { width: 1%; text-align: right; }
+/* 小框(D-4):貼著控件的小確認框,帶一個輸入格的變體;同每日損益頁 .pnl-pop 的值(寬 260、內距 12、--radius-md、--surface-overlay、陰影) */
+.ov-pop { position: fixed; z-index: var(--z-popover); width: 260px; max-width: calc(100vw - 24px); padding: var(--space-12); border-radius: var(--radius-md);
+  background: var(--surface-overlay); box-shadow: var(--shadow-overlay); font-size: 13px; color: var(--ink); }
+.ov-pop p { margin: 0; }
+.ov-pop-fact { line-height: 1.5; overflow-wrap: anywhere; }
+.ov-pop-note { margin-top: var(--space-4) !important; font-size: 12px; line-height: 1.5; color: var(--ink-2); }
+.ov-pop-f { display: block; margin-top: var(--space-12); }
+.ov-pop-l { display: block; margin-bottom: var(--space-4); font-size: 12px; color: var(--ink-2); }
+.ov-pop-l .tr-tipb { font-size: 12px; color: var(--ink-2); }
+.ov-pop-l .tip { top: auto; bottom: calc(100% + 6px); }   /* 框裡的說明往上開,不蓋住輸入格 */
+.ov-pop-in { position: relative; display: block; }
+.ov-pop input, .ov-pop select { width: 100%; height: 32px; padding: 0 var(--space-8); border: 1px solid var(--border-field); border-radius: var(--radius-xs); background: var(--surface-field); color: var(--ink); font-size: 13px; color-scheme: light dark; }   /* 原生日期選擇器的圖示跟主題(同 .mg-sel) */
+.ov-pop-in input { padding-right: 48px; text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.ov-pop input:focus, .ov-pop select:focus { outline: none; border-color: var(--focus-ring); }
+.ov-pop-in .u { position: absolute; right: var(--space-8); top: 50%; transform: translateY(-50%); font: 12px var(--font-sans); color: var(--ink-3); pointer-events: none; }
+.ov-pop-pv { display: flex; justify-content: space-between; margin-top: var(--space-8) !important; font-size: 12px; color: var(--ink-2); }
+.ov-pop-pv .mono { font: 500 12px var(--font-mono); font-variant-numeric: tabular-nums; }
+.ov-pop-pv .pos { color: var(--color-greenText); }
+.ov-pop-pv .neg { color: var(--color-redText); }
+.ov-pop-err { margin-top: var(--space-8) !important; font-size: 12px; color: var(--color-redText); }
+.ov-pop-err:empty { display: none; }
+.ov-pop-acts { display: flex; gap: var(--space-8); margin-top: var(--space-12); }
+.ov-pop-acts > button { flex: 1; }   /* 兩顆平分(同每日損益頁的框;設計稽核 D2) */
+.ov-pop-go, .ov-pop-ol { position: relative; height: 32px; padding: 0 var(--space-12); border-radius: var(--radius-sm); font: 500 13px var(--font-sans); }
+.ov-pop-go { background: var(--control-fill); color: var(--control-fill-text); }
+.ov-pop-go::before { content: ""; position: absolute; inset: -6px 0; }
+.ov-pop-ol { border: 1px solid var(--border-frame); color: var(--ink); }
+.ov-pop-ol::before { content: ""; position: absolute; inset: -7px 0; }
+@media (hover: hover) { .ov-pop-ol:hover:not(:disabled) { background: var(--surface-muted); } }
+.ov-pop-go:disabled, .ov-pop-ol:disabled { cursor: not-allowed; }
+.ov-pop-go:disabled { background: var(--surface-muted); color: var(--ink-disabled); }
+.ov-pop-wide { width: 100%; margin-top: var(--space-16); }   /* 跟上一列隔 16:上一列無框往下溢出 6 + 這顆有框往上溢出 7,8 會疊(設計稽核 B3) */
+.ov-pop-seg { display: flex; }
+.ov-pop-seg > button { flex: 1; }
 /* 曲線 hover 小卡(設計師 spec-desktop-ov-curve-hover-2026-09-25,同網頁 .cv-tip):材質同 app .tip(canon › Tooltip;dark 靠比卡片亮一階的底分層),
    垂直釘在圖框頂、水平由 trade.js 依繪圖區定位;日期次要色、數值主色、不加粗 */
 .cv-tip { position: absolute; top: 0; z-index: 5; pointer-events: none; padding: 6px 10px; max-width: 260px; border-radius: var(--radius-sm);
@@ -521,7 +647,7 @@ html.ws-sc .side-gate { display: none; }
 .cv-tip span { display: block; }
 .cv-tip .d { color: var(--ink-2); }
 .cv-tip .v { color: var(--ink); }
-.cv-tip .d:last-child { white-space: normal; word-break: keep-all; }   /* 288 寬:卡寬釘在繪圖區(trade.js 設 maxWidth),第三行「相對區間起點」可以換行、數字不斷 */
+.cv-tip .d:last-child { white-space: normal; word-break: keep-all; }   /* 288 寬:卡寬釘在繪圖區(trade.js 設 maxWidth),最後一列(出入金)可以換行、數字不斷 */
 @media (prefers-reduced-motion: reduce) { .cv-tip { animation: none; } }
 /* 事件清單(spec-0.1.19 §1.2):240 = 1 個日期標(≈29)＋7.5 列(12/1.6＋4·4＋1 ≈ 28)——第 8 列露出上半截就是「下面還有」;
    component-metric,不是 spacing scale 值。不設 overscroll-behavior: contain:區塊在頁面中段,捲到底後滾輪要能繼續捲外層 .pf */
@@ -565,6 +691,7 @@ html.ws-sc .side-gate { display: none; }
   .ov-stats:where(:not(.perf-stats)) .stat:last-child { border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
 }
 @container (max-width: 520px) {
+  .ov-more-grid { padding-left: 0; padding-right: 0; }   /* 「更多指標」展開區:≤520 左右內距歸零(C-4) */
   .bt-stats.ov-stats.perf-stats { grid-template-columns: repeat(2, 1fr); }
   .perf-stats .stat:first-child, .perf-stats .stat:last-child, .perf-stats .stat:nth-child(3), .perf-stats .stat:nth-child(4) { border-radius: 0; }
   .perf-stats .stat:nth-child(1) { border-top-left-radius: var(--radius-lg); }

@@ -3447,24 +3447,6 @@ msgstr "The curve needs two records. The server takes a reading every hour, on t
 msgid "tr.ov.basisNote"
 msgstr "Earlier points count only the trading wallet; later ones the whole account. The two parts aren’t joined."
 
-msgid "tr.ov.flowNote"
-msgstr "The curve starts at the latest funds movement; cumulative PnL excludes the amount moved."
-
-msgid "tr.ov.flowTip"
-msgstr "A funds movement is a deposit, a withdrawal, or an exchange connected or removed."
-
-msgid "tr.ov.flowWait"
-msgstr "Not enough records since the latest funds movement to draw the curve — it takes two."
-
-msgid "tr.ov.vsStart"
-msgstr "vs range start"
-
-msgid "tr.ov.vsSeg"
-msgstr "vs start after funds moved"
-
-msgid "tr.ov.vsBasis"
-msgstr "vs start of this stretch"
-
 msgid "tr.ov.curveUnreach"
 msgstr "Can’t read the cloud’s equity records right now; this will retry shortly. It does not mean there are none."
 
@@ -3475,7 +3457,7 @@ msgid "tr.ov.perf.gating"
 msgstr "Accumulating data"
 
 msgid "tr.ov.perf.cum"
-msgstr "Cumulative return (net of deposits)"
+msgstr "Cumulative return"
 
 msgid "tr.ov.perf.cumTip"
 msgstr "Deposits and withdrawals removed — only the strategy's own gains and losses."
@@ -3532,7 +3514,7 @@ msgid "tr.ov.perf.reason.insufficientSamples"
 msgstr "{d} Your account's equity has only been recorded a few times so far, with long gaps in between, so there aren't enough separate periods to work this out yet."
 
 msgid "tr.ov.perf.reason.flowMerged"
-msgstr "{d} Transfers are too frequent to leave enough periods to measure. It needs a stretch with fewer transfers."
+msgstr "{d} Deposits and withdrawals are too frequent to leave enough measurable periods. It needs a stretch with fewer transfers."
 
 msgid "tr.ov.perf.reason.zeroVolatility"
 msgstr "{d} Equity hasn't moved at all over this period, so there's no volatility to divide by yet."
@@ -3541,13 +3523,350 @@ msgid "tr.ov.perf.volEst.insufficientSamples"
 msgstr "How much returns swing — larger means choppier (annualized). Your equity is still being recorded too sparsely, so the number jumps around; it settles as the records fill in."
 
 msgid "tr.ov.perf.volEst.flowMerged"
-msgstr "How much returns swing (annualized); higher is choppier. Frequent transfers make it jumpy; it steadies after a quieter stretch."
+msgstr "How much returns swing. Larger means choppier (annualized). Transfers are too frequent, so the number jumps. It settles after a stretch with fewer transfers."
 
 msgid "tr.ov.perfUnreach"
 msgstr "Can’t read the cloud’s portfolio performance right now; this will retry shortly."
 
-msgid "tr.ov.pnlAnom"
-msgstr "Funds moved in or out — the jump is excluded from PnL"
+# 總覽改版(spec overview-perf-and-flows-2026-12-16 C-10、D-7;trade.js trOvPerf／trOvCurve／trOvMonthly／trOvFlows)
+msgid "tr.ov.perf.excluded"
+msgstr "Skips the jumps from {n} funds movements."
+
+msgid "tr.ov.perf.window"
+msgstr "Last {n} days only."
+
+msgid "tr.ov.perf.curDd"
+msgstr "Current drawdown"
+
+msgid "tr.ov.perf.curDdTip"
+msgstr "How far below the last peak you are now. 0 means a new high."
+
+msgid "tr.ov.perf.ddSince"
+msgstr "{n} days"
+
+msgid "tr.ov.perf.ddSinceOne"
+msgstr "{n} day"
+
+msgid "tr.ov.perf.win"
+msgstr "Winning days"
+
+msgid "tr.ov.perf.winTip"
+msgstr "Of the days with a gain or loss, the share that made money."
+
+msgid "tr.ov.perf.winSub"
+msgstr "{w} of {n} days"
+
+msgid "tr.ov.perf.more"
+msgstr "More metrics"
+
+msgid "tr.ov.perf.sortino"
+msgstr "Sortino"
+
+msgid "tr.ov.perf.sortinoTip"
+msgstr "Sharpe that counts only the downside as volatility. Higher is better."
+
+msgid "tr.ov.perf.calmar"
+msgstr "Calmar"
+
+msgid "tr.ov.perf.calmarTip"
+msgstr "Annualized return divided by max drawdown. Higher is better."
+
+msgid "tr.ov.perf.longest"
+msgstr "Longest drawdown"
+
+msgid "tr.ov.perf.longestTip"
+msgstr "The most days it took to fall from a peak and reach a new high."
+
+msgid "tr.ov.perf.best"
+msgstr "Best day"
+
+msgid "tr.ov.perf.worst"
+msgstr "Worst day"
+
+msgid "tr.ov.perf.dayTip"
+msgstr "One day’s return, net of deposits and withdrawals."
+
+msgid "tr.ov.perf.days"
+msgstr "{n} days"
+
+msgid "tr.ov.perf.daysOne"
+msgstr "{n} day"
+
+msgid "tr.ov.perf.need7"
+msgstr "{d} Needs about 7 days. Still accumulating."
+
+msgid "tr.ov.perf.accum"
+msgstr "{d} Still accumulating data. It will show soon."
+
+msgid "tr.ov.perf.noPnlDay"
+msgstr "{d} No day with a gain or loss yet."
+
+msgid "tr.ov.perf.reason.insufficientDays"
+msgstr "{d} Shows once there are 5 days with a gain or loss."
+
+msgid "tr.ov.perf.reason.zeroDownside"
+msgstr "{d} Nothing has gone down in this period, so there’s no downside volatility to divide by yet."
+
+msgid "tr.ov.perf.reason.zeroDrawdown"
+msgstr "{d} There hasn’t been a drawdown yet, so there’s nothing to divide by."
+
+msgid "tr.ov.perf.login"
+msgstr "Log In to See Performance"
+
+msgid "tr.ov.perf.goSettings"
+msgstr "Open Settings"
+
+msgid "tr.ov.perf.uploadOff"
+msgstr "Upload is off, so this computer’s performance can’t be calculated."
+
+msgid "tr.ov.perfUnreachLocal"
+msgstr "Can’t read portfolio performance right now. This will retry shortly."
+
+msgid "tr.ov.perf.since"
+msgstr "Since {d}"
+
+msgid "tr.ov.perf.sinceTip"
+msgstr "Performance counts from the day this computer started uploading."
+
+msgid "tr.ov.dd"
+msgstr "Drawdown"
+
+msgid "tr.ov.ddAria"
+msgstr "Drawdown curve, deepest {a}, now {b}"
+
+msgid "tr.ov.ddRow"
+msgstr "Drawdown {v}"
+
+msgid "tr.ov.mon"
+msgstr "Monthly returns"
+
+msgid "tr.ov.monTip"
+msgstr "Each month’s return, net of deposits and withdrawals. This month runs to today."
+
+msgid "tr.ov.monYear"
+msgstr "Year"
+
+msgid "tr.ov.monAria"
+msgstr "{y}-{m}: {v}"
+
+msgid "tr.ov.monAriaYear"
+msgstr "Full year {y}: {v}"
+
+msgid "tr.fl.title"
+msgstr "Transfers"
+
+msgid "tr.fl.factOut"
+msgstr "{d} withdrawal {amt}"
+
+msgid "tr.fl.factIn"
+msgstr "{d} deposit {amt}"
+
+msgid "tr.fl.net"
+msgstr "Net deposits {amt}"
+
+msgid "tr.fl.countOne"
+msgstr "{n} entry"
+
+msgid "tr.fl.count"
+msgstr "{n} entries"
+
+msgid "tr.fl.add"
+msgstr "Add"
+
+msgid "tr.fl.addAria"
+msgstr "Add a transfer"
+
+msgid "tr.fl.col.day"
+msgstr "Date"
+
+msgid "tr.fl.col.acct"
+msgstr "Account"
+
+msgid "tr.fl.col.type"
+msgstr "Type"
+
+msgid "tr.fl.col.amt"
+msgstr "Amount"
+
+msgid "tr.fl.col.src"
+msgstr "Source"
+
+msgid "tr.fl.edit"
+msgstr "Edit"
+
+msgid "tr.fl.editAria"
+msgstr "Edit {d} {t}"
+
+msgid "tr.fl.dayTip"
+msgstr "Days roll over at 8 AM Taipei time."
+
+msgid "tr.fl.dayPick"
+msgstr "{d}, show on chart"
+
+msgid "tr.fl.type.in"
+msgstr "Deposit"
+
+msgid "tr.fl.type.out"
+msgstr "Withdrawal"
+
+msgid "tr.fl.type.notFlow"
+msgstr "Not a transfer"
+
+msgid "tr.fl.type.venueChange"
+msgstr "Connect or disconnect"
+
+msgid "tr.fl.mk.jump"
+msgstr "Funds moved"
+
+msgid "tr.fl.src.auto"
+msgstr "Auto"
+
+msgid "tr.fl.src.detected"
+msgstr "Detected"
+
+msgid "tr.fl.src.manual"
+msgstr "Manual"
+
+msgid "tr.fl.pending"
+msgstr "Waiting on another"
+
+msgid "tr.fl.noEffect"
+msgstr "Not applied"
+
+msgid "tr.fl.total"
+msgstr "Net deposits since {d}"
+
+msgid "tr.fl.jump"
+msgstr "Funds jumped {amt} on {d}"
+
+msgid "tr.fl.hoverJump"
+msgstr "Funds jumped {amt}"
+
+msgid "tr.fl.amtIn"
+msgstr "Deposit Amount"
+
+msgid "tr.fl.amtOut"
+msgstr "Withdrawal Amount"
+
+msgid "tr.fl.pv"
+msgstr "Day P&L"
+
+msgid "tr.fl.doIn"
+msgstr "Mark as Deposit"
+
+msgid "tr.fl.doOut"
+msgstr "Mark as Withdrawal"
+
+msgid "tr.fl.cancel"
+msgstr "Cancel"
+
+msgid "tr.fl.close"
+msgstr "Close"
+
+msgid "tr.fl.notFlowBtn"
+msgstr "Not a Transfer, Count as P&L"
+
+msgid "tr.fl.doneIn"
+msgstr "{d} marked as a {amt} deposit"
+
+msgid "tr.fl.doneOut"
+msgstr "{d} marked as a {amt} withdrawal"
+
+msgid "tr.fl.doneNot"
+msgstr "{d} marked as not a transfer"
+
+msgid "tr.fl.undo"
+msgstr "Undo Mark"
+
+msgid "tr.fl.pendingNote"
+msgstr "Another movement at the same time isn’t marked yet. This applies once it is."
+
+msgid "tr.fl.changed"
+msgstr "Funds moved again later that day. Check this one again."
+
+msgid "tr.fl.factJump"
+msgstr "{d} funds moved"
+
+msgid "tr.fl.acct"
+msgstr "Account"
+
+msgid "tr.fl.dir"
+msgstr "Direction"
+
+msgid "tr.fl.date"
+msgstr "Date"
+
+msgid "tr.fl.amount"
+msgstr "Amount"
+
+msgid "tr.fl.amtTip"
+msgstr "If money went in and out on the same day, enter the net amount."
+
+msgid "tr.fl.dateTip"
+msgstr "Transfers before 8 AM count as the previous day (Taipei time)."
+
+msgid "tr.fl.why.auto"
+msgstr "This is the exchange’s transfer record, so it can’t be changed."
+
+msgid "tr.fl.why.venueChange"
+msgstr "Caused by connecting or disconnecting an exchange, so it isn’t P&L."
+
+msgid "tr.fl.why.paper"
+msgstr "Paper accounts can’t mark transfers."
+
+msgid "tr.fl.why.range"
+msgstr "Older than 97 days, so it can’t be changed."
+
+msgid "tr.fl.why.noAmount"
+msgstr "The account currency changed, so this amount can’t be worked out."
+
+msgid "tr.fl.why.otherVenue"
+msgstr "{venue} has a movement in the same period that can’t be changed."
+
+msgid "tr.fl.err.big"
+msgstr "That’s much larger than the day’s jump. Check the amount."
+
+msgid "tr.fl.err.bigAdd"
+msgstr "That amount is too large. Check the date and amount."
+
+msgid "tr.fl.err.range"
+msgstr "Only days in the last 97 days can be marked."
+
+msgid "tr.fl.err.noRecord"
+msgstr "There’s no equity record for this day, so it can’t be marked."
+
+msgid "tr.fl.err.dir"
+msgstr "The direction is opposite to that day’s change in funds. Check again."
+
+msgid "tr.fl.err.auto"
+msgstr "This account’s transfers are recorded automatically and can’t be changed."
+
+msgid "tr.fl.err.paper"
+msgstr "Paper accounts can’t mark transfers."
+
+msgid "tr.fl.err.notAnomaly"
+msgstr "Only movements the system detected can be marked as not a transfer."
+
+msgid "tr.fl.err.venueChange"
+msgstr "Caused by connecting or disconnecting an exchange, so it can’t be marked."
+
+msgid "tr.fl.err.noAmount"
+msgstr "The account currency changed, so this amount can’t be worked out."
+
+msgid "tr.fl.err.otherVenue"
+msgstr "{venue} has a movement in the same period that can’t be changed."
+
+msgid "tr.fl.err.otherVenueAdd"
+msgstr "{venue} has a movement that can’t be changed that day, so this day can’t be marked."
+
+msgid "tr.fl.err.fail"
+msgstr "Can’t save right now. Try again later."
+
+msgid "tr.fl.err.future"
+msgstr "Days that haven’t come yet can’t be marked."
+
+msgid "tr.fl.err.dup"
+msgstr "This day already has an entry. Edit that one instead."
 
 msgid "tr.ov.range"
 msgstr "Range"
@@ -4374,7 +4693,11 @@ msgstr "See this computer’s positions in the mobile app"
 
 # 開關名稱的 tooltip(設定 › 連結精簡版):原本開著時開關下那一段搬進來,電腦名稱不留
 msgid "mv.tip"
-msgstr "Uploads strategies, positions and equity every 2 minutes, only for you. Turning it off deletes them from Blave."
+msgstr "Uploads strategies, positions and equity every 2 minutes, only for you. This computer’s performance is calculated from it."
+
+# 第二段(spec overview-perf-and-flows C-10,Wei 12-17 Q3;介面不用分號,原句的「；」改「，」)
+msgid "mv.tip2"
+msgstr "Turning it off stops uploading. Daily performance already calculated is kept."
 
 msgid "mv.appIos"
 msgstr "App Store"
@@ -14514,6 +14837,9 @@ msgstr "Pick Strategies: why an automatic backtest update was blocked and Run Ag
 # 隱私 › 用了哪些功能:CTPro 送單(feature_used ctpro_off_shown 等;值與送出點見 api openclaw/desktop_telemetry_registry.json);CTPRO_BROKERS 空時不列
 msgid "priv.c.feat.22"
 msgstr "CTPro routing: whether a notice was shown and which setup step you reached, never folders or lots"
+
+msgid "priv.c.feat.23"
+msgstr "Auto-trading overview: expanding more metrics, signing in or opening settings, and transfer adjustment actions, never amounts or dates"
 
 msgid "tc.name"
 msgstr "TOUCHANCE"

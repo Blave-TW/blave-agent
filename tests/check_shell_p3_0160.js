@@ -32,7 +32,8 @@ t("#1 .btn-out:disabled 字 ink-disabled、框 border-hairline、hover 也不填
 t("R4-7 回合結束把 b.verb 掛 data-i18n=turn.process", /b\.verb\.dataset\.i18n = "turn\.process"; b\.verb\.textContent = t\("turn\.process"\);/.test(app));
 
 // R4-3 事件一律拿最長範圍判「恢復／啟動」
-t("R4-3 總覽事件抓最長範圍(TR_RANGES 最後一個),畫面照圖表範圍篩", /S\.api\.tradeEvents\(\{ days: TR_RANGES\[TR_RANGES\.length - 1\]\[1\] \}\)/.test(tr) && /if \(ms != null && ms >= from\) rows\.push/.test(tr));
+// 0.2.4「全部」改送 all(spec overview-perf-and-flows A-3.4):事件列的天數跟區間表拆開,固定 90
+t("R4-3 總覽事件抓最長範圍(TR_EV_DAYS = 90,不跟「全部」的 all),畫面照圖表範圍篩", /S\.api\.tradeEvents\(\{ days: TR_EV_DAYS \}\)/.test(tr) && /^const TR_EV_DAYS = 90;/m.test(tr) && /if \(ms != null && ms >= from\) rows\.push/.test(tr));
 
 // R3-2 熱圖軸名(spec p3-0160 §5):拆掉左上合併格,橫軸名在熱圖上方跨所有欄、直軸名直排在左側;放不下截尾、全名在 title
 t("R3-2 參數掃描熱圖與樣本外落點網格:左上角不再放軸名;橫軸名 th.rob-ax-c 跨所有欄、直軸名 .rob-ax-r 直排,兩個都掛 title(全名)", [["report-robust.js", "sc"], ["report-wf.js", "w"]].every(([f, v]) => { const s = read(f);

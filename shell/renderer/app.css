@@ -1993,6 +1993,7 @@ html[data-platform="win32"] .flag-pop.sg-pick { width: calc(224px + var(--scroll
 .btn-out:disabled, .btn-out:disabled:hover, #rpt-ask[aria-disabled="true"] { color: var(--ink-disabled); background: transparent; border-color: var(--border-hairline); cursor: not-allowed; }   /* 同 .pf-act:disabled:框退一階、hover 不灰填,不然停用的描邊鈕看起來還能按(QA 0159 #1) */
 /* 被鎖的主鈕:長相同上,游標照 canon › Disabled ① */
 .lib-cta .btn-fill[aria-disabled="true"], .btn-fill.is-lock { cursor: not-allowed; }
+#mv-tip .tip-p2 { display: block; margin-top: var(--space-8); }   /* 手機查看開關的說明是兩段(spec overview-perf-and-flows C-10,Wei 12-17 Q3) */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* ── Windows 捲軸 ─────────────────────────────────

@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld("blave", {
   cloudEvents: (q) => ipcRenderer.invoke("cloud-events", q),
   cloudOverview: (q) => ipcRenderer.invoke("cloud-overview", q),
   cloudPerformance: (q) => ipcRenderer.invoke("cloud-performance", q),
+  localPerformance: (q) => ipcRenderer.invoke("local-performance", q),
+  flowWrite: (side, op, q) => ipcRenderer.invoke("flow-write", side, op, q),
   cloudStrategy: (name) => ipcRenderer.invoke("cloud-strategy", { name }),
   cloudStrategyLite: (name) => ipcRenderer.invoke("cloud-strategy-lite", { name }),
   // 雲端的報告清單 / 本體(renderer/reports.js):主行程打 api、圖換成 data URI 才交過來;force = 送出「新增報告」後的輪詢,跳過 5 分鐘快取
