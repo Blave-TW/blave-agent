@@ -252,15 +252,16 @@ _PAIR_RE = re.compile(r"^([A-Za-z0-9_]+)_(API_KEY|SECRET_KEY|PASSWORD|PASSPHRASE
 
 
 def _broker_pairs(raw):
-    """The TW brokers bound in `raw` by the runtime's rule (save_routing._venue_cred_ids): an API_KEY-role
-    name and a SECRET_KEY / PASSWORD / PASSPHRASE one, the venue's own cred_env names read first, whatever
-    the values — 群益 binds `capital_api_key` empty, 統一's key is `president_account`."""
+    """{TW broker: the value of its API_KEY-role row} for each one bound in `raw` by the runtime's rule
+    (save_routing._venue_cred_ids): an API_KEY-role name and a SECRET_KEY / PASSWORD / PASSPHRASE one, the
+    venue's own cred_env names read first, whatever the values — 群益 binds `capital_api_key` empty, 統一's
+    key is `president_account`."""
     try:
         from lib import venue_traits
     except ImportError:
-        return set()
-    roles = {}
-    for k in raw:
+        return {}
+    roles, keys = {}, {}
+    for k, v in raw.items():
         own = venue_traits.cred_env(k)
         m = None if own else _PAIR_RE.match(str(k))
         if not own and not m:
@@ -268,21 +269,27 @@ def _broker_pairs(raw):
         vid, role = (own[0].lower(), own[1]) if own else (m.group(1).lower(), m.group(2).upper())
         if not is_scoped(vid) and _fixed_names(vid):
             roles.setdefault(vid, set()).add(role)
+            if role == "API_KEY":
+                keys.setdefault(vid, v or "")
     known = _known_venues()
-    return {v for v, r in roles.items()
+    return {v: keys[v] for v, r in roles.items()
             if v in known and "API_KEY" in r and r & {"SECRET_KEY", "PASSWORD", "PASSPHRASE"}}
 
 
 def env_accounts(raw):
     """{account id: its API key value} for every account with a key in `raw` (the standard name
-    before an alias, as the order libs read them)."""
+    before an alias, as the order libs read them). A TW broker counts by its name pair, under the account
+    that owns it, its value possibly empty (群益's)."""
     out = {}
     for acct, value in _account_keys(raw):
-        out.setdefault(acct, value)
+        if not _fixed_names(acct):
+            out.setdefault(acct, value)
     for acct in list(out):
         std = raw.get(_api_key_names(venue_of(acct))[0]) if not is_scoped(acct) else None
         if std:
             out[acct] = std
+    for venue, value in _broker_pairs(raw).items():
+        out[owner_of(venue)] = value
     return out
 
 
@@ -596,9 +603,8 @@ def unrunnable(ids):
 def accounts():
     """{id: {venue, name, kind, paths, bound}} — accounts.json's rows, plus any account with a key in
     .env the file does not list (default name, `normal`); `bound` = its key is in .env (a TW broker:
-    its name pair, as the runtime's _account_rows reads it)."""
-    raw = parse_env()
-    keyed = {a for a in env_accounts(raw) if not _fixed_names(a)} | {owner_of(v) for v in _broker_pairs(raw)}
+    its name pair, as the runtime's _account_rows reads it — env_accounts)."""
+    keyed = env_accounts(parse_env())
     out = {}
     for acct, row in _listed().items():
         out[acct] = {"venue": venue_of(acct), "name": str(row.get("name") or ""),

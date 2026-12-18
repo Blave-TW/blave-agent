@@ -456,11 +456,10 @@ def _ctpro_tamper_poll():
         if not os.path.exists(ctpro_route.ROUTE_PATH):
             # no route (unbound: the runtime deleted it): a CTPro switch-off row left from before ends here, so a
             # later bind does not show it (code-auditor ctpro-e-part1 A3). Once per reconciler process and once after a
-            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11)
+            # route disappears, not every poll: a machine that never used CTPro reads nothing more (C8, S11). Every
+            # account's reconciler sweeps — it only releases rows, and the account that owned the route may be gone
             if _CTPRO_SWEEP[0]:
                 _CTPRO_SWEEP[0] = False
-                if not _ctpro_polls_here(ctpro_route, None):
-                    return
                 _ctpro_end_off_rows(ctpro_route, None, False, set())
                 _ctpro_short_check(ctpro_route, None, False)
             return

@@ -555,24 +555,15 @@ def _unchecked(venue, root, err):
 
 
 def polls_here(venue):
-    """Whether this process runs the reconciler's CTPro polls (tamper, switch-off, lag, recovery): one process
-    watches CTPro (spec desktop-multi-account §6.2). A process started for no account (a machine with one) does; on
-    a machine with several, the reconciler of the account that owns `venue`, the route's broker — with no route
-    (None), of the first TW broker account bound here, so the no-route sweep runs once too."""
+    """Whether this process runs the reconciler's CTPro polls on the route to `venue` (tamper, switch-off, lag,
+    recovery): one process watches CTPro (spec desktop-multi-account §6.2). A process started for no account (a
+    machine with one) does; on a machine with several, the reconciler of the account that owns `venue`."""
     try:
         from lib import accounts
     except ImportError:
         return True
     me = accounts.current()
-    if me is None:
-        return True
-    if venue is not None:
-        return me == accounts.owner_of(venue_traits.venue_of(venue))
-    try:
-        owners = sorted(a for a, r in accounts.accounts().items() if r.get("bound") and r.get("venue") in VENUES)
-    except Exception:
-        return False
-    return bool(owners) and me == owners[0]
+    return me is None or me == accounts.owner_of(venue_traits.venue_of(venue))
 
 
 def check_tamper(venue, act=True):
@@ -1390,8 +1381,8 @@ def files_at_book(rows):
 
 def _setup_paused(venue):
     """state/HALT or the broker account's own, or no sign of that account's reconciler (its heartbeat and progress
-    stamp both older than 300 s, or older than the runtime's stop mark). On a machine with several accounts the
-    account is the one that owns `venue` (guard.hand_wired_owner), else the machine's. Weaker than the runtime's own
+    stamp both older than 300 s, or older than a stop mark, the machine's or the account's). On a machine with several
+    accounts the account is the one that owns `venue` (guard.hand_wired_owner), else the machine's. Weaker than the runtime's own
     gate (ctpro_local._halted asks the daemon's supervisor, which knows a process just spawned): this one only reads
     files, so a reconciler that started and has not beaten yet passes. It guards the agent running `check` itself,
     which writes only the account's own lots with the route off."""
@@ -1412,10 +1403,13 @@ def _setup_paused(venue):
     beat = max(beats)
     if time.time() - beat > 300:
         return True
-    try:
-        return os.path.getmtime(path("state/reconciler_stop_mark")) >= beat
-    except OSError:
-        return False
+    marks = []
+    for rel in {"state/reconciler_stop_mark", guard.p("state/reconciler_stop_mark", owner)}:   # the runtime writes the first
+        try:
+            marks.append(os.path.getmtime(os.path.join(_WS, rel)))
+        except OSError:
+            pass
+    return bool(marks) and max(marks) >= beat
 
 
 def _setup_cli(argv):

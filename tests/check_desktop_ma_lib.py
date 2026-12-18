@@ -6,17 +6,20 @@ case runs in its own process with BLAVE_ACCOUNT set before any lib import, as th
      sentinel (capital_api_key empty), 統一's own names (president_account), Binance and binance__a2; 群益 owned by
      capital__a3; a lone OPENAI_API_KEY, a DATA_* pair, a hand-written CAPITAL__A4_*, a 永豐 API key with no
      secret; 永豐's odd-lot-era keys (dormant) — compared after lib.accounts.asleep, which the lib's callers apply
-     (the runtime drops an unlisted asleep id itself)
+     (the runtime drops an unlisted asleep id itself); account_reader reads 群益 / 統一 under the account that owns
+     them, once; ⑳ that account's reconciler reads its broker, ⑲ ⑳ the Binance ones never do nor route to it
   B  a machine with one account, each of 群益 / 統一 / 永豐 / Binance alone: multi_account() False,
      hand_wired_owner None, its one account bound, p() unchanged, the bare reconciler does not exit 78
   C  ⑰ ⑱ 群益 and 統一: another account's process is refused before the login (order_denied_account_mismatch),
      every 群益 entry point (futures, stock, odd lot, _send) and 統一's (place, _send); the broker account's HALT
      stops a script's entry and its own process's, the user's close passes; its account hold holds; the owner's
-     own process reaches the login
+     own process reaches the login; alone on a machine its book question now holds every order (the user's close
+     included), as every other venue's
   D  CTPro: routed / refuse / max_lots / check_tamper / write_target / check_disabled take an account id as its
      broker (venue_of first; an unreadable route fails closed for an account id too); max_lots in the owner's
      view counts that account's lots; _setup_paused reads the owner's HALT and heartbeat; polls_here and the
-     reconciler's polls run in the owner's process only (and in a process for no account, as before)
+     reconciler's polls run in the owner's process only (and in a process for no account, as before); with no
+     route every reconciler sweeps the old switch-off rows
 
 Run: cd blave-agent && .venv/bin/python tests/check_desktop_ma_lib.py
 """
@@ -64,7 +67,7 @@ def workspace(name, env, accounts=None, config=None, sinopac_enabled=True, files
     return ws
 
 
-def run(ws, account, code):
+def run(ws, account, code, extra=None):
     """`code` sets `out`; its JSON comes back (or {'error': …})."""
     src = ("import json, os, sys\nsys.path.insert(0, os.getcwd())\n"
            "import socket\nsocket.socket.connect = lambda *a, **k: (_ for _ in ()).throw(OSError('no network'))\n"
@@ -72,6 +75,7 @@ def run(ws, account, code):
     env = {k: v for k, v in os.environ.items() if k not in ("BLAVE_ACCOUNT", "BLAVE_AGENT_LOCAL")}
     if account:
         env["BLAVE_ACCOUNT"] = account
+    env.update(extra or {})
     r = subprocess.run([PY, "-c", src], cwd=ws, env=env, capture_output=True, text=True, timeout=120)
     line = next((x for x in r.stdout.splitlines() if x.startswith("@@")), None)
     return json.loads(line[2:]) if line else {"error": r.stderr[-1200:]}
@@ -128,6 +132,35 @@ for name, (ws, got) in lib_got.items():
     check(lib == rt, f"A {name}: lib accounts() and the runtime's _account_rows() name the same accounts, bound alike",
           {"lib": lib, "runtime": rt})
     check(rt == WANT[name], f"A {name}: …and they are the expected ones", rt)
+
+# the runtime's account_reader reads a TW broker under the account that owns it, once (as 永豐's,
+# check_multi_account_tw 8): lib env_accounts names it by the same pair rule
+READER = (f"sys.path.insert(0, {os.path.join(ROOT, 'runtime')!r})\n"
+          "import account_reader as ar\nfrom lib import accounts\nar.ACCOUNTS_READ = True\n"
+          "sc = ar._scoped_accounts(accounts.parse_env())\n"
+          "out = {'scoped': [a for a, _ in sc], 'bare': ar._owned_elsewhere(['binance', 'capital', 'president'], sc)}\n")
+for name, scoped, bare in (("owned", ["binance__a2", "capital__a3"], ["binance", "president"]),
+                           ("president_owned", ["president__a2"], ["binance", "capital"])):
+    ws = os.path.join(BASE, "A_" + name)
+    got = run(ws, None, READER, extra={"BLAVE_AGENT_WORKSPACE": ws})
+    check(got.get("scoped") == scoped and got.get("bare") == bare,
+          f"A {name}: account_reader reads the broker under its account id, never again as the bare venue", got)
+
+# ⑳ each account's reconciler reads its own venue; ⑲ the legacy Binance view routes nothing to the broker
+VIEW = (f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"
+        "from manager import reconciler as r\nfrom lib import portfolio\ncfg = portfolio.load_portfolio_config()\n"
+        "out = {'hw': r._hand_wired_routed(), 'amounts': cfg.get('amounts'), 'exchanges': cfg.get('exchanges')}\n")
+for venue, rows, owner in (("capital", CAPITAL, "capital__a3"), ("president", PRESIDENT, "president__a3")):
+    wv = workspace(f"V_{venue}", BINANCE + BINANCE_A2 + rows, accounts=["binance", "binance__a2", owner],
+                   config={"amounts": {"tx": 0, "s1": 100}, "exchanges": {"tx": venue, "s1": "binance"},
+                           "allocations": {"tx": {owner: 2}, "s1": {"binance__a2": 50}}})
+    got = run(wv, owner, VIEW)
+    check(got.get("hw") == venue and got.get("amounts") == {"tx": 2.0} and got.get("exchanges") == {"tx": venue},
+          f"A ⑳ {owner}'s reconciler reads {venue} through its own block and trades only its own member", got)
+    for acct in ("binance", "binance__a2"):
+        got = run(wv, acct, VIEW)
+        check(got.get("hw") is None and "tx" not in (got.get("amounts") or {}),
+              f"A ⑲ ⑳ {acct}'s reconciler never reads {venue} and routes no member to it", got)
 
 # ── B. one account alone: nothing moves ──
 ONE = ("from lib import accounts as a, guard\n"
@@ -240,6 +273,9 @@ for venue, rows, owner in (("capital", CAPITAL, "capital__a3"), ("president", PR
     check(got.get("r") == "halted" and "order_denied_account_hold" in got.get("audit", []),
           f"C {venue} alone: an unanswered book question (state/venue_account.json) now holds its orders too, "
           f"as every other venue's", got)
+    got = order(ws1k, None, venue, intent="reduce", grant=True)
+    check(got.get("r") == "halted" and "order_denied_account_hold" in got.get("audit", []),
+          f"C {venue} alone: …the user's close included (references/manager.md: a held venue gets no Blave order)", got)
 
 # ── D. CTPro ──
 SRC = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
@@ -276,20 +312,20 @@ ROUTED = (CLEAN + "from lib import ctpro_route as cr\n"
           "try:\n    cr.refuse('capital__a3', 'TXF', action='buy', qty=1, intent='entry')\n    out['refuse'] = 'passed'\n"
           "except cr.RoutedToCTPro as e:\n    out['refuse'] = e.venue\n"
           "out['max'] = cr.max_lots('capital__a3', 'TXF')\n"
-          "out['polls'] = {str(v): cr.polls_here(v) for v in ('capital', 'capital__a3', None)}\n" + TAIL)
+          "out['polls'] = {v: cr.polls_here(v) for v in ('capital', 'capital__a3')}\n" + TAIL)
 route({"on": True, "venue": "capital", "folder": os.path.join(BASE, "sig")})
 got = run(wd, "capital__a3", ROUTED)
 check(got.get("routed") == {"capital": True, "capital__a3": True, "binance": False, "binance__a2": False}
       and got.get("refuse") == "capital" and "order_denied_ctpro" in got.get("audit", []),
       "D routed / refuse: 群益's account id (capital__a3) goes through CTPro as 群益 does", got)
 check(got.get("max") == 4, "D max_lots in the owner's view counts that account's lots (2 → 4)", got.get("max"))
-check(got.get("polls") == {"capital": True, "capital__a3": True, "None": True},
-      "D polls_here: the owner's process watches CTPro (and does the no-route sweep)", got.get("polls"))
+check(got.get("polls") == {"capital": True, "capital__a3": True},
+      "D polls_here: the owner's process watches CTPro", got.get("polls"))
 got = run(wd, "binance", ROUTED)
-check(got.get("polls") == {"capital": False, "capital__a3": False, "None": False},
+check(got.get("polls") == {"capital": False, "capital__a3": False},
       "D polls_here: the Binance account's process does not", got.get("polls"))
 got = run(wd, None, ROUTED)
-check(got.get("polls") == {"capital": True, "capital__a3": True, "None": True},
+check(got.get("polls") == {"capital": True, "capital__a3": True},
       "D polls_here: a process for no account (a machine with one) does, as before", got.get("polls"))
 route("{not json")
 got = run(wd, "capital__a3", ROUTED)
@@ -316,7 +352,18 @@ got = run(wd, "capital__a3", POLL)
 check(got.get("calls") == [["sweep"], ["short"]], "D no route: the 群益 account's reconciler sweeps the old rows once",
       got)
 got = run(wd, "binance", POLL)
-check(got.get("calls") == [], "D no route: the Binance account's reconciler does not", got)
+check(got.get("calls") == [["sweep"], ["short"]],
+      "D no route: the Binance account's reconciler sweeps too (it only releases rows; the broker may be gone)", got)
+ROW = json.dumps([{"kind": "ctpro_off", "exchange": "capital", "symbol": "TXF", "at": 1}])
+wr = workspace("D_sweep", BINANCE + BINANCE_A2, accounts=["binance", "binance__a2"],
+               files=[("manager/order_errors.json", ROW)])
+SWEEP = (f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"
+         "from manager import reconciler as r\nr._ctpro_tamper_poll()\n"
+         "out = {'rows': json.load(open('manager/order_errors.json'))}\n")
+got = run(wr, "binance__a2", SWEEP)
+rows = got.get("rows") or [{}]
+check(rows[0].get("released") is True and rows[0].get("ended") == "route_off",
+      "D 群益 deleted, no route: a Binance account's reconciler releases the switch-off row left behind", got)
 w1 = workspace("D_single", CAPITAL)
 got = run(w1, None, POLL)
 check(got.get("calls") == [["sweep"], ["short"]], "D a machine with 群益 alone sweeps as before", got)
@@ -338,6 +385,11 @@ check(got.get("paused") is True, "D _setup_paused: Binance's live heartbeat is n
 beat(wp, "state/accounts/capital__a3/heartbeat/reconciler")
 got = run(wp, None, PAUSED)
 check(got.get("paused") is False, "D _setup_paused: 群益's own live heartbeat, nothing paused → not paused", got)
+beat(wp, "state/reconciler_stop_mark")
+got = run(wp, None, PAUSED)
+check(got.get("paused") is True, "D _setup_paused: the machine's stop mark (the only one the runtime writes) after the beat",
+      got)
+os.remove(os.path.join(wp, "state", "reconciler_stop_mark"))
 beat(wp, "state/accounts/capital__a3/HALT")
 got = run(wp, None, PAUSED)
 check(got.get("paused") is True, "D _setup_paused: 群益's account HALT counts", got)
