@@ -1380,16 +1380,18 @@ def unexplained_words(venue, root, book, held, lo, hi, reads, en=False, added=Fa
                     f"trading paused, including exits and stops. Close the extra {abs(held - far):d} at the broker, then "
                     f"press Start Trading.")
         two = " Two months held, possibly mid-roll." if months > 1 else ""
-        return (f"{en_name} {root}: account {held:+d}, book {book:+d}, asked {lo:+d} to {hi:+d}.{two} All trading "
-                f"paused. Pause CTPro’s “交易進行中” (trading on), check {root}, resume it, then press Start Trading.")
+        # the book is inside lo..hi (both the book and every target written): not repeated, the line fits 200
+        asked = f"{lo:+d}" if lo == hi else f"{lo:+d} to {hi:+d}"
+        return (f"{en_name} {root}: holds {held:+d}, asked {asked}.{two} All trading "
+                f"paused. Turn off “交易進行中” (trading on) in CTPro, check {root}, turn it back on, then press Start Trading.")
     if added:
         return (f"{name} {root} 帳上 {held:+d} 口，目標 {far:+d} 口。CTPro 模式不能留自己的口數。"
                 f"自動下單已全部暫停，平倉與停損也不會送。請到{app}平掉多的 {abs(held - far):d} 口，再按「啟動下單」。")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     two = "帳上同時有兩個月份，可能是 CTPro 換倉還沒換完。" if months > 1 else ""
     return (f"{name} {root} 帳上 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口，讀了 {reads} 次都對不上。{two}"
-            f"自動下單已全部暫停，平倉與停損也不會送。請先在 CTPro 關掉「交易進行中」，到{app}核對完 {root} 部位再打開，"
-            f"再按「啟動下單」。")
+            f"自動下單已全部暫停，平倉與停損也不會送。請先在 CTPro 關掉「交易進行中」，到{app}核對 {root} 部位。"
+            f"核對完先打開它，再按「啟動下單」。")
 
 def unbooked_words(venue, root, lots, en=False):
     """The HALT reason when a fill CTPro made could not be written into the book (the next read books it)."""
@@ -1417,8 +1419,8 @@ def over_reminder_words(venue, root, book, held, lo, hi, en=False, added=False, 
                 f"請到券商平掉多的 {n} 口。對上之前每小時提醒一次。")
     if en:
         en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-        return (f"{en_name} {root} still holds {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Pause "
-                f"“交易進行中” (trading on) in CTPro, check {root}, then resume it. Reminded hourly until it matches.")
+        return (f"{en_name} {root} still holds {held:+d}, book {book:+d}, CTPro asked {lo:+d} to {hi:+d}. Turn off "
+                f"“交易進行中” (trading on) in CTPro, check {root}, then turn it back on. Reminded hourly until it matches.")
     told = f"{lo:+d}" if lo == hi else f"{lo:+d} 到 {hi:+d}"
     return (f"{name} {root} 帳上還是 {held:+d} 口，Blave 帳本 {book:+d} 口、寫給 CTPro 的是 {told} 口。"
             f"請先在 CTPro 關掉「交易進行中」，核對完 {root} 部位再打開。對上之前每小時提醒一次。")

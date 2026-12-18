@@ -3109,11 +3109,11 @@ msgstr "{prod} still doesn’t match the target"
 
 # 事件列附註:其他對不上(帳上、目標)
 msgid "ctp.evMismatchNote"
-msgstr "Holds {held}, target {tgt}. Pause “交易進行中” (trading on) in CTPro, check the position, then resume it."
+msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on."
 
 # 本機通知內文:其他對不上,每小時提醒
 msgid "ctp.notifMismatchNote"
-msgstr "Holds {held}, target {tgt}. Pause “交易進行中” (trading on) in CTPro, check the position, then resume it."
+msgstr "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on."
 
 # 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"

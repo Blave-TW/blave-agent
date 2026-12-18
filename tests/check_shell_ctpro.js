@@ -23,8 +23,15 @@ ok("0 開關填三家(群益、統一、永豐;Wei 12-18 隨 0.2.4 出)", !!mf &
   ok("0b lib 的 B_READY 還關著(ctpro_local.lib_ready 不是 true、舊 runtime 沒這欄):入口不出;已經走 CTPro 的照舊看得到;lib 好了才出",
     !vis({ route: null }) && !vis({ route: null, lib_ready: false }) && vis({ route: null, lib_ready: true })
     && vis({ route: { venue: "capital", on: true }, lib_ready: false }) && !vm.runInContext("trCtpVisible(null, 'capital')", c0)); }
-ok("0b 主行程:開新路徑(folder／check／start)也要 lib 的 B_READY(讀 workspace/lib/ctpro_route.py,不載入)",
-  mainSrc.includes("const ctNew = (op, o) => ctproLibReady() && (op === \"folder\"") && /function ctproLibReady\(\) \{\n  try \{ return \/\^B_READY\\s\*=\\s\*True\\s\*\$\/m\.test\(fs\.readFileSync\(path\.join\(WS, "lib", "ctpro_route\.py"\), "utf8"\)/.test(mainSrc));
+{ const fnSrc = /function ctproLibReady\(\) \{[\s\S]*?\n\}/.exec(mainSrc)[0];
+  const run = (text) => { const c1 = { fs: { readFileSync: () => { if (text === null) throw new Error("ENOENT"); return text; } }, path, WS: "/ws" };
+    vm.createContext(c1); vm.runInContext(fnSrc + "\nthis.r = ctproLibReady();", c1); return c1.r; };
+  const cases = { on: ["B_READY = True\n", true], off: ["B_READY = False\n", false], missing: [null, false], two: ["B_READY = True\nB_READY = False\n", false],
+    doc: ['"""\nB_READY = True\n"""\nB_READY = False\n', false], spelling: ["B_READY=True\n", false], comment: ["B_READY = True  # on\n", false],
+    indented: ["    B_READY = True\n", false], prose: ['"""B_READY: notes"""\nB_READY = True\n', true] };
+  const bad = Object.entries(cases).filter(([, [txt, want]]) => run(txt) !== want).map(([k]) => k);
+  ok("0b 主行程讀 lib 的 B_READY:行首原樣、全檔一行、是 True 才算(同 runtime ctpro_local.lib_ready,稽核 R6-2)", !bad.length, bad);
+  ok("0b 主行程:開新路徑(folder／check／start)也要 lib 的 B_READY", mainSrc.includes("const ctNew = (op, o) => ctproLibReady() && (op === \"folder\"")); }
 const mp = /^const p1CtproOff = (\(e\) => .*);$/m.exec(mainSrc), tp = /^const trCtproOff = (\(e\) => .*);$/m.exec(tradeSrc);
 ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctpro_disabled)", !!mp && !!tp && mp[1] === tp[1], [mp && mp[1], tp && tp[1]]);
 { const f = eval(tp[1]);

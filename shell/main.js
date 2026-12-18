@@ -3683,7 +3683,7 @@ function capitalLocal() {
   });
   return _capitalLocal;
 }
-/* CTPro 送單(ctpro_local.js;畫面 renderer/trade.js trCtp*):只有 Windows 本機、CTPRO_BROKERS 有券商時才註冊。
+/* CTPro 送單(ctpro_local.js;畫面 renderer/trade.js trCtp*):IPC 一直註冊,閘門在 ctp-step 的 ctNew(開關裡的券商＋lib 的 B_READY)。
    打開資料夾只開路徑檔裡那一個(從狀態檔讀),renderer 給不了別的路徑 */
 let _ctpro = null;
 function ctpro() {
@@ -3716,7 +3716,8 @@ const CTPRO_BROKERS = ["capital", "president", "sinopac"];
 /* workspace 的 lib/ctpro_route.B_READY(讀檔、不載入;= runtime ctpro_local.lib_ready):還沒打開時不開新路徑(folder／check／start),
    畫面也不出入口(renderer trCtpLibReady)。back／close 照舊不看 */
 function ctproLibReady() {
-  try { return /^B_READY\s*=\s*True\s*$/m.test(fs.readFileSync(path.join(WS, "lib", "ctpro_route.py"), "utf8").slice(0, 200000)); } catch { return false; }
+  // 同 runtime ctpro_local.lib_ready:行首原樣 `B_READY = True`／`B_READY = False`,全檔只能有一行,那一行是 True 才算(稽核 R6-2)
+  try { return JSON.stringify(fs.readFileSync(path.join(WS, "lib", "ctpro_route.py"), "utf8").slice(0, 200000).match(/^B_READY = (True|False)$/gm)) === '["B_READY = True"]'; } catch { return false; }
 }
 let _sinopac = null, _spCloud = null;
 function sinopac() {
@@ -5415,7 +5416,7 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_ctpro_over_nonum_n: "Holds {held}, target {tgt}. CTPro mode keeps no lots of your own, so close the extra at the broker.",
   ev_ctpro_reentered: "{prod} re-entered per the strategy", ev_ctpro_reentered_n: "After the account fell short of the book, the strategy set CTPro’s target to {tgt}. To stop, press Pause Trading.",
   ev_ctpro_mismatch_roll_n: "Two months held, {held} in all, target {tgt}. CTPro may still be rolling.",
-  ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Pause “交易進行中” (trading on) in CTPro, check the position, then resume it.",
+  ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held}, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, check the position, then turn it back on.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
   ev_tw_clock_unchecked_unmeasured_n: "Blave can't measure the trading computer's clock. Closes wait until it shows the market open. Turn on automatic time.",

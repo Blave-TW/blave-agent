@@ -589,6 +589,13 @@ for venue in ("capital", "president", "sinopac"):
     step(venue, [(new, 3)], ROLL + 7270 + 4000, lag=False)
     check(guard.halted() and not over_rows(), f"R8g ({venue}) still under the HALT: no reminder (the HALT is the P1)")
     guard.clear_halt("test")
+    cr.market_shut = lambda: True
+    step(venue, [(new, 3)], ROLL + 7270 + 8000, lag=False)
+    shut_rows = len(over_rows())
+    cr.market_shut = lambda: False
+    step(venue, [(new, 3)], ROLL + 7270 + 9000, lag=False)
+    check(shut_rows == 0 and len(over_rows()) == 1,
+          f"R8h ({venue}) the hour due while the market is shut: nothing; the first read after the open sends it (F10) ({shut_rows})")
 # R11 the capital read while CTPro sends: a month the book does not hold is CTPro's roll, not the user's
 setup("capital")
 _lp = pf.ledger_positions
@@ -1012,10 +1019,15 @@ EXP = {
     "re_added_zh": "群益 TMF 帳上還是 +3 口，目標 +1 口。CTPro 模式不能留自己的口數，請到券商平掉多的 2 口。對上之前每小時提醒一次。",
     "re_added_en": "Capital TMF still holds +3, target +1. CTPro mode keeps no lots of your own. Close the extra 2 at the broker. Reminded hourly until it matches.",
     "re_gen_zh": "群益 TMF 帳上還是 -1 口，Blave 帳本 +2 口、寫給 CTPro 的是 +2 口。請先在 CTPro 關掉「交易進行中」，核對完 TMF 部位再打開。對上之前每小時提醒一次。",
-    "re_gen_en": "Capital TMF still holds -1, book +2, CTPro asked +2 to +2. Pause “交易進行中” (trading on) in CTPro, check TMF, then resume it. Reminded hourly until it matches.",
+    "re_gen_en": "Capital TMF still holds -1, book +2, CTPro asked +2 to +2. Turn off “交易進行中” (trading on) in CTPro, check TMF, then turn it back on. Reminded hourly until it matches.",
+    "un_gen_zh_tail": "請先在 CTPro 關掉「交易進行中」，到群益下單軟體核對 TMF 部位。核對完先打開它，再按「啟動下單」。",
+    "un_gen_en_tail": "Turn off “交易進行中” (trading on) in CTPro, check TMF, turn it back on, then press Start Trading.",
 }
 check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, added=True) == EXP["un_added_zh"], "D1 HALT, lots added by hand (zh)")
 check(cr.unexplained_words("capital", "TMF", 1, 3, 1, 1, 3, en=True, added=True) == EXP["un_added_en"], "D2 …(en)")
+check(cr.unexplained_words("capital", "TMF", 2, -1, 2, 2, 3).endswith(EXP["un_gen_zh_tail"])
+      and cr.unexplained_words("capital", "TMF", 2, -1, 2, 2, 3, en=True).endswith(EXP["un_gen_en_tail"]),
+      "D3a HALT, the other mismatch: turn the switch off, check, turn it back on, then Start Trading (designer 12-18)")
 check(EXP["un_two_zh"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, months=2)
       and EXP["un_two_en"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, en=True, months=2), "D3 the two-months sentence (zh / en)")
 check(cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, added=True) == EXP["re_added_zh"]
@@ -1257,6 +1269,12 @@ r_true = _cl.lib_ready()
 open(_lf, "w").write('x = 1\n# B_READY = True\n')
 r_comment = _cl.lib_ready()
 check(r_false is False and r_true is True and r_comment is False, "A6 lib_ready follows the B_READY line only (a comment or prose is not it)")
+odd = {}
+for label, text in (("two lines", "B_READY = True\nB_READY = False\n"), ("docstring line", '"""\nB_READY = True\n"""\nB_READY = False\n'),
+                    ("other spelling", "B_READY=True\n"), ("trailing comment", "B_READY = True  # on\n"), ("indented", "    B_READY = True\n")):
+    open(_lf, "w").write(text)
+    odd[label] = _cl.lib_ready()
+check(not any(odd.values()), f"A6b only one exact `B_READY = True` line counts: two lines, a docstring copy, other spellings are not ready (R6-2) ({odd})")
 open(_lf, "w").write('B_READY = True\n')
 _li = _cl.local_info()
 check(_li.get("lib_ready") is True, f"A7 the status doc carries lib_ready (the app's CTPro entry reads it)")
@@ -1266,6 +1284,9 @@ open(os.path.join(_cl.WORKSPACE, "lib", "ctpro_route.py"), "w").write("B_READY =
 _li = _cl.local_info()
 check(_li.get("route") is None and _li.get("lib_ready") is True,
       f"A7b no route yet (the setup's first step): the status doc carries lib_ready too, so the entry can show ({_li})")
+open(os.path.join(_cl.WORKSPACE, "lib", "ctpro_route.py"), "w").write("B_READY = False\n")
+_li = _cl.local_info()
+check(_li.get("route") is None and _li.get("lib_ready") is False, f"A7c no route and the lib off: lib_ready False (R6-1) ({_li})")
 _cl.WORKSPACE = _ws0
 src_lib = open(os.path.join(ROOT, "lib", "ctpro_route.py"), encoding="utf-8").read()
 check(re.search(r"^B_READY = False$", src_lib, re.M) is not None, "A8 the shipped lib's B_READY line is the shape lib_ready reads")

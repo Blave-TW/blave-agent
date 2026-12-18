@@ -1024,7 +1024,10 @@ def _ctpro_claim(acct, positions, read_began):
             _park_unexplained(msg, root, venue, f"ctpro:{venue}:{root}@{(fields.get('odd') or {}).get('since')}")
             fields = dict(fields, reminded_at=float(read_began))
         elif verdict == 'halted' and not guard.halted() and (
-                read_began - float(row.get('reminded_at') or 0) >= _CTPRO_OVER_REMIND_S):
+                read_began - float(row.get('reminded_at') or 0) >= _CTPRO_OVER_REMIND_S) and not ctpro_route.market_shut():
+            # only while TAIFEX trades (day and night session, Blave's holiday table: ctpro_route.market_shut — Wei 12-18,
+            # UX audit F10): nothing can be closed in a shut market; the hour already due goes out at the first read after
+            # the open
             # the HALT was lifted, the account still off what Blave wrote: one P1 an hour until it reads right (Wei 12-18)
             span = [book, row['target']] + (row.get('span') or [])
             n = int(row.get('reminders') or 0) + 1

@@ -3176,7 +3176,7 @@ msgstr "帳上比帳本少之後，策略又寫給 CTPro {tgt} 口。要停，�
 
 # 設定框核對口數:帳上比帳本多時(CTPro 模式不能留自己的口數;UX 稽核 F12;草稿待設計師確認)
 msgid "ctp.mismatchDoOver"
-msgstr "多的 {n} 口是你手動下的，就到{venue}平掉。"
+msgstr "多的 {n} 口如果是你手動下的，到{venue}平掉。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"

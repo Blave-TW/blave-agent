@@ -386,7 +386,9 @@ def _run_close(venue, root):
     return {"code": CLOSE_CODES.get(r.returncode, "FAILED")}
 
 
-_B_READY_RE = re.compile(r"^B_READY\s*=\s*(True|False)\s*$", re.M)
+# exactly `B_READY = True` / `B_READY = False` at the start of a line, and that line once in the file (a docstring line, a
+# second assignment, any other spelling: not ready). shell/main.js ctproLibReady reads it the same way (翻開關檢查清單)
+_B_READY_RE = re.compile(r"^B_READY = (True|False)$", re.M)
 
 
 def lib_ready():
@@ -395,10 +397,10 @@ def lib_ready():
     nothing to CTPro (Wei 12-18: 0.2.4 ships the switch, the lib turns it on later). Missing / unreadable: False."""
     try:
         with open(os.path.join(WORKSPACE, "lib", "ctpro_route.py"), encoding="utf-8") as f:
-            m = _B_READY_RE.search(f.read(200000))
+            found = _B_READY_RE.findall(f.read(200000))
     except OSError:
         return False
-    return bool(m) and m.group(1) == "True"
+    return found == ["True"]
 
 
 def local_info():
