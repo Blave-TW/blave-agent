@@ -953,6 +953,19 @@ check(rows and rows[0].get("over") is False and "平掉" not in rows[0]["error"]
       f"Q42b …the hourly reminder with two months is the other mismatch, not 'close the extra' (R4-1) ({rows[0].get('over') if rows else None})")
 check(not cr.manual_add(1, -2, False) and not cr.manual_add(-1, 2, False) and cr.manual_add(-1, -3, False),
       "Q42c manual_add needs the book's side: +1 against −2 is no 'added' lot (R4-4)")
+# R5-1 a span reaching farther than the file's current target: far is the farthest target written, n counted from it
+setup("capital")
+st = cr._load_state()
+st["TMF"].update(target=2, span=[2, 3])
+cr._save_state(st)
+windows(False)
+for t in (ROLL + 97000, ROLL + 97030, ROLL + 97070):
+    step("capital", [(CODES["capital"][1], 5)], t, lag=False)
+guard.clear_halt("test")
+step("capital", [(CODES["capital"][1], 5)], ROLL + 97070 + 3600, lag=False)
+rows = [r for r in errors() if r.get("why") == "unexplained" and not r.get("released")]
+check(rows and rows[0].get("far") == 3 and rows[0].get("n") == 2 and rows[0].get("target") == 2 and "平掉多的 2 口" in rows[0]["error"],
+      f"Q42e file +2 after +3 was written, account +5: far +3, close 2 — not 3 from the current target (R5-1) ({rows})")
 # R4-5 the account back at the book but not at the file's target: the reminder row ends with ended (no 已跟上)
 setup("capital", held=0)
 st = cr._load_state()
@@ -1005,6 +1018,11 @@ check(EXP["un_two_zh"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, 
       and EXP["un_two_en"] in cr.unexplained_words("capital", "TMF", 1, 2, 1, 1, 3, en=True, months=2), "D3 the two-months sentence (zh / en)")
 check(cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, added=True) == EXP["re_added_zh"]
       and cr.over_reminder_words("capital", "TMF", 1, 3, 1, 1, en=True, added=True) == EXP["re_added_en"], "D4 hourly, added (zh / en)")
+check(cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, over=True)
+      == "群益 TMF 帳上 +5 口，目標 +3 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 2 口。"
+      and cr.over_reminder_words("capital", "TMF", 1, 5, 1, 3, en=True, over=True)
+      == "Capital TMF holds +5 lots, target +3, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, "
+         "then close the extra 2 lots at the broker.", "D4b hourly, more than every target: the lots to close too (zh / en, R5-2)")
 check(cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2) == EXP["re_gen_zh"]
       and cr.over_reminder_words("capital", "TMF", 2, -1, 2, 2, en=True) == EXP["re_gen_en"], "D5 hourly, the other mismatch (zh / en)")
 head = "群益 TMF 帳上 +0 口，比 Blave 帳本 +2 口少（多半是手動平掉的）。"

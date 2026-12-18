@@ -1402,12 +1402,14 @@ def over_reminder_words(venue, root, book, held, lo, hi, en=False, added=False, 
     in CTPro mode, close the extra at the broker."""
     name = {VENUES[0]: "群益", VENUES[1]: "統一", VENUES[2]: "永豐"}.get(venue, venue)
     if over and not added:
+        far = hi if held > 0 else lo
+        n = abs(held - far)   # the lots to close, as the desktop's evOver (code-auditor ctpro-b R5-2)
         if en:
             en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
-            return (f"{en_name} {root} holds {held:+d} lots, target {hi if held > 0 else lo:+d}, and own lots can’t stay in "
-                    f"CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker.")
-        return (f"{name} {root} 帳上 {held:+d} 口，目標 {hi if held > 0 else lo:+d} 口，CTPro 模式不能留自己的口數。"
-                f"先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。")
+            return (f"{en_name} {root} holds {held:+d} lots, target {far:+d}, and own lots can’t stay in CTPro mode. Turn off "
+                    f"“交易進行中” (trading on) in CTPro, then close the extra {n} lots at the broker.")
+        return (f"{name} {root} 帳上 {held:+d} 口，目標 {far:+d} 口，CTPro 模式不能留自己的口數。"
+                f"先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。")
     if added:
         if en:
             en_name = {"群益": "Capital", "統一": "President", "永豐": "SinoPac"}.get(name, name)
