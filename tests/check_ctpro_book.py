@@ -882,6 +882,8 @@ for case in ("entry", "zero", "gate"):
         rows = [r for r in errors() if r.get("why") == "manual_short"]
         check(rows[-1].get("state") == "reentered" and rows[-1].get("target") == 2 and "重新進場" in rows[-1]["error"]
               and cr._load_state()["TMF"]["target"] == 2, f"Q35 the strategy's +2 landed after the write-off: reentered ({rows[-1]})")
+        check("帳上 +0 口，比 Blave 帳本 +2 口少" in rows[-1]["error"],
+              f"Q35b the rewritten sentence keeps the write-off's own book and account (not 0 against 0; R4-2) ({rows[-1]['error'][:40]})")
     elif case == "zero":
         rows = [r for r in errors() if r.get("why") == "manual_short"]
         check(rows[-1].get("state") == "lowered" and "重新進場" not in rows[-1]["error"],
@@ -896,6 +898,10 @@ for case in ("entry", "zero", "gate"):
         rows = [r for r in errors() if r.get("why") == "manual_short"]
         check(rows[-1].get("state") == "reentry_held" and cr._load_state()["TMF"]["target"] == 0,
               f"Q37 the re-entry refused by a gate: reentry_held, the file at the book ({rows[-1].get('state')})")
+        rc._ctpro_place("capital", "TMF", 2, False)
+        rows = [r for r in errors() if r.get("why") == "manual_short"]
+        check(rows[-1].get("state") == "reentered" and cr._load_state()["TMF"]["target"] == 2,
+              f"Q37a …the gate lets it through later and it lands: reentered (R4-3) ({rows[-1].get('state')})")
 # R3-2 a re-entry the throttle defers is not said yet; a reduce after the write-off is no re-entry
 setup("capital", held=2)
 windows(False)
@@ -940,6 +946,23 @@ for t in (ROLL + 95000, ROLL + 95030, ROLL + 95070):
 reason = str((guard.halt_info() or {}).get("reason"))
 check(guard.halted() and "兩個月份" in reason, f"Q42 two contract months held past every window: the HALT names a roll still running ({reason})")
 guard.clear_halt("test")
+step("capital", [(CODES["capital"][0], 1), (CODES["capital"][1], 1)], ROLL + 95070 + 3600, lag=False)
+rows = [r for r in errors() if r.get("why") == "unexplained" and not r.get("released")]
+check(rows and rows[0].get("over") is False and "平掉" not in rows[0]["error"],
+      f"Q42b …the hourly reminder with two months is the other mismatch, not 'close the extra' (R4-1) ({rows[0].get('over') if rows else None})")
+check(not cr.manual_add(1, -2, False) and not cr.manual_add(-1, 2, False) and cr.manual_add(-1, -3, False),
+      "Q42c manual_add needs the book's side: +1 against −2 is no 'added' lot (R4-4)")
+# R4-5 the account back at the book but not at the file's target: the reminder row ends with ended (no 已跟上)
+setup("capital", held=0)
+st = cr._load_state()
+st["TMF"].update(target=2, span=[2, 2])
+cr._save_state(st)
+windows(False)
+_roe2("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "unexplained", "p1": True, "target": 2})
+step("capital", [], ROLL + 96000, lag=False)
+rows = [r for r in errors() if r.get("why") == "unexplained"]
+check(rows and rows[0].get("released") and rows[0].get("ended") == "at_book",
+      f"Q42d account = book, file still ahead: the unexplained row ends at_book, not as 已跟上 (R4-5) ({rows})")
 # R2-2 (merge check with L1): the route's own account under a suffixed id stays on once L1's owner check is here
 if hasattr(cr, "polls_here"):
     os.environ["BLAVE_ACCOUNT"] = "capital__a1"

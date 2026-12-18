@@ -900,7 +900,7 @@ def _ctpro_place(venue, root, requested, reduce_only):
                      f"{asked:+d} in the file yet (book {book:+d})")
         return False
     reentry = 'entry' in ctpro_route.legs(book, target) and any(
-        r.get('state') == 'lowered' for r in _ctpro_manual_rows(venue, root))
+        r.get('state') in ('lowered', 'reentry_held') for r in _ctpro_manual_rows(venue, root))   # held, then landed (R4-3)
     try:
         res = ctpro_route.write_target(venue, root, target, base=base, source='reconciler')
         if reentry and res.get('written'):
@@ -982,7 +982,10 @@ def _ctpro_claim(acct, positions, read_began):
         if verdict in ('idle', 'settled', 'wait', 'adopt', 'own_close'):
             pf.note_account_short(root, False)
         if verdict in ('idle', 'settled', 'wait', 'adopt'):
-            _ctpro_over_end(venue, root, _CTPRO_BOOK_WHYS if held == row.get('target') else ('unexplained',))
+            # at the file's target: done (filled, the desktop draws 已跟上); only back at the book: ended (no 已跟上, R4-5)
+            at_target = held == row.get('target')
+            _ctpro_over_end(venue, root, _CTPRO_BOOK_WHYS if at_target else ('unexplained',),
+                            ended=None if at_target else 'at_book')
         if verdict == 'adopt':
             fill_id = f"ctpro:{acct}:{root}@{read_began:.3f}:{book:+d}>{held:+d}"
             # across 0 (a flip CTPro filled): to 0 first, then the other side — two lines, each a plain close / open (B9)
@@ -1027,7 +1030,8 @@ def _ctpro_claim(acct, positions, read_began):
             n_months = len(((positions or {}).get(root) or {}).get('months') or {})
             added = n_months <= 1 and ctpro_route.manual_add(book, held, bool(row.get('span')) or row['target'] != book)
             # beyond every target on its own side of 0 (not the other side: that is the other mismatch)
-            over = (held > 0 and held > max(span) >= 0) or (held < 0 and held < min(span) <= 0)
+            # two months at once is a roll most likely: no "close the extra" (R4-1, as the HALT sentence)
+            over = n_months <= 1 and ((held > 0 and held > max(span) >= 0) or (held < 0 and held < min(span) <= 0))
             # the hour before's row ends as superseded (not 已跟上): one open row per root, never a pile of them (B5, R2-3)
             _ctpro_over_end(venue, root, ended='superseded')
             _record_order_error_pf(root, venue, ctpro_route.over_reminder_words(venue, root, book, held, min(span),
@@ -1074,14 +1078,22 @@ def _ctpro_manual_pending(venue, root):
 
 
 def _ctpro_manual_set(venue, root, state, book, held, target=None):
-    """The open manual_short row of `root` moves to `state` (ctpro_route.MANUAL_STATES), its sentence with it."""
+    """The open manual_short row of `root` moves to `state` (ctpro_route.MANUAL_STATES), its sentence with it — worded
+    from the book and account the row recorded at the write-off (api / App / agent read `error`; R4-2), `book` / `held`
+    here only for a row that lacks them."""
     from lib import ctpro_route
     from lib.portfolio import annotate_rows
-    words = ctpro_route.manual_short_words(venue, root, book, held, state, target, en=_en())
-    annotate_rows(lambda r: {'state': state, 'error': words[:200], 'written': state != 'pending',
-                             **({'target': target} if isinstance(target, int) else {})}
-                  if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'manual_short' and not r.get('released')
-                      and r.get('exchange') == venue and r.get('symbol') == root) else None)
+
+    def fields(r):
+        if not (r.get('kind') == 'ctpro_lag' and r.get('why') == 'manual_short' and not r.get('released')
+                and r.get('exchange') == venue and r.get('symbol') == root):
+            return None
+        b = r.get('book') if isinstance(r.get('book'), int) else book
+        h = r.get('held') if isinstance(r.get('held'), int) else held
+        words = ctpro_route.manual_short_words(venue, root, b, h, state, target, en=_en())
+        return {'state': state, 'error': words[:200], 'written': state != 'pending',
+                **({'target': target} if isinstance(target, int) else {})}
+    annotate_rows(fields)
     guard.audit('ctpro_manual_short_state', venue=venue, symbol=root, state=state, book=book, held=held, target=target)
 
 
