@@ -3105,6 +3105,26 @@ msgstr "停損靠改檔，這段時間沒有出場。"
 msgid "ctp.notifLagNote"
 msgstr "{prod}過了 10 分鐘還沒到帳上。停損靠改檔，這段時間沒有出場。"
 
+# 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;草稿待設計師定字)
+msgid "ctp.evOver"
+msgstr "{prod}帳上口數跟 CTPro 目標對不上"
+
+# 事件列附註:多出曝險還在(帳上、目標)
+msgid "ctp.evOverNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」再核對。"
+
+# 本機通知內文:多出曝險還在,每小時提醒
+msgid "ctp.notifOverNote"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」再核對，對上之前每小時提醒。"
+
+# 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;草稿待設計師定字)
+msgid "ctp.evManual"
+msgstr "{prod}帳上比帳本少，帳本已改成帳上口數"
+
+# 事件列附註:手動平倉後
+msgid "ctp.evManualNote"
+msgstr "多半是手動平掉的。不用到 CTPro 按「補」。"
+
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
 msgstr "CTPro 已跟上"

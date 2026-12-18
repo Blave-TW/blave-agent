@@ -2861,13 +2861,14 @@ def settle_expired_months(actual, venue=_CURRENT, now=None):
 
 
 def _ctpro_book_on(venue):
-    """CTPro sends for this book's venue with its book side on (lib/ctpro_route.book_on)."""
+    """CTPro sends for this book's venue with its book side on (lib/ctpro_route.book_on of this process's book key)."""
     try:
         from lib import ctpro_route
     except ImportError:  # half-updated workspace: no CTPro path
         return False
     book_on = getattr(ctpro_route, 'book_on', None)
-    return bool(venue and book_on and book_on(venue_of(venue)))
+    venue = _resolve_venue(venue) if venue else venue   # this process's account: another account of the broker is not the route's
+    return bool(venue and book_on and book_on(venue))
 
 
 def _settle_ctpro_months(actual, venue, now=None):

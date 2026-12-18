@@ -3082,6 +3082,26 @@ msgstr "Exits rely on the file, so none ran meanwhile."
 msgid "ctp.notifLagNote"
 msgstr "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile."
 
+# 事件列與本機通知標題:多出的口數暫停解除後還在(ctpro_lag why unexplained,P1,每小時一則;草稿待設計師定字)
+msgid "ctp.evOver"
+msgstr "{prod} doesn’t match CTPro’s target"
+
+# 事件列附註:多出曝險還在(帳上、目標)
+msgid "ctp.evOverNote"
+msgstr "Holds {held} lots, target {tgt}. Turn off CTPro’s trading switch first, then check."
+
+# 本機通知內文:多出曝險還在,每小時提醒
+msgid "ctp.notifOverNote"
+msgstr "Holds {held} lots, target {tgt}. Turn off CTPro’s trading switch, then check. Reminded hourly until it matches."
+
+# 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;草稿待設計師定字)
+msgid "ctp.evManual"
+msgstr "{prod} held less than the book; book set to it"
+
+# 事件列附註:手動平倉後
+msgid "ctp.evManualNote"
+msgstr "Likely closed by hand. No need to press “補” in CTPro."
+
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
 msgstr "CTPro caught up"

@@ -552,7 +552,6 @@ EXEMPT = {
     "note_manual_read": "TW brokers only (one account per machine, §1)",
     "_months_mismatch": "TW brokers only", "_note_months_mismatch": "TW brokers only",
     "_rebase_to_account": "_rebase_ledger_symbol resolves",
-    "_ctpro_book_on": "asks lib/ctpro_route by broker id (venue_of); writes no book",
 }
 psrc = open(os.path.join(ROOT, "lib", "portfolio.py"), encoding="utf-8").read()
 loose = []

@@ -180,11 +180,13 @@ function trCtproShortRows(r) {
   });
   return TR_CTPRO_ROOTS.filter((k) => by.has(k)).map((k) => by.get(k));
 }
-// CTPro 沒跟上(ctpro_lag,不是停用、不是恢復後對不上、不是檔案被佔用寫不進去 write_failed——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
+// 有自己句子的 ctpro_lag(不是「沒跟上」,不出五項檢查):恢復後對不上、檔案寫不進去、帳本那半的多出曝險提醒(unexplained)與手動平倉改帳(manual_short)
+const TR_CTPRO_OWN_WHY = ["recovered_short", "write_failed", "unexplained", "manual_short"];
+// CTPro 沒跟上(ctpro_lag,不是停用、不是 TR_CTPRO_OWN_WHY 那幾種——那列自己的句子講):每個商品最新那列;停用中、恢復後對不上的商品不算(優先序 停用 > recovered_short > 沒跟上)
 function trCtproLagRows(r) {
   const by = new Map(), bound = trVenueIds(r), skip = new Set(trCtproOffRows(r).concat(trCtproShortRows(r)).map((e) => e.symbol));
   (r && Array.isArray(r.order_errors) ? r.order_errors : []).forEach((e) => {
-    if (!e || e.kind !== "ctpro_lag" || trCtproOff(e) || e.why === "recovered_short" || e.why === "write_failed" || e.released === true || !trCtpVisible(r, e.exchange)
+    if (!e || e.kind !== "ctpro_lag" || trCtproOff(e) || TR_CTPRO_OWN_WHY.indexOf(e.why) >= 0 || e.released === true || !trCtpVisible(r, e.exchange)
       || bound.indexOf(e.exchange) < 0 || TR_CTPRO_ROOTS.indexOf(e.symbol) < 0 || skip.has(e.symbol)) return;
     const prev = by.get(e.symbol);
     if (!prev || (trMs(e.ts) || 0) >= (trMs(prev.ts) || 0)) by.set(e.symbol, e);
@@ -2984,6 +2986,7 @@ function trPushLabels() {
     ev_ctpro_off: t("ctp.evOff", { file: "{file}" }), ev_ctpro_off_n: t("ctp.notifOffNote", { prod: "{prod}" }),
     ev_ctpro_lag: t("ctp.evLag1"), ev_ctpro_lag_n: t("ctp.notifLagNote", { prod: "{prod}" }),
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
     ev_tw_clock_unchecked_unmeasured_n: t("tm.evClockUncheckedUnmeasuredNote"), ev_tw_clock_unchecked_far_n: t("tm.evClockUncheckedFarNote"),
@@ -8764,6 +8767,15 @@ function trCtproEvRow(body, e, back) {
     return;
   }
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
+  const sg = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
+  if (e.why === "unexplained") {   // 暫停解除後帳上仍多出曝險(每小時一則):先關「交易進行中」再核對,不叫用戶按補
+    body.append(trEl("span", "err", t("ctp.evOver", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evOverNote", { held: sg(e.held), tgt: sg(e.target) })));
+    return;
+  }
+  if (e.why === "manual_short") {   // 帳上比帳本少、帳本與口數檔已改成帳上(多半手動平倉):P2,不是沒跟上
+    body.append(trEl("span", "hl", t("ctp.evManual", { prod })), " ", trEl("span", "dim", "— " + t("ctp.evManualNote")));
+    return;
+  }
   if (e.why === "recovered_short") {   // 恢復後帳上跟目標不同:接在「CTPro 恢復跟…」後面,不寫成「沒跟上」(記的是寫入當下的數字)
     const n = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
     body.append(trEl("span", "err", t("ctp.evShort", { prod })), " ", trEl("span", "dim", "— " + (e.target === 0 ? t("ctp.evShortNoteZero", { held: n(e.held) }) : t("ctp.evShortNote", { held: n(e.held), tgt: n(e.target) }))));
@@ -8840,7 +8852,11 @@ function trOvEvents(r, z) {
   trHaltUnexplained(halt).filter((u) => !unxSeen.has(u.park_id)).forEach((u) => push(trMs(u.at), (body) => trEvBody(body, t("tr.ov.evHaltUnexplained"),
     t("tr.ov.evHaltUnexplainedNote", { venue: trUnxVenue(u) }), 1, typeof u.reason === "string" && u.reason ? u.reason : null, null, trUnxSym(u) || null, null, null)));
   trUnconfirmedRows(r.order_errors).forEach(({ e, ms, back }) => {
-    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) { push(ms, (body) => trCtproEvRow(body, e, !!back)); return; }
+    if ((trCtproOff(e) || e.kind === "ctpro_lag") && trCtpVisible(r, e.exchange) && TR_CTPRO_ROOTS.indexOf(e.symbol) >= 0) {
+      // 手動平倉改帳(manual_short)的列結束時不畫「CTPro 已跟上」;路由關掉(route_off)結束的帳本列也不畫
+      if (back && (e.why === "manual_short" || (e.why === "unexplained" && e.ended === "route_off"))) return;
+      push(ms, (body) => trCtproEvRow(body, e, !!back)); return;
+    }
     if (back) return;
     push(ms, (body) => {
       const sym = String(e.symbol || "").replace(/@spot$/, ""), raw = String(e.error || e.message || ""), twn = trTwName(sym), tw = trTwNameEl(sym);

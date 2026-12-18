@@ -58,6 +58,7 @@ cr.STATE_PATH = os.path.join(TMP, "credentials", "ctpro_signal.json")
 cr.LOCK_DIR = os.path.join(TMP, "credentials")
 cr.B_READY = True
 cr.market_shut = lambda: False
+cr.USER_SETTLEMENT_PATH = SETTLE_DB
 red = 0
 
 
@@ -78,7 +79,7 @@ def raises(fn, exc=Exception):
 
 def route(venue="capital", on=True, **extra):
     with open(cr.ROUTE_PATH, "w") as f:
-        json.dump({"venue": venue, "on": on, "folder": FOLDER, "ctpro_user_settlement": SETTLE_DB, **extra}, f)
+        json.dump({"venue": venue, "on": on, "folder": FOLDER, **extra}, f)
 
 
 def audits(event):
@@ -561,7 +562,8 @@ for venue in ("capital", "president", "sinopac"):
     step(venue, [(new, 3)], ROLL + 7300 + 3600 + 1200, lag=False)
     check(len(over_rows()) == 1, f"R8d ({venue}) …not again inside the next hour")
     step(venue, [(new, 3)], ROLL + 7300 + 7200, lag=False)
-    check(len(over_rows()) == 2, f"R8e ({venue}) …and again the hour after")
+    check(len(over_rows()) == 1 and len(over_rows(False)) == 2 and over_rows()[0].get("count") == 2,
+          f"R8e ({venue}) …and again the hour after: a new row (count 2), the hour before's released — one open row (B5)")
     step(venue, [(new, 2)], ROLL + 7300 + 7300, lag=False)
     check(not over_rows() and len(over_rows(False)) == 2,
           f"R8f ({venue}) the account at the file's target (CTPro filled): booked, the reminder rows released")
@@ -620,6 +622,186 @@ check(cr.recorded_targets("capital") == {"TMF": -1} and cr.recorded_targets("pre
 route("capital", on=False)
 check(cr.recorded_targets("capital") == {}, "K7 …and only while it is on")
 route("capital")
+
+# ── Q: audit ctpro-b round 1 (B1–B9, the multi-account P1) ────────────────────────────────────────────────────
+print("== Q audit round 1")
+cr._now = lambda: ROLL + 30000
+for venue in ("capital", "president", "sinopac"):
+    old, new = CODES[venue]
+    # B1 a short with nothing in flight written off: the file comes down with the book, one P2 row, no 補 / five checks
+    setup(venue, held=2)
+    windows(False)
+    pf._ACCOUNT_SHORT_MIN_S = 0
+    for t in (ROLL + 30000, ROLL + 30030, ROLL + 30070, ROLL + 30080):
+        step(venue, [], t, lag=False)
+    rows = [r for r in errors() if r.get("why") == "manual_short"]
+    check(BOOK[venue]["TMF"] == 0 and cr._load_state()["TMF"]["target"] == 0 and len(rows) == 1
+          and rows[0].get("p1") is False and rows[0].get("written") is True
+          and "補" not in rows[0]["error"] and cr.CHECK_WORDS not in rows[0]["error"],
+          f"Q1 ({venue}) written off: book 0, CTPro's file 0, one P2 row without 補 or the five checks ({rows})")
+    for t in (ROLL + 30200, ROLL + 30300):
+        step(venue, [], t)
+    lag = [r for r in errors() if r.get("why") == "lag"]
+    check(not lag and not [r for r in errors() if r.get("why") == "manual_short" and not r.get("released")],
+          f"Q2 ({venue}) then file = book = account: no 沒跟上 row, the P2 row released ({lag})")
+    # B1 under HALT the file cannot come down: the row says so (written false) and the lag check stays off this root
+    setup(venue, held=2)
+    windows(False)
+    guard.trip_halt("test", "user")
+    for t in (ROLL + 30000, ROLL + 30030, ROLL + 30070, ROLL + 30080):
+        step(venue, [], t, lag=False)
+    for t in (ROLL + 30200, ROLL + 30300, ROLL + 31000):
+        step(venue, [], t)
+    rows = [r for r in errors() if r.get("why") == "manual_short"]
+    check(BOOK[venue]["TMF"] == 0 and cr._load_state()["TMF"]["target"] == 2 and rows and rows[0].get("written") is False
+          and not [r for r in errors() if r.get("why") == "lag"],
+          f"Q3 ({venue}) under HALT: book 0, the file left at 2, the row says not written, no 沒跟上 beside it")
+    guard.clear_halt("test")
+    # B2 the other side of 0 with nothing in flight: HALT after the count, never a write-off first
+    setup(venue, held=2)
+    windows(False)
+    for t in (ROLL + 30000, ROLL + 30030, ROLL + 30070, ROLL + 30080):
+        step(venue, [(new, -1)], t, lag=False)
+    check(guard.halted() and BOOK[venue]["TMF"] == 2 and not OFFS and len(audits("ctpro_unexplained")) == 1
+          and "+2" in str((guard.halt_info() or {}).get("reason")),
+          f"Q4 ({venue}) book +2, account −1, nothing in flight: one HALT naming book +2, nothing written off ({OFFS})")
+    guard.clear_halt("test")
+    # B5 the claim's rows end when the route goes off (unbound / switched back)
+    setup(venue)
+    from lib.portfolio import _record_order_error as _roe2
+    _roe2("TMF", venue, "x", extra={"kind": "ctpro_lag", "why": "unexplained", "p1": True, "target": 2})
+    _roe2("TMF", venue, "y", extra={"kind": "ctpro_lag", "why": "manual_short", "p1": False, "target": 0})
+    rc._CTPRO_LAG_LAST[0] = 0.0
+    rc._ctpro_lag_check(cr, venue, False, now=ROLL + 40000)
+    rows = [r for r in errors() if r.get("why") in ("unexplained", "manual_short")]
+    check(rows and all(r.get("released") and r.get("ended") == "route_off" for r in rows),
+          f"Q5 ({venue}) the route off: the unexplained and manual_short rows end (route_off)")
+os.remove("manager/order_errors.json")
+_roe2("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "unexplained", "p1": True, "target": 2})
+rc._CTPRO_SWEEP[0] = True
+_rp = cr.ROUTE_PATH
+cr.ROUTE_PATH = os.path.join(TMP, "credentials", "no_route.json")
+rc._ctpro_tamper_poll()
+cr.ROUTE_PATH = _rp
+check(all(r.get("released") for r in errors() if r.get("why") == "unexplained"), "Q6 no route file (unbound): released too")
+# B5 an open unexplained row keeps the lag check off its root (no 沒跟上 P1 beside it)
+setup("capital")
+st = cr._load_state()
+st["TMF"].update(target=2, at=ROLL)
+cr._save_state(st)
+_roe2("TMF", "capital", "x", extra={"kind": "ctpro_lag", "why": "unexplained", "p1": True, "target": 2})
+windows(False)
+for k in range(0, 15):
+    account("capital", [(CODES["capital"][1], 3)], ROLL + 50000 + 60 * k)
+    rc._ctpro_lag_check(cr, "capital", True, now=ROLL + 51000 + 60 * k)
+    rc._CTPRO_LAG_LAST[0] = 0.0
+check(not [r for r in errors() if r.get("why") == "lag"], "Q7 an open unexplained row: no 沒跟上 rows for that root")
+# B2 pure
+r = row_(2)
+seq = []
+for t in (100, 140, 180):
+    v, f = cs(2, r, -1, t)
+    seq.append(v)
+    r = dict(r, **{k: x for k, x in f.items() if x is not None})
+check(seq == ["counting", "counting", "unexplained"], f"Q8 claim_step: book +2, account −1, nothing in flight → unexplained ({seq})")
+check(cs(0, row_(0), -1, 100)[0] == "extra", "Q9 book 0, account −1, nothing in flight: the user's (no side to cross)")
+# B3 broker names
+check(cr.broker_of("群益") == "capital" and cr.broker_of(" 統一期貨 ") == "president" and cr.broker_of("永豐金") == "sinopac"
+      and cr.broker_of("PFCF") == "president" and cr.broker_of("某某期貨") is None and cr.broker_of("") is None,
+      "Q10 broker_of: spacing / longer names / CTPro's PFCF accepted, an unknown name is None")
+unk = set()
+got = cr.settlement_rolls(table([("某某期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TM2701")]), "capital", unk)
+check(got == [] and unk == {"某某期貨"}, f"Q11 a row with a broker name nobody knows: left out and reported ({got}, {unk})")
+route("president")
+st = cr._load_state()
+st.pop(cr._ROLLS, None)
+cr._save_state(st)
+open(SETTLE_DB, "wb").write(table([("統一期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TMFA7")]))
+os.utime(SETTLE_DB, (ROLL + 1, ROLL + 1))
+cr._now = lambda: ROLL - 3600
+cr.note_rolls("president")
+check(cr.rolling("TMF", ROLL + 2) and (cr._load_state().get(cr._ROLLS) or {}).get("read") is True,
+      "Q12 統一's table spelled 統一期貨: its roll read, the window from it")
+st = cr._load_state()
+st.pop(cr._ROLLS, None)
+cr._save_state(st)
+open(SETTLE_DB, "wb").write(table([("某某期貨", "g", "2027-01-20", "2027-01-19", "11:30", "202701", "TMF", "TMFA7")]))
+os.utime(SETTLE_DB, (ROLL + 2, ROLL + 2))
+cr._ROLL_NOTED.discard("unknown")
+import logging as _lg  # noqa: E402
+_warn = []
+_h = _lg.Handler()
+_h.emit = lambda rec: _warn.append(rec.getMessage())
+_lg.getLogger().addHandler(_h)
+cr.note_rolls("president")
+os.utime(SETTLE_DB, (ROLL + 3, ROLL + 3))
+cr.note_rolls("president")
+_lg.getLogger().removeHandler(_h)
+keep = cr._load_state().get(cr._ROLLS) or {}
+check(not keep.get("read") and cr.rolling("TMF", taipei(2027, 1, 19, 13, 26))
+      and sum("does not know" in w for w in _warn) == 1,
+      f"Q13 no row of this broker (a name it does not know): not marked read, the default window stays, said once ({_warn})")
+os.remove(SETTLE_DB)
+_warn.clear()
+_lg.getLogger().addHandler(_h)
+for _ in range(3):
+    cr.note_rolls("president")
+_lg.getLogger().removeHandler(_h)
+check(sum("not read" in w for w in _warn) == 1, f"Q14 the table missing: one warning, not one every poll (B7) ({_warn})")
+route("capital")
+# B4 the record there but unreadable: no target from the book, the round holds, the claim does nothing
+setup("capital", held=1)
+real_state = open(cr.STATE_PATH).read()
+_load0 = cr.load_json
+cr.load_json = lambda path, **k: (_ for _ in ()).throw(PermissionError("held")) if path == cr.STATE_PATH else _load0(path, **k)
+check(raises(lambda: cr.recorded_targets("capital"), OSError), "Q15 recorded_targets: a record held open raises, not {}")
+asked, roots, hold = pf._ctpro_asked({"TMF": {"side": "long", "size": 1.0}})
+check(hold == set(cr.ROOTS), "Q16 _ctpro_asked: that round TXF / MXF / TMF sit out (reachable now)")
+before = open(cr.signal_path("TMF", FOLDER)).read()
+rc._ctpro_place("capital", "TMF", 2, False)
+check(open(cr.signal_path("TMF", FOLDER)).read() == before, "Q17 _ctpro_place: nothing written while the record cannot be read")
+del FILLS[:]
+CAP_RAW[0] = {CODES["capital"][1]: {"side": "long", "size": 3.0}}
+rc._capital_get_positions(claim=True)
+cr.load_json = _load0
+check(not FILLS and not guard.halted(), "Q18 the claim: nothing booked or judged on a record it cannot read")
+# B8 a claim that closed the segment while a write ran: the write's span starts fresh, not from the row it read before
+setup("capital", held=0)
+st = cr._load_state()
+st["TMF"]["span"] = [-3, 1]
+cr._save_state(st)
+cr._put("TMF", dict(cr._load_state()["TMF"], target=1, _span=(FOLDER, 1, "reconciler")))
+check(cr._load_state()["TMF"]["span"] == [-3, 1] and "_span" not in cr._load_state()["TMF"],
+      "Q19 _put with a span spec: merged into the record's span as it is under the lock")
+st = cr._load_state()
+st["TMF"].pop("span")
+cr._save_state(st)
+cr._put("TMF", dict(st["TMF"], span=[-3, 1], target=1, _span=(FOLDER, 1, "reconciler")))
+check(cr._load_state()["TMF"]["span"] == [1, 1], "Q20 …the segment closed meanwhile: [1, 1], not the stale [-3, 1]")
+# B9 an adopt across 0: two book lines, to 0 then the other side
+setup("capital", held=1)
+st = cr._load_state()
+st["TMF"].update(target=-2, span=[-2, 0])
+cr._save_state(st)
+windows(False)
+del FILLS[:]
+step("capital", [(CODES["capital"][1], -2)], ROLL + 60000, lag=False)
+check([f[2] for f in FILLS] == [-1, -2] and BOOK["capital"]["TMF"] == -2 and len({f[3] for f in FILLS}) == 2,
+      f"Q21 book +1, file −2 filled: booked as −1 (close) then −2 (open), two ids ({FILLS})")
+# multi-account P1: only the route's own account runs the book side; another account of the broker is refused
+os.environ["BLAVE_ACCOUNT"] = "capital__a2"
+check(not rc._ctpro_book("capital") and not pf._ctpro_book_on("capital"),
+      "Q22 a second 群益 account's process: not the route's (book side off, its own reads and diff)")
+check(raises(lambda: rc._ctpro_place("capital", "TMF", 1, False), cr.RoutedToCTPro),
+      "Q23 …and a CTPro target from it is refused (fail-closed), nothing written")
+os.environ["BLAVE_ACCOUNT"] = "capital"
+check(rc._ctpro_book("capital") and pf._ctpro_book_on("capital"), "Q24 the route's own account (its bare id): on")
+del os.environ["BLAVE_ACCOUNT"]
+src_ma = open(os.path.join(ROOT, "tests", "check_multi_account_b.py"), encoding="utf-8").read()
+check('"_ctpro_book_on"' not in src_ma, "Q25 check_multi_account_b no longer exempts _ctpro_book_on")
+src = open(os.path.join(ROOT, "manager", "reconciler.py"), encoding="utf-8").read()
+check(src.count("_ctpro_claim(_ctpro_acct(") == 2 and "positions = ctpro_route.read_positions(acct, _read_env())   # one snapshot" in src,
+      "Q26 the claim gets the account id from every broker's read; the recovery check reads one snapshot (B6)")
 
 # ── P: _ctpro_place and reconcile ───────────────────────────────────────────────────────────────────────────
 print("== P place")

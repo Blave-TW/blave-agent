@@ -415,13 +415,20 @@ def _ctpro_routed(venue):
 
 
 def _ctpro_book(venue):
-    """The CTPro book side runs for `venue` (lib/ctpro_route.book_on: B_READY and the route on)."""
+    """The CTPro book side runs for this process's account of `venue` (lib/ctpro_route.book_on of its book key,
+    lib/portfolio._book_key: B_READY, the route on and naming this account — another account of the broker is not)."""
     try:
         from lib import ctpro_route
     except ImportError:  # half-updated workspace: no CTPro path
         return False
     book_on = getattr(ctpro_route, 'book_on', None)
-    return bool(book_on and book_on(venue))
+    return bool(book_on and book_on(_ctpro_acct(venue)))
+
+
+def _ctpro_acct(venue):
+    """This process's book key for `venue` (lib/portfolio._book_key): the exchange account id in an account's process."""
+    from lib import portfolio as pf
+    return pf._book_key(venue)
 
 
 def _ctpro_tamper_round():
@@ -462,6 +469,7 @@ def _ctpro_tamper_poll():
                 _CTPRO_SWEEP[0] = False
                 _ctpro_end_off_rows(ctpro_route, None, False, set())
                 _ctpro_short_check(ctpro_route, None, False)
+                _ctpro_over_end(None, None, _CTPRO_BOOK_WHYS, ended='route_off')   # unbound: the claim's rows end too
             return
         _CTPRO_SWEEP[0] = True
         route = ctpro_route.load_route()
@@ -559,6 +567,9 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
     rows = rows if isinstance(rows, list) else []
     if not on:
         _CTPRO_LAG.clear()
+        if any(isinstance(r, dict) and r.get('kind') == 'ctpro_lag' and r.get('why') in _CTPRO_BOOK_WHYS
+               and not r.get('released') and r.get('exchange') == venue for r in rows):
+            _ctpro_over_end(venue, None, _CTPRO_BOOK_WHYS, ended='route_off')
         if _ctpro_lag_rows(rows, venue):
             mark_rows_released(lambda r: {'filled': False, 'ended': 'route_off'}
                                if r.get('kind') == 'ctpro_lag' and r.get('why') == 'lag' and r.get('exchange') == venue else None)
@@ -582,7 +593,8 @@ def _ctpro_lag_check(ctpro_route, venue, on, now=None):
         return
     is_off = _ctpro_disabled_test(ctpro_route)
     skip = {r.get('symbol') for r in rows if isinstance(r, dict) and not r.get('released') and r.get('exchange') == venue
-            and (is_off(r) or (r.get('kind') == 'ctpro_lag' and r.get('why') in ('recovered_short', 'write_failed')))}
+            and (is_off(r) or (r.get('kind') == 'ctpro_lag'
+                               and r.get('why') in ('recovered_short', 'write_failed') + _CTPRO_BOOK_WHYS))}
     open_rows = _ctpro_lag_rows(rows, venue)
     released, retargeted, superseded = set(), set(), set()
     user_closes = getattr(ctpro_route, 'USER_CLOSES', ('flatten', 'close_symbol'))
@@ -738,8 +750,8 @@ def _ctpro_short_check(ctpro_route, venue, on, poll_began=None):
             logging.warning("[reconciler] CTPro recovery check: the account snapshot has no query start — next poll")
             return
         read_began = float(read_began)
-        nets = {root: ctpro_route.account_net(ctpro_route.read_positions(acct, _read_env()), root)
-                for root in ctpro_route.ROOTS}
+        positions = ctpro_route.read_positions(acct, _read_env())   # one snapshot for every root (B6)
+        nets = {root: ctpro_route.account_net(positions, root) for root in ctpro_route.ROOTS}
     except Exception as e:  # never the loop's reason to fail
         logging.error(f"[reconciler] CTPro recovery check: account read failed ({type(e).__name__}) — next poll")
         return
@@ -864,8 +876,18 @@ def _ctpro_place(venue, root, requested, reduce_only):
     if not pf.own_positions_only(load_portfolio_config()):
         raise RuntimeError(f"{venue}: CTPro needs Blave's own book (self_ledger) to size its target — "
                            f"{root} not written")
+    acct = _ctpro_acct(venue)
+    if ctpro_route.B_READY and not ctpro_route.book_on(acct):
+        # another account of the broker CTPro sends for: CTPro is logged in to the route's account only, so a target
+        # from this one would trade the other's position — refused, nothing written (fail-closed; Wei to rule)
+        raise ctpro_route.RoutedToCTPro(acct, root)
     book = ctpro_route.book_net((pf.ledger_positions(venue) or {}).get(root))
-    asked = ctpro_route.recorded_targets(venue).get(root, book)
+    try:
+        asked = ctpro_route.recorded_targets(venue).get(root, book)
+    except (OSError, ValueError) as e:
+        logging.error(f"[reconciler/{venue}] {root}: CTPro record unreadable ({type(e).__name__}) — nothing written "
+                      f"this round")
+        return False
     base = 0 if (not reduce_only and asked and (requested > 0) != (asked > 0)) else asked
     target = base + requested
     # waits only past the book too: back to the book is no add (Wei 12-18) — the file is a target, CTPro squares it itself
@@ -893,32 +915,42 @@ def _record_order_error_pf(root, venue, msg, extra):
     _record_order_error(root, venue, msg, extra=extra)
 
 
-def _ctpro_over_end(venue, root):
-    """The account reads right again: the hourly unexplained reminder rows of `root` end (released)."""
+_CTPRO_BOOK_WHYS = ('unexplained', 'manual_short')   # the claim's own ctpro_lag rows (not the lag check's)
+
+
+def _ctpro_over_end(venue, root=None, whys=('unexplained',), ended=None):
+    """The claim's rows of `root` (every root: None) end (released): the account reads right again, or (`ended`:
+    route_off) Blave no longer sends this venue through CTPro."""
     from lib.portfolio import mark_rows_released
+    fields = True if ended is None else {'filled': False, 'ended': ended}
     try:
-        mark_rows_released(lambda r: True if (r.get('kind') == 'ctpro_lag' and r.get('why') == 'unexplained'
-                                              and r.get('exchange') == venue and r.get('symbol') == root
-                                              and not r.get('released')) else None)
+        mark_rows_released(lambda r: fields if (r.get('kind') == 'ctpro_lag' and r.get('why') in whys
+                                                and (venue is None or r.get('exchange') == venue)
+                                                and (root is None or r.get('symbol') == root)
+                                                and not r.get('released')) else None)
     except Exception as e:  # noqa: BLE001 — never the claim's reason to fail
-        logging.warning(f"[reconciler/{venue}] {root}: unexplained reminder rows not released ({type(e).__name__})")
+        logging.warning(f"[reconciler/{venue}] {root}: CTPro book rows not released ({type(e).__name__})")
 
 
-def _ctpro_claim(venue, positions, read_began):
+def _ctpro_claim(acct, positions, read_began):
     """CTPro's fills into the book (spec §5.3, §5.4): each root's account net (every month added) against the book
     and what Blave wrote (lib/ctpro_route.claim_step). A reconcile round's read only (claim=True), before the
     book is read for its diff — a fill booked here is in this round's diff. A failed book write HALTs and the
     next read books it again (the verdict is recomputed from the book, so never twice).
-    TODO(ctpro multi-account): the record (credentials/ctpro_signal.json: span, odd counts, roll times) is one per
-    machine, the book one per account — with several accounts only the route's own account may run this (see the note
-    above _ctpro_disabled_poll)."""
+    `acct`: this process's account of the broker (its book key) — the caller runs this only when the route is that
+    account's (lib/ctpro_route.book_on); the record (credentials/ctpro_signal.json) is the route's, one per machine."""
     from lib import ctpro_route
     from lib import president_contracts as tw
     from lib import portfolio as pf
     if not pf.own_positions_only(load_portfolio_config()):
         return
-    ledger = pf.ledger_positions(venue) or {}
-    state = ctpro_route._load_state()
+    ledger = pf.ledger_positions(acct) or {}
+    try:
+        state = ctpro_route._load_state(strict=True)
+    except (OSError, ValueError) as e:
+        logging.error(f"[reconciler/{acct}] CTPro record unreadable ({type(e).__name__}) — nothing claimed this read")
+        return
+    venue = venue_traits.venue_of(acct)
     for root in ctpro_route.ROOTS:
         row = state.get(root)
         if not isinstance(row, dict) or not isinstance(row.get('target'), int):
@@ -933,11 +965,14 @@ def _ctpro_claim(venue, positions, read_began):
         if verdict in ('idle', 'settled', 'wait', 'adopt', 'extra', 'own_close'):
             pf.note_account_short(root, False)
         if verdict in ('idle', 'settled', 'wait', 'adopt'):
-            _ctpro_over_end(venue, root)
+            _ctpro_over_end(venue, root, _CTPRO_BOOK_WHYS if held == row.get('target') else ('unexplained',))
         if verdict == 'adopt':
-            fill_id = f"ctpro:{venue}:{root}@{read_began:.3f}:{book:+d}>{held:+d}"
+            fill_id = f"ctpro:{acct}:{root}@{read_began:.3f}:{book:+d}>{held:+d}"
+            # across 0 (a flip CTPro filled): to 0 first, then the other side — two lines, each a plain close / open (B9)
+            steps = [-book, held] if book and held and (book > 0) != (held > 0) else [held - book]
             try:
-                took = pf.book_ctpro_fill(root, venue, held - book, fill_id)
+                took = [pf.book_ctpro_fill(root, acct, lots, fill_id + (f"#{i}" if len(steps) > 1 else ""))
+                        for i, lots in enumerate(steps)]
             except Exception as e:
                 logging.error(f"[reconciler/{venue}] {root}: CTPro fill {held - book:+d} not booked "
                               f"({type(e).__name__}: {e}) — HALT; the next read books it")
@@ -950,10 +985,11 @@ def _ctpro_claim(venue, positions, read_began):
         elif verdict == 'short' and pf.note_account_short(root, True):
             reason = 'ctpro: the account held less than the book'
             if held and (held > 0) == (book > 0):
-                pf._rebase_to_account(root, venue, book, abs(held), (positions or {}).get(root) or {}, reason)
+                pf._rebase_to_account(root, acct, book, abs(held), (positions or {}).get(root) or {}, reason)
             else:
-                pf.apply_ledger_writeoff(root, reason, venue=venue, held=held)
+                pf.apply_ledger_writeoff(root, reason, venue=acct, held=held)
             fields = dict(fields, odd=None)
+            _ctpro_manual_short(venue, root, book, held, row)
         elif verdict == 'unexplained':
             span = [book, row['target']] + (row.get('span') or [])
             reads = len((fields.get('odd') or {}).get('reads') or [])
@@ -966,13 +1002,15 @@ def _ctpro_claim(venue, positions, read_began):
                 read_began - float(row.get('reminded_at') or 0) >= _CTPRO_OVER_REMIND_S):
             # the HALT was lifted, the account still off what Blave wrote: one P1 an hour until it reads right (Wei 12-18)
             span = [book, row['target']] + (row.get('span') or [])
+            n = int(row.get('reminders') or 0) + 1
+            _ctpro_over_end(venue, root)   # the hour before's row ends: one open row per root, never a pile of them (B5)
             _record_order_error_pf(root, venue, ctpro_route.over_reminder_words(venue, root, book, held, min(span),
-                                                                                 max(span)),
+                                                                                 max(span), en=_en()),
                                    {'kind': 'ctpro_lag', 'why': 'unexplained', 'p1': True, 'reminder': True,
-                                    'target': row.get('target'), 'held': held, 'since': float(read_began)})
+                                    'count': n, 'target': row.get('target'), 'held': held, 'since': float(read_began)})
             guard.audit('ctpro_unexplained_reminder', venue=venue, symbol=root, book=book, held=held,
-                        target=row.get('target'))
-            fields = dict(fields, reminded_at=float(read_began))
+                        target=row.get('target'), count=n)
+            fields = dict(fields, reminded_at=float(read_began), reminders=n)
         elif verdict in ('roll', 'roll_lag', 'counting', 'settling'):
             logging.info(f"[reconciler/{venue}] {root}: account {held:+d}, book {book:+d}, file "
                          f"{row.get('target'):+d} — {verdict}")
@@ -980,6 +1018,24 @@ def _ctpro_claim(venue, positions, read_began):
             ctpro_route.patch_judged(root, row.get('target'), fields)
         except OSError as e:
             logging.warning(f"[reconciler/{venue}] {root}: CTPro record not updated ({type(e).__name__}) — next read")
+
+
+def _ctpro_manual_short(venue, root, book, held, row):
+    """After the write-off of a short with nothing in flight (most often closed by hand): CTPro's file comes down with
+    the book (a move toward 0 — the gates a reduce passes; refused under HALT, then the row says so and the lag check
+    stays off this root while it is open), and one P2 row says what happened — no 補, no five checks (code-auditor
+    ctpro-b B1). The strategy's next target is then written as usual."""
+    from lib import ctpro_route
+    written = False
+    try:
+        written = not ctpro_route.write_target(venue, root, held, base=book, source='reconciler').get('deferred')
+    except Exception as e:  # noqa: BLE001 — HALT, a write that did not land: the row stays open, the file as it was
+        logging.warning(f"[reconciler/{venue}] {root}: CTPro file not brought down to {held:+d} ({type(e).__name__})")
+    _record_order_error_pf(root, venue, ctpro_route.manual_short_words(venue, root, book, held, en=_en()),
+                           {'kind': 'ctpro_lag', 'why': 'manual_short', 'p1': False, 'target': held, 'held': held,
+                            'book': book, 'written': written, 'since': time.time()})
+    guard.audit('ctpro_manual_short', venue=venue, symbol=root, book=book, held=held, file_before=row.get('target'),
+                written=written)
 
 
 def _capital_get_positions(claim=False):
@@ -1084,7 +1140,7 @@ def _capital_get_positions(claim=False):
     }
     if ctpro:
         if claim:
-            _ctpro_claim(venue_traits.CAPITAL, out, get_query_started_at())
+            _ctpro_claim(_ctpro_acct(venue_traits.CAPITAL), out, get_query_started_at())
         return out
     _note_manual_months(venue_traits.CAPITAL, manual, manual_by_root)
     return out
@@ -1101,7 +1157,7 @@ def _ctpro_merged(venue, acct, started, claim):
     out = {sym: {'side': p['side'], 'size': p['size'], 'exchange': venue, 'months': dict(p.get('months') or {})}
            for sym, p in raw.items()}
     if claim:
-        _ctpro_claim(venue, out, started)
+        _ctpro_claim(_ctpro_acct(venue), out, started)
     return out
 
 
