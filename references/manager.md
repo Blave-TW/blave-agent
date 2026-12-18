@@ -253,6 +253,12 @@ start, on every credentials change, and in close-all before it sells anything:
   order, its fills booked.
   That is what the report's `halt.holds_all: true` means. Orders already
   resting on the exchange (SL/TP) are the exchange's.
+- `state/venue_account.json` (an added account's: `state/accounts/<id>/venue_account.json`)
+  that cannot be read holds the same way — every order to that venue refused, 群益 and
+  統一 included — and nothing rewrites it on its own (`lib.halt_release` refuses too).
+  Never edit, replace or delete it yourself, and never send the user a command for it:
+  tell them orders on that exchange are held because a Blave state file is damaged and
+  to send it as an issue report (desktop app: 送出問題), so Blave support restores it.
 - capital (群益) reads no id: not checked.
 
 **One-way accounts: netted entries.** On a one-way (net) account an entry

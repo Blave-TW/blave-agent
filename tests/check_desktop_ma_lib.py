@@ -16,7 +16,8 @@ case runs in its own process with BLAVE_ACCOUNT set before any lib import, as th
      own process reaches the login; alone on a machine its book question now holds every order (the user's close
      included), as every other venue's
   D  CTPro: routed / refuse / max_lots / check_tamper / write_target / check_disabled take an account id as its
-     broker (venue_of first; an unreadable route fails closed for an account id too); max_lots in the owner's
+     broker (venue_of first; check_tamper and write_target also by behaviour — the same result for capital__a3 as for
+     capital; check_disabled only by the pin, it needs CTPro's UserStrategy db; an unreadable route fails closed for an account id too); max_lots in the owner's
      view counts that account's lots; _setup_paused reads the owner's HALT and heartbeat; polls_here and the
      reconciler's polls run in the owner's process only (and in a process for no account, as before); with no
      route every reconciler sweeps the old switch-off rows
@@ -333,6 +334,42 @@ route("{not json")
 got = run(wd, "capital__a3", ROUTED)
 check(got.get("routed", {}).get("capital__a3") is True and got.get("routed", {}).get("binance__a2") is False,
       "D an unreadable route fails closed for 群益's account id too (not for Binance's)", got.get("routed"))
+
+# check_tamper / write_target take an account id as its broker, by behaviour (not only the first-statement pin):
+# the same call with `capital` and with `capital__a3` gives the same answer, each in a fresh workspace and folder
+ACT = (CLEAN + "import glob\nfrom lib import ctpro_route as cr\nF = cr.load_route()['folder']\n"
+       "open(os.path.join(F, 'Blave_XYZ.txt'), 'w').write('junk')\n"
+       "hit = cr.check_tamper(V, act=False)\n"
+       "out = {'hit': sorted(map(str, hit)),\n"
+       "       'moved': bool(glob.glob(os.path.join(F, 'Blave_XYZ.txt.quarantine-*')))}\n"
+       "cr.B_READY = True\n"
+       "try:\n    w = cr.write_target(V, 'TXF', 0, base=0, source='reconciler')\n"
+       "    out['write'] = [w.get('written'), w.get('content')]\n"
+       "except Exception as e:\n    out['write'] = type(e).__name__\n"
+       "out['file'] = open(os.path.join(F, 'Blave_TXF.txt')).read() if os.path.exists(os.path.join(F, 'Blave_TXF.txt')) "
+       "else None\n" + TAIL)
+acts = {}
+for v in ("capital", "capital__a3", "binance__a2"):
+    wa = workspace(f"D_act_{v}", ROUTE, accounts=["binance", "capital__a3"],
+                   config={"amounts": {"tx": 0}, "exchanges": {"tx": "capital"}, "allocations": {"tx": {"capital__a3": 2}}})
+    sig = os.path.join(BASE, f"sig_{v}")
+    os.makedirs(sig)
+    for f in ("ctpro_signal.json",):
+        if os.path.exists(os.path.join(CRED, f)):
+            os.remove(os.path.join(CRED, f))
+    route({"on": True, "venue": "capital", "folder": sig})
+    acts[v] = run(wa, "capital__a3", f"V = {v!r}\n" + ACT)
+check(acts["capital"].get("hit") and acts["capital"].get("moved")
+      and acts["capital__a3"].get("hit") == acts["capital"].get("hit") and acts["capital__a3"].get("moved"),
+      "D check_tamper(capital__a3) finds and sets aside the stray file exactly as check_tamper(capital)", acts)
+check(acts["binance__a2"].get("hit") == [] and not acts["binance__a2"].get("moved"),
+      "D check_tamper(binance__a2): not CTPro's broker, nothing touched", acts["binance__a2"])
+check(acts["capital"].get("write", [None])[0] is True and acts["capital__a3"].get("write") == acts["capital"].get("write")
+      and acts["capital__a3"].get("file") == acts["capital"].get("file") == "TXF1,Blave_TXF,0,0,0,0,0,4,0",
+      "D write_target(capital__a3) writes the same line write_target(capital) does (B_READY on in the test only)",
+      {k: (a.get("write"), a.get("file")) for k, a in acts.items()})
+check(acts["binance__a2"].get("write") == "ValueError" and acts["binance__a2"].get("file") is None,
+      "D write_target(binance__a2): refused, nothing written", acts["binance__a2"])
 
 # the reconciler's polls: the owner's process runs them, another account's process reads nothing
 POLL = (f"sys.argv = ['reconciler.py']\nsys.path.append({ROOT!r})\n"

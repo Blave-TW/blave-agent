@@ -22,6 +22,10 @@ Scenarios (each in its own child process and scratch dir):
   B2  same, but the read just before the settled read failed. Right: no HALT.
   B2R same, but the reconciler restarts right after settlement. Right: no HALT.
   B3  same as B1, then the signal goes to 0. Right: nothing is sent.
+  B5  B1 on a machine with several accounts (spec desktop-multi-account §6.1 / §9 ⑤, coexist spec §5.10 ⑤): Binance
+      is the original account, the broker is `<venue>__a3` (its fixed-name rows, its lots in `allocations`) and the
+      round runs in that account's process (BLAVE_ACCOUNT before any lib import). Right: as B1, every order row is
+      the broker account's, Binance's book stays empty and no machine HALT.
   A2  the user closes 1 of the bot's 2, signal 0: sell 1 only, book written off to 0.
   A3  manual close, then the signal flips to -1 (2 lots): the short entry waits for the
       confirmed read, never sells more than 2 in total.
@@ -314,15 +318,59 @@ def freeze_clock(w):
     pc._now = lambda now: real_now(now or w.clock)
 
 
+BROKER_ROWS = {"capital": "capital_api_key=\ncapital_password=vault:fp1\n",
+               "president": "president_account=vault:acct\npresident_password=vault:pw\n"}
+
+
+def several_accounts(venue, tmp):
+    """B5: Binance the original account, the broker `<venue>__a3` beside it (the listener's shapes). Before any lib
+    import: the process is that account's."""
+    acct = f"{venue}__a3"
+    os.makedirs(os.path.join(tmp, "manager"), exist_ok=True)
+    with open(os.path.join(tmp, ".env"), "w") as f:
+        f.write("BINANCE_API_KEY=LK\nBINANCE_SECRET_KEY=LS\n" + BROKER_ROWS[venue])
+    json.dump({"v": 1, "next_seq": 4, "accounts": {"binance": {"venue": "binance", "name": "Binance"},
+                                                   acct: {"venue": venue, "name": venue}}},
+              open(os.path.join(tmp, "manager", "accounts.json"), "w"))
+    json.dump({"ids": ["binance", venue]}, open(os.path.join(tmp, "manager", "credentials.ui.json"), "w"))
+    os.symlink(os.path.join(SRC, "lib"), os.path.join(tmp, "lib"))   # for binance_view's own process
+    os.environ["BLAVE_ACCOUNT"] = acct
+    return acct
+
+
+def several_accounts_config(acct, lots):
+    json.dump({"self_ledger": True, "exchanges": {STRAT: "binance"}, "amounts": {STRAT: 0},
+               "allocations": {STRAT: {acct: lots}},
+               "asset_specs": {STRAT: {"type": "futures_contracts"}}},
+              open("manager/portfolio_config.json", "w"))
+
+
+def binance_view(tmp):
+    """Binance's book, read in its own process (the way its reconciler sees it)."""
+    env = {k: v for k, v in os.environ.items() if k != "BLAVE_ACCOUNT"}
+    env["BLAVE_ACCOUNT"] = "binance"
+    r = subprocess.run([sys.executable, "-c", "import json, sys; sys.path.insert(0, '.')\n"
+                        "from lib import portfolio\n"
+                        "print(json.dumps({k: v.get('size') for k, v in (portfolio.ledger_positions() or {}).items()}))"],
+                       cwd=tmp, env=env, capture_output=True, text=True, timeout=60)
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"error": r.stderr[-300:]}
+
+
 def child(venue, sid, tmp):
     real_time = time.time
     time.time = lambda: real_time() + let_time_pass.skew
     os.chdir(tmp)
     sys.path.insert(0, SRC)
     os.environ["BLAVE_AGENT_HOME"] = os.environ["BLAVECLAW_HOME"] = tmp
+    acct = several_accounts(venue, tmp) if sid == "B5" else None
     w = {"capital": capital_world, "president": president_world}[venue](tmp)
     freeze_clock(w)
     w.setup(1 if sid[0] in "BRH" else 3 if sid in ("A5", "A6") else 2)
+    if acct:
+        several_accounts_config(acct, 1)
     from lib import guard, portfolio
     state = {"rec": None}
     tg = []
@@ -775,7 +823,7 @@ def child(venue, sid, tmp):
             w.rows, w.near = {}, "TX2611"
         else:
             w.listed = {"TXF": ["TXFK6", "TXFL6", "TXFA7"]}
-        if sid == "B1":
+        if sid in ("B1", "B5"):
             round_("settled, signal unchanged")
             let_time_pass(5.5)
             last = round_("next round")
@@ -786,6 +834,14 @@ def child(venue, sid, tmp):
             why = (f"broker={w.rows}, book TXF={ledger_txf(last)}, halt={last['halt']}, "
                    f"settled audits={len(audits('ledger_settled'))}, "
                    f"writeoffs={len(audits('ledger_writeoff'))}, telegram={tg}")
+            if sid == "B5":
+                rows = [json.loads(x) for x in open("manager/orders.jsonl")] if os.path.exists(
+                    "manager/orders.jsonl") else []
+                owners = {r.get("account") for r in rows}
+                bview = binance_view(tmp)
+                ok = (ok and rows and owners == {acct} and bview == {} and not os.path.exists("state/HALT")
+                      and audits("ledger_settled")[0].get("account", acct) == acct)
+                why += f"; order rows' accounts={owners} ({len(rows)}), Binance's book={bview}"
         elif sid == "B2":
             if venue == "capital":
                 w.stale = True
@@ -831,7 +887,7 @@ def main():
     verbose = "-v" in sys.argv
     failed, xfail = [], []
     for venue in venues:
-        for sid in ("A", "A2", "A3", "A4", "A5", "A6", "F", "M", "M2", "Z", "R1", "R2", "B1", "B2", "B2R", "B3", "H1", "H2",
+        for sid in ("A", "A2", "A3", "A4", "A5", "A6", "F", "M", "M2", "Z", "R1", "R2", "B1", "B2", "B2R", "B3", "B5", "H1", "H2",
                     "L1", "L2", "L3", "C1", "C2", "N", "N2", "N0", "P", "P2"):
             if sid[0] in "NP" and venue != "president":
                 continue  # the 查無資料 read is 統一's (lib/president_worker.read_account)
