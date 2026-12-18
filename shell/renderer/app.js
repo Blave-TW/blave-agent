@@ -4368,6 +4368,7 @@ function busyOpenReceipts(b) {
    停下來之後用戶那句放回輸入框(雲端「取消排隊」的做法:接在用戶已打的字前面,不覆寫)——只放回用戶自己打的
    (sendDraft 帶 typed;答案鈕、澄清表單主鈕也帶);策略庫、新增策略、報告、掃描、轉出這些畫面代組的句子不放回(送上雲端／拉回不經對話)。 */
 let turnStopping = false, turnStopped = false, engineWait = false, lastUserTyped = false;
+let turnStopSeq = 0;   // 停止鈕按過幾次(全 app):澄清表單拿它分辨送不出去是不是用戶自己停的(renderer/form.js)
 // 等引擎時按停止:engineAbort 收掉這一句(不送、放回輸入框);engineSeq 讓還在等的那一份 submitMessage 回來時知道自己已經被收掉了
 let engineAbort = null, engineSeq = 0;
 let lastUserNote = null;   // 上一句帶的外殼指示(代號);重送同一句時沿用
@@ -4398,6 +4399,7 @@ function sendBtnSync() {
 }
 async function stopTurn() {
   if (!running || turnStopping) return;
+  turnStopSeq++;
   // 還在等引擎裝好(還沒有回合可停):這一句不送、馬上放回輸入框;安裝照跑,進度卡跟著安裝走,不在這裡收
   if (engineWait && engineAbort) { const abort = engineAbort; engineSeq++; engineWait = false; engineAbort = null; trackFeature("chat_stop"); abort(); return; }
   const T = CS.loaded;
@@ -4448,6 +4450,7 @@ function turnFresh(bubble) {
   turnModel = MP.model; turnGotReply = false; turnErrored = false; turnFaulted = false; turnCap = false; turnCards = []; turnDataCode = null; turnBubble = bubble; turnHadTool = false;
   turnDone = false; turnRaw = ""; turnAsk = false; turnOwn = null; turnEnv = "local"; turnFromKf = null; turnRec = recNew(); turnSeen = true;
   if (!bubble && typeof ansSettle === "function") ansSettle(null);   // 畫面外開跑的一輪(手機、別的裝置):答案鈕收掉(renderer/answers.js)
+  if (!bubble && typeof formDrop === "function") formDrop();   // 同上,澄清表單收掉、卡內自打的字搬進輸入框(renderer/form.js)
 }
 /* 真的送出一句話。回傳這一輪有沒有跑起來(「再送一次」要知道)。不碰輸入框的字;這一句帶的檔送出去了就把 chip 清掉。
    opts.handoff:目前沒有呼叫點帶(送上雲端／拉回 0.1.47 起改走直接指令,handoff.js 不經這裡);帶了這一輪就算動到雲端主機、失敗卡不給重送。
@@ -4482,7 +4485,8 @@ async function submitMessage(msg, opts) {
   lastUserAttachments = attachments;
   // 自動組的固定句(轉出/範例)不塞回輸入框,跟暖機停止同一條規矩。這一句帶的檔放不回 chip(重送時用戶已另外掛了別的檔)→ 泡泡不收,
   // 不然那個檔連同純附件那一句無聲消失(同 turn-end 的 attBack)
-  const unsend = () => { if (!attachments.length || !attachedFiles.length || attachedFiles === attachments) bubble.remove(); if (lastUserTyped) stopRestore(msg, attachments); };
+  // opts.held:句子還留在送出它的卡上(澄清表單),不再塞回輸入框
+  const unsend = () => { if (!attachments.length || !attachedFiles.length || attachedFiles === attachments) bubble.remove(); if (lastUserTyped && !(opts && opts.held)) stopRestore(msg, attachments); };
   if (typeof engAfter === "function") engAfter(bubble);   // 安裝中送出:進度卡移到這句底下
   if (typeof rptTurnStart === "function") rptTurnStart(viewing);   // 這一輪寫出的報告,回合結束出結果卡(reports.js)
   if (typeof resTurnStart === "function") resTurnStart(viewing, !!(opts && opts.noBacktest === true));   // 這一輪動過的策略:回合開始的快照(results.js)

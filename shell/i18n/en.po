@@ -12133,9 +12133,29 @@ msgstr "Intraday bars need Blave data; sign in to Blave first"
 msgid "form.use"
 msgstr "Use these settings"
 
-# 策略類型選「其他，自己描述」時,組出的句子以冒號結尾(半句):主鈕換這個字,按了只填進輸入框、不送
-msgid "form.fill"
-msgstr "Fill in"
+# 主鈕按下、還沒確定送出去之前的鈕字(aria-disabled);送不出去換回 form.use
+msgid "form.sending"
+msgstr "Sending…"
+
+# 選「其他，自己描述」才出現的文字欄 placeholder(spec clarify-form-v2 B2)
+msgid "form.ph"
+msgstr "e.g. buy above the 20-day high, sell below the 10-day low"
+
+# 文字欄空白就按主鈕:欄下紅字,焦點進欄;鈕不預先變灰
+msgid "form.empty"
+msgstr "Write a line, or pick one above."
+
+# 文字欄超過 {max}(200)字(Array.from 計,清理後):不截斷、不送
+msgid "form.long"
+msgstr "{max} characters at most, {n} now. Paste longer text in the box below."
+
+# 這條對話有回合在跑時按主鈕:不送,鈕右邊這句(role=status)
+msgid "form.busy"
+msgstr "This chat is still running. Try again when it finishes."
+
+# 送不出去、而畫面沒有別的專屬說明(忙碌那行、失敗卡)時,鈕右邊這句;卡、選項、字都留著
+msgid "form.fail"
+msgstr "Not sent. Press again."
 
 # 聊天欄答案鈕那一組的可及名稱(role=group)
 msgid "ans.group"

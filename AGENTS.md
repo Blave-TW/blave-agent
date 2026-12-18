@@ -100,7 +100,7 @@ An XQ, MultiCharts or Pine version (incl. 「把策略「…」(…)轉成 … �
 
 Asked for strategy ideas from the web (incl. the app prompt 「上網幫我找 3 個…可以回測的策略點子」) → read `references/strategy-ideas.md` first: start from its site list, not from a search.
 
-**A strategy asked for by style (value, momentum, mean reversion), by an investor's method (Graham, Buffett, Lynch) or from a paper, with no rules given → look up how it is done before you write it,** and the reply says in one sentence, after the benchmark sentence, which pages you used and which rule set you took — `references/strategy-ideas.md` › *Looking up a method before building*. No lookup when the user gave the rules, only wants an existing strategy backtested, its numbers or a parameter changed, or asks for data `lib/data.py` has.
+**Asked for a strategy with only a market or symbol (「幫我找台積電期貨的策略」), a style (value, momentum), an investor's method (Graham) or a paper → look up how it is done before you write it,** once, before the first version; the reply names the pages and the rule set you took — `references/strategy-ideas.md` › *Looking up a method before building*. No lookup when the user gave rules, an indicator or a data series, picked one you listed, wants an existing strategy run or changed, or only wants to see data.
 
 ## Blave API Headers
 

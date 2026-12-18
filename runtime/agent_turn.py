@@ -462,6 +462,29 @@ def extract_form(text, cloud, why):
     return _FORM_STRIP_RE.sub("", text).rstrip(), chunk
 
 
+# 有表單的回合,正文裡講內部判斷的那一句(「用戶只講了小台…」「先給你一張表單」)刪掉(spec clarify-form-v2 B3 第 2 點)。
+# 主要的修法是 _FORM_RULE 的例句,這裡是第二道。「用戶」只在句首或「這個／這位／因為／由於」後面才算,免得刪到
+# 「活躍用戶有 3 萬」「用戶要先綁卡」這種講事實的句子;「提供」不算「提」,「給你看表單裡的…」不算講表單。
+_FORM_META_RES = (
+    re.compile(r"(?:^[-*•·]?\s*|這個|这个|這位|这位|因為|因为|由於|由于)\s*(?:用戶|用户|使用者).{0,6}?(?:講|讲|說|说|提(?!供)|指定)"),
+    re.compile(r"(?:(?:給|给)你(?!看)|(?:給|给|出)了?(?:一張|一张|張|张)).{0,4}?(?:表單|表单)|(?:表單|表单)(?:標記|标记)|寫標記|写标记"),
+    re.compile(r"\bthe user (?:only|did(?:n['’]t)?|hasn['’]t|wants|said)\b|\bform marker", re.I),
+)
+_FORM_META_SPLIT_RE = re.compile(r"(?<=[。！？!?\n])|(?<=\.)(?=\s|$)")
+
+
+def drop_form_meta(text):
+    """刪掉命中 _FORM_META_RES 的句子;刪到沒有字就補一句(有漢字用中文)。沒命中原樣回傳。"""
+    parts = _FORM_META_SPLIT_RE.split(text or "")
+    kept = [p for p in parts if not (p.strip() and any(rx.search(p.strip()) for rx in _FORM_META_RES))]
+    if len(kept) == len(parts):
+        return text
+    out = re.sub(r"\n{3,}", "\n\n", "".join(kept)).strip()
+    if out:
+        return out
+    return "可以，先選這幾項。" if re.search(r"[\u4e00-\u9fff]", text) else "Sure. Pick these first."
+
+
 # ── 答案鈕(answers)────────────────────────────────────────────────────────────
 # 等回答的回合,模型在 <await/> 前寫 <answers default="N"> 區塊、一行一個選項(_ANSWERS_RULE,只在 --answer-buttons 時掛)。
 # 不編號;建議的那一個用 default(1 起算)標出,畫面預選它(Wei 11-20)。規則要正文不列選項,所以凡是畫不出鈕的地方
@@ -2395,13 +2418,13 @@ def _restore_note(events):
 # 澄清表單規則(build_prompt 逐輪掛,只在 --clarify-form)。型錄在 _FORM_CATALOG,這裡只教何時寫、寫哪些屬性。
 _FORM_RULE = (
     "[澄清表單:用戶要做台指期回測,而交易商品、K 線週期、回測期間、策略類型之中有兩個以上他沒講、預設也定不了 →"
-    "正文只寫兩句(第一句說能做,第二句說先選幾個設定、不確定就照預設),然後自成一行寫表單標記,"
-    "只寫用戶講過的屬性,沒講的整個不寫。例:用戶只講了小台、5 分 K → "
+    "正文只寫一句,對用戶說話,不講你為什麼問、不重述他的話,然後自成一行寫表單標記,"
+    "只寫用戶講過的屬性,沒講的整個不寫。例——輸入:小台 5 分 K 幫我回測/輸出:可以，先選這幾項。"
     '<form id="txf_backtest" prod="mxf" tf="m5"/>'
     "。屬性值(prod:txf 大台／mxf 小台／tmf 微台;tf:d 日 K／m1／m5／m15 分 K;per:all 全部資料／y3 近 3 年／y1 近 1 年;"
     "st:ma 均線交叉／ch 通道突破／other 其他)。只缺一個 → 照 AGENTS.md 一句話問,不寫標記。"
     "寫了標記的回合同時寫 `<await/>`(在標記後一行),不附 <suggest>、不列方案清單、不在正文重複選項;"
-    "正文不提標記、不解釋表單,除了「不確定就照預設」那句不另加說明。"
+    "正文不提標記、不解釋表單。寫標記的這一輪只問、不上網查。這一條優先於 AGENTS.md 表單那一行說的 two sentences。"
     "用戶回的是「幫我做台指期 … 回測，用 …」這種組好的句子 → 直接照做,不再問。]"
 )
 
@@ -4731,6 +4754,8 @@ class WebSink:
         cleaned, awaiting = extract_await(cleaned)
         desktop = _desktop_surface(self)
         cleaned, form = extract_form(cleaned, cloud=not desktop, why=_form_why() if desktop else None)
+        if form and not self.interrupted:
+            cleaned = drop_form_meta(cleaned)
         cleaned, handoff = extract_handoff(cleaned)
         marked = "<export" in cleaned
         cleaned, exports = extract_exports(cleaned, note=getattr(self, "export_fail_note", None))
@@ -6000,7 +6025,8 @@ def browser_rule(mounted, web=None):
     return (
         "\n\n---\n\n## Built-in browser (this turn)\n"
         "A `blave_browser` MCP server is attached: a browser on the user's own computer, and the user sees every page "
-        "you open. Use it when the request needs the web (news, announcements, documentation, a page the user named); "
+        "you open. Use it when the request needs the web (news, announcements, documentation, a page the user named, "
+        "a strategy asked for with no rules, indicator or data series given); "
         "market data still comes from `lib/data.py`. `browser_search` one query at a time, never several in one step → "
         "`browser_open_many` the best 3–8 results, one per site, the original source over a forum post or aggregator → "
         "`browser_read` every page you opened (`browser_close` one you will not use): part=meta, links or section when "

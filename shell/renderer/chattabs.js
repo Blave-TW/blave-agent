@@ -64,7 +64,7 @@ const TAB_KEYS = [
   ["turnSeen", () => turnSeen, (v) => { turnSeen = v; }, () => false],
   ["UPD.turnCloud", () => UPD.turnCloud, (v) => { UPD.turnCloud = v; }, () => false],
   ["SUG", () => SUG, (v) => { SUG = v; }, () => ({ pending: null, timer: null, text: null, kind: null, shownOnce: false, used: false, gone: false, files: 0, filledText: null, inflight: null, direct: false, shownAt: 0, undoable: null })],
-  ["FORM", () => FORM, (v) => { FORM = v; }, () => ({ pending: null, live: null, filled: null, shown: false, inflight: null, shownAt: 0, undoable: null })],
+  ["FORM", () => FORM, (v) => { FORM = v; }, () => ({ pending: null, live: null, shown: false, inflight: null, shownAt: 0, undoable: null })],
   ["ANS", () => ANS, (v) => { ANS = v; }, () => ({ pending: null, live: null, items: null, def: 0, shownAt: 0, inflight: null, undoable: null })],
   ["XP.pending", () => XP.pending, (v) => { XP.pending = v; }, () => []],
   ["RES.turn", () => RES.turn, (v) => { RES.turn = v; }, () => null],
