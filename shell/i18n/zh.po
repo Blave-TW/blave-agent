@@ -2991,7 +2991,7 @@ msgstr "按下後 Blave 不再自己送單，改寫口數檔給 CTPro。現在�
 
 # 第 4 步:手動交易的代價(prods = 商品名)
 msgid "ctp.goCost"
-msgstr "之後別手動交易{prods}。手動的口數會被算成策略的，也可能被 CTPro 校正掉。"
+msgstr "之後別手動交易{prods}。手動加倉超過目標會暫停全部下單，到券商平掉才恢復。"
 
 # 框腳主鈕
 msgid "ctp.goBtn"
@@ -3129,7 +3129,7 @@ msgstr "多半是手動平倉，Blave 已照策略重新進場。要停，請按
 msgid "ctp.multiAcct"
 msgstr "這台電腦連接了不只一個{venue}帳戶，CTPro 只能接其中一個。先解除連接多的帳戶，再設定。"
 
-# 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;草稿待設計師定字)
+# 事件列與本機通知標題:暫停解除後帳上仍對不上,但不是比目標多(在 0 的另一邊、送單中比目標少;ctpro_lag why unexplained、over false;設計師 12-18 定字)
 msgid "ctp.evMismatch"
 msgstr "{prod}帳上仍跟目標對不上"
 
@@ -3139,17 +3139,17 @@ msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進�
 
 # 本機通知內文:其他對不上,每小時提醒
 msgid "ctp.notifMismatchNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」，再到券商核對部位，對上之前每小時提醒。"
+msgstr "帳上 {held} 口，目標 {tgt} 口。先在 CTPro 關掉「交易進行中」，再到券商核對部位。"
 
-# 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;草稿待設計師定字)
+# 手動平倉改帳的附註:口數檔已降到帳上、策略還沒寫新目標(state lowered;設計師 12-18 定字)
 msgid "ctp.evManualNoteLowered"
-msgstr "多半是手動平倉，CTPro 的口數檔也改成帳上口數。"
+msgstr "多半是手動平倉。CTPro 的口數檔也已改成帳上口數，不會補回。"
 
-# 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;草稿待設計師定字)
+# 手動平倉改帳的附註:暫停中口數檔還沒降(state pending;設計師 12-18 定字)
 msgid "ctp.evManualNotePending"
-msgstr "多半是手動平倉。暫停中口數檔還沒改，Blave 能寫時會先改成帳上口數。"
+msgstr "多半是手動平倉。暫停中口數檔還沒改，Blave 會先改成帳上口數再下單。"
 
-# 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;草稿待設計師定字)
+# 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
 msgstr "多半是手動平倉。策略要的 {tgt} 口暫時沒寫進 CTPro。"
 
