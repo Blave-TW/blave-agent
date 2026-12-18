@@ -5406,7 +5406,8 @@ let tmLabels = { running: "Auto trading is running", paperVenue: "Paper account"
   ev_ctpro_off: "CTPro disabled {file}", ev_ctpro_off_n: "{prod} no longer follows lot changes, including exits.",
   ev_ctpro_lag: "CTPro behind for 10 minutes", ev_ctpro_lag_n: "{prod} not filled after 10 minutes. Exits rely on the file, so none ran meanwhile.",
   ev_ctpro_short: "{prod} doesn’t match the target after CTPro restore", ev_ctpro_short_n: "Holds {held} lots, target {tgt}.",
-  ev_ctpro_over: "{prod} still doesn’t match the target", ev_ctpro_over_n: "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker.",
+  ev_ctpro_over: "{prod} still doesn’t match the target", ev_ctpro_over_n: "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra {n} lots at the broker.",
+  ev_ctpro_over_nonum_n: "Holds {held} lots, target {tgt}, and own lots can’t stay in CTPro mode. Turn off “交易進行中” (trading on) in CTPro, then close the extra lots at the broker.",
   ev_ctpro_mismatch: "{prod} still doesn’t match the target", ev_ctpro_mismatch_n: "Holds {held} lots, target {tgt}. Turn off “交易進行中” (trading on) in CTPro, then check the position at the broker.",
   prod_TXF: "Full-size", prod_MXF: "Mini", prod_TMF: "Micro",
   ev_tw_clock_unchecked: "TAIEX futures clock unverified", ev_tw_clock_unchecked_n: "TAIEX futures closes wait until this computer’s clock shows the market open. Turn on automatic time.",
@@ -6191,7 +6192,7 @@ function p1Fill(note, p, venue) {
   const root = typeof p.root === "string" ? p.root : "", prod = (root && tmLabels["prod_" + root]) || root;
   const sgn = (n) => (Number.isInteger(n) ? (n > 0 ? "+" + n : String(n)) : "");
   note = note.replace(/\{file\}/g, () => (root ? "Blave_" + root : "")).replace(/\{prod\}/g, () => prod)
-    .replace(/\{held\}/g, () => sgn(p.held)).replace(/\{tgt\}/g, () => sgn(p.target));
+    .replace(/\{held\}/g, () => sgn(p.held)).replace(/\{tgt\}/g, () => sgn(p.target)).replace(/\{n\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""));
   return note.replace("{keys}", () => keys.join(", ")).replace("{d}", () => d)
     .replace(/\{symbol\}/g, () => sym).replace(/\{side\}( ?)/g, (_m, sp) => (side ? side + sp : "")).replace(/\{venue\}/g, () => venue || "");
 }
@@ -6277,7 +6278,9 @@ function p1FromState(r, mark, nowS) {   // 純函式:halt / 拒單從狀態檔�
         payload: { symbol: typeof e.symbol === "string" ? e.symbol : "", strategies, stuck: e.stuck === true, close_all: e.close_all === true, ...(mc || {}),
           ...(type === "tw_clock_unchecked" && P1_CLOCK_CASES.indexOf(e.clock) >= 0 ? { clock: e.clock } : {}),
           ...(ct && CTPRO_ROOT_RE.test(String(e.symbol)) ? { root: e.symbol } : {}),
-          ...((ct === "ctpro_short" || ct === "ctpro_over" || ct === "ctpro_mismatch") && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}) } });
+          ...((ct === "ctpro_short" || ct === "ctpro_over" || ct === "ctpro_mismatch") && Number.isInteger(e.held) && Number.isInteger(e.target) ? { held: e.held, target: e.target } : {}),
+          // 比目標多:要平幾口(n)與算它的那個目標(far,機器端 _ctpro_claim);舊列沒有就走不帶口數那句(_nonum)
+          ...(ct === "ctpro_over" && Number.isInteger(e.n) && Number.isInteger(e.held) ? { n: e.n, ...(Number.isInteger(e.far) ? { target: e.far } : {}) } : {}) } });
     }
   }
   out.err = top < 0 ? 0 : top;
@@ -6445,7 +6448,8 @@ function p1Sync() {
     const held = e.type === "machine_woke" && e.payload && e.payload.held === true;
     // 停損沒跟上:內文照 reason／change 選(partial 只蓋部分部位沒動;failed 加碼 up、減碼 down),標題同一個;只選內文,不進 variant
     const protect = e.type === "protect_not_resized" && e.payload ? protectVariant(e.payload) : "";
-    const variant = hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
+    const overNoNum = e.type === "ctpro_over" && !(e.payload && Number.isInteger(e.payload.n));   // 舊列沒存口數:不帶 {n} 那句
+    const variant = overNoNum ? "_nonum" : hang ? "_hang" : held ? "_held" : closeAll ? "_close_all" : stuck ? "_stuck" : sinopac ? "_sinopac" : capital ? "_capital"
       : mcr === "snapshot_lag" ? "_lag" : mcr === "queued" ? "_queued" : clock ? "_" + clock : "";
     const unexplained = e.type === "halt" && e.payload && e.payload.unexplained === true && !!e.payload.reason;
     const head = (unexplained && tmLabels.ev_halt_unexplained) || tmLabels["ev_" + e.type + variant] || (protect && tmLabels["ev_" + e.type + "_" + e.payload.reason]) || tmLabels["ev_" + e.type];

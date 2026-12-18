@@ -2990,7 +2990,8 @@ function trPushLabels() {
     ev_ctpro_off: t("ctp.evOff", { file: "{file}" }), ev_ctpro_off_n: t("ctp.notifOffNote", { prod: "{prod}" }),
     ev_ctpro_lag: t("ctp.evLag1"), ev_ctpro_lag_n: t("ctp.notifLagNote", { prod: "{prod}" }),
     ev_ctpro_short: t("ctp.evShort", { prod: "{prod}" }), ev_ctpro_short_n: t("ctp.notifShortNote", { held: "{held}", tgt: "{tgt}" }),
-    ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}" }),
+    ev_ctpro_over: t("ctp.evOver", { prod: "{prod}" }), ev_ctpro_over_n: t("ctp.notifOverNote", { held: "{held}", tgt: "{tgt}", n: "{n}" }),
+    ev_ctpro_over_nonum_n: t("ctp.notifOverNoteNoN", { held: "{held}", tgt: "{tgt}" }),
     ev_ctpro_mismatch: t("ctp.evMismatch", { prod: "{prod}" }), ev_ctpro_mismatch_n: t("ctp.notifMismatchNote", { held: "{held}", tgt: "{tgt}" }),
     prod_TXF: trCtproProd("TXF"), prod_MXF: trCtproProd("MXF"), prod_TMF: trCtproProd("TMF"),
     ev_tw_clock_unchecked: t("tr.ov.evClockUnchecked"), ev_tw_clock_unchecked_n: t("tm.evClockUncheckedNote"),
@@ -8774,9 +8775,10 @@ function trCtproEvRow(body, e, back) {
   if (back) { body.append(trEl("span", "", t("ctp.evLagOk")), " ", trEl("span", "mono", e.symbol), " ", trEl("span", "", prod)); return; }
   const sg = (v) => (typeof v === "number" ? trCtpSg(Math.round(v)) : "—");
   if (e.why === "unexplained") {   // 暫停解除後帳上仍對不上(每小時一則):比目標多 evOver(不能留自己的口數),其他對不上 evMismatch;不叫按補
-    const over = e.over !== false;
+    const over = e.over !== false, num = over && Number.isInteger(e.n);   // 舊列沒存口數 n:不帶口數那句(NoN)
+    const note = !over ? "ctp.evMismatchNote" : num ? "ctp.evOverNote" : "ctp.evOverNoteNoN";
     body.append(trEl("span", "err", t(over ? "ctp.evOver" : "ctp.evMismatch", { prod })), " ",
-      trEl("span", "dim", "— " + t(over ? "ctp.evOverNote" : "ctp.evMismatchNote", { held: sg(e.held), tgt: sg(e.target) })));
+      trEl("span", "dim", "— " + t(note, { held: sg(e.held), tgt: sg(num && Number.isInteger(e.far) ? e.far : e.target), ...(num ? { n: String(e.n) } : {}) })));
     return;
   }
   if (e.why === "manual_short") {   // 帳上比帳本少、帳本已改成帳上(多半手動平倉):P2,不是沒跟上;附註照機器的 state(稽核 R3-2)

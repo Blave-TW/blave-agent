@@ -565,7 +565,8 @@ for venue in ("capital", "president", "sinopac"):
     step(venue, [(new, 3)], ROLL + 7300 + 3600, lag=False)
     rows = over_rows()
     check(len(rows) == 1 and rows[0].get("p1") is True and rows[0].get("reminder") is True and not guard.halted()
-          and rows[0].get("over") is True and "不能留自己的口數" in rows[0].get("error", ""),
+          and rows[0].get("over") is True and "不能留自己的口數" in rows[0].get("error", "")
+          and rows[0].get("far") == 2 and rows[0].get("n") == 1,
           f"R8c ({venue}) an hour after the HALT, still off: one P1 reminder row (more than the target: over, own lots can't stay)")
     step(venue, [(new, 3)], ROLL + 7300 + 3600 + 1200, lag=False)
     check(len(over_rows()) == 1, f"R8d ({venue}) …not again inside the next hour")

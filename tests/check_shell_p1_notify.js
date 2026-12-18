@@ -268,7 +268,7 @@ t("狀態:全部平倉延到開盤與取消延後不發,水位線照推;要再�
     === "送單時卡住，BTCUSDT, ETHUSDT 可能已成交。" && p1Fill("睡了 {d}", { minutes: 125 }) === "睡了 2 小時 5 分"
     && p1Fill("睡了 {d}", { minutes: 120 }) === "睡了 2 小時" && p1Fill("睡了 {d}", { minutes: 45 }) === "睡了 45 分鐘");
   t("0.1.58 卡住送單那則走 _hang 字、睡醒有等重算走 _held 字;睡醒不加紅點、紅點只看 P1",
-    /const variant = hang \? "_hang" : held \? "_held" :/.test(src) && /if \(!p2Notify\(e\)\) p1Badge\+\+;/.test(src)
+    /const variant = overNoNum \? "_nonum" : hang \? "_hang" : held \? "_held" :/.test(src) && /if \(!p2Notify\(e\)\) p1Badge\+\+;/.test(src)
     && /if \(show\.some\(\(e\) => !p2Notify\(e\)\) && app\.dock\)/.test(src)
     && p2Notify({ type: "machine_woke", payload: {} }) && !p2Notify({ type: "reconciler_hang_halted", payload: {} })
     && /ev_execution_interrupted_hang: "Trading auto-paused"/.test(src) && /ev_machine_woke_held_n: /.test(src)); }

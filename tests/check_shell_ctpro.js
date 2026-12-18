@@ -59,7 +59,12 @@ ok("0 停用的判斷式兩邊同一句(認 ctpro_off,也認 ctpro_lag + why ctp
   { const STR = new Function(fs.readFileSync(path.join(SHELL, "renderer", "strings.js"), "utf8") + "; return STRINGS;")(), en = (k) => STR.en[k];
     ok("1 主行程英文預設字 = 定稿(ev_ctpro_over 標題與內文、mismatch 內文)", mainSrc.includes('ev_ctpro_over: ' + JSON.stringify(en("ctp.evOver")))
       && mainSrc.includes('ev_ctpro_over_n: ' + JSON.stringify(en("ctp.notifOverNote")))
-      && mainSrc.includes('ev_ctpro_mismatch_n: ' + JSON.stringify(en("ctp.notifMismatchNote").replace(/ Reminded hourly until it matches\.$/, "")))); }
+      && mainSrc.includes('ev_ctpro_mismatch_n: ' + JSON.stringify(en("ctp.notifMismatchNote").replace(/ Reminded hourly until it matches\.$/, "")))
+      && mainSrc.includes('ev_ctpro_over_nonum_n: ' + JSON.stringify(en("ctp.notifOverNoteNoN")))); }
+  s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "unexplained", p1: true, over: true, held: 3, target: 2, far: 1, n: 2 }]);
+  ok("1 多出曝險帶口數:payload 有 n,目標換成 far(內文「平掉多的 n 口」)", s.length === 1 && s[0].type === "ctpro_over" && s[0].payload.n === 2 && s[0].payload.target === 1, s);
+  ok("1 舊列沒有 n:內文走 _nonum 那句;{n} 由 p1Fill 代入", /const overNoNum = e\.type === "ctpro_over" && !\(e\.payload && Number\.isInteger\(e\.payload\.n\)\);/.test(mainSrc)
+    && mainSrc.includes('.replace(/\\{n\\}/g, () => (Number.isInteger(p.n) ? String(p.n) : ""))'));
   s = pick([{ ts: NOW - 20, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", why: "manual_short", p1: false, held: 0, target: 0 }]);
   ok("1 手動平倉改帳(why manual_short,P2):不叫", !s.some((x) => x.type.startsWith("ctpro")), s);
   s = pick([{ ts: NOW - 20, symbol: "BTCUSDT", exchange: "okx", error: "boom" }]);
@@ -557,8 +562,11 @@ const mkCtx = (brokers) => {
     const r00 = Object.assign({}, r0, { target: 0 });
     ok("3 恢復後對不上、目標是 0:附註換成按「清」那一版(evShortNoteZero;補／清 12-14)", evRow(r00, false)[2] === 'dim:— ctp.evShortNoteZero{"held":"+1"}', evRow(r00, false)); }
   { const ov = { ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: true, why: "unexplained", held: 3, target: 2 };
-    ok("3 多出曝險提醒(why unexplained):紅字自己的標題與附註(先關交易進行中),不是「沒跟上」",
-      J(evRow(ov, false)) === J(['err:ctp.evOver{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evOverNote{"held":"+3","tgt":"+2"}']), evRow(ov, false));
+    ok("3 多出曝險提醒(舊列沒存 n):紅字自己的標題,附註走不帶口數那句(NoN),不是「沒跟上」",
+      J(evRow(ov, false)) === J(['err:ctp.evOver{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evOverNoteNoN{"held":"+3","tgt":"+2"}']), evRow(ov, false));
+    const ovn = Object.assign({}, ov, { n: 2, far: 1, target: 2 });
+    ok("3 多出曝險提醒(帶 n、far):附註帶要平的口數,目標用機器算口數的那個(far)",
+      J(evRow(ovn, false)) === J(['err:ctp.evOver{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evOverNote{"held":"+3","tgt":"+1","n":"2"}']), evRow(ovn, false));
     const mm = Object.assign({}, ov, { over: false, held: -1 });
     ok("3 對不上但不是比目標多(over false):evMismatch 那組", J(evRow(mm, false)) === J(['err:ctp.evMismatch{"prod":"tr.txfProd.tmf"}', " ", 'dim:— ctp.evMismatchNote{"held":"-1","tgt":"+2"}']), evRow(mm, false));
     const ms = (state, target) => ({ ts: 1, symbol: "TMF", exchange: "capital", kind: "ctpro_lag", p1: false, why: "manual_short", held: 0, target, state });

@@ -1039,7 +1039,10 @@ def _ctpro_claim(acct, positions, read_began):
                                                                                  over=over),
                                    {'kind': 'ctpro_lag', 'why': 'unexplained', 'p1': True, 'reminder': True,
                                     'count': n, 'target': row.get('target'), 'held': held, 'since': float(read_began),
-                                    'over': over, **({'added': held - book} if added else {})})
+                                    'over': over, **({'added': held - book} if added else {}),
+                                    # the lots to close and the target they are counted from (evOver's {n} / {tgt})
+                                    **({'far': (max(span) if held > 0 else min(span)),
+                                        'n': abs(held - (max(span) if held > 0 else min(span)))} if over else {})})
             guard.audit('ctpro_unexplained_reminder', venue=venue, symbol=root, book=book, held=held,
                         target=row.get('target'), count=n)
             fields = dict(fields, reminded_at=float(read_began), reminders=n)

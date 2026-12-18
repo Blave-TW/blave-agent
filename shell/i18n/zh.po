@@ -3111,11 +3111,11 @@ msgstr "{prod}帳上仍跟目標對不上"
 
 # 事件列附註:多出曝險還在(帳上、目標)
 msgid "ctp.evOverNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。"
 
 # 本機通知內文:多出曝險還在,每小時提醒
 msgid "ctp.notifOverNote"
-msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的 {n} 口。"
 
 # 事件列:帳上比帳本少、已改帳本與口數檔(ctpro_lag why manual_short,P2;設計師 12-18 定字)
 msgid "ctp.evManual"
@@ -3152,6 +3152,14 @@ msgstr "多半是手動平倉，帳本已改成帳上口數。CTPro 的口數檔
 # 手動平倉改帳的附註:策略要的口數被擋下、還沒寫進檔(state reentry_held;設計師 12-18 定字)
 msgid "ctp.evManualNoteHeld"
 msgstr "多半是手動平倉，口數檔已改成帳上口數。策略要的 {tgt} 口暫時被擋，暫停或擋單解除後就會寫進 CTPro。"
+
+# 舊的多出曝險提醒列沒存口數(n)時的附註:不帶口數那句(事件列、本機通知內文)
+msgid "ctp.evOverNoteNoN"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
+
+# 同上,本機通知內文
+msgid "ctp.notifOverNoteNoN"
+msgstr "帳上 {held} 口，目標 {tgt} 口，CTPro 模式不能留自己的口數。先在 CTPro 關掉「交易進行中」，再到券商平掉多的口數。"
 
 # 事件列:CTPro 跟上了(那列 released)
 msgid "ctp.evLagOk"
