@@ -728,7 +728,7 @@ def _formatting_rule_for(sink):
 
 def split_nav_head(text):
     """段首若是完整 <nav> 標記:回傳 (白名單內的目標或 None, 剝掉標記後的文字, True);
-    不是標記則 (None, 原文, False)。目標不在白名單也剝、只是不觸發。"""
+    不是標記則 (None, 收斂後的原文(unprefix_markers), False)。目標不在白名單也剝、只是不觸發。"""
     text = unprefix_markers(text)
     m = _NAV_HEAD_RE.match(text)
     if not m:
