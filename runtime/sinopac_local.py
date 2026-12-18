@@ -517,8 +517,12 @@ def local_dispatch(args, deferred_cls=None, push=None):
         raise Refused("BAD_ARGS", "unknown sinopac_local shape")
     if "account" in args and not _cl().broker_account_ok(args["account"]):
         raise Refused("BAD_ARGS", "account is \"new\" or 永豐's account id")
-    if args.get("account") == "new" and op == "bind" and "futures" in venue_traits.verified_modes(sinopac_service.VENUE):
-        _cl().broker_add_precheck(sinopac_service.VENUE)   # before the worker stops and the files are replaced
+    if "account" in args and op == "bind" and "futures" in venue_traits.verified_modes(sinopac_service.VENUE):
+        # before the worker stops and the files are replaced
+        if args["account"] == "new":
+            _cl().broker_add_precheck(sinopac_service.VENUE)
+        else:
+            _cl().broker_account_check(sinopac_service.VENUE, args["account"])
     if "futures" not in venue_traits.verified_modes(sinopac_service.VENUE):
         raise Refused("NOT_OPEN", "永豐 futures is not open yet")
     if op == "secrets":

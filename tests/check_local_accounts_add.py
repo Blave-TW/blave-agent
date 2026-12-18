@@ -199,6 +199,40 @@ write("manager/ledger_seed.json", {"venue_account": {"binance": {"id": "B1"}}})
 write("manager/portfolio_config.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
 write("manager/amounts.ui.json", {"amounts": {"s1": 100}, "exchanges": {"s1": "binance"}})
 
+STATE_FILES = (".env", "manager/accounts.json", "manager/amounts.ui.json", "manager/portfolio_config.json",
+               "manager/credentials.ui.json", "manager/ledger_seed.json")
+
+
+class Swapped:
+    """The workspace as another machine for a moment: these files replaced, put back after."""
+    def __init__(self, files):
+        self.files = files
+
+    def __enter__(self):
+        self.saved = {}
+        for f in STATE_FILES:
+            try:
+                self.saved[f] = open(P(*f.split("/")), "rb").read()
+            except OSError:
+                self.saved[f] = None
+            if f in self.files or self.files.get("*") == "clear":
+                if os.path.exists(P(*f.split("/"))):
+                    os.remove(P(*f.split("/")))
+        for f, body in self.files.items():
+            if f != "*":
+                write(f, body)
+        return self
+
+    def __exit__(self, *a):
+        for f, body in self.saved.items():
+            if body is None:
+                if os.path.exists(P(*f.split("/"))):
+                    os.remove(P(*f.split("/")))
+            else:
+                with open(P(*f.split("/")), "wb") as fh:
+                    fh.write(body)
+
+
 # ── A. platform gate ─────────────────────────────────────────────────────────
 before = snap()
 for label, ready, host in (("no daemon flag", False, Host(True)), ("the handshake does not hold", True, Host(False)),
@@ -218,6 +252,20 @@ check(isinstance(r, ValueError) and str(r).startswith("SINGLE_ONLY") and snap() 
       "A a Windows cloud machine: SINGLE_ONLY whatever the desktop flags say", r)
 os.environ["BLAVE_AGENT_LOCAL"] = "1"
 check(cl._local_accounts_open() is True, "A desktop, flag set and the host's handshake holds: open")
+cl.LOCAL_ACCOUNTS_READY = False
+with Swapped({"*": "clear", ".env": "blave_api_key=data\n"}):
+    pre = None
+    try:
+        cl.broker_add_precheck("paper")
+    except ValueError as e:
+        pre = str(e)
+    r = run("credentials", {"venue": "okx", "env": OKX("o-key-3"), "account": "new"})
+    first_env = open(P(".env")).read()
+check(pre is None and isinstance(r, dict) and r.get("account") == "okx" and "OKX_API_KEY=o-key-3" in first_env,
+      "A nothing bound, the desktop that cannot add: {account:\"new\"} is the first bind as before (precheck and the "
+      "command agree; the cloud's rule)", (pre, r))
+equity_reads("okx")
+cl.LOCAL_ACCOUNTS_READY = True
 
 # ── B. the desktop's gates on an add and on a rekey ──────────────────────────
 ORDER.clear()
@@ -320,11 +368,18 @@ check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and snap() == 
       and equity_reads("hyperliquid") == 0 and not [o for o in ORDER if o[0] == "child"],
       "C a main-wallet key on an add: its bind check refuses, no in-process get_equity ever saw it", (r, ORDER))
 HL_CALLS.clear()
-try:
-    cl._cmd_credentials({"env": HLK})
-except Exception:
-    pass
-check(equity_reads("hyperliquid") == 0, "C …and the machine's own bind on the desktop: no in-process get_equity either")
+with Swapped({"*": "clear", ".env": "blave_api_key=data\nBINANCE_API_KEY=b-key\nBINANCE_SECRET_KEY=b-secret\n"}):
+    env_before = open(P(".env"), "rb").read()
+    r = None
+    try:
+        cl._cmd_credentials({"env": HLK})
+    except ValueError as e:
+        r = e
+    env_after = open(P(".env"), "rb").read()
+check(isinstance(r, ValueError) and str(r).startswith("MAIN_KEY") and env_after == env_before and HL_CALLS == [0]
+      and equity_reads("hyperliquid") == 0,
+      "C …the machine's own bind on a one-account desktop: the Hyperliquid check refuses (MAIN_KEY), .env byte for "
+      "byte, no in-process get_equity", r)
 del cl._LOCAL_KEY_CHECKS["HYPERLIQUID"]
 cl.LOCAL_OPEN_VENUES = OPEN
 cl._hyperliquid_bind_check = real_hl
@@ -385,6 +440,38 @@ except ValueError as e:
     pre = str(e)
 cl.LOCAL_ACCOUNTS_READY = True
 check(pre.startswith("SINGLE_ONLY"), "D …and SINGLE_ONLY on a desktop that cannot add", pre)
+B2 = {"id": "B987654321", "pw": "other-pw"}
+env_before = open(P(".env"), "rb").read()
+check(str(cl._new_account_refusal("capital", cl._account_rows())).startswith("ONE_PER_MACHINE"),
+      "D a second 群益: the runtime counts it itself (lib's accounts() does not see its sentinel)")
+try:
+    capl.local_dispatch({"op": "bind", "sealed": "x", "account": "new"}, object)
+    code = None
+except Exception as e:
+    code = str(e).split(":", 1)[0]
+try:
+    r = capl._bind(B2, None, "new")
+except Exception as e:
+    r = e
+check(code == "ONE_PER_MACHINE" and isinstance(r, ValueError) and str(r).startswith("ONE_PER_MACHINE")
+      and open(P(".env"), "rb").read() == env_before and cid in cl._account_rows(),
+      "D a second 群益 from 〔新增帳戶〕: ONE_PER_MACHINE at the step and at the bind; the first one's keys and id stay",
+      (code, r))
+try:
+    capl.local_dispatch({"op": "bind", "sealed": "x", "account": "capital__a99"}, object)
+    code = None
+except Exception as e:
+    code = str(e).split(":", 1)[0]
+check(code == "ACCOUNT_MISMATCH", "D 群益 bind naming an id that is not 群益's here: ACCOUNT_MISMATCH before the step", code)
+real_max = cl.MAX_ACCOUNTS
+cl.MAX_ACCOUNTS = sum(1 for r_ in cl._account_rows().values() if r_.get("bound"))
+pre = None
+try:
+    cl.broker_add_precheck("sinopac")
+except ValueError as e:
+    pre = str(e)
+cl.MAX_ACCOUNTS = real_max
+check((pre or "").startswith("ACCOUNT_LIMIT"), "D the precheck counts the machine's limit too (ACCOUNT_LIMIT)", pre)
 STOPS = []
 real_worker_stop = capl._LOCAL["worker"].stop
 capl._LOCAL["worker"].stop = lambda why=None: STOPS.append(why)
@@ -418,6 +505,55 @@ except Exception as e:
     code = str(e).split(":", 1)[0]
 check(code == "BAD_ARGS", "D capital_local: only bind takes an account", code)
 pc.IS_WINDOWS = True
+real_inspect, real_pworker = pc.inspect_pfx, pc._LOCAL["worker"].stop
+pc.inspect_pfx = lambda data, pw: {"not_after": "2027-12-31", "issuer_checked": True}
+pc._LOCAL["worker"].stop = lambda why=None: None
+pc.set_seal_key("e" * 64)
+SRC = os.path.join(BASE, "p1.pfx")
+open(SRC, "wb").write(b"PFX-ONE")
+PB = {"account": "98000012345", "password": "pw1", "ca_password": "c", "live": False, "src": SRC}
+try:
+    r = pc._local_cert(PB, None, "new")
+except Exception as e:
+    r = e
+pid_ = r.get("account") if isinstance(r, dict) else None
+env_text = open(P(".env")).read()
+check(isinstance(pid_, str) and pid_.startswith("president__a") and "president_account=98000012345" in env_text
+      and "BINANCE_API_KEY=b-key" in env_text and "OKX__A2_API_KEY=o-key-2" in env_text and "PRESIDENT__A" not in env_text
+      and not os.path.exists(P("state", "HALT"))
+      and (read("state", "accounts", pid_, "HALT") or {}).get("source") == "account_added",
+      "D 統一 added beside Binance and OKX: fixed names, nothing evicted, no machine HALT, its own pause; the ack "
+      "carries its id", (r, env_text))
+pfx_path = pc._paths()["pfx"]
+pfx_before, env_before = open(pfx_path, "rb").read(), open(P(".env"), "rb").read()
+SRC2 = os.path.join(BASE, "p2.pfx")
+open(SRC2, "wb").write(b"PFX-TWO")
+PB2 = dict(PB, account="98000099999", password="pw2", src=SRC2)
+real_seal = pc.open_sealed
+pc.open_sealed = lambda s: dict(PB2)
+try:
+    pc.local_dispatch({"op": "cert", "sealed": "x", "account": "new"}, lambda job, cleanup=None: job)
+    code = None
+except Exception as e:
+    code = str(e).split(":", 1)[0]
+try:
+    r = pc._local_cert(PB2, None, "new")
+except Exception as e:
+    r = e
+try:
+    pc.local_dispatch({"op": "cert", "sealed": "x", "account": "president__a99"}, lambda job, cleanup=None: job)
+    code2 = None
+except Exception as e:
+    code2 = str(e).split(":", 1)[0]
+pc.open_sealed = real_seal
+check(code == "ONE_PER_MACHINE" and isinstance(r, ValueError) and str(r).startswith("ONE_PER_MACHINE")
+      and open(pfx_path, "rb").read() == pfx_before and open(P(".env"), "rb").read() == env_before,
+      "D a second 統一: refused at the step and in the job before its certificate file is replaced; the first one's "
+      "pfx and .env byte for byte", (code, r))
+check(code2 == "ACCOUNT_MISMATCH" and open(pfx_path, "rb").read() == pfx_before,
+      "D 統一 cert naming an id that is not 統一's here: ACCOUNT_MISMATCH before the certificate is touched", code2)
+r = run("credentials_remove", {"account": pid_}) if pid_ else None
+pc.inspect_pfx, pc._LOCAL["worker"].stop = real_inspect, real_pworker
 GOT = []
 real_jobs = pc._local_jobs
 pc._local_jobs = lambda op, args: GOT.append(args.get("account")) or (lambda push: None)
@@ -450,12 +586,15 @@ try:
     spl.local_dispatch({"op": "bind", "sealed": "x", "account": "new"})
 except Exception as e:
     SIN.append(str(e).split(":", 1)[0])
-spl.local_dispatch({"op": "bind", "sealed": "x", "account": "sinopac__a4"})
+try:
+    spl.local_dispatch({"op": "bind", "sealed": "x", "account": "sinopac__a4"})
+except Exception as e:
+    SIN.append(str(e).split(":", 1)[0])
 cl.broker_add_precheck = real_pre
 spl._bind, spl.venue_traits.verified_modes = real_bind, real_vm
-check(SIN[4:] == ["ONE_PER_MACHINE", "sinopac__a4"],
-      "D sinopac_local {account:\"new\"}: the add's refusal comes before the bind (the 永豐 here keeps its files); "
-      "a rekey by id is not prechecked", SIN)
+check(SIN[4:] == ["ONE_PER_MACHINE", "ACCOUNT_MISMATCH"],
+      "D sinopac_local: {account:\"new\"} refused by the add's check, an id that is not 永豐's by ACCOUNT_MISMATCH — "
+      "both before the bind stops the worker or touches its files", SIN)
 SIN = SIN[:4]
 check(SIN == ["new", None, "BAD_ARGS", "BAD_ARGS"],
       "D sinopac_local: bind carries its account (or none, as before); a bad id and an account on another op refused",
@@ -483,6 +622,38 @@ check(out_cloud == {"cert": {"not_after": None}}, "D …the cloud's sinopac_pfx 
 check(cl._flatten_account(["--account", "okx__a2"]) == "okx__a2" and cl._flatten_account([]) is None
       and cl._flatten_account(["--account", "binance"]) is None and cl._flatten_account(["--account"]) is None,
       "D an account's flatten kicks that account's reconciler too (--account <scoped id>)")
+
+
+class FlatProc:
+    def __init__(self, rc):
+        self.returncode = None
+        self._rc = rc
+
+    def wait(self, timeout=None):
+        self.returncode = self._rc
+        return self._rc
+
+
+KICK = P("state", "accounts", "okx__a2", "execution", "kick")
+
+
+def flat_kick(rc, account):
+    if os.path.exists(KICK):
+        os.remove(KICK)
+    cl._kick_when_flatten_exits(FlatProc(rc), account)
+    for _ in range(50):
+        if os.path.exists(KICK):
+            return True
+        time.sleep(0.02)
+    return False
+
+
+check(flat_kick(0, "okx__a2") is True, "D an account's flatten exits: that account's own kick file is touched")
+check(flat_kick(cl.FLATTEN_EXIT_ALREADY_RUNNING, "okx__a2") is False,
+      "D …the loser of a double press (already running): no kick")
+cl._kick_reconciler("okx__a9")
+check(not os.path.exists(P("state", "accounts", "okx__a9")),
+      "D a kick for an added account already removed never makes its folder again")
 
 # ── E. caps ──────────────────────────────────────────────────────────────────
 rp.LOCAL_HOST = Host(True)
@@ -665,17 +836,36 @@ rh = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: 
 cl._LOCAL_HOST = rh
 REG = []
 cl._register_reconciler_deployment = lambda: REG.append(1)
+try:
+    res = cl._restart_reconciler({})
+except RuntimeError as e:
+    res = e
+started = sorted(ld.cmdline_accounts(" ".join(c.argv))[0] for c in SPAWNED if c.returncode is None)
+check(started == ["binance"] and res == "reconciler restarted; held: capital__a9 CONTRACT_NEEDS_UPDATE",
+      "H the whole-machine start with a held 台指期 account (the real host): accepted, the crypto account starts, the "
+      f"result names the held one and why ({started}, {res})")
+check(REG == [1], "H …the started ones are registered for the health check", REG)
+first = [c for c in SPAWNED if c.returncode is None]
+try:
+    res2 = cl._restart_reconciler({})
+except RuntimeError as e:
+    res2 = e
+check(all(c.returncode is None for c in first) and len([c for c in SPAWNED if "binance" in " ".join(c.argv)]) == 1
+      and res2 == res, "H pressing start again: the account already trading is not restarted (no terminate)",
+      [c.returncode for c in first])
+rh.stop_reconciler("test over")
+rh2 = ld.AccountSupervisors(RW, lambda **k: dict(k), lambda pid: "", lambda **k: k,
+                            plan=lambda: ("accounts", ["capital__a9", "okx__a7"], []), owner_of=lambda v: v)
+cl._contracts_start_block = lambda account=None: "CONTRACT_NEEDS_UPDATE: x" if account else None
+cl._LOCAL_HOST = rh2
+rh2.replan()   # several planned: the start leaves the switch to each account's spawn
 err = None
 try:
     cl._restart_reconciler({})
 except RuntimeError as e:
     err = str(e)
-started = sorted(ld.cmdline_accounts(" ".join(c.argv))[0] for c in SPAWNED if c.returncode is None)
-check(started == ["binance"] and (err or "").startswith("CONTRACT_NEEDS_UPDATE"),
-      "H the whole-machine start with a held 台指期 account (the real host): the crypto account starts, the held "
-      f"one does not, and the start answers with its reason ({started}, {err})")
-check(REG == [1], "H …the started ones are registered for the health check all the same", REG)
-rh.stop_reconciler("test over")
+check((err or "").startswith("CONTRACT_NEEDS_UPDATE"), "H …every account held: the start is refused with the reason", err)
+rh2.stop_reconciler("test over")
 ld.subprocess.Popen = real_popen
 cl._contracts_start_block = real_block
 
@@ -743,10 +933,17 @@ os.remove(os.path.join(NW, "state", "execution", "hold"))
 F = ld._funded_names
 check(F({"amounts": {"a": 0, "b": 5, "c": 0}, "allocations": {"a": {"okx__a2": 7}, "c": {"okx__a2": 0, "okx": 9}}})
       == {"a", "b"}, "H _funded_names: an added account's cell funds it; the legacy id in a row is not a cell")
-check(F({"amounts": {"a": 1, "b": 0, "c": float("inf"), "d": True}}) == {"a"}
-      and F({"weights": {"a": 0.5, "b": 0}, "allocations": {"b": {"okx__a2": 3}}}) == {"a"}
+check(F({"weights": {"a": 0.5, "b": 0, "c": float("inf")}, "allocations": {"b": {"okx__a2": 3}}}) == {"a"}
       and F({"amounts": {"a": 0}, "allocations": "junk"}) == set() and F(None) == set(),
-      "H _funded_names: one account's answers as before (weights, inf, bool, junk)")
+      "H _funded_names: a config from before `amounts` as before (weights finite > 0); junk")
+LIBACC = cl._accounts_lib()
+MATRIX = [({"a": 0}, {"a": {"binance__a2": 100}}), ({"a": None}, {"a": {"binance__a2": 100}}),
+          ({"a": "x"}, {"a": {"binance__a2": 100}}), ({"a": True}, {}), ({"a": "inf"}, {}),
+          ({"a": 0}, {"a": {"binance__a2": "inf"}}), ({"a": 0}, {"a": {"binance__a2\n": 100}}),
+          ({"a": 10}, {"a": {"binance__a2": -20}}), ({"a": 5, "b": 0, "c": 0}, {"b": {"okx__a3": 1}, "c": {"okx": 9}}),
+          ({"a": "12.5", "b": [1]}, {"b": {"okx__a2": None}}), ({"a": float("nan")}, {})]
+diff = [(am, al) for am, al in MATRIX if F({"amounts": am, "allocations": al}) != set(LIBACC.funded(am, al))]
+check(not diff, "H _funded_names = lib/accounts.funded case for case, bad cells included", diff)
 
 check("account_rename" in ld.ALLOWED and "account_rename" not in ld.CLOUD_ONLY,
       "H account_rename is a desktop command now")
@@ -786,12 +983,18 @@ try:
     rp.local_accounts_host = lambda: OwnerHost(RuntimeError("lib"))
     n = len(RUNS)
     c = ctpro_local._run_lib("check", "capital")
+    others = []
+    for bad in (None, "", "Capital__A3", "capital__a3\n", "../x"):
+        rp.local_accounts_host = lambda bad=bad: OwnerHost(bad)
+        others.append(ctpro_local._run_lib("check", "capital"))
 finally:
     rp.local_accounts_host, ctpro_local.subprocess.run = real_lah, real_run
 check(a["code"] == "OK" and RUNS[0].get("BLAVE_ACCOUNT") == "capital__a3",
       "H ctpro lib check on a desktop with several: run as the routed broker's owner (its own book)", RUNS[:1])
 check(b["code"] == "OK" and "BLAVE_ACCOUNT" not in RUNS[1], "H …one account: no BLAVE_ACCOUNT, as before", RUNS[1:2])
 check(c == {"code": "READ_FAILED"} and len(RUNS) == n, "H …owner unreadable: READ_FAILED, nothing run on the wrong book")
+check(all(o == {"code": "READ_FAILED"} for o in others) and len(RUNS) == n,
+      "H …owner None, empty or not an account id: READ_FAILED, nothing run", others)
 
 shutil.rmtree(BASE, ignore_errors=True)
 print("all ok" if not fails else f"{fails} FAILED")

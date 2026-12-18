@@ -80,9 +80,9 @@ ALLOWED = {
     ("runtime/portfolio_reporter.py", "downtime_pause_view"): _RUNTIME_C,
     ("runtime/portfolio_reporter.py", "funded"): "the report's `funded`: adds every account's allocations (the runtime cannot import lib; = agent_turn._trading_amounts)",
     ("runtime/save_routing.py", "report"): _RUNTIME_C,
-    ("runtime/local_daemon.py", "_funded_names"): "the app's strategy telemetry: `amounts` plus every account's "
-                                                  "allocations (exec_style._scoped_total = lib/accounts.funded's rule; "
-                                                  "spec desktop-multi-account §4.3)",
+    ("runtime/local_daemon.py", "_funded_names"): "the app's strategy telemetry: lib/accounts.funded's rule copied "
+                                                  "(`amounts` plus every account's allocations; tests/"
+                                                  "check_local_accounts_add pins the two equal case for case)",
     ("runtime/command_listener.py", "_funded_names"): "the automatic re-backtest skips a funded strategy, read as lib trades: "
                                                       "the UI mirror first, `amounts` plus every account's allocations, and a "
                                                       "pre-08-03 config's `weights` > 0 (tests/check_auto_rebacktest.py pins it "

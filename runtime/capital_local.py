@@ -1074,8 +1074,11 @@ def local_dispatch(args, deferred_cls, push=None):
         _refuse("BAD_ARGS", "unknown capital_local shape")
     if "account" in args and not _cl().broker_account_ok(args["account"]):
         _refuse("BAD_ARGS", "account is \"new\" or 群益's account id")
-    if args.get("account") == "new" and op == "bind" and IS_WINDOWS:
-        _cl().broker_add_precheck(_cl().venue_traits.CAPITAL)   # before the step touches the one here
+    if "account" in args and op == "bind" and IS_WINDOWS:   # before the step touches the one here
+        if args["account"] == "new":
+            _cl().broker_add_precheck(_cl().venue_traits.CAPITAL)
+        else:
+            _cl().broker_account_check(_cl().venue_traits.CAPITAL, args["account"])
     if op == "probe" and "after_unlock" in args and args["after_unlock"] is not True:
         _refuse("BAD_ARGS", "after_unlock is true or absent")
     if not IS_WINDOWS:

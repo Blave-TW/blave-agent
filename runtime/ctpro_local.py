@@ -257,8 +257,8 @@ def _run_lib(op, venue):
             owner = host.owner_key(venue)
         except Exception:
             owner = None
-        if not owner:
-            return {"code": "READ_FAILED"}
+        if not isinstance(owner, str) or not cl._ACCOUNT_ARG_RE.fullmatch(owner):
+            return {"code": "READ_FAILED"}   # none, empty or not an account id: never another account's book
         env["BLAVE_ACCOUNT"] = owner
     try:
         # the same clean env every workspace child of the desktop daemon gets (command_listener._local_child_env)

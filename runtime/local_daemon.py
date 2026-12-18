@@ -438,28 +438,42 @@ def _write_json_atomic(path, doc):
         json.dump(doc, f, ensure_ascii=False)
 
 
+def _lib_float(v):
+    """= lib/accounts._float: a bad cell is 0."""
+    try:
+        return float(v or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _funded_names(cfg):
     """Strategy names the portfolio config actually puts money on — the cloud's `deployed`
-    signal, mirrored from api openclaw/agent_overview._funded: `amounts` (else the legacy
-    `weights`), finite and > 0; 0 is "paused, converge to flat", not deployed. With several
-    accounts a member's money is its `amounts` plus its added accounts' `allocations` cells —
-    lib/accounts.funded's rule, through the runtime's copy of scoped_total (exec_style; this runs
-    every status round, so no workspace code)."""
+    signal. With `amounts`: lib/accounts.funded's rule, cell for cell (its `_float`, its scoped
+    pattern), so a member funded only on an added account counts — copied, not imported: this
+    runs every status round and runs no workspace code (tests/check_local_accounts_add pins the
+    two equal). A config from before `amounts`: `weights` finite and > 0, as before; 0 is
+    "paused, converge to flat", not deployed."""
     if not isinstance(cfg, dict):
         return set()
     alloc = cfg.get("amounts")
-    rows = cfg.get("allocations") if isinstance(alloc, dict) and isinstance(cfg.get("allocations"), dict) else {}
-    if not isinstance(alloc, dict):
-        alloc = cfg.get("weights")
+    if isinstance(alloc, dict):
+        rows = cfg.get("allocations") if isinstance(cfg.get("allocations"), dict) else {}
+        out = set()
+        for name, v in alloc.items():
+            row = rows.get(name)
+            cells = [c for a, c in row.items() if _SCOPED_RE.match(str(a))] if isinstance(row, dict) else []
+            if _lib_float(v) + sum(_lib_float(c) for c in cells) > 0:
+                out.add(name)
+        return out
+    alloc = cfg.get("weights")
     if not isinstance(alloc, dict):
         return set()
-    import exec_style
     out = set()
     for name, v in alloc.items():
         if not isinstance(name, str) or not name or isinstance(v, bool):
             continue
         try:
-            f = float(v) + exec_style._scoped_total(rows.get(name))
+            f = float(v)
         except (TypeError, ValueError):
             continue
         if math.isfinite(f) and f > 0:
@@ -935,6 +949,11 @@ class ReconcilerSupervisor:
             self._wanted = False
             self._respawn_at = None
             return self._stop_locked(why or f"stop (last command: {self.asked_by})")
+
+    def child_alive(self):
+        """Our own reconciler child is running (an orphan holding the lock is not ours: a start replaces it)."""
+        with self._lock:
+            return self._proc is not None and self._proc.poll() is None
 
     # manager/reconciler.py ROUND_MARKER_PATH / UPDATE_HOLD_PATH: the round marker is up
     # while a round's synchronous order legs (and their reply wait) run; the hold keeps a
@@ -1655,14 +1674,24 @@ class AccountSupervisors:
                 self._wanted = False   # a refused start leaves the machine stopped, as before it
                 raise RuntimeError("no exchange account here can be started — which one is the original account "
                                    "could not be told (manager/accounts.json)")
-            errors = []
+            several = len(self._sups) > 1
+            errors, alive = [], False
             for key, sup in list(self._sups.items()):
+                if several and sup.child_alive():
+                    # several accounts: one already trading is left as it is (a restart mid-round cuts an order in
+                    # flight) — only the ones not running are started (audit desktop-ma-r2 P2-1)
+                    sup._wanted = True
+                    alive = True
+                    continue
                 try:
                     sup.restart_reconciler(why)
-                except Exception as e:   # the others still start; the first failure is the answer
-                    errors.append(e)
-            if errors:
-                raise errors[0]
+                    alive = True
+                except Exception as e:   # the others still start
+                    errors.append((key, e))
+            if errors and not (several and alive):
+                raise errors[0][1]
+            # some started, some held: the start is accepted and says which account did not start and why
+            return [(key, str(e).split(":", 1)[0].strip() or type(e).__name__) for key, e in errors]
 
     def stop_reconciler(self, why=None, account=None):
         """True once every reconciler asked for is confirmed stopped. Several stop at the same time:

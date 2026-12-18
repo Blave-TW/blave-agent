@@ -1578,6 +1578,8 @@ def _kick_reconciler(account=None):
     """Touch state/execution/kick (a mtime the reconciler watches): a round
     follows within one poll instead of at the 5-minute heartbeat. Best-effort.
     `account`: that account's reconciler's (an added one's under state/accounts/<id>/)."""
+    if account and _SCOPED_ARG_RE.fullmatch(account) and not os.path.isdir(os.path.join(WORKSPACE_STATE, "accounts", account)):
+        return   # an added account already removed (its folder gone): never made again for a kick
     try:
         kick = os.path.join(WORKSPACE, hang_watch.p("state/execution/kick", account))
         os.makedirs(os.path.dirname(kick), exist_ok=True)
@@ -1761,6 +1763,8 @@ def _cmd_credentials(args, _channel=False):
     # exactly as it was — no half-written .env, no eviction of the venue the
     # user is currently trading on, no manifest, no rebind halt.
     binance = _binance_bind_check(env) if "BINANCE" in writing else None
+    if any(i.startswith(HL.upper()) for i in writing):
+        _hyperliquid_bind_check(env)   # every mode, before the write (spec hyperliquid §3.2)
     # 群益 on a cloud Windows box: real values → a separate Administrator-only
     # file for the 群益 order code, sentinels → .env (spec §6-B)
     env = capital_connect.divert_credentials(env, local=_local_mode())
@@ -1980,10 +1984,18 @@ def broker_store_args(venue, env, account=None):
         return {"env": env}
     if account == "new":
         return {"env": env, "venue": venue, "account": "new"}
+    broker_account_check(venue, account, bound)
+    return {"env": env, "venue": venue, "account": account}
+
+
+def broker_account_check(venue, account, bound=None):
+    """ACCOUNT_MISMATCH unless `account` is this machine's `venue` account — run by the desktop's connect steps
+    before they stop a worker or replace a certificate (audit desktop-ma-r2 P3-2), and by broker_store_args."""
+    if bound is None:
+        bound = [a for a, r in _account_rows().items() if r.get("bound") and venue_traits.venue_of(a) == venue]
     if bound != [account]:
         raise ValueError(f"ACCOUNT_MISMATCH: {account} is not this machine's {venue} account"
                          f" ({bound[0] if bound else 'none bound'})")
-    return {"env": env, "venue": venue, "account": account}
 
 
 def broker_account_ok(value):
@@ -2035,6 +2047,11 @@ def _new_account_refusal(venue, rows):
     if venue not in _ACCOUNT_VENUES | tw | {"paper"}:
         return f"SINGLE_ONLY: {venue} stays the only account on its machine in this version"
     code = _in_workspace(acc.add_refusal, venue)
+    if not code and _one_per_machine(venue) and any(
+            r.get("bound") and venue_traits.venue_of(a) == venue for a, r in rows.items()):
+        # the runtime's own count: lib's accounts() does not see 群益's empty-key sentinel nor 統一's
+        # president_account (spec §6.1) — a second one would overwrite the first one's fixed-name keys
+        code = "ONE_PER_MACHINE"
     return f"{code}: {venue}" if code else None
 
 
@@ -2094,6 +2111,14 @@ def _write_account_env(lines_in):
     return kept
 
 
+def _accounts_platform_open():
+    """One reconciler per account here: the Linux cloud, and the desktop whose daemon runs one per account with the
+    handshake holding (spec desktop-multi-account §4.3); a Windows cloud machine keeps one (NSSM, §1)."""
+    if _local_mode():
+        return _local_accounts_open()
+    return platform.system() != "Windows"
+
+
 def _local_accounts_open():
     """The desktop may add an account: its daemon runs one reconciler per account (LOCAL_ACCOUNTS_READY) and the
     handshake holds now (the host's takes_accounts: ACCOUNTS_CAPS and a workspace lib at the desktop's level) —
@@ -2133,10 +2158,6 @@ def _cmd_account_credentials(args, env, channel):
     if (account == "new" or _SCOPED_ARG_RE.fullmatch(account)) and not channel:
         raise ValueError("an exchange account is added (or an added one's keys replaced) only on the "
                          "自動下單 page — not from chat or a script")
-    if (not _local_mode() and platform.system() == "Windows") or (_local_mode() and not _local_accounts_open()):
-        # one reconciler per account: the Linux cloud, and the desktop whose daemon runs one per account with the
-        # handshake holding (spec desktop-multi-account §4.3); a Windows cloud machine keeps one (NSSM, §1)
-        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     acc = _accounts_lib()
     if acc is None:
         raise ValueError("UPDATE_WORKSPACE: this workspace lib keeps no exchange accounts — update blave agent first")
@@ -2156,11 +2177,13 @@ def _cmd_account_credentials(args, env, channel):
     if kind not in ("normal", "lead"):
         raise ValueError("bad kind")
     rows = _account_rows()
+    if account == "new" and not any(r.get("bound") for r in rows.values()):
+        # nothing bound here: the first bind is the original account, as before (spec §3.1), every platform
+        out = _cmd_credentials({"env": env})
+        return {**out, "account": venue} if isinstance(out, dict) else out
+    if not _accounts_platform_open():
+        raise ValueError("SINGLE_ONLY: this machine keeps one exchange account in this version")
     if account == "new":
-        if not any(r.get("bound") for r in rows.values()):
-            # nothing bound here: the first bind is the original account, as before (spec §3.1)
-            out = _cmd_credentials({"env": env})
-            return {**out, "account": venue} if isinstance(out, dict) else out
         why = _new_account_refusal(venue, rows)
         if why:
             raise ValueError(why)
@@ -6869,16 +6892,12 @@ def _restart_reconciler(args):
     if _local_mode():
         if _LOCAL_HOST is None:
             raise RuntimeError("the local daemon is not running")
-        try:
-            _LOCAL_HOST.restart_reconciler()
-        except Exception:
-            # several accounts: one held (its 台指期 switch) while the others started — those are registered
-            # all the same; the error still answers the start
-            infos = getattr(_LOCAL_HOST, "infos", None)   # added accounts' ({} with one account)
-            if callable(infos) and any(i.get("running") for i in infos().values()):
-                _register_reconciler_deployment()
-            raise
+        held = _LOCAL_HOST.restart_reconciler()
         _register_reconciler_deployment()
+        if held:
+            # several accounts, some started and some held (a 台指期 switch the lib ignores): accepted, and which
+            # account did not start and why — `held: <id> <CODE>` (audit desktop-ma-r2 P2-1)
+            return "reconciler restarted; " + "; ".join(f"held: {a} {code}" for a, code in held)
         return "reconciler restarted"
     if platform.system() == "Windows":
         try:
